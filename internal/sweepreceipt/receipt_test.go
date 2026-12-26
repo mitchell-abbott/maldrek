@@ -2661,9 +2661,15 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		if err != nil || !ver.OK {
 			t.Fatalf("light VerifyReceipt = (%+v, %v), want OK=true", ver, err)
 		}
-		// Explicit below-floor tier fails closed immediately at StampPass even in light.
-		if _, err := StampPass(ctx, repo, StampOptions{BaseRef: "main", Pass: PassSecurityAudit, ModelTier: config.ModelTierLightweight, Effort: config.EffortLow, HomeDir: home, Config: cfg}); err == nil || !strings.Contains(err.Error(), "below minimum floor") {
-			t.Fatalf("light StampPass(below floor) err = %v, want below minimum floor", err)
+		// Explicit below-floor tier is ignored when model_floor_enforcement=off (light default),
+		// and fails closed immediately when model_floor_enforcement=enforce is opted in.
+		if _, err := StampPass(ctx, repo, StampOptions{BaseRef: "main", Pass: PassSecurityAudit, ModelTier: config.ModelTierLightweight, Effort: config.EffortLow, HomeDir: home, Config: cfg}); err != nil {
+			t.Fatalf("light StampPass(below floor under default off) err = %v, want nil", err)
+		}
+		enfCfg := *cfg
+		enfCfg.Specialists.ModelFloorEnforcement = "enforce"
+		if _, err := StampPass(ctx, repo, StampOptions{BaseRef: "main", Pass: PassSecurityAudit, ModelTier: config.ModelTierLightweight, Effort: config.EffortLow, HomeDir: home, Config: &enfCfg}); err == nil || !strings.Contains(err.Error(), "below minimum floor") {
+			t.Fatalf("light StampPass(below floor under enforce) err = %v, want below minimum floor", err)
 		}
 	})
 
@@ -2964,7 +2970,8 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 	t.Run("B1_immediate_floor_and_B6_effort_fallback", func(t *testing.T) {
 		ctx := context.Background()
 
-		// B1: StampPass rejects explicit below-floor --model-tier and --effort across ALL profiles,
+		// B1: StampPass enforces explicit below-floor --model-tier and --effort according to
+		// specialists.model_floor_enforcement (strict=enforce, standard=advisory, light=off),
 		// including mapping PassFixVerify to triage's standard/high floor.
 		for _, prof := range []string{"strict", "standard", "light"} {
 			t.Run("B1_immediate_floor_"+prof, func(t *testing.T) {
@@ -2981,25 +2988,36 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 					t.Fatalf("RecordPendingReceipt: %v", err)
 				}
 
-				// security-audit floor is flagship/high -> lightweight tier fails closed immediately at StampPass.
-				if _, err := StampPass(ctx, repo, StampOptions{
+				wantErr := prof == "strict"
+				// security-audit floor is flagship/high -> lightweight tier fails closed under enforce.
+				_, secErr := StampPass(ctx, repo, StampOptions{
 					BaseRef: "main", Pass: PassSecurityAudit, AgentID: "sec-1", LoadedSkill: "sec-skill",
 					ModelTier: config.ModelTierLightweight, Effort: config.EffortHigh,
 					SeverityTally: "0/0/0/0", HomeDir: home, Config: cfg,
-				}); err == nil || !strings.Contains(err.Error(), "below minimum floor") {
-					t.Errorf("[%s] StampPass(security-audit lightweight) err = %v, want below minimum floor", prof, err)
+				})
+				if wantErr {
+					if secErr == nil || !strings.Contains(secErr.Error(), "below minimum floor") {
+						t.Errorf("[%s] StampPass(security-audit lightweight) err = %v, want below minimum floor", prof, secErr)
+					}
+				} else if secErr != nil {
+					t.Errorf("[%s] StampPass(security-audit lightweight) err = %v, want nil under model_floor_enforcement=%s", prof, secErr, cfg.Specialists.ModelFloorEnforcement)
 				}
 
-				// fix-verify maps to triage floor (standard/high) -> medium effort fails closed immediately at StampPass.
+				// fix-verify maps to triage floor (standard/high) -> medium effort fails closed under enforce.
 				writeTestFile(t, filepath.Join(repo, "src", "sec.go"), "package src\nfunc Sec() int { return 2 }\n")
 				runGit(t, repo, "add", "src/sec.go")
 				oneSibling := 1
-				if _, err := StampPass(ctx, repo, StampOptions{
+				_, fvErr := StampPass(ctx, repo, StampOptions{
 					BaseRef: "main", Pass: PassFixVerify, PreCommit: true, AgentID: "tri-1", LoadedSkill: "triage-skill",
 					ModelTier: config.ModelTierStandard, Effort: config.EffortMedium,
 					SiblingsChecked: &oneSibling, HomeDir: home, Config: cfg,
-				}); err == nil || !strings.Contains(err.Error(), "below minimum floor") {
-					t.Errorf("[%s] StampPass(fix-verify medium effort) err = %v, want below minimum floor", prof, err)
+				})
+				if wantErr {
+					if fvErr == nil || !strings.Contains(fvErr.Error(), "below minimum floor") {
+						t.Errorf("[%s] StampPass(fix-verify medium effort) err = %v, want below minimum floor", prof, fvErr)
+					}
+				} else if fvErr != nil {
+					t.Errorf("[%s] StampPass(fix-verify medium effort) err = %v, want nil under model_floor_enforcement=%s", prof, fvErr, cfg.Specialists.ModelFloorEnforcement)
 				}
 			})
 		}
@@ -3794,7 +3812,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 				t.Fatalf("RecordObservedSpawn(below-floor .domains.code-review): %v", err)
 			}
 
-			// Concrete spoof (flagship & frontier) on below-floor .domains.security-audit fails closed in StampPass.
+			// Concrete spoof (flagship & frontier) on user-authorized below-blueprint .domains.security-audit fails closed in StampPass.
 			for _, spoofTier := range []string{config.ModelTierFlagship, config.ModelTierFrontier} {
 				if _, err := StampPass(ctx, bfRepo, StampOptions{
 					BaseRef: "main", Pass: PassSecurityAudit, AgentID: "sec-sp", LoadedSkill: "security-audit",
@@ -3802,20 +3820,20 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 					HomeDir: bfHome, Config: bfCfg,
 				}); err == nil ||
 					!strings.Contains(err.Error(), "contradicts observed spawn model") ||
-					!strings.Contains(err.Error(), "re-run pass at >= flagship/high or stamp --model-tier fallback --effort fallback --fallback-reason") {
-					t.Errorf("StampPass(security-audit concrete spoof %s over below-floor .domains) err = %v, want fail-closed with non-impossible hint", spoofTier, err)
+					!strings.Contains(err.Error(), "re-stamp with --model-tier standard") {
+					t.Errorf("StampPass(security-audit concrete spoof %s over below-floor .domains) err = %v, want fail-closed with standard hint", spoofTier, err)
 				}
 			}
 
-			// Mixed spoof (flagship tier + fallback effort) on below-floor .domains.code-review fails closed in StampPass.
+			// Mixed spoof (flagship tier + fallback effort) on user-authorized below-blueprint .domains.code-review fails closed in StampPass.
 			if _, err := StampPass(ctx, bfRepo, StampOptions{
 				BaseRef: "main", Pass: PassCodeReview, AgentID: "rev-sp", LoadedSkill: "code-review",
 				ModelTier: config.ModelTierFlagship, Effort: config.EffortFallback, FallbackReason: "quota",
 				HomeDir: bfHome, Config: bfCfg,
 			}); err == nil ||
 				!strings.Contains(err.Error(), "contradicts observed spawn model") ||
-				!strings.Contains(err.Error(), "re-run pass at >= standard/medium or stamp --model-tier fallback --effort fallback --fallback-reason") {
-				t.Errorf("StampPass(code-review mixed spoof over below-floor .domains) err = %v, want fail-closed with non-impossible hint", err)
+				!strings.Contains(err.Error(), "re-stamp with --model-tier lightweight") {
+				t.Errorf("StampPass(code-review mixed spoof over below-floor .domains) err = %v, want fail-closed with lightweight hint", err)
 			}
 
 			// VerifyReceipt fails closed if a below-floor .domains spawn arrives after concrete stamps were already recorded.
@@ -3880,8 +3898,8 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 				t.Fatalf("RecordObservedSpawn(below-floor .domains fix-verify): %v", err)
 			}
 			if ok, detail, err := VerifyPreCommitFixVerify(ctx, bfRepo, VerifyOptions{BaseRef: "main", HomeDir: bfHome, Config: bfCfg}); err != nil || ok ||
-				!strings.Contains(detail, "re-run pass at >= standard/high or stamp --model-tier fallback --effort fallback --fallback-reason") {
-				t.Errorf("VerifyPreCommitFixVerify(concrete spoof vs below-floor .domains) = (%v, %q, %v), want false + non-impossible hint", ok, detail, err)
+				!strings.Contains(detail, "re-stamp with --model-tier lightweight") {
+				t.Errorf("VerifyPreCommitFixVerify(concrete spoof vs below-floor .domains) = (%v, %q, %v), want false + lightweight hint", ok, detail, err)
 			}
 			if _, err := StampPass(ctx, bfRepo, StampOptions{
 				BaseRef: "main", Pass: PassFixVerify, PreCommit: true, AgentID: "tri-sp", LoadedSkill: "triage",

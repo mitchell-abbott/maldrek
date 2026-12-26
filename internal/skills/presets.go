@@ -122,13 +122,163 @@ func ResolveHarnessFilter(explicit []string, explicitSet bool, env map[string]st
 	return ParseStrictHarnessFilter([]string{envVal})
 }
 
+// EffectiveDomainFloor carries the resolved blueprint + user tier_map override
+// floor for a specialist domain under cfg.Specialists.ModelFloorEnforcement.
+type EffectiveDomainFloor struct {
+	EnforcementMode    string   `json:"enforcement_mode"` // "enforce" | "advisory" | "off"
+	BlueprintMinTier   string   `json:"blueprint_min_tier"`
+	BlueprintMinEffort string   `json:"blueprint_min_effort"`
+	EffectiveMinTier   string   `json:"effective_min_tier"`
+	EffectiveMinEffort string   `json:"effective_min_effort"`
+	AuthorizedModels   []string `json:"authorized_models"`
+	UserDomainOverride bool     `json:"user_domain_override"`
+}
+
+// IsAuthorizedModel reports whether model matches an explicit user-authorized
+// entry in AuthorizedModels (case-insensitive, trimmed).
+func (f EffectiveDomainFloor) IsAuthorizedModel(model string) bool {
+	want := strings.TrimSpace(model)
+	if want == "" || len(f.AuthorizedModels) == 0 {
+		return false
+	}
+	for _, cand := range f.AuthorizedModels {
+		if strings.EqualFold(strings.TrimSpace(cand), want) {
+			return true
+		}
+	}
+	return false
+}
+
+// RedactedCopy returns a deep copy of EffectiveDomainFloor with guaranteed
+// non-nil AuthorizedModels and defense-in-depth secret redaction.
+func (f EffectiveDomainFloor) RedactedCopy() EffectiveDomainFloor {
+	return EffectiveDomainFloor{
+		EnforcementMode:    prescreens.RedactSecretsInText(f.EnforcementMode),
+		BlueprintMinTier:   prescreens.RedactSecretsInText(f.BlueprintMinTier),
+		BlueprintMinEffort: prescreens.RedactSecretsInText(f.BlueprintMinEffort),
+		EffectiveMinTier:   prescreens.RedactSecretsInText(f.EffectiveMinTier),
+		EffectiveMinEffort: prescreens.RedactSecretsInText(f.EffectiveMinEffort),
+		AuthorizedModels:   prescreens.RedactStringSlice(f.AuthorizedModels),
+		UserDomainOverride: f.UserDomainOverride,
+	}
+}
+
+// MarshalJSON serializes EffectiveDomainFloor with SetEscapeHTML(false),
+// non-nil slices, and defense-in-depth secret redaction.
+func (f EffectiveDomainFloor) MarshalJSON() ([]byte, error) {
+	type effectiveDomainFloorAlias EffectiveDomainFloor
+	return prescreens.MarshalJSONNoEscape(effectiveDomainFloorAlias(f.RedactedCopy()))
+}
+
+func resolveModelFloorEnforcement(cfg *config.Config) string {
+	if cfg == nil {
+		return "enforce"
+	}
+	if strings.EqualFold(strings.TrimSpace(cfg.Specialists.ModelRouting), "inherit") {
+		return "off"
+	}
+	if m := strings.ToLower(strings.TrimSpace(cfg.Specialists.ModelFloorEnforcement)); m != "" {
+		return m
+	}
+	profile := strings.ToLower(strings.TrimSpace(cfg.Profile))
+	if profile == "" {
+		return "enforce"
+	}
+	return config.ProfileDefaultsFor(profile).SpecialistsModelFloorEnforcement
+}
+
+// ResolveEffectiveDomainFloor resolves the effective minimum (tier, effort)
+// floor for (domain, harness) under cfg.Specialists.ModelFloorEnforcement and
+// agent-immutable user overrides in cfg.Specialists.TierMap.<harness>.domains.<domain>.
+func ResolveEffectiveDomainFloor(domain, harness string, cfg *config.Config) EffectiveDomainFloor {
+	bpTier, bpEffort := DomainMinFloor(domain)
+	out := EffectiveDomainFloor{
+		EnforcementMode:    "enforce",
+		BlueprintMinTier:   bpTier,
+		BlueprintMinEffort: bpEffort,
+		EffectiveMinTier:   bpTier,
+		EffectiveMinEffort: bpEffort,
+		AuthorizedModels:   []string{},
+	}
+	if cfg == nil {
+		return out
+	}
+	out.EnforcementMode = resolveModelFloorEnforcement(cfg)
+	if out.EnforcementMode == "off" || len(cfg.Specialists.TierMap) == 0 {
+		return out
+	}
+
+	normDomain := strings.ToLower(strings.TrimSpace(domain))
+	normHarness := strings.ToLower(strings.TrimSpace(harness))
+	var (
+		authModels    []string
+		minTierRank   int
+		minEffortRank int
+		hasOverride   bool
+	)
+	applyHarness := func(hm config.HarnessTierMap) {
+		if models := hm.Domains[normDomain]; len(models) > 0 {
+			authModels = append(authModels, models...)
+		}
+		lt, le, ok := hm.LowestDomainFloor(normDomain)
+		if !ok {
+			return
+		}
+		hasOverride = true
+		if tr := config.ModelTierRank(lt); tr > 0 && (minTierRank == 0 || tr < minTierRank) {
+			minTierRank = tr
+		}
+		if er := config.EffortLevelRank(le); er > 0 && (minEffortRank == 0 || er < minEffortRank) {
+			minEffortRank = er
+		}
+	}
+	if normHarness != "" {
+		if hm, ok := cfg.Specialists.TierMap[normHarness]; ok && !hm.IsEmpty() {
+			applyHarness(hm)
+		}
+	} else {
+		harnessKeys := make([]string, 0, len(cfg.Specialists.TierMap))
+		for h, hm := range cfg.Specialists.TierMap {
+			if !hm.IsEmpty() {
+				harnessKeys = append(harnessKeys, h)
+			}
+		}
+		sort.Strings(harnessKeys)
+		for _, h := range harnessKeys {
+			applyHarness(cfg.Specialists.TierMap[h])
+		}
+	}
+	if hasOverride {
+		out.UserDomainOverride = true
+		out.AuthorizedModels = dedupeNonEmptyStrings(authModels)
+		if minTierRank > 0 {
+			candTier := config.ValidModelTiers[minTierRank-1]
+			if config.ModelTierRank(candTier) < config.ModelTierRank(out.EffectiveMinTier) {
+				out.EffectiveMinTier = candTier
+			}
+		}
+		if minEffortRank > 0 {
+			candEffort := config.ValidEffortLevels[minEffortRank-1]
+			if config.EffortLevelRank(candEffort) < config.EffortLevelRank(out.EffectiveMinEffort) {
+				out.EffectiveMinEffort = candEffort
+			}
+		}
+	}
+	return out
+}
+
 func buildValidatedCoordinatorMatch(
 	meta TailoredSkillMeta,
 	displayPath string,
 	storage TailoredStorageKind,
 	tierMap map[string]config.HarnessTierMap,
 	filterHarnesses []string,
+	cfg ...*config.Config,
 ) *DomainSkillMatch {
+	var effectiveCfg *config.Config
+	if len(cfg) > 0 {
+		effectiveCfg = cfg[0]
+	}
 	cleanMeta := sanitizeTailoredMeta(meta)
 	name := strings.TrimSpace(cleanMeta.Name)
 	if name == "" {
@@ -151,7 +301,7 @@ func buildValidatedCoordinatorMatch(
 			RecommendedEffort:    strings.ToLower(strings.TrimSpace(cleanMeta.RecommendedEffort)),
 		},
 	}
-	enrichDomainMatchMetadata(&dm, tierMap, filterHarnesses)
+	enrichDomainMatchMetadataWithConfig(&dm, effectiveCfg, tierMap, filterHarnesses)
 	return &dm
 }
 
@@ -209,7 +359,7 @@ func ResolveCoordinatorBindingReadOnly(
 					// Fail closed on any Gate A-E failure or non-ErrNotExist error: never fall through to Tier 2/3.
 					return nil
 				}
-				return buildValidatedCoordinatorMatch(rec.Meta, relDir+"/coordinator/SKILL.md", TailoredStorageRepo, tierMap, filterHarnesses)
+				return buildValidatedCoordinatorMatch(rec.Meta, relDir+"/coordinator/SKILL.md", TailoredStorageRepo, tierMap, filterHarnesses, cfg)
 			}
 		}
 	}
@@ -233,7 +383,7 @@ func ResolveCoordinatorBindingReadOnly(
 				Matches: matches,
 				Source:  "installed",
 			}
-			enrichDomainMatchMetadata(&dm, tierMap, filterHarnesses)
+			enrichDomainMatchMetadataWithConfig(&dm, cfg, tierMap, filterHarnesses)
 			return &dm
 		}
 	}
@@ -260,7 +410,7 @@ func ResolveCoordinatorBindingReadOnly(
 						return nil
 					}
 				}
-				return buildValidatedCoordinatorMatch(rec.Meta, rec.Path, TailoredStorageCache, tierMap, filterHarnesses)
+				return buildValidatedCoordinatorMatch(rec.Meta, rec.Path, TailoredStorageCache, tierMap, filterHarnesses, cfg)
 			}
 		}
 	}
@@ -363,6 +513,15 @@ func enrichDomainMatchMetadata(
 	tierMap map[string]config.HarnessTierMap,
 	filterHarnesses []string,
 ) {
+	enrichDomainMatchMetadataWithConfig(dm, nil, tierMap, filterHarnesses)
+}
+
+func enrichDomainMatchMetadataWithConfig(
+	dm *DomainSkillMatch,
+	cfg *config.Config,
+	tierMap map[string]config.HarnessTierMap,
+	filterHarnesses []string,
+) {
 	if dm == nil {
 		return
 	}
@@ -374,22 +533,42 @@ func enrichDomainMatchMetadata(
 	effort := bp.RecommendedEffort
 	src := "blueprint"
 
+	floor := ResolveEffectiveDomainFloor(dm.Domain, "", cfg)
+	tierOK := func(cand string) bool {
+		if !config.IsValidModelTier(cand) {
+			return false
+		}
+		if floor.EnforcementMode != "enforce" {
+			return true
+		}
+		return config.ModelTierMeetsFloor(cand, floor.EffectiveMinTier)
+	}
+	effortOK := func(cand string) bool {
+		if !config.IsValidEffortLevel(cand) {
+			return false
+		}
+		if floor.EnforcementMode != "enforce" {
+			return true
+		}
+		return config.EffortMeetsFloor(cand, floor.EffectiveMinEffort)
+	}
+
 	if dm.TailoredSkill != nil {
-		if config.ModelTierMeetsFloor(dm.TailoredSkill.RecommendedModelTier, bp.MinModelTier) {
+		if tierOK(dm.TailoredSkill.RecommendedModelTier) {
 			tier = dm.TailoredSkill.RecommendedModelTier
 			src = "skill"
 		}
-		if config.EffortMeetsFloor(dm.TailoredSkill.RecommendedEffort, bp.MinEffort) {
+		if effortOK(dm.TailoredSkill.RecommendedEffort) {
 			effort = dm.TailoredSkill.RecommendedEffort
 			src = "skill"
 		}
 	} else if dm.Source == "installed" && len(dm.Matches) > 0 {
 		top := dm.Matches[0].Skill
-		if config.ModelTierMeetsFloor(top.RecommendedModelTier, bp.MinModelTier) {
+		if tierOK(top.RecommendedModelTier) {
 			tier = top.RecommendedModelTier
 			src = "skill"
 		}
-		if config.EffortMeetsFloor(top.RecommendedEffort, bp.MinEffort) {
+		if effortOK(top.RecommendedEffort) {
 			effort = top.RecommendedEffort
 			src = "skill"
 		}
@@ -410,13 +589,31 @@ func ComputeCoordinatorRecommendation(
 	tierMap map[string]config.HarnessTierMap,
 	filterHarnesses []string,
 ) CoordinatorRecommendation {
+	return ComputeCoordinatorRecommendationWithConfig(binding, signals, nil, tierMap, filterHarnesses)
+}
+
+// ComputeCoordinatorRecommendationWithConfig computes the coordinator's
+// phase-aware tier/effort recommendation honoring cfg.Specialists.ModelFloorEnforcement
+// and user-defined tier_map domain overrides via ResolveEffectiveDomainFloor.
+func ComputeCoordinatorRecommendationWithConfig(
+	binding *DomainSkillMatch,
+	signals CoordinatorEscalationSignals,
+	cfg *config.Config,
+	tierMap map[string]config.HarnessTierMap,
+	filterHarnesses []string,
+) CoordinatorRecommendation {
+	if cfg != nil && cfg.Mode == config.ModeExcluded {
+		return CoordinatorRecommendation{}
+	}
 	baseTier, baseEffort := DefaultModelRecommendation("coordinator")
-	minTier, minEffort := DomainMinFloor("coordinator")
+	floor := ResolveEffectiveDomainFloor("coordinator", "", cfg)
 	if binding != nil {
-		if config.ModelTierMeetsFloor(binding.RecommendedModelTier, minTier) {
+		if config.IsValidModelTier(binding.RecommendedModelTier) &&
+			(floor.EnforcementMode != "enforce" || config.ModelTierMeetsFloor(binding.RecommendedModelTier, floor.EffectiveMinTier)) {
 			baseTier = binding.RecommendedModelTier
 		}
-		if config.EffortMeetsFloor(binding.RecommendedEffort, minEffort) {
+		if config.IsValidEffortLevel(binding.RecommendedEffort) &&
+			(floor.EnforcementMode != "enforce" || config.EffortMeetsFloor(binding.RecommendedEffort, floor.EffectiveMinEffort)) {
 			baseEffort = binding.RecommendedEffort
 		}
 	}
@@ -1596,8 +1793,9 @@ func MatchSkillsForPresetOrDomains(
 			addCrew(d)
 		}
 	} else {
-		// Explicit --domain mode: include coordinator upfront when delegating in non-light profile.
-		if cfg.OrchestrationMode != "single-agent" && cfg.Profile != "light" {
+		// Explicit --domain mode: include coordinator upfront when delegating and workflow/triage/pause gates are active.
+		includeCoord := cfg.OrchestrationMode != "single-agent" && (cfg.Workflow.IndependentTriage || cfg.Workflow.StateMachine != "off" || cfg.Specialists.CoordinatorAckPause != "off")
+		if includeCoord {
 			addCrew("coordinator")
 		}
 		for _, d := range explicitDomains {
@@ -1611,11 +1809,13 @@ func MatchSkillsForPresetOrDomains(
 		}
 	}
 
-	// Ensure implicit preset coordinator is omitted under light/single-agent
-	// (unless explicitly requested via --domain coordinator) so it never enters
-	// tailor_required_domains, bootstraps specialist-author, or triggers a pause,
-	// while MatchSkillsForDomains still resolves CoordinatorRecommendation read-only.
-	omitImplicitCoordinator := (cfg.Profile == "light" || cfg.OrchestrationMode == "single-agent") && !slices.Contains(explicitDomains, "coordinator")
+	// Ensure implicit preset coordinator is omitted when single-agent or when
+	// workflow/triage/coordinator-pause gates are all disabled (unless explicitly
+	// requested via --domain coordinator) so it never enters tailor_required_domains,
+	// bootstraps specialist-author, or triggers a pause, while MatchSkillsForDomains
+	// still resolves CoordinatorRecommendation read-only.
+	coordGateActive := cfg.Workflow.IndependentTriage || cfg.Workflow.StateMachine != "off" || cfg.Specialists.CoordinatorAckPause != "off"
+	omitImplicitCoordinator := (!coordGateActive || cfg.OrchestrationMode == "single-agent") && !slices.Contains(explicitDomains, "coordinator")
 	if omitImplicitCoordinator {
 		for i := range phases {
 			filtered := make([]string, 0, len(phases[i].Domains))
@@ -1646,7 +1846,7 @@ func MatchSkillsForPresetOrDomains(
 	hasExplicitSecurity := slices.Contains(explicitDomains, "security-audit")
 	hasExplicitAuditor := slices.Contains(explicitDomains, "auditor")
 	routing, err := MatchSkillsForDomains(inferred, inventory, MatchFromPathsOptions{
-		IncludeCoordinator: cfg.OrchestrationMode != "single-agent" && cfg.Profile != "light",
+		IncludeCoordinator: cfg.OrchestrationMode != "single-agent" && coordGateActive,
 		CoordinatorSignals: CoordinatorEscalationSignals{
 			IsPlanning:         isPlanningPreset || hasExplicitArchitect,
 			HighStakesWorkflow: isHighStakesPreset || hasExplicitSecurity || hasExplicitAuditor,

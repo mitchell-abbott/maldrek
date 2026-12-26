@@ -865,8 +865,8 @@ func checkPreCommitFixVerifyReceipt(
 	if !hasHead || isInitialRepoCommit || stagedErr != nil || cfg == nil {
 		return nil
 	}
-	profile := strings.ToLower(strings.TrimSpace(cfg.Profile))
-	if profile == "light" {
+	fixVerifyMode := effectiveWorkflowConfig(cfg).FixVerifyMode
+	if fixVerifyMode == "off" {
 		return nil
 	}
 	if !hasNonExemptStagedFiles(stagedAll, repoSubpath, caseInsensitive, cfg) {
@@ -877,16 +877,17 @@ func checkPreCommitFixVerifyReceipt(
 	if headErr == nil && !hasFindings {
 		return nil
 	}
-	if profile == "strict" && lookupEnv(opts.Env, "STEWARDKIT_SKIP_FIX_VERIFY") == "1" {
+	if fixVerifyMode == "enforce" && lookupEnv(opts.Env, "STEWARDKIT_SKIP_FIX_VERIFY") == "1" {
 		return &checks.CheckResult{
 			Name:   "fix_verify_receipt",
 			Status: checks.StatusPass,
 			Detail: "Round 2+ pre-commit fix-verify skipped via STEWARDKIT_SKIP_FIX_VERIFY=1",
 		}
 	}
+	enforce := fixVerifyMode == "enforce" || lookupEnv(opts.Env, "STEWARDKIT_REQUIRE_FIX_VERIFY") == "1"
 	if headErr != nil {
 		detail := fmt.Sprintf("unable to inspect HEAD sweep receipt for pre-commit fix-verify: %s", prescreens.RedactSecretsInText(headErr.Error()))
-		if profile == "strict" || lookupEnv(opts.Env, "STEWARDKIT_REQUIRE_FIX_VERIFY") == "1" {
+		if enforce {
 			return &checks.CheckResult{
 				Name:   "fix_verify_receipt",
 				Status: checks.StatusFail,
@@ -896,7 +897,7 @@ func checkPreCommitFixVerifyReceipt(
 		return &checks.CheckResult{
 			Name:   "fix_verify_receipt",
 			Status: checks.StatusWarn,
-			Detail: detail + " (advisory in standard profile; set STEWARDKIT_REQUIRE_FIX_VERIFY=1 to fail closed)",
+			Detail: detail + " (advisory under workflow.fix_verify_mode=advisory; set STEWARDKIT_REQUIRE_FIX_VERIFY=1 to fail closed)",
 		}
 	}
 	verified, detail, err := sweepreceipt.VerifyPreCommitFixVerify(ctx, resolvedRepo, sweepreceipt.VerifyOptions{
@@ -917,7 +918,7 @@ func checkPreCommitFixVerifyReceipt(
 			Detail: detail,
 		}
 	}
-	if profile == "strict" || lookupEnv(opts.Env, "STEWARDKIT_REQUIRE_FIX_VERIFY") == "1" {
+	if enforce {
 		return &checks.CheckResult{
 			Name:   "fix_verify_receipt",
 			Status: checks.StatusFail,
@@ -927,7 +928,7 @@ func checkPreCommitFixVerifyReceipt(
 	return &checks.CheckResult{
 		Name:   "fix_verify_receipt",
 		Status: checks.StatusWarn,
-		Detail: detail + " (advisory in standard profile; set STEWARDKIT_REQUIRE_FIX_VERIFY=1 to fail closed)",
+		Detail: detail + " (advisory under workflow.fix_verify_mode=advisory; set STEWARDKIT_REQUIRE_FIX_VERIFY=1 to fail closed)",
 	}
 }
 
@@ -963,6 +964,9 @@ func runPreCommitHook(
 	results = append(results, runTestsParityHookCheck(resolvedRepo, cfg))
 	if fv := checkPreCommitFixVerifyReceipt(ctx, resolvedRepo, gitTop, repoSubpath, diffBase, headSHA, stagedAll, stagedErr, caseInsensitive, hasHead, isInitialRepoCommit, cfg, opts); fv != nil {
 		results = append(results, *fv)
+	}
+	if wf := checkPreCommitWorkflowState(ctx, resolvedRepo, gitTop, repoSubpath, stagedAll, stagedErr, caseInsensitive, hasHead, isInitialRepoCommit, cfg, opts); wf != nil {
+		results = append(results, *wf)
 	}
 	return results
 }
@@ -1241,8 +1245,9 @@ func isSelfReferentialPrePushBase(normalizedBase, rawBase string, u prePushUpdat
 }
 
 type prePushBranchMeta struct {
-	zeroChangeExit   bool
-	resolvedDiffBase string
+	zeroChangeExit    bool
+	resolvedDiffBase  string
+	nonExemptTreeHash string
 }
 
 func checkPrePushSweepReceipt(
@@ -1254,6 +1259,14 @@ func checkPrePushSweepReceipt(
 	updates []prePushUpdate,
 	opts GitHookOptions,
 ) (checks.CheckResult, map[string]prePushBranchMeta) {
+	sweepGate := effectiveWorkflowConfig(cfg).SweepGate
+	if sweepGate == "off" {
+		return checks.CheckResult{
+			Name:   "sweep_receipt",
+			Status: checks.StatusPass,
+			Detail: "workflow.sweep_gate=off: sweep receipt check skipped",
+		}, nil
+	}
 	if strings.EqualFold(strings.TrimSpace(cfg.Git.PushPolicy), "every-commit") {
 		return checks.CheckResult{
 			Name:   "sweep_receipt",
@@ -1352,8 +1365,9 @@ func checkPrePushSweepReceipt(
 			outcome = verifyOutcome{res: vRes, err: vErr}
 			verifiedBySHA[shaKey] = outcome
 			metaBySHA[shaKey] = prePushBranchMeta{
-				zeroChangeExit:   vErr == nil && vRes != nil && vRes.ZeroChangeExit,
-				resolvedDiffBase: resolvedDiffBase,
+				zeroChangeExit:    vErr == nil && vRes != nil && vRes.ZeroChangeExit,
+				resolvedDiffBase:  resolvedDiffBase,
+				nonExemptTreeHash: func() string { if vRes != nil { return vRes.NonExemptTreeHash }; return "" }(),
 			}
 		}
 		if problem := formatReceiptVerifyProblem(u.RemoteRef, outcome.res, outcome.err); problem != "" {
@@ -1362,9 +1376,13 @@ func checkPrePushSweepReceipt(
 	}
 
 	if len(receiptProblems) > 0 {
+		status := checks.StatusFail
+		if sweepGate == "advisory" {
+			status = checks.StatusWarn
+		}
 		return checks.CheckResult{
 			Name:   "sweep_receipt",
-			Status: checks.StatusFail,
+			Status: status,
 			Detail: fmt.Sprintf("Hard Ban #2 (un-swept push blocked): %s", strings.Join(receiptProblems, " | ")),
 		}, metaBySHA
 	}
@@ -1383,7 +1401,7 @@ func prePushFindingsHygieneActive(
 	if cfg == nil || cfg.Mode == config.ModeExcluded {
 		return false
 	}
-	if strings.EqualFold(strings.TrimSpace(cfg.Profile), "light") {
+	if effectiveWorkflowConfig(cfg).FindingsHygieneMode == "off" {
 		return false
 	}
 	if strings.EqualFold(strings.TrimSpace(cfg.Git.PushPolicy), "every-commit") {
@@ -1423,11 +1441,12 @@ func checkPrePushFindingsHygiene(
 			Detail: "excluded by user config",
 		}
 	}
-	if strings.EqualFold(strings.TrimSpace(cfg.Profile), "light") {
+	findingsHygieneMode := effectiveWorkflowConfig(cfg).FindingsHygieneMode
+	if findingsHygieneMode == "off" {
 		return checks.CheckResult{
 			Name:   "findings_hygiene",
 			Status: checks.StatusPass,
-			Detail: "skipped in light profile",
+			Detail: "skipped under workflow.findings_hygiene_mode=off",
 		}
 	}
 	if strings.EqualFold(strings.TrimSpace(cfg.Git.PushPolicy), "every-commit") {
@@ -1541,9 +1560,13 @@ func checkPrePushFindingsHygiene(
 	}
 
 	if len(problems) > 0 {
+		status := checks.StatusFail
+		if findingsHygieneMode == "advisory" {
+			status = checks.StatusWarn
+		}
 		return checks.CheckResult{
 			Name:   "findings_hygiene",
-			Status: checks.StatusFail,
+			Status: status,
 			Detail: strings.Join(problems, " | "),
 		}
 	}
@@ -1614,6 +1637,9 @@ func runPrePushHook(
 	results = append(results, barCheck)
 	results = append(results, runTestsParityHookCheck(resolvedRepo, cfg))
 	results = append(results, checkPrePushFindingsHygiene(ctx, resolvedRepo, cfg, diffBase, caseInsensitive, selfRefPush, metaBySHA, updates, opts))
+	if wf := checkPrePushWorkflowState(ctx, resolvedRepo, gitTop, cfg, caseInsensitive, selfRefPush, metaBySHA, updates, opts); wf != nil {
+		results = append(results, *wf)
+	}
 	return results, nil
 }
 

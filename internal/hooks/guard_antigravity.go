@@ -871,6 +871,7 @@ func evaluateStopHook(
 	if canClearLatch && effectiveFormat == HookFormatAntigravity && isAntigravityNonLeadWorker(opts.Env, input.ConversationID, false) {
 		canClearLatch = false
 	}
+	syncWorkflowPlanConfirmStopLatch(resolvedRoot, cfg, opts, effectiveFormat, canClearLatch)
 	if canClearLatch {
 		resolveOpts := config.ResolveOptions{
 			HomeDir:  opts.HomeDir,

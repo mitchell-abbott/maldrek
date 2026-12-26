@@ -47,7 +47,7 @@ func buildSyntheticRepoFiles(t *testing.T) map[string]string {
 		fmt.Fprintf(&cfgDoc, "| `%s` | `val` |\n", leaf)
 	}
 	cfgDoc.WriteString("\n")
-	for _, sec := range []string{"git", "hygiene", "bar", "docs", "tests", "specialists", "simplify", "projectless"} {
+	for _, sec := range []string{"git", "hygiene", "bar", "docs", "tests", "workflow", "specialists", "simplify", "projectless"} {
 		fmt.Fprintf(&cfgDoc, "#### `[stewardkit.%s]`\n\n| Key | Type |\n| --- | --- |\n", sec)
 		for _, leaf := range bySection[sec] {
 			fmt.Fprintf(&cfgDoc, "| `%s` | `val` |\n", leaf)
@@ -99,9 +99,13 @@ func buildSyntheticRepoFiles(t *testing.T) map[string]string {
 		fmt.Fprintf(&initSkill, "`%s`", grp)
 	}
 	initSkill.WriteString("\n\nLocal allowlist: ")
-	initSkill.WriteString("`orchestration_mode`, `recommended_specialist_catalog`, `git.push_policy`, ")
-	initSkill.WriteString("`docs.{timezone,clock_format}`, `hygiene.{min_free_disk_gb,disk_check_path,allow_overnight_loops,allow_agent_allow_once}`, ")
-	initSkill.WriteString("`specialists.{model_routing,coordinator_model_routing,tier_map}`.\n")
+	initSkill.WriteString("`orchestration_mode`, `require_specialist_skills`, `recommended_specialist_catalog`, `git.push_policy`, ")
+	initSkill.WriteString("`docs.{timezone,clock_format}`, `hygiene.{min_free_disk_gb,disk_check_path,max_followups_before_checkin,allow_overnight_loops,allow_agent_allow_once}`, ")
+	initSkill.WriteString("`workflow.{state_machine,plan_confirmation,sweep_gate,independent_triage,fix_verify_mode,siblings_checked_mode,findings_hygiene_mode,non_convergence_mode,triage_architect_trigger}`, ")
+	initSkill.WriteString("`specialists.{tailor_missing,min_match_score,ttl_days,installed_stale_days,model_routing,coordinator_model_routing,tier_map}`, ")
+	initSkill.WriteString("`specialists.{architect_handoff,require_explicit_model,model_floor_enforcement,architect_provenance,coordinator_ack_pause,subagent_authority_enforcement}`, ")
+	initSkill.WriteString("`simplify.{auto_sweep,dedup_prescreen,min_lines,test_min_lines,min_tokens,ignore_globs}`, ")
+	initSkill.WriteString("`bar.{security_audit,security_audit_mode,performance_audit,performance_audit_mode,verifier_audit_mode,release_audit_mode}`.\n")
 
 	// 3. README.md
 	var readme strings.Builder
@@ -352,13 +356,14 @@ func TestCheckDocsParity_ConfigSchemaAndAllowlistDrift(t *testing.T) {
 		{
 			name: "missing_sectioned_key_even_when_duplicate_leaf_exists_in_other_section",
 			mutate: func(t *testing.T, files map[string]string) {
-				// Remove `ignore_globs` ONLY from `[stewardkit.simplify]`, leaving `tests.ignore_globs` intact.
+				// Remove `ignore_globs` from `[stewardkit.simplify]` and its local allowlist row, leaving `tests.ignore_globs` intact.
 				idx := strings.Index(files[fileConfigDoc], "#### `[stewardkit.simplify]`")
 				if idx < 0 {
 					t.Fatal("missing simplify section in fixture")
 				}
 				head := files[fileConfigDoc][:idx]
 				tail := strings.Replace(files[fileConfigDoc][idx:], "| `ignore_globs` | `val` |\n", "", 1)
+				tail = strings.Replace(tail, "| `[stewardkit.simplify]` | `ignore_globs` |\n", "", 1)
 				files[fileConfigDoc] = head + tail
 			},
 			wantFile:   fileConfigDoc,
@@ -393,8 +398,8 @@ func TestCheckDocsParity_ConfigSchemaAndAllowlistDrift(t *testing.T) {
 			mutate: func(_ *testing.T, files map[string]string) {
 				files[fileStewardInitSkill] = strings.ReplaceAll(
 					files[fileStewardInitSkill],
-					"specialists.{model_routing,coordinator_model_routing,tier_map}",
-					"specialists.{coordinator_model_routing,tier_map}",
+					"model_routing,coordinator_model_routing,tier_map",
+					"coordinator_model_routing,tier_map",
 				)
 			},
 			wantFile:   fileStewardInitSkill,
@@ -404,6 +409,7 @@ func TestCheckDocsParity_ConfigSchemaAndAllowlistDrift(t *testing.T) {
 			name: "missing_bar_verifier_audit_mode_in_configuration_md",
 			mutate: func(_ *testing.T, files map[string]string) {
 				files[fileConfigDoc] = strings.Replace(files[fileConfigDoc], "| `verifier_audit_mode` | `val` |\n", "", 1)
+				files[fileConfigDoc] = strings.Replace(files[fileConfigDoc], "| `[stewardkit.bar]` | `verifier_audit_mode` |\n", "", 1)
 			},
 			wantFile:   fileConfigDoc,
 			wantSymbol: "bar.verifier_audit_mode",
@@ -420,6 +426,7 @@ func TestCheckDocsParity_ConfigSchemaAndAllowlistDrift(t *testing.T) {
 			name: "missing_specialists_architect_handoff_in_configuration_md",
 			mutate: func(_ *testing.T, files map[string]string) {
 				files[fileConfigDoc] = strings.Replace(files[fileConfigDoc], "| `architect_handoff` | `val` |\n", "", 1)
+				files[fileConfigDoc] = strings.Replace(files[fileConfigDoc], "| `[stewardkit.specialists]` | `architect_handoff` |\n", "", 1)
 			},
 			wantFile:   fileConfigDoc,
 			wantSymbol: "specialists.architect_handoff",
@@ -465,14 +472,30 @@ func TestCheckDocsParity_SpecialistRoutingInventoryCounts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("collectLocalAllowlistKeys: %v", err)
 	}
-	if len(localKeys) != 12 {
-		t.Errorf("collectLocalAllowlistKeys() len = %d, want 12: %v", len(localKeys), localKeys)
+	if len(localKeys) != 45 {
+		t.Errorf("collectLocalAllowlistKeys() len = %d, want 45: %v", len(localKeys), localKeys)
 	}
 	for _, want := range []string{
 		"hygiene.allow_agent_allow_once",
+		"workflow.state_machine",
+		"workflow.plan_confirmation",
+		"workflow.sweep_gate",
+		"workflow.independent_triage",
+		"workflow.fix_verify_mode",
+		"workflow.siblings_checked_mode",
+		"workflow.findings_hygiene_mode",
+		"workflow.non_convergence_mode",
+		"workflow.triage_architect_trigger",
 		"specialists.model_routing",
 		"specialists.coordinator_model_routing",
 		"specialists.tier_map",
+		"specialists.require_explicit_model",
+		"specialists.model_floor_enforcement",
+		"specialists.architect_provenance",
+		"specialists.coordinator_ack_pause",
+		"specialists.subagent_authority_enforcement",
+		"simplify.auto_sweep",
+		"bar.verifier_audit_mode",
 	} {
 		if !slices.Contains(localKeys, want) {
 			t.Errorf("collectLocalAllowlistKeys() missing %q", want)
@@ -480,14 +503,28 @@ func TestCheckDocsParity_SpecialistRoutingInventoryCounts(t *testing.T) {
 	}
 
 	schemaKeys := collectAllConfigSchemaKeys()
-	if len(schemaKeys) != 66 {
-		t.Errorf("collectAllConfigSchemaKeys() len = %d, want 66: %v", len(schemaKeys), schemaKeys)
+	if len(schemaKeys) != 80 {
+		t.Errorf("collectAllConfigSchemaKeys() len = %d, want 80: %v", len(schemaKeys), schemaKeys)
 	}
 	for _, want := range []string{
+		"workflow.state_machine",
+		"workflow.plan_confirmation",
+		"workflow.sweep_gate",
+		"workflow.independent_triage",
+		"workflow.fix_verify_mode",
+		"workflow.siblings_checked_mode",
+		"workflow.findings_hygiene_mode",
+		"workflow.non_convergence_mode",
+		"workflow.triage_architect_trigger",
 		"specialists.model_routing",
 		"specialists.coordinator_model_routing",
 		"specialists.tier_map",
 		"specialists.architect_handoff",
+		"specialists.require_explicit_model",
+		"specialists.model_floor_enforcement",
+		"specialists.architect_provenance",
+		"specialists.coordinator_ack_pause",
+		"specialists.subagent_authority_enforcement",
 		"bar.verifier_audit_mode",
 		"bar.verifier_audit_paths",
 		"bar.release_audit_mode",
@@ -503,11 +540,13 @@ func TestCheckDocsParity_SpecialistRoutingInventoryCounts(t *testing.T) {
 	}
 
 	topGroups, allPaths := collectCLICommands()
-	if len(topGroups) != 18 {
-		t.Errorf("collectCLICommands() topGroups len = %d, want 18: %v", len(topGroups), topGroups)
+	if len(topGroups) != 19 {
+		t.Errorf("collectCLICommands() topGroups len = %d, want 19: %v", len(topGroups), topGroups)
 	}
-	if !slices.Contains(topGroups, "spec") {
-		t.Errorf("collectCLICommands() topGroups missing \"spec\": %v", topGroups)
+	for _, grp := range []string{"spec", "workflow"} {
+		if !slices.Contains(topGroups, grp) {
+			t.Errorf("collectCLICommands() topGroups missing %q: %v", grp, topGroups)
+		}
 	}
 	for _, want := range []string{
 		"skills blueprints",
@@ -517,6 +556,16 @@ func TestCheckDocsParity_SpecialistRoutingInventoryCounts(t *testing.T) {
 		"spec validate",
 		"spec show",
 		"spec clear",
+		"workflow",
+		"workflow init",
+		"workflow plan",
+		"workflow confirm",
+		"workflow status",
+		"workflow advance",
+		"workflow task add",
+		"workflow task record",
+		"workflow task remove",
+		"workflow reset",
 	} {
 		if !slices.Contains(allPaths, want) {
 			t.Errorf("collectCLICommands() missing %q", want)

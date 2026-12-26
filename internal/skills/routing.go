@@ -1647,7 +1647,7 @@ func MatchSkillsForDomains(
 		if err != nil {
 			return DiffSkillRouting{}, err
 		}
-		enrichDomainMatchMetadata(&outcome.match, filteredTierMap, opts.Harnesses)
+		enrichDomainMatchMetadataWithConfig(&outcome.match, policy.effectiveCfg, filteredTierMap, opts.Harnesses)
 		domainMatches = append(domainMatches, outcome.match)
 		hasDomain[dom.Domain] = true
 		if dom.Domain == "coordinator" {
@@ -1674,7 +1674,7 @@ func MatchSkillsForDomains(
 		if saErr != nil {
 			return DiffSkillRouting{}, saErr
 		}
-		enrichDomainMatchMetadata(&saMatch, filteredTierMap, opts.Harnesses)
+		enrichDomainMatchMetadataWithConfig(&saMatch, policy.effectiveCfg, filteredTierMap, opts.Harnesses)
 		domainMatches = append(domainMatches, saMatch)
 		if saInvalidRepo {
 			hasInvalidRepoSkill = true
@@ -1694,7 +1694,7 @@ func MatchSkillsForDomains(
 	if !strings.EqualFold(coordModelRouting, "off") && (coordBinding != nil || opts.IncludeCoordinator || opts.Config != nil) {
 		if coordBinding == nil && session.hasRepoRoot {
 			if probed, ok := session.probeExistingDomainReadOnly("coordinator"); ok {
-				enrichDomainMatchMetadata(&probed, filteredTierMap, opts.Harnesses)
+				enrichDomainMatchMetadataWithConfig(&probed, policy.effectiveCfg, filteredTierMap, opts.Harnesses)
 				coordBinding = &probed
 			}
 		}
@@ -1705,7 +1705,7 @@ func MatchSkillsForDomains(
 		if policy.effectiveCfg != nil && policy.effectiveCfg.Profile == "strict" {
 			signals.StrictProfile = true
 		}
-		rec := ComputeCoordinatorRecommendation(coordBinding, signals, filteredTierMap, opts.Harnesses)
+		rec := ComputeCoordinatorRecommendationWithConfig(coordBinding, signals, policy.effectiveCfg, filteredTierMap, opts.Harnesses)
 		coordRec = &rec
 	}
 
@@ -2188,8 +2188,8 @@ func MatchSkillsFromDiff(
 		ReleaseFiles:         relFiles,
 		IncludeCodeReview:    Bool(true),
 		IncludeGitWorkflow:   cfg.OrchestrationMode != "single-agent",
-		IncludeTriage:        cfg.OrchestrationMode != "single-agent" && cfg.Profile != "light",
-		IncludeCoordinator:   cfg.OrchestrationMode != "single-agent" && cfg.Profile != "light",
+		IncludeTriage:        cfg.OrchestrationMode != "single-agent" && cfg.Workflow.IndependentTriage,
+		IncludeCoordinator:   cfg.OrchestrationMode != "single-agent" && (cfg.Workflow.IndependentTriage || cfg.Workflow.StateMachine != "off" || cfg.Specialists.CoordinatorAckPause != "off"),
 		IncludeDebugger:      includeDebugger,
 		AutoDetectSupporting: true,
 		CoordinatorSignals: CoordinatorEscalationSignals{

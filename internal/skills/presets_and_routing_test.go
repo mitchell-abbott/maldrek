@@ -2036,3 +2036,141 @@ func TestAuditFixesVendorFrontmatterDuplicateTierAndPresetPhaseCoordinator(t *te
 		assertNoCrossPhaseDupes("design-to-build", resDTB.Phases)
 	})
 }
+
+func TestResolveEffectiveDomainFloorAndModelFloorEnforcement(t *testing.T) {
+	t.Parallel()
+
+	t.Run("resolve_effective_domain_floor_modes_and_user_override", func(t *testing.T) {
+		t.Parallel()
+
+		// 1. Default strict enforces blueprint floor (`flagship`/`high` for security-audit).
+		strictCfg, err := config.DefaultConfigForProfile("strict")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defFloor := ResolveEffectiveDomainFloor("security-audit", "antigravity", strictCfg)
+		if defFloor.EnforcementMode != "enforce" || defFloor.EffectiveMinTier != "flagship" || defFloor.EffectiveMinEffort != "high" || defFloor.UserDomainOverride {
+			t.Fatalf("unexpected default strict floor: %+v", defFloor)
+		}
+
+		// 2. User-defined tier_map.<h>.domains.<d> lowers effective floor & authorizes exact model.
+		overrideCfg, err := config.DefaultConfigForProfile("strict")
+		if err != nil {
+			t.Fatal(err)
+		}
+		overrideCfg.Specialists.TierMap = map[string]config.HarnessTierMap{
+			"antigravity": {
+				Standard: []string{"Custom Std Model (Medium)"},
+				Domains: map[string][]string{
+					"security-audit": {"Custom Std Model (Medium)"},
+				},
+			},
+		}
+		ovFloor := ResolveEffectiveDomainFloor("security-audit", "antigravity", overrideCfg)
+		if !ovFloor.UserDomainOverride || ovFloor.EffectiveMinTier != "standard" || ovFloor.EffectiveMinEffort != "medium" {
+			t.Fatalf("expected lowered effective floor standard/medium, got %+v", ovFloor)
+		}
+		if !ovFloor.IsAuthorizedModel("custom std model (medium)") || ovFloor.IsAuthorizedModel("Unlisted Model") {
+			t.Fatalf("IsAuthorizedModel mismatch for %+v", ovFloor.AuthorizedModels)
+		}
+
+		// 3. model_routing = "inherit" disables floor enforcement cleanly.
+		inheritCfg, err := config.DefaultConfigForProfile("strict")
+		if err != nil {
+			t.Fatal(err)
+		}
+		inheritCfg.Specialists.ModelRouting = "inherit"
+		inhFloor := ResolveEffectiveDomainFloor("security-audit", "", inheritCfg)
+		if inhFloor.EnforcementMode != "off" {
+			t.Fatalf("model_routing=inherit should yield off enforcement, got %+v", inhFloor)
+		}
+	})
+
+	t.Run("validate_and_sync_metadata_honor_model_floor_enforcement", func(t *testing.T) {
+		t.Parallel()
+		ctx := context.Background()
+		repo := t.TempDir()
+		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n\n[stewardkit.specialists]\nstorage = \"repo\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/floor\n\ngo 1.26.0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte("# Rules\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: t.TempDir(), DisableUser: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pkt, err := InspectRepoContext(ctx, repo, cfg, TailorContextOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lowSkill := makeRealisticUnslopSkill(
+			"security-audit", "lightweight", "low", "go.mod",
+			"Honor Hard Blockers.", "Validate all boundaries.",
+			pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash,
+			"2026-12-23T12:00:00Z",
+		)
+
+		// enforce -> validation error & sync auto-bump
+		enfRes, err := ValidateTailoredSkillContent(ctx, "security-audit/SKILL.md", lowSkill, ValidateTailoredOptions{
+			Domain: "security-audit", Config: cfg, Context: pkt,
+		})
+		if err != nil || enfRes.OK {
+			t.Fatalf("enforce mode should fail validation below floor: ok=%v err=%v errs=%+v", enfRes.OK, err, enfRes.Errors)
+		}
+		syncedEnf, changedEnf, bumpsEnf, warnsEnf, err := planFrontmatterMetadataSyncWithConfig("security-audit/SKILL.md", lowSkill, pkt.Fingerprint, cfg)
+		if err != nil || !changedEnf || len(bumpsEnf) == 0 || len(warnsEnf) != 0 || !strings.Contains(syncedEnf, "recommended_model_tier: flagship") {
+			t.Fatalf("enforce sync should auto-bump: changed=%v bumps=%v warns=%v err=%v", changedEnf, bumpsEnf, warnsEnf, err)
+		}
+
+		// advisory -> validation passes with warning & sync preserves value with warning
+		advCfg := *cfg
+		advCfg.Specialists.ModelFloorEnforcement = "advisory"
+		advRes, err := ValidateTailoredSkillContent(ctx, "security-audit/SKILL.md", lowSkill, ValidateTailoredOptions{
+			Domain: "security-audit", Config: &advCfg, Context: pkt,
+		})
+		if err != nil || !advRes.OK || len(advRes.Warnings) == 0 {
+			t.Fatalf("advisory mode should pass with warning: ok=%v warns=%+v errs=%+v err=%v", advRes.OK, advRes.Warnings, advRes.Errors, err)
+		}
+		_, changedAdv, bumpsAdv, warnsAdv, err := planFrontmatterMetadataSyncWithConfig("security-audit/SKILL.md", lowSkill, pkt.Fingerprint, &advCfg)
+		if err != nil || changedAdv || len(bumpsAdv) != 0 || len(warnsAdv) == 0 {
+			t.Fatalf("advisory sync should preserve value and warn: changed=%v bumps=%v warns=%v err=%v", changedAdv, bumpsAdv, warnsAdv, err)
+		}
+
+		// off -> validation passes without floor error/warning & sync preserves value silently
+		offCfg := *cfg
+		offCfg.Specialists.ModelFloorEnforcement = "off"
+		offRes, err := ValidateTailoredSkillContent(ctx, "security-audit/SKILL.md", lowSkill, ValidateTailoredOptions{
+			Domain: "security-audit", Config: &offCfg, Context: pkt,
+		})
+		if err != nil || !offRes.OK || len(offRes.Warnings) != 0 {
+			t.Fatalf("off mode should skip floor check silently: ok=%v warns=%+v errs=%+v err=%v", offRes.OK, offRes.Warnings, offRes.Errors, err)
+		}
+		_, changedOff, bumpsOff, warnsOff, err := planFrontmatterMetadataSyncWithConfig("security-audit/SKILL.md", lowSkill, pkt.Fingerprint, &offCfg)
+		if err != nil || changedOff || len(bumpsOff) != 0 || len(warnsOff) != 0 {
+			t.Fatalf("off sync should preserve value silently: changed=%v bumps=%v warns=%v err=%v", changedOff, bumpsOff, warnsOff, err)
+		}
+	})
+
+	t.Run("coordinator_recommendation_honors_model_floor_enforcement", func(t *testing.T) {
+		t.Parallel()
+		binding := &DomainSkillMatch{
+			Domain:               "coordinator",
+			RecommendedModelTier: "lightweight",
+			RecommendedEffort:    "low",
+		}
+		strictCfg, _ := config.DefaultConfigForProfile("strict")
+		enfRec := ComputeCoordinatorRecommendationWithConfig(binding, CoordinatorEscalationSignals{}, strictCfg, nil, nil)
+		if enfRec.Tier != "standard" || enfRec.Effort != "medium" {
+			t.Fatalf("enforce without override should keep coordinator floor standard/medium, got %+v", enfRec)
+		}
+		advCfg, _ := config.DefaultConfigForProfile("standard")
+		advRec := ComputeCoordinatorRecommendationWithConfig(binding, CoordinatorEscalationSignals{}, advCfg, nil, nil)
+		if advRec.Tier != "lightweight" || advRec.Effort != "low" {
+			t.Fatalf("advisory mode should honor skill tier/effort lightweight/low, got %+v", advRec)
+		}
+	})
+}

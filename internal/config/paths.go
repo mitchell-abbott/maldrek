@@ -221,7 +221,11 @@ func ExternalStateBase(opts ResolveOptions) (string, error) {
 }
 
 // ExternalStateDir computes the deterministic external state directory for a repo
-// in Global Mode. Never creates directories on read.
+// in Global Mode (and external per-branch stores such as specs/workflow/receipts).
+// Linked worktrees and `/swarm share` workers canonicalize via commondir to
+// <main-repo-root>/<repoSubpath> so shared state unifies across worktrees while
+// main repos, submodules (no commondir), and monorepo sub-projects stay isolated
+// and byte-identical to existing hashes. Never creates directories on read.
 func ExternalStateDir(repoRoot string, opts ResolveOptions) (string, error) {
 	stateBase, err := ExternalStateBase(opts)
 	if err != nil {
@@ -235,10 +239,11 @@ func ExternalStateDir(repoRoot string, opts ResolveOptions) (string, error) {
 	if err != nil {
 		return "", wrapConfigError(err, "unable to resolve repository root %s: %v", repoRoot, err)
 	}
-	sum := sha256.Sum256([]byte(filepath.ToSlash(resolvedRepo)))
+	canonicalRepo := canonicalExternalStateRepoPath(resolvedRepo)
+	sum := sha256.Sum256([]byte(filepath.ToSlash(canonicalRepo)))
 	digest := hex.EncodeToString(sum[:])[:12]
 
-	base := filepath.Base(resolvedRepo)
+	base := filepath.Base(canonicalRepo)
 	if base == string(os.PathSeparator) || base == "." {
 		base = ""
 	}
@@ -247,6 +252,25 @@ func ExternalStateDir(repoRoot string, opts ResolveOptions) (string, error) {
 		sanitized = "repo"
 	}
 	return fsutil.JoinPreservingRawSegments(stateBase, []string{"stewardkit", "repos", sanitized + "-" + digest}), nil
+}
+
+func canonicalExternalStateRepoPath(resolvedRepo string) string {
+	ctrl := gitutil.ResolveGitControlDirsPureFS(resolvedRepo)
+	if ctrl.GitCommonDir == "" || ctrl.GitRoot == "" {
+		return resolvedRepo
+	}
+	rel, err := filepath.Rel(ctrl.GitRoot, resolvedRepo)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return resolvedRepo
+	}
+	canonicalBase := ctrl.GitCommonDir
+	if filepath.Base(ctrl.GitCommonDir) == ".git" {
+		canonicalBase = filepath.Dir(ctrl.GitCommonDir)
+	}
+	if rel == "." {
+		return canonicalBase
+	}
+	return filepath.Join(canonicalBase, rel)
 }
 
 func expandExcludeEntry(entry, homeDir string) (string, bool) {

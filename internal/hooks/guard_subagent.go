@@ -186,6 +186,8 @@ var (
 		"--out":                            true,
 		"--pass":                           true,
 		"--pin-version":                    true,
+		"--plan":                           true,
+		"--plan-file":                      true,
 		"--preset":                         true,
 		"--prev-sha":                       true,
 		"--profile":                        true,
@@ -199,6 +201,7 @@ var (
 		"--severity-tally":                 true,
 		"--sibling-scope-note":             true,
 		"--siblings-checked":               true,
+		"--slot":                           true,
 		"--state-mode":                     true,
 		"--status":                         true,
 		"--step":                           true,
@@ -212,6 +215,7 @@ var (
 		"--tests-doc":                      true,
 		"--tier":                           true,
 		"--timezone":                       true,
+		"--title":                          true,
 		"--to":                             true,
 		"--triage":                         true,
 		"--ttl":                            true,
@@ -251,6 +255,9 @@ var (
 		"spec clear":           true,
 		"user-config backfill": true,
 		"user-config set-tier": true,
+		"workflow init":        true,
+		"workflow plan":        true,
+		"workflow advance":     true,
 	}
 )
 
@@ -1783,7 +1790,7 @@ func checkCoordinatorAckPending(
 	if strings.EqualFold(strings.TrimSpace(cfg.OrchestrationMode), "single-agent") {
 		return nil
 	}
-	if strings.EqualFold(strings.TrimSpace(cfg.Profile), "light") {
+	if effectiveCoordinatorAckPause(cfg) == "off" {
 		return nil
 	}
 	if !strings.EqualFold(strings.TrimSpace(cfg.Specialists.CoordinatorModelRouting), "advisory") {
@@ -1935,12 +1942,14 @@ func evaluateSingleWorkerModels(
 	bound subagentBoundResolution,
 	cfg *config.Config,
 ) (reqAllow *requiredAllowOnce, advisoryContext string, telemetry *resolvedWorkerModelTelemetry) {
-	minTier, minEffort := skills.DomainMinFloor(bound.boundDomain)
+	effFloor := skills.ResolveEffectiveDomainFloor(bound.boundDomain, effectiveFormat, cfg)
+	minTier, minEffort := effFloor.EffectiveMinTier, effFloor.EffectiveMinEffort
+	bpMinTier, bpMinEffort := skills.DomainMinFloor(bound.boundDomain)
 	recTier, recEffort := skills.DefaultModelRecommendation(bound.boundDomain)
-	if config.ModelTierMeetsFloor(bound.boundTier, minTier) {
+	if config.ModelTierMeetsFloor(bound.boundTier, bpMinTier) {
 		recTier = bound.boundTier
 	}
-	if config.EffortMeetsFloor(bound.boundEffort, minEffort) {
+	if config.EffortMeetsFloor(bound.boundEffort, bpMinEffort) {
 		recEffort = bound.boundEffort
 	}
 
@@ -1954,18 +1963,19 @@ func evaluateSingleWorkerModels(
 		minEffort,
 	)
 
-	profile := strings.ToLower(strings.TrimSpace(cfg.Profile))
 	activeHM, hasActiveTM := resolveActiveHarnessTierMap(effectiveFormat, cfg.Specialists.TierMap)
 	modelCapable := modelCapableSpawnTools[toolLower]
 	routingRecommended := strings.TrimSpace(cfg.Specialists.ModelRouting) == "" ||
 		strings.EqualFold(strings.TrimSpace(cfg.Specialists.ModelRouting), config.DefaultSpecialistsModelRouting)
-	enforceFloors := profile != "light" && routingRecommended
+	enforceFloors := effFloor.EnforcementMode == "enforce" && routingRecommended
+	emitFloorAdvisories := effFloor.EnforcementMode != "off" && routingRecommended
+	reqExplicitMode := effectiveRequireExplicitModel(cfg)
 
 	hasExplicitNonInherit := false
 	hasInheritOrEmpty := len(modelVals) == 0
 	var extraAdvisories []string
 	addAdvisory := func(msg string) {
-		if routingRecommended && msg != "" && !slices.Contains(extraAdvisories, msg) {
+		if emitFloorAdvisories && msg != "" && !slices.Contains(extraAdvisories, msg) {
 			extraAdvisories = append(extraAdvisories, msg)
 		}
 	}
@@ -2084,9 +2094,14 @@ func evaluateSingleWorkerModels(
 			tel.source = src
 		}
 
-		// Enforce minimum tier floor even when domainOverride == true (a .domains.<domain>
-		// override must never silently bypass a domain's minimum floor).
-		if enforceFloors && maxTier != "" && !config.ModelTierMeetsFloor(maxTier, minTier) {
+		// User-Defined Model/Effort Override Sovereignty: any model explicitly listed
+		// in agent-immutable specialists.tier_map.<h>.domains.<domain> is unconditionally
+		// user-authorized across spawns, stamps, and provenance checks.
+		userAuthorized := effFloor.IsAuthorizedModel(reqModel)
+
+		// Enforce minimum tier floor for non-user-authorized models (effective minTier
+		// already incorporates LowestDomainFloor when a .domains.<domain> override exists).
+		if enforceFloors && !userAuthorized && maxTier != "" && !config.ModelTierMeetsFloor(maxTier, minTier) {
 			return newModelBelowFloorDeny(resolvedRoot, fmt.Sprintf(
 				"model %q resolves to max tier %q in specialists.tier_map, below minimum floor %q for bound specialist domain %q (recommended: %s/%s); use a >= %s model",
 				prescreens.RedactSecretsInText(reqModel),
@@ -2099,9 +2114,9 @@ func evaluateSingleWorkerModels(
 			)), "", &tel
 		}
 
-		// Enforce minimum effort floor whenever the concrete model carries an explicit
-		// effort token (including .domains.<domain> overrides and unmapped models).
-		if enforceFloors && modelEffort != "" && !config.EffortMeetsFloor(modelEffort, minEffort) {
+		// Enforce minimum effort floor for non-user-authorized models carrying an
+		// explicit effort token.
+		if enforceFloors && !userAuthorized && modelEffort != "" && !config.EffortMeetsFloor(modelEffort, minEffort) {
 			return newModelBelowFloorDeny(resolvedRoot, fmt.Sprintf(
 				"model %q specifies effort %q, below minimum effort floor %q for bound specialist domain %q (recommended: %s/%s); use a >= %s effort model",
 				prescreens.RedactSecretsInText(reqModel),
@@ -2165,7 +2180,9 @@ func evaluateSingleWorkerModels(
 				tel.source = "inherit"
 			}
 		}
-		if enforceFloors && modelCapable && (profile == "strict" || (profile == "standard" && hasActiveTM)) {
+		blockInherit := routingRecommended && modelCapable &&
+			(reqExplicitMode == "always" || (reqExplicitMode == "with_tier_map" && hasActiveTM))
+		if blockInherit {
 			hint := fmt.Sprintf("blueprint default %s/%s (minimum floor: %s/%s)", recTier, recEffort, minTier, minEffort)
 			if hasActiveTM {
 				if allowed := formatAllowedTierMapModels(bound.boundDomain, minTier, activeHM); allowed != "" {
@@ -2176,9 +2193,9 @@ func evaluateSingleWorkerModels(
 				action: sweepreceipt.AllowActionModelInherit,
 				rule:   "model_inherit_blocked",
 				reason: fmt.Sprintf(
-					"subagent spawn blocked: explicit model is required for bound specialist domain %q under profile=%s with specialists.model_routing=\"recommended\" (%s); pass an explicit model, set personal/local specialists.model_routing=\"inherit\", or grant a single-use exception via '%s'",
+					"subagent spawn blocked: explicit model is required for bound specialist domain %q under specialists.require_explicit_model=%q with specialists.model_routing=\"recommended\" (%s); pass an explicit model, set personal/local specialists.model_routing=\"inherit\", or grant a single-use exception via '%s'",
 					safeDom,
-					prescreens.RedactSecretsInText(profile),
+					prescreens.RedactSecretsInText(reqExplicitMode),
 					hint,
 					formatAllowOnceCmd(resolvedRoot, sweepreceipt.AllowActionModelInherit),
 				),
@@ -2189,7 +2206,9 @@ func evaluateSingleWorkerModels(
 		}
 	}
 
-	if profile == "light" {
+	if effFloor.EnforcementMode == "off" && routingRecommended {
+		// Floor checks disabled by config; skip duplicate advisory emission.
+	} else if effFloor.EnforcementMode == "advisory" {
 		addAdvisory(advisory)
 	}
 
@@ -4282,7 +4301,7 @@ func checkSubagentTypeCompatibility(subagentTypes []string, boundDomain string, 
 	if cfg == nil || boundDomain == "" || len(subagentTypes) == 0 {
 		return nil
 	}
-	if !strings.EqualFold(strings.TrimSpace(cfg.Profile), "strict") && !cfg.RequireSpecialistSkills {
+	if effectiveSubagentAuthorityEnforcement(cfg) != "enforce" {
 		return nil
 	}
 	bp := skills.BlueprintForDomain(boundDomain)
@@ -4663,14 +4682,20 @@ func checkPreToolUseSubagentSpawn(
 					if isArchitectSpecCodingDomain(bound.boundDomain) && !isReadOnlyRuntimeSubagentType(u.runtimeTypes) {
 						unitTexts := append(slices.Clone(u.prompts), u.taskTexts...)
 						maybeCheckArchitectSpec(architectSpecEvalCodingSpawn, unitTexts)
+						if wfReq, wfAdv := checkPreToolUseWorkflowGateForSpawn(resolvedRoot, cfg, opts, nonGitGlobal, []string{bound.boundDomain}); wfReq != nil {
+							required = append(required, *wfReq)
+						} else {
+							appendAdvisory(wfAdv)
+						}
 					}
 				}
 			} else {
 				// Non-enforced binding (require_specialist_skills = false): allow unbound prompts
 				// cleanly, fail closed on exceeded skill path inspection budget, preserve Project
-				// Mode non-light explicit-skill subagent_domain_mismatch checks, and evaluate
-				// model floor/advisory + architect spec gates.
-				projectExplicitMismatch := cfg.Mode == config.ModeProject && !strings.EqualFold(strings.TrimSpace(cfg.Profile), "light")
+				// Mode explicit-skill subagent_domain_mismatch checks per subagent_authority_enforcement,
+				// and evaluate model floor/advisory + architect spec + workflow gates.
+				authMode := effectiveSubagentAuthorityEnforcement(cfg)
+				projectExplicitMismatch := cfg.Mode == config.ModeProject && authMode == "enforce"
 				if bound.skillCapExceeded {
 					required = append(required, requiredAllowOnce{
 						action: sweepreceipt.AllowActionAll,
@@ -4734,6 +4759,13 @@ func checkPreToolUseSubagentSpawn(
 					if mode, ok := classifyNonEnforcedSubagentArchitectSpecMode(bound.loadedDomains, u.types, u.runtimeTypes); ok {
 						unitTexts := append(slices.Clone(u.prompts), u.taskTexts...)
 						maybeCheckArchitectSpec(mode, unitTexts)
+						if mode == architectSpecEvalCodingSpawn {
+							if wfReq, wfAdv := checkPreToolUseWorkflowGateForSpawn(resolvedRoot, cfg, opts, nonGitGlobal, bound.loadedDomains); wfReq != nil {
+								required = append(required, *wfReq)
+							} else {
+								appendAdvisory(wfAdv)
+							}
+						}
 					}
 				}
 			}
@@ -5135,12 +5167,29 @@ func checkConfigAntiTamperTargets(
 			if !unres && resolvedTarget != "" {
 				normTarget = filepath.Clean(resolvedTarget)
 			}
+			if insideRoot && !unres && pathMatchesProtectedEntry(rel, config.ConfigFilename, caseInsensitive, opts.Platform) {
+				return denyGuardDecision(
+					mode,
+					event,
+					"git_hook_bypass",
+					`direct agent modification of shared repository config "`+config.ConfigFilename+`" is forbidden by StewardKit OD-2 anti-tamper policy`,
+				)
+			}
 			if insideRoot && !unres && pathMatchesProtectedEntry(rel, config.LocalConfigFilename, caseInsensitive, opts.Platform) {
 				return denyGuardDecision(
 					mode,
 					event,
 					"git_hook_bypass",
 					`direct agent modification of personal/local config "`+config.LocalConfigFilename+`" is forbidden by StewardKit anti-tamper policy`,
+				)
+			}
+			if lexRel, lexInside := lexicalPreToolUseRelPath(resolvedRoot, effectiveCwd, rawTarget, tildeHome, opts.Platform); lexInside &&
+				pathMatchesProtectedEntry(lexRel, config.ConfigFilename, caseInsensitive, opts.Platform) {
+				return denyGuardDecision(
+					mode,
+					event,
+					"git_hook_bypass",
+					`direct agent modification of shared repository config "`+config.ConfigFilename+`" is forbidden by StewardKit OD-2 anti-tamper policy`,
 				)
 			}
 			if lexRel, lexInside := lexicalPreToolUseRelPath(resolvedRoot, effectiveCwd, rawTarget, tildeHome, opts.Platform); lexInside &&
@@ -5243,22 +5292,23 @@ func parseEveryCommitPRDeliveryCommand(args []string) (isDelivery bool, baseRef 
 	return true, baseRef
 }
 
-func checkEveryCommitPRReceipt(
+func checkEveryCommitPRReceiptWithAdvisory(
 	ctx context.Context,
 	shellCmds []parsedShellCmd,
 	resolvedRoot string,
 	cfg *config.Config,
 	opts GuardOptions,
 	nonGitGlobal bool,
-) []requiredAllowOnce {
+) ([]requiredAllowOnce, string) {
 	if nonGitGlobal || resolvedRoot == "" || cfg == nil {
-		return nil
+		return nil, ""
 	}
-	if strings.EqualFold(strings.TrimSpace(cfg.Profile), "light") {
-		return nil
+	wf := effectiveWorkflowConfig(cfg)
+	if wf.SweepGate == "off" {
+		return nil, ""
 	}
 	if !strings.EqualFold(strings.TrimSpace(cfg.Git.PushPolicy), "every-commit") {
-		return nil
+		return nil, ""
 	}
 	hasDeliveryPR := false
 	baseRef := ""
@@ -5273,7 +5323,7 @@ func checkEveryCommitPRReceipt(
 		}
 	}
 	if !hasDeliveryPR {
-		return nil
+		return nil, ""
 	}
 	if baseRef == "" {
 		if opts.Env != nil {
@@ -5289,14 +5339,29 @@ func checkEveryCommitPRReceipt(
 		Env:      opts.Env,
 		Platform: opts.Platform,
 	})
-	if err == nil && vRes != nil && vRes.OK {
-		return nil
+	liveTreeHash := ""
+	if vRes != nil {
+		liveTreeHash = vRes.NonExemptTreeHash
 	}
-	detail := "sweep receipt is missing or unclean"
+	var problems []string
 	if err != nil {
-		detail = prescreens.RedactSecretsInText(err.Error())
-	} else if vRes != nil && len(vRes.Issues) > 0 {
-		detail = strings.Join(prescreens.RedactStringSlice(vRes.Issues), "; ")
+		problems = append(problems, prescreens.RedactSecretsInText(err.Error()))
+	} else if vRes == nil || !vRes.OK {
+		if vRes != nil && len(vRes.Issues) > 0 {
+			problems = append(problems, strings.Join(prescreens.RedactStringSlice(vRes.Issues), "; "))
+		} else {
+			problems = append(problems, "sweep receipt is missing or unclean")
+		}
+	}
+	if wfOK, wfDetail := checkWorkflowDeliveryGate(resolvedRoot, "", liveTreeHash, cfg, opts); !wfOK && wfDetail != "" {
+		problems = append(problems, wfDetail)
+	}
+	if len(problems) == 0 {
+		return nil, ""
+	}
+	detail := strings.Join(problems, " | ")
+	if wf.SweepGate == "advisory" {
+		return nil, "PR delivery sweep advisory (push_policy=every-commit): " + detail
 	}
 	return []requiredAllowOnce{{
 		action: sweepreceipt.AllowActionGitMutate,
@@ -5306,7 +5371,19 @@ func checkEveryCommitPRReceipt(
 			detail,
 			formatAllowOnceCmd(resolvedRoot, sweepreceipt.AllowActionGitMutate),
 		),
-	}}
+	}}, ""
+}
+
+func checkEveryCommitPRReceipt(
+	ctx context.Context,
+	shellCmds []parsedShellCmd,
+	resolvedRoot string,
+	cfg *config.Config,
+	opts GuardOptions,
+	nonGitGlobal bool,
+) []requiredAllowOnce {
+	reqs, _ := checkEveryCommitPRReceiptWithAdvisory(ctx, shellCmds, resolvedRoot, cfg, opts, nonGitGlobal)
+	return reqs
 }
 
 func isCanonicalCodeFile(rel string) bool {
@@ -5488,42 +5565,24 @@ func sanitizeGuardAdvisoryInline(s string) string {
 }
 
 func resolveBranchPureFS(resolvedRoot string) (gitRoot, branch string) {
-	gitTop := gitutil.FindGitRootPureFS(resolvedRoot)
-	if strings.TrimSpace(gitTop) == "" {
+	gitRoots := gitutil.ResolveGitControlDirsPureFS(resolvedRoot)
+	if strings.TrimSpace(gitRoots.GitRoot) == "" || strings.TrimSpace(gitRoots.GitDir) == "" {
 		return "", ""
 	}
-	gitRoots := resolveGuardGitControlRoots(gitTop)
-	if strings.TrimSpace(gitRoots.gitRoot) == "" {
-		return "", ""
-	}
-	var (
-		headLine string
-		ok       bool
-	)
-	if gitRoots.gitDir == "" {
-		raw, err := fsutil.ReadRegularUTF8InRoot(gitRoots.gitRoot, ".git/HEAD", maxGitPointerFileBytes)
-		if err != nil {
-			return gitRoots.gitRoot, ""
-		}
-		line, _, _ := strings.Cut(raw, "\n")
-		headLine = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
-		ok = true
-	} else {
-		headLine, ok = readBoundedGitPointerLine(gitRoots.gitDir, "HEAD")
-	}
+	headLine, ok := gitutil.ReadBoundedGitPointerLine(gitRoots.GitDir, "HEAD")
 	if !ok || len(headLine) < 4 || !strings.EqualFold(headLine[:4], "ref:") {
-		return gitRoots.gitRoot, ""
+		return gitRoots.GitRoot, ""
 	}
 	target := strings.TrimLeft(headLine[4:], " \t")
 	const headsPrefix = "refs/heads/"
 	if !strings.HasPrefix(target, headsPrefix) {
-		return gitRoots.gitRoot, ""
+		return gitRoots.GitRoot, ""
 	}
 	branchName := strings.TrimRight(target[len(headsPrefix):], " \t")
 	if branchName == "" || gitutil.ValidateGitRef(branchName) != nil {
-		return gitRoots.gitRoot, ""
+		return gitRoots.GitRoot, ""
 	}
-	return gitRoots.gitRoot, branchName
+	return gitRoots.GitRoot, branchName
 }
 
 func isNonDocCodeOrConfigPath(rel string) bool {
@@ -5680,8 +5739,7 @@ func isArchitectSpecGateActive(resolvedRoot string, cfg *config.Config, nonGitGl
 	if cfg == nil || cfg.Mode == config.ModeExcluded || nonGitGlobal || resolvedRoot == "" {
 		return false, "off"
 	}
-	if strings.EqualFold(strings.TrimSpace(cfg.Profile), "light") ||
-		strings.EqualFold(strings.TrimSpace(cfg.OrchestrationMode), "single-agent") {
+	if strings.EqualFold(strings.TrimSpace(cfg.OrchestrationMode), "single-agent") {
 		return false, "off"
 	}
 	archHandoff := resolveEffectiveArchitectHandoff(cfg)
@@ -5898,6 +5956,7 @@ func checkPreToolUseSubagentMessage(
 	}
 
 	var required []requiredAllowOnce
+	var wfAdvisory string
 	if blockedNewActive {
 		if blockedHits := matchSubagentBlockedNewPaths(scanTexts, resolvedRoot, effectiveCwd, cfg.Bar.BlockedNewGlobs, opts); len(blockedHits) > 0 {
 			required = append(required, requiredAllowOnce{
@@ -5912,32 +5971,51 @@ func checkPreToolUseSubagentMessage(
 		}
 	}
 
+	var msgDomains []string
+	hasMsgSkillCandidate := false
+	if len(scanTexts) > 0 {
+		for _, t := range scanTexts {
+			if lastSkillMDSuffixEnd(t) >= 0 {
+				hasMsgSkillCandidate = true
+				break
+			}
+		}
+		if hasMsgSkillCandidate {
+			resolver := newSubagentSkillResolver(resolvedRoot, cfg, opts)
+			bound := resolver.resolveBoundInfo(ctx, prompts, taskTexts)
+			resolver.close()
+			if bound.invalidSkillReason == "" && bound.unsafeSkillReason == "" && !bound.skillCapExceeded && len(bound.loadedDomains) > 0 {
+				msgDomains = bound.loadedDomains
+			}
+		}
+	}
+
+	if len(scanTexts) > 0 {
+		domainsForWF := msgDomains
+		if len(domainsForWF) == 0 && !hasMsgSkillCandidate {
+			domainsForWF = []string{"backend"}
+		}
+		if wfReq, wfAdv := checkPreToolUseWorkflowGateForMessage(resolvedRoot, cfg, opts, nonGitGlobal, domainsForWF); wfReq != nil {
+			required = append(required, *wfReq)
+		} else {
+			wfAdvisory = wfAdv
+		}
+	}
+
 	if archActive && len(scanTexts) > 0 {
 		archBranch, archHasSpec, archSpecErr := checkArchitectSpecState(resolvedRoot, cfg, opts)
 		if !archHasSpec || archSpecErr != nil {
 			skipSpecForNonCoding := false
-			hasSkillCandidate := false
-			for _, t := range scanTexts {
-				if lastSkillMDSuffixEnd(t) >= 0 {
-					hasSkillCandidate = true
-					break
+			if len(msgDomains) > 0 {
+				hasCodingDomain := false
+				for _, dom := range msgDomains {
+					if isArchitectSpecCodingDomain(dom) {
+						hasCodingDomain = true
+						break
+					}
 				}
-			}
-			if hasSkillCandidate {
-				resolver := newSubagentSkillResolver(resolvedRoot, cfg, opts)
-				bound := resolver.resolveBoundInfo(ctx, prompts, taskTexts)
-				resolver.close()
-				if bound.invalidSkillReason == "" && bound.unsafeSkillReason == "" && !bound.skillCapExceeded && len(bound.loadedDomains) > 0 {
-					hasCodingDomain := false
-					for _, dom := range bound.loadedDomains {
-						if isArchitectSpecCodingDomain(dom) {
-							hasCodingDomain = true
-							break
-						}
-					}
-					if !hasCodingDomain {
-						skipSpecForNonCoding = true
-					}
+				if !hasCodingDomain {
+					skipSpecForNonCoding = true
 				}
 			}
 			if !skipSpecForNonCoding {
@@ -5952,7 +6030,7 @@ func checkPreToolUseSubagentMessage(
 	}
 
 	if len(required) == 0 {
-		return allowGuardDecision(cfg.Mode, event, "", "", false), nil
+		return allowGuardDecision(cfg.Mode, event, "", wfAdvisory, false), nil
 	}
 	return resolveRequiredAllowOnce(ctx, resolvedRoot, effectiveCwd, cfg, event, input, opts, required, "grant")
 }
@@ -6019,7 +6097,7 @@ func checkSubagentExecutionWriteAuthority(
 	if agentType == "" || nonGitGlobal || resolvedRoot == "" || cfg == nil {
 		return nil
 	}
-	if !strings.EqualFold(strings.TrimSpace(cfg.Profile), "strict") && !cfg.RequireSpecialistSkills {
+	if effectiveSubagentAuthorityEnforcement(cfg) != "enforce" {
 		return nil
 	}
 

@@ -11,7 +11,7 @@ description: >-
 
 ## When to use
 
-Use during planning, coding, sweeps, triage, and doc/test updates to separate findings from nits and align docs with behavior. Read `.stewardkit.toml` first (`bar`, `docs` paths, and `tests` stay locked to shared config).
+Use during planning, coding, sweeps, triage, and doc/test updates to separate findings from nits and align docs with behavior. Read `.stewardkit.toml` first (the 33 repo-locked keys—including `[stewardkit.tests]`, doc paths, and 11 `bar.*` keys—stay locked to shared config; zero 4th config tier).
 - **Global Mode (no `.stewardkit.toml`):** Treat the user's request/ticket + existing repo README/docs as intent, skip `docs/tests.md` parity, run `stewardkit check-bar` or `check-tests --doc-readers-only` across all 27 supported languages, and log nits in chat or external state dir (never in-repo).
 
 Related: `steward-init`, `steward-orchestrate`, `steward-sweep`, `steward-simplify`.

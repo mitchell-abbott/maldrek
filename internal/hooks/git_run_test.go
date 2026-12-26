@@ -1267,13 +1267,15 @@ func TestPreCommitAutoFixVerifyReceiptProfiles(t *testing.T) {
 				if fv.Status != checks.StatusFail || !res.Blocked {
 					t.Fatalf("strict auto fix_verify_receipt = (%+v, blocked=%v), want FAIL+blocked", fv, res.Blocked)
 				}
-				// Explicit owner skip override passes.
+				// Explicit owner skip override passes (disable state_machine to isolate fix_verify_receipt).
 				skipEnv := make(map[string]string, len(env)+1)
 				for k, v := range env {
 					skipEnv[k] = v
 				}
 				skipEnv["STEWARDKIT_SKIP_FIX_VERIFY"] = "1"
-				resSkip, err := RunGitHook(ctx, repo, "pre-commit", nil, nil, GitHookOptions{HomeDir: home, Env: skipEnv})
+				skipCfg := *cfg
+				skipCfg.Workflow.StateMachine = "off"
+				resSkip, err := RunGitHook(ctx, repo, "pre-commit", nil, nil, GitHookOptions{HomeDir: home, Env: skipEnv, Config: &skipCfg})
 				if err != nil || resSkip.Blocked {
 					t.Fatalf("strict + STEWARDKIT_SKIP_FIX_VERIFY=1 = (%+v, %v), want unblocked", resSkip, err)
 				}
@@ -1282,11 +1284,11 @@ func TestPreCommitAutoFixVerifyReceiptProfiles(t *testing.T) {
 				if _, err := sweepreceipt.StampPass(ctx, repo, sweepreceipt.StampOptions{
 					BaseRef: "main", Pass: sweepreceipt.PassFixVerify, PreCommit: true,
 					AgentID: "triager-2", LoadedSkill: "triage", ModelTier: "flagship", Effort: "high",
-					Findings: 0, SeverityTally: "0/0/0/0", SiblingsChecked: &fvSibs, HomeDir: home, Config: cfg, Env: env,
+					Findings: 0, SeverityTally: "0/0/0/0", SiblingsChecked: &fvSibs, HomeDir: home, Config: &skipCfg, Env: env,
 				}); err != nil {
 					t.Fatalf("StampPass fix-verify: %v", err)
 				}
-				resClean, err := RunGitHook(ctx, repo, "pre-commit", nil, nil, GitHookOptions{HomeDir: home, Env: env})
+				resClean, err := RunGitHook(ctx, repo, "pre-commit", nil, nil, GitHookOptions{HomeDir: home, Env: env, Config: &skipCfg})
 				if err != nil || resClean.Blocked {
 					t.Fatalf("strict after fix-verify stamp = (%+v, %v), want unblocked", resClean, err)
 				}

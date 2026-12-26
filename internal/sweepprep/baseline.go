@@ -813,7 +813,7 @@ func enrichBaselineChunksAndAudits(
 				IncludeCodeReview:    skills.Bool(true),
 				IncludeGitWorkflow:   false,
 				IncludeTriage:        false,
-				IncludeCoordinator:   cfg.OrchestrationMode != "single-agent" && cfg.Profile != "light",
+				IncludeCoordinator:   shouldIncludeCoordinator(cfg),
 				CoordinatorSignals: skills.CoordinatorEscalationSignals{
 					IsBaseline:            len(rawChunks) > 1,
 					SecurityAuditRequired: chunkSecRequired,
@@ -1054,6 +1054,7 @@ func PrepareBaselineSweep(ctx context.Context, repoRoot string, opts BaselineOpt
 	bundleMarkdown := RenderBaselineBundle(BaselineRenderInput{
 		Mode:                     cfg.Mode,
 		Profile:                  cfg.Profile,
+		IndependentTriage:        boolPtr(cfg.Workflow.IndependentTriage),
 		Branch:                   gitChecks.branch,
 		HeadSHA:                  gitChecks.headSHA,
 		Dirty:                    gitChecks.dirty,

@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"os"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -2658,9 +2657,9 @@ func isStewardkitUserConfigTamper(parsed parsedStewardkitCmd) (bool, string) {
 	switch sub := strings.ToLower(parsed.positionals[1]); sub {
 	case "init":
 		return true, "modifying user-level StewardKit policy via 'stewardkit user-config init' is forbidden for agent sessions (never weaken global workflow guardrails)"
-	case "backfill":
+	case "backfill", "set-tier":
 		if !parsed.dryRun {
-			return true, fmt.Sprintf("modifying user-level StewardKit policy via 'stewardkit user-config %s' is forbidden for agent sessions (never weaken global workflow guardrails)", sub)
+			return true, fmt.Sprintf("modifying user-level StewardKit policy via 'stewardkit user-config %s' is forbidden for agent sessions (OD-2 anti-tamper policy)", sub)
 		}
 	}
 	return false, ""
@@ -2678,6 +2677,8 @@ func isStewardkitGuardrailTamper(args []string) (bool, string) {
 		}
 	case "user-config":
 		return isStewardkitUserConfigTamper(parsed)
+	case "workflow":
+		return isStewardkitWorkflowTamper(parsed)
 	case "install-global":
 		if parsed.uninstall && !parsed.dryRun {
 			return true, "uninstalling global StewardKit hooks and workflow rules via 'stewardkit install-global --uninstall' is forbidden for agent sessions (never bypass workflow guardrails)"
@@ -2963,6 +2964,7 @@ var stewardkitSubcmdClassifiers = map[string]stewardkitSubcmdClassifier{
 	"findings":    classifyStewardkitFindings,
 	"nits":        classifyStewardkitNits,
 	"user-config": classifyStewardkitUserConfig,
+	"workflow":    classifyStewardkitWorkflow,
 }
 
 func stewardkitSupportsDryRun(positionals []string) bool {
@@ -3083,78 +3085,13 @@ func isDotGitRelPath(rel string) bool {
 	return false
 }
 
-const maxGitPointerFileBytes = 4096
-
-type guardGitControlRoots struct {
-	gitRoot      string
-	gitDir       string
-	gitCommonDir string
-}
-
-func readBoundedGitPointerLine(dir, fileName string) (string, bool) {
-	if dir == "" || fileName == "" {
-		return "", false
-	}
-	rootHandle, err := os.OpenRoot(dir)
-	if err != nil {
-		return "", false
-	}
-	defer rootHandle.Close()
-
-	info, err := rootHandle.Lstat(fileName)
-	if err != nil || fsutil.IsInfoSymlinkOrJunction(info) || !info.Mode().IsRegular() {
-		return "", false
-	}
-	content, err := fsutil.ReadRegularUTF8InOpenRoot(rootHandle, fileName, filepath.Join(dir, fileName), maxGitPointerFileBytes)
-	if err != nil {
-		return "", false
-	}
-	line, _, _ := strings.Cut(content, "\n")
-	return strings.TrimSpace(strings.TrimSuffix(line, "\r")), true
-}
-
-func resolveGitPointerDir(baseDir, rawTarget string) string {
-	trimmed := strings.TrimSpace(rawTarget)
-	if trimmed == "" || strings.ContainsRune(trimmed, 0) {
-		return ""
-	}
-	joined := trimmed
-	if !filepath.IsAbs(joined) && !fsutil.IsAnchoredPath(joined) {
-		joined = fsutil.JoinPreservingRaw(baseDir, joined)
-	}
-	if resolved, err := fsutil.ResolvePathStrictCycles(joined); err == nil && resolved != "" {
-		return resolved
-	}
-	return filepath.Clean(joined)
-}
-
-func resolveGuardGitControlRoots(gitRoot string) guardGitControlRoots {
-	if gitRoot == "" {
-		return guardGitControlRoots{}
-	}
-	resolvedGitRoot := filepath.Clean(gitRoot)
-	if r, err := fsutil.ResolvePathStrictCycles(gitRoot); err == nil && r != "" {
-		resolvedGitRoot = r
-	}
-	roots := guardGitControlRoots{gitRoot: resolvedGitRoot}
-	line, ok := readBoundedGitPointerLine(resolvedGitRoot, ".git")
-	if !ok || len(line) < 7 || !strings.EqualFold(line[:7], "gitdir:") {
-		return roots
-	}
-	roots.gitDir = resolveGitPointerDir(resolvedGitRoot, line[7:])
-	if roots.gitDir != "" {
-		if commonLine, ok := readBoundedGitPointerLine(roots.gitDir, "commondir"); ok && commonLine != "" {
-			roots.gitCommonDir = resolveGitPointerDir(roots.gitDir, commonLine)
-		}
-	}
-	return roots
-}
+type guardGitControlRoots = gitutil.GitControlDirs
 
 func simWinTargetHitsGitControlRoots(rawTarget, baseDir, tildeHome, platform string, gitRoots guardGitControlRoots) bool {
 	if !isWinPlatform(platform) || runtime.GOOS == "windows" {
 		return false
 	}
-	for _, root := range []string{gitRoots.gitDir, gitRoots.gitCommonDir} {
+	for _, root := range []string{gitRoots.GitDir, gitRoots.GitCommonDir} {
 		if root == "" {
 			continue
 		}
@@ -3169,12 +3106,12 @@ func targetHitsGitControlRoots(resolvedTarget, rawTarget, baseDir, resolvedRoot,
 	if resolvedTarget == "" {
 		return simWinTargetHitsGitControlRoots(rawTarget, baseDir, tildeHome, platform, gitRoots)
 	}
-	if gitRoots.gitRoot != "" && gitRoots.gitRoot != resolvedRoot {
-		if rel, inside := containmentRelativePath(gitRoots.gitRoot, resolvedTarget, platform); inside && isDotGitRelPath(rel) {
+	if gitRoots.GitRoot != "" && gitRoots.GitRoot != resolvedRoot {
+		if rel, inside := containmentRelativePath(gitRoots.GitRoot, resolvedTarget, platform); inside && isDotGitRelPath(rel) {
 			return true
 		}
 	}
-	for _, root := range []string{gitRoots.gitDir, gitRoots.gitCommonDir} {
+	for _, root := range []string{gitRoots.GitDir, gitRoots.GitCommonDir} {
 		if root == "" {
 			continue
 		}
@@ -3698,6 +3635,12 @@ func evaluatePreToolUse(
 	if dec := checkConfigAntiTamperTargets(parsedShell.configTamperTargets, resolvedRoot, effectiveCwd, tildeHome, cfg, event, opts); dec != nil {
 		return dec, nil
 	}
+	if dec := checkStewardkitInitAntiTamper(parsedShell.cmds, resolvedRoot, effectiveCwd, tildeHome, cfg, event, opts); dec != nil {
+		return dec, nil
+	}
+	if dec := checkWorkflowConfirmStopLatch(parsedShell.cmds, resolvedRoot, cfg, event, effectiveFormat, opts, nonGitGlobal); dec != nil {
+		return dec, nil
+	}
 	if dec := checkPreToolUseShellHardBans(parsedShell.cmds, resolvedRoot, effectiveCwd, tildeHome, cfg, event, opts, &resolvedCount, &resolvedBytes); dec != nil {
 		return dec, nil
 	}
@@ -3819,9 +3762,19 @@ func evaluatePreToolUse(
 		nonGitGlobal,
 	)
 	required = append(required, checkSubagentExecutionWriteAuthority(insideRepoPaths, parsedShell.cmds, hasRepoWriteCmd, hasMutatingGit, hasMutatingGhPR, resolvedRoot, cfg, input, opts, caseInsensitive, nonGitGlobal)...)
-	required = append(required, checkEveryCommitPRReceipt(ctx, parsedShell.cmds, resolvedRoot, cfg, opts, nonGitGlobal)...)
-
-	return resolveRequiredAllowOnce(ctx, resolvedRoot, effectiveCwd, cfg, event, input, opts, required, "delegate to a matched specialist or grant")
+	wfReqs, wfAdv := checkPreToolUseWorkflowGate(insideRepoPaths, parsedShell.cmds, hasRepoWriteCmd, resolvedRoot, cfg, opts, caseInsensitive, nonGitGlobal)
+	required = append(required, wfReqs...)
+	dmReqs, dmAdv := checkDirectMergeReceipt(ctx, parsedShell.cmds, resolvedRoot, cfg, opts, caseInsensitive, nonGitGlobal)
+	required = append(required, dmReqs...)
+	prReqs, prAdv := checkEveryCommitPRReceiptWithAdvisory(ctx, parsedShell.cmds, resolvedRoot, cfg, opts, nonGitGlobal)
+	required = append(required, prReqs...)
+	dec, err := resolveRequiredAllowOnce(ctx, resolvedRoot, effectiveCwd, cfg, event, input, opts, required, "delegate to a matched specialist or grant")
+	if err == nil && dec != nil && dec.Decision == GuardDecisionAllow {
+		if adv := joinWorkflowAdvisories(wfAdv, dmAdv, prAdv); adv != "" {
+			dec.AdditionalContext = adv
+		}
+	}
+	return dec, err
 }
 
 // computeGuardCallFingerprint returns a deterministic SHA-256 fingerprint for a
@@ -4153,7 +4106,7 @@ func EvaluateGuard(
 			resolvedRoot = gitRoot
 		}
 	}
-	gitRoots := resolveGuardGitControlRoots(gitRoot)
+	gitRoots := gitutil.ResolveGitControlDirsPureFS(gitRoot)
 
 	effectiveCwd := initialRoot
 	rawCwd := strings.TrimSpace(input.Cwd)

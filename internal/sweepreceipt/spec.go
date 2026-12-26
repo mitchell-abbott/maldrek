@@ -690,8 +690,8 @@ func ValidateArchitectSpec(
 	res.OwnerCheckinReasons = dedupeStringsInOrder(res.OwnerCheckinReasons)
 	res.OwnerCheckinRequired = len(res.OwnerCheckinReasons) > 0
 
-	// 7. Optional model_tier / effort validation against dynamic skills.DomainMinFloor("architect").
-	floorErrs, floorWarns := validateArchitectModelFloor(opts.ModelTier, opts.Effort)
+	// 7. Optional model_tier / effort validation against effective architect floor (honoring tier_map overrides and model_floor_enforcement).
+	floorErrs, floorWarns := validateArchitectModelFloor(opts.ModelTier, opts.Effort, cfg)
 	res.Errors = append(res.Errors, floorErrs...)
 	res.Warnings = append(res.Warnings, floorWarns...)
 
@@ -1372,10 +1372,13 @@ func isNoneValue(val string) bool {
 		strings.HasPrefix(lower, "none.")
 }
 
-func validateArchitectModelFloor(rawTier, rawEffort string) (errs []string, warns []string) {
-	minTier, minEffort := skills.DomainMinFloor("architect")
+func validateArchitectModelFloor(rawTier, rawEffort string, cfg *config.Config) (errs []string, warns []string) {
+	effFloor := skills.ResolveEffectiveDomainFloor("architect", "", cfg)
+	minTier, minEffort := effFloor.EffectiveMinTier, effFloor.EffectiveMinEffort
 	tier := strings.ToLower(strings.TrimSpace(rawTier))
 	effort := strings.ToLower(strings.TrimSpace(rawEffort))
+	enforceFloor := effFloor.EnforcementMode == "enforce"
+	advisoryFloor := effFloor.EnforcementMode == "advisory"
 
 	switch {
 	case tier == "":
@@ -1390,11 +1393,16 @@ func validateArchitectModelFloor(rawTier, rawEffort string) (errs []string, warn
 			config.ModelTierFallback,
 		))
 	case !config.ModelTierMeetsFloor(tier, minTier):
-		errs = append(errs, fmt.Sprintf(
+		msg := fmt.Sprintf(
 			"model_tier %q is below architect minimum floor %q",
 			prescreens.RedactSecretsInText(tier),
 			prescreens.RedactSecretsInText(minTier),
-		))
+		)
+		if enforceFloor {
+			errs = append(errs, msg)
+		} else if advisoryFloor {
+			warns = append(warns, msg)
+		}
 	}
 
 	switch {
@@ -1410,11 +1418,16 @@ func validateArchitectModelFloor(rawTier, rawEffort string) (errs []string, warn
 			config.EffortFallback,
 		))
 	case !config.EffortMeetsFloor(effort, minEffort):
-		errs = append(errs, fmt.Sprintf(
+		msg := fmt.Sprintf(
 			"effort %q is below architect minimum floor %q",
 			prescreens.RedactSecretsInText(effort),
 			prescreens.RedactSecretsInText(minEffort),
-		))
+		)
+		if enforceFloor {
+			errs = append(errs, msg)
+		} else if advisoryFloor {
+			warns = append(warns, msg)
+		}
 	}
 
 	return errs, warns

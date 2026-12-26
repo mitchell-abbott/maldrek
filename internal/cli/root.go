@@ -115,6 +115,7 @@ func (a *App) NewRootCommand() *cobra.Command {
 		a.newSkillsCommand(),
 		a.newHooksCommand(),
 		a.newSpecCommand(),
+		a.newWorkflowCommand(),
 	)
 	return root
 }

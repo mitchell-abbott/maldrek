@@ -147,15 +147,29 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 
 	dictKeys := countStructKeys(reflect.TypeOf(config.ConfigDict{}), "")
 	projKeys := countStructKeys(reflect.TypeOf(config.ProjectlessConfig{}), "projectless")
-	// ConfigDict has 62 shared keys + 2 personal/local-only keys (specialists.tier_map, hygiene.allow_agent_allow_once) = 64 keys.
-	if len(dictKeys) != 64 {
-		t.Errorf("ConfigDict key count = %d, want 64 (62 shared + specialists.tier_map + hygiene.allow_agent_allow_once): %v", len(dictKeys), dictKeys)
+	// ConfigDict has 76 shared-valid keys + 2 personal/local-only keys (specialists.tier_map, hygiene.allow_agent_allow_once) = 78 keys.
+	if len(dictKeys) != 78 {
+		t.Errorf("ConfigDict key count = %d, want 78 (76 shared + specialists.tier_map + hygiene.allow_agent_allow_once): %v", len(dictKeys), dictKeys)
 	}
 	if !slices.Contains(dictKeys, "specialists.tier_map") ||
 		!slices.Contains(dictKeys, "hygiene.allow_agent_allow_once") ||
 		!slices.Contains(dictKeys, "specialists.model_routing") ||
 		!slices.Contains(dictKeys, "specialists.coordinator_model_routing") ||
 		!slices.Contains(dictKeys, "specialists.architect_handoff") ||
+		!slices.Contains(dictKeys, "specialists.require_explicit_model") ||
+		!slices.Contains(dictKeys, "specialists.model_floor_enforcement") ||
+		!slices.Contains(dictKeys, "specialists.architect_provenance") ||
+		!slices.Contains(dictKeys, "specialists.coordinator_ack_pause") ||
+		!slices.Contains(dictKeys, "specialists.subagent_authority_enforcement") ||
+		!slices.Contains(dictKeys, "workflow.state_machine") ||
+		!slices.Contains(dictKeys, "workflow.plan_confirmation") ||
+		!slices.Contains(dictKeys, "workflow.sweep_gate") ||
+		!slices.Contains(dictKeys, "workflow.independent_triage") ||
+		!slices.Contains(dictKeys, "workflow.fix_verify_mode") ||
+		!slices.Contains(dictKeys, "workflow.siblings_checked_mode") ||
+		!slices.Contains(dictKeys, "workflow.findings_hygiene_mode") ||
+		!slices.Contains(dictKeys, "workflow.non_convergence_mode") ||
+		!slices.Contains(dictKeys, "workflow.triage_architect_trigger") ||
 		!slices.Contains(dictKeys, "bar.verifier_audit_mode") ||
 		!slices.Contains(dictKeys, "bar.verifier_audit_paths") ||
 		!slices.Contains(dictKeys, "bar.release_audit_mode") ||
@@ -166,29 +180,40 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 		t.Errorf("ProjectlessConfig key count = %d, want 2", len(projKeys))
 	}
 
-	// Verify 12 local allowlisted keys.
+	// Verify exact 45 local allowlisted keys (OD-1).
 	localKeys := len(config.LocalAllowedStewardkitKeys) +
 		len(config.LocalAllowedGitKeys) +
 		len(config.LocalAllowedDocsKeys) +
 		len(config.LocalAllowedHygieneKeys) +
-		len(config.LocalAllowedSpecialistsKeys)
-	if localKeys != 12 {
-		t.Errorf("Local allowlist key count = %d, want 12", localKeys)
+		len(config.LocalAllowedWorkflowKeys) +
+		len(config.LocalAllowedSpecialistsKeys) +
+		len(config.LocalAllowedSimplifyKeys) +
+		len(config.LocalAllowedBarKeys)
+	if localKeys != 45 {
+		t.Errorf("Local allowlist key count = %d, want 45", localKeys)
 	}
-	if !config.LocalAllowedTables["specialists"] {
-		t.Errorf("LocalAllowedTables missing specialists")
+	if len(config.LocalAllowedTables) != 7 {
+		t.Errorf("LocalAllowedTables count = %d, want 7", len(config.LocalAllowedTables))
 	}
-	if config.LocalAllowedSpecialistsKeys["architect_handoff"] {
-		t.Errorf("LocalAllowedSpecialistsKeys must NOT include architect_handoff (locked to shared config)")
+	for _, tbl := range []string{"git", "docs", "hygiene", "workflow", "specialists", "simplify", "bar"} {
+		if !config.LocalAllowedTables[tbl] {
+			t.Errorf("LocalAllowedTables missing %s", tbl)
+		}
+	}
+	if !config.LocalAllowedSpecialistsKeys["architect_handoff"] {
+		t.Errorf("LocalAllowedSpecialistsKeys missing architect_handoff (OD-1)")
+	}
+	if config.LocalAllowedSpecialistsKeys["storage"] || config.LocalAllowedSpecialistsKeys["repo_dir"] {
+		t.Errorf("LocalAllowedSpecialistsKeys must NOT include storage/repo_dir (locked to shared config)")
 	}
 	if !config.LocalAllowedHygieneKeys["allow_agent_allow_once"] {
 		t.Errorf("LocalAllowedHygieneKeys missing allow_agent_allow_once")
 	}
 
-	// Verify 41 user-level leaf keys.
+	// Verify 55 user-level leaf keys (45 local + 10 global/user-only).
 	userTableNames := map[string]bool{
 		"git": true, "hygiene": true, "bar": true, "docs": true,
-		"specialists": true, "simplify": true, "projectless": true,
+		"workflow": true, "specialists": true, "simplify": true, "projectless": true,
 	}
 	userTopScalar := 0
 	for k := range config.UserAllowedStewardkitKeys {
@@ -201,11 +226,12 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 		len(config.UserAllowedHygieneKeys) +
 		len(config.UserAllowedBarKeys) +
 		len(config.UserAllowedDocsKeys) +
+		len(config.UserAllowedWorkflowKeys) +
 		len(config.UserAllowedSpecialistsKeys) +
 		len(config.UserAllowedSimplifyKeys) +
 		len(config.UserAllowedProjectlessKeys)
-	if userLeafCount != 41 {
-		t.Errorf("User allowed leaf key count = %d, want 41", userLeafCount)
+	if userLeafCount != 55 {
+		t.Errorf("User allowed leaf key count = %d, want 55", userLeafCount)
 	}
 }
 
@@ -314,9 +340,9 @@ security-audit = ["Gemini Carbon (High)"]
 		t.Fatalf("ResolveWithSources(project+user+local): %v", err)
 	}
 	spec := res.Config.Specialists
-	// Locked specialists.tailor_missing from user MUST NOT leak into Project Mode.
-	if spec.TailorMissing != config.DefaultSpecialistsTailorMissing || res.Sources["specialists.tailor_missing"] != "default" {
-		t.Errorf("user tailor_missing leaked into Project Mode: %q (%q)", spec.TailorMissing, res.Sources["specialists.tailor_missing"])
+	// OD-1: tailor_missing falls back to user in Project Mode when omitted in shared .stewardkit.toml.
+	if spec.TailorMissing != "off" || res.Sources["specialists.tailor_missing"] != "user" {
+		t.Errorf("user tailor_missing fallback mismatch: %q (%q)", spec.TailorMissing, res.Sources["specialists.tailor_missing"])
 	}
 	// model_routing overridden by local; coordinator_model_routing set by shared (over user).
 	if spec.ModelRouting != "recommended" || res.Sources["specialists.model_routing"] != "local" {
@@ -353,14 +379,11 @@ security-audit = ["Gemini Carbon (High)"]
 		t.Errorf("user tier_map fallback/dedupe mismatch: %+v (%q)", resNoLocal.Config.Specialists.TierMap, resNoLocal.Sources["specialists.tier_map"])
 	}
 
-	// 4. All 6 locked specialists keys remain locked out of .stewardkit.local.toml.
+	// 4. Shared-locked specialists keys (storage, repo_dir) stay locked out of .stewardkit.local.toml (OD-1),
+	//    while personal/tunable specialists keys (tailor_missing, min_match_score, ttl_days, installed_stale_days) are allowed.
 	for _, lockedLine := range []string{
-		`tailor_missing = "off"`,
 		`storage = "repo"`,
 		`repo_dir = ".custom"`,
-		`min_match_score = 1.0`,
-		`ttl_days = 10`,
-		`installed_stale_days = 10`,
 	} {
 		d := t.TempDir()
 		if err := os.WriteFile(filepath.Join(d, config.ConfigFilename), []byte("[stewardkit]\nprofile = \"strict\"\n"), 0o644); err != nil {
@@ -371,6 +394,23 @@ security-audit = ["Gemini Carbon (High)"]
 		}
 		if _, err := config.Load(ctx, d, config.LoadOptions{DisableUser: true}); err == nil || !strings.Contains(err.Error(), "locked to shared") {
 			t.Errorf("local %s: expected locked error, got %v", lockedLine, err)
+		}
+	}
+	for _, allowedLine := range []string{
+		`tailor_missing = "off"`,
+		`min_match_score = 1.0`,
+		`ttl_days = 10`,
+		`installed_stale_days = 10`,
+	} {
+		d := t.TempDir()
+		if err := os.WriteFile(filepath.Join(d, config.ConfigFilename), []byte("[stewardkit]\nprofile = \"strict\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, config.LocalConfigFilename), []byte("[stewardkit.specialists]\n"+allowedLine+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := config.Load(ctx, d, config.LoadOptions{DisableUser: true}); err != nil {
+			t.Errorf("local %s: expected OD-1 override allowed, got %v", allowedLine, err)
 		}
 	}
 
@@ -556,18 +596,27 @@ func TestBarVerifierAndReleaseAuditConfigDefaultsPrecedenceAndSerialization(t *t
 	if err != nil {
 		t.Fatalf("Project load: %v", err)
 	}
-	if pRes.Config.Bar.VerifierAuditMode != "auto" || pRes.Config.Bar.ReleaseAuditMode != "auto" ||
+	// OD-1: verifier_audit_mode & release_audit_mode fall back to user when omitted in shared .stewardkit.toml,
+	// while verifier_audit_paths & release_audit_paths remain locked to shared.
+	if pRes.Config.Bar.VerifierAuditMode != "off" || pRes.Config.Bar.ReleaseAuditMode != "always" ||
 		len(pRes.Config.Bar.VerifierAuditPaths) != 0 || len(pRes.Config.Bar.ReleaseAuditPaths) != 0 ||
-		pRes.Sources["bar.verifier_audit_mode"] != "profile" || pRes.Sources["bar.release_audit_mode"] != "profile" {
-		t.Errorf("user bar verifier/release leaked into Project Mode: %+v sources=%+v", pRes.Config.Bar, pRes.Sources)
+		pRes.Sources["bar.verifier_audit_mode"] != "user" || pRes.Sources["bar.release_audit_mode"] != "user" {
+		t.Errorf("Project Mode bar verifier/release OD-1 fallback mismatch: %+v sources=%+v", pRes.Config.Bar, pRes.Sources)
 	}
 
-	// Local override must fail closed on [stewardkit.bar].
+	// Local override allows bar.verifier_audit_mode (OD-1) and locks out bar.verifier_audit_paths.
 	if err := os.WriteFile(filepath.Join(pRepo, config.LocalConfigFilename), []byte("[stewardkit.bar]\nverifier_audit_mode = \"off\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	pLocal, err := config.Load(ctx, pRepo, config.LoadOptions{HomeDir: home})
+	if err != nil || pLocal.Bar.VerifierAuditMode != "off" {
+		t.Errorf("expected local bar.verifier_audit_mode override allowed, got cfg=%+v err=%v", pLocal, err)
+	}
+	if err := os.WriteFile(filepath.Join(pRepo, config.LocalConfigFilename), []byte("[stewardkit.bar]\nverifier_audit_paths = [\"cmd/**\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := config.Load(ctx, pRepo, config.LoadOptions{HomeDir: home}); err == nil || !strings.Contains(err.Error(), "locked to shared") {
-		t.Errorf("expected [stewardkit.bar] in local config to fail closed, got: %v", err)
+		t.Errorf("expected bar.verifier_audit_paths in local config to fail closed, got: %v", err)
 	}
 }
 
@@ -722,8 +771,8 @@ func TestBackfillUserConfigNestedTierMapSubtableLayouts(t *testing.T) {
 		if err != nil {
 			t.Fatalf("BackfillProjectConfigTOML: %v", err)
 		}
-		if strings.Contains(res.Content, "model_routing") || strings.Contains(res.Content, "coordinator_model_routing") || strings.Contains(res.Content, "tier_map") {
-			t.Errorf("BackfillProjectConfigTOML must not emit model_routing/coordinator_model_routing/tier_map:\n%s", res.Content)
+		if strings.Contains(res.Content, "model_routing") || strings.Contains(res.Content, "coordinator_model_routing") || strings.Contains(res.Content, "tier_map") || strings.Contains(res.Content, "[stewardkit.workflow]") || strings.Contains(res.Content, "require_explicit_model") {
+			t.Errorf("BackfillProjectConfigTOML must not emit model_routing/coordinator_model_routing/tier_map/workflow/profile-default policy keys:\n%s", res.Content)
 		}
 		if !strings.Contains(res.Content, "verifier_audit_mode = \"off\"") || !strings.Contains(res.Content, "release_audit_mode = \"off\"") {
 			t.Errorf("BackfillProjectConfigTOML(light) expected verifier/release modes off:\n%s", res.Content)
@@ -1305,8 +1354,8 @@ func TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill(t
 		}
 	})
 
-	// 3. .stewardkit.local.toml MUST fail closed with ConfigError.
-	t.Run("local_override_rejected_fail_closed", func(t *testing.T) {
+	// 3. OD-1: .stewardkit.local.toml allows specialists.architect_handoff (while storage/repo_dir stay locked).
+	t.Run("local_override_allowed_for_architect_handoff", func(t *testing.T) {
 		repo := t.TempDir()
 		home := t.TempDir()
 		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[stewardkit]\nprofile = \"strict\"\n"), 0o644); err != nil {
@@ -1315,18 +1364,17 @@ func TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill(t
 		if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte("[stewardkit.specialists]\narchitect_handoff = \"off\"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		_, err := config.ResolveWithSources(ctx, repo, config.LoadOptions{HomeDir: home})
-		var cfgErr *config.ConfigError
-		if !errors.As(err, &cfgErr) {
-			t.Fatalf("expected *ConfigError for local specialists.architect_handoff, got %v", err)
+		res, err := config.ResolveWithSources(ctx, repo, config.LoadOptions{HomeDir: home})
+		if err != nil {
+			t.Fatalf("expected OD-1 local override for specialists.architect_handoff to succeed, got %v", err)
 		}
-		if !strings.Contains(err.Error(), "specialists.architect_handoff") || !strings.Contains(err.Error(), "locked") {
-			t.Errorf("unexpected local-lock error message: %q", err.Error())
+		if res.Config.Specialists.ArchitectHandoff != "off" || res.Sources["specialists.architect_handoff"] != "local" {
+			t.Errorf("got (%q, %q), want (off, local)", res.Config.Specialists.ArchitectHandoff, res.Sources["specialists.architect_handoff"])
 		}
 	})
 
-	// 4. Global-only user config precedence: applies in Global Mode, NEVER weakens Project Mode.
-	t.Run("user_config_global_only_precedence", func(t *testing.T) {
+	// 4. OD-1 45-key Project Mode user config fallback: applies when omitted in shared .stewardkit.toml.
+	t.Run("user_config_project_mode_fallback_precedence", func(t *testing.T) {
 		home := t.TempDir()
 		ucOpts := config.DefaultUserConfigInitOptions()
 		ucOpts.Profile = "strict"
@@ -1356,7 +1404,7 @@ func TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill(t
 			t.Errorf("Global Mode UserOverrides missing specialists.architect_handoff: %v", gRes.Config.UserOverrides)
 		}
 
-		// Project Mode (strict, architect_handoff omitted) ignores user's "off" and keeps profile default "auto".
+		// Project Mode (strict, architect_handoff omitted) falls back to user's "off" under OD-1.
 		projRepo := t.TempDir()
 		if err := os.WriteFile(filepath.Join(projRepo, config.ConfigFilename), []byte("[stewardkit]\nprofile = \"strict\"\n"), 0o644); err != nil {
 			t.Fatal(err)
@@ -1365,14 +1413,14 @@ func TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill(t
 		if err != nil {
 			t.Fatalf("ResolveWithSources(project): %v", err)
 		}
-		if pRes.Config.Specialists.ArchitectHandoff != "auto" {
-			t.Errorf("Project Mode ArchitectHandoff = %q, want auto (user config must not weaken Project Mode)", pRes.Config.Specialists.ArchitectHandoff)
+		if pRes.Config.Specialists.ArchitectHandoff != "off" {
+			t.Errorf("Project Mode ArchitectHandoff = %q, want off (OD-1 fallback)", pRes.Config.Specialists.ArchitectHandoff)
 		}
-		if pRes.Sources["specialists.architect_handoff"] != "profile" {
-			t.Errorf("Project Mode source = %q, want profile", pRes.Sources["specialists.architect_handoff"])
+		if pRes.Sources["specialists.architect_handoff"] != "user" {
+			t.Errorf("Project Mode source = %q, want user", pRes.Sources["specialists.architect_handoff"])
 		}
-		if slices.Contains(pRes.Config.UserOverrides, "specialists.architect_handoff") {
-			t.Errorf("Project Mode UserOverrides leaked specialists.architect_handoff: %v", pRes.Config.UserOverrides)
+		if !slices.Contains(pRes.Config.UserOverrides, "specialists.architect_handoff") {
+			t.Errorf("Project Mode UserOverrides missing specialists.architect_handoff: %v", pRes.Config.UserOverrides)
 		}
 
 		// Project Mode explicit shared value sets source = "shared".
@@ -1476,9 +1524,11 @@ func TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill(t
 			if err != nil {
 				t.Fatalf("BackfillProjectConfigTOML(%s): %v", tc.profile, err)
 			}
-			wantChange := fmt.Sprintf("added specialists.architect_handoff = %q", tc.want)
-			if pRes.Action != "updated" || !slices.Equal(pRes.Changes, []string{wantChange}) {
-				t.Fatalf("project backfill(%s): action=%q changes=%v, want [%q]", tc.profile, pRes.Action, pRes.Changes, wantChange)
+			wantProjChanges := []string{
+				fmt.Sprintf("added specialists.architect_handoff = %q", tc.want),
+			}
+			if pRes.Action != "updated" || !slices.Equal(pRes.Changes, wantProjChanges) {
+				t.Fatalf("project backfill(%s): action=%q changes=%v, want %v", tc.profile, pRes.Action, pRes.Changes, wantProjChanges)
 			}
 			wantBlock := "# Preserve comment" + eol +
 				`tailor_missing = "auto"` + eol +
@@ -1491,6 +1541,7 @@ func TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill(t
 			if !strings.Contains(pRes.Content, wantBlock) {
 				t.Errorf("project backfill(%s) unexpected layout:\n%q", tc.profile, pRes.Content)
 			}
+			wantChanges := wantProjChanges
 			if pRes.Config == nil || pRes.Config.Specialists.ArchitectHandoff != tc.want {
 				t.Errorf("project backfill(%s) validated ArchitectHandoff = %v, want %q", tc.profile, pRes.Config, tc.want)
 			}
@@ -1526,6 +1577,17 @@ func TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill(t
 				"[stewardkit.specialists.tier_map.antigravity]",
 				`flagship = "Gemini Neon (High)"`,
 				"",
+				"[stewardkit.workflow]",
+				fmt.Sprintf("state_machine = %q", config.DefaultWorkflowConfigForProfile(tc.profile).StateMachine),
+				fmt.Sprintf("plan_confirmation = %q", config.DefaultWorkflowConfigForProfile(tc.profile).PlanConfirmation),
+				fmt.Sprintf("sweep_gate = %q", config.DefaultWorkflowConfigForProfile(tc.profile).SweepGate),
+				fmt.Sprintf("independent_triage = %t", config.DefaultWorkflowConfigForProfile(tc.profile).IndependentTriage),
+				fmt.Sprintf("fix_verify_mode = %q", config.DefaultWorkflowConfigForProfile(tc.profile).FixVerifyMode),
+				fmt.Sprintf("siblings_checked_mode = %q", config.DefaultWorkflowConfigForProfile(tc.profile).SiblingsCheckedMode),
+				fmt.Sprintf("findings_hygiene_mode = %q", config.DefaultWorkflowConfigForProfile(tc.profile).FindingsHygieneMode),
+				fmt.Sprintf("non_convergence_mode = %q", config.DefaultWorkflowConfigForProfile(tc.profile).NonConvergenceMode),
+				fmt.Sprintf("triage_architect_trigger = %q", config.DefaultWorkflowConfigForProfile(tc.profile).TriageArchitectTrigger),
+				"",
 				"[stewardkit.simplify]",
 				"auto_sweep = true",
 				"dedup_prescreen = true",
@@ -1539,8 +1601,8 @@ func TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill(t
 			if err != nil {
 				t.Fatalf("BackfillUserConfigTOML(%s): %v", tc.profile, err)
 			}
-			if uRes.Action != "updated" || !slices.Equal(uRes.Changes, []string{wantChange}) {
-				t.Fatalf("user backfill(%s): action=%q changes=%v, want [%q]", tc.profile, uRes.Action, uRes.Changes, wantChange)
+			if uRes.Action != "updated" || !slices.Equal(uRes.Changes, wantChanges) {
+				t.Fatalf("user backfill(%s): action=%q changes=%v, want %v", tc.profile, uRes.Action, uRes.Changes, wantChanges)
 			}
 			wantUserInsert := `coordinator_model_routing = "advisory"` + eol +
 				fmt.Sprintf("architect_handoff = %q", tc.want) + eol + eol +

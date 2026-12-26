@@ -5175,3 +5175,61 @@ func TestHasOpenSecurityFindingAndActiveLedger(t *testing.T) {
 		}
 	})
 }
+
+func TestFindingsHygieneAndNonConvergenceConfigModes(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tmp := t.TempDir()
+	home := filepath.Join(tmp, "home")
+
+	repo := newFindingsTestRepo(t, ctx, tmp, "hygiene_modes", installer.InitOptions{
+		Profile:      strPtr("strict"),
+		ScaffoldDocs: true,
+	})
+	content := strings.Join([]string{
+		"## Active Branch Steps & Kept Findings",
+		"",
+		"| ID | Status | Summary |",
+		"| --- | --- | --- |",
+		"| `R1-1` | Open | Touch `internal/foo.go` |",
+		"| `R2-1` | Open | Touch `internal/foo.go` |",
+		"",
+	}, "\n")
+	if err := os.WriteFile(filepath.Join(repo, "docs", "findings.md"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Enforce fails closed on RequireZeroOpen.
+	enfCfg, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatal(err)
+	}
+	enfRep, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{RequireZeroOpen: true, HomeDir: home, Config: enfCfg})
+	if err != nil || enfRep.OK || enfRep.Check.Status != checks.StatusFail {
+		t.Fatalf("enforce mode expected FAIL, got err=%v rep=%+v", err, enfRep)
+	}
+
+	// Advisory warns without failing.
+	advCfg := *enfCfg
+	advCfg.Workflow.FindingsHygieneMode = "advisory"
+	advRep, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{RequireZeroOpen: true, HomeDir: home, Config: &advCfg})
+	if err != nil || !advRep.OK || advRep.Check.Status != checks.StatusWarn {
+		t.Fatalf("advisory mode expected OK+WARN, got err=%v rep=%+v", err, advRep)
+	}
+
+	// Off skips even under strict profile.
+	offCfg := *enfCfg
+	offCfg.Workflow.FindingsHygieneMode = "off"
+	offRep, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{RequireZeroOpen: true, HomeDir: home, Config: &offCfg})
+	if err != nil || !offRep.OK || offRep.Check.Status != checks.StatusPass || !strings.Contains(offRep.Check.Detail, "findings_hygiene_mode = off") {
+		t.Fatalf("off mode expected skipped PASS, got err=%v rep=%+v", err, offRep)
+	}
+
+	// Non-convergence mode off skips non_convergence check.
+	ncOffCfg := *enfCfg
+	ncOffCfg.Workflow.NonConvergenceMode = "off"
+	ncOffRep, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{HomeDir: home, Config: &ncOffCfg})
+	if err != nil || ncOffRep.NonConvergenceCheck == nil || ncOffRep.NonConvergenceCheck.Status != checks.StatusPass || !strings.Contains(ncOffRep.NonConvergenceCheck.Detail, "non_convergence_mode = off") {
+		t.Fatalf("non_convergence_mode=off expected skipped PASS, got err=%v nc=%+v", err, ncOffRep.NonConvergenceCheck)
+	}
+}

@@ -33,12 +33,13 @@ const (
 	winErrLockViolation    syscall.Errno = 33 // ERROR_LOCK_VIOLATION
 
 	// Valid single-use escape-hatch action identifiers.
-	AllowActionLeadEdit      = "lead-edit"
-	AllowActionGitMutate     = "git-mutate"
-	AllowActionProtectedFile = "protected-file"
-	AllowActionModelInherit  = "model-inherit"
-	AllowActionArchitectSpec = "architect-spec"
-	AllowActionAll           = "all"
+	AllowActionLeadEdit         = "lead-edit"
+	AllowActionGitMutate        = "git-mutate"
+	AllowActionProtectedFile    = "protected-file"
+	AllowActionModelInherit     = "model-inherit"
+	AllowActionArchitectSpec    = "architect-spec"
+	AllowActionWorkflowOverride = "workflow-override"
+	AllowActionAll              = "all"
 
 	// Default and maximum TTL bounds for single-use escape-hatch tokens.
 	DefaultAllowOnceTTL = 10 * time.Minute
@@ -59,18 +60,26 @@ var (
 		AllowActionProtectedFile,
 		AllowActionModelInherit,
 		AllowActionArchitectSpec,
+		AllowActionWorkflowOverride,
 		AllowActionAll,
 	}
 
 	validAllowActionSet = map[string]bool{
-		AllowActionLeadEdit:      true,
-		AllowActionGitMutate:     true,
-		AllowActionProtectedFile: true,
-		AllowActionModelInherit:  true,
-		AllowActionArchitectSpec: true,
-		AllowActionAll:           true,
+		AllowActionLeadEdit:         true,
+		AllowActionGitMutate:        true,
+		AllowActionProtectedFile:    true,
+		AllowActionModelInherit:     true,
+		AllowActionArchitectSpec:    true,
+		AllowActionWorkflowOverride: true,
+		AllowActionAll:              true,
 	}
 )
+
+// IsOwnerTerminalOnlyAllowAction reports whether action is reserved strictly
+// for owner-terminal grant and may never be granted or self-bypassed by agents.
+func IsOwnerTerminalOnlyAllowAction(action string) bool {
+	return strings.TrimSpace(action) == AllowActionWorkflowOverride
+}
 
 // AllowOnceToken is the persisted external single-use, time-bounded escape-hatch
 // token stored at `<storeDir>/allow_once.json`.

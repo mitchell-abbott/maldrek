@@ -98,6 +98,21 @@ func (a *App) newSweepStampCommand() *cobra.Command {
 				return a.emitError("sweep-stamp", err, common.asJSON)
 			}
 
+			if strings.EqualFold(strings.TrimSpace(passFlag), sweepreceipt.PassTriage) && findingsFlag > 0 && res.Mode != config.ModeExcluded {
+				wfCfg, _ := config.Load(cmd.Context(), repo, config.LoadOptions{HomeDir: homeDir})
+				_ = sweepreceipt.MarkWorkflowTriageFindings(
+					cmd.Context(),
+					repo,
+					wfCfg,
+					"",
+					res.HeadSHA,
+					res.NonExemptTreeHash,
+					findingsFlag,
+					config.ResolveOptions{HomeDir: homeDir},
+					nil,
+				)
+			}
+
 			if common.asJSON {
 				return a.emitCommandJSONStatus("sweep-stamp", res, res.OK)
 			}
@@ -161,6 +176,20 @@ func (a *App) newSweepVerifyCommand() *cobra.Command {
 			})
 			if err != nil {
 				return a.emitError("sweep-verify", err, common.asJSON)
+			}
+
+			if res.OK && !res.ZeroChangeExit && res.Mode != config.ModeExcluded {
+				wfCfg, _ := config.Load(cmd.Context(), repo, config.LoadOptions{HomeDir: homeDir})
+				_ = sweepreceipt.MarkWorkflowSweptClean(
+					cmd.Context(),
+					repo,
+					wfCfg,
+					"",
+					res.HeadSHA,
+					res.NonExemptTreeHash,
+					config.ResolveOptions{HomeDir: homeDir},
+					nil,
+				)
 			}
 
 			if common.asJSON {

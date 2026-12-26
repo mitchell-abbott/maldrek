@@ -460,11 +460,12 @@ func (r VerifyResult) MarshalJSON() ([]byte, error) {
 	return prescreens.MarshalJSONNoEscape(verifyResultAlias(r.RedactedCopy()))
 }
 
-// ComputeRequiredReviewPasses returns the deterministic ordered slice of review
-// and triage passes required for a sweep bundle. Returns a non-nil empty slice
-// when zeroChangeExit is true. Never includes coordinator, supporting roles, or
-// DomainKindSDLC domains.
-func ComputeRequiredReviewPasses(zeroChangeExit, securityReq, perfReq, simplifyReq, verifierReq, releaseReq bool, profile string) []string {
+// ComputeRequiredReviewPassesForWorkflow returns the deterministic ordered slice
+// of review and triage passes required for a sweep bundle, driven directly by
+// workflow.independent_triage instead of a hardcoded profile check. Returns a
+// non-nil empty slice when zeroChangeExit is true. Never includes coordinator,
+// supporting roles, or DomainKindSDLC domains.
+func ComputeRequiredReviewPassesForWorkflow(zeroChangeExit, securityReq, perfReq, simplifyReq, verifierReq, releaseReq, independentTriage bool) []string {
 	if zeroChangeExit {
 		return []string{}
 	}
@@ -484,10 +485,26 @@ func ComputeRequiredReviewPasses(zeroChangeExit, securityReq, perfReq, simplifyR
 	if releaseReq {
 		passes = append(passes, PassReleaseManager)
 	}
-	if strings.ToLower(strings.TrimSpace(profile)) != "light" {
+	if independentTriage {
 		passes = append(passes, PassTriage)
 	}
 	return passes
+}
+
+// ComputeRequiredReviewPasses returns the deterministic ordered slice of review
+// and triage passes required for a sweep bundle. Kept temporarily as a thin
+// compatibility wrapper over ComputeRequiredReviewPassesForWorkflow until
+// Slice 3 migrates internal/sweepprep callers to cfg.Workflow.IndependentTriage.
+func ComputeRequiredReviewPasses(zeroChangeExit, securityReq, perfReq, simplifyReq, verifierReq, releaseReq bool, profile string) []string {
+	return ComputeRequiredReviewPassesForWorkflow(
+		zeroChangeExit,
+		securityReq,
+		perfReq,
+		simplifyReq,
+		verifierReq,
+		releaseReq,
+		strings.ToLower(strings.TrimSpace(profile)) != "light",
+	)
 }
 
 // ObservedSpawnEntry records a single permitted subagent or swarm worker spawn

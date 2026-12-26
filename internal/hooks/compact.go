@@ -138,16 +138,16 @@ func syncCoordinatorAckLatch(
 	if format == HookFormatAntigravity && isAntigravityNonLeadWorker(opts.Env, opts.ConversationID, false) {
 		return
 	}
-	profile := strings.ToLower(strings.TrimSpace(cfg.Profile))
-	switch profile {
-	case "light":
+	ackPause := effectiveCoordinatorAckPause(cfg)
+	switch ackPause {
+	case "off":
 		return
-	case "standard":
+	case "escalated":
 		if !strings.EqualFold(strings.TrimSpace(coordRec.Phase), "escalated") {
 			return
 		}
 	default:
-		// strict (and any non-light/non-standard profile): always require pause-and-verify on Turn 0 / compaction / escalation.
+		// "always": require pause-and-verify on Turn 0 / compaction / escalation.
 	}
 	sessionID := strings.TrimSpace(opts.SessionID)
 	if sessionID == "" {
@@ -174,10 +174,14 @@ func syncCoordinatorAckLatch(
 }
 
 func formatCompactReminderMarkdown(res *CompactReminderResult, userConfigWarnings []string) string {
-	return formatCompactReminderMarkdownWithSpecWarning(res, userConfigWarnings, "", nil)
+	return formatCompactReminderMarkdownWithSpecWarning(res, userConfigWarnings, "", nil, config.ProfileDefaultsFor(res.Profile).SpecialistsCoordinatorAckPause)
 }
 
-func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, userConfigWarnings []string, archSpecWarning string, coordBinding *skills.DomainSkillMatch) string {
+func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, userConfigWarnings []string, archSpecWarning string, coordBinding *skills.DomainSkillMatch, ackPause string) string {
+	resAckPause := strings.ToLower(strings.TrimSpace(ackPause))
+	if resAckPause == "" {
+		resAckPause = config.ProfileDefaultsFor(res.Profile).SpecialistsCoordinatorAckPause
+	}
 	var b strings.Builder
 	safeEvent := skills.SanitizeTerminalText(res.Event)
 	safeMode := skills.SanitizeTerminalText(res.Mode)
@@ -255,6 +259,23 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 		} else {
 			fmt.Fprintf(&b, "- **Architect Handoff:** %s\n", mdutil.FormatInlineCode(safeArchHandoff))
 		}
+	}
+	if res.Workflow != nil {
+		wf := res.Workflow.RedactedCopy()
+		wfLocked := "none"
+		if len(wf.LockedTasks) > 0 {
+			wfLocked = strings.Join(wf.LockedTasks, ", ")
+		}
+		fmt.Fprintf(
+			&b,
+			"- **Workflow State:** phase=%s | commit_status=%s | plan_mode=%s | plan_confirmed=%t | locked_tasks=%s | next=%s\n",
+			mdutil.FormatInlineCode(wf.Phase),
+			mdutil.FormatInlineCode(wf.CommitStatus),
+			mdutil.FormatInlineCode(wf.PlanMode),
+			wf.PlanConfirmed,
+			mdutil.FormatInlineCode(wfLocked),
+			wf.NextRequiredStep,
+		)
 	}
 	if safeSpecWarn := sanitizeCompactSpecInline(archSpecWarning); safeSpecWarn != "" {
 		fmt.Fprintf(&b, "- **WARNING (Architect Spec):** %s\n", safeSpecWarn)
@@ -347,19 +368,19 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 		case "off":
 			// Omit Coordinator Action completely when coordinator_model_routing = "off".
 		case "auto":
-			switch strings.ToLower(strings.TrimSpace(res.Profile)) {
-			case "light":
+			switch resAckPause {
+			case "off":
 				b.WriteString("- **Coordinator Action:** State a concise 1-line model/effort note only (never pause).\n")
-			case "standard":
+			case "escalated":
 				b.WriteString("- **Coordinator Action:** Switch your active model/effort losslessly where natively supported by the harness (stating the reason) on phase escalation; when native lossless self-switching is unavailable, degrade to pausing and verifying with the user on phase escalation and stating a concise 1-line model/effort note on routine Turn 0.\n")
 			default:
 				b.WriteString("- **Coordinator Action:** Switch your active model/effort losslessly where natively supported by the harness (stating the reason) whenever your active model/effort does not match on Turn 0 or phase escalation; when native lossless self-switching is unavailable, degrade to pausing and verifying with the user (stating current vs. suggested tier/effort, configured `tier_map` models if set, and why).\n")
 			}
 		default: // "advisory"
-			switch strings.ToLower(strings.TrimSpace(res.Profile)) {
-			case "light":
+			switch resAckPause {
+			case "off":
 				b.WriteString("- **Coordinator Action:** State a concise 1-line model/effort note only (never pause).\n")
-			case "standard":
+			case "escalated":
 				b.WriteString("- **Coordinator Action:** Pause and verify with the user (stating current vs. suggested tier/effort, configured `tier_map` models if set, and why) on phase escalation; state a concise 1-line model/effort note on routine Turn 0.\n")
 			default:
 				b.WriteString("- **Coordinator Action:** Pause and verify with the user (stating current vs. suggested tier/effort, configured `tier_map` models if set, and why) before proceeding whenever your active model/effort does not match on Turn 0 or phase escalation.\n")
@@ -632,7 +653,7 @@ func BuildCompactReminder(
 	}
 
 	openFindingsCount := 0
-	if strings.ToLower(strings.TrimSpace(cfg.Profile)) != "light" && findings.HasActiveLedger(cfg) {
+	if effectiveWorkflowConfig(cfg).FindingsHygieneMode != "off" && findings.HasActiveLedger(cfg) {
 		listOpts := findings.ListOptions{
 			StatusFilter: "all",
 			HomeDir:      opts.HomeDir,
@@ -675,9 +696,49 @@ func BuildCompactReminder(
 			requiredReads = append(requiredReads, coordSkillPath)
 		}
 	}
+	var (
+		compactWF     *CompactWorkflowState
+		wfIsPlanning  bool
+		wfRound       int
+		wfIsBaseline  bool
+	)
+	if gitTop != "" && strings.TrimSpace(branch) != "" && branch != "HEAD" {
+		if wfRes, wferr := sweepreceipt.ReadBranchWorkflow(ctx, storeRepo, sweepreceipt.WorkflowOptions{
+			Branch:   branch,
+			BaseRef:  opts.BaseRef,
+			HomeDir:  opts.HomeDir,
+			Config:   cfg,
+			Env:      opts.Env,
+			Platform: opts.Platform,
+		}, false); wferr == nil && wfRes != nil && wfRes.Exists && wfRes.State != nil {
+			st := wfRes.State
+			locked := make([]string, 0)
+			for _, tk := range st.Tasks {
+				if tk.OwnerConfirmed || tk.Status == sweepreceipt.TaskStatusFailed {
+					locked = append(locked, tk.ID+":"+tk.Slot+":"+tk.Status)
+				}
+			}
+			compactWF = &CompactWorkflowState{
+				Phase:            st.Phase,
+				CommitStatus:     st.CommitStatus,
+				PlanMode:         st.PlanMode,
+				PlanConfirmed:    st.PlanConfirmed,
+				LockedTasks:      locked,
+				NextRequiredStep: wfRes.NextRequiredStep,
+			}
+			wfIsPlanning = st.Phase == sweepreceipt.WorkflowPhaseS1 ||
+				st.Phase == sweepreceipt.WorkflowPhaseS3 ||
+				st.Phase == sweepreceipt.WorkflowPhaseS7B
+			wfRound = st.Round
+		}
+	}
+
 	var coordRecPtr *skills.CoordinatorRecommendation
 	if !strings.EqualFold(strings.TrimSpace(coordRouting), "off") {
 		coordRec := skills.ComputeCoordinatorRecommendation(coordBinding, skills.CoordinatorEscalationSignals{
+			IsPlanning:            wfIsPlanning,
+			Round:                 wfRound,
+			IsBaseline:            wfIsBaseline,
 			FreezeActive:          freezeActive,
 			OpenFindings:          openFindingsCount,
 			SecurityAuditRequired: securitySensitive,
@@ -728,6 +789,7 @@ func BuildCompactReminder(
 		TierMap:                   filteredTierMap,
 		ArchitectHandoff:          archHandoff,
 		ArchitectSpec:             archSpec,
+		Workflow:                  compactWF,
 		Branch:                    branch,
 		HeadSHA:                   headSHA,
 		FreezeActive:              freezeActive,
@@ -735,7 +797,7 @@ func BuildCompactReminder(
 		OpenFindingsCount:         openFindingsCount,
 		RequiredReads:             requiredReads,
 	}
-	md := formatCompactReminderMarkdownWithSpecWarning(res, userConfigWarnings, archSpecWarning, coordBinding)
+	md := formatCompactReminderMarkdownWithSpecWarning(res, userConfigWarnings, archSpecWarning, coordBinding, effectiveCoordinatorAckPause(cfg))
 	res.ReminderMarkdown = md
 	res.AdditionalContext = md
 	if md != "" {

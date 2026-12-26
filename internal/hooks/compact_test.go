@@ -785,6 +785,7 @@ func TestCompactReminderCoordinatorFailClosed(t *testing.T) {
 		name    string
 		setup   func(t *testing.T)
 		cleanup func()
+		enforce bool
 	}{
 		{
 			name: "gate_e_poisoned",
@@ -803,6 +804,9 @@ func TestCompactReminderCoordinatorFailClosed(t *testing.T) {
 			setup: func(t *testing.T) {
 				writeTestFile(t, coordPath, makeSkill("coordinator", "lightweight", "low", "Delegate git commit and push exclusively to git-workflow."), 0o644)
 			},
+			// Under OD-3, standard defaults model_floor_enforcement="advisory";
+			// test fail-closed floor rejection with explicit enforce mode.
+			enforce: true,
 		},
 		{
 			name: "symlink_skill",
@@ -825,11 +829,21 @@ func TestCompactReminderCoordinatorFailClosed(t *testing.T) {
 			tc.setup(t)
 			t.Cleanup(func() { _ = os.RemoveAll(filepath.Join(repo, ".stewardkit", "specialists")) })
 
+			var loadCfg *config.Config
+			if tc.enforce {
+				c, cerr := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+				if cerr != nil {
+					t.Fatalf("config.Load: %v", cerr)
+				}
+				c.Specialists.ModelFloorEnforcement = "enforce"
+				loadCfg = c
+			}
 			rem, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
 				Event:     GuardEventPreCompact,
 				BaseRef:   "main",
 				HomeDir:   home,
 				Harnesses: []string{"claude"},
+				Config:    loadCfg,
 				Env:       env,
 			})
 			if err != nil {
@@ -930,7 +944,7 @@ func TestBatch2ACompactReminderProfileActionsAndHints(t *testing.T) {
 		wantAction    string
 		wantCoordHint bool
 	}{
-		{"strict", "on Turn 0 or phase escalation", true},
+		{"strict", "on phase escalation; state a concise 1-line model/effort note on routine Turn 0", true},
 		{"standard", "on phase escalation; state a concise 1-line model/effort note on routine Turn 0", true},
 		{"light", "State a concise 1-line model/effort note only (never pause)", false},
 	} {
@@ -1090,7 +1104,8 @@ flagship = "opus"
 func TestBuildCompactReminder_CoordinatorAckLatchC2(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC()
-	strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)
+	strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
+		"\n[stewardkit.specialists]\ncoordinator_ack_pause = \"always\"\n"
 
 	t.Run("strict_advisory_stop_capable_writes_latch_with_session_id", func(t *testing.T) {
 		repo, home, env := initTestGitRepo(t, strictTOML)
@@ -1170,11 +1185,11 @@ func TestBuildCompactReminder_CoordinatorAckLatchC2(t *testing.T) {
 			},
 			{
 				name: "routing_off",
-				toml: strictTOML + "\n[stewardkit.specialists]\ncoordinator_model_routing = \"off\"\n",
+				toml: strings.Replace(strictTOML, `coordinator_ack_pause = "always"`, "coordinator_ack_pause = \"always\"\ncoordinator_model_routing = \"off\"", 1),
 			},
 			{
 				name: "routing_auto",
-				toml: strictTOML + "\n[stewardkit.specialists]\ncoordinator_model_routing = \"auto\"\n",
+				toml: strings.Replace(strictTOML, `coordinator_ack_pause = "always"`, "coordinator_ack_pause = \"always\"\ncoordinator_model_routing = \"auto\"", 1),
 			},
 			{
 				name: "single_agent",
@@ -1328,7 +1343,7 @@ func TestCompactReminder_CoordinatorModelRoutingActionMatrix(t *testing.T) {
 			wantSubstr: []string{
 				"- **Coordinator Action:**",
 				"Switch your active model/effort losslessly where natively supported by the harness",
-				"on Turn 0 or phase escalation",
+				"on phase escalation",
 				"when native lossless self-switching is unavailable",
 			},
 		},
@@ -1353,7 +1368,7 @@ func TestCompactReminder_CoordinatorModelRoutingActionMatrix(t *testing.T) {
 			wantSubstr: []string{
 				"- **Coordinator Action:**",
 				"Pause and verify with the user",
-				"on Turn 0 or phase escalation",
+				"on phase escalation; state a concise 1-line model/effort note on routine Turn 0",
 			},
 			forbid: []string{"Switch your active model/effort losslessly"},
 		},
@@ -1995,7 +2010,7 @@ func TestBuildCompactReminder_ArchitectSpecReinjection(t *testing.T) {
 		}
 
 		// I7C-3: verify syncCoordinatorAckLatch persists Format on Stop-capable harnesses.
-		repo, home, env := initTestGitRepo(t, strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)+"\n[stewardkit.specialists]\ncoordinator_model_routing = \"advisory\"\n")
+		repo, home, env := initTestGitRepo(t, strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)+"\n[stewardkit.specialists]\ncoordinator_model_routing = \"advisory\"\ncoordinator_ack_pause = \"always\"\n")
 		ctx := context.Background()
 		if _, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
 			Event:     GuardEventSessionStart,

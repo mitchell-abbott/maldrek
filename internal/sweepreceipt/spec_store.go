@@ -189,7 +189,7 @@ func shouldEnforceArchitectProvenance(cfg *config.Config) bool {
 	if cfg == nil {
 		return false
 	}
-	if !strings.EqualFold(strings.TrimSpace(cfg.Profile), "strict") {
+	if effectiveArchitectProvenance(cfg) != "enforce" {
 		return false
 	}
 	if strings.EqualFold(strings.TrimSpace(cfg.OrchestrationMode), "single-agent") {
@@ -203,6 +203,30 @@ func shouldEnforceArchitectProvenance(cfg *config.Config) bool {
 		archHandoff = config.DefaultSpecialistsArchitectHandoff
 	}
 	return archHandoff != "off"
+}
+
+func architectProvenanceMode(cfg *config.Config) string {
+	if cfg == nil {
+		return "off"
+	}
+	mode := effectiveArchitectProvenance(cfg)
+	if mode == "off" {
+		return "off"
+	}
+	if strings.EqualFold(strings.TrimSpace(cfg.OrchestrationMode), "single-agent") {
+		return "off"
+	}
+	if strings.EqualFold(strings.TrimSpace(cfg.Specialists.ModelRouting), "inherit") {
+		return "off"
+	}
+	archHandoff := strings.ToLower(strings.TrimSpace(cfg.Specialists.ArchitectHandoff))
+	if archHandoff == "" {
+		archHandoff = config.DefaultSpecialistsArchitectHandoff
+	}
+	if archHandoff == "off" {
+		return "off"
+	}
+	return mode
 }
 
 func modelMaxTierForEntry(model, harness string, tierMap map[string]config.HarnessTierMap) (mapped bool, maxTier string) {
@@ -268,14 +292,23 @@ func verifyArchitectSpawnProvenance(
 	existing *ArchitectSpecMetadata,
 	opts SaveSpecOptions,
 ) ([]string, error) {
-	if !shouldEnforceArchitectProvenance(cfg) {
+	provMode := architectProvenanceMode(cfg)
+	if provMode == "off" {
 		return nil, nil
+	}
+	advisoryOnly := provMode == "advisory"
+	failOrWarn := func(err error) ([]string, error) {
+		if advisoryOnly {
+			return []string{"advisory architect provenance: " + err.Error()}, nil
+		}
+		return nil, err
 	}
 	entries, spawnLogExists, err := loadObservedSpawnsFromStoreWithPresence(loc)
 	if err != nil {
 		return nil, err
 	}
-	minTier, minEffort := skills.DomainMinFloor("architect")
+	effFloor := skills.ResolveEffectiveDomainFloor("architect", "", cfg)
+	minTier, minEffort := effFloor.EffectiveMinTier, effFloor.EffectiveMinEffort
 
 	hooksActive := true
 	if opts.SubagentSpawnHooksActive != nil {
@@ -284,20 +317,20 @@ func verifyArchitectSpawnProvenance(
 	if !hooksActive && !spawnLogExists {
 		if strings.TrimSpace(sanitizeSpecInline(opts.AgentID)) == "" {
 			if existing != nil {
-				return nil, newReceiptError(
+				return failOrWarn(newReceiptError(
 					"architect spec v%d requires --agent-id <id> and --reason <why> when spawn_log.json is unavailable (no subagent-spawn StewardKit hook installed)",
 					existing.Revision+1,
-				)
+				))
 			}
-			return nil, newReceiptError(
+			return failOrWarn(newReceiptError(
 				"architect spec v1 requires --agent-id <id> when spawn_log.json is unavailable (no subagent-spawn StewardKit hook installed)",
-			)
+			))
 		}
 		if existing != nil && strings.TrimSpace(sanitizeSpecInline(opts.Reason)) == "" {
-			return nil, newReceiptError(
+			return failOrWarn(newReceiptError(
 				"architect spec v%d requires --reason <why> when spawn_log.json is unavailable (no subagent-spawn StewardKit hook installed)",
 				existing.Revision+1,
-			)
+			))
 		}
 		return []string{
 			"strict architect provenance: spawn_log.json unavailable (no subagent-spawn StewardKit hook installed); verified --agent-id only",
@@ -308,12 +341,12 @@ func verifyArchitectSpawnProvenance(
 	if existing != nil {
 		ts, ok := parseObservedSpawnTimestamp(existing.UpdatedAt)
 		if !ok {
-			return nil, newReceiptError(
+			return failOrWarn(newReceiptError(
 				"architect spec provenance check failed: existing updated_at %q is not a valid RFC3339 timestamp; re-run architect (>= %s/%s) and verify spec metadata",
 				sanitizeSpecInline(existing.UpdatedAt),
 				minTier,
 				minEffort,
-			)
+			))
 		}
 		existingUpdatedAt = ts
 	}
@@ -334,11 +367,20 @@ func verifyArchitectSpawnProvenance(
 		resolvedTier := strings.ToLower(strings.TrimSpace(entry.ResolvedTier))
 		resolvedEffort := strings.ToLower(strings.TrimSpace(entry.ResolvedEffort))
 
-		if resolvedTier != "" && !config.ModelTierMeetsFloor(resolvedTier, minTier) {
-			continue
+		// User-defined .domains.architect overrides are unconditionally authorized.
+		entryFloor := skills.ResolveEffectiveDomainFloor("architect", entry.Harness, cfg)
+		if entryFloor.EnforcementMode == "off" || entryFloor.IsAuthorizedModel(entry.Model) {
+			return nil, nil
 		}
-		if resolvedEffort != "" && !config.EffortMeetsFloor(resolvedEffort, minEffort) {
-			continue
+		entryMinTier, entryMinEffort := entryFloor.EffectiveMinTier, entryFloor.EffectiveMinEffort
+
+		if entryFloor.EnforcementMode == "enforce" {
+			if resolvedTier != "" && !config.ModelTierMeetsFloor(resolvedTier, entryMinTier) {
+				continue
+			}
+			if resolvedEffort != "" && !config.EffortMeetsFloor(resolvedEffort, entryMinEffort) {
+				continue
+			}
 		}
 		if strings.EqualFold(strings.TrimSpace(entry.Source), "inherit_exempt") || (entry.ModelCapable != nil && !*entry.ModelCapable) {
 			return nil, nil
@@ -349,12 +391,29 @@ func verifyArchitectSpawnProvenance(
 			}
 			continue
 		}
-		if resolvedTier == "" {
-			if mapped, maxTier := modelMaxTierForEntry(model, entry.Harness, cfg.Specialists.TierMap); mapped && maxTier != "" && !config.ModelTierMeetsFloor(maxTier, minTier) {
+		if entryFloor.EnforcementMode == "enforce" && resolvedTier == "" {
+			if mapped, maxTier := modelMaxTierForEntry(model, entry.Harness, cfg.Specialists.TierMap); mapped && maxTier != "" && !config.ModelTierMeetsFloor(maxTier, entryMinTier) {
 				continue
 			}
 		}
 		return nil, nil
+	}
+
+	if advisoryOnly {
+		if existing != nil {
+			return failOrWarn(newReceiptError(
+				"architect spec v%d requires a fresh observed architect spawn (>= %s/%s) newer than %s before running 'stewardkit spec save'; invoke the architect specialist and retry",
+				existing.Revision+1,
+				minTier,
+				minEffort,
+				sanitizeSpecInline(existing.UpdatedAt),
+			))
+		}
+		return failOrWarn(newReceiptError(
+			"architect spec v1 requires a qualifying observed architect spawn (>= %s/%s) in spawn_log.json before running 'stewardkit spec save'; invoke the architect specialist and retry",
+			minTier,
+			minEffort,
+		))
 	}
 
 	nowFn := opts.Now
@@ -566,7 +625,12 @@ func SaveBranchSpec(
 	if err != nil {
 		return nil, err
 	}
-	defer unlock()
+	unlocked := false
+	defer func() {
+		if !unlocked {
+			unlock()
+		}
+	}()
 
 	var existing *ArchitectSpecMetadata
 	ex, found, readErr := readSpecMetadataInOpenRoot(specsRoot, metaFileName, filepath.Join(specsAbs, metaFileName))
@@ -604,6 +668,13 @@ func SaveBranchSpec(
 	}
 	if werr := fsutil.WriteFileAtomicInRoot(resolvedBase, metaRelPath, metaPayload, receiptStoreFilePerm); werr != nil {
 		return nil, wrapReceiptError(werr, "unable to persist architect spec metadata: %s", prescreens.RedactSecretsInText(werr.Error()))
+	}
+
+	// Release spec.lock before touching workflow.lock to maintain deterministic lock ordering.
+	unlocked = true
+	unlock()
+	if syncErr := SyncWorkflowAfterSpecSave(ctx, repoRoot, cfg, branch, meta.Revision, meta.OwnerCheckinRequired, opts.ResolveOpts, opts.Now); syncErr != nil {
+		warnings = append(warnings, "workflow sync after spec save failed: "+prescreens.RedactSecretsInText(syncErr.Error()))
 	}
 
 	return &SaveSpecResult{

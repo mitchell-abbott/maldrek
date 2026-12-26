@@ -54,12 +54,18 @@ const (
 // DiskUsageFunc returns available free disk space in GiB for path.
 type DiskUsageFunc func(path string) (float64, error)
 
+// WorkflowCheckFunc optionally inspects the active branch's external workflow
+// state (injected from internal/cli to avoid a doctor -> sweepreceipt -> checkbar
+// -> doctor import cycle).
+type WorkflowCheckFunc func(ctx context.Context, repoRoot string, cfg *config.Config, opts DoctorOptions) checks.CheckResult
+
 // DoctorOptions configures RunDoctor execution.
 type DoctorOptions struct {
 	HomeDir                 string
 	KitRoot                 string
 	MinFreeGB               *float64
 	DiskUsageFn             DiskUsageFunc
+	WorkflowChecker         WorkflowCheckFunc
 	AllowMissingSpecialists bool
 	CacheDirOverride        string
 	Now                     *time.Time
@@ -2536,13 +2542,15 @@ func formatOxfordList(items []string) string {
 }
 
 func summarizeMissingBackfillDefaults(changes []string) string {
-	var hasBar, hasGitPushPolicy, hasSpecialists, hasSimplify, hasLegacyCatalog bool
+	var hasBar, hasGitPushPolicy, hasWorkflow, hasSpecialists, hasSimplify, hasLegacyCatalog bool
 	for _, c := range changes {
 		switch {
 		case strings.Contains(c, "[stewardkit.bar]") || strings.Contains(c, "bar."):
 			hasBar = true
 		case strings.Contains(c, "[stewardkit.git]") || strings.Contains(c, "git.push_policy"):
 			hasGitPushPolicy = true
+		case strings.Contains(c, "[stewardkit.workflow]") || strings.Contains(c, "workflow."):
+			hasWorkflow = true
 		case strings.Contains(c, "[stewardkit.specialists]") || strings.Contains(c, "specialists."):
 			hasSpecialists = true
 		case strings.Contains(c, "[stewardkit.simplify]") || strings.Contains(c, "simplify."):
@@ -2557,6 +2565,9 @@ func summarizeMissingBackfillDefaults(changes []string) string {
 	}
 	if hasGitPushPolicy {
 		sections = append(sections, "[stewardkit.git].push_policy")
+	}
+	if hasWorkflow {
+		sections = append(sections, "[stewardkit.workflow]")
 	}
 	if hasSpecialists {
 		sections = append(sections, "[stewardkit.specialists]")
@@ -3044,6 +3055,11 @@ func RunDoctor(ctx context.Context, repoRoot string, opts DoctorOptions) (*Docto
 	if sharedConfigError == "" {
 		results = append(results, checkFindingsHygiene(ctx, root, effectiveCfg, opts)...)
 	}
+	if sharedConfigError == "" && effectiveCfg.Mode != config.ModeExcluded {
+		if chk, ok := checkWorkflow(ctx, root, effectiveCfg, opts); ok {
+			results = append(results, chk)
+		}
+	}
 	if ciChk, present := checkScaffoldCIDrift(ctx, root, effectiveCfg, sharedConfigError); present {
 		results = append(results, ciChk)
 	}
@@ -3059,6 +3075,27 @@ func RunDoctor(ctx context.Context, repoRoot string, opts DoctorOptions) (*Docto
 }
 
 // --- Filesystem and formatting helpers ---
+
+func checkWorkflow(ctx context.Context, root string, cfg *config.Config, opts DoctorOptions) (checks.CheckResult, bool) {
+	if cfg != nil && strings.EqualFold(strings.TrimSpace(cfg.Workflow.StateMachine), "off") {
+		return checks.CheckResult{
+			Name:   "workflow",
+			Status: checks.StatusPass,
+			Detail: "skipped (workflow.state_machine = off)",
+		}, true
+	}
+	if _, gerr := gitutil.RepoRoot(ctx, root); gerr != nil {
+		return checks.CheckResult{
+			Name:   "workflow",
+			Status: checks.StatusPass,
+			Detail: "skipped (not a git repository)",
+		}, true
+	}
+	if opts.WorkflowChecker == nil {
+		return checks.CheckResult{}, false
+	}
+	return opts.WorkflowChecker(ctx, root, cfg, opts), true
+}
 
 func checkFindingsHygiene(ctx context.Context, root string, cfg *config.Config, opts DoctorOptions) []checks.CheckResult {
 	baseRef := ""

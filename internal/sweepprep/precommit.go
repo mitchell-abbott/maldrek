@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -28,7 +29,179 @@ const (
 	preCommitMaxUntrackedTotalBytes = 1024 * 1024
 	maxSiblingFilesPerDir           = 32
 	maxSiblingFilesTotal            = 128
+	maxSpecBoundaryDriftItems       = 32
 )
+
+var exportedGoDeclDiffLineRE = regexp.MustCompile(`^\+(?:func|type|var|const)\s+(?:\([^)]*\)\s*)?[A-Z][A-Za-z0-9_]*\b`)
+
+func normalizeSpecProposedPath(raw string, caseInsensitive bool) string {
+	p := strings.TrimPrefix(path.Clean(filepath.ToSlash(strings.TrimSpace(raw))), "./")
+	p = strings.TrimSuffix(p, "/")
+	if p == "" || p == "." {
+		return ""
+	}
+	if caseInsensitive {
+		p = strings.ToLower(p)
+	}
+	return p
+}
+
+func pathCoveredBySpecProposedPaths(relPath string, proposed []string, caseInsensitive bool) bool {
+	p := normalizeSpecProposedPath(relPath, caseInsensitive)
+	if p == "" {
+		return true
+	}
+	for _, pp := range proposed {
+		if p == pp || strings.HasPrefix(p, pp+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func isBoundaryConfigOrRootFile(relPath string, caseInsensitive bool) bool {
+	p := normalizeSpecProposedPath(relPath, caseInsensitive)
+	if p == "" {
+		return false
+	}
+	switch p {
+	case "go.mod", "go.sum", "embed.go":
+		return true
+	}
+	return strings.HasPrefix(p, "internal/config/")
+}
+
+func collectExportedGoAPIPathsFromDiff(diffText string, caseInsensitive bool) map[string]bool {
+	out := make(map[string]bool)
+	curPath := ""
+	for _, line := range strings.Split(diffText, "\n") {
+		if strings.HasPrefix(line, "+++ ") {
+			target := strings.TrimSpace(strings.TrimPrefix(line, "+++ "))
+			if target == "/dev/null" {
+				curPath = ""
+				continue
+			}
+			target = strings.TrimPrefix(target, "b/")
+			curPath = normalizeSpecProposedPath(target, caseInsensitive)
+			continue
+		}
+		if curPath == "" || !strings.HasSuffix(curPath, ".go") || strings.HasSuffix(curPath, "_test.go") {
+			continue
+		}
+		if exportedGoDeclDiffLineRE.MatchString(line) {
+			out[curPath] = true
+		}
+	}
+	return out
+}
+
+// collectSpecBoundaryDrift implements the S5 pre-commit boundary-drift check
+// (Defense #2). It is active only when workflow.triage_architect_trigger == "auto",
+// specialists.architect_handoff != "off", and a branch-store Architect Spec with
+// explicit ProposedPaths is present.
+func collectSpecBoundaryDrift(
+	files []ChangedFile,
+	diffText string,
+	archSpec *ArchitectSpecSummary,
+	audit preCommitAuditResult,
+	cfg *config.Config,
+	caseInsensitive bool,
+) []string {
+	if cfg == nil {
+		return nil
+	}
+	if !strings.EqualFold(strings.TrimSpace(cfg.Workflow.TriageArchitectTrigger), "auto") {
+		return nil
+	}
+	if strings.EqualFold(strings.TrimSpace(cfg.Specialists.ArchitectHandoff), "off") {
+		return nil
+	}
+	if archSpec == nil || !archSpec.Present || archSpec.Source != "branch-store" || len(archSpec.ProposedPaths) == 0 {
+		return nil
+	}
+
+	proposed := make([]string, 0, len(archSpec.ProposedPaths))
+	for _, raw := range archSpec.ProposedPaths {
+		if norm := normalizeSpecProposedPath(raw, caseInsensitive); norm != "" {
+			proposed = append(proposed, norm)
+		}
+	}
+	if len(proposed) == 0 {
+		return nil
+	}
+
+	contractMatcher := newSpecContractMatcher(cfg, caseInsensitive)
+	triggerPaths := make(map[string]string)
+	for _, tr := range audit.securityTriggers {
+		if norm := normalizeSpecProposedPath(tr.Path, caseInsensitive); norm != "" {
+			triggerPaths[norm] = "security trigger"
+		}
+	}
+	for _, tr := range audit.releaseTriggers {
+		if norm := normalizeSpecProposedPath(tr.Path, caseInsensitive); norm != "" {
+			if _, ok := triggerPaths[norm]; !ok {
+				triggerPaths[norm] = "release trigger"
+			}
+		}
+	}
+	exportedAPIGoPaths := collectExportedGoAPIPathsFromDiff(diffText, caseInsensitive)
+
+	seen := make(map[string]bool)
+	out := make([]string, 0)
+	for _, cf := range files {
+		norm := normalizeSpecProposedPath(cf.Path, caseInsensitive)
+		if norm == "" || strings.HasSuffix(norm, "_test.go") || seen[norm] {
+			continue
+		}
+		if pathCoveredBySpecProposedPaths(norm, proposed, caseInsensitive) {
+			continue
+		}
+		var reasons []string
+		status := strings.ToUpper(strings.TrimSpace(cf.Status))
+		if status == "A" || status == "?" || status == "ADDED" {
+			reasons = append(reasons, "new file")
+		}
+		if contractMatcher.matches(cf.Path) || isBoundaryConfigOrRootFile(cf.Path, caseInsensitive) {
+			reasons = append(reasons, "config/contract/protected boundary")
+		}
+		if trigLabel, ok := triggerPaths[norm]; ok {
+			reasons = append(reasons, trigLabel)
+		}
+		if exportedAPIGoPaths[norm] {
+			reasons = append(reasons, "added exported Go API")
+		}
+		if len(reasons) == 0 {
+			continue
+		}
+		seen[norm] = true
+		safePath := prescreens.RedactSecretsInText(cf.Path)
+		out = append(out, fmt.Sprintf("%s (%s outside spec proposed_paths)", safePath, strings.Join(reasons, ", ")))
+		if len(out) >= maxSpecBoundaryDriftItems {
+			break
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func buildSpecBoundaryDriftCheck(drift []string) checks.CheckResult {
+	shown := drift
+	extra := ""
+	if len(shown) > 5 {
+		extra = fmt.Sprintf(" (+%d more)", len(shown)-5)
+		shown = shown[:5]
+	}
+	return checks.CheckResult{
+		Name:   "spec_boundary_drift",
+		Status: checks.StatusWarn,
+		Detail: fmt.Sprintf(
+			"%d boundary path(s) outside Architect Spec proposed_paths: %s%s — escalate S5 -> S7B for architect spec revision before S6",
+			len(drift),
+			strings.Join(shown, "; "),
+			extra,
+		),
+	}
+}
 
 var binarySiblingExts = map[string]bool{
 	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true, ".ico": true,
@@ -518,7 +691,7 @@ func runPreCommitChecks(
 	return results, nil
 }
 
-func buildPreCommitNonConvergenceCheck(warnings []findings.NonConvergenceWarning, ack bool) *checks.CheckResult {
+func buildPreCommitNonConvergenceCheck(warnings []findings.NonConvergenceWarning, ack bool, mode string) *checks.CheckResult {
 	if len(warnings) == 0 {
 		return nil
 	}
@@ -531,11 +704,11 @@ func buildPreCommitNonConvergenceCheck(warnings []findings.NonConvergenceWarning
 			parts = append(parts, safeFile)
 		}
 	}
-	nc := resolveSweepNonConvergenceCheck(checks.CheckResult{
+	nc := resolveSweepNonConvergenceCheckWithMode(checks.CheckResult{
 		Name:   "non_convergence",
 		Status: checks.StatusWarn,
 		Detail: fmt.Sprintf("2+ consecutive rounds on same file: %s — pause for owner design check-in", strings.Join(parts, ", ")),
-	}, ack)
+	}, ack, mode)
 	return &nc
 }
 
@@ -591,9 +764,9 @@ func loadPriorFindingsForPreCommit(
 	}
 
 	var nonConvCheck *checks.CheckResult
-	isLight := cfg != nil && strings.EqualFold(strings.TrimSpace(cfg.Profile), "light")
-	if !isLight && listRes.NonConvergenceWarning && len(listRes.NonConvergenceWarnings) > 0 {
-		nonConvCheck = buildPreCommitNonConvergenceCheck(listRes.NonConvergenceWarnings, ackNonConvergence)
+	nonConvMode := effectiveNonConvergenceMode(cfg)
+	if nonConvMode != "off" && listRes.NonConvergenceWarning && len(listRes.NonConvergenceWarnings) > 0 {
+		nonConvCheck = buildPreCommitNonConvergenceCheck(listRes.NonConvergenceWarnings, ackNonConvergence, nonConvMode)
 	}
 
 	if pf.FollowupCheckinRequired || len(pf.MissingDropReasons) > 0 {
@@ -1370,8 +1543,8 @@ func routePreCommitSpecialists(
 		ReleaseFiles:         relFiles,
 		IncludeCodeReview:    skills.Bool(true),
 		IncludeGitWorkflow:   cfg.OrchestrationMode != "single-agent",
-		IncludeTriage:        cfg.OrchestrationMode != "single-agent" && cfg.Profile != "light",
-		IncludeCoordinator:   cfg.OrchestrationMode != "single-agent" && cfg.Profile != "light",
+		IncludeTriage:        shouldIncludeTriage(cfg),
+		IncludeCoordinator:   shouldIncludeCoordinator(cfg),
 		IncludeDebugger:      openFindings > 0 || !findings.HasActiveLedger(cfg),
 		AutoDetectSupporting: true,
 		CoordinatorSignals: skills.CoordinatorEscalationSignals{
@@ -1543,9 +1716,18 @@ func preparePreCommitSweep(ctx context.Context, repoRoot string, opts SweepOptio
 		return nil, err
 	}
 
+	var specBoundaryDrift []string
+	if !diffBundle.zeroChangeExit {
+		specBoundaryDrift = collectSpecBoundaryDrift(files.reviewableFiles, audit.redactedDiffText, archSpec, audit, cfg, caseInsensitive)
+		if len(specBoundaryDrift) > 0 {
+			audit.checkList = append(audit.checkList, buildSpecBoundaryDriftCheck(specBoundaryDrift))
+		}
+	}
+
 	bundleMarkdown := renderPreCommitBundle(PreCommitRenderInput{
 		Mode:                     cfg.Mode,
 		Profile:                  cfg.Profile,
+		IndependentTriage:        boolPtr(cfg.Workflow.IndependentTriage),
 		Branch:                   gitState.branch,
 		BaseRef:                  effectiveBase,
 		BaseSHA:                  gitState.baseSHA,
@@ -1583,6 +1765,7 @@ func preparePreCommitSweep(ctx context.Context, repoRoot string, opts SweepOptio
 		PriorFindingsError:       priorFindingsErrNote,
 		SiblingSurface:           siblingSurface,
 		ContractDriftPaths:       collectSpecContractDriftPaths(files.reviewableFiles, cfg, caseInsensitive),
+		SpecBoundaryDrift:        specBoundaryDrift,
 		ArchitectSpec:            archSpec,
 		ConfigWarnings:           cfg.ConfigWarnings,
 	}, true)

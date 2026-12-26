@@ -1326,6 +1326,36 @@ func TestOrchestrationModeMatrixArchitectSpecAndHooksGuard(t *testing.T) {
 			}
 			omcInitGitWithFeatureCommit(t, repo, "feat/spec-"+mode)
 
+			// Seed active confirmed workflow state in S3 so Defense #11 (workflow_plan_missing)
+			// clears and the hook reaches Architect Spec advisory evaluation.
+			if _, err := sweepreceipt.InitBranchWorkflow(ctx, repo, sweepreceipt.InitWorkflowOptions{
+				WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: "feat/spec-" + mode, HomeDir: home},
+				PlanMode:        sweepreceipt.PlanModeDetailed,
+				PlanSummary:     "orchestration mode architect spec test",
+			}); err != nil {
+				t.Fatalf("[%s] InitBranchWorkflow failed: %v", mode, err)
+			}
+			if _, err := sweepreceipt.ConfirmBranchWorkflowPlan(ctx, repo, sweepreceipt.ConfirmPlanOptions{
+				WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: "feat/spec-" + mode, HomeDir: home},
+				OwnerApproved:   true,
+			}); err != nil {
+				t.Fatalf("[%s] ConfirmBranchWorkflowPlan failed: %v", mode, err)
+			}
+			if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{
+				WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: "feat/spec-" + mode, HomeDir: home},
+				ToPhase:         sweepreceipt.WorkflowPhaseS3,
+				Event:           "confirm",
+			}); err != nil {
+				t.Fatalf("[%s] AdvanceBranchWorkflow(S3) failed: %v", mode, err)
+			}
+			if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{
+				WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: "feat/spec-" + mode, HomeDir: home},
+				ToPhase:         sweepreceipt.WorkflowPhaseS4,
+				Event:           "skip_spec",
+			}); err != nil {
+				t.Fatalf("[%s] AdvanceBranchWorkflow(S4) failed: %v", mode, err)
+			}
+
 			// 1. Before saving spec: hooks guard on coding stack spawn emits non-blocking advisory
 			//    in subagents/auto and stays silent in single-agent.
 			guardIn := hooks.GuardInput{
@@ -1397,6 +1427,59 @@ func TestOrchestrationModeMatrixArchitectSpecAndHooksGuard(t *testing.T) {
 			}
 			if spRep.ArchitectSpec == nil || !spRep.ArchitectSpec.Present || spRep.ArchitectSpec.Revision != 1 {
 				t.Errorf("[%s] expected sweep-prep to attach v1 ArchitectSpec, got %+v", mode, spRep.ArchitectSpec)
+			}
+		})
+	}
+}
+
+func TestOrchestrationModeMatrixWorkflowStateMachine(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tmp := makeTempDirResolved(t)
+	home := filepath.Join(tmp, "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, mode := range []string{"single-agent", "subagents", "auto"} {
+		mode := mode
+		t.Run("mode_"+mode, func(t *testing.T) {
+			t.Parallel()
+			repo := filepath.Join(tmp, "wf_repo_"+strings.ReplaceAll(mode, "-", "_"))
+			branch := "feat/wf-orch-" + mode
+			if _, err := installer.InitRepo(ctx, repo, installer.InitOptions{
+				Profile:                 omcStrPtr("strict"),
+				OrchestrationMode:       omcStrPtr(mode),
+				Harnesses:               []string{"claude"},
+				RequireSpecialistSkills: omcBoolPtr(false),
+				RequireTestsDocParity:   omcBoolPtr(false),
+				MinFreeDiskGB:           omcFloatPtr(0.0),
+			}); err != nil {
+				t.Fatalf("[%s] InitRepo failed: %v", mode, err)
+			}
+			omcInitGitWithFeatureCommit(t, repo, branch)
+
+			code, out, errOut := runCLI(t, nil, "workflow", "init", repo, "--home", home, "--mode", "detailed", "--plan", "mode parity plan", "--json")
+			if code != 0 {
+				t.Fatalf("[%s] workflow init failed (%d): out=%s err=%s", mode, code, out, errOut)
+			}
+			code, out, errOut = runCLI(t, nil, "workflow", "confirm", repo, "--home", home, "--owner-approved", "--json")
+			if code != 0 {
+				t.Fatalf("[%s] workflow confirm failed (%d): out=%s err=%s", mode, code, out, errOut)
+			}
+			code, out, errOut = runCLI(t, nil, "workflow", "status", repo, "--home", home, "--json")
+			if code != 0 {
+				t.Fatalf("[%s] workflow status failed (%d): out=%s err=%s", mode, code, out, errOut)
+			}
+			var st sweepreceipt.WorkflowStatusResult
+			if err := json.Unmarshal([]byte(out), &st); err != nil {
+				t.Fatalf("[%s] workflow status invalid JSON: %v\n%s", mode, err, out)
+			}
+			if !st.OK || !st.Exists || st.State == nil || !st.State.PlanConfirmed || st.State.Phase != sweepreceipt.WorkflowPhaseS1 {
+				t.Errorf("[%s] unexpected workflow status: %+v", mode, st)
+			}
+			if st.EffectiveWorkflow.StateMachine != "enforce" {
+				t.Errorf("[%s] expected effective state_machine=enforce, got %q", mode, st.EffectiveWorkflow.StateMachine)
 			}
 		})
 	}

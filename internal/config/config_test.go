@@ -240,21 +240,6 @@ allow_overnight_loops = true
 		wantErr   string
 	}{
 		{
-			name:      "rejects bar.security_audit",
-			localTOML: "[stewardkit.bar]\nsecurity_audit = false\n",
-			wantErr:   "locked to shared",
-		},
-		{
-			name:      "rejects bar.performance_audit",
-			localTOML: "[stewardkit.bar]\nperformance_audit = false\n",
-			wantErr:   "locked to shared",
-		},
-		{
-			name:      "rejects require_specialist_skills",
-			localTOML: "[stewardkit]\nrequire_specialist_skills = false\n",
-			wantErr:   "locked to shared",
-		},
-		{
 			name:      "rejects profile",
 			localTOML: "[stewardkit]\nprofile = \"light\"\n",
 			wantErr:   "locked to shared",
@@ -300,8 +285,23 @@ allow_overnight_loops = true
 			wantErr:   "locked to shared",
 		},
 		{
-			name:      "rejects hygiene.max_followups_before_checkin",
-			localTOML: "[stewardkit.hygiene]\nmax_followups_before_checkin = 99\n",
+			name:      "rejects bar.protected_files",
+			localTOML: "[stewardkit.bar]\nprotected_files = []\n",
+			wantErr:   "locked to shared",
+		},
+		{
+			name:      "rejects bar.security_audit_paths",
+			localTOML: "[stewardkit.bar]\nsecurity_audit_paths = [\"cmd/**\"]\n",
+			wantErr:   "locked to shared",
+		},
+		{
+			name:      "rejects specialists.storage",
+			localTOML: "[stewardkit.specialists]\nstorage = \"repo\"\n",
+			wantErr:   "locked to shared",
+		},
+		{
+			name:      "rejects specialists.repo_dir",
+			localTOML: "[stewardkit.specialists]\nrepo_dir = \".custom\"\n",
 			wantErr:   "locked to shared",
 		},
 		{
@@ -600,8 +600,13 @@ profile = "strict"
 	if pCfg.Profile != "strict" {
 		t.Errorf("Profile = %q, want strict (user config must not weaken Project Mode)", pCfg.Profile)
 	}
-	if !pCfg.Bar.SecurityAudit || !pCfg.Bar.PerformanceAudit {
-		t.Errorf("user config must not disable bar.security_audit or bar.performance_audit in Project Mode")
+	// OD-1: Project Mode user fallback mirrors the 45-key local allowlist (including bar.security_audit / bar.performance_audit).
+	if pCfg.Bar.SecurityAudit || pCfg.Bar.PerformanceAudit {
+		t.Errorf("expected OD-1 user fallback for bar.security_audit/bar.performance_audit when omitted in shared")
+	}
+	if pRes.Sources["bar.security_audit"] != "user" || pRes.Sources["bar.performance_audit"] != "user" {
+		t.Errorf("expected user provenance for bar.security_audit/performance_audit, got %q / %q",
+			pRes.Sources["bar.security_audit"], pRes.Sources["bar.performance_audit"])
 	}
 	// 7 allowlisted keys omitted in shared fall back to user config:
 	if pCfg.OrchestrationMode != "single-agent" || pRes.Sources["orchestration_mode"] != "user" {
@@ -2339,16 +2344,22 @@ installed_stale_days = 0
 		})
 	}
 
-	// 4. .stewardkit.local.toml MUST lock out [stewardkit.specialists].
+	// 4. OD-1: .stewardkit.local.toml locks out storage/repo_dir and allows tailor_missing.
 	localLockRepo := t.TempDir()
 	if err := os.WriteFile(filepath.Join(localLockRepo, config.ConfigFilename), []byte("[stewardkit]\nprofile = \"strict\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(localLockRepo, config.LocalConfigFilename), []byte("[stewardkit.specialists]\ntailor_missing = \"off\"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(localLockRepo, config.LocalConfigFilename), []byte("[stewardkit.specialists]\nstorage = \"repo\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := config.Load(ctx, localLockRepo, config.LoadOptions{DisableUser: true}); err == nil || !strings.Contains(err.Error(), "locked to shared") {
-		t.Fatalf("expected [stewardkit.specialists] in local config to be locked out, got: %v", err)
+		t.Fatalf("expected [stewardkit.specialists].storage in local config to be locked out, got: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(localLockRepo, config.LocalConfigFilename), []byte("[stewardkit.specialists]\ntailor_missing = \"off\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := config.Load(ctx, localLockRepo, config.LoadOptions{DisableUser: true}); err != nil || got.Specialists.TailorMissing != "off" {
+		t.Fatalf("expected OD-1 local override tailor_missing = off to succeed, got cfg=%+v err=%v", got, err)
 	}
 
 	// 5. User config rejects repo-only storage/repo_dir, applies 4 allowed keys in Global Mode,
@@ -2434,14 +2445,18 @@ installed_stale_days = 0
 	if err != nil {
 		t.Fatalf("ResolveWithSources(project): %v", err)
 	}
-	if !pRes.Config.Specialists.Equal(config.DefaultSpecialistsConfig()) {
-		t.Errorf("user config leaked into Project Mode Specialists: got %+v, want defaults", pRes.Config.Specialists)
+	// OD-1: Project Mode (with [stewardkit.specialists] omitted) falls back to user config's 12 allowlisted specialists keys.
+	if pRes.Config.Specialists.TailorMissing != "off" ||
+		pRes.Config.Specialists.MinMatchScore != 8.5 ||
+		pRes.Config.Specialists.TTLDays != 14 ||
+		pRes.Config.Specialists.InstalledStaleDays != 45 {
+		t.Errorf("Project Mode Specialists OD-1 fallback mismatch: got %+v", pRes.Config.Specialists)
 	}
-	if pRes.Sources["specialists.tailor_missing"] != "default" ||
-		pRes.Sources["specialists.min_match_score"] != "default" ||
-		pRes.Sources["specialists.ttl_days"] != "default" ||
-		pRes.Sources["specialists.installed_stale_days"] != "default" {
-		t.Errorf("Project Mode Specialists sources leaked user: %+v", pRes.Sources)
+	if pRes.Sources["specialists.tailor_missing"] != "user" ||
+		pRes.Sources["specialists.min_match_score"] != "user" ||
+		pRes.Sources["specialists.ttl_days"] != "user" ||
+		pRes.Sources["specialists.installed_stale_days"] != "user" {
+		t.Errorf("Project Mode Specialists sources expected user (OD-1): %+v", pRes.Sources)
 	}
 
 	t.Run("SEC-01 SEC-02 repo_dir cross-platform git and device hardening", func(t *testing.T) {
@@ -2552,11 +2567,13 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 		!strings.Contains(res.Content, "# recommended_specialist_catalog = \"https://github.com/msitarzewski/agency-agents\"\r\n") ||
 		!strings.Contains(res.Content, "recommended_specialist_catalog = \"\" # keep inline\r\n") ||
 		!strings.Contains(res.Content, "\r\n[stewardkit.bar]\r\nsecurity_audit_mode = \"auto\"\r\nsecurity_audit_paths = []\r\nperformance_audit_mode = \"auto\"\r\nperformance_audit_paths = []\r\n") ||
-		!strings.Contains(res.Content, "\r\n[stewardkit.specialists]\r\ntailor_missing = \"auto\"\r\nstorage = \"cache\"\r\nrepo_dir = \".stewardkit/specialists\"\r\nmin_match_score = 5.0\r\nttl_days = 30\r\ninstalled_stale_days = 90\r\n") ||
-		!strings.Contains(res.Content, "\r\n[stewardkit.simplify]\r\nauto_sweep = true\r\ndedup_prescreen = true\r\nmin_lines = 8\r\ntest_min_lines = 15\r\nmin_tokens = 50\r\nignore_globs = []\r\n") {
+		!strings.Contains(res.Content, "\r\n[stewardkit.specialists]\r\ntailor_missing = \"auto\"\r\nstorage = \"cache\"\r\nrepo_dir = \".stewardkit/specialists\"\r\nmin_match_score = 5.0\r\nttl_days = 30\r\ninstalled_stale_days = 90\r\narchitect_handoff = \"auto\"\r\n") ||
+		!strings.Contains(res.Content, "\r\n[stewardkit.simplify]\r\nauto_sweep = true\r\ndedup_prescreen = true\r\nmin_lines = 8\r\ntest_min_lines = 15\r\nmin_tokens = 50\r\nignore_globs = []\r\n") ||
+		strings.Contains(res.Content, "[stewardkit.workflow]") ||
+		strings.Contains(res.Content, "require_explicit_model") {
 		t.Errorf("CRLF/comments/bar/specialists/simplify backfill output unexpected:\n%q", res.Content)
 	}
-	if res.Config == nil || res.Config.RecommendedSpecialistCatalog != "" || !res.Config.Specialists.Equal(config.DefaultSpecialistsConfig()) || !res.Config.Simplify.AutoSweep || !res.Config.Simplify.DedupPrescreen || res.Config.Simplify.MinLines != config.DefaultSimplifyMinLines {
+	if res.Config == nil || res.Config.RecommendedSpecialistCatalog != "" || !res.Config.Specialists.Equal(config.DefaultSpecialistsConfigForProfile("strict")) || !res.Config.Simplify.AutoSweep || !res.Config.Simplify.DedupPrescreen || res.Config.Simplify.MinLines != config.DefaultSimplifyMinLines {
 		t.Errorf("validated Config mismatch: %+v", res.Config)
 	}
 
@@ -2893,7 +2910,8 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 		// 1. User config missing [stewardkit.git] appends [stewardkit.git] with push_policy = "on-delivery".
 		noGitUser := "[stewardkit]\nschema_version = 1\nprofile = \"standard\"\n\n" +
 			"[stewardkit.bar]\nsecurity_audit_mode = \"auto\"\nsecurity_audit_paths = []\nperformance_audit_mode = \"auto\"\nperformance_audit_paths = []\nverifier_audit_mode = \"auto\"\nverifier_audit_paths = []\nrelease_audit_mode = \"auto\"\nrelease_audit_paths = []\n\n" +
-			"[stewardkit.specialists]\ntailor_missing = \"auto\"\nmin_match_score = 5.0\nttl_days = 30\ninstalled_stale_days = 90\nmodel_routing = \"recommended\"\ncoordinator_model_routing = \"advisory\"\narchitect_handoff = \"auto\"\n\n" +
+			"[stewardkit.workflow]\nstate_machine = \"advisory\"\nplan_confirmation = \"auto\"\nsweep_gate = \"enforce\"\nindependent_triage = true\nfix_verify_mode = \"advisory\"\nsiblings_checked_mode = \"advisory\"\nfindings_hygiene_mode = \"enforce\"\nnon_convergence_mode = \"enforce\"\ntriage_architect_trigger = \"auto\"\n\n" +
+			"[stewardkit.specialists]\ntailor_missing = \"auto\"\nmin_match_score = 5.0\nttl_days = 30\ninstalled_stale_days = 90\nmodel_routing = \"recommended\"\ncoordinator_model_routing = \"advisory\"\narchitect_handoff = \"auto\"\nrequire_explicit_model = \"with_tier_map\"\nmodel_floor_enforcement = \"advisory\"\narchitect_provenance = \"advisory\"\ncoordinator_ack_pause = \"escalated\"\nsubagent_authority_enforcement = \"advisory\"\n\n" +
 			"[stewardkit.simplify]\nauto_sweep = true\ndedup_prescreen = true\nmin_lines = 8\ntest_min_lines = 15\nmin_tokens = 50\nignore_globs = []\n"
 		resMissing, err := config.BackfillUserConfigTOML(noGitUser, config.UserConfigFilename)
 		if err != nil {
@@ -2917,7 +2935,8 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 			"# Keep delivery preference\r\n" +
 			"delivery_mode = \"direct-merge\" # personal default\r\n" +
 			"blocked_staged_globs = [\".env\", \"*.key\"]\r\n\r\n" +
-			"[stewardkit.specialists]\r\ntailor_missing = \"auto\"\r\nmin_match_score = 5.0\r\nttl_days = 30\r\ninstalled_stale_days = 90\r\nmodel_routing = \"recommended\"\r\ncoordinator_model_routing = \"advisory\"\r\narchitect_handoff = \"auto\"\r\n\r\n" +
+			"[stewardkit.workflow]\r\nstate_machine = \"advisory\"\r\nplan_confirmation = \"auto\"\r\nsweep_gate = \"enforce\"\r\nindependent_triage = true\r\nfix_verify_mode = \"advisory\"\r\nsiblings_checked_mode = \"advisory\"\r\nfindings_hygiene_mode = \"enforce\"\r\nnon_convergence_mode = \"enforce\"\r\ntriage_architect_trigger = \"auto\"\r\n\r\n" +
+			"[stewardkit.specialists]\r\ntailor_missing = \"auto\"\r\nmin_match_score = 5.0\r\nttl_days = 30\r\ninstalled_stale_days = 90\r\nmodel_routing = \"recommended\"\r\ncoordinator_model_routing = \"advisory\"\r\narchitect_handoff = \"auto\"\r\nrequire_explicit_model = \"with_tier_map\"\r\nmodel_floor_enforcement = \"advisory\"\r\narchitect_provenance = \"advisory\"\r\ncoordinator_ack_pause = \"escalated\"\r\nsubagent_authority_enforcement = \"advisory\"\r\n\r\n" +
 			"[stewardkit.bar]\r\nsecurity_audit_mode = \"auto\"\r\nsecurity_audit_paths = []\r\nperformance_audit_mode = \"auto\"\r\nperformance_audit_paths = []\r\nverifier_audit_mode = \"auto\"\r\nverifier_audit_paths = []\r\nrelease_audit_mode = \"auto\"\r\nrelease_audit_paths = []\r\n\r\n" +
 			"[stewardkit.simplify]\r\nauto_sweep = true\r\ndedup_prescreen = true\r\nmin_lines = 8\r\ntest_min_lines = 15\r\nmin_tokens = 50\r\nignore_globs = []\r\n"
 		resExisting, err := config.BackfillUserConfigTOML(existingGitUser, config.UserConfigFilename)
@@ -2931,7 +2950,7 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 			"delivery_mode = \"direct-merge\" # personal default\r\n" +
 			"blocked_staged_globs = [\".env\", \"*.key\"]\r\n" +
 			"push_policy = \"on-delivery\"\r\n\r\n" +
-			"[stewardkit.specialists]\r\n"
+			"[stewardkit.workflow]\r\n"
 		if !strings.Contains(resExisting.Content, wantExistingSlice) {
 			t.Errorf("existing git surgical insert did not preserve comments/keys/CRLF:\n%q", resExisting.Content)
 		}
@@ -3300,9 +3319,8 @@ ignore_globs = ["  *.pb.go  ", "vendor/**", "*.pb.go"]
 				t.Fatal(err)
 			}
 			_, err := config.Load(ctx, localLockRepo, config.LoadOptions{DisableUser: true})
-			var lockErr *config.ConfigError
-			if !errors.As(err, &lockErr) || !strings.Contains(err.Error(), "locked to shared") {
-				t.Fatalf("expected [stewardkit.simplify] in local config (%q) to be locked out with *ConfigError, got: %v", localBody, err)
+			if err != nil {
+				t.Fatalf("expected OD-1 [stewardkit.simplify] in local config (%q) to be allowed, got: %v", localBody, err)
 			}
 		}
 	})
@@ -3390,7 +3408,7 @@ ignore_globs = ["  *.pb.go  ", "vendor/**", "*.pb.go"]
 		}
 	}
 
-	// Project Mode (with [stewardkit.simplify] omitted) MUST ignore user config's [stewardkit.simplify]!
+	// OD-1: Project Mode (with [stewardkit.simplify] omitted) falls back to user config's [stewardkit.simplify] (exact 45-key mirror).
 	projRepo := t.TempDir()
 	if err := os.WriteFile(filepath.Join(projRepo, config.ConfigFilename), []byte("[stewardkit]\nprofile = \"strict\"\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -3399,22 +3417,21 @@ ignore_globs = ["  *.pb.go  ", "vendor/**", "*.pb.go"]
 	if err != nil {
 		t.Fatalf("ResolveWithSources(project): %v", err)
 	}
-	wantStrictSimp := config.DefaultSimplifyConfig("strict")
-	if pRes.Config.Simplify.AutoSweep != wantStrictSimp.AutoSweep ||
-		pRes.Config.Simplify.DedupPrescreen != wantStrictSimp.DedupPrescreen ||
-		pRes.Config.Simplify.MinLines != wantStrictSimp.MinLines ||
-		pRes.Config.Simplify.TestMinLines != wantStrictSimp.TestMinLines ||
-		pRes.Config.Simplify.MinTokens != wantStrictSimp.MinTokens ||
-		len(pRes.Config.Simplify.IgnoreGlobs) != 0 {
-		t.Errorf("user config leaked into Project Mode Simplify: got %+v, want %+v", pRes.Config.Simplify, wantStrictSimp)
+	if pRes.Config.Simplify.AutoSweep ||
+		pRes.Config.Simplify.DedupPrescreen ||
+		pRes.Config.Simplify.MinLines != 12 ||
+		pRes.Config.Simplify.TestMinLines != 25 ||
+		pRes.Config.Simplify.MinTokens != 80 ||
+		!slices.Equal(pRes.Config.Simplify.IgnoreGlobs, []string{"*.pb.go", "generated/**"}) {
+		t.Errorf("Project Mode Simplify OD-1 fallback mismatch: got %+v", pRes.Config.Simplify)
 	}
-	if pRes.Sources["simplify.auto_sweep"] != "profile" ||
-		pRes.Sources["simplify.dedup_prescreen"] != "profile" ||
-		pRes.Sources["simplify.min_lines"] != "default" ||
-		pRes.Sources["simplify.test_min_lines"] != "default" ||
-		pRes.Sources["simplify.min_tokens"] != "default" ||
-		pRes.Sources["simplify.ignore_globs"] != "default" {
-		t.Errorf("Project Mode Simplify sources leaked user: %+v", pRes.Sources)
+	if pRes.Sources["simplify.auto_sweep"] != "user" ||
+		pRes.Sources["simplify.dedup_prescreen"] != "user" ||
+		pRes.Sources["simplify.min_lines"] != "user" ||
+		pRes.Sources["simplify.test_min_lines"] != "user" ||
+		pRes.Sources["simplify.min_tokens"] != "user" ||
+		pRes.Sources["simplify.ignore_globs"] != "user" {
+		t.Errorf("Project Mode Simplify sources expected user (OD-1): %+v", pRes.Sources)
 	}
 
 	// Excluded Mode resolves cleanly without loading local overrides.
@@ -3465,6 +3482,21 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 		{"omitted_defaults_standard", "", true},
 	}
 	for _, tc := range profileCases {
+		profileName := tc.name
+		if profileName == "omitted_defaults_standard" {
+			profileName = "standard"
+		}
+		wfDef := config.DefaultWorkflowConfigForProfile(profileName)
+		wfBlock := fmt.Sprintf(
+			"\n[stewardkit.workflow]\nstate_machine = %q\nplan_confirmation = %q\nsweep_gate = %q\nindependent_triage = %t\nfix_verify_mode = %q\nsiblings_checked_mode = %q\nfindings_hygiene_mode = %q\nnon_convergence_mode = %q\ntriage_architect_trigger = %q\n",
+			wfDef.StateMachine, wfDef.PlanConfirmation, wfDef.SweepGate, wfDef.IndependentTriage,
+			wfDef.FixVerifyMode, wfDef.SiblingsCheckedMode, wfDef.FindingsHygieneMode, wfDef.NonConvergenceMode, wfDef.TriageArchitectTrigger,
+		)
+		specDef := config.DefaultSpecialistsConfigForProfile(profileName)
+		specExtra := fmt.Sprintf(
+			"require_explicit_model = %q\nmodel_floor_enforcement = %q\narchitect_provenance = %q\ncoordinator_ack_pause = %q\nsubagent_authority_enforcement = %q\n",
+			specDef.RequireExplicitModel, specDef.ModelFloorEnforcement, specDef.ArchitectProvenance, specDef.CoordinatorAckPause, specDef.SubagentAuthorityEnforcement,
+		)
 		t.Run("project_"+tc.name, func(t *testing.T) {
 			in := "[stewardkit]\nschema_version = 1\n" + tc.profileLn +
 				"\n[stewardkit.bar]\nsecurity_audit_mode = \"auto\"\nsecurity_audit_paths = []\nperformance_audit_mode = \"auto\"\nperformance_audit_paths = []\nverifier_audit_mode = \"auto\"\nverifier_audit_paths = []\nrelease_audit_mode = \"auto\"\nrelease_audit_paths = []\n" +
@@ -3494,7 +3526,8 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 			in := "[stewardkit]\nschema_version = 1\n" + tc.profileLn +
 				"\n[stewardkit.git]\npush_policy = \"on-delivery\"\n" +
 				"\n[stewardkit.bar]\nsecurity_audit_mode = \"auto\"\nsecurity_audit_paths = []\nperformance_audit_mode = \"auto\"\nperformance_audit_paths = []\nverifier_audit_mode = \"auto\"\nverifier_audit_paths = []\nrelease_audit_mode = \"auto\"\nrelease_audit_paths = []\n" +
-				"\n[stewardkit.specialists]\ntailor_missing = \"auto\"\nmin_match_score = 5.0\nttl_days = 30\ninstalled_stale_days = 90\nmodel_routing = \"recommended\"\ncoordinator_model_routing = \"advisory\"\narchitect_handoff = \"auto\"\n"
+				wfBlock +
+				"\n[stewardkit.specialists]\ntailor_missing = \"auto\"\nmin_match_score = 5.0\nttl_days = 30\ninstalled_stale_days = 90\nmodel_routing = \"recommended\"\ncoordinator_model_routing = \"advisory\"\narchitect_handoff = \"auto\"\n" + specExtra
 			res, err := config.BackfillUserConfigTOML(in, config.UserConfigFilename)
 			if err != nil {
 				t.Fatalf("BackfillUserConfigTOML(%s): %v", tc.name, err)
@@ -3666,6 +3699,8 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 
 			t.Run("user_"+tc.profile, func(t *testing.T) {
 				eol := tc.eol
+				wfDef := config.DefaultWorkflowConfigForProfile(tc.profile)
+				specDef := config.DefaultSpecialistsConfigForProfile(tc.profile)
 				in := strings.Join([]string{
 					"# Existing user config",
 					"[stewardkit]",
@@ -3685,6 +3720,17 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 					`release_audit_mode = "auto"`,
 					`release_audit_paths = []`,
 					"",
+					"[stewardkit.workflow]",
+					fmt.Sprintf("state_machine = %q", wfDef.StateMachine),
+					fmt.Sprintf("plan_confirmation = %q", wfDef.PlanConfirmation),
+					fmt.Sprintf("sweep_gate = %q", wfDef.SweepGate),
+					fmt.Sprintf("independent_triage = %t", wfDef.IndependentTriage),
+					fmt.Sprintf("fix_verify_mode = %q", wfDef.FixVerifyMode),
+					fmt.Sprintf("siblings_checked_mode = %q", wfDef.SiblingsCheckedMode),
+					fmt.Sprintf("findings_hygiene_mode = %q", wfDef.FindingsHygieneMode),
+					fmt.Sprintf("non_convergence_mode = %q", wfDef.NonConvergenceMode),
+					fmt.Sprintf("triage_architect_trigger = %q", wfDef.TriageArchitectTrigger),
+					"",
 					"[stewardkit.specialists]",
 					`tailor_missing = "auto"`,
 					"min_match_score = 5.0",
@@ -3693,6 +3739,11 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 					`model_routing = "recommended"`,
 					`coordinator_model_routing = "advisory"`,
 					`architect_handoff = "auto"`,
+					fmt.Sprintf("require_explicit_model = %q", specDef.RequireExplicitModel),
+					fmt.Sprintf("model_floor_enforcement = %q", specDef.ModelFloorEnforcement),
+					fmt.Sprintf("architect_provenance = %q", specDef.ArchitectProvenance),
+					fmt.Sprintf("coordinator_ack_pause = %q", specDef.CoordinatorAckPause),
+					fmt.Sprintf("subagent_authority_enforcement = %q", specDef.SubagentAuthorityEnforcement),
 					"",
 					"[stewardkit.simplify]",
 					"# Existing user simplify comment",
@@ -3958,10 +4009,20 @@ func TestBarAuditModeAndPathsConfigValidationPrecedenceAndBackfill(t *testing.T)
 
 	t.Run("local_override_lockout_and_global_only_user_config", func(t *testing.T) {
 		t.Parallel()
-		// 1. All 4 new keys are locked out of .stewardkit.local.toml (not in 8-key allowlist).
+		// 1. OD-1: audit mode toggles are locally overridable; audit path globs stay locked to shared.
 		for _, line := range []string{
 			`security_audit_mode = "off"`,
 			`performance_audit_mode = "off"`,
+		} {
+			repo := t.TempDir()
+			home := t.TempDir()
+			writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n")
+			writeTestFile(t, filepath.Join(repo, config.LocalConfigFilename), "[stewardkit.bar]\n"+line+"\n")
+			if _, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home}); err != nil {
+				t.Errorf(".stewardkit.local.toml should allow [stewardkit.bar] %s (OD-1), got %v", line, err)
+			}
+		}
+		for _, line := range []string{
 			`security_audit_paths = ["internal/auth/**"]`,
 			`performance_audit_paths = ["internal/query/**"]`,
 		} {
@@ -4017,11 +4078,11 @@ func TestBarAuditModeAndPathsConfigValidationPrecedenceAndBackfill(t *testing.T)
 		if err != nil {
 			t.Fatalf("Project Mode load failed: %v", err)
 		}
-		if pRes.Config.Bar.SecurityAuditMode != "auto" ||
-			pRes.Config.Bar.PerformanceAuditMode != "auto" ||
+		if pRes.Config.Bar.SecurityAuditMode != "always" ||
+			pRes.Config.Bar.PerformanceAuditMode != "off" ||
 			len(pRes.Config.Bar.SecurityAuditPaths) != 0 ||
 			len(pRes.Config.Bar.PerformanceAuditPaths) != 0 {
-			t.Errorf("Project Mode must ignore user [stewardkit.bar] audit keys, got: %+v", pRes.Config.Bar)
+			t.Errorf("Project Mode OD-1 bar fallback mismatch (modes fall back, paths stay shared-locked), got: %+v", pRes.Config.Bar)
 		}
 
 		// Verify JSON serialization produces non-nil [] slices and ToDict/FlatItems include all 4 keys.
@@ -4066,7 +4127,7 @@ func TestBarAuditModeAndPathsConfigValidationPrecedenceAndBackfill(t *testing.T)
 			t.Errorf("second backfill not idempotent: res=%+v err=%v", res2, err)
 		}
 
-		// Fresh DumpConfig immediately passes BackfillProjectConfigTOML unchanged.
+		// Fresh DumpConfig(full=true) immediately passes BackfillProjectConfigTOML unchanged.
 		freshCfg, err := config.DefaultConfigForProfile("strict")
 		if err != nil {
 			t.Fatalf("DefaultConfigForProfile: %v", err)
@@ -4074,13 +4135,13 @@ func TestBarAuditModeAndPathsConfigValidationPrecedenceAndBackfill(t *testing.T)
 		freshCfg.Bar.SecurityAuditMode = "always"
 		freshCfg.Bar.SecurityAuditPaths = []string{"internal/auth/**"}
 		freshCfg.Bar.PerformanceAuditPaths = []string{"internal/perf/*.go"}
-		dumped, err := config.DumpConfig(freshCfg, false)
+		dumped, err := config.DumpConfig(freshCfg, true)
 		if err != nil {
 			t.Fatalf("DumpConfig: %v", err)
 		}
 		resFresh, err := config.BackfillProjectConfigTOML(dumped, config.ConfigFilename)
 		if err != nil || resFresh.Action != "unchanged" {
-			t.Errorf("fresh DumpConfig should pass backfill unchanged: res=%+v err=%v\n%s", resFresh, err, dumped)
+			t.Errorf("fresh DumpConfig(full=true) should pass backfill unchanged: res=%+v err=%v\n%s", resFresh, err, dumped)
 		}
 
 		// User config backfill adds bar audit keys and respects legacy performance_audit = false.
@@ -4531,15 +4592,31 @@ func TestBarBlockedNewAndRatchetNoGrowthGlobs(t *testing.T) {
 				"timezone":     "UTC",
 				"clock_format": "24h",
 			},
+			Workflow: map[string]any{
+				"state_machine":            "enforce",
+				"plan_confirmation":        "always",
+				"sweep_gate":               "enforce",
+				"independent_triage":       true,
+				"fix_verify_mode":          "enforce",
+				"siblings_checked_mode":    "enforce",
+				"findings_hygiene_mode":    "enforce",
+				"non_convergence_mode":     "enforce",
+				"triage_architect_trigger": "auto",
+			},
 			Specialists: map[string]any{
-				"tailor_missing":            "auto",
-				"min_match_score":           0.5,
-				"ttl_days":                  30,
-				"installed_stale_days":      90,
-				"architect_handoff":         "auto",
-				"model_routing":             "recommended",
-				"coordinator_model_routing": "advisory",
-				"tier_map":                  map[string]any{},
+				"tailor_missing":                 "auto",
+				"min_match_score":                0.5,
+				"ttl_days":                       30,
+				"installed_stale_days":           90,
+				"architect_handoff":              "auto",
+				"require_explicit_model":         "always",
+				"model_floor_enforcement":        "enforce",
+				"architect_provenance":           "enforce",
+				"coordinator_ack_pause":          "escalated",
+				"subagent_authority_enforcement": "enforce",
+				"model_routing":                  "recommended",
+				"coordinator_model_routing":      "advisory",
+				"tier_map":                       map[string]any{},
 			},
 			Simplify: map[string]any{
 				"auto_sweep":      true,
@@ -4560,7 +4637,7 @@ func TestBarBlockedNewAndRatchetNoGrowthGlobs(t *testing.T) {
 			for k := range keys {
 				if prefix == "" {
 					switch k {
-					case "git", "hygiene", "bar", "docs", "specialists", "simplify", "projectless":
+					case "git", "hygiene", "bar", "docs", "workflow", "specialists", "simplify", "projectless":
 						continue
 					}
 					expected[k] = true
@@ -4574,12 +4651,13 @@ func TestBarBlockedNewAndRatchetNoGrowthGlobs(t *testing.T) {
 		addSection("hygiene", config.UserAllowedHygieneKeys)
 		addSection("bar", config.UserAllowedBarKeys)
 		addSection("docs", config.UserAllowedDocsKeys)
+		addSection("workflow", config.UserAllowedWorkflowKeys)
 		addSection("specialists", config.UserAllowedSpecialistsKeys)
 		addSection("simplify", config.UserAllowedSimplifyKeys)
 		addSection("projectless", config.UserAllowedProjectlessKeys)
 
-		if len(expected) != 41 {
-			t.Fatalf("expected 41 UserAllowed*Keys total, got %d", len(expected))
+		if len(expected) != 55 {
+			t.Fatalf("expected 55 UserAllowed*Keys total, got %d", len(expected))
 		}
 		items := u.FlatItems()
 		got := make(map[string]bool, len(items))
@@ -4609,4 +4687,229 @@ func TestBarBlockedNewAndRatchetNoGrowthGlobs(t *testing.T) {
 			t.Errorf("expected UTF-8 error message, got %v", err)
 		}
 	})
+}
+
+func TestExternalStateDirWorktreeCanonicalization(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	home := t.TempDir()
+	opts := config.ResolveOptions{HomeDir: home}
+
+	mainRepo := filepath.Join(base, "my-repo")
+	mainGit := filepath.Join(mainRepo, ".git")
+	mainSub := filepath.Join(mainRepo, "apps", "web")
+	wtGitDir := filepath.Join(mainGit, "worktrees", "swarm-share-1")
+	wtRoot := filepath.Join(base, "wt-swarm-1")
+	wtSub := filepath.Join(wtRoot, "apps", "web")
+	submodGit := filepath.Join(mainGit, "modules", "vendor-sub")
+	submodRoot := filepath.Join(mainRepo, "vendor-sub")
+	nonGit := filepath.Join(base, "plain-dir")
+
+	for _, d := range []string{mainSub, wtGitDir, wtSub, submodGit, submodRoot, nonGit} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(wtGitDir, "commondir"), []byte("../..\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtRoot, ".git"), []byte("gitdir: "+wtGitDir+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(submodRoot, ".git"), []byte("gitdir: ../.git/modules/vendor-sub\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mainDir, err := config.ExternalStateDir(mainRepo, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wtDir, err := config.ExternalStateDir(wtRoot, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wtDir != mainDir {
+		t.Errorf("linked worktree state dir = %q, want main repo state dir %q", wtDir, mainDir)
+	}
+
+	mainSubDir, err := config.ExternalStateDir(mainSub, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wtSubDir, err := config.ExternalStateDir(wtSub, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wtSubDir != mainSubDir {
+		t.Errorf("monorepo sub-project in worktree = %q, want %q", wtSubDir, mainSubDir)
+	}
+	if mainSubDir == mainDir {
+		t.Errorf("monorepo sub-project must stay isolated from repo root: %q", mainSubDir)
+	}
+
+	submodDir, err := config.ExternalStateDir(submodRoot, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if submodDir == mainDir {
+		t.Errorf("submodule without commondir must stay isolated from parent repo: %q", submodDir)
+	}
+
+	nonGitDir, err := config.ExternalStateDir(nonGit, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(nonGitDir, "plain-dir-") {
+		t.Errorf("non-git state dir unexpected: %q", nonGitDir)
+	}
+}
+
+func TestHarnessTierMapLowestDomainFloor(t *testing.T) {
+	t.Parallel()
+	hm := config.HarnessTierMap{
+		Lightweight: []string{"Model-Lite (Low)"},
+		Standard:    []string{"Model-Std (Medium)"},
+		Flagship:    []string{"Model-Pro (High)"},
+		Frontier:    []string{"Model-Max (XHigh)"},
+		Domains: map[string][]string{
+			"security-audit": {"Model-Max (XHigh)", "Model-Std (Medium)"},
+			"case-fold":      {"model-lite (low)"},
+			"unmapped":       {"Custom-X (High)", "Custom-Y (Low)"},
+		},
+	}
+
+	if tier, eff, ok := hm.LowestDomainFloor(""); ok || tier != "" || eff != "" {
+		t.Errorf("empty domain = (%q, %q, %v), want empty/false", tier, eff, ok)
+	}
+	if tier, eff, ok := hm.LowestDomainFloor("missing"); ok || tier != "" || eff != "" {
+		t.Errorf("missing domain = (%q, %q, %v), want empty/false", tier, eff, ok)
+	}
+	if tier, eff, ok := hm.LowestDomainFloor("security-audit"); !ok || tier != "standard" || eff != "medium" {
+		t.Errorf("security-audit = (%q, %q, %v), want (standard, medium, true)", tier, eff, ok)
+	}
+	if tier, eff, ok := hm.LowestDomainFloor("case-fold"); !ok || tier != "lightweight" || eff != "low" {
+		t.Errorf("case-fold = (%q, %q, %v), want (lightweight, low, true)", tier, eff, ok)
+	}
+	if tier, eff, ok := hm.LowestDomainFloor("unmapped"); !ok || tier != "" || eff != "low" {
+		t.Errorf("unmapped = (%q, %q, %v), want (\"\", low, true)", tier, eff, ok)
+	}
+}
+
+func TestOD3ProfileDefaultsAndDumpOmission(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		profile string
+		wantWF  config.WorkflowConfig
+		wantReq string
+		wantFlr string
+		wantPrv string
+		wantAck string
+		wantAut string
+	}{
+		{
+			profile: "light",
+			wantWF: config.WorkflowConfig{
+				StateMachine: "off", PlanConfirmation: "off", SweepGate: "off",
+				IndependentTriage: false, FixVerifyMode: "off", SiblingsCheckedMode: "off",
+				FindingsHygieneMode: "off", NonConvergenceMode: "off", TriageArchitectTrigger: "off",
+			},
+			wantReq: "off", wantFlr: "off", wantPrv: "off", wantAck: "off", wantAut: "off",
+		},
+		{
+			profile: "standard",
+			wantWF: config.WorkflowConfig{
+				StateMachine: "advisory", PlanConfirmation: "auto", SweepGate: "enforce",
+				IndependentTriage: true, FixVerifyMode: "advisory", SiblingsCheckedMode: "advisory",
+				FindingsHygieneMode: "enforce", NonConvergenceMode: "enforce", TriageArchitectTrigger: "auto",
+			},
+			wantReq: "with_tier_map", wantFlr: "advisory", wantPrv: "advisory", wantAck: "escalated", wantAut: "advisory",
+		},
+		{
+			profile: "strict",
+			wantWF: config.WorkflowConfig{
+				StateMachine: "enforce", PlanConfirmation: "always", SweepGate: "enforce",
+				IndependentTriage: true, FixVerifyMode: "enforce", SiblingsCheckedMode: "enforce",
+				FindingsHygieneMode: "enforce", NonConvergenceMode: "enforce", TriageArchitectTrigger: "auto",
+			},
+			wantReq: "always", wantFlr: "enforce", wantPrv: "enforce", wantAck: "escalated", wantAut: "enforce",
+		},
+	}
+
+	for _, tc := range cases {
+		cfg, err := config.DefaultConfigForProfile(tc.profile)
+		if err != nil {
+			t.Fatalf("DefaultConfigForProfile(%s): %v", tc.profile, err)
+		}
+		if cfg.Workflow != tc.wantWF {
+			t.Errorf("%s Workflow = %+v, want %+v", tc.profile, cfg.Workflow, tc.wantWF)
+		}
+		if cfg.Specialists.RequireExplicitModel != tc.wantReq ||
+			cfg.Specialists.ModelFloorEnforcement != tc.wantFlr ||
+			cfg.Specialists.ArchitectProvenance != tc.wantPrv ||
+			cfg.Specialists.CoordinatorAckPause != tc.wantAck ||
+			cfg.Specialists.SubagentAuthorityEnforcement != tc.wantAut {
+			t.Errorf("%s Specialists = %+v", tc.profile, cfg.Specialists)
+		}
+		// full=false omits profile-default [stewardkit.workflow] and 5 new specialists keys.
+		compact, err := config.DumpConfig(cfg, false)
+		if err != nil {
+			t.Fatalf("DumpConfig(%s, false): %v", tc.profile, err)
+		}
+		if strings.Contains(compact, "[stewardkit.workflow]") || strings.Contains(compact, "require_explicit_model") {
+			t.Errorf("%s DumpConfig(false) should omit profile-default workflow/new specialist keys:\n%s", tc.profile, compact)
+		}
+		// Compact DumpConfig(false) must pass BackfillProjectConfigTOML unchanged (no spurious doctor config_backfill WARN).
+		if bf, berr := config.BackfillProjectConfigTOML(compact, config.ConfigFilename); berr != nil || bf.Action != "unchanged" || len(bf.Changes) != 0 {
+			t.Errorf("%s DumpConfig(false) triggered project backfill: res=%+v err=%v", tc.profile, bf, berr)
+		}
+		// full=true emits all 9 workflow keys and all 5 new specialist keys.
+		full, err := config.DumpConfig(cfg, true)
+		if err != nil {
+			t.Fatalf("DumpConfig(%s, true): %v", tc.profile, err)
+		}
+		for _, want := range []string{"[stewardkit.workflow]", "state_machine =", "triage_architect_trigger =", "require_explicit_model =", "subagent_authority_enforcement ="} {
+			if !strings.Contains(full, want) {
+				t.Errorf("%s DumpConfig(true) missing %q", tc.profile, want)
+			}
+		}
+	}
+}
+
+func TestOD1CrossLayerBarAuditConflictAndLocalOverridePrecedence(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	home := t.TempDir()
+	repo := t.TempDir()
+	ucPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(ucPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	userTOML := "[stewardkit.bar]\nsecurity_audit = false\n\n[stewardkit.workflow]\nstate_machine = \"off\"\nfix_verify_mode = \"off\"\n"
+	if err := os.WriteFile(ucPath, []byte(userTOML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sharedTOML := "[stewardkit]\nprofile = \"strict\"\n\n[stewardkit.bar]\nsecurity_audit_mode = \"always\"\n\n[stewardkit.workflow]\nstate_machine = \"enforce\"\n"
+	if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte(sharedTOML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	localTOML := "[stewardkit.workflow]\nstate_machine = \"advisory\"\n"
+	if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte(localTOML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := config.ResolveWithSources(ctx, repo, config.LoadOptions{HomeDir: home})
+	if err != nil {
+		t.Fatalf("ResolveWithSources failed: %v", err)
+	}
+	if !res.Config.Bar.SecurityAudit || res.Config.Bar.SecurityAuditMode != "always" {
+		t.Errorf("expected shared security_audit_mode=always to avoid user security_audit=false conflict, got %+v", res.Config.Bar)
+	}
+	if res.Config.Workflow.StateMachine != "advisory" || res.Sources["workflow.state_machine"] != "local" {
+		t.Errorf("workflow.state_machine = %q (%q), want (advisory, local)", res.Config.Workflow.StateMachine, res.Sources["workflow.state_machine"])
+	}
+	if res.Config.Workflow.FixVerifyMode != "off" || res.Sources["workflow.fix_verify_mode"] != "user" {
+		t.Errorf("workflow.fix_verify_mode = %q (%q), want (off, user)", res.Config.Workflow.FixVerifyMode, res.Sources["workflow.fix_verify_mode"])
+	}
 }

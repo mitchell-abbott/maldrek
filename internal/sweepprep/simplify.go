@@ -130,10 +130,10 @@ func routeSimplifySpecialists(
 	if len(coordSignals) > 0 {
 		signals = coordSignals[0]
 	}
-	includeTriage := cfg.OrchestrationMode != "single-agent" && cfg.Profile != "light"
+	includeTriage := shouldIncludeTriage(cfg)
 	routing, err := skills.MatchSimplifySkills(prescreens.RedactStringSlice(paths), inventory, skills.MatchFromPathsOptions{
 		IncludeTriage:      includeTriage,
-		IncludeCoordinator: cfg.OrchestrationMode != "single-agent" && cfg.Profile != "light",
+		IncludeCoordinator: shouldIncludeCoordinator(cfg),
 		CoordinatorSignals: signals,
 		Harnesses:          filterHarnesses,
 		Limit:              3,
@@ -343,6 +343,7 @@ func prepareSimplifyScopeSweep(ctx context.Context, repoRoot string, opts SweepO
 	bundleMarkdown := renderSimplifyScopeBundle(simplifyScopeRenderInput{
 		Mode:              cfg.Mode,
 		Profile:           cfg.Profile,
+		IndependentTriage: boolPtr(cfg.Workflow.IndependentTriage),
 		OrchestrationMode: cfg.OrchestrationMode,
 		Branch:            branch,
 		BaseRef:           effectiveBase,
@@ -415,6 +416,7 @@ func prepareSimplifyScopeSweep(ctx context.Context, repoRoot string, opts SweepO
 type simplifyScopeRenderInput struct {
 	Mode              string
 	Profile           string
+	IndependentTriage *bool
 	OrchestrationMode string
 	Branch            string
 	BaseRef           string
@@ -487,8 +489,8 @@ func renderSimplifyScopeBundle(in simplifyScopeRenderInput) string {
 	}
 
 	var advisory []string
-	if in.Profile == "light" {
-		advisory = []string{renderLightProfileSimplifyAdvisory(orchMode), ""}
+	if !resolveRenderIndependentTriage(in.IndependentTriage, in.Profile) {
+		advisory = []string{renderNoIndependentTriageSimplifyAdvisory(in.Profile, orchMode), ""}
 	}
 	lines = appendSpecialistBindingsBlock(lines, "##", "Recommended Specialist Bindings", in.SpecialistRouting, advisory, in.Profile, true, in.ConfigWarnings)
 

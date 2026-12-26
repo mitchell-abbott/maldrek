@@ -601,16 +601,21 @@ func copyWithoutKeys(m map[string]any, excludes ...string) map[string]any {
 	return out
 }
 
-// BackfillProjectConfigTOML surgically backfills missing [stewardkit.specialists]
-// and [stewardkit.simplify] defaults and migrates LegacyDefaultSpecialistCatalog
-// to "" in project .stewardkit.toml text, validating the rewritten config in memory
-// before returning.
+// BackfillProjectConfigTOML surgically backfills missing [stewardkit.bar] audit,
+// [stewardkit.specialists], and [stewardkit.simplify] defaults and migrates
+// LegacyDefaultSpecialistCatalog to "" in project .stewardkit.toml text,
+// validating the rewritten config in memory before returning.
 //
-// Note: [stewardkit.git].push_policy, [stewardkit.specialists].model_routing, and
-// [stewardkit.specialists].coordinator_model_routing are intentionally NOT
-// backfilled into shared .stewardkit.toml because writing them into shared config
-// would shadow personal ~/.config/stewardkit/config.toml (user) preferences under
-// profile -> user -> shared -> local precedence.
+// Note: [stewardkit.git].push_policy, [stewardkit.specialists].model_routing,
+// [stewardkit.specialists].coordinator_model_routing, [stewardkit.workflow], and
+// the 5 profile-governed [stewardkit.specialists] policy keys
+// (require_explicit_model, model_floor_enforcement, architect_provenance,
+// coordinator_ack_pause, subagent_authority_enforcement) are intentionally NOT
+// backfilled into shared .stewardkit.toml: DumpConfig(cfg, false) omits them when
+// matching ProfileDefaults[cfg.Profile] so editing profile switches them
+// automatically and writing them into shared config would shadow personal
+// ~/.config/stewardkit/config.toml (user) preferences under
+// profile/default -> user -> shared -> local precedence.
 func BackfillProjectConfigTOML(text, label string) (*BackfillResult, error) {
 	if label == "" {
 		label = ConfigFilename
@@ -662,6 +667,13 @@ func BackfillProjectConfigTOML(text, label string) (*BackfillResult, error) {
 // Global Mode [stewardkit.specialists] (never repo-only storage/repo_dir), and
 // [stewardkit.simplify] defaults and migrates LegacyDefaultSpecialistCatalog to ""
 // in user config.toml text, validating the rewritten user config in memory before returning.
+//
+// Note: the 9 profile-varying [stewardkit.workflow] keys and the 5 profile-varying
+// [stewardkit.specialists] policy keys (require_explicit_model, model_floor_enforcement,
+// architect_provenance, coordinator_ack_pause, subagent_authority_enforcement) are
+// intentionally NOT backfilled into user config.toml because DumpConfig(cfg, false) omits
+// them when matching ProfileDefaults; stamping them in user config would override
+// strict/light repos under Project Mode local > shared > user > profile precedence.
 func BackfillUserConfigTOML(text, label string) (*BackfillResult, error) {
 	if label == "" {
 		label = UserConfigFilename

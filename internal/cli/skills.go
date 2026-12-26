@@ -597,7 +597,7 @@ func (a *App) newSkillsMatchCommand() *cobra.Command {
 					Config:               cfg,
 				}
 				applyChangedFlag(cmd.Flags(), "base", baseFlag, &opts.BaseRef)
-				if cfg != nil && cfg.Mode != config.ModeExcluded && strings.ToLower(strings.TrimSpace(cfg.Profile)) != "light" && findings.HasActiveLedger(cfg) {
+				if cfg != nil && cfg.Mode != config.ModeExcluded && strings.ToLower(strings.TrimSpace(cfg.Workflow.FindingsHygieneMode)) != "off" && findings.HasActiveLedger(cfg) {
 					listOpts := findings.ListOptions{
 						StatusFilter: "all",
 						HomeDir:      homeDir,

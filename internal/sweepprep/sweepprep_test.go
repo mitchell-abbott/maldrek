@@ -7322,6 +7322,7 @@ func TestPrepareSweepWave4AGates(t *testing.T) {
 		// 3. Light profile skips findings_hygiene cleanly even if ledger has malformed content.
 		lightHome, lightRepo := initProjectRepo(t, t.TempDir(), func(cfg *config.Config) {
 			cfg.Profile = "light"
+			cfg.Workflow = config.DefaultWorkflowConfigForProfile("light")
 		})
 		writeFile(t, filepath.Join(lightRepo, "src", "app.py"), "def greet() -> str:\n    return 'light'\n")
 		writeFile(t, filepath.Join(lightRepo, "docs", "findings.md"), strings.Join([]string{
@@ -7457,6 +7458,7 @@ func TestPrepareSweepWave4AGates(t *testing.T) {
 		// 4. Light profile skips non_convergence in --pre-commit mode (config-matrix parity).
 		lightHome, lightRepo := initProjectRepo(t, t.TempDir(), func(c *config.Config) {
 			c.Profile = "light"
+			c.Workflow = config.DefaultWorkflowConfigForProfile("light")
 		})
 		writeFile(t, filepath.Join(lightRepo, "docs", "findings.md"), strings.Join([]string{
 			"# Findings",
@@ -10157,6 +10159,115 @@ func TestSweepPrepArchitectSpecAttachment(t *testing.T) {
 			if strings.Contains(out, "\u202e") || strings.Contains(out, "\x1b[31m") {
 				t.Errorf("branch-store output leaked BiDi/ANSI control sequence")
 			}
+		}
+	})
+}
+
+func TestSlice3WorkflowConfigModesAndSpecBoundaryDrift(t *testing.T) {
+	t.Parallel()
+
+	t.Run("non_convergence_mode_matrix", func(t *testing.T) {
+		t.Parallel()
+		warn := checks.CheckResult{Name: "non_convergence", Status: checks.StatusWarn, Detail: "2+ rounds on foo.go"}
+
+		enf := resolveSweepNonConvergenceCheckWithMode(warn, false, "enforce")
+		if enf.Status != checks.StatusFail {
+			t.Fatalf("enforce unacked should fail, got %+v", enf)
+		}
+		enfAck := resolveSweepNonConvergenceCheckWithMode(warn, true, "enforce")
+		if enfAck.Status != checks.StatusWarn {
+			t.Fatalf("enforce acked should warn, got %+v", enfAck)
+		}
+		adv := resolveSweepNonConvergenceCheckWithMode(warn, false, "advisory")
+		if adv.Status != checks.StatusWarn {
+			t.Fatalf("advisory should remain warn, got %+v", adv)
+		}
+		off := resolveSweepNonConvergenceCheckWithMode(warn, false, "off")
+		if off.Status != checks.StatusPass {
+			t.Fatalf("off should pass, got %+v", off)
+		}
+	})
+
+	t.Run("independent_triage_and_coordinator_helpers", func(t *testing.T) {
+		t.Parallel()
+		lightCfg, _ := config.DefaultConfigForProfile("light")
+		if shouldIncludeTriage(lightCfg) || shouldIncludeCoordinator(lightCfg) {
+			t.Fatalf("default light should omit triage and coordinator")
+		}
+		lightCfg.OrchestrationMode = "subagents"
+		lightCfg.Workflow.IndependentTriage = true
+		if !shouldIncludeTriage(lightCfg) || !shouldIncludeCoordinator(lightCfg) {
+			t.Fatalf("light with independent_triage=true + subagents should include triage and coordinator")
+		}
+		lightCfg.OrchestrationMode = "single-agent"
+		if shouldIncludeTriage(lightCfg) || shouldIncludeCoordinator(lightCfg) {
+			t.Fatalf("single-agent should never delegate triage/coordinator")
+		}
+	})
+
+	t.Run("spec_boundary_drift_detection_and_rendering", func(t *testing.T) {
+		t.Parallel()
+		cfg, err := config.DefaultConfigForProfile("strict")
+		if err != nil {
+			t.Fatal(err)
+		}
+		archSpec := &ArchitectSpecSummary{
+			Present:       true,
+			Source:        "branch-store",
+			ProposedPaths: []string{"internal/allowed/a.go"},
+		}
+		files := []ChangedFile{
+			{Path: "internal/allowed/a.go", Status: "M"},
+			{Path: "internal/config/extra.go", Status: "A"},
+			{Path: "internal/other/api.go", Status: "M"},
+			{Path: "internal/other/api_test.go", Status: "A"},
+		}
+		diffText := strings.Join([]string{
+			"diff --git a/internal/other/api.go b/internal/other/api.go",
+			"+++ b/internal/other/api.go",
+			"+func NewExportedThing() {}",
+			"diff --git a/internal/allowed/a.go b/internal/allowed/a.go",
+			"+++ b/internal/allowed/a.go",
+			"+func AllowedExported() {}",
+		}, "\n")
+
+		drift := collectSpecBoundaryDrift(files, diffText, archSpec, preCommitAuditResult{}, cfg, false)
+		if len(drift) != 2 {
+			t.Fatalf("expected 2 boundary drift items, got %v", drift)
+		}
+		if !strings.Contains(drift[0], "internal/config/extra.go") || !strings.Contains(drift[1], "internal/other/api.go") {
+			t.Fatalf("unexpected boundary drift items: %v", drift)
+		}
+
+		// Disabled when triage_architect_trigger == "off".
+		offTrig := *cfg
+		offTrig.Workflow.TriageArchitectTrigger = "off"
+		if got := collectSpecBoundaryDrift(files, diffText, archSpec, preCommitAuditResult{}, &offTrig, false); len(got) != 0 {
+			t.Fatalf("expected no drift when triage_architect_trigger=off, got %v", got)
+		}
+
+		// Disabled when architect_handoff == "off".
+		offArch := *cfg
+		offArch.Specialists.ArchitectHandoff = "off"
+		if got := collectSpecBoundaryDrift(files, diffText, archSpec, preCommitAuditResult{}, &offArch, false); len(got) != 0 {
+			t.Fatalf("expected no drift when architect_handoff=off, got %v", got)
+		}
+
+		// Verify rendered pre-commit bundle alert section and non-fail check.
+		chk := buildSpecBoundaryDriftCheck(drift)
+		if chk.Name != "spec_boundary_drift" || chk.Status != checks.StatusWarn {
+			t.Fatalf("unexpected spec_boundary_drift check: %+v", chk)
+		}
+		md := RenderPreCommitBundle(PreCommitRenderInput{
+			Mode:              "project",
+			Profile:           "strict",
+			Branch:            "feat/test",
+			Checks:            []checks.CheckResult{chk},
+			SpecBoundaryDrift: drift,
+			ReviewableFiles:   files,
+		})
+		if !strings.Contains(md, "## Spec Boundary Drift Alert (S5 -> S7B)") || !strings.Contains(md, "internal/config/extra.go") {
+			t.Fatalf("rendered pre-commit bundle missing spec_boundary_drift alert:\n%s", md)
 		}
 	})
 }

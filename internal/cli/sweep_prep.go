@@ -453,6 +453,22 @@ func (a *App) newSweepPrepCommand() *cobra.Command {
 				return a.emitError("sweep-prep", err, common.asJSON)
 			}
 
+			if freezeFlag && report.OK && report.FreezeActive && report.Mode != config.ModeExcluded {
+				wfOpts := sweepreceipt.WorkflowOptions{
+					Branch:  report.Branch,
+					BaseRef: report.BaseRef,
+					HomeDir: homeDir,
+				}
+				if wfStatus, werr := sweepreceipt.ReadBranchWorkflow(cmd.Context(), repo, wfOpts, false); werr == nil && wfStatus != nil && wfStatus.Exists && wfStatus.State != nil && wfStatus.State.Phase == sweepreceipt.WorkflowPhaseS6 {
+					_, _ = sweepreceipt.AdvanceBranchWorkflow(cmd.Context(), repo, sweepreceipt.AdvanceWorkflowOptions{
+						WorkflowOptions: wfOpts,
+						ToPhase:         sweepreceipt.WorkflowPhaseS7,
+						Event:           "sweep_freeze",
+						Reason:          "sweep-prep --freeze acquired lockfile",
+					})
+				}
+			}
+
 			exitErr := sweepPrepExitError(report.OK, report.Checks, report.OrchestrationMode, report.SpecialistRouting)
 			if common.asJSON {
 				if err := a.emitCommandJSON("sweep-prep", report.ToJSONPayload()); err != nil {

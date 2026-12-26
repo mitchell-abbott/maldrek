@@ -1,14 +1,19 @@
 package cli
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
 	"github.com/mitchell-abbott/stewardkit/internal/checks"
+	"github.com/mitchell-abbott/stewardkit/internal/config"
 	"github.com/mitchell-abbott/stewardkit/internal/doctor"
 	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
 )
 
 type doctorCLIJSONPayload struct {
@@ -42,6 +47,7 @@ func (a *App) newDoctorCommand() *cobra.Command {
 				KitRoot:                 kitRoot,
 				AllowMissingSpecialists: allowMissingSpecialists,
 				CacheDirOverride:        strings.TrimSpace(cacheDirFlag),
+				WorkflowChecker:         doctorWorkflowCheck,
 			}
 			applyChangedFlag(cmd.Flags(), "min-free-disk-gb", minFreeDiskGB, &opts.MinFreeGB)
 
@@ -85,4 +91,57 @@ func (a *App) newDoctorCommand() *cobra.Command {
 	)
 	common.bind(cmd.Flags(), "Output doctor diagnostics as JSON.")
 	return cmd
+}
+
+func doctorWorkflowCheck(ctx context.Context, repoRoot string, cfg *config.Config, opts doctor.DoctorOptions) checks.CheckResult {
+	res, err := sweepreceipt.ReadBranchWorkflow(ctx, repoRoot, sweepreceipt.WorkflowOptions{
+		HomeDir:  opts.HomeDir,
+		Config:   cfg,
+		Env:      opts.Env,
+		Platform: opts.Platform,
+	}, false)
+	if err != nil {
+		var werr *sweepreceipt.WorkflowError
+		if errors.As(err, &werr) && werr.Code == sweepreceipt.ErrCodeWorkflowDetachedHead {
+			return checks.CheckResult{
+				Name:   "workflow",
+				Status: checks.StatusWarn,
+				Detail: prescreens.RedactSecretsInText(werr.Msg),
+			}
+		}
+		return checks.CheckResult{
+			Name:   "workflow",
+			Status: checks.StatusFail,
+			Detail: prescreens.RedactSecretsInText(err.Error()),
+		}
+	}
+	if res == nil || !res.Exists || res.State == nil {
+		return checks.CheckResult{
+			Name:   "workflow",
+			Status: checks.StatusPass,
+			Detail: "no active branch workflow",
+		}
+	}
+	if res.DriftDetected {
+		return checks.CheckResult{
+			Name:   "workflow",
+			Status: checks.StatusWarn,
+			Detail: prescreens.RedactSecretsInText(fmt.Sprintf(
+				"phase=%s commit_status=%s drift=%s",
+				res.State.Phase,
+				res.State.CommitStatus,
+				res.DriftReason,
+			)),
+		}
+	}
+	return checks.CheckResult{
+		Name:   "workflow",
+		Status: checks.StatusPass,
+		Detail: prescreens.RedactSecretsInText(fmt.Sprintf(
+			"phase=%s commit_status=%s plan_mode=%s",
+			res.State.Phase,
+			res.State.CommitStatus,
+			res.State.PlanMode,
+		)),
+	}
 }

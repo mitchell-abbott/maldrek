@@ -115,15 +115,48 @@ func effectiveStampProfile(cfg *config.Config) string {
 	return "standard"
 }
 
+func effectiveRequireExplicitModel(cfg *config.Config) string {
+	if cfg != nil {
+		if m := strings.ToLower(strings.TrimSpace(cfg.Specialists.RequireExplicitModel)); m != "" {
+			return m
+		}
+		return config.ProfileDefaultsFor(effectiveStampProfile(cfg)).SpecialistsRequireExplicitModel
+	}
+	return "always"
+}
+
+func effectiveSiblingsCheckedMode(cfg *config.Config) string {
+	if cfg != nil {
+		if m := strings.ToLower(strings.TrimSpace(cfg.Workflow.SiblingsCheckedMode)); m != "" {
+			return m
+		}
+		return config.ProfileDefaultsFor(effectiveStampProfile(cfg)).WorkflowSiblingsCheckedMode
+	}
+	return "enforce"
+}
+
+func effectiveArchitectProvenance(cfg *config.Config) string {
+	if cfg != nil {
+		if m := strings.ToLower(strings.TrimSpace(cfg.Specialists.ArchitectProvenance)); m != "" {
+			return m
+		}
+		return config.ProfileDefaultsFor(effectiveStampProfile(cfg)).SpecialistsArchitectProvenance
+	}
+	return "enforce"
+}
+
 func requiresSeverityTallyForPass(pass string, cfg *config.Config) bool {
 	if pass != PassSecurityAudit && pass != PassPerformanceAudit {
 		return false
 	}
-	return effectiveStampProfile(cfg) != "light"
+	if cfg == nil {
+		return true
+	}
+	return cfg.Workflow.IndependentTriage
 }
 
-func requiresModelFlags(cfg *config.Config) (require bool, hasTierMap bool, profile string) {
-	profile = effectiveStampProfile(cfg)
+func requiresModelFlags(cfg *config.Config) (require bool, hasTierMap bool, reqMode string) {
+	reqMode = effectiveRequireExplicitModel(cfg)
 	modelRouting := config.DefaultSpecialistsModelRouting
 	if cfg != nil {
 		if mr := strings.ToLower(strings.TrimSpace(cfg.Specialists.ModelRouting)); mr != "" {
@@ -131,11 +164,11 @@ func requiresModelFlags(cfg *config.Config) (require bool, hasTierMap bool, prof
 		}
 		hasTierMap = len(cfg.Specialists.TierMap) > 0
 	}
-	if modelRouting == "inherit" {
-		return false, hasTierMap, profile
+	if modelRouting == "inherit" || reqMode == "off" {
+		return false, hasTierMap, reqMode
 	}
-	require = profile == "strict" || (profile == "standard" && hasTierMap)
-	return require, hasTierMap, profile
+	require = reqMode == "always" || (reqMode == "with_tier_map" && hasTierMap)
+	return require, hasTierMap, reqMode
 }
 
 func requiresLoadedSkill(cfg *config.Config) bool {
@@ -188,27 +221,30 @@ func evaluateStampLoadedSkill(pass string, st PassStamp, cfg *config.Config) str
 }
 
 func evaluateStampModelFloor(pass string, st PassStamp, cfg *config.Config) (issues []string, warnings []string) {
-	minTier, minEffort := skills.DomainMinFloor(passFloorDomain(pass))
+	effFloor := skills.ResolveEffectiveDomainFloor(passFloorDomain(pass), "", cfg)
+	minTier, minEffort := effFloor.EffectiveMinTier, effFloor.EffectiveMinEffort
 	tier := strings.ToLower(strings.TrimSpace(st.ModelTier))
 	effort := strings.ToLower(strings.TrimSpace(st.Effort))
 	fallbackReason := strings.TrimSpace(st.FallbackReason)
-	requireFlags, hasTierMap, profile := requiresModelFlags(cfg)
+	requireFlags, hasTierMap, reqMode := requiresModelFlags(cfg)
+	enforceFloor := effFloor.EnforcementMode == "enforce"
+	advisoryFloor := effFloor.EnforcementMode == "advisory"
 
 	var tierAdvisory, effortAdvisory string
 	switch {
 	case tier == "":
 		if requireFlags {
 			issues = append(issues, fmt.Sprintf(
-				"pass %s is missing required --model-tier (minimum floor: %s) under profile=%s",
+				"pass %s is missing required --model-tier (minimum floor: %s) under require_explicit_model=%s",
 				pass,
 				minTier,
-				profile,
+				reqMode,
 			))
 		} else {
 			tierAdvisory = "omitted model_tier"
 		}
 	case tier == config.ModelTierFallback:
-		if requireFlags && profile == "strict" && hasTierMap && minTier != config.ModelTierLightweight && fallbackReason == "" {
+		if requireFlags && reqMode == "always" && hasTierMap && minTier != config.ModelTierLightweight && fallbackReason == "" {
 			issues = append(issues, fmt.Sprintf(
 				"pass %s stamped model_tier=fallback without --fallback-reason while tier_map is configured (minimum floor: %s)",
 				pass,
@@ -228,30 +264,35 @@ func evaluateStampModelFloor(pass string, st PassStamp, cfg *config.Config) (iss
 	case !config.ModelTierMeetsFloor(tier, minTier):
 		safeTier := prescreens.RedactSecretsInText(tier)
 		safeMinTier := prescreens.RedactSecretsInText(minTier)
-		issues = append(issues, fmt.Sprintf(
+		msg := fmt.Sprintf(
 			"pass %s stamped model_tier %q below minimum floor %q; re-run pass at >= %s/%s and re-stamp",
 			pass,
 			safeTier,
 			safeMinTier,
 			minTier,
 			minEffort,
-		))
+		)
+		if enforceFloor {
+			issues = append(issues, msg)
+		} else if advisoryFloor {
+			warnings = append(warnings, msg)
+		}
 	}
 
 	switch {
 	case effort == "":
 		if requireFlags {
 			issues = append(issues, fmt.Sprintf(
-				"pass %s is missing required --effort (minimum floor: %s) under profile=%s",
+				"pass %s is missing required --effort (minimum floor: %s) under require_explicit_model=%s",
 				pass,
 				minEffort,
-				profile,
+				reqMode,
 			))
 		} else {
 			effortAdvisory = "omitted effort"
 		}
 	case effort == config.EffortFallback:
-		if requireFlags && profile == "strict" && hasTierMap && minEffort != config.EffortLow && fallbackReason == "" {
+		if requireFlags && reqMode == "always" && hasTierMap && minEffort != config.EffortLow && fallbackReason == "" {
 			issues = append(issues, fmt.Sprintf(
 				"pass %s stamped effort=fallback without --fallback-reason while tier_map is configured (minimum floor: %s)",
 				pass,
@@ -271,14 +312,19 @@ func evaluateStampModelFloor(pass string, st PassStamp, cfg *config.Config) (iss
 	case !config.EffortMeetsFloor(effort, minEffort):
 		safeEffort := prescreens.RedactSecretsInText(effort)
 		safeMinEffort := prescreens.RedactSecretsInText(minEffort)
-		issues = append(issues, fmt.Sprintf(
+		msg := fmt.Sprintf(
 			"pass %s stamped effort %q below minimum floor %q; re-run pass at >= %s/%s and re-stamp",
 			pass,
 			safeEffort,
 			safeMinEffort,
 			minTier,
 			minEffort,
-		))
+		)
+		if enforceFloor {
+			issues = append(issues, msg)
+		} else if advisoryFloor {
+			warnings = append(warnings, msg)
+		}
 	}
 
 	switch {
@@ -339,8 +385,8 @@ func evaluateStampSiblingAttestation(st PassStamp, cfg *config.Config) (issue st
 	if st.SiblingsChecked != nil && *st.SiblingsChecked < 0 {
 		return fmt.Sprintf("pre-commit fix-verify has invalid siblings_checked %d (must be >= 0)", *st.SiblingsChecked), ""
 	}
-	profile := effectiveStampProfile(cfg)
-	if profile == "light" {
+	mode := effectiveSiblingsCheckedMode(cfg)
+	if mode == "off" {
 		return "", ""
 	}
 	var msg string
@@ -353,7 +399,7 @@ func evaluateStampSiblingAttestation(st PassStamp, cfg *config.Config) (issue st
 	if msg == "" {
 		return "", ""
 	}
-	if profile == "strict" {
+	if mode == "enforce" {
 		return msg, ""
 	}
 	return "", msg
@@ -599,9 +645,8 @@ func StampPass(ctx context.Context, repoRoot string, opts StampOptions) (*StampR
 		}
 	} else if requiresSeverityTallyForPass(pass, cfg) {
 		return nil, newReceiptError(
-			"pass %s requires a non-empty --severity-tally (e.g., 0/0/0/0) under profile=%s",
+			"pass %s requires a non-empty --severity-tally (e.g., 0/0/0/0) under workflow.independent_triage=true",
 			pass,
-			effectiveStampProfile(cfg),
 		)
 	}
 	modelTier, err := validateStampModelTier(opts.ModelTier)
@@ -886,8 +931,8 @@ func VerifyReceipt(ctx context.Context, repoRoot string, opts VerifyOptions) (*V
 		if !slices.Contains(required, PassCodeReview) {
 			issues = append(issues, "sweep receipt is missing required 'code-review' pass; re-run 'stewardkit sweep-prep'")
 		}
-		if strings.ToLower(strings.TrimSpace(cfg.Profile)) != "light" && !slices.Contains(required, PassTriage) {
-			issues = append(issues, "sweep receipt is missing required 'triage' pass for non-light profile; re-run 'stewardkit sweep-prep'")
+		if cfg.Workflow.IndependentTriage && !slices.Contains(required, PassTriage) {
+			issues = append(issues, "sweep receipt is missing required 'triage' pass for workflow.independent_triage=true; re-run 'stewardkit sweep-prep'")
 		}
 		if cfg.Bar.EffectiveSecurityAuditMode() == "always" && !slices.Contains(required, PassSecurityAudit) {
 			issues = append(issues, "sweep receipt is missing required 'security-audit' pass for bar.security_audit_mode=always; re-run 'stewardkit sweep-prep'")
@@ -933,7 +978,7 @@ func VerifyReceipt(ctx context.Context, repoRoot string, opts VerifyOptions) (*V
 		}
 		if requiresSeverityTallyForPass(reqPass, cfg) && strings.TrimSpace(st.SeverityTally) == "" {
 			failedSet[reqPass] = true
-			issues = append(issues, fmt.Sprintf("required pass %s is missing required severity_tally (expected 0/0/0/0) under profile=%s", reqPass, effectiveStampProfile(cfg)))
+			issues = append(issues, fmt.Sprintf("required pass %s is missing required severity_tally (expected 0/0/0/0) under workflow.independent_triage=true", reqPass))
 		}
 		badFmt, nonZero := hasNonZeroSeverityTally(st.SeverityTally)
 		if badFmt {
@@ -988,9 +1033,9 @@ func VerifyReceipt(ctx context.Context, repoRoot string, opts VerifyOptions) (*V
 	}
 
 	// Hard Ban #3: distinct independent triager required when subagents may be
-	// active (orchestration_mode != "single-agent") and profile != "light".
+	// active (orchestration_mode != "single-agent") and workflow.independent_triage=true.
 	enforceHardBan3 := strings.ToLower(strings.TrimSpace(cfg.OrchestrationMode)) != "single-agent" &&
-		strings.ToLower(strings.TrimSpace(cfg.Profile)) != "light" &&
+		cfg.Workflow.IndependentTriage &&
 		slices.Contains(required, PassTriage)
 	if enforceHardBan3 {
 		triageStamp, hasTriage := stampsByPass[PassTriage]
@@ -1188,7 +1233,7 @@ func VerifyPreCommitFixVerify(ctx context.Context, repoRoot string, opts VerifyO
 				cfg.OrchestrationMode,
 			), nil
 		}
-		if effectiveStampProfile(cfg) != "light" {
+		if cfg.Workflow.IndependentTriage {
 			for _, st := range rec.Stamps {
 				if !slices.Contains(reviewerPasses, st.Pass) {
 					continue
@@ -1528,7 +1573,8 @@ func observedModelMatchesConfiguredTier(model, harness, obsTier, stampTier, pass
 		return false
 	}
 	floorDomain := passFloorDomain(pass)
-	minTier, _ := skills.DomainMinFloor(floorDomain)
+	effFloor := skills.ResolveEffectiveDomainFloor(floorDomain, harness, cfg)
+	minTier := effFloor.EffectiveMinTier
 	// Never allow a below-floor observed spawn or an upward concrete tier spoof
 	// (stampTier > obsTier) to bypass cross-verification via shared tier_map or
 	// .domains.<pass> entries.
@@ -1601,8 +1647,16 @@ func evaluateObservedSpawnMatch(pass string, st PassStamp, treeHash string, recC
 	stampTier := strings.ToLower(strings.TrimSpace(st.ModelTier))
 	stampEffort := strings.ToLower(strings.TrimSpace(st.Effort))
 
-	minTier, minEffort := skills.DomainMinFloor(passFloorDomain(pass))
+	effFloor := skills.ResolveEffectiveDomainFloor(passFloorDomain(pass), obs.Harness, cfg)
+	minTier, minEffort := effFloor.EffectiveMinTier, effFloor.EffectiveMinEffort
+	if effFloor.EnforcementMode == "off" {
+		return nil
+	}
+	userAuthModel := effFloor.IsAuthorizedModel(obs.Model)
 	formatBelowFloorHint := func() string {
+		if userAuthModel {
+			return fmt.Sprintf("re-stamp matching user-authorized model %q", safeObsModel)
+		}
 		return fmt.Sprintf(
 			`re-run pass at >= %s/%s or stamp --model-tier fallback --effort fallback --fallback-reason "<reason>"`,
 			minTier,

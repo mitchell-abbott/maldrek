@@ -370,6 +370,36 @@ func TestHooksGuardCompactReminderHarnessAndAllowOnceCLI(t *testing.T) {
 		runGitFixture(t, repo, "commit", "-m", "feat: guard test change")
 		headSHA := gitHeadSHAFixture(t, repo)
 
+		// Advance branch workflow into S4 so Defense #11 (workflow_plan_missing) clears
+		// and this test exercises Hard Ban #1, subagent edit, allow-once, and freeze.
+		if _, err := sweepreceipt.InitBranchWorkflow(context.Background(), repo, sweepreceipt.InitWorkflowOptions{
+			WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: "feat/guard-cli-test", HomeDir: home},
+			PlanMode:        sweepreceipt.PlanModeDetailed,
+			PlanSummary:     "guard cli test",
+		}); err != nil {
+			t.Fatalf("InitBranchWorkflow: %v", err)
+		}
+		if _, err := sweepreceipt.ConfirmBranchWorkflowPlan(context.Background(), repo, sweepreceipt.ConfirmPlanOptions{
+			WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: "feat/guard-cli-test", HomeDir: home},
+			OwnerApproved:   true,
+		}); err != nil {
+			t.Fatalf("ConfirmBranchWorkflowPlan: %v", err)
+		}
+		if _, err := sweepreceipt.AdvanceBranchWorkflow(context.Background(), repo, sweepreceipt.AdvanceWorkflowOptions{
+			WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: "feat/guard-cli-test", HomeDir: home},
+			ToPhase:         sweepreceipt.WorkflowPhaseS3,
+			Event:           "confirm",
+		}); err != nil {
+			t.Fatalf("AdvanceBranchWorkflow(S3): %v", err)
+		}
+		if _, err := sweepreceipt.AdvanceBranchWorkflow(context.Background(), repo, sweepreceipt.AdvanceWorkflowOptions{
+			WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: "feat/guard-cli-test", HomeDir: home},
+			ToPhase:         sweepreceipt.WorkflowPhaseS4,
+			Event:           "skip_spec",
+		}); err != nil {
+			t.Fatalf("AdvanceBranchWorkflow(S4): %v", err)
+		}
+
 		// 1. PreToolUse Lead edit under subagents is denied with exit 2 and Claude hookSpecificOutput.
 		leadEditPayload := fmt.Sprintf(`{"hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":%q},"cwd":%q}`, filepath.Join(repo, "src", "app.go"), repo)
 		code, out, errOut := runCLIWithStdin(t, leadEditPayload, "hooks", "guard", "--event", "PreToolUse", "--home", home)
@@ -1003,6 +1033,7 @@ func TestHooksGuardCompactReminderHarnessAndAllowOnceCLI(t *testing.T) {
 			1,
 		)
 		projRepo, projHome := initHooksCLIRepo(t, projTOML)
+		writeFixtureFile(t, projRepo, ".stewardkit.local.toml", "[stewardkit.workflow]\nstate_machine = \"off\"\n")
 		projSub := filepath.Join(projRepo, "sub")
 		writeFixtureFile(t, projRepo, "sub/secret.txt", "classified\n")
 		writeFixtureFile(t, projRepo, "secret.txt", "not protected at root\n")
@@ -1055,6 +1086,9 @@ func TestHooksConfigMatrixAndOrchestrationModeContract(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
 				repo, home := initHooksCLIRepo(t, makeHooksProjectTOML(tc.profile, tc.orchMode, "on-delivery"))
+				if tc.profile == "strict" {
+					writeFixtureFile(t, repo, ".stewardkit.local.toml", "[stewardkit.workflow]\nstate_machine = \"off\"\n")
+				}
 
 				// 1. Lead edit respects orchestration_mode & --assume-subagents across all profiles.
 				editStdin := fmt.Sprintf(`{"hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":%q},"cwd":%q}`, filepath.Join(repo, "src", "app.go"), repo)
@@ -1114,7 +1148,7 @@ func TestHooksConfigMatrixAndOrchestrationModeContract(t *testing.T) {
 		}
 
 		// Write gitignored .stewardkit.local.toml overriding the allowlisted keys.
-		writeFixtureFile(t, repo, ".stewardkit.local.toml", "[stewardkit]\norchestration_mode = \"single-agent\"\n\n[stewardkit.git]\npush_policy = \"every-commit\"\n")
+		writeFixtureFile(t, repo, ".stewardkit.local.toml", "[stewardkit]\norchestration_mode = \"single-agent\"\n\n[stewardkit.git]\npush_policy = \"every-commit\"\n\n[stewardkit.workflow]\nstate_machine = \"off\"\n")
 
 		// After local override: Lead edit allowed (exit 0), pre-push allowed (exit 0), compact-reminder reflects overrides.
 		if code, out, errOut := runCLIWithStdin(t, editStdin, "hooks", "guard", repo, "--event", "PreToolUse", "--home", home, "--json"); code != 0 {
@@ -1240,6 +1274,9 @@ func TestHooksConfigMatrixAndOrchestrationModeContract(t *testing.T) {
 		// 6. compact-reminder forwards stdin session_id/agent_type & format to C2 latch (Stop-capable lead only).
 		t.Run("compact_reminder_stdin_session_and_agent_type_forwarding", func(t *testing.T) {
 			c2Repo, c2Home := initHooksCLIRepo(t, makeHooksProjectTOML("strict", "subagents", "on-delivery"))
+			// OD-3 sets strict default coordinator_ack_pause="escalated"; opt into "always"
+			// here to verify routine SessionStart Turn-0 Stop-capable latch forwarding.
+			writeFixtureFile(t, c2Repo, ".stewardkit.local.toml", "[stewardkit.specialists]\ncoordinator_ack_pause = \"always\"\n")
 			// Subagent SessionStart on Stop-capable harness must NOT arm latch.
 			subStdin := fmt.Sprintf(`{"hook_event_name":"SessionStart","session_id":"cli-sess-1","agent_type":"code-review","cwd":%q}`, c2Repo)
 			if c, o, e := runCLIWithStdin(t, subStdin, "hooks", "compact-reminder", "--format", "cursor", "--home", c2Home); c != 0 {

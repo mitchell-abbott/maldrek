@@ -441,7 +441,10 @@ func collectLocalAllowlistKeys() ([]string, error) {
 		"git":         config.LocalAllowedGitKeys,
 		"docs":        config.LocalAllowedDocsKeys,
 		"hygiene":     config.LocalAllowedHygieneKeys,
+		"workflow":    config.LocalAllowedWorkflowKeys,
 		"specialists": config.LocalAllowedSpecialistsKeys,
+		"simplify":    config.LocalAllowedSimplifyKeys,
+		"bar":         config.LocalAllowedBarKeys,
 	}
 	for tbl := range config.LocalAllowedTables {
 		allowed, ok := tableMap[tbl]

@@ -685,7 +685,7 @@ func ValidateTailoredSkillContent(
 	}
 
 	// Gate A: Strict YAML frontmatter & metadata validation.
-	fmResult := validateStrictFrontmatter(content, expectedDomain, addErr)
+	fmResult := validateStrictFrontmatterWithConfig(content, expectedDomain, cfg, addErr, addWarn)
 	res.Meta = fmResult.meta
 	if res.Meta.Domain != "" {
 		res.Domain = res.Meta.Domain
@@ -1041,6 +1041,16 @@ func validateStrictFrontmatter(
 	expectedDomain string,
 	addErr func(code, section, msg string),
 ) strictFMResult {
+	return validateStrictFrontmatterWithConfig(content, expectedDomain, nil, addErr, nil)
+}
+
+func validateStrictFrontmatterWithConfig(
+	content string,
+	expectedDomain string,
+	cfg *config.Config,
+	addErr func(code, section, msg string),
+	addWarn func(code, section, msg string),
+) strictFMResult {
 	out := strictFMResult{}
 	cleaned := strings.TrimPrefix(content, "\ufeff")
 	lines := splitFrontmatterLines(cleaned)
@@ -1205,6 +1215,20 @@ func validateStrictFrontmatter(
 		floorDomain = expectedDomain
 	}
 	minTier, minEffort := DomainMinFloor(floorDomain)
+	floorEnf := resolveModelFloorEnforcement(cfg)
+	emitFloorIssue := func(code, msg string) {
+		switch floorEnf {
+		case "off":
+			return
+		case "advisory":
+			if addWarn != nil {
+				addWarn(code, "", msg)
+			}
+		default:
+			addErr(code, "", msg)
+			fieldErr = true
+		}
+	}
 	if meta.RecommendedModelTier != "" {
 		if !config.IsValidModelTier(meta.RecommendedModelTier) {
 			addErr(
@@ -1217,10 +1241,9 @@ func validateStrictFrontmatter(
 				),
 			)
 			fieldErr = true
-		} else if !config.ModelTierMeetsFloor(meta.RecommendedModelTier, minTier) {
-			addErr(
+		} else if floorEnf != "off" && !config.ModelTierMeetsFloor(meta.RecommendedModelTier, minTier) {
+			emitFloorIssue(
 				"model_tier_below_floor",
-				"",
 				fmt.Sprintf(
 					"frontmatter 'recommended_model_tier' %q is below domain %q minimum floor %q",
 					sanitizeFact(meta.RecommendedModelTier),
@@ -1228,7 +1251,6 @@ func validateStrictFrontmatter(
 					sanitizeFact(minTier),
 				),
 			)
-			fieldErr = true
 		}
 	}
 	if meta.RecommendedEffort != "" {
@@ -1243,10 +1265,9 @@ func validateStrictFrontmatter(
 				),
 			)
 			fieldErr = true
-		} else if !config.EffortMeetsFloor(meta.RecommendedEffort, minEffort) {
-			addErr(
+		} else if floorEnf != "off" && !config.EffortMeetsFloor(meta.RecommendedEffort, minEffort) {
+			emitFloorIssue(
 				"effort_below_floor",
-				"",
 				fmt.Sprintf(
 					"frontmatter 'recommended_effort' %q is below domain %q minimum floor %q",
 					sanitizeFact(meta.RecommendedEffort),
@@ -1254,7 +1275,6 @@ func validateStrictFrontmatter(
 					sanitizeFact(minEffort),
 				),
 			)
-			fieldErr = true
 		}
 	}
 

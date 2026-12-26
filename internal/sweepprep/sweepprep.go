@@ -305,6 +305,7 @@ type ArchitectSpecSummary struct {
 	SpecSHA256           string                           `json:"spec_sha256,omitempty"`
 	OwnerCheckinRequired bool                             `json:"owner_checkin_required"`
 	OwnerCheckinReasons  []string                         `json:"owner_checkin_reasons"`
+	ProposedPaths        []string                         `json:"proposed_paths"`
 	Revisions            []sweepreceipt.SpecRevisionEntry `json:"revisions"`
 	Truncated            bool                             `json:"truncated"`
 	Content              string                           `json:"-"`
@@ -332,6 +333,7 @@ func (s *ArchitectSpecSummary) RedactedCopy() ArchitectSpecSummary {
 	if s == nil {
 		return ArchitectSpecSummary{
 			OwnerCheckinReasons: []string{},
+			ProposedPaths:       []string{},
 			Revisions:           []sweepreceipt.SpecRevisionEntry{},
 		}
 	}
@@ -349,6 +351,7 @@ func (s *ArchitectSpecSummary) RedactedCopy() ArchitectSpecSummary {
 		SpecSHA256:           sanitizeArchSpecInline(s.SpecSHA256),
 		OwnerCheckinRequired: s.OwnerCheckinRequired,
 		OwnerCheckinReasons:  sanitizeArchSpecInlineSlice(s.OwnerCheckinReasons),
+		ProposedPaths:        sanitizeArchSpecInlineSlice(s.ProposedPaths),
 		Revisions:            revs,
 		Truncated:            s.Truncated,
 		Content:              sanitizeArchSpecMultiline(s.Content),
@@ -1136,17 +1139,87 @@ func runFoldedBarGateChecksWithResolvedGit(
 	return []checks.CheckResult{protCheck, blockedNewCheck, ratchetCheck, figCheck, specGenCheck, specFreshCheck, intentPropCheck}, nil
 }
 
+func boolPtr(b bool) *bool { return &b }
+
+func effectiveFindingsHygieneMode(cfg *config.Config) string {
+	if cfg == nil {
+		return "enforce"
+	}
+	if m := strings.ToLower(strings.TrimSpace(cfg.Workflow.FindingsHygieneMode)); m != "" {
+		return m
+	}
+	profile := strings.ToLower(strings.TrimSpace(cfg.Profile))
+	if profile == "" {
+		return "enforce"
+	}
+	return config.ProfileDefaultsFor(profile).WorkflowFindingsHygieneMode
+}
+
+func effectiveNonConvergenceMode(cfg *config.Config) string {
+	if cfg == nil {
+		return "enforce"
+	}
+	if m := strings.ToLower(strings.TrimSpace(cfg.Workflow.NonConvergenceMode)); m != "" {
+		return m
+	}
+	profile := strings.ToLower(strings.TrimSpace(cfg.Profile))
+	if profile == "" {
+		return "enforce"
+	}
+	return config.ProfileDefaultsFor(profile).WorkflowNonConvergenceMode
+}
+
+func shouldIncludeTriage(cfg *config.Config) bool {
+	if cfg == nil {
+		return false
+	}
+	return cfg.OrchestrationMode != "single-agent" && cfg.Workflow.IndependentTriage
+}
+
+func shouldIncludeCoordinator(cfg *config.Config) bool {
+	if cfg == nil {
+		return false
+	}
+	if cfg.OrchestrationMode == "single-agent" {
+		return false
+	}
+	return cfg.Workflow.IndependentTriage ||
+		cfg.Workflow.StateMachine != "off" ||
+		cfg.Specialists.CoordinatorAckPause != "off"
+}
+
 func resolveSweepNonConvergenceCheck(nc checks.CheckResult, ack bool) checks.CheckResult {
-	if nc.Status != checks.StatusWarn {
+	return resolveSweepNonConvergenceCheckWithMode(nc, ack, "enforce")
+}
+
+func resolveSweepNonConvergenceCheckWithMode(nc checks.CheckResult, ack bool, mode string) checks.CheckResult {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "off":
+		return checks.CheckResult{
+			Name:   "non_convergence",
+			Status: checks.StatusPass,
+			Detail: "skipped by workflow.non_convergence_mode = off",
+		}
+	case "advisory":
+		if nc.Status == checks.StatusFail {
+			nc.Status = checks.StatusWarn
+		}
+		if nc.Status == checks.StatusWarn && ack {
+			nc.Detail += " (acknowledged via --ack-non-convergence)"
+		}
+		return nc
+	default:
+		if nc.Status != checks.StatusWarn {
+			return nc
+		}
+		if ack {
+			nc.Detail += " (acknowledged via --ack-non-convergence)"
+			return nc
+		}
+		nc.Status = checks.StatusFail
+		nc.Detail += " (re-run with --ack-non-convergence only after owner check-in)"
 		return nc
 	}
-	if ack {
-		nc.Detail += " (acknowledged via --ack-non-convergence)"
-		return nc
-	}
-	nc.Status = checks.StatusFail
-	nc.Detail += " (re-run with --ack-non-convergence only after owner check-in)"
-	return nc
 }
 
 func runPreSweepChecks(
@@ -1266,7 +1339,7 @@ func runPreSweepChecksWithResolvedGit(
 	} else {
 		results = append(results, hygRep.Check)
 		if hygRep.NonConvergenceCheck != nil {
-			results = append(results, resolveSweepNonConvergenceCheck(*hygRep.NonConvergenceCheck, ackNonConvergence))
+			results = append(results, resolveSweepNonConvergenceCheckWithMode(*hygRep.NonConvergenceCheck, ackNonConvergence, effectiveNonConvergenceMode(cfg)))
 		}
 	}
 
@@ -3131,7 +3204,7 @@ func routeSweepSpecialistsPhase(
 	openFindingsCount := 0
 	keptSecurityFindings := false
 	var findingsRes *findings.FindingsListResult
-	if strings.ToLower(strings.TrimSpace(cfg.Profile)) != "light" && findings.HasActiveLedger(cfg) {
+	if effectiveFindingsHygieneMode(cfg) != "off" && findings.HasActiveLedger(cfg) {
 		listOpts := findings.ListOptions{
 			StatusFilter: "all",
 			HomeDir:      resolvedHome,
@@ -3163,7 +3236,7 @@ func routeSweepSpecialistsPhase(
 		freezeActiveSignal = true
 	}
 
-	includeCoordinator := cfg.OrchestrationMode != "single-agent" && cfg.Profile != "light"
+	includeCoordinator := shouldIncludeCoordinator(cfg)
 	includeDebugger := prevSHAStr != "" || openFindingsCount > 0
 	routing, merr := skills.MatchSkillsFromPaths(audit.reviewablePaths, inventory, skills.MatchFromPathsOptions{
 		SecuritySensitive:    audit.securityAuditRequired,
@@ -3178,7 +3251,7 @@ func routeSweepSpecialistsPhase(
 		ReleaseFiles:         relFiles,
 		IncludeCodeReview:    skills.Bool(true),
 		IncludeGitWorkflow:   cfg.OrchestrationMode != "single-agent",
-		IncludeTriage:        cfg.OrchestrationMode != "single-agent" && cfg.Profile != "light",
+		IncludeTriage:        shouldIncludeTriage(cfg),
 		IncludeCoordinator:   includeCoordinator,
 		IncludeDebugger:      includeDebugger,
 		AutoDetectSupporting: true,
@@ -3295,6 +3368,7 @@ func resolveArchitectSpecForSweep(
 		SpecSHA256:           meta.SpecSHA256,
 		OwnerCheckinRequired: meta.OwnerCheckinRequired,
 		OwnerCheckinReasons:  meta.OwnerCheckinReasons,
+		ProposedPaths:        meta.ProposedPaths,
 		Revisions:            meta.Revisions,
 		Truncated:            truncated,
 		Content:              bounded,
@@ -3531,14 +3605,14 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 		audit.releaseTriggers = []skills.ReleaseTrigger{}
 	}
 
-	requiredReviewPasses := sweepreceipt.ComputeRequiredReviewPasses(
+	requiredReviewPasses := sweepreceipt.ComputeRequiredReviewPassesForWorkflow(
 		effectiveZeroChange,
 		audit.securityAuditRequired,
 		audit.performanceAuditRequired,
 		simp.required,
 		audit.verifierAuditRequired,
 		audit.releaseAuditRequired,
-		cfg.Profile,
+		cfg.Workflow.IndependentTriage,
 	)
 
 	if hasTreeHash && !gitState.dirty {
@@ -3629,6 +3703,7 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 	bundleMarkdown := renderHandoffBundle(HandoffRenderInput{
 		Mode:                     cfg.Mode,
 		Profile:                  cfg.Profile,
+		IndependentTriage:        boolPtr(cfg.Workflow.IndependentTriage),
 		Branch:                   gitState.branch,
 		BaseRef:                  effectiveBase,
 		BaseSHA:                  gitState.baseSHA,

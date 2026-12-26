@@ -2375,6 +2375,17 @@ verifier_audit_paths = []
 release_audit_mode = "auto"
 release_audit_paths = []
 
+[stewardkit.workflow]
+state_machine = "advisory"
+plan_confirmation = "auto"
+sweep_gate = "enforce"
+independent_triage = true
+fix_verify_mode = "advisory"
+siblings_checked_mode = "advisory"
+findings_hygiene_mode = "enforce"
+non_convergence_mode = "enforce"
+triage_architect_trigger = "auto"
+
 [stewardkit.specialists]
 tailor_missing = "auto"
 architect_handoff = "auto"
@@ -2383,6 +2394,11 @@ coordinator_model_routing = "advisory"
 min_match_score = 5.0
 ttl_days = 30
 installed_stale_days = 90
+require_explicit_model = "with_tier_map"
+model_floor_enforcement = "advisory"
+architect_provenance = "advisory"
+coordinator_ack_pause = "escalated"
+subagent_authority_enforcement = "advisory"
 `)
 
 		repBoth := runDoctor(t, tmp, kit, home, env, "missing both", repoBoth, "cache3")
@@ -2428,6 +2444,17 @@ release_audit_paths = []
 [stewardkit.git]
 delivery_mode = "direct-merge"
 
+[stewardkit.workflow]
+state_machine = "advisory"
+plan_confirmation = "auto"
+sweep_gate = "enforce"
+independent_triage = true
+fix_verify_mode = "advisory"
+siblings_checked_mode = "advisory"
+findings_hygiene_mode = "enforce"
+non_convergence_mode = "enforce"
+triage_architect_trigger = "auto"
+
 [stewardkit.specialists]
 tailor_missing = "auto"
 architect_handoff = "auto"
@@ -2436,6 +2463,11 @@ coordinator_model_routing = "advisory"
 min_match_score = 5.0
 ttl_days = 30
 installed_stale_days = 90
+require_explicit_model = "with_tier_map"
+model_floor_enforcement = "advisory"
+architect_provenance = "advisory"
+coordinator_ack_pause = "escalated"
+subagent_authority_enforcement = "advisory"
 
 [stewardkit.simplify]
 auto_sweep = true
@@ -2459,7 +2491,9 @@ ignore_globs = []
 		repAfterGitBF := runDoctor(t, tmp, kit, home, env, "after git.push_policy backfill", repoBoth, "cache3")
 		assertNoConfigBackfill(t, "after git.push_policy backfill", repAfterGitBF)
 
-		// 5. User config missing all 4 sections + legacy catalog formats natural 4-item Oxford list.
+		// 5. User config missing all 4 backfillable sections + legacy catalog formats natural 4-item Oxford list.
+		// (The 9 profile-varying [stewardkit.workflow] keys and 5 profile-varying [stewardkit.specialists] policy keys
+		// are intentionally NOT backfilled into user config.toml.)
 		mustWriteFile(t, ucPath, "[stewardkit]\nschema_version = 1\nprofile = \"standard\"\nrecommended_specialist_catalog = \"https://github.com/msitarzewski/agency-agents\"\n")
 		repAllFour := runDoctor(t, tmp, kit, home, env, "user missing all four", repoBoth, "cache3")
 		bfAllFour := findCheck(t, repAllFour.Checks, "config_backfill")
@@ -2533,6 +2567,8 @@ min_tokens = 50
 ignore_globs = []
 `, tc.profile, tc.wantArchHandoff, tc.wantAutoSweep)
 			repoAuto := makeRepo(t, tmp, "missing_auto_sweep_"+tc.profile, projMissingAutoSweep)
+			wfDef := config.DefaultWorkflowConfigForProfile(tc.profile)
+			specDef := config.DefaultSpecialistsConfigForProfile(tc.profile)
 			mustWriteFile(t, ucPath, fmt.Sprintf(`[stewardkit]
 schema_version = 1
 profile = %q
@@ -2550,6 +2586,17 @@ release_audit_paths = []
 [stewardkit.git]
 push_policy = "on-delivery"
 
+[stewardkit.workflow]
+state_machine = %q
+plan_confirmation = %q
+sweep_gate = %q
+independent_triage = %t
+fix_verify_mode = %q
+siblings_checked_mode = %q
+findings_hygiene_mode = %q
+non_convergence_mode = %q
+triage_architect_trigger = %q
+
 [stewardkit.specialists]
 tailor_missing = "auto"
 architect_handoff = %q
@@ -2558,6 +2605,11 @@ coordinator_model_routing = "advisory"
 min_match_score = 5.0
 ttl_days = 30
 installed_stale_days = 90
+require_explicit_model = %q
+model_floor_enforcement = %q
+architect_provenance = %q
+coordinator_ack_pause = %q
+subagent_authority_enforcement = %q
 
 [stewardkit.simplify]
 dedup_prescreen = %t
@@ -2565,7 +2617,12 @@ min_lines = 8
 test_min_lines = 15
 min_tokens = 50
 ignore_globs = []
-`, tc.profile, tc.wantArchHandoff, tc.wantAutoSweep))
+`, tc.profile,
+				wfDef.StateMachine, wfDef.PlanConfirmation, wfDef.SweepGate, wfDef.IndependentTriage,
+				wfDef.FixVerifyMode, wfDef.SiblingsCheckedMode, wfDef.FindingsHygieneMode, wfDef.NonConvergenceMode, wfDef.TriageArchitectTrigger,
+				tc.wantArchHandoff,
+				specDef.RequireExplicitModel, specDef.ModelFloorEnforcement, specDef.ArchitectProvenance, specDef.CoordinatorAckPause, specDef.SubagentAuthorityEnforcement,
+				tc.wantAutoSweep))
 
 			repAuto := runDoctor(t, tmp, kit, home, env, "missing auto_sweep "+tc.profile, repoAuto, "cache_auto_"+tc.profile)
 			bfAuto := findCheck(t, repAuto.Checks, "config_backfill")
@@ -4138,6 +4195,8 @@ ignore_globs = []
 			if err != nil {
 				t.Fatal(err)
 			}
+			wfDef := config.DefaultWorkflowConfigForProfile(tc.profile)
+			specDef := config.DefaultSpecialistsConfigForProfile(tc.profile)
 			mustWriteFile(t, ucPath, fmt.Sprintf(`[stewardkit]
 schema_version = 1
 profile = %q
@@ -4155,6 +4214,17 @@ release_audit_paths = []
 [stewardkit.git]
 push_policy = "on-delivery"
 
+[stewardkit.workflow]
+state_machine = %q
+plan_confirmation = %q
+sweep_gate = %q
+independent_triage = %t
+fix_verify_mode = %q
+siblings_checked_mode = %q
+findings_hygiene_mode = %q
+non_convergence_mode = %q
+triage_architect_trigger = %q
+
 [stewardkit.specialists]
 tailor_missing = "auto"
 model_routing = "recommended"
@@ -4162,6 +4232,11 @@ coordinator_model_routing = "advisory"
 min_match_score = 5.0
 ttl_days = 30
 installed_stale_days = 90
+require_explicit_model = %q
+model_floor_enforcement = %q
+architect_provenance = %q
+coordinator_ack_pause = %q
+subagent_authority_enforcement = %q
 
 [stewardkit.simplify]
 auto_sweep = %t
@@ -4170,7 +4245,11 @@ min_lines = 8
 test_min_lines = 15
 min_tokens = 50
 ignore_globs = []
-`, tc.profile, tc.wantAutoSweep, tc.wantAutoSweep))
+`, tc.profile,
+				wfDef.StateMachine, wfDef.PlanConfirmation, wfDef.SweepGate, wfDef.IndependentTriage,
+				wfDef.FixVerifyMode, wfDef.SiblingsCheckedMode, wfDef.FindingsHygieneMode, wfDef.NonConvergenceMode, wfDef.TriageArchitectTrigger,
+				specDef.RequireExplicitModel, specDef.ModelFloorEnforcement, specDef.ArchitectProvenance, specDef.CoordinatorAckPause, specDef.SubagentAuthorityEnforcement,
+				tc.wantAutoSweep, tc.wantAutoSweep))
 
 			now := time.Now().UTC().Truncate(time.Second)
 			rep, err := RunDoctor(context.Background(), repo, DoctorOptions{

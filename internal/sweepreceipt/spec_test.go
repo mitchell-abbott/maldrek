@@ -983,19 +983,24 @@ func TestSpecStoreSaveLoadHasClearAndConcurrency(t *testing.T) {
 
 		// 7. Skips cleanly on light, standard, single-agent, inherit, and off.
 		skipCases := []struct {
-			name   string
-			mutate func(*config.Config)
+			name    string
+			profile string
+			mutate  func(*config.Config)
 		}{
-			{"light", func(c *config.Config) { c.Profile = "light" }},
-			{"standard", func(c *config.Config) { c.Profile = "standard" }},
-			{"single-agent", func(c *config.Config) { c.OrchestrationMode = "single-agent" }},
-			{"inherit", func(c *config.Config) { c.Specialists.ModelRouting = "inherit" }},
-			{"off", func(c *config.Config) { c.Specialists.ArchitectHandoff = "off" }},
+			{"light", "light", func(*config.Config) {}},
+			{"standard", "standard", func(*config.Config) {}},
+			{"single-agent", "strict", func(c *config.Config) { c.OrchestrationMode = "single-agent" }},
+			{"inherit", "strict", func(c *config.Config) { c.Specialists.ModelRouting = "inherit" }},
+			{"off", "strict", func(c *config.Config) { c.Specialists.ArchitectHandoff = "off" }},
 		}
 		for _, tc := range skipCases {
 			t.Run(tc.name, func(t *testing.T) {
-				scfg, _ := config.DefaultConfigForProfile("strict")
+				scfg, _ := config.DefaultConfigForProfile(tc.profile)
 				scfg.Mode = config.ModeProject
+				if tc.profile == "standard" {
+					// standard defaults architect_provenance="advisory"; explicitly test "off" skip here.
+					scfg.Specialists.ArchitectProvenance = "off"
+				}
 				tc.mutate(scfg)
 				rRoot, _, rOpts := makeSpecTestRepo(t)
 				if _, err := SaveBranchSpec(ctx, rRoot, scfg, "feat/skip-"+tc.name, md, SaveSpecOptions{
@@ -1745,7 +1750,7 @@ func TestArchitectSpecRound2Regressions(t *testing.T) {
 			iterations  int
 		}{
 			{
-				name: "a_single_harness_standard_and_domain_architect_rejected",
+				name: "a_single_harness_standard_and_domain_architect_user_authorized",
 				tierMap: map[string]config.HarnessTierMap{
 					"antigravity": {
 						Standard: []string{"DualModel"},
@@ -1756,7 +1761,7 @@ func TestArchitectSpecRound2Regressions(t *testing.T) {
 				harness:     "antigravity",
 				wantMapped:  true,
 				wantMaxTier: config.ModelTierStandard,
-				wantAccept:  false,
+				wantAccept:  true,
 				iterations:  1,
 			},
 			{
@@ -1774,7 +1779,7 @@ func TestArchitectSpecRound2Regressions(t *testing.T) {
 				iterations:  1,
 			},
 			{
-				name: "c_legacy_empty_harness_standard_vs_domain_architect_deterministic_reject",
+				name: "c_legacy_empty_harness_standard_vs_domain_architect_user_authorized",
 				tierMap: map[string]config.HarnessTierMap{
 					"claude":      {Standard: []string{"SharedModel"}},
 					"antigravity": {Domains: map[string][]string{"architect": {"SharedModel"}}},
@@ -1783,8 +1788,20 @@ func TestArchitectSpecRound2Regressions(t *testing.T) {
 				harness:     "",
 				wantMapped:  true,
 				wantMaxTier: config.ModelTierStandard,
-				wantAccept:  false,
+				wantAccept:  true,
 				iterations:  32,
+			},
+			{
+				name: "c2_single_harness_standard_only_rejected",
+				tierMap: map[string]config.HarnessTierMap{
+					"antigravity": {Standard: []string{"StandardOnlyModel"}},
+				},
+				model:       "StandardOnlyModel",
+				harness:     "antigravity",
+				wantMapped:  true,
+				wantMaxTier: config.ModelTierStandard,
+				wantAccept:  false,
+				iterations:  1,
 			},
 			{
 				name: "d_legacy_empty_harness_standard_vs_flagship_accepted",

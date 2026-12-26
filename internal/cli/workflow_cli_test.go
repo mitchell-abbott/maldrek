@@ -1,0 +1,548 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mitchell-abbott/stewardkit/internal/config"
+	"github.com/mitchell-abbott/stewardkit/internal/doctor"
+	"github.com/mitchell-abbott/stewardkit/internal/installer"
+	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
+)
+
+func runCLIForWorkflowTest(t *testing.T, args ...string) (code int, stdout, stderr string) {
+	t.Helper()
+	var outBuf, errBuf bytes.Buffer
+	code = Run(args, &outBuf, &errBuf)
+	return code, outBuf.String(), errBuf.String()
+}
+
+func initWorkflowGitRepo(t *testing.T, dir, branch string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+	git("init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("# demo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "README.md")
+	git("commit", "-m", "initial")
+	if branch != "" && branch != "main" {
+		git("switch", "-c", branch)
+	}
+}
+
+func commitWorkflowFile(t *testing.T, dir, relPath, content, msg string) {
+	t.Helper()
+	full := filepath.Join(dir, filepath.FromSlash(relPath))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("git", "-C", dir, "add", relPath)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git add failed: %v\n%s", err, string(out))
+	}
+	c := exec.Command("git", "-C", dir, "commit", "-m", msg)
+	c.Env = append(os.Environ(),
+		"GIT_AUTHOR_NAME=Test",
+		"GIT_AUTHOR_EMAIL=test@example.com",
+		"GIT_COMMITTER_NAME=Test",
+		"GIT_COMMITTER_EMAIL=test@example.com",
+	)
+	if out, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("git commit failed: %v\n%s", err, string(out))
+	}
+}
+
+func workflowTestStrPtr(s string) *string { return &s }
+
+func TestWorkflowCLI(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("FullLifecycleJSONNoEscapeAndAllowOnceOverride", func(t *testing.T) {
+		tmp := t.TempDir()
+		home := filepath.Join(tmp, "home")
+		repo := filepath.Join(tmp, "repo")
+		if err := os.MkdirAll(home, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		initWorkflowGitRepo(t, repo, "feat/wf-cli")
+		if _, err := installer.InitRepo(ctx, repo, installer.InitOptions{
+			Profile:      workflowTestStrPtr("strict"),
+			ScaffoldDocs: true,
+		}); err != nil {
+			t.Fatalf("InitRepo: %v", err)
+		}
+		// Keep orchestration single-agent so domain task verification does not need a live spawn hook.
+		if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte(
+			"[stewardkit]\norchestration_mode = \"single-agent\"\n",
+		), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		commitWorkflowFile(t, repo, "main.go", "package main\nfunc main() {}\n", "feat: add main")
+
+		planFile := filepath.Join(tmp, "plan.md")
+		if err := os.WriteFile(planFile, []byte("Plan <alpha> & beta > gamma"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		// init via --plan-file + --task (colon inside title preserved).
+		code, out, stderr := runCLIForWorkflowTest(
+			t, "workflow", "init", repo,
+			"--home", home,
+			"--mode", "discovery",
+			"--plan-file", planFile,
+			"--task", "pre_loop:prep-1::Check: inputs",
+			"--json",
+		)
+		if code != 0 {
+			t.Fatalf("workflow init failed code=%d stderr=%s stdout=%s", code, stderr, out)
+		}
+		if strings.Contains(out, `\u003c`) || strings.Contains(out, `\u0026`) || strings.Contains(out, `\u003e`) {
+			t.Fatalf("expected SetEscapeHTML(false) in JSON output, got: %s", out)
+		}
+		var initRes sweepreceipt.WorkflowMutationResult
+		if err := json.Unmarshal([]byte(out), &initRes); err != nil {
+			t.Fatalf("decode init JSON: %v\n%s", err, out)
+		}
+		if !initRes.OK || initRes.State == nil || initRes.State.Phase != sweepreceipt.WorkflowPhaseS1 || len(initRes.State.Tasks) != 1 {
+			t.Fatalf("unexpected init result: %+v", initRes)
+		}
+		if initRes.State.Tasks[0].Title != "Check: inputs" {
+			t.Fatalf("expected colon preserved in task title, got %q", initRes.State.Tasks[0].Title)
+		}
+
+		// plan promotes discovery -> detailed.
+		code, out, stderr = runCLIForWorkflowTest(
+			t, "workflow", "plan", repo,
+			"--home", home,
+			"--mode", "detailed",
+			"--plan", "Detailed <v1> & tests",
+			"--json",
+		)
+		if code != 0 {
+			t.Fatalf("workflow plan failed code=%d stderr=%s stdout=%s", code, stderr, out)
+		}
+
+		// confirm locks plan and registered task.
+		code, out, stderr = runCLIForWorkflowTest(
+			t, "workflow", "confirm", repo,
+			"--home", home,
+			"--owner-approved",
+			"--note", "approved in test",
+			"--json",
+		)
+		if code != 0 {
+			t.Fatalf("workflow confirm failed code=%d stderr=%s stdout=%s", code, stderr, out)
+		}
+
+		// Active confirmed workflow refuses overwrite by workflow init (Defense #4).
+		code, out, _ = runCLIForWorkflowTest(
+			t, "workflow", "init", repo,
+			"--home", home,
+			"--mode", "detailed",
+			"--json",
+		)
+		if code != 1 || !strings.Contains(out, sweepreceipt.ErrCodeWorkflowAlreadyActive) {
+			t.Fatalf("expected workflow_already_active exit=1, got code=%d out=%s", code, out)
+		}
+
+		// Removing owner-confirmed task fails closed without workflow-override allow-once.
+		code, out, _ = runCLIForWorkflowTest(
+			t, "workflow", "task", "remove", repo,
+			"--home", home,
+			"--id", "prep-1",
+			"--reason", "try prune",
+			"--json",
+		)
+		if code != 1 || !strings.Contains(out, sweepreceipt.ErrCodeWorkflowTaskLocked) {
+			t.Fatalf("expected workflow_task_locked exit=1, got code=%d out=%s", code, out)
+		}
+
+		// Grant owner-terminal allow-once --action workflow-override and remove locked task.
+		code, out, stderr = runCLIForWorkflowTest(
+			t, "hooks", "allow-once", repo,
+			"--home", home,
+			"--action", sweepreceipt.AllowActionWorkflowOverride,
+			"--reason", "owner approved removal",
+			"--json",
+		)
+		if code != 0 {
+			t.Fatalf("hooks allow-once workflow-override failed code=%d stderr=%s stdout=%s", code, stderr, out)
+		}
+		code, out, stderr = runCLIForWorkflowTest(
+			t, "workflow", "task", "remove", repo,
+			"--home", home,
+			"--id", "prep-1",
+			"--reason", "owner override",
+			"--json",
+		)
+		if code != 0 {
+			t.Fatalf("workflow task remove with override failed code=%d stderr=%s stdout=%s", code, stderr, out)
+		}
+
+		// Add task, advance S1 -> S3 -> S4, and check status table output.
+		code, out, stderr = runCLIForWorkflowTest(
+			t, "workflow", "task", "add", repo,
+			"--home", home,
+			"--id", "audit-1",
+			"--slot", "in_loop",
+			"--domain", "security-audit",
+			"--title", "Blind audit",
+			"--json",
+		)
+		if code != 0 {
+			t.Fatalf("workflow task add failed code=%d stderr=%s stdout=%s", code, stderr, out)
+		}
+		code, out, stderr = runCLIForWorkflowTest(t, "workflow", "advance", repo, "--home", home, "--to", "S3", "--json")
+		if code != 0 {
+			t.Fatalf("workflow advance S3 failed code=%d stderr=%s stdout=%s", code, stderr, out)
+		}
+		code, out, stderr = runCLIForWorkflowTest(t, "workflow", "status", repo, "--home", home)
+		if code != 0 || !strings.Contains(out, "S3") || !strings.Contains(out, "audit-1") {
+			t.Fatalf("workflow status table unexpected code=%d stderr=%s stdout=%s", code, stderr, out)
+		}
+
+		// reset removes workflow state cleanly.
+		code, out, stderr = runCLIForWorkflowTest(t, "workflow", "reset", repo, "--home", home, "--reason", "cleanup", "--json")
+		if code != 0 {
+			t.Fatalf("workflow reset failed code=%d stderr=%s stdout=%s", code, stderr, out)
+		}
+		code, out, _ = runCLIForWorkflowTest(t, "workflow", "status", repo, "--home", home, "--json")
+		if code != 0 || !strings.Contains(out, `"exists": false`) {
+			t.Fatalf("expected exists=false after reset, got code=%d out=%s", code, out)
+		}
+	})
+
+	t.Run("UsageErrorsAndEdgeCases", func(t *testing.T) {
+		tmp := t.TempDir()
+		home := filepath.Join(tmp, "home")
+		repo := filepath.Join(tmp, "repo")
+		if err := os.MkdirAll(home, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		initWorkflowGitRepo(t, repo, "feat/edges")
+
+		// Missing --mode -> exit 2.
+		code, _, _ := runCLIForWorkflowTest(t, "workflow", "init", repo, "--home", home)
+		if code != 2 {
+			t.Fatalf("expected exit 2 for missing --mode, got %d", code)
+		}
+		// Conflicting --plan and --plan-file -> exit 2.
+		code, _, _ = runCLIForWorkflowTest(t, "workflow", "init", repo, "--home", home, "--mode", "detailed", "--plan", "a", "--plan-file", "b")
+		if code != 2 {
+			t.Fatalf("expected exit 2 for --plan + --plan-file, got %d", code)
+		}
+		// Malformed --task -> exit 2.
+		code, _, _ = runCLIForWorkflowTest(t, "workflow", "init", repo, "--home", home, "--mode", "detailed", "--task", "bad")
+		if code != 2 {
+			t.Fatalf("expected exit 2 for malformed --task, got %d", code)
+		}
+		// Missing --to -> exit 2.
+		code, _, _ = runCLIForWorkflowTest(t, "workflow", "advance", repo, "--home", home)
+		if code != 2 {
+			t.Fatalf("expected exit 2 for missing --to, got %d", code)
+		}
+		// Missing --id/--status -> exit 2.
+		code, _, _ = runCLIForWorkflowTest(t, "workflow", "task", "record", repo, "--home", home)
+		if code != 2 {
+			t.Fatalf("expected exit 2 for missing --id/--status, got %d", code)
+		}
+		// Missing --reason -> exit 2.
+		code, _, _ = runCLIForWorkflowTest(t, "workflow", "reset", repo, "--home", home)
+		if code != 2 {
+			t.Fatalf("expected exit 2 for missing --reason, got %d", code)
+		}
+
+		// Detached HEAD fails closed with workflow_detached_head.
+		det := exec.Command("git", "-C", repo, "checkout", "--detach", "HEAD")
+		if out, err := det.CombinedOutput(); err != nil {
+			t.Fatalf("git checkout --detach failed: %v\n%s", err, string(out))
+		}
+		code, out, _ := runCLIForWorkflowTest(t, "workflow", "init", repo, "--home", home, "--mode", "detailed", "--json")
+		if code != 1 || !strings.Contains(out, sweepreceipt.ErrCodeWorkflowDetachedHead) {
+			t.Fatalf("expected workflow_detached_head on detached HEAD, got code=%d out=%s", code, out)
+		}
+
+		// Unborn branch works cleanly with explicit branch or unborn HEAD.
+		unborn := filepath.Join(tmp, "unborn")
+		if err := os.MkdirAll(unborn, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		uinit := exec.Command("git", "-C", unborn, "init", "-b", "feat/unborn")
+		if out, err := uinit.CombinedOutput(); err != nil {
+			t.Fatalf("git init unborn failed: %v\n%s", err, string(out))
+		}
+		code, out, stderr := runCLIForWorkflowTest(t, "workflow", "init", unborn, "--home", home, "--mode", "detailed", "--json")
+		if code != 0 {
+			t.Fatalf("expected unborn branch workflow init success, got code=%d stderr=%s out=%s", code, stderr, out)
+		}
+
+		// Non-nil JSON arrays on status when workflow does not exist.
+		code, out, stderr = runCLIForWorkflowTest(t, "workflow", "status", repo, "--home", home, "--branch", "feat/missing", "--json")
+		if code != 0 || !strings.Contains(out, `"warnings": []`) {
+			t.Fatalf("expected non-nil warnings array, got code=%d stderr=%s out=%s", code, stderr, out)
+		}
+	})
+
+	t.Run("ConfigMatrixLightStandardStrictAndModes", func(t *testing.T) {
+		tmp := t.TempDir()
+		home := filepath.Join(tmp, "home")
+		if err := os.MkdirAll(home, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		// Light profile init preserves light workflow defaults (state_machine=off, findings_hygiene_mode=off).
+		lightRepo := filepath.Join(tmp, "light-repo")
+		initWorkflowGitRepo(t, lightRepo, "feat/light")
+		if _, err := installer.InitRepo(ctx, lightRepo, installer.InitOptions{
+			Profile:      workflowTestStrPtr("light"),
+			ScaffoldDocs: false,
+		}); err != nil {
+			t.Fatalf("InitRepo(light): %v", err)
+		}
+		lightCfg, err := config.Load(ctx, lightRepo, config.LoadOptions{HomeDir: home})
+		if err != nil {
+			t.Fatalf("Load(light): %v", err)
+		}
+		if lightCfg.Workflow.StateMachine != "off" || lightCfg.Workflow.FindingsHygieneMode != "off" || lightCfg.Specialists.ModelFloorEnforcement != "off" {
+			t.Fatalf("expected light workflow/specialist defaults, got workflow=%+v specialists=%+v", lightCfg.Workflow, lightCfg.Specialists)
+		}
+
+		// `stewardkit config --json` exposes workflow.* and new specialists.* keys.
+		code, out, stderr := runCLIForWorkflowTest(t, "config", lightRepo, "--home", home, "--json")
+		if code != 0 {
+			t.Fatalf("config --json failed code=%d stderr=%s out=%s", code, stderr, out)
+		}
+		for _, needle := range []string{
+			`"state_machine": "off"`,
+			`"findings_hygiene_mode": "off"`,
+			`"require_explicit_model": "off"`,
+			`"model_floor_enforcement": "off"`,
+			`"architect_provenance": "off"`,
+			`"coordinator_ack_pause": "off"`,
+			`"subagent_authority_enforcement": "off"`,
+		} {
+			if !strings.Contains(out, needle) {
+				t.Fatalf("config --json missing %s:\n%s", needle, out)
+			}
+		}
+
+		// Excluded mode stays silent / zero-I/O in workflow status and doctor.
+		exclHome := filepath.Join(tmp, "excl-home")
+		exclRepo := filepath.Join(tmp, "excl-repo")
+		if err := os.MkdirAll(exclHome, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(exclRepo, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		ucPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: exclHome})
+		if err != nil {
+			t.Fatal(err)
+		}
+		uopts := config.DefaultUserConfigInitOptions()
+		uopts.ExcludePaths = []string{exclRepo}
+		if _, err := config.WriteUserConfig(ucPath, uopts); err != nil {
+			t.Fatalf("WriteUserConfig: %v", err)
+		}
+		code, out, stderr = runCLIForWorkflowTest(t, "workflow", "status", exclRepo, "--home", exclHome, "--json")
+		if code != 0 || !strings.Contains(out, `"mode": "excluded"`) || !strings.Contains(out, `"exists": false`) {
+			t.Fatalf("excluded workflow status unexpected code=%d stderr=%s out=%s", code, stderr, out)
+		}
+		dRep, err := doctor.RunDoctor(ctx, exclRepo, doctor.DoctorOptions{HomeDir: exclHome})
+		if err != nil {
+			t.Fatalf("RunDoctor(excluded): %v", err)
+		}
+		for _, ch := range dRep.Checks {
+			if ch.Name == "workflow" {
+				t.Fatalf("expected workflow check omitted in ModeExcluded, got %+v", ch)
+			}
+		}
+
+		// Non-git Global Mode doctor skips workflow check cleanly without failing.
+		globalNonGit := filepath.Join(tmp, "global-nongit")
+		if err := os.MkdirAll(globalNonGit, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		gRep, err := doctor.RunDoctor(ctx, globalNonGit, doctor.DoctorOptions{HomeDir: home})
+		if err != nil {
+			t.Fatalf("RunDoctor(global non-git): %v", err)
+		}
+		foundWF := false
+		for _, ch := range gRep.Checks {
+			if ch.Name == "workflow" {
+				foundWF = true
+				if ch.Status != "PASS" {
+					t.Fatalf("expected PASS for non-git global workflow check, got %+v", ch)
+				}
+			}
+		}
+		if !foundWF {
+			t.Fatalf("expected workflow check in global non-git doctor report")
+		}
+	})
+
+	t.Run("AutoPhaseWiringFreezeTriageAndVerify", func(t *testing.T) {
+		tmp := t.TempDir()
+		home := filepath.Join(tmp, "home")
+		repo := filepath.Join(tmp, "repo")
+		if err := os.MkdirAll(home, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		initWorkflowGitRepo(t, repo, "main")
+		f := false
+		zero := 0.0
+		if _, err := installer.InitRepo(ctx, repo, installer.InitOptions{
+			Profile:               workflowTestStrPtr("standard"),
+			OrchestrationMode:     workflowTestStrPtr("single-agent"),
+			RequireTestsDocParity: &f,
+			MinFreeDiskGB:         &zero,
+			SecurityAudit:         &f,
+			PerformanceAudit:      &f,
+			ScaffoldDocs:          true,
+		}); err != nil {
+			t.Fatalf("InitRepo: %v", err)
+		}
+		// Commit InitRepo files on main, then branch feat/auto-wire with app.go.
+		for _, args := range [][]string{
+			{"-C", repo, "add", "-A"},
+			{"-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "chore: init stewardkit"},
+			{"-C", repo, "switch", "-c", "feat/auto-wire"},
+		} {
+			c := exec.Command("git", args...)
+			if out, err := c.CombinedOutput(); err != nil {
+				t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+			}
+		}
+		commitWorkflowFile(t, repo, "app.go", "package main\nfunc App() {}\n", "feat: add app")
+
+		// Seed workflow at S6.
+		code, out, stderr := runCLIForWorkflowTest(t, "workflow", "init", repo, "--home", home, "--mode", "detailed", "--json")
+		if code != 0 {
+			t.Fatalf("workflow init failed code=%d stderr=%s out=%s", code, stderr, out)
+		}
+		code, out, stderr = runCLIForWorkflowTest(t, "workflow", "confirm", repo, "--home", home, "--owner-approved", "--json")
+		if code != 0 {
+			t.Fatalf("workflow confirm failed code=%d stderr=%s out=%s", code, stderr, out)
+		}
+		for _, phase := range []string{"S3", "S4", "S6"} {
+			code, out, stderr = runCLIForWorkflowTest(t, "workflow", "advance", repo, "--home", home, "--to", phase, "--json")
+			if code != 0 {
+				t.Fatalf("advance %s failed code=%d stderr=%s out=%s", phase, code, stderr, out)
+			}
+		}
+
+		// sweep-prep --freeze records pending receipt and auto-advances S6 -> S7.
+		code, out, stderr = runCLIForWorkflowTest(t, "sweep-prep", repo, "--home", home, "--freeze", "--no-skills", "--json")
+		if code != 0 {
+			t.Fatalf("sweep-prep --freeze failed code=%d stderr=%s out=%s", code, stderr, out)
+		}
+		var spPayload struct {
+			RequiredReviewPasses []string `json:"required_review_passes"`
+		}
+		if err := json.Unmarshal([]byte(out), &spPayload); err != nil {
+			t.Fatalf("decode sweep-prep JSON: %v\n%s", err, out)
+		}
+		st, err := sweepreceipt.ReadBranchWorkflow(ctx, repo, sweepreceipt.WorkflowOptions{HomeDir: home}, false)
+		if err != nil || !st.Exists || st.State.Phase != sweepreceipt.WorkflowPhaseS7 {
+			t.Fatalf("expected auto S6->S7 after sweep-prep --freeze, got err=%v state=%+v", err, st)
+		}
+
+		// Unfreeze before stamping clean receipt.
+		code, _, stderr = runCLIForWorkflowTest(t, "sweep-prep", repo, "--home", home, "--unfreeze", "--json")
+		if code != 0 {
+			t.Fatalf("sweep-prep --unfreeze failed code=%d stderr=%s", code, stderr)
+		}
+
+		// sweep-stamp --pass triage --findings 1 auto-advances S7 -> S7A and locks S4.
+		code, out, stderr = runCLIForWorkflowTest(
+			t, "sweep-stamp", repo,
+			"--home", home,
+			"--pass", "triage",
+			"--findings", "1",
+			"--json",
+		)
+		if code != 0 {
+			t.Fatalf("sweep-stamp triage findings=1 failed code=%d stderr=%s out=%s", code, stderr, out)
+		}
+		st, err = sweepreceipt.ReadBranchWorkflow(ctx, repo, sweepreceipt.WorkflowOptions{HomeDir: home}, false)
+		if err != nil || st.State.Phase != sweepreceipt.WorkflowPhaseS7A || !st.State.ImplementationLocked {
+			t.Fatalf("expected auto S7->S7A + locked S4 after triage findings=1, got err=%v state=%+v", err, st)
+		}
+
+		// Advance back S7A -> S4 -> S6 -> S7 and verify clean sweep-verify transitions S7 -> S10.
+		for _, phase := range []string{"S4", "S6", "S7"} {
+			code, out, stderr = runCLIForWorkflowTest(t, "workflow", "advance", repo, "--home", home, "--to", phase, "--json")
+			if code != 0 {
+				t.Fatalf("advance %s failed code=%d stderr=%s out=%s", phase, code, stderr, out)
+			}
+		}
+		reqPasses := spPayload.RequiredReviewPasses
+		if len(reqPasses) == 0 {
+			reqPasses = []string{"code-review", "triage"}
+		}
+		for _, pass := range reqPasses {
+			code, out, stderr = runCLIForWorkflowTest(
+				t, "sweep-stamp", repo,
+				"--home", home,
+				"--pass", pass,
+				"--findings", "0",
+				"--json",
+			)
+			if code != 0 {
+				t.Fatalf("sweep-stamp %s failed code=%d stderr=%s out=%s", pass, code, stderr, out)
+			}
+		}
+		code, out, stderr = runCLIForWorkflowTest(t, "sweep-verify", repo, "--home", home, "--json")
+		if code != 0 {
+			t.Fatalf("sweep-verify failed code=%d stderr=%s out=%s", code, stderr, out)
+		}
+		st, err = sweepreceipt.ReadBranchWorkflow(ctx, repo, sweepreceipt.WorkflowOptions{HomeDir: home}, false)
+		if err != nil || st.State.CommitStatus != sweepreceipt.CommitStatusDeliverable || st.State.Phase != sweepreceipt.WorkflowPhaseS10 {
+			t.Fatalf("expected DELIVERABLE + S10 after sweep-verify OK (no pending tasks), got err=%v state=%+v", err, st.State)
+		}
+
+		// Also verify `stewardkit doctor --json` reports workflow status PASS for active repo.
+		_, docOut, _ := runCLIForWorkflowTest(t, "doctor", repo, "--home", home, "--allow-missing-specialists", "--json")
+		var docPayload doctorCLIJSONPayload
+		if err := json.Unmarshal([]byte(docOut), &docPayload); err != nil {
+			t.Fatalf("decode doctor JSON: %v\n%s", err, docOut)
+		}
+		found := false
+		for _, ch := range docPayload.Checks {
+			if ch.Name == "workflow" {
+				found = true
+				if ch.Status != "PASS" || !strings.Contains(ch.Detail, "S10") {
+					t.Fatalf("unexpected doctor workflow check: %+v", ch)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("expected workflow check in doctor report")
+		}
+	})
+}

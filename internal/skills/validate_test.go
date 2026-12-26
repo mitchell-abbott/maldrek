@@ -2539,6 +2539,9 @@ func TestValidateTailoredSkillHardBlockerCoverage(t *testing.T) {
 	t.Run("auditor_floor_and_readonly_gate_e", func(t *testing.T) {
 		t.Parallel()
 		_, cfg, pkt := makeRepoWithHardBlockers(t)
+		enfCfg := *cfg
+		enfCfg.Specialists.ModelFloorEnforcement = "enforce"
+		cfg = &enfCfg
 		baseDoc := makeRichDomainSkill(
 			"auditor",
 			pkt.Fingerprint.StewardKitVersion,

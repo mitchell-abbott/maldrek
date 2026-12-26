@@ -1320,9 +1320,9 @@ check_doc_readers = false
 }
 
 // TestConfigMatrixLocalAllowlistUserPrecedenceAndGlobalAuditToggles verifies the
-// 8-key .stewardkit.local.toml allowlist, locked-key rejection (including bar.security_audit,
-// bar.performance_audit, and locked git.* keys), user-config precedence, Global-only audit toggles, and
-// projectless.state_mode / exclude_paths / Global profile selection.
+// 45-key .stewardkit.local.toml allowlist (OD-1), 33-key shared locked-key
+// rejection, Project-Mode user-config fallback matching the 45-key allowlist,
+// Global-only audit path toggles, and projectless.state_mode / exclude_paths.
 func TestConfigMatrixLocalAllowlistUserPrecedenceAndGlobalAuditToggles(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1332,11 +1332,12 @@ func TestConfigMatrixLocalAllowlistUserPrecedenceAndGlobalAuditToggles(t *testin
 		t.Fatal(err)
 	}
 
-	// 1. All 8 allowlisted keys succeed in .stewardkit.local.toml and report source="local"
+	// 1. Allowlisted keys (including OD-1 workflow/bar/simplify/specialists/hygiene keys) succeed in .stewardkit.local.toml and report source="local"
 	allowRepo := filepath.Join(tmpDir, "local_allow_repo")
 	writeFixtureFile(t, allowRepo, config.ConfigFilename, "[stewardkit]\nprofile = \"strict\"\n")
 	writeFixtureFile(t, allowRepo, config.LocalConfigFilename, `[stewardkit]
 orchestration_mode = "single-agent"
+require_specialist_skills = false
 recommended_specialist_catalog = "https://example.invalid/catalog"
 
 [stewardkit.git]
@@ -1349,58 +1350,82 @@ clock_format = "24h"
 [stewardkit.hygiene]
 min_free_disk_gb = 1.5
 disk_check_path = "."
+max_followups_before_checkin = 4
 allow_overnight_loops = true
+
+[stewardkit.bar]
+security_audit = false
+security_audit_mode = "off"
+performance_audit = false
+performance_audit_mode = "off"
+verifier_audit_mode = "off"
+release_audit_mode = "off"
 `)
 	resAllow, err := config.ResolveWithSources(ctx, allowRepo, config.LoadOptions{HomeDir: home})
 	if err != nil {
-		t.Fatalf("ResolveWithSources(8-key local) failed: %v", err)
+		t.Fatalf("ResolveWithSources(local allowlist) failed: %v", err)
 	}
 	if resAllow.Config.OrchestrationMode != "single-agent" ||
+		resAllow.Config.RequireSpecialistSkills ||
 		resAllow.Config.RecommendedSpecialistCatalog != "https://example.invalid/catalog" ||
 		resAllow.Config.Git.PushPolicy != "every-commit" ||
 		resAllow.Config.Docs.Timezone != "UTC" ||
 		resAllow.Config.Docs.ClockFormat != "24h" ||
 		resAllow.Config.Hygiene.MinFreeDiskGB != 1.5 ||
 		resAllow.Config.Hygiene.DiskCheckPath != "." ||
-		!resAllow.Config.Hygiene.AllowOvernightLoops {
-		t.Errorf("8-key local override values mismatch: %+v", resAllow.Config)
+		resAllow.Config.Hygiene.MaxFollowupsBeforeCheckin != 4 ||
+		!resAllow.Config.Hygiene.AllowOvernightLoops ||
+		resAllow.Config.Bar.SecurityAudit ||
+		resAllow.Config.Bar.PerformanceAudit ||
+		resAllow.Config.Bar.VerifierAuditMode != "off" ||
+		resAllow.Config.Bar.ReleaseAuditMode != "off" {
+		t.Errorf("local override values mismatch: %+v", resAllow.Config)
 	}
 	for _, key := range []string{
 		"orchestration_mode",
+		"require_specialist_skills",
 		"recommended_specialist_catalog",
 		"git.push_policy",
 		"docs.timezone",
 		"docs.clock_format",
 		"hygiene.min_free_disk_gb",
 		"hygiene.disk_check_path",
+		"hygiene.max_followups_before_checkin",
 		"hygiene.allow_overnight_loops",
+		"bar.security_audit",
+		"bar.security_audit_mode",
+		"bar.performance_audit",
+		"bar.performance_audit_mode",
+		"bar.verifier_audit_mode",
+		"bar.release_audit_mode",
 	} {
 		if resAllow.Sources[key] != "local" {
 			t.Errorf("source[%q] = %q, want 'local'", key, resAllow.Sources[key])
 		}
 	}
 
-	// 2. Locked keys in .stewardkit.local.toml fail closed with ConfigError
+	// 2. Shared-locked keys (OD-1 33-key lockout) in .stewardkit.local.toml fail closed with ConfigError
 	lockedLocalCases := []struct {
 		name string
 		toml string
 	}{
-		{"bar.security_audit", "[stewardkit.bar]\nsecurity_audit = false\n"},
-		{"bar.security_audit_mode", "[stewardkit.bar]\nsecurity_audit_mode = \"off\"\n"},
 		{"bar.security_audit_paths", "[stewardkit.bar]\nsecurity_audit_paths = [\"internal/auth/**\"]\n"},
-		{"bar.performance_audit", "[stewardkit.bar]\nperformance_audit = false\n"},
-		{"bar.performance_audit_mode", "[stewardkit.bar]\nperformance_audit_mode = \"off\"\n"},
 		{"bar.performance_audit_paths", "[stewardkit.bar]\nperformance_audit_paths = [\"internal/cache/**\"]\n"},
+		{"bar.verifier_audit_paths", "[stewardkit.bar]\nverifier_audit_paths = [\"cmd/**\"]\n"},
+		{"bar.release_audit_paths", "[stewardkit.bar]\nrelease_audit_paths = [\"packaging/**\"]\n"},
 		{"bar.protected_files", "[stewardkit.bar]\nprotected_files = []\n"},
+		{"bar.blocked_new_globs", "[stewardkit.bar]\nblocked_new_globs = [\"internal/**\"]\n"},
+		{"bar.ratchet_no_growth_globs", "[stewardkit.bar]\nratchet_no_growth_globs = [\"internal/hooks/guard.go\"]\n"},
 		{"profile", "[stewardkit]\nprofile = \"light\"\n"},
-		{"require_specialist_skills", "[stewardkit]\nrequire_specialist_skills = false\n"},
+		{"skills_mode", "[stewardkit]\nskills_mode = \"global\"\n"},
 		{"git.default_branch", "[stewardkit.git]\ndefault_branch = \"develop\"\n"},
 		{"git.delivery_mode", "[stewardkit.git]\ndelivery_mode = \"direct-merge\"\n"},
 		{"git.merge_strategy", "[stewardkit.git]\nmerge_strategy = \"squash\"\n"},
 		{"git.blocked_staged_globs", "[stewardkit.git]\nblocked_staged_globs = []\n"},
-		{"hygiene.max_followups", "[stewardkit.hygiene]\nmax_followups_before_checkin = 99\n"},
 		{"docs.findings", "[stewardkit.docs]\nfindings = \"\"\n"},
 		{"tests.check_doc_readers", "[stewardkit.tests]\ncheck_doc_readers = false\n"},
+		{"specialists.storage", "[stewardkit.specialists]\nstorage = \"repo\"\n"},
+		{"specialists.repo_dir", "[stewardkit.specialists]\nrepo_dir = \".custom/specialists\"\n"},
 	}
 	for _, tc := range lockedLocalCases {
 		lRepo := filepath.Join(tmpDir, "locked_"+strings.ReplaceAll(tc.name, ".", "_"))
@@ -1475,8 +1500,9 @@ allow_overnight_loops = true
 			spGlobal.SecurityAuditEnabled, spGlobal.PerformanceAuditEnabled, spGlobal.SecurityAuditRequired)
 	}
 
-	// 3b. Project Mode IGNORES user-config bar.security_audit & bar.performance_audit (Global-only!)
-	//     and still inherits allowlisted fallback keys (e.g. docs.timezone, docs.clock_format) when omitted from .stewardkit.toml.
+	// 3b. Under OD-1, Project Mode mirrors the 45-key local allowlist as user-config fallback
+	//     when omitted from .stewardkit.toml (including bar.security_audit / bar.performance_audit,
+	//     docs.timezone, and docs.clock_format).
 	projRepo := filepath.Join(tmpDir, "uc_proj_repo")
 	writeFixtureFile(t, projRepo, config.ConfigFilename, "[stewardkit]\nprofile = \"standard\"\n")
 	resProj, err := config.ResolveWithSources(ctx, projRepo, config.LoadOptions{HomeDir: ucHome})
@@ -1484,10 +1510,13 @@ allow_overnight_loops = true
 		t.Fatalf("ResolveWithSources(project) failed: %v", err)
 	}
 	if resProj.Config.Mode != config.ModeProject ||
-		!resProj.Config.Bar.SecurityAudit ||
-		!resProj.Config.Bar.PerformanceAudit {
-		t.Errorf("Project Mode must IGNORE user-config Global-only audit toggles: sec=%v perf=%v",
-			resProj.Config.Bar.SecurityAudit, resProj.Config.Bar.PerformanceAudit)
+		resProj.Config.Bar.SecurityAudit ||
+		resProj.Sources["bar.security_audit"] != "user" ||
+		resProj.Config.Bar.PerformanceAudit ||
+		resProj.Sources["bar.performance_audit"] != "user" {
+		t.Errorf("Project Mode expected OD-1 user fallback for allowlisted audit toggles: sec=%v(%s) perf=%v(%s)",
+			resProj.Config.Bar.SecurityAudit, resProj.Sources["bar.security_audit"],
+			resProj.Config.Bar.PerformanceAudit, resProj.Sources["bar.performance_audit"])
 	}
 	if resProj.Config.Docs.Timezone != "UTC" || resProj.Sources["docs.timezone"] != "user" ||
 		resProj.Config.Docs.ClockFormat != "24h" || resProj.Sources["docs.clock_format"] != "user" {
@@ -1669,18 +1698,20 @@ allow_overnight_loops = true
 				spGlobalPaths.SecurityAuditRequired, spGlobalPaths.PerformanceAuditRequired)
 		}
 
-		// 5b. Project Mode IGNORES user-config [stewardkit.bar] audit modes & paths (Global-only!).
+		// 5b. Under OD-1, Project Mode inherits allowlisted bar.*_audit_mode from user config when omitted,
+		//     while keeping locked bar.*_audit_paths strictly Global-only (ignored in Project Mode).
 		pRepo := filepath.Join(tmpDir, "wave4b_proj_audit_isolation_repo")
 		writeFixtureFile(t, pRepo, config.ConfigFilename, "[stewardkit]\nprofile = \"standard\"\n")
 		pRes, err := config.ResolveWithSources(ctx, pRepo, config.LoadOptions{HomeDir: barHome})
 		if err != nil {
 			t.Fatalf("ResolveWithSources(project bar audit isolation) failed: %v", err)
 		}
-		if pRes.Config.Bar.SecurityAuditMode != "auto" ||
+		if pRes.Config.Bar.SecurityAuditMode != "always" ||
+			pRes.Sources["bar.security_audit_mode"] != "user" ||
 			pRes.Config.Bar.PerformanceAuditMode != "auto" ||
 			len(pRes.Config.Bar.SecurityAuditPaths) != 0 ||
 			len(pRes.Config.Bar.PerformanceAuditPaths) != 0 {
-			t.Errorf("Project Mode must ignore user-config bar audit modes/paths: %+v", pRes.Config.Bar)
+			t.Errorf("Project Mode bar audit fallback/isolation mismatch: %+v sources=%v", pRes.Config.Bar, pRes.Sources)
 		}
 
 		// 5c. Legacy project config with security_audit = false backfills security_audit_mode = "off" via sync --backfill-config.
@@ -2253,17 +2284,28 @@ func TestConfigMatrixSpecialistsPrecedenceAndBackfillContract(t *testing.T) {
 		t.Errorf("Global Mode Specialists sources mismatch: %+v", gPayload.Sources)
 	}
 
-	// 4 & 5. Excluded Mode resolves cleanly; local [stewardkit.specialists] overrides (including architect_handoff) fail closed.
+	// 4 & 5. Excluded Mode resolves cleanly; OD-1 allowlisted specialists keys override locally
+	//        while repo-locked specialists.storage and specialists.repo_dir fail closed.
 	cmAssertExcludedAndLocalLockout(
 		t, exclRepo, filepath.Join(tmpDir, "proj_strict"), home,
-		"[stewardkit.specialists]\ntailor_missing = \"off\"\n",
-		"[stewardkit.specialists]",
+		"[stewardkit.specialists]\nstorage = \"repo\"\n",
+		"specialists.storage",
 	)
 	cmAssertExcludedAndLocalLockout(
 		t, exclRepo, filepath.Join(tmpDir, "proj_standard"), home,
-		"[stewardkit.specialists]\narchitect_handoff = \"off\"\n",
-		"architect_handoff",
+		"[stewardkit.specialists]\nrepo_dir = \".custom/specialists\"\n",
+		"specialists.repo_dir",
 	)
+	localSpecRepo := filepath.Join(tmpDir, "proj_local_specialists_allow")
+	writeFixtureFile(t, localSpecRepo, config.ConfigFilename, "[stewardkit]\nprofile = \"strict\"\n")
+	writeFixtureFile(t, localSpecRepo, config.LocalConfigFilename, "[stewardkit.specialists]\ntailor_missing = \"off\"\narchitect_handoff = \"off\"\n")
+	localSpecPayload := cmRunConfigJSON(t, "local_spec_allow", localSpecRepo, home)
+	if localSpecPayload.Config.Specialists.TailorMissing != "off" ||
+		localSpecPayload.Sources["specialists.tailor_missing"] != "local" ||
+		localSpecPayload.Config.Specialists.ArchitectHandoff != "off" ||
+		localSpecPayload.Sources["specialists.architect_handoff"] != "local" {
+		t.Errorf("expected local specialists allowlist override, got cfg=%+v src=%v", localSpecPayload.Config.Specialists, localSpecPayload.Sources)
+	}
 }
 
 // TestStage4TailoredRoutingSweepPrepAndDoctorConfigMatrix verifies end-to-end
@@ -2946,14 +2988,14 @@ func TestConfigMatrixSimplifyPrecedenceAndBackfillContract(t *testing.T) {
 	}
 
 	// 2b. Explicit dedup_prescreen = true under profile = "light" overrides profile default;
-	//     omitted [stewardkit.simplify] under profile = "light" yields false (source="profile").
+	//     under OD-1, omitted [stewardkit.simplify] keys inherit user-config fallback (source="user").
 	lightOmit := filepath.Join(tmpDir, "proj_light_omit")
 	writeFixtureFile(t, lightOmit, config.ConfigFilename, "[stewardkit]\nprofile = \"light\"\n")
 	loPayload := cmRunConfigJSON(t, "light omit", lightOmit, home)
-	if loPayload.Config.Simplify.AutoSweep || loPayload.Sources["simplify.auto_sweep"] != "profile" ||
-		loPayload.Config.Simplify.DedupPrescreen || loPayload.Sources["simplify.dedup_prescreen"] != "profile" ||
-		loPayload.Config.Simplify.MinLines != config.DefaultSimplifyMinLines {
-		t.Errorf("light omit Simplify mismatch (must not inherit user overrides): cfg=%+v src=%+v", loPayload.Config.Simplify, loPayload.Sources)
+	if loPayload.Config.Simplify.AutoSweep || loPayload.Sources["simplify.auto_sweep"] != "user" ||
+		loPayload.Config.Simplify.DedupPrescreen || loPayload.Sources["simplify.dedup_prescreen"] != "user" ||
+		loPayload.Config.Simplify.MinLines != 12 || loPayload.Sources["simplify.min_lines"] != "user" {
+		t.Errorf("light omit Simplify expected OD-1 user fallback: cfg=%+v src=%+v", loPayload.Config.Simplify, loPayload.Sources)
 	}
 
 	lightOverride := filepath.Join(tmpDir, "proj_light_override")
@@ -2991,12 +3033,19 @@ func TestConfigMatrixSimplifyPrecedenceAndBackfillContract(t *testing.T) {
 		}
 	}
 
-	// 4 & 5. Excluded Mode resolves cleanly; local [stewardkit.simplify] override fails closed.
+	// 4 & 5. Excluded Mode resolves cleanly; OD-1 allowlists [stewardkit.simplify] locally while [stewardkit.tests] stays locked.
 	cmAssertExcludedAndLocalLockout(
 		t, exclRepo, filepath.Join(tmpDir, "proj_simplify_strict"), home,
-		"[stewardkit.simplify]\ndedup_prescreen = false\n",
-		"[stewardkit.simplify]",
+		"[stewardkit.tests]\ncheck_doc_readers = false\n",
+		"[stewardkit.tests]",
 	)
+	localSimpRepo := filepath.Join(tmpDir, "proj_simplify_local_allow")
+	writeFixtureFile(t, localSimpRepo, config.ConfigFilename, "[stewardkit]\nprofile = \"strict\"\n")
+	writeFixtureFile(t, localSimpRepo, config.LocalConfigFilename, "[stewardkit.simplify]\ndedup_prescreen = false\n")
+	localSimpPayload := cmRunConfigJSON(t, "local_simplify_allow", localSimpRepo, home)
+	if localSimpPayload.Config.Simplify.DedupPrescreen || localSimpPayload.Sources["simplify.dedup_prescreen"] != "local" {
+		t.Errorf("expected local simplify override, got cfg=%+v src=%v", localSimpPayload.Config.Simplify, localSimpPayload.Sources)
+	}
 
 	// 6. Surgical CLI `sync --backfill-config` on a v1.1.0 light-profile repo emits dedup_prescreen = false
 	//    and is idempotent on second run.
@@ -4516,10 +4565,11 @@ func TestConfigMatrixFindingsHygieneClearedActiveAndPrePush(t *testing.T) {
 	})
 }
 
-// TestConfigMatrixHygieneAllowAgentAllowOnce verifies the 12-key local / 41-key
-// user / 64-key ConfigDict / 66-key total schema contract, profile-aware defaults
-// (light=true, standard=false, strict=false), local/user overrides, and fail-closed
-// rejection of hygiene.allow_agent_allow_once in shared .stewardkit.toml.
+// TestConfigMatrixHygieneAllowAgentAllowOnce verifies the OD-1 45-key local /
+// 55-key user / 33-key shared-locked schema contract, profile-aware OD-3 defaults
+// (including all 14 workflow + specialists keys), local/user overrides, and fail-closed
+// rejection of personal/local-only keys (hygiene.allow_agent_allow_once, specialists.tier_map)
+// in shared .stewardkit.toml.
 func TestConfigMatrixHygieneAllowAgentAllowOnce(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -4529,33 +4579,92 @@ func TestConfigMatrixHygieneAllowAgentAllowOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Verify exact local allowlist count (12) and inclusion of hygiene.allow_agent_allow_once.
+	// 1. Verify exact OD-1 45-key local allowlist and 55-key user allowlist across all tables.
 	localCount := len(config.LocalAllowedStewardkitKeys) +
 		len(config.LocalAllowedGitKeys) +
 		len(config.LocalAllowedDocsKeys) +
 		len(config.LocalAllowedHygieneKeys) +
-		len(config.LocalAllowedSpecialistsKeys)
-	if localCount != 12 {
-		t.Errorf("local allowlist key count = %d, want 12", localCount)
+		len(config.LocalAllowedWorkflowKeys) +
+		len(config.LocalAllowedSpecialistsKeys) +
+		len(config.LocalAllowedSimplifyKeys) +
+		len(config.LocalAllowedBarKeys)
+	if localCount != 45 {
+		t.Errorf("local allowlist key count = %d, want 45", localCount)
 	}
 	if !config.LocalAllowedHygieneKeys["allow_agent_allow_once"] {
 		t.Errorf("LocalAllowedHygieneKeys missing allow_agent_allow_once")
 	}
+	userLeafCount := len(config.UserAllowedStewardkitKeys) - 8 + // subtract 8 nested table names
+		len(config.UserAllowedGitKeys) +
+		len(config.UserAllowedHygieneKeys) +
+		len(config.UserAllowedBarKeys) +
+		len(config.UserAllowedDocsKeys) +
+		len(config.UserAllowedWorkflowKeys) +
+		len(config.UserAllowedSpecialistsKeys) +
+		len(config.UserAllowedSimplifyKeys) +
+		len(config.UserAllowedProjectlessKeys)
+	if userLeafCount != 55 {
+		t.Errorf("user allowlist leaf key count = %d, want 55", userLeafCount)
+	}
 
-	// 2. Verify profile-aware defaults via CLI config --json: light=true, standard=false, strict=false.
-	for _, tc := range []struct {
-		profile string
-		want    bool
-	}{
-		{"light", true},
-		{"standard", false},
-		{"strict", false},
-	} {
-		repo := filepath.Join(tmpDir, "prof_"+tc.profile)
-		payload := cmInitProfileRepoAndConfigJSON(t, ctx, repo, tc.profile, home)
-		if payload.Config.Hygiene.AllowAgentAllowOnce != tc.want {
-			t.Errorf("[%s] hygiene.allow_agent_allow_once = %v, want %v", tc.profile, payload.Config.Hygiene.AllowAgentAllowOnce, tc.want)
+	// 2. Verify profile-aware defaults (OD-3) across light, standard, strict via CLI config --json.
+	type wantOD3 struct {
+		allowOnce     bool
+		stateMachine  string
+		planConfirm   string
+		sweepGate     string
+		indepTriage   bool
+		fixVerify     string
+		siblings      string
+		findingsHyg   string
+		nonConv       string
+		triageArch    string
+		reqExplicit   string
+		floorEnf      string
+		archProv      string
+		coordAckPause string
+		subAuthEnf    string
+	}
+	wantByProf := map[string]wantOD3{
+		"light":    {true, "off", "off", "off", false, "off", "off", "off", "off", "off", "off", "off", "off", "off", "off"},
+		"standard": {false, "advisory", "auto", "enforce", true, "advisory", "advisory", "enforce", "enforce", "auto", "with_tier_map", "advisory", "advisory", "escalated", "advisory"},
+		"strict":   {false, "enforce", "always", "enforce", true, "enforce", "enforce", "enforce", "enforce", "auto", "always", "enforce", "enforce", "escalated", "enforce"},
+	}
+	for _, profile := range []string{"light", "standard", "strict"} {
+		want := wantByProf[profile]
+		repo := filepath.Join(tmpDir, "prof_"+profile)
+		payload := cmInitProfileRepoAndConfigJSON(t, ctx, repo, profile, home)
+		if payload.Config.Hygiene.AllowAgentAllowOnce != want.allowOnce {
+			t.Errorf("[%s] hygiene.allow_agent_allow_once = %v, want %v", profile, payload.Config.Hygiene.AllowAgentAllowOnce, want.allowOnce)
 		}
+		wf := payload.Config.Workflow
+		if wf.StateMachine != want.stateMachine ||
+			wf.PlanConfirmation != want.planConfirm ||
+			wf.SweepGate != want.sweepGate ||
+			wf.IndependentTriage != want.indepTriage ||
+			wf.FixVerifyMode != want.fixVerify ||
+			wf.SiblingsCheckedMode != want.siblings ||
+			wf.FindingsHygieneMode != want.findingsHyg ||
+			wf.NonConvergenceMode != want.nonConv ||
+			wf.TriageArchitectTrigger != want.triageArch {
+			t.Errorf("[%s] workflow OD-3 defaults mismatch: got %+v", profile, wf)
+		}
+		sp := payload.Config.Specialists
+		if sp.RequireExplicitModel != want.reqExplicit ||
+			sp.ModelFloorEnforcement != want.floorEnf ||
+			sp.ArchitectProvenance != want.archProv ||
+			sp.CoordinatorAckPause != want.coordAckPause ||
+			sp.SubagentAuthorityEnforcement != want.subAuthEnf {
+			t.Errorf("[%s] specialists OD-3 defaults mismatch: got %+v", profile, sp)
+		}
+	}
+
+	// 2b. Personal/local-only keys rejected fail-closed in shared .stewardkit.toml.
+	sharedBadTierMap := filepath.Join(tmpDir, "shared_bad_tier_map")
+	writeFixtureFile(t, sharedBadTierMap, config.ConfigFilename, "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n\n[stewardkit.specialists.tier_map.claude]\nflagship = \"opus\"\n")
+	codeTM, outTM, _ := runCLI(t, nil, "config", sharedBadTierMap, "--home", home, "--json")
+	if codeTM != 1 || !strings.Contains(outTM, "tier_map") {
+		t.Errorf("shared .stewardkit.toml specialists.tier_map expected exit 1 ConfigError, got code=%d out=%s", codeTM, outTM)
 	}
 
 	// 3. Local override in .stewardkit.local.toml flips strict false -> true with source="local".

@@ -1236,11 +1236,13 @@ func discoverSkillsWithConfig(
 	repoMode := ""
 	var cfgHarnesses []string
 	var cfgWarnings []string
+	var resolvedCfg *config.Config
 
 	applyCfg := func(c *config.Config) {
 		if c == nil {
 			return
 		}
+		resolvedCfg = c
 		requireSpecialistSkills = c.RequireSpecialistSkills
 		recommendedCatalog = c.RecommendedSpecialistCatalog
 		orchestrationMode = c.OrchestrationMode
@@ -1436,10 +1438,11 @@ func discoverSkillsWithConfig(
 				}
 			}
 			minTier, minEffort := DomainMinFloor(floorDomain)
-			if rawTier := fm["recommended_model_tier"]; config.IsValidModelTier(rawTier) && config.ModelTierMeetsFloor(rawTier, minTier) {
+			floorEnf := resolveModelFloorEnforcement(resolvedCfg)
+			if rawTier := fm["recommended_model_tier"]; config.IsValidModelTier(rawTier) && (floorEnf != "enforce" || config.ModelTierMeetsFloor(rawTier, minTier)) {
 				recTier = rawTier
 			}
-			if rawEffort := fm["recommended_effort"]; config.IsValidEffortLevel(rawEffort) && config.EffortMeetsFloor(rawEffort, minEffort) {
+			if rawEffort := fm["recommended_effort"]; config.IsValidEffortLevel(rawEffort) && (floorEnf != "enforce" || config.EffortMeetsFloor(rawEffort, minEffort)) {
 				recEffort = rawEffort
 			}
 		}

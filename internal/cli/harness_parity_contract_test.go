@@ -547,6 +547,19 @@ func TestUniversalHarnessParityContract(t *testing.T) {
 		assertExactOrder(t, "hooks.HarnessHookRegistry", regIDs, canonIDs)
 		assertExactOrder(t, "hooks.SupportedHookHarnesses", hooks.SupportedHookHarnesses(), wantSupportedHarnesses)
 		assertExactOrder(t, "hooks.SupportedHookFormats", hooks.SupportedHookFormats(), wantSupportedFormats)
+		// Item 8 Defense #9: verify exact 13 hooked + 6 hookless harness split (native Git hooks enforce workflow state on hookless harnesses).
+		wantHookless := []string{"amp", "deepseek", "goose", "opencode", "pi", "roo"}
+		var gotHookless []string
+		for _, capEntry := range reg {
+			if capEntry.Status == hooks.HarnessHookNotApplicable {
+				gotHookless = append(gotHookless, capEntry.ID)
+			}
+		}
+		sort.Strings(gotHookless)
+		if len(wantSupportedHarnesses) != 13 {
+			t.Errorf("supported hooked harness count = %d, want 13", len(wantSupportedHarnesses))
+		}
+		assertExactOrder(t, "hookless_harnesses_defense9", gotHookless, wantHookless)
 	})
 
 	t.Run("cli_flags_and_help_parity", func(t *testing.T) {

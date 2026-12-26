@@ -24,22 +24,22 @@ Layer 1: Profile & Schema Defaults        (config.ProfileDefaults[profile] + sch
     │
     ▼
 Layer 2: User-Level Config                (~/.config/stewardkit/config.toml)
-    │    • Project Mode: fills ONLY omitted keys from the 12-key personal/machine allowlist
-    │    • Global Mode:  applies all 41 user-level keys (profile, git, hygiene, bar audit controls [10 Global Mode keys], docs, specialists [8 Global Mode/personal keys incl. architect_handoff & tier_map], simplify [6 Global Mode keys], projectless)
+    │    • Project Mode: fills ONLY omitted keys from the 45-key personal/workflow/model allowlist
+    │    • Global Mode:  applies all 55 user-level keys (profile, git, hygiene, bar audit controls, docs, workflow, specialists incl. architect_handoff & tier_map, simplify, projectless)
     ▼
 Layer 3: Shared Repo Config               (.stewardkit.toml — committed, Project Mode only)
-    │    • Team/CI source of truth; wins over Layer 1 and Layer 2 (62 shared keys; rejects personal/local-only specialists.tier_map and hygiene.allow_agent_allow_once)
+    │    • Team/CI source of truth; wins over Layer 1 and Layer 2 for 43 shared+local keys and 33 repo-locked keys (rejects personal/local-only specialists.tier_map and hygiene.allow_agent_allow_once)
     ▼
-Layer 4: Local Repo Override              (.stewardkit.local.toml — gitignored, 12-key allowlist)
-         • Highest precedence for personal/machine preferences only; never weakens team gates
+Layer 4: Local Repo Override              (.stewardkit.local.toml — gitignored, 45-key allowlist)
+         • Highest precedence for personal/workflow/model preferences; never overrides the 33 repo-locked keys
 ```
 
 ### Operating Mode Matrix
 
 | Mode (`stewardkit config`) | When It Activates | Active Layers | Repo Footprint | `external_state_dir` | `stewardkit doctor` Behavior |
 | --- | --- | --- | --- | --- | --- |
-| **`project`** | `.stewardkit.toml` exists in the repo root (always wins, even if the repo sits under `projectless.exclude_paths`) | Layer 1 -> Layer 2 (12 keys) -> Layer 3 -> Layer 4 (12 keys) | Committed `.stewardkit.toml` + managed harness shims | `null` | Runs all 13 base diagnostics (including `repo_sync`, `canonical_rules`, `git_hygiene`, `tests_parity` when enabled, `nits_hygiene` when `docs.nits_dir` is enabled, and `findings_hygiene`, plus conditional `schema_version`, `config_backfill`, and `non_convergence`) |
-| **`global`** | Existing directory with no `.stewardkit.toml` and not matched by `projectless.exclude_paths` | Layer 1 -> Layer 2 (full 41 keys + inferred git default branch) -> Layer 4 (12 keys, if present) | **Zero** — never creates kit files in the repo | Computed when `state_mode = "external"`, else `null` | Skips `repo_sync`, `canonical_rules`, `tests_parity`, & `nits_hygiene`; checks `findings_hygiene` in `external` mode and passes `git_hygiene` on non-git scratch folders |
+| **`project`** | `.stewardkit.toml` exists in the repo root (always wins, even if the repo sits under `projectless.exclude_paths`) | Layer 1 -> Layer 2 (**45** keys) -> Layer 3 -> Layer 4 (**45** keys) | Committed `.stewardkit.toml` + managed harness shims | `null` | Runs all 13 base diagnostics (including `repo_sync`, `canonical_rules`, `git_hygiene`, `tests_parity` when enabled, `nits_hygiene` when `docs.nits_dir` is enabled, and `findings_hygiene`, plus conditional `schema_version`, `config_backfill`, and `non_convergence`) |
+| **`global`** | Existing directory with no `.stewardkit.toml` and not matched by `projectless.exclude_paths` | Layer 1 -> Layer 2 (full **55** keys + inferred git default branch) -> Layer 4 (**45** keys, if present) | **Zero** — never creates kit files in the repo | Computed when `state_mode = "external"`, else `null` | Skips `repo_sync`, `canonical_rules`, `tests_parity`, & `nits_hygiene`; checks `findings_hygiene` in `external` mode and passes `git_hygiene` on non-git scratch folders |
 | **`excluded`** | No `.stewardkit.toml` and resolved path matches `projectless.exclude_paths` | Layer 1 -> Layer 2 -> Layer 4 (workflow automation silenced) | **Zero** | `null` | Skips `specialists`, `repo_sync`, `canonical_rules`, `git_hygiene`, `tests_parity`, `nits_hygiene`, & `findings_hygiene` |
 
 > **Inspect effective values anytime:** Run `stewardkit config` (or `stewardkit config --json`) from anywhere inside a repo to see the active `mode`, `git_repo`, `inferred_default_branch`, `resolved_timezone`, `user_overrides`, `local_overrides`, `sync_drift` (`--json`), `warnings`, effective values, and per-key provenance.
@@ -260,7 +260,33 @@ ignore_globs = []                      # Contained repo-relative globs excluded 
 | `ignore_globs` | `list[str]` | `[]` (all profiles) | List of non-empty glob strings (Windows backslashes normalized to `/`). Excluded from both test discovery and doc-reader scanning. | Locked to shared | `ignore_globs = ["tests/fixtures/**"]` |
 | `command` | `list[str]` | `[]` (all profiles — omitted from TOML when empty) | TOML array of non-empty, NUL-free argv strings (strings, non-lists, empty/whitespace entries, non-string items, and NUL bytes raise `ConfigError`; exact order and duplicate flags preserved). Strictly opt-in: **never auto-executed** unless `--run-tests` is passed explicitly to `stewardkit sweep-prep` (executed directly via shell-free `os/exec`; overridable per-run via `--test-cmd`). | Locked to shared | `command = [".venv/bin/pytest", "-q"]` |
 
-#### `[stewardkit.specialists]` (9 shared keys + personal/local-only `tier_map`)
+#### `[stewardkit.workflow]` (9 keys — all Local & User allowlisted)
+
+| Key | Type | Default (`light` / `standard` / `strict`) | Validation Rules | Override Scope | Example |
+| --- | --- | --- | --- | --- | --- |
+| `state_machine` | `str` | `off` / `advisory` / `enforce` | Must be `"enforce"`, `"advisory"`, or `"off"`. Controls `S0`–`S10` per-branch workflow phase enforcement. | **Local & User** | `state_machine = "enforce"` |
+| `plan_confirmation` | `str` | `off` / `auto` / `always` | Must be `"always"`, `"auto"`, or `"off"`. Controls `S1` plan confirmation pause (turn-yield via `Stop` latch on Stop-capable harnesses). | **Local & User** | `plan_confirmation = "always"` |
+| `sweep_gate` | `str` | `off` / `enforce` / `enforce` | Must be `"enforce"`, `"advisory"`, or `"off"`. Controls `pre-push`, `every-commit` PR, and `direct-merge` sweep-receipt gates. | **Local & User** | `sweep_gate = "enforce"` |
+| `independent_triage` | `bool` | `false` / `true` / `true` | Boolean. Enables distinct `triage` pass requirement (Hard Ban #3, `S7A`, and `severity_tally` checks). | **Local & User** | `independent_triage = true` |
+| `fix_verify_mode` | `str` | `off` / `advisory` / `enforce` | Must be `"enforce"`, `"advisory"`, or `"off"`. Controls Round 2+ `S5` `fix-verify` receipt enforcement on `git commit`. | **Local & User** | `fix_verify_mode = "enforce"` |
+| `siblings_checked_mode` | `str` | `off` / `advisory` / `enforce` | Must be `"enforce"`, `"advisory"`, or `"off"`. Controls `--siblings-checked` attestation enforcement in `VerifyPreCommitFixVerify`. | **Local & User** | `siblings_checked_mode = "enforce"` |
+| `findings_hygiene_mode` | `str` | `off` / `enforce` / `enforce` | Must be `"enforce"`, `"advisory"`, or `"off"`. Controls `findings_hygiene` checks in `pre-push` and `findings/hygiene.go`. | **Local & User** | `findings_hygiene_mode = "enforce"` |
+| `non_convergence_mode` | `str` | `off` / `enforce` / `enforce` | Must be `"enforce"`, `"advisory"`, or `"off"`. Controls `2+`-round same-file `non_convergence` pause in `sweep-prep`. | **Local & User** | `non_convergence_mode = "enforce"` |
+| `triage_architect_trigger` | `str` | `off` / `auto` / `auto` | Must be `"auto"` or `"off"`. Controls `S7A` and `S5` `spec_boundary_drift` escalation to `S7B` (inactive when `architect_handoff = "off"`). | **Local & User** | `triage_architect_trigger = "auto"` |
+
+#### `[stewardkit.specialists]` (14 shared keys + personal/local-only `tier_map`)
+
+New config-driven enforcement keys (replacing hardcoded `profile` switches):
+
+| Key | Type | Default (`light` / `standard` / `strict`) | Validation Rules | Override Scope | Example |
+| --- | --- | --- | --- | --- | --- |
+| `require_explicit_model` | `str` | `off` / `with_tier_map` / `always` | Must be `"always"`, `"with_tier_map"`, or `"off"`. Controls `model_inherit_blocked` on `model`-capable spawn tools and `sweep-stamp`. | **Local & User** | `require_explicit_model = "always"` |
+| `model_floor_enforcement` | `str` | `off` / `advisory` / `enforce` | Must be `"enforce"`, `"advisory"`, or `"off"`. Controls floor enforcement across spawns, `sweep-stamp`, `VerifyReceipt`, `verifyArchitectSpawnProvenance`, `skills validate`, and `sync-metadata`. | **Local & User** | `model_floor_enforcement = "enforce"` |
+| `architect_provenance` | `str` | `off` / `advisory` / `enforce` | Must be `"enforce"`, `"advisory"`, or `"off"`. Controls observed `architect` spawn provenance verification in `spawn_log.json` on `spec save`. | **Local & User** | `architect_provenance = "enforce"` |
+| `coordinator_ack_pause` | `str` | `off` / `escalated` / `escalated` | Must be `"always"`, `"escalated"`, or `"off"`. Controls `coordinator_pause_required` Turn-0/escalation latch behavior. | **Local & User** | `coordinator_ack_pause = "escalated"` |
+| `subagent_authority_enforcement` | `str` | `off` / `advisory` / `enforce` | Must be `"enforce"`, `"advisory"`, or `"off"`. Controls execution-time `WriteAuthority` and structural `subagent_type` compatibility checks. | **Local & User** | `subagent_authority_enforcement = "enforce"` |
+
+*(Also note **User-Defined Model/Effort Override Sovereignty:** under `model_floor_enforcement = "enforce"`, any model explicitly listed in agent-immutable `specialists.tier_map.<harness>.domains.<domain>` is unconditionally user-authorized across spawns, `sweep-stamp`, `VerifyReceipt`, and `verifyArchitectSpawnProvenance`, lowering `EffectiveMinTier`/`EffectiveMinEffort` via `skills.ResolveEffectiveDomainFloor` while still failing closed on unlisted weaker models.)*
 
 | Key | Type | Default (`light` / `standard` / `strict`) | Validation Rules | Override Scope | Example |
 | --- | --- | --- | --- | --- | --- |
@@ -296,26 +322,24 @@ ignore_globs = []                      # Contained repo-relative globs excluded 
 
 Place an optional, gitignored `.stewardkit.local.toml` beside `.stewardkit.toml` for personal or machine-specific preferences without touching shared team policy.
 
-### The 12 Allowlisted Local Keys
+### The 45 Allowlisted Local Keys
 
-| Table | Allowed Key | Why It Is Allowed Locally |
-| --- | --- | --- |
-| `[stewardkit]` | `orchestration_mode` | Lets a contributor on a single-agent harness (e.g., Copilot) override `subagents` locally without weakening team policy. |
-| `[stewardkit]` | `recommended_specialist_catalog` | Personal preference for optional specialist catalog hints. |
-| `[stewardkit.git]` | `push_policy` | Personal preference for `"on-delivery"` (default: commit locally during sweeps and push once at Step 6 delivery) vs. `"every-commit"` (push each checkpoint/fix commit), while keeping all other `git.*` keys locked. |
-| `[stewardkit.docs]` | `timezone` | Display timestamps in your own local or preferred IANA timezone. |
-| `[stewardkit.docs]` | `clock_format` | Choose `"12h"` or `"24h"` personally. |
-| `[stewardkit.hygiene]` | `min_free_disk_gb` | Set a higher personal disk guard threshold (e.g., `20–50 GB`) for your laptop/workstation while keeping the shared repo default CI-safe at `5.0 GB`. |
-| `[stewardkit.hygiene]` | `disk_check_path` | Safely check an external host path (e.g., `/tmp` or `D:\work`) without putting host paths in committed repo config. |
-| `[stewardkit.hygiene]` | `allow_overnight_loops` | Personal preference for whether long runs pause before overnight. |
-| `[stewardkit.hygiene]` | `allow_agent_allow_once` | Personal preference (`true` default in `light`, `false` in `standard`/`strict`) controlling whether agents may run `stewardkit hooks allow-once` (`false` restricts `allow-once` to the owner's terminal; rejected in shared `.stewardkit.toml`). |
-| `[stewardkit.specialists]` | `model_routing` | Personal override for `"recommended"` (right-size workers with floor protection) vs. `"inherit"`. |
-| `[stewardkit.specialists]` | `coordinator_model_routing` | Personal override for `"advisory"`, opt-in `"auto"` self-switching, or `"off"`. |
-| `[stewardkit.specialists]` | `tier_map` | Personal/local-only per-harness multi-vendor model failover lists and `.domains.<slug>` overrides (strictly forbidden in shared `.stewardkit.toml`). |
+*(Zero 4th config tier: `.stewardkit.local.toml` and Project-Mode user `config.toml` fallback share this exact 45-key allowlist, while the remaining 33 project keys stay locked to shared `.stewardkit.toml`.)*
 
-**Locked out of `.stewardkit.local.toml` (raises `ConfigError`; only the 12 allowlisted keys are permitted):**
-- Entire tables: `[stewardkit.bar]`, `[stewardkit.tests]`, `[stewardkit.simplify]`, and user-only `[stewardkit.projectless]`.
-- Individual keys: `schema_version`, `profile`, `require_specialist_skills`, `harnesses`, `antigravity_file`, `junie_legacy_guidelines`, `copilot_apply_to`, `skills_mode`, locked `[stewardkit.git]` keys (`git.default_branch`, `git.delivery_mode`, `git.merge_strategy`, `git.blocked_staged_globs`), locked `[stewardkit.specialists]` keys (`specialists.tailor_missing`, `specialists.storage`, `specialists.repo_dir`, `specialists.min_match_score`, `specialists.ttl_days`, `specialists.installed_stale_days`, `specialists.architect_handoff`), `docs.intent`, `docs.how_it_works`, `docs.tests`, `docs.findings`, `docs.nits_dir`, and `hygiene.max_followups_before_checkin`.
+| Table | Allowed Keys (45 total) |
+| --- | --- |
+| `[stewardkit]` (`3`) | `orchestration_mode`, `require_specialist_skills`, `recommended_specialist_catalog` |
+| `[stewardkit.git]` (`1`) | `push_policy` |
+| `[stewardkit.docs]` (`2`) | `timezone`, `clock_format` |
+| `[stewardkit.hygiene]` (`5`) | `min_free_disk_gb`, `disk_check_path`, `max_followups_before_checkin`, `allow_overnight_loops`, `allow_agent_allow_once` *(personal/local-only; rejected in shared `.stewardkit.toml`)* |
+| `[stewardkit.workflow]` (`9`) | `state_machine`, `plan_confirmation`, `sweep_gate`, `independent_triage`, `fix_verify_mode`, `siblings_checked_mode`, `findings_hygiene_mode`, `non_convergence_mode`, `triage_architect_trigger` |
+| `[stewardkit.specialists]` (`13`) | `tailor_missing`, `min_match_score`, `ttl_days`, `installed_stale_days`, `model_routing`, `coordinator_model_routing`, `tier_map` *(personal/local-only; rejected in shared `.stewardkit.toml`)*, `architect_handoff`, `require_explicit_model`, `model_floor_enforcement`, `architect_provenance`, `coordinator_ack_pause`, `subagent_authority_enforcement` |
+| `[stewardkit.simplify]` (`6`) | `auto_sweep`, `dedup_prescreen`, `min_lines`, `test_min_lines`, `min_tokens`, `ignore_globs` |
+| `[stewardkit.bar]` (`6`) | `security_audit`, `security_audit_mode`, `performance_audit`, `performance_audit_mode`, `verifier_audit_mode`, `release_audit_mode` |
+
+**Locked out of `.stewardkit.local.toml` (33 repo-locked keys; raises `ConfigError`):**
+- Entire tables: `[stewardkit.tests]` (`4` keys: `roots`, `check_doc_readers`, `ignore_globs`, `command`) and user-only `[stewardkit.projectless]`.
+- Individual keys: `schema_version`, `profile`, `harnesses`, `antigravity_file`, `junie_legacy_guidelines`, `copilot_apply_to`, `skills_mode` (`7`), locked `[stewardkit.git]` keys (`default_branch`, `delivery_mode`, `merge_strategy`, `blocked_staged_globs` — `4`), locked `[stewardkit.bar]` keys (`protected_files`, `exempt_review_files`, `blocked_new_globs`, `ratchet_no_growth_globs`, `require_tests_doc_parity`, `no_test_figures_in_docs`, `real_cases_only`, `security_audit_paths`, `performance_audit_paths`, `verifier_audit_paths`, `release_audit_paths` — `11`), locked `[stewardkit.docs]` keys (`intent`, `how_it_works`, `tests`, `findings`, `nits_dir` — `5`), and locked `[stewardkit.specialists]` keys (`storage`, `repo_dir` — `2`).
 
 ### Git Hygiene, CI Isolation, & Global Mode Behavior
 
@@ -385,7 +409,9 @@ User-level config lets you set personal defaults once per machine and automatica
 - **Custom `--home` containment:** Passing `--home <dir>` ignores ambient `$XDG_CONFIG_HOME`, `$XDG_STATE_HOME`, `%APPDATA%`, and `%LOCALAPPDATA%` values pointing outside `<dir>` (including escaping or cyclic symlinks). Relative, drive-relative (`C:foo`), and root-relative (`\foo`) Windows env values always fall back safely to `<home>`.
 - **Symlink safety & external state permissions:** Reading `config.toml` follows valid file symlinks (supporting dotfiles repos) while rejecting broken/cyclic symlinks, directories, and broken/non-directory parent paths with `ConfigError`. Writing via `stewardkit user-config init` **always refuses** symlinked targets even with `--force`. In Global Mode (`state_mode = "external"`), `findings` and `nits` create external state directories and files with owner-only `0o700` directory and `0o600` file permissions via `os.Root`-contained symlink/junction-safe writes.
 
-### All 41 Allowed User-Level Keys
+### All 55 Allowed User-Level Keys
+
+*(Includes all 45 local-allowlisted keys as Project-Mode user fallbacks plus 10 Global/user-only keys: `schema_version`, `profile`, `git.delivery_mode`, `git.blocked_staged_globs`, `bar.{security,performance,verifier,release}_audit_paths`, and `projectless.{state_mode,exclude_paths}`.)*
 
 | Table | Key | Type / Default | Scope in Project Mode (`.stewardkit.toml` exists) | Scope in Global Mode (no `.stewardkit.toml`) |
 | --- | --- | --- | --- | --- |
@@ -1428,7 +1454,7 @@ Grant a single-use, time-bounded escape-hatch token (`allow_once.json`, `0600`) 
 | `subagent_write_authority` (execution-time `WriteAuthority`) | Off unless `require_specialist_skills = true` | Off unless `require_specialist_skills = true` | Active |
 | Round 2+ `fix_verify_receipt` (`pre-commit`) | Skipped | Advisory warning (`STEWARDKIT_REQUIRE_FIX_VERIFY=1` to enforce) | Auto-enforced fail-closed (`STEWARDKIT_SKIP_FIX_VERIFY=1` to skip) |
 | `every-commit` PR receipt gate (`gh pr {create,ready,merge}`) | Skipped | Active | Active |
-| Anti-tamper lock (`.stewardkit.local.toml` & user `config.toml` writes) | Active | Active | Active |
+| Anti-tamper lock (`.stewardkit.toml`, `.stewardkit.local.toml`, user `config.toml`, non-`--dry-run` `user-config {init,backfill,set-tier}`, `workflow reset`, & `init` on existing `.stewardkit.toml` — evaluated before `allow-once`) | Active | Active | Active |
 
 #### Exit Codes (`stewardkit hooks`)
 
@@ -1462,6 +1488,27 @@ Every spec is validated deterministically via `internal/mdutil` (Goldmark `Parse
 | `show` | `ok`, `mode`, `exists`, `branch`, `branch_key`, `spec_path`, `meta_path`, `metadata`, `content` |
 | `clear` | `ok`, `mode`, `dry_run`, `clear_all`, `branch`, `removed_count`, `removed_paths` |
 
-### 19. `stewardkit completion {bash, zsh, fish, powershell}`
+### 19. `stewardkit workflow {init, plan, confirm, status, advance, task, reset}`
+
+Manage the zero-footprint external per-branch **Workflow State Machine** (`S0`–`S10`, `S7A`, `S7B`, `S8B`) stored at `<state-base>/stewardkit/repos/<repo-id>/workflow/<branch-key>.json` (canonicalized across linked Git worktrees via `gitutil.ResolveGitControlDirsPureFS`; serialized with `workflow.lock`, `os.Root`, `0o700`/`0o600`, atomic temp+fsync+rename, and secret-redacted `SetEscapeHTML(false)` JSON). Owner-terminal-only `allow-once --action workflow-override` grants locked-task removal overrides when needed.
+
+- **`stewardkit workflow init [repo] --mode detailed|discovery [--plan <text> | --plan-file <path>] [--base <ref>] [--branch <name>] [--task <slot:id:domain:title>]... [--dry-run] [--home <dir>] [--json]`:** Creates `S1` state; fails closed (`workflow_already_active`) if active workflow has `PlanConfirmed`, locked/failing tasks, or phase `> S1`.
+- **`stewardkit workflow plan [repo] --mode detailed|discovery [--plan <text> | --plan-file <path>] [--branch <name>] [--dry-run] [--home <dir>] [--json]`:** Updates `S1` plan or promotes `discovery -> detailed`.
+- **`stewardkit workflow confirm [repo] [--owner-approved] [--note <text>] [--branch <name>] [--home <dir>] [--json]`:** Locks `PlanConfirmed = true` and `OwnerConfirmed = true` on registered tasks; on Stop-capable harnesses when `plan_confirm_pending` is set and `allow_agent_allow_once == false`, `hooks guard` blocks same-turn self-confirm until a `Stop` yield occurs (or the owner runs `workflow confirm` directly in terminal).
+- **`stewardkit workflow status [repo] [--branch <name>] [--base <ref>] [--reconcile] [--home <dir>] [--json]`:** Read-only phase, tasks, `drift_detected`, `next_required_step`, and effective `[stewardkit.workflow]` config; `--reconcile` persists live Git drift reconciliation.
+- **`stewardkit workflow advance [repo] --to <phase> [--event <label>] [--reason <text>] [--architect-required] [--base <ref>] [--branch <name>] [--dry-run] [--home <dir>] [--json]`:** Executes a guarded transition (`S0`–`S10`, `S7A`, `S7B`, `S8B`) recording monotonic `History` with live `HeadSHA` and `NonExemptTreeHash`.
+- **`stewardkit workflow task {add, record, remove} [repo]`:**
+  - `add`: `--id <id> --slot pre_loop|in_loop|post_loop --title <text> [--domain <slug>] [--branch <name>] [--home <dir>] [--json]`
+  - `record`: `--id <id> --status clean|failed [--findings <N>] [--severity-tally <C/H/M/L>] [--agent-id <id>] [--loaded-skill <skill>] [--note <text>] [--base <ref>] [--branch <name>] [--home <dir>] [--json]` *(cross-verifies `SWEPT_CLEAN` and post-commit `spawn_log.json` for `in_loop` domain tasks on hooked harnesses)*
+  - `remove`: `--id <id> --reason <text> [--branch <name>] [--home <dir>] [--json]` *(allowed only in `S1` pre-confirm or `S8B` when unconfirmed and non-failing, unless overridden by owner-terminal `allow-once --action workflow-override`)*
+- **`stewardkit workflow reset [repo] --reason "<why>" [--branch <name>] [--home <dir>] [--json]`:** **Owner-terminal-only** (unconditionally blocked for agents before `allow-once` in `hooks guard`).
+
+#### Exit Codes (`stewardkit workflow`)
+
+- **`0`**: Operation succeeded (including `workflow status` when no workflow exists or `ModeExcluded`).
+- **`1`**: Guard/validation/policy/state-transition/containment error.
+- **`2`**: CLI usage error (missing required flags, mutually exclusive `--plan`/`--plan-file`, or invalid `--task` format).
+
+### 20. `stewardkit completion {bash, zsh, fish, powershell}`
 
 Generate native shell autocompletion scripts directly from Cobra for `bash`, `zsh`, `fish`, or `powershell` (run `stewardkit completion <shell> --help` for per-shell installation instructions).
