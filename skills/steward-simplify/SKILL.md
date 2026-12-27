@@ -34,7 +34,7 @@ Scale ceremony to `[stewardkit].profile`:
      2. **Structural complexity hotspots** (`### Structural Complexity Hotspots`)
      3. **Zero-caller unexported/private helper candidates** (`### Zero-Caller Private Helper Candidates`, flagged `verify_before_deleting: true`)
      4. **Trivial redundancy patterns** (`### Trivial Redundancy Patterns`: `redundant_bool_return`, `identical_if_else_branch`, `empty_passthrough_wrapper`)
-   - Bundles `## Live Repo-Context Packet`, 4-tier `## Recommended Specialist Bindings` (or `## Simplification Specialist Bindings` under `--baseline`) (`refactoring` plus `triage` when delegating and `profile != light`), `## Tailored Specialist Actions`, `## Lossless Simplification Guardrails`, and the `.git/` guardrail banner.
+   - Bundles `## Live Repo-Context Packet`, 4-tier `## Recommended Specialist Bindings` (or `## Simplification Specialist Bindings` under `--baseline`) (`refactoring` plus `triage` when delegating and `workflow.independent_triage = true`), `## Tailored Specialist Actions`, `## Lossless Simplification Guardrails`, and the `.git/` guardrail banner.
    - **Pre-discovery `tailor_required_domains` handling (when delegating):** resolve specialists via 4-tier precedence — validated fresh repo-stored team specialist (`storage = "repo"`, Project Mode only) > strong installed global specialist (`>= min_match_score`) > validated fresh external cache (`storage = "cache"`, default; Global Mode always `cache`) > on-demand tailoring (`stewardkit skills tailor-brief` -> Specialist Author -> mandatory **`stewardkit skills validate --domain <domain> -- <path>`** before binding). Never mutate `.stewardkit/specialists/` during frozen sweeps or Global Mode; pause on fail-closed `invalid_repo_skill`, `tailor_missing = "prompt"`, or legacy `tailor_missing = "off"` + `require_specialist_skills = true`.
    - *(Fallback if CLI unavailable: inspect diff or scoped files manually for repeated blocks, deep nesting/long functions, unused private helpers, and trivial boolean/branch/wrapper redundancies, and assemble a read-only handoff bundle with the `.git/` guardrail banner upfront.)*
 
@@ -48,7 +48,7 @@ Scale ceremony to `[stewardkit].profile`:
 
 ### 2. Independent Triage
 
-*(Skipped in `light` profile.)*
+*(Skipped when `workflow.independent_triage = false`; `light` profile default.)*
 1. When delegating, bind a **distinct** `triage` specialist (`Loaded skill: ...` / `[tailored]`); under `single-agent`/fallback, switch to a separate **Triage** hat.
 2. Enforce three mandatory gates on every proposed candidate:
    - **Lossless Invariants:** 100% observable behavior preserved — public APIs, CLI flags/exit codes, JSON/TOML wire schemas, error contracts/messages/types, cross-OS path handling, path/root containment, bounds, secret redactors, and `bar.protected_files` locks remain unchanged.
@@ -70,7 +70,7 @@ Scale ceremony to `[stewardkit].profile`:
 
 ### 5. Mandatory Frozen `steward-sweep` & Delivery
 
-1. Every simplification change MUST clear a full frozen read-only **`steward-sweep`** before delivery: checkpoint commit (`git commit`, pushing per `git.push_policy`; delegated when subagents active), `stewardkit sweep-prep`, frozen read-only review (plus security, performance, verifier, and release-manager audits if triggered), independent triage (`profile != light`), Round 2+ pre-commit Fix-Verification Triage via `stewardkit sweep-prep --pre-commit` for any fix round, and fresh re-review until **0 kept findings** and 0 open owner calls.
+1. Every simplification change MUST clear a full frozen read-only **`steward-sweep`** before delivery: checkpoint commit (`git commit`, pushing per `git.push_policy`; delegated when subagents active), `stewardkit sweep-prep`, frozen read-only review (plus security, performance, verifier, and release-manager audits if triggered), independent triage (when `workflow.independent_triage = true`), Round 2+ pre-commit Fix-Verification Triage via `stewardkit sweep-prep --pre-commit` for any fix round, and fresh re-review until **0 kept findings** and 0 open owner calls.
 2. Never push any post-sweep code or test edit without a fresh re-sweep.
 3. Deliver per `git.delivery_mode` (`pull-request` / `direct-merge`) after `stewardkit check-bar` and `stewardkit sweep-verify` pass (protected natively on `git push` by `stewardkit hooks run pre-push`; never merge PRs before required `gh pr checks` / CI status checks pass), then manually remove any ephemeral temp scratchpads/`--basetemp` without following symlinks.
 
@@ -86,6 +86,6 @@ Scale ceremony to `[stewardkit].profile`:
 ## Verification
 
 1. Work lives on a feature branch (never `git.default_branch`), and deterministic simplification analysis ran via automatic `stewardkit sweep-prep` (`simplify.auto_sweep = true`, `owner_checkin_required = false`) or explicit `stewardkit sweep-prep --simplify` (with Owner Plan Check-In approved for `--scope` or `--baseline`).
-2. Read-only discovery bound a matched `refactoring` specialist (`Loaded skill: ...` or `[tailored]`) and independent triage (`profile != light`) bound a distinct `triage` specialist (or dedicated single-agent hats without fabricating delegation), enforcing Lossless Invariants, Rule-of-Three, zero-caller verification, and directive-safe diff-scoped comment hygiene (routing non-blocking style polish to `docs/nits/style.md`).
+2. Read-only discovery bound a matched `refactoring` specialist (`Loaded skill: ...` or `[tailored]`) and independent triage (when `workflow.independent_triage = true`) bound a distinct `triage` specialist (or dedicated single-agent hats without fabricating delegation), enforcing Lossless Invariants, Rule-of-Three, zero-caller verification, and directive-safe diff-scoped comment hygiene (routing non-blocking style polish to `docs/nits/style.md`).
 3. Identical pre-refactor and post-refactor test runs of the repository's test command are green, `stewardkit check-bar` passes, and `stewardkit check-tests` passes when `bar.require_tests_doc_parity = true`.
 4. The refactored diff cleared a full frozen `steward-sweep` with **0 kept findings** (including Round 2+ pre-commit Fix-Verification Triage if fixes occurred), passed `stewardkit check-bar`, `stewardkit sweep-verify`, native `pre-push` hook enforcement, and required CI checks, and cleaned up ephemeral temps without following symlinks.

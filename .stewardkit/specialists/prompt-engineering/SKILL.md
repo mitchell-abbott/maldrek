@@ -8,7 +8,7 @@ recommended_effort: high
 stewardkit_version: "2.0.0"
 stack_manifest_hash: "db0107f812d1bebbdc6692b53c5dbbf814d3a39b0cab8537ca736415e2c906c5"
 rules_hash: "50d32beaa7e962dde7750885f3a7c11a44ba4401b1908e25c8be0e44e378328f"
-generated_at: "2026-12-26T22:35:00Z"
+generated_at: "2026-12-27T07:35:00Z"
 ---
 
 # Prompt & Agent Skill Engineering Specialist (`stewardkit`)
@@ -41,7 +41,7 @@ This specialist governs authoring, refactoring, and reviewing all agent-facing i
 3. **Standing Global Rules (`rules/AGENTS.md`):**
    - Never add YAML frontmatter to `rules/AGENTS.md`; harnesses load it directly as always-on standing Markdown instructions.
    - Keep the **5 Always-Active Hard Bans** prominent near the top so they survive context compaction: (1) lead never edits repo files or mutates git/PRs when subagents are active, (2) zero un-swept post-sweep pushes, (3) mandatory independent triage plus Round 2+ pre-commit fix-verification triage, (4) mandatory Turn-0, post-compaction, and new-branch re-read of `steward-orchestrate`, `steward-sweep`, and the active `coordinator` `SKILL.md`, and (5) whole-class sibling sweep with `Sibling-Class Coverage Table` and fail-closed Round 2+ pre-commit fix-verify (`--siblings-checked <N>`).
-   - Explicitly distinguish Project Mode (`.stewardkit.toml` present, **45-key** `.stewardkit.local.toml` / Project-Mode user allowlist — `[stewardkit.workflow]`, `[stewardkit.simplify]`, 6 `bar.*` audit toggle/mode keys, `specialists.*` except `storage`/`repo_dir`, `hygiene.*`, `docs.{timezone,clock_format}`, `git.push_policy`, `orchestration_mode`, `require_specialist_skills`, `recommended_specialist_catalog` — while the **33 repo-locked keys** stay shared-only in `.stewardkit.toml` and ignored from Project-Mode user config, and personal/local-only `specialists.tier_map` and `hygiene.allow_agent_allow_once` are rejected with `ConfigError` in shared `.stewardkit.toml`) from Global Mode (zero repo footprint, never creating kit files in-repo, silent when `mode = "excluded"`).
+   - Explicitly distinguish Project Mode (`.stewardkit.toml` present, **47-key** `.stewardkit.local.toml` / Project-Mode user allowlist — `[stewardkit.workflow]`, `[stewardkit.simplify]`, 6 `bar.*` audit toggle/mode keys, `specialists.*` except `storage`/`repo_dir`, `hygiene.*`, `docs.{timezone,clock_format}`, `git.push_policy`, `orchestration_mode`, `require_specialist_skills`, `recommended_specialist_catalog` — while the **33 repo-locked keys** stay shared-only in `.stewardkit.toml` and ignored from Project-Mode user config, and personal/local-only `specialists.tier_map` and `hygiene.allow_agent_allow_once` are rejected with `ConfigError` in shared `.stewardkit.toml`) from Global Mode (zero repo footprint, never creating kit files in-repo, silent when `mode = "excluded"`).
 
 4. **Managed Rules Block & Multi-Harness Sync (`internal/templates/templates.go`, `internal/harnesses/harnesses.go`):**
    - Keep `rulesBlockTemplate` strictly **under the 3.5 KB cap** (and well under Antigravity's 24 KB limit, `harnesses.AntigravityMaxRuleBytes`) so every synced harness file stays compact and scannable in system prompts.
@@ -115,7 +115,7 @@ Verify every edit to bundled skills, standing rules, managed templates, blueprin
 - **Hard-Ban Preservation (Always Active):** Never author, modify, or approve any skill, rule, or template that weakens StewardKit's 5 Hard Bans:
   1. Lead never edits repo files (including `docs/findings.md`) or runs mutating git/PR commands when subagents are active (`subagents`, or `auto` with subagents).
   2. Never push any post-sweep code or test edit without a fresh re-sweep.
-  3. Always run independent triage (distinct `triage` specialist or separate Triage hat; skipped only in `light`) and Round 2+ pre-commit Fix-Verification Triage before re-sweeping.
+  3. Always run independent triage (distinct `triage` specialist or separate Triage hat when `workflow.independent_triage = true`; `light` profile default is `false`) and Round 2+ pre-commit Fix-Verification Triage before re-sweeping.
   4. Always re-read `steward-orchestrate`, `steward-sweep`, and the active `coordinator` `SKILL.md` on session start (Turn 0), after context compaction, or before starting a new branch.
   5. Whole-class sibling sweep: never patch or report a single hunk site of a multi-site failure class; require a `Sibling-Class Coverage Table` and fail closed in Round 2+ pre-commit fix-verify (`--siblings-checked <N>`).
 - **Protected Intent & Same-Turn Propagation:** `docs/intent.md` is protected (`bar.protected_files`); never alter, narrow, or drop owner decisions there without explicit owner approval. Whenever an approved intent decision changes, propagate the update across `README.md`, `docs/how-it-works.md`, bundled `skills/steward-*/SKILL.md`, `rules/AGENTS.md`, and `internal/templates/templates.go` in the same turn.

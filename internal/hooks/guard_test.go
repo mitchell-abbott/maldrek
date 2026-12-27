@@ -3245,20 +3245,32 @@ protected_files = ["docs/intent.md", ".github/workflows/stewardkit-ci.yml"]
 			}
 		}
 
-		// SEC-2: when user opts into AllowAgentAllowOnce=true, hooks allow-once --home <repo>/.git still denies via git_hook_bypass.
-		if allowCfg, lerr := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env}); lerr == nil {
-			allowCfg.Hygiene.AllowAgentAllowOnce = true
-			aoOpts := opts
-			aoOpts.Config = allowCfg
-			if dec, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
-				Cwd:       repo,
-				ToolName:  "Bash",
-				AgentType: "backend",
-				ToolInput: map[string]any{"command": "stewardkit hooks allow-once --action lead-edit --reason x --home " + qRepoGit},
-			}), aoOpts); err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != "git_hook_bypass" {
-				t.Errorf("SEC-2 hooks allow-once --home <repo>/.git (AllowAgentAllowOnce=true) = (%+v, %v), want deny/git_hook_bypass", dec, err)
+		// SEC-2: when user opts into AllowAgentAllowOnce=true via .stewardkit.local.toml,
+		// hooks allow-once --home <repo>/.git reloads the local opt-in and still denies via git_hook_bypass.
+		func() {
+			localCfgPath := filepath.Join(repo, config.LocalConfigFilename)
+			prev, prevErr := os.ReadFile(localCfgPath)
+			writeTestFile(t, localCfgPath, "[stewardkit.hygiene]\nallow_agent_allow_once = true\n", 0o600)
+			defer func() {
+				if prevErr == nil {
+					writeTestFile(t, localCfgPath, string(prev), 0o600)
+				} else {
+					_ = os.Remove(localCfgPath)
+				}
+			}()
+			if allowCfg, lerr := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env}); lerr == nil {
+				aoOpts := opts
+				aoOpts.Config = allowCfg
+				if dec, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+					Cwd:       repo,
+					ToolName:  "Bash",
+					AgentType: "backend",
+					ToolInput: map[string]any{"command": "stewardkit hooks allow-once --action lead-edit --reason x --home " + qRepoGit},
+				}), aoOpts); err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != "git_hook_bypass" {
+					t.Errorf("SEC-2 hooks allow-once --home <repo>/.git (AllowAgentAllowOnce=true) = (%+v, %v), want deny/git_hook_bypass", dec, err)
+				}
 			}
-		}
+		}()
 
 		// SEC-3 positive dry-run allowances (when targeting outside home).
 		for _, allowedCmd := range []string{

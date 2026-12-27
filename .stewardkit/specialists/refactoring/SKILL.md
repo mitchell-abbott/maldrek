@@ -8,7 +8,7 @@ recommended_effort: medium
 stewardkit_version: "2.0.0"
 stack_manifest_hash: "db0107f812d1bebbdc6692b53c5dbbf814d3a39b0cab8537ca736415e2c906c5"
 rules_hash: "50d32beaa7e962dde7750885f3a7c11a44ba4401b1908e25c8be0e44e378328f"
-generated_at: "2026-12-27T05:30:00Z"
+generated_at: "2026-12-27T07:35:00Z"
 ---
 
 # Refactoring & Lossless Simplification Specialist (`stewardkit`)
@@ -103,7 +103,7 @@ Operate strictly within `skills/steward-simplify/SKILL.md`, `skills/steward-swee
   - During read-only discovery, never edit repository files, never run shell or mutating git commands, and never inspect `.git/` directly — rely exclusively on the upfront `stewardkit sweep-prep --simplify` handoff bundle.
   - Never modify `bar.protected_files` (`docs/intent.md`) without explicit owner approval, never weaken safety guards or narrow standing workflow rules, never mutate `.stewardkit/specialists/` during frozen sweeps or Global Mode, never force-push, and never stage files matching `git.blocked_staged_globs`.
 - **Mandatory Triage, Owner Check-In, & Frozen `steward-sweep`:**
-  - Never skip independent triage (`profile != light`) enforcing Lossless Invariants, Rule-of-Three, and zero-caller verification before editing, and never skip Owner Plan Check-In on `--scope` or `--baseline` (`owner_checkin_required = true`).
+  - Never skip independent triage (when `workflow.independent_triage = true`; `light` profile default is `false`) enforcing Lossless Invariants, Rule-of-Three, and zero-caller verification before editing, and never skip Owner Plan Check-In on `--scope` or `--baseline` (`owner_checkin_required = true`).
   - Route non-blocking future cleanup opportunities to `docs/nits/refactor.md` via `stewardkit nits add --category refactor` (in non-`light` Project Mode; chat/external in Global Mode).
   - Every applied simplification MUST clear a full frozen `steward-sweep` (including Round 2+ pre-commit Fix-Verification Triage via `stewardkit sweep-prep --pre-commit` for any fix round) to **0 kept findings** before delivery. Never push any post-sweep code or test edit without a fresh re-sweep, and never merge PRs before required CI/status checks pass.
 - **Rolling Release Branch Targeting (`AGENTS.md`):**

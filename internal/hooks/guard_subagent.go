@@ -3787,7 +3787,14 @@ func resolveRequiredAllowOnce(
 		}
 		required = deduped
 	}
-	if resolvedRoot != "" {
+	hasUnoverridable := false
+	for _, r := range required {
+		if r.action == "" {
+			hasUnoverridable = true
+			break
+		}
+	}
+	if resolvedRoot != "" && !hasUnoverridable {
 		requestedAction := required[0].action
 		if len(required) > 1 {
 			firstAction := required[0].action
@@ -3853,6 +3860,18 @@ func resolveRequiredAllowOnce(
 	}
 	if multiRuleActionPhrase == "" {
 		multiRuleActionPhrase = "grant"
+	}
+	if hasUnoverridable {
+		return denyGuardDecision(
+			cfg.Mode,
+			event,
+			required[0].rule,
+			fmt.Sprintf(
+				"multiple guards triggered (%s): %s; resolve the target-repo/cross-repo guard directly in the target repository (cannot bypass via cwd allow-once)",
+				strings.Join(ruleNames, ", "),
+				required[0].reason,
+			),
+		), nil
 	}
 	denyAction := sweepreceipt.AllowActionAll
 	if allSameAction {
@@ -5101,7 +5120,13 @@ func extractStewardkitAllowOnceActions(rawArgs []string) []string {
 	return actions
 }
 
-func checkStewardkitAgentAllowOnce(args []string, resolvedRoot string, cfg *config.Config, event string) *GuardDecision {
+func checkStewardkitAgentAllowOnce(
+	args []string,
+	resolvedRoot, effectiveCwd, tildeHome string,
+	cfg *config.Config,
+	event string,
+	opts GuardOptions,
+) *GuardDecision {
 	parsed := parseStewardkitCommand(args)
 	if parsed.help || len(parsed.positionals) < 2 {
 		return nil
@@ -5109,26 +5134,85 @@ func checkStewardkitAgentAllowOnce(args []string, resolvedRoot string, cfg *conf
 	if !strings.EqualFold(parsed.positionals[0], "hooks") || !strings.EqualFold(parsed.positionals[1], "allow-once") {
 		return nil
 	}
-	mode := config.ModeProject
+	fallbackMode := config.ModeProject
 	if cfg != nil && cfg.Mode != "" {
-		mode = cfg.Mode
+		fallbackMode = cfg.Mode
 	}
-	if cfg != nil && cfg.Hygiene.AllowAgentAllowOnce {
-		for _, act := range extractStewardkitAllowOnceActions(args) {
-			norm := strings.ToLower(strings.TrimSpace(act))
-			if sweepreceipt.IsOwnerTerminalOnlyAllowAction(norm) {
-				return denyGuardDecision(
-					mode,
-					event,
-					"agent_allow_once_blocked",
-					fmt.Sprintf(
-						"running 'stewardkit hooks allow-once --action %s' inside an agent tool call is unconditionally forbidden (owner-terminal-only action); run '%s' directly in the owner's terminal",
-						prescreens.RedactSecretsInText(norm),
-						formatAllowOnceCmd(resolvedRoot, norm),
-					),
-				)
-			}
+	repoArg := stewardkitPositionalRepo(parsed, 2)
+	targetRoot := resolveStewardkitBaseDir(resolvedRoot, effectiveCwd, repoArg, tildeHome, opts.Platform)
+	hintRoot := targetRoot
+	if strings.TrimSpace(hintRoot) == "" {
+		hintRoot = resolvedRoot
+	}
+	for _, act := range extractStewardkitAllowOnceActions(args) {
+		norm := strings.ToLower(strings.TrimSpace(act))
+		if sweepreceipt.IsOwnerTerminalOnlyAllowAction(norm) {
+			return denyGuardDecision(
+				fallbackMode,
+				event,
+				"agent_allow_once_blocked",
+				fmt.Sprintf(
+					"running 'stewardkit hooks allow-once --action %s' inside an agent tool call is unconditionally forbidden (owner-terminal-only action); run '%s' directly in the owner's terminal",
+					prescreens.RedactSecretsInText(norm),
+					formatAllowOnceCmd(hintRoot, norm),
+				),
+			)
 		}
+	}
+	if strings.TrimSpace(targetRoot) == "" {
+		return denyGuardDecision(
+			fallbackMode,
+			event,
+			"agent_allow_once_blocked",
+			"cannot resolve target repository root for 'stewardkit hooks allow-once'; failing closed under hygiene.allow_agent_allow_once policy",
+		)
+	}
+	targetOpts := opts
+	homeOverride := false
+	if strings.TrimSpace(parsed.homeFlag) != "" {
+		resolvedHome, ok := resolveStewardkitGuardHomeFlag(parsed.homeFlag, resolvedRoot, effectiveCwd, tildeHome, opts.Platform)
+		if !ok {
+			return denyGuardDecision(
+				fallbackMode,
+				event,
+				"agent_allow_once_blocked",
+				"cannot resolve --home directory for 'stewardkit hooks allow-once'; failing closed under hygiene.allow_agent_allow_once policy",
+			)
+		}
+		targetOpts = withGuardHomeOverride(opts, resolvedHome)
+		homeOverride = true
+	}
+	ca := filepath.Clean(targetRoot)
+	cb := filepath.Clean(resolvedRoot)
+	sameRoot := resolvedRoot != "" && (ca == cb || (isCaseInsensitivePlatform(opts.Platform) && strings.EqualFold(ca, cb)))
+	targetCfg := cfg
+	if targetCfg == nil || !sameRoot || homeOverride {
+		loaded, lerr := config.Load(context.Background(), targetRoot, config.LoadOptions{
+			HomeDir:  targetOpts.HomeDir,
+			Env:      targetOpts.Env,
+			Platform: targetOpts.Platform,
+		})
+		if lerr != nil {
+			return denyGuardDecision(
+				fallbackMode,
+				event,
+				"agent_allow_once_blocked",
+				fmt.Sprintf(
+					"unable to load config for 'stewardkit hooks allow-once' target (%s); failing closed under hygiene.allow_agent_allow_once policy",
+					prescreens.RedactSecretsInText(lerr.Error()),
+				),
+			)
+		}
+		targetCfg = loaded
+	}
+	if targetCfg != nil && targetCfg.Mode == config.ModeExcluded {
+		return nil
+	}
+	mode := fallbackMode
+	if targetCfg != nil && targetCfg.Mode != "" {
+		mode = targetCfg.Mode
+	}
+	if targetCfg != nil && targetCfg.Hygiene.AllowAgentAllowOnce {
 		return nil
 	}
 	return denyGuardDecision(
@@ -5137,7 +5221,7 @@ func checkStewardkitAgentAllowOnce(args []string, resolvedRoot string, cfg *conf
 		"agent_allow_once_blocked",
 		fmt.Sprintf(
 			"running 'stewardkit hooks allow-once' inside an agent tool call is blocked by policy (hygiene.allow_agent_allow_once = false); run '%s' directly in the owner's terminal, or opt in via personal/local [stewardkit.hygiene].allow_agent_allow_once = true in ~/.config/stewardkit/config.toml or .stewardkit.local.toml",
-			formatAllowOnceCmd(resolvedRoot, sweepreceipt.AllowActionAll),
+			formatAllowOnceCmd(targetRoot, sweepreceipt.AllowActionAll),
 		),
 	)
 }

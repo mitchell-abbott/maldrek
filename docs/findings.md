@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/item8-workflow-state-machine` | Dec 26, 2026, 3:55 PM CST | 0 open findings (all `R6-K1`–`R6-K8` Fixed) | Round 7 pre-commit fix verification, frozen re-sweep, and blind conformance audit |
+| `feat/item8-workflow-state-machine` | Dec 26, 2026, 3:55 PM CST | 5 open findings (R7-K1–R7-K5 from Round 7 triage) queued for S7B v11 | Round 7 pre-commit fix verification, frozen re-sweep, and blind conformance audit |
 
 ## Active Branch Steps & Kept Findings
 
@@ -124,6 +124,12 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `R6-K6` | Keep | Performance / Bar #1 (Medium) | Fixed | Quadratic `O(P x N)` `strings.ToLower` allocations & repeated uncached `doc.CodeBlockSpans()` AST walks in `validateProtectedFileExplicitness` and `validatePolicyGlobExplicitness` (`internal/sweepreceipt/spec.go:1629-1767`). |
 | `R6-K7` | Keep | Bug / Security / Bar #1 (Low) | Fixed | Cross-OS case sensitivity & platform dispatch gaps in `guard_workflow.go:306` (`strings.EqualFold` on Linux), `harnesses.go:369,392,639-646,682`, and `config/paths.go:167`. |
 | `R6-K8` | Keep | Docs / Bar #4 (Medium) | Fixed | Remaining doc/blueprint/policy drift across `blueprints_extended.go:30,34,58` (`"coordinator"`), `CHANGELOG.md:45`, `SECURITY.md:37`, `.stewardkit/specialists/security-audit/SKILL.md:39,79`, `docs/configuration.md`, `docs/how-it-works.md`, `skills/steward-{sweep,orchestrate}/SKILL.md`, and 6 `docs/tests.md` descriptions. |
+| `R7-K1` | Keep | Incorrect docs (Medium) | Fixed | Stale config key counts (45-key, 9 keys, 55) across 14 sibling sites in docs/configuration.md, docs/how-it-works.md, and 9 untouched repo specialists (subsumes RM-1) |
+| `R7-K2` | Keep | Incorrect docs (Medium) | Fixed | Contradictory pre-Item-8 profile/gating documentation vs compiled guard_subagent.go, schema.go, and sweepprep across 16 sibling sites in docs, bundled skills, and 4 repo specialists |
+| `R7-K3` | Keep | Bypassed safety rule (Medium) | Fixed | resolveWorkflowStoreLocationPureFS missing ModeGlobal git-root normalization plus checkWorkflowConfirmStopLatch ignoring --home and first-wins --branch |
+| `R7-K4` | Keep | Bypassed safety rule (Medium) | Fixed | checkStewardkitAgentAllowOnce checks CWD config instead of target --repo/--home config and omits hasChdir sensitivity |
+| `R7-K5` | Keep | Bypassed safety rule (Medium) | Fixed | Direct-merge and workflow coding/commit gates ignore already-parsed git -C worktree targets and hasChdir on git merge/commit and gh pr delivery |
+| `RM-1` | Dropped | — | Dropped | Stale 45-key allowlist count in release-manager specialist — Dropped: Duplicate of R7-K1 (CR-1), which covers all 14 stale key-count sibling sites including release-manager/SKILL.md:35. (Dec 27, 2026, 1:15 AM CST) |
 
 ## Completed Branches
 
