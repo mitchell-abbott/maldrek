@@ -2652,4 +2652,137 @@ func TestGuardDirectMergeChainedSwitchCheckoutAndTwoArgRebase(t *testing.T) {
 			t.Errorf("benign %s = (reqs=%+v, adv=%q), want allow", tc.name, reqs, adv)
 		}
 	}
+
+	// Prepare a verified feat/clean branch (receipt + S10 DELIVERABLE workflow) for --onto tests.
+	runGit("checkout", "-b", "feat/clean", "main")
+	writeTestFile(t, filepath.Join(repo, "clean.go"), "package clean\nfunc OK() int { return 1 }\n", 0o644)
+	runGit("add", "clean.go")
+	runGit("commit", "-m", "feat: clean")
+	cleanSHA := runGit("rev-parse", "HEAD")
+	cleanTree, _, err := sweepreceipt.ComputeNonExemptTreeHash(ctx, repo, "main", cleanSHA, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sweepreceipt.RecordPendingReceipt(repo, "main", cleanSHA, cleanTree, false, []string{sweepreceipt.PassCodeReview, sweepreceipt.PassTriage}, cfg, config.ResolveOptions{HomeDir: home, Env: env}); err != nil {
+		t.Fatal(err)
+	}
+	for _, sp := range []struct {
+		pass  string
+		skill string
+	}{
+		{sweepreceipt.PassCodeReview, "code-reviewer"},
+		{sweepreceipt.PassTriage, "triage-specialist"},
+	} {
+		if _, err := sweepreceipt.StampPass(ctx, repo, sweepreceipt.StampOptions{
+			BaseRef: "main", Pass: sp.pass, AgentID: "agent-" + sp.pass, LoadedSkill: sp.skill, ModelTier: "flagship", Effort: "high", Findings: 0, SeverityTally: "0/0/0/0", HomeDir: home, Config: cfg, Env: env,
+		}); err != nil {
+			t.Fatalf("StampPass(%s): %v", sp.pass, err)
+		}
+	}
+	nowTS := time.Now().UTC().Format(time.RFC3339Nano)
+	seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+		Branch:                 "feat/clean",
+		BaseRef:                "main",
+		Phase:                  sweepreceipt.WorkflowPhaseS10,
+		CommitStatus:           sweepreceipt.CommitStatusDeliverable,
+		PlanMode:               sweepreceipt.PlanModeDetailed,
+		PlanConfirmed:          true,
+		BoundHeadSHA:           cleanSHA,
+		BoundNonExemptTreeHash: cleanTree,
+		History:                []sweepreceipt.WorkflowTransitionEntry{{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS10, Event: "seed", Timestamp: nowTS}},
+	})
+	runGit("update-ref", "refs/remotes/origin/main", mainSHA)
+
+	// R13-K3: git switch -- main and git rebase --onto hardening.
+	t.Run("switch_double_dash_and_rebase_onto", func(t *testing.T) {
+		for _, fromDetached := range []bool{false, true} {
+			if fromDetached {
+				runGit("checkout", "--detach", mainSHA)
+			} else {
+				runGit("checkout", "feat/other")
+			}
+			sc := []parsedShellCmd{
+				{bin: "git", gitSub: "switch", gitArgs: []string{"--", "main"}},
+				{bin: "git", gitSub: "merge", gitArgs: []string{"feat/unswept"}},
+			}
+			reqs, _ := checkDirectMergeReceipt(ctx, sc, repo, cfg, gOpts, false, false)
+			if len(reqs) != 2 || reqs[0].rule != "direct_merge_unverified" || reqs[1].rule != "workflow_delivery_blocked" {
+				t.Errorf("detached=%v git switch -- main && git merge feat/unswept = %+v, want dual deny", fromDetached, reqs)
+			}
+		}
+
+		for _, tc := range []struct {
+			name     string
+			checkout string
+			cmds     []parsedShellCmd
+			wantDeny bool
+		}{
+			{"onto_unswept_2arg", "feat/other", []parsedShellCmd{{bin: "git", gitSub: "rebase", gitArgs: []string{"--onto", "feat/unswept", "origin/main", "main"}}}, true},
+			{"onto_eq_unswept_2arg", "feat/other", []parsedShellCmd{{bin: "git", gitSub: "rebase", gitArgs: []string{"--onto=feat/unswept", "origin/main", "main"}}}, true},
+			{"onto_unswept_1arg_on_main", "main", []parsedShellCmd{{bin: "git", gitSub: "rebase", gitArgs: []string{"--onto", "feat/unswept", "main"}}}, true},
+			{"onto_empty_2arg", "feat/other", []parsedShellCmd{{bin: "git", gitSub: "rebase", gitArgs: []string{"--onto", "", "origin/main", "main"}}}, true},
+			{"onto_trailing_missing_val", "main", []parsedShellCmd{{bin: "git", gitSub: "rebase", gitArgs: []string{"--onto"}}}, true},
+			{"onto_multi_with_unswept", "feat/other", []parsedShellCmd{{bin: "git", gitSub: "rebase", gitArgs: []string{"--onto", "feat/clean", "--onto", "feat/unswept", "origin/main", "main"}}}, true},
+			{"onto_clean_2arg_allowed", "feat/other", []parsedShellCmd{{bin: "git", gitSub: "rebase", gitArgs: []string{"--onto", "feat/clean", "origin/main", "main"}}}, false},
+			{"onto_main_into_feature_allowed", "feat/other", []parsedShellCmd{{bin: "git", gitSub: "rebase", gitArgs: []string{"--onto", "main", "origin/main", "feat/unswept"}}}, false},
+			{"checkout_pathspec_still_allowed", "feat/other", []parsedShellCmd{{bin: "git", gitSub: "checkout", gitArgs: []string{"main", "--", "README.md"}}, {bin: "git", gitSub: "merge", gitArgs: []string{"feat/unswept"}}}, false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				runGit("checkout", tc.checkout)
+				reqs, adv := checkDirectMergeReceipt(ctx, tc.cmds, repo, cfg, gOpts, false, false)
+				if tc.wantDeny && (len(reqs) != 2 || reqs[0].rule != "direct_merge_unverified" || reqs[1].rule != "workflow_delivery_blocked") {
+					t.Errorf("%s = (reqs=%+v, adv=%q), want dual deny", tc.name, reqs, adv)
+				}
+				if !tc.wantDeny && (len(reqs) != 0 || adv != "") {
+					t.Errorf("%s = (reqs=%+v, adv=%q), want allow", tc.name, reqs, adv)
+				}
+			})
+		}
+	})
+}
+
+func TestWorkflowExemptPathIsolationPOSIXBackslashTraversalAndGlobalMode(t *testing.T) {
+	projCfg := makeWorkflowTestConfig("strict")
+	projCfg.Mode = config.ModeProject
+	projCfg.Bar.ExemptReviewFiles = []string{"docs/nits/"}
+
+	globalCfg := *projCfg
+	globalCfg.Mode = config.ModeGlobal
+	globalCfg.Bar.ExemptReviewFiles = []string{"docs/nits/"}
+
+	for _, tc := range []struct {
+		name            string
+		rel             string
+		cfg             *config.Config
+		caseInsensitive bool
+		platform        string
+		want            bool
+	}{
+		{"project_exempt_posix", "docs/nits/style.md", projCfg, false, "linux", true},
+		{"posix_backslash_denied", `docs\nits\payload.go`, projCfg, false, "linux", false},
+		{"windows_backslash_allowed", `docs\nits\style.md`, projCfg, true, "windows", true},
+		{"traversal_single_dotdot", "docs/nits/../evil", projCfg, false, "linux", false},
+		{"traversal_nested_dotdot", "docs/nits/sub/../../evil", projCfg, false, "linux", false},
+		{"leading_slash_denied", "/docs/nits/style.md", projCfg, false, "linux", false},
+		{"windows_drive_denied", `C:\docs\nits\style.md`, projCfg, true, "windows", false},
+		{"policy_shared_toml_denied", "docs/nits/.stewardkit.toml", projCfg, false, "linux", false},
+		{"policy_local_backslash_denied", `docs/nits/sub\.stewardkit.local.toml`, projCfg, false, "linux", false},
+		{"policy_win_trailing_dot_denied", "docs/nits/.stewardkit.toml.", projCfg, true, "windows", false},
+		{"global_mode_never_exempt", "docs/nits/style.md", &globalCfg, false, "linux", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isWorkflowExemptRelPath(tc.rel, tc.cfg, tc.caseInsensitive, tc.platform); got != tc.want {
+				t.Errorf("isWorkflowExemptRelPath(%q, mode=%s, plat=%s) = %v, want %v", tc.rel, tc.cfg.Mode, tc.platform, got, tc.want)
+			}
+		})
+	}
+
+	// Verify traversal via `stewardkit nits add --nits-dir` is flagged non-exempt by hasNonExemptStewardkitRepoWriteCmd.
+	for _, nitsDir := range []string{"docs/nits/../evil", "docs/nits/sub/../../evil"} {
+		sc := []parsedShellCmd{{bin: "stewardkit", rawArgs: []string{"nits", "add", "--nits-dir", nitsDir, "--category", "style", "--note", "x"}}}
+		saw, nonExempt := hasNonExemptStewardkitRepoWriteCmd(sc, projCfg, GuardOptions{Platform: "linux"}, false)
+		if !saw || !nonExempt {
+			t.Errorf("hasNonExemptStewardkitRepoWriteCmd(--nits-dir %q) = (saw=%v, nonExempt=%v), want (true, true)", nitsDir, saw, nonExempt)
+		}
+	}
 }

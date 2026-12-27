@@ -492,7 +492,7 @@ func resolveCommitRef(ctx context.Context, gitToplevel, ref string) (string, err
 }
 
 func buildExemptPatterns(cfg *config.Config) []string {
-	if cfg == nil {
+	if cfg == nil || cfg.Mode == config.ModeGlobal || cfg.Mode == config.ModeExcluded {
 		return nil
 	}
 	return prescreens.NormalizeExemptPatterns(cfg.Bar.ExemptReviewFiles)

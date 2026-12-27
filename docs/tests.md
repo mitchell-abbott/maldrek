@@ -439,6 +439,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestPrePushDefaultToFeatureBypassAndMultiRefKeyIsolation`: Verifies native `pre-push` denies default-to-feature cross-branch pushes without bypassing sweep, findings, or workflow gates and isolates multi-ref update keys by both local and remote branches.
 - `TestPrePushPreCommitEnvUnsetLocalBranchFailClosed`: Verifies `resolvePrePushUpdates` does not copy the remote ref into the local ref when `PRE_COMMIT_LOCAL_BRANCH` is unset so strict local-branch resolution fails closed.
 - `TestPreCommitFixVerifyTriggeredByWorkflowRoundOrS5`: Verifies native `pre-commit` enforces fix-verification receipt checks when workflow state indicates rework rounds, failed in-loop tasks, or the fix-verification phase even if the previous receipt was clean, while still honoring explicit skip and off settings.
+- `TestHasNonExemptStagedFilesGlobalModeZeroExempt`: Verifies `hasNonExemptStagedFiles` treats zero staged files as exempt in Global Mode even when exempt review file patterns are populated.
 
 ### internal/hooks/guard_test.go
 
@@ -487,6 +488,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestWorkflowS4Round2S5StageVsCommitAndStopLatchDecoupling`: Verifies standalone staging stays allowed while edits, coding spawns, and commits are blocked in the fix-verification phase and commits are blocked in rework implementation under enforce mode, and verifies plan-confirmation Stop-latch gating stays independent of agent allow-once policy.
 - `TestPrePushInLoopExemptPostSweepCommitAndNegativeControls`: Verifies native `pre-push` allows exempt-only post-sweep commits after clean in-loop tasks by verifying ancestry, exempt-only diff, and bound commit timestamp, while failing closed on invalid object IDs, non-ancestors, non-exempt diffs, Global Mode diffs, backfilled timestamps, and cancelled contexts.
 - `TestGuardDirectMergeChainedSwitchCheckoutAndTwoArgRebase`: Verifies direct-merge guards detect chained switch or checkout commands into the default branch followed by merge, cherry-pick, or rebase as well as positional default-branch rebase targets, while keeping benign rebases, branch-creation switches, and pathspec checkouts allowed.
+- `TestWorkflowExemptPathIsolationPOSIXBackslashTraversalAndGlobalMode`: Verifies workflow exempt-path matching preserves literal backslashes on POSIX, rejects path traversal segments, leading slashes, and policy basenames across separators, and grants zero exemptions in Global Mode.
 
 ### internal/hooks/harness_parity_test.go
 
@@ -800,6 +802,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestVerifyReceiptGlobalModeFailsClosedOnMissingGitInRepo`: Verifies Global Mode `VerifyReceipt` fails closed when a repository contains a git root on disk rather than returning a zero-change exit on git execution errors.
 - `TestReceiptAndFixVerifyRejectInvalidOrSelfReferentialBaseRef`: Verifies `StampPass`, `VerifyReceipt`, and `VerifyPreCommitFixVerify` fail closed on explicit invalid or self-referential base refs via live-Git validation.
 - `TestVerifyReceiptCrossBranchHeadAndTargetBranch`: Verifies `VerifyReceipt` and `VerifyPreCommitFixVerify` validate base refs against explicit target branches and resolved head refs or raw commit object IDs, allowing cross-branch verification from the default branch while failing closed on self-referential base and target pairs.
+- `TestSweepReceiptBuildExemptPatternsGlobalModeZeroExempt`: Verifies `buildExemptPatterns` returns no exempt patterns in Global and Excluded modes while preserving Project Mode exemptions.
 
 ### internal/sweepreceipt/spec_test.go
 

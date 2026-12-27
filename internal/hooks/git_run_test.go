@@ -2229,3 +2229,23 @@ func TestPreCommitFixVerifyTriggeredByWorkflowRoundOrS5(t *testing.T) {
 		t.Fatalf("fix_verify_mode=off = %+v, want nil", fvOff)
 	}
 }
+
+func TestHasNonExemptStagedFilesGlobalModeZeroExempt(t *testing.T) {
+	projCfg, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatal(err)
+	}
+	projCfg.Mode = config.ModeProject
+	projCfg.Bar.ExemptReviewFiles = []string{"docs/nits/"}
+
+	if hasNonExemptStagedFiles([]string{"docs/nits/style.md"}, "", false, projCfg) {
+		t.Fatalf("Project Mode docs/nits/style.md should be exempt")
+	}
+
+	globalCfg := *projCfg
+	globalCfg.Mode = config.ModeGlobal
+	globalCfg.Bar.ExemptReviewFiles = []string{"docs/nits/"}
+	if !hasNonExemptStagedFiles([]string{"docs/nits/style.md"}, "", false, &globalCfg) {
+		t.Fatalf("Global Mode must treat zero staged paths as exempt even when Bar.ExemptReviewFiles is populated")
+	}
+}

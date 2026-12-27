@@ -397,16 +397,57 @@ func extractStewardkitBranchFlag(rawArgs []string) string {
 	return ""
 }
 
+func isWorkflowPolicyBasename(p string) bool {
+	base := p
+	if idx := strings.LastIndexAny(p, "/\\"); idx >= 0 {
+		base = p[idx+1:]
+	}
+	return strings.EqualFold(base, config.ConfigFilename) || strings.EqualFold(base, config.LocalConfigFilename)
+}
+
 func isWorkflowExemptRelPath(rel string, cfg *config.Config, caseInsensitive bool, platform string) bool {
-	if cfg == nil {
+	if cfg == nil || cfg.Mode != config.ModeProject {
 		return false
 	}
-	norm := normalizeConfigRelPath(strings.ReplaceAll(strings.TrimSpace(rel), `\`, "/"), platform)
+	raw := strings.TrimSpace(rel)
+	if raw == "" || strings.ContainsRune(raw, 0) {
+		return false
+	}
+	winPlat := isWinPlatform(platform)
+	if strings.HasPrefix(raw, "/") || (winPlat && (strings.HasPrefix(raw, "\\") || (len(raw) >= 2 && raw[1] == ':'))) {
+		return false
+	}
+	norm := normalizeConfigRelPath(raw, platform)
 	if norm == "" {
 		return false
 	}
+	for _, seg := range strings.Split(norm, "/") {
+		if seg == ".." {
+			return false
+		}
+	}
+	cleaned := path.Clean(norm)
+	cleaned = strings.TrimPrefix(cleaned, "./")
+	cleaned = strings.Trim(cleaned, "/")
+	if cleaned == "" || cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return false
+	}
+	if isWorkflowPolicyBasename(cleaned) {
+		return false
+	}
+	if winPlat {
+		ntfsNorm := normalizeWinNTFSRelSegments(cleaned)
+		for _, seg := range strings.Split(ntfsNorm, "/") {
+			if seg == ".." {
+				return false
+			}
+		}
+		if isWorkflowPolicyBasename(ntfsNorm) {
+			return false
+		}
+	}
 	for _, ex := range cfg.Bar.ExemptReviewFiles {
-		if pathMatchesProtectedEntry(norm, ex, caseInsensitive, platform) {
+		if pathMatchesProtectedEntry(cleaned, ex, caseInsensitive, platform) {
 			return true
 		}
 	}
@@ -903,10 +944,10 @@ func isGitMergeAbortOrContinue(args []string) bool {
 }
 
 // extractDirectMergeSourceRefs performs a pure O(N) static argv scan over
-// already-parsed mvdan.cc/sh/v3/syntax tokens to extract all positional source
-// refs for `git merge`, `git cherry-pick`, and `git rebase` (zero custom shell lexing).
-func extractDirectMergeSourceRefs(sub string, args []string) []string {
-	var refs []string
+// already-parsed mvdan.cc/sh/v3/syntax tokens to extract positional source refs
+// and `--onto` target refs for `git merge`, `git cherry-pick`, and `git rebase`
+// (zero custom shell lexing).
+func extractDirectMergeSourceRefs(sub string, args []string) (posRefs []string, ontoRefs []string) {
 	afterDoubleDash := false
 	for i := 0; i < len(args); i++ {
 		tok := strings.TrimSpace(args[i])
@@ -928,15 +969,24 @@ func extractDirectMergeSourceRefs(sub string, args []string) []string {
 					i++
 				}
 			case "rebase":
-				if tok == "--onto" || tok == "-s" || tok == "--strategy" || tok == "-X" || tok == "--strategy-option" || tok == "-x" || tok == "--exec" || tok == "--empty" || tok == "--whitespace" || tok == "-C" {
+				if tok == "--onto" {
+					if i+1 < len(args) {
+						i++
+						ontoRefs = append(ontoRefs, strings.TrimSpace(args[i]))
+					} else {
+						ontoRefs = append(ontoRefs, "")
+					}
+				} else if strings.HasPrefix(tok, "--onto=") {
+					ontoRefs = append(ontoRefs, strings.TrimSpace(strings.TrimPrefix(tok, "--onto=")))
+				} else if tok == "-s" || tok == "--strategy" || tok == "-X" || tok == "--strategy-option" || tok == "-x" || tok == "--exec" || tok == "--empty" || tok == "--whitespace" || tok == "-C" {
 					i++
 				}
 			}
 			continue
 		}
-		refs = append(refs, tok)
+		posRefs = append(posRefs, tok)
 	}
-	return refs
+	return posRefs, ontoRefs
 }
 
 func isDirectMergeCandidateCmd(sc parsedShellCmd) (subcmd string, ok bool) {
@@ -957,19 +1007,21 @@ func extractGitSwitchOrCheckoutTargetBranch(sub string, args []string) (target s
 	if sub != "switch" && sub != "checkout" {
 		return "", false
 	}
+	afterDoubleDash := false
 	var positionals []string
 	for i := 0; i < len(args); i++ {
 		tok := strings.TrimSpace(args[i])
 		if tok == "" {
 			continue
 		}
-		if tok == "--" {
+		if !afterDoubleDash && tok == "--" {
 			if sub == "checkout" {
 				return "", false
 			}
-			break
+			afterDoubleDash = true
+			continue
 		}
-		if tok != "-" && strings.HasPrefix(tok, "-") {
+		if !afterDoubleDash && tok != "-" && strings.HasPrefix(tok, "-") {
 			switch sub {
 			case "switch":
 				if tok == "-c" || tok == "-C" ||
@@ -1006,15 +1058,21 @@ func resolveDirectMergeCmdRefs(sc parsedShellCmd, targetsDefault bool, normDefau
 	if !ok {
 		return false, "", nil
 	}
-	posRefs := extractDirectMergeSourceRefs(sub, sc.gitArgs)
+	posRefs, ontoRefs := extractDirectMergeSourceRefs(sub, sc.gitArgs)
 	if sub == "rebase" && len(posRefs) == 2 {
 		if normDefault != "" && branchNamesEqual(bareBranchNameFromRef(posRefs[1], caseInsensitive), normDefault, caseInsensitive) {
+			if len(ontoRefs) > 0 {
+				return true, sub, ontoRefs
+			}
 			return true, sub, []string{posRefs[0]}
 		}
 		return false, "", nil
 	}
 	if !targetsDefault {
 		return false, "", nil
+	}
+	if sub == "rebase" && len(ontoRefs) > 0 {
+		return true, sub, ontoRefs
 	}
 	return true, sub, posRefs
 }

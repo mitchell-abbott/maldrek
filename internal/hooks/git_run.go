@@ -933,7 +933,10 @@ func hasNonExemptStagedFiles(stagedAll []string, repoSubpath string, caseInsensi
 		return false
 	}
 	relStaged := toRepoRelativePaths(stagedAll, repoSubpath, caseInsensitive)
-	normExempt := prescreens.NormalizeExemptPatterns(cfg.Bar.ExemptReviewFiles)
+	var normExempt []string
+	if cfg.Mode == config.ModeProject {
+		normExempt = prescreens.NormalizeExemptPatterns(cfg.Bar.ExemptReviewFiles)
+	}
 	for _, p := range relStaged {
 		if !prescreens.IsPathExempt(p, normExempt) {
 			return true

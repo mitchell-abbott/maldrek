@@ -4794,3 +4794,52 @@ func TestVerifyReceiptCrossBranchHeadAndTargetBranch(t *testing.T) {
 		}
 	}
 }
+
+func TestSweepReceiptBuildExemptPatternsGlobalModeZeroExempt(t *testing.T) {
+	ctx := context.Background()
+	projCfg, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatal(err)
+	}
+	projCfg.Mode = config.ModeProject
+	projCfg.Bar.ExemptReviewFiles = []string{"docs/nits/"}
+	if got := buildExemptPatterns(projCfg); len(got) == 0 {
+		t.Fatalf("Project Mode buildExemptPatterns returned empty, want normalized exempt patterns")
+	}
+
+	globalCfg := *projCfg
+	globalCfg.Mode = config.ModeGlobal
+	if got := buildExemptPatterns(&globalCfg); got != nil {
+		t.Fatalf("Global Mode buildExemptPatterns = %v, want nil", got)
+	}
+
+	exclCfg := *projCfg
+	exclCfg.Mode = config.ModeExcluded
+	if got := buildExemptPatterns(&exclCfg); got != nil {
+		t.Fatalf("Excluded Mode buildExemptPatterns = %v, want nil", got)
+	}
+
+	// Verify ComputeNonExemptTreeHash treats docs/nits/style.md as non-exempt in Global Mode
+	// and exempt (zeroChangeExit=true) in Project Mode.
+	repo := t.TempDir()
+	runGit(t, repo, "init", "-b", "main")
+	runGit(t, repo, "config", "user.email", "test@example.com")
+	runGit(t, repo, "config", "user.name", "Test")
+	writeTestFile(t, filepath.Join(repo, "app.go"), "package app\n")
+	runGit(t, repo, "add", "app.go")
+	runGit(t, repo, "commit", "-m", "base")
+	runGit(t, repo, "checkout", "-b", "feat/global-exempt")
+	writeTestFile(t, filepath.Join(repo, "docs", "nits", "style.md"), "# Style\n")
+	runGit(t, repo, "add", "docs/nits/style.md")
+	runGit(t, repo, "commit", "-m", "nit")
+	head := runGit(t, repo, "rev-parse", "HEAD")
+
+	_, projZero, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, projCfg)
+	if err != nil || !projZero {
+		t.Fatalf("Project Mode ComputeNonExemptTreeHash zeroChange = (%v, %v), want (true, nil)", projZero, err)
+	}
+	_, globalZero, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, &globalCfg)
+	if err != nil || globalZero {
+		t.Fatalf("Global Mode ComputeNonExemptTreeHash zeroChange = (%v, %v), want (false, nil)", globalZero, err)
+	}
+}

@@ -165,6 +165,11 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `BA2-13` | Keep | Incorrect docs (Medium) | Fixed | Self-contradictory `doctor` `workflow` check qualifier and missing outcomes — Fixed in `docs/configuration.md` and `docs/how-it-works.md` |
 | `BA2-14` | Keep | Incorrect docs (Medium) | Fixed | 5-Layer enforcement attribution cites only `docs/intent.md 1.30` — Updated to cite `1.30, 1.33` in `README.md` and `docs/how-it-works.md` |
 | `BA2-15` | Keep | Incorrect docs (Low) | Fixed | Internal tracker IDs and stale `12-key` comments leaked in non-test production Go comments — Cleaned across all 17 verified production Go sites in `guard_workflow.go`, `guard_subagent.go`, `sweepprep.go`, `workflow.go`, `workflow_store.go`, `spec.go`, `config/load.go`, and `tools/check-docs-parity/parity.go` |
+| `R13-K1` | Keep | Incorrect docs (Medium) | Fixed | `docs/how-it-works.md:235` updated to document `skills/validate.go`, `sync_metadata.go`, and `tailor_store.go` resolving effective floors via `ResolveEffectiveDomainFloor` honoring user `.domains.<domain>` overrides |
+| `R13-K2` | Keep | Incorrect docs (Low) | Fixed | `CHANGELOG.md:16` and `docs/how-it-works.md:243` updated to document `MarkWorkflowSweptClean` covering `S7` plus `S6` on `zeroChangeExit`, keeping non-zero `S6` a strict no-op and skipping foreign `--head` checks |
+| `R13-K3` | Keep | Bypassed safety rule (Medium) | Fixed | Fixed Defense #13 `git switch -- <default>` (`afterDoubleDash`) and `git rebase --onto` (`ontoRefs`) verification in `internal/hooks/guard_workflow.go` (`TestGuardDirectMergeChainedSwitchCheckoutAndTwoArgRebase`) |
+| `R13-K4` | Keep | Bug (Low) | Fixed | Hardened `isWorkflowExemptRelPath` (POSIX backslash, traversal, leading-slash, policy-basename, and `ModeProject` checks), `hasNonExemptStagedFiles`, and `buildExemptPatterns` Global Mode zero-exempt isolation (`TestWorkflowExemptPathIsolationPOSIXBackslashTraversalAndGlobalMode`, `TestHasNonExemptStagedFilesGlobalModeZeroExempt`, `TestSweepReceiptBuildExemptPatternsGlobalModeZeroExempt`) |
+| `R13-K5` | Keep | Incorrect docs (Low) | Fixed | Updated `internal/hooks/compact.go:294` Hard Ban #3 reminder to `skipped when workflow.independent_triage = false, light profile default` (`TestHooksCompactReminderHardeningRegressions`) |
 
 ## Completed Branches
 

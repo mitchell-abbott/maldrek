@@ -570,6 +570,22 @@ func TestHooksCompactReminderHardeningRegressions(t *testing.T) {
 			t.Fatalf("with cfg.UserConfigPath set = %v, want empty", gotLoaded)
 		}
 	})
+
+	t.Run("HardBan3ConfigDrivenTriageWording", func(t *testing.T) {
+		t.Parallel()
+		md := formatCompactReminderMarkdown(&CompactReminderResult{
+			Mode:              config.ModeProject,
+			Profile:           "strict",
+			OrchestrationMode: "subagents",
+		}, nil)
+		want := "skipped when `workflow.independent_triage = false`, `light` profile default"
+		if !strings.Contains(md, want) {
+			t.Errorf("compact reminder missing %q:\n%s", want, md)
+		}
+		if strings.Contains(md, "skipped in `light`") {
+			t.Errorf("compact reminder still contains stale 'skipped in `light`':\n%s", md)
+		}
+	})
 }
 
 func TestCompactReminderModelRoutingCoordinatorAndHarnessFilter(t *testing.T) {
