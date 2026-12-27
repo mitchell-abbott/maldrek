@@ -1296,6 +1296,16 @@ func AddWorkflowTask(ctx context.Context, repoRoot string, opts AddTaskOptions) 
 	}, nil
 }
 
+func latestS8EntryTimestamp(history []WorkflowTransitionEntry) (time.Time, bool) {
+	for i := len(history) - 1; i >= 0; i-- {
+		h := history[i]
+		if h.To == WorkflowPhaseS8 && h.From != WorkflowPhaseS8 {
+			return parseObservedSpawnTimestamp(h.Timestamp)
+		}
+	}
+	return time.Time{}, false
+}
+
 // RecordWorkflowTask records a task outcome (clean or failed).
 // Defense #6: for in_loop domain tasks, verifies SWEPT_CLEAN (or sweep_gate=off),
 // live tree hash, --agent-id, and fresh domain spawn after HEAD commit timestamp
@@ -1445,13 +1455,25 @@ func RecordWorkflowTask(ctx context.Context, repoRoot string, opts RecordTaskOpt
 					if spawnLogErr != nil {
 						return drifted, driftReason, warnings, spawnLogErr
 					}
+					s8EnteredAt, hasS8TS := latestS8EntryTimestamp(state.History)
+					wantDomain := strings.ToLower(strings.TrimSpace(task.Domain))
+					liveTreeHash := strings.TrimSpace(treeHash)
 					foundFresh := false
 					for i := len(entries) - 1; i >= 0; i-- {
 						ent := entries[i]
-						if strings.ToLower(strings.TrimSpace(ent.Domain)) != task.Domain {
+						if strings.ToLower(strings.TrimSpace(ent.Domain)) != wantDomain {
 							continue
 						}
-						if ent.TreeHash != "" && treeHash != "" && ent.TreeHash != treeHash {
+						entTreeHash := strings.TrimSpace(ent.TreeHash)
+						if entTreeHash != "" && liveTreeHash != "" {
+							if entTreeHash != liveTreeHash {
+								continue
+							}
+							foundFresh = true
+							break
+						}
+						entTS, ok := parseObservedSpawnTimestamp(ent.Timestamp)
+						if !hasS8TS || !ok || entTS.Before(s8EnteredAt) {
 							continue
 						}
 						foundFresh = true
@@ -1460,7 +1482,7 @@ func RecordWorkflowTask(ctx context.Context, repoRoot string, opts RecordTaskOpt
 					if !foundFresh {
 						return drifted, driftReason, warnings, newWorkflowError(
 							ErrCodeWorkflowSpawnRequired,
-							"in_loop task %q requires a matching %q spawn in spawn_log.json for the current tree hash",
+							"in_loop task %q requires a fresh matching %q spawn in spawn_log.json for the current S8 entry or tree hash",
 							prescreens.RedactSecretsInText(task.ID),
 							prescreens.RedactSecretsInText(task.Domain),
 						)

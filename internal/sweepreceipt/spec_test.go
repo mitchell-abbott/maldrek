@@ -2381,3 +2381,179 @@ func TestMultiHarnessTierMapIsolationArchitectSpec(t *testing.T) {
 		t.Fatalf("SaveBranchSpec(legacy empty harness + STEWARDKIT_HARNESS=claude) err = %v, want flagship/high rejection", err)
 	}
 }
+
+func TestMultiHarnessSpecIsolationAndProvenanceHardening(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	specMD := validArchitectSpecMarkdown("", "")
+	baseTS := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+
+	newTestCfg := func(t *testing.T) *config.Config {
+		t.Helper()
+		cfg, err := config.DefaultConfigForProfile("strict")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Specialists.ModelFloorEnforcement = "enforce"
+		cfg.Specialists.ArchitectProvenance = "enforce"
+		cfg.Specialists.TierMap = map[string]config.HarnessTierMap{
+			"antigravity": {
+				Standard: []string{"ag-arch-std (Medium)"},
+				Domains: map[string][]string{
+					"architect": {"ag-arch-std (Medium)"},
+				},
+			},
+			"claude": {
+				Standard: []string{"claude-std (Medium)"},
+				Flagship: []string{"claude-flag (High)"},
+			},
+		}
+		return cfg
+	}
+
+	t.Run("newest_empty_harness_stops_backward_scan_and_skips_invalid_ts", func(t *testing.T) {
+		t.Parallel()
+		entries := []ObservedSpawnEntry{
+			{Timestamp: baseTS.Format(time.RFC3339Nano), Domain: "architect", Harness: "antigravity"},
+			{Timestamp: baseTS.Add(time.Second).Format(time.RFC3339Nano), Domain: "architect", Harness: ""},
+			{Timestamp: "not-a-timestamp", Domain: "architect", Harness: "claude"},
+		}
+		if got := latestObservedArchitectHarness(entries, nil); got != "" {
+			t.Fatalf("latestObservedArchitectHarness = %q, want empty string (must stop at newest valid entry)", got)
+		}
+
+		repo, home, _ := initTestRepo(t, "strict", "subagents")
+		resolveOpts := config.ResolveOptions{HomeDir: home}
+		if err := RecordObservedSpawns(repo, config.ModeProject, entries, resolveOpts); err != nil {
+			t.Fatal(err)
+		}
+		if got := ResolveObservedArchitectHarness(repo, config.ModeProject, resolveOpts); got != "" {
+			t.Fatalf("ResolveObservedArchitectHarness = %q, want empty string", got)
+		}
+	})
+
+	t.Run("explicit_harness_and_env_override_stale_observed_spawns", func(t *testing.T) {
+		t.Parallel()
+		repo, home, cfg := initTestRepo(t, "strict", "subagents")
+		mhCfg := newTestCfg(t)
+		_ = cfg
+		resolveOpts := config.ResolveOptions{HomeDir: home}
+		if err := RecordObservedSpawns(repo, config.ModeProject, []ObservedSpawnEntry{
+			{
+				Timestamp:      baseTS.Format(time.RFC3339Nano),
+				Domain:         "architect",
+				Model:          "ag-arch-std (Medium)",
+				ResolvedTier:   config.ModelTierStandard,
+				ResolvedEffort: config.EffortMedium,
+				Harness:        "antigravity",
+			},
+		}, resolveOpts); err != nil {
+			t.Fatal(err)
+		}
+
+		// ResolveSpecHarnessScope: ModeExcluded returns "" (zero I/O); valid single env wins; empty/list/unknown falls back to observed.
+		if got := ResolveSpecHarnessScope(repo, config.ModeExcluded, config.ResolveOptions{HomeDir: home, Env: map[string]string{"STEWARDKIT_HARNESS": "claude"}}); got != "" {
+			t.Errorf("ResolveSpecHarnessScope(ModeExcluded) = %q, want empty", got)
+		}
+		if got := ResolveSpecHarnessScope(repo, config.ModeProject, config.ResolveOptions{HomeDir: home, Env: map[string]string{"STEWARDKIT_HARNESS": "claude"}}); got != "claude" {
+			t.Errorf("ResolveSpecHarnessScope(env=claude) = %q, want claude", got)
+		}
+		for _, fallbackEnv := range []string{"", "claude,antigravity", "unknown-harness"} {
+			if got := ResolveSpecHarnessScope(repo, config.ModeProject, config.ResolveOptions{HomeDir: home, Env: map[string]string{"STEWARDKIT_HARNESS": fallbackEnv}}); got != "antigravity" {
+				t.Errorf("ResolveSpecHarnessScope(env=%q) = %q, want fallback antigravity", fallbackEnv, got)
+			}
+		}
+
+		// SaveBranchSpec rejects standard/medium under explicit opts.Harness="claude" and under STEWARDKIT_HARNESS="claude".
+		for _, opts := range []SaveSpecOptions{
+			{ModelTier: config.ModelTierStandard, Effort: config.EffortMedium, Harness: "claude", ResolveOpts: resolveOpts},
+			{ModelTier: config.ModelTierStandard, Effort: config.EffortMedium, ResolveOpts: config.ResolveOptions{HomeDir: home, Env: map[string]string{"STEWARDKIT_HARNESS": "claude"}}},
+		} {
+			if _, err := SaveBranchSpec(ctx, repo, mhCfg, "feat/override-env", specMD, opts); err == nil || !strings.Contains(err.Error(), "below architect minimum floor") {
+				t.Errorf("SaveBranchSpec(%+v) err = %v, want below architect minimum floor", opts, err)
+			}
+		}
+
+		// verifyArchitectSpawnProvenance rejects qualifying stale antigravity spawn when active harness is claude.
+		loc, _, err := resolveStoreLocationForMode(repo, config.ModeProject, resolveOpts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := verifyArchitectSpawnProvenance(ctx, repo, loc, mhCfg, nil, SaveSpecOptions{
+			Harness:     "claude",
+			ResolveOpts: resolveOpts,
+		}); err == nil || !strings.Contains(err.Error(), "flagship/high") {
+			t.Fatalf("verifyArchitectSpawnProvenance(opts.Harness=claude) err = %v, want flagship/high error", err)
+		}
+	})
+
+	t.Run("no_cross_harness_fallthrough_from_failed_active_harness", func(t *testing.T) {
+		t.Parallel()
+		repo, home, _ := initTestRepo(t, "strict", "subagents")
+		mhCfg := newTestCfg(t)
+		resolveOpts := config.ResolveOptions{HomeDir: home}
+		// Older qualifying antigravity spawn followed by newer below-floor claude spawn.
+		if err := RecordObservedSpawns(repo, config.ModeProject, []ObservedSpawnEntry{
+			{
+				Timestamp:      baseTS.Format(time.RFC3339Nano),
+				Domain:         "architect",
+				Model:          "ag-arch-std (Medium)",
+				ResolvedTier:   config.ModelTierStandard,
+				ResolvedEffort: config.EffortMedium,
+				Harness:        "antigravity",
+			},
+			{
+				Timestamp:      baseTS.Add(time.Second).Format(time.RFC3339Nano),
+				Domain:         "architect",
+				Model:          "claude-std (Medium)",
+				ResolvedTier:   config.ModelTierStandard,
+				ResolvedEffort: config.EffortMedium,
+				Harness:        "claude",
+			},
+		}, resolveOpts); err != nil {
+			t.Fatal(err)
+		}
+		loc, _, err := resolveStoreLocationForMode(repo, config.ModeProject, resolveOpts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, opts := range []SaveSpecOptions{
+			{ResolveOpts: resolveOpts},
+			{Harness: "claude", ResolveOpts: resolveOpts},
+			{ResolveOpts: config.ResolveOptions{HomeDir: home, Env: map[string]string{"STEWARDKIT_HARNESS": "claude"}}},
+		} {
+			if _, err := verifyArchitectSpawnProvenance(ctx, repo, loc, mhCfg, nil, opts); err == nil || !strings.Contains(err.Error(), "flagship/high") {
+				t.Errorf("verifyArchitectSpawnProvenance(%+v) err = %v, want flagship/high rejection (no fallthrough to antigravity)", opts, err)
+			}
+		}
+	})
+
+	t.Run("legacy_empty_harness_inherits_opts_harness_without_env", func(t *testing.T) {
+		t.Parallel()
+		repo, home, _ := initTestRepo(t, "strict", "subagents")
+		mhCfg := newTestCfg(t)
+		resolveOpts := config.ResolveOptions{HomeDir: home}
+		if err := RecordObservedSpawns(repo, config.ModeProject, []ObservedSpawnEntry{
+			{
+				Timestamp:      baseTS.Format(time.RFC3339Nano),
+				Domain:         "architect",
+				Model:          "claude-std (Medium)",
+				ResolvedTier:   config.ModelTierStandard,
+				ResolvedEffort: config.EffortMedium,
+				Harness:        "",
+			},
+		}, resolveOpts); err != nil {
+			t.Fatal(err)
+		}
+		loc, _, err := resolveStoreLocationForMode(repo, config.ModeProject, resolveOpts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := verifyArchitectSpawnProvenance(ctx, repo, loc, mhCfg, nil, SaveSpecOptions{
+			Harness:     "claude",
+			ResolveOpts: resolveOpts,
+		}); err == nil || !strings.Contains(err.Error(), "flagship/high") {
+			t.Fatalf("verifyArchitectSpawnProvenance(legacy empty harness + opts.Harness=claude, nil env) err = %v, want flagship/high rejection", err)
+		}
+	})
+}

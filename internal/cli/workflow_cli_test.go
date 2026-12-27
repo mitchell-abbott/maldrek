@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mitchell-abbott/stewardkit/internal/config"
 	"github.com/mitchell-abbott/stewardkit/internal/doctor"
@@ -1182,7 +1183,21 @@ func TestSweepSyncOffMultiHarnessSpecAndS8BHelpCLI(t *testing.T) {
 			t.Fatalf("antigravity spec save standard/medium failed (%d): out=%s err=%s", code, out, errOut)
 		}
 
-		// Under claude, claude's flagship/medium floor rejects standard/medium on both save and validate.
+		// Seed a stale antigravity architect spawn newer than the saved spec so
+		// STEWARDKIT_HARNESS=claude must override spawn_log.json on both save and validate.
+		if err := sweepreceipt.RecordObservedSpawn(repo, config.ModeProject, sweepreceipt.ObservedSpawnEntry{
+			Timestamp:      time.Now().UTC().Add(time.Minute).Format(time.RFC3339Nano),
+			Domain:         "architect",
+			Harness:        "antigravity",
+			Model:          "gemini-pro-override (Medium)",
+			ResolvedTier:   "standard",
+			ResolvedEffort: "medium",
+		}, config.ResolveOptions{HomeDir: home}); err != nil {
+			t.Fatalf("RecordObservedSpawn(antigravity): %v", err)
+		}
+
+		// Under claude, claude's flagship/high floor rejects standard/medium on both save and validate
+		// even with the stale antigravity entry in spawn_log.json.
 		t.Setenv("STEWARDKIT_HARNESS", "claude")
 		code, out, _ = runCLIForWorkflowTest(t, "spec", "save", repo, "--home", home, "--file", specFile, "--model-tier", "standard", "--effort", "medium", "--json")
 		if code == 0 || !strings.Contains(out, "standard") {

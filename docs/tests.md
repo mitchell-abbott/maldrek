@@ -201,7 +201,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestWorkflowPlanBaseRetargetCLI`: Verifies `stewardkit workflow plan --base` retargets a non-delivered workflow's locked base ref, demotes swept states, resets downstream tasks, and rejects retargeting after delivery.
 - `TestSweepVerifyOmittedBaseRefRejectsLockedMismatchCLI`: Verifies `stewardkit sweep-verify` rejects a mismatched resolved base ref against the locked workflow base ref even when `--base` is omitted on the command line.
 - `TestSweepPrepZeroChangeSkipsFreezeAndSyncErrorReleasesFreezeCLI`: Verifies `stewardkit sweep-prep --freeze` skips freeze acquisition on exempt-only zero-change exits and releases any acquired freeze lockfile when workflow synchronization fails.
-- `TestSweepSyncOffMultiHarnessSpecAndS8BHelpCLI`: Verifies `sweep-stamp` and `sweep-verify` succeed without mutating or failing on stale mismatched-base workflow state when `workflow.state_machine` is off, `STEWARDKIT_HARNESS` scopes `spec save` and `spec validate` model-floor enforcement without cross-harness override leakage, and `workflow task remove --help` documents unconfirmed clean removal semantics.
+- `TestSweepSyncOffMultiHarnessSpecAndS8BHelpCLI`: Verifies `sweep-stamp` and `sweep-verify` succeed without mutating or failing on stale mismatched-base workflow state when `workflow.state_machine` is off, `STEWARDKIT_HARNESS` scopes `spec save` and `spec validate` model-floor enforcement (including overriding stale `spawn_log.json` entries from another harness) without cross-harness override leakage, and `workflow task remove --help` documents unconfirmed clean removal semantics.
 
 ### internal/config/config_test.go
 
@@ -817,6 +817,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestSpecComprehensivenessGates`: Verifies Architect Spec validation rejects unfilled placeholders outside code spans, enforces section structural anchors, requires verbatim Before/After or fenced diffs for protected files, and requires explicit policy glob naming in `Hard-Blocker & Trust-Boundary Check`.
 - `TestSpecExplicitnessGatesLinearPrecomputationParity`: Verifies linear precomputation in protected-file and policy-glob explicitness gates preserves exact pass and fail parity across case-sensitive and case-insensitive matching.
 - `TestMultiHarnessTierMapIsolationArchitectSpec`: Verifies `ValidateArchitectSpec`, `SaveBranchSpec`, `verifyArchitectSpawnProvenance`, and `ResolveObservedArchitectHarness` isolate per-domain `tier_map` overrides and fallback floor messages to the active observed or `STEWARDKIT_HARNESS` harness without cross-harness override leakage.
+- `TestMultiHarnessSpecIsolationAndProvenanceHardening`: Verifies `latestObservedArchitectHarness` stops at the newest valid-timestamp `architect` entry even when empty-harnessed while ignoring malformed timestamps, `SaveBranchSpec`, `verifyArchitectSpawnProvenance`, and `ResolveSpecHarnessScope` prioritize explicit harness overrides over stale observed spawns (with `ModeExcluded` returning empty and invalid env values falling back), provenance checks never fall through to older other-harness spawns, and legacy empty-harness entries inherit explicit `opts.Harness`.
 
 ### internal/sweepreceipt/workflow_test.go
 
@@ -841,6 +842,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestWorkflowS6ToS10UnderSweepGateOff`: Verifies transitioning from the checkpoint phase directly to delivery succeeds when `workflow.sweep_gate` is disabled (while still enforcing clean in-loop and post-loop tasks and denying non-empty diffs when sweep gating is enforced), matching sibling checkpoint-to-post-sweep transitions and next-step guidance.
 - `TestWorkflowAutomaticSyncNoOpWhenStateMachineOff`: Verifies `SyncWorkflowAfterSpecSave`, `MarkWorkflowSweptClean`, and `MarkWorkflowTriageFindings` return cleanly without mutating or failing on stale mismatched-base workflow files when `workflow.state_machine` is off (for both explicit and lazily loaded configuration).
 - `TestDescribeWorkflowPhaseS8BAccuracy`: Verifies `DescribeWorkflowPhase` for `S8B` reports unconfirmed clean task removal as allowed and removing owner-confirmed or non-clean tasks without override as forbidden.
+- `TestRecordWorkflowTaskS8UnfrozenSpawnFreshness`: Verifies `RecordWorkflowTask` rejects stale pre-`S8` unfrozen spawns, accepts fresh post-`S8` unfrozen spawns even across sibling `S8` self-transitions, fails closed on missing or unparseable timestamps or absent non-self `S8` history entries, and preserves exact tree-hash matching for frozen spawns.
 
 ### internal/templates/templates_test.go
 

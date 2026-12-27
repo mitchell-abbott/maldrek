@@ -2900,3 +2900,233 @@ func TestDescribeWorkflowPhaseS8BAccuracy(t *testing.T) {
 		t.Errorf("DescribeWorkflowPhase(S8B).ForbiddenActions = %v, want %q", status.ForbiddenActions, wantForbidden)
 	}
 }
+
+func TestRecordWorkflowTaskS8UnfrozenSpawnFreshness(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	setupS8 := func(t *testing.T, s8TS time.Time, includeS8Entry bool) (repo, home string, cfg *config.Config, treeHash string, opts WorkflowOptions) {
+		t.Helper()
+		repo, home, cfg = initTestRepo(t, "strict", "subagents")
+		writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc Run() int { return 1 }\n")
+		runGit(t, repo, "add", "app.go")
+		runGit(t, repo, "commit", "-m", "feat: s8")
+		headSHA := runGit(t, repo, "rev-parse", "HEAD")
+		var err error
+		treeHash, _, err = ComputeNonExemptTreeHash(ctx, repo, "main", headSHA, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hooksTrue := true
+		opts = WorkflowOptions{
+			BaseRef:                  "main",
+			HomeDir:                  home,
+			Config:                   cfg,
+			SubagentSpawnHooksActive: &hooksTrue,
+		}
+		tasks := []WorkflowTask{
+			{ID: "aud-1", Title: "Audit 1", Slot: TaskSlotInLoop, Domain: "auditor"},
+			{ID: "aud-2", Title: "Audit 2", Slot: TaskSlotInLoop, Domain: "auditor"},
+		}
+		if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{
+			WorkflowOptions: opts,
+			PlanMode:        PlanModeDetailed,
+			Tasks:           tasks,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ConfirmBranchWorkflowPlan(ctx, repo, ConfirmPlanOptions{WorkflowOptions: opts, OwnerApproved: true}); err != nil {
+			t.Fatal(err)
+		}
+		stRes, err := ReadBranchWorkflow(ctx, repo, opts, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stRes.State.Phase = WorkflowPhaseS8
+		stRes.State.CommitStatus = CommitStatusSweptClean
+		stRes.State.BoundHeadSHA = headSHA
+		stRes.State.BoundNonExemptTreeHash = treeHash
+		stRes.State.ImplementationLocked = true
+		if includeS8Entry {
+			stRes.State.History = append(stRes.State.History, WorkflowTransitionEntry{
+				From:      WorkflowPhaseS7,
+				To:        WorkflowPhaseS8,
+				Event:     "sweep_verify_ok",
+				Timestamp: s8TS.Format(time.RFC3339Nano),
+			})
+		} else {
+			// Leave only a self-transition (or no -> S8 entry at all).
+			stRes.State.History = []WorkflowTransitionEntry{{
+				From:      WorkflowPhaseS1,
+				To:        WorkflowPhaseS1,
+				Event:     "init",
+				Timestamp: s8TS.Format(time.RFC3339Nano),
+			}}
+		}
+		loc, _, err := resolveStoreLocationForMode(repo, cfg.Mode, config.ResolveOptions{HomeDir: home})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, resolvedBase, err := ensureWorkflowStore(loc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := writeWorkflowInRoot(resolvedBase, loc, stRes.BranchKey+".json", stRes.State); err != nil {
+			t.Fatal(err)
+		}
+		return repo, home, cfg, treeHash, opts
+	}
+
+	s8Time := time.Date(2026, 12, 27, 14, 0, 0, 0, time.UTC)
+
+	t.Run("stale_pre_s8_unfrozen_spawn_rejected", func(t *testing.T) {
+		t.Parallel()
+		repo, home, cfg, _, opts := setupS8(t, s8Time, true)
+		if err := RecordObservedSpawns(repo, cfg.Mode, []ObservedSpawnEntry{{
+			Timestamp: s8Time.Add(-time.Second).Format(time.RFC3339Nano),
+			Domain:    "auditor",
+			TreeHash:  "",
+		}}, config.ResolveOptions{HomeDir: home}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := RecordWorkflowTask(ctx, repo, RecordTaskOptions{
+			WorkflowOptions: opts,
+			TaskID:          "aud-1",
+			Status:          TaskStatusClean,
+			AgentID:         "aud-agent-1",
+			SeverityTally:   "0/0/0/0",
+		})
+		mustWorkflowErrorCode(t, err, ErrCodeWorkflowSpawnRequired)
+	})
+
+	t.Run("fresh_post_s8_unfrozen_spawn_survives_s8_self_transitions", func(t *testing.T) {
+		t.Parallel()
+		repo, home, cfg, _, opts := setupS8(t, s8Time, true)
+		workerSpawnTS := s8Time.Add(500 * time.Millisecond)
+		if err := RecordObservedSpawns(repo, cfg.Mode, []ObservedSpawnEntry{{
+			Timestamp: workerSpawnTS.Format(time.RFC3339Nano),
+			Domain:    "auditor",
+			TreeHash:  "",
+		}}, config.ResolveOptions{HomeDir: home}); err != nil {
+			t.Fatal(err)
+		}
+		// Sibling task records running & clean AFTER workerSpawnTS, appending S8 -> S8 self-transitions.
+		afterOpts := opts
+		afterOpts.Now = func() time.Time { return s8Time.Add(5 * time.Second) }
+		if _, err := RecordWorkflowTask(ctx, repo, RecordTaskOptions{
+			WorkflowOptions: afterOpts,
+			TaskID:          "aud-2",
+			Status:          TaskStatusRunning,
+			AgentID:         "aud-agent-2",
+		}); err != nil {
+			t.Fatalf("record aud-2 running: %v", err)
+		}
+		if _, err := RecordWorkflowTask(ctx, repo, RecordTaskOptions{
+			WorkflowOptions: afterOpts,
+			TaskID:          "aud-2",
+			Status:          TaskStatusClean,
+			AgentID:         "aud-agent-2",
+			SeverityTally:   "0/0/0/0",
+		}); err != nil {
+			t.Fatalf("record aud-2 clean: %v", err)
+		}
+		// Parallel aud-1 spawned right after S7->S8 (before S8->S8 self-transitions) must still pass.
+		if _, err := RecordWorkflowTask(ctx, repo, RecordTaskOptions{
+			WorkflowOptions: afterOpts,
+			TaskID:          "aud-1",
+			Status:          TaskStatusClean,
+			AgentID:         "aud-agent-1",
+			SeverityTally:   "0/0/0/0",
+		}); err != nil {
+			t.Fatalf("parallel aud-1 clean failed after S8->S8 self-transitions: %v", err)
+		}
+	})
+
+	t.Run("missing_malformed_timestamp_or_absent_s8_history_fails_closed", func(t *testing.T) {
+		t.Parallel()
+		// (a) Spawn with missing/malformed timestamp persisted directly in spawn_log.json.
+		repoA, homeA, cfgA, _, optsA := setupS8(t, s8Time, true)
+		locA, _, err := resolveStoreLocationForMode(repoA, cfgA.Mode, config.ResolveOptions{HomeDir: homeA})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rawBadLog, err := json.Marshal(observedSpawnLog{
+			SchemaVersion: CurrentSchemaVersion,
+			Entries: []ObservedSpawnEntry{
+				{Timestamp: "", Domain: "auditor", TreeHash: ""},
+				{Timestamp: "not-a-timestamp", Domain: "auditor", TreeHash: ""},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writeRawJSONToStore(locA, spawnLogFileName, "observed spawn log", rawBadLog); err != nil {
+			t.Fatal(err)
+		}
+		_, err = RecordWorkflowTask(ctx, repoA, RecordTaskOptions{
+			WorkflowOptions: optsA,
+			TaskID:          "aud-1",
+			Status:          TaskStatusClean,
+			AgentID:         "aud-agent-1",
+			SeverityTally:   "0/0/0/0",
+		})
+		mustWorkflowErrorCode(t, err, ErrCodeWorkflowSpawnRequired)
+
+		// (b) Workflow in S8 missing non-self -> S8 history entry.
+		repoB, homeB, cfgB, _, optsB := setupS8(t, s8Time, false)
+		if err := RecordObservedSpawns(repoB, cfgB.Mode, []ObservedSpawnEntry{{
+			Timestamp: s8Time.Add(time.Minute).Format(time.RFC3339Nano),
+			Domain:    "auditor",
+			TreeHash:  "",
+		}}, config.ResolveOptions{HomeDir: homeB}); err != nil {
+			t.Fatal(err)
+		}
+		_, err = RecordWorkflowTask(ctx, repoB, RecordTaskOptions{
+			WorkflowOptions: optsB,
+			TaskID:          "aud-1",
+			Status:          TaskStatusClean,
+			AgentID:         "aud-agent-1",
+			SeverityTally:   "0/0/0/0",
+		})
+		mustWorkflowErrorCode(t, err, ErrCodeWorkflowSpawnRequired)
+	})
+
+	t.Run("frozen_spawn_exact_tree_hash_match_and_mismatch", func(t *testing.T) {
+		t.Parallel()
+		repo, home, cfg, treeHash, opts := setupS8(t, s8Time, true)
+		// Mismatched TreeHash rejected even with fresh timestamp.
+		if err := RecordObservedSpawns(repo, cfg.Mode, []ObservedSpawnEntry{{
+			Timestamp: s8Time.Add(time.Second).Format(time.RFC3339Nano),
+			Domain:    "auditor",
+			TreeHash:  strings.Repeat("0", 64),
+		}}, config.ResolveOptions{HomeDir: home}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := RecordWorkflowTask(ctx, repo, RecordTaskOptions{
+			WorkflowOptions: opts,
+			TaskID:          "aud-1",
+			Status:          TaskStatusClean,
+			AgentID:         "aud-agent-1",
+			SeverityTally:   "0/0/0/0",
+		})
+		mustWorkflowErrorCode(t, err, ErrCodeWorkflowSpawnRequired)
+
+		// Exact matching TreeHash accepted.
+		if err := RecordObservedSpawns(repo, cfg.Mode, []ObservedSpawnEntry{{
+			Timestamp: s8Time.Add(2 * time.Second).Format(time.RFC3339Nano),
+			Domain:    "auditor",
+			TreeHash:  treeHash,
+		}}, config.ResolveOptions{HomeDir: home}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := RecordWorkflowTask(ctx, repo, RecordTaskOptions{
+			WorkflowOptions: opts,
+			TaskID:          "aud-1",
+			Status:          TaskStatusClean,
+			AgentID:         "aud-agent-1",
+			SeverityTally:   "0/0/0/0",
+		}); err != nil {
+			t.Fatalf("frozen matching TreeHash unexpectedly rejected: %v", err)
+		}
+	})
+}

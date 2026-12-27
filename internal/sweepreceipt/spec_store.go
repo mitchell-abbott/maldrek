@@ -305,15 +305,14 @@ func latestObservedArchitectHarness(entries []ObservedSpawnEntry, existing *Arch
 		if !strings.EqualFold(strings.TrimSpace(entry.Domain), "architect") {
 			continue
 		}
-		if hasExistingTS {
-			entryTS, ok := parseObservedSpawnTimestamp(entry.Timestamp)
-			if !ok || !entryTS.After(existingUpdatedAt) {
-				continue
-			}
+		entryTS, ok := parseObservedSpawnTimestamp(entry.Timestamp)
+		if !ok {
+			continue
 		}
-		if h := strings.ToLower(strings.TrimSpace(entry.Harness)); h != "" {
-			return h
+		if hasExistingTS && !entryTS.After(existingUpdatedAt) {
+			continue
 		}
+		return strings.ToLower(strings.TrimSpace(entry.Harness))
 	}
 	return ""
 }
@@ -330,6 +329,21 @@ func ResolveObservedArchitectHarness(repoRoot, mode string, resolveOpts config.R
 		return ""
 	}
 	return latestObservedArchitectHarness(entries, nil)
+}
+
+// ResolveSpecHarnessScope resolves the effective single-harness scope for
+// Architect Spec validation (read-only). Returns "" on ModeExcluded with zero
+// disk I/O; otherwise prefers explicit STEWARDKIT_HARNESS (validated via
+// harnesses.Lookup) and falls back to ResolveObservedArchitectHarness only
+// when no explicit single-harness override is active.
+func ResolveSpecHarnessScope(repoRoot, mode string, resolveOpts config.ResolveOptions) string {
+	if mode == config.ModeExcluded {
+		return ""
+	}
+	if explicit := resolveActiveHarnessScope("", resolveOpts.Env); explicit != "" {
+		return explicit
+	}
+	return ResolveObservedArchitectHarness(repoRoot, mode, resolveOpts)
 }
 
 func verifyArchitectSpawnProvenance(
@@ -355,12 +369,12 @@ func verifyArchitectSpawnProvenance(
 	if err != nil {
 		return nil, err
 	}
-	fallbackObs := strings.TrimSpace(opts.Harness)
-	if fallbackObs == "" {
-		fallbackObs = latestObservedArchitectHarness(entries, existing)
+	explicitHarness := resolveActiveHarnessScope(opts.Harness, opts.ResolveOpts.Env)
+	activeHarness := explicitHarness
+	if activeHarness == "" {
+		activeHarness = latestObservedArchitectHarness(entries, existing)
 	}
-	fallbackHarness := resolveActiveHarnessScope(fallbackObs, opts.ResolveOpts.Env)
-	effFloor := skills.ResolveEffectiveDomainFloor("architect", fallbackHarness, cfg)
+	effFloor := skills.ResolveEffectiveDomainFloor("architect", activeHarness, cfg)
 	minTier, minEffort := effFloor.EffectiveMinTier, effFloor.EffectiveMinEffort
 
 	hooksActive := true
@@ -420,8 +434,18 @@ func verifyArchitectSpawnProvenance(
 		resolvedTier := strings.ToLower(strings.TrimSpace(entry.ResolvedTier))
 		resolvedEffort := strings.ToLower(strings.TrimSpace(entry.ResolvedEffort))
 
+		// Isolate multi-harness spawns: when activeHarness is known, never fall
+		// through to an older spawn from a different harness, and evaluate legacy
+		// empty-harness entries under activeHarness (covering opts.Harness too).
+		normEntryHarness := strings.ToLower(strings.TrimSpace(entry.Harness))
+		if activeHarness != "" && normEntryHarness != "" && normEntryHarness != activeHarness {
+			continue
+		}
+		entryHarness := normEntryHarness
+		if entryHarness == "" {
+			entryHarness = activeHarness
+		}
 		// User-defined .domains.architect overrides are unconditionally authorized.
-		entryHarness := resolveActiveHarnessScope(entry.Harness, opts.ResolveOpts.Env)
 		entryFloor := skills.ResolveEffectiveDomainFloor("architect", entryHarness, cfg)
 		if entryFloor.EnforcementMode == "off" || entryFloor.IsAuthorizedModel(entry.Model) {
 			return nil, nil
@@ -552,7 +576,7 @@ func SaveBranchSpec(
 		return nil, err
 	}
 
-	specHarness := strings.TrimSpace(opts.Harness)
+	specHarness := resolveActiveHarnessScope(opts.Harness, opts.ResolveOpts.Env)
 	if specHarness == "" {
 		var peekExisting *ArchitectSpecMetadata
 		if meta, found, metaErr := readBranchSpecMetaFromLoc(loc, branch); metaErr == nil && found {

@@ -187,6 +187,8 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `L1-F2` | Keep | Bug | Fixed | Scoped tier_map model-floor resolution to the active observed or STEWARDKIT_HARNESS harness across sweep-stamp, sweep-verify, VerifyPreCommitFixVerify, spec save, spec validate, and verifyArchitectSpawnProvenance without cross-harness floor leakage. |
 | `L2-F1` | Keep | Bug | Fixed | Added immediate workflow.state_machine = off early exit to SyncWorkflowAfterSpecSave, MarkWorkflowSweptClean, MarkWorkflowTriageFindings, and CLI sweep-stamp/sweep-verify automatic workflow syncs so stale workflows or mismatched base refs never fail or mutate when disabled. |
 | `L2-F2` | Keep | Incorrect docs | Fixed | Aligned S8B task removal descriptions in workflow task remove --help, DescribeWorkflowPhase(S8B), and RemoveWorkflowTask doc comment with exact unconfirmed clean runtime enforcement. |
+| `SEC-R18-1` | Keep | Bypassed safety rule | Fixed | Hardened latestObservedArchitectHarness, added exported ResolveSpecHarnessScope, prioritized explicit opts.Harness/STEWARDKIT_HARNESS before stale spawn_log.json in SaveBranchSpec/verifyArchitectSpawnProvenance/spec validate, and isolated multi-harness provenance evaluation. |
+| `SEC-R18-2` | Keep | Bypassed safety rule | Fixed | Added pure in-memory latestS8EntryTimestamp helper and enforced fresh timestamp >= latest non-self S8 entry for unfrozen/empty-tree S8 spawns in RecordWorkflowTask while preserving exact TreeHash matching for frozen spawns. |
 
 ## Completed Branches
 
