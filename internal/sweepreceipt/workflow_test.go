@@ -3,6 +3,7 @@ package sweepreceipt
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -328,7 +329,7 @@ func TestWorkflowFullLifecycleAndAllDefenses(t *testing.T) {
 	if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: baseOpts, ToPhase: WorkflowPhaseS7}); err != nil {
 		t.Fatalf("S6 -> S7: %v", err)
 	}
-	if err := MarkWorkflowSweptClean(ctx, repo, cfg, curBranch, "main", head, treeHash, config.ResolveOptions{HomeDir: home}, nowFn); err != nil {
+	if err := MarkWorkflowSweptClean(ctx, repo, cfg, curBranch, "main", head, treeHash, false, config.ResolveOptions{HomeDir: home}, nowFn); err != nil {
 		t.Fatalf("MarkWorkflowSweptClean: %v", err)
 	}
 	st, err = ReadBranchWorkflow(ctx, repo, baseOpts, false)
@@ -830,7 +831,7 @@ func TestWorkflowTaskResetPlanConfirmLockingAndPreResolvedGit(t *testing.T) {
 	if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: r2Opts, ToPhase: WorkflowPhaseS7}); err != nil {
 		t.Fatal(err)
 	}
-	if err := MarkWorkflowSweptClean(ctx, repo, cfg, "feat/r2", "main", head, treeHash, resolveOpts, nowFn); err != nil {
+	if err := MarkWorkflowSweptClean(ctx, repo, cfg, "feat/r2", "main", head, treeHash, false, resolveOpts, nowFn); err != nil {
 		t.Fatal(err)
 	}
 	st, err = ReadBranchWorkflow(ctx, repo, r2Opts, false)
@@ -1028,7 +1029,7 @@ func TestWorkflowTriageArchitectTriggersAndTransitionGuards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := MarkWorkflowSweptClean(ctx, repo, d3Cfg, curBranch, "main", head, treeHash, config.ResolveOptions{HomeDir: home}, time.Now); err != nil {
+	if err := MarkWorkflowSweptClean(ctx, repo, d3Cfg, curBranch, "main", head, treeHash, false, config.ResolveOptions{HomeDir: home}, time.Now); err != nil {
 		t.Fatal(err)
 	}
 	recRes, err := RecordWorkflowTask(ctx, repo, RecordTaskOptions{
@@ -1220,7 +1221,7 @@ func TestWorkflowSweepCleanTriageTriggersAndBaseRefValidation(t *testing.T) {
 						}
 					}
 					// Transition legitimately from S7 to S8/S9/S10 first.
-					if err := MarkWorkflowSweptClean(ctx, repo, cfg, "feat/r2k1", "main", head, treeHash, resolveOpts, nowFn); err != nil {
+					if err := MarkWorkflowSweptClean(ctx, repo, cfg, "feat/r2k1", "main", head, treeHash, false, resolveOpts, nowFn); err != nil {
 						t.Fatal(err)
 					}
 					// Re-check branch name from git in case initTestRepo chose a different branch.
@@ -1229,7 +1230,7 @@ func TestWorkflowSweepCleanTriageTriggersAndBaseRefValidation(t *testing.T) {
 						t.Fatal(err)
 					}
 					if stTmp.State.Phase == WorkflowPhaseS7 {
-						if err := MarkWorkflowSweptClean(ctx, repo, cfg, stTmp.Branch, "main", head, treeHash, resolveOpts, nowFn); err != nil {
+						if err := MarkWorkflowSweptClean(ctx, repo, cfg, stTmp.Branch, "main", head, treeHash, false, resolveOpts, nowFn); err != nil {
 							t.Fatal(err)
 						}
 					}
@@ -1252,7 +1253,7 @@ func TestWorkflowSweepCleanTriageTriggersAndBaseRefValidation(t *testing.T) {
 				}
 
 				// Call MarkWorkflowSweptClean outside S7 — must be a strict no-op (zero writes, zero mutations).
-				if err := MarkWorkflowSweptClean(ctx, repo, cfg, before.Branch, "main", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", strings.Repeat("a", 64), resolveOpts, nowFn); err != nil {
+				if err := MarkWorkflowSweptClean(ctx, repo, cfg, before.Branch, "main", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", strings.Repeat("a", 64), false, resolveOpts, nowFn); err != nil {
 					t.Fatalf("MarkWorkflowSweptClean(%s) unexpected err: %v", phase, err)
 				}
 				rawAfter, err := os.ReadFile(before.WorkflowPath)
@@ -2238,7 +2239,7 @@ func TestWorkflowBaseRefAndSweepMarksFailClosedOnFatalGitError(t *testing.T) {
 	// branch is empty and resolveWorkflowBranch hits fatal git error (missing git in PATH).
 	if err := MarkWorkflowSweptClean(
 		context.Background(), repo, cfg, "", "main",
-		strings.Repeat("a", 40), strings.Repeat("1", 64),
+		strings.Repeat("a", 40), strings.Repeat("1", 64), false,
 		config.ResolveOptions{HomeDir: home}, nil,
 	); err == nil {
 		t.Fatalf("expected MarkWorkflowSweptClean to fail closed when git is missing from PATH")
@@ -2379,5 +2380,511 @@ func TestS7AToS4FromS9AndSweepGateOff(t *testing.T) {
 		t.Fatalf("S7 -> S7A -> S4 with sweep_gate=enforce and no triage stamp = nil, want error")
 	} else {
 		mustWorkflowErrorCode(t, verr, ErrCodeWorkflowTransitionDenied)
+	}
+}
+
+func TestReadBranchWorkflowRejectsMismatchedOrEmptyBasePreResolvedLiveGit(t *testing.T) {
+	ctx := context.Background()
+	repo, home, cfg := initTestRepo(t, "strict", "single-agent")
+	now := time.Now().UTC().Add(time.Minute)
+	nowFn := func() time.Time {
+		now = now.Add(time.Second)
+		return now
+	}
+	mainHead := runGit(t, repo, "rev-parse", "HEAD")
+	runGit(t, repo, "checkout", "-b", "release/next")
+	writeTestFile(t, filepath.Join(repo, "rel.go"), "package rel\nfunc Base() int { return 1 }\n")
+	runGit(t, repo, "add", "rel.go")
+	runGit(t, repo, "commit", "-m", "release base")
+	runGit(t, repo, "checkout", "-b", "feat/rolling")
+	writeTestFile(t, filepath.Join(repo, "feat.go"), "package rel\nfunc Feat() int { return 2 }\n")
+	runGit(t, repo, "add", "feat.go")
+	runGit(t, repo, "commit", "-m", "feat commit")
+	featHead := runGit(t, repo, "rev-parse", "HEAD")
+	relTree, _, err := ComputeNonExemptTreeHash(ctx, repo, "release/next", featHead, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mainTree, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", featHead, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if relTree == mainTree {
+		t.Fatalf("expected distinct tree hashes for release/next vs main")
+	}
+
+	opts := WorkflowOptions{BaseRef: "release/next", HomeDir: home, Config: cfg, Now: nowFn}
+	if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{WorkflowOptions: opts, PlanMode: PlanModeDetailed}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ConfirmBranchWorkflowPlan(ctx, repo, ConfirmPlanOptions{WorkflowOptions: opts, OwnerApproved: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS4}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS6}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS7}); err != nil {
+		t.Fatal(err)
+	}
+	if err := MarkWorkflowSweptClean(ctx, repo, cfg, "feat/rolling", "release/next", featHead, relTree, false, config.ResolveOptions{HomeDir: home}, nowFn); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name    string
+		preBase string
+	}{
+		{"mismatched_main_base", "main"},
+		{"empty_pre_base", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			readOpts := WorkflowOptions{
+				HomeDir: home,
+				Config:  cfg,
+				Now:     nowFn,
+				PreResolvedLiveGit: &PreResolvedWorkflowGit{
+					HeadSHA:           mainHead,
+					NonExemptTreeHash: mainTree,
+					ZeroChangeExit:    false,
+					BaseRef:           tc.preBase,
+				},
+			}
+			res, rerr := ReadBranchWorkflow(ctx, repo, readOpts, false)
+			if rerr != nil {
+				t.Fatalf("ReadBranchWorkflow(%s): %v", tc.name, rerr)
+			}
+			if res.State.Phase != WorkflowPhaseS10 || res.State.CommitStatus != CommitStatusDeliverable {
+				t.Fatalf("%s: expected S10 DELIVERABLE without false drift, got phase=%s status=%s warnings=%v", tc.name, res.State.Phase, res.State.CommitStatus, res.Warnings)
+			}
+			if len(res.Warnings) != 0 {
+				t.Fatalf("%s: unexpected drift warnings: %v", tc.name, res.Warnings)
+			}
+		})
+	}
+}
+
+func TestZeroChangeExitWorkflowProgressionAndMarkWorkflowSweptClean(t *testing.T) {
+	ctx := context.Background()
+	resolveFor := func(home string) config.ResolveOptions { return config.ResolveOptions{HomeDir: home} }
+
+	t.Run("s6_zero_change_exit_with_in_loop_routes_s8_and_resets_stale", func(t *testing.T) {
+		repo, home, cfg := initTestRepo(t, "strict", "single-agent")
+		now := time.Now().UTC().Add(time.Minute)
+		nowFn := func() time.Time { now = now.Add(time.Second); return now }
+		opts := WorkflowOptions{BaseRef: "main", HomeDir: home, Config: cfg, Now: nowFn}
+		head := runGit(t, repo, "rev-parse", "HEAD")
+		treeHash, zeroExit, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
+		if err != nil || !zeroExit {
+			t.Fatalf("expected zeroChangeExit=true, got %v err=%v", zeroExit, err)
+		}
+		if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{WorkflowOptions: opts, PlanMode: PlanModeDetailed}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ConfirmBranchWorkflowPlan(ctx, repo, ConfirmPlanOptions{WorkflowOptions: opts, OwnerApproved: true}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AddWorkflowTask(ctx, repo, AddTaskOptions{WorkflowOptions: opts, Task: WorkflowTask{ID: "aud-1", Title: "Audit", Slot: TaskSlotInLoop}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS4}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS6}); err != nil {
+			t.Fatal(err)
+		}
+		// Seed a stale failed state on aud-1 directly to verify reset on S6 zeroChangeExit.
+		st0, err := ReadBranchWorkflow(ctx, repo, opts, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st0.State.Tasks[0].Status = TaskStatusFailed
+		st0.State.Tasks[0].BoundTreeHash = strings.Repeat("a", 64)
+		raw, err := json.MarshalIndent(st0.State, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(st0.WorkflowPath, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// zeroChangeExit=false in S6 remains a strict no-op.
+		if err := MarkWorkflowSweptClean(ctx, repo, cfg, st0.Branch, "main", head, treeHash, false, resolveFor(home), nowFn); err != nil {
+			t.Fatal(err)
+		}
+		afterNoOp, err := ReadBranchWorkflow(ctx, repo, opts, false)
+		if err != nil || afterNoOp.State.Phase != WorkflowPhaseS6 {
+			t.Fatalf("expected S6 no-op for zeroChangeExit=false, got %+v err=%v", afterNoOp, err)
+		}
+		// zeroChangeExit=true in S6 resets stale in_loop task and transitions S6 -> S8.
+		if err := MarkWorkflowSweptClean(ctx, repo, cfg, st0.Branch, "main", head, treeHash, true, resolveFor(home), nowFn); err != nil {
+			t.Fatal(err)
+		}
+		after, err := ReadBranchWorkflow(ctx, repo, opts, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after.State.Phase != WorkflowPhaseS8 || !after.State.BoundZeroChangeExit || after.State.CommitStatus != CommitStatusSweptClean {
+			t.Fatalf("expected S8 SWEPT_CLEAN BoundZeroChangeExit=true, got %+v", after.State)
+		}
+		if after.State.Tasks[0].Status != TaskStatusPending || after.State.Tasks[0].BoundTreeHash != "" {
+			t.Fatalf("expected stale in_loop task reset to pending, got %+v", after.State.Tasks[0])
+		}
+		if len(after.Warnings) != 0 {
+			t.Fatalf("unexpected drift warnings after zeroChangeExit S6->S8: %v", after.Warnings)
+		}
+	})
+
+	t.Run("s6_zero_change_exit_with_post_loop_routes_s9", func(t *testing.T) {
+		repo, home, cfg := initTestRepo(t, "strict", "single-agent")
+		now := time.Now().UTC().Add(time.Minute)
+		nowFn := func() time.Time { now = now.Add(time.Second); return now }
+		opts := WorkflowOptions{BaseRef: "main", HomeDir: home, Config: cfg, Now: nowFn}
+		head := runGit(t, repo, "rev-parse", "HEAD")
+		treeHash, zeroExit, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
+		if err != nil || !zeroExit {
+			t.Fatalf("expected zeroChangeExit=true, got %v err=%v", zeroExit, err)
+		}
+		if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{WorkflowOptions: opts, PlanMode: PlanModeDetailed}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ConfirmBranchWorkflowPlan(ctx, repo, ConfirmPlanOptions{WorkflowOptions: opts, OwnerApproved: true}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AddWorkflowTask(ctx, repo, AddTaskOptions{WorkflowOptions: opts, Task: WorkflowTask{ID: "post-1", Title: "Post", Slot: TaskSlotPostLoop}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS4}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS6}); err != nil {
+			t.Fatal(err)
+		}
+		st0, err := ReadBranchWorkflow(ctx, repo, opts, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := MarkWorkflowSweptClean(ctx, repo, cfg, st0.Branch, "main", head, treeHash, true, resolveFor(home), nowFn); err != nil {
+			t.Fatal(err)
+		}
+		after, err := ReadBranchWorkflow(ctx, repo, opts, false)
+		if err != nil || after.State.Phase != WorkflowPhaseS9 || !after.State.BoundZeroChangeExit {
+			t.Fatalf("expected S9 BoundZeroChangeExit=true, got %+v err=%v", after.State, err)
+		}
+	})
+
+	t.Run("s7_zero_change_exit_preserves_bound_flag_without_drift", func(t *testing.T) {
+		repo, home, cfg := initTestRepo(t, "strict", "single-agent")
+		now := time.Now().UTC().Add(time.Minute)
+		nowFn := func() time.Time { now = now.Add(time.Second); return now }
+		opts := WorkflowOptions{BaseRef: "main", HomeDir: home, Config: cfg, Now: nowFn}
+		head := runGit(t, repo, "rev-parse", "HEAD")
+		treeHash, zeroExit, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
+		if err != nil || !zeroExit {
+			t.Fatalf("expected zeroChangeExit=true, got %v err=%v", zeroExit, err)
+		}
+		if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{WorkflowOptions: opts, PlanMode: PlanModeDetailed}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ConfirmBranchWorkflowPlan(ctx, repo, ConfirmPlanOptions{WorkflowOptions: opts, OwnerApproved: true}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS4}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS6}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS7}); err != nil {
+			t.Fatal(err)
+		}
+		st0, err := ReadBranchWorkflow(ctx, repo, opts, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := MarkWorkflowSweptClean(ctx, repo, cfg, st0.Branch, "main", head, treeHash, true, resolveFor(home), nowFn); err != nil {
+			t.Fatal(err)
+		}
+		after, err := ReadBranchWorkflow(ctx, repo, opts, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after.State.Phase != WorkflowPhaseS10 || !after.State.BoundZeroChangeExit || len(after.Warnings) != 0 {
+			t.Fatalf("expected S10 BoundZeroChangeExit=true with zero drift warnings, got %+v warnings=%v", after.State, after.Warnings)
+		}
+	})
+
+	t.Run("advance_s6_to_s9_zero_change_exit_and_sweep_gate_off", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			sweepGate   string
+			nonExempt   bool
+			wantAdvance bool
+		}{
+			{"zero_change_exit", "enforce", false, true},
+			{"sweep_gate_off", "off", true, true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				repo, home, cfg := initTestRepo(t, "strict", "single-agent")
+				cfg.Workflow.SweepGate = tc.sweepGate
+				now := time.Now().UTC().Add(time.Minute)
+				nowFn := func() time.Time { now = now.Add(time.Second); return now }
+				opts := WorkflowOptions{BaseRef: "main", HomeDir: home, Config: cfg, Now: nowFn}
+				if tc.nonExempt {
+					writeTestFile(t, filepath.Join(repo, "mod.go"), "package mod\nfunc M() int { return 1 }\n")
+					runGit(t, repo, "add", "mod.go")
+					runGit(t, repo, "commit", "-m", "feat: mod")
+				}
+				if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{WorkflowOptions: opts, PlanMode: PlanModeDetailed}); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := ConfirmBranchWorkflowPlan(ctx, repo, ConfirmPlanOptions{WorkflowOptions: opts, OwnerApproved: true}); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := AddWorkflowTask(ctx, repo, AddTaskOptions{WorkflowOptions: opts, Task: WorkflowTask{ID: "post-1", Title: "Post", Slot: TaskSlotPostLoop}}); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS4}); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS6}); err != nil {
+					t.Fatal(err)
+				}
+				// Seed stale post_loop task metadata to verify reset on S6 -> S9.
+				st0, err := ReadBranchWorkflow(ctx, repo, opts, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				st0.State.Tasks[0].Status = TaskStatusClean
+				st0.State.Tasks[0].BoundTreeHash = strings.Repeat("c", 64)
+				raw, err := json.MarshalIndent(st0.State, "", "  ")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(st0.WorkflowPath, raw, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				adv, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS9})
+				if err != nil {
+					t.Fatalf("AdvanceBranchWorkflow S6 -> S9 (%s): %v", tc.name, err)
+				}
+				if adv.State.Phase != WorkflowPhaseS9 || adv.State.CommitStatus != CommitStatusSweptClean {
+					t.Fatalf("expected S9 SWEPT_CLEAN, got %+v", adv.State)
+				}
+				if adv.State.Tasks[0].Status != TaskStatusPending || adv.State.Tasks[0].BoundTreeHash != "" {
+					t.Fatalf("expected stale post_loop task reset to pending, got %+v", adv.State.Tasks[0])
+				}
+			})
+		}
+	})
+
+	t.Run("advance_s6_to_s9_rejections", func(t *testing.T) {
+		// (1) Non-exempt diff with sweep_gate != off rejected.
+		repo, home, cfg := initTestRepo(t, "strict", "single-agent")
+		now := time.Now().UTC().Add(time.Minute)
+		nowFn := func() time.Time { now = now.Add(time.Second); return now }
+		opts := WorkflowOptions{BaseRef: "main", HomeDir: home, Config: cfg, Now: nowFn}
+		writeTestFile(t, filepath.Join(repo, "nonexempt.go"), "package ne\nfunc N() int { return 1 }\n")
+		runGit(t, repo, "add", "nonexempt.go")
+		runGit(t, repo, "commit", "-m", "feat: ne")
+		if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{WorkflowOptions: opts, PlanMode: PlanModeDetailed}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ConfirmBranchWorkflowPlan(ctx, repo, ConfirmPlanOptions{WorkflowOptions: opts, OwnerApproved: true}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS4}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS6}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS9}); err == nil {
+			t.Fatalf("expected S6 -> S9 rejected on non-exempt diff with sweep_gate=enforce")
+		} else {
+			mustWorkflowErrorCode(t, err, ErrCodeWorkflowTransitionDenied)
+		}
+
+		// (2) Pending or failed in_loop task rejected even under ZeroChangeExit.
+		for _, status := range []string{TaskStatusPending, TaskStatusFailed} {
+			st := &BranchWorkflowState{
+				Branch:        "feat/s6-s9-rej",
+				Phase:         WorkflowPhaseS6,
+				CommitStatus:  CommitStatusCommittedUnswept,
+				PlanMode:      PlanModeDetailed,
+				PlanConfirmed: true,
+				Tasks: []WorkflowTask{{
+					ID:     "aud-1",
+					Title:  "Audit",
+					Slot:   TaskSlotInLoop,
+					Status: status,
+				}},
+			}
+			if verr := ValidateWorkflowTransition(st, WorkflowPhaseS9, cfg, WorkflowTransitionContext{
+				LiveZeroChangeExit: true,
+				LiveHasCommit:      true,
+				LiveTreeHash:       strings.Repeat("d", 64),
+			}); verr == nil {
+				t.Fatalf("expected S6 -> S9 rejected with in_loop status=%s", status)
+			} else {
+				mustWorkflowErrorCode(t, verr, ErrCodeWorkflowTransitionDenied)
+			}
+		}
+	})
+
+	t.Run("advance_s6_to_s8_zero_change_exit", func(t *testing.T) {
+		repo, home, cfg := initTestRepo(t, "strict", "single-agent")
+		now := time.Now().UTC().Add(time.Minute)
+		nowFn := func() time.Time { now = now.Add(time.Second); return now }
+		opts := WorkflowOptions{BaseRef: "main", HomeDir: home, Config: cfg, Now: nowFn}
+		if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{WorkflowOptions: opts, PlanMode: PlanModeDetailed}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ConfirmBranchWorkflowPlan(ctx, repo, ConfirmPlanOptions{WorkflowOptions: opts, OwnerApproved: true}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AddWorkflowTask(ctx, repo, AddTaskOptions{WorkflowOptions: opts, Task: WorkflowTask{ID: "aud-1", Title: "Audit", Slot: TaskSlotInLoop}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS4}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS6}); err != nil {
+			t.Fatal(err)
+		}
+		adv, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS8})
+		if err != nil {
+			t.Fatalf("AdvanceBranchWorkflow S6 -> S8 (zeroChangeExit): %v", err)
+		}
+		if adv.State.Phase != WorkflowPhaseS8 || adv.State.CommitStatus != CommitStatusSweptClean || !adv.State.BoundZeroChangeExit {
+			t.Fatalf("expected S8 SWEPT_CLEAN BoundZeroChangeExit=true, got %+v", adv.State)
+		}
+	})
+}
+
+func TestWorkflowS6ToS8UnderSweepGateOffResetsStaleTasksAndBindsClean(t *testing.T) {
+	ctx := context.Background()
+	repo, home, cfg := initTestRepo(t, "strict", "single-agent")
+	cfg.Workflow.SweepGate = "off"
+	now := time.Now().UTC().Add(time.Minute)
+	nowFn := func() time.Time { now = now.Add(time.Second); return now }
+	opts := WorkflowOptions{BaseRef: "main", HomeDir: home, Config: cfg, Now: nowFn}
+
+	writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc One() int { return 1 }\n")
+	runGit(t, repo, "add", "app.go")
+	runGit(t, repo, "commit", "-m", "feat: one")
+
+	if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{WorkflowOptions: opts, PlanMode: PlanModeDetailed}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ConfirmBranchWorkflowPlan(ctx, repo, ConfirmPlanOptions{WorkflowOptions: opts, OwnerApproved: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AddWorkflowTask(ctx, repo, AddTaskOptions{WorkflowOptions: opts, Task: WorkflowTask{ID: "aud-1", Title: "Audit", Slot: TaskSlotInLoop}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS4}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS6}); err != nil {
+		t.Fatal(err)
+	}
+	st0, err := ReadBranchWorkflow(ctx, repo, opts, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st0.State.CommitStatus = CommitStatusCommittedUnswept
+	st0.State.Tasks[0].Status = TaskStatusFailed
+	st0.State.Tasks[0].BoundTreeHash = strings.Repeat("b", 64)
+	raw, err := json.MarshalIndent(st0.State, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(st0.WorkflowPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	advRes, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS8})
+	if err != nil {
+		t.Fatalf("S6 -> S8 under sweep_gate=off: %v", err)
+	}
+	if advRes.State.CommitStatus != CommitStatusSweptClean || advRes.State.BoundNonExemptTreeHash == "" {
+		t.Fatalf("expected SWEPT_CLEAN with bound tree hash, got %+v", advRes.State)
+	}
+	if advRes.State.Tasks[0].Status != TaskStatusPending || advRes.State.Tasks[0].BoundTreeHash != "" {
+		t.Fatalf("expected stale failed in_loop task reset, got %+v", advRes.State.Tasks[0])
+	}
+
+	// Subsequent non-exempt commit must trigger drift demotion back to S6.
+	writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc One() int { return 2 }\n")
+	runGit(t, repo, "add", "app.go")
+	runGit(t, repo, "commit", "-m", "feat: two")
+	drifted, err := ReadBranchWorkflow(ctx, repo, opts, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if drifted.State.Phase != WorkflowPhaseS6 || drifted.State.CommitStatus != CommitStatusCommittedUnswept {
+		t.Fatalf("expected drift demotion to S6/COMMITTED_UNSWEPT, got %+v warnings=%v", drifted.State, drifted.Warnings)
+	}
+}
+
+func TestWorkflowS8BToS6DriftReconciliationAndPersistence(t *testing.T) {
+	ctx := context.Background()
+	cfg, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stNoDrift := &BranchWorkflowState{
+		Branch:        "feat/s8b",
+		Phase:         WorkflowPhaseS8B,
+		CommitStatus:  CommitStatusSweptClean,
+		PlanMode:      PlanModeDetailed,
+		PlanConfirmed: true,
+	}
+	if verr := ValidateWorkflowTransition(stNoDrift, WorkflowPhaseS6, cfg, WorkflowTransitionContext{LiveGitDrifted: false}); verr == nil {
+		t.Fatalf("expected S8B -> S6 without drift to fail closed")
+	} else {
+		mustWorkflowErrorCode(t, verr, ErrCodeWorkflowTransitionDenied)
+	}
+	if verr := ValidateWorkflowTransition(stNoDrift, WorkflowPhaseS6, cfg, WorkflowTransitionContext{LiveGitDrifted: true}); verr != nil {
+		t.Fatalf("expected S8B -> S6 with drift to succeed, got %v", verr)
+	}
+
+	repo, home, rCfg := initTestRepo(t, "strict", "single-agent")
+	rCfg.Workflow.SweepGate = "off"
+	now := time.Now().UTC().Add(time.Minute)
+	nowFn := func() time.Time { now = now.Add(time.Second); return now }
+	opts := WorkflowOptions{BaseRef: "main", HomeDir: home, Config: rCfg, Now: nowFn}
+	writeTestFile(t, filepath.Join(repo, "mod.go"), "package mod\nfunc V() int { return 1 }\n")
+	runGit(t, repo, "add", "mod.go")
+	runGit(t, repo, "commit", "-m", "feat: v1")
+	if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{WorkflowOptions: opts, PlanMode: PlanModeDetailed}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ConfirmBranchWorkflowPlan(ctx, repo, ConfirmPlanOptions{WorkflowOptions: opts, OwnerApproved: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS4}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS6}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS8}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS8B}); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(repo, "mod.go"), "package mod\nfunc V() int { return 2 }\n")
+	runGit(t, repo, "add", "mod.go")
+	runGit(t, repo, "commit", "-m", "feat: drift")
+	adv, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS6, Reason: "drift"})
+	if err != nil {
+		t.Fatalf("AdvanceBranchWorkflow S8B -> S6 on live drift: %v", err)
+	}
+	if adv.State.Phase != WorkflowPhaseS6 || adv.State.CommitStatus != CommitStatusCommittedUnswept {
+		t.Fatalf("expected persisted S6/COMMITTED_UNSWEPT, got %+v", adv.State)
 	}
 }

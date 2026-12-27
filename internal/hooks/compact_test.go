@@ -2225,3 +2225,128 @@ func TestCompactReminderTwoPassANSIBiDiSecretRedaction(t *testing.T) {
 		t.Errorf("formatCompactReminderMarkdownWithSpecWarning leaked ANSI/BiDi-split secret:\n%s", out)
 	}
 }
+
+func TestCompactReminderLockedBaseRefAndUnresolvableFallback(t *testing.T) {
+	ctx := context.Background()
+	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+	runGit := func(args ...string) string {
+		t.Helper()
+		return runTestGit(t, repo, args...)
+	}
+	runGit("checkout", "-b", "release/next")
+	writeTestFile(t, filepath.Join(repo, "rel.go"), "package rel\n", 0o644)
+	runGit("add", "rel.go")
+	runGit("commit", "-m", "release base")
+	runGit("checkout", "-b", "feat/compact-locked")
+	writeTestFile(t, filepath.Join(repo, "feat.go"), "package rel\nfunc F() int { return 1 }\n", 0o644)
+	runGit("add", "feat.go")
+	runGit("commit", "-m", "feat commit")
+	headSHA := runGit("rev-parse", "HEAD")
+
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	treeHash, _, err := sweepreceipt.ComputeNonExemptTreeHash(ctx, repo, "release/next", headSHA, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sweepreceipt.RecordPendingReceipt(
+		repo,
+		"release/next",
+		headSHA,
+		treeHash,
+		false,
+		[]string{sweepreceipt.PassCodeReview, sweepreceipt.PassTriage},
+		cfg,
+		config.ResolveOptions{HomeDir: home, Env: env},
+	); err != nil {
+		t.Fatalf("RecordPendingReceipt: %v", err)
+	}
+	// Stamp required passes so VerifyReceipt returns OK against release/next.
+	for _, pass := range []string{sweepreceipt.PassCodeReview, sweepreceipt.PassTriage} {
+		if _, err := sweepreceipt.StampPass(ctx, repo, sweepreceipt.StampOptions{
+			Pass:        pass,
+			BaseRef:     "release/next",
+			Findings:    0,
+			AgentID:     "agent-" + pass,
+			LoadedSkill: "steward-sweep",
+			HomeDir:     home,
+			Config:      cfg,
+			Env:         env,
+		}); err != nil {
+			t.Fatalf("StampPass(%s): %v", pass, err)
+		}
+	}
+	now := time.Now().UTC()
+	nowFn := func() time.Time { now = now.Add(time.Second); return now }
+	wfOpts := sweepreceipt.WorkflowOptions{Branch: "feat/compact-locked", BaseRef: "release/next", HomeDir: home, Config: cfg, Env: env, Now: nowFn}
+	if _, err := sweepreceipt.InitBranchWorkflow(ctx, repo, sweepreceipt.InitWorkflowOptions{WorkflowOptions: wfOpts, PlanMode: sweepreceipt.PlanModeDetailed}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sweepreceipt.ConfirmBranchWorkflowPlan(ctx, repo, sweepreceipt.ConfirmPlanOptions{WorkflowOptions: wfOpts, OwnerApproved: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sweepreceipt.AddWorkflowTask(ctx, repo, sweepreceipt.AddTaskOptions{WorkflowOptions: wfOpts, Task: sweepreceipt.WorkflowTask{ID: "aud-1", Title: "Audit", Slot: sweepreceipt.TaskSlotInLoop}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{WorkflowOptions: wfOpts, ToPhase: sweepreceipt.WorkflowPhaseS4}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{WorkflowOptions: wfOpts, ToPhase: sweepreceipt.WorkflowPhaseS6}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{WorkflowOptions: wfOpts, ToPhase: sweepreceipt.WorkflowPhaseS7}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sweepreceipt.MarkWorkflowSweptClean(ctx, repo, cfg, "feat/compact-locked", "release/next", headSHA, treeHash, false, config.ResolveOptions{HomeDir: home, Env: env}, nowFn); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+		Event:   GuardEventSessionStart,
+		Format:  HookFormatAntigravity,
+		HomeDir: home,
+		Env:     env,
+	})
+	if err != nil {
+		t.Fatalf("BuildCompactReminder: %v", err)
+	}
+	if res.ReceiptStatus != ReceiptStatusVerified {
+		t.Errorf("ReceiptStatus = %q, want %q against locked release/next", res.ReceiptStatus, ReceiptStatusVerified)
+	}
+	if res.Workflow == nil || res.Workflow.Phase != sweepreceipt.WorkflowPhaseS8 || res.Workflow.CommitStatus != sweepreceipt.CommitStatusSweptClean {
+		t.Fatalf("Workflow = %+v, want S8/SWEPT_CLEAN without false drift", res.Workflow)
+	}
+
+	// Unresolvable locked state.BaseRef falls back cleanly without failing BuildCompactReminder.
+	wfDir, err := sweepreceipt.ResolveWorkflowStoreDir(repo, config.ResolveOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	branchKey, err := sweepreceipt.SpecBranchKey("feat/compact-locked")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wfPath := filepath.Join(wfDir, branchKey+".json")
+	raw, err := os.ReadFile(wfPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := strings.Replace(string(raw), `"release/next"`, `"refs/heads/deleted-base"`, 1)
+	if err := os.WriteFile(wfPath, []byte(updated), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resFallback, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+		Event:   GuardEventSessionStart,
+		Format:  HookFormatAntigravity,
+		HomeDir: home,
+		Env:     env,
+	})
+	if err != nil {
+		t.Fatalf("BuildCompactReminder fallback on unresolvable base: %v", err)
+	}
+	if !resFallback.OK {
+		t.Fatalf("expected OK=true on unresolvable locked base fallback, got %+v", resFallback)
+	}
+}

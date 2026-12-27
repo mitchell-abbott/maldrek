@@ -2285,3 +2285,83 @@ func TestResolveEffectiveDomainFloorAndModelFloorEnforcement(t *testing.T) {
 		t.Fatalf("security-audit missing from ListBlueprints")
 	})
 }
+
+func TestResolveEffectiveDomainFloorPreservesOverrideWhenEnforcementOff(t *testing.T) {
+	t.Parallel()
+	cfg, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Specialists.ModelFloorEnforcement = "off"
+	cfg.Specialists.TierMap = map[string]config.HarnessTierMap{
+		"claude": {
+			Standard: []string{"claude-sonnet-4"},
+			Domains: map[string][]string{
+				"security-audit": {"claude-sonnet-4"},
+			},
+		},
+	}
+	floor := ResolveEffectiveDomainFloor("security-audit", "claude", cfg)
+	if floor.EnforcementMode != "off" {
+		t.Fatalf("EnforcementMode = %q, want off", floor.EnforcementMode)
+	}
+	if !floor.UserDomainOverride || floor.EffectiveMinTier != "standard" || !floor.IsAuthorizedModel("claude-sonnet-4") {
+		t.Fatalf("expected user domain override preserved under off enforcement, got %+v", floor)
+	}
+}
+
+func TestListBlueprintsUsesEffectiveDomainFloorAndHarnessFilter(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/bp\n\ngo 1.26.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".stewardkit.toml"), []byte("[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	localTOML := `[stewardkit.specialists.tier_map.claude]
+standard = ["claude-sonnet-4"]
+[stewardkit.specialists.tier_map.claude.domains]
+security-audit = ["claude-sonnet-4"]
+[stewardkit.specialists.tier_map.codex]
+flagship = ["codex-pro"]
+`
+	if err := os.WriteFile(filepath.Join(repo, ".stewardkit.local.toml"), []byte(localTOML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	resClaude, err := ListBlueprints(context.Background(), ListBlueprintsOptions{
+		RepoRoot:  repo,
+		HomeDir:   home,
+		Env:       map[string]string{},
+		Harnesses: []string{"claude"},
+	})
+	if err != nil {
+		t.Fatalf("ListBlueprints(claude): %v", err)
+	}
+	resCodex, err := ListBlueprints(context.Background(), ListBlueprintsOptions{
+		RepoRoot:  repo,
+		HomeDir:   home,
+		Env:       map[string]string{},
+		Harnesses: []string{"codex"},
+	})
+	if err != nil {
+		t.Fatalf("ListBlueprints(codex): %v", err)
+	}
+	findSec := func(entries []BlueprintStatusEntry) BlueprintStatusEntry {
+		for _, e := range entries {
+			if e.Domain == "security-audit" {
+				return e
+			}
+		}
+		t.Fatalf("security-audit missing from ListBlueprints")
+		return BlueprintStatusEntry{}
+	}
+	if got := findSec(resClaude.Blueprints); got.MinModelTier != "standard" {
+		t.Errorf("claude-filtered security-audit MinModelTier = %q, want standard", got.MinModelTier)
+	}
+	if got := findSec(resCodex.Blueprints); got.MinModelTier != "flagship" {
+		t.Errorf("codex-filtered security-audit MinModelTier = %q, want flagship", got.MinModelTier)
+	}
+}

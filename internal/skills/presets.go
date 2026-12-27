@@ -191,7 +191,7 @@ func ResolveEffectiveDomainFloor(domain, harness string, cfg *config.Config) Eff
 		return out
 	}
 	out.EnforcementMode = resolveModelFloorEnforcement(cfg)
-	if out.EnforcementMode == "off" || len(cfg.Specialists.TierMap) == 0 {
+	if len(cfg.Specialists.TierMap) == 0 {
 		return out
 	}
 
@@ -1331,7 +1331,13 @@ func ListBlueprints(ctx context.Context, opts ListBlueprintsOptions) (Blueprints
 		recTier := bp.RecommendedModelTier
 		recEffort := bp.RecommendedEffort
 		recSrc := "blueprint"
-		floor := ResolveEffectiveDomainFloor(dom, "", cfg)
+		floorCfg := cfg
+		if cfg != nil && len(opts.Harnesses) > 0 {
+			cp := *cfg
+			cp.Specialists.TierMap = FilterTierMapForHarnesses(cfg.Specialists.TierMap, opts.Harnesses)
+			floorCfg = &cp
+		}
+		floor := ResolveEffectiveDomainFloor(dom, "", floorCfg)
 		if info.status == "repo" || info.status == "installed" || info.status == "cache" {
 			if config.IsValidModelTier(info.boundTier) &&
 				(floor.EnforcementMode != "enforce" || config.ModelTierMeetsFloor(info.boundTier, floor.EffectiveMinTier)) {
@@ -1354,8 +1360,8 @@ func ListBlueprints(ctx context.Context, opts ListBlueprintsOptions) (Blueprints
 			RecommendedModelTier: recTier,
 			RecommendedEffort:    recEffort,
 			RecommendationSource: recSrc,
-			MinModelTier:         bp.MinModelTier,
-			MinEffort:            bp.MinEffort,
+			MinModelTier:         floor.EffectiveMinTier,
+			MinEffort:            floor.EffectiveMinEffort,
 			Status:               info.status,
 			BoundPath:            info.boundPath,
 			StatusReason:         info.reason,

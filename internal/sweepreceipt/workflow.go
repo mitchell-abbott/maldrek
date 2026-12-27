@@ -214,6 +214,7 @@ var (
 		WorkflowPhaseS6: {
 			WorkflowPhaseS7:  true,
 			WorkflowPhaseS8:  true,
+			WorkflowPhaseS9:  true,
 			WorkflowPhaseS10: true,
 		},
 		WorkflowPhaseS7: {
@@ -238,6 +239,7 @@ var (
 			WorkflowPhaseS10: true,
 		},
 		WorkflowPhaseS8B: {
+			WorkflowPhaseS6:  true,
 			WorkflowPhaseS8:  true,
 			WorkflowPhaseS9:  true,
 			WorkflowPhaseS10: true,
@@ -1581,7 +1583,10 @@ func nextRequiredStepForState(state *BranchWorkflowState, cfg *config.Config) st
 		return "Stage explicit fix paths ('git add -- <paths>'), run 'stewardkit sweep-prep --pre-commit', independent fix-verify triage, and 'stewardkit sweep-stamp --pass fix-verify --pre-commit', then advance to S6."
 	case WorkflowPhaseS6:
 		if wf.SweepGate == "off" {
-			return "Commit checkpoint and advance to S8 (sweep_gate=off)."
+			return "Commit checkpoint and advance to S8 (or S9/S10 if no pending tasks) (sweep_gate=off)."
+		}
+		if state.BoundZeroChangeExit {
+			return "Run 'stewardkit sweep-verify' (or advance S6 -> S8/S9/S10) to clear zero-change exit."
 		}
 		return "Commit checkpoint and run 'stewardkit workflow advance --to S7' for frozen sweep."
 	case WorkflowPhaseS7:
@@ -1877,11 +1882,22 @@ func ValidateWorkflowTransition(
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S6 -> S10 requires all post_loop tasks to be clean")
 		}
 	case WorkflowPhaseS6 + "->" + WorkflowPhaseS8:
-		if wf.SweepGate != "off" {
-			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S6 -> S8 requires workflow.sweep_gate=off; transition S6 -> S7 for frozen sweep")
+		if wf.SweepGate != "off" && !tctx.LiveZeroChangeExit {
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S6 -> S8 requires workflow.sweep_gate=off or live zero-change exit; transition S6 -> S7 for frozen sweep")
+		}
+	case WorkflowPhaseS6 + "->" + WorkflowPhaseS9:
+		if wf.SweepGate != "off" && !tctx.LiveZeroChangeExit {
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S6 -> S9 requires workflow.sweep_gate=off or live zero-change exit; transition S6 -> S7 for frozen sweep")
+		}
+		if hasFailedInLoopTask(state.Tasks) {
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S6 -> S9 blocked: an in_loop task failed")
+		}
+		if !allInLoopTasksCleanForTree(state.Tasks, tctx.LiveTreeHash, tctx.LiveHasCommit) {
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S6 -> S9 requires all in_loop tasks to be clean for the live tree hash")
 		}
 	case WorkflowPhaseS7 + "->" + WorkflowPhaseS6,
 		WorkflowPhaseS8 + "->" + WorkflowPhaseS6,
+		WorkflowPhaseS8B + "->" + WorkflowPhaseS6,
 		WorkflowPhaseS9 + "->" + WorkflowPhaseS6,
 		WorkflowPhaseS10 + "->" + WorkflowPhaseS6:
 		if !tctx.LiveGitDrifted {
@@ -1903,7 +1919,7 @@ func ValidateWorkflowTransition(
 			}
 		}
 	case WorkflowPhaseS7A + "->" + WorkflowPhaseS4:
-		// Deterministic S7A -> S7B escalation check (D1-D3).
+		// Deterministic S7A -> S7B escalation check.
 		if req, trigReason := EvaluateDeterministicS7ATrigger(state, tctx.ReceiptEvidence, tctx.Reason, tctx.ArchitectRequired, cfg); req {
 			return newWorkflowError(
 				ErrCodeWorkflowArchitectRequired,
@@ -1911,7 +1927,7 @@ func ValidateWorkflowTransition(
 				sanitizeSpecInline(trigReason),
 			)
 		}
-		// D5: require triage stamp when entering S7A from S7 (or unknown origin) under independent_triage=true, state_machine=enforce, and sweep_gate != off.
+		// Require triage stamp when entering S7A from S7 (or unknown origin) under independent_triage=true, state_machine=enforce, and sweep_gate != off.
 		if wf.IndependentTriage && wf.StateMachine == "enforce" && wf.SweepGate != "off" {
 			origin := ""
 			for i := len(state.History) - 1; i >= 0; i-- {
@@ -2064,7 +2080,7 @@ func applyWorkflowTransition(
 		state.BoundHeadSHA = headSHA
 		state.BoundNonExemptTreeHash = treeHash
 		state.BoundZeroChangeExit = zeroChangeExit
-		if from == WorkflowPhaseS7 || from == WorkflowPhaseS8 || from == WorkflowPhaseS9 || from == WorkflowPhaseS10 {
+		if from == WorkflowPhaseS7 || from == WorkflowPhaseS8 || from == WorkflowPhaseS8B || from == WorkflowPhaseS9 || from == WorkflowPhaseS10 {
 			state.CommitStatus = CommitStatusCommittedUnswept
 		}
 	case WorkflowPhaseS7:
@@ -2073,7 +2089,7 @@ func applyWorkflowTransition(
 		state.BoundHeadSHA = headSHA
 		state.BoundNonExemptTreeHash = treeHash
 		state.BoundZeroChangeExit = zeroChangeExit
-		// K3: on S6 -> S7, reset stale clean AND failed in_loop tasks from prior trees for fresh S8 verification.
+		// On S6 -> S7, reset stale clean AND failed in_loop tasks from prior trees for fresh S8 verification.
 		resetStaleInLoopTasks(state.Tasks, treeHash, true)
 		if from == WorkflowPhaseS6 {
 			resetPostLoopTasks(state.Tasks)
@@ -2081,7 +2097,7 @@ func applyWorkflowTransition(
 	case WorkflowPhaseS7A:
 		state.ImplementationLocked = true
 		state.CommitStatus = CommitStatusCommittedUnswept
-		// K3: reset stale clean in_loop tasks while preserving failed tasks (Defense #1).
+		// Reset stale clean in_loop tasks while preserving failed tasks (Defense #1).
 		resetStaleInLoopTasks(state.Tasks, treeHash, false)
 		if architectRequired || (wf.TriageArchitectTrigger == "auto" && cfg.EffectiveArchitectHandoff() != "off" && isBoundaryArchitectTrigger(reason)) {
 			state.ArchitectRequired = true
@@ -2107,15 +2123,17 @@ func applyWorkflowTransition(
 		if state.RequiredSpecRevision < nextRev {
 			state.RequiredSpecRevision = nextRev
 		}
-	case WorkflowPhaseS8:
+	case WorkflowPhaseS8, WorkflowPhaseS9:
 		state.ImplementationLocked = true
-		if wf.SweepGate == "off" && state.CommitStatus == CommitStatusUncommitted {
+		if from == WorkflowPhaseS6 && (wf.SweepGate == "off" || zeroChangeExit) {
 			state.CommitStatus = CommitStatusSweptClean
 			state.BoundHeadSHA = headSHA
 			state.BoundNonExemptTreeHash = treeHash
 			state.BoundZeroChangeExit = zeroChangeExit
+			resetStaleInLoopTasks(state.Tasks, treeHash, true)
+			resetPostLoopTasks(state.Tasks)
 		}
-	case WorkflowPhaseS8B, WorkflowPhaseS9:
+	case WorkflowPhaseS8B:
 		state.ImplementationLocked = true
 	case WorkflowPhaseS10:
 		state.ImplementationLocked = true

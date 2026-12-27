@@ -566,7 +566,7 @@ func InitBranchWorkflow(ctx context.Context, repoRoot string, opts InitWorkflowO
 		initWarnings = append(initWarnings, fmt.Sprintf("branch %q does not yet exist in refs/heads/; live git verification will bind once created", sanitizeSpecInline(branch)))
 	}
 
-	// D4: Seed LastSpecRevision from persisted branch Architect spec metadata.
+	// Seed LastSpecRevision from persisted branch Architect spec metadata.
 	var lastSpecRev int
 	if meta, metaFound, metaErr := readBranchSpecMetaFromLoc(loc, branch); metaErr == nil && metaFound && meta != nil && meta.Revision > 0 {
 		lastSpecRev = meta.Revision
@@ -1016,7 +1016,24 @@ func ReadBranchWorkflow(ctx context.Context, repoRoot string, opts WorkflowOptio
 		treeHash       string
 		zeroChangeExit bool
 	)
+	canReusePreResolved := false
 	if opts.PreResolvedLiveGit != nil {
+		if baseRef == "" {
+			canReusePreResolved = true
+		} else {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if preBase := strings.TrimSpace(opts.PreResolvedLiveGit.BaseRef); preBase != "" {
+				if merr := assertWorkflowBaseRefMatches(ctx, storeRepo, baseRef, preBase, opts.Platform); merr == nil {
+					canReusePreResolved = true
+				} else if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+			}
+		}
+	}
+	if canReusePreResolved {
 		headSHA = strings.TrimSpace(opts.PreResolvedLiveGit.HeadSHA)
 		treeHash = strings.TrimSpace(opts.PreResolvedLiveGit.NonExemptTreeHash)
 		zeroChangeExit = opts.PreResolvedLiveGit.ZeroChangeExit
@@ -1089,7 +1106,7 @@ func AdvanceBranchWorkflow(ctx context.Context, repoRoot string, opts AdvanceWor
 	toPhase := strings.TrimSpace(opts.ToPhase)
 	wf := cfg.EffectiveWorkflow()
 
-	// K9/K11: Peek workflow state and resolve git/receipt/spec/verification checks pre-lock.
+	// Peek workflow state and resolve git/receipt/spec/verification checks pre-lock.
 	peekState, peekPath, peekFound, peekErr := workflowStorePeekState(loc, fileName)
 	if peekErr != nil {
 		return nil, peekErr
@@ -1193,9 +1210,9 @@ func AdvanceBranchWorkflow(ctx context.Context, repoRoot string, opts AdvanceWor
 		prevPhase := state.Phase
 		drifted, driftReason = ReconcileBranchWorkflowState(state, headSHA, treeHash, zeroChangeExit, now)
 
-		// T4 drift reconciliation edge case: if S7/S8/S9/S10 already auto-demoted to S6, persist cleanly.
+		// Drift reconciliation edge case: if S7/S8/S8B/S9/S10 already auto-demoted to S6, persist cleanly.
 		if toPhase == WorkflowPhaseS6 && drifted && state.Phase == WorkflowPhaseS6 &&
-			(prevPhase == WorkflowPhaseS7 || prevPhase == WorkflowPhaseS8 || prevPhase == WorkflowPhaseS9 || prevPhase == WorkflowPhaseS10) {
+			(prevPhase == WorkflowPhaseS7 || prevPhase == WorkflowPhaseS8 || prevPhase == WorkflowPhaseS8B || prevPhase == WorkflowPhaseS9 || prevPhase == WorkflowPhaseS10) {
 			return drifted, driftReason, true, nil
 		}
 
@@ -1432,7 +1449,7 @@ func RecordWorkflowTask(ctx context.Context, repoRoot string, opts RecordTaskOpt
 	}
 	fileName := branchKey + ".json"
 
-	// K9/K11: Peek workflow state and resolve live git pre-lock; only probe commitTS for in_loop domain tasks.
+	// Peek workflow state and resolve live git pre-lock; only probe commitTS for in_loop domain tasks.
 	peekState, peekPath, peekFound, peekErr := workflowStorePeekState(loc, fileName)
 	if peekErr != nil {
 		return nil, peekErr
@@ -1601,7 +1618,7 @@ func RecordWorkflowTask(ctx context.Context, repoRoot string, opts RecordTaskOpt
 		}
 
 		if task.Slot == TaskSlotInLoop && status == TaskStatusFailed {
-			// Failure on an in_loop task locks implementation and forces S7A triage gate (Defense #8 + D3).
+			// Failure on an in_loop task locks implementation and forces S7A triage gate (Defense #8).
 			c, h, _, _, _ := parseSeverityTally(tally)
 			failEv := WorkflowArchitectTriggerEvidence{
 				SecurityCritical:    c,
@@ -1998,14 +2015,16 @@ func SyncWorkflowAfterSpecSave(
 	return writeWorkflowInRoot(resolvedBase, loc, fileName, state)
 }
 
-// MarkWorkflowSweptClean transitions an active branch workflow in S7 to S8
-// (or S9/S10 if no pending in_loop/post_loop tasks exist) after sweep-verify
-// clears with OK=true. No-op when absent or ModeExcluded.
+// MarkWorkflowSweptClean transitions an active branch workflow in S7 (or S6
+// when zeroChangeExit is true) to S8 (or S9/S10 if no pending in_loop/post_loop
+// tasks exist) after sweep-verify clears with OK=true. No-op when absent or
+// ModeExcluded.
 func MarkWorkflowSweptClean(
 	ctx context.Context,
 	repoRoot string,
 	cfg *config.Config,
 	branch, baseRef, headSHA, treeHash string,
+	zeroChangeExit bool,
 	opts config.ResolveOptions,
 	nowFn func() time.Time,
 ) error {
@@ -2041,10 +2060,13 @@ func MarkWorkflowSweptClean(
 	if err != nil || !exists {
 		return err
 	}
+	phaseEligible := func(phase string) bool {
+		return phase == WorkflowPhaseS7 || (zeroChangeExit && phase == WorkflowPhaseS6)
+	}
 	fileName := branchKey + ".json"
 	peekState, found, readErr := readWorkflowInOpenRoot(wfRoot, fileName, filepath.Join(wfAbs, fileName))
 	_ = wfRoot.Close()
-	if readErr != nil || !found || peekState.Phase != WorkflowPhaseS7 {
+	if readErr != nil || !found || !phaseEligible(peekState.Phase) {
 		return readErr
 	}
 	if strings.TrimSpace(baseRef) != "" && peekState.BaseRef != "" {
@@ -2066,14 +2088,18 @@ func MarkWorkflowSweptClean(
 	if err != nil || !found {
 		return err
 	}
-	if state.Phase != WorkflowPhaseS7 {
+	if !phaseEligible(state.Phase) {
 		return nil
 	}
 	now := nowFn().UTC()
+	if state.Phase == WorkflowPhaseS6 && zeroChangeExit {
+		resetStaleInLoopTasks(state.Tasks, treeHash, true)
+		resetPostLoopTasks(state.Tasks)
+	}
 	state.CommitStatus = CommitStatusSweptClean
 	state.BoundHeadSHA = headSHA
 	state.BoundNonExemptTreeHash = treeHash
-	state.BoundZeroChangeExit = false
+	state.BoundZeroChangeExit = zeroChangeExit
 	state.ImplementationLocked = true
 
 	target := WorkflowPhaseS8
@@ -2084,12 +2110,12 @@ func MarkWorkflowSweptClean(
 			target = WorkflowPhaseS10
 		}
 	}
-	applyWorkflowTransition(state, target, "sweep_verify_ok", "sweep-verify cleared cleanly", headSHA, treeHash, false, false, "", 0, now, cfg)
+	applyWorkflowTransition(state, target, "sweep_verify_ok", "sweep-verify cleared cleanly", headSHA, treeHash, zeroChangeExit, false, "", 0, now, cfg)
 	return writeWorkflowInRoot(resolvedBase, loc, fileName, state)
 }
 
 // MarkWorkflowTriageFindings transitions an active branch workflow in S7 to S7A,
-// evaluates deterministic S7A -> S7B Architect triggers (D1-D3), and locks
+// evaluates deterministic S7A -> S7B Architect triggers, and locks
 // implementation when triage records >0 findings. No-op when absent or ModeExcluded.
 func MarkWorkflowTriageFindings(
 	ctx context.Context,

@@ -2046,7 +2046,7 @@ func ResolveWithSources(ctx context.Context, pathOrRepo string, opts LoadOptions
 			return nil, wrapConfigError(err, "unable to read %s: %v", cfgFile, err)
 		}
 	}
-	// Layer 2 (Project Mode): optional user-level fallbacks for ONLY the 12 personal/machine keys.
+	// Layer 2 (Project Mode): optional user-level fallbacks for ONLY the 47 personal/workflow/model allowlisted keys.
 	var userData *UserConfig
 	var userDiagWarnings []string
 	if !opts.DisableUser {

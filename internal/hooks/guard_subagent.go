@@ -2272,7 +2272,8 @@ func evaluateSubagentModelFloor(
 			boundEffort:   m.effort,
 		}
 		req, adv, tel := evaluateSingleWorkerModels(models, resolvedRoot, toolLower, effectiveFormat, singleBound, cfg)
-		minTier, minEffort := skills.DomainMinFloor(dom)
+		effFloor := skills.ResolveEffectiveDomainFloor(dom, effectiveFormat, cfg)
+		minTier, minEffort := effFloor.EffectiveMinTier, effFloor.EffectiveMinEffort
 		tRank := config.ModelTierRank(minTier)
 		eRank := config.EffortLevelRank(minEffort)
 		if req != nil {
@@ -6215,7 +6216,7 @@ func checkPreToolUseSubagentMessage(
 	blockedNewActive := cfg.Mode == config.ModeProject && !nonGitGlobal && resolvedRoot != "" && len(cfg.Bar.BlockedNewGlobs) > 0
 	archActive, archHandoff := isArchitectSpecGateActive(resolvedRoot, cfg, nonGitGlobal)
 
-	// R4-3 (OD-1 Option A): strictly separate isWorkerReply (authenticated worker or
+	// Strictly separate isWorkerReply (authenticated worker or
 	// leading "Loaded skill:" prefix -> immediate allow) from skipSpecForNonCoding
 	// (valid/safe non-coding SKILL.md target -> skip ONLY architect_spec_missing,
 	// never blocked_new_globs).

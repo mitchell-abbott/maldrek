@@ -170,7 +170,7 @@ func splitRawFrontmatterStrict(relPath, content string) (*splitFrontmatterRaw, e
 // stack_manifest_hash, and rules_hash, inserts missing recommended_model_tier
 // and recommended_effort lines from the domain's canonical blueprint, and safely
 // auto-bumps any valid existing tier/effort value that is strictly below the
-// domain's minimum floor up to DomainMinFloor(domain) (still failing closed on
+// domain's minimum floor up to its effective floor (still failing closed on
 // malformed, multiline, empty, or unknown/vendor values), while strictly
 // preserving valid repo-customized values meeting or exceeding the floor,
 // generated_at, all other frontmatter keys/comments, original line endings
@@ -184,13 +184,14 @@ func planFrontmatterMetadataSyncWithConfig(relPath, rawContent string, live Tail
 
 	// Resolve domain upfront before scanning lines so files with BOTH
 	// recommended_model_tier and recommended_effort already present are checked
-	// uniformly against DomainMinFloor(domainVal) according to model_floor_enforcement.
+	// uniformly against ResolveEffectiveDomainFloor(domainVal, "", cfg) according to model_floor_enforcement.
 	var domainVal string
 	if parsedOld := ParseFrontmatter(rawContent); parsedOld != nil {
 		domainVal = strings.TrimSpace(parsedOld["domain"])
 	}
-	minTier, minEffort := DomainMinFloor(domainVal)
-	floorEnf := resolveModelFloorEnforcement(cfg)
+	effFloor := ResolveEffectiveDomainFloor(domainVal, "", cfg)
+	minTier, minEffort := effFloor.EffectiveMinTier, effFloor.EffectiveMinEffort
+	floorEnf := effFloor.EnforcementMode
 
 	targets := map[string]string{
 		"stewardkit_version":  live.StewardKitVersion,

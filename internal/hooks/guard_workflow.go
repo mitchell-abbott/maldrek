@@ -56,7 +56,7 @@ func classifyStewardkitWorkflow(parsed parsedStewardkitCmd, _ *config.Config, _ 
 	return cls
 }
 
-// checkStewardkitInitAntiTamper implements OD-2: unconditionally blocks
+// checkStewardkitInitAntiTamper unconditionally blocks
 // `stewardkit init` whenever `.stewardkit.toml` ALREADY exists on disk in the
 // resolved target repo root (even with --force/--profile, unless --detect,
 // --dry-run, or --help), using pure-FS os.Lstat (failing closed on existing
@@ -953,20 +953,75 @@ func isDirectMergeCandidateCmd(sc parsedShellCmd) (subcmd string, ok bool) {
 	return sub, true
 }
 
-func isDirectMergeOntoDefaultBranch(sc parsedShellCmd, curBranch, normalizedDefaultBranch string, caseInsensitive bool) (isMerge bool, subcmd string, sourceRefs []string) {
+func extractGitSwitchOrCheckoutTargetBranch(sub string, args []string) (target string, ok bool) {
+	if sub != "switch" && sub != "checkout" {
+		return "", false
+	}
+	var positionals []string
+	for i := 0; i < len(args); i++ {
+		tok := strings.TrimSpace(args[i])
+		if tok == "" {
+			continue
+		}
+		if tok == "--" {
+			if sub == "checkout" {
+				return "", false
+			}
+			break
+		}
+		if tok != "-" && strings.HasPrefix(tok, "-") {
+			switch sub {
+			case "switch":
+				if tok == "-c" || tok == "-C" ||
+					tok == "--create" || tok == "--force-create" || tok == "--orphan" ||
+					strings.HasPrefix(tok, "--create=") || strings.HasPrefix(tok, "--force-create=") || strings.HasPrefix(tok, "--orphan=") ||
+					strings.HasPrefix(tok, "-c") || strings.HasPrefix(tok, "-C") {
+					return "", false
+				}
+				if tok == "--conflict" {
+					i++
+				}
+			case "checkout":
+				if tok == "-b" || tok == "-B" || tok == "--orphan" ||
+					strings.HasPrefix(tok, "--orphan=") ||
+					strings.HasPrefix(tok, "-b") || strings.HasPrefix(tok, "-B") {
+					return "", false
+				}
+				if tok == "--conflict" || tok == "-U" || tok == "--unified" || tok == "--inter-hunk-context" || tok == "--pathspec-from-file" {
+					i++
+				}
+			}
+			continue
+		}
+		positionals = append(positionals, tok)
+	}
+	if len(positionals) != 1 {
+		return "", false
+	}
+	return positionals[0], true
+}
+
+func resolveDirectMergeCmdRefs(sc parsedShellCmd, targetsDefault bool, normDefault string, caseInsensitive bool) (isMerge bool, subcmd string, sourceRefs []string) {
 	sub, ok := isDirectMergeCandidateCmd(sc)
 	if !ok {
 		return false, "", nil
 	}
-	if curBranch == "" || normalizedDefaultBranch == "" || !branchNamesEqual(curBranch, normalizedDefaultBranch, caseInsensitive) {
+	posRefs := extractDirectMergeSourceRefs(sub, sc.gitArgs)
+	if sub == "rebase" && len(posRefs) == 2 {
+		if normDefault != "" && branchNamesEqual(bareBranchNameFromRef(posRefs[1], caseInsensitive), normDefault, caseInsensitive) {
+			return true, sub, []string{posRefs[0]}
+		}
 		return false, "", nil
 	}
-	return true, sub, extractDirectMergeSourceRefs(sub, sc.gitArgs)
+	if !targetsDefault {
+		return false, "", nil
+	}
+	return true, sub, posRefs
 }
 
 // resolveDirectMergeSourceBranch validates and normalizes a source ref for
 // `git merge`, `git cherry-pick`, or `git rebase` onto `git.default_branch`
-// (Defense #13 / R3-K2). Rejects revspecs, @-aliases, raw OIDs, short SHAs,
+// (Defense #13). Rejects revspecs, @-aliases, raw OIDs, short SHAs,
 // tags, non-branch refs, and self-merges of the default branch.
 func resolveDirectMergeSourceBranch(
 	ctx context.Context,
@@ -1079,9 +1134,6 @@ func checkDirectMergeReceipt(
 		return nil, ""
 	}
 	_, curBranch := resolveBranchPureFS(resolvedRoot)
-	if curBranch == "" {
-		return nil, ""
-	}
 	type directMergeRef struct {
 		rawRef     string
 		branchName string
@@ -1114,8 +1166,19 @@ func checkDirectMergeReceipt(
 			prescreens.SanitizeSubprocessErrorText(normErr.Error()),
 		))
 	} else {
+		targetsDefault := curBranch != "" && normDefault != "" && branchNamesEqual(curBranch, normDefault, caseInsensitive)
 		for _, sc := range shellCmds {
-			ok, sub, cmdRefs := isDirectMergeOntoDefaultBranch(sc, curBranch, normDefault, caseInsensitive)
+			if sc.bin == "git" {
+				if s := strings.ToLower(strings.TrimSpace(sc.gitSub)); s == "switch" || s == "checkout" {
+					if target, ok := extractGitSwitchOrCheckoutTargetBranch(s, sc.gitArgs); ok &&
+						normDefault != "" &&
+						branchNamesEqual(bareBranchNameFromRef(target, caseInsensitive), normDefault, caseInsensitive) {
+						targetsDefault = true
+					}
+					continue
+				}
+			}
+			ok, sub, cmdRefs := resolveDirectMergeCmdRefs(sc, targetsDefault, normDefault, caseInsensitive)
 			if !ok {
 				continue
 			}
@@ -1433,6 +1496,48 @@ func checkPrePushWorkflowState(
 		}
 	}
 
+	_, repoSubpath := gitutil.ResolveRepoSubpath(gitTop, resolvedRepo)
+	var exemptPatterns []string
+	if cfg.Mode == config.ModeProject {
+		exemptPatterns = prescreens.NormalizeExemptPatterns(cfg.Bar.ExemptReviewFiles)
+	}
+	type cachedCommitTS struct {
+		ts        time.Time
+		errDetail string
+		fatal     bool
+		reported  bool
+	}
+	commitTSCache := make(map[string]cachedCommitTS)
+	lookupCommitTS := func(sha string) cachedCommitTS {
+		if entry, ok := commitTSCache[sha]; ok {
+			return entry
+		}
+		var entry cachedCommitTS
+		if ctx != nil && ctx.Err() != nil {
+			entry.errDetail = prescreens.RedactSecretsInText(ctx.Err().Error())
+			entry.fatal = true
+		} else if tsRes, tsErr := gitutil.RunGit(ctx, gitTop, "log", "-1", "--format=%cI", sha); (ctx != nil && ctx.Err() != nil) || (tsErr != nil && tsRes.ExitCode < 0) {
+			entry.errDetail = gitutil.FormatGitErrDetail(tsErr, tsRes.Stderr)
+			if entry.errDetail == "" && ctx != nil && ctx.Err() != nil {
+				entry.errDetail = prescreens.RedactSecretsInText(ctx.Err().Error())
+			}
+			entry.fatal = true
+		} else if tsErr != nil {
+			entry.errDetail = gitutil.FormatGitErrDetail(tsErr, tsRes.Stderr)
+		} else {
+			rawTS := strings.TrimSpace(tsRes.Stdout)
+			if parsed, perr := time.Parse(time.RFC3339Nano, rawTS); perr == nil {
+				entry.ts = parsed.UTC()
+			} else if parsed, perr := time.Parse(time.RFC3339, rawTS); perr == nil {
+				entry.ts = parsed.UTC()
+			} else {
+				entry.errDetail = fmt.Sprintf("unparseable commit timestamp %q", prescreens.RedactSecretsInText(rawTS))
+			}
+		}
+		commitTSCache[sha] = entry
+		return entry
+	}
+
 	type cachedWFState struct {
 		state *sweepreceipt.BranchWorkflowState
 		found bool
@@ -1523,31 +1628,11 @@ func checkPrePushWorkflowState(
 			safeBranch := prescreens.RedactSecretsInText(branch)
 			safeSHA := prescreens.RedactSecretsInText(u.LocalSHA)
 			// Read commit timestamp for Defense #9 (no backfilled S8 VerifiedAt timestamps).
-			var commitTS time.Time
-			var commitTSErr string
-			reportedCommitTSErr := false
-			if ctx != nil && ctx.Err() != nil {
-				commitTSErr = prescreens.RedactSecretsInText(ctx.Err().Error())
-				addProblem(enforceSweep, fmt.Sprintf("%s: unable to verify commit timestamp for %q: %s", safeBranch, safeSHA, commitTSErr))
-				reportedCommitTSErr = true
-			} else if tsRes, tsErr := gitutil.RunGit(ctx, gitTop, "log", "-1", "--format=%cI", u.LocalSHA); (ctx != nil && ctx.Err() != nil) || (tsErr != nil && tsRes.ExitCode < 0) {
-				commitTSErr = gitutil.FormatGitErrDetail(tsErr, tsRes.Stderr)
-				if commitTSErr == "" && ctx != nil && ctx.Err() != nil {
-					commitTSErr = prescreens.RedactSecretsInText(ctx.Err().Error())
-				}
-				addProblem(enforceSweep, fmt.Sprintf("%s: unable to verify commit timestamp for %q: %s", safeBranch, safeSHA, commitTSErr))
-				reportedCommitTSErr = true
-			} else if tsErr != nil {
-				commitTSErr = gitutil.FormatGitErrDetail(tsErr, tsRes.Stderr)
-			} else {
-				rawTS := strings.TrimSpace(tsRes.Stdout)
-				if parsed, perr := time.Parse(time.RFC3339Nano, rawTS); perr == nil {
-					commitTS = parsed.UTC()
-				} else if parsed, perr := time.Parse(time.RFC3339, rawTS); perr == nil {
-					commitTS = parsed.UTC()
-				} else {
-					commitTSErr = fmt.Sprintf("unparseable commit timestamp %q", prescreens.RedactSecretsInText(rawTS))
-				}
+			tipEntry := lookupCommitTS(u.LocalSHA)
+			if tipEntry.fatal && !tipEntry.reported {
+				tipEntry.reported = true
+				commitTSCache[u.LocalSHA] = tipEntry
+				addProblem(enforceSweep, fmt.Sprintf("%s: unable to verify commit timestamp for %q: %s", safeBranch, safeSHA, tipEntry.errDetail))
 			}
 			switch state.CommitStatus {
 			case sweepreceipt.CommitStatusSweptClean, sweepreceipt.CommitStatusDeliverable, sweepreceipt.CommitStatusDelivered:
@@ -1566,19 +1651,85 @@ func checkPrePushWorkflowState(
 				rawVerified := strings.TrimSpace(t.VerifiedAt)
 				if rawVerified == "" {
 					addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q is missing verified_at timestamp", safeBranch, safeTaskID))
-				} else if vTS, verr := time.Parse(time.RFC3339Nano, rawVerified); verr != nil {
+					continue
+				}
+				vTS, verr := time.Parse(time.RFC3339Nano, rawVerified)
+				if verr != nil {
 					addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q has invalid verified_at timestamp", safeBranch, safeTaskID))
-				} else if commitTS.IsZero() {
-					if !reportedCommitTSErr {
-						reportedCommitTSErr = true
-						detail := commitTSErr
+					continue
+				}
+				boundHead := strings.TrimSpace(t.BoundHeadSHA)
+				targetSHA := u.LocalSHA
+				if boundHead != "" && !strings.EqualFold(boundHead, u.LocalSHA) {
+					if !oidHexRE.MatchString(boundHead) {
+						addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q has invalid bound_head_sha %q", safeBranch, safeTaskID, prescreens.RedactSecretsInText(boundHead)))
+						continue
+					}
+					if ctx != nil && ctx.Err() != nil {
+						addProblem(enforceSweep, fmt.Sprintf("%s: unable to verify ancestry for in_loop task %q bound_head_sha %q: %s", safeBranch, safeTaskID, prescreens.RedactSecretsInText(boundHead), prescreens.RedactSecretsInText(ctx.Err().Error())))
+						continue
+					}
+					ancRes, ancErr := gitutil.RunGit(ctx, gitTop, "merge-base", "--is-ancestor", boundHead, u.LocalSHA)
+					if (ctx != nil && ctx.Err() != nil) || (ancErr != nil && ancRes.ExitCode < 0) {
+						detail := gitutil.FormatGitErrDetail(ancErr, ancRes.Stderr)
+						if detail == "" && ctx != nil && ctx.Err() != nil {
+							detail = prescreens.RedactSecretsInText(ctx.Err().Error())
+						}
+						addProblem(enforceSweep, fmt.Sprintf("%s: unable to verify ancestry for in_loop task %q bound_head_sha %q: %s", safeBranch, safeTaskID, prescreens.RedactSecretsInText(boundHead), detail))
+						continue
+					}
+					if ancErr != nil {
+						addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q bound_head_sha %q is not an ancestor of pushed commit %q", safeBranch, safeTaskID, prescreens.RedactSecretsInText(boundHead), safeSHA))
+						continue
+					}
+					if ctx != nil && ctx.Err() != nil {
+						addProblem(enforceSweep, fmt.Sprintf("%s: unable to verify diff between %q and %q for in_loop task %q: %s", safeBranch, prescreens.RedactSecretsInText(boundHead), safeSHA, safeTaskID, prescreens.RedactSecretsInText(ctx.Err().Error())))
+						continue
+					}
+					diffRes, diffErr := gitutil.RunGit(ctx, gitTop, "-c", "core.quotepath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--name-only", "--no-renames", "-z", boundHead, u.LocalSHA)
+					if (ctx != nil && ctx.Err() != nil) || diffErr != nil {
+						detail := gitutil.FormatGitErrDetail(diffErr, diffRes.Stderr)
+						if detail == "" && ctx != nil && ctx.Err() != nil {
+							detail = prescreens.RedactSecretsInText(ctx.Err().Error())
+						}
+						addProblem(enforceSweep, fmt.Sprintf("%s: unable to verify diff between %q and %q for in_loop task %q: %s", safeBranch, prescreens.RedactSecretsInText(boundHead), safeSHA, safeTaskID, detail))
+						continue
+					}
+					nonExemptFound := false
+					for _, rawPath := range strings.Split(diffRes.Stdout, "\x00") {
+						if rawPath == "" {
+							continue
+						}
+						repoRel, inRepo := rawPath, true
+						if repoSubpath != "" {
+							repoRel, inRepo = gitutil.ToRepoRel(rawPath, repoSubpath, caseInsensitive)
+						}
+						if !inRepo {
+							continue
+						}
+						if cfg.Mode != config.ModeProject || !prescreens.IsPathExempt(repoRel, exemptPatterns) {
+							addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q bound_head_sha %q differs from pushed commit %q in non-exempt path %q", safeBranch, safeTaskID, prescreens.RedactSecretsInText(boundHead), safeSHA, prescreens.RedactSecretsInText(rawPath)))
+							nonExemptFound = true
+						}
+					}
+					if nonExemptFound {
+						continue
+					}
+					targetSHA = boundHead
+				}
+				targetEntry := lookupCommitTS(targetSHA)
+				if targetEntry.ts.IsZero() {
+					if !targetEntry.reported {
+						targetEntry.reported = true
+						commitTSCache[targetSHA] = targetEntry
+						detail := targetEntry.errDetail
 						if detail == "" {
 							detail = "commit timestamp unavailable"
 						}
-						addProblem(enforceSweep, fmt.Sprintf("%s: unable to verify commit timestamp for %q against in_loop task %q: %s", safeBranch, safeSHA, safeTaskID, detail))
+						addProblem(enforceSweep, fmt.Sprintf("%s: unable to verify commit timestamp for %q against in_loop task %q: %s", safeBranch, prescreens.RedactSecretsInText(targetSHA), safeTaskID, detail))
 					}
-				} else if vTS.Before(commitTS) {
-					addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q verified_at (%s) precedes commit timestamp (%s) (backfilled stamp)", safeBranch, safeTaskID, rawVerified, commitTS.Format(time.RFC3339Nano)))
+				} else if vTS.Before(targetEntry.ts) {
+					addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q verified_at (%s) precedes commit timestamp (%s) (backfilled stamp)", safeBranch, safeTaskID, rawVerified, targetEntry.ts.Format(time.RFC3339Nano)))
 				}
 			}
 			if meta.nonExemptTreeHash != "" && strings.TrimSpace(state.BoundNonExemptTreeHash) != meta.nonExemptTreeHash {

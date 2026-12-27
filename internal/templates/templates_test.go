@@ -16,10 +16,10 @@ import (
 const (
 	// Exact byte counts and SHA-256 digests of synced CLAUDE.md/GEMINI.md
 	// and .github/instructions/stewardkit.instructions.md.
-	expectedRulesFileBytes   = 3431
-	expectedRulesFileSHA256  = "ffd59f74ff2c795ab65aca4dc0d3b2692055e72ef6158a3a2719795e4ab50bd4"
-	expectedCopilotFileBytes = 3578
-	expectedCopilotSHA256    = "ce0e8b2de30bd58b37bb5aa5e9298b040995d698760f2ead6c6fca3ca86c296f"
+	expectedRulesFileBytes   = 3457
+	expectedRulesFileSHA256  = "03202779be44ee4f26db5ef5bed67247a40145f640e00e54379d2dab5a863c28"
+	expectedCopilotFileBytes = 3604
+	expectedCopilotSHA256    = "b2a29dd20f7d1aa2b4ad532ebee2421ce8c3fe4fe043f52117da3ce6d698e584"
 )
 
 func sha256Hex(s string) string {

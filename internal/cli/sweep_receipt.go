@@ -192,7 +192,7 @@ func (a *App) newSweepVerifyCommand() *cobra.Command {
 				return a.emitError("sweep-verify", err, common.asJSON)
 			}
 
-			if res.OK && !res.ZeroChangeExit && res.Mode != config.ModeExcluded && strings.TrimSpace(headFlag) == "" {
+			if res.OK && res.Mode != config.ModeExcluded && strings.TrimSpace(headFlag) == "" {
 				wfCfg, cfgErr := config.Load(cmd.Context(), repo, config.LoadOptions{HomeDir: homeDir})
 				if cfgErr != nil {
 					return a.emitError("sweep-verify", cfgErr, common.asJSON)
@@ -209,6 +209,7 @@ func (a *App) newSweepVerifyCommand() *cobra.Command {
 					effectiveBase,
 					res.HeadSHA,
 					res.NonExemptTreeHash,
+					res.ZeroChangeExit,
 					config.ResolveOptions{HomeDir: homeDir},
 					nil,
 				); syncErr != nil {

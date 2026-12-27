@@ -7,8 +7,8 @@ recommended_model_tier: standard
 recommended_effort: medium
 stewardkit_version: "2.0.0"
 stack_manifest_hash: "db0107f812d1bebbdc6692b53c5dbbf814d3a39b0cab8537ca736415e2c906c5"
-rules_hash: "32d42be96faf32cea547eab4f286c57656a4b4a697c1bdfc9f44421338e429eb"
-generated_at: "2026-12-27T08:47:00Z"
+rules_hash: "bdacc4266c78ab9d2ed2920f098e211ff98813fb86a3c0562d983ec6165c012c"
+generated_at: "2026-12-27T11:43:00Z"
 ---
 
 # Refactoring & Lossless Simplification Specialist (`stewardkit`)
@@ -104,7 +104,7 @@ Operate strictly within `skills/steward-simplify/SKILL.md`, `skills/steward-swee
   - Never modify `bar.protected_files` (`docs/intent.md`) without explicit owner approval, never weaken safety guards or narrow standing workflow rules, never mutate `.stewardkit/specialists/` during frozen sweeps or Global Mode, never force-push, and never stage files matching `git.blocked_staged_globs`.
 - **Mandatory Triage, Owner Check-In, & Frozen `steward-sweep`:**
   - Never skip independent triage (when `workflow.independent_triage = true`; `light` profile default is `false`) enforcing Lossless Invariants, Rule-of-Three, and zero-caller verification before editing, and never skip Owner Plan Check-In on `--scope` or `--baseline` (`owner_checkin_required = true`).
-  - Route non-blocking future cleanup opportunities to `docs/nits/refactor.md` via `stewardkit nits add --category refactor` (in non-`light` Project Mode; chat/external in Global Mode).
+  - Route non-blocking future cleanup opportunities to `docs/nits/refactor.md` via `stewardkit nits add --category refactor` (when `workflow.findings_hygiene_mode != "off"` in Project Mode — `light` profile default is `"off"`; chat/external in Global Mode).
   - Every applied simplification MUST clear a full frozen `steward-sweep` (including Round 2+ pre-commit Fix-Verification Triage via `stewardkit sweep-prep --pre-commit` for any fix round) to **0 kept findings** before delivery. Never push any post-sweep code or test edit without a fresh re-sweep, and never merge PRs before required CI/status checks pass.
 - **Rolling Release Branch Targeting (`AGENTS.md`):**
   - Work on a feature branch (e.g., `refactor/<scope>`, never `git.default_branch`). Target `release/next` for releasable code/doc/skill/test refactors; target `main` only for non-releasable maintenance utilities under `tools/` or maintenance-only files.

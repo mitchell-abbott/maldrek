@@ -16036,3 +16036,47 @@ func TestGuardGHPRCreateHeadAndCrossOSHasChdir(t *testing.T) {
 		}
 	})
 }
+
+func TestEvaluateSubagentModelFloorMultiDomainEffectiveFloorTieBreak(t *testing.T) {
+	cfg, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.OrchestrationMode = "subagents"
+	cfg.Specialists.ModelRouting = "recommended"
+	cfg.Specialists.ModelFloorEnforcement = "enforce"
+	cfg.Specialists.TierMap = map[string]config.HarnessTierMap{
+		"claude": {
+			Lightweight: []string{"claude-haiku-4"},
+			Standard:    []string{"claude-sonnet-4"},
+			Flagship:    []string{"claude-opus-4"},
+			Domains: map[string][]string{
+				// Lower security-audit effective floor from flagship/high to standard/high.
+				"security-audit": {"claude-sonnet-4"},
+			},
+		},
+	}
+	bound := subagentBoundResolution{
+		loadedDomains: []string{"security-audit", "architect"},
+		domainMeta: map[string]boundSkillMeta{
+			"security-audit": {loadedSkill: "security-audit", tier: "standard", effort: "high"},
+			"architect":      {loadedSkill: "architect", tier: "flagship", effort: "medium"},
+		},
+	}
+	// Passing claude-haiku-4 violates BOTH domains; architect (effective flagship) must beat
+	// lowered security-audit (effective standard) in tie-breaking!
+	req, _, _ := evaluateSubagentModelFloor(
+		GuardInput{ToolName: "Agent"},
+		t.TempDir(),
+		bound,
+		[]string{"claude-haiku-4"},
+		HookFormatClaude,
+		cfg,
+	)
+	if req == nil || req.rule != "model_below_floor" {
+		t.Fatalf("expected deny model_below_floor, got %+v", req)
+	}
+	if !strings.Contains(req.reason, "architect") {
+		t.Fatalf("expected architect (effective flagship) to win multi-domain tie-break over lowered security-audit (effective standard), got reason: %s", req.reason)
+	}
+}

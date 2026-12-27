@@ -628,7 +628,22 @@ func BuildCompactReminder(
 	securitySensitive := cfg.Bar.EffectiveSecurityAuditMode() == "always"
 	keptSecurityFindings := false
 	var preResolvedWFGit *sweepreceipt.PreResolvedWorkflowGit
-	if preGit := buildCompactPreResolvedGit(ctx, storeRepo, gitTop, fullSHA, opts.BaseRef, cfg); preGit != nil {
+	effectiveBaseRef := strings.TrimSpace(opts.BaseRef)
+	if effectiveBaseRef == "" && gitTop != "" && strings.TrimSpace(branch) != "" && !strings.EqualFold(branch, "HEAD") && cfg.EffectiveWorkflow().StateMachine != "off" {
+		if wfState, wfFound, wfErr := readWorkflowStatePureFS(storeRepo, branch, cfg, GuardOptions{
+			HomeDir:  opts.HomeDir,
+			Config:   cfg,
+			Env:      opts.Env,
+			Platform: opts.Platform,
+		}); wfErr == nil && wfFound && wfState != nil && strings.TrimSpace(wfState.BaseRef) != "" {
+			effectiveBaseRef = strings.TrimSpace(wfState.BaseRef)
+		}
+	}
+	preGit := buildCompactPreResolvedGit(ctx, storeRepo, gitTop, fullSHA, effectiveBaseRef, cfg)
+	if preGit == nil && effectiveBaseRef != "" && strings.TrimSpace(opts.BaseRef) == "" {
+		preGit = buildCompactPreResolvedGit(ctx, storeRepo, gitTop, fullSHA, "", cfg)
+	}
+	if preGit != nil {
 		if vRes, verr := sweepreceipt.VerifyReceipt(ctx, storeRepo, sweepreceipt.VerifyOptions{
 			BaseRef:        preGit.BaseRef,
 			HomeDir:        opts.HomeDir,

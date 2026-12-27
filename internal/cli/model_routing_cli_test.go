@@ -1601,3 +1601,36 @@ func TestSkillsMatchDisplayUsesEffectiveDomainFloor(t *testing.T) {
 		t.Errorf("expected --domain output to show lowered effective floor 'min standard/...', got:\n%s", outP)
 	}
 }
+
+func TestSkillsBlueprintsUsesEffectiveDomainFloor(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	home := t.TempDir()
+	writeFixtureFile(t, repo, "go.mod", "module example.com/bpfloor\n\ngo 1.24.0\n")
+	writeFixtureFile(t, repo, "docs/intent.md", "# Intent\n")
+	writeFixtureFile(t, repo, ".stewardkit.toml", "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\"]\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n")
+	writeFixtureFile(t, repo, ".stewardkit.local.toml", "[stewardkit.specialists]\nmodel_floor_enforcement = \"off\"\n\n[stewardkit.specialists.tier_map.claude]\nstandard = [\"claude-sonnet-4\"]\n\n[stewardkit.specialists.tier_map.claude.domains]\nsecurity-audit = [\"claude-sonnet-4\"]\n")
+
+	code, out, errOut := runCLI(t, nil, "skills", "blueprints", "--repo", repo, "--home", home, "--json")
+	if code != 0 {
+		t.Fatalf("skills blueprints --json failed (%d): out=%s err=%s", code, out, errOut)
+	}
+	var decoded struct {
+		Blueprints []struct {
+			Domain       string `json:"domain"`
+			MinModelTier string `json:"min_model_tier"`
+		} `json:"blueprints"`
+	}
+	if err := json.Unmarshal([]byte(out), &decoded); err != nil {
+		t.Fatalf("json.Unmarshal: %v\nout=%s", err, out)
+	}
+	for _, bp := range decoded.Blueprints {
+		if bp.Domain == "security-audit" {
+			if bp.MinModelTier != "standard" {
+				t.Fatalf("security-audit min_model_tier = %q, want standard", bp.MinModelTier)
+			}
+			return
+		}
+	}
+	t.Fatalf("security-audit missing from skills blueprints --json output")
+}

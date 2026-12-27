@@ -112,6 +112,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestSkillsMatchCoordinatorModelRoutingModesAndFindingsEscalationCLI`: Verifies `skills match` honors `coordinator_model_routing` (`advisory`, `auto`, and `off`) across `--preset` and `--from-diff` human and JSON outputs, and confirms `--from-diff` escalates `coordinator_recommendation` from open or security findings in `docs/findings.md` under `standard` profile.
 - `TestSkillsMatchCoordinatorAckPauseOverridesProfileCLI`: Verifies `stewardkit skills match` derives coordinator pause-and-verify CLI guidance from effective `specialists.coordinator_ack_pause` rather than hardcoded profile names.
 - `TestSkillsMatchDisplayUsesEffectiveDomainFloor`: Verifies specialist matching display output across diff and preset commands renders effective minimum model and effort floors honoring user per-domain tier-map overrides and floor enforcement settings.
+- `TestSkillsBlueprintsUsesEffectiveDomainFloor`: Verifies blueprint listing output displays effective minimum model and effort floors honoring user per-domain tier-map overrides and harness filtering.
 
 ### internal/cli/orchestration_mode_contract_test.go
 
@@ -423,6 +424,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestCompactReminderCoordinatorHintConfigDriven`: Verifies compact-reminder optional coordinator skill hints are gated on config-driven acknowledgment and workflow state settings rather than hardcoded profile names.
 - `TestCompactReminderCoordinatorHonorsTierMapAndStrictEnforcement`: Verifies `compact-reminder` coordinator recommendations derive strict enforcement escalation from active workflow/model-floor config keys and honor configured `tier_map` entries.
 - `TestCompactReminderTwoPassANSIBiDiSecretRedaction`: Verifies `compact-reminder` Markdown formatting applies two-pass secret redaction around terminal sanitization across untrusted fields so ANSI or BiDi sequences cannot reassemble secrets.
+- `TestCompactReminderLockedBaseRefAndUnresolvableFallback`: Verifies compaction reminders consult the locked branch workflow base ref when no explicit base override is supplied and fall back cleanly to the configured default branch when the locked base ref is unresolvable.
 
 ### internal/hooks/git_run_test.go
 
@@ -456,6 +458,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestGuardEveryCommitBaseRefMessageUnboundAndHasChdir`: Verifies every-commit PR receipt checks reject self-referential base refs, `send_message` enforces fail-closed `SKILL.md` checks while unbound mutating specialist spawns (`testing`, `prompt-engineering`, `debugger`, `specialist-author`) stay gated under workflow locks, and config anti-tamper checks fail closed monotonically on directory changes.
 - `TestGuardEveryCommitLiveBaseRefSovereigntyAndWinHasChdir`: Verifies every-commit PR receipt checks run live-Git base-ref validation (rejecting short SHAs, tags, revspecs, remote self-refs, and symrefs to the current branch while allowing valid remote default symrefs), keep `workflow.sweep_gate` and `workflow.state_machine` enforcement sovereign with owner-terminal-only workflow override non-collapse across mode combinations, and refuse Windows drive-relative and root-relative config targets under directory changes while preserving truly absolute non-config paths.
 - `TestGuardGHPRCreateHeadAndCrossOSHasChdir`: Verifies `gh pr create --head`/`-H` flag spellings and single-colon fork owner-and-branch resolution gate the target head branch across uninitialized, blocked, self-matching, detached-HEAD, chained multi-head, and invalid/evasion refs into every active gate, and that cross-OS `hasChdir` anti-tamper checks reject leading POSIX slashes on Windows, Windows drive paths on Linux, and malformed Windows extended, device, and UNC config targets while allowing valid extended-length non-config paths.
+- `TestEvaluateSubagentModelFloorMultiDomainEffectiveFloorTieBreak`: Verifies multi-domain subagent model floor tie-breaking ranks candidate domains using effective per-domain floors rather than raw blueprint defaults.
 
 ### internal/hooks/guard_workflow_test.go
 
@@ -482,6 +485,8 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestHooksWorkflowStateLocalDefaultBranchParityAndNegativeControls`: Verifies native `pre-push` and `pre-commit` workflow-state checks defer local default-branch updates under normalized default-branch names while preserving composite-key enforcement for same-commit feature-branch pushes and negative controls.
 - `TestGuardDirectMergeAndEveryCommitPRNormalizedDefaultBranch`: Verifies direct-merge and every-commit pull-request receipt guards normalize configured default branch names consistently across symbolic and remote-tracking forms.
 - `TestWorkflowS4Round2S5StageVsCommitAndStopLatchDecoupling`: Verifies standalone staging stays allowed while edits, coding spawns, and commits are blocked in the fix-verification phase and commits are blocked in rework implementation under enforce mode, and verifies plan-confirmation Stop-latch gating stays independent of agent allow-once policy.
+- `TestPrePushInLoopExemptPostSweepCommitAndNegativeControls`: Verifies native `pre-push` allows exempt-only post-sweep commits after clean in-loop tasks by verifying ancestry, exempt-only diff, and bound commit timestamp, while failing closed on invalid object IDs, non-ancestors, non-exempt diffs, Global Mode diffs, backfilled timestamps, and cancelled contexts.
+- `TestGuardDirectMergeChainedSwitchCheckoutAndTwoArgRebase`: Verifies direct-merge guards detect chained switch or checkout commands into the default branch followed by merge, cherry-pick, or rebase as well as positional default-branch rebase targets, while keeping benign rebases, branch-creation switches, and pathspec checkouts allowed.
 
 ### internal/hooks/harness_parity_test.go
 
@@ -638,6 +643,8 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestCoordinatorEscalationSurfacesSubtreesAndStackDeps`: Verifies coordinator escalation to `flagship`/`high` on `compliance-review`, `incident-response`, `architect`, `auditor`, and `security-audit`, expanded release and verifier surface detectors, multi-subtree `architect` inference in single-language repos, and monorepo/AI-ML/data-engineering stack domain inference.
 - `TestAuditFixesVendorFrontmatterDuplicateTierAndPresetPhaseCoordinator`: Verifies Gate D rejects concrete vendor model names in YAML frontmatter with `vendor_model_name`, `InspectTailoredSkill` rejects duplicate `recommended_model_tier` and `recommended_effort` keys as `FreshnessInvalid`, and `MatchSkillsForPresetOrDomains` omits implicit `coordinator` from preset phases under `light` profile and `single-agent` mode.
 - `TestResolveEffectiveDomainFloorAndModelFloorEnforcement`: Verifies `ResolveEffectiveDomainFloor` honors enforcement modes and explicit user tier-map domain overrides while retaining blueprint floors for unlisted models.
+- `TestResolveEffectiveDomainFloorPreservesOverrideWhenEnforcementOff`: Verifies `ResolveEffectiveDomainFloor` retains user per-domain tier-map overrides for display and diagnostics even when model floor enforcement is disabled.
+- `TestListBlueprintsUsesEffectiveDomainFloorAndHarnessFilter`: Verifies `ListBlueprints` resolves effective minimum model and effort floors honoring harness filtering and user per-domain tier-map overrides.
 
 ### internal/skills/skills_test.go
 
@@ -665,6 +672,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 ### internal/skills/sync_metadata_test.go
 
 - `TestSyncRepoSpecialistsMetadata`: Verifies `SyncRepoSpecialistsMetadata` dry-run planning, surgical frontmatter fingerprint updates preserving `generated_at`, comments, Markdown body, and `CRLF` line endings, strict idempotency, advisory warnings for stale TTL timestamps and missing specialist directories, full transactional rollback on mid-write or post-write validation failures, and fail-closed rejection of Excluded Mode, Global Mode, cache storage, symlinks, invalid slugs, stray or non-regular entries, and malformed, missing, or duplicate frontmatter keys.
+- `TestSyncRepoSpecialistsMetadataUsesEffectiveDomainFloor`: Verifies specialist metadata synchronization resolves minimum model and effort floors through `ResolveEffectiveDomainFloor` rather than raw blueprint defaults.
 
 ### internal/skills/tailor_routing_test.go
 
@@ -769,6 +777,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestMultiLanePartitionLiveDiffSplittingSubpathSpacesAndTableEscape`: Verifies multi-lane partitioning uses the live redacted diff text, handles spaces and monorepo subpaths, splits oversized multi-file subsystems into bounded lanes, and escapes Markdown table cells cleanly.
 - `TestSweepPrepSiblingAndGitHelpersFailClosedOnFatalGitError`: Verifies sibling enumeration and optional git helpers across `internal/sweepprep` fail closed on cancelled contexts, missing executables, or negative exit codes.
 - `TestRenderSpecialistBindingsUsesEffectiveDomainFloor`: Verifies rendered specialist binding tables display effective minimum model and effort floors reflecting user per-domain tier-map overrides and floor enforcement mode.
+- `TestPreCommitSpecBoundaryDriftJSONUntruncatedAndRedacted`: Verifies pre-commit JSON output includes the full untruncated, secret-redacted `spec_boundary_drift` slice alongside the summarized check message.
 
 ### internal/sweepreceipt/allow_once_test.go
 
@@ -819,6 +828,10 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestWorkflowBaseRefAndSweepMarksFailClosedOnFatalGitError`: Verifies base-ref validation and workflow sweep-mark helpers fail closed on fatal git errors rather than silently skipping sync or assuming unborn `HEAD`.
 - `TestInitBranchWorkflowNormalizedDefaultBranchAndCancelledCtx`: Verifies `InitBranchWorkflow` normalizes configured default branch names when refusing default-branch initialization and fails closed on cancelled contexts.
 - `TestS7AToS4FromS9AndSweepGateOff`: Verifies reopening implementation from triage without a fresh triage stamp succeeds when entered from post-sweep review or when sweep gating is disabled, while continuing to require a triage stamp when entered from active sweep under enforced sweep gating.
+- `TestReadBranchWorkflowRejectsMismatchedOrEmptyBasePreResolvedLiveGit`: Verifies `ReadBranchWorkflow` refuses to reuse pre-resolved live git state with an empty or mismatched base ref when a branch workflow locks its base ref.
+- `TestZeroChangeExitWorkflowProgressionAndMarkWorkflowSweptClean`: Verifies exempt-only zero-change exits progress cleanly from checkpoint and sweep phases into post-sweep, post-loop, or delivery phases while preserving zero-change binding across workflow reads and keeping non-zero checkpoint calls as no-ops.
+- `TestWorkflowS6ToS8UnderSweepGateOffResetsStaleTasksAndBindsClean`: Verifies advancing from checkpoint to post-sweep verification with sweep gating disabled binds the live commit hash and tree hash, marks the commit clean, and resets stale in-loop and post-loop tasks.
+- `TestWorkflowS8BToS6DriftReconciliationAndPersistence`: Verifies live git drift during loop-boundary adjustment transitions cleanly back to checkpoint as uncommitted-unswept and persists reconciliation, while failing closed without drift.
 
 ### internal/templates/templates_test.go
 

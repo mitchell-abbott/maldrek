@@ -553,6 +553,7 @@ type SweepPrepReport struct {
 	OwnerCheckinRequired     bool
 	SimplifyReport           *simplify.SimplifyReport
 	ArchitectSpec            *ArchitectSpecSummary
+	SpecBoundaryDrift        []string
 }
 
 // SweepPrepJSONPayload is the exact snake_case JSON schema emitted by `stewardkit sweep-prep --json`.
@@ -617,6 +618,7 @@ type SweepPrepJSONPayload struct {
 	OwnerCheckinRequired     *bool                         `json:"owner_checkin_required,omitempty"`
 	SimplifyReport           *simplify.SimplifyReport      `json:"simplify_report,omitempty"`
 	ArchitectSpec            *ArchitectSpecSummary         `json:"architect_spec,omitempty"`
+	SpecBoundaryDrift        []string                      `json:"spec_boundary_drift,omitempty"`
 }
 
 type sweepPrepJSONPayloadAlias SweepPrepJSONPayload
@@ -742,6 +744,7 @@ func (p SweepPrepJSONPayload) redactedCopy() SweepPrepJSONPayload {
 		OwnerCheckinRequired:     ownerCheckinOut,
 		SimplifyReport:           simplifyReportOut,
 		ArchitectSpec:            archSpecOut,
+		SpecBoundaryDrift:        prescreens.RedactStringSlice(p.SpecBoundaryDrift),
 	}
 }
 
@@ -851,6 +854,7 @@ func (r *SweepPrepReport) ToJSONPayload() SweepPrepJSONPayload {
 		OwnerCheckinRequired:     ownerCheckinOut,
 		SimplifyReport:           simplifyReportOut,
 		ArchitectSpec:            r.ArchitectSpec,
+		SpecBoundaryDrift:        r.SpecBoundaryDrift,
 	}.redactedCopy()
 }
 
@@ -3261,8 +3265,8 @@ func routeSweepSpecialistsPhase(
 	}
 	round := inferSweepRound(prevSHAStr, findingsRes)
 
-	// I7B-13 (OD-4 Option A): escalate FreezeActive ONLY on a pre-existing freeze
-	// lockfile before opts.Freeze acquires a new lock, keeping routine Round 1 clean.
+	// Escalate FreezeActive ONLY on a pre-existing freeze lockfile before
+	// opts.Freeze acquires a new lock, keeping routine Round 1 clean.
 	freezeActiveSignal := false
 	if fRes, ferr := sweepreceipt.ReadFreezeState(ctx, root, sweepreceipt.FreezeOptions{
 		HomeDir: resolvedHome,

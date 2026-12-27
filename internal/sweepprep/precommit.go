@@ -1939,5 +1939,6 @@ func preparePreCommitSweep(ctx context.Context, repoRoot string, opts SweepOptio
 		SimplifyTriggers:         []string{},
 		SimplifyScopePaths:       []string{},
 		ArchitectSpec:            archSpec,
+		SpecBoundaryDrift:        specBoundaryDrift,
 	}, nil
 }

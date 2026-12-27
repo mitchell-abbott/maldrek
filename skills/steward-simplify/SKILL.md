@@ -22,7 +22,7 @@ Related: `steward-sweep`, `steward-orchestrate`, `steward-intent-bar`, `steward-
 Honor all 5 Hard Bans (`rules/AGENTS.md`): when subagents are active (`subagents`, or `auto` with subagents), Lead NEVER edits repo files or runs mutating git/PR commands (delegate to matched specialists); under `single-agent` or `auto` fallback (no subagents), switch hats sequentially without `require_specialist_skills` pauses and never fabricate delegation.
 
 Scale ceremony to `[stewardkit].profile`:
-- **`light`:** skip independent triage and `docs.findings`/`docs.nits_dir`; keep pre/post test proof, Lossless Invariants, Owner Plan Check-In (`--scope`/`--baseline`), and final diff review before delivery.
+- **`light`:** skip independent triage (`workflow.independent_triage = false`) and `docs.findings`/`docs.nits_dir` (`workflow.findings_hygiene_mode = "off"`) by default; keep pre/post test proof, Lossless Invariants, Owner Plan Check-In (`--scope`/`--baseline`), and final diff review before delivery.
 - **`standard` (default) / `strict`:** run full read-only discovery, independent triage, `docs.findings`/`docs.nits_dir`, and frozen `steward-sweep` before `pull-request` delivery (`strict` also enforces `require_specialist_skills` when delegating and `stewardkit check-tests` parity).
 
 ### Pre-Flight: Branch & Deterministic Analysis
@@ -54,7 +54,7 @@ Scale ceremony to `[stewardkit].profile`:
    - **Lossless Invariants:** 100% observable behavior preserved — public APIs, CLI flags/exit codes, JSON/TOML wire schemas, error contracts/messages/types, cross-OS path handling, path/root containment, bounds, secret redactors, and `bar.protected_files` locks remain unchanged.
    - **Rule-of-Three:** extract shared helpers only when non-trivial logic genuinely repeats across 3+ sites or creates real maintenance drift — reject premature, 2-site incidental, or boolean-flag-laden abstractions.
    - **Zero-Caller Verification:** before approving deletion of any `verify_before_deleting: true` private helper candidate, verify no reflection, template, build tag, linker/FFI/export directives, interface hook, or dynamic dispatch references it.
-3. Drop risky, speculative, or out-of-scope candidates; log non-blocking future cleanup ideas to `docs/nits/refactor.md` via `stewardkit nits add --category refactor` and non-blocking comment/style polish to `docs/nits/style.md` via `stewardkit nits add --category style` (non-`light`; never treating pure comment polish as an 8th Bar item).
+3. Drop risky, speculative, or out-of-scope candidates; log non-blocking future cleanup ideas to `docs/nits/refactor.md` via `stewardkit nits add --category refactor` and non-blocking comment/style polish to `docs/nits/style.md` via `stewardkit nits add --category style` (when `workflow.findings_hygiene_mode != "off"` — `light` profile default is `"off"` — never treating pure comment polish as an 8th Bar item).
 
 ### 3. Owner Plan Check-In
 

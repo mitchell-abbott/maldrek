@@ -626,7 +626,7 @@ func runConfigSchemaCheck(reader *repoReader) CheckSummary {
 			}
 		}
 
-		// Scope the 12-key local-override check to the Allowlisted Local Keys (or
+		// Scope the 47-key local-override check to the Allowlisted Local Keys (or
 		// enclosing Local Repo Overrides) section when present, excluding individual
 		// `[stewardkit.*]` table reference headings.
 		localScope := cfgDoc

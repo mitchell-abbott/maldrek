@@ -1007,3 +1007,46 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 		}
 	})
 }
+
+func TestSyncRepoSpecialistsMetadataUsesEffectiveDomainFloor(t *testing.T) {
+	t.Parallel()
+	fixedGenAt := "2026-12-20T10:00:00Z"
+	repo, home := makeSyncTestRepo(t, "repo")
+	localTOML := `[stewardkit.specialists.tier_map.claude]
+standard = ["claude-sonnet-4"]
+[stewardkit.specialists.tier_map.claude.domains]
+security-audit = ["claude-sonnet-4"]
+`
+	if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte(localTOML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(context.Background(), repo, config.LoadOptions{HomeDir: home, Env: map[string]string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := TailorFingerprint{
+		StewardKitVersion: "2.2.0",
+		StackManifestHash: strings.Repeat("1", 64),
+		RulesHash:         strings.Repeat("2", 64),
+	}
+	// security-audit has blueprint floor flagship/high, lowered to standard/high via user tier_map.
+	baseDoc := makeSyncTestSkillDoc("security-audit", "2.2.0", live.StackManifestHash, live.RulesHash, fixedGenAt, "\n", "")
+	doc := strings.Replace(baseDoc, "domain: security-audit\n", "domain: security-audit\nrecommended_model_tier: standard\nrecommended_effort: high\n", 1)
+	updated, changed, bumps, warns, err := planFrontmatterMetadataSyncWithConfig("security-audit/SKILL.md", doc, live, cfg)
+	if err != nil {
+		t.Fatalf("planFrontmatterMetadataSyncWithConfig: %v", err)
+	}
+	if changed || len(bumps) != 0 || len(warns) != 0 || updated != doc {
+		t.Fatalf("expected lowered effective floor standard/high to be preserved with zero bumps/warns, got changed=%v bumps=%v warns=%v", changed, bumps, warns)
+	}
+
+	// Below lowered floor (lightweight) should auto-bump to standard (NOT blueprint flagship).
+	lowDoc := strings.Replace(baseDoc, "domain: security-audit\n", "domain: security-audit\nrecommended_model_tier: lightweight\nrecommended_effort: high\n", 1)
+	bumped, changedLow, bumpsLow, _, err := planFrontmatterMetadataSyncWithConfig("security-audit/SKILL.md", lowDoc, live, cfg)
+	if err != nil {
+		t.Fatalf("planFrontmatterMetadataSyncWithConfig(low): %v", err)
+	}
+	if !changedLow || len(bumpsLow) == 0 || !strings.Contains(bumped, "recommended_model_tier: standard") {
+		t.Fatalf("expected auto-bump to effective floor standard, got changed=%v bumps=%v doc=\n%s", changedLow, bumpsLow, bumped)
+	}
+}

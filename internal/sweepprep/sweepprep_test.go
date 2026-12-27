@@ -10785,3 +10785,89 @@ func TestRenderSpecialistBindingsUsesEffectiveDomainFloor(t *testing.T) {
 		t.Fatalf("expected lowered effective domain floor `standard/high` in Min Floor column, got:\n%s", md)
 	}
 }
+
+func TestPreCommitSpecBoundaryDriftJSONUntruncatedAndRedacted(t *testing.T) {
+	ctx := context.Background()
+	home := t.TempDir()
+	_, repo := initProjectRepo(t, home, nil)
+	writeFile(t, filepath.Join(repo, "internal", "allowed", "a.go"), "package allowed\nfunc Base() {}\n")
+	runGitTest(t, repo, "add", ".")
+	runGitTest(t, repo, "commit", "-m", "base")
+	runGitTest(t, repo, "checkout", "-b", "feat/boundary-json")
+
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home})
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	specMD := makeValidArchitectSpecMarkdown("")
+	specMD = strings.Replace(specMD, "internal/pkg/a.go", "internal/allowed/a.go", 1)
+	if _, err := sweepreceipt.SaveBranchSpec(ctx, repo, cfg, "feat/boundary-json", specMD, sweepreceipt.SaveSpecOptions{
+		Reason:      "boundary drift json test",
+		ResolveOpts: config.ResolveOptions{HomeDir: home},
+	}); err != nil {
+		t.Fatalf("SaveBranchSpec: %v", err)
+	}
+
+	// Stage 6 out-of-spec files (exceeding the 5-item summarized check detail limit)
+	// plus a filename carrying a fake secret token to verify redaction.
+	secretToken := "ghp_" + "1234567890" + "12345678901234567890123456"
+	for _, rel := range []string{
+		"internal/extra1/e1.go",
+		"internal/extra2/e2.go",
+		"internal/extra3/e3.go",
+		"internal/extra4/e4.go",
+		"internal/extra5/e5.go",
+		"internal/extra6/e6_" + secretToken + ".go",
+	} {
+		writeFile(t, filepath.Join(repo, rel), "package extra\n")
+	}
+	runGitTest(t, repo, "add", ".")
+
+	rep, err := PrepareSweep(ctx, repo, SweepOptions{
+		PreCommit:     true,
+		SkipChecks:    true,
+		IncludeSkills: Bool(false),
+		HomeDir:       home,
+		DiskUsageFn:   ampleDisk,
+	})
+	if err != nil {
+		t.Fatalf("PrepareSweep(PreCommit): %v", err)
+	}
+	if len(rep.SpecBoundaryDrift) < 6 {
+		t.Fatalf("expected >=6 SpecBoundaryDrift entries, got %d: %v", len(rep.SpecBoundaryDrift), rep.SpecBoundaryDrift)
+	}
+
+	payload := rep.ToJSONPayload()
+	rawJSON, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("json.Marshal: %v", err)
+	}
+	if strings.Contains(string(rawJSON), secretToken) {
+		t.Fatalf("spec_boundary_drift JSON leaked secret token:\n%s", string(rawJSON))
+	}
+	var decoded struct {
+		SpecBoundaryDrift []string `json:"spec_boundary_drift"`
+		Checks            []struct {
+			Name   string `json:"name"`
+			Detail string `json:"detail"`
+		} `json:"checks"`
+	}
+	if err := json.Unmarshal(rawJSON, &decoded); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
+	if len(decoded.SpecBoundaryDrift) != len(rep.SpecBoundaryDrift) || len(decoded.SpecBoundaryDrift) < 6 {
+		t.Fatalf("expected untruncated spec_boundary_drift array (%d items), got %d: %v", len(rep.SpecBoundaryDrift), len(decoded.SpecBoundaryDrift), decoded.SpecBoundaryDrift)
+	}
+	foundCheck := false
+	for _, chk := range decoded.Checks {
+		if chk.Name == "spec_boundary_drift" {
+			foundCheck = true
+			if !strings.Contains(chk.Detail, "and 1 more") && !strings.Contains(chk.Detail, "more") {
+				t.Errorf("expected summarized check detail for >5 boundary drift items, got: %q", chk.Detail)
+			}
+		}
+	}
+	if !foundCheck {
+		t.Fatalf("expected spec_boundary_drift check in JSON payload")
+	}
+}

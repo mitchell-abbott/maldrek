@@ -2428,3 +2428,228 @@ func TestWorkflowS4Round2S5StageVsCommitAndStopLatchDecoupling(t *testing.T) {
 		t.Fatalf("BA-4 plan_confirmation=off confirm = %+v, want allow", dec)
 	}
 }
+
+func TestPrePushInLoopExemptPostSweepCommitAndNegativeControls(t *testing.T) {
+	ctx := context.Background()
+	repo := initWorkflowGitRepo(t, "main")
+	home := t.TempDir()
+	env := map[string]string{"HOME": home}
+	runGit := func(args ...string) string {
+		t.Helper()
+		return runTestGit(t, repo, args...)
+	}
+	writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n\n[stewardkit.bar]\nexempt_review_files = [\"docs/findings.md\"]\n", 0o644)
+	runGit("add", config.ConfigFilename)
+	runGit("commit", "-m", "chore: config")
+
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hOpts := GitHookOptions{HomeDir: home, Config: cfg, Env: env}
+
+	// Commit C1 (non-exempt) on feat/exempt-push.
+	runGit("checkout", "-b", "feat/exempt-push")
+	writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc A() int { return 1 }\n", 0o644)
+	runGit("add", "app.go")
+	runGit("commit", "-m", "feat: c1")
+	c1SHA := runGit("rev-parse", "HEAD")
+	c1TSRaw := runGit("log", "-1", "--format=%cI", c1SHA)
+	c1TS, err := time.Parse(time.RFC3339, c1TSRaw)
+	if err != nil {
+		c1TS, err = time.Parse(time.RFC3339Nano, c1TSRaw)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	treeC1, _, err := sweepreceipt.ComputeNonExemptTreeHash(ctx, repo, "main", c1SHA, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Commit C2 (exempt docs/findings.md only) on top of C1.
+	writeTestFile(t, filepath.Join(repo, "docs", "findings.md"), "# Findings\n", 0o644)
+	runGit("add", "docs/findings.md")
+	runGit("commit", "-m", "docs: findings")
+	c2SHA := runGit("rev-parse", "HEAD")
+	treeC2, _, err := sweepreceipt.ComputeNonExemptTreeHash(ctx, repo, "main", c2SHA, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if treeC1 != treeC2 {
+		t.Fatalf("expected identical non-exempt tree hash across exempt commit: %s vs %s", treeC1, treeC2)
+	}
+
+	// Create a non-ancestor commit C_OTHER on a side branch.
+	runGit("checkout", "-b", "feat/side", "main")
+	writeTestFile(t, filepath.Join(repo, "side.go"), "package side\n", 0o644)
+	runGit("add", "side.go")
+	runGit("commit", "-m", "side")
+	sideSHA := runGit("rev-parse", "HEAD")
+	runGit("checkout", "feat/exempt-push")
+
+	// Also create C3 with a non-exempt change on top of C2 for negative diff control.
+	runGit("checkout", "-b", "feat/non-exempt-after")
+	writeTestFile(t, filepath.Join(repo, "extra.go"), "package app\nfunc Extra() int { return 2 }\n", 0o644)
+	runGit("add", "extra.go")
+	runGit("commit", "-m", "feat: extra")
+	c3SHA := runGit("rev-parse", "HEAD")
+	runGit("checkout", "feat/exempt-push")
+
+	nowTS := c1TS.UTC().Add(time.Minute).Format(time.RFC3339Nano)
+	makeState := func(boundHead, verifiedAt string) *sweepreceipt.BranchWorkflowState {
+		return &sweepreceipt.BranchWorkflowState{
+			Branch:                 "feat/exempt-push",
+			BaseRef:                "main",
+			Phase:                  sweepreceipt.WorkflowPhaseS10,
+			CommitStatus:           sweepreceipt.CommitStatusDeliverable,
+			PlanMode:               sweepreceipt.PlanModeDetailed,
+			PlanConfirmed:          true,
+			BoundHeadSHA:           c2SHA,
+			BoundNonExemptTreeHash: treeC2,
+			Tasks: []sweepreceipt.WorkflowTask{{
+				ID:            "sec-1",
+				Title:         "Security",
+				Slot:          sweepreceipt.TaskSlotInLoop,
+				Status:        sweepreceipt.TaskStatusClean,
+				BoundHeadSHA:  boundHead,
+				BoundTreeHash: treeC2,
+				VerifiedAt:    verifiedAt,
+			}},
+			History: []sweepreceipt.WorkflowTransitionEntry{
+				{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS10, Event: "seed", Timestamp: nowTS},
+			},
+		}
+	}
+	updateC2 := []prePushUpdate{{LocalRef: "refs/heads/feat/exempt-push", LocalSHA: c2SHA, RemoteRef: "refs/heads/feat/exempt-push", RemoteSHA: strings.Repeat("0", 40)}}
+	metaC2 := map[prePushUpdateKey]prePushBranchMeta{prePushUpdateKeyFor(updateC2[0], "feat/exempt-push", false): {nonExemptTreeHash: treeC2}}
+
+	// Positive: C1 bound, C2 pushed with only exempt docs/findings.md diff.
+	seedWorkflowState(t, repo, home, makeState(c1SHA, nowTS))
+	if res := checkPrePushWorkflowState(ctx, repo, repo, cfg, "main", false, false, false, metaC2, updateC2, hOpts); res == nil || res.Status != checks.StatusPass {
+		t.Fatalf("positive exempt post-sweep push = %+v, want PASS", res)
+	}
+
+	// Negative 1: non-OID bound_head_sha.
+	seedWorkflowState(t, repo, home, makeState("not-an-oid", nowTS))
+	if res := checkPrePushWorkflowState(ctx, repo, repo, cfg, "main", false, false, false, metaC2, updateC2, hOpts); res == nil || res.Status != checks.StatusFail || !strings.Contains(res.Detail, "invalid bound_head_sha") {
+		t.Fatalf("non-OID bound_head_sha = %+v, want FAIL invalid bound_head_sha", res)
+	}
+
+	// Negative 2: non-ancestor bound_head_sha.
+	seedWorkflowState(t, repo, home, makeState(sideSHA, nowTS))
+	if res := checkPrePushWorkflowState(ctx, repo, repo, cfg, "main", false, false, false, metaC2, updateC2, hOpts); res == nil || res.Status != checks.StatusFail || !strings.Contains(res.Detail, "not an ancestor") {
+		t.Fatalf("non-ancestor bound_head_sha = %+v, want FAIL not an ancestor", res)
+	}
+
+	// Negative 3: non-exempt diff between C1 and C3.
+	updateC3 := []prePushUpdate{{LocalRef: "refs/heads/feat/exempt-push", LocalSHA: c3SHA, RemoteRef: "refs/heads/feat/exempt-push", RemoteSHA: strings.Repeat("0", 40)}}
+	metaC3 := map[prePushUpdateKey]prePushBranchMeta{prePushUpdateKeyFor(updateC3[0], "feat/exempt-push", false): {nonExemptTreeHash: treeC2}}
+	seedWorkflowState(t, repo, home, makeState(c1SHA, nowTS))
+	if res := checkPrePushWorkflowState(ctx, repo, repo, cfg, "main", false, false, false, metaC3, updateC3, hOpts); res == nil || res.Status != checks.StatusFail || !strings.Contains(res.Detail, "non-exempt path") {
+		t.Fatalf("non-exempt diff C1..C3 = %+v, want FAIL non-exempt path", res)
+	}
+
+	// Negative 4: Global Mode treats zero paths as exempt.
+	globalCfg := *cfg
+	globalCfg.Mode = config.ModeGlobal
+	globalOpts := GitHookOptions{HomeDir: home, Config: &globalCfg, Env: env}
+	seedWorkflowState(t, repo, home, makeState(c1SHA, nowTS))
+	if res := checkPrePushWorkflowState(ctx, repo, repo, &globalCfg, "main", false, false, false, metaC2, updateC2, globalOpts); res == nil || res.Status != checks.StatusFail || !strings.Contains(res.Detail, "non-exempt path") {
+		t.Fatalf("Global Mode diff C1..C2 = %+v, want FAIL non-exempt path", res)
+	}
+
+	// Negative 5: backfilled VerifiedAt preceding commit timestamp of C1.
+	backfilledTS := c1TS.UTC().Add(-time.Hour).Format(time.RFC3339Nano)
+	seedWorkflowState(t, repo, home, makeState(c1SHA, backfilledTS))
+	if res := checkPrePushWorkflowState(ctx, repo, repo, cfg, "main", false, false, false, metaC2, updateC2, hOpts); res == nil || res.Status != checks.StatusFail || !strings.Contains(res.Detail, "backfilled stamp") {
+		t.Fatalf("backfilled VerifiedAt = %+v, want FAIL backfilled stamp", res)
+	}
+
+	// Negative 6: cancelled ctx fails closed.
+	cancelCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	seedWorkflowState(t, repo, home, makeState(c1SHA, nowTS))
+	if res := checkPrePushWorkflowState(cancelCtx, repo, repo, cfg, "main", false, false, false, metaC2, updateC2, hOpts); res == nil || res.Status != checks.StatusFail {
+		t.Fatalf("cancelled ctx = %+v, want FAIL", res)
+	}
+}
+
+func TestGuardDirectMergeChainedSwitchCheckoutAndTwoArgRebase(t *testing.T) {
+	ctx := context.Background()
+	repo := initWorkflowGitRepo(t, "main")
+	home := t.TempDir()
+	env := map[string]string{"HOME": home}
+	runGit := func(args ...string) string {
+		t.Helper()
+		return runTestGit(t, repo, args...)
+	}
+	writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n", 0o644)
+	runGit("add", config.ConfigFilename)
+	runGit("commit", "-m", "chore: config")
+	mainSHA := runGit("rev-parse", "main")
+	runGit("checkout", "-b", "feat/unswept")
+	writeTestFile(t, filepath.Join(repo, "feat.go"), "package feat\n", 0o644)
+	runGit("add", "feat.go")
+	runGit("commit", "-m", "feat: unswept")
+	runGit("checkout", "-b", "feat/other")
+
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gOpts := GuardOptions{HomeDir: home, Config: cfg, Env: env}
+
+	// Chained switch/checkout main && merge/cherry-pick/rebase denied from feature branch and detached HEAD.
+	for _, fromDetached := range []bool{false, true} {
+		if fromDetached {
+			runGit("checkout", "--detach", mainSHA)
+		} else {
+			runGit("checkout", "feat/other")
+		}
+		for _, sw := range []string{"switch", "checkout"} {
+			for _, op := range []string{"merge", "cherry-pick", "rebase"} {
+				sc := []parsedShellCmd{
+					{bin: "git", gitSub: sw, gitArgs: []string{"main"}},
+					{bin: "git", gitSub: op, gitArgs: []string{"feat/unswept"}},
+				}
+				reqs, _ := checkDirectMergeReceipt(ctx, sc, repo, cfg, gOpts, false, false)
+				if len(reqs) != 2 || reqs[0].rule != "direct_merge_unverified" || reqs[1].rule != "workflow_delivery_blocked" {
+					t.Errorf("detached=%v git %s main && git %s feat/unswept = %+v, want dual deny", fromDetached, sw, op, reqs)
+				}
+			}
+		}
+	}
+
+	// 2-arg git rebase feat/unswept main denied from both feature branch and detached HEAD.
+	for _, fromDetached := range []bool{false, true} {
+		if fromDetached {
+			runGit("checkout", "--detach", mainSHA)
+		} else {
+			runGit("checkout", "feat/other")
+		}
+		sc := []parsedShellCmd{{bin: "git", gitSub: "rebase", gitArgs: []string{"feat/unswept", "main"}}}
+		reqs, _ := checkDirectMergeReceipt(ctx, sc, repo, cfg, gOpts, false, false)
+		if len(reqs) != 2 || reqs[0].rule != "direct_merge_unverified" || reqs[1].rule != "workflow_delivery_blocked" {
+			t.Errorf("detached=%v git rebase feat/unswept main = %+v, want dual deny", fromDetached, reqs)
+		}
+	}
+
+	// Benign cases allowed even from main or feature branch.
+	runGit("checkout", "main")
+	for _, tc := range []struct {
+		name string
+		cmds []parsedShellCmd
+	}{
+		{"rebase_main_onto_feat", []parsedShellCmd{{bin: "git", gitSub: "rebase", gitArgs: []string{"main", "feat/unswept"}}}},
+		{"switch_create_then_merge", []parsedShellCmd{{bin: "git", gitSub: "switch", gitArgs: []string{"-c", "feat/new", "main"}}, {bin: "git", gitSub: "merge", gitArgs: []string{"feat/unswept"}}}},
+		{"checkout_pathspec_then_merge", []parsedShellCmd{{bin: "git", gitSub: "checkout", gitArgs: []string{"main", "--", "README.md"}}, {bin: "git", gitSub: "merge", gitArgs: []string{"feat/unswept"}}}},
+	} {
+		if tc.name != "rebase_main_onto_feat" {
+			runGit("checkout", "feat/other")
+		}
+		reqs, adv := checkDirectMergeReceipt(ctx, tc.cmds, repo, cfg, gOpts, false, false)
+		if len(reqs) != 0 || adv != "" {
+			t.Errorf("benign %s = (reqs=%+v, adv=%q), want allow", tc.name, reqs, adv)
+		}
+	}
+}

@@ -1318,7 +1318,7 @@ func extractLabeledSectionValue(sectionBody, labelLower string) (string, bool) {
 		val := rest
 		if val == "" {
 			// Collect following list items in O(N) by advancing i.
-			// Bullet labels keep strict subIndent > labelIndent (preserving T2_3 sibling isolation);
+			// Bullet labels keep strict subIndent > labelIndent (preserving sibling isolation);
 			// non-bullet labels also collect following bullets at subIndent >= labelIndent and tolerate
 			// leading blank lines before the first bullet.
 			labelIndent := leadingIndentCols(rawLine)
