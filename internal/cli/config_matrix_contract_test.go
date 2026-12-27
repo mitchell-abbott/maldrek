@@ -5329,7 +5329,7 @@ func TestConfigSovereigntyStrictProfileRelaxationContract(t *testing.T) {
 			t.Fatal(err)
 		}
 		hookEnv := map[string]string{
-			"HOME":                         home,
+			"HOME":                          home,
 			"STEWARDKIT_REQUIRE_FIX_VERIFY": "1",
 		}
 		for k, v := range env {

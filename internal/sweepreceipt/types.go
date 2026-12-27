@@ -122,16 +122,16 @@ func wrapReceiptError(err error, format string, args ...any) error {
 
 // PassStamp records a single completed review, audit, triage, or fix-verify pass.
 type PassStamp struct {
-	Pass             string `json:"pass"`
-	AgentID          string `json:"agent_id"`
-	LoadedSkill      string `json:"loaded_skill"`
-	ModelTier        string `json:"model_tier,omitempty"`
-	Effort           string `json:"effort,omitempty"`
-	FallbackReason   string `json:"fallback_reason,omitempty"`
-	Findings         int    `json:"findings"`
-	SeverityTally    string `json:"severity_tally,omitempty"`
-	PreCommit        bool   `json:"pre_commit,omitempty"`
-	StagedTreeHash   string `json:"staged_tree_hash,omitempty"`
+	Pass              string `json:"pass"`
+	AgentID           string `json:"agent_id"`
+	LoadedSkill       string `json:"loaded_skill"`
+	ModelTier         string `json:"model_tier,omitempty"`
+	Effort            string `json:"effort,omitempty"`
+	FallbackReason    string `json:"fallback_reason,omitempty"`
+	Findings          int    `json:"findings"`
+	SeverityTally     string `json:"severity_tally,omitempty"`
+	PreCommit         bool   `json:"pre_commit,omitempty"`
+	StagedTreeHash    string `json:"staged_tree_hash,omitempty"`
 	SiblingsChecked   *int   `json:"siblings_checked,omitempty"`
 	SiblingScopeNote  string `json:"sibling_scope_note,omitempty"`
 	ArchitectRequired bool   `json:"architect_required,omitempty"`
@@ -150,16 +150,16 @@ func (s *PassStamp) RedactedCopy() PassStamp {
 		siblingsChecked = &v
 	}
 	return PassStamp{
-		Pass:             prescreens.RedactSecretsInText(s.Pass),
-		AgentID:          prescreens.RedactSecretsInText(s.AgentID),
-		LoadedSkill:      prescreens.RedactSecretsInText(s.LoadedSkill),
-		ModelTier:        prescreens.RedactSecretsInText(s.ModelTier),
-		Effort:           prescreens.RedactSecretsInText(s.Effort),
-		FallbackReason:   prescreens.RedactSecretsInText(s.FallbackReason),
-		Findings:         s.Findings,
-		SeverityTally:    prescreens.RedactSecretsInText(s.SeverityTally),
-		PreCommit:        s.PreCommit,
-		StagedTreeHash:   prescreens.RedactSecretsInText(s.StagedTreeHash),
+		Pass:              prescreens.RedactSecretsInText(s.Pass),
+		AgentID:           prescreens.RedactSecretsInText(s.AgentID),
+		LoadedSkill:       prescreens.RedactSecretsInText(s.LoadedSkill),
+		ModelTier:         prescreens.RedactSecretsInText(s.ModelTier),
+		Effort:            prescreens.RedactSecretsInText(s.Effort),
+		FallbackReason:    prescreens.RedactSecretsInText(s.FallbackReason),
+		Findings:          s.Findings,
+		SeverityTally:     prescreens.RedactSecretsInText(s.SeverityTally),
+		PreCommit:         s.PreCommit,
+		StagedTreeHash:    prescreens.RedactSecretsInText(s.StagedTreeHash),
 		SiblingsChecked:   siblingsChecked,
 		SiblingScopeNote:  prescreens.RedactSecretsInText(s.SiblingScopeNote),
 		ArchitectRequired: s.ArchitectRequired,
@@ -261,23 +261,23 @@ func (r SweepReceipt) MarshalJSON() ([]byte, error) {
 
 // StampOptions configures StampPass.
 type StampOptions struct {
-	BaseRef          string            `json:"base_ref"`
-	Pass             string            `json:"pass"`
-	AgentID          string            `json:"agent_id"`
-	LoadedSkill      string            `json:"loaded_skill"`
-	ModelTier        string            `json:"model_tier,omitempty"`
-	Effort           string            `json:"effort,omitempty"`
-	FallbackReason   string            `json:"fallback_reason,omitempty"`
-	Findings         int               `json:"findings"`
-	SeverityTally    string            `json:"severity_tally,omitempty"`
-	PreCommit        bool              `json:"pre_commit,omitempty"`
+	BaseRef           string            `json:"base_ref"`
+	Pass              string            `json:"pass"`
+	AgentID           string            `json:"agent_id"`
+	LoadedSkill       string            `json:"loaded_skill"`
+	ModelTier         string            `json:"model_tier,omitempty"`
+	Effort            string            `json:"effort,omitempty"`
+	FallbackReason    string            `json:"fallback_reason,omitempty"`
+	Findings          int               `json:"findings"`
+	SeverityTally     string            `json:"severity_tally,omitempty"`
+	PreCommit         bool              `json:"pre_commit,omitempty"`
 	SiblingsChecked   *int              `json:"siblings_checked,omitempty"`
 	SiblingScopeNote  string            `json:"sibling_scope_note,omitempty"`
 	ArchitectRequired bool              `json:"architect_required,omitempty"`
 	HomeDir           string            `json:"home_dir,omitempty"`
-	Config           *config.Config    `json:"-"`
-	Env              map[string]string `json:"-"`
-	Platform         string            `json:"-"`
+	Config            *config.Config    `json:"-"`
+	Env               map[string]string `json:"-"`
+	Platform          string            `json:"-"`
 }
 
 // RedactedCopy returns a non-mutating copy of StampOptions with defense-in-depth
@@ -292,23 +292,23 @@ func (o *StampOptions) RedactedCopy() StampOptions {
 		siblingsChecked = &v
 	}
 	return StampOptions{
-		BaseRef:          prescreens.RedactSecretsInText(o.BaseRef),
-		Pass:             prescreens.RedactSecretsInText(o.Pass),
-		AgentID:          prescreens.RedactSecretsInText(o.AgentID),
-		LoadedSkill:      prescreens.RedactSecretsInText(o.LoadedSkill),
-		ModelTier:        prescreens.RedactSecretsInText(o.ModelTier),
-		Effort:           prescreens.RedactSecretsInText(o.Effort),
-		FallbackReason:   prescreens.RedactSecretsInText(o.FallbackReason),
-		Findings:         o.Findings,
-		SeverityTally:    prescreens.RedactSecretsInText(o.SeverityTally),
-		PreCommit:        o.PreCommit,
+		BaseRef:           prescreens.RedactSecretsInText(o.BaseRef),
+		Pass:              prescreens.RedactSecretsInText(o.Pass),
+		AgentID:           prescreens.RedactSecretsInText(o.AgentID),
+		LoadedSkill:       prescreens.RedactSecretsInText(o.LoadedSkill),
+		ModelTier:         prescreens.RedactSecretsInText(o.ModelTier),
+		Effort:            prescreens.RedactSecretsInText(o.Effort),
+		FallbackReason:    prescreens.RedactSecretsInText(o.FallbackReason),
+		Findings:          o.Findings,
+		SeverityTally:     prescreens.RedactSecretsInText(o.SeverityTally),
+		PreCommit:         o.PreCommit,
 		SiblingsChecked:   siblingsChecked,
 		SiblingScopeNote:  prescreens.RedactSecretsInText(o.SiblingScopeNote),
 		ArchitectRequired: o.ArchitectRequired,
 		HomeDir:           prescreens.RedactSecretsInText(o.HomeDir),
-		Config:           o.Config,
-		Env:              o.Env,
-		Platform:         o.Platform,
+		Config:            o.Config,
+		Env:               o.Env,
+		Platform:          o.Platform,
 	}
 }
 

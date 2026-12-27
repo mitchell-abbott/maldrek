@@ -1381,8 +1381,8 @@ flagship = ["Gemini Neon (High)"]
 		if code != 0 {
 			t.Fatalf("sweep-stamp --help failed code=%d out=%s err=%s", code, out, errOut)
 		}
-		if !strings.Contains(out, "specialists.model_routing!=inherit") || !strings.Contains(out, "specialists.require_explicit_model=always") {
-			t.Errorf("--fallback-reason help missing routing/explicit-model conditions: %s", out)
+		if !strings.Contains(out, "specialists.model_routing!=inherit, and specialists.require_explicit_model=always") || strings.Contains(out, "or specialists.require_explicit_model=always") {
+			t.Errorf("--fallback-reason help missing exact conjunctive routing/explicit-model conditions: %s", out)
 		}
 		if !strings.Contains(out, "required for security-audit and performance-audit when workflow.independent_triage=true") {
 			t.Errorf("--severity-tally help missing independent_triage condition: %s", out)

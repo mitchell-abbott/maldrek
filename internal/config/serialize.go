@@ -328,35 +328,35 @@ func WriteConfig(repoRoot string, cfg *Config, full bool) (string, error) {
 
 // UserConfigInitOptions defines inputs for DumpUserConfig and WriteUserConfig.
 type UserConfigInitOptions struct {
-	Profile                            string
-	OrchestrationMode                  *string
-	RequireSpecialistSkills            *bool
-	RecommendedSpecialistCatalog       *string
-	DeliveryMode                       *string
-	PushPolicy                         *string
-	BlockedStagedGlobs                 []string
-	HasBlockedStagedGlobs              bool
-	MinFreeDiskGB                      float64
-	HasMinFreeDiskGB                   bool
-	DiskCheckPath                      string
-	MaxFollowupsBeforeCheckin          *int
-	AllowOvernightLoops                *bool
-	AllowAgentAllowOnce                *bool
-	SecurityAudit                      *bool
-	SecurityAuditMode                  *string
-	SecurityAuditPaths                 []string
-	HasSecurityAuditPaths              bool
-	PerformanceAudit                   *bool
-	PerformanceAuditMode               *string
-	PerformanceAuditPaths              []string
-	HasPerformanceAuditPaths           bool
-	VerifierAuditMode                  *string
-	VerifierAuditPaths                 []string
-	HasVerifierAuditPaths              bool
-	ReleaseAuditMode                   *string
-	ReleaseAuditPaths                  []string
-	HasReleaseAuditPaths               bool
-	HasBarAuditDefaults                bool
+	Profile                                 string
+	OrchestrationMode                       *string
+	RequireSpecialistSkills                 *bool
+	RecommendedSpecialistCatalog            *string
+	DeliveryMode                            *string
+	PushPolicy                              *string
+	BlockedStagedGlobs                      []string
+	HasBlockedStagedGlobs                   bool
+	MinFreeDiskGB                           float64
+	HasMinFreeDiskGB                        bool
+	DiskCheckPath                           string
+	MaxFollowupsBeforeCheckin               *int
+	AllowOvernightLoops                     *bool
+	AllowAgentAllowOnce                     *bool
+	SecurityAudit                           *bool
+	SecurityAuditMode                       *string
+	SecurityAuditPaths                      []string
+	HasSecurityAuditPaths                   bool
+	PerformanceAudit                        *bool
+	PerformanceAuditMode                    *string
+	PerformanceAuditPaths                   []string
+	HasPerformanceAuditPaths                bool
+	VerifierAuditMode                       *string
+	VerifierAuditPaths                      []string
+	HasVerifierAuditPaths                   bool
+	ReleaseAuditMode                        *string
+	ReleaseAuditPaths                       []string
+	HasReleaseAuditPaths                    bool
+	HasBarAuditDefaults                     bool
 	Timezone                                string
 	ClockFormat                             string
 	WorkflowStateMachine                    *string
@@ -385,18 +385,18 @@ type UserConfigInitOptions struct {
 	SpecialistsSubagentAuthorityEnforcement *string
 	SpecialistsTierMap                      map[string]HarnessTierMap
 	HasSpecialistsDefaults                  bool
-	SimplifyAutoSweep                  *bool
-	SimplifyDedupPrescreen             *bool
-	SimplifyMinLines                   *int
-	SimplifyTestMinLines               *int
-	SimplifyMinTokens                  *int
-	SimplifyIgnoreGlobs                []string
-	HasSimplifyIgnoreGlobs             bool
-	HasSimplifyDefaults                bool
-	StateMode                          string
-	ExcludePaths                       []string
-	SchemaVersion                      int
-	Force                              bool
+	SimplifyAutoSweep                       *bool
+	SimplifyDedupPrescreen                  *bool
+	SimplifyMinLines                        *int
+	SimplifyTestMinLines                    *int
+	SimplifyMinTokens                       *int
+	SimplifyIgnoreGlobs                     []string
+	HasSimplifyIgnoreGlobs                  bool
+	HasSimplifyDefaults                     bool
+	StateMode                               string
+	ExcludePaths                            []string
+	SchemaVersion                           int
+	Force                                   bool
 }
 
 // DefaultUserConfigInitOptions returns UserConfigInitOptions with StewardKit's standard defaults.
@@ -414,25 +414,25 @@ func DefaultUserConfigInitOptions() UserConfigInitOptions {
 	defaultModelRouting := DefaultSpecialistsModelRouting
 	defaultCoordinatorRouting := DefaultSpecialistsCoordinatorModelRouting
 	return UserConfigInitOptions{
-		Profile:                            "standard",
-		RecommendedSpecialistCatalog:       &defaultCatalog,
-		PushPolicy:                         &defaultPushPolicy,
-		MinFreeDiskGB:                      5.0,
-		HasMinFreeDiskGB:                   true,
-		DiskCheckPath:                      "",
-		SecurityAuditMode:                  &defaultAuditMode,
-		SecurityAuditPaths:                 []string{},
-		HasSecurityAuditPaths:              true,
-		PerformanceAuditMode:               &defaultAuditMode,
-		PerformanceAuditPaths:              []string{},
-		HasPerformanceAuditPaths:           true,
-		VerifierAuditPaths:                 []string{},
-		HasVerifierAuditPaths:              true,
-		ReleaseAuditPaths:                  []string{},
-		HasReleaseAuditPaths:               true,
-		HasBarAuditDefaults:                true,
-		Timezone:                           "local",
-		ClockFormat:                        "12h",
+		Profile:                      "standard",
+		RecommendedSpecialistCatalog: &defaultCatalog,
+		PushPolicy:                   &defaultPushPolicy,
+		MinFreeDiskGB:                5.0,
+		HasMinFreeDiskGB:             true,
+		DiskCheckPath:                "",
+		SecurityAuditMode:            &defaultAuditMode,
+		SecurityAuditPaths:           []string{},
+		HasSecurityAuditPaths:        true,
+		PerformanceAuditMode:         &defaultAuditMode,
+		PerformanceAuditPaths:        []string{},
+		HasPerformanceAuditPaths:     true,
+		VerifierAuditPaths:           []string{},
+		HasVerifierAuditPaths:        true,
+		ReleaseAuditPaths:            []string{},
+		HasReleaseAuditPaths:         true,
+		HasBarAuditDefaults:          true,
+		Timezone:                     "local",
+		ClockFormat:                  "12h",
 		// Profile-varying [stewardkit.workflow] keys (10) and the 5 profile-varying
 		// [stewardkit.specialists] policy keys are intentionally omitted by default
 		// because DumpConfig(cfg, false) omits them when matching ProfileDefaults;

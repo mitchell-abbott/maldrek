@@ -2693,9 +2693,9 @@ func bad(cfg *config.Config) {
 		// Any stale entry fails CI so the ratchet can only shrink over time.
 		allowlist := map[string]string{
 			// Display / metadata copy only (zero enforcement effect).
-			"internal/findings/hygiene.go:CheckFindingsHygiene":  "display detail suffix inside hygieneMode == \"off\"",
-			"internal/nits/lint.go:LintNits":                     "display detail suffix inside hygieneMode == \"off\"",
-			"internal/sweepprep/render.go:renderPreCommitHeader": "in.Profile != \"\" header display guard",
+			"internal/findings/hygiene.go:CheckFindingsHygiene":    "display detail suffix inside hygieneMode == \"off\"",
+			"internal/nits/lint.go:LintNits":                       "display detail suffix inside hygieneMode == \"off\"",
+			"internal/sweepprep/render.go:renderPreCommitHeader":   "in.Profile != \"\" header display guard",
 			"internal/skills/tailor_context.go:InspectRepoContext": "cfg.Profile != \"\" metadata echo",
 		}
 		seen := make(map[string]bool, len(allowlist))

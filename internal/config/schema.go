@@ -72,25 +72,25 @@ const (
 
 // Valid enum values matching StewardKit v0.9.0.
 var (
-	ValidProfiles                 = []string{"light", "standard", "strict"}
-	ValidOrchestrationModes       = []string{"auto", "subagents", "single-agent"}
-	ValidDeliveryModes            = []string{"pull-request", "direct-merge"}
-	ValidMergeStrategies          = []string{"no-ff", "squash", "ff-only"}
-	ValidPushPolicies             = []string{"on-delivery", "every-commit"}
-	ValidClockFormats             = []string{"12h", "24h"}
-	ValidSkillsModes              = []string{"global"}
-	ValidAntigravityFiles         = []string{"AGENTS.md", "GEMINI.md"}
-	ValidStateModes               = []string{"chat", "external"}
-	ValidModes                    = []string{ModeProject, ModeGlobal, ModeExcluded}
-	ValidSpecialistsTailorMissing        = []string{"auto", "prompt", "off"}
-	ValidSpecialistsStorages             = []string{"cache", "repo"}
-	ValidAuditModes                      = []string{"auto", "always", "off"}
-	ValidArchitectHandoffModes           = []string{"auto", "always", "off"}
-	ValidWorkflowEnforcementModes        = []string{"enforce", "advisory", "off"}
-	ValidPlanConfirmationModes           = []string{"always", "auto", "off"}
-	ValidTriageArchitectTriggerModes     = []string{"auto", "off"}
-	ValidRequireExplicitModelModes       = []string{"always", "with_tier_map", "off"}
-	ValidCoordinatorAckPauseModes        = []string{"always", "escalated", "off"}
+	ValidProfiles                    = []string{"light", "standard", "strict"}
+	ValidOrchestrationModes          = []string{"auto", "subagents", "single-agent"}
+	ValidDeliveryModes               = []string{"pull-request", "direct-merge"}
+	ValidMergeStrategies             = []string{"no-ff", "squash", "ff-only"}
+	ValidPushPolicies                = []string{"on-delivery", "every-commit"}
+	ValidClockFormats                = []string{"12h", "24h"}
+	ValidSkillsModes                 = []string{"global"}
+	ValidAntigravityFiles            = []string{"AGENTS.md", "GEMINI.md"}
+	ValidStateModes                  = []string{"chat", "external"}
+	ValidModes                       = []string{ModeProject, ModeGlobal, ModeExcluded}
+	ValidSpecialistsTailorMissing    = []string{"auto", "prompt", "off"}
+	ValidSpecialistsStorages         = []string{"cache", "repo"}
+	ValidAuditModes                  = []string{"auto", "always", "off"}
+	ValidArchitectHandoffModes       = []string{"auto", "always", "off"}
+	ValidWorkflowEnforcementModes    = []string{"enforce", "advisory", "off"}
+	ValidPlanConfirmationModes       = []string{"always", "auto", "off"}
+	ValidTriageArchitectTriggerModes = []string{"auto", "off"}
+	ValidRequireExplicitModelModes   = []string{"always", "with_tier_map", "off"}
+	ValidCoordinatorAckPauseModes    = []string{"always", "escalated", "off"}
 
 	ValidHarnesses = []string{
 		"antigravity",
@@ -263,9 +263,9 @@ var (
 		"require_specialist_skills",
 		"recommended_specialist_catalog",
 	)
-	LocalAllowedTables   = toSet("git", "docs", "hygiene", "workflow", "specialists", "simplify", "bar")
-	LocalAllowedGitKeys  = toSet("push_policy")
-	LocalAllowedDocsKeys = toSet("timezone", "clock_format")
+	LocalAllowedTables      = toSet("git", "docs", "hygiene", "workflow", "specialists", "simplify", "bar")
+	LocalAllowedGitKeys     = toSet("push_policy")
+	LocalAllowedDocsKeys    = toSet("timezone", "clock_format")
 	LocalAllowedHygieneKeys = toSet(
 		"min_free_disk_gb",
 		"disk_check_path",
@@ -317,17 +317,17 @@ var (
 		"verifier_audit_mode",
 		"release_audit_mode",
 	)
-	localLockedTables           = toSet("tests")
-	localLockedStewardkitKeys   = setDiff(stewardkitKeys, LocalAllowedStewardkitKeys, LocalAllowedTables, localLockedTables)
-	localLockedGitKeys          = setDiff(gitKeys, LocalAllowedGitKeys)
-	localLockedDocsKeys         = setDiff(docsKeys, LocalAllowedDocsKeys)
-	localLockedHygieneKeys      = setDiff(hygieneKeys, LocalAllowedHygieneKeys)
-	localHygieneAllKeys         = setUnion(hygieneKeys, LocalAllowedHygieneKeys)
-	localLockedWorkflowKeys     = setDiff(workflowKeys, LocalAllowedWorkflowKeys)
-	localLockedSpecialistsKeys  = setDiff(specialistsKeys, LocalAllowedSpecialistsKeys)
-	localSpecialistsAllKeys     = setUnion(specialistsKeys, LocalAllowedSpecialistsKeys)
-	localLockedSimplifyKeys     = setDiff(simplifyKeys, LocalAllowedSimplifyKeys)
-	localLockedBarKeys          = setDiff(barKeys, LocalAllowedBarKeys)
+	localLockedTables          = toSet("tests")
+	localLockedStewardkitKeys  = setDiff(stewardkitKeys, LocalAllowedStewardkitKeys, LocalAllowedTables, localLockedTables)
+	localLockedGitKeys         = setDiff(gitKeys, LocalAllowedGitKeys)
+	localLockedDocsKeys        = setDiff(docsKeys, LocalAllowedDocsKeys)
+	localLockedHygieneKeys     = setDiff(hygieneKeys, LocalAllowedHygieneKeys)
+	localHygieneAllKeys        = setUnion(hygieneKeys, LocalAllowedHygieneKeys)
+	localLockedWorkflowKeys    = setDiff(workflowKeys, LocalAllowedWorkflowKeys)
+	localLockedSpecialistsKeys = setDiff(specialistsKeys, LocalAllowedSpecialistsKeys)
+	localSpecialistsAllKeys    = setUnion(specialistsKeys, LocalAllowedSpecialistsKeys)
+	localLockedSimplifyKeys    = setDiff(simplifyKeys, LocalAllowedSimplifyKeys)
+	localLockedBarKeys         = setDiff(barKeys, LocalAllowedBarKeys)
 
 	// User config (~/.config/stewardkit/config.toml) allowed keys (57 leaf keys).
 	UserAllowedStewardkitKeys = toSet(

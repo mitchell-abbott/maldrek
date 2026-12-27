@@ -87,6 +87,7 @@ func hasStewardkitRemoveConfigFlag(rawArgs []string) bool {
 //     resolved target repo root (even with --force/--profile, unless --detect,
 //     --dry-run, or --help), using pure-FS os.Lstat (failing closed on existing
 //     regular files, symlinks, or non-ENOENT errors).
+//
 // First-time `stewardkit init` when `.stewardkit.toml` does NOT exist yet is allowed.
 func checkStewardkitInitAntiTamper(
 	shellCmds []parsedShellCmd,
@@ -931,15 +932,19 @@ func resolveWorkflowBaseRefFallback(resolvedRoot, branch string, cfg *config.Con
 	return cand
 }
 
-func prePushMetaKey(sha, effectiveBase string) string {
-	return strings.ToLower(strings.TrimSpace(sha)) + "\x00" + strings.TrimSpace(effectiveBase)
+func prePushMetaKey(sha, effectiveBase string, caseInsensitive bool) string {
+	base := strings.TrimSpace(effectiveBase)
+	if caseInsensitive {
+		base = strings.ToLower(base)
+	}
+	return strings.ToLower(strings.TrimSpace(sha)) + "\x00" + base
 }
 
-func lookupPrePushBranchMeta(metaBySHA map[string]prePushBranchMeta, sha, effectiveBase string) (prePushBranchMeta, bool) {
+func lookupPrePushBranchMeta(metaBySHA map[string]prePushBranchMeta, sha, effectiveBase string, caseInsensitive bool) (prePushBranchMeta, bool) {
 	if len(metaBySHA) == 0 {
 		return prePushBranchMeta{}, false
 	}
-	if meta, ok := metaBySHA[prePushMetaKey(sha, effectiveBase)]; ok {
+	if meta, ok := metaBySHA[prePushMetaKey(sha, effectiveBase, caseInsensitive)]; ok {
 		return meta, true
 	}
 	meta, ok := metaBySHA[strings.ToLower(strings.TrimSpace(sha))]
@@ -1155,7 +1160,7 @@ func checkPreCommitWorkflowState(
 func checkPrePushWorkflowState(
 	resolvedRepo string,
 	cfg *config.Config,
-	defaultBranch string,
+	defaultBranch, diffBase string,
 	explicitBaseSet, caseInsensitive, selfRefPush bool,
 	metaBySHA map[string]prePushBranchMeta,
 	updates []prePushUpdate,
@@ -1239,15 +1244,16 @@ func checkPrePushWorkflowState(
 			}
 			continue
 		}
-		effectiveBase := ""
-		if explicitBaseSet {
-			effectiveBase = strings.TrimSpace(defaultBranch)
-		} else if state != nil && strings.TrimSpace(state.BaseRef) != "" {
-			effectiveBase = strings.TrimSpace(state.BaseRef)
-		} else {
+		effectiveBase := strings.TrimSpace(diffBase)
+		if effectiveBase == "" {
 			effectiveBase = strings.TrimSpace(defaultBranch)
 		}
-		meta, _ := lookupPrePushBranchMeta(metaBySHA, u.LocalSHA, effectiveBase)
+		if !explicitBaseSet && state != nil {
+			if cand := strings.TrimSpace(state.BaseRef); cand != "" && sweepreceipt.ValidateWorkflowBaseRef(cand, branch, opts.Platform) == nil {
+				effectiveBase = cand
+			}
+		}
+		meta, _ := lookupPrePushBranchMeta(metaBySHA, u.LocalSHA, effectiveBase, caseInsensitive)
 
 		// (a) state_machine-owned checks (active even on zeroChangeExit or sweep_gate=off).
 		enforceSM := wf.StateMachine == "enforce"

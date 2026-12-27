@@ -1333,11 +1333,11 @@ func TestWorkflowSweepCleanTriageTriggersAndBaseRefValidation(t *testing.T) {
 
 	t.Run("R2K2_AdvanceBranchWorkflowS7AEvaluatesDeterministicTriggers", func(t *testing.T) {
 		cases := []struct {
-			name            string
-			trigMode        string
-			setup           func(t *testing.T, ctx context.Context, repo, home string, cfg *config.Config, opts WorkflowOptions)
-			explicitReason  string
-			wantArchReq     bool
+			name             string
+			trigMode         string
+			setup            func(t *testing.T, ctx context.Context, repo, home string, cfg *config.Config, opts WorkflowOptions)
+			explicitReason   string
+			wantArchReq      bool
 			wantReasonSubstr string
 		}{
 			{

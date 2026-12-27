@@ -13428,7 +13428,11 @@ flagship = ["opus-medium", "opus-high"]
 			name   string
 			mutate func(*config.Config)
 		}{
-			{"light_profile", func(c *config.Config) { c.Profile = "light"; c.Specialists.ArchitectHandoff = "off"; c.Workflow = config.DefaultWorkflowConfigForProfile("light") }},
+			{"light_profile", func(c *config.Config) {
+				c.Profile = "light"
+				c.Specialists.ArchitectHandoff = "off"
+				c.Workflow = config.DefaultWorkflowConfigForProfile("light")
+			}},
 			{"single_agent", func(c *config.Config) { c.OrchestrationMode = "single-agent" }},
 			{"architect_handoff_off", func(c *config.Config) { c.Specialists.ArchitectHandoff = "off" }},
 			{"mode_excluded", func(c *config.Config) { c.Mode = config.ModeExcluded }},
@@ -15604,7 +15608,6 @@ func TestGuardEveryCommitBaseRefMessageUnboundAndHasChdir(t *testing.T) {
 		}
 	})
 }
-
 
 func TestGuardEveryCommitLiveBaseRefSovereigntyAndWinHasChdir(t *testing.T) {
 	t.Parallel()

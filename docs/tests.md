@@ -448,6 +448,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestCheckPrePushSweepReceiptAdvisoryAllFailureReturns`: Verifies `pre-push` sweep-receipt verification returns non-blocking advisory warnings across all failure reasons when `workflow.sweep_gate` is set to advisory mode.
 - `TestCheckPrePushFindingsHygieneLazyMetaWhenSweepGateOff`: Verifies `pre-push` findings-hygiene checks lazily resolve branch metadata when `workflow.sweep_gate` is disabled.
 - `TestPrePushWorkflowLockedBaseRefFallback`: Verifies `pre-push` workflow checks fall back to the workflow's locked base ref when no explicit base override is provided.
+- `TestPrePushWorkflowStateBaseRefAndCaseInsensitiveMetaKey`: Verifies `checkPrePushWorkflowState` honors explicit `diffBase` overrides, falls back to `diffBase` when stored `state.BaseRef` is invalid, and matches case-insensitive `metaBySHA` composite keys symmetrically.
 
 ### internal/hooks/guard_antigravity_test.go
 

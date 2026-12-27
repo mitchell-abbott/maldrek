@@ -42,11 +42,11 @@ import (
 )
 
 const (
-	maxAutoSymbols              = 20
-	maxGrepLinesPerQuery        = 25
-	maxGrepLineChars            = 512
-	maxGrepRawLineBytes         = 4096
-	grepQueryTimeout            = 15 * time.Second
+	maxAutoSymbols         = 20
+	maxGrepLinesPerQuery   = 25
+	maxGrepLineChars       = 512
+	maxGrepRawLineBytes    = 4096
+	grepQueryTimeout       = 15 * time.Second
 	maxInteractionRefBytes = 32_768
 	maxTestOutputBytes     = 16_384
 	maxSymbolLineLen       = 512

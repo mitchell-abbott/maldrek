@@ -1499,7 +1499,7 @@ func checkPrePushSweepReceipt(
 				effectiveBase = wfBase
 			}
 		}
-		metaKey := prePushMetaKey(u.LocalSHA, effectiveBase)
+		metaKey := prePushMetaKey(u.LocalSHA, effectiveBase, caseInsensitive)
 		outcome, cached := verifiedBySHA[metaKey]
 		if !cached {
 			baseSHA, baseErr := resolveCachedBaseSHA(effectiveBase)
@@ -1548,9 +1548,14 @@ func checkPrePushSweepReceipt(
 			outcome = verifyOutcome{res: vRes, err: vErr}
 			verifiedBySHA[metaKey] = outcome
 			metaBySHA[metaKey] = prePushBranchMeta{
-				zeroChangeExit:    vErr == nil && vRes != nil && vRes.ZeroChangeExit,
-				resolvedDiffBase:  resolvedDiffBase,
-				nonExemptTreeHash: func() string { if vRes != nil { return vRes.NonExemptTreeHash }; return "" }(),
+				zeroChangeExit:   vErr == nil && vRes != nil && vRes.ZeroChangeExit,
+				resolvedDiffBase: resolvedDiffBase,
+				nonExemptTreeHash: func() string {
+					if vRes != nil {
+						return vRes.NonExemptTreeHash
+					}
+					return ""
+				}(),
 			}
 		}
 		if problem := formatReceiptVerifyProblem(u.RemoteRef, outcome.res, outcome.err); problem != "" {
@@ -1725,7 +1730,7 @@ func checkPrePushFindingsHygiene(
 				effectiveBase = wfBase
 			}
 		}
-		meta, hasMeta := lookupPrePushBranchMeta(metaBySHA, u.LocalSHA, effectiveBase)
+		meta, hasMeta := lookupPrePushBranchMeta(metaBySHA, u.LocalSHA, effectiveBase, caseInsensitive)
 		if !isLocalDefault && !hasMeta {
 			if strings.TrimSpace(effectiveBase) != "" {
 				targetBranch := prePushTargetBranch(u, caseInsensitive)
@@ -1903,7 +1908,7 @@ func runPrePushHook(
 	results = append(results, barCheck)
 	results = append(results, runTestsParityHookCheck(resolvedRepo, cfg))
 	results = append(results, checkPrePushFindingsHygiene(ctx, resolvedRepo, gitTop, cfg, defaultBranch, diffBase, explicitBaseSet, caseInsensitive, selfRefPush, metaBySHA, updates, opts))
-	if wf := checkPrePushWorkflowState(resolvedRepo, cfg, defaultBranch, explicitBaseSet, caseInsensitive, selfRefPush, metaBySHA, updates, opts); wf != nil {
+	if wf := checkPrePushWorkflowState(resolvedRepo, cfg, defaultBranch, diffBase, explicitBaseSet, caseInsensitive, selfRefPush, metaBySHA, updates, opts); wf != nil {
 		results = append(results, *wf)
 	}
 	return results, nil

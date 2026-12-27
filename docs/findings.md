@@ -234,6 +234,10 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `M8-2` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
 | `M8-3` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
 | `M8-5` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `R20-1` | Keep | Bug / Bypassed safety rule (High) | Fixed | `checkPrePushWorkflowState` now receives `diffBase`, validates `state.BaseRef` via `ValidateWorkflowBaseRef` before overriding, and normalizes `prePushMetaKey`/`lookupPrePushBranchMeta` case-insensitively when `caseInsensitive == true` across all pre-push checks (`TestPrePushWorkflowStateBaseRefAndCaseInsensitiveMetaKey`). |
+| `R20-2` | Keep | Incorrect docs (Medium) | Fixed | Aligned `sweep-stamp --fallback-reason` CLI help wording in `internal/cli/sweep_receipt.go` from disjunctive `or` to conjunctive `and` matching `internal/sweepreceipt/receipt.go` (`SweepStampFlagHelpAligned`). |
+| `R20-3` | Keep | Incorrect docs (Medium) | Fixed | Fixed stale documentation lines across `docs/configuration.md` and `skills/steward-simplify/SKILL.md` covering user-config backfill profile-key omission, `--architect-handoff` omission, and `--freeze` mutual exclusion with `--skip-checks`/`--no-prescreens`. |
+| `R20-4` | Dropped | — | Dropped | Cosmetic `t.Run` subtest naming prefix style — Dropped: Out-of-bar cosmetic style preference matching existing repository conventions (`R20-4`). |
 
 ## Completed Branches
 

@@ -47,21 +47,21 @@ func formatReceiptPassList(passes []string) string {
 
 func (a *App) newSweepStampCommand() *cobra.Command {
 	var (
-		repoFlag             string
-		baseFlag             string
-		passFlag             string
-		agentIDFlag          string
-		loadedSkillFlag      string
-		modelTierFlag        string
-		effortFlag           string
-		fallbackReasonFlag   string
+		repoFlag              string
+		baseFlag              string
+		passFlag              string
+		agentIDFlag           string
+		loadedSkillFlag       string
+		modelTierFlag         string
+		effortFlag            string
+		fallbackReasonFlag    string
 		findingsFlag          int
 		architectRequiredFlag bool
 		severityTallyFlag     string
-		preCommitFlag        bool
-		siblingsCheckedFlag  int
-		siblingScopeNoteFlag string
-		common               homeJSONFlags
+		preCommitFlag         bool
+		siblingsCheckedFlag   int
+		siblingScopeNoteFlag  string
+		common                homeJSONFlags
 	)
 
 	cmd := &cobra.Command{
@@ -81,20 +81,20 @@ func (a *App) newSweepStampCommand() *cobra.Command {
 			}
 
 			res, err := sweepreceipt.StampPass(cmd.Context(), repo, sweepreceipt.StampOptions{
-				BaseRef:          baseFlag,
-				Pass:             passFlag,
-				AgentID:          agentIDFlag,
-				LoadedSkill:      loadedSkillFlag,
-				ModelTier:        modelTierFlag,
-				Effort:           effortFlag,
-				FallbackReason:   fallbackReasonFlag,
+				BaseRef:           baseFlag,
+				Pass:              passFlag,
+				AgentID:           agentIDFlag,
+				LoadedSkill:       loadedSkillFlag,
+				ModelTier:         modelTierFlag,
+				Effort:            effortFlag,
+				FallbackReason:    fallbackReasonFlag,
 				Findings:          findingsFlag,
 				ArchitectRequired: architectRequiredFlag,
 				SeverityTally:     severityTallyFlag,
-				PreCommit:        preCommitFlag,
-				SiblingsChecked:  siblingsChecked,
-				SiblingScopeNote: siblingScopeNoteFlag,
-				HomeDir:          homeDir,
+				PreCommit:         preCommitFlag,
+				SiblingsChecked:   siblingsChecked,
+				SiblingScopeNote:  siblingScopeNoteFlag,
+				HomeDir:           homeDir,
 			})
 			if err != nil {
 				return a.emitError("sweep-stamp", err, common.asJSON)
@@ -155,7 +155,7 @@ func (a *App) newSweepStampCommand() *cobra.Command {
 	cmd.Flags().StringVar(&loadedSkillFlag, "loaded-skill", "", "Specialist skill cited during this pass (required non-steward-* strictly when require_specialist_skills = true and orchestration_mode != single-agent).")
 	cmd.Flags().StringVar(&modelTierFlag, "model-tier", "", "Model capability tier used for this pass (lightweight, standard, flagship, frontier, fallback; governed by specialists.require_explicit_model and specialists.model_floor_enforcement).")
 	cmd.Flags().StringVar(&effortFlag, "effort", "", "Reasoning effort level used for this pass (low, medium, high, xhigh, fallback; governed by specialists.require_explicit_model and specialists.model_floor_enforcement).")
-	cmd.Flags().StringVar(&fallbackReasonFlag, "fallback-reason", "", "Reason for using --model-tier fallback or --effort fallback (required when specialists.model_floor_enforcement=enforce with configured tier_map, specialists.model_routing!=inherit, or specialists.require_explicit_model=always and min floor > lightweight/low).")
+	cmd.Flags().StringVar(&fallbackReasonFlag, "fallback-reason", "", "Reason for using --model-tier fallback or --effort fallback (required when specialists.model_floor_enforcement=enforce with configured tier_map, specialists.model_routing!=inherit, and specialists.require_explicit_model=always and min floor > lightweight/low).")
 	cmd.Flags().IntVar(&findingsFlag, "findings", 0, "Number of kept findings recorded by this pass (must be 0 to clear delivery).")
 	cmd.Flags().BoolVar(&architectRequiredFlag, "architect-required", false, "Signal that triage findings require an Architect spec revision (S7A -> S7B; valid only with --pass triage and --findings > 0).")
 	cmd.Flags().StringVar(&severityTallyFlag, "severity-tally", "", "C/H/M/L severity tally (e.g. 0/0/0/0; required for security-audit and performance-audit when workflow.independent_triage=true).")

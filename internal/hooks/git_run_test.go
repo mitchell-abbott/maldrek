@@ -2426,7 +2426,167 @@ func TestPrePushWorkflowLockedBaseRefFallback(t *testing.T) {
 	if sr.Status != checks.StatusPass {
 		t.Fatalf("checkPrePushSweepReceipt with locked release/next got %+v, want PASS", sr)
 	}
-	if _, ok := lookupPrePushBranchMeta(meta, featSHA, "release/next"); !ok {
+	if _, ok := lookupPrePushBranchMeta(meta, featSHA, "release/next", false); !ok {
 		t.Fatalf("expected metaBySHA to contain key for (%s, release/next), got %+v", featSHA, meta)
 	}
+}
+
+func TestPrePushWorkflowStateBaseRefAndCaseInsensitiveMetaKey(t *testing.T) {
+	ctx := context.Background()
+	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+	sha := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+	cfg, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Mode = config.ModeProject
+	cfg.Git.PushPolicy = "on-delivery"
+	cfg.Workflow.StateMachine = "enforce"
+	cfg.Workflow.SweepGate = "enforce"
+	opts := GitHookOptions{HomeDir: home, Config: cfg, Env: env}
+
+	wfDir, err := sweepreceipt.ResolveWorkflowStoreDir(repo, config.ResolveOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(wfDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeState := func(branch string, st *sweepreceipt.BranchWorkflowState) {
+		t.Helper()
+		key, kerr := sweepreceipt.SpecBranchKey(branch)
+		if kerr != nil {
+			t.Fatal(kerr)
+		}
+		raw, merr := json.Marshal(st)
+		if merr != nil {
+			t.Fatal(merr)
+		}
+		if werr := os.WriteFile(filepath.Join(wfDir, key+".json"), raw, 0o600); werr != nil {
+			t.Fatal(werr)
+		}
+	}
+
+	staleHash := strings.Repeat("a", 64)
+	liveHash := strings.Repeat("b", 64)
+
+	// (a) defaultBranch="main", diffBase="release/next", explicitBaseSet=true.
+	branchA := "feat/explicit-diffbase"
+	updatesA := []prePushUpdate{{
+		LocalRef: "refs/heads/" + branchA, LocalSHA: sha,
+		RemoteRef: "refs/heads/" + branchA, RemoteSHA: strings.Repeat("0", 40),
+	}}
+	metaA := map[string]prePushBranchMeta{
+		prePushMetaKey(sha, "release/next", false): {nonExemptTreeHash: liveHash},
+	}
+
+	// (a1) stale BoundNonExemptTreeHash fails closed.
+	writeState(branchA, &sweepreceipt.BranchWorkflowState{
+		SchemaVersion:          1,
+		Branch:                 branchA,
+		BaseRef:                "main",
+		Phase:                  sweepreceipt.WorkflowPhaseS8,
+		CommitStatus:           sweepreceipt.CommitStatusSweptClean,
+		PlanMode:               sweepreceipt.PlanModeDetailed,
+		PlanConfirmed:          true,
+		BoundNonExemptTreeHash: staleHash,
+		Tasks:                  []sweepreceipt.WorkflowTask{},
+		History:                []sweepreceipt.WorkflowTransitionEntry{},
+	})
+	if res := checkPrePushWorkflowState(repo, cfg, "main", "release/next", true, false, false, metaA, updatesA, opts); res == nil || res.Status != checks.StatusFail {
+		t.Fatalf("(a1) stale BoundNonExemptTreeHash with diffBase=release/next got %+v, want FAIL", res)
+	}
+
+	// (a2) stale in_loop BoundTreeHash fails closed.
+	writeState(branchA, &sweepreceipt.BranchWorkflowState{
+		SchemaVersion:          1,
+		Branch:                 branchA,
+		BaseRef:                "main",
+		Phase:                  sweepreceipt.WorkflowPhaseS8,
+		CommitStatus:           sweepreceipt.CommitStatusSweptClean,
+		PlanMode:               sweepreceipt.PlanModeDetailed,
+		PlanConfirmed:          true,
+		BoundNonExemptTreeHash: liveHash,
+		Tasks: []sweepreceipt.WorkflowTask{{
+			ID:            "t-1",
+			Slot:          sweepreceipt.TaskSlotInLoop,
+			Status:        sweepreceipt.TaskStatusClean,
+			BoundTreeHash: staleHash,
+		}},
+		History: []sweepreceipt.WorkflowTransitionEntry{},
+	})
+	if res := checkPrePushWorkflowState(repo, cfg, "main", "release/next", true, false, false, metaA, updatesA, opts); res == nil || res.Status != checks.StatusFail {
+		t.Fatalf("(a2) stale in_loop BoundTreeHash with diffBase=release/next got %+v, want FAIL", res)
+	}
+
+	// (a3) zeroChangeExit=true passes cleanly.
+	metaZero := map[string]prePushBranchMeta{
+		prePushMetaKey(sha, "release/next", false): {zeroChangeExit: true, nonExemptTreeHash: liveHash},
+	}
+	if res := checkPrePushWorkflowState(repo, cfg, "main", "release/next", true, false, false, metaZero, updatesA, opts); res == nil || res.Status != checks.StatusPass {
+		t.Fatalf("(a3) zeroChangeExit=true got %+v, want PASS", res)
+	}
+
+	// (b) explicitBaseSet=false with invalid state.BaseRef ("HEAD" and self-ref branch) falls back to diffBase and fails closed on stale hash.
+	branchB := "feat/invalid-stateref"
+	updatesB := []prePushUpdate{{
+		LocalRef: "refs/heads/" + branchB, LocalSHA: sha,
+		RemoteRef: "refs/heads/" + branchB, RemoteSHA: strings.Repeat("0", 40),
+	}}
+	metaB := map[string]prePushBranchMeta{
+		prePushMetaKey(sha, "release/next", false): {nonExemptTreeHash: liveHash},
+	}
+	for _, badBase := range []string{"HEAD", branchB} {
+		writeState(branchB, &sweepreceipt.BranchWorkflowState{
+			SchemaVersion:          1,
+			Branch:                 branchB,
+			BaseRef:                badBase,
+			Phase:                  sweepreceipt.WorkflowPhaseS8,
+			CommitStatus:           sweepreceipt.CommitStatusSweptClean,
+			PlanMode:               sweepreceipt.PlanModeDetailed,
+			PlanConfirmed:          true,
+			BoundNonExemptTreeHash: staleHash,
+			Tasks:                  []sweepreceipt.WorkflowTask{},
+			History:                []sweepreceipt.WorkflowTransitionEntry{},
+		})
+		if res := checkPrePushWorkflowState(repo, cfg, "main", "release/next", false, false, false, metaB, updatesB, opts); res == nil || res.Status != checks.StatusFail {
+			t.Fatalf("(b) bad state.BaseRef=%q fallback to diffBase=release/next got %+v, want FAIL", badBase, res)
+		}
+	}
+
+	// (c) caseInsensitive=true matches "Release/Next" against "release/next" and enforces stale tree hash;
+	// caseInsensitive=false preserves exact case distinction.
+	branchC := "feat/case-meta"
+	updatesC := []prePushUpdate{{
+		LocalRef: "refs/heads/" + branchC, LocalSHA: sha,
+		RemoteRef: "refs/heads/" + branchC, RemoteSHA: strings.Repeat("0", 40),
+	}}
+	writeState(branchC, &sweepreceipt.BranchWorkflowState{
+		SchemaVersion:          1,
+		Branch:                 branchC,
+		BaseRef:                "release/next",
+		Phase:                  sweepreceipt.WorkflowPhaseS8,
+		CommitStatus:           sweepreceipt.CommitStatusSweptClean,
+		PlanMode:               sweepreceipt.PlanModeDetailed,
+		PlanConfirmed:          true,
+		BoundNonExemptTreeHash: staleHash,
+		Tasks:                  []sweepreceipt.WorkflowTask{},
+		History:                []sweepreceipt.WorkflowTransitionEntry{},
+	})
+	metaCIMixed := map[string]prePushBranchMeta{
+		prePushMetaKey(sha, "Release/Next", true): {nonExemptTreeHash: liveHash},
+	}
+	if res := checkPrePushWorkflowState(repo, cfg, "main", "main", false, true, false, metaCIMixed, updatesC, opts); res == nil || res.Status != checks.StatusFail {
+		t.Fatalf("(c1) caseInsensitive=true mixed-case key should match and fail on stale hash, got %+v", res)
+	}
+	metaCSMixed := map[string]prePushBranchMeta{
+		prePushMetaKey(sha, "Release/Next", false): {nonExemptTreeHash: liveHash},
+	}
+	if _, ok := lookupPrePushBranchMeta(metaCSMixed, sha, "release/next", false); ok {
+		t.Fatalf("(c2) caseInsensitive=false must preserve exact case distinction")
+	}
+	if _, ok := lookupPrePushBranchMeta(metaCSMixed, sha, "Release/Next", false); !ok {
+		t.Fatalf("(c2) caseInsensitive=false must match identical case")
+	}
+	_ = ctx
 }

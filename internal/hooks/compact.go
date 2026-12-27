@@ -727,10 +727,10 @@ func BuildCompactReminder(
 		}
 	}
 	var (
-		compactWF     *CompactWorkflowState
-		wfIsPlanning  bool
-		wfRound       int
-		wfIsBaseline  bool
+		compactWF    *CompactWorkflowState
+		wfIsPlanning bool
+		wfRound      int
+		wfIsBaseline bool
 	)
 	if gitTop != "" && strings.TrimSpace(branch) != "" && !strings.EqualFold(branch, "HEAD") && cfg.EffectiveWorkflow().StateMachine != "off" {
 		if wfRes, wferr := sweepreceipt.ReadBranchWorkflow(ctx, storeRepo, sweepreceipt.WorkflowOptions{

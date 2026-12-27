@@ -22,10 +22,10 @@ func TestEvaluateStopHookActiveFreezePreservesLatches(t *testing.T) {
 	cfg.Workflow.PlanConfirmation = "enforce"
 
 	seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
-		Branch:                 "feat/m1-3-freeze-latch",
-		Phase:                  sweepreceipt.WorkflowPhaseS1,
-		PlanMode:               sweepreceipt.PlanModeDetailed,
-		PlanConfirmed:          false,
+		Branch:             "feat/m1-3-freeze-latch",
+		Phase:              sweepreceipt.WorkflowPhaseS1,
+		PlanMode:           sweepreceipt.PlanModeDetailed,
+		PlanConfirmed:      false,
 		PlanConfirmPending: true,
 		CommitStatus:       sweepreceipt.CommitStatusUncommitted,
 	})
@@ -185,13 +185,22 @@ func TestCheckWorkflowDeliveryGateSweepGateModesAndHelpers(t *testing.T) {
 	}
 	sha := strings.Repeat("1", 40)
 	metaMap := map[string]prePushBranchMeta{
-		prePushMetaKey(sha, "release/next"): {nonExemptTreeHash: liveTree},
-		strings.ToLower(sha):                {nonExemptTreeHash: staleTree},
+		prePushMetaKey(sha, "release/next", false): {nonExemptTreeHash: liveTree},
+		strings.ToLower(sha):                       {nonExemptTreeHash: staleTree},
 	}
-	if m, ok := lookupPrePushBranchMeta(metaMap, strings.ToUpper(sha), "release/next"); !ok || m.nonExemptTreeHash != liveTree {
+	if m, ok := lookupPrePushBranchMeta(metaMap, strings.ToUpper(sha), "release/next", false); !ok || m.nonExemptTreeHash != liveTree {
 		t.Fatalf("lookupPrePushBranchMeta(composite) = (%+v, %v), want liveTree", m, ok)
 	}
-	if m, ok := lookupPrePushBranchMeta(metaMap, sha, "other/base"); !ok || m.nonExemptTreeHash != staleTree {
+	if m, ok := lookupPrePushBranchMeta(metaMap, sha, "other/base", false); !ok || m.nonExemptTreeHash != staleTree {
 		t.Fatalf("lookupPrePushBranchMeta(fallback) = (%+v, %v), want staleTree", m, ok)
+	}
+	ciMetaMap := map[string]prePushBranchMeta{
+		prePushMetaKey(sha, "Release/Next", true): {nonExemptTreeHash: liveTree},
+	}
+	if m, ok := lookupPrePushBranchMeta(ciMetaMap, sha, "release/next", true); !ok || m.nonExemptTreeHash != liveTree {
+		t.Fatalf("lookupPrePushBranchMeta(caseInsensitive) = (%+v, %v), want liveTree", m, ok)
+	}
+	if _, ok := lookupPrePushBranchMeta(ciMetaMap, sha, "Release/Next", false); ok {
+		t.Fatalf("lookupPrePushBranchMeta(caseSensitive mismatch) unexpectedly matched case-insensitive key")
 	}
 }
