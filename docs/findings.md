@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/item8-workflow-state-machine` | Dec 26, 2026, 3:55 PM CST | Round 3 fixes applied (R2-K1–R2-K11 and R2-FU1 Fixed; R2-D1 and RM-3 Dropped); pending verification | Pending Round 3 pre-commit fix verification, Round 3 frozen sweep, and blind conformance audit |
+| `feat/item8-workflow-state-machine` | Dec 26, 2026, 3:55 PM CST | Round 3 independent triage complete (3 open kept security findings R3-K1–R3-K3; 5/6 passes clean); paused at owner hard-stop ceiling check-in in S7A | Pending Round 3 pre-commit fix verification, Round 3 frozen sweep, and blind conformance audit |
 
 ## Active Branch Steps & Kept Findings
 
@@ -26,6 +26,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 - **Round 1 Frozen Quad Review, Independent Triage, & Round 2 Class Fixes (Dec 23, 2026, 8:33 PM CST):** internal/skills/presets.go — Fail-closed Tier 1 repo coordinator validation and security confinement in ResolveCoordinatorBindingReadOnly and probeExistingDomainReadOnly (never falling through to Tier 2/3), plus compact-reminder fail-closed parity.
 - **Round 1 Frozen Review Sweep & Independent Triage (Dec 26, 2026, 3:55 PM CST):** recordObservedSubagentSpawns omits auditor and arbitrary in_loop domains from spawn_log.json, deadlocking Defense #6 (RecordWorkflowTask).
 - **Round 2 Independent Triage — 11 kept findings (R2-K1–R2-K11), 1 open follow-up (R2-FU1), 1 dropped (R2-D1); entering S7B v5 Architect Spec (Dec 26, 2026, 6:40 PM CST):** workflow_store.go, cli/sweep_receipt.go: MarkWorkflowSweptClean mutates state outside S7 (demoting S10 DELIVERABLE on sweep-verify), sweep-verify --head <ref> cross-branch sync, silent config.Load error discard, MarkWorkflowTriageFindings no-op in S7A.
+- **Round 3 Independent Triage — 3 kept security findings (R3-K1–R3-K3); 5/6 passes clean; paused at owner hard-stop ceiling check-in in S7A (Dec 26, 2026, 7:57 PM CST):** internal/sweepreceipt/workflow.go, workflow_store.go, internal/hooks/guard_subagent.go: ValidateWorkflowBaseRef & live-git callers accept raw commit OIDs, non-HEAD revspecs, tags, and remote-tracking self-refs (origin/<cur>), enabling forged ZeroChangeExit bypass of S6 -> S10 and every-commit PR sweep_gate.
 
 | ID | Triage | Bar | Status | Summary |
 | --- | --- | --- | --- | --- |
@@ -78,6 +79,9 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `R2-K11` | Keep | Low | Fixed | Round 3: Removed verified zero-caller private wrapper helpers across internal/findings/hygiene.go, internal/skills/{presets,sync_metadata,validate}.go, and internal/sweepreceipt/workflow.go. |
 | `R2-FU1` | Keep | Follow-Up | Fixed | Round 3 (per owner approval for this release/next PR): Updated SECURITY.md to replace stale removed command references, align the installer asset allowlist, and document the 45-key local allowlist / 33 repo-locked keys. |
 | `R2-D1` | Dropped | — | Dropped | CHANGELOG.md:21-48 — Dropped: Out-of-bar historical unreleased entries from earlier commits already queued on release/next, superseded by top ## [Unreleased] block. (Dec 26, 2026, 6:40 PM CST) |
+| `R3-K1` | Keep | security-audit (High) | Fixed | Round 4: Hardened `ValidateWorkflowBaseRef` and added `ValidateWorkflowBaseRefInGit` in `internal/sweepreceipt/workflow.go`, wired live-Git base-ref validation across all workflow callers in `internal/sweepreceipt/workflow_store.go` (preserving unborn repositories), and upgraded `checkEveryCommitPRReceiptWithAdvisory` in `internal/hooks/guard_subagent.go` to fail closed on revspecs, `@`-aliases, raw/short OIDs, tags, non-branch namespaces, and local/remote/symref self-matches. Pinned in `internal/sweepreceipt/workflow_test.go`, `internal/hooks/guard_test.go`, `docs/how-it-works.md`, and `docs/tests.md`. |
+| `R3-K2` | Keep | security-audit (High) | Fixed | Round 4: Split `workflow.sweep_gate` (`AllowActionGitMutate`) from `workflow.state_machine` (owner-terminal-only `AllowActionWorkflowOverride`, never collapsible to `--action all`) in `checkEveryCommitPRReceiptWithAdvisory` (`internal/hooks/guard_subagent.go`) and `checkDirectMergeReceipt` (`internal/hooks/guard_workflow.go`), added `plan_mode=discovery` refusal to `checkWorkflowDeliveryGate`, and added `resolveDirectMergeSourceBranch` to normalize branch/symbolic refs while failing closed on revspecs, OIDs, short SHAs, tags, and default-branch refs into every active gate. Pinned in `internal/hooks/guard_test.go`, `internal/hooks/guard_workflow_test.go`, `internal/cli/config_matrix_contract_test.go`, `docs/how-it-works.md`, and `docs/tests.md`. |
+| `R3-K3` | Keep | security-audit (Medium) | Fixed | Round 4: Updated `checkConfigAntiTamperTargets` in `internal/hooks/guard_subagent.go` to gate relative `hasChdir` checks on `!fsutil.IsTrulyAbsoluteEnvPath(trimmed)` and strip Windows drive-letter prefixes (`X:`) before cleaning/NTFS-normalizing basenames, refusing drive-relative and root-relative config targets monotonically while preserving truly absolute non-config paths. Pinned in `internal/hooks/guard_test.go`, `docs/how-it-works.md`, and `docs/tests.md`. |
 
 ## Completed Branches
 

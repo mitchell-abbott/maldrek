@@ -1,6 +1,7 @@
 package sweepreceipt
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -863,9 +864,33 @@ func (r WorkflowMutationResult) MarshalJSON() ([]byte, error) {
 	return prescreens.MarshalJSONNoEscape(wire)
 }
 
+func cutWorkflowRefPrefix(ref, prefix string, caseInsensitive bool) (string, bool) {
+	if len(ref) < len(prefix) {
+		return ref, false
+	}
+	head := ref[:len(prefix)]
+	if (caseInsensitive && strings.EqualFold(head, prefix)) || head == prefix {
+		return ref[len(prefix):], true
+	}
+	return ref, false
+}
+
+func bareWorkflowBranchName(ref string, caseInsensitive bool) string {
+	if b, ok := cutWorkflowRefPrefix(ref, "refs/heads/", caseInsensitive); ok {
+		return b
+	}
+	if rem, ok := cutWorkflowRefPrefix(ref, "refs/remotes/", caseInsensitive); ok {
+		if _, b, hasSlash := strings.Cut(rem, "/"); hasSlash {
+			return b
+		}
+	}
+	return ref
+}
+
 // ValidateWorkflowBaseRef validates a workflow or delivery base ref, rejecting
-// invalid git refs, HEAD/@ aliases and revspecs, and case-aware self-referential
-// matches against currentBranch (while preserving empty baseRef and origin/HEAD).
+// invalid git refs, HEAD/@ aliases and revspecs, raw commit OIDs, explicit
+// non-branch ref namespaces, and case-aware self-referential matches against
+// currentBranch (while preserving empty baseRef and origin/HEAD).
 func ValidateWorkflowBaseRef(baseRef, currentBranch, platform string) error {
 	b := strings.TrimSpace(baseRef)
 	if b == "" {
@@ -874,12 +899,16 @@ func ValidateWorkflowBaseRef(baseRef, currentBranch, platform string) error {
 	if err := gitutil.ValidateGitRef(b); err != nil {
 		return wrapReceiptError(err, "invalid base_ref: %s", prescreens.RedactSecretsInText(err.Error()))
 	}
-	upper := strings.ToUpper(b)
-	if upper == "HEAD" || b == "@" ||
-		strings.HasPrefix(upper, "HEAD~") || strings.HasPrefix(upper, "HEAD^") || strings.HasPrefix(upper, "HEAD:") ||
-		strings.HasPrefix(b, "@~") || strings.HasPrefix(b, "@^") || strings.HasPrefix(b, "@{") {
+	if strings.EqualFold(b, "HEAD") || strings.HasPrefix(b, "@") ||
+		strings.ContainsAny(b, "~^:") || strings.Contains(b, "@{") || strings.Contains(b, "..") {
 		return newReceiptError(
-			"invalid base_ref %q: HEAD and @ aliases cannot be used as base ref",
+			"invalid base_ref %q: HEAD and @ aliases or revspecs cannot be used as base ref",
+			prescreens.RedactSecretsInText(b),
+		)
+	}
+	if oidHexRE.MatchString(b) {
+		return newReceiptError(
+			"invalid base_ref %q: raw commit OID cannot be used as base ref",
 			prescreens.RedactSecretsInText(b),
 		)
 	}
@@ -888,22 +917,124 @@ func ValidateWorkflowBaseRef(baseRef, currentBranch, platform string) error {
 		goos = runtime.GOOS
 	}
 	caseInsensitive := goos == "darwin" || goos == "windows"
-	stripHeads := func(ref string) string {
-		const prefix = "refs/heads/"
-		if len(ref) >= len(prefix) {
-			if (caseInsensitive && strings.EqualFold(ref[:len(prefix)], prefix)) || ref[:len(prefix)] == prefix {
-				return ref[len(prefix):]
-			}
+	if _, isRefs := cutWorkflowRefPrefix(b, "refs/", caseInsensitive); isRefs {
+		_, isHeads := cutWorkflowRefPrefix(b, "refs/heads/", caseInsensitive)
+		_, isRemotes := cutWorkflowRefPrefix(b, "refs/remotes/", caseInsensitive)
+		if !isHeads && !isRemotes {
+			return newReceiptError(
+				"invalid base_ref %q: non-branch ref namespace cannot be used as base ref (expected refs/heads/* or refs/remotes/*)",
+				prescreens.RedactSecretsInText(b),
+			)
 		}
-		return ref
 	}
-	bareBase := stripHeads(b)
-	bareCur := stripHeads(strings.TrimSpace(currentBranch))
+	bareBase := bareWorkflowBranchName(b, caseInsensitive)
+	bareCur := bareWorkflowBranchName(strings.TrimSpace(currentBranch), caseInsensitive)
 	if bareCur != "" && isDefaultBranchName(bareBase, bareCur, goos) {
 		return newReceiptError(
 			"invalid base_ref %q: base ref cannot match current branch %q",
 			prescreens.RedactSecretsInText(b),
 			prescreens.RedactSecretsInText(currentBranch),
+		)
+	}
+	return nil
+}
+
+// ValidateWorkflowBaseRefInGit verifies baseRef statically and against live Git
+// in gitTop, mirroring internal/hooks/git_run.go validateExplicitBaseBranch:
+// resolves symbolic full name (with refs/remotes/origin/<baseRef> fallback for
+// bare names), enforces refs/heads/* or refs/remotes/* branch namespaces,
+// verifies commit resolvability, normalizes symrefs, and rejects case-aware
+// resolution to currentBranch.
+func ValidateWorkflowBaseRefInGit(ctx context.Context, gitTop, baseRef, currentBranch, platform string) error {
+	b := strings.TrimSpace(baseRef)
+	if b == "" {
+		return nil
+	}
+	if err := ValidateWorkflowBaseRef(b, currentBranch, platform); err != nil {
+		return err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	resolvedRef := b
+	symRes, symErr := gitutil.RunGit(ctx, gitTop, "rev-parse", "--symbolic-full-name", "--verify", "--quiet", b)
+	symFull := strings.TrimSpace(symRes.Stdout)
+	if (symErr != nil || symFull == "") && !strings.Contains(b, "/") {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		cand := "refs/remotes/origin/" + b
+		if gitutil.ValidateGitRef(cand) == nil {
+			fbRes, fbErr := gitutil.RunGit(ctx, gitTop, "rev-parse", "--symbolic-full-name", "--verify", "--quiet", cand)
+			fbSym := strings.TrimSpace(fbRes.Stdout)
+			if fbErr == nil && fbSym != "" {
+				resolvedRef = cand
+				symFull = fbSym
+				symErr = nil
+			}
+		}
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	if symErr != nil || symFull == "" {
+		return newReceiptError(
+			"invalid base_ref %q: unable to resolve base ref to a branch ref",
+			prescreens.RedactSecretsInText(b),
+		)
+	}
+	if !strings.HasPrefix(symFull, "refs/heads/") && !strings.HasPrefix(symFull, "refs/remotes/") {
+		return newReceiptError(
+			"invalid base_ref %q: resolved to non-branch ref %q (expected refs/heads/* or refs/remotes/*)",
+			prescreens.RedactSecretsInText(b),
+			prescreens.RedactSecretsInText(symFull),
+		)
+	}
+	if commitRes, commitErr := gitutil.RunGit(ctx, gitTop, "rev-parse", "--verify", "--quiet", resolvedRef+"^{commit}"); commitErr != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		return wrapReceiptError(
+			commitErr,
+			"invalid base_ref %q: %s",
+			prescreens.RedactSecretsInText(b),
+			gitutil.FormatGitErrDetail(commitErr, commitRes.Stderr),
+		)
+	}
+	normBranch, normErr := gitutil.NormalizeBaseBranchName(ctx, gitTop, resolvedRef)
+	normBranch = strings.TrimSpace(normBranch)
+	if normErr != nil || normBranch == "" || strings.EqualFold(normBranch, "HEAD") {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		return newReceiptError(
+			"invalid base_ref %q: unable to normalize base ref to a branch name",
+			prescreens.RedactSecretsInText(b),
+		)
+	}
+	cur := strings.TrimSpace(currentBranch)
+	if cur == "" {
+		if detected, curErr := gitutil.CurrentBranch(ctx, gitTop); curErr == nil {
+			d := strings.TrimSpace(detected)
+			if d != "" && !strings.EqualFold(d, "HEAD") {
+				cur = d
+			}
+		}
+	}
+	goos := strings.ToLower(strings.TrimSpace(platform))
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	caseInsensitive := goos == "darwin" || goos == "windows"
+	bareCur := bareWorkflowBranchName(cur, caseInsensitive)
+	if bareCur != "" && !strings.EqualFold(bareCur, "HEAD") && isDefaultBranchName(normBranch, bareCur, goos) {
+		return newReceiptError(
+			"invalid base_ref %q: base ref resolves to current branch %q",
+			prescreens.RedactSecretsInText(b),
+			prescreens.RedactSecretsInText(bareCur),
 		)
 	}
 	return nil

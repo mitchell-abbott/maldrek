@@ -1589,7 +1589,7 @@ func TestWorkflowRound3R2K1K2K3(t *testing.T) {
 		// Unborn repo (0 commits) returns empty metadata cleanly.
 		unbornDir := t.TempDir()
 		runGit(t, unbornDir, "init", "-b", "main")
-		if head, th, _, _, hasCommit, uerr := resolveWorkflowLiveGit(ctx, unbornDir, "main", cfg, false); uerr != nil || hasCommit || head != "" || th != "" {
+		if head, th, _, _, hasCommit, uerr := resolveWorkflowLiveGit(ctx, unbornDir, "main", "main", "linux", cfg, false); uerr != nil || hasCommit || head != "" || th != "" {
 			t.Fatalf("resolveWorkflowLiveGit(unborn) = (%q,%q,hasCommit=%v,err=%v), want empty/nil", head, th, hasCommit, uerr)
 		}
 
@@ -1629,5 +1629,183 @@ func TestWorkflowRound3R2K1K2K3(t *testing.T) {
 		}
 		_, err = RecordWorkflowTask(ctx, repo, RecordTaskOptions{WorkflowOptions: opts, TaskID: "aud-1", Status: TaskStatusClean})
 		mustWorkflowErrorCode(t, err, ErrCodeWorkflowNotSweptClean)
+	})
+
+	t.Run("R3K1_ValidateWorkflowBaseRefStaticAndLiveGit", func(t *testing.T) {
+		sha1 := strings.Repeat("a", 40)
+		sha256 := strings.Repeat("b", 64)
+
+		badStatic := []struct {
+			name     string
+			base     string
+			branch   string
+			platform string
+			wantSub  string
+		}{
+			{"HEAD", "HEAD", "feat/x", "linux", "HEAD and @ aliases"},
+			{"head_lower", "head", "feat/x", "linux", "HEAD"},
+			{"at_sign", "@", "feat/x", "linux", "HEAD and @ aliases"},
+			{"at_prefix_branch", "@foo", "feat/x", "linux", "HEAD and @ aliases"},
+			{"tilde_revspec", "main~1", "feat/x", "linux", "HEAD and @ aliases"},
+			{"caret_revspec", "main^1", "feat/x", "linux", "HEAD and @ aliases"},
+			{"colon_revspec", "main:README.md", "feat/x", "linux", "HEAD and @ aliases"},
+			{"reflog_revspec", "main@{0}", "feat/x", "linux", "HEAD and @ aliases"},
+			{"twodot_revspec", "main..feat/x", "feat/x", "linux", "HEAD and @ aliases"},
+			{"threedot_revspec", "main...feat/x", "feat/x", "linux", "HEAD and @ aliases"},
+			{"oid_sha1", sha1, "feat/x", "linux", "raw commit OID"},
+			{"oid_sha256", sha256, "feat/x", "linux", "raw commit OID"},
+			{"refs_tags", "refs/tags/v1.0", "feat/x", "linux", "non-branch ref namespace"},
+			{"refs_stash", "refs/stash", "feat/x", "linux", "non-branch ref namespace"},
+			{"refs_notes", "refs/notes/commits", "feat/x", "linux", "non-branch ref namespace"},
+			{"refs_tags_darwin_ci", "refs/TAGS/v1.0", "feat/x", "darwin", "non-branch ref namespace"},
+			{"self_remote_origin", "refs/remotes/origin/feat/x", "feat/x", "linux", "cannot match current branch"},
+			{"self_remote_upstream", "refs/remotes/upstream/feat/x", "feat/x", "linux", "cannot match current branch"},
+			{"self_remote_darwin_ci", "refs/REMOTES/origin/FEAT/X", "feat/x", "darwin", "cannot match current branch"},
+			{"self_remote_windows_ci", "refs/remotes/origin/FEAT/X", "feat/x", "windows", "cannot match current branch"},
+			{"self_heads_both_remote", "refs/heads/feat/x", "refs/remotes/origin/feat/x", "linux", "cannot match current branch"},
+		}
+		for _, tc := range badStatic {
+			t.Run("static_bad_"+tc.name, func(t *testing.T) {
+				err := ValidateWorkflowBaseRef(tc.base, tc.branch, tc.platform)
+				if err == nil {
+					t.Fatalf("ValidateWorkflowBaseRef(%q, %q, %q) = nil, want error containing %q", tc.base, tc.branch, tc.platform, tc.wantSub)
+				}
+				if tc.wantSub != "" && !strings.Contains(err.Error(), tc.wantSub) {
+					t.Fatalf("ValidateWorkflowBaseRef(%q, %q, %q) err = %q, want substring %q", tc.base, tc.branch, tc.platform, err.Error(), tc.wantSub)
+				}
+			})
+		}
+
+		goodStatic := []struct {
+			name     string
+			base     string
+			branch   string
+			platform string
+		}{
+			{"empty", "", "feat/x", "linux"},
+			{"main", "main", "feat/x", "linux"},
+			{"release_next", "release/next", "feat/x", "linux"},
+			{"origin_main", "origin/main", "feat/x", "linux"},
+			{"origin_HEAD", "origin/HEAD", "feat/x", "linux"},
+			{"refs_remotes_origin_HEAD", "refs/remotes/origin/HEAD", "feat/x", "linux"},
+			{"refs_remotes_origin_main", "refs/remotes/origin/main", "feat/x", "linux"},
+			{"case_diff_linux_remote", "refs/remotes/origin/FEAT/X", "feat/x", "linux"},
+		}
+		for _, tc := range goodStatic {
+			t.Run("static_good_"+tc.name, func(t *testing.T) {
+				if err := ValidateWorkflowBaseRef(tc.base, tc.branch, tc.platform); err != nil {
+					t.Fatalf("ValidateWorkflowBaseRef(%q, %q, %q) unexpected err: %v", tc.base, tc.branch, tc.platform, err)
+				}
+			})
+		}
+
+		// Live-Git tests in a dedicated repo with remote-tracking refs, symrefs, and tags.
+		repo, home, cfg := initTestRepo(t, "strict", "single-agent")
+		mainSHA := runGit(t, repo, "rev-parse", "main")
+		writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package src\nfunc A() int { return 1 }\n")
+		runGit(t, repo, "add", ".")
+		runGit(t, repo, "commit", "-m", "feat: r3k1")
+		curBranch := runGit(t, repo, "symbolic-ref", "--short", "HEAD")
+		headSHA := runGit(t, repo, "rev-parse", "HEAD")
+		shortSHA := headSHA[:7]
+
+		runGit(t, repo, "tag", "v1.0", mainSHA)
+		runGit(t, repo, "update-ref", "refs/remotes/origin/main", mainSHA)
+		runGit(t, repo, "update-ref", "refs/remotes/origin/only-remote", mainSHA)
+		runGit(t, repo, "update-ref", "refs/remotes/origin/"+curBranch, headSHA)
+		runGit(t, repo, "symbolic-ref", "refs/heads/self-alias", "refs/heads/"+curBranch)
+		runGit(t, repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+
+		badLive := []struct {
+			name    string
+			base    string
+			branch  string
+			wantSub string
+		}{
+			{"short_sha", shortSHA, curBranch, "unable to resolve base ref"},
+			{"tag_short", "v1.0", curBranch, "non-branch ref"},
+			{"tag_full", "refs/tags/v1.0", curBranch, "non-branch ref namespace"},
+			{"origin_current", "origin/" + curBranch, curBranch, "resolves to current branch"},
+			{"origin_current_autodetect", "origin/" + curBranch, "", "resolves to current branch"},
+			{"refs_remotes_origin_current", "refs/remotes/origin/" + curBranch, curBranch, "cannot match current branch"},
+			{"refs_remotes_origin_current_autodetect", "refs/remotes/origin/" + curBranch, "", "resolves to current branch"},
+			{"local_symref_to_current", "self-alias", curBranch, "resolves to current branch"},
+			{"missing_ref", "does-not-exist", curBranch, "unable to resolve base ref"},
+			{"revspec", "main~1", curBranch, "HEAD and @ aliases"},
+			{"full_sha", mainSHA, curBranch, "raw commit OID"},
+		}
+		for _, tc := range badLive {
+			t.Run("live_bad_"+tc.name, func(t *testing.T) {
+				err := ValidateWorkflowBaseRefInGit(ctx, repo, tc.base, tc.branch, "linux")
+				if err == nil {
+					t.Fatalf("ValidateWorkflowBaseRefInGit(%q, %q) = nil, want error containing %q", tc.base, tc.branch, tc.wantSub)
+				}
+				if tc.wantSub != "" && !strings.Contains(err.Error(), tc.wantSub) {
+					t.Fatalf("ValidateWorkflowBaseRefInGit(%q, %q) err = %q, want substring %q", tc.base, tc.branch, err.Error(), tc.wantSub)
+				}
+			})
+		}
+
+		goodLive := []struct {
+			name string
+			base string
+		}{
+			{"empty", ""},
+			{"main", "main"},
+			{"origin_main", "origin/main"},
+			{"origin_HEAD_to_main", "origin/HEAD"},
+			{"refs_remotes_origin_HEAD_to_main", "refs/remotes/origin/HEAD"},
+			{"refs_remotes_origin_main", "refs/remotes/origin/main"},
+			{"remote_only_fallback", "only-remote"},
+		}
+		for _, tc := range goodLive {
+			t.Run("live_good_"+tc.name, func(t *testing.T) {
+				if err := ValidateWorkflowBaseRefInGit(ctx, repo, tc.base, curBranch, "linux"); err != nil {
+					t.Fatalf("ValidateWorkflowBaseRefInGit(%q, %q) unexpected err: %v", tc.base, curBranch, err)
+				}
+			})
+		}
+
+		// Point origin/HEAD -> refs/remotes/origin/<curBranch> and confirm live rejection.
+		runGit(t, repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/"+curBranch)
+		if err := ValidateWorkflowBaseRefInGit(ctx, repo, "origin/HEAD", curBranch, "linux"); err == nil || !strings.Contains(err.Error(), "resolves to current branch") {
+			t.Fatalf("ValidateWorkflowBaseRefInGit(origin/HEAD -> current) err = %v, want 'resolves to current branch'", err)
+		}
+		// Restore origin/HEAD -> origin/main for subsequent caller checks.
+		runGit(t, repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+
+		// Confirm fail-closed across all 4 workflow_store.go callers with live-Git-invalid refs.
+		opts := WorkflowOptions{BaseRef: "main", HomeDir: home, Config: cfg}
+		if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{WorkflowOptions: opts, PlanMode: PlanModeDetailed}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AddWorkflowTask(ctx, repo, AddTaskOptions{WorkflowOptions: opts, Task: WorkflowTask{ID: "aud-1", Title: "Audit", Slot: TaskSlotInLoop}}); err != nil {
+			t.Fatal(err)
+		}
+		for _, badRef := range []string{shortSHA, "v1.0", "origin/" + curBranch, "self-alias"} {
+			t.Run("callers_reject_"+strings.ReplaceAll(badRef, "/", "_"), func(t *testing.T) {
+				badOpts := opts
+				badOpts.BaseRef = badRef
+				if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{WorkflowOptions: badOpts, PlanMode: PlanModeDetailed}); err == nil {
+					t.Errorf("InitBranchWorkflow(BaseRef=%q) expected error", badRef)
+				}
+				if _, err := ReadBranchWorkflow(ctx, repo, badOpts, false); err == nil {
+					t.Errorf("ReadBranchWorkflow(BaseRef=%q) expected error", badRef)
+				}
+				if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: badOpts, ToPhase: WorkflowPhaseS4}); err == nil {
+					t.Errorf("AdvanceBranchWorkflow(BaseRef=%q) expected error", badRef)
+				}
+				if _, err := RecordWorkflowTask(ctx, repo, RecordTaskOptions{WorkflowOptions: badOpts, TaskID: "aud-1", Status: TaskStatusRunning}); err == nil {
+					t.Errorf("RecordWorkflowTask(BaseRef=%q) expected error", badRef)
+				}
+			})
+		}
+
+		// Confirm unborn repo (!hasCommit) still returns empty metadata cleanly with no error.
+		unbornDir := t.TempDir()
+		runGit(t, unbornDir, "init", "-b", "main")
+		if head, th, _, _, hasCommit, uerr := resolveWorkflowLiveGit(ctx, unbornDir, "origin/main", "feat/unborn", "linux", cfg, false); uerr != nil || hasCommit || head != "" || th != "" {
+			t.Fatalf("resolveWorkflowLiveGit(unborn) = (%q,%q,hasCommit=%v,err=%v), want empty/nil", head, th, hasCommit, uerr)
+		}
 	})
 }

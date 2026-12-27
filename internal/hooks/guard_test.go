@@ -15602,3 +15602,237 @@ func TestSliceR3B_BaseRefMessageUnboundAndHasChdir(t *testing.T) {
 		}
 	})
 }
+
+func TestSliceR4B_EveryCommitLiveBaseRefSovereigntyAndWinHasChdir(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	mustJSON := func(t *testing.T, v any) []byte {
+		t.Helper()
+		b, err := prescreens.MarshalJSONNoEscape(v)
+		if err != nil {
+			t.Fatalf("MarshalJSONNoEscape: %v", err)
+		}
+		return b
+	}
+	seedWF := func(t *testing.T, repo, home string, env map[string]string, st *sweepreceipt.BranchWorkflowState) {
+		t.Helper()
+		wfDir, err := sweepreceipt.ResolveWorkflowStoreDir(repo, config.ResolveOptions{HomeDir: home, Env: env})
+		if err != nil {
+			t.Fatalf("ResolveWorkflowStoreDir: %v", err)
+		}
+		if err := os.MkdirAll(wfDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		key, err := sweepreceipt.SpecBranchKey(st.Branch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		nowTS := time.Now().UTC().Format(time.RFC3339Nano)
+		if st.SchemaVersion == 0 {
+			st.SchemaVersion = sweepreceipt.WorkflowSchemaVersion
+		}
+		if len(st.History) == 0 {
+			st.History = []sweepreceipt.WorkflowTransitionEntry{{
+				From: sweepreceipt.WorkflowPhaseS0, To: st.Phase, Event: "seed", Timestamp: nowTS,
+			}}
+		}
+		if st.CreatedAt == "" {
+			st.CreatedAt = nowTS
+		}
+		if st.UpdatedAt == "" {
+			st.UpdatedAt = nowTS
+		}
+		writeTestFile(t, filepath.Join(wfDir, key+".json"), string(mustJSON(t, st))+"\n", 0o600)
+	}
+
+	// 1. R3-K1: every-commit PR base-ref live-Git validation.
+	t.Run("R3_K1_EveryCommitLiveBaseRef", func(t *testing.T) {
+		everyCommitTOML := strings.Replace(minimalProjectTOML, `push_policy = "on-delivery"`, `push_policy = "every-commit"`, 1)
+		repo, home, env := initTestGitRepo(t, everyCommitTOML)
+		mainSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "main"))
+		shortSHA := mainSHA[:7]
+		runTestGit(t, repo, "tag", "v1.0", "main")
+		runTestGit(t, repo, "update-ref", "refs/remotes/origin/main", "main")
+		runTestGit(t, repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+		runTestGit(t, repo, "checkout", "-b", "feat/live-base", "main")
+		writeTestFile(t, filepath.Join(repo, "lb.go"), "package lb\n", 0o644)
+		runTestGit(t, repo, "add", "lb.go")
+		runTestGit(t, repo, "commit", "-m", "feat: lb")
+		runTestGit(t, repo, "update-ref", "refs/remotes/origin/feat/live-base", "HEAD")
+		runTestGit(t, repo, "symbolic-ref", "refs/heads/sym-self", "refs/heads/feat/live-base")
+
+		cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+		if err != nil {
+			t.Fatalf("config.Load: %v", err)
+		}
+		cfg.Git.PushPolicy = "every-commit"
+		cfg.Workflow.SweepGate = "enforce"
+		cfg.Workflow.StateMachine = "off"
+
+		for _, tc := range []struct {
+			name    string
+			base    string
+			wantSub string
+		}{
+			{"short_sha", shortSHA, "unable to resolve base ref"},
+			{"tag", "v1.0", "non-branch ref"},
+			{"revspec", "main~0", "HEAD and @ aliases"},
+			{"origin_self", "origin/feat/live-base", "resolves to current branch"},
+			{"symref_self", "sym-self", "resolves to current branch"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				cmds := []parsedShellCmd{{bin: "gh", rawArgs: []string{"pr", "create", "--base", tc.base}}}
+				reqs, _ := checkEveryCommitPRReceiptWithAdvisory(ctx, cmds, repo, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false)
+				if len(reqs) != 1 || reqs[0].rule != "sweep_receipt_unverified" {
+					t.Fatalf("base=%q got %+v, want sweep_receipt_unverified", tc.base, reqs)
+				}
+				if !strings.Contains(reqs[0].reason, tc.wantSub) {
+					t.Fatalf("base=%q reason=%q missing %q", tc.base, reqs[0].reason, tc.wantSub)
+				}
+			})
+		}
+
+		// Valid origin/HEAD -> refs/remotes/origin/main passes base-ref validation (fails only on missing receipt).
+		cmds := []parsedShellCmd{{bin: "gh", rawArgs: []string{"pr", "create", "--base", "origin/HEAD"}}}
+		reqs, _ := checkEveryCommitPRReceiptWithAdvisory(ctx, cmds, repo, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false)
+		if len(reqs) != 1 || reqs[0].rule != "sweep_receipt_unverified" {
+			t.Fatalf("origin/HEAD got %+v, want sweep_receipt_unverified", reqs)
+		}
+		if strings.Contains(reqs[0].reason, "invalid base_ref") {
+			t.Fatalf("origin/HEAD unexpectedly failed base-ref validation: %q", reqs[0].reason)
+		}
+	})
+
+	// 2. R3-K2: 3x3 sweep_gate x state_machine matrix on checkEveryCommitPRReceiptWithAdvisory
+	// plus non-collapse to --action all when both enforce.
+	t.Run("R3_K2_EveryCommitSovereignty3x3Matrix", func(t *testing.T) {
+		everyCommitTOML := strings.Replace(minimalProjectTOML, `push_policy = "on-delivery"`, `push_policy = "every-commit"`, 1)
+		repo, home, env := initTestGitRepo(t, everyCommitTOML)
+		runTestGit(t, repo, "checkout", "-b", "feat/ec-matrix", "main")
+		writeTestFile(t, filepath.Join(repo, "m.go"), "package m\n", 0o644)
+		runTestGit(t, repo, "add", "m.go")
+		runTestGit(t, repo, "commit", "-m", "feat: m")
+		seedWF(t, repo, home, env, &sweepreceipt.BranchWorkflowState{
+			Branch:       "feat/ec-matrix",
+			BaseRef:      "main",
+			Phase:        sweepreceipt.WorkflowPhaseS4,
+			CommitStatus: sweepreceipt.CommitStatusUncommitted,
+			PlanMode:     sweepreceipt.PlanModeDetailed,
+		})
+		baseCfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+		if err != nil {
+			t.Fatalf("config.Load: %v", err)
+		}
+		baseCfg.Git.PushPolicy = "every-commit"
+		cmds := []parsedShellCmd{{bin: "gh", rawArgs: []string{"pr", "create", "--base", "main"}}}
+
+		modes := []string{"off", "advisory", "enforce"}
+		for _, sg := range modes {
+			for _, sm := range modes {
+				t.Run(sg+"_"+sm, func(t *testing.T) {
+					cfg := *baseCfg
+					cfg.Workflow.SweepGate = sg
+					cfg.Workflow.StateMachine = sm
+					reqs, adv := checkEveryCommitPRReceiptWithAdvisory(ctx, cmds, repo, &cfg, GuardOptions{HomeDir: home, Config: &cfg, Env: env}, false)
+
+					hasSweepReq, hasWFReq := false, false
+					for _, r := range reqs {
+						switch r.rule {
+						case "sweep_receipt_unverified":
+							if r.action != sweepreceipt.AllowActionGitMutate {
+								t.Fatalf("sweep req action = %q, want %q", r.action, sweepreceipt.AllowActionGitMutate)
+							}
+							hasSweepReq = true
+						case "workflow_delivery_blocked":
+							if r.action != sweepreceipt.AllowActionWorkflowOverride {
+								t.Fatalf("wf req action = %q, want %q", r.action, sweepreceipt.AllowActionWorkflowOverride)
+							}
+							hasWFReq = true
+						default:
+							t.Fatalf("unexpected req rule: %+v", r)
+						}
+					}
+					if hasSweepReq != (sg == "enforce") {
+						t.Fatalf("hasSweepReq=%v want %v (reqs=%+v)", hasSweepReq, sg == "enforce", reqs)
+					}
+					if hasWFReq != (sm == "enforce") {
+						t.Fatalf("hasWFReq=%v want %v (reqs=%+v)", hasWFReq, sm == "enforce", reqs)
+					}
+					if strings.Contains(adv, "PR delivery sweep advisory") != (sg == "advisory") {
+						t.Fatalf("sweep advisory mismatch: adv=%q sg=%s", adv, sg)
+					}
+					if strings.Contains(adv, "PR delivery workflow advisory") != (sm == "advisory") {
+						t.Fatalf("workflow advisory mismatch: adv=%q sm=%s", adv, sm)
+					}
+					if sg == "enforce" && sm == "enforce" {
+						// Verify owner-terminal-only non-collapse when both rules fire.
+						gOpts := GuardOptions{HomeDir: home, Config: &cfg, Env: env}
+						dec, rerr := resolveRequiredAllowOnce(ctx, repo, repo, &cfg, GuardEventPreToolUse, GuardInput{ToolName: "Bash"}, gOpts, reqs, "grant")
+						if rerr != nil || dec == nil || dec.Decision != GuardDecisionDeny ||
+							!strings.Contains(dec.Reason, "workflow_delivery_blocked") ||
+							!strings.Contains(dec.Reason, `owner-terminal-only action "workflow-override"`) ||
+							!strings.Contains(dec.Reason, "cannot collapse to '--action all'") {
+							t.Fatalf("resolveRequiredAllowOnce = (%+v, %v), want workflow-override non-collapse", dec, rerr)
+						}
+					}
+				})
+			}
+		}
+
+		// Invalid --base under sweep_gate=advisory + state_machine=enforce MUST NOT bypass workflow_delivery_blocked.
+		cfgBypass := *baseCfg
+		cfgBypass.Workflow.SweepGate = "advisory"
+		cfgBypass.Workflow.StateMachine = "enforce"
+		reqs, adv := checkEveryCommitPRReceiptWithAdvisory(ctx, []parsedShellCmd{{bin: "gh", rawArgs: []string{"pr", "create", "--base", "HEAD"}}}, repo, &cfgBypass, GuardOptions{HomeDir: home, Config: &cfgBypass, Env: env}, false)
+		if len(reqs) != 1 || reqs[0].rule != "workflow_delivery_blocked" || reqs[0].action != sweepreceipt.AllowActionWorkflowOverride {
+			t.Fatalf("advisory sweep + enforce sm with --base HEAD = (reqs=%+v, adv=%q), want workflow_delivery_blocked", reqs, adv)
+		}
+		if !strings.Contains(adv, "PR delivery sweep advisory") {
+			t.Fatalf("expected sweep advisory for --base HEAD, got %q", adv)
+		}
+	})
+
+	// 3. R3-K3: Windows drive-relative and root-relative hasChdir config anti-tamper + truly absolute allow.
+	t.Run("R3_K3_WinHasChdirDriveAndRootRelative", func(t *testing.T) {
+		lightTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "light"`, 1)
+		repo, home, env := initTestGitRepo(t, lightTOML)
+		posixOpts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env}
+		winOpts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env, Platform: "windows"}
+
+		for _, tc := range []struct {
+			name string
+			cmd  string
+			opts GuardOptions
+			want string
+		}{
+			{"win_drive_rel_shared", "cd repo && tee C:.stewardkit.toml", winOpts, GuardDecisionDeny},
+			{"win_drive_rel_sub_local", `cd repo && tee 'C:sub\.stewardkit.local.toml'`, winOpts, GuardDecisionDeny},
+			{"win_drive_rel_trailing_dot", "cd repo && tee D:config.toml.", winOpts, GuardDecisionDeny},
+			{"win_drive_rel_ads", "cd repo && tee C:config.toml:ads", winOpts, GuardDecisionDeny},
+			{"win_root_rel_shared", `cd repo && tee '\.stewardkit.toml'`, winOpts, GuardDecisionDeny},
+			{"win_root_rel_sub_config", `cd repo && tee '\sub\config.toml'`, winOpts, GuardDecisionDeny},
+			{"posix_abs_non_config", "cd /tmp && echo ok > /tmp/other/config.toml", posixOpts, GuardDecisionAllow},
+			{"win_drive_abs_backslash_non_config", `cd repo && echo ok > 'C:\tmp\other\config.toml'`, winOpts, GuardDecisionAllow},
+			{"win_drive_abs_slash_non_config", "cd repo && echo ok > 'C:/tmp/other/config.toml'", winOpts, GuardDecisionAllow},
+			{"win_unc_abs_non_config", `cd repo && echo ok > '\\server\share\other\config.toml'`, winOpts, GuardDecisionAllow},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				dec, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+					Cwd:       repo,
+					ToolName:  "Bash",
+					AgentType: "backend",
+					ToolInput: map[string]any{"command": tc.cmd},
+				}), tc.opts)
+				if err != nil {
+					t.Fatalf("EvaluateGuard(%q): %v", tc.cmd, err)
+				}
+				if dec.Decision != tc.want {
+					t.Fatalf("EvaluateGuard(%q) = %+v, want decision=%s", tc.cmd, dec, tc.want)
+				}
+				if tc.want == GuardDecisionDeny && dec.Rule != "git_hook_bypass" {
+					t.Fatalf("EvaluateGuard(%q) rule = %q, want git_hook_bypass", tc.cmd, dec.Rule)
+				}
+			})
+		}
+	})
+}

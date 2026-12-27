@@ -5266,8 +5266,11 @@ func checkConfigAntiTamperTargets(
 			return denyGuardDecision(mode, event, "invalid_target_path", "target path resolution limit exceeded")
 		}
 		trimmed := strings.TrimSpace(rawTarget)
-		if hasChdir && trimmed != "" && !hasTildePrefix(trimmed) && !fsutil.IsAnchoredPath(trimmed) && !filepath.IsAbs(trimmed) {
+		if hasChdir && trimmed != "" && !hasTildePrefix(trimmed) && !fsutil.IsTrulyAbsoluteEnvPath(trimmed) {
 			slashed := strings.ReplaceAll(trimmed, "\\", "/")
+			if winPlat && len(slashed) >= 2 && isASCIIAlphaByte(slashed[0]) && slashed[1] == ':' {
+				slashed = slashed[2:]
+			}
 			base := path.Base(path.Clean(slashed))
 			normBase := normalizeWinNTFSSegment(base)
 			for _, protectedName := range []string{config.ConfigFilename, config.LocalConfigFilename, "config.toml"} {
@@ -5438,7 +5441,7 @@ func checkEveryCommitPRReceiptWithAdvisory(
 		return nil, ""
 	}
 	wf := cfg.EffectiveWorkflow()
-	if wf.SweepGate == "off" {
+	if wf.SweepGate == "off" && wf.StateMachine == "off" {
 		return nil, ""
 	}
 	if !strings.EqualFold(strings.TrimSpace(cfg.Git.PushPolicy), "every-commit") {
@@ -5469,7 +5472,8 @@ func checkEveryCommitPRReceiptWithAdvisory(
 	if len(baseRefs) == 0 {
 		return nil, ""
 	}
-	var problems []string
+	var sweepProblems []string
+	var wfProblems []string
 	wfChecked := make(map[string]bool)
 	_, curBranch := resolveBranchPureFS(resolvedRoot)
 	for _, baseRef := range baseRefs {
@@ -5477,55 +5481,82 @@ func checkEveryCommitPRReceiptWithAdvisory(
 		if len(baseRefs) > 1 && baseRef != "" {
 			prefix = fmt.Sprintf("base %q: ", prescreens.RedactSecretsInText(baseRef))
 		}
-		if strings.TrimSpace(baseRef) != "" {
-			if verr := sweepreceipt.ValidateWorkflowBaseRef(baseRef, curBranch, opts.Platform); verr != nil {
-				problems = append(problems, prefix+prescreens.RedactSecretsInText(verr.Error()))
-				continue
-			}
-		}
-		vRes, err := sweepreceipt.VerifyReceipt(ctx, resolvedRoot, sweepreceipt.VerifyOptions{
-			BaseRef:  baseRef,
-			HomeDir:  opts.HomeDir,
-			Config:   cfg,
-			Env:      opts.Env,
-			Platform: opts.Platform,
-		})
 		liveTreeHash := ""
-		if vRes != nil {
-			liveTreeHash = vRes.NonExemptTreeHash
-		}
-		if err != nil {
-			problems = append(problems, prefix+prescreens.RedactSecretsInText(err.Error()))
-		} else if vRes == nil || !vRes.OK {
-			if vRes != nil && len(vRes.Issues) > 0 {
-				problems = append(problems, prefix+strings.Join(prescreens.RedactStringSlice(vRes.Issues), "; "))
-			} else {
-				problems = append(problems, prefix+"sweep receipt is missing or unclean")
+		if wf.SweepGate != "off" {
+			baseValid := true
+			if strings.TrimSpace(baseRef) != "" {
+				if verr := sweepreceipt.ValidateWorkflowBaseRefInGit(ctx, resolvedRoot, baseRef, curBranch, opts.Platform); verr != nil {
+					sweepProblems = append(sweepProblems, prefix+prescreens.RedactSecretsInText(verr.Error()))
+					baseValid = false
+				}
+			}
+			if baseValid {
+				vRes, err := sweepreceipt.VerifyReceipt(ctx, resolvedRoot, sweepreceipt.VerifyOptions{
+					BaseRef:  baseRef,
+					HomeDir:  opts.HomeDir,
+					Config:   cfg,
+					Env:      opts.Env,
+					Platform: opts.Platform,
+				})
+				if vRes != nil {
+					liveTreeHash = vRes.NonExemptTreeHash
+				}
+				if err != nil {
+					sweepProblems = append(sweepProblems, prefix+prescreens.RedactSecretsInText(err.Error()))
+				} else if vRes == nil || !vRes.OK {
+					if vRes != nil && len(vRes.Issues) > 0 {
+						sweepProblems = append(sweepProblems, prefix+strings.Join(prescreens.RedactStringSlice(vRes.Issues), "; "))
+					} else {
+						sweepProblems = append(sweepProblems, prefix+"sweep receipt is missing or unclean")
+					}
+				}
 			}
 		}
-		if !wfChecked[liveTreeHash] {
-			wfChecked[liveTreeHash] = true
-			if wfOK, wfDetail := checkWorkflowDeliveryGate(resolvedRoot, "", liveTreeHash, cfg, opts); !wfOK && wfDetail != "" {
-				problems = append(problems, wfDetail)
+		if wf.StateMachine != "off" {
+			wfKey := curBranch + "\x00" + liveTreeHash
+			if !wfChecked[wfKey] {
+				wfChecked[wfKey] = true
+				if wfOK, wfDetail := checkWorkflowDeliveryGate(resolvedRoot, curBranch, liveTreeHash, cfg, opts); !wfOK && wfDetail != "" {
+					wfProblems = append(wfProblems, wfDetail)
+				}
 			}
 		}
 	}
-	if len(problems) == 0 {
-		return nil, ""
+	var reqs []requiredAllowOnce
+	var advisories []string
+	if len(sweepProblems) > 0 {
+		sweepDetail := strings.Join(sweepProblems, " | ")
+		if wf.SweepGate == "advisory" {
+			advisories = append(advisories, "PR delivery sweep advisory (push_policy=every-commit): "+sweepDetail)
+		} else {
+			reqs = append(reqs, requiredAllowOnce{
+				action: sweepreceipt.AllowActionGitMutate,
+				rule:   "sweep_receipt_unverified",
+				reason: fmt.Sprintf(
+					"PR delivery blocked under git.push_policy=\"every-commit\": %s; complete a clean review sweep ('stewardkit sweep-prep' + 'stewardkit sweep-stamp') or grant a single-use exception via '%s'",
+					sweepDetail,
+					formatAllowOnceCmd(resolvedRoot, sweepreceipt.AllowActionGitMutate),
+				),
+			})
+		}
 	}
-	detail := strings.Join(problems, " | ")
-	if wf.SweepGate == "advisory" {
-		return nil, "PR delivery sweep advisory (push_policy=every-commit): " + detail
+	if len(wfProblems) > 0 {
+		wfDetail := strings.Join(wfProblems, " | ")
+		if wf.StateMachine == "advisory" {
+			advisories = append(advisories, "PR delivery workflow advisory (push_policy=every-commit): "+wfDetail)
+		} else {
+			reqs = append(reqs, requiredAllowOnce{
+				action: sweepreceipt.AllowActionWorkflowOverride,
+				rule:   "workflow_delivery_blocked",
+				reason: fmt.Sprintf(
+					"PR delivery workflow blocked under git.push_policy=\"every-commit\": %s; advance branch workflow to DELIVERABLE (S10) or grant an owner-terminal-only exception via '%s'",
+					wfDetail,
+					formatWorkflowOverrideHint(resolvedRoot),
+				),
+			})
+		}
 	}
-	return []requiredAllowOnce{{
-		action: sweepreceipt.AllowActionGitMutate,
-		rule:   "sweep_receipt_unverified",
-		reason: fmt.Sprintf(
-			"PR delivery blocked under git.push_policy=\"every-commit\": %s; complete a clean review sweep ('stewardkit sweep-prep' + 'stewardkit sweep-stamp') or grant a single-use exception via '%s'",
-			detail,
-			formatAllowOnceCmd(resolvedRoot, sweepreceipt.AllowActionGitMutate),
-		),
-	}}, ""
+	return reqs, joinWorkflowAdvisories(advisories...)
 }
 
 func isCanonicalCodeFile(rel string) bool {

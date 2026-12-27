@@ -955,23 +955,36 @@ func TestSliceR2B_DirectMergeMultiRefAndFailClosedK5(t *testing.T) {
 	gOpts := GuardOptions{HomeDir: home, Config: cfg, Env: env}
 
 	for _, tc := range []struct {
-		name    string
-		sub     string
-		args    []string
-		wantMsg string
+		name     string
+		sub      string
+		args     []string
+		wantDual bool
+		wantMsg  string
 	}{
-		{"merge_two_refs", "merge", []string{"feat/a", "feat/b"}, `ref "feat/a"`},
-		{"cherry_pick_two_refs", "cherry-pick", []string{"ref1", "ref2"}, `ref "ref1"`},
-		{"rebase_ref", "rebase", []string{"feat/r"}, "direct-merge blocked"},
-		{"merge_zero_refs", "merge", []string{"--no-ff"}, "missing an explicit source ref"},
-		{"merge_head", "merge", []string{"HEAD"}, "ambiguous source ref HEAD"},
-		{"merge_default_branch", "merge", []string{"main"}, "default branch"},
-		{"rebase_invalid_ref", "rebase", []string{"--", "-badref"}, "invalid source ref"},
-		{"rebase_dotdot_ref", "rebase", []string{"bad..ref"}, "unable to resolve head commit"},
+		{"merge_two_refs", "merge", []string{"feat/a", "feat/b"}, false, `ref "feat/a"`},
+		{"cherry_pick_two_refs", "cherry-pick", []string{"ref1", "ref2"}, false, `ref "ref1"`},
+		{"rebase_ref", "rebase", []string{"feat/r"}, false, "direct-merge blocked"},
+		{"merge_zero_refs", "merge", []string{"--no-ff"}, true, "missing an explicit source ref"},
+		{"merge_head", "merge", []string{"HEAD"}, true, "ambiguous source ref HEAD"},
+		{"merge_default_branch", "merge", []string{"main"}, true, "default branch"},
+		{"rebase_invalid_ref", "rebase", []string{"--", "-badref"}, true, "invalid source ref"},
+		{"rebase_dotdot_ref", "rebase", []string{"bad..ref"}, true, "revspec"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sc := parsedShellCmd{bin: "git", gitSub: tc.sub, gitArgs: tc.args}
 			reqs, _ := checkDirectMergeReceipt(ctx, []parsedShellCmd{sc}, repo, cfg, gOpts, false, false)
+			if tc.wantDual {
+				if len(reqs) != 2 || reqs[0].rule != "direct_merge_unverified" || reqs[1].rule != "workflow_delivery_blocked" {
+					t.Fatalf("%s: got %+v, want [direct_merge_unverified, workflow_delivery_blocked]", tc.name, reqs)
+				}
+				if reqs[0].action != sweepreceipt.AllowActionGitMutate || reqs[1].action != sweepreceipt.AllowActionWorkflowOverride {
+					t.Fatalf("%s: actions = (%q, %q), want (%q, %q)", tc.name, reqs[0].action, reqs[1].action, sweepreceipt.AllowActionGitMutate, sweepreceipt.AllowActionWorkflowOverride)
+				}
+				if !strings.Contains(reqs[0].reason, tc.wantMsg) || !strings.Contains(reqs[1].reason, tc.wantMsg) {
+					t.Fatalf("%s: reasons %q / %q missing %q", tc.name, reqs[0].reason, reqs[1].reason, tc.wantMsg)
+				}
+				return
+			}
 			if len(reqs) != 1 || reqs[0].rule != "direct_merge_unverified" || !strings.Contains(reqs[0].reason, tc.wantMsg) {
 				t.Fatalf("%s: got %+v, want direct_merge_unverified containing %q", tc.name, reqs, tc.wantMsg)
 			}
@@ -983,6 +996,195 @@ func TestSliceR2B_DirectMergeMultiRefAndFailClosedK5(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSliceR4B_DirectMergeSovereigntyAndRefNormalization(t *testing.T) {
+	ctx := context.Background()
+	repo := initWorkflowGitRepo(t, "main")
+	home := t.TempDir()
+	env := map[string]string{"HOME": home}
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+
+	// Create feature branch, remote-tracking ref, symref, tag, and origin/HEAD -> main.
+	runGit("checkout", "-b", "feat/norm")
+	writeTestFile(t, filepath.Join(repo, "norm.go"), "package norm\n", 0o644)
+	runGit("add", "norm.go")
+	runGit("commit", "-m", "feat: norm")
+	normFullSHA := runGit("rev-parse", "HEAD")
+	normShortSHA := normFullSHA[:7]
+	runGit("update-ref", "refs/remotes/origin/feat/norm", "HEAD")
+	runGit("symbolic-ref", "refs/heads/feat/sym", "refs/heads/feat/norm")
+	runGit("tag", "v1.0", "HEAD")
+	runGit("checkout", "main")
+	runGit("update-ref", "refs/remotes/origin/main", "main")
+	runGit("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	runGit("symbolic-ref", "refs/heads/sym-main", "refs/heads/main")
+
+	// 1. checkWorkflowDeliveryGate rejects PlanModeDiscovery.
+	t.Run("discovery_mode_rejected", func(t *testing.T) {
+		cfg := makeWorkflowTestConfig("strict")
+		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+			Branch:       "feat/disc",
+			BaseRef:      "main",
+			Phase:        sweepreceipt.WorkflowPhaseS1,
+			CommitStatus: sweepreceipt.CommitStatusUncommitted,
+			PlanMode:     sweepreceipt.PlanModeDiscovery,
+		})
+		ok, detail := checkWorkflowDeliveryGate(repo, "feat/disc", "", cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env})
+		if ok || !strings.Contains(detail, "plan_mode=discovery") {
+			t.Fatalf("checkWorkflowDeliveryGate(discovery) = (%v, %q), want false with plan_mode=discovery", ok, detail)
+		}
+	})
+
+	// 2. Full 3x3 sweep_gate x state_machine matrix on checkDirectMergeReceipt.
+	t.Run("sovereignty_3x3_matrix", func(t *testing.T) {
+		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+			Branch:       "feat/norm",
+			BaseRef:      "main",
+			Phase:        sweepreceipt.WorkflowPhaseS4,
+			CommitStatus: sweepreceipt.CommitStatusUncommitted,
+			PlanMode:     sweepreceipt.PlanModeDetailed,
+		})
+		sc := []parsedShellCmd{{bin: "git", gitSub: "merge", gitArgs: []string{"--no-ff", "feat/norm"}}}
+		modes := []string{"off", "advisory", "enforce"}
+		for _, sg := range modes {
+			for _, sm := range modes {
+				t.Run(sg+"_"+sm, func(t *testing.T) {
+					cfg := makeWorkflowTestConfig("strict")
+					cfg.Workflow.SweepGate = sg
+					cfg.Workflow.StateMachine = sm
+					reqs, adv := checkDirectMergeReceipt(ctx, sc, repo, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false, false)
+					hasSweepReq, hasWFReq := false, false
+					for _, r := range reqs {
+						switch r.rule {
+						case "direct_merge_unverified":
+							if r.action != sweepreceipt.AllowActionGitMutate {
+								t.Fatalf("sweep req action = %q, want %q", r.action, sweepreceipt.AllowActionGitMutate)
+							}
+							hasSweepReq = true
+						case "workflow_delivery_blocked":
+							if r.action != sweepreceipt.AllowActionWorkflowOverride {
+								t.Fatalf("wf req action = %q, want %q", r.action, sweepreceipt.AllowActionWorkflowOverride)
+							}
+							hasWFReq = true
+						default:
+							t.Fatalf("unexpected req: %+v", r)
+						}
+					}
+					if hasSweepReq != (sg == "enforce") {
+						t.Fatalf("hasSweepReq=%v want %v (reqs=%+v)", hasSweepReq, sg == "enforce", reqs)
+					}
+					if hasWFReq != (sm == "enforce") {
+						t.Fatalf("hasWFReq=%v want %v (reqs=%+v)", hasWFReq, sm == "enforce", reqs)
+					}
+					if strings.Contains(adv, "Direct-merge sweep advisory") != (sg == "advisory") {
+						t.Fatalf("sweep advisory mismatch: adv=%q sg=%s", adv, sg)
+					}
+					if strings.Contains(adv, "Direct-merge workflow advisory") != (sm == "advisory") {
+						t.Fatalf("workflow advisory mismatch: adv=%q sm=%s", adv, sm)
+					}
+					if sg == "enforce" && sm == "enforce" {
+						gOpts := GuardOptions{HomeDir: home, Config: cfg, Env: env}
+						dec, rerr := resolveRequiredAllowOnce(ctx, repo, repo, cfg, GuardEventPreToolUse, GuardInput{ToolName: "Bash"}, gOpts, reqs, "grant")
+						if rerr != nil || dec == nil || dec.Decision != GuardDecisionDeny ||
+							!strings.Contains(dec.Reason, "workflow_delivery_blocked") ||
+							!strings.Contains(dec.Reason, `owner-terminal-only action "workflow-override"`) ||
+							!strings.Contains(dec.Reason, "cannot collapse to '--action all'") {
+							t.Fatalf("resolveRequiredAllowOnce = (%+v, %v), want workflow-override non-collapse", dec, rerr)
+						}
+					}
+				})
+			}
+		}
+	})
+
+	// 3. Source-ref normalization hits seeded workflow state for all equivalent branch spellings.
+	t.Run("source_ref_normalization", func(t *testing.T) {
+		cfg := makeWorkflowTestConfig("strict")
+		cfg.Workflow.SweepGate = "off"
+		cfg.Workflow.StateMachine = "enforce"
+		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+			Branch:       "feat/norm",
+			BaseRef:      "main",
+			Phase:        sweepreceipt.WorkflowPhaseS4,
+			CommitStatus: sweepreceipt.CommitStatusUncommitted,
+			PlanMode:     sweepreceipt.PlanModeDetailed,
+		})
+		for _, ref := range []string{"refs/heads/feat/norm", "origin/feat/norm", "refs/remotes/origin/feat/norm", "feat/sym"} {
+			sc := []parsedShellCmd{{bin: "git", gitSub: "merge", gitArgs: []string{"--no-ff", ref}}}
+			reqs, _ := checkDirectMergeReceipt(ctx, sc, repo, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false, false)
+			if len(reqs) != 1 || reqs[0].rule != "workflow_delivery_blocked" || !strings.Contains(reqs[0].reason, `"feat/norm"`) {
+				t.Fatalf("ref=%q (S4) got %+v, want workflow_delivery_blocked for feat/norm", ref, reqs)
+			}
+		}
+		// Advance to DELIVERABLE -> all equivalent spellings pass when sweep_gate=off.
+		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+			Branch:       "feat/norm",
+			BaseRef:      "main",
+			Phase:        sweepreceipt.WorkflowPhaseS10,
+			CommitStatus: sweepreceipt.CommitStatusDeliverable,
+			PlanMode:     sweepreceipt.PlanModeDetailed,
+		})
+		for _, ref := range []string{"refs/heads/feat/norm", "origin/feat/norm", "refs/remotes/origin/feat/norm", "feat/sym"} {
+			sc := []parsedShellCmd{{bin: "git", gitSub: "merge", gitArgs: []string{"--no-ff", ref}}}
+			reqs, adv := checkDirectMergeReceipt(ctx, sc, repo, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false, false)
+			if len(reqs) != 0 || adv != "" {
+				t.Fatalf("ref=%q (S10) got (reqs=%+v, adv=%q), want allow", ref, reqs, adv)
+			}
+		}
+	})
+
+	// 4. Unverifiable / evasion refs fail closed into BOTH active gates.
+	t.Run("evasion_refs_fail_closed", func(t *testing.T) {
+		cfgEnf := makeWorkflowTestConfig("strict")
+		cfgAdvSweep := makeWorkflowTestConfig("strict")
+		cfgAdvSweep.Workflow.SweepGate = "advisory"
+		cfgAdvSweep.Workflow.StateMachine = "enforce"
+		for _, tc := range []struct {
+			name    string
+			ref     string
+			wantSub string
+		}{
+			{"revspec", "feat/norm^0", "revspec"},
+			{"full_sha", normFullSHA, "raw commit OID"},
+			{"short_sha", normShortSHA, "resolved to a commit without a branch ref"},
+			{"tag", "v1.0", "non-branch source ref"},
+			{"origin_head_main", "origin/HEAD", "default branch"},
+			{"symref_main", "sym-main", "default branch"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				sc := []parsedShellCmd{{bin: "git", gitSub: "merge", gitArgs: []string{"--no-ff", tc.ref}}}
+				reqs, _ := checkDirectMergeReceipt(ctx, sc, repo, cfgEnf, GuardOptions{HomeDir: home, Config: cfgEnf, Env: env}, false, false)
+				if len(reqs) != 2 || reqs[0].rule != "direct_merge_unverified" || reqs[1].rule != "workflow_delivery_blocked" {
+					t.Fatalf("enforce/enforce ref=%q got %+v, want dual rules", tc.ref, reqs)
+				}
+				if !strings.Contains(reqs[0].reason, tc.wantSub) || !strings.Contains(reqs[1].reason, tc.wantSub) {
+					t.Fatalf("enforce/enforce ref=%q reasons missing %q: %+v", tc.ref, tc.wantSub, reqs)
+				}
+				reqsAdv, adv := checkDirectMergeReceipt(ctx, sc, repo, cfgAdvSweep, GuardOptions{HomeDir: home, Config: cfgAdvSweep, Env: env}, false, false)
+				if len(reqsAdv) != 1 || reqsAdv[0].rule != "workflow_delivery_blocked" || reqsAdv[0].action != sweepreceipt.AllowActionWorkflowOverride {
+					t.Fatalf("advisory/enforce ref=%q got (reqs=%+v, adv=%q), want workflow_delivery_blocked", tc.ref, reqsAdv, adv)
+				}
+				if !strings.Contains(adv, "Direct-merge sweep advisory") {
+					t.Fatalf("advisory/enforce ref=%q missing sweep advisory: %q", tc.ref, adv)
+				}
+			})
+		}
+	})
 }
 
 func TestSliceR2B_WorkflowStoreSymlinkAndCorruptStateK6(t *testing.T) {

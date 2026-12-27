@@ -847,6 +847,9 @@ func checkWorkflowDeliveryGate(
 	if merr := validateWorkflowHistoryMonotonic(state.History); merr != nil {
 		return false, fmt.Sprintf("%s: %s", prescreens.RedactSecretsInText(branch), prescreens.RedactSecretsInText(merr.Error()))
 	}
+	if state.PlanMode == sweepreceipt.PlanModeDiscovery {
+		return false, fmt.Sprintf("workflow branch %q is in plan_mode=discovery (Defense #3); promote to detailed before delivery", prescreens.RedactSecretsInText(branch))
+	}
 	if state.CommitStatus != sweepreceipt.CommitStatusDeliverable && state.CommitStatus != sweepreceipt.CommitStatusDelivered {
 		return false, fmt.Sprintf("workflow branch %q is in commit_status=%s (phase=%s); advance to DELIVERABLE (S10) before delivery", prescreens.RedactSecretsInText(branch), state.CommitStatus, state.Phase)
 	}
@@ -936,9 +939,68 @@ func isDirectMergeOntoDefaultBranch(sc parsedShellCmd, resolvedRoot string, cfg 
 	return true, sub, extractDirectMergeSourceRefs(sub, sc.gitArgs)
 }
 
+// resolveDirectMergeSourceBranch validates and normalizes a source ref for
+// `git merge`, `git cherry-pick`, or `git rebase` onto `git.default_branch`
+// (Defense #13 / R3-K2). Rejects revspecs, @-aliases, raw OIDs, short SHAs,
+// tags, non-branch refs, and self-merges of the default branch.
+func resolveDirectMergeSourceBranch(
+	ctx context.Context,
+	resolvedRoot, rawRef, defaultBranch string,
+	caseInsensitive bool,
+) (branchName string, errReason string) {
+	redactedRef := prescreens.RedactSecretsInText(rawRef)
+	if gitutil.ValidateGitRef(rawRef) != nil {
+		return "", fmt.Sprintf("has invalid source ref %q", redactedRef)
+	}
+	if strings.EqualFold(rawRef, "HEAD") {
+		return "", "cannot verify ambiguous source ref HEAD"
+	}
+	if strings.HasPrefix(rawRef, "@") || strings.ContainsAny(rawRef, "~^:") || strings.Contains(rawRef, "@{") || strings.Contains(rawRef, "..") {
+		return "", fmt.Sprintf("cannot verify revspec or @-alias source ref %q (pass an explicit branch ref)", redactedRef)
+	}
+	if oidHexRE.MatchString(rawRef) {
+		return "", fmt.Sprintf("cannot verify raw commit OID source ref %q (pass an explicit branch ref)", redactedRef)
+	}
+	if hasRefPrefix(rawRef, "refs/", caseInsensitive) &&
+		!hasRefPrefix(rawRef, "refs/heads/", caseInsensitive) &&
+		!hasRefPrefix(rawRef, "refs/remotes/", caseInsensitive) {
+		return "", fmt.Sprintf("cannot verify non-branch source ref %q (expected refs/heads/* or refs/remotes/*)", redactedRef)
+	}
+
+	branchName = bareBranchNameFromRef(rawRef, caseInsensitive)
+	if resolvedRoot != "" {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		symRes, symErr := gitutil.RunGit(ctx, resolvedRoot, "rev-parse", "--symbolic-full-name", "--verify", "--quiet", rawRef)
+		symFull := strings.TrimSpace(symRes.Stdout)
+		if symErr == nil && symFull != "" {
+			if !strings.HasPrefix(symFull, "refs/heads/") && !strings.HasPrefix(symFull, "refs/remotes/") {
+				return "", fmt.Sprintf("cannot verify non-branch source ref %q (resolved to %q; expected refs/heads/* or refs/remotes/*)", redactedRef, prescreens.RedactSecretsInText(symFull))
+			}
+			normBranch, normErr := gitutil.NormalizeBaseBranchName(ctx, resolvedRoot, rawRef)
+			if normErr != nil || strings.TrimSpace(normBranch) == "" || strings.EqualFold(strings.TrimSpace(normBranch), "HEAD") {
+				return "", fmt.Sprintf("unable to normalize source branch ref %q", redactedRef)
+			}
+			branchName = strings.TrimSpace(normBranch)
+		} else {
+			commitRes, commitErr := gitutil.RunGit(ctx, resolvedRoot, "rev-parse", "--verify", "--quiet", rawRef+"^{commit}")
+			if commitErr == nil && oidHexRE.MatchString(strings.TrimSpace(commitRes.Stdout)) {
+				return "", fmt.Sprintf("source ref %q resolved to a commit without a branch ref (pass an explicit branch ref)", redactedRef)
+			}
+		}
+	}
+
+	if branchNamesEqual(branchName, defaultBranch, caseInsensitive) {
+		return "", fmt.Sprintf("cannot use default branch %q as source ref", prescreens.RedactSecretsInText(defaultBranch))
+	}
+	return branchName, ""
+}
+
 // checkDirectMergeReceipt implements Defense #13: gates `git merge`,
 // `git cherry-pick`, and `git rebase` onto `git.default_branch` when
-// `cfg.Workflow.SweepGate != "off"`.
+// `workflow.sweep_gate != "off"` or `workflow.state_machine != "off"`,
+// routing sweep-receipt and workflow-state issues under their sovereign policies.
 func checkDirectMergeReceipt(
 	ctx context.Context,
 	shellCmds []parsedShellCmd,
@@ -951,17 +1013,30 @@ func checkDirectMergeReceipt(
 		return nil, ""
 	}
 	wf := cfg.EffectiveWorkflow()
-	if wf.SweepGate == "off" {
+	if wf.SweepGate == "off" && wf.StateMachine == "off" {
 		return nil, ""
 	}
 	defaultBranch := strings.TrimSpace(cfg.Git.DefaultBranch)
+	type directMergeRef struct {
+		rawRef     string
+		branchName string
+	}
 	var (
-		hasMerge bool
-		mergeSub string
-		problems []string
-		refs     []string
-		seenRefs = make(map[string]bool)
+		hasMerge      bool
+		mergeSub      string
+		sweepProblems []string
+		wfProblems    []string
+		refs          []directMergeRef
+		seenRefs      = make(map[string]bool)
 	)
+	recordUnverifiable := func(msg string) {
+		if wf.SweepGate != "off" {
+			sweepProblems = append(sweepProblems, msg)
+		}
+		if wf.StateMachine != "off" {
+			wfProblems = append(wfProblems, msg)
+		}
+	}
 	for _, sc := range shellCmds {
 		ok, sub, cmdRefs := isDirectMergeOntoDefaultBranch(sc, resolvedRoot, cfg, caseInsensitive)
 		if !ok {
@@ -972,25 +1047,18 @@ func checkDirectMergeReceipt(
 			mergeSub = sub
 		}
 		if len(cmdRefs) == 0 {
-			problems = append(problems, fmt.Sprintf("git %s onto %s is missing an explicit source ref", sub, prescreens.RedactSecretsInText(defaultBranch)))
+			recordUnverifiable(fmt.Sprintf("git %s onto %s is missing an explicit source ref", sub, prescreens.RedactSecretsInText(defaultBranch)))
 			continue
 		}
 		for _, r := range cmdRefs {
-			if gitutil.ValidateGitRef(r) != nil {
-				problems = append(problems, fmt.Sprintf("git %s onto %s has invalid source ref %q", sub, prescreens.RedactSecretsInText(defaultBranch), prescreens.RedactSecretsInText(r)))
-				continue
-			}
-			if strings.EqualFold(r, "HEAD") {
-				problems = append(problems, fmt.Sprintf("git %s onto %s cannot verify ambiguous source ref HEAD", sub, prescreens.RedactSecretsInText(defaultBranch)))
-				continue
-			}
-			if branchNamesEqual(r, defaultBranch, caseInsensitive) {
-				problems = append(problems, fmt.Sprintf("git %s onto %s cannot use default branch %q as source ref", sub, prescreens.RedactSecretsInText(defaultBranch), prescreens.RedactSecretsInText(r)))
+			branchName, errReason := resolveDirectMergeSourceBranch(ctx, resolvedRoot, r, defaultBranch, caseInsensitive)
+			if errReason != "" {
+				recordUnverifiable(fmt.Sprintf("git %s onto %s %s", sub, prescreens.RedactSecretsInText(defaultBranch), errReason))
 				continue
 			}
 			if !seenRefs[r] {
 				seenRefs[r] = true
-				refs = append(refs, r)
+				refs = append(refs, directMergeRef{rawRef: r, branchName: branchName})
 			}
 		}
 	}
@@ -998,56 +1066,85 @@ func checkDirectMergeReceipt(
 		return nil, ""
 	}
 
-	for _, sourceBranch := range refs {
-		verifyOpts := sweepreceipt.VerifyOptions{
-			BaseRef:  cfg.Git.DefaultBranch,
-			HeadRef:  sourceBranch,
-			HomeDir:  opts.HomeDir,
-			Config:   cfg,
-			Env:      opts.Env,
-			Platform: opts.Platform,
-		}
-		vRes, err := sweepreceipt.VerifyReceipt(ctx, resolvedRoot, verifyOpts)
-		liveTreeHash := ""
-		if vRes != nil {
-			liveTreeHash = vRes.NonExemptTreeHash
-		}
+	wfChecked := make(map[string]bool)
+	for _, dr := range refs {
 		prefix := ""
 		if len(refs) > 1 {
-			prefix = fmt.Sprintf("ref %q: ", prescreens.RedactSecretsInText(sourceBranch))
+			prefix = fmt.Sprintf("ref %q: ", prescreens.RedactSecretsInText(dr.rawRef))
 		}
-		if err != nil {
-			problems = append(problems, prefix+prescreens.RedactSecretsInText(err.Error()))
-		} else if vRes == nil || !vRes.OK {
-			if vRes != nil && len(vRes.Issues) > 0 {
-				problems = append(problems, prefix+strings.Join(prescreens.RedactStringSlice(vRes.Issues), "; "))
-			} else {
-				problems = append(problems, prefix+"sweep receipt is missing or unclean")
+		liveTreeHash := ""
+		if wf.SweepGate != "off" {
+			verifyOpts := sweepreceipt.VerifyOptions{
+				BaseRef:  cfg.Git.DefaultBranch,
+				HeadRef:  dr.rawRef,
+				HomeDir:  opts.HomeDir,
+				Config:   cfg,
+				Env:      opts.Env,
+				Platform: opts.Platform,
+			}
+			vRes, err := sweepreceipt.VerifyReceipt(ctx, resolvedRoot, verifyOpts)
+			if vRes != nil {
+				liveTreeHash = vRes.NonExemptTreeHash
+			}
+			if err != nil {
+				sweepProblems = append(sweepProblems, prefix+prescreens.RedactSecretsInText(err.Error()))
+			} else if vRes == nil || !vRes.OK {
+				if vRes != nil && len(vRes.Issues) > 0 {
+					sweepProblems = append(sweepProblems, prefix+strings.Join(prescreens.RedactStringSlice(vRes.Issues), "; "))
+				} else {
+					sweepProblems = append(sweepProblems, prefix+"sweep receipt is missing or unclean")
+				}
 			}
 		}
-		if wfOK, wfDetail := checkWorkflowDeliveryGate(resolvedRoot, sourceBranch, liveTreeHash, cfg, opts); !wfOK && wfDetail != "" {
-			problems = append(problems, prefix+wfDetail)
+		if wf.StateMachine != "off" {
+			wfKey := dr.branchName + "\x00" + liveTreeHash
+			if !wfChecked[wfKey] {
+				wfChecked[wfKey] = true
+				if wfOK, wfDetail := checkWorkflowDeliveryGate(resolvedRoot, dr.branchName, liveTreeHash, cfg, opts); !wfOK && wfDetail != "" {
+					wfProblems = append(wfProblems, prefix+wfDetail)
+				}
+			}
 		}
 	}
-	if len(problems) == 0 {
-		return nil, ""
-	}
 
-	detail := strings.Join(problems, " | ")
-	if wf.SweepGate == "advisory" {
-		return nil, fmt.Sprintf("Direct-merge sweep advisory (git %s onto %s): %s", mergeSub, prescreens.RedactSecretsInText(cfg.Git.DefaultBranch), detail)
+	var advisories []string
+	if len(sweepProblems) > 0 {
+		sweepDetail := strings.Join(sweepProblems, " | ")
+		if wf.SweepGate == "advisory" {
+			advisories = append(advisories, fmt.Sprintf("Direct-merge sweep advisory (git %s onto %s): %s", mergeSub, prescreens.RedactSecretsInText(cfg.Git.DefaultBranch), sweepDetail))
+		} else {
+			reqs = append(reqs, requiredAllowOnce{
+				action: sweepreceipt.AllowActionGitMutate,
+				rule:   "direct_merge_unverified",
+				reason: fmt.Sprintf(
+					"direct-merge blocked (git %s onto %s): %s; complete a clean review sweep ('stewardkit sweep-prep' + 'stewardkit sweep-stamp') or grant a single-use exception via '%s'",
+					mergeSub,
+					prescreens.RedactSecretsInText(cfg.Git.DefaultBranch),
+					sweepDetail,
+					formatAllowOnceCmd(resolvedRoot, sweepreceipt.AllowActionGitMutate),
+				),
+			})
+		}
 	}
-	return []requiredAllowOnce{{
-		action: sweepreceipt.AllowActionGitMutate,
-		rule:   "direct_merge_unverified",
-		reason: fmt.Sprintf(
-			"direct-merge blocked (git %s onto %s): %s; complete a clean review sweep and advance workflow to DELIVERABLE (S10), or grant a single-use exception via '%s'",
-			mergeSub,
-			prescreens.RedactSecretsInText(cfg.Git.DefaultBranch),
-			detail,
-			formatAllowOnceCmd(resolvedRoot, sweepreceipt.AllowActionGitMutate),
-		),
-	}}, ""
+	if len(wfProblems) > 0 {
+		wfDetail := strings.Join(wfProblems, " | ")
+		if wf.StateMachine == "advisory" {
+			advisories = append(advisories, fmt.Sprintf("Direct-merge workflow advisory (git %s onto %s): %s", mergeSub, prescreens.RedactSecretsInText(cfg.Git.DefaultBranch), wfDetail))
+		} else {
+			reqs = append(reqs, requiredAllowOnce{
+				action: sweepreceipt.AllowActionWorkflowOverride,
+				rule:   "workflow_delivery_blocked",
+				reason: fmt.Sprintf(
+					"direct-merge workflow blocked (git %s onto %s): %s; advance branch workflow to DELIVERABLE (S10) or grant an owner-terminal-only exception via '%s'",
+					mergeSub,
+					prescreens.RedactSecretsInText(cfg.Git.DefaultBranch),
+					wfDetail,
+					formatWorkflowOverrideHint(resolvedRoot),
+				),
+			})
+		}
+	}
+	return reqs, joinWorkflowAdvisories(advisories...)
 }
 
 // validateWorkflowHistoryMonotonic verifies that workflow transition history

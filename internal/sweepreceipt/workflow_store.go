@@ -223,7 +223,7 @@ func loadWorkflowArchitectTriggerEvidence(loc storeLocation, treeHash string) Wo
 
 func resolveWorkflowLiveGit(
 	ctx context.Context,
-	storeRepo, baseRef string,
+	storeRepo, baseRef, currentBranch, platform string,
 	cfg *config.Config,
 	needCommitTS bool,
 ) (headSHA, treeHash string, zeroChangeExit bool, commitTS time.Time, hasCommit bool, err error) {
@@ -237,6 +237,12 @@ func resolveWorkflowLiveGit(
 	}
 	hasCommit = true
 	headSHA = strings.TrimSpace(headRes.Stdout)
+
+	if strings.TrimSpace(baseRef) != "" {
+		if verr := ValidateWorkflowBaseRefInGit(ctx, storeRepo, baseRef, currentBranch, platform); verr != nil {
+			return headSHA, "", false, time.Time{}, hasCommit, verr
+		}
+	}
 
 	// Only probe commit timestamp when recording an in_loop domain task (K11).
 	if needCommitTS {
@@ -400,7 +406,7 @@ func InitBranchWorkflow(ctx context.Context, repoRoot string, opts InitWorkflowO
 			return nil, verr
 		}
 	}
-	headSHA, treeHash, zeroChangeExit, _, _, err := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, cfg, false)
+	headSHA, treeHash, zeroChangeExit, _, _, err := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, branch, opts.Platform, cfg, false)
 	if err != nil {
 		return nil, err
 	}
@@ -781,7 +787,7 @@ func ReadBranchWorkflow(ctx context.Context, repoRoot string, opts WorkflowOptio
 		zeroChangeExit = opts.PreResolvedLiveGit.ZeroChangeExit
 	} else {
 		var gitErr error
-		headSHA, treeHash, zeroChangeExit, _, _, gitErr = resolveWorkflowLiveGit(ctx, storeRepo, baseRef, cfg, false)
+		headSHA, treeHash, zeroChangeExit, _, _, gitErr = resolveWorkflowLiveGit(ctx, storeRepo, baseRef, branch, opts.Platform, cfg, false)
 		if gitErr != nil {
 			return nil, gitErr
 		}
@@ -866,7 +872,7 @@ func AdvanceBranchWorkflow(ctx context.Context, repoRoot string, opts AdvanceWor
 			return nil, verr
 		}
 	}
-	headSHA, treeHash, zeroChangeExit, _, hasCommit, gitErr := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, cfg, false)
+	headSHA, treeHash, zeroChangeExit, _, hasCommit, gitErr := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, branch, opts.Platform, cfg, false)
 	if gitErr != nil {
 		return nil, gitErr
 	}
@@ -1199,7 +1205,7 @@ func RecordWorkflowTask(ctx context.Context, repoRoot string, opts RecordTaskOpt
 			return nil, verr
 		}
 	}
-	headSHA, treeHash, zeroChangeExit, commitTS, hasCommit, gitErr := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, cfg, needCommitTS)
+	headSHA, treeHash, zeroChangeExit, commitTS, hasCommit, gitErr := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, branch, opts.Platform, cfg, needCommitTS)
 	if gitErr != nil {
 		return nil, gitErr
 	}
