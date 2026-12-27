@@ -894,23 +894,26 @@ func extractDirectMergeSourceRefs(sub string, args []string) []string {
 	return refs
 }
 
-func isDirectMergeOntoDefaultBranch(sc parsedShellCmd, resolvedRoot string, cfg *config.Config, caseInsensitive bool) (isMerge bool, subcmd string, sourceRefs []string) {
-	if sc.bin != "git" || cfg == nil {
-		return false, "", nil
+func isDirectMergeCandidateCmd(sc parsedShellCmd) (subcmd string, ok bool) {
+	if sc.bin != "git" {
+		return "", false
 	}
 	sub := strings.ToLower(strings.TrimSpace(sc.gitSub))
 	if sub != "merge" && sub != "cherry-pick" && sub != "rebase" {
-		return false, "", nil
+		return "", false
 	}
 	if isGitMergeAbortOrContinue(sc.gitArgs) {
+		return "", false
+	}
+	return sub, true
+}
+
+func isDirectMergeOntoDefaultBranch(sc parsedShellCmd, curBranch, normalizedDefaultBranch string, caseInsensitive bool) (isMerge bool, subcmd string, sourceRefs []string) {
+	sub, ok := isDirectMergeCandidateCmd(sc)
+	if !ok {
 		return false, "", nil
 	}
-	defaultBranch := strings.TrimSpace(cfg.Git.DefaultBranch)
-	if defaultBranch == "" {
-		return false, "", nil
-	}
-	_, curBranch := resolveBranchPureFS(resolvedRoot)
-	if curBranch == "" || !branchNamesEqual(curBranch, defaultBranch, caseInsensitive) {
+	if curBranch == "" || normalizedDefaultBranch == "" || !branchNamesEqual(curBranch, normalizedDefaultBranch, caseInsensitive) {
 		return false, "", nil
 	}
 	return true, sub, extractDirectMergeSourceRefs(sub, sc.gitArgs)
@@ -987,7 +990,11 @@ func resolveDirectMergeSourceBranch(
 		}
 	}
 
-	if branchNamesEqual(branchName, defaultBranch, caseInsensitive) {
+	normDefault, normErr := normalizeDefaultBranchName(ctx, resolvedRoot, defaultBranch, caseInsensitive)
+	if normErr != nil {
+		return "", fmt.Sprintf("unable to normalize default branch %q: %s", prescreens.RedactSecretsInText(defaultBranch), prescreens.SanitizeSubprocessErrorText(normErr.Error()))
+	}
+	if normDefault != "" && branchNamesEqual(branchName, normDefault, caseInsensitive) {
 		return "", fmt.Sprintf("cannot use default branch %q as source ref", prescreens.RedactSecretsInText(defaultBranch))
 	}
 	return branchName, ""
@@ -1013,6 +1020,23 @@ func checkDirectMergeReceipt(
 		return nil, ""
 	}
 	defaultBranch := strings.TrimSpace(cfg.Git.DefaultBranch)
+	if defaultBranch == "" {
+		return nil, ""
+	}
+	firstCandidateSub := ""
+	for _, sc := range shellCmds {
+		if sub, ok := isDirectMergeCandidateCmd(sc); ok {
+			firstCandidateSub = sub
+			break
+		}
+	}
+	if firstCandidateSub == "" {
+		return nil, ""
+	}
+	_, curBranch := resolveBranchPureFS(resolvedRoot)
+	if curBranch == "" {
+		return nil, ""
+	}
 	type directMergeRef struct {
 		rawRef     string
 		branchName string
@@ -1033,28 +1057,41 @@ func checkDirectMergeReceipt(
 			wfProblems = append(wfProblems, msg)
 		}
 	}
-	for _, sc := range shellCmds {
-		ok, sub, cmdRefs := isDirectMergeOntoDefaultBranch(sc, resolvedRoot, cfg, caseInsensitive)
-		if !ok {
-			continue
-		}
+	normDefault, normErr := normalizeDefaultBranchName(ctx, resolvedRoot, defaultBranch, caseInsensitive)
+	if normErr != nil {
 		hasMerge = true
-		if mergeSub == "" {
-			mergeSub = sub
-		}
-		if len(cmdRefs) == 0 {
-			recordUnverifiable(fmt.Sprintf("git %s onto %s is missing an explicit source ref", sub, prescreens.RedactSecretsInText(defaultBranch)))
-			continue
-		}
-		for _, r := range cmdRefs {
-			branchName, errReason := resolveDirectMergeSourceBranch(ctx, resolvedRoot, r, defaultBranch, caseInsensitive)
-			if errReason != "" {
-				recordUnverifiable(fmt.Sprintf("git %s onto %s %s", sub, prescreens.RedactSecretsInText(defaultBranch), errReason))
+		mergeSub = firstCandidateSub
+		recordUnverifiable(fmt.Sprintf(
+			"git %s onto %s: unable to normalize default branch %q: %s",
+			firstCandidateSub,
+			prescreens.RedactSecretsInText(defaultBranch),
+			prescreens.RedactSecretsInText(defaultBranch),
+			prescreens.SanitizeSubprocessErrorText(normErr.Error()),
+		))
+	} else {
+		for _, sc := range shellCmds {
+			ok, sub, cmdRefs := isDirectMergeOntoDefaultBranch(sc, curBranch, normDefault, caseInsensitive)
+			if !ok {
 				continue
 			}
-			if !seenRefs[r] {
-				seenRefs[r] = true
-				refs = append(refs, directMergeRef{rawRef: r, branchName: branchName})
+			hasMerge = true
+			if mergeSub == "" {
+				mergeSub = sub
+			}
+			if len(cmdRefs) == 0 {
+				recordUnverifiable(fmt.Sprintf("git %s onto %s is missing an explicit source ref", sub, prescreens.RedactSecretsInText(defaultBranch)))
+				continue
+			}
+			for _, r := range cmdRefs {
+				branchName, errReason := resolveDirectMergeSourceBranch(ctx, resolvedRoot, r, defaultBranch, caseInsensitive)
+				if errReason != "" {
+					recordUnverifiable(fmt.Sprintf("git %s onto %s %s", sub, prescreens.RedactSecretsInText(defaultBranch), errReason))
+					continue
+				}
+				if !seenRefs[r] {
+					seenRefs[r] = true
+					refs = append(refs, directMergeRef{rawRef: r, branchName: branchName})
+				}
 			}
 		}
 	}

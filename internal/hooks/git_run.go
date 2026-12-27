@@ -162,31 +162,31 @@ func hasRefPrefix(ref, prefix string, caseInsensitive bool) bool {
 	return ok
 }
 
-// prePushUpdateKey uniquely identifies a pushed branch update by commit OID
-// and resolved source/target branch scope so multi-ref pushes sharing a single
-// LocalSHA never cross-contaminate cached verification or prePushBranchMeta state.
+// prePushUpdateKey uniquely identifies a pushed branch update by commit OID,
+// local source branch presence/name, and remote destination branch name so
+// multi-ref pushes sharing a single LocalSHA (such as main:main paired with
+// main:feat/bypass or <rawSHA>:main) never cross-contaminate cached sweep
+// verification or prePushBranchMeta state.
 type prePushUpdateKey struct {
-	localSHA     string
-	targetBranch string
+	localSHA       string
+	hasLocalBranch bool
+	localBranch    string
+	remoteBranch   string
 }
 
-// prePushUpdateKeyFor builds the canonical composite key for u.
-// When localBranch != "", targetBranch is localBranch.
-// When localBranch == "" (detached HEAD, raw SHA, tag, refs/remotes/...),
-// targetBranch is ":remote:" + bareBranchNameFromRef(u.RemoteRef, caseInsensitive);
-// because ':' is illegal in git ref names, ":remote:*" can never collide with
-// any real local branch name.
 func prePushUpdateKeyFor(u prePushUpdate, localBranch string, caseInsensitive bool) prePushUpdateKey {
-	target := localBranch
-	if target == "" {
-		target = ":remote:" + bareBranchNameFromRef(u.RemoteRef, caseInsensitive)
-	}
+	lb := strings.TrimSpace(localBranch)
+	hasLB := lb != ""
+	rb := bareBranchNameFromRef(strings.TrimSpace(u.RemoteRef), caseInsensitive)
 	if caseInsensitive {
-		target = strings.ToLower(target)
+		lb = strings.ToLower(lb)
+		rb = strings.ToLower(rb)
 	}
 	return prePushUpdateKey{
-		localSHA:     strings.ToLower(strings.TrimSpace(u.LocalSHA)),
-		targetBranch: target,
+		localSHA:       strings.ToLower(strings.TrimSpace(u.LocalSHA)),
+		hasLocalBranch: hasLB,
+		localBranch:    lb,
+		remoteBranch:   rb,
 	}
 }
 
@@ -280,7 +280,12 @@ func isPrePushLocalDefaultBranch(
 	if explicitBaseSet || localBranch == "" || normalizedDefaultBranch == "" {
 		return false, localBranch, nil
 	}
-	if branchNamesEqual(localBranch, normalizedDefaultBranch, caseInsensitive) {
+	remoteBranch, ok := cutRefPrefix(strings.TrimSpace(u.RemoteRef), "refs/heads/", caseInsensitive)
+	if !ok || remoteBranch == "" {
+		return false, localBranch, nil
+	}
+	if branchNamesEqual(localBranch, normalizedDefaultBranch, caseInsensitive) &&
+		branchNamesEqual(remoteBranch, normalizedDefaultBranch, caseInsensitive) {
 		return true, localBranch, nil
 	}
 	return false, localBranch, nil
@@ -1301,7 +1306,20 @@ func resolvePrePushUpdates(
 
 		localRef := normalizePreCommitBranchRef(localBranch, caseInsensitive)
 		if localRef == "" {
-			localRef = remoteRef
+			if toRef == "" ||
+				strings.EqualFold(toRef, "HEAD") ||
+				(oidHexRE.MatchString(toRef) && hasHead && strings.EqualFold(localSHA, headSHA)) {
+				// Leave localRef empty so resolvePrePushLocalBranchStrict resolves
+				// checked-out HEAD (or fails closed when detached) without ever
+				// fabricating localRef from remoteRef.
+				localRef = ""
+			} else if hasRefPrefix(toRef, "refs/", caseInsensitive) {
+				localRef = toRef
+			} else {
+				// Force non-branch OID so resolvePrePushLocalBranchStrict returns ""
+				// and fails closed instead of spoofing remoteRef or checked-out HEAD.
+				localRef = localSHA
+			}
 		}
 
 		return []prePushUpdate{{

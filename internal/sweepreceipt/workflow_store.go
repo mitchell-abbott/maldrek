@@ -446,6 +446,46 @@ func lockWorkflowStore(
 	}, nil
 }
 
+// normalizeWorkflowDefaultBranch resolves defaultBranch to its bare branch name
+// via gitutil.NormalizeBaseBranchName, falling back to bareWorkflowBranchName
+// strictly on non-fatal gitutil.ErrInvalidRef or empty normalization result.
+// AST-10 fail-closed contract: ctx.Err(), exec.ErrNotFound,
+// gitutil.ErrOutputTooLarge, and any non-ErrInvalidRef error return ("", err).
+func normalizeWorkflowDefaultBranch(ctx context.Context, storeRepo, defaultBranch, platform string) (string, error) {
+	trimmed := strings.TrimSpace(defaultBranch)
+	if trimmed == "" {
+		return "", nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return "", ctxErr
+	}
+	goos := strings.ToLower(strings.TrimSpace(platform))
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	caseInsensitive := goos == "darwin" || goos == "windows"
+	if strings.TrimSpace(storeRepo) == "" {
+		return bareWorkflowBranchName(trimmed, caseInsensitive), nil
+	}
+	norm, err := gitutil.NormalizeBaseBranchName(ctx, storeRepo, trimmed)
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
+		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, gitutil.ErrOutputTooLarge) || !errors.Is(err, gitutil.ErrInvalidRef) {
+			return "", err
+		}
+		return bareWorkflowBranchName(trimmed, caseInsensitive), nil
+	}
+	if trimmedNorm := strings.TrimSpace(norm); trimmedNorm != "" {
+		return trimmedNorm, nil
+	}
+	return bareWorkflowBranchName(trimmed, caseInsensitive), nil
+}
+
 // InitBranchWorkflow initializes a new per-branch workflow in S1.
 // Defense #4: refuses to overwrite an active confirmed, locked, failing, or >S1 workflow.
 func InitBranchWorkflow(ctx context.Context, repoRoot string, opts InitWorkflowOptions) (*WorkflowMutationResult, error) {
@@ -485,12 +525,26 @@ func InitBranchWorkflow(ctx context.Context, repoRoot string, opts InitWorkflowO
 	if err != nil {
 		return nil, err
 	}
-	if cfg != nil && isDefaultBranchName(branch, cfg.Git.DefaultBranch, opts.Platform) {
-		return nil, newWorkflowError(
-			ErrCodeWorkflowTransitionDenied,
-			"cannot initialize branch workflow on default branch %q; switch to a feature branch first",
-			sanitizeSpecInline(branch),
-		)
+	if cfg != nil && strings.TrimSpace(cfg.Git.DefaultBranch) != "" {
+		normDefault, normErr := normalizeWorkflowDefaultBranch(ctx, storeRepo, cfg.Git.DefaultBranch, opts.Platform)
+		if normErr != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, ctxErr
+			}
+			return nil, wrapReceiptError(
+				normErr,
+				"unable to normalize default branch %q: %s",
+				prescreens.RedactSecretsInText(cfg.Git.DefaultBranch),
+				prescreens.SanitizeSubprocessErrorText(normErr.Error()),
+			)
+		}
+		if isDefaultBranchName(branch, normDefault, opts.Platform) {
+			return nil, newWorkflowError(
+				ErrCodeWorkflowTransitionDenied,
+				"cannot initialize branch workflow on default branch %q; switch to a feature branch first",
+				sanitizeSpecInline(branch),
+			)
+		}
 	}
 	fileName := branchKey + ".json"
 

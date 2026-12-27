@@ -433,6 +433,8 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestPreCommitFixVerifySkipsDirectMergeOnDefaultBranch`: Verifies native `pre-commit` skips `fix_verify_receipt` inspection on direct-merge commits targeting the default branch when no explicit base override is set.
 - `TestPrePushSweepReceiptAllowsPushingFeatureBranchFromMain`: Verifies native `pre-push` passes the pushed branch as target branch when verifying a feature branch receipt from a checked-out default branch.
 - `TestPrePushLocalDefaultBranchSweepAndFindingsParity`: Verifies native `pre-push` skips sweep-receipt and findings-hygiene enforcement for local default-branch pushes under direct-merge or explicit default-branch override while keeping composite update-key deduplication so same-commit feature-branch pushes remain enforced.
+- `TestPrePushDefaultToFeatureBypassAndMultiRefKeyIsolation`: Verifies native `pre-push` denies default-to-feature cross-branch pushes without bypassing sweep, findings, or workflow gates and isolates multi-ref update keys by both local and remote branches.
+- `TestPrePushPreCommitEnvUnsetLocalBranchFailClosed`: Verifies `resolvePrePushUpdates` does not copy the remote ref into the local ref when `PRE_COMMIT_LOCAL_BRANCH` is unset so strict local-branch resolution fails closed.
 
 ### internal/hooks/guard_test.go
 
@@ -476,6 +478,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestGuardWorkflowGlobalSubdirStoreNormalization`: Verifies pure-filesystem workflow store resolution normalizes a Global Mode subdirectory to its enclosing git root so external workflow state matches the root repository.
 - `TestGuardDirectMergeFromMainWithSweepAndStateMachineEnforce`: Verifies direct-merge delivery from the checked-out default branch allows a cleanly swept deliverable feature branch while denying an unswept branch when both sweep gating and workflow state enforcement are enabled.
 - `TestHooksWorkflowStateLocalDefaultBranchParityAndNegativeControls`: Verifies native `pre-push` and `pre-commit` workflow-state checks defer local default-branch updates under normalized default-branch names while preserving composite-key enforcement for same-commit feature-branch pushes and negative controls.
+- `TestGuardDirectMergeAndEveryCommitPRNormalizedDefaultBranch`: Verifies direct-merge and every-commit pull-request receipt guards normalize configured default branch names consistently across symbolic and remote-tracking forms.
 
 ### internal/hooks/harness_parity_test.go
 
@@ -809,6 +812,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestWorkflowCrossBranchBindingAndDeliveryHeadRef`: Verifies workflow live-Git resolution binds to the explicit target branch ref rather than `HEAD` and passes the target branch head ref when verifying delivery.
 - `TestWorkflowTaskSlotPhaseBindingRunningGuardAndPostLoopReset`: Verifies workflow task recording enforces slot-to-phase binding, prevents `running` status from overwriting terminal statuses or zeroing findings, and resets `post_loop` tasks on drift and rework.
 - `TestWorkflowBaseRefAndSweepMarksFailClosedOnFatalGitError`: Verifies base-ref validation and workflow sweep-mark helpers fail closed on fatal git errors rather than silently skipping sync or assuming unborn `HEAD`.
+- `TestInitBranchWorkflowNormalizedDefaultBranchAndCancelledCtx`: Verifies `InitBranchWorkflow` normalizes configured default branch names when refusing default-branch initialization and fails closed on cancelled contexts.
 
 ### internal/templates/templates_test.go
 

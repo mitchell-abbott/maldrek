@@ -2136,3 +2136,148 @@ func TestHooksWorkflowStateLocalDefaultBranchParityAndNegativeControls(t *testin
 		})
 	}
 }
+
+func TestGuardDirectMergeAndEveryCommitPRNormalizedDefaultBranch(t *testing.T) {
+	ctx := context.Background()
+	for _, defBranch := range []string{"origin/main", "refs/heads/main", "refs/remotes/origin/main"} {
+		t.Run(strings.NewReplacer("/", "_", "-", "_").Replace(defBranch), func(t *testing.T) {
+			repo := initWorkflowGitRepo(t, "main")
+			home := t.TempDir()
+			env := map[string]string{"HOME": home}
+			runGit := func(args ...string) string {
+				t.Helper()
+				cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+				cmd.Env = append(os.Environ(),
+					"GIT_AUTHOR_NAME=Test",
+					"GIT_AUTHOR_EMAIL=test@example.com",
+					"GIT_COMMITTER_NAME=Test",
+					"GIT_COMMITTER_EMAIL=test@example.com",
+				)
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("git %v failed: %v\n%s", args, err, out)
+				}
+				return strings.TrimSpace(string(out))
+			}
+
+			mainBase := runGit("rev-parse", "HEAD")
+			runGit("update-ref", "refs/remotes/origin/main", mainBase)
+
+			cfg := makeWorkflowTestConfig("strict")
+			cfg.Git.DefaultBranch = defBranch
+			cfg.RequireSpecialistSkills = false
+			cfg.Specialists.RequireExplicitModel = "off"
+			cfg.Specialists.ModelFloorEnforcement = "off"
+			cfg.Specialists.ArchitectHandoff = "off"
+			cfg.Specialists.CoordinatorAckPause = "off"
+			cfg.Bar.SecurityAuditMode = "off"
+			cfg.Bar.PerformanceAuditMode = "off"
+			cfg.Bar.VerifierAuditMode = "off"
+			cfg.Bar.ReleaseAuditMode = "off"
+			cfg.Simplify.AutoSweep = false
+			cfg.Workflow.SweepGate = "enforce"
+			cfg.Workflow.StateMachine = "enforce"
+			gOpts := GuardOptions{Event: GuardEventPreToolUse, Format: HookFormatClaude, HomeDir: home, Config: cfg, Env: env}
+
+			// Create clean stamped branch + unswept branch.
+			runGit("checkout", "-b", "feat/clean")
+			writeTestFile(t, filepath.Join(repo, "clean.go"), "package clean\n", 0o644)
+			runGit("add", "clean.go")
+			runGit("commit", "-m", "feat: clean")
+			cleanSHA := runGit("rev-parse", "HEAD")
+			treeHash, zeroExit, err := sweepreceipt.ComputeNonExemptTreeHash(ctx, repo, defBranch, cleanSHA, cfg)
+			if err != nil || zeroExit {
+				t.Fatalf("ComputeNonExemptTreeHash(feat/clean) = (%q, %v, %v)", treeHash, zeroExit, err)
+			}
+			resolveOpts := config.ResolveOptions{HomeDir: home, Env: env}
+			if _, err := sweepreceipt.RecordPendingReceipt(
+				repo, defBranch, cleanSHA, treeHash, false,
+				[]string{sweepreceipt.PassCodeReview, sweepreceipt.PassTriage},
+				cfg, resolveOpts,
+			); err != nil {
+				t.Fatalf("RecordPendingReceipt: %v", err)
+			}
+			for _, st := range []sweepreceipt.StampOptions{
+				{BaseRef: defBranch, Pass: sweepreceipt.PassCodeReview, AgentID: "rev-1", Findings: 0, SeverityTally: "0/0/0/0", HomeDir: home, Config: cfg, Env: env},
+				{BaseRef: defBranch, Pass: sweepreceipt.PassTriage, AgentID: "tri-1", Findings: 0, SeverityTally: "0/0/0/0", HomeDir: home, Config: cfg, Env: env},
+			} {
+				if _, err := sweepreceipt.StampPass(ctx, repo, st); err != nil {
+					t.Fatalf("StampPass(%s): %v", st.Pass, err)
+				}
+			}
+			seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+				Branch:                 "feat/clean",
+				BaseRef:                defBranch,
+				Phase:                  sweepreceipt.WorkflowPhaseS10,
+				CommitStatus:           sweepreceipt.CommitStatusDeliverable,
+				PlanMode:               sweepreceipt.PlanModeDetailed,
+				PlanConfirmed:          true,
+				BoundNonExemptTreeHash: treeHash,
+			})
+
+			runGit("checkout", "main")
+			runGit("checkout", "-b", "feat/unswept")
+			writeTestFile(t, filepath.Join(repo, "unswept.go"), "package unswept\n", 0o644)
+			runGit("add", "unswept.go")
+			runGit("commit", "-m", "feat: unswept")
+			runGit("checkout", "main")
+
+			// (1) checkDirectMergeReceipt blocks unswept merge/cherry-pick/rebase, allows feat/clean, rejects self-default aliases.
+			for _, sub := range []string{"merge", "cherry-pick", "rebase"} {
+				sc := []parsedShellCmd{{bin: "git", gitSub: sub, gitArgs: []string{"feat/unswept"}}}
+				reqs, _ := checkDirectMergeReceipt(ctx, sc, repo, cfg, gOpts, false, false)
+				if len(reqs) != 2 || reqs[0].rule != "direct_merge_unverified" || reqs[1].rule != "workflow_delivery_blocked" {
+					t.Errorf("%s feat/unswept on %s = %+v, want [direct_merge_unverified, workflow_delivery_blocked]", sub, defBranch, reqs)
+				}
+			}
+			if reqs, adv := checkDirectMergeReceipt(ctx, []parsedShellCmd{{bin: "git", gitSub: "merge", gitArgs: []string{"--no-ff", "feat/clean"}}}, repo, cfg, gOpts, false, false); len(reqs) != 0 || adv != "" {
+				t.Fatalf("merge feat/clean on %s = (reqs=%+v, adv=%q), want allow", defBranch, reqs, adv)
+			}
+			for _, selfRef := range []string{"main", "origin/main", "refs/heads/main", "refs/remotes/origin/main"} {
+				reqs, _ := checkDirectMergeReceipt(ctx, []parsedShellCmd{{bin: "git", gitSub: "merge", gitArgs: []string{selfRef}}}, repo, cfg, gOpts, false, false)
+				if len(reqs) != 2 || !strings.Contains(reqs[0].reason, "default branch") {
+					t.Errorf("self-merge %q on %s = %+v, want default-branch rejection", selfRef, defBranch, reqs)
+				}
+				// (2) resolveDirectMergeSourceBranch rejects default-branch aliases for live repo (all forms)
+				// and empty resolvedRoot (explicit refs/heads/* and refs/remotes/* forms, since bare remote
+				// aliases like "origin/main" cannot be distinguished from slash-named branches without git).
+				if _, errReason := resolveDirectMergeSourceBranch(ctx, repo, selfRef, defBranch, false); !strings.Contains(errReason, "default branch") {
+					t.Errorf("resolveDirectMergeSourceBranch(live, %q, %q) = %q, want default branch rejection", selfRef, defBranch, errReason)
+				}
+				if selfRef != "origin/main" && defBranch != "origin/main" {
+					if _, errReason := resolveDirectMergeSourceBranch(ctx, "", selfRef, defBranch, false); !strings.Contains(errReason, "default branch") {
+						t.Errorf("resolveDirectMergeSourceBranch(empty, %q, %q) = %q, want default branch rejection", selfRef, defBranch, errReason)
+					}
+				}
+			}
+
+			// (3) checkEveryCommitPRReceiptWithAdvisory (every-commit) blocks --head main aliases.
+			cfgEC := *cfg
+			cfgEC.Git.PushPolicy = "every-commit"
+			ecOpts := gOpts
+			ecOpts.Config = &cfgEC
+			for _, headArg := range []string{"main", "refs/heads/main", "owner:main"} {
+				sc := []parsedShellCmd{{bin: "gh", rawArgs: []string{"pr", "create", "--base", "release/next", "--head", headArg}}}
+				reqs, _ := checkEveryCommitPRReceiptWithAdvisory(ctx, sc, repo, &cfgEC, ecOpts, false)
+				if len(reqs) == 0 || !strings.Contains(reqs[0].reason, "default branch") {
+					t.Errorf("every-commit gh pr create --head %q on %s = %+v, want default-branch rejection", headArg, defBranch, reqs)
+				}
+			}
+
+			// (4) Non-merge command and git merge --abort return (nil, "") even with cancelled ctx (zero-subprocess fast path),
+			//     while non-abort git merge feat/clean with cancelled ctx fails closed (AST-10).
+			cancelCtx, cancel := context.WithCancel(ctx)
+			cancel()
+			if reqs, adv := checkDirectMergeReceipt(cancelCtx, []parsedShellCmd{{bin: "git", gitSub: "status"}}, repo, cfg, gOpts, false, false); len(reqs) != 0 || adv != "" {
+				t.Errorf("non-merge fast path with cancelled ctx = (reqs=%+v, adv=%q), want (nil, \"\")", reqs, adv)
+			}
+			if reqs, adv := checkDirectMergeReceipt(cancelCtx, []parsedShellCmd{{bin: "git", gitSub: "merge", gitArgs: []string{"--abort"}}}, repo, cfg, gOpts, false, false); len(reqs) != 0 || adv != "" {
+				t.Errorf("merge --abort fast path with cancelled ctx = (reqs=%+v, adv=%q), want (nil, \"\")", reqs, adv)
+			}
+			reqsCancel, _ := checkDirectMergeReceipt(cancelCtx, []parsedShellCmd{{bin: "git", gitSub: "merge", gitArgs: []string{"feat/clean"}}}, repo, cfg, gOpts, false, false)
+			if len(reqsCancel) != 2 || !strings.Contains(reqsCancel[0].reason, "unable to normalize default branch") {
+				t.Errorf("non-abort merge with cancelled ctx = %+v, want dual fail-closed unable to normalize default branch", reqsCancel)
+			}
+		})
+	}
+}

@@ -2250,3 +2250,81 @@ func TestWorkflowBaseRefAndSweepMarksFailClosedOnFatalGitError(t *testing.T) {
 		t.Fatalf("expected MarkWorkflowTriageFindings to fail closed when git is missing from PATH")
 	}
 }
+
+func TestInitBranchWorkflowNormalizedDefaultBranchAndCancelledCtx(t *testing.T) {
+	for _, defBranch := range []string{"origin/main", "refs/heads/main", "refs/remotes/origin/main"} {
+		t.Run(strings.NewReplacer("/", "_", "-", "_").Replace(defBranch), func(t *testing.T) {
+			repo, home, cfg := initTestRepo(t, "strict", "subagents")
+			mainSHA := runGit(t, repo, "rev-parse", "main")
+			runGit(t, repo, "update-ref", "refs/remotes/origin/main", mainSHA)
+			runGit(t, repo, "checkout", "-b", "release/next", "main")
+			runGit(t, repo, "checkout", "main")
+			cfg.Git.DefaultBranch = defBranch
+			env := map[string]string{"HOME": home}
+
+			// (1) InitBranchWorkflow on "main" (omitted & explicit BaseRef) and case-insensitive "MAIN" (darwin) fails closed without creating store dir.
+			for _, tc := range []struct {
+				name     string
+				branch   string
+				baseRef  string
+				platform string
+			}{
+				{"main_omitted_base", "main", "", "linux"},
+				{"main_explicit_base", "main", "release/next", "linux"},
+				{"MAIN_darwin", "MAIN", "", "darwin"},
+			} {
+				_, err := InitBranchWorkflow(context.Background(), repo, InitWorkflowOptions{
+					WorkflowOptions: WorkflowOptions{
+						Branch:   tc.branch,
+						BaseRef:  tc.baseRef,
+						HomeDir:  home,
+						Config:   cfg,
+						Env:      env,
+						Platform: tc.platform,
+					},
+					PlanMode: PlanModeDetailed,
+				})
+				mustWorkflowErrorCode(t, err, ErrCodeWorkflowTransitionDenied)
+			}
+			wfDir, err := ResolveWorkflowStoreDir(repo, config.ResolveOptions{HomeDir: home, Env: env})
+			if err != nil {
+				t.Fatalf("ResolveWorkflowStoreDir: %v", err)
+			}
+			if _, serr := os.Stat(wfDir); !errors.Is(serr, os.ErrNotExist) {
+				t.Errorf("workflow dir %s must not be created on rejected default-branch init (stat err=%v)", wfDir, serr)
+			}
+
+			// (2) Feature branch InitBranchWorkflow succeeds.
+			res, err := InitBranchWorkflow(context.Background(), repo, InitWorkflowOptions{
+				WorkflowOptions: WorkflowOptions{
+					Branch:  "feat/allowed",
+					HomeDir: home,
+					Config:  cfg,
+					Env:     env,
+				},
+				PlanMode: PlanModeDetailed,
+			})
+			if err != nil || res == nil || res.State == nil || res.State.Branch != "feat/allowed" {
+				t.Fatalf("feature branch InitBranchWorkflow on %s = (%+v, %v), want success", defBranch, res, err)
+			}
+
+			// (3) normalizeWorkflowDefaultBranch and InitBranchWorkflow fail closed with context.Canceled.
+			cancelCtx, cancel := context.WithCancel(context.Background())
+			cancel()
+			if _, nerr := normalizeWorkflowDefaultBranch(cancelCtx, repo, defBranch, "linux"); !errors.Is(nerr, context.Canceled) {
+				t.Errorf("normalizeWorkflowDefaultBranch(cancelled) = %v, want context.Canceled", nerr)
+			}
+			if _, ierr := InitBranchWorkflow(cancelCtx, repo, InitWorkflowOptions{
+				WorkflowOptions: WorkflowOptions{
+					Branch:  "feat/cancelled",
+					HomeDir: home,
+					Config:  cfg,
+					Env:     env,
+				},
+				PlanMode: PlanModeDetailed,
+			}); !errors.Is(ierr, context.Canceled) {
+				t.Errorf("InitBranchWorkflow(cancelled) = %v, want context.Canceled", ierr)
+			}
+		})
+	}
+}
