@@ -276,9 +276,9 @@ func collectPreCommitSiblingSurface(
 	exemptPatterns []string,
 	blockedMatcher *gitutil.BlockedGlobMatcher,
 	caseInsensitive bool,
-) []SiblingSurfaceDir {
+) ([]SiblingSurfaceDir, error) {
 	if len(reviewableFiles) == 0 {
-		return []SiblingSurfaceDir{}
+		return []SiblingSurfaceDir{}, nil
 	}
 
 	touchedByDir := make(map[string][]string)
@@ -298,7 +298,7 @@ func collectPreCommitSiblingSurface(
 		}
 	}
 	if len(touchedByDir) == 0 {
-		return []SiblingSurfaceDir{}
+		return []SiblingSurfaceDir{}, nil
 	}
 
 	dirs := make([]string, 0, len(touchedByDir))
@@ -319,47 +319,58 @@ func collectPreCommitSiblingSurface(
 		"--",
 		scope,
 	)
-	if lsErr == nil && lsRes.Stdout != "" {
+	if lsErr != nil {
+		return nil, &SweepPrepError{
+			Msg: fmt.Sprintf("unable to enumerate sibling files: %s", gitutil.FormatGitErrDetail(lsErr, lsRes.Stderr)),
+			Err: lsErr,
+		}
+	}
+	if lsRes.Stdout != "" {
 		tracked := parseLsFilesStageZ(lsRes.Stdout, repoSubpath, caseInsensitive)
-		if rootHandle, openErr := fsutil.OpenVerifiedDirRoot(repoRoot); openErr == nil {
-			defer rootHandle.Close()
-			for _, item := range tracked {
-				if item.gitMode == "160000" || item.gitMode == "120000" {
-					continue
-				}
-				relPath := strings.TrimPrefix(path.Clean(item.relPath), "./")
-				if relPath == "" || relPath == "." || touchedSet[relPath] {
-					continue
-				}
-				if relPath == ".git" || strings.HasPrefix(relPath, ".git/") || strings.Contains(relPath, "/.git/") {
-					continue
-				}
-				dir := path.Dir(relPath)
-				if dir == "" {
-					dir = "."
-				}
-				if _, ok := touchedByDir[dir]; !ok {
-					continue
-				}
-				if prescreens.IsPathExempt(relPath, exemptPatterns) {
-					continue
-				}
-				gitPath := relPath
-				if repoSubpath != "" {
-					gitPath = path.Join(repoSubpath, relPath)
-				}
-				if isPathBlocked(relPath, gitPath, blockedMatcher) {
-					continue
-				}
-				if isBinarySiblingExt(relPath) {
-					continue
-				}
-				info, lerr := rootHandle.Lstat(relPath)
-				if lerr != nil || fsutil.IsInfoSymlinkOrJunction(info) || !info.Mode().IsRegular() {
-					continue
-				}
-				siblingsByDir[dir] = append(siblingsByDir[dir], relPath)
+		rootHandle, openErr := fsutil.OpenVerifiedDirRoot(repoRoot)
+		if openErr != nil {
+			return nil, &SweepPrepError{
+				Msg: fmt.Sprintf("unable to open repository root %s for sibling enumeration: %v", prescreens.RedactSecretsInText(repoRoot), openErr),
+				Err: openErr,
 			}
+		}
+		defer rootHandle.Close()
+		for _, item := range tracked {
+			if item.gitMode == "160000" || item.gitMode == "120000" {
+				continue
+			}
+			relPath := strings.TrimPrefix(path.Clean(item.relPath), "./")
+			if relPath == "" || relPath == "." || touchedSet[relPath] {
+				continue
+			}
+			if relPath == ".git" || strings.HasPrefix(relPath, ".git/") || strings.Contains(relPath, "/.git/") {
+				continue
+			}
+			dir := path.Dir(relPath)
+			if dir == "" {
+				dir = "."
+			}
+			if _, ok := touchedByDir[dir]; !ok {
+				continue
+			}
+			if prescreens.IsPathExempt(relPath, exemptPatterns) {
+				continue
+			}
+			gitPath := relPath
+			if repoSubpath != "" {
+				gitPath = path.Join(repoSubpath, relPath)
+			}
+			if isPathBlocked(relPath, gitPath, blockedMatcher) {
+				continue
+			}
+			if isBinarySiblingExt(relPath) {
+				continue
+			}
+			info, lerr := rootHandle.Lstat(relPath)
+			if lerr != nil || fsutil.IsInfoSymlinkOrJunction(info) || !info.Mode().IsRegular() {
+				continue
+			}
+			siblingsByDir[dir] = append(siblingsByDir[dir], relPath)
 		}
 	}
 
@@ -377,7 +388,7 @@ func collectPreCommitSiblingSurface(
 			Truncated:    false,
 		})
 	}
-	return out
+	return out, nil
 }
 
 func collectBranchSiblingSurface(
@@ -427,18 +438,18 @@ func collectBranchSiblingSurface(
 		if rawPath == "" {
 			continue
 		}
-		rel := strings.TrimPrefix(path.Clean(filepath.ToSlash(rawPath)), "./")
-		if repoSubpath != "" {
-			prefix := strings.TrimSuffix(repoSubpath, "/") + "/"
-			if !strings.HasPrefix(rel, prefix) {
-				continue
-			}
-			rel = strings.TrimPrefix(rel, prefix)
+		rel, inside := prescreens.ToRepoRel(rawPath, repoSubpath, caseInsensitive)
+		if !inside || rel == "" || rel == "." {
+			continue
 		}
+		rel = strings.TrimPrefix(path.Clean(rel), "./")
 		if rel == "" || rel == "." {
 			continue
 		}
 		if prescreens.IsPathExempt(rel, exemptPatterns) {
+			continue
+		}
+		if isPathBlocked(rel, rawPath, blockedMatcher) {
 			continue
 		}
 		dir := path.Dir(rel)
@@ -452,10 +463,14 @@ func collectBranchSiblingSurface(
 		if uncommittedDirs[dirKey] {
 			continue
 		}
-		if seen[rel] {
+		seenKey := rel
+		if caseInsensitive {
+			seenKey = strings.ToLower(seenKey)
+		}
+		if seen[seenKey] {
 			continue
 		}
-		seen[rel] = true
+		seen[seenKey] = true
 		branchFiles = append(branchFiles, ChangedFile{Status: "M", Path: rel})
 	}
 	if len(branchFiles) == 0 {
@@ -471,7 +486,7 @@ func collectBranchSiblingSurface(
 		exemptPatterns,
 		blockedMatcher,
 		caseInsensitive,
-	), nil
+	)
 }
 
 func isPathBlocked(rel, gitPath string, matcher *gitutil.BlockedGlobMatcher) bool {
@@ -922,6 +937,12 @@ func resolvePreCommitGitState(
 	hasHead := false
 	headSHA := ""
 	headRes, headErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+	if headErr != nil && (ctx.Err() != nil || headRes.ExitCode < 0 || errors.Is(headErr, exec.ErrNotFound) || errors.Is(headErr, gitutil.ErrOutputTooLarge)) {
+		return preCommitGitState{}, &SweepPrepError{
+			Msg: fmt.Sprintf("unable to resolve HEAD: %s", gitutil.FormatGitErrDetail(headErr, headRes.Stderr)),
+			Err: headErr,
+		}
+	}
 	if headErr == nil {
 		candidate := strings.TrimSpace(headRes.Stdout)
 		if oidHexRE.MatchString(candidate) {
@@ -932,6 +953,12 @@ func resolvePreCommitGitState(
 
 	baseSHA := ""
 	baseRes, baseErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", effectiveBase+"^{commit}")
+	if baseErr != nil && (ctx.Err() != nil || baseRes.ExitCode < 0 || errors.Is(baseErr, exec.ErrNotFound) || errors.Is(baseErr, gitutil.ErrOutputTooLarge)) {
+		return preCommitGitState{}, &SweepPrepError{
+			Msg: fmt.Sprintf("unable to resolve base ref %s: %s", checkbar.PythonReprString(effectiveBase), gitutil.FormatGitErrDetail(baseErr, baseRes.Stderr)),
+			Err: baseErr,
+		}
+	}
 	if baseErr == nil {
 		candidate := strings.TrimSpace(baseRes.Stdout)
 		if oidHexRE.MatchString(candidate) {
@@ -946,19 +973,42 @@ func resolvePreCommitGitState(
 	}
 
 	branch := "HEAD"
-	if branchRes, branchErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--abbrev-ref", "HEAD"); branchErr == nil {
+	branchRes, branchErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--abbrev-ref", "HEAD")
+	if branchErr != nil && (ctx.Err() != nil || branchRes.ExitCode < 0 || errors.Is(branchErr, exec.ErrNotFound) || errors.Is(branchErr, gitutil.ErrOutputTooLarge)) {
+		return preCommitGitState{}, &SweepPrepError{
+			Msg: fmt.Sprintf("unable to determine current branch: %s", gitutil.FormatGitErrDetail(branchErr, branchRes.Stderr)),
+			Err: branchErr,
+		}
+	}
+	if branchErr == nil {
 		if b := strings.TrimSpace(branchRes.Stdout); b != "" {
 			branch = b
 		}
-	} else if symRes, symErr := gitutil.RunGit(ctx, gitToplevel, "symbolic-ref", "--short", "HEAD"); symErr == nil {
-		if b := strings.TrimSpace(symRes.Stdout); b != "" {
-			branch = b
+	} else {
+		symRes, symErr := gitutil.RunGit(ctx, gitToplevel, "symbolic-ref", "--short", "HEAD")
+		if symErr != nil && (ctx.Err() != nil || symRes.ExitCode < 0 || errors.Is(symErr, exec.ErrNotFound) || errors.Is(symErr, gitutil.ErrOutputTooLarge)) {
+			return preCommitGitState{}, &SweepPrepError{
+				Msg: fmt.Sprintf("unable to resolve symbolic HEAD ref: %s", gitutil.FormatGitErrDetail(symErr, symRes.Stderr)),
+				Err: symErr,
+			}
+		}
+		if symErr == nil {
+			if b := strings.TrimSpace(symRes.Stdout); b != "" {
+				branch = b
+			}
 		}
 	}
 
 	var mergeBase *string
 	if baseSHA != "" && headSHA != "" {
-		if mbRes, mbErr := gitutil.RunGit(ctx, gitToplevel, "merge-base", baseSHA, headSHA); mbErr == nil {
+		mbRes, mbErr := gitutil.RunGit(ctx, gitToplevel, "merge-base", baseSHA, headSHA)
+		if mbErr != nil && (ctx.Err() != nil || mbRes.ExitCode < 0 || errors.Is(mbErr, exec.ErrNotFound) || errors.Is(mbErr, gitutil.ErrOutputTooLarge)) {
+			return preCommitGitState{}, &SweepPrepError{
+				Msg: fmt.Sprintf("unable to compute merge-base for %s and %s: %s", prescreens.RedactSecretsInText(baseSHA), prescreens.RedactSecretsInText(headSHA), gitutil.FormatGitErrDetail(mbErr, mbRes.Stderr)),
+				Err: mbErr,
+			}
+		}
+		if mbErr == nil {
 			mbText := strings.TrimSpace(mbRes.Stdout)
 			if oidHexRE.MatchString(mbText) {
 				mergeBase = &mbText
@@ -1737,7 +1787,7 @@ func preparePreCommitSweep(ctx context.Context, repoRoot string, opts SweepOptio
 		}
 	}
 
-	siblingSurface := collectPreCommitSiblingSurface(
+	siblingSurface, err := collectPreCommitSiblingSurface(
 		ctx,
 		root,
 		gitToplevel,
@@ -1748,6 +1798,9 @@ func preparePreCommitSweep(ctx context.Context, repoRoot string, opts SweepOptio
 		blockedMatcher,
 		caseInsensitive,
 	)
+	if err != nil {
+		return nil, err
+	}
 
 	branchSiblingSurface, err := collectBranchSiblingSurface(
 		ctx,

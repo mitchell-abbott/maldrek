@@ -10371,7 +10371,10 @@ func TestPreCommitSiblingsAndBoundaryDriftNoTruncation(t *testing.T) {
 		touched = append(touched, ChangedFile{Status: "M", Path: fmt.Sprintf("d%d/f_00.go", d)})
 	}
 
-	sibs := collectPreCommitSiblingSurface(context.Background(), repo, repo, ".", "", touched, nil, nil, false)
+	sibs, err := collectPreCommitSiblingSurface(context.Background(), repo, repo, ".", "", touched, nil, nil, false)
+	if err != nil {
+		t.Fatalf("collectPreCommitSiblingSurface: %v", err)
+	}
 	totalSibs := 0
 	pkgSibs := 0
 	for _, entry := range sibs {
@@ -10492,7 +10495,7 @@ func TestMultiLanePartitionContextWindowScalingAndPrecedence(t *testing.T) {
 		t.Fatalf("DefaultConfigForProfile: %v", err)
 	}
 	offCfg.Workflow.MultiLanePartition = false
-	mpOff, err := buildMultiLanePartition(offCfg, SweepOptions{Env: map[string]string{}}, false, "diff --git a/a.go b/a.go\n", 500_000, []ChangedFile{{Status: "M", Path: "a.go"}})
+	mpOff, err := buildMultiLanePartition(offCfg, SweepOptions{Env: map[string]string{}}, false, "diff --git a/a.go b/a.go\n", 500_000, []ChangedFile{{Status: "M", Path: "a.go"}}, "", false)
 	if err != nil || mpOff.Enabled || mpOff.Active || mpOff.Lanes == nil {
 		t.Fatalf("opt-out partition = (%+v, %v), want enabled=false active=false non-nil lanes", mpOff, err)
 	}
@@ -10503,7 +10506,7 @@ func TestMultiLanePartitionContextWindowScalingAndPrecedence(t *testing.T) {
 	mpOn, err := buildMultiLanePartition(cfg, SweepOptions{MaxBytes: Int(10_000), Env: map[string]string{}}, false, diffText, len(diffText), []ChangedFile{
 		{Status: "M", Path: "pkg1/a.go"},
 		{Status: "M", Path: "pkg2/b.go"},
-	})
+	}, "", false)
 	if err != nil || !mpOn.Active || len(mpOn.Lanes) < 2 {
 		t.Fatalf("active partition = (%+v, %v), want active with >=2 lanes", mpOn, err)
 	}
@@ -10523,8 +10526,8 @@ func TestUntouchedBranchPackagesAndBranchSiblingSurface(t *testing.T) {
 		{Status: "M", Path: "pkg2/b.go"},
 	}
 	prev := "deadbeef"
-	incDiff := "diff --git a/pkg1/a.go b/pkg1/a.go\n+x\n"
-	pkgs := buildUntouchedBranchPackages(files, false, &prev, incDiff, cfg, false, nil, false)
+	incFiles := []ChangedFile{{Status: "M", Path: "pkg1/a.go"}}
+	pkgs := buildUntouchedBranchPackages(files, false, &prev, incFiles, cfg, false, nil, false)
 	if len(pkgs) != 1 || pkgs[0].Directory != "pkg2" {
 		t.Fatalf("prev-sha untouched packages = %+v, want [pkg2]", pkgs)
 	}
@@ -10539,7 +10542,7 @@ func TestUntouchedBranchPackagesAndBranchSiblingSurface(t *testing.T) {
 		t.Fatalf("DefaultConfigForProfile: %v", err)
 	}
 	cfgOff.Workflow.NonConvergenceMode = "off"
-	if got := buildUntouchedBranchPackages(files, false, nil, "", cfgOff, true, map[string]bool{"pkg1/a.go": true}, false); len(got) != 0 {
+	if got := buildUntouchedBranchPackages(files, false, nil, nil, cfgOff, true, map[string]bool{"pkg1/a.go": true}, false); len(got) != 0 {
 		t.Fatalf("expected nil/empty untouched packages when non_convergence_mode=off, got %+v", got)
 	}
 
@@ -10565,5 +10568,190 @@ func TestUntouchedBranchPackagesAndBranchSiblingSurface(t *testing.T) {
 	}
 	if len(branchSibs) != 1 || branchSibs[0].Directory != "pkg2" || !slices.Contains(branchSibs[0].SiblingFiles, "pkg2/b_sib.go") {
 		t.Fatalf("branchSibs = %+v, want pkg2 with pkg2/b_sib.go", branchSibs)
+	}
+}
+
+func TestMultiLanePartitionLiveDiffSplittingSubpathSpacesAndTableEscape(t *testing.T) {
+	cfg, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatalf("DefaultConfigForProfile: %v", err)
+	}
+
+	// 1. 2-segment container grouping for multiLaneSubsystemKey (baselineSubsystemKey unchanged).
+	if got := multiLaneSubsystemKey("internal/sweepprep/render.go"); got != "internal/sweepprep" {
+		t.Errorf("multiLaneSubsystemKey(internal/sweepprep/render.go) = %q, want internal/sweepprep", got)
+	}
+	if got := multiLaneSubsystemKey("cmd/stewardkit/main.go"); got != "cmd/stewardkit" {
+		t.Errorf("multiLaneSubsystemKey(cmd/stewardkit/main.go) = %q, want cmd/stewardkit", got)
+	}
+	if got := multiLaneSubsystemKey("docs/guide.md"); got != "docs" {
+		t.Errorf("multiLaneSubsystemKey(docs/guide.md) = %q, want docs", got)
+	}
+	if got := baselineSubsystemKey("internal/sweepprep/render.go"); got != "internal" {
+		t.Errorf("baselineSubsystemKey must stay unchanged, got %q", got)
+	}
+
+	// 2. countDiffBytesByFile handles spaces, quotes, monorepo subpath, and hunk-line spoofing.
+	subDiff := strings.Join([]string{
+		`diff --git a/sub/pkg/my file.go b/sub/pkg/my file.go`,
+		`--- a/sub/pkg/my file.go`,
+		`+++ b/sub/pkg/my file.go`,
+		`@@ -1,1 +1,2 @@`,
+		`+++ b/sub/pkg/spoof.go`,
+		`+hello`,
+		`diff --git "a/sub/pkg/quoted name.go" "b/sub/pkg/quoted name.go"`,
+		`rename from "sub/pkg/old name.go"`,
+		`rename to "sub/pkg/quoted name.go"`,
+		``,
+	}, "\n")
+	counts := countDiffBytesByFile(subDiff, "sub", false)
+	if counts["pkg/my file.go"] == 0 {
+		t.Errorf("expected non-zero bytes for spaced subpath file, got %+v", counts)
+	}
+	if counts["pkg/quoted name.go"] == 0 {
+		t.Errorf("expected non-zero bytes for quoted renamed subpath file, got %+v", counts)
+	}
+	if counts["pkg/spoof.go"] != 0 {
+		t.Errorf("expected added line starting with +++ not to spoof attribution, got %+v", counts)
+	}
+
+	// 3. Multi-file bucket exceeding laneMaxBytes splits into <= laneMaxBytes sub-lanes;
+	// only single files > laneMaxBytes are marked Oversized: true.
+	chunkSmall := strings.Repeat("+x\n", 1500) // ~4500 B each
+	chunkHuge := strings.Repeat("+z\n", 4500)  // ~13500 B > 10000 B
+	splitDiff := "diff --git a/internal/alpha/a.go b/internal/alpha/a.go\n--- a/internal/alpha/a.go\n+++ b/internal/alpha/a.go\n@@ -1 +1 @@\n" + chunkSmall +
+		"diff --git a/internal/alpha/b.go b/internal/alpha/b.go\n--- a/internal/alpha/b.go\n+++ b/internal/alpha/b.go\n@@ -1 +1 @@\n" + chunkSmall +
+		"diff --git a/internal/alpha/c.go b/internal/alpha/c.go\n--- a/internal/alpha/c.go\n+++ b/internal/alpha/c.go\n@@ -1 +1 @@\n" + chunkSmall +
+		"diff --git a/internal/alpha/huge.go b/internal/alpha/huge.go\n--- a/internal/alpha/huge.go\n+++ b/internal/alpha/huge.go\n@@ -1 +1 @@\n" + chunkHuge
+	mp, err := buildMultiLanePartition(cfg, SweepOptions{MaxBytes: Int(10_000), Env: map[string]string{}}, false, splitDiff, len(splitDiff), []ChangedFile{
+		{Status: "M", Path: "internal/alpha/a.go"},
+		{Status: "M", Path: "internal/alpha/b.go"},
+		{Status: "M", Path: "internal/alpha/c.go"},
+		{Status: "M", Path: "internal/alpha/huge.go"},
+	}, "", false)
+	if err != nil {
+		t.Fatalf("buildMultiLanePartition: %v", err)
+	}
+	if !mp.Active || len(mp.Lanes) < 3 {
+		t.Fatalf("expected >=3 split lanes, got %+v", mp.Lanes)
+	}
+	oversizedCount := 0
+	for _, lane := range mp.Lanes {
+		if lane.Oversized {
+			oversizedCount++
+			if len(lane.Files) != 1 || lane.Files[0] != "internal/alpha/huge.go" {
+				t.Errorf("unexpected oversized lane: %+v", lane)
+			}
+		} else if lane.DiffBytes > 10_000 {
+			t.Errorf("non-oversized lane exceeded laneMaxBytes: %+v", lane)
+		}
+	}
+	if oversizedCount != 1 {
+		t.Errorf("oversized lane count = %d, want 1 (%+v)", oversizedCount, mp.Lanes)
+	}
+
+	// 4. End-to-end PrepareSweep passes redactedDiffText (non-zero per-lane DiffBytes).
+	home, repo := initProjectRepo(t, t.TempDir(), nil)
+	writeFile(t, filepath.Join(repo, "internal", "one", "a.go"), "package one\n")
+	writeFile(t, filepath.Join(repo, "internal", "two", "b.go"), "package two\n")
+	runGitTest(t, repo, "add", ".")
+	runGitTest(t, repo, "commit", "-m", "seed")
+	runGitTest(t, repo, "checkout", "-b", "feat/live-multilane")
+	writeFile(t, filepath.Join(repo, "internal", "one", "a.go"), "package one\nvar A = \""+strings.Repeat("a", 1200)+"\"\n")
+	writeFile(t, filepath.Join(repo, "internal", "two", "b.go"), "package two\nvar B = \""+strings.Repeat("b", 1200)+"\"\n")
+	runGitTest(t, repo, "add", ".")
+	runGitTest(t, repo, "commit", "-m", "grow")
+	noSkills := false
+	rep, err := PrepareSweep(context.Background(), repo, SweepOptions{
+		HomeDir:       home,
+		SkipChecks:    true,
+		IncludeSkills: &noSkills,
+		MaxBytes:      Int(1000),
+		Env:           map[string]string{},
+	})
+	if err != nil {
+		t.Fatalf("PrepareSweep: %v", err)
+	}
+	if rep.MultiLanePartition == nil || !rep.MultiLanePartition.Active {
+		t.Fatalf("expected active MultiLanePartition from live PrepareSweep, got %+v", rep.MultiLanePartition)
+	}
+	for _, lane := range rep.MultiLanePartition.Lanes {
+		if lane.DiffBytes <= 0 {
+			t.Errorf("live PrepareSweep lane %d has zero DiffBytes (cleared diffText bug): %+v", lane.Index, lane)
+		}
+	}
+
+	// 5. Blocked-glob + monorepo subpath filtering in collectBranchSiblingSurface.
+	mHome, mRoot := initProjectRepo(t, t.TempDir(), nil)
+	_ = mHome
+	writeFile(t, filepath.Join(mRoot, "sub", "pkg1", "a.go"), "package pkg1\n")
+	writeFile(t, filepath.Join(mRoot, "sub", "pkg2", "b.go"), "package pkg2\n")
+	writeFile(t, filepath.Join(mRoot, "sub", "pkg2", "b_sib.go"), "package pkg2\n")
+	writeFile(t, filepath.Join(mRoot, "sub", "secret", "s.go"), "package secret\n")
+	writeFile(t, filepath.Join(mRoot, "other", "x.go"), "package other\n")
+	runGitTest(t, mRoot, "add", ".")
+	runGitTest(t, mRoot, "commit", "-m", "mono base")
+	mb := strings.TrimSpace(runGitTest(t, mRoot, "rev-parse", "HEAD"))
+	runGitTest(t, mRoot, "checkout", "-b", "feat/mono-sibs")
+	writeFile(t, filepath.Join(mRoot, "sub", "pkg2", "b.go"), "package pkg2\nfunc B() {}\n")
+	writeFile(t, filepath.Join(mRoot, "sub", "secret", "s.go"), "package secret\nfunc S() {}\n")
+	writeFile(t, filepath.Join(mRoot, "other", "x.go"), "package other\nfunc X() {}\n")
+	runGitTest(t, mRoot, "add", ".")
+	runGitTest(t, mRoot, "commit", "-m", "mono change")
+	blockedMatcher := gitutil.CompileBlockedStagedGlobs([]string{"secret/**"})
+	subSibs, err := collectBranchSiblingSurface(context.Background(), filepath.Join(mRoot, "sub"), mRoot, ".", "sub", &mb, nil, nil, blockedMatcher, false)
+	if err != nil {
+		t.Fatalf("collectBranchSiblingSurface(sub): %v", err)
+	}
+	if len(subSibs) != 1 || subSibs[0].Directory != "pkg2" {
+		t.Fatalf("subSibs = %+v, want only pkg2 (secret and other filtered)", subSibs)
+	}
+
+	// 6. Markdown table pipe escaping in both multi-lane and untouched-package renderers.
+	pipeMP := &MultiLanePartitionJSON{
+		Enabled:             true,
+		Active:              true,
+		ContextTokens:       200_000,
+		ContextTokensSource: "default",
+		LaneMaxBytes:        1000,
+		LaneFileTrigger:     4,
+		Lanes: []ReviewLaneJSON{{
+			Index:      1,
+			Subsystems: []string{"internal/a|b"},
+			Files:      []string{"internal/a|b/f.go"},
+			DiffBytes:  500,
+		}},
+	}
+	mpMD := strings.Join(renderMultiLanePartitionSection(pipeMP), "\n")
+	if !strings.Contains(mpMD, `\|`) {
+		t.Errorf("renderMultiLanePartitionSection did not escape pipe:\n%s", mpMD)
+	}
+	untMD := strings.Join(renderUntouchedBranchPackagesSection([]UntouchedBranchPackageJSON{{
+		Directory: "pkg|one",
+		Files:     []string{"pkg|one/a|b.go"},
+	}}), "\n")
+	if strings.Count(untMD, `\|`) < 2 {
+		t.Errorf("renderUntouchedBranchPackagesSection did not escape pipes:\n%s", untMD)
+	}
+}
+
+func TestSweepPrepSiblingAndGitHelpersFailClosedOnFatalGitError(t *testing.T) {
+	_, repo := initProjectRepo(t, t.TempDir(), nil)
+	writeFile(t, filepath.Join(repo, "pkg", "a.go"), "package pkg\n")
+	runGitTest(t, repo, "add", ".")
+	runGitTest(t, repo, "commit", "-m", "base")
+
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if _, err := collectPreCommitSiblingSurface(cancelCtx, repo, repo, ".", "", []ChangedFile{{Status: "M", Path: "pkg/a.go"}}, nil, nil, false); err == nil {
+		t.Errorf("collectPreCommitSiblingSurface expected error on cancelled context")
+	}
+	if _, err := resolvePreCommitGitState(cancelCtx, repo, ".", "", false, "main", false); err == nil {
+		t.Errorf("resolvePreCommitGitState expected error on cancelled context")
+	}
+	missingRoot := filepath.Join(t.TempDir(), "does-not-exist")
+	if _, err := collectPreCommitSiblingSurface(context.Background(), missingRoot, repo, ".", "", []ChangedFile{{Status: "M", Path: "pkg/a.go"}}, nil, nil, false); err == nil {
+		t.Errorf("collectPreCommitSiblingSurface expected error on unreadable root")
 	}
 }

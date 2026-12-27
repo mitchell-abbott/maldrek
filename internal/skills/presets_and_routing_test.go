@@ -1670,6 +1670,8 @@ func TestCoordinatorEscalationSurfacesSubtreesAndStackDeps(t *testing.T) {
 	coordBP := BlueprintForDomain("coordinator")
 	joinedCoord := strings.Join(append(slices.Clone(coordBP.CoreMethodology), coordBP.OutputContract...), "\n")
 	for _, phrase := range []string{
+		"security-sensitive diffs under enforced workflow/model-floor policy",
+		"specialists.coordinator_ack_pause",
 		"pause and verify",
 		"Turn 0",
 		"phase escalation",

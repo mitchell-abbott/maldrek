@@ -332,7 +332,10 @@ func checkWorkflowConfirmStopLatch(
 			)
 		}
 		targetCfg := cfg
-		if targetCfg == nil || !strings.EqualFold(filepath.Clean(targetRoot), filepath.Clean(resolvedRoot)) {
+		ca := filepath.Clean(targetRoot)
+		cb := filepath.Clean(resolvedRoot)
+		sameRoot := ca == cb || (isCaseInsensitivePlatform(opts.Platform) && strings.EqualFold(ca, cb))
+		if targetCfg == nil || !sameRoot {
 			loaded, lerr := config.Load(context.Background(), targetRoot, config.LoadOptions{
 				HomeDir:  opts.HomeDir,
 				Env:      opts.Env,

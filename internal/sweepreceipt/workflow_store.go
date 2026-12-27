@@ -1967,6 +1967,12 @@ func MarkWorkflowSweptClean(
 	if strings.TrimSpace(branch) == "" {
 		b, _, berr := resolveWorkflowBranch(ctx, storeRepo, "")
 		if berr != nil {
+			if isWorkflowErrCode(berr, ErrCodeWorkflowDetachedHead) {
+				return nil
+			}
+			if ctx.Err() != nil || errors.Is(berr, exec.ErrNotFound) || errors.Is(berr, gitutil.ErrOutputTooLarge) || gitutil.FindGitRootPureFS(storeRepo) != "" {
+				return berr
+			}
 			return nil
 		}
 		branch = b
@@ -2053,6 +2059,12 @@ func MarkWorkflowTriageFindings(
 	if strings.TrimSpace(branch) == "" {
 		b, _, berr := resolveWorkflowBranch(ctx, storeRepo, "")
 		if berr != nil {
+			if isWorkflowErrCode(berr, ErrCodeWorkflowDetachedHead) {
+				return nil
+			}
+			if ctx.Err() != nil || errors.Is(berr, exec.ErrNotFound) || errors.Is(berr, gitutil.ErrOutputTooLarge) || gitutil.FindGitRootPureFS(storeRepo) != "" {
+				return berr
+			}
 			return nil
 		}
 		branch = b

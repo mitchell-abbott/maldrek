@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path"
 	"sort"
 	"strings"
@@ -534,6 +535,12 @@ func resolveBaselineGitAndChecks(
 	}
 
 	branchRes, branchErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--abbrev-ref", "HEAD")
+	if branchErr != nil && (ctx.Err() != nil || branchRes.ExitCode < 0 || errors.Is(branchErr, exec.ErrNotFound) || errors.Is(branchErr, gitutil.ErrOutputTooLarge)) {
+		return baselineGitAndChecks{}, &SweepPrepError{
+			Msg: fmt.Sprintf("unable to determine current branch: %s", gitutil.FormatGitErrDetail(branchErr, branchRes.Stderr)),
+			Err: branchErr,
+		}
+	}
 	branch := "HEAD"
 	if branchErr == nil {
 		if b := strings.TrimSpace(branchRes.Stdout); b != "" {

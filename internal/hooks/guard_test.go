@@ -3155,6 +3155,7 @@ protected_files = ["docs/intent.md", ".github/workflows/stewardkit-ci.yml"]
 		}
 		writeTestFile(t, filepath.Join(wtDir, ".git"), "gitdir: "+filepath.ToSlash(wtGitDir)+"\n", 0o644)
 		writeTestFile(t, filepath.Join(wtGitDir, "commondir"), "../..\n", 0o644)
+		writeTestFile(t, filepath.Join(wtGitDir, "gitdir"), filepath.Join(wtDir, ".git")+"\n", 0o644)
 		if _, err := config.WriteConfig(wtDir, cfg, false); err != nil {
 			t.Fatal(err)
 		}

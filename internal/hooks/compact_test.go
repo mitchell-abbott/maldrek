@@ -2187,3 +2187,41 @@ coordinator = "Custom Coordinator Model"
 		t.Errorf("CoordinatorRecommendation.TierMapModels[antigravity] = %v, want Custom Coordinator Model override", got)
 	}
 }
+
+func TestCompactReminderTwoPassANSIBiDiSecretRedaction(t *testing.T) {
+	t.Parallel()
+	splitSecret := "ghp_\x1b[31m1234567890\u202e12345678901234567890123456\x1b[0m"
+	rawSecret := "ghp_" + "1234567890" + "12345678901234567890123456"
+
+	res := &CompactReminderResult{
+		Mode:                    "project",
+		Profile:                 "strict",
+		OrchestrationMode:       "subagents",
+		Branch:                  "feat/" + splitSecret,
+		HeadSHA:                 "abc123-" + splitSecret,
+		ModelRouting:            "recommended",
+		CoordinatorModelRouting: "advisory",
+		CoordinatorSkillPath:    "skills/" + splitSecret + "/SKILL.md",
+		CoordinatorRecommendation: &skills.CoordinatorRecommendation{
+			Phase:  "escalated",
+			Tier:   "flagship",
+			Effort: "high",
+			Reason: "reason " + splitSecret,
+			TierMapModels: map[string][]string{
+				"antigravity": {"model-" + splitSecret},
+			},
+		},
+		TierMap: map[string]config.HarnessTierMap{
+			"antigravity": {
+				Standard: []string{"std-" + splitSecret},
+				Domains:  map[string][]string{"dom-" + splitSecret: {"dm-" + splitSecret}},
+			},
+		},
+		RequiredReads: []string{"read/" + splitSecret + ".md"},
+	}
+
+	out := formatCompactReminderMarkdownWithSpecWarning(res, []string{"warn " + splitSecret}, "specwarn "+splitSecret, nil, "")
+	if strings.Contains(out, rawSecret) || strings.Contains(out, "1234567890123456") {
+		t.Errorf("formatCompactReminderMarkdownWithSpecWarning leaked ANSI/BiDi-split secret:\n%s", out)
+	}
+}

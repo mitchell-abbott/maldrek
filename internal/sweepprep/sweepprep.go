@@ -15,6 +15,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -536,6 +537,7 @@ type SweepPrepReport struct {
 	TestResult               *TestRunResult
 	PrescreenFindings        []prescreens.PrescreenFinding
 	OrchestrationMode        string
+	WorkflowStateMachine     string
 	PreCommit                bool
 	PriorFindings            *PreCommitPriorFindings
 	SiblingSurface           []SiblingSurfaceDir
@@ -2523,16 +2525,17 @@ type sweepRangeDiff struct {
 }
 
 type sweepCollectedDiffs struct {
-	reviewableFiles      []ChangedFile
-	exemptFiles          []ChangedFile
-	committedPaths       []string
-	diffStat             string
-	diffText             string
-	diffBytes            int
-	zeroChangeExit       bool
-	incrementalDiffStat  string
-	incrementalDiffText  string
-	incrementalDiffBytes int
+	reviewableFiles            []ChangedFile
+	exemptFiles                []ChangedFile
+	committedPaths             []string
+	diffStat                   string
+	diffText                   string
+	diffBytes                  int
+	zeroChangeExit             bool
+	incrementalReviewableFiles []ChangedFile
+	incrementalDiffStat        string
+	incrementalDiffText        string
+	incrementalDiffBytes       int
 }
 
 type sweepAuditResult struct {
@@ -2689,6 +2692,12 @@ func resolveSweepGitState(
 	}
 
 	branchRes, branchErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--abbrev-ref", "HEAD")
+	if branchErr != nil && (ctx.Err() != nil || branchRes.ExitCode < 0 || errors.Is(branchErr, exec.ErrNotFound) || errors.Is(branchErr, gitutil.ErrOutputTooLarge)) {
+		return sweepGitState{}, &SweepPrepError{
+			Msg: fmt.Sprintf("unable to determine current branch: %s", gitutil.FormatGitErrDetail(branchErr, branchRes.Stderr)),
+			Err: branchErr,
+		}
+	}
 	branch := "HEAD"
 	if branchErr == nil {
 		if b := strings.TrimSpace(branchRes.Stdout); b != "" {
@@ -2698,6 +2707,12 @@ func resolveSweepGitState(
 
 	var mergeBase *string
 	mbRes, mbErr := gitutil.RunGit(ctx, gitToplevel, "merge-base", baseSHA, headSHA)
+	if mbErr != nil && (ctx.Err() != nil || mbRes.ExitCode < 0 || errors.Is(mbErr, exec.ErrNotFound) || errors.Is(mbErr, gitutil.ErrOutputTooLarge)) {
+		return sweepGitState{}, &SweepPrepError{
+			Msg: fmt.Sprintf("unable to compute merge-base for %s and %s: %s", prescreens.RedactSecretsInText(baseSHA), prescreens.RedactSecretsInText(headSHA), gitutil.FormatGitErrDetail(mbErr, mbRes.Stderr)),
+			Err: mbErr,
+		}
+	}
 	if mbErr == nil {
 		mbText := strings.TrimSpace(mbRes.Stdout)
 		if oidHexRE.MatchString(mbText) {
@@ -2930,6 +2945,7 @@ func collectSweepDiffs(
 		if incErr != nil {
 			return sweepCollectedDiffs{}, incErr
 		}
+		collected.incrementalReviewableFiles = incDiff.reviewable
 		collected.incrementalDiffStat = incDiff.diffStat
 		collected.incrementalDiffText = incDiff.diffText
 		collected.incrementalDiffBytes = incDiff.diffBytes
@@ -3401,14 +3417,110 @@ func ResolveMultiLaneThresholds(tokens int, maxBytesOverride *int) (int, int, er
 	return laneMaxBytes, laneFileTrigger, nil
 }
 
-// countDiffBytesByFile linearly scans unified `diff --git ` headers and sums
-// raw byte length per destination path.
-func countDiffBytesByFile(diffText string) map[string]int {
+// multiLaneSubsystemKey groups diff-sweep multi-lane review files using a
+// 2-segment key under common multi-package container roots while leaving
+// baselineSubsystemKey untouched.
+func multiLaneSubsystemKey(relPath string) string {
+	trimmed := strings.Trim(path.Clean(filepath.ToSlash(relPath)), "/")
+	if trimmed == "" || trimmed == "." {
+		return "(root)"
+	}
+	parts := strings.Split(trimmed, "/")
+	if len(parts) <= 1 {
+		return "(root)"
+	}
+	if len(parts) >= 3 {
+		switch parts[0] {
+		case "src", "packages", "apps", "internal", "cmd", "pkg", "lib", "services":
+			return parts[0] + "/" + parts[1]
+		}
+	}
+	return parts[0]
+}
+
+// extractDiffGitHeaderDestPath parses the destination path from a
+// `diff --git <a-path> <b-path>` line as a fallback for mode-only sections
+// that carry no `+++`, `rename to`, `copy to`, or `---` headers.
+func extractDiffGitHeaderDestPath(trimmedLine, repoSubpath string, caseInsensitive bool) string {
+	if !strings.HasPrefix(trimmedLine, "diff --git ") {
+		return ""
+	}
+	rest := trimmedLine[len("diff --git "):]
+	var rawDest string
+	if idx := strings.LastIndex(rest, " \"b/"); idx >= 0 {
+		rawDest = rest[idx+1:]
+	} else if idx := strings.LastIndex(rest, " b/"); idx >= 0 {
+		rawDest = rest[idx+1:]
+	} else {
+		return ""
+	}
+	target := prescreens.ParseDiffTargetPath(rawDest)
+	if target == "" || target == "/dev/null" {
+		return ""
+	}
+	gitPath := strings.TrimPrefix(target, "b/")
+	rel, inside := prescreens.ToRepoRel(gitPath, repoSubpath, caseInsensitive)
+	if !inside || rel == "" || rel == "." {
+		return ""
+	}
+	return strings.TrimPrefix(path.Clean(rel), "./")
+}
+
+// countDiffBytesByFile linearly scans unified diff sections and sums raw byte
+// length per repo-relative destination path using hunk-aware header parsing.
+func countDiffBytesByFile(diffText, repoSubpath string, caseInsensitive bool) map[string]int {
 	out := make(map[string]int)
 	if diffText == "" {
 		return out
 	}
-	curFile := ""
+
+	normalizeDiffPath := func(raw, stripPrefix string) string {
+		target := prescreens.ParseDiffTargetPath(raw)
+		if target == "" || target == "/dev/null" {
+			return ""
+		}
+		gitPath := target
+		if stripPrefix != "" {
+			gitPath = strings.TrimPrefix(gitPath, stripPrefix)
+		}
+		rel, inside := prescreens.ToRepoRel(gitPath, repoSubpath, caseInsensitive)
+		if !inside || rel == "" || rel == "." {
+			return ""
+		}
+		return strings.TrimPrefix(path.Clean(rel), "./")
+	}
+
+	inSection := false
+	inHunk := false
+	sectionBytes := 0
+	plusPath := ""
+	renamePath := ""
+	minusPath := ""
+	headerFallback := ""
+
+	flush := func() {
+		if !inSection || sectionBytes == 0 {
+			return
+		}
+		target := plusPath
+		if target == "" {
+			target = renamePath
+		}
+		if target == "" {
+			target = minusPath
+		}
+		if target == "" {
+			target = headerFallback
+		}
+		if target != "" {
+			key := target
+			if caseInsensitive {
+				key = strings.ToLower(key)
+			}
+			out[key] += sectionBytes
+		}
+	}
+
 	rest := diffText
 	for len(rest) > 0 {
 		nl := strings.IndexByte(rest, '\n')
@@ -3420,20 +3532,46 @@ func countDiffBytesByFile(diffText string) map[string]int {
 			line = rest[:nl+1]
 			rest = rest[nl+1:]
 		}
+		trimmed := strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
 		if strings.HasPrefix(line, "diff --git ") {
-			fields := strings.Fields(line)
-			if len(fields) >= 4 {
-				bPath := strings.TrimPrefix(fields[len(fields)-1], "b/")
-				bPath = strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(bPath)), "./")
-				curFile = bPath
-			} else {
-				curFile = ""
+			flush()
+			inSection = true
+			inHunk = false
+			plusPath = ""
+			renamePath = ""
+			minusPath = ""
+			headerFallback = extractDiffGitHeaderDestPath(trimmed, repoSubpath, caseInsensitive)
+			sectionBytes = len(line)
+			continue
+		}
+		if !inSection {
+			continue
+		}
+		if !inHunk {
+			switch {
+			case strings.HasPrefix(trimmed, "+++ "):
+				if p := normalizeDiffPath(trimmed[4:], "b/"); p != "" {
+					plusPath = p
+				}
+			case strings.HasPrefix(trimmed, "--- "):
+				if p := normalizeDiffPath(trimmed[4:], "a/"); p != "" {
+					minusPath = p
+				}
+			case strings.HasPrefix(trimmed, "rename to "):
+				if p := normalizeDiffPath(trimmed[len("rename to "):], ""); p != "" {
+					renamePath = p
+				}
+			case strings.HasPrefix(trimmed, "copy to "):
+				if p := normalizeDiffPath(trimmed[len("copy to "):], ""); p != "" {
+					renamePath = p
+				}
+			case strings.HasPrefix(trimmed, "@@ "):
+				inHunk = true
 			}
 		}
-		if curFile != "" {
-			out[curFile] += len(line)
-		}
+		sectionBytes += len(line)
 	}
+	flush()
 	return out
 }
 
@@ -3444,6 +3582,8 @@ func buildMultiLanePartition(
 	diffText string,
 	diffBytes int,
 	reviewableFiles []ChangedFile,
+	repoSubpath string,
+	caseInsensitive bool,
 ) (*MultiLanePartitionJSON, error) {
 	tokens, source, err := ResolveEffectiveContextTokens(cfg, opts)
 	if err != nil {
@@ -3467,27 +3607,35 @@ func buildMultiLanePartition(
 		return mp, nil
 	}
 
-	perFileBytes := countDiffBytesByFile(diffText)
+	perFileBytes := countDiffBytesByFile(diffText, repoSubpath, caseInsensitive)
+	type subFileEntry struct {
+		path  string
+		bytes int
+	}
 	type subBucket struct {
 		subsystem string
-		files     []string
+		files     []subFileEntry
 		bytes     int
 		oversized bool
 	}
 	bucketsByKey := make(map[string]*subBucket)
 	for _, cf := range reviewableFiles {
-		norm := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(cf.Path)), "./")
-		if norm == "" {
+		norm := strings.TrimPrefix(path.Clean(filepath.ToSlash(strings.TrimSpace(cf.Path))), "./")
+		if norm == "" || norm == "." {
 			continue
 		}
-		sub := baselineSubsystemKey(norm)
+		sub := multiLaneSubsystemKey(norm)
 		b, ok := bucketsByKey[sub]
 		if !ok {
 			b = &subBucket{subsystem: sub}
 			bucketsByKey[sub] = b
 		}
-		fb := perFileBytes[norm]
-		b.files = append(b.files, norm)
+		lookupKey := norm
+		if caseInsensitive {
+			lookupKey = strings.ToLower(lookupKey)
+		}
+		fb := perFileBytes[lookupKey]
+		b.files = append(b.files, subFileEntry{path: norm, bytes: fb})
 		b.bytes += fb
 		if fb > laneMaxBytes {
 			b.oversized = true
@@ -3517,16 +3665,45 @@ func buildMultiLanePartition(
 	}
 	for _, k := range keys {
 		b := bucketsByKey[k]
-		sort.Strings(b.files)
+		sort.Slice(b.files, func(i, j int) bool {
+			return b.files[i].path < b.files[j].path
+		})
 		if b.bytes > laneMaxBytes || b.oversized {
 			flush()
-			lanes = append(lanes, ReviewLaneJSON{
-				Index:      len(lanes) + 1,
-				Subsystems: []string{b.subsystem},
-				Files:      b.files,
-				DiffBytes:  b.bytes,
-				Oversized:  b.oversized,
-			})
+			var subFiles []string
+			subBytes := 0
+			flushSub := func() {
+				if len(subFiles) > 0 {
+					lanes = append(lanes, ReviewLaneJSON{
+						Index:      len(lanes) + 1,
+						Subsystems: []string{b.subsystem},
+						Files:      subFiles,
+						DiffBytes:  subBytes,
+						Oversized:  false,
+					})
+					subFiles = nil
+					subBytes = 0
+				}
+			}
+			for _, fe := range b.files {
+				if fe.bytes > laneMaxBytes {
+					flushSub()
+					lanes = append(lanes, ReviewLaneJSON{
+						Index:      len(lanes) + 1,
+						Subsystems: []string{b.subsystem},
+						Files:      []string{fe.path},
+						DiffBytes:  fe.bytes,
+						Oversized:  true,
+					})
+					continue
+				}
+				if len(subFiles) > 0 && subBytes+fe.bytes > laneMaxBytes {
+					flushSub()
+				}
+				subFiles = append(subFiles, fe.path)
+				subBytes += fe.bytes
+			}
+			flushSub()
 			continue
 		}
 		if cur != nil && cur.DiffBytes+b.bytes > laneMaxBytes {
@@ -3539,7 +3716,9 @@ func buildMultiLanePartition(
 			}
 		}
 		cur.Subsystems = append(cur.Subsystems, b.subsystem)
-		cur.Files = append(cur.Files, b.files...)
+		for _, fe := range b.files {
+			cur.Files = append(cur.Files, fe.path)
+		}
 		cur.DiffBytes += b.bytes
 	}
 	flush()
@@ -3555,7 +3734,7 @@ func buildUntouchedBranchPackages(
 	reviewableFiles []ChangedFile,
 	effectiveZeroChange bool,
 	prevSHA *string,
-	incrementalDiffText string,
+	incrementalReviewableFiles []ChangedFile,
 	cfg *config.Config,
 	nonConvActive bool,
 	nonConvFiles map[string]bool,
@@ -3602,8 +3781,8 @@ func buildUntouchedBranchPackages(
 	}
 
 	if triggerByPrev {
-		for p := range countDiffBytesByFile(incrementalDiffText) {
-			markDir(p)
+		for _, cf := range incrementalReviewableFiles {
+			markDir(cf.Path)
 		}
 	} else {
 		for p := range nonConvFiles {
@@ -4006,7 +4185,7 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 		return nil, err
 	}
 
-	multiLanePartition, err := buildMultiLanePartition(cfg, opts, effectiveZeroChange, diffs.diffText, diffBytes, diffs.reviewableFiles)
+	multiLanePartition, err := buildMultiLanePartition(cfg, opts, effectiveZeroChange, redactedDiffText, diffBytes, diffs.reviewableFiles, repoSubpath, caseInsensitive)
 	if err != nil {
 		return nil, err
 	}
@@ -4031,7 +4210,7 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 		diffs.reviewableFiles,
 		effectiveZeroChange,
 		gitState.resolvedPrevSHA,
-		redactedIncText,
+		diffs.incrementalReviewableFiles,
 		cfg,
 		nonConvActive,
 		nonConvFiles,
@@ -4142,6 +4321,7 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 	return &SweepPrepReport{
 		OK:                       audit.ok,
 		Mode:                     cfg.Mode,
+		WorkflowStateMachine:     cfg.EffectiveWorkflow().StateMachine,
 		RepoRoot:                 root,
 		GitToplevel:              gitToplevel,
 		Branch:                   gitState.branch,

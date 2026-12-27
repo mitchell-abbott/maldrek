@@ -1957,7 +1957,7 @@ func renderMultiLanePartitionSection(mp *MultiLanePartitionJSON) []string {
 			oversized = "yes"
 		}
 		lines = append(lines, fmt.Sprintf("| %d | %s | %d | %d | %s |",
-			lane.Index, renderInlineCodeList(lane.Subsystems), len(lane.Files), lane.DiffBytes, oversized))
+			lane.Index, mdutil.EscapeTableCell(renderInlineCodeList(lane.Subsystems)), len(lane.Files), lane.DiffBytes, oversized))
 	}
 	for _, lane := range mp.Lanes {
 		lines = append(lines, "", fmt.Sprintf("#### Lane %d — %s (`%d` bytes)", lane.Index, renderInlineCodeList(lane.Subsystems), lane.DiffBytes))
@@ -1983,8 +1983,8 @@ func renderUntouchedBranchPackagesSection(pkgs []UntouchedBranchPackageJSON) []s
 	}
 	for _, p := range pkgs {
 		lines = append(lines, fmt.Sprintf("| %s | %s |",
-			renderInlineCode(prescreens.RedactSecretsInText(p.Directory)),
-			renderInlineCodeList(p.Files)))
+			mdutil.EscapeTableCell(renderInlineCode(prescreens.RedactSecretsInText(p.Directory))),
+			mdutil.EscapeTableCell(renderInlineCodeList(p.Files))))
 	}
 	return lines
 }

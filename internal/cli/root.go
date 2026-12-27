@@ -280,7 +280,7 @@ func (a *App) Execute(args []string) int {
 	cmd := a.NewRootCommand()
 	normArgs, err := normalizeMultiValueFlags(cmd, args)
 	if err != nil {
-		fmt.Fprintf(a.Stderr, "Error: %s\n", sanitizeTerminalText(prescreens.SanitizeSubprocessErrorText(err.Error())))
+		fmt.Fprintf(a.Stderr, "Error: %s\n", sanitizeStderrError(err.Error()))
 		return 2
 	}
 	cmd.SetArgs(normArgs)
@@ -289,11 +289,11 @@ func (a *App) Execute(args []string) int {
 		var ee *exitError
 		if errors.As(err, &ee) {
 			if !ee.reported && ee.err != nil {
-				fmt.Fprintf(a.Stderr, "Error: %s\n", sanitizeTerminalText(prescreens.SanitizeSubprocessErrorText(ee.err.Error())))
+				fmt.Fprintf(a.Stderr, "Error: %s\n", sanitizeStderrError(ee.err.Error()))
 			}
 			return ee.code
 		}
-		fmt.Fprintf(a.Stderr, "Error: %s\n", sanitizeTerminalText(prescreens.SanitizeSubprocessErrorText(err.Error())))
+		fmt.Fprintf(a.Stderr, "Error: %s\n", sanitizeStderrError(err.Error()))
 		return 2
 	}
 	return 0
@@ -355,28 +355,42 @@ func emitJSON(w io.Writer, payload any) error {
 	return err
 }
 
+func sanitizeStderrError(msg string) string {
+	return prescreens.SanitizeSubprocessErrorText(
+		sanitizeTerminalText(
+			prescreens.SanitizeSubprocessErrorText(msg),
+		),
+	)
+}
+
+func sanitizeJSONError(msg string) string {
+	return prescreens.SanitizeSubprocessErrorText(
+		sanitizeMultilineTerminalText(
+			prescreens.SanitizeSubprocessErrorText(msg),
+		),
+	)
+}
+
 func (a *App) emitError(command string, err error, asJSON bool) error {
-	safeMsg := prescreens.SanitizeSubprocessErrorText(err.Error())
 	if asJSON {
 		_ = emitJSON(a.Stdout, map[string]any{
 			"ok":    false,
-			"error": safeMsg,
+			"error": sanitizeJSONError(err.Error()),
 		})
 	} else {
-		fmt.Fprintf(a.Stderr, "FAIL  %s  %s\n", command, sanitizeTerminalText(safeMsg))
+		fmt.Fprintf(a.Stderr, "FAIL  %s  %s\n", command, sanitizeStderrError(err.Error()))
 	}
 	return &exitError{code: 1, reported: true, err: err}
 }
 
 func (a *App) emitUsageError(command string, err error, asJSON bool) error {
-	safeMsg := prescreens.SanitizeSubprocessErrorText(err.Error())
 	if asJSON {
 		_ = emitJSON(a.Stdout, map[string]any{
 			"ok":    false,
-			"error": safeMsg,
+			"error": sanitizeJSONError(err.Error()),
 		})
 	} else {
-		fmt.Fprintf(a.Stderr, "Error: %s\n", sanitizeTerminalText(safeMsg))
+		fmt.Fprintf(a.Stderr, "Error: %s\n", sanitizeStderrError(err.Error()))
 	}
 	return &exitError{code: 2, reported: true, err: err}
 }

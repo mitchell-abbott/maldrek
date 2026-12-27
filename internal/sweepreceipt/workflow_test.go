@@ -2214,3 +2214,39 @@ func TestWorkflowTaskSlotPhaseBindingRunningGuardAndPostLoopReset(t *testing.T) 
 		t.Fatalf("expected failed task and Findings=3 preserved, got %+v", after.State.Tasks[0])
 	}
 }
+
+func TestWorkflowBaseRefAndSweepMarksFailClosedOnFatalGitError(t *testing.T) {
+	repo, home, cfg := initTestRepo(t, "strict", "subagents")
+	runGit(t, repo, "switch", "-c", "feat/fatal-git")
+
+	// Cancelled context must fail closed in ValidateWorkflowBaseRefInGit.
+	cancelledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := ValidateWorkflowBaseRefInGit(cancelledCtx, repo, "main", "", "linux"); err == nil {
+		t.Fatalf("expected ValidateWorkflowBaseRefInGit to fail closed on cancelled context")
+	}
+
+	// Missing git in PATH must fail closed in ValidateWorkflowBaseRefInGit.
+	t.Setenv("PATH", "")
+	if err := ValidateWorkflowBaseRefInGit(context.Background(), repo, "main", "", "linux"); err == nil {
+		t.Fatalf("expected ValidateWorkflowBaseRefInGit to fail closed when git is missing from PATH")
+	}
+
+	// MarkWorkflowSweptClean and MarkWorkflowTriageFindings must fail closed when
+	// branch is empty and resolveWorkflowBranch hits fatal git error (missing git in PATH).
+	if err := MarkWorkflowSweptClean(
+		context.Background(), repo, cfg, "", "main",
+		strings.Repeat("a", 40), strings.Repeat("1", 64),
+		config.ResolveOptions{HomeDir: home}, nil,
+	); err == nil {
+		t.Fatalf("expected MarkWorkflowSweptClean to fail closed when git is missing from PATH")
+	}
+	if err := MarkWorkflowTriageFindings(
+		context.Background(), repo, cfg, "", "main",
+		strings.Repeat("a", 40), strings.Repeat("1", 64),
+		1, false,
+		config.ResolveOptions{HomeDir: home}, nil,
+	); err == nil {
+		t.Fatalf("expected MarkWorkflowTriageFindings to fail closed when git is missing from PATH")
+	}
+}

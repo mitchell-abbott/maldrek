@@ -298,6 +298,11 @@ func newWorkflowError(code, format string, args ...any) error {
 	}
 }
 
+func isWorkflowErrCode(err error, code string) bool {
+	var wfErr *WorkflowError
+	return errors.As(err, &wfErr) && wfErr.Code == code
+}
+
 // WorkflowTask represents a single tracked pre-loop, in-loop, or post-loop task.
 type WorkflowTask struct {
 	ID                  string `json:"id"`
@@ -1049,7 +1054,36 @@ func ValidateWorkflowBaseRefInGit(ctx context.Context, gitTop, baseRef, currentB
 	}
 	cur := strings.TrimSpace(currentBranch)
 	if cur == "" {
-		if detected, curErr := gitutil.CurrentBranch(ctx, gitTop); curErr == nil {
+		detected, curErr := gitutil.CurrentBranch(ctx, gitTop)
+		if curErr != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
+			if errors.Is(curErr, exec.ErrNotFound) || errors.Is(curErr, gitutil.ErrOutputTooLarge) {
+				return wrapReceiptError(
+					curErr,
+					"unable to determine current branch for base_ref validation: %s",
+					prescreens.RedactSecretsInText(curErr.Error()),
+				)
+			}
+			headRes, headErr := gitutil.RunGit(ctx, gitTop, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+			if headErr != nil {
+				if ctx.Err() != nil || headRes.ExitCode < 0 || errors.Is(headErr, exec.ErrNotFound) || errors.Is(headErr, gitutil.ErrOutputTooLarge) {
+					return wrapReceiptError(
+						headErr,
+						"unable to inspect HEAD for base_ref validation: %s",
+						prescreens.RedactSecretsInText(headErr.Error()),
+					)
+				}
+				// Unborn HEAD: leave cur empty.
+			} else {
+				return wrapReceiptError(
+					curErr,
+					"unable to determine current branch for base_ref validation: %s",
+					prescreens.RedactSecretsInText(curErr.Error()),
+				)
+			}
+		} else {
 			d := strings.TrimSpace(detected)
 			if d != "" && !strings.EqualFold(d, "HEAD") {
 				cur = d

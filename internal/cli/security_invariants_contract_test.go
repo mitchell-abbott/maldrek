@@ -2796,9 +2796,9 @@ func goodGuarded(ctx context.Context, r string) (string, error) {
 			}
 		}
 
-		targetFiles := snap.filesInSubtrees("internal/hooks", "internal/sweepreceipt")
+		targetFiles := snap.filesInSubtrees("internal/hooks", "internal/sweepreceipt", "internal/sweepprep")
 		if len(targetFiles) == 0 {
-			t.Fatalf("AST-10 found zero Go files in internal/hooks and internal/sweepreceipt")
+			t.Fatalf("AST-10 found zero Go files in internal/hooks, internal/sweepreceipt, and internal/sweepprep")
 		}
 		for _, pf := range targetFiles {
 			hits := findSwallowedRunGitExecErrors(snap.fset, pf.parsed, pf.imports)

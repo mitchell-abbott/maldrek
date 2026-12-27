@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/item8-workflow-state-machine` | Dec 26, 2026, 3:55 PM CST | 0 open findings (all 30 Round 6 findings `R5-K1`–`R5-K4`, `LA-1`–`LD-8` Fixed) | Round 6 pre-commit fix verification, frozen sweep, and blind conformance audit |
+| `feat/item8-workflow-state-machine` | Dec 26, 2026, 3:55 PM CST | 0 open findings (all `R6-K1`–`R6-K8` Fixed) | Round 7 pre-commit fix verification, frozen re-sweep, and blind conformance audit |
 
 ## Active Branch Steps & Kept Findings
 
@@ -116,6 +116,14 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `LD-6` | Keep | Docs / Bar #4 (Medium) | Fixed | docs/configuration.md:47,49-66,68,85-169,660, README.md:239-255,257, docs/how-it-works.md:118,191-206, skills/steward-init/SKILL.md:23-38,49 — Profile Defaults tables omit all 14 new workflow.*/specialists.* keys; 6 DumpConfig descriptions still say 8 core keys instead of 22; annotated .stewardkit.toml example omits the 14 new keys. |
 | `LD-7` | Keep | Docs / Bar #4 (Medium) | Fixed | docs/tests.md:85,87,211,213,215,229,232, .stewardkit/specialists/refactoring/SKILL.md:21 — 7 test descriptions and refactoring/SKILL.md:21 still falsely claim allowlisted [stewardkit.simplify] / [stewardkit.specialists] / bar.*_audit_mode keys are locked out of .stewardkit.local.toml. Update descriptions + refactoring/SKILL.md (generated_at bumped). |
 | `LD-8` | Keep | Docs / Bar #4 (Low) | Fixed | docs/intent.md:25 (1.17, protected file — requires explicit owner approval) — Labels Gate E's 15 readOnlyWorkflowDomains (9 read-only workflow roles + 6 read-only SDLC domains) as "all 15 read-only workflow roles". Fix wording to "all 15 read-only workflow and SDLC domains" if owner approves touching bar.protected_files. |
+| `R6-K1` | Keep | Security / Bar #3 (High) | Fixed | Unverified `.git` + `commondir` pointer spoofing hijacks `ExternalStateDir` across repos (`internal/gitutil/worktree.go:53-105`, `internal/config/paths.go:257-273`). |
+| `R6-K2` | Keep | Bug / Security / Bar #1 (High) | Fixed | `PrepareSweep` passes cleared `diffs.diffText` (`""`) to `buildMultiLanePartition` (`diff_bytes: 0` / 1-lane collapse) + `countDiffBytesByFile` spaces/`repoSubpath`, oversized multi-file subsystem splitting + 2-segment Go subsystem bucketing, `collectBranchSiblingSurface` `isPathBlocked`/`ToRepoRel`, and `render.go:1956,1976` table escaping (`internal/sweepprep/{sweepprep,baseline,precommit,render}.go`). |
+| `R6-K3` | Keep | Security / Bar #3 (High) | Fixed | Single-pass `Sanitize*(Redact*(s))` allows ANSI/BiDi split-secret reassembly in `extractPolicyText`, `sanitizeFact`, `addWarning`, `compact.go` (`formatCompactReminderMarkdownWithSpecWarning`), and `cli/root.go` stderr collapse parity (`internal/skills/tailor_context.go`, `internal/hooks/compact.go`, `internal/cli/root.go`). |
+| `R6-K4` | Keep | Bug / Security / Bar #1 (Medium) | Fixed | Swallowed fatal git/root errors in `doctor.go` (`checkWorkflow`/`checkFindingsHygiene`), `workflow.go:1049-1056` (`CurrentBranch`), `workflow_store.go:1966-1972,2031-2037` (`resolveWorkflowBranch`), `precommit.go:290-355` (`ls-files`/`OpenVerifiedDirRoot`), `baseline.go:536-542`, and `AST-10` omitting `internal/sweepprep`. |
+| `R6-K5` | Keep | Bug / Bar #1 (Medium) | Fixed | Detached-HEAD `sweep-prep --freeze` (`report.Branch == "HEAD"`) fails closed on `ValidateBranchName("HEAD")` and releases freeze even when `workflow.state_machine = "off"` (`internal/cli/sweep_prep.go:462-485`). |
+| `R6-K6` | Keep | Performance / Bar #1 (Medium) | Fixed | Quadratic `O(P x N)` `strings.ToLower` allocations & repeated uncached `doc.CodeBlockSpans()` AST walks in `validateProtectedFileExplicitness` and `validatePolicyGlobExplicitness` (`internal/sweepreceipt/spec.go:1629-1767`). |
+| `R6-K7` | Keep | Bug / Security / Bar #1 (Low) | Fixed | Cross-OS case sensitivity & platform dispatch gaps in `guard_workflow.go:306` (`strings.EqualFold` on Linux), `harnesses.go:369,392,639-646,682`, and `config/paths.go:167`. |
+| `R6-K8` | Keep | Docs / Bar #4 (Medium) | Fixed | Remaining doc/blueprint/policy drift across `blueprints_extended.go:30,34,58` (`"coordinator"`), `CHANGELOG.md:45`, `SECURITY.md:37`, `.stewardkit/specialists/security-audit/SKILL.md:39,79`, `docs/configuration.md`, `docs/how-it-works.md`, `skills/steward-{sweep,orchestrate}/SKILL.md`, and 6 `docs/tests.md` descriptions. |
 
 ## Completed Branches
 

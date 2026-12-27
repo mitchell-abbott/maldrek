@@ -1626,22 +1626,14 @@ func validateSpecSectionAnchors(sectionBodies map[string]string, proposedEntries
 	return errs
 }
 
-func specContainsPath(haystack, needle string, caseInsensitive bool) bool {
-	if caseInsensitive {
-		return strings.Contains(strings.ToLower(haystack), strings.ToLower(needle))
-	}
-	return strings.Contains(haystack, needle)
-}
-
 func validateProtectedFileExplicitness(sectionBodies map[string]string, matchedProtected []string, caseInsensitive bool) []string {
 	if len(matchedProtected) == 0 {
 		return nil
 	}
 	type parsedSection struct {
-		cleaned  string
-		doc      *mdutil.Document
-		codeMask []bool
-		hasBA    bool
+		searchCleaned string
+		diffWindows   []string
+		hasBA         bool
 	}
 	var sections []parsedSection
 	for i := 1; i < len(CanonicalArchitectSpecSections); i++ {
@@ -1668,11 +1660,33 @@ func validateProtectedFileExplicitness(sectionBodies map[string]string, matchedP
 				hasAfter = true
 			}
 		}
+		searchCleaned := cleaned
+		if caseInsensitive {
+			searchCleaned = strings.ToLower(cleaned)
+		}
+		var diffWindows []string
+		for _, span := range doc.CodeBlockSpans() {
+			if !span.Fenced || !strings.EqualFold(strings.TrimSpace(span.Info), "diff") {
+				continue
+			}
+			start := span.StartLine - 4
+			if start < 0 {
+				start = 0
+			}
+			end := span.EndLine
+			if end > len(doc.Lines) {
+				end = len(doc.Lines)
+			}
+			win := strings.Join(doc.Lines[start:end], "\n")
+			if caseInsensitive {
+				win = strings.ToLower(win)
+			}
+			diffWindows = append(diffWindows, win)
+		}
 		sections = append(sections, parsedSection{
-			cleaned:  cleaned,
-			doc:      doc,
-			codeMask: codeMask,
-			hasBA:    hasBefore && hasAfter,
+			searchCleaned: searchCleaned,
+			diffWindows:   diffWindows,
+			hasBA:         hasBefore && hasAfter,
 		})
 	}
 
@@ -1683,34 +1697,22 @@ func validateProtectedFileExplicitness(sectionBodies map[string]string, matchedP
 			continue
 		}
 		seen[p] = true
+		needle := p
+		if caseInsensitive {
+			needle = strings.ToLower(p)
+		}
 		covered := false
 		for _, sec := range sections {
-			for _, span := range sec.doc.CodeBlockSpans() {
-				if !span.Fenced || !strings.EqualFold(strings.TrimSpace(span.Info), "diff") {
-					continue
-				}
-				start := span.StartLine - 4
-				if start < 0 {
-					start = 0
-				}
-				end := span.EndLine
-				if end > len(sec.doc.Lines) {
-					end = len(sec.doc.Lines)
-				}
-				for idx := start; idx < end; idx++ {
-					if specContainsPath(sec.doc.Lines[idx], p, caseInsensitive) {
-						covered = true
-						break
-					}
-				}
-				if covered {
+			for _, win := range sec.diffWindows {
+				if strings.Contains(win, needle) {
+					covered = true
 					break
 				}
 			}
 			if covered {
 				break
 			}
-			if sec.hasBA && specContainsPath(sec.cleaned, p, caseInsensitive) {
+			if sec.hasBA && strings.Contains(sec.searchCleaned, needle) {
 				covered = true
 				break
 			}
@@ -1733,6 +1735,10 @@ func validatePolicyGlobExplicitness(hbBody string, matchedRatchet, matchedBlocke
 	}
 	cleaned := mdutil.StripHTMLCommentsOutsideCode(hbBody)
 	lowerCleaned := strings.ToLower(cleaned)
+	searchCleaned := cleaned
+	if caseInsensitive {
+		searchCleaned = lowerCleaned
+	}
 	hasRatchetKey := strings.Contains(lowerCleaned, "bar.ratchet_no_growth_globs")
 	hasBlockedKey := strings.Contains(lowerCleaned, "bar.blocked_new_globs")
 
@@ -1743,7 +1749,11 @@ func validatePolicyGlobExplicitness(hbBody string, matchedRatchet, matchedBlocke
 			continue
 		}
 		seenRatchet[p] = true
-		if !hasRatchetKey || !specContainsPath(cleaned, p, caseInsensitive) {
+		needle := p
+		if caseInsensitive {
+			needle = strings.ToLower(p)
+		}
+		if !hasRatchetKey || !strings.Contains(searchCleaned, needle) {
 			errs = append(errs, fmt.Sprintf(
 				`section "Hard-Blocker & Trust-Boundary Check" must explicitly name bar.ratchet_no_growth_globs and matched path %q`,
 				prescreens.RedactSecretsInText(p),
@@ -1756,7 +1766,11 @@ func validatePolicyGlobExplicitness(hbBody string, matchedRatchet, matchedBlocke
 			continue
 		}
 		seenBlocked[p] = true
-		if !hasBlockedKey || !specContainsPath(cleaned, p, caseInsensitive) {
+		needle := p
+		if caseInsensitive {
+			needle = strings.ToLower(p)
+		}
+		if !hasBlockedKey || !strings.Contains(searchCleaned, needle) {
 			errs = append(errs, fmt.Sprintf(
 				`section "Hard-Blocker & Trust-Boundary Check" must explicitly name bar.blocked_new_globs and matched path %q`,
 				prescreens.RedactSecretsInText(p),

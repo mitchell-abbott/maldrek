@@ -91,7 +91,7 @@ func walkDiffAddedLines(diffText, repoSubpath string, caseInsensitiveSubpath boo
 		}
 
 		if !inHunk && strings.HasPrefix(rawLine, "+++ ") {
-			target := parseDiffTargetPath(rawLine[4:])
+			target := ParseDiffTargetPath(rawLine[4:])
 			if target == "" || target == "/dev/null" {
 				currentPath = ""
 				currentGitPath = ""
@@ -153,9 +153,9 @@ func IterDiffAddedLines(diffText, repoSubpath string) []DiffAddedLine {
 	return out
 }
 
-// parseDiffTargetPath extracts the path after "+++ ", stripping any trailing tab
+// ParseDiffTargetPath extracts the path after "+++ ", stripping any trailing tab
 // timestamp and decoding git C-quoted paths (including octal byte escapes).
-func parseDiffTargetPath(raw string) string {
+func ParseDiffTargetPath(raw string) string {
 	if raw == "" {
 		return ""
 	}

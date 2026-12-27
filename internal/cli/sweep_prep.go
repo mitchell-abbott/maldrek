@@ -470,7 +470,11 @@ func (a *App) newSweepPrepCommand() *cobra.Command {
 				return a.emitError("sweep-prep", err, common.asJSON)
 			}
 
-			if freezeFlag && report.OK && report.FreezeActive && !report.ZeroChangeExit && report.Mode != config.ModeExcluded {
+			wfBranch := strings.TrimSpace(report.Branch)
+			if freezeFlag && report.OK && report.FreezeActive && !report.ZeroChangeExit &&
+				report.Mode != config.ModeExcluded &&
+				wfBranch != "" && !strings.EqualFold(wfBranch, "HEAD") &&
+				!strings.EqualFold(strings.TrimSpace(report.WorkflowStateMachine), "off") {
 				wfOpts := sweepreceipt.WorkflowOptions{
 					Branch:  report.Branch,
 					BaseRef: report.BaseRef,

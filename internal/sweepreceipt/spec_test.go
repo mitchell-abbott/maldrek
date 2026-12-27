@@ -2221,3 +2221,58 @@ func TestSpecComprehensivenessGates(t *testing.T) {
 		}
 	})
 }
+
+func TestSpecExplicitnessGatesLinearPrecomputationParity(t *testing.T) {
+	t.Parallel()
+
+	const nPaths = 80
+	var protected []string
+	var ratchet []string
+	var blocked []string
+	var diffLines []string
+	diffLines = append(diffLines, "```diff")
+	for i := range nPaths {
+		p := fmt.Sprintf("docs/protected_%02d.md", i)
+		r := fmt.Sprintf("internal/ratchet/r_%02d.go", i)
+		b := fmt.Sprintf("internal/blocked/b_%02d.go", i)
+		protected = append(protected, p)
+		ratchet = append(ratchet, r)
+		blocked = append(blocked, b)
+		if i < nPaths-2 {
+			diffLines = append(diffLines, "--- a/"+strings.ToUpper(p), "+++ b/"+strings.ToUpper(p))
+		}
+	}
+	diffLines = append(diffLines, "```")
+
+	sectionBodies := map[string]string{
+		CanonicalArchitectSpecSections[1]: strings.Join(diffLines, "\n"),
+		CanonicalArchitectSpecSections[2]: "Before: old state for " + strings.ToUpper(protected[nPaths-2]) + "\nAfter: new state\n",
+	}
+
+	// Case-insensitive matches all except the missing last entry.
+	errsCI := validateProtectedFileExplicitness(sectionBodies, protected, true)
+	if len(errsCI) != 1 || !strings.Contains(errsCI[0], protected[nPaths-1]) {
+		t.Fatalf("validateProtectedFileExplicitness(ci=true) = %v, want single missing %q", errsCI, protected[nPaths-1])
+	}
+
+	// Case-sensitive misses all uppercase diff entries.
+	errsCS := validateProtectedFileExplicitness(sectionBodies, protected, false)
+	if len(errsCS) != nPaths {
+		t.Fatalf("validateProtectedFileExplicitness(ci=false) len = %d, want %d", len(errsCS), nPaths)
+	}
+
+	// Policy glob explicitness parity in both case modes.
+	var hb strings.Builder
+	hb.WriteString("bar.ratchet_no_growth_globs and bar.blocked_new_globs:\n")
+	for i := range nPaths - 1 {
+		hb.WriteString(strings.ToUpper(ratchet[i]) + "\n" + strings.ToUpper(blocked[i]) + "\n")
+	}
+	gErrsCI := validatePolicyGlobExplicitness(hb.String(), ratchet, blocked, true)
+	if len(gErrsCI) != 2 {
+		t.Fatalf("validatePolicyGlobExplicitness(ci=true) len = %d, want 2: %v", len(gErrsCI), gErrsCI)
+	}
+	gErrsCS := validatePolicyGlobExplicitness(hb.String(), ratchet, blocked, false)
+	if len(gErrsCS) != 2*nPaths {
+		t.Fatalf("validatePolicyGlobExplicitness(ci=false) len = %d, want %d", len(gErrsCS), 2*nPaths)
+	}
+}

@@ -2,6 +2,7 @@ package gitutil_test
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -66,6 +67,9 @@ func TestResolveGitControlDirsPureFS_LinkedWorktreeAndMonorepoSubproject(t *test
 	if err := os.WriteFile(filepath.Join(wtGitDir, "commondir"), []byte("../..\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(wtGitDir, "gitdir"), []byte(filepath.Join(wtRoot, ".git")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(wtRoot, ".git"), []byte("gitdir: "+wtGitDir+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -101,6 +105,9 @@ func TestResolveGitControlDirsPureFS_RelativeGitdirPointer(t *testing.T) {
 		}
 	}
 	if err := os.WriteFile(filepath.Join(wtGitDir, "commondir"), []byte("../..\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtGitDir, "gitdir"), []byte(filepath.Join(wtRoot, ".git")+"\r\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(wtRoot, ".git"), []byte("gitdir: ../repo/.git/worktrees/rel-wt\r\n"), 0o644); err != nil {
@@ -257,5 +264,185 @@ func TestReadBoundedGitPointerLine(t *testing.T) {
 	}
 	if _, ok := gitutil.ReadBoundedGitPointerLine(dir, ""); ok {
 		t.Error("expected empty fileName to return ok=false")
+	}
+}
+
+func runGitWT(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(),
+		"GIT_TERMINAL_PROMPT=0",
+		"GIT_AUTHOR_NAME=Test",
+		"GIT_AUTHOR_EMAIL=test@example.com",
+		"GIT_COMMITTER_NAME=Test",
+		"GIT_COMMITTER_EMAIL=test@example.com",
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+	}
+}
+
+func TestResolveGitControlDirsPureFS_BidirectionalWorktreeAndSpoofRefusal(t *testing.T) {
+	t.Parallel()
+
+	t.Run("real git worktree add standard repo", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		mainRepo := filepath.Join(base, "main")
+		wtRoot := filepath.Join(base, "wt-real")
+		if err := os.MkdirAll(mainRepo, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		runGitWT(t, mainRepo, "init", "-b", "main")
+		if err := os.WriteFile(filepath.Join(mainRepo, "a.txt"), []byte("hi\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runGitWT(t, mainRepo, "add", "a.txt")
+		runGitWT(t, mainRepo, "commit", "-m", "init")
+		runGitWT(t, mainRepo, "worktree", "add", "-b", "feat/wt", wtRoot)
+
+		got := gitutil.ResolveGitControlDirsPureFS(wtRoot)
+		wantCommon := canonicalTestDir(t, filepath.Join(mainRepo, ".git"))
+		if got.GitCommonDir != wantCommon {
+			t.Errorf("GitCommonDir = %q, want %q", got.GitCommonDir, wantCommon)
+		}
+		if got.GitRoot != canonicalTestDir(t, wtRoot) {
+			t.Errorf("GitRoot = %q, want %q", got.GitRoot, canonicalTestDir(t, wtRoot))
+		}
+	})
+
+	t.Run("real git worktree add bare repo", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		seed := filepath.Join(base, "seed")
+		bare := filepath.Join(base, "repo.git")
+		wtRoot := filepath.Join(base, "wt-bare")
+		if err := os.MkdirAll(seed, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		runGitWT(t, seed, "init", "-b", "main")
+		if err := os.WriteFile(filepath.Join(seed, "a.txt"), []byte("hi\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runGitWT(t, seed, "add", "a.txt")
+		runGitWT(t, seed, "commit", "-m", "init")
+		runGitWT(t, base, "clone", "--bare", seed, bare)
+		runGitWT(t, bare, "worktree", "add", "-b", "feat/bare-wt", wtRoot)
+
+		got := gitutil.ResolveGitControlDirsPureFS(wtRoot)
+		wantCommon := canonicalTestDir(t, bare)
+		if got.GitCommonDir != wantCommon {
+			t.Errorf("bare worktree GitCommonDir = %q, want %q", got.GitCommonDir, wantCommon)
+		}
+	})
+
+	t.Run("spoofed .git pointing at unrelated worktree refused", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		victimGit := filepath.Join(base, "victim", ".git")
+		victimWtGit := filepath.Join(victimGit, "worktrees", "legit")
+		victimWt := filepath.Join(base, "victim-wt")
+		attacker := filepath.Join(base, "attacker")
+		for _, d := range []string{victimWtGit, victimWt, attacker} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_ = os.WriteFile(filepath.Join(victimWtGit, "commondir"), []byte("../..\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(victimWtGit, "gitdir"), []byte(filepath.Join(victimWt, ".git")+"\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(attacker, ".git"), []byte("gitdir: "+victimWtGit+"\n"), 0o644)
+
+		got := gitutil.ResolveGitControlDirsPureFS(attacker)
+		if got.GitCommonDir != "" {
+			t.Errorf("spoofed .git must fail closed with empty GitCommonDir, got %q", got.GitCommonDir)
+		}
+	})
+
+	t.Run("spoofed commondir outside worktrees dir refused", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		victimGit := filepath.Join(base, "victim", ".git")
+		fakeWtGit := filepath.Join(base, "fake-wt-git")
+		wtRoot := filepath.Join(base, "wt-root")
+		for _, d := range []string{victimGit, fakeWtGit, wtRoot} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_ = os.WriteFile(filepath.Join(fakeWtGit, "commondir"), []byte(victimGit+"\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(fakeWtGit, "gitdir"), []byte(filepath.Join(wtRoot, ".git")+"\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(wtRoot, ".git"), []byte("gitdir: "+fakeWtGit+"\n"), 0o644)
+
+		got := gitutil.ResolveGitControlDirsPureFS(wtRoot)
+		if got.GitCommonDir != "" {
+			t.Errorf("commondir outside worktrees/ must fail closed, got %q", got.GitCommonDir)
+		}
+	})
+
+	t.Run("missing gitdir back-pointer refused", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		mainGit := filepath.Join(base, "main", ".git")
+		wtGitDir := filepath.Join(mainGit, "worktrees", "no-back")
+		wtRoot := filepath.Join(base, "wt-no-back")
+		for _, d := range []string{wtGitDir, wtRoot} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_ = os.WriteFile(filepath.Join(wtGitDir, "commondir"), []byte("../..\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(wtRoot, ".git"), []byte("gitdir: "+wtGitDir+"\n"), 0o644)
+
+		got := gitutil.ResolveGitControlDirsPureFS(wtRoot)
+		if got.GitCommonDir != "" {
+			t.Errorf("missing gitdir back-pointer must fail closed, got %q", got.GitCommonDir)
+		}
+	})
+
+	if runtime.GOOS != "windows" {
+		t.Run("symlinked gitdir back-pointer and symlinked GitDir refused", func(t *testing.T) {
+			t.Parallel()
+			base := t.TempDir()
+			mainGit := filepath.Join(base, "main", ".git")
+			wtGitDir := filepath.Join(mainGit, "worktrees", "sym-back")
+			wtRoot := filepath.Join(base, "wt-sym-back")
+			for _, d := range []string{wtGitDir, wtRoot} {
+				if err := os.MkdirAll(d, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_ = os.WriteFile(filepath.Join(wtGitDir, "commondir"), []byte("../..\n"), 0o644)
+			target := filepath.Join(base, "back-target")
+			_ = os.WriteFile(target, []byte(filepath.Join(wtRoot, ".git")+"\n"), 0o644)
+			if err := os.Symlink(target, filepath.Join(wtGitDir, "gitdir")); err != nil {
+				t.Fatal(err)
+			}
+			_ = os.WriteFile(filepath.Join(wtRoot, ".git"), []byte("gitdir: "+wtGitDir+"\n"), 0o644)
+			if got := gitutil.ResolveGitControlDirsPureFS(wtRoot); got.GitCommonDir != "" {
+				t.Errorf("symlinked gitdir back-pointer must fail closed, got %q", got.GitCommonDir)
+			}
+
+			// Symlinked worktrees/<name> directory refused.
+			realDir := filepath.Join(base, "real-wt-meta")
+			if err := os.MkdirAll(realDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			symWt := filepath.Join(mainGit, "worktrees", "sym-wt")
+			wtRoot2 := filepath.Join(base, "wt-sym-dir")
+			if err := os.MkdirAll(wtRoot2, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(realDir, symWt); err != nil {
+				t.Fatal(err)
+			}
+			_ = os.WriteFile(filepath.Join(realDir, "commondir"), []byte(mainGit+"\n"), 0o644)
+			_ = os.WriteFile(filepath.Join(realDir, "gitdir"), []byte(filepath.Join(wtRoot2, ".git")+"\n"), 0o644)
+			_ = os.WriteFile(filepath.Join(wtRoot2, ".git"), []byte("gitdir: "+symWt+"\n"), 0o644)
+			if got := gitutil.ResolveGitControlDirsPureFS(wtRoot2); got.GitCommonDir != "" || got.GitDir != "" {
+				t.Errorf("symlinked GitDir must fail closed, got %+v", got)
+			}
+		})
 	}
 }

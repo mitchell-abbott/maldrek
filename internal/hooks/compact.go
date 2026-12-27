@@ -208,11 +208,11 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 		mdutil.FormatInlineCode(safeDelivery),
 	)
 	if res.Branch != "" || res.HeadSHA != "" {
-		branch := skills.SanitizeTerminalText(res.Branch)
+		branch := sanitizeCompactSpecInline(res.Branch)
 		if branch == "" || branch == "HEAD" {
 			branch = "(detached)"
 		}
-		sha := skills.SanitizeTerminalText(res.HeadSHA)
+		sha := sanitizeCompactSpecInline(res.HeadSHA)
 		if sha == "" {
 			sha = "(unborn)"
 		}
@@ -266,17 +266,21 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 		wf := res.Workflow.RedactedCopy()
 		wfLocked := "none"
 		if len(wf.LockedTasks) > 0 {
-			wfLocked = strings.Join(wf.LockedTasks, ", ")
+			safeLocked := make([]string, len(wf.LockedTasks))
+			for i, lt := range wf.LockedTasks {
+				safeLocked[i] = sanitizeCompactSpecInline(lt)
+			}
+			wfLocked = strings.Join(safeLocked, ", ")
 		}
 		fmt.Fprintf(
 			&b,
 			"- **Workflow State:** phase=%s | commit_status=%s | plan_mode=%s | plan_confirmed=%t | locked_tasks=%s | next=%s\n",
-			mdutil.FormatInlineCode(wf.Phase),
-			mdutil.FormatInlineCode(wf.CommitStatus),
-			mdutil.FormatInlineCode(wf.PlanMode),
+			mdutil.FormatInlineCode(sanitizeCompactSpecInline(wf.Phase)),
+			mdutil.FormatInlineCode(sanitizeCompactSpecInline(wf.CommitStatus)),
+			mdutil.FormatInlineCode(sanitizeCompactSpecInline(wf.PlanMode)),
 			wf.PlanConfirmed,
 			mdutil.FormatInlineCode(wfLocked),
-			wf.NextRequiredStep,
+			sanitizeCompactSpecInline(wf.NextRequiredStep),
 		)
 	}
 	if safeSpecWarn := sanitizeCompactSpecInline(archSpecWarning); safeSpecWarn != "" {
@@ -296,38 +300,38 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 	if len(userConfigWarnings) > 0 || res.ModelRouting != "" || res.CoordinatorModelRouting != "" || res.CoordinatorRecommendation != nil || len(res.TierMap) > 0 {
 		b.WriteString("### Model Routing & Coordinator State\n")
 		for _, w := range userConfigWarnings {
-			safeWarn := skills.SanitizeTerminalText(prescreens.RedactSecretsInText(w))
+			safeWarn := sanitizeCompactSpecInline(w)
 			if safeWarn == "" {
 				continue
 			}
 			fmt.Fprintf(&b, "- **WARNING (User Config):** %s\n", safeWarn)
 		}
-		safeMR := skills.SanitizeTerminalText(res.ModelRouting)
+		safeMR := sanitizeCompactSpecInline(res.ModelRouting)
 		if safeMR == "" {
 			safeMR = config.DefaultSpecialistsModelRouting
 		}
-		safeCMR := skills.SanitizeTerminalText(res.CoordinatorModelRouting)
+		safeCMR := sanitizeCompactSpecInline(res.CoordinatorModelRouting)
 		if safeCMR == "" {
 			safeCMR = config.DefaultSpecialistsCoordinatorModelRouting
 		}
 		fmt.Fprintf(&b, "- **Routing Policy:** model_routing=%s | coordinator_model_routing=%s\n", mdutil.FormatInlineCode(safeMR), mdutil.FormatInlineCode(safeCMR))
 		if res.CoordinatorSkillPath != "" {
-			safePath := skills.SanitizeTerminalText(prescreens.RedactSecretsInText(res.CoordinatorSkillPath))
+			safePath := sanitizeCompactSpecInline(res.CoordinatorSkillPath)
 			citeHint := fmt.Sprintf("Loaded skill: coordinator (%s)", safePath)
 			switch {
 			case coordBinding != nil && coordBinding.TailoredSkill != nil:
-				safeName := skills.SanitizeTerminalText(prescreens.RedactSecretsInText(coordBinding.TailoredSkill.Name))
+				safeName := sanitizeCompactSpecInline(coordBinding.TailoredSkill.Name)
 				citeHint = fmt.Sprintf("Loaded skill: %s (%s) [tailored]", safeName, safePath)
 			case coordBinding != nil && len(coordBinding.Matches) > 0:
-				safeName := skills.SanitizeTerminalText(prescreens.RedactSecretsInText(coordBinding.Matches[0].Skill.Name))
+				safeName := sanitizeCompactSpecInline(coordBinding.Matches[0].Skill.Name)
 				citeHint = fmt.Sprintf("Loaded skill: %s (%s)", safeName, safePath)
 			case res.CoordinatorRecommendation != nil && res.CoordinatorRecommendation.Binding != nil:
 				bind := res.CoordinatorRecommendation.Binding
 				if bind.TailoredSkill != nil {
-					safeName := skills.SanitizeTerminalText(prescreens.RedactSecretsInText(bind.TailoredSkill.Name))
+					safeName := sanitizeCompactSpecInline(bind.TailoredSkill.Name)
 					citeHint = fmt.Sprintf("Loaded skill: %s (%s) [tailored]", safeName, safePath)
 				} else if len(bind.Matches) > 0 {
-					safeName := skills.SanitizeTerminalText(prescreens.RedactSecretsInText(bind.Matches[0].Name))
+					safeName := sanitizeCompactSpecInline(bind.Matches[0].Name)
 					citeHint = fmt.Sprintf("Loaded skill: %s (%s)", safeName, safePath)
 				}
 			}
@@ -338,10 +342,10 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 			fmt.Fprintf(
 				&b,
 				"- **Coordinator Recommendation:** phase=%s | tier=%s | effort=%s | reason=%s\n",
-				mdutil.FormatInlineCode(skills.SanitizeTerminalText(rec.Phase)),
-				mdutil.FormatInlineCode(skills.SanitizeTerminalText(rec.Tier)),
-				mdutil.FormatInlineCode(skills.SanitizeTerminalText(rec.Effort)),
-				skills.SanitizeTerminalText(rec.Reason),
+				mdutil.FormatInlineCode(sanitizeCompactSpecInline(rec.Phase)),
+				mdutil.FormatInlineCode(sanitizeCompactSpecInline(rec.Tier)),
+				mdutil.FormatInlineCode(sanitizeCompactSpecInline(rec.Effort)),
+				sanitizeCompactSpecInline(rec.Reason),
 			)
 			if len(rec.TierMapModels) > 0 {
 				hKeys := make([]string, 0, len(rec.TierMapModels))
@@ -357,9 +361,9 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 					}
 					mParts := make([]string, len(models))
 					for i, m := range models {
-						mParts[i] = mdutil.FormatInlineCode(skills.SanitizeTerminalText(m))
+						mParts[i] = mdutil.FormatInlineCode(sanitizeCompactSpecInline(m))
 					}
-					modelSegs = append(modelSegs, fmt.Sprintf("%s=%s", mdutil.FormatInlineCode(skills.SanitizeTerminalText(hk)), strings.Join(mParts, "->")))
+					modelSegs = append(modelSegs, fmt.Sprintf("%s=%s", mdutil.FormatInlineCode(sanitizeCompactSpecInline(hk)), strings.Join(mParts, "->")))
 				}
 				if len(modelSegs) > 0 {
 					fmt.Fprintf(&b, "- **Coordinator Tier Map Models:** %s\n", strings.Join(modelSegs, "; "))
@@ -410,7 +414,7 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 					}
 					mParts := make([]string, len(models))
 					for i, m := range models {
-						mParts[i] = mdutil.FormatInlineCode(skills.SanitizeTerminalText(prescreens.RedactSecretsInText(m)))
+						mParts[i] = mdutil.FormatInlineCode(sanitizeCompactSpecInline(m))
 					}
 					segs = append(segs, fmt.Sprintf("%s=%s", t, strings.Join(mParts, "->")))
 				}
@@ -427,9 +431,9 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 						}
 						mParts := make([]string, len(models))
 						for i, m := range models {
-							mParts[i] = mdutil.FormatInlineCode(skills.SanitizeTerminalText(prescreens.RedactSecretsInText(m)))
+							mParts[i] = mdutil.FormatInlineCode(sanitizeCompactSpecInline(m))
 						}
-						segs = append(segs, fmt.Sprintf("domain:%s=%s", skills.SanitizeTerminalText(prescreens.RedactSecretsInText(dk)), strings.Join(mParts, "->")))
+						segs = append(segs, fmt.Sprintf("domain:%s=%s", sanitizeCompactSpecInline(dk), strings.Join(mParts, "->")))
 					}
 				}
 				if len(segs) > 0 {
@@ -443,7 +447,7 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 	if len(res.RequiredReads) > 0 {
 		b.WriteString("### Mandatory Re-Reads\n")
 		for _, r := range res.RequiredReads {
-			safeRead := skills.SanitizeTerminalText(r)
+			safeRead := sanitizeCompactSpecInline(r)
 			if safeRead == "" {
 				continue
 			}

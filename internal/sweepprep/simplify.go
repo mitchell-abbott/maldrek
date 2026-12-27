@@ -2,7 +2,9 @@ package sweepprep
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os/exec"
 	"sort"
 	"strings"
 	"time"
@@ -226,7 +228,14 @@ func prepareSimplifyScopeSweep(ctx context.Context, repoRoot string, opts SweepO
 
 	baseSHA := ""
 	if effectiveBase != "" {
-		if bRes, bErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", effectiveBase+"^{commit}"); bErr == nil {
+		bRes, bErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", effectiveBase+"^{commit}")
+		if bErr != nil && (ctx.Err() != nil || bRes.ExitCode < 0 || errors.Is(bErr, exec.ErrNotFound) || errors.Is(bErr, gitutil.ErrOutputTooLarge)) {
+			return nil, &SweepPrepError{
+				Msg: fmt.Sprintf("unable to resolve base ref %s: %s", prescreens.RedactSecretsInText(effectiveBase), gitutil.FormatGitErrDetail(bErr, bRes.Stderr)),
+				Err: bErr,
+			}
+		}
+		if bErr == nil {
 			cand := strings.TrimSpace(bRes.Stdout)
 			if oidHexRE.MatchString(cand) {
 				baseSHA = cand
@@ -235,6 +244,12 @@ func prepareSimplifyScopeSweep(ctx context.Context, repoRoot string, opts SweepO
 	}
 
 	branchRes, branchErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--abbrev-ref", "HEAD")
+	if branchErr != nil && (ctx.Err() != nil || branchRes.ExitCode < 0 || errors.Is(branchErr, exec.ErrNotFound) || errors.Is(branchErr, gitutil.ErrOutputTooLarge)) {
+		return nil, &SweepPrepError{
+			Msg: fmt.Sprintf("unable to determine current branch: %s", gitutil.FormatGitErrDetail(branchErr, branchRes.Stderr)),
+			Err: branchErr,
+		}
+	}
 	branch := "HEAD"
 	if branchErr == nil {
 		if b := strings.TrimSpace(branchRes.Stdout); b != "" {

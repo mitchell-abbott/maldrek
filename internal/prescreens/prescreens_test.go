@@ -3081,3 +3081,27 @@ func TestSharedSecretRedactionHelpers(t *testing.T) {
 		}
 	})
 }
+
+func TestParseDiffTargetPath(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{name: "empty", raw: "", want: ""},
+		{name: "plain", raw: "b/internal/foo.go", want: "b/internal/foo.go"},
+		{name: "with tab timestamp", raw: "b/internal/my file.go\t2026-01-01 00:00:00 +0000", want: "b/internal/my file.go"},
+		{name: "c-quoted spaces and quotes", raw: `"b/dir/a \"quoted\" file.go"` + "\t2026-01-01", want: `b/dir/a "quoted" file.go`},
+		{name: "c-quoted octal utf8", raw: `"b/caf\303\251.txt"`, want: "b/café.txt"},
+		{name: "dev null", raw: "/dev/null", want: "/dev/null"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := ParseDiffTargetPath(tc.raw); got != tc.want {
+				t.Errorf("ParseDiffTargetPath(%q) = %q, want %q", tc.raw, got, tc.want)
+			}
+		})
+	}
+}

@@ -4715,6 +4715,9 @@ func TestExternalStateDirWorktreeCanonicalization(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(wtGitDir, "commondir"), []byte("../..\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(wtGitDir, "gitdir"), []byte(filepath.Join(wtRoot, ".git")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(wtRoot, ".git"), []byte("gitdir: "+wtGitDir+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -5336,5 +5339,102 @@ func TestCrossOSEqualResolvedPathViaUserConfigPath(t *testing.T) {
 				t.Errorf("UserConfigPath(linux, case-varied HomeDir) = %q, must not trust outside XDG_CONFIG_HOME %q", gotLinux, outsidePOSIX)
 			}
 		}
+	}
+}
+
+func TestExternalStateDirWorktreeCaseAwareDotGitAndSpoofIsolation(t *testing.T) {
+	home := t.TempDir()
+	base := t.TempDir()
+
+	// Create a linked worktree whose common dir basename is uppercase ".GIT".
+	// On macOS/Windows case-insensitive platforms it strips ".GIT"; on Linux it preserves ".GIT".
+	mainRepo := filepath.Join(base, "my-repo")
+	mainGit := filepath.Join(mainRepo, ".GIT")
+	wtGitDir := filepath.Join(mainGit, "worktrees", "wt1")
+	wtRoot := filepath.Join(base, "wt1")
+	spoofRoot := filepath.Join(base, "spoof")
+	for _, d := range []string{wtGitDir, wtRoot, spoofRoot} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(wtGitDir, "commondir"), []byte("../..\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtGitDir, "gitdir"), []byte(filepath.Join(wtRoot, ".git")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtRoot, ".git"), []byte("gitdir: "+wtGitDir+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Spoofed worktree points at wtGitDir without matching back-pointer.
+	if err := os.WriteFile(filepath.Join(spoofRoot, ".git"), []byte("gitdir: "+wtGitDir+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mainLinux, err := config.ExternalStateDir(mainRepo, config.ResolveOptions{HomeDir: home, Env: map[string]string{}, Platform: "linux"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wtLinux, err := config.ExternalStateDir(wtRoot, config.ResolveOptions{HomeDir: home, Env: map[string]string{}, Platform: "linux"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wtDarwin, err := config.ExternalStateDir(wtRoot, config.ResolveOptions{HomeDir: home, Env: map[string]string{}, Platform: "darwin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wtWindows, err := config.ExternalStateDir(wtRoot, config.ResolveOptions{HomeDir: home, Env: map[string]string{}, Platform: "windows"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spoofDarwin, err := config.ExternalStateDir(spoofRoot, config.ResolveOptions{HomeDir: home, Env: map[string]string{}, Platform: "darwin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if wtLinux == mainLinux {
+		t.Errorf("linux must NOT strip uppercase .GIT basename: wtLinux=%q mainLinux=%q", wtLinux, mainLinux)
+	}
+	if wtDarwin != mainLinux {
+		t.Errorf("darwin must strip uppercase .GIT basename to match main repo: wtDarwin=%q main=%q", wtDarwin, mainLinux)
+	}
+	if !strings.HasPrefix(filepath.Base(wtWindows), "my-repo-") {
+		t.Errorf("windows must strip uppercase .GIT basename: got base %q", filepath.Base(wtWindows))
+	}
+	if spoofDarwin == mainLinux || spoofDarwin == wtDarwin {
+		t.Errorf("spoofed worktree must remain isolated from victim state dir: spoof=%q main=%q", spoofDarwin, mainLinux)
+	}
+}
+
+func TestConfigPathsCrossOSPosixAbsOnSimulatedLinux(t *testing.T) {
+	home := t.TempDir()
+	// A Windows-style path must NOT be treated as absolute when Platform is "linux".
+	got, err := config.UserConfigPath(config.ResolveOptions{
+		HomeDir:  home,
+		Env:      map[string]string{"XDG_CONFIG_HOME": `C:\NotPosixAbs`},
+		Platform: "linux",
+	})
+	if err != nil {
+		t.Fatalf("UserConfigPath(linux) error: %v", err)
+	}
+	if strings.Contains(got, `C:\NotPosixAbs`) {
+		t.Errorf("UserConfigPath(linux) accepted Windows path as POSIX abs: %q", got)
+	}
+	if !strings.HasSuffix(filepath.ToSlash(got), "/.config/stewardkit/config.toml") {
+		t.Errorf("UserConfigPath(linux) = %q, want fallback under .config/stewardkit/config.toml", got)
+	}
+
+	// A POSIX absolute path IS accepted when Platform is "linux".
+	gotAbs, err := config.UserConfigPath(config.ResolveOptions{
+		HomeDir:  home,
+		Env:      map[string]string{"XDG_CONFIG_HOME": "/opt/xdg-config"},
+		Platform: "linux",
+	})
+	if err != nil {
+		t.Fatalf("UserConfigPath(linux, posix abs) error: %v", err)
+	}
+	if !strings.HasPrefix(filepath.ToSlash(gotAbs), "/opt/xdg-config/stewardkit/") {
+		t.Errorf("UserConfigPath(linux, posix abs) = %q, want /opt/xdg-config/stewardkit/...", gotAbs)
 	}
 }

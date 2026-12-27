@@ -687,7 +687,7 @@ func InspectRepoContext(
 
 	warnings := make([]string, 0)
 	addWarning := func(msg string) {
-		safe := SanitizeTerminalText(redactTailorContextSecrets(msg))
+		safe := redactTailorContextSecrets(SanitizeTerminalText(redactTailorContextSecrets(msg)))
 		if safe != "" && !slices.Contains(warnings, safe) {
 			warnings = append(warnings, safe)
 		}
@@ -972,7 +972,7 @@ func readConfinedRepoFile(rootHandle *os.Root, relPath string, maxBytes int64) (
 }
 
 func sanitizeFact(s string) string {
-	return SanitizeTerminalText(redactTailorContextSecrets(s))
+	return redactTailorContextSecrets(SanitizeTerminalText(redactTailorContextSecrets(s)))
 }
 
 // stripManagedBlockFailClosed removes a valid standalone StewardKit managed
@@ -1045,6 +1045,7 @@ func extractPolicyText(raw string) string {
 	normalized = strings.ReplaceAll(normalized, "\r", "\n")
 	redacted := redactTailorContextSecrets(normalized)
 	cleaned := SanitizeMultilineTerminalText(redacted)
+	cleaned = redactTailorContextSecrets(cleaned)
 	return strings.Trim(cleaned, "\n")
 }
 

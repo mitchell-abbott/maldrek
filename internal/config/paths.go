@@ -164,7 +164,7 @@ func resolvePlatformBaseDir(opts ResolveOptions, winEnvVar string, winFallback [
 		fallback = winFallback
 	} else {
 		raw = strings.TrimSpace(lookupEnv(posixEnvVar))
-		useEnv = raw != "" && !strings.ContainsRune(raw, 0) && filepath.IsAbs(raw)
+		useEnv = fsutil.IsTrulyAbsoluteEnvPathForOS(raw, plat)
 		fallback = posixFallback
 	}
 	if useEnv && opts.Env == nil && customHome && !isContainedInHome(raw, homePath) {
@@ -235,7 +235,11 @@ func ExternalStateDir(repoRoot string, opts ResolveOptions) (string, error) {
 	if err != nil {
 		return "", wrapConfigError(err, "unable to resolve repository root %s: %v", repoRoot, err)
 	}
-	canonicalRepo := canonicalExternalStateRepoPath(resolvedRepo)
+	plat := opts.Platform
+	if plat == "" {
+		plat = runtime.GOOS
+	}
+	canonicalRepo := canonicalExternalStateRepoPath(resolvedRepo, plat)
 	sum := sha256.Sum256([]byte(filepath.ToSlash(canonicalRepo)))
 	digest := hex.EncodeToString(sum[:])[:12]
 
@@ -250,7 +254,7 @@ func ExternalStateDir(repoRoot string, opts ResolveOptions) (string, error) {
 	return fsutil.JoinPreservingRawSegments(stateBase, []string{"stewardkit", "repos", sanitized + "-" + digest}), nil
 }
 
-func canonicalExternalStateRepoPath(resolvedRepo string) string {
+func canonicalExternalStateRepoPath(resolvedRepo, platform string) string {
 	ctrl := gitutil.ResolveGitControlDirsPureFS(resolvedRepo)
 	if ctrl.GitCommonDir == "" || ctrl.GitRoot == "" {
 		return resolvedRepo
@@ -259,8 +263,10 @@ func canonicalExternalStateRepoPath(resolvedRepo string) string {
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
 		return resolvedRepo
 	}
+	caseInsensitive := fsutil.IsWindowsPlatform(platform) || strings.EqualFold(strings.TrimSpace(platform), "darwin")
 	canonicalBase := ctrl.GitCommonDir
-	if filepath.Base(ctrl.GitCommonDir) == ".git" {
+	baseName := filepath.Base(ctrl.GitCommonDir)
+	if baseName == ".git" || (caseInsensitive && strings.EqualFold(baseName, ".git")) {
 		canonicalBase = filepath.Dir(ctrl.GitCommonDir)
 	}
 	if rel == "." {

@@ -1845,3 +1845,93 @@ func TestGuardDeliveryGateMissingWorkflowAndRunGitFailClosed(t *testing.T) {
 		}
 	})
 }
+
+func TestGuardConfirmStopLatchCaseSensitiveLinux(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	base := t.TempDir()
+	lowerRepo := filepath.Join(base, "repo")
+	upperRepo := filepath.Join(base, "REPO")
+	if err := os.MkdirAll(lowerRepo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(upperRepo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	home := t.TempDir()
+	env := map[string]string{
+		"HOME":            home,
+		"XDG_CONFIG_HOME": filepath.Join(home, ".config"),
+		"XDG_STATE_HOME":  filepath.Join(home, ".local", "state"),
+	}
+
+	// Write valid config with plan_confirmation = "always" on disk at lowerRepo.
+	// On case-insensitive host FS (macOS APFS), lowerRepo and upperRepo share the
+	// same inode, so we pass a synthetic cfgOff with Platform: "linux" and target
+	// the differently-cased path so the OLD strings.EqualFold shortcut would have
+	// reused cfgOff and allowed, whereas the fixed case-sensitive check reloads
+	// from disk and fails closed with workflow_plan_confirm_pending.
+	alwaysTOML := `
+[stewardkit]
+profile = "strict"
+[stewardkit.workflow]
+plan_confirmation = "always"
+`
+	writeTestFile(t, filepath.Join(lowerRepo, ".stewardkit.toml"), alwaysTOML, 0o644)
+	writeTestFile(t, filepath.Join(lowerRepo, ".git", "HEAD"), "ref: refs/heads/feat/linux-case\n", 0o644)
+
+	cfgOff, err := config.Load(ctx, lowerRepo, config.LoadOptions{HomeDir: home, Env: env, Platform: "linux"})
+	if err != nil {
+		t.Fatalf("config.Load(lowerRepo): %v", err)
+	}
+	cfgOff.Workflow.PlanConfirmation = "off"
+
+	branchKey, err := sweepreceipt.SpecBranchKey("feat/linux-case")
+	if err != nil {
+		t.Fatalf("SpecBranchKey: %v", err)
+	}
+	extDir, err := config.ExternalStateDir(lowerRepo, config.ResolveOptions{HomeDir: home, Env: env, Platform: "linux"})
+	if err != nil {
+		t.Fatalf("ExternalStateDir: %v", err)
+	}
+	wfPath := filepath.Join(extDir, "workflow", branchKey+".json")
+	if err := os.MkdirAll(filepath.Dir(wfPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wfBytes, err := json.Marshal(sweepreceipt.BranchWorkflowState{
+		SchemaVersion:      sweepreceipt.WorkflowSchemaVersion,
+		Branch:             "feat/linux-case",
+		BaseRef:            "main",
+		Phase:              sweepreceipt.WorkflowPhaseS2,
+		PlanConfirmPending: true,
+		PlanSHA256:         strings.Repeat("a", 64),
+		UpdatedAt:          time.Now().UTC().Format(time.RFC3339Nano),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, wfPath, string(wfBytes), 0o644)
+
+	dec := checkWorkflowConfirmStopLatch(
+		[]parsedShellCmd{
+			{bin: "stewardkit", rawArgs: []string{"workflow", "confirm", lowerRepo, "--branch", "feat/linux-case"}},
+		},
+		upperRepo,
+		lowerRepo,
+		home,
+		false,
+		cfgOff,
+		GuardEventPreToolUse,
+		HookFormatCursor,
+		GuardOptions{
+			Event:    GuardEventPreToolUse,
+			HomeDir:  home,
+			Env:      env,
+			Platform: "linux",
+		},
+	)
+	if dec == nil || dec.Decision != GuardDecisionDeny || dec.Rule != "workflow_plan_confirm_pending" {
+		t.Errorf("Linux case-sensitive confirm = (%+v), want deny/workflow_plan_confirm_pending", dec)
+	}
+}

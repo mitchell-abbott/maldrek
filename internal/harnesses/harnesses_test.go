@@ -797,3 +797,69 @@ func TestResolveSpecPathsPlatformNormalization(t *testing.T) {
 	}
 	_ = localAppData
 }
+
+func TestHarnessesCrossOSPlatformDispatchAndEqualResolvedPath(t *testing.T) {
+	home := t.TempDir()
+
+	// opencode on simulated linux must reject Windows drive path in XDG_CONFIG_HOME.
+	resLinux, err := harnesses.ResolvePaths("opencode", config.ResolveOptions{
+		HomeDir:  home,
+		Env:      map[string]string{"XDG_CONFIG_HOME": `C:\Windows\Only`},
+		Platform: "linux",
+	})
+	if err != nil {
+		t.Fatalf("ResolvePaths(opencode, linux) error: %v", err)
+	}
+	if strings.Contains(resLinux.GlobalDir, `C:\Windows\Only`) {
+		t.Errorf("opencode(linux) accepted non-POSIX XDG_CONFIG_HOME: %q", resLinux.GlobalDir)
+	}
+
+	// hermes on simulated linux must reject Windows drive path in HERMES_HOME and accept POSIX abs.
+	hermesBad, err := harnesses.ResolvePaths("hermes", config.ResolveOptions{
+		HomeDir:  home,
+		Env:      map[string]string{"HERMES_HOME": `C:\Hermes\Win`},
+		Platform: "linux",
+	})
+	if err != nil {
+		t.Fatalf("ResolvePaths(hermes, linux, win path) error: %v", err)
+	}
+	if strings.Contains(hermesBad.GlobalDir, `C:\Hermes\Win`) {
+		t.Errorf("hermes(linux) accepted non-POSIX HERMES_HOME: %q", hermesBad.GlobalDir)
+	}
+	hermesGood, err := harnesses.ResolvePaths("hermes", config.ResolveOptions{
+		HomeDir:  home,
+		Env:      map[string]string{"HERMES_HOME": "/opt/hermes"},
+		Platform: "linux",
+	})
+	if err != nil {
+		t.Fatalf("ResolvePaths(hermes, linux, posix path) error: %v", err)
+	}
+	if !strings.HasPrefix(filepath.ToSlash(hermesGood.GlobalDir), "/opt/hermes/") {
+		t.Errorf("hermes(linux) = %q, want /opt/hermes/...", hermesGood.GlobalDir)
+	}
+
+	// Case-insensitive equalResolvedPath under simulated Platform="windows" vs "linux".
+	realHome, err := os.UserHomeDir()
+	if err == nil && realHome != "" {
+		altHome := strings.ToUpper(realHome)
+		if altHome == realHome {
+			altHome = strings.ToLower(realHome)
+		}
+		if altHome != realHome {
+			if _, statErr := os.Stat(altHome); statErr == nil {
+				outsideWin := `C:\Other\AppData`
+				t.Setenv("APPDATA", outsideWin)
+				resWin, wErr := harnesses.ResolvePaths("opencode", config.ResolveOptions{
+					HomeDir:  altHome,
+					Platform: "windows",
+				})
+				if wErr != nil {
+					t.Fatalf("ResolvePaths(opencode, windows, case-varied HomeDir) error: %v", wErr)
+				}
+				if !strings.HasPrefix(strings.ToLower(resWin.GlobalDir), strings.ToLower(outsideWin)) {
+					t.Errorf("opencode(windows, case-varied HomeDir) = %q, want ambient APPDATA %q", resWin.GlobalDir, outsideWin)
+				}
+			}
+		}
+	}
+}

@@ -3085,10 +3085,17 @@ func checkWorkflow(ctx context.Context, root string, cfg *config.Config, opts Do
 		}, true
 	}
 	if _, gerr := gitutil.RepoRoot(ctx, root); gerr != nil {
+		if errors.Is(gerr, gitutil.ErrNotGitRepo) {
+			return checks.CheckResult{
+				Name:   "workflow",
+				Status: checks.StatusPass,
+				Detail: "skipped (not a git repository)",
+			}, true
+		}
 		return checks.CheckResult{
 			Name:   "workflow",
-			Status: checks.StatusPass,
-			Detail: "skipped (not a git repository)",
+			Status: checks.StatusFail,
+			Detail: fmt.Sprintf("unable to inspect git repository for workflow check: %s", prescreens.RedactSecretsInText(gerr.Error())),
 		}, true
 	}
 	if opts.WorkflowChecker == nil {
@@ -3102,6 +3109,12 @@ func checkFindingsHygiene(ctx context.Context, root string, cfg *config.Config, 
 	if cfg != nil && cfg.Mode == config.ModeProject {
 		if _, err := gitutil.RepoRoot(ctx, root); err == nil {
 			baseRef = strings.TrimSpace(cfg.Git.DefaultBranch)
+		} else if !errors.Is(err, gitutil.ErrNotGitRepo) {
+			return []checks.CheckResult{{
+				Name:   "findings_hygiene",
+				Status: checks.StatusFail,
+				Detail: fmt.Sprintf("unable to inspect git repository for findings hygiene: %s", prescreens.RedactSecretsInText(err.Error())),
+			}}
 		}
 	}
 	rep, err := findings.CheckFindingsHygiene(ctx, root, findings.HygieneOptions{

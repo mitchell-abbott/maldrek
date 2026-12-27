@@ -4315,3 +4315,27 @@ ignore_globs = []
 		})
 	}
 }
+
+func TestDoctorWorkflowAndFindingsHygieneFailClosedOnFatalGitError(t *testing.T) {
+	home := t.TempDir()
+	repo := t.TempDir()
+	cfg, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Mode = config.ModeProject
+	cfg.Workflow.StateMachine = "enforce"
+
+	// Missing git in PATH triggers a non-ErrNotGitRepo fatal exec error.
+	t.Setenv("PATH", "")
+
+	wfRes, ok := checkWorkflow(context.Background(), repo, cfg, DoctorOptions{HomeDir: home})
+	if !ok || wfRes.Status != checks.StatusFail || !strings.Contains(wfRes.Detail, "unable to inspect git repository") {
+		t.Fatalf("checkWorkflow on fatal git error = (%+v, ok=%v), want FAIL", wfRes, ok)
+	}
+
+	hygRes := checkFindingsHygiene(context.Background(), repo, cfg, DoctorOptions{HomeDir: home})
+	if len(hygRes) != 1 || hygRes[0].Status != checks.StatusFail || !strings.Contains(hygRes[0].Detail, "unable to inspect git repository") {
+		t.Fatalf("checkFindingsHygiene on fatal git error = %+v, want single FAIL", hygRes)
+	}
+}

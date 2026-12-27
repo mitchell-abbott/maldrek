@@ -2872,3 +2872,47 @@ func TestPruneTailoredCacheHonorsEffectiveDomainFloor(t *testing.T) {
 		})
 	}
 }
+
+func TestTailorContextTwoPassANSIBiDiSecretRedaction(t *testing.T) {
+	t.Parallel()
+	// Split a GitHub token with an ANSI escape and BiDi control so single-pass redaction misses it.
+	splitSecret := "ghp_\x1b[31m1234567890\u202e12345678901234567890123456\x1b[0m"
+	rawSecret := "ghp_" + "1234567890" + "12345678901234567890123456"
+
+	gotFact := sanitizeFact("value=" + splitSecret)
+	if strings.Contains(gotFact, rawSecret) || strings.Contains(gotFact, "1234567890123456") {
+		t.Errorf("sanitizeFact leaked ANSI/BiDi-split secret: %q", gotFact)
+	}
+	gotPolicy := extractPolicyText("token: " + splitSecret + "\n")
+	if strings.Contains(gotPolicy, rawSecret) || strings.Contains(gotPolicy, "1234567890123456") {
+		t.Errorf("extractPolicyText leaked ANSI/BiDi-split secret: %q", gotPolicy)
+	}
+
+	// Verify addWarning inside InspectRepoContext strips and redacts raw ANSI/BiDi-split
+	// secrets from warnings (using a directory at docs.intent so %s preserves raw bytes).
+	repo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/test\n\ngo 1.26.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	intentDir := "dir-" + splitSecret
+	if err := os.MkdirAll(filepath.Join(repo, intentDir), 0o755); err != nil {
+		t.Skipf("host filesystem rejected control characters in directory name: %v", err)
+	}
+	cfg, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Docs.Intent = intentDir
+	pkt, err := InspectRepoContext(context.Background(), repo, cfg, TailorContextOptions{})
+	if err != nil {
+		t.Fatalf("InspectRepoContext: %v", err)
+	}
+	if pkt == nil || len(pkt.Warnings) == 0 {
+		t.Fatalf("expected non-empty pkt.Warnings for non-regular docs.intent, got %+v", pkt)
+	}
+	for _, w := range pkt.Warnings {
+		if strings.Contains(w, rawSecret) || strings.Contains(w, "1234567890123456") {
+			t.Errorf("addWarning leaked ANSI/BiDi-split secret in warning: %q", w)
+		}
+	}
+}
