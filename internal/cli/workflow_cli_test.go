@@ -666,4 +666,130 @@ func TestWorkflowCLI(t *testing.T) {
 			t.Fatalf("expected workflow_architect_required blocking S7A->S4, got code=%d out=%s", code, out)
 		}
 	})
+
+	t.Run("R2K1_SweepVerifyHeadFlagNoMutationAndS7ATriageAndCorruptConfig", func(t *testing.T) {
+		tmp := t.TempDir()
+		home := filepath.Join(tmp, "home")
+		repo := filepath.Join(tmp, "repo")
+		if err := os.MkdirAll(home, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		initWorkflowGitRepo(t, repo, "main")
+		if _, err := installer.InitRepo(ctx, repo, installer.InitOptions{
+			Profile:      workflowTestStrPtr("light"),
+			ScaffoldDocs: true,
+		}); err != nil {
+			t.Fatalf("InitRepo: %v", err)
+		}
+		gitCmd := func(args ...string) {
+			t.Helper()
+			c := exec.Command("git", append([]string{"-C", repo}, args...)...)
+			c.Env = append(os.Environ(),
+				"GIT_AUTHOR_NAME=Test",
+				"GIT_AUTHOR_EMAIL=test@example.com",
+				"GIT_COMMITTER_NAME=Test",
+				"GIT_COMMITTER_EMAIL=test@example.com",
+			)
+			if out, err := c.CombinedOutput(); err != nil {
+				t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+			}
+		}
+		if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte(config.LocalConfigFilename+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitCmd("add", ".")
+		gitCmd("commit", "-m", "chore: init stewardkit")
+		if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte(
+			"[stewardkit]\norchestration_mode = \"single-agent\"\n[stewardkit.workflow]\ntriage_architect_trigger = \"auto\"\nindependent_triage = false\n[stewardkit.specialists]\narchitect_handoff = \"auto\"\n",
+		), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitCmd("switch", "-c", "feat/r2k1-cli")
+		commitWorkflowFile(t, repo, "app.go", "package main\nfunc App() int { return 1 }\n", "feat: app")
+
+		// Initialize and advance active branch to S7.
+		for _, args := range [][]string{
+			{"workflow", "init", repo, "--home", home, "--mode", "detailed", "--json"},
+			{"workflow", "confirm", repo, "--home", home, "--owner-approved", "--json"},
+			{"workflow", "advance", repo, "--home", home, "--to", "S4", "--json"},
+			{"workflow", "advance", repo, "--home", home, "--to", "S6", "--json"},
+			{"workflow", "advance", repo, "--home", home, "--to", "S7", "--json"},
+		} {
+			code, out, stderr := runCLIForWorkflowTest(t, args...)
+			if code != 0 {
+				t.Fatalf("%v failed code=%d stderr=%s out=%s", args, code, stderr, out)
+			}
+		}
+
+		// Create foreign branch feat/other with a valid clean receipt.
+		gitCmd("switch", "-c", "feat/other", "main")
+		commitWorkflowFile(t, repo, "other.go", "package main\nfunc Other() int { return 2 }\n", "feat: other")
+		code, out, stderr := runCLIForWorkflowTest(t, "sweep-prep", repo, "--home", home, "--freeze", "--no-skills", "--json")
+		if code != 0 {
+			t.Fatalf("sweep-prep(feat/other) failed code=%d stderr=%s out=%s", code, stderr, out)
+		}
+		code, _, stderr = runCLIForWorkflowTest(t, "sweep-prep", repo, "--home", home, "--unfreeze", "--json")
+		if code != 0 {
+			t.Fatalf("sweep-prep --unfreeze(feat/other) failed code=%d stderr=%s", code, stderr)
+		}
+		code, out, stderr = runCLIForWorkflowTest(t, "sweep-stamp", repo, "--home", home, "--pass", "code-review", "--agent-id", "cr-1", "--findings", "0", "--json")
+		if code != 0 {
+			t.Fatalf("sweep-stamp(feat/other) failed code=%d stderr=%s out=%s", code, stderr, out)
+		}
+		gitCmd("switch", "feat/r2k1-cli")
+
+		// sweep-verify --head feat/other clears cleanly WITHOUT mutating active branch workflow state.
+		code, out, stderr = runCLIForWorkflowTest(t, "sweep-verify", repo, "--home", home, "--head", "feat/other", "--json")
+		if code != 0 {
+			t.Fatalf("sweep-verify --head feat/other failed code=%d stderr=%s out=%s", code, stderr, out)
+		}
+		st, err := sweepreceipt.ReadBranchWorkflow(ctx, repo, sweepreceipt.WorkflowOptions{HomeDir: home}, false)
+		if err != nil || st.State == nil {
+			t.Fatalf("ReadBranchWorkflow: %v %+v", err, st)
+		}
+		if st.State.Phase != sweepreceipt.WorkflowPhaseS7 || st.State.CommitStatus != sweepreceipt.CommitStatusCommittedUnswept {
+			t.Fatalf("sweep-verify --head mutated active branch state: %+v", st.State)
+		}
+
+		// Record pending sweep receipt on feat/r2k1-cli before stamping triage in S7A.
+		code, out, stderr = runCLIForWorkflowTest(t, "sweep-prep", repo, "--home", home, "--freeze", "--no-skills", "--json")
+		if code != 0 {
+			t.Fatalf("sweep-prep(feat/r2k1-cli) failed code=%d stderr=%s out=%s", code, stderr, out)
+		}
+		code, _, stderr = runCLIForWorkflowTest(t, "sweep-prep", repo, "--home", home, "--unfreeze", "--json")
+		if code != 0 {
+			t.Fatalf("sweep-prep --unfreeze(feat/r2k1-cli) failed code=%d stderr=%s", code, stderr)
+		}
+
+		// Transition to S7A without ArchitectRequired, then stamp triage --findings 5 while already in S7A.
+		code, out, stderr = runCLIForWorkflowTest(t, "workflow", "advance", repo, "--home", home, "--to", "S7A", "--reason", "minor", "--json")
+		if code != 0 {
+			t.Fatalf("advance S7A failed code=%d stderr=%s out=%s", code, stderr, out)
+		}
+		code, out, stderr = runCLIForWorkflowTest(t, "sweep-stamp", repo, "--home", home, "--pass", "triage", "--agent-id", "tri-1", "--findings", "5", "--json")
+		if code != 0 {
+			t.Fatalf("sweep-stamp triage(S7A) failed code=%d stderr=%s out=%s", code, stderr, out)
+		}
+		stS7A, err := sweepreceipt.ReadBranchWorkflow(ctx, repo, sweepreceipt.WorkflowOptions{HomeDir: home}, false)
+		if err != nil || stS7A.State == nil {
+			t.Fatalf("ReadBranchWorkflow(S7A): %v %+v", err, stS7A)
+		}
+		if stS7A.State.Phase != sweepreceipt.WorkflowPhaseS7A || !stS7A.State.ArchitectRequired {
+			t.Fatalf("expected S7A with ArchitectRequired=true after triage --findings 5, got %+v", stS7A.State)
+		}
+
+		// Corrupt .stewardkit.toml fails closed on both sweep-stamp triage and sweep-verify (exit 1 JSON envelope).
+		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[stewardkit\nbroken = true\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{
+			{"sweep-stamp", repo, "--home", home, "--pass", "triage", "--findings", "1", "--json"},
+			{"sweep-verify", repo, "--home", home, "--json"},
+		} {
+			c, o, _ := runCLIForWorkflowTest(t, args...)
+			if c != 1 || !strings.Contains(o, `"ok": false`) && !strings.Contains(o, `"ok":false`) {
+				t.Fatalf("corrupt config %v expected exit 1 ok=false JSON, got code=%d out=%s", args, c, o)
+			}
+		}
+	})
 }

@@ -1130,3 +1130,504 @@ func TestWorkflowRound2D1ToD5AndT1ToT6(t *testing.T) {
 		}
 	})
 }
+
+func TestWorkflowRound3R2K1K2K3(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("R2K1_MarkWorkflowSweptCleanStrictS7OnlyNoOp", func(t *testing.T) {
+		phases := []string{
+			WorkflowPhaseS4,
+			WorkflowPhaseS7A,
+			WorkflowPhaseS7B,
+			WorkflowPhaseS8,
+			WorkflowPhaseS9,
+			WorkflowPhaseS10,
+		}
+		for _, phase := range phases {
+			t.Run(phase, func(t *testing.T) {
+				repo, home, cfg := initTestRepo(t, "strict", "single-agent")
+				resolveOpts := config.ResolveOptions{HomeDir: home}
+				now := time.Now().UTC().Add(time.Minute)
+				nowFn := func() time.Time {
+					now = now.Add(time.Second)
+					return now
+				}
+				opts := WorkflowOptions{BaseRef: "main", HomeDir: home, Config: cfg, Now: nowFn}
+				writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package src\nfunc A() int { return 1 }\n")
+				runGit(t, repo, "add", ".")
+				runGit(t, repo, "commit", "-m", "feat: app")
+				head := runGit(t, repo, "rev-parse", "HEAD")
+				treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{WorkflowOptions: opts, PlanMode: PlanModeDetailed}); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := ConfirmBranchWorkflowPlan(ctx, repo, ConfirmPlanOptions{WorkflowOptions: opts, OwnerApproved: true}); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS4}); err != nil {
+					t.Fatal(err)
+				}
+				if phase != WorkflowPhaseS4 {
+					if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS6}); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS7}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				switch phase {
+				case WorkflowPhaseS7A:
+					if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS7A, Reason: "reopen"}); err != nil {
+						t.Fatal(err)
+					}
+				case WorkflowPhaseS7B:
+					if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS7A, Reason: "reopen"}); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS7B, Reason: "arch"}); err != nil {
+						t.Fatal(err)
+					}
+				case WorkflowPhaseS8, WorkflowPhaseS9, WorkflowPhaseS10:
+					if phase == WorkflowPhaseS8 {
+						if _, err := AddWorkflowTask(ctx, repo, AddTaskOptions{WorkflowOptions: opts, Task: WorkflowTask{ID: "aud-1", Title: "Audit", Slot: TaskSlotInLoop}}); err != nil {
+							t.Fatal(err)
+						}
+					} else if phase == WorkflowPhaseS9 {
+						if _, err := AddWorkflowTask(ctx, repo, AddTaskOptions{WorkflowOptions: opts, Task: WorkflowTask{ID: "post-1", Title: "Post", Slot: TaskSlotPostLoop}}); err != nil {
+							t.Fatal(err)
+						}
+					}
+					// Transition legitimately from S7 to S8/S9/S10 first.
+					if err := MarkWorkflowSweptClean(ctx, repo, cfg, "feat/r2k1", head, treeHash, resolveOpts, nowFn); err != nil {
+						t.Fatal(err)
+					}
+					// Re-check branch name from git in case initTestRepo chose a different branch.
+					stTmp, err := ReadBranchWorkflow(ctx, repo, opts, false)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if stTmp.State.Phase == WorkflowPhaseS7 {
+						if err := MarkWorkflowSweptClean(ctx, repo, cfg, stTmp.Branch, head, treeHash, resolveOpts, nowFn); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+
+				before, err := ReadBranchWorkflow(ctx, repo, opts, false)
+				if err != nil || before.State == nil {
+					t.Fatalf("ReadBranchWorkflow(before): %+v %v", before, err)
+				}
+				if before.State.Phase != phase {
+					t.Fatalf("setup phase = %s, want %s", before.State.Phase, phase)
+				}
+				rawBefore, err := os.ReadFile(before.WorkflowPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				infoBefore, err := os.Stat(before.WorkflowPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				// Call MarkWorkflowSweptClean outside S7 — must be a strict no-op (zero writes, zero mutations).
+				if err := MarkWorkflowSweptClean(ctx, repo, cfg, before.Branch, "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", strings.Repeat("a", 64), resolveOpts, nowFn); err != nil {
+					t.Fatalf("MarkWorkflowSweptClean(%s) unexpected err: %v", phase, err)
+				}
+				rawAfter, err := os.ReadFile(before.WorkflowPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				infoAfter, err := os.Stat(before.WorkflowPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !bytes.Equal(rawBefore, rawAfter) {
+					t.Fatalf("MarkWorkflowSweptClean(%s) mutated workflow file:\nbefore=%s\nafter=%s", phase, rawBefore, rawAfter)
+				}
+				if !infoAfter.ModTime().Equal(infoBefore.ModTime()) {
+					t.Fatalf("MarkWorkflowSweptClean(%s) rewrote workflow file (modtime changed %v -> %v)", phase, infoBefore.ModTime(), infoAfter.ModTime())
+				}
+			})
+		}
+	})
+
+	t.Run("R2K1_MarkWorkflowTriageFindingsReevaluatesInS7A", func(t *testing.T) {
+		repo, home, cfg := initTestRepo(t, "strict", "single-agent")
+		cfg.Specialists.ArchitectHandoff = "auto"
+		cfg.Workflow.TriageArchitectTrigger = "auto"
+		resolveOpts := config.ResolveOptions{HomeDir: home}
+		now := time.Now().UTC().Add(time.Minute)
+		nowFn := func() time.Time {
+			now = now.Add(time.Second)
+			return now
+		}
+		opts := WorkflowOptions{BaseRef: "main", HomeDir: home, Config: cfg, Now: nowFn}
+		writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package src\nfunc A() int { return 1 }\n")
+		runGit(t, repo, "add", ".")
+		runGit(t, repo, "commit", "-m", "feat: app")
+		head := runGit(t, repo, "rev-parse", "HEAD")
+		treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{WorkflowOptions: opts, PlanMode: PlanModeDetailed}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ConfirmBranchWorkflowPlan(ctx, repo, ConfirmPlanOptions{WorkflowOptions: opts, OwnerApproved: true}); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range []string{WorkflowPhaseS4, WorkflowPhaseS6, WorkflowPhaseS7} {
+			if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: p}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS7A, Reason: "minor triage"}); err != nil {
+			t.Fatal(err)
+		}
+		st, err := ReadBranchWorkflow(ctx, repo, opts, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.State.Phase != WorkflowPhaseS7A || st.State.ArchitectRequired {
+			t.Fatalf("expected S7A with ArchitectRequired=false, got %+v", st.State)
+		}
+		histBefore := len(st.State.History)
+
+		// Now MarkWorkflowTriageFindings with 5 findings (>= 5 threshold) while already in S7A.
+		if err := MarkWorkflowTriageFindings(ctx, repo, cfg, st.Branch, head, treeHash, 5, false, resolveOpts, nowFn); err != nil {
+			t.Fatalf("MarkWorkflowTriageFindings(S7A): %v", err)
+		}
+		stAfter, err := ReadBranchWorkflow(ctx, repo, opts, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !stAfter.State.ArchitectRequired || !strings.Contains(stAfter.State.ArchitectTriggerReason, "5 findings") {
+			t.Fatalf("expected S7A ArchitectRequired=true with trigger reason, got %+v", stAfter.State)
+		}
+		if len(stAfter.State.History) != histBefore+1 {
+			t.Fatalf("expected 1 monotonic history entry added, got %d -> %d", histBefore, len(stAfter.State.History))
+		}
+
+		// Repeat call is idempotent (no duplicate history entry).
+		if err := MarkWorkflowTriageFindings(ctx, repo, cfg, st.Branch, head, treeHash, 5, false, resolveOpts, nowFn); err != nil {
+			t.Fatalf("MarkWorkflowTriageFindings(S7A repeat): %v", err)
+		}
+		stRepeat, err := ReadBranchWorkflow(ctx, repo, opts, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(stRepeat.State.History) != len(stAfter.State.History) {
+			t.Fatalf("expected repeat S7A triage call to be idempotent, got %d -> %d", len(stAfter.State.History), len(stRepeat.State.History))
+		}
+	})
+
+	t.Run("R2K2_AdvanceBranchWorkflowS7AEvaluatesDeterministicTriggers", func(t *testing.T) {
+		cases := []struct {
+			name            string
+			trigMode        string
+			setup           func(t *testing.T, ctx context.Context, repo, home string, cfg *config.Config, opts WorkflowOptions)
+			explicitReason  string
+			wantArchReq     bool
+			wantReasonSubstr string
+		}{
+			{
+				name:     "SecurityHighReceiptAutoTriggers",
+				trigMode: "auto",
+				setup: func(t *testing.T, ctx context.Context, repo, home string, cfg *config.Config, opts WorkflowOptions) {
+					if _, err := StampPass(ctx, repo, StampOptions{
+						BaseRef: "main", Pass: PassSecurityAudit, AgentID: "sec-1", Findings: 1, SeverityTally: "0/1/0/0", HomeDir: home, Config: cfg,
+					}); err != nil {
+						t.Fatal(err)
+					}
+				},
+				wantArchReq:      true,
+				wantReasonSubstr: "high=1",
+			},
+			{
+				name:     "Round2AutoTriggers",
+				trigMode: "auto",
+				setup: func(t *testing.T, ctx context.Context, repo, home string, cfg *config.Config, opts WorkflowOptions) {
+					if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS7A, Reason: "r1"}); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS4, Reason: "fix"}); err != nil {
+						t.Fatal(err)
+					}
+					cfg2 := *cfg
+					cfg2.Workflow.FixVerifyMode = "off"
+					o2 := opts
+					o2.Config = &cfg2
+					if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: o2, ToPhase: WorkflowPhaseS6}); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: o2, ToPhase: WorkflowPhaseS7}); err != nil {
+						t.Fatal(err)
+					}
+				},
+				wantArchReq:      true,
+				wantReasonSubstr: "round=2",
+			},
+			{
+				name:     "DistinctFailingPassesAutoTriggers",
+				trigMode: "auto",
+				setup: func(t *testing.T, ctx context.Context, repo, home string, cfg *config.Config, opts WorkflowOptions) {
+					if _, err := StampPass(ctx, repo, StampOptions{
+						BaseRef: "main", Pass: PassCodeReview, AgentID: "cr-1", Findings: 1, HomeDir: home, Config: cfg,
+					}); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := StampPass(ctx, repo, StampOptions{
+						BaseRef: "main", Pass: PassPerformanceAudit, AgentID: "perf-1", Findings: 1, HomeDir: home, Config: cfg,
+					}); err != nil {
+						t.Fatal(err)
+					}
+				},
+				wantArchReq:      true,
+				wantReasonSubstr: "2 distinct review passes",
+			},
+			{
+				name:     "TriageFindings5AutoTriggersAndPreservesExplicitReason",
+				trigMode: "auto",
+				setup: func(t *testing.T, ctx context.Context, repo, home string, cfg *config.Config, opts WorkflowOptions) {
+					if _, err := StampPass(ctx, repo, StampOptions{
+						BaseRef: "main", Pass: PassTriage, AgentID: "tri-1", Findings: 5, HomeDir: home, Config: cfg,
+					}); err != nil {
+						t.Fatal(err)
+					}
+				},
+				explicitReason:   "owner-supplied trigger context",
+				wantArchReq:      true,
+				wantReasonSubstr: "owner-supplied trigger context",
+			},
+			{
+				name:     "ManualModeDoesNotAutoTrigger",
+				trigMode: "manual",
+				setup: func(t *testing.T, ctx context.Context, repo, home string, cfg *config.Config, opts WorkflowOptions) {
+					if _, err := StampPass(ctx, repo, StampOptions{
+						BaseRef: "main", Pass: PassSecurityAudit, AgentID: "sec-1", Findings: 1, SeverityTally: "0/1/0/0", HomeDir: home, Config: cfg,
+					}); err != nil {
+						t.Fatal(err)
+					}
+				},
+				wantArchReq: false,
+			},
+			{
+				name:     "OffModeDoesNotAutoTrigger",
+				trigMode: "off",
+				setup: func(t *testing.T, ctx context.Context, repo, home string, cfg *config.Config, opts WorkflowOptions) {
+					if _, err := StampPass(ctx, repo, StampOptions{
+						BaseRef: "main", Pass: PassTriage, AgentID: "tri-1", Findings: 6, HomeDir: home, Config: cfg,
+					}); err != nil {
+						t.Fatal(err)
+					}
+				},
+				wantArchReq: false,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				repo, home, cfg := initTestRepo(t, "strict", "single-agent")
+				cfg.Specialists.ArchitectHandoff = "auto"
+				cfg.Workflow.TriageArchitectTrigger = tc.trigMode
+				cfg.Workflow.IndependentTriage = false
+				cfg.Specialists.RequireExplicitModel = "off"
+				now := time.Now().UTC().Add(time.Minute)
+				nowFn := func() time.Time {
+					now = now.Add(time.Second)
+					return now
+				}
+				opts := WorkflowOptions{BaseRef: "main", HomeDir: home, Config: cfg, Now: nowFn}
+				writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package src\nfunc A() int { return 1 }\n")
+				runGit(t, repo, "add", ".")
+				runGit(t, repo, "commit", "-m", "feat: k2")
+				head := runGit(t, repo, "rev-parse", "HEAD")
+				treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := RecordPendingReceipt(repo, "main", head, treeHash, false, []string{PassCodeReview, PassSecurityAudit, PassPerformanceAudit, PassTriage}, cfg, config.ResolveOptions{HomeDir: home}); err != nil {
+					t.Fatalf("RecordPendingReceipt: %v", err)
+				}
+
+				if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{WorkflowOptions: opts, PlanMode: PlanModeDetailed}); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := ConfirmBranchWorkflowPlan(ctx, repo, ConfirmPlanOptions{WorkflowOptions: opts, OwnerApproved: true}); err != nil {
+					t.Fatal(err)
+				}
+				for _, p := range []string{WorkflowPhaseS4, WorkflowPhaseS6, WorkflowPhaseS7} {
+					if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: p}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				tc.setup(t, ctx, repo, home, cfg, opts)
+
+				res, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{
+					WorkflowOptions:        opts,
+					ToPhase:                WorkflowPhaseS7A,
+					Reason:                 "manual s7a transition",
+					ArchitectTriggerReason: tc.explicitReason,
+				})
+				if err != nil {
+					t.Fatalf("AdvanceBranchWorkflow(S7A): %v", err)
+				}
+				if res.State.ArchitectRequired != tc.wantArchReq {
+					t.Fatalf("ArchitectRequired = %v, want %v (reason=%q)", res.State.ArchitectRequired, tc.wantArchReq, res.State.ArchitectTriggerReason)
+				}
+				if tc.wantReasonSubstr != "" && !strings.Contains(res.State.ArchitectTriggerReason, tc.wantReasonSubstr) {
+					t.Fatalf("ArchitectTriggerReason = %q, want substring %q", res.State.ArchitectTriggerReason, tc.wantReasonSubstr)
+				}
+			})
+		}
+	})
+
+	t.Run("R2K3_ValidateWorkflowBaseRefAndFailClosedLiveGit", func(t *testing.T) {
+		badRefs := []struct {
+			base     string
+			branch   string
+			platform string
+		}{
+			{"HEAD", "feat/x", "linux"},
+			{"head", "feat/x", "linux"},
+			{"@", "feat/x", "linux"},
+			{"HEAD~1", "feat/x", "linux"},
+			{"HEAD^1", "feat/x", "linux"},
+			{"HEAD:README.md", "feat/x", "linux"},
+			{"@~1", "feat/x", "linux"},
+			{"@^1", "feat/x", "linux"},
+			{"@{0}", "feat/x", "linux"},
+			{"feat/x", "feat/x", "linux"},
+			{"refs/heads/feat/x", "feat/x", "linux"},
+			{"FEAT/X", "feat/x", "darwin"},
+			{"refs/HEADS/FEAT/X", "feat/x", "windows"},
+		}
+		for _, tc := range badRefs {
+			if err := ValidateWorkflowBaseRef(tc.base, tc.branch, tc.platform); err == nil {
+				t.Errorf("ValidateWorkflowBaseRef(%q, %q, %q) = nil, want error", tc.base, tc.branch, tc.platform)
+			}
+		}
+		goodRefs := []struct {
+			base     string
+			branch   string
+			platform string
+		}{
+			{"", "feat/x", "linux"},
+			{"main", "feat/x", "linux"},
+			{"release/next", "feat/x", "linux"},
+			{"origin/HEAD", "feat/x", "linux"},
+			{"FEAT/X", "feat/x", "linux"},
+		}
+		for _, tc := range goodRefs {
+			if err := ValidateWorkflowBaseRef(tc.base, tc.branch, tc.platform); err != nil {
+				t.Errorf("ValidateWorkflowBaseRef(%q, %q, %q) unexpected err: %v", tc.base, tc.branch, tc.platform, err)
+			}
+		}
+
+		// ValidateBranchWorkflowState rejects tampered self-referential / HEAD base_ref.
+		for _, bad := range []string{"HEAD", "@", "feat/x", "refs/heads/feat/x"} {
+			if err := ValidateBranchWorkflowState(&BranchWorkflowState{
+				SchemaVersion: WorkflowSchemaVersion,
+				Branch:        "feat/x",
+				BaseRef:       bad,
+				Phase:         WorkflowPhaseS1,
+				CommitStatus:  CommitStatusUncommitted,
+				PlanMode:      PlanModeDetailed,
+			}); err == nil {
+				t.Errorf("ValidateBranchWorkflowState(BaseRef=%q) = nil, want error", bad)
+			}
+		}
+
+		// Enforce across InitBranchWorkflow, ReadBranchWorkflow, AdvanceBranchWorkflow, RecordWorkflowTask,
+		// AND propagate non-ErrNotGitRepo resolveWorkflowLiveGit errors across all 4 callers.
+		repo, home, cfg := initTestRepo(t, "strict", "single-agent")
+		writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package src\nfunc A() int { return 1 }\n")
+		runGit(t, repo, "add", ".")
+		runGit(t, repo, "commit", "-m", "feat: k3")
+		opts := WorkflowOptions{BaseRef: "main", HomeDir: home, Config: cfg}
+		if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{WorkflowOptions: opts, PlanMode: PlanModeDetailed}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AddWorkflowTask(ctx, repo, AddTaskOptions{WorkflowOptions: opts, Task: WorkflowTask{ID: "aud-1", Title: "Audit", Slot: TaskSlotInLoop}}); err != nil {
+			t.Fatal(err)
+		}
+
+		badBaseOpts := opts
+		badBaseOpts.BaseRef = "HEAD"
+		if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{WorkflowOptions: badBaseOpts, PlanMode: PlanModeDetailed}); err == nil {
+			t.Errorf("InitBranchWorkflow(BaseRef=HEAD) expected error")
+		}
+		if _, err := ReadBranchWorkflow(ctx, repo, badBaseOpts, false); err == nil {
+			t.Errorf("ReadBranchWorkflow(BaseRef=HEAD) expected error")
+		}
+		if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: badBaseOpts, ToPhase: WorkflowPhaseS4}); err == nil {
+			t.Errorf("AdvanceBranchWorkflow(BaseRef=HEAD) expected error")
+		}
+		if _, err := RecordWorkflowTask(ctx, repo, RecordTaskOptions{WorkflowOptions: badBaseOpts, TaskID: "aud-1", Status: TaskStatusRunning}); err == nil {
+			t.Errorf("RecordWorkflowTask(BaseRef=HEAD) expected error")
+		}
+
+		missingBaseOpts := opts
+		missingBaseOpts.BaseRef = "refs/heads/does-not-exist"
+		if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{WorkflowOptions: missingBaseOpts, PlanMode: PlanModeDetailed}); err == nil {
+			t.Errorf("InitBranchWorkflow(missing base) expected propagated hashErr")
+		}
+		if _, err := ReadBranchWorkflow(ctx, repo, missingBaseOpts, false); err == nil {
+			t.Errorf("ReadBranchWorkflow(missing base) expected propagated hashErr")
+		}
+		if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: missingBaseOpts, ToPhase: WorkflowPhaseS4}); err == nil {
+			t.Errorf("AdvanceBranchWorkflow(missing base) expected propagated hashErr")
+		}
+		if _, err := RecordWorkflowTask(ctx, repo, RecordTaskOptions{WorkflowOptions: missingBaseOpts, TaskID: "aud-1", Status: TaskStatusRunning}); err == nil {
+			t.Errorf("RecordWorkflowTask(missing base) expected propagated hashErr")
+		}
+
+		// Unborn repo (0 commits) returns empty metadata cleanly.
+		unbornDir := t.TempDir()
+		runGit(t, unbornDir, "init", "-b", "main")
+		if head, th, _, _, hasCommit, uerr := resolveWorkflowLiveGit(ctx, unbornDir, "main", cfg, false); uerr != nil || hasCommit || head != "" || th != "" {
+			t.Fatalf("resolveWorkflowLiveGit(unborn) = (%q,%q,hasCommit=%v,err=%v), want empty/nil", head, th, hasCommit, uerr)
+		}
+
+		// allInLoopTasksCleanForTree fails closed on empty liveTreeHash or empty BoundTreeHash when hasCommit=true.
+		if allInLoopTasksCleanForTree([]WorkflowTask{{ID: "a", Slot: TaskSlotInLoop, Status: TaskStatusClean, BoundTreeHash: "abc"}}, "", true) {
+			t.Errorf("allInLoopTasksCleanForTree(empty live, hasCommit=true) = true, want false")
+		}
+		if allInLoopTasksCleanForTree([]WorkflowTask{{ID: "a", Slot: TaskSlotInLoop, Status: TaskStatusClean, BoundTreeHash: ""}}, "abc", true) {
+			t.Errorf("allInLoopTasksCleanForTree(empty bound, hasCommit=true) = true, want false")
+		}
+		if !allInLoopTasksCleanForTree([]WorkflowTask{{ID: "a", Slot: TaskSlotInLoop, Status: TaskStatusClean, BoundTreeHash: ""}}, "", false) {
+			t.Errorf("allInLoopTasksCleanForTree(hasCommit=false) = false, want true")
+		}
+
+		// RecordWorkflowTask fails closed on empty BoundNonExemptTreeHash when sweep_gate != off and hasCommit=true.
+		if _, err := ConfirmBranchWorkflowPlan(ctx, repo, ConfirmPlanOptions{WorkflowOptions: opts, OwnerApproved: true}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS4}); err != nil {
+			t.Fatal(err)
+		}
+		st, err := ReadBranchWorkflow(ctx, repo, opts, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.State.Phase = WorkflowPhaseS8
+		st.State.CommitStatus = CommitStatusSweptClean
+		st.State.BoundNonExemptTreeHash = ""
+		loc, _, err := resolveStoreLocationForMode(repo, cfg.Mode, config.ResolveOptions{HomeDir: home})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, resolvedBase, err := ensureWorkflowStore(loc); err != nil {
+			t.Fatal(err)
+		} else if err := writeWorkflowInRoot(resolvedBase, loc, st.BranchKey+".json", st.State); err != nil {
+			t.Fatal(err)
+		}
+		_, err = RecordWorkflowTask(ctx, repo, RecordTaskOptions{WorkflowOptions: opts, TaskID: "aud-1", Status: TaskStatusClean})
+		mustWorkflowErrorCode(t, err, ErrCodeWorkflowNotSweptClean)
+	})
+}

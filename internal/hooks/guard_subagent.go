@@ -4793,17 +4793,40 @@ func checkPreToolUseSubagentSpawn(
 					} else {
 						appendAdvisory(floorAdvisory)
 					}
-					if !isReadOnlyRuntimeSubagentType(u.runtimeTypes) && len(bound.loadedDomains) > 0 {
-						if wfReq, wfAdv := wfSpawnCache.check(bound.loadedDomains); wfReq != nil {
-							required = append(required, *wfReq)
+					wfCheckedUnbound := false
+					if !isReadOnlyRuntimeSubagentType(u.runtimeTypes) {
+						if len(bound.loadedDomains) > 0 {
+							if wfReq, wfAdv := wfSpawnCache.check(bound.loadedDomains); wfReq != nil {
+								required = append(required, *wfReq)
+							} else {
+								appendAdvisory(wfAdv)
+							}
 						} else {
-							appendAdvisory(wfAdv)
+							var unboundWFDomains []string
+							for _, cand := range u.types {
+								if isWorkflowMutatingDomain(cand) {
+									unboundWFDomains = append(unboundWFDomains, cand)
+								}
+							}
+							for _, cand := range u.runtimeTypes {
+								if isWorkflowMutatingDomain(cand) {
+									unboundWFDomains = append(unboundWFDomains, cand)
+								}
+							}
+							if len(unboundWFDomains) > 0 {
+								wfCheckedUnbound = true
+								if wfReq, wfAdv := wfSpawnCache.check(unboundWFDomains); wfReq != nil {
+									required = append(required, *wfReq)
+								} else {
+									appendAdvisory(wfAdv)
+								}
+							}
 						}
 					}
 					if mode, ok := classifyNonEnforcedSubagentArchitectSpecMode(bound.loadedDomains, u.types, u.runtimeTypes); ok {
 						unitTexts := append(slices.Clone(u.prompts), u.taskTexts...)
 						maybeCheckArchitectSpec(mode, unitTexts)
-						if len(bound.loadedDomains) == 0 {
+						if len(bound.loadedDomains) == 0 && !wfCheckedUnbound {
 							shouldCheckWF := mode == architectSpecEvalCodingSpawn
 							if !shouldCheckWF {
 								_, anyCodeOrConfig, _ := evaluateArchitectSpecScope(unitTexts, resolvedRoot, effectiveCwd, cfg, opts)
@@ -5197,6 +5220,7 @@ func matchesBlockedGlobDirForPlatform(matcher *gitutil.BlockedGlobMatcher, dirRe
 func checkConfigAntiTamperTargets(
 	targets []string,
 	resolvedRoot, effectiveCwd, tildeHome string,
+	hasChdir bool,
 	cfg *config.Config,
 	event string,
 	opts GuardOptions,
@@ -5241,11 +5265,26 @@ func checkConfigAntiTamperTargets(
 		if !chargeResolvedPath(&checkedCount, &checkedBytes, len(effectiveCwd)+1+len(rawTarget)) {
 			return denyGuardDecision(mode, event, "invalid_target_path", "target path resolution limit exceeded")
 		}
+		trimmed := strings.TrimSpace(rawTarget)
+		if hasChdir && trimmed != "" && !hasTildePrefix(trimmed) && !fsutil.IsAnchoredPath(trimmed) && !filepath.IsAbs(trimmed) {
+			slashed := strings.ReplaceAll(trimmed, "\\", "/")
+			base := path.Base(path.Clean(slashed))
+			normBase := normalizeWinNTFSSegment(base)
+			for _, protectedName := range []string{config.ConfigFilename, config.LocalConfigFilename, "config.toml"} {
+				if strings.EqualFold(base, protectedName) || (normBase != "" && strings.EqualFold(normBase, protectedName)) {
+					return denyGuardDecision(
+						mode,
+						event,
+						"git_hook_bypass",
+						fmt.Sprintf("relative modification of %q after directory change (cd/pushd/popd) is forbidden by StewardKit anti-tamper policy", prescreens.RedactSecretsInText(protectedName)),
+					)
+				}
+			}
+		}
 		var normTarget string
 		var insideRoot, unres bool
 		if resolvedRoot != "" {
 			var resolvedTarget, rel string
-			trimmed := strings.TrimSpace(rawTarget)
 			fastResolved := false
 			if canFastLeafLstat && isSimpleRelativeLeaf(trimmed) {
 				cand := filepath.Join(resolvedRoot, trimmed)
@@ -5432,7 +5471,18 @@ func checkEveryCommitPRReceiptWithAdvisory(
 	}
 	var problems []string
 	wfChecked := make(map[string]bool)
+	_, curBranch := resolveBranchPureFS(resolvedRoot)
 	for _, baseRef := range baseRefs {
+		prefix := ""
+		if len(baseRefs) > 1 && baseRef != "" {
+			prefix = fmt.Sprintf("base %q: ", prescreens.RedactSecretsInText(baseRef))
+		}
+		if strings.TrimSpace(baseRef) != "" {
+			if verr := sweepreceipt.ValidateWorkflowBaseRef(baseRef, curBranch, opts.Platform); verr != nil {
+				problems = append(problems, prefix+prescreens.RedactSecretsInText(verr.Error()))
+				continue
+			}
+		}
 		vRes, err := sweepreceipt.VerifyReceipt(ctx, resolvedRoot, sweepreceipt.VerifyOptions{
 			BaseRef:  baseRef,
 			HomeDir:  opts.HomeDir,
@@ -5443,10 +5493,6 @@ func checkEveryCommitPRReceiptWithAdvisory(
 		liveTreeHash := ""
 		if vRes != nil {
 			liveTreeHash = vRes.NonExemptTreeHash
-		}
-		prefix := ""
-		if len(baseRefs) > 1 && baseRef != "" {
-			prefix = fmt.Sprintf("base %q: ", prescreens.RedactSecretsInText(baseRef))
 		}
 		if err != nil {
 			problems = append(problems, prefix+prescreens.RedactSecretsInText(err.Error()))
@@ -6076,7 +6122,22 @@ func checkPreToolUseSubagentMessage(
 			resolver := newSubagentSkillResolver(resolvedRoot, cfg, opts)
 			bound := resolver.resolveBoundInfo(ctx, prompts, taskTexts)
 			resolver.close()
-			if bound.invalidSkillReason == "" && bound.unsafeSkillReason == "" && !bound.skillCapExceeded && len(bound.loadedDomains) > 0 {
+			if bound.invalidSkillReason != "" {
+				return denyGuardDecision(cfg.Mode, event, "invalid_specialist_skill", bound.invalidSkillReason), nil
+			}
+			if bound.unsafeSkillReason != "" {
+				return denyGuardDecision(cfg.Mode, event, "invalid_specialist_skill", bound.unsafeSkillReason), nil
+			}
+			if bound.skillCapExceeded {
+				required = append(required, requiredAllowOnce{
+					action: sweepreceipt.AllowActionAll,
+					rule:   "subagent_domain_mismatch",
+					reason: fmt.Sprintf(
+						"subagent specialist domain check limit exceeded: message referenced more than %d unique SKILL.md paths or task entries; bind exactly one specialist domain per message",
+						maxSubagentSkillPathChecks,
+					),
+				})
+			} else if len(bound.loadedDomains) > 0 {
 				msgDomains = bound.loadedDomains
 			}
 		}
@@ -6084,7 +6145,7 @@ func checkPreToolUseSubagentMessage(
 
 	if len(scanTexts) > 0 {
 		domainsForWF := msgDomains
-		if len(domainsForWF) == 0 && !hasMsgSkillCandidate {
+		if len(domainsForWF) == 0 {
 			domainsForWF = []string{"backend"}
 		}
 		if wfReq, wfAdv := checkPreToolUseWorkflowGateForMessage(resolvedRoot, cfg, opts, nonGitGlobal, domainsForWF); wfReq != nil {

@@ -620,7 +620,7 @@ func evaluateWorkflowStateWithLoaded(
 	}
 
 	// Generic ImplementationLocked defense on coding writes/spawns in any phase except S6 checkpoint commit.
-	if state.ImplementationLocked && isCodingAction && state.Phase != sweepreceipt.WorkflowPhaseS4 {
+	if state.ImplementationLocked && isCodingAction {
 		return blockOrWarn(
 			sweepreceipt.ErrCodeWorkflowImplLocked,
 			fmt.Sprintf("branch %q has implementation_locked=true in phase %s (Defense #8); unlock via S3 or S7A -> (S7B) -> S4", safeBranch, state.Phase),
@@ -628,6 +628,33 @@ func evaluateWorkflowStateWithLoaded(
 	}
 
 	return nil, ""
+}
+
+func hasNonExemptStewardkitRepoWriteCmd(
+	shellCmds []parsedShellCmd,
+	cfg *config.Config,
+	opts GuardOptions,
+	caseInsensitive bool,
+) (sawStewardkitRepoWrite bool, nonExempt bool) {
+	for _, sc := range shellCmds {
+		if sc.bin != "stewardkit" {
+			continue
+		}
+		cls := classifyStewardkitCommand(sc, cfg, opts)
+		if !cls.repoWriting {
+			continue
+		}
+		sawStewardkitRepoWrite = true
+		if len(cls.writeTargets) == 0 {
+			return true, true
+		}
+		for _, target := range cls.writeTargets {
+			if !isWorkflowExemptRelPath(target, cfg, caseInsensitive, opts.Platform) {
+				return true, true
+			}
+		}
+	}
+	return sawStewardkitRepoWrite, false
 }
 
 // checkPreToolUseWorkflowGate enforces S0-S10 workflow phase rules on file
@@ -650,8 +677,9 @@ func checkPreToolUseWorkflowGate(
 	}
 	hasNonExemptPaths := hasNonExemptWorkflowRepoPaths(insideRepoPaths, cfg, caseInsensitive, opts.Platform)
 	hasNonExemptGitCommit := isNonExemptGitMutation(shellCmds)
-	exemptOnlyRepoWrite := hasRepoWriteCmd && len(insideRepoPaths) > 0 && !hasNonExemptPaths
-	isCodingAction := hasNonExemptPaths || (hasRepoWriteCmd && !exemptOnlyRepoWrite)
+	sawStewardkitRepoWrite, hasNonExemptStewardkitWrite := hasNonExemptStewardkitRepoWriteCmd(shellCmds, cfg, opts, caseInsensitive)
+	exemptOnlyFallback := !sawStewardkitRepoWrite && hasRepoWriteCmd && len(insideRepoPaths) > 0 && !hasNonExemptPaths
+	isCodingAction := hasNonExemptPaths || hasNonExemptStewardkitWrite || (!sawStewardkitRepoWrite && hasRepoWriteCmd && !exemptOnlyFallback)
 	isMutatingAction := isCodingAction || hasNonExemptGitCommit
 	if !isMutatingAction {
 		return nil, ""
@@ -779,14 +807,30 @@ func allInLoopTasksClean(tasks []sweepreceipt.WorkflowTask, liveTreeHash string)
 	return true, ""
 }
 
-// checkWorkflowDeliveryGate verifies DELIVERABLE/DELIVERED and clean in_loop
-// tasks when a branch workflow state exists. Used by both
-// checkEveryCommitPRReceiptWithAdvisory and checkDirectMergeReceipt (Defense #13).
+func allPostLoopTasksClean(tasks []sweepreceipt.WorkflowTask) (bool, string) {
+	for _, t := range tasks {
+		if t.Slot != sweepreceipt.TaskSlotPostLoop {
+			continue
+		}
+		if t.Status != sweepreceipt.TaskStatusClean {
+			return false, fmt.Sprintf("post_loop task %q has status=%q (expected clean)", prescreens.RedactSecretsInText(t.ID), prescreens.RedactSecretsInText(t.Status))
+		}
+	}
+	return true, ""
+}
+
+// checkWorkflowDeliveryGate verifies DELIVERABLE/DELIVERED, monotonic history,
+// tree-hash binding, and clean in_loop/post_loop tasks when a branch workflow
+// state exists. Used by both checkEveryCommitPRReceiptWithAdvisory and
+// checkDirectMergeReceipt (Defense #13).
 func checkWorkflowDeliveryGate(
 	resolvedRoot, branch, liveTreeHash string,
 	cfg *config.Config,
 	opts GuardOptions,
 ) (ok bool, detail string) {
+	if cfg == nil || cfg.Mode == config.ModeExcluded || cfg.EffectiveWorkflow().StateMachine == "off" {
+		return true, ""
+	}
 	if strings.TrimSpace(branch) == "" {
 		_, branch = resolveBranchPureFS(resolvedRoot)
 	}
@@ -800,10 +844,24 @@ func checkWorkflowDeliveryGate(
 	if !found {
 		return true, ""
 	}
+	if merr := validateWorkflowHistoryMonotonic(state.History); merr != nil {
+		return false, fmt.Sprintf("%s: %s", prescreens.RedactSecretsInText(branch), prescreens.RedactSecretsInText(merr.Error()))
+	}
 	if state.CommitStatus != sweepreceipt.CommitStatusDeliverable && state.CommitStatus != sweepreceipt.CommitStatusDelivered {
 		return false, fmt.Sprintf("workflow branch %q is in commit_status=%s (phase=%s); advance to DELIVERABLE (S10) before delivery", prescreens.RedactSecretsInText(branch), state.CommitStatus, state.Phase)
 	}
-	if clean, reason := allInLoopTasksClean(state.Tasks, liveTreeHash); !clean {
+	wf := cfg.EffectiveWorkflow()
+	inLoopTreeHash := ""
+	if wf.SweepGate != "off" {
+		inLoopTreeHash = strings.TrimSpace(liveTreeHash)
+		if inLoopTreeHash != "" && strings.TrimSpace(state.BoundNonExemptTreeHash) != inLoopTreeHash {
+			return false, fmt.Sprintf("workflow branch %q bound_non_exempt_tree_hash is missing or does not match live non_exempt_tree_hash (Defense #5)", prescreens.RedactSecretsInText(branch))
+		}
+	}
+	if clean, reason := allInLoopTasksClean(state.Tasks, inLoopTreeHash); !clean {
+		return false, reason
+	}
+	if clean, reason := allPostLoopTasksClean(state.Tasks); !clean {
 		return false, reason
 	}
 	return true, ""
@@ -1128,7 +1186,7 @@ func checkPrePushWorkflowState(
 		return nil
 	}
 	wf := cfg.EffectiveWorkflow()
-	if wf.StateMachine == "off" && wf.SweepGate == "off" {
+	if wf.StateMachine == "off" {
 		return nil
 	}
 	var branchUpdates []prePushUpdate
@@ -1192,29 +1250,51 @@ func checkPrePushWorkflowState(
 			continue
 		}
 
-		// Read commit timestamp for Defense #9 (no backfilled S8 VerifiedAt timestamps).
-		var commitTS time.Time
-		if tsRes, tsErr := gitutil.RunGit(ctx, gitTop, "log", "-1", "--format=%cI", u.LocalSHA); tsErr == nil {
-			if parsed, perr := time.Parse(time.RFC3339Nano, strings.TrimSpace(tsRes.Stdout)); perr == nil {
-				commitTS = parsed.UTC()
-			} else if parsed, perr := time.Parse(time.RFC3339, strings.TrimSpace(tsRes.Stdout)); perr == nil {
-				commitTS = parsed.UTC()
+		// (a) state_machine-owned checks (active even on zeroChangeExit or sweep_gate=off).
+		enforceSM := wf.StateMachine == "enforce"
+		if state.PlanMode == sweepreceipt.PlanModeDiscovery {
+			addProblem(enforceSM, fmt.Sprintf("%s: workflow is in plan_mode=discovery (Defense #3); promote to detailed before pushing", prescreens.RedactSecretsInText(branch)))
+		}
+		switch state.Phase {
+		case sweepreceipt.WorkflowPhaseS1:
+			if (!state.PlanConfirmed || state.PlanConfirmPending) && wf.PlanConfirmation != "off" {
+				addProblem(enforceSM, fmt.Sprintf("%s: workflow is in S1 awaiting owner plan confirmation (Defense #11)", prescreens.RedactSecretsInText(branch)))
+			}
+		case sweepreceipt.WorkflowPhaseS2, sweepreceipt.WorkflowPhaseS3, sweepreceipt.WorkflowPhaseS7A, sweepreceipt.WorkflowPhaseS7B:
+			addProblem(enforceSM, fmt.Sprintf("%s: workflow is in pre-ready phase %s (Defense #8)", prescreens.RedactSecretsInText(branch), state.Phase))
+		}
+		for _, t := range state.Tasks {
+			switch t.Slot {
+			case sweepreceipt.TaskSlotInLoop:
+				if t.Status != sweepreceipt.TaskStatusClean {
+					addProblem(enforceSM, fmt.Sprintf("%s: in_loop task %q has status=%q (expected clean)", prescreens.RedactSecretsInText(branch), prescreens.RedactSecretsInText(t.ID), prescreens.RedactSecretsInText(t.Status)))
+				}
+			case sweepreceipt.TaskSlotPostLoop:
+				if t.Status != sweepreceipt.TaskStatusClean {
+					addProblem(enforceSM, fmt.Sprintf("%s: post_loop task %q has status=%q (expected clean)", prescreens.RedactSecretsInText(branch), prescreens.RedactSecretsInText(t.ID), prescreens.RedactSecretsInText(t.Status)))
+				}
 			}
 		}
 
+		// (b) sweep_gate-owned checks (skipped when sweep_gate=off or zeroChangeExit).
 		if wf.SweepGate != "off" && !meta.zeroChangeExit {
 			enforceSweep := wf.SweepGate == "enforce"
+			// Read commit timestamp for Defense #9 (no backfilled S8 VerifiedAt timestamps).
+			var commitTS time.Time
+			if tsRes, tsErr := gitutil.RunGit(ctx, gitTop, "log", "-1", "--format=%cI", u.LocalSHA); tsErr == nil {
+				if parsed, perr := time.Parse(time.RFC3339Nano, strings.TrimSpace(tsRes.Stdout)); perr == nil {
+					commitTS = parsed.UTC()
+				} else if parsed, perr := time.Parse(time.RFC3339, strings.TrimSpace(tsRes.Stdout)); perr == nil {
+					commitTS = parsed.UTC()
+				}
+			}
 			switch state.CommitStatus {
 			case sweepreceipt.CommitStatusSweptClean, sweepreceipt.CommitStatusDeliverable, sweepreceipt.CommitStatusDelivered:
 			default:
 				addProblem(enforceSweep, fmt.Sprintf("%s: workflow commit_status=%s (phase=%s) is not SWEPT_CLEAN/DELIVERABLE", prescreens.RedactSecretsInText(branch), state.CommitStatus, state.Phase))
 			}
 			for _, t := range state.Tasks {
-				if t.Slot != sweepreceipt.TaskSlotInLoop {
-					continue
-				}
-				if t.Status != sweepreceipt.TaskStatusClean {
-					addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q has status=%q (expected clean)", prescreens.RedactSecretsInText(branch), prescreens.RedactSecretsInText(t.ID), prescreens.RedactSecretsInText(t.Status)))
+				if t.Slot != sweepreceipt.TaskSlotInLoop || t.Status != sweepreceipt.TaskStatusClean {
 					continue
 				}
 				if meta.nonExemptTreeHash != "" && strings.TrimSpace(t.BoundTreeHash) != meta.nonExemptTreeHash {

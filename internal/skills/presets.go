@@ -495,14 +495,6 @@ func ResolveDomainTierMapModelsForEffort(
 	return out
 }
 
-func enrichDomainMatchMetadata(
-	dm *DomainSkillMatch,
-	tierMap map[string]config.HarnessTierMap,
-	filterHarnesses []string,
-) {
-	enrichDomainMatchMetadataWithConfig(dm, nil, tierMap, filterHarnesses)
-}
-
 func enrichDomainMatchMetadataWithConfig(
 	dm *DomainSkillMatch,
 	cfg *config.Config,

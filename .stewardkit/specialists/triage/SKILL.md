@@ -8,7 +8,7 @@ recommended_effort: high
 stewardkit_version: "2.0.0"
 stack_manifest_hash: "db0107f812d1bebbdc6692b53c5dbbf814d3a39b0cab8537ca736415e2c906c5"
 rules_hash: "03e355224927db8ed7dc9e5ba36e9d7d45e1f570d09ec4d885e1e6f92f3c92e9"
-generated_at: "2026-12-26T22:35:00Z"
+generated_at: "2026-12-27T01:25:00Z"
 ---
 
 # Independent Triage & Fix-Verification Specialist (`triage`) — StewardKit
@@ -21,7 +21,7 @@ This specialist governs independent findings triage and Round 2+ pre-commit fix 
 
 - **Module & Direct Dependencies (`go.mod`):** `github.com/mitchell-abbott/stewardkit` (`go 1.26`), using vetted pure-Go direct dependencies (`github.com/spf13/cobra`, `github.com/spf13/pflag`, `github.com/pelletier/go-toml/v2`, `mvdan.cc/sh/v3`, `go.yaml.in/yaml/v4`, `github.com/yuin/goldmark`, `github.com/bmatcuk/doublestar/v4`) plus Go stdlib (`embed.FS` via `embed.go`, `os.Root`, `time/tzdata`, linear-time RE2 `regexp`).
 - **Codebase Topology:**
-  - `cmd/stewardkit/` — static CLI entrypoint exposing all 18 subcommands (`install-global`, `init`, `sync`, `uninstall-repo`, `config`, `user-config`, `check-tests`, `check-bar`, `scaffold-ci`, `nits`, `findings`, `doctor`, `sweep-prep`, `sweep-stamp`, `sweep-verify`, `spec`, `skills`, `hooks`) plus built-in Cobra completions.
+  - `cmd/stewardkit/` — static CLI entrypoint exposing all 19 subcommands (`install-global`, `init`, `sync`, `uninstall-repo`, `config`, `user-config`, `check-tests`, `check-bar`, `scaffold-ci`, `nits`, `findings`, `doctor`, `sweep-prep`, `sweep-stamp`, `sweep-verify`, `spec`, `workflow`, `skills`, `hooks`) plus built-in Cobra completions.
   - `internal/` — compiled Go packages (`checkbar`, `checks`, `cli`, `config`, `detect`, `doctor`, `findings`, `fsutil`, `gitutil`, `harnesses`, `hooks`, `installer`, `markers`, `mdutil`, `nits`, `perfspecs`, `prescreens`, `scaffoldci`, `simplify`, `skills`, `sweepprep`, `sweepreceipt`, `templates`, `testparity`, `testparsers`, `testutil`, `timeutil`, `version`).
   - `tools/` — pure-Go maintenance utilities (`bump-version`, `check-docs-parity`, `check-pr-target`, `render-manifests`).
   - `rules/AGENTS.md`, `hooks.json`, `hooks/hooks.json`, and `skills/steward-{init,orchestrate,sweep,intent-bar,simplify}/SKILL.md` — bundled global workflow rules, lifecycle hook manifests, and 5 portable 4-heading Odysseus-compatible workflow skills embedded into the binary via `embed.go`.

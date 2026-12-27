@@ -1036,14 +1036,6 @@ func decodeStrictFrontmatterScalar(
 	return false
 }
 
-func validateStrictFrontmatter(
-	content string,
-	expectedDomain string,
-	addErr func(code, section, msg string),
-) strictFMResult {
-	return validateStrictFrontmatterWithConfig(content, expectedDomain, nil, addErr, nil)
-}
-
 func validateStrictFrontmatterWithConfig(
 	content string,
 	expectedDomain string,

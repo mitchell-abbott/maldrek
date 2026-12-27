@@ -1159,3 +1159,343 @@ func TestSliceR2B_GitRunFixVerifyModeSovereigntyU1(t *testing.T) {
 		t.Fatalf("strict + fix_verify_mode=off commit-msg = blocked (%+v), want pass", resOff.Checks)
 	}
 }
+
+func TestSliceR3B_PerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
+	ctx := context.Background()
+	repo := initWorkflowGitRepo(t, "feat/r3b-wf")
+	home := t.TempDir()
+	env := map[string]string{"HOME": home}
+	cfg := makeWorkflowTestConfig("strict")
+	gOpts := GuardOptions{HomeDir: home, Config: cfg, Env: env}
+	hOpts := GitHookOptions{HomeDir: home, Config: cfg, Env: env}
+	writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[stewardkit]\nprofile = \"strict\"\n", 0o644)
+
+	shaOut, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatalf("rev-parse HEAD: %v", err)
+	}
+	headSHA := strings.TrimSpace(string(shaOut))
+	liveTree := strings.Repeat("a", 64)
+	staleTree := strings.Repeat("b", 64)
+	nowTS := time.Now().UTC().Format(time.RFC3339Nano)
+	futureTS := time.Now().UTC().Add(2 * time.Minute).Format(time.RFC3339Nano)
+	pastTS := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339Nano)
+
+	// 1. R2-K5: per-command non-exempt stewardkit repo-write checks.
+	t.Run("R2_K5_PerCommandStewardkitWrites", func(t *testing.T) {
+		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+			Branch:               "feat/r3b-wf",
+			Phase:                sweepreceipt.WorkflowPhaseS3,
+			CommitStatus:         sweepreceipt.CommitStatusUncommitted,
+			PlanMode:             sweepreceipt.PlanModeDetailed,
+			PlanConfirmed:        true,
+			ImplementationLocked: true,
+		})
+		for _, tc := range []struct {
+			name      string
+			cmds      []parsedShellCmd
+			inside    []string
+			hasRepoWr bool
+			wantBlock bool
+		}{
+			{
+				name: "chained_findings_and_sync",
+				cmds: []parsedShellCmd{
+					{bin: "stewardkit", rawArgs: []string{"findings", "record", "--summary", "x"}},
+					{bin: "stewardkit", rawArgs: []string{"sync"}},
+				},
+				inside:    []string{"docs/findings.md"},
+				hasRepoWr: true,
+				wantBlock: true,
+			},
+			{
+				name: "skills_promote_with_exempt_home",
+				cmds: []parsedShellCmd{
+					{bin: "stewardkit", rawArgs: []string{"skills", "promote", "--home", "./docs/findings.md"}},
+				},
+				inside:    []string{"docs/findings.md"},
+				hasRepoWr: true,
+				wantBlock: true,
+			},
+			{
+				name: "solo_findings_record",
+				cmds: []parsedShellCmd{
+					{bin: "stewardkit", rawArgs: []string{"findings", "record", "--summary", "x"}},
+				},
+				inside:    []string{"docs/findings.md"},
+				hasRepoWr: true,
+				wantBlock: false,
+			},
+			{
+				name: "solo_nits_add",
+				cmds: []parsedShellCmd{
+					{bin: "stewardkit", rawArgs: []string{"nits", "add", "--category", "style", "--summary", "x"}},
+				},
+				inside:    []string{"docs/nits"},
+				hasRepoWr: true,
+				wantBlock: false,
+			},
+		} {
+			reqs, _ := checkPreToolUseWorkflowGate(tc.inside, tc.cmds, tc.hasRepoWr, repo, cfg, gOpts, false, false)
+			if tc.wantBlock && (len(reqs) != 1 || reqs[0].rule != sweepreceipt.ErrCodeWorkflowImplLocked) {
+				t.Errorf("%s: got %+v, want workflow_impl_locked", tc.name, reqs)
+			}
+			if !tc.wantBlock && len(reqs) != 0 {
+				t.Errorf("%s: got %+v, want allow", tc.name, reqs)
+			}
+		}
+	})
+
+	// 2. R2-K8: ImplementationLocked enforced even in S4.
+	t.Run("R2_K8_LockedS4", func(t *testing.T) {
+		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+			Branch:               "feat/r3b-wf",
+			Phase:                sweepreceipt.WorkflowPhaseS4,
+			CommitStatus:         sweepreceipt.CommitStatusUncommitted,
+			PlanMode:             sweepreceipt.PlanModeDetailed,
+			PlanConfirmed:        true,
+			ImplementationLocked: true,
+		})
+		reqs, _ := checkPreToolUseWorkflowGate([]string{"internal/app.go"}, nil, false, repo, cfg, gOpts, false, false)
+		if len(reqs) != 1 || reqs[0].rule != sweepreceipt.ErrCodeWorkflowImplLocked {
+			t.Fatalf("S4 locked = %+v, want workflow_impl_locked", reqs)
+		}
+
+		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+			Branch:               "feat/r3b-wf",
+			Phase:                sweepreceipt.WorkflowPhaseS4,
+			CommitStatus:         sweepreceipt.CommitStatusUncommitted,
+			PlanMode:             sweepreceipt.PlanModeDetailed,
+			PlanConfirmed:        true,
+			ImplementationLocked: false,
+		})
+		reqsOpen, _ := checkPreToolUseWorkflowGate([]string{"internal/app.go"}, nil, false, repo, cfg, gOpts, false, false)
+		if len(reqsOpen) != 0 {
+			t.Fatalf("S4 unlocked = %+v, want allow", reqsOpen)
+		}
+	})
+
+	// 3. R2-K7: checkWorkflowDeliveryGate sovereignty & parity.
+	t.Run("R2_K7_DeliveryGate", func(t *testing.T) {
+		// state_machine=off exits cleanly even with stale S1/UNCOMMITTED state.
+		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+			Branch:        "feat/r3b-wf",
+			Phase:         sweepreceipt.WorkflowPhaseS1,
+			CommitStatus:  sweepreceipt.CommitStatusUncommitted,
+			PlanMode:      sweepreceipt.PlanModeDetailed,
+			PlanConfirmed: false,
+		})
+		cfgSMOff := makeWorkflowTestConfig("strict")
+		cfgSMOff.Workflow.StateMachine = "off"
+		cfgSMOff.Workflow.SweepGate = "enforce"
+		if ok, detail := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, cfgSMOff, GuardOptions{HomeDir: home, Config: cfgSMOff, Env: env}); !ok {
+			t.Fatalf("state_machine=off delivery gate = (%v, %q), want (true, \"\")", ok, detail)
+		}
+
+		// Non-monotonic history fails closed.
+		t2 := time.Date(2026, 12, 27, 1, 0, 5, 0, time.UTC)
+		t1 := t2.Add(-5 * time.Second)
+		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+			Branch:                 "feat/r3b-wf",
+			Phase:                  sweepreceipt.WorkflowPhaseS10,
+			CommitStatus:           sweepreceipt.CommitStatusDeliverable,
+			PlanMode:               sweepreceipt.PlanModeDetailed,
+			PlanConfirmed:          true,
+			BoundNonExemptTreeHash: liveTree,
+			History: []sweepreceipt.WorkflowTransitionEntry{
+				{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS1, Event: "init", Timestamp: t2.Format(time.RFC3339Nano)},
+				{From: sweepreceipt.WorkflowPhaseS1, To: sweepreceipt.WorkflowPhaseS10, Event: "bad", Timestamp: t1.Format(time.RFC3339Nano)},
+			},
+		})
+		if ok, detail := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, cfg, gOpts); ok || !strings.Contains(detail, "non-monotonic") {
+			t.Fatalf("non-monotonic delivery gate = (%v, %q), want fail/non-monotonic", ok, detail)
+		}
+
+		// Stale/empty BoundNonExemptTreeHash fails closed when sweep_gate != off.
+		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+			Branch:                 "feat/r3b-wf",
+			Phase:                  sweepreceipt.WorkflowPhaseS10,
+			CommitStatus:           sweepreceipt.CommitStatusDeliverable,
+			PlanMode:               sweepreceipt.PlanModeDetailed,
+			PlanConfirmed:          true,
+			BoundNonExemptTreeHash: staleTree,
+		})
+		if ok, detail := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, cfg, gOpts); ok || !strings.Contains(detail, "bound_non_exempt_tree_hash") {
+			t.Fatalf("stale BoundNonExemptTreeHash delivery gate = (%v, %q), want fail", ok, detail)
+		}
+
+		// Non-clean in_loop task fails closed.
+		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+			Branch:                 "feat/r3b-wf",
+			Phase:                  sweepreceipt.WorkflowPhaseS10,
+			CommitStatus:           sweepreceipt.CommitStatusDeliverable,
+			PlanMode:               sweepreceipt.PlanModeDetailed,
+			PlanConfirmed:          true,
+			BoundNonExemptTreeHash: liveTree,
+			Tasks:                  []sweepreceipt.WorkflowTask{{ID: "in1", Title: "In", Slot: sweepreceipt.TaskSlotInLoop, Status: sweepreceipt.TaskStatusPending, BoundTreeHash: liveTree}},
+		})
+		if ok, detail := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, cfg, gOpts); ok || !strings.Contains(detail, "in_loop task") {
+			t.Fatalf("pending in_loop delivery gate = (%v, %q), want fail", ok, detail)
+		}
+
+		// Non-clean post_loop task fails closed.
+		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+			Branch:                 "feat/r3b-wf",
+			Phase:                  sweepreceipt.WorkflowPhaseS10,
+			CommitStatus:           sweepreceipt.CommitStatusDeliverable,
+			PlanMode:               sweepreceipt.PlanModeDetailed,
+			PlanConfirmed:          true,
+			BoundNonExemptTreeHash: liveTree,
+			Tasks: []sweepreceipt.WorkflowTask{
+				{ID: "in1", Title: "In", Slot: sweepreceipt.TaskSlotInLoop, Status: sweepreceipt.TaskStatusClean, BoundTreeHash: liveTree},
+				{ID: "post1", Title: "Post", Slot: sweepreceipt.TaskSlotPostLoop, Status: sweepreceipt.TaskStatusPending},
+			},
+		})
+		if ok, detail := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, cfg, gOpts); ok || !strings.Contains(detail, "post_loop task") {
+			t.Fatalf("pending post_loop delivery gate = (%v, %q), want fail", ok, detail)
+		}
+
+		// Clean state passes.
+		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+			Branch:                 "feat/r3b-wf",
+			Phase:                  sweepreceipt.WorkflowPhaseS10,
+			CommitStatus:           sweepreceipt.CommitStatusDeliverable,
+			PlanMode:               sweepreceipt.PlanModeDetailed,
+			PlanConfirmed:          true,
+			BoundNonExemptTreeHash: liveTree,
+			Tasks: []sweepreceipt.WorkflowTask{
+				{ID: "in1", Title: "In", Slot: sweepreceipt.TaskSlotInLoop, Status: sweepreceipt.TaskStatusClean, BoundTreeHash: liveTree},
+				{ID: "post1", Title: "Post", Slot: sweepreceipt.TaskSlotPostLoop, Status: sweepreceipt.TaskStatusClean},
+			},
+		})
+		if ok, detail := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, cfg, gOpts); !ok {
+			t.Fatalf("clean delivery gate = (%v, %q), want ok", ok, detail)
+		}
+	})
+
+	// 4. R2-K7: checkPrePushWorkflowState sovereignty split (a) vs (b).
+	t.Run("R2_K7_PrePushSovereigntySplit", func(t *testing.T) {
+		updates := []prePushUpdate{{
+			LocalRef:  "refs/heads/feat/r3b-wf",
+			LocalSHA:  headSHA,
+			RemoteRef: "refs/heads/feat/r3b-wf",
+			RemoteSHA: strings.Repeat("0", 40),
+		}}
+		metaLive := map[string]prePushBranchMeta{strings.ToLower(headSHA): {nonExemptTreeHash: liveTree}}
+		metaZero := map[string]prePushBranchMeta{strings.ToLower(headSHA): {zeroChangeExit: true}}
+
+		// state_machine=off returns nil even with S1/UNCOMMITTED state under sweep_gate=enforce.
+		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+			Branch:        "feat/r3b-wf",
+			Phase:         sweepreceipt.WorkflowPhaseS1,
+			CommitStatus:  sweepreceipt.CommitStatusUncommitted,
+			PlanMode:      sweepreceipt.PlanModeDetailed,
+			PlanConfirmed: false,
+		})
+		cfgSMOff := makeWorkflowTestConfig("strict")
+		cfgSMOff.Workflow.StateMachine = "off"
+		cfgSMOff.Workflow.SweepGate = "enforce"
+		if res := checkPrePushWorkflowState(ctx, repo, repo, cfgSMOff, false, false, metaLive, updates, GitHookOptions{HomeDir: home, Config: cfgSMOff, Env: env}); res != nil {
+			t.Fatalf("state_machine=off pre-push = %+v, want nil", res)
+		}
+
+		// state_machine=enforce + sweep_gate=off (and zeroChangeExit) enforces part (a).
+		cfgSGOff := makeWorkflowTestConfig("strict")
+		cfgSGOff.Workflow.StateMachine = "enforce"
+		cfgSGOff.Workflow.SweepGate = "off"
+		optsSGOff := GitHookOptions{HomeDir: home, Config: cfgSGOff, Env: env}
+
+		for _, tc := range []struct {
+			name string
+			st   *sweepreceipt.BranchWorkflowState
+			want string
+		}{
+			{"discovery", &sweepreceipt.BranchWorkflowState{Branch: "feat/r3b-wf", Phase: sweepreceipt.WorkflowPhaseS4, CommitStatus: sweepreceipt.CommitStatusUncommitted, PlanMode: sweepreceipt.PlanModeDiscovery}, "discovery"},
+			{"s1_unconfirmed", &sweepreceipt.BranchWorkflowState{Branch: "feat/r3b-wf", Phase: sweepreceipt.WorkflowPhaseS1, CommitStatus: sweepreceipt.CommitStatusUncommitted, PlanMode: sweepreceipt.PlanModeDetailed, PlanConfirmed: false}, "awaiting owner plan confirmation"},
+			{"s2", &sweepreceipt.BranchWorkflowState{Branch: "feat/r3b-wf", Phase: sweepreceipt.WorkflowPhaseS2, CommitStatus: sweepreceipt.CommitStatusUncommitted, PlanMode: sweepreceipt.PlanModeDetailed, PlanConfirmed: true}, "pre-ready phase S2"},
+			{"s3", &sweepreceipt.BranchWorkflowState{Branch: "feat/r3b-wf", Phase: sweepreceipt.WorkflowPhaseS3, CommitStatus: sweepreceipt.CommitStatusUncommitted, PlanMode: sweepreceipt.PlanModeDetailed, PlanConfirmed: true}, "pre-ready phase S3"},
+			{"s7a", &sweepreceipt.BranchWorkflowState{Branch: "feat/r3b-wf", Phase: sweepreceipt.WorkflowPhaseS7A, CommitStatus: sweepreceipt.CommitStatusUncommitted, PlanMode: sweepreceipt.PlanModeDetailed, PlanConfirmed: true}, "pre-ready phase S7A"},
+			{"s7b", &sweepreceipt.BranchWorkflowState{Branch: "feat/r3b-wf", Phase: sweepreceipt.WorkflowPhaseS7B, CommitStatus: sweepreceipt.CommitStatusUncommitted, PlanMode: sweepreceipt.PlanModeDetailed, PlanConfirmed: true}, "pre-ready phase S7B"},
+			{"in_loop_pending", &sweepreceipt.BranchWorkflowState{Branch: "feat/r3b-wf", Phase: sweepreceipt.WorkflowPhaseS10, CommitStatus: sweepreceipt.CommitStatusUncommitted, PlanMode: sweepreceipt.PlanModeDetailed, PlanConfirmed: true, Tasks: []sweepreceipt.WorkflowTask{{ID: "i1", Title: "I1", Slot: sweepreceipt.TaskSlotInLoop, Status: sweepreceipt.TaskStatusPending}}}, "in_loop task"},
+			{"post_loop_failed", &sweepreceipt.BranchWorkflowState{Branch: "feat/r3b-wf", Phase: sweepreceipt.WorkflowPhaseS10, CommitStatus: sweepreceipt.CommitStatusUncommitted, PlanMode: sweepreceipt.PlanModeDetailed, PlanConfirmed: true, Tasks: []sweepreceipt.WorkflowTask{{ID: "p1", Title: "P1", Slot: sweepreceipt.TaskSlotPostLoop, Status: sweepreceipt.TaskStatusFailed}}}, "post_loop task"},
+		} {
+			seedWorkflowState(t, repo, home, tc.st)
+			for _, m := range []struct {
+				label string
+				meta  map[string]prePushBranchMeta
+				opts  GitHookOptions
+			}{
+				{"sweep_gate_off", metaLive, optsSGOff},
+				{"zero_change_exit", metaZero, hOpts},
+			} {
+				res := checkPrePushWorkflowState(ctx, repo, repo, m.opts.Config, false, false, m.meta, updates, m.opts)
+				if res == nil || res.Status != checks.StatusFail || !strings.Contains(res.Detail, tc.want) {
+					t.Errorf("%s (%s): got %+v, want fail containing %q", tc.name, m.label, res, tc.want)
+				}
+			}
+		}
+
+		// Ready S4/S6/S8/S10 with CommitStatus=UNCOMMITTED and clean tasks pass under sweep_gate=off and zeroChangeExit.
+		for _, ph := range []string{sweepreceipt.WorkflowPhaseS4, sweepreceipt.WorkflowPhaseS6, sweepreceipt.WorkflowPhaseS8, sweepreceipt.WorkflowPhaseS10} {
+			seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+				Branch:        "feat/r3b-wf",
+				Phase:         ph,
+				CommitStatus:  sweepreceipt.CommitStatusUncommitted,
+				PlanMode:      sweepreceipt.PlanModeDetailed,
+				PlanConfirmed: true,
+				Tasks: []sweepreceipt.WorkflowTask{
+					{ID: "i1", Title: "I1", Slot: sweepreceipt.TaskSlotInLoop, Status: sweepreceipt.TaskStatusClean},
+					{ID: "p1", Title: "P1", Slot: sweepreceipt.TaskSlotPostLoop, Status: sweepreceipt.TaskStatusClean},
+				},
+			})
+			if res := checkPrePushWorkflowState(ctx, repo, repo, cfgSGOff, false, false, metaLive, updates, optsSGOff); res == nil || res.Status != checks.StatusPass {
+				t.Errorf("ready %s sweep_gate=off = %+v, want pass", ph, res)
+			}
+			if res := checkPrePushWorkflowState(ctx, repo, repo, cfg, false, false, metaZero, updates, hOpts); res == nil || res.Status != checks.StatusPass {
+				t.Errorf("ready %s zeroChangeExit = %+v, want pass", ph, res)
+			}
+		}
+
+		// state_machine=advisory + sweep_gate=enforce: warns on part (a) and fails on part (b).
+		cfgAdvEnf := makeWorkflowTestConfig("strict")
+		cfgAdvEnf.Workflow.StateMachine = "advisory"
+		cfgAdvEnf.Workflow.SweepGate = "enforce"
+		optsAdvEnf := GitHookOptions{HomeDir: home, Config: cfgAdvEnf, Env: env}
+		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+			Branch:                 "feat/r3b-wf",
+			Phase:                  sweepreceipt.WorkflowPhaseS2,
+			CommitStatus:           sweepreceipt.CommitStatusDeliverable,
+			PlanMode:               sweepreceipt.PlanModeDetailed,
+			PlanConfirmed:          true,
+			BoundNonExemptTreeHash: liveTree,
+			Tasks: []sweepreceipt.WorkflowTask{
+				{ID: "i1", Title: "I1", Slot: sweepreceipt.TaskSlotInLoop, Status: sweepreceipt.TaskStatusClean, BoundTreeHash: liveTree, VerifiedAt: futureTS},
+			},
+			History: []sweepreceipt.WorkflowTransitionEntry{
+				{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS2, Event: "seed", Timestamp: nowTS},
+			},
+		})
+		resWarn := checkPrePushWorkflowState(ctx, repo, repo, cfgAdvEnf, false, false, metaLive, updates, optsAdvEnf)
+		if resWarn == nil || resWarn.Status != checks.StatusWarn || !strings.Contains(resWarn.Detail, "pre-ready phase S2") {
+			t.Errorf("advisory+enforce part (a) only = %+v, want warn/S2", resWarn)
+		}
+		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+			Branch:                 "feat/r3b-wf",
+			Phase:                  sweepreceipt.WorkflowPhaseS2,
+			CommitStatus:           sweepreceipt.CommitStatusUncommitted,
+			PlanMode:               sweepreceipt.PlanModeDetailed,
+			PlanConfirmed:          true,
+			BoundNonExemptTreeHash: staleTree,
+			Tasks: []sweepreceipt.WorkflowTask{
+				{ID: "i1", Title: "I1", Slot: sweepreceipt.TaskSlotInLoop, Status: sweepreceipt.TaskStatusClean, BoundTreeHash: liveTree, VerifiedAt: pastTS},
+			},
+			History: []sweepreceipt.WorkflowTransitionEntry{
+				{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS2, Event: "seed", Timestamp: nowTS},
+			},
+		})
+		resFail := checkPrePushWorkflowState(ctx, repo, repo, cfgAdvEnf, false, false, metaLive, updates, optsAdvEnf)
+		if resFail == nil || resFail.Status != checks.StatusFail || !strings.Contains(resFail.Detail, "UNCOMMITTED") {
+			t.Errorf("advisory+enforce part (a)+(b) = %+v, want fail/UNCOMMITTED", resFail)
+		}
+	})
+}

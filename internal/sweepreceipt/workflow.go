@@ -5,11 +5,13 @@ import (
 	"encoding/hex"
 	"fmt"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/mitchell-abbott/stewardkit/internal/config"
+	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
 	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
 )
 
@@ -293,14 +295,6 @@ func newWorkflowError(code, format string, args ...any) error {
 	}
 }
 
-func wrapWorkflowError(code string, err error, format string, args ...any) error {
-	return &WorkflowError{
-		Code: code,
-		Msg:  fmt.Sprintf(format, args...),
-		Err:  err,
-	}
-}
-
 // WorkflowTask represents a single tracked pre-loop, in-loop, or post-loop task.
 type WorkflowTask struct {
 	ID                  string `json:"id"`
@@ -560,6 +554,7 @@ type WorkflowTransitionContext struct {
 	LiveHeadSHA            string
 	LiveTreeHash           string
 	LiveZeroChangeExit     bool
+	LiveHasCommit          bool
 	LiveGitDrifted         bool
 	ReceiptEvidence        WorkflowArchitectTriggerEvidence
 	FixVerifyChecked       bool
@@ -868,6 +863,52 @@ func (r WorkflowMutationResult) MarshalJSON() ([]byte, error) {
 	return prescreens.MarshalJSONNoEscape(wire)
 }
 
+// ValidateWorkflowBaseRef validates a workflow or delivery base ref, rejecting
+// invalid git refs, HEAD/@ aliases and revspecs, and case-aware self-referential
+// matches against currentBranch (while preserving empty baseRef and origin/HEAD).
+func ValidateWorkflowBaseRef(baseRef, currentBranch, platform string) error {
+	b := strings.TrimSpace(baseRef)
+	if b == "" {
+		return nil
+	}
+	if err := gitutil.ValidateGitRef(b); err != nil {
+		return wrapReceiptError(err, "invalid base_ref: %s", prescreens.RedactSecretsInText(err.Error()))
+	}
+	upper := strings.ToUpper(b)
+	if upper == "HEAD" || b == "@" ||
+		strings.HasPrefix(upper, "HEAD~") || strings.HasPrefix(upper, "HEAD^") || strings.HasPrefix(upper, "HEAD:") ||
+		strings.HasPrefix(b, "@~") || strings.HasPrefix(b, "@^") || strings.HasPrefix(b, "@{") {
+		return newReceiptError(
+			"invalid base_ref %q: HEAD and @ aliases cannot be used as base ref",
+			prescreens.RedactSecretsInText(b),
+		)
+	}
+	goos := strings.ToLower(strings.TrimSpace(platform))
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	caseInsensitive := goos == "darwin" || goos == "windows"
+	stripHeads := func(ref string) string {
+		const prefix = "refs/heads/"
+		if len(ref) >= len(prefix) {
+			if (caseInsensitive && strings.EqualFold(ref[:len(prefix)], prefix)) || ref[:len(prefix)] == prefix {
+				return ref[len(prefix):]
+			}
+		}
+		return ref
+	}
+	bareBase := stripHeads(b)
+	bareCur := stripHeads(strings.TrimSpace(currentBranch))
+	if bareCur != "" && isDefaultBranchName(bareBase, bareCur, goos) {
+		return newReceiptError(
+			"invalid base_ref %q: base ref cannot match current branch %q",
+			prescreens.RedactSecretsInText(b),
+			prescreens.RedactSecretsInText(currentBranch),
+		)
+	}
+	return nil
+}
+
 // ValidateBranchWorkflowState validates schema version, enum fields, and
 // structural bounds on a decoded BranchWorkflowState (fail-closed).
 func ValidateBranchWorkflowState(state *BranchWorkflowState) error {
@@ -876,6 +917,11 @@ func ValidateBranchWorkflowState(state *BranchWorkflowState) error {
 	}
 	if state.SchemaVersion != WorkflowSchemaVersion {
 		return newReceiptError("unsupported branch workflow schema_version %d", state.SchemaVersion)
+	}
+	if strings.TrimSpace(state.BaseRef) != "" {
+		if err := ValidateWorkflowBaseRef(state.BaseRef, state.Branch, ""); err != nil {
+			return newReceiptError("corrupt branch workflow base_ref: %s", prescreens.RedactSecretsInText(err.Error()))
+		}
 	}
 	if !validWorkflowPhaseSet[state.Phase] {
 		return newReceiptError("corrupt branch workflow phase %q", prescreens.RedactSecretsInText(state.Phase))
@@ -1030,13 +1076,16 @@ func hasFailedInLoopTask(tasks []WorkflowTask) bool {
 	return false
 }
 
-func allInLoopTasksCleanForTree(tasks []WorkflowTask, treeHash string) bool {
+func allInLoopTasksCleanForTree(tasks []WorkflowTask, treeHash string, hasCommit bool) bool {
 	cleanLive := strings.TrimSpace(treeHash)
 	for _, t := range tasks {
 		if t.Slot != TaskSlotInLoop {
 			continue
 		}
 		if t.Status != TaskStatusClean {
+			return false
+		}
+		if hasCommit && (cleanLive == "" || strings.TrimSpace(t.BoundTreeHash) == "") {
 			return false
 		}
 		if cleanLive != "" && strings.TrimSpace(t.BoundTreeHash) != cleanLive {
@@ -1601,7 +1650,7 @@ func ValidateWorkflowTransition(
 		if hasFailedInLoopTask(state.Tasks) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S6 -> S10 blocked: an in_loop task failed")
 		}
-		if !allInLoopTasksCleanForTree(state.Tasks, tctx.LiveTreeHash) {
+		if !allInLoopTasksCleanForTree(state.Tasks, tctx.LiveTreeHash, tctx.LiveHasCommit) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S6 -> S10 requires all in_loop tasks to be clean for the live tree hash")
 		}
 		if !allSlotTasksClean(state.Tasks, TaskSlotPostLoop) {
@@ -1622,11 +1671,11 @@ func ValidateWorkflowTransition(
 		if state.CommitStatus != CommitStatusSweptClean && wf.SweepGate != "off" {
 			return newWorkflowError(ErrCodeWorkflowNotSweptClean, "cannot leave S7 to %s before sweep-verify confirms SWEPT_CLEAN", to)
 		}
-		if to == WorkflowPhaseS9 && !allInLoopTasksCleanForTree(state.Tasks, tctx.LiveTreeHash) {
+		if to == WorkflowPhaseS9 && !allInLoopTasksCleanForTree(state.Tasks, tctx.LiveTreeHash, tctx.LiveHasCommit) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "cannot advance S7 -> S9 while in_loop tasks are pending, failed, or stale")
 		}
 		if to == WorkflowPhaseS10 {
-			if !allInLoopTasksCleanForTree(state.Tasks, tctx.LiveTreeHash) {
+			if !allInLoopTasksCleanForTree(state.Tasks, tctx.LiveTreeHash, tctx.LiveHasCommit) {
 				return newWorkflowError(ErrCodeWorkflowTransitionDenied, "cannot advance S7 -> S10 while in_loop tasks are pending, failed, or stale")
 			}
 			if !allSlotTasksClean(state.Tasks, TaskSlotPostLoop) {
@@ -1685,14 +1734,14 @@ func ValidateWorkflowTransition(
 		if state.CommitStatus != CommitStatusSweptClean && wf.SweepGate != "off" {
 			return newWorkflowError(ErrCodeWorkflowNotSweptClean, "S8 -> S9 requires commit_status=SWEPT_CLEAN (current: %s)", state.CommitStatus)
 		}
-		if !allInLoopTasksCleanForTree(state.Tasks, tctx.LiveTreeHash) {
+		if !allInLoopTasksCleanForTree(state.Tasks, tctx.LiveTreeHash, tctx.LiveHasCommit) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S8 -> S9 requires all in_loop tasks to be clean for the live tree hash")
 		}
 	case WorkflowPhaseS8 + "->" + WorkflowPhaseS10:
 		if state.CommitStatus != CommitStatusSweptClean && wf.SweepGate != "off" {
 			return newWorkflowError(ErrCodeWorkflowNotSweptClean, "S8 -> S10 requires commit_status=SWEPT_CLEAN (current: %s)", state.CommitStatus)
 		}
-		if !allInLoopTasksCleanForTree(state.Tasks, tctx.LiveTreeHash) {
+		if !allInLoopTasksCleanForTree(state.Tasks, tctx.LiveTreeHash, tctx.LiveHasCommit) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S8 -> S10 requires all in_loop tasks to be clean for the live tree hash")
 		}
 		if !allSlotTasksClean(state.Tasks, TaskSlotPostLoop) {
@@ -1702,14 +1751,14 @@ func ValidateWorkflowTransition(
 		if state.CommitStatus != CommitStatusSweptClean && wf.SweepGate != "off" {
 			return newWorkflowError(ErrCodeWorkflowNotSweptClean, "S8B -> S9 requires commit_status=SWEPT_CLEAN (current: %s)", state.CommitStatus)
 		}
-		if !allInLoopTasksCleanForTree(state.Tasks, tctx.LiveTreeHash) {
+		if !allInLoopTasksCleanForTree(state.Tasks, tctx.LiveTreeHash, tctx.LiveHasCommit) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S8B -> S9 requires all in_loop tasks to be clean for the live tree hash")
 		}
 	case WorkflowPhaseS8B + "->" + WorkflowPhaseS10:
 		if state.CommitStatus != CommitStatusSweptClean && wf.SweepGate != "off" {
 			return newWorkflowError(ErrCodeWorkflowNotSweptClean, "S8B -> S10 requires commit_status=SWEPT_CLEAN (current: %s)", state.CommitStatus)
 		}
-		if !allInLoopTasksCleanForTree(state.Tasks, tctx.LiveTreeHash) {
+		if !allInLoopTasksCleanForTree(state.Tasks, tctx.LiveTreeHash, tctx.LiveHasCommit) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S8B -> S10 requires all in_loop tasks to be clean for the live tree hash")
 		}
 		if !allSlotTasksClean(state.Tasks, TaskSlotPostLoop) {
@@ -1722,7 +1771,7 @@ func ValidateWorkflowTransition(
 		if !allSlotTasksClean(state.Tasks, TaskSlotPostLoop) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S9 -> S10 requires all post_loop tasks to be clean")
 		}
-		if !allInLoopTasksCleanForTree(state.Tasks, tctx.LiveTreeHash) {
+		if !allInLoopTasksCleanForTree(state.Tasks, tctx.LiveTreeHash, tctx.LiveHasCommit) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S9 -> S10 requires all in_loop tasks to be clean for the live tree hash")
 		}
 	case WorkflowPhaseS10 + "->" + WorkflowPhaseS10:
@@ -1732,7 +1781,7 @@ func ValidateWorkflowTransition(
 		if state.CommitStatus != CommitStatusDeliverable {
 			return newWorkflowError(ErrCodeWorkflowNotSweptClean, "S10 -> S10 (delivered) requires commit_status=DELIVERABLE (current: %s)", state.CommitStatus)
 		}
-		if !allInLoopTasksCleanForTree(state.Tasks, tctx.LiveTreeHash) {
+		if !allInLoopTasksCleanForTree(state.Tasks, tctx.LiveTreeHash, tctx.LiveHasCommit) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S10 -> S10 (delivered) requires all in_loop tasks to be clean for the live tree hash")
 		}
 		if !allSlotTasksClean(state.Tasks, TaskSlotPostLoop) {

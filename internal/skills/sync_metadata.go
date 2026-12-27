@@ -166,7 +166,7 @@ func splitRawFrontmatterStrict(relPath, content string) (*splitFrontmatterRaw, e
 	}, nil
 }
 
-// planFrontmatterMetadataSync surgically updates stewardkit_version,
+// planFrontmatterMetadataSyncWithConfig surgically updates stewardkit_version,
 // stack_manifest_hash, and rules_hash, inserts missing recommended_model_tier
 // and recommended_effort lines from the domain's canonical blueprint, and safely
 // auto-bumps any valid existing tier/effort value that is strictly below the
@@ -175,11 +175,6 @@ func splitRawFrontmatterStrict(relPath, content string) (*splitFrontmatterRaw, e
 // preserving valid repo-customized values meeting or exceeding the floor,
 // generated_at, all other frontmatter keys/comments, original line endings
 // (LF/CRLF), and the Markdown body verbatim.
-func planFrontmatterMetadataSync(relPath, rawContent string, live TailorFingerprint) (string, bool, []string, error) {
-	newContent, changed, floorBumps, _, err := planFrontmatterMetadataSyncWithConfig(relPath, rawContent, live, nil)
-	return newContent, changed, floorBumps, err
-}
-
 func planFrontmatterMetadataSyncWithConfig(relPath, rawContent string, live TailorFingerprint, cfg *config.Config) (string, bool, []string, []string, error) {
 	safeRel := prescreens.RedactSecretsInText(relPath)
 	split, err := splitRawFrontmatterStrict(relPath, rawContent)

@@ -8,7 +8,7 @@ recommended_effort: medium
 stewardkit_version: "2.0.0"
 stack_manifest_hash: "db0107f812d1bebbdc6692b53c5dbbf814d3a39b0cab8537ca736415e2c906c5"
 rules_hash: "03e355224927db8ed7dc9e5ba36e9d7d45e1f570d09ec4d885e1e6f92f3c92e9"
-generated_at: "2026-12-26T22:35:00Z"
+generated_at: "2026-12-27T01:25:00Z"
 ---
 
 # Systems & CLI Engineering Specialist (`systems-cli`) — StewardKit
@@ -23,10 +23,10 @@ generated_at: "2026-12-26T22:35:00Z"
   - `tools/` holds standalone maintenance utilities (`tools/bump-version`, `tools/check-docs-parity`, `tools/check-pr-target`, `tools/render-manifests`) isolated from product packages.
 - **Model Tier Calibration:** Baseline `standard / medium` when executing concrete Work Slices from an Architect Spec (`stewardkit spec`); elevate ad-hoc to `flagship / medium` when implementing complex multi-file systems work without an Architect Spec.
 - **Core Systems & CLI Packages (`internal/`):**
-  - `internal/cli/`: 18 Cobra subcommands + default shell completions (`root.go`, `init.go`, `config.go`, `user_config.go`, `sync.go`, `uninstall.go`, `install_global.go`, `scaffold_ci.go`, `check_tests.go`, `check_bar.go`, `nits.go`, `findings.go`, `doctor.go`, `sweep_prep.go`, `sweep_receipt.go`, `spec.go`, `skills.go`, `skills_tailor.go`, `hooks.go`).
+  - `internal/cli/`: 19 Cobra subcommands + default shell completions (`root.go`, `init.go`, `config.go`, `user_config.go`, `sync.go`, `uninstall.go`, `install_global.go`, `scaffold_ci.go`, `check_tests.go`, `check_bar.go`, `nits.go`, `findings.go`, `doctor.go`, `sweep_prep.go`, `sweep_receipt.go`, `spec.go`, `workflow.go`, `skills.go`, `skills_tailor.go`, `hooks.go`).
   - `internal/fsutil/`: `os.Root` containment (`fsutil.go`, `dir_root.go`, `walk_root.go`), repo-aware output writes (`safe_out.go`), safe `PATH` executable resolution (`exec_resolve.go`), argv splitting (`cmdsplit.go`), and build-tagged OS modules (`open_root_linux.go`, `open_root_unix.go`, `symlink_unix.go`, `symlink_windows.go`, `proc_unix.go`, `proc_windows.go`, `disk_unix.go`, `disk_windows.go`).
   - `internal/gitutil/`: Shell-free bounded git runner (`gitutil.go`), segment-aware `BlockedGlobMatcher` (`globs.go`, `ignore_globs.go`), porcelain/staged/untracked diff plumbing (`porcelain.go`, `staged.go`, `untracked_diff.go`), and output/error sanitization (`sanitize.go`).
-  - `internal/hooks/`: Native Git hook runner/installer (`git_hooks.go`, `git_run.go`), `<10ms` static AST guardrail (`guard.go` using `mvdan.cc/sh/v3/syntax`, `guard_antigravity.go`, `guard_subagent.go`), compaction reminders (`compact.go`), and 19-harness hook registry (`harness_registry.go`, `harness_install.go`).
+  - `internal/hooks/`: Native Git hook runner/installer (`git_hooks.go`, `git_run.go`), `<10ms` static AST guardrail (`guard.go` using `mvdan.cc/sh/v3/syntax`, `guard_antigravity.go`, `guard_subagent.go`, `guard_workflow.go`), compaction reminders (`compact.go`), and 19-harness hook registry (`harness_registry.go`, `harness_install.go`).
   - Adjacent platform engines: `internal/config`, `internal/harnesses`, `internal/installer`, `internal/markers`, `internal/prescreens`, `internal/sweepprep`, `internal/sweepreceipt`, `internal/skills`, `internal/checkbar`, `internal/testparsers`, `internal/perfspecs`, `internal/simplify`, `internal/doctor`, `internal/timeutil`.
 - **Live Repo Policy (`.stewardkit.toml`, `AGENTS.md`, `docs/intent.md`):** Project Mode, `strict` profile, `orchestration_mode = "auto"`, `require_specialist_skills = true`, `git.default_branch = "main"`, `git.push_policy = "on-delivery"`, `git.delivery_mode = "pull-request"`, `bar.protected_files = ["docs/intent.md"]`, `bar.require_tests_doc_parity = true`, `bar.no_test_figures_in_docs = true`, `bar.blocked_new_globs`, `bar.ratchet_no_growth_globs`.
 

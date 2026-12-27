@@ -335,10 +335,6 @@ func buildFindingsHygieneCheck(
 	}, true
 }
 
-func buildNonConvergenceCheck(list *FindingsListResult) checks.CheckResult {
-	return buildNonConvergenceCheckWithConfig(list, nil)
-}
-
 func buildNonConvergenceCheckWithConfig(list *FindingsListResult, cfg *config.Config) checks.CheckResult {
 	if cfg.EffectiveNonConvergenceMode() == "off" {
 		return checks.CheckResult{

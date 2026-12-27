@@ -4953,6 +4953,47 @@ func TestConfigSovereigntyStrictProfileRelaxationContract(t *testing.T) {
 				t.Errorf("state_machine=%s expected non-deny, got dec=%+v", mode, dec)
 			}
 		}
+
+		// U2 / R2-K7: state_machine = "off" with stale S1/UNCOMMITTED workflow file on disk
+		// under sweep_gate = "enforce" MUST exit cleanly from BOTH checkPrePushWorkflowState
+		// and checkWorkflowDeliveryGate while sweep_gate remains enforced on sweep receipts.
+		writeFixtureFile(t, repo, "src/app.py", "def run() -> int:\n    return 2\n")
+		runGitFixture(t, repo, "add", "src/app.py")
+		runGitFixture(t, repo, "commit", "-m", "edit app for u2")
+		headSHA := cmGitHeadSHA(t, repo)
+		smOffSweepEnf := strictCfg(t, func(c *config.Config) {
+			c.Workflow.StateMachine = "off"
+			c.Workflow.SweepGate = "enforce"
+			c.Git.PushPolicy = "every-commit"
+			c.Specialists.ArchitectHandoff = "off"
+			c.RequireSpecialistSkills = false
+		})
+		smOffOnDelivery := *smOffSweepEnf
+		smOffOnDelivery.Git.PushPolicy = "on-delivery"
+		ppRes, err := hooks.RunGitHook(ctx, repo, "pre-push", []string{"origin", "https://example.invalid/repo.git"},
+			strings.NewReader(fmt.Sprintf("refs/heads/feat/wf-sm %s refs/heads/feat/wf-sm %s\n", headSHA, strings.Repeat("0", 40))),
+			hooks.GitHookOptions{HomeDir: home, Config: &smOffOnDelivery, Env: env})
+		if err != nil {
+			t.Fatalf("RunGitHook(pre-push state_machine=off): %v", err)
+		}
+		for _, chk := range ppRes.Checks {
+			if chk.Name == "workflow_state" && chk.Status == checks.StatusFail {
+				t.Errorf("state_machine=off pre-push emitted workflow_state fail: %+v", chk)
+			}
+		}
+		prDec := mustEvalGuard(t, repo, hooks.GuardInput{
+			HookEventName: hooks.GuardEventPreToolUse,
+			ToolName:      "Bash",
+			ToolInput:     map[string]any{"command": "gh pr create --base main --title t --body b"},
+			Cwd:           repo,
+			AgentType:     "git-workflow",
+		}, hooks.GuardOptions{HomeDir: home, Config: smOffSweepEnf, Env: env, Format: hooks.HookFormatClaude})
+		if prDec.Decision != hooks.GuardDecisionDeny || prDec.Rule != "sweep_receipt_unverified" {
+			t.Errorf("state_machine=off + sweep_gate=enforce gh pr create = %+v, want deny/sweep_receipt_unverified", prDec)
+		}
+		if strings.Contains(prDec.Reason, "workflow branch") || strings.Contains(prDec.Reason, "UNCOMMITTED") {
+			t.Errorf("state_machine=off delivery gate leaked workflow state error: %s", prDec.Reason)
+		}
 	})
 
 	// 2. workflow.plan_confirmation = "off" (Catch B: S1/S3/S7B + SyncWorkflowAfterSpecSave)
@@ -5109,6 +5150,64 @@ func TestConfigSovereigntyStrictProfileRelaxationContract(t *testing.T) {
 			ToPhase:         sweepreceipt.WorkflowPhaseS8,
 		}); err != nil {
 			t.Fatalf("S6->S8 with sweep_gate=off failed: %v", err)
+		}
+
+		// U2 / R2-K7: sweep_gate = "off" with state_machine = "enforce" allows ready S8/UNCOMMITTED
+		// on pre-push (zero workflow_state failure), while pre-ready S3/UNCOMMITTED still fails.
+		headSHA := cmGitHeadSHA(t, repo)
+		ppStdin := fmt.Sprintf("refs/heads/feat/wf-sg %s refs/heads/feat/wf-sg %s\n", headSHA, strings.Repeat("0", 40))
+		ppS8, err := hooks.RunGitHook(ctx, repo, "pre-push", []string{"origin", "https://example.invalid/repo.git"},
+			strings.NewReader(ppStdin), hooks.GitHookOptions{HomeDir: home, Config: offCfg, Env: env})
+		if err != nil {
+			t.Fatalf("RunGitHook(pre-push S8 sweep_gate=off): %v", err)
+		}
+		for _, chk := range ppS8.Checks {
+			if chk.Name == "workflow_state" && chk.Status == checks.StatusFail {
+				t.Errorf("sweep_gate=off + state_machine=enforce ready S8 failed workflow_state: %+v", chk)
+			}
+		}
+		// Seed pre-ready S3 state on disk and verify part (a) stays enforced.
+		wfDir, err := sweepreceipt.ResolveWorkflowStoreDir(repo, config.ResolveOptions{HomeDir: home, Env: env})
+		if err != nil {
+			t.Fatalf("ResolveWorkflowStoreDir: %v", err)
+		}
+		wfKey, err := sweepreceipt.SpecBranchKey("feat/wf-sg")
+		if err != nil {
+			t.Fatalf("SpecBranchKey: %v", err)
+		}
+		nowTS := now.Format(time.RFC3339Nano)
+		s3Raw, err := json.Marshal(&sweepreceipt.BranchWorkflowState{
+			SchemaVersion: sweepreceipt.WorkflowSchemaVersion,
+			Branch:        "feat/wf-sg",
+			BaseRef:       "main",
+			Phase:         sweepreceipt.WorkflowPhaseS3,
+			CommitStatus:  sweepreceipt.CommitStatusUncommitted,
+			PlanMode:      sweepreceipt.PlanModeDetailed,
+			PlanConfirmed: true,
+			Tasks:         []sweepreceipt.WorkflowTask{},
+			History:       []sweepreceipt.WorkflowTransitionEntry{{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS3, Event: "seed", Timestamp: nowTS}},
+			CreatedAt:     nowTS,
+			UpdatedAt:     nowTS,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(wfDir, wfKey+".json"), append(s3Raw, '\n'), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ppS3, err := hooks.RunGitHook(ctx, repo, "pre-push", []string{"origin", "https://example.invalid/repo.git"},
+			strings.NewReader(ppStdin), hooks.GitHookOptions{HomeDir: home, Config: offCfg, Env: env})
+		if err != nil {
+			t.Fatalf("RunGitHook(pre-push S3 sweep_gate=off): %v", err)
+		}
+		sawS3Fail := false
+		for _, chk := range ppS3.Checks {
+			if chk.Name == "workflow_state" && chk.Status == checks.StatusFail && strings.Contains(chk.Detail, "pre-ready phase S3") {
+				sawS3Fail = true
+			}
+		}
+		if !sawS3Fail {
+			t.Errorf("sweep_gate=off + state_machine=enforce pre-ready S3 did not fail workflow_state: %+v", ppS3.Checks)
 		}
 	})
 

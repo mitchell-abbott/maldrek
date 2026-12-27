@@ -8,7 +8,7 @@ recommended_effort: medium
 stewardkit_version: "2.0.0"
 stack_manifest_hash: "db0107f812d1bebbdc6692b53c5dbbf814d3a39b0cab8537ca736415e2c906c5"
 rules_hash: "03e355224927db8ed7dc9e5ba36e9d7d45e1f570d09ec4d885e1e6f92f3c92e9"
-generated_at: "2026-12-26T22:35:00Z"
+generated_at: "2026-12-27T01:25:00Z"
 ---
 
 # Backend Architecture & Systems Specialist (`stewardkit`)
@@ -23,7 +23,7 @@ generated_at: "2026-12-26T22:35:00Z"
   - `tools/` houses pure-Go maintenance utilities (`tools/bump-version`, `tools/check-docs-parity`, `tools/check-pr-target`, `tools/render-manifests`) kept separate from product packages.
 - **Internal Package Map (`internal/`):**
   - Core platform & security primitives: `internal/config` (schema, 4-layer loader, serializer, backfill, upward repo-root resolution), `internal/fsutil` (`os.Root` containment, symlink/NTFS-junction detection, bounded UTF-8 reads, atomic writes, safe `PATH` executable resolution, process-group/Job-Object teardown, disk-space checks), `internal/gitutil` (shell-free bounded git runner & segment-aware `BlockedGlobMatcher`), `internal/timeutil` (embedded `time/tzdata` IANA validation & formatting), `internal/version`.
-  - Plugin, shim, & workflow engines: `internal/cli` (18 Cobra subcommands + shell completions), `internal/harnesses` (19 first-class harness definitions & OS-aware path resolution), `internal/installer` (`init`, `sync`, `uninstall-repo`, `install-global`, `.gitignore`/`.gitattributes` updates), `internal/markers` (fence-aware managed block engine), `internal/templates`, `internal/detect`, `internal/scaffoldci`, `internal/hooks`, `internal/mdutil`, `internal/sweepreceipt`.
+  - Plugin, shim, & workflow engines: `internal/cli` (19 Cobra subcommands + shell completions), `internal/harnesses` (19 first-class harness definitions & OS-aware path resolution), `internal/installer` (`init`, `sync`, `uninstall-repo`, `install-global`, `.gitignore`/`.gitattributes` updates), `internal/markers` (fence-aware managed block engine), `internal/templates`, `internal/detect`, `internal/scaffoldci`, `internal/hooks`, `internal/mdutil`, `internal/sweepreceipt`.
   - Sweep, Bar, & specialist subsystems: `internal/sweepprep` (diff/pre-commit/baseline/simplify bundles), `internal/skills` (discovery, 4-tier routing, `tailor-brief`, 5-gate `validate.go`, `sync_metadata.go` powering `stewardkit skills sync-metadata`, cache/repo store), `internal/prescreens` (secret scan, PEP 701 check, advisory perf pre-screen, advisory `dedup_prescreen`), `internal/perfspecs`, `internal/simplify` (Detectors 1–4 for `sweep-prep --simplify`), `internal/testparity` & `internal/testparsers`, `internal/checkbar` (including `specialist_generated_at`, `repo_specialists_fresh`, and `intent_propagation` gates), `internal/checks`, `internal/findings`, `internal/nits`, `internal/doctor`.
 - **Live Repo Policy Context (`.stewardkit.toml`, `AGENTS.md`):** Project Mode, `strict` profile, `orchestration_mode = "auto"`, `require_specialist_skills = true`, `git.default_branch = "main"`, `git.delivery_mode = "pull-request"`, `bar.require_tests_doc_parity = true`, `bar.no_test_figures_in_docs = true`, `bar.protected_files = ["docs/intent.md"]`, canonical repo rules in `AGENTS.md`, and dual-native Antigravity (`plugin.json`) + Claude Code (`.claude-plugin/plugin.json`) plugin root.
 

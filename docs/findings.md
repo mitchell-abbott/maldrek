@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/item8-workflow-state-machine` | Dec 26, 2026, 3:55 PM CST | Round 2 Fixes Applied (13 Fixed, 1 Dropped, 2 Nits) | Pending Round 2 pre-commit fix verification, Round 2 frozen sweep, and blind conformance audit |
+| `feat/item8-workflow-state-machine` | Dec 26, 2026, 3:55 PM CST | Round 3 fixes applied (R2-K1–R2-K11 and R2-FU1 Fixed; R2-D1 and RM-3 Dropped); pending verification | Pending Round 3 pre-commit fix verification, Round 3 frozen sweep, and blind conformance audit |
 
 ## Active Branch Steps & Kept Findings
 
@@ -25,6 +25,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 - **Round 1 Frozen Quad Review, Independent Triage, & Round 2 Class Fixes (Dec 23, 2026, 3:09 PM CST):** internal/gitutil/staged.go:1104-1126 — LoadPrefix passed unnormalized gitPrefix to ListStagedEntries while caching normalized normPrefix in s.queried; fixed via shared normalizeStagedGitPath before CheckAncestors/ListStagedEntries and pinning tests in engines_test.go.
 - **Round 1 Frozen Quad Review, Independent Triage, & Round 2 Class Fixes (Dec 23, 2026, 8:33 PM CST):** internal/skills/presets.go — Fail-closed Tier 1 repo coordinator validation and security confinement in ResolveCoordinatorBindingReadOnly and probeExistingDomainReadOnly (never falling through to Tier 2/3), plus compact-reminder fail-closed parity.
 - **Round 1 Frozen Review Sweep & Independent Triage (Dec 26, 2026, 3:55 PM CST):** recordObservedSubagentSpawns omits auditor and arbitrary in_loop domains from spawn_log.json, deadlocking Defense #6 (RecordWorkflowTask).
+- **Round 2 Independent Triage — 11 kept findings (R2-K1–R2-K11), 1 open follow-up (R2-FU1), 1 dropped (R2-D1); entering S7B v5 Architect Spec (Dec 26, 2026, 6:40 PM CST):** workflow_store.go, cli/sweep_receipt.go: MarkWorkflowSweptClean mutates state outside S7 (demoting S10 DELIVERABLE on sweep-verify), sweep-verify --head <ref> cross-branch sync, silent config.Load error discard, MarkWorkflowTriageFindings no-op in S7A.
 
 | ID | Triage | Bar | Status | Summary |
 | --- | --- | --- | --- | --- |
@@ -64,6 +65,19 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `K12` | Keep | performance-audit (Medium) | Fixed | Round 2: Memoized workflow state once outside the swarm worker loop in guard_subagent.go; unified resolveWorkflowStoreLocationPureFS to call ExternalStateDir once; added early exit in syncWorkflowPlanConfirmStopLatch when plan_confirmation == "off" or allow_agent_allow_once is true; cached per-branch workflow state in checkPrePushWorkflowState. |
 | `K13` | Keep | refactoring (Low) | Fixed | Round 2 (incl. U1–U2): Centralized nil-safe Effective* helpers and validateEnumField in internal/config/schema.go (replacing scattered local helpers and eliminating hardcoded profile enforcement checks across hooks/compact.go, hooks/git_run.go, and skills/presets.go); removed dead zero-caller wrappers (shouldEnforceArchitectProvenance, checkEveryCommitPRReceipt, resolveSweepNonConvergenceCheck, renderSimplify* helpers); extracted emitWorkflowMutationResult and workflowUsageError in internal/cli/workflow.go; locked User-Config Sovereignty with AST-09 (NoHardcodedProfileEnforcementSwitches) and TestConfigSovereigntyStrictProfileRelaxationContract. |
 | `RM-3` | Dropped | — | Dropped | release-manager — Dropped: Operational PR-creation label instruction (--label allow-release when opening the release/next PR because tools/check-docs-parity updates depend on release/next), not a code or documentation Bar defect. (Dec 26, 2026, 3:55 PM CST) |
+| `R2-K1` | Keep | High | Fixed | Round 3: MarkWorkflowSweptClean in internal/sweepreceipt/workflow_store.go now mutates strictly from S7 (no-op outside S7 so S10 DELIVERABLE is never demoted); internal/cli/sweep_receipt.go skips workflow sync for foreign --head refs and surfaces config.Load errors; MarkWorkflowTriageFindings re-evaluates deterministic triggers in S7A. |
+| `R2-K2` | Keep | Medium | Fixed | Round 3: AdvanceBranchWorkflow in internal/sweepreceipt/workflow_store.go evaluates EvaluateDeterministicS7ATrigger when targeting S7A. |
+| `R2-K3` | Keep | High | Fixed | Round 3: Workflow base-ref validation rejects self-referential --base HEAD/<branch>, resolveWorkflowLiveGit fails closed on hashErr, and every-commit PR receipt checks in internal/hooks/guard_subagent.go reject self-referential base refs. |
+| `R2-K4` | Keep | High | Fixed | Round 3: checkPreToolUseSubagentMessage in internal/hooks/guard_subagent.go fails closed on missing, invalid, or unsafe SKILL.md candidates, and non-enforced unbound mutating spawns (testing, prompt-engineering, debugger, specialist-author) respect workflow locks. |
+| `R2-K5` | Keep | High | Fixed | Round 3: internal/hooks/guard_workflow.go inspects per-command repo writes so opaque repo-writing stewardkit commands paired with exempt targets are not misclassified as exempt-only writes. |
+| `R2-K6` | Keep | High | Fixed | Round 3: checkConfigAntiTamperTargets across internal/hooks/guard.go and guard_subagent.go fails closed monotonically when parsedShell.hasChdir is true. |
+| `R2-K7` | Keep | Medium | Fixed | Round 3: checkWorkflowDeliveryGate and checkPrePushWorkflowState in internal/hooks/guard_workflow.go align parity across state_machine = "off", BoundNonExemptTreeHash, post_loop tasks, monotonic history validation, zeroChangeExit, and sweep_gate = "off". |
+| `R2-K8` | Keep | Low | Fixed | Round 3: Fixed inverted phase check in internal/hooks/guard_workflow.go so locked S4 enforces ImplementationLocked. |
+| `R2-K9` | Keep | Medium | Fixed | Round 3: Updated CHANGELOG.md ## [Unreleased] with Round 2 and Round 3 user-facing additions (--architect-required, deterministic S7A -> S7B, Catch A/B, sovereignty CI locks, and Round 3 hardening). |
+| `R2-K10` | Keep | Low | Fixed | Round 3: Updated all six core repo specialists (.stewardkit/specialists/{triage,code-review,systems-cli,backend,architect,researcher}/SKILL.md) to reflect the current CLI subcommand count with generated_at updated. |
+| `R2-K11` | Keep | Low | Fixed | Round 3: Removed verified zero-caller private wrapper helpers across internal/findings/hygiene.go, internal/skills/{presets,sync_metadata,validate}.go, and internal/sweepreceipt/workflow.go. |
+| `R2-FU1` | Keep | Follow-Up | Fixed | Round 3 (per owner approval for this release/next PR): Updated SECURITY.md to replace stale removed command references, align the installer asset allowlist, and document the 45-key local allowlist / 33 repo-locked keys. |
+| `R2-D1` | Dropped | — | Dropped | CHANGELOG.md:21-48 — Dropped: Out-of-bar historical unreleased entries from earlier commits already queued on release/next, superseded by top ## [Unreleased] block. (Dec 26, 2026, 6:40 PM CST) |
 
 ## Completed Branches
 

@@ -3578,7 +3578,7 @@ func evaluatePreToolUse(
 	var targetLimitExceeded bool
 	if isFileWrite {
 		writeTargets, patchLim, patchInvalid := extractFileWriteTargetsForTool(toolLower, input.ToolInput)
-		if dec := checkConfigAntiTamperTargets(writeTargets, resolvedRoot, effectiveCwd, tildeHome, cfg, event, opts); dec != nil {
+		if dec := checkConfigAntiTamperTargets(writeTargets, resolvedRoot, effectiveCwd, tildeHome, false, cfg, event, opts); dec != nil {
 			return dec, nil
 		}
 		if nonGitGlobal {
@@ -3632,7 +3632,7 @@ func evaluatePreToolUse(
 		}
 	}
 
-	if dec := checkConfigAntiTamperTargets(parsedShell.configTamperTargets, resolvedRoot, effectiveCwd, tildeHome, cfg, event, opts); dec != nil {
+	if dec := checkConfigAntiTamperTargets(parsedShell.configTamperTargets, resolvedRoot, effectiveCwd, tildeHome, parsedShell.hasChdir, cfg, event, opts); dec != nil {
 		return dec, nil
 	}
 	if dec := checkStewardkitInitAntiTamper(parsedShell.cmds, resolvedRoot, effectiveCwd, tildeHome, cfg, event, opts); dec != nil {

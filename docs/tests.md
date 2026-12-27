@@ -426,6 +426,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestEvaluateGuard_ObservedSpawnTelemetryEndToEndC5`: Verifies end-to-end observed spawn telemetry from `hooks guard` recording into `spawn_log.json` through `sweepreceipt.StampPass` cross-verification, rejecting mismatched stamped effort while accepting matching effort.
 - `TestEvaluateGuard_ArchitectSpecAdvisoryAndLeadSafeSpecCLI`: Verifies `hooks guard` permits external-state `stewardkit spec` commands for Lead and `architect` sessions under Hard Ban #1 and active freezes, rejects in-repo `--home` tampering, enforces conditional hard-blocking `architect_spec_missing` on `always` and multi-file/boundary `auto` coding spawns and Lead `send_message` dispatches (overridable via `allow-once --action architect-spec` or `all`), exempts worker replies and `auditor`, and keeps trivial single-file `auto` edits as non-blocking advisories.
 - `TestSliceR2B_ObservedSpawnsAllDomainsAndChainedEveryCommitPR`: Verifies observed subagent spawn telemetry records every permitted bound domain for downstream workflow task checks and that chained every-commit PR commands verify receipts for every distinct base ref.
+- `TestSliceR3B_BaseRefMessageUnboundAndHasChdir`: Verifies every-commit PR receipt checks reject self-referential base refs, `send_message` enforces fail-closed `SKILL.md` checks while unbound mutating specialist spawns (`testing`, `prompt-engineering`, `debugger`, `specialist-author`) stay gated under workflow locks, and config anti-tamper checks fail closed monotonically on directory changes.
 
 ### internal/hooks/guard_workflow_test.go
 
@@ -444,6 +445,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestSliceR2B_WorkflowStoreSymlinkAndCorruptStateK6`: Verifies pure-filesystem workflow reads and plan-confirmation stop-latch writes reject symlinked workflow directories or files and fail closed on corrupt workflow state payloads.
 - `TestSliceR2B_WorkflowDomainsRepoWritesAndConfirmLatchK7K8`: Verifies locked workflow phases block mutating repository commands and mutating or unbound coding spawns while allowing exempt-only writes and non-mutating roles, and enforces the plan-confirmation stop latch across chained commands, positional repository arguments, and directory changes.
 - `TestSliceR2B_GitRunFixVerifyModeSovereigntyU1`: Verifies native `commit-msg` fix-verification enforcement follows `workflow.fix_verify_mode` rather than hardcoded profile names.
+- `TestSliceR3B_PerCmdWritesDeliveryPrePushAndLockedS4`: Verifies opaque repo-writing `stewardkit` commands paired with exempt targets fail closed, locked `S4` enforces implementation lock, and delivery and pre-push gates maintain parity across `state_machine` and `sweep_gate` modes, non-exempt tree hashes, `post_loop` tasks, monotonic history validation, and zero-change exits.
 
 ### internal/hooks/harness_parity_test.go
 
@@ -753,6 +755,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestConfigDrivenModelOverrideSovereignty`: Verifies receipt verification and architect spawn provenance honor configured model floor enforcement and explicit user tier-map domain overrides.
 - `TestWorkflowRound2K3K4CatchBK6K9K11`: Verifies stale in-loop task resets with failed-task lock preservation, plan-confirmation relaxation and exact owner-confirm prompts across planning and architect-revision phases, default-branch initialization refusal, symlink and corrupt-state rejection, zero-write dry-run mutations, and pre-resolved git workflow reads.
 - `TestWorkflowRound2D1ToD5AndT1ToT6`: Verifies deterministic triage-to-architect escalation triggers, triage stamp architect-required propagation, failed in-loop task escalation, persisted spec revision seeding, required triage stamp gating, and fail-closed transition guards across the workflow statechart (including removal of the post-loop direct return edge).
+- `TestWorkflowRound3R2K1K2K3`: Verifies `MarkWorkflowSweptClean` mutates strictly from `S7` without demoting later phases, `MarkWorkflowTriageFindings` and `AdvanceBranchWorkflow` evaluate deterministic triggers in `S7A`, and workflow base-ref validation and live-git resolution fail closed on self-referential refs or git errors.
 
 ### internal/templates/templates_test.go
 

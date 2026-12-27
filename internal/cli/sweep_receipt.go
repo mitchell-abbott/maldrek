@@ -101,8 +101,11 @@ func (a *App) newSweepStampCommand() *cobra.Command {
 			}
 
 			if strings.EqualFold(strings.TrimSpace(passFlag), sweepreceipt.PassTriage) && findingsFlag > 0 && res.Mode != config.ModeExcluded {
-				wfCfg, _ := config.Load(cmd.Context(), repo, config.LoadOptions{HomeDir: homeDir})
-				_ = sweepreceipt.MarkWorkflowTriageFindings(
+				wfCfg, cfgErr := config.Load(cmd.Context(), repo, config.LoadOptions{HomeDir: homeDir})
+				if cfgErr != nil {
+					return a.emitError("sweep-stamp", cfgErr, common.asJSON)
+				}
+				if syncErr := sweepreceipt.MarkWorkflowTriageFindings(
 					cmd.Context(),
 					repo,
 					wfCfg,
@@ -113,7 +116,9 @@ func (a *App) newSweepStampCommand() *cobra.Command {
 					architectRequiredFlag,
 					config.ResolveOptions{HomeDir: homeDir},
 					nil,
-				)
+				); syncErr != nil {
+					return a.emitError("sweep-stamp", syncErr, common.asJSON)
+				}
 			}
 
 			if common.asJSON {
@@ -182,9 +187,12 @@ func (a *App) newSweepVerifyCommand() *cobra.Command {
 				return a.emitError("sweep-verify", err, common.asJSON)
 			}
 
-			if res.OK && !res.ZeroChangeExit && res.Mode != config.ModeExcluded {
-				wfCfg, _ := config.Load(cmd.Context(), repo, config.LoadOptions{HomeDir: homeDir})
-				_ = sweepreceipt.MarkWorkflowSweptClean(
+			if res.OK && !res.ZeroChangeExit && res.Mode != config.ModeExcluded && strings.TrimSpace(headFlag) == "" {
+				wfCfg, cfgErr := config.Load(cmd.Context(), repo, config.LoadOptions{HomeDir: homeDir})
+				if cfgErr != nil {
+					return a.emitError("sweep-verify", cfgErr, common.asJSON)
+				}
+				if syncErr := sweepreceipt.MarkWorkflowSweptClean(
 					cmd.Context(),
 					repo,
 					wfCfg,
@@ -193,7 +201,9 @@ func (a *App) newSweepVerifyCommand() *cobra.Command {
 					res.NonExemptTreeHash,
 					config.ResolveOptions{HomeDir: homeDir},
 					nil,
-				)
+				); syncErr != nil {
+					return a.emitError("sweep-verify", syncErr, common.asJSON)
+				}
 			}
 
 			if common.asJSON {

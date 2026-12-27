@@ -253,7 +253,7 @@ func resolveWorkflowLiveGit(
 		if errors.Is(hashErr, gitutil.ErrNotGitRepo) {
 			return headSHA, "", false, commitTS, hasCommit, nil
 		}
-		return headSHA, "", false, commitTS, hasCommit, nil
+		return headSHA, "", false, commitTS, hasCommit, hashErr
 	}
 	return resolvedHead, th, zce, commitTS, hasCommit, nil
 }
@@ -396,11 +396,14 @@ func InitBranchWorkflow(ctx context.Context, repoRoot string, opts InitWorkflowO
 		baseRef = strings.TrimSpace(cfg.Git.DefaultBranch)
 	}
 	if baseRef != "" {
-		if verr := gitutil.ValidateGitRef(baseRef); verr != nil {
-			return nil, wrapReceiptError(verr, "invalid base_ref: %s", prescreens.RedactSecretsInText(verr.Error()))
+		if verr := ValidateWorkflowBaseRef(baseRef, branch, opts.Platform); verr != nil {
+			return nil, verr
 		}
 	}
-	headSHA, treeHash, zeroChangeExit, _, _, _ := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, cfg, false)
+	headSHA, treeHash, zeroChangeExit, _, _, err := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, cfg, false)
+	if err != nil {
+		return nil, err
+	}
 
 	// D4: Seed LastSpecRevision from persisted branch Architect spec metadata.
 	var lastSpecRev int
@@ -762,6 +765,11 @@ func ReadBranchWorkflow(ctx context.Context, repoRoot string, opts WorkflowOptio
 	if baseRef == "" {
 		baseRef = state.BaseRef
 	}
+	if baseRef != "" {
+		if verr := ValidateWorkflowBaseRef(baseRef, branch, opts.Platform); verr != nil {
+			return nil, verr
+		}
+	}
 	var (
 		headSHA        string
 		treeHash       string
@@ -772,7 +780,11 @@ func ReadBranchWorkflow(ctx context.Context, repoRoot string, opts WorkflowOptio
 		treeHash = strings.TrimSpace(opts.PreResolvedLiveGit.NonExemptTreeHash)
 		zeroChangeExit = opts.PreResolvedLiveGit.ZeroChangeExit
 	} else {
-		headSHA, treeHash, zeroChangeExit, _, _, _ = resolveWorkflowLiveGit(ctx, storeRepo, baseRef, cfg, false)
+		var gitErr error
+		headSHA, treeHash, zeroChangeExit, _, _, gitErr = resolveWorkflowLiveGit(ctx, storeRepo, baseRef, cfg, false)
+		if gitErr != nil {
+			return nil, gitErr
+		}
 	}
 	drifted, driftReason := ReconcileBranchWorkflowState(state, headSHA, treeHash, zeroChangeExit, nowFn())
 	if drifted && reconcile && !opts.DryRun {
@@ -849,7 +861,15 @@ func AdvanceBranchWorkflow(ctx context.Context, repoRoot string, opts AdvanceWor
 	if baseRef == "" {
 		baseRef = peekState.BaseRef
 	}
-	headSHA, treeHash, zeroChangeExit, _, _, _ := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, cfg, false)
+	if baseRef != "" {
+		if verr := ValidateWorkflowBaseRef(baseRef, branch, opts.Platform); verr != nil {
+			return nil, verr
+		}
+	}
+	headSHA, treeHash, zeroChangeExit, _, hasCommit, gitErr := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, cfg, false)
+	if gitErr != nil {
+		return nil, gitErr
+	}
 	receiptEv := loadWorkflowArchitectTriggerEvidence(loc, treeHash)
 
 	var persistedSpecRev int
@@ -929,6 +949,7 @@ func AdvanceBranchWorkflow(ctx context.Context, repoRoot string, opts AdvanceWor
 			LiveHeadSHA:            headSHA,
 			LiveTreeHash:           treeHash,
 			LiveZeroChangeExit:     zeroChangeExit,
+			LiveHasCommit:          hasCommit,
 			LiveGitDrifted:         drifted,
 			ReceiptEvidence:        receiptEv,
 			FixVerifyChecked:       fixVerifyChecked,
@@ -941,7 +962,17 @@ func AdvanceBranchWorkflow(ctx context.Context, repoRoot string, opts AdvanceWor
 		if err := ValidateWorkflowTransition(state, toPhase, cfg, tctx); err != nil {
 			return drifted, driftReason, false, err
 		}
-		applyWorkflowTransition(state, toPhase, opts.Event, opts.Reason, headSHA, treeHash, zeroChangeExit, opts.ArchitectRequired, opts.ArchitectTriggerReason, persistedSpecRev, now, cfg)
+		archReq := opts.ArchitectRequired
+		archTrigReason := opts.ArchitectTriggerReason
+		if toPhase == WorkflowPhaseS7A {
+			if evalReq, evalReason := EvaluateDeterministicS7ATrigger(state, receiptEv, opts.Reason, opts.ArchitectRequired, cfg); evalReq {
+				archReq = true
+				if strings.TrimSpace(archTrigReason) == "" {
+					archTrigReason = evalReason
+				}
+			}
+		}
+		applyWorkflowTransition(state, toPhase, opts.Event, opts.Reason, headSHA, treeHash, zeroChangeExit, archReq, archTrigReason, persistedSpecRev, now, cfg)
 		return drifted, driftReason, false, nil
 	}
 
@@ -1163,7 +1194,15 @@ func RecordWorkflowTask(ctx context.Context, repoRoot string, opts RecordTaskOpt
 	if baseRef == "" {
 		baseRef = peekState.BaseRef
 	}
-	headSHA, treeHash, zeroChangeExit, commitTS, hasCommit, _ := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, cfg, needCommitTS)
+	if baseRef != "" {
+		if verr := ValidateWorkflowBaseRef(baseRef, branch, opts.Platform); verr != nil {
+			return nil, verr
+		}
+	}
+	headSHA, treeHash, zeroChangeExit, commitTS, hasCommit, gitErr := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, cfg, needCommitTS)
+	if gitErr != nil {
+		return nil, gitErr
+	}
 
 	applyRecord := func(state *BranchWorkflowState) (drifted bool, driftReason string, warnings []string, err error) {
 		idx := -1
@@ -1194,8 +1233,16 @@ func RecordWorkflowTask(ctx context.Context, repoRoot string, opts RecordTaskOpt
 			if state.CommitStatus != CommitStatusSweptClean && wf.SweepGate != "off" {
 				return drifted, driftReason, warnings, newWorkflowError(ErrCodeWorkflowNotSweptClean, "in_loop task %q requires commit_status=SWEPT_CLEAN (current: %s; Defense #6)", prescreens.RedactSecretsInText(task.ID), state.CommitStatus)
 			}
-			if hasCommit && state.BoundNonExemptTreeHash != "" && treeHash != "" && state.BoundNonExemptTreeHash != treeHash {
-				return drifted, driftReason, warnings, newWorkflowError(ErrCodeWorkflowNotSweptClean, "in_loop task %q tree hash %s does not match live tree hash %s (Defense #5/#6)", prescreens.RedactSecretsInText(task.ID), shortHash(state.BoundNonExemptTreeHash), shortHash(treeHash))
+			if hasCommit {
+				if strings.TrimSpace(treeHash) == "" {
+					return drifted, driftReason, warnings, newWorkflowError(ErrCodeWorkflowNotSweptClean, "in_loop task %q requires non-empty live tree hash (Defense #5/#6)", prescreens.RedactSecretsInText(task.ID))
+				}
+				if wf.SweepGate != "off" && strings.TrimSpace(state.BoundNonExemptTreeHash) == "" {
+					return drifted, driftReason, warnings, newWorkflowError(ErrCodeWorkflowNotSweptClean, "in_loop task %q requires non-empty bound non-exempt tree hash (Defense #5/#6)", prescreens.RedactSecretsInText(task.ID))
+				}
+				if state.BoundNonExemptTreeHash != "" && state.BoundNonExemptTreeHash != treeHash {
+					return drifted, driftReason, warnings, newWorkflowError(ErrCodeWorkflowNotSweptClean, "in_loop task %q tree hash %s does not match live tree hash %s (Defense #5/#6)", prescreens.RedactSecretsInText(task.ID), shortHash(state.BoundNonExemptTreeHash), shortHash(treeHash))
+				}
 			}
 			if task.Domain != "" && status == TaskStatusClean {
 				if agentID == "" && strings.ToLower(strings.TrimSpace(cfg.OrchestrationMode)) != "single-agent" {
@@ -1695,9 +1742,9 @@ func MarkWorkflowSweptClean(
 		return err
 	}
 	fileName := branchKey + ".json"
-	_, found, readErr := readWorkflowInOpenRoot(wfRoot, fileName, filepath.Join(wfAbs, fileName))
+	peekState, found, readErr := readWorkflowInOpenRoot(wfRoot, fileName, filepath.Join(wfAbs, fileName))
 	_ = wfRoot.Close()
-	if readErr != nil || !found {
+	if readErr != nil || !found || peekState.Phase != WorkflowPhaseS7 {
 		return readErr
 	}
 	if nowFn == nil {
@@ -1714,6 +1761,9 @@ func MarkWorkflowSweptClean(
 	if err != nil || !found {
 		return err
 	}
+	if state.Phase != WorkflowPhaseS7 {
+		return nil
+	}
 	now := nowFn().UTC()
 	state.CommitStatus = CommitStatusSweptClean
 	state.BoundHeadSHA = headSHA
@@ -1722,18 +1772,14 @@ func MarkWorkflowSweptClean(
 	state.ImplementationLocked = true
 
 	target := WorkflowPhaseS8
-	if allInLoopTasksCleanForTree(state.Tasks, treeHash) {
+	if allInLoopTasksCleanForTree(state.Tasks, treeHash, true) {
 		if hasPendingSlotTasks(state.Tasks, TaskSlotPostLoop) {
 			target = WorkflowPhaseS9
 		} else {
 			target = WorkflowPhaseS10
 		}
 	}
-	if state.Phase == WorkflowPhaseS7 {
-		applyWorkflowTransition(state, target, "sweep_verify_ok", "sweep-verify cleared cleanly", headSHA, treeHash, false, false, "", 0, now, cfg)
-	} else {
-		appendWorkflowHistory(state, state.Phase, state.Phase, "sweep_verify_ok", "sweep-verify cleared cleanly", headSHA, treeHash, now)
-	}
+	applyWorkflowTransition(state, target, "sweep_verify_ok", "sweep-verify cleared cleanly", headSHA, treeHash, false, false, "", 0, now, cfg)
 	return writeWorkflowInRoot(resolvedBase, loc, fileName, state)
 }
 
@@ -1777,9 +1823,9 @@ func MarkWorkflowTriageFindings(
 		return err
 	}
 	fileName := branchKey + ".json"
-	_, found, readErr := readWorkflowInOpenRoot(wfRoot, fileName, filepath.Join(wfAbs, fileName))
+	peekState, found, readErr := readWorkflowInOpenRoot(wfRoot, fileName, filepath.Join(wfAbs, fileName))
 	_ = wfRoot.Close()
-	if readErr != nil || !found {
+	if readErr != nil || !found || (peekState.Phase != WorkflowPhaseS7 && peekState.Phase != WorkflowPhaseS7A) {
 		return readErr
 	}
 	ev := loadWorkflowArchitectTriggerEvidence(loc, treeHash)
@@ -1804,8 +1850,9 @@ func MarkWorkflowTriageFindings(
 	if err != nil || !found {
 		return err
 	}
-	if state.Phase == WorkflowPhaseS7 {
-		reason := fmt.Sprintf("triage recorded %d finding(s)", findings)
+	reason := fmt.Sprintf("triage recorded %d finding(s)", findings)
+	switch state.Phase {
+	case WorkflowPhaseS7:
 		req, trigReason := EvaluateDeterministicS7ATrigger(state, ev, reason, architectRequired, cfg)
 		applyWorkflowTransition(
 			state,
@@ -1822,6 +1869,21 @@ func MarkWorkflowTriageFindings(
 			cfg,
 		)
 		return writeWorkflowInRoot(resolvedBase, loc, fileName, state)
+	case WorkflowPhaseS7A:
+		req, trigReason := EvaluateDeterministicS7ATrigger(state, ev, reason, architectRequired, cfg)
+		if !req {
+			return nil
+		}
+		newlyTriggered := !state.ArchitectRequired
+		if newlyTriggered || (strings.TrimSpace(state.ArchitectTriggerReason) == "" && strings.TrimSpace(trigReason) != "") {
+			state.ArchitectRequired = true
+			if strings.TrimSpace(trigReason) != "" && (newlyTriggered || strings.TrimSpace(state.ArchitectTriggerReason) == "") {
+				state.ArchitectTriggerReason = truncateUTF8Runes(sanitizeSpecInline(trigReason), maxWorkflowReasonRunes)
+			}
+			appendWorkflowHistory(state, WorkflowPhaseS7A, WorkflowPhaseS7A, "triage_findings", reason, headSHA, treeHash, nowFn().UTC())
+			return writeWorkflowInRoot(resolvedBase, loc, fileName, state)
+		}
+		return nil
 	}
 	return nil
 }
