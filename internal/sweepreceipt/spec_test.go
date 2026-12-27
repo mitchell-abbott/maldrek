@@ -2557,3 +2557,127 @@ func TestMultiHarnessSpecIsolationAndProvenanceHardening(t *testing.T) {
 		}
 	})
 }
+
+func TestExtractLabeledSectionValueOrderedAndATXSubheadings(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name      string
+		body      string
+		wantVal   string
+		wantFound bool
+	}{
+		{
+			name:      "ordered_list_dot_and_paren_subitems",
+			body:      "Open Decisions / Unvetted Dependencies:\n1. none\n2) Adopt vetted dep X\n",
+			wantVal:   "Adopt vetted dep X",
+			wantFound: true,
+		},
+		{
+			name:      "ordered_list_label_with_nested_items",
+			body:      "1. **Open Decisions / Unvetted Dependencies:**\n   1) First item\n   2. Second item\n2. Sibling item\n",
+			wantVal:   "First item; Second item",
+			wantFound: true,
+		},
+		{
+			name:      "atx_subheading_with_list_and_following_heading_stop",
+			body:      "### Open Decisions / Unvetted Dependencies\n\n- None\n\n## Next Section\n- Unrelated bullet\n",
+			wantVal:   "None",
+			wantFound: true,
+		},
+		{
+			name:      "atx_subheading_inline_value",
+			body:      "#### Open Decisions / Unvetted Dependencies: Need owner sign-off\n",
+			wantVal:   "Need owner sign-off",
+			wantFound: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, found := extractLabeledSectionValue(tc.body, "open decisions / unvetted dependencies")
+			if found != tc.wantFound || got != tc.wantVal {
+				t.Fatalf("extractLabeledSectionValue = (%q, %v), want (%q, %v)", got, found, tc.wantVal, tc.wantFound)
+			}
+		})
+	}
+}
+
+func TestArchitectProvenanceInheritAllowedWhenNotEnforcedOrModelFlagsNotRequired(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	baseTS := time.Now().UTC().Add(-time.Second)
+
+	cases := []struct {
+		name    string
+		mutate  func(cfg *config.Config)
+		wantErr bool
+	}{
+		{
+			name: "enforce_with_explicit_model_required_rejects_inherit",
+			mutate: func(cfg *config.Config) {
+				cfg.Specialists.ModelFloorEnforcement = "enforce"
+				cfg.Specialists.RequireExplicitModel = "always"
+				cfg.Specialists.ModelRouting = "recommended"
+			},
+			wantErr: true,
+		},
+		{
+			name: "enforce_with_model_routing_inherit_allows_empty_model",
+			mutate: func(cfg *config.Config) {
+				cfg.Specialists.ModelFloorEnforcement = "enforce"
+				cfg.Specialists.RequireExplicitModel = "always"
+				cfg.Specialists.ModelRouting = "inherit"
+			},
+			wantErr: false,
+		},
+		{
+			name: "enforce_with_require_explicit_model_off_allows_inherit",
+			mutate: func(cfg *config.Config) {
+				cfg.Specialists.ModelFloorEnforcement = "enforce"
+				cfg.Specialists.RequireExplicitModel = "off"
+				cfg.Specialists.ModelRouting = "recommended"
+			},
+			wantErr: false,
+		},
+		{
+			name: "warn_mode_allows_inherit_without_resolved_tier",
+			mutate: func(cfg *config.Config) {
+				cfg.Specialists.ModelFloorEnforcement = "warn"
+				cfg.Specialists.RequireExplicitModel = "always"
+				cfg.Specialists.ModelRouting = "recommended"
+			},
+			wantErr: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			repo, home, cfg := initTestRepo(t, "strict", "subagents")
+			cfg.Specialists.ArchitectProvenance = "enforce"
+			tc.mutate(cfg)
+			resolveOpts := config.ResolveOptions{HomeDir: home}
+			if err := RecordObservedSpawns(repo, config.ModeProject, []ObservedSpawnEntry{
+				{
+					Timestamp: baseTS.Format(time.RFC3339Nano),
+					Domain:    "architect",
+					Model:     "inherit",
+					Harness:   "claude",
+				},
+			}, resolveOpts); err != nil {
+				t.Fatal(err)
+			}
+			loc, _, err := resolveStoreLocationForMode(repo, config.ModeProject, resolveOpts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = verifyArchitectSpawnProvenance(ctx, repo, loc, cfg, nil, SaveSpecOptions{
+				Harness:     "claude",
+				ResolveOpts: resolveOpts,
+			})
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("verifyArchitectSpawnProvenance err = %v, wantErr=%v", err, tc.wantErr)
+			}
+		})
+	}
+}

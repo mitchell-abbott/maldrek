@@ -1188,9 +1188,11 @@ func ReconcileBranchWorkflowState(state *BranchWorkflowState, headSHA, treeHash 
 	cleanTree := strings.TrimSpace(treeHash)
 
 	if state.CommitStatus == CommitStatusSweptClean || state.CommitStatus == CommitStatusDeliverable || state.CommitStatus == CommitStatusDelivered {
+		isSameHeadZeroChange := cleanHead != "" && cleanHead == state.BoundHeadSHA && zeroChangeExit &&
+			(state.CommitStatus == CommitStatusDelivered || (state.Phase == WorkflowPhaseS10 && state.CommitStatus == CommitStatusDeliverable))
 		treeDrifted := state.BoundNonExemptTreeHash != "" && cleanTree != "" && cleanTree != state.BoundNonExemptTreeHash
 		zeroDrifted := state.BoundNonExemptTreeHash != "" && state.BoundZeroChangeExit != zeroChangeExit
-		if treeDrifted || zeroDrifted {
+		if (treeDrifted || zeroDrifted) && !isSameHeadZeroChange {
 			reason := fmt.Sprintf(
 				"live non-exempt tree hash drifted (%s -> %s); demoting %s to %s and resetting in_loop/post_loop tasks",
 				shortHash(state.BoundNonExemptTreeHash),
@@ -1333,6 +1335,9 @@ func nextRequiredStepForState(state *BranchWorkflowState, cfg *config.Config) st
 		return "Run 'stewardkit workflow init --mode detailed|discovery' on a feature branch."
 	}
 	wf := cfg.EffectiveWorkflow()
+	if wf.StateMachine == "off" {
+		return "Workflow state machine is disabled (workflow.state_machine = off)."
+	}
 	archHandoff := cfg.EffectiveArchitectHandoff()
 	switch state.Phase {
 	case WorkflowPhaseS0:
@@ -1372,8 +1377,14 @@ func nextRequiredStepForState(state *BranchWorkflowState, cfg *config.Config) st
 		}
 		return "Run 'stewardkit workflow advance --to S4' to begin implementation."
 	case WorkflowPhaseS3:
-		if state.PlanConfirmPending && wf.PlanConfirmation != "off" && state.LastSpecRevision > 0 {
-			return fmt.Sprintf("Present Architect spec v%d to owner and run 'stewardkit workflow confirm --owner-approved', then 'stewardkit workflow advance --to S4'.", state.LastSpecRevision)
+		if state.LastSpecRevision > 0 {
+			if state.PlanConfirmPending && wf.PlanConfirmation != "off" {
+				return fmt.Sprintf("Present Architect spec v%d to owner and run 'stewardkit workflow confirm --owner-approved', then 'stewardkit workflow advance --to S4'.", state.LastSpecRevision)
+			}
+			return fmt.Sprintf("Architect spec v%d is saved; run 'stewardkit workflow advance --to S4' to begin implementation.", state.LastSpecRevision)
+		}
+		if archHandoff == "always" {
+			return "Save Architect spec via 'stewardkit spec save'."
 		}
 		return "Save Architect spec via 'stewardkit spec save' (or advance to S4 if exempt)."
 	case WorkflowPhaseS4:
@@ -1822,7 +1833,11 @@ func ValidateWorkflowTransition(
 		if state.CommitStatus != CommitStatusDeliverable {
 			return newWorkflowError(ErrCodeWorkflowNotSweptClean, "S10 -> S10 (delivered) requires commit_status=DELIVERABLE (current: %s)", state.CommitStatus)
 		}
-		if !allInLoopTasksCleanForTree(state.Tasks, tctx.LiveTreeHash, tctx.LiveHasCommit) {
+		expectedTreeHash := tctx.LiveTreeHash
+		if tctx.LiveZeroChangeExit && strings.TrimSpace(tctx.LiveHeadSHA) == strings.TrimSpace(state.BoundHeadSHA) && state.BoundNonExemptTreeHash != "" {
+			expectedTreeHash = state.BoundNonExemptTreeHash
+		}
+		if !allInLoopTasksCleanForTree(state.Tasks, expectedTreeHash, tctx.LiveHasCommit) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S10 -> S10 (delivered) requires all in_loop tasks to be clean for the live tree hash")
 		}
 		if !allSlotTasksClean(state.Tasks, TaskSlotPostLoop) {
@@ -1837,6 +1852,16 @@ func ValidateWorkflowTransition(
 		}
 	}
 	return nil
+}
+
+func latestS7BOrigin(history []WorkflowTransitionEntry) string {
+	for i := len(history) - 1; i >= 0; i-- {
+		h := history[i]
+		if h.To == WorkflowPhaseS7B && h.From != WorkflowPhaseS7B {
+			return h.From
+		}
+	}
+	return ""
 }
 
 func applyWorkflowTransition(
@@ -1867,7 +1892,7 @@ func applyWorkflowTransition(
 		if wf.PlanConfirmation == "off" || from == WorkflowPhaseS1 || from == WorkflowPhaseS2 || from == WorkflowPhaseS3 || from == WorkflowPhaseS7B {
 			state.PlanConfirmPending = false
 		}
-		if from == WorkflowPhaseS7A || from == WorkflowPhaseS7B {
+		if from == WorkflowPhaseS7A || (from == WorkflowPhaseS7B && latestS7BOrigin(state.History) == WorkflowPhaseS7A) {
 			if state.Round < 1 {
 				state.Round = 1
 			}

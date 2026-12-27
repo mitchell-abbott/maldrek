@@ -7,7 +7,7 @@ recommended_model_tier: lightweight
 recommended_effort: low
 stewardkit_version: "2.0.0"
 stack_manifest_hash: "db0107f812d1bebbdc6692b53c5dbbf814d3a39b0cab8537ca736415e2c906c5"
-rules_hash: "bdacc4266c78ab9d2ed2920f098e211ff98813fb86a3c0562d983ec6165c012c"
+rules_hash: "e5df366113548fcc4e4674b302f71142d8a87b82e07757f4148613464f7c75f8"
 generated_at: "2026-12-27T19:01:00Z"
 promoted_from: "cache:6b6f47094b338803/git-workflow"
 promoted_at: "2026-12-16T01:46:39Z"

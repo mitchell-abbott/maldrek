@@ -2519,3 +2519,53 @@ flagship = ["ag-flagship"]
 		t.Errorf("security-audit missing from discoverSkillsWithConfig(antigravity+claude)")
 	}
 }
+
+func TestListBlueprintsHonorsEnvHarnessFilter(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	home := t.TempDir()
+	repo, _, _ := setupStage4GoRepoFixture(t, string(TailoredStorageCache))
+	localCfg := `
+[stewardkit.specialists.tier_map.claude]
+standard = ["claude-sonnet-4-6 (medium)"]
+flagship = ["claude-opus-4-6 (high)"]
+domains = { security-audit = ["claude-sonnet-4-6 (medium)"] }
+
+[stewardkit.specialists.tier_map.antigravity]
+standard = ["Gemini Helium (Medium)"]
+flagship = ["Gemini Neon (High)"]
+`
+	if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte(localCfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	findSec := func(harnesses []string, env map[string]string) (string, error) {
+		res, lerr := ListBlueprints(ctx, ListBlueprintsOptions{
+			RepoRoot:  repo,
+			HomeDir:   home,
+			Env:       env,
+			Harnesses: harnesses,
+		})
+		if lerr != nil {
+			return "", lerr
+		}
+		for _, e := range res.Blueprints {
+			if e.Domain == "security-audit" {
+				return e.MinModelTier, nil
+			}
+		}
+		t.Fatalf("security-audit missing")
+		return "", nil
+	}
+	if got, err := findSec(nil, map[string]string{"STEWARDKIT_HARNESS": "antigravity"}); err != nil || got != "flagship" {
+		t.Errorf("ListBlueprints(STEWARDKIT_HARNESS=antigravity) = (%q, %v), want (flagship, nil)", got, err)
+	}
+	if got, err := findSec(nil, map[string]string{"STEWARDKIT_HARNESS": "claude"}); err != nil || got != "standard" {
+		t.Errorf("ListBlueprints(STEWARDKIT_HARNESS=claude) = (%q, %v), want (standard, nil)", got, err)
+	}
+	if got, err := findSec([]string{"antigravity"}, map[string]string{"STEWARDKIT_HARNESS": "claude"}); err != nil || got != "flagship" {
+		t.Errorf("ListBlueprints(explicit antigravity over env claude) = (%q, %v), want (flagship, nil)", got, err)
+	}
+	if _, err := findSec(nil, map[string]string{"STEWARDKIT_HARNESS": "unknown-harness"}); err == nil {
+		t.Errorf("ListBlueprints(invalid STEWARDKIT_HARNESS) should fail closed")
+	}
+}

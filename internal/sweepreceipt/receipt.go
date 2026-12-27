@@ -138,12 +138,15 @@ func resolveActiveHarnessScope(observedHarness string, env map[string]string) st
 	return ""
 }
 
-func resolvePassHarness(pass, treeHash string, recCreatedAt time.Time, entries []ObservedSpawnEntry, env map[string]string) string {
-	var obsHarness string
-	if obs, ok := findMatchingObservedSpawn(pass, treeHash, recCreatedAt, entries); ok {
-		obsHarness = obs.Harness
+func resolvePassHarness(pass, treeHash string, recCreatedAt, refTime time.Time, useFallbackWindow bool, entries []ObservedSpawnEntry, env map[string]string) string {
+	explicitHarness := resolveActiveHarnessScope("", env)
+	if explicitHarness != "" {
+		return explicitHarness
 	}
-	return resolveActiveHarnessScope(obsHarness, env)
+	if obs, ok := findMatchingObservedSpawn(pass, treeHash, recCreatedAt, refTime, useFallbackWindow, "", entries); ok {
+		return resolveActiveHarnessScope(obs.Harness, env)
+	}
+	return ""
 }
 
 func requiresModelFlags(cfg *config.Config, harness string) (require bool, hasTierMap bool, reqMode string) {
@@ -165,7 +168,7 @@ func requiresModelFlags(cfg *config.Config, harness string) (require bool, hasTi
 			}
 		}
 	}
-	if modelRouting == "inherit" || reqMode == "off" {
+	if (cfg != nil && strings.EqualFold(strings.TrimSpace(cfg.OrchestrationMode), "single-agent")) || modelRouting == "inherit" || reqMode == "off" {
 		return false, hasTierMap, reqMode
 	}
 	require = reqMode == "always" || (reqMode == "with_tier_map" && hasTierMap)
@@ -712,7 +715,10 @@ func StampPass(ctx context.Context, repoRoot string, opts StampOptions) (*StampR
 	if err != nil {
 		return nil, err
 	}
-	passHarness := resolvePassHarness(pass, treeHash, recCreatedAt, observedSpawns, opts.Env)
+	now := time.Now().UTC()
+	nowStr := now.Format(time.RFC3339)
+	useFallbackWindow := pass == PassFixVerify || (rec != nil && len(rec.RequiredReviewPasses) == 0)
+	passHarness := resolvePassHarness(pass, treeHash, recCreatedAt, now, useFallbackWindow, observedSpawns, opts.Env)
 	stampCandidate := PassStamp{
 		Pass:           pass,
 		ModelTier:      modelTier,
@@ -722,11 +728,10 @@ func StampPass(ctx context.Context, repoRoot string, opts StampOptions) (*StampR
 	if floorIssues, _ := evaluateStampModelFloor(pass, stampCandidate, passHarness, cfg); len(floorIssues) > 0 {
 		return nil, newReceiptError("%s", strings.Join(floorIssues, "; "))
 	}
-	if spawnIssues := evaluateObservedSpawnMatch(pass, stampCandidate, treeHash, recCreatedAt, observedSpawns, opts.Env, cfg); len(spawnIssues) > 0 {
+	if spawnIssues := evaluateObservedSpawnMatch(pass, stampCandidate, treeHash, recCreatedAt, now, useFallbackWindow, observedSpawns, opts.Env, cfg); len(spawnIssues) > 0 {
 		return nil, newReceiptError("%s", strings.Join(spawnIssues, "; "))
 	}
 
-	nowStr := time.Now().UTC().Format(time.RFC3339)
 	if !found {
 		if opts.PreCommit && pass == PassFixVerify {
 			rec = &SweepReceipt{
@@ -813,7 +818,14 @@ func StampPass(ctx context.Context, repoRoot string, opts StampOptions) (*StampR
 	reqSet := make(map[string]bool, len(rec.RequiredReviewPasses))
 	for _, reqPass := range rec.RequiredReviewPasses {
 		reqSet[reqPass] = true
-		reqHarness := resolvePassHarness(reqPass, treeHash, recCreatedAt, observedSpawns, opts.Env)
+		reqRefTime := now
+		if st, ok := stampsByPass[reqPass]; ok {
+			if ts, okTS := parseObservedSpawnTimestamp(st.StampedAt); okTS {
+				reqRefTime = ts
+			}
+		}
+		reqUseFallback := reqPass == PassFixVerify || len(rec.RequiredReviewPasses) == 0
+		reqHarness := resolvePassHarness(reqPass, treeHash, recCreatedAt, reqRefTime, reqUseFallback, observedSpawns, opts.Env)
 		if st, ok := stampsByPass[reqPass]; ok && stampIsClean(st, reqHarness, cfg) {
 			completed = append(completed, reqPass)
 		} else {
@@ -1025,7 +1037,12 @@ func VerifyReceipt(ctx context.Context, repoRoot string, opts VerifyOptions) (*V
 			failedSet[reqPass] = true
 			issues = append(issues, skillIssue)
 		}
-		passHarness := resolvePassHarness(reqPass, treeHash, recCreated, observedSpawns, opts.Env)
+		refTime := time.Now().UTC()
+		if ts, okTS := parseObservedSpawnTimestamp(st.StampedAt); okTS {
+			refTime = ts
+		}
+		useFallbackWindow := reqPass == PassFixVerify || (rec != nil && len(rec.RequiredReviewPasses) == 0)
+		passHarness := resolvePassHarness(reqPass, treeHash, recCreated, refTime, useFallbackWindow, observedSpawns, opts.Env)
 		floorIssues, floorWarnings := evaluateStampModelFloor(reqPass, st, passHarness, cfg)
 		if len(floorIssues) > 0 {
 			failedSet[reqPass] = true
@@ -1034,7 +1051,7 @@ func VerifyReceipt(ctx context.Context, repoRoot string, opts VerifyOptions) (*V
 		if len(floorWarnings) > 0 {
 			warnings = append(warnings, floorWarnings...)
 		}
-		if spawnIssues := evaluateObservedSpawnMatch(reqPass, st, treeHash, recCreated, observedSpawns, opts.Env, cfg); len(spawnIssues) > 0 {
+		if spawnIssues := evaluateObservedSpawnMatch(reqPass, st, treeHash, recCreated, refTime, useFallbackWindow, observedSpawns, opts.Env, cfg); len(spawnIssues) > 0 {
 			failedSet[reqPass] = true
 			issues = append(issues, spawnIssues...)
 		}
@@ -1052,7 +1069,12 @@ func VerifyReceipt(ctx context.Context, repoRoot string, opts VerifyOptions) (*V
 		if !ok {
 			continue
 		}
-		passHarness := resolvePassHarness(passName, treeHash, recCreated, observedSpawns, opts.Env)
+		refTime := time.Now().UTC()
+		if ts, okTS := parseObservedSpawnTimestamp(st.StampedAt); okTS {
+			refTime = ts
+		}
+		useFallbackWindow := passName == PassFixVerify || (rec != nil && len(rec.RequiredReviewPasses) == 0)
+		passHarness := resolvePassHarness(passName, treeHash, recCreated, refTime, useFallbackWindow, observedSpawns, opts.Env)
 		floorIssues, floorWarnings := evaluateStampModelFloor(passName, st, passHarness, cfg)
 		if len(floorIssues) > 0 {
 			failedSet[passName] = true
@@ -1061,7 +1083,7 @@ func VerifyReceipt(ctx context.Context, repoRoot string, opts VerifyOptions) (*V
 		if len(floorWarnings) > 0 {
 			warnings = append(warnings, floorWarnings...)
 		}
-		if spawnIssues := evaluateObservedSpawnMatch(passName, st, treeHash, recCreated, observedSpawns, opts.Env, cfg); len(spawnIssues) > 0 {
+		if spawnIssues := evaluateObservedSpawnMatch(passName, st, treeHash, recCreated, refTime, useFallbackWindow, observedSpawns, opts.Env, cfg); len(spawnIssues) > 0 {
 			failedSet[passName] = true
 			issues = append(issues, spawnIssues...)
 		}
@@ -1225,8 +1247,13 @@ func VerifyPreCommitFixVerify(ctx context.Context, repoRoot string, opts VerifyO
 		return false, "", err
 	}
 	recCreated := receiptCreatedAt(rec)
-	fixHarness := resolvePassHarness(PassFixVerify, treeHash, recCreated, observedSpawns, opts.Env)
-	if spawnIssues := evaluateObservedSpawnMatch(PassFixVerify, latestStamp, treeHash, recCreated, observedSpawns, opts.Env, cfg); len(spawnIssues) > 0 {
+	refTime := time.Now().UTC()
+	if ts, okTS := parseObservedSpawnTimestamp(latestStamp.StampedAt); okTS {
+		refTime = ts
+	}
+	useFallbackWindow := true
+	fixHarness := resolvePassHarness(PassFixVerify, treeHash, recCreated, refTime, useFallbackWindow, observedSpawns, opts.Env)
+	if spawnIssues := evaluateObservedSpawnMatch(PassFixVerify, latestStamp, treeHash, recCreated, refTime, useFallbackWindow, observedSpawns, opts.Env, cfg); len(spawnIssues) > 0 {
 		return false, strings.Join(spawnIssues, "; "), nil
 	}
 
@@ -1540,6 +1567,7 @@ func LoadObservedSpawns(repoRoot, mode string, opts ...config.ResolveOptions) ([
 }
 
 const observedSpawnFallbackWindow = 15 * time.Minute
+const observedSpawnFutureDriftTolerance = time.Minute
 
 func parseObservedSpawnTimestamp(raw string) (time.Time, bool) {
 	trimmed := strings.TrimSpace(raw)
@@ -1570,18 +1598,21 @@ func receiptCreatedAt(rec *SweepReceipt) time.Time {
 	return time.Time{}
 }
 
-func observedSpawnFallbackEligible(entry ObservedSpawnEntry, recCreatedAt, now time.Time) bool {
+func observedSpawnFallbackEligible(entry ObservedSpawnEntry, recCreatedAt, refTime time.Time, useFallbackWindow bool) bool {
 	ts, ok := parseObservedSpawnTimestamp(entry.Timestamp)
 	if !ok {
 		return false
 	}
-	if !recCreatedAt.IsZero() {
-		return !ts.Before(recCreatedAt)
+	if refTime.IsZero() {
+		refTime = time.Now().UTC()
 	}
-	if now.IsZero() {
-		now = time.Now().UTC()
+	if useFallbackWindow || recCreatedAt.IsZero() {
+		if ts.After(refTime.Add(observedSpawnFutureDriftTolerance)) {
+			return false
+		}
+		return refTime.Sub(ts) <= observedSpawnFallbackWindow
 	}
-	return now.Sub(ts) <= observedSpawnFallbackWindow
+	return !ts.Before(recCreatedAt)
 }
 
 func observedSpawnMatchesPass(entry ObservedSpawnEntry, pass string) bool {
@@ -1592,26 +1623,41 @@ func observedSpawnMatchesPass(entry ObservedSpawnEntry, pass string) bool {
 	return dom == pass || dom == passFloorDomain(pass)
 }
 
-func findMatchingObservedSpawn(pass, treeHash string, recCreatedAt time.Time, entries []ObservedSpawnEntry) (ObservedSpawnEntry, bool) {
+func observedSpawnMatchesHarness(entry ObservedSpawnEntry, activeHarness string) bool {
+	if activeHarness == "" {
+		return true
+	}
+	normEntryHarness := strings.ToLower(strings.TrimSpace(entry.Harness))
+	return normEntryHarness == "" || normEntryHarness == activeHarness
+}
+
+func findMatchingObservedSpawn(pass, treeHash string, recCreatedAt, refTime time.Time, useFallbackWindow bool, activeHarness string, entries []ObservedSpawnEntry) (ObservedSpawnEntry, bool) {
 	if len(entries) == 0 {
 		return ObservedSpawnEntry{}, false
 	}
+	normHarness := strings.ToLower(strings.TrimSpace(activeHarness))
 	// Pre-commit fix-verify has no frozen tree hash; require TreeHash == "" so
 	// Round 1 frozen triage entries never cross-contaminate Round 2 fix-verify.
 	if pass != PassFixVerify && treeHash != "" {
 		for i := len(entries) - 1; i >= 0; i-- {
-			if strings.TrimSpace(entries[i].TreeHash) == treeHash && observedSpawnMatchesPass(entries[i], pass) {
+			if strings.TrimSpace(entries[i].TreeHash) == treeHash &&
+				observedSpawnMatchesPass(entries[i], pass) &&
+				observedSpawnMatchesHarness(entries[i], normHarness) {
 				return entries[i], true
 			}
 		}
 	}
 	// Fallback: newest active-sweep entry with empty TreeHash within the receipt
-	// lifetime (not older than recCreatedAt, or within 15m when recCreatedAt is zero).
-	now := time.Now().UTC()
+	// lifetime (or within observedSpawnFallbackWindow relative to refTime when
+	// unfrozen, forbidding >1m future drift).
+	if refTime.IsZero() {
+		refTime = time.Now().UTC()
+	}
 	for i := len(entries) - 1; i >= 0; i-- {
 		if strings.TrimSpace(entries[i].TreeHash) == "" &&
 			observedSpawnMatchesPass(entries[i], pass) &&
-			observedSpawnFallbackEligible(entries[i], recCreatedAt, now) {
+			observedSpawnMatchesHarness(entries[i], normHarness) &&
+			observedSpawnFallbackEligible(entries[i], recCreatedAt, refTime, useFallbackWindow) {
 			return entries[i], true
 		}
 	}
@@ -1683,12 +1729,13 @@ func observedModelMatchesConfiguredTier(model, harness, obsTier, stampTier, pass
 	return false
 }
 
-func evaluateObservedSpawnMatch(pass string, st PassStamp, treeHash string, recCreatedAt time.Time, entries []ObservedSpawnEntry, env map[string]string, cfg *config.Config) []string {
+func evaluateObservedSpawnMatch(pass string, st PassStamp, treeHash string, recCreatedAt, refTime time.Time, useFallbackWindow bool, entries []ObservedSpawnEntry, env map[string]string, cfg *config.Config) []string {
 	if cfg != nil && (strings.EqualFold(strings.TrimSpace(cfg.OrchestrationMode), "single-agent") ||
 		strings.EqualFold(strings.TrimSpace(cfg.Specialists.ModelRouting), "inherit")) {
 		return nil
 	}
-	obs, ok := findMatchingObservedSpawn(pass, treeHash, recCreatedAt, entries)
+	explicitHarness := resolveActiveHarnessScope("", env)
+	obs, ok := findMatchingObservedSpawn(pass, treeHash, recCreatedAt, refTime, useFallbackWindow, explicitHarness, entries)
 	if !ok {
 		return nil
 	}
@@ -1701,7 +1748,10 @@ func evaluateObservedSpawnMatch(pass string, st PassStamp, treeHash string, recC
 	stampTier := strings.ToLower(strings.TrimSpace(st.ModelTier))
 	stampEffort := strings.ToLower(strings.TrimSpace(st.Effort))
 
-	obsHarness := resolveActiveHarnessScope(obs.Harness, env)
+	obsHarness := explicitHarness
+	if obsHarness == "" {
+		obsHarness = resolveActiveHarnessScope(obs.Harness, env)
+	}
 	effFloor := skills.ResolveEffectiveDomainFloor(passFloorDomain(pass), obsHarness, cfg)
 	minTier, minEffort := effFloor.EffectiveMinTier, effFloor.EffectiveMinEffort
 	if effFloor.EnforcementMode == "off" {

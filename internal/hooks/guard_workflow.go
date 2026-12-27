@@ -654,7 +654,13 @@ func evaluateWorkflowStateWithLoaded(
 			)
 		}
 	case sweepreceipt.WorkflowPhaseS6:
-		// Checkpoint commit phase allows staging/committing; generic ImplementationLocked below blocks coding.
+		// Checkpoint commit phase allows staging/committing; coding is explicitly blocked.
+		if isCodingAction {
+			return blockOrWarn(
+				sweepreceipt.ErrCodeWorkflowImplLocked,
+				fmt.Sprintf("branch %q is in S6 (CHECKPOINT_COMMIT); coding edits/spawns are forbidden — reopen via S7A -> S4 if fixes are needed", safeBranch),
+			)
+		}
 	case sweepreceipt.WorkflowPhaseS7, sweepreceipt.WorkflowPhaseS8, sweepreceipt.WorkflowPhaseS8B:
 		if isCodingAction {
 			return blockOrWarn(
@@ -688,8 +694,9 @@ func evaluateWorkflowStateWithLoaded(
 		)
 	}
 
-	// Generic ImplementationLocked defense on coding writes/spawns (and commits/staging outside S6 or exempt-only S10).
-	if state.ImplementationLocked && (isCodingAction || ((isCommitAction || isStageAction) && state.Phase != sweepreceipt.WorkflowPhaseS6 && !(state.Phase == sweepreceipt.WorkflowPhaseS10 && s10ExemptGitOnly))) {
+	// Generic ImplementationLocked defense on coding writes/spawns (and commits/staging outside S6, staging-only S5, or exempt-only S10).
+	stageAllowedInS5 := isStageAction && !isCommitAction && state.Phase == sweepreceipt.WorkflowPhaseS5
+	if state.ImplementationLocked && (isCodingAction || ((isCommitAction || isStageAction) && state.Phase != sweepreceipt.WorkflowPhaseS6 && !stageAllowedInS5 && !(state.Phase == sweepreceipt.WorkflowPhaseS10 && s10ExemptGitOnly))) {
 		return blockOrWarn(
 			sweepreceipt.ErrCodeWorkflowImplLocked,
 			fmt.Sprintf("branch %q has implementation_locked=true in phase %s; unlock via S3 or S7A -> (S7B) -> S4", safeBranch, state.Phase),
@@ -900,15 +907,54 @@ func allPostLoopTasksClean(tasks []sweepreceipt.WorkflowTask) (bool, string) {
 	return true, ""
 }
 
+// resolveWorkflowBaseRefFallback returns the validated workflow state BaseRef
+// for branch when state_machine is active, or "" otherwise.
+func resolveWorkflowBaseRefFallback(resolvedRoot, branch string, cfg *config.Config, opts GuardOptions) string {
+	if cfg == nil || cfg.Mode == config.ModeExcluded || cfg.EffectiveWorkflow().StateMachine == "off" {
+		return ""
+	}
+	branch = strings.TrimSpace(branch)
+	if branch == "" || strings.EqualFold(branch, "HEAD") {
+		return ""
+	}
+	wfState, found, err := readWorkflowStatePureFS(resolvedRoot, branch, cfg, opts)
+	if err != nil || !found || wfState == nil {
+		return ""
+	}
+	cand := strings.TrimSpace(wfState.BaseRef)
+	if cand == "" {
+		return ""
+	}
+	if err := sweepreceipt.ValidateWorkflowBaseRef(cand, branch, opts.Platform); err != nil {
+		return ""
+	}
+	return cand
+}
+
+func prePushMetaKey(sha, effectiveBase string) string {
+	return strings.ToLower(strings.TrimSpace(sha)) + "\x00" + strings.TrimSpace(effectiveBase)
+}
+
+func lookupPrePushBranchMeta(metaBySHA map[string]prePushBranchMeta, sha, effectiveBase string) (prePushBranchMeta, bool) {
+	if len(metaBySHA) == 0 {
+		return prePushBranchMeta{}, false
+	}
+	if meta, ok := metaBySHA[prePushMetaKey(sha, effectiveBase)]; ok {
+		return meta, true
+	}
+	meta, ok := metaBySHA[strings.ToLower(strings.TrimSpace(sha))]
+	return meta, ok
+}
+
 // checkWorkflowDeliveryGate verifies DELIVERABLE/DELIVERED, tree-hash binding,
 // and clean pre_loop/in_loop/post_loop tasks when a branch workflow state exists.
 func checkWorkflowDeliveryGate(
 	resolvedRoot, branch, liveTreeHash string,
 	cfg *config.Config,
 	opts GuardOptions,
-) (ok bool, detail string) {
+) (ok bool, detail string, sweepAdv string) {
 	if cfg == nil || cfg.Mode == config.ModeExcluded || cfg.EffectiveWorkflow().StateMachine == "off" {
-		return true, ""
+		return true, "", ""
 	}
 	branch = strings.TrimSpace(branch)
 	if branch == "" {
@@ -916,42 +962,59 @@ func checkWorkflowDeliveryGate(
 		branch = strings.TrimSpace(branch)
 	}
 	if branch == "" || strings.EqualFold(branch, "HEAD") {
-		return false, fmt.Sprintf("%s: HEAD is detached or branch cannot be determined; check out a feature branch and run 'stewardkit workflow init'", sweepreceipt.ErrCodeWorkflowDetachedHead)
+		return false, fmt.Sprintf("%s: HEAD is detached or branch cannot be determined; check out a feature branch and run 'stewardkit workflow init'", sweepreceipt.ErrCodeWorkflowDetachedHead), ""
 	}
 	state, found, err := readWorkflowStatePureFS(resolvedRoot, branch, cfg, opts)
 	if err != nil {
-		return false, fmt.Sprintf("unable to inspect workflow state for %q: %s", prescreens.RedactSecretsInText(branch), prescreens.RedactSecretsInText(err.Error()))
+		return false, fmt.Sprintf("unable to inspect workflow state for %q: %s", prescreens.RedactSecretsInText(branch), prescreens.RedactSecretsInText(err.Error())), ""
 	}
 	if !found {
-		return false, fmt.Sprintf("%s: no branch workflow exists for %q; run 'stewardkit workflow init --mode detailed|discovery'", sweepreceipt.ErrCodeWorkflowPlanMissing, prescreens.RedactSecretsInText(branch))
+		return false, fmt.Sprintf("%s: no branch workflow exists for %q; run 'stewardkit workflow init --mode detailed|discovery'", sweepreceipt.ErrCodeWorkflowPlanMissing, prescreens.RedactSecretsInText(branch)), ""
 	}
 	if state.PlanMode == sweepreceipt.PlanModeDiscovery {
-		return false, fmt.Sprintf("workflow branch %q is in plan_mode=discovery; promote to detailed before delivery", prescreens.RedactSecretsInText(branch))
+		return false, fmt.Sprintf("workflow branch %q is in plan_mode=discovery; promote to detailed before delivery", prescreens.RedactSecretsInText(branch)), ""
 	}
 	if state.Phase != sweepreceipt.WorkflowPhaseS10 {
-		return false, fmt.Sprintf("workflow branch %q is in phase=%s (commit_status=%s); advance to S10 (DELIVERABLE) before delivery", prescreens.RedactSecretsInText(branch), prescreens.RedactSecretsInText(state.Phase), prescreens.RedactSecretsInText(state.CommitStatus))
+		return false, fmt.Sprintf("workflow branch %q is in phase=%s (commit_status=%s); advance to S10 (DELIVERABLE) before delivery", prescreens.RedactSecretsInText(branch), prescreens.RedactSecretsInText(state.Phase), prescreens.RedactSecretsInText(state.CommitStatus)), ""
 	}
 	if state.CommitStatus != sweepreceipt.CommitStatusDeliverable && state.CommitStatus != sweepreceipt.CommitStatusDelivered {
-		return false, fmt.Sprintf("workflow branch %q is in commit_status=%s (phase=%s); advance to DELIVERABLE (S10) before delivery", prescreens.RedactSecretsInText(branch), state.CommitStatus, state.Phase)
-	}
-	wf := cfg.EffectiveWorkflow()
-	inLoopTreeHash := ""
-	if wf.SweepGate != "off" {
-		inLoopTreeHash = strings.TrimSpace(liveTreeHash)
-		if inLoopTreeHash != "" && strings.TrimSpace(state.BoundNonExemptTreeHash) != inLoopTreeHash {
-			return false, fmt.Sprintf("workflow branch %q bound_non_exempt_tree_hash is missing or does not match live non_exempt_tree_hash", prescreens.RedactSecretsInText(branch))
-		}
+		return false, fmt.Sprintf("workflow branch %q is in commit_status=%s (phase=%s); advance to DELIVERABLE (S10) before delivery", prescreens.RedactSecretsInText(branch), state.CommitStatus, state.Phase), ""
 	}
 	if clean, reason := allPreLoopTasksClean(state.Tasks); !clean {
-		return false, reason
+		return false, reason, ""
 	}
-	if clean, reason := allInLoopTasksClean(state.Tasks, inLoopTreeHash); !clean {
-		return false, reason
+	if clean, reason := allInLoopTasksClean(state.Tasks, ""); !clean {
+		return false, reason, ""
 	}
 	if clean, reason := allPostLoopTasksClean(state.Tasks); !clean {
-		return false, reason
+		return false, reason, ""
 	}
-	return true, ""
+	wf := cfg.EffectiveWorkflow()
+	if wf.SweepGate != "off" {
+		inLoopTreeHash := strings.TrimSpace(liveTreeHash)
+		if inLoopTreeHash != "" {
+			var sweepMsgs []string
+			if strings.TrimSpace(state.BoundNonExemptTreeHash) != inLoopTreeHash {
+				sweepMsgs = append(sweepMsgs, fmt.Sprintf("workflow branch %q bound_non_exempt_tree_hash is missing or does not match live non_exempt_tree_hash", prescreens.RedactSecretsInText(branch)))
+			}
+			for _, t := range state.Tasks {
+				if t.Slot != sweepreceipt.TaskSlotInLoop || t.Status != sweepreceipt.TaskStatusClean {
+					continue
+				}
+				if strings.TrimSpace(t.BoundTreeHash) != inLoopTreeHash {
+					sweepMsgs = append(sweepMsgs, fmt.Sprintf("in_loop task %q is missing or bound to stale tree hash", prescreens.RedactSecretsInText(t.ID)))
+				}
+			}
+			if len(sweepMsgs) > 0 {
+				msg := strings.Join(sweepMsgs, "; ")
+				if wf.SweepGate == "advisory" {
+					return true, "", "PR delivery sweep advisory (workflow tree-hash): " + msg
+				}
+				return false, msg, ""
+			}
+		}
+	}
+	return true, "", ""
 }
 
 // checkPreCommitWorkflowState enforces Defense #9 in the native pre-commit hook
@@ -1157,7 +1220,6 @@ func checkPrePushWorkflowState(
 			addProblem(wf.StateMachine == "enforce", fmt.Sprintf("%s: %s (detached HEAD local ref cannot skip workflow state)", prescreens.RedactSecretsInText(u.RemoteRef), sweepreceipt.ErrCodeWorkflowDetachedHead))
 			continue
 		}
-		meta := metaBySHA[strings.ToLower(strings.TrimSpace(u.LocalSHA))]
 		cached, ok := stateCache[branch]
 		if !ok {
 			st, fnd, rerr := readWorkflowStatePureFS(resolvedRepo, branch, cfg, gOpts)
@@ -1177,6 +1239,15 @@ func checkPrePushWorkflowState(
 			}
 			continue
 		}
+		effectiveBase := ""
+		if explicitBaseSet {
+			effectiveBase = strings.TrimSpace(defaultBranch)
+		} else if state != nil && strings.TrimSpace(state.BaseRef) != "" {
+			effectiveBase = strings.TrimSpace(state.BaseRef)
+		} else {
+			effectiveBase = strings.TrimSpace(defaultBranch)
+		}
+		meta, _ := lookupPrePushBranchMeta(metaBySHA, u.LocalSHA, effectiveBase)
 
 		// (a) state_machine-owned checks (active even on zeroChangeExit or sweep_gate=off).
 		enforceSM := wf.StateMachine == "enforce"

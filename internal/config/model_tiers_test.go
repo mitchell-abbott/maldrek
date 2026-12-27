@@ -672,15 +672,17 @@ func TestBackfillUserConfigNestedTierMapSubtableLayouts(t *testing.T) {
 		}
 		wantSpecInsert := "installed_stale_days = 90\r\n" +
 			"model_routing = \"recommended\"\r\n" +
-			"coordinator_model_routing = \"advisory\"\r\n" +
-			"architect_handoff = \"off\"\r\n\r\n" +
+			"coordinator_model_routing = \"advisory\"\r\n\r\n" +
 			"[stewardkit.specialists.tier_map.antigravity]\r\n"
 		if !strings.Contains(res.Content, wantSpecInsert) {
 			t.Errorf("layout a did not insert above tier_map subtable cleanly:\n%q", res.Content)
 		}
-		// Light profile backfills verifier_audit_mode & release_audit_mode as "off".
-		if !strings.Contains(res.Content, "verifier_audit_mode = \"off\"\r\nverifier_audit_paths = []\r\nrelease_audit_mode = \"off\"\r\nrelease_audit_paths = []\r\n") {
-			t.Errorf("layout a did not backfill light profile verifier/release modes as off:\n%q", res.Content)
+		// User config backfill must NOT stamp profile-varying verifier_audit_mode, release_audit_mode, or architect_handoff.
+		if !strings.Contains(res.Content, "verifier_audit_paths = []\r\nrelease_audit_paths = []\r\n") ||
+			strings.Contains(res.Content, "verifier_audit_mode") ||
+			strings.Contains(res.Content, "release_audit_mode") ||
+			strings.Contains(res.Content, "architect_handoff") {
+			t.Errorf("layout a must omit profile-varying verifier/release/architect_handoff keys:\n%q", res.Content)
 		}
 		res2, err := config.BackfillUserConfigTOML(res.Content, config.UserConfigFilename)
 		if err != nil || res2.Action != "unchanged" || res2.Content != res.Content {
@@ -1452,9 +1454,29 @@ func TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill(t
 			if err != nil {
 				t.Fatalf("DumpUserConfig(%s): %v", tc.profile, err)
 			}
+			for _, omittedKey := range []string{
+				"verifier_audit_mode",
+				"release_audit_mode",
+				"architect_handoff",
+				"auto_sweep",
+				"dedup_prescreen",
+			} {
+				if strings.Contains(dumped, omittedKey) {
+					t.Errorf("DumpUserConfig(%s) must omit profile-varying key %s:\n%s", tc.profile, omittedKey, dumped)
+				}
+			}
+			// Explicit pointer still emits architect_handoff.
+			explicitOpts := config.DefaultUserConfigInitOptions()
+			explicitOpts.Profile = tc.profile
+			explicitVal := tc.want
+			explicitOpts.SpecialistsArchitectHandoff = &explicitVal
+			explicitDumped, err := config.DumpUserConfig(explicitOpts)
+			if err != nil {
+				t.Fatalf("DumpUserConfig(%s explicit): %v", tc.profile, err)
+			}
 			wantLine := fmt.Sprintf("architect_handoff = %q", tc.want)
-			if !strings.Contains(dumped, wantLine) {
-				t.Errorf("DumpUserConfig(%s) missing %s:\n%s", tc.profile, wantLine, dumped)
+			if !strings.Contains(explicitDumped, wantLine) {
+				t.Errorf("DumpUserConfig(%s explicit) missing %s:\n%s", tc.profile, wantLine, explicitDumped)
 			}
 			bf, err := config.BackfillUserConfigTOML(dumped, config.UserConfigFilename)
 			if err != nil {
@@ -1541,7 +1563,6 @@ func TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill(t
 			if !strings.Contains(pRes.Content, wantBlock) {
 				t.Errorf("project backfill(%s) unexpected layout:\n%q", tc.profile, pRes.Content)
 			}
-			wantChanges := wantProjChanges
 			if pRes.Config == nil || pRes.Config.Specialists.ArchitectHandoff != tc.want {
 				t.Errorf("project backfill(%s) validated ArchitectHandoff = %v, want %q", tc.profile, pRes.Config, tc.want)
 			}
@@ -1601,15 +1622,84 @@ func TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill(t
 			if err != nil {
 				t.Fatalf("BackfillUserConfigTOML(%s): %v", tc.profile, err)
 			}
-			if uRes.Action != "updated" || !slices.Equal(uRes.Changes, wantChanges) {
-				t.Fatalf("user backfill(%s): action=%q changes=%v, want %v", tc.profile, uRes.Action, uRes.Changes, wantChanges)
+			if uRes.Action != "unchanged" || len(uRes.Changes) != 0 {
+				t.Fatalf("user backfill(%s) must not stamp omitted architect_handoff: action=%q changes=%v", tc.profile, uRes.Action, uRes.Changes)
 			}
-			wantUserInsert := `coordinator_model_routing = "advisory"` + eol +
-				fmt.Sprintf("architect_handoff = %q", tc.want) + eol + eol +
-				"[stewardkit.specialists.tier_map.antigravity]" + eol
-			if !strings.Contains(uRes.Content, wantUserInsert) {
-				t.Errorf("user backfill(%s) did not preserve tier_map subtable placement:\n%q", tc.profile, uRes.Content)
+			if strings.Contains(uRes.Content, "architect_handoff") {
+				t.Errorf("user backfill(%s) unexpectedly emitted architect_handoff:\n%q", tc.profile, uRes.Content)
 			}
 		}
 	})
+}
+
+func TestUserConfigInitAndBackfillDoNotOverrideRepoProfiles(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	for _, userProfile := range []string{"light", "standard", "strict"} {
+		t.Run("user_"+userProfile, func(t *testing.T) {
+			home := t.TempDir()
+			ucPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home})
+			if err != nil {
+				t.Fatal(err)
+			}
+			opts := config.DefaultUserConfigInitOptions()
+			opts.Profile = userProfile
+			dumped, err := config.DumpUserConfig(opts)
+			if err != nil {
+				t.Fatalf("DumpUserConfig(%s): %v", userProfile, err)
+			}
+			bf, err := config.BackfillUserConfigTOML(dumped, config.UserConfigFilename)
+			if err != nil {
+				t.Fatalf("BackfillUserConfigTOML(%s): %v", userProfile, err)
+			}
+			if bf.Action != "unchanged" || len(bf.Changes) != 0 {
+				t.Fatalf("BackfillUserConfigTOML(%s) changed fresh dump: action=%q changes=%v", userProfile, bf.Action, bf.Changes)
+			}
+			for _, key := range []string{
+				"verifier_audit_mode",
+				"release_audit_mode",
+				"architect_handoff",
+				"auto_sweep",
+				"dedup_prescreen",
+			} {
+				if strings.Contains(bf.Content, key) {
+					t.Errorf("user config (%s) must not stamp profile-varying key %q:\n%s", userProfile, key, bf.Content)
+				}
+			}
+			if err := os.MkdirAll(filepath.Dir(ucPath), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(ucPath, []byte(bf.Content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			for _, repoProfile := range []string{"light", "strict"} {
+				repo := t.TempDir()
+				if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[stewardkit]\nprofile = \""+repoProfile+"\"\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				res, err := config.ResolveWithSources(ctx, repo, config.LoadOptions{HomeDir: home})
+				if err != nil {
+					t.Fatalf("ResolveWithSources(user=%s, repo=%s): %v", userProfile, repoProfile, err)
+				}
+				pdef := config.ProfileDefaults[repoProfile]
+				if res.Config.Bar.VerifierAuditMode != pdef.BarVerifierAuditMode || res.Sources["bar.verifier_audit_mode"] != "profile" {
+					t.Errorf("user=%s repo=%s bar.verifier_audit_mode = %q (%s), want %q (profile)", userProfile, repoProfile, res.Config.Bar.VerifierAuditMode, res.Sources["bar.verifier_audit_mode"], pdef.BarVerifierAuditMode)
+				}
+				if res.Config.Bar.ReleaseAuditMode != pdef.BarReleaseAuditMode || res.Sources["bar.release_audit_mode"] != "profile" {
+					t.Errorf("user=%s repo=%s bar.release_audit_mode = %q (%s), want %q (profile)", userProfile, repoProfile, res.Config.Bar.ReleaseAuditMode, res.Sources["bar.release_audit_mode"], pdef.BarReleaseAuditMode)
+				}
+				if res.Config.Specialists.ArchitectHandoff != pdef.SpecialistsArchitectHandoff || res.Sources["specialists.architect_handoff"] != "profile" {
+					t.Errorf("user=%s repo=%s specialists.architect_handoff = %q (%s), want %q (profile)", userProfile, repoProfile, res.Config.Specialists.ArchitectHandoff, res.Sources["specialists.architect_handoff"], pdef.SpecialistsArchitectHandoff)
+				}
+				if res.Config.Simplify.AutoSweep != pdef.SimplifyAutoSweep || res.Sources["simplify.auto_sweep"] != "profile" {
+					t.Errorf("user=%s repo=%s simplify.auto_sweep = %v (%s), want %v (profile)", userProfile, repoProfile, res.Config.Simplify.AutoSweep, res.Sources["simplify.auto_sweep"], pdef.SimplifyAutoSweep)
+				}
+				if res.Config.Simplify.DedupPrescreen != pdef.SimplifyDedupPrescreen || res.Sources["simplify.dedup_prescreen"] != "profile" {
+					t.Errorf("user=%s repo=%s simplify.dedup_prescreen = %v (%s), want %v (profile)", userProfile, repoProfile, res.Config.Simplify.DedupPrescreen, res.Sources["simplify.dedup_prescreen"], pdef.SimplifyDedupPrescreen)
+				}
+			}
+		})
+	}
 }

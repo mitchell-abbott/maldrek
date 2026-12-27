@@ -1736,6 +1736,8 @@ type PreCommitRenderInput struct {
 	TestResult               *TestRunResult
 	PrescreenFindings        []prescreens.PrescreenFinding
 	OrchestrationMode        string
+	FixVerifyMode            string
+	SiblingsCheckedMode      string
 	PriorFindings            *PreCommitPriorFindings
 	PriorFindingsError       string
 	SiblingSurface           []SiblingSurfaceDir
@@ -1880,24 +1882,65 @@ func renderPreCommitHeader(in PreCommitRenderInput, orchMode string) []string {
 }
 
 func renderPreCommitSiblingGateSection(in PreCommitRenderInput) []string {
+	fixVerifyMode := strings.ToLower(strings.TrimSpace(in.FixVerifyMode))
+	if fixVerifyMode == "" {
+		fixVerifyMode = "enforce"
+	}
+	siblingsMode := strings.ToLower(strings.TrimSpace(in.SiblingsCheckedMode))
+	if siblingsMode == "" {
+		siblingsMode = "enforce"
+	}
+
 	baseArg := ""
 	if strings.TrimSpace(in.BaseRef) != "" {
 		baseArg = " --base " + skills.ShellQuotePOSIXArg(prescreens.RedactSecretsInText(in.BaseRef))
 	}
 	fixTier, fixEffort := resolvePassStampTierEffort(sweepreceipt.PassFixVerify, in.SpecialistRouting)
+	siblingsFlag := ""
+	if siblingsMode != "off" {
+		siblingsFlag = " --siblings-checked <N>"
+	}
 	fixStampCmd := fmt.Sprintf(
-		"stewardkit sweep-stamp --pre-commit --pass fix-verify%s --agent-id <distinct-triager-id> --loaded-skill <skill> --model-tier %s --effort %s --siblings-checked <N> --findings 0",
+		"stewardkit sweep-stamp --pre-commit --pass fix-verify%s --agent-id <distinct-triager-id> --loaded-skill <skill> --model-tier %s --effort %s%s --findings 0",
 		baseArg,
 		fixTier,
 		fixEffort,
+		siblingsFlag,
 	)
+
+	var ruleLine string
+	switch {
+	case fixVerifyMode == "off":
+		ruleLine = "- **Fix-Verification Mode (`off`):** Pre-Commit Fix-Verification Triage is disabled under `workflow.fix_verify_mode = off`; the sibling surface below is provided for optional context only."
+	case siblingsMode == "off":
+		if fixVerifyMode == "advisory" {
+			ruleLine = "- **Advisory Mode:** Pre-Commit Fix-Verification Triage is advisory under `workflow.fix_verify_mode = advisory`; sibling-checked enforcement is disabled under `workflow.siblings_checked_mode = off`."
+		} else {
+			ruleLine = "- **Sibling Check Disabled (`off`):** `workflow.siblings_checked_mode = off` — `--siblings-checked` is omitted from the stamp command; the sibling surface below is provided for optional review context."
+		}
+	case fixVerifyMode == "advisory" || siblingsMode == "advisory":
+		ruleLine = fmt.Sprintf(
+			"- **Advisory Sibling-Class Verification (`workflow.fix_verify_mode = %s`, `workflow.siblings_checked_mode = %s`):** Pre-Commit Fix-Verification Triage SHOULD verify a `Sibling-Class Coverage Table` covering every sibling sink/caller in both uncommitted touched packages AND `<base>..HEAD` cross-package sibling directories (advisory, non-blocking).",
+			fixVerifyMode,
+			siblingsMode,
+		)
+	default:
+		ruleLine = "- **Fail-Closed Pre-Commit Rejection Rule:** Pre-Commit Fix-Verification Triage MUST verify a `Sibling-Class Coverage Table` covering every sibling sink/caller in both uncommitted touched packages AND `<base>..HEAD` cross-package sibling directories, returning **`FAIL`** if the fix patched only 1 site of a multi-site class."
+	}
+
+	stampNote := fmt.Sprintf("- **Required Stamp Command:** Stage explicit fix paths ('git add -- <paths>'), then stamp: %s", renderInlineCode(fixStampCmd))
+	if siblingsMode != "off" {
+		stampNote += " (if `--siblings-checked 0`, also pass `--sibling-scope-note \"<reason>\"`)."
+	} else {
+		stampNote += "."
+	}
 
 	lines := []string{
 		"",
 		"## Mandatory Sibling-Class Verification Gate",
 		"",
-		"- **Fail-Closed Pre-Commit Rejection Rule:** Pre-Commit Fix-Verification Triage MUST verify a `Sibling-Class Coverage Table` covering every sibling sink/caller in both uncommitted touched packages AND `<base>..HEAD` cross-package sibling directories, returning **`FAIL`** if the fix patched only 1 site of a multi-site class.",
-		fmt.Sprintf("- **Required Stamp Command:** Stage explicit fix paths ('git add -- <paths>'), then stamp: %s (if `--siblings-checked 0`, also pass `--sibling-scope-note \"<reason>\"`).", renderInlineCode(fixStampCmd)),
+		ruleLine,
+		stampNote,
 	}
 
 	if len(in.SiblingSurface) > 0 {

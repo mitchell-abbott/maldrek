@@ -741,8 +741,8 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 
 	emitSecAuditMode := opts.SecurityAuditMode != nil || opts.HasBarAuditDefaults
 	emitPerfAuditMode := opts.PerformanceAuditMode != nil || opts.HasBarAuditDefaults
-	emitVerAuditMode := opts.VerifierAuditMode != nil || opts.HasBarAuditDefaults
-	emitRelAuditMode := opts.ReleaseAuditMode != nil || opts.HasBarAuditDefaults
+	emitVerAuditMode := opts.VerifierAuditMode != nil
+	emitRelAuditMode := opts.ReleaseAuditMode != nil
 	if opts.SecurityAudit != nil ||
 		emitSecAuditMode ||
 		opts.HasSecurityAuditPaths ||
@@ -842,7 +842,7 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 		}
 	}
 
-	emitArchitectHandoff := opts.SpecialistsArchitectHandoff != nil || opts.HasSpecialistsDefaults
+	emitArchitectHandoff := opts.SpecialistsArchitectHandoff != nil
 	emitReqExplicit := opts.SpecialistsRequireExplicitModel != nil
 	emitFloorEnf := opts.SpecialistsModelFloorEnforcement != nil
 	emitArchProv := opts.SpecialistsArchitectProvenance != nil
@@ -933,8 +933,8 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 		}
 	}
 
-	emitSimplifyAutoSweep := opts.SimplifyAutoSweep != nil || opts.HasSimplifyDefaults
-	emitSimplifyDedup := opts.SimplifyDedupPrescreen != nil || opts.HasSimplifyDefaults
+	emitSimplifyAutoSweep := opts.SimplifyAutoSweep != nil
+	emitSimplifyDedup := opts.SimplifyDedupPrescreen != nil
 	if emitSimplifyAutoSweep ||
 		emitSimplifyDedup ||
 		opts.SimplifyMinLines != nil ||

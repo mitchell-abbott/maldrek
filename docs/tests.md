@@ -202,6 +202,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestSweepVerifyOmittedBaseRefRejectsLockedMismatchCLI`: Verifies `stewardkit sweep-verify` rejects a mismatched resolved base ref against the locked workflow base ref even when `--base` is omitted on the command line.
 - `TestSweepPrepZeroChangeSkipsFreezeAndSyncErrorReleasesFreezeCLI`: Verifies `stewardkit sweep-prep --freeze` skips freeze acquisition on exempt-only zero-change exits and releases any acquired freeze lockfile when workflow synchronization fails.
 - `TestSweepSyncOffMultiHarnessSpecAndS8BHelpCLI`: Verifies `sweep-stamp` and `sweep-verify` succeed without mutating or failing on stale mismatched-base workflow state when `workflow.state_machine` is off, `STEWARDKIT_HARNESS` scopes `spec save` and `spec validate` model-floor enforcement (including overriding stale `spawn_log.json` entries from another harness) without cross-harness override leakage, and `workflow task remove --help` documents unconfirmed clean removal semantics.
+- `TestWorkflowBlueprintsAndHooksCLIRegressions`: Verifies CLI workflow and receipt regressions including configuration-driven gating, error propagation, and clean help and JSON output contracts.
 
 ### internal/config/config_test.go
 
@@ -226,9 +227,9 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestLoadValidateLocalAndDetectGitFailClosedOnDanglingDotDot`: Verifies that `Load`, `ValidateLocalConfig`, and git-context detection fail closed on dangling symlink parent traversals.
 - `TestFindRepoRootExternalStateExcludeHomeAndUserConfigTargetDotDotFailClosed`: Verifies fail-closed symlink-traversal handling across `FindRepoRoot`, external state directories, exclusion home resolution, and user-config targets.
 - `TestSpecialistsConfigValidationPrecedenceAndUserConfig`: Verifies `[stewardkit.specialists]` defaults across all profiles, strict field and `repo_dir` path validation, `.stewardkit.local.toml` lockout of shared-only `storage`/`repo_dir` (while keeping the 47 allowlisted keys overridable locally/per-user), user-config rejection of repo-only keys, Global Mode versus Project Mode precedence, and TOML serialization.
-- `TestBackfillProjectAndUserConfigTOML`: Verifies surgical, comment-preserving, and `CRLF`-preserving TOML backfill for Project Mode and user-level configs including partial tables, profile-aware `[stewardkit.simplify]` defaults (such as `auto_sweep`), custom catalog retention, multiline-string safety, idempotency, dry-run planning, and symlink or dangling-ancestor fail-closed guards.
+- `TestBackfillProjectAndUserConfigTOML`: Verifies surgical, comment-preserving, and `CRLF`-preserving TOML backfill for Project Mode (including profile-varying defaults such as `auto_sweep`) and user-level configs (intentionally omitting profile-varying keys so user config does not override repo profiles), custom catalog retention, multiline-string safety, idempotency, dry-run planning, and symlink or dangling-ancestor fail-closed guards.
 - `TestSimplifyConfigValidationPrecedenceAndUserConfig`: Verifies profile-aware `[stewardkit.simplify]` defaults (including `auto_sweep` and `dedup_prescreen` derived from profile defaults), TOML serialization, boundary value acceptance and `ignore_globs` trimming and deduplication, fail-closed validation of out-of-range, wrong-type, control-character, absolute, and traversal values, `.stewardkit.local.toml` allowlist override precedence (47 allowlisted vs. 33 shared-locked keys), and user-config serialization, Global Mode inheritance, Project-Mode user-config fallback for allowlisted `[stewardkit.simplify]` keys, and Excluded Mode handling.
-- `TestBackfillSimplifyProjectAndUserConfigTOML`: Verifies profile-aware surgical `[stewardkit.simplify]` backfill (including `auto_sweep` insertion into existing partial tables) across Project Mode and user-level TOML configs including partial tables, comments, `CRLF` line endings, multiline-string decoys, dotted keys, reversed section ordering, idempotency, and fail-closed rejection of inline `[stewardkit].simplify` tables.
+- `TestBackfillSimplifyProjectAndUserConfigTOML`: Verifies surgical `[stewardkit.simplify]` backfill across Project Mode (including profile-varying `auto_sweep` and `dedup_prescreen` insertion) and user-level TOML configs (intentionally omitting profile-varying keys so user config does not override repo profiles), including partial tables, comments, `CRLF` line endings, multiline-string decoys, dotted keys, reversed section ordering, idempotency, and fail-closed rejection of inline `[stewardkit].simplify` tables.
 - `TestBarAuditModeAndPathsConfigValidationPrecedenceAndBackfill`: Verifies `[stewardkit.bar]` audit-mode (`security_audit_mode`, `performance_audit_mode`) and path-glob (`security_audit_paths`, `performance_audit_paths`) profile defaults, legacy boolean harmonization, fail-closed rejection of invalid enums, conflicts, traversal, absolute paths, NUL bytes, and malformed globs, `.stewardkit.local.toml` allowlist override and Project-Mode user-config fallback for the 6 `bar.*` audit toggle/mode keys while keeping `*_audit_paths` locked to shared `.stewardkit.toml` (47 allowlisted vs. 33 shared-locked keys), non-nil JSON serialization, and idempotent surgical backfill across project and user TOML configs.
 - `TestBarBlockedNewAndRatchetNoGrowthGlobs`: Verifies `bar.blocked_new_globs` and `bar.ratchet_no_growth_globs` defaults, shared-config parsing and negation-order preservation, fail-closed rejection of invalid, traversal, anchored, and control-character globs, `.stewardkit.local.toml` lockout, user-config repo-only rejection, Global Mode defaults, minimal versus full TOML serialization, and non-nil JSON arrays.
 - `TestExternalStateDirWorktreeCanonicalization`: Verifies external state directory hashing unifies linked worktrees onto the canonical repository root while preserving main-repo, monorepo sub-project, and submodule isolation.
@@ -247,10 +248,11 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestConfigSchemaKeyCountsAndAllowlists`: Verifies exported JSON schema key membership across `ConfigDict` and `ProjectlessConfig` (including verifier/release audit and specialist routing/tier-map keys), local-override allowlist membership including the `specialists` table, and user-level allowed leaf key inventory.
 - `TestTierMapPrecedenceValidationBoundsAndRedaction`: Verifies `HarnessTierMap.ResolveModels` precedence (domain override over tier over empty), fail-closed rejection of `tier_map` inside shared `.stewardkit.toml`, layered per-harness and per-domain merge precedence across user, shared, and local configs while locking non-allowlisted specialist keys out of `.stewardkit.local.toml` and Project Mode, fail-closed validation of routing enums, unknown harnesses, subkeys, bounds, control/BiDi characters, and domain slugs, and secret redaction across `ConfigDict.MarshalJSON` and `UserConfig.RedactedToMap`.
 - `TestBarVerifierAndReleaseAuditConfigDefaultsPrecedenceAndSerialization`: Verifies profile-aware defaults for `bar.verifier_audit_mode`, `bar.release_audit_mode`, and their path lists across `light`, `standard`, and `strict` profiles, TOML serialization omitting `tier_map` while emitting non-default routing modes, Project-Mode user-config fallback and `.stewardkit.local.toml` override for `verifier_audit_mode`/`release_audit_mode` while keeping `*_audit_paths` and other locked `[stewardkit.bar]` keys shared-only (47 allowlisted vs. 33 shared-locked keys).
-- `TestBackfillUserConfigNestedTierMapSubtableLayouts`: Verifies idempotent `BackfillUserConfigTOML` insertion of missing specialist routing and profile-aware verifier/release keys across nested `[stewardkit.specialists.tier_map.<harness>]` layouts (both with and without a preceding `[stewardkit.specialists]` header) while preserving `CRLF` line endings, comments, and `tier_map` subtables, and confirms `BackfillProjectConfigTOML` backfills verifier/release keys while omitting personal routing and `tier_map` settings.
+- `TestBackfillUserConfigNestedTierMapSubtableLayouts`: Verifies idempotent `BackfillUserConfigTOML` insertion of missing specialist routing keys across nested `[stewardkit.specialists.tier_map.<harness>]` layouts (both with and without a preceding `[stewardkit.specialists]` header) while intentionally omitting profile-varying verifier/release/architect/simplify keys and preserving `CRLF` line endings, comments, and `tier_map` subtables, and confirms `BackfillProjectConfigTOML` backfills profile-varying verifier/release keys while omitting personal routing and `tier_map` settings.
 - `TestSetUserConfigTierMapTOMLAndDiskEdgeCases`: Verifies surgical `SetUserConfigTierMapTOML` appending, idempotent updates, in-place single-to-list and multiline-array replacements preserving inline comments and `CRLF` endings, domain override addition and idempotent empty-subtable pruning on removal, fail-closed rejection of inline TOML tables, and disk-level `SetUserConfigTierMap` missing-config guidance, non-mutating `--dry-run`, and symlink rejection.
 - `TestHygieneAllowAgentAllowOncePolicyAndPrecedence`: Verifies `hygiene.allow_agent_allow_once` profile defaults, omission from shared `DumpConfig` serialization, fail-closed `ConfigError` rejection in shared `.stewardkit.toml` across schema versions, and user-to-local override precedence across Project Mode and Global Mode.
-- `TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill`: Verifies profile-aware defaults, shared/user/local precedence locks, minimal and full TOML serialization, and profile-aware surgical backfill for `[stewardkit.specialists].architect_handoff` while preserving comments and nested `tier_map` subtables.
+- `TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill`: Verifies profile-aware defaults, shared/user/local precedence locks, minimal and full TOML serialization, and project-mode surgical backfill for `[stewardkit.specialists].architect_handoff` while confirming user-config backfill omits profile-varying keys and preserves comments and nested `tier_map` subtables.
+- `TestUserConfigInitAndBackfillDoNotOverrideRepoProfiles`: Verifies user configuration initialization and backfill leave Project Mode repository profile settings untouched.
 
 ### internal/detect/detect_test.go
 
@@ -426,6 +428,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestCompactReminderCoordinatorHonorsTierMapAndStrictEnforcement`: Verifies `compact-reminder` coordinator recommendations derive strict enforcement escalation from active workflow/model-floor config keys and honor configured `tier_map` entries.
 - `TestCompactReminderTwoPassANSIBiDiSecretRedaction`: Verifies `compact-reminder` Markdown formatting applies two-pass secret redaction around terminal sanitization across untrusted fields so ANSI or BiDi sequences cannot reassemble secrets.
 - `TestCompactReminderLockedBaseRefAndUnresolvableFallback`: Verifies compaction reminders consult the locked branch workflow base ref when no explicit base override is supplied and fall back cleanly to the configured default branch when the locked base ref is unresolvable.
+- `TestCompactReminderStateMachineOffAndCaseInsensitiveHEAD`: Verifies `compact-reminder` omits workflow state directives when `workflow.state_machine` is off and handles case-insensitive `HEAD` detection cleanly.
 
 ### internal/hooks/git_run_test.go
 
@@ -441,6 +444,17 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestPrePushPreCommitEnvUnsetLocalBranchFailClosed`: Verifies `resolvePrePushUpdates` handles unset `PRE_COMMIT_LOCAL_BRANCH` cleanly by falling back to the resolved remote ref for standard pre-commit hook environments.
 - `TestPreCommitFixVerifyTriggeredByWorkflowRoundOrS5`: Verifies native `pre-commit` enforces fix-verification receipt checks when workflow state indicates rework rounds, failed in-loop tasks, or the fix-verification phase even if the previous receipt was clean, while still honoring explicit skip and off settings.
 - `TestHasNonExemptStagedFilesGlobalModeZeroExempt`: Verifies `hasNonExemptStagedFiles` treats zero staged files as exempt in Global Mode even when exempt review file patterns are populated.
+- `TestCheckPreCommitFixVerifyReceiptSkipShortCircuitsEarly`: Verifies `pre-commit` fix-verification receipt checking exits early without running unnecessary work when skipped via configuration or environment override.
+- `TestCheckPrePushSweepReceiptAdvisoryAllFailureReturns`: Verifies `pre-push` sweep-receipt verification returns non-blocking advisory warnings across all failure reasons when `workflow.sweep_gate` is set to advisory mode.
+- `TestCheckPrePushFindingsHygieneLazyMetaWhenSweepGateOff`: Verifies `pre-push` findings-hygiene checks lazily resolve branch metadata when `workflow.sweep_gate` is disabled.
+- `TestPrePushWorkflowLockedBaseRefFallback`: Verifies `pre-push` workflow checks fall back to the workflow's locked base ref when no explicit base override is provided.
+
+### internal/hooks/guard_antigravity_test.go
+
+- `TestEvaluateStopHookActiveFreezePreservesLatches`: Verifies `Stop` hook evaluation preserves pending latches while emitting active-freeze continuation reminders.
+- `TestFormatCursorGuardOutputPreToolUseAdditionalContext`: Verifies Cursor `PreToolUse` guard wire output preserves `additionalContext` advisories cleanly.
+- `TestEvaluateWorkflowStateS6CodingBlockedAndS5StageAllowed`: Verifies workflow state gating blocks coding mutations in the checkpoint phase while permitting standalone staging in the fix-verification phase.
+- `TestCheckWorkflowDeliveryGateSweepGateModesAndHelpers`: Verifies delivery-gate behavior across configured sweep-gate modes and supporting workflow helper paths.
 
 ### internal/hooks/guard_test.go
 
@@ -487,6 +501,14 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestWorkflowS10ExemptOnlyGitMutationsAndTreeMutatorBlocks`: Verifies delivery-phase git gating blocks working-tree and ref mutators and Global Mode commits while delegating exempt-only Project Mode `git add` and `commit` staging checks to native `pre-commit` on Git's real index.
 - `TestWorkflowFailClosedS0UnknownPhasesLockedS4AndDeliveryPhase`: Verifies exhaustive phase switches fail closed on initial or unknown workflow phases across guard, pre-commit, and pre-push checks, enforce locked fix-phase staging and commit rules, and require the delivery phase for delivery gating.
 - `TestUninstallRepoRemoveConfigAntiTamper`: Verifies `hooks guard` denies `stewardkit uninstall-repo --remove-config` and truthy flag variants (including chained commands) unconditionally before `allow-once` even when wildcard approval is active, while permitting false flag values, `--dry-run`, `--help`, and bare `uninstall-repo` for non-lead workers.
+- `TestGuardAdvisoryAndRedactedCopySync`: Verifies guard decision advisories remain synchronized across `RedactedCopy` without losing warnings or exposing secrets.
+- `TestSubagentMessageNonCodingDoesNotFallbackToBackend`: Verifies non-coding subagent message dispatches do not erroneously fall back to the backend coding domain for spec gating.
+- `TestEvaluateArchitectSpecBlockOrAdvisoryWithScope`: Verifies architect-spec enforcement returns blocking denials or non-blocking advisories accurately according to the evaluated change scope and configured handoff policy.
+- `TestSubagentAuthorityEnforcementTriState`: Verifies `specialists.subagent_authority_enforcement` across `off`, `advisory`, and `enforce` states.
+
+### internal/hooks/harness_install_test.go
+
+- `TestSubagentStopCanonicalHookCommands`: Verifies canonical hook command generation and installation metadata across lifecycle-hook harnesses.
 
 ### internal/hooks/harness_parity_test.go
 
@@ -646,6 +668,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestResolveEffectiveDomainFloorPreservesOverrideWhenEnforcementOff`: Verifies `ResolveEffectiveDomainFloor` retains user per-domain tier-map overrides for display and diagnostics even when model floor enforcement is disabled.
 - `TestListBlueprintsUsesEffectiveDomainFloorAndHarnessFilter`: Verifies `ListBlueprints` resolves effective minimum model and effort floors honoring harness filtering and user per-domain tier-map overrides.
 - `TestCrossHarnessTierMapFilterIsolation`: Verifies harness-scoped `tier_map` filtering isolates effective floor overrides per requested harness without cross-harness floor leakage.
+- `TestListBlueprintsHonorsEnvHarnessFilter`: Verifies blueprint listing honors `STEWARDKIT_HARNESS` when filtering rendered `tier_map` entries.
 
 ### internal/skills/skills_test.go
 
@@ -698,6 +721,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestRenderPerTaskOverlayZeroTruncation`: Verifies `RenderPerTaskOverlay` emits all sorted changed files with zero inline truncation.
 - `TestPruneTailoredCacheHonorsEffectiveDomainFloor`: Verifies `PruneTailoredCache` preserves valid cached specialists whose tier or effort satisfies the user's effective domain floor override.
 - `TestTailorContextTwoPassANSIBiDiSecretRedaction`: Verifies `extractPolicyText`, `sanitizeFact`, and `addWarning` perform two-pass secret redaction around terminal sanitization so ANSI or BiDi characters cannot expose split secrets.
+- `TestBlueprintsAndTailorBriefIncludeExhaustiveAndChunkedHardRules`: Verifies embedded blueprints and generated tailor briefs include exhaustive within-scope and chunked disjoint-lane hard rules.
 
 ### internal/skills/tailor_unix_test.go
 
@@ -781,6 +805,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestPreCommitSpecBoundaryDriftJSONUntruncatedAndRedacted`: Verifies pre-commit JSON output includes the full untruncated, secret-redacted `spec_boundary_drift` slice alongside the summarized check message.
 - `TestSpecBoundaryDriftUntrackedAndRenamedCopiedFiles`: Verifies spec boundary drift detection classifies untracked paths as new files and renamed or copied porcelain statuses accordingly.
 - `TestMultiLanePartitionFileCountTriggerAndSingleLaneInactive`: Verifies multi-lane partition activation honors the file-count trigger alongside byte limits and stays inactive for non-oversized single-lane diffs.
+- `TestSweepPrepUntouchedPackagesFreezeAndDecoupledHygiene`: Verifies `sweep-prep` regressions across trigger detection, rendering, and bundle scoping invariants.
 
 ### internal/sweepreceipt/allow_once_test.go
 
@@ -805,6 +830,8 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestVerifyReceiptCrossBranchHeadAndTargetBranch`: Verifies `VerifyReceipt` and `VerifyPreCommitFixVerify` validate base refs against explicit target branches and resolved head refs or raw commit object IDs, allowing cross-branch verification from the default branch while failing closed on self-referential base and target pairs.
 - `TestSweepReceiptBuildExemptPatternsGlobalModeZeroExempt`: Verifies `buildExemptPatterns` returns no exempt patterns in Global and Excluded modes while preserving Project Mode exemptions.
 - `TestMultiHarnessTierMapIsolationReceipts`: Verifies receipt stamping, receipt verification, pre-commit fix-verification, observed spawn matching, and `with_tier_map` requirements isolate per-domain `tier_map` overrides to the active observed or `STEWARDKIT_HARNESS` harness while degrading multi-harness lists and unknown harness IDs safely.
+- `TestObservedSpawnHarnessIsolationAndFallbackWindow`: Verifies observed spawn lookup isolates entries per harness and applies the fallback eligibility window safely without cross-harness leakage.
+- `TestRequiresModelFlagsSingleAgent`: Verifies `requiresModelFlags` skips explicit model requirements cleanly under `single-agent` orchestration.
 
 ### internal/sweepreceipt/spec_test.go
 
@@ -818,6 +845,8 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestSpecExplicitnessGatesLinearPrecomputationParity`: Verifies linear precomputation in protected-file and policy-glob explicitness gates preserves exact pass and fail parity across case-sensitive and case-insensitive matching.
 - `TestMultiHarnessTierMapIsolationArchitectSpec`: Verifies `ValidateArchitectSpec`, `SaveBranchSpec`, `verifyArchitectSpawnProvenance`, and `ResolveObservedArchitectHarness` isolate per-domain `tier_map` overrides and fallback floor messages to the active observed or `STEWARDKIT_HARNESS` harness without cross-harness override leakage.
 - `TestMultiHarnessSpecIsolationAndProvenanceHardening`: Verifies `latestObservedArchitectHarness` stops at the newest valid-timestamp `architect` entry even when empty-harnessed while ignoring malformed timestamps, `SaveBranchSpec`, `verifyArchitectSpawnProvenance`, and `ResolveSpecHarnessScope` prioritize explicit harness overrides over stale observed spawns (with `ModeExcluded` returning empty and invalid env values falling back), provenance checks never fall through to older other-harness spawns, and legacy empty-harness entries inherit explicit `opts.Harness`.
+- `TestExtractLabeledSectionValueOrderedAndATXSubheadings`: Verifies labeled section extraction handles ordered lists and ATX subheadings cleanly in Architect Spec parsing.
+- `TestArchitectProvenanceInheritAllowedWhenNotEnforcedOrModelFlagsNotRequired`: Verifies architect spawn provenance allows inherited models when enforcement is disabled or explicit model flags are not required.
 
 ### internal/sweepreceipt/workflow_test.go
 
@@ -843,6 +872,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestWorkflowAutomaticSyncNoOpWhenStateMachineOff`: Verifies `SyncWorkflowAfterSpecSave`, `MarkWorkflowSweptClean`, and `MarkWorkflowTriageFindings` return cleanly without mutating or failing on stale mismatched-base workflow files when `workflow.state_machine` is off (for both explicit and lazily loaded configuration).
 - `TestDescribeWorkflowPhaseS8BAccuracy`: Verifies `DescribeWorkflowPhase` for `S8B` reports unconfirmed clean task removal as allowed and removing owner-confirmed or non-clean tasks without override as forbidden.
 - `TestRecordWorkflowTaskS8UnfrozenSpawnFreshness`: Verifies `RecordWorkflowTask` rejects stale pre-`S8` unfrozen spawns, accepts fresh post-`S8` unfrozen spawns even across sibling `S8` self-transitions, fails closed on missing or unparseable timestamps or absent non-self `S8` history entries, and preserves exact tree-hash matching for frozen spawns.
+- `TestWorkflowLifecycleDriftTaskAndHintRegressions`: Verifies workflow state machine regressions across transition guards, task recording, and clean-sweep binding invariants.
 
 ### internal/templates/templates_test.go
 

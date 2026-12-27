@@ -1740,9 +1740,16 @@ func TestWorkflowTargetBranchBaseRefTaskAndReceiptHardening(t *testing.T) {
 			t.Fatalf("expected pre-branch INFO warning, got %v", initRes.Warnings)
 		}
 
-		// Non-init ReadBranchWorkflow fails closed when repo has commits and branch ref is missing.
-		if _, err := ReadBranchWorkflow(ctx, repo, opts, false); err == nil || !strings.Contains(err.Error(), "does not exist in refs/heads/") {
-			t.Fatalf("expected missing branch error on ReadBranchWorkflow, got %v", err)
+		// ReadBranchWorkflow skips reconciliation with an informational warning when branch ref is missing (M5-7).
+		missingRes, err := ReadBranchWorkflow(ctx, repo, opts, false)
+		if err != nil {
+			t.Fatalf("expected ReadBranchWorkflow(missing branch) to succeed with warning, got %v", err)
+		}
+		if missingRes.DriftDetected {
+			t.Fatalf("expected no drift when branch ref is missing")
+		}
+		if len(missingRes.Warnings) == 0 || !strings.Contains(missingRes.Warnings[0], "skipping live git reconciliation") {
+			t.Fatalf("expected informational missing-branch warning, got %v", missingRes.Warnings)
 		}
 
 		// Create branch ref; now base mismatch fails closed.
@@ -3127,6 +3134,436 @@ func TestRecordWorkflowTaskS8UnfrozenSpawnFreshness(t *testing.T) {
 			SeverityTally:   "0/0/0/0",
 		}); err != nil {
 			t.Fatalf("frozen matching TreeHash unexpectedly rejected: %v", err)
+		}
+	})
+}
+
+func TestWorkflowLifecycleDriftTaskAndHintRegressions(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("M5-1_pre_s8_spawn_with_matching_treehash_rejected", func(t *testing.T) {
+		t.Parallel()
+		repo, home, cfg := initTestRepo(t, "strict", "subagents")
+		writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc Run() int { return 1 }\n")
+		runGit(t, repo, "add", "app.go")
+		runGit(t, repo, "commit", "-m", "feat: m5-1")
+		headSHA := runGit(t, repo, "rev-parse", "HEAD")
+		treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", headSHA, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hooksTrue := true
+		opts := WorkflowOptions{
+			BaseRef:                  "main",
+			HomeDir:                  home,
+			Config:                   cfg,
+			SubagentSpawnHooksActive: &hooksTrue,
+		}
+		if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{
+			WorkflowOptions: opts,
+			PlanMode:        PlanModeDetailed,
+			Tasks:           []WorkflowTask{{ID: "aud-1", Title: "Audit 1", Slot: TaskSlotInLoop, Domain: "auditor"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		s8TS := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+		stRes, err := ReadBranchWorkflow(ctx, repo, opts, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stRes.State.Phase = WorkflowPhaseS8
+		stRes.State.CommitStatus = CommitStatusSweptClean
+		stRes.State.BoundHeadSHA = headSHA
+		stRes.State.BoundNonExemptTreeHash = treeHash
+		stRes.State.ImplementationLocked = true
+		stRes.State.History = append(stRes.State.History, WorkflowTransitionEntry{
+			From:      WorkflowPhaseS7,
+			To:        WorkflowPhaseS8,
+			Event:     "sweep_verify_ok",
+			Timestamp: s8TS.Format(time.RFC3339Nano),
+		})
+		loc, _, err := resolveStoreLocationForMode(repo, cfg.Mode, config.ResolveOptions{HomeDir: home})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, resolvedBase, err := ensureWorkflowStore(loc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := writeWorkflowInRoot(resolvedBase, loc, stRes.BranchKey+".json", stRes.State); err != nil {
+			t.Fatal(err)
+		}
+
+		// Pre-S8 spawn with exact matching TreeHash must be rejected.
+		if err := RecordObservedSpawns(repo, cfg.Mode, []ObservedSpawnEntry{{
+			Timestamp: s8TS.Add(-10 * time.Second).Format(time.RFC3339Nano),
+			Domain:    "auditor",
+			TreeHash:  treeHash,
+		}}, config.ResolveOptions{HomeDir: home}); err != nil {
+			t.Fatal(err)
+		}
+		_, err = RecordWorkflowTask(ctx, repo, RecordTaskOptions{
+			WorkflowOptions: opts,
+			TaskID:          "aud-1",
+			Status:          TaskStatusClean,
+			AgentID:         "aud-agent-1",
+			SeverityTally:   "0/0/0/0",
+		})
+		mustWorkflowErrorCode(t, err, ErrCodeWorkflowSpawnRequired)
+
+		// Post-S8 spawn with exact matching TreeHash must succeed.
+		if err := RecordObservedSpawns(repo, cfg.Mode, []ObservedSpawnEntry{{
+			Timestamp: s8TS.Add(10 * time.Second).Format(time.RFC3339Nano),
+			Domain:    "auditor",
+			TreeHash:  treeHash,
+		}}, config.ResolveOptions{HomeDir: home}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := RecordWorkflowTask(ctx, repo, RecordTaskOptions{
+			WorkflowOptions: opts,
+			TaskID:          "aud-1",
+			Status:          TaskStatusClean,
+			AgentID:         "aud-agent-1",
+			SeverityTally:   "0/0/0/0",
+		}); err != nil {
+			t.Fatalf("post-S8 matching TreeHash spawn unexpectedly rejected: %v", err)
+		}
+	})
+
+	t.Run("M5-2_same_head_zero_change_exit_no_drift_and_delivered_transition", func(t *testing.T) {
+		t.Parallel()
+		_, _, cfg := initTestRepo(t, "strict", "subagents")
+		now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+		boundHead := strings.Repeat("a", 40)
+		boundTree := strings.Repeat("b", 64)
+		zeroTree := strings.Repeat("c", 64)
+
+		for _, tc := range []struct {
+			name   string
+			phase  string
+			status string
+		}{
+			{name: "s10_deliverable", phase: WorkflowPhaseS10, status: CommitStatusDeliverable},
+			{name: "s10_delivered", phase: WorkflowPhaseS10, status: CommitStatusDelivered},
+		} {
+			st := &BranchWorkflowState{
+				Phase:                  tc.phase,
+				CommitStatus:           tc.status,
+				BoundHeadSHA:           boundHead,
+				BoundNonExemptTreeHash: boundTree,
+				BoundZeroChangeExit:    false,
+				Tasks: []WorkflowTask{{
+					ID:            "aud-1",
+					Title:         "Audit 1",
+					Slot:          TaskSlotInLoop,
+					Status:        TaskStatusClean,
+					BoundTreeHash: boundTree,
+				}},
+			}
+			drifted, reason := ReconcileBranchWorkflowState(st, boundHead, zeroTree, true, now)
+			if drifted {
+				t.Fatalf("%s: expected no drift for same-head zeroChangeExit, got: %s", tc.name, reason)
+			}
+			if st.CommitStatus != tc.status {
+				t.Fatalf("%s: commit_status changed %s -> %s", tc.name, tc.status, st.CommitStatus)
+			}
+		}
+
+		// S10 -> S10 (delivered) uses BoundNonExemptTreeHash when LiveZeroChangeExit && LiveHeadSHA == BoundHeadSHA.
+		st := &BranchWorkflowState{
+			Phase:                  WorkflowPhaseS10,
+			CommitStatus:           CommitStatusDeliverable,
+			BoundHeadSHA:           boundHead,
+			BoundNonExemptTreeHash: boundTree,
+			BoundZeroChangeExit:    false,
+			Tasks: []WorkflowTask{{
+				ID:            "aud-1",
+				Title:         "Audit 1",
+				Slot:          TaskSlotInLoop,
+				Status:        TaskStatusClean,
+				BoundTreeHash: boundTree,
+			}},
+		}
+		err := ValidateWorkflowTransition(st, WorkflowPhaseS10, cfg, WorkflowTransitionContext{
+			Event:              "delivered",
+			LiveHeadSHA:        boundHead,
+			LiveTreeHash:       zeroTree,
+			LiveZeroChangeExit: true,
+			LiveHasCommit:      true,
+		})
+		if err != nil {
+			t.Fatalf("S10->S10 (delivered) with same-head zeroChangeExit unexpectedly failed: %v", err)
+		}
+	})
+
+	t.Run("M5-3_add_workflow_task_phase_slot_guards", func(t *testing.T) {
+		t.Parallel()
+		repo, home, cfg := initTestRepo(t, "strict", "subagents")
+		opts := WorkflowOptions{BaseRef: "main", HomeDir: home, Config: cfg}
+		if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{WorkflowOptions: opts, PlanMode: PlanModeDetailed}); err != nil {
+			t.Fatal(err)
+		}
+		loc, _, err := resolveStoreLocationForMode(repo, cfg.Mode, config.ResolveOptions{HomeDir: home})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, resolvedBase, err := ensureWorkflowStore(loc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		setPhase := func(phase, status string) {
+			t.Helper()
+			stRes, rerr := ReadBranchWorkflow(ctx, repo, opts, false)
+			if rerr != nil {
+				t.Fatal(rerr)
+			}
+			stRes.State.Phase = phase
+			stRes.State.CommitStatus = status
+			if werr := writeWorkflowInRoot(resolvedBase, loc, stRes.BranchKey+".json", stRes.State); werr != nil {
+				t.Fatal(werr)
+			}
+		}
+
+		cases := []struct {
+			name   string
+			phase  string
+			status string
+			slot   string
+			id     string
+		}{
+			{name: "delivered_rejects_any", phase: WorkflowPhaseS10, status: CommitStatusDelivered, slot: TaskSlotPostLoop, id: "t-del"},
+			{name: "pre_loop_outside_s1_s2", phase: WorkflowPhaseS4, status: CommitStatusUncommitted, slot: TaskSlotPreLoop, id: "t-pre-s4"},
+			{name: "in_loop_in_s9", phase: WorkflowPhaseS9, status: CommitStatusSweptClean, slot: TaskSlotInLoop, id: "t-in-s9"},
+			{name: "in_loop_in_s10", phase: WorkflowPhaseS10, status: CommitStatusDeliverable, slot: TaskSlotInLoop, id: "t-in-s10"},
+			{name: "post_loop_in_s10", phase: WorkflowPhaseS10, status: CommitStatusDeliverable, slot: TaskSlotPostLoop, id: "t-post-s10"},
+		}
+		for _, tc := range cases {
+			setPhase(tc.phase, tc.status)
+			_, err := AddWorkflowTask(ctx, repo, AddTaskOptions{
+				WorkflowOptions: opts,
+				Task:            WorkflowTask{ID: tc.id, Title: tc.name, Slot: tc.slot},
+			})
+			mustWorkflowErrorCode(t, err, ErrCodeWorkflowTransitionDenied)
+		}
+	})
+
+	t.Run("M5-4_s7b_to_s4_round_increment_only_from_s7a_origin", func(t *testing.T) {
+		t.Parallel()
+		_, _, cfg := initTestRepo(t, "strict", "subagents")
+		now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+
+		stNonS7A := &BranchWorkflowState{
+			Phase: WorkflowPhaseS7B,
+			Round: 1,
+			Tasks: []WorkflowTask{{ID: "p-1", Title: "Post 1", Slot: TaskSlotPostLoop, Status: TaskStatusClean}},
+			History: []WorkflowTransitionEntry{
+				{From: WorkflowPhaseS3, To: WorkflowPhaseS7B, Event: "spec_rev"},
+			},
+		}
+		applyWorkflowTransition(stNonS7A, WorkflowPhaseS4, "spec_saved", "non-s7a origin", "", "", false, false, "", 2, now, cfg)
+		if stNonS7A.Round != 1 {
+			t.Fatalf("expected Round to stay 1 for non-S7A S7B origin, got %d", stNonS7A.Round)
+		}
+		if stNonS7A.Tasks[0].Status != TaskStatusClean {
+			t.Fatalf("expected post_loop task to stay clean for non-S7A S7B origin, got %s", stNonS7A.Tasks[0].Status)
+		}
+
+		stFromS7A := &BranchWorkflowState{
+			Phase: WorkflowPhaseS7B,
+			Round: 1,
+			Tasks: []WorkflowTask{{ID: "p-1", Title: "Post 1", Slot: TaskSlotPostLoop, Status: TaskStatusClean}},
+			History: []WorkflowTransitionEntry{
+				{From: WorkflowPhaseS7A, To: WorkflowPhaseS7B, Event: "triage_architect"},
+				{From: WorkflowPhaseS7B, To: WorkflowPhaseS7B, Event: "self"},
+			},
+		}
+		applyWorkflowTransition(stFromS7A, WorkflowPhaseS4, "spec_saved", "s7a origin", "", "", false, false, "", 2, now, cfg)
+		if stFromS7A.Round != 2 {
+			t.Fatalf("expected Round to increment to 2 for S7A S7B origin, got %d", stFromS7A.Round)
+		}
+		if stFromS7A.Tasks[0].Status != TaskStatusPending {
+			t.Fatalf("expected post_loop task to reset to pending for S7A S7B origin, got %s", stFromS7A.Tasks[0].Status)
+		}
+	})
+
+	t.Run("M5-5_mark_workflow_swept_clean_resets_stale_in_loop_and_changed_tree_post_loop", func(t *testing.T) {
+		t.Parallel()
+		repo, home, cfg := initTestRepo(t, "strict", "subagents")
+		writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc Run() int { return 1 }\n")
+		runGit(t, repo, "add", "app.go")
+		runGit(t, repo, "commit", "-m", "feat: m5-5")
+		headSHA := runGit(t, repo, "rev-parse", "HEAD")
+		newTree, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", headSHA, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts := WorkflowOptions{BaseRef: "main", HomeDir: home, Config: cfg}
+		if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{
+			WorkflowOptions: opts,
+			PlanMode:        PlanModeDetailed,
+			Tasks: []WorkflowTask{
+				{ID: "aud-1", Title: "Audit 1", Slot: TaskSlotInLoop, Domain: "auditor"},
+				{ID: "post-1", Title: "Post 1", Slot: TaskSlotPostLoop},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		loc, _, err := resolveStoreLocationForMode(repo, cfg.Mode, config.ResolveOptions{HomeDir: home})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, resolvedBase, err := ensureWorkflowStore(loc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stRes, err := ReadBranchWorkflow(ctx, repo, opts, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stRes.State.Phase = WorkflowPhaseS7
+		stRes.State.CommitStatus = CommitStatusCommittedUnswept
+		stRes.State.BoundHeadSHA = headSHA
+		stRes.State.BoundNonExemptTreeHash = strings.Repeat("d", 64)
+		stRes.State.Tasks[0].Status = TaskStatusFailed
+		stRes.State.Tasks[0].BoundTreeHash = strings.Repeat("d", 64)
+		stRes.State.Tasks[1].Status = TaskStatusClean
+		stRes.State.Tasks[1].BoundTreeHash = strings.Repeat("d", 64)
+		if err := writeWorkflowInRoot(resolvedBase, loc, stRes.BranchKey+".json", stRes.State); err != nil {
+			t.Fatal(err)
+		}
+		if err := MarkWorkflowSweptClean(ctx, repo, cfg, stRes.Branch, "main", headSHA, newTree, false, config.ResolveOptions{HomeDir: home}, time.Now); err != nil {
+			t.Fatal(err)
+		}
+		after, err := ReadBranchWorkflow(ctx, repo, opts, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after.State.Tasks[0].Status != TaskStatusPending {
+			t.Fatalf("expected stale failed in_loop task to reset to pending, got %s", after.State.Tasks[0].Status)
+		}
+		if after.State.Tasks[1].Status != TaskStatusPending {
+			t.Fatalf("expected post_loop task to reset on changed tree hash, got %s", after.State.Tasks[1].Status)
+		}
+	})
+
+	t.Run("M5-6_set_plan_same_base_same_tree_is_noop", func(t *testing.T) {
+		t.Parallel()
+		repo, home, cfg := initTestRepo(t, "strict", "subagents")
+		writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc Run() int { return 1 }\n")
+		runGit(t, repo, "add", "app.go")
+		runGit(t, repo, "commit", "-m", "feat: m5-6")
+		headSHA := runGit(t, repo, "rev-parse", "HEAD")
+		treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", headSHA, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts := WorkflowOptions{BaseRef: "main", HomeDir: home, Config: cfg}
+		if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{
+			WorkflowOptions: opts,
+			PlanMode:        PlanModeDetailed,
+			Tasks:           []WorkflowTask{{ID: "aud-1", Title: "Audit 1", Slot: TaskSlotInLoop, Domain: "auditor"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		loc, _, err := resolveStoreLocationForMode(repo, cfg.Mode, config.ResolveOptions{HomeDir: home})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, resolvedBase, err := ensureWorkflowStore(loc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stRes, err := ReadBranchWorkflow(ctx, repo, opts, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stRes.State.Phase = WorkflowPhaseS10
+		stRes.State.CommitStatus = CommitStatusDeliverable
+		stRes.State.BoundHeadSHA = headSHA
+		stRes.State.BoundNonExemptTreeHash = treeHash
+		stRes.State.BoundZeroChangeExit = false
+		stRes.State.Tasks[0].Status = TaskStatusClean
+		stRes.State.Tasks[0].BoundTreeHash = treeHash
+		histBefore := len(stRes.State.History)
+		if err := writeWorkflowInRoot(resolvedBase, loc, stRes.BranchKey+".json", stRes.State); err != nil {
+			t.Fatal(err)
+		}
+
+		res, err := SetBranchWorkflowPlan(ctx, repo, SetPlanOptions{
+			WorkflowOptions: opts,
+		})
+		if err != nil {
+			t.Fatalf("same-base retarget failed: %v", err)
+		}
+		if res.State.Phase != WorkflowPhaseS10 || res.State.CommitStatus != CommitStatusDeliverable {
+			t.Fatalf("expected S10/DELIVERABLE preserved, got %s/%s", res.State.Phase, res.State.CommitStatus)
+		}
+		if res.State.Tasks[0].Status != TaskStatusClean {
+			t.Fatalf("expected task status clean preserved, got %s", res.State.Tasks[0].Status)
+		}
+		if len(res.State.History) != histBefore {
+			t.Fatalf("expected no base_retargeted history entry, got %d -> %d", histBefore, len(res.State.History))
+		}
+	})
+
+	t.Run("M5-7_read_branch_workflow_missing_branch_skips_reconcile_with_warning", func(t *testing.T) {
+		t.Parallel()
+		repo, home, cfg := initTestRepo(t, "strict", "subagents")
+		writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc Run() int { return 1 }\n")
+		runGit(t, repo, "add", "app.go")
+		runGit(t, repo, "commit", "-m", "feat: m5-7")
+		opts := WorkflowOptions{BaseRef: "main", Branch: "feat/ghost-branch", HomeDir: home, Config: cfg}
+		if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{
+			WorkflowOptions: opts,
+			PlanMode:        PlanModeDetailed,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		res, err := ReadBranchWorkflow(ctx, repo, opts, true)
+		if err != nil {
+			t.Fatalf("expected missing branch read to succeed with warning, got: %v", err)
+		}
+		if res.DriftDetected {
+			t.Fatalf("expected no drift when branch is missing")
+		}
+		if len(res.Warnings) == 0 || !strings.Contains(res.Warnings[0], "skipping live git reconciliation") {
+			t.Fatalf("expected informational missing-branch warning, got: %v", res.Warnings)
+		}
+	})
+
+	t.Run("M8-3_next_required_step_state_machine_off_and_s3_messages", func(t *testing.T) {
+		t.Parallel()
+		_, _, cfgOff := initTestRepo(t, "strict", "subagents")
+		cfgOff.Workflow.StateMachine = "off"
+		gotOff := nextRequiredStepForState(&BranchWorkflowState{Phase: WorkflowPhaseS3}, cfgOff)
+		if gotOff != "Workflow state machine is disabled (workflow.state_machine = off)." {
+			t.Fatalf("unexpected state_machine=off message: %q", gotOff)
+		}
+
+		_, _, cfgAuto := initTestRepo(t, "strict", "subagents")
+		cfgAuto.Specialists.ArchitectHandoff = "auto"
+		gotSaved := nextRequiredStepForState(&BranchWorkflowState{
+			Phase:              WorkflowPhaseS3,
+			LastSpecRevision:   2,
+			PlanConfirmPending: false,
+		}, cfgAuto)
+		wantSaved := "Architect spec v2 is saved; run 'stewardkit workflow advance --to S4' to begin implementation."
+		if gotSaved != wantSaved {
+			t.Fatalf("expected %q, got %q", wantSaved, gotSaved)
+		}
+
+		_, _, cfgAlways := initTestRepo(t, "strict", "subagents")
+		cfgAlways.Specialists.ArchitectHandoff = "always"
+		gotAlways := nextRequiredStepForState(&BranchWorkflowState{
+			Phase:            WorkflowPhaseS3,
+			LastSpecRevision: 0,
+		}, cfgAlways)
+		if strings.Contains(gotAlways, "if exempt") {
+			t.Fatalf("expected exempt suffix omitted when architect_handoff=always, got %q", gotAlways)
+		}
+		if gotAlways != "Save Architect spec via 'stewardkit spec save'." {
+			t.Fatalf("unexpected always S3 message: %q", gotAlways)
 		}
 	})
 }

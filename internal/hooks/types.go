@@ -452,14 +452,30 @@ func (d *GuardDecision) RedactedCopy() GuardDecision {
 		cp := d.HookSpecificOutput.RedactedCopy()
 		hookOut = &cp
 	}
+	redEvent := prescreens.RedactSecretsInText(d.Event)
+	redDecision := prescreens.RedactSecretsInText(d.Decision)
+	redReason := prescreens.RedactSecretsInText(d.Reason)
+	redAddCtx := prescreens.RedactSecretsInText(d.AdditionalContext)
+	if redDecision == GuardDecisionAllow && redAddCtx != "" {
+		if hookOut != nil {
+			hookOut.AdditionalContext = redAddCtx
+		} else if redEvent == GuardEventPreToolUse || redEvent == GuardEventPostToolUse {
+			hookOut = &ClaudeHookSpecificOutput{
+				HookEventName:            redEvent,
+				PermissionDecision:       GuardDecisionAllow,
+				PermissionDecisionReason: redReason,
+				AdditionalContext:        redAddCtx,
+			}
+		}
+	}
 	return GuardDecision{
 		OK:                 d.OK,
 		Mode:               prescreens.RedactSecretsInText(d.Mode),
-		Event:              prescreens.RedactSecretsInText(d.Event),
-		Decision:           prescreens.RedactSecretsInText(d.Decision),
-		Reason:             prescreens.RedactSecretsInText(d.Reason),
+		Event:              redEvent,
+		Decision:           redDecision,
+		Reason:             redReason,
 		Rule:               prescreens.RedactSecretsInText(d.Rule),
-		AdditionalContext:  prescreens.RedactSecretsInText(d.AdditionalContext),
+		AdditionalContext:  redAddCtx,
 		AllowOnceConsumed:  d.AllowOnceConsumed,
 		HookSpecificOutput: hookOut,
 		EffectiveFormat:    d.EffectiveFormat,

@@ -7,8 +7,8 @@ recommended_model_tier: frontier
 recommended_effort: high
 stewardkit_version: "2.0.0"
 stack_manifest_hash: "db0107f812d1bebbdc6692b53c5dbbf814d3a39b0cab8537ca736415e2c906c5"
-rules_hash: "bdacc4266c78ab9d2ed2920f098e211ff98813fb86a3c0562d983ec6165c012c"
-generated_at: "2026-12-27T18:21:35Z"
+rules_hash: "e5df366113548fcc4e4674b302f71142d8a87b82e07757f4148613464f7c75f8"
+generated_at: "2026-12-27T22:45:00Z"
 ---
 
 # Application Security Audit Specialist (`security-audit`) — StewardKit
@@ -58,7 +58,9 @@ Every code change touching security-sensitive packages MUST uphold these reposit
 8. **Universal Language-Registry & Harness-Registry Parity (`AGENTS.md`, `docs/intent.md` 1.18, 1.29)**:
    - Every language-aware security trigger, static detector, prescreen, and Bar checker must maintain 100% parity across all 27 canonical languages (`testparsers.AllLanguageAdapters`) and 9 companion format families (`perfspecs.ExtraSurfacePerfSpecs`), delegating test-path classification to `testparsers.MatchesTestPath` and enforced by `TestUniversalLanguageParityContract`.
    - Every harness-aware hook/installer/check command must maintain 100% parity across all 19 canonical harnesses (`harnesses.AllSpecs()`), enforced by `TestUniversalHarnessParityContract`.
-9. **Whole-Class Sibling Enumeration (Mandatory)**:
+9. **Comprehensive, Complete, and Exhaustive Within Scope (Hard Blocker)**:
+   - Audits, reviews, and triage MUST be 100% comprehensive, complete, and exhaustive within the active branch/task scope (`<base>..HEAD` plus direct affected callers, wire formats, and config combinations) — zero sampling, zero early stopping, and zero deferring sibling sites or pre-existing branch-scope bugs to future rounds. Exhaustiveness is strictly branch/task-scoped: NEVER blanket-audit unrelated untouched legacy code outside the branch's diff and direct interactions (full-repo sweeps belong exclusively to opt-in `--baseline` runs). Coordinators shard large workloads into small, disjoint, zero-compaction lanes with slice-only contracts and honor each domain's exact primary configured `tier_map` model/effort.
+10. **Whole-Class Sibling Enumeration (Mandatory)**:
    - Whenever reporting any class-level security finding (redaction, config lockout, CI workflow, injection/fencing, permissions, or `..` path containment), inspect every sibling sink and caller in the touched package/surface — including cross-platform build-tagged siblings — and enumerate **EVERY** affected sibling site in the initial finding.
 
 ## Domain Failure Modes & Anti-Patterns

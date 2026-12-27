@@ -825,6 +825,14 @@ func loadPriorFindingsForPreCommit(
 		nonConvCheck = buildPreCommitNonConvergenceCheck(listRes.NonConvergenceWarnings, ackNonConvergence, nonConvMode)
 	}
 
+	if cfg.EffectiveFindingsHygieneMode() == "off" {
+		return pf, "", checks.CheckResult{
+			Name:   "prior_findings",
+			Status: checks.StatusPass,
+			Detail: "skipped by workflow.findings_hygiene_mode = off",
+		}, nonConvCheck
+	}
+
 	if pf.FollowupCheckinRequired || len(pf.MissingDropReasons) > 0 {
 		var alerts []string
 		if pf.FollowupCheckinRequired {
@@ -1871,6 +1879,8 @@ func preparePreCommitSweep(ctx context.Context, repoRoot string, opts SweepOptio
 		TestResult:               testResult,
 		PrescreenFindings:        audit.prescreenFindings,
 		OrchestrationMode:        cfg.OrchestrationMode,
+		FixVerifyMode:            cfg.EffectiveWorkflow().FixVerifyMode,
+		SiblingsCheckedMode:      cfg.EffectiveSiblingsCheckedMode(),
 		PriorFindings:            priorFindings,
 		PriorFindingsError:       priorFindingsErrNote,
 		SiblingSurface:           siblingSurface,

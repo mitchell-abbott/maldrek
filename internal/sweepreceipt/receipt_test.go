@@ -4465,7 +4465,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 			Pass:      PassCodeReview,
 			ModelTier: config.ModelTierFlagship,
 			Effort:    config.EffortHigh,
-		}, "abc", now.Add(-time.Second), entries, nil, cfg)
+		}, "abc", now.Add(-time.Second), now, false, entries, nil, cfg)
 		if len(issues) != 1 || !strings.Contains(issues[0], "contradicts observed spawn model") {
 			t.Errorf("expected cross-harness mismatch issue from evaluateObservedSpawnMatch, got %v", issues)
 		}
@@ -4960,7 +4960,7 @@ func TestMultiHarnessTierMapIsolationReceipts(t *testing.T) {
 	}}
 	if issues := evaluateObservedSpawnMatch(PassCodeReview, PassStamp{
 		Pass: PassCodeReview, ModelTier: config.ModelTierFlagship, Effort: config.EffortHigh,
-	}, treeHash, now.Add(-time.Minute), legacyEntries, map[string]string{"STEWARDKIT_HARNESS": "claude"}, cfg); len(issues) == 0 {
+	}, treeHash, now.Add(-time.Minute), now, false, legacyEntries, map[string]string{"STEWARDKIT_HARNESS": "claude"}, cfg); len(issues) == 0 {
 		t.Errorf("expected evaluateObservedSpawnMatch(legacy empty harness + STEWARDKIT_HARNESS=claude) to reject mismatch")
 	}
 
@@ -5002,10 +5002,17 @@ func TestMultiHarnessTierMapIsolationReceipts(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("StampPass(antigravity triage, standard/medium) unexpected err: %v", err)
 	}
+	// With no explicit env harness override, observed antigravity spawns satisfy VerifyReceipt.
+	if vres, err := VerifyReceipt(ctx, repo, VerifyOptions{
+		BaseRef: "main", HomeDir: home, Config: cfg,
+	}); err != nil || !vres.OK {
+		t.Fatalf("VerifyReceipt(observed antigravity, nil env) = (%+v, %v), want OK", vres, err)
+	}
+	// M6-3: explicit STEWARDKIT_HARNESS=claude takes precedence and ignores foreign antigravity spawns.
 	if vres, err := VerifyReceipt(ctx, repo, VerifyOptions{
 		BaseRef: "main", HomeDir: home, Config: cfg, Env: map[string]string{"STEWARDKIT_HARNESS": "claude"},
-	}); err != nil || !vres.OK {
-		t.Fatalf("VerifyReceipt(observed antigravity overrides env claude) = (%+v, %v), want OK", vres, err)
+	}); err != nil || vres.OK {
+		t.Fatalf("VerifyReceipt(explicit env claude ignores foreign antigravity) = (%+v, %v), want failure", vres, err)
 	}
 
 	// VerifyPreCommitFixVerify rejects tampered claude standard/medium stamp when no antigravity override applies to claude.
@@ -5066,5 +5073,101 @@ func TestMultiHarnessTierMapIsolationReceipts(t *testing.T) {
 		BaseRef: "main", HomeDir: home, Config: cfg, Env: claudeEnv,
 	}); verr != nil || ok {
 		t.Fatalf("VerifyPreCommitFixVerify(STEWARDKIT_HARNESS=claude, standard/medium) = (ok=%v, detail=%q, err=%v), want fail", ok, detail, verr)
+	}
+}
+
+func TestObservedSpawnHarnessIsolationAndFallbackWindow(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	recCreated := now.Add(-2 * time.Hour)
+
+	// M6-3: explicit harness ignores non-empty foreign-harness entries and still accepts legacy empty harness entries.
+	entries := []ObservedSpawnEntry{
+		{
+			Timestamp:      now.Add(-2 * time.Minute).Format(time.RFC3339Nano),
+			TreeHash:       "th1",
+			Domain:         PassCodeReview,
+			Model:          "claude-flag",
+			ResolvedTier:   config.ModelTierFlagship,
+			ResolvedEffort: config.EffortHigh,
+			Harness:        "claude",
+		},
+		{
+			Timestamp:      now.Add(-time.Minute).Format(time.RFC3339Nano),
+			TreeHash:       "th1",
+			Domain:         PassCodeReview,
+			Model:          "ag-lite",
+			ResolvedTier:   config.ModelTierLightweight,
+			ResolvedEffort: config.EffortLow,
+			Harness:        "antigravity",
+		},
+	}
+	if h := resolvePassHarness(PassCodeReview, "th1", recCreated, now, false, entries, map[string]string{"STEWARDKIT_HARNESS": "claude"}); h != "claude" {
+		t.Fatalf("resolvePassHarness with explicit claude = %q, want claude", h)
+	}
+	obs, ok := findMatchingObservedSpawn(PassCodeReview, "th1", recCreated, now, false, "claude", entries)
+	if !ok || obs.Harness != "claude" {
+		t.Fatalf("findMatchingObservedSpawn(claude) = (%+v, %v), want claude entry", obs, ok)
+	}
+	legacy := []ObservedSpawnEntry{{
+		Timestamp: now.Add(-time.Minute).Format(time.RFC3339Nano),
+		TreeHash:  "th1",
+		Domain:    PassCodeReview,
+		Model:     "legacy-model",
+		Harness:   "",
+	}}
+	if obs, ok := findMatchingObservedSpawn(PassCodeReview, "th1", recCreated, now, false, "claude", legacy); !ok || obs.Model != "legacy-model" {
+		t.Fatalf("findMatchingObservedSpawn(claude, legacy empty harness) = (%+v, %v), want legacy-model", obs, ok)
+	}
+
+	// M6-4: unfrozen fallback window checks 15m relative to refTime and forbids >1m future drift.
+	staleEntry := ObservedSpawnEntry{
+		Timestamp: now.Add(-20 * time.Minute).Format(time.RFC3339Nano),
+		Domain:    PassTriage,
+	}
+	if observedSpawnFallbackEligible(staleEntry, recCreated, now, true) {
+		t.Errorf("expected stale (-20m) entry rejected when useFallbackWindow=true")
+	}
+	if !observedSpawnFallbackEligible(staleEntry, recCreated, now, false) {
+		t.Errorf("expected entry newer than recCreated (-2h) accepted when useFallbackWindow=false")
+	}
+	withinWindow := ObservedSpawnEntry{
+		Timestamp: now.Add(-5 * time.Minute).Format(time.RFC3339Nano),
+		Domain:    PassTriage,
+	}
+	if !observedSpawnFallbackEligible(withinWindow, recCreated, now, true) {
+		t.Errorf("expected -5m entry accepted when useFallbackWindow=true")
+	}
+	futureDrift := ObservedSpawnEntry{
+		Timestamp: now.Add(2 * time.Minute).Format(time.RFC3339Nano),
+		Domain:    PassTriage,
+	}
+	if observedSpawnFallbackEligible(futureDrift, recCreated, now, true) {
+		t.Errorf("expected +2m future drift entry rejected when useFallbackWindow=true")
+	}
+	smallFuture := ObservedSpawnEntry{
+		Timestamp: now.Add(30 * time.Second).Format(time.RFC3339Nano),
+		Domain:    PassTriage,
+	}
+	if !observedSpawnFallbackEligible(smallFuture, recCreated, now, true) {
+		t.Errorf("expected +30s future entry accepted within 1m tolerance")
+	}
+}
+
+func TestRequiresModelFlagsSingleAgent(t *testing.T) {
+	t.Parallel()
+	cfg, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.OrchestrationMode = "single-agent"
+	cfg.Specialists.RequireExplicitModel = "always"
+	cfg.Specialists.ModelRouting = "recommended"
+	cfg.Specialists.TierMap = map[string]config.HarnessTierMap{
+		"claude": {Standard: []string{"claude-std"}},
+	}
+	req, has, mode := requiresModelFlags(cfg, "claude")
+	if req || !has || mode != "always" {
+		t.Fatalf("requiresModelFlags(single-agent) = (req=%v, has=%v, mode=%q), want (false, true, \"always\")", req, has, mode)
 	}
 }

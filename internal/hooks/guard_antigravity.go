@@ -863,10 +863,33 @@ func evaluateStopHook(
 		return allow, nil
 	}
 
+	freezeRes, freezeErr := sweepreceipt.ReadFreezeState(ctx, resolvedRoot, sweepreceipt.FreezeOptions{
+		HomeDir:  opts.HomeDir,
+		Config:   cfg,
+		Env:      opts.Env,
+		Platform: opts.Platform,
+		Now:      opts.Now,
+	})
+	if freezeErr != nil {
+		return nil, wrapHooksError(freezeErr, "unable to verify sweep freeze state: %s", prescreens.RedactSecretsInText(freezeErr.Error()))
+	}
+	if freezeRes != nil && freezeRes.Active {
+		return &GuardDecision{
+			OK:              true,
+			Mode:            cfg.Mode,
+			Event:           GuardEventStop,
+			Decision:        GuardDecisionContinue,
+			Rule:            "active_freeze",
+			Reason:          stopActiveFreezeReason,
+			EffectiveFormat: effectiveFormat,
+		}, nil
+	}
+
 	// Yielding the coordinator turn to the user automatically clears any pending
 	// coordinator pause-and-verify latch so the next turn is never deadlocked.
 	// Only lead Stop events (never subagentStop/subagent_stop, non-empty AgentType,
 	// non-lead Antigravity conversationId, or mismatched SessionID) may clear it.
+	// Mutate latches strictly after active_freeze check so they clear only when returning allow.
 	canClearLatch := !input.isSubagentStop && !isSubagentStopEvent(opts.Event) && strings.TrimSpace(input.AgentType) == ""
 	if canClearLatch && effectiveFormat == HookFormatAntigravity && isAntigravityNonLeadWorker(opts.Env, input.ConversationID, false) {
 		canClearLatch = false
@@ -899,28 +922,6 @@ func evaluateStopHook(
 		if canClearLatch {
 			_ = sweepreceipt.ClearCoordinatorAckPending(resolvedRoot, cfg.Mode, resolveOpts)
 		}
-	}
-
-	freezeRes, freezeErr := sweepreceipt.ReadFreezeState(ctx, resolvedRoot, sweepreceipt.FreezeOptions{
-		HomeDir:  opts.HomeDir,
-		Config:   cfg,
-		Env:      opts.Env,
-		Platform: opts.Platform,
-		Now:      opts.Now,
-	})
-	if freezeErr != nil {
-		return nil, wrapHooksError(freezeErr, "unable to verify sweep freeze state: %s", prescreens.RedactSecretsInText(freezeErr.Error()))
-	}
-	if freezeRes != nil && freezeRes.Active {
-		return &GuardDecision{
-			OK:              true,
-			Mode:            cfg.Mode,
-			Event:           GuardEventStop,
-			Decision:        GuardDecisionContinue,
-			Rule:            "active_freeze",
-			Reason:          stopActiveFreezeReason,
-			EffectiveFormat: effectiveFormat,
-		}, nil
 	}
 	return allow, nil
 }
@@ -1034,9 +1035,13 @@ func formatCursorGuardOutput(red GuardDecision) ([]byte, string, int, error) {
 		}
 		return []byte("{}"), "", 0, nil
 	}
-	return marshalGuardWire(map[string]any{
+	payload := map[string]any{
 		"permission": GuardDecisionAllow,
-	}, "", 0)
+	}
+	if red.AdditionalContext != "" {
+		payload["additional_context"] = red.AdditionalContext
+	}
+	return marshalGuardWire(payload, "", 0)
 }
 
 func formatWindsurfGuardOutput(red GuardDecision) ([]byte, string, int, error) {

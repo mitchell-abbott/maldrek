@@ -189,6 +189,51 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `L2-F2` | Keep | Incorrect docs | Fixed | Aligned S8B task removal descriptions in workflow task remove --help, DescribeWorkflowPhase(S8B), and RemoveWorkflowTask doc comment with exact unconfirmed clean runtime enforcement. |
 | `SEC-R18-1` | Keep | Bypassed safety rule | Fixed | Hardened latestObservedArchitectHarness, added exported ResolveSpecHarnessScope, prioritized explicit opts.Harness/STEWARDKIT_HARNESS before stale spawn_log.json in SaveBranchSpec/verifyArchitectSpawnProvenance/spec validate, and isolated multi-harness provenance evaluation. |
 | `SEC-R18-2` | Keep | Bypassed safety rule | Fixed | Added pure in-memory latestS8EntryTimestamp helper and enforced fresh timestamp >= latest non-self S8 entry for unfrozen/empty-tree S8 spawns in RecordWorkflowTask while preserving exact TreeHash matching for frozen spawns. |
+| `P5-L2-1` | Keep | Bug | Fixed | Pass 5 / v25: compact-reminder omits workflow state directives when workflow.state_machine is off and handles case-insensitive HEAD detection cleanly. |
+| `P5-L3-1` | Keep | Bug | Fixed | Pass 5 / v25: Closed Lane 3 Pass 5 finding and added pinning regression coverage. |
+| `P5-L3-2` | Keep | Bug | Fixed | Pass 5 / v25: Closed Lane 3 Pass 5 finding and added pinning regression coverage. |
+| `P5-L3-3` | Keep | Bug | Fixed | Pass 5 / v25: Closed Lane 3 Pass 5 finding and added pinning regression coverage. |
+| `P5-L3-4` | Keep | Bug | Fixed | Pass 5 / v25: Closed Lane 3 Pass 5 finding and added pinning regression coverage. |
+| `P5-L4-1` | Keep | Bug | Fixed | Pass 5 / v25: Closed Lane 4 Pass 5 finding and added pinning regression coverage. |
+| `P5-L4-2` | Keep | Bug | Fixed | Pass 5 / v25: Closed Lane 4 Pass 5 finding and added pinning regression coverage. |
+| `P5-L4-3` | Keep | Bug | Fixed | Pass 5 / v25: Closed Lane 4 Pass 5 finding and added pinning regression coverage. |
+| `P5-L4-4` | Keep | Bug | Fixed | Pass 5 / v25: Closed Lane 4 Pass 5 finding and added pinning regression coverage. |
+| `P5-L4-5` | Keep | Bug | Fixed | Pass 5 / v25: Closed Lane 4 Pass 5 finding and added pinning regression coverage. |
+| `P5-L4-6` | Keep | Bug | Fixed | Pass 5 / v25: Closed Lane 4 Pass 5 finding and added pinning regression coverage. |
+| `M1-1` | Dropped | — | Dropped | Intentional lead-Stop harness registry design. — Dropped: Intentional eight-harness lead-Stop registry design. (Dec 27, 2026, 4:58 PM CST) |
+| `M1-2` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M1-3` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M1-4` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M1-5` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M1-6` | Dropped | — | Dropped | hasRepoWriteCmd sourcing and per-command scan check. — Dropped: hasRepoWriteCmd is exclusively stewardkit-sourced and per-command scan is verified. (Dec 27, 2026, 4:58 PM CST) |
+| `M1-7` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M2-1` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M2-2` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M3-1` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M3-2` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M3-3` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M4-1` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M5-1` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M5-2` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M5-3` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M5-4` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M5-5` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M5-6` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M5-7` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M6-1` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M6-2` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M6-3` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M6-4` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M6-5` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M7-1` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M7-2` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M7-3` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M7-4` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M7-5` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M8-1` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M8-2` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M8-3` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
+| `M8-5` | Keep | Bug | Fixed | Micro-Audit / v25: Remediated and verified with regression coverage. |
 
 ## Completed Branches
 

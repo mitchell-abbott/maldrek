@@ -267,6 +267,7 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 		},
 		WorkflowGuardrails: []string{
 			"Operate strictly read-only (zero file edits, zero shell commands, zero .git inspection); rely exclusively on the provided diff, context packet, and upfront repo-wide grep/file-list outputs.",
+			"Comprehensive, Complete, and Exhaustive Within Scope (Hard Rule): cover 100% of `<base>..HEAD` / task scope plus direct affected callers, wire formats, and config combinations with zero sampling and zero early stopping, without blanket-hunting unrelated untouched legacy code.",
 			"Never weaken safety guards, narrow workflow rules, or recommend unapproved edits to bar.protected_files.",
 			"Distinguish clearly between Blocking Bar Findings and Categorized Nits.",
 		},
@@ -313,6 +314,7 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 		},
 		WorkflowGuardrails: []string{
 			"Operate strictly read-only on the frozen diff and provided interaction surface; never modify files or execute commands.",
+			"Comprehensive, Complete, and Exhaustive Within Scope (Hard Rule): cover 100% of `<base>..HEAD` / task scope plus direct affected callers, wire formats, and config combinations with zero sampling and zero early stopping, without blanket-hunting unrelated untouched legacy code.",
 			"Never suppress or downgrade valid security guards under bar.real_cases_only — security invariants are never dropped as hypotheticals.",
 			"Report every finding with CWE/OWASP category, concrete attack vector, blast radius, and minimal defense-in-depth fix.",
 		},
@@ -351,6 +353,7 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 		},
 		WorkflowGuardrails: []string{
 			"Operate strictly read-only on the frozen diff and provided context; never recommend speculative micro-optimizations that harm clarity or safety without measurable impact.",
+			"Comprehensive, Complete, and Exhaustive Within Scope (Hard Rule): cover 100% of `<base>..HEAD` / task scope plus direct affected callers, wire formats, and config combinations with zero sampling and zero early stopping, without blanket-hunting unrelated untouched legacy code.",
 			"Separate genuine scaling/latency/resource findings from minor optimization nits (routed to docs.nits_dir).",
 		},
 		OutputContract: []string{
@@ -394,6 +397,7 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 		},
 		WorkflowGuardrails: []string{
 			"Remain strictly independent from both the implementer and the original reviewer.",
+			"Comprehensive, Complete, and Exhaustive Within Scope (Hard Rule): cover 100% of `<base>..HEAD` / task scope plus direct affected callers, wire formats, and config combinations with zero sampling and zero early stopping, without blanket-hunting unrelated untouched legacy code.",
 			"Respect docs.intent as owner truth; never invent undocumented requirements or alter bar.protected_files without owner approval.",
 			"Preserve Dropped items with clear rationale so future sweeps never re-litigate resolved decisions.",
 		},
@@ -519,6 +523,7 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 		},
 		WorkflowGuardrails: []string{
 			"Mandatory frozen `steward-sweep` before delivery: every refactoring change MUST pass a full read-only review sweep (plus independent triage and Round 2+ fix verification) clearing to 0 kept findings before commit, push, or PR merge.",
+			"Comprehensive, Complete, and Exhaustive Within Scope (Hard Rule): cover 100% of `<base>..HEAD` / task scope plus direct affected callers, wire formats, and config combinations with zero sampling and zero early stopping, without blanket-hunting unrelated untouched legacy code.",
 			"Never weaken safety guards, narrow standing workflow rules, or modify `bar.protected_files` without explicit owner approval.",
 			"Always require explicit owner approval before acting on broad `--scope` or `--baseline` simplification plans.",
 		},
@@ -1037,6 +1042,8 @@ func RenderTailorBrief(opts TailorBriefOptions) (string, error) {
 	b.WriteString("- **Secret & Hygiene Mandate**: Never embed credentials, tokens, private keys, or machine-local secret paths in the tailored skill.\n")
 	b.WriteString("- **Hard-Ban Fidelity**: Preserve all StewardKit Hard Bans (read-only reviewer discipline, no un-swept post-sweep pushes, mandatory independent triage & Round 2+ fix verification, no unapproved edits to `bar.protected_files`, and never weakening safety guards).\n")
 	b.WriteString("- **Whole-Class Sibling-Sink Mandate**: During reviews, fix briefs, and class fixes, enumerate every sibling sink/caller sharing the failure class in the touched package/surface (never reporting or patching only 1 hunk site), return a `Sibling-Class Coverage Table` (`Sink / File:Line | Fixed / Already Covered / N/A + proof`), and enforce fail-closed Round 2+ pre-commit fix-verification (`--siblings-checked`).\n")
+	b.WriteString("- **Comprehensive, Complete, and Exhaustive Within Scope (Hard Rule)**: Cover 100% of `<base>..HEAD` / task scope plus direct affected callers, wire formats, and config combinations with zero sampling and zero early stopping; do not blanket-hunt unrelated untouched legacy code.\n")
+	b.WriteString("- **Zero-Compaction Chunked Context Dispatch & Exact `tier_map` Primary Model Adherence**: Split large audits, reviews, and coding slices into focused small-context lanes with exact target files instead of dumping monolithic bundles, and dispatch the exact primary `tier_map` model/effort for each tier/domain.\n")
 	b.WriteString("- **`generated_at` Body-Only Hard Rule**: `generated_at` strictly tracks when the specialist's Markdown body content was authored or modified. Set/update `generated_at` ONLY when creating a new specialist or editing its Markdown body; NEVER alter `generated_at` on version-only or frontmatter-only refreshes (and always update `generated_at` whenever modifying an existing specialist's Markdown body).\n")
 	if safeTargetPath != "" {
 		validateTarget := safeTargetPath

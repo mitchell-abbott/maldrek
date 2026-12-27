@@ -610,39 +610,48 @@ func SetBranchWorkflowPlan(ctx context.Context, repoRoot string, opts SetPlanOpt
 			if state.CommitStatus == CommitStatusDelivered {
 				return newWorkflowError(ErrCodeWorkflowTransitionDenied, "cannot retarget base ref after workflow is DELIVERED")
 			}
-			prevBase := state.BaseRef
-			state.BaseRef = retargetBase
-			state.BoundHeadSHA = retargetHeadSHA
-			state.BoundNonExemptTreeHash = retargetTree
-			state.BoundZeroChangeExit = retargetZero
-			from := state.Phase
-			if state.CommitStatus == CommitStatusSweptClean || state.CommitStatus == CommitStatusDeliverable {
-				state.CommitStatus = CommitStatusCommittedUnswept
-				state.Phase = WorkflowPhaseS6
-				state.ImplementationLocked = true
-			}
-			for i := range state.Tasks {
-				if state.Tasks[i].Slot == TaskSlotInLoop || state.Tasks[i].Slot == TaskSlotPostLoop {
-					state.Tasks[i].Status = TaskStatusPending
-					state.Tasks[i].Findings = 0
-					state.Tasks[i].SeverityTally = ""
-					state.Tasks[i].BoundTreeHash = ""
-					state.Tasks[i].BoundHeadSHA = ""
-					state.Tasks[i].VerifiedAgentID = ""
-					state.Tasks[i].VerifiedLoadedSkill = ""
-					state.Tasks[i].VerifiedAt = ""
-				}
-			}
-			appendWorkflowHistory(
-				state,
-				from,
-				state.Phase,
-				"base_retargeted",
-				fmt.Sprintf("base_ref retargeted (%s -> %s)", prevBase, retargetBase),
-				retargetHeadSHA,
-				retargetTree,
-				now,
+			sameBase := isDefaultBranchName(
+				normalizeWorkflowDefaultBranch(retargetBase, opts.Platform),
+				normalizeWorkflowDefaultBranch(state.BaseRef, opts.Platform),
+				opts.Platform,
 			)
+			sameTree := strings.TrimSpace(state.BoundNonExemptTreeHash) == strings.TrimSpace(retargetTree)
+			sameZero := state.BoundZeroChangeExit == retargetZero
+			if !(sameBase && sameTree && sameZero) {
+				prevBase := state.BaseRef
+				state.BaseRef = retargetBase
+				state.BoundHeadSHA = retargetHeadSHA
+				state.BoundNonExemptTreeHash = retargetTree
+				state.BoundZeroChangeExit = retargetZero
+				from := state.Phase
+				if state.CommitStatus == CommitStatusSweptClean || state.CommitStatus == CommitStatusDeliverable {
+					state.CommitStatus = CommitStatusCommittedUnswept
+					state.Phase = WorkflowPhaseS6
+					state.ImplementationLocked = true
+				}
+				for i := range state.Tasks {
+					if state.Tasks[i].Slot == TaskSlotInLoop || state.Tasks[i].Slot == TaskSlotPostLoop {
+						state.Tasks[i].Status = TaskStatusPending
+						state.Tasks[i].Findings = 0
+						state.Tasks[i].SeverityTally = ""
+						state.Tasks[i].BoundTreeHash = ""
+						state.Tasks[i].BoundHeadSHA = ""
+						state.Tasks[i].VerifiedAgentID = ""
+						state.Tasks[i].VerifiedLoadedSkill = ""
+						state.Tasks[i].VerifiedAt = ""
+					}
+				}
+				appendWorkflowHistory(
+					state,
+					from,
+					state.Phase,
+					"base_retargeted",
+					fmt.Sprintf("base_ref retargeted (%s -> %s)", prevBase, retargetBase),
+					retargetHeadSHA,
+					retargetTree,
+					now,
+				)
+			}
 		}
 
 		if retargetBase != "" && rawPlanMode == "" && planSummary == "" {
@@ -910,6 +919,7 @@ func ReadBranchWorkflow(ctx context.Context, repoRoot string, opts WorkflowOptio
 		headSHA        string
 		treeHash       string
 		zeroChangeExit bool
+		branchMissing  bool
 	)
 	canReusePreResolved := false
 	if opts.PreResolvedLiveGit != nil {
@@ -927,38 +937,45 @@ func ReadBranchWorkflow(ctx context.Context, repoRoot string, opts WorkflowOptio
 		zeroChangeExit = opts.PreResolvedLiveGit.ZeroChangeExit
 	} else {
 		var gitErr error
-		headSHA, treeHash, zeroChangeExit, _, _, gitErr = resolveWorkflowLiveGit(ctx, storeRepo, baseRef, branch, cfg, false)
+		headSHA, treeHash, zeroChangeExit, _, branchMissing, gitErr = resolveWorkflowLiveGit(ctx, storeRepo, baseRef, branch, cfg, true)
 		if gitErr != nil {
 			return nil, gitErr
 		}
 	}
-	drifted, driftReason := ReconcileBranchWorkflowState(state, headSHA, treeHash, zeroChangeExit, nowFn())
-	if drifted && reconcile && !opts.DryRun {
-		wfRoot.Close()
-		lRoot, lAbs, resolvedBase, unlock, lerr := lockWorkflowStore(ctx, loc, nowFn)
-		if lerr != nil {
-			return nil, lerr
-		}
-		defer unlock()
-		lPath := filepath.Join(lAbs, fileName)
-		fresh, lFound, rerr := readWorkflowInOpenRoot(lRoot, fileName, lPath)
-		if rerr != nil {
-			return nil, rerr
-		}
-		if lFound {
-			drifted, driftReason = ReconcileBranchWorkflowState(fresh, headSHA, treeHash, zeroChangeExit, nowFn())
-			if drifted {
-				if werr := writeWorkflowInRoot(resolvedBase, loc, fileName, fresh); werr != nil {
-					return nil, werr
-				}
-			}
-			state = fresh
-		}
-	}
-
+	var (
+		drifted     bool
+		driftReason string
+	)
 	warnings := []string{}
-	if drifted {
-		warnings = append(warnings, driftReason)
+	if branchMissing {
+		warnings = append(warnings, fmt.Sprintf("target branch %q does not exist in refs/heads/; skipping live git reconciliation", sanitizeSpecInline(branch)))
+	} else {
+		drifted, driftReason = ReconcileBranchWorkflowState(state, headSHA, treeHash, zeroChangeExit, nowFn())
+		if drifted && reconcile && !opts.DryRun {
+			wfRoot.Close()
+			lRoot, lAbs, resolvedBase, unlock, lerr := lockWorkflowStore(ctx, loc, nowFn)
+			if lerr != nil {
+				return nil, lerr
+			}
+			defer unlock()
+			lPath := filepath.Join(lAbs, fileName)
+			fresh, lFound, rerr := readWorkflowInOpenRoot(lRoot, fileName, lPath)
+			if rerr != nil {
+				return nil, rerr
+			}
+			if lFound {
+				drifted, driftReason = ReconcileBranchWorkflowState(fresh, headSHA, treeHash, zeroChangeExit, nowFn())
+				if drifted {
+					if werr := writeWorkflowInRoot(resolvedBase, loc, fileName, fresh); werr != nil {
+						return nil, werr
+					}
+				}
+				state = fresh
+			}
+		}
+		if drifted {
+			warnings = append(warnings, driftReason)
+		}
 	}
 	return &WorkflowStatusResult{
 		OK:                true,
@@ -1226,6 +1243,23 @@ func AddWorkflowTask(ctx context.Context, repoRoot string, opts AddTaskOptions) 
 	fileName := branchKey + ".json"
 
 	applyAdd := func(state *BranchWorkflowState) error {
+		if state.CommitStatus == CommitStatusDelivered {
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "cannot add workflow task after workflow is DELIVERED")
+		}
+		switch task.Slot {
+		case TaskSlotPreLoop:
+			if state.Phase != WorkflowPhaseS1 && state.Phase != WorkflowPhaseS2 {
+				return newWorkflowError(ErrCodeWorkflowTransitionDenied, "pre_loop task %q can only be added in S1 or S2 (current phase: %s)", prescreens.RedactSecretsInText(task.ID), state.Phase)
+			}
+		case TaskSlotInLoop:
+			if state.Phase == WorkflowPhaseS9 || state.Phase == WorkflowPhaseS10 {
+				return newWorkflowError(ErrCodeWorkflowTransitionDenied, "in_loop task %q cannot be added in %s", prescreens.RedactSecretsInText(task.ID), state.Phase)
+			}
+		case TaskSlotPostLoop:
+			if state.Phase == WorkflowPhaseS10 {
+				return newWorkflowError(ErrCodeWorkflowTransitionDenied, "post_loop task %q cannot be added in %s", prescreens.RedactSecretsInText(task.ID), state.Phase)
+			}
+		}
 		if len(state.Tasks) >= MaxWorkflowTasks {
 			return newReceiptError("workflow task count already at maximum of %d", MaxWorkflowTasks)
 		}
@@ -1306,10 +1340,11 @@ func latestS8EntryTimestamp(history []WorkflowTransitionEntry) (time.Time, bool)
 	return time.Time{}, false
 }
 
-// RecordWorkflowTask records a task outcome (clean or failed).
+// RecordWorkflowTask records a task outcome (running, clean, or failed).
 // Defense #6: for in_loop domain tasks, verifies SWEPT_CLEAN (or sweep_gate=off),
-// live tree hash, --agent-id, and fresh domain spawn after HEAD commit timestamp
-// on hooked harnesses (ordered timestamp + tree hash in single-agent/hookless mode).
+// live tree hash, --agent-id, and spawn_log.json domain verification (exact
+// TreeHash when frozen, and spawn timestamp >= latest S8 entry whenever S8
+// entry timestamp is recorded).
 func RecordWorkflowTask(ctx context.Context, repoRoot string, opts RecordTaskOptions) (*WorkflowMutationResult, error) {
 	ctx, cfg, excluded, loc, storeRepo, _, nowFn, err := prepareWorkflowContext(ctx, repoRoot, opts.WorkflowOptions, false)
 	if err != nil {
@@ -1464,6 +1499,10 @@ func RecordWorkflowTask(ctx context.Context, repoRoot string, opts RecordTaskOpt
 						if strings.ToLower(strings.TrimSpace(ent.Domain)) != wantDomain {
 							continue
 						}
+						entTS, tsOK := parseObservedSpawnTimestamp(ent.Timestamp)
+						if hasS8TS && (!tsOK || entTS.Before(s8EnteredAt)) {
+							continue
+						}
 						entTreeHash := strings.TrimSpace(ent.TreeHash)
 						if entTreeHash != "" && liveTreeHash != "" {
 							if entTreeHash != liveTreeHash {
@@ -1472,8 +1511,7 @@ func RecordWorkflowTask(ctx context.Context, repoRoot string, opts RecordTaskOpt
 							foundFresh = true
 							break
 						}
-						entTS, ok := parseObservedSpawnTimestamp(ent.Timestamp)
-						if !hasS8TS || !ok || entTS.Before(s8EnteredAt) {
+						if !hasS8TS || !tsOK {
 							continue
 						}
 						foundFresh = true
@@ -1999,8 +2037,9 @@ func MarkWorkflowSweptClean(
 		return nil
 	}
 	now := nowFn().UTC()
-	if state.Phase == WorkflowPhaseS6 && zeroChangeExit {
-		resetStaleInLoopTasks(state.Tasks, treeHash, true)
+	prevTree := strings.TrimSpace(state.BoundNonExemptTreeHash)
+	resetStaleInLoopTasks(state.Tasks, treeHash, true)
+	if prevTree != strings.TrimSpace(treeHash) || (state.Phase == WorkflowPhaseS6 && zeroChangeExit) {
 		resetPostLoopTasks(state.Tasks)
 	}
 	state.CommitStatus = CommitStatusSweptClean

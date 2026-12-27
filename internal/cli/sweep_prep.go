@@ -184,7 +184,7 @@ func sweepAuditStatusRows(report *sweepprep.SweepPrepReport) [][3]string {
 
 func validateSweepPrepFlagConflicts(
 	flags *pflag.FlagSet,
-	freezeFlag, unfreezeFlag, preCommit, baseline, simplifyMode, noAutoRefs, noPrescreens, forceVerifierAudit, forceReleaseAudit, noArchSpec bool,
+	freezeFlag, unfreezeFlag, preCommit, baseline, simplifyMode, skipChecks, noAutoRefs, noPrescreens, forceVerifierAudit, forceReleaseAudit, noArchSpec bool,
 	scopePaths, grepPatterns []string,
 ) error {
 	hasScope := len(scopePaths) > 0
@@ -198,6 +198,8 @@ func validateSweepPrepFlagConflicts(
 		{freezeFlag && preCommit, "cannot combine --freeze with --pre-commit"},
 		{freezeFlag && baseline, "cannot combine --freeze with --baseline"},
 		{freezeFlag && hasScope, "cannot combine --freeze with --scope"},
+		{freezeFlag && skipChecks, "cannot combine --freeze with --skip-checks"},
+		{freezeFlag && noPrescreens, "cannot combine --freeze with --no-prescreens"},
 		{unfreezeFlag && preCommit, "cannot combine --unfreeze with --pre-commit"},
 		{unfreezeFlag && baseline, "cannot combine --unfreeze with --baseline"},
 		{unfreezeFlag && simplifyMode, "cannot combine --unfreeze with --simplify"},
@@ -289,7 +291,7 @@ func (a *App) newSweepPrepCommand() *cobra.Command {
 			}
 			if err := validateSweepPrepFlagConflicts(
 				flags,
-				freezeFlag, unfreezeFlag, preCommit, baseline, simplifyMode, noAutoRefs, noPrescreens, forceVerifierAudit, forceReleaseAudit, noArchSpec,
+				freezeFlag, unfreezeFlag, preCommit, baseline, simplifyMode, skipChecks, noAutoRefs, noPrescreens, forceVerifierAudit, forceReleaseAudit, noArchSpec,
 				scopePaths, grepPatterns,
 			); err != nil {
 				return a.emitError("sweep-prep", err, common.asJSON)

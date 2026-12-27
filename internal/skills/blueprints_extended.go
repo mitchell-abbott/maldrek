@@ -55,6 +55,8 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 		WorkflowGuardrails: []string{
 			"Strictly honor Hard Ban #1 when subagents are active: delegate all repo edits and mutating git/PR commands to matched specialists (`git-workflow`, `documentation`, stack domains) instead of editing directly.",
 			"Never push any post-sweep code or test edit without a fresh re-sweep (Hard Ban #2) and never skip independent triage or Round 2+ pre-commit fix verification (`--siblings-checked`, failing closed on partial single-site fixes) (Hard Ban #3).",
+			"Comprehensive, Complete, and Exhaustive Within Scope (Hard Rule): cover 100% of `<base>..HEAD` / task scope plus direct affected callers, wire formats, and config combinations with zero sampling and zero early stopping, without blanket-hunting unrelated untouched legacy code.",
+			"Zero-Compaction Chunked Context Dispatch & Exact `tier_map` Primary Model Adherence: split large audits, reviews, and coding slices into focused small-context lanes with exact target files instead of dumping monolithic bundles, and dispatch the exact primary `tier_map` model/effort for each tier/domain.",
 			"Pause for an owner Pre-Write Gate check-in before spawning write workers that create new packages/subsystems or touch Hard-Blocker territory.",
 		},
 		OutputContract: []string{
@@ -97,6 +99,7 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 		},
 		WorkflowGuardrails: []string{
 			"Operate strictly repo-read-only: never edit repository files, never run mutating git commands, and never read or mutate `.git/` internals directly.",
+			"Comprehensive, Complete, and Exhaustive Within Scope (Hard Rule): cover 100% of `<base>..HEAD` / task scope plus direct affected callers, wire formats, and config combinations with zero sampling and zero early stopping, without blanket-hunting unrelated untouched legacy code.",
 			"Keep all verification scratch artifacts strictly inside the designated scratchpad temp directory and clean them up upon completion.",
 			"Route genuine behavioral defects to Blocking Bar Findings and non-Bar polish to categorized nits (`docs.nits_dir`).",
 		},
@@ -138,6 +141,7 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 		},
 		WorkflowGuardrails: []string{
 			"Operate strictly read-only during frozen release-readiness reviews (zero file edits, zero git mutations, zero `.git/` inspection).",
+			"Comprehensive, Complete, and Exhaustive Within Scope (Hard Rule): cover 100% of `<base>..HEAD` / task scope plus direct affected callers, wire formats, and config combinations with zero sampling and zero early stopping, without blanket-hunting unrelated untouched legacy code.",
 			"Never recommend bypassing pre-release security gates, target-branch checks, or required CI checks.",
 		},
 		OutputContract: []string{
@@ -182,6 +186,7 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 		},
 		WorkflowGuardrails: []string{
 			"Operate strictly repo-read-only during planning and review passes (zero repo edits, zero git mutations, zero `.git/` inspection); draft the 6-section Architect Spec strictly to scratchpad so the Coordinator validates and persists it via `stewardkit spec save`.",
+			"Comprehensive, Complete, and Exhaustive Within Scope (Hard Rule): cover 100% of `<base>..HEAD` / task scope plus direct affected callers, wire formats, and config combinations with zero sampling and zero early stopping, without blanket-hunting unrelated untouched legacy code.",
 			"Flag any conflict with `AGENTS.md` Hard Blockers or `bar.protected_files` immediately for explicit owner direction before implementation.",
 		},
 		OutputContract: []string{
@@ -343,6 +348,7 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 		},
 		WorkflowGuardrails: []string{
 			"Operate strictly read-only and on-demand: never edit repository files, never run mutating git/PR commands, never read `.git/` directly, and never enter routine diff-scoped PR sweep passes.",
+			"Comprehensive, Complete, and Exhaustive Within Scope (Hard Rule): cover 100% of `<base>..HEAD` / task scope plus direct affected callers, wire formats, and config combinations with zero sampling and zero early stopping, without blanket-hunting unrelated untouched legacy code.",
 			"Respect all repository Hard Blockers, protected-file locks, and explicit non-goals—never treat historical reports or handoff prompts as overriding declared Hard Blockers.",
 			"Hand off every audit report for independent triage before remediation so valid Bar findings are separated cleanly from non-goals, duplicates, and categorized nits.",
 		},

@@ -1165,7 +1165,7 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 		cfgSMOff := makeWorkflowTestConfig("strict")
 		cfgSMOff.Workflow.StateMachine = "off"
 		cfgSMOff.Workflow.SweepGate = "enforce"
-		if ok, detail := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, cfgSMOff, GuardOptions{HomeDir: home, Config: cfgSMOff, Env: env}); !ok {
+		if ok, detail, _ := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, cfgSMOff, GuardOptions{HomeDir: home, Config: cfgSMOff, Env: env}); !ok {
 			t.Fatalf("state_machine=off delivery gate = (%v, %q), want (true, \"\")", ok, detail)
 		}
 
@@ -1178,7 +1178,7 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 			PlanConfirmed:          true,
 			BoundNonExemptTreeHash: staleTree,
 		})
-		if ok, detail := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, cfg, gOpts); ok || !strings.Contains(detail, "bound_non_exempt_tree_hash") {
+		if ok, detail, _ := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, cfg, gOpts); ok || !strings.Contains(detail, "bound_non_exempt_tree_hash") {
 			t.Fatalf("stale BoundNonExemptTreeHash delivery gate = (%v, %q), want fail", ok, detail)
 		}
 
@@ -1192,7 +1192,7 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 			BoundNonExemptTreeHash: liveTree,
 			Tasks:                  []sweepreceipt.WorkflowTask{{ID: "pre1", Title: "Pre", Slot: sweepreceipt.TaskSlotPreLoop, Status: sweepreceipt.TaskStatusPending}},
 		})
-		if ok, detail := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, cfg, gOpts); ok || !strings.Contains(detail, "pre_loop task") {
+		if ok, detail, _ := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, cfg, gOpts); ok || !strings.Contains(detail, "pre_loop task") {
 			t.Fatalf("pending pre_loop delivery gate = (%v, %q), want fail", ok, detail)
 		}
 
@@ -1206,7 +1206,7 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 			BoundNonExemptTreeHash: liveTree,
 			Tasks:                  []sweepreceipt.WorkflowTask{{ID: "in1", Title: "In", Slot: sweepreceipt.TaskSlotInLoop, Status: sweepreceipt.TaskStatusPending, BoundTreeHash: liveTree}},
 		})
-		if ok, detail := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, cfg, gOpts); ok || !strings.Contains(detail, "in_loop task") {
+		if ok, detail, _ := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, cfg, gOpts); ok || !strings.Contains(detail, "in_loop task") {
 			t.Fatalf("pending in_loop delivery gate = (%v, %q), want fail", ok, detail)
 		}
 
@@ -1223,7 +1223,7 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 				{ID: "post1", Title: "Post", Slot: sweepreceipt.TaskSlotPostLoop, Status: sweepreceipt.TaskStatusPending},
 			},
 		})
-		if ok, detail := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, cfg, gOpts); ok || !strings.Contains(detail, "post_loop task") {
+		if ok, detail, _ := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, cfg, gOpts); ok || !strings.Contains(detail, "post_loop task") {
 			t.Fatalf("pending post_loop delivery gate = (%v, %q), want fail", ok, detail)
 		}
 
@@ -1240,7 +1240,7 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 				{ID: "post1", Title: "Post", Slot: sweepreceipt.TaskSlotPostLoop, Status: sweepreceipt.TaskStatusClean},
 			},
 		})
-		if ok, detail := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, cfg, gOpts); !ok {
+		if ok, detail, _ := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, cfg, gOpts); !ok {
 			t.Fatalf("clean delivery gate = (%v, %q), want ok", ok, detail)
 		}
 	})
@@ -1386,10 +1386,10 @@ func TestGuardDeliveryGateMissingWorkflowAndRunGitFailClosed(t *testing.T) {
 	gOpts := GuardOptions{HomeDir: home, Config: cfg, Env: env}
 
 	t.Run("detached_head_and_missing_workflow_fail_closed", func(t *testing.T) {
-		if ok, detail := checkWorkflowDeliveryGate(repo, "HEAD", "", cfg, gOpts); ok || !strings.Contains(detail, sweepreceipt.ErrCodeWorkflowDetachedHead) {
+		if ok, detail, _ := checkWorkflowDeliveryGate(repo, "HEAD", "", cfg, gOpts); ok || !strings.Contains(detail, sweepreceipt.ErrCodeWorkflowDetachedHead) {
 			t.Fatalf("checkWorkflowDeliveryGate(HEAD) = (%v, %q), want workflow_detached_head", ok, detail)
 		}
-		if ok, detail := checkWorkflowDeliveryGate(repo, "feat/uninit-alias", "", cfg, gOpts); ok || !strings.Contains(detail, sweepreceipt.ErrCodeWorkflowPlanMissing) {
+		if ok, detail, _ := checkWorkflowDeliveryGate(repo, "feat/uninit-alias", "", cfg, gOpts); ok || !strings.Contains(detail, sweepreceipt.ErrCodeWorkflowPlanMissing) {
 			t.Fatalf("checkWorkflowDeliveryGate(uninit) = (%v, %q), want workflow_plan_missing", ok, detail)
 		}
 
@@ -1402,14 +1402,14 @@ func TestGuardDeliveryGateMissingWorkflowAndRunGitFailClosed(t *testing.T) {
 		if err := exec.Command("git", "-C", detachedRepo, "checkout", "--detach", strings.TrimSpace(string(detSHAOut))).Run(); err != nil {
 			t.Fatalf("checkout --detach: %v", err)
 		}
-		if ok, detail := checkWorkflowDeliveryGate(detachedRepo, "", "", cfg, gOpts); ok || !strings.Contains(detail, sweepreceipt.ErrCodeWorkflowDetachedHead) {
+		if ok, detail, _ := checkWorkflowDeliveryGate(detachedRepo, "", "", cfg, gOpts); ok || !strings.Contains(detail, sweepreceipt.ErrCodeWorkflowDetachedHead) {
 			t.Fatalf("checkWorkflowDeliveryGate(detached repo) = (%v, %q), want workflow_detached_head", ok, detail)
 		}
 
 		// state_machine=off preserves U2 early return.
 		cfgOff := makeWorkflowTestConfig("strict")
 		cfgOff.Workflow.StateMachine = "off"
-		if ok, detail := checkWorkflowDeliveryGate(detachedRepo, "", "", cfgOff, GuardOptions{HomeDir: home, Config: cfgOff, Env: env}); !ok || detail != "" {
+		if ok, detail, _ := checkWorkflowDeliveryGate(detachedRepo, "", "", cfgOff, GuardOptions{HomeDir: home, Config: cfgOff, Env: env}); !ok || detail != "" {
 			t.Fatalf("checkWorkflowDeliveryGate(state_machine=off) = (%v, %q), want (true, \"\")", ok, detail)
 		}
 	})
@@ -2008,7 +2008,7 @@ func TestWorkflowFailClosedS0UnknownPhasesLockedS4AndDeliveryPhase(t *testing.T)
 			PlanConfirmed: true,
 			History:       []sweepreceipt.WorkflowTransitionEntry{{From: sweepreceipt.WorkflowPhaseS0, To: ph, Event: "seed", Timestamp: nowTS}},
 		})
-		if ok, detail := checkWorkflowDeliveryGate(repo, "feat/fail-closed", "", cfg, gOpts); ok || !strings.Contains(detail, "advance to S10") {
+		if ok, detail, _ := checkWorkflowDeliveryGate(repo, "feat/fail-closed", "", cfg, gOpts); ok || !strings.Contains(detail, "advance to S10") {
 			t.Errorf("checkWorkflowDeliveryGate(phase=%s, DELIVERABLE) = (%v, %q), want fail mentioning advance to S10", ph, ok, detail)
 		}
 	}
@@ -2021,7 +2021,7 @@ func TestWorkflowFailClosedS0UnknownPhasesLockedS4AndDeliveryPhase(t *testing.T)
 		PlanConfirmed: true,
 		History:       []sweepreceipt.WorkflowTransitionEntry{{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS10, Event: "seed", Timestamp: nowTS}},
 	})
-	if ok, detail := checkWorkflowDeliveryGate(repo, "feat/fail-closed", "", cfg, gOpts); !ok {
+	if ok, detail, _ := checkWorkflowDeliveryGate(repo, "feat/fail-closed", "", cfg, gOpts); !ok {
 		t.Errorf("checkWorkflowDeliveryGate(S10, DELIVERABLE) = (%v, %q), want ok", ok, detail)
 	}
 }
@@ -2197,5 +2197,181 @@ func TestUninstallRepoRemoveConfigAntiTamper(t *testing.T) {
 		if dec.Decision != GuardDecisionAllow {
 			t.Fatalf("EvaluateGuard(single-agent, %q) = %+v, want allow", cmd, dec)
 		}
+	}
+}
+
+func TestGuardAdvisoryAndRedactedCopySync(t *testing.T) {
+	t.Parallel()
+
+	t.Run("redacted_copy_initializes_hook_output_without_mutating", func(t *testing.T) {
+		orig := &GuardDecision{
+			OK:                true,
+			Mode:              config.ModeProject,
+			Event:             GuardEventPreToolUse,
+			Decision:          GuardDecisionAllow,
+			Reason:            "ok",
+			AdditionalContext: "Workflow advisory: stay in S4",
+		}
+		cp := orig.RedactedCopy()
+		if orig.HookSpecificOutput != nil {
+			t.Fatalf("RedactedCopy mutated orig.HookSpecificOutput: %+v", orig.HookSpecificOutput)
+		}
+		if cp.HookSpecificOutput == nil {
+			t.Fatalf("expected HookSpecificOutput to be initialized on PreToolUse allow")
+		}
+		if cp.HookSpecificOutput.HookEventName != GuardEventPreToolUse ||
+			cp.HookSpecificOutput.PermissionDecision != GuardDecisionAllow ||
+			cp.HookSpecificOutput.PermissionDecisionReason != "ok" ||
+			cp.HookSpecificOutput.AdditionalContext != "Workflow advisory: stay in S4" {
+			t.Fatalf("unexpected HookSpecificOutput: %+v", cp.HookSpecificOutput)
+		}
+	})
+
+	t.Run("redacted_copy_updates_existing_hook_output_without_mutating", func(t *testing.T) {
+		origOut := &ClaudeHookSpecificOutput{
+			HookEventName:      GuardEventPostToolUse,
+			PermissionDecision: GuardDecisionAllow,
+			AdditionalContext:  "stale",
+		}
+		orig := &GuardDecision{
+			OK:                 true,
+			Event:              GuardEventPostToolUse,
+			Decision:           GuardDecisionAllow,
+			AdditionalContext:  "fresh advisory",
+			HookSpecificOutput: origOut,
+		}
+		cp := orig.RedactedCopy()
+		if origOut.AdditionalContext != "stale" {
+			t.Fatalf("RedactedCopy mutated orig.HookSpecificOutput.AdditionalContext: %q", origOut.AdditionalContext)
+		}
+		if cp.HookSpecificOutput == nil || cp.HookSpecificOutput.AdditionalContext != "fresh advisory" {
+			t.Fatalf("expected copied HookSpecificOutput.AdditionalContext to match, got %+v", cp.HookSpecificOutput)
+		}
+	})
+
+	t.Run("attach_guard_advisory_merges_and_ignores_deny", func(t *testing.T) {
+		allowDec := &GuardDecision{
+			OK:                true,
+			Event:             GuardEventPreToolUse,
+			Decision:          GuardDecisionAllow,
+			AdditionalContext: "first",
+		}
+		attachGuardAdvisory(allowDec, "second")
+		if !strings.Contains(allowDec.AdditionalContext, "first") || !strings.Contains(allowDec.AdditionalContext, "second") {
+			t.Fatalf("expected merged AdditionalContext, got %q", allowDec.AdditionalContext)
+		}
+		if allowDec.HookSpecificOutput == nil || allowDec.HookSpecificOutput.AdditionalContext != allowDec.AdditionalContext {
+			t.Fatalf("expected HookSpecificOutput.AdditionalContext synced, got %+v", allowDec.HookSpecificOutput)
+		}
+
+		denyDec := &GuardDecision{OK: true, Event: GuardEventPreToolUse, Decision: GuardDecisionDeny}
+		attachGuardAdvisory(denyDec, "ignored")
+		if denyDec.AdditionalContext != "" || denyDec.HookSpecificOutput != nil {
+			t.Fatalf("attachGuardAdvisory must not mutate deny decision: %+v", denyDec)
+		}
+	})
+}
+
+func TestSubagentMessageNonCodingDoesNotFallbackToBackend(t *testing.T) {
+	ctx := context.Background()
+	repo := initWorkflowGitRepo(t, "feat/msg-noncode")
+	home := t.TempDir()
+	env := map[string]string{"HOME": home}
+	cfg := makeWorkflowTestConfig("strict")
+	cfg.Specialists.ArchitectHandoff = "off"
+	cfg.RequireSpecialistSkills = false
+	cfg.Workflow.StateMachine = "enforce"
+	cfg.Workflow.PlanConfirmation = "enforce"
+
+	// No workflow state exists on branch; a plain status message mentioning zero
+	// code/config files must not be misclassified as a "backend" coding dispatch.
+	raw, _ := json.Marshal(GuardInput{
+		ToolName: "SendMessage",
+		Cwd:      repo,
+		ToolInput: map[string]any{
+			"message": "Thanks, please share a short status update when ready.",
+		},
+	})
+	dec, err := EvaluateGuard(ctx, repo, raw, GuardOptions{
+		Event:   GuardEventPreToolUse,
+		Format:  HookFormatClaude,
+		HomeDir: home,
+		Config:  cfg,
+		Env:     env,
+	})
+	if err != nil {
+		t.Fatalf("EvaluateGuard: %v", err)
+	}
+	if dec.Decision != GuardDecisionAllow {
+		t.Fatalf("non-coding message got decision=%q rule=%q reason=%q, want allow", dec.Decision, dec.Rule, dec.Reason)
+	}
+}
+
+func TestEvaluateArchitectSpecBlockOrAdvisoryWithScope(t *testing.T) {
+	t.Parallel()
+	req, adv := evaluateArchitectSpecBlockOrAdvisoryWithScope(
+		"feat/scope-helper", nil, "auto", architectSpecEvalMessage,
+		false, false, nil, "/repo",
+	)
+	if req != nil || adv != "" {
+		t.Fatalf("non-multi message = (%+v, %q), want (nil, \"\")", req, adv)
+	}
+
+	reqBlock, advBlock := evaluateArchitectSpecBlockOrAdvisoryWithScope(
+		"feat/scope-helper", nil, "always", architectSpecEvalMessage,
+		false, true, []string{"internal/hooks/guard.go"}, "/repo",
+	)
+	if reqBlock == nil || reqBlock.rule != "architect_spec_missing" || advBlock != "" {
+		t.Fatalf("always code message = (%+v, %q), want architect_spec_missing block", reqBlock, advBlock)
+	}
+}
+
+func TestSubagentAuthorityEnforcementTriState(t *testing.T) {
+	t.Parallel()
+	repo := initWorkflowGitRepo(t, "feat/auth-tristate")
+	home := t.TempDir()
+	env := map[string]string{"HOME": home}
+
+	for _, tc := range []struct {
+		mode      string
+		wantBlock bool
+		wantAdv   bool
+	}{
+		{"enforce", true, false},
+		{"advisory", false, true},
+		{"off", false, false},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			cfg := makeWorkflowTestConfig("strict")
+			cfg.Specialists.SubagentAuthorityEnforcement = tc.mode
+			opts := GuardOptions{HomeDir: home, Config: cfg, Env: env}
+
+			// (a) checkSubagentTypeCompatibility
+			req, adv := checkSubagentTypeCompatibility([]string{"plan"}, "backend", cfg)
+			if tc.wantBlock && (req == nil || req.rule != "subagent_domain_mismatch") {
+				t.Fatalf("type compat enforce got (%+v, %q), want block", req, adv)
+			}
+			if tc.wantAdv && (req != nil || !strings.HasPrefix(adv, "Subagent authority advisory (subagent_domain_mismatch): ")) {
+				t.Fatalf("type compat advisory got (%+v, %q), want advisory", req, adv)
+			}
+			if !tc.wantBlock && !tc.wantAdv && (req != nil || adv != "") {
+				t.Fatalf("type compat off got (%+v, %q), want (nil, \"\")", req, adv)
+			}
+
+			// (d) checkSubagentExecutionWriteAuthority
+			authReqs, authAdv := checkSubagentExecutionWriteAuthority(
+				[]string{"internal/hooks/guard.go"}, nil, false, false, false,
+				repo, cfg, GuardInput{AgentType: "research"}, opts, false, false,
+			)
+			if tc.wantBlock && (len(authReqs) != 1 || authReqs[0].rule != "subagent_write_authority") {
+				t.Fatalf("write auth enforce got (%+v, %q), want block", authReqs, authAdv)
+			}
+			if tc.wantAdv && (len(authReqs) != 0 || !strings.HasPrefix(authAdv, "Subagent authority advisory (subagent_write_authority): ")) {
+				t.Fatalf("write auth advisory got (%+v, %q), want advisory", authReqs, authAdv)
+			}
+			if !tc.wantBlock && !tc.wantAdv && (len(authReqs) != 0 || authAdv != "") {
+				t.Fatalf("write auth off got (%+v, %q), want (nil, \"\")", authReqs, authAdv)
+			}
+		})
 	}
 }

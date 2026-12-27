@@ -5232,4 +5232,23 @@ func TestFindingsHygieneAndNonConvergenceConfigModes(t *testing.T) {
 	if err != nil || ncOffRep.NonConvergenceCheck == nil || ncOffRep.NonConvergenceCheck.Status != checks.StatusPass || !strings.Contains(ncOffRep.NonConvergenceCheck.Detail, "non_convergence_mode = off") {
 		t.Fatalf("non_convergence_mode=off expected skipped PASS, got err=%v nc=%+v", err, ncOffRep.NonConvergenceCheck)
 	}
+
+	// M7-5: findings_hygiene_mode = off with non_convergence_mode = enforce
+	// still populates NonConvergenceCheck and List while keeping Check skipped PASS.
+	decoupledCfg := *enfCfg
+	decoupledCfg.Workflow.FindingsHygieneMode = "off"
+	decoupledCfg.Workflow.NonConvergenceMode = "enforce"
+	decRep, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{RequireZeroOpen: true, HomeDir: home, Config: &decoupledCfg})
+	if err != nil {
+		t.Fatalf("decoupled CheckFindingsHygiene error: %v", err)
+	}
+	if !decRep.OK || decRep.Check.Status != checks.StatusPass || !strings.Contains(decRep.Check.Detail, "findings_hygiene_mode = off") {
+		t.Fatalf("expected skipped PASS hygiene check, got OK=%v check=%+v", decRep.OK, decRep.Check)
+	}
+	if decRep.NonConvergenceCheck == nil || decRep.NonConvergenceCheck.Status != checks.StatusWarn {
+		t.Fatalf("expected non_convergence WARN when decoupled from hygiene off, got %+v", decRep.NonConvergenceCheck)
+	}
+	if decRep.List == nil || !decRep.List.NonConvergenceWarning || len(decRep.List.NonConvergenceWarnings) == 0 {
+		t.Fatalf("expected populated List.NonConvergenceWarnings, got %+v", decRep.List)
+	}
 }

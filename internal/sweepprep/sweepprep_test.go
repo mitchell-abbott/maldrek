@@ -6749,7 +6749,6 @@ func TestSweepPrepRequiredReviewPassesAndPendingReceipt(t *testing.T) {
 		_, dirtyErr := PrepareSweep(ctx, fRepo, SweepOptions{
 			HomeDir:       fHome,
 			IncludeSkills: Bool(false),
-			SkipChecks:    true,
 			Freeze:        true,
 			DiskUsageFn:   ampleDisk,
 		})
@@ -6770,7 +6769,6 @@ func TestSweepPrepRequiredReviewPassesAndPendingReceipt(t *testing.T) {
 		rep, err := PrepareSweep(ctx, fRepo, SweepOptions{
 			HomeDir:       fHome,
 			IncludeSkills: Bool(false),
-			SkipChecks:    true,
 			Freeze:        true,
 			DiskUsageFn:   ampleDisk,
 		})
@@ -8462,9 +8460,13 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 	runGitTest(t, repo, "config", "user.email", "test@example.com")
 	runGitTest(t, repo, "config", "user.name", "Test User")
 	// Write a standard-profile project repo so routine Turn 0 wouldn't escalate without open findings or freeze.
+	writeFile(t, filepath.Join(repo, ".gitignore"), ".stewardkit.local.toml\n")
 	writeFile(t, filepath.Join(repo, ".stewardkit.toml"), "[stewardkit]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"auto\"\n\n[stewardkit.git]\ndefault_branch = \"main\"\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n")
 	writeFile(t, filepath.Join(repo, ".stewardkit.local.toml"), "[stewardkit.specialists.tier_map.claude]\nlightweight = [\"c-lite\"]\nstandard = [\"c-std\"]\nflagship = [\"c-flag\"]\nfrontier = [\"c-front\"]\n")
 	writeFile(t, filepath.Join(repo, "src", "app.go"), "package app\n\nfunc Run() int { return 1 }\n")
+	if _, err := installer.SyncRepo(ctx, repo, installer.SyncOptions{}); err != nil {
+		t.Fatalf("SyncRepo: %v", err)
+	}
 	runGitTest(t, repo, "add", "-A")
 	runGitTest(t, repo, "commit", "-m", "init")
 
@@ -8488,13 +8490,15 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 	rep, err := PrepareSweep(ctx, repo, SweepOptions{
 		HomeDir:          home,
 		DiskUsageFn:      ampleDisk,
-		SkipChecks:       true,
 		Freeze:           true,
 		CacheDirOverride: cacheDir,
 		Harnesses:        []string{"claude"},
 	})
 	if err != nil {
 		t.Fatalf("PrepareSweep(round1+freeze): %v", err)
+	}
+	if !rep.FreezeActive {
+		t.Fatalf("expected round1 FreezeActive=true; ok=%v checks=%+v pause=%v", rep.OK, rep.Checks, rep.SpecialistRouting != nil && rep.SpecialistRouting.PauseRequired)
 	}
 	if rep.SpecialistRouting == nil || rep.SpecialistRouting.CoordinatorRecommendation == nil {
 		t.Fatalf("expected non-nil CoordinatorRecommendation")
@@ -8512,7 +8516,6 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 	repFrozen, err := PrepareSweep(ctx, repo, SweepOptions{
 		HomeDir:          home,
 		DiskUsageFn:      ampleDisk,
-		SkipChecks:       true,
 		Freeze:           true,
 		CacheDirOverride: cacheDir,
 		Harnesses:        []string{"claude"},
@@ -9438,7 +9441,8 @@ func TestPrepareBaselineSweepSingleVsMultiChunkEscalation(t *testing.T) {
 		runGitTest(t, repo, "init", "-b", "main")
 		runGitTest(t, repo, "config", "user.email", "test@example.com")
 		runGitTest(t, repo, "config", "user.name", "Test User")
-		writeFile(t, filepath.Join(repo, ".stewardkit.toml"), "[stewardkit]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"auto\"\n\n[stewardkit.git]\ndefault_branch = \"main\"\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n")
+		writeFile(t, filepath.Join(repo, ".gitignore"), ".stewardkit.local.toml\n")
+	writeFile(t, filepath.Join(repo, ".stewardkit.toml"), "[stewardkit]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"auto\"\n\n[stewardkit.git]\ndefault_branch = \"main\"\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n")
 		writeFile(t, filepath.Join(repo, "worker.go"), "package main\n\nfunc Work() int { return 1 }\n")
 		runGitTest(t, repo, "add", "-A")
 		runGitTest(t, repo, "commit", "-m", "init single chunk")
@@ -9476,7 +9480,8 @@ func TestPrepareBaselineSweepSingleVsMultiChunkEscalation(t *testing.T) {
 		runGitTest(t, repo, "init", "-b", "main")
 		runGitTest(t, repo, "config", "user.email", "test@example.com")
 		runGitTest(t, repo, "config", "user.name", "Test User")
-		writeFile(t, filepath.Join(repo, ".stewardkit.toml"), "[stewardkit]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"auto\"\n\n[stewardkit.git]\ndefault_branch = \"main\"\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n")
+		writeFile(t, filepath.Join(repo, ".gitignore"), ".stewardkit.local.toml\n")
+	writeFile(t, filepath.Join(repo, ".stewardkit.toml"), "[stewardkit]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"auto\"\n\n[stewardkit.git]\ndefault_branch = \"main\"\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n")
 		writeFile(t, filepath.Join(repo, "pkg", "alpha", "worker.go"), "package alpha\n\nfunc WorkA() int { return 1 }\n")
 		writeFile(t, filepath.Join(repo, "pkg", "beta", "worker.go"), "package beta\n\nfunc WorkB() int { return 2 }\n")
 		runGitTest(t, repo, "add", "-A")
@@ -10431,7 +10436,6 @@ func TestZeroChangeFreezeSkipped(t *testing.T) {
 
 	rep, err := PrepareSweep(ctx, repo, SweepOptions{
 		Freeze:        true,
-		SkipChecks:    true,
 		IncludeSkills: Bool(false),
 		HomeDir:       home,
 		DiskUsageFn:   ampleDisk,
@@ -11049,6 +11053,144 @@ func TestMultiLanePartitionFileCountTriggerAndSingleLaneInactive(t *testing.T) {
 		}
 		if mp.Active || mp.Lanes == nil || len(mp.Lanes) != 0 {
 			t.Fatalf("expected Active=false and empty non-nil Lanes, got %+v", mp)
+		}
+	})
+}
+
+func TestSweepPrepUntouchedPackagesFreezeAndDecoupledHygiene(t *testing.T) {
+	t.Run("M7_2_case_insensitive_dir_folding", func(t *testing.T) {
+		cfg, err := config.DefaultConfigForProfile("standard")
+		if err != nil {
+			t.Fatalf("DefaultConfigForProfile: %v", err)
+		}
+		files := []ChangedFile{
+			{Status: "M", Path: "pkg1/a.go"},
+			{Status: "M", Path: "Pkg1/b.go"},
+			{Status: "M", Path: "pkg2/c.go"},
+		}
+		prev := "deadbeef"
+		inc := []ChangedFile{{Status: "M", Path: "pkg2/c.go"}}
+		pkgs := buildUntouchedBranchPackages(files, false, &prev, inc, cfg, false, nil, true)
+		if len(pkgs) != 1 {
+			t.Fatalf("expected 1 folded package, got %+v", pkgs)
+		}
+		if pkgs[0].Directory != "Pkg1" {
+			t.Errorf("expected canonical lexicographically smallest casing Pkg1, got %q", pkgs[0].Directory)
+		}
+		if len(pkgs[0].Files) != 2 {
+			t.Errorf("expected 2 merged files in Pkg1, got %+v", pkgs[0].Files)
+		}
+	})
+
+	t.Run("M7_3_freeze_rejects_skip_checks_and_no_prescreens", func(t *testing.T) {
+		repo := t.TempDir()
+		if _, err := PrepareSweep(context.Background(), repo, SweepOptions{Freeze: true, SkipChecks: true}); err == nil || !strings.Contains(err.Error(), "--skip-checks") {
+			t.Fatalf("expected error for Freeze+SkipChecks, got %v", err)
+		}
+		noPrescreens := false
+		if _, err := PrepareSweep(context.Background(), repo, SweepOptions{Freeze: true, IncludePrescreens: &noPrescreens}); err == nil || !strings.Contains(err.Error(), "--no-prescreens") {
+			t.Fatalf("expected error for Freeze+IncludePrescreens=false, got %v", err)
+		}
+	})
+
+	t.Run("M7_4_precommit_render_modes", func(t *testing.T) {
+		baseIn := PreCommitRenderInput{
+			Mode:            "project",
+			Profile:         "standard",
+			Branch:          "feat/test",
+			BaseRef:         "main",
+			ReviewableFiles: []ChangedFile{{Status: "M", Path: "a.go"}},
+		}
+
+		// Default (empty -> enforce) includes --siblings-checked and fail-closed rule.
+		enfMD := RenderPreCommitBundle(baseIn)
+		if !strings.Contains(enfMD, "--siblings-checked <N>") || !strings.Contains(enfMD, "--sibling-scope-note") || !strings.Contains(enfMD, "Fail-Closed Pre-Commit Rejection Rule") {
+			t.Errorf("enforce render missing expected sibling flags/rule:\n%s", enfMD)
+		}
+
+		// siblings_checked_mode = off omits --siblings-checked and --sibling-scope-note.
+		offSib := baseIn
+		offSib.SiblingsCheckedMode = "off"
+		offSibMD := RenderPreCommitBundle(offSib)
+		if strings.Contains(offSibMD, "--siblings-checked <N>") || strings.Contains(offSibMD, "--sibling-scope-note") {
+			t.Errorf("siblings_checked_mode=off should omit sibling flags:\n%s", offSibMD)
+		}
+		if !strings.Contains(offSibMD, "workflow.siblings_checked_mode = off") {
+			t.Errorf("siblings_checked_mode=off missing off wording:\n%s", offSibMD)
+		}
+
+		// advisory mode renders advisory wording.
+		adv := baseIn
+		adv.FixVerifyMode = "advisory"
+		adv.SiblingsCheckedMode = "advisory"
+		advMD := RenderPreCommitBundle(adv)
+		if !strings.Contains(advMD, "Advisory Sibling-Class Verification") || !strings.Contains(advMD, "--siblings-checked <N>") {
+			t.Errorf("advisory render missing expected wording:\n%s", advMD)
+		}
+
+		// fix_verify_mode = off renders off wording.
+		offFV := baseIn
+		offFV.FixVerifyMode = "off"
+		offFVMD := RenderPreCommitBundle(offFV)
+		if !strings.Contains(offFVMD, "workflow.fix_verify_mode = off") {
+			t.Errorf("fix_verify_mode=off missing off wording:\n%s", offFVMD)
+		}
+	})
+
+	t.Run("M7_1_and_M7_5_decoupled_precommit_and_exact_nonconv", func(t *testing.T) {
+		home, repo := initProjectRepo(t, t.TempDir(), nil)
+		writeFile(t, filepath.Join(repo, "docs", "findings.md"), strings.Join([]string{
+			"# Findings",
+			"",
+			"## Active Branch Steps & Kept Findings",
+			"",
+			"| ID | Status | Summary |",
+			"| --- | --- | --- |",
+			"| `R1-1` | Closed | Touch `pkg1/a.go` |",
+			"| `R2-1` | Open | Touch `pkg1/a.go` |",
+			"| `R2-2` | Dropped | Touch `pkg2/b.go` |",
+			"",
+		}, "\n"))
+		cfg, err := config.DefaultConfigForProfile("strict")
+		if err != nil {
+			t.Fatalf("DefaultConfigForProfile: %v", err)
+		}
+		cfg.Workflow.FindingsHygieneMode = "off"
+		cfg.Workflow.NonConvergenceMode = "enforce"
+		pf, errNote, pfCheck, ncCheck := loadPriorFindingsForPreCommit(context.Background(), repo, cfg, home, "feat/test", false)
+		if errNote != "" || pf == nil {
+			t.Fatalf("unexpected error loading prior findings: errNote=%q pf=%+v", errNote, pf)
+		}
+		if pfCheck.Status != checks.StatusPass || !strings.Contains(pfCheck.Detail, "findings_hygiene_mode = off") {
+			t.Errorf("expected skipped PASS prior_findings when findings_hygiene_mode=off, got %+v", pfCheck)
+		}
+		if ncCheck == nil || ncCheck.Status != checks.StatusFail {
+			t.Errorf("expected non_convergence FAIL when non_convergence_mode=enforce, got %+v", ncCheck)
+		}
+
+		// Verify M7-1 exact normalized matching does not false-match suffix/prefix paths.
+		warned := []findings.NonConvergenceWarning{{File: "pkg1/a.go", Rounds: []int{1, 2}}}
+		reviewable := []ChangedFile{
+			{Status: "M", Path: "a.go"},
+			{Status: "M", Path: "pkg1/a.go"},
+			{Status: "M", Path: "pkg2/b.go"},
+		}
+		nonConvFiles := make(map[string]bool)
+		warnedPaths := make(map[string]bool, len(warned))
+		for _, w := range warned {
+			warnedPaths[strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(w.File)), "./")] = true
+		}
+		for _, cf := range reviewable {
+			if warnedPaths[strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(cf.Path)), "./")] {
+				nonConvFiles[cf.Path] = true
+			}
+		}
+		if nonConvFiles["a.go"] || !nonConvFiles["pkg1/a.go"] {
+			t.Fatalf("exact matching failed: %+v", nonConvFiles)
+		}
+		untouched := buildUntouchedBranchPackages(reviewable, false, nil, nil, cfg, true, nonConvFiles, false)
+		if len(untouched) != 2 || untouched[0].Directory != "." || untouched[1].Directory != "pkg2" {
+			t.Fatalf("expected untouched [., pkg2], got %+v", untouched)
 		}
 	})
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/mitchell-abbott/stewardkit/internal/config"
 	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
+	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
 	"github.com/mitchell-abbott/stewardkit/internal/hooks"
 	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
 	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
@@ -508,7 +509,7 @@ func (a *App) newWorkflowTaskRecordCommand() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "record [repo]",
-		Short: "Record a clean or failed outcome for a tracked workflow task.",
+		Short: "Record a running, clean, or failed status for a tracked workflow task.",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(idFlag) == "" || strings.TrimSpace(statusFlag) == "" {
@@ -518,7 +519,13 @@ func (a *App) newWorkflowTaskRecordCommand() *cobra.Command {
 			if err != nil {
 				return a.emitError("workflow task record", err, common.asJSON)
 			}
-			hooksActive := hooks.HasInstalledSubagentSpawnHook(repo, homeDir, nil, "")
+			hookRepo := repo
+			if cfg, cfgErr := config.Load(cmd.Context(), repo, config.LoadOptions{HomeDir: homeDir}); cfgErr == nil && cfg.Mode == config.ModeGlobal {
+				if gitRoot := gitutil.FindGitRootPureFS(repo); gitRoot != "" {
+					hookRepo = gitRoot
+				}
+			}
+			hooksActive := hooks.HasInstalledSubagentSpawnHook(hookRepo, homeDir, nil, "")
 			res, err := sweepreceipt.RecordWorkflowTask(cmd.Context(), repo, sweepreceipt.RecordTaskOptions{
 				WorkflowOptions: sweepreceipt.WorkflowOptions{
 					Branch:                   branchFlag,
@@ -542,7 +549,7 @@ func (a *App) newWorkflowTaskRecordCommand() *cobra.Command {
 	}
 
 	cmd.Flags().StringVar(&idFlag, "id", "", "Task identifier to record (required).")
-	cmd.Flags().StringVar(&statusFlag, "status", "", "Task outcome status (clean or failed; required).")
+	cmd.Flags().StringVar(&statusFlag, "status", "", "Task status (running, clean, or failed; required).")
 	cmd.Flags().IntVar(&findingsFlag, "findings", 0, "Number of findings recorded (must be 0 for clean).")
 	cmd.Flags().StringVar(&severityTallyFlag, "severity-tally", "", "Optional C/H/M/L severity tally (e.g. 0/0/0/0).")
 	cmd.Flags().StringVar(&agentIDFlag, "agent-id", "", "Agent ID that executed the task (required for in_loop domain tasks when not single-agent).")

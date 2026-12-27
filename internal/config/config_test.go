@@ -3332,8 +3332,10 @@ ignore_globs = ["  *.pb.go  ", "vendor/**", "*.pb.go"]
 	if err != nil {
 		t.Fatalf("DumpUserConfig(light): %v", err)
 	}
-	if !strings.Contains(lightUCTOML, "[stewardkit.simplify]\nauto_sweep = false\ndedup_prescreen = false\nmin_lines = 8\ntest_min_lines = 15\nmin_tokens = 50\nignore_globs = []\n") {
-		t.Errorf("DumpUserConfig(light) unexpected simplify section:\n%s", lightUCTOML)
+	if !strings.Contains(lightUCTOML, "[stewardkit.simplify]\nmin_lines = 8\ntest_min_lines = 15\nmin_tokens = 50\nignore_globs = []\n") ||
+		strings.Contains(lightUCTOML, "auto_sweep") ||
+		strings.Contains(lightUCTOML, "dedup_prescreen") {
+		t.Errorf("DumpUserConfig(light) unexpected simplify section (profile-varying auto_sweep/dedup_prescreen must be omitted):\n%s", lightUCTOML)
 	}
 
 	userHome := t.TempDir()
@@ -3535,9 +3537,10 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 			if res.Action != "updated" || len(res.Changes) != 1 {
 				t.Fatalf("unexpected user changes for %s: action=%q changes=%v", tc.name, res.Action, res.Changes)
 			}
-			wantLines := fmt.Sprintf("auto_sweep = %t\ndedup_prescreen = %t\n", tc.wantDedup, tc.wantDedup)
-			if !strings.Contains(res.Content, "[stewardkit.simplify]\n"+wantLines+"min_lines = 8\ntest_min_lines = 15\nmin_tokens = 50\nignore_globs = []\n") {
-				t.Errorf("%s: unexpected user content:\n%s", tc.name, res.Content)
+			if !strings.Contains(res.Content, "[stewardkit.simplify]\nmin_lines = 8\ntest_min_lines = 15\nmin_tokens = 50\nignore_globs = []\n") ||
+				strings.Contains(res.Content, "auto_sweep =") ||
+				strings.Contains(res.Content, "dedup_prescreen =") {
+				t.Errorf("%s: unexpected user content (profile-varying auto_sweep/dedup_prescreen must not be backfilled):\n%s", tc.name, res.Content)
 			}
 			res2, err := config.BackfillUserConfigTOML(res.Content, config.UserConfigFilename)
 			if err != nil || res2.Action != "unchanged" || len(res2.Changes) != 0 || res2.Content != res.Content {
@@ -3715,9 +3718,7 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 					`security_audit_paths = []`,
 					`performance_audit_mode = "auto"`,
 					`performance_audit_paths = []`,
-					`verifier_audit_mode = "auto"`,
 					`verifier_audit_paths = []`,
-					`release_audit_mode = "auto"`,
 					`release_audit_paths = []`,
 					"",
 					"[stewardkit.workflow]",
@@ -3738,7 +3739,6 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 					"installed_stale_days = 90",
 					`model_routing = "recommended"`,
 					`coordinator_model_routing = "advisory"`,
-					`architect_handoff = "auto"`,
 					fmt.Sprintf("require_explicit_model = %q", specDef.RequireExplicitModel),
 					fmt.Sprintf("model_floor_enforcement = %q", specDef.ModelFloorEnforcement),
 					fmt.Sprintf("architect_provenance = %q", specDef.ArchitectProvenance),
@@ -3754,20 +3754,14 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 					`ignore_globs = ["vendor/**"]`,
 				}, eol) + eol
 
-				wantTail := `ignore_globs = ["vendor/**"]` + eol + fmt.Sprintf("auto_sweep = %t", tc.wantAutoSweep) + eol
-				assertSurgicalAutoSweep(
-					t,
-					"user "+tc.profile,
-					in,
-					tc.wantAutoSweep,
-					[]string{
-						"# Existing user simplify comment" + eol,
-						"dedup_prescreen = false" + eol,
-						wantTail,
-					},
-					config.BackfillUserConfigTOML,
-					config.UserConfigFilename,
-				)
+				// User config backfill must NOT stamp profile-varying auto_sweep (or verifier/release/architect_handoff).
+				res, err := config.BackfillUserConfigTOML(in, config.UserConfigFilename)
+				if err != nil {
+					t.Fatalf("user %s backfill failed: %v", tc.profile, err)
+				}
+				if res.Action != "unchanged" || len(res.Changes) != 0 || res.Content != in {
+					t.Errorf("user %s backfill must leave omitted profile-varying keys untouched: action=%q changes=%v", tc.profile, res.Action, res.Changes)
+				}
 			})
 		}
 	})

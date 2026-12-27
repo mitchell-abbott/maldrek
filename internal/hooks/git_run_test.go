@@ -2192,3 +2192,241 @@ func TestHasNonExemptStagedFilesGlobalModeZeroExempt(t *testing.T) {
 		t.Fatalf("Global Mode must treat zero staged paths as exempt even when Bar.ExemptReviewFiles is populated")
 	}
 }
+
+func TestCheckPreCommitFixVerifyReceiptSkipShortCircuitsEarly(t *testing.T) {
+	ctx := context.Background()
+	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+	runTestGit(t, repo, "checkout", "-b", "feat/skip-fv-early")
+	headSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+
+	// Corrupt the workflow state JSON so evaluating wfErr would fail without early skip.
+	wfDir, err := sweepreceipt.ResolveWorkflowStoreDir(repo, config.ResolveOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(wfDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	branchKey, err := sweepreceipt.SpecBranchKey("feat/skip-fv-early")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wfDir, branchKey+".json"), []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	skipEnv := map[string]string{"HOME": home, "STEWARDKIT_SKIP_FIX_VERIFY": "1"}
+	for _, mode := range []string{"enforce", "advisory"} {
+		t.Run(mode, func(t *testing.T) {
+			cfg, err := config.DefaultConfigForProfile("strict")
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.Mode = config.ModeProject
+			cfg.Workflow.FixVerifyMode = mode
+			cfg.Workflow.StateMachine = "enforce"
+			res := checkPreCommitFixVerifyReceipt(
+				ctx, repo, repo, "", "main", headSHA,
+				[]string{"app.go"}, nil,
+				false, false, true, false,
+				cfg, GitHookOptions{HomeDir: home, Config: cfg, Env: skipEnv},
+			)
+			if res == nil || res.Status != checks.StatusPass {
+				t.Fatalf("mode=%s STEWARDKIT_SKIP_FIX_VERIFY=1 got %+v, want PASS before wfErr", mode, res)
+			}
+		})
+	}
+}
+
+func TestCheckPrePushSweepReceiptAdvisoryAllFailureReturns(t *testing.T) {
+	ctx := context.Background()
+	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+	headSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+	cfg, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Mode = config.ModeProject
+	cfg.Git.PushPolicy = "on-delivery"
+	cfg.Workflow.SweepGate = "advisory"
+	opts := GitHookOptions{HomeDir: home, Config: cfg, Env: env}
+
+	// 1. len(updates) == 0 && hasHead
+	srEmpty, _ := checkPrePushSweepReceipt(ctx, repo, repo, "", cfg, "main", "main", "main", false, false, true, nil, opts)
+	if srEmpty.Status != checks.StatusWarn {
+		t.Errorf("advisory empty updates status = %q, want WARN (%s)", srEmpty.Status, srEmpty.Detail)
+	}
+
+	// 2. baseErr != nil
+	updates := []prePushUpdate{{
+		LocalRef:  "refs/heads/feat/adv",
+		LocalSHA:  headSHA,
+		RemoteRef: "refs/heads/feat/adv",
+		RemoteSHA: strings.Repeat("0", 40),
+	}}
+	srBadBase, _ := checkPrePushSweepReceipt(ctx, repo, repo, "", cfg, "main", "refs/heads/does-not-exist", "does-not-exist", true, false, true, updates, opts)
+	if srBadBase.Status != checks.StatusWarn {
+		t.Errorf("advisory bad base status = %q, want WARN (%s)", srBadBase.Status, srBadBase.Detail)
+	}
+
+	// 3. len(receiptProblems) > 0
+	runTestGit(t, repo, "checkout", "-b", "feat/adv")
+	writeTestFile(t, filepath.Join(repo, "adv.go"), "package main\n", 0o644)
+	runTestGit(t, repo, "add", "adv.go")
+	runTestGit(t, repo, "commit", "-m", "adv commit")
+	newSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+	advUpdates := []prePushUpdate{{
+		LocalRef:  "refs/heads/feat/adv",
+		LocalSHA:  newSHA,
+		RemoteRef: "refs/heads/feat/adv",
+		RemoteSHA: strings.Repeat("0", 40),
+	}}
+	srMissing, _ := checkPrePushSweepReceipt(ctx, repo, repo, "", cfg, "main", "main", "main", false, false, true, advUpdates, opts)
+	if srMissing.Status != checks.StatusWarn {
+		t.Errorf("advisory missing receipt status = %q, want WARN (%s)", srMissing.Status, srMissing.Detail)
+	}
+}
+
+func TestCheckPrePushFindingsHygieneLazyMetaWhenSweepGateOff(t *testing.T) {
+	ctx := context.Background()
+	toml := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
+		"\n[stewardkit.workflow]\nsweep_gate = \"off\"\nfindings_hygiene_mode = \"enforce\"\n"
+	repo, home, env := initTestGitRepo(t, toml)
+	runTestGit(t, repo, "checkout", "-b", "feat/lazy-meta")
+
+	// Commit only an exempt file so zeroChangeExit is true when computed lazily.
+	writeTestFile(t, filepath.Join(repo, "docs", "nits", "note.md"), "# Note\n", 0o644)
+	runTestGit(t, repo, "add", "docs/nits/note.md")
+	runTestGit(t, repo, "commit", "-m", "exempt nit only")
+	exemptSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := GitHookOptions{HomeDir: home, Config: cfg, Env: env}
+	updates := []prePushUpdate{{
+		LocalRef:  "refs/heads/feat/lazy-meta",
+		LocalSHA:  exemptSHA,
+		RemoteRef: "refs/heads/feat/lazy-meta",
+		RemoteSHA: strings.Repeat("0", 40),
+	}}
+	// nil metaBySHA simulates sweep_gate=off; lazy hash sees zero-change-exit and passes.
+	fh := checkPrePushFindingsHygiene(ctx, repo, repo, cfg, "main", "main", false, false, false, nil, updates, opts)
+	if fh.Status != checks.StatusPass {
+		t.Fatalf("lazy meta zero-change-exit got %+v, want PASS", fh)
+	}
+
+	// Bad base ref fails closed under enforce and warns under advisory.
+	fhBad := checkPrePushFindingsHygiene(ctx, repo, repo, cfg, "main", "refs/heads/no-such-base", true, false, false, nil, updates, opts)
+	if fhBad.Status != checks.StatusFail {
+		t.Fatalf("lazy meta bad base enforce got %+v, want FAIL", fhBad)
+	}
+	cfgAdv := *cfg
+	cfgAdv.Workflow.FindingsHygieneMode = "advisory"
+	fhAdv := checkPrePushFindingsHygiene(ctx, repo, repo, &cfgAdv, "main", "refs/heads/no-such-base", true, false, false, nil, updates, GitHookOptions{HomeDir: home, Config: &cfgAdv, Env: env})
+	if fhAdv.Status != checks.StatusWarn {
+		t.Fatalf("lazy meta bad base advisory got %+v, want WARN", fhAdv)
+	}
+}
+
+func TestPrePushWorkflowLockedBaseRefFallback(t *testing.T) {
+	ctx := context.Background()
+	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+	runTestGit(t, repo, "checkout", "-b", "release/next")
+	writeTestFile(t, filepath.Join(repo, "rel.go"), "package main\n", 0o644)
+	runTestGit(t, repo, "add", "rel.go")
+	runTestGit(t, repo, "commit", "-m", "release/next commit")
+
+	runTestGit(t, repo, "checkout", "-b", "feat/locked-push")
+	writeTestFile(t, filepath.Join(repo, "feat.go"), "package main\n", 0o644)
+	runTestGit(t, repo, "add", "feat.go")
+	runTestGit(t, repo, "commit", "-m", "feature commit")
+	featSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+
+	cfg, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Mode = config.ModeProject
+	cfg.Git.PushPolicy = "on-delivery"
+	cfg.Workflow.StateMachine = "enforce"
+	cfg.Workflow.SweepGate = "enforce"
+	cfg.Workflow.FindingsHygieneMode = "off"
+
+	// Lock feat/locked-push to release/next.
+	wfDir, err := sweepreceipt.ResolveWorkflowStoreDir(repo, config.ResolveOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(wfDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	branchKey, err := sweepreceipt.SpecBranchKey("feat/locked-push")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &sweepreceipt.BranchWorkflowState{
+		SchemaVersion: 1,
+		Branch:        "feat/locked-push",
+		BaseRef:       "release/next",
+		Phase:         sweepreceipt.WorkflowPhaseS8,
+		CommitStatus:  sweepreceipt.CommitStatusSweptClean,
+		PlanMode:      "detailed",
+		Tasks:         []sweepreceipt.WorkflowTask{},
+		History:       []sweepreceipt.WorkflowTransitionEntry{},
+	}
+	raw, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wfDir, branchKey+".json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Stamp receipt against release/next (NOT main).
+	resolveOpts := config.ResolveOptions{HomeDir: home, Env: env}
+	treeHash, zeroChange, err := sweepreceipt.ComputeNonExemptTreeHash(ctx, repo, "release/next", featSHA, cfg)
+	if err != nil {
+		t.Fatalf("ComputeNonExemptTreeHash(release/next): %v", err)
+	}
+	if zeroChange {
+		t.Fatalf("expected non-exempt changes against release/next")
+	}
+	if _, err := sweepreceipt.RecordPendingReceipt(
+		repo, "release/next", featSHA, treeHash, false,
+		[]string{sweepreceipt.PassCodeReview, sweepreceipt.PassTriage},
+		cfg, resolveOpts,
+	); err != nil {
+		t.Fatalf("RecordPendingReceipt: %v", err)
+	}
+	if _, err := sweepreceipt.StampPass(ctx, repo, sweepreceipt.StampOptions{
+		BaseRef: "release/next", Pass: sweepreceipt.PassCodeReview, AgentID: "reviewer-1",
+		LoadedSkill: "backend", ModelTier: "flagship", Effort: "high", Findings: 0, SeverityTally: "0/0/0/0",
+		HomeDir: home, Config: cfg, Env: env,
+	}); err != nil {
+		t.Fatalf("StampPass code-review: %v", err)
+	}
+	if _, err := sweepreceipt.StampPass(ctx, repo, sweepreceipt.StampOptions{
+		BaseRef: "release/next", Pass: sweepreceipt.PassTriage, AgentID: "triager-2",
+		LoadedSkill: "triage", ModelTier: "flagship", Effort: "high", Findings: 0, SeverityTally: "0/0/0/0",
+		HomeDir: home, Config: cfg, Env: env,
+	}); err != nil {
+		t.Fatalf("StampPass triage: %v", err)
+	}
+
+	updates := []prePushUpdate{{
+		LocalRef:  "refs/heads/feat/locked-push",
+		LocalSHA:  featSHA,
+		RemoteRef: "refs/heads/feat/locked-push",
+		RemoteSHA: strings.Repeat("0", 40),
+	}}
+	opts := GitHookOptions{HomeDir: home, Config: cfg, Env: env}
+	sr, meta := checkPrePushSweepReceipt(ctx, repo, repo, "", cfg, "main", "main", "", false, false, true, updates, opts)
+	if sr.Status != checks.StatusPass {
+		t.Fatalf("checkPrePushSweepReceipt with locked release/next got %+v, want PASS", sr)
+	}
+	if _, ok := lookupPrePushBranchMeta(meta, featSHA, "release/next"); !ok {
+		t.Fatalf("expected metaBySHA to contain key for (%s, release/next), got %+v", featSHA, meta)
+	}
+}

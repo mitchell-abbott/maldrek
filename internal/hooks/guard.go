@@ -3761,18 +3761,10 @@ func evaluatePreToolUse(
 		caseInsensitive,
 		nonGitGlobal,
 	)
-	required = append(required, checkSubagentExecutionWriteAuthority(insideRepoPaths, parsedShell.cmds, hasRepoWriteCmd, hasMutatingGit, hasMutatingGhPR, resolvedRoot, cfg, input, opts, caseInsensitive, nonGitGlobal)...)
-	wfReqs, wfAdv := checkPreToolUseWorkflowGate(insideRepoPaths, parsedShell.cmds, hasRepoWriteCmd, resolvedRoot, cfg, opts, caseInsensitive, nonGitGlobal)
-	required = append(required, wfReqs...)
-	prReqs, prAdv := checkEveryCommitPRReceiptWithAdvisory(ctx, parsedShell.cmds, resolvedRoot, cfg, opts, nonGitGlobal)
-	required = append(required, prReqs...)
-	dec, err := resolveRequiredAllowOnce(ctx, resolvedRoot, effectiveCwd, cfg, event, input, opts, required, "delegate to a matched specialist or grant")
-	if err == nil && dec != nil && dec.Decision == GuardDecisionAllow {
-		if adv := joinWorkflowAdvisories(wfAdv, prAdv); adv != "" {
-			dec.AdditionalContext = adv
-		}
-	}
-	return dec, err
+	return finalizePreToolUseGuard(
+		ctx, resolvedRoot, effectiveCwd, cfg, event, input, opts, required,
+		insideRepoPaths, parsedShell.cmds, hasRepoWriteCmd, hasMutatingGit, hasMutatingGhPR, caseInsensitive, nonGitGlobal,
+	)
 }
 
 // computeGuardCallFingerprint returns a deterministic SHA-256 fingerprint for a

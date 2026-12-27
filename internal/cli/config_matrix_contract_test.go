@@ -3259,8 +3259,8 @@ ignore_globs = []
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(initRaw), "[stewardkit.simplify]\nauto_sweep = true\n") {
-			t.Errorf("user-config init did not render [stewardkit.simplify] auto_sweep = true:\n%s", string(initRaw))
+		if strings.Contains(string(initRaw), "auto_sweep") {
+			t.Errorf("user-config init must omit profile-varying auto_sweep (M4-1):\n%s", string(initRaw))
 		}
 		code, idemOut, idemErr := runCLI(t, nil, "user-config", "backfill", "--home", initHome, "--json")
 		if code != 0 {
@@ -3320,9 +3320,8 @@ ignore_globs = []
 				if err != nil {
 					t.Fatal(err)
 				}
-				wantLine := fmt.Sprintf("auto_sweep = %t\n", tc.wantAutoSweep)
-				if !strings.Contains(string(rawAfter), wantLine) {
-					t.Errorf("[%s] user-config backfill missing %q:\n%s", tc.profile, wantLine, string(rawAfter))
+				if strings.Contains(string(rawAfter), "auto_sweep") {
+					t.Errorf("[%s] user-config backfill must omit profile-varying auto_sweep (M4-1):\n%s", tc.profile, string(rawAfter))
 				}
 
 				code, bfOut2, bfErr2 := runCLI(t, nil, "user-config", "backfill", "--home", bfHome, "--json")

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1228,6 +1229,163 @@ func TestSweepSyncOffMultiHarnessSpecAndS8BHelpCLI(t *testing.T) {
 		}
 		if !strings.Contains(joinedForbidden, "removing owner_confirmed or non-clean tasks without workflow-override") {
 			t.Fatalf("DescribeWorkflowPhase(S8B) forbidden = %q, want non-clean tasks", joinedForbidden)
+		}
+	})
+}
+
+func TestWorkflowBlueprintsAndHooksCLIRegressions(t *testing.T) {
+	t.Run("FreezeConflictsWithSkipChecksAndNoPrescreens", func(t *testing.T) {
+		repo := t.TempDir()
+		home := t.TempDir()
+		for _, tc := range []struct {
+			flag string
+			want string
+		}{
+			{"--skip-checks", "cannot combine --freeze with --skip-checks"},
+			{"--no-prescreens", "cannot combine --freeze with --no-prescreens"},
+		} {
+			code, out, _ := runCLIForWorkflowTest(t, "sweep-prep", repo, "--home", home, "--freeze", tc.flag, "--json")
+			if code == 0 || !strings.Contains(out, tc.want) {
+				t.Errorf("sweep-prep --freeze %s = (code=%d, out=%s), want error containing %q", tc.flag, code, out, tc.want)
+			}
+		}
+	})
+
+	t.Run("HooksGuardAcceptsSubagentStopEvents", func(t *testing.T) {
+		repo := t.TempDir()
+		home := t.TempDir()
+		for _, ev := range []string{"subagentStop", "subagent_stop"} {
+			var stdout, stderr strings.Builder
+			app := &App{
+				Stdin:  strings.NewReader(fmt.Sprintf(`{"event":%q,"cwd":%q}`, ev, repo)),
+				Stdout: &stdout,
+				Stderr: &stderr,
+			}
+			code := app.Execute([]string{"hooks", "guard", repo, "--home", home, "--event", ev, "--json"})
+			if code != 0 {
+				t.Errorf("hooks guard --event %s failed code=%d stdout=%s stderr=%s", ev, code, stdout.String(), stderr.String())
+			}
+		}
+	})
+
+	t.Run("SkillsBlueprintsAcceptsHarnessFlag", func(t *testing.T) {
+		home := t.TempDir()
+		repo := t.TempDir()
+		if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/bp\n\ngo 1.26.0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[stewardkit]\nprofile = \"strict\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		localCfg := `
+[stewardkit.specialists.tier_map.claude]
+standard = ["claude-sonnet-4-6 (medium)"]
+flagship = ["claude-opus-4-6 (high)"]
+domains = { security-audit = ["claude-sonnet-4-6 (medium)"] }
+
+[stewardkit.specialists.tier_map.antigravity]
+standard = ["Gemini Helium (Medium)"]
+flagship = ["Gemini Neon (High)"]
+`
+		if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte(localCfg), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		code, out, errOut := runCLIForWorkflowTest(t, "skills", "blueprints", "--repo", repo, "--home", home, "--harness", "antigravity", "--json")
+		if code != 0 {
+			t.Fatalf("skills blueprints --harness antigravity failed code=%d out=%s err=%s", code, out, errOut)
+		}
+		var payload struct {
+			Blueprints []struct {
+				Domain       string `json:"domain"`
+				MinModelTier string `json:"min_model_tier"`
+			} `json:"blueprints"`
+		}
+		if err := json.Unmarshal([]byte(out), &payload); err != nil {
+			t.Fatalf("decode JSON: %v", err)
+		}
+		found := false
+		for _, bp := range payload.Blueprints {
+			if bp.Domain == "security-audit" {
+				found = true
+				if bp.MinModelTier != "flagship" {
+					t.Errorf("skills blueprints --harness antigravity security-audit min_model_tier = %q, want flagship", bp.MinModelTier)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("security-audit missing from blueprints JSON")
+		}
+	})
+
+	t.Run("WorkflowTaskRecordHelpAndGlobalGitRoot", func(t *testing.T) {
+		code, out, errOut := runCLIForWorkflowTest(t, "workflow", "task", "record", "--help")
+		if code != 0 {
+			t.Fatalf("workflow task record --help failed code=%d out=%s err=%s", code, out, errOut)
+		}
+		if !strings.Contains(out, "Record a running, clean, or failed status for a tracked workflow task.") {
+			t.Errorf("unexpected Short help: %s", out)
+		}
+		if !strings.Contains(out, "Task status (running, clean, or failed; required).") {
+			t.Errorf("unexpected --status help: %s", out)
+		}
+
+		// Global Mode subdir should resolve git root for hook detection without erroring.
+		tmp := t.TempDir()
+		home := filepath.Join(tmp, "home")
+		repo := filepath.Join(tmp, "repo")
+		sub := filepath.Join(repo, "subpkg")
+		if err := os.MkdirAll(home, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(sub, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		initWorkflowGitRepo(t, repo, "main")
+		commitWorkflowFile(t, repo, "subpkg/a.go", "package subpkg\n", "init")
+		if out, err := exec.Command("git", "-C", repo, "switch", "-c", "feat/global-sub").CombinedOutput(); err != nil {
+			t.Fatalf("git switch: %v\n%s", err, string(out))
+		}
+		code, out, errOut = runCLIForWorkflowTest(t, "workflow", "init", repo, "--home", home, "--mode", "detailed", "--json")
+		if code != 0 {
+			t.Fatalf("workflow init failed code=%d out=%s err=%s", code, out, errOut)
+		}
+		code, out, errOut = runCLIForWorkflowTest(t, "workflow", "task", "add", repo, "--home", home, "--id", "t1", "--slot", "in_loop", "--title", "Task 1", "--domain", "backend", "--json")
+		if code != 0 {
+			t.Fatalf("workflow task add failed code=%d out=%s err=%s", code, out, errOut)
+		}
+		for _, args := range [][]string{
+			{"workflow", "confirm", repo, "--home", home, "--owner-approved", "--json"},
+			{"workflow", "advance", repo, "--home", home, "--to", "S4", "--json"},
+			{"workflow", "advance", repo, "--home", home, "--to", "S6", "--json"},
+			{"sweep-prep", repo, "--home", home, "--base", "main", "--freeze", "--no-skills", "--json"},
+			{"sweep-prep", repo, "--home", home, "--unfreeze", "--json"},
+			{"sweep-stamp", repo, "--home", home, "--base", "main", "--pass", "code-review", "--agent-id", "cr-1", "--findings", "0", "--json"},
+			{"sweep-stamp", repo, "--home", home, "--base", "main", "--pass", "security-audit", "--agent-id", "sa-1", "--findings", "0", "--severity-tally", "0/0/0/0", "--json"},
+			{"sweep-stamp", repo, "--home", home, "--base", "main", "--pass", "performance-audit", "--agent-id", "pa-1", "--findings", "0", "--severity-tally", "0/0/0/0", "--json"},
+			{"sweep-stamp", repo, "--home", home, "--base", "main", "--pass", "triage", "--agent-id", "tr-1", "--findings", "0", "--json"},
+			{"sweep-verify", repo, "--home", home, "--base", "main", "--json"},
+		} {
+			code, out, errOut = runCLIForWorkflowTest(t, args...)
+			if code != 0 {
+				t.Fatalf("%v failed code=%d out=%s err=%s", args, code, out, errOut)
+			}
+		}
+		code, out, errOut = runCLIForWorkflowTest(t, "workflow", "task", "record", sub, "--home", home, "--id", "t1", "--status", "clean", "--agent-id", "a1", "--json")
+		if code != 0 {
+			t.Fatalf("workflow task record from Global Mode subdir failed code=%d out=%s err=%s", code, out, errOut)
+		}
+	})
+
+	t.Run("SweepStampFlagHelpAligned", func(t *testing.T) {
+		code, out, errOut := runCLIForWorkflowTest(t, "sweep-stamp", "--help")
+		if code != 0 {
+			t.Fatalf("sweep-stamp --help failed code=%d out=%s err=%s", code, out, errOut)
+		}
+		if !strings.Contains(out, "specialists.model_routing!=inherit") || !strings.Contains(out, "specialists.require_explicit_model=always") {
+			t.Errorf("--fallback-reason help missing routing/explicit-model conditions: %s", out)
+		}
+		if !strings.Contains(out, "required for security-audit and performance-audit when workflow.independent_triage=true") {
+			t.Errorf("--severity-tally help missing independent_triage condition: %s", out)
 		}
 	})
 }

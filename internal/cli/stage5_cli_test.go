@@ -1675,7 +1675,7 @@ func TestSweepPrepFreezeDetachedHeadAndWorkflowOffSkipsWorkflowSync(t *testing.T
 	runGitFixture(t, repo1, "commit", "-m", "change before detach")
 	runGitFixture(t, repo1, "checkout", "--detach", "HEAD")
 
-	code, out1, err1 := runCLI(t, nil, "sweep-prep", repo1, "--freeze", "--skip-checks", "--no-skills", "--home", home1, "--json")
+	code, out1, err1 := runCLI(t, nil, "sweep-prep", repo1, "--freeze", "--no-skills", "--home", home1, "--json")
 	if code != 0 {
 		t.Fatalf("sweep-prep --freeze on detached HEAD failed (%d): %s %s", code, out1, err1)
 	}
@@ -1706,7 +1706,7 @@ func TestSweepPrepFreezeDetachedHeadAndWorkflowOffSkipsWorkflowSync(t *testing.T
 	runGitFixture(t, repo2, "add", "src/app.py")
 	runGitFixture(t, repo2, "commit", "-m", "change under workflow off")
 
-	code, out2, err2 := runCLI(t, nil, "sweep-prep", repo2, "--freeze", "--skip-checks", "--no-skills", "--home", home2, "--json")
+	code, out2, err2 := runCLI(t, nil, "sweep-prep", repo2, "--freeze", "--no-skills", "--home", home2, "--json")
 	if code != 0 {
 		t.Fatalf("sweep-prep --freeze with workflow off failed (%d): %s %s", code, out2, err2)
 	}

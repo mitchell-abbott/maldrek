@@ -60,7 +60,6 @@ func userSpecialistsBackfillSpecs(profile string) []backfillKeySpec {
 		{key: "installed_stale_days", tomlVal: fmt.Sprintf("%d", def.InstalledStaleDays), expected: int64(def.InstalledStaleDays)},
 		{key: "model_routing", tomlVal: tomlStr(def.ModelRouting), expected: def.ModelRouting},
 		{key: "coordinator_model_routing", tomlVal: tomlStr(def.CoordinatorModelRouting), expected: def.CoordinatorModelRouting},
-		{key: "architect_handoff", tomlVal: tomlStr(def.ArchitectHandoff), expected: def.ArchitectHandoff},
 	}
 }
 
@@ -109,11 +108,44 @@ func barAuditBackfillSpecs(origParsed map[string]any) []backfillKeySpec {
 	}
 }
 
+func userBarAuditBackfillSpecs(origParsed map[string]any) []backfillKeySpec {
+	secMode := DefaultAuditMode
+	perfMode := DefaultAuditMode
+	if origWK, ok := origParsed["stewardkit"].(map[string]any); ok {
+		if origBar, ok := origWK["bar"].(map[string]any); ok {
+			if v, isBool := origBar["security_audit"].(bool); isBool && !v {
+				secMode = "off"
+			}
+			if v, isBool := origBar["performance_audit"].(bool); isBool && !v {
+				perfMode = "off"
+			}
+		}
+	}
+	return []backfillKeySpec{
+		{key: "security_audit_mode", tomlVal: tomlStr(secMode), expected: secMode},
+		{key: "security_audit_paths", tomlVal: tomlStrList([]string{}), expected: []any{}},
+		{key: "performance_audit_mode", tomlVal: tomlStr(perfMode), expected: perfMode},
+		{key: "performance_audit_paths", tomlVal: tomlStrList([]string{}), expected: []any{}},
+		{key: "verifier_audit_paths", tomlVal: tomlStrList([]string{}), expected: []any{}},
+		{key: "release_audit_paths", tomlVal: tomlStrList([]string{}), expected: []any{}},
+	}
+}
+
 func simplifyBackfillSpecs(profile string) []backfillKeySpec {
 	def := DefaultSimplifyConfig(profile)
 	return []backfillKeySpec{
 		{key: "auto_sweep", tomlVal: tomlBool(def.AutoSweep), expected: def.AutoSweep},
 		{key: "dedup_prescreen", tomlVal: tomlBool(def.DedupPrescreen), expected: def.DedupPrescreen},
+		{key: "min_lines", tomlVal: fmt.Sprintf("%d", def.MinLines), expected: int64(def.MinLines)},
+		{key: "test_min_lines", tomlVal: fmt.Sprintf("%d", def.TestMinLines), expected: int64(def.TestMinLines)},
+		{key: "min_tokens", tomlVal: fmt.Sprintf("%d", def.MinTokens), expected: int64(def.MinTokens)},
+		{key: "ignore_globs", tomlVal: tomlStrList(def.IgnoreGlobs), expected: []any{}},
+	}
+}
+
+func userSimplifyBackfillSpecs(profile string) []backfillKeySpec {
+	def := DefaultSimplifyConfig(profile)
+	return []backfillKeySpec{
 		{key: "min_lines", tomlVal: fmt.Sprintf("%d", def.MinLines), expected: int64(def.MinLines)},
 		{key: "test_min_lines", tomlVal: fmt.Sprintf("%d", def.TestMinLines), expected: int64(def.TestMinLines)},
 		{key: "min_tokens", tomlVal: fmt.Sprintf("%d", def.MinTokens), expected: int64(def.MinTokens)},
@@ -668,12 +700,14 @@ func BackfillProjectConfigTOML(text, label string) (*BackfillResult, error) {
 // [stewardkit.simplify] defaults and migrates LegacyDefaultSpecialistCatalog to ""
 // in user config.toml text, validating the rewritten user config in memory before returning.
 //
-// Note: the 10 profile-varying [stewardkit.workflow] keys and the 5 profile-varying
+// Note: the 10 profile-varying [stewardkit.workflow] keys, the 5 profile-varying
 // [stewardkit.specialists] policy keys (require_explicit_model, model_floor_enforcement,
-// architect_provenance, coordinator_ack_pause, subagent_authority_enforcement) are
-// intentionally NOT backfilled into user config.toml because DumpConfig(cfg, false) omits
-// them when matching ProfileDefaults; stamping them in user config would override
-// strict/light repos under Project Mode local > shared > user > profile precedence.
+// architect_provenance, coordinator_ack_pause, subagent_authority_enforcement), and the
+// 5 profile-varying audit/handoff/simplify keys (bar.verifier_audit_mode,
+// bar.release_audit_mode, specialists.architect_handoff, simplify.auto_sweep,
+// simplify.dedup_prescreen) are intentionally NOT backfilled into user config.toml
+// because stamping them in user config would override strict/light repos under
+// Project Mode local > shared > user > profile precedence.
 func BackfillUserConfigTOML(text, label string) (*BackfillResult, error) {
 	if label == "" {
 		label = UserConfigFilename
@@ -689,9 +723,9 @@ func BackfillUserConfigTOML(text, label string) (*BackfillResult, error) {
 	backfillProfile := resolveBackfillProfile(origParsed)
 	targets := []tableBackfillTarget{
 		{tableName: "git", specs: userGitBackfillSpecs},
-		{tableName: "bar", specs: barAuditBackfillSpecs(origParsed)},
+		{tableName: "bar", specs: userBarAuditBackfillSpecs(origParsed)},
 		{tableName: "specialists", specs: userSpecialistsBackfillSpecs(backfillProfile)},
-		{tableName: "simplify", specs: simplifyBackfillSpecs(backfillProfile)},
+		{tableName: "simplify", specs: userSimplifyBackfillSpecs(backfillProfile)},
 	}
 	updated, newParsed, changes, changed, err := backfillTOML(text, origParsed, label, targets)
 	if err != nil {

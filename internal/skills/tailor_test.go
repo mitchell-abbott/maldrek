@@ -2910,3 +2910,60 @@ func TestTailorContextTwoPassANSIBiDiSecretRedaction(t *testing.T) {
 		}
 	}
 }
+
+func TestBlueprintsAndTailorBriefIncludeExhaustiveAndChunkedHardRules(t *testing.T) {
+	t.Parallel()
+	const exhaustivePhrase = "Comprehensive, Complete, and Exhaustive Within Scope (Hard Rule)"
+	const chunkedPhrase = "Zero-Compaction Chunked Context Dispatch & Exact `tier_map` Primary Model Adherence"
+
+	exhaustiveDomains := []string{
+		"auditor",
+		"code-review",
+		"security-audit",
+		"performance-audit",
+		"refactoring",
+		"verifier",
+		"release-manager",
+		"triage",
+		"coordinator",
+		"architect",
+	}
+	for _, dom := range exhaustiveDomains {
+		bp := BlueprintForDomain(dom)
+		joined := strings.Join(bp.WorkflowGuardrails, "\n")
+		if !strings.Contains(joined, exhaustivePhrase) {
+			t.Errorf("blueprint %q WorkflowGuardrails missing %q", dom, exhaustivePhrase)
+		}
+	}
+	coordBP := BlueprintForDomain("coordinator")
+	if !strings.Contains(strings.Join(coordBP.WorkflowGuardrails, "\n"), chunkedPhrase) {
+		t.Errorf("coordinator WorkflowGuardrails missing %q", chunkedPhrase)
+	}
+
+	repo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/test\n\ngo 1.26.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkt, err := InspectRepoContext(context.Background(), repo, cfg, TailorContextOptions{})
+	if err != nil {
+		t.Fatalf("InspectRepoContext: %v", err)
+	}
+	brief, err := RenderTailorBrief(TailorBriefOptions{
+		Domain:  "backend",
+		Context: pkt,
+		Storage: TailoredStorageCache,
+	})
+	if err != nil {
+		t.Fatalf("RenderTailorBrief: %v", err)
+	}
+	if !strings.Contains(brief, exhaustivePhrase) {
+		t.Errorf("RenderTailorBrief missing %q", exhaustivePhrase)
+	}
+	if !strings.Contains(brief, chunkedPhrase) {
+		t.Errorf("RenderTailorBrief missing %q", chunkedPhrase)
+	}
+}

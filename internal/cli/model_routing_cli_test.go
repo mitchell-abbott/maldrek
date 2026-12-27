@@ -147,8 +147,8 @@ func TestUserConfigSetTierAndInitRoutingCLI(t *testing.T) {
 		t.Fatalf("unmarshal user-config show: %v\n%s", err, showJSON)
 	}
 	if !showPayload.OK || !showPayload.Exists ||
-		showPayload.Config.Bar.VerifierAuditMode != "auto" ||
-		showPayload.Config.Bar.ReleaseAuditMode != "auto" ||
+		showPayload.Config.Bar.VerifierAuditMode != "" ||
+		showPayload.Config.Bar.ReleaseAuditMode != "" ||
 		showPayload.Config.Specialists.ModelRouting != "inherit" ||
 		showPayload.Config.Specialists.CoordinatorModelRouting != "auto" ||
 		!slices.Equal(showPayload.Config.Specialists.TierMap["antigravity"].Flagship, []string{"Gemini Neon (High)", "Claude Sonnet, High"}) ||
@@ -161,9 +161,9 @@ func TestUserConfigSetTierAndInitRoutingCLI(t *testing.T) {
 		!strings.Contains(showHuman, "specialists.model_routing") ||
 		!strings.Contains(showHuman, "specialists.coordinator_model_routing") ||
 		!strings.Contains(showHuman, "specialists.tier_map") ||
-		!strings.Contains(showHuman, "bar.verifier_audit_mode") ||
-		!strings.Contains(showHuman, "bar.release_audit_mode") {
-		t.Errorf("user-config show human missing new keys: code=%d err=%s\n%s", code, errOut, showHuman)
+		strings.Contains(showHuman, "bar.verifier_audit_mode") ||
+		strings.Contains(showHuman, "bar.release_audit_mode") {
+		t.Errorf("user-config show human mismatch: code=%d err=%s\n%s", code, errOut, showHuman)
 	}
 
 	// 7. Idempotent --remove emits non-nil models: [] and prunes cleanly.

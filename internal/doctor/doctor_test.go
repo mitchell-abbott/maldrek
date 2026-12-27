@@ -2628,7 +2628,7 @@ ignore_globs = []
 			bfAuto := findCheck(t, repAuto.Checks, "config_backfill")
 			if !repAuto.OK || bfAuto.Status != checks.StatusWarn ||
 				!strings.Contains(bfAuto.Detail, ".stewardkit.toml missing [stewardkit.simplify] defaults — run `stewardkit sync --backfill-config`") ||
-				!strings.Contains(bfAuto.Detail, "user config missing [stewardkit.simplify] defaults — run `stewardkit user-config backfill`") ||
+				strings.Contains(bfAuto.Detail, "user config missing [stewardkit.simplify]") ||
 				strings.Contains(bfAuto.Detail, "[stewardkit.specialists]") ||
 				strings.Contains(bfAuto.Detail, "[stewardkit.git].push_policy") {
 				t.Errorf("missing auto_sweep (%s): got OK=%v bf=%+v", tc.profile, repAuto.OK, bfAuto)
@@ -4271,11 +4271,12 @@ ignore_globs = []
 				t.Errorf("specialists check detail missing %q: %q", wantHandoffToken, spec.Detail)
 			}
 
-			// config_backfill advisory WARN detects missing [stewardkit.specialists] in both project and user configs.
+			// config_backfill advisory WARN detects missing [stewardkit.specialists] in project config;
+			// user config intentionally omits profile-varying architect_handoff (M4-1).
 			bf := findCheck(t, rep.Checks, "config_backfill")
 			if !rep.OK || bf.Status != checks.StatusWarn ||
 				!strings.Contains(bf.Detail, ".stewardkit.toml missing [stewardkit.specialists] defaults — run `stewardkit sync --backfill-config`") ||
-				!strings.Contains(bf.Detail, "user config missing [stewardkit.specialists] defaults — run `stewardkit user-config backfill`") {
+				strings.Contains(bf.Detail, "user config missing [stewardkit.specialists]") {
 				t.Errorf("missing architect_handoff (%s): got OK=%v bf=%+v", tc.profile, rep.OK, bf)
 			}
 

@@ -1262,7 +1262,7 @@ func runPreSweepChecks(
 	baselineMode bool,
 	explicitBaseRef *string,
 ) ([]checks.CheckResult, error) {
-	return runPreSweepChecksWithResolvedGit(
+	results, _, err := runPreSweepChecksWithResolvedGit(
 		ctx,
 		repoRoot,
 		cfg,
@@ -1280,6 +1280,7 @@ func runPreSweepChecks(
 		explicitBaseRef,
 		nil,
 	)
+	return results, err
 }
 
 func runPreSweepChecksWithResolvedGit(
@@ -1299,13 +1300,13 @@ func runPreSweepChecksWithResolvedGit(
 	baselineMode bool,
 	explicitBaseRef *string,
 	resolvedGitIn *checkbar.ResolvedGitInput,
-) ([]checks.CheckResult, error) {
+) ([]checks.CheckResult, []findings.NonConvergenceWarning, error) {
 	results := make([]checks.CheckResult, 0, 16)
 	results = append(results, doctor.CheckDiskSpaceWithOptions(repoRoot, cfg, nil, diskUsageFn))
 
 	syncDocChecks, err := checkbar.RunRepoSyncAndDocChecks(ctx, repoRoot, cfg, config.LoadOptions{HomeDir: homeDir})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	results = append(results, syncDocChecks...)
 
@@ -1326,7 +1327,7 @@ func runPreSweepChecksWithResolvedGit(
 	}
 	barChecks, err := runFoldedBarGateChecksWithResolvedGit(ctx, repoRoot, cfg, allowProtected, protBaseRef, resolvedGitIn)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	results = append(results, barChecks...)
 
@@ -1346,6 +1347,7 @@ func runPreSweepChecksWithResolvedGit(
 	if hygDiffBase == "" && resolvedGitIn != nil {
 		hygDiffBase = strings.TrimSpace(resolvedGitIn.DiffBase)
 	}
+	var nonConvWarnings []findings.NonConvergenceWarning
 	hygRep, hygErr := findings.CheckFindingsHygiene(ctx, repoRoot, findings.HygieneOptions{
 		BaseRef:          gateBaseRef,
 		DiffBase:         hygDiffBase,
@@ -1365,6 +1367,9 @@ func runPreSweepChecksWithResolvedGit(
 		results = append(results, hygRep.Check)
 		if hygRep.NonConvergenceCheck != nil {
 			results = append(results, resolveSweepNonConvergenceCheckWithMode(*hygRep.NonConvergenceCheck, ackNonConvergence, cfg.EffectiveNonConvergenceMode()))
+		}
+		if cfg.EffectiveNonConvergenceMode() != "off" && hygRep.List != nil && len(hygRep.List.NonConvergenceWarnings) > 0 {
+			nonConvWarnings = append([]findings.NonConvergenceWarning(nil), hygRep.List.NonConvergenceWarnings...)
 		}
 	}
 
@@ -1428,7 +1433,7 @@ func runPreSweepChecksWithResolvedGit(
 		}
 	}
 
-	return results, nil
+	return results, nonConvWarnings, nil
 }
 
 func isNontrivialSymbol(name string) bool {
@@ -2559,6 +2564,7 @@ type sweepAuditResult struct {
 	releaseTriggers          []skills.ReleaseTrigger
 	prescreenFindings        []prescreens.PrescreenFinding
 	checkList                []checks.CheckResult
+	nonConvWarnings          []findings.NonConvergenceWarning
 	ok                       bool
 	fusedSimplifyReport      *simplify.SimplifyReport
 	fusedSimplifyRan         bool
@@ -2752,15 +2758,16 @@ func runSweepPreChecksAndTests(
 	opts SweepOptions,
 	testTimeout int,
 	resolvedGitIn *checkbar.ResolvedGitInput,
-) ([]checks.CheckResult, *TestRunResult, bool, error) {
+) ([]checks.CheckResult, []findings.NonConvergenceWarning, *TestRunResult, bool, error) {
 	var (
-		checkList []checks.CheckResult
-		err       error
+		checkList       []checks.CheckResult
+		nonConvWarnings []findings.NonConvergenceWarning
+		err             error
 	)
 	if opts.SkipChecks {
 		checkList = []checks.CheckResult{}
 	} else {
-		checkList, err = runPreSweepChecksWithResolvedGit(
+		checkList, nonConvWarnings, err = runPreSweepChecksWithResolvedGit(
 			ctx,
 			root,
 			cfg,
@@ -2779,7 +2786,7 @@ func runSweepPreChecksAndTests(
 			resolvedGitIn,
 		)
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, nil, false, err
 		}
 	}
 
@@ -2788,12 +2795,12 @@ func runSweepPreChecksAndTests(
 		var testCheck checks.CheckResult
 		testResult, testCheck, err = runOptInTests(ctx, root, cfg, opts.TestCmd, testTimeout)
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, nil, false, err
 		}
 		checkList = append(checkList, testCheck)
 	}
 
-	return checkList, testResult, !checks.HasFailures(checkList), nil
+	return checkList, nonConvWarnings, testResult, !checks.HasFailures(checkList), nil
 }
 
 func collectRangeDiff(
@@ -3243,7 +3250,7 @@ func routeSweepSpecialistsPhase(
 	openFindingsCount := 0
 	keptSecurityFindings := false
 	var findingsRes *findings.FindingsListResult
-	if cfg.EffectiveFindingsHygieneMode() != "off" && findings.HasActiveLedger(cfg) {
+	if (cfg.EffectiveFindingsHygieneMode() != "off" || cfg.EffectiveNonConvergenceMode() != "off") && findings.HasActiveLedger(cfg) {
 		listOpts := findings.ListOptions{
 			StatusFilter: "all",
 			HomeDir:      resolvedHome,
@@ -3759,6 +3766,7 @@ func buildUntouchedBranchPackages(
 		return nil
 	}
 	dirFiles := make(map[string][]string)
+	dirDisplay := make(map[string]string)
 	for _, cf := range reviewableFiles {
 		norm := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(cf.Path)), "./")
 		if norm == "" {
@@ -3768,7 +3776,14 @@ func buildUntouchedBranchPackages(
 		if dir == "" {
 			dir = "."
 		}
-		dirFiles[dir] = append(dirFiles[dir], norm)
+		key := dir
+		if caseInsensitive {
+			key = strings.ToLower(dir)
+		}
+		if prev, ok := dirDisplay[key]; !ok || dir < prev {
+			dirDisplay[key] = dir
+		}
+		dirFiles[key] = append(dirFiles[key], norm)
 	}
 	if len(dirFiles) < 2 {
 		return nil
@@ -3800,27 +3815,25 @@ func buildUntouchedBranchPackages(
 		}
 	}
 
-	dirs := make([]string, 0, len(dirFiles))
-	for d := range dirFiles {
-		key := d
-		if caseInsensitive {
-			key = strings.ToLower(key)
-		}
+	dirKeys := make([]string, 0, len(dirFiles))
+	for key := range dirFiles {
 		if touchedDirs[key] {
 			continue
 		}
-		dirs = append(dirs, d)
+		dirKeys = append(dirKeys, key)
 	}
-	if len(dirs) == 0 {
+	if len(dirKeys) == 0 {
 		return nil
 	}
-	sort.Strings(dirs)
-	out := make([]UntouchedBranchPackageJSON, 0, len(dirs))
-	for _, d := range dirs {
-		files := dirFiles[d]
+	sort.Slice(dirKeys, func(i, j int) bool {
+		return dirDisplay[dirKeys[i]] < dirDisplay[dirKeys[j]]
+	})
+	out := make([]UntouchedBranchPackageJSON, 0, len(dirKeys))
+	for _, key := range dirKeys {
+		files := dirFiles[key]
 		sort.Strings(files)
 		out = append(out, UntouchedBranchPackageJSON{
-			Directory: d,
+			Directory: dirDisplay[key],
 			Files:     files,
 		})
 	}
@@ -3924,6 +3937,12 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 	}
 	if opts.Freeze && len(opts.ScopePaths) > 0 {
 		return nil, &SweepPrepError{Msg: "cannot combine --freeze with --scope"}
+	}
+	if opts.Freeze && opts.SkipChecks {
+		return nil, &SweepPrepError{Msg: "cannot combine --freeze with --skip-checks"}
+	}
+	if opts.Freeze && opts.IncludePrescreens != nil && !*opts.IncludePrescreens {
+		return nil, &SweepPrepError{Msg: "cannot combine --freeze with --no-prescreens"}
 	}
 	if len(opts.ScopePaths) > 0 && opts.PrevSHA != nil {
 		return nil, &SweepPrepError{Msg: "cannot combine --scope with --prev-sha"}
@@ -4039,7 +4058,7 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 		}
 	}
 
-	checkList, testResult, ok, err := runSweepPreChecksAndTests(ctx, root, cfg, gitState, effectiveBase, resolvedHome, opts, testTimeout, resolvedGitIn)
+	checkList, nonConvWarnings, testResult, ok, err := runSweepPreChecksAndTests(ctx, root, cfg, gitState, effectiveBase, resolvedHome, opts, testTimeout, resolvedGitIn)
 	if err != nil {
 		return nil, err
 	}
@@ -4048,6 +4067,7 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 	if err != nil {
 		return nil, err
 	}
+	audit.nonConvWarnings = nonConvWarnings
 
 	// Unconditionally redact matched secrets ONCE after static pre-screens complete,
 	// releasing raw unredacted diff buffers so GC can reclaim them.
@@ -4200,18 +4220,29 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 		return nil, err
 	}
 	nonConvActive := false
-	var nonConvDetails []string
 	for _, chk := range audit.checkList {
 		if chk.Name == "non_convergence" && chk.Status != checks.StatusPass {
 			nonConvActive = true
-			nonConvDetails = append(nonConvDetails, chk.Detail)
+			break
 		}
 	}
 	nonConvFiles := make(map[string]bool)
-	if nonConvActive {
-		joined := strings.ToLower(strings.Join(nonConvDetails, " "))
+	if nonConvActive && len(audit.nonConvWarnings) > 0 {
+		normalizeRel := func(p string) string {
+			n := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(p)), "./")
+			if caseInsensitive {
+				n = strings.ToLower(n)
+			}
+			return n
+		}
+		warnedPaths := make(map[string]bool, len(audit.nonConvWarnings))
+		for _, w := range audit.nonConvWarnings {
+			if norm := normalizeRel(w.File); norm != "" {
+				warnedPaths[norm] = true
+			}
+		}
 		for _, cf := range diffs.reviewableFiles {
-			if strings.Contains(joined, strings.ToLower(cf.Path)) {
+			if warnedPaths[normalizeRel(cf.Path)] {
 				nonConvFiles[cf.Path] = true
 			}
 		}
@@ -4230,7 +4261,7 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 	freezeActive := false
 	freezePath := ""
 	var freezeOpts sweepreceipt.FreezeOptions
-	if opts.Freeze && audit.ok && !pauseRequired && !effectiveZeroChange {
+	if opts.Freeze && audit.ok && !pauseRequired && !effectiveZeroChange && (!hasTreeHash || pendingReceiptRecorded) {
 		freezeOpts = sweepreceipt.FreezeOptions{
 			BaseRef: effectiveBase,
 			Reason:  "sweep-prep --freeze",

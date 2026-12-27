@@ -209,7 +209,7 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 	)
 	if res.Branch != "" || res.HeadSHA != "" {
 		branch := sanitizeCompactSpecInline(res.Branch)
-		if branch == "" || branch == "HEAD" {
+		if branch == "" || strings.EqualFold(branch, "HEAD") {
 			branch = "(detached)"
 		}
 		sha := sanitizeCompactSpecInline(res.HeadSHA)
@@ -690,7 +690,7 @@ func BuildCompactReminder(
 			Env:          opts.Env,
 			Platform:     opts.Platform,
 		}
-		if branch != "" && branch != "HEAD" {
+		if branch != "" && !strings.EqualFold(branch, "HEAD") {
 			b := branch
 			listOpts.Branch = &b
 		}
@@ -732,7 +732,7 @@ func BuildCompactReminder(
 		wfRound       int
 		wfIsBaseline  bool
 	)
-	if gitTop != "" && strings.TrimSpace(branch) != "" && branch != "HEAD" {
+	if gitTop != "" && strings.TrimSpace(branch) != "" && !strings.EqualFold(branch, "HEAD") && cfg.EffectiveWorkflow().StateMachine != "off" {
 		if wfRes, wferr := sweepreceipt.ReadBranchWorkflow(ctx, storeRepo, sweepreceipt.WorkflowOptions{
 			Branch:             branch,
 			BaseRef:            opts.BaseRef,
@@ -784,7 +784,7 @@ func BuildCompactReminder(
 	archHandoff := cfg.EffectiveArchitectHandoff()
 	var archSpec *CompactArchitectSpec
 	archSpecWarning := ""
-	if gitTop != "" && strings.TrimSpace(branch) != "" && branch != "HEAD" {
+	if gitTop != "" && strings.TrimSpace(branch) != "" && !strings.EqualFold(branch, "HEAD") {
 		archSpec = &CompactArchitectSpec{Present: false}
 		specRes, serr := sweepreceipt.LoadBranchSpec(storeRepo, cfg.Mode, branch, resolveOpts)
 		if serr != nil {

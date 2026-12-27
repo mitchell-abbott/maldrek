@@ -464,7 +464,8 @@ func verifyArchitectSpawnProvenance(
 			return nil, nil
 		}
 		if model == "" || model == "inherit" {
-			if resolvedTier != "" {
+			reqFlags, _, _ := requiresModelFlags(cfg, entryHarness)
+			if resolvedTier != "" || entryFloor.EnforcementMode != "enforce" || !reqFlags {
 				return nil, nil
 			}
 			continue

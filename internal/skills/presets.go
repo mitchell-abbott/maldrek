@@ -1308,9 +1308,14 @@ func ListBlueprints(ctx context.Context, opts ListBlueprintsOptions) (Blueprints
 		return BlueprintsListResult{}, newSkillsError("directory is excluded by user config (projectless.exclude_paths)")
 	}
 
+	filterHarnesses, err := ResolveHarnessFilter(opts.Harnesses, len(opts.Harnesses) > 0, opts.Env)
+	if err != nil {
+		return BlueprintsListResult{}, err
+	}
+
 	inventory, err := discoverSkillsWithConfig(ctx, DiscoverOptions{
 		RepoRoot:       root,
-		Harnesses:      opts.Harnesses,
+		Harnesses:      filterHarnesses,
 		HomeDir:        resolvedHome,
 		IncludeManaged: false,
 		Env:            opts.Env,
@@ -1340,6 +1345,7 @@ func ListBlueprints(ctx context.Context, opts ListBlueprintsOptions) (Blueprints
 	session := newDomainRoutingSession(inventory, matchOpts, policy, pkt, len(CanonicalDomains))
 	defer session.close()
 
+	floorCfg := effectiveFloorConfigForHarnesses(cfg, nil, filterHarnesses)
 	entries := make([]BlueprintStatusEntry, 0, len(CanonicalDomains))
 	for _, dom := range CanonicalDomains {
 		bp := BlueprintForDomain(dom)
@@ -1353,7 +1359,6 @@ func ListBlueprints(ctx context.Context, opts ListBlueprintsOptions) (Blueprints
 		recTier := bp.RecommendedModelTier
 		recEffort := bp.RecommendedEffort
 		recSrc := "blueprint"
-		floorCfg := effectiveFloorConfigForHarnesses(cfg, nil, opts.Harnesses)
 		floor := ResolveEffectiveDomainFloor(dom, "", floorCfg)
 		if info.status == "repo" || info.status == "installed" || info.status == "cache" {
 			if config.IsValidModelTier(info.boundTier) &&

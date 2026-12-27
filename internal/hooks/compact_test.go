@@ -2366,3 +2366,70 @@ func TestCompactReminderLockedBaseRefAndUnresolvableFallback(t *testing.T) {
 		t.Fatalf("expected OK=true on unresolvable locked base fallback, got %+v", resFallback)
 	}
 }
+
+func TestCompactReminderStateMachineOffAndCaseInsensitiveHEAD(t *testing.T) {
+	ctx := context.Background()
+	toml := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
+		"\n[stewardkit.workflow]\nstate_machine = \"off\"\n"
+	repo, home, env := initTestGitRepo(t, toml)
+	runTestGit(t, repo, "checkout", "-b", "feat/wf-off-compact")
+
+	// Seed a workflow state file that would populate res.Workflow if read.
+	wfDir, err := sweepreceipt.ResolveWorkflowStoreDir(repo, config.ResolveOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(wfDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	branchKey, err := sweepreceipt.SpecBranchKey("feat/wf-off-compact")
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := &sweepreceipt.BranchWorkflowState{
+		SchemaVersion: 1,
+		Branch:        "feat/wf-off-compact",
+		BaseRef:       "main",
+		Phase:         sweepreceipt.WorkflowPhaseS6,
+		CommitStatus:  sweepreceipt.CommitStatusUncommitted,
+		PlanMode:      "detailed",
+		Tasks:         []sweepreceipt.WorkflowTask{},
+		History:       []sweepreceipt.WorkflowTransitionEntry{},
+	}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wfDir, branchKey+".json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+		Event:   GuardEventSessionStart,
+		Format:  HookFormatAntigravity,
+		HomeDir: home,
+		Env:     env,
+	})
+	if err != nil {
+		t.Fatalf("BuildCompactReminder(state_machine=off): %v", err)
+	}
+	if res.Workflow != nil {
+		t.Fatalf("expected res.Workflow == nil when workflow.state_machine=off, got %+v", res.Workflow)
+	}
+
+	// Lowercase "head" in markdown formatting renders as "(detached)".
+	md := formatCompactReminderMarkdownWithSpecWarning(&CompactReminderResult{
+		Event:             GuardEventSessionStart,
+		Mode:              config.ModeProject,
+		Profile:           "strict",
+		OrchestrationMode: "auto",
+		PushPolicy:        "on-delivery",
+		DeliveryMode:      "pull-request",
+		ReceiptStatus:     ReceiptStatusMissing,
+		Branch:            "head",
+		HeadSHA:           "abc1234",
+	}, nil, "", nil, "off")
+	if !strings.Contains(md, "(detached)") {
+		t.Fatalf("expected lowercase branch %q to render as (detached), got:\n%s", "head", md)
+	}
+}

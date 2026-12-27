@@ -1266,10 +1266,44 @@ func leadingIndentCols(line string) int {
 	return cols
 }
 
-func isListBullet(trimmed string) bool {
-	return len(trimmed) >= 2 &&
+func stripListMarker(trimmed string) (string, bool) {
+	if len(trimmed) >= 2 &&
 		(trimmed[0] == '-' || trimmed[0] == '*' || trimmed[0] == '+') &&
-		(trimmed[1] == ' ' || trimmed[1] == '\t')
+		(trimmed[1] == ' ' || trimmed[1] == '\t') {
+		return strings.TrimSpace(trimmed[2:]), true
+	}
+	digits := 0
+	for digits < len(trimmed) && digits < 9 && trimmed[digits] >= '0' && trimmed[digits] <= '9' {
+		digits++
+	}
+	if digits >= 1 && digits+1 < len(trimmed) &&
+		(trimmed[digits] == '.' || trimmed[digits] == ')') &&
+		(trimmed[digits+1] == ' ' || trimmed[digits+1] == '\t') {
+		return strings.TrimSpace(trimmed[digits+2:]), true
+	}
+	return trimmed, false
+}
+
+func isATXHeadingLine(trimmed string) bool {
+	if len(trimmed) == 0 || trimmed[0] != '#' {
+		return false
+	}
+	n := 0
+	for n < len(trimmed) && n < 6 && trimmed[n] == '#' {
+		n++
+	}
+	return n >= 1 && n <= 6 && (n == len(trimmed) || trimmed[n] == ' ' || trimmed[n] == '\t')
+}
+
+func stripATXSubheadingPrefix(trimmed string) (string, bool) {
+	n := 0
+	for n < len(trimmed) && n < 6 && trimmed[n] == '#' {
+		n++
+	}
+	if n >= 3 && n <= 6 && n < len(trimmed) && (trimmed[n] == ' ' || trimmed[n] == '\t') {
+		return strings.TrimSpace(trimmed[n+1:]), true
+	}
+	return trimmed, false
 }
 
 // extractLabeledSectionValue searches sectionBody (after stripping HTML
@@ -1295,11 +1329,13 @@ func extractLabeledSectionValue(sectionBody, labelLower string) (string, bool) {
 		if trimmed == "" {
 			continue
 		}
-		// Strip leading Markdown list bullet (`- `, `* `, `+ `).
-		labelIsBullet := isListBullet(trimmed)
-		stripped := trimmed
-		if labelIsBullet {
-			stripped = strings.TrimSpace(stripped[2:])
+		// Strip leading Markdown list marker (`- `, `* `, `+ `, `1. `, `1) `)
+		// or ATX subheading prefix (`### `..`###### `) before emphasis stripping.
+		stripped, labelIsBullet := stripListMarker(trimmed)
+		if !labelIsBullet {
+			if headingText, ok := stripATXSubheadingPrefix(stripped); ok {
+				stripped = headingText
+			}
 		}
 		// Remove emphasis markers (`**`, `__`, `` ` ``) for label matching.
 		plain := strings.ReplaceAll(stripped, "**", "")
@@ -1344,8 +1380,11 @@ func extractLabeledSectionValue(sectionBody, labelLower string) (string, bool) {
 					}
 					break
 				}
+				if isATXHeadingLine(subTrim) {
+					break
+				}
 				subIndent := leadingIndentCols(subLine)
-				subIsBullet := isListBullet(subTrim)
+				subStripped, subIsBullet := stripListMarker(subTrim)
 				if labelIsBullet {
 					if subIndent <= labelIndent {
 						break
@@ -1358,7 +1397,7 @@ func extractLabeledSectionValue(sectionBody, labelLower string) (string, bool) {
 					break
 				}
 				if subIsBullet {
-					subTrim = strings.TrimSpace(subTrim[2:])
+					subTrim = subStripped
 				}
 				if subTrim != "" {
 					allSub = append(allSub, subTrim)

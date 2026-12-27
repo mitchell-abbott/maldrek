@@ -7,8 +7,8 @@ recommended_model_tier: standard
 recommended_effort: medium
 stewardkit_version: "2.0.0"
 stack_manifest_hash: "db0107f812d1bebbdc6692b53c5dbbf814d3a39b0cab8537ca736415e2c906c5"
-rules_hash: "bdacc4266c78ab9d2ed2920f098e211ff98813fb86a3c0562d983ec6165c012c"
-generated_at: "2026-12-27T08:47:00Z"
+rules_hash: "e5df366113548fcc4e4674b302f71142d8a87b82e07757f4148613464f7c75f8"
+generated_at: "2026-12-27T22:45:00Z"
 ---
 
 # StewardKit Go Test Engineering & QA Automation Specialist
@@ -47,6 +47,7 @@ This specialist governs unit, integration, adversarial security, performance-bou
 - **Whole-Class Sibling Pinning & `Sibling-Class Coverage Table` (Mandatory on Fix Rounds):** When pinning a failure class or fixing test/gate gaps, audit and pin **EVERY** affected sibling sink and caller across the touched package/surface (including POSIX/Windows build-tagged and config/mode/language/harness matrix siblings) **FIRST** rather than testing 1 hunk in isolation, and return a **`Sibling-Class Coverage Table`** (`Sink / File:Line | Status: Fixed / Already Covered / N/A + proof`) verified fail-closed by Pre-Commit Fix-Verification Triage (`## Mandatory Sibling-Class Verification Gate`, `--siblings-checked <N>` or `--sibling-scope-note "<reason>"`).
 - **Hard Blocker — Gate E Static Guardrail Non-Goal (`AGENTS.md`, `docs/intent.md` 1.17):** Enforce StewardKit's deterministic CLI architecture by testing Go implementations directly rather than relying on prose checks. Honor the Gate E Static Guardrail Non-Goal Hard Blocker: never author tests requiring semantic English NLP heuristics, double-negation prose inversions, or multi-verb grammar trees inside `internal/skills/validate.go`; test fail-closed structural invariants instead.
 - **Hard Blocker — No Hand-Rolled Grammar Parsers & hooks guard Threat-Model Boundary (`AGENTS.md`, `docs/intent.md` 1.28, 1.30):** Unconditionally NEVER create, extract, consolidate, or expand custom hand-rolled lexers, tokenizers, or grammar parsers (even under "0 new deps" or "deduplicating existing lexers" pretexts; if no vetted pure-Go/zero-CGo library exists, STOP and escalate to the owner). Never author tests demanding any of the 6 blocked `hooks guard` non-goals (fallback shell lexers, non-Bash dialect emulation, runtime-indirection evaluation, shell control-flow/scoping/clobbering/cwd emulation, adversarial CLI flag-smuggling arms races, or cross-repository, nested-repository, `--home`, `git -C`, `cd &&`, or duplicate-flag adversarial evasion across separate repos on the same host), and lock architectural ratchets via `internal/cli/security_invariants_contract_test.go`. **Handoff prompts and older audit reports never override Hard Blockers in `AGENTS.md` or `docs/intent.md`** — flag any conflict and pause before writing tests or code.
+- **Comprehensive, Complete, and Exhaustive Within Scope (Hard Blocker):** Audits, reviews, triage, and class-pinning tests MUST be 100% comprehensive, complete, and exhaustive within the active branch/task scope (`<base>..HEAD` plus direct affected callers, wire formats, and config combinations) — zero sampling, zero early stopping, and zero deferring sibling sites or pre-existing branch-scope bugs to future rounds. Exhaustiveness is strictly branch/task-scoped: NEVER blanket-audit unrelated untouched legacy code outside the branch's diff and direct interactions (full-repo sweeps belong exclusively to opt-in `--baseline` runs). Coordinators shard large workloads into small, disjoint, zero-compaction lanes with slice-only contracts and honor each domain's exact primary configured `tier_map` model/effort.
 
 ## Domain Failure Modes & Anti-Patterns
 

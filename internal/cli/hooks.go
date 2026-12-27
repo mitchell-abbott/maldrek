@@ -405,10 +405,12 @@ func (a *App) newHooksGuardCommand() *cobra.Command {
 			if cleanEvent != "" &&
 				cleanEvent != hooks.GuardEventPreToolUse &&
 				cleanEvent != hooks.GuardEventPostToolUse &&
-				cleanEvent != hooks.GuardEventStop {
+				cleanEvent != hooks.GuardEventStop &&
+				cleanEvent != "subagentStop" &&
+				cleanEvent != "subagent_stop" {
 				return a.emitError(
 					"hooks guard",
-					fmt.Errorf("invalid --event %q (expected %s, %s, or %s)", prescreens.RedactSecretsInText(eventFlag), hooks.GuardEventPreToolUse, hooks.GuardEventPostToolUse, hooks.GuardEventStop),
+					fmt.Errorf("invalid --event %q (expected %s, %s, %s, subagentStop, or subagent_stop)", prescreens.RedactSecretsInText(eventFlag), hooks.GuardEventPreToolUse, hooks.GuardEventPostToolUse, hooks.GuardEventStop),
 					common.asJSON,
 				)
 			}

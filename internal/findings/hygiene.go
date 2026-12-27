@@ -142,12 +142,13 @@ func CheckFindingsHygiene(ctx context.Context, repoRoot string, opts HygieneOpti
 		return newSkippedHygieneReport(config.ModeExcluded, "excluded by user config"), nil
 	}
 	hygieneMode := cfg.EffectiveFindingsHygieneMode()
-	if hygieneMode == "off" {
-		detail := "skipped by workflow.findings_hygiene_mode = off"
-		if strings.EqualFold(strings.TrimSpace(cfg.Profile), "light") {
-			detail = "skipped by workflow.findings_hygiene_mode = off (light profile default)"
-		}
-		return newSkippedHygieneReport(cfg.Mode, detail), nil
+	nonConvMode := cfg.EffectiveNonConvergenceMode()
+	hygieneSkipDetail := "skipped by workflow.findings_hygiene_mode = off"
+	if strings.EqualFold(strings.TrimSpace(cfg.Profile), "light") {
+		hygieneSkipDetail = "skipped by workflow.findings_hygiene_mode = off (light profile default)"
+	}
+	if hygieneMode == "off" && nonConvMode == "off" {
+		return newSkippedHygieneReport(cfg.Mode, hygieneSkipDetail), nil
 	}
 	if cfg.Mode == config.ModeProject && strings.TrimSpace(cfg.Docs.Findings) == "" {
 		return newSkippedHygieneReport(cfg.Mode, "findings disabled"), nil
@@ -193,6 +194,13 @@ func CheckFindingsHygiene(ctx context.Context, repoRoot string, opts HygieneOpti
 		return nil, err
 	}
 	list := loaded.result
+	if hygieneMode == "off" {
+		nonConvCheck := buildNonConvergenceCheckWithConfig(list, cfg)
+		rep := newSkippedHygieneReport(cfg.Mode, hygieneSkipDetail)
+		rep.NonConvergenceCheck = &nonConvCheck
+		rep.List = list
+		return rep, nil
+	}
 	targetBranch := list.Branch
 
 	deletedDroppedIDs, _, err := findDeletedCommittedDroppedIDsInternal(ctx, root, cfg, opts, loaded)
