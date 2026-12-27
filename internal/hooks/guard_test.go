@@ -33,6 +33,16 @@ func flipASCIICase(s string) string {
 	return string(b)
 }
 
+func requireGuardSymlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("os.Symlink unavailable on Windows without privileges: %v", err)
+		}
+		t.Fatalf("os.Symlink(%q, %q): %v", target, link, err)
+	}
+}
+
 func TestHooksGuardHardeningRegressions(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -9035,9 +9045,7 @@ code-review = "Gemini Helium (High)"
 			t.Fatalf("MkdirAll: %v", err)
 		}
 		symMonitorPath := filepath.Join(symMonitorDir, "SKILL.md")
-		if err := os.Symlink(monitorSkillPath, symMonitorPath); err != nil {
-			t.Fatalf("Symlink: %v", err)
-		}
+		requireGuardSymlink(t, monitorSkillPath, symMonitorPath)
 		symPrompt := fmt.Sprintf("Read %s and cite Loaded skill: swarm_monitor (%s).", symMonitorPath, symMonitorPath)
 		decSymMon, err := EvaluateGuard(ctx, eRepo, mustJSON(t, GuardInput{
 			Cwd:      eRepo,
@@ -11174,7 +11182,7 @@ state_mode = "external"
 			for _, cmd := range []string{
 				"stewardkit init",
 				"stewardkit sync",
-				fmt.Sprintf("stewardkit findings record %s --id F-1 --status open --summary test", gRepo),
+				fmt.Sprintf("stewardkit findings record %s --id F-1 --status open --summary test", shellQuotePath(gRepo)),
 				"stewardkit nits add --nits-dir docs/nits --category docs --summary polish",
 			} {
 				if dec, err := EvaluateGuard(ctx, gRepo, mustJSON(t, GuardInput{
@@ -13720,9 +13728,7 @@ flagship = ["opus-medium", "opus-high"]
 			t.Fatalf("MkdirAll(parent): %v", err)
 		}
 		symTarget := t.TempDir()
-		if err := os.Symlink(symTarget, symSpecDir); err != nil {
-			t.Fatalf("os.Symlink(specs): %v", err)
-		}
+		requireGuardSymlink(t, symTarget, symSpecDir)
 		decSym, err := EvaluateGuard(ctx, projRepo, backendSpawn(projRepo), projNoPathOpts)
 		if err != nil || decSym.Decision != GuardDecisionAllow {
 			t.Fatalf("Symlinked spec store spawn = (%+v, %v), want non-blocking allow", decSym, err)
@@ -13739,9 +13745,7 @@ flagship = ["opus-medium", "opus-high"]
 		writeTestFile(t, filepath.Join(extGitDir, "HEAD"), "ref: refs/heads/feat/external-leaked-branch\n", 0o644)
 
 		symDotGitRepo := t.TempDir()
-		if err := os.Symlink(extGitDir, filepath.Join(symDotGitRepo, ".git")); err != nil {
-			t.Fatalf("os.Symlink(.git): %v", err)
-		}
+		requireGuardSymlink(t, extGitDir, filepath.Join(symDotGitRepo, ".git"))
 		writeTestFile(t, filepath.Join(symDotGitRepo, ".stewardkit.toml"), strictTOML, 0o644)
 		writeTestFile(t, filepath.Join(symDotGitRepo, ".stewardkit", "specialists", "backend", "SKILL.md"),
 			makeValidGuardSpecialistSkill("backend", "stewardkit-tailored-backend", "standard", "medium"), 0o644)
@@ -13760,9 +13764,7 @@ flagship = ["opus-medium", "opus-high"]
 		if err := os.MkdirAll(filepath.Join(symHeadRepo, ".git"), 0o755); err != nil {
 			t.Fatalf("MkdirAll(.git): %v", err)
 		}
-		if err := os.Symlink(filepath.Join(extGitDir, "HEAD"), filepath.Join(symHeadRepo, ".git", "HEAD")); err != nil {
-			t.Fatalf("os.Symlink(.git/HEAD): %v", err)
-		}
+		requireGuardSymlink(t, filepath.Join(extGitDir, "HEAD"), filepath.Join(symHeadRepo, ".git", "HEAD"))
 		writeTestFile(t, filepath.Join(symHeadRepo, ".stewardkit.toml"), strictTOML, 0o644)
 		writeTestFile(t, filepath.Join(symHeadRepo, ".stewardkit", "specialists", "backend", "SKILL.md"),
 			makeValidGuardSpecialistSkill("backend", "stewardkit-tailored-backend", "standard", "medium"), 0o644)
@@ -13820,9 +13822,7 @@ flagship = ["opus-medium", "opus-high"]
 		}
 		decoyMD := filepath.Join(t.TempDir(), "decoy.md")
 		writeTestFile(t, decoyMD, "# decoy\n", 0o600)
-		if err := os.Symlink(decoyMD, savedLeaf.SpecPath); err != nil {
-			t.Fatalf("os.Symlink(SpecPath): %v", err)
-		}
+		requireGuardSymlink(t, decoyMD, savedLeaf.SpecPath)
 		decSymLeaf, err := EvaluateGuard(ctx, leafRepo, backendSpawn(leafRepo), leafOpts)
 		if err != nil || decSymLeaf.Decision != GuardDecisionAllow {
 			t.Fatalf("symlinked <key>.md leaf spawn = (%+v, %v), want non-blocking allow", decSymLeaf, err)
@@ -14153,9 +14153,7 @@ ratchet_no_growth_globs = ["internal/hooks/guard.go"]
 		}
 		decoySpec := filepath.Join(t.TempDir(), "decoy.md")
 		writeTestFile(t, decoySpec, "# decoy\n", 0o600)
-		if err := os.Symlink(decoySpec, savedAuto.SpecPath); err != nil {
-			t.Fatalf("os.Symlink(savedAuto.SpecPath): %v", err)
-		}
+		requireGuardSymlink(t, decoySpec, savedAuto.SpecPath)
 		decCorruptBlock, err := EvaluateGuard(ctx, rAuto, msgLeadBlock, optsAuto)
 		if err != nil || decCorruptBlock.Decision != GuardDecisionDeny || decCorruptBlock.Rule != "architect_spec_missing" {
 			t.Errorf("symlinked spec under blocking policy = (%+v, %v), want deny/architect_spec_missing", decCorruptBlock, err)

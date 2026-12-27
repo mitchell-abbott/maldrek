@@ -1566,3 +1566,38 @@ func TestSkillsMatchCoordinatorAckPauseOverridesProfileCLI(t *testing.T) {
 		})
 	}
 }
+
+func TestSkillsMatchDisplayUsesEffectiveDomainFloor(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	home := t.TempDir()
+	cacheDir := t.TempDir()
+	writeFixtureFile(t, repo, "go.mod", "module example.com/efffloor\n\ngo 1.24.0\n")
+	writeFixtureFile(t, repo, "docs/intent.md", "# Intent\n")
+	writeFixtureFile(t, repo, ".stewardkit.toml", "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\"]\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n")
+	writeFixtureFile(t, repo, ".stewardkit.local.toml", "[stewardkit.specialists]\nmodel_floor_enforcement = \"enforce\"\n\n[stewardkit.specialists.tier_map.claude]\nlightweight = [\"claude-haiku-4\"]\nstandard = [\"claude-sonnet-4\"]\nflagship = [\"claude-opus-4\"]\n\n[stewardkit.specialists.tier_map.claude.domains]\nsecurity-audit = [\"claude-sonnet-4\"]\n")
+	writeFixtureFile(t, repo, "auth.go", "package auth\n")
+	initGitFixture(t, repo, "main")
+	runGitFixture(t, repo, "add", "-A")
+	runGitFixture(t, repo, "commit", "-m", "init")
+	runGitFixture(t, repo, "checkout", "-b", "feat/eff-floor")
+	writeFixtureFile(t, repo, "auth.go", "package auth\nfunc VerifyToken() bool { return true }\n")
+	runGitFixture(t, repo, "add", "auth.go")
+	runGitFixture(t, repo, "commit", "-m", "feat: auth")
+
+	code, out, errOut := runCLI(t, nil, "skills", "match", "--from-diff", "--repo", repo, "--cache-dir", cacheDir, "--home", home, "--harness", "claude")
+	if code != 0 && code != cli.ExitCodePauseRequired {
+		t.Fatalf("skills match --from-diff failed (%d): out=%s err=%s", code, out, errOut)
+	}
+	if !strings.Contains(out, "min standard/") {
+		t.Errorf("expected --from-diff output to show lowered effective floor 'min standard/...', got:\n%s", out)
+	}
+
+	codeP, outP, errP := runCLI(t, nil, "skills", "match", "--domain", "security-audit", "--repo", repo, "--cache-dir", cacheDir, "--home", home, "--harness", "claude")
+	if codeP != 0 && codeP != cli.ExitCodePauseRequired {
+		t.Fatalf("skills match --domain security-audit failed (%d): out=%s err=%s", codeP, outP, errP)
+	}
+	if !strings.Contains(outP, "min standard/") {
+		t.Errorf("expected --domain output to show lowered effective floor 'min standard/...', got:\n%s", outP)
+	}
+}

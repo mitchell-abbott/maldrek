@@ -339,6 +339,7 @@ type DiffSkillRouting struct {
 	CoordinatorRecommendation    *CoordinatorRecommendation
 	CoordinatorModelRouting      string `json:"coordinator_model_routing,omitempty"`
 	CoordinatorAckPause          string `json:"coordinator_ack_pause,omitempty"`
+	ModelFloorEnforcement        string `json:"-"`
 	TierMap                      map[string]config.HarnessTierMap
 }
 

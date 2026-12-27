@@ -717,9 +717,14 @@ func StampPass(ctx context.Context, repoRoot string, opts StampOptions) (*StampR
 
 	var stagedTreeHash string
 	if opts.PreCommit && pass == PassFixVerify {
-		sh, _, serr := ComputeStagedNonExemptTreeHash(ctx, storeRepo, cfg)
+		sh, zeroStaged, serr := ComputeStagedNonExemptTreeHash(ctx, storeRepo, cfg)
 		if serr != nil {
 			return nil, serr
+		}
+		if zeroStaged || strings.TrimSpace(sh) == "" || sh == emptySHA256Hex {
+			return nil, newReceiptError(
+				"no non-exempt staged changes found for --pre-commit --pass fix-verify; stage explicit fix paths with 'git add -- <paths>' before running 'stewardkit sweep-stamp --pre-commit --pass fix-verify'",
+			)
 		}
 		stagedTreeHash = sh
 	}
@@ -1337,6 +1342,7 @@ func VerifyPreCommitFixVerify(ctx context.Context, repoRoot string, opts VerifyO
 	}
 
 	var liveStagedHash string
+	var liveZeroStaged bool
 	if opts.PreResolvedGit != nil {
 		gitToplevel, repoSubpath, _, _, _, caseInsensitive, verr := validatePreResolvedGit(opts.PreResolvedGit, opts.BaseRef)
 		if verr != nil {
@@ -1345,17 +1351,23 @@ func VerifyPreCommitFixVerify(ctx context.Context, repoRoot string, opts VerifyO
 		if cfg.Mode == config.ModeGlobal {
 			repoSubpath = ""
 		}
-		liveStagedHash, _, err = computeStagedNonExemptTreeHashFromGit(ctx, gitToplevel, repoSubpath, caseInsensitive, cfg)
+		liveStagedHash, liveZeroStaged, err = computeStagedNonExemptTreeHashFromGit(ctx, gitToplevel, repoSubpath, caseInsensitive, cfg)
 	} else {
-		liveStagedHash, _, err = ComputeStagedNonExemptTreeHash(ctx, storeRepo, cfg)
+		liveStagedHash, liveZeroStaged, err = ComputeStagedNonExemptTreeHash(ctx, storeRepo, cfg)
 	}
 	if err != nil {
 		return false, "", err
 	}
 	stampedHash := strings.TrimSpace(latestStamp.StagedTreeHash)
-	if !sha256HexRE.MatchString(stampedHash) {
+	if !sha256HexRE.MatchString(stampedHash) || stampedHash == emptySHA256Hex {
 		return false, fmt.Sprintf(
-			"pre-commit fix-verify stamp (%s) is missing or has an invalid staged_tree_hash; re-run 'stewardkit sweep-stamp --pass fix-verify --pre-commit'",
+			"pre-commit fix-verify stamp (%s) is missing, invalid, or bound to an empty staged diff; stage explicit fix paths with 'git add -- <paths>' and re-run 'stewardkit sweep-stamp --pass fix-verify --pre-commit'",
+			treeHash[:12],
+		), nil
+	}
+	if liveZeroStaged || liveStagedHash == emptySHA256Hex {
+		return false, fmt.Sprintf(
+			"no non-exempt staged changes found for pre-commit fix-verify (%s); stage explicit fix paths with 'git add -- <paths>' before committing or advancing S5 -> S6",
 			treeHash[:12],
 		), nil
 	}

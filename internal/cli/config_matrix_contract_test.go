@@ -5613,7 +5613,7 @@ func TestConfigSovereigntyStrictProfileRelaxationContract(t *testing.T) {
 		}
 	})
 
-	// 9. workflow.triage_architect_trigger = "off" and "manual"
+	// 9. workflow.triage_architect_trigger = "auto" vs "off"
 	t.Run("workflow_triage_architect_trigger", func(t *testing.T) {
 		t.Parallel()
 		st := &sweepreceipt.BranchWorkflowState{Phase: sweepreceipt.WorkflowPhaseS7A, Round: 2}
@@ -5622,11 +5622,9 @@ func TestConfigSovereigntyStrictProfileRelaxationContract(t *testing.T) {
 		if req, _ := sweepreceipt.EvaluateDeterministicS7ATrigger(st, ev, "minor tweak", false, autoCfg); !req {
 			t.Fatalf("triage_architect_trigger=auto expected required=true")
 		}
-		for _, mode := range []string{"manual", "off"} {
-			relCfg := strictCfg(t, func(c *config.Config) { c.Workflow.TriageArchitectTrigger = mode })
-			if req, _ := sweepreceipt.EvaluateDeterministicS7ATrigger(st, ev, "minor tweak", false, relCfg); req {
-				t.Errorf("triage_architect_trigger=%s expected required=false, got true", mode)
-			}
+		relCfg := strictCfg(t, func(c *config.Config) { c.Workflow.TriageArchitectTrigger = "off" })
+		if req, _ := sweepreceipt.EvaluateDeterministicS7ATrigger(st, ev, "minor tweak", false, relCfg); req {
+			t.Errorf("triage_architect_trigger=off expected required=false, got true")
 		}
 	})
 
@@ -6205,6 +6203,48 @@ func TestConfigSovereigntyStrictProfileRelaxationContract(t *testing.T) {
 		}
 		if rep.MultiLanePartition.ContextTokens != 64000 || rep.MultiLanePartition.ContextTokensSource != "config" {
 			t.Errorf("expected context_tokens=64000 (config), got %+v", rep.MultiLanePartition)
+		}
+	})
+
+	t.Run("nits_hygiene", func(t *testing.T) {
+		t.Parallel()
+		rDir := t.TempDir()
+		writeFixtureFile(t, rDir, "docs/nits/style.md", "unstructured non-table content\n")
+
+		// (a) strict + workflow.findings_hygiene_mode = "off" skips cleanly.
+		offCfg := strictCfg(t, func(c *config.Config) {
+			c.Docs.NitsDir = "docs/nits"
+			c.Workflow.FindingsHygieneMode = "off"
+		})
+		resOff, err := nits.LintNits(ctx, rDir, nits.LintOptions{Config: offCfg})
+		if err != nil || !resOff.OK || !resOff.Skipped {
+			t.Fatalf("strict+off nits.LintNits = (%+v, %v), want OK+Skipped", resOff, err)
+		}
+		if cb := checkbar.CheckNitsHygiene(ctx, rDir, offCfg, checkbar.NitsHygieneOptions{}); cb.Status != checks.StatusPass {
+			t.Fatalf("strict+off checkbar.CheckNitsHygiene = %+v, want PASS", cb)
+		}
+
+		// (b) strict + workflow.findings_hygiene_mode = "advisory" downgrades missing_table to WARN / OK=true.
+		advCfg := strictCfg(t, func(c *config.Config) {
+			c.Docs.NitsDir = "docs/nits"
+			c.Workflow.FindingsHygieneMode = "advisory"
+		})
+		resAdv, err := nits.LintNits(ctx, rDir, nits.LintOptions{Config: advCfg})
+		if err != nil || !resAdv.OK || len(resAdv.Issues) == 0 || resAdv.Issues[0].Severity != "WARN" {
+			t.Fatalf("strict+advisory nits.LintNits = (%+v, %v), want OK=true WARN", resAdv, err)
+		}
+
+		// (c) light + workflow.findings_hygiene_mode = "enforce" fails closed on missing_table.
+		enfCfg, err := config.DefaultConfigForProfile("light")
+		if err != nil {
+			t.Fatal(err)
+		}
+		enfCfg.Mode = config.ModeProject
+		enfCfg.Docs.NitsDir = "docs/nits"
+		enfCfg.Workflow.FindingsHygieneMode = "enforce"
+		resEnf, err := nits.LintNits(ctx, rDir, nits.LintOptions{Config: enfCfg})
+		if err != nil || resEnf.OK || resEnf.Skipped || len(resEnf.Issues) == 0 || resEnf.Issues[0].Code != "missing_table" {
+			t.Fatalf("light+enforce nits.LintNits = (%+v, %v), want OK=false missing_table", resEnf, err)
 		}
 	})
 }

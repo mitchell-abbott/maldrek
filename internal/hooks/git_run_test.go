@@ -2,12 +2,14 @@ package hooks
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mitchell-abbott/stewardkit/internal/checks"
 	"github.com/mitchell-abbott/stewardkit/internal/config"
@@ -498,6 +500,8 @@ check_doc_readers = false
 
 		// 2e. Genuine clean stamped receipt passes.
 		_ = os.Remove(receiptPath)
+		writeTestFile(t, filepath.Join(repo, "staged_fix.go"), "package app\nfunc Fix() int { return 1 }\n", 0o644)
+		runTestGit(t, repo, "add", "staged_fix.go")
 		if _, err := sweepreceipt.StampPass(ctx, repo, sweepreceipt.StampOptions{
 			BaseRef: "main", Pass: sweepreceipt.PassFixVerify, AgentID: "triager-1",
 			LoadedSkill: "triage", Findings: 0, SeverityTally: "0/0/0/0",
@@ -907,6 +911,8 @@ func TestGitHooksRunRollingReleaseBaseRefOverride(t *testing.T) {
 	}
 
 	// 6. commit-msg with STEWARDKIT_REQUIRE_FIX_VERIFY=1 + STEWARDKIT_BASE_REF=release/next verifies fix-verify receipt.
+	writeTestFile(t, filepath.Join(repo, "staged_fix.go"), "package app\nfunc RelFix() int { return 1 }\n", 0o644)
+	runTestGit(t, repo, "add", "staged_fix.go")
 	envFixRelease := cloneEnv(map[string]string{
 		"STEWARDKIT_REQUIRE_FIX_VERIFY": "1",
 		"STEWARDKIT_BASE_REF":           "release/next",
@@ -2103,5 +2109,123 @@ func TestPrePushPreCommitEnvUnsetLocalBranchFailClosed(t *testing.T) {
 		if res.Blocked {
 			t.Fatalf("legit main pushing toRef=%q: blocked=%v checks=%+v, want PASS", toRef, res.Blocked, res.Checks)
 		}
+	}
+}
+
+func TestPreCommitFixVerifyTriggeredByWorkflowRoundOrS5(t *testing.T) {
+	ctx := context.Background()
+	tomlText := "[stewardkit]\nprofile = \"strict\"\n[stewardkit.workflow]\nstate_machine = \"enforce\"\nfix_verify_mode = \"enforce\"\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n"
+	repo, home, env := initTestGitRepo(t, tomlText)
+	runTestGit(t, repo, "checkout", "-b", "feat/wf-fv")
+	writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc A() int { return 1 }\n", 0o644)
+	runTestGit(t, repo, "add", "app.go")
+	runTestGit(t, repo, "commit", "-m", "feat: clean base")
+	headSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	cfg.RequireSpecialistSkills = false
+	cfg.Specialists.RequireExplicitModel = "off"
+	cfg.Specialists.ModelFloorEnforcement = "off"
+	cfg.Bar.SecurityAuditMode = "off"
+	cfg.Bar.PerformanceAuditMode = "off"
+	cfg.Bar.VerifierAuditMode = "off"
+	cfg.Bar.ReleaseAuditMode = "off"
+	cfg.Simplify.AutoSweep = false
+	// Stamp a 0-finding HEAD receipt so workflow state (not HEAD findings) drives fix-verify.
+	stampCleanFeatureReceipt(t, ctx, repo, home, env, cfg, headSHA)
+
+	seedWF := func(round int, phase string, tasks []sweepreceipt.WorkflowTask) {
+		t.Helper()
+		resOpts := config.ResolveOptions{HomeDir: home, Env: env}
+		wfDir, derr := sweepreceipt.ResolveWorkflowStoreDir(repo, resOpts)
+		if derr != nil {
+			t.Fatal(derr)
+		}
+		if merr := os.MkdirAll(wfDir, 0o700); merr != nil {
+			t.Fatal(merr)
+		}
+		key, kerr := sweepreceipt.SpecBranchKey("feat/wf-fv")
+		if kerr != nil {
+			t.Fatal(kerr)
+		}
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		st := sweepreceipt.BranchWorkflowState{
+			SchemaVersion: sweepreceipt.WorkflowSchemaVersion,
+			Branch:        "feat/wf-fv",
+			BaseRef:       "main",
+			Phase:         phase,
+			CommitStatus:  sweepreceipt.CommitStatusUncommitted,
+			PlanMode:      sweepreceipt.PlanModeDetailed,
+			PlanConfirmed: true,
+			Round:         round,
+			Tasks:         tasks,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+			History:       []sweepreceipt.WorkflowTransitionEntry{{From: sweepreceipt.WorkflowPhaseS0, To: phase, Event: "seed", Timestamp: now}},
+		}
+		if st.Tasks == nil {
+			st.Tasks = []sweepreceipt.WorkflowTask{}
+		}
+		raw, merr := json.MarshalIndent(st, "", "  ")
+		if merr != nil {
+			t.Fatal(merr)
+		}
+		writeTestFile(t, filepath.Join(wfDir, key+".json"), string(raw)+"\n", 0o600)
+	}
+
+	opts := GitHookOptions{HomeDir: home, Config: cfg, Env: env}
+	for _, tc := range []struct {
+		name  string
+		round int
+		phase string
+		tasks []sweepreceipt.WorkflowTask
+		want  bool
+	}{
+		{"round1_s4_no_fail", 1, sweepreceipt.WorkflowPhaseS4, nil, false},
+		{"round2_s6", 2, sweepreceipt.WorkflowPhaseS6, nil, true},
+		{"failed_in_loop_s6", 1, sweepreceipt.WorkflowPhaseS6, []sweepreceipt.WorkflowTask{{ID: "t1", Title: "T1", Slot: sweepreceipt.TaskSlotInLoop, Status: sweepreceipt.TaskStatusFailed}}, true},
+		{"phase_s5", 1, sweepreceipt.WorkflowPhaseS5, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			seedWF(tc.round, tc.phase, tc.tasks)
+			fv := checkPreCommitFixVerifyReceipt(
+				ctx, repo, repo, "", "main", headSHA,
+				[]string{"app.go"}, nil,
+				false, false, true, false,
+				cfg, opts,
+			)
+			if tc.want && (fv == nil || fv.Status != checks.StatusFail) {
+				t.Errorf("%s: got %+v, want FAIL", tc.name, fv)
+			}
+			if !tc.want && fv != nil {
+				t.Errorf("%s: got %+v, want nil", tc.name, fv)
+			}
+		})
+	}
+
+	// STEWARDKIT_SKIP_FIX_VERIFY=1 still bypasses on Round 2+.
+	seedWF(2, sweepreceipt.WorkflowPhaseS6, nil)
+	skipEnv := map[string]string{"HOME": home, "STEWARDKIT_SKIP_FIX_VERIFY": "1"}
+	fvSkip := checkPreCommitFixVerifyReceipt(
+		ctx, repo, repo, "", "main", headSHA,
+		[]string{"app.go"}, nil,
+		false, false, true, false,
+		cfg, GitHookOptions{HomeDir: home, Config: cfg, Env: skipEnv},
+	)
+	if fvSkip == nil || fvSkip.Status != checks.StatusPass {
+		t.Fatalf("STEWARDKIT_SKIP_FIX_VERIFY=1 = %+v, want PASS", fvSkip)
+	}
+	// fix_verify_mode=off skips unconditionally.
+	cfgOff := *cfg
+	cfgOff.Workflow.FixVerifyMode = "off"
+	if fvOff := checkPreCommitFixVerifyReceipt(
+		ctx, repo, repo, "", "main", headSHA,
+		[]string{"app.go"}, nil,
+		false, false, true, false,
+		&cfgOff, GitHookOptions{HomeDir: home, Config: &cfgOff, Env: env},
+	); fvOff != nil {
+		t.Fatalf("fix_verify_mode=off = %+v, want nil", fvOff)
 	}
 }

@@ -1554,6 +1554,20 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 			t.Fatalf("stale BoundNonExemptTreeHash delivery gate = (%v, %q), want fail", ok, detail)
 		}
 
+		// Non-clean pre_loop task fails closed.
+		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+			Branch:                 "feat/r3b-wf",
+			Phase:                  sweepreceipt.WorkflowPhaseS10,
+			CommitStatus:           sweepreceipt.CommitStatusDeliverable,
+			PlanMode:               sweepreceipt.PlanModeDetailed,
+			PlanConfirmed:          true,
+			BoundNonExemptTreeHash: liveTree,
+			Tasks:                  []sweepreceipt.WorkflowTask{{ID: "pre1", Title: "Pre", Slot: sweepreceipt.TaskSlotPreLoop, Status: sweepreceipt.TaskStatusPending}},
+		})
+		if ok, detail := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, cfg, gOpts); ok || !strings.Contains(detail, "pre_loop task") {
+			t.Fatalf("pending pre_loop delivery gate = (%v, %q), want fail", ok, detail)
+		}
+
 		// Non-clean in_loop task fails closed.
 		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
 			Branch:                 "feat/r3b-wf",
@@ -1642,10 +1656,15 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 		}{
 			{"discovery", &sweepreceipt.BranchWorkflowState{Branch: "feat/r3b-wf", Phase: sweepreceipt.WorkflowPhaseS4, CommitStatus: sweepreceipt.CommitStatusUncommitted, PlanMode: sweepreceipt.PlanModeDiscovery}, "discovery"},
 			{"s1_unconfirmed", &sweepreceipt.BranchWorkflowState{Branch: "feat/r3b-wf", Phase: sweepreceipt.WorkflowPhaseS1, CommitStatus: sweepreceipt.CommitStatusUncommitted, PlanMode: sweepreceipt.PlanModeDetailed, PlanConfirmed: false}, "awaiting owner plan confirmation"},
+			{"s1_confirmed", &sweepreceipt.BranchWorkflowState{Branch: "feat/r3b-wf", Phase: sweepreceipt.WorkflowPhaseS1, CommitStatus: sweepreceipt.CommitStatusUncommitted, PlanMode: sweepreceipt.PlanModeDetailed, PlanConfirmed: true}, "pre-ready phase S1"},
 			{"s2", &sweepreceipt.BranchWorkflowState{Branch: "feat/r3b-wf", Phase: sweepreceipt.WorkflowPhaseS2, CommitStatus: sweepreceipt.CommitStatusUncommitted, PlanMode: sweepreceipt.PlanModeDetailed, PlanConfirmed: true}, "pre-ready phase S2"},
 			{"s3", &sweepreceipt.BranchWorkflowState{Branch: "feat/r3b-wf", Phase: sweepreceipt.WorkflowPhaseS3, CommitStatus: sweepreceipt.CommitStatusUncommitted, PlanMode: sweepreceipt.PlanModeDetailed, PlanConfirmed: true}, "pre-ready phase S3"},
+			{"s4", &sweepreceipt.BranchWorkflowState{Branch: "feat/r3b-wf", Phase: sweepreceipt.WorkflowPhaseS4, CommitStatus: sweepreceipt.CommitStatusUncommitted, PlanMode: sweepreceipt.PlanModeDetailed, PlanConfirmed: true}, "pre-ready phase S4"},
+			{"s5", &sweepreceipt.BranchWorkflowState{Branch: "feat/r3b-wf", Phase: sweepreceipt.WorkflowPhaseS5, CommitStatus: sweepreceipt.CommitStatusUncommitted, PlanMode: sweepreceipt.PlanModeDetailed, PlanConfirmed: true}, "pre-ready phase S5"},
 			{"s7a", &sweepreceipt.BranchWorkflowState{Branch: "feat/r3b-wf", Phase: sweepreceipt.WorkflowPhaseS7A, CommitStatus: sweepreceipt.CommitStatusUncommitted, PlanMode: sweepreceipt.PlanModeDetailed, PlanConfirmed: true}, "pre-ready phase S7A"},
 			{"s7b", &sweepreceipt.BranchWorkflowState{Branch: "feat/r3b-wf", Phase: sweepreceipt.WorkflowPhaseS7B, CommitStatus: sweepreceipt.CommitStatusUncommitted, PlanMode: sweepreceipt.PlanModeDetailed, PlanConfirmed: true}, "pre-ready phase S7B"},
+			{"pre_loop_pending", &sweepreceipt.BranchWorkflowState{Branch: "feat/r3b-wf", Phase: sweepreceipt.WorkflowPhaseS10, CommitStatus: sweepreceipt.CommitStatusUncommitted, PlanMode: sweepreceipt.PlanModeDetailed, PlanConfirmed: true, Tasks: []sweepreceipt.WorkflowTask{{ID: "pr1", Title: "PR1", Slot: sweepreceipt.TaskSlotPreLoop, Status: sweepreceipt.TaskStatusPending}}}, "pre_loop task"},
+			{"pre_loop_failed", &sweepreceipt.BranchWorkflowState{Branch: "feat/r3b-wf", Phase: sweepreceipt.WorkflowPhaseS10, CommitStatus: sweepreceipt.CommitStatusUncommitted, PlanMode: sweepreceipt.PlanModeDetailed, PlanConfirmed: true, Tasks: []sweepreceipt.WorkflowTask{{ID: "pr2", Title: "PR2", Slot: sweepreceipt.TaskSlotPreLoop, Status: sweepreceipt.TaskStatusFailed}}}, "pre_loop task"},
 			{"in_loop_pending", &sweepreceipt.BranchWorkflowState{Branch: "feat/r3b-wf", Phase: sweepreceipt.WorkflowPhaseS10, CommitStatus: sweepreceipt.CommitStatusUncommitted, PlanMode: sweepreceipt.PlanModeDetailed, PlanConfirmed: true, Tasks: []sweepreceipt.WorkflowTask{{ID: "i1", Title: "I1", Slot: sweepreceipt.TaskSlotInLoop, Status: sweepreceipt.TaskStatusPending}}}, "in_loop task"},
 			{"post_loop_failed", &sweepreceipt.BranchWorkflowState{Branch: "feat/r3b-wf", Phase: sweepreceipt.WorkflowPhaseS10, CommitStatus: sweepreceipt.CommitStatusUncommitted, PlanMode: sweepreceipt.PlanModeDetailed, PlanConfirmed: true, Tasks: []sweepreceipt.WorkflowTask{{ID: "p1", Title: "P1", Slot: sweepreceipt.TaskSlotPostLoop, Status: sweepreceipt.TaskStatusFailed}}}, "post_loop task"},
 		} {
@@ -1665,8 +1684,8 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 			}
 		}
 
-		// Ready S4/S6/S8/S10 with CommitStatus=UNCOMMITTED and clean tasks pass under sweep_gate=off and zeroChangeExit.
-		for _, ph := range []string{sweepreceipt.WorkflowPhaseS4, sweepreceipt.WorkflowPhaseS6, sweepreceipt.WorkflowPhaseS8, sweepreceipt.WorkflowPhaseS10} {
+		// Ready S6/S7/S8/S10 with CommitStatus=UNCOMMITTED and clean tasks pass under sweep_gate=off and zeroChangeExit.
+		for _, ph := range []string{sweepreceipt.WorkflowPhaseS6, sweepreceipt.WorkflowPhaseS7, sweepreceipt.WorkflowPhaseS8, sweepreceipt.WorkflowPhaseS10} {
 			seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
 				Branch:        "feat/r3b-wf",
 				Phase:         ph,
@@ -2279,5 +2298,133 @@ func TestGuardDirectMergeAndEveryCommitPRNormalizedDefaultBranch(t *testing.T) {
 				t.Errorf("non-abort merge with cancelled ctx = %+v, want dual fail-closed unable to normalize default branch", reqsCancel)
 			}
 		})
+	}
+}
+
+func TestWorkflowS4Round2S5StageVsCommitAndStopLatchDecoupling(t *testing.T) {
+	ctx := context.Background()
+	repo := initWorkflowGitRepo(t, "feat/ba1-ba4")
+	home := t.TempDir()
+	env := map[string]string{"HOME": home}
+	cfg := makeWorkflowTestConfig("strict")
+	gOpts := GuardOptions{Event: GuardEventPreToolUse, Format: HookFormatCursor, HomeDir: home, Config: cfg, Env: env}
+	hOpts := GitHookOptions{HomeDir: home, Config: cfg, Env: env}
+
+	gitAddCmd := []parsedShellCmd{{bin: "git", gitSub: "add", gitArgs: []string{"internal/a.go"}}}
+	gitStageCmd := []parsedShellCmd{{bin: "git", gitSub: "stage", gitArgs: []string{"internal/a.go"}}}
+	gitCommitCmd := []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"-m", "fix: x"}}}
+	gitChainedCmd := []parsedShellCmd{
+		{bin: "git", gitSub: "add", gitArgs: []string{"internal/a.go"}},
+		{bin: "git", gitSub: "commit", gitArgs: []string{"-m", "fix: x"}},
+	}
+
+	// BA-1: S5 allows standalone git add/stage, denies file write / commit / chained add+commit.
+	seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+		Branch:        "feat/ba1-ba4",
+		Phase:         sweepreceipt.WorkflowPhaseS5,
+		CommitStatus:  sweepreceipt.CommitStatusUncommitted,
+		PlanMode:      sweepreceipt.PlanModeDetailed,
+		PlanConfirmed: true,
+		Round:         2,
+	})
+	if reqs, _ := checkPreToolUseWorkflowGate(nil, gitAddCmd, false, repo, cfg, gOpts, false, false); len(reqs) != 0 {
+		t.Errorf("S5 standalone git add = %+v, want allow", reqs)
+	}
+	if reqs, _ := checkPreToolUseWorkflowGate(nil, gitStageCmd, false, repo, cfg, gOpts, false, false); len(reqs) != 0 {
+		t.Errorf("S5 standalone git stage = %+v, want allow", reqs)
+	}
+	if reqs, _ := checkPreToolUseWorkflowGate([]string{"internal/a.go"}, nil, false, repo, cfg, gOpts, false, false); len(reqs) != 1 {
+		t.Errorf("S5 file write = %+v, want deny", reqs)
+	}
+	if reqs, _ := checkPreToolUseWorkflowGate(nil, gitCommitCmd, false, repo, cfg, gOpts, false, false); len(reqs) != 1 {
+		t.Errorf("S5 git commit = %+v, want deny", reqs)
+	}
+	if reqs, _ := checkPreToolUseWorkflowGate(nil, gitChainedCmd, false, repo, cfg, gOpts, false, false); len(reqs) != 1 {
+		t.Errorf("S5 chained add+commit = %+v, want deny", reqs)
+	}
+	if pc := checkPreCommitWorkflowState(ctx, repo, repo, "", "main", []string{"internal/a.go"}, nil, false, true, false, cfg, hOpts); pc == nil || pc.Status != checks.StatusFail || !strings.Contains(pc.Detail, "phase S5") {
+		t.Errorf("pre-commit S5 = %+v, want FAIL phase S5", pc)
+	}
+
+	// BA-1: Round 2+ S4 and failed in_loop S4 allow coding + staging, deny commit under fix_verify_mode=enforce.
+	for _, tc := range []struct {
+		name  string
+		round int
+		tasks []sweepreceipt.WorkflowTask
+	}{
+		{"round2_s4", 2, nil},
+		{"failed_in_loop_s4", 1, []sweepreceipt.WorkflowTask{{ID: "t1", Title: "T1", Slot: sweepreceipt.TaskSlotInLoop, Status: sweepreceipt.TaskStatusFailed}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+				Branch:        "feat/ba1-ba4",
+				Phase:         sweepreceipt.WorkflowPhaseS4,
+				CommitStatus:  sweepreceipt.CommitStatusUncommitted,
+				PlanMode:      sweepreceipt.PlanModeDetailed,
+				PlanConfirmed: true,
+				Round:         tc.round,
+				Tasks:         tc.tasks,
+			})
+			if reqs, _ := checkPreToolUseWorkflowGate([]string{"internal/a.go"}, nil, false, repo, cfg, gOpts, false, false); len(reqs) != 0 {
+				t.Errorf("%s code edit = %+v, want allow", tc.name, reqs)
+			}
+			if reqs, _ := checkPreToolUseWorkflowGate(nil, gitAddCmd, false, repo, cfg, gOpts, false, false); len(reqs) != 0 {
+				t.Errorf("%s git add = %+v, want allow", tc.name, reqs)
+			}
+			if reqs, _ := checkPreToolUseWorkflowGate(nil, gitCommitCmd, false, repo, cfg, gOpts, false, false); len(reqs) != 1 {
+				t.Errorf("%s git commit = %+v, want deny", tc.name, reqs)
+			}
+			if pc := checkPreCommitWorkflowState(ctx, repo, repo, "", "main", []string{"internal/a.go"}, nil, false, true, false, cfg, hOpts); pc == nil || pc.Status != checks.StatusFail || !strings.Contains(pc.Detail, "fix_verify_mode=enforce") {
+				t.Errorf("%s pre-commit = %+v, want FAIL fix_verify_mode=enforce", tc.name, pc)
+			}
+		})
+	}
+
+	// BA-1: Round 1 S4 (no failed in_loop) and S6 still pass pre-commit.
+	for _, ph := range []string{sweepreceipt.WorkflowPhaseS4, sweepreceipt.WorkflowPhaseS6} {
+		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+			Branch:        "feat/ba1-ba4",
+			Phase:         ph,
+			CommitStatus:  sweepreceipt.CommitStatusUncommitted,
+			PlanMode:      sweepreceipt.PlanModeDetailed,
+			PlanConfirmed: true,
+			Round:         1,
+		})
+		if pc := checkPreCommitWorkflowState(ctx, repo, repo, "", "main", []string{"internal/a.go"}, nil, false, true, false, cfg, hOpts); pc == nil || pc.Status != checks.StatusPass {
+			t.Errorf("pre-commit Round 1 %s = %+v, want PASS", ph, pc)
+		}
+	}
+
+	// BA-4: Stop-latch blocks same-turn workflow confirm and writes marker even when allow_agent_allow_once=true.
+	t0 := time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
+	seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+		Branch:             "feat/ba1-ba4",
+		Phase:              sweepreceipt.WorkflowPhaseS1,
+		CommitStatus:       sweepreceipt.CommitStatusUncommitted,
+		PlanMode:           sweepreceipt.PlanModeDetailed,
+		PlanSHA256:         "ba4sha",
+		PlanConfirmed:      false,
+		PlanConfirmPending: true,
+		CreatedAt:          t0.Format(time.RFC3339Nano),
+		UpdatedAt:          t0.Format(time.RFC3339Nano),
+		History:            []sweepreceipt.WorkflowTransitionEntry{{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS1, Event: "init", Timestamp: t0.Format(time.RFC3339Nano)}},
+	})
+	cfgAllowAO := makeWorkflowTestConfig("strict")
+	cfgAllowAO.Hygiene.AllowAgentAllowOnce = true
+	cfgAllowAO.Workflow.PlanConfirmation = "always"
+	aoOpts := GuardOptions{Event: GuardEventPreToolUse, Format: HookFormatCursor, HomeDir: home, Config: cfgAllowAO, Env: env, Now: func() time.Time { return t0.Add(time.Second) }}
+	confirmCmd := []parsedShellCmd{{bin: "stewardkit", rawArgs: []string{"workflow", "confirm", "--owner-approved"}}}
+	if dec := checkWorkflowConfirmStopLatch(confirmCmd, repo, repo, home, false, cfgAllowAO, GuardEventPreToolUse, HookFormatCursor, aoOpts); dec == nil || dec.Decision != GuardDecisionDeny || dec.Rule != "workflow_plan_confirm_pending" {
+		t.Fatalf("BA-4 allow_agent_allow_once=true confirm before Stop = %+v, want deny/workflow_plan_confirm_pending", dec)
+	}
+	syncWorkflowPlanConfirmStopLatch(repo, cfgAllowAO, GuardOptions{HomeDir: home, Config: cfgAllowAO, Env: env, Now: func() time.Time { return t0.Add(2 * time.Second) }}, HookFormatCursor, true)
+	if dec := checkWorkflowConfirmStopLatch(confirmCmd, repo, repo, home, false, cfgAllowAO, GuardEventPreToolUse, HookFormatCursor, aoOpts); dec != nil {
+		t.Fatalf("BA-4 allow_agent_allow_once=true confirm after Stop = %+v, want allow", dec)
+	}
+	// plan_confirmation = "off" still bypasses Stop-latch.
+	cfgPCOff := *cfgAllowAO
+	cfgPCOff.Workflow.PlanConfirmation = "off"
+	if dec := checkWorkflowConfirmStopLatch(confirmCmd, repo, repo, home, false, &cfgPCOff, GuardEventPreToolUse, HookFormatCursor, aoOpts); dec != nil {
+		t.Fatalf("BA-4 plan_confirmation=off confirm = %+v, want allow", dec)
 	}
 }

@@ -377,7 +377,7 @@ func runCLICommandsCheck(reader *repoReader) CheckSummary {
 }
 
 // ============================================================================
-// Check 2 — Config Schema Keys & 12-Key Personal/Machine Allowlist
+// Check 2 — Config Schema Keys & 47-Key Personal/Workflow/Model Allowlist
 // ============================================================================
 
 func collectStructSchemaKeys(t reflect.Type, prefix string) []string {

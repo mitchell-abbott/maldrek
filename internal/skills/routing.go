@@ -1733,6 +1733,7 @@ func MatchSkillsForDomains(
 		CoordinatorRecommendation:    coordRec,
 		CoordinatorModelRouting:      coordModelRouting,
 		CoordinatorAckPause:          policy.effectiveCfg.EffectiveCoordinatorAckPause(),
+		ModelFloorEnforcement:        policy.effectiveCfg.EffectiveModelFloorEnforcement(),
 		TierMap:                      filteredTierMap,
 	}, nil
 }

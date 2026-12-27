@@ -305,6 +305,8 @@ func TestWorkflowFullLifecycleAndAllDefenses(t *testing.T) {
 	}, config.ResolveOptions{HomeDir: home}); err != nil {
 		t.Fatalf("RecordObservedSpawn(fix-verify): %v", err)
 	}
+	writeTestFile(t, filepath.Join(repo, "staged_fix.go"), "package app\nfunc StagedFix() int { return 1 }\n")
+	runGit(t, repo, "add", "staged_fix.go")
 	sibs := 1
 	if _, err := StampPass(ctx, repo, StampOptions{
 		BaseRef:         "main",
@@ -2326,5 +2328,56 @@ func TestInitBranchWorkflowNormalizedDefaultBranchAndCancelledCtx(t *testing.T) 
 				t.Errorf("InitBranchWorkflow(cancelled) = %v, want context.Canceled", ierr)
 			}
 		})
+	}
+}
+
+func TestS7AToS4FromS9AndSweepGateOff(t *testing.T) {
+	now := time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
+	ts := now.Format(time.RFC3339Nano)
+
+	// (1) S9 -> S7A -> S4 succeeds without a triage stamp under independent_triage=true & state_machine=enforce.
+	cfgEnf, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgEnf.Workflow.IndependentTriage = true
+	cfgEnf.Workflow.StateMachine = "enforce"
+	cfgEnf.Workflow.SweepGate = "enforce"
+	stS9 := &BranchWorkflowState{
+		Branch:        "feat/ba2-s9",
+		BaseRef:       "main",
+		Phase:         WorkflowPhaseS7A,
+		PlanMode:      PlanModeDetailed,
+		PlanConfirmed: true,
+		History: []WorkflowTransitionEntry{
+			{From: WorkflowPhaseS9, To: WorkflowPhaseS7A, Event: "reopen", Timestamp: ts},
+		},
+	}
+	if verr := ValidateWorkflowTransition(stS9, WorkflowPhaseS4, cfgEnf, WorkflowTransitionContext{}); verr != nil {
+		t.Fatalf("S9 -> S7A -> S4 without triage stamp = %v, want nil", verr)
+	}
+
+	// (2) S7 -> S7A -> S4 succeeds without triage stamp when sweep_gate=off.
+	cfgSGOff := *cfgEnf
+	cfgSGOff.Workflow.SweepGate = "off"
+	stS7 := &BranchWorkflowState{
+		Branch:        "feat/ba2-s7",
+		BaseRef:       "main",
+		Phase:         WorkflowPhaseS7A,
+		PlanMode:      PlanModeDetailed,
+		PlanConfirmed: true,
+		History: []WorkflowTransitionEntry{
+			{From: WorkflowPhaseS7, To: WorkflowPhaseS7A, Event: "reopen", Timestamp: ts},
+		},
+	}
+	if verr := ValidateWorkflowTransition(stS7, WorkflowPhaseS4, &cfgSGOff, WorkflowTransitionContext{}); verr != nil {
+		t.Fatalf("S7 -> S7A -> S4 with sweep_gate=off = %v, want nil", verr)
+	}
+
+	// (3) S7 -> S7A -> S4 still requires triage stamp when sweep_gate=enforce.
+	if verr := ValidateWorkflowTransition(stS7, WorkflowPhaseS4, cfgEnf, WorkflowTransitionContext{}); verr == nil {
+		t.Fatalf("S7 -> S7A -> S4 with sweep_gate=enforce and no triage stamp = nil, want error")
+	} else {
+		mustWorkflowErrorCode(t, verr, ErrCodeWorkflowTransitionDenied)
 	}
 }

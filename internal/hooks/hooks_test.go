@@ -991,6 +991,8 @@ check_doc_readers = false
 		if err != nil || !resMissingFix.Blocked {
 			t.Fatalf("expected STEWARDKIT_REQUIRE_FIX_VERIFY=1 without stamp to block, got (%+v, %v)", resMissingFix, err)
 		}
+		writeTestFile(t, filepath.Join(repo, "staged_fix.go"), "package app\nfunc Fix() int { return 1 }\n", 0o644)
+		runTestGit(t, repo, "add", "staged_fix.go")
 		if _, err := sweepreceipt.StampPass(ctx, repo, sweepreceipt.StampOptions{
 			BaseRef: "main", Pass: sweepreceipt.PassFixVerify, AgentID: "triager-1", LoadedSkill: "triage", Findings: 0, PreCommit: true, HomeDir: home, Env: envFix,
 		}); err != nil {

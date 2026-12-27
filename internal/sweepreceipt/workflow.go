@@ -1481,8 +1481,8 @@ func DescribeWorkflowPhase(state *BranchWorkflowState, cfg *config.Config) Workf
 		allowed = []string{"disjoint coders", "tests", "sweep-prep --pre-commit"}
 		forbidden = []string{"delivery without S6->S7", "skipping S5 on Round 2+"}
 	case WorkflowPhaseS5:
-		allowed = []string{"sweep-prep --pre-commit", "triage", "sweep-stamp --pass fix-verify --pre-commit"}
-		forbidden = []string{"post-S5 edits or partial re-staging before S6"}
+		allowed = []string{"git add/stage", "sweep-prep --pre-commit", "triage", "sweep-stamp --pass fix-verify --pre-commit"}
+		forbidden = []string{"code edits", "coding spawns", "git commit before S6", "post-stamp re-staging before S6"}
 	case WorkflowPhaseS6:
 		allowed = []string{"git add/commit checkpoint", "feature push (every-commit)"}
 		forbidden = []string{"self-declaring ZeroChangeExit", "PR/default-branch merge before S7->S8->S10"}
@@ -1578,7 +1578,7 @@ func nextRequiredStepForState(state *BranchWorkflowState, cfg *config.Config) st
 		}
 		return "Complete changes and run 'stewardkit workflow advance --to S6' before checkpoint commit."
 	case WorkflowPhaseS5:
-		return "Run 'stewardkit sweep-prep --pre-commit', independent fix-verify triage, and 'stewardkit sweep-stamp --pass fix-verify --pre-commit', then advance to S6."
+		return "Stage explicit fix paths ('git add -- <paths>'), run 'stewardkit sweep-prep --pre-commit', independent fix-verify triage, and 'stewardkit sweep-stamp --pass fix-verify --pre-commit', then advance to S6."
 	case WorkflowPhaseS6:
 		if wf.SweepGate == "off" {
 			return "Commit checkpoint and advance to S8 (sweep_gate=off)."
@@ -1911,8 +1911,8 @@ func ValidateWorkflowTransition(
 				sanitizeSpecInline(trigReason),
 			)
 		}
-		// D5: require triage stamp when entering S7A from S7 (or unknown origin) under independent_triage=true & state_machine=enforce.
-		if wf.IndependentTriage && wf.StateMachine == "enforce" {
+		// D5: require triage stamp when entering S7A from S7 (or unknown origin) under independent_triage=true, state_machine=enforce, and sweep_gate != off.
+		if wf.IndependentTriage && wf.StateMachine == "enforce" && wf.SweepGate != "off" {
 			origin := ""
 			for i := len(state.History) - 1; i >= 0; i-- {
 				if state.History[i].To == WorkflowPhaseS7A && state.History[i].From != WorkflowPhaseS7A {
@@ -1920,7 +1920,7 @@ func ValidateWorkflowTransition(
 					break
 				}
 			}
-			if origin != WorkflowPhaseS8 && origin != WorkflowPhaseS10 && !tctx.ReceiptEvidence.HasTriageStamp {
+			if origin != WorkflowPhaseS8 && origin != WorkflowPhaseS9 && origin != WorkflowPhaseS10 && !tctx.ReceiptEvidence.HasTriageStamp {
 				return newWorkflowError(
 					ErrCodeWorkflowTransitionDenied,
 					"S7A -> S4 requires a recorded triage stamp on the active sweep receipt under workflow.independent_triage=true; run triage and 'stewardkit sweep-stamp --pass triage'",

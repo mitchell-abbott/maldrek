@@ -1034,8 +1034,10 @@ func checkPreCommitFixVerifyReceipt(
 		return nil
 	}
 	enforce := fixVerifyMode == "enforce" || lookupEnv(opts.Env, "STEWARDKIT_REQUIRE_FIX_VERIFY") == "1"
+	curBranch := ""
 	if !explicitBaseSet {
-		curBranch, curErr := gitutil.CurrentBranch(ctx, gitTop)
+		var curErr error
+		curBranch, curErr = gitutil.CurrentBranch(ctx, gitTop)
 		if ctx.Err() != nil || errors.Is(curErr, exec.ErrNotFound) || errors.Is(curErr, gitutil.ErrOutputTooLarge) {
 			detail := fmt.Sprintf("unable to determine current branch for pre-commit fix-verify: %s", prescreens.RedactSecretsInText(gitutil.FormatGitErrDetail(curErr, "")))
 			if ctx.Err() != nil {
@@ -1067,11 +1069,48 @@ func checkPreCommitFixVerifyReceipt(
 			if normBase != "" && branchNamesEqual(curBranch, normBase, caseInsensitive) {
 				return nil
 			}
+		} else {
+			curBranch = ""
 		}
 	}
 	preGit := buildPreCommitPreResolvedGit(ctx, gitTop, repoSubpath, diffBase, headSHA, caseInsensitive)
 	hasFindings, headErr := headReceiptHasFindingsOrTally(ctx, resolvedRepo, diffBase, preGit, cfg, opts)
-	if headErr == nil && !hasFindings {
+	wfRequiresFixVerify := false
+	if headErr == nil && !hasFindings && cfg.EffectiveWorkflow().StateMachine != "off" {
+		if curBranch == "" {
+			var cbErr error
+			curBranch, cbErr = currentBranchOrUnborn(ctx, gitTop)
+			if cbErr != nil && (ctx.Err() != nil || errors.Is(cbErr, exec.ErrNotFound) || errors.Is(cbErr, gitutil.ErrOutputTooLarge)) {
+				detail := fmt.Sprintf("unable to determine current branch for pre-commit fix-verify: %s", prescreens.RedactSecretsInText(cbErr.Error()))
+				if enforce {
+					return &checks.CheckResult{Name: "fix_verify_receipt", Status: checks.StatusFail, Detail: detail}
+				}
+				return &checks.CheckResult{Name: "fix_verify_receipt", Status: checks.StatusWarn, Detail: detail + " (advisory under workflow.fix_verify_mode=advisory; set STEWARDKIT_REQUIRE_FIX_VERIFY=1 to fail closed)"}
+			}
+			if cbErr != nil {
+				curBranch = ""
+			}
+		}
+		if curBranch != "" && !strings.EqualFold(curBranch, "HEAD") {
+			wfState, wfFound, wfErr := readWorkflowStatePureFS(resolvedRepo, curBranch, cfg, GuardOptions{
+				HomeDir:  opts.HomeDir,
+				Config:   cfg,
+				Env:      opts.Env,
+				Platform: opts.Platform,
+			})
+			if wfErr != nil {
+				detail := fmt.Sprintf("unable to inspect workflow state for pre-commit fix-verify: %s", prescreens.RedactSecretsInText(wfErr.Error()))
+				if enforce {
+					return &checks.CheckResult{Name: "fix_verify_receipt", Status: checks.StatusFail, Detail: detail}
+				}
+				return &checks.CheckResult{Name: "fix_verify_receipt", Status: checks.StatusWarn, Detail: detail + " (advisory under workflow.fix_verify_mode=advisory; set STEWARDKIT_REQUIRE_FIX_VERIFY=1 to fail closed)"}
+			}
+			if wfFound && wfState != nil && (wfState.Round >= 2 || hasFailedInLoopTaskHook(wfState.Tasks) || wfState.Phase == sweepreceipt.WorkflowPhaseS5) {
+				wfRequiresFixVerify = true
+			}
+		}
+	}
+	if headErr == nil && !hasFindings && !wfRequiresFixVerify {
 		return nil
 	}
 	if fixVerifyMode == "enforce" && lookupEnv(opts.Env, "STEWARDKIT_SKIP_FIX_VERIFY") == "1" {

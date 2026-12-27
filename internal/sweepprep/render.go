@@ -415,6 +415,22 @@ func renderCoordinatorRecommendationLines(sr *skills.DiffSkillRouting, profile s
 	return out
 }
 
+func effectiveDisplayFloorConfig(tierMap map[string]config.HarnessTierMap, enforcementMode string) *config.Config {
+	if len(tierMap) == 0 {
+		return nil
+	}
+	mode := strings.TrimSpace(enforcementMode)
+	if mode == "" {
+		mode = "enforce"
+	}
+	return &config.Config{
+		Specialists: config.SpecialistsConfig{
+			ModelFloorEnforcement: mode,
+			TierMap:               tierMap,
+		},
+	}
+}
+
 func renderSpecialistBindingsLines(sr *skills.DiffSkillRouting) []string {
 	var out []string
 	if sr.OrchestrationMode == "single-agent" {
@@ -480,8 +496,8 @@ func renderSpecialistBindingsLines(sr *skills.DiffSkillRouting) []string {
 			}
 			tierCell := mdutil.EscapeTableCell(renderInlineCode(prescreens.RedactSecretsInText(tierVal)))
 			effortCell := mdutil.EscapeTableCell(renderInlineCode(prescreens.RedactSecretsInText(effortVal)))
-			minTier, minEffort := skills.DomainMinFloor(dom.Domain)
-			minFloorCell := mdutil.EscapeTableCell(renderInlineCode(minTier + "/" + minEffort))
+			effFloor := skills.ResolveEffectiveDomainFloor(dom.Domain, "", effectiveDisplayFloorConfig(sr.TierMap, sr.ModelFloorEnforcement))
+			minFloorCell := mdutil.EscapeTableCell(renderInlineCode(effFloor.EffectiveMinTier + "/" + effFloor.EffectiveMinEffort))
 			resolvedModelsCell := "-"
 			if modelsText := formatInlineTierMapModelsMD(dom.TierMapModels); modelsText != "" {
 				resolvedModelsCell = mdutil.EscapeTableCell(modelsText)
@@ -1889,7 +1905,7 @@ func renderPreCommitSiblingGateSection(in PreCommitRenderInput) []string {
 		"## Mandatory Sibling-Class Verification Gate",
 		"",
 		"- **Fail-Closed Pre-Commit Rejection Rule:** Pre-Commit Fix-Verification Triage MUST verify a `Sibling-Class Coverage Table` covering every sibling sink/caller in both uncommitted touched packages AND `<base>..HEAD` cross-package sibling directories, returning **`FAIL`** if the fix patched only 1 site of a multi-site class.",
-		fmt.Sprintf("- **Required Stamp Command:** %s (if `--siblings-checked 0`, also pass `--sibling-scope-note \"<reason>\"`).", renderInlineCode(fixStampCmd)),
+		fmt.Sprintf("- **Required Stamp Command:** Stage explicit fix paths ('git add -- <paths>'), then stamp: %s (if `--siblings-checked 0`, also pass `--sibling-scope-note \"<reason>\"`).", renderInlineCode(fixStampCmd)),
 	}
 
 	if len(in.SiblingSurface) > 0 {

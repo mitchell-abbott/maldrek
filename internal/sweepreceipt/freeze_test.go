@@ -632,6 +632,12 @@ func TestSweepReceiptFreezeAndAllowOnceLifecycle(t *testing.T) {
 
 		// 2. Valid --pre-commit fix-verify stamp -> (true, detail, nil).
 		validSibs := 1
+		writeTestFile(t, filepath.Join(repo, "src", "staged_fix.go"), "package app\nfunc StagedFix() int { return 1 }\n")
+		runGit(t, repo, "add", "src/staged_fix.go")
+		liveStagedHash, liveZero, shErr := ComputeStagedNonExemptTreeHash(ctx, repo, cfg)
+		if shErr != nil || liveZero || liveStagedHash == emptySHA256Hex {
+			t.Fatalf("ComputeStagedNonExemptTreeHash = (%q, %v, %v), want non-empty hash", liveStagedHash, liveZero, shErr)
+		}
 		if _, err := StampPass(ctx, repo, StampOptions{
 			BaseRef:         "main",
 			Pass:            PassFixVerify,
@@ -786,8 +792,8 @@ func TestSweepReceiptFreezeAndAllowOnceLifecycle(t *testing.T) {
 			HeadSHA:           headSHA,
 			NonExemptTreeHash: treeHash,
 			Stamps: []PassStamp{
-				{Pass: PassFixVerify, AgentID: "triager-1", Findings: 3, PreCommit: true, StagedTreeHash: emptySHA256Hex},
-				{Pass: PassFixVerify, AgentID: "triager-2", LoadedSkill: "triage", ModelTier: config.ModelTierFlagship, Effort: config.EffortHigh, Findings: 0, SeverityTally: "0/0/0/0", PreCommit: true, StagedTreeHash: emptySHA256Hex, SiblingsChecked: &validSibs},
+				{Pass: PassFixVerify, AgentID: "triager-1", Findings: 3, PreCommit: true, StagedTreeHash: liveStagedHash},
+				{Pass: PassFixVerify, AgentID: "triager-2", LoadedSkill: "triage", ModelTier: config.ModelTierFlagship, Effort: config.EffortHigh, Findings: 0, SeverityTally: "0/0/0/0", PreCommit: true, StagedTreeHash: liveStagedHash, SiblingsChecked: &validSibs},
 			},
 		})
 		verified, detail, err = VerifyPreCommitFixVerify(ctx, repo, VerifyOptions{BaseRef: "main", HomeDir: home, Config: cfg})
@@ -802,7 +808,7 @@ func TestSweepReceiptFreezeAndAllowOnceLifecycle(t *testing.T) {
 			HeadSHA:           headSHA,
 			NonExemptTreeHash: treeHash,
 			Stamps: []PassStamp{
-				{Pass: PassFixVerify, AgentID: "   ", LoadedSkill: "triage", ModelTier: config.ModelTierFlagship, Effort: config.EffortHigh, Findings: 0, PreCommit: true, StagedTreeHash: emptySHA256Hex, SiblingsChecked: &validSibs},
+				{Pass: PassFixVerify, AgentID: "   ", LoadedSkill: "triage", ModelTier: config.ModelTierFlagship, Effort: config.EffortHigh, Findings: 0, PreCommit: true, StagedTreeHash: liveStagedHash, SiblingsChecked: &validSibs},
 			},
 		})
 		verified, detail, err = VerifyPreCommitFixVerify(ctx, repo, VerifyOptions{BaseRef: "main", HomeDir: home, Config: cfg})
@@ -815,6 +821,44 @@ func TestSweepReceiptFreezeAndAllowOnceLifecycle(t *testing.T) {
 		verified, detail, err = VerifyPreCommitFixVerify(ctx, repo, VerifyOptions{BaseRef: "main", HomeDir: home, Config: &singleCfg})
 		if err != nil || !verified {
 			t.Fatalf("VerifyPreCommitFixVerify(empty agent_id under single-agent) = (%v, %q, %v), want (true, ..., nil)", verified, detail, err)
+		}
+
+		// 9. BA-1: Stamp bound to emptySHA256Hex fails closed.
+		writeRawReceipt(SweepReceipt{
+			SchemaVersion:     CurrentSchemaVersion,
+			BaseRef:           "main",
+			HeadSHA:           headSHA,
+			NonExemptTreeHash: treeHash,
+			Stamps: []PassStamp{
+				{Pass: PassFixVerify, AgentID: "triager-2", LoadedSkill: "triage", ModelTier: config.ModelTierFlagship, Effort: config.EffortHigh, Findings: 0, SeverityTally: "0/0/0/0", PreCommit: true, StagedTreeHash: emptySHA256Hex, SiblingsChecked: &validSibs},
+			},
+		})
+		verified, detail, err = VerifyPreCommitFixVerify(ctx, repo, VerifyOptions{BaseRef: "main", HomeDir: home, Config: cfg})
+		if err != nil || verified || !strings.Contains(detail, "empty staged diff") {
+			t.Fatalf("VerifyPreCommitFixVerify(emptySHA256Hex stamp) = (%v, %q, %v), want (false, empty staged diff, nil)", verified, detail, err)
+		}
+
+		// 10. BA-1: Empty staged index fails closed on both VerifyPreCommitFixVerify and StampPass.
+		runGit(t, repo, "reset", "HEAD", "src/staged_fix.go")
+		writeRawReceipt(SweepReceipt{
+			SchemaVersion:     CurrentSchemaVersion,
+			BaseRef:           "main",
+			HeadSHA:           headSHA,
+			NonExemptTreeHash: treeHash,
+			Stamps: []PassStamp{
+				{Pass: PassFixVerify, AgentID: "triager-2", LoadedSkill: "triage", ModelTier: config.ModelTierFlagship, Effort: config.EffortHigh, Findings: 0, SeverityTally: "0/0/0/0", PreCommit: true, StagedTreeHash: liveStagedHash, SiblingsChecked: &validSibs},
+			},
+		})
+		verified, detail, err = VerifyPreCommitFixVerify(ctx, repo, VerifyOptions{BaseRef: "main", HomeDir: home, Config: cfg})
+		if err != nil || verified || !strings.Contains(detail, "no non-exempt staged changes") {
+			t.Fatalf("VerifyPreCommitFixVerify(zeroStaged) = (%v, %q, %v), want (false, no non-exempt staged changes, nil)", verified, detail, err)
+		}
+		if _, serr := StampPass(ctx, repo, StampOptions{
+			BaseRef: "main", Pass: PassFixVerify, AgentID: "triager-2", LoadedSkill: "triage",
+			ModelTier: config.ModelTierFlagship, Effort: config.EffortHigh, Findings: 0,
+			SeverityTally: "0/0/0/0", PreCommit: true, SiblingsChecked: &validSibs, HomeDir: home, Config: cfg,
+		}); serr == nil || !strings.Contains(serr.Error(), "no non-exempt staged changes") {
+			t.Fatalf("StampPass(zeroStaged) err = %v, want no non-exempt staged changes error", serr)
 		}
 
 		// 9. ModeExcluded -> (false, excluded detail, nil) with zero I/O.

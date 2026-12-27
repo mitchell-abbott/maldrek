@@ -242,7 +242,7 @@ func syncWorkflowPlanConfirmStopLatch(
 	if !leadStopAllowed || resolvedRoot == "" || cfg == nil || cfg.Mode == config.ModeExcluded {
 		return
 	}
-	if cfg.EffectiveWorkflow().PlanConfirmation == "off" || cfg.Hygiene.AllowAgentAllowOnce {
+	if cfg.EffectiveWorkflow().PlanConfirmation == "off" {
 		return
 	}
 	if !IsLeadStopCapableFormat(effectiveFormat) {
@@ -308,7 +308,7 @@ func checkWorkflowConfirmStopLatch(
 		return nil
 	}
 	wf := cfg.EffectiveWorkflow()
-	if wf.PlanConfirmation == "off" || cfg.Hygiene.AllowAgentAllowOnce {
+	if wf.PlanConfirmation == "off" {
 		return nil
 	}
 	for _, sc := range shellCmds {
@@ -422,7 +422,7 @@ func hasNonExemptWorkflowRepoPaths(insideRepoPaths []string, cfg *config.Config,
 	return false
 }
 
-func isNonExemptGitMutation(shellCmds []parsedShellCmd) bool {
+func classifyWorkflowGitMutations(shellCmds []parsedShellCmd) (hasStageOnly bool, hasNonStageCommit bool) {
 	for _, sc := range shellCmds {
 		if sc.bin != "git" {
 			continue
@@ -435,9 +435,20 @@ func isNonExemptGitMutation(shellCmds []parsedShellCmd) bool {
 			case "merge", "cherry-pick", "rebase":
 				// Direct-merge onto default branch is gated by checkDirectMergeReceipt.
 				continue
+			case "add", "stage":
+				hasStageOnly = true
 			default:
-				return true
+				hasNonStageCommit = true
 			}
+		}
+	}
+	return hasStageOnly, hasNonStageCommit
+}
+
+func hasFailedInLoopTaskHook(tasks []sweepreceipt.WorkflowTask) bool {
+	for _, t := range tasks {
+		if t.Slot == sweepreceipt.TaskSlotInLoop && t.Status == sweepreceipt.TaskStatusFailed {
+			return true
 		}
 	}
 	return false
@@ -463,7 +474,7 @@ func evaluateWorkflowStateForAction(
 	opts GuardOptions,
 	isCodingAction bool,
 	isCommitAction bool,
-	isMutatingAction bool,
+	isStageAction bool,
 ) (reqAllow *requiredAllowOnce, advisory string) {
 	if cfg == nil || cfg.Mode == config.ModeExcluded || resolvedRoot == "" {
 		return nil, ""
@@ -472,14 +483,14 @@ func evaluateWorkflowStateForAction(
 	if wf.StateMachine == "off" {
 		return nil, ""
 	}
-	if !isCodingAction && !isCommitAction && !isMutatingAction {
+	if !isCodingAction && !isCommitAction && !isStageAction {
 		return nil, ""
 	}
 	if strings.TrimSpace(branch) == "" {
-		return evaluateWorkflowStateWithLoaded(resolvedRoot, branch, nil, false, nil, cfg, isCodingAction, isCommitAction, isMutatingAction)
+		return evaluateWorkflowStateWithLoaded(resolvedRoot, branch, nil, false, nil, cfg, isCodingAction, isCommitAction, isStageAction)
 	}
 	state, found, err := readWorkflowStatePureFS(resolvedRoot, branch, cfg, opts)
-	return evaluateWorkflowStateWithLoaded(resolvedRoot, branch, state, found, err, cfg, isCodingAction, isCommitAction, isMutatingAction)
+	return evaluateWorkflowStateWithLoaded(resolvedRoot, branch, state, found, err, cfg, isCodingAction, isCommitAction, isStageAction)
 }
 
 func evaluateWorkflowStateWithLoaded(
@@ -490,7 +501,7 @@ func evaluateWorkflowStateWithLoaded(
 	cfg *config.Config,
 	isCodingAction bool,
 	isCommitAction bool,
-	isMutatingAction bool,
+	isStageAction bool,
 ) (reqAllow *requiredAllowOnce, advisory string) {
 	if cfg == nil || cfg.Mode == config.ModeExcluded || resolvedRoot == "" {
 		return nil, ""
@@ -499,7 +510,7 @@ func evaluateWorkflowStateWithLoaded(
 	if wf.StateMachine == "off" {
 		return nil, ""
 	}
-	if !isCodingAction && !isCommitAction && !isMutatingAction {
+	if !isCodingAction && !isCommitAction && !isStageAction {
 		return nil, ""
 	}
 
@@ -535,8 +546,8 @@ func evaluateWorkflowStateWithLoaded(
 		)
 	}
 
-	// Defense #3: discovery mode blocks all coding/commit actions until promoted to detailed.
-	if state.PlanMode == sweepreceipt.PlanModeDiscovery && (isCodingAction || isCommitAction) {
+	// Defense #3: discovery mode blocks all coding/commit/stage actions until promoted to detailed.
+	if state.PlanMode == sweepreceipt.PlanModeDiscovery && (isCodingAction || isCommitAction || isStageAction) {
 		return blockOrWarn(
 			sweepreceipt.ErrCodeWorkflowDiscoveryMode,
 			fmt.Sprintf("branch %q is in plan_mode=discovery; promote via 'stewardkit workflow plan --mode detailed' before editing or committing code", safeBranch),
@@ -545,13 +556,13 @@ func evaluateWorkflowStateWithLoaded(
 
 	// S1 requires owner confirmation when plan_confirmation != off.
 	if state.Phase == sweepreceipt.WorkflowPhaseS1 {
-		if !state.PlanConfirmed && wf.PlanConfirmation != "off" && (isCodingAction || isCommitAction) {
+		if !state.PlanConfirmed && wf.PlanConfirmation != "off" && (isCodingAction || isCommitAction || isStageAction) {
 			return blockOrWarn(
 				sweepreceipt.ErrCodeWorkflowTransitionDenied,
 				fmt.Sprintf("branch %q is in S1 awaiting owner plan confirmation; run 'stewardkit workflow confirm --owner-approved' and advance to S3/S4 before coding", safeBranch),
 			)
 		}
-		if isCodingAction || isCommitAction {
+		if isCodingAction || isCommitAction || isStageAction {
 			return blockOrWarn(
 				sweepreceipt.ErrCodeWorkflowTransitionDenied,
 				fmt.Sprintf("branch %q is still in S1 (WORKFLOW_PLANNING); advance to S3/S4 before coding or committing", safeBranch),
@@ -559,7 +570,7 @@ func evaluateWorkflowStateWithLoaded(
 		}
 	}
 
-	// Defense #7: S2 and S9 deny code edits, coding spawns, and mutating git commits.
+	// Defense #7: S2 and S9 deny code edits, coding spawns, and mutating git stage/commits.
 	if state.Phase == sweepreceipt.WorkflowPhaseS2 || state.Phase == sweepreceipt.WorkflowPhaseS9 {
 		return blockOrWarn(
 			sweepreceipt.ErrCodeWorkflowTransitionDenied,
@@ -569,7 +580,7 @@ func evaluateWorkflowStateWithLoaded(
 
 	// Defense #8: S3, S7A, S7B lock implementation until Architect spec / triage unlock S4.
 	if state.Phase == sweepreceipt.WorkflowPhaseS3 || state.Phase == sweepreceipt.WorkflowPhaseS7A || state.Phase == sweepreceipt.WorkflowPhaseS7B {
-		if isCodingAction || isCommitAction {
+		if isCodingAction || isCommitAction || isStageAction {
 			return blockOrWarn(
 				sweepreceipt.ErrCodeWorkflowImplLocked,
 				fmt.Sprintf("branch %q is in %s with implementation locked; complete %s and advance to S4 before coding", safeBranch, state.Phase, state.Phase),
@@ -577,7 +588,27 @@ func evaluateWorkflowStateWithLoaded(
 		}
 	}
 
-	// S7, S8, S8B, S10: non-exempt coding writes/spawns are forbidden (commits only via S6 or exempt S10).
+	// S4: allow unlocked coding and staging; block Round 2+ / failed in_loop commits under fix_verify_mode=enforce.
+	if state.Phase == sweepreceipt.WorkflowPhaseS4 {
+		if isCommitAction && wf.FixVerifyMode == "enforce" && (state.Round >= 2 || hasFailedInLoopTaskHook(state.Tasks)) {
+			return blockOrWarn(
+				sweepreceipt.ErrCodeWorkflowTransitionDenied,
+				fmt.Sprintf("branch %q is in S4 (round=%d) under workflow.fix_verify_mode=enforce; stage explicit fix paths, advance to S5 ('stewardkit workflow advance --to S5'), complete pre-commit fix-verify, and advance S5 -> S6 before committing", safeBranch, state.Round),
+			)
+		}
+	}
+
+	// S5: allow standalone git add/stage before sweep-stamp --pre-commit; block coding and commits.
+	if state.Phase == sweepreceipt.WorkflowPhaseS5 {
+		if isCodingAction || isCommitAction {
+			return blockOrWarn(
+				sweepreceipt.ErrCodeWorkflowTransitionDenied,
+				fmt.Sprintf("branch %q is in S5 (FIX_VERIFY); code edits, coding spawns, and commits are forbidden in S5 (only 'git add'/'git stage' before 'stewardkit sweep-stamp --pre-commit --pass fix-verify' is permitted; return S5 -> S4 for further edits or advance S5 -> S6 after clean fix-verify)", safeBranch),
+			)
+		}
+	}
+
+	// S7, S8, S8B, S10: non-exempt coding writes/spawns are forbidden (commits/staging only via S6 or exempt S10).
 	switch state.Phase {
 	case sweepreceipt.WorkflowPhaseS7, sweepreceipt.WorkflowPhaseS8, sweepreceipt.WorkflowPhaseS8B, sweepreceipt.WorkflowPhaseS10:
 		if isCodingAction {
@@ -586,7 +617,7 @@ func evaluateWorkflowStateWithLoaded(
 				fmt.Sprintf("branch %q is in %s (commit_status=%s); non-exempt coding edits/spawns are forbidden — reopen via S7A -> S4 if fixes are needed", safeBranch, state.Phase, state.CommitStatus),
 			)
 		}
-		if isCommitAction && state.Phase != sweepreceipt.WorkflowPhaseS10 {
+		if (isCommitAction || isStageAction) && state.Phase != sweepreceipt.WorkflowPhaseS10 {
 			return blockOrWarn(
 				sweepreceipt.ErrCodeWorkflowTransitionDenied,
 				fmt.Sprintf("branch %q is in %s; non-exempt commits are forbidden outside S6 (CHECKPOINT_COMMIT)", safeBranch, state.Phase),
@@ -651,12 +682,11 @@ func checkPreToolUseWorkflowGate(
 		return nil, ""
 	}
 	hasNonExemptPaths := hasNonExemptWorkflowRepoPaths(insideRepoPaths, cfg, caseInsensitive, opts.Platform)
-	hasNonExemptGitCommit := isNonExemptGitMutation(shellCmds)
+	hasStageOnly, hasNonStageCommit := classifyWorkflowGitMutations(shellCmds)
 	sawStewardkitRepoWrite, hasNonExemptStewardkitWrite := hasNonExemptStewardkitRepoWriteCmd(shellCmds, cfg, opts, caseInsensitive)
 	exemptOnlyFallback := !sawStewardkitRepoWrite && hasRepoWriteCmd && len(insideRepoPaths) > 0 && !hasNonExemptPaths
 	isCodingAction := hasNonExemptPaths || hasNonExemptStewardkitWrite || (!sawStewardkitRepoWrite && hasRepoWriteCmd && !exemptOnlyFallback)
-	isMutatingAction := isCodingAction || hasNonExemptGitCommit
-	if !isMutatingAction {
+	if !isCodingAction && !hasNonStageCommit && !hasStageOnly {
 		return nil, ""
 	}
 
@@ -664,7 +694,7 @@ func checkPreToolUseWorkflowGate(
 	if gitRoot == "" {
 		return nil, ""
 	}
-	req, adv := evaluateWorkflowStateForAction(resolvedRoot, branch, cfg, opts, isCodingAction, hasNonExemptGitCommit, isMutatingAction)
+	req, adv := evaluateWorkflowStateForAction(resolvedRoot, branch, cfg, opts, isCodingAction, hasNonStageCommit, hasStageOnly)
 	if req != nil {
 		reqs = append(reqs, *req)
 	}
@@ -740,7 +770,7 @@ func (c *workflowSpawnGateCache) check(boundDomains []string) (req *requiredAllo
 	if c.gitRoot == "" {
 		return nil, ""
 	}
-	return evaluateWorkflowStateWithLoaded(c.resolvedRoot, c.branch, c.state, c.found, c.err, c.cfg, true, false, true)
+	return evaluateWorkflowStateWithLoaded(c.resolvedRoot, c.branch, c.state, c.found, c.err, c.cfg, true, false, false)
 }
 
 // checkPreToolUseWorkflowGateForSpawn enforces S0-S10 phase rules on subagent
@@ -765,6 +795,18 @@ func checkPreToolUseWorkflowGateForMessage(
 	boundDomains []string,
 ) (req *requiredAllowOnce, advisory string) {
 	return newWorkflowSpawnGateCache(resolvedRoot, cfg, opts, nonGitGlobal).check(boundDomains)
+}
+
+func allPreLoopTasksClean(tasks []sweepreceipt.WorkflowTask) (bool, string) {
+	for _, t := range tasks {
+		if t.Slot != sweepreceipt.TaskSlotPreLoop {
+			continue
+		}
+		if t.Status != sweepreceipt.TaskStatusClean {
+			return false, fmt.Sprintf("pre_loop task %q has status=%q (expected clean)", prescreens.RedactSecretsInText(t.ID), prescreens.RedactSecretsInText(t.Status))
+		}
+	}
+	return true, ""
 }
 
 func allInLoopTasksClean(tasks []sweepreceipt.WorkflowTask, liveTreeHash string) (bool, string) {
@@ -837,6 +879,9 @@ func checkWorkflowDeliveryGate(
 		if inLoopTreeHash != "" && strings.TrimSpace(state.BoundNonExemptTreeHash) != inLoopTreeHash {
 			return false, fmt.Sprintf("workflow branch %q bound_non_exempt_tree_hash is missing or does not match live non_exempt_tree_hash", prescreens.RedactSecretsInText(branch))
 		}
+	}
+	if clean, reason := allPreLoopTasksClean(state.Tasks); !clean {
+		return false, reason
 	}
 	if clean, reason := allInLoopTasksClean(state.Tasks, inLoopTreeHash); !clean {
 		return false, reason
@@ -1295,11 +1340,25 @@ func checkPreCommitWorkflowState(
 			Status: failStatus,
 			Detail: fmt.Sprintf("branch %q is still in S1; advance to S4/S6 before committing code", prescreens.RedactSecretsInText(branch)),
 		}
+	case sweepreceipt.WorkflowPhaseS4:
+		if wf.FixVerifyMode == "enforce" && (state.Round >= 2 || hasFailedInLoopTaskHook(state.Tasks)) {
+			return &checks.CheckResult{
+				Name:   "workflow_state",
+				Status: failStatus,
+				Detail: fmt.Sprintf("branch %q is in S4 (round=%d) under workflow.fix_verify_mode=enforce; advance S4 -> S5, complete pre-commit fix-verify, and advance S5 -> S6 before committing", prescreens.RedactSecretsInText(branch), state.Round),
+			}
+		}
+	case sweepreceipt.WorkflowPhaseS5:
+		return &checks.CheckResult{
+			Name:   "workflow_state",
+			Status: failStatus,
+			Detail: fmt.Sprintf("branch %q is in phase S5 (FIX_VERIFY); complete 'stewardkit sweep-stamp --pre-commit --pass fix-verify' and advance S5 -> S6 before committing", prescreens.RedactSecretsInText(branch)),
+		}
 	case sweepreceipt.WorkflowPhaseS2, sweepreceipt.WorkflowPhaseS3, sweepreceipt.WorkflowPhaseS7A, sweepreceipt.WorkflowPhaseS7B, sweepreceipt.WorkflowPhaseS7, sweepreceipt.WorkflowPhaseS8, sweepreceipt.WorkflowPhaseS8B, sweepreceipt.WorkflowPhaseS9, sweepreceipt.WorkflowPhaseS10:
 		return &checks.CheckResult{
 			Name:   "workflow_state",
 			Status: failStatus,
-			Detail: fmt.Sprintf("branch %q is in phase %s; non-exempt commits are forbidden outside S4/S5/S6", prescreens.RedactSecretsInText(branch), state.Phase),
+			Detail: fmt.Sprintf("branch %q is in phase %s; non-exempt commits are forbidden outside S4 (Round 1) / S6", prescreens.RedactSecretsInText(branch), state.Phase),
 		}
 	}
 	if state.ImplementationLocked && state.Phase != sweepreceipt.WorkflowPhaseS6 {
@@ -1435,12 +1494,18 @@ func checkPrePushWorkflowState(
 		case sweepreceipt.WorkflowPhaseS1:
 			if (!state.PlanConfirmed || state.PlanConfirmPending) && wf.PlanConfirmation != "off" {
 				addProblem(enforceSM, fmt.Sprintf("%s: workflow is in S1 awaiting owner plan confirmation", prescreens.RedactSecretsInText(branch)))
+			} else {
+				addProblem(enforceSM, fmt.Sprintf("%s: workflow is in pre-ready phase S1", prescreens.RedactSecretsInText(branch)))
 			}
-		case sweepreceipt.WorkflowPhaseS2, sweepreceipt.WorkflowPhaseS3, sweepreceipt.WorkflowPhaseS7A, sweepreceipt.WorkflowPhaseS7B:
+		case sweepreceipt.WorkflowPhaseS2, sweepreceipt.WorkflowPhaseS3, sweepreceipt.WorkflowPhaseS4, sweepreceipt.WorkflowPhaseS5, sweepreceipt.WorkflowPhaseS7A, sweepreceipt.WorkflowPhaseS7B:
 			addProblem(enforceSM, fmt.Sprintf("%s: workflow is in pre-ready phase %s", prescreens.RedactSecretsInText(branch), state.Phase))
 		}
 		for _, t := range state.Tasks {
 			switch t.Slot {
+			case sweepreceipt.TaskSlotPreLoop:
+				if t.Status != sweepreceipt.TaskStatusClean {
+					addProblem(enforceSM, fmt.Sprintf("%s: pre_loop task %q has status=%q (expected clean)", prescreens.RedactSecretsInText(branch), prescreens.RedactSecretsInText(t.ID), prescreens.RedactSecretsInText(t.Status)))
+				}
 			case sweepreceipt.TaskSlotInLoop:
 				if t.Status != sweepreceipt.TaskStatusClean {
 					addProblem(enforceSM, fmt.Sprintf("%s: in_loop task %q has status=%q (expected clean)", prescreens.RedactSecretsInText(branch), prescreens.RedactSecretsInText(t.ID), prescreens.RedactSecretsInText(t.Status)))

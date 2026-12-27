@@ -2694,19 +2694,21 @@ func bad(cfg *config.Config) {
 		allowlist := map[string]string{
 			// Display / metadata copy only (zero enforcement effect).
 			"internal/findings/hygiene.go:CheckFindingsHygiene":  "display detail suffix inside hygieneMode == \"off\"",
+			"internal/nits/lint.go:LintNits":                     "display detail suffix inside hygieneMode == \"off\"",
 			"internal/sweepprep/render.go:renderPreCommitHeader": "in.Profile != \"\" header display guard",
 			"internal/sweepprep/render.go:renderPreCommitBundle": "display phrasing after !indepTriage",
 			"internal/skills/tailor_context.go:InspectRepoContext": "cfg.Profile != \"\" metadata echo",
 		}
 		seen := make(map[string]bool, len(allowlist))
 
-		targetFiles := snap.filesInSubtrees(
-			"internal/hooks",
-			"internal/sweepreceipt",
-			"internal/sweepprep",
-			"internal/findings",
-			"internal/skills",
-		)
+		allInternal := snap.filesInTopDirs("internal")
+		targetFiles := make([]parsedRepoGoFile, 0, len(allInternal))
+		for _, pf := range allInternal {
+			if pf.pkgDir == "internal/config" || strings.HasPrefix(pf.pkgDir, "internal/config/") {
+				continue
+			}
+			targetFiles = append(targetFiles, pf)
+		}
 		if len(targetFiles) == 0 {
 			t.Fatalf("AST-09 found zero Go files in target packages")
 		}

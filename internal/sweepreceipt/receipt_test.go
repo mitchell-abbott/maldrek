@@ -822,6 +822,8 @@ func TestSweepReceiptVerifyEnforcesAllRequiredPassesIncludingRefactoring(t *test
 	runGit(t, repoPre, "add", ".")
 	runGit(t, repoPre, "commit", "-m", "precommit change")
 
+	writeTestFile(t, filepath.Join(repoPre, "src", "staged_fix.go"), "package app\n\nfunc Fix() int { return 1 }\n")
+	runGit(t, repoPre, "add", "src/staged_fix.go")
 	preSibs := 1
 	preRes, err := StampPass(ctx, repoPre, StampOptions{
 		BaseRef:         "main",
@@ -1531,6 +1533,8 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 		if stTri.ReceiptPath != recPathFromSub {
 			t.Fatalf("StampPass(subDir) receipt path = %s, want %s", stTri.ReceiptPath, recPathFromSub)
 		}
+		writeTestFile(t, filepath.Join(gRepo, "staged_fix.go"), "package app\n")
+		runGit(t, gRepo, "add", "staged_fix.go")
 		fixSibs := 2
 		if _, err := StampPass(ctx, subDir, StampOptions{
 			BaseRef: "main", Pass: PassFixVerify, AgentID: "fix-1", LoadedSkill: "skill-triage", ModelTier: config.ModelTierFlagship, Effort: config.EffortHigh, PreCommit: true, SiblingsChecked: &fixSibs, HomeDir: home,
@@ -1790,8 +1794,8 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 				t.Fatalf("write tampered receipt (%q): %v", badHash, wErr)
 			}
 			okBad, detailBad, errBad := VerifyPreCommitFixVerify(ctx, repo, VerifyOptions{BaseRef: "main", HomeDir: home, Config: cfg})
-			if errBad != nil || okBad || !strings.Contains(detailBad, "missing or has an invalid staged_tree_hash") {
-				t.Errorf("VerifyPreCommitFixVerify(bad staged_tree_hash=%q) = (%v, %q, %v), want (false, invalid staged_tree_hash..., nil)", badHash, okBad, detailBad, errBad)
+			if errBad != nil || okBad || !strings.Contains(detailBad, "missing, invalid, or bound to an empty staged diff") {
+				t.Errorf("VerifyPreCommitFixVerify(bad staged_tree_hash=%q) = (%v, %q, %v), want (false, invalid/empty staged diff..., nil)", badHash, okBad, detailBad, errBad)
 			}
 			if strings.Contains(detailBad, secretLikeHash) || strings.Contains(detailBad, "ghp_") {
 				t.Errorf("VerifyPreCommitFixVerify leaked non-hex secret-like staged_tree_hash in detail: %q", detailBad)
@@ -4693,6 +4697,8 @@ func TestVerifyReceiptCrossBranchHeadAndTargetBranch(t *testing.T) {
 	if _, err := RecordPendingReceipt(repo, "main", cleanSHA, treeHash, false, []string{PassCodeReview, PassTriage}, cfg, resolveOpts); err != nil {
 		t.Fatalf("RecordPendingReceipt: %v", err)
 	}
+	writeTestFile(t, filepath.Join(repo, "staged_fix.go"), "package clean\nfunc StagedFix() int { return 1 }\n")
+	runGit(t, repo, "add", "staged_fix.go")
 	sibChecked := 1
 	for _, st := range []StampOptions{
 		{BaseRef: "main", Pass: PassCodeReview, AgentID: "rev-1", Findings: 0, SeverityTally: "0/0/0/0", HomeDir: home, Config: cfg, Env: env},
@@ -4703,6 +4709,9 @@ func TestVerifyReceiptCrossBranchHeadAndTargetBranch(t *testing.T) {
 			t.Fatalf("StampPass(%s): %v", st.Pass, err)
 		}
 	}
+
+	// Unstage before committing unswept.go so feat/unswept stays isolated, then re-stage for step (5).
+	runGit(t, repo, "reset", "HEAD", "staged_fix.go")
 
 	// Create unswept branch and switch back to main.
 	runGit(t, repo, "checkout", "main")
@@ -4761,6 +4770,7 @@ func TestVerifyReceiptCrossBranchHeadAndTargetBranch(t *testing.T) {
 	}
 
 	// (5) VerifyPreCommitFixVerify mirrors cases (1), (2), and (4).
+	runGit(t, repo, "add", "staged_fix.go")
 	for _, tc := range []struct {
 		name   string
 		base   string

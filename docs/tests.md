@@ -111,6 +111,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestCompactReminderFormatFallbackInlineTierMapSimplifyAndFallbackReasonCLI`: Verifies `hooks compact-reminder --format` `tier_map` filtering, `skills match --preset` inline `tier_map` and coordinator action rendering, `skills match --from-diff` `SimplifySensitive` `refactoring` routing, and `sweep-stamp` `--fallback-reason` enforcement and receipt persistence under `strict` profile with configured `tier_map`.
 - `TestSkillsMatchCoordinatorModelRoutingModesAndFindingsEscalationCLI`: Verifies `skills match` honors `coordinator_model_routing` (`advisory`, `auto`, and `off`) across `--preset` and `--from-diff` human and JSON outputs, and confirms `--from-diff` escalates `coordinator_recommendation` from open or security findings in `docs/findings.md` under `standard` profile.
 - `TestSkillsMatchCoordinatorAckPauseOverridesProfileCLI`: Verifies `stewardkit skills match` derives coordinator pause-and-verify CLI guidance from effective `specialists.coordinator_ack_pause` rather than hardcoded profile names.
+- `TestSkillsMatchDisplayUsesEffectiveDomainFloor`: Verifies specialist matching display output across diff and preset commands renders effective minimum model and effort floors honoring user per-domain tier-map overrides and floor enforcement settings.
 
 ### internal/cli/orchestration_mode_contract_test.go
 
@@ -435,6 +436,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestPrePushLocalDefaultBranchSweepAndFindingsParity`: Verifies native `pre-push` skips sweep-receipt and findings-hygiene enforcement for local default-branch pushes under direct-merge or explicit default-branch override while keeping composite update-key deduplication so same-commit feature-branch pushes remain enforced.
 - `TestPrePushDefaultToFeatureBypassAndMultiRefKeyIsolation`: Verifies native `pre-push` denies default-to-feature cross-branch pushes without bypassing sweep, findings, or workflow gates and isolates multi-ref update keys by both local and remote branches.
 - `TestPrePushPreCommitEnvUnsetLocalBranchFailClosed`: Verifies `resolvePrePushUpdates` does not copy the remote ref into the local ref when `PRE_COMMIT_LOCAL_BRANCH` is unset so strict local-branch resolution fails closed.
+- `TestPreCommitFixVerifyTriggeredByWorkflowRoundOrS5`: Verifies native `pre-commit` enforces fix-verification receipt checks when workflow state indicates rework rounds, failed in-loop tasks, or the fix-verification phase even if the previous receipt was clean, while still honoring explicit skip and off settings.
 
 ### internal/hooks/guard_test.go
 
@@ -479,6 +481,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestGuardDirectMergeFromMainWithSweepAndStateMachineEnforce`: Verifies direct-merge delivery from the checked-out default branch allows a cleanly swept deliverable feature branch while denying an unswept branch when both sweep gating and workflow state enforcement are enabled.
 - `TestHooksWorkflowStateLocalDefaultBranchParityAndNegativeControls`: Verifies native `pre-push` and `pre-commit` workflow-state checks defer local default-branch updates under normalized default-branch names while preserving composite-key enforcement for same-commit feature-branch pushes and negative controls.
 - `TestGuardDirectMergeAndEveryCommitPRNormalizedDefaultBranch`: Verifies direct-merge and every-commit pull-request receipt guards normalize configured default branch names consistently across symbolic and remote-tracking forms.
+- `TestWorkflowS4Round2S5StageVsCommitAndStopLatchDecoupling`: Verifies standalone staging stays allowed while edits, coding spawns, and commits are blocked in the fix-verification phase and commits are blocked in rework implementation under enforce mode, and verifies plan-confirmation Stop-latch gating stays independent of agent allow-once policy.
 
 ### internal/hooks/harness_parity_test.go
 
@@ -552,6 +555,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestMalformedNitsRowsPreservedLosslesslyAcrossMutations`: Verifies that malformed and interleaved nits table rows round-trip losslessly in place across `RenderNitsFile`, `AddNit`, and `ArchiveNits` without dropping or shifting surrounding lines.
 - `TestLintNitsHygieneAndConfigMatrix`: Verifies `LintNits` detection of malformed rows, missing tables, unknown statuses, duplicate explicit IDs, duplicate open fingerprints, monolithic nits files, symlink fail-closed rejection (including staged ancestor symlink and `core.ignorecase=true` collision rejection via `StagedSnapshot.CheckAncestors`), `exempt_review_files` drift in default versus strict modes, profile and Global/Excluded mode handling, and non-nil, HTML-unescaped, secret-redacted JSON serialization.
 - `TestNitsCMD07ResolveAddDedupArchiveCategoryAndListUnlinked`: Verifies `ResolveNit` lookup by explicit ID, fingerprint, and fingerprint prefix with category scoping, ambiguity and input validation fail-closed behavior, surrounding Markdown preservation, `AddNit` open-row fingerprint deduplication with opt-in duplicate bypass, single-category `ArchiveNits` filtering, and unlinked open nit filtering in `ListNits`.
+- `TestLintNitsFindingsHygieneModeSovereignty`: Verifies `nits.LintNits` honors configured `workflow.findings_hygiene_mode` across off, advisory Warning downgrade (unless strict), and enforce modes independent of profile name.
 
 ### internal/perfspecs/specs_test.go
 
@@ -764,6 +768,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestUntouchedBranchPackagesAndBranchSiblingSurface`: Verifies untouched branch package surfacing and cross-package branch sibling rendering on incremental or non-converging sweeps.
 - `TestMultiLanePartitionLiveDiffSplittingSubpathSpacesAndTableEscape`: Verifies multi-lane partitioning uses the live redacted diff text, handles spaces and monorepo subpaths, splits oversized multi-file subsystems into bounded lanes, and escapes Markdown table cells cleanly.
 - `TestSweepPrepSiblingAndGitHelpersFailClosedOnFatalGitError`: Verifies sibling enumeration and optional git helpers across `internal/sweepprep` fail closed on cancelled contexts, missing executables, or negative exit codes.
+- `TestRenderSpecialistBindingsUsesEffectiveDomainFloor`: Verifies rendered specialist binding tables display effective minimum model and effort floors reflecting user per-domain tier-map overrides and floor enforcement mode.
 
 ### internal/sweepreceipt/allow_once_test.go
 
@@ -813,6 +818,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestWorkflowTaskSlotPhaseBindingRunningGuardAndPostLoopReset`: Verifies workflow task recording enforces slot-to-phase binding, prevents `running` status from overwriting terminal statuses or zeroing findings, and resets `post_loop` tasks on drift and rework.
 - `TestWorkflowBaseRefAndSweepMarksFailClosedOnFatalGitError`: Verifies base-ref validation and workflow sweep-mark helpers fail closed on fatal git errors rather than silently skipping sync or assuming unborn `HEAD`.
 - `TestInitBranchWorkflowNormalizedDefaultBranchAndCancelledCtx`: Verifies `InitBranchWorkflow` normalizes configured default branch names when refusing default-branch initialization and fails closed on cancelled contexts.
+- `TestS7AToS4FromS9AndSweepGateOff`: Verifies reopening implementation from triage without a fresh triage stamp succeeds when entered from post-sweep review or when sweep gating is disabled, while continuing to require a triage stamp when entered from active sweep under enforced sweep gating.
 
 ### internal/templates/templates_test.go
 

@@ -10755,3 +10755,33 @@ func TestSweepPrepSiblingAndGitHelpersFailClosedOnFatalGitError(t *testing.T) {
 		t.Errorf("collectPreCommitSiblingSurface expected error on unreadable root")
 	}
 }
+
+func TestRenderSpecialistBindingsUsesEffectiveDomainFloor(t *testing.T) {
+	sr := &skills.DiffSkillRouting{
+		OrchestrationMode:     "subagents",
+		ModelFloorEnforcement: "enforce",
+		TierMap: map[string]config.HarnessTierMap{
+			"claude": {
+				Lightweight: []string{"claude-haiku-4"},
+				Standard:    []string{"claude-sonnet-4"},
+				Flagship:    []string{"claude-opus-4"},
+				Domains: map[string][]string{
+					"security-audit": {"claude-sonnet-4"},
+				},
+			},
+		},
+		Domains: []skills.DomainSkillMatch{
+			{
+				Domain:               "security-audit",
+				Matched:              true,
+				RecommendedModelTier: "flagship",
+				RecommendedEffort:    "high",
+				TierMapModels:        map[string][]string{"claude": {"claude-sonnet-4"}},
+			},
+		},
+	}
+	md := strings.Join(renderSpecialistBindingsLines(sr), "\n")
+	if !strings.Contains(md, "`standard/high`") {
+		t.Fatalf("expected lowered effective domain floor `standard/high` in Min Floor column, got:\n%s", md)
+	}
+}

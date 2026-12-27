@@ -69,7 +69,23 @@ func formatInlineTierMapModelsCLI(tierMapModels map[string][]string) string {
 	return strings.Join(parts, "; ")
 }
 
-func formatDomainTierFloorModelsTag(domain, tier, effort string, tierMapModels map[string][]string) string {
+func effectiveDisplayFloorConfig(tierMap map[string]config.HarnessTierMap, enforcementMode string) *config.Config {
+	if len(tierMap) == 0 {
+		return nil
+	}
+	mode := strings.TrimSpace(enforcementMode)
+	if mode == "" {
+		mode = "enforce"
+	}
+	return &config.Config{
+		Specialists: config.SpecialistsConfig{
+			ModelFloorEnforcement: mode,
+			TierMap:               tierMap,
+		},
+	}
+}
+
+func formatDomainTierFloorModelsTag(domain, tier, effort string, tierMapModels map[string][]string, floorCfg *config.Config) string {
 	t := strings.TrimSpace(tier)
 	e := strings.TrimSpace(effort)
 	if t == "" || e == "" {
@@ -81,13 +97,13 @@ func formatDomainTierFloorModelsTag(domain, tier, effort string, tierMapModels m
 			e = defEffort
 		}
 	}
-	minTier, minEffort := skills.DomainMinFloor(domain)
+	effFloor := skills.ResolveEffectiveDomainFloor(domain, "", floorCfg)
 	var inner strings.Builder
 	fmt.Fprintf(&inner, "%s/%s; min %s/%s",
 		sanitizeTerminalText(t),
 		sanitizeTerminalText(e),
-		sanitizeTerminalText(minTier),
-		sanitizeTerminalText(minEffort),
+		sanitizeTerminalText(effFloor.EffectiveMinTier),
+		sanitizeTerminalText(effFloor.EffectiveMinEffort),
 	)
 	if models := formatInlineTierMapModelsCLI(tierMapModels); models != "" {
 		fmt.Fprintf(&inner, "; models: %s", models)
@@ -574,7 +590,7 @@ func (a *App) newSkillsMatchCommand() *cobra.Command {
 					}
 					return pauseExitErr
 				}
-				a.renderPresetMatchTable(res, ackPause)
+				a.renderPresetMatchTable(res, ackPause, preCfg)
 				return pauseExitErr
 			}
 
@@ -671,8 +687,9 @@ func (a *App) newSkillsMatchCommand() *cobra.Command {
 							singleAgentSpecialistsAdvisory,
 						})
 					}
+					floorCfg := effectiveDisplayFloorConfig(routing.TierMap, routing.ModelFloorEnforcement)
 					for _, dom := range routing.Domains {
-						tierTag := formatDomainTierFloorModelsTag(dom.Domain, dom.RecommendedModelTier, dom.RecommendedEffort, dom.TierMapModels)
+						tierTag := formatDomainTierFloorModelsTag(dom.Domain, dom.RecommendedModelTier, dom.RecommendedEffort, dom.TierMapModels, floorCfg)
 						switch {
 						case dom.Matched && dom.TailoredSkill != nil:
 							ts := dom.TailoredSkill
@@ -804,7 +821,7 @@ func (a *App) newSkillsMatchCommand() *cobra.Command {
 	return cmd
 }
 
-func (a *App) renderPresetMatchTable(res skills.PresetMatchResult, ackPause string) {
+func (a *App) renderPresetMatchTable(res skills.PresetMatchResult, ackPause string, cfg *config.Config) {
 	red := res.RedactedCopy()
 	if red.CoordinatorAckPause != "" {
 		ackPause = red.CoordinatorAckPause
@@ -840,9 +857,14 @@ func (a *App) renderPresetMatchTable(res skills.PresetMatchResult, ackPause stri
 	for _, tr := range red.TailorRequiredDomains {
 		tailorByDomain[tr.Domain] = tr
 	}
+	floorMode := "enforce"
+	if cfg != nil {
+		floorMode = cfg.EffectiveModelFloorEnforcement()
+	}
+	floorCfg := effectiveDisplayFloorConfig(red.TierMap, floorMode)
 	isSingleAgent := red.OrchestrationMode == "single-agent"
 	for _, dom := range red.Domains {
-		tierTag := formatDomainTierFloorModelsTag(dom.Domain, dom.RecommendedModelTier, dom.RecommendedEffort, dom.TierMapModels)
+		tierTag := formatDomainTierFloorModelsTag(dom.Domain, dom.RecommendedModelTier, dom.RecommendedEffort, dom.TierMapModels, floorCfg)
 		authTag := ""
 		if dom.WriteAuthority != "" {
 			authTag = fmt.Sprintf(" (%s)", sanitizeTerminalText(dom.WriteAuthority))
