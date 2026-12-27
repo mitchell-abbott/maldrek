@@ -162,6 +162,130 @@ func hasRefPrefix(ref, prefix string, caseInsensitive bool) bool {
 	return ok
 }
 
+// prePushUpdateKey uniquely identifies a pushed branch update by commit OID
+// and resolved source/target branch scope so multi-ref pushes sharing a single
+// LocalSHA never cross-contaminate cached verification or prePushBranchMeta state.
+type prePushUpdateKey struct {
+	localSHA     string
+	targetBranch string
+}
+
+// prePushUpdateKeyFor builds the canonical composite key for u.
+// When localBranch != "", targetBranch is localBranch.
+// When localBranch == "" (detached HEAD, raw SHA, tag, refs/remotes/...),
+// targetBranch is ":remote:" + bareBranchNameFromRef(u.RemoteRef, caseInsensitive);
+// because ':' is illegal in git ref names, ":remote:*" can never collide with
+// any real local branch name.
+func prePushUpdateKeyFor(u prePushUpdate, localBranch string, caseInsensitive bool) prePushUpdateKey {
+	target := localBranch
+	if target == "" {
+		target = ":remote:" + bareBranchNameFromRef(u.RemoteRef, caseInsensitive)
+	}
+	if caseInsensitive {
+		target = strings.ToLower(target)
+	}
+	return prePushUpdateKey{
+		localSHA:     strings.ToLower(strings.TrimSpace(u.LocalSHA)),
+		targetBranch: target,
+	}
+}
+
+// normalizeDefaultBranchName resolves defaultBranch (e.g. "main", "origin/main",
+// "refs/heads/main", "refs/remotes/origin/main", "origin/HEAD", "release/next")
+// to its bare branch name via gitutil.NormalizeBaseBranchName, falling back to
+// bareBranchNameFromRef on non-fatal gitutil.ErrInvalidRef or empty result.
+// AST-10 fail-closed contract: any ctx.Err(), exec.ErrNotFound,
+// gitutil.ErrOutputTooLarge, or non-ErrInvalidRef error returns ("", err).
+func normalizeDefaultBranchName(ctx context.Context, gitTop, defaultBranch string, caseInsensitive bool) (string, error) {
+	trimmed := strings.TrimSpace(defaultBranch)
+	if trimmed == "" {
+		return "", nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return "", ctxErr
+	}
+	if strings.TrimSpace(gitTop) == "" {
+		return bareBranchNameFromRef(trimmed, caseInsensitive), nil
+	}
+	norm, err := gitutil.NormalizeBaseBranchName(ctx, gitTop, trimmed)
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
+		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, gitutil.ErrOutputTooLarge) || !errors.Is(err, gitutil.ErrInvalidRef) {
+			return "", err
+		}
+		return bareBranchNameFromRef(trimmed, caseInsensitive), nil
+	}
+	if trimmedNorm := strings.TrimSpace(norm); trimmedNorm != "" {
+		return trimmedNorm, nil
+	}
+	return bareBranchNameFromRef(trimmed, caseInsensitive), nil
+}
+
+// resolvePrePushLocalBranchStrict resolves the local source branch strictly
+// from u.LocalRef with ZERO fallback to u.RemoteRef.
+func resolvePrePushLocalBranchStrict(ctx context.Context, gitTop string, u prePushUpdate, caseInsensitive bool) (string, error) {
+	lr := strings.TrimSpace(u.LocalRef)
+	if name, ok := cutRefPrefix(lr, "refs/heads/", caseInsensitive); ok {
+		if name == "" || strings.EqualFold(name, "HEAD") {
+			return "", nil
+		}
+		return name, nil
+	}
+	if lr == "" || strings.EqualFold(lr, "HEAD") {
+		cur, cbErr := currentBranchOrUnborn(ctx, gitTop)
+		if cbErr != nil {
+			return "", cbErr
+		}
+		cur = strings.TrimSpace(cur)
+		if cur == "" || strings.EqualFold(cur, "HEAD") {
+			return "", nil
+		}
+		return cur, nil
+	}
+	return "", nil
+}
+
+// isDetachedPrePushLocalRef reports whether u.LocalRef represents HEAD / empty /
+// synthetic "refs/heads/HEAD".
+func isDetachedPrePushLocalRef(localRef string, caseInsensitive bool) bool {
+	lr := strings.TrimSpace(localRef)
+	if lr == "" || strings.EqualFold(lr, "HEAD") {
+		return true
+	}
+	if name, ok := cutRefPrefix(lr, "refs/heads/", caseInsensitive); ok {
+		return name == "" || strings.EqualFold(name, "HEAD")
+	}
+	return false
+}
+
+// isPrePushLocalDefaultBranch reports whether u is a strict local default-branch
+// push when !explicitBaseSet. Always returns localBranch for key construction and
+// propagates any fatal error from resolvePrePushLocalBranchStrict.
+func isPrePushLocalDefaultBranch(
+	ctx context.Context,
+	gitTop string,
+	u prePushUpdate,
+	normalizedDefaultBranch string,
+	explicitBaseSet, caseInsensitive bool,
+) (isDefault bool, localBranch string, err error) {
+	localBranch, err = resolvePrePushLocalBranchStrict(ctx, gitTop, u, caseInsensitive)
+	if err != nil {
+		return false, "", err
+	}
+	if explicitBaseSet || localBranch == "" || normalizedDefaultBranch == "" {
+		return false, localBranch, nil
+	}
+	if branchNamesEqual(localBranch, normalizedDefaultBranch, caseInsensitive) {
+		return true, localBranch, nil
+	}
+	return false, localBranch, nil
+}
+
 func isPrePushBranchUpdate(u prePushUpdate, caseInsensitive bool) bool {
 	return hasRefPrefix(u.RemoteRef, "refs/heads/", caseInsensitive) && u.LocalSHA != "" && !isZeroOID(u.LocalSHA)
 }
@@ -562,7 +686,15 @@ func checkPreCommitDefaultBranch(ctx context.Context, gitTop, effectiveBase stri
 			Detail: fmt.Sprintf("unable to resolve current branch: %s", prescreens.SanitizeSubprocessErrorText(cbErr.Error())),
 		}
 	}
-	if branch != "" && branch != "HEAD" && branchNamesEqual(branch, effectiveBase, caseInsensitive) {
+	normDefault, normErr := normalizeDefaultBranchName(ctx, gitTop, effectiveBase, caseInsensitive)
+	if normErr != nil {
+		return checks.CheckResult{
+			Name:   "default_branch",
+			Status: checks.StatusFail,
+			Detail: fmt.Sprintf("unable to normalize default branch %q: %s", prescreens.RedactSecretsInText(effectiveBase), prescreens.SanitizeSubprocessErrorText(normErr.Error())),
+		}
+	}
+	if branch != "" && branch != "HEAD" && normDefault != "" && branchNamesEqual(branch, normDefault, caseInsensitive) {
 		if allowDefaultBranch {
 			return checks.CheckResult{
 				Name:   "default_branch",
@@ -1024,7 +1156,7 @@ func runPreCommitHook(
 	if fv := checkPreCommitFixVerifyReceipt(ctx, resolvedRepo, gitTop, repoSubpath, diffBase, headSHA, stagedAll, stagedErr, explicitBaseSet, caseInsensitive, hasHead, isInitialRepoCommit, cfg, opts); fv != nil {
 		results = append(results, *fv)
 	}
-	if wf := checkPreCommitWorkflowState(ctx, resolvedRepo, gitTop, repoSubpath, stagedAll, stagedErr, caseInsensitive, hasHead, isInitialRepoCommit, cfg, opts); wf != nil {
+	if wf := checkPreCommitWorkflowState(ctx, resolvedRepo, gitTop, repoSubpath, defaultBranch, stagedAll, stagedErr, caseInsensitive, hasHead, isInitialRepoCommit, cfg, opts); wf != nil {
 		results = append(results, *wf)
 	}
 	return results
@@ -1240,16 +1372,40 @@ func checkPrePushNoForcePush(ctx context.Context, gitTop string, updates []prePu
 	}
 }
 
-func checkPrePushDefaultBranch(cfg *config.Config, effectiveBase string, caseInsensitive, allowDefaultBranch bool, updates []prePushUpdate) checks.CheckResult {
-	defaultBranchRef := "refs/heads/" + effectiveBase
-	pushesDefault := false
-	for _, u := range updates {
-		if branchNamesEqual(u.RemoteRef, defaultBranchRef, caseInsensitive) {
-			pushesDefault = true
-			break
+func checkPrePushDefaultBranch(
+	ctx context.Context,
+	gitTop string,
+	cfg *config.Config,
+	effectiveBase string,
+	caseInsensitive, allowDefaultBranch bool,
+	updates []prePushUpdate,
+) checks.CheckResult {
+	if cfg.Git.DeliveryMode != "pull-request" {
+		return checks.CheckResult{
+			Name:   "default_branch_push",
+			Status: checks.StatusPass,
+			Detail: "no blocked direct push to default branch",
 		}
 	}
-	if cfg.Git.DeliveryMode != "pull-request" || !pushesDefault {
+	normDefault, normErr := normalizeDefaultBranchName(ctx, gitTop, effectiveBase, caseInsensitive)
+	if normErr != nil {
+		return checks.CheckResult{
+			Name:   "default_branch_push",
+			Status: checks.StatusFail,
+			Detail: fmt.Sprintf("unable to normalize default branch %q: %s", prescreens.RedactSecretsInText(effectiveBase), prescreens.SanitizeSubprocessErrorText(normErr.Error())),
+		}
+	}
+	defaultBranchRef := "refs/heads/" + normDefault
+	pushesDefault := false
+	if normDefault != "" {
+		for _, u := range updates {
+			if branchNamesEqual(u.RemoteRef, defaultBranchRef, caseInsensitive) {
+				pushesDefault = true
+				break
+			}
+		}
+	}
+	if !pushesDefault {
 		return checks.CheckResult{
 			Name:   "default_branch_push",
 			Status: checks.StatusPass,
@@ -1331,11 +1487,11 @@ func checkPrePushSweepReceipt(
 	ctx context.Context,
 	resolvedRepo, gitTop, repoSubpath string,
 	cfg *config.Config,
-	diffBase, normalizedBase string,
+	defaultBranch, diffBase, normalizedBase string,
 	explicitBaseSet, caseInsensitive, hasHead bool,
 	updates []prePushUpdate,
 	opts GitHookOptions,
-) (checks.CheckResult, map[string]prePushBranchMeta) {
+) (checks.CheckResult, map[prePushUpdateKey]prePushBranchMeta) {
 	sweepGate := cfg.EffectiveWorkflow().SweepGate
 	if sweepGate == "off" {
 		return checks.CheckResult{
@@ -1380,6 +1536,19 @@ func checkPrePushSweepReceipt(
 		}, nil
 	}
 
+	normDefault := ""
+	if !explicitBaseSet {
+		var normErr error
+		normDefault, normErr = normalizeDefaultBranchName(ctx, gitTop, defaultBranch, caseInsensitive)
+		if normErr != nil {
+			return checks.CheckResult{
+				Name:   "sweep_receipt",
+				Status: checks.StatusFail,
+				Detail: fmt.Sprintf("Hard Ban #2 (un-swept push blocked): unable to normalize default branch %q: %s", prescreens.RedactSecretsInText(defaultBranch), prescreens.SanitizeSubprocessErrorText(normErr.Error())),
+			}, nil
+		}
+	}
+
 	baseSHA, baseErr := resolveBaseCommitSHA(ctx, gitTop, diffBase)
 	if baseErr != nil {
 		return checks.CheckResult{
@@ -1393,8 +1562,8 @@ func checkPrePushSweepReceipt(
 		res *sweepreceipt.VerifyResult
 		err error
 	}
-	verifiedBySHA := make(map[string]verifyOutcome, len(branchUpdates))
-	metaBySHA := make(map[string]prePushBranchMeta, len(branchUpdates))
+	verifiedByUpdate := make(map[prePushUpdateKey]verifyOutcome, len(branchUpdates))
+	metaByUpdate := make(map[prePushUpdateKey]prePushBranchMeta, len(branchUpdates))
 	var receiptProblems []string
 
 	for _, u := range branchUpdates {
@@ -1406,8 +1575,23 @@ func checkPrePushSweepReceipt(
 			))
 			continue
 		}
-		shaKey := strings.ToLower(u.LocalSHA)
-		outcome, cached := verifiedBySHA[shaKey]
+		isLocalDefault, localBranch, lbErr := isPrePushLocalDefaultBranch(ctx, gitTop, u, normDefault, explicitBaseSet, caseInsensitive)
+		if lbErr != nil {
+			return checks.CheckResult{
+				Name:   "sweep_receipt",
+				Status: checks.StatusFail,
+				Detail: fmt.Sprintf("Hard Ban #2 (un-swept push blocked): unable to resolve local branch: %s", prescreens.SanitizeSubprocessErrorText(lbErr.Error())),
+			}, metaByUpdate
+		}
+		updateKey := prePushUpdateKeyFor(u, localBranch, caseInsensitive)
+		if isLocalDefault {
+			metaByUpdate[updateKey] = prePushBranchMeta{
+				zeroChangeExit:   true,
+				resolvedDiffBase: baseSHA,
+			}
+			continue
+		}
+		outcome, cached := verifiedByUpdate[updateKey]
 		if !cached {
 			resolvedDiffBase := baseSHA
 			mbRes, mbErr := gitutil.RunGit(ctx, gitTop, "merge-base", baseSHA, u.LocalSHA)
@@ -1424,14 +1608,12 @@ func checkPrePushSweepReceipt(
 					Name:   "sweep_receipt",
 					Status: checks.StatusFail,
 					Detail: fmt.Sprintf("Hard Ban #2 (un-swept push blocked): %s", detail),
-				}, metaBySHA
+				}, metaByUpdate
 			}
 
-			targetBranch := ""
-			if lr := strings.TrimSpace(u.LocalRef); hasRefPrefix(lr, "refs/heads/", caseInsensitive) {
-				targetBranch = lr[len("refs/heads/"):]
-			} else if rr := strings.TrimSpace(u.RemoteRef); hasRefPrefix(rr, "refs/heads/", caseInsensitive) {
-				targetBranch = rr[len("refs/heads/"):]
+			targetBranch := localBranch
+			if targetBranch == "" {
+				targetBranch = bareBranchNameFromRef(u.RemoteRef, caseInsensitive)
 			}
 			vRes, vErr := sweepreceipt.VerifyReceipt(ctx, resolvedRepo, sweepreceipt.VerifyOptions{
 				BaseRef:      diffBase,
@@ -1451,8 +1633,8 @@ func checkPrePushSweepReceipt(
 				},
 			})
 			outcome = verifyOutcome{res: vRes, err: vErr}
-			verifiedBySHA[shaKey] = outcome
-			metaBySHA[shaKey] = prePushBranchMeta{
+			verifiedByUpdate[updateKey] = outcome
+			metaByUpdate[updateKey] = prePushBranchMeta{
 				zeroChangeExit:    vErr == nil && vRes != nil && vRes.ZeroChangeExit,
 				resolvedDiffBase:  resolvedDiffBase,
 				nonExemptTreeHash: func() string { if vRes != nil { return vRes.NonExemptTreeHash }; return "" }(),
@@ -1472,13 +1654,13 @@ func checkPrePushSweepReceipt(
 			Name:   "sweep_receipt",
 			Status: status,
 			Detail: fmt.Sprintf("Hard Ban #2 (un-swept push blocked): %s", strings.Join(receiptProblems, " | ")),
-		}, metaBySHA
+		}, metaByUpdate
 	}
 	return checks.CheckResult{
 		Name:   "sweep_receipt",
 		Status: checks.StatusPass,
 		Detail: fmt.Sprintf("verified sweep receipt for %d pushed branch ref(s)", len(branchUpdates)),
-	}, metaBySHA
+	}, metaByUpdate
 }
 
 func prePushFindingsHygieneActive(
@@ -1514,11 +1696,11 @@ func prePushFindingsHygieneActive(
 
 func checkPrePushFindingsHygiene(
 	ctx context.Context,
-	resolvedRepo string,
+	resolvedRepo, gitTop string,
 	cfg *config.Config,
-	diffBase string,
-	caseInsensitive, selfRefPush bool,
-	metaBySHA map[string]prePushBranchMeta,
+	defaultBranch, diffBase string,
+	explicitBaseSet, caseInsensitive, selfRefPush bool,
+	metaByUpdate map[prePushUpdateKey]prePushBranchMeta,
 	updates []prePushUpdate,
 	opts GitHookOptions,
 ) checks.CheckResult {
@@ -1579,6 +1761,19 @@ func checkPrePushFindingsHygiene(
 		}
 	}
 
+	normDefault := ""
+	if !explicitBaseSet {
+		var normErr error
+		normDefault, normErr = normalizeDefaultBranchName(ctx, gitTop, defaultBranch, caseInsensitive)
+		if normErr != nil {
+			return checks.CheckResult{
+				Name:   "findings_hygiene",
+				Status: checks.StatusFail,
+				Detail: fmt.Sprintf("unable to normalize default branch %q: %s", prescreens.RedactSecretsInText(defaultBranch), prescreens.SanitizeSubprocessErrorText(normErr.Error())),
+			}
+		}
+	}
+
 	type hygieneKey struct {
 		branch    string
 		commitRef string
@@ -1594,12 +1789,21 @@ func checkPrePushFindingsHygiene(
 	var lastPassCheck checks.CheckResult
 
 	for _, u := range branchUpdates {
+		isLocalDefault, localBranch, lbErr := isPrePushLocalDefaultBranch(ctx, gitTop, u, normDefault, explicitBaseSet, caseInsensitive)
+		if lbErr != nil {
+			return checks.CheckResult{
+				Name:   "findings_hygiene",
+				Status: checks.StatusFail,
+				Detail: fmt.Sprintf("unable to resolve local branch: %s", prescreens.SanitizeSubprocessErrorText(lbErr.Error())),
+			}
+		}
 		branch := bareBranchNameFromRef(u.RemoteRef, caseInsensitive)
 		if strings.EqualFold(branch, "HEAD") {
 			branch = "HEAD"
 		}
-		meta := metaBySHA[strings.ToLower(u.LocalSHA)]
-		strict := !meta.zeroChangeExit
+		metaKey := prePushUpdateKeyFor(u, localBranch, caseInsensitive)
+		meta := metaByUpdate[metaKey]
+		strict := !meta.zeroChangeExit && !isLocalDefault
 		commitRef := ""
 		if cfg.Mode == config.ModeProject {
 			commitRef = u.LocalSHA
@@ -1704,7 +1908,7 @@ func runPrePushHook(
 		}
 	}
 
-	sweepCheck, metaBySHA := checkPrePushSweepReceipt(ctx, resolvedRepo, gitTop, repoSubpath, cfg, diffBase, normalizedBase, explicitBaseSet, caseInsensitive, hasHead, updates, opts)
+	sweepCheck, metaByUpdate := checkPrePushSweepReceipt(ctx, resolvedRepo, gitTop, repoSubpath, cfg, defaultBranch, diffBase, normalizedBase, explicitBaseSet, caseInsensitive, hasHead, updates, opts)
 	willRunFindingsHygiene := prePushFindingsHygieneActive(cfg, selfRefPush, caseInsensitive, updates)
 
 	var barCheck checks.CheckResult
@@ -1720,12 +1924,12 @@ func runPrePushHook(
 
 	results := make([]checks.CheckResult, 0, 6)
 	results = append(results, checkPrePushNoForcePush(ctx, gitTop, updates))
-	results = append(results, checkPrePushDefaultBranch(cfg, defaultBranch, caseInsensitive, allowDefaultBranch, updates))
+	results = append(results, checkPrePushDefaultBranch(ctx, gitTop, cfg, defaultBranch, caseInsensitive, allowDefaultBranch, updates))
 	results = append(results, sweepCheck)
 	results = append(results, barCheck)
 	results = append(results, runTestsParityHookCheck(resolvedRepo, cfg))
-	results = append(results, checkPrePushFindingsHygiene(ctx, resolvedRepo, cfg, diffBase, caseInsensitive, selfRefPush, metaBySHA, updates, opts))
-	if wf := checkPrePushWorkflowState(ctx, resolvedRepo, gitTop, cfg, caseInsensitive, selfRefPush, metaBySHA, updates, opts); wf != nil {
+	results = append(results, checkPrePushFindingsHygiene(ctx, resolvedRepo, gitTop, cfg, defaultBranch, diffBase, explicitBaseSet, caseInsensitive, selfRefPush, metaByUpdate, updates, opts))
+	if wf := checkPrePushWorkflowState(ctx, resolvedRepo, gitTop, cfg, defaultBranch, explicitBaseSet, caseInsensitive, selfRefPush, metaByUpdate, updates, opts); wf != nil {
 		results = append(results, *wf)
 	}
 	return results, nil

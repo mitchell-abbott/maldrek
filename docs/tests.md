@@ -432,6 +432,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestMergeBaseExecFailureFailsClosedAndUnrelatedHistoryFallsBack`: Verifies `merge-base` execution failures fail closed in hooks and compact-reminder while preserving unrelated-history fallback semantics.
 - `TestPreCommitFixVerifySkipsDirectMergeOnDefaultBranch`: Verifies native `pre-commit` skips `fix_verify_receipt` inspection on direct-merge commits targeting the default branch when no explicit base override is set.
 - `TestPrePushSweepReceiptAllowsPushingFeatureBranchFromMain`: Verifies native `pre-push` passes the pushed branch as target branch when verifying a feature branch receipt from a checked-out default branch.
+- `TestPrePushLocalDefaultBranchSweepAndFindingsParity`: Verifies native `pre-push` skips sweep-receipt and findings-hygiene enforcement for local default-branch pushes under direct-merge or explicit default-branch override while keeping composite update-key deduplication so same-commit feature-branch pushes remain enforced.
 
 ### internal/hooks/guard_test.go
 
@@ -474,6 +475,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestGuardDeliveryGateMissingWorkflowAndRunGitFailClosed`: Verifies `checkWorkflowDeliveryGate` fails closed on detached HEAD and missing branch workflow state while preserving the `state_machine = "off"` early return, `resolveDirectMergeSourceBranch` fails closed on cancelled contexts instead of falling back to bare branch names, and `checkPrePushWorkflowState` fails closed on cancelled contexts and unresolvable commit timestamps for clean `in_loop` tasks.
 - `TestGuardWorkflowGlobalSubdirStoreNormalization`: Verifies pure-filesystem workflow store resolution normalizes a Global Mode subdirectory to its enclosing git root so external workflow state matches the root repository.
 - `TestGuardDirectMergeFromMainWithSweepAndStateMachineEnforce`: Verifies direct-merge delivery from the checked-out default branch allows a cleanly swept deliverable feature branch while denying an unswept branch when both sweep gating and workflow state enforcement are enabled.
+- `TestHooksWorkflowStateLocalDefaultBranchParityAndNegativeControls`: Verifies native `pre-push` and `pre-commit` workflow-state checks defer local default-branch updates under normalized default-branch names while preserving composite-key enforcement for same-commit feature-branch pushes and negative controls.
 
 ### internal/hooks/harness_parity_test.go
 

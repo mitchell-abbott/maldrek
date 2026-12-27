@@ -589,7 +589,7 @@ func TestGitRunWorkflowStateDefense9(t *testing.T) {
 	opts := GitHookOptions{HomeDir: home, Config: cfg, Env: env}
 
 	// Pre-commit: missing workflow fails under enforce.
-	res := checkPreCommitWorkflowState(ctx, repo, repo, "", []string{"internal/a.go"}, nil, false, true, false, cfg, opts)
+	res := checkPreCommitWorkflowState(ctx, repo, repo, "", "main", []string{"internal/a.go"}, nil, false, true, false, cfg, opts)
 	if res == nil || res.Status != checks.StatusFail || !strings.Contains(res.Detail, sweepreceipt.ErrCodeWorkflowPlanMissing) {
 		t.Fatalf("pre-commit missing workflow = %+v, want fail/workflow_plan_missing", res)
 	}
@@ -608,7 +608,7 @@ func TestGitRunWorkflowStateDefense9(t *testing.T) {
 			{From: sweepreceipt.WorkflowPhaseS1, To: sweepreceipt.WorkflowPhaseS6, Event: "backfill", Timestamp: t1.Format(time.RFC3339Nano)},
 		},
 	})
-	res = checkPreCommitWorkflowState(ctx, repo, repo, "", []string{"internal/a.go"}, nil, false, true, false, cfg, opts)
+	res = checkPreCommitWorkflowState(ctx, repo, repo, "", "main", []string{"internal/a.go"}, nil, false, true, false, cfg, opts)
 	if res == nil || res.Status != checks.StatusFail || !strings.Contains(res.Detail, "non-monotonic") {
 		t.Fatalf("pre-commit non-monotonic = %+v, want fail/non-monotonic", res)
 	}
@@ -643,7 +643,7 @@ func TestGitRunWorkflowStateDefense9(t *testing.T) {
 		RemoteRef: "refs/heads/feat/hookless",
 		RemoteSHA: strings.Repeat("0", 40),
 	}}
-	pushRes := checkPrePushWorkflowState(ctx, repo, repo, cfg, false, false, map[string]prePushBranchMeta{}, updates, opts)
+	pushRes := checkPrePushWorkflowState(ctx, repo, repo, cfg, "main", false, false, false, map[prePushUpdateKey]prePushBranchMeta{}, updates, opts)
 	if pushRes == nil || pushRes.Status != checks.StatusFail || !strings.Contains(pushRes.Detail, "backfilled stamp") {
 		t.Fatalf("pre-push backfilled VerifiedAt = %+v, want fail/backfilled stamp", pushRes)
 	}
@@ -845,7 +845,7 @@ func TestHooksPreCommitAndPrePushWorkflowHardening(t *testing.T) {
 					{From: sweepreceipt.WorkflowPhaseS0, To: tc.phase, Event: "seed", Timestamp: nowTS},
 				},
 			})
-			res := checkPreCommitWorkflowState(ctx, repo, repo, "", []string{"internal/a.go"}, nil, false, true, false, cfg, opts)
+			res := checkPreCommitWorkflowState(ctx, repo, repo, "", "main", []string{"internal/a.go"}, nil, false, true, false, cfg, opts)
 			if res == nil || res.Status != checks.StatusFail {
 				t.Fatalf("%s: got %+v, want fail", tc.name, res)
 			}
@@ -886,8 +886,8 @@ func TestHooksPreCommitAndPrePushWorkflowHardening(t *testing.T) {
 		RemoteRef: "refs/heads/feat/k3-remote",
 		RemoteSHA: strings.Repeat("0", 40),
 	}}
-	meta := map[string]prePushBranchMeta{strings.ToLower(headSHA): {nonExemptTreeHash: liveTree}}
-	pushRes := checkPrePushWorkflowState(ctx, repo, repo, cfg, false, false, meta, updates, opts)
+	meta := map[prePushUpdateKey]prePushBranchMeta{prePushUpdateKeyFor(updates[0], "feat/k3-local", false): {nonExemptTreeHash: liveTree}}
+	pushRes := checkPrePushWorkflowState(ctx, repo, repo, cfg, "main", false, false, false, meta, updates, opts)
 	if pushRes == nil || pushRes.Status != checks.StatusFail {
 		t.Fatalf("pre-push empty bounds = %+v, want fail", pushRes)
 	}
@@ -917,7 +917,7 @@ func TestHooksPreCommitAndPrePushWorkflowHardening(t *testing.T) {
 			{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS10, Event: "seed", Timestamp: nowTS},
 		},
 	})
-	pushResEmptyTS := checkPrePushWorkflowState(ctx, repo, repo, cfg, false, false, meta, updates, opts)
+	pushResEmptyTS := checkPrePushWorkflowState(ctx, repo, repo, cfg, "main", false, false, false, meta, updates, opts)
 	if pushResEmptyTS == nil || pushResEmptyTS.Status != checks.StatusFail || !strings.Contains(pushResEmptyTS.Detail, "missing verified_at") {
 		t.Fatalf("pre-push empty VerifiedAt = %+v, want fail/missing verified_at", pushResEmptyTS)
 	}
@@ -942,7 +942,7 @@ func TestHooksPreCommitAndPrePushWorkflowHardening(t *testing.T) {
 			{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS10, Event: "seed", Timestamp: nowTS},
 		},
 	})
-	pushResBadTS := checkPrePushWorkflowState(ctx, repo, repo, cfg, false, false, meta, updates, opts)
+	pushResBadTS := checkPrePushWorkflowState(ctx, repo, repo, cfg, "main", false, false, false, meta, updates, opts)
 	if pushResBadTS == nil || pushResBadTS.Status != checks.StatusFail || !strings.Contains(pushResBadTS.Detail, "invalid verified_at") {
 		t.Fatalf("pre-push malformed VerifiedAt = %+v, want fail/invalid verified_at", pushResBadTS)
 	}
@@ -967,7 +967,7 @@ func TestHooksPreCommitAndPrePushWorkflowHardening(t *testing.T) {
 			{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS10, Event: "seed", Timestamp: nowTS},
 		},
 	})
-	pushResOK := checkPrePushWorkflowState(ctx, repo, repo, cfg, false, false, meta, append(updates, updates[0]), opts)
+	pushResOK := checkPrePushWorkflowState(ctx, repo, repo, cfg, "main", false, false, false, meta, append(updates, updates[0]), opts)
 	if pushResOK == nil || pushResOK.Status != checks.StatusPass {
 		t.Fatalf("pre-push valid bounds = %+v, want pass", pushResOK)
 	}
@@ -1611,8 +1611,8 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 			RemoteRef: "refs/heads/feat/r3b-wf",
 			RemoteSHA: strings.Repeat("0", 40),
 		}}
-		metaLive := map[string]prePushBranchMeta{strings.ToLower(headSHA): {nonExemptTreeHash: liveTree}}
-		metaZero := map[string]prePushBranchMeta{strings.ToLower(headSHA): {zeroChangeExit: true}}
+		metaLive := map[prePushUpdateKey]prePushBranchMeta{prePushUpdateKeyFor(updates[0], "feat/r3b-wf", false): {nonExemptTreeHash: liveTree}}
+		metaZero := map[prePushUpdateKey]prePushBranchMeta{prePushUpdateKeyFor(updates[0], "feat/r3b-wf", false): {zeroChangeExit: true}}
 
 		// state_machine=off returns nil even with S1/UNCOMMITTED state under sweep_gate=enforce.
 		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
@@ -1625,7 +1625,7 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 		cfgSMOff := makeWorkflowTestConfig("strict")
 		cfgSMOff.Workflow.StateMachine = "off"
 		cfgSMOff.Workflow.SweepGate = "enforce"
-		if res := checkPrePushWorkflowState(ctx, repo, repo, cfgSMOff, false, false, metaLive, updates, GitHookOptions{HomeDir: home, Config: cfgSMOff, Env: env}); res != nil {
+		if res := checkPrePushWorkflowState(ctx, repo, repo, cfgSMOff, "main", false, false, false, metaLive, updates, GitHookOptions{HomeDir: home, Config: cfgSMOff, Env: env}); res != nil {
 			t.Fatalf("state_machine=off pre-push = %+v, want nil", res)
 		}
 
@@ -1652,13 +1652,13 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 			seedWorkflowState(t, repo, home, tc.st)
 			for _, m := range []struct {
 				label string
-				meta  map[string]prePushBranchMeta
+				meta  map[prePushUpdateKey]prePushBranchMeta
 				opts  GitHookOptions
 			}{
 				{"sweep_gate_off", metaLive, optsSGOff},
 				{"zero_change_exit", metaZero, hOpts},
 			} {
-				res := checkPrePushWorkflowState(ctx, repo, repo, m.opts.Config, false, false, m.meta, updates, m.opts)
+				res := checkPrePushWorkflowState(ctx, repo, repo, m.opts.Config, "main", false, false, false, m.meta, updates, m.opts)
 				if res == nil || res.Status != checks.StatusFail || !strings.Contains(res.Detail, tc.want) {
 					t.Errorf("%s (%s): got %+v, want fail containing %q", tc.name, m.label, res, tc.want)
 				}
@@ -1678,10 +1678,10 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 					{ID: "p1", Title: "P1", Slot: sweepreceipt.TaskSlotPostLoop, Status: sweepreceipt.TaskStatusClean},
 				},
 			})
-			if res := checkPrePushWorkflowState(ctx, repo, repo, cfgSGOff, false, false, metaLive, updates, optsSGOff); res == nil || res.Status != checks.StatusPass {
+			if res := checkPrePushWorkflowState(ctx, repo, repo, cfgSGOff, "main", false, false, false, metaLive, updates, optsSGOff); res == nil || res.Status != checks.StatusPass {
 				t.Errorf("ready %s sweep_gate=off = %+v, want pass", ph, res)
 			}
-			if res := checkPrePushWorkflowState(ctx, repo, repo, cfg, false, false, metaZero, updates, hOpts); res == nil || res.Status != checks.StatusPass {
+			if res := checkPrePushWorkflowState(ctx, repo, repo, cfg, "main", false, false, false, metaZero, updates, hOpts); res == nil || res.Status != checks.StatusPass {
 				t.Errorf("ready %s zeroChangeExit = %+v, want pass", ph, res)
 			}
 		}
@@ -1705,7 +1705,7 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 				{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS2, Event: "seed", Timestamp: nowTS},
 			},
 		})
-		resWarn := checkPrePushWorkflowState(ctx, repo, repo, cfgAdvEnf, false, false, metaLive, updates, optsAdvEnf)
+		resWarn := checkPrePushWorkflowState(ctx, repo, repo, cfgAdvEnf, "main", false, false, false, metaLive, updates, optsAdvEnf)
 		if resWarn == nil || resWarn.Status != checks.StatusWarn || !strings.Contains(resWarn.Detail, "pre-ready phase S2") {
 			t.Errorf("advisory+enforce part (a) only = %+v, want warn/S2", resWarn)
 		}
@@ -1723,7 +1723,7 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 				{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS2, Event: "seed", Timestamp: nowTS},
 			},
 		})
-		resFail := checkPrePushWorkflowState(ctx, repo, repo, cfgAdvEnf, false, false, metaLive, updates, optsAdvEnf)
+		resFail := checkPrePushWorkflowState(ctx, repo, repo, cfgAdvEnf, "main", false, false, false, metaLive, updates, optsAdvEnf)
 		if resFail == nil || resFail.Status != checks.StatusFail || !strings.Contains(resFail.Detail, "UNCOMMITTED") {
 			t.Errorf("advisory+enforce part (a)+(b) = %+v, want fail/UNCOMMITTED", resFail)
 		}
@@ -1806,33 +1806,33 @@ func TestGuardDeliveryGateMissingWorkflowAndRunGitFailClosed(t *testing.T) {
 				{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS10, Event: "seed", Timestamp: nowTS},
 			},
 		})
-		meta := map[string]prePushBranchMeta{
-			strings.ToLower(headSHA): {nonExemptTreeHash: liveTree},
-			strings.Repeat("f", 40):  {nonExemptTreeHash: liveTree},
-		}
-
-		// Cancelled context fails closed immediately on commit timestamp lookup.
-		cancelCtx, cancel := context.WithCancel(ctx)
-		cancel()
 		updates := []prePushUpdate{{
 			LocalRef:  "refs/heads/feat/r5b",
 			LocalSHA:  headSHA,
 			RemoteRef: "refs/heads/feat/r5b",
 			RemoteSHA: strings.Repeat("0", 40),
 		}}
-		resCancel := checkPrePushWorkflowState(cancelCtx, repo, repo, cfg, false, false, meta, updates, hOpts)
-		if resCancel == nil || resCancel.Status != checks.StatusFail || !strings.Contains(resCancel.Detail, "unable to verify commit timestamp") {
-			t.Fatalf("pre-push cancelled ctx = %+v, want fail/unable to verify commit timestamp", resCancel)
-		}
-
-		// Unresolvable commit SHA fails closed for clean in_loop task Defense #9.
 		badUpdates := []prePushUpdate{{
 			LocalRef:  "refs/heads/feat/r5b",
 			LocalSHA:  strings.Repeat("f", 40),
 			RemoteRef: "refs/heads/feat/r5b",
 			RemoteSHA: strings.Repeat("0", 40),
 		}}
-		resUnres := checkPrePushWorkflowState(ctx, repo, repo, cfg, false, false, meta, badUpdates, hOpts)
+		meta := map[prePushUpdateKey]prePushBranchMeta{
+			prePushUpdateKeyFor(updates[0], "feat/r5b", false):    {nonExemptTreeHash: liveTree},
+			prePushUpdateKeyFor(badUpdates[0], "feat/r5b", false): {nonExemptTreeHash: liveTree},
+		}
+
+		// Cancelled context fails closed immediately on commit timestamp lookup (explicitBaseSet=true skips normalizeDefaultBranchName).
+		cancelCtx, cancel := context.WithCancel(ctx)
+		cancel()
+		resCancel := checkPrePushWorkflowState(cancelCtx, repo, repo, cfg, "main", true, false, false, meta, updates, hOpts)
+		if resCancel == nil || resCancel.Status != checks.StatusFail || !strings.Contains(resCancel.Detail, "unable to verify commit timestamp") {
+			t.Fatalf("pre-push cancelled ctx = %+v, want fail/unable to verify commit timestamp", resCancel)
+		}
+
+		// Unresolvable commit SHA fails closed for clean in_loop task Defense #9.
+		resUnres := checkPrePushWorkflowState(ctx, repo, repo, cfg, "main", false, false, false, meta, badUpdates, hOpts)
 		if resUnres == nil || resUnres.Status != checks.StatusFail || !strings.Contains(resUnres.Detail, "unable to verify commit timestamp") {
 			t.Fatalf("pre-push unresolvable commit SHA = %+v, want fail/unable to verify commit timestamp", resUnres)
 		}
@@ -1985,5 +1985,154 @@ func TestGuardDirectMergeFromMainWithSweepAndStateMachineEnforce(t *testing.T) {
 	decClean, err := EvaluateGuard(ctx, repo, rawClean, gOpts)
 	if err != nil || decClean.Decision != GuardDecisionAllow {
 		t.Fatalf("EvaluateGuard git merge feat/clean (cwd=%s) = (%+v, %v), want allow", shellQuotePath(repo), decClean, err)
+	}
+}
+
+func TestHooksWorkflowStateLocalDefaultBranchParityAndNegativeControls(t *testing.T) {
+	ctx := context.Background()
+	for _, defBranch := range []string{"main", "origin/main"} {
+		t.Run("default_"+strings.ReplaceAll(defBranch, "/", "_"), func(t *testing.T) {
+			repo := initWorkflowGitRepo(t, "main")
+			home := t.TempDir()
+			env := map[string]string{"HOME": home}
+			runGit := func(args ...string) string {
+				t.Helper()
+				cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+				cmd.Env = append(os.Environ(),
+					"GIT_AUTHOR_NAME=Test",
+					"GIT_AUTHOR_EMAIL=test@example.com",
+					"GIT_COMMITTER_NAME=Test",
+					"GIT_COMMITTER_EMAIL=test@example.com",
+				)
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("git %v failed: %v\n%s", args, err, out)
+				}
+				return strings.TrimSpace(string(out))
+			}
+
+			tomlCfg := "[stewardkit]\nprofile = \"strict\"\n[stewardkit.git]\ndefault_branch = \"" + defBranch + "\"\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n"
+			writeTestFile(t, filepath.Join(repo, config.ConfigFilename), tomlCfg, 0o644)
+			runGit("add", config.ConfigFilename)
+			runGit("commit", "-m", "chore: configure default_branch")
+			headSHA := runGit("rev-parse", "HEAD")
+			if strings.HasPrefix(defBranch, "origin/") {
+				runGit("update-ref", "refs/remotes/"+defBranch, headSHA)
+			}
+			cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+			if err != nil {
+				t.Fatalf("config.Load: %v", err)
+			}
+			cfg.RequireSpecialistSkills = false
+			cfg.Specialists.RequireExplicitModel = "off"
+			cfg.Specialists.ModelFloorEnforcement = "off"
+			cfg.Specialists.ArchitectHandoff = "off"
+			cfg.Specialists.CoordinatorAckPause = "off"
+			opts := GitHookOptions{HomeDir: home, Config: cfg, Env: env}
+
+			// Site 4: committing on main returns nil from checkPreCommitWorkflowState,
+			// remains blocked by default_branch without override, and passes full pre-commit with override.
+			if wf := checkPreCommitWorkflowState(ctx, repo, repo, "", defBranch, []string{"internal/a.go"}, nil, false, true, false, cfg, opts); wf != nil {
+				t.Fatalf("Site 4 on %s = %+v, want nil", defBranch, wf)
+			}
+			writeTestFile(t, filepath.Join(repo, "direct.go"), "package direct\n", 0o644)
+			runGit("add", "direct.go")
+			resBlocked, err := RunGitHook(ctx, repo, "pre-commit", nil, nil, GitHookOptions{HomeDir: home, Env: env, Config: cfg})
+			if err != nil || !resBlocked.Blocked {
+				t.Fatalf("pre-commit on %s without override: blocked=%v err=%v, want blocked", defBranch, resBlocked.Blocked, err)
+			}
+			if db := findHookCheck(t, resBlocked.Checks, "default_branch"); db.Status != checks.StatusFail {
+				t.Fatalf("pre-commit on %s without override: default_branch = %+v, want FAIL", defBranch, db)
+			}
+			envAllow := map[string]string{"HOME": home, "STEWARDKIT_ALLOW_DEFAULT_BRANCH": "1"}
+			resAllowed, err := RunGitHook(ctx, repo, "pre-commit", nil, nil, GitHookOptions{HomeDir: home, Env: envAllow, Config: cfg})
+			if err != nil || resAllowed.Blocked {
+				t.Fatalf("pre-commit on %s with override: blocked=%v err=%v checks=%+v, want PASS", defBranch, resAllowed.Blocked, err, resAllowed.Checks)
+			}
+			runGit("reset", "HEAD", "direct.go")
+
+			// Site 4 negative: cancelled ctx fails closed (either currentBranchOrUnborn or normalizeDefaultBranchName).
+			cancelCtx, cancel := context.WithCancel(ctx)
+			cancel()
+			if wfCancel := checkPreCommitWorkflowState(cancelCtx, repo, repo, "", defBranch, []string{"internal/a.go"}, nil, false, true, false, cfg, opts); wfCancel == nil || wfCancel.Status != checks.StatusFail || !strings.Contains(wfCancel.Detail, "context canceled") {
+				t.Fatalf("Site 4 cancelled ctx = %+v, want FAIL with context canceled", wfCancel)
+			}
+
+			// Site 4 negative: detached HEAD still fails closed with workflow_detached_head.
+			runGit("checkout", "--detach", headSHA)
+			if wfDet := checkPreCommitWorkflowState(ctx, repo, repo, "", defBranch, []string{"internal/a.go"}, nil, false, true, false, cfg, opts); wfDet == nil || wfDet.Status != checks.StatusFail || !strings.Contains(wfDet.Detail, sweepreceipt.ErrCodeWorkflowDetachedHead) {
+				t.Fatalf("Site 4 detached HEAD = %+v, want FAIL/%s", wfDet, sweepreceipt.ErrCodeWorkflowDetachedHead)
+			}
+			runGit("checkout", "main")
+
+			// Site 4 negative: feature branch without workflow state fails with workflow_plan_missing.
+			runGit("checkout", "-b", "feat/uninit")
+			if wfFeat := checkPreCommitWorkflowState(ctx, repo, repo, "", defBranch, []string{"internal/a.go"}, nil, false, true, false, cfg, opts); wfFeat == nil || wfFeat.Status != checks.StatusFail || !strings.Contains(wfFeat.Detail, sweepreceipt.ErrCodeWorkflowPlanMissing) {
+				t.Fatalf("Site 4 uninit feature branch = %+v, want FAIL/%s", wfFeat, sweepreceipt.ErrCodeWorkflowPlanMissing)
+			}
+			runGit("checkout", "main")
+
+			// Site 3 positive: refs/heads/main and HEAD (on main) skip workflow state lookup.
+			for _, localRef := range []string{"refs/heads/main", "HEAD"} {
+				wfPass := checkPrePushWorkflowState(ctx, repo, repo, cfg, defBranch, false, false, false, nil, []prePushUpdate{{
+					LocalRef: localRef, LocalSHA: headSHA, RemoteRef: "refs/heads/main", RemoteSHA: strings.Repeat("0", 40),
+				}}, opts)
+				if wfPass == nil || wfPass.Status != checks.StatusPass || !strings.Contains(wfPass.Detail, "default branch push") {
+					t.Fatalf("Site 3 %s on %s = %+v, want PASS/default branch push", localRef, defBranch, wfPass)
+				}
+			}
+
+			// Site 3 negative controls: feat/unswept:main, detached HEAD:main, raw SHA:main, explicitBaseSet=true.
+			runGit("branch", "feat/unswept", headSHA)
+			if wf := checkPrePushWorkflowState(ctx, repo, repo, cfg, defBranch, false, false, false, nil, []prePushUpdate{{
+				LocalRef: "refs/heads/feat/unswept", LocalSHA: headSHA, RemoteRef: "refs/heads/main", RemoteSHA: strings.Repeat("0", 40),
+			}}, opts); wf == nil || wf.Status != checks.StatusFail || !strings.Contains(wf.Detail, "feat/unswept") {
+				t.Fatalf("Site 3 feat/unswept:main = %+v, want FAIL for feat/unswept", wf)
+			}
+			runGit("checkout", "--detach", headSHA)
+			if wf := checkPrePushWorkflowState(ctx, repo, repo, cfg, defBranch, false, false, false, nil, []prePushUpdate{{
+				LocalRef: "HEAD", LocalSHA: headSHA, RemoteRef: "refs/heads/main", RemoteSHA: strings.Repeat("0", 40),
+			}}, opts); wf == nil || wf.Status != checks.StatusFail || !strings.Contains(wf.Detail, sweepreceipt.ErrCodeWorkflowDetachedHead) {
+				t.Fatalf("Site 3 detached HEAD:main = %+v, want FAIL/%s", wf, sweepreceipt.ErrCodeWorkflowDetachedHead)
+			}
+			runGit("checkout", "main")
+			if wf := checkPrePushWorkflowState(ctx, repo, repo, cfg, defBranch, false, false, false, nil, []prePushUpdate{{
+				LocalRef: headSHA, LocalSHA: headSHA, RemoteRef: "refs/heads/main", RemoteSHA: strings.Repeat("0", 40),
+			}}, opts); wf == nil || wf.Status != checks.StatusFail || !strings.Contains(wf.Detail, sweepreceipt.ErrCodeWorkflowPlanMissing) {
+				t.Fatalf("Site 3 rawSHA:main = %+v, want FAIL/%s", wf, sweepreceipt.ErrCodeWorkflowPlanMissing)
+			}
+			if wf := checkPrePushWorkflowState(ctx, repo, repo, cfg, defBranch, true, false, false, nil, []prePushUpdate{{
+				LocalRef: "refs/heads/main", LocalSHA: headSHA, RemoteRef: "refs/heads/main", RemoteSHA: strings.Repeat("0", 40),
+			}}, opts); wf == nil || wf.Status != checks.StatusFail || !strings.Contains(wf.Detail, sweepreceipt.ErrCodeWorkflowPlanMissing) {
+				t.Fatalf("Site 3 explicitBaseSet=true main = %+v, want FAIL/%s", wf, sweepreceipt.ErrCodeWorkflowPlanMissing)
+			}
+
+			// Site 3 multi-ref same-SHA isolation.
+			wfMulti := checkPrePushWorkflowState(ctx, repo, repo, cfg, defBranch, false, false, false, nil, []prePushUpdate{
+				{LocalRef: "refs/heads/main", LocalSHA: headSHA, RemoteRef: "refs/heads/main", RemoteSHA: strings.Repeat("0", 40)},
+				{LocalRef: "refs/heads/feat/unswept", LocalSHA: headSHA, RemoteRef: "refs/heads/feat/unswept", RemoteSHA: strings.Repeat("0", 40)},
+			}, opts)
+			if wfMulti == nil || wfMulti.Status != checks.StatusFail || !strings.Contains(wfMulti.Detail, "feat/unswept") {
+				t.Fatalf("Site 3 multi-ref same-SHA = %+v, want FAIL for feat/unswept", wfMulti)
+			}
+
+			// Site 3 cancelled ctx with explicitBaseSet=false fails closed on normalizeDefaultBranchName.
+			if wfCancel := checkPrePushWorkflowState(cancelCtx, repo, repo, cfg, defBranch, false, false, false, nil, []prePushUpdate{{
+				LocalRef: "refs/heads/main", LocalSHA: headSHA, RemoteRef: "refs/heads/main", RemoteSHA: strings.Repeat("0", 40),
+			}}, opts); wfCancel == nil || wfCancel.Status != checks.StatusFail || !strings.Contains(wfCancel.Detail, "unable to normalize default branch") {
+				t.Fatalf("Site 3 cancelled ctx = %+v, want FAIL/unable to normalize default branch", wfCancel)
+			}
+
+			// Invariant regression: checkPreToolUseWorkflowGate on main STILL denies uninitialized non-exempt writes/commits.
+			gOpts := GuardOptions{HomeDir: home, Config: cfg, Env: env}
+			reqsWrite, _ := checkPreToolUseWorkflowGate([]string{"internal/app.go"}, nil, false, repo, cfg, gOpts, false, false)
+			if len(reqsWrite) != 1 || reqsWrite[0].rule != sweepreceipt.ErrCodeWorkflowPlanMissing {
+				t.Fatalf("checkPreToolUseWorkflowGate write on %s = %+v, want %s", defBranch, reqsWrite, sweepreceipt.ErrCodeWorkflowPlanMissing)
+			}
+			reqsCommit, _ := checkPreToolUseWorkflowGate(nil, []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"-m", "x"}}}, false, repo, cfg, gOpts, false, false)
+			if len(reqsCommit) != 1 || reqsCommit[0].rule != sweepreceipt.ErrCodeWorkflowPlanMissing {
+				t.Fatalf("checkPreToolUseWorkflowGate commit on %s = %+v, want %s", defBranch, reqsCommit, sweepreceipt.ErrCodeWorkflowPlanMissing)
+			}
+		})
 	}
 }

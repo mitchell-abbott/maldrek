@@ -1601,11 +1601,269 @@ func TestPrePushSweepReceiptAllowsPushingFeatureBranchFromMain(t *testing.T) {
 		RemoteSHA: strings.Repeat("0", 40),
 	}}
 	res, _ := checkPrePushSweepReceipt(
-		ctx, repo, repo, "", cfg, "main", "main",
+		ctx, repo, repo, "", cfg, "main", "main", "main",
 		false, false, true, updates,
 		GitHookOptions{HomeDir: home, Config: cfg, Env: env},
 	)
 	if res.Status != checks.StatusPass {
 		t.Fatalf("pre-push feat/clean from main = %+v, want PASS", res)
 	}
+}
+
+func TestPrePushLocalDefaultBranchSweepAndFindingsParity(t *testing.T) {
+	ctx := context.Background()
+
+	setupRepo := func(t *testing.T, defaultBranch, deliveryMode string, ignoreCase bool) (repo, home string, env map[string]string, baseSHA, tipSHA string, cfg *config.Config) {
+		t.Helper()
+		tomlText := "[stewardkit]\nprofile = \"strict\"\n[stewardkit.git]\ndefault_branch = \"" + defaultBranch + "\"\ndelivery_mode = \"" + deliveryMode + "\"\n[stewardkit.docs]\nfindings = \"docs/findings.md\"\n"
+		repo, home, env = initTestGitRepo(t, tomlText)
+		runTestGit(t, repo, "checkout", "main")
+		if ignoreCase {
+			runTestGit(t, repo, "config", "core.ignorecase", "true")
+		}
+		writeTestFile(t, filepath.Join(repo, "docs", "findings.md"), "# Findings\n\n## Dropped Findings\n\n| ID | Status | Reason |\n| --- | --- | --- |\n| `DROP-1` | Dropped | kept dropped row |\n", 0o644)
+		runTestGit(t, repo, "add", "docs/findings.md")
+		runTestGit(t, repo, "commit", "-m", "chore: seed findings")
+		baseSHA = strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+		if strings.HasPrefix(defaultBranch, "origin/") {
+			runTestGit(t, repo, "update-ref", "refs/remotes/"+defaultBranch, baseSHA)
+		}
+		writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc V() int { return 2 }\n", 0o644)
+		runTestGit(t, repo, "add", "app.go")
+		runTestGit(t, repo, "commit", "-m", "feat: advance main")
+		tipSHA = strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+		var err error
+		cfg, err = config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+		if err != nil {
+			t.Fatalf("config.Load: %v", err)
+		}
+		cfg.RequireSpecialistSkills = false
+		cfg.Specialists.RequireExplicitModel = "off"
+		cfg.Specialists.ModelFloorEnforcement = "off"
+		cfg.Specialists.ArchitectHandoff = "off"
+		cfg.Specialists.CoordinatorAckPause = "off"
+		cfg.Bar.RequireTestsDocParity = false
+		return repo, home, env, baseSHA, tipSHA, cfg
+	}
+
+	stdinFor := func(updates ...prePushUpdate) *strings.Reader {
+		var sb strings.Builder
+		for _, u := range updates {
+			sb.WriteString(u.LocalRef + " " + u.LocalSHA + " " + u.RemoteRef + " " + u.RemoteSHA + "\n")
+		}
+		return strings.NewReader(sb.String())
+	}
+
+	for _, defBranch := range []string{"main", "origin/main"} {
+		t.Run("default_"+strings.ReplaceAll(defBranch, "/", "_"), func(t *testing.T) {
+			// Positive: direct-merge mode allows refs/heads/main and HEAD:refs/heads/main with zero receipt/workflow.
+			repo, home, env, baseSHA, tipSHA, cfg := setupRepo(t, defBranch, "direct-merge", false)
+			for _, tc := range []struct {
+				name     string
+				localRef string
+			}{
+				{"refs_heads_main", "refs/heads/main"},
+				{"head_on_main", "HEAD"},
+			} {
+				res, err := RunGitHook(ctx, repo, "pre-push", nil, stdinFor(prePushUpdate{
+					LocalRef: tc.localRef, LocalSHA: tipSHA, RemoteRef: "refs/heads/main", RemoteSHA: baseSHA,
+				}), GitHookOptions{HomeDir: home, Env: env, Config: cfg})
+				if err != nil || res.Blocked {
+					t.Fatalf("%s (%s): RunGitHook pre-push blocked=%v err=%v checks=%+v, want PASS", defBranch, tc.name, res.Blocked, err, res.Checks)
+				}
+			}
+
+			// Positive: pull-request mode WITH STEWARDKIT_ALLOW_DEFAULT_BRANCH=1 passes.
+			repoPR, homePR, envPR, basePR, tipPR, cfgPR := setupRepo(t, defBranch, "pull-request", false)
+			envAllow := map[string]string{"HOME": homePR, "STEWARDKIT_ALLOW_DEFAULT_BRANCH": "1"}
+			resAllow, err := RunGitHook(ctx, repoPR, "pre-push", nil, stdinFor(prePushUpdate{
+				LocalRef: "refs/heads/main", LocalSHA: tipPR, RemoteRef: "refs/heads/main", RemoteSHA: basePR,
+			}), GitHookOptions{HomeDir: homePR, Env: envAllow, Config: cfgPR})
+			if err != nil || resAllow.Blocked {
+				t.Fatalf("%s (PR + ALLOW_DEFAULT_BRANCH): blocked=%v err=%v checks=%+v, want PASS", defBranch, resAllow.Blocked, err, resAllow.Checks)
+			}
+
+			// Negative: pull-request mode WITHOUT STEWARDKIT_ALLOW_DEFAULT_BRANCH=1 MUST be blocked by default_branch_push.
+			resBlockPR, err := RunGitHook(ctx, repoPR, "pre-push", nil, stdinFor(prePushUpdate{
+				LocalRef: "refs/heads/main", LocalSHA: tipPR, RemoteRef: "refs/heads/main", RemoteSHA: basePR,
+			}), GitHookOptions{HomeDir: homePR, Env: envPR, Config: cfgPR})
+			if err != nil || !resBlockPR.Blocked {
+				t.Fatalf("%s (PR without override): blocked=%v err=%v, want blocked", defBranch, resBlockPR.Blocked, err)
+			}
+			if db := findHookCheck(t, resBlockPR.Checks, "default_branch_push"); db.Status != checks.StatusFail {
+				t.Fatalf("%s (PR without override): default_branch_push = %+v, want FAIL", defBranch, db)
+			}
+
+			// Site 2 with workflow.sweep_gate=off (metaByUpdate == nil): non-strict passes for main,
+			// while structural findings violation (deleted dropped ID) STILL fails.
+			cfgSGOff := *cfg
+			cfgSGOff.Workflow.SweepGate = "off"
+			cfgSGOff.Workflow.FindingsHygieneMode = "enforce"
+			fhOK := checkPrePushFindingsHygiene(
+				ctx, repo, repo, &cfgSGOff, defBranch, defBranch,
+				false, false, false, nil,
+				[]prePushUpdate{{LocalRef: "refs/heads/main", LocalSHA: tipSHA, RemoteRef: "refs/heads/main", RemoteSHA: baseSHA}},
+				GitHookOptions{HomeDir: home, Env: env, Config: &cfgSGOff},
+			)
+			if fhOK.Status != checks.StatusPass {
+				t.Fatalf("%s (sweep_gate=off, main): findings_hygiene = %+v, want PASS", defBranch, fhOK)
+			}
+			writeTestFile(t, filepath.Join(repo, "docs", "findings.md"), "# Findings\n", 0o644)
+			runTestGit(t, repo, "add", "docs/findings.md")
+			runTestGit(t, repo, "commit", "-m", "chore: drop committed dropped row")
+			badFindingsSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+			badUpdate := prePushUpdate{LocalRef: "refs/heads/main", LocalSHA: badFindingsSHA, RemoteRef: "refs/heads/main", RemoteSHA: baseSHA}
+			badMeta := map[prePushUpdateKey]prePushBranchMeta{
+				prePushUpdateKeyFor(badUpdate, "main", false): {resolvedDiffBase: baseSHA},
+			}
+			fhStruct := checkPrePushFindingsHygiene(
+				ctx, repo, repo, &cfgSGOff, defBranch, defBranch,
+				false, false, false, badMeta,
+				[]prePushUpdate{badUpdate},
+				GitHookOptions{HomeDir: home, Env: env, Config: &cfgSGOff},
+			)
+			if fhStruct.Status != checks.StatusFail {
+				t.Fatalf("%s (deleted dropped row): findings_hygiene = %+v, want FAIL", defBranch, fhStruct)
+			}
+			// Reset main back to tipSHA for remaining negative controls.
+			runTestGit(t, repo, "reset", "--hard", tipSHA)
+
+			// Create an unswept commit genuinely ahead of diffBase (including when defBranch == "main").
+			runTestGit(t, repo, "checkout", "-b", "feat/unswept", tipSHA)
+			writeTestFile(t, filepath.Join(repo, "unswept.go"), "package unswept\n", 0o644)
+			runTestGit(t, repo, "add", "unswept.go")
+			runTestGit(t, repo, "commit", "-m", "feat: unswept")
+			featSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+			runTestGit(t, repo, "checkout", "main")
+
+			// Negative: feat/unswept:refs/heads/main blocked by sweep_receipt, findings_hygiene, workflow_state.
+			resFeat, err := RunGitHook(ctx, repo, "pre-push", nil, stdinFor(prePushUpdate{
+				LocalRef: "refs/heads/feat/unswept", LocalSHA: featSHA, RemoteRef: "refs/heads/main", RemoteSHA: tipSHA,
+			}), GitHookOptions{HomeDir: home, Env: env, Config: cfg})
+			if err != nil || !resFeat.Blocked {
+				t.Fatalf("%s (feat/unswept:refs/heads/main): want blocked, got blocked=%v err=%v", defBranch, resFeat.Blocked, err)
+			}
+			for _, name := range []string{"sweep_receipt", "findings_hygiene", "workflow_state"} {
+				if c := findHookCheck(t, resFeat.Checks, name); c.Status != checks.StatusFail {
+					t.Errorf("%s (feat/unswept:refs/heads/main): %s = %+v, want FAIL", defBranch, name, c)
+				}
+			}
+
+			// Negative: raw SHA <sha>:refs/heads/main and refs/tags/v1:refs/heads/main blocked.
+			runTestGit(t, repo, "tag", "v1", featSHA)
+			for _, tc := range []struct {
+				name     string
+				localRef string
+			}{
+				{"raw_sha", featSHA},
+				{"tag_ref", "refs/tags/v1"},
+			} {
+				resNeg, err := RunGitHook(ctx, repo, "pre-push", nil, stdinFor(prePushUpdate{
+					LocalRef: tc.localRef, LocalSHA: featSHA, RemoteRef: "refs/heads/main", RemoteSHA: tipSHA,
+				}), GitHookOptions{HomeDir: home, Env: env, Config: cfg})
+				if err != nil || !resNeg.Blocked {
+					t.Fatalf("%s (%s): want blocked, got blocked=%v err=%v", defBranch, tc.name, resNeg.Blocked, err)
+				}
+				for _, name := range []string{"sweep_receipt", "findings_hygiene", "workflow_state"} {
+					if c := findHookCheck(t, resNeg.Checks, name); c.Status != checks.StatusFail {
+						t.Errorf("%s (%s): %s = %+v, want FAIL", defBranch, tc.name, name, c)
+					}
+				}
+			}
+
+			// Negative: detached HEAD:refs/heads/main blocked.
+			runTestGit(t, repo, "checkout", "--detach", featSHA)
+			resDet, err := RunGitHook(ctx, repo, "pre-push", nil, stdinFor(prePushUpdate{
+				LocalRef: "HEAD", LocalSHA: featSHA, RemoteRef: "refs/heads/main", RemoteSHA: tipSHA,
+			}), GitHookOptions{HomeDir: home, Env: env, Config: cfg})
+			if err != nil || !resDet.Blocked {
+				t.Fatalf("%s (detached HEAD): want blocked, got blocked=%v err=%v", defBranch, resDet.Blocked, err)
+			}
+			for _, name := range []string{"sweep_receipt", "findings_hygiene", "workflow_state"} {
+				if c := findHookCheck(t, resDet.Checks, name); c.Status != checks.StatusFail {
+					t.Errorf("%s (detached HEAD): %s = %+v, want FAIL", defBranch, name, c)
+				}
+			}
+			runTestGit(t, repo, "checkout", "main")
+
+			// Negative: explicit STEWARDKIT_BASE_REF=main (explicitBaseSet=true) blocked by self-ref check.
+			// Detach HEAD at tipSHA so validateExplicitBaseBranch passes and runPrePushHook exercises isSelfReferentialPrePushBase.
+			runTestGit(t, repo, "checkout", "--detach", tipSHA)
+			envExplicit := map[string]string{"HOME": home, "STEWARDKIT_BASE_REF": "main"}
+			resExp, err := RunGitHook(ctx, repo, "pre-push", nil, stdinFor(prePushUpdate{
+				LocalRef: "refs/heads/main", LocalSHA: tipSHA, RemoteRef: "refs/heads/main", RemoteSHA: baseSHA,
+			}), GitHookOptions{HomeDir: home, Env: envExplicit, Config: cfg})
+			runTestGit(t, repo, "checkout", "main")
+			if err != nil {
+				t.Fatalf("%s (explicit --base main): unexpected err=%v", defBranch, err)
+			}
+			if resExp == nil || !resExp.Blocked {
+				t.Fatalf("%s (explicit --base main): want blocked, got %+v", defBranch, resExp)
+			}
+			if c := findHookCheck(t, resExp.Checks, "sweep_receipt"); c.Status != checks.StatusFail {
+				t.Errorf("%s (explicit --base main): sweep_receipt = %+v, want FAIL", defBranch, c)
+			}
+			if c := findHookCheck(t, resExp.Checks, "check_bar"); c.Status != checks.StatusFail {
+				t.Errorf("%s (explicit --base main): check_bar = %+v, want FAIL", defBranch, c)
+			}
+		})
+	}
+
+	// Case-insensitive refs/heads/MAIN matches default_branch="main" when core.ignorecase=true.
+	t.Run("core_ignorecase_matches_default", func(t *testing.T) {
+		repo, home, env, baseSHA, tipSHA, cfg := setupRepo(t, "main", "direct-merge", true)
+		res, err := RunGitHook(ctx, repo, "pre-push", nil, stdinFor(prePushUpdate{
+			LocalRef: "refs/heads/MAIN", LocalSHA: tipSHA, RemoteRef: "refs/heads/MAIN", RemoteSHA: baseSHA,
+		}), GitHookOptions{HomeDir: home, Env: env, Config: cfg})
+		if err != nil || res.Blocked {
+			t.Fatalf("core.ignorecase refs/heads/MAIN blocked=%v err=%v checks=%+v, want PASS", res.Blocked, err, res.Checks)
+		}
+	})
+
+	// Multi-ref same-SHA isolation (zero cache poisoning across shared LocalSHA).
+	t.Run("multi_ref_same_sha_isolation", func(t *testing.T) {
+		repo, home, env, baseSHA, tipSHA, cfg := setupRepo(t, "origin/main", "direct-merge", false)
+		runTestGit(t, repo, "branch", "feat/unswept", tipSHA)
+
+		// (a) refs/heads/main @ S + refs/heads/feat/unswept @ S: feat/unswept MUST FAIL all 3 gates.
+		resFeat, err := RunGitHook(ctx, repo, "pre-push", nil, stdinFor(
+			prePushUpdate{LocalRef: "refs/heads/main", LocalSHA: tipSHA, RemoteRef: "refs/heads/main", RemoteSHA: baseSHA},
+			prePushUpdate{LocalRef: "refs/heads/feat/unswept", LocalSHA: tipSHA, RemoteRef: "refs/heads/feat/unswept", RemoteSHA: strings.Repeat("0", 40)},
+		), GitHookOptions{HomeDir: home, Env: env, Config: cfg})
+		if err != nil || !resFeat.Blocked {
+			t.Fatalf("multi-ref main+feat/unswept: want blocked, got blocked=%v err=%v", resFeat.Blocked, err)
+		}
+		for _, name := range []string{"sweep_receipt", "findings_hygiene", "workflow_state"} {
+			if c := findHookCheck(t, resFeat.Checks, name); c.Status != checks.StatusFail {
+				t.Errorf("multi-ref main+feat/unswept: %s = %+v, want FAIL", name, c)
+			}
+		}
+
+		// (b) refs/heads/main @ S + <S>:refs/heads/main @ S: raw SHA MUST FAIL sweep_receipt (no key collision).
+		resRaw, err := RunGitHook(ctx, repo, "pre-push", nil, stdinFor(
+			prePushUpdate{LocalRef: "refs/heads/main", LocalSHA: tipSHA, RemoteRef: "refs/heads/main", RemoteSHA: baseSHA},
+			prePushUpdate{LocalRef: tipSHA, LocalSHA: tipSHA, RemoteRef: "refs/heads/main", RemoteSHA: baseSHA},
+		), GitHookOptions{HomeDir: home, Env: env, Config: cfg})
+		if err != nil || !resRaw.Blocked {
+			t.Fatalf("multi-ref main+<sha>: want blocked, got blocked=%v err=%v", resRaw.Blocked, err)
+		}
+		if c := findHookCheck(t, resRaw.Checks, "sweep_receipt"); c.Status != checks.StatusFail {
+			t.Errorf("multi-ref main+<sha>: sweep_receipt = %+v, want FAIL", c)
+		}
+	})
+
+	// AST-10 fatal git exec error: cancelled ctx fails closed in Site 1 & Site 2.
+	t.Run("cancelled_ctx_fails_closed", func(t *testing.T) {
+		repo, home, env, baseSHA, tipSHA, cfg := setupRepo(t, "main", "direct-merge", false)
+		cancelCtx, cancel := context.WithCancel(ctx)
+		cancel()
+		updates := []prePushUpdate{{LocalRef: "refs/heads/main", LocalSHA: tipSHA, RemoteRef: "refs/heads/main", RemoteSHA: baseSHA}}
+		gOpts := GitHookOptions{HomeDir: home, Env: env, Config: cfg}
+		if sr, _ := checkPrePushSweepReceipt(cancelCtx, repo, repo, "", cfg, "main", "main", "main", false, false, true, updates, gOpts); sr.Status != checks.StatusFail {
+			t.Errorf("cancelled ctx checkPrePushSweepReceipt = %+v, want FAIL", sr)
+		}
+		if fh := checkPrePushFindingsHygiene(cancelCtx, repo, repo, cfg, "main", "main", false, false, false, nil, updates, gOpts); fh.Status != checks.StatusFail {
+			t.Errorf("cancelled ctx checkPrePushFindingsHygiene = %+v, want FAIL", fh)
+		}
+	})
 }

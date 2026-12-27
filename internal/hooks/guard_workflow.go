@@ -1165,7 +1165,7 @@ func validateWorkflowHistoryMonotonic(history []sweepreceipt.WorkflowTransitionE
 // across all 19 harnesses (including the 6 hookless harnesses) and single-agent mode.
 func checkPreCommitWorkflowState(
 	ctx context.Context,
-	resolvedRepo, gitTop, repoSubpath string,
+	resolvedRepo, gitTop, repoSubpath, defaultBranch string,
 	stagedAll []string,
 	stagedErr error,
 	caseInsensitive, hasHead, isInitialRepoCommit bool,
@@ -1201,6 +1201,17 @@ func checkPreCommitWorkflowState(
 			Status: failStatus,
 			Detail: "workflow_detached_head: HEAD is detached; create a feature branch with 'git switch -c <branch>' and run 'stewardkit workflow init'",
 		}
+	}
+	normDefault, normErr := normalizeDefaultBranchName(ctx, gitTop, defaultBranch, caseInsensitive)
+	if normErr != nil {
+		return &checks.CheckResult{
+			Name:   "workflow_state",
+			Status: checks.StatusFail,
+			Detail: fmt.Sprintf("unable to normalize default branch %q: %s", prescreens.RedactSecretsInText(defaultBranch), prescreens.SanitizeSubprocessErrorText(normErr.Error())),
+		}
+	}
+	if normDefault != "" && branchNamesEqual(branch, normDefault, caseInsensitive) {
+		return nil
 	}
 
 	gOpts := GuardOptions{HomeDir: opts.HomeDir, Config: cfg, Env: opts.Env, Platform: opts.Platform}
@@ -1275,8 +1286,9 @@ func checkPrePushWorkflowState(
 	ctx context.Context,
 	resolvedRepo, gitTop string,
 	cfg *config.Config,
-	caseInsensitive, selfRefPush bool,
-	metaBySHA map[string]prePushBranchMeta,
+	defaultBranch string,
+	explicitBaseSet, caseInsensitive, selfRefPush bool,
+	metaByUpdate map[prePushUpdateKey]prePushBranchMeta,
 	updates []prePushUpdate,
 	opts GitHookOptions,
 ) *checks.CheckResult {
@@ -1300,6 +1312,19 @@ func checkPrePushWorkflowState(
 		return nil
 	}
 
+	normDefault := ""
+	if !explicitBaseSet {
+		var normErr error
+		normDefault, normErr = normalizeDefaultBranchName(ctx, gitTop, defaultBranch, caseInsensitive)
+		if normErr != nil {
+			return &checks.CheckResult{
+				Name:   "workflow_state",
+				Status: checks.StatusFail,
+				Detail: fmt.Sprintf("unable to normalize default branch %q: %s", prescreens.RedactSecretsInText(defaultBranch), prescreens.SanitizeSubprocessErrorText(normErr.Error())),
+			}
+		}
+	}
+
 	gOpts := GuardOptions{HomeDir: opts.HomeDir, Config: cfg, Env: opts.Env, Platform: opts.Platform}
 	var problems []string
 	var warnings []string
@@ -1318,20 +1343,28 @@ func checkPrePushWorkflowState(
 		err   error
 	}
 	stateCache := make(map[string]cachedWFState, len(branchUpdates))
+	skippedDefaultCount := 0
 	for _, u := range branchUpdates {
-		branch := bareBranchNameFromRef(u.LocalRef, caseInsensitive)
-		if branch == "" || strings.EqualFold(branch, "HEAD") {
-			var cbErr error
-			branch, cbErr = currentBranchOrUnborn(ctx, gitTop)
-			if cbErr != nil {
-				addProblem(true, fmt.Sprintf("unable to resolve current branch: %s", prescreens.SanitizeSubprocessErrorText(cbErr.Error())))
-				continue
+		isLocalDefault, localBranch, lbErr := isPrePushLocalDefaultBranch(ctx, gitTop, u, normDefault, explicitBaseSet, caseInsensitive)
+		if lbErr != nil {
+			addProblem(true, fmt.Sprintf("unable to resolve local branch: %s", prescreens.SanitizeSubprocessErrorText(lbErr.Error())))
+			continue
+		}
+		if isLocalDefault {
+			skippedDefaultCount++
+			continue
+		}
+		if localBranch == "" {
+			enforceSM := wf.StateMachine == "enforce"
+			if isDetachedPrePushLocalRef(u.LocalRef, caseInsensitive) {
+				addProblem(enforceSM, fmt.Sprintf("%s: %s (detached HEAD local ref cannot skip workflow state)", prescreens.RedactSecretsInText(u.RemoteRef), sweepreceipt.ErrCodeWorkflowDetachedHead))
+			} else {
+				addProblem(enforceSM, fmt.Sprintf("%s: %s (non-branch local ref %q cannot skip workflow state)", prescreens.RedactSecretsInText(u.RemoteRef), sweepreceipt.ErrCodeWorkflowPlanMissing, prescreens.RedactSecretsInText(u.LocalRef)))
 			}
+			continue
 		}
-		if branch == "" || strings.EqualFold(branch, "HEAD") {
-			branch = bareBranchNameFromRef(u.RemoteRef, caseInsensitive)
-		}
-		meta := metaBySHA[strings.ToLower(u.LocalSHA)]
+		branch := localBranch
+		meta := metaByUpdate[prePushUpdateKeyFor(u, localBranch, caseInsensitive)]
 		cached, ok := stateCache[branch]
 		if !ok {
 			st, fnd, rerr := readWorkflowStatePureFS(resolvedRepo, branch, cfg, gOpts)
@@ -1464,6 +1497,13 @@ func checkPrePushWorkflowState(
 			Name:   "workflow_state",
 			Status: checks.StatusWarn,
 			Detail: strings.Join(warnings, " | "),
+		}
+	}
+	if skippedDefaultCount == len(branchUpdates) {
+		return &checks.CheckResult{
+			Name:   "workflow_state",
+			Status: checks.StatusPass,
+			Detail: "default branch push: workflow state check deferred to default_branch_push",
 		}
 	}
 	return &checks.CheckResult{
