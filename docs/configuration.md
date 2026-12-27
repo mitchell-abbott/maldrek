@@ -1491,7 +1491,7 @@ Grant a single-use, time-bounded escape-hatch token (`allow_once.json`, `0600`) 
 | `STEWARDKIT_REQUIRE_FIX_VERIFY` | `hooks run commit-msg`, `hooks run pre-commit` | When set to `1`, activates `fix_verify_receipt` in `commit-msg` and promotes advisory `pre-commit` warnings to fail-closed when `workflow.fix_verify_mode != "off"`, requiring a clean `--pre-commit --pass fix-verify` stamp (with distinct triager `--agent-id`) before committing Round 2+ fixes (`STEWARDKIT_SKIP_FIX_VERIFY=1` overrides `enforce` mode). |
 | `STEWARDKIT_SUBAGENTS_ACTIVE` | `hooks guard` | When set to `1`, treats `orchestration_mode = "auto"` as having subagents active, enforcing Hard Ban #1 (`hard_ban_1_lead_edit` / `hard_ban_1_lead_git`) on lead sessions (equivalent to `--assume-subagents`). |
 | `STEWARDKIT_LEAD_CONVERSATION_ID` | `hooks guard` | Optional Lead conversation ID used to identify the Lead session for Hard Ban #1 and `send_message` worker-reply disambiguation in Antigravity `PreToolUse` hooks. |
-| `STEWARDKIT_HARNESS` | `hooks compact-reminder`, `sweep-prep`, `skills match` | Optional canonical harness ID override filtering rendered `tier_map` entries when `--harness` is omitted. |
+| `STEWARDKIT_HARNESS` | `hooks compact-reminder`, `sweep-prep`, `skills match`, `sweep-stamp`, `sweep-verify`, `spec save`, `spec validate` | Optional canonical harness ID override filtering rendered `tier_map` entries when `--harness` is omitted and scoping single-harness `tier_map` model-floor resolution when no observed spawn harness is recorded. |
 | `STEWARDKIT_SKIP_FIX_VERIFY` | `hooks run pre-commit` | When set to `1`, overrides `workflow.fix_verify_mode = "enforce"` automatic `fix_verify_receipt` enforcement on `pre-commit` after explicit owner approval. |
 
 #### Profile-Calibrated Enforcement Matrix (`light` vs. `standard` vs. `strict`)
@@ -1509,7 +1509,7 @@ Grant a single-use, time-bounded escape-hatch token (`allow_once.json`, `0600`) 
 | `subagent_write_authority` (`specialists.subagent_authority_enforcement` preset) | `"off"` (skipped unless `subagent_authority_enforcement = "enforce"`) | `"advisory"` (execution-time blocking inactive unless `subagent_authority_enforcement = "enforce"`) | `"enforce"` (active execution-time `WriteAuthority` enforcement; set `subagent_authority_enforcement` to `"off"`/`"advisory"` to disable) |
 | Round 2+ `fix_verify_receipt` (`pre-commit`) | `"off"` (skipped) | `"advisory"` (warning; `STEWARDKIT_REQUIRE_FIX_VERIFY=1` to enforce) | `"enforce"` (fail-closed; `STEWARDKIT_SKIP_FIX_VERIFY=1` to skip) |
 | `every-commit` PR receipt gate (`gh pr {create,ready,merge}`, `workflow.{sweep_gate,state_machine}` presets) | Skipped (`sweep_gate = "off"`, `state_machine = "off"`) | Enforces sweep receipt (`sweep_gate = "enforce"`), advisory on workflow delivery (`state_machine = "advisory"`) | Enforces both sweep receipt (`sweep_gate = "enforce"`) and workflow delivery (`state_machine = "enforce"`) |
-| Anti-tamper lock (`.stewardkit.toml`, `.stewardkit.local.toml`, user `config.toml`, non-`--dry-run` `user-config {init,backfill,set-tier}`, `workflow reset`, & `init` on existing `.stewardkit.toml` — evaluated before `allow-once`) | Active | Active | Active |
+| Anti-tamper lock (`.stewardkit.toml`, `.stewardkit.local.toml`, user `config.toml`, non-`--dry-run` `user-config {init,backfill,set-tier}`, `workflow reset`, `init` on existing `.stewardkit.toml`, & `uninstall-repo --remove-config` — evaluated before `allow-once`) | Active | Active | Active |
 
 #### Exit Codes (`stewardkit hooks`)
 

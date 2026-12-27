@@ -1565,10 +1565,10 @@ func RecordWorkflowTask(ctx context.Context, repoRoot string, opts RecordTaskOpt
 	}, nil
 }
 
-// RemoveWorkflowTask removes a task ONLY in S1 (pre-confirm) or S8B when
-// !OwnerConfirmed && Status != TaskFailed (Defense #1). Locked removals fail
-// closed with workflow_task_locked unless overridden via owner-terminal
-// allow-once --action workflow-override.
+// RemoveWorkflowTask removes a task ONLY in S1 (pre-confirm, !OwnerConfirmed &&
+// Status != TaskStatusFailed) or S8B (!OwnerConfirmed && Status == TaskStatusClean)
+// (Defense #1). Locked removals fail closed with workflow_task_locked unless
+// overridden via owner-terminal allow-once --action workflow-override.
 func RemoveWorkflowTask(ctx context.Context, repoRoot string, opts RemoveTaskOptions) (*WorkflowMutationResult, error) {
 	ctx, cfg, excluded, loc, storeRepo, _, nowFn, err := prepareWorkflowContext(ctx, repoRoot, opts.WorkflowOptions, false)
 	if err != nil {
@@ -1791,10 +1791,27 @@ func ResetBranchWorkflow(ctx context.Context, repoRoot string, opts ResetWorkflo
 	}, nil
 }
 
+func resolveWorkflowSyncConfig(ctx context.Context, repoRoot string, cfg *config.Config, opts config.ResolveOptions) (*config.Config, bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if cfg == nil {
+		loaded, err := loadEffectiveConfig(ctx, repoRoot, nil, opts, true)
+		if err != nil {
+			return nil, false, err
+		}
+		cfg = loaded
+	}
+	if cfg.Mode == config.ModeExcluded || cfg.EffectiveWorkflow().StateMachine == "off" {
+		return cfg, true, nil
+	}
+	return cfg, false, nil
+}
+
 // SyncWorkflowAfterSpecSave updates an existing branch workflow after `spec save`
 // completes (sets LastSpecRevision and advances S3/S7B -> S4 when owner check-in
 // is not required and revision satisfies RequiredSpecRevision). No-op if no
-// workflow exists for branch or mode == ModeExcluded.
+// workflow exists for branch, mode == ModeExcluded, or workflow.state_machine == "off".
 func SyncWorkflowAfterSpecSave(
 	ctx context.Context,
 	repoRoot string,
@@ -1805,11 +1822,12 @@ func SyncWorkflowAfterSpecSave(
 	opts config.ResolveOptions,
 	nowFn func() time.Time,
 ) error {
-	if cfg != nil && cfg.Mode == config.ModeExcluded {
-		return nil
+	cfg, skip, err := resolveWorkflowSyncConfig(ctx, repoRoot, cfg, opts)
+	if err != nil || skip {
+		return err
 	}
 	mode := config.ModeGlobal
-	if cfg != nil && cfg.Mode != "" {
+	if cfg.Mode != "" {
 		mode = cfg.Mode
 	}
 	branchKey, err := SpecBranchKey(branch)
@@ -1883,8 +1901,8 @@ func SyncWorkflowAfterSpecSave(
 
 // MarkWorkflowSweptClean transitions an active branch workflow in S7 (or S6
 // when zeroChangeExit is true) to S8 (or S9/S10 if no pending in_loop/post_loop
-// tasks exist) after sweep-verify clears with OK=true. No-op when absent or
-// ModeExcluded.
+// tasks exist) after sweep-verify clears with OK=true. No-op when absent,
+// ModeExcluded, or workflow.state_machine == "off".
 func MarkWorkflowSweptClean(
 	ctx context.Context,
 	repoRoot string,
@@ -1894,11 +1912,12 @@ func MarkWorkflowSweptClean(
 	opts config.ResolveOptions,
 	nowFn func() time.Time,
 ) error {
-	if cfg != nil && cfg.Mode == config.ModeExcluded {
-		return nil
+	cfg, skip, err := resolveWorkflowSyncConfig(ctx, repoRoot, cfg, opts)
+	if err != nil || skip {
+		return err
 	}
 	mode := config.ModeGlobal
-	if cfg != nil && cfg.Mode != "" {
+	if cfg.Mode != "" {
 		mode = cfg.Mode
 	}
 	loc, storeRepo, err := resolveStoreLocationForMode(repoRoot, mode, opts)
@@ -1982,7 +2001,8 @@ func MarkWorkflowSweptClean(
 
 // MarkWorkflowTriageFindings transitions an active branch workflow in S7 to S7A,
 // evaluates deterministic S7A -> S7B Architect triggers, and locks
-// implementation when triage records >0 findings. No-op when absent or ModeExcluded.
+// implementation when triage records >0 findings. No-op when absent,
+// ModeExcluded, or workflow.state_machine == "off".
 func MarkWorkflowTriageFindings(
 	ctx context.Context,
 	repoRoot string,
@@ -1993,11 +2013,15 @@ func MarkWorkflowTriageFindings(
 	opts config.ResolveOptions,
 	nowFn func() time.Time,
 ) error {
-	if findings <= 0 || (cfg != nil && cfg.Mode == config.ModeExcluded) {
+	if findings <= 0 {
 		return nil
 	}
+	cfg, skip, err := resolveWorkflowSyncConfig(ctx, repoRoot, cfg, opts)
+	if err != nil || skip {
+		return err
+	}
 	mode := config.ModeGlobal
-	if cfg != nil && cfg.Mode != "" {
+	if cfg.Mode != "" {
 		mode = cfg.Mode
 	}
 	loc, storeRepo, err := resolveStoreLocationForMode(repoRoot, mode, opts)

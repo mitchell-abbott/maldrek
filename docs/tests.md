@@ -201,6 +201,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestWorkflowPlanBaseRetargetCLI`: Verifies `stewardkit workflow plan --base` retargets a non-delivered workflow's locked base ref, demotes swept states, resets downstream tasks, and rejects retargeting after delivery.
 - `TestSweepVerifyOmittedBaseRefRejectsLockedMismatchCLI`: Verifies `stewardkit sweep-verify` rejects a mismatched resolved base ref against the locked workflow base ref even when `--base` is omitted on the command line.
 - `TestSweepPrepZeroChangeSkipsFreezeAndSyncErrorReleasesFreezeCLI`: Verifies `stewardkit sweep-prep --freeze` skips freeze acquisition on exempt-only zero-change exits and releases any acquired freeze lockfile when workflow synchronization fails.
+- `TestSweepSyncOffMultiHarnessSpecAndS8BHelpCLI`: Verifies `sweep-stamp` and `sweep-verify` succeed without mutating or failing on stale mismatched-base workflow state when `workflow.state_machine` is off, `STEWARDKIT_HARNESS` scopes `spec save` and `spec validate` model-floor enforcement without cross-harness override leakage, and `workflow task remove --help` documents unconfirmed clean removal semantics.
 
 ### internal/config/config_test.go
 
@@ -485,6 +486,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestWorkflowExemptPathIsolationPOSIXBackslashTraversalAndGlobalMode`: Verifies workflow exempt-path matching preserves literal backslashes on POSIX, rejects path traversal segments, leading slashes, and policy basenames, and grants zero exemptions in Global Mode.
 - `TestWorkflowS10ExemptOnlyGitMutationsAndTreeMutatorBlocks`: Verifies delivery-phase git gating blocks working-tree and ref mutators and Global Mode commits while delegating exempt-only Project Mode `git add` and `commit` staging checks to native `pre-commit` on Git's real index.
 - `TestWorkflowFailClosedS0UnknownPhasesLockedS4AndDeliveryPhase`: Verifies exhaustive phase switches fail closed on initial or unknown workflow phases across guard, pre-commit, and pre-push checks, enforce locked fix-phase staging and commit rules, and require the delivery phase for delivery gating.
+- `TestUninstallRepoRemoveConfigAntiTamper`: Verifies `hooks guard` denies `stewardkit uninstall-repo --remove-config` and truthy flag variants (including chained commands) unconditionally before `allow-once` even when wildcard approval is active, while permitting false flag values, `--dry-run`, `--help`, and bare `uninstall-repo` for non-lead workers.
 
 ### internal/hooks/harness_parity_test.go
 
@@ -802,6 +804,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestReceiptAndFixVerifyRejectInvalidOrSelfReferentialBaseRef`: Verifies `StampPass`, `VerifyReceipt`, and `VerifyPreCommitFixVerify` fail closed on explicit invalid or self-referential base refs via static `ValidateWorkflowBaseRef`.
 - `TestVerifyReceiptCrossBranchHeadAndTargetBranch`: Verifies `VerifyReceipt` and `VerifyPreCommitFixVerify` validate base refs against explicit target branches and resolved head refs or raw commit object IDs, allowing cross-branch verification from the default branch while failing closed on self-referential base and target pairs.
 - `TestSweepReceiptBuildExemptPatternsGlobalModeZeroExempt`: Verifies `buildExemptPatterns` returns no exempt patterns in Global and Excluded modes while preserving Project Mode exemptions.
+- `TestMultiHarnessTierMapIsolationReceipts`: Verifies receipt stamping, receipt verification, pre-commit fix-verification, observed spawn matching, and `with_tier_map` requirements isolate per-domain `tier_map` overrides to the active observed or `STEWARDKIT_HARNESS` harness while degrading multi-harness lists and unknown harness IDs safely.
 
 ### internal/sweepreceipt/spec_test.go
 
@@ -813,6 +816,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestReadBranchSpecMetaPureFS`: Verifies pure-filesystem Architect Spec metadata reading returns persisted revision metadata without creating external directories and handles absent or excluded repositories cleanly.
 - `TestSpecComprehensivenessGates`: Verifies Architect Spec validation rejects unfilled placeholders outside code spans, enforces section structural anchors, requires verbatim Before/After or fenced diffs for protected files, and requires explicit policy glob naming in `Hard-Blocker & Trust-Boundary Check`.
 - `TestSpecExplicitnessGatesLinearPrecomputationParity`: Verifies linear precomputation in protected-file and policy-glob explicitness gates preserves exact pass and fail parity across case-sensitive and case-insensitive matching.
+- `TestMultiHarnessTierMapIsolationArchitectSpec`: Verifies `ValidateArchitectSpec`, `SaveBranchSpec`, `verifyArchitectSpawnProvenance`, and `ResolveObservedArchitectHarness` isolate per-domain `tier_map` overrides and fallback floor messages to the active observed or `STEWARDKIT_HARNESS` harness without cross-harness override leakage.
 
 ### internal/sweepreceipt/workflow_test.go
 
@@ -835,6 +839,8 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestWorkflowS6ToS8UnderSweepGateOffResetsStaleTasksAndBindsClean`: Verifies advancing from checkpoint to post-sweep verification with sweep gating disabled binds the live commit hash and tree hash, marks the commit clean, and resets stale in-loop and post-loop tasks.
 - `TestWorkflowS8BToS6DriftReconciliationAndPersistence`: Verifies live git drift during loop-boundary adjustment transitions cleanly back to checkpoint as uncommitted-unswept and persists reconciliation, while failing closed without drift.
 - `TestWorkflowS6ToS10UnderSweepGateOff`: Verifies transitioning from the checkpoint phase directly to delivery succeeds when `workflow.sweep_gate` is disabled (while still enforcing clean in-loop and post-loop tasks and denying non-empty diffs when sweep gating is enforced), matching sibling checkpoint-to-post-sweep transitions and next-step guidance.
+- `TestWorkflowAutomaticSyncNoOpWhenStateMachineOff`: Verifies `SyncWorkflowAfterSpecSave`, `MarkWorkflowSweptClean`, and `MarkWorkflowTriageFindings` return cleanly without mutating or failing on stale mismatched-base workflow files when `workflow.state_machine` is off (for both explicit and lazily loaded configuration).
+- `TestDescribeWorkflowPhaseS8BAccuracy`: Verifies `DescribeWorkflowPhase` for `S8B` reports unconfirmed clean task removal as allowed and removing owner-confirmed or non-clean tasks without override as forbidden.
 
 ### internal/templates/templates_test.go
 

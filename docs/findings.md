@@ -183,6 +183,10 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `SEC-R15-1` | Dropped | — | Dropped | S10 static git add/commit pathspec parser edge cases — Dropped: Owner-confirmed out-of-bar fake/red-hat scenario (Phase 1 rollback); S10 static git pathspec parsers removed in favor of native pre-commit on Git's real index. (Dec 27, 2026, 12:34 PM CST) |
 | `SEC-R15-2` | Dropped | — | Dropped | Hostile-repo git/red-hat edge cases in Item 8 rollback scope — Dropped: Owner-confirmed out-of-bar fake/red-hat scenario (Phase 1 rollback); S10 static git pathspec parsers removed in favor of native pre-commit on Git's real index. (Dec 27, 2026, 12:34 PM CST) |
 | `CR-R16-1` | Keep | Incorrect docs | Fixed | Aligned residual pre-Phase-1 rollback phrasing across docs/configuration.md, README.md, skills/steward-sweep/SKILL.md, and git-workflow specialist SKILL.md. |
+| `L1-F1` | Keep | Bypassed safety rule | Fixed | Blocked non-help, non-dry-run stewardkit uninstall-repo --remove-config unconditionally before allow-once in hooks guard (checkStewardkitInitAntiTamper / hasStewardkitRemoveConfigFlag); synthetic adversarial --out/--settings sub-claims were dropped under owner product-scope anti-adversarial directive. |
+| `L1-F2` | Keep | Bug | Fixed | Scoped tier_map model-floor resolution to the active observed or STEWARDKIT_HARNESS harness across sweep-stamp, sweep-verify, VerifyPreCommitFixVerify, spec save, spec validate, and verifyArchitectSpawnProvenance without cross-harness floor leakage. |
+| `L2-F1` | Keep | Bug | Fixed | Added immediate workflow.state_machine = off early exit to SyncWorkflowAfterSpecSave, MarkWorkflowSweptClean, MarkWorkflowTriageFindings, and CLI sweep-stamp/sweep-verify automatic workflow syncs so stale workflows or mismatched base refs never fail or mutate when disabled. |
+| `L2-F2` | Keep | Incorrect docs | Fixed | Aligned S8B task removal descriptions in workflow task remove --help, DescribeWorkflowPhase(S8B), and RemoveWorkflowTask doc comment with exact unconfirmed clean runtime enforcement. |
 
 ## Completed Branches
 

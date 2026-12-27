@@ -214,6 +214,8 @@ func (m ArchitectSpecMetadata) MarshalJSON() ([]byte, error) {
 type ValidateSpecOptions struct {
 	ModelTier string
 	Effort    string
+	Harness   string
+	Env       map[string]string
 }
 
 // SpecValidationResult is the structured result of ValidateArchitectSpec.
@@ -264,6 +266,7 @@ type SaveSpecOptions struct {
 	Reason                   string                `json:"reason,omitempty"`
 	ModelTier                string                `json:"model_tier,omitempty"`
 	Effort                   string                `json:"effort,omitempty"`
+	Harness                  string                `json:"harness,omitempty"`
 	AgentID                  string                `json:"agent_id,omitempty"`
 	DryRun                   bool                  `json:"dry_run,omitempty"`
 	SubagentSpawnHooksActive *bool                 `json:"-"`
@@ -286,6 +289,7 @@ func (o *SaveSpecOptions) RedactedCopy() SaveSpecOptions {
 		Reason:                   sanitizeSpecInline(o.Reason),
 		ModelTier:                sanitizeSpecInline(o.ModelTier),
 		Effort:                   sanitizeSpecInline(o.Effort),
+		Harness:                  sanitizeSpecInline(o.Harness),
 		AgentID:                  truncateUTF8Runes(sanitizeSpecInline(o.AgentID), maxStampFieldRunes),
 		DryRun:                   o.DryRun,
 		SubagentSpawnHooksActive: hooksActive,
@@ -714,7 +718,8 @@ func ValidateArchitectSpec(
 	res.OwnerCheckinRequired = len(res.OwnerCheckinReasons) > 0
 
 	// 7. Optional model_tier / effort validation against effective architect floor (honoring tier_map overrides and model_floor_enforcement).
-	floorErrs, floorWarns := validateArchitectModelFloor(opts.ModelTier, opts.Effort, cfg)
+	activeHarness := resolveActiveHarnessScope(opts.Harness, opts.Env)
+	floorErrs, floorWarns := validateArchitectModelFloor(opts.ModelTier, opts.Effort, activeHarness, cfg)
 	res.Errors = append(res.Errors, floorErrs...)
 	res.Warnings = append(res.Warnings, floorWarns...)
 
@@ -1395,8 +1400,8 @@ func isNoneValue(val string) bool {
 		strings.HasPrefix(lower, "none.")
 }
 
-func validateArchitectModelFloor(rawTier, rawEffort string, cfg *config.Config) (errs []string, warns []string) {
-	effFloor := skills.ResolveEffectiveDomainFloor("architect", "", cfg)
+func validateArchitectModelFloor(rawTier, rawEffort, harness string, cfg *config.Config) (errs []string, warns []string) {
+	effFloor := skills.ResolveEffectiveDomainFloor("architect", harness, cfg)
 	minTier, minEffort := effFloor.EffectiveMinTier, effFloor.EffectiveMinEffort
 	tier := strings.ToLower(strings.TrimSpace(rawTier))
 	effort := strings.ToLower(strings.TrimSpace(rawEffort))

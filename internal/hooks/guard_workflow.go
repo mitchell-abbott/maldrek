@@ -56,11 +56,37 @@ func classifyStewardkitWorkflow(parsed parsedStewardkitCmd, _ *config.Config, _ 
 	return cls
 }
 
-// checkStewardkitInitAntiTamper unconditionally blocks
-// `stewardkit init` whenever `.stewardkit.toml` ALREADY exists on disk in the
-// resolved target repo root (even with --force/--profile, unless --detect,
-// --dry-run, or --help), using pure-FS os.Lstat (failing closed on existing
-// regular files, symlinks, or non-ENOENT errors).
+func hasStewardkitRemoveConfigFlag(rawArgs []string) bool {
+	removeConfig := false
+	for i := 0; i < len(rawArgs); i++ {
+		tok := rawArgs[i]
+		if tok == "--" {
+			break
+		}
+		lower := strings.ToLower(tok)
+		if lower == "--remove-config" {
+			removeConfig = true
+			continue
+		}
+		if rawName, val, hasEq := strings.Cut(tok, "="); hasEq && strings.EqualFold(rawName, "--remove-config") {
+			removeConfig = parseStewardkitBoolFlagVal(val)
+			continue
+		}
+		if stewardkitValueFlags[tok] || (strings.HasPrefix(tok, "--") && stewardkitValueFlags[lower]) {
+			if i+1 < len(rawArgs) {
+				i++
+			}
+		}
+	}
+	return removeConfig
+}
+
+// checkStewardkitInitAntiTamper unconditionally blocks:
+//   - `stewardkit uninstall-repo --remove-config` (truthy forms, unless --dry-run or --help);
+//   - `stewardkit init` whenever `.stewardkit.toml` ALREADY exists on disk in the
+//     resolved target repo root (even with --force/--profile, unless --detect,
+//     --dry-run, or --help), using pure-FS os.Lstat (failing closed on existing
+//     regular files, symlinks, or non-ENOENT errors).
 // First-time `stewardkit init` when `.stewardkit.toml` does NOT exist yet is allowed.
 func checkStewardkitInitAntiTamper(
 	shellCmds []parsedShellCmd,
@@ -78,10 +104,28 @@ func checkStewardkitInitAntiTamper(
 			continue
 		}
 		parsed := parseStewardkitCommand(sc.rawArgs)
-		if parsed.help || parsed.dryRun || parsed.detect || len(parsed.positionals) == 0 {
+		if parsed.help || parsed.dryRun || len(parsed.positionals) == 0 {
 			continue
 		}
-		if !strings.EqualFold(parsed.positionals[0], "init") {
+		switch strings.ToLower(parsed.positionals[0]) {
+		case "uninstall-repo":
+			if hasStewardkitRemoveConfigFlag(sc.rawArgs) {
+				return denyGuardDecision(
+					mode,
+					event,
+					"git_hook_bypass",
+					fmt.Sprintf(
+						"removing %q via 'stewardkit uninstall-repo --remove-config' is forbidden for agent sessions (owner-terminal-only policy; omit '--remove-config' or use read-only '--dry-run')",
+						prescreens.RedactSecretsInText(config.ConfigFilename),
+					),
+				)
+			}
+			continue
+		case "init":
+			if parsed.detect {
+				continue
+			}
+		default:
 			continue
 		}
 		repoArg := stewardkitPositionalRepo(parsed, 1)

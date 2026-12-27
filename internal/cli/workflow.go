@@ -564,7 +564,7 @@ func (a *App) newWorkflowTaskRemoveCommand() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "remove [repo]",
-		Short: "Remove an unlocked workflow task (only S1 pre-confirm or S8B unconfirmed non-failing unless overridden).",
+		Short: "Remove an unlocked workflow task (only S1 pre-confirm or S8B unconfirmed clean unless overridden).",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(idFlag) == "" || strings.TrimSpace(reasonFlag) == "" {

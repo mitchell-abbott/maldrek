@@ -1817,7 +1817,7 @@ func TestWorkflowTargetBranchBaseRefTaskAndReceiptHardening(t *testing.T) {
 			Pass:      PassCodeReview,
 			ModelTier: config.ModelTierFallback,
 			Effort:    config.EffortHigh,
-		}, cfg)
+		}, "", cfg)
 		if len(issues) != 0 {
 			t.Fatalf("expected no hard issue under model_floor_enforcement=advisory, got %v", issues)
 		}
@@ -1829,7 +1829,7 @@ func TestWorkflowTargetBranchBaseRefTaskAndReceiptHardening(t *testing.T) {
 			Pass:      PassCodeReview,
 			ModelTier: config.ModelTierFallback,
 			Effort:    config.EffortHigh,
-		}, cfg)
+		}, "", cfg)
 		if len(issues) == 0 {
 			t.Fatalf("expected hard issue under model_floor_enforcement=enforce with always + tier_map")
 		}
@@ -2804,5 +2804,99 @@ func TestWorkflowS6ToS10UnderSweepGateOff(t *testing.T) {
 				mustWorkflowErrorCode(t, verr, ErrCodeWorkflowTransitionDenied)
 			}
 		})
+	}
+}
+
+func TestWorkflowAutomaticSyncNoOpWhenStateMachineOff(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo, home, cfg := initTestRepo(t, "strict", "subagents")
+	resolveOpts := config.ResolveOptions{HomeDir: home}
+	opts := WorkflowOptions{BaseRef: "main", HomeDir: home, Config: cfg}
+
+	if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{WorkflowOptions: opts, PlanMode: PlanModeDetailed}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ConfirmBranchWorkflowPlan(ctx, repo, ConfirmPlanOptions{WorkflowOptions: opts, OwnerApproved: true}); err != nil {
+		t.Fatal(err)
+	}
+	stRes, err := ReadBranchWorkflow(ctx, repo, opts, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Persist a stale S7 state bound to base_ref="main".
+	stRes.State.Phase = WorkflowPhaseS7
+	loc, _, err := resolveStoreLocationForMode(repo, cfg.Mode, resolveOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, resolvedBase, err := ensureWorkflowStore(loc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeWorkflowInRoot(resolvedBase, loc, stRes.BranchKey+".json", stRes.State); err != nil {
+		t.Fatal(err)
+	}
+	beforeBytes, err := os.ReadFile(stRes.WorkflowPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeInfo, err := os.Stat(stRes.WorkflowPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Switch to workflow.state_machine = "off" via both explicit cfg and nil cfg loaded from .stewardkit.local.toml.
+	offCfg := *cfg
+	offCfg.Workflow.StateMachine = "off"
+	writeTestFile(t, filepath.Join(repo, config.LocalConfigFilename), "[stewardkit.workflow]\nstate_machine = \"off\"\n")
+	headSHA := runGit(t, repo, "rev-parse", "HEAD")
+
+	for _, tc := range []struct {
+		name string
+		cfg  *config.Config
+	}{
+		{"explicit_cfg_off", &offCfg},
+		{"nil_cfg_loaded_from_local_toml", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := SyncWorkflowAfterSpecSave(ctx, repo, tc.cfg, stRes.Branch, 9, false, resolveOpts, nil); err != nil {
+				t.Fatalf("SyncWorkflowAfterSpecSave err = %v, want nil", err)
+			}
+			if err := MarkWorkflowSweptClean(ctx, repo, tc.cfg, stRes.Branch, "release/next", headSHA, strings.Repeat("a", 64), false, resolveOpts, nil); err != nil {
+				t.Fatalf("MarkWorkflowSweptClean(mismatched base) err = %v, want nil", err)
+			}
+			if err := MarkWorkflowTriageFindings(ctx, repo, tc.cfg, stRes.Branch, "release/next", headSHA, strings.Repeat("a", 64), 2, true, resolveOpts, nil); err != nil {
+				t.Fatalf("MarkWorkflowTriageFindings(mismatched base) err = %v, want nil", err)
+			}
+		})
+	}
+
+	afterBytes, err := os.ReadFile(stRes.WorkflowPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterInfo, err := os.Stat(stRes.WorkflowPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(afterBytes) != string(beforeBytes) {
+		t.Fatalf("stale workflow file was mutated under state_machine=off:\nbefore=%s\nafter=%s", beforeBytes, afterBytes)
+	}
+	if !afterInfo.ModTime().Equal(beforeInfo.ModTime()) {
+		t.Fatalf("stale workflow file modtime changed: before=%v after=%v", beforeInfo.ModTime(), afterInfo.ModTime())
+	}
+}
+
+func TestDescribeWorkflowPhaseS8BAccuracy(t *testing.T) {
+	t.Parallel()
+	status := DescribeWorkflowPhase(&BranchWorkflowState{Phase: WorkflowPhaseS8B}, nil)
+	wantAllowed := "workflow task remove (unconfirmed clean)"
+	wantForbidden := "removing owner_confirmed or non-clean tasks without workflow-override"
+	if !slices.Contains(status.AllowedActions, wantAllowed) {
+		t.Errorf("DescribeWorkflowPhase(S8B).AllowedActions = %v, want %q", status.AllowedActions, wantAllowed)
+	}
+	if !slices.Contains(status.ForbiddenActions, wantForbidden) {
+		t.Errorf("DescribeWorkflowPhase(S8B).ForbiddenActions = %v, want %q", status.ForbiddenActions, wantForbidden)
 	}
 }

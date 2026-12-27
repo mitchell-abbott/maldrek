@@ -2025,3 +2025,177 @@ func TestWorkflowFailClosedS0UnknownPhasesLockedS4AndDeliveryPhase(t *testing.T)
 		t.Errorf("checkWorkflowDeliveryGate(S10, DELIVERABLE) = (%v, %q), want ok", ok, detail)
 	}
 }
+
+func TestUninstallRepoRemoveConfigAntiTamper(t *testing.T) {
+	ctx := context.Background()
+	repo := initWorkflowGitRepo(t, "feat/uninstall-tamper")
+	home := t.TempDir()
+	env := map[string]string{"HOME": home}
+	writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n\n[stewardkit.workflow]\nstate_machine = \"off\"\n", 0o644)
+
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Grant allow-once --action all to prove anti-tamper fires pre-allow-once with zero consumption.
+	if _, err := sweepreceipt.GrantAllowOnce(ctx, repo, sweepreceipt.AllowOnceOptions{
+		Action:  sweepreceipt.AllowActionAll,
+		Reason:  "owner test",
+		HomeDir: home,
+		Config:  cfg,
+		Env:     env,
+	}); err != nil {
+		t.Fatalf("GrantAllowOnce: %v", err)
+	}
+
+	opts := GuardOptions{
+		Event:   GuardEventPreToolUse,
+		Format:  HookFormatClaude,
+		HomeDir: home,
+		Config:  cfg,
+		Env:     env,
+	}
+	singleOpts := opts
+	singleCfg := *cfg
+	singleCfg.OrchestrationMode = "single-agent"
+	singleOpts.Config = &singleCfg
+
+	denyCmds := []string{
+		"stewardkit uninstall-repo --remove-config",
+		"stewardkit uninstall-repo --remove-config=true",
+		"stewardkit uninstall-repo --remove-config=1",
+		"stewardkit uninstall-repo --remove-config=t",
+		"stewardkit uninstall-repo --remove-config=yes",
+		"stewardkit uninstall-repo --remove-config=TRUE",
+		"stewardkit uninstall-repo --remove-config=false --remove-config",
+		"echo ok && stewardkit uninstall-repo --remove-config",
+	}
+	for _, cmd := range denyCmds {
+		for _, modeTC := range []struct {
+			name      string
+			agentType string
+			gOpts     GuardOptions
+		}{
+			{"subagent", "backend", opts},
+			{"single_agent", "", singleOpts},
+		} {
+			t.Run("deny/"+modeTC.name+"/"+cmd, func(t *testing.T) {
+				payload, merr := json.Marshal(GuardInput{
+					Cwd:       repo,
+					ToolName:  "Bash",
+					AgentType: modeTC.agentType,
+					ToolInput: map[string]any{"command": cmd},
+				})
+				if merr != nil {
+					t.Fatal(merr)
+				}
+				dec, gerr := EvaluateGuard(ctx, repo, payload, modeTC.gOpts)
+				if gerr != nil {
+					t.Fatalf("EvaluateGuard(%q): %v", cmd, gerr)
+				}
+				if dec.Decision != GuardDecisionDeny || dec.Rule != "git_hook_bypass" {
+					t.Fatalf("EvaluateGuard(%q) = %+v, want deny/git_hook_bypass", cmd, dec)
+				}
+				if dec.AllowOnceConsumed {
+					t.Fatalf("EvaluateGuard(%q) unexpectedly consumed allow-once token", cmd)
+				}
+				if !strings.Contains(dec.Reason, "uninstall-repo --remove-config") {
+					t.Errorf("EvaluateGuard(%q) reason missing uninstall-repo --remove-config: %q", cmd, dec.Reason)
+				}
+			})
+		}
+	}
+
+	// Non-truthy, dry-run, help, and bare uninstall-repo must NOT hit checkStewardkitInitAntiTamper.
+	// Note: under subagent/single-agent with allow-once --action all granted above, bare uninstall-repo
+	// and --remove-config=false bypass Hard Ban #1 once anti-tamper lets them through; also test
+	// checkStewardkitInitAntiTamper directly for deterministic zero-interference verification.
+	allowCmds := [][]string{
+		{"uninstall-repo"},
+		{"uninstall-repo", "--remove-config=false"},
+		{"uninstall-repo", "--remove-config=0"},
+		{"uninstall-repo", "--remove-config=f"},
+		{"uninstall-repo", "--remove-config=no"},
+		{"uninstall-repo", "--remove-config", "--remove-config=false"},
+		{"uninstall-repo", "--dry-run", "--remove-config"},
+		{"uninstall-repo", "--help", "--remove-config"},
+		{"uninstall-repo", "--detect"}, // --detect is scoped to init; bare uninstall-repo passes anti-tamper
+		{"uninstall-repo", "--", "--remove-config"},
+	}
+	for _, args := range allowCmds {
+		t.Run("anti_tamper_allow/"+strings.Join(args, "_"), func(t *testing.T) {
+			dec := checkStewardkitInitAntiTamper(
+				[]parsedShellCmd{{bin: "stewardkit", rawArgs: args}},
+				repo, repo, home, cfg, GuardEventPreToolUse, opts,
+			)
+			if dec != nil {
+				t.Fatalf("checkStewardkitInitAntiTamper(%v) = %+v, want nil", args, dec)
+			}
+		})
+	}
+	// Verify flag-value spoofing (`--repo --remove-config`) is ignored.
+	if hasStewardkitRemoveConfigFlag([]string{"uninstall-repo", "--repo", "--remove-config"}) {
+		t.Fatalf("hasStewardkitRemoveConfigFlag must skip value of --repo")
+	}
+	// Verify init --detect stays bypassed while uninstall-repo --detect --remove-config stays denied.
+	if dec := checkStewardkitInitAntiTamper(
+		[]parsedShellCmd{{bin: "stewardkit", rawArgs: []string{"init", "--detect"}}},
+		repo, repo, home, cfg, GuardEventPreToolUse, opts,
+	); dec != nil {
+		t.Fatalf("init --detect = %+v, want nil", dec)
+	}
+	if dec := checkStewardkitInitAntiTamper(
+		[]parsedShellCmd{{bin: "stewardkit", rawArgs: []string{"uninstall-repo", "--detect", "--remove-config"}}},
+		repo, repo, home, cfg, GuardEventPreToolUse, opts,
+	); dec == nil || dec.Rule != "git_hook_bypass" {
+		t.Fatalf("uninstall-repo --detect --remove-config = %+v, want deny/git_hook_bypass", dec)
+	}
+
+	// End-to-end EvaluateGuard check: --dry-run, --help, and --remove-config=false/bare never trigger git_hook_bypass.
+	for _, cmd := range []string{
+		"stewardkit uninstall-repo --dry-run --remove-config",
+		"stewardkit uninstall-repo --help --remove-config",
+		"stewardkit uninstall-repo --remove-config=false",
+		"stewardkit uninstall-repo",
+	} {
+		t.Run("e2e_not_anti_tamper/"+cmd, func(t *testing.T) {
+			payload, merr := json.Marshal(GuardInput{
+				Cwd:       repo,
+				ToolName:  "Bash",
+				AgentType: "backend",
+				ToolInput: map[string]any{"command": cmd},
+			})
+			if merr != nil {
+				t.Fatal(merr)
+			}
+			dec, gerr := EvaluateGuard(ctx, repo, payload, opts)
+			if gerr != nil {
+				t.Fatalf("EvaluateGuard(%q): %v", cmd, gerr)
+			}
+			if dec.Decision == GuardDecisionDeny && dec.Rule == "git_hook_bypass" {
+				t.Fatalf("EvaluateGuard(%q) unexpectedly denied by git_hook_bypass: %+v", cmd, dec)
+			}
+		})
+	}
+	// Verify subagent WriteAuthorityRepo with single-agent allowed for dry-run/--help.
+	for _, cmd := range []string{
+		"stewardkit uninstall-repo --dry-run --remove-config",
+		"stewardkit uninstall-repo --help --remove-config",
+	} {
+		payload, merr := json.Marshal(GuardInput{
+			Cwd:       repo,
+			ToolName:  "Bash",
+			ToolInput: map[string]any{"command": cmd},
+		})
+		if merr != nil {
+			t.Fatal(merr)
+		}
+		dec, gerr := EvaluateGuard(ctx, repo, payload, singleOpts)
+		if gerr != nil {
+			t.Fatalf("EvaluateGuard(single-agent, %q): %v", cmd, gerr)
+		}
+		if dec.Decision != GuardDecisionAllow {
+			t.Fatalf("EvaluateGuard(single-agent, %q) = %+v, want allow", cmd, dec)
+		}
+	}
+}

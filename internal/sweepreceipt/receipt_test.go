@@ -3082,7 +3082,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 				Pass:      PassFixVerify,
 				ModelTier: config.ModelTierFlagship,
 				Effort:    config.EffortFallback,
-			}, cfg)
+			}, "", cfg)
 			if len(issues) == 0 || !strings.Contains(issues[0], "effort=fallback without --fallback-reason") {
 				t.Errorf("evaluateStampModelFloor(fix-verify effort=fallback) = %v, want fail-closed issue", issues)
 			}
@@ -4465,7 +4465,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 			Pass:      PassCodeReview,
 			ModelTier: config.ModelTierFlagship,
 			Effort:    config.EffortHigh,
-		}, "abc", now.Add(-time.Second), entries, cfg)
+		}, "abc", now.Add(-time.Second), entries, nil, cfg)
 		if len(issues) != 1 || !strings.Contains(issues[0], "contradicts observed spawn model") {
 			t.Errorf("expected cross-harness mismatch issue from evaluateObservedSpawnMatch, got %v", issues)
 		}
@@ -4839,5 +4839,232 @@ func TestSweepReceiptBuildExemptPatternsGlobalModeZeroExempt(t *testing.T) {
 	_, globalZero, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, &globalCfg)
 	if err != nil || globalZero {
 		t.Fatalf("Global Mode ComputeNonExemptTreeHash zeroChange = (%v, %v), want (false, nil)", globalZero, err)
+	}
+}
+
+func TestMultiHarnessTierMapIsolationReceipts(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	// (1) resolveActiveHarnessScope validates single canonical IDs and rejects lists/unknowns.
+	if got := resolveActiveHarnessScope("Claude", map[string]string{"STEWARDKIT_HARNESS": "antigravity"}); got != "claude" {
+		t.Fatalf("observed harness should win, got %q", got)
+	}
+	if got := resolveActiveHarnessScope("", map[string]string{"STEWARDKIT_HARNESS": "CLAUDE"}); got != "claude" {
+		t.Fatalf("env single canonical harness failed, got %q", got)
+	}
+	for _, bad := range []string{"claude,antigravity", "not-a-real-harness", "", "  "} {
+		if got := resolveActiveHarnessScope("", map[string]string{"STEWARDKIT_HARNESS": bad}); got != "" {
+			t.Errorf("resolveActiveHarnessScope(%q) = %q, want empty", bad, got)
+		}
+	}
+
+	// (2) requiresModelFlags isolates with_tier_map to active harness.
+	onlyAGCfg, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatal(err)
+	}
+	onlyAGCfg.Specialists.RequireExplicitModel = "with_tier_map"
+	onlyAGCfg.Specialists.TierMap = map[string]config.HarnessTierMap{
+		"antigravity": {Standard: []string{"ag-std"}},
+	}
+	if req, has, _ := requiresModelFlags(onlyAGCfg, "claude"); req || has {
+		t.Errorf("claude with only antigravity tier_map = (req=%v, has=%v), want (false, false)", req, has)
+	}
+	if req, has, _ := requiresModelFlags(onlyAGCfg, "antigravity"); !req || !has {
+		t.Errorf("antigravity with antigravity tier_map = (req=%v, has=%v), want (true, true)", req, has)
+	}
+
+	// (3) StampPass, VerifyReceipt, VerifyPreCommitFixVerify, and evaluateObservedSpawnMatch isolate floors per harness.
+	repo, home, cfg := initTestRepo(t, "strict", "subagents")
+	cfg.RequireSpecialistSkills = false
+	cfg.Specialists.RequireExplicitModel = "always"
+	cfg.Specialists.ModelFloorEnforcement = "enforce"
+	cfg.Bar.SecurityAuditMode = "off"
+	cfg.Bar.PerformanceAuditMode = "off"
+	cfg.Bar.VerifierAuditMode = "off"
+	cfg.Bar.ReleaseAuditMode = "off"
+	cfg.Simplify.AutoSweep = false
+	cfg.Specialists.TierMap = map[string]config.HarnessTierMap{
+		"antigravity": {
+			Lightweight: []string{"ag-lite-model (Low)"},
+			Standard:    []string{"ag-std-model (Medium)"},
+			Domains: map[string][]string{
+				PassCodeReview: {"ag-lite-model (Low)"},
+				PassTriage:     {"ag-std-model (Medium)"},
+			},
+		},
+		"claude": {
+			Lightweight: []string{"claude-lite-model (Low)"},
+			Standard:    []string{"claude-std-model (Medium)"},
+			Flagship:    []string{"claude-flag-model (High)"},
+		},
+	}
+
+	writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc Run() int { return 1 }\n")
+	runGit(t, repo, "add", "app.go")
+	runGit(t, repo, "commit", "-m", "feat: run")
+	headSHA := runGit(t, repo, "rev-parse", "HEAD")
+	treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", headSHA, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolveOpts := config.ResolveOptions{HomeDir: home}
+	if _, err := RecordPendingReceipt(repo, "main", headSHA, treeHash, false, []string{PassCodeReview, PassTriage}, cfg, resolveOpts); err != nil {
+		t.Fatal(err)
+	}
+
+	// Record claude observed spawns below claude blueprint floors (code-review: standard/medium; triage: standard/high).
+	now := time.Now().UTC().Add(2 * time.Second)
+	if err := RecordObservedSpawns(repo, config.ModeProject, []ObservedSpawnEntry{
+		{
+			Timestamp:      now.Format(time.RFC3339Nano),
+			TreeHash:       treeHash,
+			Domain:         PassCodeReview,
+			Model:          "claude-lite-model (Low)",
+			ResolvedTier:   config.ModelTierLightweight,
+			ResolvedEffort: config.EffortLow,
+			Harness:        "claude",
+		},
+		{
+			Timestamp:      now.Add(time.Millisecond).Format(time.RFC3339Nano),
+			TreeHash:       treeHash,
+			Domain:         PassTriage,
+			Model:          "claude-std-model (Medium)",
+			ResolvedTier:   config.ModelTierStandard,
+			ResolvedEffort: config.EffortMedium,
+			Harness:        "claude",
+		},
+	}, resolveOpts); err != nil {
+		t.Fatal(err)
+	}
+
+	// StampPass must reject below-floor claude code-review even though antigravity lowers code-review to lightweight/low.
+	if _, err := StampPass(ctx, repo, StampOptions{
+		BaseRef: "main", Pass: PassCodeReview, AgentID: "rev-claude",
+		ModelTier: config.ModelTierLightweight, Effort: config.EffortLow,
+		Findings: 0, SeverityTally: "0/0/0/0", HomeDir: home, Config: cfg,
+	}); err == nil {
+		t.Fatalf("expected StampPass(claude, lightweight/low) rejected despite antigravity domain override")
+	}
+
+	// Legacy obs.Harness == "" with STEWARDKIT_HARNESS=claude must still enforce claude floor in evaluateObservedSpawnMatch.
+	legacyEntries := []ObservedSpawnEntry{{
+		Timestamp:      now.Format(time.RFC3339Nano),
+		TreeHash:       treeHash,
+		Domain:         PassCodeReview,
+		Model:          "claude-lite-model (Low)",
+		ResolvedTier:   config.ModelTierLightweight,
+		ResolvedEffort: config.EffortLow,
+		Harness:        "",
+	}}
+	if issues := evaluateObservedSpawnMatch(PassCodeReview, PassStamp{
+		Pass: PassCodeReview, ModelTier: config.ModelTierFlagship, Effort: config.EffortHigh,
+	}, treeHash, now.Add(-time.Minute), legacyEntries, map[string]string{"STEWARDKIT_HARNESS": "claude"}, cfg); len(issues) == 0 {
+		t.Errorf("expected evaluateObservedSpawnMatch(legacy empty harness + STEWARDKIT_HARNESS=claude) to reject mismatch")
+	}
+
+	// Now verify antigravity observed spawns at lowered floors succeed in StampPass and VerifyReceipt.
+	later := now.Add(time.Second)
+	if err := RecordObservedSpawns(repo, config.ModeProject, []ObservedSpawnEntry{
+		{
+			Timestamp:      later.Format(time.RFC3339Nano),
+			TreeHash:       treeHash,
+			Domain:         PassCodeReview,
+			Model:          "ag-lite-model (Low)",
+			ResolvedTier:   config.ModelTierLightweight,
+			ResolvedEffort: config.EffortLow,
+			Harness:        "antigravity",
+		},
+		{
+			Timestamp:      later.Add(time.Millisecond).Format(time.RFC3339Nano),
+			TreeHash:       treeHash,
+			Domain:         PassTriage,
+			Model:          "ag-std-model (Medium)",
+			ResolvedTier:   config.ModelTierStandard,
+			ResolvedEffort: config.EffortMedium,
+			Harness:        "antigravity",
+		},
+	}, resolveOpts); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := StampPass(ctx, repo, StampOptions{
+		BaseRef: "main", Pass: PassCodeReview, AgentID: "rev-ag",
+		ModelTier: config.ModelTierLightweight, Effort: config.EffortLow,
+		Findings: 0, SeverityTally: "0/0/0/0", HomeDir: home, Config: cfg,
+	}); err != nil {
+		t.Fatalf("StampPass(antigravity, lightweight/low) unexpected err: %v", err)
+	}
+	if _, err := StampPass(ctx, repo, StampOptions{
+		BaseRef: "main", Pass: PassTriage, AgentID: "tri-ag",
+		ModelTier: config.ModelTierStandard, Effort: config.EffortMedium,
+		Findings: 0, SeverityTally: "0/0/0/0", HomeDir: home, Config: cfg,
+	}); err != nil {
+		t.Fatalf("StampPass(antigravity triage, standard/medium) unexpected err: %v", err)
+	}
+	if vres, err := VerifyReceipt(ctx, repo, VerifyOptions{
+		BaseRef: "main", HomeDir: home, Config: cfg, Env: map[string]string{"STEWARDKIT_HARNESS": "claude"},
+	}); err != nil || !vres.OK {
+		t.Fatalf("VerifyReceipt(observed antigravity overrides env claude) = (%+v, %v), want OK", vres, err)
+	}
+
+	// VerifyPreCommitFixVerify rejects tampered claude standard/medium stamp when no antigravity override applies to claude.
+	writeTestFile(t, filepath.Join(repo, "fix.go"), "package app\nfunc Fix() int { return 2 }\n")
+	runGit(t, repo, "add", "fix.go")
+	sib := 1
+	claudeEnv := map[string]string{"STEWARDKIT_HARNESS": "claude"}
+	if err := RecordObservedSpawns(repo, config.ModeProject, []ObservedSpawnEntry{
+		{
+			Timestamp:      later.Add(2 * time.Millisecond).Format(time.RFC3339Nano),
+			TreeHash:       treeHash,
+			Domain:         PassTriage,
+			Model:          "claude-std-model",
+			ResolvedTier:   config.ModelTierStandard,
+			ResolvedEffort: config.EffortMedium,
+			Harness:        "",
+		},
+	}, resolveOpts); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := StampPass(ctx, repo, StampOptions{
+		BaseRef: "main", Pass: PassFixVerify, AgentID: "tri-fix",
+		ModelTier: config.ModelTierStandard, Effort: config.EffortMedium,
+		Findings: 0, SeverityTally: "0/0/0/0", PreCommit: true, SiblingsChecked: &sib,
+		HomeDir: home, Config: cfg, Env: claudeEnv,
+	}); err == nil {
+		t.Fatalf("expected StampPass(fix-verify, STEWARDKIT_HARNESS=claude, standard/medium) rejected")
+	}
+	// Tamper receipt directly with standard/medium fix-verify stamp and confirm VerifyPreCommitFixVerify rejects for claude.
+	loc, _, err := resolveStoreLocationForMode(repo, cfg.Mode, resolveOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, _, found, err := readReceiptFromStore(loc, treeHash)
+	if err != nil || !found {
+		t.Fatalf("readReceiptFromStore: found=%v err=%v", found, err)
+	}
+	stagedTH, _, err := ComputeStagedNonExemptTreeHash(ctx, repo, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Stamps = append(rec.Stamps, PassStamp{
+		Pass:            PassFixVerify,
+		AgentID:         "tri-fix",
+		ModelTier:       config.ModelTierStandard,
+		Effort:          config.EffortMedium,
+		Findings:        0,
+		SeverityTally:   "0/0/0/0",
+		PreCommit:       true,
+		StagedTreeHash:  stagedTH,
+		SiblingsChecked: &sib,
+		StampedAt:       later.Add(3 * time.Millisecond).Format(time.RFC3339),
+	})
+	if _, err := writeReceiptToStore(loc, treeHash, rec); err != nil {
+		t.Fatal(err)
+	}
+	if ok, detail, verr := VerifyPreCommitFixVerify(ctx, repo, VerifyOptions{
+		BaseRef: "main", HomeDir: home, Config: cfg, Env: claudeEnv,
+	}); verr != nil || ok {
+		t.Fatalf("VerifyPreCommitFixVerify(STEWARDKIT_HARNESS=claude, standard/medium) = (ok=%v, detail=%q, err=%v), want fail", ok, detail, verr)
 	}
 }

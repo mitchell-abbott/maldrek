@@ -700,7 +700,7 @@ func TestWorkflowCLI(t *testing.T) {
 		gitCmd("add", ".")
 		gitCmd("commit", "-m", "chore: init stewardkit")
 		if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte(
-			"[stewardkit]\norchestration_mode = \"single-agent\"\n[stewardkit.workflow]\ntriage_architect_trigger = \"auto\"\nindependent_triage = false\n[stewardkit.specialists]\narchitect_handoff = \"auto\"\n",
+			"[stewardkit]\norchestration_mode = \"single-agent\"\n[stewardkit.workflow]\nstate_machine = \"enforce\"\ntriage_architect_trigger = \"auto\"\nindependent_triage = false\n[stewardkit.specialists]\narchitect_handoff = \"auto\"\n",
 		), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -1009,4 +1009,210 @@ func TestSweepPrepZeroChangeSkipsFreezeAndSyncErrorReleasesFreezeCLI(t *testing.
 	if fs.Active {
 		t.Fatalf("expected freeze lockfile to be released after workflow sync error, got %+v", fs)
 	}
+}
+
+func TestSweepSyncOffMultiHarnessSpecAndS8BHelpCLI(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. L2-F1: workflow.state_machine = "off" in .stewardkit.local.toml skips automatic workflow sync
+	//    on sweep-stamp, sweep-verify, and spec save without failing or mutating a stale base_ref workflow.
+	t.Run("StateMachineOffSkipsSweepAndSpecWorkflowSync", func(t *testing.T) {
+		tmp := t.TempDir()
+		home := filepath.Join(tmp, "home")
+		repo := filepath.Join(tmp, "repo")
+		if err := os.MkdirAll(home, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		initWorkflowGitRepo(t, repo, "main")
+		f := false
+		zero := 0.0
+		if _, err := installer.InitRepo(ctx, repo, installer.InitOptions{
+			Profile:               workflowTestStrPtr("standard"),
+			OrchestrationMode:     workflowTestStrPtr("single-agent"),
+			RequireTestsDocParity: &f,
+			MinFreeDiskGB:         &zero,
+			SecurityAudit:         &f,
+			PerformanceAudit:      &f,
+			ScaffoldDocs:          true,
+		}); err != nil {
+			t.Fatalf("InitRepo: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte(config.LocalConfigFilename+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{
+			{"-C", repo, "add", "-A"},
+			{"-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "chore: init stewardkit"},
+			{"-C", repo, "branch", "release/next"},
+			{"-C", repo, "switch", "-c", "feat/sync-off-cli"},
+		} {
+			if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+				t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+			}
+		}
+		commitWorkflowFile(t, repo, "app.go", "package main\nfunc App() int { return 1 }\n", "feat: add app")
+
+		// Seed a stale branch workflow locked to base_ref="main" in S7.
+		for _, args := range [][]string{
+			{"workflow", "init", repo, "--home", home, "--mode", "detailed", "--base", "main", "--json"},
+			{"workflow", "confirm", repo, "--home", home, "--owner-approved", "--json"},
+			{"workflow", "advance", repo, "--home", home, "--to", "S3", "--json"},
+			{"workflow", "advance", repo, "--home", home, "--to", "S4", "--json"},
+			{"workflow", "advance", repo, "--home", home, "--to", "S6", "--json"},
+			{"workflow", "advance", repo, "--home", home, "--to", "S7", "--json"},
+		} {
+			if code, out, errOut := runCLIForWorkflowTest(t, args...); code != 0 {
+				t.Fatalf("%v failed (%d): out=%s err=%s", args, code, out, errOut)
+			}
+		}
+		stBefore, err := sweepreceipt.ReadBranchWorkflow(ctx, repo, sweepreceipt.WorkflowOptions{HomeDir: home}, false)
+		if err != nil || !stBefore.Exists {
+			t.Fatalf("ReadBranchWorkflow before: err=%v st=%+v", err, stBefore)
+		}
+		rawBefore, err := os.ReadFile(stBefore.WorkflowPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Opt out via .stewardkit.local.toml.
+		if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte(
+			"[stewardkit.workflow]\nstate_machine = \"off\"\n[stewardkit.specialists]\narchitect_provenance = \"off\"\n",
+		), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		// Prepare receipt against mismatched base `release/next`.
+		code, out, errOut := runCLIForWorkflowTest(t, "sweep-prep", repo, "--home", home, "--base", "release/next", "--no-skills", "--json")
+		if code != 0 {
+			t.Fatalf("sweep-prep failed (%d): out=%s err=%s", code, out, errOut)
+		}
+		var sp struct {
+			RequiredReviewPasses []string `json:"required_review_passes"`
+		}
+		if err := json.Unmarshal([]byte(out), &sp); err != nil {
+			t.Fatalf("decode sweep-prep JSON: %v\n%s", err, out)
+		}
+
+		// sweep-stamp --pass triage --findings 2 --base release/next succeeds with zero workflow mutation.
+		code, out, errOut = runCLIForWorkflowTest(t, "sweep-stamp", repo, "--home", home, "--base", "release/next", "--pass", "triage", "--findings", "2", "--json")
+		if code != 0 {
+			t.Fatalf("sweep-stamp triage findings=2 failed (%d): out=%s err=%s", code, out, errOut)
+		}
+
+		// Stamp clean required passes and run sweep-verify --base release/next.
+		for _, pass := range sp.RequiredReviewPasses {
+			code, out, errOut = runCLIForWorkflowTest(t, "sweep-stamp", repo, "--home", home, "--base", "release/next", "--pass", pass, "--findings", "0", "--json")
+			if code != 0 {
+				t.Fatalf("sweep-stamp %s failed (%d): out=%s err=%s", pass, code, out, errOut)
+			}
+		}
+		code, out, errOut = runCLIForWorkflowTest(t, "sweep-verify", repo, "--home", home, "--base", "release/next", "--json")
+		if code != 0 {
+			t.Fatalf("sweep-verify failed (%d): out=%s err=%s", code, out, errOut)
+		}
+
+		// spec save also exits 0 without mutating the stale workflow file.
+		specFile := filepath.Join(tmp, "spec.md")
+		validSpec := "## Component & File Map\n- Edit `src/app.go`\n- New internal/ packages: None\n\n## Interface & Invariant Contracts\n- `Run()` returns nil on clean execution.\n\n## Statechart & Failure Modes\n- Stateless — N/A; invalid input returns an error.\n\n## Sibling-Sink Inventory\n- `src/app.go` is the sole entrypoint.\n\n## Hard-Blocker & Trust-Boundary Check\n- All Hard Blockers pass.\n- Open Decisions / Unvetted Dependencies: None\n\n## Work Slices & Test Matrix\n- Slice 1: update `src/app.go` and run `go test ./...`.\n"
+		if err := os.WriteFile(specFile, []byte(validSpec), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		code, out, errOut = runCLIForWorkflowTest(t, "spec", "save", repo, "--home", home, "--file", specFile, "--json")
+		if code != 0 {
+			t.Fatalf("spec save failed (%d): out=%s err=%s", code, out, errOut)
+		}
+
+		rawAfter, err := os.ReadFile(stBefore.WorkflowPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(rawBefore, rawAfter) {
+			t.Fatalf("expected stale workflow file untouched under state_machine=off;\nbefore: %s\nafter:  %s", string(rawBefore), string(rawAfter))
+		}
+	})
+
+	// 2. L1-F2: STEWARDKIT_HARNESS=claude scopes architect floor checks to claude despite antigravity override.
+	t.Run("MultiHarnessSpecFloorIsolation", func(t *testing.T) {
+		tmp := t.TempDir()
+		home := filepath.Join(tmp, "home")
+		repo := filepath.Join(tmp, "repo")
+		if err := os.MkdirAll(home, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		initWorkflowGitRepo(t, repo, "feat/spec-harness-cli")
+		f := false
+		if _, err := installer.InitRepo(ctx, repo, installer.InitOptions{
+			Profile:               workflowTestStrPtr("strict"),
+			OrchestrationMode:     workflowTestStrPtr("subagents"),
+			RequireTestsDocParity: &f,
+			ScaffoldDocs:          true,
+		}); err != nil {
+			t.Fatalf("InitRepo: %v", err)
+		}
+		localTOML := strings.Join([]string{
+			"[stewardkit.specialists]",
+			`architect_provenance = "off"`,
+			`model_floor_enforcement = "enforce"`,
+			"",
+			"[stewardkit.specialists.tier_map.antigravity]",
+			`standard = ["gemini-pro-override (Medium)"]`,
+			`flagship = ["gemini-ultra-default (High)"]`,
+			"",
+			"[stewardkit.specialists.tier_map.antigravity.domains]",
+			`architect = ["gemini-pro-override (Medium)"]`,
+			"",
+			"[stewardkit.specialists.tier_map.claude]",
+			`standard = ["claude-sonnet-4"]`,
+			`flagship = ["claude-opus-4"]`,
+			"",
+		}, "\n")
+		if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte(localTOML), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		specFile := filepath.Join(tmp, "spec.md")
+		validSpec := "## Component & File Map\n- Edit `src/app.go`\n- New internal/ packages: None\n\n## Interface & Invariant Contracts\n- `Run()` returns nil on clean execution.\n\n## Statechart & Failure Modes\n- Stateless — N/A; invalid input returns an error.\n\n## Sibling-Sink Inventory\n- `src/app.go` is the sole entrypoint.\n\n## Hard-Blocker & Trust-Boundary Check\n- All Hard Blockers pass.\n- Open Decisions / Unvetted Dependencies: None\n\n## Work Slices & Test Matrix\n- Slice 1: update `src/app.go` and run `go test ./...`.\n"
+		if err := os.WriteFile(specFile, []byte(validSpec), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		// Under antigravity, lowered domain floor allows standard/medium.
+		t.Setenv("STEWARDKIT_HARNESS", "antigravity")
+		code, out, errOut := runCLIForWorkflowTest(t, "spec", "save", repo, "--home", home, "--file", specFile, "--model-tier", "standard", "--effort", "medium", "--json")
+		if code != 0 {
+			t.Fatalf("antigravity spec save standard/medium failed (%d): out=%s err=%s", code, out, errOut)
+		}
+
+		// Under claude, claude's flagship/medium floor rejects standard/medium on both save and validate.
+		t.Setenv("STEWARDKIT_HARNESS", "claude")
+		code, out, _ = runCLIForWorkflowTest(t, "spec", "save", repo, "--home", home, "--file", specFile, "--model-tier", "standard", "--effort", "medium", "--json")
+		if code == 0 || !strings.Contains(out, "standard") {
+			t.Fatalf("claude spec save standard/medium expected floor failure, got code=%d out=%s", code, out)
+		}
+		code, out, _ = runCLIForWorkflowTest(t, "spec", "validate", repo, "--home", home, "--json")
+		if code == 0 || !strings.Contains(out, "standard") {
+			t.Fatalf("claude spec validate saved standard/medium spec expected floor failure, got code=%d out=%s", code, out)
+		}
+	})
+
+	// 3. L2-F2: workflow task remove --help and DescribeWorkflowPhase(S8B) wording accuracy.
+	t.Run("S8BTaskRemoveHelpAndDescriptor", func(t *testing.T) {
+		code, out, errOut := runCLIForWorkflowTest(t, "workflow", "task", "remove", "--help")
+		if code != 0 {
+			t.Fatalf("workflow task remove --help failed (%d): out=%s err=%s", code, out, errOut)
+		}
+		if !strings.Contains(out, "S8B unconfirmed clean") || strings.Contains(out, "non-failing") {
+			t.Fatalf("unexpected workflow task remove --help output: %s", out)
+		}
+		desc := sweepreceipt.DescribeWorkflowPhase(&sweepreceipt.BranchWorkflowState{
+			Phase: sweepreceipt.WorkflowPhaseS8B,
+		}, nil)
+		joinedAllowed := strings.Join(desc.AllowedActions, " | ")
+		joinedForbidden := strings.Join(desc.ForbiddenActions, " | ")
+		if !strings.Contains(joinedAllowed, "workflow task remove (unconfirmed clean)") {
+			t.Fatalf("DescribeWorkflowPhase(S8B) allowed = %q, want unconfirmed clean", joinedAllowed)
+		}
+		if !strings.Contains(joinedForbidden, "removing owner_confirmed or non-clean tasks without workflow-override") {
+			t.Fatalf("DescribeWorkflowPhase(S8B) forbidden = %q, want non-clean tasks", joinedForbidden)
+		}
+	})
 }

@@ -263,6 +263,7 @@ func (a *App) newSpecValidateCommand() *cobra.Command {
 					valOpts.ModelTier = loaded.Metadata.AuthorModelTier
 					valOpts.Effort = loaded.Metadata.AuthorEffort
 				}
+				valOpts.Harness = sweepreceipt.ResolveObservedArchitectHarness(repo, cfg.Mode, config.ResolveOptions{HomeDir: homeDir})
 			}
 
 			valRes, err := sweepreceipt.ValidateArchitectSpec(repo, cfg, rawMarkdown, valOpts)

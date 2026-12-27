@@ -1306,8 +1306,8 @@ func DescribeWorkflowPhase(state *BranchWorkflowState, cfg *config.Config) Workf
 		allowed = []string{"read-only audit/verification subagents", "workflow task record (in_loop)"}
 		forbidden = []string{"running S8 when not SWEPT_CLEAN", "rubber-stamping stale/unspawned tasks"}
 	case WorkflowPhaseS8B:
-		allowed = []string{"workflow task add", "workflow task remove (unconfirmed non-failing)", "workflow advance"}
-		forbidden = []string{"removing owner_confirmed or failed tasks without workflow-override"}
+		allowed = []string{"workflow task add", "workflow task remove (unconfirmed clean)", "workflow advance"}
+		forbidden = []string{"removing owner_confirmed or non-clean tasks without workflow-override"}
 	case WorkflowPhaseS9:
 		allowed = []string{"read-only post_loop tasks", "workflow task record (post_loop)"}
 		forbidden = []string{"repo code edits", "coding spawns", "mutating git commits"}

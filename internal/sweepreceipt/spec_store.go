@@ -291,6 +291,47 @@ func modelMaxTierForEntry(model, harness string, tierMap map[string]config.Harne
 	return false, ""
 }
 
+func latestObservedArchitectHarness(entries []ObservedSpawnEntry, existing *ArchitectSpecMetadata) string {
+	var existingUpdatedAt time.Time
+	hasExistingTS := false
+	if existing != nil {
+		if ts, ok := parseObservedSpawnTimestamp(existing.UpdatedAt); ok {
+			existingUpdatedAt = ts
+			hasExistingTS = true
+		}
+	}
+	for i := len(entries) - 1; i >= 0; i-- {
+		entry := entries[i]
+		if !strings.EqualFold(strings.TrimSpace(entry.Domain), "architect") {
+			continue
+		}
+		if hasExistingTS {
+			entryTS, ok := parseObservedSpawnTimestamp(entry.Timestamp)
+			if !ok || !entryTS.After(existingUpdatedAt) {
+				continue
+			}
+		}
+		if h := strings.ToLower(strings.TrimSpace(entry.Harness)); h != "" {
+			return h
+		}
+	}
+	return ""
+}
+
+// ResolveObservedArchitectHarness returns the latest observed architect spawn
+// harness in spawn_log.json (read-only), or "" on ModeExcluded, absent log, or
+// read error.
+func ResolveObservedArchitectHarness(repoRoot, mode string, resolveOpts config.ResolveOptions) string {
+	if mode == config.ModeExcluded {
+		return ""
+	}
+	entries, err := LoadObservedSpawns(repoRoot, mode, resolveOpts)
+	if err != nil {
+		return ""
+	}
+	return latestObservedArchitectHarness(entries, nil)
+}
+
 func verifyArchitectSpawnProvenance(
 	ctx context.Context,
 	repoRoot string,
@@ -314,7 +355,12 @@ func verifyArchitectSpawnProvenance(
 	if err != nil {
 		return nil, err
 	}
-	effFloor := skills.ResolveEffectiveDomainFloor("architect", "", cfg)
+	fallbackObs := strings.TrimSpace(opts.Harness)
+	if fallbackObs == "" {
+		fallbackObs = latestObservedArchitectHarness(entries, existing)
+	}
+	fallbackHarness := resolveActiveHarnessScope(fallbackObs, opts.ResolveOpts.Env)
+	effFloor := skills.ResolveEffectiveDomainFloor("architect", fallbackHarness, cfg)
 	minTier, minEffort := effFloor.EffectiveMinTier, effFloor.EffectiveMinEffort
 
 	hooksActive := true
@@ -375,7 +421,8 @@ func verifyArchitectSpawnProvenance(
 		resolvedEffort := strings.ToLower(strings.TrimSpace(entry.ResolvedEffort))
 
 		// User-defined .domains.architect overrides are unconditionally authorized.
-		entryFloor := skills.ResolveEffectiveDomainFloor("architect", entry.Harness, cfg)
+		entryHarness := resolveActiveHarnessScope(entry.Harness, opts.ResolveOpts.Env)
+		entryFloor := skills.ResolveEffectiveDomainFloor("architect", entryHarness, cfg)
 		if entryFloor.EnforcementMode == "off" || entryFloor.IsAuthorizedModel(entry.Model) {
 			return nil, nil
 		}
@@ -399,7 +446,7 @@ func verifyArchitectSpawnProvenance(
 			continue
 		}
 		if entryFloor.EnforcementMode == "enforce" && resolvedTier == "" {
-			if mapped, maxTier := modelMaxTierForEntry(model, entry.Harness, cfg.Specialists.TierMap); mapped && maxTier != "" && !config.ModelTierMeetsFloor(maxTier, entryMinTier) {
+			if mapped, maxTier := modelMaxTierForEntry(model, entryHarness, cfg.Specialists.TierMap); mapped && maxTier != "" && !config.ModelTierMeetsFloor(maxTier, entryMinTier) {
 				continue
 			}
 		}
@@ -500,20 +547,33 @@ func SaveBranchSpec(
 		return nil, newReceiptError("architect spec revision reason exceeds maximum length of %d characters", maxSpecReasonRunes)
 	}
 
+	loc, _, err := resolveStoreLocationForMode(repoRoot, mode, opts.ResolveOpts)
+	if err != nil {
+		return nil, err
+	}
+
+	specHarness := strings.TrimSpace(opts.Harness)
+	if specHarness == "" {
+		var peekExisting *ArchitectSpecMetadata
+		if meta, found, metaErr := readBranchSpecMetaFromLoc(loc, branch); metaErr == nil && found {
+			peekExisting = meta
+		}
+		if entries, spawnErr := loadObservedSpawnsFromStore(loc); spawnErr == nil {
+			specHarness = latestObservedArchitectHarness(entries, peekExisting)
+		}
+	}
+
 	valRes, err := ValidateArchitectSpec(repoRoot, cfg, rawMarkdown, ValidateSpecOptions{
 		ModelTier: opts.ModelTier,
 		Effort:    opts.Effort,
+		Harness:   specHarness,
+		Env:       opts.ResolveOpts.Env,
 	})
 	if err != nil {
 		return nil, err
 	}
 	if !valRes.OK {
 		return nil, newReceiptError("architect spec validation failed: %s", strings.Join(valRes.Errors, "; "))
-	}
-
-	loc, _, err := resolveStoreLocationForMode(repoRoot, mode, opts.ResolveOpts)
-	if err != nil {
-		return nil, err
 	}
 
 	nowFn := opts.Now

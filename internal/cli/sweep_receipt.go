@@ -105,24 +105,26 @@ func (a *App) newSweepStampCommand() *cobra.Command {
 				if cfgErr != nil {
 					return a.emitError("sweep-stamp", cfgErr, common.asJSON)
 				}
-				effectiveBase := strings.TrimSpace(baseFlag)
-				if effectiveBase == "" {
-					effectiveBase = strings.TrimSpace(wfCfg.Git.DefaultBranch)
-				}
-				if syncErr := sweepreceipt.MarkWorkflowTriageFindings(
-					cmd.Context(),
-					repo,
-					wfCfg,
-					"",
-					effectiveBase,
-					res.HeadSHA,
-					res.NonExemptTreeHash,
-					findingsFlag,
-					architectRequiredFlag,
-					config.ResolveOptions{HomeDir: homeDir},
-					nil,
-				); syncErr != nil {
-					return a.emitError("sweep-stamp", syncErr, common.asJSON)
+				if wfCfg.EffectiveWorkflow().StateMachine != "off" {
+					effectiveBase := strings.TrimSpace(baseFlag)
+					if effectiveBase == "" {
+						effectiveBase = strings.TrimSpace(wfCfg.Git.DefaultBranch)
+					}
+					if syncErr := sweepreceipt.MarkWorkflowTriageFindings(
+						cmd.Context(),
+						repo,
+						wfCfg,
+						"",
+						effectiveBase,
+						res.HeadSHA,
+						res.NonExemptTreeHash,
+						findingsFlag,
+						architectRequiredFlag,
+						config.ResolveOptions{HomeDir: homeDir},
+						nil,
+					); syncErr != nil {
+						return a.emitError("sweep-stamp", syncErr, common.asJSON)
+					}
 				}
 			}
 
@@ -197,23 +199,25 @@ func (a *App) newSweepVerifyCommand() *cobra.Command {
 				if cfgErr != nil {
 					return a.emitError("sweep-verify", cfgErr, common.asJSON)
 				}
-				effectiveBase := strings.TrimSpace(baseFlag)
-				if effectiveBase == "" {
-					effectiveBase = strings.TrimSpace(res.BaseRef)
-				}
-				if syncErr := sweepreceipt.MarkWorkflowSweptClean(
-					cmd.Context(),
-					repo,
-					wfCfg,
-					"",
-					effectiveBase,
-					res.HeadSHA,
-					res.NonExemptTreeHash,
-					res.ZeroChangeExit,
-					config.ResolveOptions{HomeDir: homeDir},
-					nil,
-				); syncErr != nil {
-					return a.emitError("sweep-verify", syncErr, common.asJSON)
+				if wfCfg.EffectiveWorkflow().StateMachine != "off" {
+					effectiveBase := strings.TrimSpace(baseFlag)
+					if effectiveBase == "" {
+						effectiveBase = strings.TrimSpace(res.BaseRef)
+					}
+					if syncErr := sweepreceipt.MarkWorkflowSweptClean(
+						cmd.Context(),
+						repo,
+						wfCfg,
+						"",
+						effectiveBase,
+						res.HeadSHA,
+						res.NonExemptTreeHash,
+						res.ZeroChangeExit,
+						config.ResolveOptions{HomeDir: homeDir},
+						nil,
+					); syncErr != nil {
+						return a.emitError("sweep-verify", syncErr, common.asJSON)
+					}
 				}
 			}
 
