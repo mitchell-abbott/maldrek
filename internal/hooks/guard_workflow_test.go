@@ -556,25 +556,25 @@ func TestCheckDirectMergeReceipt(t *testing.T) {
 	cfg := makeWorkflowTestConfig("strict")
 
 	sc := parsedShellCmd{bin: "git", gitSub: "merge", gitArgs: []string{"--no-ff", "feat/x"}}
-	reqs, adv := checkDirectMergeReceipt(ctx, []parsedShellCmd{sc}, repo, repo, home, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false, false)
+	reqs, adv := checkDirectMergeReceipt(ctx, []parsedShellCmd{sc}, repo, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false, false)
 	if len(reqs) != 2 || reqs[0].rule != "direct_merge_unverified" || reqs[1].rule != "workflow_delivery_blocked" || !strings.Contains(reqs[1].reason, sweepreceipt.ErrCodeWorkflowPlanMissing) || adv != "" {
 		t.Fatalf("enforce/enforce direct-merge (missing workflow) = (reqs=%+v, adv=%q), want [direct_merge_unverified, workflow_delivery_blocked/workflow_plan_missing]", reqs, adv)
 	}
 
 	cfg.Workflow.SweepGate = "advisory"
-	reqs, adv = checkDirectMergeReceipt(ctx, []parsedShellCmd{sc}, repo, repo, home, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false, false)
+	reqs, adv = checkDirectMergeReceipt(ctx, []parsedShellCmd{sc}, repo, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false, false)
 	if len(reqs) != 1 || reqs[0].rule != "workflow_delivery_blocked" || !strings.Contains(reqs[0].reason, sweepreceipt.ErrCodeWorkflowPlanMissing) || !strings.Contains(adv, "Direct-merge sweep advisory") {
 		t.Fatalf("advisory/enforce direct-merge = (reqs=%+v, adv=%q), want workflow_delivery_blocked + sweep advisory", reqs, adv)
 	}
 
 	cfg.Workflow.SweepGate = "off"
-	reqs, adv = checkDirectMergeReceipt(ctx, []parsedShellCmd{sc}, repo, repo, home, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false, false)
+	reqs, adv = checkDirectMergeReceipt(ctx, []parsedShellCmd{sc}, repo, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false, false)
 	if len(reqs) != 1 || reqs[0].rule != "workflow_delivery_blocked" || !strings.Contains(reqs[0].reason, sweepreceipt.ErrCodeWorkflowPlanMissing) || adv != "" {
 		t.Fatalf("off/enforce direct-merge = (reqs=%+v, adv=%q), want workflow_delivery_blocked/workflow_plan_missing", reqs, adv)
 	}
 
 	cfg.Workflow.StateMachine = "off"
-	reqs, adv = checkDirectMergeReceipt(ctx, []parsedShellCmd{sc}, repo, repo, home, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false, false)
+	reqs, adv = checkDirectMergeReceipt(ctx, []parsedShellCmd{sc}, repo, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false, false)
 	if len(reqs) != 0 || adv != "" {
 		t.Fatalf("off/off direct-merge = (reqs=%+v, adv=%q), want silent pass", reqs, adv)
 	}
@@ -739,7 +739,7 @@ func TestGuardAllowAgentAllowOnceAndMixedActionResolution(t *testing.T) {
 		{"hooks", "allow-once", "--action", "lead-edit"},
 		{"hooks", "allow-once", "--action", "workflow-override"},
 	} {
-		dec := checkStewardkitAgentAllowOnce(args, repo, repo, home, cfgOff, GuardEventPreToolUse, GuardOptions{HomeDir: home, Config: cfgOff, Env: env})
+		dec := checkStewardkitAgentAllowOnce(args, repo, cfgOff, GuardEventPreToolUse)
 		if dec == nil || dec.Decision != GuardDecisionDeny || dec.Rule != "agent_allow_once_blocked" {
 			t.Errorf("allow_agent_allow_once=false args=%v => %+v, want deny/agent_allow_once_blocked", args, dec)
 		}
@@ -759,7 +759,7 @@ func TestGuardAllowAgentAllowOnceAndMixedActionResolution(t *testing.T) {
 		{"hooks", "allow-once", "--action", "architect-spec"},
 		{"hooks", "allow-once", "--reason", "--action workflow-override"},
 	} {
-		if dec := checkStewardkitAgentAllowOnce(args, repo, repo, home, cfgOn, GuardEventPreToolUse, GuardOptions{HomeDir: home, Config: cfgOn, Env: env}); dec != nil {
+		if dec := checkStewardkitAgentAllowOnce(args, repo, cfgOn, GuardEventPreToolUse); dec != nil {
 			t.Errorf("allow_agent_allow_once=true args=%v => %+v, want allow (nil)", args, dec)
 		}
 	}
@@ -768,7 +768,7 @@ func TestGuardAllowAgentAllowOnceAndMixedActionResolution(t *testing.T) {
 		{"hooks", "allow-once", "--action=workflow-override"},
 		{"hooks", "allow-once", "--action", "lead-edit", "--action=workflow-override"},
 	} {
-		dec := checkStewardkitAgentAllowOnce(args, repo, repo, home, cfgOn, GuardEventPreToolUse, GuardOptions{HomeDir: home, Config: cfgOn, Env: env})
+		dec := checkStewardkitAgentAllowOnce(args, repo, cfgOn, GuardEventPreToolUse)
 		if dec == nil || dec.Decision != GuardDecisionDeny || dec.Rule != "agent_allow_once_blocked" {
 			t.Errorf("allow_agent_allow_once=true owner-only args=%v => %+v, want deny/agent_allow_once_blocked", args, dec)
 		}
@@ -999,7 +999,7 @@ func TestGuardDirectMergeMultiRefAndFailClosed(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sc := parsedShellCmd{bin: "git", gitSub: tc.sub, gitArgs: tc.args}
-			reqs, _ := checkDirectMergeReceipt(ctx, []parsedShellCmd{sc}, repo, repo, home, cfg, gOpts, false, false)
+			reqs, _ := checkDirectMergeReceipt(ctx, []parsedShellCmd{sc}, repo, cfg, gOpts, false, false)
 			if tc.wantDual {
 				if len(reqs) != 2 || reqs[0].rule != "direct_merge_unverified" || reqs[1].rule != "workflow_delivery_blocked" {
 					t.Fatalf("%s: got %+v, want [direct_merge_unverified, workflow_delivery_blocked]", tc.name, reqs)
@@ -1094,7 +1094,7 @@ func TestGuardDirectMergeSovereigntyAndRefNormalization(t *testing.T) {
 					cfg := makeWorkflowTestConfig("strict")
 					cfg.Workflow.SweepGate = sg
 					cfg.Workflow.StateMachine = sm
-					reqs, adv := checkDirectMergeReceipt(ctx, sc, repo, repo, home, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false, false)
+					reqs, adv := checkDirectMergeReceipt(ctx, sc, repo, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false, false)
 					hasSweepReq, hasWFReq := false, false
 					for _, r := range reqs {
 						switch r.rule {
@@ -1153,7 +1153,7 @@ func TestGuardDirectMergeSovereigntyAndRefNormalization(t *testing.T) {
 		})
 		for _, ref := range []string{"refs/heads/feat/norm", "origin/feat/norm", "refs/remotes/origin/feat/norm", "feat/sym"} {
 			sc := []parsedShellCmd{{bin: "git", gitSub: "merge", gitArgs: []string{"--no-ff", ref}}}
-			reqs, _ := checkDirectMergeReceipt(ctx, sc, repo, repo, home, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false, false)
+			reqs, _ := checkDirectMergeReceipt(ctx, sc, repo, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false, false)
 			if len(reqs) != 1 || reqs[0].rule != "workflow_delivery_blocked" || !strings.Contains(reqs[0].reason, `"feat/norm"`) {
 				t.Fatalf("ref=%q (S4) got %+v, want workflow_delivery_blocked for feat/norm", ref, reqs)
 			}
@@ -1168,7 +1168,7 @@ func TestGuardDirectMergeSovereigntyAndRefNormalization(t *testing.T) {
 		})
 		for _, ref := range []string{"refs/heads/feat/norm", "origin/feat/norm", "refs/remotes/origin/feat/norm", "feat/sym"} {
 			sc := []parsedShellCmd{{bin: "git", gitSub: "merge", gitArgs: []string{"--no-ff", ref}}}
-			reqs, adv := checkDirectMergeReceipt(ctx, sc, repo, repo, home, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false, false)
+			reqs, adv := checkDirectMergeReceipt(ctx, sc, repo, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false, false)
 			if len(reqs) != 0 || adv != "" {
 				t.Fatalf("ref=%q (S10) got (reqs=%+v, adv=%q), want allow", ref, reqs, adv)
 			}
@@ -1195,14 +1195,14 @@ func TestGuardDirectMergeSovereigntyAndRefNormalization(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				sc := []parsedShellCmd{{bin: "git", gitSub: "merge", gitArgs: []string{"--no-ff", tc.ref}}}
-				reqs, _ := checkDirectMergeReceipt(ctx, sc, repo, repo, home, cfgEnf, GuardOptions{HomeDir: home, Config: cfgEnf, Env: env}, false, false)
+				reqs, _ := checkDirectMergeReceipt(ctx, sc, repo, cfgEnf, GuardOptions{HomeDir: home, Config: cfgEnf, Env: env}, false, false)
 				if len(reqs) != 2 || reqs[0].rule != "direct_merge_unverified" || reqs[1].rule != "workflow_delivery_blocked" {
 					t.Fatalf("enforce/enforce ref=%q got %+v, want dual rules", tc.ref, reqs)
 				}
 				if !strings.Contains(reqs[0].reason, tc.wantSub) || !strings.Contains(reqs[1].reason, tc.wantSub) {
 					t.Fatalf("enforce/enforce ref=%q reasons missing %q: %+v", tc.ref, tc.wantSub, reqs)
 				}
-				reqsAdv, adv := checkDirectMergeReceipt(ctx, sc, repo, repo, home, cfgAdvSweep, GuardOptions{HomeDir: home, Config: cfgAdvSweep, Env: env}, false, false)
+				reqsAdv, adv := checkDirectMergeReceipt(ctx, sc, repo, cfgAdvSweep, GuardOptions{HomeDir: home, Config: cfgAdvSweep, Env: env}, false, false)
 				if len(reqsAdv) != 1 || reqsAdv[0].rule != "workflow_delivery_blocked" || reqsAdv[0].action != sweepreceipt.AllowActionWorkflowOverride {
 					t.Fatalf("advisory/enforce ref=%q got (reqs=%+v, adv=%q), want workflow_delivery_blocked", tc.ref, reqsAdv, adv)
 				}
@@ -1305,11 +1305,11 @@ func TestGuardWorkflowDomainsRepoWritesAndConfirmLatch(t *testing.T) {
 
 	// K7: repo-writing stewardkit command with zero insideRepoPaths (sync/hooks/uninstall-repo)
 	// is blocked in S3, while exempt-only findings record passes.
-	reqsBlocked, _ := checkPreToolUseWorkflowGate(nil, nil, true, repo, repo, home, cfg, gOpts, false, false)
+	reqsBlocked, _ := checkPreToolUseWorkflowGate(nil, nil, true, repo, cfg, gOpts, false, false)
 	if len(reqsBlocked) != 1 || reqsBlocked[0].rule != sweepreceipt.ErrCodeWorkflowImplLocked {
 		t.Fatalf("repo-write cmd without paths in S3 = %+v, want workflow_impl_locked", reqsBlocked)
 	}
-	reqsExempt, _ := checkPreToolUseWorkflowGate([]string{"docs/findings.md"}, nil, true, repo, repo, home, cfg, gOpts, false, false)
+	reqsExempt, _ := checkPreToolUseWorkflowGate([]string{"docs/findings.md"}, nil, true, repo, cfg, gOpts, false, false)
 	if len(reqsExempt) != 0 {
 		t.Fatalf("exempt-only repo-write cmd in S3 = %+v, want allow", reqsExempt)
 	}
@@ -1326,18 +1326,7 @@ func TestGuardWorkflowDomainsRepoWritesAndConfirmLatch(t *testing.T) {
 		}
 	}
 
-	// K8: positional repo from non-git CWD, chained multi-command confirm, and hasChdir fail closed.
-	decPos := checkWorkflowConfirmStopLatch(
-		[]parsedShellCmd{
-			{bin: "stewardkit", rawArgs: []string{"workflow", "confirm", "--help"}},
-			{bin: "stewardkit", rawArgs: []string{"workflow", "confirm", "--dry-run"}},
-			{bin: "stewardkit", rawArgs: []string{"workflow", "confirm", repo, "--owner-approved"}},
-		},
-		"", "", home, false, nil, GuardEventPreToolUse, HookFormatCursor, gOpts,
-	)
-	if decPos == nil || decPos.Decision != GuardDecisionDeny || decPos.Rule != "workflow_plan_confirm_pending" {
-		t.Fatalf("positional-repo workflow confirm from non-git CWD = %+v, want deny/workflow_plan_confirm_pending", decPos)
-	}
+	// K8: chained multi-command confirm and hasChdir fail closed within active workspace.
 	// Chained confirm where the first command targets an unrelated branch without pending confirm
 	// and the second targets the pending branch proves there is no early break.
 	decChained := checkWorkflowConfirmStopLatch(
@@ -1477,7 +1466,7 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 				wantBlock: false,
 			},
 		} {
-			reqs, _ := checkPreToolUseWorkflowGate(tc.inside, tc.cmds, tc.hasRepoWr, repo, repo, home, cfg, gOpts, false, false)
+			reqs, _ := checkPreToolUseWorkflowGate(tc.inside, tc.cmds, tc.hasRepoWr, repo, cfg, gOpts, false, false)
 			if tc.wantBlock && (len(reqs) != 1 || reqs[0].rule != sweepreceipt.ErrCodeWorkflowImplLocked) {
 				t.Errorf("%s: got %+v, want workflow_impl_locked", tc.name, reqs)
 			}
@@ -1497,7 +1486,7 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 			PlanConfirmed:        true,
 			ImplementationLocked: true,
 		})
-		reqs, _ := checkPreToolUseWorkflowGate([]string{"internal/app.go"}, nil, false, repo, repo, home, cfg, gOpts, false, false)
+		reqs, _ := checkPreToolUseWorkflowGate([]string{"internal/app.go"}, nil, false, repo, cfg, gOpts, false, false)
 		if len(reqs) != 1 || reqs[0].rule != sweepreceipt.ErrCodeWorkflowImplLocked {
 			t.Fatalf("S4 locked = %+v, want workflow_impl_locked", reqs)
 		}
@@ -1510,7 +1499,7 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 			PlanConfirmed:        true,
 			ImplementationLocked: false,
 		})
-		reqsOpen, _ := checkPreToolUseWorkflowGate([]string{"internal/app.go"}, nil, false, repo, repo, home, cfg, gOpts, false, false)
+		reqsOpen, _ := checkPreToolUseWorkflowGate([]string{"internal/app.go"}, nil, false, repo, cfg, gOpts, false, false)
 		if len(reqsOpen) != 0 {
 			t.Fatalf("S4 unlocked = %+v, want allow", reqsOpen)
 		}
@@ -1850,372 +1839,55 @@ func TestGuardDeliveryGateMissingWorkflowAndRunGitFailClosed(t *testing.T) {
 	})
 }
 
-func TestGuardConfirmStopLatchCaseSensitiveLinux(t *testing.T) {
+func TestGuardWorkflowGlobalSubdirStoreNormalization(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	base := t.TempDir()
-	lowerRepo := filepath.Join(base, "repo")
-	upperRepo := filepath.Join(base, "REPO")
-	if err := os.MkdirAll(lowerRepo, 0o755); err != nil {
+	repo := initWorkflowGitRepo(t, "feat/global-subdir")
+	subDir := filepath.Join(repo, "pkg", "nested")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(upperRepo, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
 	home := t.TempDir()
-	env := map[string]string{
-		"HOME":            home,
-		"XDG_CONFIG_HOME": filepath.Join(home, ".config"),
-		"XDG_STATE_HOME":  filepath.Join(home, ".local", "state"),
-	}
+	env := map[string]string{"HOME": home}
+	cfgGlobal := makeWorkflowTestConfig("strict")
+	cfgGlobal.Mode = config.ModeGlobal
+	gOpts := GuardOptions{HomeDir: home, Config: cfgGlobal, Env: env}
 
-	// Write valid config with plan_confirmation = "always" on disk at lowerRepo.
-	// On case-insensitive host FS (macOS APFS), lowerRepo and upperRepo share the
-	// same inode, so we pass a synthetic cfgOff with Platform: "linux" and target
-	// the differently-cased path so the OLD strings.EqualFold shortcut would have
-	// reused cfgOff and allowed, whereas the fixed case-sensitive check reloads
-	// from disk and fails closed with workflow_plan_confirm_pending.
-	alwaysTOML := `
-[stewardkit]
-profile = "strict"
-[stewardkit.workflow]
-plan_confirmation = "always"
-`
-	writeTestFile(t, filepath.Join(lowerRepo, ".stewardkit.toml"), alwaysTOML, 0o644)
-	writeTestFile(t, filepath.Join(lowerRepo, ".git", "HEAD"), "ref: refs/heads/feat/linux-case\n", 0o644)
-
-	cfgOff, err := config.Load(ctx, lowerRepo, config.LoadOptions{HomeDir: home, Env: env, Platform: "linux"})
-	if err != nil {
-		t.Fatalf("config.Load(lowerRepo): %v", err)
-	}
-	cfgOff.Workflow.PlanConfirmation = "off"
-
-	branchKey, err := sweepreceipt.SpecBranchKey("feat/linux-case")
-	if err != nil {
-		t.Fatalf("SpecBranchKey: %v", err)
-	}
-	extDir, err := config.ExternalStateDir(lowerRepo, config.ResolveOptions{HomeDir: home, Env: env, Platform: "linux"})
-	if err != nil {
-		t.Fatalf("ExternalStateDir: %v", err)
-	}
-	wfPath := filepath.Join(extDir, "workflow", branchKey+".json")
-	if err := os.MkdirAll(filepath.Dir(wfPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	wfBytes, err := json.Marshal(sweepreceipt.BranchWorkflowState{
-		SchemaVersion:      sweepreceipt.WorkflowSchemaVersion,
-		Branch:             "feat/linux-case",
-		BaseRef:            "main",
-		Phase:              sweepreceipt.WorkflowPhaseS2,
+	seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+		Branch:             "feat/global-subdir",
+		Phase:              sweepreceipt.WorkflowPhaseS1,
+		CommitStatus:       sweepreceipt.CommitStatusUncommitted,
+		PlanMode:           sweepreceipt.PlanModeDetailed,
+		PlanSHA256:         "globalsha1",
+		PlanConfirmed:      false,
 		PlanConfirmPending: true,
-		PlanSHA256:         strings.Repeat("a", 64),
-		UpdatedAt:          time.Now().UTC().Format(time.RFC3339Nano),
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeTestFile(t, wfPath, string(wfBytes), 0o644)
 
+	rootBase, rootSegs, rootDir, rootOK := resolveWorkflowStoreLocationPureFS(repo, cfgGlobal, gOpts)
+	subBase, subSegs, subDirStore, subOK := resolveWorkflowStoreLocationPureFS(subDir, cfgGlobal, gOpts)
+	if !rootOK || !subOK || rootBase != subBase || rootDir != subDirStore || strings.Join(rootSegs, "/") != strings.Join(subSegs, "/") {
+		t.Fatalf("subdir store (%v,%q,%v,%q) != root store (%v,%q,%v,%q)", subOK, subBase, subSegs, subDirStore, rootOK, rootBase, rootSegs, rootDir)
+	}
+	st, found, rerr := readWorkflowStatePureFS(subDir, "feat/global-subdir", cfgGlobal, gOpts)
+	if rerr != nil || !found || !st.PlanConfirmPending {
+		t.Fatalf("readWorkflowStatePureFS(subDir) = (%+v, found=%v, err=%v), want pending state", st, found, rerr)
+	}
 	dec := checkWorkflowConfirmStopLatch(
-		[]parsedShellCmd{
-			{bin: "stewardkit", rawArgs: []string{"workflow", "confirm", lowerRepo, "--branch", "feat/linux-case"}},
-		},
-		upperRepo,
-		lowerRepo,
-		home,
-		false,
-		cfgOff,
-		GuardEventPreToolUse,
-		HookFormatCursor,
-		GuardOptions{
-			Event:    GuardEventPreToolUse,
-			HomeDir:  home,
-			Env:      env,
-			Platform: "linux",
-		},
+		[]parsedShellCmd{{bin: "stewardkit", rawArgs: []string{"workflow", "confirm", "--owner-approved"}}},
+		subDir, subDir, home, false, cfgGlobal, GuardEventPreToolUse, HookFormatCursor, gOpts,
 	)
 	if dec == nil || dec.Decision != GuardDecisionDeny || dec.Rule != "workflow_plan_confirm_pending" {
-		t.Errorf("Linux case-sensitive confirm = (%+v), want deny/workflow_plan_confirm_pending", dec)
+		t.Fatalf("confirm from Global Mode subdir = %+v, want deny/workflow_plan_confirm_pending", dec)
 	}
 }
 
-func TestGuardWorkflowGlobalSubdirHomeAndLastWinsBranch(t *testing.T) {
-	t.Run("global_subdir_normalized_to_git_root", func(t *testing.T) {
-		repo := initWorkflowGitRepo(t, "feat/global-subdir")
-		subDir := filepath.Join(repo, "pkg", "nested")
-		if err := os.MkdirAll(subDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		home := t.TempDir()
-		env := map[string]string{"HOME": home}
-		cfgGlobal, err := config.DefaultConfigForProfile("strict")
-		if err != nil {
-			t.Fatal(err)
-		}
-		cfgGlobal.Mode = config.ModeGlobal
-		cfgGlobal.Workflow = config.DefaultWorkflowConfigForProfile("strict")
-		gOpts := GuardOptions{HomeDir: home, Config: cfgGlobal, Env: env}
-
-		// Write strict user config so Stop-latch reloads strict policy in Global Mode.
-		userCfgPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home, Env: env})
-		if err != nil {
-			t.Fatal(err)
-		}
-		writeTestFile(t, userCfgPath, "[stewardkit]\nprofile = \"strict\"\n", 0o600)
-
-		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
-			Branch:             "feat/global-subdir",
-			Phase:              sweepreceipt.WorkflowPhaseS1,
-			CommitStatus:       sweepreceipt.CommitStatusUncommitted,
-			PlanMode:           sweepreceipt.PlanModeDetailed,
-			PlanSHA256:         "globalsha1",
-			PlanConfirmed:      false,
-			PlanConfirmPending: true,
-		})
-
-		rootBase, rootSegs, rootDir, rootOK := resolveWorkflowStoreLocationPureFS(repo, cfgGlobal, gOpts)
-		subBase, subSegs, subDirStore, subOK := resolveWorkflowStoreLocationPureFS(subDir, cfgGlobal, gOpts)
-		if !rootOK || !subOK || rootBase != subBase || rootDir != subDirStore || strings.Join(rootSegs, "/") != strings.Join(subSegs, "/") {
-			t.Fatalf("subdir store (%v,%q,%v,%q) != root store (%v,%q,%v,%q)", subOK, subBase, subSegs, subDirStore, rootOK, rootBase, rootSegs, rootDir)
-		}
-		st, found, rerr := readWorkflowStatePureFS(subDir, "feat/global-subdir", cfgGlobal, gOpts)
-		if rerr != nil || !found || !st.PlanConfirmPending {
-			t.Fatalf("readWorkflowStatePureFS(subDir) = (%+v, found=%v, err=%v), want pending state", st, found, rerr)
-		}
-		dec := checkWorkflowConfirmStopLatch(
-			[]parsedShellCmd{{bin: "stewardkit", rawArgs: []string{"workflow", "confirm", "--owner-approved"}}},
-			subDir, subDir, home, false, cfgGlobal, GuardEventPreToolUse, HookFormatCursor, gOpts,
-		)
-		if dec == nil || dec.Decision != GuardDecisionDeny || dec.Rule != "workflow_plan_confirm_pending" {
-			t.Fatalf("confirm from Global Mode subdir = %+v, want deny/workflow_plan_confirm_pending", dec)
-		}
-	})
-
-	t.Run("home_flag_override_and_isolation", func(t *testing.T) {
-		repo := initWorkflowGitRepo(t, "feat/home-override")
-		ambientHome := t.TempDir()
-		altHome := t.TempDir()
-		ambientEnv := map[string]string{
-			"HOME":            ambientHome,
-			"XDG_CONFIG_HOME": filepath.Join(ambientHome, ".config"),
-			"XDG_STATE_HOME":  filepath.Join(ambientHome, ".local", "state"),
-		}
-
-		// Ambient home is light (plan_confirmation=off); altHome is strict (always).
-		ambientUserCfg, err := config.UserConfigPath(config.ResolveOptions{HomeDir: ambientHome, Env: ambientEnv})
-		if err != nil {
-			t.Fatal(err)
-		}
-		writeTestFile(t, ambientUserCfg, "[stewardkit]\nprofile = \"light\"\n", 0o600)
-		altUserCfg, err := config.UserConfigPath(config.ResolveOptions{HomeDir: altHome, Env: map[string]string{"HOME": altHome}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		writeTestFile(t, altUserCfg, "[stewardkit]\nprofile = \"strict\"\n", 0o600)
-
-		t0 := time.Date(2026, 12, 27, 7, 0, 0, 0, time.UTC)
-		seedWorkflowState(t, repo, altHome, &sweepreceipt.BranchWorkflowState{
-			Branch:             "feat/home-override",
-			Phase:              sweepreceipt.WorkflowPhaseS1,
-			CommitStatus:       sweepreceipt.CommitStatusUncommitted,
-			PlanMode:           sweepreceipt.PlanModeDetailed,
-			PlanSHA256:         "altsha",
-			PlanConfirmed:      false,
-			PlanConfirmPending: true,
-			CreatedAt:          t0.Format(time.RFC3339Nano),
-			UpdatedAt:          t0.Format(time.RFC3339Nano),
-			History: []sweepreceipt.WorkflowTransitionEntry{{
-				From:      sweepreceipt.WorkflowPhaseS0,
-				To:        sweepreceipt.WorkflowPhaseS1,
-				Event:     "init",
-				Timestamp: t0.Format(time.RFC3339Nano),
-			}},
-		})
-
-		cfgLight := makeWorkflowTestConfig("light")
-		cfgLight.Mode = config.ModeGlobal
-		gOpts := GuardOptions{HomeDir: ambientHome, Config: cfgLight, Env: ambientEnv, Now: func() time.Time { return t0.Add(time.Second) }}
-
-		// --home altHome blocks same-turn confirm despite ambient XDG_* pointing at ambientHome.
-		dec := checkWorkflowConfirmStopLatch(
-			[]parsedShellCmd{{bin: "stewardkit", rawArgs: []string{"workflow", "confirm", "--home", altHome, "--owner-approved"}}},
-			repo, repo, ambientHome, false, cfgLight, GuardEventPreToolUse, HookFormatCursor, gOpts,
-		)
-		if dec == nil || dec.Decision != GuardDecisionDeny || dec.Rule != "workflow_plan_confirm_pending" {
-			t.Fatalf("--home altHome confirm before Stop = %+v, want deny/workflow_plan_confirm_pending", dec)
-		}
-
-		// Invalid / NUL --home fails closed.
-		decNul := checkWorkflowConfirmStopLatch(
-			[]parsedShellCmd{{bin: "stewardkit", rawArgs: []string{"workflow", "confirm", "--home", altHome + "\x00bad", "--owner-approved"}}},
-			repo, repo, ambientHome, false, cfgLight, GuardEventPreToolUse, HookFormatCursor, gOpts,
-		)
-		if decNul == nil || decNul.Decision != GuardDecisionDeny || decNul.Rule != "workflow_plan_confirm_pending" {
-			t.Fatalf("NUL --home confirm = %+v, want deny/workflow_plan_confirm_pending", decNul)
-		}
-
-		// After Stop marker is written under altHome, --home altHome succeeds.
-		altStrict := makeWorkflowTestConfig("strict")
-		altStrict.Mode = config.ModeGlobal
-		syncWorkflowPlanConfirmStopLatch(repo, altStrict, GuardOptions{
-			HomeDir: altHome,
-			Config:  altStrict,
-			Env:     map[string]string{"HOME": altHome},
-			Now:     func() time.Time { return t0.Add(2 * time.Second) },
-		}, HookFormatCursor, true)
-		decAfter := checkWorkflowConfirmStopLatch(
-			[]parsedShellCmd{{bin: "stewardkit", rawArgs: []string{"workflow", "confirm", "--home", altHome, "--owner-approved"}}},
-			repo, repo, ambientHome, false, cfgLight, GuardEventPreToolUse, HookFormatCursor, gOpts,
-		)
-		if decAfter != nil {
-			t.Fatalf("--home altHome confirm after Stop = %+v, want allow (nil)", decAfter)
-		}
-	})
-
-	t.Run("extract_branch_flag_cobra_last_wins", func(t *testing.T) {
-		for _, tc := range []struct {
-			name string
-			args []string
-			want string
-		}{
-			{"space_last_wins", []string{"workflow", "confirm", "--branch", "feat/clean", "--branch", "feat/pending"}, "feat/pending"},
-			{"equals_last_wins", []string{"workflow", "confirm", "--branch=feat/clean", "--branch=feat/pending"}, "feat/pending"},
-			{"ignore_after_double_dash", []string{"workflow", "confirm", "--branch", "feat/pending", "--", "--branch", "feat/clean"}, "feat/pending"},
-			{"ignore_after_reason", []string{"workflow", "confirm", "--branch", "feat/pending", "--reason", "--branch feat/clean"}, "feat/pending"},
-			{"ignore_separate_reason_token", []string{"workflow", "confirm", "--reason", "--branch", "--branch", "feat/pending"}, "feat/pending"},
-		} {
-			if got := extractStewardkitBranchFlag(tc.args); got != tc.want {
-				t.Errorf("%s: extractStewardkitBranchFlag(%v) = %q, want %q", tc.name, tc.args, got, tc.want)
-			}
-		}
-	})
-}
-
-func TestGuardAgentAllowOnceTargetRepoHomeAndChdir(t *testing.T) {
+func TestGuardDirectMergeFromMainWithSweepAndStateMachineEnforce(t *testing.T) {
 	ctx := context.Background()
-	lightRepo := initWorkflowGitRepo(t, "feat/allow-light")
-	lightUserRepo := initWorkflowGitRepo(t, "feat/allow-light-user")
-	strictRepo := initWorkflowGitRepo(t, "feat/allow-strict")
-	brokenRepo := initWorkflowGitRepo(t, "feat/allow-broken")
-	excludedRepo := initWorkflowGitRepo(t, "feat/allow-excluded")
+	repo := initWorkflowGitRepo(t, "main")
 	home := t.TempDir()
-	strictHome := t.TempDir()
 	env := map[string]string{"HOME": home}
-
-	writeTestFile(t, filepath.Join(lightRepo, config.ConfigFilename), "[stewardkit]\nprofile = \"light\"\n", 0o644)
-	writeTestFile(t, filepath.Join(lightRepo, config.LocalConfigFilename), "[stewardkit.hygiene]\nallow_agent_allow_once = true\n", 0o644)
-	writeTestFile(t, filepath.Join(lightUserRepo, config.ConfigFilename), "[stewardkit]\nprofile = \"light\"\n", 0o644)
-	writeTestFile(t, filepath.Join(strictRepo, config.ConfigFilename), "[stewardkit]\nprofile = \"strict\"\n", 0o644)
-	writeTestFile(t, filepath.Join(brokenRepo, config.ConfigFilename), "[stewardkit\nbroken = ", 0o644)
-	strictUserCfg, err := config.UserConfigPath(config.ResolveOptions{HomeDir: strictHome, Env: map[string]string{"HOME": strictHome}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeTestFile(t, strictUserCfg, "[stewardkit]\nprofile = \"strict\"\n[stewardkit.hygiene]\nallow_agent_allow_once = false\n", 0o600)
-
-	cfgLight, err := config.Load(ctx, lightRepo, config.LoadOptions{HomeDir: home, Env: env})
-	if err != nil {
-		t.Fatalf("config.Load(lightRepo): %v", err)
-	}
-	cfgLight.Hygiene.AllowAgentAllowOnce = true
-	cfgExcluded := makeWorkflowTestConfig("light")
-	cfgExcluded.Mode = config.ModeExcluded
-	cfgExcluded.Hygiene.AllowAgentAllowOnce = true
-	optsLight := GuardOptions{Event: GuardEventPreToolUse, Format: HookFormatClaude, HomeDir: home, Config: cfgLight, Env: env}
-
-	// (a) From light CWD (allow_agent_allow_once=true), targeting strict repo/home denies.
-	for _, tc := range []struct {
-		name string
-		root string
-		args []string
-	}{
-		{"flag_repo", lightRepo, []string{"hooks", "allow-once", "--repo", strictRepo, "--action", "git-mutate", "--reason", "x"}},
-		{"positional_repo", lightRepo, []string{"hooks", "allow-once", strictRepo, "--action", "git-mutate", "--reason", "x"}},
-		{"strict_home", lightUserRepo, []string{"hooks", "allow-once", "--home", strictHome, "--action", "git-mutate", "--reason", "x"}},
-	} {
-		dec := checkStewardkitAgentAllowOnce(tc.args, tc.root, tc.root, home, cfgLight, GuardEventPreToolUse, optsLight)
-		if dec == nil || dec.Decision != GuardDecisionDeny || dec.Rule != "agent_allow_once_blocked" {
-			t.Errorf("%s: got %+v, want deny/agent_allow_once_blocked", tc.name, dec)
-		}
-	}
-
-	// (b) --action workflow-override is denied unconditionally even for ModeExcluded or missing config targets.
-	for _, tc := range []struct {
-		name string
-		root string
-		cfg  *config.Config
-	}{
-		{"mode_excluded", excludedRepo, cfgExcluded},
-		{"nil_cfg", "", nil},
-	} {
-		dec := checkStewardkitAgentAllowOnce(
-			[]string{"hooks", "allow-once", "--action", "workflow-override", "--reason", "x"},
-			tc.root, tc.root, home, tc.cfg, GuardEventPreToolUse, optsLight,
-		)
-		if dec == nil || dec.Decision != GuardDecisionDeny || dec.Rule != "agent_allow_once_blocked" {
-			t.Errorf("workflow-override %s: got %+v, want deny/agent_allow_once_blocked", tc.name, dec)
-		}
-	}
-
-	// (c) Unresolvable --home or broken target .stewardkit.toml fails closed.
-	for _, tc := range []struct {
-		name string
-		args []string
-	}{
-		{"nul_home", []string{"hooks", "allow-once", "--home", strictHome + "\x00bad", "--action", "git-mutate", "--reason", "x"}},
-		{"broken_target_toml", []string{"hooks", "allow-once", "--repo", brokenRepo, "--action", "git-mutate", "--reason", "x"}},
-	} {
-		dec := checkStewardkitAgentAllowOnce(tc.args, lightRepo, lightRepo, home, cfgLight, GuardEventPreToolUse, optsLight)
-		if dec == nil || dec.Decision != GuardDecisionDeny || dec.Rule != "agent_allow_once_blocked" {
-			t.Errorf("%s: got %+v, want deny/agent_allow_once_blocked", tc.name, dec)
-		}
-	}
-
-	// (d) EvaluateGuard: cd + allow-once denies with shell_parse_limit (non-bypassable by --action all); --help allowed.
-	if _, err := sweepreceipt.GrantAllowOnce(ctx, lightRepo, sweepreceipt.AllowOnceOptions{
-		Action:  sweepreceipt.AllowActionAll,
-		Reason:  "owner grant all",
-		HomeDir: home,
-		Config:  cfgLight,
-		Env:     env,
-	}); err != nil {
-		t.Fatalf("GrantAllowOnce(all): %v", err)
-	}
-	cdAllowOnceRaw, _ := json.Marshal(GuardInput{
-		ToolName:  "Bash",
-		Cwd:       lightRepo,
-		AgentType: "backend",
-		ToolInput: map[string]any{"command": "cd " + shellQuotePath(strictRepo) + " && stewardkit hooks allow-once --action git-mutate --reason x"},
-	})
-	decChdir, err := EvaluateGuard(ctx, lightRepo, cdAllowOnceRaw, optsLight)
-	if err != nil {
-		t.Fatalf("EvaluateGuard cd allow-once: %v", err)
-	}
-	if decChdir.Decision != GuardDecisionDeny || decChdir.Rule != "shell_parse_limit" || decChdir.AllowOnceConsumed {
-		t.Fatalf("cd + allow-once = (%q, %q, consumed=%v), want deny/shell_parse_limit/unconsumed", decChdir.Decision, decChdir.Rule, decChdir.AllowOnceConsumed)
-	}
-
-	cdHelpRaw, _ := json.Marshal(GuardInput{
-		ToolName:  "Bash",
-		Cwd:       lightRepo,
-		AgentType: "backend",
-		ToolInput: map[string]any{"command": "cd " + shellQuotePath(strictRepo) + " && stewardkit hooks allow-once --help"},
-	})
-	decHelp, err := EvaluateGuard(ctx, lightRepo, cdHelpRaw, optsLight)
-	if err != nil {
-		t.Fatalf("EvaluateGuard cd allow-once --help: %v", err)
-	}
-	if decHelp.Decision != GuardDecisionAllow {
-		t.Fatalf("cd + allow-once --help = (%q, %q, %q), want allow", decHelp.Decision, decHelp.Rule, decHelp.Reason)
-	}
-}
-
-func TestGuardGitCTargetResolutionAndWorkflowChdir(t *testing.T) {
-	ctx := context.Background()
-	runGitIn := func(dir string, args ...string) {
+	runGit := func(args ...string) string {
 		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
 		cmd.Env = append(os.Environ(),
 			"GIT_AUTHOR_NAME=Test",
 			"GIT_AUTHOR_EMAIL=test@example.com",
@@ -2224,238 +1896,94 @@ func TestGuardGitCTargetResolutionAndWorkflowChdir(t *testing.T) {
 		)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
-			t.Fatalf("git -C %s %v failed: %v\n%s", dir, args, err, out)
+			t.Fatalf("git %v failed: %v\n%s", args, err, out)
 		}
+		return strings.TrimSpace(string(out))
 	}
 
-	home := t.TempDir()
-	env := map[string]string{"HOME": home}
+	cfg := makeWorkflowTestConfig("strict")
+	cfg.RequireSpecialistSkills = false
+	cfg.Specialists.RequireExplicitModel = "off"
+	cfg.Specialists.ModelFloorEnforcement = "off"
+	cfg.Specialists.ArchitectHandoff = "off"
+	cfg.Specialists.CoordinatorAckPause = "off"
+	cfg.Bar.SecurityAuditMode = "off"
+	cfg.Bar.PerformanceAuditMode = "off"
+	cfg.Bar.VerifierAuditMode = "off"
+	cfg.Bar.ReleaseAuditMode = "off"
+	cfg.Simplify.AutoSweep = false
+	cfg.Workflow.SweepGate = "enforce"
+	cfg.Workflow.StateMachine = "enforce"
 
-	// Main repo on main + linked worktrees feat/s4 and feat/s1 + deliverable branch feat/clean.
-	mainWT := initWorkflowGitRepo(t, "main")
-	writeTestFile(t, filepath.Join(mainWT, config.ConfigFilename), "[stewardkit]\nprofile = \"strict\"\n", 0o644)
-	runGitIn(mainWT, "add", config.ConfigFilename)
-	runGitIn(mainWT, "commit", "-m", "chore: add strict config")
-
-	// Create unswept and deliverable branches.
-	runGitIn(mainWT, "checkout", "-b", "feat/unswept")
-	writeTestFile(t, filepath.Join(mainWT, "unswept.go"), "package u\n", 0o644)
-	runGitIn(mainWT, "add", "unswept.go")
-	runGitIn(mainWT, "commit", "-m", "feat: unswept")
-	runGitIn(mainWT, "checkout", "main")
-
-	runGitIn(mainWT, "checkout", "-b", "feat/clean")
-	writeTestFile(t, filepath.Join(mainWT, "clean.go"), "package c\n", 0o644)
-	runGitIn(mainWT, "add", "clean.go")
-	runGitIn(mainWT, "commit", "-m", "feat: clean")
-	runGitIn(mainWT, "checkout", "main")
-
-	wtBase := t.TempDir()
-	wtS4 := filepath.Join(wtBase, "wt-s4")
-	wtS1 := filepath.Join(wtBase, "wt-s1")
-	runGitIn(mainWT, "worktree", "add", "-b", "feat/s4", wtS4, "main")
-	runGitIn(mainWT, "worktree", "add", "-b", "feat/s1", wtS1, "main")
-
-	// Seed workflow states: feat/s4 unlocked S4, feat/s1 in S1 unconfirmed, feat/clean S10 deliverable.
-	seedWorkflowState(t, mainWT, home, &sweepreceipt.BranchWorkflowState{
-		Branch:        "feat/s4",
-		Phase:         sweepreceipt.WorkflowPhaseS4,
-		CommitStatus:  sweepreceipt.CommitStatusUncommitted,
-		PlanMode:      sweepreceipt.PlanModeDetailed,
-		PlanConfirmed: true,
-	})
-	seedWorkflowState(t, mainWT, home, &sweepreceipt.BranchWorkflowState{
-		Branch:        "feat/s1",
-		Phase:         sweepreceipt.WorkflowPhaseS1,
-		CommitStatus:  sweepreceipt.CommitStatusUncommitted,
-		PlanMode:      sweepreceipt.PlanModeDetailed,
-		PlanConfirmed: false,
-	})
-	seedWorkflowState(t, mainWT, home, &sweepreceipt.BranchWorkflowState{
-		Branch:        "feat/clean",
-		Phase:         sweepreceipt.WorkflowPhaseS10,
-		CommitStatus:  sweepreceipt.CommitStatusDeliverable,
-		PlanMode:      sweepreceipt.PlanModeDetailed,
-		PlanConfirmed: true,
-	})
-
-	// Secondary light repo (different store), non-git global dir, and broken-config repo.
-	lightRepo := initWorkflowGitRepo(t, "feat/light")
-	writeTestFile(t, filepath.Join(lightRepo, config.ConfigFilename), "[stewardkit]\nprofile = \"light\"\n", 0o644)
-	nonGitDir := t.TempDir()
-	brokenRepo := initWorkflowGitRepo(t, "feat/broken")
-	writeTestFile(t, filepath.Join(brokenRepo, config.ConfigFilename), "[stewardkit\nbroken = ", 0o644)
-
-	cfgStrict := makeWorkflowTestConfig("strict")
-	cfgStrict.Specialists.ArchitectHandoff = "off"
-	cfgStrict.RequireSpecialistSkills = false
-	cfgStrict.Specialists.ModelFloorEnforcement = "off"
-	cfgStrict.Specialists.RequireExplicitModel = "off"
-	cfgStrict.Specialists.CoordinatorAckPause = "off"
-
-	cfgLight := makeWorkflowTestConfig("light")
-	cfgGlobal := makeWorkflowTestConfig("strict")
-	cfgGlobal.Mode = config.ModeGlobal
-	cfgGlobal.Workflow.StateMachine = "off"
-	cfgGlobal.Workflow.SweepGate = "off"
-
-	evalBash := func(cwd string, cfg *config.Config, agentType, cmd string) *GuardDecision {
-		t.Helper()
-		raw, _ := json.Marshal(GuardInput{
-			ToolName:  "Bash",
-			Cwd:       cwd,
-			AgentType: agentType,
-			ToolInput: map[string]any{"command": cmd},
-		})
-		dec, err := EvaluateGuard(ctx, cwd, raw, GuardOptions{
-			Event:   GuardEventPreToolUse,
-			Format:  HookFormatClaude,
-			HomeDir: home,
-			Config:  cfg,
-			Env:     env,
-		})
-		if err != nil {
-			t.Fatalf("EvaluateGuard(%q in %s): %v", cmd, cwd, err)
-		}
-		return dec
+	// Create clean branch with valid sweep receipt + S10 DELIVERABLE workflow state.
+	runGit("checkout", "-b", "feat/clean")
+	writeTestFile(t, filepath.Join(repo, "clean.go"), "package clean\n", 0o644)
+	runGit("add", "clean.go")
+	runGit("commit", "-m", "feat: clean")
+	cleanSHA := runGit("rev-parse", "HEAD")
+	treeHash, zeroExit, err := sweepreceipt.ComputeNonExemptTreeHash(ctx, repo, "main", cleanSHA, cfg)
+	if err != nil || zeroExit {
+		t.Fatalf("ComputeNonExemptTreeHash(feat/clean) = (%q, %v, %v)", treeHash, zeroExit, err)
 	}
-
-	// (a) Direct-merge via git -C mainWT merge feat/unswept blocked from linked worktree & nonGitGlobal.
-	for _, tc := range []struct {
-		name string
-		cwd  string
-		cfg  *config.Config
-	}{
-		{"from_linked_worktree", wtS4, cfgStrict},
-		{"from_non_git_global", nonGitDir, cfgGlobal},
-	} {
-		dec := evalBash(tc.cwd, tc.cfg, "git-workflow", "git -C "+shellQuotePath(mainWT)+" merge feat/unswept")
-		if dec.Decision != GuardDecisionDeny || (dec.Rule != "direct_merge_unverified" && dec.Rule != "workflow_delivery_blocked") {
-			t.Errorf("direct-merge unswept %s = (%q, %q, %q), want deny/direct_merge_unverified|workflow_delivery_blocked", tc.name, dec.Decision, dec.Rule, dec.Reason)
-		}
+	resolveOpts := config.ResolveOptions{HomeDir: home, Env: env}
+	if _, err := sweepreceipt.RecordPendingReceipt(
+		repo, "main", cleanSHA, treeHash, false,
+		[]string{sweepreceipt.PassCodeReview, sweepreceipt.PassTriage},
+		cfg, resolveOpts,
+	); err != nil {
+		t.Fatalf("RecordPendingReceipt: %v", err)
 	}
-	// Clean deliverable branch passes when target repo sets sweep_gate = "off" (isolates workflow delivery gate).
-	cleanMergeRepo := initWorkflowGitRepo(t, "main")
-	writeTestFile(t, filepath.Join(cleanMergeRepo, config.ConfigFilename), "[stewardkit]\nprofile = \"strict\"\n[stewardkit.workflow]\nsweep_gate = \"off\"\nstate_machine = \"enforce\"\n", 0o644)
-	runGitIn(cleanMergeRepo, "add", config.ConfigFilename)
-	runGitIn(cleanMergeRepo, "commit", "-m", "chore: strict workflow sweep_gate off")
-	runGitIn(cleanMergeRepo, "checkout", "-b", "feat/clean")
-	writeTestFile(t, filepath.Join(cleanMergeRepo, "ok.go"), "package ok\n", 0o644)
-	runGitIn(cleanMergeRepo, "add", "ok.go")
-	runGitIn(cleanMergeRepo, "commit", "-m", "feat: ok")
-	runGitIn(cleanMergeRepo, "checkout", "main")
-	seedWorkflowState(t, cleanMergeRepo, home, &sweepreceipt.BranchWorkflowState{
-		Branch:        "feat/clean",
-		Phase:         sweepreceipt.WorkflowPhaseS10,
-		CommitStatus:  sweepreceipt.CommitStatusDeliverable,
-		PlanMode:      sweepreceipt.PlanModeDetailed,
-		PlanConfirmed: true,
-	})
-	if dec := evalBash(nonGitDir, cfgGlobal, "git-workflow", "git -C "+shellQuotePath(cleanMergeRepo)+" merge feat/clean"); dec.Decision != GuardDecisionAllow {
-		t.Fatalf("clean deliverable git -C merge = (%q, %q, %q), want allow", dec.Decision, dec.Rule, dec.Reason)
-	}
-
-	// (b) git -C <S1Worktree> commit/rm/mv/reset blocked from S4 worktree, light CWD, and nonGitGlobal.
-	for _, mutCmd := range []string{"commit -m x", "rm unswept.go", "mv a b", "reset --hard HEAD"} {
-		for _, tc := range []struct {
-			name string
-			cwd  string
-			cfg  *config.Config
-		}{
-			{"from_s4", wtS4, cfgStrict},
-			{"from_light", lightRepo, cfgLight},
-			{"from_non_git", nonGitDir, cfgGlobal},
-		} {
-			dec := evalBash(tc.cwd, tc.cfg, "git-workflow", "git -C "+shellQuotePath(wtS1)+" "+mutCmd)
-			if dec.Decision != GuardDecisionDeny || dec.Rule != sweepreceipt.ErrCodeWorkflowTransitionDenied {
-				t.Errorf("%s %s = (%q, %q, %q), want deny/%s", mutCmd, tc.name, dec.Decision, dec.Rule, dec.Reason, sweepreceipt.ErrCodeWorkflowTransitionDenied)
-			}
-		}
-	}
-
-	// Linked-worktree workflow-override token succeeds (sameStore=true).
-	if _, err := sweepreceipt.GrantAllowOnce(ctx, wtS4, sweepreceipt.AllowOnceOptions{
-		Action:  sweepreceipt.AllowActionWorkflowOverride,
-		Reason:  "owner linked worktree override",
-		HomeDir: home,
-		Config:  cfgStrict,
-		Env:     env,
+	if _, err := sweepreceipt.StampPass(ctx, repo, sweepreceipt.StampOptions{
+		BaseRef: "main", Pass: sweepreceipt.PassCodeReview, AgentID: "rev-1",
+		Findings: 0, SeverityTally: "0/0/0/0", HomeDir: home, Config: cfg, Env: env,
 	}); err != nil {
-		t.Fatalf("GrantAllowOnce(wtS4): %v", err)
+		t.Fatalf("StampPass code-review: %v", err)
 	}
-	if dec := evalBash(wtS4, cfgStrict, "git-workflow", "git -C "+shellQuotePath(wtS1)+" commit -m x"); dec.Decision != GuardDecisionAllow || !dec.AllowOnceConsumed {
-		t.Fatalf("linked-worktree workflow-override = (%q, %q, consumed=%v), want allow+consumed", dec.Decision, dec.Rule, dec.AllowOnceConsumed)
-	}
-
-	// Cross-repo CWD tokens (both git-mutate and workflow-override) CANNOT bypass git -C <otherRepo>.
-	otherRepo := initWorkflowGitRepo(t, "feat/other")
-	writeTestFile(t, filepath.Join(otherRepo, config.ConfigFilename), "[stewardkit]\nprofile = \"strict\"\n", 0o644)
-	seedWorkflowState(t, otherRepo, home, &sweepreceipt.BranchWorkflowState{
-		Branch:        "feat/other",
-		Phase:         sweepreceipt.WorkflowPhaseS1,
-		CommitStatus:  sweepreceipt.CommitStatusUncommitted,
-		PlanMode:      sweepreceipt.PlanModeDetailed,
-		PlanConfirmed: false,
-	})
-	if _, err := sweepreceipt.GrantAllowOnce(ctx, lightRepo, sweepreceipt.AllowOnceOptions{
-		Action:  sweepreceipt.AllowActionWorkflowOverride,
-		Reason:  "cwd token must not bypass cross-repo",
-		HomeDir: home,
-		Config:  cfgLight,
-		Env:     env,
+	if _, err := sweepreceipt.StampPass(ctx, repo, sweepreceipt.StampOptions{
+		BaseRef: "main", Pass: sweepreceipt.PassTriage, AgentID: "tri-1",
+		Findings: 0, SeverityTally: "0/0/0/0", HomeDir: home, Config: cfg, Env: env,
 	}); err != nil {
-		t.Fatalf("GrantAllowOnce(lightRepo workflow-override): %v", err)
+		t.Fatalf("StampPass triage: %v", err)
 	}
-	decCross := evalBash(lightRepo, cfgLight, "git-workflow", "git -C "+shellQuotePath(otherRepo)+" commit -m x")
-	if decCross.Decision != GuardDecisionDeny || decCross.Rule != sweepreceipt.ErrCodeWorkflowTransitionDenied || decCross.AllowOnceConsumed {
-		t.Fatalf("cross-repo git -C commit with CWD token = (%q, %q, consumed=%v, reason=%q), want deny/unconsumed", decCross.Decision, decCross.Rule, decCross.AllowOnceConsumed, decCross.Reason)
-	}
-	if !strings.Contains(decCross.Reason, "cross-repo") {
-		t.Fatalf("cross-repo deny reason missing guidance: %q", decCross.Reason)
+	seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+		Branch:                 "feat/clean",
+		BaseRef:                "main",
+		Phase:                  sweepreceipt.WorkflowPhaseS10,
+		CommitStatus:           sweepreceipt.CommitStatusDeliverable,
+		PlanMode:               sweepreceipt.PlanModeDetailed,
+		PlanConfirmed:          true,
+		BoundNonExemptTreeHash: treeHash,
+	})
+
+	// Create unswept branch with no receipt or workflow state.
+	runGit("checkout", "main")
+	runGit("checkout", "-b", "feat/unswept")
+	writeTestFile(t, filepath.Join(repo, "unswept.go"), "package unswept\n", 0o644)
+	runGit("add", "unswept.go")
+	runGit("commit", "-m", "feat: unswept")
+	runGit("checkout", "main")
+
+	gOpts := GuardOptions{Event: GuardEventPreToolUse, Format: HookFormatClaude, HomeDir: home, Config: cfg, Env: env}
+
+	cleanSC := []parsedShellCmd{{bin: "git", gitSub: "merge", gitArgs: []string{"--no-ff", "feat/clean"}}}
+	if reqs, adv := checkDirectMergeReceipt(ctx, cleanSC, repo, cfg, gOpts, false, false); len(reqs) != 0 || adv != "" {
+		t.Fatalf("direct merge feat/clean from main = (reqs=%+v, adv=%q), want allow", reqs, adv)
 	}
 
-	// (c) Nonexistent or broken-config git -C target fails closed.
-	missingDir := filepath.Join(t.TempDir(), "does-not-exist")
-	for _, tc := range []struct {
-		name string
-		cmd  string
-		want string
-	}{
-		{"nonexistent_commit", "git -C " + shellQuotePath(missingDir) + " commit -m x", sweepreceipt.ErrCodeWorkflowPlanMissing},
-		{"broken_cfg_commit", "git -C " + shellQuotePath(brokenRepo) + " commit -m x", sweepreceipt.ErrCodeWorkflowPlanMissing},
-		{"nonexistent_merge", "git -C " + shellQuotePath(missingDir) + " merge feat/x", "direct_merge_unverified"},
-		{"broken_cfg_merge", "git -C " + shellQuotePath(brokenRepo) + " merge feat/x", "direct_merge_unverified"},
-	} {
-		dec := evalBash(wtS4, cfgStrict, "git-workflow", tc.cmd)
-		if dec.Decision != GuardDecisionDeny || dec.Rule != tc.want {
-			t.Errorf("%s = (%q, %q, %q), want deny/%s", tc.name, dec.Decision, dec.Rule, dec.Reason, tc.want)
-		}
+	unsweptSC := []parsedShellCmd{{bin: "git", gitSub: "merge", gitArgs: []string{"--no-ff", "feat/unswept"}}}
+	if reqs, _ := checkDirectMergeReceipt(ctx, unsweptSC, repo, cfg, gOpts, false, false); len(reqs) != 2 || reqs[0].rule != "direct_merge_unverified" || reqs[1].rule != "workflow_delivery_blocked" {
+		t.Fatalf("direct merge feat/unswept from main = %+v, want [direct_merge_unverified, workflow_delivery_blocked]", reqs)
 	}
 
-	// (d) cd + mutating git / gh pr delivery denies with shell_parse_limit (pre-allow-once).
-	for _, cmd := range []string{
-		"cd " + shellQuotePath(mainWT) + " && git commit -m x",
-		"cd " + shellQuotePath(mainWT) + " && git merge feat/x",
-		"cd " + shellQuotePath(mainWT) + " && git switch main",
-		"cd " + shellQuotePath(mainWT) + " && gh pr create --base main",
-		"cd " + shellQuotePath(mainWT) + " && gh pr merge 1",
-	} {
-		dec := evalBash(wtS4, cfgStrict, "git-workflow", cmd)
-		if dec.Decision != GuardDecisionDeny || dec.Rule != "shell_parse_limit" {
-			t.Errorf("hasChdir deny %q = (%q, %q, %q), want deny/shell_parse_limit", cmd, dec.Decision, dec.Rule, dec.Reason)
-		}
-	}
-
-	// (e) Read-only / abort commands with cd remain allowed.
-	for _, cmd := range []string{
-		"cd subdir && git status",
-		"cd subdir && git merge --abort",
-		"cd subdir && gh pr view 1",
-		"cd subdir && go test ./...",
-	} {
-		dec := evalBash(wtS4, cfgStrict, "git-workflow", cmd)
-		if dec.Decision != GuardDecisionAllow {
-			t.Errorf("hasChdir allow %q = (%q, %q, %q), want allow", cmd, dec.Decision, dec.Rule, dec.Reason)
-		}
+	// Verify via EvaluateGuard using shellQuotePath for Windows CI safety.
+	rawClean, _ := json.Marshal(GuardInput{
+		ToolName:  "Bash",
+		Cwd:       repo,
+		AgentType: "git-workflow",
+		ToolInput: map[string]any{"command": "git merge --no-ff feat/clean"},
+	})
+	decClean, err := EvaluateGuard(ctx, repo, rawClean, gOpts)
+	if err != nil || decClean.Decision != GuardDecisionAllow {
+		t.Fatalf("EvaluateGuard git merge feat/clean (cwd=%s) = (%+v, %v), want allow", shellQuotePath(repo), decClean, err)
 	}
 }

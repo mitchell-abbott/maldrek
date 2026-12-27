@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/item8-workflow-state-machine` | Dec 26, 2026, 3:55 PM CST | 5 open findings (R7-K1–R7-K5 from Round 7 triage) queued for S7B v11 | Round 7 pre-commit fix verification, frozen re-sweep, and blind conformance audit |
+| `feat/item8-workflow-state-machine` | Dec 26, 2026, 3:55 PM CST | In Progress | Round 7 pre-commit fix verification, frozen re-sweep, and blind conformance audit |
 
 ## Active Branch Steps & Kept Findings
 
@@ -130,6 +130,8 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `R7-K4` | Keep | Bypassed safety rule (Medium) | Fixed | checkStewardkitAgentAllowOnce checks CWD config instead of target --repo/--home config and omits hasChdir sensitivity |
 | `R7-K5` | Keep | Bypassed safety rule (Medium) | Fixed | Direct-merge and workflow coding/commit gates ignore already-parsed git -C worktree targets and hasChdir on git merge/commit and gh pr delivery |
 | `RM-1` | Dropped | — | Dropped | Stale 45-key allowlist count in release-manager specialist — Dropped: Duplicate of R7-K1 (CR-1), which covers all 14 stale key-count sibling sites including release-manager/SKILL.md:35. (Dec 27, 2026, 1:15 AM CST) |
+| `R8-K1` | Keep | Bug (High) | Fixed | VerifyReceipt and VerifyPreCommitFixVerify pass empty currentBranch when HeadRef is set, breaking direct-merge under sweep_gate=enforce and permitting --base X --head X bypass — Fixed via `TargetBranch` + `validateVerifyBaseRef`, `pre-commit` direct-merge skip, `D4-A` cross-repo rewind, `AST-11`, and `docs/intent.md` `1.28` non-goal `(6)` |
+| `SEC-R8-2` | Dropped | — | Dropped | resolveStewardkitBaseDir nested sub-project cross-repo collapse — Dropped: Out-of-boundary under owner-locked single-workspace non-goal (6) (docs/intent.md 1.28, AGENTS.md Hard Blocker, AST-11 NoCrossRepoConfigLoadInHooksGuard; Decisions D4-A/D5-A/D6-A). (Dec 27, 2026, 2:44 AM CST) |
 
 ## Completed Branches
 

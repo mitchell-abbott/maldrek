@@ -1531,3 +1531,81 @@ func TestMergeBaseExecFailureFailsClosedAndUnrelatedHistoryFallsBack(t *testing.
 		t.Fatalf("unrelated history compactGit = %+v, want DiffBase=%s", compactGit, mainSHA)
 	}
 }
+
+func TestPreCommitFixVerifySkipsDirectMergeOnDefaultBranch(t *testing.T) {
+	ctx := context.Background()
+	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	cfg.Workflow.FixVerifyMode = "enforce"
+
+	// Switch to default branch main (direct-merge commit context).
+	runTestGit(t, repo, "checkout", "main")
+	headSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+
+	fv := checkPreCommitFixVerifyReceipt(
+		ctx, repo, repo, "", "main", headSHA,
+		[]string{"internal/app.go"}, nil,
+		false, false, true, false,
+		cfg, GitHookOptions{HomeDir: home, Config: cfg, Env: env},
+	)
+	if fv != nil {
+		t.Fatalf("direct-merge pre-commit fix_verify_receipt on main = %+v, want nil (skip)", fv)
+	}
+
+	// Explicit base override (explicitBaseSet=true) still enforces validation.
+	fvExplicit := checkPreCommitFixVerifyReceipt(
+		ctx, repo, repo, "", "main", headSHA,
+		[]string{"internal/app.go"}, nil,
+		true, false, true, false,
+		cfg, GitHookOptions{HomeDir: home, Config: cfg, Env: env},
+	)
+	if fvExplicit == nil || fvExplicit.Status != checks.StatusFail || !strings.Contains(fvExplicit.Detail, "resolves to current branch") {
+		t.Fatalf("explicitBaseSet=true pre-commit on main = %+v, want FAIL/resolves to current branch", fvExplicit)
+	}
+}
+
+func TestPrePushSweepReceiptAllowsPushingFeatureBranchFromMain(t *testing.T) {
+	ctx := context.Background()
+	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	cfg.RequireSpecialistSkills = false
+	cfg.Specialists.RequireExplicitModel = "off"
+	cfg.Specialists.ModelFloorEnforcement = "off"
+	cfg.Bar.SecurityAuditMode = "off"
+	cfg.Bar.PerformanceAuditMode = "off"
+	cfg.Bar.VerifierAuditMode = "off"
+	cfg.Bar.ReleaseAuditMode = "off"
+	cfg.Simplify.AutoSweep = false
+	cfg.Workflow.SweepGate = "enforce"
+
+	// Create clean feature branch with valid receipt.
+	runTestGit(t, repo, "checkout", "-b", "feat/clean")
+	writeTestFile(t, filepath.Join(repo, "clean.go"), "package clean\n", 0o644)
+	runTestGit(t, repo, "add", "clean.go")
+	runTestGit(t, repo, "commit", "-m", "feat: clean")
+	featSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+	stampCleanFeatureReceipt(t, ctx, repo, home, env, cfg, featSHA)
+
+	// Switch back to main and simulate pushing refs/heads/feat/clean.
+	runTestGit(t, repo, "checkout", "main")
+	updates := []prePushUpdate{{
+		LocalRef:  "refs/heads/feat/clean",
+		LocalSHA:  featSHA,
+		RemoteRef: "refs/heads/feat/clean",
+		RemoteSHA: strings.Repeat("0", 40),
+	}}
+	res, _ := checkPrePushSweepReceipt(
+		ctx, repo, repo, "", cfg, "main", "main",
+		false, false, true, updates,
+		GitHookOptions{HomeDir: home, Config: cfg, Env: env},
+	)
+	if res.Status != checks.StatusPass {
+		t.Fatalf("pre-push feat/clean from main = %+v, want PASS", res)
+	}
+}

@@ -882,7 +882,7 @@ func checkPreCommitFixVerifyReceipt(
 	resolvedRepo, gitTop, repoSubpath, diffBase, headSHA string,
 	stagedAll []string,
 	stagedErr error,
-	caseInsensitive, hasHead, isInitialRepoCommit bool,
+	explicitBaseSet, caseInsensitive, hasHead, isInitialRepoCommit bool,
 	cfg *config.Config,
 	opts GitHookOptions,
 ) *checks.CheckResult {
@@ -896,6 +896,42 @@ func checkPreCommitFixVerifyReceipt(
 	if !hasNonExemptStagedFiles(stagedAll, repoSubpath, caseInsensitive, cfg) {
 		return nil
 	}
+	enforce := fixVerifyMode == "enforce" || lookupEnv(opts.Env, "STEWARDKIT_REQUIRE_FIX_VERIFY") == "1"
+	if !explicitBaseSet {
+		curBranch, curErr := gitutil.CurrentBranch(ctx, gitTop)
+		if ctx.Err() != nil || errors.Is(curErr, exec.ErrNotFound) || errors.Is(curErr, gitutil.ErrOutputTooLarge) {
+			detail := fmt.Sprintf("unable to determine current branch for pre-commit fix-verify: %s", prescreens.RedactSecretsInText(gitutil.FormatGitErrDetail(curErr, "")))
+			if ctx.Err() != nil {
+				detail = fmt.Sprintf("unable to determine current branch for pre-commit fix-verify: %s", prescreens.RedactSecretsInText(ctx.Err().Error()))
+			}
+			if enforce {
+				return &checks.CheckResult{Name: "fix_verify_receipt", Status: checks.StatusFail, Detail: detail}
+			}
+			return &checks.CheckResult{Name: "fix_verify_receipt", Status: checks.StatusWarn, Detail: detail + " (advisory under workflow.fix_verify_mode=advisory; set STEWARDKIT_REQUIRE_FIX_VERIFY=1 to fail closed)"}
+		}
+		if curErr == nil && strings.TrimSpace(curBranch) != "" && !strings.EqualFold(strings.TrimSpace(curBranch), "HEAD") {
+			normBase := strings.TrimSpace(diffBase)
+			nb, nbErr := gitutil.NormalizeBaseBranchName(ctx, gitTop, diffBase)
+			if ctx.Err() != nil || errors.Is(nbErr, exec.ErrNotFound) || errors.Is(nbErr, gitutil.ErrOutputTooLarge) {
+				detail := fmt.Sprintf("unable to normalize base ref %q for pre-commit fix-verify: %s", prescreens.RedactSecretsInText(diffBase), prescreens.RedactSecretsInText(gitutil.FormatGitErrDetail(nbErr, "")))
+				if ctx.Err() != nil {
+					detail = fmt.Sprintf("unable to normalize base ref %q for pre-commit fix-verify: %s", prescreens.RedactSecretsInText(diffBase), prescreens.RedactSecretsInText(ctx.Err().Error()))
+				}
+				if enforce {
+					return &checks.CheckResult{Name: "fix_verify_receipt", Status: checks.StatusFail, Detail: detail}
+				}
+				return &checks.CheckResult{Name: "fix_verify_receipt", Status: checks.StatusWarn, Detail: detail + " (advisory under workflow.fix_verify_mode=advisory; set STEWARDKIT_REQUIRE_FIX_VERIFY=1 to fail closed)"}
+			}
+			if nbErr == nil && strings.TrimSpace(nb) != "" {
+				normBase = strings.TrimSpace(nb)
+			} else {
+				normBase = bareBranchNameFromRef(normBase, caseInsensitive)
+			}
+			if normBase != "" && branchNamesEqual(curBranch, normBase, caseInsensitive) {
+				return nil
+			}
+		}
+	}
 	preGit := buildPreCommitPreResolvedGit(ctx, gitTop, repoSubpath, diffBase, headSHA, caseInsensitive)
 	hasFindings, headErr := headReceiptHasFindingsOrTally(ctx, resolvedRepo, diffBase, preGit, cfg, opts)
 	if headErr == nil && !hasFindings {
@@ -908,7 +944,6 @@ func checkPreCommitFixVerifyReceipt(
 			Detail: "Round 2+ pre-commit fix-verify skipped via STEWARDKIT_SKIP_FIX_VERIFY=1",
 		}
 	}
-	enforce := fixVerifyMode == "enforce" || lookupEnv(opts.Env, "STEWARDKIT_REQUIRE_FIX_VERIFY") == "1"
 	if headErr != nil {
 		detail := fmt.Sprintf("unable to inspect HEAD sweep receipt for pre-commit fix-verify: %s", prescreens.RedactSecretsInText(headErr.Error()))
 		if enforce {
@@ -986,7 +1021,7 @@ func runPreCommitHook(
 	results = append(results, checkPreCommitRepoSync(ctx, resolvedRepo, stagedAll, stagedErr, stagedRes.Stderr, repoSubpath, caseInsensitive, opts.Platform, cfg))
 	results = append(results, runCheckBarHookCheck(ctx, resolvedRepo, gitTop, cfg, diffBase, explicitBaseSet, hasHead, isInitialRepoCommit, allowProtected, true, false, opts.HomeDir))
 	results = append(results, runTestsParityHookCheck(resolvedRepo, cfg))
-	if fv := checkPreCommitFixVerifyReceipt(ctx, resolvedRepo, gitTop, repoSubpath, diffBase, headSHA, stagedAll, stagedErr, caseInsensitive, hasHead, isInitialRepoCommit, cfg, opts); fv != nil {
+	if fv := checkPreCommitFixVerifyReceipt(ctx, resolvedRepo, gitTop, repoSubpath, diffBase, headSHA, stagedAll, stagedErr, explicitBaseSet, caseInsensitive, hasHead, isInitialRepoCommit, cfg, opts); fv != nil {
 		results = append(results, *fv)
 	}
 	if wf := checkPreCommitWorkflowState(ctx, resolvedRepo, gitTop, repoSubpath, stagedAll, stagedErr, caseInsensitive, hasHead, isInitialRepoCommit, cfg, opts); wf != nil {
@@ -1392,13 +1427,20 @@ func checkPrePushSweepReceipt(
 				}, metaBySHA
 			}
 
+			targetBranch := ""
+			if lr := strings.TrimSpace(u.LocalRef); hasRefPrefix(lr, "refs/heads/", caseInsensitive) {
+				targetBranch = lr[len("refs/heads/"):]
+			} else if rr := strings.TrimSpace(u.RemoteRef); hasRefPrefix(rr, "refs/heads/", caseInsensitive) {
+				targetBranch = rr[len("refs/heads/"):]
+			}
 			vRes, vErr := sweepreceipt.VerifyReceipt(ctx, resolvedRepo, sweepreceipt.VerifyOptions{
-				BaseRef:  diffBase,
-				HeadRef:  u.LocalSHA,
-				HomeDir:  opts.HomeDir,
-				Config:   cfg,
-				Env:      opts.Env,
-				Platform: opts.Platform,
+				BaseRef:      diffBase,
+				HeadRef:      u.LocalSHA,
+				TargetBranch: targetBranch,
+				HomeDir:      opts.HomeDir,
+				Config:       cfg,
+				Env:          opts.Env,
+				Platform:     opts.Platform,
 				PreResolvedGit: &sweepreceipt.PreResolvedGit{
 					GitToplevel:     gitTop,
 					RepoSubpath:     repoSubpath,

@@ -953,6 +953,10 @@ func ValidateWorkflowBaseRef(baseRef, currentBranch, platform string) error {
 // verifies commit resolvability, normalizes symrefs, and rejects case-aware
 // resolution to currentBranch.
 func ValidateWorkflowBaseRefInGit(ctx context.Context, gitTop, baseRef, currentBranch, platform string) error {
+	return validateWorkflowBaseRefInGit(ctx, gitTop, baseRef, currentBranch, platform, false)
+}
+
+func validateWorkflowBaseRefInGit(ctx context.Context, gitTop, baseRef, currentBranch, platform string, skipCurrentBranchAutoDetect bool) error {
 	b := strings.TrimSpace(baseRef)
 	if b == "" {
 		return nil
@@ -1053,7 +1057,7 @@ func ValidateWorkflowBaseRefInGit(ctx context.Context, gitTop, baseRef, currentB
 		)
 	}
 	cur := strings.TrimSpace(currentBranch)
-	if cur == "" {
+	if cur == "" && !skipCurrentBranchAutoDetect {
 		detected, curErr := gitutil.CurrentBranch(ctx, gitTop)
 		if curErr != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {

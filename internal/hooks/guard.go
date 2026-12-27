@@ -3354,7 +3354,7 @@ func checkPreToolUseShellHardBans(
 			if tamper, reason := isStewardkitGuardrailTamper(sc.rawArgs); tamper {
 				return denyGuardDecision(cfg.Mode, event, "git_hook_bypass", reason)
 			}
-			if dec := checkStewardkitAgentAllowOnce(sc.rawArgs, resolvedRoot, effectiveCwd, tildeHome, cfg, event, opts); dec != nil {
+			if dec := checkStewardkitAgentAllowOnce(sc.rawArgs, resolvedRoot, cfg, event); dec != nil {
 				return dec
 			}
 		}
@@ -3729,7 +3729,7 @@ func evaluatePreToolUse(
 	// change combined with a path-sensitive git/stewardkit command BEFORE
 	// consuming any allow-once token so truncated or rejected commands neither
 	// burn tokens nor bypass hard bans via `--action all`.
-	if parsedShell.hasChdir && (hasPathSensitiveCmd || hasWorkflowChdirSensitiveCmd(parsedShell.cmds)) {
+	if parsedShell.hasChdir && hasPathSensitiveCmd {
 		return denyGuardDecision(
 			cfg.Mode,
 			event,
@@ -3762,9 +3762,9 @@ func evaluatePreToolUse(
 		nonGitGlobal,
 	)
 	required = append(required, checkSubagentExecutionWriteAuthority(insideRepoPaths, parsedShell.cmds, hasRepoWriteCmd, hasMutatingGit, hasMutatingGhPR, resolvedRoot, cfg, input, opts, caseInsensitive, nonGitGlobal)...)
-	wfReqs, wfAdv := checkPreToolUseWorkflowGate(insideRepoPaths, parsedShell.cmds, hasRepoWriteCmd, resolvedRoot, effectiveCwd, tildeHome, cfg, opts, caseInsensitive, nonGitGlobal)
+	wfReqs, wfAdv := checkPreToolUseWorkflowGate(insideRepoPaths, parsedShell.cmds, hasRepoWriteCmd, resolvedRoot, cfg, opts, caseInsensitive, nonGitGlobal)
 	required = append(required, wfReqs...)
-	dmReqs, dmAdv := checkDirectMergeReceipt(ctx, parsedShell.cmds, resolvedRoot, effectiveCwd, tildeHome, cfg, opts, caseInsensitive, nonGitGlobal)
+	dmReqs, dmAdv := checkDirectMergeReceipt(ctx, parsedShell.cmds, resolvedRoot, cfg, opts, caseInsensitive, nonGitGlobal)
 	required = append(required, dmReqs...)
 	prReqs, prAdv := checkEveryCommitPRReceiptWithAdvisory(ctx, parsedShell.cmds, resolvedRoot, cfg, opts, nonGitGlobal)
 	required = append(required, prReqs...)

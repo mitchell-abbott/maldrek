@@ -2813,6 +2813,131 @@ func goodGuarded(ctx context.Context, r string) (string, error) {
 			}
 		}
 	})
+
+	// ------------------------------------------------------------------
+	// AST-11: NoCrossRepoConfigLoadInHooksGuard
+	// Locks single-workspace config loading across internal/hooks/*.go.
+	// Only prepareHookConfig (top-level entrypoint) and evaluatePostToolUse
+	// (active workspace .stewardkit.toml sync-drift reload) may call config.Load.
+	// ------------------------------------------------------------------
+	t.Run("AST-11_NoCrossRepoConfigLoadInHooksGuard", func(t *testing.T) {
+		t.Parallel()
+
+		// Synthetic positive + negative self-test (direct and aliased imports).
+		const synthSrc = `package sample
+import (
+	"context"
+	"github.com/mitchell-abbott/stewardkit/internal/config"
+	cfgpkg "github.com/mitchell-abbott/stewardkit/internal/config"
+)
+func badDirect(ctx context.Context, r string) {
+	_, _ = config.Load(ctx, r, config.LoadOptions{})
+}
+func badAliased(ctx context.Context, r string) {
+	_, _ = cfgpkg.Load(ctx, r, cfgpkg.LoadOptions{})
+}
+`
+		synthFset := token.NewFileSet()
+		synthFile, err := parser.ParseFile(synthFset, "synth_ast11.go", synthSrc, 0)
+		if err != nil {
+			t.Fatalf("parse synthetic AST-11 snippet: %v", err)
+		}
+		synthHits := findConfigLoadCalls(synthFset, synthFile, "github.com/mitchell-abbott/stewardkit/internal/config")
+		if len(synthHits) != 2 {
+			t.Fatalf("AST-11 self-test expected 2 hits (direct + aliased config.Load), got %d: %+v", len(synthHits), synthHits)
+		}
+
+		allowlist := map[string]string{
+			"internal/hooks/git_hooks.go:prepareHookConfig": "single top-level hook entrypoint config loader",
+			"internal/hooks/guard.go:evaluatePostToolUse":   "active workspace resolvedRoot .stewardkit.toml sync-drift reload",
+		}
+		seen := make(map[string]bool, len(allowlist))
+
+		targetFiles := snap.filesInSubtrees("internal/hooks")
+		if len(targetFiles) == 0 {
+			t.Fatalf("AST-11 found zero Go files in internal/hooks")
+		}
+		for _, pf := range targetFiles {
+			hits := findConfigLoadCalls(snap.fset, pf.parsed, "github.com/mitchell-abbott/stewardkit/internal/config")
+			for _, hit := range hits {
+				key := pf.relPath + ":" + hit.funcName
+				if _, ok := allowlist[key]; ok {
+					seen[key] = true
+					continue
+				}
+				t.Errorf(
+					"%s:%d (%s): unallowlisted config.Load call violates single-workspace hooks guard boundary (AST-11 / non-goal 6)",
+					pf.relPath,
+					hit.line,
+					hit.funcName,
+				)
+			}
+		}
+
+		var stale []string
+		for key := range allowlist {
+			if !seen[key] {
+				stale = append(stale, key)
+			}
+		}
+		sort.Strings(stale)
+		if len(stale) > 0 {
+			t.Errorf("AST-11 allowlist has stale entry/entries (remove to tighten ratchet): %s", strings.Join(stale, ", "))
+		}
+	})
+}
+
+type configLoadHit struct {
+	funcName string
+	line     int
+}
+
+func findConfigLoadCalls(fset *token.FileSet, file *ast.File, targetPkgPath string) []configLoadHit {
+	aliases := make(map[string]bool)
+	for _, imp := range file.Imports {
+		p, err := strconv.Unquote(imp.Path.Value)
+		if err != nil || p != targetPkgPath {
+			continue
+		}
+		if imp.Name != nil {
+			if imp.Name.Name != "_" && imp.Name.Name != "." {
+				aliases[imp.Name.Name] = true
+			}
+		} else {
+			aliases["config"] = true
+		}
+	}
+	if len(aliases) == 0 {
+		return nil
+	}
+	var hits []configLoadHit
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Body == nil {
+			continue
+		}
+		funcName := fn.Name.Name
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "Load" {
+				return true
+			}
+			ident, ok := sel.X.(*ast.Ident)
+			if !ok || !aliases[ident.Name] {
+				return true
+			}
+			hits = append(hits, configLoadHit{
+				funcName: funcName,
+				line:     fset.Position(call.Pos()).Line,
+			})
+			return true
+		})
+	}
+	return hits
 }
 
 type runGitExecHit struct {

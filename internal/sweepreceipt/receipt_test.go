@@ -4663,3 +4663,124 @@ func TestReceiptAndFixVerifyRejectInvalidOrSelfReferentialBaseRef(t *testing.T) 
 		}
 	}
 }
+
+func TestVerifyReceiptCrossBranchHeadAndTargetBranch(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo, home, cfg := initTestRepo(t, "strict", "subagents")
+	cfg.RequireSpecialistSkills = false
+	cfg.Specialists.RequireExplicitModel = "off"
+	cfg.Specialists.ModelFloorEnforcement = "off"
+	cfg.Bar.SecurityAuditMode = "off"
+	cfg.Bar.PerformanceAuditMode = "off"
+	cfg.Bar.VerifierAuditMode = "off"
+	cfg.Bar.ReleaseAuditMode = "off"
+	cfg.Simplify.AutoSweep = false
+	env := map[string]string{"HOME": home}
+	resolveOpts := config.ResolveOptions{HomeDir: home, Env: env}
+
+	// Currently on feat/demo (created by initTestRepo). Rename to feat/clean, commit, and stamp clean + fix-verify.
+	runGit(t, repo, "branch", "-m", "feat/clean")
+	writeTestFile(t, filepath.Join(repo, "clean.go"), "package clean\nfunc Ok() int { return 1 }\n")
+	runGit(t, repo, "add", "clean.go")
+	runGit(t, repo, "commit", "-m", "feat: clean")
+	cleanSHA := runGit(t, repo, "rev-parse", "HEAD")
+
+	treeHash, zeroExit, err := ComputeNonExemptTreeHash(ctx, repo, "main", cleanSHA, cfg)
+	if err != nil || zeroExit {
+		t.Fatalf("ComputeNonExemptTreeHash(feat/clean) = (%q, %v, %v)", treeHash, zeroExit, err)
+	}
+	if _, err := RecordPendingReceipt(repo, "main", cleanSHA, treeHash, false, []string{PassCodeReview, PassTriage}, cfg, resolveOpts); err != nil {
+		t.Fatalf("RecordPendingReceipt: %v", err)
+	}
+	sibChecked := 1
+	for _, st := range []StampOptions{
+		{BaseRef: "main", Pass: PassCodeReview, AgentID: "rev-1", Findings: 0, SeverityTally: "0/0/0/0", HomeDir: home, Config: cfg, Env: env},
+		{BaseRef: "main", Pass: PassTriage, AgentID: "tri-1", Findings: 0, SeverityTally: "0/0/0/0", HomeDir: home, Config: cfg, Env: env},
+		{BaseRef: "main", Pass: PassFixVerify, AgentID: "tri-2", Findings: 0, SeverityTally: "0/0/0/0", PreCommit: true, SiblingsChecked: &sibChecked, HomeDir: home, Config: cfg, Env: env},
+	} {
+		if _, err := StampPass(ctx, repo, st); err != nil {
+			t.Fatalf("StampPass(%s): %v", st.Pass, err)
+		}
+	}
+
+	// Create unswept branch and switch back to main.
+	runGit(t, repo, "checkout", "main")
+	runGit(t, repo, "checkout", "-b", "feat/unswept")
+	writeTestFile(t, filepath.Join(repo, "unswept.go"), "package unswept\n")
+	runGit(t, repo, "add", "unswept.go")
+	runGit(t, repo, "commit", "-m", "feat: unswept")
+	runGit(t, repo, "checkout", "main")
+	mainHEAD := runGit(t, repo, "rev-parse", "HEAD")
+
+	// (1) On main: --base main --head feat/clean succeeds with and without TargetBranch.
+	for _, tb := range []string{"", "feat/clean"} {
+		res, verr := VerifyReceipt(ctx, repo, VerifyOptions{
+			BaseRef: "main", HeadRef: "feat/clean", TargetBranch: tb, HomeDir: home, Config: cfg, Env: env,
+		})
+		if verr != nil || res == nil || !res.OK {
+			t.Fatalf("VerifyReceipt(base=main, head=feat/clean, target=%q) = (%+v, %v), want OK", tb, res, verr)
+		}
+	}
+
+	isSelfRefErr := func(err error) bool {
+		if err == nil {
+			return false
+		}
+		msg := err.Error()
+		return strings.Contains(msg, "cannot match current branch") || strings.Contains(msg, "resolves to current branch")
+	}
+
+	// (2) On main: --base feat/unswept --head feat/unswept (and refs/heads/...) fails closed.
+	for _, badBase := range []string{"feat/unswept", "refs/heads/feat/unswept"} {
+		if _, verr := VerifyReceipt(ctx, repo, VerifyOptions{
+			BaseRef: badBase, HeadRef: "feat/unswept", HomeDir: home, Config: cfg, Env: env,
+		}); !isSelfRefErr(verr) {
+			t.Errorf("VerifyReceipt(base=%q, head=feat/unswept) err = %v, want self-referential base_ref error", badBase, verr)
+		}
+	}
+
+	// (3) On main: raw 40-hex OID distinct from HEAD succeeds; raw OID equal to main HEAD fails closed.
+	resOID, verr := VerifyReceipt(ctx, repo, VerifyOptions{
+		BaseRef: "main", HeadRef: cleanSHA, HomeDir: home, Config: cfg, Env: env,
+	})
+	if verr != nil || resOID == nil || !resOID.OK {
+		t.Fatalf("VerifyReceipt(base=main, head=cleanSHA) = (%+v, %v), want OK", resOID, verr)
+	}
+	if _, verr := VerifyReceipt(ctx, repo, VerifyOptions{
+		BaseRef: "main", HeadRef: mainHEAD, HomeDir: home, Config: cfg, Env: env,
+	}); !isSelfRefErr(verr) {
+		t.Fatalf("VerifyReceipt(base=main, head=mainHEAD) err = %v, want self-referential base_ref error", verr)
+	}
+
+	// (4) On main: TargetBranch=feat/clean with BaseRef=feat/clean fails closed; BaseRef=main succeeds.
+	if _, verr := VerifyReceipt(ctx, repo, VerifyOptions{
+		BaseRef: "feat/clean", HeadRef: "feat/clean", TargetBranch: "feat/clean", HomeDir: home, Config: cfg, Env: env,
+	}); !isSelfRefErr(verr) {
+		t.Fatalf("VerifyReceipt(base=feat/clean, target=feat/clean) err = %v, want self-referential base_ref error", verr)
+	}
+
+	// (5) VerifyPreCommitFixVerify mirrors cases (1), (2), and (4).
+	for _, tc := range []struct {
+		name   string
+		base   string
+		head   string
+		target string
+		wantOK bool
+	}{
+		{"clean_no_target", "main", "feat/clean", "", true},
+		{"clean_with_target", "main", "feat/clean", "feat/clean", true},
+		{"unswept_self_ref", "feat/unswept", "feat/unswept", "", false},
+		{"target_self_ref", "feat/clean", "feat/clean", "feat/clean", false},
+	} {
+		ok, detail, verr := VerifyPreCommitFixVerify(ctx, repo, VerifyOptions{
+			BaseRef: tc.base, HeadRef: tc.head, TargetBranch: tc.target, HomeDir: home, Config: cfg, Env: env,
+		})
+		if tc.wantOK && (verr != nil || !ok) {
+			t.Errorf("VerifyPreCommitFixVerify(%s) = (ok=%v, detail=%q, err=%v), want ok", tc.name, ok, detail, verr)
+		}
+		if !tc.wantOK && !isSelfRefErr(verr) {
+			t.Errorf("VerifyPreCommitFixVerify(%s) err = %v, want self-referential base_ref error", tc.name, verr)
+		}
+	}
+}

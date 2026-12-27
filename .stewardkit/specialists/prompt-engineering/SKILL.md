@@ -7,7 +7,7 @@ recommended_model_tier: flagship
 recommended_effort: high
 stewardkit_version: "2.0.0"
 stack_manifest_hash: "db0107f812d1bebbdc6692b53c5dbbf814d3a39b0cab8537ca736415e2c906c5"
-rules_hash: "50d32beaa7e962dde7750885f3a7c11a44ba4401b1908e25c8be0e44e378328f"
+rules_hash: "32d42be96faf32cea547eab4f286c57656a4b4a697c1bdfc9f44421338e429eb"
 generated_at: "2026-12-27T07:35:00Z"
 ---
 

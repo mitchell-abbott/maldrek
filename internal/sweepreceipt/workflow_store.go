@@ -1085,11 +1085,12 @@ func AdvanceBranchWorkflow(ctx context.Context, repoRoot string, opts AdvanceWor
 			fixVerifyDetail = fmt.Sprintf("checked-out branch %q does not match target workflow branch %q", sanitizeSpecInline(curBranch), sanitizeSpecInline(branch))
 		} else {
 			ok, detail, verr := VerifyPreCommitFixVerify(ctx, repoRoot, VerifyOptions{
-				BaseRef:  baseRef,
-				HomeDir:  opts.HomeDir,
-				Config:   cfg,
-				Env:      opts.Env,
-				Platform: opts.Platform,
+				BaseRef:      baseRef,
+				TargetBranch: branch,
+				HomeDir:      opts.HomeDir,
+				Config:       cfg,
+				Env:          opts.Env,
+				Platform:     opts.Platform,
 			})
 			fixVerifyChecked = true
 			if verr != nil {
@@ -1109,12 +1110,13 @@ func AdvanceBranchWorkflow(ctx context.Context, repoRoot string, opts AdvanceWor
 	)
 	if toPhase == WorkflowPhaseS10 && strings.EqualFold(strings.TrimSpace(opts.Event), "delivered") && wf.SweepGate == "enforce" && !zeroChangeExit {
 		vres, verr := VerifyReceipt(ctx, repoRoot, VerifyOptions{
-			BaseRef:  baseRef,
-			HeadRef:  "refs/heads/" + branch,
-			HomeDir:  opts.HomeDir,
-			Config:   cfg,
-			Env:      opts.Env,
-			Platform: opts.Platform,
+			BaseRef:      baseRef,
+			HeadRef:      "refs/heads/" + branch,
+			TargetBranch: branch,
+			HomeDir:      opts.HomeDir,
+			Config:       cfg,
+			Env:          opts.Env,
+			Platform:     opts.Platform,
 		})
 		deliveryReceiptChecked = true
 		if verr != nil {
