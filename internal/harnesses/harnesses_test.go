@@ -323,13 +323,24 @@ func TestResolvePathsCrossOSAndHermesHome(t *testing.T) {
 	}
 
 	// 3. Windows APPDATA for goose (Block/goose/config), opencode, and amp.
-	assertResolvedGlobalPaths(t, "goose win", "goose", config.ResolveOptions{
+	winAppData := appdata
+	if runtime.GOOS != "windows" {
+		winAppData = `C:\Users\dev\AppData\Roaming`
+	}
+	gooseWin := mustResolvePaths(t, "goose", config.ResolveOptions{
 		HomeDir:  home,
-		Env:      map[string]string{"APPDATA": appdata},
+		Env:      map[string]string{"APPDATA": winAppData},
 		Platform: "windows",
-	}, filepath.Join(appdata, "Block", "goose", "config", "skills"), filepath.Join(appdata, "Block", "goose", "config", "AGENTS.md"))
+	})
+	if !strings.Contains(gooseWin.GlobalDir, winAppData) || !strings.HasSuffix(filepath.ToSlash(gooseWin.GlobalDir), "Block/goose/config/skills") {
+		t.Errorf("goose win dir = %q, want %s/.../Block/goose/config/skills", gooseWin.GlobalDir, winAppData)
+	}
+	if !strings.Contains(gooseWin.GlobalRulesPath, winAppData) || !strings.HasSuffix(filepath.ToSlash(gooseWin.GlobalRulesPath), "Block/goose/config/AGENTS.md") {
+		t.Errorf("goose win rules = %q, want %s/.../Block/goose/config/AGENTS.md", gooseWin.GlobalRulesPath, winAppData)
+	}
 
-	// Windows native drive-letter APPDATA & UNC path accepted; drive-relative / root-relative rejected.
+	// Windows native drive-letter APPDATA & UNC path accepted; leading '/', drive-relative,
+	// root-relative, and malformed UNC/device prefixes rejected.
 	ocWinDrive := mustResolvePaths(t, "opencode", config.ResolveOptions{
 		HomeDir:  home,
 		Env:      map[string]string{"APPDATA": `C:\Users\dev\AppData\Roaming`},
@@ -339,7 +350,22 @@ func TestResolvePathsCrossOSAndHermesHome(t *testing.T) {
 		t.Errorf("opencode win drive = %q", ocWinDrive.GlobalDir)
 	}
 
-	for _, badAppData := range []string{"", "relative/dir", `C:relative`, `\rootrel`, "/bad\x00dir"} {
+	for _, badAppData := range []string{
+		"",
+		"relative/dir",
+		"/posix/leading/slash",
+		`C:relative`,
+		`\rootrel`,
+		"/bad\x00dir",
+		`\\?\C:rel`,
+		`\\.\C:rel`,
+		`\\..\share`,
+		`//?/C:rel`,
+		`//./C:rel`,
+		`//../share`,
+		`\\server\\share`,
+		`\\server\..`,
+	} {
 		assertResolvedGlobalPaths(t, "amp bad APPDATA", "amp", config.ResolveOptions{
 			HomeDir:  home,
 			Env:      map[string]string{"APPDATA": badAppData},
@@ -362,11 +388,39 @@ func TestResolvePathsCrossOSAndHermesHome(t *testing.T) {
 		}, filepath.Join(home, ".hermes", "skills"), filepath.Join(home, ".hermes", "SOUL.md"))
 	}
 
-	assertResolvedGlobalPaths(t, "hermes win", "hermes", config.ResolveOptions{
+	winHermesBase := filepath.Join(appdata, "hermes")
+	if runtime.GOOS != "windows" {
+		winHermesBase = `C:\Users\dev\AppData\Roaming\hermes`
+	}
+	hermesWin := mustResolvePaths(t, "hermes", config.ResolveOptions{
 		HomeDir:  home,
-		Env:      map[string]string{"HERMES_HOME": filepath.Join(appdata, "hermes")},
+		Env:      map[string]string{"HERMES_HOME": winHermesBase},
 		Platform: "windows",
-	}, filepath.Join(appdata, "hermes", "skills"), filepath.Join(appdata, "hermes", "SOUL.md"))
+	})
+	if !strings.Contains(hermesWin.GlobalDir, winHermesBase) || !strings.HasSuffix(filepath.ToSlash(hermesWin.GlobalDir), "hermes/skills") {
+		t.Errorf("hermes win dir = %q, want %s/.../skills", hermesWin.GlobalDir, winHermesBase)
+	}
+	if !strings.Contains(hermesWin.GlobalRulesPath, winHermesBase) || !strings.HasSuffix(filepath.ToSlash(hermesWin.GlobalRulesPath), "hermes/SOUL.md") {
+		t.Errorf("hermes win rules = %q, want %s/.../SOUL.md", hermesWin.GlobalRulesPath, winHermesBase)
+	}
+
+	for _, badWinHermes := range []string{
+		"/posix/hermes",
+		`\\?\C:rel`,
+		`\\.\C:rel`,
+		`\\..\share`,
+		`//?/C:rel`,
+		`//./C:rel`,
+		`//../share`,
+		`\\server\\share`,
+		`\\server\..`,
+	} {
+		assertResolvedGlobalPaths(t, "hermes bad win HERMES_HOME", "hermes", config.ResolveOptions{
+			HomeDir:  home,
+			Env:      map[string]string{"HERMES_HOME": badWinHermes},
+			Platform: "windows",
+		}, filepath.Join(home, ".hermes", "skills"), filepath.Join(home, ".hermes", "SOUL.md"))
+	}
 
 	// 5. Specialist skill dirs for plugin and dual-root harnesses.
 	ag, err := harnesses.ResolvePaths("antigravity", config.ResolveOptions{HomeDir: home, Env: map[string]string{}, Platform: "linux"})
@@ -479,7 +533,12 @@ func TestResolvePathsAmbientEnvContainedInCustomHomeOnly(t *testing.T) {
 	t.Setenv("HERMES_HOME", insideHermes)
 
 	assertResolvedGlobalPaths(t, "inside XDG", "opencode", config.ResolveOptions{HomeDir: customHome, Platform: "linux"}, filepath.Join(insideXDG, "opencode", "skills"), "")
-	assertResolvedGlobalPaths(t, "inside APPDATA", "goose", config.ResolveOptions{HomeDir: customHome, Platform: "windows"}, filepath.Join(insideAppData, "Block", "goose", "config", "skills"), "")
+	if runtime.GOOS == "windows" {
+		assertResolvedGlobalPaths(t, "inside APPDATA", "goose", config.ResolveOptions{HomeDir: customHome, Platform: "windows"}, filepath.Join(insideAppData, "Block", "goose", "config", "skills"), "")
+	} else {
+		// On POSIX hosts, POSIX APPDATA is rejected under simulated Platform: "windows".
+		assertResolvedGlobalPaths(t, "inside APPDATA POSIX rejected on windows", "goose", config.ResolveOptions{HomeDir: customHome, Platform: "windows"}, filepath.Join(customHome, ".config", "goose", "skills"), "")
+	}
 	assertResolvedGlobalPaths(t, "inside HERMES_HOME", "hermes", config.ResolveOptions{HomeDir: customHome, Platform: "linux"}, filepath.Join(insideHermes, "skills"), "")
 
 	// 4. Explicit Env map is always honored even outside customHome.
@@ -575,6 +634,13 @@ func TestDetectGlobalHarnessesRespectsXDGAppDataHermesAndNeverCreatesDirs(t *tes
 		"antigravity", "codex", "pi", "deepseek", "goose",
 		"cursor", "cline", "roo", "amp", "kiro", "factory",
 	}
+	if runtime.GOOS != "windows" {
+		// POSIX APPDATA path is rejected under simulated Platform: "windows".
+		wantWin = []string{
+			"antigravity", "codex", "pi", "deepseek",
+			"cursor", "cline", "roo", "kiro", "factory",
+		}
+	}
 	if !slices.Equal(winDetected, wantWin) {
 		t.Errorf("win detected = %v, want %v", winDetected, wantWin)
 	}
@@ -587,8 +653,11 @@ func TestDetectGlobalHarnessesRespectsXDGAppDataHermesAndNeverCreatesDirs(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(winHermes, "hermes") {
+	if runtime.GOOS == "windows" && !slices.Contains(winHermes, "hermes") {
 		t.Errorf("expected hermes in winHermes = %v", winHermes)
+	}
+	if runtime.GOOS != "windows" && slices.Contains(winHermes, "hermes") {
+		t.Errorf("expected POSIX HERMES_HOME to be rejected under simulated Platform: windows, got %v", winHermes)
 	}
 }
 

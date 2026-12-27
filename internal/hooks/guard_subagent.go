@@ -5266,10 +5266,15 @@ func checkConfigAntiTamperTargets(
 			return denyGuardDecision(mode, event, "invalid_target_path", "target path resolution limit exceeded")
 		}
 		trimmed := strings.TrimSpace(rawTarget)
-		if hasChdir && trimmed != "" && !hasTildePrefix(trimmed) && !fsutil.IsTrulyAbsoluteEnvPath(trimmed) {
+		if hasChdir && trimmed != "" && !hasTildePrefix(trimmed) && !fsutil.IsTrulyAbsoluteEnvPathForOS(trimmed, opts.Platform) {
 			slashed := strings.ReplaceAll(trimmed, "\\", "/")
-			if winPlat && len(slashed) >= 2 && isASCIIAlphaByte(slashed[0]) && slashed[1] == ':' {
-				slashed = slashed[2:]
+			if winPlat {
+				if strings.HasPrefix(slashed, "//?/") || strings.HasPrefix(slashed, "//./") {
+					slashed = slashed[4:]
+				}
+				if len(slashed) >= 2 && isASCIIAlphaByte(slashed[0]) && slashed[1] == ':' {
+					slashed = slashed[2:]
+				}
 			}
 			base := path.Base(path.Clean(slashed))
 			normBase := normalizeWinNTFSSegment(base)
@@ -5365,7 +5370,43 @@ func checkConfigAntiTamperTargets(
 	return nil
 }
 
-func parseEveryCommitPRDeliveryCommand(args []string) (isDelivery bool, baseRef string) {
+// githubPRHeadOwnerRE matches GitHub's 1-39 character username/org syntax
+// (single alphanumeric or alphanumeric edges with internal alphanumeric/hyphen),
+// compiled once at package init. Automatically rejects 40/64-hex OIDs.
+var githubPRHeadOwnerRE = regexp.MustCompile("^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
+
+type everyCommitPRTarget struct {
+	baseRef     string
+	headRef     string
+	hasHeadFlag bool
+}
+
+// parseGitHubPRHeadRef validates and extracts the branch ref from a `gh pr create
+// --head/-H` value, supporting Owner Q1-B single-colon `<github-owner>:<branch>`
+// fork syntax while rejecting empty refs, multi-colon values, `HEAD:file`,
+// double-hyphen owners, and invalid owner names.
+func parseGitHubPRHeadRef(raw string) (branchRef string, errReason string) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return "", "gh pr create --head/-H is missing a branch ref"
+	}
+	if !strings.Contains(v, ":") {
+		return v, ""
+	}
+	owner, branch, _ := strings.Cut(v, ":")
+	redacted := prescreens.RedactSecretsInText(v)
+	if strings.Contains(branch, ":") ||
+		owner == "" ||
+		branch == "" ||
+		strings.EqualFold(owner, "HEAD") ||
+		strings.Contains(owner, "--") ||
+		!githubPRHeadOwnerRE.MatchString(owner) {
+		return "", fmt.Sprintf("gh pr create --head/-H has invalid fork/ref syntax %q", redacted)
+	}
+	return branch, ""
+}
+
+func parseEveryCommitPRDeliveryCommand(args []string) (isDelivery bool, baseRef, headRef string, hasHeadFlag bool) {
 	i := 0
 	for i < len(args) {
 		tok := args[i]
@@ -5380,7 +5421,7 @@ func parseEveryCommitPRDeliveryCommand(args []string) (isDelivery bool, baseRef 
 		break
 	}
 	if i >= len(args) || strings.ToLower(args[i]) != "pr" {
-		return false, ""
+		return false, "", "", false
 	}
 	i++
 	for i < len(args) && strings.HasPrefix(args[i], "-") {
@@ -5391,13 +5432,13 @@ func parseEveryCommitPRDeliveryCommand(args []string) (isDelivery bool, baseRef 
 		i++
 	}
 	if i >= len(args) {
-		return false, ""
+		return false, "", "", false
 	}
 	sub := strings.ToLower(args[i])
 	switch sub {
 	case "create", "ready", "merge":
 	default:
-		return false, ""
+		return false, "", "", false
 	}
 	if sub == "create" {
 		for j := i + 1; j < len(args); j++ {
@@ -5424,9 +5465,34 @@ func parseEveryCommitPRDeliveryCommand(args []string) (isDelivery bool, baseRef 
 				baseRef = strings.TrimSpace(tok[2:])
 				continue
 			}
+			if tok == "--head" || tok == "-H" {
+				hasHeadFlag = true
+				if j+1 < len(args) {
+					headRef = strings.TrimSpace(args[j+1])
+					j++
+				} else {
+					headRef = ""
+				}
+				continue
+			}
+			if val, ok := strings.CutPrefix(tok, "--head="); ok {
+				hasHeadFlag = true
+				headRef = strings.TrimSpace(val)
+				continue
+			}
+			if val, ok := strings.CutPrefix(tok, "-H="); ok {
+				hasHeadFlag = true
+				headRef = strings.TrimSpace(val)
+				continue
+			}
+			if strings.HasPrefix(tok, "-H") && len(tok) > 2 {
+				hasHeadFlag = true
+				headRef = strings.TrimSpace(tok[2:])
+				continue
+			}
 		}
 	}
-	return true, baseRef
+	return true, baseRef, headRef, hasHeadFlag
 }
 
 func checkEveryCommitPRReceiptWithAdvisory(
@@ -5453,46 +5519,86 @@ func checkEveryCommitPRReceiptWithAdvisory(
 	} else {
 		envBase = strings.TrimSpace(os.Getenv("STEWARDKIT_BASE_REF"))
 	}
-	var baseRefs []string
-	seenBases := make(map[string]bool)
+	var targets []everyCommitPRTarget
+	seenTargets := make(map[string]bool)
 	for _, sc := range shellCmds {
 		if sc.bin == "gh" {
-			if ok, cmdBase := parseEveryCommitPRDeliveryCommand(sc.rawArgs); ok {
+			if ok, cmdBase, cmdHead, hasHead := parseEveryCommitPRDeliveryCommand(sc.rawArgs); ok {
 				b := strings.TrimSpace(cmdBase)
 				if b == "" {
 					b = envBase
 				}
-				if !seenBases[b] {
-					seenBases[b] = true
-					baseRefs = append(baseRefs, b)
+				h := strings.TrimSpace(cmdHead)
+				key := fmt.Sprintf("%s\x00%s\x00%t", b, h, hasHead)
+				if !seenTargets[key] {
+					seenTargets[key] = true
+					targets = append(targets, everyCommitPRTarget{
+						baseRef:     b,
+						headRef:     h,
+						hasHeadFlag: hasHead,
+					})
 				}
 			}
 		}
 	}
-	if len(baseRefs) == 0 {
+	if len(targets) == 0 {
 		return nil, ""
 	}
 	var sweepProblems []string
 	var wfProblems []string
+	recordUnverifiable := func(prefix, msg string) {
+		if wf.SweepGate != "off" {
+			sweepProblems = append(sweepProblems, prefix+msg)
+		}
+		if wf.StateMachine != "off" {
+			wfProblems = append(wfProblems, prefix+msg)
+		}
+	}
+	defaultBranch := strings.TrimSpace(cfg.Git.DefaultBranch)
+	caseInsensitive := isCaseInsensitivePlatform(opts.Platform)
 	wfChecked := make(map[string]bool)
 	_, curBranch := resolveBranchPureFS(resolvedRoot)
-	for _, baseRef := range baseRefs {
+	for _, tgt := range targets {
 		prefix := ""
-		if len(baseRefs) > 1 && baseRef != "" {
-			prefix = fmt.Sprintf("base %q: ", prescreens.RedactSecretsInText(baseRef))
+		if len(targets) > 1 {
+			switch {
+			case tgt.headRef != "" && tgt.baseRef != "":
+				prefix = fmt.Sprintf("head %q base %q: ", prescreens.RedactSecretsInText(tgt.headRef), prescreens.RedactSecretsInText(tgt.baseRef))
+			case tgt.headRef != "":
+				prefix = fmt.Sprintf("head %q: ", prescreens.RedactSecretsInText(tgt.headRef))
+			case tgt.baseRef != "":
+				prefix = fmt.Sprintf("base %q: ", prescreens.RedactSecretsInText(tgt.baseRef))
+			}
+		}
+		verifyHeadRef := ""
+		wfHeadBranch := curBranch
+		if tgt.hasHeadFlag {
+			extractedHead, parseErr := parseGitHubPRHeadRef(tgt.headRef)
+			if parseErr != "" {
+				recordUnverifiable(prefix, parseErr)
+				continue
+			}
+			resolvedBranch, resolveErr := resolveDirectMergeSourceBranch(ctx, resolvedRoot, extractedHead, defaultBranch, caseInsensitive)
+			if resolveErr != "" {
+				recordUnverifiable(prefix, fmt.Sprintf("gh pr create --head/-H %s", resolveErr))
+				continue
+			}
+			verifyHeadRef = extractedHead
+			wfHeadBranch = resolvedBranch
 		}
 		liveTreeHash := ""
 		if wf.SweepGate != "off" {
 			baseValid := true
-			if strings.TrimSpace(baseRef) != "" {
-				if verr := sweepreceipt.ValidateWorkflowBaseRefInGit(ctx, resolvedRoot, baseRef, curBranch, opts.Platform); verr != nil {
+			if strings.TrimSpace(tgt.baseRef) != "" {
+				if verr := sweepreceipt.ValidateWorkflowBaseRefInGit(ctx, resolvedRoot, tgt.baseRef, wfHeadBranch, opts.Platform); verr != nil {
 					sweepProblems = append(sweepProblems, prefix+prescreens.RedactSecretsInText(verr.Error()))
 					baseValid = false
 				}
 			}
 			if baseValid {
 				vRes, err := sweepreceipt.VerifyReceipt(ctx, resolvedRoot, sweepreceipt.VerifyOptions{
-					BaseRef:  baseRef,
+					BaseRef:  tgt.baseRef,
+					HeadRef:  verifyHeadRef,
 					HomeDir:  opts.HomeDir,
 					Config:   cfg,
 					Env:      opts.Env,
@@ -5513,11 +5619,11 @@ func checkEveryCommitPRReceiptWithAdvisory(
 			}
 		}
 		if wf.StateMachine != "off" {
-			wfKey := curBranch + "\x00" + liveTreeHash
+			wfKey := wfHeadBranch + "\x00" + liveTreeHash
 			if !wfChecked[wfKey] {
 				wfChecked[wfKey] = true
-				if wfOK, wfDetail := checkWorkflowDeliveryGate(resolvedRoot, curBranch, liveTreeHash, cfg, opts); !wfOK && wfDetail != "" {
-					wfProblems = append(wfProblems, wfDetail)
+				if wfOK, wfDetail := checkWorkflowDeliveryGate(resolvedRoot, wfHeadBranch, liveTreeHash, cfg, opts); !wfOK && wfDetail != "" {
+					wfProblems = append(wfProblems, prefix+wfDetail)
 				}
 			}
 		}

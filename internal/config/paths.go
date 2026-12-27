@@ -164,7 +164,7 @@ func resolvePlatformBaseDir(opts ResolveOptions, winEnvVar string, winFallback [
 	var fallback []string
 	if isWindowsPlatform(plat) {
 		raw = strings.TrimSpace(lookupEnv(winEnvVar))
-		useEnv = fsutil.IsTrulyAbsoluteEnvPath(raw)
+		useEnv = fsutil.IsTrulyAbsoluteEnvPathForOS(raw, plat)
 		fallback = winFallback
 	} else {
 		raw = strings.TrimSpace(lookupEnv(posixEnvVar))

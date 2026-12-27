@@ -347,12 +347,103 @@ func TestIsWithinRootForOS(t *testing.T) {
 			{`c:/Users/Alice`, true},
 			{`\\server\share`, true},
 			{`\\server\share\sub`, true},
+			{`//server/share`, true},
+			{`//server/share/sub`, true},
+			{`\\?\C:\dir`, true},
+			{`\\.\C:\dir`, true},
+			{`//?/C:/dir`, true},
+			{`//./C:/dir`, true},
+			{`\\?\UNC\server\share`, true},
+			{`\\?\UNC\server\share\sub`, true},
+			{`//?/UNC/server/share`, true},
 			{`\\server`, false},
+			{`\\`, false},
 			{`\\\server\share`, false},
 			{`\\/server/share`, false},
+			{`\\?\C:rel`, false},
+			{`\\.\C:rel`, false},
+			{`\\?\C:`, false},
+			{`//?/C:rel`, false},
+			{`//./C:rel`, false},
+			{`\\..\share`, false},
+			{`//../share`, false},
+			{`//..`, false},
+			{`\\.\share`, false},
+			{`//./share`, false},
+			{`\\server\\share`, false},
+			{`\\server\..`, false},
+			{`\\server\.`, false},
+			{`\\server\?`, false},
+			{`\\?\UNC\.\share`, false},
+			{`\\?\UNC\..\share`, false},
+			{`\\?\UNC\server\..`, false},
+			{`\\?\UNC\server\\share`, false},
+			{`\\\a\b`, false},
 		} {
 			if got := IsTrulyAbsoluteEnvPath(tc.in); got != tc.want {
 				t.Errorf("IsTrulyAbsoluteEnvPath(%q) = %v, want %v", tc.in, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("IsTrulyAbsoluteEnvPathForOS", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			in   string
+			plat string
+			want bool
+		}{
+			// POSIX platforms (linux, darwin)
+			{"", "linux", false},
+			{"/tmp/dir", "linux", true},
+			{"/tmp/dir", "darwin", true},
+			{"/tmp/\x00dir", "linux", false},
+			{"relative/dir", "linux", false},
+			{`C:\Users\Alice`, "linux", false},
+			{`C:/Users/Alice`, "linux", false},
+			{`C:\Users\Alice`, "darwin", false},
+			{`\\server\share`, "linux", false},
+			{`\\?\C:\dir`, "linux", false},
+			{`//?/C:/dir`, "linux", true}, // POSIX allows leading '/' when not windows
+			// Windows platforms (windows, win32)
+			{"", "windows", false},
+			{"/tmp/dir", "windows", false},
+			{"/tmp/dir", "win32", false},
+			{"relative/dir", "windows", false},
+			{`\rootrel`, "windows", false},
+			{`C:rel`, "windows", false},
+			{`C:\Users\Alice`, "windows", true},
+			{`C:\Users\Alice`, "win32", true},
+			{`c:/Users/Alice`, "windows", true},
+			{`C:\Users\x00` + "\x00bad", "windows", false},
+			{`\\server\share`, "windows", true},
+			{`\\server\share\sub`, "windows", true},
+			{`//server/share`, "windows", true},
+			{`//server/share/sub`, "win32", true},
+			{`\\?\C:\dir`, "windows", true},
+			{`\\.\C:\dir`, "windows", true},
+			{`//?/C:/dir`, "windows", true},
+			{`//./C:/dir`, "windows", true},
+			{`\\?\UNC\server\share`, "windows", true},
+			{`//?/UNC/server/share`, "windows", true},
+			{`\\?\C:rel`, "windows", false},
+			{`\\.\C:rel`, "windows", false},
+			{`\\?\C:`, "windows", false},
+			{`//?/C:rel`, "windows", false},
+			{`//./C:rel`, "windows", false},
+			{`\\..\share`, "windows", false},
+			{`//../share`, "windows", false},
+			{`\\.\share`, "windows", false},
+			{`\\server\\share`, "windows", false},
+			{`\\server\..`, "windows", false},
+			{`\\?\UNC\.\share`, "windows", false},
+			{`\\\a\b`, "windows", false},
+			// Empty platform defaults to runtime.GOOS
+			{"/tmp/dir", "", runtime.GOOS != "windows"},
+			{`C:\Users\Alice`, "", runtime.GOOS == "windows"},
+		} {
+			if got := IsTrulyAbsoluteEnvPathForOS(tc.in, tc.plat); got != tc.want {
+				t.Errorf("IsTrulyAbsoluteEnvPathForOS(%q, %q) = %v, want %v", tc.in, tc.plat, got, tc.want)
 			}
 		}
 	})

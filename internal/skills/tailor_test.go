@@ -2619,3 +2619,65 @@ func TestRenderTailorBriefContractAndGuardrails(t *testing.T) {
 		}
 	})
 }
+
+func TestResolveTailorCacheBaseForStoreWindowsPrefixes(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	wantFallback := filepath.Join(home, "AppData", "Local")
+	if resolved, err := fsutil.ResolveDirStrictCycles(wantFallback); err == nil {
+		wantFallback = resolved
+	}
+
+	badLocalAppData := []string{
+		"/posix/leading/slash",
+		`\\?\C:rel`,
+		`\\.\C:rel`,
+		`\\?\C:`,
+		`//?/C:rel`,
+		`//./C:rel`,
+		`\\..\share`,
+		`//../share`,
+		`\\.\share`,
+		`\\server\\share`,
+		`\\server\..`,
+		`\\?\UNC\.\share`,
+		`\\\a\b`,
+	}
+	for _, bad := range badLocalAppData {
+		got, err := resolveTailorCacheBaseForStore(TailorStoreOptions{
+			HomeDir:  home,
+			Env:      map[string]string{"LOCALAPPDATA": bad},
+			Platform: "windows",
+		})
+		if err != nil {
+			t.Fatalf("resolveTailorCacheBaseForStore(bad=%q) unexpected error: %v", bad, err)
+		}
+		if got != wantFallback {
+			t.Errorf("resolveTailorCacheBaseForStore(windows, LOCALAPPDATA=%q) = %q, want fallback %q", bad, got, wantFallback)
+		}
+	}
+
+	// Valid Windows drive, UNC, and extended-length LOCALAPPDATA values are honored
+	// (never falling back to home/AppData/Local).
+	for _, good := range []string{
+		`C:\Users\dev\AppData\Local`,
+		`\\server\share\local`,
+		`\\?\C:\Users\dev\AppData\Local`,
+		`\\?\UNC\server\share\local`,
+	} {
+		got, err := resolveTailorCacheBaseForStore(TailorStoreOptions{
+			HomeDir:  home,
+			Env:      map[string]string{"LOCALAPPDATA": good},
+			Platform: "windows",
+		})
+		if err != nil {
+			t.Fatalf("resolveTailorCacheBaseForStore(good=%q) unexpected error: %v", good, err)
+		}
+		if got == wantFallback {
+			t.Errorf("resolveTailorCacheBaseForStore(windows, LOCALAPPDATA=%q) unexpectedly fell back to %q", good, wantFallback)
+		}
+		if !strings.Contains(got, good) {
+			t.Errorf("resolveTailorCacheBaseForStore(windows, LOCALAPPDATA=%q) = %q, want path containing %q", good, got, good)
+		}
+	}
+}

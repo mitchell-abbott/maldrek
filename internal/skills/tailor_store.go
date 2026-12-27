@@ -376,27 +376,6 @@ func isWindowsPlatformName(plat string) bool {
 	return strings.EqualFold(strings.TrimSpace(plat), "windows")
 }
 
-func isTrulyAbsoluteEnvPathForOS(raw, plat string) bool {
-	if raw == "" || strings.ContainsRune(raw, 0) {
-		return false
-	}
-	if isWindowsPlatformName(plat) {
-		if len(raw) >= 3 && ((raw[0] >= 'A' && raw[0] <= 'Z') || (raw[0] >= 'a' && raw[0] <= 'z')) && raw[1] == ':' && (raw[2] == '\\' || raw[2] == '/') {
-			return true
-		}
-		if strings.HasPrefix(raw, `\\`) || strings.HasPrefix(raw, "//") {
-			rest := raw[2:]
-			if rest == "" || rest[0] == '\\' || rest[0] == '/' {
-				return false
-			}
-			idx := strings.IndexAny(rest, `/\`)
-			return idx > 0 && idx+1 < len(rest) && rest[idx+1] != '\\' && rest[idx+1] != '/'
-		}
-		return false
-	}
-	return strings.HasPrefix(raw, "/")
-}
-
 func equalResolvedPathForOS(a, b, plat string) bool {
 	ca := filepath.Clean(a)
 	cb := filepath.Clean(b)
@@ -452,11 +431,11 @@ func resolveTailorCacheBaseForStore(opts TailorStoreOptions) (string, error) {
 
 	if opts.Env != nil {
 		if isWindowsPlatformName(plat) {
-			if localApp := strings.TrimSpace(opts.Env["LOCALAPPDATA"]); isTrulyAbsoluteEnvPathForOS(localApp, plat) {
+			if localApp := strings.TrimSpace(opts.Env["LOCALAPPDATA"]); fsutil.IsTrulyAbsoluteEnvPathForOS(localApp, plat) {
 				return validateCacheBaseDir(localApp, "LOCALAPPDATA")
 			}
 		} else {
-			if xdg := strings.TrimSpace(opts.Env["XDG_CACHE_HOME"]); isTrulyAbsoluteEnvPathForOS(xdg, plat) {
+			if xdg := strings.TrimSpace(opts.Env["XDG_CACHE_HOME"]); fsutil.IsTrulyAbsoluteEnvPathForOS(xdg, plat) {
 				return validateCacheBaseDir(xdg, "XDG_CACHE_HOME")
 			}
 		}
@@ -531,11 +510,11 @@ func resolveTailorCacheBaseForStore(opts TailorStoreOptions) (string, error) {
 
 	if !customHome {
 		if isWindowsPlatformName(plat) {
-			if localApp := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); isTrulyAbsoluteEnvPathForOS(localApp, plat) {
+			if localApp := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); fsutil.IsTrulyAbsoluteEnvPathForOS(localApp, plat) {
 				return validateCacheBaseDir(localApp, "LOCALAPPDATA")
 			}
 		} else {
-			if xdg := strings.TrimSpace(os.Getenv("XDG_CACHE_HOME")); isTrulyAbsoluteEnvPathForOS(xdg, plat) {
+			if xdg := strings.TrimSpace(os.Getenv("XDG_CACHE_HOME")); fsutil.IsTrulyAbsoluteEnvPathForOS(xdg, plat) {
 				return validateCacheBaseDir(xdg, "XDG_CACHE_HOME")
 			}
 		}
@@ -552,11 +531,11 @@ func resolveTailorCacheBaseForStore(opts TailorStoreOptions) (string, error) {
 
 	// Custom HomeDir with ambient env: only honor ambient cache env if contained within homePath.
 	if isWindowsPlatformName(plat) {
-		if localApp := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); isTrulyAbsoluteEnvPathForOS(localApp, plat) && isContainedInResolvedHome(localApp, homePath) {
+		if localApp := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); fsutil.IsTrulyAbsoluteEnvPathForOS(localApp, plat) && isContainedInResolvedHome(localApp, homePath) {
 			return validateCacheBaseDir(localApp, "LOCALAPPDATA")
 		}
 	} else {
-		if xdg := strings.TrimSpace(os.Getenv("XDG_CACHE_HOME")); isTrulyAbsoluteEnvPathForOS(xdg, plat) && isContainedInResolvedHome(xdg, homePath) {
+		if xdg := strings.TrimSpace(os.Getenv("XDG_CACHE_HOME")); fsutil.IsTrulyAbsoluteEnvPathForOS(xdg, plat) && isContainedInResolvedHome(xdg, homePath) {
 			return validateCacheBaseDir(xdg, "XDG_CACHE_HOME")
 		}
 	}
@@ -579,11 +558,11 @@ func resolveTailorCacheBaseWithEnv(overrideCacheDir string, lookupEnv func(strin
 		return validateCacheBaseDir(rawOverride, "cache directory override")
 	}
 	if !isWindowsPlatformName(runtime.GOOS) {
-		if xdg := strings.TrimSpace(lookupEnv("XDG_CACHE_HOME")); isTrulyAbsoluteEnvPathForOS(xdg, runtime.GOOS) {
+		if xdg := strings.TrimSpace(lookupEnv("XDG_CACHE_HOME")); fsutil.IsTrulyAbsoluteEnvPathForOS(xdg, runtime.GOOS) {
 			return validateCacheBaseDir(xdg, "XDG_CACHE_HOME")
 		}
 	} else {
-		if localApp := strings.TrimSpace(lookupEnv("LOCALAPPDATA")); isTrulyAbsoluteEnvPathForOS(localApp, runtime.GOOS) {
+		if localApp := strings.TrimSpace(lookupEnv("LOCALAPPDATA")); fsutil.IsTrulyAbsoluteEnvPathForOS(localApp, runtime.GOOS) {
 			return validateCacheBaseDir(localApp, "LOCALAPPDATA")
 		}
 	}

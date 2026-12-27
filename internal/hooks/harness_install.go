@@ -702,7 +702,7 @@ func resolveHermesHomeOverride(homeResolved string, opts HarnessHookOptions) str
 	}
 	isAbs := filepath.IsAbs(raw)
 	if isWinPlatform(opts.Platform) {
-		isAbs = isAbs && fsutil.IsTrulyAbsoluteEnvPath(raw) && !strings.HasPrefix(raw, "/")
+		isAbs = isAbs && fsutil.IsTrulyAbsoluteEnvPathForOS(raw, opts.Platform)
 	}
 	if !isAbs {
 		return ""
@@ -808,7 +808,7 @@ func resolveCustomHarnessTargetInner(capEntry HarnessHookCapability, repoRoot, c
 
 	isAbs := filepath.IsAbs(expanded)
 	if isWinPlatform(opts.Platform) {
-		isAbs = isAbs && fsutil.IsTrulyAbsoluteEnvPath(expanded) && !strings.HasPrefix(expanded, "/")
+		isAbs = isAbs && fsutil.IsTrulyAbsoluteEnvPathForOS(expanded, opts.Platform)
 	}
 	if !isAbs {
 		return resolvedHarnessTarget{}, newHooksError(

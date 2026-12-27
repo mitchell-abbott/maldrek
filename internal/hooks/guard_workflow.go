@@ -831,18 +831,20 @@ func checkWorkflowDeliveryGate(
 	if cfg == nil || cfg.Mode == config.ModeExcluded || cfg.EffectiveWorkflow().StateMachine == "off" {
 		return true, ""
 	}
-	if strings.TrimSpace(branch) == "" {
+	branch = strings.TrimSpace(branch)
+	if branch == "" {
 		_, branch = resolveBranchPureFS(resolvedRoot)
+		branch = strings.TrimSpace(branch)
 	}
-	if strings.TrimSpace(branch) == "" {
-		return true, ""
+	if branch == "" || strings.EqualFold(branch, "HEAD") {
+		return false, fmt.Sprintf("%s: HEAD is detached or branch cannot be determined; check out a feature branch and run 'stewardkit workflow init'", sweepreceipt.ErrCodeWorkflowDetachedHead)
 	}
 	state, found, err := readWorkflowStatePureFS(resolvedRoot, branch, cfg, opts)
 	if err != nil {
 		return false, fmt.Sprintf("unable to inspect workflow state for %q: %s", prescreens.RedactSecretsInText(branch), prescreens.RedactSecretsInText(err.Error()))
 	}
 	if !found {
-		return true, ""
+		return false, fmt.Sprintf("%s: no branch workflow exists for %q (Defense #11); run 'stewardkit workflow init --mode detailed|discovery'", sweepreceipt.ErrCodeWorkflowPlanMissing, prescreens.RedactSecretsInText(branch))
 	}
 	if merr := validateWorkflowHistoryMonotonic(state.History); merr != nil {
 		return false, fmt.Sprintf("%s: %s", prescreens.RedactSecretsInText(branch), prescreens.RedactSecretsInText(merr.Error()))
@@ -972,7 +974,20 @@ func resolveDirectMergeSourceBranch(
 		if ctx == nil {
 			ctx = context.Background()
 		}
+		formatRunErr := func(runErr error, stderr string) string {
+			detail := gitutil.FormatGitErrDetail(runErr, stderr)
+			if detail == "" && ctx.Err() != nil {
+				detail = prescreens.RedactSecretsInText(ctx.Err().Error())
+			}
+			return fmt.Sprintf("unable to resolve source ref %q: %s", redactedRef, detail)
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", fmt.Sprintf("unable to resolve source ref %q: %s", redactedRef, prescreens.RedactSecretsInText(ctxErr.Error()))
+		}
 		symRes, symErr := gitutil.RunGit(ctx, resolvedRoot, "rev-parse", "--symbolic-full-name", "--verify", "--quiet", rawRef)
+		if ctx.Err() != nil || (symErr != nil && symRes.ExitCode < 0) {
+			return "", formatRunErr(symErr, symRes.Stderr)
+		}
 		symFull := strings.TrimSpace(symRes.Stdout)
 		if symErr == nil && symFull != "" {
 			if !strings.HasPrefix(symFull, "refs/heads/") && !strings.HasPrefix(symFull, "refs/remotes/") {
@@ -984,7 +999,13 @@ func resolveDirectMergeSourceBranch(
 			}
 			branchName = strings.TrimSpace(normBranch)
 		} else {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return "", fmt.Sprintf("unable to resolve source ref %q: %s", redactedRef, prescreens.RedactSecretsInText(ctxErr.Error()))
+			}
 			commitRes, commitErr := gitutil.RunGit(ctx, resolvedRoot, "rev-parse", "--verify", "--quiet", rawRef+"^{commit}")
+			if ctx.Err() != nil || (commitErr != nil && commitRes.ExitCode < 0) {
+				return "", formatRunErr(commitErr, commitRes.Stderr)
+			}
 			if commitErr == nil && oidHexRE.MatchString(strings.TrimSpace(commitRes.Stdout)) {
 				return "", fmt.Sprintf("source ref %q resolved to a commit without a branch ref (pass an explicit branch ref)", redactedRef)
 			}
@@ -1376,41 +1397,69 @@ func checkPrePushWorkflowState(
 		// (b) sweep_gate-owned checks (skipped when sweep_gate=off or zeroChangeExit).
 		if wf.SweepGate != "off" && !meta.zeroChangeExit {
 			enforceSweep := wf.SweepGate == "enforce"
+			safeBranch := prescreens.RedactSecretsInText(branch)
+			safeSHA := prescreens.RedactSecretsInText(u.LocalSHA)
 			// Read commit timestamp for Defense #9 (no backfilled S8 VerifiedAt timestamps).
 			var commitTS time.Time
-			if tsRes, tsErr := gitutil.RunGit(ctx, gitTop, "log", "-1", "--format=%cI", u.LocalSHA); tsErr == nil {
-				if parsed, perr := time.Parse(time.RFC3339Nano, strings.TrimSpace(tsRes.Stdout)); perr == nil {
+			var commitTSErr string
+			reportedCommitTSErr := false
+			if ctx != nil && ctx.Err() != nil {
+				commitTSErr = prescreens.RedactSecretsInText(ctx.Err().Error())
+				addProblem(enforceSweep, fmt.Sprintf("%s: unable to verify commit timestamp for %q (Defense #9): %s", safeBranch, safeSHA, commitTSErr))
+				reportedCommitTSErr = true
+			} else if tsRes, tsErr := gitutil.RunGit(ctx, gitTop, "log", "-1", "--format=%cI", u.LocalSHA); (ctx != nil && ctx.Err() != nil) || (tsErr != nil && tsRes.ExitCode < 0) {
+				commitTSErr = gitutil.FormatGitErrDetail(tsErr, tsRes.Stderr)
+				if commitTSErr == "" && ctx != nil && ctx.Err() != nil {
+					commitTSErr = prescreens.RedactSecretsInText(ctx.Err().Error())
+				}
+				addProblem(enforceSweep, fmt.Sprintf("%s: unable to verify commit timestamp for %q (Defense #9): %s", safeBranch, safeSHA, commitTSErr))
+				reportedCommitTSErr = true
+			} else if tsErr != nil {
+				commitTSErr = gitutil.FormatGitErrDetail(tsErr, tsRes.Stderr)
+			} else {
+				rawTS := strings.TrimSpace(tsRes.Stdout)
+				if parsed, perr := time.Parse(time.RFC3339Nano, rawTS); perr == nil {
 					commitTS = parsed.UTC()
-				} else if parsed, perr := time.Parse(time.RFC3339, strings.TrimSpace(tsRes.Stdout)); perr == nil {
+				} else if parsed, perr := time.Parse(time.RFC3339, rawTS); perr == nil {
 					commitTS = parsed.UTC()
+				} else {
+					commitTSErr = fmt.Sprintf("unparseable commit timestamp %q", prescreens.RedactSecretsInText(rawTS))
 				}
 			}
 			switch state.CommitStatus {
 			case sweepreceipt.CommitStatusSweptClean, sweepreceipt.CommitStatusDeliverable, sweepreceipt.CommitStatusDelivered:
 			default:
-				addProblem(enforceSweep, fmt.Sprintf("%s: workflow commit_status=%s (phase=%s) is not SWEPT_CLEAN/DELIVERABLE", prescreens.RedactSecretsInText(branch), state.CommitStatus, state.Phase))
+				addProblem(enforceSweep, fmt.Sprintf("%s: workflow commit_status=%s (phase=%s) is not SWEPT_CLEAN/DELIVERABLE", safeBranch, state.CommitStatus, state.Phase))
 			}
 			for _, t := range state.Tasks {
 				if t.Slot != sweepreceipt.TaskSlotInLoop || t.Status != sweepreceipt.TaskStatusClean {
 					continue
 				}
+				safeTaskID := prescreens.RedactSecretsInText(t.ID)
 				if meta.nonExemptTreeHash != "" && strings.TrimSpace(t.BoundTreeHash) != meta.nonExemptTreeHash {
-					addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q bound_tree_hash is missing or does not match live non_exempt_tree_hash (Defense #5)", prescreens.RedactSecretsInText(branch), prescreens.RedactSecretsInText(t.ID)))
+					addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q bound_tree_hash is missing or does not match live non_exempt_tree_hash (Defense #5)", safeBranch, safeTaskID))
 					continue
 				}
-				if !commitTS.IsZero() {
-					rawVerified := strings.TrimSpace(t.VerifiedAt)
-					if rawVerified == "" {
-						addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q is missing verified_at timestamp (Defense #9)", prescreens.RedactSecretsInText(branch), prescreens.RedactSecretsInText(t.ID)))
-					} else if vTS, verr := time.Parse(time.RFC3339Nano, rawVerified); verr != nil {
-						addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q has invalid verified_at timestamp (Defense #9)", prescreens.RedactSecretsInText(branch), prescreens.RedactSecretsInText(t.ID)))
-					} else if vTS.Before(commitTS) {
-						addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q verified_at (%s) precedes commit timestamp (%s) (Defense #9: backfilled stamp)", prescreens.RedactSecretsInText(branch), prescreens.RedactSecretsInText(t.ID), rawVerified, commitTS.Format(time.RFC3339Nano)))
+				rawVerified := strings.TrimSpace(t.VerifiedAt)
+				if rawVerified == "" {
+					addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q is missing verified_at timestamp (Defense #9)", safeBranch, safeTaskID))
+				} else if vTS, verr := time.Parse(time.RFC3339Nano, rawVerified); verr != nil {
+					addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q has invalid verified_at timestamp (Defense #9)", safeBranch, safeTaskID))
+				} else if commitTS.IsZero() {
+					if !reportedCommitTSErr {
+						reportedCommitTSErr = true
+						detail := commitTSErr
+						if detail == "" {
+							detail = "commit timestamp unavailable"
+						}
+						addProblem(enforceSweep, fmt.Sprintf("%s: unable to verify commit timestamp for %q against in_loop task %q (Defense #9): %s", safeBranch, safeSHA, safeTaskID, detail))
 					}
+				} else if vTS.Before(commitTS) {
+					addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q verified_at (%s) precedes commit timestamp (%s) (Defense #9: backfilled stamp)", safeBranch, safeTaskID, rawVerified, commitTS.Format(time.RFC3339Nano)))
 				}
 			}
 			if meta.nonExemptTreeHash != "" && strings.TrimSpace(state.BoundNonExemptTreeHash) != meta.nonExemptTreeHash {
-				addProblem(enforceSweep, fmt.Sprintf("%s: workflow bound_non_exempt_tree_hash is missing or does not match live non_exempt_tree_hash (Defense #5)", prescreens.RedactSecretsInText(branch)))
+				addProblem(enforceSweep, fmt.Sprintf("%s: workflow bound_non_exempt_tree_hash is missing or does not match live non_exempt_tree_hash (Defense #5)", safeBranch))
 			}
 		}
 	}

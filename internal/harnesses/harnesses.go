@@ -352,7 +352,7 @@ func resolveSpecPathsWithEnv(
 		var base string
 		if isWindowsPlatform(plat) {
 			appdata := strings.TrimSpace(lookupEnv("APPDATA"))
-			useAppData := fsutil.IsTrulyAbsoluteEnvPath(appdata)
+			useAppData := fsutil.IsTrulyAbsoluteEnvPathForOS(appdata, plat)
 			if useAppData && ambientEnv && customHome && !isContainedInHome(appdata, homePath) {
 				useAppData = false
 			}
@@ -389,7 +389,7 @@ func resolveSpecPathsWithEnv(
 		hermesHome := strings.TrimSpace(lookupEnv("HERMES_HOME"))
 		var useHermesHome bool
 		if isWindowsPlatform(plat) {
-			useHermesHome = fsutil.IsTrulyAbsoluteEnvPath(hermesHome)
+			useHermesHome = fsutil.IsTrulyAbsoluteEnvPathForOS(hermesHome, plat)
 		} else {
 			useHermesHome = hermesHome != "" && !strings.ContainsRune(hermesHome, 0) && filepath.IsAbs(hermesHome)
 		}

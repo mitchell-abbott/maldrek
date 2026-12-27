@@ -536,20 +536,26 @@ func TestCheckDirectMergeReceipt(t *testing.T) {
 
 	sc := parsedShellCmd{bin: "git", gitSub: "merge", gitArgs: []string{"--no-ff", "feat/x"}}
 	reqs, adv := checkDirectMergeReceipt(ctx, []parsedShellCmd{sc}, repo, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false, false)
-	if len(reqs) != 1 || reqs[0].rule != "direct_merge_unverified" || adv != "" {
-		t.Fatalf("enforce direct-merge = (reqs=%+v, adv=%q), want direct_merge_unverified", reqs, adv)
+	if len(reqs) != 2 || reqs[0].rule != "direct_merge_unverified" || reqs[1].rule != "workflow_delivery_blocked" || !strings.Contains(reqs[1].reason, sweepreceipt.ErrCodeWorkflowPlanMissing) || adv != "" {
+		t.Fatalf("enforce/enforce direct-merge (missing workflow) = (reqs=%+v, adv=%q), want [direct_merge_unverified, workflow_delivery_blocked/workflow_plan_missing]", reqs, adv)
 	}
 
 	cfg.Workflow.SweepGate = "advisory"
 	reqs, adv = checkDirectMergeReceipt(ctx, []parsedShellCmd{sc}, repo, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false, false)
-	if len(reqs) != 0 || !strings.Contains(adv, "Direct-merge sweep advisory") {
-		t.Fatalf("advisory direct-merge = (reqs=%+v, adv=%q), want advisory", reqs, adv)
+	if len(reqs) != 1 || reqs[0].rule != "workflow_delivery_blocked" || !strings.Contains(reqs[0].reason, sweepreceipt.ErrCodeWorkflowPlanMissing) || !strings.Contains(adv, "Direct-merge sweep advisory") {
+		t.Fatalf("advisory/enforce direct-merge = (reqs=%+v, adv=%q), want workflow_delivery_blocked + sweep advisory", reqs, adv)
 	}
 
 	cfg.Workflow.SweepGate = "off"
 	reqs, adv = checkDirectMergeReceipt(ctx, []parsedShellCmd{sc}, repo, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false, false)
+	if len(reqs) != 1 || reqs[0].rule != "workflow_delivery_blocked" || !strings.Contains(reqs[0].reason, sweepreceipt.ErrCodeWorkflowPlanMissing) || adv != "" {
+		t.Fatalf("off/enforce direct-merge = (reqs=%+v, adv=%q), want workflow_delivery_blocked/workflow_plan_missing", reqs, adv)
+	}
+
+	cfg.Workflow.StateMachine = "off"
+	reqs, adv = checkDirectMergeReceipt(ctx, []parsedShellCmd{sc}, repo, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false, false)
 	if len(reqs) != 0 || adv != "" {
-		t.Fatalf("off direct-merge = (reqs=%+v, adv=%q), want silent pass", reqs, adv)
+		t.Fatalf("off/off direct-merge = (reqs=%+v, adv=%q), want silent pass", reqs, adv)
 	}
 }
 
@@ -985,8 +991,8 @@ func TestSliceR2B_DirectMergeMultiRefAndFailClosedK5(t *testing.T) {
 				}
 				return
 			}
-			if len(reqs) != 1 || reqs[0].rule != "direct_merge_unverified" || !strings.Contains(reqs[0].reason, tc.wantMsg) {
-				t.Fatalf("%s: got %+v, want direct_merge_unverified containing %q", tc.name, reqs, tc.wantMsg)
+			if len(reqs) != 2 || reqs[0].rule != "direct_merge_unverified" || reqs[1].rule != "workflow_delivery_blocked" || !strings.Contains(reqs[0].reason, tc.wantMsg) || !strings.Contains(reqs[1].reason, sweepreceipt.ErrCodeWorkflowPlanMissing) {
+				t.Fatalf("%s: got %+v, want [direct_merge_unverified(%q), workflow_delivery_blocked(workflow_plan_missing)]", tc.name, reqs, tc.wantMsg)
 			}
 			if tc.name == "merge_two_refs" && !strings.Contains(reqs[0].reason, `ref "feat/b"`) {
 				t.Fatalf("merge_two_refs did not verify second ref feat/b: %q", reqs[0].reason)
@@ -1698,6 +1704,112 @@ func TestSliceR3B_PerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 		resFail := checkPrePushWorkflowState(ctx, repo, repo, cfgAdvEnf, false, false, metaLive, updates, optsAdvEnf)
 		if resFail == nil || resFail.Status != checks.StatusFail || !strings.Contains(resFail.Detail, "UNCOMMITTED") {
 			t.Errorf("advisory+enforce part (a)+(b) = %+v, want fail/UNCOMMITTED", resFail)
+		}
+	})
+}
+
+func TestSliceR5B_DeliveryGateDefense11AndRunGitFailClosed(t *testing.T) {
+	ctx := context.Background()
+	repo := initWorkflowGitRepo(t, "feat/r5b")
+	home := t.TempDir()
+	env := map[string]string{"HOME": home}
+	cfg := makeWorkflowTestConfig("strict")
+	gOpts := GuardOptions{HomeDir: home, Config: cfg, Env: env}
+	hOpts := GitHookOptions{HomeDir: home, Config: cfg, Env: env}
+
+	shaOut, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatalf("rev-parse HEAD: %v", err)
+	}
+	headSHA := strings.TrimSpace(string(shaOut))
+
+	t.Run("detached_head_and_missing_workflow_fail_closed", func(t *testing.T) {
+		if ok, detail := checkWorkflowDeliveryGate(repo, "HEAD", "", cfg, gOpts); ok || !strings.Contains(detail, sweepreceipt.ErrCodeWorkflowDetachedHead) {
+			t.Fatalf("checkWorkflowDeliveryGate(HEAD) = (%v, %q), want workflow_detached_head", ok, detail)
+		}
+		if ok, detail := checkWorkflowDeliveryGate(repo, "feat/uninit-alias", "", cfg, gOpts); ok || !strings.Contains(detail, sweepreceipt.ErrCodeWorkflowPlanMissing) {
+			t.Fatalf("checkWorkflowDeliveryGate(uninit) = (%v, %q), want workflow_plan_missing", ok, detail)
+		}
+
+		// Real detached HEAD with empty branch arg.
+		detachedRepo := initWorkflowGitRepo(t, "main")
+		detSHAOut, derr := exec.Command("git", "-C", detachedRepo, "rev-parse", "HEAD").Output()
+		if derr != nil {
+			t.Fatalf("rev-parse detachedRepo HEAD: %v", derr)
+		}
+		if err := exec.Command("git", "-C", detachedRepo, "checkout", "--detach", strings.TrimSpace(string(detSHAOut))).Run(); err != nil {
+			t.Fatalf("checkout --detach: %v", err)
+		}
+		if ok, detail := checkWorkflowDeliveryGate(detachedRepo, "", "", cfg, gOpts); ok || !strings.Contains(detail, sweepreceipt.ErrCodeWorkflowDetachedHead) {
+			t.Fatalf("checkWorkflowDeliveryGate(detached repo) = (%v, %q), want workflow_detached_head", ok, detail)
+		}
+
+		// state_machine=off preserves U2 early return.
+		cfgOff := makeWorkflowTestConfig("strict")
+		cfgOff.Workflow.StateMachine = "off"
+		if ok, detail := checkWorkflowDeliveryGate(detachedRepo, "", "", cfgOff, GuardOptions{HomeDir: home, Config: cfgOff, Env: env}); !ok || detail != "" {
+			t.Fatalf("checkWorkflowDeliveryGate(state_machine=off) = (%v, %q), want (true, \"\")", ok, detail)
+		}
+	})
+
+	t.Run("resolveDirectMergeSourceBranch_cancelled_ctx_fails_closed", func(t *testing.T) {
+		cancelCtx, cancel := context.WithCancel(ctx)
+		cancel()
+		got, errReason := resolveDirectMergeSourceBranch(cancelCtx, repo, "origin/feat/r5b", "main", false)
+		if got != "" || !strings.Contains(errReason, "unable to resolve source ref") {
+			t.Fatalf("resolveDirectMergeSourceBranch(cancelled) = (%q, %q), want empty branch + unable to resolve source ref", got, errReason)
+		}
+	})
+
+	t.Run("checkPrePushWorkflowState_cancelled_ctx_and_unresolvable_ts_fail_closed", func(t *testing.T) {
+		liveTree := strings.Repeat("a", 64)
+		futureTS := time.Now().UTC().Add(2 * time.Minute).Format(time.RFC3339Nano)
+		nowTS := time.Now().UTC().Format(time.RFC3339Nano)
+		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+			Branch:                 "feat/r5b",
+			Phase:                  sweepreceipt.WorkflowPhaseS10,
+			CommitStatus:           sweepreceipt.CommitStatusDeliverable,
+			PlanMode:               sweepreceipt.PlanModeDetailed,
+			PlanConfirmed:          true,
+			BoundNonExemptTreeHash: liveTree,
+			Tasks: []sweepreceipt.WorkflowTask{{
+				ID:            "audit",
+				Title:         "Audit",
+				Slot:          sweepreceipt.TaskSlotInLoop,
+				Status:        sweepreceipt.TaskStatusClean,
+				BoundTreeHash: liveTree,
+				VerifiedAt:    futureTS,
+			}},
+			History: []sweepreceipt.WorkflowTransitionEntry{
+				{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS10, Event: "seed", Timestamp: nowTS},
+			},
+		})
+		meta := map[string]prePushBranchMeta{"feat/r5b": {nonExemptTreeHash: liveTree}}
+
+		// Cancelled context fails closed immediately on commit timestamp lookup.
+		cancelCtx, cancel := context.WithCancel(ctx)
+		cancel()
+		updates := []prePushUpdate{{
+			LocalRef:  "refs/heads/feat/r5b",
+			LocalSHA:  headSHA,
+			RemoteRef: "refs/heads/feat/r5b",
+			RemoteSHA: strings.Repeat("0", 40),
+		}}
+		resCancel := checkPrePushWorkflowState(cancelCtx, repo, repo, cfg, false, false, meta, updates, hOpts)
+		if resCancel == nil || resCancel.Status != checks.StatusFail || !strings.Contains(resCancel.Detail, "unable to verify commit timestamp") {
+			t.Fatalf("pre-push cancelled ctx = %+v, want fail/unable to verify commit timestamp", resCancel)
+		}
+
+		// Unresolvable commit SHA fails closed for clean in_loop task Defense #9.
+		badUpdates := []prePushUpdate{{
+			LocalRef:  "refs/heads/feat/r5b",
+			LocalSHA:  strings.Repeat("f", 40),
+			RemoteRef: "refs/heads/feat/r5b",
+			RemoteSHA: strings.Repeat("0", 40),
+		}}
+		resUnres := checkPrePushWorkflowState(ctx, repo, repo, cfg, false, false, meta, badUpdates, hOpts)
+		if resUnres == nil || resUnres.Status != checks.StatusFail || !strings.Contains(resUnres.Detail, "unable to verify commit timestamp") || !strings.Contains(resUnres.Detail, "Defense #9") {
+			t.Fatalf("pre-push unresolvable commit SHA = %+v, want fail/unable to verify commit timestamp (Defense #9)", resUnres)
 		}
 	})
 }

@@ -5070,3 +5070,116 @@ func TestConfigEffectiveHelpersAndValidateEnumField(t *testing.T) {
 		t.Fatalf("blank git.delivery_mode should fail closed, got: %v", err)
 	}
 }
+
+func TestPathsRejectMalformedWindowsPrefixesAndPOSIXSlashOnWindows(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+
+	badWinEnv := []string{
+		"/posix/leading/slash",
+		`\\?\C:rel`,
+		`\\.\C:rel`,
+		`\\?\C:`,
+		`//?/C:rel`,
+		`//./C:rel`,
+		`\\..\share`,
+		`//../share`,
+		`\\.\share`,
+		`\\server\\share`,
+		`\\server\..`,
+		`\\?\UNC\.\share`,
+		`\\\a\b`,
+	}
+	for _, bad := range badWinEnv {
+		uc, err := config.UserConfigPath(config.ResolveOptions{
+			HomeDir:  home,
+			Env:      map[string]string{"APPDATA": bad},
+			Platform: "windows",
+		})
+		if err != nil {
+			t.Fatalf("UserConfigPath(%q) unexpected error: %v", bad, err)
+		}
+		if !strings.Contains(filepath.ToSlash(uc), "AppData/Roaming/stewardkit/config.toml") {
+			t.Errorf("UserConfigPath(windows, APPDATA=%q) = %q, want fallback under AppData/Roaming", bad, uc)
+		}
+
+		sb, err := config.ExternalStateBase(config.ResolveOptions{
+			HomeDir:  home,
+			Env:      map[string]string{"LOCALAPPDATA": bad},
+			Platform: "windows",
+		})
+		if err != nil {
+			t.Fatalf("ExternalStateBase(%q) unexpected error: %v", bad, err)
+		}
+		if !strings.HasSuffix(filepath.ToSlash(sb), "AppData/Local") {
+			t.Errorf("ExternalStateBase(windows, LOCALAPPDATA=%q) = %q, want fallback under AppData/Local", bad, sb)
+		}
+	}
+
+	// Valid Windows drive, UNC, and extended-length paths are accepted.
+	for _, good := range []string{
+		`C:\Users\dev\AppData\Local`,
+		`\\server\share\local`,
+		`\\?\C:\Users\dev\AppData\Local`,
+		`\\?\UNC\server\share\local`,
+	} {
+		uc, err := config.UserConfigPath(config.ResolveOptions{
+			HomeDir:  home,
+			Env:      map[string]string{"APPDATA": good},
+			Platform: "windows",
+		})
+		if err != nil {
+			t.Fatalf("UserConfigPath(good=%q) unexpected error: %v", good, err)
+		}
+		if !strings.Contains(uc, good) {
+			t.Errorf("UserConfigPath(windows, APPDATA=%q) = %q, want prefix %q", good, uc, good)
+		}
+
+		sb, err := config.ExternalStateBase(config.ResolveOptions{
+			HomeDir:  home,
+			Env:      map[string]string{"LOCALAPPDATA": good},
+			Platform: "windows",
+		})
+		if err != nil {
+			t.Fatalf("ExternalStateBase(good=%q) unexpected error: %v", good, err)
+		}
+		if sb != good {
+			t.Errorf("ExternalStateBase(windows, LOCALAPPDATA=%q) = %q, want %q", good, sb, good)
+		}
+	}
+
+	// Cross-OS IsValidExcludePath & IsPathExcluded reject malformed UNC/device prefixes
+	// while accepting valid POSIX, drive, UNC, and extended-length entries.
+	malformedExclude := []string{
+		`\\?\C:rel`,
+		`\\.\C:rel`,
+		`\\..\share`,
+		`//?/C:rel`,
+		`//./C:rel`,
+		`//../share`,
+		`\\server\\share`,
+		`\\server\..`,
+	}
+	for _, bad := range malformedExclude {
+		if config.IsValidExcludePath(bad) {
+			t.Errorf("IsValidExcludePath(%q) = true, want false", bad)
+		}
+		if config.IsPathExcluded(bad, []string{bad}, home) {
+			t.Errorf("IsPathExcluded(%q) = true, want false", bad)
+		}
+	}
+	validExclude := []string{
+		"/tmp/excluded",
+		`C:\Users\dev\excluded`,
+		`\\server\share\excluded`,
+		`\\?\C:\Users\dev\excluded`,
+		`\\?\UNC\server\share\excluded`,
+		`//?/C:/Users/dev/excluded`,
+		`//?/UNC/server/share/excluded`,
+	}
+	for _, good := range validExclude {
+		if !config.IsValidExcludePath(good) {
+			t.Errorf("IsValidExcludePath(%q) = false, want true", good)
+		}
+	}
+}

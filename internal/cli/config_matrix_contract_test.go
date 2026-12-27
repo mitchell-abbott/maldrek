@@ -5010,6 +5010,39 @@ func TestConfigSovereigntyStrictProfileRelaxationContract(t *testing.T) {
 		if strings.Contains(mergeDec.Reason, "workflow branch") || strings.Contains(mergeDec.Reason, "UNCOMMITTED") {
 			t.Errorf("state_machine=off git merge leaked workflow state error: %s", mergeDec.Reason)
 		}
+		// U2 / R4-K1: sweep_gate = "off" + state_machine = "enforce" fails closed with
+		// workflow_plan_missing on uninitialized alias branches across git merge and gh pr create --head.
+		sgOffSmEnf := strictCfg(t, func(c *config.Config) {
+			c.Workflow.SweepGate = "off"
+			c.Workflow.StateMachine = "enforce"
+			c.Git.PushPolicy = "every-commit"
+			c.Specialists.ArchitectHandoff = "off"
+			c.RequireSpecialistSkills = false
+		})
+		sgOffSmEnfOnDel := *sgOffSmEnf
+		sgOffSmEnfOnDel.Git.PushPolicy = "on-delivery"
+		runGitFixture(t, repo, "checkout", "main")
+		aliasMergeDec := mustEvalGuard(t, repo, hooks.GuardInput{
+			HookEventName: hooks.GuardEventPreToolUse,
+			ToolName:      "Bash",
+			ToolInput:     map[string]any{"command": "git merge --no-ff feat/uninit-alias"},
+			Cwd:           repo,
+			AgentType:     "git-workflow",
+		}, hooks.GuardOptions{HomeDir: home, Config: &sgOffSmEnfOnDel, Env: env, Format: hooks.HookFormatClaude})
+		runGitFixture(t, repo, "checkout", "feat/wf-sm")
+		if aliasMergeDec.Decision != hooks.GuardDecisionDeny || aliasMergeDec.Rule != "workflow_delivery_blocked" || !strings.Contains(aliasMergeDec.Reason, sweepreceipt.ErrCodeWorkflowPlanMissing) {
+			t.Errorf("sweep_gate=off + state_machine=enforce git merge uninit alias = %+v, want deny/workflow_delivery_blocked/workflow_plan_missing", aliasMergeDec)
+		}
+		aliasPRDec := mustEvalGuard(t, repo, hooks.GuardInput{
+			HookEventName: hooks.GuardEventPreToolUse,
+			ToolName:      "Bash",
+			ToolInput:     map[string]any{"command": "gh pr create --base main --head feat/uninit-alias --title t --body b"},
+			Cwd:           repo,
+			AgentType:     "git-workflow",
+		}, hooks.GuardOptions{HomeDir: home, Config: sgOffSmEnf, Env: env, Format: hooks.HookFormatClaude})
+		if aliasPRDec.Decision != hooks.GuardDecisionDeny || aliasPRDec.Rule != "workflow_delivery_blocked" || !strings.Contains(aliasPRDec.Reason, sweepreceipt.ErrCodeWorkflowPlanMissing) {
+			t.Errorf("sweep_gate=off + state_machine=enforce gh pr create --head uninit alias = %+v, want deny/workflow_delivery_blocked/workflow_plan_missing", aliasPRDec)
+		}
 	})
 
 	// 2. workflow.plan_confirmation = "off" (Catch B: S1/S3/S7B + SyncWorkflowAfterSpecSave)

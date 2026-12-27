@@ -226,6 +226,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestOD3ProfileDefaultsAndDumpOmission`: Verifies profile-governed workflow and specialists preset defaults across light, standard, and strict profiles plus minimal TOML omission of default values.
 - `TestOD1CrossLayerBarAuditConflictAndLocalOverridePrecedence`: Verifies cross-layer conflict validation and local-over-shared-over-user precedence for allowlisted bar audit keys while keeping locked keys rejected in local overrides.
 - `TestConfigEffectiveHelpersAndValidateEnumField`: Verifies nil-safe effective configuration helper fallbacks across workflow and specialist enforcement keys, model-routing inherit override semantics, and enum field normalization and rejection.
+- `TestPathsRejectMalformedWindowsPrefixesAndPOSIXSlashOnWindows`: Verifies `UserConfigPath` and `ExternalStateBase` reject leading POSIX slashes and malformed Windows UNC and device prefixes under simulated Windows while accepting valid Windows drive, UNC, and extended-length paths, and that `IsValidExcludePath` and `IsPathExcluded` reject malformed Windows prefixes while preserving valid cross-OS entries.
 
 ### internal/config/model_tiers_test.go
 
@@ -428,6 +429,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestSliceR2B_ObservedSpawnsAllDomainsAndChainedEveryCommitPR`: Verifies observed subagent spawn telemetry records every permitted bound domain for downstream workflow task checks and that chained every-commit PR commands verify receipts for every distinct base ref.
 - `TestSliceR3B_BaseRefMessageUnboundAndHasChdir`: Verifies every-commit PR receipt checks reject self-referential base refs, `send_message` enforces fail-closed `SKILL.md` checks while unbound mutating specialist spawns (`testing`, `prompt-engineering`, `debugger`, `specialist-author`) stay gated under workflow locks, and config anti-tamper checks fail closed monotonically on directory changes.
 - `TestSliceR4B_EveryCommitLiveBaseRefSovereigntyAndWinHasChdir`: Verifies every-commit PR receipt checks run live-Git base-ref validation (rejecting short SHAs, tags, revspecs, remote self-refs, and symrefs to the current branch while allowing valid remote default symrefs), keep `workflow.sweep_gate` and `workflow.state_machine` enforcement sovereign with owner-terminal-only workflow override non-collapse across mode combinations, and refuse Windows drive-relative and root-relative config targets under directory changes while preserving truly absolute non-config paths.
+- `TestSliceR5B_GHPRCreateHeadAndCrossOSHasChdir`: Verifies `gh pr create --head`/`-H` flag spellings and single-colon fork owner-and-branch resolution gate the target head branch across uninitialized, blocked, self-matching, detached-HEAD, chained multi-head, and invalid/evasion refs into every active gate, and that cross-OS `hasChdir` anti-tamper checks reject leading POSIX slashes on Windows, Windows drive paths on Linux, and malformed Windows extended, device, and UNC config targets while allowing valid extended-length non-config paths.
 
 ### internal/hooks/guard_workflow_test.go
 
@@ -448,6 +450,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestSliceR2B_GitRunFixVerifyModeSovereigntyU1`: Verifies native `commit-msg` fix-verification enforcement follows `workflow.fix_verify_mode` rather than hardcoded profile names.
 - `TestSliceR3B_PerCmdWritesDeliveryPrePushAndLockedS4`: Verifies opaque repo-writing `stewardkit` commands paired with exempt targets fail closed, locked `S4` enforces implementation lock, and delivery and pre-push gates maintain parity across `state_machine` and `sweep_gate` modes, non-exempt tree hashes, `post_loop` tasks, monotonic history validation, and zero-change exits.
 - `TestSliceR4B_DirectMergeSovereigntyAndRefNormalization`: Verifies direct-merge delivery gates reject discovery mode prior to delivery, keep `workflow.sweep_gate` and `workflow.state_machine` enforcement sovereign with owner-terminal-only workflow override non-collapse across mode combinations, normalize local, remote, and symbolic branch refs before default-branch and workflow checks, and fail closed on revspecs, raw commit OIDs, short SHAs, and tags into every active gate.
+- `TestSliceR5B_DeliveryGateDefense11AndRunGitFailClosed`: Verifies `checkWorkflowDeliveryGate` fails closed on detached HEAD and missing branch workflow state while preserving the `state_machine = "off"` early return, `resolveDirectMergeSourceBranch` fails closed on cancelled contexts instead of falling back to bare branch names, and `checkPrePushWorkflowState` fails closed on cancelled contexts and unresolvable commit timestamps for clean `in_loop` tasks.
 
 ### internal/hooks/harness_parity_test.go
 
@@ -648,6 +651,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestPromoteTailoredSkillGlobalRepoDryRunForceAndSafety`: Verifies global and Project Mode repo promotion, frontmatter provenance stamping, dry-run non-mutation, overwrite gating, force overwrites, and symlink target rejection.
 - `TestDomainBlueprintsAllCanonicalAndCustom`: Verifies embedded workflow-role and stack-domain blueprints (including `git-workflow` `git.push_policy` and negative-scope-boundary guardrails), immutability via slice cloning, workflow contract cues, and custom-domain rubric fallback.
 - `TestRenderTailorBriefContractAndGuardrails`: Verifies Specialist Author brief generation, pre-populated fresh YAML frontmatter, required section checklists, and authoring guardrails.
+- `TestResolveTailorCacheBaseForStoreWindowsPrefixes`: Verifies `resolveTailorCacheBaseForStore` delegates to platform-aware absolute path checks, falling back when `LOCALAPPDATA` holds a leading POSIX slash or malformed Windows UNC/device prefix under simulated Windows while honoring valid Windows drive, UNC, and extended-length paths.
 
 ### internal/skills/tailor_unix_test.go
 
