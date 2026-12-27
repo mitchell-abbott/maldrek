@@ -390,7 +390,7 @@ func TestSweepReceiptFreezeAndAllowOnceLifecycle(t *testing.T) {
 		if err != nil || zero1 {
 			t.Fatalf("ComputeNonExemptTreeHash(commit1): hash=%q zero=%v err=%v", hash1, zero1, err)
 		}
-		required := ComputeRequiredReviewPasses(false, false, false, false, false, false, cfg.Profile)
+		required := ComputeRequiredReviewPassesForWorkflow(false, false, false, false, false, false, cfg.Workflow.IndependentTriage)
 		if _, err := RecordPendingReceipt(repo, "main", commit1SHA, hash1, false, required, cfg, config.ResolveOptions{HomeDir: home}); err != nil {
 			t.Fatalf("RecordPendingReceipt: %v", err)
 		}

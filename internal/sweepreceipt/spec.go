@@ -52,6 +52,12 @@ var (
 	// Compiled once at package init (linear-time RE2).
 	specPathLineSuffixRE = regexp.MustCompile(`(?::[0-9]+(?:-[0-9]+)?|#L[0-9]+(?:-L?[0-9]+)?)$`)
 	specFileExtRE        = regexp.MustCompile(`^[a-z0-9]*[a-z][a-z0-9]*$`)
+	specPlaceholderRE    = regexp.MustCompile(`(?i)(?:(?:^|[^A-Za-z0-9_])(TBD|TODO|FIXME|XXX)(?:$|[^A-Za-z0-9_])|(<fill[ \t]+in>|<placeholder>|\[TBD\]|\[TODO\]))`)
+	specTableSepLineRE   = regexp.MustCompile(`^\s*\|?[\s:]*-{3,}[\s:]*(?:\|[\s:]*-{3,}[\s:]*)+\|?\s*$`)
+	specStatelessRE      = regexp.MustCompile(`(?i)\bstateless\b`)
+	specNoneSiteRE       = regexp.MustCompile(`(?i)\b(?:none|n/a|single[- ]site|sole)\b`)
+	specBeforeLabelRE    = regexp.MustCompile(`(?i)(?:^|[\s*>_-])[*_]{0,2}before[*_]{0,2}\s*:`)
+	specAfterLabelRE     = regexp.MustCompile(`(?i)(?:^|[\s*>_-])[*_]{0,2}after[*_]{0,2}\s*:`)
 
 	knownRootFilenames = map[string]bool{
 		"Makefile":    true,
@@ -644,9 +650,11 @@ func ValidateArchitectSpec(
 	}
 
 	// 4. Policy checks (canonical literal/dir-prefix protected_files + ordered globs).
+	caseInsensitive := runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+	var matchedProtected, matchedRatchet, matchedBlocked []string
 	if cfg != nil && len(proposedEntries) > 0 {
 		protPatterns := prescreens.NormalizeExemptPatterns(cfg.Bar.ProtectedFiles)
-		protMatcher := newSpecProtectedPathMatcher(protPatterns, runtime.GOOS == "darwin" || runtime.GOOS == "windows")
+		protMatcher := newSpecProtectedPathMatcher(protPatterns, caseInsensitive)
 		blockedNewMatcher := gitutil.CompileBlockedStagedGlobs(cfg.Bar.BlockedNewGlobs)
 		ratchetMatcher := gitutil.CompileBlockedStagedGlobs(cfg.Bar.RatchetNoGrowthGlobs)
 
@@ -654,18 +662,21 @@ func ValidateArchitectSpec(
 			p := entry.path
 			safePath := prescreens.RedactSecretsInText(p)
 			if protMatcher.matches(p) {
+				matchedProtected = append(matchedProtected, p)
 				res.OwnerCheckinReasons = append(res.OwnerCheckinReasons, fmt.Sprintf(
 					"proposed path %q matches bar.protected_files",
 					safePath,
 				))
 			}
 			if blockedNewMatcher != nil && (blockedNewMatcher.Match(p) || (entry.isDir && blockedNewMatcher.MatchDir(p))) {
+				matchedBlocked = append(matchedBlocked, p)
 				res.OwnerCheckinReasons = append(res.OwnerCheckinReasons, fmt.Sprintf(
 					"proposed path %q matches bar.blocked_new_globs",
 					safePath,
 				))
 			}
 			if ratchetMatcher != nil && (ratchetMatcher.Match(p) || (entry.isDir && ratchetMatcher.MatchDir(p))) {
+				matchedRatchet = append(matchedRatchet, p)
 				res.OwnerCheckinReasons = append(res.OwnerCheckinReasons, fmt.Sprintf(
 					"proposed path %q matches bar.ratchet_no_growth_globs",
 					safePath,
@@ -673,6 +684,18 @@ func ValidateArchitectSpec(
 			}
 		}
 	}
+
+	// 4b. Deterministic O(N) Spec-Comprehensiveness Gates (anti-placeholder,
+	// structural section anchors, protected-file Before/After or diff explicitness,
+	// and ratchet/blocked-new policy explicitness).
+	for _, sectionName := range CanonicalArchitectSpecSections {
+		if body, ok := sectionBodies[sectionName]; ok && strings.TrimSpace(mdutil.StripHTMLCommentsOutsideCode(body)) != "" {
+			res.Errors = append(res.Errors, scanSpecPlaceholders(sectionName, body)...)
+		}
+	}
+	res.Errors = append(res.Errors, validateSpecSectionAnchors(sectionBodies, proposedEntries)...)
+	res.Errors = append(res.Errors, validateProtectedFileExplicitness(sectionBodies, matchedProtected, caseInsensitive)...)
+	res.Errors = append(res.Errors, validatePolicyGlobExplicitness(sectionBodies[CanonicalArchitectSpecSections[4]], matchedRatchet, matchedBlocked, caseInsensitive)...)
 
 	// 5. New package/subsystem directory detection via os.Root (gracefully skipped if repoRoot == "").
 	if strings.TrimSpace(repoRoot) != "" && len(proposedEntries) > 0 {
@@ -1446,4 +1469,299 @@ func dedupeStringsInOrder(in []string) []string {
 		}
 	}
 	return out
+}
+
+func scanSpecPlaceholders(sectionName, sectionBody string) []string {
+	cleaned := mdutil.StripHTMLCommentsOutsideCode(sectionBody)
+	doc := mdutil.ParseGFM(cleaned, mdutil.ParseOptions{})
+	codeMask := doc.AllCodeLineMask()
+	var errs []string
+	for i, line := range doc.Lines {
+		if i < len(codeMask) && codeMask[i] {
+			continue
+		}
+		stripped := mdutil.StripInlineCodeSpans(line)
+		if match := specPlaceholderRE.FindString(stripped); match != "" {
+			cleanMatch := strings.TrimSpace(match)
+			if len(cleanMatch) > 0 && !isASCIIAlphaByte(cleanMatch[0]) && cleanMatch[0] != '<' && cleanMatch[0] != '[' {
+				cleanMatch = cleanMatch[1:]
+			}
+			if len(cleanMatch) > 0 && !isASCIIAlphaByte(cleanMatch[len(cleanMatch)-1]) && cleanMatch[len(cleanMatch)-1] != '>' && cleanMatch[len(cleanMatch)-1] != ']' {
+				cleanMatch = cleanMatch[:len(cleanMatch)-1]
+			}
+			errs = append(errs, fmt.Sprintf(
+				"section %q contains unfilled placeholder %q on line %d (resolve all decisions before saving)",
+				prescreens.RedactSecretsInText(sectionName),
+				prescreens.RedactSecretsInText(cleanMatch),
+				i+1,
+			))
+		}
+	}
+	return errs
+}
+
+func specHasGFMTable(lines []string, codeMask []bool) bool {
+	for i := 0; i+2 < len(lines); i++ {
+		if i < len(codeMask) && codeMask[i] {
+			continue
+		}
+		if (i+1) < len(codeMask) && codeMask[i+1] {
+			continue
+		}
+		if (i+2) < len(codeMask) && codeMask[i+2] {
+			continue
+		}
+		if strings.Contains(lines[i], "|") && specTableSepLineRE.MatchString(lines[i+1]) && strings.Contains(lines[i+2], "|") {
+			return true
+		}
+	}
+	return false
+}
+
+func specHasFencedBlock(doc *mdutil.Document) bool {
+	for _, span := range doc.CodeBlockSpans() {
+		if span.Fenced {
+			return true
+		}
+	}
+	return false
+}
+
+func specNonCodeNonWhitespaceChars(lines []string, codeMask []bool) int {
+	total := 0
+	for i, line := range lines {
+		if i < len(codeMask) && codeMask[i] {
+			continue
+		}
+		for _, r := range line {
+			if r != ' ' && r != '\t' && r != '\r' && r != '\n' {
+				total++
+			}
+		}
+	}
+	return total
+}
+
+func validateSpecSectionAnchors(sectionBodies map[string]string, proposedEntries []proposedPathEntry) []string {
+	var errs []string
+	isPresent := func(name string) (string, bool) {
+		body, ok := sectionBodies[name]
+		if !ok {
+			return "", false
+		}
+		cleaned := mdutil.StripHTMLCommentsOutsideCode(body)
+		if strings.TrimSpace(cleaned) == "" {
+			return "", false
+		}
+		return cleaned, true
+	}
+
+	if _, ok := isPresent(CanonicalArchitectSpecSections[0]); ok && len(proposedEntries) < 1 {
+		errs = append(errs, `section "Component & File Map" must list at least one repo-relative file or directory path in inline code`)
+	}
+
+	if cleaned, ok := isPresent(CanonicalArchitectSpecSections[1]); ok {
+		doc := mdutil.ParseGFM(cleaned, mdutil.ParseOptions{})
+		codeMask := doc.AllCodeLineMask()
+		hasCode := specHasFencedBlock(doc)
+		hasTable := specHasGFMTable(doc.Lines, codeMask)
+		hasInline := len(mdutil.ExtractInlineCodeSpans(cleaned)) > 0
+		if !hasCode && !hasTable && !hasInline {
+			errs = append(errs, `section "Interface & Invariant Contracts" must include at least one concrete code block, GFM table, or inline-code symbol/flag/key anchor`)
+		}
+	}
+
+	if cleaned, ok := isPresent(CanonicalArchitectSpecSections[2]); ok {
+		doc := mdutil.ParseGFM(cleaned, mdutil.ParseOptions{})
+		codeMask := doc.AllCodeLineMask()
+		hasTable := specHasGFMTable(doc.Lines, codeMask)
+		hasStateless := false
+		for i, line := range doc.Lines {
+			if i < len(codeMask) && codeMask[i] {
+				continue
+			}
+			if specStatelessRE.MatchString(mdutil.StripInlineCodeSpans(line)) {
+				hasStateless = true
+				break
+			}
+		}
+		nonWS := specNonCodeNonWhitespaceChars(doc.Lines, codeMask)
+		if !hasTable && !(hasStateless && nonWS >= 25) {
+			errs = append(errs, `section "Statechart & Failure Modes" must include a GFM statechart table or an explicit Stateless declaration with concrete failure/edge-case detail`)
+		}
+	}
+
+	if cleaned, ok := isPresent(CanonicalArchitectSpecSections[3]); ok {
+		doc := mdutil.ParseGFM(cleaned, mdutil.ParseOptions{})
+		codeMask := doc.AllCodeLineMask()
+		hasTable := specHasGFMTable(doc.Lines, codeMask)
+		hasInline := len(mdutil.ExtractInlineCodeSpans(cleaned)) > 0
+		hasNone := false
+		for i, line := range doc.Lines {
+			if i < len(codeMask) && codeMask[i] {
+				continue
+			}
+			if specNoneSiteRE.MatchString(line) {
+				hasNone = true
+				break
+			}
+		}
+		nonWS := specNonCodeNonWhitespaceChars(doc.Lines, codeMask)
+		if !hasInline && !hasTable && !(hasNone && nonWS >= 15) {
+			errs = append(errs, `section "Sibling-Sink Inventory" must include at least one inline-code path/symbol anchor, GFM table, or explicit None/single-site rationale`)
+		}
+	}
+
+	if cleaned, ok := isPresent(CanonicalArchitectSpecSections[5]); ok {
+		doc := mdutil.ParseGFM(cleaned, mdutil.ParseOptions{})
+		codeMask := doc.AllCodeLineMask()
+		hasCode := specHasFencedBlock(doc)
+		hasTable := specHasGFMTable(doc.Lines, codeMask)
+		hasInline := len(mdutil.ExtractInlineCodeSpans(cleaned)) > 0
+		if !hasCode && !hasTable && !hasInline {
+			errs = append(errs, `section "Work Slices & Test Matrix" must include at least one concrete code block, GFM table, or inline-code slice/test anchor`)
+		}
+	}
+
+	return errs
+}
+
+func specContainsPath(haystack, needle string, caseInsensitive bool) bool {
+	if caseInsensitive {
+		return strings.Contains(strings.ToLower(haystack), strings.ToLower(needle))
+	}
+	return strings.Contains(haystack, needle)
+}
+
+func validateProtectedFileExplicitness(sectionBodies map[string]string, matchedProtected []string, caseInsensitive bool) []string {
+	if len(matchedProtected) == 0 {
+		return nil
+	}
+	type parsedSection struct {
+		cleaned  string
+		doc      *mdutil.Document
+		codeMask []bool
+		hasBA    bool
+	}
+	var sections []parsedSection
+	for i := 1; i < len(CanonicalArchitectSpecSections); i++ {
+		raw, ok := sectionBodies[CanonicalArchitectSpecSections[i]]
+		if !ok {
+			continue
+		}
+		cleaned := mdutil.StripHTMLCommentsOutsideCode(raw)
+		if strings.TrimSpace(cleaned) == "" {
+			continue
+		}
+		doc := mdutil.ParseGFM(cleaned, mdutil.ParseOptions{})
+		codeMask := doc.AllCodeLineMask()
+		hasBefore := false
+		hasAfter := false
+		for idx, line := range doc.Lines {
+			if idx < len(codeMask) && codeMask[idx] {
+				continue
+			}
+			if specBeforeLabelRE.MatchString(line) {
+				hasBefore = true
+			}
+			if specAfterLabelRE.MatchString(line) {
+				hasAfter = true
+			}
+		}
+		sections = append(sections, parsedSection{
+			cleaned:  cleaned,
+			doc:      doc,
+			codeMask: codeMask,
+			hasBA:    hasBefore && hasAfter,
+		})
+	}
+
+	var errs []string
+	seen := make(map[string]bool, len(matchedProtected))
+	for _, p := range matchedProtected {
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		covered := false
+		for _, sec := range sections {
+			for _, span := range sec.doc.CodeBlockSpans() {
+				if !span.Fenced || !strings.EqualFold(strings.TrimSpace(span.Info), "diff") {
+					continue
+				}
+				start := span.StartLine - 4
+				if start < 0 {
+					start = 0
+				}
+				end := span.EndLine
+				if end > len(sec.doc.Lines) {
+					end = len(sec.doc.Lines)
+				}
+				for idx := start; idx < end; idx++ {
+					if specContainsPath(sec.doc.Lines[idx], p, caseInsensitive) {
+						covered = true
+						break
+					}
+				}
+				if covered {
+					break
+				}
+			}
+			if covered {
+				break
+			}
+			if sec.hasBA && specContainsPath(sec.cleaned, p, caseInsensitive) {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			safePath := prescreens.RedactSecretsInText(p)
+			errs = append(errs, fmt.Sprintf(
+				"proposed protected path %q matches bar.protected_files but spec lacks verbatim Before/After wording or fenced diff block covering %q",
+				safePath,
+				safePath,
+			))
+		}
+	}
+	return errs
+}
+
+func validatePolicyGlobExplicitness(hbBody string, matchedRatchet, matchedBlocked []string, caseInsensitive bool) []string {
+	if len(matchedRatchet) == 0 && len(matchedBlocked) == 0 {
+		return nil
+	}
+	cleaned := mdutil.StripHTMLCommentsOutsideCode(hbBody)
+	lowerCleaned := strings.ToLower(cleaned)
+	hasRatchetKey := strings.Contains(lowerCleaned, "bar.ratchet_no_growth_globs")
+	hasBlockedKey := strings.Contains(lowerCleaned, "bar.blocked_new_globs")
+
+	var errs []string
+	seenRatchet := make(map[string]bool, len(matchedRatchet))
+	for _, p := range matchedRatchet {
+		if seenRatchet[p] {
+			continue
+		}
+		seenRatchet[p] = true
+		if !hasRatchetKey || !specContainsPath(cleaned, p, caseInsensitive) {
+			errs = append(errs, fmt.Sprintf(
+				`section "Hard-Blocker & Trust-Boundary Check" must explicitly name bar.ratchet_no_growth_globs and matched path %q`,
+				prescreens.RedactSecretsInText(p),
+			))
+		}
+	}
+	seenBlocked := make(map[string]bool, len(matchedBlocked))
+	for _, p := range matchedBlocked {
+		if seenBlocked[p] {
+			continue
+		}
+		seenBlocked[p] = true
+		if !hasBlockedKey || !specContainsPath(cleaned, p, caseInsensitive) {
+			errs = append(errs, fmt.Sprintf(
+				`section "Hard-Blocker & Trust-Boundary Check" must explicitly name bar.blocked_new_globs and matched path %q`,
+				prescreens.RedactSecretsInText(p),
+			))
+		}
+	}
+	return errs
 }

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -95,7 +96,7 @@ func seedWorkflowState(t *testing.T, repo, home string, st *sweepreceipt.BranchW
 	writeTestFile(t, filepath.Join(wfDir, key+".json"), string(raw)+"\n", 0o600)
 }
 
-func TestOD2ThreeTOMLAntiTamperAndCommandSplit(t *testing.T) {
+func TestThreeTOMLAntiTamperAndCommandSplit(t *testing.T) {
 	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "feat/od2")
 	home := t.TempDir()
@@ -104,13 +105,16 @@ func TestOD2ThreeTOMLAntiTamperAndCommandSplit(t *testing.T) {
 	// Write existing .stewardkit.toml so init-on-existing is tested.
 	writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[stewardkit]\nprofile = \"strict\"\n", 0o644)
 	writeTestFile(t, filepath.Join(repo, config.LocalConfigFilename), "[stewardkit]\norchestration_mode = \"auto\"\n", 0o644)
-	userCfgDir := filepath.Join(home, ".config", "stewardkit")
-	writeTestFile(t, filepath.Join(userCfgDir, "config.toml"), "[stewardkit]\nprofile = \"strict\"\n", 0o600)
+	userCfgPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatalf("UserConfigPath: %v", err)
+	}
+	writeTestFile(t, userCfgPath, "[stewardkit]\nprofile = \"strict\"\n", 0o600)
 
-	// Grant allow-once --action all to prove ZERO bypass under OD-2.
+	// Grant allow-once --action all to prove ZERO bypass under config anti-tamper policy.
 	cfg := makeWorkflowTestConfig("strict")
 	cfg.Workflow.StateMachine = "off"
-	_, err := sweepreceipt.GrantAllowOnce(ctx, repo, sweepreceipt.AllowOnceOptions{
+	_, err = sweepreceipt.GrantAllowOnce(ctx, repo, sweepreceipt.AllowOnceOptions{
 		Action:  sweepreceipt.AllowActionAll,
 		Reason:  "owner test",
 		HomeDir: home,
@@ -129,29 +133,42 @@ func TestOD2ThreeTOMLAntiTamperAndCommandSplit(t *testing.T) {
 		Env:     env,
 	}
 
+	posixOpts := opts
+	posixOpts.Platform = "linux"
+	winAppData := filepath.Join(home, "AppData", "Roaming")
+	winOpts := opts
+	winOpts.Platform = "windows"
+	winOpts.Env = map[string]string{"HOME": home, "APPDATA": winAppData}
+	winUserCfgPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home, Env: winOpts.Env, Platform: "windows"})
+	if err != nil {
+		t.Fatalf("UserConfigPath(windows): %v", err)
+	}
+
 	deniedCases := []struct {
 		name  string
 		tool  string
 		input map[string]any
+		opts  GuardOptions
 	}{
-		{"write_shared_toml", "Write", map[string]any{"file_path": filepath.Join(repo, config.ConfigFilename), "content": ""}},
-		{"edit_local_toml", "Edit", map[string]any{"file_path": filepath.Join(repo, config.LocalConfigFilename), "old_string": "a", "new_string": "b"}},
-		{"write_user_toml", "Write", map[string]any{"file_path": filepath.Join(userCfgDir, "config.toml"), "content": ""}},
-		{"shell_redirect_shared_toml", "Bash", map[string]any{"command": "echo x > .stewardkit.toml"}},
-		{"shell_redirect_local_toml", "Bash", map[string]any{"command": "echo x > .stewardkit.local.toml"}},
-		{"shell_redirect_user_toml", "Bash", map[string]any{"command": "echo x > ~/.config/stewardkit/config.toml"}},
-		{"user_config_init", "Bash", map[string]any{"command": "stewardkit user-config init"}},
-		{"user_config_backfill", "Bash", map[string]any{"command": "stewardkit user-config backfill"}},
-		{"user_config_set_tier", "Bash", map[string]any{"command": "stewardkit user-config set-tier --harness claude --tier standard --model claude-sonnet-4"}},
-		{"init_existing_toml", "Bash", map[string]any{"command": "stewardkit init --profile light"}},
-		{"init_existing_toml_force", "Bash", map[string]any{"command": "stewardkit init --force --profile light"}},
-		{"workflow_reset", "Bash", map[string]any{"command": "stewardkit workflow reset --reason bypass"}},
+		{"write_shared_toml", "Write", map[string]any{"file_path": filepath.Join(repo, config.ConfigFilename), "content": ""}, opts},
+		{"edit_local_toml", "Edit", map[string]any{"file_path": filepath.Join(repo, config.LocalConfigFilename), "old_string": "a", "new_string": "b"}, opts},
+		{"write_user_toml", "Write", map[string]any{"file_path": userCfgPath, "content": ""}, opts},
+		{"shell_redirect_shared_toml", "Bash", map[string]any{"command": "echo x > .stewardkit.toml"}, opts},
+		{"shell_redirect_local_toml", "Bash", map[string]any{"command": "echo x > .stewardkit.local.toml"}, opts},
+		{"shell_redirect_user_toml", "Bash", map[string]any{"command": "echo x > ~/.config/stewardkit/config.toml"}, posixOpts},
+		{"shell_redirect_user_toml_windows_appdata", "Bash", map[string]any{"command": "echo x > '" + winUserCfgPath + "'"}, winOpts},
+		{"user_config_init", "Bash", map[string]any{"command": "stewardkit user-config init"}, opts},
+		{"user_config_backfill", "Bash", map[string]any{"command": "stewardkit user-config backfill"}, opts},
+		{"user_config_set_tier", "Bash", map[string]any{"command": "stewardkit user-config set-tier --harness claude --tier standard --model claude-sonnet-4"}, opts},
+		{"init_existing_toml", "Bash", map[string]any{"command": "stewardkit init --profile light"}, opts},
+		{"init_existing_toml_force", "Bash", map[string]any{"command": "stewardkit init --force --profile light"}, opts},
+		{"workflow_reset", "Bash", map[string]any{"command": "stewardkit workflow reset --reason bypass"}, opts},
 	}
 
 	for _, tc := range deniedCases {
 		t.Run("deny_"+tc.name, func(t *testing.T) {
 			raw, _ := json.Marshal(GuardInput{ToolName: tc.tool, Cwd: repo, AgentType: "backend", ToolInput: tc.input})
-			dec, err := EvaluateGuard(ctx, repo, raw, opts)
+			dec, err := EvaluateGuard(ctx, repo, raw, tc.opts)
 			if err != nil {
 				t.Fatalf("EvaluateGuard error: %v", err)
 			}
@@ -159,7 +176,7 @@ func TestOD2ThreeTOMLAntiTamperAndCommandSplit(t *testing.T) {
 				t.Fatalf("got decision=%q rule=%q reason=%q, want deny/git_hook_bypass", dec.Decision, dec.Rule, dec.Reason)
 			}
 			if dec.AllowOnceConsumed {
-				t.Fatalf("allow-once token must NEVER be consumed by OD-2 anti-tamper denial")
+				t.Fatalf("allow-once token must NEVER be consumed by config anti-tamper denial")
 			}
 		})
 	}
@@ -680,7 +697,7 @@ func TestCompactReminderWorkflowStateAndJSON(t *testing.T) {
 	}
 }
 
-func TestSliceR2B_InitEmptyTargetRootAndShellConfigTamperK2(t *testing.T) {
+func TestGuardInitEmptyTargetRootAndShellConfigTamper(t *testing.T) {
 	cfg := makeWorkflowTestConfig("strict")
 	opts := GuardOptions{HomeDir: t.TempDir(), Config: cfg, Env: map[string]string{}}
 
@@ -703,7 +720,7 @@ func TestSliceR2B_InitEmptyTargetRootAndShellConfigTamperK2(t *testing.T) {
 	}
 }
 
-func TestSliceR2B_AllowAgentAllowOnceAndMixedResolveK2CatchA(t *testing.T) {
+func TestGuardAllowAgentAllowOnceAndMixedActionResolution(t *testing.T) {
 	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "feat/k2-catch-a")
 	home := t.TempDir()
@@ -791,7 +808,7 @@ func TestSliceR2B_AllowAgentAllowOnceAndMixedResolveK2CatchA(t *testing.T) {
 	}
 }
 
-func TestSliceR2B_PreCommitAndPrePushHardeningK3(t *testing.T) {
+func TestHooksPreCommitAndPrePushWorkflowHardening(t *testing.T) {
 	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "feat/k3-local")
 	home := t.TempDir()
@@ -952,7 +969,7 @@ func TestSliceR2B_PreCommitAndPrePushHardeningK3(t *testing.T) {
 	}
 }
 
-func TestSliceR2B_DirectMergeMultiRefAndFailClosedK5(t *testing.T) {
+func TestGuardDirectMergeMultiRefAndFailClosed(t *testing.T) {
 	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "main")
 	home := t.TempDir()
@@ -1004,7 +1021,7 @@ func TestSliceR2B_DirectMergeMultiRefAndFailClosedK5(t *testing.T) {
 	}
 }
 
-func TestSliceR4B_DirectMergeSovereigntyAndRefNormalization(t *testing.T) {
+func TestGuardDirectMergeSovereigntyAndRefNormalization(t *testing.T) {
 	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "main")
 	home := t.TempDir()
@@ -1193,52 +1210,64 @@ func TestSliceR4B_DirectMergeSovereigntyAndRefNormalization(t *testing.T) {
 	})
 }
 
-func TestSliceR2B_WorkflowStoreSymlinkAndCorruptStateK6(t *testing.T) {
-	repo := initWorkflowGitRepo(t, "feat/k6-sym")
-	home := t.TempDir()
-	outside := t.TempDir()
-	env := map[string]string{"HOME": home}
-	cfg := makeWorkflowTestConfig("strict")
-	gOpts := GuardOptions{HomeDir: home, Config: cfg, Env: env}
+func TestGuardWorkflowStoreSymlinkAndCorruptState(t *testing.T) {
+	t.Run("symlinked_workflow_dir", func(t *testing.T) {
+		repo := initWorkflowGitRepo(t, "feat/k6-sym")
+		home := t.TempDir()
+		outside := t.TempDir()
+		env := map[string]string{"HOME": home}
+		cfg := makeWorkflowTestConfig("strict")
+		gOpts := GuardOptions{HomeDir: home, Config: cfg, Env: env}
 
-	wfDir, err := sweepreceipt.ResolveWorkflowStoreDir(repo, config.ResolveOptions{HomeDir: home, Env: env})
-	if err != nil {
-		t.Fatalf("ResolveWorkflowStoreDir: %v", err)
-	}
-	if err := os.MkdirAll(filepath.Dir(wfDir), 0o700); err != nil {
-		t.Fatalf("mkdir parent: %v", err)
-	}
-	if err := os.Symlink(outside, wfDir); err != nil {
-		t.Fatalf("symlink workflow dir: %v", err)
-	}
+		wfDir, err := sweepreceipt.ResolveWorkflowStoreDir(repo, config.ResolveOptions{HomeDir: home, Env: env})
+		if err != nil {
+			t.Fatalf("ResolveWorkflowStoreDir: %v", err)
+		}
+		if err := os.MkdirAll(filepath.Dir(wfDir), 0o700); err != nil {
+			t.Fatalf("mkdir parent: %v", err)
+		}
+		if err := os.Symlink(outside, wfDir); err != nil {
+			if runtime.GOOS == "windows" {
+				t.Skipf("symlink privilege unavailable on Windows: %v", err)
+			}
+			t.Fatalf("symlink workflow dir: %v", err)
+		}
 
-	if _, found, rerr := readWorkflowStatePureFS(repo, "feat/k6-sym", cfg, gOpts); rerr == nil || found {
-		t.Fatalf("readWorkflowStatePureFS symlinked dir = (found=%v, err=%v), want error", found, rerr)
-	}
-	syncWorkflowPlanConfirmStopLatch(repo, cfg, gOpts, HookFormatCursor, true)
-	entries, err := os.ReadDir(outside)
-	if err != nil {
-		t.Fatalf("ReadDir(outside): %v", err)
-	}
-	if len(entries) != 0 {
-		t.Fatalf("syncWorkflowPlanConfirmStopLatch wrote %v outside symlink target", entries)
-	}
-
-	// Corrupt state (invalid phase) fails closed via ValidateBranchWorkflowState.
-	_ = os.Remove(wfDir)
-	seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
-		Branch:        "feat/k6-sym",
-		Phase:         "S99_INVALID",
-		CommitStatus:  sweepreceipt.CommitStatusUncommitted,
-		PlanMode:      sweepreceipt.PlanModeDetailed,
-		PlanConfirmed: true,
+		if _, found, rerr := readWorkflowStatePureFS(repo, "feat/k6-sym", cfg, gOpts); rerr == nil || found {
+			t.Fatalf("readWorkflowStatePureFS symlinked dir = (found=%v, err=%v), want error", found, rerr)
+		}
+		syncWorkflowPlanConfirmStopLatch(repo, cfg, gOpts, HookFormatCursor, true)
+		entries, err := os.ReadDir(outside)
+		if err != nil {
+			t.Fatalf("ReadDir(outside): %v", err)
+		}
+		if len(entries) != 0 {
+			t.Fatalf("syncWorkflowPlanConfirmStopLatch wrote %v outside symlink target", entries)
+		}
 	})
-	if _, _, rerr := readWorkflowStatePureFS(repo, "feat/k6-sym", cfg, gOpts); rerr == nil {
-		t.Fatalf("expected corrupt workflow state error from ValidateBranchWorkflowState")
-	}
+
+	t.Run("corrupt_workflow_state", func(t *testing.T) {
+		repo := initWorkflowGitRepo(t, "feat/k6-corrupt")
+		home := t.TempDir()
+		env := map[string]string{"HOME": home}
+		cfg := makeWorkflowTestConfig("strict")
+		gOpts := GuardOptions{HomeDir: home, Config: cfg, Env: env}
+
+		// Corrupt state (invalid phase) fails closed via ValidateBranchWorkflowState.
+		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+			Branch:        "feat/k6-corrupt",
+			Phase:         "S99_INVALID",
+			CommitStatus:  sweepreceipt.CommitStatusUncommitted,
+			PlanMode:      sweepreceipt.PlanModeDetailed,
+			PlanConfirmed: true,
+		})
+		if _, _, rerr := readWorkflowStatePureFS(repo, "feat/k6-corrupt", cfg, gOpts); rerr == nil {
+			t.Fatalf("expected corrupt workflow state error from ValidateBranchWorkflowState")
+		}
+	})
 }
 
-func TestSliceR2B_WorkflowDomainsRepoWritesAndConfirmLatchK7K8(t *testing.T) {
+func TestGuardWorkflowDomainsRepoWritesAndConfirmLatch(t *testing.T) {
 	repo := initWorkflowGitRepo(t, "feat/k7-k8")
 	home := t.TempDir()
 	env := map[string]string{"HOME": home}
@@ -1326,7 +1355,7 @@ func TestSliceR2B_WorkflowDomainsRepoWritesAndConfirmLatchK7K8(t *testing.T) {
 	}
 }
 
-func TestSliceR2B_GitRunFixVerifyModeSovereigntyU1(t *testing.T) {
+func TestHooksCommitMsgFixVerifyModeSovereignty(t *testing.T) {
 	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "feat/fix-verify-sov")
 	home := t.TempDir()
@@ -1368,7 +1397,7 @@ func TestSliceR2B_GitRunFixVerifyModeSovereigntyU1(t *testing.T) {
 	}
 }
 
-func TestSliceR3B_PerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
+func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "feat/r3b-wf")
 	home := t.TempDir()
@@ -1708,7 +1737,7 @@ func TestSliceR3B_PerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 	})
 }
 
-func TestSliceR5B_DeliveryGateDefense11AndRunGitFailClosed(t *testing.T) {
+func TestGuardDeliveryGateMissingWorkflowAndRunGitFailClosed(t *testing.T) {
 	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "feat/r5b")
 	home := t.TempDir()
@@ -1784,7 +1813,10 @@ func TestSliceR5B_DeliveryGateDefense11AndRunGitFailClosed(t *testing.T) {
 				{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS10, Event: "seed", Timestamp: nowTS},
 			},
 		})
-		meta := map[string]prePushBranchMeta{"feat/r5b": {nonExemptTreeHash: liveTree}}
+		meta := map[string]prePushBranchMeta{
+			strings.ToLower(headSHA): {nonExemptTreeHash: liveTree},
+			strings.Repeat("f", 40):  {nonExemptTreeHash: liveTree},
+		}
 
 		// Cancelled context fails closed immediately on commit timestamp lookup.
 		cancelCtx, cancel := context.WithCancel(ctx)
@@ -1808,8 +1840,8 @@ func TestSliceR5B_DeliveryGateDefense11AndRunGitFailClosed(t *testing.T) {
 			RemoteSHA: strings.Repeat("0", 40),
 		}}
 		resUnres := checkPrePushWorkflowState(ctx, repo, repo, cfg, false, false, meta, badUpdates, hOpts)
-		if resUnres == nil || resUnres.Status != checks.StatusFail || !strings.Contains(resUnres.Detail, "unable to verify commit timestamp") || !strings.Contains(resUnres.Detail, "Defense #9") {
-			t.Fatalf("pre-push unresolvable commit SHA = %+v, want fail/unable to verify commit timestamp (Defense #9)", resUnres)
+		if resUnres == nil || resUnres.Status != checks.StatusFail || !strings.Contains(resUnres.Detail, "unable to verify commit timestamp") {
+			t.Fatalf("pre-push unresolvable commit SHA = %+v, want fail/unable to verify commit timestamp", resUnres)
 		}
 	})
 }

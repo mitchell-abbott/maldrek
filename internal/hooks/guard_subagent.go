@@ -139,6 +139,7 @@ var (
 		"--cache-dir":                      true,
 		"--category":                       true,
 		"--clock-format":                   true,
+		"--context-tokens":                 true,
 		"--coordinator-model-routing":      true,
 		"--copilot-apply-to":               true,
 		"--default-branch":                 true,
@@ -5314,7 +5315,7 @@ func checkConfigAntiTamperTargets(
 					mode,
 					event,
 					"git_hook_bypass",
-					`direct agent modification of shared repository config "`+config.ConfigFilename+`" is forbidden by StewardKit OD-2 anti-tamper policy`,
+					`direct agent modification of shared repository config "`+config.ConfigFilename+`" is forbidden by StewardKit config anti-tamper policy`,
 				)
 			}
 			if insideRoot && !unres && pathMatchesProtectedEntry(rel, config.LocalConfigFilename, caseInsensitive, opts.Platform) {
@@ -5331,7 +5332,7 @@ func checkConfigAntiTamperTargets(
 					mode,
 					event,
 					"git_hook_bypass",
-					`direct agent modification of shared repository config "`+config.ConfigFilename+`" is forbidden by StewardKit OD-2 anti-tamper policy`,
+					`direct agent modification of shared repository config "`+config.ConfigFilename+`" is forbidden by StewardKit config anti-tamper policy`,
 				)
 			}
 			if lexRel, lexInside := lexicalPreToolUseRelPath(resolvedRoot, effectiveCwd, rawTarget, tildeHome, opts.Platform); lexInside &&

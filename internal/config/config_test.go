@@ -4602,6 +4602,8 @@ func TestBarBlockedNewAndRatchetNoGrowthGlobs(t *testing.T) {
 				"findings_hygiene_mode":    "enforce",
 				"non_convergence_mode":     "enforce",
 				"triage_architect_trigger": "auto",
+				"multi_lane_partition":     true,
+				"context_window_tokens":    0,
 			},
 			Specialists: map[string]any{
 				"tailor_missing":                 "auto",
@@ -4656,8 +4658,8 @@ func TestBarBlockedNewAndRatchetNoGrowthGlobs(t *testing.T) {
 		addSection("simplify", config.UserAllowedSimplifyKeys)
 		addSection("projectless", config.UserAllowedProjectlessKeys)
 
-		if len(expected) != 55 {
-			t.Fatalf("expected 55 UserAllowed*Keys total, got %d", len(expected))
+		if len(expected) != 57 {
+			t.Fatalf("expected 57 UserAllowed*Keys total, got %d", len(expected))
 		}
 		items := u.FlatItems()
 		got := make(map[string]bool, len(items))
@@ -4795,7 +4797,7 @@ func TestHarnessTierMapLowestDomainFloor(t *testing.T) {
 	}
 }
 
-func TestOD3ProfileDefaultsAndDumpOmission(t *testing.T) {
+func TestWorkflowAndSpecialistsProfileDefaultsAndDumpOmission(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		profile string
@@ -4812,6 +4814,7 @@ func TestOD3ProfileDefaultsAndDumpOmission(t *testing.T) {
 				StateMachine: "off", PlanConfirmation: "off", SweepGate: "off",
 				IndependentTriage: false, FixVerifyMode: "off", SiblingsCheckedMode: "off",
 				FindingsHygieneMode: "off", NonConvergenceMode: "off", TriageArchitectTrigger: "off",
+				MultiLanePartition: false, ContextWindowTokens: 0,
 			},
 			wantReq: "off", wantFlr: "off", wantPrv: "off", wantAck: "off", wantAut: "off",
 		},
@@ -4821,6 +4824,7 @@ func TestOD3ProfileDefaultsAndDumpOmission(t *testing.T) {
 				StateMachine: "advisory", PlanConfirmation: "auto", SweepGate: "enforce",
 				IndependentTriage: true, FixVerifyMode: "advisory", SiblingsCheckedMode: "advisory",
 				FindingsHygieneMode: "enforce", NonConvergenceMode: "enforce", TriageArchitectTrigger: "auto",
+				MultiLanePartition: true, ContextWindowTokens: 0,
 			},
 			wantReq: "with_tier_map", wantFlr: "advisory", wantPrv: "advisory", wantAck: "escalated", wantAut: "advisory",
 		},
@@ -4830,6 +4834,7 @@ func TestOD3ProfileDefaultsAndDumpOmission(t *testing.T) {
 				StateMachine: "enforce", PlanConfirmation: "always", SweepGate: "enforce",
 				IndependentTriage: true, FixVerifyMode: "enforce", SiblingsCheckedMode: "enforce",
 				FindingsHygieneMode: "enforce", NonConvergenceMode: "enforce", TriageArchitectTrigger: "auto",
+				MultiLanePartition: true, ContextWindowTokens: 0,
 			},
 			wantReq: "always", wantFlr: "enforce", wantPrv: "enforce", wantAck: "escalated", wantAut: "enforce",
 		},
@@ -4862,22 +4867,62 @@ func TestOD3ProfileDefaultsAndDumpOmission(t *testing.T) {
 		if bf, berr := config.BackfillProjectConfigTOML(compact, config.ConfigFilename); berr != nil || bf.Action != "unchanged" || len(bf.Changes) != 0 {
 			t.Errorf("%s DumpConfig(false) triggered project backfill: res=%+v err=%v", tc.profile, bf, berr)
 		}
-		// full=true emits all 9 workflow keys and all 5 new specialist keys.
+		// full=true emits all 11 workflow keys and all 5 new specialist keys.
 		full, err := config.DumpConfig(cfg, true)
 		if err != nil {
 			t.Fatalf("DumpConfig(%s, true): %v", tc.profile, err)
 		}
-		for _, want := range []string{"[stewardkit.workflow]", "state_machine =", "triage_architect_trigger =", "require_explicit_model =", "subagent_authority_enforcement ="} {
+		for _, want := range []string{"[stewardkit.workflow]", "state_machine =", "triage_architect_trigger =", "multi_lane_partition =", "context_window_tokens =", "require_explicit_model =", "subagent_authority_enforcement ="} {
 			if !strings.Contains(full, want) {
 				t.Errorf("%s DumpConfig(true) missing %q", tc.profile, want)
 			}
 		}
 	}
+
+	// Negative context_window_tokens fails Validate().
+	badCfg, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	badCfg.Workflow.ContextWindowTokens = -1
+	if err := badCfg.Validate(); err == nil || !strings.Contains(err.Error(), "workflow.context_window_tokens must be >= 0 (0 = auto 200000)") {
+		t.Errorf("Validate(context_window_tokens=-1) err = %v, want exact message", err)
+	}
+
+	// EffectiveMultiLanePartition, EffectiveContextWindowTokens, and IsStrictEnforcementActive.
+	var nilCfg *config.Config
+	if !nilCfg.EffectiveMultiLanePartition() {
+		t.Error("nil.EffectiveMultiLanePartition() = false, want true")
+	}
+	if got := nilCfg.EffectiveContextWindowTokens(); got != 0 {
+		t.Errorf("nil.EffectiveContextWindowTokens() = %d, want 0", got)
+	}
+	if config.IsStrictEnforcementActive(nilCfg) {
+		t.Error("IsStrictEnforcementActive(nil) = true, want false")
+	}
+	lightCfg, _ := config.DefaultConfigForProfile("light")
+	if lightCfg.EffectiveMultiLanePartition() {
+		t.Error("light.EffectiveMultiLanePartition() = true, want false")
+	}
+	if config.IsStrictEnforcementActive(lightCfg) {
+		t.Error("IsStrictEnforcementActive(light) = true, want false")
+	}
+	strictCfg, _ := config.DefaultConfigForProfile("strict")
+	if !config.IsStrictEnforcementActive(strictCfg) {
+		t.Error("IsStrictEnforcementActive(strict) = false, want true")
+	}
+	stdEnf, _ := config.DefaultConfigForProfile("standard")
+	stdEnf.Workflow.StateMachine = "enforce"
+	if !config.IsStrictEnforcementActive(stdEnf) {
+		t.Error("IsStrictEnforcementActive(standard + state_machine=enforce) = false, want true")
+	}
 }
 
-func TestOD1CrossLayerBarAuditConflictAndLocalOverridePrecedence(t *testing.T) {
+func TestCrossLayerBarAuditConflictAndLocalOverridePrecedence(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
+
+	// 1. Cross-layer shared over user + local workflow override.
 	home := t.TempDir()
 	repo := t.TempDir()
 	ucPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home})
@@ -4912,6 +4957,68 @@ func TestOD1CrossLayerBarAuditConflictAndLocalOverridePrecedence(t *testing.T) {
 	if res.Config.Workflow.FixVerifyMode != "off" || res.Sources["workflow.fix_verify_mode"] != "user" {
 		t.Errorf("workflow.fix_verify_mode = %q (%q), want (off, user)", res.Config.Workflow.FixVerifyMode, res.Sources["workflow.fix_verify_mode"])
 	}
+
+	// 2. All cross-layer reconciliation pairings (local over shared, shared over user) for security & performance.
+	pairCases := []struct {
+		name      string
+		lowerTOML string
+		upperTOML string
+		wantVal   bool
+		wantMode  string
+		field     string
+	}{
+		{"local_mode_always_over_shared_false_sec", "security_audit = false", `security_audit_mode = "always"`, true, "always", "sec"},
+		{"local_false_over_shared_mode_always_sec", `security_audit_mode = "always"`, "security_audit = false", false, "off", "sec"},
+		{"local_true_over_shared_mode_off_sec", `security_audit_mode = "off"`, "security_audit = true", true, "auto", "sec"},
+		{"local_mode_auto_over_shared_false_perf", "performance_audit = false", `performance_audit_mode = "auto"`, true, "auto", "perf"},
+		{"local_false_over_shared_mode_always_perf", `performance_audit_mode = "always"`, "performance_audit = false", false, "off", "perf"},
+		{"local_true_over_shared_mode_off_perf", `performance_audit_mode = "off"`, "performance_audit = true", true, "auto", "perf"},
+	}
+	for _, tc := range pairCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := t.TempDir()
+			r := t.TempDir()
+			shared := "[stewardkit]\nprofile = \"strict\"\n\n[stewardkit.bar]\n" + tc.lowerTOML + "\n"
+			local := "[stewardkit.bar]\n" + tc.upperTOML + "\n"
+			if err := os.WriteFile(filepath.Join(r, config.ConfigFilename), []byte(shared), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(r, config.LocalConfigFilename), []byte(local), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			got, err := config.Load(ctx, r, config.LoadOptions{HomeDir: h, DisableUser: true})
+			if err != nil {
+				t.Fatalf("Load failed: %v", err)
+			}
+			if tc.field == "sec" {
+				if got.Bar.SecurityAudit != tc.wantVal || got.Bar.SecurityAuditMode != tc.wantMode {
+					t.Errorf("SecurityAudit=(%v,%q), want (%v,%q)", got.Bar.SecurityAudit, got.Bar.SecurityAuditMode, tc.wantVal, tc.wantMode)
+				}
+			} else {
+				if got.Bar.PerformanceAudit != tc.wantVal || got.Bar.PerformanceAuditMode != tc.wantMode {
+					t.Errorf("PerformanceAudit=(%v,%q), want (%v,%q)", got.Bar.PerformanceAudit, got.Bar.PerformanceAuditMode, tc.wantVal, tc.wantMode)
+				}
+			}
+		})
+	}
+
+	// 3. Same-layer false + "always" still fails closed.
+	t.Run("same_layer_false_and_always_fails_closed", func(t *testing.T) {
+		t.Parallel()
+		bad := config.DefaultBarConfig()
+		bad.SecurityAudit = false
+		bad.SecurityAuditMode = "always"
+		if err := bad.Validate(); err == nil {
+			t.Fatal("expected BarConfig.Validate() to fail closed for same-layer security_audit=false + always")
+		}
+		badPerf := config.DefaultBarConfig()
+		badPerf.PerformanceAudit = false
+		badPerf.PerformanceAuditMode = "always"
+		if err := badPerf.Validate(); err == nil {
+			t.Fatal("expected BarConfig.Validate() to fail closed for same-layer performance_audit=false + always")
+		}
+	})
 }
 
 func TestConfigEffectiveHelpersAndValidateEnumField(t *testing.T) {
@@ -5160,12 +5267,13 @@ func TestPathsRejectMalformedWindowsPrefixesAndPOSIXSlashOnWindows(t *testing.T)
 		`\\server\\share`,
 		`\\server\..`,
 	}
+	localTarget := t.TempDir()
 	for _, bad := range malformedExclude {
 		if config.IsValidExcludePath(bad) {
 			t.Errorf("IsValidExcludePath(%q) = true, want false", bad)
 		}
-		if config.IsPathExcluded(bad, []string{bad}, home) {
-			t.Errorf("IsPathExcluded(%q) = true, want false", bad)
+		if config.IsPathExcluded(localTarget, []string{bad}, home) {
+			t.Errorf("IsPathExcluded(%q, [%q]) = true, want false", localTarget, bad)
 		}
 	}
 	validExclude := []string{
@@ -5180,6 +5288,53 @@ func TestPathsRejectMalformedWindowsPrefixesAndPOSIXSlashOnWindows(t *testing.T)
 	for _, good := range validExclude {
 		if !config.IsValidExcludePath(good) {
 			t.Errorf("IsValidExcludePath(%q) = false, want true", good)
+		}
+	}
+}
+
+func TestCrossOSEqualResolvedPathViaUserConfigPath(t *testing.T) {
+	realHome, err := os.UserHomeDir()
+	if err != nil || realHome == "" {
+		t.Skip("os.UserHomeDir unavailable")
+	}
+	altHome := strings.ToUpper(realHome)
+	if altHome == realHome {
+		altHome = strings.ToLower(realHome)
+	}
+	if altHome == realHome {
+		t.Skip("home directory path has no alphabetic characters to toggle case")
+	}
+	// On POSIX hosts where the filesystem is case-insensitive (e.g. macOS APFS),
+	// altHome resolves to the real home dir; test Platform="windows" vs "linux"
+	// using ambient env pointing outside home.
+	outsideWin := `C:\Other\Config`
+	outsidePOSIX := filepath.Join(t.TempDir(), "outside-xdg")
+	t.Setenv("APPDATA", outsideWin)
+	t.Setenv("XDG_CONFIG_HOME", outsidePOSIX)
+
+	if _, err := os.Stat(altHome); err != nil {
+		t.Skip("case-varied home path not resolvable on this filesystem")
+	}
+
+	gotWin, err := config.UserConfigPath(config.ResolveOptions{HomeDir: altHome, Platform: "windows"})
+	if err != nil {
+		t.Fatalf("UserConfigPath(windows) failed: %v", err)
+	}
+	if !strings.HasPrefix(strings.ToLower(gotWin), strings.ToLower(outsideWin)) {
+		t.Errorf("UserConfigPath(windows, case-varied HomeDir) = %q, want APPDATA %q (case-insensitive match)", gotWin, outsideWin)
+	}
+
+	gotLinux, err := config.UserConfigPath(config.ResolveOptions{HomeDir: altHome, Platform: "linux"})
+	if err != nil {
+		t.Fatalf("UserConfigPath(linux) failed: %v", err)
+	}
+	if strings.HasPrefix(gotLinux, outsidePOSIX) {
+		// On case-insensitive macOS APFS, ResolveDirStrictCycles may return canonical case.
+		// Only assert strict separation when ResolveDirStrictCycles preserves distinct case.
+		if resAlt, rErr := fsutil.ResolveDirStrictCycles(altHome); rErr == nil {
+			if resReal, rrErr := fsutil.ResolveDirStrictCycles(realHome); rrErr == nil && resAlt != resReal {
+				t.Errorf("UserConfigPath(linux, case-varied HomeDir) = %q, must not trust outside XDG_CONFIG_HOME %q", gotLinux, outsidePOSIX)
+			}
 		}
 	}
 }

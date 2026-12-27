@@ -137,7 +137,7 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 			t.Fatalf("unexpected hash1=%q zero=%v", hash1, zero1)
 		}
 
-		required := ComputeRequiredReviewPasses(false, false, false, false, false, false, cfg.Profile)
+		required := ComputeRequiredReviewPassesForWorkflow(false, false, false, false, false, false, cfg.Workflow.IndependentTriage)
 		if _, err := RecordPendingReceipt(repo, "main", head1, hash1, false, required, cfg, config.ResolveOptions{HomeDir: home}); err != nil {
 			t.Fatalf("RecordPendingReceipt: %v", err)
 		}
@@ -255,7 +255,7 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 		if err != nil || zero1 {
 			t.Fatalf("ComputeNonExemptTreeHash before chmod: hash=%q zero=%v err=%v", hash1, zero1, err)
 		}
-		required := ComputeRequiredReviewPasses(false, false, false, false, false, false, cfg.Profile)
+		required := ComputeRequiredReviewPassesForWorkflow(false, false, false, false, false, false, cfg.Workflow.IndependentTriage)
 		if _, err := RecordPendingReceipt(repo, "main", head1, hash1, false, required, cfg, config.ResolveOptions{HomeDir: home}); err != nil {
 			t.Fatalf("RecordPendingReceipt: %v", err)
 		}
@@ -512,7 +512,7 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 		}
 
 		// Record and stamp required passes, then compare full vs pre-resolved VerifyReceipt.
-		required := ComputeRequiredReviewPasses(false, false, false, false, false, false, cfg.Profile)
+		required := ComputeRequiredReviewPassesForWorkflow(false, false, false, false, false, false, cfg.Workflow.IndependentTriage)
 		if _, err := RecordPendingReceipt(repo, "main", headSHA, fullHash, false, required, cfg, config.ResolveOptions{HomeDir: home}); err != nil {
 			t.Fatalf("RecordPendingReceipt: %v", err)
 		}
@@ -696,16 +696,16 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 func TestSweepReceiptVerifyEnforcesAllRequiredPassesIncludingRefactoring(t *testing.T) {
 	ctx := context.Background()
 
-	// Verify ComputeRequiredReviewPasses matrix first.
-	if got := ComputeRequiredReviewPasses(true, true, true, true, true, true, "strict"); len(got) != 0 || got == nil {
+	// Verify ComputeRequiredReviewPassesForWorkflow matrix first.
+	if got := ComputeRequiredReviewPassesForWorkflow(true, true, true, true, true, true, true); len(got) != 0 || got == nil {
 		t.Errorf("zeroChangeExit should return non-nil empty slice, got %#v", got)
 	}
 	wantFull := []string{PassCodeReview, PassSecurityAudit, PassPerformanceAudit, PassRefactoring, PassVerifier, PassReleaseManager, PassTriage}
-	if got := ComputeRequiredReviewPasses(false, true, true, true, true, true, "strict"); !slices.Equal(got, wantFull) {
+	if got := ComputeRequiredReviewPassesForWorkflow(false, true, true, true, true, true, true); !slices.Equal(got, wantFull) {
 		t.Errorf("strict full passes = %v, want %v", got, wantFull)
 	}
 	wantLight := []string{PassCodeReview, PassSecurityAudit}
-	if got := ComputeRequiredReviewPasses(false, true, false, false, false, false, "light"); !slices.Equal(got, wantLight) {
+	if got := ComputeRequiredReviewPassesForWorkflow(false, true, false, false, false, false, false); !slices.Equal(got, wantLight) {
 		t.Errorf("light passes = %v, want %v", got, wantLight)
 	}
 
@@ -720,7 +720,7 @@ func TestSweepReceiptVerifyEnforcesAllRequiredPassesIncludingRefactoring(t *test
 		t.Fatalf("ComputeNonExemptTreeHash: hash=%q zero=%v err=%v", treeHash, zero, err)
 	}
 
-	required := ComputeRequiredReviewPasses(false, true, true, true, false, false, cfg.Profile)
+	required := ComputeRequiredReviewPassesForWorkflow(false, true, true, true, false, false, cfg.Workflow.IndependentTriage)
 	if _, err := RecordPendingReceipt(repo, "main", head, treeHash, false, required, cfg, config.ResolveOptions{HomeDir: home}); err != nil {
 		t.Fatalf("RecordPendingReceipt: %v", err)
 	}
@@ -977,7 +977,7 @@ func TestSweepReceiptVerifyEnforcesHardBan3DistinctTriager(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ComputeNonExemptTreeHash: %v", err)
 			}
-			required := ComputeRequiredReviewPasses(false, false, false, true, false, false, cfg.Profile)
+			required := ComputeRequiredReviewPassesForWorkflow(false, false, false, true, false, false, cfg.Workflow.IndependentTriage)
 			if _, err := RecordPendingReceipt(repo, "main", head, treeHash, false, required, cfg, config.ResolveOptions{HomeDir: home}); err != nil {
 				t.Fatalf("RecordPendingReceipt: %v", err)
 			}
@@ -2402,17 +2402,17 @@ func TestSweepReceiptVerifierReleaseAndModelFloorEnforcement(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
-	// 1. ComputeRequiredReviewPasses includes verifier and release-manager conditionally,
-	//    returns [] on zeroChangeExit, omits triage in light, and never includes coordinator/SDLC.
-	if got := ComputeRequiredReviewPasses(true, true, true, true, true, true, "strict"); len(got) != 0 {
+	// 1. ComputeRequiredReviewPassesForWorkflow includes verifier and release-manager conditionally,
+	//    returns [] on zeroChangeExit, omits triage when independent_triage=false, and never includes coordinator/SDLC.
+	if got := ComputeRequiredReviewPassesForWorkflow(true, true, true, true, true, true, true); len(got) != 0 {
 		t.Fatalf("zeroChangeExit = %v, want []", got)
 	}
 	wantAll := []string{PassCodeReview, PassSecurityAudit, PassPerformanceAudit, PassRefactoring, PassVerifier, PassReleaseManager, PassTriage}
-	if got := ComputeRequiredReviewPasses(false, true, true, true, true, true, "strict"); !slices.Equal(got, wantAll) {
+	if got := ComputeRequiredReviewPassesForWorkflow(false, true, true, true, true, true, true); !slices.Equal(got, wantAll) {
 		t.Fatalf("strict all = %v, want %v", got, wantAll)
 	}
 	wantLight := []string{PassCodeReview, PassVerifier, PassReleaseManager}
-	if got := ComputeRequiredReviewPasses(false, false, false, false, true, true, "light"); !slices.Equal(got, wantLight) {
+	if got := ComputeRequiredReviewPassesForWorkflow(false, false, false, false, true, true, false); !slices.Equal(got, wantLight) {
 		t.Fatalf("light verifier+release = %v, want %v", got, wantLight)
 	}
 
@@ -2428,7 +2428,7 @@ func TestSweepReceiptVerifierReleaseAndModelFloorEnforcement(t *testing.T) {
 		t.Fatalf("ComputeNonExemptTreeHash: hash=%q zero=%v err=%v", treeHash, zero, err)
 	}
 
-	required := ComputeRequiredReviewPasses(false, true, false, false, true, true, cfg.Profile)
+	required := ComputeRequiredReviewPassesForWorkflow(false, true, false, false, true, true, cfg.Workflow.IndependentTriage)
 	if _, err := RecordPendingReceipt(repo, "main", head, treeHash, false, required, cfg, config.ResolveOptions{HomeDir: home}); err != nil {
 		t.Fatalf("RecordPendingReceipt: %v", err)
 	}
@@ -4609,5 +4609,57 @@ func TestStampPassArchitectRequired(t *testing.T) {
 	}
 	if rc := (&StampOptions{ArchitectRequired: true}).RedactedCopy(); !rc.ArchitectRequired {
 		t.Fatalf("StampOptions.RedactedCopy dropped ArchitectRequired")
+	}
+}
+
+func TestVerifyReceiptGlobalModeFailsClosedOnMissingGitInRepo(t *testing.T) {
+	ctx := context.Background()
+	repo, home, cfg := initTestRepo(t, "strict", "subagents")
+	cfg.Mode = config.ModeGlobal
+	writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc X() int { return 1 }\n")
+	runGit(t, repo, "add", ".")
+	runGit(t, repo, "commit", "-m", "feat: app")
+
+	t.Setenv("PATH", "")
+	res, err := VerifyReceipt(ctx, repo, VerifyOptions{
+		BaseRef: "main",
+		HomeDir: home,
+		Config:  cfg,
+	})
+	if err == nil {
+		t.Fatalf("VerifyReceipt(global mode, real git repo, empty PATH) returned nil error (res=%+v); want fail-closed error", res)
+	}
+	if res != nil && res.ZeroChangeExit {
+		t.Fatalf("VerifyReceipt must never return ZeroChangeExit=true inside a real git repo when git is unavailable")
+	}
+}
+
+func TestReceiptAndFixVerifyRejectInvalidOrSelfReferentialBaseRef(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo, home, cfg := initTestRepo(t, "strict", "subagents")
+	cfg.RequireSpecialistSkills = false
+	cfg.Specialists.RequireExplicitModel = "off"
+	writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc Y() int { return 2 }\n")
+	runGit(t, repo, "add", ".")
+	runGit(t, repo, "commit", "-m", "feat: y")
+	curBranch := runGit(t, repo, "symbolic-ref", "--short", "HEAD")
+
+	for _, badBase := range []string{"HEAD", curBranch} {
+		if _, err := StampPass(ctx, repo, StampOptions{
+			BaseRef: badBase, Pass: PassCodeReview, AgentID: "rev-1", Findings: 0, HomeDir: home, Config: cfg,
+		}); err == nil {
+			t.Errorf("StampPass(base=%q) = nil, want error", badBase)
+		}
+		if _, err := VerifyReceipt(ctx, repo, VerifyOptions{
+			BaseRef: badBase, HomeDir: home, Config: cfg,
+		}); err == nil {
+			t.Errorf("VerifyReceipt(base=%q) = nil, want error", badBase)
+		}
+		if _, _, err := VerifyPreCommitFixVerify(ctx, repo, VerifyOptions{
+			BaseRef: badBase, HomeDir: home, Config: cfg,
+		}); err == nil {
+			t.Errorf("VerifyPreCommitFixVerify(base=%q) = nil, want error", badBase)
+		}
 	}
 }

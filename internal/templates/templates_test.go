@@ -16,10 +16,10 @@ import (
 const (
 	// Exact byte counts and SHA-256 digests of synced CLAUDE.md/GEMINI.md
 	// and .github/instructions/stewardkit.instructions.md.
-	expectedRulesFileBytes   = 3463
-	expectedRulesFileSHA256  = "89108ce21052b1c2d72f9f8b07389f42ed5a325557ea8a2f34915237d1c112a9"
-	expectedCopilotFileBytes = 3610
-	expectedCopilotSHA256    = "520596d49a9f9a715b31fc81beb6ff57a0ab5731b509b5960f3e7f5b047c922d"
+	expectedRulesFileBytes   = 3431
+	expectedRulesFileSHA256  = "ffd59f74ff2c795ab65aca4dc0d3b2692055e72ef6158a3a2719795e4ab50bd4"
+	expectedCopilotFileBytes = 3578
+	expectedCopilotSHA256    = "ce0e8b2de30bd58b37bb5aa5e9298b040995d698760f2ead6c6fca3ca86c296f"
 )
 
 func sha256Hex(s string) string {
@@ -91,7 +91,7 @@ func TestRenderedRulesBlockByteExactParityAndConfigPointers(t *testing.T) {
 		"tier_map",
 		"specialists.architect_handoff",
 		"stewardkit spec",
-		"coordinator pause-and-verify (Strict: Turn 0+escalation, Standard: escalation, Light: 1-line note)",
+		"coordinator pause-and-verify (`specialists.coordinator_ack_pause`)",
 		"report launched worker model/effort in chat",
 		"skills tailor-brief",
 		"skills validate",

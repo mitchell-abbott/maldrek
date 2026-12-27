@@ -19,6 +19,7 @@ import (
 	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -45,12 +46,17 @@ const (
 	maxGrepLineChars            = 512
 	maxGrepRawLineBytes         = 4096
 	grepQueryTimeout            = 15 * time.Second
-	maxInteractionRefBytes      = 32_768
-	maxTestOutputBytes          = 16_384
-	maxArchitectSpecInlineBytes = 16 << 10
-	maxSymbolLineLen            = 512
-	defaultTestTimeoutSec       = 300
-	defaultBaselineMaxByte      = 100_000
+	maxInteractionRefBytes = 32_768
+	maxTestOutputBytes     = 16_384
+	maxSymbolLineLen       = 512
+	defaultTestTimeoutSec  = 300
+	defaultBaselineMaxByte = 100_000
+
+	DefaultContextWindowTokens = 200_000
+	MinMultiLaneMaxBytes       = 16_000
+	MaxMultiLaneMaxBytes       = 250_000
+	MinMultiLaneFileTrigger    = 4
+	MaxMultiLaneFileTrigger    = 15
 )
 
 var (
@@ -444,7 +450,39 @@ type SweepOptions struct {
 	NoArchSpec            bool
 	Harnesses             []string
 	CacheDirOverride      string
+	ContextTokens         *int
+	MaxBytes              *int
+	Env                   map[string]string
 	Now                   *time.Time
+}
+
+// ReviewLaneJSON describes one disjoint subsystem review lane emitted by
+// multi-lane diff partitioning.
+type ReviewLaneJSON struct {
+	Index      int      `json:"index"`
+	Subsystems []string `json:"subsystems"`
+	Files      []string `json:"files"`
+	DiffBytes  int      `json:"diff_bytes"`
+	Oversized  bool     `json:"oversized"`
+}
+
+// MultiLanePartitionJSON summarizes context-window-scaled multi-lane review
+// partitioning for diff-scoped sweeps. Lanes is always non-nil (`[]`).
+type MultiLanePartitionJSON struct {
+	Enabled             bool             `json:"enabled"`
+	Active              bool             `json:"active"`
+	ContextTokens       int              `json:"context_tokens"`
+	ContextTokensSource string           `json:"context_tokens_source"`
+	LaneMaxBytes        int              `json:"lane_max_bytes"`
+	LaneFileTrigger     int              `json:"lane_file_trigger"`
+	Lanes               []ReviewLaneJSON `json:"lanes"`
+}
+
+// UntouchedBranchPackageJSON describes a branch-modified directory omitted from
+// the incremental diff or non-convergence oscillating set.
+type UntouchedBranchPackageJSON struct {
+	Directory string   `json:"directory"`
+	Files     []string `json:"files"`
 }
 
 // SweepPrepReport is the structured result returned by PrepareSweep.
@@ -501,6 +539,9 @@ type SweepPrepReport struct {
 	PreCommit                bool
 	PriorFindings            *PreCommitPriorFindings
 	SiblingSurface           []SiblingSurfaceDir
+	BranchSiblingSurface     []SiblingSurfaceDir
+	MultiLanePartition       *MultiLanePartitionJSON
+	UntouchedBranchPackages  []UntouchedBranchPackageJSON
 	SimplifyEnabled          bool
 	SimplifyRequired         bool
 	SimplifyTriggers         []string
@@ -562,6 +603,9 @@ type SweepPrepJSONPayload struct {
 	PreCommit                bool                          `json:"pre_commit,omitempty"`
 	PriorFindings            *PreCommitPriorFindings       `json:"prior_findings,omitempty"`
 	SiblingSurface           []SiblingSurfaceDir           `json:"sibling_surface"`
+	BranchSiblingSurface     []SiblingSurfaceDir           `json:"branch_sibling_surface,omitempty"`
+	MultiLanePartition       *MultiLanePartitionJSON       `json:"multi_lane_partition,omitempty"`
+	UntouchedBranchPackages  []UntouchedBranchPackageJSON  `json:"untouched_branch_packages,omitempty"`
 	SimplifyEnabled          bool                          `json:"simplify_enabled"`
 	SimplifyRequired         bool                          `json:"simplify_required"`
 	SimplifyTriggers         []string                      `json:"simplify_triggers"`
@@ -684,6 +728,9 @@ func (p SweepPrepJSONPayload) redactedCopy() SweepPrepJSONPayload {
 		PreCommit:                p.PreCommit,
 		PriorFindings:            cloneAndRedactPriorFindings(p.PriorFindings),
 		SiblingSurface:           cloneAndRedactSiblingSurface(p.SiblingSurface),
+		BranchSiblingSurface:     cloneAndRedactSiblingSurface(p.BranchSiblingSurface),
+		MultiLanePartition:       cloneAndRedactMultiLanePartition(p.MultiLanePartition),
+		UntouchedBranchPackages:  cloneAndRedactUntouchedBranchPackages(p.UntouchedBranchPackages),
 		SimplifyEnabled:          p.SimplifyEnabled,
 		SimplifyRequired:         p.SimplifyRequired,
 		SimplifyTriggers:         prescreens.RedactStringSlice(p.SimplifyTriggers),
@@ -790,6 +837,9 @@ func (r *SweepPrepReport) ToJSONPayload() SweepPrepJSONPayload {
 		PreCommit:                r.PreCommit,
 		PriorFindings:            r.PriorFindings,
 		SiblingSurface:           r.SiblingSurface,
+		BranchSiblingSurface:     r.BranchSiblingSurface,
+		MultiLanePartition:       r.MultiLanePartition,
+		UntouchedBranchPackages:  r.UntouchedBranchPackages,
 		SimplifyEnabled:          r.SimplifyEnabled,
 		SimplifyRequired:         r.SimplifyRequired,
 		SimplifyTriggers:         r.SimplifyTriggers,
@@ -3231,7 +3281,7 @@ func routeSweepSpecialistsPhase(
 			OpenFindings:          openFindingsCount,
 			FreezeActive:          freezeActiveSignal,
 			SecurityAuditRequired: audit.securityAuditRequired,
-			StrictProfile:         cfg.Profile == "strict",
+			StrictEnforcement:     config.IsStrictEnforcementActive(cfg),
 			KeptSecurityFindings:  keptSecurityFindings,
 		},
 		Harnesses:        filterHarnesses,
@@ -3255,18 +3305,337 @@ func sha256HexString(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func truncateUTF8Bytes(s string, maxBytes int) (string, bool) {
-	if len(s) <= maxBytes {
-		return s, false
+func cloneAndRedactMultiLanePartition(mp *MultiLanePartitionJSON) *MultiLanePartitionJSON {
+	if mp == nil {
+		return nil
 	}
-	if maxBytes <= 0 {
-		return "", true
+	lanes := make([]ReviewLaneJSON, len(mp.Lanes))
+	for i, l := range mp.Lanes {
+		lanes[i] = ReviewLaneJSON{
+			Index:      l.Index,
+			Subsystems: prescreens.RedactStringSlice(l.Subsystems),
+			Files:      prescreens.RedactStringSlice(l.Files),
+			DiffBytes:  l.DiffBytes,
+			Oversized:  l.Oversized,
+		}
 	}
-	cut := maxBytes
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
+	return &MultiLanePartitionJSON{
+		Enabled:             mp.Enabled,
+		Active:              mp.Active,
+		ContextTokens:       mp.ContextTokens,
+		ContextTokensSource: prescreens.RedactSecretsInText(mp.ContextTokensSource),
+		LaneMaxBytes:        mp.LaneMaxBytes,
+		LaneFileTrigger:     mp.LaneFileTrigger,
+		Lanes:               lanes,
 	}
-	return s[:cut], true
+}
+
+func cloneAndRedactUntouchedBranchPackages(pkgs []UntouchedBranchPackageJSON) []UntouchedBranchPackageJSON {
+	if len(pkgs) == 0 {
+		return nil
+	}
+	out := make([]UntouchedBranchPackageJSON, len(pkgs))
+	for i, p := range pkgs {
+		out[i] = UntouchedBranchPackageJSON{
+			Directory: prescreens.RedactSecretsInText(p.Directory),
+			Files:     prescreens.RedactStringSlice(p.Files),
+		}
+	}
+	return out
+}
+
+// ResolveEffectiveContextTokens resolves the context window token budget with
+// precedence: cli (--context-tokens) > env (STEWARDKIT_CONTEXT_TOKENS) >
+// config (workflow.context_window_tokens) > default (200000).
+func ResolveEffectiveContextTokens(cfg *config.Config, opts SweepOptions) (int, string, error) {
+	if opts.ContextTokens != nil {
+		if *opts.ContextTokens <= 0 {
+			return 0, "", &SweepPrepError{Msg: "--context-tokens must be a positive integer"}
+		}
+		return *opts.ContextTokens, "cli", nil
+	}
+	rawEnv := ""
+	if opts.Env != nil {
+		rawEnv = strings.TrimSpace(opts.Env["STEWARDKIT_CONTEXT_TOKENS"])
+	} else {
+		rawEnv = strings.TrimSpace(os.Getenv("STEWARDKIT_CONTEXT_TOKENS"))
+	}
+	if rawEnv != "" {
+		v, err := strconv.Atoi(rawEnv)
+		if err != nil || v <= 0 {
+			return 0, "", &SweepPrepError{Msg: fmt.Sprintf("invalid STEWARDKIT_CONTEXT_TOKENS=%q: must be a positive integer", prescreens.RedactSecretsInText(rawEnv))}
+		}
+		return v, "env", nil
+	}
+	if cfgTokens := cfg.EffectiveContextWindowTokens(); cfgTokens > 0 {
+		return cfgTokens, "config", nil
+	}
+	return DefaultContextWindowTokens, "default", nil
+}
+
+// ResolveMultiLaneThresholds derives lane byte and file trigger thresholds from
+// the effective context budget and an optional direct --max-bytes override.
+func ResolveMultiLaneThresholds(tokens int, maxBytesOverride *int) (int, int, error) {
+	var laneMaxBytes int
+	if maxBytesOverride != nil {
+		if *maxBytesOverride <= 0 {
+			return 0, 0, &SweepPrepError{Msg: "--max-bytes must be a positive integer"}
+		}
+		laneMaxBytes = *maxBytesOverride
+	} else {
+		laneMaxBytes = tokens / 2
+		if laneMaxBytes < MinMultiLaneMaxBytes {
+			laneMaxBytes = MinMultiLaneMaxBytes
+		}
+		if laneMaxBytes > MaxMultiLaneMaxBytes {
+			laneMaxBytes = MaxMultiLaneMaxBytes
+		}
+	}
+	laneFileTrigger := laneMaxBytes / 6_500
+	if laneFileTrigger < MinMultiLaneFileTrigger {
+		laneFileTrigger = MinMultiLaneFileTrigger
+	}
+	if laneFileTrigger > MaxMultiLaneFileTrigger {
+		laneFileTrigger = MaxMultiLaneFileTrigger
+	}
+	return laneMaxBytes, laneFileTrigger, nil
+}
+
+// countDiffBytesByFile linearly scans unified `diff --git ` headers and sums
+// raw byte length per destination path.
+func countDiffBytesByFile(diffText string) map[string]int {
+	out := make(map[string]int)
+	if diffText == "" {
+		return out
+	}
+	curFile := ""
+	rest := diffText
+	for len(rest) > 0 {
+		nl := strings.IndexByte(rest, '\n')
+		var line string
+		if nl < 0 {
+			line = rest
+			rest = ""
+		} else {
+			line = rest[:nl+1]
+			rest = rest[nl+1:]
+		}
+		if strings.HasPrefix(line, "diff --git ") {
+			fields := strings.Fields(line)
+			if len(fields) >= 4 {
+				bPath := strings.TrimPrefix(fields[len(fields)-1], "b/")
+				bPath = strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(bPath)), "./")
+				curFile = bPath
+			} else {
+				curFile = ""
+			}
+		}
+		if curFile != "" {
+			out[curFile] += len(line)
+		}
+	}
+	return out
+}
+
+func buildMultiLanePartition(
+	cfg *config.Config,
+	opts SweepOptions,
+	effectiveZeroChange bool,
+	diffText string,
+	diffBytes int,
+	reviewableFiles []ChangedFile,
+) (*MultiLanePartitionJSON, error) {
+	tokens, source, err := ResolveEffectiveContextTokens(cfg, opts)
+	if err != nil {
+		return nil, err
+	}
+	laneMaxBytes, laneFileTrigger, err := ResolveMultiLaneThresholds(tokens, opts.MaxBytes)
+	if err != nil {
+		return nil, err
+	}
+	enabled := cfg.EffectiveMultiLanePartition()
+	mp := &MultiLanePartitionJSON{
+		Enabled:             enabled,
+		Active:              false,
+		ContextTokens:       tokens,
+		ContextTokensSource: source,
+		LaneMaxBytes:        laneMaxBytes,
+		LaneFileTrigger:     laneFileTrigger,
+		Lanes:               []ReviewLaneJSON{},
+	}
+	if !enabled || effectiveZeroChange || len(reviewableFiles) == 0 {
+		return mp, nil
+	}
+
+	perFileBytes := countDiffBytesByFile(diffText)
+	type subBucket struct {
+		subsystem string
+		files     []string
+		bytes     int
+		oversized bool
+	}
+	bucketsByKey := make(map[string]*subBucket)
+	for _, cf := range reviewableFiles {
+		norm := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(cf.Path)), "./")
+		if norm == "" {
+			continue
+		}
+		sub := baselineSubsystemKey(norm)
+		b, ok := bucketsByKey[sub]
+		if !ok {
+			b = &subBucket{subsystem: sub}
+			bucketsByKey[sub] = b
+		}
+		fb := perFileBytes[norm]
+		b.files = append(b.files, norm)
+		b.bytes += fb
+		if fb > laneMaxBytes {
+			b.oversized = true
+		}
+	}
+	distinctSubsystems := len(bucketsByKey)
+	if !(diffBytes > laneMaxBytes || (len(reviewableFiles) > laneFileTrigger && distinctSubsystems >= 2)) {
+		return mp, nil
+	}
+
+	keys := make([]string, 0, len(bucketsByKey))
+	for k := range bucketsByKey {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	var lanes []ReviewLaneJSON
+	var cur *ReviewLaneJSON
+	flush := func() {
+		if cur != nil {
+			sort.Strings(cur.Subsystems)
+			sort.Strings(cur.Files)
+			cur.Index = len(lanes) + 1
+			lanes = append(lanes, *cur)
+			cur = nil
+		}
+	}
+	for _, k := range keys {
+		b := bucketsByKey[k]
+		sort.Strings(b.files)
+		if b.bytes > laneMaxBytes || b.oversized {
+			flush()
+			lanes = append(lanes, ReviewLaneJSON{
+				Index:      len(lanes) + 1,
+				Subsystems: []string{b.subsystem},
+				Files:      b.files,
+				DiffBytes:  b.bytes,
+				Oversized:  b.oversized,
+			})
+			continue
+		}
+		if cur != nil && cur.DiffBytes+b.bytes > laneMaxBytes {
+			flush()
+		}
+		if cur == nil {
+			cur = &ReviewLaneJSON{
+				Subsystems: []string{},
+				Files:      []string{},
+			}
+		}
+		cur.Subsystems = append(cur.Subsystems, b.subsystem)
+		cur.Files = append(cur.Files, b.files...)
+		cur.DiffBytes += b.bytes
+	}
+	flush()
+	if lanes == nil {
+		lanes = []ReviewLaneJSON{}
+	}
+	mp.Active = len(lanes) > 0
+	mp.Lanes = lanes
+	return mp, nil
+}
+
+func buildUntouchedBranchPackages(
+	reviewableFiles []ChangedFile,
+	effectiveZeroChange bool,
+	prevSHA *string,
+	incrementalDiffText string,
+	cfg *config.Config,
+	nonConvActive bool,
+	nonConvFiles map[string]bool,
+	caseInsensitive bool,
+) []UntouchedBranchPackageJSON {
+	if effectiveZeroChange || len(reviewableFiles) == 0 {
+		return nil
+	}
+	triggerByPrev := prevSHA != nil && strings.TrimSpace(*prevSHA) != ""
+	triggerByNC := nonConvActive && cfg.EffectiveNonConvergenceMode() != "off"
+	if !triggerByPrev && !triggerByNC {
+		return nil
+	}
+	dirFiles := make(map[string][]string)
+	for _, cf := range reviewableFiles {
+		norm := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(cf.Path)), "./")
+		if norm == "" {
+			continue
+		}
+		dir := filepath.ToSlash(filepath.Dir(norm))
+		if dir == "" {
+			dir = "."
+		}
+		dirFiles[dir] = append(dirFiles[dir], norm)
+	}
+	if len(dirFiles) < 2 {
+		return nil
+	}
+
+	touchedDirs := make(map[string]bool)
+	markDir := func(p string) {
+		norm := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(p)), "./")
+		if norm == "" {
+			return
+		}
+		dir := filepath.ToSlash(filepath.Dir(norm))
+		if dir == "" {
+			dir = "."
+		}
+		if caseInsensitive {
+			dir = strings.ToLower(dir)
+		}
+		touchedDirs[dir] = true
+	}
+
+	if triggerByPrev {
+		for p := range countDiffBytesByFile(incrementalDiffText) {
+			markDir(p)
+		}
+	} else {
+		for p := range nonConvFiles {
+			markDir(p)
+		}
+	}
+
+	dirs := make([]string, 0, len(dirFiles))
+	for d := range dirFiles {
+		key := d
+		if caseInsensitive {
+			key = strings.ToLower(key)
+		}
+		if touchedDirs[key] {
+			continue
+		}
+		dirs = append(dirs, d)
+	}
+	if len(dirs) == 0 {
+		return nil
+	}
+	sort.Strings(dirs)
+	out := make([]UntouchedBranchPackageJSON, 0, len(dirs))
+	for _, d := range dirs {
+		files := dirFiles[d]
+		sort.Strings(files)
+		out = append(out, UntouchedBranchPackageJSON{
+			Directory: d,
+			Files:     files,
+		})
+	}
+	return out
 }
 
 func resolveArchitectSpecForSweep(
@@ -3297,7 +3666,6 @@ func resolveArchitectSpecForSweep(
 		}
 		redacted := sanitizeArchSpecMultiline(rawContent)
 		specSHA := sha256HexString(redacted)
-		bounded, truncated := truncateUTF8Bytes(redacted, maxArchitectSpecInlineBytes)
 		return &ArchitectSpecSummary{
 			Present:              true,
 			Source:               "flag",
@@ -3307,8 +3675,8 @@ func resolveArchitectSpecForSweep(
 			OwnerCheckinRequired: false,
 			OwnerCheckinReasons:  []string{},
 			Revisions:            []sweepreceipt.SpecRevisionEntry{},
-			Truncated:            truncated,
-			Content:              bounded,
+			Truncated:            false,
+			Content:              redacted,
 		}, nil
 	}
 	if mode == config.ModeExcluded || branch == "" || branch == "HEAD" {
@@ -3326,7 +3694,6 @@ func resolveArchitectSpecForSweep(
 	}
 	meta := showRes.Metadata.RedactedCopy()
 	redacted := sanitizeArchSpecMultiline(showRes.Content)
-	bounded, truncated := truncateUTF8Bytes(redacted, maxArchitectSpecInlineBytes)
 	summary := &ArchitectSpecSummary{
 		Present:              true,
 		Source:               "branch-store",
@@ -3339,8 +3706,8 @@ func resolveArchitectSpecForSweep(
 		OwnerCheckinReasons:  meta.OwnerCheckinReasons,
 		ProposedPaths:        meta.ProposedPaths,
 		Revisions:            meta.Revisions,
-		Truncated:            truncated,
-		Content:              bounded,
+		Truncated:            false,
+		Content:              redacted,
 	}
 	rc := summary.RedactedCopy()
 	return &rc, nil
@@ -3639,10 +4006,42 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 		return nil, err
 	}
 
+	multiLanePartition, err := buildMultiLanePartition(cfg, opts, effectiveZeroChange, diffs.diffText, diffBytes, diffs.reviewableFiles)
+	if err != nil {
+		return nil, err
+	}
+	nonConvActive := false
+	var nonConvDetails []string
+	for _, chk := range audit.checkList {
+		if chk.Name == "non_convergence" && chk.Status != checks.StatusPass {
+			nonConvActive = true
+			nonConvDetails = append(nonConvDetails, chk.Detail)
+		}
+	}
+	nonConvFiles := make(map[string]bool)
+	if nonConvActive {
+		joined := strings.ToLower(strings.Join(nonConvDetails, " "))
+		for _, cf := range diffs.reviewableFiles {
+			if strings.Contains(joined, strings.ToLower(cf.Path)) {
+				nonConvFiles[cf.Path] = true
+			}
+		}
+	}
+	untouchedBranchPkgs := buildUntouchedBranchPackages(
+		diffs.reviewableFiles,
+		effectiveZeroChange,
+		gitState.resolvedPrevSHA,
+		redactedIncText,
+		cfg,
+		nonConvActive,
+		nonConvFiles,
+		caseInsensitive,
+	)
+
 	freezeActive := false
 	freezePath := ""
 	var freezeOpts sweepreceipt.FreezeOptions
-	if opts.Freeze && audit.ok && !pauseRequired {
+	if opts.Freeze && audit.ok && !pauseRequired && !effectiveZeroChange {
 		freezeOpts = sweepreceipt.FreezeOptions{
 			BaseRef: effectiveBase,
 			Reason:  "sweep-prep --freeze",
@@ -3724,6 +4123,8 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 		SimplifyReport:           simp.report,
 		ArchitectSpec:            archSpec,
 		ConfigWarnings:           cfg.ConfigWarnings,
+		MultiLanePartition:       multiLanePartition,
+		UntouchedBranchPackages:  untouchedBranchPkgs,
 	}, true)
 
 	var bundlePath *string
@@ -3796,6 +4197,8 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 		OwnerCheckinRequired:     false,
 		SimplifyReport:           simp.report,
 		ArchitectSpec:            archSpec,
+		MultiLanePartition:       multiLanePartition,
+		UntouchedBranchPackages:  untouchedBranchPkgs,
 	}, nil
 }
 

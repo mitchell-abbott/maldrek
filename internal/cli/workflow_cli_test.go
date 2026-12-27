@@ -793,3 +793,220 @@ func TestWorkflowCLI(t *testing.T) {
 		}
 	})
 }
+
+func TestWorkflowPlanBaseRetargetCLI(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	home := filepath.Join(tmp, "home")
+	repo := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initWorkflowGitRepo(t, repo, "main")
+	commitWorkflowFile(t, repo, "base.txt", "base\n", "base commit")
+	// Create a second valid base branch.
+	if out, err := exec.Command("git", "-C", repo, "branch", "release/next").CombinedOutput(); err != nil {
+		t.Fatalf("create release/next: %v\n%s", err, string(out))
+	}
+	if out, err := exec.Command("git", "-C", repo, "switch", "-c", "feat/retarget").CombinedOutput(); err != nil {
+		t.Fatalf("switch feat/retarget: %v\n%s", err, string(out))
+	}
+	commitWorkflowFile(t, repo, "feat.txt", "feat\n", "feat commit")
+
+	code, out, errOut := runCLIForWorkflowTest(t, "workflow", "init", repo, "--home", home, "--mode", "detailed", "--base", "main", "--json")
+	if code != 0 {
+		t.Fatalf("workflow init failed (%d): out=%s err=%s", code, out, errOut)
+	}
+	// Retarget --base without repeating --mode.
+	code, out, errOut = runCLIForWorkflowTest(t, "workflow", "plan", repo, "--home", home, "--base", "release/next", "--json")
+	if code != 0 {
+		t.Fatalf("workflow plan --base failed (%d): out=%s err=%s", code, out, errOut)
+	}
+	var res sweepreceipt.WorkflowMutationResult
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, out)
+	}
+	if !res.OK || res.State == nil || res.State.BaseRef != "release/next" {
+		t.Fatalf("expected base_ref=release/next, got %+v", res)
+	}
+	// Missing both --mode and --base fails with usage error.
+	code, out, _ = runCLIForWorkflowTest(t, "workflow", "plan", repo, "--home", home, "--json")
+	if code != 2 || !strings.Contains(out, "--mode is required") {
+		t.Fatalf("expected exit 2 for missing --mode and --base, got code=%d out=%s", code, out)
+	}
+}
+
+func TestSweepVerifyOmittedBaseRefRejectsLockedMismatchCLI(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tmp := t.TempDir()
+	home := filepath.Join(tmp, "home")
+	repo := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initWorkflowGitRepo(t, repo, "main")
+	f := false
+	zero := 0.0
+	if _, err := installer.InitRepo(ctx, repo, installer.InitOptions{
+		Profile:               workflowTestStrPtr("standard"),
+		OrchestrationMode:     workflowTestStrPtr("single-agent"),
+		RequireTestsDocParity: &f,
+		MinFreeDiskGB:         &zero,
+		SecurityAudit:         &f,
+		PerformanceAudit:      &f,
+		ScaffoldDocs:          true,
+	}); err != nil {
+		t.Fatalf("InitRepo: %v", err)
+	}
+	for _, args := range [][]string{
+		{"-C", repo, "add", "-A"},
+		{"-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "chore: init stewardkit"},
+		{"-C", repo, "branch", "release/next"},
+		{"-C", repo, "switch", "-c", "feat/base-lock-verify"},
+	} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+	commitWorkflowFile(t, repo, "app.go", "package main\nfunc App() {}\n", "feat: add app")
+
+	// Lock workflow to release/next and advance to S6.
+	code, out, errOut := runCLIForWorkflowTest(t, "workflow", "init", repo, "--home", home, "--mode", "detailed", "--base", "release/next", "--json")
+	if code != 0 {
+		t.Fatalf("workflow init failed (%d): out=%s err=%s", code, out, errOut)
+	}
+	code, out, errOut = runCLIForWorkflowTest(t, "workflow", "confirm", repo, "--home", home, "--owner-approved", "--json")
+	if code != 0 {
+		t.Fatalf("workflow confirm failed (%d): out=%s err=%s", code, out, errOut)
+	}
+	for _, phase := range []string{"S3", "S4", "S6"} {
+		code, out, errOut = runCLIForWorkflowTest(t, "workflow", "advance", repo, "--home", home, "--to", phase, "--json")
+		if code != 0 {
+			t.Fatalf("advance %s failed (%d): out=%s err=%s", phase, code, out, errOut)
+		}
+	}
+	// Enter S7 via sweep-prep --freeze against locked base `release/next`, then unfreeze.
+	code, out, errOut = runCLIForWorkflowTest(t, "sweep-prep", repo, "--home", home, "--base", "release/next", "--freeze", "--no-skills", "--json")
+	if code != 0 {
+		t.Fatalf("sweep-prep --freeze failed (%d): out=%s err=%s", code, out, errOut)
+	}
+	code, _, errOut = runCLIForWorkflowTest(t, "sweep-prep", repo, "--home", home, "--unfreeze", "--json")
+	if code != 0 {
+		t.Fatalf("sweep-prep --unfreeze failed (%d): err=%s", code, errOut)
+	}
+
+	// Prepare and stamp a clean receipt against default base `main`.
+	code, out, errOut = runCLIForWorkflowTest(t, "sweep-prep", repo, "--home", home, "--base", "main", "--no-skills", "--json")
+	if code != 0 {
+		t.Fatalf("sweep-prep failed (%d): out=%s err=%s", code, out, errOut)
+	}
+	var sp struct {
+		RequiredReviewPasses []string `json:"required_review_passes"`
+	}
+	if err := json.Unmarshal([]byte(out), &sp); err != nil {
+		t.Fatalf("decode sweep-prep JSON: %v\n%s", err, out)
+	}
+	for _, pass := range sp.RequiredReviewPasses {
+		code, out, errOut = runCLIForWorkflowTest(t, "sweep-stamp", repo, "--home", home, "--base", "main", "--pass", pass, "--findings", "0", "--json")
+		if code != 0 {
+			t.Fatalf("sweep-stamp %s failed (%d): out=%s err=%s", pass, code, out, errOut)
+		}
+	}
+
+	// Run sweep-verify with OMITTED --base (resolving to default `main`) -> must fail closed on mismatch vs locked `release/next`.
+	code, out, errOut = runCLIForWorkflowTest(t, "sweep-verify", repo, "--home", home, "--json")
+	if code == 0 || !strings.Contains(out, "does not match locked workflow base ref") {
+		t.Fatalf("expected sweep-verify with omitted --base to fail closed on base mismatch, got code=%d out=%s err=%s", code, out, errOut)
+	}
+}
+
+func TestSweepPrepZeroChangeSkipsFreezeAndSyncErrorReleasesFreezeCLI(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tmp := t.TempDir()
+	home := filepath.Join(tmp, "home")
+	repo := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initWorkflowGitRepo(t, repo, "main")
+	f := false
+	zero := 0.0
+	if _, err := installer.InitRepo(ctx, repo, installer.InitOptions{
+		Profile:               workflowTestStrPtr("standard"),
+		OrchestrationMode:     workflowTestStrPtr("single-agent"),
+		RequireTestsDocParity: &f,
+		MinFreeDiskGB:         &zero,
+		SecurityAudit:         &f,
+		PerformanceAudit:      &f,
+		ScaffoldDocs:          true,
+	}); err != nil {
+		t.Fatalf("InitRepo: %v", err)
+	}
+	for _, args := range [][]string{
+		{"-C", repo, "add", "-A"},
+		{"-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "chore: init stewardkit"},
+		{"-C", repo, "switch", "-c", "feat/zero-change-freeze"},
+	} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+
+	// Lock workflow at S6 with zero non-exempt changes on branch.
+	code, out, errOut := runCLIForWorkflowTest(t, "workflow", "init", repo, "--home", home, "--mode", "detailed", "--base", "main", "--json")
+	if code != 0 {
+		t.Fatalf("workflow init failed (%d): out=%s err=%s", code, out, errOut)
+	}
+	code, out, errOut = runCLIForWorkflowTest(t, "workflow", "confirm", repo, "--home", home, "--owner-approved", "--json")
+	if code != 0 {
+		t.Fatalf("workflow confirm failed (%d): out=%s err=%s", code, out, errOut)
+	}
+	for _, phase := range []string{"S3", "S4", "S6"} {
+		code, out, errOut = runCLIForWorkflowTest(t, "workflow", "advance", repo, "--home", home, "--to", phase, "--json")
+		if code != 0 {
+			t.Fatalf("advance %s failed (%d): out=%s err=%s", phase, code, out, errOut)
+		}
+	}
+
+	// 1. Zero-change sweep-prep --freeze skips freeze and leaves phase at S6.
+	code, out, errOut = runCLIForWorkflowTest(t, "sweep-prep", repo, "--home", home, "--base", "main", "--freeze", "--no-skills", "--json")
+	if code != 0 {
+		t.Fatalf("zero-change sweep-prep --freeze failed (%d): out=%s err=%s", code, out, errOut)
+	}
+	var zc struct {
+		ZeroChangeExit bool `json:"zero_change_exit"`
+		FreezeActive   bool `json:"freeze_active"`
+	}
+	if err := json.Unmarshal([]byte(out), &zc); err != nil {
+		t.Fatalf("decode zero-change JSON: %v\n%s", err, out)
+	}
+	if !zc.ZeroChangeExit || zc.FreezeActive {
+		t.Fatalf("expected zero_change_exit=true and freeze_active=false, got %+v", zc)
+	}
+	st, err := sweepreceipt.ReadBranchWorkflow(ctx, repo, sweepreceipt.WorkflowOptions{HomeDir: home, BaseRef: "main"}, false)
+	if err != nil || st.State == nil || st.State.Phase != sweepreceipt.WorkflowPhaseS6 {
+		t.Fatalf("expected workflow to remain in S6 on ZeroChangeExit, got err=%v st=%+v", err, st)
+	}
+
+	// 2. Non-zero change + workflow sync error (corrupt workflow JSON after sweep-prep acquires freeze)
+	// fails closed AND releases the acquired freeze lockfile.
+	commitWorkflowFile(t, repo, "app.go", "package main\nfunc App() {}\n", "feat: add app")
+	wfPath := st.WorkflowPath
+	if err := os.WriteFile(wfPath, []byte("{corrupt-json"), 0o600); err != nil {
+		t.Fatalf("corrupt workflow file: %v", err)
+	}
+	code, out, errOut = runCLIForWorkflowTest(t, "sweep-prep", repo, "--home", home, "--base", "main", "--freeze", "--no-skills", "--json")
+	if code == 0 || !strings.Contains(out, `"ok": false`) {
+		t.Fatalf("expected sweep-prep --freeze to fail closed on corrupt workflow state, got code=%d out=%s err=%s", code, out, errOut)
+	}
+	// Verify freeze lockfile was released.
+	fs, err := sweepreceipt.ReadFreezeState(ctx, repo, sweepreceipt.FreezeOptions{HomeDir: home})
+	if err != nil {
+		t.Fatalf("ReadFreezeState: %v", err)
+	}
+	if fs.Active {
+		t.Fatalf("expected freeze lockfile to be released after workflow sync error, got %+v", fs)
+	}
+}

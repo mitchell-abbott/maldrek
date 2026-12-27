@@ -4588,8 +4588,8 @@ func TestConfigMatrixHygieneAllowAgentAllowOnce(t *testing.T) {
 		len(config.LocalAllowedSpecialistsKeys) +
 		len(config.LocalAllowedSimplifyKeys) +
 		len(config.LocalAllowedBarKeys)
-	if localCount != 45 {
-		t.Errorf("local allowlist key count = %d, want 45", localCount)
+	if localCount != 47 {
+		t.Errorf("local allowlist key count = %d, want 47", localCount)
 	}
 	if !config.LocalAllowedHygieneKeys["allow_agent_allow_once"] {
 		t.Errorf("LocalAllowedHygieneKeys missing allow_agent_allow_once")
@@ -4603,8 +4603,8 @@ func TestConfigMatrixHygieneAllowAgentAllowOnce(t *testing.T) {
 		len(config.UserAllowedSpecialistsKeys) +
 		len(config.UserAllowedSimplifyKeys) +
 		len(config.UserAllowedProjectlessKeys)
-	if userLeafCount != 55 {
-		t.Errorf("user allowlist leaf key count = %d, want 55", userLeafCount)
+	if userLeafCount != 57 {
+		t.Errorf("user allowlist leaf key count = %d, want 57", userLeafCount)
 	}
 
 	// 2. Verify profile-aware defaults (OD-3) across light, standard, strict via CLI config --json.
@@ -4896,10 +4896,10 @@ func TestConfigSovereigntyStrictProfileRelaxationContract(t *testing.T) {
 		"- `New internal/ packages:` None",
 		"",
 		"## Interface & Invariant Contracts",
-		"- Relaxable config gate.",
+		"- Relaxable config gate `workflow.state_machine`.",
 		"",
 		"## Statechart & Failure Modes",
-		"- Stateless — N/A.",
+		"- Stateless — N/A; fails closed when gate config is invalid.",
 		"",
 		"## Sibling-Sink Inventory",
 		"- `src/app.py`.",
@@ -4910,7 +4910,7 @@ func TestConfigSovereigntyStrictProfileRelaxationContract(t *testing.T) {
 		"- **Open Decisions / Unvetted Dependencies:** None",
 		"",
 		"## Work Slices & Test Matrix",
-		"- Slice 1: unit test.",
+		"- Slice 1: unit test `go test ./...`.",
 		"",
 	}, "\n")
 
@@ -6171,6 +6171,40 @@ func TestConfigSovereigntyStrictProfileRelaxationContract(t *testing.T) {
 					t.Errorf("release_audit_mode=off ReleaseAuditRequired=true, want false")
 				}
 			}
+		}
+	})
+
+	t.Run("workflow_multi_lane_and_context_window_tokens", func(t *testing.T) {
+		t.Parallel()
+		home, _, _ := newHomeEnv("multi-lane-sovereignty")
+		rDir := initStrictRepo(t, "multi-lane-sovereignty", "feat/multi-lane-sovereignty", strictCfg(t, func(c *config.Config) {
+			c.Workflow.MultiLanePartition = false
+			c.Workflow.ContextWindowTokens = 64000
+			c.Specialists.ArchitectHandoff = "off"
+			c.RequireSpecialistSkills = false
+		}))
+		writeFixtureFile(t, rDir, "pkgA/a.go", "package pkga\n"+strings.Repeat("// line\n", 40))
+		writeFixtureFile(t, rDir, "pkgB/b.go", "package pkgb\n"+strings.Repeat("// line\n", 40))
+		runGitFixture(t, rDir, "add", "-A")
+		runGitFixture(t, rDir, "commit", "-m", "feat: add two packages")
+
+		rep, err := sweepprep.PrepareSweep(ctx, rDir, sweepprep.SweepOptions{
+			BaseRef:       sweepprep.String("main"),
+			IncludeSkills: sweepprep.Bool(false),
+			HomeDir:       home,
+			DiskUsageFn:   cmAmpleDisk,
+		})
+		if err != nil {
+			t.Fatalf("PrepareSweep(multi_lane_partition=false): %v", err)
+		}
+		if rep.MultiLanePartition == nil {
+			t.Fatalf("expected non-nil MultiLanePartition")
+		}
+		if rep.MultiLanePartition.Enabled || rep.MultiLanePartition.Active {
+			t.Errorf("multi_lane_partition=false should disable partitioning, got %+v", rep.MultiLanePartition)
+		}
+		if rep.MultiLanePartition.ContextTokens != 64000 || rep.MultiLanePartition.ContextTokensSource != "config" {
+			t.Errorf("expected context_tokens=64000 (config), got %+v", rep.MultiLanePartition)
 		}
 	})
 }

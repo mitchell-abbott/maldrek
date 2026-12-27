@@ -352,7 +352,15 @@ func TestValidateArchitectSpec(t *testing.T) {
 				"- `internal/brandnewpkg/engine.go`",
 				"- **New internal/ packages:** `internal/brandnewpkg`",
 			}, "\n"),
-			"- **Open Decisions / Unvetted Dependencies:** Consider adding github.com/example/dep\n",
+			strings.Join([]string{
+				"- `docs/intent.md`:",
+				"  - **Before:** old text",
+				"  - **After:** new text",
+				"- `bar.blocked_new_globs`: `internal/mylexer/lex.go`",
+				"- `bar.ratchet_no_growth_globs`: `internal/hooks/guard.go`",
+				"- **Open Decisions / Unvetted Dependencies:** Consider adding github.com/example/dep",
+				"",
+			}, "\n"),
 		)
 		res, err := ValidateArchitectSpec(repoRoot, cfg, md, ValidateSpecOptions{
 			ModelTier: minTier,
@@ -1158,7 +1166,17 @@ func TestArchitectSpecRound2Regressions(t *testing.T) {
 				"- `internal/linkpkg/x.go`",
 				"- New internal/ packages: None",
 			}, "\n"),
-			"",
+			strings.Join([]string{
+				"- `docs/decisions/adr-001.md`:",
+				"  - **Before:** old adr",
+				"  - **After:** new adr",
+				"- `secretdir`:",
+				"  - **Before:** old secret",
+				"  - **After:** new secret",
+				"- `bar.blocked_new_globs`: `internal/mylexer`",
+				"- **Open Decisions / Unvetted Dependencies:** None",
+				"",
+			}, "\n"),
 		)
 		res, err := ValidateArchitectSpec(repoRoot, cfg, md, ValidateSpecOptions{ModelTier: minTier, Effort: minEffort})
 		if err != nil || !res.OK {
@@ -1922,7 +1940,11 @@ func TestArchitectSpecRound2Regressions(t *testing.T) {
 					t.Fatalf("DefaultConfigForProfile: %v", err)
 				}
 				cfg.Bar.BlockedNewGlobs = tc.blockedNew
-				md := validArchitectSpecMarkdown("- Edit `"+tc.dirPath+"`\n- New packages / subsystems: None\n", "")
+				hbBody := "- Gate E: PASS\n- **Open Decisions / Unvetted Dependencies:** None\n"
+				if tc.wantCheckin {
+					hbBody = "- `bar.blocked_new_globs`: `" + strings.TrimSuffix(tc.dirPath, "/") + "`\n- **Open Decisions / Unvetted Dependencies:** None\n"
+				}
+				md := validArchitectSpecMarkdown("- Edit `"+tc.dirPath+"`\n- New packages / subsystems: None\n", hbBody)
 				res, err := ValidateArchitectSpec(repoRoot, cfg, md, ValidateSpecOptions{ModelTier: minTier, Effort: minEffort})
 				if err != nil || !res.OK {
 					t.Fatalf("ValidateArchitectSpec failed: res=%+v err=%v", res, err)
@@ -2002,9 +2024,9 @@ func TestArchitectSpecRound2Regressions(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
 				md := "## Component & File Map\n- Edit `internal/mdutil/mdutil.go`\n- New packages / subsystems: None\n\n" +
-					"## Interface & Invariant Contracts\n- Stable.\n\n" +
-					"## Statechart & Failure Modes\n- Stateless — N/A.\n\n" +
-					"## Sibling-Sink Inventory\n- Single file.\n\n" +
+					"## Interface & Invariant Contracts\n- Stable `mdutil.ParseGFM` contract.\n\n" +
+					"## Statechart & Failure Modes\n- Stateless — N/A; fails closed on invalid input.\n\n" +
+					"## Sibling-Sink Inventory\n- None (single file `internal/mdutil/mdutil.go`).\n\n" +
 					"## Hard-Blocker & Trust-Boundary Check\n- All Hard Blockers pass.\n" +
 					tc.hbExtra + "\n" +
 					"## Work Slices & Test Matrix\n- Run `go test ./...`.\n"
@@ -2110,4 +2132,92 @@ func TestReadBranchSpecMetaPureFS(t *testing.T) {
 	if err != nil || !found || meta == nil || meta.Revision != 1 {
 		t.Fatalf("ReadBranchSpecMeta = (%+v, %v, %v), want Revision=1", meta, found, err)
 	}
+}
+
+func TestSpecComprehensivenessGates(t *testing.T) {
+	t.Parallel()
+	repoRoot, _, _ := makeSpecTestRepo(t)
+	minTier, minEffort := skills.DomainMinFloor("architect")
+
+	t.Run("placeholders_rejected_outside_code_allowed_inside_code", func(t *testing.T) {
+		t.Parallel()
+		for _, tok := range []string{"TBD", "TODO", "FIXME", "XXX", "<fill in>", "<placeholder>", "[TBD]", "[TODO]"} {
+			errs := scanSpecPlaceholders("Interface & Invariant Contracts", "Line with "+tok+" here.")
+			if len(errs) == 0 {
+				t.Errorf("expected placeholder error for %q", tok)
+			}
+		}
+		allowed := "Inline `TODO` and `TBD` are OK.\n```go\n// FIXME: example\n// TODO: inside fence\n```\n"
+		if errs := scanSpecPlaceholders("Interface & Invariant Contracts", allowed); len(errs) != 0 {
+			t.Errorf("expected no errors for placeholders inside code, got %v", errs)
+		}
+	})
+
+	t.Run("section_anchors_reject_stubs", func(t *testing.T) {
+		t.Parallel()
+		bodies := map[string]string{
+			CanonicalArchitectSpecSections[0]: "No inline paths here.",
+			CanonicalArchitectSpecSections[1]: "Just plain prose without any anchor.",
+			CanonicalArchitectSpecSections[2]: "Stateless",
+			CanonicalArchitectSpecSections[3]: "No siblings.",
+			CanonicalArchitectSpecSections[5]: "Will write tests later.",
+		}
+		errs := validateSpecSectionAnchors(bodies, nil)
+		if len(errs) != 5 {
+			t.Fatalf("expected 5 anchor errors, got %d: %v", len(errs), errs)
+		}
+	})
+
+	t.Run("protected_and_policy_globs_require_explicitness_and_skip_when_empty", func(t *testing.T) {
+		t.Parallel()
+		cfg, err := config.DefaultConfigForProfile("strict")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Empty policy lists skip cleanly.
+		cfg.Bar.ProtectedFiles = nil
+		cfg.Bar.BlockedNewGlobs = nil
+		cfg.Bar.RatchetNoGrowthGlobs = nil
+		res, err := ValidateArchitectSpec(repoRoot, cfg, validArchitectSpecMarkdown("", ""), ValidateSpecOptions{ModelTier: minTier, Effort: minEffort})
+		if err != nil || !res.OK {
+			t.Fatalf("expected OK with empty policy lists, got ok=%v errs=%v err=%v", res.OK, res.Errors, err)
+		}
+
+		// Non-empty protected/ratchet/blocked missing explicit wording must fail.
+		cfg.Bar.ProtectedFiles = []string{"docs/intent.md"}
+		cfg.Bar.BlockedNewGlobs = []string{"internal/mylexer/**"}
+		cfg.Bar.RatchetNoGrowthGlobs = []string{"internal/hooks/guard.go"}
+		mdMissing := validArchitectSpecMarkdown(
+			"- `docs/intent.md`\n- `internal/mylexer/lex.go`\n- `internal/hooks/guard.go`\n- New packages / subsystems: None\n",
+			"- Gate E: PASS\n- **Open Decisions / Unvetted Dependencies:** None\n",
+		)
+		res, err = ValidateArchitectSpec(repoRoot, cfg, mdMissing, ValidateSpecOptions{ModelTier: minTier, Effort: minEffort})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.OK || len(res.Errors) < 3 {
+			t.Fatalf("expected >= 3 explicitness errors, got ok=%v errs=%v", res.OK, res.Errors)
+		}
+
+		// Fenced diff covering protected path + explicit keys/paths passes.
+		mdDiff := validArchitectSpecMarkdown(
+			"- `docs/intent.md`\n- `internal/mylexer/lex.go`\n- `internal/hooks/guard.go`\n- New packages / subsystems: None\n",
+			strings.Join([]string{
+				"```diff",
+				"--- a/docs/intent.md",
+				"+++ b/docs/intent.md",
+				"-old",
+				"+new",
+				"```",
+				"- `bar.blocked_new_globs`: `internal/mylexer/lex.go`",
+				"- `bar.ratchet_no_growth_globs`: `internal/hooks/guard.go`",
+				"- **Open Decisions / Unvetted Dependencies:** None",
+				"",
+			}, "\n"),
+		)
+		res, err = ValidateArchitectSpec(repoRoot, cfg, mdDiff, ValidateSpecOptions{ModelTier: minTier, Effort: minEffort})
+		if err != nil || !res.OK {
+			t.Fatalf("expected OK with fenced diff and explicit policy globs, got ok=%v errs=%v err=%v", res.OK, res.Errors, err)
+		}
+	})
 }

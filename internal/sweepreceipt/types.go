@@ -7,7 +7,6 @@ package sweepreceipt
 import (
 	"fmt"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/mitchell-abbott/stewardkit/internal/config"
@@ -493,22 +492,6 @@ func ComputeRequiredReviewPassesForWorkflow(zeroChangeExit, securityReq, perfReq
 		passes = append(passes, PassTriage)
 	}
 	return passes
-}
-
-// ComputeRequiredReviewPasses returns the deterministic ordered slice of review
-// and triage passes required for a sweep bundle. Kept temporarily as a thin
-// compatibility wrapper over ComputeRequiredReviewPassesForWorkflow until
-// Slice 3 migrates internal/sweepprep callers to cfg.Workflow.IndependentTriage.
-func ComputeRequiredReviewPasses(zeroChangeExit, securityReq, perfReq, simplifyReq, verifierReq, releaseReq bool, profile string) []string {
-	return ComputeRequiredReviewPassesForWorkflow(
-		zeroChangeExit,
-		securityReq,
-		perfReq,
-		simplifyReq,
-		verifierReq,
-		releaseReq,
-		strings.ToLower(strings.TrimSpace(profile)) != "light",
-	)
 }
 
 // ObservedSpawnEntry records a single permitted subagent or swarm worker spawn

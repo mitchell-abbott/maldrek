@@ -41,7 +41,7 @@ func isStewardkitWorkflowTamper(parsed parsedStewardkitCmd) (bool, string) {
 		return false, ""
 	}
 	if strings.EqualFold(parsed.positionals[0], "workflow") && strings.EqualFold(parsed.positionals[1], "reset") {
-		return true, "resetting branch workflow state via 'stewardkit workflow reset' is forbidden for agent sessions (owner-terminal-only under OD-2 anti-tamper policy)"
+		return true, "resetting branch workflow state via 'stewardkit workflow reset' is forbidden for agent sessions (owner-terminal-only policy)"
 	}
 	return false, ""
 }
@@ -91,7 +91,7 @@ func checkStewardkitInitAntiTamper(
 				mode,
 				event,
 				"git_hook_bypass",
-				"cannot resolve target repository root before 'stewardkit init'; failing closed under OD-2 anti-tamper policy",
+				"cannot resolve target repository root before 'stewardkit init'; failing closed under config anti-tamper policy",
 			)
 		}
 		cand := filepath.Join(targetRoot, config.ConfigFilename)
@@ -100,14 +100,14 @@ func checkStewardkitInitAntiTamper(
 				mode,
 				event,
 				"git_hook_bypass",
-				fmt.Sprintf("re-initializing existing %q via 'stewardkit init' is forbidden for agent sessions (OD-2 anti-tamper policy; use additive 'stewardkit sync --backfill-config' or read-only '--detect'/'--dry-run')", prescreens.RedactSecretsInText(config.ConfigFilename)),
+				fmt.Sprintf("re-initializing existing %q via 'stewardkit init' is forbidden for agent sessions (owner-terminal-only policy; use additive 'stewardkit sync --backfill-config' or read-only '--detect'/'--dry-run')", prescreens.RedactSecretsInText(config.ConfigFilename)),
 			)
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return denyGuardDecision(
 				mode,
 				event,
 				"git_hook_bypass",
-				fmt.Sprintf("cannot verify absence of %q before 'stewardkit init' (%s); failing closed under OD-2 anti-tamper policy", prescreens.RedactSecretsInText(config.ConfigFilename), prescreens.RedactSecretsInText(err.Error())),
+				fmt.Sprintf("cannot verify absence of %q before 'stewardkit init' (%s); failing closed under config anti-tamper policy", prescreens.RedactSecretsInText(config.ConfigFilename), prescreens.RedactSecretsInText(err.Error())),
 			)
 		}
 	}
@@ -556,7 +556,7 @@ func evaluateWorkflowStateWithLoaded(
 	if !found {
 		return blockOrWarn(
 			sweepreceipt.ErrCodeWorkflowPlanMissing,
-			fmt.Sprintf("no branch workflow state found for %q (Defense #11); run 'stewardkit workflow init --mode detailed|discovery' first", safeBranch),
+			fmt.Sprintf("no branch workflow state found for %q; run 'stewardkit workflow init --mode detailed|discovery' first", safeBranch),
 		)
 	}
 
@@ -564,7 +564,7 @@ func evaluateWorkflowStateWithLoaded(
 	if state.PlanMode == sweepreceipt.PlanModeDiscovery && (isCodingAction || isCommitAction) {
 		return blockOrWarn(
 			sweepreceipt.ErrCodeWorkflowDiscoveryMode,
-			fmt.Sprintf("branch %q is in plan_mode=discovery (Defense #3); promote via 'stewardkit workflow plan --mode detailed' before editing or committing code", safeBranch),
+			fmt.Sprintf("branch %q is in plan_mode=discovery; promote via 'stewardkit workflow plan --mode detailed' before editing or committing code", safeBranch),
 		)
 	}
 
@@ -588,7 +588,7 @@ func evaluateWorkflowStateWithLoaded(
 	if state.Phase == sweepreceipt.WorkflowPhaseS2 || state.Phase == sweepreceipt.WorkflowPhaseS9 {
 		return blockOrWarn(
 			sweepreceipt.ErrCodeWorkflowTransitionDenied,
-			fmt.Sprintf("branch %q is in %s (Defense #7); repo code edits, coding spawns, and mutating git commits are forbidden until advancing out of %s", safeBranch, state.Phase, state.Phase),
+			fmt.Sprintf("branch %q is in %s; repo code edits, coding spawns, and mutating git commits are forbidden until advancing out of %s", safeBranch, state.Phase, state.Phase),
 		)
 	}
 
@@ -597,7 +597,7 @@ func evaluateWorkflowStateWithLoaded(
 		if isCodingAction || isCommitAction {
 			return blockOrWarn(
 				sweepreceipt.ErrCodeWorkflowImplLocked,
-				fmt.Sprintf("branch %q is in %s with implementation locked (Defense #8); complete %s and advance to S4 before coding", safeBranch, state.Phase, state.Phase),
+				fmt.Sprintf("branch %q is in %s with implementation locked; complete %s and advance to S4 before coding", safeBranch, state.Phase, state.Phase),
 			)
 		}
 	}
@@ -623,7 +623,7 @@ func evaluateWorkflowStateWithLoaded(
 	if state.ImplementationLocked && isCodingAction {
 		return blockOrWarn(
 			sweepreceipt.ErrCodeWorkflowImplLocked,
-			fmt.Sprintf("branch %q has implementation_locked=true in phase %s (Defense #8); unlock via S3 or S7A -> (S7B) -> S4", safeBranch, state.Phase),
+			fmt.Sprintf("branch %q has implementation_locked=true in phase %s; unlock via S3 or S7A -> (S7B) -> S4", safeBranch, state.Phase),
 		)
 	}
 
@@ -844,13 +844,13 @@ func checkWorkflowDeliveryGate(
 		return false, fmt.Sprintf("unable to inspect workflow state for %q: %s", prescreens.RedactSecretsInText(branch), prescreens.RedactSecretsInText(err.Error()))
 	}
 	if !found {
-		return false, fmt.Sprintf("%s: no branch workflow exists for %q (Defense #11); run 'stewardkit workflow init --mode detailed|discovery'", sweepreceipt.ErrCodeWorkflowPlanMissing, prescreens.RedactSecretsInText(branch))
+		return false, fmt.Sprintf("%s: no branch workflow exists for %q; run 'stewardkit workflow init --mode detailed|discovery'", sweepreceipt.ErrCodeWorkflowPlanMissing, prescreens.RedactSecretsInText(branch))
 	}
 	if merr := validateWorkflowHistoryMonotonic(state.History); merr != nil {
 		return false, fmt.Sprintf("%s: %s", prescreens.RedactSecretsInText(branch), prescreens.RedactSecretsInText(merr.Error()))
 	}
 	if state.PlanMode == sweepreceipt.PlanModeDiscovery {
-		return false, fmt.Sprintf("workflow branch %q is in plan_mode=discovery (Defense #3); promote to detailed before delivery", prescreens.RedactSecretsInText(branch))
+		return false, fmt.Sprintf("workflow branch %q is in plan_mode=discovery; promote to detailed before delivery", prescreens.RedactSecretsInText(branch))
 	}
 	if state.CommitStatus != sweepreceipt.CommitStatusDeliverable && state.CommitStatus != sweepreceipt.CommitStatusDelivered {
 		return false, fmt.Sprintf("workflow branch %q is in commit_status=%s (phase=%s); advance to DELIVERABLE (S10) before delivery", prescreens.RedactSecretsInText(branch), state.CommitStatus, state.Phase)
@@ -860,7 +860,7 @@ func checkWorkflowDeliveryGate(
 	if wf.SweepGate != "off" {
 		inLoopTreeHash = strings.TrimSpace(liveTreeHash)
 		if inLoopTreeHash != "" && strings.TrimSpace(state.BoundNonExemptTreeHash) != inLoopTreeHash {
-			return false, fmt.Sprintf("workflow branch %q bound_non_exempt_tree_hash is missing or does not match live non_exempt_tree_hash (Defense #5)", prescreens.RedactSecretsInText(branch))
+			return false, fmt.Sprintf("workflow branch %q bound_non_exempt_tree_hash is missing or does not match live non_exempt_tree_hash", prescreens.RedactSecretsInText(branch))
 		}
 	}
 	if clean, reason := allInLoopTasksClean(state.Tasks, inLoopTreeHash); !clean {
@@ -1178,7 +1178,7 @@ func validateWorkflowHistoryMonotonic(history []sweepreceipt.WorkflowTransitionE
 			return fmt.Errorf("history[%d] has invalid timestamp %q", i, prescreens.RedactSecretsInText(e.Timestamp))
 		}
 		if i > 0 && ts.Before(prev) {
-			return fmt.Errorf("history[%d] timestamp (%s) precedes history[%d] (%s) (Defense #9: non-monotonic workflow history)", i, e.Timestamp, i-1, history[i-1].Timestamp)
+			return fmt.Errorf("history[%d] timestamp (%s) precedes history[%d] (%s) (non-monotonic workflow history)", i, e.Timestamp, i-1, history[i-1].Timestamp)
 		}
 		prev = ts
 	}
@@ -1211,7 +1211,14 @@ func checkPreCommitWorkflowState(
 		failStatus = checks.StatusWarn
 	}
 
-	branch := currentBranchOrUnborn(ctx, gitTop)
+	branch, cbErr := currentBranchOrUnborn(ctx, gitTop)
+	if cbErr != nil {
+		return &checks.CheckResult{
+			Name:   "workflow_state",
+			Status: checks.StatusFail,
+			Detail: fmt.Sprintf("unable to resolve current branch: %s", prescreens.SanitizeSubprocessErrorText(cbErr.Error())),
+		}
+	}
 	if branch == "" || branch == "HEAD" {
 		return &checks.CheckResult{
 			Name:   "workflow_state",
@@ -1233,7 +1240,7 @@ func checkPreCommitWorkflowState(
 		return &checks.CheckResult{
 			Name:   "workflow_state",
 			Status: failStatus,
-			Detail: fmt.Sprintf("%s: no branch workflow exists for %q (Defense #11); run 'stewardkit workflow init --mode detailed|discovery'", sweepreceipt.ErrCodeWorkflowPlanMissing, prescreens.RedactSecretsInText(branch)),
+			Detail: fmt.Sprintf("%s: no branch workflow exists for %q; run 'stewardkit workflow init --mode detailed|discovery'", sweepreceipt.ErrCodeWorkflowPlanMissing, prescreens.RedactSecretsInText(branch)),
 		}
 	}
 	if merr := validateWorkflowHistoryMonotonic(state.History); merr != nil {
@@ -1247,7 +1254,7 @@ func checkPreCommitWorkflowState(
 		return &checks.CheckResult{
 			Name:   "workflow_state",
 			Status: failStatus,
-			Detail: fmt.Sprintf("%s: branch %q is in plan_mode=discovery (Defense #3); run 'stewardkit workflow plan --mode detailed' before committing code", sweepreceipt.ErrCodeWorkflowDiscoveryMode, prescreens.RedactSecretsInText(branch)),
+			Detail: fmt.Sprintf("%s: branch %q is in plan_mode=discovery; run 'stewardkit workflow plan --mode detailed' before committing code", sweepreceipt.ErrCodeWorkflowDiscoveryMode, prescreens.RedactSecretsInText(branch)),
 		}
 	}
 	switch state.Phase {
@@ -1338,7 +1345,12 @@ func checkPrePushWorkflowState(
 	for _, u := range branchUpdates {
 		branch := bareBranchNameFromRef(u.LocalRef, caseInsensitive)
 		if branch == "" || strings.EqualFold(branch, "HEAD") {
-			branch = currentBranchOrUnborn(ctx, gitTop)
+			var cbErr error
+			branch, cbErr = currentBranchOrUnborn(ctx, gitTop)
+			if cbErr != nil {
+				addProblem(true, fmt.Sprintf("unable to resolve current branch: %s", prescreens.SanitizeSubprocessErrorText(cbErr.Error())))
+				continue
+			}
 		}
 		if branch == "" || strings.EqualFold(branch, "HEAD") {
 			branch = bareBranchNameFromRef(u.RemoteRef, caseInsensitive)
@@ -1357,7 +1369,7 @@ func checkPrePushWorkflowState(
 		}
 		if !found {
 			if wf.StateMachine == "enforce" {
-				addProblem(true, fmt.Sprintf("%s: %s (Defense #11)", prescreens.RedactSecretsInText(branch), sweepreceipt.ErrCodeWorkflowPlanMissing))
+				addProblem(true, fmt.Sprintf("%s: %s", prescreens.RedactSecretsInText(branch), sweepreceipt.ErrCodeWorkflowPlanMissing))
 			} else if wf.StateMachine == "advisory" {
 				addProblem(false, fmt.Sprintf("%s: %s (advisory)", prescreens.RedactSecretsInText(branch), sweepreceipt.ErrCodeWorkflowPlanMissing))
 			}
@@ -1371,15 +1383,15 @@ func checkPrePushWorkflowState(
 		// (a) state_machine-owned checks (active even on zeroChangeExit or sweep_gate=off).
 		enforceSM := wf.StateMachine == "enforce"
 		if state.PlanMode == sweepreceipt.PlanModeDiscovery {
-			addProblem(enforceSM, fmt.Sprintf("%s: workflow is in plan_mode=discovery (Defense #3); promote to detailed before pushing", prescreens.RedactSecretsInText(branch)))
+			addProblem(enforceSM, fmt.Sprintf("%s: workflow is in plan_mode=discovery; promote to detailed before pushing", prescreens.RedactSecretsInText(branch)))
 		}
 		switch state.Phase {
 		case sweepreceipt.WorkflowPhaseS1:
 			if (!state.PlanConfirmed || state.PlanConfirmPending) && wf.PlanConfirmation != "off" {
-				addProblem(enforceSM, fmt.Sprintf("%s: workflow is in S1 awaiting owner plan confirmation (Defense #11)", prescreens.RedactSecretsInText(branch)))
+				addProblem(enforceSM, fmt.Sprintf("%s: workflow is in S1 awaiting owner plan confirmation", prescreens.RedactSecretsInText(branch)))
 			}
 		case sweepreceipt.WorkflowPhaseS2, sweepreceipt.WorkflowPhaseS3, sweepreceipt.WorkflowPhaseS7A, sweepreceipt.WorkflowPhaseS7B:
-			addProblem(enforceSM, fmt.Sprintf("%s: workflow is in pre-ready phase %s (Defense #8)", prescreens.RedactSecretsInText(branch), state.Phase))
+			addProblem(enforceSM, fmt.Sprintf("%s: workflow is in pre-ready phase %s", prescreens.RedactSecretsInText(branch), state.Phase))
 		}
 		for _, t := range state.Tasks {
 			switch t.Slot {
@@ -1405,14 +1417,14 @@ func checkPrePushWorkflowState(
 			reportedCommitTSErr := false
 			if ctx != nil && ctx.Err() != nil {
 				commitTSErr = prescreens.RedactSecretsInText(ctx.Err().Error())
-				addProblem(enforceSweep, fmt.Sprintf("%s: unable to verify commit timestamp for %q (Defense #9): %s", safeBranch, safeSHA, commitTSErr))
+				addProblem(enforceSweep, fmt.Sprintf("%s: unable to verify commit timestamp for %q: %s", safeBranch, safeSHA, commitTSErr))
 				reportedCommitTSErr = true
 			} else if tsRes, tsErr := gitutil.RunGit(ctx, gitTop, "log", "-1", "--format=%cI", u.LocalSHA); (ctx != nil && ctx.Err() != nil) || (tsErr != nil && tsRes.ExitCode < 0) {
 				commitTSErr = gitutil.FormatGitErrDetail(tsErr, tsRes.Stderr)
 				if commitTSErr == "" && ctx != nil && ctx.Err() != nil {
 					commitTSErr = prescreens.RedactSecretsInText(ctx.Err().Error())
 				}
-				addProblem(enforceSweep, fmt.Sprintf("%s: unable to verify commit timestamp for %q (Defense #9): %s", safeBranch, safeSHA, commitTSErr))
+				addProblem(enforceSweep, fmt.Sprintf("%s: unable to verify commit timestamp for %q: %s", safeBranch, safeSHA, commitTSErr))
 				reportedCommitTSErr = true
 			} else if tsErr != nil {
 				commitTSErr = gitutil.FormatGitErrDetail(tsErr, tsRes.Stderr)
@@ -1437,14 +1449,14 @@ func checkPrePushWorkflowState(
 				}
 				safeTaskID := prescreens.RedactSecretsInText(t.ID)
 				if meta.nonExemptTreeHash != "" && strings.TrimSpace(t.BoundTreeHash) != meta.nonExemptTreeHash {
-					addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q bound_tree_hash is missing or does not match live non_exempt_tree_hash (Defense #5)", safeBranch, safeTaskID))
+					addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q bound_tree_hash is missing or does not match live non_exempt_tree_hash", safeBranch, safeTaskID))
 					continue
 				}
 				rawVerified := strings.TrimSpace(t.VerifiedAt)
 				if rawVerified == "" {
-					addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q is missing verified_at timestamp (Defense #9)", safeBranch, safeTaskID))
+					addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q is missing verified_at timestamp", safeBranch, safeTaskID))
 				} else if vTS, verr := time.Parse(time.RFC3339Nano, rawVerified); verr != nil {
-					addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q has invalid verified_at timestamp (Defense #9)", safeBranch, safeTaskID))
+					addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q has invalid verified_at timestamp", safeBranch, safeTaskID))
 				} else if commitTS.IsZero() {
 					if !reportedCommitTSErr {
 						reportedCommitTSErr = true
@@ -1452,14 +1464,14 @@ func checkPrePushWorkflowState(
 						if detail == "" {
 							detail = "commit timestamp unavailable"
 						}
-						addProblem(enforceSweep, fmt.Sprintf("%s: unable to verify commit timestamp for %q against in_loop task %q (Defense #9): %s", safeBranch, safeSHA, safeTaskID, detail))
+						addProblem(enforceSweep, fmt.Sprintf("%s: unable to verify commit timestamp for %q against in_loop task %q: %s", safeBranch, safeSHA, safeTaskID, detail))
 					}
 				} else if vTS.Before(commitTS) {
-					addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q verified_at (%s) precedes commit timestamp (%s) (Defense #9: backfilled stamp)", safeBranch, safeTaskID, rawVerified, commitTS.Format(time.RFC3339Nano)))
+					addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q verified_at (%s) precedes commit timestamp (%s) (backfilled stamp)", safeBranch, safeTaskID, rawVerified, commitTS.Format(time.RFC3339Nano)))
 				}
 			}
 			if meta.nonExemptTreeHash != "" && strings.TrimSpace(state.BoundNonExemptTreeHash) != meta.nonExemptTreeHash {
-				addProblem(enforceSweep, fmt.Sprintf("%s: workflow bound_non_exempt_tree_hash is missing or does not match live non_exempt_tree_hash (Defense #5)", safeBranch))
+				addProblem(enforceSweep, fmt.Sprintf("%s: workflow bound_non_exempt_tree_hash is missing or does not match live non_exempt_tree_hash", safeBranch))
 			}
 		}
 	}

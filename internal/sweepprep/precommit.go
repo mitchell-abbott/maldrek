@@ -2,11 +2,12 @@ package sweepprep
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -21,18 +22,14 @@ import (
 	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
 	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
 	"github.com/mitchell-abbott/stewardkit/internal/skills"
+	"github.com/mitchell-abbott/stewardkit/internal/testparsers"
 )
 
 const (
 	preCommitMaxUntrackedFiles      = 100
 	preCommitMaxUntrackedFileBytes  = 256 * 1024
 	preCommitMaxUntrackedTotalBytes = 1024 * 1024
-	maxSiblingFilesPerDir           = 32
-	maxSiblingFilesTotal            = 128
-	maxSpecBoundaryDriftItems       = 32
 )
-
-var exportedGoDeclDiffLineRE = regexp.MustCompile(`^\+(?:func|type|var|const)\s+(?:\([^)]*\)\s*)?[A-Z][A-Za-z0-9_]*\b`)
 
 func normalizeSpecProposedPath(raw string, caseInsensitive bool) string {
 	p := strings.TrimPrefix(path.Clean(filepath.ToSlash(strings.TrimSpace(raw))), "./")
@@ -60,48 +57,16 @@ func pathCoveredBySpecProposedPaths(relPath string, proposed []string, caseInsen
 }
 
 func isBoundaryConfigOrRootFile(relPath string, caseInsensitive bool) bool {
-	p := normalizeSpecProposedPath(relPath, caseInsensitive)
-	if p == "" {
-		return false
-	}
-	switch p {
-	case "go.mod", "go.sum", "embed.go":
-		return true
-	}
-	return strings.HasPrefix(p, "internal/config/")
+	return skills.IsCanonicalStackManifestPath(relPath, caseInsensitive)
 }
 
-func collectExportedGoAPIPathsFromDiff(diffText string, caseInsensitive bool) map[string]bool {
-	out := make(map[string]bool)
-	curPath := ""
-	for _, line := range strings.Split(diffText, "\n") {
-		if strings.HasPrefix(line, "+++ ") {
-			target := strings.TrimSpace(strings.TrimPrefix(line, "+++ "))
-			if target == "/dev/null" {
-				curPath = ""
-				continue
-			}
-			target = strings.TrimPrefix(target, "b/")
-			curPath = normalizeSpecProposedPath(target, caseInsensitive)
-			continue
-		}
-		if curPath == "" || !strings.HasSuffix(curPath, ".go") || strings.HasSuffix(curPath, "_test.go") {
-			continue
-		}
-		if exportedGoDeclDiffLineRE.MatchString(line) {
-			out[curPath] = true
-		}
-	}
-	return out
-}
-
-// collectSpecBoundaryDrift implements the S5 pre-commit boundary-drift check
-// (Defense #2). It is active only when workflow.triage_architect_trigger == "auto",
+// collectSpecBoundaryDrift implements the S5 pre-commit boundary-drift check.
+// It is active only when workflow.triage_architect_trigger == "auto",
 // specialists.architect_handoff != "off", and a branch-store Architect Spec with
 // explicit ProposedPaths is present.
 func collectSpecBoundaryDrift(
 	files []ChangedFile,
-	diffText string,
+	_ string,
 	archSpec *ArchitectSpecSummary,
 	audit preCommitAuditResult,
 	cfg *config.Config,
@@ -144,13 +109,12 @@ func collectSpecBoundaryDrift(
 			}
 		}
 	}
-	exportedAPIGoPaths := collectExportedGoAPIPathsFromDiff(diffText, caseInsensitive)
 
 	seen := make(map[string]bool)
 	out := make([]string, 0)
 	for _, cf := range files {
 		norm := normalizeSpecProposedPath(cf.Path, caseInsensitive)
-		if norm == "" || strings.HasSuffix(norm, "_test.go") || seen[norm] {
+		if norm == "" || testparsers.MatchesTestPath(cf.Path) || seen[norm] {
 			continue
 		}
 		if pathCoveredBySpecProposedPaths(norm, proposed, caseInsensitive) {
@@ -167,18 +131,12 @@ func collectSpecBoundaryDrift(
 		if trigLabel, ok := triggerPaths[norm]; ok {
 			reasons = append(reasons, trigLabel)
 		}
-		if exportedAPIGoPaths[norm] {
-			reasons = append(reasons, "added exported Go API")
-		}
 		if len(reasons) == 0 {
 			continue
 		}
 		seen[norm] = true
 		safePath := prescreens.RedactSecretsInText(cf.Path)
 		out = append(out, fmt.Sprintf("%s (%s outside spec proposed_paths)", safePath, strings.Join(reasons, ", ")))
-		if len(out) >= maxSpecBoundaryDriftItems {
-			break
-		}
 	}
 	sort.Strings(out)
 	return out
@@ -406,23 +364,9 @@ func collectPreCommitSiblingSurface(
 	}
 
 	out := make([]SiblingSurfaceDir, 0, len(dirs))
-	totalCount := 0
 	for _, dir := range dirs {
 		sibs := siblingsByDir[dir]
 		sort.Strings(sibs)
-		truncated := false
-		limit := maxSiblingFilesPerDir
-		if rem := maxSiblingFilesTotal - totalCount; rem < limit {
-			limit = rem
-		}
-		if limit < 0 {
-			limit = 0
-		}
-		if len(sibs) > limit {
-			sibs = sibs[:limit]
-			truncated = true
-		}
-		totalCount += len(sibs)
 		if sibs == nil {
 			sibs = []string{}
 		}
@@ -430,10 +374,104 @@ func collectPreCommitSiblingSurface(
 			Directory:    dir,
 			TouchedFiles: touchedByDir[dir],
 			SiblingFiles: sibs,
-			Truncated:    truncated,
+			Truncated:    false,
 		})
 	}
 	return out
+}
+
+func collectBranchSiblingSurface(
+	ctx context.Context,
+	repoRoot, gitToplevel, scope, repoSubpath string,
+	mergeBase *string,
+	uncommittedSurface []SiblingSurfaceDir,
+	exemptPatterns []string,
+	blockedMatcher *gitutil.BlockedGlobMatcher,
+	caseInsensitive bool,
+) ([]SiblingSurfaceDir, error) {
+	if mergeBase == nil || strings.TrimSpace(*mergeBase) == "" {
+		return nil, nil
+	}
+	mb := strings.TrimSpace(*mergeBase)
+	res, err := gitutil.RunGit(
+		ctx,
+		gitToplevel,
+		"-c", "core.quotepath=false",
+		"diff", "--no-ext-diff", "--no-textconv", "--no-color",
+		"--name-only", "-z",
+		mb+"..HEAD",
+		"--",
+		scope,
+	)
+	if err != nil {
+		if ctx.Err() != nil || res.ExitCode < 0 || errors.Is(err, exec.ErrNotFound) || errors.Is(err, gitutil.ErrOutputTooLarge) {
+			return nil, &SweepPrepError{
+				Msg: fmt.Sprintf("unable to enumerate branch-touched cross-package siblings (%s..HEAD): %s", prescreens.RedactSecretsInText(mb), gitutil.FormatGitErrDetail(err, res.Stderr)),
+				Err: err,
+			}
+		}
+		return nil, nil
+	}
+	uncommittedDirs := make(map[string]bool, len(uncommittedSurface))
+	for _, entry := range uncommittedSurface {
+		key := entry.Directory
+		if caseInsensitive {
+			key = strings.ToLower(key)
+		}
+		uncommittedDirs[key] = true
+	}
+
+	var branchFiles []ChangedFile
+	seen := make(map[string]bool)
+	for _, rawPath := range strings.Split(res.Stdout, "\x00") {
+		if rawPath == "" {
+			continue
+		}
+		rel := strings.TrimPrefix(path.Clean(filepath.ToSlash(rawPath)), "./")
+		if repoSubpath != "" {
+			prefix := strings.TrimSuffix(repoSubpath, "/") + "/"
+			if !strings.HasPrefix(rel, prefix) {
+				continue
+			}
+			rel = strings.TrimPrefix(rel, prefix)
+		}
+		if rel == "" || rel == "." {
+			continue
+		}
+		if prescreens.IsPathExempt(rel, exemptPatterns) {
+			continue
+		}
+		dir := path.Dir(rel)
+		if dir == "" {
+			dir = "."
+		}
+		dirKey := dir
+		if caseInsensitive {
+			dirKey = strings.ToLower(dirKey)
+		}
+		if uncommittedDirs[dirKey] {
+			continue
+		}
+		if seen[rel] {
+			continue
+		}
+		seen[rel] = true
+		branchFiles = append(branchFiles, ChangedFile{Status: "M", Path: rel})
+	}
+	if len(branchFiles) == 0 {
+		return nil, nil
+	}
+	return collectPreCommitSiblingSurface(
+		ctx,
+		repoRoot,
+		gitToplevel,
+		scope,
+		repoSubpath,
+		branchFiles,
+		exemptPatterns,
+		blockedMatcher,
+		caseInsensitive,
+	), nil
 }
 
 func isPathBlocked(rel, gitPath string, matcher *gitutil.BlockedGlobMatcher) bool {
@@ -1552,7 +1590,7 @@ func routePreCommitSpecialists(
 			Round:                 round,
 			OpenFindings:          openFindings,
 			SecurityAuditRequired: audit.securityAuditRequired,
-			StrictProfile:         cfg.Profile == "strict",
+			StrictEnforcement:     config.IsStrictEnforcementActive(cfg),
 			KeptSecurityFindings:  keptSecurityFindings,
 		},
 		Harnesses:        filterHarnesses,
@@ -1711,6 +1749,22 @@ func preparePreCommitSweep(ctx context.Context, repoRoot string, opts SweepOptio
 		caseInsensitive,
 	)
 
+	branchSiblingSurface, err := collectBranchSiblingSurface(
+		ctx,
+		root,
+		gitToplevel,
+		scope,
+		repoSubpath,
+		gitState.mergeBase,
+		siblingSurface,
+		exemptPatterns,
+		blockedMatcher,
+		caseInsensitive,
+	)
+	if err != nil {
+		return nil, err
+	}
+
 	archSpec, err := resolveArchitectSpecForSweep(root, cfg.Mode, gitState.branch, resolvedHome, diffBundle.zeroChangeExit, opts)
 	if err != nil {
 		return nil, err
@@ -1764,6 +1818,7 @@ func preparePreCommitSweep(ctx context.Context, repoRoot string, opts SweepOptio
 		PriorFindings:            priorFindings,
 		PriorFindingsError:       priorFindingsErrNote,
 		SiblingSurface:           siblingSurface,
+		BranchSiblingSurface:     branchSiblingSurface,
 		ContractDriftPaths:       collectSpecContractDriftPaths(files.reviewableFiles, cfg, caseInsensitive),
 		SpecBoundaryDrift:        specBoundaryDrift,
 		ArchitectSpec:            archSpec,
@@ -1827,6 +1882,7 @@ func preparePreCommitSweep(ctx context.Context, repoRoot string, opts SweepOptio
 		PreCommit:                true,
 		PriorFindings:            priorFindings,
 		SiblingSurface:           siblingSurface,
+		BranchSiblingSurface:     branchSiblingSurface,
 		SimplifyTriggers:         []string{},
 		SimplifyScopePaths:       []string{},
 		ArchitectSpec:            archSpec,

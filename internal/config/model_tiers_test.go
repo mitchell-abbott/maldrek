@@ -147,9 +147,9 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 
 	dictKeys := countStructKeys(reflect.TypeOf(config.ConfigDict{}), "")
 	projKeys := countStructKeys(reflect.TypeOf(config.ProjectlessConfig{}), "projectless")
-	// ConfigDict has 76 shared-valid keys + 2 personal/local-only keys (specialists.tier_map, hygiene.allow_agent_allow_once) = 78 keys.
-	if len(dictKeys) != 78 {
-		t.Errorf("ConfigDict key count = %d, want 78 (76 shared + specialists.tier_map + hygiene.allow_agent_allow_once): %v", len(dictKeys), dictKeys)
+	// ConfigDict has 78 shared-valid keys + 2 personal/local-only keys (specialists.tier_map, hygiene.allow_agent_allow_once) = 80 keys.
+	if len(dictKeys) != 80 {
+		t.Errorf("ConfigDict key count = %d, want 80 (78 shared + specialists.tier_map + hygiene.allow_agent_allow_once): %v", len(dictKeys), dictKeys)
 	}
 	if !slices.Contains(dictKeys, "specialists.tier_map") ||
 		!slices.Contains(dictKeys, "hygiene.allow_agent_allow_once") ||
@@ -180,7 +180,7 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 		t.Errorf("ProjectlessConfig key count = %d, want 2", len(projKeys))
 	}
 
-	// Verify exact 45 local allowlisted keys (OD-1).
+	// Verify exact 47 local allowlisted keys.
 	localKeys := len(config.LocalAllowedStewardkitKeys) +
 		len(config.LocalAllowedGitKeys) +
 		len(config.LocalAllowedDocsKeys) +
@@ -189,8 +189,8 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 		len(config.LocalAllowedSpecialistsKeys) +
 		len(config.LocalAllowedSimplifyKeys) +
 		len(config.LocalAllowedBarKeys)
-	if localKeys != 45 {
-		t.Errorf("Local allowlist key count = %d, want 45", localKeys)
+	if localKeys != 47 {
+		t.Errorf("Local allowlist key count = %d, want 47", localKeys)
 	}
 	if len(config.LocalAllowedTables) != 7 {
 		t.Errorf("LocalAllowedTables count = %d, want 7", len(config.LocalAllowedTables))
@@ -210,7 +210,7 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 		t.Errorf("LocalAllowedHygieneKeys missing allow_agent_allow_once")
 	}
 
-	// Verify 55 user-level leaf keys (45 local + 10 global/user-only).
+	// Verify 57 user-level leaf keys (47 local + 10 global/user-only).
 	userTableNames := map[string]bool{
 		"git": true, "hygiene": true, "bar": true, "docs": true,
 		"workflow": true, "specialists": true, "simplify": true, "projectless": true,
@@ -230,8 +230,8 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 		len(config.UserAllowedSpecialistsKeys) +
 		len(config.UserAllowedSimplifyKeys) +
 		len(config.UserAllowedProjectlessKeys)
-	if userLeafCount != 55 {
-		t.Errorf("User allowed leaf key count = %d, want 55", userLeafCount)
+	if userLeafCount != 57 {
+		t.Errorf("User allowed leaf key count = %d, want 57", userLeafCount)
 	}
 }
 

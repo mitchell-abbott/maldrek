@@ -2,7 +2,9 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os/exec"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -25,21 +27,50 @@ func (a *App) newSpecCommand() *cobra.Command {
 	)
 }
 
+func isGitExecFailure(ctx context.Context, res gitutil.RunResult, err error) bool {
+	return ctx.Err() != nil || res.ExitCode < 0 || errors.Is(err, exec.ErrNotFound) || errors.Is(err, gitutil.ErrOutputTooLarge)
+}
+
 func resolveSpecBranch(ctx context.Context, repoRoot, explicitBranch string) (string, error) {
 	if trimmed := strings.TrimSpace(explicitBranch); trimmed != "" {
+		if err := sweepreceipt.ValidateBranchName(trimmed); err != nil {
+			return "", err
+		}
 		return trimmed, nil
 	}
 	topRes, topErr := gitutil.RunGit(ctx, repoRoot, "rev-parse", "--show-toplevel")
+	if isGitExecFailure(ctx, topRes, topErr) {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", fmt.Errorf("failed to execute git rev-parse --show-toplevel: %w", topErr)
+	}
 	if topErr != nil || strings.TrimSpace(topRes.Stdout) == "" {
 		return "", fmt.Errorf("not a git repository; pass --branch <name> to specify a branch explicitly")
 	}
 	symRes, symErr := gitutil.RunGit(ctx, repoRoot, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if isGitExecFailure(ctx, symRes, symErr) {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", fmt.Errorf("failed to execute git symbolic-ref HEAD: %w", symErr)
+	}
 	if symErr == nil {
 		if b := strings.TrimSpace(symRes.Stdout); b != "" {
+			if err := sweepreceipt.ValidateBranchName(b); err != nil {
+				return "", err
+			}
 			return b, nil
 		}
 	}
-	if _, headErr := gitutil.RunGit(ctx, repoRoot, "rev-parse", "--verify", "HEAD"); headErr == nil {
+	headRes, headErr := gitutil.RunGit(ctx, repoRoot, "rev-parse", "--verify", "HEAD")
+	if isGitExecFailure(ctx, headRes, headErr) {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", fmt.Errorf("failed to execute git rev-parse --verify HEAD: %w", headErr)
+	}
+	if headErr == nil {
 		return "", fmt.Errorf("detached HEAD detected; pass --branch <name> to specify a branch explicitly")
 	}
 	return "", fmt.Errorf("unable to determine active git branch; pass --branch <name> to specify a branch explicitly")

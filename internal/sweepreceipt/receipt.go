@@ -209,7 +209,7 @@ func evaluateStampModelFloor(pass string, st PassStamp, cfg *config.Config) (iss
 			tierAdvisory = "omitted model_tier"
 		}
 	case tier == config.ModelTierFallback:
-		if requireFlags && reqMode == "always" && hasTierMap && minTier != config.ModelTierLightweight && fallbackReason == "" {
+		if enforceFloor && requireFlags && reqMode == "always" && hasTierMap && minTier != config.ModelTierLightweight && fallbackReason == "" {
 			issues = append(issues, fmt.Sprintf(
 				"pass %s stamped model_tier=fallback without --fallback-reason while tier_map is configured (minimum floor: %s)",
 				pass,
@@ -257,7 +257,7 @@ func evaluateStampModelFloor(pass string, st PassStamp, cfg *config.Config) (iss
 			effortAdvisory = "omitted effort"
 		}
 	case effort == config.EffortFallback:
-		if requireFlags && reqMode == "always" && hasTierMap && minEffort != config.EffortLow && fallbackReason == "" {
+		if enforceFloor && requireFlags && reqMode == "always" && hasTierMap && minEffort != config.EffortLow && fallbackReason == "" {
 			issues = append(issues, fmt.Sprintf(
 				"pass %s stamped effort=fallback without --fallback-reason while tier_map is configured (minimum floor: %s)",
 				pass,
@@ -660,6 +660,12 @@ func StampPass(ctx context.Context, repoRoot string, opts StampOptions) (*StampR
 		return nil, err
 	}
 
+	if strings.TrimSpace(opts.BaseRef) != "" {
+		if verr := ValidateWorkflowBaseRefInGit(ctx, storeRepo, opts.BaseRef, "", opts.Platform); verr != nil {
+			return nil, verr
+		}
+	}
+
 	resolvedBase, resolvedHead, treeHash, _, err := computeLiveGitHash(ctx, storeRepo, opts.BaseRef, "", cfg)
 	if err != nil {
 		return nil, err
@@ -820,6 +826,12 @@ func VerifyReceipt(ctx context.Context, repoRoot string, opts VerifyOptions) (*V
 		return nil, err
 	}
 
+	if strings.TrimSpace(opts.BaseRef) != "" && gitutil.FindGitRootPureFS(storeRepo) != "" {
+		if verr := ValidateWorkflowBaseRefInGit(ctx, storeRepo, opts.BaseRef, "", opts.Platform); verr != nil {
+			return nil, verr
+		}
+	}
+
 	var (
 		resolvedBase   string
 		resolvedHead   string
@@ -832,7 +844,7 @@ func VerifyReceipt(ctx context.Context, repoRoot string, opts VerifyOptions) (*V
 		resolvedBase, resolvedHead, treeHash, zeroChangeExit, err = computeLiveGitHash(ctx, storeRepo, opts.BaseRef, opts.HeadRef, cfg)
 	}
 	if err != nil {
-		if errors.Is(err, gitutil.ErrNotGitRepo) && cfg.Mode == config.ModeGlobal {
+		if errors.Is(err, gitutil.ErrNotGitRepo) && cfg.Mode == config.ModeGlobal && gitutil.FindGitRootPureFS(storeRepo) == "" {
 			return &VerifyResult{
 				OK:                   true,
 				Mode:                 config.ModeGlobal,
@@ -1109,6 +1121,12 @@ func VerifyPreCommitFixVerify(ctx context.Context, repoRoot string, opts VerifyO
 	loc, storeRepo, err := resolveStoreLocationForMode(repoRoot, cfg.Mode, resolveOpts)
 	if err != nil {
 		return false, "", err
+	}
+
+	if strings.TrimSpace(opts.BaseRef) != "" {
+		if verr := ValidateWorkflowBaseRefInGit(ctx, storeRepo, opts.BaseRef, "", opts.Platform); verr != nil {
+			return false, "", verr
+		}
 	}
 
 	var treeHash string

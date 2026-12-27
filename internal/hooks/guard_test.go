@@ -2787,7 +2787,7 @@ protected_files = ["docs/intent.md", ".github/workflows/stewardkit-ci.yml"]
 		if _, err := config.WriteConfig(repo, cfg, false); err != nil {
 			t.Fatal(err)
 		}
-		opts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env}
+		opts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env, Platform: "linux"}
 
 		// Repo with active allow-once --action all to prove hard bans & fail-closed patch limits/escapes cannot be bypassed.
 		allowRepo := t.TempDir()
@@ -3203,7 +3203,7 @@ protected_files = ["docs/intent.md", ".github/workflows/stewardkit-ci.yml"]
 			"XDG_CONFIG_HOME": filepath.Join(home, ".config"),
 			"XDG_STATE_HOME":  filepath.Join(home, ".local", "state"),
 		}
-		opts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env}
+		opts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env, Platform: "linux"}
 		qRepo := shellQuotePath(repo)
 		qRepoGit := shellQuotePath(filepath.Join(repo, ".git"))
 
@@ -13273,7 +13273,7 @@ security-audit = ["custom-sec-xhigh"]
 		}
 
 		// Confirm SaveBranchSpec under strict accepts the recorded inherit_exempt spawn.
-		validSpec := "# Architect Spec\n\n## Component & File Map\n- internal/x.go\n\n## Interface & Invariant Contracts\n- invariant\n\n## Statechart & Failure Modes\n- mode\n\n## Sibling-Sink Inventory\n- sink\n\n## Hard-Blocker & Trust-Boundary Check\n- pass\n\n## Work Slices & Test Matrix\n- slice\n"
+		validSpec := "# Architect Spec\n\n## Component & File Map\n- `internal/x.go`\n\n## Interface & Invariant Contracts\n- `invariant` contract\n\n## Statechart & Failure Modes\n- Stateless — N/A; invalid mode fails closed.\n\n## Sibling-Sink Inventory\n- `internal/x.go` sink\n\n## Hard-Blocker & Trust-Boundary Check\n- pass\n\n## Work Slices & Test Matrix\n- `internal/x.go` slice\n"
 		hooksActive := true
 		res, err := sweepreceipt.SaveBranchSpec(ctx, i7Repo, i7Cfg, "feat/i7-5-telemetry", validSpec, sweepreceipt.SaveSpecOptions{
 			AgentID:                  "architect-1",
@@ -15314,7 +15314,7 @@ architect_handoff = "auto"
 	})
 }
 
-func TestSliceR2B_ObservedSpawnsAllDomainsAndChainedEveryCommitPR(t *testing.T) {
+func TestGuardObservedSpawnsAllDomainsAndChainedEveryCommitPR(t *testing.T) {
 	ctx := context.Background()
 	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
 	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
@@ -15359,7 +15359,7 @@ func TestSliceR2B_ObservedSpawnsAllDomainsAndChainedEveryCommitPR(t *testing.T) 
 	}
 }
 
-func TestSliceR3B_BaseRefMessageUnboundAndHasChdir(t *testing.T) {
+func TestGuardEveryCommitBaseRefMessageUnboundAndHasChdir(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	mustJSON := func(t *testing.T, v any) []byte {
@@ -15566,7 +15566,7 @@ func TestSliceR3B_BaseRefMessageUnboundAndHasChdir(t *testing.T) {
 	t.Run("R2_K6_HasChdirConfigAntiTamper", func(t *testing.T) {
 		lightTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "light"`, 1)
 		repo, home, env := initTestGitRepo(t, lightTOML)
-		opts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env}
+		opts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env, Platform: "linux"}
 		winOpts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env, Platform: "windows"}
 
 		for _, tc := range []struct {
@@ -15584,6 +15584,9 @@ func TestSliceR3B_BaseRefMessageUnboundAndHasChdir(t *testing.T) {
 			{"cd_rel_non_config", "cd subdir && echo ok > app.go", opts, GuardDecisionAllow},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				if runtime.GOOS == "windows" && (strings.Contains(tc.cmd, `\\server\share`) || strings.Contains(tc.cmd, `\\?\UNC\server\share`)) {
+					t.Skip("synthetic UNC path triggers live SMB lookup on Windows")
+				}
 				dec, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
 					Cwd:       repo,
 					ToolName:  "Bash",
@@ -15605,7 +15608,7 @@ func TestSliceR3B_BaseRefMessageUnboundAndHasChdir(t *testing.T) {
 }
 
 
-func TestSliceR4B_EveryCommitLiveBaseRefSovereigntyAndWinHasChdir(t *testing.T) {
+func TestGuardEveryCommitLiveBaseRefSovereigntyAndWinHasChdir(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	mustJSON := func(t *testing.T, v any) []byte {
@@ -15819,6 +15822,9 @@ func TestSliceR4B_EveryCommitLiveBaseRefSovereigntyAndWinHasChdir(t *testing.T) 
 			{"win_unc_abs_non_config", `cd repo && echo ok > '\\server\share\other\config.toml'`, winOpts, GuardDecisionAllow},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				if runtime.GOOS == "windows" && (strings.Contains(tc.cmd, `\\server\share`) || strings.Contains(tc.cmd, `\\?\UNC\server\share`)) {
+					t.Skip("synthetic UNC path triggers live SMB lookup on Windows")
+				}
 				dec, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
 					Cwd:       repo,
 					ToolName:  "Bash",
@@ -15839,7 +15845,7 @@ func TestSliceR4B_EveryCommitLiveBaseRefSovereigntyAndWinHasChdir(t *testing.T) 
 	})
 }
 
-func TestSliceR5B_GHPRCreateHeadAndCrossOSHasChdir(t *testing.T) {
+func TestGuardGHPRCreateHeadAndCrossOSHasChdir(t *testing.T) {
 	ctx := context.Background()
 	mustJSON := func(t *testing.T, v any) []byte {
 		t.Helper()
@@ -16009,6 +16015,9 @@ func TestSliceR5B_GHPRCreateHeadAndCrossOSHasChdir(t *testing.T) {
 			{"win_ext_unc_abs_non_config", `cd repo && echo ok > '\\?\UNC\server\share\other\config.toml'`, winOpts, GuardDecisionAllow},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				if runtime.GOOS == "windows" && (strings.Contains(tc.cmd, `\\server\share`) || strings.Contains(tc.cmd, `\\?\UNC\server\share`)) {
+					t.Skip("synthetic UNC path triggers live SMB lookup on Windows")
+				}
 				dec, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
 					Cwd:       repo,
 					ToolName:  "Bash",

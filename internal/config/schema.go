@@ -186,6 +186,8 @@ var (
 		"findings_hygiene_mode",
 		"non_convergence_mode",
 		"triage_architect_trigger",
+		"multi_lane_partition",
+		"context_window_tokens",
 	)
 	barKeys = toSet(
 		"real_cases_only",
@@ -246,12 +248,12 @@ var (
 		"ignore_globs",
 	)
 
-	// Exact 45-key allowlist for .stewardkit.local.toml and Project Mode user fallbacks:
+	// Exact 47-key allowlist for .stewardkit.local.toml and Project Mode user fallbacks:
 	//   - stewardkit (3): orchestration_mode, require_specialist_skills, recommended_specialist_catalog
 	//   - git (1): push_policy
 	//   - docs (2): timezone, clock_format
 	//   - hygiene (5): min_free_disk_gb, disk_check_path, max_followups_before_checkin, allow_overnight_loops, allow_agent_allow_once
-	//   - workflow (9): all workflow.* keys
+	//   - workflow (11): all workflow.* keys
 	//   - specialists (13): all specialists.* keys except storage, repo_dir (tier_map stays personal/local-only)
 	//   - simplify (6): all simplify.* keys
 	//   - bar (6): security_audit, security_audit_mode, performance_audit, performance_audit_mode, verifier_audit_mode, release_audit_mode
@@ -281,6 +283,8 @@ var (
 		"findings_hygiene_mode",
 		"non_convergence_mode",
 		"triage_architect_trigger",
+		"multi_lane_partition",
+		"context_window_tokens",
 	)
 	LocalAllowedSpecialistsKeys = toSet(
 		"tailor_missing",
@@ -325,7 +329,7 @@ var (
 	localLockedSimplifyKeys     = setDiff(simplifyKeys, LocalAllowedSimplifyKeys)
 	localLockedBarKeys          = setDiff(barKeys, LocalAllowedBarKeys)
 
-	// User config (~/.config/stewardkit/config.toml) allowed keys (55 leaf keys).
+	// User config (~/.config/stewardkit/config.toml) allowed keys (57 leaf keys).
 	UserAllowedStewardkitKeys = toSet(
 		"schema_version",
 		"profile",
@@ -366,6 +370,8 @@ var (
 		"findings_hygiene_mode",
 		"non_convergence_mode",
 		"triage_architect_trigger",
+		"multi_lane_partition",
+		"context_window_tokens",
 	)
 	UserAllowedSpecialistsKeys = toSet(
 		"tailor_missing",
@@ -418,6 +424,7 @@ type ProfilePreset struct {
 	WorkflowFindingsHygieneMode             string
 	WorkflowNonConvergenceMode              string
 	WorkflowTriageArchitectTrigger          string
+	WorkflowMultiLanePartition              bool
 	SpecialistsArchitectHandoff             string
 	SpecialistsRequireExplicitModel         string
 	SpecialistsModelFloorEnforcement        string
@@ -451,6 +458,7 @@ var ProfileDefaults = map[string]ProfilePreset{
 		WorkflowFindingsHygieneMode:             "off",
 		WorkflowNonConvergenceMode:              "off",
 		WorkflowTriageArchitectTrigger:          "off",
+		WorkflowMultiLanePartition:              false,
 		SpecialistsArchitectHandoff:             "off",
 		SpecialistsRequireExplicitModel:         "off",
 		SpecialistsModelFloorEnforcement:        "off",
@@ -481,6 +489,7 @@ var ProfileDefaults = map[string]ProfilePreset{
 		WorkflowFindingsHygieneMode:             "enforce",
 		WorkflowNonConvergenceMode:              "enforce",
 		WorkflowTriageArchitectTrigger:          "auto",
+		WorkflowMultiLanePartition:              true,
 		SpecialistsArchitectHandoff:             DefaultSpecialistsArchitectHandoff,
 		SpecialistsRequireExplicitModel:         "with_tier_map",
 		SpecialistsModelFloorEnforcement:        "advisory",
@@ -511,6 +520,7 @@ var ProfileDefaults = map[string]ProfilePreset{
 		WorkflowFindingsHygieneMode:             "enforce",
 		WorkflowNonConvergenceMode:              "enforce",
 		WorkflowTriageArchitectTrigger:          "auto",
+		WorkflowMultiLanePartition:              true,
 		SpecialistsArchitectHandoff:             DefaultSpecialistsArchitectHandoff,
 		SpecialistsRequireExplicitModel:         "always",
 		SpecialistsModelFloorEnforcement:        "enforce",
@@ -706,6 +716,30 @@ func (c *Config) EffectiveArchitectProvenance() string {
 		"enforce",
 		c,
 	)
+}
+
+// EffectiveMultiLanePartition reports whether context-window-scaled multi-lane
+// review partitioning is enabled (defaults to true when c is nil).
+func (c *Config) EffectiveMultiLanePartition() bool {
+	if c == nil {
+		return true
+	}
+	return c.Workflow.MultiLanePartition
+}
+
+// EffectiveContextWindowTokens returns the configured context window token
+// budget for multi-lane partitioning (0 = auto 200000; returns 0 when c is nil or negative).
+func (c *Config) EffectiveContextWindowTokens() int {
+	if c == nil || c.Workflow.ContextWindowTokens < 0 {
+		return 0
+	}
+	return c.Workflow.ContextWindowTokens
+}
+
+// IsStrictEnforcementActive reports whether strict workflow or model-floor
+// enforcement is active for cfg (config-driven replacement for profile == "strict").
+func IsStrictEnforcementActive(cfg *Config) bool {
+	return cfg != nil && (cfg.EffectiveWorkflow().StateMachine == "enforce" || cfg.EffectiveModelFloorEnforcement() == "enforce")
 }
 
 func validateEnumField(val *string, field, defaultVal string, valid []string) error {
@@ -1299,6 +1333,8 @@ type WorkflowConfig struct {
 	FindingsHygieneMode    string `json:"findings_hygiene_mode"`
 	NonConvergenceMode     string `json:"non_convergence_mode"`
 	TriageArchitectTrigger string `json:"triage_architect_trigger"`
+	MultiLanePartition     bool   `json:"multi_lane_partition"`
+	ContextWindowTokens    int    `json:"context_window_tokens"`
 }
 
 // DefaultWorkflowConfigForProfile returns a WorkflowConfig initialized from
@@ -1315,6 +1351,8 @@ func DefaultWorkflowConfigForProfile(profile string) WorkflowConfig {
 		FindingsHygieneMode:    pdef.WorkflowFindingsHygieneMode,
 		NonConvergenceMode:     pdef.WorkflowNonConvergenceMode,
 		TriageArchitectTrigger: pdef.WorkflowTriageArchitectTrigger,
+		MultiLanePartition:     pdef.WorkflowMultiLanePartition,
+		ContextWindowTokens:    0,
 	}
 }
 
@@ -1335,13 +1373,15 @@ func (w WorkflowConfig) RedactedCopy() WorkflowConfig {
 		FindingsHygieneMode:    prescreens.RedactSecretsInText(w.FindingsHygieneMode),
 		NonConvergenceMode:     prescreens.RedactSecretsInText(w.NonConvergenceMode),
 		TriageArchitectTrigger: prescreens.RedactSecretsInText(w.TriageArchitectTrigger),
+		MultiLanePartition:     w.MultiLanePartition,
+		ContextWindowTokens:    w.ContextWindowTokens,
 	}
 }
 
 // Validate normalizes and validates WorkflowConfig in place.
 func (w *WorkflowConfig) Validate() error {
 	def := DefaultWorkflowConfig()
-	return firstError(
+	if err := firstError(
 		validateEnumField(&w.StateMachine, "workflow.state_machine", def.StateMachine, ValidWorkflowEnforcementModes),
 		validateEnumField(&w.PlanConfirmation, "workflow.plan_confirmation", def.PlanConfirmation, ValidPlanConfirmationModes),
 		validateEnumField(&w.SweepGate, "workflow.sweep_gate", def.SweepGate, ValidWorkflowEnforcementModes),
@@ -1350,7 +1390,13 @@ func (w *WorkflowConfig) Validate() error {
 		validateEnumField(&w.FindingsHygieneMode, "workflow.findings_hygiene_mode", def.FindingsHygieneMode, ValidWorkflowEnforcementModes),
 		validateEnumField(&w.NonConvergenceMode, "workflow.non_convergence_mode", def.NonConvergenceMode, ValidWorkflowEnforcementModes),
 		validateEnumField(&w.TriageArchitectTrigger, "workflow.triage_architect_trigger", def.TriageArchitectTrigger, ValidTriageArchitectTriggerModes),
-	)
+	); err != nil {
+		return err
+	}
+	if w.ContextWindowTokens < 0 {
+		return newConfigError("workflow.context_window_tokens must be >= 0 (0 = auto 200000)")
+	}
+	return nil
 }
 
 // SpecialistsConfig represents [stewardkit.specialists].
@@ -1994,6 +2040,8 @@ func (d ConfigDict) FlatItems() []KeyValue {
 		{"workflow.findings_hygiene_mode", d.Workflow.FindingsHygieneMode},
 		{"workflow.non_convergence_mode", d.Workflow.NonConvergenceMode},
 		{"workflow.triage_architect_trigger", d.Workflow.TriageArchitectTrigger},
+		{"workflow.multi_lane_partition", d.Workflow.MultiLanePartition},
+		{"workflow.context_window_tokens", d.Workflow.ContextWindowTokens},
 		{"specialists.tailor_missing", d.Specialists.TailorMissing},
 		{"specialists.storage", d.Specialists.Storage},
 		{"specialists.repo_dir", d.Specialists.RepoDir},
@@ -2360,6 +2408,8 @@ func (u *UserConfig) FlatItems() []KeyValue {
 		"findings_hygiene_mode",
 		"non_convergence_mode",
 		"triage_architect_trigger",
+		"multi_lane_partition",
+		"context_window_tokens",
 	} {
 		if v, ok := u.Workflow[key]; ok {
 			items = append(items, KeyValue{Key: "workflow." + key, Value: v})

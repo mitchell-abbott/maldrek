@@ -1684,20 +1684,20 @@ const sampleValidCompactArchitectSpec = `# Feature Spec
 - New internal/ packages: None
 
 ## Interface & Invariant Contracts
-- Keep existing CompactReminderResult JSON backward-compatible.
+- Keep existing ` + "`CompactReminderResult`" + ` JSON backward-compatible.
 
 ## Statechart & Failure Modes
-- Stateless — N/A. Absent spec renders hint.
+- Stateless — N/A; absent spec renders hint.
 
 ## Sibling-Sink Inventory
-- Checked compact.go and types.go.
+- Checked ` + "`compact.go`" + ` and ` + "`types.go`" + `.
 
 ## Hard-Blocker & Trust-Boundary Check
 - No hand-rolled grammar parsers.
 - Open Decisions / Unvetted Dependencies: Need owner sign-off on flag name
 
 ## Work Slices & Test Matrix
-- Slice 2C: hooks compact and guard_subagent unit tests.
+- Slice 2C: ` + "`internal/hooks/compact.go`" + ` and ` + "`guard_subagent`" + ` unit tests.
 `
 
 func TestBuildCompactReminder_ArchitectSpecReinjection(t *testing.T) {
@@ -2057,12 +2057,19 @@ func TestBuildCompactReminder_ArchitectSpecReinjection(t *testing.T) {
 		}, config.ResolveOptions{HomeDir: home, Env: env}); err != nil {
 			t.Fatalf("RecordObservedSpawn(architect): %v", err)
 		}
+		// SaveBranchSpec must reject literal "HEAD" fail-closed.
 		if _, err := sweepreceipt.SaveBranchSpec(ctx, repo, cfg, "HEAD", sampleValidCompactArchitectSpec, sweepreceipt.SaveSpecOptions{
 			ResolveOpts: config.ResolveOptions{HomeDir: home, Env: env},
 			Now:         nowFn,
-		}); err != nil {
-			t.Fatalf("SaveBranchSpec(HEAD): %v", err)
+		}); err == nil {
+			t.Fatalf("SaveBranchSpec(HEAD) unexpectedly succeeded, want fail-closed error")
 		}
+		// Seed a literal "HEAD" branch spec directly on disk in the external store to prove detached HEAD never probes it.
+		specDir, err := config.ExternalStateDir(repo, config.ResolveOptions{HomeDir: home, Env: env})
+		if err != nil {
+			t.Fatalf("ExternalStateDir: %v", err)
+		}
+		writeTestFile(t, filepath.Join(specDir, "specs", "head.md"), sampleValidCompactArchitectSpec, 0o600)
 		// In per-branch directory mode (docs.findings = "docs/findings"), seed docs/findings/head.md
 		// to prove detached HEAD leaves listOpts.Branch nil and never loads a literal "HEAD" branch ledger.
 		writeTestFile(t, filepath.Join(repo, "docs", "findings", "head.md"), "# Findings & Sweep Log\n\n## Active Branch Steps & Kept Findings\n\n| ID | Triage | Bar | Status | Summary |\n| --- | --- | --- | --- | --- |\n| `F-HEAD` | Keep | Bar #1 | Open | bogus head finding |\n", 0o644)
@@ -2107,7 +2114,7 @@ func TestBuildCompactReminder_ArchitectSpecReinjection(t *testing.T) {
 	})
 }
 
-func TestSliceR2B_CompactCoordHintConfigDrivenU1(t *testing.T) {
+func TestCompactReminderCoordinatorHintConfigDriven(t *testing.T) {
 	ctx := context.Background()
 	// light profile with coordinator_ack_pause = "escalated" emits Optional Coordinator Skill Hint.
 	lightTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "light"`, 1) +
@@ -2139,5 +2146,44 @@ func TestSliceR2B_CompactCoordHintConfigDrivenU1(t *testing.T) {
 	}
 	if strings.Contains(res2.ReminderMarkdown, "Optional Coordinator Skill Hint") {
 		t.Fatalf("expected Optional Coordinator Skill Hint suppressed when coordinator_ack_pause=off and no workflow:\n%s", res2.ReminderMarkdown)
+	}
+}
+
+func TestCompactReminderCoordinatorHonorsTierMapAndStrictEnforcement(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	toml := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)
+	repo, home, env := initTestGitRepo(t, toml)
+	runTestGit(t, repo, "checkout", "-b", "feat/coord-tiermap-override")
+
+	localTOML := `
+[stewardkit.specialists]
+model_routing = "recommended"
+coordinator_model_routing = "advisory"
+coordinator_ack_pause = "escalated"
+model_floor_enforcement = "advisory"
+
+[stewardkit.workflow]
+state_machine = "advisory"
+
+[stewardkit.specialists.tier_map.antigravity.domains]
+coordinator = "Custom Coordinator Model"
+`
+	writeTestFile(t, filepath.Join(repo, config.LocalConfigFilename), localTOML, 0o644)
+
+	res, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+		Event:   GuardEventSessionStart,
+		Format:  HookFormatAntigravity,
+		HomeDir: home,
+		Env:     env,
+	})
+	if err != nil {
+		t.Fatalf("BuildCompactReminder: %v", err)
+	}
+	if res.CoordinatorRecommendation == nil {
+		t.Fatalf("expected non-nil CoordinatorRecommendation")
+	}
+	if got := res.CoordinatorRecommendation.TierMapModels["antigravity"]; !strings.Contains(strings.Join(got, ","), "Custom Coordinator Model") {
+		t.Errorf("CoordinatorRecommendation.TierMapModels[antigravity] = %v, want Custom Coordinator Model override", got)
 	}
 }

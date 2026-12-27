@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -9498,7 +9499,7 @@ func TestPrepareBaselineSweepSingleVsMultiChunkEscalation(t *testing.T) {
 	})
 
 	t.Run("I7F_1_strict_security_sensitive_baseline_simplify_escalation", func(t *testing.T) {
-		const secReason = "security-sensitive scope under strict profile or kept security findings"
+		const secReason = "security-sensitive scope under enforced workflow/model-floor policy or kept security findings"
 		const multiReason = "multi-chunk --baseline sweep"
 
 		setupBaselineRepo := func(t *testing.T, profile string, files map[string]string) (string, string, string) {
@@ -9615,7 +9616,7 @@ func makeValidArchitectSpecMarkdown(extraBody string) string {
 - ` + "`Compute()`" + ` is deterministic and side-effect free.
 
 ## Statechart & Failure Modes
-- Invalid input fails closed with typed error.
+- Stateless — N/A; invalid input fails closed with typed error.
 
 ## Sibling-Sink Inventory
 - Checked all sibling callers in ` + "`pkg/`" + `.
@@ -9808,12 +9809,10 @@ func TestSweepPrepArchitectSpecAttachment(t *testing.T) {
 			}
 		}
 
-		// >16 KiB UTF-8 rune-safe truncation + secret redaction + dynamic fencing.
-		// Place a 3-byte UTF-8 rune ('€' = 0xE2 0x82 0xAC) straddling byte 16384.
+		// 24 KiB (<= 64 KiB) spec renders completely inline with zero truncation + secret redaction + dynamic fencing.
 		secretToken := "ghp_" + strings.Repeat("A1b2", 9)
 		prefix := "# Spec\nSecret: " + secretToken + "\n```bash\necho hi\n```\n"
-		padLen := maxArchitectSpecInlineBytes - len(prefix) - 1
-		longSpec := prefix + strings.Repeat("x", padLen) + "€" + strings.Repeat("y", 200)
+		longSpec := prefix + strings.Repeat("x", 24*1024-len(prefix)) + "€" + strings.Repeat("y", 200)
 		longPath := filepath.Join(tmpDir, "long-spec.md")
 		writeFile(t, longPath, longSpec)
 
@@ -9827,20 +9826,20 @@ func TestSweepPrepArchitectSpecAttachment(t *testing.T) {
 		if err != nil {
 			t.Fatalf("PrepareSweep(--arch-spec long): %v", err)
 		}
-		if rep.ArchitectSpec == nil || !rep.ArchitectSpec.Present || rep.ArchitectSpec.Source != "flag" || !rep.ArchitectSpec.Truncated {
-			t.Fatalf("expected truncated flag ArchitectSpec, got %+v", rep.ArchitectSpec)
+		if rep.ArchitectSpec == nil || !rep.ArchitectSpec.Present || rep.ArchitectSpec.Source != "flag" || rep.ArchitectSpec.Truncated {
+			t.Fatalf("expected non-truncated flag ArchitectSpec, got %+v", rep.ArchitectSpec)
 		}
-		if len(rep.ArchitectSpec.Content) > maxArchitectSpecInlineBytes {
-			t.Errorf("inline Content len=%d exceeds %d", len(rep.ArchitectSpec.Content), maxArchitectSpecInlineBytes)
+		if !strings.Contains(rep.ArchitectSpec.Content, "€"+strings.Repeat("y", 200)) {
+			t.Errorf("inline ArchitectSpec Content was truncated; missing tail content")
 		}
 		if !utf8.ValidString(rep.ArchitectSpec.Content) || !utf8.ValidString(rep.BundleMarkdown) {
-			t.Errorf("truncated Architect Spec broke UTF-8 validity")
+			t.Errorf("Architect Spec broke UTF-8 validity")
 		}
 		if strings.Contains(rep.BundleMarkdown, secretToken) || strings.Contains(rep.ArchitectSpec.Content, secretToken) {
 			t.Errorf("secret token leaked into Architect Spec bundle")
 		}
-		if !strings.Contains(rep.BundleMarkdown, "truncated to 16 KiB") || !strings.Contains(rep.BundleMarkdown, "````markdown") {
-			t.Errorf("expected truncation notice and dynamic fence in bundle:\n%s", rep.BundleMarkdown)
+		if strings.Contains(rep.BundleMarkdown, "truncated to 16 KiB") || !strings.Contains(rep.BundleMarkdown, "````markdown") {
+			t.Errorf("expected no truncation notice and dynamic fence in bundle")
 		}
 	})
 
@@ -10265,13 +10264,13 @@ func TestSlice3WorkflowConfigModesAndSpecBoundaryDrift(t *testing.T) {
 		files := []ChangedFile{
 			{Path: "internal/allowed/a.go", Status: "M"},
 			{Path: "internal/config/extra.go", Status: "A"},
-			{Path: "internal/other/api.go", Status: "M"},
+			{Path: "Cargo.toml", Status: "M"},
 			{Path: "internal/other/api_test.go", Status: "A"},
 		}
 		diffText := strings.Join([]string{
-			"diff --git a/internal/other/api.go b/internal/other/api.go",
-			"+++ b/internal/other/api.go",
-			"+func NewExportedThing() {}",
+			"diff --git a/Cargo.toml b/Cargo.toml",
+			"+++ b/Cargo.toml",
+			"+[dependencies]",
 			"diff --git a/internal/allowed/a.go b/internal/allowed/a.go",
 			"+++ b/internal/allowed/a.go",
 			"+func AllowedExported() {}",
@@ -10281,7 +10280,7 @@ func TestSlice3WorkflowConfigModesAndSpecBoundaryDrift(t *testing.T) {
 		if len(drift) != 2 {
 			t.Fatalf("expected 2 boundary drift items, got %v", drift)
 		}
-		if !strings.Contains(drift[0], "internal/config/extra.go") || !strings.Contains(drift[1], "internal/other/api.go") {
+		if !strings.Contains(drift[0], "Cargo.toml") || !strings.Contains(drift[1], "internal/config/extra.go") {
 			t.Fatalf("unexpected boundary drift items: %v", drift)
 		}
 
@@ -10316,4 +10315,255 @@ func TestSlice3WorkflowConfigModesAndSpecBoundaryDrift(t *testing.T) {
 			t.Fatalf("rendered pre-commit bundle missing spec_boundary_drift alert:\n%s", md)
 		}
 	})
+}
+
+func TestSpecBoundaryDriftUsesCanonicalTestAndManifestRegistries(t *testing.T) {
+	cfg, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatalf("DefaultConfigForProfile: %v", err)
+	}
+	cfg.Workflow.TriageArchitectTrigger = "auto"
+	cfg.Specialists.ArchitectHandoff = "auto"
+
+	archSpec := &ArchitectSpecSummary{
+		Present:       true,
+		Source:        "branch-store",
+		ProposedPaths: []string{"src/app.py"},
+	}
+	files := []ChangedFile{
+		{Status: "A", Path: "tests/test_app.py"},
+		{Status: "A", Path: "web/app.spec.ts"},
+		{Status: "M", Path: "Cargo.toml"},
+		{Status: "M", Path: "package.json"},
+		{Status: "M", Path: "pyproject.toml"},
+		{Status: "M", Path: "go.mod"},
+	}
+	drift := collectSpecBoundaryDrift(files, "", archSpec, preCommitAuditResult{}, cfg, false)
+	joined := strings.Join(drift, "\n")
+	if strings.Contains(joined, "test_app.py") || strings.Contains(joined, "app.spec.ts") {
+		t.Errorf("expected canonical test files excluded from boundary drift, got:\n%s", joined)
+	}
+	for _, manifest := range []string{"Cargo.toml", "package.json", "pyproject.toml", "go.mod"} {
+		if !strings.Contains(joined, manifest) {
+			t.Errorf("expected canonical manifest %q in boundary drift, got:\n%s", manifest, joined)
+		}
+	}
+}
+
+func TestPreCommitSiblingsAndBoundaryDriftNoTruncation(t *testing.T) {
+	home, repo := initProjectRepo(t, t.TempDir(), nil)
+	_ = home
+	// Create 40 sibling files in one dir and 100 across other dirs (>32 per dir and >128 total).
+	for i := 0; i < 40; i++ {
+		writeFile(t, filepath.Join(repo, "pkg", fmt.Sprintf("sib_%02d.go", i)), "package pkg\n")
+	}
+	for d := 0; d < 5; d++ {
+		for i := 0; i < 20; i++ {
+			writeFile(t, filepath.Join(repo, fmt.Sprintf("d%d", d), fmt.Sprintf("f_%02d.go", i)), fmt.Sprintf("package d%d\n", d))
+		}
+	}
+	runGitTest(t, repo, "add", ".")
+	runGitTest(t, repo, "commit", "-m", "add many siblings")
+
+	var touched []ChangedFile
+	touched = append(touched, ChangedFile{Status: "M", Path: "pkg/sib_00.go"})
+	for d := 0; d < 5; d++ {
+		touched = append(touched, ChangedFile{Status: "M", Path: fmt.Sprintf("d%d/f_00.go", d)})
+	}
+
+	sibs := collectPreCommitSiblingSurface(context.Background(), repo, repo, ".", "", touched, nil, nil, false)
+	totalSibs := 0
+	pkgSibs := 0
+	for _, entry := range sibs {
+		if entry.Truncated {
+			t.Errorf("dir %q unexpectedly truncated", entry.Directory)
+		}
+		if entry.Directory == "pkg" {
+			pkgSibs = len(entry.SiblingFiles)
+		}
+		totalSibs += len(entry.SiblingFiles)
+	}
+	if pkgSibs != 39 {
+		t.Errorf("pkg sibling count = %d, want 39 (untruncated)", pkgSibs)
+	}
+	if totalSibs != 39+5*19 {
+		t.Errorf("total sibling count = %d, want %d (untruncated)", totalSibs, 39+5*19)
+	}
+
+	// >32 boundary drift items must all be emitted without truncation.
+	cfg, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatalf("DefaultConfigForProfile: %v", err)
+	}
+	cfg.Workflow.TriageArchitectTrigger = "auto"
+	cfg.Specialists.ArchitectHandoff = "auto"
+	archSpec := &ArchitectSpecSummary{Present: true, Source: "branch-store", ProposedPaths: []string{"allowed/a.go"}}
+	var driftFiles []ChangedFile
+	for i := 0; i < 40; i++ {
+		driftFiles = append(driftFiles, ChangedFile{Status: "A", Path: fmt.Sprintf("newpkg/file_%02d.go", i)})
+	}
+	drift := collectSpecBoundaryDrift(driftFiles, "", archSpec, preCommitAuditResult{}, cfg, false)
+	if len(drift) != 40 {
+		t.Errorf("spec boundary drift count = %d, want 40 (untruncated)", len(drift))
+	}
+}
+
+func TestZeroChangeFreezeSkipped(t *testing.T) {
+	ctx := context.Background()
+	home, repo := initProjectRepo(t, t.TempDir(), nil)
+	runGitTest(t, repo, "checkout", "-b", "feat/zero-change-no-freeze")
+	// Only an exempt doc edit -> ZeroChangeExit == true.
+	writeFile(t, filepath.Join(repo, "docs", "findings.md"), "# Findings\n\nNo code change.\n")
+	runGitTest(t, repo, "add", "docs/findings.md")
+	runGitTest(t, repo, "commit", "-m", "exempt only")
+
+	rep, err := PrepareSweep(ctx, repo, SweepOptions{
+		Freeze:        true,
+		SkipChecks:    true,
+		IncludeSkills: Bool(false),
+		HomeDir:       home,
+		DiskUsageFn:   ampleDisk,
+	})
+	if err != nil {
+		t.Fatalf("PrepareSweep: %v", err)
+	}
+	if !rep.ZeroChangeExit {
+		t.Fatalf("expected ZeroChangeExit=true")
+	}
+	if rep.FreezeActive {
+		t.Fatalf("expected FreezeActive=false when ZeroChangeExit=true")
+	}
+}
+
+func TestMultiLanePartitionContextWindowScalingAndPrecedence(t *testing.T) {
+	cfg, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatalf("DefaultConfigForProfile: %v", err)
+	}
+	cfg.Workflow.MultiLanePartition = true
+	cfg.Workflow.ContextWindowTokens = 128_000
+
+	// default -> config -> env -> cli precedence.
+	cfgStd, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatalf("DefaultConfigForProfile: %v", err)
+	}
+	tok, src, err := ResolveEffectiveContextTokens(cfgStd, SweepOptions{Env: map[string]string{}})
+	if err != nil || tok != 200_000 || src != "default" {
+		t.Fatalf("default = (%d, %q, %v), want (200000, default, nil)", tok, src, err)
+	}
+	tok, src, err = ResolveEffectiveContextTokens(cfg, SweepOptions{Env: map[string]string{}})
+	if err != nil || tok != 128_000 || src != "config" {
+		t.Fatalf("config = (%d, %q, %v), want (128000, config, nil)", tok, src, err)
+	}
+	tok, src, err = ResolveEffectiveContextTokens(cfg, SweepOptions{Env: map[string]string{"STEWARDKIT_CONTEXT_TOKENS": "64000"}})
+	if err != nil || tok != 64_000 || src != "env" {
+		t.Fatalf("env = (%d, %q, %v), want (64000, env, nil)", tok, src, err)
+	}
+	tok, src, err = ResolveEffectiveContextTokens(cfg, SweepOptions{ContextTokens: Int(32_000), Env: map[string]string{"STEWARDKIT_CONTEXT_TOKENS": "64000"}})
+	if err != nil || tok != 32_000 || src != "cli" {
+		t.Fatalf("cli = (%d, %q, %v), want (32000, cli, nil)", tok, src, err)
+	}
+
+	// Scaling clamps across 32k/64k/128k/200k/1M and direct --max-bytes override.
+	cases := []struct {
+		tokens      int
+		maxOverride *int
+		wantBytes   int
+		wantTrigger int
+	}{
+		{32_000, nil, 16_000, 4},
+		{64_000, nil, 32_000, 4},
+		{128_000, nil, 64_000, 9},
+		{200_000, nil, 100_000, 15},
+		{1_000_000, nil, 250_000, 15},
+		{200_000, Int(20_000), 20_000, 4},
+	}
+	for _, tc := range cases {
+		gotB, gotT, err := ResolveMultiLaneThresholds(tc.tokens, tc.maxOverride)
+		if err != nil || gotB != tc.wantBytes || gotT != tc.wantTrigger {
+			t.Errorf("thresholds(%d, %v) = (%d, %d, %v), want (%d, %d, nil)", tc.tokens, tc.maxOverride, gotB, gotT, err, tc.wantBytes, tc.wantTrigger)
+		}
+	}
+
+	// Opt-out disables activation and keeps lanes non-nil [].
+	offCfg, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatalf("DefaultConfigForProfile: %v", err)
+	}
+	offCfg.Workflow.MultiLanePartition = false
+	mpOff, err := buildMultiLanePartition(offCfg, SweepOptions{Env: map[string]string{}}, false, "diff --git a/a.go b/a.go\n", 500_000, []ChangedFile{{Status: "M", Path: "a.go"}})
+	if err != nil || mpOff.Enabled || mpOff.Active || mpOff.Lanes == nil {
+		t.Fatalf("opt-out partition = (%+v, %v), want enabled=false active=false non-nil lanes", mpOff, err)
+	}
+
+	// Active partition renders Markdown with single-agent guidance.
+	diffText := "diff --git a/pkg1/a.go b/pkg1/a.go\n" + strings.Repeat("+a\n", 4000) +
+		"diff --git a/pkg2/b.go b/pkg2/b.go\n" + strings.Repeat("+b\n", 4000)
+	mpOn, err := buildMultiLanePartition(cfg, SweepOptions{MaxBytes: Int(10_000), Env: map[string]string{}}, false, diffText, len(diffText), []ChangedFile{
+		{Status: "M", Path: "pkg1/a.go"},
+		{Status: "M", Path: "pkg2/b.go"},
+	})
+	if err != nil || !mpOn.Active || len(mpOn.Lanes) < 2 {
+		t.Fatalf("active partition = (%+v, %v), want active with >=2 lanes", mpOn, err)
+	}
+	md := strings.Join(renderMultiLanePartitionSection(mpOn), "\n")
+	if !strings.Contains(md, "## Multi-Lane Review Partition") || !strings.Contains(md, "orchestration_mode = single-agent") {
+		t.Errorf("multi-lane markdown missing expected headers/guidance:\n%s", md)
+	}
+}
+
+func TestUntouchedBranchPackagesAndBranchSiblingSurface(t *testing.T) {
+	cfg, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatalf("DefaultConfigForProfile: %v", err)
+	}
+	files := []ChangedFile{
+		{Status: "M", Path: "pkg1/a.go"},
+		{Status: "M", Path: "pkg2/b.go"},
+	}
+	prev := "deadbeef"
+	incDiff := "diff --git a/pkg1/a.go b/pkg1/a.go\n+x\n"
+	pkgs := buildUntouchedBranchPackages(files, false, &prev, incDiff, cfg, false, nil, false)
+	if len(pkgs) != 1 || pkgs[0].Directory != "pkg2" {
+		t.Fatalf("prev-sha untouched packages = %+v, want [pkg2]", pkgs)
+	}
+	md := strings.Join(renderUntouchedBranchPackagesSection(pkgs), "\n")
+	if !strings.Contains(md, "## Untouched Branch Packages (Anti-Tunnel-Focus Surface)") || !strings.Contains(md, "`pkg2`") {
+		t.Errorf("untouched packages markdown missing expected content:\n%s", md)
+	}
+
+	// non_convergence_mode = "off" suppresses non-convergence trigger when prevSHA is nil.
+	cfgOff, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatalf("DefaultConfigForProfile: %v", err)
+	}
+	cfgOff.Workflow.NonConvergenceMode = "off"
+	if got := buildUntouchedBranchPackages(files, false, nil, "", cfgOff, true, map[string]bool{"pkg1/a.go": true}, false); len(got) != 0 {
+		t.Fatalf("expected nil/empty untouched packages when non_convergence_mode=off, got %+v", got)
+	}
+
+	// BranchSiblingSurface collects cross-package siblings outside uncommitted dir.
+	_, repo := initProjectRepo(t, t.TempDir(), nil)
+	writeFile(t, filepath.Join(repo, "pkg1", "a.go"), "package pkg1\n")
+	writeFile(t, filepath.Join(repo, "pkg1", "a_sib.go"), "package pkg1\n")
+	writeFile(t, filepath.Join(repo, "pkg2", "b.go"), "package pkg2\n")
+	writeFile(t, filepath.Join(repo, "pkg2", "b_sib.go"), "package pkg2\n")
+	runGitTest(t, repo, "add", ".")
+	runGitTest(t, repo, "commit", "-m", "base pkgs")
+	mb := strings.TrimSpace(runGitTest(t, repo, "rev-parse", "HEAD"))
+
+	runGitTest(t, repo, "checkout", "-b", "feat/branch-sibs")
+	writeFile(t, filepath.Join(repo, "pkg2", "b.go"), "package pkg2\nfunc B() {}\n")
+	runGitTest(t, repo, "add", "pkg2/b.go")
+	runGitTest(t, repo, "commit", "-m", "modify pkg2")
+
+	uncommitted := []SiblingSurfaceDir{{Directory: "pkg1", TouchedFiles: []string{"pkg1/a.go"}, SiblingFiles: []string{"pkg1/a_sib.go"}}}
+	branchSibs, err := collectBranchSiblingSurface(context.Background(), repo, repo, ".", "", &mb, uncommitted, nil, nil, false)
+	if err != nil {
+		t.Fatalf("collectBranchSiblingSurface: %v", err)
+	}
+	if len(branchSibs) != 1 || branchSibs[0].Directory != "pkg2" || !slices.Contains(branchSibs[0].SiblingFiles, "pkg2/b_sib.go") {
+		t.Fatalf("branchSibs = %+v, want pkg2 with pkg2/b_sib.go", branchSibs)
+	}
 }

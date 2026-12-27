@@ -737,7 +737,7 @@ func TestStage7SweepPrepPreCommitCLI(t *testing.T) {
 		},
 		{
 			args:       []string{"sweep-prep", repo, "--pre-commit", "--max-bytes", "50000", "--home", home, "--json"},
-			wantSubstr: "--max-bytes requires --baseline",
+			wantSubstr: "cannot combine --max-bytes with --unfreeze, --pre-commit, or --scope",
 		},
 	}
 	for _, tc := range flagErrorCases {

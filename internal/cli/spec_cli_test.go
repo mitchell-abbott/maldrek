@@ -64,10 +64,12 @@ const testCheckinArchitectSpec = `## Component & File Map
 - New internal/ packages: None
 
 ## Interface & Invariant Contracts
-- Update intent document.
+- Update ` + "`docs/intent.md`" + ` with explicit owner-approved wording.
+- Before: old intent rule.
+- After: new intent rule.
 
 ## Statechart & Failure Modes
-- Stateless — N/A.
+- Stateless — N/A; invalid input returns an error and leaves file unchanged.
 
 ## Sibling-Sink Inventory
 - ` + "`docs/intent.md`" + ` only.

@@ -163,12 +163,14 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 			"Inventory every sibling caller, handler, OS path, and shared registry sharing the pattern upfront so coders eliminate entire failure classes in one pass.",
 			"Resolve same-spot conflicts and design trade-offs explicitly so all competing invariants hold simultaneously and decisions are documented in `docs.how_it_works`.",
 			"Reject over-engineered abstractions, premature new packages, and out-of-scope non-goals upfront against `AGENTS.md` Hard Blockers and `docs.intent`.",
+			"Enforce Zero Downstream Decision Delegation: write decision-complete specs specifying every finding, exact protected-file Before/After wording or fenced diff, explicit ratchet/blocked-new justification, symbol signature, config key/default/count, rename target, JSON/Markdown schema, and error string verbatim so standard/medium coders and reviewers never invent wording or behavior; never artificially compress specs under 16 KiB (use the full <= 64 KiB budget when needed; sweep-prep renders validated specs in full with zero inline truncation).",
 		},
 		FailureModes: []string{
 			"Introducing circular package imports, unvetted third-party dependencies, or unauthorized new packages violating repository architectural ratchets.",
 			"Leaving state transitions implicit so edge-case races, retries, or partial failures leave systems in corrupt intermediate states.",
 			"Designing leaky interfaces that duplicate canonical registries instead of deriving from single sources of truth.",
 			"Ignoring non-default config profiles, orchestration modes, or cross-OS constraints during architectural planning.",
+			"Emitting compressed stub specs containing unfilled placeholders (TBD/TODO/FIXME), summarizing protected-file edits as '1-line wording fix' instead of verbatim Before/After text, or omitting concrete symbol/schema anchors.",
 		},
 		SecurityPerfChecks: []string{
 			"Map every trust boundary, root-containment choke point, and fail-closed error invariant explicitly in the architectural plan.",
@@ -184,6 +186,7 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 		},
 		OutputContract: []string{
 			"Produce a 6-section Architect Spec (`<= 64 KiB`) containing these exact 6 H2 headings in order (for `stewardkit spec save`): `## Component & File Map`, `## Interface & Invariant Contracts`, `## Statechart & Failure Modes`, `## Sibling-Sink Inventory`, `## Hard-Blocker & Trust-Boundary Check` (with an explicit `Open Decisions / Unvetted Dependencies` bullet), and `## Work Slices & Test Matrix`.",
+			"Specs must contain zero unfilled placeholders outside code spans/blocks, concrete structural anchors in every section, verbatim Before/After or fenced diff text for every proposed bar.protected_files path, and explicit bar.ratchet_no_growth_globs / bar.blocked_new_globs naming in Hard-Blocker & Trust-Boundary Check.",
 		},
 	},
 	"specialist-author": {

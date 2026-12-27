@@ -232,6 +232,12 @@ func DumpConfig(cfg *Config, full bool) (string, error) {
 	if full || cfg.Workflow.TriageArchitectTrigger != pdef.WorkflowTriageArchitectTrigger {
 		wfLines = append(wfLines, fmt.Sprintf("triage_architect_trigger = %s", tomlStr(cfg.Workflow.TriageArchitectTrigger)))
 	}
+	if full || cfg.Workflow.MultiLanePartition != pdef.WorkflowMultiLanePartition {
+		wfLines = append(wfLines, fmt.Sprintf("multi_lane_partition = %s", tomlBool(cfg.Workflow.MultiLanePartition)))
+	}
+	if full || cfg.Workflow.ContextWindowTokens != 0 {
+		wfLines = append(wfLines, fmt.Sprintf("context_window_tokens = %d", cfg.Workflow.ContextWindowTokens))
+	}
 	if len(wfLines) > 0 {
 		lines = append(lines, "", "[stewardkit.workflow]")
 		lines = append(lines, wfLines...)
@@ -362,6 +368,8 @@ type UserConfigInitOptions struct {
 	WorkflowFindingsHygieneMode             *string
 	WorkflowNonConvergenceMode              *string
 	WorkflowTriageArchitectTrigger          *string
+	WorkflowMultiLanePartition              *bool
+	WorkflowContextWindowTokens             *int
 	HasWorkflowDefaults                     bool
 	SpecialistsTailorMissing                *string
 	SpecialistsMinMatchScore                *float64
@@ -425,7 +433,7 @@ func DefaultUserConfigInitOptions() UserConfigInitOptions {
 		HasBarAuditDefaults:                true,
 		Timezone:                           "local",
 		ClockFormat:                        "12h",
-		// Profile-varying [stewardkit.workflow] keys (9) and the 5 profile-varying
+		// Profile-varying [stewardkit.workflow] keys (10) and the 5 profile-varying
 		// [stewardkit.specialists] policy keys are intentionally omitted by default
 		// because DumpConfig(cfg, false) omits them when matching ProfileDefaults;
 		// stamping standard defaults in user config would override strict/light repos
@@ -612,6 +620,12 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 	if opts.WorkflowIndependentTriage != nil {
 		wfChecked.IndependentTriage = *opts.WorkflowIndependentTriage
 	}
+	if opts.WorkflowMultiLanePartition != nil {
+		wfChecked.MultiLanePartition = *opts.WorkflowMultiLanePartition
+	}
+	if opts.WorkflowContextWindowTokens != nil {
+		wfChecked.ContextWindowTokens = *opts.WorkflowContextWindowTokens
+	}
 	if err := wfChecked.Validate(); err != nil {
 		return "", err
 	}
@@ -788,7 +802,9 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 		opts.WorkflowSiblingsCheckedMode != nil ||
 		opts.WorkflowFindingsHygieneMode != nil ||
 		opts.WorkflowNonConvergenceMode != nil ||
-		opts.WorkflowTriageArchitectTrigger != nil
+		opts.WorkflowTriageArchitectTrigger != nil ||
+		opts.WorkflowMultiLanePartition != nil ||
+		opts.WorkflowContextWindowTokens != nil
 	if emitWF {
 		lines = append(lines, "", "[stewardkit.workflow]")
 		if opts.HasWorkflowDefaults || opts.WorkflowStateMachine != nil {
@@ -817,6 +833,12 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 		}
 		if opts.HasWorkflowDefaults || opts.WorkflowTriageArchitectTrigger != nil {
 			lines = append(lines, fmt.Sprintf("triage_architect_trigger = %s", tomlStr(wfChecked.TriageArchitectTrigger)))
+		}
+		if opts.HasWorkflowDefaults || opts.WorkflowMultiLanePartition != nil {
+			lines = append(lines, fmt.Sprintf("multi_lane_partition = %s", tomlBool(wfChecked.MultiLanePartition)))
+		}
+		if opts.WorkflowContextWindowTokens != nil {
+			lines = append(lines, fmt.Sprintf("context_window_tokens = %d", wfChecked.ContextWindowTokens))
 		}
 	}
 

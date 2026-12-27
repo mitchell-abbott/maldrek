@@ -1484,3 +1484,47 @@ func TestOrchestrationModeMatrixWorkflowStateMachine(t *testing.T) {
 		})
 	}
 }
+
+func TestSingleAgentMultiLaneSequentialGuidanceContract(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	home := makeTempDirResolved(t)
+	repo := filepath.Join(makeTempDirResolved(t), "sa-multilane")
+	initGitFixture(t, repo, "main")
+	f := false
+	zero := 0.0
+	if _, err := installer.InitRepo(ctx, repo, installer.InitOptions{
+		Profile:               sweepprep.String("standard"),
+		OrchestrationMode:     sweepprep.String("single-agent"),
+		RequireTestsDocParity: &f,
+		MinFreeDiskGB:         &zero,
+		ScaffoldDocs:          true,
+	}); err != nil {
+		t.Fatalf("InitRepo: %v", err)
+	}
+	runGitFixture(t, repo, "add", "-A")
+	runGitFixture(t, repo, "commit", "-m", "init")
+	runGitFixture(t, repo, "checkout", "-b", "feat/sa-multilane")
+	for _, pkg := range []string{"pkgA", "pkgB", "pkgC", "pkgD", "pkgE"} {
+		writeFixtureFile(t, repo, pkg+"/file.go", "package "+strings.ToLower(pkg)+"\n"+strings.Repeat("// payload line\n", 120))
+	}
+	runGitFixture(t, repo, "add", "-A")
+	runGitFixture(t, repo, "commit", "-m", "feat: large multi-pkg diff")
+
+	outBundle := filepath.Join(makeTempDirResolved(t), "bundle.md")
+	code, out, errOut := runCLI(t, nil, "sweep-prep", repo, "--base", "main", "--context-tokens", "32000", "--out", outBundle, "--home", home, "--json")
+	if code != 0 {
+		t.Fatalf("sweep-prep failed (%d): out=%s err=%s", code, out, errOut)
+	}
+	rawBundle, err := os.ReadFile(outBundle)
+	if err != nil {
+		t.Fatalf("read bundle: %v", err)
+	}
+	bundleText := string(rawBundle)
+	if !strings.Contains(bundleText, "## Multi-Lane Review Partition") {
+		t.Errorf("expected Multi-Lane Review Partition section in bundle:\n%s", bundleText)
+	}
+	if !strings.Contains(bundleText, "single-agent") {
+		t.Errorf("expected single-agent sequential guidance in bundle")
+	}
+}

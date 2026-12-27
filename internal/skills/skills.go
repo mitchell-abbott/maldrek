@@ -1444,8 +1444,9 @@ func discoverSkillsWithConfig(
 					floorDomain = dirCand
 				}
 			}
-			minTier, minEffort := DomainMinFloor(floorDomain)
-			floorEnf := resolveModelFloorEnforcement(resolvedCfg)
+			floor := ResolveEffectiveDomainFloor(floorDomain, "", resolvedCfg)
+			minTier, minEffort := floor.EffectiveMinTier, floor.EffectiveMinEffort
+			floorEnf := floor.EnforcementMode
 			if rawTier := fm["recommended_model_tier"]; config.IsValidModelTier(rawTier) && (floorEnf != "enforce" || config.ModelTierMeetsFloor(rawTier, minTier)) {
 				recTier = rawTier
 			}

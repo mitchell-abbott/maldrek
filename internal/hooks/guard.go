@@ -2659,7 +2659,7 @@ func isStewardkitUserConfigTamper(parsed parsedStewardkitCmd) (bool, string) {
 		return true, "modifying user-level StewardKit policy via 'stewardkit user-config init' is forbidden for agent sessions (never weaken global workflow guardrails)"
 	case "backfill", "set-tier":
 		if !parsed.dryRun {
-			return true, fmt.Sprintf("modifying user-level StewardKit policy via 'stewardkit user-config %s' is forbidden for agent sessions (OD-2 anti-tamper policy)", sub)
+			return true, fmt.Sprintf("modifying user-level StewardKit policy via 'stewardkit user-config %s' is forbidden for agent sessions (owner-terminal-only policy)", sub)
 		}
 	}
 	return false, ""

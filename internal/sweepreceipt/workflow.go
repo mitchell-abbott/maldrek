@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"os/exec"
 	"regexp"
 	"runtime"
 	"strings"
@@ -961,6 +963,17 @@ func ValidateWorkflowBaseRefInGit(ctx context.Context, gitTop, baseRef, currentB
 	}
 	resolvedRef := b
 	symRes, symErr := gitutil.RunGit(ctx, gitTop, "rev-parse", "--symbolic-full-name", "--verify", "--quiet", b)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	if symRes.ExitCode < 0 || errors.Is(symErr, exec.ErrNotFound) || errors.Is(symErr, gitutil.ErrOutputTooLarge) {
+		return wrapReceiptError(
+			symErr,
+			"invalid base_ref %q: %s",
+			prescreens.RedactSecretsInText(b),
+			gitutil.FormatGitErrDetail(symErr, symRes.Stderr),
+		)
+	}
 	symFull := strings.TrimSpace(symRes.Stdout)
 	if (symErr != nil || symFull == "") && !strings.Contains(b, "/") {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -969,6 +982,17 @@ func ValidateWorkflowBaseRefInGit(ctx context.Context, gitTop, baseRef, currentB
 		cand := "refs/remotes/origin/" + b
 		if gitutil.ValidateGitRef(cand) == nil {
 			fbRes, fbErr := gitutil.RunGit(ctx, gitTop, "rev-parse", "--symbolic-full-name", "--verify", "--quiet", cand)
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
+			if fbRes.ExitCode < 0 || errors.Is(fbErr, exec.ErrNotFound) || errors.Is(fbErr, gitutil.ErrOutputTooLarge) {
+				return wrapReceiptError(
+					fbErr,
+					"invalid base_ref %q: %s",
+					prescreens.RedactSecretsInText(b),
+					gitutil.FormatGitErrDetail(fbErr, fbRes.Stderr),
+				)
+			}
 			fbSym := strings.TrimSpace(fbRes.Stdout)
 			if fbErr == nil && fbSym != "" {
 				resolvedRef = cand
@@ -996,6 +1020,14 @@ func ValidateWorkflowBaseRefInGit(ctx context.Context, gitTop, baseRef, currentB
 	if commitRes, commitErr := gitutil.RunGit(ctx, gitTop, "rev-parse", "--verify", "--quiet", resolvedRef+"^{commit}"); commitErr != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
+		}
+		if commitRes.ExitCode < 0 || errors.Is(commitErr, exec.ErrNotFound) || errors.Is(commitErr, gitutil.ErrOutputTooLarge) {
+			return wrapReceiptError(
+				commitErr,
+				"invalid base_ref %q: %s",
+				prescreens.RedactSecretsInText(b),
+				gitutil.FormatGitErrDetail(commitErr, commitRes.Stderr),
+			)
 		}
 		return wrapReceiptError(
 			commitErr,
@@ -1284,9 +1316,25 @@ func appendWorkflowHistory(s *BranchWorkflowState, from, to, event, reason, head
 	s.UpdatedAt = ts
 }
 
+func resetPostLoopTasks(tasks []WorkflowTask) {
+	for i := range tasks {
+		if tasks[i].Slot != TaskSlotPostLoop {
+			continue
+		}
+		tasks[i].Status = TaskStatusPending
+		tasks[i].Findings = 0
+		tasks[i].SeverityTally = ""
+		tasks[i].BoundTreeHash = ""
+		tasks[i].BoundHeadSHA = ""
+		tasks[i].VerifiedAgentID = ""
+		tasks[i].VerifiedLoadedSkill = ""
+		tasks[i].VerifiedAt = ""
+	}
+}
+
 // ReconcileBranchWorkflowState checks live Git (headSHA, nonExemptTreeHash,
 // zeroChangeExit) against state and mutates state in memory when drift is
-// detected (Defense #5 & Defense #14). Returns (drifted, reason).
+// detected. Returns (drifted, reason).
 func ReconcileBranchWorkflowState(state *BranchWorkflowState, headSHA, treeHash string, zeroChangeExit bool, now time.Time) (bool, string) {
 	if state == nil {
 		return false, ""
@@ -1299,7 +1347,7 @@ func ReconcileBranchWorkflowState(state *BranchWorkflowState, headSHA, treeHash 
 		zeroDrifted := state.BoundNonExemptTreeHash != "" && state.BoundZeroChangeExit != zeroChangeExit
 		if treeDrifted || zeroDrifted {
 			reason := fmt.Sprintf(
-				"live non-exempt tree hash drifted (%s -> %s); demoting %s to %s and resetting in_loop tasks",
+				"live non-exempt tree hash drifted (%s -> %s); demoting %s to %s and resetting in_loop/post_loop tasks",
 				shortHash(state.BoundNonExemptTreeHash),
 				shortHash(cleanTree),
 				state.CommitStatus,
@@ -1313,7 +1361,7 @@ func ReconcileBranchWorkflowState(state *BranchWorkflowState, headSHA, treeHash 
 			state.BoundNonExemptTreeHash = cleanTree
 			state.BoundZeroChangeExit = zeroChangeExit
 			for i := range state.Tasks {
-				if state.Tasks[i].Slot == TaskSlotInLoop {
+				if state.Tasks[i].Slot == TaskSlotInLoop || state.Tasks[i].Slot == TaskSlotPostLoop {
 					state.Tasks[i].Status = TaskStatusPending
 					state.Tasks[i].Findings = 0
 					state.Tasks[i].SeverityTally = ""
@@ -1691,7 +1739,7 @@ func ValidateWorkflowTransition(
 		}
 	case WorkflowPhaseS1 + "->" + WorkflowPhaseS4:
 		if state.PlanMode == PlanModeDiscovery {
-			return newWorkflowError(ErrCodeWorkflowDiscoveryMode, "cannot enter S4 while plan_mode=discovery (Defense #3); run 'stewardkit workflow plan --mode detailed'")
+			return newWorkflowError(ErrCodeWorkflowDiscoveryMode, "cannot enter S4 while plan_mode=discovery; run 'stewardkit workflow plan --mode detailed'")
 		}
 		if planConfirmNeeded && (!state.PlanConfirmed || state.PlanConfirmPending) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S1 -> S4 requires owner plan confirmation ('stewardkit workflow confirm --owner-approved')")
@@ -1722,7 +1770,7 @@ func ValidateWorkflowTransition(
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S2 -> S4 requires all pre_loop tasks to be clean")
 		}
 		if state.PlanMode == PlanModeDiscovery {
-			return newWorkflowError(ErrCodeWorkflowDiscoveryMode, "cannot enter S4 while plan_mode=discovery (Defense #3); run 'stewardkit workflow plan --mode detailed'")
+			return newWorkflowError(ErrCodeWorkflowDiscoveryMode, "cannot enter S4 while plan_mode=discovery; run 'stewardkit workflow plan --mode detailed'")
 		}
 		if planConfirmNeeded && (!state.PlanConfirmed || state.PlanConfirmPending) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S2 -> S4 requires owner plan confirmation ('stewardkit workflow confirm --owner-approved')")
@@ -1732,7 +1780,7 @@ func ValidateWorkflowTransition(
 		}
 	case WorkflowPhaseS3 + "->" + WorkflowPhaseS4:
 		if state.PlanMode == PlanModeDiscovery {
-			return newWorkflowError(ErrCodeWorkflowDiscoveryMode, "cannot enter S4 while plan_mode=discovery (Defense #3); run 'stewardkit workflow plan --mode detailed'")
+			return newWorkflowError(ErrCodeWorkflowDiscoveryMode, "cannot enter S4 while plan_mode=discovery; run 'stewardkit workflow plan --mode detailed'")
 		}
 		if state.PlanConfirmPending && planConfirmNeeded {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S3 -> S4 requires owner plan/spec confirmation ('stewardkit workflow confirm --owner-approved')")
@@ -1745,6 +1793,9 @@ func ValidateWorkflowTransition(
 			return newWorkflowError(ErrCodeWorkflowImplLocked, "S4 -> S5 blocked while implementation_locked=true")
 		}
 	case WorkflowPhaseS4 + "->" + WorkflowPhaseS6:
+		if state.ImplementationLocked {
+			return newWorkflowError(ErrCodeWorkflowImplLocked, "S4 -> S6 blocked while implementation_locked=true")
+		}
 		if wf.FixVerifyMode == "enforce" {
 			switch {
 			case state.Round >= 2:
@@ -1774,9 +1825,9 @@ func ValidateWorkflowTransition(
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S5 -> S7B unavailable when specialists.architect_handoff=off")
 		}
 	case WorkflowPhaseS6 + "->" + WorkflowPhaseS10:
-		// Defense #10: ZeroChangeExit computed strictly from live Git.
+		// ZeroChangeExit computed strictly from live Git.
 		if !tctx.LiveZeroChangeExit {
-			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S6 -> S10 zero-change exit requires live git non-exempt diff to be empty (Defense #10)")
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S6 -> S10 zero-change exit requires live git non-exempt diff to be empty")
 		}
 		if hasFailedInLoopTask(state.Tasks) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S6 -> S10 blocked: an in_loop task failed")
@@ -1826,7 +1877,7 @@ func ValidateWorkflowTransition(
 		if wf.IndependentTriage && wf.StateMachine == "enforce" {
 			origin := ""
 			for i := len(state.History) - 1; i >= 0; i-- {
-				if state.History[i].To == WorkflowPhaseS7A {
+				if state.History[i].To == WorkflowPhaseS7A && state.History[i].From != WorkflowPhaseS7A {
 					origin = state.History[i].From
 					break
 				}
@@ -1962,6 +2013,7 @@ func applyWorkflowTransition(
 				state.Round = 1
 			}
 			state.Round++
+			resetPostLoopTasks(state.Tasks)
 		}
 		if from != WorkflowPhaseS5 {
 			state.CommitStatus = CommitStatusUncommitted
@@ -1985,6 +2037,9 @@ func applyWorkflowTransition(
 		state.BoundZeroChangeExit = zeroChangeExit
 		// K3: on S6 -> S7, reset stale clean AND failed in_loop tasks from prior trees for fresh S8 verification.
 		resetStaleInLoopTasks(state.Tasks, treeHash, true)
+		if from == WorkflowPhaseS6 {
+			resetPostLoopTasks(state.Tasks)
+		}
 	case WorkflowPhaseS7A:
 		state.ImplementationLocked = true
 		state.CommitStatus = CommitStatusCommittedUnswept

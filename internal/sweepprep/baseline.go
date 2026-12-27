@@ -817,7 +817,7 @@ func enrichBaselineChunksAndAudits(
 				CoordinatorSignals: skills.CoordinatorEscalationSignals{
 					IsBaseline:            len(rawChunks) > 1,
 					SecurityAuditRequired: chunkSecRequired,
-					StrictProfile:         cfg.Profile == "strict",
+					StrictEnforcement:     config.IsStrictEnforcementActive(cfg),
 				},
 				Harnesses:        filterHarnesses,
 				Limit:            3,
@@ -927,7 +927,7 @@ func runBaselineSimplifyPhase(
 			skills.CoordinatorEscalationSignals{
 				IsBaseline:            isMultiChunk,
 				SecurityAuditRequired: overallSecurityRequired,
-				StrictProfile:         cfg.Profile == "strict",
+				StrictEnforcement:     config.IsStrictEnforcementActive(cfg),
 			},
 		)
 		if err != nil {

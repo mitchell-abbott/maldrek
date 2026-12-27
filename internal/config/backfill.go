@@ -668,7 +668,7 @@ func BackfillProjectConfigTOML(text, label string) (*BackfillResult, error) {
 // [stewardkit.simplify] defaults and migrates LegacyDefaultSpecialistCatalog to ""
 // in user config.toml text, validating the rewritten user config in memory before returning.
 //
-// Note: the 9 profile-varying [stewardkit.workflow] keys and the 5 profile-varying
+// Note: the 10 profile-varying [stewardkit.workflow] keys and the 5 profile-varying
 // [stewardkit.specialists] policy keys (require_explicit_model, model_floor_enforcement,
 // architect_provenance, coordinator_ack_pause, subagent_authority_enforcement) are
 // intentionally NOT backfilled into user config.toml because DumpConfig(cfg, false) omits

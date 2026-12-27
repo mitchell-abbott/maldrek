@@ -2275,3 +2275,24 @@ func TestOpenRootAncestorWalkers(t *testing.T) {
 		}
 	})
 }
+
+func TestIsWindowsPlatform(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		plat string
+		want bool
+	}{
+		{"windows", true},
+		{"WINDOWS", true},
+		{"win32", true},
+		{"WIN32", true},
+		{" linux ", false},
+		{"darwin", false},
+		{"", false},
+	}
+	for _, tc := range cases {
+		if got := IsWindowsPlatform(tc.plat); got != tc.want {
+			t.Errorf("IsWindowsPlatform(%q) = %v, want %v", tc.plat, got, tc.want)
+		}
+	}
+}

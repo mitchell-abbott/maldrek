@@ -2697,15 +2697,6 @@ func bad(cfg *config.Config) {
 			"internal/sweepprep/render.go:renderPreCommitHeader": "in.Profile != \"\" header display guard",
 			"internal/sweepprep/render.go:renderPreCommitBundle": "display phrasing after !indepTriage",
 			"internal/skills/tailor_context.go:InspectRepoContext": "cfg.Profile != \"\" metadata echo",
-			// Advisory CoordinatorEscalationSignals.StrictProfile (zero enforcement effect).
-			"internal/hooks/compact.go:BuildCompactReminder":              "advisory CoordinatorEscalationSignals.StrictProfile",
-			"internal/skills/presets.go:MatchSkillsForPresetOrDomains":    "advisory CoordinatorEscalationSignals.StrictProfile",
-			"internal/skills/routing.go:MatchSkillsForDomains":            "advisory CoordinatorEscalationSignals.StrictProfile",
-			"internal/skills/routing.go:MatchSkillsFromDiff":              "advisory CoordinatorEscalationSignals.StrictProfile",
-			"internal/sweepprep/sweepprep.go:routeSweepSpecialistsPhase":  "advisory CoordinatorEscalationSignals.StrictProfile",
-			"internal/sweepprep/baseline.go:enrichBaselineChunksAndAudits": "advisory CoordinatorEscalationSignals.StrictProfile",
-			"internal/sweepprep/baseline.go:runBaselineSimplifyPhase":     "advisory CoordinatorEscalationSignals.StrictProfile",
-			"internal/sweepprep/precommit.go:routePreCommitSpecialists":   "advisory CoordinatorEscalationSignals.StrictProfile",
 		}
 		seen := make(map[string]bool, len(allowlist))
 
@@ -2748,6 +2739,324 @@ func bad(cfg *config.Config) {
 			t.Errorf("AST-09 allowlist has stale entry/entries (remove to tighten ratchet): %s", strings.Join(stale, ", "))
 		}
 	})
+
+	// ------------------------------------------------------------------
+	// AST-10: NoSwallowedRunGitExecErrors
+	// Zero-entry allowlist across internal/hooks and internal/sweepreceipt.
+	// Every gitutil.RunGit / RunGitWithLimits call must bind its error and
+	// guard exec failures (ctx.Err() or ExitCode < 0) before treating an
+	// error as a benign fallback.
+	// ------------------------------------------------------------------
+	t.Run("AST10_NoSwallowedRunGitExecErrors", func(t *testing.T) {
+		t.Parallel()
+
+		// Synthetic positive + negative self-test.
+		const synthSrc = `package sample
+import (
+	"context"
+	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
+)
+func badBare(ctx context.Context, r string) {
+	gitutil.RunGit(ctx, r, "status")
+}
+func badBlankErr(ctx context.Context, r string) {
+	res, _ := gitutil.RunGit(ctx, r, "status")
+	_ = res
+}
+func badSwallowedErrNil(ctx context.Context, r string) string {
+	if res, err := gitutil.RunGit(ctx, r, "rev-parse", "HEAD"); err == nil {
+		return res.Stdout
+	}
+	return ""
+}
+func goodGuarded(ctx context.Context, r string) (string, error) {
+	res, err := gitutil.RunGit(ctx, r, "rev-parse", "HEAD")
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if err != nil || res.ExitCode < 0 {
+		return "", err
+	}
+	return res.Stdout, nil
+}
+`
+		synthFset := token.NewFileSet()
+		synthFile, err := parser.ParseFile(synthFset, "synth_ast10.go", synthSrc, 0)
+		if err != nil {
+			t.Fatalf("parse synthetic AST-10 snippet: %v", err)
+		}
+		synthHits := findSwallowedRunGitExecErrors(synthFset, synthFile, importAliasMap(synthFile))
+		if len(synthHits) != 3 {
+			t.Fatalf("AST-10 self-test expected 3 hits (bare, blank_err, swallowed_err_nil), got %d: %v", len(synthHits), synthHits)
+		}
+		wantKinds := []string{"bare_call", "blank_err", "unchecked_exec_error"}
+		for i, wk := range wantKinds {
+			if synthHits[i].kind != wk {
+				t.Errorf("AST-10 self-test hit[%d].kind = %q, want %q (%+v)", i, synthHits[i].kind, wk, synthHits[i])
+			}
+		}
+
+		targetFiles := snap.filesInSubtrees("internal/hooks", "internal/sweepreceipt")
+		if len(targetFiles) == 0 {
+			t.Fatalf("AST-10 found zero Go files in internal/hooks and internal/sweepreceipt")
+		}
+		for _, pf := range targetFiles {
+			hits := findSwallowedRunGitExecErrors(snap.fset, pf.parsed, pf.imports)
+			for _, hit := range hits {
+				t.Errorf(
+					"%s:%d (%s): RunGit/RunGitWithLimits call swallows exec failure (%s) (AST-10); bind error and check ctx.Err() != nil || res.ExitCode < 0",
+					pf.relPath,
+					hit.line,
+					hit.funcName,
+					hit.kind,
+				)
+			}
+		}
+	})
+}
+
+type runGitExecHit struct {
+	funcName string
+	line     int
+	kind     string
+}
+
+func isRunGitCall(expr ast.Expr, imports map[string]string) bool {
+	call, ok := expr.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel == nil {
+		return false
+	}
+	if sel.Sel.Name != "RunGit" && sel.Sel.Name != "RunGitWithLimits" {
+		return false
+	}
+	pkgID, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	return imports[pkgID.Name] == "github.com/mitchell-abbott/stewardkit/internal/gitutil"
+}
+
+func stmtChecksCtxOrExitCode(n ast.Node, resName string) bool {
+	found := false
+	ast.Inspect(n, func(cur ast.Node) bool {
+		if found || cur == nil {
+			return false
+		}
+		sel, ok := cur.(*ast.SelectorExpr)
+		if !ok || sel.Sel == nil {
+			return true
+		}
+		switch sel.Sel.Name {
+		case "Err":
+			found = true
+			return false
+		case "ExitCode":
+			if resName == "" {
+				found = true
+				return false
+			}
+			if id, ok := sel.X.(*ast.Ident); ok && id.Name == resName {
+				found = true
+				return false
+			}
+		}
+		return true
+	})
+	return found
+}
+
+func blockHasExecGuard(stmts []ast.Stmt, startIdx int, resName string) bool {
+	limit := startIdx + 5
+	if limit > len(stmts) {
+		limit = len(stmts)
+	}
+	for i := startIdx; i < limit; i++ {
+		if stmtChecksCtxOrExitCode(stmts[i], resName) {
+			return true
+		}
+	}
+	return false
+}
+
+func isErrEqNilCond(cond ast.Expr, errName string) bool {
+	found := false
+	ast.Inspect(cond, func(cur ast.Node) bool {
+		if found || cur == nil {
+			return false
+		}
+		be, ok := cur.(*ast.BinaryExpr)
+		if !ok || be.Op != token.EQL {
+			return true
+		}
+		xID, xOK := be.X.(*ast.Ident)
+		yID, yOK := be.Y.(*ast.Ident)
+		if (xOK && xID.Name == errName && yOK && yID.Name == "nil") ||
+			(yOK && yID.Name == errName && xOK && xID.Name == "nil") {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+func findSwallowedRunGitExecErrors(fset *token.FileSet, f *ast.File, imports map[string]string) []runGitExecHit {
+	var hits []runGitExecHit
+	var walkStmts func(stmts []ast.Stmt, funcName string)
+	walkStmts = func(stmts []ast.Stmt, funcName string) {
+		for idx, st := range stmts {
+			switch s := st.(type) {
+			case *ast.ExprStmt:
+				if isRunGitCall(s.X, imports) {
+					hits = append(hits, runGitExecHit{
+						funcName: funcName,
+						line:     fset.Position(s.Pos()).Line,
+						kind:     "bare_call",
+					})
+				}
+			case *ast.AssignStmt:
+				if len(s.Rhs) == 1 && isRunGitCall(s.Rhs[0], imports) {
+					if len(s.Lhs) < 2 {
+						hits = append(hits, runGitExecHit{
+							funcName: funcName,
+							line:     fset.Position(s.Pos()).Line,
+							kind:     "bare_call",
+						})
+						continue
+					}
+					if errID, ok := s.Lhs[1].(*ast.Ident); ok && errID.Name == "_" {
+						hits = append(hits, runGitExecHit{
+							funcName: funcName,
+							line:     fset.Position(s.Pos()).Line,
+							kind:     "blank_err",
+						})
+						continue
+					}
+					resName := ""
+					if resID, ok := s.Lhs[0].(*ast.Ident); ok && resID.Name != "_" {
+						resName = resID.Name
+					}
+					if !blockHasExecGuard(stmts, idx+1, resName) {
+						errName := ""
+						if errID, ok := s.Lhs[1].(*ast.Ident); ok {
+							errName = errID.Name
+						}
+						// Only flag if next statement looks like a benign err==nil swallow.
+						if errName != "" && idx+1 < len(stmts) {
+							if ifS, ok := stmts[idx+1].(*ast.IfStmt); ok && isErrEqNilCond(ifS.Cond, errName) {
+								if ifS.Else == nil || !stmtChecksCtxOrExitCode(ifS.Else, resName) {
+									hits = append(hits, runGitExecHit{
+										funcName: funcName,
+										line:     fset.Position(s.Pos()).Line,
+										kind:     "unchecked_exec_error",
+									})
+								}
+							}
+						}
+					}
+				}
+			case *ast.IfStmt:
+				if s.Init != nil {
+					if as, ok := s.Init.(*ast.AssignStmt); ok && len(as.Rhs) == 1 && isRunGitCall(as.Rhs[0], imports) {
+						if len(as.Lhs) < 2 {
+							hits = append(hits, runGitExecHit{
+								funcName: funcName,
+								line:     fset.Position(as.Pos()).Line,
+								kind:     "bare_call",
+							})
+						} else if errID, ok := as.Lhs[1].(*ast.Ident); ok && errID.Name == "_" {
+							hits = append(hits, runGitExecHit{
+								funcName: funcName,
+								line:     fset.Position(as.Pos()).Line,
+								kind:     "blank_err",
+							})
+						} else if errID, ok := as.Lhs[1].(*ast.Ident); ok {
+							resName := ""
+							if resID, ok := as.Lhs[0].(*ast.Ident); ok && resID.Name != "_" {
+								resName = resID.Name
+							}
+							if isErrEqNilCond(s.Cond, errID.Name) && !stmtChecksCtxOrExitCode(s.Cond, resName) {
+								if s.Else == nil || !stmtChecksCtxOrExitCode(s.Else, resName) {
+									hits = append(hits, runGitExecHit{
+										funcName: funcName,
+										line:     fset.Position(as.Pos()).Line,
+										kind:     "unchecked_exec_error",
+									})
+								}
+							}
+						}
+					}
+				}
+				if s.Body != nil {
+					walkStmts(s.Body.List, funcName)
+				}
+				if s.Else != nil {
+					switch el := s.Else.(type) {
+					case *ast.BlockStmt:
+						walkStmts(el.List, funcName)
+					case *ast.IfStmt:
+						walkStmts([]ast.Stmt{el}, funcName)
+					}
+				}
+			case *ast.BlockStmt:
+				walkStmts(s.List, funcName)
+			case *ast.ForStmt:
+				if s.Body != nil {
+					walkStmts(s.Body.List, funcName)
+				}
+			case *ast.RangeStmt:
+				if s.Body != nil {
+					walkStmts(s.Body.List, funcName)
+				}
+			case *ast.SwitchStmt:
+				if s.Body != nil {
+					for _, cc := range s.Body.List {
+						if clause, ok := cc.(*ast.CaseClause); ok {
+							walkStmts(clause.Body, funcName)
+						}
+					}
+				}
+			case *ast.TypeSwitchStmt:
+				if s.Body != nil {
+					for _, cc := range s.Body.List {
+						if clause, ok := cc.(*ast.CaseClause); ok {
+							walkStmts(clause.Body, funcName)
+						}
+					}
+				}
+			case *ast.SelectStmt:
+				if s.Body != nil {
+					for _, cc := range s.Body.List {
+						if clause, ok := cc.(*ast.CommClause); ok {
+							walkStmts(clause.Body, funcName)
+						}
+					}
+				}
+			}
+			// Walk nested func literals inside statement.
+			ast.Inspect(st, func(cur ast.Node) bool {
+				if fl, ok := cur.(*ast.FuncLit); ok && fl.Body != nil {
+					walkStmts(fl.Body.List, funcName+".<lit>")
+					return false
+				}
+				return true
+			})
+		}
+	}
+	for _, decl := range f.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil {
+			name := "<pkg>"
+			if fn.Name != nil {
+				name = fn.Name.Name
+			}
+			walkStmts(fn.Body.List, name)
+		}
+	}
+	return hits
 }
 
 type profileComparisonHit struct {

@@ -372,10 +372,27 @@ func FindGitRootPureFS(startDir string) string {
 	}
 }
 
+func isFatalGitExecErr(ctx context.Context, res RunResult, err error) bool {
+	if ctx != nil && ctx.Err() != nil {
+		return true
+	}
+	return res.ExitCode < 0 || errors.Is(err, exec.ErrNotFound) || errors.Is(err, ErrOutputTooLarge)
+}
+
+func fatalGitExecErr(ctx context.Context, op string, res RunResult, err error) error {
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return wrapGitErr(op, err, res.Stderr)
+}
+
 // RepoRoot returns the git work-tree top-level directory for dir.
 func RepoRoot(ctx context.Context, dir string) (string, error) {
 	res, err := RunGit(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
+		if isFatalGitExecErr(ctx, res, err) {
+			return "", fatalGitExecErr(ctx, "determine git repository root", res, err)
+		}
 		return "", fmt.Errorf("%w (%s): %s", ErrNotGitRepo, SanitizeGitErrText(dir), FormatGitErrDetail(err, res.Stderr))
 	}
 	top := strings.TrimRight(res.Stdout, "\r\n")
@@ -428,11 +445,17 @@ func CurrentBranch(ctx context.Context, dir string) (string, error) {
 // -> local main -> local master -> "main".
 func InferDefaultBranch(ctx context.Context, dir string) (string, error) {
 	inside, err := RunGit(ctx, dir, "rev-parse", "--is-inside-work-tree")
+	if err != nil && isFatalGitExecErr(ctx, inside, err) {
+		return "", fatalGitExecErr(ctx, "check git work tree", inside, err)
+	}
 	if err != nil || !strings.EqualFold(strings.TrimSpace(inside.Stdout), "true") {
 		return "", fmt.Errorf("%w: %s", ErrNotGitRepo, SanitizeGitErrText(dir))
 	}
 
 	originHead, err := RunGit(ctx, dir, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+	if err != nil && isFatalGitExecErr(ctx, originHead, err) {
+		return "", fatalGitExecErr(ctx, "read origin/HEAD", originHead, err)
+	}
 	if err == nil {
 		refName := strings.TrimSpace(originHead.Stdout)
 		refName = strings.TrimPrefix(refName, "origin/")
@@ -441,10 +464,14 @@ func InferDefaultBranch(ctx context.Context, dir string) (string, error) {
 		}
 	}
 
-	if refsRes, err := RunGit(
+	refsRes, err := RunGit(
 		ctx, dir,
 		"for-each-ref", "--format=%(refname)", "refs/heads/main", "refs/heads/master",
-	); err == nil {
+	)
+	if err != nil && isFatalGitExecErr(ctx, refsRes, err) {
+		return "", fatalGitExecErr(ctx, "inspect default branch refs", refsRes, err)
+	}
+	if err == nil {
 		hasMain := false
 		hasMaster := false
 		for _, line := range strings.Split(refsRes.Stdout, "\n") {
@@ -475,6 +502,9 @@ func NormalizeBaseBranchName(ctx context.Context, dir, baseRef string) (string, 
 
 	fullName := ""
 	res, err := RunGit(ctx, dir, "rev-parse", "--symbolic-full-name", baseRef)
+	if err != nil && isFatalGitExecErr(ctx, res, err) {
+		return "", fatalGitExecErr(ctx, "normalize base branch ref", res, err)
+	}
 	if err == nil {
 		fullName = strings.TrimSpace(res.Stdout)
 	} else {
@@ -486,6 +516,9 @@ func NormalizeBaseBranchName(ctx context.Context, dir, baseRef string) (string, 
 		}
 		for _, cand := range candidates {
 			symRes, symErr := RunGit(ctx, dir, "symbolic-ref", "-q", cand)
+			if symErr != nil && isFatalGitExecErr(ctx, symRes, symErr) {
+				return "", fatalGitExecErr(ctx, "resolve symbolic base branch ref", symRes, symErr)
+			}
 			if symErr == nil {
 				if target := strings.TrimSpace(symRes.Stdout); target != "" {
 					fullName = target
@@ -502,6 +535,9 @@ func NormalizeBaseBranchName(ctx context.Context, dir, baseRef string) (string, 
 		seen := map[string]bool{fullName: true}
 		for range maxSymrefHops {
 			symRes, symErr := RunGit(ctx, dir, "symbolic-ref", "-q", fullName)
+			if symErr != nil && isFatalGitExecErr(ctx, symRes, symErr) {
+				return "", fatalGitExecErr(ctx, "follow symbolic base branch ref", symRes, symErr)
+			}
 			if symErr != nil {
 				break
 			}

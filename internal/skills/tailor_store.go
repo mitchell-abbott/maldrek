@@ -372,14 +372,10 @@ func openVerifiedSegmentsInRoot(baseDir string, segments []string) (*os.Root, st
 	return rootHandle, fullPath, nil
 }
 
-func isWindowsPlatformName(plat string) bool {
-	return strings.EqualFold(strings.TrimSpace(plat), "windows")
-}
-
 func equalResolvedPathForOS(a, b, plat string) bool {
 	ca := filepath.Clean(a)
 	cb := filepath.Clean(b)
-	if isWindowsPlatformName(plat) {
+	if fsutil.IsWindowsPlatform(plat) {
 		return strings.EqualFold(ca, cb)
 	}
 	return ca == cb
@@ -401,14 +397,13 @@ func isContainedInResolvedHome(candidate, resolvedHome string) bool {
 }
 
 func osNativeCacheSubdir(homeDir, plat string) string {
-	switch strings.ToLower(strings.TrimSpace(plat)) {
-	case "darwin":
-		return filepath.Join(homeDir, "Library", "Caches")
-	case "windows":
+	if fsutil.IsWindowsPlatform(plat) {
 		return filepath.Join(homeDir, "AppData", "Local")
-	default:
-		return filepath.Join(homeDir, ".cache")
 	}
+	if strings.EqualFold(strings.TrimSpace(plat), "darwin") {
+		return filepath.Join(homeDir, "Library", "Caches")
+	}
+	return filepath.Join(homeDir, ".cache")
 }
 
 // resolveTailorCacheBaseForStore is the single canonical resolver for the external
@@ -430,7 +425,7 @@ func resolveTailorCacheBaseForStore(opts TailorStoreOptions) (string, error) {
 	}
 
 	if opts.Env != nil {
-		if isWindowsPlatformName(plat) {
+		if fsutil.IsWindowsPlatform(plat) {
 			if localApp := strings.TrimSpace(opts.Env["LOCALAPPDATA"]); fsutil.IsTrulyAbsoluteEnvPathForOS(localApp, plat) {
 				return validateCacheBaseDir(localApp, "LOCALAPPDATA")
 			}
@@ -441,7 +436,7 @@ func resolveTailorCacheBaseForStore(opts TailorStoreOptions) (string, error) {
 		}
 		homeRaw := strings.TrimSpace(opts.HomeDir)
 		if homeRaw == "" {
-			if isWindowsPlatformName(plat) {
+			if fsutil.IsWindowsPlatform(plat) {
 				homeRaw = strings.TrimSpace(opts.Env["USERPROFILE"])
 			}
 			if homeRaw == "" {
@@ -457,7 +452,7 @@ func resolveTailorCacheBaseForStore(opts TailorStoreOptions) (string, error) {
 		if strings.HasPrefix(homeRaw, "~") {
 			if homeRaw == "~" || strings.HasPrefix(homeRaw, "~/") || strings.HasPrefix(homeRaw, `~\`) {
 				var envHome string
-				if isWindowsPlatformName(plat) {
+				if fsutil.IsWindowsPlatform(plat) {
 					envHome = strings.TrimSpace(opts.Env["USERPROFILE"])
 				}
 				if envHome == "" {
@@ -509,7 +504,7 @@ func resolveTailorCacheBaseForStore(opts TailorStoreOptions) (string, error) {
 	}
 
 	if !customHome {
-		if isWindowsPlatformName(plat) {
+		if fsutil.IsWindowsPlatform(plat) {
 			if localApp := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); fsutil.IsTrulyAbsoluteEnvPathForOS(localApp, plat) {
 				return validateCacheBaseDir(localApp, "LOCALAPPDATA")
 			}
@@ -530,7 +525,7 @@ func resolveTailorCacheBaseForStore(opts TailorStoreOptions) (string, error) {
 	}
 
 	// Custom HomeDir with ambient env: only honor ambient cache env if contained within homePath.
-	if isWindowsPlatformName(plat) {
+	if fsutil.IsWindowsPlatform(plat) {
 		if localApp := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); fsutil.IsTrulyAbsoluteEnvPathForOS(localApp, plat) && isContainedInResolvedHome(localApp, homePath) {
 			return validateCacheBaseDir(localApp, "LOCALAPPDATA")
 		}
@@ -557,7 +552,7 @@ func resolveTailorCacheBaseWithEnv(overrideCacheDir string, lookupEnv func(strin
 	if rawOverride := strings.TrimSpace(overrideCacheDir); rawOverride != "" {
 		return validateCacheBaseDir(rawOverride, "cache directory override")
 	}
-	if !isWindowsPlatformName(runtime.GOOS) {
+	if !fsutil.IsWindowsPlatform(runtime.GOOS) {
 		if xdg := strings.TrimSpace(lookupEnv("XDG_CACHE_HOME")); fsutil.IsTrulyAbsoluteEnvPathForOS(xdg, runtime.GOOS) {
 			return validateCacheBaseDir(xdg, "XDG_CACHE_HOME")
 		}
@@ -912,6 +907,7 @@ func evaluateTailoredContent(
 	live TailorFingerprint,
 	ttlDays int,
 	now func() time.Time,
+	cfg *config.Config,
 ) (TailoredSkillMeta, TailoredFreshness, string) {
 	finish := func(m TailoredSkillMeta, freshness TailoredFreshness, reason string) (TailoredSkillMeta, TailoredFreshness, string) {
 		return sanitizeTailoredMeta(m), freshness, sanitizeFact(reason)
@@ -971,12 +967,13 @@ func evaluateTailoredContent(
 	if _, _, strictErr := inspectStrictTierEffortFrontmatterBody(fmBody); strictErr != "" {
 		return finish(meta, FreshnessInvalid, strictErr)
 	}
-	minTier, minEffort := DomainMinFloor(slug)
+	floor := ResolveEffectiveDomainFloor(slug, "", cfg)
+	minTier, minEffort := floor.EffectiveMinTier, floor.EffectiveMinEffort
 	if modelTierRaw != "" {
 		if !config.IsValidModelTier(modelTierRaw) {
 			return finish(meta, FreshnessInvalid, fmt.Sprintf("invalid frontmatter 'recommended_model_tier' %q", prescreens.RedactSecretsInText(modelTierRaw)))
 		}
-		if !config.ModelTierMeetsFloor(modelTierRaw, minTier) {
+		if floor.EnforcementMode == "enforce" && !config.ModelTierMeetsFloor(modelTierRaw, minTier) {
 			return finish(meta, FreshnessInvalid, fmt.Sprintf("frontmatter 'recommended_model_tier' %q is below domain %q minimum floor %q", prescreens.RedactSecretsInText(modelTierRaw), prescreens.RedactSecretsInText(slug), prescreens.RedactSecretsInText(minTier)))
 		}
 	}
@@ -984,7 +981,7 @@ func evaluateTailoredContent(
 		if !config.IsValidEffortLevel(effortRaw) {
 			return finish(meta, FreshnessInvalid, fmt.Sprintf("invalid frontmatter 'recommended_effort' %q", prescreens.RedactSecretsInText(effortRaw)))
 		}
-		if !config.EffortMeetsFloor(effortRaw, minEffort) {
+		if floor.EnforcementMode == "enforce" && !config.EffortMeetsFloor(effortRaw, minEffort) {
 			return finish(meta, FreshnessInvalid, fmt.Sprintf("frontmatter 'recommended_effort' %q is below domain %q minimum floor %q", prescreens.RedactSecretsInText(effortRaw), prescreens.RedactSecretsInText(slug), prescreens.RedactSecretsInText(minEffort)))
 		}
 	}
@@ -1064,7 +1061,7 @@ func InspectTailoredSkill(
 		rec.Reason = fmt.Sprintf("unable to read regular UTF-8 SKILL.md: %v", readErr)
 		return rec
 	}
-	meta, freshness, reason := evaluateTailoredContent(text, expectedDomain, live, ttlDays, now)
+	meta, freshness, reason := evaluateTailoredContent(text, expectedDomain, live, ttlDays, now, nil)
 	rec.Meta = meta
 	if rec.Domain == "" {
 		rec.Domain = meta.Domain
@@ -1084,6 +1081,7 @@ func inspectTailoredSkillInOpenRoot(
 	storage TailoredStorageKind,
 	now func() time.Time,
 	keepContent bool,
+	cfg *config.Config,
 ) (TailoredSkillRecord, bool) {
 	skillPath := filepath.Join(storeDir, domain, "SKILL.md")
 	rec := TailoredSkillRecord{
@@ -1136,7 +1134,7 @@ func inspectTailoredSkillInOpenRoot(
 		rec.Reason = fmt.Sprintf("unable to read SKILL.md: %v", readErr)
 		return rec, true
 	}
-	meta, freshness, reason := evaluateTailoredContent(text, domain, live, ttlDays, now)
+	meta, freshness, reason := evaluateTailoredContent(text, domain, live, ttlDays, now, cfg)
 	rec.Meta = meta
 	rec.Freshness = freshness
 	rec.Reason = reason
@@ -1175,6 +1173,7 @@ func InspectTailoredSkillInStore(
 		kind,
 		opts.Now,
 		true,
+		opts.Config,
 	)
 	return rec, exists, nil
 }
@@ -1460,7 +1459,7 @@ func ListTailoredSkillsWithWarnings(opts TailorStoreOptions, live TailorFingerpr
 	ttlDays := effectiveTTLDays(opts.Config)
 	records := make([]TailoredSkillRecord, 0, len(slugs))
 	for _, name := range slugs {
-		if rec, exists := inspectTailoredSkillInOpenRoot(rootHandle, storeDir, name, live, ttlDays, kind, opts.Now, false); exists {
+		if rec, exists := inspectTailoredSkillInOpenRoot(rootHandle, storeDir, name, live, ttlDays, kind, opts.Now, false, opts.Config); exists {
 			records = append(records, rec)
 		}
 	}
@@ -1659,7 +1658,7 @@ func cleanTailoredCache(opts TailorStoreOptions, live *TailorFingerprint, clearA
 		}
 
 		if !clearAll && live != nil {
-			rec, _ := inspectTailoredSkillInOpenRoot(rootHandle, cacheDir, name, *live, ttlDays, TailoredStorageCache, opts.Now, false)
+			rec, _ := inspectTailoredSkillInOpenRoot(rootHandle, cacheDir, name, *live, ttlDays, TailoredStorageCache, opts.Now, false, opts.Config)
 			if rec.Freshness == FreshnessFresh {
 				res.KeptDomains = append(res.KeptDomains, name)
 				continue
@@ -1755,6 +1754,7 @@ func PromoteTailoredSkill(opts PromoteTailoredOptions) (*PromoteTailoredResult, 
 		}
 		valRes, valErr := ValidateTailoredSkillContent(context.Background(), srcPath, srcContent, ValidateTailoredOptions{
 			Domain: expectedSlug,
+			Config: opts.Store.Config,
 			Now:    opts.Store.Now,
 		})
 		if valErr != nil {
@@ -1794,6 +1794,7 @@ func PromoteTailoredSkill(opts PromoteTailoredOptions) (*PromoteTailoredResult, 
 		// Mandatory fail-closed validation before promotion (structural, depth, reserved-name, secret, anti-poisoning).
 		valRes, valErr := ValidateTailoredSkillContent(context.Background(), srcPath, srcContent, ValidateTailoredOptions{
 			Domain: slug,
+			Config: opts.Store.Config,
 			Now:    opts.Store.Now,
 		})
 		if valErr != nil {

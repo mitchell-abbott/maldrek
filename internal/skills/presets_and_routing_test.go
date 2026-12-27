@@ -450,7 +450,7 @@ func TestSpecialistAuthorBootstrapAndCoordinatorRecommendation(t *testing.T) {
 		IncludeCoordinator: true,
 		CoordinatorSignals: CoordinatorEscalationSignals{
 			SecurityAuditRequired: true,
-			StrictProfile:         true,
+			StrictEnforcement:     true,
 		},
 		Limit:            3,
 		RepoRoot:         repo,
@@ -597,12 +597,12 @@ func TestSpecialistAuthorBootstrapAndCoordinatorRecommendation(t *testing.T) {
 
 		// 3. B4: evaluateTailoredContent rejects quoted tier/effort scalars and asymmetric partial frontmatter.
 		quotedSkill := strings.Replace(backendSkill, "recommended_model_tier: flagship", `recommended_model_tier: "flagship"`, 1)
-		_, freshQuoted, _ := evaluateTailoredContent(quotedSkill, "backend", pkt.Fingerprint, 30, nil)
+		_, freshQuoted, _ := evaluateTailoredContent(quotedSkill, "backend", pkt.Fingerprint, 30, nil, nil)
 		if freshQuoted != FreshnessInvalid {
 			t.Errorf("B4: quoted recommended_model_tier must be FreshnessInvalid, got %s", freshQuoted)
 		}
 		partialSkill := strings.Replace(backendSkill, "recommended_effort: high\n", "", 1)
-		_, freshPartial, _ := evaluateTailoredContent(partialSkill, "backend", pkt.Fingerprint, 30, nil)
+		_, freshPartial, _ := evaluateTailoredContent(partialSkill, "backend", pkt.Fingerprint, 30, nil, nil)
 		if freshPartial != FreshnessInvalid {
 			t.Errorf("B4: asymmetric partial tier/effort must be FreshnessInvalid, got %s", freshPartial)
 		}
@@ -2172,5 +2172,114 @@ func TestResolveEffectiveDomainFloorAndModelFloorEnforcement(t *testing.T) {
 		if advRec.Tier != "lightweight" || advRec.Effort != "low" {
 			t.Fatalf("advisory mode should honor skill tier/effort lightweight/low, got %+v", advRec)
 		}
+	})
+
+	t.Run("relaxed_strict_profile_does_not_escalate_on_security_scope", func(t *testing.T) {
+		t.Parallel()
+		cfg, _ := config.DefaultConfigForProfile("strict")
+		cfg.Workflow.StateMachine = "advisory"
+		cfg.Specialists.ModelFloorEnforcement = "advisory"
+		if config.IsStrictEnforcementActive(cfg) {
+			t.Fatalf("expected IsStrictEnforcementActive=false for relaxed strict profile")
+		}
+		rec := ComputeCoordinatorRecommendationWithConfig(nil, CoordinatorEscalationSignals{
+			SecurityAuditRequired: true,
+			StrictEnforcement:     config.IsStrictEnforcementActive(cfg),
+		}, cfg, nil, nil)
+		if rec.Phase != "routine" {
+			t.Fatalf("expected routine phase for relaxed strict profile without kept security findings, got %+v", rec)
+		}
+		enfRec := ComputeCoordinatorRecommendationWithConfig(nil, CoordinatorEscalationSignals{
+			SecurityAuditRequired: true,
+			StrictEnforcement:     true,
+		}, cfg, nil, nil)
+		if enfRec.Phase != "escalated" || !strings.Contains(enfRec.Reason, "enforced workflow/model-floor policy") {
+			t.Fatalf("expected escalated phase with updated reason, got %+v", enfRec)
+		}
+	})
+
+	t.Run("preset_match_populates_coordinator_ack_pause", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		home := t.TempDir()
+		if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/ack\n\ngo 1.26.0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, ".stewardkit.toml"), []byte("[stewardkit]\nprofile = \"strict\"\n\n[stewardkit.specialists]\ncoordinator_ack_pause = \"always\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		res, err := MatchSkillsForPresetOrDomains(context.Background(), repo, PresetOrDomainsMatchOptions{
+			HomeDir: home,
+			Env:     map[string]string{},
+			Preset:  "discovery",
+		})
+		if err != nil {
+			t.Fatalf("MatchSkillsForPresetOrDomains: %v", err)
+		}
+		if res.CoordinatorAckPause != "always" {
+			t.Fatalf("PresetMatchResult.CoordinatorAckPause = %q, want \"always\"", res.CoordinatorAckPause)
+		}
+	})
+
+	t.Run("list_blueprints_and_discover_honor_effective_domain_floor", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		home := t.TempDir()
+		if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/floor\n\ngo 1.26.0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, ".stewardkit.toml"), []byte("[stewardkit]\nprofile = \"strict\"\n\n[stewardkit.specialists]\nmodel_floor_enforcement = \"advisory\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		secDir := filepath.Join(home, ".claude", "skills", "security-audit")
+		if err := os.MkdirAll(secDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		lowSkill := "---\nname: security-audit\ndescription: low skill\nrecommended_model_tier: lightweight\nrecommended_effort: low\n---\n\n# Security\n"
+		if err := os.WriteFile(filepath.Join(secDir, "SKILL.md"), []byte(lowSkill), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.Load(context.Background(), repo, config.LoadOptions{HomeDir: home, Env: map[string]string{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		inv, err := discoverSkillsWithConfig(context.Background(), DiscoverOptions{
+			RepoRoot: repo,
+			HomeDir:  home,
+			Env:      map[string]string{},
+		}, cfg)
+		if err != nil {
+			t.Fatalf("discoverSkillsWithConfig: %v", err)
+		}
+		found := false
+		for _, sk := range inv.Skills {
+			if sk.Name == "security-audit" {
+				found = true
+				if sk.RecommendedModelTier != "lightweight" || sk.RecommendedEffort != "low" {
+					t.Fatalf("discoverSkillsWithConfig advisory should keep lightweight/low, got %+v", sk)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("expected security-audit skill in inventory")
+		}
+
+		bpRes, err := ListBlueprints(context.Background(), ListBlueprintsOptions{
+			RepoRoot: repo,
+			HomeDir:  home,
+			Env:      map[string]string{},
+		})
+		if err != nil {
+			t.Fatalf("ListBlueprints: %v", err)
+		}
+		for _, e := range bpRes.Blueprints {
+			if e.Domain == "security-audit" {
+				if e.RecommendedModelTier != "lightweight" || e.RecommendedEffort != "low" {
+					t.Fatalf("ListBlueprints advisory should keep lightweight/low, got %+v", e)
+				}
+				return
+			}
+		}
+		t.Fatalf("security-audit missing from ListBlueprints")
 	})
 }

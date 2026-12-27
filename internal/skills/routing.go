@@ -1702,8 +1702,8 @@ func MatchSkillsForDomains(
 		if opts.SecuritySensitive {
 			signals.SecurityAuditRequired = true
 		}
-		if policy.effectiveCfg != nil && policy.effectiveCfg.Profile == "strict" {
-			signals.StrictProfile = true
+		if config.IsStrictEnforcementActive(policy.effectiveCfg) {
+			signals.StrictEnforcement = true
 		}
 		rec := ComputeCoordinatorRecommendationWithConfig(coordBinding, signals, policy.effectiveCfg, filteredTierMap, opts.Harnesses)
 		coordRec = &rec
@@ -2201,7 +2201,7 @@ func MatchSkillsFromDiff(
 			OpenFindings:          opts.OpenFindings,
 			SecurityAuditRequired: auditEval.SecurityAuditRequired,
 			KeptSecurityFindings:  opts.KeptSecurityFindings,
-			StrictProfile:         cfg.Profile == "strict",
+			StrictEnforcement:     config.IsStrictEnforcementActive(cfg),
 			IsBaseline:            opts.IsBaseline,
 		},
 		Harnesses:        opts.Harnesses,

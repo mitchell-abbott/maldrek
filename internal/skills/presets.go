@@ -28,7 +28,7 @@ type CoordinatorEscalationSignals struct {
 	OpenFindings          int
 	FreezeActive          bool
 	SecurityAuditRequired bool
-	StrictProfile         bool
+	StrictEnforcement     bool
 	KeptSecurityFindings  bool
 	IsBaseline            bool
 }
@@ -615,8 +615,8 @@ func ComputeCoordinatorRecommendationWithConfig(
 	if signals.FreezeActive {
 		reasons = append(reasons, "active sweep freeze")
 	}
-	if (signals.SecurityAuditRequired && signals.StrictProfile) || signals.KeptSecurityFindings {
-		reasons = append(reasons, "security-sensitive scope under strict profile or kept security findings")
+	if (signals.SecurityAuditRequired && signals.StrictEnforcement) || signals.KeptSecurityFindings {
+		reasons = append(reasons, "security-sensitive scope under enforced workflow/model-floor policy or kept security findings")
 	}
 	if signals.IsBaseline {
 		reasons = append(reasons, "multi-chunk --baseline sweep")
@@ -1331,12 +1331,15 @@ func ListBlueprints(ctx context.Context, opts ListBlueprintsOptions) (Blueprints
 		recTier := bp.RecommendedModelTier
 		recEffort := bp.RecommendedEffort
 		recSrc := "blueprint"
+		floor := ResolveEffectiveDomainFloor(dom, "", cfg)
 		if info.status == "repo" || info.status == "installed" || info.status == "cache" {
-			if config.ModelTierMeetsFloor(info.boundTier, bp.MinModelTier) {
+			if config.IsValidModelTier(info.boundTier) &&
+				(floor.EnforcementMode != "enforce" || config.ModelTierMeetsFloor(info.boundTier, floor.EffectiveMinTier)) {
 				recTier = info.boundTier
 				recSrc = "skill"
 			}
-			if config.EffortMeetsFloor(info.boundEffort, bp.MinEffort) {
+			if config.IsValidEffortLevel(info.boundEffort) &&
+				(floor.EnforcementMode != "enforce" || config.EffortMeetsFloor(info.boundEffort, floor.EffectiveMinEffort)) {
 				recEffort = info.boundEffort
 				recSrc = "skill"
 			}
@@ -1500,6 +1503,7 @@ type PresetMatchResult struct {
 	Warnings                     []string                         `json:"warnings"`
 	CoordinatorRecommendation    *CoordinatorRecommendation       `json:"coordinator_recommendation,omitempty"`
 	CoordinatorModelRouting      string                           `json:"coordinator_model_routing,omitempty"`
+	CoordinatorAckPause          string                           `json:"coordinator_ack_pause,omitempty"`
 	Domains                      []DomainSkillMatchJSON           `json:"domains"`
 	UnmatchedDomains             []string                         `json:"unmatched_domains"`
 	RequireSpecialistSkills      bool                             `json:"require_specialist_skills"`
@@ -1547,6 +1551,7 @@ func (r PresetMatchResult) RedactedCopy() PresetMatchResult {
 		Warnings:                     prescreens.RedactStringSlice(r.Warnings),
 		CoordinatorRecommendation:    coord,
 		CoordinatorModelRouting:      prescreens.RedactSecretsInText(r.CoordinatorModelRouting),
+		CoordinatorAckPause:          prescreens.RedactSecretsInText(r.CoordinatorAckPause),
 		Domains:                      domains,
 		UnmatchedDomains:             prescreens.RedactStringSlice(r.UnmatchedDomains),
 		RequireSpecialistSkills:      r.RequireSpecialistSkills,
@@ -1829,7 +1834,7 @@ func MatchSkillsForPresetOrDomains(
 		CoordinatorSignals: CoordinatorEscalationSignals{
 			IsPlanning:         isPlanningPreset || hasExplicitArchitect,
 			HighStakesWorkflow: isHighStakesPreset || hasExplicitSecurity || hasExplicitAuditor,
-			StrictProfile:      cfg.Profile == "strict",
+			StrictEnforcement:  config.IsStrictEnforcementActive(cfg),
 		},
 		Harnesses:        opts.Harnesses,
 		Limit:            limit,
@@ -1875,6 +1880,7 @@ func MatchSkillsForPresetOrDomains(
 		Warnings:                     redactRoutingStrings(warnings),
 		CoordinatorRecommendation:    rj.CoordinatorRecommendation,
 		CoordinatorModelRouting:      strings.TrimSpace(cfg.Specialists.CoordinatorModelRouting),
+		CoordinatorAckPause:          cfg.EffectiveCoordinatorAckPause(),
 		Domains:                      rj.Domains,
 		UnmatchedDomains:             rj.UnmatchedDomains,
 		RequireSpecialistSkills:      rj.RequireSpecialistSkills,

@@ -350,7 +350,7 @@ func resolveSpecPathsWithEnv(
 	switch spec.ID {
 	case "opencode", "goose", "amp":
 		var base string
-		if isWindowsPlatform(plat) {
+		if fsutil.IsWindowsPlatform(plat) {
 			appdata := strings.TrimSpace(lookupEnv("APPDATA"))
 			useAppData := fsutil.IsTrulyAbsoluteEnvPathForOS(appdata, plat)
 			if useAppData && ambientEnv && customHome && !isContainedInHome(appdata, homePath) {
@@ -388,7 +388,7 @@ func resolveSpecPathsWithEnv(
 	case "hermes":
 		hermesHome := strings.TrimSpace(lookupEnv("HERMES_HOME"))
 		var useHermesHome bool
-		if isWindowsPlatform(plat) {
+		if fsutil.IsWindowsPlatform(plat) {
 			useHermesHome = fsutil.IsTrulyAbsoluteEnvPathForOS(hermesHome, plat)
 		} else {
 			useHermesHome = hermesHome != "" && !strings.ContainsRune(hermesHome, 0) && filepath.IsAbs(hermesHome)
@@ -626,10 +626,6 @@ func dirExistsSafe(p string) bool {
 func fileExistsSafe(p string) bool {
 	info, err := os.Stat(p)
 	return err == nil && info.Mode().IsRegular()
-}
-
-func isWindowsPlatform(plat string) bool {
-	return plat == "windows" || plat == "win32"
 }
 
 func isContainedInHome(raw, homeResolved string) bool {

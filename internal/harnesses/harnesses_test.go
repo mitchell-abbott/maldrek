@@ -774,3 +774,26 @@ func TestDetectGlobalHarnessesDisambiguatesGeminiAndWindsurfDualRoots(t *testing
 		t.Errorf("~/.codeium/windsurf detected %v, want [windsurf]", got)
 	}
 }
+
+func TestResolveSpecPathsPlatformNormalization(t *testing.T) {
+	home := t.TempDir()
+	localAppData := filepath.Join(home, "AppData", "Roaming")
+	if runtime.GOOS == "windows" {
+		// Ensure absolute Windows path.
+		localAppData = filepath.Clean(localAppData)
+	}
+	for _, plat := range []string{"windows", "win32", " Windows ", "WIN32"} {
+		res, err := harnesses.ResolvePaths("opencode", config.ResolveOptions{
+			HomeDir:  home,
+			Env:      map[string]string{"APPDATA": `C:\Users\dev\AppData\Roaming`},
+			Platform: plat,
+		})
+		if err != nil {
+			t.Fatalf("ResolvePaths(opencode, plat=%q) error: %v", plat, err)
+		}
+		if !strings.Contains(res.GlobalDir, `C:\Users\dev\AppData\Roaming`) {
+			t.Errorf("ResolvePaths(opencode, plat=%q).GlobalDir = %q, want APPDATA path", plat, res.GlobalDir)
+		}
+	}
+	_ = localAppData
+}

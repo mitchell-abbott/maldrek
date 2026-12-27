@@ -74,7 +74,9 @@ func IsAnchoredPath(raw string) bool {
 	return len(raw) >= 2 && raw[1] == ':' && isASCIIAlpha(raw[0])
 }
 
-func isWindowsPlatformName(platform string) bool {
+// IsWindowsPlatform reports whether platform names Windows ("windows" or "win32",
+// case-insensitive after trimming whitespace).
+func IsWindowsPlatform(platform string) bool {
 	plat := strings.ToLower(strings.TrimSpace(platform))
 	return plat == "windows" || plat == "win32"
 }
@@ -151,7 +153,7 @@ func IsTrulyAbsoluteEnvPathForOS(val, platform string) bool {
 	if plat == "" {
 		plat = runtime.GOOS
 	}
-	if isWindowsPlatformName(plat) {
+	if IsWindowsPlatform(plat) {
 		return isTrulyAbsoluteWinPath(val)
 	}
 	return strings.HasPrefix(val, "/")

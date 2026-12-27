@@ -85,10 +85,6 @@ func IsValidExcludePath(entry string) bool {
 	return fsutil.IsTrulyAbsoluteEnvPath(entry)
 }
 
-func isWindowsPlatform(plat string) bool {
-	return plat == "windows" || plat == "win32"
-}
-
 func isContainedInHome(raw, homeResolved string) bool {
 	expanded, err := ExpandUser(raw)
 	if err != nil {
@@ -101,10 +97,10 @@ func isContainedInHome(raw, homeResolved string) bool {
 	return fsutil.IsWithinRoot(homeResolved, resolved)
 }
 
-func equalResolvedPath(a, b string) bool {
+func equalResolvedPath(a, b, plat string) bool {
 	ca := filepath.Clean(a)
 	cb := filepath.Clean(b)
-	if runtime.GOOS == "windows" {
+	if fsutil.IsWindowsPlatform(plat) {
 		return strings.EqualFold(ca, cb)
 	}
 	return ca == cb
@@ -140,7 +136,7 @@ func resolveHomeEnv(opts ResolveOptions) (plat string, homePath string, customHo
 		if err != nil {
 			return "", "", false, nil, wrapConfigError(err, "unable to resolve home directory %s: %v", opts.HomeDir, err)
 		}
-		customHome = realHome == "" || !equalResolvedPath(homePath, realHome)
+		customHome = realHome == "" || !equalResolvedPath(homePath, realHome, plat)
 	} else {
 		homePath = realHome
 		customHome = false
@@ -162,7 +158,7 @@ func resolvePlatformBaseDir(opts ResolveOptions, winEnvVar string, winFallback [
 	var raw string
 	var useEnv bool
 	var fallback []string
-	if isWindowsPlatform(plat) {
+	if fsutil.IsWindowsPlatform(plat) {
 		raw = strings.TrimSpace(lookupEnv(winEnvVar))
 		useEnv = fsutil.IsTrulyAbsoluteEnvPathForOS(raw, plat)
 		fallback = winFallback

@@ -196,18 +196,26 @@ func (a *App) newWorkflowPlanCommand() *cobra.Command {
 		modeFlag     string
 		planFlag     string
 		planFileFlag string
+		baseFlag     string
 		branchFlag   string
 		common       dryRunHomeJSONFlags
 	)
 
 	cmd := &cobra.Command{
 		Use:   "plan [repo]",
-		Short: "Update the S1 workflow plan or promote discovery -> detailed.",
+		Short: "Update the S1 workflow plan, promote discovery -> detailed, or retarget --base.",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			flags := cmd.Flags()
-			if !flags.Changed("mode") || strings.TrimSpace(modeFlag) == "" {
-				return a.emitUsageError("workflow plan", fmt.Errorf("--mode is required (detailed or discovery)"), common.asJSON)
+			hasBase := flags.Changed("base")
+			if hasBase && strings.TrimSpace(baseFlag) == "" {
+				return a.emitUsageError("workflow plan", fmt.Errorf("--base must be non-empty"), common.asJSON)
+			}
+			if !hasBase && (!flags.Changed("mode") || strings.TrimSpace(modeFlag) == "") {
+				return a.emitUsageError("workflow plan", fmt.Errorf("--mode is required (detailed or discovery) unless --base is provided"), common.asJSON)
+			}
+			if flags.Changed("mode") && strings.TrimSpace(modeFlag) == "" {
+				return a.emitUsageError("workflow plan", fmt.Errorf("--mode must be non-empty (detailed or discovery)"), common.asJSON)
 			}
 			planText, err := resolveWorkflowPlanText(planFlag, planFileFlag, flags.Changed("plan"), flags.Changed("plan-file"))
 			if err != nil {
@@ -224,6 +232,7 @@ func (a *App) newWorkflowPlanCommand() *cobra.Command {
 			res, err := sweepreceipt.SetBranchWorkflowPlan(cmd.Context(), repo, sweepreceipt.SetPlanOptions{
 				WorkflowOptions: sweepreceipt.WorkflowOptions{
 					Branch:  branchFlag,
+					BaseRef: strings.TrimSpace(baseFlag),
 					HomeDir: homeDir,
 					DryRun:  common.dryRun,
 				},
@@ -237,9 +246,10 @@ func (a *App) newWorkflowPlanCommand() *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&modeFlag, "mode", "", "Workflow plan mode (detailed or discovery; required).")
+	cmd.Flags().StringVar(&modeFlag, "mode", "", "Workflow plan mode (detailed or discovery; optional when --base is set).")
 	cmd.Flags().StringVar(&planFlag, "plan", "", "Inline workflow plan summary text (mutually exclusive with --plan-file).")
 	cmd.Flags().StringVar(&planFileFlag, "plan-file", "", "Path to a UTF-8 workflow plan file (mutually exclusive with --plan).")
+	cmd.Flags().StringVar(&baseFlag, "base", "", "Retarget the locked workflow base git ref (non-DELIVERED phases only).")
 	cmd.Flags().StringVar(&branchFlag, "branch", "", "Explicit branch name (required on detached HEAD).")
 	common.bind(cmd.Flags(), "Preview workflow plan update without writing files.", "Output workflow plan result as JSON.")
 	return cmd

@@ -1514,3 +1514,55 @@ func mustJSONString(t *testing.T, s string) string {
 	}
 	return string(b)
 }
+
+func TestSkillsMatchCoordinatorAckPauseOverridesProfileCLI(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		profile  string
+		ackPause string
+		wantSub  string
+		forbid   string
+	}{
+		{
+			profile:  "strict",
+			ackPause: "off",
+			wantSub:  "never pause when coordinator_ack_pause = off",
+			forbid:   "pause and verify with user",
+		},
+		{
+			profile:  "light",
+			ackPause: "always",
+			wantSub:  "pause and verify with user on Turn 0 mismatch",
+			forbid:   "never pause",
+		},
+	} {
+		t.Run(tc.profile+"_"+tc.ackPause, func(t *testing.T) {
+			t.Parallel()
+			repo := t.TempDir()
+			home := t.TempDir()
+			cacheDir := t.TempDir()
+			writeFixtureFile(t, repo, "go.mod", "module example.com/ackoverride\n\ngo 1.24.0\n")
+			writeFixtureFile(t, repo, "docs/intent.md", "# Intent\n")
+			writeFixtureFile(t, repo, ".stewardkit.toml", "[stewardkit]\nschema_version = 1\nprofile = \""+tc.profile+"\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\"]\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n\n[stewardkit.specialists]\ncoordinator_model_routing = \"advisory\"\ncoordinator_ack_pause = \""+tc.ackPause+"\"\n")
+			writeFixtureFile(t, repo, "app.go", "package app\n")
+			initGitFixture(t, repo, "main")
+			runGitFixture(t, repo, "add", "-A")
+			runGitFixture(t, repo, "commit", "-m", "init")
+			runGitFixture(t, repo, "checkout", "-b", "feat/ack-override")
+			writeFixtureFile(t, repo, "app.go", "package app\nfunc Hi() string { return \"hi\" }\n")
+			runGitFixture(t, repo, "add", "app.go")
+			runGitFixture(t, repo, "commit", "-m", "feat: hi")
+
+			code, out, errOut := runCLI(t, nil, "skills", "match", "--preset", "arena", "--repo", repo, "--cache-dir", cacheDir, "--home", home)
+			if code != 0 && code != cli.ExitCodePauseRequired {
+				t.Fatalf("preset match failed (%d): out=%s err=%s", code, out, errOut)
+			}
+			if !strings.Contains(out, tc.wantSub) {
+				t.Errorf("expected output to contain %q, got:\n%s", tc.wantSub, out)
+			}
+			if strings.Contains(out, tc.forbid) {
+				t.Errorf("expected output NOT to contain %q, got:\n%s", tc.forbid, out)
+			}
+		})
+	}
+}

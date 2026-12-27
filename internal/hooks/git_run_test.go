@@ -1494,3 +1494,40 @@ func TestRunGitHook_PreCommitFixVerifyFailClosedSEC1(t *testing.T) {
 		})
 	}
 }
+
+func TestMergeBaseExecFailureFailsClosedAndUnrelatedHistoryFallsBack(t *testing.T) {
+	ctx := context.Background()
+	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	headSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+
+	// Cancelled context fails closed immediately.
+	cancelCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if got := buildPreCommitPreResolvedGit(cancelCtx, repo, "", "main", headSHA, false); got != nil {
+		t.Fatalf("buildPreCommitPreResolvedGit with cancelled ctx = %+v, want nil", got)
+	}
+	if got := buildCompactPreResolvedGit(cancelCtx, repo, repo, headSHA, "main", cfg); got != nil {
+		t.Fatalf("buildCompactPreResolvedGit with cancelled ctx = %+v, want nil", got)
+	}
+
+	// Unrelated orphan branch (merge-base exit code 1) preserves baseSHA fallback.
+	runTestGit(t, repo, "checkout", "--orphan", "orphan/unrelated")
+	writeTestFile(t, filepath.Join(repo, "orphan.txt"), "hello\n", 0o644)
+	runTestGit(t, repo, "add", "orphan.txt")
+	runTestGit(t, repo, "commit", "-m", "orphan commit")
+	orphanSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+	mainSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "main"))
+
+	preGit := buildPreCommitPreResolvedGit(ctx, repo, "", "main", orphanSHA, false)
+	if preGit == nil || preGit.DiffBase != mainSHA {
+		t.Fatalf("unrelated history preGit = %+v, want DiffBase=%s", preGit, mainSHA)
+	}
+	compactGit := buildCompactPreResolvedGit(ctx, repo, repo, orphanSHA, "main", cfg)
+	if compactGit == nil || compactGit.DiffBase != mainSHA {
+		t.Fatalf("unrelated history compactGit = %+v, want DiffBase=%s", compactGit, mainSHA)
+	}
+}

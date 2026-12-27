@@ -1206,8 +1206,9 @@ func validateStrictFrontmatterWithConfig(
 	if floorDomain == "" {
 		floorDomain = expectedDomain
 	}
-	minTier, minEffort := DomainMinFloor(floorDomain)
-	floorEnf := resolveModelFloorEnforcement(cfg)
+	floor := ResolveEffectiveDomainFloor(floorDomain, "", cfg)
+	minTier, minEffort := floor.EffectiveMinTier, floor.EffectiveMinEffort
+	floorEnf := floor.EnforcementMode
 	emitFloorIssue := func(code, msg string) {
 		switch floorEnf {
 		case "off":

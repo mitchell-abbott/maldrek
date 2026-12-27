@@ -900,7 +900,11 @@ func TestStage5DoctorSweepPrepDeliveryCleanupCLI(t *testing.T) {
 
 	// sweep-prep flag conflict errors
 	conflictCases := [][]string{
-		{"sweep-prep", repo, "--max-bytes", "1000", "--json"},
+		{"sweep-prep", repo, "--pre-commit", "--max-bytes", "1000", "--json"},
+		{"sweep-prep", repo, "--context-tokens", "0", "--json"},
+		{"sweep-prep", repo, "--max-bytes", "0", "--json"},
+		{"sweep-prep", repo, "--baseline", "--context-tokens", "64000", "--json"},
+		{"sweep-prep", repo, "--pre-commit", "--context-tokens", "64000", "--json"},
 		{"sweep-prep", repo, "--baseline", "--prev-sha", "HEAD", "--json"},
 		{"sweep-prep", repo, "--baseline", "--grep", "foo", "--json"},
 		{"sweep-prep", repo, "--baseline", "--no-auto-refs", "--json"},
@@ -909,8 +913,8 @@ func TestStage5DoctorSweepPrepDeliveryCleanupCLI(t *testing.T) {
 	}
 	for _, args := range conflictCases {
 		code, errJSON, _ := runCLI(t, nil, args...)
-		if code != 1 || !strings.Contains(errJSON, `"ok": false`) {
-			t.Errorf("%v expected exit 1 JSON error, got code=%d out=%q", args, code, errJSON)
+		if (code != 1 && code != 2) || !strings.Contains(errJSON, `"ok": false`) {
+			t.Errorf("%v expected exit 1/2 JSON error, got code=%d out=%q", args, code, errJSON)
 		}
 	}
 }

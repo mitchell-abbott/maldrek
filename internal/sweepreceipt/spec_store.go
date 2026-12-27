@@ -30,32 +30,51 @@ const (
 	maxSpecStoreDirEntries = 2048
 )
 
-// SpecBranchKey validates branch fail-closed against empty, >255 bytes,
-// NUL/control characters, leading '-', and gitutil.ValidateGitRef semantics,
-// returning a deterministic filesystem-safe key `<safe-slug>-<sha256(branch)[:12]>`
-// immune to '/', '..', Unicode, and case-insensitive collisions.
-func SpecBranchKey(branch string) (string, error) {
+// ValidateBranchName validates branch fail-closed against empty, >255 bytes,
+// NUL/control characters, leading '-', forbidden git branch sequences, HEAD, @,
+// revspecs (~^:), raw 40/64-hex OIDs, refs/* namespaces, and
+// gitutil.ValidateGitRef semantics.
+func ValidateBranchName(branch string) error {
 	if branch == "" {
-		return "", newReceiptError("branch name must not be empty")
+		return newReceiptError("branch name must not be empty")
 	}
 	if len(branch) > maxBranchLen {
-		return "", newReceiptError("branch name exceeds maximum length of %d bytes", maxBranchLen)
+		return newReceiptError("branch name exceeds maximum length of %d bytes", maxBranchLen)
 	}
 	if strings.HasPrefix(branch, "-") {
-		return "", newReceiptError("invalid branch name %q: must not start with '-'", sanitizeSpecInline(branch))
+		return newReceiptError("invalid branch name %q: must not start with '-'", sanitizeSpecInline(branch))
 	}
 	if strings.Contains(branch, "..") || strings.Contains(branch, "@{") || strings.Contains(branch, "//") ||
-		strings.HasPrefix(branch, "/") || strings.HasSuffix(branch, "/") || strings.ContainsAny(branch, " \t\\") {
-		return "", newReceiptError("invalid branch name %q: contains forbidden git branch sequence", sanitizeSpecInline(branch))
+		strings.HasPrefix(branch, "/") || strings.HasSuffix(branch, "/") || strings.ContainsAny(branch, " \t\\~^:") {
+		return newReceiptError("invalid branch name %q: contains forbidden git branch sequence", sanitizeSpecInline(branch))
+	}
+	if strings.EqualFold(branch, "HEAD") || branch == "@" {
+		return newReceiptError("invalid branch name %q: symbolic ref is not a branch name", sanitizeSpecInline(branch))
+	}
+	if strings.HasPrefix(strings.ToLower(branch), "refs/") {
+		return newReceiptError("invalid branch name %q: must not start with 'refs/'", sanitizeSpecInline(branch))
+	}
+	if oidHexRE.MatchString(branch) {
+		return newReceiptError("invalid branch name %q: commit OID is not a branch name", sanitizeSpecInline(branch))
 	}
 	for i := 0; i < len(branch); i++ {
 		b := branch[i]
 		if b < 0x20 || b == 0x7f {
-			return "", newReceiptError("invalid branch name %q: contains control character", sanitizeSpecInline(branch))
+			return newReceiptError("invalid branch name %q: contains control character", sanitizeSpecInline(branch))
 		}
 	}
 	if err := gitutil.ValidateGitRef(branch); err != nil {
-		return "", wrapReceiptError(err, "invalid branch name %q: %s", sanitizeSpecInline(branch), prescreens.RedactSecretsInText(err.Error()))
+		return wrapReceiptError(err, "invalid branch name %q: %s", sanitizeSpecInline(branch), prescreens.RedactSecretsInText(err.Error()))
+	}
+	return nil
+}
+
+// SpecBranchKey validates branch fail-closed via ValidateBranchName and returns
+// a deterministic filesystem-safe key `<safe-slug>-<sha256(branch)[:12]>`
+// immune to '/', '..', Unicode, and case-insensitive collisions.
+func SpecBranchKey(branch string) (string, error) {
+	if err := ValidateBranchName(branch); err != nil {
+		return "", err
 	}
 
 	var slug strings.Builder

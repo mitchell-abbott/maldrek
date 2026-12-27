@@ -2,7 +2,9 @@ package hooks
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os/exec"
 	"slices"
 	"sort"
 	"strings"
@@ -491,7 +493,7 @@ func buildCompactPreResolvedGit(
 		if mbSHA := strings.TrimSpace(mbRes.Stdout); oidHexRE.MatchString(mbSHA) {
 			diffBase = mbSHA
 		}
-	} else if ctx.Err() != nil {
+	} else if ctx.Err() != nil || mbRes.ExitCode < 0 || errors.Is(mbErr, exec.ErrNotFound) || errors.Is(mbErr, gitutil.ErrOutputTooLarge) {
 		return nil
 	}
 
@@ -581,7 +583,9 @@ func BuildCompactReminder(
 	headSHA := ""
 	if top, gerr := gitutil.RepoRoot(ctx, resolvedRepo); gerr == nil {
 		gitTop = top
-		branch = currentBranchOrUnborn(ctx, gitTop)
+		if b, cbErr := currentBranchOrUnborn(ctx, gitTop); cbErr == nil {
+			branch = b
+		}
 		if sha, serr := gitutil.HeadSHA(ctx, gitTop); serr == nil {
 			fullSHA = sha
 			if len(fullSHA) > 12 {
@@ -743,16 +747,16 @@ func BuildCompactReminder(
 
 	var coordRecPtr *skills.CoordinatorRecommendation
 	if !strings.EqualFold(strings.TrimSpace(coordRouting), "off") {
-		coordRec := skills.ComputeCoordinatorRecommendation(coordBinding, skills.CoordinatorEscalationSignals{
+		coordRec := skills.ComputeCoordinatorRecommendationWithConfig(coordBinding, skills.CoordinatorEscalationSignals{
 			IsPlanning:            wfIsPlanning,
 			Round:                 wfRound,
 			IsBaseline:            wfIsBaseline,
 			FreezeActive:          freezeActive,
 			OpenFindings:          openFindingsCount,
 			SecurityAuditRequired: securitySensitive,
-			StrictProfile:         strings.EqualFold(strings.TrimSpace(cfg.Profile), "strict"),
+			StrictEnforcement:     config.IsStrictEnforcementActive(cfg),
 			KeptSecurityFindings:  keptSecurityFindings,
-		}, filteredTierMap, filterHarnesses)
+		}, cfg, filteredTierMap, filterHarnesses)
 		coordRecPtr = &coordRec
 		syncCoordinatorAckLatch(ctx, storeRepo, gitTop != "", cfg, opts, event, coordRec)
 	}

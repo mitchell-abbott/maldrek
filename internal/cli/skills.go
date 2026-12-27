@@ -95,26 +95,26 @@ func formatDomainTierFloorModelsTag(domain, tier, effort string, tierMapModels m
 	return " [" + inner.String() + "]"
 }
 
-func coordinatorActionGuidanceCLI(profile, phase, coordModelRouting string) string {
+func coordinatorActionGuidanceCLI(ackPause, phase, coordModelRouting string) string {
 	normRouting := strings.ToLower(strings.TrimSpace(coordModelRouting))
 	if normRouting == "off" {
 		return ""
 	}
-	normProfile := strings.ToLower(strings.TrimSpace(profile))
-	if normProfile == "" {
-		normProfile = "standard"
+	normAck := strings.ToLower(strings.TrimSpace(ackPause))
+	if normAck == "" {
+		normAck = "escalated"
 	}
 	if normRouting == "auto" {
-		if normProfile == "light" {
-			return "Coordinator Action: state a concise 1-line self-recommendation (advisory only; never pause in light profile)"
+		if normAck == "off" {
+			return "Coordinator Action: state a concise 1-line self-recommendation (advisory only; never pause when coordinator_ack_pause = off)"
 		}
-		return "Coordinator Action: switch model/effort losslessly where natively supported (otherwise degrade to advisory/pause-and-verify per profile; never pause in light)"
+		return "Coordinator Action: switch model/effort losslessly where natively supported (otherwise degrade to advisory/pause-and-verify per coordinator_ack_pause)"
 	}
-	switch normProfile {
-	case "strict":
+	switch normAck {
+	case "always":
 		return "Coordinator Action: pause and verify with user on Turn 0 mismatch and phase escalation before proceeding"
-	case "light":
-		return "Coordinator Action: state a concise 1-line self-recommendation (advisory only; never pause in light profile)"
+	case "off":
+		return "Coordinator Action: state a concise 1-line self-recommendation (advisory only; never pause when coordinator_ack_pause = off)"
 	default:
 		if strings.EqualFold(strings.TrimSpace(phase), "escalated") {
 			return "Coordinator Action: phase escalated — pause and verify with user before proceeding if active model/effort does not match"
@@ -218,7 +218,7 @@ func appendSpecialistPauseRow(
 func appendCoordinatorGuidanceRows(
 	rows [][3]string,
 	rec *skills.CoordinatorRecommendation,
-	profile string,
+	ackPause string,
 	coordModelRouting string,
 	hasTierMap bool,
 	warnings []string,
@@ -232,7 +232,7 @@ func appendCoordinatorGuidanceRows(
 		coordDetail += "; models: " + models
 	}
 	rows = append(rows, [3]string{"COORD", redRec.Phase, coordDetail})
-	if action := coordinatorActionGuidanceCLI(profile, redRec.Phase, coordModelRouting); action != "" {
+	if action := coordinatorActionGuidanceCLI(ackPause, redRec.Phase, coordModelRouting); action != "" {
 		rows = append(rows, [3]string{"ACTION", "coordinator", action})
 	}
 	if !hasTierMap && len(redRec.TierMapModels) == 0 && !hasUserConfigVisibilityWarning(warnings) {
@@ -544,10 +544,10 @@ func (a *App) newSkillsMatchCommand() *cobra.Command {
 					}
 				}
 				var preCfg *config.Config
-				profile := "standard"
+				ackPause := "escalated"
 				if resolvedCfg, cerr := config.ResolveWithSources(cmd.Context(), repo, config.LoadOptions{HomeDir: homeDir}); cerr == nil && resolvedCfg != nil && resolvedCfg.Config != nil {
 					preCfg = resolvedCfg.Config
-					profile = preCfg.Profile
+					ackPause = preCfg.EffectiveCoordinatorAckPause()
 				}
 				res, err := skills.MatchSkillsForPresetOrDomains(cmd.Context(), repo, skills.PresetOrDomainsMatchOptions{
 					Preset:           presetFlag,
@@ -561,6 +561,9 @@ func (a *App) newSkillsMatchCommand() *cobra.Command {
 				if err != nil {
 					return a.emitError("skills match", err, common.asJSON)
 				}
+				if res.CoordinatorAckPause != "" {
+					ackPause = res.CoordinatorAckPause
+				}
 				var pauseExitErr error
 				if res.PauseRequired && strings.ToLower(strings.TrimSpace(res.OrchestrationMode)) != "single-agent" {
 					pauseExitErr = &exitError{code: ExitCodePauseRequired, reported: true}
@@ -571,17 +574,17 @@ func (a *App) newSkillsMatchCommand() *cobra.Command {
 					}
 					return pauseExitErr
 				}
-				a.renderPresetMatchTable(res, profile)
+				a.renderPresetMatchTable(res, ackPause)
 				return pauseExitErr
 			}
 
 			if fromDiff {
-				profile := "standard"
+				ackPause := "escalated"
 				coordModelRouting := ""
 				var cfg *config.Config
 				if resolvedCfg, cerr := config.ResolveWithSources(cmd.Context(), repo, config.LoadOptions{HomeDir: homeDir}); cerr == nil && resolvedCfg != nil && resolvedCfg.Config != nil {
 					cfg = resolvedCfg.Config
-					profile = cfg.Profile
+					ackPause = cfg.EffectiveCoordinatorAckPause()
 					coordModelRouting = cfg.Specialists.CoordinatorModelRouting
 				}
 
@@ -618,6 +621,9 @@ func (a *App) newSkillsMatchCommand() *cobra.Command {
 				if err != nil {
 					return a.emitError("skills match", err, common.asJSON)
 				}
+				if routing.CoordinatorAckPause != "" {
+					ackPause = routing.CoordinatorAckPause
+				}
 				if routing.CoordinatorModelRouting != "" {
 					coordModelRouting = routing.CoordinatorModelRouting
 				}
@@ -653,7 +659,7 @@ func (a *App) newSkillsMatchCommand() *cobra.Command {
 				}
 
 				rows := make([][3]string, 0, len(routing.Domains)+len(inventory.Warnings)+8)
-				rows = appendCoordinatorGuidanceRows(rows, routing.CoordinatorRecommendation, profile, coordModelRouting, len(routing.TierMap) > 0, inventory.Warnings)
+				rows = appendCoordinatorGuidanceRows(rows, routing.CoordinatorRecommendation, ackPause, coordModelRouting, len(routing.TierMap) > 0, inventory.Warnings)
 				if len(routing.Domains) == 0 {
 					rows = append(rows, [3]string{"INFO", "from-diff", "no reviewable changed files found"})
 				} else {
@@ -798,8 +804,11 @@ func (a *App) newSkillsMatchCommand() *cobra.Command {
 	return cmd
 }
 
-func (a *App) renderPresetMatchTable(res skills.PresetMatchResult, profile string) {
+func (a *App) renderPresetMatchTable(res skills.PresetMatchResult, ackPause string) {
 	red := res.RedactedCopy()
+	if red.CoordinatorAckPause != "" {
+		ackPause = red.CoordinatorAckPause
+	}
 	rows := make([][3]string, 0, len(red.Domains)+len(red.Phases)+len(red.Warnings)+8)
 	if red.Preset != "" {
 		rows = append(rows, [3]string{
@@ -808,7 +817,7 @@ func (a *App) renderPresetMatchTable(res skills.PresetMatchResult, profile strin
 			sanitizeTerminalText(red.PresetDescription),
 		})
 	}
-	rows = appendCoordinatorGuidanceRows(rows, red.CoordinatorRecommendation, profile, red.CoordinatorModelRouting, len(red.TierMap) > 0, red.Warnings)
+	rows = appendCoordinatorGuidanceRows(rows, red.CoordinatorRecommendation, ackPause, red.CoordinatorModelRouting, len(red.TierMap) > 0, red.Warnings)
 	for _, ph := range red.Phases {
 		rows = append(rows, [3]string{
 			"PHASE",

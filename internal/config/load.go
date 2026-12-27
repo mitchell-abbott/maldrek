@@ -546,6 +546,8 @@ func parseWorkflowFields(raw map[string]any, dst *WorkflowConfig) error {
 		parseOptionalStrictEnumField(raw, "findings_hygiene_mode", "workflow.findings_hygiene_mode", ValidWorkflowEnforcementModes, &dst.FindingsHygieneMode),
 		parseOptionalStrictEnumField(raw, "non_convergence_mode", "workflow.non_convergence_mode", ValidWorkflowEnforcementModes, &dst.NonConvergenceMode),
 		parseOptionalStrictEnumField(raw, "triage_architect_trigger", "workflow.triage_architect_trigger", ValidTriageArchitectTriggerModes, &dst.TriageArchitectTrigger),
+		parseOptionalField(raw, "multi_lane_partition", "workflow.multi_lane_partition", parseBoolStrict, &dst.MultiLanePartition),
+		parseOptionalFieldWithErr(raw, "context_window_tokens", "workflow.context_window_tokens", parseIntStrict, "workflow.context_window_tokens must be >= 0 (0 = auto 200000)", &dst.ContextWindowTokens),
 	)
 }
 
@@ -743,7 +745,7 @@ func DetectMaskedUserConfigWarning(opts ResolveOptions) string {
 
 func detectMaskedUserConfigWarning(opts ResolveOptions) string {
 	plat, homePath, _, _, err := resolveHomeEnv(opts)
-	if err != nil || isWindowsPlatform(plat) || strings.TrimSpace(homePath) == "" {
+	if err != nil || fsutil.IsWindowsPlatform(plat) || strings.TrimSpace(homePath) == "" {
 		return ""
 	}
 	base, fromEnv, err := resolvePlatformBaseDir(
@@ -1031,6 +1033,8 @@ func parseUserWorkflow(workflowRaw map[string]any) (map[string]any, error) {
 		validatedField{"findings_hygiene_mode", &wfChecked.FindingsHygieneMode},
 		validatedField{"non_convergence_mode", &wfChecked.NonConvergenceMode},
 		validatedField{"triage_architect_trigger", &wfChecked.TriageArchitectTrigger},
+		validatedField{"multi_lane_partition", &wfChecked.MultiLanePartition},
+		validatedField{"context_window_tokens", &wfChecked.ContextWindowTokens},
 	)
 }
 
@@ -1359,6 +1363,8 @@ func loadLocalOverrideTables(localFile string) (localOverrideTables, error) {
 		"findings_hygiene_mode",
 		"non_convergence_mode",
 		"triage_architect_trigger",
+		"multi_lane_partition",
+		"context_window_tokens",
 	})
 	appendKeys("specialists", out.specialists, []string{
 		"tailor_missing",
@@ -1448,6 +1454,17 @@ func applyLocalOverrides(baseCfg *Config, localFile string) (*Config, error) {
 		parseOptionalStrictEnumField(ov.bar, "release_audit_mode", "bar.release_audit_mode", ValidAuditModes, &merged.Bar.ReleaseAuditMode),
 	); err != nil {
 		return nil, err
+	}
+
+	if _, hasSecAudit := ov.bar["security_audit"]; hasSecAudit {
+		reconcileCrossLayerAuditPair(&merged.Bar.SecurityAudit, &merged.Bar.SecurityAuditMode, true, hasKey(ov.bar, "security_audit_mode"))
+	} else if hasKey(ov.bar, "security_audit_mode") {
+		reconcileCrossLayerAuditPair(&merged.Bar.SecurityAudit, &merged.Bar.SecurityAuditMode, false, true)
+	}
+	if _, hasPerfAudit := ov.bar["performance_audit"]; hasPerfAudit {
+		reconcileCrossLayerAuditPair(&merged.Bar.PerformanceAudit, &merged.Bar.PerformanceAuditMode, true, hasKey(ov.bar, "performance_audit_mode"))
+	} else if hasKey(ov.bar, "performance_audit_mode") {
+		reconcileCrossLayerAuditPair(&merged.Bar.PerformanceAudit, &merged.Bar.PerformanceAuditMode, false, true)
 	}
 
 	applied := ov.applied
@@ -1664,6 +1681,12 @@ func resolveGlobalConfig(ctx context.Context, repoDir string, opts LoadOptions) 
 	if v, ok := uWF["triage_architect_trigger"].(string); ok {
 		wfCfg.TriageArchitectTrigger = v
 	}
+	if v, ok := uWF["multi_lane_partition"].(bool); ok {
+		wfCfg.MultiLanePartition = v
+	}
+	if v, ok := uWF["context_window_tokens"].(int); ok {
+		wfCfg.ContextWindowTokens = v
+	}
 
 	// Global Mode ALWAYS forces storage = "cache" and repo_dir = DefaultSpecialistsRepoDir.
 	specCfg := DefaultSpecialistsConfigForProfile(profile)
@@ -1774,6 +1797,8 @@ func resolveGlobalConfig(ctx context.Context, repoDir string, opts LoadOptions) 
 		"findings_hygiene_mode",
 		"non_convergence_mode",
 		"triage_architect_trigger",
+		"multi_lane_partition",
+		"context_window_tokens",
 	} {
 		if _, ok := uWF[key]; ok {
 			userOverrides = append(userOverrides, "workflow."+key)
@@ -1910,6 +1935,8 @@ func resolveGlobalConfig(ctx context.Context, repoDir string, opts LoadOptions) 
 		"workflow.findings_hygiene_mode":             srcIf(uWF, "findings_hygiene_mode", "user", "profile"),
 		"workflow.non_convergence_mode":              srcIf(uWF, "non_convergence_mode", "user", "profile"),
 		"workflow.triage_architect_trigger":          srcIf(uWF, "triage_architect_trigger", "user", "profile"),
+		"workflow.multi_lane_partition":              srcIf(uWF, "multi_lane_partition", "user", "profile"),
+		"workflow.context_window_tokens":             srcIf(uWF, "context_window_tokens", "user", "default"),
 		"specialists.tailor_missing":                 srcIf(uSpec, "tailor_missing", "user", "default"),
 		"specialists.storage":                        "default",
 		"specialists.repo_dir":                       "default",
@@ -2139,6 +2166,10 @@ type projectLayeredValues struct {
 	srcWFNonConvergenceMode  string
 	wfTriageArchTrigger      string
 	srcWFTriageArchTrigger   string
+	wfMultiLanePartition     bool
+	srcWFMultiLanePartition  string
+	wfContextWindowTokens    int
+	srcWFContextWindowTokens string
 
 	tailorMissing                string
 	srcTailorMissing             string
@@ -2335,22 +2366,28 @@ func resolveProjectLayeredFields(
 		}
 		vals.overrides = out
 	}
-	if vals.srcSecurityAuditMode == "shared" && vals.securityAuditMode == "always" && vals.srcSecurityAudit == "user" && !vals.securityAudit {
-		vals.securityAudit, vals.srcSecurityAudit = true, "default"
+	if clearedAudit, clearedMode := reconcileCrossLayerAuditPair(
+		&vals.securityAudit, &vals.securityAuditMode,
+		vals.srcSecurityAudit == "shared", vals.srcSecurityAuditMode == "shared",
+	); clearedAudit && vals.srcSecurityAudit == "user" {
+		vals.srcSecurityAudit = "default"
 		removeUserOverride("bar.security_audit")
-	} else if vals.srcSecurityAudit == "shared" && !vals.securityAudit && vals.srcSecurityAuditMode == "user" && vals.securityAuditMode == "always" {
-		vals.securityAuditMode, vals.srcSecurityAuditMode = DefaultAuditMode, "default"
+	} else if clearedMode && vals.srcSecurityAuditMode == "user" {
+		vals.srcSecurityAuditMode = "default"
 		removeUserOverride("bar.security_audit_mode")
 	}
-	if vals.srcPerformanceAuditMode == "shared" && vals.performanceAuditMode == "always" && vals.srcPerformanceAudit == "user" && !vals.performanceAudit {
-		vals.performanceAudit, vals.srcPerformanceAudit = true, "default"
+	if clearedAudit, clearedMode := reconcileCrossLayerAuditPair(
+		&vals.performanceAudit, &vals.performanceAuditMode,
+		vals.srcPerformanceAudit == "shared", vals.srcPerformanceAuditMode == "shared",
+	); clearedAudit && vals.srcPerformanceAudit == "user" {
+		vals.srcPerformanceAudit = "default"
 		removeUserOverride("bar.performance_audit")
-	} else if vals.srcPerformanceAudit == "shared" && !vals.performanceAudit && vals.srcPerformanceAuditMode == "user" && vals.performanceAuditMode == "always" {
-		vals.performanceAuditMode, vals.srcPerformanceAuditMode = DefaultAuditMode, "default"
+	} else if clearedMode && vals.srcPerformanceAuditMode == "user" {
+		vals.srcPerformanceAuditMode = "default"
 		removeUserOverride("bar.performance_audit_mode")
 	}
 
-	// 9 workflow keys
+	// 11 workflow keys
 	resolveLayeredInto(&err, tables.workflow, uWF, "state_machine", "workflow.state_machine", parseStrictEnumString("workflow.state_machine", ValidWorkflowEnforcementModes), pdef.WorkflowStateMachine, "profile", &vals.overrides, &vals.wfStateMachine, &vals.srcWFStateMachine)
 	resolveLayeredInto(&err, tables.workflow, uWF, "plan_confirmation", "workflow.plan_confirmation", parseStrictEnumString("workflow.plan_confirmation", ValidPlanConfirmationModes), pdef.WorkflowPlanConfirmation, "profile", &vals.overrides, &vals.wfPlanConfirmation, &vals.srcWFPlanConfirmation)
 	resolveLayeredInto(&err, tables.workflow, uWF, "sweep_gate", "workflow.sweep_gate", parseStrictEnumString("workflow.sweep_gate", ValidWorkflowEnforcementModes), pdef.WorkflowSweepGate, "profile", &vals.overrides, &vals.wfSweepGate, &vals.srcWFSweepGate)
@@ -2360,6 +2397,14 @@ func resolveProjectLayeredFields(
 	resolveLayeredInto(&err, tables.workflow, uWF, "findings_hygiene_mode", "workflow.findings_hygiene_mode", parseStrictEnumString("workflow.findings_hygiene_mode", ValidWorkflowEnforcementModes), pdef.WorkflowFindingsHygieneMode, "profile", &vals.overrides, &vals.wfFindingsHygieneMode, &vals.srcWFFindingsHygieneMode)
 	resolveLayeredInto(&err, tables.workflow, uWF, "non_convergence_mode", "workflow.non_convergence_mode", parseStrictEnumString("workflow.non_convergence_mode", ValidWorkflowEnforcementModes), pdef.WorkflowNonConvergenceMode, "profile", &vals.overrides, &vals.wfNonConvergenceMode, &vals.srcWFNonConvergenceMode)
 	resolveLayeredInto(&err, tables.workflow, uWF, "triage_architect_trigger", "workflow.triage_architect_trigger", parseStrictEnumString("workflow.triage_architect_trigger", ValidTriageArchitectTriggerModes), pdef.WorkflowTriageArchitectTrigger, "profile", &vals.overrides, &vals.wfTriageArchTrigger, &vals.srcWFTriageArchTrigger)
+	resolveLayeredInto(&err, tables.workflow, uWF, "multi_lane_partition", "workflow.multi_lane_partition", bindFieldParser("workflow.multi_lane_partition", parseBoolStrict), pdef.WorkflowMultiLanePartition, "profile", &vals.overrides, &vals.wfMultiLanePartition, &vals.srcWFMultiLanePartition)
+	resolveLayeredInto(&err, tables.workflow, uWF, "context_window_tokens", "workflow.context_window_tokens", func(raw any) (int, error) {
+		v, perr := parseIntStrict(raw, "workflow.context_window_tokens")
+		if perr != nil {
+			return 0, newConfigError("workflow.context_window_tokens must be >= 0 (0 = auto 200000)")
+		}
+		return v, nil
+	}, 0, "default", &vals.overrides, &vals.wfContextWindowTokens, &vals.srcWFContextWindowTokens)
 
 	// 13 specialists keys (12 shared+local + 1 personal/local-only tier_map)
 	resolveLayeredInto(&err, tables.specialists, uSpec, "tailor_missing", "specialists.tailor_missing", parseEnumStringStrict("specialists.tailor_missing", ValidSpecialistsTailorMissing), DefaultSpecialistsTailorMissing, "default", &vals.overrides, &vals.tailorMissing, &vals.srcTailorMissing)
@@ -2519,6 +2564,8 @@ func parseProjectTestsAndSpecialists(
 		FindingsHygieneMode:    layered.wfFindingsHygieneMode,
 		NonConvergenceMode:     layered.wfNonConvergenceMode,
 		TriageArchitectTrigger: layered.wfTriageArchTrigger,
+		MultiLanePartition:     layered.wfMultiLanePartition,
+		ContextWindowTokens:    layered.wfContextWindowTokens,
 	}
 	specCfg := SpecialistsConfig{
 		TailorMissing:                layered.tailorMissing,
@@ -2655,6 +2702,8 @@ func buildProjectConfigSources(
 		"workflow.findings_hygiene_mode":             layered.srcWFFindingsHygieneMode,
 		"workflow.non_convergence_mode":              layered.srcWFNonConvergenceMode,
 		"workflow.triage_architect_trigger":          layered.srcWFTriageArchTrigger,
+		"workflow.multi_lane_partition":              layered.srcWFMultiLanePartition,
+		"workflow.context_window_tokens":             layered.srcWFContextWindowTokens,
 		"specialists.tailor_missing":                 layered.srcTailorMissing,
 		"specialists.storage":                        srcIf(tables.specialists, "storage", "shared", "default"),
 		"specialists.repo_dir":                       srcIf(tables.specialists, "repo_dir", "shared", "default"),
@@ -2802,4 +2851,28 @@ func srcIf(m map[string]any, key, presentSrc, absentSrc string) string {
 		return presentSrc
 	}
 	return absentSrc
+}
+
+func hasKey(m map[string]any, key string) bool {
+	_, ok := m[key]
+	return ok
+}
+
+func reconcileCrossLayerAuditPair(auditVal *bool, auditMode *string, auditFromHigher, modeFromHigher bool) (clearedLowerAudit, clearedLowerMode bool) {
+	if auditFromHigher == modeFromHigher {
+		return false, false
+	}
+	if modeFromHigher && *auditMode != "off" && !*auditVal {
+		*auditVal = true
+		return true, false
+	}
+	if auditFromHigher && !*auditVal && *auditMode != "off" {
+		*auditMode = "off"
+		return false, true
+	}
+	if auditFromHigher && *auditVal && *auditMode == "off" {
+		*auditMode = DefaultAuditMode
+		return false, true
+	}
+	return false, false
 }

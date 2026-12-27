@@ -887,8 +887,7 @@ func renderArchitectSpecSection(spec *ArchitectSpecSummary) []string {
 		return nil
 	}
 	safe := spec.RedactedCopy()
-	inlineContent, extraTrunc := truncateUTF8Bytes(safe.Content, maxArchitectSpecInlineBytes)
-	truncated := safe.Truncated || extraTrunc
+	inlineContent := safe.Content
 
 	sourceLabel := strings.TrimSpace(safe.Source)
 	if sourceLabel == "" {
@@ -942,13 +941,6 @@ func renderArchitectSpecSection(spec *ArchitectSpecSummary) []string {
 		out = append(out, mdutil.RenderFencedBlock(inlineContent, "markdown"))
 	} else {
 		out = append(out, "_No inline Architect Spec content._")
-	}
-	if truncated {
-		if strings.TrimSpace(safe.Path) != "" {
-			out = append(out, "", fmt.Sprintf("_Architect Spec inline content truncated to 16 KiB (%d bytes); read the complete specification at %s._", maxArchitectSpecInlineBytes, renderInlineCode(safe.Path)))
-		} else {
-			out = append(out, "", fmt.Sprintf("_Architect Spec inline content truncated to 16 KiB (%d bytes)._", maxArchitectSpecInlineBytes))
-		}
 	}
 	return out
 }
@@ -1175,6 +1167,8 @@ type HandoffRenderInput struct {
 	SimplifyReport           *simplify.SimplifyReport
 	ArchitectSpec            *ArchitectSpecSummary
 	ConfigWarnings           []string
+	MultiLanePartition       *MultiLanePartitionJSON
+	UntouchedBranchPackages  []UntouchedBranchPackageJSON
 }
 
 func renderRequiredReviewPassesLines(in HandoffRenderInput) []string {
@@ -1428,6 +1422,8 @@ func renderHandoffBundle(in HandoffRenderInput, alreadyRedacted bool) string {
 	}
 	lines = append(lines, renderArchitectSpecSection(in.ArchitectSpec)...)
 
+	lines = append(lines, renderMultiLanePartitionSection(in.MultiLanePartition)...)
+	lines = append(lines, renderUntouchedBranchPackagesSection(in.UntouchedBranchPackages)...)
 	lines = append(lines, renderChangedFilesSection(in.ReviewableFiles, in.ExemptFiles)...)
 	lines = append(lines, renderHandoffDiffBlocks(in, safeDiffStat, safeDiffText, safeIncStat, safeIncrementalDiffText)...)
 	if in.SimplifyMode || in.SimplifyRequired {
@@ -1507,6 +1503,8 @@ type BaselineRenderInput struct {
 	SimplifyReport           *simplify.SimplifyReport
 	SpecialistRouting        *skills.DiffSkillRouting
 	ConfigWarnings           []string
+	MultiLanePartition       *MultiLanePartitionJSON
+	UntouchedBranchPackages  []UntouchedBranchPackageJSON
 }
 
 func renderBaselineChunkPlan(in BaselineRenderInput) []string {
@@ -1733,10 +1731,13 @@ type PreCommitRenderInput struct {
 	PriorFindings            *PreCommitPriorFindings
 	PriorFindingsError       string
 	SiblingSurface           []SiblingSurfaceDir
+	BranchSiblingSurface     []SiblingSurfaceDir
 	ContractDriftPaths       []string
 	SpecBoundaryDrift        []string
 	ArchitectSpec            *ArchitectSpecSummary
 	ConfigWarnings           []string
+	MultiLanePartition       *MultiLanePartitionJSON
+	UntouchedBranchPackages  []UntouchedBranchPackageJSON
 }
 
 func renderPriorFindingsSection(pf *PreCommitPriorFindings, errNote string, alreadyRedacted bool) []string {
@@ -1887,12 +1888,12 @@ func renderPreCommitSiblingGateSection(in PreCommitRenderInput) []string {
 		"",
 		"## Mandatory Sibling-Class Verification Gate",
 		"",
-		"- **Fail-Closed Pre-Commit Rejection Rule:** Pre-Commit Fix-Verification Triage MUST verify a `Sibling-Class Coverage Table` covering every sibling sink/caller in the touched package/surface and return **`FAIL`** if the fix patched only 1 site of a multi-site class.",
+		"- **Fail-Closed Pre-Commit Rejection Rule:** Pre-Commit Fix-Verification Triage MUST verify a `Sibling-Class Coverage Table` covering every sibling sink/caller in both uncommitted touched packages AND `<base>..HEAD` cross-package sibling directories, returning **`FAIL`** if the fix patched only 1 site of a multi-site class.",
 		fmt.Sprintf("- **Required Stamp Command:** %s (if `--siblings-checked 0`, also pass `--sibling-scope-note \"<reason>\"`).", renderInlineCode(fixStampCmd)),
 	}
 
 	if len(in.SiblingSurface) > 0 {
-		lines = append(lines, "", "### Touched Directories & Sibling Files", "")
+		lines = append(lines, "", "### Uncommitted Touched Packages", "")
 		for _, entry := range in.SiblingSurface {
 			safeDir := prescreens.RedactSecretsInText(entry.Directory)
 			lines = append(lines, fmt.Sprintf("- **Directory %s** (touched: %s):", renderInlineCode(safeDir), renderInlineCodeList(entry.TouchedFiles)))
@@ -1903,8 +1904,24 @@ func renderPreCommitSiblingGateSection(in PreCommitRenderInput) []string {
 			for _, sib := range entry.SiblingFiles {
 				lines = append(lines, fmt.Sprintf("  - %s", renderInlineCode(prescreens.RedactSecretsInText(sib))))
 			}
-			if entry.Truncated {
-				lines = append(lines, "  - _(sibling list truncated to bounded cap)_")
+		}
+	}
+
+	if len(in.BranchSiblingSurface) > 0 {
+		mbLabel := "<base>"
+		if in.MergeBase != nil && strings.TrimSpace(*in.MergeBase) != "" {
+			mbLabel = strings.TrimSpace(*in.MergeBase)
+		}
+		lines = append(lines, "", fmt.Sprintf("### Branch-Touched Cross-Package Siblings (`%s..HEAD`)", prescreens.RedactSecretsInText(mbLabel)), "")
+		for _, entry := range in.BranchSiblingSurface {
+			safeDir := prescreens.RedactSecretsInText(entry.Directory)
+			lines = append(lines, fmt.Sprintf("- **Directory %s** (branch-touched: %s):", renderInlineCode(safeDir), renderInlineCodeList(entry.TouchedFiles)))
+			if len(entry.SiblingFiles) == 0 {
+				lines = append(lines, "  - _No other tracked regular sibling files in this directory._")
+				continue
+			}
+			for _, sib := range entry.SiblingFiles {
+				lines = append(lines, fmt.Sprintf("  - %s", renderInlineCode(prescreens.RedactSecretsInText(sib))))
 			}
 		}
 	}
@@ -1915,6 +1932,60 @@ func renderPreCommitSiblingGateSection(in PreCommitRenderInput) []string {
 		"",
 		fmt.Sprintf("- **Stamp Command:** %s", renderInlineCode(fixStampCmd)),
 	)
+	return lines
+}
+
+func renderMultiLanePartitionSection(mp *MultiLanePartitionJSON) []string {
+	if mp == nil || !mp.Active || len(mp.Lanes) == 0 {
+		return nil
+	}
+	lines := []string{
+		"",
+		"## Multi-Lane Review Partition",
+		"",
+		fmt.Sprintf("- **Context Budget:** `%d` tokens (source: `%s`) -> `lane_max_bytes = %d` B, `lane_file_trigger = %d` files",
+			mp.ContextTokens, prescreens.RedactSecretsInText(mp.ContextTokensSource), mp.LaneMaxBytes, mp.LaneFileTrigger),
+		fmt.Sprintf("- **Dispatch Guidance:** Partition frozen read-only review passes across the `%d` disjoint subsystem lanes below. *(Under `orchestration_mode = single-agent`: review each lane sequentially in separate focused passes without fabricating parallel subagents.)*",
+			len(mp.Lanes)),
+		"",
+		"| Lane | Subsystems | Files | Diff Bytes | Oversized |",
+		"| --- | --- | ---: | ---: | --- |",
+	}
+	for _, lane := range mp.Lanes {
+		oversized := "no"
+		if lane.Oversized {
+			oversized = "yes"
+		}
+		lines = append(lines, fmt.Sprintf("| %d | %s | %d | %d | %s |",
+			lane.Index, renderInlineCodeList(lane.Subsystems), len(lane.Files), lane.DiffBytes, oversized))
+	}
+	for _, lane := range mp.Lanes {
+		lines = append(lines, "", fmt.Sprintf("#### Lane %d — %s (`%d` bytes)", lane.Index, renderInlineCodeList(lane.Subsystems), lane.DiffBytes))
+		for _, f := range lane.Files {
+			lines = append(lines, fmt.Sprintf("- %s", renderInlineCode(prescreens.RedactSecretsInText(f))))
+		}
+	}
+	return lines
+}
+
+func renderUntouchedBranchPackagesSection(pkgs []UntouchedBranchPackageJSON) []string {
+	if len(pkgs) == 0 {
+		return nil
+	}
+	lines := []string{
+		"",
+		"## Untouched Branch Packages (Anti-Tunnel-Focus Surface)",
+		"",
+		"- **Anti-Tunnel-Focus Mandate:** Recent fix rounds only touched a subset of branch packages. Read-only reviewers MUST also inspect the untouched `<base>..HEAD` packages below rather than tunnel-focusing solely on the incremental diff.",
+		"",
+		"| Directory | Branch-Modified Files (`<base>..HEAD`) |",
+		"| --- | --- |",
+	}
+	for _, p := range pkgs {
+		lines = append(lines, fmt.Sprintf("| %s | %s |",
+			renderInlineCode(prescreens.RedactSecretsInText(p.Directory)),
+			renderInlineCodeList(p.Files)))
+	}
 	return lines
 }
 
@@ -2005,6 +2076,8 @@ func renderPreCommitBundle(in PreCommitRenderInput, alreadyRedacted bool) string
 	}
 	lines = append(lines, renderArchitectSpecSection(in.ArchitectSpec)...)
 
+	lines = append(lines, renderMultiLanePartitionSection(in.MultiLanePartition)...)
+	lines = append(lines, renderUntouchedBranchPackagesSection(in.UntouchedBranchPackages)...)
 	lines = append(lines, renderChangedFilesSection(in.ReviewableFiles, in.ExemptFiles)...)
 	if len(in.BlockedFiles) > 0 {
 		lines = append(lines, "", fmt.Sprintf("### Blocked Files Excluded (%d)", len(in.BlockedFiles)), "", "_Files matching `git.blocked_staged_globs` are omitted from the diff to prevent secret leakage._", "")

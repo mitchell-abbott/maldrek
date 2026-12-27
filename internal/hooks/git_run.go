@@ -2,9 +2,11 @@ package hooks
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -201,7 +203,10 @@ func validateExplicitBaseBranch(ctx context.Context, gitTop, explicitBase string
 	if normErr != nil || normBranch == "" || strings.EqualFold(normBranch, "HEAD") {
 		return "", newHooksError("unable to normalize base branch ref %q", prescreens.RedactSecretsInText(explicitBase))
 	}
-	curBranch := currentBranchOrUnborn(ctx, gitTop)
+	curBranch, cbErr := currentBranchOrUnborn(ctx, gitTop)
+	if cbErr != nil {
+		return "", wrapHooksError(cbErr, "unable to resolve current branch: %s", prescreens.SanitizeSubprocessErrorText(cbErr.Error()))
+	}
 	if curBranch != "" && curBranch != "HEAD" && branchNamesEqual(normBranch, curBranch, caseInsensitive) {
 		return "", newHooksError(
 			"base ref %q resolves to current branch %q (self-referential base ref is not allowed)",
@@ -224,16 +229,24 @@ func resolveEffectiveDefaultBranch(ctx context.Context, gitTop string, cfg *conf
 	return "main"
 }
 
-func currentBranchOrUnborn(ctx context.Context, gitTop string) string {
-	if branch, err := gitutil.CurrentBranch(ctx, gitTop); err == nil && branch != "" {
-		return branch
+func currentBranchOrUnborn(ctx context.Context, gitTop string) (string, error) {
+	branch, err := gitutil.CurrentBranch(ctx, gitTop)
+	if err == nil && branch != "" {
+		return branch, nil
+	}
+	if err != nil && (ctx.Err() != nil || errors.Is(err, exec.ErrNotFound) || errors.Is(err, gitutil.ErrOutputTooLarge)) {
+		return "", fmt.Errorf("resolve current branch: %w", err)
 	}
 	// Unborn HEAD (before initial commit): read symbolic HEAD directly.
-	res, err := gitutil.RunGit(ctx, gitTop, "symbolic-ref", "--short", "HEAD")
-	if err == nil {
-		return strings.TrimSpace(res.Stdout)
+	res, symErr := gitutil.RunGit(ctx, gitTop, "symbolic-ref", "--short", "HEAD")
+	if symErr == nil {
+		return strings.TrimSpace(res.Stdout), nil
 	}
-	return ""
+	if ctx.Err() != nil || res.ExitCode < 0 || errors.Is(symErr, exec.ErrNotFound) || errors.Is(symErr, gitutil.ErrOutputTooLarge) {
+		return "", fmt.Errorf("resolve current branch: %w", symErr)
+	}
+	// Detached HEAD (ExitCode > 0).
+	return "", nil
 }
 
 func normalizeConfigRelPath(raw string, platform string) string {
@@ -393,11 +406,15 @@ func runCheckBarHookCheck(
 		if err == nil {
 			b := diffBase
 			basePtr = &b
-		} else if explicitBaseSet {
+		} else if explicitBaseSet || ctx.Err() != nil || res.ExitCode < 0 || errors.Is(err, exec.ErrNotFound) || errors.Is(err, gitutil.ErrOutputTooLarge) {
+			detail := gitutil.FormatGitErrDetail(err, res.Stderr)
+			if detail == "" && ctx.Err() != nil {
+				detail = prescreens.SanitizeSubprocessErrorText(ctx.Err().Error())
+			}
 			return checks.CheckResult{
 				Name:   "check_bar",
 				Status: checks.StatusFail,
-				Detail: fmt.Sprintf("unable to resolve base ref %q: %s", prescreens.RedactSecretsInText(diffBase), gitutil.FormatGitErrDetail(err, res.Stderr)),
+				Detail: fmt.Sprintf("unable to resolve base ref %q: %s", prescreens.RedactSecretsInText(diffBase), detail),
 			}
 		}
 	}
@@ -537,7 +554,14 @@ func checkPreCommitDefaultBranch(ctx context.Context, gitTop, effectiveBase stri
 			Detail: "initial commit on unborn HEAD",
 		}
 	}
-	branch := currentBranchOrUnborn(ctx, gitTop)
+	branch, cbErr := currentBranchOrUnborn(ctx, gitTop)
+	if cbErr != nil {
+		return checks.CheckResult{
+			Name:   "default_branch",
+			Status: checks.StatusFail,
+			Detail: fmt.Sprintf("unable to resolve current branch: %s", prescreens.SanitizeSubprocessErrorText(cbErr.Error())),
+		}
+	}
 	if branch != "" && branch != "HEAD" && branchNamesEqual(branch, effectiveBase, caseInsensitive) {
 		if allowDefaultBranch {
 			return checks.CheckResult{
@@ -799,7 +823,7 @@ func buildPreCommitPreResolvedGit(
 		if mbSHA := strings.TrimSpace(mbRes.Stdout); oidHexRE.MatchString(mbSHA) {
 			effectiveDiffBase = mbSHA
 		}
-	} else if ctx.Err() != nil {
+	} else if ctx.Err() != nil || mbRes.ExitCode < 0 || errors.Is(mbErr, exec.ErrNotFound) || errors.Is(mbErr, gitutil.ErrOutputTooLarge) {
 		return nil
 	}
 	return &sweepreceipt.PreResolvedGit{
@@ -1097,7 +1121,11 @@ func resolvePrePushUpdates(
 			remoteRef = normalizePreCommitBranchRef(localBranch, caseInsensitive)
 		}
 		if remoteRef == "" {
-			if branch := currentBranchOrUnborn(ctx, gitTop); branch != "" {
+			branch, cbErr := currentBranchOrUnborn(ctx, gitTop)
+			if cbErr != nil {
+				return nil, wrapHooksError(cbErr, "unable to resolve current branch: %s", prescreens.SanitizeSubprocessErrorText(cbErr.Error()))
+			}
+			if branch != "" {
 				remoteRef = "refs/heads/" + branch
 			} else {
 				remoteRef = "refs/heads/HEAD"
@@ -1120,7 +1148,10 @@ func resolvePrePushUpdates(
 	// Fail closed on empty stdin without PRE_COMMIT_* by synthesizing the
 	// current branch HEAD update so default_branch_push and sweep_receipt verify HEAD.
 	if hasHead {
-		branch := currentBranchOrUnborn(ctx, gitTop)
+		branch, cbErr := currentBranchOrUnborn(ctx, gitTop)
+		if cbErr != nil {
+			return nil, wrapHooksError(cbErr, "unable to resolve current branch: %s", prescreens.SanitizeSubprocessErrorText(cbErr.Error()))
+		}
 		ref := "refs/heads/HEAD"
 		if branch != "" && branch != "HEAD" {
 			ref = "refs/heads/" + branch
@@ -1145,7 +1176,18 @@ func checkPrePushNoForcePush(ctx context.Context, gitTop string, updates []prePu
 		if strings.EqualFold(u.LocalSHA, u.RemoteSHA) {
 			continue
 		}
-		if _, ancErr := gitutil.RunGit(ctx, gitTop, "merge-base", "--is-ancestor", u.RemoteSHA, u.LocalSHA); ancErr != nil {
+		if ancRes, ancErr := gitutil.RunGit(ctx, gitTop, "merge-base", "--is-ancestor", u.RemoteSHA, u.LocalSHA); ancErr != nil {
+			if ctx.Err() != nil || ancRes.ExitCode < 0 || errors.Is(ancErr, exec.ErrNotFound) || errors.Is(ancErr, gitutil.ErrOutputTooLarge) {
+				detail := gitutil.FormatGitErrDetail(ancErr, ancRes.Stderr)
+				if detail == "" && ctx.Err() != nil {
+					detail = prescreens.SanitizeSubprocessErrorText(ctx.Err().Error())
+				}
+				return checks.CheckResult{
+					Name:   "no_force_push",
+					Status: checks.StatusFail,
+					Detail: fmt.Sprintf("unable to verify fast-forward ancestry for %s: %s", prescreens.RedactSecretsInText(u.RemoteRef), detail),
+				}
+			}
 			nonFFRefs = append(nonFFRefs, prescreens.RedactSecretsInText(u.RemoteRef))
 		}
 	}
@@ -1338,11 +1380,15 @@ func checkPrePushSweepReceipt(
 				if mbSHA := strings.TrimSpace(mbRes.Stdout); oidHexRE.MatchString(mbSHA) {
 					resolvedDiffBase = mbSHA
 				}
-			} else if ctxErr := ctx.Err(); ctxErr != nil {
+			} else if ctx.Err() != nil || mbRes.ExitCode < 0 || errors.Is(mbErr, exec.ErrNotFound) || errors.Is(mbErr, gitutil.ErrOutputTooLarge) {
+				detail := gitutil.FormatGitErrDetail(mbErr, mbRes.Stderr)
+				if detail == "" && ctx.Err() != nil {
+					detail = prescreens.SanitizeSubprocessErrorText(ctx.Err().Error())
+				}
 				return checks.CheckResult{
 					Name:   "sweep_receipt",
 					Status: checks.StatusFail,
-					Detail: fmt.Sprintf("Hard Ban #2 (un-swept push blocked): %s", prescreens.SanitizeSubprocessErrorText(ctxErr.Error())),
+					Detail: fmt.Sprintf("Hard Ban #2 (un-swept push blocked): %s", detail),
 				}, metaBySHA
 			}
 
