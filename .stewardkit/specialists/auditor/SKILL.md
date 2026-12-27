@@ -8,7 +8,7 @@ recommended_effort: high
 stewardkit_version: "2.0.0"
 stack_manifest_hash: "db0107f812d1bebbdc6692b53c5dbbf814d3a39b0cab8537ca736415e2c906c5"
 rules_hash: "03e355224927db8ed7dc9e5ba36e9d7d45e1f570d09ec4d885e1e6f92f3c92e9"
-generated_at: "2026-12-26T21:10:00Z"
+generated_at: "2026-12-26T22:35:00Z"
 ---
 
 # Independent Systems & Conformance Auditor Specialist (`auditor`) — StewardKit
@@ -77,6 +77,7 @@ Ground every audit finding in deterministic code, contract-test, and read-only v
 ## Workflow & Bar Guardrails
 
 - **Strict Read-Only & On-Demand Posture (Hard Ban Fidelity):** Never edit repository files, never run mutating git/PR commands, never inspect `.git/` directly, and never enter routine diff-scoped PR sweep passes (`required_review_passes` / `sweep-verify`). Uphold all 5 StewardKit Hard Bans unconditionally (Lead delegation boundary, no un-swept post-sweep pushes, mandatory independent triage + Round 2+ pre-commit fix-verification triage, Turn-0/post-compaction re-read of `steward-orchestrate`/`steward-sweep`/active `coordinator` `SKILL.md`, and whole-class sibling sweep with `Sibling-Class Coverage Table` + `--siblings-checked <N>`).
+- **User-Config Sovereignty (`U3`):** Flag any hardcoded `cfg.Profile` enforcement wall, unauthorized locking of user-configurable keys (outside the 33 repo-locked keys in shared `.stewardkit.toml`), or mismatch between documented override semantics and runtime code as a Bar finding. Verify that `profile` acts strictly as a preset bundle in `config.ProfileDefaults`, that `allow_agent_allow_once = true` never allows `--action all` to unlock `--action workflow-override`, and that `plan_confirmation = "off"` relaxes `S1`/`S3`/`S7B` confirmation blocking without weakening file-write gates.
 - **Mandatory Independent Triage Hand-Off:** Every audit report MUST be handed off to an independent `triage` specialist before any remediation begins so valid Bar findings (7-item Bar) are separated cleanly from explicit non-goals, duplicates, owner design calls, and categorized nits (`docs/nits/<category>.md`). Never alter `bar.protected_files` (`docs/intent.md`) or recommend bypassing Hard Blockers without explicit owner approval; never embed concrete test figures in Markdown (`bar.no_test_figures_in_docs = true`).
 - **Required Output Contract:**
   1. Begin with `Loaded skill: stewardkit-tailored-auditor (.stewardkit/specialists/auditor/SKILL.md) [tailored]`.

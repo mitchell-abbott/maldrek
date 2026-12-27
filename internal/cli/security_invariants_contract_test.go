@@ -2652,4 +2652,190 @@ func demo(ctx context.Context, gitBin, raw, safeVal string) {
 			t.Errorf("ArchitecturalRatchetInvariants legacy lexer/parser allowlist has stale entry/entries (remove to tighten ratchet): %s", strings.Join(staleAllowlist, ", "))
 		}
 	})
+
+	// AST-09: Compile-time User-Config Sovereignty ratchet banning hardcoded
+	// .Profile enforcement comparisons/switches outside internal/config/.
+	// Every enforcement gate must read explicit config keys via *config.Config
+	// Effective* helpers rather than branching on cfg.Profile directly.
+	t.Run("NoHardcodedProfileEnforcementSwitches", func(t *testing.T) {
+		t.Parallel()
+
+		// Self-test: prove our AST scanner catches ==, !=, normalized comparisons,
+		// switch tags, and strings.EqualFold on .Profile while ignoring
+		// config.ProfileDefaultsFor(cfg.Profile) and field echoes.
+		synthSrc := `package synthetic
+import (
+	"strings"
+	"github.com/mitchell-abbott/stewardkit/internal/config"
+)
+func bad(cfg *config.Config) {
+	if cfg.Profile == "strict" {}
+	if strings.ToLower(strings.TrimSpace(cfg.Profile)) != "light" {}
+	switch cfg.Profile {
+	case "strict":
+	}
+	if strings.EqualFold(cfg.Profile, "strict") {}
+	if config.ProfileDefaultsFor(cfg.Profile).SpecialistsCoordinatorAckPause != "off" {}
+	_ = cfg.Profile
+}
+`
+		synthFset := token.NewFileSet()
+		synthFile, err := parser.ParseFile(synthFset, "synthetic.go", synthSrc, 0)
+		if err != nil {
+			t.Fatalf("parse synthetic Go snippet: %v", err)
+		}
+		synthHits := findHardcodedProfileComparisons(synthFset, synthFile, importAliasMap(synthFile))
+		if len(synthHits) != 4 {
+			t.Fatalf("AST-09 self-test expected 4 hits (==, !=, switch, EqualFold), got %d: %v", len(synthHits), synthHits)
+		}
+
+		// Self-tightening allowlist of verified strictly non-enforcement sites.
+		// Any stale entry fails CI so the ratchet can only shrink over time.
+		allowlist := map[string]string{
+			// Display / metadata copy only (zero enforcement effect).
+			"internal/findings/hygiene.go:CheckFindingsHygiene":  "display detail suffix inside hygieneMode == \"off\"",
+			"internal/sweepprep/render.go:renderPreCommitHeader": "in.Profile != \"\" header display guard",
+			"internal/sweepprep/render.go:renderPreCommitBundle": "display phrasing after !indepTriage",
+			"internal/skills/tailor_context.go:InspectRepoContext": "cfg.Profile != \"\" metadata echo",
+			// Advisory CoordinatorEscalationSignals.StrictProfile (zero enforcement effect).
+			"internal/hooks/compact.go:BuildCompactReminder":              "advisory CoordinatorEscalationSignals.StrictProfile",
+			"internal/skills/presets.go:MatchSkillsForPresetOrDomains":    "advisory CoordinatorEscalationSignals.StrictProfile",
+			"internal/skills/routing.go:MatchSkillsForDomains":            "advisory CoordinatorEscalationSignals.StrictProfile",
+			"internal/skills/routing.go:MatchSkillsFromDiff":              "advisory CoordinatorEscalationSignals.StrictProfile",
+			"internal/sweepprep/sweepprep.go:routeSweepSpecialistsPhase":  "advisory CoordinatorEscalationSignals.StrictProfile",
+			"internal/sweepprep/baseline.go:enrichBaselineChunksAndAudits": "advisory CoordinatorEscalationSignals.StrictProfile",
+			"internal/sweepprep/baseline.go:runBaselineSimplifyPhase":     "advisory CoordinatorEscalationSignals.StrictProfile",
+			"internal/sweepprep/precommit.go:routePreCommitSpecialists":   "advisory CoordinatorEscalationSignals.StrictProfile",
+		}
+		seen := make(map[string]bool, len(allowlist))
+
+		targetFiles := snap.filesInSubtrees(
+			"internal/hooks",
+			"internal/sweepreceipt",
+			"internal/sweepprep",
+			"internal/findings",
+			"internal/skills",
+		)
+		if len(targetFiles) == 0 {
+			t.Fatalf("AST-09 found zero Go files in target packages")
+		}
+		for _, pf := range targetFiles {
+			hits := findHardcodedProfileComparisons(snap.fset, pf.parsed, pf.imports)
+			for _, hit := range hits {
+				key := pf.relPath + ":" + hit.funcName
+				if _, ok := allowlist[key]; ok {
+					seen[key] = true
+					continue
+				}
+				t.Errorf(
+					"%s:%d (%s): unallowlisted .Profile comparison/switch (%s) violates User-Config Sovereignty (AST-09); read an explicit config key via *config.Config Effective* helper instead",
+					pf.relPath,
+					hit.line,
+					hit.funcName,
+					hit.kind,
+				)
+			}
+		}
+
+		var stale []string
+		for key := range allowlist {
+			if !seen[key] {
+				stale = append(stale, key)
+			}
+		}
+		sort.Strings(stale)
+		if len(stale) > 0 {
+			t.Errorf("AST-09 allowlist has stale entry/entries (remove to tighten ratchet): %s", strings.Join(stale, ", "))
+		}
+	})
+}
+
+type profileComparisonHit struct {
+	funcName string
+	line     int
+	kind     string
+}
+
+func exprDirectlyReadsProfile(expr ast.Expr, imports map[string]string) bool {
+	switch e := expr.(type) {
+	case *ast.ParenExpr:
+		return exprDirectlyReadsProfile(e.X, imports)
+	case *ast.SelectorExpr:
+		return e.Sel != nil && e.Sel.Name == "Profile"
+	case *ast.CallExpr:
+		switch fn := e.Fun.(type) {
+		case *ast.Ident:
+			if fn.Name == "string" && len(e.Args) == 1 {
+				return exprDirectlyReadsProfile(e.Args[0], imports)
+			}
+		case *ast.SelectorExpr:
+			if pkgID, ok := fn.X.(*ast.Ident); ok && imports[pkgID.Name] == "strings" && len(e.Args) >= 1 {
+				return exprDirectlyReadsProfile(e.Args[0], imports)
+			}
+		}
+		return false
+	default:
+		return false
+	}
+}
+
+func findHardcodedProfileComparisons(fset *token.FileSet, f *ast.File, imports map[string]string) []profileComparisonHit {
+	var hits []profileComparisonHit
+	var walkNode func(n ast.Node, enclosingFunc string)
+	walkNode = func(n ast.Node, enclosingFunc string) {
+		if n == nil {
+			return
+		}
+		ast.Inspect(n, func(cur ast.Node) bool {
+			if cur == nil {
+				return false
+			}
+			switch x := cur.(type) {
+			case *ast.FuncDecl:
+				name := "<pkg>"
+				if x.Name != nil {
+					name = x.Name.Name
+				}
+				if x.Body != nil {
+					walkNode(x.Body, name)
+				}
+				return false
+			case *ast.BinaryExpr:
+				if (x.Op == token.EQL || x.Op == token.NEQ) &&
+					(exprDirectlyReadsProfile(x.X, imports) || exprDirectlyReadsProfile(x.Y, imports)) {
+					hits = append(hits, profileComparisonHit{
+						funcName: enclosingFunc,
+						line:     fset.Position(x.Pos()).Line,
+						kind:     x.Op.String(),
+					})
+				}
+			case *ast.SwitchStmt:
+				if x.Tag != nil && exprDirectlyReadsProfile(x.Tag, imports) {
+					hits = append(hits, profileComparisonHit{
+						funcName: enclosingFunc,
+						line:     fset.Position(x.Pos()).Line,
+						kind:     "switch",
+					})
+				}
+			case *ast.CallExpr:
+				if sel, ok := x.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "EqualFold" {
+					if pkgID, ok := sel.X.(*ast.Ident); ok && imports[pkgID.Name] == "strings" {
+						for _, arg := range x.Args {
+							if exprDirectlyReadsProfile(arg, imports) {
+								hits = append(hits, profileComparisonHit{
+									funcName: enclosingFunc,
+									line:     fset.Position(x.Pos()).Line,
+									kind:     "strings.EqualFold",
+								})
+								break
+							}
+						}
+					}
+				}
+			}
+			return true
+		})
+	}
+	walkNode(f, "<pkg>")
+	return hits
 }

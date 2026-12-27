@@ -1141,39 +1141,11 @@ func runFoldedBarGateChecksWithResolvedGit(
 
 func boolPtr(b bool) *bool { return &b }
 
-func effectiveFindingsHygieneMode(cfg *config.Config) string {
-	if cfg == nil {
-		return "enforce"
-	}
-	if m := strings.ToLower(strings.TrimSpace(cfg.Workflow.FindingsHygieneMode)); m != "" {
-		return m
-	}
-	profile := strings.ToLower(strings.TrimSpace(cfg.Profile))
-	if profile == "" {
-		return "enforce"
-	}
-	return config.ProfileDefaultsFor(profile).WorkflowFindingsHygieneMode
-}
-
-func effectiveNonConvergenceMode(cfg *config.Config) string {
-	if cfg == nil {
-		return "enforce"
-	}
-	if m := strings.ToLower(strings.TrimSpace(cfg.Workflow.NonConvergenceMode)); m != "" {
-		return m
-	}
-	profile := strings.ToLower(strings.TrimSpace(cfg.Profile))
-	if profile == "" {
-		return "enforce"
-	}
-	return config.ProfileDefaultsFor(profile).WorkflowNonConvergenceMode
-}
-
 func shouldIncludeTriage(cfg *config.Config) bool {
 	if cfg == nil {
 		return false
 	}
-	return cfg.OrchestrationMode != "single-agent" && cfg.Workflow.IndependentTriage
+	return cfg.OrchestrationMode != "single-agent" && cfg.EffectiveWorkflow().IndependentTriage
 }
 
 func shouldIncludeCoordinator(cfg *config.Config) bool {
@@ -1183,13 +1155,10 @@ func shouldIncludeCoordinator(cfg *config.Config) bool {
 	if cfg.OrchestrationMode == "single-agent" {
 		return false
 	}
-	return cfg.Workflow.IndependentTriage ||
-		cfg.Workflow.StateMachine != "off" ||
-		cfg.Specialists.CoordinatorAckPause != "off"
-}
-
-func resolveSweepNonConvergenceCheck(nc checks.CheckResult, ack bool) checks.CheckResult {
-	return resolveSweepNonConvergenceCheckWithMode(nc, ack, "enforce")
+	wf := cfg.EffectiveWorkflow()
+	return wf.IndependentTriage ||
+		wf.StateMachine != "off" ||
+		cfg.EffectiveCoordinatorAckPause() != "off"
 }
 
 func resolveSweepNonConvergenceCheckWithMode(nc checks.CheckResult, ack bool, mode string) checks.CheckResult {
@@ -1339,7 +1308,7 @@ func runPreSweepChecksWithResolvedGit(
 	} else {
 		results = append(results, hygRep.Check)
 		if hygRep.NonConvergenceCheck != nil {
-			results = append(results, resolveSweepNonConvergenceCheckWithMode(*hygRep.NonConvergenceCheck, ackNonConvergence, effectiveNonConvergenceMode(cfg)))
+			results = append(results, resolveSweepNonConvergenceCheckWithMode(*hygRep.NonConvergenceCheck, ackNonConvergence, cfg.EffectiveNonConvergenceMode()))
 		}
 	}
 
@@ -3204,7 +3173,7 @@ func routeSweepSpecialistsPhase(
 	openFindingsCount := 0
 	keptSecurityFindings := false
 	var findingsRes *findings.FindingsListResult
-	if effectiveFindingsHygieneMode(cfg) != "off" && findings.HasActiveLedger(cfg) {
+	if cfg.EffectiveFindingsHygieneMode() != "off" && findings.HasActiveLedger(cfg) {
 		listOpts := findings.ListOptions{
 			StatusFilter: "all",
 			HomeDir:      resolvedHome,

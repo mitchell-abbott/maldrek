@@ -865,7 +865,7 @@ func checkPreCommitFixVerifyReceipt(
 	if !hasHead || isInitialRepoCommit || stagedErr != nil || cfg == nil {
 		return nil
 	}
-	fixVerifyMode := effectiveWorkflowConfig(cfg).FixVerifyMode
+	fixVerifyMode := cfg.EffectiveWorkflow().FixVerifyMode
 	if fixVerifyMode == "off" {
 		return nil
 	}
@@ -1259,7 +1259,7 @@ func checkPrePushSweepReceipt(
 	updates []prePushUpdate,
 	opts GitHookOptions,
 ) (checks.CheckResult, map[string]prePushBranchMeta) {
-	sweepGate := effectiveWorkflowConfig(cfg).SweepGate
+	sweepGate := cfg.EffectiveWorkflow().SweepGate
 	if sweepGate == "off" {
 		return checks.CheckResult{
 			Name:   "sweep_receipt",
@@ -1401,7 +1401,7 @@ func prePushFindingsHygieneActive(
 	if cfg == nil || cfg.Mode == config.ModeExcluded {
 		return false
 	}
-	if effectiveWorkflowConfig(cfg).FindingsHygieneMode == "off" {
+	if cfg.EffectiveWorkflow().FindingsHygieneMode == "off" {
 		return false
 	}
 	if strings.EqualFold(strings.TrimSpace(cfg.Git.PushPolicy), "every-commit") {
@@ -1441,7 +1441,7 @@ func checkPrePushFindingsHygiene(
 			Detail: "excluded by user config",
 		}
 	}
-	findingsHygieneMode := effectiveWorkflowConfig(cfg).FindingsHygieneMode
+	findingsHygieneMode := cfg.EffectiveWorkflow().FindingsHygieneMode
 	if findingsHygieneMode == "off" {
 		return checks.CheckResult{
 			Name:   "findings_hygiene",
@@ -1796,7 +1796,7 @@ func runCommitMsgHook(
 	}
 
 	// 3. fix_verify_receipt
-	if requireFixVerify && strings.ToLower(strings.TrimSpace(cfg.Profile)) != "light" {
+	if requireFixVerify && cfg.EffectiveWorkflow().FixVerifyMode != "off" {
 		ok, detail := verifyPreCommitFixVerifyStamp(ctx, resolvedRepo, effectiveBase, cfg, opts)
 		status := checks.StatusPass
 		if !ok {
@@ -1868,7 +1868,7 @@ func RunGitHook(
 	var checkResults []checks.CheckResult
 	if cleanHook == "commit-msg" {
 		diffBase := ""
-		if requireFixVerify && strings.ToLower(strings.TrimSpace(cfg.Profile)) != "light" {
+		if requireFixVerify && cfg.EffectiveWorkflow().FixVerifyMode != "off" {
 			explicitBase, baseErr := resolveExplicitBaseRef(opts)
 			if baseErr != nil {
 				return nil, baseErr

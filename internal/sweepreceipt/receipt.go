@@ -106,45 +106,6 @@ func validateStampEffort(raw string) (string, error) {
 	)
 }
 
-func effectiveStampProfile(cfg *config.Config) string {
-	if cfg != nil {
-		if p := strings.ToLower(strings.TrimSpace(cfg.Profile)); p != "" {
-			return p
-		}
-	}
-	return "standard"
-}
-
-func effectiveRequireExplicitModel(cfg *config.Config) string {
-	if cfg != nil {
-		if m := strings.ToLower(strings.TrimSpace(cfg.Specialists.RequireExplicitModel)); m != "" {
-			return m
-		}
-		return config.ProfileDefaultsFor(effectiveStampProfile(cfg)).SpecialistsRequireExplicitModel
-	}
-	return "always"
-}
-
-func effectiveSiblingsCheckedMode(cfg *config.Config) string {
-	if cfg != nil {
-		if m := strings.ToLower(strings.TrimSpace(cfg.Workflow.SiblingsCheckedMode)); m != "" {
-			return m
-		}
-		return config.ProfileDefaultsFor(effectiveStampProfile(cfg)).WorkflowSiblingsCheckedMode
-	}
-	return "enforce"
-}
-
-func effectiveArchitectProvenance(cfg *config.Config) string {
-	if cfg != nil {
-		if m := strings.ToLower(strings.TrimSpace(cfg.Specialists.ArchitectProvenance)); m != "" {
-			return m
-		}
-		return config.ProfileDefaultsFor(effectiveStampProfile(cfg)).SpecialistsArchitectProvenance
-	}
-	return "enforce"
-}
-
 func requiresSeverityTallyForPass(pass string, cfg *config.Config) bool {
 	if pass != PassSecurityAudit && pass != PassPerformanceAudit {
 		return false
@@ -156,7 +117,7 @@ func requiresSeverityTallyForPass(pass string, cfg *config.Config) bool {
 }
 
 func requiresModelFlags(cfg *config.Config) (require bool, hasTierMap bool, reqMode string) {
-	reqMode = effectiveRequireExplicitModel(cfg)
+	reqMode = cfg.EffectiveRequireExplicitModel()
 	modelRouting := config.DefaultSpecialistsModelRouting
 	if cfg != nil {
 		if mr := strings.ToLower(strings.TrimSpace(cfg.Specialists.ModelRouting)); mr != "" {
@@ -203,10 +164,14 @@ func evaluateStampLoadedSkill(pass string, st PassStamp, cfg *config.Config) str
 	}
 	loaded := strings.TrimSpace(st.LoadedSkill)
 	if loaded == "" {
+		profile := strings.ToLower(strings.TrimSpace(cfg.Profile))
+		if profile == "" {
+			profile = "standard"
+		}
 		return fmt.Sprintf(
 			"pass %s requires a non-empty --loaded-skill specialist reference when require_specialist_skills=true (profile=%s, orchestration_mode=%s)",
 			pass,
-			effectiveStampProfile(cfg),
+			profile,
 			cfg.OrchestrationMode,
 		)
 	}
@@ -385,7 +350,7 @@ func evaluateStampSiblingAttestation(st PassStamp, cfg *config.Config) (issue st
 	if st.SiblingsChecked != nil && *st.SiblingsChecked < 0 {
 		return fmt.Sprintf("pre-commit fix-verify has invalid siblings_checked %d (must be >= 0)", *st.SiblingsChecked), ""
 	}
-	mode := effectiveSiblingsCheckedMode(cfg)
+	mode := cfg.EffectiveSiblingsCheckedMode()
 	if mode == "off" {
 		return "", ""
 	}
@@ -618,6 +583,14 @@ func StampPass(ctx context.Context, repoRoot string, opts StampOptions) (*StampR
 	if opts.Findings < 0 {
 		return nil, newReceiptError("findings count must be >= 0 (got %d)", opts.Findings)
 	}
+	if opts.ArchitectRequired {
+		if pass != PassTriage {
+			return nil, newReceiptError("--architect-required is only valid for --pass triage (got --pass %s)", pass)
+		}
+		if opts.Findings <= 0 {
+			return nil, newReceiptError("--architect-required requires --findings > 0 (got %d)", opts.Findings)
+		}
+	}
 	if opts.SiblingsChecked != nil || strings.TrimSpace(opts.SiblingScopeNote) != "" {
 		if pass != PassFixVerify {
 			return nil, newReceiptError("--siblings-checked and --sibling-scope-note are only valid for --pass fix-verify (got --pass %s)", pass)
@@ -755,9 +728,10 @@ func StampPass(ctx context.Context, repoRoot string, opts StampOptions) (*StampR
 		SeverityTally:    tally,
 		PreCommit:        opts.PreCommit,
 		StagedTreeHash:   stagedTreeHash,
-		SiblingsChecked:  siblingsChecked,
-		SiblingScopeNote: siblingScopeNote,
-		StampedAt:        nowStr,
+		SiblingsChecked:   siblingsChecked,
+		SiblingScopeNote:  siblingScopeNote,
+		ArchitectRequired: opts.ArchitectRequired,
+		StampedAt:         nowStr,
 	}
 
 	replaced := false

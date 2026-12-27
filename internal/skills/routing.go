@@ -1732,6 +1732,7 @@ func MatchSkillsForDomains(
 		TailorRequiredDomains:        tailorRequired,
 		CoordinatorRecommendation:    coordRec,
 		CoordinatorModelRouting:      coordModelRouting,
+		CoordinatorAckPause:          policy.effectiveCfg.EffectiveCoordinatorAckPause(),
 		TierMap:                      filteredTierMap,
 	}, nil
 }

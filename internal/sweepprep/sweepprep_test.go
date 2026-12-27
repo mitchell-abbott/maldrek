@@ -8527,7 +8527,7 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 		}
 	}
 
-	// 2. Profile-calibrated Coordinator Action + optional tier_map / coordinator tailor hints when absent.
+	// 2. Config-driven Coordinator Action (coordinator_ack_pause) + optional tier_map / coordinator tailor hints when absent.
 	bareSR := &skills.DiffSkillRouting{
 		CoordinatorRecommendation: &skills.CoordinatorRecommendation{
 			Phase:  "routine",
@@ -8536,19 +8536,27 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 			Reason: "routine orchestration",
 		},
 	}
-	strictText := strings.Join(renderCoordinatorRecommendationLines(bareSR, "strict"), "\n")
-	if !strings.Contains(strictText, "pause and verify with the user") || !strings.Contains(strictText, "Turn 0 and phase escalation") {
-		t.Errorf("strict Coordinator Action mismatch:\n%s", strictText)
+	strictDefaultText := strings.Join(renderCoordinatorRecommendationLines(bareSR, "strict"), "\n")
+	if !strings.Contains(strictDefaultText, "1-line self-recommendation") || !strings.Contains(strictDefaultText, "pause and verify with the user on phase escalation") {
+		t.Errorf("strict default (escalated) Coordinator Action mismatch:\n%s", strictDefaultText)
 	}
-	if !strings.Contains(strictText, "stewardkit user-config set-tier --harness <id> --tier <tier> --model <model>") || !strings.Contains(strictText, "stewardkit skills tailor-brief --domain coordinator") {
-		t.Errorf("expected optional tier_map (with valid flag syntax) and coordinator tailor hints when absent:\n%s", strictText)
+	if !strings.Contains(strictDefaultText, "stewardkit user-config set-tier --harness <id> --tier <tier> --model <model>") || !strings.Contains(strictDefaultText, "stewardkit skills tailor-brief --domain coordinator") {
+		t.Errorf("expected optional tier_map (with valid flag syntax) and coordinator tailor hints when absent:\n%s", strictDefaultText)
+	}
+	alwaysSR := &skills.DiffSkillRouting{
+		CoordinatorAckPause:       "always",
+		CoordinatorRecommendation: bareSR.CoordinatorRecommendation,
+	}
+	alwaysText := strings.Join(renderCoordinatorRecommendationLines(alwaysSR, "light"), "\n")
+	if !strings.Contains(alwaysText, "pause and verify with the user") || !strings.Contains(alwaysText, "Turn 0 and phase escalation") {
+		t.Errorf("coordinator_ack_pause=always on light profile should pause on Turn 0 and escalation:\n%s", alwaysText)
 	}
 	stdRoutineText := strings.Join(renderCoordinatorRecommendationLines(bareSR, "standard"), "\n")
 	if !strings.Contains(stdRoutineText, "1-line self-recommendation") || !strings.Contains(stdRoutineText, "pause and verify with the user on phase escalation") {
 		t.Errorf("standard routine Coordinator Action mismatch:\n%s", stdRoutineText)
 	}
 	lightText := strings.Join(renderCoordinatorRecommendationLines(bareSR, "light"), "\n")
-	if !strings.Contains(lightText, "never pause under `light` profile") {
+	if !strings.Contains(lightText, "never pause under `specialists.coordinator_ack_pause = off`") {
 		t.Errorf("light Coordinator Action mismatch:\n%s", lightText)
 	}
 
@@ -9202,6 +9210,7 @@ func TestRenderCoordinatorModelRoutingActionMatrix(t *testing.T) {
 	type tc struct {
 		name           string
 		routing        string
+		ackPause       string
 		profile        string
 		phase          string
 		wantSubstrings []string
@@ -9234,7 +9243,16 @@ func TestRenderCoordinatorModelRoutingActionMatrix(t *testing.T) {
 			routing:        "auto",
 			profile:        "light",
 			phase:          "routine",
-			wantSubstrings: []string{"- **Coordinator Action:**", "1-line model/effort note only", "never pause under `light` profile"},
+			wantSubstrings: []string{"- **Coordinator Action:**", "1-line model/effort note only", "never pause under `specialists.coordinator_ack_pause = off`"},
+			forbid:         []string{"Switch your active model/effort losslessly", "pausing and verifying"},
+		},
+		{
+			name:           "auto_strict_ack_off_overrides_profile",
+			routing:        "auto",
+			ackPause:       "off",
+			profile:        "strict",
+			phase:          "escalated",
+			wantSubstrings: []string{"- **Coordinator Action:**", "1-line model/effort note only", "never pause under `specialists.coordinator_ack_pause = off`"},
 			forbid:         []string{"Switch your active model/effort losslessly", "pausing and verifying"},
 		},
 		{
@@ -9252,9 +9270,17 @@ func TestRenderCoordinatorModelRoutingActionMatrix(t *testing.T) {
 			wantSubstrings: []string{"- **Coordinator Action:** Phase escalated", "switch your active model/effort losslessly where natively supported", "degrade to **pausing and verifying with the user**"},
 		},
 		{
-			name:           "auto_strict_routine",
+			name:           "auto_strict_default_escalated_routine",
 			routing:        "auto",
 			profile:        "strict",
+			phase:          "routine",
+			wantSubstrings: []string{"- **Coordinator Action:**", "Switch your active model/effort losslessly where natively supported", "1-line self-recommendation on routine Turn 0"},
+		},
+		{
+			name:           "auto_light_ack_always_overrides_profile",
+			routing:        "auto",
+			ackPause:       "always",
+			profile:        "light",
 			phase:          "routine",
 			wantSubstrings: []string{"- **Coordinator Action:**", "Switch your active model/effort losslessly where natively supported", "Turn 0 or phase escalation", "degrade to **pausing and verifying with the user**"},
 		},
@@ -9263,8 +9289,17 @@ func TestRenderCoordinatorModelRoutingActionMatrix(t *testing.T) {
 			routing:        "advisory",
 			profile:        "light",
 			phase:          "routine",
-			wantSubstrings: []string{"- **Coordinator Action:**", "1-line self-recommendation", "never pause under `light` profile"},
+			wantSubstrings: []string{"- **Coordinator Action:**", "1-line self-recommendation", "never pause under `specialists.coordinator_ack_pause = off`"},
 			forbid:         []string{"Switch your active model/effort losslessly"},
+		},
+		{
+			name:           "advisory_strict_ack_off_overrides_profile",
+			routing:        "advisory",
+			ackPause:       "off",
+			profile:        "strict",
+			phase:          "escalated",
+			wantSubstrings: []string{"- **Coordinator Action:**", "1-line self-recommendation", "never pause under `specialists.coordinator_ack_pause = off`"},
+			forbid:         []string{"Switch your active model/effort losslessly", "pause and verify"},
 		},
 		{
 			name:           "advisory_standard_routine",
@@ -9283,16 +9318,26 @@ func TestRenderCoordinatorModelRoutingActionMatrix(t *testing.T) {
 			forbid:         []string{"switch your active model/effort losslessly"},
 		},
 		{
-			name:           "advisory_strict_routine",
+			name:           "advisory_strict_default_escalated_routine",
 			routing:        "advisory",
 			profile:        "strict",
+			phase:          "routine",
+			wantSubstrings: []string{"- **Coordinator Action:**", "1-line self-recommendation", "pause and verify with the user on phase escalation"},
+			forbid:         []string{"Switch your active model/effort losslessly"},
+		},
+		{
+			name:           "advisory_light_ack_always_overrides_profile",
+			routing:        "advisory",
+			ackPause:       "always",
+			profile:        "light",
 			phase:          "routine",
 			wantSubstrings: []string{"- **Coordinator Action:**", "**pause and verify with the user**", "Turn 0 and phase escalation"},
 			forbid:         []string{"Switch your active model/effort losslessly"},
 		},
 		{
-			name:           "empty_default_strict",
+			name:           "empty_default_strict_ack_always",
 			routing:        "",
+			ackPause:       "always",
 			profile:        "strict",
 			phase:          "routine",
 			wantSubstrings: []string{"- **Coordinator Action:**", "**pause and verify with the user**", "Turn 0 and phase escalation"},
@@ -9306,6 +9351,7 @@ func TestRenderCoordinatorModelRoutingActionMatrix(t *testing.T) {
 			t.Parallel()
 			sr := &skills.DiffSkillRouting{
 				CoordinatorModelRouting: c.routing,
+				CoordinatorAckPause:     c.ackPause,
 				CoordinatorRecommendation: &skills.CoordinatorRecommendation{
 					Phase:  c.phase,
 					Tier:   "flagship",

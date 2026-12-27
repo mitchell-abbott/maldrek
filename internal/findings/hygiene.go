@@ -95,34 +95,6 @@ func (r HygieneReport) MarshalJSON() ([]byte, error) {
 	return prescreens.MarshalJSONNoEscape(alias(r.RedactedCopy()))
 }
 
-func effectiveFindingsHygieneMode(cfg *config.Config) string {
-	if cfg == nil {
-		return "enforce"
-	}
-	if m := strings.ToLower(strings.TrimSpace(cfg.Workflow.FindingsHygieneMode)); m != "" {
-		return m
-	}
-	profile := strings.ToLower(strings.TrimSpace(cfg.Profile))
-	if profile == "" {
-		return "enforce"
-	}
-	return config.ProfileDefaultsFor(profile).WorkflowFindingsHygieneMode
-}
-
-func effectiveNonConvergenceMode(cfg *config.Config) string {
-	if cfg == nil {
-		return "enforce"
-	}
-	if m := strings.ToLower(strings.TrimSpace(cfg.Workflow.NonConvergenceMode)); m != "" {
-		return m
-	}
-	profile := strings.ToLower(strings.TrimSpace(cfg.Profile))
-	if profile == "" {
-		return "enforce"
-	}
-	return config.ProfileDefaultsFor(profile).WorkflowNonConvergenceMode
-}
-
 func newSkippedHygieneReport(mode, detail string) *HygieneReport {
 	return &HygieneReport{
 		OK:   true,
@@ -169,7 +141,7 @@ func CheckFindingsHygiene(ctx context.Context, repoRoot string, opts HygieneOpti
 	if cfg.Mode == config.ModeExcluded {
 		return newSkippedHygieneReport(config.ModeExcluded, "excluded by user config"), nil
 	}
-	hygieneMode := effectiveFindingsHygieneMode(cfg)
+	hygieneMode := cfg.EffectiveFindingsHygieneMode()
 	if hygieneMode == "off" {
 		detail := "skipped by workflow.findings_hygiene_mode = off"
 		if strings.EqualFold(strings.TrimSpace(cfg.Profile), "light") {
@@ -368,7 +340,7 @@ func buildNonConvergenceCheck(list *FindingsListResult) checks.CheckResult {
 }
 
 func buildNonConvergenceCheckWithConfig(list *FindingsListResult, cfg *config.Config) checks.CheckResult {
-	if effectiveNonConvergenceMode(cfg) == "off" {
+	if cfg.EffectiveNonConvergenceMode() == "off" {
 		return checks.CheckResult{
 			Name:   "non_convergence",
 			Status: checks.StatusPass,

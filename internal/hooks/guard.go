@@ -3638,7 +3638,7 @@ func evaluatePreToolUse(
 	if dec := checkStewardkitInitAntiTamper(parsedShell.cmds, resolvedRoot, effectiveCwd, tildeHome, cfg, event, opts); dec != nil {
 		return dec, nil
 	}
-	if dec := checkWorkflowConfirmStopLatch(parsedShell.cmds, resolvedRoot, cfg, event, effectiveFormat, opts, nonGitGlobal); dec != nil {
+	if dec := checkWorkflowConfirmStopLatch(parsedShell.cmds, resolvedRoot, effectiveCwd, tildeHome, parsedShell.hasChdir, cfg, event, effectiveFormat, opts); dec != nil {
 		return dec, nil
 	}
 	if dec := checkPreToolUseShellHardBans(parsedShell.cmds, resolvedRoot, effectiveCwd, tildeHome, cfg, event, opts, &resolvedCount, &resolvedBytes); dec != nil {

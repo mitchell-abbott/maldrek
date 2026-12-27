@@ -2073,3 +2073,41 @@ func TestArchitectSpecRound2Regressions(t *testing.T) {
 		}
 	})
 }
+
+func TestReadBranchSpecMetaPureFS(t *testing.T) {
+	ctx := context.Background()
+	repo, home, cfg := initTestRepo(t, "strict", "subagents")
+	cfg.Specialists.ArchitectProvenance = "off"
+	resolveOpts := config.ResolveOptions{HomeDir: home}
+
+	// ModeExcluded returns (nil, false, nil) with zero I/O.
+	if meta, found, err := ReadBranchSpecMeta(repo, config.ModeExcluded, "feat/x", resolveOpts); err != nil || found || meta != nil {
+		t.Fatalf("ModeExcluded ReadBranchSpecMeta = (%+v, %v, %v), want (nil, false, nil)", meta, found, err)
+	}
+
+	// Missing store does not create specs directory on disk.
+	specsDir, err := ResolveSpecStoreDir(repo, resolveOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta, found, err := ReadBranchSpecMeta(repo, cfg.Mode, "feat/meta", resolveOpts); err != nil || found || meta != nil {
+		t.Fatalf("missing ReadBranchSpecMeta = (%+v, %v, %v), want (nil, false, nil)", meta, found, err)
+	}
+	if _, statErr := os.Stat(specsDir); !os.IsNotExist(statErr) {
+		t.Fatalf("ReadBranchSpecMeta must not create specs dir, stat err=%v", statErr)
+	}
+
+	// Reads saved metadata revision cleanly.
+	specMD := validArchitectSpecMarkdown("", "")
+	if _, err := SaveBranchSpec(ctx, repo, cfg, "feat/meta", specMD, SaveSpecOptions{
+		ModelTier:   config.ModelTierFlagship,
+		Effort:      config.EffortHigh,
+		ResolveOpts: resolveOpts,
+	}); err != nil {
+		t.Fatalf("SaveBranchSpec: %v", err)
+	}
+	meta, found, err := ReadBranchSpecMeta(repo, cfg.Mode, "feat/meta", resolveOpts)
+	if err != nil || !found || meta == nil || meta.Revision != 1 {
+		t.Fatalf("ReadBranchSpecMeta = (%+v, %v, %v), want Revision=1", meta, found, err)
+	}
+}

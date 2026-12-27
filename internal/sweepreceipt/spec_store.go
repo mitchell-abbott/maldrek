@@ -185,31 +185,44 @@ func readSpecMetadataInOpenRoot(specsRoot *os.Root, fileName, fullPath string) (
 	return &meta, true, nil
 }
 
-func shouldEnforceArchitectProvenance(cfg *config.Config) bool {
-	if cfg == nil {
-		return false
+func readBranchSpecMetaFromLoc(loc storeLocation, branch string) (*ArchitectSpecMetadata, bool, error) {
+	branchKey, err := SpecBranchKey(branch)
+	if err != nil {
+		return nil, false, err
 	}
-	if effectiveArchitectProvenance(cfg) != "enforce" {
-		return false
+	specsRoot, specsAbs, exists, err := openSpecsStore(loc)
+	if err != nil || !exists {
+		return nil, false, err
 	}
-	if strings.EqualFold(strings.TrimSpace(cfg.OrchestrationMode), "single-agent") {
-		return false
+	defer specsRoot.Close()
+	metaName := branchKey + ".json"
+	return readSpecMetadataInOpenRoot(specsRoot, metaName, filepath.Join(specsAbs, metaName))
+}
+
+// ReadBranchSpecMeta performs a pure-FS read-only load of the active branch's
+// persisted Architect Spec metadata without creating directories on disk.
+// Returns (nil, false, nil) with zero disk I/O when mode == config.ModeExcluded.
+func ReadBranchSpecMeta(
+	repoRoot string,
+	mode string,
+	branch string,
+	resolveOpts config.ResolveOptions,
+) (*ArchitectSpecMetadata, bool, error) {
+	if mode == config.ModeExcluded {
+		return nil, false, nil
 	}
-	if strings.EqualFold(strings.TrimSpace(cfg.Specialists.ModelRouting), "inherit") {
-		return false
+	loc, _, err := resolveStoreLocationForMode(repoRoot, mode, resolveOpts)
+	if err != nil {
+		return nil, false, err
 	}
-	archHandoff := strings.ToLower(strings.TrimSpace(cfg.Specialists.ArchitectHandoff))
-	if archHandoff == "" {
-		archHandoff = config.DefaultSpecialistsArchitectHandoff
-	}
-	return archHandoff != "off"
+	return readBranchSpecMetaFromLoc(loc, branch)
 }
 
 func architectProvenanceMode(cfg *config.Config) string {
 	if cfg == nil {
 		return "off"
 	}
-	mode := effectiveArchitectProvenance(cfg)
+	mode := cfg.EffectiveArchitectProvenance()
 	if mode == "off" {
 		return "off"
 	}
@@ -219,11 +232,7 @@ func architectProvenanceMode(cfg *config.Config) string {
 	if strings.EqualFold(strings.TrimSpace(cfg.Specialists.ModelRouting), "inherit") {
 		return "off"
 	}
-	archHandoff := strings.ToLower(strings.TrimSpace(cfg.Specialists.ArchitectHandoff))
-	if archHandoff == "" {
-		archHandoff = config.DefaultSpecialistsArchitectHandoff
-	}
-	if archHandoff == "off" {
+	if cfg.EffectiveArchitectHandoff() == "off" {
 		return "off"
 	}
 	return mode

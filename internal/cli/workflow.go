@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -29,16 +30,31 @@ func (a *App) newWorkflowCommand() *cobra.Command {
 	)
 }
 
+type workflowUsageError struct {
+	err error
+}
+
+func (e workflowUsageError) Error() string { return e.err.Error() }
+func (e workflowUsageError) Unwrap() error { return e.err }
+
+func (a *App) emitWorkflowMutationResult(cmdName, rowAction string, res *sweepreceipt.WorkflowMutationResult, asJSON bool) error {
+	if asJSON {
+		return a.emitCommandJSONStatus(cmdName, res, res.OK)
+	}
+	printTable(a.Stdout, formatWorkflowMutationRows(rowAction, res))
+	return statusExitError(res.OK)
+}
+
 func resolveWorkflowPlanText(planFlag, planFileFlag string, planSet, planFileSet bool) (string, error) {
 	if planSet && planFileSet {
-		return "", fmt.Errorf("cannot combine --plan with --plan-file")
+		return "", workflowUsageError{err: fmt.Errorf("cannot combine --plan with --plan-file")}
 	}
 	if !planFileSet {
 		return planFlag, nil
 	}
 	trimmed := strings.TrimSpace(planFileFlag)
 	if trimmed == "" {
-		return "", fmt.Errorf("--plan-file must be non-empty")
+		return "", workflowUsageError{err: fmt.Errorf("--plan-file must be non-empty")}
 	}
 	expanded, err := config.ExpandUser(trimmed)
 	if err != nil {
@@ -129,7 +145,8 @@ func (a *App) newWorkflowInitCommand() *cobra.Command {
 			}
 			planText, err := resolveWorkflowPlanText(planFlag, planFileFlag, flags.Changed("plan"), flags.Changed("plan-file"))
 			if err != nil {
-				if flags.Changed("plan") && flags.Changed("plan-file") || (flags.Changed("plan-file") && strings.TrimSpace(planFileFlag) == "") {
+				var uerr workflowUsageError
+				if errors.As(err, &uerr) {
 					return a.emitUsageError("workflow init", err, common.asJSON)
 				}
 				return a.emitError("workflow init", err, common.asJSON)
@@ -160,11 +177,7 @@ func (a *App) newWorkflowInitCommand() *cobra.Command {
 			if err != nil {
 				return a.emitError("workflow init", err, common.asJSON)
 			}
-			if common.asJSON {
-				return a.emitCommandJSONStatus("workflow init", res, res.OK)
-			}
-			printTable(a.Stdout, formatWorkflowMutationRows("init", res))
-			return statusExitError(res.OK)
+			return a.emitWorkflowMutationResult("workflow init", "init", res, common.asJSON)
 		},
 	}
 
@@ -198,7 +211,8 @@ func (a *App) newWorkflowPlanCommand() *cobra.Command {
 			}
 			planText, err := resolveWorkflowPlanText(planFlag, planFileFlag, flags.Changed("plan"), flags.Changed("plan-file"))
 			if err != nil {
-				if flags.Changed("plan") && flags.Changed("plan-file") || (flags.Changed("plan-file") && strings.TrimSpace(planFileFlag) == "") {
+				var uerr workflowUsageError
+				if errors.As(err, &uerr) {
 					return a.emitUsageError("workflow plan", err, common.asJSON)
 				}
 				return a.emitError("workflow plan", err, common.asJSON)
@@ -219,11 +233,7 @@ func (a *App) newWorkflowPlanCommand() *cobra.Command {
 			if err != nil {
 				return a.emitError("workflow plan", err, common.asJSON)
 			}
-			if common.asJSON {
-				return a.emitCommandJSONStatus("workflow plan", res, res.OK)
-			}
-			printTable(a.Stdout, formatWorkflowMutationRows("plan", res))
-			return statusExitError(res.OK)
+			return a.emitWorkflowMutationResult("workflow plan", "plan", res, common.asJSON)
 		},
 	}
 
@@ -263,11 +273,7 @@ func (a *App) newWorkflowConfirmCommand() *cobra.Command {
 			if err != nil {
 				return a.emitError("workflow confirm", err, common.asJSON)
 			}
-			if common.asJSON {
-				return a.emitCommandJSONStatus("workflow confirm", res, res.OK)
-			}
-			printTable(a.Stdout, formatWorkflowMutationRows("confirm", res))
-			return statusExitError(res.OK)
+			return a.emitWorkflowMutationResult("workflow confirm", "confirm", res, common.asJSON)
 		},
 	}
 
@@ -402,11 +408,7 @@ func (a *App) newWorkflowAdvanceCommand() *cobra.Command {
 			if err != nil {
 				return a.emitError("workflow advance", err, common.asJSON)
 			}
-			if common.asJSON {
-				return a.emitCommandJSONStatus("workflow advance", res, res.OK)
-			}
-			printTable(a.Stdout, formatWorkflowMutationRows("advance", res))
-			return statusExitError(res.OK)
+			return a.emitWorkflowMutationResult("workflow advance", "advance", res, common.asJSON)
 		},
 	}
 
@@ -467,11 +469,7 @@ func (a *App) newWorkflowTaskAddCommand() *cobra.Command {
 			if err != nil {
 				return a.emitError("workflow task add", err, common.asJSON)
 			}
-			if common.asJSON {
-				return a.emitCommandJSONStatus("workflow task add", res, res.OK)
-			}
-			printTable(a.Stdout, formatWorkflowMutationRows("task_add", res))
-			return statusExitError(res.OK)
+			return a.emitWorkflowMutationResult("workflow task add", "task_add", res, common.asJSON)
 		},
 	}
 
@@ -529,11 +527,7 @@ func (a *App) newWorkflowTaskRecordCommand() *cobra.Command {
 			if err != nil {
 				return a.emitError("workflow task record", err, common.asJSON)
 			}
-			if common.asJSON {
-				return a.emitCommandJSONStatus("workflow task record", res, res.OK)
-			}
-			printTable(a.Stdout, formatWorkflowMutationRows("task_record", res))
-			return statusExitError(res.OK)
+			return a.emitWorkflowMutationResult("workflow task record", "task_record", res, common.asJSON)
 		},
 	}
 
@@ -581,11 +575,7 @@ func (a *App) newWorkflowTaskRemoveCommand() *cobra.Command {
 			if err != nil {
 				return a.emitError("workflow task remove", err, common.asJSON)
 			}
-			if common.asJSON {
-				return a.emitCommandJSONStatus("workflow task remove", res, res.OK)
-			}
-			printTable(a.Stdout, formatWorkflowMutationRows("task_remove", res))
-			return statusExitError(res.OK)
+			return a.emitWorkflowMutationResult("workflow task remove", "task_remove", res, common.asJSON)
 		},
 	}
 
@@ -625,11 +615,7 @@ func (a *App) newWorkflowResetCommand() *cobra.Command {
 			if err != nil {
 				return a.emitError("workflow reset", err, common.asJSON)
 			}
-			if common.asJSON {
-				return a.emitCommandJSONStatus("workflow reset", res, res.OK)
-			}
-			printTable(a.Stdout, formatWorkflowMutationRows("reset", res))
-			return statusExitError(res.OK)
+			return a.emitWorkflowMutationResult("workflow reset", "reset", res, common.asJSON)
 		},
 	}
 

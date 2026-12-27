@@ -133,9 +133,10 @@ type PassStamp struct {
 	SeverityTally    string `json:"severity_tally,omitempty"`
 	PreCommit        bool   `json:"pre_commit,omitempty"`
 	StagedTreeHash   string `json:"staged_tree_hash,omitempty"`
-	SiblingsChecked  *int   `json:"siblings_checked,omitempty"`
-	SiblingScopeNote string `json:"sibling_scope_note,omitempty"`
-	StampedAt        string `json:"stamped_at"`
+	SiblingsChecked   *int   `json:"siblings_checked,omitempty"`
+	SiblingScopeNote  string `json:"sibling_scope_note,omitempty"`
+	ArchitectRequired bool   `json:"architect_required,omitempty"`
+	StampedAt         string `json:"stamped_at"`
 }
 
 // RedactedCopy returns a non-mutating copy of PassStamp with defense-in-depth
@@ -160,9 +161,10 @@ func (s *PassStamp) RedactedCopy() PassStamp {
 		SeverityTally:    prescreens.RedactSecretsInText(s.SeverityTally),
 		PreCommit:        s.PreCommit,
 		StagedTreeHash:   prescreens.RedactSecretsInText(s.StagedTreeHash),
-		SiblingsChecked:  siblingsChecked,
-		SiblingScopeNote: prescreens.RedactSecretsInText(s.SiblingScopeNote),
-		StampedAt:        prescreens.RedactSecretsInText(s.StampedAt),
+		SiblingsChecked:   siblingsChecked,
+		SiblingScopeNote:  prescreens.RedactSecretsInText(s.SiblingScopeNote),
+		ArchitectRequired: s.ArchitectRequired,
+		StampedAt:         prescreens.RedactSecretsInText(s.StampedAt),
 	}
 }
 
@@ -270,9 +272,10 @@ type StampOptions struct {
 	Findings         int               `json:"findings"`
 	SeverityTally    string            `json:"severity_tally,omitempty"`
 	PreCommit        bool              `json:"pre_commit,omitempty"`
-	SiblingsChecked  *int              `json:"siblings_checked,omitempty"`
-	SiblingScopeNote string            `json:"sibling_scope_note,omitempty"`
-	HomeDir          string            `json:"home_dir,omitempty"`
+	SiblingsChecked   *int              `json:"siblings_checked,omitempty"`
+	SiblingScopeNote  string            `json:"sibling_scope_note,omitempty"`
+	ArchitectRequired bool              `json:"architect_required,omitempty"`
+	HomeDir           string            `json:"home_dir,omitempty"`
 	Config           *config.Config    `json:"-"`
 	Env              map[string]string `json:"-"`
 	Platform         string            `json:"-"`
@@ -300,9 +303,10 @@ func (o *StampOptions) RedactedCopy() StampOptions {
 		Findings:         o.Findings,
 		SeverityTally:    prescreens.RedactSecretsInText(o.SeverityTally),
 		PreCommit:        o.PreCommit,
-		SiblingsChecked:  siblingsChecked,
-		SiblingScopeNote: prescreens.RedactSecretsInText(o.SiblingScopeNote),
-		HomeDir:          prescreens.RedactSecretsInText(o.HomeDir),
+		SiblingsChecked:   siblingsChecked,
+		SiblingScopeNote:  prescreens.RedactSecretsInText(o.SiblingScopeNote),
+		ArchitectRequired: o.ArchitectRequired,
+		HomeDir:           prescreens.RedactSecretsInText(o.HomeDir),
 		Config:           o.Config,
 		Env:              o.Env,
 		Platform:         o.Platform,

@@ -238,8 +238,8 @@ var (
 			WorkflowPhaseS10: true,
 		},
 		WorkflowPhaseS9: {
-			WorkflowPhaseS4:  true,
 			WorkflowPhaseS6:  true,
+			WorkflowPhaseS7A: true,
 			WorkflowPhaseS10: true,
 		},
 		WorkflowPhaseS10: {
@@ -528,17 +528,60 @@ func (s BranchWorkflowState) MarshalJSON() ([]byte, error) {
 	return prescreens.MarshalJSONNoEscape(toBranchWorkflowStateWire(s.RedactedCopy()))
 }
 
+// PreResolvedWorkflowGit carries already-resolved live Git metadata so callers
+// (e.g., hooks compact-reminder) skip redundant git subprocesses.
+type PreResolvedWorkflowGit struct {
+	HeadSHA           string
+	NonExemptTreeHash string
+	ZeroChangeExit    bool
+	BaseRef           string
+}
+
+// WorkflowArchitectTriggerEvidence summarizes active sweep receipt evidence used
+// to evaluate deterministic S7A -> S7B Architect escalation triggers and S7A -> S4
+// triage stamp presence.
+type WorkflowArchitectTriggerEvidence struct {
+	ReceiptFound          bool
+	HasTriageStamp        bool
+	TriageFindings        int
+	TriageArchitectFlag   bool
+	SecurityCritical      int
+	SecurityHigh          int
+	DistinctFailingPasses int
+	HasNonCleanFindings   bool
+}
+
+// WorkflowTransitionContext supplies live git, receipt, and verification context
+// to ValidateWorkflowTransition for deterministic all-edges enforcement.
+type WorkflowTransitionContext struct {
+	Event                  string
+	Reason                 string
+	ArchitectRequired      bool
+	LiveHeadSHA            string
+	LiveTreeHash           string
+	LiveZeroChangeExit     bool
+	LiveGitDrifted         bool
+	ReceiptEvidence        WorkflowArchitectTriggerEvidence
+	FixVerifyChecked       bool
+	FixVerifyOK            bool
+	FixVerifyDetail        string
+	DeliveryReceiptChecked bool
+	DeliveryReceiptOK      bool
+	DeliveryReceiptDetail  string
+}
+
 // WorkflowOptions carries shared options for workflow store operations.
 type WorkflowOptions struct {
-	Branch                   string            `json:"branch,omitempty"`
-	BaseRef                  string            `json:"base_ref,omitempty"`
-	HomeDir                  string            `json:"home_dir,omitempty"`
-	Config                   *config.Config    `json:"-"`
-	Env                      map[string]string `json:"-"`
-	Platform                 string            `json:"-"`
-	Now                      func() time.Time  `json:"-"`
-	DryRun                   bool              `json:"dry_run,omitempty"`
-	SubagentSpawnHooksActive *bool             `json:"-"`
+	Branch                   string                  `json:"branch,omitempty"`
+	BaseRef                  string                  `json:"base_ref,omitempty"`
+	HomeDir                  string                  `json:"home_dir,omitempty"`
+	Config                   *config.Config          `json:"-"`
+	Env                      map[string]string       `json:"-"`
+	Platform                 string                  `json:"-"`
+	Now                      func() time.Time        `json:"-"`
+	DryRun                   bool                    `json:"dry_run,omitempty"`
+	SubagentSpawnHooksActive *bool                   `json:"-"`
+	PreResolvedLiveGit       *PreResolvedWorkflowGit `json:"-"`
 }
 
 // RedactedCopy returns a non-mutating copy of WorkflowOptions with secret redaction.
@@ -556,6 +599,7 @@ func (o *WorkflowOptions) RedactedCopy() WorkflowOptions {
 		Now:                      o.Now,
 		DryRun:                   o.DryRun,
 		SubagentSpawnHooksActive: o.SubagentSpawnHooksActive,
+		PreResolvedLiveGit:       o.PreResolvedLiveGit,
 	}
 }
 
@@ -824,48 +868,74 @@ func (r WorkflowMutationResult) MarshalJSON() ([]byte, error) {
 	return prescreens.MarshalJSONNoEscape(wire)
 }
 
-func effectiveWorkflowConfig(cfg *config.Config) config.WorkflowConfig {
-	if cfg == nil {
-		return config.DefaultWorkflowConfig()
+// ValidateBranchWorkflowState validates schema version, enum fields, and
+// structural bounds on a decoded BranchWorkflowState (fail-closed).
+func ValidateBranchWorkflowState(state *BranchWorkflowState) error {
+	if state == nil {
+		return newReceiptError("branch workflow state must not be nil")
 	}
-	w := cfg.Workflow
-	def := config.DefaultWorkflowConfigForProfile(effectiveStampProfile(cfg))
-	if w.StateMachine == "" {
-		w.StateMachine = def.StateMachine
+	if state.SchemaVersion != WorkflowSchemaVersion {
+		return newReceiptError("unsupported branch workflow schema_version %d", state.SchemaVersion)
 	}
-	if w.PlanConfirmation == "" {
-		w.PlanConfirmation = def.PlanConfirmation
+	if !validWorkflowPhaseSet[state.Phase] {
+		return newReceiptError("corrupt branch workflow phase %q", prescreens.RedactSecretsInText(state.Phase))
 	}
-	if w.SweepGate == "" {
-		w.SweepGate = def.SweepGate
+	if !validWorkflowCommitStatusSet[state.CommitStatus] {
+		return newReceiptError("corrupt branch workflow commit_status %q", prescreens.RedactSecretsInText(state.CommitStatus))
 	}
-	if w.FixVerifyMode == "" {
-		w.FixVerifyMode = def.FixVerifyMode
+	planMode := strings.ToLower(strings.TrimSpace(state.PlanMode))
+	if planMode != PlanModeDetailed && planMode != PlanModeDiscovery {
+		return newReceiptError("corrupt branch workflow plan_mode %q", prescreens.RedactSecretsInText(state.PlanMode))
 	}
-	if w.SiblingsCheckedMode == "" {
-		w.SiblingsCheckedMode = def.SiblingsCheckedMode
+	if state.Round < 0 {
+		return newReceiptError("corrupt branch workflow round %d (must be >= 0)", state.Round)
 	}
-	if w.FindingsHygieneMode == "" {
-		w.FindingsHygieneMode = def.FindingsHygieneMode
+	if state.RequiredSpecRevision < 0 {
+		return newReceiptError("corrupt branch workflow required_spec_revision %d (must be >= 0)", state.RequiredSpecRevision)
 	}
-	if w.NonConvergenceMode == "" {
-		w.NonConvergenceMode = def.NonConvergenceMode
+	if state.LastSpecRevision < 0 {
+		return newReceiptError("corrupt branch workflow last_spec_revision %d (must be >= 0)", state.LastSpecRevision)
 	}
-	if w.TriageArchitectTrigger == "" {
-		w.TriageArchitectTrigger = def.TriageArchitectTrigger
+	if len(state.Tasks) > MaxWorkflowTasks {
+		return newReceiptError("corrupt branch workflow task count %d exceeds maximum of %d", len(state.Tasks), MaxWorkflowTasks)
 	}
-	return w
-}
-
-func effectiveArchitectHandoff(cfg *config.Config) string {
-	if cfg == nil {
-		return config.DefaultSpecialistsArchitectHandoff
+	if len(state.History) > MaxWorkflowHistory {
+		return newReceiptError("corrupt branch workflow history count %d exceeds maximum of %d", len(state.History), MaxWorkflowHistory)
 	}
-	h := strings.ToLower(strings.TrimSpace(cfg.Specialists.ArchitectHandoff))
-	if h == "" {
-		return config.DefaultSpecialistsArchitectHandoff
+	seenIDs := make(map[string]bool, len(state.Tasks))
+	for i, t := range state.Tasks {
+		id := strings.ToLower(strings.TrimSpace(t.ID))
+		if id == "" || !workflowTaskIDRE.MatchString(id) || len(id) > maxWorkflowTaskIDLen {
+			return newReceiptError("corrupt branch workflow tasks[%d].id %q", i, sanitizeSpecInline(t.ID))
+		}
+		if seenIDs[id] {
+			return newReceiptError("corrupt branch workflow duplicate task id %q", prescreens.RedactSecretsInText(id))
+		}
+		seenIDs[id] = true
+		if !validWorkflowTaskSlotSet[t.Slot] {
+			return newReceiptError("corrupt branch workflow tasks[%d].slot %q", i, prescreens.RedactSecretsInText(t.Slot))
+		}
+		if !validWorkflowTaskStatusSet[t.Status] {
+			return newReceiptError("corrupt branch workflow tasks[%d].status %q", i, prescreens.RedactSecretsInText(t.Status))
+		}
+		if t.Findings < 0 {
+			return newReceiptError("corrupt branch workflow tasks[%d].findings %d (must be >= 0)", i, t.Findings)
+		}
+		if tally := strings.TrimSpace(t.SeverityTally); tally != "" {
+			if _, _, _, _, ok := parseSeverityTally(tally); !ok {
+				return newReceiptError("corrupt branch workflow tasks[%d].severity_tally %q", i, prescreens.RedactSecretsInText(t.SeverityTally))
+			}
+		}
 	}
-	return h
+	for i, h := range state.History {
+		if !validWorkflowPhaseSet[h.From] {
+			return newReceiptError("corrupt branch workflow history[%d].from %q", i, prescreens.RedactSecretsInText(h.From))
+		}
+		if !validWorkflowPhaseSet[h.To] {
+			return newReceiptError("corrupt branch workflow history[%d].to %q", i, prescreens.RedactSecretsInText(h.To))
+		}
+	}
+	return nil
 }
 
 func validatePlanMode(raw string) (string, error) {
@@ -961,6 +1031,7 @@ func hasFailedInLoopTask(tasks []WorkflowTask) bool {
 }
 
 func allInLoopTasksCleanForTree(tasks []WorkflowTask, treeHash string) bool {
+	cleanLive := strings.TrimSpace(treeHash)
 	for _, t := range tasks {
 		if t.Slot != TaskSlotInLoop {
 			continue
@@ -968,11 +1039,42 @@ func allInLoopTasksCleanForTree(tasks []WorkflowTask, treeHash string) bool {
 		if t.Status != TaskStatusClean {
 			return false
 		}
-		if treeHash != "" && strings.TrimSpace(t.BoundTreeHash) != treeHash {
+		if cleanLive != "" && strings.TrimSpace(t.BoundTreeHash) != cleanLive {
 			return false
 		}
 	}
 	return true
+}
+
+// resetStaleInLoopTasks resets stale in_loop tasks whose BoundTreeHash does not
+// match liveTreeHash to pending. Failed tasks stay locked when resetFailed is
+// false (Defense #1 across S7A/S7B/S4) and reset only when resetFailed is true
+// (S6 -> S7 fresh tree verification).
+func resetStaleInLoopTasks(tasks []WorkflowTask, liveTreeHash string, resetFailed bool) {
+	cleanLive := strings.TrimSpace(liveTreeHash)
+	if cleanLive == "" {
+		return
+	}
+	for i := range tasks {
+		t := &tasks[i]
+		if t.Slot != TaskSlotInLoop {
+			continue
+		}
+		if t.Status != TaskStatusClean && !(resetFailed && t.Status == TaskStatusFailed) {
+			continue
+		}
+		if strings.TrimSpace(t.BoundTreeHash) == cleanLive {
+			continue
+		}
+		t.Status = TaskStatusPending
+		t.Findings = 0
+		t.SeverityTally = ""
+		t.BoundTreeHash = ""
+		t.BoundHeadSHA = ""
+		t.VerifiedAgentID = ""
+		t.VerifiedLoadedSkill = ""
+		t.VerifiedAt = ""
+	}
 }
 
 func nextMonotonicTimestamp(history []WorkflowTransitionEntry, now time.Time) string {
@@ -1157,8 +1259,8 @@ func nextRequiredStepForState(state *BranchWorkflowState, cfg *config.Config) st
 	if state == nil {
 		return "Run 'stewardkit workflow init --mode detailed|discovery' on a feature branch."
 	}
-	wf := effectiveWorkflowConfig(cfg)
-	archHandoff := effectiveArchitectHandoff(cfg)
+	wf := cfg.EffectiveWorkflow()
+	archHandoff := cfg.EffectiveArchitectHandoff()
 	switch state.Phase {
 	case WorkflowPhaseS0:
 		return "Run 'stewardkit workflow init --mode detailed|discovery'."
@@ -1189,11 +1291,17 @@ func nextRequiredStepForState(state *BranchWorkflowState, cfg *config.Config) st
 		if state.PlanMode == PlanModeDiscovery {
 			return "Return to S1 and promote plan via 'stewardkit workflow plan --mode detailed'."
 		}
+		if state.PlanMode == PlanModeDetailed && wf.PlanConfirmation != "off" && (!state.PlanConfirmed || state.PlanConfirmPending) {
+			return "Present detailed plan to owner and run 'stewardkit workflow confirm --owner-approved'."
+		}
 		if archHandoff != "off" {
 			return "Run 'stewardkit workflow advance --to S3' for discovery and Architect spec."
 		}
 		return "Run 'stewardkit workflow advance --to S4' to begin implementation."
 	case WorkflowPhaseS3:
+		if state.PlanConfirmPending && wf.PlanConfirmation != "off" && state.LastSpecRevision > 0 {
+			return fmt.Sprintf("Present Architect spec v%d to owner and run 'stewardkit workflow confirm --owner-approved', then 'stewardkit workflow advance --to S4'.", state.LastSpecRevision)
+		}
 		return "Save Architect spec via 'stewardkit spec save' (or advance to S4 if exempt)."
 	case WorkflowPhaseS4:
 		if state.ImplementationLocked {
@@ -1218,6 +1326,12 @@ func nextRequiredStepForState(state *BranchWorkflowState, cfg *config.Config) st
 		}
 		return "Complete triage and run 'stewardkit workflow advance --to S4' (or --to S7B --architect-required)."
 	case WorkflowPhaseS7B:
+		if state.PlanConfirmPending && wf.PlanConfirmation != "off" && state.LastSpecRevision > 0 && state.LastSpecRevision >= state.RequiredSpecRevision {
+			return fmt.Sprintf("Present Architect spec v%d to owner and run 'stewardkit workflow confirm --owner-approved', then 'stewardkit workflow advance --to S4'.", state.LastSpecRevision)
+		}
+		if (!state.PlanConfirmPending || wf.PlanConfirmation == "off") && state.LastSpecRevision > 0 && state.LastSpecRevision >= state.RequiredSpecRevision {
+			return "Run 'stewardkit workflow advance --to S4' to resume implementation."
+		}
 		return fmt.Sprintf("Save Architect spec revision >= v%d via 'stewardkit spec save' (and confirm if owner check-in is required).", max(state.RequiredSpecRevision, state.LastSpecRevision+1))
 	case WorkflowPhaseS8:
 		if hasPendingSlotTasks(state.Tasks, TaskSlotInLoop) {
@@ -1290,16 +1404,68 @@ func isBoundaryArchitectTrigger(reason string) bool {
 	return false
 }
 
+// EvaluateDeterministicS7ATrigger evaluates the 5-part deterministic S7A -> S7B
+// Architect escalation rules. Returns (false, "") immediately when
+// specialists.architect_handoff == "off" or workflow.triage_architect_trigger != "auto".
+func EvaluateDeterministicS7ATrigger(
+	state *BranchWorkflowState,
+	ev WorkflowArchitectTriggerEvidence,
+	reason string,
+	explicitFlag bool,
+	cfg *config.Config,
+) (required bool, triggerReason string) {
+	wf := cfg.EffectiveWorkflow()
+	archHandoff := cfg.EffectiveArchitectHandoff()
+	if archHandoff == "off" || wf.TriageArchitectTrigger != "auto" {
+		return false, ""
+	}
+	if state != nil && state.ArchitectRequired {
+		r := strings.TrimSpace(state.ArchitectTriggerReason)
+		if r == "" {
+			r = "persisted architect_required flag"
+		}
+		return true, r
+	}
+	if explicitFlag {
+		r := strings.TrimSpace(reason)
+		if r == "" {
+			r = "explicit --architect-required flag"
+		}
+		return true, r
+	}
+	if ev.TriageArchitectFlag {
+		return true, "triage stamp marked --architect-required"
+	}
+	if ev.SecurityCritical > 0 || ev.SecurityHigh > 0 {
+		return true, fmt.Sprintf("security findings include critical=%d high=%d", ev.SecurityCritical, ev.SecurityHigh)
+	}
+	hasFindings := ev.HasNonCleanFindings || ev.TriageFindings > 0 || (state != nil && hasFailedInLoopTask(state.Tasks))
+	if archHandoff == "always" && hasFindings {
+		return true, "specialists.architect_handoff=always with active S7A findings"
+	}
+	if state != nil && state.Round >= 2 {
+		return true, fmt.Sprintf("multi-round rework triggered (round=%d >= 2)", state.Round)
+	}
+	if ev.DistinctFailingPasses >= 2 {
+		return true, fmt.Sprintf("cross-cutting findings across %d distinct review passes", ev.DistinctFailingPasses)
+	}
+	if ev.TriageFindings >= 5 {
+		return true, fmt.Sprintf("triage recorded %d findings (>= 5 threshold)", ev.TriageFindings)
+	}
+	if isBoundaryArchitectTrigger(reason) {
+		return true, fmt.Sprintf("boundary trigger in triage reason: %s", truncateUTF8Runes(sanitizeSpecInline(strings.TrimSpace(reason)), 120))
+	}
+	return false, ""
+}
+
 // ValidateWorkflowTransition validates an S0-S10 / S7A / S7B / S8B transition
-// against state invariants and effective config, without mutating state.
+// against state invariants, live git/receipt evidence, and effective config,
+// without mutating state.
 func ValidateWorkflowTransition(
 	state *BranchWorkflowState,
 	toPhase string,
-	reason string,
-	architectRequired bool,
 	cfg *config.Config,
-	liveTreeHash string,
-	liveZeroChangeExit bool,
+	tctx WorkflowTransitionContext,
 ) error {
 	if cfg != nil && cfg.Mode == config.ModeExcluded {
 		return newReceiptError("workflow transitions are disabled in excluded repository (projectless.exclude_paths)")
@@ -1316,12 +1482,15 @@ func ValidateWorkflowTransition(
 		return newWorkflowError(ErrCodeWorkflowTransitionDenied, "transition %s -> %s is forbidden by the workflow statechart", from, to)
 	}
 
-	wf := effectiveWorkflowConfig(cfg)
-	archHandoff := effectiveArchitectHandoff(cfg)
+	wf := cfg.EffectiveWorkflow()
+	archHandoff := cfg.EffectiveArchitectHandoff()
+	planConfirmNeeded := wf.PlanConfirmation != "off"
 
 	switch from + "->" + to {
+	case WorkflowPhaseS1 + "->" + WorkflowPhaseS1:
+		// Idempotent stay in S1 (e.g., workflow plan update); never unlocks S4.
 	case WorkflowPhaseS1 + "->" + WorkflowPhaseS2:
-		if !state.PlanConfirmed && wf.PlanConfirmation != "off" {
+		if planConfirmNeeded && (!state.PlanConfirmed || state.PlanConfirmPending) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S1 -> S2 requires owner plan confirmation ('stewardkit workflow confirm --owner-approved')")
 		}
 		if !hasAnySlotTask(state.Tasks, TaskSlotPreLoop) {
@@ -1331,21 +1500,27 @@ func ValidateWorkflowTransition(
 		if state.PlanMode == PlanModeDiscovery {
 			return newWorkflowError(ErrCodeWorkflowDiscoveryMode, "cannot enter S3 from S1 while plan_mode=discovery; run 'stewardkit workflow plan --mode detailed'")
 		}
-		if !state.PlanConfirmed && wf.PlanConfirmation != "off" {
+		if planConfirmNeeded && (!state.PlanConfirmed || state.PlanConfirmPending) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S1 -> S3 requires owner plan confirmation ('stewardkit workflow confirm --owner-approved')")
 		}
 		if !allSlotTasksClean(state.Tasks, TaskSlotPreLoop) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S1 -> S3 requires all pre_loop tasks to be clean")
 		}
+		if archHandoff == "off" {
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S1 -> S3 unavailable when specialists.architect_handoff=off")
+		}
 	case WorkflowPhaseS1 + "->" + WorkflowPhaseS4:
 		if state.PlanMode == PlanModeDiscovery {
 			return newWorkflowError(ErrCodeWorkflowDiscoveryMode, "cannot enter S4 while plan_mode=discovery (Defense #3); run 'stewardkit workflow plan --mode detailed'")
 		}
-		if !state.PlanConfirmed && wf.PlanConfirmation != "off" {
+		if planConfirmNeeded && (!state.PlanConfirmed || state.PlanConfirmPending) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S1 -> S4 requires owner plan confirmation ('stewardkit workflow confirm --owner-approved')")
 		}
 		if !allSlotTasksClean(state.Tasks, TaskSlotPreLoop) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S1 -> S4 requires all pre_loop tasks to be clean")
+		}
+		if archHandoff == "always" && state.LastSpecRevision < 1 {
+			return newWorkflowError(ErrCodeWorkflowArchitectRequired, "S1 -> S4 requires saved Architect spec (>= v1) when specialists.architect_handoff=always; transition S1 -> S3 and run 'stewardkit spec save'")
 		}
 	case WorkflowPhaseS2 + "->" + WorkflowPhaseS1:
 		// Allowed to return to S1 (e.g. discovery mode after pre_loop tasks).
@@ -1356,6 +1531,12 @@ func ValidateWorkflowTransition(
 		if state.PlanMode == PlanModeDiscovery {
 			return newWorkflowError(ErrCodeWorkflowDiscoveryMode, "cannot enter S3 while plan_mode=discovery; run 'stewardkit workflow plan --mode detailed'")
 		}
+		if planConfirmNeeded && (!state.PlanConfirmed || state.PlanConfirmPending) {
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S2 -> S3 requires owner plan confirmation ('stewardkit workflow confirm --owner-approved')")
+		}
+		if archHandoff == "off" {
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S2 -> S3 unavailable when specialists.architect_handoff=off")
+		}
 	case WorkflowPhaseS2 + "->" + WorkflowPhaseS4:
 		if !allSlotTasksClean(state.Tasks, TaskSlotPreLoop) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S2 -> S4 requires all pre_loop tasks to be clean")
@@ -1363,35 +1544,89 @@ func ValidateWorkflowTransition(
 		if state.PlanMode == PlanModeDiscovery {
 			return newWorkflowError(ErrCodeWorkflowDiscoveryMode, "cannot enter S4 while plan_mode=discovery (Defense #3); run 'stewardkit workflow plan --mode detailed'")
 		}
+		if planConfirmNeeded && (!state.PlanConfirmed || state.PlanConfirmPending) {
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S2 -> S4 requires owner plan confirmation ('stewardkit workflow confirm --owner-approved')")
+		}
+		if archHandoff == "always" && state.LastSpecRevision < 1 {
+			return newWorkflowError(ErrCodeWorkflowArchitectRequired, "S2 -> S4 requires saved Architect spec (>= v1) when specialists.architect_handoff=always; transition S2 -> S3 and run 'stewardkit spec save'")
+		}
 	case WorkflowPhaseS3 + "->" + WorkflowPhaseS4:
 		if state.PlanMode == PlanModeDiscovery {
 			return newWorkflowError(ErrCodeWorkflowDiscoveryMode, "cannot enter S4 while plan_mode=discovery (Defense #3); run 'stewardkit workflow plan --mode detailed'")
 		}
+		if state.PlanConfirmPending && planConfirmNeeded {
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S3 -> S4 requires owner plan/spec confirmation ('stewardkit workflow confirm --owner-approved')")
+		}
+		if archHandoff == "always" && state.LastSpecRevision < 1 {
+			return newWorkflowError(ErrCodeWorkflowArchitectRequired, "S3 -> S4 requires saved Architect spec (>= v1) when specialists.architect_handoff=always; run 'stewardkit spec save'")
+		}
+	case WorkflowPhaseS4 + "->" + WorkflowPhaseS5:
+		if state.ImplementationLocked {
+			return newWorkflowError(ErrCodeWorkflowImplLocked, "S4 -> S5 blocked while implementation_locked=true")
+		}
 	case WorkflowPhaseS4 + "->" + WorkflowPhaseS6:
-		if state.Round >= 2 && wf.FixVerifyMode == "enforce" {
-			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S4 -> S6 is forbidden on Round %d when workflow.fix_verify_mode=enforce; transition S4 -> S5 first", state.Round)
+		if wf.FixVerifyMode == "enforce" {
+			switch {
+			case state.Round >= 2:
+				return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S4 -> S6 is forbidden on Round %d when workflow.fix_verify_mode=enforce; transition S4 -> S5 first", state.Round)
+			case tctx.ReceiptEvidence.HasNonCleanFindings:
+				return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S4 -> S6 is forbidden with active non-clean receipt findings when workflow.fix_verify_mode=enforce; transition S4 -> S5 first")
+			case hasFailedInLoopTask(state.Tasks):
+				return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S4 -> S6 is forbidden with a failed in_loop task when workflow.fix_verify_mode=enforce; transition S4 -> S5 first")
+			}
+		}
+	case WorkflowPhaseS4 + "->" + WorkflowPhaseS7B:
+		if archHandoff == "off" {
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S4 -> S7B unavailable when specialists.architect_handoff=off")
+		}
+	case WorkflowPhaseS5 + "->" + WorkflowPhaseS4:
+		// Allowed when fix-verify fails; return to S4 for further fixes.
+	case WorkflowPhaseS5 + "->" + WorkflowPhaseS6:
+		if wf.FixVerifyMode == "enforce" && (!tctx.FixVerifyChecked || !tctx.FixVerifyOK) {
+			detail := strings.TrimSpace(tctx.FixVerifyDetail)
+			if detail == "" {
+				detail = "missing clean --pre-commit fix-verify stamp"
+			}
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S5 -> S6 blocked by pre-commit fix-verify gate: %s", sanitizeSpecInline(detail))
+		}
+	case WorkflowPhaseS5 + "->" + WorkflowPhaseS7B:
+		if archHandoff == "off" {
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S5 -> S7B unavailable when specialists.architect_handoff=off")
 		}
 	case WorkflowPhaseS6 + "->" + WorkflowPhaseS10:
 		// Defense #10: ZeroChangeExit computed strictly from live Git.
-		if !liveZeroChangeExit {
+		if !tctx.LiveZeroChangeExit {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S6 -> S10 zero-change exit requires live git non-exempt diff to be empty (Defense #10)")
 		}
-		if state.CommitStatus != CommitStatusDeliverable && state.CommitStatus != CommitStatusSweptClean && state.BoundNonExemptTreeHash != "" && state.BoundNonExemptTreeHash != liveTreeHash {
-			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S6 -> S10 requires prior tree to be SWEPT_CLEAN/DELIVERABLE or live non-exempt diff empty")
+		if hasFailedInLoopTask(state.Tasks) {
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S6 -> S10 blocked: an in_loop task failed")
+		}
+		if !allInLoopTasksCleanForTree(state.Tasks, tctx.LiveTreeHash) {
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S6 -> S10 requires all in_loop tasks to be clean for the live tree hash")
+		}
+		if !allSlotTasksClean(state.Tasks, TaskSlotPostLoop) {
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S6 -> S10 requires all post_loop tasks to be clean")
 		}
 	case WorkflowPhaseS6 + "->" + WorkflowPhaseS8:
 		if wf.SweepGate != "off" {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S6 -> S8 requires workflow.sweep_gate=off; transition S6 -> S7 for frozen sweep")
 		}
+	case WorkflowPhaseS7 + "->" + WorkflowPhaseS6,
+		WorkflowPhaseS8 + "->" + WorkflowPhaseS6,
+		WorkflowPhaseS9 + "->" + WorkflowPhaseS6,
+		WorkflowPhaseS10 + "->" + WorkflowPhaseS6:
+		if !tctx.LiveGitDrifted {
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "%s -> S6 requires live git drift; transition %s -> S7A to reopen", from, from)
+		}
 	case WorkflowPhaseS7 + "->" + WorkflowPhaseS8, WorkflowPhaseS7 + "->" + WorkflowPhaseS9, WorkflowPhaseS7 + "->" + WorkflowPhaseS10:
 		if state.CommitStatus != CommitStatusSweptClean && wf.SweepGate != "off" {
 			return newWorkflowError(ErrCodeWorkflowNotSweptClean, "cannot leave S7 to %s before sweep-verify confirms SWEPT_CLEAN", to)
 		}
-		if to == WorkflowPhaseS9 && !allInLoopTasksCleanForTree(state.Tasks, liveTreeHash) {
+		if to == WorkflowPhaseS9 && !allInLoopTasksCleanForTree(state.Tasks, tctx.LiveTreeHash) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "cannot advance S7 -> S9 while in_loop tasks are pending, failed, or stale")
 		}
 		if to == WorkflowPhaseS10 {
-			if !allInLoopTasksCleanForTree(state.Tasks, liveTreeHash) {
+			if !allInLoopTasksCleanForTree(state.Tasks, tctx.LiveTreeHash) {
 				return newWorkflowError(ErrCodeWorkflowTransitionDenied, "cannot advance S7 -> S10 while in_loop tasks are pending, failed, or stale")
 			}
 			if !allSlotTasksClean(state.Tasks, TaskSlotPostLoop) {
@@ -1399,10 +1634,28 @@ func ValidateWorkflowTransition(
 			}
 		}
 	case WorkflowPhaseS7A + "->" + WorkflowPhaseS4:
-		// Defense #2: architect_required backstop when triage_architect_trigger=auto && architect_handoff!=off.
-		if archHandoff != "off" && wf.TriageArchitectTrigger == "auto" {
-			if state.ArchitectRequired || architectRequired || isBoundaryArchitectTrigger(reason) {
-				return newWorkflowError(ErrCodeWorkflowArchitectRequired, "S7A -> S4 blocked: architect revision is required (transition S7A -> S7B and save updated Architect spec)")
+		// Deterministic S7A -> S7B escalation check (D1-D3).
+		if req, trigReason := EvaluateDeterministicS7ATrigger(state, tctx.ReceiptEvidence, tctx.Reason, tctx.ArchitectRequired, cfg); req {
+			return newWorkflowError(
+				ErrCodeWorkflowArchitectRequired,
+				"S7A -> S4 blocked: architect revision is required (%s); transition S7A -> S7B and save updated Architect spec",
+				sanitizeSpecInline(trigReason),
+			)
+		}
+		// D5: require triage stamp when entering S7A from S7 (or unknown origin) under independent_triage=true & state_machine=enforce.
+		if wf.IndependentTriage && wf.StateMachine == "enforce" {
+			origin := ""
+			for i := len(state.History) - 1; i >= 0; i-- {
+				if state.History[i].To == WorkflowPhaseS7A {
+					origin = state.History[i].From
+					break
+				}
+			}
+			if origin != WorkflowPhaseS8 && origin != WorkflowPhaseS10 && !tctx.ReceiptEvidence.HasTriageStamp {
+				return newWorkflowError(
+					ErrCodeWorkflowTransitionDenied,
+					"S7A -> S4 requires a recorded triage stamp on the active sweep receipt under workflow.independent_triage=true; run triage and 'stewardkit sweep-stamp --pass triage'",
+				)
 			}
 		}
 	case WorkflowPhaseS7A + "->" + WorkflowPhaseS7B:
@@ -1410,6 +1663,9 @@ func ValidateWorkflowTransition(
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S7A -> S7B unavailable when specialists.architect_handoff=off")
 		}
 	case WorkflowPhaseS7B + "->" + WorkflowPhaseS4:
+		if state.PlanConfirmPending && planConfirmNeeded {
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S7B -> S4 requires owner plan/spec confirmation ('stewardkit workflow confirm --owner-approved')")
+		}
 		if state.RequiredSpecRevision > 0 && state.LastSpecRevision < state.RequiredSpecRevision {
 			return newWorkflowError(
 				ErrCodeWorkflowArchitectRequired,
@@ -1419,37 +1675,75 @@ func ValidateWorkflowTransition(
 			)
 		}
 	case WorkflowPhaseS8 + "->" + WorkflowPhaseS8B:
+		if state.CommitStatus != CommitStatusSweptClean && wf.SweepGate != "off" {
+			return newWorkflowError(ErrCodeWorkflowNotSweptClean, "S8 -> S8B requires commit_status=SWEPT_CLEAN (current: %s)", state.CommitStatus)
+		}
 		if hasFailedInLoopTask(state.Tasks) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S8 -> S8B blocked: an in_loop task failed; transition S8 -> S7A")
 		}
 	case WorkflowPhaseS8 + "->" + WorkflowPhaseS9:
-		if !allInLoopTasksCleanForTree(state.Tasks, liveTreeHash) {
+		if state.CommitStatus != CommitStatusSweptClean && wf.SweepGate != "off" {
+			return newWorkflowError(ErrCodeWorkflowNotSweptClean, "S8 -> S9 requires commit_status=SWEPT_CLEAN (current: %s)", state.CommitStatus)
+		}
+		if !allInLoopTasksCleanForTree(state.Tasks, tctx.LiveTreeHash) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S8 -> S9 requires all in_loop tasks to be clean for the live tree hash")
 		}
 	case WorkflowPhaseS8 + "->" + WorkflowPhaseS10:
-		if !allInLoopTasksCleanForTree(state.Tasks, liveTreeHash) {
+		if state.CommitStatus != CommitStatusSweptClean && wf.SweepGate != "off" {
+			return newWorkflowError(ErrCodeWorkflowNotSweptClean, "S8 -> S10 requires commit_status=SWEPT_CLEAN (current: %s)", state.CommitStatus)
+		}
+		if !allInLoopTasksCleanForTree(state.Tasks, tctx.LiveTreeHash) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S8 -> S10 requires all in_loop tasks to be clean for the live tree hash")
 		}
 		if !allSlotTasksClean(state.Tasks, TaskSlotPostLoop) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S8 -> S10 requires all post_loop tasks to be clean")
 		}
 	case WorkflowPhaseS8B + "->" + WorkflowPhaseS9:
-		if !allInLoopTasksCleanForTree(state.Tasks, liveTreeHash) {
+		if state.CommitStatus != CommitStatusSweptClean && wf.SweepGate != "off" {
+			return newWorkflowError(ErrCodeWorkflowNotSweptClean, "S8B -> S9 requires commit_status=SWEPT_CLEAN (current: %s)", state.CommitStatus)
+		}
+		if !allInLoopTasksCleanForTree(state.Tasks, tctx.LiveTreeHash) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S8B -> S9 requires all in_loop tasks to be clean for the live tree hash")
 		}
 	case WorkflowPhaseS8B + "->" + WorkflowPhaseS10:
-		if !allInLoopTasksCleanForTree(state.Tasks, liveTreeHash) {
+		if state.CommitStatus != CommitStatusSweptClean && wf.SweepGate != "off" {
+			return newWorkflowError(ErrCodeWorkflowNotSweptClean, "S8B -> S10 requires commit_status=SWEPT_CLEAN (current: %s)", state.CommitStatus)
+		}
+		if !allInLoopTasksCleanForTree(state.Tasks, tctx.LiveTreeHash) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S8B -> S10 requires all in_loop tasks to be clean for the live tree hash")
 		}
 		if !allSlotTasksClean(state.Tasks, TaskSlotPostLoop) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S8B -> S10 requires all post_loop tasks to be clean")
 		}
 	case WorkflowPhaseS9 + "->" + WorkflowPhaseS10:
+		if state.CommitStatus != CommitStatusSweptClean && state.CommitStatus != CommitStatusDeliverable && wf.SweepGate != "off" {
+			return newWorkflowError(ErrCodeWorkflowNotSweptClean, "S9 -> S10 requires commit_status=SWEPT_CLEAN or DELIVERABLE (current: %s)", state.CommitStatus)
+		}
 		if !allSlotTasksClean(state.Tasks, TaskSlotPostLoop) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S9 -> S10 requires all post_loop tasks to be clean")
 		}
-		if !allInLoopTasksCleanForTree(state.Tasks, liveTreeHash) {
+		if !allInLoopTasksCleanForTree(state.Tasks, tctx.LiveTreeHash) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S9 -> S10 requires all in_loop tasks to be clean for the live tree hash")
+		}
+	case WorkflowPhaseS10 + "->" + WorkflowPhaseS10:
+		if !strings.EqualFold(strings.TrimSpace(tctx.Event), "delivered") {
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S10 -> S10 requires event=\"delivered\"")
+		}
+		if state.CommitStatus != CommitStatusDeliverable {
+			return newWorkflowError(ErrCodeWorkflowNotSweptClean, "S10 -> S10 (delivered) requires commit_status=DELIVERABLE (current: %s)", state.CommitStatus)
+		}
+		if !allInLoopTasksCleanForTree(state.Tasks, tctx.LiveTreeHash) {
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S10 -> S10 (delivered) requires all in_loop tasks to be clean for the live tree hash")
+		}
+		if !allSlotTasksClean(state.Tasks, TaskSlotPostLoop) {
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S10 -> S10 (delivered) requires all post_loop tasks to be clean")
+		}
+		if wf.SweepGate == "enforce" && !tctx.LiveZeroChangeExit && (!tctx.DeliveryReceiptChecked || !tctx.DeliveryReceiptOK) {
+			detail := strings.TrimSpace(tctx.DeliveryReceiptDetail)
+			if detail == "" {
+				detail = "live sweep receipt verification failed"
+			}
+			return newWorkflowError(ErrCodeWorkflowNotSweptClean, "S10 -> S10 (delivered) blocked by live sweep receipt gate: %s", sanitizeSpecInline(detail))
 		}
 	}
 	return nil
@@ -1460,21 +1754,29 @@ func applyWorkflowTransition(
 	toPhase, event, reason, headSHA, treeHash string,
 	zeroChangeExit, architectRequired bool,
 	architectTriggerReason string,
+	persistedSpecRev int,
 	now time.Time,
 	cfg *config.Config,
 ) {
 	from := state.Phase
-	wf := effectiveWorkflowConfig(cfg)
+	wf := cfg.EffectiveWorkflow()
 	cleanEvent := strings.TrimSpace(event)
 	if cleanEvent == "" {
 		cleanEvent = strings.ToLower(from + "_to_" + toPhase)
 	}
 
 	switch toPhase {
+	case WorkflowPhaseS2, WorkflowPhaseS3:
+		if wf.PlanConfirmation == "off" || (toPhase == WorkflowPhaseS3 && from == WorkflowPhaseS2) {
+			state.PlanConfirmPending = false
+		}
 	case WorkflowPhaseS4:
 		state.ImplementationLocked = false
 		state.ArchitectRequired = false
 		state.ArchitectTriggerReason = ""
+		if wf.PlanConfirmation == "off" || from == WorkflowPhaseS1 || from == WorkflowPhaseS2 || from == WorkflowPhaseS3 || from == WorkflowPhaseS7B {
+			state.PlanConfirmPending = false
+		}
 		if from == WorkflowPhaseS7A || from == WorkflowPhaseS7B {
 			if state.Round < 1 {
 				state.Round = 1
@@ -1484,6 +1786,7 @@ func applyWorkflowTransition(
 		if from != WorkflowPhaseS5 {
 			state.CommitStatus = CommitStatusUncommitted
 		}
+		resetStaleInLoopTasks(state.Tasks, treeHash, false)
 	case WorkflowPhaseS6:
 		if from == WorkflowPhaseS4 || from == WorkflowPhaseS5 {
 			state.ImplementationLocked = true
@@ -1500,10 +1803,14 @@ func applyWorkflowTransition(
 		state.BoundHeadSHA = headSHA
 		state.BoundNonExemptTreeHash = treeHash
 		state.BoundZeroChangeExit = zeroChangeExit
+		// K3: on S6 -> S7, reset stale clean AND failed in_loop tasks from prior trees for fresh S8 verification.
+		resetStaleInLoopTasks(state.Tasks, treeHash, true)
 	case WorkflowPhaseS7A:
 		state.ImplementationLocked = true
 		state.CommitStatus = CommitStatusCommittedUnswept
-		if architectRequired || (wf.TriageArchitectTrigger == "auto" && isBoundaryArchitectTrigger(reason)) {
+		// K3: reset stale clean in_loop tasks while preserving failed tasks (Defense #1).
+		resetStaleInLoopTasks(state.Tasks, treeHash, false)
+		if architectRequired || (wf.TriageArchitectTrigger == "auto" && cfg.EffectiveArchitectHandoff() != "off" && isBoundaryArchitectTrigger(reason)) {
 			state.ArchitectRequired = true
 			if strings.TrimSpace(architectTriggerReason) != "" {
 				state.ArchitectTriggerReason = truncateUTF8Runes(sanitizeSpecInline(architectTriggerReason), maxWorkflowReasonRunes)
@@ -1519,7 +1826,8 @@ func applyWorkflowTransition(
 		} else if strings.TrimSpace(reason) != "" {
 			state.ArchitectTriggerReason = truncateUTF8Runes(sanitizeSpecInline(reason), maxWorkflowReasonRunes)
 		}
-		nextRev := state.LastSpecRevision + 1
+		baseRev := max(state.LastSpecRevision, persistedSpecRev)
+		nextRev := baseRev + 1
 		if nextRev < 1 {
 			nextRev = 1
 		}

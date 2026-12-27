@@ -2106,3 +2106,38 @@ func TestBuildCompactReminder_ArchitectSpecReinjection(t *testing.T) {
 		}
 	})
 }
+
+func TestSliceR2B_CompactCoordHintConfigDrivenU1(t *testing.T) {
+	ctx := context.Background()
+	// light profile with coordinator_ack_pause = "escalated" emits Optional Coordinator Skill Hint.
+	lightTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "light"`, 1) +
+		"\n[stewardkit.specialists]\ncoordinator_ack_pause = \"escalated\"\n"
+	repo, home, env := initTestGitRepo(t, lightTOML)
+	res, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+		Event:   GuardEventSessionStart,
+		HomeDir: home,
+		Env:     env,
+	})
+	if err != nil {
+		t.Fatalf("BuildCompactReminder(light+escalated): %v", err)
+	}
+	if !strings.Contains(res.ReminderMarkdown, "Optional Coordinator Skill Hint") {
+		t.Fatalf("expected Optional Coordinator Skill Hint when coordinator_ack_pause=escalated under light:\n%s", res.ReminderMarkdown)
+	}
+
+	// strict profile with coordinator_ack_pause = "off" and no workflow suppresses the hint.
+	strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
+		"\n[stewardkit.specialists]\ncoordinator_ack_pause = \"off\"\n"
+	repo2, home2, env2 := initTestGitRepo(t, strictTOML)
+	res2, err := BuildCompactReminder(ctx, repo2, CompactReminderOptions{
+		Event:   GuardEventSessionStart,
+		HomeDir: home2,
+		Env:     env2,
+	})
+	if err != nil {
+		t.Fatalf("BuildCompactReminder(strict+off): %v", err)
+	}
+	if strings.Contains(res2.ReminderMarkdown, "Optional Coordinator Skill Hint") {
+		t.Fatalf("expected Optional Coordinator Skill Hint suppressed when coordinator_ack_pause=off and no workflow:\n%s", res2.ReminderMarkdown)
+	}
+}

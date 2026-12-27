@@ -114,10 +114,6 @@ func resolveRenderIndependentTriage(ptr *bool, profile string) bool {
 	return strings.ToLower(strings.TrimSpace(profile)) != "light"
 }
 
-func renderSimplifyFocusLine(profile, orchMode string) string {
-	return renderSimplifyFocusLineWithTriage(profile, orchMode, strings.ToLower(strings.TrimSpace(profile)) != "light")
-}
-
 func renderSimplifyFocusLineWithTriage(profile, orchMode string, indepTriage bool) string {
 	if orchMode == "" {
 		orchMode = "auto"
@@ -142,10 +138,6 @@ func renderSimplifyFocusLineWithTriage(profile, orchMode string, indepTriage boo
 	default:
 		return "- **Simplification Focus:** Review diff-scoped candidates with the `refactoring` specialist and independent `triage` (Lossless Invariants, Rule-of-Three, zero-caller verification)."
 	}
-}
-
-func renderSimplifyTriggerGuidance(profile, orchMode string) string {
-	return renderSimplifyTriggerGuidanceWithTriage(profile, orchMode, strings.ToLower(strings.TrimSpace(profile)) != "light")
 }
 
 func renderSimplifyTriggerGuidanceWithTriage(profile, orchMode string, indepTriage bool) string {
@@ -174,10 +166,6 @@ func renderSimplifyTriggerGuidanceWithTriage(profile, orchMode string, indepTria
 	default:
 		return prefix + "Bind the `refactoring` specialist alongside independent `triage`" + suffix
 	}
-}
-
-func renderLightProfileSimplifyAdvisory(orchMode string) string {
-	return renderNoIndependentTriageSimplifyAdvisory("light", orchMode)
 }
 
 func renderNoIndependentTriageSimplifyAdvisory(profile, orchMode string) string {
@@ -336,19 +324,19 @@ func formatInlineTierMapModelsMD(tierMapModels map[string][]string) string {
 	return strings.Join(parts, "; ")
 }
 
-func coordinatorActionGuidanceMD(profile, phase, coordModelRouting string) string {
-	normProfile := strings.ToLower(strings.TrimSpace(profile))
-	if normProfile == "" {
-		normProfile = "standard"
+func coordinatorActionGuidanceMD(ackPause, phase, coordModelRouting string) string {
+	normAck := strings.ToLower(strings.TrimSpace(ackPause))
+	if normAck == "" {
+		normAck = "escalated"
 	}
 	switch strings.ToLower(strings.TrimSpace(coordModelRouting)) {
 	case "off":
 		return ""
 	case "auto":
-		switch normProfile {
-		case "light":
-			return "State a concise 1-line model/effort note only (advisory only; never pause under `light` profile)."
-		case "strict":
+		switch normAck {
+		case "off":
+			return "State a concise 1-line model/effort note only (advisory only; never pause under `specialists.coordinator_ack_pause = off`)."
+		case "always":
 			return "Switch your active model/effort losslessly where natively supported by the harness (stating the reason) whenever your active model/effort does not match the recommended tier/effort above on Turn 0 or phase escalation; when native lossless self-switching is unavailable, degrade to **pausing and verifying with the user** (stating current vs. recommended tier/effort and reason) before proceeding."
 		default:
 			if strings.EqualFold(strings.TrimSpace(phase), "escalated") {
@@ -357,11 +345,11 @@ func coordinatorActionGuidanceMD(profile, phase, coordModelRouting string) strin
 			return "Switch your active model/effort losslessly where natively supported by the harness (stating the reason) when helpful; when native lossless self-switching is unavailable, degrade to stating a concise 1-line self-recommendation on routine Turn 0 (and pausing and verifying with the user on phase escalation)."
 		}
 	default:
-		switch normProfile {
-		case "strict":
+		switch normAck {
+		case "always":
 			return "If your active model/effort does not match the recommended tier/effort above, **pause and verify with the user** (stating current vs. recommended tier/effort and reason) before proceeding on both Turn 0 and phase escalation."
-		case "light":
-			return "State a concise 1-line self-recommendation noting current vs. recommended tier/effort (advisory only; never pause under `light` profile)."
+		case "off":
+			return "State a concise 1-line self-recommendation noting current vs. recommended tier/effort (advisory only; never pause under `specialists.coordinator_ack_pause = off`)."
 		default:
 			if strings.EqualFold(strings.TrimSpace(phase), "escalated") {
 				return "Phase escalated — if your active model/effort does not match the recommended tier/effort above, **pause and verify with the user** (stating current vs. recommended tier/effort and reason) before proceeding."
@@ -411,7 +399,11 @@ func renderCoordinatorRecommendationLines(sr *skills.DiffSkillRouting, profile s
 	if modelsText := formatInlineTierMapModelsMD(rec.TierMapModels); modelsText != "" {
 		out = append(out, fmt.Sprintf("- **Configured Coordinator Models (`tier_map`):** %s", modelsText))
 	}
-	if actionGuidance := coordinatorActionGuidanceMD(profile, rec.Phase, sr.CoordinatorModelRouting); actionGuidance != "" {
+	ackPause := strings.ToLower(strings.TrimSpace(sr.CoordinatorAckPause))
+	if ackPause == "" {
+		ackPause = config.ProfileDefaultsFor(strings.ToLower(strings.TrimSpace(profile))).SpecialistsCoordinatorAckPause
+	}
+	if actionGuidance := coordinatorActionGuidanceMD(ackPause, rec.Phase, sr.CoordinatorModelRouting); actionGuidance != "" {
 		out = append(out, fmt.Sprintf("- **Coordinator Action:** %s", actionGuidance))
 	}
 	if !suppressHint && len(rec.TierMapModels) == 0 && len(sr.TierMap) == 0 {

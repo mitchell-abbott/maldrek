@@ -1730,17 +1730,6 @@ type resolvedWorkerModelTelemetry struct {
 	source         string
 }
 
-var sweepReviewSpawnDomains = map[string]bool{
-	"architect":         true,
-	"code-review":       true,
-	"security-audit":    true,
-	"performance-audit": true,
-	"refactoring":       true,
-	"verifier":          true,
-	"release-manager":   true,
-	"triage":            true,
-}
-
 func formatVerifiedSpawnBinding(t resolvedWorkerModelTelemetry) string {
 	safeDom := prescreens.RedactSecretsInText(t.domain)
 	safeModel := prescreens.RedactSecretsInText(strings.TrimSpace(t.model))
@@ -1790,7 +1779,7 @@ func checkCoordinatorAckPending(
 	if strings.EqualFold(strings.TrimSpace(cfg.OrchestrationMode), "single-agent") {
 		return nil
 	}
-	if effectiveCoordinatorAckPause(cfg) == "off" {
+	if cfg.EffectiveCoordinatorAckPause() == "off" {
 		return nil
 	}
 	if !strings.EqualFold(strings.TrimSpace(cfg.Specialists.CoordinatorModelRouting), "advisory") {
@@ -1867,10 +1856,11 @@ func checkCoordinatorAckPending(
 	}
 }
 
-// recordObservedSubagentSpawns persists permitted subagent/swarm spawns for
-// sweep-review domains in a single batched write via sweepreceipt.RecordObservedSpawns
-// (reading active_freeze.json once) so sweep-stamp and spec save can cross-verify
-// stamped tier/effort against the actual launched model.
+// recordObservedSubagentSpawns persists every permitted subagent/swarm spawn
+// with a non-empty normalized specialist domain in a single batched write via
+// sweepreceipt.RecordObservedSpawns (reading active_freeze.json once; bounded
+// by maxObservedSpawns = 64) so sweep-stamp, spec save, and workflow task
+// gates can cross-verify launched domains, tiers, and efforts.
 func recordObservedSubagentSpawns(
 	ctx context.Context,
 	resolvedRoot string,
@@ -1892,7 +1882,7 @@ func recordObservedSubagentSpawns(
 	)
 	for _, tel := range tels {
 		dom := strings.ToLower(strings.TrimSpace(tel.domain))
-		if !sweepReviewSpawnDomains[dom] {
+		if dom == "" {
 			continue
 		}
 		if !freezeLoaded {
@@ -1969,7 +1959,7 @@ func evaluateSingleWorkerModels(
 		strings.EqualFold(strings.TrimSpace(cfg.Specialists.ModelRouting), config.DefaultSpecialistsModelRouting)
 	enforceFloors := effFloor.EnforcementMode == "enforce" && routingRecommended
 	emitFloorAdvisories := effFloor.EnforcementMode != "off" && routingRecommended
-	reqExplicitMode := effectiveRequireExplicitModel(cfg)
+	reqExplicitMode := cfg.EffectiveRequireExplicitModel()
 
 	hasExplicitNonInherit := false
 	hasInheritOrEmpty := len(modelVals) == 0
@@ -3799,7 +3789,38 @@ func resolveRequiredAllowOnce(
 	if resolvedRoot != "" {
 		requestedAction := required[0].action
 		if len(required) > 1 {
-			requestedAction = sweepreceipt.AllowActionAll
+			firstAction := required[0].action
+			allSameAction := true
+			hasOwnerOnly := sweepreceipt.IsOwnerTerminalOnlyAllowAction(firstAction)
+			for _, r := range required[1:] {
+				if r.action != firstAction {
+					allSameAction = false
+				}
+				if sweepreceipt.IsOwnerTerminalOnlyAllowAction(r.action) {
+					hasOwnerOnly = true
+				}
+			}
+			if allSameAction {
+				requestedAction = firstAction
+			} else if hasOwnerOnly {
+				ruleNames := make([]string, len(required))
+				for i, r := range required {
+					ruleNames[i] = r.rule
+				}
+				return denyGuardDecision(
+					cfg.Mode,
+					event,
+					required[0].rule,
+					fmt.Sprintf(
+						"multiple guards triggered (%s) including owner-terminal-only action %q: %s; resolve the owner-terminal-only action separately in the owner's terminal (cannot collapse to '--action all')",
+						strings.Join(ruleNames, ", "),
+						prescreens.RedactSecretsInText(sweepreceipt.AllowActionWorkflowOverride),
+						required[0].reason,
+					),
+				), nil
+			} else {
+				requestedAction = sweepreceipt.AllowActionAll
+			}
 		}
 		allowOpts := sweepreceipt.AllowOnceOptions{
 			HomeDir:         opts.HomeDir,
@@ -3821,22 +3842,32 @@ func resolveRequiredAllowOnce(
 		return denyGuardDecision(cfg.Mode, event, required[0].rule, required[0].reason), nil
 	}
 	ruleNames := make([]string, len(required))
+	firstAction := required[0].action
+	allSameAction := true
 	for i, r := range required {
 		ruleNames[i] = r.rule
+		if r.action != firstAction {
+			allSameAction = false
+		}
 	}
 	if multiRuleActionPhrase == "" {
 		multiRuleActionPhrase = "grant"
+	}
+	denyAction := sweepreceipt.AllowActionAll
+	if allSameAction {
+		denyAction = firstAction
 	}
 	return denyGuardDecision(
 		cfg.Mode,
 		event,
 		required[0].rule,
 		fmt.Sprintf(
-			"multiple guards triggered (%s): %s; %s a single-use '--action all' exception via '%s'",
+			"multiple guards triggered (%s): %s; %s a single-use '--action %s' exception via '%s'",
 			strings.Join(ruleNames, ", "),
 			required[0].reason,
 			multiRuleActionPhrase,
-			formatAllowOnceCmd(resolvedRoot, sweepreceipt.AllowActionAll),
+			denyAction,
+			formatAllowOnceCmd(resolvedRoot, denyAction),
 		),
 	), nil
 }
@@ -4301,7 +4332,7 @@ func checkSubagentTypeCompatibility(subagentTypes []string, boundDomain string, 
 	if cfg == nil || boundDomain == "" || len(subagentTypes) == 0 {
 		return nil
 	}
-	if effectiveSubagentAuthorityEnforcement(cfg) != "enforce" {
+	if cfg.EffectiveSubagentAuthorityEnforcement() != "enforce" {
 		return nil
 	}
 	bp := skills.BlueprintForDomain(boundDomain)
@@ -4569,6 +4600,8 @@ func checkPreToolUseSubagentSpawn(
 		resolver := newSubagentSkillResolver(resolvedRoot, cfg, opts)
 		defer resolver.close()
 
+		wfSpawnCache := newWorkflowSpawnGateCache(resolvedRoot, cfg, opts, nonGitGlobal)
+
 		for _, u := range units {
 			bound := resolver.resolveBoundInfo(ctx, u.prompts, u.taskTexts)
 			if bound.invalidSkillReason != "" {
@@ -4679,13 +4712,17 @@ func checkPreToolUseSubagentSpawn(
 					} else {
 						appendAdvisory(floorAdvisory)
 					}
-					if isArchitectSpecCodingDomain(bound.boundDomain) && !isReadOnlyRuntimeSubagentType(u.runtimeTypes) {
-						unitTexts := append(slices.Clone(u.prompts), u.taskTexts...)
-						maybeCheckArchitectSpec(architectSpecEvalCodingSpawn, unitTexts)
-						if wfReq, wfAdv := checkPreToolUseWorkflowGateForSpawn(resolvedRoot, cfg, opts, nonGitGlobal, []string{bound.boundDomain}); wfReq != nil {
-							required = append(required, *wfReq)
-						} else {
-							appendAdvisory(wfAdv)
+					if !isReadOnlyRuntimeSubagentType(u.runtimeTypes) {
+						if isWorkflowMutatingDomain(bound.boundDomain) {
+							if wfReq, wfAdv := wfSpawnCache.check([]string{bound.boundDomain}); wfReq != nil {
+								required = append(required, *wfReq)
+							} else {
+								appendAdvisory(wfAdv)
+							}
+						}
+						if isArchitectSpecCodingDomain(bound.boundDomain) {
+							unitTexts := append(slices.Clone(u.prompts), u.taskTexts...)
+							maybeCheckArchitectSpec(architectSpecEvalCodingSpawn, unitTexts)
 						}
 					}
 				}
@@ -4694,7 +4731,7 @@ func checkPreToolUseSubagentSpawn(
 				// cleanly, fail closed on exceeded skill path inspection budget, preserve Project
 				// Mode explicit-skill subagent_domain_mismatch checks per subagent_authority_enforcement,
 				// and evaluate model floor/advisory + architect spec + workflow gates.
-				authMode := effectiveSubagentAuthorityEnforcement(cfg)
+				authMode := cfg.EffectiveSubagentAuthorityEnforcement()
 				projectExplicitMismatch := cfg.Mode == config.ModeProject && authMode == "enforce"
 				if bound.skillCapExceeded {
 					required = append(required, requiredAllowOnce{
@@ -4756,14 +4793,28 @@ func checkPreToolUseSubagentSpawn(
 					} else {
 						appendAdvisory(floorAdvisory)
 					}
+					if !isReadOnlyRuntimeSubagentType(u.runtimeTypes) && len(bound.loadedDomains) > 0 {
+						if wfReq, wfAdv := wfSpawnCache.check(bound.loadedDomains); wfReq != nil {
+							required = append(required, *wfReq)
+						} else {
+							appendAdvisory(wfAdv)
+						}
+					}
 					if mode, ok := classifyNonEnforcedSubagentArchitectSpecMode(bound.loadedDomains, u.types, u.runtimeTypes); ok {
 						unitTexts := append(slices.Clone(u.prompts), u.taskTexts...)
 						maybeCheckArchitectSpec(mode, unitTexts)
-						if mode == architectSpecEvalCodingSpawn {
-							if wfReq, wfAdv := checkPreToolUseWorkflowGateForSpawn(resolvedRoot, cfg, opts, nonGitGlobal, bound.loadedDomains); wfReq != nil {
-								required = append(required, *wfReq)
-							} else {
-								appendAdvisory(wfAdv)
+						if len(bound.loadedDomains) == 0 {
+							shouldCheckWF := mode == architectSpecEvalCodingSpawn
+							if !shouldCheckWF {
+								_, anyCodeOrConfig, _ := evaluateArchitectSpecScope(unitTexts, resolvedRoot, effectiveCwd, cfg, opts)
+								shouldCheckWF = anyCodeOrConfig
+							}
+							if shouldCheckWF {
+								if wfReq, wfAdv := wfSpawnCache.check([]string{"backend"}); wfReq != nil {
+									required = append(required, *wfReq)
+								} else {
+									appendAdvisory(wfAdv)
+								}
 							}
 						}
 					}
@@ -4991,10 +5042,39 @@ func collectShellConfigWriteCmdTargets(bin string, args []string, st *shellParse
 			continue
 		}
 		lower := strings.ToLower(arg)
-		if strings.Contains(lower, ".stewardkit.local.toml") || strings.Contains(lower, "config.toml") {
+		if strings.Contains(lower, strings.ToLower(config.ConfigFilename)) ||
+			strings.Contains(lower, strings.ToLower(config.LocalConfigFilename)) ||
+			strings.Contains(lower, "config.toml") {
 			st.configTamperTargets = append(st.configTamperTargets, arg)
 		}
 	}
+}
+
+func extractStewardkitAllowOnceActions(rawArgs []string) []string {
+	var actions []string
+	for i := 0; i < len(rawArgs); i++ {
+		tok := rawArgs[i]
+		if tok == "--" {
+			break
+		}
+		if strings.EqualFold(tok, "--action") {
+			if i+1 < len(rawArgs) {
+				actions = append(actions, strings.TrimSpace(rawArgs[i+1]))
+				i++
+			}
+			continue
+		}
+		if rawName, val, hasEq := strings.Cut(tok, "="); hasEq && strings.EqualFold(rawName, "--action") {
+			actions = append(actions, strings.TrimSpace(val))
+			continue
+		}
+		if stewardkitValueFlags[tok] || (strings.HasPrefix(tok, "--") && stewardkitValueFlags[strings.ToLower(tok)]) {
+			if i+1 < len(rawArgs) {
+				i++
+			}
+		}
+	}
+	return actions
 }
 
 func checkStewardkitAgentAllowOnce(args []string, resolvedRoot string, cfg *config.Config, event string) *GuardDecision {
@@ -5005,12 +5085,27 @@ func checkStewardkitAgentAllowOnce(args []string, resolvedRoot string, cfg *conf
 	if !strings.EqualFold(parsed.positionals[0], "hooks") || !strings.EqualFold(parsed.positionals[1], "allow-once") {
 		return nil
 	}
-	if cfg != nil && cfg.Hygiene.AllowAgentAllowOnce {
-		return nil
-	}
 	mode := config.ModeProject
 	if cfg != nil && cfg.Mode != "" {
 		mode = cfg.Mode
+	}
+	if cfg != nil && cfg.Hygiene.AllowAgentAllowOnce {
+		for _, act := range extractStewardkitAllowOnceActions(args) {
+			norm := strings.ToLower(strings.TrimSpace(act))
+			if sweepreceipt.IsOwnerTerminalOnlyAllowAction(norm) {
+				return denyGuardDecision(
+					mode,
+					event,
+					"agent_allow_once_blocked",
+					fmt.Sprintf(
+						"running 'stewardkit hooks allow-once --action %s' inside an agent tool call is unconditionally forbidden (owner-terminal-only action); run '%s' directly in the owner's terminal",
+						prescreens.RedactSecretsInText(norm),
+						formatAllowOnceCmd(resolvedRoot, norm),
+					),
+				)
+			}
+		}
+		return nil
 	}
 	return denyGuardDecision(
 		mode,
@@ -5303,58 +5398,71 @@ func checkEveryCommitPRReceiptWithAdvisory(
 	if nonGitGlobal || resolvedRoot == "" || cfg == nil {
 		return nil, ""
 	}
-	wf := effectiveWorkflowConfig(cfg)
+	wf := cfg.EffectiveWorkflow()
 	if wf.SweepGate == "off" {
 		return nil, ""
 	}
 	if !strings.EqualFold(strings.TrimSpace(cfg.Git.PushPolicy), "every-commit") {
 		return nil, ""
 	}
-	hasDeliveryPR := false
-	baseRef := ""
+	envBase := ""
+	if opts.Env != nil {
+		envBase = strings.TrimSpace(opts.Env["STEWARDKIT_BASE_REF"])
+	} else {
+		envBase = strings.TrimSpace(os.Getenv("STEWARDKIT_BASE_REF"))
+	}
+	var baseRefs []string
+	seenBases := make(map[string]bool)
 	for _, sc := range shellCmds {
 		if sc.bin == "gh" {
 			if ok, cmdBase := parseEveryCommitPRDeliveryCommand(sc.rawArgs); ok {
-				hasDeliveryPR = true
-				if baseRef == "" && cmdBase != "" {
-					baseRef = cmdBase
+				b := strings.TrimSpace(cmdBase)
+				if b == "" {
+					b = envBase
+				}
+				if !seenBases[b] {
+					seenBases[b] = true
+					baseRefs = append(baseRefs, b)
 				}
 			}
 		}
 	}
-	if !hasDeliveryPR {
+	if len(baseRefs) == 0 {
 		return nil, ""
 	}
-	if baseRef == "" {
-		if opts.Env != nil {
-			baseRef = strings.TrimSpace(opts.Env["STEWARDKIT_BASE_REF"])
-		} else {
-			baseRef = strings.TrimSpace(os.Getenv("STEWARDKIT_BASE_REF"))
-		}
-	}
-	vRes, err := sweepreceipt.VerifyReceipt(ctx, resolvedRoot, sweepreceipt.VerifyOptions{
-		BaseRef:  baseRef,
-		HomeDir:  opts.HomeDir,
-		Config:   cfg,
-		Env:      opts.Env,
-		Platform: opts.Platform,
-	})
-	liveTreeHash := ""
-	if vRes != nil {
-		liveTreeHash = vRes.NonExemptTreeHash
-	}
 	var problems []string
-	if err != nil {
-		problems = append(problems, prescreens.RedactSecretsInText(err.Error()))
-	} else if vRes == nil || !vRes.OK {
-		if vRes != nil && len(vRes.Issues) > 0 {
-			problems = append(problems, strings.Join(prescreens.RedactStringSlice(vRes.Issues), "; "))
-		} else {
-			problems = append(problems, "sweep receipt is missing or unclean")
+	wfChecked := make(map[string]bool)
+	for _, baseRef := range baseRefs {
+		vRes, err := sweepreceipt.VerifyReceipt(ctx, resolvedRoot, sweepreceipt.VerifyOptions{
+			BaseRef:  baseRef,
+			HomeDir:  opts.HomeDir,
+			Config:   cfg,
+			Env:      opts.Env,
+			Platform: opts.Platform,
+		})
+		liveTreeHash := ""
+		if vRes != nil {
+			liveTreeHash = vRes.NonExemptTreeHash
 		}
-	}
-	if wfOK, wfDetail := checkWorkflowDeliveryGate(resolvedRoot, "", liveTreeHash, cfg, opts); !wfOK && wfDetail != "" {
-		problems = append(problems, wfDetail)
+		prefix := ""
+		if len(baseRefs) > 1 && baseRef != "" {
+			prefix = fmt.Sprintf("base %q: ", prescreens.RedactSecretsInText(baseRef))
+		}
+		if err != nil {
+			problems = append(problems, prefix+prescreens.RedactSecretsInText(err.Error()))
+		} else if vRes == nil || !vRes.OK {
+			if vRes != nil && len(vRes.Issues) > 0 {
+				problems = append(problems, prefix+strings.Join(prescreens.RedactStringSlice(vRes.Issues), "; "))
+			} else {
+				problems = append(problems, prefix+"sweep receipt is missing or unclean")
+			}
+		}
+		if !wfChecked[liveTreeHash] {
+			wfChecked[liveTreeHash] = true
+			if wfOK, wfDetail := checkWorkflowDeliveryGate(resolvedRoot, "", liveTreeHash, cfg, opts); !wfOK && wfDetail != "" {
+				problems = append(problems, wfDetail)
+			}
+		}
 	}
 	if len(problems) == 0 {
 		return nil, ""
@@ -5372,18 +5480,6 @@ func checkEveryCommitPRReceiptWithAdvisory(
 			formatAllowOnceCmd(resolvedRoot, sweepreceipt.AllowActionGitMutate),
 		),
 	}}, ""
-}
-
-func checkEveryCommitPRReceipt(
-	ctx context.Context,
-	shellCmds []parsedShellCmd,
-	resolvedRoot string,
-	cfg *config.Config,
-	opts GuardOptions,
-	nonGitGlobal bool,
-) []requiredAllowOnce {
-	reqs, _ := checkEveryCommitPRReceiptWithAdvisory(ctx, shellCmds, resolvedRoot, cfg, opts, nonGitGlobal)
-	return reqs
 }
 
 func isCanonicalCodeFile(rel string) bool {
@@ -5728,11 +5824,7 @@ func resolveEffectiveArchitectHandoff(cfg *config.Config) string {
 	if cfg == nil {
 		return "off"
 	}
-	archHandoff := strings.ToLower(strings.TrimSpace(cfg.Specialists.ArchitectHandoff))
-	if archHandoff == "" {
-		archHandoff = strings.ToLower(strings.TrimSpace(config.ProfileDefaultsFor(cfg.Profile).SpecialistsArchitectHandoff))
-	}
-	return archHandoff
+	return cfg.EffectiveArchitectHandoff()
 }
 
 func isArchitectSpecGateActive(resolvedRoot string, cfg *config.Config, nonGitGlobal bool) (bool, string) {
@@ -6097,7 +6189,7 @@ func checkSubagentExecutionWriteAuthority(
 	if agentType == "" || nonGitGlobal || resolvedRoot == "" || cfg == nil {
 		return nil
 	}
-	if effectiveSubagentAuthorityEnforcement(cfg) != "enforce" {
+	if cfg.EffectiveSubagentAuthorityEnforcement() != "enforce" {
 		return nil
 	}
 

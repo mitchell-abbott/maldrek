@@ -65,7 +65,7 @@ func TestHooksGuardHardeningRegressions(t *testing.T) {
 
 	t.Run("ShellAndGitParserBypasses", func(t *testing.T) {
 		t.Parallel()
-		repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+		repo, home, env := initTestGitRepo(t, minimalProjectTOML+"\n[stewardkit.workflow]\nsweep_gate = \"off\"\n")
 		// Configure explicit blocked_staged_globs including directory-scoped secrets/*.env.
 		cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
 		if err != nil {
@@ -3424,7 +3424,7 @@ protected_files = ["docs/intent.md", ".github/workflows/stewardkit-ci.yml"]
 
 	t.Run("Pre130CRound1ScopedEnvCwdFingerprintAndPathBudget", func(t *testing.T) {
 		t.Parallel()
-		repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+		repo, home, env := initTestGitRepo(t, minimalProjectTOML+"\n[stewardkit.workflow]\nsweep_gate = \"off\"\n")
 		subA := filepath.Join(repo, "subA")
 		subB := filepath.Join(repo, "subB")
 		if err := os.MkdirAll(subA, 0o755); err != nil {
@@ -4935,7 +4935,7 @@ func TestGuardSubagentSpawnBindingAndCitation(t *testing.T) {
 		h := filepath.Join(base, "home")
 		e := testEnv(h)
 		cacheTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
-			"\n[stewardkit.specialists]\nstorage = \"cache\"\ntailor_missing = \"auto\"\narchitect_handoff = \"off\"\n"
+			"\n[stewardkit.specialists]\nstorage = \"cache\"\ntailor_missing = \"auto\"\narchitect_handoff = \"off\"\n[stewardkit.workflow]\nstate_machine = \"off\"\n"
 		writeTestFile(t, filepath.Join(r, ".stewardkit.toml"), cacheTOML, 0o644)
 		runTestGit(t, r, "init", "-b", "main")
 		runTestGit(t, r, "config", "user.name", "Test")
@@ -5083,7 +5083,7 @@ func TestGuardSubagentSpawnBindingAndCitation(t *testing.T) {
 
 		// 4c. Positive: uncreated self-repair target under storage="repo".
 		repoSelf := filepath.Join(base, "repo-self")
-		writeTestFile(t, filepath.Join(repoSelf, ".stewardkit.toml"), strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)+"\n[stewardkit.specialists]\nstorage = \"repo\"\ntailor_missing = \"auto\"\narchitect_handoff = \"off\"\n", 0o644)
+		writeTestFile(t, filepath.Join(repoSelf, ".stewardkit.toml"), strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)+"\n[stewardkit.specialists]\nstorage = \"repo\"\ntailor_missing = \"auto\"\narchitect_handoff = \"off\"\n[stewardkit.workflow]\nstate_machine = \"off\"\n", 0o644)
 		runTestGit(t, repoSelf, "init", "-b", "main")
 		runTestGit(t, repoSelf, "config", "user.name", "Test")
 		runTestGit(t, repoSelf, "config", "user.email", "test@example.com")
@@ -5105,7 +5105,7 @@ func TestGuardSubagentSpawnBindingAndCitation(t *testing.T) {
 		h := filepath.Join(base, "home")
 		e := testEnv(h)
 		cacheTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
-			"\n[stewardkit.specialists]\nstorage = \"cache\"\ntailor_missing = \"auto\"\narchitect_handoff = \"off\"\n"
+			"\n[stewardkit.specialists]\nstorage = \"cache\"\ntailor_missing = \"auto\"\narchitect_handoff = \"off\"\n[stewardkit.workflow]\nstate_machine = \"off\"\n"
 		writeTestFile(t, filepath.Join(r, ".stewardkit.toml"), cacheTOML, 0o644)
 		runTestGit(t, r, "init", "-b", "main")
 		runTestGit(t, r, "config", "user.name", "Test")
@@ -5244,7 +5244,7 @@ func TestGuardSubagentSpawnBindingAndCitation(t *testing.T) {
 		spacedRepo := filepath.Join(base, "My Workspace", "repo")
 		spacedHome := filepath.Join(base, "spaced-home")
 		spacedEnv := testEnv(spacedHome)
-		writeTestFile(t, filepath.Join(spacedRepo, ".stewardkit.toml"), strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)+"\n[stewardkit.specialists]\nstorage = \"repo\"\ntailor_missing = \"auto\"\narchitect_handoff = \"off\"\n", 0o644)
+		writeTestFile(t, filepath.Join(spacedRepo, ".stewardkit.toml"), strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)+"\n[stewardkit.specialists]\nstorage = \"repo\"\ntailor_missing = \"auto\"\narchitect_handoff = \"off\"\n[stewardkit.workflow]\nstate_machine = \"off\"\n", 0o644)
 		runTestGit(t, spacedRepo, "init", "-b", "main")
 		runTestGit(t, spacedRepo, "config", "user.name", "Test")
 		runTestGit(t, spacedRepo, "config", "user.email", "test@example.com")
@@ -8827,7 +8827,7 @@ code-review = "custom-review-lite"
 
 	// 5. Specialist Author bootstrap (before specialist-author/SKILL.md exists on disk) enforces floor (standard/high).
 	//    Spawning with lightweight `haiku` is denied with model_below_floor; spawning with `sonnet` is allowed!
-	repoStorageTOML := strictTOML + "\n[stewardkit.specialists]\ntailor_missing = \"auto\"\nstorage = \"repo\"\n"
+	repoStorageTOML := strictTOML + "\n[stewardkit.specialists]\ntailor_missing = \"auto\"\nstorage = \"repo\"\n[stewardkit.workflow]\nstate_machine = \"off\"\n"
 	writeTestFile(t, filepath.Join(repo, ".stewardkit.toml"), repoStorageTOML, 0o644)
 	validAuthorPrompt := "Act as Specialist Author: run stewardkit skills tailor-brief --domain backend --storage repo and validate .stewardkit/specialists/backend/SKILL.md with stewardkit skills validate."
 	decAuthorDeny, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
@@ -15002,6 +15002,7 @@ architect_handoff = "auto"
 		// Case 10: Saved branch spec unlocks non-enforced standard coding spawns cleanly.
 		t.Run("10_saved_branch_spec_unlocks_standard", func(t *testing.T) {
 			r, h, e, gOpts := makeStdRepo(t, "auto")
+			writeTestFile(t, filepath.Join(r, ".stewardkit.toml"), minimalProjectTOML+"\n[stewardkit.specialists]\narchitect_handoff = \"auto\"\n[stewardkit.workflow]\nstate_machine = \"off\"\n", 0o644)
 			cfg, err := config.Load(ctx, r, config.LoadOptions{HomeDir: h, Env: e})
 			if err != nil {
 				t.Fatalf("config.Load: %v", err)
@@ -15298,4 +15299,49 @@ architect_handoff = "auto"
 			}
 		})
 	})
+}
+
+func TestSliceR2B_ObservedSpawnsAllDomainsAndChainedEveryCommitPR(t *testing.T) {
+	ctx := context.Background()
+	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	nowFn := func() time.Time { return time.Date(2026, 12, 26, 22, 45, 0, 0, time.UTC) }
+	opts := GuardOptions{HomeDir: home, Config: cfg, Env: env, Now: nowFn}
+
+	// K1: recordObservedSubagentSpawns records auditor and stack/in_loop domains (not just sweepReviewSpawnDomains).
+	recordObservedSubagentSpawns(ctx, repo, cfg, opts, []resolvedWorkerModelTelemetry{
+		{domain: "auditor", model: "opus-high", resolvedTier: config.ModelTierFlagship, resolvedEffort: config.EffortHigh, modelCapable: true},
+		{domain: "backend", model: "sonnet-high", resolvedTier: config.ModelTierStandard, resolvedEffort: config.EffortHigh, modelCapable: true},
+		{domain: "", model: "ignored"},
+	})
+	entries, err := sweepreceipt.LoadObservedSpawns(repo, cfg.Mode, config.ResolveOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatalf("LoadObservedSpawns: %v", err)
+	}
+	if len(entries) != 2 || entries[0].Domain != "auditor" || entries[1].Domain != "backend" {
+		t.Fatalf("LoadObservedSpawns = %+v, want [auditor, backend]", entries)
+	}
+
+	// K5: chained gh pr create with distinct --base values verifies EVERY baseRef.
+	runTestGit(t, repo, "checkout", "-b", "feat/pr-bases")
+	writeTestFile(t, filepath.Join(repo, "changed.go"), "package changed\n", 0o644)
+	runTestGit(t, repo, "add", "changed.go")
+	runTestGit(t, repo, "commit", "-m", "feat: add changed.go")
+	cfgEvery := *cfg
+	cfgEvery.Git.PushPolicy = "every-commit"
+	cfgEvery.Workflow.SweepGate = "enforce"
+	prCmds := []parsedShellCmd{
+		{bin: "gh", rawArgs: []string{"pr", "create", "--base", "main"}},
+		{bin: "gh", rawArgs: []string{"pr", "create", "--base", "release/next"}},
+	}
+	reqs, _ := checkEveryCommitPRReceiptWithAdvisory(ctx, prCmds, repo, &cfgEvery, GuardOptions{HomeDir: home, Config: &cfgEvery, Env: env}, false)
+	if len(reqs) != 1 || reqs[0].rule != "sweep_receipt_unverified" {
+		t.Fatalf("chained gh pr create = %+v, want sweep_receipt_unverified", reqs)
+	}
+	if !strings.Contains(reqs[0].reason, `base "main"`) || !strings.Contains(reqs[0].reason, `base "release/next"`) {
+		t.Fatalf("chained gh pr create did not verify both bases: %q", reqs[0].reason)
+	}
 }

@@ -531,6 +531,198 @@ func ProfileDefaultsFor(profile string) ProfilePreset {
 	return ProfileDefaults["standard"]
 }
 
+func effectiveNormalizedProfile(c *Config) string {
+	if c == nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(c.Profile))
+}
+
+func effectiveNormalizedField(explicit, profileFallback, nilFallback string, c *Config) string {
+	if c == nil {
+		return nilFallback
+	}
+	if v := strings.ToLower(strings.TrimSpace(explicit)); v != "" {
+		return v
+	}
+	return strings.ToLower(strings.TrimSpace(profileFallback))
+}
+
+// EffectiveWorkflow returns a normalized WorkflowConfig falling back to
+// ProfileDefaultsFor(profile) for blank fields (and "standard" when c is nil).
+func (c *Config) EffectiveWorkflow() WorkflowConfig {
+	if c == nil {
+		return DefaultWorkflowConfig()
+	}
+	def := DefaultWorkflowConfigForProfile(effectiveNormalizedProfile(c))
+	w := c.Workflow
+	pick := func(raw, fallback string) string {
+		if v := strings.ToLower(strings.TrimSpace(raw)); v != "" {
+			return v
+		}
+		return fallback
+	}
+	w.StateMachine = pick(w.StateMachine, def.StateMachine)
+	w.PlanConfirmation = pick(w.PlanConfirmation, def.PlanConfirmation)
+	w.SweepGate = pick(w.SweepGate, def.SweepGate)
+	w.FixVerifyMode = pick(w.FixVerifyMode, def.FixVerifyMode)
+	w.SiblingsCheckedMode = pick(w.SiblingsCheckedMode, def.SiblingsCheckedMode)
+	w.FindingsHygieneMode = pick(w.FindingsHygieneMode, def.FindingsHygieneMode)
+	w.NonConvergenceMode = pick(w.NonConvergenceMode, def.NonConvergenceMode)
+	w.TriageArchitectTrigger = pick(w.TriageArchitectTrigger, def.TriageArchitectTrigger)
+	return w
+}
+
+// EffectiveFindingsHygieneMode returns the normalized workflow.findings_hygiene_mode,
+// falling back to "enforce" when c or c.Profile is blank.
+func (c *Config) EffectiveFindingsHygieneMode() string {
+	if c == nil {
+		return "enforce"
+	}
+	if v := strings.ToLower(strings.TrimSpace(c.Workflow.FindingsHygieneMode)); v != "" {
+		return v
+	}
+	p := effectiveNormalizedProfile(c)
+	if p == "" {
+		return "enforce"
+	}
+	return ProfileDefaultsFor(p).WorkflowFindingsHygieneMode
+}
+
+// EffectiveNonConvergenceMode returns the normalized workflow.non_convergence_mode,
+// falling back to "enforce" when c or c.Profile is blank.
+func (c *Config) EffectiveNonConvergenceMode() string {
+	if c == nil {
+		return "enforce"
+	}
+	if v := strings.ToLower(strings.TrimSpace(c.Workflow.NonConvergenceMode)); v != "" {
+		return v
+	}
+	p := effectiveNormalizedProfile(c)
+	if p == "" {
+		return "enforce"
+	}
+	return ProfileDefaultsFor(p).WorkflowNonConvergenceMode
+}
+
+// EffectiveArchitectHandoff returns the normalized specialists.architect_handoff,
+// falling back to DefaultSpecialistsArchitectHandoff when c is nil.
+func (c *Config) EffectiveArchitectHandoff() string {
+	if c == nil {
+		return DefaultSpecialistsArchitectHandoff
+	}
+	return effectiveNormalizedField(
+		c.Specialists.ArchitectHandoff,
+		ProfileDefaultsFor(effectiveNormalizedProfile(c)).SpecialistsArchitectHandoff,
+		DefaultSpecialistsArchitectHandoff,
+		c,
+	)
+}
+
+// EffectiveRequireExplicitModel returns the normalized specialists.require_explicit_model,
+// falling back to "always" when c is nil.
+func (c *Config) EffectiveRequireExplicitModel() string {
+	if c == nil {
+		return "always"
+	}
+	return effectiveNormalizedField(
+		c.Specialists.RequireExplicitModel,
+		ProfileDefaultsFor(effectiveNormalizedProfile(c)).SpecialistsRequireExplicitModel,
+		"always",
+		c,
+	)
+}
+
+// EffectiveModelFloorEnforcement returns the normalized specialists.model_floor_enforcement,
+// returning "off" when specialists.model_routing is "inherit" and "enforce" when c or c.Profile is blank.
+func (c *Config) EffectiveModelFloorEnforcement() string {
+	if c == nil {
+		return "enforce"
+	}
+	if strings.EqualFold(strings.TrimSpace(c.Specialists.ModelRouting), "inherit") {
+		return "off"
+	}
+	if v := strings.ToLower(strings.TrimSpace(c.Specialists.ModelFloorEnforcement)); v != "" {
+		return v
+	}
+	p := effectiveNormalizedProfile(c)
+	if p == "" {
+		return "enforce"
+	}
+	return ProfileDefaultsFor(p).SpecialistsModelFloorEnforcement
+}
+
+// EffectiveCoordinatorAckPause returns the normalized specialists.coordinator_ack_pause,
+// falling back to the "standard" profile default when c is nil.
+func (c *Config) EffectiveCoordinatorAckPause() string {
+	if c == nil {
+		return ProfileDefaultsFor("standard").SpecialistsCoordinatorAckPause
+	}
+	return effectiveNormalizedField(
+		c.Specialists.CoordinatorAckPause,
+		ProfileDefaultsFor(effectiveNormalizedProfile(c)).SpecialistsCoordinatorAckPause,
+		ProfileDefaultsFor("standard").SpecialistsCoordinatorAckPause,
+		c,
+	)
+}
+
+// EffectiveSubagentAuthorityEnforcement returns the normalized specialists.subagent_authority_enforcement,
+// falling back to the "standard" profile default when c is nil.
+func (c *Config) EffectiveSubagentAuthorityEnforcement() string {
+	if c == nil {
+		return ProfileDefaultsFor("standard").SpecialistsSubagentAuthorityEnforcement
+	}
+	return effectiveNormalizedField(
+		c.Specialists.SubagentAuthorityEnforcement,
+		ProfileDefaultsFor(effectiveNormalizedProfile(c)).SpecialistsSubagentAuthorityEnforcement,
+		ProfileDefaultsFor("standard").SpecialistsSubagentAuthorityEnforcement,
+		c,
+	)
+}
+
+// EffectiveSiblingsCheckedMode returns the normalized workflow.siblings_checked_mode,
+// falling back to "enforce" when c is nil.
+func (c *Config) EffectiveSiblingsCheckedMode() string {
+	if c == nil {
+		return "enforce"
+	}
+	return effectiveNormalizedField(
+		c.Workflow.SiblingsCheckedMode,
+		ProfileDefaultsFor(effectiveNormalizedProfile(c)).WorkflowSiblingsCheckedMode,
+		"enforce",
+		c,
+	)
+}
+
+// EffectiveArchitectProvenance returns the normalized specialists.architect_provenance,
+// falling back to "enforce" when c is nil.
+func (c *Config) EffectiveArchitectProvenance() string {
+	if c == nil {
+		return "enforce"
+	}
+	return effectiveNormalizedField(
+		c.Specialists.ArchitectProvenance,
+		ProfileDefaultsFor(effectiveNormalizedProfile(c)).SpecialistsArchitectProvenance,
+		"enforce",
+		c,
+	)
+}
+
+func validateEnumField(val *string, field, defaultVal string, valid []string) error {
+	if *val == "" && defaultVal != "" {
+		*val = defaultVal
+	}
+	if !slices.Contains(valid, *val) {
+		return newConfigError(
+			"%s must be one of %s (got %q)",
+			field,
+			strings.Join(valid, ", "),
+			prescreens.RedactSecretsInText(*val),
+		)
+	}
+	return nil
+}
+
 // ConfigError represents a configuration loading, validation, or serialization failure.
 type ConfigError struct {
 	Msg string
@@ -589,26 +781,12 @@ func (g *GitConfig) Validate() error {
 	}
 	g.DefaultBranch = branch
 
-	if !slices.Contains(ValidDeliveryModes, g.DeliveryMode) {
-		return newConfigError(
-			"git.delivery_mode must be one of %s (got %q)",
-			strings.Join(ValidDeliveryModes, ", "),
-			prescreens.RedactSecretsInText(g.DeliveryMode),
-		)
-	}
-	if !slices.Contains(ValidMergeStrategies, g.MergeStrategy) {
-		return newConfigError(
-			"git.merge_strategy must be one of %s (got %q)",
-			strings.Join(ValidMergeStrategies, ", "),
-			prescreens.RedactSecretsInText(g.MergeStrategy),
-		)
-	}
-	if !slices.Contains(ValidPushPolicies, g.PushPolicy) {
-		return newConfigError(
-			"git.push_policy must be one of %s (got %q)",
-			strings.Join(ValidPushPolicies, ", "),
-			prescreens.RedactSecretsInText(g.PushPolicy),
-		)
+	if err := firstError(
+		validateEnumField(&g.DeliveryMode, "git.delivery_mode", "", ValidDeliveryModes),
+		validateEnumField(&g.MergeStrategy, "git.merge_strategy", "", ValidMergeStrategies),
+		validateEnumField(&g.PushPolicy, "git.push_policy", "", ValidPushPolicies),
+	); err != nil {
+		return err
 	}
 
 	cleaned, err := validateStringSlice(g.BlockedStagedGlobs, "git.blocked_staged_globs", true, false, false, false)
@@ -797,18 +975,11 @@ func (b BarConfig) EffectivePerformanceAuditEnabled() bool {
 }
 
 func validateAuditModeField(raw, fieldName string) (string, error) {
-	if raw == "" {
-		return DefaultAuditMode, nil
+	val := raw
+	if err := validateEnumField(&val, fieldName, DefaultAuditMode, ValidAuditModes); err != nil {
+		return "", err
 	}
-	if !slices.Contains(ValidAuditModes, raw) {
-		return "", newConfigError(
-			"%s must be one of %s (got %q)",
-			fieldName,
-			strings.Join(ValidAuditModes, ", "),
-			prescreens.RedactSecretsInText(raw),
-		)
-	}
-	return raw, nil
+	return val, nil
 }
 
 func validateAuditPathGlobs(values []string, fieldName string) ([]string, error) {
@@ -1067,12 +1238,8 @@ func (d *DocsConfig) Validate() error {
 		return err
 	}
 	d.Timezone = tz
-	if !slices.Contains(ValidClockFormats, d.ClockFormat) {
-		return newConfigError(
-			"docs.clock_format must be one of %s (got %q)",
-			strings.Join(ValidClockFormats, ", "),
-			prescreens.RedactSecretsInText(d.ClockFormat),
-		)
+	if err := validateEnumField(&d.ClockFormat, "docs.clock_format", "", ValidClockFormats); err != nil {
+		return err
 	}
 	return nil
 }
@@ -1173,30 +1340,16 @@ func (w WorkflowConfig) RedactedCopy() WorkflowConfig {
 
 // Validate normalizes and validates WorkflowConfig in place.
 func (w *WorkflowConfig) Validate() error {
-	checkEnum := func(val *string, field, defaultVal string, valid []string) error {
-		if *val == "" {
-			*val = defaultVal
-		}
-		if !slices.Contains(valid, *val) {
-			return newConfigError(
-				"%s must be one of %s (got %q)",
-				field,
-				strings.Join(valid, ", "),
-				prescreens.RedactSecretsInText(*val),
-			)
-		}
-		return nil
-	}
 	def := DefaultWorkflowConfig()
 	return firstError(
-		checkEnum(&w.StateMachine, "workflow.state_machine", def.StateMachine, ValidWorkflowEnforcementModes),
-		checkEnum(&w.PlanConfirmation, "workflow.plan_confirmation", def.PlanConfirmation, ValidPlanConfirmationModes),
-		checkEnum(&w.SweepGate, "workflow.sweep_gate", def.SweepGate, ValidWorkflowEnforcementModes),
-		checkEnum(&w.FixVerifyMode, "workflow.fix_verify_mode", def.FixVerifyMode, ValidWorkflowEnforcementModes),
-		checkEnum(&w.SiblingsCheckedMode, "workflow.siblings_checked_mode", def.SiblingsCheckedMode, ValidWorkflowEnforcementModes),
-		checkEnum(&w.FindingsHygieneMode, "workflow.findings_hygiene_mode", def.FindingsHygieneMode, ValidWorkflowEnforcementModes),
-		checkEnum(&w.NonConvergenceMode, "workflow.non_convergence_mode", def.NonConvergenceMode, ValidWorkflowEnforcementModes),
-		checkEnum(&w.TriageArchitectTrigger, "workflow.triage_architect_trigger", def.TriageArchitectTrigger, ValidTriageArchitectTriggerModes),
+		validateEnumField(&w.StateMachine, "workflow.state_machine", def.StateMachine, ValidWorkflowEnforcementModes),
+		validateEnumField(&w.PlanConfirmation, "workflow.plan_confirmation", def.PlanConfirmation, ValidPlanConfirmationModes),
+		validateEnumField(&w.SweepGate, "workflow.sweep_gate", def.SweepGate, ValidWorkflowEnforcementModes),
+		validateEnumField(&w.FixVerifyMode, "workflow.fix_verify_mode", def.FixVerifyMode, ValidWorkflowEnforcementModes),
+		validateEnumField(&w.SiblingsCheckedMode, "workflow.siblings_checked_mode", def.SiblingsCheckedMode, ValidWorkflowEnforcementModes),
+		validateEnumField(&w.FindingsHygieneMode, "workflow.findings_hygiene_mode", def.FindingsHygieneMode, ValidWorkflowEnforcementModes),
+		validateEnumField(&w.NonConvergenceMode, "workflow.non_convergence_mode", def.NonConvergenceMode, ValidWorkflowEnforcementModes),
+		validateEnumField(&w.TriageArchitectTrigger, "workflow.triage_architect_trigger", def.TriageArchitectTrigger, ValidTriageArchitectTriggerModes),
 	)
 }
 
@@ -1296,19 +1449,11 @@ func (s SpecialistsConfig) Equal(other SpecialistsConfig) bool {
 
 // Validate normalizes and validates SpecialistsConfig in place.
 func (s *SpecialistsConfig) Validate() error {
-	if !slices.Contains(ValidSpecialistsTailorMissing, s.TailorMissing) {
-		return newConfigError(
-			"specialists.tailor_missing must be one of %s (got %q)",
-			strings.Join(ValidSpecialistsTailorMissing, ", "),
-			prescreens.RedactSecretsInText(s.TailorMissing),
-		)
-	}
-	if !slices.Contains(ValidSpecialistsStorages, s.Storage) {
-		return newConfigError(
-			"specialists.storage must be one of %s (got %q)",
-			strings.Join(ValidSpecialistsStorages, ", "),
-			prescreens.RedactSecretsInText(s.Storage),
-		)
+	if err := firstError(
+		validateEnumField(&s.TailorMissing, "specialists.tailor_missing", "", ValidSpecialistsTailorMissing),
+		validateEnumField(&s.Storage, "specialists.storage", "", ValidSpecialistsStorages),
+	); err != nil {
+		return err
 	}
 	cleanedDir, err := validateSpecialistsRepoDir(s.RepoDir)
 	if err != nil {
@@ -1325,57 +1470,16 @@ func (s *SpecialistsConfig) Validate() error {
 	if s.InstalledStaleDays < 0 {
 		return newConfigError("specialists.installed_stale_days must be >= 0 (got %d)", s.InstalledStaleDays)
 	}
-	if s.ModelRouting == "" {
-		s.ModelRouting = DefaultSpecialistsModelRouting
-	}
-	if !slices.Contains(ValidModelRoutingModes, s.ModelRouting) {
-		return newConfigError(
-			"specialists.model_routing must be one of %s (got %q)",
-			strings.Join(ValidModelRoutingModes, ", "),
-			prescreens.RedactSecretsInText(s.ModelRouting),
-		)
-	}
-	if s.CoordinatorModelRouting == "" {
-		s.CoordinatorModelRouting = DefaultSpecialistsCoordinatorModelRouting
-	}
-	if !slices.Contains(ValidCoordinatorModelRoutingModes, s.CoordinatorModelRouting) {
-		return newConfigError(
-			"specialists.coordinator_model_routing must be one of %s (got %q)",
-			strings.Join(ValidCoordinatorModelRoutingModes, ", "),
-			prescreens.RedactSecretsInText(s.CoordinatorModelRouting),
-		)
-	}
-	if s.ArchitectHandoff == "" {
-		s.ArchitectHandoff = DefaultSpecialistsArchitectHandoff
-	}
-	if !slices.Contains(ValidArchitectHandoffModes, s.ArchitectHandoff) {
-		return newConfigError(
-			"specialists.architect_handoff must be one of %s (got %q)",
-			strings.Join(ValidArchitectHandoffModes, ", "),
-			prescreens.RedactSecretsInText(s.ArchitectHandoff),
-		)
-	}
 	def := DefaultSpecialistsConfig()
-	checkEnum := func(val *string, field, defaultVal string, valid []string) error {
-		if *val == "" {
-			*val = defaultVal
-		}
-		if !slices.Contains(valid, *val) {
-			return newConfigError(
-				"%s must be one of %s (got %q)",
-				field,
-				strings.Join(valid, ", "),
-				prescreens.RedactSecretsInText(*val),
-			)
-		}
-		return nil
-	}
 	if err := firstError(
-		checkEnum(&s.RequireExplicitModel, "specialists.require_explicit_model", def.RequireExplicitModel, ValidRequireExplicitModelModes),
-		checkEnum(&s.ModelFloorEnforcement, "specialists.model_floor_enforcement", def.ModelFloorEnforcement, ValidWorkflowEnforcementModes),
-		checkEnum(&s.ArchitectProvenance, "specialists.architect_provenance", def.ArchitectProvenance, ValidWorkflowEnforcementModes),
-		checkEnum(&s.CoordinatorAckPause, "specialists.coordinator_ack_pause", def.CoordinatorAckPause, ValidCoordinatorAckPauseModes),
-		checkEnum(&s.SubagentAuthorityEnforcement, "specialists.subagent_authority_enforcement", def.SubagentAuthorityEnforcement, ValidWorkflowEnforcementModes),
+		validateEnumField(&s.ModelRouting, "specialists.model_routing", DefaultSpecialistsModelRouting, ValidModelRoutingModes),
+		validateEnumField(&s.CoordinatorModelRouting, "specialists.coordinator_model_routing", DefaultSpecialistsCoordinatorModelRouting, ValidCoordinatorModelRoutingModes),
+		validateEnumField(&s.ArchitectHandoff, "specialists.architect_handoff", DefaultSpecialistsArchitectHandoff, ValidArchitectHandoffModes),
+		validateEnumField(&s.RequireExplicitModel, "specialists.require_explicit_model", def.RequireExplicitModel, ValidRequireExplicitModelModes),
+		validateEnumField(&s.ModelFloorEnforcement, "specialists.model_floor_enforcement", def.ModelFloorEnforcement, ValidWorkflowEnforcementModes),
+		validateEnumField(&s.ArchitectProvenance, "specialists.architect_provenance", def.ArchitectProvenance, ValidWorkflowEnforcementModes),
+		validateEnumField(&s.CoordinatorAckPause, "specialists.coordinator_ack_pause", def.CoordinatorAckPause, ValidCoordinatorAckPauseModes),
+		validateEnumField(&s.SubagentAuthorityEnforcement, "specialists.subagent_authority_enforcement", def.SubagentAuthorityEnforcement, ValidWorkflowEnforcementModes),
 	); err != nil {
 		return err
 	}
@@ -1574,12 +1678,8 @@ func DefaultProjectlessConfig() ProjectlessConfig {
 
 // Validate normalizes and validates ProjectlessConfig in place.
 func (p *ProjectlessConfig) Validate() error {
-	if !slices.Contains(ValidStateModes, p.StateMode) {
-		return newConfigError(
-			"projectless.state_mode must be one of %s (got %q)",
-			strings.Join(ValidStateModes, ", "),
-			prescreens.RedactSecretsInText(p.StateMode),
-		)
+	if err := validateEnumField(&p.StateMode, "projectless.state_mode", "", ValidStateModes); err != nil {
+		return err
 	}
 	cleaned := make([]string, 0, len(p.ExcludePaths))
 	seen := make(map[string]bool, len(p.ExcludePaths))
@@ -1979,12 +2079,8 @@ func (c *Config) Validate() error {
 	if _, err := validateProfileValue(c.Profile); err != nil {
 		return err
 	}
-	if !slices.Contains(ValidOrchestrationModes, c.OrchestrationMode) {
-		return newConfigError(
-			"orchestration_mode must be one of %s (got %q)",
-			strings.Join(ValidOrchestrationModes, ", "),
-			prescreens.RedactSecretsInText(c.OrchestrationMode),
-		)
+	if err := validateEnumField(&c.OrchestrationMode, "orchestration_mode", "", ValidOrchestrationModes); err != nil {
+		return err
 	}
 	harnesses, err := normalizeHarnessesSlice(c.Harnesses)
 	if err != nil {
@@ -1992,12 +2088,8 @@ func (c *Config) Validate() error {
 	}
 	c.Harnesses = harnesses
 
-	if !slices.Contains(ValidAntigravityFiles, c.AntigravityFile) {
-		return newConfigError(
-			"antigravity_file must be one of %s (got %q)",
-			strings.Join(ValidAntigravityFiles, ", "),
-			prescreens.RedactSecretsInText(c.AntigravityFile),
-		)
+	if err := validateEnumField(&c.AntigravityFile, "antigravity_file", "", ValidAntigravityFiles); err != nil {
+		return err
 	}
 	if c.CopilotApplyTo, err = validateNonEmptyStr(c.CopilotApplyTo, "copilot_apply_to"); err != nil {
 		return err
@@ -2040,8 +2132,8 @@ func (c *Config) Validate() error {
 	if c.ConfigWarnings, err = validateStringSlice(c.ConfigWarnings, "config_warnings", true, false, false, true); err != nil {
 		return err
 	}
-	if !slices.Contains(ValidModes, c.Mode) {
-		return newConfigError("mode must be one of %s (got %q)", strings.Join(ValidModes, ", "), prescreens.RedactSecretsInText(c.Mode))
+	if err := validateEnumField(&c.Mode, "mode", "", ValidModes); err != nil {
+		return err
 	}
 	if err := c.Projectless.Validate(); err != nil {
 		return err
@@ -2405,10 +2497,11 @@ func IsLegacyDefaultHarnesses(raw any) bool {
 }
 
 func validateProfileValue(profile string) (string, error) {
-	if !slices.Contains(ValidProfiles, profile) {
-		return "", newConfigError("profile must be one of %s (got %q)", strings.Join(ValidProfiles, ", "), prescreens.RedactSecretsInText(profile))
+	val := profile
+	if err := validateEnumField(&val, "profile", "", ValidProfiles); err != nil {
+		return "", err
 	}
-	return profile, nil
+	return val, nil
 }
 
 func validateTimezoneValue(tz string) (string, error) {

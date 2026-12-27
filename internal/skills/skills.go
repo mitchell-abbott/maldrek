@@ -338,6 +338,7 @@ type DiffSkillRouting struct {
 	TailorRequiredDomains        []TailorRequiredDomain
 	CoordinatorRecommendation    *CoordinatorRecommendation
 	CoordinatorModelRouting      string `json:"coordinator_model_routing,omitempty"`
+	CoordinatorAckPause          string `json:"coordinator_ack_pause,omitempty"`
 	TierMap                      map[string]config.HarnessTierMap
 }
 
@@ -452,6 +453,7 @@ type DiffSkillRoutingJSON struct {
 	TailorRequiredDomains        []TailorRequiredDomain           `json:"tailor_required_domains"`
 	CoordinatorRecommendation    *CoordinatorRecommendation       `json:"coordinator_recommendation,omitempty"`
 	CoordinatorModelRouting      string                           `json:"coordinator_model_routing,omitempty"`
+	CoordinatorAckPause          string                           `json:"coordinator_ack_pause,omitempty"`
 	TierMap                      map[string]config.HarnessTierMap `json:"tier_map,omitempty"`
 }
 
@@ -484,6 +486,7 @@ func (r DiffSkillRoutingJSON) RedactedCopy() DiffSkillRoutingJSON {
 		TailorRequiredDomains:        tailorReq,
 		CoordinatorRecommendation:    coord,
 		CoordinatorModelRouting:      prescreens.RedactSecretsInText(r.CoordinatorModelRouting),
+		CoordinatorAckPause:          prescreens.RedactSecretsInText(r.CoordinatorAckPause),
 		TierMap:                      config.RedactedTierMap(r.TierMap),
 	}
 }
@@ -587,6 +590,7 @@ type DiffMatchJSONPayload struct {
 	TailorRequiredDomains        []TailorRequiredDomain           `json:"tailor_required_domains"`
 	CoordinatorRecommendation    *CoordinatorRecommendation       `json:"coordinator_recommendation,omitempty"`
 	CoordinatorModelRouting      string                           `json:"coordinator_model_routing,omitempty"`
+	CoordinatorAckPause          string                           `json:"coordinator_ack_pause,omitempty"`
 	TierMap                      map[string]config.HarnessTierMap `json:"tier_map,omitempty"`
 }
 
@@ -628,6 +632,7 @@ func (p DiffMatchJSONPayload) MarshalJSON() ([]byte, error) {
 		TailorRequiredDomains:        tailorReq,
 		CoordinatorRecommendation:    coord,
 		CoordinatorModelRouting:      prescreens.RedactSecretsInText(p.CoordinatorModelRouting),
+		CoordinatorAckPause:          prescreens.RedactSecretsInText(p.CoordinatorAckPause),
 		TierMap:                      config.RedactedTierMap(p.TierMap),
 	})
 }
@@ -810,6 +815,7 @@ func (r DiffSkillRouting) ToRoutingJSON() DiffSkillRoutingJSON {
 		TailorRequiredDomains:        cloneTailorRequiredDomains(r.TailorRequiredDomains),
 		CoordinatorRecommendation:    coord,
 		CoordinatorModelRouting:      redactRoutingText(r.CoordinatorModelRouting),
+		CoordinatorAckPause:          redactRoutingText(r.CoordinatorAckPause),
 		TierMap:                      config.RedactedTierMap(r.TierMap),
 	}
 }
@@ -869,6 +875,7 @@ func ToDiffMatchJSONPayload(
 		TailorRequiredDomains:        rj.TailorRequiredDomains,
 		CoordinatorRecommendation:    rj.CoordinatorRecommendation,
 		CoordinatorModelRouting:      rj.CoordinatorModelRouting,
+		CoordinatorAckPause:          rj.CoordinatorAckPause,
 		TierMap:                      rj.TierMap,
 	}
 }

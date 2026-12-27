@@ -4913,3 +4913,160 @@ func TestOD1CrossLayerBarAuditConflictAndLocalOverridePrecedence(t *testing.T) {
 		t.Errorf("workflow.fix_verify_mode = %q (%q), want (off, user)", res.Config.Workflow.FixVerifyMode, res.Sources["workflow.fix_verify_mode"])
 	}
 }
+
+func TestConfigEffectiveHelpersAndValidateEnumField(t *testing.T) {
+	t.Parallel()
+
+	// 1. Nil receiver preserves exact fail-safe defaults across all 10 methods.
+	var nilCfg *config.Config
+	if got := nilCfg.EffectiveWorkflow(); got != config.DefaultWorkflowConfig() {
+		t.Errorf("nil.EffectiveWorkflow() = %+v, want %+v", got, config.DefaultWorkflowConfig())
+	}
+	if got := nilCfg.EffectiveFindingsHygieneMode(); got != "enforce" {
+		t.Errorf("nil.EffectiveFindingsHygieneMode() = %q, want enforce", got)
+	}
+	if got := nilCfg.EffectiveNonConvergenceMode(); got != "enforce" {
+		t.Errorf("nil.EffectiveNonConvergenceMode() = %q, want enforce", got)
+	}
+	if got := nilCfg.EffectiveArchitectHandoff(); got != config.DefaultSpecialistsArchitectHandoff {
+		t.Errorf("nil.EffectiveArchitectHandoff() = %q, want %q", got, config.DefaultSpecialistsArchitectHandoff)
+	}
+	if got := nilCfg.EffectiveRequireExplicitModel(); got != "always" {
+		t.Errorf("nil.EffectiveRequireExplicitModel() = %q, want always", got)
+	}
+	if got := nilCfg.EffectiveModelFloorEnforcement(); got != "enforce" {
+		t.Errorf("nil.EffectiveModelFloorEnforcement() = %q, want enforce", got)
+	}
+	if got := nilCfg.EffectiveCoordinatorAckPause(); got != config.ProfileDefaultsFor("standard").SpecialistsCoordinatorAckPause {
+		t.Errorf("nil.EffectiveCoordinatorAckPause() = %q", got)
+	}
+	if got := nilCfg.EffectiveSubagentAuthorityEnforcement(); got != config.ProfileDefaultsFor("standard").SpecialistsSubagentAuthorityEnforcement {
+		t.Errorf("nil.EffectiveSubagentAuthorityEnforcement() = %q", got)
+	}
+	if got := nilCfg.EffectiveSiblingsCheckedMode(); got != "enforce" {
+		t.Errorf("nil.EffectiveSiblingsCheckedMode() = %q, want enforce", got)
+	}
+	if got := nilCfg.EffectiveArchitectProvenance(); got != "enforce" {
+		t.Errorf("nil.EffectiveArchitectProvenance() = %q, want enforce", got)
+	}
+
+	// 2. Profile fallback + explicit whitespace/case normalization + inherit override.
+	lightBlank := &config.Config{Profile: " LIGHT "}
+	if got := lightBlank.EffectiveWorkflow(); got.StateMachine != "off" || got.PlanConfirmation != "off" || got.SweepGate != "off" {
+		t.Errorf("light blank EffectiveWorkflow() = %+v", got)
+	}
+	if got := lightBlank.EffectiveCoordinatorAckPause(); got != "off" {
+		t.Errorf("light blank EffectiveCoordinatorAckPause() = %q, want off", got)
+	}
+	if got := lightBlank.EffectiveFindingsHygieneMode(); got != "off" {
+		t.Errorf("light blank EffectiveFindingsHygieneMode() = %q, want off", got)
+	}
+	if got := lightBlank.EffectiveNonConvergenceMode(); got != "off" {
+		t.Errorf("light blank EffectiveNonConvergenceMode() = %q, want off", got)
+	}
+	if got := lightBlank.EffectiveArchitectHandoff(); got != "off" {
+		t.Errorf("light blank EffectiveArchitectHandoff() = %q, want off", got)
+	}
+	if got := lightBlank.EffectiveRequireExplicitModel(); got != "off" {
+		t.Errorf("light blank EffectiveRequireExplicitModel() = %q, want off", got)
+	}
+	if got := lightBlank.EffectiveModelFloorEnforcement(); got != "off" {
+		t.Errorf("light blank EffectiveModelFloorEnforcement() = %q, want off", got)
+	}
+	if got := lightBlank.EffectiveSubagentAuthorityEnforcement(); got != "off" {
+		t.Errorf("light blank EffectiveSubagentAuthorityEnforcement() = %q, want off", got)
+	}
+	if got := lightBlank.EffectiveSiblingsCheckedMode(); got != "off" {
+		t.Errorf("light blank EffectiveSiblingsCheckedMode() = %q, want off", got)
+	}
+	if got := lightBlank.EffectiveArchitectProvenance(); got != "off" {
+		t.Errorf("light blank EffectiveArchitectProvenance() = %q, want off", got)
+	}
+
+	inheritStrict := &config.Config{
+		Profile: "strict",
+		Specialists: config.SpecialistsConfig{
+			ModelRouting:          " INHERIT ",
+			ModelFloorEnforcement: "enforce",
+		},
+	}
+	if got := inheritStrict.EffectiveModelFloorEnforcement(); got != "off" {
+		t.Errorf("model_routing=inherit EffectiveModelFloorEnforcement() = %q, want off", got)
+	}
+
+	// 3. Explicit overrides win over profile defaults.
+	strictRelaxed := &config.Config{
+		Profile: "strict",
+		Workflow: config.WorkflowConfig{
+			StateMachine:        " Advisory ",
+			FindingsHygieneMode: " OFF ",
+			NonConvergenceMode:  " advisory ",
+			SiblingsCheckedMode: " OFF ",
+		},
+		Specialists: config.SpecialistsConfig{
+			ArchitectHandoff:             " OFF ",
+			RequireExplicitModel:         " OFF ",
+			ModelFloorEnforcement:        " ADVISORY ",
+			ArchitectProvenance:          " OFF ",
+			CoordinatorAckPause:          " ALWAYS ",
+			SubagentAuthorityEnforcement: " OFF ",
+		},
+	}
+	if got := strictRelaxed.EffectiveWorkflow(); got.StateMachine != "advisory" || got.FindingsHygieneMode != "off" {
+		t.Errorf("strictRelaxed.EffectiveWorkflow() = %+v", got)
+	}
+	if got := strictRelaxed.EffectiveFindingsHygieneMode(); got != "off" {
+		t.Errorf("strictRelaxed.EffectiveFindingsHygieneMode() = %q, want off", got)
+	}
+	if got := strictRelaxed.EffectiveNonConvergenceMode(); got != "advisory" {
+		t.Errorf("strictRelaxed.EffectiveNonConvergenceMode() = %q, want advisory", got)
+	}
+	if got := strictRelaxed.EffectiveSiblingsCheckedMode(); got != "off" {
+		t.Errorf("strictRelaxed.EffectiveSiblingsCheckedMode() = %q, want off", got)
+	}
+	if got := strictRelaxed.EffectiveArchitectHandoff(); got != "off" {
+		t.Errorf("strictRelaxed.EffectiveArchitectHandoff() = %q, want off", got)
+	}
+	if got := strictRelaxed.EffectiveRequireExplicitModel(); got != "off" {
+		t.Errorf("strictRelaxed.EffectiveRequireExplicitModel() = %q, want off", got)
+	}
+	if got := strictRelaxed.EffectiveModelFloorEnforcement(); got != "advisory" {
+		t.Errorf("strictRelaxed.EffectiveModelFloorEnforcement() = %q, want advisory", got)
+	}
+	if got := strictRelaxed.EffectiveArchitectProvenance(); got != "off" {
+		t.Errorf("strictRelaxed.EffectiveArchitectProvenance() = %q, want off", got)
+	}
+	if got := strictRelaxed.EffectiveCoordinatorAckPause(); got != "always" {
+		t.Errorf("strictRelaxed.EffectiveCoordinatorAckPause() = %q, want always", got)
+	}
+	if got := strictRelaxed.EffectiveSubagentAuthorityEnforcement(); got != "off" {
+		t.Errorf("strictRelaxed.EffectiveSubagentAuthorityEnforcement() = %q, want off", got)
+	}
+
+	// 4. Empty profile + blank field falls back to "enforce" for hygiene/non-convergence/floor.
+	emptyCfg := &config.Config{}
+	if got := emptyCfg.EffectiveFindingsHygieneMode(); got != "enforce" {
+		t.Errorf("empty.EffectiveFindingsHygieneMode() = %q, want enforce", got)
+	}
+	if got := emptyCfg.EffectiveNonConvergenceMode(); got != "enforce" {
+		t.Errorf("empty.EffectiveNonConvergenceMode() = %q, want enforce", got)
+	}
+	if got := emptyCfg.EffectiveModelFloorEnforcement(); got != "enforce" {
+		t.Errorf("empty.EffectiveModelFloorEnforcement() = %q, want enforce", got)
+	}
+
+	// 5. Enum validation rejects invalid values and defaults blank fields cleanly.
+	wfCfg := config.WorkflowConfig{}
+	if err := wfCfg.Validate(); err != nil {
+		t.Fatalf("blank WorkflowConfig.Validate() should apply defaults, got: %v", err)
+	}
+	wfCfg.StateMachine = "bogus"
+	if err := wfCfg.Validate(); err == nil || !strings.Contains(err.Error(), "workflow.state_machine must be one of") {
+		t.Fatalf("invalid WorkflowConfig.Validate() = %v", err)
+	}
+	gitCfg := config.DefaultGitConfig()
+	gitCfg.DeliveryMode = ""
+	if err := gitCfg.Validate(); err == nil || !strings.Contains(err.Error(), "git.delivery_mode must be one of") {
+		t.Fatalf("blank git.delivery_mode should fail closed, got: %v", err)
+	}
+}

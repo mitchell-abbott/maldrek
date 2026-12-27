@@ -171,20 +171,7 @@ func (f EffectiveDomainFloor) MarshalJSON() ([]byte, error) {
 }
 
 func resolveModelFloorEnforcement(cfg *config.Config) string {
-	if cfg == nil {
-		return "enforce"
-	}
-	if strings.EqualFold(strings.TrimSpace(cfg.Specialists.ModelRouting), "inherit") {
-		return "off"
-	}
-	if m := strings.ToLower(strings.TrimSpace(cfg.Specialists.ModelFloorEnforcement)); m != "" {
-		return m
-	}
-	profile := strings.ToLower(strings.TrimSpace(cfg.Profile))
-	if profile == "" {
-		return "enforce"
-	}
-	return config.ProfileDefaultsFor(profile).SpecialistsModelFloorEnforcement
+	return cfg.EffectiveModelFloorEnforcement()
 }
 
 // ResolveEffectiveDomainFloor resolves the effective minimum (tier, effort)

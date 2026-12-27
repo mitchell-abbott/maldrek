@@ -138,7 +138,7 @@ func syncCoordinatorAckLatch(
 	if format == HookFormatAntigravity && isAntigravityNonLeadWorker(opts.Env, opts.ConversationID, false) {
 		return
 	}
-	ackPause := effectiveCoordinatorAckPause(cfg)
+	ackPause := cfg.EffectiveCoordinatorAckPause()
 	switch ackPause {
 	case "off":
 		return
@@ -390,7 +390,7 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 			b.WriteString("- **Optional Tier Map Hint:** No personal `specialists.tier_map` configured; run `stewardkit user-config set-tier --harness <id> --tier <tier> --model <model>` (run `stewardkit user-config init` in your terminal first if absent) to map concrete harness models (or rely on blueprint default tiers).\n")
 		}
 		if res.CoordinatorSkillPath == "" &&
-			!strings.EqualFold(strings.TrimSpace(res.Profile), "light") &&
+			(resAckPause != "off" || res.Workflow != nil) &&
 			!strings.EqualFold(strings.TrimSpace(res.OrchestrationMode), "single-agent") {
 			b.WriteString("- **Optional Coordinator Skill Hint:** No active `coordinator` `SKILL.md` found; run `stewardkit skills tailor-brief --domain coordinator` to tailor one.\n")
 		}
@@ -619,6 +619,7 @@ func BuildCompactReminder(
 	receiptStatus := ReceiptStatusMissing
 	securitySensitive := cfg.Bar.EffectiveSecurityAuditMode() == "always"
 	keptSecurityFindings := false
+	var preResolvedWFGit *sweepreceipt.PreResolvedWorkflowGit
 	if preGit := buildCompactPreResolvedGit(ctx, storeRepo, gitTop, fullSHA, opts.BaseRef, cfg); preGit != nil {
 		if vRes, verr := sweepreceipt.VerifyReceipt(ctx, storeRepo, sweepreceipt.VerifyOptions{
 			BaseRef:        preGit.BaseRef,
@@ -628,6 +629,12 @@ func BuildCompactReminder(
 			Platform:       opts.Platform,
 			PreResolvedGit: preGit,
 		}); verr == nil && vRes != nil {
+			preResolvedWFGit = &sweepreceipt.PreResolvedWorkflowGit{
+				HeadSHA:           fullSHA,
+				NonExemptTreeHash: vRes.NonExemptTreeHash,
+				ZeroChangeExit:    vRes.ZeroChangeExit,
+				BaseRef:           preGit.BaseRef,
+			}
 			if slices.Contains(vRes.RequiredReviewPasses, sweepreceipt.PassSecurityAudit) {
 				securitySensitive = true
 			}
@@ -653,7 +660,7 @@ func BuildCompactReminder(
 	}
 
 	openFindingsCount := 0
-	if effectiveWorkflowConfig(cfg).FindingsHygieneMode != "off" && findings.HasActiveLedger(cfg) {
+	if cfg.EffectiveFindingsHygieneMode() != "off" && findings.HasActiveLedger(cfg) {
 		listOpts := findings.ListOptions{
 			StatusFilter: "all",
 			HomeDir:      opts.HomeDir,
@@ -704,12 +711,13 @@ func BuildCompactReminder(
 	)
 	if gitTop != "" && strings.TrimSpace(branch) != "" && branch != "HEAD" {
 		if wfRes, wferr := sweepreceipt.ReadBranchWorkflow(ctx, storeRepo, sweepreceipt.WorkflowOptions{
-			Branch:   branch,
-			BaseRef:  opts.BaseRef,
-			HomeDir:  opts.HomeDir,
-			Config:   cfg,
-			Env:      opts.Env,
-			Platform: opts.Platform,
+			Branch:             branch,
+			BaseRef:            opts.BaseRef,
+			HomeDir:            opts.HomeDir,
+			Config:             cfg,
+			Env:                opts.Env,
+			Platform:           opts.Platform,
+			PreResolvedLiveGit: preResolvedWFGit,
 		}, false); wferr == nil && wfRes != nil && wfRes.Exists && wfRes.State != nil {
 			st := wfRes.State
 			locked := make([]string, 0)
@@ -750,10 +758,7 @@ func BuildCompactReminder(
 	}
 	userConfigWarnings := collectCompactUserConfigWarnings(cfg, opts)
 
-	archHandoff := strings.TrimSpace(cfg.Specialists.ArchitectHandoff)
-	if archHandoff == "" {
-		archHandoff = config.ProfileDefaultsFor(cfg.Profile).SpecialistsArchitectHandoff
-	}
+	archHandoff := cfg.EffectiveArchitectHandoff()
 	var archSpec *CompactArchitectSpec
 	archSpecWarning := ""
 	if gitTop != "" && strings.TrimSpace(branch) != "" && branch != "HEAD" {
@@ -797,7 +802,7 @@ func BuildCompactReminder(
 		OpenFindingsCount:         openFindingsCount,
 		RequiredReads:             requiredReads,
 	}
-	md := formatCompactReminderMarkdownWithSpecWarning(res, userConfigWarnings, archSpecWarning, coordBinding, effectiveCoordinatorAckPause(cfg))
+	md := formatCompactReminderMarkdownWithSpecWarning(res, userConfigWarnings, archSpecWarning, coordBinding, cfg.EffectiveCoordinatorAckPause())
 	res.ReminderMarkdown = md
 	res.AdditionalContext = md
 	if md != "" {

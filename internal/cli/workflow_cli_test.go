@@ -545,4 +545,125 @@ func TestWorkflowCLI(t *testing.T) {
 			t.Fatalf("expected workflow check in doctor report")
 		}
 	})
+
+	t.Run("SweepStampArchitectRequiredAndDryRunZeroDiskMutation", func(t *testing.T) {
+		tmp := t.TempDir()
+		home := filepath.Join(tmp, "home")
+		repo := filepath.Join(tmp, "repo")
+		if err := os.MkdirAll(home, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		initWorkflowGitRepo(t, repo, "main")
+		f := false
+		zero := 0.0
+		if _, err := installer.InitRepo(ctx, repo, installer.InitOptions{
+			Profile:               workflowTestStrPtr("standard"),
+			OrchestrationMode:     workflowTestStrPtr("single-agent"),
+			RequireTestsDocParity: &f,
+			MinFreeDiskGB:         &zero,
+			SecurityAudit:         &f,
+			PerformanceAudit:      &f,
+			ScaffoldDocs:          true,
+		}); err != nil {
+			t.Fatalf("InitRepo: %v", err)
+		}
+		for _, args := range [][]string{
+			{"-C", repo, "add", "-A"},
+			{"-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "chore: init stewardkit"},
+			{"-C", repo, "switch", "-c", "feat/d2-dryrun"},
+		} {
+			c := exec.Command("git", args...)
+			if out, err := c.CombinedOutput(); err != nil {
+				t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+			}
+		}
+		commitWorkflowFile(t, repo, "app.go", "package main\nfunc App() {}\n", "feat: add app")
+
+		// K9: workflow init --dry-run must NOT create workflow/ dir or workflow.lock.
+		stateDir, err := config.ExternalStateDir(repo, config.ResolveOptions{HomeDir: home})
+		if err != nil {
+			t.Fatalf("ExternalStateDir: %v", err)
+		}
+		code, out, stderr := runCLIForWorkflowTest(t, "workflow", "init", repo, "--home", home, "--mode", "detailed", "--dry-run", "--json")
+		if code != 0 {
+			t.Fatalf("workflow init --dry-run failed code=%d stderr=%s out=%s", code, stderr, out)
+		}
+		for _, p := range []string{
+			filepath.Join(stateDir, "workflow"),
+			filepath.Join(stateDir, "workflow.lock"),
+		} {
+			if _, statErr := os.Lstat(p); !os.IsNotExist(statErr) {
+				t.Fatalf("expected %s not to exist after workflow init --dry-run, statErr=%v", p, statErr)
+			}
+		}
+
+		// D2: initialize workflow and advance to S7.
+		code, out, stderr = runCLIForWorkflowTest(t, "workflow", "init", repo, "--home", home, "--mode", "detailed", "--json")
+		if code != 0 {
+			t.Fatalf("workflow init failed code=%d stderr=%s out=%s", code, stderr, out)
+		}
+		code, out, stderr = runCLIForWorkflowTest(t, "workflow", "confirm", repo, "--home", home, "--owner-approved", "--json")
+		if code != 0 {
+			t.Fatalf("workflow confirm failed code=%d stderr=%s out=%s", code, stderr, out)
+		}
+		for _, phase := range []string{"S3", "S4", "S6"} {
+			code, out, stderr = runCLIForWorkflowTest(t, "workflow", "advance", repo, "--home", home, "--to", phase, "--json")
+			if code != 0 {
+				t.Fatalf("advance %s failed code=%d stderr=%s out=%s", phase, code, stderr, out)
+			}
+		}
+
+		// Record pending sweep receipt via sweep-prep --freeze (auto-advances S6 -> S7), then unfreeze before stamping.
+		code, out, stderr = runCLIForWorkflowTest(t, "sweep-prep", repo, "--home", home, "--freeze", "--no-skills", "--json")
+		if code != 0 {
+			t.Fatalf("sweep-prep --freeze failed code=%d stderr=%s out=%s", code, stderr, out)
+		}
+		code, _, stderr = runCLIForWorkflowTest(t, "sweep-prep", repo, "--home", home, "--unfreeze", "--json")
+		if code != 0 {
+			t.Fatalf("sweep-prep --unfreeze failed code=%d stderr=%s", code, stderr)
+		}
+
+		// D2 negative: --architect-required rejected on non-triage pass.
+		code, out, _ = runCLIForWorkflowTest(
+			t, "sweep-stamp", repo, "--home", home,
+			"--pass", "code-review", "--findings", "1", "--architect-required", "--json",
+		)
+		if code != 1 {
+			t.Fatalf("expected exit 1 for --architect-required on non-triage pass, got code=%d out=%s", code, out)
+		}
+
+		// D2 negative: --architect-required rejected on triage with --findings 0.
+		code, out, _ = runCLIForWorkflowTest(
+			t, "sweep-stamp", repo, "--home", home,
+			"--pass", "triage", "--findings", "0", "--architect-required", "--json",
+		)
+		if code != 1 {
+			t.Fatalf("expected exit 1 for --architect-required with findings=0, got code=%d out=%s", code, out)
+		}
+
+		// D2 positive: --pass triage --findings 1 --architect-required persists flag on receipt + workflow state.
+		code, out, stderr = runCLIForWorkflowTest(
+			t, "sweep-stamp", repo, "--home", home,
+			"--pass", "triage", "--findings", "1", "--architect-required", "--json",
+		)
+		if code != 0 {
+			t.Fatalf("sweep-stamp triage --architect-required failed code=%d stderr=%s out=%s", code, stderr, out)
+		}
+		st, err := sweepreceipt.ReadBranchWorkflow(ctx, repo, sweepreceipt.WorkflowOptions{HomeDir: home}, false)
+		if err != nil || !st.Exists || st.State == nil {
+			t.Fatalf("ReadBranchWorkflow failed: err=%v st=%+v", err, st)
+		}
+		if st.State.Phase != sweepreceipt.WorkflowPhaseS7A || !st.State.ArchitectRequired || !st.State.ImplementationLocked {
+			t.Fatalf("expected S7A locked with ArchitectRequired=true, got %+v", st.State)
+		}
+
+		// Benign --reason cannot bypass ArchitectRequired on S7A -> S4.
+		code, out, _ = runCLIForWorkflowTest(
+			t, "workflow", "advance", repo, "--home", home,
+			"--to", "S4", "--reason", "minor tweak", "--json",
+		)
+		if code != 1 || !strings.Contains(out, sweepreceipt.ErrCodeWorkflowArchitectRequired) {
+			t.Fatalf("expected workflow_architect_required blocking S7A->S4, got code=%d out=%s", code, out)
+		}
+	})
 }

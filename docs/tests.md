@@ -84,6 +84,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestConfigMatrixBlockedNewAndRatchetNoGrowthGlobs`: Verifies `bar.blocked_new_globs` and `bar.ratchet_no_growth_globs` across Project Mode profiles (`light`, `standard`, `strict`), `--allow-protected` downgrade parity across `check-bar` and `sweep-prep`, `.stewardkit.local.toml` lockout, user `config.toml` repo-only rejection, Global Mode skipping, and Excluded Mode fail-closed errors.
 - `TestConfigMatrixFindingsHygieneClearedActiveAndPrePush`: Verifies `findings_hygiene` cleared-active enforcement and `pre-push` `findings_hygiene` behavior across workflow profiles (`light`, `standard`, `strict`), storage modes (Project single-file, per-branch directory, and Global external), and push policies (`on-delivery` versus `every-commit`).
 - `TestConfigMatrixHygieneAllowAgentAllowOnce`: Verifies `hygiene.allow_agent_allow_once` inclusion in the local override allowlist, profile-aware defaults (`light` enabled, `standard` and `strict` disabled) via `stewardkit config --json`, `.stewardkit.local.toml` override resolution with `local` source attribution, and fail-closed rejection when placed in shared `.stewardkit.toml`.
+- `TestConfigSovereigntyStrictProfileRelaxationContract`: Verifies that starting from the strict profile, relaxing each workflow gate key, specialist enforcement key, agent allow-once toggle, skill binding requirement, architect handoff, model routing, coordinator routing, tier-map domain override, automatic simplification toggle, and bar audit mode cleanly relaxes or bypasses its live runtime gate across hooks, native Git hooks, workflow transitions, sweep preparation, stamping, verification, and spec persistence.
 
 ### internal/cli/harness_parity_contract_test.go
 
@@ -224,6 +225,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestHarnessTierMapLowestDomainFloor`: Verifies `HarnessTierMap.LowestDomainFloor` derives the lowest mapped tier and effort across explicit user-authorized domain model entries.
 - `TestOD3ProfileDefaultsAndDumpOmission`: Verifies profile-governed workflow and specialists preset defaults across light, standard, and strict profiles plus minimal TOML omission of default values.
 - `TestOD1CrossLayerBarAuditConflictAndLocalOverridePrecedence`: Verifies cross-layer conflict validation and local-over-shared-over-user precedence for allowlisted bar audit keys while keeping locked keys rejected in local overrides.
+- `TestConfigEffectiveHelpersAndValidateEnumField`: Verifies nil-safe effective configuration helper fallbacks across workflow and specialist enforcement keys, model-routing inherit override semantics, and enum field normalization and rejection.
 
 ### internal/config/model_tiers_test.go
 
@@ -400,6 +402,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestCompactReminder_CoordinatorModelRoutingActionMatrix`: Verifies `BuildCompactReminder` renders profile-calibrated `Coordinator Action` guidance for `coordinator_model_routing` across `off`, `auto`, and `advisory` under `light`, `standard`, and `strict` profiles, omitting the action line when `off`.
 - `TestBuildCompactReminder_KeptSecurityFindingsEscalation`: Verifies `BuildCompactReminder` escalates `coordinator_recommendation` under `standard` profile when a pending sweep receipt has a failed `security-audit` pass or when `docs/findings.md` holds a kept security finding even without open non-security count.
 - `TestBuildCompactReminder_ArchitectSpecReinjection`: Verifies `hooks compact-reminder` re-injects active branch Architect Spec metadata and `architect_handoff` mode with secret redaction, clean absent-spec hints, excluded-mode suppression, and non-git pass-through.
+- `TestSliceR2B_CompactCoordHintConfigDrivenU1`: Verifies compact-reminder optional coordinator skill hints are gated on config-driven acknowledgment and workflow state settings rather than hardcoded profile names.
 
 ### internal/hooks/git_run_test.go
 
@@ -422,6 +425,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestEvaluateGuard_CoordinatorAckLatchLifecycleC2`: Verifies the coordinator acknowledgment latch lifecycle across `hooks guard`: active latches block subagent and `swarm` spawns with `coordinator_pause_required`, `Stop` events clear the latch cleanly without deadlocking, and `light`, `off`, or expired-TTL states allow spawns.
 - `TestEvaluateGuard_ObservedSpawnTelemetryEndToEndC5`: Verifies end-to-end observed spawn telemetry from `hooks guard` recording into `spawn_log.json` through `sweepreceipt.StampPass` cross-verification, rejecting mismatched stamped effort while accepting matching effort.
 - `TestEvaluateGuard_ArchitectSpecAdvisoryAndLeadSafeSpecCLI`: Verifies `hooks guard` permits external-state `stewardkit spec` commands for Lead and `architect` sessions under Hard Ban #1 and active freezes, rejects in-repo `--home` tampering, enforces conditional hard-blocking `architect_spec_missing` on `always` and multi-file/boundary `auto` coding spawns and Lead `send_message` dispatches (overridable via `allow-once --action architect-spec` or `all`), exempts worker replies and `auditor`, and keeps trivial single-file `auto` edits as non-blocking advisories.
+- `TestSliceR2B_ObservedSpawnsAllDomainsAndChainedEveryCommitPR`: Verifies observed subagent spawn telemetry records every permitted bound domain for downstream workflow task checks and that chained every-commit PR commands verify receipts for every distinct base ref.
 
 ### internal/hooks/guard_workflow_test.go
 
@@ -433,6 +437,13 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestCheckDirectMergeReceipt`: Verifies direct-merge delivery commands into the default branch require a clean deliverable sweep receipt and passing in-loop tasks under configured sweep gate mode.
 - `TestGitRunWorkflowStateDefense9`: Verifies native git hooks enforce workflow history ordering, live tree binding, and verified in-loop task timestamps across hookless and single-agent workflows.
 - `TestCompactReminderWorkflowStateAndJSON`: Verifies compact-reminder attaches redacted workflow state metadata and feeds planning and round signals into coordinator recommendations.
+- `TestSliceR2B_InitEmptyTargetRootAndShellConfigTamperK2`: Verifies anti-tamper guards fail closed when `stewardkit init` omits a target root and block shell commands targeting shared project configuration alongside local and user configuration files.
+- `TestSliceR2B_AllowAgentAllowOnceAndMixedResolveK2CatchA`: Verifies `hygiene.allow_agent_allow_once` blocks every agent allow-once call when disabled, permits omitted, wildcard, and non-owner-only actions while still blocking owner-only `workflow-override` when enabled, and prevents mixed required-action lists from collapsing owner-only actions into wildcard tokens.
+- `TestSliceR2B_PreCommitAndPrePushHardeningK3`: Verifies pre-commit and pre-push workflow checks reject empty tree hashes, empty or malformed verification timestamps, locked or post-sweep non-exempt commits, and resolve explicit source-to-destination push refspecs.
+- `TestSliceR2B_DirectMergeMultiRefAndFailClosedK5`: Verifies direct-merge delivery checks extract and verify every positional source ref across merge, cherry-pick, and rebase commands and fail closed on missing, invalid, detached, or default-branch refs.
+- `TestSliceR2B_WorkflowStoreSymlinkAndCorruptStateK6`: Verifies pure-filesystem workflow reads and plan-confirmation stop-latch writes reject symlinked workflow directories or files and fail closed on corrupt workflow state payloads.
+- `TestSliceR2B_WorkflowDomainsRepoWritesAndConfirmLatchK7K8`: Verifies locked workflow phases block mutating repository commands and mutating or unbound coding spawns while allowing exempt-only writes and non-mutating roles, and enforces the plan-confirmation stop latch across chained commands, positional repository arguments, and directory changes.
+- `TestSliceR2B_GitRunFixVerifyModeSovereigntyU1`: Verifies native `commit-msg` fix-verification enforcement follows `workflow.fix_verify_mode` rather than hardcoded profile names.
 
 ### internal/hooks/harness_parity_test.go
 
@@ -705,6 +716,10 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestSweepPrepArchitectSpecAttachment`: Verifies diff-scoped and `--pre-commit` `sweep-prep` attach redacted, dynamically fenced `## Architect Spec Contract` sections with bounded inline truncation, honor `--arch-spec` and `--no-arch-spec` mutual exclusion, reject unsafe paths, and skip attachment on zero-change and baseline sweeps.
 - `TestSlice3WorkflowConfigModesAndSpecBoundaryDrift`: Verifies sweep preparation honors configured independent triage, non-convergence, and spec boundary drift enforcement modes.
 
+### internal/sweepreceipt/allow_once_test.go
+
+- `TestAllowOnceOwnerOnlyIsolation`: Verifies owner-terminal-only allow-once actions require exact action matching across peek, fresh consume, and duplicate-hook grace checks and are never satisfied by wildcard `all` tokens.
+
 ### internal/sweepreceipt/freeze_test.go
 
 - `TestSweepReceiptFreezeAndAllowOnceLifecycle`: Verifies external freeze lockfile (`AcquireFreeze`, `ReadFreezeState`, `ReleaseFreeze`) acquire, read, and release idempotency plus unsupported schema rejection, single-use `allow-once` token (`GrantAllowOnce`, `ConsumeAllowOnce`) input validation, action scoping, mismatch preservation, default action and TTL, and expiry cleanup, `VerifyReceipt` with an explicit `--head` commit ref and option-like ref rejection, Excluded Mode and symlink containment enforcement, and unescaped secret-redacting JSON marshaling.
@@ -718,6 +733,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestSweepReceiptVerifierReleaseAndModelFloorEnforcement`: Verifies `ComputeRequiredReviewPasses` conditional inclusion of `verifier` and `release-manager` across profiles and zero-change exits, `StampPass` rejection of invalid model tiers or efforts, `VerifyReceipt` fail-closed enforcement of pass model/effort floors and distinct-triager isolation against `verifier` and `release-manager` alongside advisory warnings for fallback or omitted model metadata, and `VerifyPreCommitFixVerify` triage floor enforcement with fallback advisories.
 - `TestAllowActionModelInheritAndFallbackReasonRedaction`: Verifies `AllowActionModelInherit` registration, single-use `GrantAllowOnce` and action-scoped `ConsumeAllowOnce` behavior, and secret redaction on `PassStamp.FallbackReason` during JSON marshaling.
 - `TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3`: Verifies profile-scaled `StampPass` and `VerifyReceipt` enforcement across `light`, `standard`, and `strict` profiles (including `severity_tally`, `tier_map`-scoped `model_tier`/`effort`, `--fallback-reason`, `loaded_skill`, and bundled `steward-*` rejection) plus `VerifyPreCommitFixVerify` distinct-triager enforcement against all stamped reviewer passes.
+- `TestStampPassArchitectRequired`: Verifies `StampPass` persists `ArchitectRequired` on triage stamps with findings, rejects the flag on non-triage passes or clean triage stamps, and preserves redaction copying.
 
 ### internal/sweepreceipt/spec_test.go
 
@@ -726,6 +742,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestSpecBranchKey`: Verifies deterministic branch-key derivation rejects invalid ref names and prevents path-separator, traversal, Unicode, and case-collision conflicts.
 - `TestSpecStoreSaveLoadHasClearAndConcurrency`: Verifies zero-footprint external spec store persistence, monotonic revisions with bounded history retention, excluded-mode fail-closed writes and zero-I/O reads, idempotent clearing, and concurrent lock safety.
 - `TestArchitectSpecRound2Regressions`: Verifies Round 2 regression fixes across Architect Spec validation, normalization, containment, and external store handling.
+- `TestReadBranchSpecMetaPureFS`: Verifies pure-filesystem Architect Spec metadata reading returns persisted revision metadata without creating external directories and handles absent or excluded repositories cleanly.
 
 ### internal/sweepreceipt/workflow_test.go
 
@@ -734,6 +751,8 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestWorkflowFullLifecycleAndAllDefenses`: Verifies the per-branch workflow state machine lifecycle, allowed and forbidden phase transitions, escape-hatch defenses, task locking, reconciliation after git drift, and spawn-log verification.
 - `TestWorkflowEdgeCasesModeExcludedDetachedAndJSONRedaction`: Verifies excluded-mode zero-footprint pass-through, detached HEAD refusal, corruption and symlink rejection, secret redaction, and non-escaping JSON serialization with non-nil slices.
 - `TestConfigDrivenModelOverrideSovereignty`: Verifies receipt verification and architect spawn provenance honor configured model floor enforcement and explicit user tier-map domain overrides.
+- `TestWorkflowRound2K3K4CatchBK6K9K11`: Verifies stale in-loop task resets with failed-task lock preservation, plan-confirmation relaxation and exact owner-confirm prompts across planning and architect-revision phases, default-branch initialization refusal, symlink and corrupt-state rejection, zero-write dry-run mutations, and pre-resolved git workflow reads.
+- `TestWorkflowRound2D1ToD5AndT1ToT6`: Verifies deterministic triage-to-architect escalation triggers, triage stamp architect-required propagation, failed in-loop task escalation, persisted spec revision seeding, required triage stamp gating, and fail-closed transition guards across the workflow statechart (including removal of the post-loop direct return edge).
 
 ### internal/templates/templates_test.go
 

@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -102,24 +103,11 @@ func readWorkflowInOpenRoot(wfRoot *os.Root, fileName, fullPath string) (*Branch
 			prescreens.RedactSecretsInText(jerr.Error()),
 		)
 	}
-	if state.SchemaVersion != WorkflowSchemaVersion {
-		return nil, false, newReceiptError(
-			"unsupported branch workflow schema_version %d at %s",
-			state.SchemaVersion,
-			prescreens.RedactSecretsInText(fullPath),
-		)
-	}
-	if !validWorkflowPhaseSet[state.Phase] {
-		return nil, false, newReceiptError(
-			"corrupt branch workflow phase %q at %s",
-			prescreens.RedactSecretsInText(state.Phase),
-			prescreens.RedactSecretsInText(fullPath),
-		)
-	}
-	if !validWorkflowCommitStatusSet[state.CommitStatus] {
-		return nil, false, newReceiptError(
-			"corrupt branch workflow commit_status %q at %s",
-			prescreens.RedactSecretsInText(state.CommitStatus),
+	if verr := ValidateBranchWorkflowState(&state); verr != nil {
+		return nil, false, wrapReceiptError(
+			verr,
+			"%s at %s",
+			prescreens.RedactSecretsInText(verr.Error()),
 			prescreens.RedactSecretsInText(fullPath),
 		)
 	}
@@ -194,10 +182,50 @@ func resolveWorkflowBranch(ctx context.Context, storeRepo, explicitBranch string
 	return b, key, nil
 }
 
+func loadWorkflowArchitectTriggerEvidence(loc storeLocation, treeHash string) WorkflowArchitectTriggerEvidence {
+	cleanTree := strings.TrimSpace(treeHash)
+	if cleanTree == "" || validateTreeHash(cleanTree) != nil {
+		return WorkflowArchitectTriggerEvidence{}
+	}
+	rec, _, found, err := readReceiptFromStore(loc, cleanTree)
+	if err != nil || !found || rec == nil {
+		return WorkflowArchitectTriggerEvidence{}
+	}
+	ev := WorkflowArchitectTriggerEvidence{ReceiptFound: true}
+	failingReviewPasses := make(map[string]bool)
+	for _, st := range rec.Stamps {
+		badFmt, nonZero := hasNonZeroSeverityTally(st.SeverityTally)
+		c, h, _, _, parsedTally := parseSeverityTally(strings.TrimSpace(st.SeverityTally))
+		isNonClean := st.Findings > 0 || badFmt || nonZero
+		if st.Pass == PassTriage {
+			ev.HasTriageStamp = true
+			if st.Findings > ev.TriageFindings {
+				ev.TriageFindings = st.Findings
+			}
+			if st.ArchitectRequired {
+				ev.TriageArchitectFlag = true
+			}
+		}
+		if st.Pass == PassSecurityAudit && parsedTally {
+			ev.SecurityCritical += c
+			ev.SecurityHigh += h
+		}
+		if isNonClean {
+			ev.HasNonCleanFindings = true
+			if slices.Contains(reviewerPasses, st.Pass) {
+				failingReviewPasses[st.Pass] = true
+			}
+		}
+	}
+	ev.DistinctFailingPasses = len(failingReviewPasses)
+	return ev
+}
+
 func resolveWorkflowLiveGit(
 	ctx context.Context,
 	storeRepo, baseRef string,
 	cfg *config.Config,
+	needCommitTS bool,
 ) (headSHA, treeHash string, zeroChangeExit bool, commitTS time.Time, hasCommit bool, err error) {
 	headRes, headErr := gitutil.RunGit(ctx, storeRepo, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
 	if headErr != nil || !oidHexRE.MatchString(strings.TrimSpace(headRes.Stdout)) {
@@ -210,10 +238,13 @@ func resolveWorkflowLiveGit(
 	hasCommit = true
 	headSHA = strings.TrimSpace(headRes.Stdout)
 
-	// Use git log (never porcelain git show) to read commit timestamp.
-	if tsRes, tsErr := gitutil.RunGit(ctx, storeRepo, "log", "-1", "--format=%cI", "HEAD"); tsErr == nil {
-		if parsed, ok := parseObservedSpawnTimestamp(strings.TrimSpace(tsRes.Stdout)); ok {
-			commitTS = parsed.UTC()
+	// Only probe commit timestamp when recording an in_loop domain task (K11).
+	if needCommitTS {
+		// Use git log (never porcelain git show) to read commit timestamp.
+		if tsRes, tsErr := gitutil.RunGit(ctx, storeRepo, "log", "-1", "--format=%cI", "HEAD"); tsErr == nil {
+			if parsed, ok := parseObservedSpawnTimestamp(strings.TrimSpace(tsRes.Stdout)); ok {
+				commitTS = parsed.UTC()
+			}
 		}
 	}
 
@@ -225,6 +256,39 @@ func resolveWorkflowLiveGit(
 		return headSHA, "", false, commitTS, hasCommit, nil
 	}
 	return resolvedHead, th, zce, commitTS, hasCommit, nil
+}
+
+func workflowStorePeekState(loc storeLocation, fileName string) (*BranchWorkflowState, string, bool, error) {
+	wfRoot, wfAbs, exists, err := openWorkflowStore(loc)
+	if err != nil {
+		return nil, "", false, err
+	}
+	fullPath := filepath.Join(wfAbs, fileName)
+	if !exists {
+		return nil, fullPath, false, nil
+	}
+	defer wfRoot.Close()
+	state, found, readErr := readWorkflowInOpenRoot(wfRoot, fileName, fullPath)
+	if readErr != nil {
+		return nil, fullPath, false, readErr
+	}
+	return state, fullPath, found, nil
+}
+
+func isDefaultBranchName(branch, defaultBranch, platform string) bool {
+	b := strings.TrimSpace(branch)
+	d := strings.TrimSpace(defaultBranch)
+	if b == "" || d == "" {
+		return false
+	}
+	goos := strings.ToLower(strings.TrimSpace(platform))
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	if goos == "darwin" || goos == "windows" {
+		return strings.EqualFold(b, d)
+	}
+	return b == d
 }
 
 func prepareWorkflowContext(
@@ -318,6 +382,13 @@ func InitBranchWorkflow(ctx context.Context, repoRoot string, opts InitWorkflowO
 	if err != nil {
 		return nil, err
 	}
+	if cfg != nil && isDefaultBranchName(branch, cfg.Git.DefaultBranch, opts.Platform) {
+		return nil, newWorkflowError(
+			ErrCodeWorkflowTransitionDenied,
+			"cannot initialize branch workflow on default branch %q; switch to a feature branch first",
+			sanitizeSpecInline(branch),
+		)
+	}
 	fileName := branchKey + ".json"
 
 	baseRef := strings.TrimSpace(opts.BaseRef)
@@ -329,11 +400,17 @@ func InitBranchWorkflow(ctx context.Context, repoRoot string, opts InitWorkflowO
 			return nil, wrapReceiptError(verr, "invalid base_ref: %s", prescreens.RedactSecretsInText(verr.Error()))
 		}
 	}
-	headSHA, treeHash, zeroChangeExit, _, _, _ := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, cfg)
+	headSHA, treeHash, zeroChangeExit, _, _, _ := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, cfg, false)
+
+	// D4: Seed LastSpecRevision from persisted branch Architect spec metadata.
+	var lastSpecRev int
+	if meta, metaFound, metaErr := readBranchSpecMetaFromLoc(loc, branch); metaErr == nil && metaFound && meta != nil && meta.Revision > 0 {
+		lastSpecRev = meta.Revision
+	}
 
 	now := nowFn().UTC()
 	nowStr := now.Format(time.RFC3339Nano)
-	wf := effectiveWorkflowConfig(cfg)
+	wf := cfg.EffectiveWorkflow()
 	newState := &BranchWorkflowState{
 		SchemaVersion:          WorkflowSchemaVersion,
 		RepoID:                 loc.repoID,
@@ -347,6 +424,7 @@ func InitBranchWorkflow(ctx context.Context, repoRoot string, opts InitWorkflowO
 		PlanConfirmed:          wf.PlanConfirmation == "off",
 		PlanConfirmPending:     wf.PlanConfirmation != "off",
 		Round:                  1,
+		LastSpecRevision:       lastSpecRev,
 		BoundHeadSHA:           headSHA,
 		BoundNonExemptTreeHash: treeHash,
 		BoundZeroChangeExit:    zeroChangeExit,
@@ -447,6 +525,57 @@ func SetBranchWorkflowPlan(ctx context.Context, repoRoot string, opts SetPlanOpt
 	}
 	fileName := branchKey + ".json"
 
+	mutate := func(state *BranchWorkflowState) error {
+		if state.Phase != WorkflowPhaseS1 && state.Phase != WorkflowPhaseS2 {
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "workflow plan can only be updated in S1 or S2 (current phase: %s)", state.Phase)
+		}
+		if state.Phase == WorkflowPhaseS2 && planMode == PlanModeDetailed && !allSlotTasksClean(state.Tasks, TaskSlotPreLoop) {
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "cannot finalize detailed plan in S2 while pre_loop tasks are pending")
+		}
+		wf := cfg.EffectiveWorkflow()
+		prevMode := state.PlanMode
+		state.PlanMode = planMode
+		if planSummary != "" {
+			state.PlanSummary = planSummary
+			state.PlanSHA256 = planSHA
+		}
+		if prevMode != planMode || planSummary != "" {
+			if wf.PlanConfirmation == "always" {
+				state.PlanConfirmed = false
+				state.PlanConfirmPending = true
+			} else if wf.PlanConfirmation == "auto" && prevMode == PlanModeDiscovery && planMode == PlanModeDetailed {
+				state.PlanConfirmed = false
+				state.PlanConfirmPending = true
+			}
+		}
+		appendWorkflowHistory(state, state.Phase, state.Phase, "plan_updated", "plan_mode="+planMode, state.BoundHeadSHA, state.BoundNonExemptTreeHash, nowFn())
+		return nil
+	}
+
+	if opts.DryRun {
+		state, fullPath, found, rerr := workflowStorePeekState(loc, fileName)
+		if rerr != nil {
+			return nil, rerr
+		}
+		if !found {
+			return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'stewardkit workflow init'", sanitizeSpecInline(branch))
+		}
+		if merr := mutate(state); merr != nil {
+			return nil, merr
+		}
+		return &WorkflowMutationResult{
+			OK:               true,
+			Mode:             cfg.Mode,
+			DryRun:           true,
+			Branch:           branch,
+			BranchKey:        branchKey,
+			WorkflowPath:     fullPath,
+			NextRequiredStep: nextRequiredStepForState(state, cfg),
+			State:            state,
+			Warnings:         []string{},
+		}, nil
+	}
+
 	wfRoot, wfAbs, resolvedBase, unlock, err := lockWorkflowStore(ctx, loc, nowFn)
 	if err != nil {
 		return nil, err
@@ -461,39 +590,16 @@ func SetBranchWorkflowPlan(ctx context.Context, repoRoot string, opts SetPlanOpt
 	if !found {
 		return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'stewardkit workflow init'", sanitizeSpecInline(branch))
 	}
-	if state.Phase != WorkflowPhaseS1 && state.Phase != WorkflowPhaseS2 {
-		return nil, newWorkflowError(ErrCodeWorkflowTransitionDenied, "workflow plan can only be updated in S1 or S2 (current phase: %s)", state.Phase)
+	if merr := mutate(state); merr != nil {
+		return nil, merr
 	}
-	if state.Phase == WorkflowPhaseS2 && planMode == PlanModeDetailed && !allSlotTasksClean(state.Tasks, TaskSlotPreLoop) {
-		return nil, newWorkflowError(ErrCodeWorkflowTransitionDenied, "cannot finalize detailed plan in S2 while pre_loop tasks are pending")
-	}
-
-	wf := effectiveWorkflowConfig(cfg)
-	prevMode := state.PlanMode
-	state.PlanMode = planMode
-	if planSummary != "" {
-		state.PlanSummary = planSummary
-		state.PlanSHA256 = planSHA
-	}
-	if prevMode != planMode || planSummary != "" {
-		if wf.PlanConfirmation == "always" {
-			state.PlanConfirmed = false
-			state.PlanConfirmPending = true
-		} else if wf.PlanConfirmation == "auto" && prevMode == PlanModeDiscovery && planMode == PlanModeDetailed {
-			state.PlanConfirmed = false
-			state.PlanConfirmPending = true
-		}
-	}
-	appendWorkflowHistory(state, state.Phase, state.Phase, "plan_updated", "plan_mode="+planMode, state.BoundHeadSHA, state.BoundNonExemptTreeHash, nowFn())
-	if !opts.DryRun {
-		if err := writeWorkflowInRoot(resolvedBase, loc, fileName, state); err != nil {
-			return nil, err
-		}
+	if err := writeWorkflowInRoot(resolvedBase, loc, fileName, state); err != nil {
+		return nil, err
 	}
 	return &WorkflowMutationResult{
 		OK:               true,
 		Mode:             cfg.Mode,
-		DryRun:           opts.DryRun,
+		DryRun:           false,
 		Branch:           branch,
 		BranchKey:        branchKey,
 		WorkflowPath:     fullPath,
@@ -523,6 +629,41 @@ func ConfirmBranchWorkflowPlan(ctx context.Context, repoRoot string, opts Confir
 	}
 	fileName := branchKey + ".json"
 
+	applyConfirm := func(state *BranchWorkflowState) {
+		state.PlanConfirmed = true
+		state.PlanConfirmPending = false
+		for i := range state.Tasks {
+			state.Tasks[i].OwnerConfirmed = true
+		}
+		reason := "owner confirmed workflow plan"
+		if note != "" {
+			reason += ": " + note
+		}
+		appendWorkflowHistory(state, state.Phase, state.Phase, "plan_confirmed", reason, state.BoundHeadSHA, state.BoundNonExemptTreeHash, nowFn())
+	}
+
+	if opts.DryRun {
+		state, fullPath, found, rerr := workflowStorePeekState(loc, fileName)
+		if rerr != nil {
+			return nil, rerr
+		}
+		if !found {
+			return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'stewardkit workflow init'", sanitizeSpecInline(branch))
+		}
+		applyConfirm(state)
+		return &WorkflowMutationResult{
+			OK:               true,
+			Mode:             cfg.Mode,
+			DryRun:           true,
+			Branch:           branch,
+			BranchKey:        branchKey,
+			WorkflowPath:     fullPath,
+			NextRequiredStep: nextRequiredStepForState(state, cfg),
+			State:            state,
+			Warnings:         []string{},
+		}, nil
+	}
+
 	wfRoot, wfAbs, resolvedBase, unlock, err := lockWorkflowStore(ctx, loc, nowFn)
 	if err != nil {
 		return nil, err
@@ -537,25 +678,14 @@ func ConfirmBranchWorkflowPlan(ctx context.Context, repoRoot string, opts Confir
 	if !found {
 		return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'stewardkit workflow init'", sanitizeSpecInline(branch))
 	}
-	state.PlanConfirmed = true
-	state.PlanConfirmPending = false
-	for i := range state.Tasks {
-		state.Tasks[i].OwnerConfirmed = true
-	}
-	reason := "owner confirmed workflow plan"
-	if note != "" {
-		reason += ": " + note
-	}
-	appendWorkflowHistory(state, state.Phase, state.Phase, "plan_confirmed", reason, state.BoundHeadSHA, state.BoundNonExemptTreeHash, nowFn())
-	if !opts.DryRun {
-		if err := writeWorkflowInRoot(resolvedBase, loc, fileName, state); err != nil {
-			return nil, err
-		}
+	applyConfirm(state)
+	if err := writeWorkflowInRoot(resolvedBase, loc, fileName, state); err != nil {
+		return nil, err
 	}
 	return &WorkflowMutationResult{
 		OK:               true,
 		Mode:             cfg.Mode,
-		DryRun:           opts.DryRun,
+		DryRun:           false,
 		Branch:           branch,
 		BranchKey:        branchKey,
 		WorkflowPath:     fullPath,
@@ -583,7 +713,7 @@ func ReadBranchWorkflow(ctx context.Context, repoRoot string, opts WorkflowOptio
 			Warnings:          []string{},
 		}, nil
 	}
-	wfCfg := effectiveWorkflowConfig(cfg)
+	wfCfg := cfg.EffectiveWorkflow()
 	branch, branchKey, err := resolveWorkflowBranch(ctx, storeRepo, opts.Branch)
 	if err != nil {
 		return nil, err
@@ -632,7 +762,18 @@ func ReadBranchWorkflow(ctx context.Context, repoRoot string, opts WorkflowOptio
 	if baseRef == "" {
 		baseRef = state.BaseRef
 	}
-	headSHA, treeHash, zeroChangeExit, _, _, _ := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, cfg)
+	var (
+		headSHA        string
+		treeHash       string
+		zeroChangeExit bool
+	)
+	if opts.PreResolvedLiveGit != nil {
+		headSHA = strings.TrimSpace(opts.PreResolvedLiveGit.HeadSHA)
+		treeHash = strings.TrimSpace(opts.PreResolvedLiveGit.NonExemptTreeHash)
+		zeroChangeExit = opts.PreResolvedLiveGit.ZeroChangeExit
+	} else {
+		headSHA, treeHash, zeroChangeExit, _, _, _ = resolveWorkflowLiveGit(ctx, storeRepo, baseRef, cfg, false)
+	}
 	drifted, driftReason := ReconcileBranchWorkflowState(state, headSHA, treeHash, zeroChangeExit, nowFn())
 	if drifted && reconcile && !opts.DryRun {
 		wfRoot.Close()
@@ -692,6 +833,141 @@ func AdvanceBranchWorkflow(ctx context.Context, repoRoot string, opts AdvanceWor
 		return nil, err
 	}
 	fileName := branchKey + ".json"
+	toPhase := strings.TrimSpace(opts.ToPhase)
+	wf := cfg.EffectiveWorkflow()
+
+	// K9/K11: Peek workflow state and resolve git/receipt/spec/verification checks pre-lock.
+	peekState, peekPath, peekFound, peekErr := workflowStorePeekState(loc, fileName)
+	if peekErr != nil {
+		return nil, peekErr
+	}
+	if !peekFound {
+		return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'stewardkit workflow init'", sanitizeSpecInline(branch))
+	}
+
+	baseRef := strings.TrimSpace(opts.BaseRef)
+	if baseRef == "" {
+		baseRef = peekState.BaseRef
+	}
+	headSHA, treeHash, zeroChangeExit, _, _, _ := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, cfg, false)
+	receiptEv := loadWorkflowArchitectTriggerEvidence(loc, treeHash)
+
+	var persistedSpecRev int
+	if toPhase == WorkflowPhaseS7B {
+		if meta, metaFound, metaErr := readBranchSpecMetaFromLoc(loc, branch); metaErr == nil && metaFound && meta != nil && meta.Revision > 0 {
+			persistedSpecRev = meta.Revision
+		}
+	}
+
+	var (
+		fixVerifyChecked bool
+		fixVerifyOK      bool
+		fixVerifyDetail  string
+	)
+	if toPhase == WorkflowPhaseS6 && peekState.Phase == WorkflowPhaseS5 && wf.FixVerifyMode == "enforce" {
+		ok, detail, verr := VerifyPreCommitFixVerify(ctx, repoRoot, VerifyOptions{
+			BaseRef:  baseRef,
+			HomeDir:  opts.HomeDir,
+			Config:   cfg,
+			Env:      opts.Env,
+			Platform: opts.Platform,
+		})
+		fixVerifyChecked = true
+		if verr != nil {
+			fixVerifyOK = false
+			fixVerifyDetail = prescreens.RedactSecretsInText(verr.Error())
+		} else {
+			fixVerifyOK = ok
+			fixVerifyDetail = detail
+		}
+	}
+
+	var (
+		deliveryReceiptChecked bool
+		deliveryReceiptOK      bool
+		deliveryReceiptDetail  string
+	)
+	if toPhase == WorkflowPhaseS10 && strings.EqualFold(strings.TrimSpace(opts.Event), "delivered") && wf.SweepGate == "enforce" && !zeroChangeExit {
+		vres, verr := VerifyReceipt(ctx, repoRoot, VerifyOptions{
+			BaseRef:  baseRef,
+			HomeDir:  opts.HomeDir,
+			Config:   cfg,
+			Env:      opts.Env,
+			Platform: opts.Platform,
+		})
+		deliveryReceiptChecked = true
+		if verr != nil {
+			deliveryReceiptOK = false
+			deliveryReceiptDetail = prescreens.RedactSecretsInText(verr.Error())
+		} else if vres == nil || !vres.OK {
+			deliveryReceiptOK = false
+			if vres != nil && len(vres.Issues) > 0 {
+				deliveryReceiptDetail = strings.Join(vres.Issues, "; ")
+			} else {
+				deliveryReceiptDetail = "sweep receipt verification failed"
+			}
+		} else {
+			deliveryReceiptOK = true
+		}
+	}
+
+	applyAdvance := func(state *BranchWorkflowState) (drifted bool, driftReason string, handledDriftToS6 bool, err error) {
+		now := nowFn().UTC()
+		prevPhase := state.Phase
+		drifted, driftReason = ReconcileBranchWorkflowState(state, headSHA, treeHash, zeroChangeExit, now)
+
+		// T4 drift reconciliation edge case: if S7/S8/S9/S10 already auto-demoted to S6, persist cleanly.
+		if toPhase == WorkflowPhaseS6 && drifted && state.Phase == WorkflowPhaseS6 &&
+			(prevPhase == WorkflowPhaseS7 || prevPhase == WorkflowPhaseS8 || prevPhase == WorkflowPhaseS9 || prevPhase == WorkflowPhaseS10) {
+			return drifted, driftReason, true, nil
+		}
+
+		tctx := WorkflowTransitionContext{
+			Event:                  opts.Event,
+			Reason:                 opts.Reason,
+			ArchitectRequired:      opts.ArchitectRequired,
+			LiveHeadSHA:            headSHA,
+			LiveTreeHash:           treeHash,
+			LiveZeroChangeExit:     zeroChangeExit,
+			LiveGitDrifted:         drifted,
+			ReceiptEvidence:        receiptEv,
+			FixVerifyChecked:       fixVerifyChecked,
+			FixVerifyOK:            fixVerifyOK,
+			FixVerifyDetail:        fixVerifyDetail,
+			DeliveryReceiptChecked: deliveryReceiptChecked,
+			DeliveryReceiptOK:      deliveryReceiptOK,
+			DeliveryReceiptDetail:  deliveryReceiptDetail,
+		}
+		if err := ValidateWorkflowTransition(state, toPhase, cfg, tctx); err != nil {
+			return drifted, driftReason, false, err
+		}
+		applyWorkflowTransition(state, toPhase, opts.Event, opts.Reason, headSHA, treeHash, zeroChangeExit, opts.ArchitectRequired, opts.ArchitectTriggerReason, persistedSpecRev, now, cfg)
+		return drifted, driftReason, false, nil
+	}
+
+	if opts.DryRun {
+		drifted, driftReason, _, aerr := applyAdvance(peekState)
+		if aerr != nil {
+			return nil, aerr
+		}
+		warnings := []string{}
+		if drifted {
+			warnings = append(warnings, driftReason)
+		}
+		return &WorkflowMutationResult{
+			OK:               true,
+			Mode:             cfg.Mode,
+			DryRun:           true,
+			Branch:           branch,
+			BranchKey:        branchKey,
+			WorkflowPath:     peekPath,
+			DriftDetected:    drifted,
+			DriftReason:      driftReason,
+			NextRequiredStep: nextRequiredStepForState(peekState, cfg),
+			State:            peekState,
+			Warnings:         warnings,
+		}, nil
+	}
 
 	wfRoot, wfAbs, resolvedBase, unlock, err := lockWorkflowStore(ctx, loc, nowFn)
 	if err != nil {
@@ -708,26 +984,15 @@ func AdvanceBranchWorkflow(ctx context.Context, repoRoot string, opts AdvanceWor
 		return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'stewardkit workflow init'", sanitizeSpecInline(branch))
 	}
 
-	baseRef := strings.TrimSpace(opts.BaseRef)
-	if baseRef == "" {
-		baseRef = state.BaseRef
-	}
-	headSHA, treeHash, zeroChangeExit, _, _, _ := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, cfg)
-	now := nowFn().UTC()
-	drifted, driftReason := ReconcileBranchWorkflowState(state, headSHA, treeHash, zeroChangeExit, now)
-
-	if err := ValidateWorkflowTransition(state, opts.ToPhase, opts.Reason, opts.ArchitectRequired, cfg, treeHash, zeroChangeExit); err != nil {
-		if drifted && !opts.DryRun {
+	drifted, driftReason, _, aerr := applyAdvance(state)
+	if aerr != nil {
+		if drifted {
 			_ = writeWorkflowInRoot(resolvedBase, loc, fileName, state)
 		}
-		return nil, err
+		return nil, aerr
 	}
-	applyWorkflowTransition(state, strings.TrimSpace(opts.ToPhase), opts.Event, opts.Reason, headSHA, treeHash, zeroChangeExit, opts.ArchitectRequired, opts.ArchitectTriggerReason, now, cfg)
-
-	if !opts.DryRun {
-		if err := writeWorkflowInRoot(resolvedBase, loc, fileName, state); err != nil {
-			return nil, err
-		}
+	if err := writeWorkflowInRoot(resolvedBase, loc, fileName, state); err != nil {
+		return nil, err
 	}
 	warnings := []string{}
 	if drifted {
@@ -736,7 +1001,7 @@ func AdvanceBranchWorkflow(ctx context.Context, repoRoot string, opts AdvanceWor
 	return &WorkflowMutationResult{
 		OK:               true,
 		Mode:             cfg.Mode,
-		DryRun:           opts.DryRun,
+		DryRun:           false,
 		Branch:           branch,
 		BranchKey:        branchKey,
 		WorkflowPath:     fullPath,
@@ -767,6 +1032,44 @@ func AddWorkflowTask(ctx context.Context, repoRoot string, opts AddTaskOptions) 
 	}
 	fileName := branchKey + ".json"
 
+	applyAdd := func(state *BranchWorkflowState) error {
+		if len(state.Tasks) >= MaxWorkflowTasks {
+			return newReceiptError("workflow task count already at maximum of %d", MaxWorkflowTasks)
+		}
+		for _, existing := range state.Tasks {
+			if existing.ID == task.ID {
+				return newReceiptError("workflow task id %q already exists", prescreens.RedactSecretsInText(task.ID))
+			}
+		}
+		state.Tasks = append(state.Tasks, task)
+		appendWorkflowHistory(state, state.Phase, state.Phase, "task_added", task.Slot+":"+task.ID, state.BoundHeadSHA, state.BoundNonExemptTreeHash, nowFn())
+		return nil
+	}
+
+	if opts.DryRun {
+		state, fullPath, found, rerr := workflowStorePeekState(loc, fileName)
+		if rerr != nil {
+			return nil, rerr
+		}
+		if !found {
+			return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'stewardkit workflow init'", sanitizeSpecInline(branch))
+		}
+		if aerr := applyAdd(state); aerr != nil {
+			return nil, aerr
+		}
+		return &WorkflowMutationResult{
+			OK:               true,
+			Mode:             cfg.Mode,
+			DryRun:           true,
+			Branch:           branch,
+			BranchKey:        branchKey,
+			WorkflowPath:     fullPath,
+			NextRequiredStep: nextRequiredStepForState(state, cfg),
+			State:            state,
+			Warnings:         []string{},
+		}, nil
+	}
+
 	wfRoot, wfAbs, resolvedBase, unlock, err := lockWorkflowStore(ctx, loc, nowFn)
 	if err != nil {
 		return nil, err
@@ -781,25 +1084,16 @@ func AddWorkflowTask(ctx context.Context, repoRoot string, opts AddTaskOptions) 
 	if !found {
 		return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'stewardkit workflow init'", sanitizeSpecInline(branch))
 	}
-	if len(state.Tasks) >= MaxWorkflowTasks {
-		return nil, newReceiptError("workflow task count already at maximum of %d", MaxWorkflowTasks)
+	if aerr := applyAdd(state); aerr != nil {
+		return nil, aerr
 	}
-	for _, existing := range state.Tasks {
-		if existing.ID == task.ID {
-			return nil, newReceiptError("workflow task id %q already exists", prescreens.RedactSecretsInText(task.ID))
-		}
-	}
-	state.Tasks = append(state.Tasks, task)
-	appendWorkflowHistory(state, state.Phase, state.Phase, "task_added", task.Slot+":"+task.ID, state.BoundHeadSHA, state.BoundNonExemptTreeHash, nowFn())
-	if !opts.DryRun {
-		if err := writeWorkflowInRoot(resolvedBase, loc, fileName, state); err != nil {
-			return nil, err
-		}
+	if err := writeWorkflowInRoot(resolvedBase, loc, fileName, state); err != nil {
+		return nil, err
 	}
 	return &WorkflowMutationResult{
 		OK:               true,
 		Mode:             cfg.Mode,
-		DryRun:           opts.DryRun,
+		DryRun:           false,
 		Branch:           branch,
 		BranchKey:        branchKey,
 		WorkflowPath:     fullPath,
@@ -850,6 +1144,168 @@ func RecordWorkflowTask(ctx context.Context, repoRoot string, opts RecordTaskOpt
 	}
 	fileName := branchKey + ".json"
 
+	// K9/K11: Peek workflow state and resolve live git pre-lock; only probe commitTS for in_loop domain tasks.
+	peekState, peekPath, peekFound, peekErr := workflowStorePeekState(loc, fileName)
+	if peekErr != nil {
+		return nil, peekErr
+	}
+	if !peekFound {
+		return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'stewardkit workflow init'", sanitizeSpecInline(branch))
+	}
+	needCommitTS := false
+	for i := range peekState.Tasks {
+		if peekState.Tasks[i].ID == taskID {
+			needCommitTS = peekState.Tasks[i].Slot == TaskSlotInLoop && peekState.Tasks[i].Domain != ""
+			break
+		}
+	}
+	baseRef := strings.TrimSpace(opts.BaseRef)
+	if baseRef == "" {
+		baseRef = peekState.BaseRef
+	}
+	headSHA, treeHash, zeroChangeExit, commitTS, hasCommit, _ := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, cfg, needCommitTS)
+
+	applyRecord := func(state *BranchWorkflowState) (drifted bool, driftReason string, warnings []string, err error) {
+		idx := -1
+		for i := range state.Tasks {
+			if state.Tasks[i].ID == taskID {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return false, "", nil, newReceiptError("workflow task %q not found", prescreens.RedactSecretsInText(taskID))
+		}
+		now := nowFn().UTC()
+		drifted, driftReason = ReconcileBranchWorkflowState(state, headSHA, treeHash, zeroChangeExit, now)
+
+		wf := cfg.EffectiveWorkflow()
+		task := &state.Tasks[idx]
+		agentID := truncateUTF8Runes(sanitizeSpecInline(strings.TrimSpace(opts.AgentID)), maxStampFieldRunes)
+		loadedSkill := truncateUTF8Runes(sanitizeSpecInline(strings.TrimSpace(opts.LoadedSkill)), maxStampFieldRunes)
+		note := truncateUTF8Runes(sanitizeSpecInline(strings.TrimSpace(opts.Note)), maxWorkflowNoteRunes)
+
+		warnings = []string{}
+		if drifted {
+			warnings = append(warnings, driftReason)
+		}
+
+		if task.Slot == TaskSlotInLoop && (status == TaskStatusClean || status == TaskStatusFailed) {
+			if state.CommitStatus != CommitStatusSweptClean && wf.SweepGate != "off" {
+				return drifted, driftReason, warnings, newWorkflowError(ErrCodeWorkflowNotSweptClean, "in_loop task %q requires commit_status=SWEPT_CLEAN (current: %s; Defense #6)", prescreens.RedactSecretsInText(task.ID), state.CommitStatus)
+			}
+			if hasCommit && state.BoundNonExemptTreeHash != "" && treeHash != "" && state.BoundNonExemptTreeHash != treeHash {
+				return drifted, driftReason, warnings, newWorkflowError(ErrCodeWorkflowNotSweptClean, "in_loop task %q tree hash %s does not match live tree hash %s (Defense #5/#6)", prescreens.RedactSecretsInText(task.ID), shortHash(state.BoundNonExemptTreeHash), shortHash(treeHash))
+			}
+			if task.Domain != "" && status == TaskStatusClean {
+				if agentID == "" && strings.ToLower(strings.TrimSpace(cfg.OrchestrationMode)) != "single-agent" {
+					return drifted, driftReason, warnings, newWorkflowError(ErrCodeWorkflowSpawnRequired, "in_loop domain task %q requires --agent-id (Defense #6)", prescreens.RedactSecretsInText(task.ID))
+				}
+				hooksActive := true
+				if opts.SubagentSpawnHooksActive != nil {
+					hooksActive = *opts.SubagentSpawnHooksActive
+				}
+				singleAgent := strings.ToLower(strings.TrimSpace(cfg.OrchestrationMode)) == "single-agent"
+				if !singleAgent && hooksActive {
+					entries, spawnLogErr := loadObservedSpawnsFromStore(loc)
+					if spawnLogErr != nil {
+						return drifted, driftReason, warnings, spawnLogErr
+					}
+					foundFresh := false
+					for i := len(entries) - 1; i >= 0; i-- {
+						ent := entries[i]
+						if strings.ToLower(strings.TrimSpace(ent.Domain)) != task.Domain {
+							continue
+						}
+						entTS, ok := parseObservedSpawnTimestamp(ent.Timestamp)
+						if !ok {
+							continue
+						}
+						if !commitTS.IsZero() && entTS.Before(commitTS) {
+							continue
+						}
+						if ent.TreeHash != "" && treeHash != "" && ent.TreeHash != treeHash {
+							continue
+						}
+						foundFresh = true
+						break
+					}
+					if !foundFresh {
+						return drifted, driftReason, warnings, newWorkflowError(
+							ErrCodeWorkflowSpawnRequired,
+							"in_loop task %q requires a fresh observed %q spawn in spawn_log.json after HEAD commit timestamp (Defense #6)",
+							prescreens.RedactSecretsInText(task.ID),
+							prescreens.RedactSecretsInText(task.Domain),
+						)
+					}
+				} else if !commitTS.IsZero() && now.Before(commitTS) {
+					// Defense #9: ordered timestamp check for hookless / single-agent mode.
+					return drifted, driftReason, warnings, newWorkflowError(
+						ErrCodeWorkflowSpawnRequired,
+						"in_loop task %q verified_at timestamp (%s) precedes HEAD commit timestamp (%s) (Defense #9)",
+						prescreens.RedactSecretsInText(task.ID),
+						now.Format(time.RFC3339),
+						commitTS.Format(time.RFC3339),
+					)
+				}
+			}
+		}
+
+		task.Status = status
+		task.Findings = opts.Findings
+		task.SeverityTally = tally
+		task.BoundTreeHash = treeHash
+		task.BoundHeadSHA = headSHA
+		task.VerifiedAgentID = agentID
+		task.VerifiedLoadedSkill = loadedSkill
+		task.VerifiedAt = now.Format(time.RFC3339Nano)
+		if note != "" {
+			task.Note = note
+		}
+
+		if task.Slot == TaskSlotInLoop && status == TaskStatusFailed {
+			// Failure on an in_loop task locks implementation and forces S7A triage gate (Defense #8 + D3).
+			c, h, _, _, _ := parseSeverityTally(tally)
+			failEv := WorkflowArchitectTriggerEvidence{
+				SecurityCritical:    c,
+				SecurityHigh:        h,
+				HasNonCleanFindings: true,
+			}
+			req, trigReason := EvaluateDeterministicS7ATrigger(state, failEv, note, false, cfg)
+			state.ImplementationLocked = true
+			state.CommitStatus = CommitStatusCommittedUnswept
+			if req {
+				state.ArchitectRequired = true
+				state.ArchitectTriggerReason = truncateUTF8Runes(sanitizeSpecInline(trigReason), maxWorkflowReasonRunes)
+			}
+			appendWorkflowHistory(state, state.Phase, WorkflowPhaseS7A, "in_loop_task_failed", fmt.Sprintf("task %s failed (%d findings)", task.ID, opts.Findings), headSHA, treeHash, now)
+			state.Phase = WorkflowPhaseS7A
+		} else {
+			appendWorkflowHistory(state, state.Phase, state.Phase, "task_"+status, fmt.Sprintf("%s:%s", task.Slot, task.ID), headSHA, treeHash, now)
+		}
+		return drifted, driftReason, warnings, nil
+	}
+
+	if opts.DryRun {
+		drifted, driftReason, warnings, rerr := applyRecord(peekState)
+		if rerr != nil {
+			return nil, rerr
+		}
+		return &WorkflowMutationResult{
+			OK:               true,
+			Mode:             cfg.Mode,
+			DryRun:           true,
+			Branch:           branch,
+			BranchKey:        branchKey,
+			WorkflowPath:     peekPath,
+			DriftDetected:    drifted,
+			DriftReason:      driftReason,
+			NextRequiredStep: nextRequiredStepForState(peekState, cfg),
+			State:            peekState,
+			Warnings:         warnings,
+		}, nil
+	}
+
 	wfRoot, wfAbs, resolvedBase, unlock, err := lockWorkflowStore(ctx, loc, nowFn)
 	if err != nil {
 		return nil, err
@@ -864,132 +1320,20 @@ func RecordWorkflowTask(ctx context.Context, repoRoot string, opts RecordTaskOpt
 	if !found {
 		return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'stewardkit workflow init'", sanitizeSpecInline(branch))
 	}
-
-	idx := -1
-	for i := range state.Tasks {
-		if state.Tasks[i].ID == taskID {
-			idx = i
-			break
+	drifted, driftReason, warnings, rerr := applyRecord(state)
+	if rerr != nil {
+		if drifted && state.Phase == WorkflowPhaseS6 {
+			_ = writeWorkflowInRoot(resolvedBase, loc, fileName, state)
 		}
+		return nil, rerr
 	}
-	if idx < 0 {
-		return nil, newReceiptError("workflow task %q not found", prescreens.RedactSecretsInText(taskID))
-	}
-
-	baseRef := strings.TrimSpace(opts.BaseRef)
-	if baseRef == "" {
-		baseRef = state.BaseRef
-	}
-	headSHA, treeHash, zeroChangeExit, commitTS, hasCommit, _ := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, cfg)
-	now := nowFn().UTC()
-	drifted, driftReason := ReconcileBranchWorkflowState(state, headSHA, treeHash, zeroChangeExit, now)
-
-	wf := effectiveWorkflowConfig(cfg)
-	task := &state.Tasks[idx]
-	agentID := truncateUTF8Runes(sanitizeSpecInline(strings.TrimSpace(opts.AgentID)), maxStampFieldRunes)
-	loadedSkill := truncateUTF8Runes(sanitizeSpecInline(strings.TrimSpace(opts.LoadedSkill)), maxStampFieldRunes)
-	note := truncateUTF8Runes(sanitizeSpecInline(strings.TrimSpace(opts.Note)), maxWorkflowNoteRunes)
-
-	warnings := []string{}
-	if drifted {
-		warnings = append(warnings, driftReason)
-	}
-
-	if task.Slot == TaskSlotInLoop && (status == TaskStatusClean || status == TaskStatusFailed) {
-		if state.CommitStatus != CommitStatusSweptClean && wf.SweepGate != "off" {
-			if drifted && !opts.DryRun {
-				_ = writeWorkflowInRoot(resolvedBase, loc, fileName, state)
-			}
-			return nil, newWorkflowError(ErrCodeWorkflowNotSweptClean, "in_loop task %q requires commit_status=SWEPT_CLEAN (current: %s; Defense #6)", prescreens.RedactSecretsInText(task.ID), state.CommitStatus)
-		}
-		if hasCommit && state.BoundNonExemptTreeHash != "" && treeHash != "" && state.BoundNonExemptTreeHash != treeHash {
-			return nil, newWorkflowError(ErrCodeWorkflowNotSweptClean, "in_loop task %q tree hash %s does not match live tree hash %s (Defense #5/#6)", prescreens.RedactSecretsInText(task.ID), shortHash(state.BoundNonExemptTreeHash), shortHash(treeHash))
-		}
-		if task.Domain != "" && status == TaskStatusClean {
-			if agentID == "" && strings.ToLower(strings.TrimSpace(cfg.OrchestrationMode)) != "single-agent" {
-				return nil, newWorkflowError(ErrCodeWorkflowSpawnRequired, "in_loop domain task %q requires --agent-id (Defense #6)", prescreens.RedactSecretsInText(task.ID))
-			}
-			hooksActive := true
-			if opts.SubagentSpawnHooksActive != nil {
-				hooksActive = *opts.SubagentSpawnHooksActive
-			}
-			singleAgent := strings.ToLower(strings.TrimSpace(cfg.OrchestrationMode)) == "single-agent"
-			if !singleAgent && hooksActive {
-				entries, spawnLogErr := loadObservedSpawnsFromStore(loc)
-				if spawnLogErr != nil {
-					return nil, spawnLogErr
-				}
-				foundFresh := false
-				for i := len(entries) - 1; i >= 0; i-- {
-					ent := entries[i]
-					if strings.ToLower(strings.TrimSpace(ent.Domain)) != task.Domain {
-						continue
-					}
-					entTS, ok := parseObservedSpawnTimestamp(ent.Timestamp)
-					if !ok {
-						continue
-					}
-					if !commitTS.IsZero() && entTS.Before(commitTS) {
-						continue
-					}
-					if ent.TreeHash != "" && treeHash != "" && ent.TreeHash != treeHash {
-						continue
-					}
-					foundFresh = true
-					break
-				}
-				if !foundFresh {
-					return nil, newWorkflowError(
-						ErrCodeWorkflowSpawnRequired,
-						"in_loop task %q requires a fresh observed %q spawn in spawn_log.json after HEAD commit timestamp (Defense #6)",
-						prescreens.RedactSecretsInText(task.ID),
-						prescreens.RedactSecretsInText(task.Domain),
-					)
-				}
-			} else if !commitTS.IsZero() && now.Before(commitTS) {
-				// Defense #9: ordered timestamp check for hookless / single-agent mode.
-				return nil, newWorkflowError(
-					ErrCodeWorkflowSpawnRequired,
-					"in_loop task %q verified_at timestamp (%s) precedes HEAD commit timestamp (%s) (Defense #9)",
-					prescreens.RedactSecretsInText(task.ID),
-					now.Format(time.RFC3339),
-					commitTS.Format(time.RFC3339),
-				)
-			}
-		}
-	}
-
-	task.Status = status
-	task.Findings = opts.Findings
-	task.SeverityTally = tally
-	task.BoundTreeHash = treeHash
-	task.BoundHeadSHA = headSHA
-	task.VerifiedAgentID = agentID
-	task.VerifiedLoadedSkill = loadedSkill
-	task.VerifiedAt = now.Format(time.RFC3339Nano)
-	if note != "" {
-		task.Note = note
-	}
-
-	if task.Slot == TaskSlotInLoop && status == TaskStatusFailed {
-		// Failure on an in_loop task locks implementation and forces S7A triage gate (Defense #8).
-		state.ImplementationLocked = true
-		state.CommitStatus = CommitStatusCommittedUnswept
-		appendWorkflowHistory(state, state.Phase, WorkflowPhaseS7A, "in_loop_task_failed", fmt.Sprintf("task %s failed (%d findings)", task.ID, opts.Findings), headSHA, treeHash, now)
-		state.Phase = WorkflowPhaseS7A
-	} else {
-		appendWorkflowHistory(state, state.Phase, state.Phase, "task_"+status, fmt.Sprintf("%s:%s", task.Slot, task.ID), headSHA, treeHash, now)
-	}
-
-	if !opts.DryRun {
-		if err := writeWorkflowInRoot(resolvedBase, loc, fileName, state); err != nil {
-			return nil, err
-		}
+	if err := writeWorkflowInRoot(resolvedBase, loc, fileName, state); err != nil {
+		return nil, err
 	}
 	return &WorkflowMutationResult{
 		OK:               true,
 		Mode:             cfg.Mode,
-		DryRun:           opts.DryRun,
+		DryRun:           false,
 		Branch:           branch,
 		BranchKey:        branchKey,
 		WorkflowPath:     fullPath,
@@ -1027,6 +1371,60 @@ func RemoveWorkflowTask(ctx context.Context, repoRoot string, opts RemoveTaskOpt
 	}
 	fileName := branchKey + ".json"
 
+	if opts.DryRun {
+		state, fullPath, found, rerr := workflowStorePeekState(loc, fileName)
+		if rerr != nil {
+			return nil, rerr
+		}
+		if !found {
+			return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'stewardkit workflow init'", sanitizeSpecInline(branch))
+		}
+		idx := -1
+		for i := range state.Tasks {
+			if state.Tasks[i].ID == taskID {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return nil, newReceiptError("workflow task %q not found", prescreens.RedactSecretsInText(taskID))
+		}
+		task := state.Tasks[idx]
+		allowedPhase := state.Phase == WorkflowPhaseS1 || state.Phase == WorkflowPhaseS8B
+		locked := task.OwnerConfirmed || task.Status == TaskStatusFailed || !allowedPhase
+		warnings := []string{}
+		if locked {
+			valid, peekErr := peekAllowOnceValid(ctx, loc, AllowActionWorkflowOverride, nowFn)
+			if peekErr != nil {
+				return nil, peekErr
+			}
+			if !valid {
+				return nil, newWorkflowError(
+					ErrCodeWorkflowTaskLocked,
+					"task %q is locked (phase=%s, owner_confirmed=%v, status=%s; Defense #1); owner must grant 'stewardkit hooks allow-once --action workflow-override --reason \"<why>\"' in terminal",
+					prescreens.RedactSecretsInText(task.ID),
+					state.Phase,
+					task.OwnerConfirmed,
+					task.Status,
+				)
+			}
+			warnings = append(warnings, "workflow-override allow-once matched (dry-run; token not consumed)")
+		}
+		state.Tasks = append(state.Tasks[:idx], state.Tasks[idx+1:]...)
+		appendWorkflowHistory(state, state.Phase, state.Phase, "task_removed", task.ID+": "+reason, state.BoundHeadSHA, state.BoundNonExemptTreeHash, nowFn())
+		return &WorkflowMutationResult{
+			OK:               true,
+			Mode:             cfg.Mode,
+			DryRun:           true,
+			Branch:           branch,
+			BranchKey:        branchKey,
+			WorkflowPath:     fullPath,
+			NextRequiredStep: nextRequiredStepForState(state, cfg),
+			State:            state,
+			Warnings:         warnings,
+		}, nil
+	}
+
 	wfRoot, wfAbs, resolvedBase, unlock, err := lockWorkflowStore(ctx, loc, nowFn)
 	if err != nil {
 		return nil, err
@@ -1058,58 +1456,38 @@ func RemoveWorkflowTask(ctx context.Context, repoRoot string, opts RemoveTaskOpt
 	locked := task.OwnerConfirmed || task.Status == TaskStatusFailed || !allowedPhase
 	warnings := []string{}
 	if locked {
-		if opts.DryRun {
-			valid, peekErr := peekAllowOnceValid(ctx, loc, AllowActionWorkflowOverride, nowFn)
-			if peekErr != nil {
-				return nil, peekErr
-			}
-			if !valid {
-				return nil, newWorkflowError(
-					ErrCodeWorkflowTaskLocked,
-					"task %q is locked (phase=%s, owner_confirmed=%v, status=%s; Defense #1); owner must grant 'stewardkit hooks allow-once --action workflow-override --reason \"<why>\"' in terminal",
-					prescreens.RedactSecretsInText(task.ID),
-					state.Phase,
-					task.OwnerConfirmed,
-					task.Status,
-				)
-			}
-			warnings = append(warnings, "workflow-override allow-once matched (dry-run; token not consumed)")
-		} else {
-			allowRes, allowErr := ConsumeAllowOnce(ctx, repoRoot, AllowActionWorkflowOverride, AllowOnceOptions{
-				HomeDir:  opts.HomeDir,
-				Config:   cfg,
-				Env:      opts.Env,
-				Platform: opts.Platform,
-				Now:      opts.Now,
-			})
-			if allowErr != nil {
-				return nil, allowErr
-			}
-			if allowRes == nil || !allowRes.Consumed {
-				return nil, newWorkflowError(
-					ErrCodeWorkflowTaskLocked,
-					"task %q is locked (phase=%s, owner_confirmed=%v, status=%s; Defense #1); owner must grant 'stewardkit hooks allow-once --action workflow-override --reason \"<why>\"' in terminal",
-					prescreens.RedactSecretsInText(task.ID),
-					state.Phase,
-					task.OwnerConfirmed,
-					task.Status,
-				)
-			}
-			warnings = append(warnings, "removed locked workflow task via owner-granted allow-once (workflow-override)")
+		allowRes, allowErr := ConsumeAllowOnce(ctx, repoRoot, AllowActionWorkflowOverride, AllowOnceOptions{
+			HomeDir:  opts.HomeDir,
+			Config:   cfg,
+			Env:      opts.Env,
+			Platform: opts.Platform,
+			Now:      opts.Now,
+		})
+		if allowErr != nil {
+			return nil, allowErr
 		}
+		if allowRes == nil || !allowRes.Consumed {
+			return nil, newWorkflowError(
+				ErrCodeWorkflowTaskLocked,
+				"task %q is locked (phase=%s, owner_confirmed=%v, status=%s; Defense #1); owner must grant 'stewardkit hooks allow-once --action workflow-override --reason \"<why>\"' in terminal",
+				prescreens.RedactSecretsInText(task.ID),
+				state.Phase,
+				task.OwnerConfirmed,
+				task.Status,
+			)
+		}
+		warnings = append(warnings, "removed locked workflow task via owner-granted allow-once (workflow-override)")
 	}
 
 	state.Tasks = append(state.Tasks[:idx], state.Tasks[idx+1:]...)
 	appendWorkflowHistory(state, state.Phase, state.Phase, "task_removed", task.ID+": "+reason, state.BoundHeadSHA, state.BoundNonExemptTreeHash, nowFn())
-	if !opts.DryRun {
-		if err := writeWorkflowInRoot(resolvedBase, loc, fileName, state); err != nil {
-			return nil, err
-		}
+	if err := writeWorkflowInRoot(resolvedBase, loc, fileName, state); err != nil {
+		return nil, err
 	}
 	return &WorkflowMutationResult{
 		OK:               true,
 		Mode:             cfg.Mode,
-		DryRun:           opts.DryRun,
+		DryRun:           false,
 		Branch:           branch,
 		BranchKey:        branchKey,
 		WorkflowPath:     fullPath,
@@ -1247,9 +1625,11 @@ func SyncWorkflowAfterSpecSave(
 		state.LastSpecRevision = revision
 	}
 	now := nowFn().UTC()
+	wf := cfg.EffectiveWorkflow()
+	needOwnerCheckin := ownerCheckinRequired && wf.PlanConfirmation != "off"
 	if (state.Phase == WorkflowPhaseS3 || state.Phase == WorkflowPhaseS7B) &&
 		state.PlanMode == PlanModeDetailed &&
-		!ownerCheckinRequired &&
+		!needOwnerCheckin &&
 		(state.RequiredSpecRevision == 0 || state.LastSpecRevision >= state.RequiredSpecRevision) {
 		applyWorkflowTransition(
 			state,
@@ -1261,13 +1641,17 @@ func SyncWorkflowAfterSpecSave(
 			state.BoundZeroChangeExit,
 			false,
 			"",
+			revision,
 			now,
 			cfg,
 		)
-	} else if ownerCheckinRequired && (state.Phase == WorkflowPhaseS3 || state.Phase == WorkflowPhaseS7B) {
+	} else if needOwnerCheckin && (state.Phase == WorkflowPhaseS3 || state.Phase == WorkflowPhaseS7B) {
 		state.PlanConfirmPending = true
 		appendWorkflowHistory(state, state.Phase, state.Phase, "spec_saved_checkin_required", fmt.Sprintf("architect spec v%d requires owner check-in", revision), state.BoundHeadSHA, state.BoundNonExemptTreeHash, now)
 	} else {
+		if wf.PlanConfirmation == "off" && (state.Phase == WorkflowPhaseS3 || state.Phase == WorkflowPhaseS7B) {
+			state.PlanConfirmPending = false
+		}
 		appendWorkflowHistory(state, state.Phase, state.Phase, "spec_saved", fmt.Sprintf("architect spec v%d saved", revision), state.BoundHeadSHA, state.BoundNonExemptTreeHash, now)
 	}
 	return writeWorkflowInRoot(resolvedBase, loc, fileName, state)
@@ -1338,7 +1722,7 @@ func MarkWorkflowSweptClean(
 	state.ImplementationLocked = true
 
 	target := WorkflowPhaseS8
-	if !hasPendingSlotTasks(state.Tasks, TaskSlotInLoop) {
+	if allInLoopTasksCleanForTree(state.Tasks, treeHash) {
 		if hasPendingSlotTasks(state.Tasks, TaskSlotPostLoop) {
 			target = WorkflowPhaseS9
 		} else {
@@ -1346,21 +1730,23 @@ func MarkWorkflowSweptClean(
 		}
 	}
 	if state.Phase == WorkflowPhaseS7 {
-		applyWorkflowTransition(state, target, "sweep_verify_ok", "sweep-verify cleared cleanly", headSHA, treeHash, false, false, "", now, cfg)
+		applyWorkflowTransition(state, target, "sweep_verify_ok", "sweep-verify cleared cleanly", headSHA, treeHash, false, false, "", 0, now, cfg)
 	} else {
 		appendWorkflowHistory(state, state.Phase, state.Phase, "sweep_verify_ok", "sweep-verify cleared cleanly", headSHA, treeHash, now)
 	}
 	return writeWorkflowInRoot(resolvedBase, loc, fileName, state)
 }
 
-// MarkWorkflowTriageFindings transitions an active branch workflow in S7 to S7A
-// and locks implementation when triage records >0 findings. No-op when absent or ModeExcluded.
+// MarkWorkflowTriageFindings transitions an active branch workflow in S7 to S7A,
+// evaluates deterministic S7A -> S7B Architect triggers (D1-D3), and locks
+// implementation when triage records >0 findings. No-op when absent or ModeExcluded.
 func MarkWorkflowTriageFindings(
 	ctx context.Context,
 	repoRoot string,
 	cfg *config.Config,
 	branch, headSHA, treeHash string,
 	findings int,
+	architectRequired bool,
 	opts config.ResolveOptions,
 	nowFn func() time.Time,
 ) error {
@@ -1396,6 +1782,14 @@ func MarkWorkflowTriageFindings(
 	if readErr != nil || !found {
 		return readErr
 	}
+	ev := loadWorkflowArchitectTriggerEvidence(loc, treeHash)
+	if findings > ev.TriageFindings {
+		ev.TriageFindings = findings
+	}
+	ev.HasNonCleanFindings = true
+	if architectRequired {
+		ev.TriageArchitectFlag = true
+	}
 	if nowFn == nil {
 		nowFn = time.Now
 	}
@@ -1411,16 +1805,19 @@ func MarkWorkflowTriageFindings(
 		return err
 	}
 	if state.Phase == WorkflowPhaseS7 {
+		reason := fmt.Sprintf("triage recorded %d finding(s)", findings)
+		req, trigReason := EvaluateDeterministicS7ATrigger(state, ev, reason, architectRequired, cfg)
 		applyWorkflowTransition(
 			state,
 			WorkflowPhaseS7A,
 			"triage_findings",
-			fmt.Sprintf("triage recorded %d finding(s)", findings),
+			reason,
 			headSHA,
 			treeHash,
 			false,
-			false,
-			"",
+			req,
+			trigReason,
+			0,
 			nowFn().UTC(),
 			cfg,
 		)

@@ -240,7 +240,7 @@ func TestWorkflowFullLifecycleAndAllDefenses(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ComputeNonExemptTreeHash: %v", err)
 	}
-	if err := MarkWorkflowTriageFindings(ctx, repo, cfg, curBranch, head, treeHash, 2, config.ResolveOptions{HomeDir: home}, nowFn); err != nil {
+	if err := MarkWorkflowTriageFindings(ctx, repo, cfg, curBranch, head, treeHash, 2, false, config.ResolveOptions{HomeDir: home}, nowFn); err != nil {
 		t.Fatalf("MarkWorkflowTriageFindings: %v", err)
 	}
 	st, err = ReadBranchWorkflow(ctx, repo, baseOpts, false)
@@ -285,9 +285,40 @@ func TestWorkflowFullLifecycleAndAllDefenses(t *testing.T) {
 	})
 	mustWorkflowErrorCode(t, err, ErrCodeWorkflowTransitionDenied)
 
-	// S4 -> S5 -> S6 -> S7 -> MarkWorkflowSweptClean -> S8.
+	// S4 -> S5 -> S6 (requires live clean --pre-commit fix-verify stamp under fix_verify_mode=enforce) -> S7 -> MarkWorkflowSweptClean -> S8.
 	if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: baseOpts, ToPhase: WorkflowPhaseS5}); err != nil {
 		t.Fatalf("S4 -> S5: %v", err)
+	}
+	// T2: S5 -> S6 without clean --pre-commit fix-verify stamp fails closed under fix_verify_mode=enforce.
+	_, err = AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: baseOpts, ToPhase: WorkflowPhaseS6})
+	mustWorkflowErrorCode(t, err, ErrCodeWorkflowTransitionDenied)
+
+	// Record matching fix-verify spawn + clean pre-commit stamp; S5 -> S6 now succeeds.
+	fvSpawnTS := now.Add(time.Second).UTC().Format(time.RFC3339Nano)
+	if err := RecordObservedSpawn(repo, cfg.Mode, ObservedSpawnEntry{
+		Timestamp:      fvSpawnTS,
+		Domain:         PassTriage,
+		LoadedSkill:    "triage",
+		Model:          "Medium",
+		ResolvedTier:   config.ModelTierStandard,
+		ResolvedEffort: config.EffortHigh,
+	}, config.ResolveOptions{HomeDir: home}); err != nil {
+		t.Fatalf("RecordObservedSpawn(fix-verify): %v", err)
+	}
+	sibs := 1
+	if _, err := StampPass(ctx, repo, StampOptions{
+		BaseRef:         "main",
+		Pass:            PassFixVerify,
+		AgentID:         "fv-agent-1",
+		LoadedSkill:     "triage",
+		ModelTier:       config.ModelTierStandard,
+		Effort:          config.EffortHigh,
+		PreCommit:       true,
+		SiblingsChecked: &sibs,
+		HomeDir:         home,
+		Config:          cfg,
+	}); err != nil {
+		t.Fatalf("StampPass(fix-verify): %v", err)
 	}
 	if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: baseOpts, ToPhase: WorkflowPhaseS6}); err != nil {
 		t.Fatalf("S5 -> S6: %v", err)
@@ -600,4 +631,502 @@ func TestConfigDrivenModelOverrideSovereignty(t *testing.T) {
 	if !foundAdvisory {
 		t.Fatalf("expected advisory architect provenance warning, got: %v", saveRes.Warnings)
 	}
+}
+
+func TestWorkflowRound2K3K4CatchBK6K9K11(t *testing.T) {
+	ctx := context.Background()
+	repo, home, cfg := initTestRepo(t, "strict", "subagents")
+	resolveOpts := config.ResolveOptions{HomeDir: home}
+	now := time.Date(2026, 12, 26, 15, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time {
+		now = now.Add(time.Second)
+		return now
+	}
+	baseOpts := WorkflowOptions{
+		BaseRef: "main",
+		HomeDir: home,
+		Config:  cfg,
+		Now:     nowFn,
+	}
+
+	// K4: InitBranchWorkflow rejects default branch (including case-insensitive on darwin/windows).
+	mainOpts := baseOpts
+	mainOpts.Branch = "main"
+	_, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{WorkflowOptions: mainOpts, PlanMode: PlanModeDetailed})
+	mustWorkflowErrorCode(t, err, ErrCodeWorkflowTransitionDenied)
+	macMainOpts := baseOpts
+	macMainOpts.Branch = "MAIN"
+	macMainOpts.Platform = "darwin"
+	_, err = InitBranchWorkflow(ctx, repo, InitWorkflowOptions{WorkflowOptions: macMainOpts, PlanMode: PlanModeDetailed})
+	mustWorkflowErrorCode(t, err, ErrCodeWorkflowTransitionDenied)
+
+	// K9: DryRun on InitBranchWorkflow creates zero workflow/ directory or workflow.lock.
+	dryHome := t.TempDir()
+	dryOpts := WorkflowOptions{BaseRef: "main", HomeDir: dryHome, Config: cfg, Now: nowFn, DryRun: true, Branch: "feat/dry"}
+	wfDir, err := ResolveWorkflowStoreDir(repo, config.ResolveOptions{HomeDir: dryHome})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{WorkflowOptions: dryOpts, PlanMode: PlanModeDetailed}); err != nil {
+		t.Fatalf("InitBranchWorkflow(DryRun): %v", err)
+	}
+	if _, statErr := os.Stat(wfDir); !os.IsNotExist(statErr) {
+		t.Fatalf("expected zero workflow dir after DryRun init, stat err=%v", statErr)
+	}
+
+	// D4: Seed persisted v2 spec before InitBranchWorkflow.
+	cfgNoProv := *cfg
+	cfgNoProv.Specialists.ArchitectProvenance = "off"
+	specMD := validArchitectSpecMarkdown("", "")
+	if _, err := SaveBranchSpec(ctx, repo, &cfgNoProv, "feat/r2", specMD, SaveSpecOptions{
+		ModelTier: config.ModelTierFlagship, Effort: config.EffortHigh, ResolveOpts: resolveOpts,
+	}); err != nil {
+		t.Fatalf("save v1: %v", err)
+	}
+	if _, err := SaveBranchSpec(ctx, repo, &cfgNoProv, "feat/r2", specMD, SaveSpecOptions{
+		ModelTier: config.ModelTierFlagship, Effort: config.EffortHigh, ResolveOpts: resolveOpts,
+	}); err != nil {
+		t.Fatalf("save v2: %v", err)
+	}
+
+	// Initialize real workflow on feat/r2; verify D4 seeded LastSpecRevision=2.
+	r2Opts := baseOpts
+	r2Opts.Branch = "feat/r2"
+	initRes, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{
+		WorkflowOptions: r2Opts,
+		PlanMode:        PlanModeDetailed,
+		PlanSummary:     "Round 2 test",
+		Tasks:           []WorkflowTask{{ID: "aud-1", Title: "Audit", Slot: TaskSlotInLoop, Domain: "auditor"}},
+	})
+	if err != nil {
+		t.Fatalf("InitBranchWorkflow(feat/r2): %v", err)
+	}
+	if initRes.State.LastSpecRevision != 2 {
+		t.Fatalf("expected seeded LastSpecRevision=2, got %d", initRes.State.LastSpecRevision)
+	}
+
+	// K9: Remaining mutating ops with DryRun=true never create workflow.lock.
+	lockPath := filepath.Join(wfDir, workflowLockFileName)
+	dryR2 := r2Opts
+	dryR2.DryRun = true
+	if _, err := SetBranchWorkflowPlan(ctx, repo, SetPlanOptions{WorkflowOptions: dryR2, PlanMode: PlanModeDetailed, PlanSummary: "dry plan"}); err != nil {
+		t.Fatalf("SetBranchWorkflowPlan(DryRun): %v", err)
+	}
+	if _, err := ConfirmBranchWorkflowPlan(ctx, repo, ConfirmPlanOptions{WorkflowOptions: dryR2, OwnerApproved: true}); err != nil {
+		t.Fatalf("ConfirmBranchWorkflowPlan(DryRun): %v", err)
+	}
+	if _, err := AddWorkflowTask(ctx, repo, AddTaskOptions{WorkflowOptions: dryR2, Task: WorkflowTask{ID: "tmp-dry", Title: "Dry task", Slot: TaskSlotPostLoop}}); err != nil {
+		t.Fatalf("AddWorkflowTask(DryRun): %v", err)
+	}
+	if _, err := RecordWorkflowTask(ctx, repo, RecordTaskOptions{WorkflowOptions: dryR2, TaskID: "aud-1", Status: TaskStatusRunning}); err != nil {
+		t.Fatalf("RecordWorkflowTask(DryRun): %v", err)
+	}
+	if _, err := RemoveWorkflowTask(ctx, repo, RemoveTaskOptions{WorkflowOptions: dryR2, TaskID: "aud-1", Reason: "dry remove"}); err != nil {
+		t.Fatalf("RemoveWorkflowTask(DryRun): %v", err)
+	}
+	if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: dryR2, ToPhase: WorkflowPhaseS1}); err != nil {
+		t.Fatalf("AdvanceBranchWorkflow(DryRun): %v", err)
+	}
+	if _, statErr := os.Stat(lockPath); !os.IsNotExist(statErr) {
+		t.Fatalf("expected no workflow.lock after DryRun mutations, stat err=%v", statErr)
+	}
+
+	// Catch B: S3/S7B PlanConfirmPending + plan_confirmation=off + nextRequiredStepForState.
+	s3Pending := &BranchWorkflowState{Phase: WorkflowPhaseS3, PlanMode: PlanModeDetailed, PlanConfirmPending: true, LastSpecRevision: 2}
+	if err := ValidateWorkflowTransition(s3Pending, WorkflowPhaseS4, cfg, WorkflowTransitionContext{}); err == nil {
+		t.Fatalf("expected S3 -> S4 denied when PlanConfirmPending under plan_confirmation=always")
+	}
+	wantS3Prompt := "Present Architect spec v2 to owner and run 'stewardkit workflow confirm --owner-approved', then 'stewardkit workflow advance --to S4'."
+	if got := nextRequiredStepForState(s3Pending, cfg); got != wantS3Prompt {
+		t.Fatalf("S3 nextRequiredStepForState = %q, want %q", got, wantS3Prompt)
+	}
+	cfgPlanOff := *cfg
+	cfgPlanOff.Workflow.PlanConfirmation = "off"
+	if err := ValidateWorkflowTransition(s3Pending, WorkflowPhaseS4, &cfgPlanOff, WorkflowTransitionContext{}); err != nil {
+		t.Fatalf("expected S3 -> S4 allowed when plan_confirmation=off, got %v", err)
+	}
+
+	s7bPending := &BranchWorkflowState{Phase: WorkflowPhaseS7B, PlanMode: PlanModeDetailed, PlanConfirmPending: true, LastSpecRevision: 3, RequiredSpecRevision: 3}
+	if err := ValidateWorkflowTransition(s7bPending, WorkflowPhaseS4, cfg, WorkflowTransitionContext{}); err == nil {
+		t.Fatalf("expected S7B -> S4 denied when PlanConfirmPending under plan_confirmation=always")
+	}
+	wantS7BPrompt := "Present Architect spec v3 to owner and run 'stewardkit workflow confirm --owner-approved', then 'stewardkit workflow advance --to S4'."
+	if got := nextRequiredStepForState(s7bPending, cfg); got != wantS7BPrompt {
+		t.Fatalf("S7B nextRequiredStepForState = %q, want %q", got, wantS7BPrompt)
+	}
+	if err := ValidateWorkflowTransition(s7bPending, WorkflowPhaseS4, &cfgPlanOff, WorkflowTransitionContext{}); err != nil {
+		t.Fatalf("expected S7B -> S4 allowed when plan_confirmation=off, got %v", err)
+	}
+	if got := nextRequiredStepForState(s7bPending, &cfgPlanOff); got != "Run 'stewardkit workflow advance --to S4' to resume implementation." {
+		t.Fatalf("S7B nextRequiredStepForState(off) = %q", got)
+	}
+
+	// Catch B: SyncWorkflowAfterSpecSave auto-advances when plan_confirmation=off even with ownerCheckinRequired=true.
+	if _, err := ConfirmBranchWorkflowPlan(ctx, repo, ConfirmPlanOptions{WorkflowOptions: r2Opts, OwnerApproved: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: r2Opts, ToPhase: WorkflowPhaseS3}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SyncWorkflowAfterSpecSave(ctx, repo, &cfgPlanOff, "feat/r2", 3, true, resolveOpts, nowFn); err != nil {
+		t.Fatalf("SyncWorkflowAfterSpecSave(plan_confirmation=off): %v", err)
+	}
+	st, err := ReadBranchWorkflow(ctx, repo, r2Opts, false)
+	if err != nil || st.State.Phase != WorkflowPhaseS4 || st.State.PlanConfirmPending {
+		t.Fatalf("expected auto-advance S3 -> S4 when plan_confirmation=off, got %+v (err=%v)", st.State, err)
+	}
+
+	// K3: MarkWorkflowSweptClean routes S7 -> S8 when in_loop task BoundTreeHash is stale.
+	writeTestFile(t, filepath.Join(repo, "src", "k3.go"), "package src\nfunc K3() int { return 1 }\n")
+	runGit(t, repo, "add", ".")
+	runGit(t, repo, "commit", "-m", "feat: k3")
+	head := runGit(t, repo, "rev-parse", "HEAD")
+	treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k3State := &BranchWorkflowState{
+		SchemaVersion: WorkflowSchemaVersion, Phase: WorkflowPhaseS7, CommitStatus: CommitStatusCommittedUnswept, PlanMode: PlanModeDetailed,
+		Tasks: []WorkflowTask{{ID: "aud-1", Title: "Audit", Slot: TaskSlotInLoop, Status: TaskStatusClean, BoundTreeHash: "old-tree"}},
+	}
+	resetStaleInLoopTasks(k3State.Tasks, treeHash, false)
+	if k3State.Tasks[0].Status != TaskStatusPending {
+		t.Fatalf("expected stale clean task reset to pending, got %+v", k3State.Tasks[0])
+	}
+	// Defense #1: failed task stays locked when resetFailed=false (S7A/S4) and resets when resetFailed=true (S6->S7).
+	k3State.Tasks[0].Status = TaskStatusFailed
+	k3State.Tasks[0].BoundTreeHash = "old-tree"
+	resetStaleInLoopTasks(k3State.Tasks, treeHash, false)
+	if k3State.Tasks[0].Status != TaskStatusFailed {
+		t.Fatalf("expected failed task locked on resetFailed=false, got %+v", k3State.Tasks[0])
+	}
+	resetStaleInLoopTasks(k3State.Tasks, treeHash, true)
+	if k3State.Tasks[0].Status != TaskStatusPending {
+		t.Fatalf("expected stale failed task reset on resetFailed=true, got %+v", k3State.Tasks[0])
+	}
+	// MarkWorkflowSweptClean with stale clean task must route S7 -> S8, not S10.
+	if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: r2Opts, ToPhase: WorkflowPhaseS6}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: r2Opts, ToPhase: WorkflowPhaseS7}); err != nil {
+		t.Fatal(err)
+	}
+	if err := MarkWorkflowSweptClean(ctx, repo, cfg, "feat/r2", head, treeHash, resolveOpts, nowFn); err != nil {
+		t.Fatal(err)
+	}
+	st, err = ReadBranchWorkflow(ctx, repo, r2Opts, false)
+	if err != nil || st.State.Phase != WorkflowPhaseS8 {
+		t.Fatalf("expected S7 -> S8 when in_loop task is not clean for live tree, got %+v (err=%v)", st.State, err)
+	}
+
+	// K11: ReadBranchWorkflow honors PreResolvedLiveGit.
+	preOpts := r2Opts
+	preOpts.PreResolvedLiveGit = &PreResolvedWorkflowGit{HeadSHA: head, NonExemptTreeHash: treeHash, ZeroChangeExit: false, BaseRef: "main"}
+	stPre, err := ReadBranchWorkflow(ctx, repo, preOpts, false)
+	if err != nil || !stPre.Exists || stPre.State.Phase != WorkflowPhaseS8 {
+		t.Fatalf("ReadBranchWorkflow(PreResolvedLiveGit) = (%+v, %v)", stPre, err)
+	}
+
+	// K6: ValidateBranchWorkflowState rejects corrupt enum/bounds/duplicate task IDs.
+	badStates := []*BranchWorkflowState{
+		nil,
+		{SchemaVersion: 99, Phase: WorkflowPhaseS1, CommitStatus: CommitStatusUncommitted, PlanMode: PlanModeDetailed},
+		{SchemaVersion: WorkflowSchemaVersion, Phase: "S99", CommitStatus: CommitStatusUncommitted, PlanMode: PlanModeDetailed},
+		{SchemaVersion: WorkflowSchemaVersion, Phase: WorkflowPhaseS1, CommitStatus: "BAD", PlanMode: PlanModeDetailed},
+		{SchemaVersion: WorkflowSchemaVersion, Phase: WorkflowPhaseS1, CommitStatus: CommitStatusUncommitted, PlanMode: "bogus"},
+		{SchemaVersion: WorkflowSchemaVersion, Phase: WorkflowPhaseS1, CommitStatus: CommitStatusUncommitted, PlanMode: PlanModeDetailed, Round: -1},
+		{SchemaVersion: WorkflowSchemaVersion, Phase: WorkflowPhaseS1, CommitStatus: CommitStatusUncommitted, PlanMode: PlanModeDetailed, Tasks: []WorkflowTask{
+			{ID: "dup-1", Slot: TaskSlotInLoop, Status: TaskStatusPending},
+			{ID: "dup-1", Slot: TaskSlotInLoop, Status: TaskStatusPending},
+		}},
+		{SchemaVersion: WorkflowSchemaVersion, Phase: WorkflowPhaseS1, CommitStatus: CommitStatusUncommitted, PlanMode: PlanModeDetailed, Tasks: []WorkflowTask{
+			{ID: "t1", Slot: TaskSlotInLoop, Status: TaskStatusPending, SeverityTally: "bad"},
+		}},
+		{SchemaVersion: WorkflowSchemaVersion, Phase: WorkflowPhaseS1, CommitStatus: CommitStatusUncommitted, PlanMode: PlanModeDetailed, History: []WorkflowTransitionEntry{
+			{From: "S0", To: "S99"},
+		}},
+	}
+	for i, bs := range badStates {
+		if err := ValidateBranchWorkflowState(bs); err == nil {
+			t.Errorf("ValidateBranchWorkflowState(badStates[%d]) = nil, want error", i)
+		}
+	}
+}
+
+func TestWorkflowRound2D1ToD5AndT1ToT6(t *testing.T) {
+	ctx := context.Background()
+	_, _, cfg := initTestRepo(t, "strict", "subagents")
+
+	// D1: 5-part deterministic EvaluateDeterministicS7ATrigger.
+	stR1 := &BranchWorkflowState{Phase: WorkflowPhaseS7A, Round: 1, PlanMode: PlanModeDetailed}
+	if req, _ := EvaluateDeterministicS7ATrigger(stR1, WorkflowArchitectTriggerEvidence{SecurityHigh: 1}, "minor tweak", false, cfg); !req {
+		t.Fatalf("D1a: expected security High>0 to trigger architect revision")
+	}
+	if req, _ := EvaluateDeterministicS7ATrigger(stR1, WorkflowArchitectTriggerEvidence{SecurityCritical: 1}, "minor tweak", false, cfg); !req {
+		t.Fatalf("D1a: expected security Critical>0 to trigger architect revision")
+	}
+	cfgAlways := *cfg
+	cfgAlways.Specialists.ArchitectHandoff = "always"
+	if req, _ := EvaluateDeterministicS7ATrigger(stR1, WorkflowArchitectTriggerEvidence{HasNonCleanFindings: true}, "minor tweak", false, &cfgAlways); !req {
+		t.Fatalf("D1b: expected architect_handoff=always with findings to trigger")
+	}
+	stR2 := &BranchWorkflowState{Phase: WorkflowPhaseS7A, Round: 2, PlanMode: PlanModeDetailed}
+	if req, _ := EvaluateDeterministicS7ATrigger(stR2, WorkflowArchitectTriggerEvidence{}, "minor tweak", false, cfg); !req {
+		t.Fatalf("D1c: expected Round>=2 to trigger")
+	}
+	if req, _ := EvaluateDeterministicS7ATrigger(stR1, WorkflowArchitectTriggerEvidence{DistinctFailingPasses: 2}, "minor tweak", false, cfg); !req {
+		t.Fatalf("D1d: expected DistinctFailingPasses>=2 to trigger")
+	}
+	if req, _ := EvaluateDeterministicS7ATrigger(stR1, WorkflowArchitectTriggerEvidence{TriageFindings: 5}, "minor tweak", false, cfg); !req {
+		t.Fatalf("D1d: expected TriageFindings>=5 to trigger")
+	}
+	if req, _ := EvaluateDeterministicS7ATrigger(stR1, WorkflowArchitectTriggerEvidence{TriageArchitectFlag: true}, "minor tweak", false, cfg); !req {
+		t.Fatalf("D2: expected TriageArchitectFlag to trigger")
+	}
+	cfgTrigOff := *cfg
+	cfgTrigOff.Workflow.TriageArchitectTrigger = "off"
+	if req, _ := EvaluateDeterministicS7ATrigger(stR2, WorkflowArchitectTriggerEvidence{SecurityCritical: 2}, "spec_boundary_drift", true, &cfgTrigOff); req {
+		t.Fatalf("expected triage_architect_trigger=off to suppress trigger")
+	}
+	cfgArchOff := *cfg
+	cfgArchOff.Specialists.ArchitectHandoff = "off"
+	if req, _ := EvaluateDeterministicS7ATrigger(stR2, WorkflowArchitectTriggerEvidence{SecurityCritical: 2}, "spec_boundary_drift", true, &cfgArchOff); req {
+		t.Fatalf("expected architect_handoff=off to suppress trigger")
+	}
+
+	// D5: S7A -> S4 from S7 requires PassTriage stamp under independent_triage=true & state_machine=enforce.
+	stFromS7 := &BranchWorkflowState{
+		Phase: WorkflowPhaseS7A, Round: 1, PlanMode: PlanModeDetailed,
+		History: []WorkflowTransitionEntry{{From: WorkflowPhaseS7, To: WorkflowPhaseS7A}},
+	}
+	mustWorkflowErrorCode(t, ValidateWorkflowTransition(stFromS7, WorkflowPhaseS4, cfg, WorkflowTransitionContext{}), ErrCodeWorkflowTransitionDenied)
+	if err := ValidateWorkflowTransition(stFromS7, WorkflowPhaseS4, cfg, WorkflowTransitionContext{
+		ReceiptEvidence: WorkflowArchitectTriggerEvidence{HasTriageStamp: true},
+	}); err != nil {
+		t.Fatalf("D5: expected S7A -> S4 allowed with HasTriageStamp=true, got %v", err)
+	}
+	// S8/S10 reopen exempt from PassTriage stamp.
+	stFromS8 := &BranchWorkflowState{
+		Phase: WorkflowPhaseS7A, Round: 1, PlanMode: PlanModeDetailed,
+		History: []WorkflowTransitionEntry{{From: WorkflowPhaseS8, To: WorkflowPhaseS7A}},
+	}
+	if err := ValidateWorkflowTransition(stFromS8, WorkflowPhaseS4, cfg, WorkflowTransitionContext{}); err != nil {
+		t.Fatalf("D5: expected S8 reopen exempt from triage stamp, got %v", err)
+	}
+
+	// T1: S9 -> S4 deleted; S9 -> S7A allowed and locks S4.
+	stS9 := &BranchWorkflowState{Phase: WorkflowPhaseS9, CommitStatus: CommitStatusSweptClean, PlanMode: PlanModeDetailed}
+	mustWorkflowErrorCode(t, ValidateWorkflowTransition(stS9, WorkflowPhaseS4, cfg, WorkflowTransitionContext{}), ErrCodeWorkflowTransitionDenied)
+	if err := ValidateWorkflowTransition(stS9, WorkflowPhaseS7A, cfg, WorkflowTransitionContext{}); err != nil {
+		t.Fatalf("T1: expected S9 -> S7A allowed, got %v", err)
+	}
+
+	// T2: S4 -> S6 blocked on Round 1 with non-clean findings; S5 -> S6 blocked without FixVerifyOK.
+	stS4 := &BranchWorkflowState{Phase: WorkflowPhaseS4, Round: 1, PlanMode: PlanModeDetailed}
+	mustWorkflowErrorCode(t, ValidateWorkflowTransition(stS4, WorkflowPhaseS6, cfg, WorkflowTransitionContext{
+		ReceiptEvidence: WorkflowArchitectTriggerEvidence{HasNonCleanFindings: true},
+	}), ErrCodeWorkflowTransitionDenied)
+	stS5 := &BranchWorkflowState{Phase: WorkflowPhaseS5, Round: 2, PlanMode: PlanModeDetailed}
+	mustWorkflowErrorCode(t, ValidateWorkflowTransition(stS5, WorkflowPhaseS6, cfg, WorkflowTransitionContext{
+		FixVerifyChecked: true, FixVerifyOK: false, FixVerifyDetail: "missing stamp",
+	}), ErrCodeWorkflowTransitionDenied)
+	if err := ValidateWorkflowTransition(stS5, WorkflowPhaseS6, cfg, WorkflowTransitionContext{
+		FixVerifyChecked: true, FixVerifyOK: true,
+	}); err != nil {
+		t.Fatalf("T2: expected S5 -> S6 allowed with FixVerifyOK=true, got %v", err)
+	}
+
+	// T3: S6 -> S10 blocked with pending/failed in_loop or post_loop tasks even on zero-change exit.
+	stS6Pending := &BranchWorkflowState{
+		Phase: WorkflowPhaseS6, PlanMode: PlanModeDetailed,
+		Tasks: []WorkflowTask{{ID: "aud-1", Slot: TaskSlotInLoop, Status: TaskStatusPending}},
+	}
+	mustWorkflowErrorCode(t, ValidateWorkflowTransition(stS6Pending, WorkflowPhaseS10, cfg, WorkflowTransitionContext{
+		LiveZeroChangeExit: true,
+	}), ErrCodeWorkflowTransitionDenied)
+
+	// T4: Manual S7/S8/S9/S10 -> S6 blocked without LiveGitDrifted.
+	for _, ph := range []string{WorkflowPhaseS7, WorkflowPhaseS8, WorkflowPhaseS9, WorkflowPhaseS10} {
+		stPh := &BranchWorkflowState{Phase: ph, CommitStatus: CommitStatusSweptClean, PlanMode: PlanModeDetailed}
+		mustWorkflowErrorCode(t, ValidateWorkflowTransition(stPh, WorkflowPhaseS6, cfg, WorkflowTransitionContext{LiveGitDrifted: false}), ErrCodeWorkflowTransitionDenied)
+	}
+
+	// T5: S8 -> S8B requires SWEPT_CLEAN; S10 -> S10 (delivered) requires DELIVERABLE + live VerifyReceipt.
+	stS8Unswept := &BranchWorkflowState{Phase: WorkflowPhaseS8, CommitStatus: CommitStatusCommittedUnswept, PlanMode: PlanModeDetailed}
+	mustWorkflowErrorCode(t, ValidateWorkflowTransition(stS8Unswept, WorkflowPhaseS8B, cfg, WorkflowTransitionContext{}), ErrCodeWorkflowNotSweptClean)
+	stS10Deliv := &BranchWorkflowState{Phase: WorkflowPhaseS10, CommitStatus: CommitStatusDeliverable, PlanMode: PlanModeDetailed}
+	mustWorkflowErrorCode(t, ValidateWorkflowTransition(stS10Deliv, WorkflowPhaseS10, cfg, WorkflowTransitionContext{
+		Event: "delivered", DeliveryReceiptChecked: true, DeliveryReceiptOK: false, DeliveryReceiptDetail: "stale",
+	}), ErrCodeWorkflowNotSweptClean)
+	if err := ValidateWorkflowTransition(stS10Deliv, WorkflowPhaseS10, cfg, WorkflowTransitionContext{
+		Event: "delivered", DeliveryReceiptChecked: true, DeliveryReceiptOK: true,
+	}); err != nil {
+		t.Fatalf("T5: expected S10 -> S10 delivered allowed with DeliveryReceiptOK=true, got %v", err)
+	}
+
+	// T6: S1 -> S2/S3/S4 blocked when PlanConfirmPending && plan_confirmation != "off".
+	stS1Pending := &BranchWorkflowState{
+		Phase: WorkflowPhaseS1, PlanMode: PlanModeDetailed, PlanConfirmed: true, PlanConfirmPending: true,
+		Tasks: []WorkflowTask{{ID: "pre-1", Slot: TaskSlotPreLoop, Status: TaskStatusClean}},
+	}
+	for _, tgt := range []string{WorkflowPhaseS2, WorkflowPhaseS3, WorkflowPhaseS4} {
+		mustWorkflowErrorCode(t, ValidateWorkflowTransition(stS1Pending, tgt, cfg, WorkflowTransitionContext{}), ErrCodeWorkflowTransitionDenied)
+	}
+	// K4: S1/S2/S3 -> S4 blocked when architect_handoff == "always" && LastSpecRevision < 1.
+	stS1Confirmed := &BranchWorkflowState{Phase: WorkflowPhaseS1, PlanMode: PlanModeDetailed, PlanConfirmed: true}
+	mustWorkflowErrorCode(t, ValidateWorkflowTransition(stS1Confirmed, WorkflowPhaseS4, &cfgAlways, WorkflowTransitionContext{}), ErrCodeWorkflowArchitectRequired)
+
+	// D3: RecordWorkflowTask failed in_loop with severity_tally 0/1/0/0 auto-transitions S8 -> S7A and sets ArchitectRequired.
+	repo, home, d3Cfg := initTestRepo(t, "strict", "subagents")
+	writeTestFile(t, filepath.Join(repo, "src", "d3.go"), "package src\nfunc D3() int { return 1 }\n")
+	runGit(t, repo, "add", ".")
+	runGit(t, repo, "commit", "-m", "feat: d3")
+	d3Opts := WorkflowOptions{BaseRef: "main", HomeDir: home, Config: d3Cfg}
+	if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{
+		WorkflowOptions: d3Opts, PlanMode: PlanModeDetailed,
+		Tasks: []WorkflowTask{{ID: "sec-1", Title: "Security audit", Slot: TaskSlotInLoop, Domain: "security-audit"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ConfirmBranchWorkflowPlan(ctx, repo, ConfirmPlanOptions{WorkflowOptions: d3Opts, OwnerApproved: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: d3Opts, ToPhase: WorkflowPhaseS4}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: d3Opts, ToPhase: WorkflowPhaseS6}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: d3Opts, ToPhase: WorkflowPhaseS7}); err != nil {
+		t.Fatal(err)
+	}
+	curBranch, _, err := resolveWorkflowBranch(ctx, repo, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := runGit(t, repo, "rev-parse", "HEAD")
+	treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, d3Cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := MarkWorkflowSweptClean(ctx, repo, d3Cfg, curBranch, head, treeHash, config.ResolveOptions{HomeDir: home}, time.Now); err != nil {
+		t.Fatal(err)
+	}
+	recRes, err := RecordWorkflowTask(ctx, repo, RecordTaskOptions{
+		WorkflowOptions: d3Opts, TaskID: "sec-1", Status: TaskStatusFailed, Findings: 1, SeverityTally: "0/1/0/0",
+	})
+	if err != nil {
+		t.Fatalf("RecordWorkflowTask(failed 0/1/0/0): %v", err)
+	}
+	if recRes.State.Phase != WorkflowPhaseS7A || !recRes.State.ArchitectRequired || !recRes.State.ImplementationLocked {
+		t.Fatalf("D3: expected S7A locked with ArchitectRequired=true, got %+v", recRes.State)
+	}
+
+	t.Run("S2DetailedPlanConfirmationGate", func(t *testing.T) {
+		s2Repo, s2Home, s2Cfg := initTestRepo(t, "standard", "subagents")
+		s2Cfg.Workflow.PlanConfirmation = "auto"
+		s2Cfg.Specialists.ArchitectHandoff = "auto"
+		s2Opts := WorkflowOptions{BaseRef: "main", HomeDir: s2Home, Config: s2Cfg}
+
+		if _, err := InitBranchWorkflow(ctx, s2Repo, InitWorkflowOptions{
+			WorkflowOptions: s2Opts,
+			PlanMode:        PlanModeDiscovery,
+			Tasks:           []WorkflowTask{{ID: "pre-1", Title: "Discovery", Slot: TaskSlotPreLoop, Domain: "researcher"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ConfirmBranchWorkflowPlan(ctx, s2Repo, ConfirmPlanOptions{WorkflowOptions: s2Opts, OwnerApproved: true}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AdvanceBranchWorkflow(ctx, s2Repo, AdvanceWorkflowOptions{WorkflowOptions: s2Opts, ToPhase: WorkflowPhaseS2}); err != nil {
+			t.Fatalf("S1 -> S2: %v", err)
+		}
+		if _, err := RecordWorkflowTask(ctx, s2Repo, RecordTaskOptions{
+			WorkflowOptions: s2Opts,
+			TaskID:          "pre-1",
+			Status:          TaskStatusClean,
+			AgentID:         "res-1",
+		}); err != nil {
+			t.Fatalf("record pre-1: %v", err)
+		}
+		planRes, err := SetBranchWorkflowPlan(ctx, s2Repo, SetPlanOptions{
+			WorkflowOptions: s2Opts,
+			PlanMode:        PlanModeDetailed,
+			PlanSummary:     "Detailed plan after discovery",
+		})
+		if err != nil {
+			t.Fatalf("SetBranchWorkflowPlan(detailed): %v", err)
+		}
+		if planRes.State.PlanConfirmed || !planRes.State.PlanConfirmPending {
+			t.Fatalf("expected PlanConfirmed=false PlanConfirmPending=true, got %+v", planRes.State)
+		}
+		wantPrompt := "Present detailed plan to owner and run 'stewardkit workflow confirm --owner-approved'."
+		if planRes.NextRequiredStep != wantPrompt {
+			t.Fatalf("S2 nextRequiredStepForState = %q, want %q", planRes.NextRequiredStep, wantPrompt)
+		}
+
+		// Under plan_confirmation=auto, both S2 -> S3 and S2 -> S4 must fail closed.
+		_, err = AdvanceBranchWorkflow(ctx, s2Repo, AdvanceWorkflowOptions{WorkflowOptions: s2Opts, ToPhase: WorkflowPhaseS3})
+		mustWorkflowErrorCode(t, err, ErrCodeWorkflowTransitionDenied)
+		_, err = AdvanceBranchWorkflow(ctx, s2Repo, AdvanceWorkflowOptions{WorkflowOptions: s2Opts, ToPhase: WorkflowPhaseS4})
+		mustWorkflowErrorCode(t, err, ErrCodeWorkflowTransitionDenied)
+
+		// Direct applyWorkflowTransition check also clears PlanConfirmPending on S2 -> S3.
+		s2Copy := *planRes.State
+		applyWorkflowTransition(&s2Copy, WorkflowPhaseS3, "s2_to_s3", "confirmed", "", "", false, false, "", 0, time.Now(), s2Cfg)
+		if s2Copy.PlanConfirmPending {
+			t.Fatalf("expected applyWorkflowTransition(S2 -> S3) to clear PlanConfirmPending")
+		}
+
+		// Under plan_confirmation=off, S2 -> S4 succeeds and clears PlanConfirmPending.
+		s2OffCfg := *s2Cfg
+		s2OffCfg.Workflow.PlanConfirmation = "off"
+		s2OffOpts := WorkflowOptions{BaseRef: "main", HomeDir: s2Home, Config: &s2OffCfg}
+		offRes, err := AdvanceBranchWorkflow(ctx, s2Repo, AdvanceWorkflowOptions{WorkflowOptions: s2OffOpts, ToPhase: WorkflowPhaseS4})
+		if err != nil {
+			t.Fatalf("S2 -> S4 under plan_confirmation=off: %v", err)
+		}
+		if offRes.State.Phase != WorkflowPhaseS4 || offRes.State.PlanConfirmPending {
+			t.Fatalf("expected S4 with PlanConfirmPending=false, got %+v", offRes.State)
+		}
+
+		// Owner confirmation unlocks S2 -> S3 under plan_confirmation=auto.
+		s2ConfirmRepo, s2ConfirmHome, s2ConfirmCfg := initTestRepo(t, "standard", "subagents")
+		s2ConfirmCfg.Workflow.PlanConfirmation = "auto"
+		s2ConfirmCfg.Specialists.ArchitectHandoff = "auto"
+		s2ConfirmOpts := WorkflowOptions{BaseRef: "main", HomeDir: s2ConfirmHome, Config: s2ConfirmCfg}
+		if _, err := InitBranchWorkflow(ctx, s2ConfirmRepo, InitWorkflowOptions{
+			WorkflowOptions: s2ConfirmOpts,
+			PlanMode:        PlanModeDiscovery,
+			Tasks:           []WorkflowTask{{ID: "pre-1", Title: "Discovery", Slot: TaskSlotPreLoop, Domain: "researcher"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ConfirmBranchWorkflowPlan(ctx, s2ConfirmRepo, ConfirmPlanOptions{WorkflowOptions: s2ConfirmOpts, OwnerApproved: true}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AdvanceBranchWorkflow(ctx, s2ConfirmRepo, AdvanceWorkflowOptions{WorkflowOptions: s2ConfirmOpts, ToPhase: WorkflowPhaseS2}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := RecordWorkflowTask(ctx, s2ConfirmRepo, RecordTaskOptions{
+			WorkflowOptions: s2ConfirmOpts, TaskID: "pre-1", Status: TaskStatusClean, AgentID: "res-1",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := SetBranchWorkflowPlan(ctx, s2ConfirmRepo, SetPlanOptions{
+			WorkflowOptions: s2ConfirmOpts, PlanMode: PlanModeDetailed, PlanSummary: "Confirmed detailed plan",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ConfirmBranchWorkflowPlan(ctx, s2ConfirmRepo, ConfirmPlanOptions{WorkflowOptions: s2ConfirmOpts, OwnerApproved: true}); err != nil {
+			t.Fatal(err)
+		}
+		s3Res, err := AdvanceBranchWorkflow(ctx, s2ConfirmRepo, AdvanceWorkflowOptions{WorkflowOptions: s2ConfirmOpts, ToPhase: WorkflowPhaseS3})
+		if err != nil {
+			t.Fatalf("S2 -> S3 after confirm: %v", err)
+		}
+		if s3Res.State.Phase != WorkflowPhaseS3 || s3Res.State.PlanConfirmPending {
+			t.Fatalf("expected S3 with PlanConfirmPending=false, got %+v", s3Res.State)
+		}
+	})
 }

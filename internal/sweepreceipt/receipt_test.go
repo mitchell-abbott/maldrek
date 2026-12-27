@@ -4562,3 +4562,52 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		}
 	})
 }
+
+func TestStampPassArchitectRequired(t *testing.T) {
+	ctx := context.Background()
+	repo, home, cfg := initTestRepo(t, "strict", "subagents")
+	cfg.Specialists.RequireExplicitModel = "off"
+	writeTestFile(t, filepath.Join(repo, "src", "arch.go"), "package app\nfunc A() int { return 1 }\n")
+	runGit(t, repo, "add", ".")
+	runGit(t, repo, "commit", "-m", "feat: arch")
+	head := runGit(t, repo, "rev-parse", "HEAD")
+	treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RecordPendingReceipt(repo, "main", head, treeHash, false, []string{PassCodeReview, PassTriage}, cfg, config.ResolveOptions{HomeDir: home}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Rejected on non-triage pass.
+	if _, err := StampPass(ctx, repo, StampOptions{
+		BaseRef: "main", Pass: PassCodeReview, AgentID: "rev-1", LoadedSkill: "code-review",
+		Findings: 1, ArchitectRequired: true, HomeDir: home, Config: cfg,
+	}); err == nil || !strings.Contains(err.Error(), "only valid for --pass triage") {
+		t.Fatalf("expected non-triage --architect-required error, got %v", err)
+	}
+	// Rejected when findings == 0.
+	if _, err := StampPass(ctx, repo, StampOptions{
+		BaseRef: "main", Pass: PassTriage, AgentID: "tri-1", LoadedSkill: "triage",
+		Findings: 0, ArchitectRequired: true, HomeDir: home, Config: cfg,
+	}); err == nil || !strings.Contains(err.Error(), "requires --findings > 0") {
+		t.Fatalf("expected findings=0 --architect-required error, got %v", err)
+	}
+	// Persisted for triage with findings > 0 and preserved by RedactedCopy.
+	if _, err := StampPass(ctx, repo, StampOptions{
+		BaseRef: "main", Pass: PassTriage, AgentID: "tri-1", LoadedSkill: "triage",
+		Findings: 2, ArchitectRequired: true, HomeDir: home, Config: cfg,
+	}); err != nil {
+		t.Fatalf("StampPass(triage --architect-required): %v", err)
+	}
+	rec, found, err := ReadReceipt(repo, cfg.Mode, treeHash, config.ResolveOptions{HomeDir: home})
+	if err != nil || !found || len(rec.Stamps) != 1 || !rec.Stamps[0].ArchitectRequired {
+		t.Fatalf("expected persisted ArchitectRequired=true stamp, got found=%v err=%v rec=%+v", found, err, rec)
+	}
+	if rc := rec.Stamps[0].RedactedCopy(); !rc.ArchitectRequired {
+		t.Fatalf("PassStamp.RedactedCopy dropped ArchitectRequired")
+	}
+	if rc := (&StampOptions{ArchitectRequired: true}).RedactedCopy(); !rc.ArchitectRequired {
+		t.Fatalf("StampOptions.RedactedCopy dropped ArchitectRequired")
+	}
+}

@@ -764,7 +764,7 @@ func loadPriorFindingsForPreCommit(
 	}
 
 	var nonConvCheck *checks.CheckResult
-	nonConvMode := effectiveNonConvergenceMode(cfg)
+	nonConvMode := cfg.EffectiveNonConvergenceMode()
 	if nonConvMode != "off" && listRes.NonConvergenceWarning && len(listRes.NonConvergenceWarnings) > 0 {
 		nonConvCheck = buildPreCommitNonConvergenceCheck(listRes.NonConvergenceWarnings, ackNonConvergence, nonConvMode)
 	}
