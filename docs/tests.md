@@ -460,6 +460,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestGuardEveryCommitLiveBaseRefSovereigntyAndWinHasChdir`: Verifies every-commit PR receipt checks run live-Git base-ref validation (rejecting short SHAs, tags, revspecs, remote self-refs, and symrefs to the current branch while allowing valid remote default symrefs), keep `workflow.sweep_gate` and `workflow.state_machine` enforcement sovereign with owner-terminal-only workflow override non-collapse across mode combinations, and refuse Windows drive-relative and root-relative config targets under directory changes while preserving truly absolute non-config paths.
 - `TestGuardGHPRCreateHeadAndCrossOSHasChdir`: Verifies `gh pr create --head`/`-H` flag spellings and single-colon fork owner-and-branch resolution gate the target head branch across uninitialized, blocked, self-matching, detached-HEAD, chained multi-head, and invalid/evasion refs into every active gate, and that cross-OS `hasChdir` anti-tamper checks reject leading POSIX slashes on Windows, Windows drive paths on Linux, and malformed Windows extended, device, and UNC config targets while allowing valid extended-length non-config paths.
 - `TestEvaluateSubagentModelFloorMultiDomainEffectiveFloorTieBreak`: Verifies multi-domain subagent model floor tie-breaking ranks candidate domains using effective per-domain floors rather than raw blueprint defaults.
+- `TestEvaluateSingleWorkerModelsEffectiveDomainFloorFrontmatter`: Verifies single-worker model validation validates bound skill frontmatter recommendations against effective domain floors (honoring floor enforcement mode and user per-domain tier-map overrides) rather than static blueprint defaults.
 
 ### internal/hooks/guard_workflow_test.go
 
@@ -489,6 +490,8 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestPrePushInLoopExemptPostSweepCommitAndNegativeControls`: Verifies native `pre-push` allows exempt-only post-sweep commits after clean in-loop tasks by verifying ancestry, exempt-only diff, and bound commit timestamp, while failing closed on invalid object IDs, non-ancestors, non-exempt diffs, Global Mode diffs, backfilled timestamps, and cancelled contexts.
 - `TestGuardDirectMergeChainedSwitchCheckoutAndTwoArgRebase`: Verifies direct-merge guards detect chained switch or checkout commands into the default branch followed by merge, cherry-pick, or rebase as well as positional default-branch rebase targets, while keeping benign rebases, branch-creation switches, and pathspec checkouts allowed.
 - `TestWorkflowExemptPathIsolationPOSIXBackslashTraversalAndGlobalMode`: Verifies workflow exempt-path matching preserves literal backslashes on POSIX, rejects path traversal segments, leading slashes, and policy basenames across separators, and grants zero exemptions in Global Mode.
+- `TestWorkflowS10ExemptOnlyGitMutationsAndTreeMutatorBlocks`: Verifies delivery-phase git gating blocks working-tree and ref mutators, Global Mode commits, wildcard staging, amend or auto-stage flags, and non-exempt paths while permitting exempt-only Project Mode ledger updates.
+- `TestWorkflowFailClosedS0UnknownPhasesLockedS4AndDeliveryPhase`: Verifies exhaustive phase switches fail closed on initial or unknown workflow phases across guard, pre-commit, and pre-push checks, enforce locked fix-phase staging and commit rules, and require the delivery phase for delivery gating.
 
 ### internal/hooks/harness_parity_test.go
 
@@ -647,6 +650,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestResolveEffectiveDomainFloorAndModelFloorEnforcement`: Verifies `ResolveEffectiveDomainFloor` honors enforcement modes and explicit user tier-map domain overrides while retaining blueprint floors for unlisted models.
 - `TestResolveEffectiveDomainFloorPreservesOverrideWhenEnforcementOff`: Verifies `ResolveEffectiveDomainFloor` retains user per-domain tier-map overrides for display and diagnostics even when model floor enforcement is disabled.
 - `TestListBlueprintsUsesEffectiveDomainFloorAndHarnessFilter`: Verifies `ListBlueprints` resolves effective minimum model and effort floors honoring harness filtering and user per-domain tier-map overrides.
+- `TestCrossHarnessTierMapFilterIsolation`: Verifies harness-scoped `tier_map` filtering isolates effective floor overrides per requested harness without cross-harness floor leakage.
 
 ### internal/skills/skills_test.go
 
@@ -780,6 +784,8 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestSweepPrepSiblingAndGitHelpersFailClosedOnFatalGitError`: Verifies sibling enumeration and optional git helpers across `internal/sweepprep` fail closed on cancelled contexts, missing executables, or negative exit codes.
 - `TestRenderSpecialistBindingsUsesEffectiveDomainFloor`: Verifies rendered specialist binding tables display effective minimum model and effort floors reflecting user per-domain tier-map overrides and floor enforcement mode.
 - `TestPreCommitSpecBoundaryDriftJSONUntruncatedAndRedacted`: Verifies pre-commit JSON output includes the full untruncated, secret-redacted `spec_boundary_drift` slice alongside the summarized check message.
+- `TestSpecBoundaryDriftUntrackedAndRenamedCopiedFiles`: Verifies spec boundary drift detection classifies untracked paths as new files and renamed or copied porcelain statuses accordingly.
+- `TestMultiLanePartitionFileCountTriggerAndSingleLaneInactive`: Verifies multi-lane partition activation honors the file-count trigger alongside byte limits and stays inactive for non-oversized single-lane diffs.
 
 ### internal/sweepreceipt/allow_once_test.go
 
@@ -835,6 +841,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestZeroChangeExitWorkflowProgressionAndMarkWorkflowSweptClean`: Verifies exempt-only zero-change exits progress cleanly from checkpoint and sweep phases into post-sweep, post-loop, or delivery phases while preserving zero-change binding across workflow reads and keeping non-zero checkpoint calls as no-ops.
 - `TestWorkflowS6ToS8UnderSweepGateOffResetsStaleTasksAndBindsClean`: Verifies advancing from checkpoint to post-sweep verification with sweep gating disabled binds the live commit hash and tree hash, marks the commit clean, and resets stale in-loop and post-loop tasks.
 - `TestWorkflowS8BToS6DriftReconciliationAndPersistence`: Verifies live git drift during loop-boundary adjustment transitions cleanly back to checkpoint as uncommitted-unswept and persists reconciliation, while failing closed without drift.
+- `TestWorkflowS6ToS10UnderSweepGateOff`: Verifies transitioning from the checkpoint phase directly to delivery succeeds when `workflow.sweep_gate` is disabled (while still enforcing clean in-loop and post-loop tasks and denying non-empty diffs when sweep gating is enforced), matching sibling checkpoint-to-post-sweep transitions and next-step guidance.
 
 ### internal/templates/templates_test.go
 

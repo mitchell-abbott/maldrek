@@ -122,8 +122,11 @@ func collectSpecBoundaryDrift(
 		}
 		var reasons []string
 		status := strings.ToUpper(strings.TrimSpace(cf.Status))
-		if status == "A" || status == "?" || status == "ADDED" {
+		switch {
+		case status == "A" || status == "??" || status == "?" || status == "ADDED":
 			reasons = append(reasons, "new file")
+		case strings.HasPrefix(status, "R") || strings.HasPrefix(status, "C"):
+			reasons = append(reasons, "renamed/copied file")
 		}
 		if contractMatcher.matches(cf.Path) || isBoundaryConfigOrRootFile(cf.Path, caseInsensitive) {
 			reasons = append(reasons, "config/contract/protected boundary")

@@ -2696,7 +2696,6 @@ func bad(cfg *config.Config) {
 			"internal/findings/hygiene.go:CheckFindingsHygiene":  "display detail suffix inside hygieneMode == \"off\"",
 			"internal/nits/lint.go:LintNits":                     "display detail suffix inside hygieneMode == \"off\"",
 			"internal/sweepprep/render.go:renderPreCommitHeader": "in.Profile != \"\" header display guard",
-			"internal/sweepprep/render.go:renderPreCommitBundle": "display phrasing after !indepTriage",
 			"internal/skills/tailor_context.go:InspectRepoContext": "cfg.Profile != \"\" metadata echo",
 		}
 		seen := make(map[string]bool, len(allowlist))

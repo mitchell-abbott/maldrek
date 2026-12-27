@@ -3487,8 +3487,11 @@ func TestPrepareSweepPreCommitModesOrchestrationAndLightProfile(t *testing.T) {
 				}
 			}
 		}
-		if !strings.Contains(rep.BundleMarkdown, "Light profile (`profile = light`)") {
-			t.Errorf("expected light profile note in bundle")
+		if !strings.Contains(rep.BundleMarkdown, "Independent triage disabled (`workflow.independent_triage = false`): independent triage is skipped by policy") {
+			t.Errorf("expected workflow.independent_triage = false note in bundle, got:\n%s", rep.BundleMarkdown)
+		}
+		if strings.Contains(rep.BundleMarkdown, "Light profile (`profile = light`)") || strings.Contains(rep.BundleMarkdown, "skipped by `light` profile policy") {
+			t.Errorf("light bundle must attribute skipped triage to workflow.independent_triage = false, not profile name:\n%s", rep.BundleMarkdown)
 		}
 	})
 }
@@ -3835,8 +3838,11 @@ func TestPrepareSweepPreCommitRenderConfigMatrixAndColonGrepRedaction(t *testing
 			BaseRef:           "main",
 			SpecialistRouting: sr,
 		})
-		if !strings.Contains(mdLightSingle, "Light profile (`profile = light`): independent triage is skipped by policy") {
-			t.Errorf("expected light profile skip-triage note for light + single-agent, got:\n%s", mdLightSingle)
+		if !strings.Contains(mdLightSingle, "Independent triage disabled (`workflow.independent_triage = false`): independent triage is skipped by policy") {
+			t.Errorf("expected config-driven skip-triage note for light + single-agent, got:\n%s", mdLightSingle)
+		}
+		if strings.Contains(mdLightSingle, "Light profile (`profile = light`)") || strings.Contains(mdLightSingle, "skipped by `light` profile policy") {
+			t.Errorf("light + single-agent bundle must not attribute skipped triage to profile name, got:\n%s", mdLightSingle)
 		}
 		if strings.Contains(mdLightSingle, "Single-Agent Triage Hat") {
 			t.Errorf("light + single-agent must NOT emit Single-Agent Triage Hat, got:\n%s", mdLightSingle)
@@ -6026,9 +6032,12 @@ func TestUntouchedExisting(t *testing.T) {
 							if !strings.Contains(triggerSec, "independent triage is skipped") || !strings.Contains(overlaySec, "independent triage is skipped") {
 								t.Errorf("%s/%s: light profile must note skipped independent triage", orch, prof)
 							}
-							if !strings.Contains(bindingsSec, "Light profile (`profile = light`): independent triage is skipped by policy") ||
+							if !strings.Contains(bindingsSec, "Independent triage disabled (`workflow.independent_triage = false`): independent triage is skipped by policy") ||
 								!strings.Contains(bindingsSec, "single-agent Simplification Reviewer hat") {
 								t.Errorf("%s/%s: light+single-agent advisory mismatch:\n%s", orch, prof, bindingsSec)
+							}
+							if strings.Contains(triggerSec, "skipped by `light` profile policy") || strings.Contains(overlaySec, "skipped by `light` profile policy") || strings.Contains(bindingsSec, "Light profile (`profile = light`)") {
+								t.Errorf("%s/%s: light bundle must attribute skipped triage to workflow.independent_triage = false", orch, prof)
 							}
 						} else {
 							if !strings.Contains(triggerSec, "separate Triage hat") || !strings.Contains(overlaySec, "separate Triage hat") {
@@ -10870,4 +10879,176 @@ func TestPreCommitSpecBoundaryDriftJSONUntruncatedAndRedacted(t *testing.T) {
 	if !foundCheck {
 		t.Fatalf("expected spec_boundary_drift check in JSON payload")
 	}
+}
+
+func TestSpecBoundaryDriftUntrackedAndRenamedCopiedFiles(t *testing.T) {
+	t.Parallel()
+	cfg, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatalf("DefaultConfigForProfile: %v", err)
+	}
+	cfg.Workflow.TriageArchitectTrigger = "auto"
+	cfg.Specialists.ArchitectHandoff = "auto"
+	archSpec := &ArchitectSpecSummary{
+		Present:       true,
+		Source:        "branch-store",
+		ProposedPaths: []string{"internal/allowed/dest.go", "internal/allowed/copy.go"},
+	}
+	oldSrc := "internal/old/src.go"
+	files := []ChangedFile{
+		{Status: "??", Path: "internal/untracked/new.go"},
+		{Status: "R100", Path: "internal/moved/a.go", OldPath: &oldSrc},
+		{Status: "R085", Path: "internal/moved/b.go", OldPath: &oldSrc},
+		{Status: "C100", Path: "internal/copied/c.go", OldPath: &oldSrc},
+		{Status: "??", Path: "internal/untracked/new_test.go"},
+		{Status: "R100", Path: "internal/moved/b_test.go", OldPath: &oldSrc},
+		{Status: "R100", Path: "internal/allowed/dest.go", OldPath: &oldSrc},
+		{Status: "C100", Path: "internal/allowed/copy.go", OldPath: &oldSrc},
+	}
+
+	drift := collectSpecBoundaryDrift(files, "", archSpec, preCommitAuditResult{}, cfg, false)
+	want := []string{
+		"internal/copied/c.go (renamed/copied file outside spec proposed_paths)",
+		"internal/moved/a.go (renamed/copied file outside spec proposed_paths)",
+		"internal/moved/b.go (renamed/copied file outside spec proposed_paths)",
+		"internal/untracked/new.go (new file outside spec proposed_paths)",
+	}
+	if !slices.Equal(drift, want) {
+		t.Fatalf("collectSpecBoundaryDrift mismatch:\ngot:  %v\nwant: %v", drift, want)
+	}
+}
+
+func TestMultiLanePartitionFileCountTriggerAndSingleLaneInactive(t *testing.T) {
+	t.Parallel()
+	cfg, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatalf("DefaultConfigForProfile: %v", err)
+	}
+	cfg.Workflow.MultiLanePartition = true
+	opts := SweepOptions{MaxBytes: Int(10_000), Env: map[string]string{}}
+	_, laneFileTrigger, err := ResolveMultiLaneThresholds(200_000, opts.MaxBytes)
+	if err != nil {
+		t.Fatalf("ResolveMultiLaneThresholds: %v", err)
+	}
+	if laneFileTrigger != 4 {
+		t.Fatalf("laneFileTrigger = %d, want 4", laneFileTrigger)
+	}
+
+	makeSmallDiff := func(paths []string) string {
+		var b strings.Builder
+		for _, p := range paths {
+			fmt.Fprintf(&b, "diff --git a/%s b/%s\n--- a/%s\n+++ b/%s\n@@ -1 +1 @@\n+x\n", p, p, p, p)
+		}
+		return b.String()
+	}
+
+	t.Run("file_count_trigger_small_bytes_two_subsystems", func(t *testing.T) {
+		t.Parallel()
+		paths := []string{
+			"internal/alpha/a.go",
+			"internal/alpha/b.go",
+			"internal/beta/c.go",
+			"internal/beta/d.go",
+			"internal/gamma/e.go",
+		}
+		diffText := makeSmallDiff(paths)
+		if len(diffText) > 10_000 {
+			t.Fatalf("expected small diff <= 10000 bytes, got %d", len(diffText))
+		}
+		files := make([]ChangedFile, len(paths))
+		for i, p := range paths {
+			files[i] = ChangedFile{Status: "M", Path: p}
+		}
+		mp, err := buildMultiLanePartition(cfg, opts, false, diffText, len(diffText), files, "", false)
+		if err != nil {
+			t.Fatalf("buildMultiLanePartition: %v", err)
+		}
+		if !mp.Active || len(mp.Lanes) < 2 {
+			t.Fatalf("expected Active=true with >=2 lanes, got %+v", mp)
+		}
+		seen := 0
+		for _, lane := range mp.Lanes {
+			if lane.Oversized {
+				t.Errorf("unexpected Oversized lane: %+v", lane)
+			}
+			if len(lane.Files) > laneFileTrigger {
+				t.Errorf("lane %d has %d files > laneFileTrigger %d: %+v", lane.Index, len(lane.Files), laneFileTrigger, lane)
+			}
+			if lane.DiffBytes > mp.LaneMaxBytes {
+				t.Errorf("lane %d has %d bytes > laneMaxBytes %d: %+v", lane.Index, lane.DiffBytes, mp.LaneMaxBytes, lane)
+			}
+			seen += len(lane.Files)
+		}
+		if seen != len(paths) {
+			t.Errorf("total partitioned files = %d, want %d", seen, len(paths))
+		}
+	})
+
+	t.Run("single_bucket_exceeds_file_trigger_splits_non_oversized", func(t *testing.T) {
+		t.Parallel()
+		paths := []string{
+			"internal/alpha/f1.go",
+			"internal/alpha/f2.go",
+			"internal/alpha/f3.go",
+			"internal/alpha/f4.go",
+			"internal/alpha/f5.go",
+			"internal/alpha/f6.go",
+			"internal/beta/g1.go",
+		}
+		diffText := makeSmallDiff(paths)
+		files := make([]ChangedFile, len(paths))
+		for i, p := range paths {
+			files[i] = ChangedFile{Status: "M", Path: p}
+		}
+		mp, err := buildMultiLanePartition(cfg, opts, false, diffText, len(diffText), files, "", false)
+		if err != nil {
+			t.Fatalf("buildMultiLanePartition: %v", err)
+		}
+		if !mp.Active || len(mp.Lanes) < 2 {
+			t.Fatalf("expected Active=true with >=2 lanes, got %+v", mp)
+		}
+		alphaLanes := 0
+		for _, lane := range mp.Lanes {
+			if lane.Oversized {
+				t.Errorf("unexpected Oversized lane: %+v", lane)
+			}
+			if len(lane.Files) > laneFileTrigger {
+				t.Errorf("lane %d exceeds laneFileTrigger %d: %+v", lane.Index, laneFileTrigger, lane)
+			}
+			if slices.Contains(lane.Subsystems, "internal/alpha") {
+				alphaLanes++
+			}
+		}
+		if alphaLanes < 2 {
+			t.Errorf("expected internal/alpha split across >=2 sub-lanes, got %+v", mp.Lanes)
+		}
+	})
+
+	t.Run("single_oversized_file_stays_active", func(t *testing.T) {
+		t.Parallel()
+		hugeDiff := "diff --git a/internal/alpha/huge.go b/internal/alpha/huge.go\n--- a/internal/alpha/huge.go\n+++ b/internal/alpha/huge.go\n@@ -1 +1 @@\n" + strings.Repeat("+z\n", 4500)
+		mp, err := buildMultiLanePartition(cfg, opts, false, hugeDiff, len(hugeDiff), []ChangedFile{
+			{Status: "M", Path: "internal/alpha/huge.go"},
+		}, "", false)
+		if err != nil {
+			t.Fatalf("buildMultiLanePartition: %v", err)
+		}
+		if !mp.Active || len(mp.Lanes) != 1 || !mp.Lanes[0].Oversized {
+			t.Fatalf("expected Active=true with 1 Oversized lane, got %+v", mp)
+		}
+	})
+
+	t.Run("header_overhead_single_non_oversized_lane_inactive", func(t *testing.T) {
+		t.Parallel()
+		smallDiff := makeSmallDiff([]string{"internal/alpha/only.go"})
+		mp, err := buildMultiLanePartition(cfg, opts, false, smallDiff, 10_500, []ChangedFile{
+			{Status: "M", Path: "internal/alpha/only.go"},
+		}, "", false)
+		if err != nil {
+			t.Fatalf("buildMultiLanePartition: %v", err)
+		}
+		if mp.Active || mp.Lanes == nil || len(mp.Lanes) != 0 {
+			t.Fatalf("expected Active=false and empty non-nil Lanes, got %+v", mp)
+		}
+	})
 }

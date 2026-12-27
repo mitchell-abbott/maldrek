@@ -2365,3 +2365,157 @@ flagship = ["codex-pro"]
 		t.Errorf("codex-filtered security-audit MinModelTier = %q, want flagship", got.MinModelTier)
 	}
 }
+
+func TestCrossHarnessTierMapFilterIsolation(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo := t.TempDir()
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/iso\n\ngo 1.26.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".stewardkit.toml"), []byte("[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// claude lowers security-audit and coordinator floors to standard; antigravity has no domain overrides.
+	localTOML := `[stewardkit.specialists.tier_map.claude]
+standard = ["claude-sonnet-4"]
+flagship = ["claude-opus-4"]
+[stewardkit.specialists.tier_map.claude.domains]
+security-audit = ["claude-sonnet-4"]
+coordinator = ["claude-sonnet-4"]
+[stewardkit.specialists.tier_map.antigravity]
+standard = ["ag-std"]
+flagship = ["ag-flagship"]
+`
+	if err := os.WriteFile(filepath.Join(repo, ".stewardkit.local.toml"), []byte(localTOML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Installed low-tier security-audit and coordinator skills (standard/medium).
+	for _, skillDir := range []struct {
+		dir    string
+		domain string
+	}{
+		{"security-audit", "security-audit"},
+		{"coordinator", "coordinator"},
+	} {
+		p := filepath.Join(home, ".gemini", "config", "skills", skillDir.dir)
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		doc := "---\nname: " + skillDir.dir + "\ndescription: " + skillDir.dir + " skill\ndomain: " + skillDir.domain + "\nrecommended_model_tier: standard\nrecommended_effort: high\n---\n\n# " + skillDir.dir + "\n"
+		if err := os.WriteFile(filepath.Join(p, "SKILL.md"), []byte(doc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: map[string]string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. enrichDomainMatchMetadataWithConfig: antigravity stays flagship (no leak from claude); claude/nil honor standard.
+	for _, tc := range []struct {
+		name      string
+		harnesses []string
+		wantTier  string
+	}{
+		{"antigravity_isolated", []string{"antigravity"}, BlueprintForDomain("security-audit").RecommendedModelTier},
+		{"claude_override", []string{"claude"}, "standard"},
+		{"nil_union", nil, "standard"},
+	} {
+		dm := DomainSkillMatch{
+			Domain:        "security-audit",
+			Source:        "tailored",
+			TailoredSkill: &TailoredSkillBinding{RecommendedModelTier: "standard", RecommendedEffort: "high"},
+		}
+		enrichDomainMatchMetadataWithConfig(&dm, cfg, cfg.Specialists.TierMap, tc.harnesses)
+		if dm.RecommendedModelTier != tc.wantTier {
+			t.Errorf("enrichDomainMatchMetadataWithConfig(%s) = %q, want %q", tc.name, dm.RecommendedModelTier, tc.wantTier)
+		}
+	}
+
+	// 2. ComputeCoordinatorRecommendationWithConfig: antigravity keeps blueprint floor; claude/nil honor standard.
+	coordBinding := &DomainSkillMatch{Domain: "coordinator", RecommendedModelTier: "standard", RecommendedEffort: "high"}
+	for _, tc := range []struct {
+		name      string
+		harnesses []string
+		wantTier  string
+	}{
+		{"antigravity_isolated", []string{"antigravity"}, BlueprintForDomain("coordinator").RecommendedModelTier},
+		{"claude_override", []string{"claude"}, "standard"},
+		{"nil_union", nil, "standard"},
+	} {
+		rec := ComputeCoordinatorRecommendationWithConfig(coordBinding, CoordinatorEscalationSignals{}, cfg, cfg.Specialists.TierMap, tc.harnesses)
+		if rec.Tier != tc.wantTier {
+			t.Errorf("ComputeCoordinatorRecommendationWithConfig(%s) = %q, want %q", tc.name, rec.Tier, tc.wantTier)
+		}
+	}
+
+	// 3. ResolveCoordinatorBindingReadOnly: antigravity clamps installed coordinator to blueprint; claude keeps standard.
+	agCoord := ResolveCoordinatorBindingReadOnly(ctx, repo, cfg, config.ResolveOptions{HomeDir: home, Env: map[string]string{}}, []string{"antigravity"})
+	clCoord := ResolveCoordinatorBindingReadOnly(ctx, repo, cfg, config.ResolveOptions{HomeDir: home, Env: map[string]string{}}, []string{"claude"})
+	if agCoord != nil && agCoord.RecommendedModelTier != BlueprintForDomain("coordinator").RecommendedModelTier {
+		t.Errorf("ResolveCoordinatorBindingReadOnly(antigravity) = %q, want blueprint %q", agCoord.RecommendedModelTier, BlueprintForDomain("coordinator").RecommendedModelTier)
+	}
+	if clCoord != nil && clCoord.RecommendedModelTier != "standard" {
+		t.Errorf("ResolveCoordinatorBindingReadOnly(claude) = %q, want standard", clCoord.RecommendedModelTier)
+	}
+
+	// 4. ListBlueprints: antigravity stays flagship for security-audit; claude lowers to standard; nil uses union (standard).
+	findSec := func(harnesses []string) string {
+		res, lerr := ListBlueprints(ctx, ListBlueprintsOptions{RepoRoot: repo, HomeDir: home, Env: map[string]string{}, Harnesses: harnesses})
+		if lerr != nil {
+			t.Fatalf("ListBlueprints(%v): %v", harnesses, lerr)
+		}
+		for _, e := range res.Blueprints {
+			if e.Domain == "security-audit" {
+				return e.MinModelTier
+			}
+		}
+		t.Fatalf("security-audit missing")
+		return ""
+	}
+	if got := findSec([]string{"antigravity"}); got != "flagship" {
+		t.Errorf("ListBlueprints(antigravity) MinModelTier = %q, want flagship", got)
+	}
+	if got := findSec([]string{"claude"}); got != "standard" {
+		t.Errorf("ListBlueprints(claude) MinModelTier = %q, want standard", got)
+	}
+	if got := findSec(nil); got != "standard" {
+		t.Errorf("ListBlueprints(nil) MinModelTier = %q, want standard", got)
+	}
+
+	// 5. discoverSkillsWithConfig: antigravity clamps security-audit frontmatter standard to default (no leak from claude).
+	invAG, err := discoverSkillsWithConfig(ctx, DiscoverOptions{RepoRoot: repo, HomeDir: home, Env: map[string]string{}, Harnesses: []string{"antigravity"}}, cfg)
+	if err != nil {
+		t.Fatalf("discoverSkillsWithConfig(antigravity): %v", err)
+	}
+	foundAG := false
+	for _, sk := range invAG.Skills {
+		if sk.Name == "security-audit" {
+			foundAG = true
+			if sk.RecommendedModelTier == "standard" {
+				t.Errorf("discoverSkillsWithConfig(antigravity) leaked claude domain override: got tier=standard")
+			}
+		}
+	}
+	if !foundAG {
+		t.Errorf("security-audit missing from discoverSkillsWithConfig(antigravity)")
+	}
+	invCL, err := discoverSkillsWithConfig(ctx, DiscoverOptions{RepoRoot: repo, HomeDir: home, Env: map[string]string{}, Harnesses: []string{"antigravity", "claude"}}, cfg)
+	if err != nil {
+		t.Fatalf("discoverSkillsWithConfig(antigravity+claude): %v", err)
+	}
+	foundCL := false
+	for _, sk := range invCL.Skills {
+		if sk.Name == "security-audit" {
+			foundCL = true
+			if sk.RecommendedModelTier != "standard" {
+				t.Errorf("discoverSkillsWithConfig(antigravity+claude) = %q, want standard", sk.RecommendedModelTier)
+			}
+		}
+	}
+	if !foundCL {
+		t.Errorf("security-audit missing from discoverSkillsWithConfig(antigravity+claude)")
+	}
+}

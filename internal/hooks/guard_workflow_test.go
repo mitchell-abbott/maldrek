@@ -2786,3 +2786,276 @@ func TestWorkflowExemptPathIsolationPOSIXBackslashTraversalAndGlobalMode(t *test
 		}
 	}
 }
+
+func TestWorkflowS10ExemptOnlyGitMutationsAndTreeMutatorBlocks(t *testing.T) {
+	ctx := context.Background()
+	repo := initWorkflowGitRepo(t, "main")
+	if canon, cerr := filepath.EvalSymlinks(repo); cerr == nil {
+		repo = canon
+	}
+	home := t.TempDir()
+	env := map[string]string{"HOME": home}
+	runTestGit(t, repo, "checkout", "-b", "feat/s10-git")
+	writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n\n[stewardkit.bar]\nexempt_review_files = [\"docs/findings.md\"]\n", 0o644)
+	runTestGit(t, repo, "add", config.ConfigFilename)
+	runTestGit(t, repo, "commit", "-m", "chore: config")
+
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gOpts := GuardOptions{HomeDir: home, Config: cfg, Env: env}
+	globalCfg := *cfg
+	globalCfg.Mode = config.ModeGlobal
+	globalOpts := GuardOptions{HomeDir: home, Config: &globalCfg, Env: env}
+
+	nowTS := time.Now().UTC().Format(time.RFC3339Nano)
+	seedPhase := func(phase string, locked bool) {
+		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+			Branch:               "feat/s10-git",
+			BaseRef:              "main",
+			Phase:                phase,
+			CommitStatus:         sweepreceipt.CommitStatusDeliverable,
+			PlanMode:             sweepreceipt.PlanModeDetailed,
+			PlanConfirmed:        true,
+			ImplementationLocked: locked,
+			History:              []sweepreceipt.WorkflowTransitionEntry{{From: sweepreceipt.WorkflowPhaseS0, To: phase, Event: "seed", Timestamp: nowTS}},
+		})
+	}
+	seedPhase(sweepreceipt.WorkflowPhaseS10, true)
+
+	// Allowed in Project Mode S10.
+	for _, tc := range []struct {
+		name string
+		cmds []parsedShellCmd
+	}{
+		{"add_exempt", []parsedShellCmd{{bin: "git", gitSub: "add", gitArgs: []string{"--", "docs/findings.md"}}}},
+		{"add_literal_exempt", []parsedShellCmd{{bin: "git", gitSub: "add", gitArgs: []string{"--", ":(literal)docs/findings.md"}}}},
+		{"commit_m", []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"-m", "docs(findings): done"}}}},
+		{"commit_F", []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"-F", "msg.txt"}}}},
+		{"commit_file_eq", []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"--file=msg.txt"}}}},
+		{"commit_s_m", []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"-s", "-m", "docs: done"}}}},
+		{"commit_exempt_pathspec", []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"-m", "docs: done", "--", "docs/findings.md"}}}},
+		{"chained_add_commit_exempt", []parsedShellCmd{
+			{bin: "git", gitSub: "add", gitArgs: []string{"--", "docs/findings.md"}},
+			{bin: "git", gitSub: "commit", gitArgs: []string{"-m", "done"}},
+		}},
+	} {
+		t.Run("allow_"+tc.name, func(t *testing.T) {
+			reqs, _ := checkPreToolUseWorkflowGate(nil, tc.cmds, false, repo, cfg, gOpts, false, false)
+			if len(reqs) != 0 {
+				t.Errorf("Project Mode S10 %s = %+v, want allow", tc.name, reqs)
+			}
+		})
+	}
+
+	// Non-commit tree/ref mutators denied in S10 with workflow_impl_locked.
+	for _, tc := range []struct {
+		sub  string
+		args []string
+	}{
+		{"rm", []string{"internal/a.go"}},
+		{"mv", []string{"a.go", "b.go"}},
+		{"apply", []string{"patch.diff"}},
+		{"am", []string{"patch.mbox"}},
+		{"reset", []string{"--hard", "HEAD~1"}},
+		{"revert", []string{"HEAD"}},
+		{"restore", []string{"internal/a.go"}},
+		{"clean", []string{"-fd"}},
+		{"update-ref", []string{"refs/heads/feat/s10-git", "HEAD"}},
+		{"update-index", []string{"--assume-unchanged", "internal/a.go"}},
+		{"symbolic-ref", []string{"HEAD", "refs/heads/main"}},
+	} {
+		t.Run("tree_mutator_"+tc.sub, func(t *testing.T) {
+			reqs, _ := checkPreToolUseWorkflowGate(nil, []parsedShellCmd{{bin: "git", gitSub: tc.sub, gitArgs: tc.args}}, false, repo, cfg, gOpts, false, false)
+			if len(reqs) != 1 || reqs[0].rule != sweepreceipt.ErrCodeWorkflowImplLocked {
+				t.Errorf("S10 git %s %v = %+v, want deny/%s", tc.sub, tc.args, reqs, sweepreceipt.ErrCodeWorkflowImplLocked)
+			}
+		})
+	}
+
+	// Global Mode S10 denies even docs/findings.md git add and git commit.
+	for _, tc := range []struct {
+		name string
+		cmds []parsedShellCmd
+	}{
+		{"global_add", []parsedShellCmd{{bin: "git", gitSub: "add", gitArgs: []string{"--", "docs/findings.md"}}}},
+		{"global_commit", []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"-m", "done"}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reqs, _ := checkPreToolUseWorkflowGate(nil, tc.cmds, false, repo, &globalCfg, globalOpts, false, false)
+			if len(reqs) != 1 || reqs[0].rule != sweepreceipt.ErrCodeWorkflowTransitionDenied {
+				t.Errorf("Global Mode S10 %s = %+v, want deny/%s", tc.name, reqs, sweepreceipt.ErrCodeWorkflowTransitionDenied)
+			}
+		})
+	}
+
+	// Denied Project Mode S10 git add / commit smuggling forms.
+	for _, tc := range []struct {
+		name string
+		cmds []parsedShellCmd
+	}{
+		{"add_dot", []parsedShellCmd{{bin: "git", gitSub: "add", gitArgs: []string{"."}}}},
+		{"add_A", []parsedShellCmd{{bin: "git", gitSub: "add", gitArgs: []string{"-A"}}}},
+		{"add_u", []parsedShellCmd{{bin: "git", gitSub: "add", gitArgs: []string{"-u"}}}},
+		{"add_p", []parsedShellCmd{{bin: "git", gitSub: "add", gitArgs: []string{"-p"}}}},
+		{"add_A_exempt", []parsedShellCmd{{bin: "git", gitSub: "add", gitArgs: []string{"-A", "docs/findings.md"}}}},
+		{"add_glob_star", []parsedShellCmd{{bin: "git", gitSub: "add", gitArgs: []string{"docs/*"}}}},
+		{"add_pathspec_glob", []parsedShellCmd{{bin: "git", gitSub: "add", gitArgs: []string{":(glob)docs/**"}}}},
+		{"add_non_exempt", []parsedShellCmd{{bin: "git", gitSub: "add", gitArgs: []string{"internal/a.go"}}}},
+		{"add_mixed", []parsedShellCmd{{bin: "git", gitSub: "add", gitArgs: []string{"--", "docs/findings.md", "internal/a.go"}}}},
+		{"add_pathspec_from_file", []parsedShellCmd{{bin: "git", gitSub: "add", gitArgs: []string{"--pathspec-from-file=list.txt"}}}},
+		{"commit_a_m", []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"-a", "-m", "x"}}}},
+		{"commit_am", []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"-am", "x"}}}},
+		{"commit_amend", []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"--amend", "-m", "x"}}}},
+		{"commit_p", []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"-p"}}}},
+		{"commit_i_exempt", []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"-i", "docs/findings.md"}}}},
+		{"commit_m_non_exempt", []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"-m", "x", "internal/a.go"}}}},
+		{"commit_m_dot", []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"-m", "x", "--", "."}}}},
+		{"commit_S_non_exempt", []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"-S", "internal/a.go"}}}},
+	} {
+		t.Run("deny_"+tc.name, func(t *testing.T) {
+			reqs, _ := checkPreToolUseWorkflowGate(nil, tc.cmds, false, repo, cfg, gOpts, false, false)
+			if len(reqs) != 1 || reqs[0].rule != sweepreceipt.ErrCodeWorkflowTransitionDenied {
+				t.Errorf("Project Mode S10 %s = %+v, want deny/%s", tc.name, reqs, sweepreceipt.ErrCodeWorkflowTransitionDenied)
+			}
+		})
+	}
+
+	// git rm allowed in unlocked S4 and denied in S5 and locked S6.
+	rmCmd := []parsedShellCmd{{bin: "git", gitSub: "rm", gitArgs: []string{"internal/a.go"}}}
+	seedPhase(sweepreceipt.WorkflowPhaseS4, false)
+	if reqs, _ := checkPreToolUseWorkflowGate(nil, rmCmd, false, repo, cfg, gOpts, false, false); len(reqs) != 0 {
+		t.Errorf("unlocked S4 git rm = %+v, want allow", reqs)
+	}
+	for _, ph := range []string{sweepreceipt.WorkflowPhaseS5, sweepreceipt.WorkflowPhaseS6} {
+		seedPhase(ph, true)
+		if reqs, _ := checkPreToolUseWorkflowGate(nil, rmCmd, false, repo, cfg, gOpts, false, false); len(reqs) != 1 {
+			t.Errorf("%s git rm = %+v, want deny", ph, reqs)
+		}
+	}
+}
+
+func TestWorkflowFailClosedS0UnknownPhasesLockedS4AndDeliveryPhase(t *testing.T) {
+	ctx := context.Background()
+	repo := initWorkflowGitRepo(t, "main")
+	home := t.TempDir()
+	env := map[string]string{"HOME": home}
+	runTestGit(t, repo, "checkout", "-b", "feat/fail-closed")
+	writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n", 0o644)
+	runTestGit(t, repo, "add", config.ConfigFilename)
+	runTestGit(t, repo, "commit", "-m", "chore: config")
+
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgSGOff := *cfg
+	cfgSGOff.Workflow.SweepGate = "off"
+	gOpts := GuardOptions{HomeDir: home, Config: cfg, Env: env}
+	hOpts := GitHookOptions{HomeDir: home, Config: cfg, Env: env}
+	nowTS := time.Now().UTC().Format(time.RFC3339Nano)
+	headSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+
+	// (1) S0 and unknown phase S99 fail closed across evaluateWorkflowStateWithLoaded, pre-commit, and pre-push.
+	for _, ph := range []string{sweepreceipt.WorkflowPhaseS0, "S99"} {
+		st := &sweepreceipt.BranchWorkflowState{
+			Branch:        "feat/fail-closed",
+			BaseRef:       "main",
+			Phase:         ph,
+			CommitStatus:  sweepreceipt.CommitStatusUncommitted,
+			PlanMode:      sweepreceipt.PlanModeDetailed,
+			PlanConfirmed: true,
+			History:       []sweepreceipt.WorkflowTransitionEntry{{From: sweepreceipt.WorkflowPhaseS0, To: ph, Event: "seed", Timestamp: nowTS}},
+		}
+		wantRule := sweepreceipt.ErrCodeWorkflowTransitionDenied
+		if ph == sweepreceipt.WorkflowPhaseS0 {
+			wantRule = sweepreceipt.ErrCodeWorkflowPlanMissing
+		}
+		for _, tc := range []struct {
+			name   string
+			coding bool
+			commit bool
+			stage  bool
+		}{
+			{"coding", true, false, false},
+			{"commit", false, true, false},
+			{"stage", false, false, true},
+		} {
+			req, _ := evaluateWorkflowStateWithLoaded(repo, "feat/fail-closed", st, true, nil, cfg, tc.coding, tc.commit, tc.stage, false)
+			if req == nil || req.rule != wantRule {
+				t.Errorf("phase=%s %s = %+v, want deny/%s", ph, tc.name, req, wantRule)
+			}
+		}
+		seedWorkflowState(t, repo, home, st)
+		if pc := checkPreCommitWorkflowState(ctx, repo, repo, "", "main", []string{"internal/a.go"}, nil, false, true, false, cfg, hOpts); pc == nil || pc.Status != checks.StatusFail {
+			t.Errorf("pre-commit phase=%s = %+v, want FAIL", ph, pc)
+		}
+		updates := []prePushUpdate{{LocalRef: "refs/heads/feat/fail-closed", LocalSHA: headSHA, RemoteRef: "refs/heads/feat/fail-closed", RemoteSHA: strings.Repeat("0", 40)}}
+		meta := map[prePushUpdateKey]prePushBranchMeta{prePushUpdateKeyFor(updates[0], "feat/fail-closed", false): {zeroChangeExit: true}}
+		if pp := checkPrePushWorkflowState(ctx, repo, repo, &cfgSGOff, "main", false, false, false, meta, updates, GitHookOptions{HomeDir: home, Config: &cfgSGOff, Env: env}); pp == nil || pp.Status != checks.StatusFail {
+			t.Errorf("pre-push (sweep_gate=off, zeroChangeExit=true) phase=%s = %+v, want FAIL", ph, pp)
+		}
+	}
+
+	// (2) S4 with ImplementationLocked=true denies coding, stage, and commit.
+	stLockedS4 := &sweepreceipt.BranchWorkflowState{
+		Branch:               "feat/fail-closed",
+		BaseRef:              "main",
+		Phase:                sweepreceipt.WorkflowPhaseS4,
+		CommitStatus:         sweepreceipt.CommitStatusUncommitted,
+		PlanMode:             sweepreceipt.PlanModeDetailed,
+		PlanConfirmed:        true,
+		ImplementationLocked: true,
+		History:              []sweepreceipt.WorkflowTransitionEntry{{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS4, Event: "seed", Timestamp: nowTS}},
+	}
+	for _, tc := range []struct {
+		name   string
+		coding bool
+		commit bool
+		stage  bool
+	}{
+		{"coding", true, false, false},
+		{"commit", false, true, false},
+		{"stage", false, false, true},
+	} {
+		req, _ := evaluateWorkflowStateWithLoaded(repo, "feat/fail-closed", stLockedS4, true, nil, cfg, tc.coding, tc.commit, tc.stage, false)
+		if req == nil || req.rule != sweepreceipt.ErrCodeWorkflowImplLocked {
+			t.Errorf("locked S4 %s = %+v, want deny/%s", tc.name, req, sweepreceipt.ErrCodeWorkflowImplLocked)
+		}
+	}
+
+	// (3) checkWorkflowDeliveryGate rejects DELIVERABLE outside S10 and passes on S10.
+	for _, ph := range []string{
+		sweepreceipt.WorkflowPhaseS0,
+		sweepreceipt.WorkflowPhaseS4,
+		sweepreceipt.WorkflowPhaseS6,
+		sweepreceipt.WorkflowPhaseS8,
+		sweepreceipt.WorkflowPhaseS9,
+	} {
+		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+			Branch:        "feat/fail-closed",
+			BaseRef:       "main",
+			Phase:         ph,
+			CommitStatus:  sweepreceipt.CommitStatusDeliverable,
+			PlanMode:      sweepreceipt.PlanModeDetailed,
+			PlanConfirmed: true,
+			History:       []sweepreceipt.WorkflowTransitionEntry{{From: sweepreceipt.WorkflowPhaseS0, To: ph, Event: "seed", Timestamp: nowTS}},
+		})
+		if ok, detail := checkWorkflowDeliveryGate(repo, "feat/fail-closed", "", cfg, gOpts); ok || !strings.Contains(detail, "advance to S10") {
+			t.Errorf("checkWorkflowDeliveryGate(phase=%s, DELIVERABLE) = (%v, %q), want fail mentioning advance to S10", ph, ok, detail)
+		}
+	}
+	seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+		Branch:        "feat/fail-closed",
+		BaseRef:       "main",
+		Phase:         sweepreceipt.WorkflowPhaseS10,
+		CommitStatus:  sweepreceipt.CommitStatusDeliverable,
+		PlanMode:      sweepreceipt.PlanModeDetailed,
+		PlanConfirmed: true,
+		History:       []sweepreceipt.WorkflowTransitionEntry{{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS10, Event: "seed", Timestamp: nowTS}},
+	})
+	if ok, detail := checkWorkflowDeliveryGate(repo, "feat/fail-closed", "", cfg, gOpts); !ok {
+		t.Errorf("checkWorkflowDeliveryGate(S10, DELIVERABLE) = (%v, %q), want ok", ok, detail)
+	}
+}

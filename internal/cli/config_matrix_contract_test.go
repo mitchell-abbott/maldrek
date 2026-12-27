@@ -1837,8 +1837,11 @@ func TestConfigMatrixStage7ListAndPreCommitCommands(t *testing.T) {
 			}
 			if prof == "light" {
 				bBytes, err := os.ReadFile(bundlePath)
-				if err != nil || !strings.Contains(string(bBytes), "Light profile (`profile = light`): independent triage is skipped by policy") {
-					t.Errorf("[light] expected light triage policy note in bundle (err=%v)", err)
+				if err != nil || !strings.Contains(string(bBytes), "Independent triage disabled (`workflow.independent_triage = false`): independent triage is skipped by policy") {
+					t.Errorf("[light] expected config-driven triage policy note in bundle (err=%v)", err)
+				}
+				if strings.Contains(string(bBytes), "Light profile (`profile = light`)") || strings.Contains(string(bBytes), "skipped by `light` profile policy") {
+					t.Errorf("[light] bundle must not attribute skipped triage to profile name")
 				}
 			}
 		})

@@ -120,10 +120,7 @@ func renderSimplifyFocusLineWithTriage(profile, orchMode string, indepTriage boo
 	}
 	isSingle := orchMode == "single-agent"
 	noTriage := !indepTriage
-	skipLabel := "independent triage is skipped by workflow.independent_triage = false"
-	if strings.ToLower(strings.TrimSpace(profile)) == "light" {
-		skipLabel = "independent triage is skipped by `light` profile policy"
-	}
+	const skipLabel = "independent triage is skipped (`workflow.independent_triage = false`)"
 	switch {
 	case isSingle && noTriage:
 		return fmt.Sprintf("- **Simplification Focus:** Review diff-scoped candidates using a dedicated single-agent Simplification Reviewer hat (no subagent delegation; %s; Lossless Invariants, Rule-of-Three, zero-caller verification).", skipLabel)
@@ -146,10 +143,7 @@ func renderSimplifyTriggerGuidanceWithTriage(profile, orchMode string, indepTria
 	}
 	isSingle := orchMode == "single-agent"
 	noTriage := !indepTriage
-	skipLabel := "independent triage is skipped by workflow.independent_triage = false"
-	if strings.ToLower(strings.TrimSpace(profile)) == "light" {
-		skipLabel = "independent triage is skipped by `light` profile policy"
-	}
+	const skipLabel = "independent triage is skipped (`workflow.independent_triage = false`)"
 	const prefix = "Diff-scoped simplification candidates were automatically detected (`simplify.auto_sweep = true`). "
 	const suffix = " to enforce Lossless Invariants, Rule-of-Three discipline, and zero-caller verification — and fix valid diff-scoped clones, complexity hotspots, unused private helpers, and trivial redundancies in the fix round rather than dropping warnings."
 	switch {
@@ -169,10 +163,8 @@ func renderSimplifyTriggerGuidanceWithTriage(profile, orchMode string, indepTria
 }
 
 func renderNoIndependentTriageSimplifyAdvisory(profile, orchMode string) string {
-	prefix := "Independent triage disabled (`workflow.independent_triage = false`):"
-	if strings.ToLower(strings.TrimSpace(profile)) == "light" {
-		prefix = "Light profile (`profile = light`):"
-	}
+	_ = profile
+	const prefix = "Independent triage disabled (`workflow.independent_triage = false`):"
 	if orchMode == "single-agent" {
 		return fmt.Sprintf("_%s independent triage is skipped by policy; use a dedicated single-agent Simplification Reviewer hat (subagent specialist binding is inactive under `orchestration_mode = single-agent`)._", prefix)
 	}
@@ -2074,11 +2066,7 @@ func renderPreCommitBundle(in PreCommitRenderInput, alreadyRedacted bool) string
 		lines = append(lines, renderPerTaskOverlayLines(in.Mode, in.Profile, orchMode, in.Branch, in.BaseRef, in.HeadSHA, in.SpecialistRouting, in.SecurityAuditRequired, in.PerformanceAuditRequired, false, in.VerifierAuditRequired, in.ReleaseAuditRequired, indepTriage)...)
 		var advisory []string
 		if !indepTriage {
-			if strings.ToLower(strings.TrimSpace(in.Profile)) == "light" {
-				advisory = []string{"_Light profile (`profile = light`): independent triage is skipped by policy; specialist bindings below remain available for review._", ""}
-			} else {
-				advisory = []string{"_Independent triage disabled (`workflow.independent_triage = false`): independent triage is skipped by policy; specialist bindings below remain available for review._", ""}
-			}
+			advisory = []string{"_Independent triage disabled (`workflow.independent_triage = false`): independent triage is skipped by policy; specialist bindings below remain available for review._", ""}
 		} else if orchMode == "single-agent" {
 			advisory = []string{"- **Single-Agent Triage Hat:** `orchestration_mode = single-agent` — perform pre-commit fix-verification triage sequentially against the Prior Findings Regression Checklist without subagent delegation.", ""}
 		}

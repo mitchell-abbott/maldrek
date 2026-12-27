@@ -16080,3 +16080,84 @@ func TestEvaluateSubagentModelFloorMultiDomainEffectiveFloorTieBreak(t *testing.
 		t.Fatalf("expected architect (effective flagship) to win multi-domain tie-break over lowered security-audit (effective standard), got reason: %s", req.reason)
 	}
 }
+
+func TestEvaluateSingleWorkerModelsEffectiveDomainFloorFrontmatter(t *testing.T) {
+	// (1) advisory with bound security-audit tier=standard and custom .domains.security-audit model -> recTier=standard.
+	advCfg, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatal(err)
+	}
+	advCfg.OrchestrationMode = "subagents"
+	advCfg.Specialists.ModelRouting = "recommended"
+	advCfg.Specialists.ModelFloorEnforcement = "advisory"
+	advCfg.Specialists.TierMap = map[string]config.HarnessTierMap{
+		"claude": {
+			Standard: []string{"claude-sonnet-4"},
+			Flagship: []string{"claude-opus-4"},
+			Domains: map[string][]string{
+				"security-audit": {"custom-sec-std"},
+			},
+		},
+	}
+	bound := subagentBoundResolution{
+		boundDomain: "security-audit",
+		boundSkill:  "security-audit",
+		boundTier:   "standard",
+		boundEffort: "high",
+	}
+	reqAdv, advMsg, telAdv := evaluateSingleWorkerModels([]string{"custom-sec-std"}, t.TempDir(), "agent", HookFormatClaude, bound, advCfg)
+	if reqAdv != nil {
+		t.Fatalf("advisory mode unexpected deny: %+v", reqAdv)
+	}
+	if !strings.Contains(advMsg, "recommended standard / high") {
+		t.Errorf("advisory message expected recommended standard / high, got: %s", advMsg)
+	}
+	if telAdv == nil || telAdv.recTier != "standard" {
+		t.Errorf("advisory telemetry recTier = %+v, want standard", telAdv)
+	}
+
+	// (2) enforce with user .domains.security-audit override lowering floor to standard -> recTier=standard,
+	//     while unlisted below-floor model remains denied.
+	enfOvCfg := *advCfg
+	enfOvCfg.Specialists.ModelFloorEnforcement = "enforce"
+	enfOvCfg.Specialists.TierMap = map[string]config.HarnessTierMap{
+		"claude": {
+			Lightweight: []string{"claude-haiku-4"},
+			Standard:    []string{"claude-sonnet-4"},
+			Flagship:    []string{"claude-opus-4"},
+			Domains: map[string][]string{
+				"security-audit": {"claude-sonnet-4"},
+			},
+		},
+	}
+	reqAllow, _, telAllow := evaluateSingleWorkerModels([]string{"claude-sonnet-4"}, t.TempDir(), "agent", HookFormatClaude, bound, &enfOvCfg)
+	if reqAllow != nil {
+		t.Fatalf("enforce with lowered domain override unexpected deny for claude-sonnet-4: %+v", reqAllow)
+	}
+	if telAllow == nil || telAllow.recTier != "standard" {
+		t.Errorf("enforce override telemetry recTier = %+v, want standard", telAllow)
+	}
+	reqDeny, _, _ := evaluateSingleWorkerModels([]string{"claude-haiku-4"}, t.TempDir(), "agent", HookFormatClaude, bound, &enfOvCfg)
+	if reqDeny == nil || reqDeny.rule != "model_below_floor" {
+		t.Fatalf("enforce with lowered override should still deny unlisted lightweight model, got %+v", reqDeny)
+	}
+
+	// (3) enforce without override -> below-floor frontmatter tier falls back to blueprint default (flagship).
+	enfPlainCfg, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatal(err)
+	}
+	enfPlainCfg.OrchestrationMode = "subagents"
+	enfPlainCfg.Specialists.ModelRouting = "recommended"
+	enfPlainCfg.Specialists.ModelFloorEnforcement = "enforce"
+	enfPlainCfg.Specialists.TierMap = map[string]config.HarnessTierMap{
+		"claude": {
+			Standard: []string{"claude-sonnet-4"},
+			Flagship: []string{"claude-opus-4"},
+		},
+	}
+	reqPlain, _, _ := evaluateSingleWorkerModels([]string{"claude-sonnet-4"}, t.TempDir(), "agent", HookFormatClaude, bound, enfPlainCfg)
+	if reqPlain == nil || reqPlain.rule != "model_below_floor" || !strings.Contains(reqPlain.reason, "flagship") {
+		t.Fatalf("enforce without override expected deny referencing blueprint flagship, got %+v", reqPlain)
+	}
+}

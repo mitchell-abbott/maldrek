@@ -1935,12 +1935,13 @@ func evaluateSingleWorkerModels(
 ) (reqAllow *requiredAllowOnce, advisoryContext string, telemetry *resolvedWorkerModelTelemetry) {
 	effFloor := skills.ResolveEffectiveDomainFloor(bound.boundDomain, effectiveFormat, cfg)
 	minTier, minEffort := effFloor.EffectiveMinTier, effFloor.EffectiveMinEffort
-	bpMinTier, bpMinEffort := skills.DomainMinFloor(bound.boundDomain)
 	recTier, recEffort := skills.DefaultModelRecommendation(bound.boundDomain)
-	if config.ModelTierMeetsFloor(bound.boundTier, bpMinTier) {
+	if config.IsValidModelTier(bound.boundTier) &&
+		(effFloor.EnforcementMode != "enforce" || config.ModelTierMeetsFloor(bound.boundTier, minTier)) {
 		recTier = bound.boundTier
 	}
-	if config.EffortMeetsFloor(bound.boundEffort, bpMinEffort) {
+	if config.IsValidEffortLevel(bound.boundEffort) &&
+		(effFloor.EnforcementMode != "enforce" || config.EffortMeetsFloor(bound.boundEffort, minEffort)) {
 		recEffort = bound.boundEffort
 	}
 

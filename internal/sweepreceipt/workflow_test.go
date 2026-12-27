@@ -2888,3 +2888,83 @@ func TestWorkflowS8BToS6DriftReconciliationAndPersistence(t *testing.T) {
 		t.Fatalf("expected persisted S6/COMMITTED_UNSWEPT, got %+v", adv.State)
 	}
 }
+
+func TestWorkflowS6ToS10UnderSweepGateOff(t *testing.T) {
+	ctx := context.Background()
+
+	// (1) Live AdvanceBranchWorkflow S6 -> S10 succeeds when sweep_gate=off with non-empty diff and no pending tasks.
+	repo, home, cfg := initTestRepo(t, "strict", "single-agent")
+	cfg.Workflow.SweepGate = "off"
+	now := time.Now().UTC().Add(time.Minute)
+	nowFn := func() time.Time { now = now.Add(time.Second); return now }
+	opts := WorkflowOptions{BaseRef: "main", HomeDir: home, Config: cfg, Now: nowFn}
+	writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc S6ToS10() int { return 1 }\n")
+	runGit(t, repo, "add", "app.go")
+	runGit(t, repo, "commit", "-m", "feat: s6-s10")
+	if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{WorkflowOptions: opts, PlanMode: PlanModeDetailed}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ConfirmBranchWorkflowPlan(ctx, repo, ConfirmPlanOptions{WorkflowOptions: opts, OwnerApproved: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS4}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS6}); err != nil {
+		t.Fatal(err)
+	}
+	adv, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: opts, ToPhase: WorkflowPhaseS10})
+	if err != nil {
+		t.Fatalf("S6 -> S10 under sweep_gate=off: %v", err)
+	}
+	if adv.State.Phase != WorkflowPhaseS10 || adv.State.CommitStatus != CommitStatusDeliverable || !adv.State.ImplementationLocked {
+		t.Fatalf("expected S10 DELIVERABLE locked, got %+v", adv.State)
+	}
+
+	// (2) ValidateWorkflowTransition still denies S6 -> S10 when sweep_gate=enforce and non-empty diff.
+	cfgEnf := *cfg
+	cfgEnf.Workflow.SweepGate = "enforce"
+	baseState := &BranchWorkflowState{
+		Branch:        "feat/s6-s10",
+		Phase:         WorkflowPhaseS6,
+		CommitStatus:  CommitStatusCommittedUnswept,
+		PlanMode:      PlanModeDetailed,
+		PlanConfirmed: true,
+	}
+	liveHash := strings.Repeat("a", 64)
+	if verr := ValidateWorkflowTransition(baseState, WorkflowPhaseS10, &cfgEnf, WorkflowTransitionContext{
+		LiveZeroChangeExit: false,
+		LiveHasCommit:      true,
+		LiveTreeHash:       liveHash,
+	}); verr == nil {
+		t.Fatalf("expected S6 -> S10 denied under sweep_gate=enforce with non-empty diff")
+	} else {
+		mustWorkflowErrorCode(t, verr, ErrCodeWorkflowTransitionDenied)
+	}
+
+	// (3) Under sweep_gate=off, S6 -> S10 still denies pending/failed/stale in_loop and pending/failed post_loop tasks.
+	for _, tc := range []struct {
+		name  string
+		tasks []WorkflowTask
+	}{
+		{"in_loop_pending", []WorkflowTask{{ID: "i1", Title: "I1", Slot: TaskSlotInLoop, Status: TaskStatusPending}}},
+		{"in_loop_failed", []WorkflowTask{{ID: "i1", Title: "I1", Slot: TaskSlotInLoop, Status: TaskStatusFailed}}},
+		{"in_loop_stale_tree", []WorkflowTask{{ID: "i1", Title: "I1", Slot: TaskSlotInLoop, Status: TaskStatusClean, BoundTreeHash: strings.Repeat("b", 64)}}},
+		{"post_loop_pending", []WorkflowTask{{ID: "p1", Title: "P1", Slot: TaskSlotPostLoop, Status: TaskStatusPending}}},
+		{"post_loop_failed", []WorkflowTask{{ID: "p1", Title: "P1", Slot: TaskSlotPostLoop, Status: TaskStatusFailed}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := *baseState
+			st.Tasks = tc.tasks
+			if verr := ValidateWorkflowTransition(&st, WorkflowPhaseS10, cfg, WorkflowTransitionContext{
+				LiveZeroChangeExit: false,
+				LiveHasCommit:      true,
+				LiveTreeHash:       liveHash,
+			}); verr == nil {
+				t.Fatalf("expected S6 -> S10 denied for %s under sweep_gate=off", tc.name)
+			} else {
+				mustWorkflowErrorCode(t, verr, ErrCodeWorkflowTransitionDenied)
+			}
+		})
+	}
+}

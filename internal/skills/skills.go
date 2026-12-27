@@ -1387,6 +1387,10 @@ func discoverSkillsWithConfig(
 		return candidate
 	}
 
+	floorCfg := resolvedCfg
+	if resolvedCfg != nil && len(opts.Harnesses) > 0 {
+		floorCfg = effectiveFloorConfigForHarnesses(resolvedCfg, nil, harnessesScanned)
+	}
 	inspectSkillMD := func(skillMD, dirName string, category *string, harnessID string) {
 		canonical, resErr := fsutil.ResolvePathStrictCycles(skillMD)
 		if resErr != nil {
@@ -1445,7 +1449,7 @@ func discoverSkillsWithConfig(
 					floorDomain = dirCand
 				}
 			}
-			floor := ResolveEffectiveDomainFloor(floorDomain, "", resolvedCfg)
+			floor := ResolveEffectiveDomainFloor(floorDomain, "", floorCfg)
 			minTier, minEffort := floor.EffectiveMinTier, floor.EffectiveMinEffort
 			floorEnf := floor.EnforcementMode
 			if rawTier := fm["recommended_model_tier"]; config.IsValidModelTier(rawTier) && (floorEnf != "enforce" || config.ModelTierMeetsFloor(rawTier, minTier)) {

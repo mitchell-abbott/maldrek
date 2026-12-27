@@ -1868,9 +1868,9 @@ func ValidateWorkflowTransition(
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S5 -> S7B unavailable when specialists.architect_handoff=off")
 		}
 	case WorkflowPhaseS6 + "->" + WorkflowPhaseS10:
-		// ZeroChangeExit computed strictly from live Git.
-		if !tctx.LiveZeroChangeExit {
-			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S6 -> S10 zero-change exit requires live git non-exempt diff to be empty")
+		// ZeroChangeExit computed strictly from live Git; skipped when workflow.sweep_gate=off.
+		if wf.SweepGate != "off" && !tctx.LiveZeroChangeExit {
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S6 -> S10 requires workflow.sweep_gate=off or live zero-change exit; transition S6 -> S7 for frozen sweep")
 		}
 		if hasFailedInLoopTask(state.Tasks) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S6 -> S10 blocked: an in_loop task failed")

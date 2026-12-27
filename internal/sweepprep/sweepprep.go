@@ -3672,7 +3672,7 @@ func buildMultiLanePartition(
 		sort.Slice(b.files, func(i, j int) bool {
 			return b.files[i].path < b.files[j].path
 		})
-		if b.bytes > laneMaxBytes || b.oversized {
+		if b.bytes > laneMaxBytes || b.oversized || len(b.files) > laneFileTrigger {
 			flush()
 			var subFiles []string
 			subBytes := 0
@@ -3701,7 +3701,7 @@ func buildMultiLanePartition(
 					})
 					continue
 				}
-				if len(subFiles) > 0 && subBytes+fe.bytes > laneMaxBytes {
+				if len(subFiles) > 0 && (subBytes+fe.bytes > laneMaxBytes || len(subFiles) >= laneFileTrigger) {
 					flushSub()
 				}
 				subFiles = append(subFiles, fe.path)
@@ -3710,7 +3710,7 @@ func buildMultiLanePartition(
 			flushSub()
 			continue
 		}
-		if cur != nil && cur.DiffBytes+b.bytes > laneMaxBytes {
+		if cur != nil && (cur.DiffBytes+b.bytes > laneMaxBytes || len(cur.Files)+len(b.files) > laneFileTrigger) {
 			flush()
 		}
 		if cur == nil {
@@ -3729,7 +3729,13 @@ func buildMultiLanePartition(
 	if lanes == nil {
 		lanes = []ReviewLaneJSON{}
 	}
-	mp.Active = len(lanes) > 0
+	active := len(lanes) >= 2 || (len(lanes) == 1 && lanes[0].Oversized)
+	if !active {
+		mp.Active = false
+		mp.Lanes = []ReviewLaneJSON{}
+		return mp, nil
+	}
+	mp.Active = true
 	mp.Lanes = lanes
 	return mp, nil
 }

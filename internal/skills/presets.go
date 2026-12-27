@@ -316,6 +316,8 @@ func ResolveCoordinatorBindingReadOnly(
 		clockFn = nowFn[0]
 	}
 	tierMap := cfg.Specialists.TierMap
+	filteredTierMap := FilterTierMapForHarnesses(tierMap, filterHarnesses)
+	floorCfg := effectiveFloorConfigForHarnesses(cfg, filteredTierMap, filterHarnesses)
 
 	// Tier 1: Project Mode repo specialist (never reads repo storage in Global Mode).
 	if cfg.Mode == config.ModeProject && strings.TrimSpace(repoRoot) != "" {
@@ -346,7 +348,7 @@ func ResolveCoordinatorBindingReadOnly(
 					// Fail closed on any Gate A-E failure or non-ErrNotExist error: never fall through to Tier 2/3.
 					return nil
 				}
-				return buildValidatedCoordinatorMatch(rec.Meta, relDir+"/coordinator/SKILL.md", TailoredStorageRepo, tierMap, filterHarnesses, cfg)
+				return buildValidatedCoordinatorMatch(rec.Meta, relDir+"/coordinator/SKILL.md", TailoredStorageRepo, filteredTierMap, filterHarnesses, floorCfg)
 			}
 		}
 	}
@@ -359,7 +361,7 @@ func ResolveCoordinatorBindingReadOnly(
 		IncludeManaged: false,
 		Env:            resolveOpts.Env,
 		Platform:       resolveOpts.Platform,
-	}, cfg); err == nil && inv != nil {
+	}, floorCfg); err == nil && inv != nil {
 		minScore := cfg.Specialists.MinMatchScore
 		if matches, merr := MatchSkills(DomainQuery("coordinator"), inv, 1); merr == nil && len(matches) > 0 && (cfg.Specialists.TailorMissing == "off" || matches[0].Score >= minScore) {
 			dm := DomainSkillMatch{
@@ -370,7 +372,7 @@ func ResolveCoordinatorBindingReadOnly(
 				Matches: matches,
 				Source:  "installed",
 			}
-			enrichDomainMatchMetadataWithConfig(&dm, cfg, tierMap, filterHarnesses)
+			enrichDomainMatchMetadataWithConfig(&dm, floorCfg, filteredTierMap, filterHarnesses)
 			return &dm
 		}
 	}
@@ -397,7 +399,7 @@ func ResolveCoordinatorBindingReadOnly(
 						return nil
 					}
 				}
-				return buildValidatedCoordinatorMatch(rec.Meta, rec.Path, TailoredStorageCache, tierMap, filterHarnesses, cfg)
+				return buildValidatedCoordinatorMatch(rec.Meta, rec.Path, TailoredStorageCache, filteredTierMap, filterHarnesses, floorCfg)
 			}
 		}
 	}
@@ -435,6 +437,26 @@ func FilterTierMapForHarnesses(
 		return nil
 	}
 	return out
+}
+
+func effectiveFloorConfigForHarnesses(
+	cfg *config.Config,
+	tierMap map[string]config.HarnessTierMap,
+	filterHarnesses []string,
+) *config.Config {
+	if cfg == nil {
+		return nil
+	}
+	if len(filterHarnesses) == 0 && tierMap == nil {
+		return cfg
+	}
+	src := tierMap
+	if src == nil {
+		src = cfg.Specialists.TierMap
+	}
+	cp := *cfg
+	cp.Specialists.TierMap = FilterTierMapForHarnesses(src, filterHarnesses)
+	return &cp
 }
 
 // ResolveDomainTierMapModels resolves configured per-harness model failover
@@ -512,7 +534,7 @@ func enrichDomainMatchMetadataWithConfig(
 	effort := bp.RecommendedEffort
 	src := "blueprint"
 
-	floor := ResolveEffectiveDomainFloor(dm.Domain, "", cfg)
+	floor := ResolveEffectiveDomainFloor(dm.Domain, "", effectiveFloorConfigForHarnesses(cfg, tierMap, filterHarnesses))
 	tierOK := func(cand string) bool {
 		if !config.IsValidModelTier(cand) {
 			return false
@@ -585,7 +607,7 @@ func ComputeCoordinatorRecommendationWithConfig(
 		return CoordinatorRecommendation{}
 	}
 	baseTier, baseEffort := DefaultModelRecommendation("coordinator")
-	floor := ResolveEffectiveDomainFloor("coordinator", "", cfg)
+	floor := ResolveEffectiveDomainFloor("coordinator", "", effectiveFloorConfigForHarnesses(cfg, tierMap, filterHarnesses))
 	if binding != nil {
 		if config.IsValidModelTier(binding.RecommendedModelTier) &&
 			(floor.EnforcementMode != "enforce" || config.ModelTierMeetsFloor(binding.RecommendedModelTier, floor.EffectiveMinTier)) {
@@ -1331,12 +1353,7 @@ func ListBlueprints(ctx context.Context, opts ListBlueprintsOptions) (Blueprints
 		recTier := bp.RecommendedModelTier
 		recEffort := bp.RecommendedEffort
 		recSrc := "blueprint"
-		floorCfg := cfg
-		if cfg != nil && len(opts.Harnesses) > 0 {
-			cp := *cfg
-			cp.Specialists.TierMap = FilterTierMapForHarnesses(cfg.Specialists.TierMap, opts.Harnesses)
-			floorCfg = &cp
-		}
+		floorCfg := effectiveFloorConfigForHarnesses(cfg, nil, opts.Harnesses)
 		floor := ResolveEffectiveDomainFloor(dom, "", floorCfg)
 		if info.status == "repo" || info.status == "installed" || info.status == "cache" {
 			if config.IsValidModelTier(info.boundTier) &&
