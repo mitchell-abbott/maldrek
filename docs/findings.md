@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/item8-workflow-state-machine` | Dec 26, 2026, 3:55 PM CST | Ready for Sweep | Phase 1 rollback complete; run frozen re-sweep and verify docs/tests parity |
+| `feat/item8-workflow-state-machine` | Dec 26, 2026, 3:55 PM CST | Ready for Sweep | R21-CR-1 and R21-CR-2 remediated; run pre-commit fix-verify and fresh frozen re-sweep |
 
 ## Active Branch Steps & Kept Findings
 
@@ -238,6 +238,8 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `R20-2` | Keep | Incorrect docs (Medium) | Fixed | Aligned `sweep-stamp --fallback-reason` CLI help wording in `internal/cli/sweep_receipt.go` from disjunctive `or` to conjunctive `and` matching `internal/sweepreceipt/receipt.go` (`SweepStampFlagHelpAligned`). |
 | `R20-3` | Keep | Incorrect docs (Medium) | Fixed | Fixed stale documentation lines across `docs/configuration.md` and `skills/steward-simplify/SKILL.md` covering user-config backfill profile-key omission, `--architect-handoff` omission, and `--freeze` mutual exclusion with `--skip-checks`/`--no-prescreens`. |
 | `R20-4` | Dropped | — | Dropped | Cosmetic `t.Run` subtest naming prefix style — Dropped: Out-of-bar cosmetic style preference matching existing repository conventions (`R20-4`). |
+| `R21-CR-1` | Keep | Incorrect docs (Medium) | Fixed | Aligned backfill and `--freeze` mutual-exclusion wording across `docs/how-it-works.md`, `skills/steward-sweep/SKILL.md`, and `README.md` with `internal/config/backfill.go` and `internal/cli/sweep_prep.go`. |
+| `R21-CR-2` | Keep | Bug / Test hardening (Medium) | Fixed | Hardened `TestPrePushWorkflowStateBaseRefAndCaseInsensitiveMetaKey` in `internal/hooks/git_run_test.go` by removing unused `ctx`, asserting exact `res.Detail` substrings on `(a1)`/`(a2)`/`(c1)`, and splitting `(b)` into `(b1)` corrupt `BaseRef` rejection in `readWorkflowStatePureFS` and `(b2)` valid persisted state fallback to `diffBase` with stale-hash fail and live-hash pass assertions. |
 
 ## Completed Branches
 
