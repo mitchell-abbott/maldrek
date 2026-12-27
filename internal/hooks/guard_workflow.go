@@ -295,8 +295,7 @@ func syncWorkflowPlanConfirmStopLatch(
 
 func checkWorkflowConfirmStopLatch(
 	shellCmds []parsedShellCmd,
-	resolvedRoot, _, _ string,
-	hasChdir bool,
+	resolvedRoot string,
 	cfg *config.Config,
 	event, effectiveFormat string,
 	opts GuardOptions,
@@ -321,14 +320,6 @@ func checkWorkflowConfirmStopLatch(
 		}
 		if !strings.EqualFold(parsed.positionals[0], "workflow") || !strings.EqualFold(parsed.positionals[1], "confirm") {
 			continue
-		}
-		if hasChdir {
-			return denyGuardDecision(
-				cfg.Mode,
-				event,
-				"workflow_plan_confirm_pending",
-				"cannot safely verify workflow plan-confirmation stop latch when command changes directory (cd/pushd/popd) alongside 'stewardkit workflow confirm'; invoke without cd, or have the owner run 'stewardkit workflow confirm --owner-approved' in their terminal",
-			)
 		}
 		branch := strings.TrimSpace(extractStewardkitBranchFlag(sc.rawArgs))
 		if branch == "" {
@@ -397,54 +388,22 @@ func extractStewardkitBranchFlag(rawArgs []string) string {
 	return ""
 }
 
-func isWorkflowPolicyBasename(p string) bool {
-	base := p
-	if idx := strings.LastIndexAny(p, "/\\"); idx >= 0 {
-		base = p[idx+1:]
-	}
-	return strings.EqualFold(base, config.ConfigFilename) || strings.EqualFold(base, config.LocalConfigFilename)
-}
-
 func isWorkflowExemptRelPath(rel string, cfg *config.Config, caseInsensitive bool, platform string) bool {
 	if cfg == nil || cfg.Mode != config.ModeProject {
 		return false
 	}
 	raw := strings.TrimSpace(rel)
-	if raw == "" || strings.ContainsRune(raw, 0) {
+	if raw == "" || strings.ContainsRune(raw, 0) || strings.HasPrefix(raw, "/") ||
+		(isWinPlatform(platform) && (strings.HasPrefix(raw, `\`) || (len(raw) >= 2 && raw[1] == ':'))) {
 		return false
 	}
-	winPlat := isWinPlatform(platform)
-	if strings.HasPrefix(raw, "/") || (winPlat && (strings.HasPrefix(raw, "\\") || (len(raw) >= 2 && raw[1] == ':'))) {
-		return false
-	}
-	norm := normalizeConfigRelPath(raw, platform)
-	if norm == "" {
-		return false
-	}
-	for _, seg := range strings.Split(norm, "/") {
-		if seg == ".." {
-			return false
-		}
-	}
-	cleaned := path.Clean(norm)
-	cleaned = strings.TrimPrefix(cleaned, "./")
-	cleaned = strings.Trim(cleaned, "/")
+	cleaned := strings.Trim(strings.TrimPrefix(path.Clean(normalizeConfigRelPath(raw, platform)), "./"), "/")
 	if cleaned == "" || cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
 		return false
 	}
-	if isWorkflowPolicyBasename(cleaned) {
+	base := path.Base(cleaned)
+	if strings.EqualFold(base, config.ConfigFilename) || strings.EqualFold(base, config.LocalConfigFilename) {
 		return false
-	}
-	if winPlat {
-		ntfsNorm := normalizeWinNTFSRelSegments(cleaned)
-		for _, seg := range strings.Split(ntfsNorm, "/") {
-			if seg == ".." {
-				return false
-			}
-		}
-		if isWorkflowPolicyBasename(ntfsNorm) {
-			return false
-		}
 	}
 	for _, ex := range cfg.Bar.ExemptReviewFiles {
 		if pathMatchesProtectedEntry(cleaned, ex, caseInsensitive, platform) {
@@ -464,158 +423,12 @@ func hasNonExemptWorkflowRepoPaths(insideRepoPaths []string, cfg *config.Config,
 }
 
 type workflowGitMutationClass struct {
-	hasStage           bool
-	hasNonExemptStage  bool
-	hasCommit          bool
-	hasNonExemptCommit bool
-	hasTreeMutator     bool
+	hasStage       bool
+	hasCommit      bool
+	hasTreeMutator bool
 }
 
-func isWorkflowExemptGitPathspec(rawPath, resolvedRoot, gitBase, tildeHome string, cfg *config.Config, caseInsensitive bool, platform string) bool {
-	p := strings.TrimSpace(rawPath)
-	if p == "" || p == "." || p == ".." || p == "/" || p == "\\" {
-		return false
-	}
-	if strings.HasPrefix(p, ":") {
-		rest, ok := strings.CutPrefix(p, ":(literal)")
-		if !ok {
-			return false
-		}
-		p = strings.TrimSpace(rest)
-		if p == "" || p == "." || p == ".." || p == "/" || p == "\\" {
-			return false
-		}
-	}
-	if strings.ContainsAny(p, "*?[") {
-		return false
-	}
-	_, rel, inside, unresolvable := resolveTargetNormalizedPath(resolvedRoot, gitBase, p, tildeHome, platform)
-	if unresolvable || !inside || rel == "" {
-		return false
-	}
-	return isWorkflowExemptRelPath(rel, cfg, caseInsensitive, platform)
-}
-
-func isWorkflowExemptGitAddCmd(sc parsedShellCmd, resolvedRoot string, cfg *config.Config, opts GuardOptions, caseInsensitive bool) bool {
-	if cfg == nil || cfg.Mode != config.ModeProject {
-		return false
-	}
-	for i := 0; i < len(sc.gitArgs); i++ {
-		tok := strings.TrimSpace(sc.gitArgs[i])
-		if tok == "--" {
-			break
-		}
-		if strings.HasPrefix(tok, "--") {
-			if tok == "--all" || tok == "--no-ignore-removal" || tok == "--update" ||
-				tok == "--patch" || tok == "--interactive" || tok == "--edit" ||
-				tok == "--pathspec-from-file" || strings.HasPrefix(tok, "--pathspec-from-file=") {
-				return false
-			}
-			if tok == "--chmod" {
-				i++
-			}
-			continue
-		}
-		if tok != "-" && strings.HasPrefix(tok, "-") {
-			if strings.ContainsAny(tok[1:], "Aupie") {
-				return false
-			}
-			continue
-		}
-	}
-	rawPaths := extractGitAddPaths(sc.gitSub, sc.gitArgs)
-	if len(rawPaths) == 0 || len(rawPaths) > maxGuardResolvedPaths {
-		return false
-	}
-	tildeHome := resolveFirstTildeHome(opts)
-	resolvedBytes := 0
-	gitBase, baseExceeded := resolveGitAddBaseDir(resolvedRoot, resolvedRoot, sc.gitWorkDirs, tildeHome, opts.Platform, &resolvedBytes)
-	if baseExceeded {
-		return false
-	}
-	for _, rawPath := range rawPaths {
-		if !isWorkflowExemptGitPathspec(rawPath, resolvedRoot, gitBase, tildeHome, cfg, caseInsensitive, opts.Platform) {
-			return false
-		}
-	}
-	return true
-}
-
-func isWorkflowExemptGitCommitCmd(sc parsedShellCmd, resolvedRoot string, cfg *config.Config, opts GuardOptions, caseInsensitive bool) bool {
-	if cfg == nil || cfg.Mode != config.ModeProject {
-		return false
-	}
-	afterDoubleDash := false
-	var posPaths []string
-	for i := 0; i < len(sc.gitArgs); i++ {
-		tok := strings.TrimSpace(sc.gitArgs[i])
-		if tok == "" {
-			continue
-		}
-		if !afterDoubleDash && tok == "--" {
-			afterDoubleDash = true
-			continue
-		}
-		if !afterDoubleDash && strings.HasPrefix(tok, "--") {
-			if tok == "--all" || tok == "--amend" || tok == "--patch" ||
-				tok == "--interactive" || tok == "--include" ||
-				tok == "--pathspec-from-file" || strings.HasPrefix(tok, "--pathspec-from-file=") {
-				return false
-			}
-			switch tok {
-			case "--message", "--file", "--reuse-message", "--reedit-message",
-				"--fixup", "--squash", "--author", "--date",
-				"--cleanup", "--template", "--trailer":
-				i++
-			}
-			continue
-		}
-		if !afterDoubleDash && tok != "-" && strings.HasPrefix(tok, "-") {
-		shortLoop:
-			for j := 1; j < len(tok); j++ {
-				switch tok[j] {
-				case 'a', 'i', 'p':
-					return false
-				case 'm', 'F', 'C', 'c', 't':
-					if j == len(tok)-1 {
-						i++
-					}
-					break shortLoop
-				case 'S', 'u':
-					break shortLoop
-				}
-			}
-			continue
-		}
-		posPaths = append(posPaths, tok)
-	}
-	if len(posPaths) == 0 {
-		return true
-	}
-	if len(posPaths) > maxGuardResolvedPaths {
-		return false
-	}
-	tildeHome := resolveFirstTildeHome(opts)
-	resolvedBytes := 0
-	gitBase, baseExceeded := resolveGitAddBaseDir(resolvedRoot, resolvedRoot, sc.gitWorkDirs, tildeHome, opts.Platform, &resolvedBytes)
-	if baseExceeded {
-		return false
-	}
-	for _, rawPath := range posPaths {
-		if !isWorkflowExemptGitPathspec(rawPath, resolvedRoot, gitBase, tildeHome, cfg, caseInsensitive, opts.Platform) {
-			return false
-		}
-	}
-	return true
-}
-
-func classifyWorkflowGitMutations(
-	shellCmds []parsedShellCmd,
-	resolvedRoot string,
-	cfg *config.Config,
-	opts GuardOptions,
-	caseInsensitive bool,
-) workflowGitMutationClass {
+func classifyWorkflowGitMutations(shellCmds []parsedShellCmd) workflowGitMutationClass {
 	var out workflowGitMutationClass
 	for _, sc := range shellCmds {
 		if sc.bin != "git" {
@@ -623,22 +436,12 @@ func classifyWorkflowGitMutations(
 		}
 		if isMutatingGitSubcommand(sc.gitSub, sc.gitArgs) {
 			switch strings.ToLower(strings.TrimSpace(sc.gitSub)) {
-			case "push", "fetch", "pull", "switch", "checkout", "branch", "tag", "stash", "worktree":
-				// Branch/push lifecycle commands are governed separately (e.g. sweep_gate / default_branch).
-				continue
-			case "merge", "cherry-pick", "rebase":
-				// Direct-merge onto default branch is gated by checkDirectMergeReceipt.
+			case "push", "fetch", "pull", "switch", "checkout", "branch", "tag", "stash", "worktree", "merge", "cherry-pick", "rebase":
 				continue
 			case "add", "stage":
 				out.hasStage = true
-				if !isWorkflowExemptGitAddCmd(sc, resolvedRoot, cfg, opts, caseInsensitive) {
-					out.hasNonExemptStage = true
-				}
 			case "commit":
 				out.hasCommit = true
-				if !isWorkflowExemptGitCommitCmd(sc, resolvedRoot, cfg, opts, caseInsensitive) {
-					out.hasNonExemptCommit = true
-				}
 			default:
 				out.hasTreeMutator = true
 			}
@@ -831,7 +634,7 @@ func evaluateWorkflowStateWithLoaded(
 		if (isCommitAction || isStageAction) && !s10ExemptGitOnly {
 			return blockOrWarn(
 				sweepreceipt.ErrCodeWorkflowTransitionDenied,
-				fmt.Sprintf("branch %q is in S10; only Project Mode exempt-only git add/commit for bar.exempt_review_files is permitted (Global Mode, wildcards, -a/--amend, and non-exempt paths are forbidden — reopen via S7A -> S4 if fixes are needed)", safeBranch),
+				fmt.Sprintf("branch %q is in S10; only Project Mode git add/commit with non-empty bar.exempt_review_files is permitted (native pre-commit enforces exempt-only staged files — reopen via S7A -> S4 if fixes are needed)", safeBranch),
 			)
 		}
 	default:
@@ -898,14 +701,14 @@ func checkPreToolUseWorkflowGate(
 		return nil, ""
 	}
 	hasNonExemptPaths := hasNonExemptWorkflowRepoPaths(insideRepoPaths, cfg, caseInsensitive, opts.Platform)
-	gitMut := classifyWorkflowGitMutations(shellCmds, resolvedRoot, cfg, opts, caseInsensitive)
+	gitMut := classifyWorkflowGitMutations(shellCmds)
 	sawStewardkitRepoWrite, hasNonExemptStewardkitWrite := hasNonExemptStewardkitRepoWriteCmd(shellCmds, cfg, opts, caseInsensitive)
 	exemptOnlyFallback := !sawStewardkitRepoWrite && hasRepoWriteCmd && len(insideRepoPaths) > 0 && !hasNonExemptPaths
 	isCodingAction := hasNonExemptPaths || hasNonExemptStewardkitWrite || gitMut.hasTreeMutator || (!sawStewardkitRepoWrite && hasRepoWriteCmd && !exemptOnlyFallback)
 	if !isCodingAction && !gitMut.hasCommit && !gitMut.hasStage {
 		return nil, ""
 	}
-	s10ExemptGitOnly := cfg.Mode == config.ModeProject && !isCodingAction && (gitMut.hasStage || gitMut.hasCommit) && !gitMut.hasNonExemptStage && !gitMut.hasNonExemptCommit
+	s10ExemptGitOnly := cfg.Mode == config.ModeProject && len(cfg.Bar.ExemptReviewFiles) > 0 && !isCodingAction && (gitMut.hasStage || gitMut.hasCommit)
 
 	gitRoot, branch := resolveBranchPureFS(resolvedRoot)
 	if gitRoot == "" {
@@ -1053,10 +856,8 @@ func allPostLoopTasksClean(tasks []sweepreceipt.WorkflowTask) (bool, string) {
 	return true, ""
 }
 
-// checkWorkflowDeliveryGate verifies DELIVERABLE/DELIVERED, monotonic history,
-// tree-hash binding, and clean in_loop/post_loop tasks when a branch workflow
-// state exists. Used by both checkEveryCommitPRReceiptWithAdvisory and
-// checkDirectMergeReceipt (Defense #13).
+// checkWorkflowDeliveryGate verifies DELIVERABLE/DELIVERED, tree-hash binding,
+// and clean pre_loop/in_loop/post_loop tasks when a branch workflow state exists.
 func checkWorkflowDeliveryGate(
 	resolvedRoot, branch, liveTreeHash string,
 	cfg *config.Config,
@@ -1079,9 +880,6 @@ func checkWorkflowDeliveryGate(
 	}
 	if !found {
 		return false, fmt.Sprintf("%s: no branch workflow exists for %q; run 'stewardkit workflow init --mode detailed|discovery'", sweepreceipt.ErrCodeWorkflowPlanMissing, prescreens.RedactSecretsInText(branch))
-	}
-	if merr := validateWorkflowHistoryMonotonic(state.History); merr != nil {
-		return false, fmt.Sprintf("%s: %s", prescreens.RedactSecretsInText(branch), prescreens.RedactSecretsInText(merr.Error()))
 	}
 	if state.PlanMode == sweepreceipt.PlanModeDiscovery {
 		return false, fmt.Sprintf("workflow branch %q is in plan_mode=discovery; promote to detailed before delivery", prescreens.RedactSecretsInText(branch))
@@ -1110,437 +908,6 @@ func checkWorkflowDeliveryGate(
 		return false, reason
 	}
 	return true, ""
-}
-
-func isGitMergeAbortOrContinue(args []string) bool {
-	for _, tok := range args {
-		switch strings.ToLower(strings.TrimSpace(tok)) {
-		case "--abort", "--quit", "--skip", "--continue":
-			return true
-		}
-	}
-	return false
-}
-
-// extractDirectMergeSourceRefs performs a pure O(N) static argv scan over
-// already-parsed mvdan.cc/sh/v3/syntax tokens to extract positional source refs
-// and `--onto` target refs for `git merge`, `git cherry-pick`, and `git rebase`
-// (zero custom shell lexing).
-func extractDirectMergeSourceRefs(sub string, args []string) (posRefs []string, ontoRefs []string) {
-	afterDoubleDash := false
-	for i := 0; i < len(args); i++ {
-		tok := strings.TrimSpace(args[i])
-		if tok == "" {
-			continue
-		}
-		if !afterDoubleDash && tok == "--" {
-			afterDoubleDash = true
-			continue
-		}
-		if !afterDoubleDash && strings.HasPrefix(tok, "-") {
-			switch sub {
-			case "merge":
-				if tok == "-m" || tok == "--message" || tok == "-s" || tok == "--strategy" || tok == "-X" || tok == "--strategy-option" || tok == "-F" || tok == "--file" || tok == "--into-name" || tok == "--cleanup" {
-					i++
-				}
-			case "cherry-pick":
-				if tok == "-m" || tok == "--mainline" || tok == "-s" || tok == "--strategy" || tok == "-X" || tok == "--strategy-option" || tok == "--cleanup" {
-					i++
-				}
-			case "rebase":
-				if tok == "--onto" {
-					if i+1 < len(args) {
-						i++
-						ontoRefs = append(ontoRefs, strings.TrimSpace(args[i]))
-					} else {
-						ontoRefs = append(ontoRefs, "")
-					}
-				} else if strings.HasPrefix(tok, "--onto=") {
-					ontoRefs = append(ontoRefs, strings.TrimSpace(strings.TrimPrefix(tok, "--onto=")))
-				} else if tok == "-s" || tok == "--strategy" || tok == "-X" || tok == "--strategy-option" || tok == "-x" || tok == "--exec" || tok == "--empty" || tok == "--whitespace" || tok == "-C" {
-					i++
-				}
-			}
-			continue
-		}
-		posRefs = append(posRefs, tok)
-	}
-	return posRefs, ontoRefs
-}
-
-func isDirectMergeCandidateCmd(sc parsedShellCmd) (subcmd string, ok bool) {
-	if sc.bin != "git" {
-		return "", false
-	}
-	sub := strings.ToLower(strings.TrimSpace(sc.gitSub))
-	if sub != "merge" && sub != "cherry-pick" && sub != "rebase" {
-		return "", false
-	}
-	if isGitMergeAbortOrContinue(sc.gitArgs) {
-		return "", false
-	}
-	return sub, true
-}
-
-func extractGitSwitchOrCheckoutTargetBranch(sub string, args []string) (target string, ok bool) {
-	if sub != "switch" && sub != "checkout" {
-		return "", false
-	}
-	afterDoubleDash := false
-	var positionals []string
-	for i := 0; i < len(args); i++ {
-		tok := strings.TrimSpace(args[i])
-		if tok == "" {
-			continue
-		}
-		if !afterDoubleDash && tok == "--" {
-			if sub == "checkout" {
-				return "", false
-			}
-			afterDoubleDash = true
-			continue
-		}
-		if !afterDoubleDash && tok != "-" && strings.HasPrefix(tok, "-") {
-			switch sub {
-			case "switch":
-				if tok == "-c" || tok == "-C" ||
-					tok == "--create" || tok == "--force-create" || tok == "--orphan" ||
-					strings.HasPrefix(tok, "--create=") || strings.HasPrefix(tok, "--force-create=") || strings.HasPrefix(tok, "--orphan=") ||
-					strings.HasPrefix(tok, "-c") || strings.HasPrefix(tok, "-C") {
-					return "", false
-				}
-				if tok == "--conflict" {
-					i++
-				}
-			case "checkout":
-				if tok == "-b" || tok == "-B" || tok == "--orphan" ||
-					strings.HasPrefix(tok, "--orphan=") ||
-					strings.HasPrefix(tok, "-b") || strings.HasPrefix(tok, "-B") {
-					return "", false
-				}
-				if tok == "--conflict" || tok == "-U" || tok == "--unified" || tok == "--inter-hunk-context" || tok == "--pathspec-from-file" {
-					i++
-				}
-			}
-			continue
-		}
-		positionals = append(positionals, tok)
-	}
-	if len(positionals) != 1 {
-		return "", false
-	}
-	return positionals[0], true
-}
-
-func resolveDirectMergeCmdRefs(sc parsedShellCmd, targetsDefault bool, normDefault string, caseInsensitive bool) (isMerge bool, subcmd string, sourceRefs []string) {
-	sub, ok := isDirectMergeCandidateCmd(sc)
-	if !ok {
-		return false, "", nil
-	}
-	posRefs, ontoRefs := extractDirectMergeSourceRefs(sub, sc.gitArgs)
-	if sub == "rebase" && len(posRefs) == 2 {
-		if normDefault != "" && branchNamesEqual(bareBranchNameFromRef(posRefs[1], caseInsensitive), normDefault, caseInsensitive) {
-			if len(ontoRefs) > 0 {
-				return true, sub, ontoRefs
-			}
-			return true, sub, []string{posRefs[0]}
-		}
-		return false, "", nil
-	}
-	if !targetsDefault {
-		return false, "", nil
-	}
-	if sub == "rebase" && len(ontoRefs) > 0 {
-		return true, sub, ontoRefs
-	}
-	return true, sub, posRefs
-}
-
-// resolveDirectMergeSourceBranch validates and normalizes a source ref for
-// `git merge`, `git cherry-pick`, or `git rebase` onto `git.default_branch`
-// (Defense #13). Rejects revspecs, @-aliases, raw OIDs, short SHAs,
-// tags, non-branch refs, and self-merges of the default branch.
-func resolveDirectMergeSourceBranch(
-	ctx context.Context,
-	resolvedRoot, rawRef, defaultBranch string,
-	caseInsensitive bool,
-) (branchName string, errReason string) {
-	redactedRef := prescreens.RedactSecretsInText(rawRef)
-	if gitutil.ValidateGitRef(rawRef) != nil {
-		return "", fmt.Sprintf("has invalid source ref %q", redactedRef)
-	}
-	if strings.EqualFold(rawRef, "HEAD") {
-		return "", "cannot verify ambiguous source ref HEAD"
-	}
-	if strings.HasPrefix(rawRef, "@") || strings.ContainsAny(rawRef, "~^:") || strings.Contains(rawRef, "@{") || strings.Contains(rawRef, "..") {
-		return "", fmt.Sprintf("cannot verify revspec or @-alias source ref %q (pass an explicit branch ref)", redactedRef)
-	}
-	if oidHexRE.MatchString(rawRef) {
-		return "", fmt.Sprintf("cannot verify raw commit OID source ref %q (pass an explicit branch ref)", redactedRef)
-	}
-	if hasRefPrefix(rawRef, "refs/", caseInsensitive) &&
-		!hasRefPrefix(rawRef, "refs/heads/", caseInsensitive) &&
-		!hasRefPrefix(rawRef, "refs/remotes/", caseInsensitive) {
-		return "", fmt.Sprintf("cannot verify non-branch source ref %q (expected refs/heads/* or refs/remotes/*)", redactedRef)
-	}
-
-	branchName = bareBranchNameFromRef(rawRef, caseInsensitive)
-	if resolvedRoot != "" {
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		formatRunErr := func(runErr error, stderr string) string {
-			detail := gitutil.FormatGitErrDetail(runErr, stderr)
-			if detail == "" && ctx.Err() != nil {
-				detail = prescreens.RedactSecretsInText(ctx.Err().Error())
-			}
-			return fmt.Sprintf("unable to resolve source ref %q: %s", redactedRef, detail)
-		}
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return "", fmt.Sprintf("unable to resolve source ref %q: %s", redactedRef, prescreens.RedactSecretsInText(ctxErr.Error()))
-		}
-		symRes, symErr := gitutil.RunGit(ctx, resolvedRoot, "rev-parse", "--symbolic-full-name", "--verify", "--quiet", rawRef)
-		if ctx.Err() != nil || (symErr != nil && symRes.ExitCode < 0) {
-			return "", formatRunErr(symErr, symRes.Stderr)
-		}
-		symFull := strings.TrimSpace(symRes.Stdout)
-		if symErr == nil && symFull != "" {
-			if !strings.HasPrefix(symFull, "refs/heads/") && !strings.HasPrefix(symFull, "refs/remotes/") {
-				return "", fmt.Sprintf("cannot verify non-branch source ref %q (resolved to %q; expected refs/heads/* or refs/remotes/*)", redactedRef, prescreens.RedactSecretsInText(symFull))
-			}
-			normBranch, normErr := gitutil.NormalizeBaseBranchName(ctx, resolvedRoot, rawRef)
-			if normErr != nil || strings.TrimSpace(normBranch) == "" || strings.EqualFold(strings.TrimSpace(normBranch), "HEAD") {
-				return "", fmt.Sprintf("unable to normalize source branch ref %q", redactedRef)
-			}
-			branchName = strings.TrimSpace(normBranch)
-		} else {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return "", fmt.Sprintf("unable to resolve source ref %q: %s", redactedRef, prescreens.RedactSecretsInText(ctxErr.Error()))
-			}
-			commitRes, commitErr := gitutil.RunGit(ctx, resolvedRoot, "rev-parse", "--verify", "--quiet", rawRef+"^{commit}")
-			if ctx.Err() != nil || (commitErr != nil && commitRes.ExitCode < 0) {
-				return "", formatRunErr(commitErr, commitRes.Stderr)
-			}
-			if commitErr == nil && oidHexRE.MatchString(strings.TrimSpace(commitRes.Stdout)) {
-				return "", fmt.Sprintf("source ref %q resolved to a commit without a branch ref (pass an explicit branch ref)", redactedRef)
-			}
-		}
-	}
-
-	normDefault, normErr := normalizeDefaultBranchName(ctx, resolvedRoot, defaultBranch, caseInsensitive)
-	if normErr != nil {
-		return "", fmt.Sprintf("unable to normalize default branch %q: %s", prescreens.RedactSecretsInText(defaultBranch), prescreens.SanitizeSubprocessErrorText(normErr.Error()))
-	}
-	if normDefault != "" && branchNamesEqual(branchName, normDefault, caseInsensitive) {
-		return "", fmt.Sprintf("cannot use default branch %q as source ref", prescreens.RedactSecretsInText(defaultBranch))
-	}
-	return branchName, ""
-}
-
-// checkDirectMergeReceipt implements Defense #13: gates `git merge`,
-// `git cherry-pick`, and `git rebase` onto `git.default_branch` when
-// `workflow.sweep_gate != "off"` or `workflow.state_machine != "off"`,
-// routing sweep-receipt and workflow-state issues under their sovereign policies.
-func checkDirectMergeReceipt(
-	ctx context.Context,
-	shellCmds []parsedShellCmd,
-	resolvedRoot string,
-	cfg *config.Config,
-	opts GuardOptions,
-	caseInsensitive, nonGitGlobal bool,
-) (reqs []requiredAllowOnce, advisory string) {
-	if nonGitGlobal || resolvedRoot == "" || cfg == nil || cfg.Mode == config.ModeExcluded {
-		return nil, ""
-	}
-	wf := cfg.EffectiveWorkflow()
-	if wf.SweepGate == "off" && wf.StateMachine == "off" {
-		return nil, ""
-	}
-	defaultBranch := strings.TrimSpace(cfg.Git.DefaultBranch)
-	if defaultBranch == "" {
-		return nil, ""
-	}
-	firstCandidateSub := ""
-	for _, sc := range shellCmds {
-		if sub, ok := isDirectMergeCandidateCmd(sc); ok {
-			firstCandidateSub = sub
-			break
-		}
-	}
-	if firstCandidateSub == "" {
-		return nil, ""
-	}
-	_, curBranch := resolveBranchPureFS(resolvedRoot)
-	type directMergeRef struct {
-		rawRef     string
-		branchName string
-	}
-	var (
-		hasMerge      bool
-		mergeSub      string
-		sweepProblems []string
-		wfProblems    []string
-		refs          []directMergeRef
-		seenRefs      = make(map[string]bool)
-	)
-	recordUnverifiable := func(msg string) {
-		if wf.SweepGate != "off" {
-			sweepProblems = append(sweepProblems, msg)
-		}
-		if wf.StateMachine != "off" {
-			wfProblems = append(wfProblems, msg)
-		}
-	}
-	normDefault, normErr := normalizeDefaultBranchName(ctx, resolvedRoot, defaultBranch, caseInsensitive)
-	if normErr != nil {
-		hasMerge = true
-		mergeSub = firstCandidateSub
-		recordUnverifiable(fmt.Sprintf(
-			"git %s onto %s: unable to normalize default branch %q: %s",
-			firstCandidateSub,
-			prescreens.RedactSecretsInText(defaultBranch),
-			prescreens.RedactSecretsInText(defaultBranch),
-			prescreens.SanitizeSubprocessErrorText(normErr.Error()),
-		))
-	} else {
-		targetsDefault := curBranch != "" && normDefault != "" && branchNamesEqual(curBranch, normDefault, caseInsensitive)
-		for _, sc := range shellCmds {
-			if sc.bin == "git" {
-				if s := strings.ToLower(strings.TrimSpace(sc.gitSub)); s == "switch" || s == "checkout" {
-					if target, ok := extractGitSwitchOrCheckoutTargetBranch(s, sc.gitArgs); ok &&
-						normDefault != "" &&
-						branchNamesEqual(bareBranchNameFromRef(target, caseInsensitive), normDefault, caseInsensitive) {
-						targetsDefault = true
-					}
-					continue
-				}
-			}
-			ok, sub, cmdRefs := resolveDirectMergeCmdRefs(sc, targetsDefault, normDefault, caseInsensitive)
-			if !ok {
-				continue
-			}
-			hasMerge = true
-			if mergeSub == "" {
-				mergeSub = sub
-			}
-			if len(cmdRefs) == 0 {
-				recordUnverifiable(fmt.Sprintf("git %s onto %s is missing an explicit source ref", sub, prescreens.RedactSecretsInText(defaultBranch)))
-				continue
-			}
-			for _, r := range cmdRefs {
-				branchName, errReason := resolveDirectMergeSourceBranch(ctx, resolvedRoot, r, defaultBranch, caseInsensitive)
-				if errReason != "" {
-					recordUnverifiable(fmt.Sprintf("git %s onto %s %s", sub, prescreens.RedactSecretsInText(defaultBranch), errReason))
-					continue
-				}
-				if !seenRefs[r] {
-					seenRefs[r] = true
-					refs = append(refs, directMergeRef{rawRef: r, branchName: branchName})
-				}
-			}
-		}
-	}
-	if !hasMerge {
-		return nil, ""
-	}
-
-	wfChecked := make(map[string]bool)
-	for _, dr := range refs {
-		prefix := ""
-		if len(refs) > 1 {
-			prefix = fmt.Sprintf("ref %q: ", prescreens.RedactSecretsInText(dr.rawRef))
-		}
-		liveTreeHash := ""
-		if wf.SweepGate != "off" {
-			verifyOpts := sweepreceipt.VerifyOptions{
-				BaseRef:      cfg.Git.DefaultBranch,
-				HeadRef:      dr.rawRef,
-				TargetBranch: dr.branchName,
-				HomeDir:      opts.HomeDir,
-				Config:       cfg,
-				Env:          opts.Env,
-				Platform:     opts.Platform,
-			}
-			vRes, err := sweepreceipt.VerifyReceipt(ctx, resolvedRoot, verifyOpts)
-			if vRes != nil {
-				liveTreeHash = vRes.NonExemptTreeHash
-			}
-			if err != nil {
-				sweepProblems = append(sweepProblems, prefix+prescreens.RedactSecretsInText(err.Error()))
-			} else if vRes == nil || !vRes.OK {
-				if vRes != nil && len(vRes.Issues) > 0 {
-					sweepProblems = append(sweepProblems, prefix+strings.Join(prescreens.RedactStringSlice(vRes.Issues), "; "))
-				} else {
-					sweepProblems = append(sweepProblems, prefix+"sweep receipt is missing or unclean")
-				}
-			}
-		}
-		if wf.StateMachine != "off" {
-			wfKey := dr.branchName + "\x00" + liveTreeHash
-			if !wfChecked[wfKey] {
-				wfChecked[wfKey] = true
-				if wfOK, wfDetail := checkWorkflowDeliveryGate(resolvedRoot, dr.branchName, liveTreeHash, cfg, opts); !wfOK && wfDetail != "" {
-					wfProblems = append(wfProblems, prefix+wfDetail)
-				}
-			}
-		}
-	}
-
-	var advisories []string
-	if len(sweepProblems) > 0 {
-		sweepDetail := strings.Join(sweepProblems, " | ")
-		if wf.SweepGate == "advisory" {
-			advisories = append(advisories, fmt.Sprintf("Direct-merge sweep advisory (git %s onto %s): %s", mergeSub, prescreens.RedactSecretsInText(cfg.Git.DefaultBranch), sweepDetail))
-		} else {
-			reqs = append(reqs, requiredAllowOnce{
-				action: sweepreceipt.AllowActionGitMutate,
-				rule:   "direct_merge_unverified",
-				reason: fmt.Sprintf(
-					"direct-merge blocked (git %s onto %s): %s; complete a clean review sweep ('stewardkit sweep-prep' + 'stewardkit sweep-stamp') or grant a single-use exception via '%s'",
-					mergeSub,
-					prescreens.RedactSecretsInText(cfg.Git.DefaultBranch),
-					sweepDetail,
-					formatAllowOnceCmd(resolvedRoot, sweepreceipt.AllowActionGitMutate),
-				),
-			})
-		}
-	}
-	if len(wfProblems) > 0 {
-		wfDetail := strings.Join(wfProblems, " | ")
-		if wf.StateMachine == "advisory" {
-			advisories = append(advisories, fmt.Sprintf("Direct-merge workflow advisory (git %s onto %s): %s", mergeSub, prescreens.RedactSecretsInText(cfg.Git.DefaultBranch), wfDetail))
-		} else {
-			reqs = append(reqs, requiredAllowOnce{
-				action: sweepreceipt.AllowActionWorkflowOverride,
-				rule:   "workflow_delivery_blocked",
-				reason: fmt.Sprintf(
-					"direct-merge workflow blocked (git %s onto %s): %s; advance branch workflow to DELIVERABLE (S10) or grant an owner-terminal-only exception via '%s'",
-					mergeSub,
-					prescreens.RedactSecretsInText(cfg.Git.DefaultBranch),
-					wfDetail,
-					formatWorkflowOverrideHint(resolvedRoot),
-				),
-			})
-		}
-	}
-	return reqs, joinWorkflowAdvisories(advisories...)
-}
-
-// validateWorkflowHistoryMonotonic verifies that workflow transition history
-// timestamps never move backward (Defense #9: no backfilled stamps).
-func validateWorkflowHistoryMonotonic(history []sweepreceipt.WorkflowTransitionEntry) error {
-	var prev time.Time
-	for i, e := range history {
-		ts, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(e.Timestamp))
-		if err != nil {
-			return fmt.Errorf("history[%d] has invalid timestamp %q", i, prescreens.RedactSecretsInText(e.Timestamp))
-		}
-		if i > 0 && ts.Before(prev) {
-			return fmt.Errorf("history[%d] timestamp (%s) precedes history[%d] (%s) (non-monotonic workflow history)", i, e.Timestamp, i-1, history[i-1].Timestamp)
-		}
-		prev = ts
-	}
-	return nil
 }
 
 // checkPreCommitWorkflowState enforces Defense #9 in the native pre-commit hook
@@ -1584,14 +951,7 @@ func checkPreCommitWorkflowState(
 			Detail: "workflow_detached_head: HEAD is detached; create a feature branch with 'git switch -c <branch>' and run 'stewardkit workflow init'",
 		}
 	}
-	normDefault, normErr := normalizeDefaultBranchName(ctx, gitTop, defaultBranch, caseInsensitive)
-	if normErr != nil {
-		return &checks.CheckResult{
-			Name:   "workflow_state",
-			Status: checks.StatusFail,
-			Detail: fmt.Sprintf("unable to normalize default branch %q: %s", prescreens.RedactSecretsInText(defaultBranch), prescreens.SanitizeSubprocessErrorText(normErr.Error())),
-		}
-	}
+	normDefault := normalizeDefaultBranchName(defaultBranch, caseInsensitive)
 	if normDefault != "" && branchNamesEqual(branch, normDefault, caseInsensitive) {
 		return nil
 	}
@@ -1610,13 +970,6 @@ func checkPreCommitWorkflowState(
 			Name:   "workflow_state",
 			Status: failStatus,
 			Detail: fmt.Sprintf("%s: no branch workflow exists for %q; run 'stewardkit workflow init --mode detailed|discovery'", sweepreceipt.ErrCodeWorkflowPlanMissing, prescreens.RedactSecretsInText(branch)),
-		}
-	}
-	if merr := validateWorkflowHistoryMonotonic(state.History); merr != nil {
-		return &checks.CheckResult{
-			Name:   "workflow_state",
-			Status: checks.StatusFail,
-			Detail: merr.Error(),
 		}
 	}
 	if state.PlanMode == sweepreceipt.PlanModeDiscovery {
@@ -1693,12 +1046,11 @@ func checkPreCommitWorkflowState(
 // checkPrePushWorkflowState enforces Defense #9 in the native pre-push hook
 // across all 19 harnesses (including the 6 hookless harnesses) and single-agent mode.
 func checkPrePushWorkflowState(
-	ctx context.Context,
-	resolvedRepo, gitTop string,
+	resolvedRepo string,
 	cfg *config.Config,
 	defaultBranch string,
 	explicitBaseSet, caseInsensitive, selfRefPush bool,
-	metaByUpdate map[prePushUpdateKey]prePushBranchMeta,
+	metaBySHA map[string]prePushBranchMeta,
 	updates []prePushUpdate,
 	opts GitHookOptions,
 ) *checks.CheckResult {
@@ -1724,15 +1076,7 @@ func checkPrePushWorkflowState(
 
 	normDefault := ""
 	if !explicitBaseSet {
-		var normErr error
-		normDefault, normErr = normalizeDefaultBranchName(ctx, gitTop, defaultBranch, caseInsensitive)
-		if normErr != nil {
-			return &checks.CheckResult{
-				Name:   "workflow_state",
-				Status: checks.StatusFail,
-				Detail: fmt.Sprintf("unable to normalize default branch %q: %s", prescreens.RedactSecretsInText(defaultBranch), prescreens.SanitizeSubprocessErrorText(normErr.Error())),
-			}
-		}
+		normDefault = normalizeDefaultBranchName(defaultBranch, caseInsensitive)
 	}
 
 	gOpts := GuardOptions{HomeDir: opts.HomeDir, Config: cfg, Env: opts.Env, Platform: opts.Platform}
@@ -1747,48 +1091,6 @@ func checkPrePushWorkflowState(
 		}
 	}
 
-	_, repoSubpath := gitutil.ResolveRepoSubpath(gitTop, resolvedRepo)
-	var exemptPatterns []string
-	if cfg.Mode == config.ModeProject {
-		exemptPatterns = prescreens.NormalizeExemptPatterns(cfg.Bar.ExemptReviewFiles)
-	}
-	type cachedCommitTS struct {
-		ts        time.Time
-		errDetail string
-		fatal     bool
-		reported  bool
-	}
-	commitTSCache := make(map[string]cachedCommitTS)
-	lookupCommitTS := func(sha string) cachedCommitTS {
-		if entry, ok := commitTSCache[sha]; ok {
-			return entry
-		}
-		var entry cachedCommitTS
-		if ctx != nil && ctx.Err() != nil {
-			entry.errDetail = prescreens.RedactSecretsInText(ctx.Err().Error())
-			entry.fatal = true
-		} else if tsRes, tsErr := gitutil.RunGit(ctx, gitTop, "log", "-1", "--format=%cI", sha); (ctx != nil && ctx.Err() != nil) || (tsErr != nil && tsRes.ExitCode < 0) {
-			entry.errDetail = gitutil.FormatGitErrDetail(tsErr, tsRes.Stderr)
-			if entry.errDetail == "" && ctx != nil && ctx.Err() != nil {
-				entry.errDetail = prescreens.RedactSecretsInText(ctx.Err().Error())
-			}
-			entry.fatal = true
-		} else if tsErr != nil {
-			entry.errDetail = gitutil.FormatGitErrDetail(tsErr, tsRes.Stderr)
-		} else {
-			rawTS := strings.TrimSpace(tsRes.Stdout)
-			if parsed, perr := time.Parse(time.RFC3339Nano, rawTS); perr == nil {
-				entry.ts = parsed.UTC()
-			} else if parsed, perr := time.Parse(time.RFC3339, rawTS); perr == nil {
-				entry.ts = parsed.UTC()
-			} else {
-				entry.errDetail = fmt.Sprintf("unparseable commit timestamp %q", prescreens.RedactSecretsInText(rawTS))
-			}
-		}
-		commitTSCache[sha] = entry
-		return entry
-	}
-
 	type cachedWFState struct {
 		state *sweepreceipt.BranchWorkflowState
 		found bool
@@ -1797,26 +1099,21 @@ func checkPrePushWorkflowState(
 	stateCache := make(map[string]cachedWFState, len(branchUpdates))
 	skippedDefaultCount := 0
 	for _, u := range branchUpdates {
-		isLocalDefault, localBranch, lbErr := isPrePushLocalDefaultBranch(ctx, gitTop, u, normDefault, explicitBaseSet, caseInsensitive)
-		if lbErr != nil {
-			addProblem(true, fmt.Sprintf("unable to resolve local branch: %s", prescreens.SanitizeSubprocessErrorText(lbErr.Error())))
-			continue
-		}
-		if isLocalDefault {
+		if isDirectMergeDefaultBranchPush(u, normDefault, explicitBaseSet, caseInsensitive) {
 			skippedDefaultCount++
 			continue
 		}
-		if localBranch == "" {
-			enforceSM := wf.StateMachine == "enforce"
-			if isDetachedPrePushLocalRef(u.LocalRef, caseInsensitive) {
-				addProblem(enforceSM, fmt.Sprintf("%s: %s (detached HEAD local ref cannot skip workflow state)", prescreens.RedactSecretsInText(u.RemoteRef), sweepreceipt.ErrCodeWorkflowDetachedHead))
-			} else {
-				addProblem(enforceSM, fmt.Sprintf("%s: %s (non-branch local ref %q cannot skip workflow state)", prescreens.RedactSecretsInText(u.RemoteRef), sweepreceipt.ErrCodeWorkflowPlanMissing, prescreens.RedactSecretsInText(u.LocalRef)))
-			}
+		branch := ""
+		if name, ok := cutRefPrefix(strings.TrimSpace(u.LocalRef), "refs/heads/", caseInsensitive); ok && name != "" && !strings.EqualFold(name, "HEAD") {
+			branch = name
+		} else {
+			branch = bareBranchNameFromRef(strings.TrimSpace(u.RemoteRef), caseInsensitive)
+		}
+		if branch == "" || strings.EqualFold(branch, "HEAD") {
+			addProblem(wf.StateMachine == "enforce", fmt.Sprintf("%s: %s (detached HEAD local ref cannot skip workflow state)", prescreens.RedactSecretsInText(u.RemoteRef), sweepreceipt.ErrCodeWorkflowDetachedHead))
 			continue
 		}
-		branch := localBranch
-		meta := metaByUpdate[prePushUpdateKeyFor(u, localBranch, caseInsensitive)]
+		meta := metaBySHA[strings.ToLower(strings.TrimSpace(u.LocalSHA))]
 		cached, ok := stateCache[branch]
 		if !ok {
 			st, fnd, rerr := readWorkflowStatePureFS(resolvedRepo, branch, cfg, gOpts)
@@ -1834,10 +1131,6 @@ func checkPrePushWorkflowState(
 			} else if wf.StateMachine == "advisory" {
 				addProblem(false, fmt.Sprintf("%s: %s (advisory)", prescreens.RedactSecretsInText(branch), sweepreceipt.ErrCodeWorkflowPlanMissing))
 			}
-			continue
-		}
-		if merr := validateWorkflowHistoryMonotonic(state.History); merr != nil {
-			addProblem(true, fmt.Sprintf("%s: %s", prescreens.RedactSecretsInText(branch), merr.Error()))
 			continue
 		}
 
@@ -1883,14 +1176,6 @@ func checkPrePushWorkflowState(
 		if wf.SweepGate != "off" && !meta.zeroChangeExit {
 			enforceSweep := wf.SweepGate == "enforce"
 			safeBranch := prescreens.RedactSecretsInText(branch)
-			safeSHA := prescreens.RedactSecretsInText(u.LocalSHA)
-			// Read commit timestamp for Defense #9 (no backfilled S8 VerifiedAt timestamps).
-			tipEntry := lookupCommitTS(u.LocalSHA)
-			if tipEntry.fatal && !tipEntry.reported {
-				tipEntry.reported = true
-				commitTSCache[u.LocalSHA] = tipEntry
-				addProblem(enforceSweep, fmt.Sprintf("%s: unable to verify commit timestamp for %q: %s", safeBranch, safeSHA, tipEntry.errDetail))
-			}
 			switch state.CommitStatus {
 			case sweepreceipt.CommitStatusSweptClean, sweepreceipt.CommitStatusDeliverable, sweepreceipt.CommitStatusDelivered:
 			default:
@@ -1903,90 +1188,6 @@ func checkPrePushWorkflowState(
 				safeTaskID := prescreens.RedactSecretsInText(t.ID)
 				if meta.nonExemptTreeHash != "" && strings.TrimSpace(t.BoundTreeHash) != meta.nonExemptTreeHash {
 					addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q bound_tree_hash is missing or does not match live non_exempt_tree_hash", safeBranch, safeTaskID))
-					continue
-				}
-				rawVerified := strings.TrimSpace(t.VerifiedAt)
-				if rawVerified == "" {
-					addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q is missing verified_at timestamp", safeBranch, safeTaskID))
-					continue
-				}
-				vTS, verr := time.Parse(time.RFC3339Nano, rawVerified)
-				if verr != nil {
-					addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q has invalid verified_at timestamp", safeBranch, safeTaskID))
-					continue
-				}
-				boundHead := strings.TrimSpace(t.BoundHeadSHA)
-				targetSHA := u.LocalSHA
-				if boundHead != "" && !strings.EqualFold(boundHead, u.LocalSHA) {
-					if !oidHexRE.MatchString(boundHead) {
-						addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q has invalid bound_head_sha %q", safeBranch, safeTaskID, prescreens.RedactSecretsInText(boundHead)))
-						continue
-					}
-					if ctx != nil && ctx.Err() != nil {
-						addProblem(enforceSweep, fmt.Sprintf("%s: unable to verify ancestry for in_loop task %q bound_head_sha %q: %s", safeBranch, safeTaskID, prescreens.RedactSecretsInText(boundHead), prescreens.RedactSecretsInText(ctx.Err().Error())))
-						continue
-					}
-					ancRes, ancErr := gitutil.RunGit(ctx, gitTop, "merge-base", "--is-ancestor", boundHead, u.LocalSHA)
-					if (ctx != nil && ctx.Err() != nil) || (ancErr != nil && ancRes.ExitCode < 0) {
-						detail := gitutil.FormatGitErrDetail(ancErr, ancRes.Stderr)
-						if detail == "" && ctx != nil && ctx.Err() != nil {
-							detail = prescreens.RedactSecretsInText(ctx.Err().Error())
-						}
-						addProblem(enforceSweep, fmt.Sprintf("%s: unable to verify ancestry for in_loop task %q bound_head_sha %q: %s", safeBranch, safeTaskID, prescreens.RedactSecretsInText(boundHead), detail))
-						continue
-					}
-					if ancErr != nil {
-						addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q bound_head_sha %q is not an ancestor of pushed commit %q", safeBranch, safeTaskID, prescreens.RedactSecretsInText(boundHead), safeSHA))
-						continue
-					}
-					if ctx != nil && ctx.Err() != nil {
-						addProblem(enforceSweep, fmt.Sprintf("%s: unable to verify diff between %q and %q for in_loop task %q: %s", safeBranch, prescreens.RedactSecretsInText(boundHead), safeSHA, safeTaskID, prescreens.RedactSecretsInText(ctx.Err().Error())))
-						continue
-					}
-					diffRes, diffErr := gitutil.RunGit(ctx, gitTop, "-c", "core.quotepath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--name-only", "--no-renames", "-z", boundHead, u.LocalSHA)
-					if (ctx != nil && ctx.Err() != nil) || diffErr != nil {
-						detail := gitutil.FormatGitErrDetail(diffErr, diffRes.Stderr)
-						if detail == "" && ctx != nil && ctx.Err() != nil {
-							detail = prescreens.RedactSecretsInText(ctx.Err().Error())
-						}
-						addProblem(enforceSweep, fmt.Sprintf("%s: unable to verify diff between %q and %q for in_loop task %q: %s", safeBranch, prescreens.RedactSecretsInText(boundHead), safeSHA, safeTaskID, detail))
-						continue
-					}
-					nonExemptFound := false
-					for _, rawPath := range strings.Split(diffRes.Stdout, "\x00") {
-						if rawPath == "" {
-							continue
-						}
-						repoRel, inRepo := rawPath, true
-						if repoSubpath != "" {
-							repoRel, inRepo = gitutil.ToRepoRel(rawPath, repoSubpath, caseInsensitive)
-						}
-						if !inRepo {
-							continue
-						}
-						if cfg.Mode != config.ModeProject || !prescreens.IsPathExempt(repoRel, exemptPatterns) {
-							addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q bound_head_sha %q differs from pushed commit %q in non-exempt path %q", safeBranch, safeTaskID, prescreens.RedactSecretsInText(boundHead), safeSHA, prescreens.RedactSecretsInText(rawPath)))
-							nonExemptFound = true
-						}
-					}
-					if nonExemptFound {
-						continue
-					}
-					targetSHA = boundHead
-				}
-				targetEntry := lookupCommitTS(targetSHA)
-				if targetEntry.ts.IsZero() {
-					if !targetEntry.reported {
-						targetEntry.reported = true
-						commitTSCache[targetSHA] = targetEntry
-						detail := targetEntry.errDetail
-						if detail == "" {
-							detail = "commit timestamp unavailable"
-						}
-						addProblem(enforceSweep, fmt.Sprintf("%s: unable to verify commit timestamp for %q against in_loop task %q: %s", safeBranch, prescreens.RedactSecretsInText(targetSHA), safeTaskID, detail))
-					}
-				} else if vTS.Before(targetEntry.ts) {
-					addProblem(enforceSweep, fmt.Sprintf("%s: in_loop task %q verified_at (%s) precedes commit timestamp (%s) (backfilled stamp)", safeBranch, safeTaskID, rawVerified, targetEntry.ts.Format(time.RFC3339Nano)))
 				}
 			}
 			if meta.nonExemptTreeHash != "" && strings.TrimSpace(state.BoundNonExemptTreeHash) != meta.nonExemptTreeHash {

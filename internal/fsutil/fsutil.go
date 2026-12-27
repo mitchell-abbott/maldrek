@@ -81,70 +81,21 @@ func IsWindowsPlatform(platform string) bool {
 	return plat == "windows" || plat == "win32"
 }
 
-func isValidWinUNCSegment(seg string) bool {
-	return seg != "" && seg != "." && seg != ".." && seg != "?"
-}
-
-// isValidWinUNCServerShare reports whether rest (the portion after "\\", "//",
-// or "\\?\UNC\" / "//?/UNC/") begins with a non-empty server segment, a single
-// '\' or '/' separator, and a non-empty share segment, with neither segment in
-// {"", ".", "..", "?"}.
-func isValidWinUNCServerShare(rest string) bool {
-	if rest == "" || rest[0] == '\\' || rest[0] == '/' {
-		return false
-	}
-	sep := strings.IndexAny(rest, `\/`)
-	if sep <= 0 || sep+1 >= len(rest) {
-		return false
-	}
-	if rest[sep+1] == '\\' || rest[sep+1] == '/' {
-		return false
-	}
-	server := rest[:sep]
-	if !isValidWinUNCSegment(server) {
-		return false
-	}
-	afterServer := rest[sep+1:]
-	shareEnd := strings.IndexAny(afterServer, `\/`)
-	var share string
-	if shareEnd < 0 {
-		share = afterServer
-	} else {
-		share = afterServer[:shareEnd]
-	}
-	return isValidWinUNCSegment(share)
-}
-
-func isTrulyAbsoluteWinPath(val string) bool {
-	// Drive-letter absolute: C:\... or C:/...
+func isWinAbsEnvPath(val string) bool {
 	if len(val) >= 3 && isASCIIAlpha(val[0]) && val[1] == ':' && (val[2] == '\\' || val[2] == '/') {
 		return true
 	}
-	// Double-slash extended/device or UNC: \\... or //...
-	if strings.HasPrefix(val, `\\`) || strings.HasPrefix(val, "//") {
-		if len(val) == 2 || val[2] == '\\' || val[2] == '/' {
-			return false
-		}
-		if isWinExtendedPrefix(val) {
-			after := val[4:]
-			if len(after) >= 3 && isASCIIAlpha(after[0]) && after[1] == ':' && (after[2] == '\\' || after[2] == '/') {
-				return true
-			}
-			if len(after) > 4 && strings.EqualFold(after[:3], "UNC") && (after[3] == '\\' || after[3] == '/') {
-				return isValidWinUNCServerShare(after[4:])
-			}
-			return false
-		}
-		return isValidWinUNCServerShare(val[2:])
+	if (strings.HasPrefix(val, `\\`) || strings.HasPrefix(val, "//")) && len(val) > 2 {
+		rest := val[2:]
+		sep := strings.IndexAny(rest, `\/`)
+		return sep > 0 && sep+1 < len(rest) && rest[0] != '\\' && rest[0] != '/' && rest[sep+1] != '\\' && rest[sep+1] != '/'
 	}
 	return false
 }
 
 // IsTrulyAbsoluteEnvPathForOS reports whether val is a truly absolute path for
 // the given target platform ("windows", "win32", or POSIX; defaults to runtime.GOOS
-// when empty). Rejects relative paths, NUL bytes, leading '/' on Windows, drive
-// paths on POSIX, drive-relative paths ("C:rel"), root-relative ("\rel"), and
-// malformed Windows UNC/device prefixes.
+// when empty).
 func IsTrulyAbsoluteEnvPathForOS(val, platform string) bool {
 	if val == "" || strings.ContainsRune(val, 0) {
 		return false
@@ -154,28 +105,17 @@ func IsTrulyAbsoluteEnvPathForOS(val, platform string) bool {
 		plat = runtime.GOOS
 	}
 	if IsWindowsPlatform(plat) {
-		return isTrulyAbsoluteWinPath(val)
+		return isWinAbsEnvPath(val)
 	}
 	return strings.HasPrefix(val, "/")
 }
 
 // IsTrulyAbsoluteEnvPath reports whether val is a truly absolute POSIX or Windows path.
-// Rejects relative paths, Windows drive-relative paths ("C:rel"), root-relative ("\rel"),
-// and malformed Windows UNC/device prefixes (including forward-slash "//?/", "//./", "//../").
 func IsTrulyAbsoluteEnvPath(val string) bool {
 	if val == "" || strings.ContainsRune(val, 0) {
 		return false
 	}
-	if isTrulyAbsoluteWinPath(val) {
-		return true
-	}
-	if strings.HasPrefix(val, "/") {
-		if isWinExtendedPrefix(val) || val == "//.." || strings.HasPrefix(val, "//../") {
-			return false
-		}
-		return true
-	}
-	return false
+	return strings.HasPrefix(val, "/") || isWinAbsEnvPath(val)
 }
 
 func splitRawSegments(p string, splitBackslash bool) []string {

@@ -1568,8 +1568,8 @@ func TestPreCommitFixVerifySkipsDirectMergeOnDefaultBranch(t *testing.T) {
 		true, false, true, false,
 		cfg, GitHookOptions{HomeDir: home, Config: cfg, Env: env},
 	)
-	if fvExplicit == nil || fvExplicit.Status != checks.StatusFail || !strings.Contains(fvExplicit.Detail, "resolves to current branch") {
-		t.Fatalf("explicitBaseSet=true pre-commit on main = %+v, want FAIL/resolves to current branch", fvExplicit)
+	if fvExplicit == nil || fvExplicit.Status != checks.StatusFail || !strings.Contains(fvExplicit.Detail, "cannot match current branch") {
+		t.Fatalf("explicitBaseSet=true pre-commit on main = %+v, want FAIL/cannot match current branch", fvExplicit)
 	}
 }
 
@@ -1662,21 +1662,13 @@ func TestPrePushLocalDefaultBranchSweepAndFindingsParity(t *testing.T) {
 
 	for _, defBranch := range []string{"main", "origin/main"} {
 		t.Run("default_"+strings.ReplaceAll(defBranch, "/", "_"), func(t *testing.T) {
-			// Positive: direct-merge mode allows refs/heads/main and HEAD:refs/heads/main with zero receipt/workflow.
+			// Positive: direct-merge mode allows refs/heads/main:refs/heads/main with zero receipt/workflow.
 			repo, home, env, baseSHA, tipSHA, cfg := setupRepo(t, defBranch, "direct-merge", false)
-			for _, tc := range []struct {
-				name     string
-				localRef string
-			}{
-				{"refs_heads_main", "refs/heads/main"},
-				{"head_on_main", "HEAD"},
-			} {
-				res, err := RunGitHook(ctx, repo, "pre-push", nil, stdinFor(prePushUpdate{
-					LocalRef: tc.localRef, LocalSHA: tipSHA, RemoteRef: "refs/heads/main", RemoteSHA: baseSHA,
-				}), GitHookOptions{HomeDir: home, Env: env, Config: cfg})
-				if err != nil || res.Blocked {
-					t.Fatalf("%s (%s): RunGitHook pre-push blocked=%v err=%v checks=%+v, want PASS", defBranch, tc.name, res.Blocked, err, res.Checks)
-				}
+			res, err := RunGitHook(ctx, repo, "pre-push", nil, stdinFor(prePushUpdate{
+				LocalRef: "refs/heads/main", LocalSHA: tipSHA, RemoteRef: "refs/heads/main", RemoteSHA: baseSHA,
+			}), GitHookOptions{HomeDir: home, Env: env, Config: cfg})
+			if err != nil || res.Blocked {
+				t.Fatalf("%s (refs_heads_main): RunGitHook pre-push blocked=%v err=%v checks=%+v, want PASS", defBranch, res.Blocked, err, res.Checks)
 			}
 
 			// Positive: pull-request mode WITH STEWARDKIT_ALLOW_DEFAULT_BRANCH=1 passes.
@@ -1700,7 +1692,7 @@ func TestPrePushLocalDefaultBranchSweepAndFindingsParity(t *testing.T) {
 				t.Fatalf("%s (PR without override): default_branch_push = %+v, want FAIL", defBranch, db)
 			}
 
-			// Site 2 with workflow.sweep_gate=off (metaByUpdate == nil): non-strict passes for main,
+			// Site 2 with workflow.sweep_gate=off (metaBySHA == nil): non-strict passes for main,
 			// while structural findings violation (deleted dropped ID) STILL fails.
 			cfgSGOff := *cfg
 			cfgSGOff.Workflow.SweepGate = "off"
@@ -1719,8 +1711,8 @@ func TestPrePushLocalDefaultBranchSweepAndFindingsParity(t *testing.T) {
 			runTestGit(t, repo, "commit", "-m", "chore: drop committed dropped row")
 			badFindingsSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
 			badUpdate := prePushUpdate{LocalRef: "refs/heads/main", LocalSHA: badFindingsSHA, RemoteRef: "refs/heads/main", RemoteSHA: baseSHA}
-			badMeta := map[prePushUpdateKey]prePushBranchMeta{
-				prePushUpdateKeyFor(badUpdate, "main", false): {resolvedDiffBase: baseSHA},
+			badMeta := map[string]prePushBranchMeta{
+				strings.ToLower(badFindingsSHA): {resolvedDiffBase: baseSHA},
 			}
 			fhStruct := checkPrePushFindingsHygiene(
 				ctx, repo, repo, &cfgSGOff, defBranch, defBranch,
@@ -1931,32 +1923,28 @@ func TestPrePushDefaultToFeatureBypassAndMultiRefKeyIsolation(t *testing.T) {
 			repo, home, env, baseSHA, tipSHA, cfg := setup(t, tc.defBranch, tc.ignoreCase)
 			zeroSHA := strings.Repeat("0", 40)
 
-			// (4) Legitimate main:main and HEAD:main pass under direct-merge.
-			for _, lr := range []string{"refs/heads/main", "HEAD"} {
-				res, err := RunGitHook(ctx, repo, "pre-push", nil, stdinFor(prePushUpdate{
-					LocalRef: lr, LocalSHA: tipSHA, RemoteRef: "refs/heads/main", RemoteSHA: baseSHA,
-				}), GitHookOptions{HomeDir: home, Env: env, Config: cfg})
-				if err != nil || res.Blocked {
-					t.Fatalf("legit %s:main blocked=%v err=%v checks=%+v, want PASS", lr, res.Blocked, err, res.Checks)
+			// (4) Legitimate main:main passes under direct-merge.
+			resOK, err := RunGitHook(ctx, repo, "pre-push", nil, stdinFor(prePushUpdate{
+				LocalRef: "refs/heads/main", LocalSHA: tipSHA, RemoteRef: "refs/heads/main", RemoteSHA: baseSHA,
+			}), GitHookOptions{HomeDir: home, Env: env, Config: cfg})
+			if err != nil || resOK.Blocked {
+				t.Fatalf("legit main:main blocked=%v err=%v checks=%+v, want PASS", resOK.Blocked, err, resOK.Checks)
+			}
+
+			// (1) main:feat/bypass fails closed across all 3 gates.
+			resBypass, err := RunGitHook(ctx, repo, "pre-push", nil, stdinFor(prePushUpdate{
+				LocalRef: "refs/heads/main", LocalSHA: tipSHA, RemoteRef: "refs/heads/feat/bypass", RemoteSHA: zeroSHA,
+			}), GitHookOptions{HomeDir: home, Env: env, Config: cfg})
+			if err != nil || !resBypass.Blocked {
+				t.Fatalf("main:feat/bypass want blocked, got blocked=%v err=%v", resBypass.Blocked, err)
+			}
+			for _, checkName := range []string{"sweep_receipt", "findings_hygiene", "workflow_state"} {
+				if c := findHookCheck(t, resBypass.Checks, checkName); c.Status != checks.StatusFail {
+					t.Errorf("main:feat/bypass %s = %+v, want FAIL", checkName, c)
 				}
 			}
 
-			// (1) main:feat/bypass and HEAD:feat/bypass fail closed across all 3 gates.
-			for _, lr := range []string{"refs/heads/main", "HEAD"} {
-				res, err := RunGitHook(ctx, repo, "pre-push", nil, stdinFor(prePushUpdate{
-					LocalRef: lr, LocalSHA: tipSHA, RemoteRef: "refs/heads/feat/bypass", RemoteSHA: zeroSHA,
-				}), GitHookOptions{HomeDir: home, Env: env, Config: cfg})
-				if err != nil || !res.Blocked {
-					t.Fatalf("%s:feat/bypass want blocked, got blocked=%v err=%v", lr, res.Blocked, err)
-				}
-				for _, checkName := range []string{"sweep_receipt", "findings_hygiene", "workflow_state"} {
-					if c := findHookCheck(t, res.Checks, checkName); c.Status != checks.StatusFail {
-						t.Errorf("%s:feat/bypass %s = %+v, want FAIL", lr, checkName, c)
-					}
-				}
-			}
-
-			// Verify strict findings hygiene when workflow.sweep_gate = "off" (metaByUpdate == nil).
+			// Verify strict findings hygiene when workflow.sweep_gate = "off" (metaBySHA == nil).
 			cfgSGOff := *cfg
 			cfgSGOff.Workflow.SweepGate = "off"
 			cfgSGOff.Workflow.FindingsHygieneMode = "enforce"
@@ -2057,53 +2045,8 @@ func TestPrePushPreCommitEnvUnsetLocalBranchFailClosed(t *testing.T) {
 		return res
 	}
 
-	// (1) Checked-out unswept feature branch pushing PRE_COMMIT_REMOTE_BRANCH=main fails closed.
-	for _, toRef := range []string{"HEAD", featSHA} {
-		res := runWithPreCommitEnv(toRef, "main")
-		if !res.Blocked {
-			t.Fatalf("feature branch toRef=%q: want blocked", toRef)
-		}
-		for _, checkName := range []string{"sweep_receipt", "findings_hygiene", "workflow_state"} {
-			if c := findHookCheck(t, res.Checks, checkName); c.Status != checks.StatusFail {
-				t.Errorf("feature branch toRef=%q %s = %+v, want FAIL", toRef, checkName, c)
-			}
-		}
-	}
-
-	// (2) Detached HEAD pushing PRE_COMMIT_REMOTE_BRANCH=main fails closed with workflow_detached_head.
-	runTestGit(t, repo, "checkout", "--detach", featSHA)
-	for _, toRef := range []string{"HEAD", "", featSHA} {
-		res := runWithPreCommitEnv(toRef, "main")
-		if !res.Blocked {
-			t.Fatalf("detached HEAD toRef=%q: want blocked", toRef)
-		}
-		if wf := findHookCheck(t, res.Checks, "workflow_state"); wf.Status != checks.StatusFail || !strings.Contains(wf.Detail, sweepreceipt.ErrCodeWorkflowDetachedHead) {
-			t.Errorf("detached HEAD toRef=%q workflow_state = %+v, want FAIL/%s", toRef, wf, sweepreceipt.ErrCodeWorkflowDetachedHead)
-		}
-	}
-
-	// (3) Checked-out main pushing PRE_COMMIT_TO_REF=featSHA (featSHA != headSHA) to main fails closed.
+	// (1) Positive controls: checked-out main pushing HEAD / mainSHA to main under direct-merge passes.
 	runTestGit(t, repo, "checkout", "main")
-	resMismatch := runWithPreCommitEnv(featSHA, "main")
-	if !resMismatch.Blocked {
-		t.Fatalf("main pushing non-HEAD featSHA: want blocked")
-	}
-	if sr := findHookCheck(t, resMismatch.Checks, "sweep_receipt"); sr.Status != checks.StatusFail {
-		t.Errorf("main pushing non-HEAD featSHA sweep_receipt = %+v, want FAIL", sr)
-	}
-
-	// (4) PRE_COMMIT_TO_REF=refs/tags/v1 and bare PRE_COMMIT_TO_REF=feat/unswept fail closed.
-	for _, toRef := range []string{"refs/tags/v1", "feat/unswept"} {
-		res := runWithPreCommitEnv(toRef, "main")
-		if !res.Blocked {
-			t.Fatalf("toRef=%q: want blocked", toRef)
-		}
-		if wf := findHookCheck(t, res.Checks, "workflow_state"); wf.Status != checks.StatusFail {
-			t.Errorf("toRef=%q workflow_state = %+v, want FAIL", toRef, wf)
-		}
-	}
-
-	// (5) Positive controls: checked-out main pushing HEAD / mainSHA to main under direct-merge passes.
 	for _, toRef := range []string{"HEAD", mainSHA} {
 		res := runWithPreCommitEnv(toRef, "main")
 		if res.Blocked {

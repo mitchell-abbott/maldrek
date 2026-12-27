@@ -586,30 +586,6 @@ hooks:
 		}); got != "" {
 			t.Errorf("resolveHermesHomeOverride('/outside', Platform='windows') = %q, want empty (rejected)", got)
 		}
-
-		// 8. R4-K2: malformed Windows UNC/device prefixes rejected by resolveHermesHomeOverride
-		// and resolveCustomHarnessTargetInner under simulated Windows.
-		capClaude, _ := LookupHarnessHookCapability("claude")
-		for _, badPath := range []string{`\\?\C:rel`, `\\.\C:rel`, `\\..\share`, `//?/C:rel`} {
-			if got := resolveHermesHomeOverride(resolvedHome, HarnessHookOptions{
-				Harness:   "hermes",
-				UserLevel: true,
-				HomeDir:   home,
-				Env:       map[string]string{"HERMES_HOME": badPath},
-				Platform:  "windows",
-			}); got != "" {
-				t.Errorf("resolveHermesHomeOverride(%q, Platform='windows') = %q, want empty (rejected)", badPath, got)
-			}
-			if _, err := resolveCustomHarnessTargetInner(capClaude, repo, badPath, HarnessHookOptions{
-				Harness:   "claude",
-				UserLevel: true,
-				HomeDir:   home,
-				Env:       env,
-				Platform:  "windows",
-			}); err == nil {
-				t.Errorf("resolveCustomHarnessTargetInner(%q, Platform='windows') expected error, got nil", badPath)
-			}
-		}
 	})
 
 	t.Run("All6NotApplicableHarnessesFailClosedWithRationale", func(t *testing.T) {

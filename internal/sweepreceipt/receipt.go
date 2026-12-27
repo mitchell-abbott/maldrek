@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -662,7 +661,7 @@ func StampPass(ctx context.Context, repoRoot string, opts StampOptions) (*StampR
 	}
 
 	if strings.TrimSpace(opts.BaseRef) != "" {
-		if verr := ValidateWorkflowBaseRefInGit(ctx, storeRepo, opts.BaseRef, "", opts.Platform); verr != nil {
+		if verr := ValidateWorkflowBaseRef(opts.BaseRef, "", opts.Platform); verr != nil {
 			return nil, verr
 		}
 	}
@@ -801,99 +800,6 @@ func StampPass(ctx context.Context, repoRoot string, opts StampOptions) (*StampR
 	}, nil
 }
 
-func validateVerifyBaseRef(ctx context.Context, storeRepo string, opts VerifyOptions) error {
-	if strings.TrimSpace(opts.BaseRef) == "" {
-		return nil
-	}
-	if tb := strings.TrimSpace(opts.TargetBranch); tb != "" {
-		return validateWorkflowBaseRefInGit(ctx, storeRepo, opts.BaseRef, tb, opts.Platform, false)
-	}
-	hr := strings.TrimSpace(opts.HeadRef)
-	if hr == "" || strings.EqualFold(hr, "HEAD") {
-		return validateWorkflowBaseRefInGit(ctx, storeRepo, opts.BaseRef, "", opts.Platform, false)
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	headOID := hr
-	if !oidHexRE.MatchString(hr) {
-		if err := gitutil.ValidateGitRef(hr); err != nil {
-			return wrapReceiptError(
-				err,
-				"invalid head_ref %q: %s",
-				prescreens.RedactSecretsInText(hr),
-				prescreens.RedactSecretsInText(err.Error()),
-			)
-		}
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
-		}
-		symRes, symErr := gitutil.RunGit(ctx, storeRepo, "rev-parse", "--symbolic-full-name", "--verify", "--quiet", hr)
-		if ctx.Err() != nil || symRes.ExitCode < 0 || errors.Is(symErr, exec.ErrNotFound) || errors.Is(symErr, gitutil.ErrOutputTooLarge) {
-			return wrapReceiptError(
-				symErr,
-				"unable to inspect head_ref %q: %s",
-				prescreens.RedactSecretsInText(hr),
-				gitutil.FormatGitErrDetail(symErr, symRes.Stderr),
-			)
-		}
-		if symFull := strings.TrimSpace(symRes.Stdout); symErr == nil && (strings.HasPrefix(symFull, "refs/heads/") || strings.HasPrefix(symFull, "refs/remotes/")) {
-			normHead, normErr := gitutil.NormalizeBaseBranchName(ctx, storeRepo, symFull)
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return ctxErr
-			}
-			normHead = strings.TrimSpace(normHead)
-			if normErr != nil {
-				return wrapReceiptError(
-					normErr,
-					"invalid head_ref %q: unable to normalize branch ref: %s",
-					prescreens.RedactSecretsInText(hr),
-					prescreens.RedactSecretsInText(normErr.Error()),
-				)
-			}
-			if normHead == "" {
-				return newReceiptError(
-					"invalid head_ref %q: unable to normalize branch ref",
-					prescreens.RedactSecretsInText(hr),
-				)
-			}
-			return validateWorkflowBaseRefInGit(ctx, storeRepo, opts.BaseRef, normHead, opts.Platform, false)
-		}
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
-		}
-		commitRes, commitErr := gitutil.RunGit(ctx, storeRepo, "rev-parse", "--verify", "--quiet", hr+"^{commit}")
-		if ctx.Err() != nil || commitRes.ExitCode < 0 || errors.Is(commitErr, exec.ErrNotFound) || errors.Is(commitErr, gitutil.ErrOutputTooLarge) {
-			return wrapReceiptError(
-				commitErr,
-				"unable to inspect head_ref %q: %s",
-				prescreens.RedactSecretsInText(hr),
-				gitutil.FormatGitErrDetail(commitErr, commitRes.Stderr),
-			)
-		}
-		resolved := strings.TrimSpace(commitRes.Stdout)
-		if commitErr != nil || !oidHexRE.MatchString(resolved) {
-			return validateWorkflowBaseRefInGit(ctx, storeRepo, opts.BaseRef, "", opts.Platform, false)
-		}
-		headOID = resolved
-	}
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return ctxErr
-	}
-	curHeadRes, curHeadErr := gitutil.RunGit(ctx, storeRepo, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
-	if ctx.Err() != nil || curHeadRes.ExitCode < 0 || errors.Is(curHeadErr, exec.ErrNotFound) || errors.Is(curHeadErr, gitutil.ErrOutputTooLarge) {
-		return wrapReceiptError(
-			curHeadErr,
-			"unable to inspect HEAD for base_ref validation: %s",
-			gitutil.FormatGitErrDetail(curHeadErr, curHeadRes.Stderr),
-		)
-	}
-	if curHeadErr == nil && strings.EqualFold(strings.TrimSpace(curHeadRes.Stdout), headOID) {
-		return validateWorkflowBaseRefInGit(ctx, storeRepo, opts.BaseRef, "", opts.Platform, false)
-	}
-	return validateWorkflowBaseRefInGit(ctx, storeRepo, opts.BaseRef, "", opts.Platform, true)
-}
-
 // VerifyReceipt validates that the live non-exempt diff hash for repoRoot has
 // a valid external sweep receipt with every required review pass stamped clean
 // (0 findings, zero non-zero severity counts) and Hard Ban #3 satisfied.
@@ -925,8 +831,12 @@ func VerifyReceipt(ctx context.Context, repoRoot string, opts VerifyOptions) (*V
 		return nil, err
 	}
 
-	if strings.TrimSpace(opts.BaseRef) != "" && gitutil.FindGitRootPureFS(storeRepo) != "" {
-		if verr := validateVerifyBaseRef(ctx, storeRepo, opts); verr != nil {
+	if strings.TrimSpace(opts.BaseRef) != "" {
+		targetBranch := strings.TrimSpace(opts.TargetBranch)
+		if targetBranch == "" {
+			targetBranch = strings.TrimSpace(opts.HeadRef)
+		}
+		if verr := ValidateWorkflowBaseRef(opts.BaseRef, targetBranch, opts.Platform); verr != nil {
 			return nil, verr
 		}
 	}
@@ -1223,7 +1133,11 @@ func VerifyPreCommitFixVerify(ctx context.Context, repoRoot string, opts VerifyO
 	}
 
 	if strings.TrimSpace(opts.BaseRef) != "" {
-		if verr := validateVerifyBaseRef(ctx, storeRepo, opts); verr != nil {
+		targetBranch := strings.TrimSpace(opts.TargetBranch)
+		if targetBranch == "" {
+			targetBranch = strings.TrimSpace(opts.HeadRef)
+		}
+		if verr := ValidateWorkflowBaseRef(opts.BaseRef, targetBranch, opts.Platform); verr != nil {
 			return false, "", verr
 		}
 	}

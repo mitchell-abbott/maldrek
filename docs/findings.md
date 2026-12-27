@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/item8-workflow-state-machine` | Dec 26, 2026, 3:55 PM CST | In Progress | Round 7 pre-commit fix verification, frozen re-sweep, and blind conformance audit |
+| `feat/item8-workflow-state-machine` | Dec 26, 2026, 3:55 PM CST | Ready for Sweep | Phase 1 rollback complete; run frozen re-sweep and verify docs/tests parity |
 
 ## Active Branch Steps & Kept Findings
 
@@ -29,6 +29,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 - **Round 3 Independent Triage — 3 kept security findings (R3-K1–R3-K3); 5/6 passes clean; paused at owner hard-stop ceiling check-in in S7A (Dec 26, 2026, 7:57 PM CST):** internal/sweepreceipt/workflow.go, workflow_store.go, internal/hooks/guard_subagent.go: ValidateWorkflowBaseRef & live-git callers accept raw commit OIDs, non-HEAD revspecs, tags, and remote-tracking self-refs (origin/<cur>), enabling forged ZeroChangeExit bypass of S6 -> S10 and every-commit PR sweep_gate.
 - **Round 5 Review Sweep (Kept Findings) (Dec 26, 2026, 9:40 PM CST):** Deterministic windows-latest CI failure in internal/skills/tailor_test.go:2660-2682 (TestResolveTailorCacheBaseForStoreWindowsPrefixes synthetic UNC SMB ERROR_BAD_NETPATH + \\?\ stripped by EvalSymlinks) and sibling internal/hooks/guard_test.go:16008 (win_ext_unc_abs_non_config live os.Lstat on synthetic UNC host).
 - **Whole-Branch Pre-Round-6 4-Lane Audit (Kept Findings) (Dec 26, 2026, 10:10 PM CST):** internal/sweepreceipt/workflow_store.go:1022,1106-1190,1486-1488,1544-1546, workflow.go:1265-1287,1318-1335,1749,1825-1832 — RecordWorkflowTask --status running overwrites TaskStatusFailed and zeroes Findings (bypassing Defenses #1 & #4); lacks slot-to-phase binding (pre_loop in S2, in_loop in S8, post_loop in S9); S8B lets unverified pending tasks be deleted after S6->S7 reset; post_loop tasks never reset on drift/rework; S4->S6 omits ImplementationLocked check. Enforce slot-to-phase binding, block running from overwriting failed/clean or zeroing findings, tighten S8B removal (OwnerConfirmed || Status != Clean), reset post_loop on drift/rework, and check ImplementationLocked on S4->S6.
+- **Phase 1 Fake-Git & Red-Hat Rollback (`Dec 27, 2026, 12:35 PM CST`):** Completed Phase 1 rollback across `gitutil/worktree`, `fsutil`, `sweepreceipt`, `hooks`, `cli` contract tests, `security-audit` specialist, and docs (`docs/how-it-works.md`, `docs/configuration.md`, `CHANGELOG.md`, `docs/tests.md`, `docs/findings.md`); dropped `SEC-R15-1` and `SEC-R15-2` as owner-confirmed out-of-bar fake/red-hat scenarios (delegating exempt-only staging enforcement to native `pre-commit` on Git's real index). Open findings: none; all prior `Dropped` rows preserved verbatim.
 
 | ID | Triage | Bar | Status | Summary |
 | --- | --- | --- | --- | --- |
@@ -179,6 +180,8 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `BA3-7` | Keep | Bypassed safety rule | Fixed | Medium (internal/hooks/guard_workflow.go:591-1666): Exhaustive phase switches fail closed on S0/unknown phases across hooks guard, pre-commit, and pre-push, enforce locked S4 stage/commit, and require S10 in checkWorkflowDeliveryGate. |
 | `BA3-8` | Dropped | — | Dropped | Out-of-Bar (docs/intent.md:34,37,46): wording/abstraction polish on protected file — Dropped: Out-of-bar wording/abstraction polish on bar.protected_files (docs/intent.md); section 1.33 in the same document already establishes config-driven light/standard/strict defaults, so breaking the protected-file lock is unwarranted. (Dec 27, 2026, 7:24 AM CST) |
 | `BA3-9` | Keep | Incorrect docs | Fixed | Medium (skills/steward-orchestrate/SKILL.md:39, skills/steward-init/SKILL.md:54,77, README.md:161,212, internal/sweepprep/render.go:123-2081): Aligned residual light profile wording and renderers to config-driven workflow.* keys and tightened AST-09 allowlist. |
+| `SEC-R15-1` | Dropped | — | Dropped | S10 static git add/commit pathspec parser edge cases — Dropped: Owner-confirmed out-of-bar fake/red-hat scenario (Phase 1 rollback); S10 static git pathspec parsers removed in favor of native pre-commit on Git's real index. (Dec 27, 2026, 12:34 PM CST) |
+| `SEC-R15-2` | Dropped | — | Dropped | Hostile-repo git/red-hat edge cases in Item 8 rollback scope — Dropped: Owner-confirmed out-of-bar fake/red-hat scenario (Phase 1 rollback); S10 static git pathspec parsers removed in favor of native pre-commit on Git's real index. (Dec 27, 2026, 12:34 PM CST) |
 
 ## Completed Branches
 

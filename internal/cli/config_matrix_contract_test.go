@@ -4997,55 +4997,6 @@ func TestConfigSovereigntyStrictProfileRelaxationContract(t *testing.T) {
 		if strings.Contains(prDec.Reason, "workflow branch") || strings.Contains(prDec.Reason, "UNCOMMITTED") {
 			t.Errorf("state_machine=off delivery gate leaked workflow state error: %s", prDec.Reason)
 		}
-		// U2 / R3-K2: state_machine = "off" + sweep_gate = "enforce" leaks zero workflow errors on git merge.
-		runGitFixture(t, repo, "checkout", "main")
-		mergeDec := mustEvalGuard(t, repo, hooks.GuardInput{
-			HookEventName: hooks.GuardEventPreToolUse,
-			ToolName:      "Bash",
-			ToolInput:     map[string]any{"command": "git merge --no-ff feat/wf-sm"},
-			Cwd:           repo,
-			AgentType:     "git-workflow",
-		}, hooks.GuardOptions{HomeDir: home, Config: &smOffOnDelivery, Env: env, Format: hooks.HookFormatClaude})
-		runGitFixture(t, repo, "checkout", "feat/wf-sm")
-		if mergeDec.Decision != hooks.GuardDecisionDeny || mergeDec.Rule != "direct_merge_unverified" {
-			t.Errorf("state_machine=off + sweep_gate=enforce git merge = %+v, want deny/direct_merge_unverified", mergeDec)
-		}
-		if strings.Contains(mergeDec.Reason, "workflow branch") || strings.Contains(mergeDec.Reason, "UNCOMMITTED") {
-			t.Errorf("state_machine=off git merge leaked workflow state error: %s", mergeDec.Reason)
-		}
-		// U2 / R4-K1: sweep_gate = "off" + state_machine = "enforce" fails closed with
-		// workflow_plan_missing on uninitialized alias branches across git merge and gh pr create --head.
-		sgOffSmEnf := strictCfg(t, func(c *config.Config) {
-			c.Workflow.SweepGate = "off"
-			c.Workflow.StateMachine = "enforce"
-			c.Git.PushPolicy = "every-commit"
-			c.Specialists.ArchitectHandoff = "off"
-			c.RequireSpecialistSkills = false
-		})
-		sgOffSmEnfOnDel := *sgOffSmEnf
-		sgOffSmEnfOnDel.Git.PushPolicy = "on-delivery"
-		runGitFixture(t, repo, "checkout", "main")
-		aliasMergeDec := mustEvalGuard(t, repo, hooks.GuardInput{
-			HookEventName: hooks.GuardEventPreToolUse,
-			ToolName:      "Bash",
-			ToolInput:     map[string]any{"command": "git merge --no-ff feat/uninit-alias"},
-			Cwd:           repo,
-			AgentType:     "git-workflow",
-		}, hooks.GuardOptions{HomeDir: home, Config: &sgOffSmEnfOnDel, Env: env, Format: hooks.HookFormatClaude})
-		runGitFixture(t, repo, "checkout", "feat/wf-sm")
-		if aliasMergeDec.Decision != hooks.GuardDecisionDeny || aliasMergeDec.Rule != "workflow_delivery_blocked" || !strings.Contains(aliasMergeDec.Reason, sweepreceipt.ErrCodeWorkflowPlanMissing) {
-			t.Errorf("sweep_gate=off + state_machine=enforce git merge uninit alias = %+v, want deny/workflow_delivery_blocked/workflow_plan_missing", aliasMergeDec)
-		}
-		aliasPRDec := mustEvalGuard(t, repo, hooks.GuardInput{
-			HookEventName: hooks.GuardEventPreToolUse,
-			ToolName:      "Bash",
-			ToolInput:     map[string]any{"command": "gh pr create --base main --head feat/uninit-alias --title t --body b"},
-			Cwd:           repo,
-			AgentType:     "git-workflow",
-		}, hooks.GuardOptions{HomeDir: home, Config: sgOffSmEnf, Env: env, Format: hooks.HookFormatClaude})
-		if aliasPRDec.Decision != hooks.GuardDecisionDeny || aliasPRDec.Rule != "workflow_delivery_blocked" || !strings.Contains(aliasPRDec.Reason, sweepreceipt.ErrCodeWorkflowPlanMissing) {
-			t.Errorf("sweep_gate=off + state_machine=enforce gh pr create --head uninit alias = %+v, want deny/workflow_delivery_blocked/workflow_plan_missing", aliasPRDec)
-		}
 	})
 
 	// 2. workflow.plan_confirmation = "off" (Catch B: S1/S3/S7B + SyncWorkflowAfterSpecSave)
@@ -5263,7 +5214,7 @@ func TestConfigSovereigntyStrictProfileRelaxationContract(t *testing.T) {
 		}
 
 		// U2 / R3-K2: sweep_gate = "off" + state_machine = "enforce" blocks non-S10 and allows
-		// S10/DELIVERABLE on BOTH gh pr create (every-commit) and git merge (incl. refs/heads/<branch>).
+		// S10/DELIVERABLE on gh pr create (every-commit).
 		offEveryCfg := *offCfg
 		offEveryCfg.Git.PushPolicy = "every-commit"
 		offEveryCfg.RequireSpecialistSkills = false
@@ -5277,20 +5228,7 @@ func TestConfigSovereigntyStrictProfileRelaxationContract(t *testing.T) {
 		if prS3.Decision != hooks.GuardDecisionDeny || prS3.Rule != "workflow_delivery_blocked" {
 			t.Errorf("sweep_gate=off + state_machine=enforce gh pr create (S3) = %+v, want deny/workflow_delivery_blocked", prS3)
 		}
-		runGitFixture(t, repo, "checkout", "main")
-		for _, ref := range []string{"feat/wf-sg", "refs/heads/feat/wf-sg"} {
-			mDec := mustEvalGuard(t, repo, hooks.GuardInput{
-				HookEventName: hooks.GuardEventPreToolUse,
-				ToolName:      "Bash",
-				ToolInput:     map[string]any{"command": "git merge --no-ff " + ref},
-				Cwd:           repo,
-				AgentType:     "git-workflow",
-			}, hooks.GuardOptions{HomeDir: home, Config: offCfg, Env: env, Format: hooks.HookFormatClaude})
-			if mDec.Decision != hooks.GuardDecisionDeny || mDec.Rule != "workflow_delivery_blocked" {
-				t.Errorf("sweep_gate=off + state_machine=enforce git merge %s (S3) = %+v, want deny/workflow_delivery_blocked", ref, mDec)
-			}
-		}
-		// Seed S10/DELIVERABLE and verify both gh pr create and git merge pass.
+		// Seed S10/DELIVERABLE and verify gh pr create passes.
 		s10Raw, err := json.Marshal(&sweepreceipt.BranchWorkflowState{
 			SchemaVersion: sweepreceipt.WorkflowSchemaVersion,
 			Branch:        "feat/wf-sg",
@@ -5310,19 +5248,6 @@ func TestConfigSovereigntyStrictProfileRelaxationContract(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(wfDir, wfKey+".json"), append(s10Raw, '\n'), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		for _, ref := range []string{"feat/wf-sg", "refs/heads/feat/wf-sg"} {
-			mDecOK := mustEvalGuard(t, repo, hooks.GuardInput{
-				HookEventName: hooks.GuardEventPreToolUse,
-				ToolName:      "Bash",
-				ToolInput:     map[string]any{"command": "git merge --no-ff " + ref},
-				Cwd:           repo,
-				AgentType:     "git-workflow",
-			}, hooks.GuardOptions{HomeDir: home, Config: offCfg, Env: env, Format: hooks.HookFormatClaude})
-			if mDecOK.Decision != hooks.GuardDecisionAllow {
-				t.Errorf("sweep_gate=off + state_machine=enforce git merge %s (S10) = %+v, want allow", ref, mDecOK)
-			}
-		}
-		runGitFixture(t, repo, "checkout", "feat/wf-sg")
 		prS10 := mustEvalGuard(t, repo, hooks.GuardInput{
 			HookEventName: hooks.GuardEventPreToolUse,
 			ToolName:      "Bash",

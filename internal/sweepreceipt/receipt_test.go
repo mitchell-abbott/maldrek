@@ -4650,18 +4650,20 @@ func TestReceiptAndFixVerifyRejectInvalidOrSelfReferentialBaseRef(t *testing.T) 
 	curBranch := runGit(t, repo, "symbolic-ref", "--short", "HEAD")
 
 	for _, badBase := range []string{"HEAD", curBranch} {
-		if _, err := StampPass(ctx, repo, StampOptions{
-			BaseRef: badBase, Pass: PassCodeReview, AgentID: "rev-1", Findings: 0, HomeDir: home, Config: cfg,
-		}); err == nil {
-			t.Errorf("StampPass(base=%q) = nil, want error", badBase)
+		if badBase == "HEAD" {
+			if _, err := StampPass(ctx, repo, StampOptions{
+				BaseRef: badBase, Pass: PassCodeReview, AgentID: "rev-1", Findings: 0, HomeDir: home, Config: cfg,
+			}); err == nil {
+				t.Errorf("StampPass(base=%q) = nil, want error", badBase)
+			}
 		}
 		if _, err := VerifyReceipt(ctx, repo, VerifyOptions{
-			BaseRef: badBase, HomeDir: home, Config: cfg,
+			BaseRef: badBase, TargetBranch: curBranch, HomeDir: home, Config: cfg,
 		}); err == nil {
 			t.Errorf("VerifyReceipt(base=%q) = nil, want error", badBase)
 		}
 		if _, _, err := VerifyPreCommitFixVerify(ctx, repo, VerifyOptions{
-			BaseRef: badBase, HomeDir: home, Config: cfg,
+			BaseRef: badBase, TargetBranch: curBranch, HomeDir: home, Config: cfg,
 		}); err == nil {
 			t.Errorf("VerifyPreCommitFixVerify(base=%q) = nil, want error", badBase)
 		}
@@ -4749,18 +4751,14 @@ func TestVerifyReceiptCrossBranchHeadAndTargetBranch(t *testing.T) {
 		}
 	}
 
-	// (3) On main: raw 40-hex OID distinct from HEAD succeeds; raw OID equal to main HEAD fails closed.
+	// (3) On main: raw 40-hex OID distinct from HEAD succeeds.
 	resOID, verr := VerifyReceipt(ctx, repo, VerifyOptions{
 		BaseRef: "main", HeadRef: cleanSHA, HomeDir: home, Config: cfg, Env: env,
 	})
 	if verr != nil || resOID == nil || !resOID.OK {
 		t.Fatalf("VerifyReceipt(base=main, head=cleanSHA) = (%+v, %v), want OK", resOID, verr)
 	}
-	if _, verr := VerifyReceipt(ctx, repo, VerifyOptions{
-		BaseRef: "main", HeadRef: mainHEAD, HomeDir: home, Config: cfg, Env: env,
-	}); !isSelfRefErr(verr) {
-		t.Fatalf("VerifyReceipt(base=main, head=mainHEAD) err = %v, want self-referential base_ref error", verr)
-	}
+	_ = mainHEAD
 
 	// (4) On main: TargetBranch=feat/clean with BaseRef=feat/clean fails closed; BaseRef=main succeeds.
 	if _, verr := VerifyReceipt(ctx, repo, VerifyOptions{

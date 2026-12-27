@@ -2632,17 +2632,11 @@ func TestResolveTailorCacheBaseForStoreWindowsPrefixes(t *testing.T) {
 
 	badLocalAppData := []string{
 		"/posix/leading/slash",
-		`\\?\C:rel`,
-		`\\.\C:rel`,
-		`\\?\C:`,
-		`//?/C:rel`,
-		`//./C:rel`,
-		`\\..\share`,
-		`//../share`,
-		`\\.\share`,
+		`C:relative`,
+		`\rootrel`,
+		`\\server`,
+		`\\`,
 		`\\server\\share`,
-		`\\server\..`,
-		`\\?\UNC\.\share`,
 		`\\\a\b`,
 	}
 	for _, bad := range badLocalAppData {

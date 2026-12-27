@@ -232,35 +232,13 @@ func loadWorkflowArchitectTriggerEvidence(loc storeLocation, treeHash string) Wo
 	return ev
 }
 
-func assertWorkflowBaseRefMatches(ctx context.Context, storeRepo, storedBase, overrideBase, platform string) error {
+func assertWorkflowBaseRefMatches(storedBase, overrideBase, platform string) error {
 	sb := strings.TrimSpace(storedBase)
 	ob := strings.TrimSpace(overrideBase)
 	if sb == "" || ob == "" {
 		return nil
 	}
-	normStored, err := gitutil.NormalizeBaseBranchName(ctx, storeRepo, sb)
-	if err != nil || strings.TrimSpace(normStored) == "" {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
-		}
-		return newWorkflowError(
-			ErrCodeWorkflowTransitionDenied,
-			"unable to normalize locked workflow base ref %q",
-			prescreens.RedactSecretsInText(sb),
-		)
-	}
-	normOverride, err := gitutil.NormalizeBaseBranchName(ctx, storeRepo, ob)
-	if err != nil || strings.TrimSpace(normOverride) == "" {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
-		}
-		return newWorkflowError(
-			ErrCodeWorkflowTransitionDenied,
-			"unable to normalize base ref %q",
-			prescreens.RedactSecretsInText(ob),
-		)
-	}
-	if !isDefaultBranchName(normOverride, normStored, platform) {
+	if !isDefaultBranchName(normalizeWorkflowDefaultBranch(ob, platform), normalizeWorkflowDefaultBranch(sb, platform), platform) {
 		return newWorkflowError(
 			ErrCodeWorkflowTransitionDenied,
 			"base ref %q does not match locked workflow base ref %q; run 'stewardkit workflow plan --base %s' to retarget",
@@ -274,19 +252,18 @@ func assertWorkflowBaseRefMatches(ctx context.Context, storeRepo, storedBase, ov
 
 func resolveWorkflowLiveGit(
 	ctx context.Context,
-	storeRepo, baseRef, targetBranch, platform string,
+	storeRepo, baseRef, targetBranch string,
 	cfg *config.Config,
-	needCommitTS bool,
 	allowMissingBranch bool,
-) (headSHA, treeHash string, zeroChangeExit bool, commitTS time.Time, hasCommit bool, branchMissing bool, err error) {
+) (headSHA, treeHash string, zeroChangeExit bool, hasCommit bool, branchMissing bool, err error) {
 	branchRef := "refs/heads/" + strings.TrimSpace(targetBranch) + "^{commit}"
 	headRes, headErr := gitutil.RunGit(ctx, storeRepo, "rev-parse", "--verify", "--quiet", branchRef)
 	if headErr != nil || !oidHexRE.MatchString(strings.TrimSpace(headRes.Stdout)) {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return "", "", false, time.Time{}, false, false, ctxErr
+			return "", "", false, false, false, ctxErr
 		}
 		if headRes.ExitCode < 0 || errors.Is(headErr, exec.ErrNotFound) || errors.Is(headErr, gitutil.ErrOutputTooLarge) {
-			return "", "", false, time.Time{}, false, false, wrapReceiptError(
+			return "", "", false, false, false, wrapReceiptError(
 				headErr,
 				"unable to resolve target branch %q: %s",
 				sanitizeSpecInline(targetBranch),
@@ -294,24 +271,24 @@ func resolveWorkflowLiveGit(
 			)
 		}
 		if allowMissingBranch {
-			return "", "", false, time.Time{}, false, true, nil
+			return "", "", false, false, true, nil
 		}
 		// Allow unborn repos (no HEAD^{commit}); otherwise fail closed when target branch ref is missing.
 		probeRes, probeErr := gitutil.RunGit(ctx, storeRepo, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return "", "", false, time.Time{}, false, false, ctxErr
+			return "", "", false, false, false, ctxErr
 		}
 		if probeRes.ExitCode < 0 || errors.Is(probeErr, exec.ErrNotFound) || errors.Is(probeErr, gitutil.ErrOutputTooLarge) {
-			return "", "", false, time.Time{}, false, false, wrapReceiptError(
+			return "", "", false, false, false, wrapReceiptError(
 				probeErr,
 				"unable to probe HEAD commit: %s",
 				gitutil.FormatGitErrDetail(probeErr, probeRes.Stderr),
 			)
 		}
 		if probeErr != nil || !oidHexRE.MatchString(strings.TrimSpace(probeRes.Stdout)) {
-			return "", "", false, time.Time{}, false, true, nil
+			return "", "", false, false, true, nil
 		}
-		return "", "", false, time.Time{}, false, true, newWorkflowError(
+		return "", "", false, false, true, newWorkflowError(
 			ErrCodeWorkflowTransitionDenied,
 			"target branch %q does not exist in refs/heads/",
 			sanitizeSpecInline(targetBranch),
@@ -320,45 +297,14 @@ func resolveWorkflowLiveGit(
 	hasCommit = true
 	headSHA = strings.TrimSpace(headRes.Stdout)
 
-	if strings.TrimSpace(baseRef) != "" {
-		if verr := ValidateWorkflowBaseRefInGit(ctx, storeRepo, baseRef, targetBranch, platform); verr != nil {
-			return headSHA, "", false, time.Time{}, hasCommit, false, verr
-		}
-	}
-
-	// Only probe commit timestamp when recording an in_loop domain task.
-	if needCommitTS {
-		// Use git log (never porcelain git show) to read commit timestamp; fail closed on error.
-		tsRes, tsErr := gitutil.RunGit(ctx, storeRepo, "log", "-1", "--format=%cI", headSHA)
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return headSHA, "", false, time.Time{}, hasCommit, false, ctxErr
-		}
-		if tsErr != nil || tsRes.ExitCode < 0 || errors.Is(tsErr, exec.ErrNotFound) || errors.Is(tsErr, gitutil.ErrOutputTooLarge) {
-			return headSHA, "", false, time.Time{}, hasCommit, false, wrapReceiptError(
-				tsErr,
-				"unable to verify commit timestamp for %q: %s",
-				prescreens.RedactSecretsInText(shortHash(headSHA)),
-				gitutil.FormatGitErrDetail(tsErr, tsRes.Stderr),
-			)
-		}
-		parsed, ok := parseObservedSpawnTimestamp(strings.TrimSpace(tsRes.Stdout))
-		if !ok {
-			return headSHA, "", false, time.Time{}, hasCommit, false, newReceiptError(
-				"unable to verify commit timestamp for %q: empty or unparseable timestamp",
-				prescreens.RedactSecretsInText(shortHash(headSHA)),
-			)
-		}
-		commitTS = parsed.UTC()
-	}
-
 	_, resolvedHead, th, zce, hashErr := computeLiveGitHash(ctx, storeRepo, baseRef, headSHA, cfg)
 	if hashErr != nil {
 		if errors.Is(hashErr, gitutil.ErrNotGitRepo) {
-			return headSHA, "", false, commitTS, hasCommit, false, nil
+			return headSHA, "", false, hasCommit, false, nil
 		}
-		return headSHA, "", false, commitTS, hasCommit, false, hashErr
+		return headSHA, "", false, hasCommit, false, hashErr
 	}
-	return resolvedHead, th, zce, commitTS, hasCommit, false, nil
+	return resolvedHead, th, zce, hasCommit, false, nil
 }
 
 func workflowStorePeekState(loc storeLocation, fileName string) (*BranchWorkflowState, string, bool, error) {
@@ -446,46 +392,6 @@ func lockWorkflowStore(
 	}, nil
 }
 
-// normalizeWorkflowDefaultBranch resolves defaultBranch to its bare branch name
-// via gitutil.NormalizeBaseBranchName, falling back to bareWorkflowBranchName
-// strictly on non-fatal gitutil.ErrInvalidRef or empty normalization result.
-// AST-10 fail-closed contract: ctx.Err(), exec.ErrNotFound,
-// gitutil.ErrOutputTooLarge, and any non-ErrInvalidRef error return ("", err).
-func normalizeWorkflowDefaultBranch(ctx context.Context, storeRepo, defaultBranch, platform string) (string, error) {
-	trimmed := strings.TrimSpace(defaultBranch)
-	if trimmed == "" {
-		return "", nil
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return "", ctxErr
-	}
-	goos := strings.ToLower(strings.TrimSpace(platform))
-	if goos == "" {
-		goos = runtime.GOOS
-	}
-	caseInsensitive := goos == "darwin" || goos == "windows"
-	if strings.TrimSpace(storeRepo) == "" {
-		return bareWorkflowBranchName(trimmed, caseInsensitive), nil
-	}
-	norm, err := gitutil.NormalizeBaseBranchName(ctx, storeRepo, trimmed)
-	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return "", ctxErr
-		}
-		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, gitutil.ErrOutputTooLarge) || !errors.Is(err, gitutil.ErrInvalidRef) {
-			return "", err
-		}
-		return bareWorkflowBranchName(trimmed, caseInsensitive), nil
-	}
-	if trimmedNorm := strings.TrimSpace(norm); trimmedNorm != "" {
-		return trimmedNorm, nil
-	}
-	return bareWorkflowBranchName(trimmed, caseInsensitive), nil
-}
-
 // InitBranchWorkflow initializes a new per-branch workflow in S1.
 // Defense #4: refuses to overwrite an active confirmed, locked, failing, or >S1 workflow.
 func InitBranchWorkflow(ctx context.Context, repoRoot string, opts InitWorkflowOptions) (*WorkflowMutationResult, error) {
@@ -526,18 +432,7 @@ func InitBranchWorkflow(ctx context.Context, repoRoot string, opts InitWorkflowO
 		return nil, err
 	}
 	if cfg != nil && strings.TrimSpace(cfg.Git.DefaultBranch) != "" {
-		normDefault, normErr := normalizeWorkflowDefaultBranch(ctx, storeRepo, cfg.Git.DefaultBranch, opts.Platform)
-		if normErr != nil {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return nil, ctxErr
-			}
-			return nil, wrapReceiptError(
-				normErr,
-				"unable to normalize default branch %q: %s",
-				prescreens.RedactSecretsInText(cfg.Git.DefaultBranch),
-				prescreens.SanitizeSubprocessErrorText(normErr.Error()),
-			)
-		}
+		normDefault := normalizeWorkflowDefaultBranch(cfg.Git.DefaultBranch, opts.Platform)
 		if isDefaultBranchName(branch, normDefault, opts.Platform) {
 			return nil, newWorkflowError(
 				ErrCodeWorkflowTransitionDenied,
@@ -557,7 +452,7 @@ func InitBranchWorkflow(ctx context.Context, repoRoot string, opts InitWorkflowO
 			return nil, verr
 		}
 	}
-	headSHA, treeHash, zeroChangeExit, _, _, branchMissing, err := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, branch, opts.Platform, cfg, false, true)
+	headSHA, treeHash, zeroChangeExit, _, branchMissing, err := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, branch, cfg, true)
 	if err != nil {
 		return nil, err
 	}
@@ -699,11 +594,11 @@ func SetBranchWorkflowPlan(ctx context.Context, repoRoot string, opts SetPlanOpt
 		retargetZero    bool
 	)
 	if retargetBase != "" {
-		if verr := ValidateWorkflowBaseRefInGit(ctx, storeRepo, retargetBase, branch, opts.Platform); verr != nil {
+		if verr := ValidateWorkflowBaseRef(retargetBase, branch, opts.Platform); verr != nil {
 			return nil, verr
 		}
 		var gitErr error
-		retargetHeadSHA, retargetTree, retargetZero, _, _, _, gitErr = resolveWorkflowLiveGit(ctx, storeRepo, retargetBase, branch, opts.Platform, cfg, false, true)
+		retargetHeadSHA, retargetTree, retargetZero, _, _, gitErr = resolveWorkflowLiveGit(ctx, storeRepo, retargetBase, branch, cfg, true)
 		if gitErr != nil {
 			return nil, gitErr
 		}
@@ -998,7 +893,7 @@ func ReadBranchWorkflow(ctx context.Context, repoRoot string, opts WorkflowOptio
 
 	overrideBase := strings.TrimSpace(opts.BaseRef)
 	if overrideBase != "" && state.BaseRef != "" {
-		if verr := assertWorkflowBaseRefMatches(ctx, storeRepo, state.BaseRef, overrideBase, opts.Platform); verr != nil {
+		if verr := assertWorkflowBaseRefMatches(state.BaseRef, overrideBase, opts.Platform); verr != nil {
 			return nil, verr
 		}
 	}
@@ -1020,16 +915,9 @@ func ReadBranchWorkflow(ctx context.Context, repoRoot string, opts WorkflowOptio
 	if opts.PreResolvedLiveGit != nil {
 		if baseRef == "" {
 			canReusePreResolved = true
-		} else {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			if preBase := strings.TrimSpace(opts.PreResolvedLiveGit.BaseRef); preBase != "" {
-				if merr := assertWorkflowBaseRefMatches(ctx, storeRepo, baseRef, preBase, opts.Platform); merr == nil {
-					canReusePreResolved = true
-				} else if ctx.Err() != nil {
-					return nil, ctx.Err()
-				}
+		} else if preBase := strings.TrimSpace(opts.PreResolvedLiveGit.BaseRef); preBase != "" {
+			if merr := assertWorkflowBaseRefMatches(baseRef, preBase, opts.Platform); merr == nil {
+				canReusePreResolved = true
 			}
 		}
 	}
@@ -1039,7 +927,7 @@ func ReadBranchWorkflow(ctx context.Context, repoRoot string, opts WorkflowOptio
 		zeroChangeExit = opts.PreResolvedLiveGit.ZeroChangeExit
 	} else {
 		var gitErr error
-		headSHA, treeHash, zeroChangeExit, _, _, _, gitErr = resolveWorkflowLiveGit(ctx, storeRepo, baseRef, branch, opts.Platform, cfg, false, false)
+		headSHA, treeHash, zeroChangeExit, _, _, gitErr = resolveWorkflowLiveGit(ctx, storeRepo, baseRef, branch, cfg, false)
 		if gitErr != nil {
 			return nil, gitErr
 		}
@@ -1117,7 +1005,7 @@ func AdvanceBranchWorkflow(ctx context.Context, repoRoot string, opts AdvanceWor
 
 	overrideBase := strings.TrimSpace(opts.BaseRef)
 	if overrideBase != "" && peekState.BaseRef != "" {
-		if verr := assertWorkflowBaseRefMatches(ctx, storeRepo, peekState.BaseRef, overrideBase, opts.Platform); verr != nil {
+		if verr := assertWorkflowBaseRefMatches(peekState.BaseRef, overrideBase, opts.Platform); verr != nil {
 			return nil, verr
 		}
 	}
@@ -1130,7 +1018,7 @@ func AdvanceBranchWorkflow(ctx context.Context, repoRoot string, opts AdvanceWor
 			return nil, verr
 		}
 	}
-	headSHA, treeHash, zeroChangeExit, _, hasCommit, _, gitErr := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, branch, opts.Platform, cfg, false, false)
+	headSHA, treeHash, zeroChangeExit, hasCommit, _, gitErr := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, branch, cfg, false)
 	if gitErr != nil {
 		return nil, gitErr
 	}
@@ -1449,7 +1337,7 @@ func RecordWorkflowTask(ctx context.Context, repoRoot string, opts RecordTaskOpt
 	}
 	fileName := branchKey + ".json"
 
-	// Peek workflow state and resolve live git pre-lock; only probe commitTS for in_loop domain tasks.
+	// Peek workflow state and resolve live git pre-lock.
 	peekState, peekPath, peekFound, peekErr := workflowStorePeekState(loc, fileName)
 	if peekErr != nil {
 		return nil, peekErr
@@ -1457,16 +1345,9 @@ func RecordWorkflowTask(ctx context.Context, repoRoot string, opts RecordTaskOpt
 	if !peekFound {
 		return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'stewardkit workflow init'", sanitizeSpecInline(branch))
 	}
-	needCommitTS := false
-	for i := range peekState.Tasks {
-		if peekState.Tasks[i].ID == taskID {
-			needCommitTS = peekState.Tasks[i].Slot == TaskSlotInLoop && peekState.Tasks[i].Domain != ""
-			break
-		}
-	}
 	overrideBase := strings.TrimSpace(opts.BaseRef)
 	if overrideBase != "" && peekState.BaseRef != "" {
-		if verr := assertWorkflowBaseRefMatches(ctx, storeRepo, peekState.BaseRef, overrideBase, opts.Platform); verr != nil {
+		if verr := assertWorkflowBaseRefMatches(peekState.BaseRef, overrideBase, opts.Platform); verr != nil {
 			return nil, verr
 		}
 	}
@@ -1479,7 +1360,7 @@ func RecordWorkflowTask(ctx context.Context, repoRoot string, opts RecordTaskOpt
 			return nil, verr
 		}
 	}
-	headSHA, treeHash, zeroChangeExit, commitTS, hasCommit, _, gitErr := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, branch, opts.Platform, cfg, needCommitTS, false)
+	headSHA, treeHash, zeroChangeExit, hasCommit, _, gitErr := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, branch, cfg, false)
 	if gitErr != nil {
 		return nil, gitErr
 	}
@@ -1570,13 +1451,6 @@ func RecordWorkflowTask(ctx context.Context, repoRoot string, opts RecordTaskOpt
 						if strings.ToLower(strings.TrimSpace(ent.Domain)) != task.Domain {
 							continue
 						}
-						entTS, ok := parseObservedSpawnTimestamp(ent.Timestamp)
-						if !ok {
-							continue
-						}
-						if !commitTS.IsZero() && entTS.Before(commitTS) {
-							continue
-						}
 						if ent.TreeHash != "" && treeHash != "" && ent.TreeHash != treeHash {
 							continue
 						}
@@ -1586,19 +1460,11 @@ func RecordWorkflowTask(ctx context.Context, repoRoot string, opts RecordTaskOpt
 					if !foundFresh {
 						return drifted, driftReason, warnings, newWorkflowError(
 							ErrCodeWorkflowSpawnRequired,
-							"in_loop task %q requires a fresh observed %q spawn in spawn_log.json after HEAD commit timestamp",
+							"in_loop task %q requires a matching %q spawn in spawn_log.json for the current tree hash",
 							prescreens.RedactSecretsInText(task.ID),
 							prescreens.RedactSecretsInText(task.Domain),
 						)
 					}
-				} else if !commitTS.IsZero() && now.Before(commitTS) {
-					return drifted, driftReason, warnings, newWorkflowError(
-						ErrCodeWorkflowSpawnRequired,
-						"in_loop task %q verified_at timestamp (%s) precedes HEAD commit timestamp (%s)",
-						prescreens.RedactSecretsInText(task.ID),
-						now.Format(time.RFC3339),
-						commitTS.Format(time.RFC3339),
-					)
 				}
 			}
 		}
@@ -2070,7 +1936,7 @@ func MarkWorkflowSweptClean(
 		return readErr
 	}
 	if strings.TrimSpace(baseRef) != "" && peekState.BaseRef != "" {
-		if verr := assertWorkflowBaseRefMatches(ctx, storeRepo, peekState.BaseRef, baseRef, opts.Platform); verr != nil {
+		if verr := assertWorkflowBaseRefMatches(peekState.BaseRef, baseRef, opts.Platform); verr != nil {
 			return verr
 		}
 	}
@@ -2166,7 +2032,7 @@ func MarkWorkflowTriageFindings(
 		return readErr
 	}
 	if strings.TrimSpace(baseRef) != "" && peekState.BaseRef != "" {
-		if verr := assertWorkflowBaseRefMatches(ctx, storeRepo, peekState.BaseRef, baseRef, opts.Platform); verr != nil {
+		if verr := assertWorkflowBaseRefMatches(peekState.BaseRef, baseRef, opts.Platform); verr != nil {
 			return verr
 		}
 	}

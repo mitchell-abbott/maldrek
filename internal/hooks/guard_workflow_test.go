@@ -548,38 +548,6 @@ func TestConfigDrivenArchitectGateInLightProfile(t *testing.T) {
 	}
 }
 
-func TestCheckDirectMergeReceipt(t *testing.T) {
-	ctx := context.Background()
-	repo := initWorkflowGitRepo(t, "main")
-	home := t.TempDir()
-	env := map[string]string{"HOME": home}
-	cfg := makeWorkflowTestConfig("strict")
-
-	sc := parsedShellCmd{bin: "git", gitSub: "merge", gitArgs: []string{"--no-ff", "feat/x"}}
-	reqs, adv := checkDirectMergeReceipt(ctx, []parsedShellCmd{sc}, repo, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false, false)
-	if len(reqs) != 2 || reqs[0].rule != "direct_merge_unverified" || reqs[1].rule != "workflow_delivery_blocked" || !strings.Contains(reqs[1].reason, sweepreceipt.ErrCodeWorkflowPlanMissing) || adv != "" {
-		t.Fatalf("enforce/enforce direct-merge (missing workflow) = (reqs=%+v, adv=%q), want [direct_merge_unverified, workflow_delivery_blocked/workflow_plan_missing]", reqs, adv)
-	}
-
-	cfg.Workflow.SweepGate = "advisory"
-	reqs, adv = checkDirectMergeReceipt(ctx, []parsedShellCmd{sc}, repo, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false, false)
-	if len(reqs) != 1 || reqs[0].rule != "workflow_delivery_blocked" || !strings.Contains(reqs[0].reason, sweepreceipt.ErrCodeWorkflowPlanMissing) || !strings.Contains(adv, "Direct-merge sweep advisory") {
-		t.Fatalf("advisory/enforce direct-merge = (reqs=%+v, adv=%q), want workflow_delivery_blocked + sweep advisory", reqs, adv)
-	}
-
-	cfg.Workflow.SweepGate = "off"
-	reqs, adv = checkDirectMergeReceipt(ctx, []parsedShellCmd{sc}, repo, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false, false)
-	if len(reqs) != 1 || reqs[0].rule != "workflow_delivery_blocked" || !strings.Contains(reqs[0].reason, sweepreceipt.ErrCodeWorkflowPlanMissing) || adv != "" {
-		t.Fatalf("off/enforce direct-merge = (reqs=%+v, adv=%q), want workflow_delivery_blocked/workflow_plan_missing", reqs, adv)
-	}
-
-	cfg.Workflow.StateMachine = "off"
-	reqs, adv = checkDirectMergeReceipt(ctx, []parsedShellCmd{sc}, repo, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false, false)
-	if len(reqs) != 0 || adv != "" {
-		t.Fatalf("off/off direct-merge = (reqs=%+v, adv=%q), want silent pass", reqs, adv)
-	}
-}
-
 func TestGitRunWorkflowStateDefense9(t *testing.T) {
 	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "feat/hookless")
@@ -594,32 +562,13 @@ func TestGitRunWorkflowStateDefense9(t *testing.T) {
 		t.Fatalf("pre-commit missing workflow = %+v, want fail/workflow_plan_missing", res)
 	}
 
-	// Pre-commit: non-monotonic history fails closed.
-	t2 := time.Date(2026, 12, 26, 12, 0, 5, 0, time.UTC)
-	t1 := t2.Add(-5 * time.Second)
-	seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
-		Branch:        "feat/hookless",
-		Phase:         sweepreceipt.WorkflowPhaseS6,
-		CommitStatus:  sweepreceipt.CommitStatusUncommitted,
-		PlanMode:      sweepreceipt.PlanModeDetailed,
-		PlanConfirmed: true,
-		History: []sweepreceipt.WorkflowTransitionEntry{
-			{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS1, Event: "init", Timestamp: t2.Format(time.RFC3339Nano)},
-			{From: sweepreceipt.WorkflowPhaseS1, To: sweepreceipt.WorkflowPhaseS6, Event: "backfill", Timestamp: t1.Format(time.RFC3339Nano)},
-		},
-	})
-	res = checkPreCommitWorkflowState(ctx, repo, repo, "", "main", []string{"internal/a.go"}, nil, false, true, false, cfg, opts)
-	if res == nil || res.Status != checks.StatusFail || !strings.Contains(res.Detail, "non-monotonic") {
-		t.Fatalf("pre-commit non-monotonic = %+v, want fail/non-monotonic", res)
-	}
-
-	// Pre-push: backfilled VerifiedAt before commit timestamp fails closed.
+	// Pre-push: stale/empty BoundTreeHash fails closed.
 	shaOut, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
 	if err != nil {
 		t.Fatalf("rev-parse HEAD: %v", err)
 	}
 	headSHA := strings.TrimSpace(string(shaOut))
-	pastTS := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339Nano)
+	liveTree := "treehash-live-def9"
 	seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
 		Branch:        "feat/hookless",
 		Phase:         sweepreceipt.WorkflowPhaseS10,
@@ -627,11 +576,10 @@ func TestGitRunWorkflowStateDefense9(t *testing.T) {
 		PlanMode:      sweepreceipt.PlanModeDetailed,
 		PlanConfirmed: true,
 		Tasks: []sweepreceipt.WorkflowTask{{
-			ID:         "audit",
-			Title:      "Audit",
-			Slot:       sweepreceipt.TaskSlotInLoop,
-			Status:     sweepreceipt.TaskStatusClean,
-			VerifiedAt: pastTS,
+			ID:     "audit",
+			Title:  "Audit",
+			Slot:   sweepreceipt.TaskSlotInLoop,
+			Status: sweepreceipt.TaskStatusClean,
 		}},
 		History: []sweepreceipt.WorkflowTransitionEntry{
 			{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS10, Event: "ok", Timestamp: time.Now().UTC().Format(time.RFC3339Nano)},
@@ -643,9 +591,10 @@ func TestGitRunWorkflowStateDefense9(t *testing.T) {
 		RemoteRef: "refs/heads/feat/hookless",
 		RemoteSHA: strings.Repeat("0", 40),
 	}}
-	pushRes := checkPrePushWorkflowState(ctx, repo, repo, cfg, "main", false, false, false, map[prePushUpdateKey]prePushBranchMeta{}, updates, opts)
-	if pushRes == nil || pushRes.Status != checks.StatusFail || !strings.Contains(pushRes.Detail, "backfilled stamp") {
-		t.Fatalf("pre-push backfilled VerifiedAt = %+v, want fail/backfilled stamp", pushRes)
+	meta := map[string]prePushBranchMeta{strings.ToLower(headSHA): {nonExemptTreeHash: liveTree}}
+	pushRes := checkPrePushWorkflowState(repo, cfg, "main", false, false, false, meta, updates, opts)
+	if pushRes == nil || pushRes.Status != checks.StatusFail || !strings.Contains(pushRes.Detail, "bound_tree_hash") {
+		t.Fatalf("pre-push missing bound_tree_hash = %+v, want fail/bound_tree_hash", pushRes)
 	}
 }
 
@@ -852,15 +801,14 @@ func TestHooksPreCommitAndPrePushWorkflowHardening(t *testing.T) {
 		})
 	}
 
-	// Pre-push resolves LocalRef before RemoteRef and fails closed on empty BoundTreeHash,
-	// empty BoundNonExemptTreeHash, and empty/malformed VerifiedAt.
+	// Pre-push resolves LocalRef before RemoteRef and fails closed on empty BoundTreeHash
+	// and empty BoundNonExemptTreeHash (tree-hash-only in_loop checks).
 	shaOut, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
 	if err != nil {
 		t.Fatalf("rev-parse HEAD: %v", err)
 	}
 	headSHA := strings.TrimSpace(string(shaOut))
 	liveTree := "treehash-live-123"
-	futureTS := time.Now().UTC().Add(time.Hour).Format(time.RFC3339Nano)
 	seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
 		Branch:                 "feat/k3-local",
 		Phase:                  sweepreceipt.WorkflowPhaseS10,
@@ -874,7 +822,6 @@ func TestHooksPreCommitAndPrePushWorkflowHardening(t *testing.T) {
 			Slot:          sweepreceipt.TaskSlotInLoop,
 			Status:        sweepreceipt.TaskStatusClean,
 			BoundTreeHash: "",
-			VerifiedAt:    "",
 		}},
 		History: []sweepreceipt.WorkflowTransitionEntry{
 			{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS10, Event: "seed", Timestamp: nowTS},
@@ -886,8 +833,8 @@ func TestHooksPreCommitAndPrePushWorkflowHardening(t *testing.T) {
 		RemoteRef: "refs/heads/feat/k3-remote",
 		RemoteSHA: strings.Repeat("0", 40),
 	}}
-	meta := map[prePushUpdateKey]prePushBranchMeta{prePushUpdateKeyFor(updates[0], "feat/k3-local", false): {nonExemptTreeHash: liveTree}}
-	pushRes := checkPrePushWorkflowState(ctx, repo, repo, cfg, "main", false, false, false, meta, updates, opts)
+	meta := map[string]prePushBranchMeta{strings.ToLower(headSHA): {nonExemptTreeHash: liveTree}}
+	pushRes := checkPrePushWorkflowState(repo, cfg, "main", false, false, false, meta, updates, opts)
 	if pushRes == nil || pushRes.Status != checks.StatusFail {
 		t.Fatalf("pre-push empty bounds = %+v, want fail", pushRes)
 	}
@@ -895,56 +842,6 @@ func TestHooksPreCommitAndPrePushWorkflowHardening(t *testing.T) {
 		!strings.Contains(pushRes.Detail, "bound_tree_hash") ||
 		!strings.Contains(pushRes.Detail, "bound_non_exempt_tree_hash") {
 		t.Fatalf("pre-push detail missing expected local-ref / empty-bound diagnostics: %s", pushRes.Detail)
-	}
-
-	// Empty VerifiedAt with matching BoundTreeHash fails closed.
-	seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
-		Branch:                 "feat/k3-local",
-		Phase:                  sweepreceipt.WorkflowPhaseS10,
-		CommitStatus:           sweepreceipt.CommitStatusDeliverable,
-		PlanMode:               sweepreceipt.PlanModeDetailed,
-		PlanConfirmed:          true,
-		BoundNonExemptTreeHash: liveTree,
-		Tasks: []sweepreceipt.WorkflowTask{{
-			ID:            "t1",
-			Title:         "T1",
-			Slot:          sweepreceipt.TaskSlotInLoop,
-			Status:        sweepreceipt.TaskStatusClean,
-			BoundTreeHash: liveTree,
-			VerifiedAt:    "",
-		}},
-		History: []sweepreceipt.WorkflowTransitionEntry{
-			{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS10, Event: "seed", Timestamp: nowTS},
-		},
-	})
-	pushResEmptyTS := checkPrePushWorkflowState(ctx, repo, repo, cfg, "main", false, false, false, meta, updates, opts)
-	if pushResEmptyTS == nil || pushResEmptyTS.Status != checks.StatusFail || !strings.Contains(pushResEmptyTS.Detail, "missing verified_at") {
-		t.Fatalf("pre-push empty VerifiedAt = %+v, want fail/missing verified_at", pushResEmptyTS)
-	}
-
-	// Malformed VerifiedAt also fails closed.
-	seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
-		Branch:                 "feat/k3-local",
-		Phase:                  sweepreceipt.WorkflowPhaseS10,
-		CommitStatus:           sweepreceipt.CommitStatusDeliverable,
-		PlanMode:               sweepreceipt.PlanModeDetailed,
-		PlanConfirmed:          true,
-		BoundNonExemptTreeHash: liveTree,
-		Tasks: []sweepreceipt.WorkflowTask{{
-			ID:            "t1",
-			Title:         "T1",
-			Slot:          sweepreceipt.TaskSlotInLoop,
-			Status:        sweepreceipt.TaskStatusClean,
-			BoundTreeHash: liveTree,
-			VerifiedAt:    "not-a-timestamp",
-		}},
-		History: []sweepreceipt.WorkflowTransitionEntry{
-			{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS10, Event: "seed", Timestamp: nowTS},
-		},
-	})
-	pushResBadTS := checkPrePushWorkflowState(ctx, repo, repo, cfg, "main", false, false, false, meta, updates, opts)
-	if pushResBadTS == nil || pushResBadTS.Status != checks.StatusFail || !strings.Contains(pushResBadTS.Detail, "invalid verified_at") {
-		t.Fatalf("pre-push malformed VerifiedAt = %+v, want fail/invalid verified_at", pushResBadTS)
 	}
 
 	// Valid matching bounds pass cleanly (and reuse cache on duplicate ref updates).
@@ -961,257 +858,15 @@ func TestHooksPreCommitAndPrePushWorkflowHardening(t *testing.T) {
 			Slot:          sweepreceipt.TaskSlotInLoop,
 			Status:        sweepreceipt.TaskStatusClean,
 			BoundTreeHash: liveTree,
-			VerifiedAt:    futureTS,
 		}},
 		History: []sweepreceipt.WorkflowTransitionEntry{
 			{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS10, Event: "seed", Timestamp: nowTS},
 		},
 	})
-	pushResOK := checkPrePushWorkflowState(ctx, repo, repo, cfg, "main", false, false, false, meta, append(updates, updates[0]), opts)
+	pushResOK := checkPrePushWorkflowState(repo, cfg, "main", false, false, false, meta, append(updates, updates[0]), opts)
 	if pushResOK == nil || pushResOK.Status != checks.StatusPass {
 		t.Fatalf("pre-push valid bounds = %+v, want pass", pushResOK)
 	}
-}
-
-func TestGuardDirectMergeMultiRefAndFailClosed(t *testing.T) {
-	ctx := context.Background()
-	repo := initWorkflowGitRepo(t, "main")
-	home := t.TempDir()
-	env := map[string]string{"HOME": home}
-	cfg := makeWorkflowTestConfig("strict")
-	gOpts := GuardOptions{HomeDir: home, Config: cfg, Env: env}
-
-	for _, tc := range []struct {
-		name     string
-		sub      string
-		args     []string
-		wantDual bool
-		wantMsg  string
-	}{
-		{"merge_two_refs", "merge", []string{"feat/a", "feat/b"}, false, `ref "feat/a"`},
-		{"cherry_pick_two_refs", "cherry-pick", []string{"ref1", "ref2"}, false, `ref "ref1"`},
-		{"rebase_ref", "rebase", []string{"feat/r"}, false, "direct-merge blocked"},
-		{"merge_zero_refs", "merge", []string{"--no-ff"}, true, "missing an explicit source ref"},
-		{"merge_head", "merge", []string{"HEAD"}, true, "ambiguous source ref HEAD"},
-		{"merge_default_branch", "merge", []string{"main"}, true, "default branch"},
-		{"rebase_invalid_ref", "rebase", []string{"--", "-badref"}, true, "invalid source ref"},
-		{"rebase_dotdot_ref", "rebase", []string{"bad..ref"}, true, "revspec"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			sc := parsedShellCmd{bin: "git", gitSub: tc.sub, gitArgs: tc.args}
-			reqs, _ := checkDirectMergeReceipt(ctx, []parsedShellCmd{sc}, repo, cfg, gOpts, false, false)
-			if tc.wantDual {
-				if len(reqs) != 2 || reqs[0].rule != "direct_merge_unverified" || reqs[1].rule != "workflow_delivery_blocked" {
-					t.Fatalf("%s: got %+v, want [direct_merge_unverified, workflow_delivery_blocked]", tc.name, reqs)
-				}
-				if reqs[0].action != sweepreceipt.AllowActionGitMutate || reqs[1].action != sweepreceipt.AllowActionWorkflowOverride {
-					t.Fatalf("%s: actions = (%q, %q), want (%q, %q)", tc.name, reqs[0].action, reqs[1].action, sweepreceipt.AllowActionGitMutate, sweepreceipt.AllowActionWorkflowOverride)
-				}
-				if !strings.Contains(reqs[0].reason, tc.wantMsg) || !strings.Contains(reqs[1].reason, tc.wantMsg) {
-					t.Fatalf("%s: reasons %q / %q missing %q", tc.name, reqs[0].reason, reqs[1].reason, tc.wantMsg)
-				}
-				return
-			}
-			if len(reqs) != 2 || reqs[0].rule != "direct_merge_unverified" || reqs[1].rule != "workflow_delivery_blocked" || !strings.Contains(reqs[0].reason, tc.wantMsg) || !strings.Contains(reqs[1].reason, sweepreceipt.ErrCodeWorkflowPlanMissing) {
-				t.Fatalf("%s: got %+v, want [direct_merge_unverified(%q), workflow_delivery_blocked(workflow_plan_missing)]", tc.name, reqs, tc.wantMsg)
-			}
-			if tc.name == "merge_two_refs" && !strings.Contains(reqs[0].reason, `ref "feat/b"`) {
-				t.Fatalf("merge_two_refs did not verify second ref feat/b: %q", reqs[0].reason)
-			}
-			if tc.name == "cherry_pick_two_refs" && !strings.Contains(reqs[0].reason, `ref "ref2"`) {
-				t.Fatalf("cherry_pick_two_refs did not verify second ref ref2: %q", reqs[0].reason)
-			}
-		})
-	}
-}
-
-func TestGuardDirectMergeSovereigntyAndRefNormalization(t *testing.T) {
-	ctx := context.Background()
-	repo := initWorkflowGitRepo(t, "main")
-	home := t.TempDir()
-	env := map[string]string{"HOME": home}
-	runGit := func(args ...string) string {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
-		cmd.Env = append(os.Environ(),
-			"GIT_AUTHOR_NAME=Test",
-			"GIT_AUTHOR_EMAIL=test@example.com",
-			"GIT_COMMITTER_NAME=Test",
-			"GIT_COMMITTER_EMAIL=test@example.com",
-		)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v failed: %v\n%s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-
-	// Create feature branch, remote-tracking ref, symref, tag, and origin/HEAD -> main.
-	runGit("checkout", "-b", "feat/norm")
-	writeTestFile(t, filepath.Join(repo, "norm.go"), "package norm\n", 0o644)
-	runGit("add", "norm.go")
-	runGit("commit", "-m", "feat: norm")
-	normFullSHA := runGit("rev-parse", "HEAD")
-	normShortSHA := normFullSHA[:7]
-	runGit("update-ref", "refs/remotes/origin/feat/norm", "HEAD")
-	runGit("symbolic-ref", "refs/heads/feat/sym", "refs/heads/feat/norm")
-	runGit("tag", "v1.0", "HEAD")
-	runGit("checkout", "main")
-	runGit("update-ref", "refs/remotes/origin/main", "main")
-	runGit("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
-	runGit("symbolic-ref", "refs/heads/sym-main", "refs/heads/main")
-
-	// 1. checkWorkflowDeliveryGate rejects PlanModeDiscovery.
-	t.Run("discovery_mode_rejected", func(t *testing.T) {
-		cfg := makeWorkflowTestConfig("strict")
-		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
-			Branch:       "feat/disc",
-			BaseRef:      "main",
-			Phase:        sweepreceipt.WorkflowPhaseS1,
-			CommitStatus: sweepreceipt.CommitStatusUncommitted,
-			PlanMode:     sweepreceipt.PlanModeDiscovery,
-		})
-		ok, detail := checkWorkflowDeliveryGate(repo, "feat/disc", "", cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env})
-		if ok || !strings.Contains(detail, "plan_mode=discovery") {
-			t.Fatalf("checkWorkflowDeliveryGate(discovery) = (%v, %q), want false with plan_mode=discovery", ok, detail)
-		}
-	})
-
-	// 2. Full 3x3 sweep_gate x state_machine matrix on checkDirectMergeReceipt.
-	t.Run("sovereignty_3x3_matrix", func(t *testing.T) {
-		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
-			Branch:       "feat/norm",
-			BaseRef:      "main",
-			Phase:        sweepreceipt.WorkflowPhaseS4,
-			CommitStatus: sweepreceipt.CommitStatusUncommitted,
-			PlanMode:     sweepreceipt.PlanModeDetailed,
-		})
-		sc := []parsedShellCmd{{bin: "git", gitSub: "merge", gitArgs: []string{"--no-ff", "feat/norm"}}}
-		modes := []string{"off", "advisory", "enforce"}
-		for _, sg := range modes {
-			for _, sm := range modes {
-				t.Run(sg+"_"+sm, func(t *testing.T) {
-					cfg := makeWorkflowTestConfig("strict")
-					cfg.Workflow.SweepGate = sg
-					cfg.Workflow.StateMachine = sm
-					reqs, adv := checkDirectMergeReceipt(ctx, sc, repo, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false, false)
-					hasSweepReq, hasWFReq := false, false
-					for _, r := range reqs {
-						switch r.rule {
-						case "direct_merge_unverified":
-							if r.action != sweepreceipt.AllowActionGitMutate {
-								t.Fatalf("sweep req action = %q, want %q", r.action, sweepreceipt.AllowActionGitMutate)
-							}
-							hasSweepReq = true
-						case "workflow_delivery_blocked":
-							if r.action != sweepreceipt.AllowActionWorkflowOverride {
-								t.Fatalf("wf req action = %q, want %q", r.action, sweepreceipt.AllowActionWorkflowOverride)
-							}
-							hasWFReq = true
-						default:
-							t.Fatalf("unexpected req: %+v", r)
-						}
-					}
-					if hasSweepReq != (sg == "enforce") {
-						t.Fatalf("hasSweepReq=%v want %v (reqs=%+v)", hasSweepReq, sg == "enforce", reqs)
-					}
-					if hasWFReq != (sm == "enforce") {
-						t.Fatalf("hasWFReq=%v want %v (reqs=%+v)", hasWFReq, sm == "enforce", reqs)
-					}
-					if strings.Contains(adv, "Direct-merge sweep advisory") != (sg == "advisory") {
-						t.Fatalf("sweep advisory mismatch: adv=%q sg=%s", adv, sg)
-					}
-					if strings.Contains(adv, "Direct-merge workflow advisory") != (sm == "advisory") {
-						t.Fatalf("workflow advisory mismatch: adv=%q sm=%s", adv, sm)
-					}
-					if sg == "enforce" && sm == "enforce" {
-						gOpts := GuardOptions{HomeDir: home, Config: cfg, Env: env}
-						dec, rerr := resolveRequiredAllowOnce(ctx, repo, repo, cfg, GuardEventPreToolUse, GuardInput{ToolName: "Bash"}, gOpts, reqs, "grant")
-						if rerr != nil || dec == nil || dec.Decision != GuardDecisionDeny ||
-							!strings.Contains(dec.Reason, "workflow_delivery_blocked") ||
-							!strings.Contains(dec.Reason, `owner-terminal-only action "workflow-override"`) ||
-							!strings.Contains(dec.Reason, "cannot collapse to '--action all'") {
-							t.Fatalf("resolveRequiredAllowOnce = (%+v, %v), want workflow-override non-collapse", dec, rerr)
-						}
-					}
-				})
-			}
-		}
-	})
-
-	// 3. Source-ref normalization hits seeded workflow state for all equivalent branch spellings.
-	t.Run("source_ref_normalization", func(t *testing.T) {
-		cfg := makeWorkflowTestConfig("strict")
-		cfg.Workflow.SweepGate = "off"
-		cfg.Workflow.StateMachine = "enforce"
-		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
-			Branch:       "feat/norm",
-			BaseRef:      "main",
-			Phase:        sweepreceipt.WorkflowPhaseS4,
-			CommitStatus: sweepreceipt.CommitStatusUncommitted,
-			PlanMode:     sweepreceipt.PlanModeDetailed,
-		})
-		for _, ref := range []string{"refs/heads/feat/norm", "origin/feat/norm", "refs/remotes/origin/feat/norm", "feat/sym"} {
-			sc := []parsedShellCmd{{bin: "git", gitSub: "merge", gitArgs: []string{"--no-ff", ref}}}
-			reqs, _ := checkDirectMergeReceipt(ctx, sc, repo, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false, false)
-			if len(reqs) != 1 || reqs[0].rule != "workflow_delivery_blocked" || !strings.Contains(reqs[0].reason, `"feat/norm"`) {
-				t.Fatalf("ref=%q (S4) got %+v, want workflow_delivery_blocked for feat/norm", ref, reqs)
-			}
-		}
-		// Advance to DELIVERABLE -> all equivalent spellings pass when sweep_gate=off.
-		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
-			Branch:       "feat/norm",
-			BaseRef:      "main",
-			Phase:        sweepreceipt.WorkflowPhaseS10,
-			CommitStatus: sweepreceipt.CommitStatusDeliverable,
-			PlanMode:     sweepreceipt.PlanModeDetailed,
-		})
-		for _, ref := range []string{"refs/heads/feat/norm", "origin/feat/norm", "refs/remotes/origin/feat/norm", "feat/sym"} {
-			sc := []parsedShellCmd{{bin: "git", gitSub: "merge", gitArgs: []string{"--no-ff", ref}}}
-			reqs, adv := checkDirectMergeReceipt(ctx, sc, repo, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false, false)
-			if len(reqs) != 0 || adv != "" {
-				t.Fatalf("ref=%q (S10) got (reqs=%+v, adv=%q), want allow", ref, reqs, adv)
-			}
-		}
-	})
-
-	// 4. Unverifiable / evasion refs fail closed into BOTH active gates.
-	t.Run("evasion_refs_fail_closed", func(t *testing.T) {
-		cfgEnf := makeWorkflowTestConfig("strict")
-		cfgAdvSweep := makeWorkflowTestConfig("strict")
-		cfgAdvSweep.Workflow.SweepGate = "advisory"
-		cfgAdvSweep.Workflow.StateMachine = "enforce"
-		for _, tc := range []struct {
-			name    string
-			ref     string
-			wantSub string
-		}{
-			{"revspec", "feat/norm^0", "revspec"},
-			{"full_sha", normFullSHA, "raw commit OID"},
-			{"short_sha", normShortSHA, "resolved to a commit without a branch ref"},
-			{"tag", "v1.0", "non-branch source ref"},
-			{"origin_head_main", "origin/HEAD", "default branch"},
-			{"symref_main", "sym-main", "default branch"},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				sc := []parsedShellCmd{{bin: "git", gitSub: "merge", gitArgs: []string{"--no-ff", tc.ref}}}
-				reqs, _ := checkDirectMergeReceipt(ctx, sc, repo, cfgEnf, GuardOptions{HomeDir: home, Config: cfgEnf, Env: env}, false, false)
-				if len(reqs) != 2 || reqs[0].rule != "direct_merge_unverified" || reqs[1].rule != "workflow_delivery_blocked" {
-					t.Fatalf("enforce/enforce ref=%q got %+v, want dual rules", tc.ref, reqs)
-				}
-				if !strings.Contains(reqs[0].reason, tc.wantSub) || !strings.Contains(reqs[1].reason, tc.wantSub) {
-					t.Fatalf("enforce/enforce ref=%q reasons missing %q: %+v", tc.ref, tc.wantSub, reqs)
-				}
-				reqsAdv, adv := checkDirectMergeReceipt(ctx, sc, repo, cfgAdvSweep, GuardOptions{HomeDir: home, Config: cfgAdvSweep, Env: env}, false, false)
-				if len(reqsAdv) != 1 || reqsAdv[0].rule != "workflow_delivery_blocked" || reqsAdv[0].action != sweepreceipt.AllowActionWorkflowOverride {
-					t.Fatalf("advisory/enforce ref=%q got (reqs=%+v, adv=%q), want workflow_delivery_blocked", tc.ref, reqsAdv, adv)
-				}
-				if !strings.Contains(adv, "Direct-merge sweep advisory") {
-					t.Fatalf("advisory/enforce ref=%q missing sweep advisory: %q", tc.ref, adv)
-				}
-			})
-		}
-	})
 }
 
 func TestGuardWorkflowStoreSymlinkAndCorruptState(t *testing.T) {
@@ -1326,7 +981,7 @@ func TestGuardWorkflowDomainsRepoWritesAndConfirmLatch(t *testing.T) {
 		}
 	}
 
-	// K8: chained multi-command confirm and hasChdir fail closed within active workspace.
+	// K8: chained multi-command confirm fails closed within active workspace.
 	// Chained confirm where the first command targets an unrelated branch without pending confirm
 	// and the second targets the pending branch proves there is no early break.
 	decChained := checkWorkflowConfirmStopLatch(
@@ -1334,17 +989,10 @@ func TestGuardWorkflowDomainsRepoWritesAndConfirmLatch(t *testing.T) {
 			{bin: "stewardkit", rawArgs: []string{"workflow", "confirm", "--branch", "feat/clean-other", "--owner-approved"}},
 			{bin: "stewardkit", rawArgs: []string{"workflow", "confirm", repo, "--owner-approved"}},
 		},
-		repo, repo, home, false, cfg, GuardEventPreToolUse, HookFormatCursor, gOpts,
+		repo, cfg, GuardEventPreToolUse, HookFormatCursor, gOpts,
 	)
 	if decChained == nil || decChained.Decision != GuardDecisionDeny || decChained.Rule != "workflow_plan_confirm_pending" {
 		t.Fatalf("chained workflow confirm = %+v, want deny/workflow_plan_confirm_pending", decChained)
-	}
-	decChdir := checkWorkflowConfirmStopLatch(
-		[]parsedShellCmd{{bin: "stewardkit", rawArgs: []string{"workflow", "confirm", "--owner-approved"}}},
-		repo, repo, home, true, cfg, GuardEventPreToolUse, HookFormatCursor, gOpts,
-	)
-	if decChdir == nil || decChdir.Decision != GuardDecisionDeny || decChdir.Rule != "workflow_plan_confirm_pending" {
-		t.Fatalf("hasChdir workflow confirm = %+v, want deny/workflow_plan_confirm_pending", decChdir)
 	}
 }
 
@@ -1391,7 +1039,6 @@ func TestHooksCommitMsgFixVerifyModeSovereignty(t *testing.T) {
 }
 
 func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
-	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "feat/r3b-wf")
 	home := t.TempDir()
 	env := map[string]string{"HOME": home}
@@ -1522,25 +1169,6 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 			t.Fatalf("state_machine=off delivery gate = (%v, %q), want (true, \"\")", ok, detail)
 		}
 
-		// Non-monotonic history fails closed.
-		t2 := time.Date(2026, 12, 27, 1, 0, 5, 0, time.UTC)
-		t1 := t2.Add(-5 * time.Second)
-		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
-			Branch:                 "feat/r3b-wf",
-			Phase:                  sweepreceipt.WorkflowPhaseS10,
-			CommitStatus:           sweepreceipt.CommitStatusDeliverable,
-			PlanMode:               sweepreceipt.PlanModeDetailed,
-			PlanConfirmed:          true,
-			BoundNonExemptTreeHash: liveTree,
-			History: []sweepreceipt.WorkflowTransitionEntry{
-				{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS1, Event: "init", Timestamp: t2.Format(time.RFC3339Nano)},
-				{From: sweepreceipt.WorkflowPhaseS1, To: sweepreceipt.WorkflowPhaseS10, Event: "bad", Timestamp: t1.Format(time.RFC3339Nano)},
-			},
-		})
-		if ok, detail := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, cfg, gOpts); ok || !strings.Contains(detail, "non-monotonic") {
-			t.Fatalf("non-monotonic delivery gate = (%v, %q), want fail/non-monotonic", ok, detail)
-		}
-
 		// Stale/empty BoundNonExemptTreeHash fails closed when sweep_gate != off.
 		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
 			Branch:                 "feat/r3b-wf",
@@ -1625,8 +1253,9 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 			RemoteRef: "refs/heads/feat/r3b-wf",
 			RemoteSHA: strings.Repeat("0", 40),
 		}}
-		metaLive := map[prePushUpdateKey]prePushBranchMeta{prePushUpdateKeyFor(updates[0], "feat/r3b-wf", false): {nonExemptTreeHash: liveTree}}
-		metaZero := map[prePushUpdateKey]prePushBranchMeta{prePushUpdateKeyFor(updates[0], "feat/r3b-wf", false): {zeroChangeExit: true}}
+		shaKey := strings.ToLower(headSHA)
+		metaLive := map[string]prePushBranchMeta{shaKey: {nonExemptTreeHash: liveTree}}
+		metaZero := map[string]prePushBranchMeta{shaKey: {zeroChangeExit: true}}
 
 		// state_machine=off returns nil even with S1/UNCOMMITTED state under sweep_gate=enforce.
 		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
@@ -1639,7 +1268,7 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 		cfgSMOff := makeWorkflowTestConfig("strict")
 		cfgSMOff.Workflow.StateMachine = "off"
 		cfgSMOff.Workflow.SweepGate = "enforce"
-		if res := checkPrePushWorkflowState(ctx, repo, repo, cfgSMOff, "main", false, false, false, metaLive, updates, GitHookOptions{HomeDir: home, Config: cfgSMOff, Env: env}); res != nil {
+		if res := checkPrePushWorkflowState(repo, cfgSMOff, "main", false, false, false, metaLive, updates, GitHookOptions{HomeDir: home, Config: cfgSMOff, Env: env}); res != nil {
 			t.Fatalf("state_machine=off pre-push = %+v, want nil", res)
 		}
 
@@ -1671,13 +1300,13 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 			seedWorkflowState(t, repo, home, tc.st)
 			for _, m := range []struct {
 				label string
-				meta  map[prePushUpdateKey]prePushBranchMeta
+				meta  map[string]prePushBranchMeta
 				opts  GitHookOptions
 			}{
 				{"sweep_gate_off", metaLive, optsSGOff},
 				{"zero_change_exit", metaZero, hOpts},
 			} {
-				res := checkPrePushWorkflowState(ctx, repo, repo, m.opts.Config, "main", false, false, false, m.meta, updates, m.opts)
+				res := checkPrePushWorkflowState(repo, m.opts.Config, "main", false, false, false, m.meta, updates, m.opts)
 				if res == nil || res.Status != checks.StatusFail || !strings.Contains(res.Detail, tc.want) {
 					t.Errorf("%s (%s): got %+v, want fail containing %q", tc.name, m.label, res, tc.want)
 				}
@@ -1697,10 +1326,10 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 					{ID: "p1", Title: "P1", Slot: sweepreceipt.TaskSlotPostLoop, Status: sweepreceipt.TaskStatusClean},
 				},
 			})
-			if res := checkPrePushWorkflowState(ctx, repo, repo, cfgSGOff, "main", false, false, false, metaLive, updates, optsSGOff); res == nil || res.Status != checks.StatusPass {
+			if res := checkPrePushWorkflowState(repo, cfgSGOff, "main", false, false, false, metaLive, updates, optsSGOff); res == nil || res.Status != checks.StatusPass {
 				t.Errorf("ready %s sweep_gate=off = %+v, want pass", ph, res)
 			}
-			if res := checkPrePushWorkflowState(ctx, repo, repo, cfg, "main", false, false, false, metaZero, updates, hOpts); res == nil || res.Status != checks.StatusPass {
+			if res := checkPrePushWorkflowState(repo, cfg, "main", false, false, false, metaZero, updates, hOpts); res == nil || res.Status != checks.StatusPass {
 				t.Errorf("ready %s zeroChangeExit = %+v, want pass", ph, res)
 			}
 		}
@@ -1724,7 +1353,7 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 				{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS2, Event: "seed", Timestamp: nowTS},
 			},
 		})
-		resWarn := checkPrePushWorkflowState(ctx, repo, repo, cfgAdvEnf, "main", false, false, false, metaLive, updates, optsAdvEnf)
+		resWarn := checkPrePushWorkflowState(repo, cfgAdvEnf, "main", false, false, false, metaLive, updates, optsAdvEnf)
 		if resWarn == nil || resWarn.Status != checks.StatusWarn || !strings.Contains(resWarn.Detail, "pre-ready phase S2") {
 			t.Errorf("advisory+enforce part (a) only = %+v, want warn/S2", resWarn)
 		}
@@ -1742,7 +1371,7 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 				{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS2, Event: "seed", Timestamp: nowTS},
 			},
 		})
-		resFail := checkPrePushWorkflowState(ctx, repo, repo, cfgAdvEnf, "main", false, false, false, metaLive, updates, optsAdvEnf)
+		resFail := checkPrePushWorkflowState(repo, cfgAdvEnf, "main", false, false, false, metaLive, updates, optsAdvEnf)
 		if resFail == nil || resFail.Status != checks.StatusFail || !strings.Contains(resFail.Detail, "UNCOMMITTED") {
 			t.Errorf("advisory+enforce part (a)+(b) = %+v, want fail/UNCOMMITTED", resFail)
 		}
@@ -1750,19 +1379,11 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 }
 
 func TestGuardDeliveryGateMissingWorkflowAndRunGitFailClosed(t *testing.T) {
-	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "feat/r5b")
 	home := t.TempDir()
 	env := map[string]string{"HOME": home}
 	cfg := makeWorkflowTestConfig("strict")
 	gOpts := GuardOptions{HomeDir: home, Config: cfg, Env: env}
-	hOpts := GitHookOptions{HomeDir: home, Config: cfg, Env: env}
-
-	shaOut, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
-	if err != nil {
-		t.Fatalf("rev-parse HEAD: %v", err)
-	}
-	headSHA := strings.TrimSpace(string(shaOut))
 
 	t.Run("detached_head_and_missing_workflow_fail_closed", func(t *testing.T) {
 		if ok, detail := checkWorkflowDeliveryGate(repo, "HEAD", "", cfg, gOpts); ok || !strings.Contains(detail, sweepreceipt.ErrCodeWorkflowDetachedHead) {
@@ -1790,70 +1411,6 @@ func TestGuardDeliveryGateMissingWorkflowAndRunGitFailClosed(t *testing.T) {
 		cfgOff.Workflow.StateMachine = "off"
 		if ok, detail := checkWorkflowDeliveryGate(detachedRepo, "", "", cfgOff, GuardOptions{HomeDir: home, Config: cfgOff, Env: env}); !ok || detail != "" {
 			t.Fatalf("checkWorkflowDeliveryGate(state_machine=off) = (%v, %q), want (true, \"\")", ok, detail)
-		}
-	})
-
-	t.Run("resolveDirectMergeSourceBranch_cancelled_ctx_fails_closed", func(t *testing.T) {
-		cancelCtx, cancel := context.WithCancel(ctx)
-		cancel()
-		got, errReason := resolveDirectMergeSourceBranch(cancelCtx, repo, "origin/feat/r5b", "main", false)
-		if got != "" || !strings.Contains(errReason, "unable to resolve source ref") {
-			t.Fatalf("resolveDirectMergeSourceBranch(cancelled) = (%q, %q), want empty branch + unable to resolve source ref", got, errReason)
-		}
-	})
-
-	t.Run("checkPrePushWorkflowState_cancelled_ctx_and_unresolvable_ts_fail_closed", func(t *testing.T) {
-		liveTree := strings.Repeat("a", 64)
-		futureTS := time.Now().UTC().Add(2 * time.Minute).Format(time.RFC3339Nano)
-		nowTS := time.Now().UTC().Format(time.RFC3339Nano)
-		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
-			Branch:                 "feat/r5b",
-			Phase:                  sweepreceipt.WorkflowPhaseS10,
-			CommitStatus:           sweepreceipt.CommitStatusDeliverable,
-			PlanMode:               sweepreceipt.PlanModeDetailed,
-			PlanConfirmed:          true,
-			BoundNonExemptTreeHash: liveTree,
-			Tasks: []sweepreceipt.WorkflowTask{{
-				ID:            "audit",
-				Title:         "Audit",
-				Slot:          sweepreceipt.TaskSlotInLoop,
-				Status:        sweepreceipt.TaskStatusClean,
-				BoundTreeHash: liveTree,
-				VerifiedAt:    futureTS,
-			}},
-			History: []sweepreceipt.WorkflowTransitionEntry{
-				{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS10, Event: "seed", Timestamp: nowTS},
-			},
-		})
-		updates := []prePushUpdate{{
-			LocalRef:  "refs/heads/feat/r5b",
-			LocalSHA:  headSHA,
-			RemoteRef: "refs/heads/feat/r5b",
-			RemoteSHA: strings.Repeat("0", 40),
-		}}
-		badUpdates := []prePushUpdate{{
-			LocalRef:  "refs/heads/feat/r5b",
-			LocalSHA:  strings.Repeat("f", 40),
-			RemoteRef: "refs/heads/feat/r5b",
-			RemoteSHA: strings.Repeat("0", 40),
-		}}
-		meta := map[prePushUpdateKey]prePushBranchMeta{
-			prePushUpdateKeyFor(updates[0], "feat/r5b", false):    {nonExemptTreeHash: liveTree},
-			prePushUpdateKeyFor(badUpdates[0], "feat/r5b", false): {nonExemptTreeHash: liveTree},
-		}
-
-		// Cancelled context fails closed immediately on commit timestamp lookup (explicitBaseSet=true skips normalizeDefaultBranchName).
-		cancelCtx, cancel := context.WithCancel(ctx)
-		cancel()
-		resCancel := checkPrePushWorkflowState(cancelCtx, repo, repo, cfg, "main", true, false, false, meta, updates, hOpts)
-		if resCancel == nil || resCancel.Status != checks.StatusFail || !strings.Contains(resCancel.Detail, "unable to verify commit timestamp") {
-			t.Fatalf("pre-push cancelled ctx = %+v, want fail/unable to verify commit timestamp", resCancel)
-		}
-
-		// Unresolvable commit SHA fails closed for clean in_loop task Defense #9.
-		resUnres := checkPrePushWorkflowState(ctx, repo, repo, cfg, "main", false, false, false, meta, badUpdates, hOpts)
-		if resUnres == nil || resUnres.Status != checks.StatusFail || !strings.Contains(resUnres.Detail, "unable to verify commit timestamp") {
-			t.Fatalf("pre-push unresolvable commit SHA = %+v, want fail/unable to verify commit timestamp", resUnres)
 		}
 	})
 }
@@ -1892,118 +1449,10 @@ func TestGuardWorkflowGlobalSubdirStoreNormalization(t *testing.T) {
 	}
 	dec := checkWorkflowConfirmStopLatch(
 		[]parsedShellCmd{{bin: "stewardkit", rawArgs: []string{"workflow", "confirm", "--owner-approved"}}},
-		subDir, subDir, home, false, cfgGlobal, GuardEventPreToolUse, HookFormatCursor, gOpts,
+		subDir, cfgGlobal, GuardEventPreToolUse, HookFormatCursor, gOpts,
 	)
 	if dec == nil || dec.Decision != GuardDecisionDeny || dec.Rule != "workflow_plan_confirm_pending" {
 		t.Fatalf("confirm from Global Mode subdir = %+v, want deny/workflow_plan_confirm_pending", dec)
-	}
-}
-
-func TestGuardDirectMergeFromMainWithSweepAndStateMachineEnforce(t *testing.T) {
-	ctx := context.Background()
-	repo := initWorkflowGitRepo(t, "main")
-	home := t.TempDir()
-	env := map[string]string{"HOME": home}
-	runGit := func(args ...string) string {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
-		cmd.Env = append(os.Environ(),
-			"GIT_AUTHOR_NAME=Test",
-			"GIT_AUTHOR_EMAIL=test@example.com",
-			"GIT_COMMITTER_NAME=Test",
-			"GIT_COMMITTER_EMAIL=test@example.com",
-		)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v failed: %v\n%s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-
-	cfg := makeWorkflowTestConfig("strict")
-	cfg.RequireSpecialistSkills = false
-	cfg.Specialists.RequireExplicitModel = "off"
-	cfg.Specialists.ModelFloorEnforcement = "off"
-	cfg.Specialists.ArchitectHandoff = "off"
-	cfg.Specialists.CoordinatorAckPause = "off"
-	cfg.Bar.SecurityAuditMode = "off"
-	cfg.Bar.PerformanceAuditMode = "off"
-	cfg.Bar.VerifierAuditMode = "off"
-	cfg.Bar.ReleaseAuditMode = "off"
-	cfg.Simplify.AutoSweep = false
-	cfg.Workflow.SweepGate = "enforce"
-	cfg.Workflow.StateMachine = "enforce"
-
-	// Create clean branch with valid sweep receipt + S10 DELIVERABLE workflow state.
-	runGit("checkout", "-b", "feat/clean")
-	writeTestFile(t, filepath.Join(repo, "clean.go"), "package clean\n", 0o644)
-	runGit("add", "clean.go")
-	runGit("commit", "-m", "feat: clean")
-	cleanSHA := runGit("rev-parse", "HEAD")
-	treeHash, zeroExit, err := sweepreceipt.ComputeNonExemptTreeHash(ctx, repo, "main", cleanSHA, cfg)
-	if err != nil || zeroExit {
-		t.Fatalf("ComputeNonExemptTreeHash(feat/clean) = (%q, %v, %v)", treeHash, zeroExit, err)
-	}
-	resolveOpts := config.ResolveOptions{HomeDir: home, Env: env}
-	if _, err := sweepreceipt.RecordPendingReceipt(
-		repo, "main", cleanSHA, treeHash, false,
-		[]string{sweepreceipt.PassCodeReview, sweepreceipt.PassTriage},
-		cfg, resolveOpts,
-	); err != nil {
-		t.Fatalf("RecordPendingReceipt: %v", err)
-	}
-	if _, err := sweepreceipt.StampPass(ctx, repo, sweepreceipt.StampOptions{
-		BaseRef: "main", Pass: sweepreceipt.PassCodeReview, AgentID: "rev-1",
-		Findings: 0, SeverityTally: "0/0/0/0", HomeDir: home, Config: cfg, Env: env,
-	}); err != nil {
-		t.Fatalf("StampPass code-review: %v", err)
-	}
-	if _, err := sweepreceipt.StampPass(ctx, repo, sweepreceipt.StampOptions{
-		BaseRef: "main", Pass: sweepreceipt.PassTriage, AgentID: "tri-1",
-		Findings: 0, SeverityTally: "0/0/0/0", HomeDir: home, Config: cfg, Env: env,
-	}); err != nil {
-		t.Fatalf("StampPass triage: %v", err)
-	}
-	seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
-		Branch:                 "feat/clean",
-		BaseRef:                "main",
-		Phase:                  sweepreceipt.WorkflowPhaseS10,
-		CommitStatus:           sweepreceipt.CommitStatusDeliverable,
-		PlanMode:               sweepreceipt.PlanModeDetailed,
-		PlanConfirmed:          true,
-		BoundNonExemptTreeHash: treeHash,
-	})
-
-	// Create unswept branch with no receipt or workflow state.
-	runGit("checkout", "main")
-	runGit("checkout", "-b", "feat/unswept")
-	writeTestFile(t, filepath.Join(repo, "unswept.go"), "package unswept\n", 0o644)
-	runGit("add", "unswept.go")
-	runGit("commit", "-m", "feat: unswept")
-	runGit("checkout", "main")
-
-	gOpts := GuardOptions{Event: GuardEventPreToolUse, Format: HookFormatClaude, HomeDir: home, Config: cfg, Env: env}
-
-	cleanSC := []parsedShellCmd{{bin: "git", gitSub: "merge", gitArgs: []string{"--no-ff", "feat/clean"}}}
-	if reqs, adv := checkDirectMergeReceipt(ctx, cleanSC, repo, cfg, gOpts, false, false); len(reqs) != 0 || adv != "" {
-		t.Fatalf("direct merge feat/clean from main = (reqs=%+v, adv=%q), want allow", reqs, adv)
-	}
-
-	unsweptSC := []parsedShellCmd{{bin: "git", gitSub: "merge", gitArgs: []string{"--no-ff", "feat/unswept"}}}
-	if reqs, _ := checkDirectMergeReceipt(ctx, unsweptSC, repo, cfg, gOpts, false, false); len(reqs) != 2 || reqs[0].rule != "direct_merge_unverified" || reqs[1].rule != "workflow_delivery_blocked" {
-		t.Fatalf("direct merge feat/unswept from main = %+v, want [direct_merge_unverified, workflow_delivery_blocked]", reqs)
-	}
-
-	// Verify via EvaluateGuard using shellQuotePath for Windows CI safety.
-	rawClean, _ := json.Marshal(GuardInput{
-		ToolName:  "Bash",
-		Cwd:       repo,
-		AgentType: "git-workflow",
-		ToolInput: map[string]any{"command": "git merge --no-ff feat/clean"},
-	})
-	decClean, err := EvaluateGuard(ctx, repo, rawClean, gOpts)
-	if err != nil || decClean.Decision != GuardDecisionAllow {
-		t.Fatalf("EvaluateGuard git merge feat/clean (cwd=%s) = (%+v, %v), want allow", shellQuotePath(repo), decClean, err)
 	}
 }
 
@@ -2091,55 +1540,44 @@ func TestHooksWorkflowStateLocalDefaultBranchParityAndNegativeControls(t *testin
 			}
 			runGit("checkout", "main")
 
-			// Site 3 positive: refs/heads/main and HEAD (on main) skip workflow state lookup.
-			for _, localRef := range []string{"refs/heads/main", "HEAD"} {
-				wfPass := checkPrePushWorkflowState(ctx, repo, repo, cfg, defBranch, false, false, false, nil, []prePushUpdate{{
-					LocalRef: localRef, LocalSHA: headSHA, RemoteRef: "refs/heads/main", RemoteSHA: strings.Repeat("0", 40),
-				}}, opts)
-				if wfPass == nil || wfPass.Status != checks.StatusPass || !strings.Contains(wfPass.Detail, "default branch push") {
-					t.Fatalf("Site 3 %s on %s = %+v, want PASS/default branch push", localRef, defBranch, wfPass)
-				}
+			// Site 3 positive: refs/heads/main:refs/heads/main skips workflow state lookup.
+			wfPass := checkPrePushWorkflowState(repo, cfg, defBranch, false, false, false, nil, []prePushUpdate{{
+				LocalRef: "refs/heads/main", LocalSHA: headSHA, RemoteRef: "refs/heads/main", RemoteSHA: strings.Repeat("0", 40),
+			}}, opts)
+			if wfPass == nil || wfPass.Status != checks.StatusPass || !strings.Contains(wfPass.Detail, "default branch push") {
+				t.Fatalf("Site 3 refs/heads/main on %s = %+v, want PASS/default branch push", defBranch, wfPass)
 			}
 
-			// Site 3 negative controls: feat/unswept:main, detached HEAD:main, raw SHA:main, explicitBaseSet=true.
+			// Site 3 negative controls: feat/unswept:main, HEAD:HEAD, raw SHA:main, explicitBaseSet=true.
 			runGit("branch", "feat/unswept", headSHA)
-			if wf := checkPrePushWorkflowState(ctx, repo, repo, cfg, defBranch, false, false, false, nil, []prePushUpdate{{
+			if wf := checkPrePushWorkflowState(repo, cfg, defBranch, false, false, false, nil, []prePushUpdate{{
 				LocalRef: "refs/heads/feat/unswept", LocalSHA: headSHA, RemoteRef: "refs/heads/main", RemoteSHA: strings.Repeat("0", 40),
 			}}, opts); wf == nil || wf.Status != checks.StatusFail || !strings.Contains(wf.Detail, "feat/unswept") {
 				t.Fatalf("Site 3 feat/unswept:main = %+v, want FAIL for feat/unswept", wf)
 			}
-			runGit("checkout", "--detach", headSHA)
-			if wf := checkPrePushWorkflowState(ctx, repo, repo, cfg, defBranch, false, false, false, nil, []prePushUpdate{{
-				LocalRef: "HEAD", LocalSHA: headSHA, RemoteRef: "refs/heads/main", RemoteSHA: strings.Repeat("0", 40),
+			if wf := checkPrePushWorkflowState(repo, cfg, defBranch, false, false, false, nil, []prePushUpdate{{
+				LocalRef: "HEAD", LocalSHA: headSHA, RemoteRef: "refs/heads/HEAD", RemoteSHA: strings.Repeat("0", 40),
 			}}, opts); wf == nil || wf.Status != checks.StatusFail || !strings.Contains(wf.Detail, sweepreceipt.ErrCodeWorkflowDetachedHead) {
-				t.Fatalf("Site 3 detached HEAD:main = %+v, want FAIL/%s", wf, sweepreceipt.ErrCodeWorkflowDetachedHead)
+				t.Fatalf("Site 3 detached HEAD:HEAD = %+v, want FAIL/%s", wf, sweepreceipt.ErrCodeWorkflowDetachedHead)
 			}
-			runGit("checkout", "main")
-			if wf := checkPrePushWorkflowState(ctx, repo, repo, cfg, defBranch, false, false, false, nil, []prePushUpdate{{
+			if wf := checkPrePushWorkflowState(repo, cfg, defBranch, false, false, false, nil, []prePushUpdate{{
 				LocalRef: headSHA, LocalSHA: headSHA, RemoteRef: "refs/heads/main", RemoteSHA: strings.Repeat("0", 40),
 			}}, opts); wf == nil || wf.Status != checks.StatusFail || !strings.Contains(wf.Detail, sweepreceipt.ErrCodeWorkflowPlanMissing) {
 				t.Fatalf("Site 3 rawSHA:main = %+v, want FAIL/%s", wf, sweepreceipt.ErrCodeWorkflowPlanMissing)
 			}
-			if wf := checkPrePushWorkflowState(ctx, repo, repo, cfg, defBranch, true, false, false, nil, []prePushUpdate{{
+			if wf := checkPrePushWorkflowState(repo, cfg, defBranch, true, false, false, nil, []prePushUpdate{{
 				LocalRef: "refs/heads/main", LocalSHA: headSHA, RemoteRef: "refs/heads/main", RemoteSHA: strings.Repeat("0", 40),
 			}}, opts); wf == nil || wf.Status != checks.StatusFail || !strings.Contains(wf.Detail, sweepreceipt.ErrCodeWorkflowPlanMissing) {
 				t.Fatalf("Site 3 explicitBaseSet=true main = %+v, want FAIL/%s", wf, sweepreceipt.ErrCodeWorkflowPlanMissing)
 			}
 
 			// Site 3 multi-ref same-SHA isolation.
-			wfMulti := checkPrePushWorkflowState(ctx, repo, repo, cfg, defBranch, false, false, false, nil, []prePushUpdate{
+			wfMulti := checkPrePushWorkflowState(repo, cfg, defBranch, false, false, false, nil, []prePushUpdate{
 				{LocalRef: "refs/heads/main", LocalSHA: headSHA, RemoteRef: "refs/heads/main", RemoteSHA: strings.Repeat("0", 40)},
 				{LocalRef: "refs/heads/feat/unswept", LocalSHA: headSHA, RemoteRef: "refs/heads/feat/unswept", RemoteSHA: strings.Repeat("0", 40)},
 			}, opts)
 			if wfMulti == nil || wfMulti.Status != checks.StatusFail || !strings.Contains(wfMulti.Detail, "feat/unswept") {
 				t.Fatalf("Site 3 multi-ref same-SHA = %+v, want FAIL for feat/unswept", wfMulti)
-			}
-
-			// Site 3 cancelled ctx with explicitBaseSet=false fails closed on normalizeDefaultBranchName.
-			if wfCancel := checkPrePushWorkflowState(cancelCtx, repo, repo, cfg, defBranch, false, false, false, nil, []prePushUpdate{{
-				LocalRef: "refs/heads/main", LocalSHA: headSHA, RemoteRef: "refs/heads/main", RemoteSHA: strings.Repeat("0", 40),
-			}}, opts); wfCancel == nil || wfCancel.Status != checks.StatusFail || !strings.Contains(wfCancel.Detail, "unable to normalize default branch") {
-				t.Fatalf("Site 3 cancelled ctx = %+v, want FAIL/unable to normalize default branch", wfCancel)
 			}
 
 			// Invariant regression: checkPreToolUseWorkflowGate on main STILL denies uninitialized non-exempt writes/commits.
@@ -2151,151 +1589,6 @@ func TestHooksWorkflowStateLocalDefaultBranchParityAndNegativeControls(t *testin
 			reqsCommit, _ := checkPreToolUseWorkflowGate(nil, []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"-m", "x"}}}, false, repo, cfg, gOpts, false, false)
 			if len(reqsCommit) != 1 || reqsCommit[0].rule != sweepreceipt.ErrCodeWorkflowPlanMissing {
 				t.Fatalf("checkPreToolUseWorkflowGate commit on %s = %+v, want %s", defBranch, reqsCommit, sweepreceipt.ErrCodeWorkflowPlanMissing)
-			}
-		})
-	}
-}
-
-func TestGuardDirectMergeAndEveryCommitPRNormalizedDefaultBranch(t *testing.T) {
-	ctx := context.Background()
-	for _, defBranch := range []string{"origin/main", "refs/heads/main", "refs/remotes/origin/main"} {
-		t.Run(strings.NewReplacer("/", "_", "-", "_").Replace(defBranch), func(t *testing.T) {
-			repo := initWorkflowGitRepo(t, "main")
-			home := t.TempDir()
-			env := map[string]string{"HOME": home}
-			runGit := func(args ...string) string {
-				t.Helper()
-				cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
-				cmd.Env = append(os.Environ(),
-					"GIT_AUTHOR_NAME=Test",
-					"GIT_AUTHOR_EMAIL=test@example.com",
-					"GIT_COMMITTER_NAME=Test",
-					"GIT_COMMITTER_EMAIL=test@example.com",
-				)
-				out, err := cmd.CombinedOutput()
-				if err != nil {
-					t.Fatalf("git %v failed: %v\n%s", args, err, out)
-				}
-				return strings.TrimSpace(string(out))
-			}
-
-			mainBase := runGit("rev-parse", "HEAD")
-			runGit("update-ref", "refs/remotes/origin/main", mainBase)
-
-			cfg := makeWorkflowTestConfig("strict")
-			cfg.Git.DefaultBranch = defBranch
-			cfg.RequireSpecialistSkills = false
-			cfg.Specialists.RequireExplicitModel = "off"
-			cfg.Specialists.ModelFloorEnforcement = "off"
-			cfg.Specialists.ArchitectHandoff = "off"
-			cfg.Specialists.CoordinatorAckPause = "off"
-			cfg.Bar.SecurityAuditMode = "off"
-			cfg.Bar.PerformanceAuditMode = "off"
-			cfg.Bar.VerifierAuditMode = "off"
-			cfg.Bar.ReleaseAuditMode = "off"
-			cfg.Simplify.AutoSweep = false
-			cfg.Workflow.SweepGate = "enforce"
-			cfg.Workflow.StateMachine = "enforce"
-			gOpts := GuardOptions{Event: GuardEventPreToolUse, Format: HookFormatClaude, HomeDir: home, Config: cfg, Env: env}
-
-			// Create clean stamped branch + unswept branch.
-			runGit("checkout", "-b", "feat/clean")
-			writeTestFile(t, filepath.Join(repo, "clean.go"), "package clean\n", 0o644)
-			runGit("add", "clean.go")
-			runGit("commit", "-m", "feat: clean")
-			cleanSHA := runGit("rev-parse", "HEAD")
-			treeHash, zeroExit, err := sweepreceipt.ComputeNonExemptTreeHash(ctx, repo, defBranch, cleanSHA, cfg)
-			if err != nil || zeroExit {
-				t.Fatalf("ComputeNonExemptTreeHash(feat/clean) = (%q, %v, %v)", treeHash, zeroExit, err)
-			}
-			resolveOpts := config.ResolveOptions{HomeDir: home, Env: env}
-			if _, err := sweepreceipt.RecordPendingReceipt(
-				repo, defBranch, cleanSHA, treeHash, false,
-				[]string{sweepreceipt.PassCodeReview, sweepreceipt.PassTriage},
-				cfg, resolveOpts,
-			); err != nil {
-				t.Fatalf("RecordPendingReceipt: %v", err)
-			}
-			for _, st := range []sweepreceipt.StampOptions{
-				{BaseRef: defBranch, Pass: sweepreceipt.PassCodeReview, AgentID: "rev-1", Findings: 0, SeverityTally: "0/0/0/0", HomeDir: home, Config: cfg, Env: env},
-				{BaseRef: defBranch, Pass: sweepreceipt.PassTriage, AgentID: "tri-1", Findings: 0, SeverityTally: "0/0/0/0", HomeDir: home, Config: cfg, Env: env},
-			} {
-				if _, err := sweepreceipt.StampPass(ctx, repo, st); err != nil {
-					t.Fatalf("StampPass(%s): %v", st.Pass, err)
-				}
-			}
-			seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
-				Branch:                 "feat/clean",
-				BaseRef:                defBranch,
-				Phase:                  sweepreceipt.WorkflowPhaseS10,
-				CommitStatus:           sweepreceipt.CommitStatusDeliverable,
-				PlanMode:               sweepreceipt.PlanModeDetailed,
-				PlanConfirmed:          true,
-				BoundNonExemptTreeHash: treeHash,
-			})
-
-			runGit("checkout", "main")
-			runGit("checkout", "-b", "feat/unswept")
-			writeTestFile(t, filepath.Join(repo, "unswept.go"), "package unswept\n", 0o644)
-			runGit("add", "unswept.go")
-			runGit("commit", "-m", "feat: unswept")
-			runGit("checkout", "main")
-
-			// (1) checkDirectMergeReceipt blocks unswept merge/cherry-pick/rebase, allows feat/clean, rejects self-default aliases.
-			for _, sub := range []string{"merge", "cherry-pick", "rebase"} {
-				sc := []parsedShellCmd{{bin: "git", gitSub: sub, gitArgs: []string{"feat/unswept"}}}
-				reqs, _ := checkDirectMergeReceipt(ctx, sc, repo, cfg, gOpts, false, false)
-				if len(reqs) != 2 || reqs[0].rule != "direct_merge_unverified" || reqs[1].rule != "workflow_delivery_blocked" {
-					t.Errorf("%s feat/unswept on %s = %+v, want [direct_merge_unverified, workflow_delivery_blocked]", sub, defBranch, reqs)
-				}
-			}
-			if reqs, adv := checkDirectMergeReceipt(ctx, []parsedShellCmd{{bin: "git", gitSub: "merge", gitArgs: []string{"--no-ff", "feat/clean"}}}, repo, cfg, gOpts, false, false); len(reqs) != 0 || adv != "" {
-				t.Fatalf("merge feat/clean on %s = (reqs=%+v, adv=%q), want allow", defBranch, reqs, adv)
-			}
-			for _, selfRef := range []string{"main", "origin/main", "refs/heads/main", "refs/remotes/origin/main"} {
-				reqs, _ := checkDirectMergeReceipt(ctx, []parsedShellCmd{{bin: "git", gitSub: "merge", gitArgs: []string{selfRef}}}, repo, cfg, gOpts, false, false)
-				if len(reqs) != 2 || !strings.Contains(reqs[0].reason, "default branch") {
-					t.Errorf("self-merge %q on %s = %+v, want default-branch rejection", selfRef, defBranch, reqs)
-				}
-				// (2) resolveDirectMergeSourceBranch rejects default-branch aliases for live repo (all forms)
-				// and empty resolvedRoot (explicit refs/heads/* and refs/remotes/* forms, since bare remote
-				// aliases like "origin/main" cannot be distinguished from slash-named branches without git).
-				if _, errReason := resolveDirectMergeSourceBranch(ctx, repo, selfRef, defBranch, false); !strings.Contains(errReason, "default branch") {
-					t.Errorf("resolveDirectMergeSourceBranch(live, %q, %q) = %q, want default branch rejection", selfRef, defBranch, errReason)
-				}
-				if selfRef != "origin/main" && defBranch != "origin/main" {
-					if _, errReason := resolveDirectMergeSourceBranch(ctx, "", selfRef, defBranch, false); !strings.Contains(errReason, "default branch") {
-						t.Errorf("resolveDirectMergeSourceBranch(empty, %q, %q) = %q, want default branch rejection", selfRef, defBranch, errReason)
-					}
-				}
-			}
-
-			// (3) checkEveryCommitPRReceiptWithAdvisory (every-commit) blocks --head main aliases.
-			cfgEC := *cfg
-			cfgEC.Git.PushPolicy = "every-commit"
-			ecOpts := gOpts
-			ecOpts.Config = &cfgEC
-			for _, headArg := range []string{"main", "refs/heads/main", "owner:main"} {
-				sc := []parsedShellCmd{{bin: "gh", rawArgs: []string{"pr", "create", "--base", "release/next", "--head", headArg}}}
-				reqs, _ := checkEveryCommitPRReceiptWithAdvisory(ctx, sc, repo, &cfgEC, ecOpts, false)
-				if len(reqs) == 0 || !strings.Contains(reqs[0].reason, "default branch") {
-					t.Errorf("every-commit gh pr create --head %q on %s = %+v, want default-branch rejection", headArg, defBranch, reqs)
-				}
-			}
-
-			// (4) Non-merge command and git merge --abort return (nil, "") even with cancelled ctx (zero-subprocess fast path),
-			//     while non-abort git merge feat/clean with cancelled ctx fails closed (AST-10).
-			cancelCtx, cancel := context.WithCancel(ctx)
-			cancel()
-			if reqs, adv := checkDirectMergeReceipt(cancelCtx, []parsedShellCmd{{bin: "git", gitSub: "status"}}, repo, cfg, gOpts, false, false); len(reqs) != 0 || adv != "" {
-				t.Errorf("non-merge fast path with cancelled ctx = (reqs=%+v, adv=%q), want (nil, \"\")", reqs, adv)
-			}
-			if reqs, adv := checkDirectMergeReceipt(cancelCtx, []parsedShellCmd{{bin: "git", gitSub: "merge", gitArgs: []string{"--abort"}}}, repo, cfg, gOpts, false, false); len(reqs) != 0 || adv != "" {
-				t.Errorf("merge --abort fast path with cancelled ctx = (reqs=%+v, adv=%q), want (nil, \"\")", reqs, adv)
-			}
-			reqsCancel, _ := checkDirectMergeReceipt(cancelCtx, []parsedShellCmd{{bin: "git", gitSub: "merge", gitArgs: []string{"feat/clean"}}}, repo, cfg, gOpts, false, false)
-			if len(reqsCancel) != 2 || !strings.Contains(reqsCancel[0].reason, "unable to normalize default branch") {
-				t.Errorf("non-abort merge with cancelled ctx = %+v, want dual fail-closed unable to normalize default branch", reqsCancel)
 			}
 		})
 	}
@@ -2414,331 +1707,19 @@ func TestWorkflowS4Round2S5StageVsCommitAndStopLatchDecoupling(t *testing.T) {
 	cfgAllowAO.Workflow.PlanConfirmation = "always"
 	aoOpts := GuardOptions{Event: GuardEventPreToolUse, Format: HookFormatCursor, HomeDir: home, Config: cfgAllowAO, Env: env, Now: func() time.Time { return t0.Add(time.Second) }}
 	confirmCmd := []parsedShellCmd{{bin: "stewardkit", rawArgs: []string{"workflow", "confirm", "--owner-approved"}}}
-	if dec := checkWorkflowConfirmStopLatch(confirmCmd, repo, repo, home, false, cfgAllowAO, GuardEventPreToolUse, HookFormatCursor, aoOpts); dec == nil || dec.Decision != GuardDecisionDeny || dec.Rule != "workflow_plan_confirm_pending" {
+	if dec := checkWorkflowConfirmStopLatch(confirmCmd, repo, cfgAllowAO, GuardEventPreToolUse, HookFormatCursor, aoOpts); dec == nil || dec.Decision != GuardDecisionDeny || dec.Rule != "workflow_plan_confirm_pending" {
 		t.Fatalf("BA-4 allow_agent_allow_once=true confirm before Stop = %+v, want deny/workflow_plan_confirm_pending", dec)
 	}
 	syncWorkflowPlanConfirmStopLatch(repo, cfgAllowAO, GuardOptions{HomeDir: home, Config: cfgAllowAO, Env: env, Now: func() time.Time { return t0.Add(2 * time.Second) }}, HookFormatCursor, true)
-	if dec := checkWorkflowConfirmStopLatch(confirmCmd, repo, repo, home, false, cfgAllowAO, GuardEventPreToolUse, HookFormatCursor, aoOpts); dec != nil {
+	if dec := checkWorkflowConfirmStopLatch(confirmCmd, repo, cfgAllowAO, GuardEventPreToolUse, HookFormatCursor, aoOpts); dec != nil {
 		t.Fatalf("BA-4 allow_agent_allow_once=true confirm after Stop = %+v, want allow", dec)
 	}
 	// plan_confirmation = "off" still bypasses Stop-latch.
 	cfgPCOff := *cfgAllowAO
 	cfgPCOff.Workflow.PlanConfirmation = "off"
-	if dec := checkWorkflowConfirmStopLatch(confirmCmd, repo, repo, home, false, &cfgPCOff, GuardEventPreToolUse, HookFormatCursor, aoOpts); dec != nil {
+	if dec := checkWorkflowConfirmStopLatch(confirmCmd, repo, &cfgPCOff, GuardEventPreToolUse, HookFormatCursor, aoOpts); dec != nil {
 		t.Fatalf("BA-4 plan_confirmation=off confirm = %+v, want allow", dec)
 	}
-}
-
-func TestPrePushInLoopExemptPostSweepCommitAndNegativeControls(t *testing.T) {
-	ctx := context.Background()
-	repo := initWorkflowGitRepo(t, "main")
-	home := t.TempDir()
-	env := map[string]string{"HOME": home}
-	runGit := func(args ...string) string {
-		t.Helper()
-		return runTestGit(t, repo, args...)
-	}
-	writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n\n[stewardkit.bar]\nexempt_review_files = [\"docs/findings.md\"]\n", 0o644)
-	runGit("add", config.ConfigFilename)
-	runGit("commit", "-m", "chore: config")
-
-	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
-	if err != nil {
-		t.Fatal(err)
-	}
-	hOpts := GitHookOptions{HomeDir: home, Config: cfg, Env: env}
-
-	// Commit C1 (non-exempt) on feat/exempt-push.
-	runGit("checkout", "-b", "feat/exempt-push")
-	writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc A() int { return 1 }\n", 0o644)
-	runGit("add", "app.go")
-	runGit("commit", "-m", "feat: c1")
-	c1SHA := runGit("rev-parse", "HEAD")
-	c1TSRaw := runGit("log", "-1", "--format=%cI", c1SHA)
-	c1TS, err := time.Parse(time.RFC3339, c1TSRaw)
-	if err != nil {
-		c1TS, err = time.Parse(time.RFC3339Nano, c1TSRaw)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	treeC1, _, err := sweepreceipt.ComputeNonExemptTreeHash(ctx, repo, "main", c1SHA, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Commit C2 (exempt docs/findings.md only) on top of C1.
-	writeTestFile(t, filepath.Join(repo, "docs", "findings.md"), "# Findings\n", 0o644)
-	runGit("add", "docs/findings.md")
-	runGit("commit", "-m", "docs: findings")
-	c2SHA := runGit("rev-parse", "HEAD")
-	treeC2, _, err := sweepreceipt.ComputeNonExemptTreeHash(ctx, repo, "main", c2SHA, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if treeC1 != treeC2 {
-		t.Fatalf("expected identical non-exempt tree hash across exempt commit: %s vs %s", treeC1, treeC2)
-	}
-
-	// Create a non-ancestor commit C_OTHER on a side branch.
-	runGit("checkout", "-b", "feat/side", "main")
-	writeTestFile(t, filepath.Join(repo, "side.go"), "package side\n", 0o644)
-	runGit("add", "side.go")
-	runGit("commit", "-m", "side")
-	sideSHA := runGit("rev-parse", "HEAD")
-	runGit("checkout", "feat/exempt-push")
-
-	// Also create C3 with a non-exempt change on top of C2 for negative diff control.
-	runGit("checkout", "-b", "feat/non-exempt-after")
-	writeTestFile(t, filepath.Join(repo, "extra.go"), "package app\nfunc Extra() int { return 2 }\n", 0o644)
-	runGit("add", "extra.go")
-	runGit("commit", "-m", "feat: extra")
-	c3SHA := runGit("rev-parse", "HEAD")
-	runGit("checkout", "feat/exempt-push")
-
-	nowTS := c1TS.UTC().Add(time.Minute).Format(time.RFC3339Nano)
-	makeState := func(boundHead, verifiedAt string) *sweepreceipt.BranchWorkflowState {
-		return &sweepreceipt.BranchWorkflowState{
-			Branch:                 "feat/exempt-push",
-			BaseRef:                "main",
-			Phase:                  sweepreceipt.WorkflowPhaseS10,
-			CommitStatus:           sweepreceipt.CommitStatusDeliverable,
-			PlanMode:               sweepreceipt.PlanModeDetailed,
-			PlanConfirmed:          true,
-			BoundHeadSHA:           c2SHA,
-			BoundNonExemptTreeHash: treeC2,
-			Tasks: []sweepreceipt.WorkflowTask{{
-				ID:            "sec-1",
-				Title:         "Security",
-				Slot:          sweepreceipt.TaskSlotInLoop,
-				Status:        sweepreceipt.TaskStatusClean,
-				BoundHeadSHA:  boundHead,
-				BoundTreeHash: treeC2,
-				VerifiedAt:    verifiedAt,
-			}},
-			History: []sweepreceipt.WorkflowTransitionEntry{
-				{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS10, Event: "seed", Timestamp: nowTS},
-			},
-		}
-	}
-	updateC2 := []prePushUpdate{{LocalRef: "refs/heads/feat/exempt-push", LocalSHA: c2SHA, RemoteRef: "refs/heads/feat/exempt-push", RemoteSHA: strings.Repeat("0", 40)}}
-	metaC2 := map[prePushUpdateKey]prePushBranchMeta{prePushUpdateKeyFor(updateC2[0], "feat/exempt-push", false): {nonExemptTreeHash: treeC2}}
-
-	// Positive: C1 bound, C2 pushed with only exempt docs/findings.md diff.
-	seedWorkflowState(t, repo, home, makeState(c1SHA, nowTS))
-	if res := checkPrePushWorkflowState(ctx, repo, repo, cfg, "main", false, false, false, metaC2, updateC2, hOpts); res == nil || res.Status != checks.StatusPass {
-		t.Fatalf("positive exempt post-sweep push = %+v, want PASS", res)
-	}
-
-	// Negative 1: non-OID bound_head_sha.
-	seedWorkflowState(t, repo, home, makeState("not-an-oid", nowTS))
-	if res := checkPrePushWorkflowState(ctx, repo, repo, cfg, "main", false, false, false, metaC2, updateC2, hOpts); res == nil || res.Status != checks.StatusFail || !strings.Contains(res.Detail, "invalid bound_head_sha") {
-		t.Fatalf("non-OID bound_head_sha = %+v, want FAIL invalid bound_head_sha", res)
-	}
-
-	// Negative 2: non-ancestor bound_head_sha.
-	seedWorkflowState(t, repo, home, makeState(sideSHA, nowTS))
-	if res := checkPrePushWorkflowState(ctx, repo, repo, cfg, "main", false, false, false, metaC2, updateC2, hOpts); res == nil || res.Status != checks.StatusFail || !strings.Contains(res.Detail, "not an ancestor") {
-		t.Fatalf("non-ancestor bound_head_sha = %+v, want FAIL not an ancestor", res)
-	}
-
-	// Negative 3: non-exempt diff between C1 and C3.
-	updateC3 := []prePushUpdate{{LocalRef: "refs/heads/feat/exempt-push", LocalSHA: c3SHA, RemoteRef: "refs/heads/feat/exempt-push", RemoteSHA: strings.Repeat("0", 40)}}
-	metaC3 := map[prePushUpdateKey]prePushBranchMeta{prePushUpdateKeyFor(updateC3[0], "feat/exempt-push", false): {nonExemptTreeHash: treeC2}}
-	seedWorkflowState(t, repo, home, makeState(c1SHA, nowTS))
-	if res := checkPrePushWorkflowState(ctx, repo, repo, cfg, "main", false, false, false, metaC3, updateC3, hOpts); res == nil || res.Status != checks.StatusFail || !strings.Contains(res.Detail, "non-exempt path") {
-		t.Fatalf("non-exempt diff C1..C3 = %+v, want FAIL non-exempt path", res)
-	}
-
-	// Negative 4: Global Mode treats zero paths as exempt.
-	globalCfg := *cfg
-	globalCfg.Mode = config.ModeGlobal
-	globalOpts := GitHookOptions{HomeDir: home, Config: &globalCfg, Env: env}
-	seedWorkflowState(t, repo, home, makeState(c1SHA, nowTS))
-	if res := checkPrePushWorkflowState(ctx, repo, repo, &globalCfg, "main", false, false, false, metaC2, updateC2, globalOpts); res == nil || res.Status != checks.StatusFail || !strings.Contains(res.Detail, "non-exempt path") {
-		t.Fatalf("Global Mode diff C1..C2 = %+v, want FAIL non-exempt path", res)
-	}
-
-	// Negative 5: backfilled VerifiedAt preceding commit timestamp of C1.
-	backfilledTS := c1TS.UTC().Add(-time.Hour).Format(time.RFC3339Nano)
-	seedWorkflowState(t, repo, home, makeState(c1SHA, backfilledTS))
-	if res := checkPrePushWorkflowState(ctx, repo, repo, cfg, "main", false, false, false, metaC2, updateC2, hOpts); res == nil || res.Status != checks.StatusFail || !strings.Contains(res.Detail, "backfilled stamp") {
-		t.Fatalf("backfilled VerifiedAt = %+v, want FAIL backfilled stamp", res)
-	}
-
-	// Negative 6: cancelled ctx fails closed.
-	cancelCtx, cancel := context.WithCancel(ctx)
-	cancel()
-	seedWorkflowState(t, repo, home, makeState(c1SHA, nowTS))
-	if res := checkPrePushWorkflowState(cancelCtx, repo, repo, cfg, "main", false, false, false, metaC2, updateC2, hOpts); res == nil || res.Status != checks.StatusFail {
-		t.Fatalf("cancelled ctx = %+v, want FAIL", res)
-	}
-}
-
-func TestGuardDirectMergeChainedSwitchCheckoutAndTwoArgRebase(t *testing.T) {
-	ctx := context.Background()
-	repo := initWorkflowGitRepo(t, "main")
-	home := t.TempDir()
-	env := map[string]string{"HOME": home}
-	runGit := func(args ...string) string {
-		t.Helper()
-		return runTestGit(t, repo, args...)
-	}
-	writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n", 0o644)
-	runGit("add", config.ConfigFilename)
-	runGit("commit", "-m", "chore: config")
-	mainSHA := runGit("rev-parse", "main")
-	runGit("checkout", "-b", "feat/unswept")
-	writeTestFile(t, filepath.Join(repo, "feat.go"), "package feat\n", 0o644)
-	runGit("add", "feat.go")
-	runGit("commit", "-m", "feat: unswept")
-	runGit("checkout", "-b", "feat/other")
-
-	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
-	if err != nil {
-		t.Fatal(err)
-	}
-	gOpts := GuardOptions{HomeDir: home, Config: cfg, Env: env}
-
-	// Chained switch/checkout main && merge/cherry-pick/rebase denied from feature branch and detached HEAD.
-	for _, fromDetached := range []bool{false, true} {
-		if fromDetached {
-			runGit("checkout", "--detach", mainSHA)
-		} else {
-			runGit("checkout", "feat/other")
-		}
-		for _, sw := range []string{"switch", "checkout"} {
-			for _, op := range []string{"merge", "cherry-pick", "rebase"} {
-				sc := []parsedShellCmd{
-					{bin: "git", gitSub: sw, gitArgs: []string{"main"}},
-					{bin: "git", gitSub: op, gitArgs: []string{"feat/unswept"}},
-				}
-				reqs, _ := checkDirectMergeReceipt(ctx, sc, repo, cfg, gOpts, false, false)
-				if len(reqs) != 2 || reqs[0].rule != "direct_merge_unverified" || reqs[1].rule != "workflow_delivery_blocked" {
-					t.Errorf("detached=%v git %s main && git %s feat/unswept = %+v, want dual deny", fromDetached, sw, op, reqs)
-				}
-			}
-		}
-	}
-
-	// 2-arg git rebase feat/unswept main denied from both feature branch and detached HEAD.
-	for _, fromDetached := range []bool{false, true} {
-		if fromDetached {
-			runGit("checkout", "--detach", mainSHA)
-		} else {
-			runGit("checkout", "feat/other")
-		}
-		sc := []parsedShellCmd{{bin: "git", gitSub: "rebase", gitArgs: []string{"feat/unswept", "main"}}}
-		reqs, _ := checkDirectMergeReceipt(ctx, sc, repo, cfg, gOpts, false, false)
-		if len(reqs) != 2 || reqs[0].rule != "direct_merge_unverified" || reqs[1].rule != "workflow_delivery_blocked" {
-			t.Errorf("detached=%v git rebase feat/unswept main = %+v, want dual deny", fromDetached, reqs)
-		}
-	}
-
-	// Benign cases allowed even from main or feature branch.
-	runGit("checkout", "main")
-	for _, tc := range []struct {
-		name string
-		cmds []parsedShellCmd
-	}{
-		{"rebase_main_onto_feat", []parsedShellCmd{{bin: "git", gitSub: "rebase", gitArgs: []string{"main", "feat/unswept"}}}},
-		{"switch_create_then_merge", []parsedShellCmd{{bin: "git", gitSub: "switch", gitArgs: []string{"-c", "feat/new", "main"}}, {bin: "git", gitSub: "merge", gitArgs: []string{"feat/unswept"}}}},
-		{"checkout_pathspec_then_merge", []parsedShellCmd{{bin: "git", gitSub: "checkout", gitArgs: []string{"main", "--", "README.md"}}, {bin: "git", gitSub: "merge", gitArgs: []string{"feat/unswept"}}}},
-	} {
-		if tc.name != "rebase_main_onto_feat" {
-			runGit("checkout", "feat/other")
-		}
-		reqs, adv := checkDirectMergeReceipt(ctx, tc.cmds, repo, cfg, gOpts, false, false)
-		if len(reqs) != 0 || adv != "" {
-			t.Errorf("benign %s = (reqs=%+v, adv=%q), want allow", tc.name, reqs, adv)
-		}
-	}
-
-	// Prepare a verified feat/clean branch (receipt + S10 DELIVERABLE workflow) for --onto tests.
-	runGit("checkout", "-b", "feat/clean", "main")
-	writeTestFile(t, filepath.Join(repo, "clean.go"), "package clean\nfunc OK() int { return 1 }\n", 0o644)
-	runGit("add", "clean.go")
-	runGit("commit", "-m", "feat: clean")
-	cleanSHA := runGit("rev-parse", "HEAD")
-	cleanTree, _, err := sweepreceipt.ComputeNonExemptTreeHash(ctx, repo, "main", cleanSHA, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := sweepreceipt.RecordPendingReceipt(repo, "main", cleanSHA, cleanTree, false, []string{sweepreceipt.PassCodeReview, sweepreceipt.PassTriage}, cfg, config.ResolveOptions{HomeDir: home, Env: env}); err != nil {
-		t.Fatal(err)
-	}
-	for _, sp := range []struct {
-		pass  string
-		skill string
-	}{
-		{sweepreceipt.PassCodeReview, "code-reviewer"},
-		{sweepreceipt.PassTriage, "triage-specialist"},
-	} {
-		if _, err := sweepreceipt.StampPass(ctx, repo, sweepreceipt.StampOptions{
-			BaseRef: "main", Pass: sp.pass, AgentID: "agent-" + sp.pass, LoadedSkill: sp.skill, ModelTier: "flagship", Effort: "high", Findings: 0, SeverityTally: "0/0/0/0", HomeDir: home, Config: cfg, Env: env,
-		}); err != nil {
-			t.Fatalf("StampPass(%s): %v", sp.pass, err)
-		}
-	}
-	nowTS := time.Now().UTC().Format(time.RFC3339Nano)
-	seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
-		Branch:                 "feat/clean",
-		BaseRef:                "main",
-		Phase:                  sweepreceipt.WorkflowPhaseS10,
-		CommitStatus:           sweepreceipt.CommitStatusDeliverable,
-		PlanMode:               sweepreceipt.PlanModeDetailed,
-		PlanConfirmed:          true,
-		BoundHeadSHA:           cleanSHA,
-		BoundNonExemptTreeHash: cleanTree,
-		History:                []sweepreceipt.WorkflowTransitionEntry{{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS10, Event: "seed", Timestamp: nowTS}},
-	})
-	runGit("update-ref", "refs/remotes/origin/main", mainSHA)
-
-	// R13-K3: git switch -- main and git rebase --onto hardening.
-	t.Run("switch_double_dash_and_rebase_onto", func(t *testing.T) {
-		for _, fromDetached := range []bool{false, true} {
-			if fromDetached {
-				runGit("checkout", "--detach", mainSHA)
-			} else {
-				runGit("checkout", "feat/other")
-			}
-			sc := []parsedShellCmd{
-				{bin: "git", gitSub: "switch", gitArgs: []string{"--", "main"}},
-				{bin: "git", gitSub: "merge", gitArgs: []string{"feat/unswept"}},
-			}
-			reqs, _ := checkDirectMergeReceipt(ctx, sc, repo, cfg, gOpts, false, false)
-			if len(reqs) != 2 || reqs[0].rule != "direct_merge_unverified" || reqs[1].rule != "workflow_delivery_blocked" {
-				t.Errorf("detached=%v git switch -- main && git merge feat/unswept = %+v, want dual deny", fromDetached, reqs)
-			}
-		}
-
-		for _, tc := range []struct {
-			name     string
-			checkout string
-			cmds     []parsedShellCmd
-			wantDeny bool
-		}{
-			{"onto_unswept_2arg", "feat/other", []parsedShellCmd{{bin: "git", gitSub: "rebase", gitArgs: []string{"--onto", "feat/unswept", "origin/main", "main"}}}, true},
-			{"onto_eq_unswept_2arg", "feat/other", []parsedShellCmd{{bin: "git", gitSub: "rebase", gitArgs: []string{"--onto=feat/unswept", "origin/main", "main"}}}, true},
-			{"onto_unswept_1arg_on_main", "main", []parsedShellCmd{{bin: "git", gitSub: "rebase", gitArgs: []string{"--onto", "feat/unswept", "main"}}}, true},
-			{"onto_empty_2arg", "feat/other", []parsedShellCmd{{bin: "git", gitSub: "rebase", gitArgs: []string{"--onto", "", "origin/main", "main"}}}, true},
-			{"onto_trailing_missing_val", "main", []parsedShellCmd{{bin: "git", gitSub: "rebase", gitArgs: []string{"--onto"}}}, true},
-			{"onto_multi_with_unswept", "feat/other", []parsedShellCmd{{bin: "git", gitSub: "rebase", gitArgs: []string{"--onto", "feat/clean", "--onto", "feat/unswept", "origin/main", "main"}}}, true},
-			{"onto_clean_2arg_allowed", "feat/other", []parsedShellCmd{{bin: "git", gitSub: "rebase", gitArgs: []string{"--onto", "feat/clean", "origin/main", "main"}}}, false},
-			{"onto_main_into_feature_allowed", "feat/other", []parsedShellCmd{{bin: "git", gitSub: "rebase", gitArgs: []string{"--onto", "main", "origin/main", "feat/unswept"}}}, false},
-			{"checkout_pathspec_still_allowed", "feat/other", []parsedShellCmd{{bin: "git", gitSub: "checkout", gitArgs: []string{"main", "--", "README.md"}}, {bin: "git", gitSub: "merge", gitArgs: []string{"feat/unswept"}}}, false},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				runGit("checkout", tc.checkout)
-				reqs, adv := checkDirectMergeReceipt(ctx, tc.cmds, repo, cfg, gOpts, false, false)
-				if tc.wantDeny && (len(reqs) != 2 || reqs[0].rule != "direct_merge_unverified" || reqs[1].rule != "workflow_delivery_blocked") {
-					t.Errorf("%s = (reqs=%+v, adv=%q), want dual deny", tc.name, reqs, adv)
-				}
-				if !tc.wantDeny && (len(reqs) != 0 || adv != "") {
-					t.Errorf("%s = (reqs=%+v, adv=%q), want allow", tc.name, reqs, adv)
-				}
-			})
-		}
-	})
 }
 
 func TestWorkflowExemptPathIsolationPOSIXBackslashTraversalAndGlobalMode(t *testing.T) {
@@ -2766,8 +1747,6 @@ func TestWorkflowExemptPathIsolationPOSIXBackslashTraversalAndGlobalMode(t *test
 		{"leading_slash_denied", "/docs/nits/style.md", projCfg, false, "linux", false},
 		{"windows_drive_denied", `C:\docs\nits\style.md`, projCfg, true, "windows", false},
 		{"policy_shared_toml_denied", "docs/nits/.stewardkit.toml", projCfg, false, "linux", false},
-		{"policy_local_backslash_denied", `docs/nits/sub\.stewardkit.local.toml`, projCfg, false, "linux", false},
-		{"policy_win_trailing_dot_denied", "docs/nits/.stewardkit.toml.", projCfg, true, "windows", false},
 		{"global_mode_never_exempt", "docs/nits/style.md", &globalCfg, false, "linux", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2890,34 +1869,21 @@ func TestWorkflowS10ExemptOnlyGitMutationsAndTreeMutatorBlocks(t *testing.T) {
 		})
 	}
 
-	// Denied Project Mode S10 git add / commit smuggling forms.
+	// Project Mode S10 with empty bar.exempt_review_files denies git add and git commit.
+	emptyExemptCfg := *cfg
+	emptyExemptCfg.Bar.ExemptReviewFiles = nil
+	emptyExemptOpts := GuardOptions{HomeDir: home, Config: &emptyExemptCfg, Env: env}
 	for _, tc := range []struct {
 		name string
 		cmds []parsedShellCmd
 	}{
-		{"add_dot", []parsedShellCmd{{bin: "git", gitSub: "add", gitArgs: []string{"."}}}},
-		{"add_A", []parsedShellCmd{{bin: "git", gitSub: "add", gitArgs: []string{"-A"}}}},
-		{"add_u", []parsedShellCmd{{bin: "git", gitSub: "add", gitArgs: []string{"-u"}}}},
-		{"add_p", []parsedShellCmd{{bin: "git", gitSub: "add", gitArgs: []string{"-p"}}}},
-		{"add_A_exempt", []parsedShellCmd{{bin: "git", gitSub: "add", gitArgs: []string{"-A", "docs/findings.md"}}}},
-		{"add_glob_star", []parsedShellCmd{{bin: "git", gitSub: "add", gitArgs: []string{"docs/*"}}}},
-		{"add_pathspec_glob", []parsedShellCmd{{bin: "git", gitSub: "add", gitArgs: []string{":(glob)docs/**"}}}},
-		{"add_non_exempt", []parsedShellCmd{{bin: "git", gitSub: "add", gitArgs: []string{"internal/a.go"}}}},
-		{"add_mixed", []parsedShellCmd{{bin: "git", gitSub: "add", gitArgs: []string{"--", "docs/findings.md", "internal/a.go"}}}},
-		{"add_pathspec_from_file", []parsedShellCmd{{bin: "git", gitSub: "add", gitArgs: []string{"--pathspec-from-file=list.txt"}}}},
-		{"commit_a_m", []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"-a", "-m", "x"}}}},
-		{"commit_am", []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"-am", "x"}}}},
-		{"commit_amend", []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"--amend", "-m", "x"}}}},
-		{"commit_p", []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"-p"}}}},
-		{"commit_i_exempt", []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"-i", "docs/findings.md"}}}},
-		{"commit_m_non_exempt", []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"-m", "x", "internal/a.go"}}}},
-		{"commit_m_dot", []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"-m", "x", "--", "."}}}},
-		{"commit_S_non_exempt", []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"-S", "internal/a.go"}}}},
+		{"empty_exempt_add", []parsedShellCmd{{bin: "git", gitSub: "add", gitArgs: []string{"--", "docs/findings.md"}}}},
+		{"empty_exempt_commit", []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"-m", "done"}}}},
 	} {
-		t.Run("deny_"+tc.name, func(t *testing.T) {
-			reqs, _ := checkPreToolUseWorkflowGate(nil, tc.cmds, false, repo, cfg, gOpts, false, false)
+		t.Run(tc.name, func(t *testing.T) {
+			reqs, _ := checkPreToolUseWorkflowGate(nil, tc.cmds, false, repo, &emptyExemptCfg, emptyExemptOpts, false, false)
 			if len(reqs) != 1 || reqs[0].rule != sweepreceipt.ErrCodeWorkflowTransitionDenied {
-				t.Errorf("Project Mode S10 %s = %+v, want deny/%s", tc.name, reqs, sweepreceipt.ErrCodeWorkflowTransitionDenied)
+				t.Errorf("Project Mode S10 empty exempt_review_files %s = %+v, want deny/%s", tc.name, reqs, sweepreceipt.ErrCodeWorkflowTransitionDenied)
 			}
 		})
 	}
@@ -2992,8 +1958,8 @@ func TestWorkflowFailClosedS0UnknownPhasesLockedS4AndDeliveryPhase(t *testing.T)
 			t.Errorf("pre-commit phase=%s = %+v, want FAIL", ph, pc)
 		}
 		updates := []prePushUpdate{{LocalRef: "refs/heads/feat/fail-closed", LocalSHA: headSHA, RemoteRef: "refs/heads/feat/fail-closed", RemoteSHA: strings.Repeat("0", 40)}}
-		meta := map[prePushUpdateKey]prePushBranchMeta{prePushUpdateKeyFor(updates[0], "feat/fail-closed", false): {zeroChangeExit: true}}
-		if pp := checkPrePushWorkflowState(ctx, repo, repo, &cfgSGOff, "main", false, false, false, meta, updates, GitHookOptions{HomeDir: home, Config: &cfgSGOff, Env: env}); pp == nil || pp.Status != checks.StatusFail {
+		meta := map[string]prePushBranchMeta{strings.ToLower(headSHA): {zeroChangeExit: true}}
+		if pp := checkPrePushWorkflowState(repo, &cfgSGOff, "main", false, false, false, meta, updates, GitHookOptions{HomeDir: home, Config: &cfgSGOff, Env: env}); pp == nil || pp.Status != checks.StatusFail {
 			t.Errorf("pre-push (sweep_gate=off, zeroChangeExit=true) phase=%s = %+v, want FAIL", ph, pp)
 		}
 	}

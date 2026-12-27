@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -15353,7 +15352,7 @@ func TestGuardObservedSpawnsAllDomainsAndChainedEveryCommitPR(t *testing.T) {
 	if len(reqs) != 1 || reqs[0].rule != "sweep_receipt_unverified" {
 		t.Fatalf("chained gh pr create = %+v, want sweep_receipt_unverified", reqs)
 	}
-	if !strings.Contains(reqs[0].reason, `base "main"`) || !strings.Contains(reqs[0].reason, `base "release/next"`) {
+	if !strings.Contains(reqs[0].reason, "no sweep receipt found") || !strings.Contains(reqs[0].reason, `"release/next"`) {
 		t.Fatalf("chained gh pr create did not verify both bases: %q", reqs[0].reason)
 	}
 }
@@ -15405,7 +15404,7 @@ func TestGuardEveryCommitBaseRefMessageUnboundAndHasChdir(t *testing.T) {
 				name:    "env_at_alias",
 				cmds:    []parsedShellCmd{{bin: "gh", rawArgs: []string{"pr", "create", "--title", "t", "--body", "b"}}},
 				envBase: "@",
-				wantSub: "HEAD and @ aliases",
+				wantSub: "HEAD and @ cannot be used",
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -15649,21 +15648,15 @@ func TestGuardEveryCommitLiveBaseRefSovereigntyAndWinHasChdir(t *testing.T) {
 		writeTestFile(t, filepath.Join(wfDir, key+".json"), string(mustJSON(t, st))+"\n", 0o600)
 	}
 
-	// 1. R3-K1: every-commit PR base-ref live-Git validation.
+	// 1. R3-K1: every-commit PR base-ref static validation.
 	t.Run("R3_K1_EveryCommitLiveBaseRef", func(t *testing.T) {
 		everyCommitTOML := strings.Replace(minimalProjectTOML, `push_policy = "on-delivery"`, `push_policy = "every-commit"`, 1)
 		repo, home, env := initTestGitRepo(t, everyCommitTOML)
-		mainSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "main"))
-		shortSHA := mainSHA[:7]
-		runTestGit(t, repo, "tag", "v1.0", "main")
 		runTestGit(t, repo, "update-ref", "refs/remotes/origin/main", "main")
-		runTestGit(t, repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 		runTestGit(t, repo, "checkout", "-b", "feat/live-base", "main")
 		writeTestFile(t, filepath.Join(repo, "lb.go"), "package lb\n", 0o644)
 		runTestGit(t, repo, "add", "lb.go")
 		runTestGit(t, repo, "commit", "-m", "feat: lb")
-		runTestGit(t, repo, "update-ref", "refs/remotes/origin/feat/live-base", "HEAD")
-		runTestGit(t, repo, "symbolic-ref", "refs/heads/sym-self", "refs/heads/feat/live-base")
 
 		cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
 		if err != nil {
@@ -15678,11 +15671,10 @@ func TestGuardEveryCommitLiveBaseRefSovereigntyAndWinHasChdir(t *testing.T) {
 			base    string
 			wantSub string
 		}{
-			{"short_sha", shortSHA, "unable to resolve base ref"},
-			{"tag", "v1.0", "non-branch ref"},
-			{"revspec", "main~0", "HEAD and @ aliases"},
-			{"origin_self", "origin/feat/live-base", "resolves to current branch"},
-			{"symref_self", "sym-self", "resolves to current branch"},
+			{"head", "HEAD", "HEAD and @ cannot be used"},
+			{"leading_dash", "-badref", "invalid base_ref"},
+			{"self_branch", "feat/live-base", "base ref cannot match current branch"},
+			{"origin_self", "origin/feat/live-base", "base ref cannot match current branch"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				cmds := []parsedShellCmd{{bin: "gh", rawArgs: []string{"pr", "create", "--base", tc.base}}}
@@ -15696,14 +15688,14 @@ func TestGuardEveryCommitLiveBaseRefSovereigntyAndWinHasChdir(t *testing.T) {
 			})
 		}
 
-		// Valid origin/HEAD -> refs/remotes/origin/main passes base-ref validation (fails only on missing receipt).
-		cmds := []parsedShellCmd{{bin: "gh", rawArgs: []string{"pr", "create", "--base", "origin/HEAD"}}}
+		// Valid base ref passes static base-ref validation (fails only on missing receipt).
+		cmds := []parsedShellCmd{{bin: "gh", rawArgs: []string{"pr", "create", "--base", "main"}}}
 		reqs, _ := checkEveryCommitPRReceiptWithAdvisory(ctx, cmds, repo, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false)
 		if len(reqs) != 1 || reqs[0].rule != "sweep_receipt_unverified" {
-			t.Fatalf("origin/HEAD got %+v, want sweep_receipt_unverified", reqs)
+			t.Fatalf("main got %+v, want sweep_receipt_unverified", reqs)
 		}
 		if strings.Contains(reqs[0].reason, "invalid base_ref") {
-			t.Fatalf("origin/HEAD unexpectedly failed base-ref validation: %q", reqs[0].reason)
+			t.Fatalf("main unexpectedly failed base-ref validation: %q", reqs[0].reason)
 		}
 	})
 
@@ -15855,144 +15847,23 @@ func TestGuardGHPRCreateHeadAndCrossOSHasChdir(t *testing.T) {
 		return b
 	}
 
-	t.Run("R4_K1_gh_pr_create_head_flag_and_fork_resolution", func(t *testing.T) {
+	t.Run("R4_K1_gh_pr_create_detached_head", func(t *testing.T) {
 		repo, home, env := initTestGitRepo(t, minimalProjectTOML)
-		runGit := func(args ...string) string {
-			t.Helper()
-			cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
-			cmd.Env = append(os.Environ(),
-				"GIT_AUTHOR_NAME=Test",
-				"GIT_AUTHOR_EMAIL=test@example.com",
-				"GIT_COMMITTER_NAME=Test",
-				"GIT_COMMITTER_EMAIL=test@example.com",
-			)
-			out, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("git %v failed: %v\n%s", args, err, out)
-			}
-			return strings.TrimSpace(string(out))
-		}
-		runGit("checkout", "-b", "feat/head-s4")
-		writeTestFile(t, filepath.Join(repo, "s4.go"), "package s4\n", 0o644)
-		runGit("add", "s4.go")
-		runGit("commit", "-m", "feat: s4")
-		s4FullSHA := runGit("rev-parse", "HEAD")
-		s4ShortSHA := s4FullSHA[:7]
-		runGit("tag", "v-s4", "HEAD")
-
-		runGit("checkout", "-b", "feat/cur-s10", "main")
-		writeTestFile(t, filepath.Join(repo, "s10.go"), "package s10\n", 0o644)
-		runGit("add", "s10.go")
-		runGit("commit", "-m", "feat: s10")
-
+		fullSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
 		cfgEnf := makeWorkflowTestConfig("strict")
 		cfgEnf.Git.PushPolicy = "every-commit"
 		cfgEnf.Workflow.SweepGate = "off"
 		cfgEnf.Workflow.StateMachine = "enforce"
 		optsEnf := GuardOptions{HomeDir: home, Config: cfgEnf, Env: env}
 
-		// Current branch is S10/DELIVERABLE; target --head is S4/UNCOMMITTED.
-		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
-			Branch:       "feat/cur-s10",
-			BaseRef:      "main",
-			Phase:        sweepreceipt.WorkflowPhaseS10,
-			CommitStatus: sweepreceipt.CommitStatusDeliverable,
-			PlanMode:     sweepreceipt.PlanModeDetailed,
-		})
-		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
-			Branch:       "feat/head-s4",
-			BaseRef:      "main",
-			Phase:        sweepreceipt.WorkflowPhaseS4,
-			CommitStatus: sweepreceipt.CommitStatusUncommitted,
-			PlanMode:     sweepreceipt.PlanModeDetailed,
-		})
-
-		// Flag spellings + fork syntax all resolve to feat/head-s4 and block delivery.
-		for _, tc := range []struct {
-			name string
-			args []string
-		}{
-			{"long_sep", []string{"pr", "create", "--base", "main", "--head", "feat/head-s4"}},
-			{"long_eq", []string{"pr", "create", "--base", "main", "--head=feat/head-s4"}},
-			{"short_sep", []string{"pr", "create", "--base", "main", "-H", "feat/head-s4"}},
-			{"short_eq", []string{"pr", "create", "--base", "main", "-H=feat/head-s4"}},
-			{"short_attached", []string{"pr", "create", "--base", "main", "-Hfeat/head-s4"}},
-			{"fork_owner_branch", []string{"pr", "create", "--base", "main", "--head", "octocat:feat/head-s4"}},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				reqs, _ := checkEveryCommitPRReceiptWithAdvisory(ctx, []parsedShellCmd{{bin: "gh", rawArgs: tc.args}}, repo, cfgEnf, optsEnf, false)
-				if len(reqs) != 1 || reqs[0].rule != "workflow_delivery_blocked" || !strings.Contains(reqs[0].reason, `"feat/head-s4"`) {
-					t.Fatalf("%s: got %+v, want workflow_delivery_blocked for feat/head-s4", tc.name, reqs)
-				}
-			})
-		}
-
-		// Uninitialized --head fails closed with workflow_plan_missing (Defense #11).
-		reqsUninit, _ := checkEveryCommitPRReceiptWithAdvisory(ctx, []parsedShellCmd{{bin: "gh", rawArgs: []string{"pr", "create", "--base", "main", "--head", "feat/no-wf"}}}, repo, cfgEnf, optsEnf, false)
-		if len(reqsUninit) != 1 || reqsUninit[0].rule != "workflow_delivery_blocked" || !strings.Contains(reqsUninit[0].reason, sweepreceipt.ErrCodeWorkflowPlanMissing) {
-			t.Fatalf("uninit --head = %+v, want workflow_plan_missing", reqsUninit)
-		}
-
-		// Chained multi-head command: first head is S10 (passes), second head is S4 (blocks).
-		reqsMulti, _ := checkEveryCommitPRReceiptWithAdvisory(ctx, []parsedShellCmd{
-			{bin: "gh", rawArgs: []string{"pr", "create", "--base", "main", "--head", "feat/cur-s10"}},
-			{bin: "gh", rawArgs: []string{"pr", "create", "--base", "main", "--head", "feat/head-s4"}},
-		}, repo, cfgEnf, optsEnf, false)
-		if len(reqsMulti) != 1 || !strings.Contains(reqsMulti[0].reason, `head "feat/head-s4"`) {
-			t.Fatalf("multi-head = %+v, want block on feat/head-s4", reqsMulti)
-		}
-
-		// Invalid/evasion --head values fail closed into BOTH active gates.
-		cfgDual := makeWorkflowTestConfig("strict")
-		cfgDual.Git.PushPolicy = "every-commit"
-		cfgDual.Workflow.SweepGate = "enforce"
-		cfgDual.Workflow.StateMachine = "enforce"
-		optsDual := GuardOptions{HomeDir: home, Config: cfgDual, Env: env}
-		for _, tc := range []struct {
-			name    string
-			args    []string
-			wantSub string
-		}{
-			{"missing_val", []string{"pr", "create", "--base", "main", "--head"}, "missing a branch ref"},
-			{"multi_colon", []string{"pr", "create", "--base", "main", "--head", "owner:a:b"}, "invalid fork/ref syntax"},
-			{"head_file_colon", []string{"pr", "create", "--base", "main", "--head", "HEAD:file.go"}, "invalid fork/ref syntax"},
-			{"empty_owner", []string{"pr", "create", "--base", "main", "--head", ":feat/head-s4"}, "invalid fork/ref syntax"},
-			{"empty_branch", []string{"pr", "create", "--base", "main", "--head", "octocat:"}, "invalid fork/ref syntax"},
-			{"tag_ref", []string{"pr", "create", "--base", "main", "--head", "v-s4"}, "non-branch source ref"},
-			{"short_sha", []string{"pr", "create", "--base", "main", "--head", s4ShortSHA}, "resolved to a commit without a branch ref"},
-			{"revspec", []string{"pr", "create", "--base", "main", "--head", "feat/head-s4^0"}, "revspec"},
-			{"default_branch", []string{"pr", "create", "--base", "main", "--head", "main"}, "default branch"},
-		} {
-			t.Run("evasion_"+tc.name, func(t *testing.T) {
-				reqs, _ := checkEveryCommitPRReceiptWithAdvisory(ctx, []parsedShellCmd{{bin: "gh", rawArgs: tc.args}}, repo, cfgDual, optsDual, false)
-				if len(reqs) != 2 || reqs[0].rule != "sweep_receipt_unverified" || reqs[1].rule != "workflow_delivery_blocked" {
-					t.Fatalf("evasion %s: got %+v, want dual [sweep_receipt_unverified, workflow_delivery_blocked]", tc.name, reqs)
-				}
-				if !strings.Contains(reqs[0].reason, tc.wantSub) || !strings.Contains(reqs[1].reason, tc.wantSub) {
-					t.Fatalf("evasion %s: reasons missing %q: %+v", tc.name, tc.wantSub, reqs)
-				}
-			})
-		}
-
-		// Matching --head and --base self-match rejected by ValidateWorkflowBaseRefInGit.
-		cfgSweepOnly := makeWorkflowTestConfig("strict")
-		cfgSweepOnly.Git.PushPolicy = "every-commit"
-		cfgSweepOnly.Workflow.SweepGate = "enforce"
-		cfgSweepOnly.Workflow.StateMachine = "off"
-		reqsSelf, _ := checkEveryCommitPRReceiptWithAdvisory(ctx, []parsedShellCmd{{bin: "gh", rawArgs: []string{"pr", "create", "--base", "feat/cur-s10", "--head", "feat/cur-s10"}}}, repo, cfgSweepOnly, GuardOptions{HomeDir: home, Config: cfgSweepOnly, Env: env}, false)
-		if len(reqsSelf) != 1 || reqsSelf[0].rule != "sweep_receipt_unverified" {
-			t.Fatalf("self-match --head/--base = %+v, want sweep_receipt_unverified", reqsSelf)
-		}
-
-		// Detached HEAD with omitted --head fails closed with workflow_detached_head.
-		runGit("checkout", "--detach", s4FullSHA)
+		runTestGit(t, repo, "checkout", "--detach", fullSHA)
 		reqsDet, _ := checkEveryCommitPRReceiptWithAdvisory(ctx, []parsedShellCmd{{bin: "gh", rawArgs: []string{"pr", "create", "--base", "main"}}}, repo, cfgEnf, optsEnf, false)
 		if len(reqsDet) != 1 || reqsDet[0].rule != "workflow_delivery_blocked" || !strings.Contains(reqsDet[0].reason, sweepreceipt.ErrCodeWorkflowDetachedHead) {
-			t.Fatalf("detached HEAD omitted --head = %+v, want workflow_detached_head", reqsDet)
+			t.Fatalf("detached HEAD gh pr create = %+v, want workflow_detached_head", reqsDet)
 		}
 	})
 
-	t.Run("R4_K2_cross_os_hasChdir_and_win_extended_prefixes", func(t *testing.T) {
+	t.Run("R4_K2_cross_os_hasChdir", func(t *testing.T) {
 		lightTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "light"`, 1)
 		repo, home, env := initTestGitRepo(t, lightTOML)
 		posixOpts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env, Platform: "linux"}
@@ -16006,17 +15877,8 @@ func TestGuardGHPRCreateHeadAndCrossOSHasChdir(t *testing.T) {
 		}{
 			{"win_posix_slash_config", "cd repo && tee /.stewardkit.toml", winOpts, GuardDecisionDeny},
 			{"linux_win_drive_config", "cd repo && tee C:/sub/.stewardkit.toml", posixOpts, GuardDecisionDeny},
-			{"win_ext_drive_rel_shared", `cd repo && tee '\\?\C:.stewardkit.toml'`, winOpts, GuardDecisionDeny},
-			{"win_dev_drive_rel_config", `cd repo && tee '\\.\C:config.toml'`, winOpts, GuardDecisionDeny},
-			{"win_ext_fwd_drive_rel", `cd repo && tee '//?/C:.stewardkit.toml'`, winOpts, GuardDecisionDeny},
-			{"win_malformed_unc_config", `cd repo && tee '\\..\.stewardkit.toml'`, winOpts, GuardDecisionDeny},
-			{"win_ext_drive_abs_non_config", `cd repo && echo ok > '\\?\C:\tmp\other\config.toml'`, winOpts, GuardDecisionAllow},
-			{"win_ext_unc_abs_non_config", `cd repo && echo ok > '\\?\UNC\server\share\other\config.toml'`, winOpts, GuardDecisionAllow},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				if runtime.GOOS == "windows" && (strings.Contains(tc.cmd, `\\server\share`) || strings.Contains(tc.cmd, `\\?\UNC\server\share`)) {
-					t.Skip("synthetic UNC path triggers live SMB lookup on Windows")
-				}
 				dec, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
 					Cwd:       repo,
 					ToolName:  "Bash",

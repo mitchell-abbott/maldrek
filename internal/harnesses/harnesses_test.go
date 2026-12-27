@@ -340,7 +340,7 @@ func TestResolvePathsCrossOSAndHermesHome(t *testing.T) {
 	}
 
 	// Windows native drive-letter APPDATA & UNC path accepted; leading '/', drive-relative,
-	// root-relative, and malformed UNC/device prefixes rejected.
+	// root-relative, and incomplete UNC prefixes rejected.
 	ocWinDrive := mustResolvePaths(t, "opencode", config.ResolveOptions{
 		HomeDir:  home,
 		Env:      map[string]string{"APPDATA": `C:\Users\dev\AppData\Roaming`},
@@ -357,14 +357,8 @@ func TestResolvePathsCrossOSAndHermesHome(t *testing.T) {
 		`C:relative`,
 		`\rootrel`,
 		"/bad\x00dir",
-		`\\?\C:rel`,
-		`\\.\C:rel`,
-		`\\..\share`,
-		`//?/C:rel`,
-		`//./C:rel`,
-		`//../share`,
+		`\\server`,
 		`\\server\\share`,
-		`\\server\..`,
 	} {
 		assertResolvedGlobalPaths(t, "amp bad APPDATA", "amp", config.ResolveOptions{
 			HomeDir:  home,
@@ -406,14 +400,10 @@ func TestResolvePathsCrossOSAndHermesHome(t *testing.T) {
 
 	for _, badWinHermes := range []string{
 		"/posix/hermes",
-		`\\?\C:rel`,
-		`\\.\C:rel`,
-		`\\..\share`,
-		`//?/C:rel`,
-		`//./C:rel`,
-		`//../share`,
+		`C:relative`,
+		`\rootrel`,
+		`\\server`,
 		`\\server\\share`,
-		`\\server\..`,
 	} {
 		assertResolvedGlobalPaths(t, "hermes bad win HERMES_HOME", "hermes", config.ResolveOptions{
 			HomeDir:  home,

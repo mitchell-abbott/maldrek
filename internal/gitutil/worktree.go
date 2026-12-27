@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
@@ -69,101 +68,16 @@ func ResolveGitPointerDir(baseDir, rawTarget string) string {
 	return filepath.Clean(joined)
 }
 
-func sameCleanGitPath(a, b string) bool {
-	ca := filepath.Clean(a)
-	cb := filepath.Clean(b)
-	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
-		return strings.EqualFold(ca, cb)
-	}
-	return ca == cb
-}
-
-func resolveVerifiedGitDir(baseDir, rawTarget string) string {
-	trimmed := strings.TrimSpace(rawTarget)
-	if trimmed == "" || strings.ContainsRune(trimmed, 0) {
+func resolveExistingGitDir(baseDir, rawTarget string) string {
+	cand := ResolveGitPointerDir(baseDir, rawTarget)
+	if cand == "" {
 		return ""
 	}
-	joined := trimmed
-	if !filepath.IsAbs(joined) && !fsutil.IsAnchoredPath(joined) {
-		joined = fsutil.JoinPreservingRaw(baseDir, joined)
-	}
-	stripped := fsutil.StripTrailingDirMarkers(joined)
-	info, err := os.Lstat(stripped)
-	if err != nil || fsutil.IsInfoSymlinkOrJunction(info) || !info.IsDir() {
+	info, err := os.Stat(cand)
+	if err != nil || !info.IsDir() {
 		return ""
 	}
-	resolved, err := fsutil.ResolveDirStrictCycles(joined)
-	if err != nil || resolved == "" {
-		return ""
-	}
-	rinfo, rerr := os.Lstat(resolved)
-	if rerr != nil || fsutil.IsInfoSymlinkOrJunction(rinfo) || !rinfo.IsDir() {
-		return ""
-	}
-	return resolved
-}
-
-func verifyLinkedWorktreeCommonDir(rootDir, gitDir, commonDir string) bool {
-	if rootDir == "" || gitDir == "" || commonDir == "" {
-		return false
-	}
-	commonRoot, err := fsutil.OpenVerifiedDirRoot(commonDir)
-	if err != nil {
-		return false
-	}
-	defer commonRoot.Close()
-
-	wtParentRoot, err := fsutil.OpenVerifiedChildRoot(commonRoot, "worktrees")
-	if err != nil {
-		return false
-	}
-	defer wtParentRoot.Close()
-
-	worktreesDir := filepath.Join(commonDir, "worktrees")
-	if !fsutil.IsWithinRoot(worktreesDir, gitDir) || sameCleanGitPath(worktreesDir, gitDir) {
-		return false
-	}
-	rel, err := filepath.Rel(worktreesDir, gitDir)
-	if err != nil || rel == "" || rel == "." {
-		return false
-	}
-	segs := strings.Split(filepath.ToSlash(rel), "/")
-	curRoot := wtParentRoot
-	var opened []*os.Root
-	defer func() {
-		for i := len(opened) - 1; i >= 0; i-- {
-			_ = opened[i].Close()
-		}
-	}()
-	for _, seg := range segs {
-		if seg == "" || seg == "." || seg == ".." {
-			return false
-		}
-		next, oerr := fsutil.OpenVerifiedChildRoot(curRoot, seg)
-		if oerr != nil {
-			return false
-		}
-		opened = append(opened, next)
-		curRoot = next
-	}
-
-	backLine, ok := ReadBoundedGitPointerLine(gitDir, "gitdir")
-	if !ok || backLine == "" || strings.ContainsRune(backLine, 0) {
-		return false
-	}
-	joinedBack := backLine
-	if !filepath.IsAbs(joinedBack) && !fsutil.IsAnchoredPath(joinedBack) {
-		joinedBack = fsutil.JoinPreservingRaw(gitDir, backLine)
-	}
-	binfo, berr := os.Lstat(fsutil.StripTrailingDirMarkers(joinedBack))
-	if berr != nil || fsutil.IsInfoSymlinkOrJunction(binfo) || !binfo.Mode().IsRegular() {
-		return false
-	}
-	backResolved := ResolveGitPointerDir(gitDir, backLine)
-	if backResolved == "" {
-		return false
-	}
-	return sameCleanGitPath(backResolved, filepath.Join(rootDir, ".git"))
+	return cand
 }
 
 func resolveGitControlDirsAtRoot(rootDir string) (GitControlDirs, bool) {
@@ -190,7 +104,7 @@ func resolveGitControlDirsAtRoot(rootDir string) (GitControlDirs, bool) {
 		if !ok || len(line) < 7 || !strings.EqualFold(line[:7], "gitdir:") {
 			return GitControlDirs{}, true
 		}
-		dirs.GitDir = resolveVerifiedGitDir(rootDir, line[7:])
+		dirs.GitDir = resolveExistingGitDir(rootDir, line[7:])
 	default:
 		// Refuse non-regular/non-dir .git entries (FIFOs, sockets, devices).
 		return GitControlDirs{}, true
@@ -198,10 +112,7 @@ func resolveGitControlDirsAtRoot(rootDir string) (GitControlDirs, bool) {
 
 	if dirs.GitDir != "" {
 		if commonLine, ok := ReadBoundedGitPointerLine(dirs.GitDir, "commondir"); ok && commonLine != "" {
-			candCommon := resolveVerifiedGitDir(dirs.GitDir, commonLine)
-			if candCommon != "" && verifyLinkedWorktreeCommonDir(rootDir, dirs.GitDir, candCommon) {
-				dirs.GitCommonDir = candCommon
-			}
+			dirs.GitCommonDir = resolveExistingGitDir(dirs.GitDir, commonLine)
 		}
 	}
 	return dirs, true

@@ -3638,7 +3638,7 @@ func evaluatePreToolUse(
 	if dec := checkStewardkitInitAntiTamper(parsedShell.cmds, resolvedRoot, effectiveCwd, tildeHome, cfg, event, opts); dec != nil {
 		return dec, nil
 	}
-	if dec := checkWorkflowConfirmStopLatch(parsedShell.cmds, resolvedRoot, effectiveCwd, tildeHome, parsedShell.hasChdir, cfg, event, effectiveFormat, opts); dec != nil {
+	if dec := checkWorkflowConfirmStopLatch(parsedShell.cmds, resolvedRoot, cfg, event, effectiveFormat, opts); dec != nil {
 		return dec, nil
 	}
 	if dec := checkPreToolUseShellHardBans(parsedShell.cmds, resolvedRoot, effectiveCwd, tildeHome, cfg, event, opts, &resolvedCount, &resolvedBytes); dec != nil {
@@ -3764,13 +3764,11 @@ func evaluatePreToolUse(
 	required = append(required, checkSubagentExecutionWriteAuthority(insideRepoPaths, parsedShell.cmds, hasRepoWriteCmd, hasMutatingGit, hasMutatingGhPR, resolvedRoot, cfg, input, opts, caseInsensitive, nonGitGlobal)...)
 	wfReqs, wfAdv := checkPreToolUseWorkflowGate(insideRepoPaths, parsedShell.cmds, hasRepoWriteCmd, resolvedRoot, cfg, opts, caseInsensitive, nonGitGlobal)
 	required = append(required, wfReqs...)
-	dmReqs, dmAdv := checkDirectMergeReceipt(ctx, parsedShell.cmds, resolvedRoot, cfg, opts, caseInsensitive, nonGitGlobal)
-	required = append(required, dmReqs...)
 	prReqs, prAdv := checkEveryCommitPRReceiptWithAdvisory(ctx, parsedShell.cmds, resolvedRoot, cfg, opts, nonGitGlobal)
 	required = append(required, prReqs...)
 	dec, err := resolveRequiredAllowOnce(ctx, resolvedRoot, effectiveCwd, cfg, event, input, opts, required, "delegate to a matched specialist or grant")
 	if err == nil && dec != nil && dec.Decision == GuardDecisionAllow {
-		if adv := joinWorkflowAdvisories(wfAdv, dmAdv, prAdv); adv != "" {
+		if adv := joinWorkflowAdvisories(wfAdv, prAdv); adv != "" {
 			dec.AdditionalContext = adv
 		}
 	}
