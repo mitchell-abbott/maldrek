@@ -182,6 +182,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `BA3-9` | Keep | Incorrect docs | Fixed | Medium (skills/steward-orchestrate/SKILL.md:39, skills/steward-init/SKILL.md:54,77, README.md:161,212, internal/sweepprep/render.go:123-2081): Aligned residual light profile wording and renderers to config-driven workflow.* keys and tightened AST-09 allowlist. |
 | `SEC-R15-1` | Dropped | — | Dropped | S10 static git add/commit pathspec parser edge cases — Dropped: Owner-confirmed out-of-bar fake/red-hat scenario (Phase 1 rollback); S10 static git pathspec parsers removed in favor of native pre-commit on Git's real index. (Dec 27, 2026, 12:34 PM CST) |
 | `SEC-R15-2` | Dropped | — | Dropped | Hostile-repo git/red-hat edge cases in Item 8 rollback scope — Dropped: Owner-confirmed out-of-bar fake/red-hat scenario (Phase 1 rollback); S10 static git pathspec parsers removed in favor of native pre-commit on Git's real index. (Dec 27, 2026, 12:34 PM CST) |
+| `CR-R16-1` | Keep | Incorrect docs | Fixed | Aligned residual pre-Phase-1 rollback phrasing across docs/configuration.md, README.md, skills/steward-sweep/SKILL.md, and git-workflow specialist SKILL.md. |
 
 ## Completed Branches
 
