@@ -11198,13 +11198,14 @@ func TestSweepPrepUntouchedPackagesFreezeAndDecoupledHygiene(t *testing.T) {
 func TestPreCommitSkipsPriorFindingsWhenBothModesOff(t *testing.T) {
 	t.Parallel()
 	home, repo := initProjectRepo(t, t.TempDir(), nil)
-	// Place a malformed symlink at docs/findings.md so any attempt to read the ledger fails closed.
+	// Place a directory at docs/findings.md so any attempt to read the single-file ledger fails closed
+	// deterministically on both POSIX and Windows without requiring symlink privileges.
 	docsDir := filepath.Join(repo, "docs")
 	if err := os.MkdirAll(docsDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	_ = os.Remove(filepath.Join(docsDir, "findings.md"))
-	if err := os.Symlink(filepath.Join(t.TempDir(), "nonexistent.md"), filepath.Join(docsDir, "findings.md")); err != nil {
+	if err := os.Mkdir(filepath.Join(docsDir, "findings.md"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
