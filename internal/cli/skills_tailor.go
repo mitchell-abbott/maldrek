@@ -32,6 +32,7 @@ func (a *App) newSkillsBlueprintsCommand() *cobra.Command {
 		cacheDirFlag string
 		kindFlag     string
 		presetsFlag  bool
+		harnessFlags []string
 		common       homeJSONFlags
 	)
 
@@ -85,11 +86,17 @@ func (a *App) newSkillsBlueprintsCommand() *cobra.Command {
 				return a.emitError("skills blueprints", err, common.asJSON)
 			}
 
+			selectedHarnesses, err := resolveOptionalHarnessesWithEnv(cmd.Flags(), harnessFlags)
+			if err != nil {
+				return a.emitError("skills blueprints", err, common.asJSON)
+			}
+
 			res, err := skills.ListBlueprints(cmd.Context(), skills.ListBlueprintsOptions{
 				RepoRoot:         repo,
 				Kind:             kindFlag,
 				CacheDirOverride: strings.TrimSpace(cacheDirFlag),
 				HomeDir:          homeDir,
+				Harnesses:        selectedHarnesses,
 			})
 			if err != nil {
 				return a.emitError("skills blueprints", err, common.asJSON)
@@ -134,6 +141,7 @@ func (a *App) newSkillsBlueprintsCommand() *cobra.Command {
 	cmd.Flags().StringVar(&cacheDirFlag, "cache-dir", "", "Override external tailored specialist cache base directory.")
 	cmd.Flags().StringVar(&kindFlag, "kind", "", "Filter blueprints by kind (role, stack, sdlc; cannot combine with --presets).")
 	cmd.Flags().BoolVar(&presetsFlag, "presets", false, "List all 7 named /swarm SDLC playbook presets instead of individual blueprints.")
+	cmd.Flags().StringArrayVar(&harnessFlags, "harness", nil, fmt.Sprintf("Filter installed skills and model floors to specific harness ID(s) (%s; repeatable or comma-separated; falls back to STEWARDKIT_HARNESS).", strings.Join(config.ValidHarnesses, ", ")))
 	common.bind(cmd.Flags(), "Output blueprints or presets as JSON.")
 	return cmd
 }

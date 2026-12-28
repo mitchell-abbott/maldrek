@@ -32,6 +32,16 @@ func flipASCIICase(s string) string {
 	return string(b)
 }
 
+func requireGuardSymlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("os.Symlink unavailable on Windows without privileges: %v", err)
+		}
+		t.Fatalf("os.Symlink(%q, %q): %v", target, link, err)
+	}
+}
+
 func TestHooksGuardHardeningRegressions(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -65,7 +75,7 @@ func TestHooksGuardHardeningRegressions(t *testing.T) {
 
 	t.Run("ShellAndGitParserBypasses", func(t *testing.T) {
 		t.Parallel()
-		repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+		repo, home, env := initTestGitRepo(t, minimalProjectTOML+"\n[stewardkit.workflow]\nsweep_gate = \"off\"\n")
 		// Configure explicit blocked_staged_globs including directory-scoped secrets/*.env.
 		cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
 		if err != nil {
@@ -1672,7 +1682,7 @@ func TestHooksGuardHardeningRegressions(t *testing.T) {
 
 	t.Run("Wave5AMutatingStewardkitWorkflowCommands", func(t *testing.T) {
 		t.Parallel()
-		repo, home, env := initTestGitRepo(t, "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\n")
+		repo, home, env := initTestGitRepo(t, "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\n[stewardkit.workflow]\nstate_machine = \"off\"\n")
 		opts := GuardOptions{
 			Event:   GuardEventPreToolUse,
 			HomeDir: home,
@@ -1704,8 +1714,13 @@ func TestHooksGuardHardeningRegressions(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Lead cmd %q returned unexpected error: %v", cmd, err)
 			}
-			if dec.Decision != GuardDecisionDeny || dec.Rule != "hard_ban_1_lead_edit" {
-				t.Errorf("Lead cmd %q = (%s, %s), want (deny, hard_ban_1_lead_edit)", cmd, dec.Decision, dec.Rule)
+			wantRule := "hard_ban_1_lead_edit"
+			if strings.Contains(strings.ToLower(cmd), " init") {
+				// OD-2 unconditionally blocks `stewardkit init` when .stewardkit.toml already exists.
+				wantRule = "git_hook_bypass"
+			}
+			if dec.Decision != GuardDecisionDeny || dec.Rule != wantRule {
+				t.Errorf("Lead cmd %q = (%s, %s), want (deny, %s)", cmd, dec.Decision, dec.Rule, wantRule)
 			}
 		}
 
@@ -2639,7 +2654,7 @@ protected_files = ["docs/intent.md", ".github/workflows/stewardkit-ci.yml"]
 				AgentType: tc.agentType,
 				ToolInput: map[string]any{"command": tc.cmd},
 			}), cleanOpts)
-			if err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != tc.wantRule {
+			if err != nil || dec.Decision != GuardDecisionDeny || (dec.Rule != tc.wantRule && !(strings.Contains(tc.cmd, "stewardkit init") && dec.Rule == "git_hook_bypass")) {
 				t.Errorf("SEC-3/5 %s = (%+v, %v), want deny/%s", tc.name, dec, err, tc.wantRule)
 			}
 		}
@@ -2781,7 +2796,7 @@ protected_files = ["docs/intent.md", ".github/workflows/stewardkit-ci.yml"]
 		if _, err := config.WriteConfig(repo, cfg, false); err != nil {
 			t.Fatal(err)
 		}
-		opts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env}
+		opts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env, Platform: "linux"}
 
 		// Repo with active allow-once --action all to prove hard bans & fail-closed patch limits/escapes cannot be bypassed.
 		allowRepo := t.TempDir()
@@ -2815,10 +2830,10 @@ protected_files = ["docs/intent.md", ".github/workflows/stewardkit-ci.yml"]
 		}{
 			{"spoof --task --help", "backend", "stewardkit skills tailor-brief --domain backend --task --help --out .git/hooks/pre-push", "git_hook_bypass"},
 			{"spoof --task --dry-run", "backend", "stewardkit skills tailor-brief --domain backend --task --dry-run --out docs/intent.md", "protected_files"},
-			{"spoof --recommended-specialist-catalog --dry-run", "", "stewardkit init --recommended-specialist-catalog --dry-run", "hard_ban_1_lead_edit"},
-			{"spoof --copilot-apply-to --detect", "", "stewardkit init --copilot-apply-to --detect", "hard_ban_1_lead_edit"},
-			{"multi-value init --harnesses claude cursor <repo>", "", "stewardkit init --harnesses claude cursor " + quotedRepo, "hard_ban_1_lead_edit"},
-			{"multi-value init --harnesses claude cursor -- <repo>", "", "stewardkit init --harnesses claude cursor -- " + quotedRepo, "hard_ban_1_lead_edit"},
+			{"spoof --recommended-specialist-catalog --dry-run", "", "stewardkit init --recommended-specialist-catalog --dry-run", "git_hook_bypass"},
+			{"spoof --copilot-apply-to --detect", "", "stewardkit init --copilot-apply-to --detect", "git_hook_bypass"},
+			{"multi-value init --harnesses claude cursor <repo>", "", "stewardkit init --harnesses claude cursor " + quotedRepo, "git_hook_bypass"},
+			{"multi-value init --harnesses claude cursor -- <repo>", "", "stewardkit init --harnesses claude cursor -- " + quotedRepo, "git_hook_bypass"},
 			{"unsupported --dry-run hooks install", "", "stewardkit hooks install --dry-run", "hard_ban_1_lead_edit"},
 			{"unsupported --dry-run hooks harness install", "", "stewardkit hooks harness install --dry-run", "hard_ban_1_lead_edit"},
 			{"unsupported --dry-run sweep-prep --out", "backend", "stewardkit sweep-prep --dry-run --out docs/intent.md", "protected_files"},
@@ -3060,6 +3075,7 @@ protected_files = ["docs/intent.md", ".github/workflows/stewardkit-ci.yml"]
 			Branch:            "feat/r1-check",
 			HomeDir:           home,
 			Env:               env,
+			Platform:          "linux",
 			Config:            cfg,
 		}); err != nil {
 			t.Fatalf("AcquireFreeze: %v", err)
@@ -3149,6 +3165,7 @@ protected_files = ["docs/intent.md", ".github/workflows/stewardkit-ci.yml"]
 		}
 		writeTestFile(t, filepath.Join(wtDir, ".git"), "gitdir: "+filepath.ToSlash(wtGitDir)+"\n", 0o644)
 		writeTestFile(t, filepath.Join(wtGitDir, "commondir"), "../..\n", 0o644)
+		writeTestFile(t, filepath.Join(wtGitDir, "gitdir"), filepath.Join(wtDir, ".git")+"\n", 0o644)
 		if _, err := config.WriteConfig(wtDir, cfg, false); err != nil {
 			t.Fatal(err)
 		}
@@ -3197,7 +3214,7 @@ protected_files = ["docs/intent.md", ".github/workflows/stewardkit-ci.yml"]
 			"XDG_CONFIG_HOME": filepath.Join(home, ".config"),
 			"XDG_STATE_HOME":  filepath.Join(home, ".local", "state"),
 		}
-		opts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env}
+		opts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env, Platform: "linux"}
 		qRepo := shellQuotePath(repo)
 		qRepoGit := shellQuotePath(filepath.Join(repo, ".git"))
 
@@ -3239,7 +3256,7 @@ protected_files = ["docs/intent.md", ".github/workflows/stewardkit-ci.yml"]
 		}
 
 		// SEC-2: when user opts into AllowAgentAllowOnce=true, hooks allow-once --home <repo>/.git still denies via git_hook_bypass.
-		if allowCfg, lerr := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env}); lerr == nil {
+		if allowCfg, lerr := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env, Platform: "linux"}); lerr == nil {
 			allowCfg.Hygiene.AllowAgentAllowOnce = true
 			aoOpts := opts
 			aoOpts.Config = allowCfg
@@ -3419,7 +3436,7 @@ protected_files = ["docs/intent.md", ".github/workflows/stewardkit-ci.yml"]
 
 	t.Run("Pre130CRound1ScopedEnvCwdFingerprintAndPathBudget", func(t *testing.T) {
 		t.Parallel()
-		repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+		repo, home, env := initTestGitRepo(t, minimalProjectTOML+"\n[stewardkit.workflow]\nsweep_gate = \"off\"\n")
 		subA := filepath.Join(repo, "subA")
 		subB := filepath.Join(repo, "subB")
 		if err := os.MkdirAll(subA, 0o755); err != nil {
@@ -4003,6 +4020,9 @@ func TestGuardSubagentSpawnBindingAndCitation(t *testing.T) {
 				"harnesses = [\"claude\"]\nrequire_specialist_skills = false",
 				1,
 			) + "\n[stewardkit.specialists]\narchitect_handoff = \"off\"\n"
+			if strings.Contains(optOutTOML, `profile = "standard"`) {
+				optOutTOML += "subagent_authority_enforcement = \"enforce\"\n"
+			}
 			oRepo, oHome, oEnv := initTestGitRepo(t, optOutTOML)
 			oOpts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: oHome, Env: oEnv}
 			writeTestFile(t, filepath.Join(oRepo, ".stewardkit", "specialists", "backend", "SKILL.md"), makeValidGuardSpecialistSkill("backend", "", "", ""), 0o644)
@@ -4927,7 +4947,7 @@ func TestGuardSubagentSpawnBindingAndCitation(t *testing.T) {
 		h := filepath.Join(base, "home")
 		e := testEnv(h)
 		cacheTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
-			"\n[stewardkit.specialists]\nstorage = \"cache\"\ntailor_missing = \"auto\"\narchitect_handoff = \"off\"\n"
+			"\n[stewardkit.specialists]\nstorage = \"cache\"\ntailor_missing = \"auto\"\narchitect_handoff = \"off\"\n[stewardkit.workflow]\nstate_machine = \"off\"\n"
 		writeTestFile(t, filepath.Join(r, ".stewardkit.toml"), cacheTOML, 0o644)
 		runTestGit(t, r, "init", "-b", "main")
 		runTestGit(t, r, "config", "user.name", "Test")
@@ -5075,7 +5095,7 @@ func TestGuardSubagentSpawnBindingAndCitation(t *testing.T) {
 
 		// 4c. Positive: uncreated self-repair target under storage="repo".
 		repoSelf := filepath.Join(base, "repo-self")
-		writeTestFile(t, filepath.Join(repoSelf, ".stewardkit.toml"), strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)+"\n[stewardkit.specialists]\nstorage = \"repo\"\ntailor_missing = \"auto\"\narchitect_handoff = \"off\"\n", 0o644)
+		writeTestFile(t, filepath.Join(repoSelf, ".stewardkit.toml"), strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)+"\n[stewardkit.specialists]\nstorage = \"repo\"\ntailor_missing = \"auto\"\narchitect_handoff = \"off\"\n[stewardkit.workflow]\nstate_machine = \"off\"\n", 0o644)
 		runTestGit(t, repoSelf, "init", "-b", "main")
 		runTestGit(t, repoSelf, "config", "user.name", "Test")
 		runTestGit(t, repoSelf, "config", "user.email", "test@example.com")
@@ -5097,7 +5117,7 @@ func TestGuardSubagentSpawnBindingAndCitation(t *testing.T) {
 		h := filepath.Join(base, "home")
 		e := testEnv(h)
 		cacheTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
-			"\n[stewardkit.specialists]\nstorage = \"cache\"\ntailor_missing = \"auto\"\narchitect_handoff = \"off\"\n"
+			"\n[stewardkit.specialists]\nstorage = \"cache\"\ntailor_missing = \"auto\"\narchitect_handoff = \"off\"\n[stewardkit.workflow]\nstate_machine = \"off\"\n"
 		writeTestFile(t, filepath.Join(r, ".stewardkit.toml"), cacheTOML, 0o644)
 		runTestGit(t, r, "init", "-b", "main")
 		runTestGit(t, r, "config", "user.name", "Test")
@@ -5236,7 +5256,7 @@ func TestGuardSubagentSpawnBindingAndCitation(t *testing.T) {
 		spacedRepo := filepath.Join(base, "My Workspace", "repo")
 		spacedHome := filepath.Join(base, "spaced-home")
 		spacedEnv := testEnv(spacedHome)
-		writeTestFile(t, filepath.Join(spacedRepo, ".stewardkit.toml"), strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)+"\n[stewardkit.specialists]\nstorage = \"repo\"\ntailor_missing = \"auto\"\narchitect_handoff = \"off\"\n", 0o644)
+		writeTestFile(t, filepath.Join(spacedRepo, ".stewardkit.toml"), strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)+"\n[stewardkit.specialists]\nstorage = \"repo\"\ntailor_missing = \"auto\"\narchitect_handoff = \"off\"\n[stewardkit.workflow]\nstate_machine = \"off\"\n", 0o644)
 		runTestGit(t, spacedRepo, "init", "-b", "main")
 		runTestGit(t, spacedRepo, "config", "user.name", "Test")
 		runTestGit(t, spacedRepo, "config", "user.email", "test@example.com")
@@ -5319,7 +5339,7 @@ func TestGuardSubagentSpawnBindingAndCitation(t *testing.T) {
 		for _, profile := range []string{"standard", "strict"} {
 			t.Run("project_"+profile, func(t *testing.T) {
 				projTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "`+profile+`"`+"\nrequire_specialist_skills = false", 1) +
-					"\n[stewardkit.specialists]\nstorage = \"repo\"\ntailor_missing = \"auto\"\narchitect_handoff = \"off\"\n"
+					"\n[stewardkit.specialists]\nstorage = \"repo\"\ntailor_missing = \"auto\"\narchitect_handoff = \"off\"\nsubagent_authority_enforcement = \"enforce\"\n[stewardkit.workflow]\nstate_machine = \"off\"\n"
 				r, h, e := initTestGitRepo(t, projTOML)
 				writeTestFile(t, filepath.Join(r, ".stewardkit", "specialists", "backend", "SKILL.md"),
 					makeValidGuardSpecialistSkill("backend", "stewardkit-tailored-backend", "standard", "medium"), 0o644)
@@ -5505,6 +5525,8 @@ require_specialist_skills = false
 
 [stewardkit.specialists]
 architect_handoff = "off"
+[stewardkit.workflow]
+state_machine = "off"
 `, 0o644)
 					backendSkill := filepath.Join(h, ".claude", "skills", "custom-backend", "SKILL.md")
 					gitSkill := filepath.Join(h, ".claude", "skills", "custom-git-workflow", "SKILL.md")
@@ -5651,7 +5673,8 @@ func TestGuardAntigravityProtojsonAndStopHook(t *testing.T) {
 		return b
 	}
 
-	strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)
+	strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
+		"\n[stewardkit.workflow]\nstate_machine = \"off\"\n"
 	repo, home, env := initTestGitRepo(t, strictTOML)
 	writeTestFile(t, filepath.Join(repo, ".stewardkit", "specialists", "backend", "SKILL.md"), makeValidGuardSpecialistSkill("backend", "", "", ""), 0o644)
 
@@ -7756,7 +7779,7 @@ func TestGuardSubagentDomainMismatch(t *testing.T) {
 		return b
 	}
 
-	repoSpecTOML := strings.Replace(minimalProjectTOML, `harnesses = ["claude"]`, "harnesses = [\"claude\"]\nrequire_specialist_skills = true", 1) + "\n[stewardkit.specialists]\nstorage = \"repo\"\ntailor_missing = \"auto\"\n"
+	repoSpecTOML := strings.Replace(minimalProjectTOML, `harnesses = ["claude"]`, "harnesses = [\"claude\"]\nrequire_specialist_skills = true", 1) + "\n[stewardkit.specialists]\nstorage = \"repo\"\ntailor_missing = \"auto\"\nsubagent_authority_enforcement = \"enforce\"\n"
 	repo, home, env := initTestGitRepo(t, repoSpecTOML)
 	writeTestFile(t, filepath.Join(repo, ".stewardkit", "specialists", "git-workflow", "SKILL.md"), makeValidGuardSpecialistSkill("git-workflow", "", "lightweight", "low"), 0o644)
 	writeTestFile(t, filepath.Join(repo, ".stewardkit", "specialists", "documentation", "SKILL.md"), makeValidGuardSpecialistSkill("documentation", "", "lightweight", "medium"), 0o644)
@@ -7766,6 +7789,55 @@ func TestGuardSubagentDomainMismatch(t *testing.T) {
 
 	preOpts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env}
 	gitHeader := "Read .stewardkit/specialists/git-workflow/SKILL.md first and cite Loaded skill: stewardkit-tailored-git-workflow (.stewardkit/specialists/git-workflow/SKILL.md) [tailored].\n"
+
+	t.Run("GitWorkflowMutatingStewardkitTriStateAuthorityEnforcement", func(t *testing.T) {
+		prompt := gitHeader + "Run stewardkit sync."
+		payload := mustJSON(t, GuardInput{
+			ToolName:  "Agent",
+			ToolInput: map[string]any{"prompt": prompt},
+		})
+		for _, mode := range []string{"enforce", "advisory", "off"} {
+			t.Run(mode, func(t *testing.T) {
+				cfg, cerr := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+				if cerr != nil {
+					t.Fatalf("config.Load: %v", cerr)
+				}
+				cfg.Specialists.SubagentAuthorityEnforcement = mode
+				opts := preOpts
+				opts.Config = cfg
+				dec, err := EvaluateGuard(ctx, repo, payload, opts)
+				if err != nil {
+					t.Fatalf("EvaluateGuard(%s): %v", mode, err)
+				}
+				switch mode {
+				case "enforce":
+					if dec.Decision != GuardDecisionDeny || dec.Rule != "subagent_domain_mismatch" {
+						t.Fatalf("enforce = (%s, rule=%q, reason=%q), want deny/subagent_domain_mismatch", dec.Decision, dec.Rule, dec.Reason)
+					}
+				case "advisory":
+					if dec.Decision != GuardDecisionAllow {
+						t.Fatalf("advisory = (%s, rule=%q, reason=%q), want allow", dec.Decision, dec.Rule, dec.Reason)
+					}
+					if !strings.Contains(dec.AdditionalContext, "Subagent authority advisory (subagent_domain_mismatch):") || !strings.Contains(dec.AdditionalContext, "stewardkit sync") {
+						t.Errorf("advisory AdditionalContext missing expected advisory, got %q", dec.AdditionalContext)
+					}
+					if dec.HookSpecificOutput == nil || !strings.Contains(dec.HookSpecificOutput.AdditionalContext, "Subagent authority advisory (subagent_domain_mismatch):") || !strings.Contains(dec.HookSpecificOutput.AdditionalContext, "stewardkit sync") {
+						t.Errorf("advisory HookSpecificOutput.AdditionalContext missing expected advisory, got %+v", dec.HookSpecificOutput)
+					}
+				case "off":
+					if dec.Decision != GuardDecisionAllow {
+						t.Fatalf("off = (%s, rule=%q, reason=%q), want allow", dec.Decision, dec.Rule, dec.Reason)
+					}
+					if strings.Contains(dec.AdditionalContext, "subagent_domain_mismatch") {
+						t.Errorf("off unexpectedly included subagent_domain_mismatch in AdditionalContext: %q", dec.AdditionalContext)
+					}
+					if dec.HookSpecificOutput != nil && strings.Contains(dec.HookSpecificOutput.AdditionalContext, "subagent_domain_mismatch") {
+						t.Errorf("off unexpectedly included subagent_domain_mismatch in HookSpecificOutput.AdditionalContext: %q", dec.HookSpecificOutput.AdditionalContext)
+					}
+				}
+			})
+		}
+	})
 
 	t.Run("GitWorkflowMutatingStewardkitCommandsDenied", func(t *testing.T) {
 		cases := []struct {
@@ -8760,14 +8832,14 @@ code-review = "custom-review-lite"
 		t.Fatalf("shared opus on security-audit = (%+v, %v), want allow", decShared, err)
 	}
 
-	// 3. Explicit personal domains.<bound_domain> override MUST STILL enforce the domain's minimum floor:
-	//    `custom-review-lite` resolves to lightweight < code-review floor standard -> DENY model_below_floor.
+	// 3. Item 8 User-Defined Model/Effort Override Sovereignty:
+	//    explicit personal domains.<bound_domain> override (`custom-review-lite`) IS user-authorized.
 	decOverride, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
 		ToolName:  "Agent",
 		ToolInput: map[string]any{"prompt": crPrompt, "model": "custom-review-lite"},
 	}), preOpts)
-	if err != nil || decOverride.Decision != GuardDecisionDeny || decOverride.Rule != "model_below_floor" {
-		t.Fatalf("below-floor domain override on code-review = (%+v, %v), want deny/model_below_floor", decOverride, err)
+	if err != nil || decOverride.Decision != GuardDecisionAllow {
+		t.Fatalf("user-authorized domain override on code-review = (%+v, %v), want allow", decOverride, err)
 	}
 
 	// 4. Under strict + configured tier_map: omitted and "inherit" -> DENY model_inherit_blocked;
@@ -8816,7 +8888,7 @@ code-review = "custom-review-lite"
 
 	// 5. Specialist Author bootstrap (before specialist-author/SKILL.md exists on disk) enforces floor (standard/high).
 	//    Spawning with lightweight `haiku` is denied with model_below_floor; spawning with `sonnet` is allowed!
-	repoStorageTOML := strictTOML + "\n[stewardkit.specialists]\ntailor_missing = \"auto\"\nstorage = \"repo\"\n"
+	repoStorageTOML := strictTOML + "\n[stewardkit.specialists]\ntailor_missing = \"auto\"\nstorage = \"repo\"\n[stewardkit.workflow]\nstate_machine = \"off\"\n"
 	writeTestFile(t, filepath.Join(repo, ".stewardkit.toml"), repoStorageTOML, 0o644)
 	validAuthorPrompt := "Act as Specialist Author: run stewardkit skills tailor-brief --domain backend --storage repo and validate .stewardkit/specialists/backend/SKILL.md with stewardkit skills validate."
 	decAuthorDeny, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
@@ -8905,8 +8977,9 @@ code-review = "Gemini Helium (High)"
 		triagePrompt := "Read .stewardkit/specialists/triage/SKILL.md and cite Loaded skill: stewardkit-tailored-triage (.stewardkit/specialists/triage/SKILL.md) [tailored]."
 		docPrompt := "Read .stewardkit/specialists/documentation/SKILL.md and cite Loaded skill: stewardkit-tailored-documentation (.stewardkit/specialists/documentation/SKILL.md) [tailored]."
 
-		// B2: minEffort enforcement (even with .domains.triage override!) blocks Gemini Neon (Medium) on triage (minEffort=high).
-		decEffDeny, err := EvaluateGuard(ctx, eRepo, mustJSON(t, GuardInput{
+		// B2: Under Item 8 User-Defined Model Override Sovereignty, explicit .domains.triage override
+		// authorizes Gemini Neon (Medium) even below blueprint minEffort=high.
+		decEffOKOverride, err := EvaluateGuard(ctx, eRepo, mustJSON(t, GuardInput{
 			Cwd:      eRepo,
 			ToolName: "invoke_subagent",
 			ToolInput: map[string]any{
@@ -8914,8 +8987,8 @@ code-review = "Gemini Helium (High)"
 				"model":  "Gemini Neon (Medium)",
 			},
 		}), eOpts)
-		if err != nil || decEffDeny.Decision != GuardDecisionDeny || decEffDeny.Rule != "model_below_floor" || !strings.Contains(decEffDeny.Reason, "minimum effort floor") {
-			t.Fatalf("triage with Gemini Neon (Medium) = (%+v, %v), want deny/model_below_floor citing minimum effort floor", decEffDeny, err)
+		if err != nil || decEffOKOverride.Decision != GuardDecisionAllow {
+			t.Fatalf("user-authorized .domains.triage Gemini Neon (Medium) = (%+v, %v), want allow", decEffOKOverride, err)
 		}
 
 		// B2 + C4: triage with Gemini Neon (High) satisfies minTier + minEffort -> ALLOW with Verified spawn binding (source=tier_map).
@@ -8930,7 +9003,7 @@ code-review = "Gemini Helium (High)"
 		if err != nil || decEffOK.Decision != GuardDecisionAllow {
 			t.Fatalf("triage with Gemini Neon (High) = (%+v, %v), want allow", decEffOK, err)
 		}
-		wantTel := "Verified spawn binding: domain=triage | baseline=standard/high (floor=standard/high) | model=Gemini Neon (High) (tier=frontier, effort=high, source=tier_map)"
+		wantTel := "Verified spawn binding: domain=triage | baseline=standard/high (floor=standard/medium) | model=Gemini Neon (High) (tier=frontier, effort=high, source=tier_map)"
 		if !strings.Contains(decEffOK.AdditionalContext, wantTel) {
 			t.Errorf("triage AdditionalContext = %q, want %q", decEffOK.AdditionalContext, wantTel)
 		}
@@ -8973,8 +9046,9 @@ code-review = "Gemini Helium (High)"
 			t.Errorf("documentation AdditionalContext = %q, want %q", decDoc.AdditionalContext, wantDocTel)
 		}
 
-		// Light profile: below-effort-floor model is ADVISORY only (never blocks).
-		lightTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "light"`, 1)
+		// Light profile with model_floor_enforcement="advisory": below-effort-floor model is ADVISORY only (never blocks).
+		lightTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "light"`, 1) +
+			"\n[stewardkit.specialists]\nmodel_floor_enforcement = \"advisory\"\n"
 		lRepo, lHome, lEnv := initTestGitRepo(t, lightTOML)
 		writeTestFile(t, filepath.Join(lRepo, ".stewardkit", "specialists", "triage", "SKILL.md"),
 			makeValidGuardSpecialistSkill("triage", "", "standard", "high"), 0o644)
@@ -9020,9 +9094,7 @@ code-review = "Gemini Helium (High)"
 			t.Fatalf("MkdirAll: %v", err)
 		}
 		symMonitorPath := filepath.Join(symMonitorDir, "SKILL.md")
-		if err := os.Symlink(monitorSkillPath, symMonitorPath); err != nil {
-			t.Fatalf("Symlink: %v", err)
-		}
+		requireGuardSymlink(t, monitorSkillPath, symMonitorPath)
 		symPrompt := fmt.Sprintf("Read %s and cite Loaded skill: swarm_monitor (%s).", symMonitorPath, symMonitorPath)
 		decSymMon, err := EvaluateGuard(ctx, eRepo, mustJSON(t, GuardInput{
 			Cwd:      eRepo,
@@ -9040,7 +9112,8 @@ code-review = "Gemini Helium (High)"
 	})
 
 	t.Run("R3_VER_1_light_profile_advisory_distinguishes_below_floor_from_meets_floor", func(t *testing.T) {
-		lightTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "light"`, 1)
+		lightTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "light"`, 1) +
+			"\n[stewardkit.specialists]\nmodel_floor_enforcement = \"advisory\"\n"
 
 		// Branches 1 & 2: light profile WITHOUT configured tier_map (literal tier + unconfigured tier_map effort).
 		noTMRepo, noTMHome, noTMEnv := initTestGitRepo(t, lightTOML)
@@ -9130,21 +9203,21 @@ code-review = ["Domain-Only (Low)", "Domain-Only (Medium)"]
 				name:         "branch3_domains_only_effort_below_floor",
 				prompt:       crPrompt,
 				model:        "Domain-Only (Low)",
-				wantSubstr:   "is below minimum floor (standard/medium) and recommended flagship/high",
-				forbidSubstr: "meets minimum floor",
+				wantSubstr:   "meets minimum floor (standard/low) but is below recommended flagship/high",
+				forbidSubstr: "below minimum floor",
 			},
 			{
 				name:         "branch3_domains_only_effort_meets_floor_below_rec",
 				prompt:       crPrompt,
 				model:        "Domain-Only (Medium)",
-				wantSubstr:   "meets minimum floor (standard/medium) but is below recommended flagship/high",
+				wantSubstr:   "meets minimum floor (standard/low) but is below recommended flagship/high",
 				forbidSubstr: "below minimum floor",
 			},
 			{
 				name:         "branch4_mapped_tier_below_floor",
 				prompt:       crPrompt,
 				model:        "Gemini Helium (Low)",
-				wantSubstr:   "is below minimum floor (standard/medium) and recommended flagship/high",
+				wantSubstr:   "is below minimum floor (standard/low) and recommended flagship/high",
 				forbidSubstr: "meets minimum floor",
 			},
 			{
@@ -9158,7 +9231,7 @@ code-review = ["Domain-Only (Low)", "Domain-Only (Medium)"]
 				name:         "branch4_mapped_meets_floor_below_rec",
 				prompt:       crPrompt,
 				model:        "Gemini Helium (High)",
-				wantSubstr:   "meets minimum floor (standard/medium) but is below recommended flagship/high",
+				wantSubstr:   "meets minimum floor (standard/low) but is below recommended flagship/high",
 				forbidSubstr: "below minimum floor",
 			},
 		} {
@@ -9387,13 +9460,14 @@ func TestBatch2AConfigAntiTamperAndEveryCommitPRReceipt(t *testing.T) {
 		}
 		stOpts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: stHome, Env: stEnv}
 
+		// Under OD-2, non---dry-run user-config set-tier is unconditionally blocked for agents (git_hook_bypass).
 		for _, tc := range []struct {
 			name     string
 			cmd      string
 			wantDeny bool
 		}{
-			{"set_tier_basic_allowed", "stewardkit user-config set-tier --harness claude --tier flagship --model m", false},
-			{"set_tier_remove_allowed", "stewardkit user-config set-tier --harness claude --tier flagship --remove", false},
+			{"set_tier_basic_blocked", "stewardkit user-config set-tier --harness claude --tier flagship --model m", true},
+			{"set_tier_remove_blocked", "stewardkit user-config set-tier --harness claude --tier flagship --remove", true},
 			{"set_tier_dry_run_allowed", "stewardkit user-config set-tier --harness claude --tier flagship --model m --dry-run", false},
 			{"user_config_init_blocked", "stewardkit user-config init", true},
 			{"user_config_backfill_blocked", "stewardkit user-config backfill", true},
@@ -9416,8 +9490,7 @@ func TestBatch2AConfigAntiTamperAndEveryCommitPRReceipt(t *testing.T) {
 			}
 		}
 
-		// F1 regression: set-tier --home .git, --home ., mid-freeze set-tier, and restricted subagents are blocked,
-		// while normal Lead set-tier outside freeze with external home is allowed.
+		// F1 regression updated for OD-2: all non---dry-run set-tier invocations are unconditionally blocked as git_hook_bypass.
 		f1TOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)
 		f1TOML = strings.Replace(f1TOML, "[stewardkit.bar]\n", "[stewardkit.bar]\nblocked_new_globs = [\".config/**\", \"AppData/**\"]\n", 1)
 		f1Repo, f1Home, f1Env := initTestGitRepo(t, f1TOML)
@@ -9425,64 +9498,32 @@ func TestBatch2AConfigAntiTamperAndEveryCommitPRReceipt(t *testing.T) {
 			makeValidGuardSpecialistSkill("git-workflow", "stewardkit-tailored-git-workflow", "standard", "medium"), 0o644)
 		f1Opts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: f1Home, Env: f1Env}
 
-		// Normal Lead set-tier outside freeze with external home SUCCEEDS.
-		if dec, err := EvaluateGuard(ctx, f1Repo, mustJSON(t, GuardInput{
-			Cwd:       f1Repo,
-			ToolName:  "Bash",
-			ToolInput: map[string]any{"command": "stewardkit user-config set-tier --harness claude --tier flagship --model m"},
-		}), f1Opts); err != nil || dec.Decision != GuardDecisionAllow {
-			t.Errorf("normal Lead set-tier outside freeze = (%+v, %v), want allow", dec, err)
-		}
-
-		// --home .git -> deny/git_hook_bypass.
-		if dec, err := EvaluateGuard(ctx, f1Repo, mustJSON(t, GuardInput{
-			Cwd:       f1Repo,
-			ToolName:  "Bash",
-			ToolInput: map[string]any{"command": "stewardkit user-config set-tier --home .git --harness claude --tier flagship --model m"},
-		}), f1Opts); err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != "git_hook_bypass" {
-			t.Errorf("set-tier --home .git = (%+v, %v), want deny/git_hook_bypass", dec, err)
-		}
-
-		// --home . as Lead -> deny (blocked_new_globs / hard_ban_1_lead_edit).
-		if dec, err := EvaluateGuard(ctx, f1Repo, mustJSON(t, GuardInput{
-			Cwd:       f1Repo,
-			ToolName:  "Bash",
-			ToolInput: map[string]any{"command": "stewardkit user-config set-tier --home . --harness claude --tier flagship --model m"},
-		}), f1Opts); err != nil || dec.Decision != GuardDecisionDeny || (dec.Rule != "blocked_new_globs" && dec.Rule != "hard_ban_1_lead_edit") {
-			t.Errorf("set-tier --home . as Lead = (%+v, %v), want deny/(blocked_new_globs|hard_ban_1_lead_edit)", dec, err)
-		}
-
-		// --home . as backend subagent -> deny/blocked_new_globs.
-		if dec, err := EvaluateGuard(ctx, f1Repo, mustJSON(t, GuardInput{
-			Cwd:       f1Repo,
-			ToolName:  "Bash",
-			AgentType: "backend",
-			ToolInput: map[string]any{"command": "stewardkit user-config set-tier --home . --harness claude --tier flagship --model m"},
-		}), f1Opts); err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != "blocked_new_globs" {
-			t.Errorf("set-tier --home . as backend = (%+v, %v), want deny/blocked_new_globs", dec, err)
-		}
-
-		// Explicit Platform: "windows" check (classifyStewardkitUserConfig derives AppData/Roaming/stewardkit/config.toml on Windows).
-		winF1Opts := f1Opts
-		winF1Opts.Platform = "windows"
-		if dec, err := EvaluateGuard(ctx, f1Repo, mustJSON(t, GuardInput{
-			Cwd:       f1Repo,
-			ToolName:  "Bash",
-			AgentType: "backend",
-			ToolInput: map[string]any{"command": "stewardkit user-config set-tier --home . --harness claude --tier flagship --model m"},
-		}), winF1Opts); err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != "blocked_new_globs" {
-			t.Errorf("set-tier --home . as backend (windows) = (%+v, %v), want deny/blocked_new_globs", dec, err)
-		}
-
-		// Restricted subagents (read-only, git-workflow, docs-only, specialist-author) running set-tier without --home -> deny/subagent_write_authority.
-		for _, agentType := range []string{"explore", "code-review", "git-workflow", "documentation", "specialist-author"} {
+		for _, tc := range []struct {
+			name      string
+			agentType string
+			platform  string
+			cmd       string
+		}{
+			{"lead_set_tier_blocked", "", "", "stewardkit user-config set-tier --harness claude --tier flagship --model m"},
+			{"home_dot_git_blocked", "", "", "stewardkit user-config set-tier --home .git --harness claude --tier flagship --model m"},
+			{"home_dot_lead_blocked", "", "", "stewardkit user-config set-tier --home . --harness claude --tier flagship --model m"},
+			{"home_dot_backend_blocked", "backend", "", "stewardkit user-config set-tier --home . --harness claude --tier flagship --model m"},
+			{"home_dot_windows_blocked", "backend", "windows", "stewardkit user-config set-tier --home . --harness claude --tier flagship --model m"},
+			{"explore_set_tier_blocked", "explore", "", "stewardkit user-config set-tier --harness claude --tier flagship --model m"},
+			{"code_review_set_tier_blocked", "code-review", "", "stewardkit user-config set-tier --harness claude --tier flagship --model m"},
+			{"git_workflow_set_tier_blocked", "git-workflow", "", "stewardkit user-config set-tier --harness claude --tier flagship --model m"},
+			{"documentation_set_tier_blocked", "documentation", "", "stewardkit user-config set-tier --harness claude --tier flagship --model m"},
+			{"specialist_author_set_tier_blocked", "specialist-author", "", "stewardkit user-config set-tier --harness claude --tier flagship --model m"},
+		} {
+			o := f1Opts
+			o.Platform = tc.platform
 			if dec, err := EvaluateGuard(ctx, f1Repo, mustJSON(t, GuardInput{
 				Cwd:       f1Repo,
 				ToolName:  "Bash",
-				AgentType: agentType,
-				ToolInput: map[string]any{"command": "stewardkit user-config set-tier --harness claude --tier flagship --model m"},
-			}), f1Opts); err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != "subagent_write_authority" {
-				t.Errorf("subagent %q set-tier = (%+v, %v), want deny/subagent_write_authority", agentType, dec, err)
+				AgentType: tc.agentType,
+				ToolInput: map[string]any{"command": tc.cmd},
+			}), o); err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != "git_hook_bypass" {
+				t.Errorf("%s = (%+v, %v), want deny/git_hook_bypass", tc.name, dec, err)
 			}
 		}
 
@@ -9498,7 +9539,7 @@ func TestBatch2AConfigAntiTamperAndEveryCommitPRReceipt(t *testing.T) {
 			t.Errorf("git-workflow spawn prompt with set-tier = (%+v, %v), want deny/subagent_domain_mismatch", dec, err)
 		}
 
-		// Active freeze blocks set-tier (both with --home . and without --home).
+		// Active freeze still blocks set-tier (OD-2 anti-tamper fires before freeze check).
 		if _, err := sweepreceipt.AcquireFreeze(ctx, f1Repo, sweepreceipt.FreezeOptions{HomeDir: f1Home, Env: f1Env}); err != nil {
 			t.Fatalf("AcquireFreeze: %v", err)
 		}
@@ -9510,8 +9551,8 @@ func TestBatch2AConfigAntiTamperAndEveryCommitPRReceipt(t *testing.T) {
 				Cwd:       f1Repo,
 				ToolName:  "Bash",
 				ToolInput: map[string]any{"command": cmd},
-			}), f1Opts); err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != "active_freeze" {
-				t.Errorf("frozen %q = (%+v, %v), want deny/active_freeze", cmd, dec, err)
+			}), f1Opts); err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != "git_hook_bypass" {
+				t.Errorf("frozen %q = (%+v, %v), want deny/git_hook_bypass", cmd, dec, err)
 			}
 		}
 
@@ -9705,11 +9746,12 @@ func TestBatch2AModelInheritBlockedOptionalTierMapAndSwarmWorkers(t *testing.T) 
 	}), sOpts); err != nil || dec.Decision != GuardDecisionAllow {
 		t.Fatalf("standard without tier_map concrete model = (%+v, %v), want allow", dec, err)
 	}
+	// Under OD-3, standard defaults model_floor_enforcement="advisory": literal below-floor tier emits advisory.
 	if dec, err := EvaluateGuard(ctx, sRepo, mustJSON(t, GuardInput{
 		ToolName:  "Agent",
 		ToolInput: map[string]any{"prompt": secPrompt, "model": "lightweight"},
-	}), sOpts); err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != "model_below_floor" {
-		t.Fatalf("standard literal below-floor tier = (%+v, %v), want deny/model_below_floor", dec, err)
+	}), sOpts); err != nil || dec.Decision != GuardDecisionAllow || !strings.Contains(dec.AdditionalContext, "Model routing advisory") {
+		t.Fatalf("standard literal below-floor tier = (%+v, %v), want allow+advisory", dec, err)
 	}
 
 	// 3. standard with tier_map for antigravity only: claude stays unconfigured (allowed), antigravity blocks omitted.
@@ -9783,7 +9825,8 @@ flagship = "my-flagship"
 	// 5. Nested swarm workers evaluated independently: mixed top-level + malicious/broken/unbound nested worker denied,
 	//    while legitimate 2-domain multi-worker swarm call is allowed.
 	t.Run("swarm_mixed_top_level_and_malicious_nested_worker_denied", func(t *testing.T) {
-		swarmTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)
+		swarmTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
+			"\n[stewardkit.workflow]\nstate_machine = \"off\"\n"
 		swarmTOML = strings.Replace(swarmTOML, "[stewardkit.bar]\n", "[stewardkit.bar]\nblocked_new_globs = [\"internal/hooks/*_lexer.go\"]\n", 1)
 		swRepo, swHome, swEnv := initTestGitRepo(t, swarmTOML)
 		writeTestFile(t, filepath.Join(swRepo, ".stewardkit", "specialists", "backend", "SKILL.md"),
@@ -10184,10 +10227,13 @@ blocked_new_globs = ["**/*lexer*.go"]
 			return gRepo, GuardOptions{Event: GuardEventPreToolUse, HomeDir: gHome, Env: gEnv}, strings.Join(parts, "\n")
 		}
 
-		// (a) Global Mode standard + tier_map with security-audit + git-workflow.
+		// (a) Global Mode standard + tier_map with security-audit + git-workflow (explicit enforce).
 		stdRepo, stdOpts, stdPrompt := initGlobalRepoWithSkills(t, `[stewardkit]
 profile = "standard"
 require_specialist_skills = false
+
+[stewardkit.specialists]
+model_floor_enforcement = "enforce"
 
 [stewardkit.specialists.tier_map.claude]
 frontier = "my-frontier"
@@ -10263,6 +10309,9 @@ require_specialist_skills = false
 profile = "standard"
 require_specialist_skills = false
 
+[stewardkit.specialists]
+model_floor_enforcement = "enforce"
+
 [stewardkit.specialists.tier_map.claude]
 frontier = "my-frontier"
 flagship = "my-flagship"
@@ -10273,7 +10322,8 @@ lightweight = "my-lightweight"
 security-audit = "my-lightweight"
 `, "security-audit", "triage")
 
-		// (c) .domains.security-audit override below floor MUST NOT bypass security-audit (or sibling triage) floor.
+		// (c) .domains.security-audit override authorizes my-lightweight for security-audit,
+		//     but MUST NOT bypass sibling triage floor -> deny/model_below_floor citing "triage".
 		if dec, err := EvaluateGuard(ctx, ovRepo, mustJSON(t, GuardInput{
 			Cwd:      ovRepo,
 			ToolName: "Agent",
@@ -10281,8 +10331,8 @@ security-audit = "my-lightweight"
 				"model":  "my-lightweight",
 				"prompt": ovPrompt,
 			},
-		}), ovOpts); err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != "model_below_floor" || !strings.Contains(dec.Reason, `"security-audit"`) {
-			t.Errorf("global sibling security-audit override with triage = (%+v, %v), want deny/model_below_floor citing security-audit", dec, err)
+		}), ovOpts); err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != "model_below_floor" || !strings.Contains(dec.Reason, `"triage"`) {
+			t.Errorf("global sibling security-audit override with triage = (%+v, %v), want deny/model_below_floor citing triage", dec, err)
 		}
 	})
 }
@@ -10299,7 +10349,8 @@ func TestBatch2ASpecialistIntegritySubagentTypeAndWriteAuthority(t *testing.T) {
 		return b
 	}
 
-	strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)
+	strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
+		"\n[stewardkit.workflow]\nstate_machine = \"off\"\n"
 	repo, home, env := initTestGitRepo(t, strictTOML)
 	writeTestFile(t, filepath.Join(repo, ".stewardkit", "specialists", "backend", "SKILL.md"), makeValidGuardSpecialistSkill("backend", "", "standard", "medium"), 0o644)
 	writeTestFile(t, filepath.Join(repo, ".stewardkit", "specialists", "architect", "SKILL.md"), makeValidGuardSpecialistSkill("architect", "", "flagship", "high"), 0o644)
@@ -10554,13 +10605,18 @@ profile = "strict"
 			"stewardkit findings record --id F-1 --severity high --status open --summary test",
 			"stewardkit init",
 		} {
+			wantRule := "subagent_write_authority"
+			if strings.EqualFold(cmd, "stewardkit init") {
+				// OD-2 unconditionally blocks `stewardkit init` on existing .stewardkit.toml.
+				wantRule = "git_hook_bypass"
+			}
 			if dec, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
 				Cwd:       repo,
 				AgentType: "specialist-author",
 				ToolName:  "Bash",
 				ToolInput: map[string]any{"command": cmd},
-			}), opts); err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != "subagent_write_authority" {
-				t.Errorf("project specialist-author Bash %q = (%+v, %v), want deny/subagent_write_authority", cmd, dec, err)
+			}), opts); err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != wantRule {
+				t.Errorf("project specialist-author Bash %q = (%+v, %v), want deny/%s", cmd, dec, err, wantRule)
 			}
 		}
 
@@ -10989,13 +11045,18 @@ model_routing = "recommended"
 		}
 		for _, agent := range docsAgents {
 			for _, p := range deniedPaths {
+				wantRule := "subagent_write_authority"
+				if strings.EqualFold(filepath.Base(p), ".stewardkit.toml") {
+					// OD-2 unconditionally blocks direct writes to .stewardkit.toml.
+					wantRule = "git_hook_bypass"
+				}
 				if dec, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
 					Cwd:       repo,
 					AgentType: agent,
 					ToolName:  "Write",
 					ToolInput: map[string]any{"file_path": p},
-				}), opts); err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != "subagent_write_authority" {
-					t.Errorf("project %s Write %q = (%+v, %v), want deny/subagent_write_authority", agent, p, dec, err)
+				}), opts); err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != wantRule {
+					t.Errorf("project %s Write %q = (%+v, %v), want deny/%s", agent, p, dec, err, wantRule)
 				}
 			}
 		}
@@ -11015,13 +11076,17 @@ model_routing = "recommended"
 		}
 		for _, agent := range docsAgents {
 			for _, cmd := range deniedCmds {
+				wantRule := "subagent_write_authority"
+				if strings.EqualFold(cmd, "stewardkit init") {
+					wantRule = "git_hook_bypass"
+				}
 				if dec, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
 					Cwd:       repo,
 					AgentType: agent,
 					ToolName:  "Bash",
 					ToolInput: map[string]any{"command": cmd},
-				}), opts); err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != "subagent_write_authority" {
-					t.Errorf("project %s Bash %q = (%+v, %v), want deny/subagent_write_authority", agent, cmd, dec, err)
+				}), opts); err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != wantRule {
+					t.Errorf("project %s Bash %q = (%+v, %v), want deny/%s", agent, cmd, dec, err, wantRule)
 				}
 			}
 		}
@@ -11105,13 +11170,18 @@ profile = "strict"
 		}
 		for _, agent := range docsAgents {
 			for _, p := range globalDeniedPaths {
+				wantRule := "subagent_write_authority"
+				if strings.EqualFold(filepath.Base(p), ".stewardkit.toml") {
+					// OD-2 unconditionally blocks direct writes to .stewardkit.toml.
+					wantRule = "git_hook_bypass"
+				}
 				if dec, err := EvaluateGuard(ctx, gRepo, mustJSON(t, GuardInput{
 					Cwd:       gRepo,
 					AgentType: agent,
 					ToolName:  "Write",
 					ToolInput: map[string]any{"file_path": p},
-				}), gOpts); err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != "subagent_write_authority" {
-					t.Errorf("global %s Write %q = (%+v, %v), want deny/subagent_write_authority", agent, p, dec, err)
+				}), gOpts); err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != wantRule {
+					t.Errorf("global %s Write %q = (%+v, %v), want deny/%s", agent, p, dec, err, wantRule)
 				}
 			}
 			if dec, err := EvaluateGuard(ctx, gRepo, mustJSON(t, GuardInput{
@@ -11161,7 +11231,7 @@ state_mode = "external"
 			for _, cmd := range []string{
 				"stewardkit init",
 				"stewardkit sync",
-				fmt.Sprintf("stewardkit findings record %s --id F-1 --status open --summary test", gRepo),
+				fmt.Sprintf("stewardkit findings record %s --id F-1 --status open --summary test", shellQuotePath(gRepo)),
 				"stewardkit nits add --nits-dir docs/nits --category docs --summary polish",
 			} {
 				if dec, err := EvaluateGuard(ctx, gRepo, mustJSON(t, GuardInput{
@@ -12305,11 +12375,15 @@ state_mode = "external"
 			`.stewardkit/specialists/backend/SKILL.md:$DATA`,
 		} {
 			wd, pd := evalWriteAndPatch(t, winRepo, "documentation", target, winOpts)
-			if wd.Decision != GuardDecisionDeny || wd.Rule != "subagent_write_authority" {
-				t.Errorf("WIN-NTFS-1 windows Write %q = %+v, want deny/subagent_write_authority", target, wd)
+			wantRule := "subagent_write_authority"
+			if strings.HasPrefix(strings.ToLower(target), ".stewardkit.toml") {
+				wantRule = "git_hook_bypass"
 			}
-			if pd.Decision != GuardDecisionDeny || pd.Rule != "subagent_write_authority" {
-				t.Errorf("WIN-NTFS-1 windows apply_patch %q = %+v, want deny/subagent_write_authority", target, pd)
+			if wd.Decision != GuardDecisionDeny || wd.Rule != wantRule {
+				t.Errorf("WIN-NTFS-1 windows Write %q = %+v, want deny/%s", target, wd, wantRule)
+			}
+			if pd.Decision != GuardDecisionDeny || pd.Rule != wantRule {
+				t.Errorf("WIN-NTFS-1 windows apply_patch %q = %+v, want deny/%s", target, pd, wantRule)
 			}
 		}
 		if wd, pd := evalWriteAndPatch(t, repo, "documentation", `docs/findings.md:$DATA`, winGlobalOpts); wd.Decision != GuardDecisionDeny || wd.Rule != "subagent_write_authority" || pd.Decision != GuardDecisionDeny || pd.Rule != "subagent_write_authority" {
@@ -12507,13 +12581,18 @@ state_mode = "external"
 			{"mutating_git", "Bash", map[string]any{"command": "git commit -m audit"}},
 			{"user_config_set_tier", "Bash", map[string]any{"command": "stewardkit user-config set-tier --harness claude --tier flagship --model opus"}},
 		} {
+			wantRule := "subagent_write_authority"
+			if tc.name == "repo_write_cmd" || tc.name == "user_config_set_tier" {
+				// OD-2 unconditionally blocks init on existing .stewardkit.toml and non---dry-run set-tier.
+				wantRule = "git_hook_bypass"
+			}
 			if dec, err := EvaluateGuard(ctx, aRepo, mustJSON(t, GuardInput{
 				Cwd:       aRepo,
 				AgentType: "auditor",
 				ToolName:  tc.tool,
 				ToolInput: tc.input,
-			}), aOpts); err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != "subagent_write_authority" {
-				t.Errorf("auditor %s = (%+v, %v), want deny/subagent_write_authority", tc.name, dec, err)
+			}), aOpts); err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != wantRule {
+				t.Errorf("auditor %s = (%+v, %v), want deny/%s", tc.name, dec, err, wantRule)
 			}
 		}
 
@@ -12543,7 +12622,8 @@ func TestEvaluateGuard_CoordinatorAckLatchLifecycleC2(t *testing.T) {
 		}
 		return b
 	}
-	strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)
+	strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
+		"\n[stewardkit.specialists]\ncoordinator_ack_pause = \"always\"\n[stewardkit.workflow]\nstate_machine = \"off\"\n"
 	repo, home, env := initTestGitRepo(t, strictTOML)
 	writeTestFile(t, filepath.Join(repo, ".stewardkit", "specialists", "backend", "SKILL.md"),
 		makeValidGuardSpecialistSkill("backend", "stewardkit-tailored-backend", "flagship", "medium"), 0o644)
@@ -12806,6 +12886,8 @@ func TestEvaluateGuard_CoordinatorAckLatchLifecycleC2(t *testing.T) {
 	}
 	lightCfg := *cfg
 	lightCfg.Profile = "light"
+	lightCfg.Specialists.CoordinatorAckPause = "off"
+	lightCfg.Workflow = config.DefaultWorkflowConfigForProfile("light")
 	lightOpts := opts
 	lightOpts.Config = &lightCfg
 	if decLight, err := EvaluateGuard(ctx, repo, spawnPayload, lightOpts); err != nil || decLight.Decision != GuardDecisionAllow {
@@ -12904,7 +12986,8 @@ func TestEvaluateGuard_ObservedSpawnTelemetryEndToEndC5(t *testing.T) {
 		}
 		return b
 	}
-	strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)
+	strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
+		"\n[stewardkit.workflow]\nstate_machine = \"off\"\n"
 	repo, home, env := initTestGitRepo(t, strictTOML)
 	writeTestFile(t, filepath.Join(repo, ".stewardkit.local.toml"), `[stewardkit.specialists.tier_map.claude]
 flagship = ["opus-medium", "opus-high"]
@@ -13248,7 +13331,7 @@ security-audit = ["custom-sec-xhigh"]
 		}
 
 		// Confirm SaveBranchSpec under strict accepts the recorded inherit_exempt spawn.
-		validSpec := "# Architect Spec\n\n## Component & File Map\n- internal/x.go\n\n## Interface & Invariant Contracts\n- invariant\n\n## Statechart & Failure Modes\n- mode\n\n## Sibling-Sink Inventory\n- sink\n\n## Hard-Blocker & Trust-Boundary Check\n- pass\n\n## Work Slices & Test Matrix\n- slice\n"
+		validSpec := "# Architect Spec\n\n## Component & File Map\n- `internal/x.go`\n\n## Interface & Invariant Contracts\n- `invariant` contract\n\n## Statechart & Failure Modes\n- Stateless — N/A; invalid mode fails closed.\n\n## Sibling-Sink Inventory\n- `internal/x.go` sink\n\n## Hard-Blocker & Trust-Boundary Check\n- pass\n\n## Work Slices & Test Matrix\n- `internal/x.go` slice\n"
 		hooksActive := true
 		res, err := sweepreceipt.SaveBranchSpec(ctx, i7Repo, i7Cfg, "feat/i7-5-telemetry", validSpec, sweepreceipt.SaveSpecOptions{
 			AgentID:                  "architect-1",
@@ -13288,7 +13371,8 @@ func TestEvaluateGuard_ArchitectSpecAdvisoryAndLeadSafeSpecCLI(t *testing.T) {
 		}
 	}
 
-	strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)
+	strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
+		"\n[stewardkit.workflow]\nstate_machine = \"off\"\n"
 	repo, home, env := initTestGitRepo(t, strictTOML)
 	writeTestFile(t, filepath.Join(repo, ".stewardkit.local.toml"), `[stewardkit.specialists.tier_map.claude]
 standard = ["sonnet-medium"]
@@ -13394,7 +13478,11 @@ flagship = ["opus-medium", "opus-high"]
 			name   string
 			mutate func(*config.Config)
 		}{
-			{"light_profile", func(c *config.Config) { c.Profile = "light" }},
+			{"light_profile", func(c *config.Config) {
+				c.Profile = "light"
+				c.Specialists.ArchitectHandoff = "off"
+				c.Workflow = config.DefaultWorkflowConfigForProfile("light")
+			}},
 			{"single_agent", func(c *config.Config) { c.OrchestrationMode = "single-agent" }},
 			{"architect_handoff_off", func(c *config.Config) { c.Specialists.ArchitectHandoff = "off" }},
 			{"mode_excluded", func(c *config.Config) { c.Mode = config.ModeExcluded }},
@@ -13693,9 +13781,7 @@ flagship = ["opus-medium", "opus-high"]
 			t.Fatalf("MkdirAll(parent): %v", err)
 		}
 		symTarget := t.TempDir()
-		if err := os.Symlink(symTarget, symSpecDir); err != nil {
-			t.Fatalf("os.Symlink(specs): %v", err)
-		}
+		requireGuardSymlink(t, symTarget, symSpecDir)
 		decSym, err := EvaluateGuard(ctx, projRepo, backendSpawn(projRepo), projNoPathOpts)
 		if err != nil || decSym.Decision != GuardDecisionAllow {
 			t.Fatalf("Symlinked spec store spawn = (%+v, %v), want non-blocking allow", decSym, err)
@@ -13712,9 +13798,7 @@ flagship = ["opus-medium", "opus-high"]
 		writeTestFile(t, filepath.Join(extGitDir, "HEAD"), "ref: refs/heads/feat/external-leaked-branch\n", 0o644)
 
 		symDotGitRepo := t.TempDir()
-		if err := os.Symlink(extGitDir, filepath.Join(symDotGitRepo, ".git")); err != nil {
-			t.Fatalf("os.Symlink(.git): %v", err)
-		}
+		requireGuardSymlink(t, extGitDir, filepath.Join(symDotGitRepo, ".git"))
 		writeTestFile(t, filepath.Join(symDotGitRepo, ".stewardkit.toml"), strictTOML, 0o644)
 		writeTestFile(t, filepath.Join(symDotGitRepo, ".stewardkit", "specialists", "backend", "SKILL.md"),
 			makeValidGuardSpecialistSkill("backend", "stewardkit-tailored-backend", "standard", "medium"), 0o644)
@@ -13733,9 +13817,7 @@ flagship = ["opus-medium", "opus-high"]
 		if err := os.MkdirAll(filepath.Join(symHeadRepo, ".git"), 0o755); err != nil {
 			t.Fatalf("MkdirAll(.git): %v", err)
 		}
-		if err := os.Symlink(filepath.Join(extGitDir, "HEAD"), filepath.Join(symHeadRepo, ".git", "HEAD")); err != nil {
-			t.Fatalf("os.Symlink(.git/HEAD): %v", err)
-		}
+		requireGuardSymlink(t, filepath.Join(extGitDir, "HEAD"), filepath.Join(symHeadRepo, ".git", "HEAD"))
 		writeTestFile(t, filepath.Join(symHeadRepo, ".stewardkit.toml"), strictTOML, 0o644)
 		writeTestFile(t, filepath.Join(symHeadRepo, ".stewardkit", "specialists", "backend", "SKILL.md"),
 			makeValidGuardSpecialistSkill("backend", "stewardkit-tailored-backend", "standard", "medium"), 0o644)
@@ -13793,9 +13875,7 @@ flagship = ["opus-medium", "opus-high"]
 		}
 		decoyMD := filepath.Join(t.TempDir(), "decoy.md")
 		writeTestFile(t, decoyMD, "# decoy\n", 0o600)
-		if err := os.Symlink(decoyMD, savedLeaf.SpecPath); err != nil {
-			t.Fatalf("os.Symlink(SpecPath): %v", err)
-		}
+		requireGuardSymlink(t, decoyMD, savedLeaf.SpecPath)
 		decSymLeaf, err := EvaluateGuard(ctx, leafRepo, backendSpawn(leafRepo), leafOpts)
 		if err != nil || decSymLeaf.Decision != GuardDecisionAllow {
 			t.Fatalf("symlinked <key>.md leaf spawn = (%+v, %v), want non-blocking allow", decSymLeaf, err)
@@ -13823,6 +13903,9 @@ schema_version = 1
 profile = "strict"
 orchestration_mode = "subagents"
 
+[stewardkit.workflow]
+state_machine = "off"
+
 [stewardkit.specialists]
 architect_handoff = "always"
 model_routing = "recommended"
@@ -13836,6 +13919,9 @@ ratchet_no_growth_globs = ["internal/hooks/guard.go"]
 schema_version = 1
 profile = "strict"
 orchestration_mode = "subagents"
+
+[stewardkit.workflow]
+state_machine = "off"
 
 [stewardkit.specialists]
 architect_handoff = "auto"
@@ -14120,9 +14206,7 @@ ratchet_no_growth_globs = ["internal/hooks/guard.go"]
 		}
 		decoySpec := filepath.Join(t.TempDir(), "decoy.md")
 		writeTestFile(t, decoySpec, "# decoy\n", 0o600)
-		if err := os.Symlink(decoySpec, savedAuto.SpecPath); err != nil {
-			t.Fatalf("os.Symlink(savedAuto.SpecPath): %v", err)
-		}
+		requireGuardSymlink(t, decoySpec, savedAuto.SpecPath)
 		decCorruptBlock, err := EvaluateGuard(ctx, rAuto, msgLeadBlock, optsAuto)
 		if err != nil || decCorruptBlock.Decision != GuardDecisionDeny || decCorruptBlock.Rule != "architect_spec_missing" {
 			t.Errorf("symlinked spec under blocking policy = (%+v, %v), want deny/architect_spec_missing", decCorruptBlock, err)
@@ -14134,6 +14218,9 @@ ratchet_no_growth_globs = ["internal/hooks/guard.go"]
 schema_version = 1
 profile = "strict"
 orchestration_mode = "subagents"
+
+[stewardkit.workflow]
+state_machine = "off"
 
 [stewardkit.specialists]
 architect_handoff = "auto"
@@ -14284,6 +14371,9 @@ blocked_new_globs = ["internal/blocked/**"]
 schema_version = 1
 profile = "strict"
 orchestration_mode = "subagents"
+
+[stewardkit.workflow]
+state_machine = "off"
 
 [stewardkit.specialists]
 architect_handoff = "auto"
@@ -14607,7 +14697,7 @@ security_audit_paths = ["internal/crypto/**"]
 				`protected_files = ["docs/intent.md"]`,
 				`protected_files = ["docs/intent.md"]`+"\n"+`blocked_new_globs = ["gen/*.py", "ui/**/*.ts", "cfg/*.yml", "negdir/*.py", "!negdir/*.py", "internal/testparsers/*.go", "!internal/testparsers/*_test.go"]`,
 				1,
-			) + "\n[stewardkit.specialists]\narchitect_handoff = \"auto\"\n"
+			) + "\n[stewardkit.specialists]\narchitect_handoff = \"auto\"\n[stewardkit.workflow]\nstate_machine = \"off\"\n"
 			r, h, e := initTestGitRepo(t, i7cTOML)
 			runTestGit(t, r, "checkout", "-b", "feat/i7c5-i7c6-scope")
 			writeTestFile(t, filepath.Join(r, ".stewardkit", "specialists", "backend", "SKILL.md"),
@@ -14679,7 +14769,7 @@ security_audit_paths = ["internal/crypto/**"]
 				`protected_files = ["docs/intent.md"]`,
 				`protected_files = ["docs/intent.md"]`+"\n"+`blocked_new_globs = ["internal/blocked/**"]`,
 				1,
-			) + "\n[stewardkit.specialists]\narchitect_handoff = \"auto\"\n"
+			) + "\n[stewardkit.specialists]\narchitect_handoff = \"auto\"\n[stewardkit.workflow]\nstate_machine = \"off\"\n"
 			r, h, e := initTestGitRepo(t, r43TOML)
 			runTestGit(t, r, "checkout", "-b", "feat/r43-send-message")
 			for _, spec := range []struct {
@@ -14713,7 +14803,9 @@ security_audit_paths = ["internal/crypto/**"]
 				}
 			}
 
-			// 2. Lead send_message citing broken non-coding SKILL.md with multi-file target -> MUST NOT skip architect_spec_missing.
+			// 2. Lead send_message citing broken invalid SKILL.md -> MUST fail closed immediately
+			// with invalid_specialist_skill (R2-K4, matching checkPreToolUseSubagentSpawn), and a
+			// nonexistent SKILL.md with multi-file target MUST NOT skip architect_spec_missing.
 			decBroken, err := EvaluateGuard(ctx, r, mustJSON(GuardInput{
 				Cwd:      r,
 				ToolName: "send_message",
@@ -14721,8 +14813,18 @@ security_audit_paths = ["internal/crypto/**"]
 					"Message": "Read .stewardkit/specialists/broken-nc/SKILL.md and edit internal/a/one.go and internal/b/two.go.",
 				},
 			}), gOpts)
-			if err != nil || decBroken.Decision != GuardDecisionDeny || decBroken.Rule != "architect_spec_missing" {
-				t.Errorf("R4-3 broken non-coding skill skipped architect_spec_missing: (%+v, %v)", decBroken, err)
+			if err != nil || decBroken.Decision != GuardDecisionDeny || decBroken.Rule != "invalid_specialist_skill" {
+				t.Errorf("R4-3 broken non-coding skill expected invalid_specialist_skill, got: (%+v, %v)", decBroken, err)
+			}
+			decMissing, err := EvaluateGuard(ctx, r, mustJSON(GuardInput{
+				Cwd:      r,
+				ToolName: "send_message",
+				ToolInput: map[string]any{
+					"Message": "Read .stewardkit/specialists/missing-nc/SKILL.md and edit internal/a/one.go and internal/b/two.go.",
+				},
+			}), gOpts)
+			if err != nil || decMissing.Decision != GuardDecisionDeny || decMissing.Rule != "architect_spec_missing" {
+				t.Errorf("R4-3 missing non-coding skill skipped architect_spec_missing: (%+v, %v)", decMissing, err)
 			}
 
 			// 3. Valid Lead dispatch to researcher/auditor (no blocked_new_globs) -> ALLOW.
@@ -14753,7 +14855,7 @@ security_audit_paths = ["internal/crypto/**"]
 		})
 
 		t.Run("R4_10_MultiPathSecuritySurfaceSingleBatchLookup", func(t *testing.T) {
-			r, h, e := initTestGitRepo(t, strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)+"\n[stewardkit.specialists]\narchitect_handoff = \"auto\"\n")
+			r, h, e := initTestGitRepo(t, strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)+"\n[stewardkit.specialists]\narchitect_handoff = \"auto\"\n[stewardkit.workflow]\nstate_machine = \"off\"\n")
 			runTestGit(t, r, "checkout", "-b", "feat/r410-batch-sec")
 			writeTestFile(t, filepath.Join(r, ".stewardkit", "specialists", "backend", "SKILL.md"),
 				makeValidGuardSpecialistSkill("backend", "stewardkit-tailored-backend", "standard", "medium"), 0o644)
@@ -14965,6 +15067,7 @@ architect_handoff = "auto"
 		// Case 10: Saved branch spec unlocks non-enforced standard coding spawns cleanly.
 		t.Run("10_saved_branch_spec_unlocks_standard", func(t *testing.T) {
 			r, h, e, gOpts := makeStdRepo(t, "auto")
+			writeTestFile(t, filepath.Join(r, ".stewardkit.toml"), minimalProjectTOML+"\n[stewardkit.specialists]\narchitect_handoff = \"auto\"\n[stewardkit.workflow]\nstate_machine = \"off\"\n", 0o644)
 			cfg, err := config.Load(ctx, r, config.LoadOptions{HomeDir: h, Env: e})
 			if err != nil {
 				t.Fatalf("config.Load: %v", err)
@@ -14991,7 +15094,7 @@ architect_handoff = "auto"
 		setupRepo := func(t *testing.T, profile string) (string, string, map[string]string, GuardOptions) {
 			t.Helper()
 			tomlCfg := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "`+profile+`"`, 1) +
-				"\n[stewardkit.specialists]\narchitect_handoff = \"auto\"\n"
+				"\n[stewardkit.specialists]\narchitect_handoff = \"auto\"\n[stewardkit.workflow]\nstate_machine = \"off\"\n"
 			r, h, e := initTestGitRepo(t, tomlCfg)
 			writeTestFile(t, filepath.Join(r, ".stewardkit", "specialists", "backend", "SKILL.md"),
 				makeValidGuardSpecialistSkill("backend", "stewardkit-tailored-backend", "standard", "medium"), 0o644)
@@ -15261,4 +15364,715 @@ architect_handoff = "auto"
 			}
 		})
 	})
+}
+
+func TestGuardObservedSpawnsAllDomainsAndChainedEveryCommitPR(t *testing.T) {
+	ctx := context.Background()
+	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	nowFn := func() time.Time { return time.Date(2026, 12, 26, 22, 45, 0, 0, time.UTC) }
+	opts := GuardOptions{HomeDir: home, Config: cfg, Env: env, Now: nowFn}
+
+	// K1: recordObservedSubagentSpawns records auditor and stack/in_loop domains (not just sweepReviewSpawnDomains).
+	recordObservedSubagentSpawns(ctx, repo, cfg, opts, []resolvedWorkerModelTelemetry{
+		{domain: "auditor", model: "opus-high", resolvedTier: config.ModelTierFlagship, resolvedEffort: config.EffortHigh, modelCapable: true},
+		{domain: "backend", model: "sonnet-high", resolvedTier: config.ModelTierStandard, resolvedEffort: config.EffortHigh, modelCapable: true},
+		{domain: "", model: "ignored"},
+	})
+	entries, err := sweepreceipt.LoadObservedSpawns(repo, cfg.Mode, config.ResolveOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatalf("LoadObservedSpawns: %v", err)
+	}
+	if len(entries) != 2 || entries[0].Domain != "auditor" || entries[1].Domain != "backend" {
+		t.Fatalf("LoadObservedSpawns = %+v, want [auditor, backend]", entries)
+	}
+
+	// K5: chained gh pr create with distinct --base values verifies EVERY baseRef.
+	runTestGit(t, repo, "checkout", "-b", "feat/pr-bases")
+	writeTestFile(t, filepath.Join(repo, "changed.go"), "package changed\n", 0o644)
+	runTestGit(t, repo, "add", "changed.go")
+	runTestGit(t, repo, "commit", "-m", "feat: add changed.go")
+	cfgEvery := *cfg
+	cfgEvery.Git.PushPolicy = "every-commit"
+	cfgEvery.Workflow.SweepGate = "enforce"
+	prCmds := []parsedShellCmd{
+		{bin: "gh", rawArgs: []string{"pr", "create", "--base", "main"}},
+		{bin: "gh", rawArgs: []string{"pr", "create", "--base", "release/next"}},
+	}
+	reqs, _ := checkEveryCommitPRReceiptWithAdvisory(ctx, prCmds, repo, &cfgEvery, GuardOptions{HomeDir: home, Config: &cfgEvery, Env: env}, false)
+	if len(reqs) != 1 || reqs[0].rule != "sweep_receipt_unverified" {
+		t.Fatalf("chained gh pr create = %+v, want sweep_receipt_unverified", reqs)
+	}
+	if !strings.Contains(reqs[0].reason, "no sweep receipt found") || !strings.Contains(reqs[0].reason, `"release/next"`) {
+		t.Fatalf("chained gh pr create did not verify both bases: %q", reqs[0].reason)
+	}
+}
+
+func TestGuardEveryCommitBaseRefMessageUnboundAndHasChdir(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	mustJSON := func(t *testing.T, v any) []byte {
+		t.Helper()
+		b, err := prescreens.MarshalJSONNoEscape(v)
+		if err != nil {
+			t.Fatalf("MarshalJSONNoEscape: %v", err)
+		}
+		return b
+	}
+
+	// 1. R2-K3: every-commit PR base-ref validation via sweepreceipt.ValidateWorkflowBaseRef.
+	t.Run("R2_K3_EveryCommitBaseRef", func(t *testing.T) {
+		everyCommitTOML := strings.Replace(minimalProjectTOML, `push_policy = "on-delivery"`, `push_policy = "every-commit"`, 1)
+		repo, home, env := initTestGitRepo(t, everyCommitTOML)
+		runTestGit(t, repo, "checkout", "-b", "feat/x", "main")
+		writeTestFile(t, filepath.Join(repo, "ec.go"), "package ec\n", 0o644)
+		runTestGit(t, repo, "add", "ec.go")
+		runTestGit(t, repo, "commit", "-m", "feat: ec")
+		cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+		if err != nil {
+			t.Fatalf("config.Load: %v", err)
+		}
+		cfg.Git.PushPolicy = "every-commit"
+		cfg.Workflow.SweepGate = "enforce"
+
+		for _, tc := range []struct {
+			name    string
+			cmds    []parsedShellCmd
+			envBase string
+			wantSub string
+		}{
+			{
+				name:    "flag_HEAD",
+				cmds:    []parsedShellCmd{{bin: "gh", rawArgs: []string{"pr", "create", "--base", "HEAD"}}},
+				wantSub: "HEAD",
+			},
+			{
+				name:    "flag_self_branch",
+				cmds:    []parsedShellCmd{{bin: "gh", rawArgs: []string{"pr", "create", "--base", "feat/x"}}},
+				wantSub: "cannot match current branch",
+			},
+			{
+				name:    "env_at_alias",
+				cmds:    []parsedShellCmd{{bin: "gh", rawArgs: []string{"pr", "create", "--title", "t", "--body", "b"}}},
+				envBase: "@",
+				wantSub: "HEAD and @ cannot be used",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				tcEnv := make(map[string]string, len(env)+1)
+				for k, v := range env {
+					tcEnv[k] = v
+				}
+				if tc.envBase != "" {
+					tcEnv["STEWARDKIT_BASE_REF"] = tc.envBase
+				}
+				reqs, _ := checkEveryCommitPRReceiptWithAdvisory(ctx, tc.cmds, repo, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: tcEnv}, false)
+				if len(reqs) != 1 || reqs[0].rule != "sweep_receipt_unverified" {
+					t.Fatalf("checkEveryCommitPRReceiptWithAdvisory(%s) = %+v, want sweep_receipt_unverified", tc.name, reqs)
+				}
+				if !strings.Contains(reqs[0].reason, tc.wantSub) {
+					t.Fatalf("reason %q missing %q", reqs[0].reason, tc.wantSub)
+				}
+			})
+		}
+	})
+
+	// 2. R2-K4: send_message invalid/unsafe/cap/bogus skill handling + non-enforced unbound mutating domains.
+	t.Run("R2_K4_SendMessageAndUnboundMutatingSpawns", func(t *testing.T) {
+		msgTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
+			"\n[stewardkit.specialists]\narchitect_handoff = \"off\"\n"
+		repo, home, env := initTestGitRepo(t, msgTOML)
+		runTestGit(t, repo, "checkout", "-b", "feat/r3b-msg")
+		cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+		if err != nil {
+			t.Fatalf("config.Load: %v", err)
+		}
+		writeTestFile(t, filepath.Join(repo, ".stewardkit", "specialists", "researcher", "SKILL.md"),
+			makeValidGuardSpecialistSkill("researcher", "stewardkit-tailored-researcher", "standard", "medium"), 0o644)
+		writeTestFile(t, filepath.Join(repo, ".stewardkit", "specialists", "broken", "SKILL.md"),
+			"---\nname: broken\nrecommended_model_tier: gpt-99\n---\n# stub\n", 0o644)
+
+		// Seed locked S3 workflow state.
+		resOpts := config.ResolveOptions{HomeDir: home, Env: env}
+		wfDir, err := sweepreceipt.ResolveWorkflowStoreDir(repo, resOpts)
+		if err != nil {
+			t.Fatalf("ResolveWorkflowStoreDir: %v", err)
+		}
+		if err := os.MkdirAll(wfDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		key, err := sweepreceipt.SpecBranchKey("feat/r3b-msg")
+		if err != nil {
+			t.Fatal(err)
+		}
+		nowTS := time.Now().UTC().Format(time.RFC3339Nano)
+		stRaw := mustJSON(t, &sweepreceipt.BranchWorkflowState{
+			SchemaVersion:        sweepreceipt.WorkflowSchemaVersion,
+			Branch:               "feat/r3b-msg",
+			BaseRef:              "main",
+			Phase:                sweepreceipt.WorkflowPhaseS3,
+			CommitStatus:         sweepreceipt.CommitStatusUncommitted,
+			PlanMode:             sweepreceipt.PlanModeDetailed,
+			PlanConfirmed:        true,
+			ImplementationLocked: true,
+			Tasks:                []sweepreceipt.WorkflowTask{},
+			History:              []sweepreceipt.WorkflowTransitionEntry{{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS3, Event: "seed", Timestamp: nowTS}},
+			CreatedAt:            nowTS,
+			UpdatedAt:            nowTS,
+		})
+		writeTestFile(t, filepath.Join(wfDir, key+".json"), string(stRaw)+"\n", 0o600)
+
+		gOpts := GuardOptions{Event: GuardEventPreToolUse, Format: HookFormatClaude, HomeDir: home, Config: cfg, Env: env}
+
+		// Invalid SKILL.md -> immediate invalid_specialist_skill.
+		decInvalid, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+			Cwd:       repo,
+			ToolName:  "send_message",
+			ToolInput: map[string]any{"Message": "Read .stewardkit/specialists/broken/SKILL.md and update code."},
+		}), gOpts)
+		if err != nil || decInvalid.Decision != GuardDecisionDeny || decInvalid.Rule != "invalid_specialist_skill" {
+			t.Fatalf("invalid SKILL.md send_message = (%+v, %v), want deny/invalid_specialist_skill", decInvalid, err)
+		}
+
+		// >64 unique SKILL.md references -> subagent_domain_mismatch.
+		var sb strings.Builder
+		sb.WriteString("Check ")
+		for i := range maxSubagentSkillPathChecks + 2 {
+			fmt.Fprintf(&sb, ".stewardkit/specialists/dom%d/SKILL.md ", i)
+		}
+		decCap, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+			Cwd:       repo,
+			ToolName:  "send_message",
+			ToolInput: map[string]any{"Message": sb.String()},
+		}), gOpts)
+		if err != nil || decCap.Decision != GuardDecisionDeny || decCap.Rule != "subagent_domain_mismatch" {
+			t.Fatalf(">64 SKILL.md send_message = (%+v, %v), want deny/subagent_domain_mismatch", decCap, err)
+		}
+
+		// Bogus/nonexistent foo/SKILL.md -> falls back to ["backend"] and blocks in S3.
+		decBogus, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+			Cwd:       repo,
+			ToolName:  "send_message",
+			ToolInput: map[string]any{"Message": "Read foo/SKILL.md and investigate."},
+		}), gOpts)
+		if err != nil || decBogus.Decision != GuardDecisionDeny || decBogus.Rule != sweepreceipt.ErrCodeWorkflowImplLocked {
+			t.Fatalf("bogus SKILL.md send_message = (%+v, %v), want deny/%s", decBogus, err, sweepreceipt.ErrCodeWorkflowImplLocked)
+		}
+
+		// Valid non-mutating researcher/SKILL.md -> allowed in S3.
+		decRes, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+			Cwd:       repo,
+			ToolName:  "send_message",
+			ToolInput: map[string]any{"Message": "Read .stewardkit/specialists/researcher/SKILL.md and inspect."},
+		}), gOpts)
+		if err != nil || decRes.Decision != GuardDecisionAllow {
+			t.Fatalf("valid researcher send_message = (%+v, %v), want allow", decRes, err)
+		}
+
+		// Worker reply ("Loaded skill:") -> allowed in S3.
+		decReply, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+			Cwd:       repo,
+			ToolName:  "send_message",
+			ToolInput: map[string]any{"Message": "Loaded skill: stewardkit-tailored-backend (.stewardkit/specialists/backend/SKILL.md)\nDone."},
+		}), gOpts)
+		if err != nil || decReply.Decision != GuardDecisionAllow {
+			t.Fatalf("worker reply send_message = (%+v, %v), want allow", decReply, err)
+		}
+
+		// Non-enforced unbound mutating domain spawns (require_specialist_skills = false).
+		cfgUnenf := *cfg
+		cfgUnenf.RequireSpecialistSkills = false
+		gOptsUnenf := GuardOptions{Event: GuardEventPreToolUse, Format: HookFormatClaude, HomeDir: home, Config: &cfgUnenf, Env: env}
+		for _, dom := range []string{"testing", "prompt-engineering", "debugger", "specialist-author"} {
+			dec, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+				Cwd:      repo,
+				ToolName: "invoke_subagent",
+				ToolInput: map[string]any{
+					"Role":   dom,
+					"Prompt": "Help with this task.",
+				},
+			}), gOptsUnenf)
+			if err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != sweepreceipt.ErrCodeWorkflowImplLocked {
+				t.Errorf("unbound spawn Role=%q in S3 = (%+v, %v), want deny/%s", dom, dec, err, sweepreceipt.ErrCodeWorkflowImplLocked)
+			}
+		}
+		for _, dom := range []string{"documentation", "git-workflow"} {
+			dec, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+				Cwd:      repo,
+				ToolName: "invoke_subagent",
+				ToolInput: map[string]any{
+					"Role":   dom,
+					"Prompt": "Help with this task.",
+				},
+			}), gOptsUnenf)
+			if err != nil || dec.Decision != GuardDecisionAllow {
+				t.Errorf("unbound spawn Role=%q in S3 = (%+v, %v), want allow", dom, dec, err)
+			}
+		}
+	})
+
+	// 3. R2-K6: monotonic hasChdir relative config-filename block preserving absolute non-config paths.
+	t.Run("R2_K6_HasChdirConfigAntiTamper", func(t *testing.T) {
+		lightTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "light"`, 1)
+		repo, home, env := initTestGitRepo(t, lightTOML)
+		opts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env, Platform: "linux"}
+		winOpts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env, Platform: "windows"}
+
+		for _, tc := range []struct {
+			name string
+			cmd  string
+			opts GuardOptions
+			want string
+		}{
+			{"cd_tee_shared", "cd subdir && tee .stewardkit.toml", opts, GuardDecisionDeny},
+			{"cd_cp_user_config", "cd ~/.config/stewardkit && cp x config.toml", opts, GuardDecisionDeny},
+			{"cd_rm_local", "cd .. && rm .stewardkit.local.toml", opts, GuardDecisionDeny},
+			{"win_cd_trailing_dot", "cd repo && tee .stewardkit.toml.", winOpts, GuardDecisionDeny},
+			{"win_cd_ads", "cd repo && tee config.toml:ads", winOpts, GuardDecisionDeny},
+			{"cd_abs_non_config", "cd /tmp && echo ok > /tmp/other/config.toml", opts, GuardDecisionAllow},
+			{"cd_rel_non_config", "cd subdir && echo ok > app.go", opts, GuardDecisionAllow},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				if runtime.GOOS == "windows" && (strings.Contains(tc.cmd, `\\server\share`) || strings.Contains(tc.cmd, `\\?\UNC\server\share`)) {
+					t.Skip("synthetic UNC path triggers live SMB lookup on Windows")
+				}
+				dec, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+					Cwd:       repo,
+					ToolName:  "Bash",
+					AgentType: "backend",
+					ToolInput: map[string]any{"command": tc.cmd},
+				}), tc.opts)
+				if err != nil {
+					t.Fatalf("EvaluateGuard(%q): %v", tc.cmd, err)
+				}
+				if dec.Decision != tc.want {
+					t.Fatalf("EvaluateGuard(%q) = %+v, want decision=%s", tc.cmd, dec, tc.want)
+				}
+				if tc.want == GuardDecisionDeny && dec.Rule != "git_hook_bypass" {
+					t.Fatalf("EvaluateGuard(%q) rule = %q, want git_hook_bypass", tc.cmd, dec.Rule)
+				}
+			})
+		}
+	})
+}
+
+func TestGuardEveryCommitLiveBaseRefSovereigntyAndWinHasChdir(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	mustJSON := func(t *testing.T, v any) []byte {
+		t.Helper()
+		b, err := prescreens.MarshalJSONNoEscape(v)
+		if err != nil {
+			t.Fatalf("MarshalJSONNoEscape: %v", err)
+		}
+		return b
+	}
+	seedWF := func(t *testing.T, repo, home string, env map[string]string, st *sweepreceipt.BranchWorkflowState) {
+		t.Helper()
+		wfDir, err := sweepreceipt.ResolveWorkflowStoreDir(repo, config.ResolveOptions{HomeDir: home, Env: env})
+		if err != nil {
+			t.Fatalf("ResolveWorkflowStoreDir: %v", err)
+		}
+		if err := os.MkdirAll(wfDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		key, err := sweepreceipt.SpecBranchKey(st.Branch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		nowTS := time.Now().UTC().Format(time.RFC3339Nano)
+		if st.SchemaVersion == 0 {
+			st.SchemaVersion = sweepreceipt.WorkflowSchemaVersion
+		}
+		if len(st.History) == 0 {
+			st.History = []sweepreceipt.WorkflowTransitionEntry{{
+				From: sweepreceipt.WorkflowPhaseS0, To: st.Phase, Event: "seed", Timestamp: nowTS,
+			}}
+		}
+		if st.CreatedAt == "" {
+			st.CreatedAt = nowTS
+		}
+		if st.UpdatedAt == "" {
+			st.UpdatedAt = nowTS
+		}
+		writeTestFile(t, filepath.Join(wfDir, key+".json"), string(mustJSON(t, st))+"\n", 0o600)
+	}
+
+	// 1. R3-K1: every-commit PR base-ref static validation.
+	t.Run("R3_K1_EveryCommitLiveBaseRef", func(t *testing.T) {
+		everyCommitTOML := strings.Replace(minimalProjectTOML, `push_policy = "on-delivery"`, `push_policy = "every-commit"`, 1)
+		repo, home, env := initTestGitRepo(t, everyCommitTOML)
+		runTestGit(t, repo, "update-ref", "refs/remotes/origin/main", "main")
+		runTestGit(t, repo, "checkout", "-b", "feat/live-base", "main")
+		writeTestFile(t, filepath.Join(repo, "lb.go"), "package lb\n", 0o644)
+		runTestGit(t, repo, "add", "lb.go")
+		runTestGit(t, repo, "commit", "-m", "feat: lb")
+
+		cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+		if err != nil {
+			t.Fatalf("config.Load: %v", err)
+		}
+		cfg.Git.PushPolicy = "every-commit"
+		cfg.Workflow.SweepGate = "enforce"
+		cfg.Workflow.StateMachine = "off"
+
+		for _, tc := range []struct {
+			name    string
+			base    string
+			wantSub string
+		}{
+			{"head", "HEAD", "HEAD and @ cannot be used"},
+			{"leading_dash", "-badref", "invalid base_ref"},
+			{"self_branch", "feat/live-base", "base ref cannot match current branch"},
+			{"origin_self", "origin/feat/live-base", "base ref cannot match current branch"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				cmds := []parsedShellCmd{{bin: "gh", rawArgs: []string{"pr", "create", "--base", tc.base}}}
+				reqs, _ := checkEveryCommitPRReceiptWithAdvisory(ctx, cmds, repo, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false)
+				if len(reqs) != 1 || reqs[0].rule != "sweep_receipt_unverified" {
+					t.Fatalf("base=%q got %+v, want sweep_receipt_unverified", tc.base, reqs)
+				}
+				if !strings.Contains(reqs[0].reason, tc.wantSub) {
+					t.Fatalf("base=%q reason=%q missing %q", tc.base, reqs[0].reason, tc.wantSub)
+				}
+			})
+		}
+
+		// Valid base ref passes static base-ref validation (fails only on missing receipt).
+		cmds := []parsedShellCmd{{bin: "gh", rawArgs: []string{"pr", "create", "--base", "main"}}}
+		reqs, _ := checkEveryCommitPRReceiptWithAdvisory(ctx, cmds, repo, cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env}, false)
+		if len(reqs) != 1 || reqs[0].rule != "sweep_receipt_unverified" {
+			t.Fatalf("main got %+v, want sweep_receipt_unverified", reqs)
+		}
+		if strings.Contains(reqs[0].reason, "invalid base_ref") {
+			t.Fatalf("main unexpectedly failed base-ref validation: %q", reqs[0].reason)
+		}
+	})
+
+	// 2. R3-K2: 3x3 sweep_gate x state_machine matrix on checkEveryCommitPRReceiptWithAdvisory
+	// plus non-collapse to --action all when both enforce.
+	t.Run("R3_K2_EveryCommitSovereignty3x3Matrix", func(t *testing.T) {
+		everyCommitTOML := strings.Replace(minimalProjectTOML, `push_policy = "on-delivery"`, `push_policy = "every-commit"`, 1)
+		repo, home, env := initTestGitRepo(t, everyCommitTOML)
+		runTestGit(t, repo, "checkout", "-b", "feat/ec-matrix", "main")
+		writeTestFile(t, filepath.Join(repo, "m.go"), "package m\n", 0o644)
+		runTestGit(t, repo, "add", "m.go")
+		runTestGit(t, repo, "commit", "-m", "feat: m")
+		seedWF(t, repo, home, env, &sweepreceipt.BranchWorkflowState{
+			Branch:       "feat/ec-matrix",
+			BaseRef:      "main",
+			Phase:        sweepreceipt.WorkflowPhaseS4,
+			CommitStatus: sweepreceipt.CommitStatusUncommitted,
+			PlanMode:     sweepreceipt.PlanModeDetailed,
+		})
+		baseCfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+		if err != nil {
+			t.Fatalf("config.Load: %v", err)
+		}
+		baseCfg.Git.PushPolicy = "every-commit"
+		cmds := []parsedShellCmd{{bin: "gh", rawArgs: []string{"pr", "create", "--base", "main"}}}
+
+		modes := []string{"off", "advisory", "enforce"}
+		for _, sg := range modes {
+			for _, sm := range modes {
+				t.Run(sg+"_"+sm, func(t *testing.T) {
+					cfg := *baseCfg
+					cfg.Workflow.SweepGate = sg
+					cfg.Workflow.StateMachine = sm
+					reqs, adv := checkEveryCommitPRReceiptWithAdvisory(ctx, cmds, repo, &cfg, GuardOptions{HomeDir: home, Config: &cfg, Env: env}, false)
+
+					hasSweepReq, hasWFReq := false, false
+					for _, r := range reqs {
+						switch r.rule {
+						case "sweep_receipt_unverified":
+							if r.action != sweepreceipt.AllowActionGitMutate {
+								t.Fatalf("sweep req action = %q, want %q", r.action, sweepreceipt.AllowActionGitMutate)
+							}
+							hasSweepReq = true
+						case "workflow_delivery_blocked":
+							if r.action != sweepreceipt.AllowActionWorkflowOverride {
+								t.Fatalf("wf req action = %q, want %q", r.action, sweepreceipt.AllowActionWorkflowOverride)
+							}
+							hasWFReq = true
+						default:
+							t.Fatalf("unexpected req rule: %+v", r)
+						}
+					}
+					if hasSweepReq != (sg == "enforce") {
+						t.Fatalf("hasSweepReq=%v want %v (reqs=%+v)", hasSweepReq, sg == "enforce", reqs)
+					}
+					if hasWFReq != (sm == "enforce") {
+						t.Fatalf("hasWFReq=%v want %v (reqs=%+v)", hasWFReq, sm == "enforce", reqs)
+					}
+					if strings.Contains(adv, "PR delivery sweep advisory") != (sg == "advisory") {
+						t.Fatalf("sweep advisory mismatch: adv=%q sg=%s", adv, sg)
+					}
+					if strings.Contains(adv, "PR delivery workflow advisory") != (sm == "advisory") {
+						t.Fatalf("workflow advisory mismatch: adv=%q sm=%s", adv, sm)
+					}
+					if sg == "enforce" && sm == "enforce" {
+						// Verify owner-terminal-only non-collapse when both rules fire.
+						gOpts := GuardOptions{HomeDir: home, Config: &cfg, Env: env}
+						dec, rerr := resolveRequiredAllowOnce(ctx, repo, repo, &cfg, GuardEventPreToolUse, GuardInput{ToolName: "Bash"}, gOpts, reqs, "grant")
+						if rerr != nil || dec == nil || dec.Decision != GuardDecisionDeny ||
+							!strings.Contains(dec.Reason, "workflow_delivery_blocked") ||
+							!strings.Contains(dec.Reason, `owner-terminal-only action "workflow-override"`) ||
+							!strings.Contains(dec.Reason, "cannot collapse to '--action all'") {
+							t.Fatalf("resolveRequiredAllowOnce = (%+v, %v), want workflow-override non-collapse", dec, rerr)
+						}
+					}
+				})
+			}
+		}
+
+		// Invalid --base under sweep_gate=advisory + state_machine=enforce MUST NOT bypass workflow_delivery_blocked.
+		cfgBypass := *baseCfg
+		cfgBypass.Workflow.SweepGate = "advisory"
+		cfgBypass.Workflow.StateMachine = "enforce"
+		reqs, adv := checkEveryCommitPRReceiptWithAdvisory(ctx, []parsedShellCmd{{bin: "gh", rawArgs: []string{"pr", "create", "--base", "HEAD"}}}, repo, &cfgBypass, GuardOptions{HomeDir: home, Config: &cfgBypass, Env: env}, false)
+		if len(reqs) != 1 || reqs[0].rule != "workflow_delivery_blocked" || reqs[0].action != sweepreceipt.AllowActionWorkflowOverride {
+			t.Fatalf("advisory sweep + enforce sm with --base HEAD = (reqs=%+v, adv=%q), want workflow_delivery_blocked", reqs, adv)
+		}
+		if !strings.Contains(adv, "PR delivery sweep advisory") {
+			t.Fatalf("expected sweep advisory for --base HEAD, got %q", adv)
+		}
+	})
+
+	// 3. R3-K3: Windows drive-relative and root-relative hasChdir config anti-tamper + truly absolute allow.
+	t.Run("R3_K3_WinHasChdirDriveAndRootRelative", func(t *testing.T) {
+		lightTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "light"`, 1)
+		repo, home, env := initTestGitRepo(t, lightTOML)
+		posixOpts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env, Platform: "linux"}
+		winOpts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env, Platform: "windows"}
+
+		for _, tc := range []struct {
+			name string
+			cmd  string
+			opts GuardOptions
+			want string
+		}{
+			{"win_drive_rel_shared", "cd repo && tee C:.stewardkit.toml", winOpts, GuardDecisionDeny},
+			{"win_drive_rel_sub_local", `cd repo && tee 'C:sub\.stewardkit.local.toml'`, winOpts, GuardDecisionDeny},
+			{"win_drive_rel_trailing_dot", "cd repo && tee D:config.toml.", winOpts, GuardDecisionDeny},
+			{"win_drive_rel_ads", "cd repo && tee C:config.toml:ads", winOpts, GuardDecisionDeny},
+			{"win_root_rel_shared", `cd repo && tee '\.stewardkit.toml'`, winOpts, GuardDecisionDeny},
+			{"win_root_rel_sub_config", `cd repo && tee '\sub\config.toml'`, winOpts, GuardDecisionDeny},
+			{"posix_abs_non_config", "cd /tmp && echo ok > /tmp/other/config.toml", posixOpts, GuardDecisionAllow},
+			{"win_drive_abs_backslash_non_config", `cd repo && echo ok > 'C:\tmp\other\config.toml'`, winOpts, GuardDecisionAllow},
+			{"win_drive_abs_slash_non_config", "cd repo && echo ok > 'C:/tmp/other/config.toml'", winOpts, GuardDecisionAllow},
+			{"win_unc_abs_non_config", `cd repo && echo ok > '\\server\share\other\config.toml'`, winOpts, GuardDecisionAllow},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				if runtime.GOOS == "windows" && (strings.Contains(tc.cmd, `\\server\share`) || strings.Contains(tc.cmd, `\\?\UNC\server\share`)) {
+					t.Skip("synthetic UNC path triggers live SMB lookup on Windows")
+				}
+				dec, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+					Cwd:       repo,
+					ToolName:  "Bash",
+					AgentType: "backend",
+					ToolInput: map[string]any{"command": tc.cmd},
+				}), tc.opts)
+				if err != nil {
+					t.Fatalf("EvaluateGuard(%q): %v", tc.cmd, err)
+				}
+				if dec.Decision != tc.want {
+					t.Fatalf("EvaluateGuard(%q) = %+v, want decision=%s", tc.cmd, dec, tc.want)
+				}
+				if tc.want == GuardDecisionDeny && dec.Rule != "git_hook_bypass" {
+					t.Fatalf("EvaluateGuard(%q) rule = %q, want git_hook_bypass", tc.cmd, dec.Rule)
+				}
+			})
+		}
+	})
+}
+
+func TestGuardGHPRCreateHeadAndCrossOSHasChdir(t *testing.T) {
+	ctx := context.Background()
+	mustJSON := func(t *testing.T, v any) []byte {
+		t.Helper()
+		b, err := prescreens.MarshalJSONNoEscape(v)
+		if err != nil {
+			t.Fatalf("MarshalJSONNoEscape: %v", err)
+		}
+		return b
+	}
+
+	t.Run("R4_K1_gh_pr_create_detached_head", func(t *testing.T) {
+		repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+		fullSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+		cfgEnf := makeWorkflowTestConfig("strict")
+		cfgEnf.Git.PushPolicy = "every-commit"
+		cfgEnf.Workflow.SweepGate = "off"
+		cfgEnf.Workflow.StateMachine = "enforce"
+		optsEnf := GuardOptions{HomeDir: home, Config: cfgEnf, Env: env}
+
+		runTestGit(t, repo, "checkout", "--detach", fullSHA)
+		reqsDet, _ := checkEveryCommitPRReceiptWithAdvisory(ctx, []parsedShellCmd{{bin: "gh", rawArgs: []string{"pr", "create", "--base", "main"}}}, repo, cfgEnf, optsEnf, false)
+		if len(reqsDet) != 1 || reqsDet[0].rule != "workflow_delivery_blocked" || !strings.Contains(reqsDet[0].reason, sweepreceipt.ErrCodeWorkflowDetachedHead) {
+			t.Fatalf("detached HEAD gh pr create = %+v, want workflow_detached_head", reqsDet)
+		}
+	})
+
+	t.Run("R4_K2_cross_os_hasChdir", func(t *testing.T) {
+		lightTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "light"`, 1)
+		repo, home, env := initTestGitRepo(t, lightTOML)
+		posixOpts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env, Platform: "linux"}
+		winOpts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env, Platform: "windows"}
+
+		for _, tc := range []struct {
+			name string
+			cmd  string
+			opts GuardOptions
+			want string
+		}{
+			{"win_posix_slash_config", "cd repo && tee /.stewardkit.toml", winOpts, GuardDecisionDeny},
+			{"linux_win_drive_config", "cd repo && tee C:/sub/.stewardkit.toml", posixOpts, GuardDecisionDeny},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				dec, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+					Cwd:       repo,
+					ToolName:  "Bash",
+					AgentType: "backend",
+					ToolInput: map[string]any{"command": tc.cmd},
+				}), tc.opts)
+				if err != nil {
+					t.Fatalf("EvaluateGuard(%q): %v", tc.cmd, err)
+				}
+				if dec.Decision != tc.want {
+					t.Fatalf("EvaluateGuard(%q) = %+v, want decision=%s", tc.cmd, dec, tc.want)
+				}
+				if tc.want == GuardDecisionDeny && dec.Rule != "git_hook_bypass" {
+					t.Fatalf("EvaluateGuard(%q) rule = %q, want git_hook_bypass", tc.cmd, dec.Rule)
+				}
+			})
+		}
+	})
+}
+
+func TestEvaluateSubagentModelFloorMultiDomainEffectiveFloorTieBreak(t *testing.T) {
+	cfg, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.OrchestrationMode = "subagents"
+	cfg.Specialists.ModelRouting = "recommended"
+	cfg.Specialists.ModelFloorEnforcement = "enforce"
+	cfg.Specialists.TierMap = map[string]config.HarnessTierMap{
+		"claude": {
+			Lightweight: []string{"claude-haiku-4"},
+			Standard:    []string{"claude-sonnet-4"},
+			Flagship:    []string{"claude-opus-4"},
+			Domains: map[string][]string{
+				// Lower security-audit effective floor from flagship/high to standard/high.
+				"security-audit": {"claude-sonnet-4"},
+			},
+		},
+	}
+	bound := subagentBoundResolution{
+		loadedDomains: []string{"security-audit", "architect"},
+		domainMeta: map[string]boundSkillMeta{
+			"security-audit": {loadedSkill: "security-audit", tier: "standard", effort: "high"},
+			"architect":      {loadedSkill: "architect", tier: "flagship", effort: "medium"},
+		},
+	}
+	// Passing claude-haiku-4 violates BOTH domains; architect (effective flagship) must beat
+	// lowered security-audit (effective standard) in tie-breaking!
+	req, _, _ := evaluateSubagentModelFloor(
+		GuardInput{ToolName: "Agent"},
+		t.TempDir(),
+		bound,
+		[]string{"claude-haiku-4"},
+		HookFormatClaude,
+		cfg,
+	)
+	if req == nil || req.rule != "model_below_floor" {
+		t.Fatalf("expected deny model_below_floor, got %+v", req)
+	}
+	if !strings.Contains(req.reason, "architect") {
+		t.Fatalf("expected architect (effective flagship) to win multi-domain tie-break over lowered security-audit (effective standard), got reason: %s", req.reason)
+	}
+}
+
+func TestEvaluateSingleWorkerModelsEffectiveDomainFloorFrontmatter(t *testing.T) {
+	// (1) advisory with bound security-audit tier=standard and custom .domains.security-audit model -> recTier=standard.
+	advCfg, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatal(err)
+	}
+	advCfg.OrchestrationMode = "subagents"
+	advCfg.Specialists.ModelRouting = "recommended"
+	advCfg.Specialists.ModelFloorEnforcement = "advisory"
+	advCfg.Specialists.TierMap = map[string]config.HarnessTierMap{
+		"claude": {
+			Standard: []string{"claude-sonnet-4"},
+			Flagship: []string{"claude-opus-4"},
+			Domains: map[string][]string{
+				"security-audit": {"custom-sec-std"},
+			},
+		},
+	}
+	bound := subagentBoundResolution{
+		boundDomain: "security-audit",
+		boundSkill:  "security-audit",
+		boundTier:   "standard",
+		boundEffort: "high",
+	}
+	reqAdv, advMsg, telAdv := evaluateSingleWorkerModels([]string{"custom-sec-std"}, t.TempDir(), "agent", HookFormatClaude, bound, advCfg)
+	if reqAdv != nil {
+		t.Fatalf("advisory mode unexpected deny: %+v", reqAdv)
+	}
+	if !strings.Contains(advMsg, "recommended standard / high") {
+		t.Errorf("advisory message expected recommended standard / high, got: %s", advMsg)
+	}
+	if telAdv == nil || telAdv.recTier != "standard" {
+		t.Errorf("advisory telemetry recTier = %+v, want standard", telAdv)
+	}
+
+	// (2) enforce with user .domains.security-audit override lowering floor to standard -> recTier=standard,
+	//     while unlisted below-floor model remains denied.
+	enfOvCfg := *advCfg
+	enfOvCfg.Specialists.ModelFloorEnforcement = "enforce"
+	enfOvCfg.Specialists.TierMap = map[string]config.HarnessTierMap{
+		"claude": {
+			Lightweight: []string{"claude-haiku-4"},
+			Standard:    []string{"claude-sonnet-4"},
+			Flagship:    []string{"claude-opus-4"},
+			Domains: map[string][]string{
+				"security-audit": {"claude-sonnet-4"},
+			},
+		},
+	}
+	reqAllow, _, telAllow := evaluateSingleWorkerModels([]string{"claude-sonnet-4"}, t.TempDir(), "agent", HookFormatClaude, bound, &enfOvCfg)
+	if reqAllow != nil {
+		t.Fatalf("enforce with lowered domain override unexpected deny for claude-sonnet-4: %+v", reqAllow)
+	}
+	if telAllow == nil || telAllow.recTier != "standard" {
+		t.Errorf("enforce override telemetry recTier = %+v, want standard", telAllow)
+	}
+	reqDeny, _, _ := evaluateSingleWorkerModels([]string{"claude-haiku-4"}, t.TempDir(), "agent", HookFormatClaude, bound, &enfOvCfg)
+	if reqDeny == nil || reqDeny.rule != "model_below_floor" {
+		t.Fatalf("enforce with lowered override should still deny unlisted lightweight model, got %+v", reqDeny)
+	}
+
+	// (3) enforce without override -> below-floor frontmatter tier falls back to blueprint default (flagship).
+	enfPlainCfg, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatal(err)
+	}
+	enfPlainCfg.OrchestrationMode = "subagents"
+	enfPlainCfg.Specialists.ModelRouting = "recommended"
+	enfPlainCfg.Specialists.ModelFloorEnforcement = "enforce"
+	enfPlainCfg.Specialists.TierMap = map[string]config.HarnessTierMap{
+		"claude": {
+			Standard: []string{"claude-sonnet-4"},
+			Flagship: []string{"claude-opus-4"},
+		},
+	}
+	reqPlain, _, _ := evaluateSingleWorkerModels([]string{"claude-sonnet-4"}, t.TempDir(), "agent", HookFormatClaude, bound, enfPlainCfg)
+	if reqPlain == nil || reqPlain.rule != "model_below_floor" || !strings.Contains(reqPlain.reason, "flagship") {
+		t.Fatalf("enforce without override expected deny referencing blueprint flagship, got %+v", reqPlain)
+	}
 }

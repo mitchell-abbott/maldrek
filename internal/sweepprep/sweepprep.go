@@ -15,10 +15,12 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -40,17 +42,22 @@ import (
 )
 
 const (
-	maxAutoSymbols              = 20
-	maxGrepLinesPerQuery        = 25
-	maxGrepLineChars            = 512
-	maxGrepRawLineBytes         = 4096
-	grepQueryTimeout            = 15 * time.Second
-	maxInteractionRefBytes      = 32_768
-	maxTestOutputBytes          = 16_384
-	maxArchitectSpecInlineBytes = 16 << 10
-	maxSymbolLineLen            = 512
-	defaultTestTimeoutSec       = 300
-	defaultBaselineMaxByte      = 100_000
+	maxAutoSymbols         = 20
+	maxGrepLinesPerQuery   = 25
+	maxGrepLineChars       = 512
+	maxGrepRawLineBytes    = 4096
+	grepQueryTimeout       = 15 * time.Second
+	maxInteractionRefBytes = 32_768
+	maxTestOutputBytes     = 16_384
+	maxSymbolLineLen       = 512
+	defaultTestTimeoutSec  = 300
+	defaultBaselineMaxByte = 100_000
+
+	DefaultContextWindowTokens = 200_000
+	MinMultiLaneMaxBytes       = 16_000
+	MaxMultiLaneMaxBytes       = 250_000
+	MinMultiLaneFileTrigger    = 4
+	MaxMultiLaneFileTrigger    = 15
 )
 
 var (
@@ -305,6 +312,7 @@ type ArchitectSpecSummary struct {
 	SpecSHA256           string                           `json:"spec_sha256,omitempty"`
 	OwnerCheckinRequired bool                             `json:"owner_checkin_required"`
 	OwnerCheckinReasons  []string                         `json:"owner_checkin_reasons"`
+	ProposedPaths        []string                         `json:"proposed_paths"`
 	Revisions            []sweepreceipt.SpecRevisionEntry `json:"revisions"`
 	Truncated            bool                             `json:"truncated"`
 	Content              string                           `json:"-"`
@@ -332,6 +340,7 @@ func (s *ArchitectSpecSummary) RedactedCopy() ArchitectSpecSummary {
 	if s == nil {
 		return ArchitectSpecSummary{
 			OwnerCheckinReasons: []string{},
+			ProposedPaths:       []string{},
 			Revisions:           []sweepreceipt.SpecRevisionEntry{},
 		}
 	}
@@ -349,6 +358,7 @@ func (s *ArchitectSpecSummary) RedactedCopy() ArchitectSpecSummary {
 		SpecSHA256:           sanitizeArchSpecInline(s.SpecSHA256),
 		OwnerCheckinRequired: s.OwnerCheckinRequired,
 		OwnerCheckinReasons:  sanitizeArchSpecInlineSlice(s.OwnerCheckinReasons),
+		ProposedPaths:        sanitizeArchSpecInlineSlice(s.ProposedPaths),
 		Revisions:            revs,
 		Truncated:            s.Truncated,
 		Content:              sanitizeArchSpecMultiline(s.Content),
@@ -441,7 +451,39 @@ type SweepOptions struct {
 	NoArchSpec            bool
 	Harnesses             []string
 	CacheDirOverride      string
+	ContextTokens         *int
+	MaxBytes              *int
+	Env                   map[string]string
 	Now                   *time.Time
+}
+
+// ReviewLaneJSON describes one disjoint subsystem review lane emitted by
+// multi-lane diff partitioning.
+type ReviewLaneJSON struct {
+	Index      int      `json:"index"`
+	Subsystems []string `json:"subsystems"`
+	Files      []string `json:"files"`
+	DiffBytes  int      `json:"diff_bytes"`
+	Oversized  bool     `json:"oversized"`
+}
+
+// MultiLanePartitionJSON summarizes context-window-scaled multi-lane review
+// partitioning for diff-scoped sweeps. Lanes is always non-nil (`[]`).
+type MultiLanePartitionJSON struct {
+	Enabled             bool             `json:"enabled"`
+	Active              bool             `json:"active"`
+	ContextTokens       int              `json:"context_tokens"`
+	ContextTokensSource string           `json:"context_tokens_source"`
+	LaneMaxBytes        int              `json:"lane_max_bytes"`
+	LaneFileTrigger     int              `json:"lane_file_trigger"`
+	Lanes               []ReviewLaneJSON `json:"lanes"`
+}
+
+// UntouchedBranchPackageJSON describes a branch-modified directory omitted from
+// the incremental diff or non-convergence oscillating set.
+type UntouchedBranchPackageJSON struct {
+	Directory string   `json:"directory"`
+	Files     []string `json:"files"`
 }
 
 // SweepPrepReport is the structured result returned by PrepareSweep.
@@ -495,9 +537,13 @@ type SweepPrepReport struct {
 	TestResult               *TestRunResult
 	PrescreenFindings        []prescreens.PrescreenFinding
 	OrchestrationMode        string
+	WorkflowStateMachine     string
 	PreCommit                bool
 	PriorFindings            *PreCommitPriorFindings
 	SiblingSurface           []SiblingSurfaceDir
+	BranchSiblingSurface     []SiblingSurfaceDir
+	MultiLanePartition       *MultiLanePartitionJSON
+	UntouchedBranchPackages  []UntouchedBranchPackageJSON
 	SimplifyEnabled          bool
 	SimplifyRequired         bool
 	SimplifyTriggers         []string
@@ -507,6 +553,7 @@ type SweepPrepReport struct {
 	OwnerCheckinRequired     bool
 	SimplifyReport           *simplify.SimplifyReport
 	ArchitectSpec            *ArchitectSpecSummary
+	SpecBoundaryDrift        []string
 }
 
 // SweepPrepJSONPayload is the exact snake_case JSON schema emitted by `stewardkit sweep-prep --json`.
@@ -559,6 +606,9 @@ type SweepPrepJSONPayload struct {
 	PreCommit                bool                          `json:"pre_commit,omitempty"`
 	PriorFindings            *PreCommitPriorFindings       `json:"prior_findings,omitempty"`
 	SiblingSurface           []SiblingSurfaceDir           `json:"sibling_surface"`
+	BranchSiblingSurface     []SiblingSurfaceDir           `json:"branch_sibling_surface,omitempty"`
+	MultiLanePartition       *MultiLanePartitionJSON       `json:"multi_lane_partition,omitempty"`
+	UntouchedBranchPackages  []UntouchedBranchPackageJSON  `json:"untouched_branch_packages,omitempty"`
 	SimplifyEnabled          bool                          `json:"simplify_enabled"`
 	SimplifyRequired         bool                          `json:"simplify_required"`
 	SimplifyTriggers         []string                      `json:"simplify_triggers"`
@@ -568,6 +618,7 @@ type SweepPrepJSONPayload struct {
 	OwnerCheckinRequired     *bool                         `json:"owner_checkin_required,omitempty"`
 	SimplifyReport           *simplify.SimplifyReport      `json:"simplify_report,omitempty"`
 	ArchitectSpec            *ArchitectSpecSummary         `json:"architect_spec,omitempty"`
+	SpecBoundaryDrift        []string                      `json:"spec_boundary_drift,omitempty"`
 }
 
 type sweepPrepJSONPayloadAlias SweepPrepJSONPayload
@@ -681,6 +732,9 @@ func (p SweepPrepJSONPayload) redactedCopy() SweepPrepJSONPayload {
 		PreCommit:                p.PreCommit,
 		PriorFindings:            cloneAndRedactPriorFindings(p.PriorFindings),
 		SiblingSurface:           cloneAndRedactSiblingSurface(p.SiblingSurface),
+		BranchSiblingSurface:     cloneAndRedactSiblingSurface(p.BranchSiblingSurface),
+		MultiLanePartition:       cloneAndRedactMultiLanePartition(p.MultiLanePartition),
+		UntouchedBranchPackages:  cloneAndRedactUntouchedBranchPackages(p.UntouchedBranchPackages),
 		SimplifyEnabled:          p.SimplifyEnabled,
 		SimplifyRequired:         p.SimplifyRequired,
 		SimplifyTriggers:         prescreens.RedactStringSlice(p.SimplifyTriggers),
@@ -690,6 +744,7 @@ func (p SweepPrepJSONPayload) redactedCopy() SweepPrepJSONPayload {
 		OwnerCheckinRequired:     ownerCheckinOut,
 		SimplifyReport:           simplifyReportOut,
 		ArchitectSpec:            archSpecOut,
+		SpecBoundaryDrift:        prescreens.RedactStringSlice(p.SpecBoundaryDrift),
 	}
 }
 
@@ -787,6 +842,9 @@ func (r *SweepPrepReport) ToJSONPayload() SweepPrepJSONPayload {
 		PreCommit:                r.PreCommit,
 		PriorFindings:            r.PriorFindings,
 		SiblingSurface:           r.SiblingSurface,
+		BranchSiblingSurface:     r.BranchSiblingSurface,
+		MultiLanePartition:       r.MultiLanePartition,
+		UntouchedBranchPackages:  r.UntouchedBranchPackages,
 		SimplifyEnabled:          r.SimplifyEnabled,
 		SimplifyRequired:         r.SimplifyRequired,
 		SimplifyTriggers:         r.SimplifyTriggers,
@@ -796,6 +854,7 @@ func (r *SweepPrepReport) ToJSONPayload() SweepPrepJSONPayload {
 		OwnerCheckinRequired:     ownerCheckinOut,
 		SimplifyReport:           simplifyReportOut,
 		ArchitectSpec:            r.ArchitectSpec,
+		SpecBoundaryDrift:        r.SpecBoundaryDrift,
 	}.redactedCopy()
 }
 
@@ -1136,17 +1195,56 @@ func runFoldedBarGateChecksWithResolvedGit(
 	return []checks.CheckResult{protCheck, blockedNewCheck, ratchetCheck, figCheck, specGenCheck, specFreshCheck, intentPropCheck}, nil
 }
 
-func resolveSweepNonConvergenceCheck(nc checks.CheckResult, ack bool) checks.CheckResult {
-	if nc.Status != checks.StatusWarn {
+func boolPtr(b bool) *bool { return &b }
+
+func shouldIncludeTriage(cfg *config.Config) bool {
+	if cfg == nil {
+		return false
+	}
+	return cfg.OrchestrationMode != "single-agent" && cfg.EffectiveWorkflow().IndependentTriage
+}
+
+func shouldIncludeCoordinator(cfg *config.Config) bool {
+	if cfg == nil {
+		return false
+	}
+	if cfg.OrchestrationMode == "single-agent" {
+		return false
+	}
+	wf := cfg.EffectiveWorkflow()
+	return wf.IndependentTriage ||
+		wf.StateMachine != "off" ||
+		cfg.EffectiveCoordinatorAckPause() != "off"
+}
+
+func resolveSweepNonConvergenceCheckWithMode(nc checks.CheckResult, ack bool, mode string) checks.CheckResult {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "off":
+		return checks.CheckResult{
+			Name:   "non_convergence",
+			Status: checks.StatusPass,
+			Detail: "skipped by workflow.non_convergence_mode = off",
+		}
+	case "advisory":
+		if nc.Status == checks.StatusFail {
+			nc.Status = checks.StatusWarn
+		}
+		if nc.Status == checks.StatusWarn && ack {
+			nc.Detail += " (acknowledged via --ack-non-convergence)"
+		}
+		return nc
+	default:
+		if nc.Status != checks.StatusWarn {
+			return nc
+		}
+		if ack {
+			nc.Detail += " (acknowledged via --ack-non-convergence)"
+			return nc
+		}
+		nc.Status = checks.StatusFail
+		nc.Detail += " (re-run with --ack-non-convergence only after owner check-in)"
 		return nc
 	}
-	if ack {
-		nc.Detail += " (acknowledged via --ack-non-convergence)"
-		return nc
-	}
-	nc.Status = checks.StatusFail
-	nc.Detail += " (re-run with --ack-non-convergence only after owner check-in)"
-	return nc
 }
 
 func runPreSweepChecks(
@@ -1164,7 +1262,7 @@ func runPreSweepChecks(
 	baselineMode bool,
 	explicitBaseRef *string,
 ) ([]checks.CheckResult, error) {
-	return runPreSweepChecksWithResolvedGit(
+	results, _, err := runPreSweepChecksWithResolvedGit(
 		ctx,
 		repoRoot,
 		cfg,
@@ -1182,6 +1280,7 @@ func runPreSweepChecks(
 		explicitBaseRef,
 		nil,
 	)
+	return results, err
 }
 
 func runPreSweepChecksWithResolvedGit(
@@ -1201,13 +1300,13 @@ func runPreSweepChecksWithResolvedGit(
 	baselineMode bool,
 	explicitBaseRef *string,
 	resolvedGitIn *checkbar.ResolvedGitInput,
-) ([]checks.CheckResult, error) {
+) ([]checks.CheckResult, []findings.NonConvergenceWarning, error) {
 	results := make([]checks.CheckResult, 0, 16)
 	results = append(results, doctor.CheckDiskSpaceWithOptions(repoRoot, cfg, nil, diskUsageFn))
 
 	syncDocChecks, err := checkbar.RunRepoSyncAndDocChecks(ctx, repoRoot, cfg, config.LoadOptions{HomeDir: homeDir})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	results = append(results, syncDocChecks...)
 
@@ -1228,7 +1327,7 @@ func runPreSweepChecksWithResolvedGit(
 	}
 	barChecks, err := runFoldedBarGateChecksWithResolvedGit(ctx, repoRoot, cfg, allowProtected, protBaseRef, resolvedGitIn)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	results = append(results, barChecks...)
 
@@ -1248,6 +1347,7 @@ func runPreSweepChecksWithResolvedGit(
 	if hygDiffBase == "" && resolvedGitIn != nil {
 		hygDiffBase = strings.TrimSpace(resolvedGitIn.DiffBase)
 	}
+	var nonConvWarnings []findings.NonConvergenceWarning
 	hygRep, hygErr := findings.CheckFindingsHygiene(ctx, repoRoot, findings.HygieneOptions{
 		BaseRef:          gateBaseRef,
 		DiffBase:         hygDiffBase,
@@ -1266,7 +1366,10 @@ func runPreSweepChecksWithResolvedGit(
 	} else {
 		results = append(results, hygRep.Check)
 		if hygRep.NonConvergenceCheck != nil {
-			results = append(results, resolveSweepNonConvergenceCheck(*hygRep.NonConvergenceCheck, ackNonConvergence))
+			results = append(results, resolveSweepNonConvergenceCheckWithMode(*hygRep.NonConvergenceCheck, ackNonConvergence, cfg.EffectiveNonConvergenceMode()))
+		}
+		if cfg.EffectiveNonConvergenceMode() != "off" && hygRep.List != nil && len(hygRep.List.NonConvergenceWarnings) > 0 {
+			nonConvWarnings = append([]findings.NonConvergenceWarning(nil), hygRep.List.NonConvergenceWarnings...)
 		}
 	}
 
@@ -1330,7 +1433,7 @@ func runPreSweepChecksWithResolvedGit(
 		}
 	}
 
-	return results, nil
+	return results, nonConvWarnings, nil
 }
 
 func isNontrivialSymbol(name string) bool {
@@ -2431,16 +2534,17 @@ type sweepRangeDiff struct {
 }
 
 type sweepCollectedDiffs struct {
-	reviewableFiles      []ChangedFile
-	exemptFiles          []ChangedFile
-	committedPaths       []string
-	diffStat             string
-	diffText             string
-	diffBytes            int
-	zeroChangeExit       bool
-	incrementalDiffStat  string
-	incrementalDiffText  string
-	incrementalDiffBytes int
+	reviewableFiles            []ChangedFile
+	exemptFiles                []ChangedFile
+	committedPaths             []string
+	diffStat                   string
+	diffText                   string
+	diffBytes                  int
+	zeroChangeExit             bool
+	incrementalReviewableFiles []ChangedFile
+	incrementalDiffStat        string
+	incrementalDiffText        string
+	incrementalDiffBytes       int
 }
 
 type sweepAuditResult struct {
@@ -2460,6 +2564,7 @@ type sweepAuditResult struct {
 	releaseTriggers          []skills.ReleaseTrigger
 	prescreenFindings        []prescreens.PrescreenFinding
 	checkList                []checks.CheckResult
+	nonConvWarnings          []findings.NonConvergenceWarning
 	ok                       bool
 	fusedSimplifyReport      *simplify.SimplifyReport
 	fusedSimplifyRan         bool
@@ -2597,6 +2702,12 @@ func resolveSweepGitState(
 	}
 
 	branchRes, branchErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--abbrev-ref", "HEAD")
+	if branchErr != nil && (ctx.Err() != nil || branchRes.ExitCode < 0 || errors.Is(branchErr, exec.ErrNotFound) || errors.Is(branchErr, gitutil.ErrOutputTooLarge)) {
+		return sweepGitState{}, &SweepPrepError{
+			Msg: fmt.Sprintf("unable to determine current branch: %s", gitutil.FormatGitErrDetail(branchErr, branchRes.Stderr)),
+			Err: branchErr,
+		}
+	}
 	branch := "HEAD"
 	if branchErr == nil {
 		if b := strings.TrimSpace(branchRes.Stdout); b != "" {
@@ -2606,6 +2717,12 @@ func resolveSweepGitState(
 
 	var mergeBase *string
 	mbRes, mbErr := gitutil.RunGit(ctx, gitToplevel, "merge-base", baseSHA, headSHA)
+	if mbErr != nil && (ctx.Err() != nil || mbRes.ExitCode < 0 || errors.Is(mbErr, exec.ErrNotFound) || errors.Is(mbErr, gitutil.ErrOutputTooLarge)) {
+		return sweepGitState{}, &SweepPrepError{
+			Msg: fmt.Sprintf("unable to compute merge-base for %s and %s: %s", prescreens.RedactSecretsInText(baseSHA), prescreens.RedactSecretsInText(headSHA), gitutil.FormatGitErrDetail(mbErr, mbRes.Stderr)),
+			Err: mbErr,
+		}
+	}
 	if mbErr == nil {
 		mbText := strings.TrimSpace(mbRes.Stdout)
 		if oidHexRE.MatchString(mbText) {
@@ -2641,15 +2758,16 @@ func runSweepPreChecksAndTests(
 	opts SweepOptions,
 	testTimeout int,
 	resolvedGitIn *checkbar.ResolvedGitInput,
-) ([]checks.CheckResult, *TestRunResult, bool, error) {
+) ([]checks.CheckResult, []findings.NonConvergenceWarning, *TestRunResult, bool, error) {
 	var (
-		checkList []checks.CheckResult
-		err       error
+		checkList       []checks.CheckResult
+		nonConvWarnings []findings.NonConvergenceWarning
+		err             error
 	)
 	if opts.SkipChecks {
 		checkList = []checks.CheckResult{}
 	} else {
-		checkList, err = runPreSweepChecksWithResolvedGit(
+		checkList, nonConvWarnings, err = runPreSweepChecksWithResolvedGit(
 			ctx,
 			root,
 			cfg,
@@ -2668,7 +2786,7 @@ func runSweepPreChecksAndTests(
 			resolvedGitIn,
 		)
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, nil, false, err
 		}
 	}
 
@@ -2677,12 +2795,12 @@ func runSweepPreChecksAndTests(
 		var testCheck checks.CheckResult
 		testResult, testCheck, err = runOptInTests(ctx, root, cfg, opts.TestCmd, testTimeout)
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, nil, false, err
 		}
 		checkList = append(checkList, testCheck)
 	}
 
-	return checkList, testResult, !checks.HasFailures(checkList), nil
+	return checkList, nonConvWarnings, testResult, !checks.HasFailures(checkList), nil
 }
 
 func collectRangeDiff(
@@ -2838,6 +2956,7 @@ func collectSweepDiffs(
 		if incErr != nil {
 			return sweepCollectedDiffs{}, incErr
 		}
+		collected.incrementalReviewableFiles = incDiff.reviewable
 		collected.incrementalDiffStat = incDiff.diffStat
 		collected.incrementalDiffText = incDiff.diffText
 		collected.incrementalDiffBytes = incDiff.diffBytes
@@ -3131,7 +3250,7 @@ func routeSweepSpecialistsPhase(
 	openFindingsCount := 0
 	keptSecurityFindings := false
 	var findingsRes *findings.FindingsListResult
-	if strings.ToLower(strings.TrimSpace(cfg.Profile)) != "light" && findings.HasActiveLedger(cfg) {
+	if (cfg.EffectiveFindingsHygieneMode() != "off" || cfg.EffectiveNonConvergenceMode() != "off") && findings.HasActiveLedger(cfg) {
 		listOpts := findings.ListOptions{
 			StatusFilter: "all",
 			HomeDir:      resolvedHome,
@@ -3153,8 +3272,8 @@ func routeSweepSpecialistsPhase(
 	}
 	round := inferSweepRound(prevSHAStr, findingsRes)
 
-	// I7B-13 (OD-4 Option A): escalate FreezeActive ONLY on a pre-existing freeze
-	// lockfile before opts.Freeze acquires a new lock, keeping routine Round 1 clean.
+	// Escalate FreezeActive ONLY on a pre-existing freeze lockfile before
+	// opts.Freeze acquires a new lock, keeping routine Round 1 clean.
 	freezeActiveSignal := false
 	if fRes, ferr := sweepreceipt.ReadFreezeState(ctx, root, sweepreceipt.FreezeOptions{
 		HomeDir: resolvedHome,
@@ -3163,7 +3282,7 @@ func routeSweepSpecialistsPhase(
 		freezeActiveSignal = true
 	}
 
-	includeCoordinator := cfg.OrchestrationMode != "single-agent" && cfg.Profile != "light"
+	includeCoordinator := shouldIncludeCoordinator(cfg)
 	includeDebugger := prevSHAStr != "" || openFindingsCount > 0
 	routing, merr := skills.MatchSkillsFromPaths(audit.reviewablePaths, inventory, skills.MatchFromPathsOptions{
 		SecuritySensitive:    audit.securityAuditRequired,
@@ -3178,7 +3297,7 @@ func routeSweepSpecialistsPhase(
 		ReleaseFiles:         relFiles,
 		IncludeCodeReview:    skills.Bool(true),
 		IncludeGitWorkflow:   cfg.OrchestrationMode != "single-agent",
-		IncludeTriage:        cfg.OrchestrationMode != "single-agent" && cfg.Profile != "light",
+		IncludeTriage:        shouldIncludeTriage(cfg),
 		IncludeCoordinator:   includeCoordinator,
 		IncludeDebugger:      includeDebugger,
 		AutoDetectSupporting: true,
@@ -3189,7 +3308,7 @@ func routeSweepSpecialistsPhase(
 			OpenFindings:          openFindingsCount,
 			FreezeActive:          freezeActiveSignal,
 			SecurityAuditRequired: audit.securityAuditRequired,
-			StrictProfile:         cfg.Profile == "strict",
+			StrictEnforcement:     config.IsStrictEnforcementActive(cfg),
 			KeptSecurityFindings:  keptSecurityFindings,
 		},
 		Harnesses:        filterHarnesses,
@@ -3213,18 +3332,512 @@ func sha256HexString(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func truncateUTF8Bytes(s string, maxBytes int) (string, bool) {
-	if len(s) <= maxBytes {
-		return s, false
+func cloneAndRedactMultiLanePartition(mp *MultiLanePartitionJSON) *MultiLanePartitionJSON {
+	if mp == nil {
+		return nil
 	}
-	if maxBytes <= 0 {
-		return "", true
+	lanes := make([]ReviewLaneJSON, len(mp.Lanes))
+	for i, l := range mp.Lanes {
+		lanes[i] = ReviewLaneJSON{
+			Index:      l.Index,
+			Subsystems: prescreens.RedactStringSlice(l.Subsystems),
+			Files:      prescreens.RedactStringSlice(l.Files),
+			DiffBytes:  l.DiffBytes,
+			Oversized:  l.Oversized,
+		}
 	}
-	cut := maxBytes
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
+	return &MultiLanePartitionJSON{
+		Enabled:             mp.Enabled,
+		Active:              mp.Active,
+		ContextTokens:       mp.ContextTokens,
+		ContextTokensSource: prescreens.RedactSecretsInText(mp.ContextTokensSource),
+		LaneMaxBytes:        mp.LaneMaxBytes,
+		LaneFileTrigger:     mp.LaneFileTrigger,
+		Lanes:               lanes,
 	}
-	return s[:cut], true
+}
+
+func cloneAndRedactUntouchedBranchPackages(pkgs []UntouchedBranchPackageJSON) []UntouchedBranchPackageJSON {
+	if len(pkgs) == 0 {
+		return nil
+	}
+	out := make([]UntouchedBranchPackageJSON, len(pkgs))
+	for i, p := range pkgs {
+		out[i] = UntouchedBranchPackageJSON{
+			Directory: prescreens.RedactSecretsInText(p.Directory),
+			Files:     prescreens.RedactStringSlice(p.Files),
+		}
+	}
+	return out
+}
+
+// ResolveEffectiveContextTokens resolves the context window token budget with
+// precedence: cli (--context-tokens) > env (STEWARDKIT_CONTEXT_TOKENS) >
+// config (workflow.context_window_tokens) > default (200000).
+func ResolveEffectiveContextTokens(cfg *config.Config, opts SweepOptions) (int, string, error) {
+	if opts.ContextTokens != nil {
+		if *opts.ContextTokens <= 0 {
+			return 0, "", &SweepPrepError{Msg: "--context-tokens must be a positive integer"}
+		}
+		return *opts.ContextTokens, "cli", nil
+	}
+	rawEnv := ""
+	if opts.Env != nil {
+		rawEnv = strings.TrimSpace(opts.Env["STEWARDKIT_CONTEXT_TOKENS"])
+	} else {
+		rawEnv = strings.TrimSpace(os.Getenv("STEWARDKIT_CONTEXT_TOKENS"))
+	}
+	if rawEnv != "" {
+		v, err := strconv.Atoi(rawEnv)
+		if err != nil || v <= 0 {
+			return 0, "", &SweepPrepError{Msg: fmt.Sprintf("invalid STEWARDKIT_CONTEXT_TOKENS=%q: must be a positive integer", prescreens.RedactSecretsInText(rawEnv))}
+		}
+		return v, "env", nil
+	}
+	if cfgTokens := cfg.EffectiveContextWindowTokens(); cfgTokens > 0 {
+		return cfgTokens, "config", nil
+	}
+	return DefaultContextWindowTokens, "default", nil
+}
+
+// ResolveMultiLaneThresholds derives lane byte and file trigger thresholds from
+// the effective context budget and an optional direct --max-bytes override.
+func ResolveMultiLaneThresholds(tokens int, maxBytesOverride *int) (int, int, error) {
+	var laneMaxBytes int
+	if maxBytesOverride != nil {
+		if *maxBytesOverride <= 0 {
+			return 0, 0, &SweepPrepError{Msg: "--max-bytes must be a positive integer"}
+		}
+		laneMaxBytes = *maxBytesOverride
+	} else {
+		laneMaxBytes = tokens / 2
+		if laneMaxBytes < MinMultiLaneMaxBytes {
+			laneMaxBytes = MinMultiLaneMaxBytes
+		}
+		if laneMaxBytes > MaxMultiLaneMaxBytes {
+			laneMaxBytes = MaxMultiLaneMaxBytes
+		}
+	}
+	laneFileTrigger := laneMaxBytes / 6_500
+	if laneFileTrigger < MinMultiLaneFileTrigger {
+		laneFileTrigger = MinMultiLaneFileTrigger
+	}
+	if laneFileTrigger > MaxMultiLaneFileTrigger {
+		laneFileTrigger = MaxMultiLaneFileTrigger
+	}
+	return laneMaxBytes, laneFileTrigger, nil
+}
+
+// multiLaneSubsystemKey groups diff-sweep multi-lane review files using a
+// 2-segment key under common multi-package container roots while leaving
+// baselineSubsystemKey untouched.
+func multiLaneSubsystemKey(relPath string) string {
+	trimmed := strings.Trim(path.Clean(filepath.ToSlash(relPath)), "/")
+	if trimmed == "" || trimmed == "." {
+		return "(root)"
+	}
+	parts := strings.Split(trimmed, "/")
+	if len(parts) <= 1 {
+		return "(root)"
+	}
+	if len(parts) >= 3 {
+		switch parts[0] {
+		case "src", "packages", "apps", "internal", "cmd", "pkg", "lib", "services":
+			return parts[0] + "/" + parts[1]
+		}
+	}
+	return parts[0]
+}
+
+// extractDiffGitHeaderDestPath parses the destination path from a
+// `diff --git <a-path> <b-path>` line as a fallback for mode-only sections
+// that carry no `+++`, `rename to`, `copy to`, or `---` headers.
+func extractDiffGitHeaderDestPath(trimmedLine, repoSubpath string, caseInsensitive bool) string {
+	if !strings.HasPrefix(trimmedLine, "diff --git ") {
+		return ""
+	}
+	rest := trimmedLine[len("diff --git "):]
+	var rawDest string
+	if idx := strings.LastIndex(rest, " \"b/"); idx >= 0 {
+		rawDest = rest[idx+1:]
+	} else if idx := strings.LastIndex(rest, " b/"); idx >= 0 {
+		rawDest = rest[idx+1:]
+	} else {
+		return ""
+	}
+	target := prescreens.ParseDiffTargetPath(rawDest)
+	if target == "" || target == "/dev/null" {
+		return ""
+	}
+	gitPath := strings.TrimPrefix(target, "b/")
+	rel, inside := prescreens.ToRepoRel(gitPath, repoSubpath, caseInsensitive)
+	if !inside || rel == "" || rel == "." {
+		return ""
+	}
+	return strings.TrimPrefix(path.Clean(rel), "./")
+}
+
+// countDiffBytesByFile linearly scans unified diff sections and sums raw byte
+// length per repo-relative destination path using hunk-aware header parsing.
+func countDiffBytesByFile(diffText, repoSubpath string, caseInsensitive bool) map[string]int {
+	out := make(map[string]int)
+	if diffText == "" {
+		return out
+	}
+
+	normalizeDiffPath := func(raw, stripPrefix string) string {
+		target := prescreens.ParseDiffTargetPath(raw)
+		if target == "" || target == "/dev/null" {
+			return ""
+		}
+		gitPath := target
+		if stripPrefix != "" {
+			gitPath = strings.TrimPrefix(gitPath, stripPrefix)
+		}
+		rel, inside := prescreens.ToRepoRel(gitPath, repoSubpath, caseInsensitive)
+		if !inside || rel == "" || rel == "." {
+			return ""
+		}
+		return strings.TrimPrefix(path.Clean(rel), "./")
+	}
+
+	inSection := false
+	inHunk := false
+	sectionBytes := 0
+	plusPath := ""
+	renamePath := ""
+	minusPath := ""
+	headerFallback := ""
+
+	flush := func() {
+		if !inSection || sectionBytes == 0 {
+			return
+		}
+		target := plusPath
+		if target == "" {
+			target = renamePath
+		}
+		if target == "" {
+			target = minusPath
+		}
+		if target == "" {
+			target = headerFallback
+		}
+		if target != "" {
+			key := target
+			if caseInsensitive {
+				key = strings.ToLower(key)
+			}
+			out[key] += sectionBytes
+		}
+	}
+
+	rest := diffText
+	for len(rest) > 0 {
+		nl := strings.IndexByte(rest, '\n')
+		var line string
+		if nl < 0 {
+			line = rest
+			rest = ""
+		} else {
+			line = rest[:nl+1]
+			rest = rest[nl+1:]
+		}
+		trimmed := strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+		if strings.HasPrefix(line, "diff --git ") {
+			flush()
+			inSection = true
+			inHunk = false
+			plusPath = ""
+			renamePath = ""
+			minusPath = ""
+			headerFallback = extractDiffGitHeaderDestPath(trimmed, repoSubpath, caseInsensitive)
+			sectionBytes = len(line)
+			continue
+		}
+		if !inSection {
+			continue
+		}
+		if !inHunk {
+			switch {
+			case strings.HasPrefix(trimmed, "+++ "):
+				if p := normalizeDiffPath(trimmed[4:], "b/"); p != "" {
+					plusPath = p
+				}
+			case strings.HasPrefix(trimmed, "--- "):
+				if p := normalizeDiffPath(trimmed[4:], "a/"); p != "" {
+					minusPath = p
+				}
+			case strings.HasPrefix(trimmed, "rename to "):
+				if p := normalizeDiffPath(trimmed[len("rename to "):], ""); p != "" {
+					renamePath = p
+				}
+			case strings.HasPrefix(trimmed, "copy to "):
+				if p := normalizeDiffPath(trimmed[len("copy to "):], ""); p != "" {
+					renamePath = p
+				}
+			case strings.HasPrefix(trimmed, "@@ "):
+				inHunk = true
+			}
+		}
+		sectionBytes += len(line)
+	}
+	flush()
+	return out
+}
+
+func buildMultiLanePartition(
+	cfg *config.Config,
+	opts SweepOptions,
+	effectiveZeroChange bool,
+	diffText string,
+	diffBytes int,
+	reviewableFiles []ChangedFile,
+	repoSubpath string,
+	caseInsensitive bool,
+) (*MultiLanePartitionJSON, error) {
+	tokens, source, err := ResolveEffectiveContextTokens(cfg, opts)
+	if err != nil {
+		return nil, err
+	}
+	laneMaxBytes, laneFileTrigger, err := ResolveMultiLaneThresholds(tokens, opts.MaxBytes)
+	if err != nil {
+		return nil, err
+	}
+	enabled := cfg.EffectiveMultiLanePartition()
+	mp := &MultiLanePartitionJSON{
+		Enabled:             enabled,
+		Active:              false,
+		ContextTokens:       tokens,
+		ContextTokensSource: source,
+		LaneMaxBytes:        laneMaxBytes,
+		LaneFileTrigger:     laneFileTrigger,
+		Lanes:               []ReviewLaneJSON{},
+	}
+	if !enabled || effectiveZeroChange || len(reviewableFiles) == 0 {
+		return mp, nil
+	}
+
+	perFileBytes := countDiffBytesByFile(diffText, repoSubpath, caseInsensitive)
+	type subFileEntry struct {
+		path  string
+		bytes int
+	}
+	type subBucket struct {
+		subsystem string
+		files     []subFileEntry
+		bytes     int
+		oversized bool
+	}
+	bucketsByKey := make(map[string]*subBucket)
+	for _, cf := range reviewableFiles {
+		norm := strings.TrimPrefix(path.Clean(filepath.ToSlash(strings.TrimSpace(cf.Path))), "./")
+		if norm == "" || norm == "." {
+			continue
+		}
+		sub := multiLaneSubsystemKey(norm)
+		b, ok := bucketsByKey[sub]
+		if !ok {
+			b = &subBucket{subsystem: sub}
+			bucketsByKey[sub] = b
+		}
+		lookupKey := norm
+		if caseInsensitive {
+			lookupKey = strings.ToLower(lookupKey)
+		}
+		fb := perFileBytes[lookupKey]
+		b.files = append(b.files, subFileEntry{path: norm, bytes: fb})
+		b.bytes += fb
+		if fb > laneMaxBytes {
+			b.oversized = true
+		}
+	}
+	distinctSubsystems := len(bucketsByKey)
+	if !(diffBytes > laneMaxBytes || (len(reviewableFiles) > laneFileTrigger && distinctSubsystems >= 2)) {
+		return mp, nil
+	}
+
+	keys := make([]string, 0, len(bucketsByKey))
+	for k := range bucketsByKey {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	var lanes []ReviewLaneJSON
+	var cur *ReviewLaneJSON
+	flush := func() {
+		if cur != nil {
+			sort.Strings(cur.Subsystems)
+			sort.Strings(cur.Files)
+			cur.Index = len(lanes) + 1
+			lanes = append(lanes, *cur)
+			cur = nil
+		}
+	}
+	for _, k := range keys {
+		b := bucketsByKey[k]
+		sort.Slice(b.files, func(i, j int) bool {
+			return b.files[i].path < b.files[j].path
+		})
+		if b.bytes > laneMaxBytes || b.oversized || len(b.files) > laneFileTrigger {
+			flush()
+			var subFiles []string
+			subBytes := 0
+			flushSub := func() {
+				if len(subFiles) > 0 {
+					lanes = append(lanes, ReviewLaneJSON{
+						Index:      len(lanes) + 1,
+						Subsystems: []string{b.subsystem},
+						Files:      subFiles,
+						DiffBytes:  subBytes,
+						Oversized:  false,
+					})
+					subFiles = nil
+					subBytes = 0
+				}
+			}
+			for _, fe := range b.files {
+				if fe.bytes > laneMaxBytes {
+					flushSub()
+					lanes = append(lanes, ReviewLaneJSON{
+						Index:      len(lanes) + 1,
+						Subsystems: []string{b.subsystem},
+						Files:      []string{fe.path},
+						DiffBytes:  fe.bytes,
+						Oversized:  true,
+					})
+					continue
+				}
+				if len(subFiles) > 0 && (subBytes+fe.bytes > laneMaxBytes || len(subFiles) >= laneFileTrigger) {
+					flushSub()
+				}
+				subFiles = append(subFiles, fe.path)
+				subBytes += fe.bytes
+			}
+			flushSub()
+			continue
+		}
+		if cur != nil && (cur.DiffBytes+b.bytes > laneMaxBytes || len(cur.Files)+len(b.files) > laneFileTrigger) {
+			flush()
+		}
+		if cur == nil {
+			cur = &ReviewLaneJSON{
+				Subsystems: []string{},
+				Files:      []string{},
+			}
+		}
+		cur.Subsystems = append(cur.Subsystems, b.subsystem)
+		for _, fe := range b.files {
+			cur.Files = append(cur.Files, fe.path)
+		}
+		cur.DiffBytes += b.bytes
+	}
+	flush()
+	if lanes == nil {
+		lanes = []ReviewLaneJSON{}
+	}
+	active := len(lanes) >= 2 || (len(lanes) == 1 && lanes[0].Oversized)
+	if !active {
+		mp.Active = false
+		mp.Lanes = []ReviewLaneJSON{}
+		return mp, nil
+	}
+	mp.Active = true
+	mp.Lanes = lanes
+	return mp, nil
+}
+
+func buildUntouchedBranchPackages(
+	reviewableFiles []ChangedFile,
+	effectiveZeroChange bool,
+	prevSHA *string,
+	incrementalReviewableFiles []ChangedFile,
+	cfg *config.Config,
+	nonConvActive bool,
+	nonConvFiles map[string]bool,
+	caseInsensitive bool,
+) []UntouchedBranchPackageJSON {
+	if effectiveZeroChange || len(reviewableFiles) == 0 {
+		return nil
+	}
+	triggerByPrev := prevSHA != nil && strings.TrimSpace(*prevSHA) != ""
+	triggerByNC := nonConvActive && cfg.EffectiveNonConvergenceMode() != "off"
+	if !triggerByPrev && !triggerByNC {
+		return nil
+	}
+	dirFiles := make(map[string][]string)
+	dirDisplay := make(map[string]string)
+	for _, cf := range reviewableFiles {
+		norm := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(cf.Path)), "./")
+		if norm == "" {
+			continue
+		}
+		dir := filepath.ToSlash(filepath.Dir(norm))
+		if dir == "" {
+			dir = "."
+		}
+		key := dir
+		if caseInsensitive {
+			key = strings.ToLower(dir)
+		}
+		if prev, ok := dirDisplay[key]; !ok || dir < prev {
+			dirDisplay[key] = dir
+		}
+		dirFiles[key] = append(dirFiles[key], norm)
+	}
+	if len(dirFiles) < 2 {
+		return nil
+	}
+
+	touchedDirs := make(map[string]bool)
+	markDir := func(p string) {
+		norm := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(p)), "./")
+		if norm == "" {
+			return
+		}
+		dir := filepath.ToSlash(filepath.Dir(norm))
+		if dir == "" {
+			dir = "."
+		}
+		if caseInsensitive {
+			dir = strings.ToLower(dir)
+		}
+		touchedDirs[dir] = true
+	}
+
+	if triggerByPrev {
+		for _, cf := range incrementalReviewableFiles {
+			markDir(cf.Path)
+		}
+	} else {
+		for p := range nonConvFiles {
+			markDir(p)
+		}
+	}
+
+	dirKeys := make([]string, 0, len(dirFiles))
+	for key := range dirFiles {
+		if touchedDirs[key] {
+			continue
+		}
+		dirKeys = append(dirKeys, key)
+	}
+	if len(dirKeys) == 0 {
+		return nil
+	}
+	sort.Slice(dirKeys, func(i, j int) bool {
+		return dirDisplay[dirKeys[i]] < dirDisplay[dirKeys[j]]
+	})
+	out := make([]UntouchedBranchPackageJSON, 0, len(dirKeys))
+	for _, key := range dirKeys {
+		files := dirFiles[key]
+		sort.Strings(files)
+		out = append(out, UntouchedBranchPackageJSON{
+			Directory: dirDisplay[key],
+			Files:     files,
+		})
+	}
+	return out
 }
 
 func resolveArchitectSpecForSweep(
@@ -3255,7 +3868,6 @@ func resolveArchitectSpecForSweep(
 		}
 		redacted := sanitizeArchSpecMultiline(rawContent)
 		specSHA := sha256HexString(redacted)
-		bounded, truncated := truncateUTF8Bytes(redacted, maxArchitectSpecInlineBytes)
 		return &ArchitectSpecSummary{
 			Present:              true,
 			Source:               "flag",
@@ -3265,8 +3877,8 @@ func resolveArchitectSpecForSweep(
 			OwnerCheckinRequired: false,
 			OwnerCheckinReasons:  []string{},
 			Revisions:            []sweepreceipt.SpecRevisionEntry{},
-			Truncated:            truncated,
-			Content:              bounded,
+			Truncated:            false,
+			Content:              redacted,
 		}, nil
 	}
 	if mode == config.ModeExcluded || branch == "" || branch == "HEAD" {
@@ -3284,7 +3896,6 @@ func resolveArchitectSpecForSweep(
 	}
 	meta := showRes.Metadata.RedactedCopy()
 	redacted := sanitizeArchSpecMultiline(showRes.Content)
-	bounded, truncated := truncateUTF8Bytes(redacted, maxArchitectSpecInlineBytes)
 	summary := &ArchitectSpecSummary{
 		Present:              true,
 		Source:               "branch-store",
@@ -3295,9 +3906,10 @@ func resolveArchitectSpecForSweep(
 		SpecSHA256:           meta.SpecSHA256,
 		OwnerCheckinRequired: meta.OwnerCheckinRequired,
 		OwnerCheckinReasons:  meta.OwnerCheckinReasons,
+		ProposedPaths:        meta.ProposedPaths,
 		Revisions:            meta.Revisions,
-		Truncated:            truncated,
-		Content:              bounded,
+		Truncated:            false,
+		Content:              redacted,
 	}
 	rc := summary.RedactedCopy()
 	return &rc, nil
@@ -3325,6 +3937,12 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 	}
 	if opts.Freeze && len(opts.ScopePaths) > 0 {
 		return nil, &SweepPrepError{Msg: "cannot combine --freeze with --scope"}
+	}
+	if opts.Freeze && opts.SkipChecks {
+		return nil, &SweepPrepError{Msg: "cannot combine --freeze with --skip-checks"}
+	}
+	if opts.Freeze && opts.IncludePrescreens != nil && !*opts.IncludePrescreens {
+		return nil, &SweepPrepError{Msg: "cannot combine --freeze with --no-prescreens"}
 	}
 	if len(opts.ScopePaths) > 0 && opts.PrevSHA != nil {
 		return nil, &SweepPrepError{Msg: "cannot combine --scope with --prev-sha"}
@@ -3440,7 +4058,7 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 		}
 	}
 
-	checkList, testResult, ok, err := runSweepPreChecksAndTests(ctx, root, cfg, gitState, effectiveBase, resolvedHome, opts, testTimeout, resolvedGitIn)
+	checkList, nonConvWarnings, testResult, ok, err := runSweepPreChecksAndTests(ctx, root, cfg, gitState, effectiveBase, resolvedHome, opts, testTimeout, resolvedGitIn)
 	if err != nil {
 		return nil, err
 	}
@@ -3449,6 +4067,7 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 	if err != nil {
 		return nil, err
 	}
+	audit.nonConvWarnings = nonConvWarnings
 
 	// Unconditionally redact matched secrets ONCE after static pre-screens complete,
 	// releasing raw unredacted diff buffers so GC can reclaim them.
@@ -3531,14 +4150,14 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 		audit.releaseTriggers = []skills.ReleaseTrigger{}
 	}
 
-	requiredReviewPasses := sweepreceipt.ComputeRequiredReviewPasses(
+	requiredReviewPasses := sweepreceipt.ComputeRequiredReviewPassesForWorkflow(
 		effectiveZeroChange,
 		audit.securityAuditRequired,
 		audit.performanceAuditRequired,
 		simp.required,
 		audit.verifierAuditRequired,
 		audit.releaseAuditRequired,
-		cfg.Profile,
+		cfg.Workflow.IndependentTriage,
 	)
 
 	if hasTreeHash && !gitState.dirty {
@@ -3596,10 +4215,53 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 		return nil, err
 	}
 
+	multiLanePartition, err := buildMultiLanePartition(cfg, opts, effectiveZeroChange, redactedDiffText, diffBytes, diffs.reviewableFiles, repoSubpath, caseInsensitive)
+	if err != nil {
+		return nil, err
+	}
+	nonConvActive := false
+	for _, chk := range audit.checkList {
+		if chk.Name == "non_convergence" && chk.Status != checks.StatusPass {
+			nonConvActive = true
+			break
+		}
+	}
+	nonConvFiles := make(map[string]bool)
+	if nonConvActive && len(audit.nonConvWarnings) > 0 {
+		normalizeRel := func(p string) string {
+			n := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(p)), "./")
+			if caseInsensitive {
+				n = strings.ToLower(n)
+			}
+			return n
+		}
+		warnedPaths := make(map[string]bool, len(audit.nonConvWarnings))
+		for _, w := range audit.nonConvWarnings {
+			if norm := normalizeRel(w.File); norm != "" {
+				warnedPaths[norm] = true
+			}
+		}
+		for _, cf := range diffs.reviewableFiles {
+			if warnedPaths[normalizeRel(cf.Path)] {
+				nonConvFiles[cf.Path] = true
+			}
+		}
+	}
+	untouchedBranchPkgs := buildUntouchedBranchPackages(
+		diffs.reviewableFiles,
+		effectiveZeroChange,
+		gitState.resolvedPrevSHA,
+		diffs.incrementalReviewableFiles,
+		cfg,
+		nonConvActive,
+		nonConvFiles,
+		caseInsensitive,
+	)
+
 	freezeActive := false
 	freezePath := ""
 	var freezeOpts sweepreceipt.FreezeOptions
-	if opts.Freeze && audit.ok && !pauseRequired {
+	if opts.Freeze && audit.ok && !pauseRequired && !effectiveZeroChange && (!hasTreeHash || pendingReceiptRecorded) {
 		freezeOpts = sweepreceipt.FreezeOptions{
 			BaseRef: effectiveBase,
 			Reason:  "sweep-prep --freeze",
@@ -3629,6 +4291,7 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 	bundleMarkdown := renderHandoffBundle(HandoffRenderInput{
 		Mode:                     cfg.Mode,
 		Profile:                  cfg.Profile,
+		IndependentTriage:        boolPtr(cfg.Workflow.IndependentTriage),
 		Branch:                   gitState.branch,
 		BaseRef:                  effectiveBase,
 		BaseSHA:                  gitState.baseSHA,
@@ -3680,6 +4343,8 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 		SimplifyReport:           simp.report,
 		ArchitectSpec:            archSpec,
 		ConfigWarnings:           cfg.ConfigWarnings,
+		MultiLanePartition:       multiLanePartition,
+		UntouchedBranchPackages:  untouchedBranchPkgs,
 	}, true)
 
 	var bundlePath *string
@@ -3697,6 +4362,7 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 	return &SweepPrepReport{
 		OK:                       audit.ok,
 		Mode:                     cfg.Mode,
+		WorkflowStateMachine:     cfg.EffectiveWorkflow().StateMachine,
 		RepoRoot:                 root,
 		GitToplevel:              gitToplevel,
 		Branch:                   gitState.branch,
@@ -3752,6 +4418,8 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 		OwnerCheckinRequired:     false,
 		SimplifyReport:           simp.report,
 		ArchitectSpec:            archSpec,
+		MultiLanePartition:       multiLanePartition,
+		UntouchedBranchPackages:  untouchedBranchPkgs,
 	}, nil
 }
 

@@ -1647,7 +1647,7 @@ func MatchSkillsForDomains(
 		if err != nil {
 			return DiffSkillRouting{}, err
 		}
-		enrichDomainMatchMetadata(&outcome.match, filteredTierMap, opts.Harnesses)
+		enrichDomainMatchMetadataWithConfig(&outcome.match, policy.effectiveCfg, filteredTierMap, opts.Harnesses)
 		domainMatches = append(domainMatches, outcome.match)
 		hasDomain[dom.Domain] = true
 		if dom.Domain == "coordinator" {
@@ -1674,7 +1674,7 @@ func MatchSkillsForDomains(
 		if saErr != nil {
 			return DiffSkillRouting{}, saErr
 		}
-		enrichDomainMatchMetadata(&saMatch, filteredTierMap, opts.Harnesses)
+		enrichDomainMatchMetadataWithConfig(&saMatch, policy.effectiveCfg, filteredTierMap, opts.Harnesses)
 		domainMatches = append(domainMatches, saMatch)
 		if saInvalidRepo {
 			hasInvalidRepoSkill = true
@@ -1694,7 +1694,7 @@ func MatchSkillsForDomains(
 	if !strings.EqualFold(coordModelRouting, "off") && (coordBinding != nil || opts.IncludeCoordinator || opts.Config != nil) {
 		if coordBinding == nil && session.hasRepoRoot {
 			if probed, ok := session.probeExistingDomainReadOnly("coordinator"); ok {
-				enrichDomainMatchMetadata(&probed, filteredTierMap, opts.Harnesses)
+				enrichDomainMatchMetadataWithConfig(&probed, policy.effectiveCfg, filteredTierMap, opts.Harnesses)
 				coordBinding = &probed
 			}
 		}
@@ -1702,10 +1702,10 @@ func MatchSkillsForDomains(
 		if opts.SecuritySensitive {
 			signals.SecurityAuditRequired = true
 		}
-		if policy.effectiveCfg != nil && policy.effectiveCfg.Profile == "strict" {
-			signals.StrictProfile = true
+		if config.IsStrictEnforcementActive(policy.effectiveCfg) {
+			signals.StrictEnforcement = true
 		}
-		rec := ComputeCoordinatorRecommendation(coordBinding, signals, filteredTierMap, opts.Harnesses)
+		rec := ComputeCoordinatorRecommendationWithConfig(coordBinding, signals, policy.effectiveCfg, filteredTierMap, opts.Harnesses)
 		coordRec = &rec
 	}
 
@@ -1732,6 +1732,8 @@ func MatchSkillsForDomains(
 		TailorRequiredDomains:        tailorRequired,
 		CoordinatorRecommendation:    coordRec,
 		CoordinatorModelRouting:      coordModelRouting,
+		CoordinatorAckPause:          policy.effectiveCfg.EffectiveCoordinatorAckPause(),
+		ModelFloorEnforcement:        policy.effectiveCfg.EffectiveModelFloorEnforcement(),
 		TierMap:                      filteredTierMap,
 	}, nil
 }
@@ -2188,8 +2190,8 @@ func MatchSkillsFromDiff(
 		ReleaseFiles:         relFiles,
 		IncludeCodeReview:    Bool(true),
 		IncludeGitWorkflow:   cfg.OrchestrationMode != "single-agent",
-		IncludeTriage:        cfg.OrchestrationMode != "single-agent" && cfg.Profile != "light",
-		IncludeCoordinator:   cfg.OrchestrationMode != "single-agent" && cfg.Profile != "light",
+		IncludeTriage:        cfg.OrchestrationMode != "single-agent" && cfg.Workflow.IndependentTriage,
+		IncludeCoordinator:   cfg.OrchestrationMode != "single-agent" && (cfg.Workflow.IndependentTriage || cfg.Workflow.StateMachine != "off" || cfg.Specialists.CoordinatorAckPause != "off"),
 		IncludeDebugger:      includeDebugger,
 		AutoDetectSupporting: true,
 		CoordinatorSignals: CoordinatorEscalationSignals{
@@ -2200,7 +2202,7 @@ func MatchSkillsFromDiff(
 			OpenFindings:          opts.OpenFindings,
 			SecurityAuditRequired: auditEval.SecurityAuditRequired,
 			KeptSecurityFindings:  opts.KeptSecurityFindings,
-			StrictProfile:         cfg.Profile == "strict",
+			StrictEnforcement:     config.IsStrictEnforcementActive(cfg),
 			IsBaseline:            opts.IsBaseline,
 		},
 		Harnesses:        opts.Harnesses,

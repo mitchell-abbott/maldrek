@@ -673,6 +673,15 @@ func TestAllCLISubcommandsErrorEnvelopeAndExitCodes(t *testing.T) {
 		"spec validate":        {"--branch", "feat/x", "--json", brokenRepo},
 		"spec show":            {"--branch", "feat/x", "--json", brokenRepo},
 		"spec clear":           {"--branch", "feat/x", "--json", brokenRepo},
+		"workflow init":        {"--mode", "detailed", "--branch", "feat/x", "--json", brokenRepo},
+		"workflow plan":        {"--mode", "detailed", "--branch", "feat/x", "--json", brokenRepo},
+		"workflow confirm":     {"--owner-approved", "--branch", "feat/x", "--json", brokenRepo},
+		"workflow status":      {"--branch", "feat/x", "--json", brokenRepo},
+		"workflow advance":     {"--to", "S4", "--branch", "feat/x", "--json", brokenRepo},
+		"workflow task add":    {"--id", "t1", "--slot", "in_loop", "--title", "Audit", "--branch", "feat/x", "--json", brokenRepo},
+		"workflow task record": {"--id", "t1", "--status", "clean", "--branch", "feat/x", "--json", brokenRepo},
+		"workflow task remove": {"--id", "t1", "--reason", "cleanup", "--branch", "feat/x", "--json", brokenRepo},
+		"workflow reset":       {"--reason", "reset", "--branch", "feat/x", "--json", brokenRepo},
 	}
 
 	// Pure in-memory read-only `cobra.NoArgs` commands that inspect only compiled

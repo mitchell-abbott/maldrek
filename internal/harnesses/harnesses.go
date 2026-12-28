@@ -350,9 +350,9 @@ func resolveSpecPathsWithEnv(
 	switch spec.ID {
 	case "opencode", "goose", "amp":
 		var base string
-		if isWindowsPlatform(plat) {
+		if fsutil.IsWindowsPlatform(plat) {
 			appdata := strings.TrimSpace(lookupEnv("APPDATA"))
-			useAppData := fsutil.IsTrulyAbsoluteEnvPath(appdata)
+			useAppData := fsutil.IsTrulyAbsoluteEnvPathForOS(appdata, plat)
 			if useAppData && ambientEnv && customHome && !isContainedInHome(appdata, homePath) {
 				useAppData = false
 			}
@@ -367,7 +367,8 @@ func resolveSpecPathsWithEnv(
 			}
 		} else {
 			xdg := strings.TrimSpace(lookupEnv("XDG_CONFIG_HOME"))
-			useXDG := xdg != "" && !strings.ContainsRune(xdg, 0) && filepath.IsAbs(xdg)
+			useXDG := fsutil.IsTrulyAbsoluteEnvPathForOS(xdg, plat) ||
+				(runtime.GOOS == "windows" && fsutil.IsTrulyAbsoluteEnvPathForOS(xdg, "windows"))
 			if useXDG && ambientEnv && customHome && !isContainedInHome(xdg, homePath) {
 				useXDG = false
 			}
@@ -387,12 +388,8 @@ func resolveSpecPathsWithEnv(
 
 	case "hermes":
 		hermesHome := strings.TrimSpace(lookupEnv("HERMES_HOME"))
-		var useHermesHome bool
-		if isWindowsPlatform(plat) {
-			useHermesHome = fsutil.IsTrulyAbsoluteEnvPath(hermesHome)
-		} else {
-			useHermesHome = hermesHome != "" && !strings.ContainsRune(hermesHome, 0) && filepath.IsAbs(hermesHome)
-		}
+		useHermesHome := fsutil.IsTrulyAbsoluteEnvPathForOS(hermesHome, plat) ||
+			(!fsutil.IsWindowsPlatform(plat) && runtime.GOOS == "windows" && fsutil.IsTrulyAbsoluteEnvPathForOS(hermesHome, "windows"))
 		if useHermesHome && ambientEnv && customHome && !isContainedInHome(hermesHome, homePath) {
 			useHermesHome = false
 		}
@@ -628,10 +625,6 @@ func fileExistsSafe(p string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-func isWindowsPlatform(plat string) bool {
-	return plat == "windows" || plat == "win32"
-}
-
 func isContainedInHome(raw, homeResolved string) bool {
 	expanded, err := config.ExpandUser(raw)
 	if err != nil {
@@ -644,10 +637,10 @@ func isContainedInHome(raw, homeResolved string) bool {
 	return fsutil.IsWithinRoot(homeResolved, resolved)
 }
 
-func equalResolvedPath(a, b string) bool {
+func equalResolvedPath(a, b, plat string) bool {
 	ca := filepath.Clean(a)
 	cb := filepath.Clean(b)
-	if runtime.GOOS == "windows" {
+	if fsutil.IsWindowsPlatform(plat) {
 		return strings.EqualFold(ca, cb)
 	}
 	return ca == cb
@@ -684,7 +677,7 @@ func resolveHomeEnv(opts config.ResolveOptions) (plat, homePath string, customHo
 		if err != nil {
 			return "", "", false, nil, fmt.Errorf("unable to resolve home directory %s: %w", opts.HomeDir, err)
 		}
-		customHome = realHome == "" || !equalResolvedPath(homePath, realHome)
+		customHome = realHome == "" || !equalResolvedPath(homePath, realHome, plat)
 	} else {
 		homePath = realHome
 		customHome = false

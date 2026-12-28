@@ -33,12 +33,13 @@ const (
 	winErrLockViolation    syscall.Errno = 33 // ERROR_LOCK_VIOLATION
 
 	// Valid single-use escape-hatch action identifiers.
-	AllowActionLeadEdit      = "lead-edit"
-	AllowActionGitMutate     = "git-mutate"
-	AllowActionProtectedFile = "protected-file"
-	AllowActionModelInherit  = "model-inherit"
-	AllowActionArchitectSpec = "architect-spec"
-	AllowActionAll           = "all"
+	AllowActionLeadEdit         = "lead-edit"
+	AllowActionGitMutate        = "git-mutate"
+	AllowActionProtectedFile    = "protected-file"
+	AllowActionModelInherit     = "model-inherit"
+	AllowActionArchitectSpec    = "architect-spec"
+	AllowActionWorkflowOverride = "workflow-override"
+	AllowActionAll              = "all"
 
 	// Default and maximum TTL bounds for single-use escape-hatch tokens.
 	DefaultAllowOnceTTL = 10 * time.Minute
@@ -59,18 +60,36 @@ var (
 		AllowActionProtectedFile,
 		AllowActionModelInherit,
 		AllowActionArchitectSpec,
+		AllowActionWorkflowOverride,
 		AllowActionAll,
 	}
 
 	validAllowActionSet = map[string]bool{
-		AllowActionLeadEdit:      true,
-		AllowActionGitMutate:     true,
-		AllowActionProtectedFile: true,
-		AllowActionModelInherit:  true,
-		AllowActionArchitectSpec: true,
-		AllowActionAll:           true,
+		AllowActionLeadEdit:         true,
+		AllowActionGitMutate:        true,
+		AllowActionProtectedFile:    true,
+		AllowActionModelInherit:     true,
+		AllowActionArchitectSpec:    true,
+		AllowActionWorkflowOverride: true,
+		AllowActionAll:              true,
 	}
 )
+
+// IsOwnerTerminalOnlyAllowAction reports whether action is reserved strictly
+// for owner-terminal grant and may never be granted or self-bypassed by agents.
+func IsOwnerTerminalOnlyAllowAction(action string) bool {
+	return strings.TrimSpace(action) == AllowActionWorkflowOverride
+}
+
+// allowOnceTokenMatchesAction reports whether a persisted token action satisfies
+// cleanAction. Owner-terminal-only actions require an exact match and are never
+// satisfied by AllowActionAll.
+func allowOnceTokenMatchesAction(tokAction, cleanAction string) bool {
+	if IsOwnerTerminalOnlyAllowAction(cleanAction) {
+		return tokAction == cleanAction
+	}
+	return tokAction == AllowActionAll || tokAction == cleanAction
+}
 
 // AllowOnceToken is the persisted external single-use, time-bounded escape-hatch
 // token stored at `<storeDir>/allow_once.json`.
@@ -299,8 +318,9 @@ func GrantAllowOnce(ctx context.Context, repoRoot string, opts AllowOnceOptions)
 
 // ConsumeAllowOnce checks and atomically consumes a single-use escape-hatch
 // token (`allow_once.json`) inside the verified os.Root external sweep store
-// if present, unexpired, and matching action (or AllowActionAll). Removes
-// expired stale tokens automatically. Honors config.ModeExcluded without I/O.
+// if present, unexpired, and matching action (or AllowActionAll for non-owner-only
+// actions). Removes expired stale tokens automatically. Honors config.ModeExcluded
+// without I/O.
 func ConsumeAllowOnce(ctx context.Context, repoRoot string, action string, opts AllowOnceOptions) (*AllowOnceResult, error) {
 	resolveOpts := config.ResolveOptions{
 		HomeDir:  opts.HomeDir,
@@ -779,7 +799,7 @@ func consumeAlreadyMarkedAllowOnce(
 ) (*AllowOnceResult, error) {
 	consumedAt, ok := parseAllowOnceConsumedAt(tok.ConsumedAt)
 	consumedAction := strings.TrimSpace(tok.ConsumedAction)
-	actionMatch := (tok.Action == AllowActionAll || tok.Action == cleanAction) &&
+	actionMatch := allowOnceTokenMatchesAction(tok.Action, cleanAction) &&
 		consumedAction != "" && consumedAction == cleanAction
 	withinGrace := ok && !now.Before(consumedAt) && now.Sub(consumedAt) <= allowOnceDuplicateHookGrace
 	fpMatch := cleanFP != "" && consumedHash != "" && cleanFP == consumedHash
@@ -810,7 +830,7 @@ func consumeFreshAllowOnce(
 	now time.Time,
 	tok *AllowOnceToken,
 ) (*AllowOnceResult, error) {
-	if tok.Action != AllowActionAll && tok.Action != cleanAction {
+	if !allowOnceTokenMatchesAction(tok.Action, cleanAction) {
 		return &AllowOnceResult{
 			OK:        true,
 			Mode:      mode,
@@ -855,8 +875,8 @@ func consumeFreshAllowOnce(
 }
 
 // peekAllowOnceValid performs a read-only check for an unexpired, unconsumed
-// allow-once token matching action (or AllowActionAll) without mutating or
-// consuming the token on disk.
+// allow-once token matching action (or AllowActionAll for non-owner-only
+// actions) without mutating or consuming the token on disk.
 func peekAllowOnceValid(ctx context.Context, loc storeLocation, action string, nowFn func() time.Time) (bool, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
@@ -891,5 +911,5 @@ func peekAllowOnceValid(ctx context.Context, loc storeLocation, action string, n
 	if strings.TrimSpace(tok.ConsumedCallHash) != "" || strings.TrimSpace(tok.ConsumedAt) != "" || strings.TrimSpace(tok.ConsumedAction) != "" {
 		return false, nil
 	}
-	return tok.Action == AllowActionAll || tok.Action == cleanAction, nil
+	return allowOnceTokenMatchesAction(tok.Action, cleanAction), nil
 }

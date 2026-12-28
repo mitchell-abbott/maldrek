@@ -1320,9 +1320,9 @@ check_doc_readers = false
 }
 
 // TestConfigMatrixLocalAllowlistUserPrecedenceAndGlobalAuditToggles verifies the
-// 8-key .stewardkit.local.toml allowlist, locked-key rejection (including bar.security_audit,
-// bar.performance_audit, and locked git.* keys), user-config precedence, Global-only audit toggles, and
-// projectless.state_mode / exclude_paths / Global profile selection.
+// 45-key .stewardkit.local.toml allowlist (OD-1), 33-key shared locked-key
+// rejection, Project-Mode user-config fallback matching the 45-key allowlist,
+// Global-only audit path toggles, and projectless.state_mode / exclude_paths.
 func TestConfigMatrixLocalAllowlistUserPrecedenceAndGlobalAuditToggles(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1332,11 +1332,12 @@ func TestConfigMatrixLocalAllowlistUserPrecedenceAndGlobalAuditToggles(t *testin
 		t.Fatal(err)
 	}
 
-	// 1. All 8 allowlisted keys succeed in .stewardkit.local.toml and report source="local"
+	// 1. Allowlisted keys (including OD-1 workflow/bar/simplify/specialists/hygiene keys) succeed in .stewardkit.local.toml and report source="local"
 	allowRepo := filepath.Join(tmpDir, "local_allow_repo")
 	writeFixtureFile(t, allowRepo, config.ConfigFilename, "[stewardkit]\nprofile = \"strict\"\n")
 	writeFixtureFile(t, allowRepo, config.LocalConfigFilename, `[stewardkit]
 orchestration_mode = "single-agent"
+require_specialist_skills = false
 recommended_specialist_catalog = "https://example.invalid/catalog"
 
 [stewardkit.git]
@@ -1349,58 +1350,82 @@ clock_format = "24h"
 [stewardkit.hygiene]
 min_free_disk_gb = 1.5
 disk_check_path = "."
+max_followups_before_checkin = 4
 allow_overnight_loops = true
+
+[stewardkit.bar]
+security_audit = false
+security_audit_mode = "off"
+performance_audit = false
+performance_audit_mode = "off"
+verifier_audit_mode = "off"
+release_audit_mode = "off"
 `)
 	resAllow, err := config.ResolveWithSources(ctx, allowRepo, config.LoadOptions{HomeDir: home})
 	if err != nil {
-		t.Fatalf("ResolveWithSources(8-key local) failed: %v", err)
+		t.Fatalf("ResolveWithSources(local allowlist) failed: %v", err)
 	}
 	if resAllow.Config.OrchestrationMode != "single-agent" ||
+		resAllow.Config.RequireSpecialistSkills ||
 		resAllow.Config.RecommendedSpecialistCatalog != "https://example.invalid/catalog" ||
 		resAllow.Config.Git.PushPolicy != "every-commit" ||
 		resAllow.Config.Docs.Timezone != "UTC" ||
 		resAllow.Config.Docs.ClockFormat != "24h" ||
 		resAllow.Config.Hygiene.MinFreeDiskGB != 1.5 ||
 		resAllow.Config.Hygiene.DiskCheckPath != "." ||
-		!resAllow.Config.Hygiene.AllowOvernightLoops {
-		t.Errorf("8-key local override values mismatch: %+v", resAllow.Config)
+		resAllow.Config.Hygiene.MaxFollowupsBeforeCheckin != 4 ||
+		!resAllow.Config.Hygiene.AllowOvernightLoops ||
+		resAllow.Config.Bar.SecurityAudit ||
+		resAllow.Config.Bar.PerformanceAudit ||
+		resAllow.Config.Bar.VerifierAuditMode != "off" ||
+		resAllow.Config.Bar.ReleaseAuditMode != "off" {
+		t.Errorf("local override values mismatch: %+v", resAllow.Config)
 	}
 	for _, key := range []string{
 		"orchestration_mode",
+		"require_specialist_skills",
 		"recommended_specialist_catalog",
 		"git.push_policy",
 		"docs.timezone",
 		"docs.clock_format",
 		"hygiene.min_free_disk_gb",
 		"hygiene.disk_check_path",
+		"hygiene.max_followups_before_checkin",
 		"hygiene.allow_overnight_loops",
+		"bar.security_audit",
+		"bar.security_audit_mode",
+		"bar.performance_audit",
+		"bar.performance_audit_mode",
+		"bar.verifier_audit_mode",
+		"bar.release_audit_mode",
 	} {
 		if resAllow.Sources[key] != "local" {
 			t.Errorf("source[%q] = %q, want 'local'", key, resAllow.Sources[key])
 		}
 	}
 
-	// 2. Locked keys in .stewardkit.local.toml fail closed with ConfigError
+	// 2. Shared-locked keys (OD-1 33-key lockout) in .stewardkit.local.toml fail closed with ConfigError
 	lockedLocalCases := []struct {
 		name string
 		toml string
 	}{
-		{"bar.security_audit", "[stewardkit.bar]\nsecurity_audit = false\n"},
-		{"bar.security_audit_mode", "[stewardkit.bar]\nsecurity_audit_mode = \"off\"\n"},
 		{"bar.security_audit_paths", "[stewardkit.bar]\nsecurity_audit_paths = [\"internal/auth/**\"]\n"},
-		{"bar.performance_audit", "[stewardkit.bar]\nperformance_audit = false\n"},
-		{"bar.performance_audit_mode", "[stewardkit.bar]\nperformance_audit_mode = \"off\"\n"},
 		{"bar.performance_audit_paths", "[stewardkit.bar]\nperformance_audit_paths = [\"internal/cache/**\"]\n"},
+		{"bar.verifier_audit_paths", "[stewardkit.bar]\nverifier_audit_paths = [\"cmd/**\"]\n"},
+		{"bar.release_audit_paths", "[stewardkit.bar]\nrelease_audit_paths = [\"packaging/**\"]\n"},
 		{"bar.protected_files", "[stewardkit.bar]\nprotected_files = []\n"},
+		{"bar.blocked_new_globs", "[stewardkit.bar]\nblocked_new_globs = [\"internal/**\"]\n"},
+		{"bar.ratchet_no_growth_globs", "[stewardkit.bar]\nratchet_no_growth_globs = [\"internal/hooks/guard.go\"]\n"},
 		{"profile", "[stewardkit]\nprofile = \"light\"\n"},
-		{"require_specialist_skills", "[stewardkit]\nrequire_specialist_skills = false\n"},
+		{"skills_mode", "[stewardkit]\nskills_mode = \"global\"\n"},
 		{"git.default_branch", "[stewardkit.git]\ndefault_branch = \"develop\"\n"},
 		{"git.delivery_mode", "[stewardkit.git]\ndelivery_mode = \"direct-merge\"\n"},
 		{"git.merge_strategy", "[stewardkit.git]\nmerge_strategy = \"squash\"\n"},
 		{"git.blocked_staged_globs", "[stewardkit.git]\nblocked_staged_globs = []\n"},
-		{"hygiene.max_followups", "[stewardkit.hygiene]\nmax_followups_before_checkin = 99\n"},
 		{"docs.findings", "[stewardkit.docs]\nfindings = \"\"\n"},
 		{"tests.check_doc_readers", "[stewardkit.tests]\ncheck_doc_readers = false\n"},
+		{"specialists.storage", "[stewardkit.specialists]\nstorage = \"repo\"\n"},
+		{"specialists.repo_dir", "[stewardkit.specialists]\nrepo_dir = \".custom/specialists\"\n"},
 	}
 	for _, tc := range lockedLocalCases {
 		lRepo := filepath.Join(tmpDir, "locked_"+strings.ReplaceAll(tc.name, ".", "_"))
@@ -1475,8 +1500,9 @@ allow_overnight_loops = true
 			spGlobal.SecurityAuditEnabled, spGlobal.PerformanceAuditEnabled, spGlobal.SecurityAuditRequired)
 	}
 
-	// 3b. Project Mode IGNORES user-config bar.security_audit & bar.performance_audit (Global-only!)
-	//     and still inherits allowlisted fallback keys (e.g. docs.timezone, docs.clock_format) when omitted from .stewardkit.toml.
+	// 3b. Under OD-1, Project Mode mirrors the 45-key local allowlist as user-config fallback
+	//     when omitted from .stewardkit.toml (including bar.security_audit / bar.performance_audit,
+	//     docs.timezone, and docs.clock_format).
 	projRepo := filepath.Join(tmpDir, "uc_proj_repo")
 	writeFixtureFile(t, projRepo, config.ConfigFilename, "[stewardkit]\nprofile = \"standard\"\n")
 	resProj, err := config.ResolveWithSources(ctx, projRepo, config.LoadOptions{HomeDir: ucHome})
@@ -1484,10 +1510,13 @@ allow_overnight_loops = true
 		t.Fatalf("ResolveWithSources(project) failed: %v", err)
 	}
 	if resProj.Config.Mode != config.ModeProject ||
-		!resProj.Config.Bar.SecurityAudit ||
-		!resProj.Config.Bar.PerformanceAudit {
-		t.Errorf("Project Mode must IGNORE user-config Global-only audit toggles: sec=%v perf=%v",
-			resProj.Config.Bar.SecurityAudit, resProj.Config.Bar.PerformanceAudit)
+		resProj.Config.Bar.SecurityAudit ||
+		resProj.Sources["bar.security_audit"] != "user" ||
+		resProj.Config.Bar.PerformanceAudit ||
+		resProj.Sources["bar.performance_audit"] != "user" {
+		t.Errorf("Project Mode expected OD-1 user fallback for allowlisted audit toggles: sec=%v(%s) perf=%v(%s)",
+			resProj.Config.Bar.SecurityAudit, resProj.Sources["bar.security_audit"],
+			resProj.Config.Bar.PerformanceAudit, resProj.Sources["bar.performance_audit"])
 	}
 	if resProj.Config.Docs.Timezone != "UTC" || resProj.Sources["docs.timezone"] != "user" ||
 		resProj.Config.Docs.ClockFormat != "24h" || resProj.Sources["docs.clock_format"] != "user" {
@@ -1669,18 +1698,20 @@ allow_overnight_loops = true
 				spGlobalPaths.SecurityAuditRequired, spGlobalPaths.PerformanceAuditRequired)
 		}
 
-		// 5b. Project Mode IGNORES user-config [stewardkit.bar] audit modes & paths (Global-only!).
+		// 5b. Under OD-1, Project Mode inherits allowlisted bar.*_audit_mode from user config when omitted,
+		//     while keeping locked bar.*_audit_paths strictly Global-only (ignored in Project Mode).
 		pRepo := filepath.Join(tmpDir, "wave4b_proj_audit_isolation_repo")
 		writeFixtureFile(t, pRepo, config.ConfigFilename, "[stewardkit]\nprofile = \"standard\"\n")
 		pRes, err := config.ResolveWithSources(ctx, pRepo, config.LoadOptions{HomeDir: barHome})
 		if err != nil {
 			t.Fatalf("ResolveWithSources(project bar audit isolation) failed: %v", err)
 		}
-		if pRes.Config.Bar.SecurityAuditMode != "auto" ||
+		if pRes.Config.Bar.SecurityAuditMode != "always" ||
+			pRes.Sources["bar.security_audit_mode"] != "user" ||
 			pRes.Config.Bar.PerformanceAuditMode != "auto" ||
 			len(pRes.Config.Bar.SecurityAuditPaths) != 0 ||
 			len(pRes.Config.Bar.PerformanceAuditPaths) != 0 {
-			t.Errorf("Project Mode must ignore user-config bar audit modes/paths: %+v", pRes.Config.Bar)
+			t.Errorf("Project Mode bar audit fallback/isolation mismatch: %+v sources=%v", pRes.Config.Bar, pRes.Sources)
 		}
 
 		// 5c. Legacy project config with security_audit = false backfills security_audit_mode = "off" via sync --backfill-config.
@@ -1806,8 +1837,11 @@ func TestConfigMatrixStage7ListAndPreCommitCommands(t *testing.T) {
 			}
 			if prof == "light" {
 				bBytes, err := os.ReadFile(bundlePath)
-				if err != nil || !strings.Contains(string(bBytes), "Light profile (`profile = light`): independent triage is skipped by policy") {
-					t.Errorf("[light] expected light triage policy note in bundle (err=%v)", err)
+				if err != nil || !strings.Contains(string(bBytes), "Independent triage disabled (`workflow.independent_triage = false`): independent triage is skipped by policy") {
+					t.Errorf("[light] expected config-driven triage policy note in bundle (err=%v)", err)
+				}
+				if strings.Contains(string(bBytes), "Light profile (`profile = light`)") || strings.Contains(string(bBytes), "skipped by `light` profile policy") {
+					t.Errorf("[light] bundle must not attribute skipped triage to profile name")
 				}
 			}
 		})
@@ -2253,17 +2287,28 @@ func TestConfigMatrixSpecialistsPrecedenceAndBackfillContract(t *testing.T) {
 		t.Errorf("Global Mode Specialists sources mismatch: %+v", gPayload.Sources)
 	}
 
-	// 4 & 5. Excluded Mode resolves cleanly; local [stewardkit.specialists] overrides (including architect_handoff) fail closed.
+	// 4 & 5. Excluded Mode resolves cleanly; OD-1 allowlisted specialists keys override locally
+	//        while repo-locked specialists.storage and specialists.repo_dir fail closed.
 	cmAssertExcludedAndLocalLockout(
 		t, exclRepo, filepath.Join(tmpDir, "proj_strict"), home,
-		"[stewardkit.specialists]\ntailor_missing = \"off\"\n",
-		"[stewardkit.specialists]",
+		"[stewardkit.specialists]\nstorage = \"repo\"\n",
+		"specialists.storage",
 	)
 	cmAssertExcludedAndLocalLockout(
 		t, exclRepo, filepath.Join(tmpDir, "proj_standard"), home,
-		"[stewardkit.specialists]\narchitect_handoff = \"off\"\n",
-		"architect_handoff",
+		"[stewardkit.specialists]\nrepo_dir = \".custom/specialists\"\n",
+		"specialists.repo_dir",
 	)
+	localSpecRepo := filepath.Join(tmpDir, "proj_local_specialists_allow")
+	writeFixtureFile(t, localSpecRepo, config.ConfigFilename, "[stewardkit]\nprofile = \"strict\"\n")
+	writeFixtureFile(t, localSpecRepo, config.LocalConfigFilename, "[stewardkit.specialists]\ntailor_missing = \"off\"\narchitect_handoff = \"off\"\n")
+	localSpecPayload := cmRunConfigJSON(t, "local_spec_allow", localSpecRepo, home)
+	if localSpecPayload.Config.Specialists.TailorMissing != "off" ||
+		localSpecPayload.Sources["specialists.tailor_missing"] != "local" ||
+		localSpecPayload.Config.Specialists.ArchitectHandoff != "off" ||
+		localSpecPayload.Sources["specialists.architect_handoff"] != "local" {
+		t.Errorf("expected local specialists allowlist override, got cfg=%+v src=%v", localSpecPayload.Config.Specialists, localSpecPayload.Sources)
+	}
 }
 
 // TestStage4TailoredRoutingSweepPrepAndDoctorConfigMatrix verifies end-to-end
@@ -2946,14 +2991,14 @@ func TestConfigMatrixSimplifyPrecedenceAndBackfillContract(t *testing.T) {
 	}
 
 	// 2b. Explicit dedup_prescreen = true under profile = "light" overrides profile default;
-	//     omitted [stewardkit.simplify] under profile = "light" yields false (source="profile").
+	//     under OD-1, omitted [stewardkit.simplify] keys inherit user-config fallback (source="user").
 	lightOmit := filepath.Join(tmpDir, "proj_light_omit")
 	writeFixtureFile(t, lightOmit, config.ConfigFilename, "[stewardkit]\nprofile = \"light\"\n")
 	loPayload := cmRunConfigJSON(t, "light omit", lightOmit, home)
-	if loPayload.Config.Simplify.AutoSweep || loPayload.Sources["simplify.auto_sweep"] != "profile" ||
-		loPayload.Config.Simplify.DedupPrescreen || loPayload.Sources["simplify.dedup_prescreen"] != "profile" ||
-		loPayload.Config.Simplify.MinLines != config.DefaultSimplifyMinLines {
-		t.Errorf("light omit Simplify mismatch (must not inherit user overrides): cfg=%+v src=%+v", loPayload.Config.Simplify, loPayload.Sources)
+	if loPayload.Config.Simplify.AutoSweep || loPayload.Sources["simplify.auto_sweep"] != "user" ||
+		loPayload.Config.Simplify.DedupPrescreen || loPayload.Sources["simplify.dedup_prescreen"] != "user" ||
+		loPayload.Config.Simplify.MinLines != 12 || loPayload.Sources["simplify.min_lines"] != "user" {
+		t.Errorf("light omit Simplify expected OD-1 user fallback: cfg=%+v src=%+v", loPayload.Config.Simplify, loPayload.Sources)
 	}
 
 	lightOverride := filepath.Join(tmpDir, "proj_light_override")
@@ -2991,12 +3036,19 @@ func TestConfigMatrixSimplifyPrecedenceAndBackfillContract(t *testing.T) {
 		}
 	}
 
-	// 4 & 5. Excluded Mode resolves cleanly; local [stewardkit.simplify] override fails closed.
+	// 4 & 5. Excluded Mode resolves cleanly; OD-1 allowlists [stewardkit.simplify] locally while [stewardkit.tests] stays locked.
 	cmAssertExcludedAndLocalLockout(
 		t, exclRepo, filepath.Join(tmpDir, "proj_simplify_strict"), home,
-		"[stewardkit.simplify]\ndedup_prescreen = false\n",
-		"[stewardkit.simplify]",
+		"[stewardkit.tests]\ncheck_doc_readers = false\n",
+		"[stewardkit.tests]",
 	)
+	localSimpRepo := filepath.Join(tmpDir, "proj_simplify_local_allow")
+	writeFixtureFile(t, localSimpRepo, config.ConfigFilename, "[stewardkit]\nprofile = \"strict\"\n")
+	writeFixtureFile(t, localSimpRepo, config.LocalConfigFilename, "[stewardkit.simplify]\ndedup_prescreen = false\n")
+	localSimpPayload := cmRunConfigJSON(t, "local_simplify_allow", localSimpRepo, home)
+	if localSimpPayload.Config.Simplify.DedupPrescreen || localSimpPayload.Sources["simplify.dedup_prescreen"] != "local" {
+		t.Errorf("expected local simplify override, got cfg=%+v src=%v", localSimpPayload.Config.Simplify, localSimpPayload.Sources)
+	}
 
 	// 6. Surgical CLI `sync --backfill-config` on a v1.1.0 light-profile repo emits dedup_prescreen = false
 	//    and is idempotent on second run.
@@ -3207,8 +3259,8 @@ ignore_globs = []
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(initRaw), "[stewardkit.simplify]\nauto_sweep = true\n") {
-			t.Errorf("user-config init did not render [stewardkit.simplify] auto_sweep = true:\n%s", string(initRaw))
+		if strings.Contains(string(initRaw), "auto_sweep") {
+			t.Errorf("user-config init must omit profile-varying auto_sweep (M4-1):\n%s", string(initRaw))
 		}
 		code, idemOut, idemErr := runCLI(t, nil, "user-config", "backfill", "--home", initHome, "--json")
 		if code != 0 {
@@ -3268,9 +3320,8 @@ ignore_globs = []
 				if err != nil {
 					t.Fatal(err)
 				}
-				wantLine := fmt.Sprintf("auto_sweep = %t\n", tc.wantAutoSweep)
-				if !strings.Contains(string(rawAfter), wantLine) {
-					t.Errorf("[%s] user-config backfill missing %q:\n%s", tc.profile, wantLine, string(rawAfter))
+				if strings.Contains(string(rawAfter), "auto_sweep") {
+					t.Errorf("[%s] user-config backfill must omit profile-varying auto_sweep (M4-1):\n%s", tc.profile, string(rawAfter))
 				}
 
 				code, bfOut2, bfErr2 := runCLI(t, nil, "user-config", "backfill", "--home", bfHome, "--json")
@@ -4516,10 +4567,11 @@ func TestConfigMatrixFindingsHygieneClearedActiveAndPrePush(t *testing.T) {
 	})
 }
 
-// TestConfigMatrixHygieneAllowAgentAllowOnce verifies the 12-key local / 41-key
-// user / 64-key ConfigDict / 66-key total schema contract, profile-aware defaults
-// (light=true, standard=false, strict=false), local/user overrides, and fail-closed
-// rejection of hygiene.allow_agent_allow_once in shared .stewardkit.toml.
+// TestConfigMatrixHygieneAllowAgentAllowOnce verifies the OD-1 45-key local /
+// 55-key user / 33-key shared-locked schema contract, profile-aware OD-3 defaults
+// (including all 14 workflow + specialists keys), local/user overrides, and fail-closed
+// rejection of personal/local-only keys (hygiene.allow_agent_allow_once, specialists.tier_map)
+// in shared .stewardkit.toml.
 func TestConfigMatrixHygieneAllowAgentAllowOnce(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -4529,33 +4581,92 @@ func TestConfigMatrixHygieneAllowAgentAllowOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Verify exact local allowlist count (12) and inclusion of hygiene.allow_agent_allow_once.
+	// 1. Verify exact OD-1 45-key local allowlist and 55-key user allowlist across all tables.
 	localCount := len(config.LocalAllowedStewardkitKeys) +
 		len(config.LocalAllowedGitKeys) +
 		len(config.LocalAllowedDocsKeys) +
 		len(config.LocalAllowedHygieneKeys) +
-		len(config.LocalAllowedSpecialistsKeys)
-	if localCount != 12 {
-		t.Errorf("local allowlist key count = %d, want 12", localCount)
+		len(config.LocalAllowedWorkflowKeys) +
+		len(config.LocalAllowedSpecialistsKeys) +
+		len(config.LocalAllowedSimplifyKeys) +
+		len(config.LocalAllowedBarKeys)
+	if localCount != 47 {
+		t.Errorf("local allowlist key count = %d, want 47", localCount)
 	}
 	if !config.LocalAllowedHygieneKeys["allow_agent_allow_once"] {
 		t.Errorf("LocalAllowedHygieneKeys missing allow_agent_allow_once")
 	}
+	userLeafCount := len(config.UserAllowedStewardkitKeys) - 8 + // subtract 8 nested table names
+		len(config.UserAllowedGitKeys) +
+		len(config.UserAllowedHygieneKeys) +
+		len(config.UserAllowedBarKeys) +
+		len(config.UserAllowedDocsKeys) +
+		len(config.UserAllowedWorkflowKeys) +
+		len(config.UserAllowedSpecialistsKeys) +
+		len(config.UserAllowedSimplifyKeys) +
+		len(config.UserAllowedProjectlessKeys)
+	if userLeafCount != 57 {
+		t.Errorf("user allowlist leaf key count = %d, want 57", userLeafCount)
+	}
 
-	// 2. Verify profile-aware defaults via CLI config --json: light=true, standard=false, strict=false.
-	for _, tc := range []struct {
-		profile string
-		want    bool
-	}{
-		{"light", true},
-		{"standard", false},
-		{"strict", false},
-	} {
-		repo := filepath.Join(tmpDir, "prof_"+tc.profile)
-		payload := cmInitProfileRepoAndConfigJSON(t, ctx, repo, tc.profile, home)
-		if payload.Config.Hygiene.AllowAgentAllowOnce != tc.want {
-			t.Errorf("[%s] hygiene.allow_agent_allow_once = %v, want %v", tc.profile, payload.Config.Hygiene.AllowAgentAllowOnce, tc.want)
+	// 2. Verify profile-aware defaults (OD-3) across light, standard, strict via CLI config --json.
+	type wantOD3 struct {
+		allowOnce     bool
+		stateMachine  string
+		planConfirm   string
+		sweepGate     string
+		indepTriage   bool
+		fixVerify     string
+		siblings      string
+		findingsHyg   string
+		nonConv       string
+		triageArch    string
+		reqExplicit   string
+		floorEnf      string
+		archProv      string
+		coordAckPause string
+		subAuthEnf    string
+	}
+	wantByProf := map[string]wantOD3{
+		"light":    {true, "off", "off", "off", false, "off", "off", "off", "off", "off", "off", "off", "off", "off", "off"},
+		"standard": {false, "advisory", "auto", "enforce", true, "advisory", "advisory", "enforce", "enforce", "auto", "with_tier_map", "advisory", "advisory", "escalated", "advisory"},
+		"strict":   {false, "enforce", "always", "enforce", true, "enforce", "enforce", "enforce", "enforce", "auto", "always", "enforce", "enforce", "escalated", "enforce"},
+	}
+	for _, profile := range []string{"light", "standard", "strict"} {
+		want := wantByProf[profile]
+		repo := filepath.Join(tmpDir, "prof_"+profile)
+		payload := cmInitProfileRepoAndConfigJSON(t, ctx, repo, profile, home)
+		if payload.Config.Hygiene.AllowAgentAllowOnce != want.allowOnce {
+			t.Errorf("[%s] hygiene.allow_agent_allow_once = %v, want %v", profile, payload.Config.Hygiene.AllowAgentAllowOnce, want.allowOnce)
 		}
+		wf := payload.Config.Workflow
+		if wf.StateMachine != want.stateMachine ||
+			wf.PlanConfirmation != want.planConfirm ||
+			wf.SweepGate != want.sweepGate ||
+			wf.IndependentTriage != want.indepTriage ||
+			wf.FixVerifyMode != want.fixVerify ||
+			wf.SiblingsCheckedMode != want.siblings ||
+			wf.FindingsHygieneMode != want.findingsHyg ||
+			wf.NonConvergenceMode != want.nonConv ||
+			wf.TriageArchitectTrigger != want.triageArch {
+			t.Errorf("[%s] workflow OD-3 defaults mismatch: got %+v", profile, wf)
+		}
+		sp := payload.Config.Specialists
+		if sp.RequireExplicitModel != want.reqExplicit ||
+			sp.ModelFloorEnforcement != want.floorEnf ||
+			sp.ArchitectProvenance != want.archProv ||
+			sp.CoordinatorAckPause != want.coordAckPause ||
+			sp.SubagentAuthorityEnforcement != want.subAuthEnf {
+			t.Errorf("[%s] specialists OD-3 defaults mismatch: got %+v", profile, sp)
+		}
+	}
+
+	// 2b. Personal/local-only keys rejected fail-closed in shared .stewardkit.toml.
+	sharedBadTierMap := filepath.Join(tmpDir, "shared_bad_tier_map")
+	writeFixtureFile(t, sharedBadTierMap, config.ConfigFilename, "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n\n[stewardkit.specialists.tier_map.claude]\nflagship = \"opus\"\n")
+	codeTM, outTM, _ := runCLI(t, nil, "config", sharedBadTierMap, "--home", home, "--json")
+	if codeTM != 1 || !strings.Contains(outTM, "tier_map") {
+		t.Errorf("shared .stewardkit.toml specialists.tier_map expected exit 1 ConfigError, got code=%d out=%s", codeTM, outTM)
 	}
 
 	// 3. Local override in .stewardkit.local.toml flips strict false -> true with source="local".
@@ -4652,6 +4763,1417 @@ func TestConfigMatrixHygieneAllowAgentAllowOnce(t *testing.T) {
 					t.Errorf("[%s] siblings=2 = (%v, %q, %v), want clean pass", prof, ok, detail, err)
 				}
 			})
+		}
+	})
+}
+
+// TestConfigSovereigntyStrictProfileRelaxationContract pins U2 (OD-3): starting
+// from profile = "strict", relaxing EACH of the 9 workflow.* keys, 5
+// specialists.* enforcement keys, and existing sovereignty toggles cleanly
+// relaxes or bypasses its real runtime gate across hooks guard, native Git
+// hooks, workflow transitions, sweep-prep, sweep-stamp, sweep-verify, and spec
+// save.
+func TestConfigSovereigntyStrictProfileRelaxationContract(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tmpDir := makeTempDirResolved(t)
+	now := time.Date(2026, 12, 26, 18, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time { return now }
+
+	newHomeEnv := func(name string) (string, map[string]string, config.ResolveOptions) {
+		t.Helper()
+		home := filepath.Join(tmpDir, "home-"+name)
+		xdgCfg := filepath.Join(home, ".config")
+		xdgState := filepath.Join(home, ".local", "state")
+		xdgCache := filepath.Join(home, ".cache")
+		winAppData := filepath.Join(home, "AppData", "Roaming")
+		winLocalAppData := filepath.Join(home, "AppData", "Local")
+		for _, d := range []string{xdgCfg, xdgState, xdgCache, winAppData, winLocalAppData} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		env := map[string]string{
+			"HOME":            home,
+			"USERPROFILE":     home,
+			"XDG_CONFIG_HOME": xdgCfg,
+			"APPDATA":         winAppData,
+			"LOCALAPPDATA":    winLocalAppData,
+			"XDG_CACHE_HOME":  xdgCache,
+			"XDG_STATE_HOME":  xdgState,
+		}
+		return home, env, config.ResolveOptions{HomeDir: home, Env: env}
+	}
+
+	strictCfg := func(t *testing.T, mutate func(*config.Config)) *config.Config {
+		t.Helper()
+		cfg, err := config.DefaultConfigForProfile("strict")
+		if err != nil {
+			t.Fatalf("DefaultConfigForProfile(strict): %v", err)
+		}
+		cfg.Harnesses = []string{"claude"}
+		cfg.Git.DefaultBranch = "main"
+		cfg.Bar.RequireTestsDocParity = false
+		cfg.Hygiene.MinFreeDiskGB = 0
+		if mutate != nil {
+			mutate(cfg)
+		}
+		return cfg
+	}
+
+	initStrictRepo := func(t *testing.T, name, branch string, cfg *config.Config) string {
+		t.Helper()
+		repo := filepath.Join(tmpDir, "repo-"+name)
+		if _, err := config.WriteConfig(repo, cfg, false); err != nil {
+			t.Fatalf("WriteConfig(%s): %v", name, err)
+		}
+		writeFixtureFile(t, repo, "src/app.py", "def run() -> int:\n    return 1\n")
+		writeFixtureFile(t, repo, "docs/intent.md", "# Intent\n")
+		writeFixtureFile(t, repo, "docs/findings.md", "# Findings\n")
+		cmInitGitRepo(t, repo, "main", true)
+		runGitFixture(t, repo, "checkout", "-b", branch)
+		return repo
+	}
+
+	mustEvalGuard := func(t *testing.T, repo string, input hooks.GuardInput, opts hooks.GuardOptions) *hooks.GuardDecision {
+		t.Helper()
+		raw, err := json.Marshal(input)
+		if err != nil {
+			t.Fatalf("marshal GuardInput: %v", err)
+		}
+		dec, err := hooks.EvaluateGuard(ctx, repo, raw, opts)
+		if err != nil {
+			t.Fatalf("EvaluateGuard(%s): %v", input.ToolName, err)
+		}
+		return dec
+	}
+
+	writeValidRepoSpecialist := func(t *testing.T, repo, domain string) {
+		t.Helper()
+		content := strings.Join([]string{
+			"---",
+			"name: stewardkit-tailored-" + domain,
+			"description: \"Tailored " + domain + " specialist for user-config sovereignty contract verification tests.\"",
+			"tailored: true",
+			"domain: " + domain,
+			"stewardkit_version: \"2.0.0\"",
+			"stack_manifest_hash: \"0000000000000000000000000000000000000000000000000000000000000000\"",
+			"rules_hash: \"0000000000000000000000000000000000000000000000000000000000000000\"",
+			"generated_at: \"2026-12-26T00:00:00Z\"",
+			"---",
+			"",
+			"# " + domain + " Specialist",
+			"",
+			"## Scope & Stack Context",
+			"- Covers Go CLI subcommands, repository configuration loading, harness path resolution, and deterministic validation helpers.",
+			"- Applies to isolated test repositories constructed for verifying configuration sovereignty and workflow gate behavior.",
+			"",
+			"## Core Invariants & Architecture Rules",
+			"- Maintain explicit error propagation, deterministic output ordering, and root-contained filesystem operations with zero escapes.",
+			"- Keep configuration schemas synchronized across shared project settings, local overrides, and global user fallback layers.",
+			"",
+			"## Domain Failure Modes & Anti-Patterns",
+			"- Reject unvalidated relative paths, symbolic links escaping repository boundaries, and partial multi-file state mutations.",
+			"- Never silently ignore parse errors, swallow IO failures, or rely on nondeterministic Go map iteration order in output.",
+			"",
+			"## Security & Performance Pitfalls",
+			"- Avoid unbounded file or subprocess reads, enforce strict byte caps, and compile regular expressions once at initialization.",
+			"- Redact secrets before serializing structured JSON payloads or writing diagnostic error text to stdout or stderr streams.",
+			"",
+			"## Testing & Verification Idioms",
+			"- Write table-driven unit tests using isolated temporary directories and deterministic options rather than host environment state.",
+			"- Run go vet and race-enabled go test across all modified packages before delivery to guarantee cross-platform correctness.",
+			"",
+			"## Workflow & Bar Guardrails",
+			"- Honor repository intent documents as the source of truth, keep test inventories synchronized, and respect protected file locks.",
+			"- Never weaken safety checks, bypass verification gates, or omit required specialist review passes prior to delivering changes.",
+			"",
+		}, "\n")
+		writeFixtureFile(t, repo, ".stewardkit/specialists/"+domain+"/SKILL.md", content)
+	}
+
+	specMD := strings.Join([]string{
+		"# Architect Spec: Sovereignty",
+		"",
+		"## Component & File Map",
+		"- Edit `src/app.py`",
+		"- `New internal/ packages:` None",
+		"",
+		"## Interface & Invariant Contracts",
+		"- Relaxable config gate `workflow.state_machine`.",
+		"",
+		"## Statechart & Failure Modes",
+		"- Stateless — N/A; fails closed when gate config is invalid.",
+		"",
+		"## Sibling-Sink Inventory",
+		"- `src/app.py`.",
+		"",
+		"## Hard-Blocker & Trust-Boundary Check",
+		"- Gate E: PASS",
+		"- No hand-rolled grammar parsers: PASS",
+		"- **Open Decisions / Unvetted Dependencies:** None",
+		"",
+		"## Work Slices & Test Matrix",
+		"- Slice 1: unit test `go test ./...`.",
+		"",
+	}, "\n")
+
+	// 1. workflow.state_machine = "off" and "advisory"
+	t.Run("workflow_state_machine", func(t *testing.T) {
+		t.Parallel()
+		home, env, _ := newHomeEnv("wf-sm")
+		baseCfg := strictCfg(t, func(c *config.Config) {
+			c.Specialists.ArchitectHandoff = "off"
+			c.RequireSpecialistSkills = false
+		})
+		repo := initStrictRepo(t, "wf-sm", "feat/wf-sm", baseCfg)
+		if _, err := sweepreceipt.InitBranchWorkflow(ctx, repo, sweepreceipt.InitWorkflowOptions{
+			WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: "feat/wf-sm", BaseRef: "main", HomeDir: home, Config: baseCfg, Env: env, Now: nowFn},
+			PlanMode:        "detailed",
+			PlanSummary:     "test plan",
+		}); err != nil {
+			t.Fatalf("InitBranchWorkflow: %v", err)
+		}
+		input := hooks.GuardInput{
+			HookEventName: hooks.GuardEventPreToolUse,
+			ToolName:      "Edit",
+			ToolInput:     map[string]any{"file_path": filepath.Join(repo, "src", "app.py")},
+			Cwd:           repo,
+			AgentType:     "backend-coder",
+		}
+		// Enforce blocks edit in S1 (implementation locked).
+		decEnf := mustEvalGuard(t, repo, input, hooks.GuardOptions{HomeDir: home, Config: baseCfg, Env: env, Format: hooks.HookFormatClaude})
+		if decEnf.Decision != hooks.GuardDecisionDeny {
+			t.Fatalf("state_machine=enforce expected deny in S1, got dec=%+v", decEnf)
+		}
+		for _, mode := range []string{"advisory", "off"} {
+			relCfg := strictCfg(t, func(c *config.Config) {
+				c.Workflow.StateMachine = mode
+				c.Specialists.ArchitectHandoff = "off"
+				c.RequireSpecialistSkills = false
+			})
+			dec := mustEvalGuard(t, repo, input, hooks.GuardOptions{HomeDir: home, Config: relCfg, Env: env, Format: hooks.HookFormatClaude})
+			if dec.Decision == hooks.GuardDecisionDeny {
+				t.Errorf("state_machine=%s expected non-deny, got dec=%+v", mode, dec)
+			}
+		}
+
+		// U2 / R2-K7: state_machine = "off" with stale S1/UNCOMMITTED workflow file on disk
+		// under sweep_gate = "enforce" MUST exit cleanly from BOTH checkPrePushWorkflowState
+		// and checkWorkflowDeliveryGate while sweep_gate remains enforced on sweep receipts.
+		writeFixtureFile(t, repo, "src/app.py", "def run() -> int:\n    return 2\n")
+		runGitFixture(t, repo, "add", "src/app.py")
+		runGitFixture(t, repo, "commit", "-m", "edit app for u2")
+		headSHA := cmGitHeadSHA(t, repo)
+		smOffSweepEnf := strictCfg(t, func(c *config.Config) {
+			c.Workflow.StateMachine = "off"
+			c.Workflow.SweepGate = "enforce"
+			c.Git.PushPolicy = "every-commit"
+			c.Specialists.ArchitectHandoff = "off"
+			c.RequireSpecialistSkills = false
+		})
+		smOffOnDelivery := *smOffSweepEnf
+		smOffOnDelivery.Git.PushPolicy = "on-delivery"
+		ppRes, err := hooks.RunGitHook(ctx, repo, "pre-push", []string{"origin", "https://example.invalid/repo.git"},
+			strings.NewReader(fmt.Sprintf("refs/heads/feat/wf-sm %s refs/heads/feat/wf-sm %s\n", headSHA, strings.Repeat("0", 40))),
+			hooks.GitHookOptions{HomeDir: home, Config: &smOffOnDelivery, Env: env})
+		if err != nil {
+			t.Fatalf("RunGitHook(pre-push state_machine=off): %v", err)
+		}
+		for _, chk := range ppRes.Checks {
+			if chk.Name == "workflow_state" && chk.Status == checks.StatusFail {
+				t.Errorf("state_machine=off pre-push emitted workflow_state fail: %+v", chk)
+			}
+		}
+		prDec := mustEvalGuard(t, repo, hooks.GuardInput{
+			HookEventName: hooks.GuardEventPreToolUse,
+			ToolName:      "Bash",
+			ToolInput:     map[string]any{"command": "gh pr create --base main --title t --body b"},
+			Cwd:           repo,
+			AgentType:     "git-workflow",
+		}, hooks.GuardOptions{HomeDir: home, Config: smOffSweepEnf, Env: env, Format: hooks.HookFormatClaude})
+		if prDec.Decision != hooks.GuardDecisionDeny || prDec.Rule != "sweep_receipt_unverified" {
+			t.Errorf("state_machine=off + sweep_gate=enforce gh pr create = %+v, want deny/sweep_receipt_unverified", prDec)
+		}
+		if strings.Contains(prDec.Reason, "workflow branch") || strings.Contains(prDec.Reason, "UNCOMMITTED") {
+			t.Errorf("state_machine=off delivery gate leaked workflow state error: %s", prDec.Reason)
+		}
+	})
+
+	// 2. workflow.plan_confirmation = "off" (Catch B: S1/S3/S7B + SyncWorkflowAfterSpecSave)
+	t.Run("workflow_plan_confirmation", func(t *testing.T) {
+		t.Parallel()
+		for _, target := range []string{"S1", "S3", "S7B"} {
+			t.Run(target, func(t *testing.T) {
+				t.Parallel()
+				home, env, resOpts := newHomeEnv("wf-pc-" + target)
+				branch := "feat/wf-pc-" + strings.ToLower(target)
+				enfCfg := strictCfg(t, func(c *config.Config) {
+					c.Workflow.PlanConfirmation = "always"
+					c.Specialists.ArchitectHandoff = "auto"
+					c.Specialists.ArchitectProvenance = "off"
+				})
+				repo := initStrictRepo(t, "wf-pc-"+target, branch, enfCfg)
+				if _, err := sweepreceipt.InitBranchWorkflow(ctx, repo, sweepreceipt.InitWorkflowOptions{
+					WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: branch, BaseRef: "main", HomeDir: home, Config: enfCfg, Env: env, Now: nowFn},
+					PlanMode:        "detailed",
+					PlanSummary:     "catch b",
+				}); err != nil {
+					t.Fatalf("InitBranchWorkflow: %v", err)
+				}
+				offCfg := strictCfg(t, func(c *config.Config) {
+					c.Workflow.PlanConfirmation = "off"
+					c.Specialists.ArchitectHandoff = "auto"
+					c.Specialists.ArchitectProvenance = "off"
+				})
+				switch target {
+				case "S1":
+					if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{
+						WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: branch, BaseRef: "main", HomeDir: home, Config: enfCfg, Env: env, Now: nowFn},
+						ToPhase:         sweepreceipt.WorkflowPhaseS4,
+					}); err == nil {
+						t.Fatalf("S1->S4 with plan_confirmation=always expected error")
+					}
+					if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{
+						WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: branch, BaseRef: "main", HomeDir: home, Config: offCfg, Env: env, Now: nowFn},
+						ToPhase:         sweepreceipt.WorkflowPhaseS4,
+					}); err != nil {
+						t.Fatalf("S1->S4 with plan_confirmation=off failed: %v", err)
+					}
+				case "S3":
+					if _, err := sweepreceipt.ConfirmBranchWorkflowPlan(ctx, repo, sweepreceipt.ConfirmPlanOptions{
+						WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: branch, BaseRef: "main", HomeDir: home, Config: enfCfg, Env: env, Now: nowFn},
+						OwnerApproved:   true,
+					}); err != nil {
+						t.Fatalf("Confirm: %v", err)
+					}
+					if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{
+						WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: branch, BaseRef: "main", HomeDir: home, Config: enfCfg, Env: env, Now: nowFn},
+						ToPhase:         sweepreceipt.WorkflowPhaseS3,
+					}); err != nil {
+						t.Fatalf("S1->S3: %v", err)
+					}
+					// Strict: ownerCheckinRequired=true sets PlanConfirmPending=true and stays in S3.
+					if err := sweepreceipt.SyncWorkflowAfterSpecSave(ctx, repo, enfCfg, branch, 1, true, resOpts, nowFn); err != nil {
+						t.Fatalf("SyncWorkflowAfterSpecSave(enforce): %v", err)
+					}
+					if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{
+						WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: branch, BaseRef: "main", HomeDir: home, Config: enfCfg, Env: env, Now: nowFn},
+						ToPhase:         sweepreceipt.WorkflowPhaseS4,
+					}); err == nil {
+						t.Fatalf("S3->S4 with PlanConfirmPending and plan_confirmation=always expected error")
+					}
+					// Relaxed: SyncWorkflowAfterSpecSave clears PlanConfirmPending and auto-advances S3->S4.
+					if err := sweepreceipt.SyncWorkflowAfterSpecSave(ctx, repo, offCfg, branch, 1, true, resOpts, nowFn); err != nil {
+						t.Fatalf("SyncWorkflowAfterSpecSave(off): %v", err)
+					}
+					wfRes, err := sweepreceipt.ReadBranchWorkflow(ctx, repo, sweepreceipt.WorkflowOptions{Branch: branch, BaseRef: "main", HomeDir: home, Config: offCfg, Env: env, Now: nowFn}, false)
+					if err != nil || wfRes == nil || !wfRes.Exists || wfRes.State == nil || wfRes.State.PlanConfirmPending || wfRes.State.Phase != sweepreceipt.WorkflowPhaseS4 {
+						t.Fatalf("S3 with plan_confirmation=off got wfRes=%+v err=%v; want Exists=true, PlanConfirmPending=false, Phase=S4", wfRes, err)
+					}
+				case "S7B":
+					if _, err := sweepreceipt.ConfirmBranchWorkflowPlan(ctx, repo, sweepreceipt.ConfirmPlanOptions{
+						WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: branch, BaseRef: "main", HomeDir: home, Config: enfCfg, Env: env, Now: nowFn},
+						OwnerApproved:   true,
+					}); err != nil {
+						t.Fatalf("Confirm: %v", err)
+					}
+					if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{
+						WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: branch, BaseRef: "main", HomeDir: home, Config: enfCfg, Env: env, Now: nowFn},
+						ToPhase:         sweepreceipt.WorkflowPhaseS4,
+					}); err != nil {
+						t.Fatalf("S1->S4: %v", err)
+					}
+					if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{
+						WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: branch, BaseRef: "main", HomeDir: home, Config: enfCfg, Env: env, Now: nowFn},
+						ToPhase:         sweepreceipt.WorkflowPhaseS7B,
+					}); err != nil {
+						t.Fatalf("S4->S7B: %v", err)
+					}
+					if err := sweepreceipt.SyncWorkflowAfterSpecSave(ctx, repo, enfCfg, branch, 1, true, resOpts, nowFn); err != nil {
+						t.Fatalf("SyncWorkflowAfterSpecSave(S7B enforce): %v", err)
+					}
+					if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{
+						WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: branch, BaseRef: "main", HomeDir: home, Config: enfCfg, Env: env, Now: nowFn},
+						ToPhase:         sweepreceipt.WorkflowPhaseS4,
+					}); err == nil {
+						t.Fatalf("S7B->S4 with PlanConfirmPending and plan_confirmation=always expected error")
+					}
+					if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{
+						WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: branch, BaseRef: "main", HomeDir: home, Config: offCfg, Env: env, Now: nowFn},
+						ToPhase:         sweepreceipt.WorkflowPhaseS4,
+					}); err != nil {
+						t.Fatalf("S7B->S4 with plan_confirmation=off failed: %v", err)
+					}
+				}
+			})
+		}
+	})
+
+	// 3. workflow.sweep_gate = "off"
+	t.Run("workflow_sweep_gate", func(t *testing.T) {
+		t.Parallel()
+		home, env, _ := newHomeEnv("wf-sg")
+		enfCfg := strictCfg(t, func(c *config.Config) {
+			c.Workflow.PlanConfirmation = "off"
+			c.Workflow.FixVerifyMode = "off"
+			c.Specialists.ArchitectHandoff = "off"
+		})
+		offCfg := strictCfg(t, func(c *config.Config) {
+			c.Workflow.SweepGate = "off"
+			c.Workflow.PlanConfirmation = "off"
+			c.Workflow.FixVerifyMode = "off"
+			c.Specialists.ArchitectHandoff = "off"
+		})
+		repo := initStrictRepo(t, "wf-sg", "feat/wf-sg", enfCfg)
+		writeFixtureFile(t, repo, "src/app.py", "def run() -> int:\n    return 2\n")
+		runGitFixture(t, repo, "add", "src/app.py")
+		runGitFixture(t, repo, "commit", "-m", "edit app")
+		if _, err := sweepreceipt.InitBranchWorkflow(ctx, repo, sweepreceipt.InitWorkflowOptions{
+			WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: "feat/wf-sg", BaseRef: "main", HomeDir: home, Config: enfCfg, Env: env, Now: nowFn},
+			PlanMode:        "detailed",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, ph := range []string{sweepreceipt.WorkflowPhaseS4, sweepreceipt.WorkflowPhaseS6} {
+			if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{
+				WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: "feat/wf-sg", BaseRef: "main", HomeDir: home, Config: enfCfg, Env: env, Now: nowFn},
+				ToPhase:         ph,
+			}); err != nil {
+				t.Fatalf("advance to %s: %v", ph, err)
+			}
+		}
+		if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{
+			WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: "feat/wf-sg", BaseRef: "main", HomeDir: home, Config: enfCfg, Env: env, Now: nowFn},
+			ToPhase:         sweepreceipt.WorkflowPhaseS8,
+		}); err == nil {
+			t.Fatalf("S6->S8 with sweep_gate=enforce expected error")
+		}
+		if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{
+			WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: "feat/wf-sg", BaseRef: "main", HomeDir: home, Config: offCfg, Env: env, Now: nowFn},
+			ToPhase:         sweepreceipt.WorkflowPhaseS8,
+		}); err != nil {
+			t.Fatalf("S6->S8 with sweep_gate=off failed: %v", err)
+		}
+
+		// U2 / R2-K7: sweep_gate = "off" with state_machine = "enforce" allows ready S8/UNCOMMITTED
+		// on pre-push (zero workflow_state failure), while pre-ready S3/UNCOMMITTED still fails.
+		headSHA := cmGitHeadSHA(t, repo)
+		ppStdin := fmt.Sprintf("refs/heads/feat/wf-sg %s refs/heads/feat/wf-sg %s\n", headSHA, strings.Repeat("0", 40))
+		ppS8, err := hooks.RunGitHook(ctx, repo, "pre-push", []string{"origin", "https://example.invalid/repo.git"},
+			strings.NewReader(ppStdin), hooks.GitHookOptions{HomeDir: home, Config: offCfg, Env: env})
+		if err != nil {
+			t.Fatalf("RunGitHook(pre-push S8 sweep_gate=off): %v", err)
+		}
+		for _, chk := range ppS8.Checks {
+			if chk.Name == "workflow_state" && chk.Status == checks.StatusFail {
+				t.Errorf("sweep_gate=off + state_machine=enforce ready S8 failed workflow_state: %+v", chk)
+			}
+		}
+		// Seed pre-ready S3 state on disk and verify part (a) stays enforced.
+		wfDir, err := sweepreceipt.ResolveWorkflowStoreDir(repo, config.ResolveOptions{HomeDir: home, Env: env})
+		if err != nil {
+			t.Fatalf("ResolveWorkflowStoreDir: %v", err)
+		}
+		wfKey, err := sweepreceipt.SpecBranchKey("feat/wf-sg")
+		if err != nil {
+			t.Fatalf("SpecBranchKey: %v", err)
+		}
+		nowTS := now.Format(time.RFC3339Nano)
+		s3Raw, err := json.Marshal(&sweepreceipt.BranchWorkflowState{
+			SchemaVersion: sweepreceipt.WorkflowSchemaVersion,
+			Branch:        "feat/wf-sg",
+			BaseRef:       "main",
+			Phase:         sweepreceipt.WorkflowPhaseS3,
+			CommitStatus:  sweepreceipt.CommitStatusUncommitted,
+			PlanMode:      sweepreceipt.PlanModeDetailed,
+			PlanConfirmed: true,
+			Tasks:         []sweepreceipt.WorkflowTask{},
+			History:       []sweepreceipt.WorkflowTransitionEntry{{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS3, Event: "seed", Timestamp: nowTS}},
+			CreatedAt:     nowTS,
+			UpdatedAt:     nowTS,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(wfDir, wfKey+".json"), append(s3Raw, '\n'), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ppS3, err := hooks.RunGitHook(ctx, repo, "pre-push", []string{"origin", "https://example.invalid/repo.git"},
+			strings.NewReader(ppStdin), hooks.GitHookOptions{HomeDir: home, Config: offCfg, Env: env})
+		if err != nil {
+			t.Fatalf("RunGitHook(pre-push S3 sweep_gate=off): %v", err)
+		}
+		sawS3Fail := false
+		for _, chk := range ppS3.Checks {
+			if chk.Name == "workflow_state" && chk.Status == checks.StatusFail && strings.Contains(chk.Detail, "pre-ready phase S3") {
+				sawS3Fail = true
+			}
+		}
+		if !sawS3Fail {
+			t.Errorf("sweep_gate=off + state_machine=enforce pre-ready S3 did not fail workflow_state: %+v", ppS3.Checks)
+		}
+
+		// U2 / R3-K2: sweep_gate = "off" + state_machine = "enforce" blocks non-S10 and allows
+		// S10/DELIVERABLE on gh pr create (every-commit).
+		offEveryCfg := *offCfg
+		offEveryCfg.Git.PushPolicy = "every-commit"
+		offEveryCfg.RequireSpecialistSkills = false
+		prS3 := mustEvalGuard(t, repo, hooks.GuardInput{
+			HookEventName: hooks.GuardEventPreToolUse,
+			ToolName:      "Bash",
+			ToolInput:     map[string]any{"command": "gh pr create --base main --title t --body b"},
+			Cwd:           repo,
+			AgentType:     "git-workflow",
+		}, hooks.GuardOptions{HomeDir: home, Config: &offEveryCfg, Env: env, Format: hooks.HookFormatClaude})
+		if prS3.Decision != hooks.GuardDecisionDeny || prS3.Rule != "workflow_delivery_blocked" {
+			t.Errorf("sweep_gate=off + state_machine=enforce gh pr create (S3) = %+v, want deny/workflow_delivery_blocked", prS3)
+		}
+		// Seed S10/DELIVERABLE and verify gh pr create passes.
+		s10Raw, err := json.Marshal(&sweepreceipt.BranchWorkflowState{
+			SchemaVersion: sweepreceipt.WorkflowSchemaVersion,
+			Branch:        "feat/wf-sg",
+			BaseRef:       "main",
+			Phase:         sweepreceipt.WorkflowPhaseS10,
+			CommitStatus:  sweepreceipt.CommitStatusDeliverable,
+			PlanMode:      sweepreceipt.PlanModeDetailed,
+			PlanConfirmed: true,
+			Tasks:         []sweepreceipt.WorkflowTask{},
+			History:       []sweepreceipt.WorkflowTransitionEntry{{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS10, Event: "seed", Timestamp: nowTS}},
+			CreatedAt:     nowTS,
+			UpdatedAt:     nowTS,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(wfDir, wfKey+".json"), append(s10Raw, '\n'), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		prS10 := mustEvalGuard(t, repo, hooks.GuardInput{
+			HookEventName: hooks.GuardEventPreToolUse,
+			ToolName:      "Bash",
+			ToolInput:     map[string]any{"command": "gh pr create --base main --title t --body b"},
+			Cwd:           repo,
+			AgentType:     "git-workflow",
+		}, hooks.GuardOptions{HomeDir: home, Config: &offEveryCfg, Env: env, Format: hooks.HookFormatClaude})
+		if prS10.Decision != hooks.GuardDecisionAllow {
+			t.Errorf("sweep_gate=off + state_machine=enforce gh pr create (S10) = %+v, want allow", prS10)
+		}
+	})
+
+	// 4. workflow.independent_triage = false (D5 gate on S7A -> S4)
+	t.Run("workflow_independent_triage", func(t *testing.T) {
+		t.Parallel()
+		home, env, _ := newHomeEnv("wf-it")
+		enfCfg := strictCfg(t, func(c *config.Config) {
+			c.Workflow.PlanConfirmation = "off"
+			c.Workflow.FixVerifyMode = "off"
+			c.Workflow.TriageArchitectTrigger = "off"
+			c.Specialists.ArchitectHandoff = "off"
+		})
+		offCfg := strictCfg(t, func(c *config.Config) {
+			c.Workflow.IndependentTriage = false
+			c.Workflow.PlanConfirmation = "off"
+			c.Workflow.FixVerifyMode = "off"
+			c.Workflow.TriageArchitectTrigger = "off"
+			c.Specialists.ArchitectHandoff = "off"
+		})
+		repo := initStrictRepo(t, "wf-it", "feat/wf-it", enfCfg)
+		writeFixtureFile(t, repo, "src/app.py", "def run() -> int:\n    return 2\n")
+		runGitFixture(t, repo, "add", "src/app.py")
+		runGitFixture(t, repo, "commit", "-m", "edit app")
+		if _, err := sweepreceipt.InitBranchWorkflow(ctx, repo, sweepreceipt.InitWorkflowOptions{
+			WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: "feat/wf-it", BaseRef: "main", HomeDir: home, Config: enfCfg, Env: env, Now: nowFn},
+			PlanMode:        "detailed",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, ph := range []string{sweepreceipt.WorkflowPhaseS4, sweepreceipt.WorkflowPhaseS6, sweepreceipt.WorkflowPhaseS7, sweepreceipt.WorkflowPhaseS7A} {
+			if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{
+				WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: "feat/wf-it", BaseRef: "main", HomeDir: home, Config: enfCfg, Env: env, Now: nowFn},
+				ToPhase:         ph,
+			}); err != nil {
+				t.Fatalf("advance to %s: %v", ph, err)
+			}
+		}
+		if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{
+			WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: "feat/wf-it", BaseRef: "main", HomeDir: home, Config: enfCfg, Env: env, Now: nowFn},
+			ToPhase:         sweepreceipt.WorkflowPhaseS4,
+		}); err == nil {
+			t.Fatalf("S7A->S4 without triage stamp under independent_triage=true expected error")
+		}
+		if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{
+			WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: "feat/wf-it", BaseRef: "main", HomeDir: home, Config: offCfg, Env: env, Now: nowFn},
+			ToPhase:         sweepreceipt.WorkflowPhaseS4,
+		}); err != nil {
+			t.Fatalf("S7A->S4 with independent_triage=false failed: %v", err)
+		}
+	})
+
+	// 5. workflow.fix_verify_mode = "off" and "advisory" (S5->S6 AND native commit-msg!)
+	t.Run("workflow_fix_verify_mode", func(t *testing.T) {
+		t.Parallel()
+		home, env, _ := newHomeEnv("wf-fv")
+		enfCfg := strictCfg(t, func(c *config.Config) {
+			c.Workflow.PlanConfirmation = "off"
+			c.Specialists.ArchitectHandoff = "off"
+		})
+		repo := initStrictRepo(t, "wf-fv", "feat/wf-fv", enfCfg)
+		writeFixtureFile(t, repo, "src/app.py", "def run() -> int:\n    return 2\n")
+		runGitFixture(t, repo, "add", "src/app.py")
+		runGitFixture(t, repo, "commit", "-m", "base edit")
+		writeFixtureFile(t, repo, "src/app.py", "def run() -> int:\n    return 3\n")
+		runGitFixture(t, repo, "add", "src/app.py")
+
+		// Native commit-msg hook enforces when fix_verify_mode=enforce and skips when off.
+		msgFile := filepath.Join(tmpDir, "COMMIT_EDITMSG_fv")
+		if err := os.WriteFile(msgFile, []byte("fix: update app\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		hookEnv := map[string]string{
+			"HOME":                          home,
+			"STEWARDKIT_REQUIRE_FIX_VERIFY": "1",
+		}
+		for k, v := range env {
+			hookEnv[k] = v
+		}
+		hookEnf, err := hooks.RunGitHook(ctx, repo, "commit-msg", []string{msgFile}, nil, hooks.GitHookOptions{HomeDir: home, Config: enfCfg, Env: hookEnv})
+		if err != nil || !hookEnf.Blocked {
+			t.Fatalf("commit-msg with fix_verify_mode=enforce expected blocked, got res=%+v err=%v", hookEnf, err)
+		}
+		offCfg := strictCfg(t, func(c *config.Config) {
+			c.Workflow.FixVerifyMode = "off"
+			c.Workflow.PlanConfirmation = "off"
+			c.Specialists.ArchitectHandoff = "off"
+		})
+		hookOff, err := hooks.RunGitHook(ctx, repo, "commit-msg", []string{msgFile}, nil, hooks.GitHookOptions{HomeDir: home, Config: offCfg, Env: hookEnv})
+		if err != nil || hookOff.Blocked {
+			t.Fatalf("commit-msg with fix_verify_mode=off expected unblocked, got res=%+v err=%v", hookOff, err)
+		}
+
+		// Workflow S5 -> S6 enforces under enforce and passes under advisory & off.
+		advCfg := strictCfg(t, func(c *config.Config) {
+			c.Workflow.FixVerifyMode = "advisory"
+			c.Workflow.PlanConfirmation = "off"
+			c.Specialists.ArchitectHandoff = "off"
+		})
+		if _, err := sweepreceipt.InitBranchWorkflow(ctx, repo, sweepreceipt.InitWorkflowOptions{
+			WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: "feat/wf-fv", BaseRef: "main", HomeDir: home, Config: enfCfg, Env: env, Now: nowFn},
+			PlanMode:        "detailed",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, ph := range []string{sweepreceipt.WorkflowPhaseS4, sweepreceipt.WorkflowPhaseS5} {
+			if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{
+				WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: "feat/wf-fv", BaseRef: "main", HomeDir: home, Config: enfCfg, Env: env, Now: nowFn},
+				ToPhase:         ph,
+			}); err != nil {
+				t.Fatalf("advance to %s: %v", ph, err)
+			}
+		}
+		if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{
+			WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: "feat/wf-fv", BaseRef: "main", HomeDir: home, Config: enfCfg, Env: env, Now: nowFn},
+			ToPhase:         sweepreceipt.WorkflowPhaseS6,
+		}); err == nil {
+			t.Fatalf("S5->S6 with fix_verify_mode=enforce expected error")
+		}
+		for _, relCfg := range []*config.Config{advCfg, offCfg} {
+			mode := relCfg.Workflow.FixVerifyMode
+			if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{
+				WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: "feat/wf-fv", BaseRef: "main", HomeDir: home, Config: relCfg, Env: env, Now: nowFn},
+				ToPhase:         sweepreceipt.WorkflowPhaseS6,
+			}); err != nil {
+				t.Errorf("S5->S6 with fix_verify_mode=%s failed: %v", mode, err)
+			}
+			// Re-position via dry-run not possible; test off on fresh repo only after advisory.
+			if mode == "advisory" {
+				if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{
+					WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: "feat/wf-fv", BaseRef: "main", HomeDir: home, Config: offCfg, Env: env, Now: nowFn},
+					ToPhase:         sweepreceipt.WorkflowPhaseS7,
+				}); err != nil {
+					t.Fatalf("S6->S7: %v", err)
+				}
+				break
+			}
+		}
+	})
+
+	// 6. workflow.siblings_checked_mode = "off" and "advisory"
+	t.Run("workflow_siblings_checked_mode", func(t *testing.T) {
+		t.Parallel()
+		home, env, _ := newHomeEnv("wf-sib")
+		enfCfg := strictCfg(t, func(c *config.Config) {
+			c.Specialists.ModelFloorEnforcement = "off"
+			c.Specialists.RequireExplicitModel = "off"
+		})
+		repo := initStrictRepo(t, "wf-sib", "feat/wf-sib", enfCfg)
+		writeFixtureFile(t, repo, "src/app.py", "def run() -> int:\n    return 2\n")
+		runGitFixture(t, repo, "add", "src/app.py")
+		runGitFixture(t, repo, "commit", "-m", "base change")
+		writeFixtureFile(t, repo, "src/app.py", "def run() -> int:\n    return 3\n")
+		runGitFixture(t, repo, "add", "src/app.py")
+
+		if _, err := sweepreceipt.StampPass(ctx, repo, sweepreceipt.StampOptions{
+			BaseRef:     "main",
+			Pass:        sweepreceipt.PassFixVerify,
+			AgentID:     "tri-1",
+			LoadedSkill: "triage",
+			ModelTier:   "flagship",
+			Effort:      "high",
+			Findings:    0,
+			PreCommit:   true,
+			HomeDir:     home,
+			Config:      enfCfg,
+			Env:         env,
+		}); err != nil {
+			t.Fatalf("StampPass: %v", err)
+		}
+		if ok, _, err := sweepreceipt.VerifyPreCommitFixVerify(ctx, repo, sweepreceipt.VerifyOptions{BaseRef: "main", HomeDir: home, Config: enfCfg, Env: env}); err != nil || ok {
+			t.Fatalf("siblings_checked_mode=enforce expected fail, got ok=%v err=%v", ok, err)
+		}
+		for _, mode := range []string{"advisory", "off"} {
+			relCfg := strictCfg(t, func(c *config.Config) {
+				c.Workflow.SiblingsCheckedMode = mode
+				c.Specialists.ModelFloorEnforcement = "off"
+				c.Specialists.RequireExplicitModel = "off"
+			})
+			ok, detail, err := sweepreceipt.VerifyPreCommitFixVerify(ctx, repo, sweepreceipt.VerifyOptions{BaseRef: "main", HomeDir: home, Config: relCfg, Env: env})
+			if err != nil || !ok {
+				t.Errorf("siblings_checked_mode=%s expected ok=true, got ok=%v detail=%q err=%v", mode, ok, detail, err)
+			}
+			if mode == "advisory" && !strings.Contains(detail, "advisory") {
+				t.Errorf("siblings_checked_mode=advisory expected advisory detail, got %q", detail)
+			}
+		}
+	})
+
+	// 7. workflow.findings_hygiene_mode = "off" and "advisory"
+	t.Run("workflow_findings_hygiene_mode", func(t *testing.T) {
+		t.Parallel()
+		home, env, _ := newHomeEnv("wf-fh")
+		enfCfg := strictCfg(t, nil)
+		repo := initStrictRepo(t, "wf-fh", "feat/wf-fh", enfCfg)
+		writeFixtureFile(t, repo, "src/app.py", "def run() -> int:\n    return 2\n")
+		runGitFixture(t, repo, "add", "src/app.py")
+		runGitFixture(t, repo, "commit", "-m", "edit app")
+		if _, err := findings.RecordFinding(ctx, repo, findings.RecordOptions{
+			FindingID: "SOV-1",
+			Status:    "Fixed",
+			Summary:   "Fixed bug",
+			Triage:    "Keep",
+			Bar:       "Bug",
+			HomeDir:   home,
+			Now:       &now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if c, o, e := runCLI(t, nil, "findings", "complete", repo, "--summary", "done", "--keep-active", "--home", home, "--json"); c != 0 {
+			t.Fatalf("findings complete failed (%d): %s %s", c, o, e)
+		}
+		runGitFixture(t, repo, "add", "docs/findings.md")
+		runGitFixture(t, repo, "commit", "-m", "record finding")
+
+		enfRep, err := findings.CheckFindingsHygiene(ctx, repo, findings.HygieneOptions{HomeDir: home, Config: enfCfg, Env: env})
+		if err != nil || enfRep.OK || enfRep.Check.Status != checks.StatusFail {
+			t.Fatalf("findings_hygiene_mode=enforce expected FAIL, got rep=%+v err=%v", enfRep, err)
+		}
+		advCfg := strictCfg(t, func(c *config.Config) { c.Workflow.FindingsHygieneMode = "advisory" })
+		advRep, err := findings.CheckFindingsHygiene(ctx, repo, findings.HygieneOptions{HomeDir: home, Config: advCfg, Env: env})
+		if err != nil || !advRep.OK || advRep.Check.Status != checks.StatusWarn {
+			t.Errorf("findings_hygiene_mode=advisory expected OK+WARN, got rep=%+v err=%v", advRep, err)
+		}
+		offCfg := strictCfg(t, func(c *config.Config) { c.Workflow.FindingsHygieneMode = "off" })
+		offRep, err := findings.CheckFindingsHygiene(ctx, repo, findings.HygieneOptions{HomeDir: home, Config: offCfg, Env: env})
+		if err != nil || !offRep.OK || offRep.Check.Status != checks.StatusPass {
+			t.Errorf("findings_hygiene_mode=off expected OK+PASS, got rep=%+v err=%v", offRep, err)
+		}
+	})
+
+	// 8. workflow.non_convergence_mode = "off" and "advisory"
+	t.Run("workflow_non_convergence_mode", func(t *testing.T) {
+		t.Parallel()
+		home, _, _ := newHomeEnv("wf-nc")
+		enfModeCfg := strictCfg(t, nil)
+		advModeCfg := strictCfg(t, func(c *config.Config) { c.Workflow.NonConvergenceMode = "advisory" })
+		offModeCfg := strictCfg(t, func(c *config.Config) { c.Workflow.NonConvergenceMode = "off" })
+		for _, tc := range []struct {
+			name string
+			cfg  *config.Config
+			want string
+		}{
+			{"enforce", enfModeCfg, checks.StatusFail},
+			{"advisory", advModeCfg, checks.StatusWarn},
+			{"off", offModeCfg, checks.StatusPass},
+		} {
+			rDir := filepath.Join(tmpDir, "repo-nc-"+tc.name)
+			if _, err := config.WriteConfig(rDir, tc.cfg, false); err != nil {
+				t.Fatal(err)
+			}
+			writeFixtureFile(t, rDir, "src/app.py", "def run() -> int:\n    return 1\n")
+			writeFixtureFile(t, rDir, "docs/intent.md", "# Intent\n")
+			writeFixtureFile(t, rDir, "docs/findings.md", "# Findings\n")
+			cmInitGitRepo(t, rDir, "main", true)
+			runGitFixture(t, rDir, "checkout", "-b", "feat/nc-"+tc.name)
+			writeFixtureFile(t, rDir, "src/app.py", "def run() -> int:\n    return 2\n")
+			writeFixtureFile(t, rDir, "docs/findings.md", strings.Join([]string{
+				"## Active Branch Steps & Kept Findings",
+				"",
+				"| ID | Status | Summary |",
+				"| --- | --- | --- |",
+				"| `R1-1` | Open | Touch `src/app.py` |",
+				"| `R2-1` | Open | Touch `src/app.py` |",
+				"",
+			}, "\n"))
+			runGitFixture(t, rDir, "add", "-A")
+			runGitFixture(t, rDir, "commit", "-m", "two rounds on src/app.py")
+			rep, err := sweepprep.PrepareSweep(ctx, rDir, sweepprep.SweepOptions{
+				BaseRef:       sweepprep.String("main"),
+				IncludeSkills: sweepprep.Bool(false),
+				HomeDir:       home,
+				DiskUsageFn:   cmAmpleDisk,
+			})
+			if err != nil {
+				t.Fatalf("PrepareSweep(nc=%s): %v", tc.name, err)
+			}
+			chk := cmFindCheck(t, rep.Checks, "non_convergence")
+			if chk.Status != tc.want {
+				t.Errorf("non_convergence_mode=%s status=%s detail=%q, want %s", tc.name, chk.Status, chk.Detail, tc.want)
+			}
+		}
+	})
+
+	// 9. workflow.triage_architect_trigger = "auto" vs "off"
+	t.Run("workflow_triage_architect_trigger", func(t *testing.T) {
+		t.Parallel()
+		st := &sweepreceipt.BranchWorkflowState{Phase: sweepreceipt.WorkflowPhaseS7A, Round: 2}
+		ev := sweepreceipt.WorkflowArchitectTriggerEvidence{SecurityHigh: 1, HasNonCleanFindings: true}
+		autoCfg := strictCfg(t, nil)
+		if req, _ := sweepreceipt.EvaluateDeterministicS7ATrigger(st, ev, "minor tweak", false, autoCfg); !req {
+			t.Fatalf("triage_architect_trigger=auto expected required=true")
+		}
+		relCfg := strictCfg(t, func(c *config.Config) { c.Workflow.TriageArchitectTrigger = "off" })
+		if req, _ := sweepreceipt.EvaluateDeterministicS7ATrigger(st, ev, "minor tweak", false, relCfg); req {
+			t.Errorf("triage_architect_trigger=off expected required=false, got true")
+		}
+	})
+
+	// 10. specialists.require_explicit_model = "off"
+	t.Run("specialists_require_explicit_model", func(t *testing.T) {
+		t.Parallel()
+		home, env, _ := newHomeEnv("sp-rem")
+		enfCfg := strictCfg(t, func(c *config.Config) {
+			c.Specialists.ModelRouting = "recommended"
+			c.Specialists.RequireExplicitModel = "always"
+			c.Specialists.TierMap = map[string]config.HarnessTierMap{
+				"claude": {Flagship: []string{"claude-opus-4-6"}, Standard: []string{"claude-sonnet-4-6"}},
+			}
+		})
+		repo := initStrictRepo(t, "sp-rem", "feat/sp-rem", enfCfg)
+		writeValidRepoSpecialist(t, repo, "researcher")
+		input := hooks.GuardInput{
+			HookEventName: hooks.GuardEventPreToolUse,
+			ToolName:      "Agent",
+			ToolInput: map[string]any{
+				"subagent_type": "general-purpose",
+				"description":   "Read-only research",
+				"prompt":        "Loaded skill: researcher (.stewardkit/specialists/researcher/SKILL.md) [tailored]\nInvestigate config.",
+			},
+			Cwd: repo,
+		}
+		decEnf := mustEvalGuard(t, repo, input, hooks.GuardOptions{HomeDir: home, Config: enfCfg, Env: env, Format: hooks.HookFormatClaude})
+		if decEnf.Decision != hooks.GuardDecisionDeny {
+			t.Fatalf("require_explicit_model=always expected deny, got dec=%+v", decEnf)
+		}
+		offCfg := strictCfg(t, func(c *config.Config) {
+			c.Specialists.ModelRouting = "recommended"
+			c.Specialists.RequireExplicitModel = "off"
+			c.Specialists.TierMap = map[string]config.HarnessTierMap{
+				"claude": {Flagship: []string{"claude-opus-4-6"}, Standard: []string{"claude-sonnet-4-6"}},
+			}
+		})
+		decOff := mustEvalGuard(t, repo, input, hooks.GuardOptions{HomeDir: home, Config: offCfg, Env: env, Format: hooks.HookFormatClaude})
+		if decOff.Decision == hooks.GuardDecisionDeny {
+			t.Errorf("require_explicit_model=off expected non-deny, got dec=%+v", decOff)
+		}
+	})
+
+	// 11. specialists.model_floor_enforcement = "off" and "advisory"
+	t.Run("specialists_model_floor_enforcement", func(t *testing.T) {
+		t.Parallel()
+		home, env, _ := newHomeEnv("sp-mfe")
+		enfCfg := strictCfg(t, func(c *config.Config) {
+			c.Specialists.ModelRouting = "recommended"
+			c.Specialists.ModelFloorEnforcement = "enforce"
+		})
+		repo := initStrictRepo(t, "sp-mfe", "feat/sp-mfe", enfCfg)
+		writeFixtureFile(t, repo, "src/app.py", "def run() -> int:\n    return 2\n")
+		runGitFixture(t, repo, "add", "src/app.py")
+		runGitFixture(t, repo, "commit", "-m", "edit app")
+		if _, err := sweepprep.PrepareSweep(ctx, repo, sweepprep.SweepOptions{
+			BaseRef:       sweepprep.String("main"),
+			IncludeSkills: sweepprep.Bool(false),
+			HomeDir:       home,
+			DiskUsageFn:   cmAmpleDisk,
+		}); err != nil {
+			t.Fatalf("PrepareSweep(sp-mfe): %v", err)
+		}
+		stampOpts := func(cfg *config.Config) sweepreceipt.StampOptions {
+			return sweepreceipt.StampOptions{
+				BaseRef:        "main",
+				Pass:           sweepreceipt.PassSecurityAudit,
+				AgentID:        "sec-1",
+				LoadedSkill:    "security-audit",
+				ModelTier:      "lightweight",
+				Effort:         "low",
+				FallbackReason: "test below floor",
+				Findings:       0,
+				SeverityTally:  "0/0/0/0",
+				HomeDir:        home,
+				Config:         cfg,
+				Env:            env,
+			}
+		}
+		if _, err := sweepreceipt.StampPass(ctx, repo, stampOpts(enfCfg)); err == nil {
+			t.Fatalf("model_floor_enforcement=enforce expected StampPass error for lightweight security-audit")
+		}
+		for _, mode := range []string{"advisory", "off"} {
+			relCfg := strictCfg(t, func(c *config.Config) {
+				c.Specialists.ModelRouting = "recommended"
+				c.Specialists.ModelFloorEnforcement = mode
+			})
+			if _, err := sweepreceipt.StampPass(ctx, repo, stampOpts(relCfg)); err != nil {
+				t.Errorf("model_floor_enforcement=%s expected StampPass success, got err=%v", mode, err)
+			}
+		}
+	})
+
+	// 12. specialists.architect_provenance = "off" and "advisory"
+	t.Run("specialists_architect_provenance", func(t *testing.T) {
+		t.Parallel()
+		_, env, resOpts := newHomeEnv("sp-ap")
+		hooksActive := true
+		enfCfg := strictCfg(t, func(c *config.Config) {
+			c.Specialists.ArchitectProvenance = "enforce"
+		})
+		repo := initStrictRepo(t, "sp-ap", "feat/sp-ap", enfCfg)
+		if _, err := sweepreceipt.SaveBranchSpec(ctx, repo, enfCfg, "feat/sp-ap", specMD, sweepreceipt.SaveSpecOptions{
+			ModelTier:                "flagship",
+			Effort:                   "high",
+			AgentID:                  "arch-unobserved",
+			SubagentSpawnHooksActive: &hooksActive,
+			ResolveOpts:              resOpts,
+			Now:                      nowFn,
+		}); err == nil {
+			t.Fatalf("architect_provenance=enforce without observed architect spawn expected error")
+		}
+		for _, mode := range []string{"advisory", "off"} {
+			relCfg := strictCfg(t, func(c *config.Config) { c.Specialists.ArchitectProvenance = mode })
+			if _, err := sweepreceipt.SaveBranchSpec(ctx, repo, relCfg, "feat/sp-ap", specMD, sweepreceipt.SaveSpecOptions{
+				ModelTier:                "flagship",
+				Effort:                   "high",
+				AgentID:                  "arch-unobserved",
+				SubagentSpawnHooksActive: &hooksActive,
+				ResolveOpts:              resOpts,
+				Now:                      nowFn,
+			}); err != nil {
+				t.Errorf("architect_provenance=%s expected SaveBranchSpec success, got err=%v", mode, err)
+			}
+		}
+		_ = env
+	})
+
+	// 13. specialists.coordinator_ack_pause = "off"
+	t.Run("specialists_coordinator_ack_pause", func(t *testing.T) {
+		t.Parallel()
+		home, env, resOpts := newHomeEnv("sp-cap")
+		enfCfg := strictCfg(t, func(c *config.Config) {
+			c.Specialists.CoordinatorModelRouting = "advisory"
+			c.Specialists.CoordinatorAckPause = "always"
+		})
+		repo := initStrictRepo(t, "sp-cap", "feat/sp-cap", enfCfg)
+		if _, err := hooks.BuildCompactReminder(ctx, repo, hooks.CompactReminderOptions{
+			Format:    hooks.HookFormatAntigravity,
+			Event:     "SessionStart",
+			SessionID: "sess-cap",
+			HomeDir:   home,
+			Config:    enfCfg,
+			Env:       env,
+		}); err != nil {
+			t.Fatalf("BuildCompactReminder(enforce): %v", err)
+		}
+		if _, active, err := sweepreceipt.ReadCoordinatorAckPending(repo, config.ModeProject, now, resOpts); err != nil || !active {
+			t.Fatalf("coordinator_ack_pause=always expected pending ack latch, got active=%v err=%v", active, err)
+		}
+		// Clear and re-run with coordinator_ack_pause = "off" -> latch stays inactive.
+		_ = sweepreceipt.ClearCoordinatorAckPending(repo, config.ModeProject, resOpts)
+		offCfg := strictCfg(t, func(c *config.Config) {
+			c.Specialists.CoordinatorModelRouting = "advisory"
+			c.Specialists.CoordinatorAckPause = "off"
+		})
+		if _, err := hooks.BuildCompactReminder(ctx, repo, hooks.CompactReminderOptions{
+			Format:    hooks.HookFormatAntigravity,
+			Event:     "SessionStart",
+			SessionID: "sess-cap",
+			HomeDir:   home,
+			Config:    offCfg,
+			Env:       env,
+		}); err != nil {
+			t.Fatalf("BuildCompactReminder(off): %v", err)
+		}
+		if _, active, err := sweepreceipt.ReadCoordinatorAckPending(repo, config.ModeProject, now, resOpts); err != nil || active {
+			t.Errorf("coordinator_ack_pause=off expected inactive latch, got active=%v err=%v", active, err)
+		}
+	})
+
+	// 14. specialists.subagent_authority_enforcement = "off" and "advisory"
+	t.Run("specialists_subagent_authority_enforcement", func(t *testing.T) {
+		t.Parallel()
+		home, env, _ := newHomeEnv("sp-sae")
+		enfCfg := strictCfg(t, func(c *config.Config) {
+			c.Specialists.SubagentAuthorityEnforcement = "enforce"
+			c.Specialists.ArchitectHandoff = "off"
+			c.Workflow.StateMachine = "off"
+			c.Specialists.RequireExplicitModel = "off"
+		})
+		repo := initStrictRepo(t, "sp-sae", "feat/sp-sae", enfCfg)
+		writeValidRepoSpecialist(t, repo, "debugger")
+		// Read-only subagent_type bound to mutating workflow domain debugger must be denied under enforce.
+		input := hooks.GuardInput{
+			HookEventName: hooks.GuardEventPreToolUse,
+			ToolName:      "Agent",
+			ToolInput: map[string]any{
+				"subagent_type": "Explore",
+				"model":         "claude-sonnet-4-6",
+				"description":   "Mutate repo",
+				"prompt":        "Loaded skill: debugger (.stewardkit/specialists/debugger/SKILL.md) [tailored]\nDebug and fix issue.",
+			},
+			Cwd: repo,
+		}
+		decEnf := mustEvalGuard(t, repo, input, hooks.GuardOptions{HomeDir: home, Config: enfCfg, Env: env, Format: hooks.HookFormatClaude})
+		if decEnf.Decision != hooks.GuardDecisionDeny || decEnf.Rule != "subagent_domain_mismatch" {
+			t.Fatalf("subagent_authority_enforcement=enforce expected subagent_domain_mismatch deny, got dec=%+v", decEnf)
+		}
+		for _, mode := range []string{"advisory", "off"} {
+			relCfg := strictCfg(t, func(c *config.Config) {
+				c.Specialists.SubagentAuthorityEnforcement = mode
+				c.Specialists.ArchitectHandoff = "off"
+				c.Workflow.StateMachine = "off"
+				c.Specialists.RequireExplicitModel = "off"
+			})
+			dec := mustEvalGuard(t, repo, input, hooks.GuardOptions{HomeDir: home, Config: relCfg, Env: env, Format: hooks.HookFormatClaude})
+			if dec.Decision == hooks.GuardDecisionDeny {
+				t.Errorf("subagent_authority_enforcement=%s expected non-deny, got dec=%+v", mode, dec)
+			}
+		}
+	})
+
+	// 15. hygiene.allow_agent_allow_once = true (Catch A)
+	t.Run("hygiene_allow_agent_allow_once_catch_a", func(t *testing.T) {
+		t.Parallel()
+		home, env, _ := newHomeEnv("hyg-ao")
+		enfCfg := strictCfg(t, nil)
+		onCfg := strictCfg(t, func(c *config.Config) { c.Hygiene.AllowAgentAllowOnce = true })
+		repo := initStrictRepo(t, "hyg-ao", "feat/hyg-ao", enfCfg)
+
+		evalCmd := func(cfg *config.Config, cmd string) *hooks.GuardDecision {
+			t.Helper()
+			return mustEvalGuard(t, repo, hooks.GuardInput{
+				HookEventName: hooks.GuardEventPreToolUse,
+				ToolName:      "Bash",
+				ToolInput:     map[string]any{"command": cmd},
+				Cwd:           repo,
+			}, hooks.GuardOptions{HomeDir: home, Config: cfg, Env: env, Format: hooks.HookFormatClaude})
+		}
+		for _, cmd := range []string{
+			"stewardkit hooks allow-once",
+			"stewardkit hooks allow-once --action all",
+			"stewardkit hooks allow-once --action workflow-override",
+		} {
+			if dec := evalCmd(enfCfg, cmd); dec.Decision != hooks.GuardDecisionDeny {
+				t.Errorf("allow_agent_allow_once=false cmd=%q expected deny, got %+v", cmd, dec)
+			}
+		}
+		for _, cmd := range []string{
+			"stewardkit hooks allow-once",
+			"stewardkit hooks allow-once --action all",
+		} {
+			if dec := evalCmd(onCfg, cmd); dec.Decision == hooks.GuardDecisionDeny {
+				t.Errorf("allow_agent_allow_once=true cmd=%q expected allow, got %+v", cmd, dec)
+			}
+		}
+		if dec := evalCmd(onCfg, "stewardkit hooks allow-once --action workflow-override"); dec.Decision != hooks.GuardDecisionDeny {
+			t.Errorf("allow_agent_allow_once=true workflow-override expected deny, got %+v", dec)
+		}
+		// Even with an --action all token present, workflow-override remains locked.
+		if _, err := sweepreceipt.GrantAllowOnce(ctx, repo, sweepreceipt.AllowOnceOptions{
+			Action:  sweepreceipt.AllowActionAll,
+			Reason:  "broad token",
+			HomeDir: home,
+			Config:  onCfg,
+			Env:     env,
+			Now:     nowFn,
+		}); err != nil {
+			t.Fatalf("GrantAllowOnce(all): %v", err)
+		}
+		res, err := sweepreceipt.ConsumeAllowOnce(ctx, repo, sweepreceipt.AllowActionWorkflowOverride, sweepreceipt.AllowOnceOptions{
+			HomeDir: home,
+			Config:  onCfg,
+			Env:     env,
+			Now:     nowFn,
+		})
+		if err != nil || res.Consumed {
+			t.Errorf("ConsumeAllowOnce(workflow-override with all token) = (%+v, %v), want Consumed=false", res, err)
+		}
+	})
+
+	// 16. require_specialist_skills = false
+	t.Run("require_specialist_skills", func(t *testing.T) {
+		t.Parallel()
+		home, env, _ := newHomeEnv("req-sk")
+		enfCfg := strictCfg(t, func(c *config.Config) {
+			c.Workflow.StateMachine = "off"
+			c.Specialists.ArchitectHandoff = "off"
+		})
+		offCfg := strictCfg(t, func(c *config.Config) {
+			c.RequireSpecialistSkills = false
+			c.Workflow.StateMachine = "off"
+			c.Specialists.ArchitectHandoff = "off"
+		})
+		repo := initStrictRepo(t, "req-sk", "feat/req-sk", enfCfg)
+		input := hooks.GuardInput{
+			HookEventName: hooks.GuardEventPreToolUse,
+			ToolName:      "Agent",
+			ToolInput: map[string]any{
+				"subagent_type": "general-purpose",
+				"description":   "Unbound spawn",
+				"prompt":        "Do some work without citing a skill.",
+			},
+			Cwd: repo,
+		}
+		if dec := mustEvalGuard(t, repo, input, hooks.GuardOptions{HomeDir: home, Config: enfCfg, Env: env, Format: hooks.HookFormatClaude}); dec.Decision != hooks.GuardDecisionDeny {
+			t.Fatalf("require_specialist_skills=true expected deny, got dec=%+v", dec)
+		}
+		if dec := mustEvalGuard(t, repo, input, hooks.GuardOptions{HomeDir: home, Config: offCfg, Env: env, Format: hooks.HookFormatClaude}); dec.Decision == hooks.GuardDecisionDeny {
+			t.Errorf("require_specialist_skills=false expected non-deny, got dec=%+v", dec)
+		}
+	})
+
+	// 17. specialists.architect_handoff = "off"
+	t.Run("specialists_architect_handoff", func(t *testing.T) {
+		t.Parallel()
+		st := &sweepreceipt.BranchWorkflowState{Phase: sweepreceipt.WorkflowPhaseS7A, Round: 2}
+		ev := sweepreceipt.WorkflowArchitectTriggerEvidence{SecurityCritical: 1, HasNonCleanFindings: true}
+		autoCfg := strictCfg(t, nil)
+		if req, _ := sweepreceipt.EvaluateDeterministicS7ATrigger(st, ev, "minor tweak", false, autoCfg); !req {
+			t.Fatalf("architect_handoff=auto expected trigger required=true")
+		}
+		offCfg := strictCfg(t, func(c *config.Config) { c.Specialists.ArchitectHandoff = "off" })
+		if req, _ := sweepreceipt.EvaluateDeterministicS7ATrigger(st, ev, "minor tweak", false, offCfg); req {
+			t.Errorf("architect_handoff=off expected trigger required=false")
+		}
+	})
+
+	// 18. specialists.model_routing = "inherit"
+	t.Run("specialists_model_routing_inherit", func(t *testing.T) {
+		t.Parallel()
+		home, env, _ := newHomeEnv("sp-mri")
+		inhCfg := strictCfg(t, func(c *config.Config) {
+			c.Specialists.ModelRouting = "inherit"
+			c.Specialists.ModelFloorEnforcement = "enforce"
+		})
+		if got := inhCfg.EffectiveModelFloorEnforcement(); got != "off" {
+			t.Fatalf("model_routing=inherit EffectiveModelFloorEnforcement() = %q, want off", got)
+		}
+		repo := initStrictRepo(t, "sp-mri", "feat/sp-mri", inhCfg)
+		writeFixtureFile(t, repo, "src/app.py", "def run() -> int:\n    return 2\n")
+		runGitFixture(t, repo, "add", "src/app.py")
+		runGitFixture(t, repo, "commit", "-m", "edit app")
+		if _, err := sweepprep.PrepareSweep(ctx, repo, sweepprep.SweepOptions{
+			BaseRef:       sweepprep.String("main"),
+			IncludeSkills: sweepprep.Bool(false),
+			HomeDir:       home,
+			DiskUsageFn:   cmAmpleDisk,
+		}); err != nil {
+			t.Fatalf("PrepareSweep(sp-mri): %v", err)
+		}
+		if _, err := sweepreceipt.StampPass(ctx, repo, sweepreceipt.StampOptions{
+			BaseRef:        "main",
+			Pass:           sweepreceipt.PassSecurityAudit,
+			AgentID:        "sec-1",
+			LoadedSkill:    "security-audit",
+			ModelTier:      "lightweight",
+			Effort:         "low",
+			FallbackReason: "inherited model",
+			Findings:       0,
+			SeverityTally:  "0/0/0/0",
+			HomeDir:        home,
+			Config:         inhCfg,
+			Env:            env,
+		}); err != nil {
+			t.Errorf("model_routing=inherit expected StampPass success, got err=%v", err)
+		}
+	})
+
+	// 19. specialists.coordinator_model_routing = "off"
+	t.Run("specialists_coordinator_model_routing", func(t *testing.T) {
+		t.Parallel()
+		home, env, _ := newHomeEnv("sp-cmr")
+		onCfg := strictCfg(t, func(c *config.Config) { c.Specialists.CoordinatorModelRouting = "advisory" })
+		offCfg := strictCfg(t, func(c *config.Config) { c.Specialists.CoordinatorModelRouting = "off" })
+		repo := initStrictRepo(t, "sp-cmr", "feat/sp-cmr", onCfg)
+		resOn, err := hooks.BuildCompactReminder(ctx, repo, hooks.CompactReminderOptions{
+			Format: hooks.HookFormatClaude, Event: "SessionStart", HomeDir: home, Config: onCfg, Env: env,
+		})
+		if err != nil || resOn.CoordinatorRecommendation == nil {
+			t.Fatalf("coordinator_model_routing=advisory expected recommendation, got rec=%+v err=%v", resOn.CoordinatorRecommendation, err)
+		}
+		resOff, err := hooks.BuildCompactReminder(ctx, repo, hooks.CompactReminderOptions{
+			Format: hooks.HookFormatClaude, Event: "SessionStart", HomeDir: home, Config: offCfg, Env: env,
+		})
+		if err != nil || resOff.CoordinatorRecommendation != nil {
+			t.Errorf("coordinator_model_routing=off expected nil recommendation, got rec=%+v err=%v", resOff.CoordinatorRecommendation, err)
+		}
+	})
+
+	// 20. specialists.tier_map.<harness>.domains.<domain>
+	t.Run("specialists_tier_map_domain_override", func(t *testing.T) {
+		t.Parallel()
+		cfg := strictCfg(t, func(c *config.Config) {
+			c.Specialists.ModelRouting = "recommended"
+			c.Specialists.ModelFloorEnforcement = "enforce"
+			c.Specialists.TierMap = map[string]config.HarnessTierMap{
+				"claude": {
+					Lightweight: []string{"claude-haiku-4-5"},
+					Standard:    []string{"claude-sonnet-4-6"},
+					Flagship:    []string{"claude-opus-4-6"},
+					Domains: map[string][]string{
+						"security-audit": {"claude-haiku-4-5"},
+					},
+				},
+			}
+		})
+		floor := skills.ResolveEffectiveDomainFloor("security-audit", "claude", cfg)
+		if !floor.UserDomainOverride || !floor.IsAuthorizedModel("claude-haiku-4-5") {
+			t.Fatalf("tier_map domain override expected UserDomainOverride=true and authorized claude-haiku-4-5, got %+v", floor)
+		}
+		if floor.IsAuthorizedModel("unlisted-weak-model") {
+			t.Errorf("unlisted weak model unexpectedly authorized: %+v", floor)
+		}
+	})
+
+	// 21. simplify.auto_sweep = false
+	t.Run("simplify_auto_sweep", func(t *testing.T) {
+		t.Parallel()
+		home, _, _ := newHomeEnv("simp-auto")
+		dupSrc := strings.Join([]string{
+			"package dup",
+			"func A(x int) int {",
+			"\ta := x + 1",
+			"\tb := a * 2",
+			"\tc := b - 3",
+			"\td := c + 4",
+			"\te := d * 5",
+			"\tf := e - 6",
+			"\tg := f + 7",
+			"\th := g * 8",
+			"\ti := h - 9",
+			"\tj := i + 10",
+			"\treturn j + x",
+			"}",
+			"func B(x int) int {",
+			"\ta := x + 1",
+			"\tb := a * 2",
+			"\tc := b - 3",
+			"\td := c + 4",
+			"\te := d * 5",
+			"\tf := e - 6",
+			"\tg := f + 7",
+			"\th := g * 8",
+			"\ti := h - 9",
+			"\tj := i + 10",
+			"\treturn j + x",
+			"}",
+			"func C(x int) int {",
+			"\ta := x + 1",
+			"\tb := a * 2",
+			"\tc := b - 3",
+			"\td := c + 4",
+			"\te := d * 5",
+			"\tf := e - 6",
+			"\tg := f + 7",
+			"\th := g * 8",
+			"\ti := h - 9",
+			"\tj := i + 10",
+			"\treturn j + x",
+			"}",
+			"",
+		}, "\n")
+		for _, tc := range []struct {
+			name string
+			auto bool
+			want bool
+		}{
+			{"on", true, true},
+			{"off", false, false},
+		} {
+			rDir := filepath.Join(tmpDir, "repo-simp-"+tc.name)
+			cfg := strictCfg(t, func(c *config.Config) { c.Simplify.AutoSweep = tc.auto })
+			if _, err := config.WriteConfig(rDir, cfg, false); err != nil {
+				t.Fatal(err)
+			}
+			writeFixtureFile(t, rDir, "pkg/dup.go", "package dup\n")
+			writeFixtureFile(t, rDir, "docs/intent.md", "# Intent\n")
+			cmInitGitRepo(t, rDir, "main", true)
+			runGitFixture(t, rDir, "checkout", "-b", "feat/simp-"+tc.name)
+			writeFixtureFile(t, rDir, "pkg/dup.go", dupSrc)
+			runGitFixture(t, rDir, "add", "pkg/dup.go")
+			runGitFixture(t, rDir, "commit", "-m", "add duplicated code")
+			rep, err := sweepprep.PrepareSweep(ctx, rDir, sweepprep.SweepOptions{
+				BaseRef:       sweepprep.String("main"),
+				IncludeSkills: sweepprep.Bool(false),
+				HomeDir:       home,
+				DiskUsageFn:   cmAmpleDisk,
+			})
+			if err != nil {
+				t.Fatalf("PrepareSweep(auto_sweep=%v): %v", tc.auto, err)
+			}
+			if rep.SimplifyRequired != tc.want {
+				t.Errorf("simplify.auto_sweep=%v SimplifyRequired=%v, want %v (triggers=%v)", tc.auto, rep.SimplifyRequired, tc.want, rep.SimplifyTriggers)
+			}
+		}
+	})
+
+	// 22. bar.{security,performance,verifier,release}_audit_mode = "off"
+	t.Run("bar_audit_modes_off", func(t *testing.T) {
+		t.Parallel()
+		home, _, _ := newHomeEnv("bar-audits")
+		for _, tc := range []struct {
+			name string
+			mode string
+			want bool
+		}{
+			{"auto", "auto", true},
+			{"off", "off", false},
+		} {
+			rDir := filepath.Join(tmpDir, "repo-ba-"+tc.name)
+			cfg := strictCfg(t, func(c *config.Config) {
+				c.Bar.SecurityAuditMode = tc.mode
+				c.Bar.PerformanceAuditMode = tc.mode
+				c.Bar.VerifierAuditMode = tc.mode
+				c.Bar.ReleaseAuditMode = tc.mode
+			})
+			if _, err := config.WriteConfig(rDir, cfg, false); err != nil {
+				t.Fatal(err)
+			}
+			writeFixtureFile(t, rDir, "internal/auth/db.py", "def q(ids):\n    return ids\n")
+			writeFixtureFile(t, rDir, "docs/intent.md", "# Intent\n")
+			writeFixtureFile(t, rDir, "CHANGELOG.md", "# Changelog\n")
+			cmInitGitRepo(t, rDir, "main", true)
+			runGitFixture(t, rDir, "checkout", "-b", "feat/ba-"+tc.name)
+			writeFixtureFile(t, rDir, "internal/auth/db.py", "def q(ids, token):\n    out = []\n    for i in ids:\n        out.append(cursor.execute('SELECT * FROM u WHERE id=?', (i,)))\n    return out\n")
+			writeFixtureFile(t, rDir, "CHANGELOG.md", "# Changelog\n\n## Unreleased\n- feat: change\n")
+			writeFixtureFile(t, rDir, "scripts/deploy.sh", "#!/bin/sh\necho deploy\n")
+			runGitFixture(t, rDir, "add", "-A")
+			runGitFixture(t, rDir, "commit", "-m", "trigger audits")
+			rep, err := sweepprep.PrepareSweep(ctx, rDir, sweepprep.SweepOptions{
+				BaseRef:       sweepprep.String("main"),
+				IncludeSkills: sweepprep.Bool(false),
+				HomeDir:       home,
+				DiskUsageFn:   cmAmpleDisk,
+			})
+			if err != nil {
+				t.Fatalf("PrepareSweep(audit_mode=%s): %v", tc.mode, err)
+			}
+			if rep.SecurityAuditRequired != tc.want {
+				t.Errorf("security_audit_mode=%s SecurityAuditRequired=%v, want %v", tc.mode, rep.SecurityAuditRequired, tc.want)
+			}
+			if rep.PerformanceAuditRequired != tc.want {
+				t.Errorf("performance_audit_mode=%s PerformanceAuditRequired=%v, want %v", tc.mode, rep.PerformanceAuditRequired, tc.want)
+			}
+			if tc.mode == "off" {
+				if rep.VerifierAuditRequired {
+					t.Errorf("verifier_audit_mode=off VerifierAuditRequired=true, want false")
+				}
+				if rep.ReleaseAuditRequired {
+					t.Errorf("release_audit_mode=off ReleaseAuditRequired=true, want false")
+				}
+			}
+		}
+	})
+
+	t.Run("workflow_multi_lane_and_context_window_tokens", func(t *testing.T) {
+		t.Parallel()
+		home, _, _ := newHomeEnv("multi-lane-sovereignty")
+		rDir := initStrictRepo(t, "multi-lane-sovereignty", "feat/multi-lane-sovereignty", strictCfg(t, func(c *config.Config) {
+			c.Workflow.MultiLanePartition = false
+			c.Workflow.ContextWindowTokens = 64000
+			c.Specialists.ArchitectHandoff = "off"
+			c.RequireSpecialistSkills = false
+		}))
+		writeFixtureFile(t, rDir, "pkgA/a.go", "package pkga\n"+strings.Repeat("// line\n", 40))
+		writeFixtureFile(t, rDir, "pkgB/b.go", "package pkgb\n"+strings.Repeat("// line\n", 40))
+		runGitFixture(t, rDir, "add", "-A")
+		runGitFixture(t, rDir, "commit", "-m", "feat: add two packages")
+
+		rep, err := sweepprep.PrepareSweep(ctx, rDir, sweepprep.SweepOptions{
+			BaseRef:       sweepprep.String("main"),
+			IncludeSkills: sweepprep.Bool(false),
+			HomeDir:       home,
+			DiskUsageFn:   cmAmpleDisk,
+		})
+		if err != nil {
+			t.Fatalf("PrepareSweep(multi_lane_partition=false): %v", err)
+		}
+		if rep.MultiLanePartition == nil {
+			t.Fatalf("expected non-nil MultiLanePartition")
+		}
+		if rep.MultiLanePartition.Enabled || rep.MultiLanePartition.Active {
+			t.Errorf("multi_lane_partition=false should disable partitioning, got %+v", rep.MultiLanePartition)
+		}
+		if rep.MultiLanePartition.ContextTokens != 64000 || rep.MultiLanePartition.ContextTokensSource != "config" {
+			t.Errorf("expected context_tokens=64000 (config), got %+v", rep.MultiLanePartition)
+		}
+	})
+
+	t.Run("nits_hygiene", func(t *testing.T) {
+		t.Parallel()
+		rDir := t.TempDir()
+		writeFixtureFile(t, rDir, "docs/nits/style.md", "unstructured non-table content\n")
+
+		// (a) strict + workflow.findings_hygiene_mode = "off" skips cleanly.
+		offCfg := strictCfg(t, func(c *config.Config) {
+			c.Docs.NitsDir = "docs/nits"
+			c.Workflow.FindingsHygieneMode = "off"
+		})
+		resOff, err := nits.LintNits(ctx, rDir, nits.LintOptions{Config: offCfg})
+		if err != nil || !resOff.OK || !resOff.Skipped {
+			t.Fatalf("strict+off nits.LintNits = (%+v, %v), want OK+Skipped", resOff, err)
+		}
+		if cb := checkbar.CheckNitsHygiene(ctx, rDir, offCfg, checkbar.NitsHygieneOptions{}); cb.Status != checks.StatusPass {
+			t.Fatalf("strict+off checkbar.CheckNitsHygiene = %+v, want PASS", cb)
+		}
+
+		// (b) strict + workflow.findings_hygiene_mode = "advisory" downgrades missing_table to WARN / OK=true.
+		advCfg := strictCfg(t, func(c *config.Config) {
+			c.Docs.NitsDir = "docs/nits"
+			c.Workflow.FindingsHygieneMode = "advisory"
+		})
+		resAdv, err := nits.LintNits(ctx, rDir, nits.LintOptions{Config: advCfg})
+		if err != nil || !resAdv.OK || len(resAdv.Issues) == 0 || resAdv.Issues[0].Severity != "WARN" {
+			t.Fatalf("strict+advisory nits.LintNits = (%+v, %v), want OK=true WARN", resAdv, err)
+		}
+
+		// (c) light + workflow.findings_hygiene_mode = "enforce" fails closed on missing_table.
+		enfCfg, err := config.DefaultConfigForProfile("light")
+		if err != nil {
+			t.Fatal(err)
+		}
+		enfCfg.Mode = config.ModeProject
+		enfCfg.Docs.NitsDir = "docs/nits"
+		enfCfg.Workflow.FindingsHygieneMode = "enforce"
+		resEnf, err := nits.LintNits(ctx, rDir, nits.LintOptions{Config: enfCfg})
+		if err != nil || resEnf.OK || resEnf.Skipped || len(resEnf.Issues) == 0 || resEnf.Issues[0].Code != "missing_table" {
+			t.Fatalf("light+enforce nits.LintNits = (%+v, %v), want OK=false missing_table", resEnf, err)
 		}
 	})
 }

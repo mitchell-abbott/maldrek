@@ -352,7 +352,15 @@ func TestValidateArchitectSpec(t *testing.T) {
 				"- `internal/brandnewpkg/engine.go`",
 				"- **New internal/ packages:** `internal/brandnewpkg`",
 			}, "\n"),
-			"- **Open Decisions / Unvetted Dependencies:** Consider adding github.com/example/dep\n",
+			strings.Join([]string{
+				"- `docs/intent.md`:",
+				"  - **Before:** old text",
+				"  - **After:** new text",
+				"- `bar.blocked_new_globs`: `internal/mylexer/lex.go`",
+				"- `bar.ratchet_no_growth_globs`: `internal/hooks/guard.go`",
+				"- **Open Decisions / Unvetted Dependencies:** Consider adding github.com/example/dep",
+				"",
+			}, "\n"),
 		)
 		res, err := ValidateArchitectSpec(repoRoot, cfg, md, ValidateSpecOptions{
 			ModelTier: minTier,
@@ -983,19 +991,24 @@ func TestSpecStoreSaveLoadHasClearAndConcurrency(t *testing.T) {
 
 		// 7. Skips cleanly on light, standard, single-agent, inherit, and off.
 		skipCases := []struct {
-			name   string
-			mutate func(*config.Config)
+			name    string
+			profile string
+			mutate  func(*config.Config)
 		}{
-			{"light", func(c *config.Config) { c.Profile = "light" }},
-			{"standard", func(c *config.Config) { c.Profile = "standard" }},
-			{"single-agent", func(c *config.Config) { c.OrchestrationMode = "single-agent" }},
-			{"inherit", func(c *config.Config) { c.Specialists.ModelRouting = "inherit" }},
-			{"off", func(c *config.Config) { c.Specialists.ArchitectHandoff = "off" }},
+			{"light", "light", func(*config.Config) {}},
+			{"standard", "standard", func(*config.Config) {}},
+			{"single-agent", "strict", func(c *config.Config) { c.OrchestrationMode = "single-agent" }},
+			{"inherit", "strict", func(c *config.Config) { c.Specialists.ModelRouting = "inherit" }},
+			{"off", "strict", func(c *config.Config) { c.Specialists.ArchitectHandoff = "off" }},
 		}
 		for _, tc := range skipCases {
 			t.Run(tc.name, func(t *testing.T) {
-				scfg, _ := config.DefaultConfigForProfile("strict")
+				scfg, _ := config.DefaultConfigForProfile(tc.profile)
 				scfg.Mode = config.ModeProject
+				if tc.profile == "standard" {
+					// standard defaults architect_provenance="advisory"; explicitly test "off" skip here.
+					scfg.Specialists.ArchitectProvenance = "off"
+				}
 				tc.mutate(scfg)
 				rRoot, _, rOpts := makeSpecTestRepo(t)
 				if _, err := SaveBranchSpec(ctx, rRoot, scfg, "feat/skip-"+tc.name, md, SaveSpecOptions{
@@ -1153,7 +1166,17 @@ func TestArchitectSpecRound2Regressions(t *testing.T) {
 				"- `internal/linkpkg/x.go`",
 				"- New internal/ packages: None",
 			}, "\n"),
-			"",
+			strings.Join([]string{
+				"- `docs/decisions/adr-001.md`:",
+				"  - **Before:** old adr",
+				"  - **After:** new adr",
+				"- `secretdir`:",
+				"  - **Before:** old secret",
+				"  - **After:** new secret",
+				"- `bar.blocked_new_globs`: `internal/mylexer`",
+				"- **Open Decisions / Unvetted Dependencies:** None",
+				"",
+			}, "\n"),
 		)
 		res, err := ValidateArchitectSpec(repoRoot, cfg, md, ValidateSpecOptions{ModelTier: minTier, Effort: minEffort})
 		if err != nil || !res.OK {
@@ -1745,7 +1768,7 @@ func TestArchitectSpecRound2Regressions(t *testing.T) {
 			iterations  int
 		}{
 			{
-				name: "a_single_harness_standard_and_domain_architect_rejected",
+				name: "a_single_harness_standard_and_domain_architect_user_authorized",
 				tierMap: map[string]config.HarnessTierMap{
 					"antigravity": {
 						Standard: []string{"DualModel"},
@@ -1756,7 +1779,7 @@ func TestArchitectSpecRound2Regressions(t *testing.T) {
 				harness:     "antigravity",
 				wantMapped:  true,
 				wantMaxTier: config.ModelTierStandard,
-				wantAccept:  false,
+				wantAccept:  true,
 				iterations:  1,
 			},
 			{
@@ -1774,7 +1797,7 @@ func TestArchitectSpecRound2Regressions(t *testing.T) {
 				iterations:  1,
 			},
 			{
-				name: "c_legacy_empty_harness_standard_vs_domain_architect_deterministic_reject",
+				name: "c_legacy_empty_harness_standard_vs_domain_architect_user_authorized",
 				tierMap: map[string]config.HarnessTierMap{
 					"claude":      {Standard: []string{"SharedModel"}},
 					"antigravity": {Domains: map[string][]string{"architect": {"SharedModel"}}},
@@ -1783,8 +1806,20 @@ func TestArchitectSpecRound2Regressions(t *testing.T) {
 				harness:     "",
 				wantMapped:  true,
 				wantMaxTier: config.ModelTierStandard,
-				wantAccept:  false,
+				wantAccept:  true,
 				iterations:  32,
+			},
+			{
+				name: "c2_single_harness_standard_only_rejected",
+				tierMap: map[string]config.HarnessTierMap{
+					"antigravity": {Standard: []string{"StandardOnlyModel"}},
+				},
+				model:       "StandardOnlyModel",
+				harness:     "antigravity",
+				wantMapped:  true,
+				wantMaxTier: config.ModelTierStandard,
+				wantAccept:  false,
+				iterations:  1,
 			},
 			{
 				name: "d_legacy_empty_harness_standard_vs_flagship_accepted",
@@ -1905,7 +1940,11 @@ func TestArchitectSpecRound2Regressions(t *testing.T) {
 					t.Fatalf("DefaultConfigForProfile: %v", err)
 				}
 				cfg.Bar.BlockedNewGlobs = tc.blockedNew
-				md := validArchitectSpecMarkdown("- Edit `"+tc.dirPath+"`\n- New packages / subsystems: None\n", "")
+				hbBody := "- Gate E: PASS\n- **Open Decisions / Unvetted Dependencies:** None\n"
+				if tc.wantCheckin {
+					hbBody = "- `bar.blocked_new_globs`: `" + strings.TrimSuffix(tc.dirPath, "/") + "`\n- **Open Decisions / Unvetted Dependencies:** None\n"
+				}
+				md := validArchitectSpecMarkdown("- Edit `"+tc.dirPath+"`\n- New packages / subsystems: None\n", hbBody)
 				res, err := ValidateArchitectSpec(repoRoot, cfg, md, ValidateSpecOptions{ModelTier: minTier, Effort: minEffort})
 				if err != nil || !res.OK {
 					t.Fatalf("ValidateArchitectSpec failed: res=%+v err=%v", res, err)
@@ -1985,9 +2024,9 @@ func TestArchitectSpecRound2Regressions(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
 				md := "## Component & File Map\n- Edit `internal/mdutil/mdutil.go`\n- New packages / subsystems: None\n\n" +
-					"## Interface & Invariant Contracts\n- Stable.\n\n" +
-					"## Statechart & Failure Modes\n- Stateless — N/A.\n\n" +
-					"## Sibling-Sink Inventory\n- Single file.\n\n" +
+					"## Interface & Invariant Contracts\n- Stable `mdutil.ParseGFM` contract.\n\n" +
+					"## Statechart & Failure Modes\n- Stateless — N/A; fails closed on invalid input.\n\n" +
+					"## Sibling-Sink Inventory\n- None (single file `internal/mdutil/mdutil.go`).\n\n" +
 					"## Hard-Blocker & Trust-Boundary Check\n- All Hard Blockers pass.\n" +
 					tc.hbExtra + "\n" +
 					"## Work Slices & Test Matrix\n- Run `go test ./...`.\n"
@@ -2055,4 +2094,590 @@ func TestArchitectSpecRound2Regressions(t *testing.T) {
 			t.Fatalf("stress extractLabeledSectionValue = (%q, %v), want (\"Final item\", true)", got, found)
 		}
 	})
+}
+
+func TestReadBranchSpecMetaPureFS(t *testing.T) {
+	ctx := context.Background()
+	repo, home, cfg := initTestRepo(t, "strict", "subagents")
+	cfg.Specialists.ArchitectProvenance = "off"
+	resolveOpts := config.ResolveOptions{HomeDir: home}
+
+	// ModeExcluded returns (nil, false, nil) with zero I/O.
+	if meta, found, err := ReadBranchSpecMeta(repo, config.ModeExcluded, "feat/x", resolveOpts); err != nil || found || meta != nil {
+		t.Fatalf("ModeExcluded ReadBranchSpecMeta = (%+v, %v, %v), want (nil, false, nil)", meta, found, err)
+	}
+
+	// Missing store does not create specs directory on disk.
+	specsDir, err := ResolveSpecStoreDir(repo, resolveOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta, found, err := ReadBranchSpecMeta(repo, cfg.Mode, "feat/meta", resolveOpts); err != nil || found || meta != nil {
+		t.Fatalf("missing ReadBranchSpecMeta = (%+v, %v, %v), want (nil, false, nil)", meta, found, err)
+	}
+	if _, statErr := os.Stat(specsDir); !os.IsNotExist(statErr) {
+		t.Fatalf("ReadBranchSpecMeta must not create specs dir, stat err=%v", statErr)
+	}
+
+	// Reads saved metadata revision cleanly.
+	specMD := validArchitectSpecMarkdown("", "")
+	if _, err := SaveBranchSpec(ctx, repo, cfg, "feat/meta", specMD, SaveSpecOptions{
+		ModelTier:   config.ModelTierFlagship,
+		Effort:      config.EffortHigh,
+		ResolveOpts: resolveOpts,
+	}); err != nil {
+		t.Fatalf("SaveBranchSpec: %v", err)
+	}
+	meta, found, err := ReadBranchSpecMeta(repo, cfg.Mode, "feat/meta", resolveOpts)
+	if err != nil || !found || meta == nil || meta.Revision != 1 {
+		t.Fatalf("ReadBranchSpecMeta = (%+v, %v, %v), want Revision=1", meta, found, err)
+	}
+}
+
+func TestSpecComprehensivenessGates(t *testing.T) {
+	t.Parallel()
+	repoRoot, _, _ := makeSpecTestRepo(t)
+	minTier, minEffort := skills.DomainMinFloor("architect")
+
+	t.Run("placeholders_rejected_outside_code_allowed_inside_code", func(t *testing.T) {
+		t.Parallel()
+		for _, tok := range []string{"TBD", "TODO", "FIXME", "XXX", "<fill in>", "<placeholder>", "[TBD]", "[TODO]"} {
+			errs := scanSpecPlaceholders("Interface & Invariant Contracts", "Line with "+tok+" here.")
+			if len(errs) == 0 {
+				t.Errorf("expected placeholder error for %q", tok)
+			}
+		}
+		allowed := "Inline `TODO` and `TBD` are OK.\n```go\n// FIXME: example\n// TODO: inside fence\n```\n"
+		if errs := scanSpecPlaceholders("Interface & Invariant Contracts", allowed); len(errs) != 0 {
+			t.Errorf("expected no errors for placeholders inside code, got %v", errs)
+		}
+	})
+
+	t.Run("section_anchors_reject_stubs", func(t *testing.T) {
+		t.Parallel()
+		bodies := map[string]string{
+			CanonicalArchitectSpecSections[0]: "No inline paths here.",
+			CanonicalArchitectSpecSections[1]: "Just plain prose without any anchor.",
+			CanonicalArchitectSpecSections[2]: "Stateless",
+			CanonicalArchitectSpecSections[3]: "No siblings.",
+			CanonicalArchitectSpecSections[5]: "Will write tests later.",
+		}
+		errs := validateSpecSectionAnchors(bodies, nil)
+		if len(errs) != 5 {
+			t.Fatalf("expected 5 anchor errors, got %d: %v", len(errs), errs)
+		}
+	})
+
+	t.Run("protected_and_policy_globs_require_explicitness_and_skip_when_empty", func(t *testing.T) {
+		t.Parallel()
+		cfg, err := config.DefaultConfigForProfile("strict")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Empty policy lists skip cleanly.
+		cfg.Bar.ProtectedFiles = nil
+		cfg.Bar.BlockedNewGlobs = nil
+		cfg.Bar.RatchetNoGrowthGlobs = nil
+		res, err := ValidateArchitectSpec(repoRoot, cfg, validArchitectSpecMarkdown("", ""), ValidateSpecOptions{ModelTier: minTier, Effort: minEffort})
+		if err != nil || !res.OK {
+			t.Fatalf("expected OK with empty policy lists, got ok=%v errs=%v err=%v", res.OK, res.Errors, err)
+		}
+
+		// Non-empty protected/ratchet/blocked missing explicit wording must fail.
+		cfg.Bar.ProtectedFiles = []string{"docs/intent.md"}
+		cfg.Bar.BlockedNewGlobs = []string{"internal/mylexer/**"}
+		cfg.Bar.RatchetNoGrowthGlobs = []string{"internal/hooks/guard.go"}
+		mdMissing := validArchitectSpecMarkdown(
+			"- `docs/intent.md`\n- `internal/mylexer/lex.go`\n- `internal/hooks/guard.go`\n- New packages / subsystems: None\n",
+			"- Gate E: PASS\n- **Open Decisions / Unvetted Dependencies:** None\n",
+		)
+		res, err = ValidateArchitectSpec(repoRoot, cfg, mdMissing, ValidateSpecOptions{ModelTier: minTier, Effort: minEffort})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.OK || len(res.Errors) < 3 {
+			t.Fatalf("expected >= 3 explicitness errors, got ok=%v errs=%v", res.OK, res.Errors)
+		}
+
+		// Fenced diff covering protected path + explicit keys/paths passes.
+		mdDiff := validArchitectSpecMarkdown(
+			"- `docs/intent.md`\n- `internal/mylexer/lex.go`\n- `internal/hooks/guard.go`\n- New packages / subsystems: None\n",
+			strings.Join([]string{
+				"```diff",
+				"--- a/docs/intent.md",
+				"+++ b/docs/intent.md",
+				"-old",
+				"+new",
+				"```",
+				"- `bar.blocked_new_globs`: `internal/mylexer/lex.go`",
+				"- `bar.ratchet_no_growth_globs`: `internal/hooks/guard.go`",
+				"- **Open Decisions / Unvetted Dependencies:** None",
+				"",
+			}, "\n"),
+		)
+		res, err = ValidateArchitectSpec(repoRoot, cfg, mdDiff, ValidateSpecOptions{ModelTier: minTier, Effort: minEffort})
+		if err != nil || !res.OK {
+			t.Fatalf("expected OK with fenced diff and explicit policy globs, got ok=%v errs=%v err=%v", res.OK, res.Errors, err)
+		}
+	})
+}
+
+func TestSpecExplicitnessGatesLinearPrecomputationParity(t *testing.T) {
+	t.Parallel()
+
+	const nPaths = 80
+	var protected []string
+	var ratchet []string
+	var blocked []string
+	var diffLines []string
+	diffLines = append(diffLines, "```diff")
+	for i := range nPaths {
+		p := fmt.Sprintf("docs/protected_%02d.md", i)
+		r := fmt.Sprintf("internal/ratchet/r_%02d.go", i)
+		b := fmt.Sprintf("internal/blocked/b_%02d.go", i)
+		protected = append(protected, p)
+		ratchet = append(ratchet, r)
+		blocked = append(blocked, b)
+		if i < nPaths-2 {
+			diffLines = append(diffLines, "--- a/"+strings.ToUpper(p), "+++ b/"+strings.ToUpper(p))
+		}
+	}
+	diffLines = append(diffLines, "```")
+
+	sectionBodies := map[string]string{
+		CanonicalArchitectSpecSections[1]: strings.Join(diffLines, "\n"),
+		CanonicalArchitectSpecSections[2]: "Before: old state for " + strings.ToUpper(protected[nPaths-2]) + "\nAfter: new state\n",
+	}
+
+	// Case-insensitive matches all except the missing last entry.
+	errsCI := validateProtectedFileExplicitness(sectionBodies, protected, true)
+	if len(errsCI) != 1 || !strings.Contains(errsCI[0], protected[nPaths-1]) {
+		t.Fatalf("validateProtectedFileExplicitness(ci=true) = %v, want single missing %q", errsCI, protected[nPaths-1])
+	}
+
+	// Case-sensitive misses all uppercase diff entries.
+	errsCS := validateProtectedFileExplicitness(sectionBodies, protected, false)
+	if len(errsCS) != nPaths {
+		t.Fatalf("validateProtectedFileExplicitness(ci=false) len = %d, want %d", len(errsCS), nPaths)
+	}
+
+	// Policy glob explicitness parity in both case modes.
+	var hb strings.Builder
+	hb.WriteString("bar.ratchet_no_growth_globs and bar.blocked_new_globs:\n")
+	for i := range nPaths - 1 {
+		hb.WriteString(strings.ToUpper(ratchet[i]) + "\n" + strings.ToUpper(blocked[i]) + "\n")
+	}
+	gErrsCI := validatePolicyGlobExplicitness(hb.String(), ratchet, blocked, true)
+	if len(gErrsCI) != 2 {
+		t.Fatalf("validatePolicyGlobExplicitness(ci=true) len = %d, want 2: %v", len(gErrsCI), gErrsCI)
+	}
+	gErrsCS := validatePolicyGlobExplicitness(hb.String(), ratchet, blocked, false)
+	if len(gErrsCS) != 2*nPaths {
+		t.Fatalf("validatePolicyGlobExplicitness(ci=false) len = %d, want %d", len(gErrsCS), 2*nPaths)
+	}
+}
+
+func TestMultiHarnessTierMapIsolationArchitectSpec(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo, home, cfg := initTestRepo(t, "strict", "subagents")
+	cfg.Specialists.ModelFloorEnforcement = "enforce"
+	cfg.Specialists.ArchitectProvenance = "enforce"
+	cfg.Specialists.TierMap = map[string]config.HarnessTierMap{
+		"antigravity": {
+			Standard: []string{"ag-arch-std (Medium)"},
+			Domains: map[string][]string{
+				"architect": {"ag-arch-std (Medium)"},
+			},
+		},
+		"claude": {
+			Standard: []string{"claude-std (Medium)"},
+			Flagship: []string{"claude-flag (High)"},
+		},
+	}
+	specMD := validArchitectSpecMarkdown("", "")
+	resolveOpts := config.ResolveOptions{HomeDir: home}
+
+	// (1) ValidateArchitectSpec isolates harness overrides (explicit Harness & STEWARDKIT_HARNESS env).
+	resAG, err := ValidateArchitectSpec(repo, cfg, specMD, ValidateSpecOptions{
+		ModelTier: config.ModelTierStandard, Effort: config.EffortMedium, Harness: "antigravity",
+	})
+	if err != nil || !resAG.OK {
+		t.Fatalf("ValidateArchitectSpec(antigravity, standard/medium) = (%+v, %v), want OK", resAG, err)
+	}
+	for _, opts := range []ValidateSpecOptions{
+		{ModelTier: config.ModelTierStandard, Effort: config.EffortMedium, Harness: "claude"},
+		{ModelTier: config.ModelTierStandard, Effort: config.EffortMedium, Env: map[string]string{"STEWARDKIT_HARNESS": "claude"}},
+	} {
+		resCL, verr := ValidateArchitectSpec(repo, cfg, specMD, opts)
+		if verr != nil {
+			t.Fatalf("ValidateArchitectSpec(%+v) unexpected err: %v", opts, verr)
+		}
+		if resCL.OK {
+			t.Errorf("ValidateArchitectSpec(%+v) unexpectedly passed despite lacking claude architect override", opts)
+		}
+	}
+
+	// (2) ResolveObservedArchitectHarness returns "" on ModeExcluded and absent log.
+	if got := ResolveObservedArchitectHarness(repo, config.ModeExcluded, resolveOpts); got != "" {
+		t.Errorf("ResolveObservedArchitectHarness(ModeExcluded) = %q, want empty", got)
+	}
+	if got := ResolveObservedArchitectHarness(repo, config.ModeProject, resolveOpts); got != "" {
+		t.Errorf("ResolveObservedArchitectHarness(absent log) = %q, want empty", got)
+	}
+
+	// (3) SaveBranchSpec with observed claude spawn rejects standard/medium and formats fallback error for claude floor (flagship/high).
+	now := time.Now().UTC()
+	if err := RecordObservedSpawns(repo, config.ModeProject, []ObservedSpawnEntry{
+		{
+			Timestamp:      now.Format(time.RFC3339Nano),
+			Domain:         "architect",
+			Model:          "claude-std",
+			ResolvedTier:   config.ModelTierStandard,
+			ResolvedEffort: config.EffortMedium,
+			Harness:        "claude",
+		},
+	}, resolveOpts); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveObservedArchitectHarness(repo, config.ModeProject, resolveOpts); got != "claude" {
+		t.Fatalf("ResolveObservedArchitectHarness = %q, want claude", got)
+	}
+	if _, err := SaveBranchSpec(ctx, repo, cfg, "feat/mh-arch", specMD, SaveSpecOptions{
+		ModelTier:   config.ModelTierStandard,
+		Effort:      config.EffortMedium,
+		ResolveOpts: resolveOpts,
+	}); err == nil || !strings.Contains(err.Error(), "below architect minimum floor") {
+		t.Fatalf("SaveBranchSpec(claude observed, standard/medium) err = %v, want below-floor validation error", err)
+	}
+	// With valid flagship/high tier, provenance must STILL reject below-floor claude spawn and report flagship/high (not antigravity's lowered floor).
+	if _, err := SaveBranchSpec(ctx, repo, cfg, "feat/mh-arch", specMD, SaveSpecOptions{
+		ModelTier:   config.ModelTierFlagship,
+		Effort:      config.EffortHigh,
+		ResolveOpts: resolveOpts,
+	}); err == nil || !strings.Contains(err.Error(), "flagship/high") {
+		t.Fatalf("SaveBranchSpec(claude below-floor provenance) err = %v, want flagship/high fallback error", err)
+	}
+
+	// (4) Legacy entry.Harness == "" falls back to STEWARDKIT_HARNESS in verifyArchitectSpawnProvenance.
+	if err := RecordObservedSpawns(repo, config.ModeProject, []ObservedSpawnEntry{
+		{
+			Timestamp:      now.Add(time.Second).Format(time.RFC3339Nano),
+			Domain:         "architect",
+			Model:          "claude-std",
+			ResolvedTier:   config.ModelTierStandard,
+			ResolvedEffort: config.EffortMedium,
+			Harness:        "",
+		},
+	}, resolveOpts); err != nil {
+		t.Fatal(err)
+	}
+	claudeResolve := config.ResolveOptions{HomeDir: home, Env: map[string]string{"STEWARDKIT_HARNESS": "claude"}}
+	if _, err := SaveBranchSpec(ctx, repo, cfg, "feat/mh-arch", specMD, SaveSpecOptions{
+		ModelTier:   config.ModelTierFlagship,
+		Effort:      config.EffortHigh,
+		ResolveOpts: claudeResolve,
+	}); err == nil || !strings.Contains(err.Error(), "flagship/high") {
+		t.Fatalf("SaveBranchSpec(legacy empty harness + STEWARDKIT_HARNESS=claude) err = %v, want flagship/high rejection", err)
+	}
+}
+
+func TestMultiHarnessSpecIsolationAndProvenanceHardening(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	specMD := validArchitectSpecMarkdown("", "")
+	baseTS := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+
+	newTestCfg := func(t *testing.T) *config.Config {
+		t.Helper()
+		cfg, err := config.DefaultConfigForProfile("strict")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Specialists.ModelFloorEnforcement = "enforce"
+		cfg.Specialists.ArchitectProvenance = "enforce"
+		cfg.Specialists.TierMap = map[string]config.HarnessTierMap{
+			"antigravity": {
+				Standard: []string{"ag-arch-std (Medium)"},
+				Domains: map[string][]string{
+					"architect": {"ag-arch-std (Medium)"},
+				},
+			},
+			"claude": {
+				Standard: []string{"claude-std (Medium)"},
+				Flagship: []string{"claude-flag (High)"},
+			},
+		}
+		return cfg
+	}
+
+	t.Run("newest_empty_harness_stops_backward_scan_and_skips_invalid_ts", func(t *testing.T) {
+		t.Parallel()
+		entries := []ObservedSpawnEntry{
+			{Timestamp: baseTS.Format(time.RFC3339Nano), Domain: "architect", Harness: "antigravity"},
+			{Timestamp: baseTS.Add(time.Second).Format(time.RFC3339Nano), Domain: "architect", Harness: ""},
+			{Timestamp: "not-a-timestamp", Domain: "architect", Harness: "claude"},
+		}
+		if got := latestObservedArchitectHarness(entries, nil); got != "" {
+			t.Fatalf("latestObservedArchitectHarness = %q, want empty string (must stop at newest valid entry)", got)
+		}
+
+		repo, home, _ := initTestRepo(t, "strict", "subagents")
+		resolveOpts := config.ResolveOptions{HomeDir: home}
+		if err := RecordObservedSpawns(repo, config.ModeProject, entries, resolveOpts); err != nil {
+			t.Fatal(err)
+		}
+		if got := ResolveObservedArchitectHarness(repo, config.ModeProject, resolveOpts); got != "" {
+			t.Fatalf("ResolveObservedArchitectHarness = %q, want empty string", got)
+		}
+	})
+
+	t.Run("explicit_harness_and_env_override_stale_observed_spawns", func(t *testing.T) {
+		t.Parallel()
+		repo, home, cfg := initTestRepo(t, "strict", "subagents")
+		mhCfg := newTestCfg(t)
+		_ = cfg
+		resolveOpts := config.ResolveOptions{HomeDir: home}
+		if err := RecordObservedSpawns(repo, config.ModeProject, []ObservedSpawnEntry{
+			{
+				Timestamp:      baseTS.Format(time.RFC3339Nano),
+				Domain:         "architect",
+				Model:          "ag-arch-std (Medium)",
+				ResolvedTier:   config.ModelTierStandard,
+				ResolvedEffort: config.EffortMedium,
+				Harness:        "antigravity",
+			},
+		}, resolveOpts); err != nil {
+			t.Fatal(err)
+		}
+
+		// ResolveSpecHarnessScope: ModeExcluded returns "" (zero I/O); valid single env wins; empty/list/unknown falls back to observed.
+		if got := ResolveSpecHarnessScope(repo, config.ModeExcluded, config.ResolveOptions{HomeDir: home, Env: map[string]string{"STEWARDKIT_HARNESS": "claude"}}); got != "" {
+			t.Errorf("ResolveSpecHarnessScope(ModeExcluded) = %q, want empty", got)
+		}
+		if got := ResolveSpecHarnessScope(repo, config.ModeProject, config.ResolveOptions{HomeDir: home, Env: map[string]string{"STEWARDKIT_HARNESS": "claude"}}); got != "claude" {
+			t.Errorf("ResolveSpecHarnessScope(env=claude) = %q, want claude", got)
+		}
+		for _, fallbackEnv := range []string{"", "claude,antigravity", "unknown-harness"} {
+			if got := ResolveSpecHarnessScope(repo, config.ModeProject, config.ResolveOptions{HomeDir: home, Env: map[string]string{"STEWARDKIT_HARNESS": fallbackEnv}}); got != "antigravity" {
+				t.Errorf("ResolveSpecHarnessScope(env=%q) = %q, want fallback antigravity", fallbackEnv, got)
+			}
+		}
+
+		// SaveBranchSpec rejects standard/medium under explicit opts.Harness="claude" and under STEWARDKIT_HARNESS="claude".
+		for _, opts := range []SaveSpecOptions{
+			{ModelTier: config.ModelTierStandard, Effort: config.EffortMedium, Harness: "claude", ResolveOpts: resolveOpts},
+			{ModelTier: config.ModelTierStandard, Effort: config.EffortMedium, ResolveOpts: config.ResolveOptions{HomeDir: home, Env: map[string]string{"STEWARDKIT_HARNESS": "claude"}}},
+		} {
+			if _, err := SaveBranchSpec(ctx, repo, mhCfg, "feat/override-env", specMD, opts); err == nil || !strings.Contains(err.Error(), "below architect minimum floor") {
+				t.Errorf("SaveBranchSpec(%+v) err = %v, want below architect minimum floor", opts, err)
+			}
+		}
+
+		// verifyArchitectSpawnProvenance rejects qualifying stale antigravity spawn when active harness is claude.
+		loc, _, err := resolveStoreLocationForMode(repo, config.ModeProject, resolveOpts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := verifyArchitectSpawnProvenance(ctx, repo, loc, mhCfg, nil, SaveSpecOptions{
+			Harness:     "claude",
+			ResolveOpts: resolveOpts,
+		}); err == nil || !strings.Contains(err.Error(), "flagship/high") {
+			t.Fatalf("verifyArchitectSpawnProvenance(opts.Harness=claude) err = %v, want flagship/high error", err)
+		}
+	})
+
+	t.Run("no_cross_harness_fallthrough_from_failed_active_harness", func(t *testing.T) {
+		t.Parallel()
+		repo, home, _ := initTestRepo(t, "strict", "subagents")
+		mhCfg := newTestCfg(t)
+		resolveOpts := config.ResolveOptions{HomeDir: home}
+		// Older qualifying antigravity spawn followed by newer below-floor claude spawn.
+		if err := RecordObservedSpawns(repo, config.ModeProject, []ObservedSpawnEntry{
+			{
+				Timestamp:      baseTS.Format(time.RFC3339Nano),
+				Domain:         "architect",
+				Model:          "ag-arch-std (Medium)",
+				ResolvedTier:   config.ModelTierStandard,
+				ResolvedEffort: config.EffortMedium,
+				Harness:        "antigravity",
+			},
+			{
+				Timestamp:      baseTS.Add(time.Second).Format(time.RFC3339Nano),
+				Domain:         "architect",
+				Model:          "claude-std (Medium)",
+				ResolvedTier:   config.ModelTierStandard,
+				ResolvedEffort: config.EffortMedium,
+				Harness:        "claude",
+			},
+		}, resolveOpts); err != nil {
+			t.Fatal(err)
+		}
+		loc, _, err := resolveStoreLocationForMode(repo, config.ModeProject, resolveOpts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, opts := range []SaveSpecOptions{
+			{ResolveOpts: resolveOpts},
+			{Harness: "claude", ResolveOpts: resolveOpts},
+			{ResolveOpts: config.ResolveOptions{HomeDir: home, Env: map[string]string{"STEWARDKIT_HARNESS": "claude"}}},
+		} {
+			if _, err := verifyArchitectSpawnProvenance(ctx, repo, loc, mhCfg, nil, opts); err == nil || !strings.Contains(err.Error(), "flagship/high") {
+				t.Errorf("verifyArchitectSpawnProvenance(%+v) err = %v, want flagship/high rejection (no fallthrough to antigravity)", opts, err)
+			}
+		}
+	})
+
+	t.Run("legacy_empty_harness_inherits_opts_harness_without_env", func(t *testing.T) {
+		t.Parallel()
+		repo, home, _ := initTestRepo(t, "strict", "subagents")
+		mhCfg := newTestCfg(t)
+		resolveOpts := config.ResolveOptions{HomeDir: home}
+		if err := RecordObservedSpawns(repo, config.ModeProject, []ObservedSpawnEntry{
+			{
+				Timestamp:      baseTS.Format(time.RFC3339Nano),
+				Domain:         "architect",
+				Model:          "claude-std (Medium)",
+				ResolvedTier:   config.ModelTierStandard,
+				ResolvedEffort: config.EffortMedium,
+				Harness:        "",
+			},
+		}, resolveOpts); err != nil {
+			t.Fatal(err)
+		}
+		loc, _, err := resolveStoreLocationForMode(repo, config.ModeProject, resolveOpts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := verifyArchitectSpawnProvenance(ctx, repo, loc, mhCfg, nil, SaveSpecOptions{
+			Harness:     "claude",
+			ResolveOpts: resolveOpts,
+		}); err == nil || !strings.Contains(err.Error(), "flagship/high") {
+			t.Fatalf("verifyArchitectSpawnProvenance(legacy empty harness + opts.Harness=claude, nil env) err = %v, want flagship/high rejection", err)
+		}
+	})
+}
+
+func TestExtractLabeledSectionValueOrderedAndATXSubheadings(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name      string
+		body      string
+		wantVal   string
+		wantFound bool
+	}{
+		{
+			name:      "ordered_list_dot_and_paren_subitems",
+			body:      "Open Decisions / Unvetted Dependencies:\n1. none\n2) Adopt vetted dep X\n",
+			wantVal:   "Adopt vetted dep X",
+			wantFound: true,
+		},
+		{
+			name:      "ordered_list_label_with_nested_items",
+			body:      "1. **Open Decisions / Unvetted Dependencies:**\n   1) First item\n   2. Second item\n2. Sibling item\n",
+			wantVal:   "First item; Second item",
+			wantFound: true,
+		},
+		{
+			name:      "atx_subheading_with_list_and_following_heading_stop",
+			body:      "### Open Decisions / Unvetted Dependencies\n\n- None\n\n## Next Section\n- Unrelated bullet\n",
+			wantVal:   "None",
+			wantFound: true,
+		},
+		{
+			name:      "atx_subheading_inline_value",
+			body:      "#### Open Decisions / Unvetted Dependencies: Need owner sign-off\n",
+			wantVal:   "Need owner sign-off",
+			wantFound: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, found := extractLabeledSectionValue(tc.body, "open decisions / unvetted dependencies")
+			if found != tc.wantFound || got != tc.wantVal {
+				t.Fatalf("extractLabeledSectionValue = (%q, %v), want (%q, %v)", got, found, tc.wantVal, tc.wantFound)
+			}
+		})
+	}
+}
+
+func TestArchitectProvenanceInheritAllowedWhenNotEnforcedOrModelFlagsNotRequired(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	baseTS := time.Now().UTC().Add(-time.Second)
+
+	cases := []struct {
+		name    string
+		mutate  func(cfg *config.Config)
+		wantErr bool
+	}{
+		{
+			name: "enforce_with_explicit_model_required_rejects_inherit",
+			mutate: func(cfg *config.Config) {
+				cfg.Specialists.ModelFloorEnforcement = "enforce"
+				cfg.Specialists.RequireExplicitModel = "always"
+				cfg.Specialists.ModelRouting = "recommended"
+			},
+			wantErr: true,
+		},
+		{
+			name: "enforce_with_model_routing_inherit_allows_empty_model",
+			mutate: func(cfg *config.Config) {
+				cfg.Specialists.ModelFloorEnforcement = "enforce"
+				cfg.Specialists.RequireExplicitModel = "always"
+				cfg.Specialists.ModelRouting = "inherit"
+			},
+			wantErr: false,
+		},
+		{
+			name: "enforce_with_require_explicit_model_off_allows_inherit",
+			mutate: func(cfg *config.Config) {
+				cfg.Specialists.ModelFloorEnforcement = "enforce"
+				cfg.Specialists.RequireExplicitModel = "off"
+				cfg.Specialists.ModelRouting = "recommended"
+			},
+			wantErr: false,
+		},
+		{
+			name: "warn_mode_allows_inherit_without_resolved_tier",
+			mutate: func(cfg *config.Config) {
+				cfg.Specialists.ModelFloorEnforcement = "warn"
+				cfg.Specialists.RequireExplicitModel = "always"
+				cfg.Specialists.ModelRouting = "recommended"
+			},
+			wantErr: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			repo, home, cfg := initTestRepo(t, "strict", "subagents")
+			cfg.Specialists.ArchitectProvenance = "enforce"
+			tc.mutate(cfg)
+			resolveOpts := config.ResolveOptions{HomeDir: home}
+			if err := RecordObservedSpawns(repo, config.ModeProject, []ObservedSpawnEntry{
+				{
+					Timestamp: baseTS.Format(time.RFC3339Nano),
+					Domain:    "architect",
+					Model:     "inherit",
+					Harness:   "claude",
+				},
+			}, resolveOpts); err != nil {
+				t.Fatal(err)
+			}
+			loc, _, err := resolveStoreLocationForMode(repo, config.ModeProject, resolveOpts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = verifyArchitectSpawnProvenance(ctx, repo, loc, cfg, nil, SaveSpecOptions{
+				Harness:     "claude",
+				ResolveOpts: resolveOpts,
+			})
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("verifyArchitectSpawnProvenance err = %v, wantErr=%v", err, tc.wantErr)
+			}
+		})
+	}
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"sort"
@@ -77,6 +79,13 @@ func computeStagedNonExemptTreeHashFromGit(
 	if headErr != nil || !oidHexRE.MatchString(strings.TrimSpace(headRes.Stdout)) {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return "", false, ctxErr
+		}
+		if headRes.ExitCode < 0 || errors.Is(headErr, exec.ErrNotFound) || errors.Is(headErr, gitutil.ErrOutputTooLarge) {
+			return "", false, wrapReceiptError(
+				headErr,
+				"unable to probe HEAD commit: %s",
+				gitutil.FormatGitErrDetail(headErr, headRes.Stderr),
+			)
 		}
 		baseTarget = emptyGitTreeOID
 	}
@@ -354,6 +363,15 @@ func computeLiveGitHash(
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return "", "", "", false, ctxErr
 		}
+		if mbRes.ExitCode < 0 || errors.Is(mbErr, exec.ErrNotFound) || errors.Is(mbErr, gitutil.ErrOutputTooLarge) {
+			return "", "", "", false, wrapReceiptError(
+				mbErr,
+				"unable to compute merge-base between %q and %q: %s",
+				prescreens.RedactSecretsInText(baseSHA),
+				prescreens.RedactSecretsInText(resolvedHeadSHA),
+				gitutil.FormatGitErrDetail(mbErr, mbRes.Stderr),
+			)
+		}
 		// If base and HEAD share no common ancestor (e.g. orphan branch or
 		// unrelated histories), fall back to baseSHA identically to checkbar,
 		// delivery, and sweepprep.
@@ -474,7 +492,7 @@ func resolveCommitRef(ctx context.Context, gitToplevel, ref string) (string, err
 }
 
 func buildExemptPatterns(cfg *config.Config) []string {
-	if cfg == nil {
+	if cfg == nil || cfg.Mode == config.ModeGlobal || cfg.Mode == config.ModeExcluded {
 		return nil
 	}
 	return prescreens.NormalizeExemptPatterns(cfg.Bar.ExemptReviewFiles)

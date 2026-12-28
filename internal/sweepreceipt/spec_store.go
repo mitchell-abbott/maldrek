@@ -30,32 +30,30 @@ const (
 	maxSpecStoreDirEntries = 2048
 )
 
-// SpecBranchKey validates branch fail-closed against empty, >255 bytes,
-// NUL/control characters, leading '-', and gitutil.ValidateGitRef semantics,
-// returning a deterministic filesystem-safe key `<safe-slug>-<sha256(branch)[:12]>`
-// immune to '/', '..', Unicode, and case-insensitive collisions.
-func SpecBranchKey(branch string) (string, error) {
+// ValidateBranchName validates branch fail-closed against empty, >255 bytes,
+// traversal/symbolic refs (.., HEAD, @), and gitutil.ValidateGitRef semantics.
+func ValidateBranchName(branch string) error {
 	if branch == "" {
-		return "", newReceiptError("branch name must not be empty")
+		return newReceiptError("branch name must not be empty")
 	}
 	if len(branch) > maxBranchLen {
-		return "", newReceiptError("branch name exceeds maximum length of %d bytes", maxBranchLen)
+		return newReceiptError("branch name exceeds maximum length of %d bytes", maxBranchLen)
 	}
-	if strings.HasPrefix(branch, "-") {
-		return "", newReceiptError("invalid branch name %q: must not start with '-'", sanitizeSpecInline(branch))
-	}
-	if strings.Contains(branch, "..") || strings.Contains(branch, "@{") || strings.Contains(branch, "//") ||
-		strings.HasPrefix(branch, "/") || strings.HasSuffix(branch, "/") || strings.ContainsAny(branch, " \t\\") {
-		return "", newReceiptError("invalid branch name %q: contains forbidden git branch sequence", sanitizeSpecInline(branch))
-	}
-	for i := 0; i < len(branch); i++ {
-		b := branch[i]
-		if b < 0x20 || b == 0x7f {
-			return "", newReceiptError("invalid branch name %q: contains control character", sanitizeSpecInline(branch))
-		}
+	if strings.Contains(branch, "..") || strings.EqualFold(branch, "HEAD") || branch == "@" {
+		return newReceiptError("invalid branch name %q", sanitizeSpecInline(branch))
 	}
 	if err := gitutil.ValidateGitRef(branch); err != nil {
-		return "", wrapReceiptError(err, "invalid branch name %q: %s", sanitizeSpecInline(branch), prescreens.RedactSecretsInText(err.Error()))
+		return wrapReceiptError(err, "invalid branch name %q: %s", sanitizeSpecInline(branch), prescreens.RedactSecretsInText(err.Error()))
+	}
+	return nil
+}
+
+// SpecBranchKey validates branch fail-closed via ValidateBranchName and returns
+// a deterministic filesystem-safe key `<safe-slug>-<sha256(branch)[:12]>`
+// immune to '/', '..', Unicode, and case-insensitive collisions.
+func SpecBranchKey(branch string) (string, error) {
+	if err := ValidateBranchName(branch); err != nil {
+		return "", err
 	}
 
 	var slug strings.Builder
@@ -185,24 +183,57 @@ func readSpecMetadataInOpenRoot(specsRoot *os.Root, fileName, fullPath string) (
 	return &meta, true, nil
 }
 
-func shouldEnforceArchitectProvenance(cfg *config.Config) bool {
-	if cfg == nil {
-		return false
+func readBranchSpecMetaFromLoc(loc storeLocation, branch string) (*ArchitectSpecMetadata, bool, error) {
+	branchKey, err := SpecBranchKey(branch)
+	if err != nil {
+		return nil, false, err
 	}
-	if !strings.EqualFold(strings.TrimSpace(cfg.Profile), "strict") {
-		return false
+	specsRoot, specsAbs, exists, err := openSpecsStore(loc)
+	if err != nil || !exists {
+		return nil, false, err
+	}
+	defer specsRoot.Close()
+	metaName := branchKey + ".json"
+	return readSpecMetadataInOpenRoot(specsRoot, metaName, filepath.Join(specsAbs, metaName))
+}
+
+// ReadBranchSpecMeta performs a pure-FS read-only load of the active branch's
+// persisted Architect Spec metadata without creating directories on disk.
+// Returns (nil, false, nil) with zero disk I/O when mode == config.ModeExcluded.
+func ReadBranchSpecMeta(
+	repoRoot string,
+	mode string,
+	branch string,
+	resolveOpts config.ResolveOptions,
+) (*ArchitectSpecMetadata, bool, error) {
+	if mode == config.ModeExcluded {
+		return nil, false, nil
+	}
+	loc, _, err := resolveStoreLocationForMode(repoRoot, mode, resolveOpts)
+	if err != nil {
+		return nil, false, err
+	}
+	return readBranchSpecMetaFromLoc(loc, branch)
+}
+
+func architectProvenanceMode(cfg *config.Config) string {
+	if cfg == nil {
+		return "off"
+	}
+	mode := cfg.EffectiveArchitectProvenance()
+	if mode == "off" {
+		return "off"
 	}
 	if strings.EqualFold(strings.TrimSpace(cfg.OrchestrationMode), "single-agent") {
-		return false
+		return "off"
 	}
 	if strings.EqualFold(strings.TrimSpace(cfg.Specialists.ModelRouting), "inherit") {
-		return false
+		return "off"
 	}
-	archHandoff := strings.ToLower(strings.TrimSpace(cfg.Specialists.ArchitectHandoff))
-	if archHandoff == "" {
-		archHandoff = config.DefaultSpecialistsArchitectHandoff
+	if cfg.EffectiveArchitectHandoff() == "off" {
+		return "off"
 	}
-	return archHandoff != "off"
+	return mode
 }
 
 func modelMaxTierForEntry(model, harness string, tierMap map[string]config.HarnessTierMap) (mapped bool, maxTier string) {
@@ -260,6 +291,61 @@ func modelMaxTierForEntry(model, harness string, tierMap map[string]config.Harne
 	return false, ""
 }
 
+func latestObservedArchitectHarness(entries []ObservedSpawnEntry, existing *ArchitectSpecMetadata) string {
+	var existingUpdatedAt time.Time
+	hasExistingTS := false
+	if existing != nil {
+		if ts, ok := parseObservedSpawnTimestamp(existing.UpdatedAt); ok {
+			existingUpdatedAt = ts
+			hasExistingTS = true
+		}
+	}
+	for i := len(entries) - 1; i >= 0; i-- {
+		entry := entries[i]
+		if !strings.EqualFold(strings.TrimSpace(entry.Domain), "architect") {
+			continue
+		}
+		entryTS, ok := parseObservedSpawnTimestamp(entry.Timestamp)
+		if !ok {
+			continue
+		}
+		if hasExistingTS && !entryTS.After(existingUpdatedAt) {
+			continue
+		}
+		return strings.ToLower(strings.TrimSpace(entry.Harness))
+	}
+	return ""
+}
+
+// ResolveObservedArchitectHarness returns the latest observed architect spawn
+// harness in spawn_log.json (read-only), or "" on ModeExcluded, absent log, or
+// read error.
+func ResolveObservedArchitectHarness(repoRoot, mode string, resolveOpts config.ResolveOptions) string {
+	if mode == config.ModeExcluded {
+		return ""
+	}
+	entries, err := LoadObservedSpawns(repoRoot, mode, resolveOpts)
+	if err != nil {
+		return ""
+	}
+	return latestObservedArchitectHarness(entries, nil)
+}
+
+// ResolveSpecHarnessScope resolves the effective single-harness scope for
+// Architect Spec validation (read-only). Returns "" on ModeExcluded with zero
+// disk I/O; otherwise prefers explicit STEWARDKIT_HARNESS (validated via
+// harnesses.Lookup) and falls back to ResolveObservedArchitectHarness only
+// when no explicit single-harness override is active.
+func ResolveSpecHarnessScope(repoRoot, mode string, resolveOpts config.ResolveOptions) string {
+	if mode == config.ModeExcluded {
+		return ""
+	}
+	if explicit := resolveActiveHarnessScope("", resolveOpts.Env); explicit != "" {
+		return explicit
+	}
+	return ResolveObservedArchitectHarness(repoRoot, mode, resolveOpts)
+}
+
 func verifyArchitectSpawnProvenance(
 	ctx context.Context,
 	repoRoot string,
@@ -268,14 +354,28 @@ func verifyArchitectSpawnProvenance(
 	existing *ArchitectSpecMetadata,
 	opts SaveSpecOptions,
 ) ([]string, error) {
-	if !shouldEnforceArchitectProvenance(cfg) {
+	provMode := architectProvenanceMode(cfg)
+	if provMode == "off" {
 		return nil, nil
+	}
+	advisoryOnly := provMode == "advisory"
+	failOrWarn := func(err error) ([]string, error) {
+		if advisoryOnly {
+			return []string{"advisory architect provenance: " + err.Error()}, nil
+		}
+		return nil, err
 	}
 	entries, spawnLogExists, err := loadObservedSpawnsFromStoreWithPresence(loc)
 	if err != nil {
 		return nil, err
 	}
-	minTier, minEffort := skills.DomainMinFloor("architect")
+	explicitHarness := resolveActiveHarnessScope(opts.Harness, opts.ResolveOpts.Env)
+	activeHarness := explicitHarness
+	if activeHarness == "" {
+		activeHarness = latestObservedArchitectHarness(entries, existing)
+	}
+	effFloor := skills.ResolveEffectiveDomainFloor("architect", activeHarness, cfg)
+	minTier, minEffort := effFloor.EffectiveMinTier, effFloor.EffectiveMinEffort
 
 	hooksActive := true
 	if opts.SubagentSpawnHooksActive != nil {
@@ -284,20 +384,20 @@ func verifyArchitectSpawnProvenance(
 	if !hooksActive && !spawnLogExists {
 		if strings.TrimSpace(sanitizeSpecInline(opts.AgentID)) == "" {
 			if existing != nil {
-				return nil, newReceiptError(
+				return failOrWarn(newReceiptError(
 					"architect spec v%d requires --agent-id <id> and --reason <why> when spawn_log.json is unavailable (no subagent-spawn StewardKit hook installed)",
 					existing.Revision+1,
-				)
+				))
 			}
-			return nil, newReceiptError(
+			return failOrWarn(newReceiptError(
 				"architect spec v1 requires --agent-id <id> when spawn_log.json is unavailable (no subagent-spawn StewardKit hook installed)",
-			)
+			))
 		}
 		if existing != nil && strings.TrimSpace(sanitizeSpecInline(opts.Reason)) == "" {
-			return nil, newReceiptError(
+			return failOrWarn(newReceiptError(
 				"architect spec v%d requires --reason <why> when spawn_log.json is unavailable (no subagent-spawn StewardKit hook installed)",
 				existing.Revision+1,
-			)
+			))
 		}
 		return []string{
 			"strict architect provenance: spawn_log.json unavailable (no subagent-spawn StewardKit hook installed); verified --agent-id only",
@@ -308,12 +408,12 @@ func verifyArchitectSpawnProvenance(
 	if existing != nil {
 		ts, ok := parseObservedSpawnTimestamp(existing.UpdatedAt)
 		if !ok {
-			return nil, newReceiptError(
+			return failOrWarn(newReceiptError(
 				"architect spec provenance check failed: existing updated_at %q is not a valid RFC3339 timestamp; re-run architect (>= %s/%s) and verify spec metadata",
 				sanitizeSpecInline(existing.UpdatedAt),
 				minTier,
 				minEffort,
-			)
+			))
 		}
 		existingUpdatedAt = ts
 	}
@@ -334,27 +434,65 @@ func verifyArchitectSpawnProvenance(
 		resolvedTier := strings.ToLower(strings.TrimSpace(entry.ResolvedTier))
 		resolvedEffort := strings.ToLower(strings.TrimSpace(entry.ResolvedEffort))
 
-		if resolvedTier != "" && !config.ModelTierMeetsFloor(resolvedTier, minTier) {
+		// Isolate multi-harness spawns: when activeHarness is known, never fall
+		// through to an older spawn from a different harness, and evaluate legacy
+		// empty-harness entries under activeHarness (covering opts.Harness too).
+		normEntryHarness := strings.ToLower(strings.TrimSpace(entry.Harness))
+		if activeHarness != "" && normEntryHarness != "" && normEntryHarness != activeHarness {
 			continue
 		}
-		if resolvedEffort != "" && !config.EffortMeetsFloor(resolvedEffort, minEffort) {
-			continue
+		entryHarness := normEntryHarness
+		if entryHarness == "" {
+			entryHarness = activeHarness
+		}
+		// User-defined .domains.architect overrides are unconditionally authorized.
+		entryFloor := skills.ResolveEffectiveDomainFloor("architect", entryHarness, cfg)
+		if entryFloor.EnforcementMode == "off" || entryFloor.IsAuthorizedModel(entry.Model) {
+			return nil, nil
+		}
+		entryMinTier, entryMinEffort := entryFloor.EffectiveMinTier, entryFloor.EffectiveMinEffort
+
+		if entryFloor.EnforcementMode == "enforce" {
+			if resolvedTier != "" && !config.ModelTierMeetsFloor(resolvedTier, entryMinTier) {
+				continue
+			}
+			if resolvedEffort != "" && !config.EffortMeetsFloor(resolvedEffort, entryMinEffort) {
+				continue
+			}
 		}
 		if strings.EqualFold(strings.TrimSpace(entry.Source), "inherit_exempt") || (entry.ModelCapable != nil && !*entry.ModelCapable) {
 			return nil, nil
 		}
 		if model == "" || model == "inherit" {
-			if resolvedTier != "" {
+			reqFlags, _, _ := requiresModelFlags(cfg, entryHarness)
+			if resolvedTier != "" || entryFloor.EnforcementMode != "enforce" || !reqFlags {
 				return nil, nil
 			}
 			continue
 		}
-		if resolvedTier == "" {
-			if mapped, maxTier := modelMaxTierForEntry(model, entry.Harness, cfg.Specialists.TierMap); mapped && maxTier != "" && !config.ModelTierMeetsFloor(maxTier, minTier) {
+		if entryFloor.EnforcementMode == "enforce" && resolvedTier == "" {
+			if mapped, maxTier := modelMaxTierForEntry(model, entryHarness, cfg.Specialists.TierMap); mapped && maxTier != "" && !config.ModelTierMeetsFloor(maxTier, entryMinTier) {
 				continue
 			}
 		}
 		return nil, nil
+	}
+
+	if advisoryOnly {
+		if existing != nil {
+			return failOrWarn(newReceiptError(
+				"architect spec v%d requires a fresh observed architect spawn (>= %s/%s) newer than %s before running 'stewardkit spec save'; invoke the architect specialist and retry",
+				existing.Revision+1,
+				minTier,
+				minEffort,
+				sanitizeSpecInline(existing.UpdatedAt),
+			))
+		}
+		return failOrWarn(newReceiptError(
+			"architect spec v1 requires a qualifying observed architect spawn (>= %s/%s) in spawn_log.json before running 'stewardkit spec save'; invoke the architect specialist and retry",
+			minTier,
+			minEffort,
+		))
 	}
 
 	nowFn := opts.Now
@@ -434,20 +572,33 @@ func SaveBranchSpec(
 		return nil, newReceiptError("architect spec revision reason exceeds maximum length of %d characters", maxSpecReasonRunes)
 	}
 
+	loc, _, err := resolveStoreLocationForMode(repoRoot, mode, opts.ResolveOpts)
+	if err != nil {
+		return nil, err
+	}
+
+	specHarness := resolveActiveHarnessScope(opts.Harness, opts.ResolveOpts.Env)
+	if specHarness == "" {
+		var peekExisting *ArchitectSpecMetadata
+		if meta, found, metaErr := readBranchSpecMetaFromLoc(loc, branch); metaErr == nil && found {
+			peekExisting = meta
+		}
+		if entries, spawnErr := loadObservedSpawnsFromStore(loc); spawnErr == nil {
+			specHarness = latestObservedArchitectHarness(entries, peekExisting)
+		}
+	}
+
 	valRes, err := ValidateArchitectSpec(repoRoot, cfg, rawMarkdown, ValidateSpecOptions{
 		ModelTier: opts.ModelTier,
 		Effort:    opts.Effort,
+		Harness:   specHarness,
+		Env:       opts.ResolveOpts.Env,
 	})
 	if err != nil {
 		return nil, err
 	}
 	if !valRes.OK {
 		return nil, newReceiptError("architect spec validation failed: %s", strings.Join(valRes.Errors, "; "))
-	}
-
-	loc, _, err := resolveStoreLocationForMode(repoRoot, mode, opts.ResolveOpts)
-	if err != nil {
-		return nil, err
 	}
 
 	nowFn := opts.Now
@@ -566,7 +717,12 @@ func SaveBranchSpec(
 	if err != nil {
 		return nil, err
 	}
-	defer unlock()
+	unlocked := false
+	defer func() {
+		if !unlocked {
+			unlock()
+		}
+	}()
 
 	var existing *ArchitectSpecMetadata
 	ex, found, readErr := readSpecMetadataInOpenRoot(specsRoot, metaFileName, filepath.Join(specsAbs, metaFileName))
@@ -604,6 +760,13 @@ func SaveBranchSpec(
 	}
 	if werr := fsutil.WriteFileAtomicInRoot(resolvedBase, metaRelPath, metaPayload, receiptStoreFilePerm); werr != nil {
 		return nil, wrapReceiptError(werr, "unable to persist architect spec metadata: %s", prescreens.RedactSecretsInText(werr.Error()))
+	}
+
+	// Release spec.lock before touching workflow.lock to maintain deterministic lock ordering.
+	unlocked = true
+	unlock()
+	if syncErr := SyncWorkflowAfterSpecSave(ctx, repoRoot, cfg, branch, meta.Revision, meta.OwnerCheckinRequired, opts.ResolveOpts, opts.Now); syncErr != nil {
+		warnings = append(warnings, "workflow sync after spec save failed: "+prescreens.RedactSecretsInText(syncErr.Error()))
 	}
 
 	return &SaveSpecResult{

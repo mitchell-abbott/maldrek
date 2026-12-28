@@ -277,7 +277,7 @@ var flatJSONHarnessProfiles = map[string]flatHarnessProfile{
 			{event: "postToolUse", command: "stewardkit hooks guard --event PostToolUse --format copilot", cmdField: "bash", hookType: "command", powershell: true, timeout: 15, timeoutKey: "timeoutSec"},
 			{event: "sessionStart", command: "stewardkit hooks compact-reminder --event SessionStart --format copilot --harness copilot", cmdField: "bash", hookType: "command", powershell: true, timeout: 10, timeoutKey: "timeoutSec"},
 			{event: "agentStop", command: "stewardkit hooks guard --event Stop --format copilot", cmdField: "bash", hookType: "command", powershell: true, timeout: 10, timeoutKey: "timeoutSec"},
-			{event: "subagentStop", command: "stewardkit hooks guard --event Stop --format copilot", cmdField: "bash", hookType: "command", powershell: true, timeout: 10, timeoutKey: "timeoutSec"},
+			{event: "subagentStop", command: "stewardkit hooks guard --event subagentStop --format copilot", cmdField: "bash", hookType: "command", powershell: true, timeout: 10, timeoutKey: "timeoutSec"},
 		},
 	},
 }
@@ -303,7 +303,7 @@ var canonicalHermesEvents = []hermesCanonicalEventSpec{
 	},
 	{
 		event:      "subagent_stop",
-		command:    "stewardkit hooks guard --event Stop --format hermes",
+		command:    "stewardkit hooks guard --event subagent_stop --format hermes",
 		failClosed: false,
 		timeout:    10,
 	},
@@ -702,7 +702,7 @@ func resolveHermesHomeOverride(homeResolved string, opts HarnessHookOptions) str
 	}
 	isAbs := filepath.IsAbs(raw)
 	if isWinPlatform(opts.Platform) {
-		isAbs = isAbs && fsutil.IsTrulyAbsoluteEnvPath(raw) && !strings.HasPrefix(raw, "/")
+		isAbs = isAbs && fsutil.IsTrulyAbsoluteEnvPathForOS(raw, opts.Platform)
 	}
 	if !isAbs {
 		return ""
@@ -808,7 +808,7 @@ func resolveCustomHarnessTargetInner(capEntry HarnessHookCapability, repoRoot, c
 
 	isAbs := filepath.IsAbs(expanded)
 	if isWinPlatform(opts.Platform) {
-		isAbs = isAbs && fsutil.IsTrulyAbsoluteEnvPath(expanded) && !strings.HasPrefix(expanded, "/")
+		isAbs = isAbs && fsutil.IsTrulyAbsoluteEnvPathForOS(expanded, opts.Platform)
 	}
 	if !isAbs {
 		return resolvedHarnessTarget{}, newHooksError(

@@ -793,13 +793,18 @@ func LintNits(ctx context.Context, repoRoot string, opts LintOptions) (*LintResu
 		return nil, newNitsError("directory is excluded by user config (projectless.exclude_paths)")
 	}
 
-	if strings.EqualFold(strings.TrimSpace(cfg.Profile), "light") && opts.NitsDir == nil {
+	hygieneMode := cfg.EffectiveFindingsHygieneMode()
+	if hygieneMode == "off" && opts.NitsDir == nil {
+		detail := "skipped by workflow.findings_hygiene_mode = off"
+		if strings.EqualFold(strings.TrimSpace(cfg.Profile), "light") {
+			detail = "skipped by workflow.findings_hygiene_mode = off (light profile default)"
+		}
 		skipped := &LintResult{
 			OK:      true,
 			Mode:    cfg.Mode,
 			Strict:  opts.Strict,
 			Skipped: true,
-			Detail:  "skipped in light profile",
+			Detail:  detail,
 			Issues:  []NitLintIssue{},
 		}
 		return skipped, nil
@@ -953,6 +958,14 @@ func LintNits(ctx context.Context, repoRoot string, opts LintOptions) (*LintResu
 				Line:     firstLine,
 				Detail:   fmt.Sprintf("duplicate open nit fingerprint %s in category %s (%d occurrences)", grp.Fingerprint, grp.Category, len(grp.Lines)),
 			})
+		}
+	}
+
+	if hygieneMode == "advisory" && !opts.Strict {
+		for i := range issues {
+			if issues[i].Severity == "FAIL" {
+				issues[i].Severity = "WARN"
+			}
 		}
 	}
 

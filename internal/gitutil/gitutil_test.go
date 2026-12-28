@@ -2096,3 +2096,35 @@ func TestDiffNumstatEndToEnd(t *testing.T) {
 		}
 	}
 }
+
+func TestGitRepoHelpersFailClosedOnCancelledCtxAndMissingGit(t *testing.T) {
+	dir := initTestRepo(t, "main")
+
+	// 1. Cancelled context must fail closed with context.Canceled (never ErrNotGitRepo, "main", or raw ref).
+	cancelledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if _, err := RepoRoot(cancelledCtx, dir); !errors.Is(err, context.Canceled) {
+		t.Errorf("RepoRoot(cancelled) err = %v, want context.Canceled", err)
+	}
+	if _, err := InferDefaultBranch(cancelledCtx, dir); !errors.Is(err, context.Canceled) {
+		t.Errorf("InferDefaultBranch(cancelled) err = %v, want context.Canceled", err)
+	}
+	if _, err := NormalizeBaseBranchName(cancelledCtx, dir, "main"); !errors.Is(err, context.Canceled) {
+		t.Errorf("NormalizeBaseBranchName(cancelled) err = %v, want context.Canceled", err)
+	}
+
+	// 2. Missing git executable (PATH="") must fail closed with non-nil error wrapping exec.ErrNotFound (never ErrNotGitRepo, "main", or raw ref).
+	t.Setenv("PATH", "")
+	ctx := context.Background()
+
+	if _, err := RepoRoot(ctx, dir); err == nil || errors.Is(err, ErrNotGitRepo) {
+		t.Errorf("RepoRoot(PATH=\"\") err = %v, want fail-closed exec error (not ErrNotGitRepo)", err)
+	}
+	if _, err := InferDefaultBranch(ctx, dir); err == nil || errors.Is(err, ErrNotGitRepo) {
+		t.Errorf("InferDefaultBranch(PATH=\"\") err = %v, want fail-closed exec error (not ErrNotGitRepo)", err)
+	}
+	if _, err := NormalizeBaseBranchName(ctx, dir, "main"); err == nil {
+		t.Errorf("NormalizeBaseBranchName(PATH=\"\") expected fail-closed error, got nil")
+	}
+}

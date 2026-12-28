@@ -393,6 +393,78 @@ func (h HarnessTierMap) ResolveModelsForEffort(domain, tier, effort string) ([]s
 	return out, src
 }
 
+// LowestDomainFloor infers the minimum canonical model tier and effort level
+// implied by the user-configured model failover list in h.Domains[domain].
+//
+// For each model in h.Domains[domain]:
+//   - tier is inferred by finding the lowest-ranked configured tier list
+//     (lightweight, standard, flagship, frontier) containing the model
+//     (exact trimmed match first, then case-insensitive fallback).
+//   - effort is inferred via ExtractModelEffort(model).
+//
+// Returns ("", "", false) when domain is empty or has no mapped models.
+// When domain is mapped, ok is true and minTier/minEffort are the lowest
+// inferred canonical values across the mapped list (or "" when none match).
+func (h HarnessTierMap) LowestDomainFloor(domain string) (minTier, minEffort string, ok bool) {
+	if domain == "" || len(h.Domains) == 0 {
+		return "", "", false
+	}
+	models := h.Domains[domain]
+	if len(models) == 0 {
+		return "", "", false
+	}
+	minTierRank := 0
+	minEffortRank := 0
+	for _, m := range models {
+		if tr := h.modelTierRank(m); tr > 0 && (minTierRank == 0 || tr < minTierRank) {
+			minTierRank = tr
+		}
+		if eff := ExtractModelEffort(m); eff != "" {
+			if er := EffortLevelRank(eff); er > 0 && (minEffortRank == 0 || er < minEffortRank) {
+				minEffortRank = er
+			}
+		}
+	}
+	if minTierRank > 0 {
+		minTier = ValidModelTiers[minTierRank-1]
+	}
+	if minEffortRank > 0 {
+		minEffort = ValidEffortLevels[minEffortRank-1]
+	}
+	return minTier, minEffort, true
+}
+
+func (h HarnessTierMap) modelTierRank(model string) int {
+	trimmed := strings.TrimSpace(model)
+	if trimmed == "" {
+		return 0
+	}
+	tiers := []struct {
+		rank   int
+		models []string
+	}{
+		{1, h.Lightweight},
+		{2, h.Standard},
+		{3, h.Flagship},
+		{4, h.Frontier},
+	}
+	for _, entry := range tiers {
+		for _, cand := range entry.models {
+			if strings.TrimSpace(cand) == trimmed {
+				return entry.rank
+			}
+		}
+	}
+	for _, entry := range tiers {
+		for _, cand := range entry.models {
+			if strings.EqualFold(strings.TrimSpace(cand), trimmed) {
+				return entry.rank
+			}
+		}
+	}
+	return 0
+}
+
 // Validate normalizes and validates HarnessTierMap in place.
 func (h *HarnessTierMap) Validate(harness string) error {
 	prefix := "specialists.tier_map." + harness

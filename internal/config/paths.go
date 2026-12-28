@@ -85,10 +85,6 @@ func IsValidExcludePath(entry string) bool {
 	return fsutil.IsTrulyAbsoluteEnvPath(entry)
 }
 
-func isWindowsPlatform(plat string) bool {
-	return plat == "windows" || plat == "win32"
-}
-
 func isContainedInHome(raw, homeResolved string) bool {
 	expanded, err := ExpandUser(raw)
 	if err != nil {
@@ -101,10 +97,10 @@ func isContainedInHome(raw, homeResolved string) bool {
 	return fsutil.IsWithinRoot(homeResolved, resolved)
 }
 
-func equalResolvedPath(a, b string) bool {
+func equalResolvedPath(a, b, plat string) bool {
 	ca := filepath.Clean(a)
 	cb := filepath.Clean(b)
-	if runtime.GOOS == "windows" {
+	if fsutil.IsWindowsPlatform(plat) {
 		return strings.EqualFold(ca, cb)
 	}
 	return ca == cb
@@ -140,7 +136,7 @@ func resolveHomeEnv(opts ResolveOptions) (plat string, homePath string, customHo
 		if err != nil {
 			return "", "", false, nil, wrapConfigError(err, "unable to resolve home directory %s: %v", opts.HomeDir, err)
 		}
-		customHome = realHome == "" || !equalResolvedPath(homePath, realHome)
+		customHome = realHome == "" || !equalResolvedPath(homePath, realHome, plat)
 	} else {
 		homePath = realHome
 		customHome = false
@@ -162,13 +158,14 @@ func resolvePlatformBaseDir(opts ResolveOptions, winEnvVar string, winFallback [
 	var raw string
 	var useEnv bool
 	var fallback []string
-	if isWindowsPlatform(plat) {
+	if fsutil.IsWindowsPlatform(plat) {
 		raw = strings.TrimSpace(lookupEnv(winEnvVar))
-		useEnv = fsutil.IsTrulyAbsoluteEnvPath(raw)
+		useEnv = fsutil.IsTrulyAbsoluteEnvPathForOS(raw, plat)
 		fallback = winFallback
 	} else {
 		raw = strings.TrimSpace(lookupEnv(posixEnvVar))
-		useEnv = raw != "" && !strings.ContainsRune(raw, 0) && filepath.IsAbs(raw)
+		useEnv = fsutil.IsTrulyAbsoluteEnvPathForOS(raw, plat) ||
+			(runtime.GOOS == "windows" && fsutil.IsTrulyAbsoluteEnvPathForOS(raw, "windows"))
 		fallback = posixFallback
 	}
 	if useEnv && opts.Env == nil && customHome && !isContainedInHome(raw, homePath) {
@@ -221,7 +218,11 @@ func ExternalStateBase(opts ResolveOptions) (string, error) {
 }
 
 // ExternalStateDir computes the deterministic external state directory for a repo
-// in Global Mode. Never creates directories on read.
+// in Global Mode (and external per-branch stores such as specs/workflow/receipts).
+// Linked worktrees and `/swarm share` workers canonicalize via commondir to
+// <main-repo-root>/<repoSubpath> so shared state unifies across worktrees while
+// main repos, submodules (no commondir), and monorepo sub-projects stay isolated
+// and byte-identical to existing hashes. Never creates directories on read.
 func ExternalStateDir(repoRoot string, opts ResolveOptions) (string, error) {
 	stateBase, err := ExternalStateBase(opts)
 	if err != nil {
@@ -235,10 +236,15 @@ func ExternalStateDir(repoRoot string, opts ResolveOptions) (string, error) {
 	if err != nil {
 		return "", wrapConfigError(err, "unable to resolve repository root %s: %v", repoRoot, err)
 	}
-	sum := sha256.Sum256([]byte(filepath.ToSlash(resolvedRepo)))
+	plat := opts.Platform
+	if plat == "" {
+		plat = runtime.GOOS
+	}
+	canonicalRepo := canonicalExternalStateRepoPath(resolvedRepo, plat)
+	sum := sha256.Sum256([]byte(filepath.ToSlash(canonicalRepo)))
 	digest := hex.EncodeToString(sum[:])[:12]
 
-	base := filepath.Base(resolvedRepo)
+	base := filepath.Base(canonicalRepo)
 	if base == string(os.PathSeparator) || base == "." {
 		base = ""
 	}
@@ -247,6 +253,27 @@ func ExternalStateDir(repoRoot string, opts ResolveOptions) (string, error) {
 		sanitized = "repo"
 	}
 	return fsutil.JoinPreservingRawSegments(stateBase, []string{"stewardkit", "repos", sanitized + "-" + digest}), nil
+}
+
+func canonicalExternalStateRepoPath(resolvedRepo, platform string) string {
+	ctrl := gitutil.ResolveGitControlDirsPureFS(resolvedRepo)
+	if ctrl.GitCommonDir == "" || ctrl.GitRoot == "" {
+		return resolvedRepo
+	}
+	rel, err := filepath.Rel(ctrl.GitRoot, resolvedRepo)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return resolvedRepo
+	}
+	caseInsensitive := fsutil.IsWindowsPlatform(platform) || strings.EqualFold(strings.TrimSpace(platform), "darwin")
+	canonicalBase := ctrl.GitCommonDir
+	baseName := filepath.Base(ctrl.GitCommonDir)
+	if baseName == ".git" || (caseInsensitive && strings.EqualFold(baseName, ".git")) {
+		canonicalBase = filepath.Dir(ctrl.GitCommonDir)
+	}
+	if rel == "." {
+		return canonicalBase
+	}
+	return filepath.Join(canonicalBase, rel)
 }
 
 func expandExcludeEntry(entry, homeDir string) (string, bool) {

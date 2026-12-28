@@ -29,11 +29,11 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 			"Orchestrate the Architect-First Spec Handoff workflow (`Researcher → Architect → Unified Conditional Owner Sign-Off Gate → Coders`) per `[stewardkit.specialists].architect_handoff` (`auto` | `always` | `off`): trigger under `auto` for new features, multi-file (`>= 2` non-doc code/config files) or multi-subsystem (`>= 2` stack domains) changes, new exported APIs/CLI/config keys, hub/schema/config/API/auth/security/stateful files, or Pre-Write Gate / Hard-Blocker territory; skip on `off` (`light` default), trivial 1-file fixes with zero boundary changes, pure docs edits, or nit sweeps.",
 			"Manage zero-footprint external branch specs via `stewardkit spec {save,validate,show,clear}`: dispatch `researcher` first for cheap `how`/`why` traces, then `architect` (`frontier / high`, floor `flagship / high`) to draft the 6-section spec to scratchpad, save/validate via `stewardkit spec save`, pause at the Unified Conditional Owner Sign-Off Gate if and only if `owner_checkin_required = true` or open choices/unvetted deps exist, and hand disjoint Work Slices to coding specialists. On Coder Spec-Deviation Escalation, re-engage `architect` to save a `v2` revision (`stewardkit spec save --reason`) before coding resumes.",
 			"Partition work along verified parallelization boundaries: assign disjoint subsystems to concurrent workers (`workspace: \"share\"` or parallel subagents) while serializing edits to shared hub files (shared schemas, migrations, asset manifests, central routers).",
-			"Apply deterministic phase-aware escalation (`+1` model tier above baseline, minimum `flagship / high`, capped at `frontier / high`) on initial architecture planning, same-spot conflicts, Round 3+ or open findings, strict-profile security-sensitive diffs, or multi-chunk baseline sweeps.",
+			"Apply deterministic phase-aware escalation (`+1` model tier above baseline, minimum `flagship / high`, capped at `frontier / high`) on initial architecture planning, same-spot conflicts, Round 3+ or open findings, security-sensitive diffs under enforced workflow/model-floor policy, or multi-chunk baseline sweeps.",
 			"Enforce a mandatory pre-Round-3 `reflect` root-cause checkpoint (pairing with `debugger`) before launching another fix cycle: explicitly answer (1) Are we patching symptoms instead of the root class? (2) Which Round 1 assumption or invariant proved false? (3) What single class-level fix eliminates all sibling instances at once?",
 			"Never narrow fix briefs to a single reported function when a failure class has sibling sinks: require implementers to enumerate every sibling sink/caller in the touched package/surface FIRST and return a `Sibling-Class Coverage Table` (`Sink / File:Line | Fixed / Already Covered / N/A + proof`), and enforce fail-closed Round 2+ pre-commit fix-verification (`--siblings-checked`).",
 			"Pull every worker's `SKILL.md` path, `Model Tier`, `Effort`, and configured `tier_map` entry directly from fresh CLI outputs (`sweep-prep`, `skills match`, `hooks compact-reminder`) rather than conversational memory.",
-			"When `specialists.coordinator_model_routing == \"advisory\"` (default) and the coordinator's active model/effort does not already match the recommended tier/effort, state a coordinator model/effort self-recommendation and pause and verify with the user—stating current vs. suggested tier/effort (plus configured `tier_map` models if set) and why—before proceeding on both Turn 0 and phase escalation in `strict` profile, on phase escalation only in `standard` profile (1-line note on routine Turn 0), and as a non-blocking 1-line note in `light` profile (or switch losslessly under `auto` where natively supported).",
+			"When `specialists.coordinator_model_routing == \"advisory\"` (default) and the coordinator's active model/effort does not already match the recommended tier/effort, state a coordinator model/effort self-recommendation and follow `specialists.coordinator_ack_pause` (`\"escalated\"` default in `standard`/`strict` — pause and verify with the user on phase escalation and state a 1-line note on routine Turn 0; opt-in `\"always\"` — pause and verify on both Turn 0 and phase escalation; `\"off\"` default in `light` — non-blocking 1-line note only; or switch losslessly under `coordinator_model_routing == \"auto\"` where natively supported), stating current vs. suggested tier/effort (plus configured `tier_map` models if set) and why.",
 			"Whenever invoking any subagent or `/swarm` worker, explicitly report the launched worker's specialist domain/role and selected model/effort/tier (or `inherit`/`fallback`) in the chat update to the user.",
 		},
 		FailureModes: []string{
@@ -55,10 +55,12 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 		WorkflowGuardrails: []string{
 			"Strictly honor Hard Ban #1 when subagents are active: delegate all repo edits and mutating git/PR commands to matched specialists (`git-workflow`, `documentation`, stack domains) instead of editing directly.",
 			"Never push any post-sweep code or test edit without a fresh re-sweep (Hard Ban #2) and never skip independent triage or Round 2+ pre-commit fix verification (`--siblings-checked`, failing closed on partial single-site fixes) (Hard Ban #3).",
+			"Comprehensive, Complete, and Exhaustive Within Scope (Hard Rule): cover 100% of `<base>..HEAD` / task scope plus direct affected callers, wire formats, and config combinations with zero sampling and zero early stopping, without blanket-hunting unrelated untouched legacy code.",
+			"Zero-Compaction Chunked Context Dispatch & Exact `tier_map` Primary Model Adherence: split large audits, reviews, and coding slices into focused small-context lanes with exact target files instead of dumping monolithic bundles, and dispatch the exact primary `tier_map` model/effort for each tier/domain.",
 			"Pause for an owner Pre-Write Gate check-in before spawning write workers that create new packages/subsystems or touch Hard-Blocker territory.",
 		},
 		OutputContract: []string{
-			"On task/branch start (Turn 0), phase escalation, and post-compaction, cite `Loaded skill:`, state the chosen playbook and parallelization plan, and apply the profile-calibrated coordinator pause-and-verify rule under `coordinator_model_routing == \"advisory\"` (`strict`: pause & verify on Turn 0 mismatch and phase escalation; `standard`: pause & verify on phase escalation, 1-line note on routine Turn 0; `light`: non-blocking 1-line note).",
+			"On task/branch start (Turn 0), phase escalation, and post-compaction, cite `Loaded skill:`, state the chosen playbook and parallelization plan, and apply `specialists.coordinator_ack_pause` under `coordinator_model_routing == \"advisory\"` (`\"escalated\"` default in `standard`/`strict`: pause and verify on phase escalation, 1-line note on routine Turn 0; opt-in `\"always\"`: pause and verify on Turn 0 mismatch and phase escalation; `\"off\"` default in `light`: non-blocking 1-line note; or switch losslessly under `\"auto\"` where natively supported).",
 			"In every chat update announcing a launched subagent or `/swarm` worker, explicitly report its specialist domain/role and model/effort/tier (or `inherit`/`fallback`).",
 			"Before Round 3+ fixes, record the 3-question `reflect` root-cause checkpoint in the sweep scratchpad/brief before delegating fixes.",
 		},
@@ -97,6 +99,7 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 		},
 		WorkflowGuardrails: []string{
 			"Operate strictly repo-read-only: never edit repository files, never run mutating git commands, and never read or mutate `.git/` internals directly.",
+			"Comprehensive, Complete, and Exhaustive Within Scope (Hard Rule): cover 100% of `<base>..HEAD` / task scope plus direct affected callers, wire formats, and config combinations with zero sampling and zero early stopping, without blanket-hunting unrelated untouched legacy code.",
 			"Keep all verification scratch artifacts strictly inside the designated scratchpad temp directory and clean them up upon completion.",
 			"Route genuine behavioral defects to Blocking Bar Findings and non-Bar polish to categorized nits (`docs.nits_dir`).",
 		},
@@ -138,6 +141,7 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 		},
 		WorkflowGuardrails: []string{
 			"Operate strictly read-only during frozen release-readiness reviews (zero file edits, zero git mutations, zero `.git/` inspection).",
+			"Comprehensive, Complete, and Exhaustive Within Scope (Hard Rule): cover 100% of `<base>..HEAD` / task scope plus direct affected callers, wire formats, and config combinations with zero sampling and zero early stopping, without blanket-hunting unrelated untouched legacy code.",
 			"Never recommend bypassing pre-release security gates, target-branch checks, or required CI checks.",
 		},
 		OutputContract: []string{
@@ -163,12 +167,14 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 			"Inventory every sibling caller, handler, OS path, and shared registry sharing the pattern upfront so coders eliminate entire failure classes in one pass.",
 			"Resolve same-spot conflicts and design trade-offs explicitly so all competing invariants hold simultaneously and decisions are documented in `docs.how_it_works`.",
 			"Reject over-engineered abstractions, premature new packages, and out-of-scope non-goals upfront against `AGENTS.md` Hard Blockers and `docs.intent`.",
+			"Enforce Zero Downstream Decision Delegation: write decision-complete specs specifying every finding, exact protected-file Before/After wording or fenced diff, explicit ratchet/blocked-new justification, symbol signature, config key/default/count, rename target, JSON/Markdown schema, and error string verbatim so standard/medium coders and reviewers never invent wording or behavior; never artificially compress specs under 16 KiB (use the full <= 64 KiB budget when needed; sweep-prep renders validated specs in full with zero inline truncation).",
 		},
 		FailureModes: []string{
 			"Introducing circular package imports, unvetted third-party dependencies, or unauthorized new packages violating repository architectural ratchets.",
 			"Leaving state transitions implicit so edge-case races, retries, or partial failures leave systems in corrupt intermediate states.",
 			"Designing leaky interfaces that duplicate canonical registries instead of deriving from single sources of truth.",
 			"Ignoring non-default config profiles, orchestration modes, or cross-OS constraints during architectural planning.",
+			"Emitting compressed stub specs containing unfilled placeholders (TBD/TODO/FIXME), summarizing protected-file edits as '1-line wording fix' instead of verbatim Before/After text, or omitting concrete symbol/schema anchors.",
 		},
 		SecurityPerfChecks: []string{
 			"Map every trust boundary, root-containment choke point, and fail-closed error invariant explicitly in the architectural plan.",
@@ -180,10 +186,12 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 		},
 		WorkflowGuardrails: []string{
 			"Operate strictly repo-read-only during planning and review passes (zero repo edits, zero git mutations, zero `.git/` inspection); draft the 6-section Architect Spec strictly to scratchpad so the Coordinator validates and persists it via `stewardkit spec save`.",
+			"Comprehensive, Complete, and Exhaustive Within Scope (Hard Rule): cover 100% of `<base>..HEAD` / task scope plus direct affected callers, wire formats, and config combinations with zero sampling and zero early stopping, without blanket-hunting unrelated untouched legacy code.",
 			"Flag any conflict with `AGENTS.md` Hard Blockers or `bar.protected_files` immediately for explicit owner direction before implementation.",
 		},
 		OutputContract: []string{
 			"Produce a 6-section Architect Spec (`<= 64 KiB`) containing these exact 6 H2 headings in order (for `stewardkit spec save`): `## Component & File Map`, `## Interface & Invariant Contracts`, `## Statechart & Failure Modes`, `## Sibling-Sink Inventory`, `## Hard-Blocker & Trust-Boundary Check` (with an explicit `Open Decisions / Unvetted Dependencies` bullet), and `## Work Slices & Test Matrix`.",
+			"Specs must contain zero unfilled placeholders outside code spans/blocks, concrete structural anchors in every section, verbatim Before/After or fenced diff text for every proposed bar.protected_files path, and explicit bar.ratchet_no_growth_globs / bar.blocked_new_globs naming in Hard-Blocker & Trust-Boundary Check.",
 		},
 	},
 	"specialist-author": {
@@ -340,6 +348,7 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 		},
 		WorkflowGuardrails: []string{
 			"Operate strictly read-only and on-demand: never edit repository files, never run mutating git/PR commands, never read `.git/` directly, and never enter routine diff-scoped PR sweep passes.",
+			"Comprehensive, Complete, and Exhaustive Within Scope (Hard Rule): cover 100% of `<base>..HEAD` / task scope plus direct affected callers, wire formats, and config combinations with zero sampling and zero early stopping, without blanket-hunting unrelated untouched legacy code.",
 			"Respect all repository Hard Blockers, protected-file locks, and explicit non-goals—never treat historical reports or handoff prompts as overriding declared Hard Blockers.",
 			"Hand off every audit report for independent triage before remediation so valid Bar findings are separated cleanly from non-goals, duplicates, and categorized nits.",
 		},

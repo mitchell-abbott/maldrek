@@ -2,8 +2,10 @@ package sweepprep
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -20,15 +22,147 @@ import (
 	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
 	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
 	"github.com/mitchell-abbott/stewardkit/internal/skills"
+	"github.com/mitchell-abbott/stewardkit/internal/testparsers"
 )
 
 const (
 	preCommitMaxUntrackedFiles      = 100
 	preCommitMaxUntrackedFileBytes  = 256 * 1024
 	preCommitMaxUntrackedTotalBytes = 1024 * 1024
-	maxSiblingFilesPerDir           = 32
-	maxSiblingFilesTotal            = 128
 )
+
+func normalizeSpecProposedPath(raw string, caseInsensitive bool) string {
+	p := strings.TrimPrefix(path.Clean(filepath.ToSlash(strings.TrimSpace(raw))), "./")
+	p = strings.TrimSuffix(p, "/")
+	if p == "" || p == "." {
+		return ""
+	}
+	if caseInsensitive {
+		p = strings.ToLower(p)
+	}
+	return p
+}
+
+func pathCoveredBySpecProposedPaths(relPath string, proposed []string, caseInsensitive bool) bool {
+	p := normalizeSpecProposedPath(relPath, caseInsensitive)
+	if p == "" {
+		return true
+	}
+	for _, pp := range proposed {
+		if p == pp || strings.HasPrefix(p, pp+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func isBoundaryConfigOrRootFile(relPath string, caseInsensitive bool) bool {
+	return skills.IsCanonicalStackManifestPath(relPath, caseInsensitive)
+}
+
+// collectSpecBoundaryDrift implements the S5 pre-commit boundary-drift check.
+// It is active only when workflow.triage_architect_trigger == "auto",
+// specialists.architect_handoff != "off", and a branch-store Architect Spec with
+// explicit ProposedPaths is present.
+func collectSpecBoundaryDrift(
+	files []ChangedFile,
+	_ string,
+	archSpec *ArchitectSpecSummary,
+	audit preCommitAuditResult,
+	cfg *config.Config,
+	caseInsensitive bool,
+) []string {
+	if cfg == nil {
+		return nil
+	}
+	if !strings.EqualFold(strings.TrimSpace(cfg.Workflow.TriageArchitectTrigger), "auto") {
+		return nil
+	}
+	if strings.EqualFold(strings.TrimSpace(cfg.Specialists.ArchitectHandoff), "off") {
+		return nil
+	}
+	if archSpec == nil || !archSpec.Present || archSpec.Source != "branch-store" || len(archSpec.ProposedPaths) == 0 {
+		return nil
+	}
+
+	proposed := make([]string, 0, len(archSpec.ProposedPaths))
+	for _, raw := range archSpec.ProposedPaths {
+		if norm := normalizeSpecProposedPath(raw, caseInsensitive); norm != "" {
+			proposed = append(proposed, norm)
+		}
+	}
+	if len(proposed) == 0 {
+		return nil
+	}
+
+	contractMatcher := newSpecContractMatcher(cfg, caseInsensitive)
+	triggerPaths := make(map[string]string)
+	for _, tr := range audit.securityTriggers {
+		if norm := normalizeSpecProposedPath(tr.Path, caseInsensitive); norm != "" {
+			triggerPaths[norm] = "security trigger"
+		}
+	}
+	for _, tr := range audit.releaseTriggers {
+		if norm := normalizeSpecProposedPath(tr.Path, caseInsensitive); norm != "" {
+			if _, ok := triggerPaths[norm]; !ok {
+				triggerPaths[norm] = "release trigger"
+			}
+		}
+	}
+
+	seen := make(map[string]bool)
+	out := make([]string, 0)
+	for _, cf := range files {
+		norm := normalizeSpecProposedPath(cf.Path, caseInsensitive)
+		if norm == "" || testparsers.MatchesTestPath(cf.Path) || seen[norm] {
+			continue
+		}
+		if pathCoveredBySpecProposedPaths(norm, proposed, caseInsensitive) {
+			continue
+		}
+		var reasons []string
+		status := strings.ToUpper(strings.TrimSpace(cf.Status))
+		switch {
+		case status == "A" || status == "??" || status == "?" || status == "ADDED":
+			reasons = append(reasons, "new file")
+		case strings.HasPrefix(status, "R") || strings.HasPrefix(status, "C"):
+			reasons = append(reasons, "renamed/copied file")
+		}
+		if contractMatcher.matches(cf.Path) || isBoundaryConfigOrRootFile(cf.Path, caseInsensitive) {
+			reasons = append(reasons, "config/contract/protected boundary")
+		}
+		if trigLabel, ok := triggerPaths[norm]; ok {
+			reasons = append(reasons, trigLabel)
+		}
+		if len(reasons) == 0 {
+			continue
+		}
+		seen[norm] = true
+		safePath := prescreens.RedactSecretsInText(cf.Path)
+		out = append(out, fmt.Sprintf("%s (%s outside spec proposed_paths)", safePath, strings.Join(reasons, ", ")))
+	}
+	sort.Strings(out)
+	return out
+}
+
+func buildSpecBoundaryDriftCheck(drift []string) checks.CheckResult {
+	shown := drift
+	extra := ""
+	if len(shown) > 5 {
+		extra = fmt.Sprintf(" (+%d more)", len(shown)-5)
+		shown = shown[:5]
+	}
+	return checks.CheckResult{
+		Name:   "spec_boundary_drift",
+		Status: checks.StatusWarn,
+		Detail: fmt.Sprintf(
+			"%d boundary path(s) outside Architect Spec proposed_paths: %s%s — escalate S5 -> S7B for architect spec revision before S6",
+			len(drift),
+			strings.Join(shown, "; "),
+			extra,
+		),
+	}
+}
 
 var binarySiblingExts = map[string]bool{
 	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true, ".ico": true,
@@ -145,9 +279,9 @@ func collectPreCommitSiblingSurface(
 	exemptPatterns []string,
 	blockedMatcher *gitutil.BlockedGlobMatcher,
 	caseInsensitive bool,
-) []SiblingSurfaceDir {
+) ([]SiblingSurfaceDir, error) {
 	if len(reviewableFiles) == 0 {
-		return []SiblingSurfaceDir{}
+		return []SiblingSurfaceDir{}, nil
 	}
 
 	touchedByDir := make(map[string][]string)
@@ -167,7 +301,7 @@ func collectPreCommitSiblingSurface(
 		}
 	}
 	if len(touchedByDir) == 0 {
-		return []SiblingSurfaceDir{}
+		return []SiblingSurfaceDir{}, nil
 	}
 
 	dirs := make([]string, 0, len(touchedByDir))
@@ -188,68 +322,65 @@ func collectPreCommitSiblingSurface(
 		"--",
 		scope,
 	)
-	if lsErr == nil && lsRes.Stdout != "" {
+	if lsErr != nil {
+		return nil, &SweepPrepError{
+			Msg: fmt.Sprintf("unable to enumerate sibling files: %s", gitutil.FormatGitErrDetail(lsErr, lsRes.Stderr)),
+			Err: lsErr,
+		}
+	}
+	if lsRes.Stdout != "" {
 		tracked := parseLsFilesStageZ(lsRes.Stdout, repoSubpath, caseInsensitive)
-		if rootHandle, openErr := fsutil.OpenVerifiedDirRoot(repoRoot); openErr == nil {
-			defer rootHandle.Close()
-			for _, item := range tracked {
-				if item.gitMode == "160000" || item.gitMode == "120000" {
-					continue
-				}
-				relPath := strings.TrimPrefix(path.Clean(item.relPath), "./")
-				if relPath == "" || relPath == "." || touchedSet[relPath] {
-					continue
-				}
-				if relPath == ".git" || strings.HasPrefix(relPath, ".git/") || strings.Contains(relPath, "/.git/") {
-					continue
-				}
-				dir := path.Dir(relPath)
-				if dir == "" {
-					dir = "."
-				}
-				if _, ok := touchedByDir[dir]; !ok {
-					continue
-				}
-				if prescreens.IsPathExempt(relPath, exemptPatterns) {
-					continue
-				}
-				gitPath := relPath
-				if repoSubpath != "" {
-					gitPath = path.Join(repoSubpath, relPath)
-				}
-				if isPathBlocked(relPath, gitPath, blockedMatcher) {
-					continue
-				}
-				if isBinarySiblingExt(relPath) {
-					continue
-				}
-				info, lerr := rootHandle.Lstat(relPath)
-				if lerr != nil || fsutil.IsInfoSymlinkOrJunction(info) || !info.Mode().IsRegular() {
-					continue
-				}
-				siblingsByDir[dir] = append(siblingsByDir[dir], relPath)
+		rootHandle, openErr := fsutil.OpenVerifiedDirRoot(repoRoot)
+		if openErr != nil {
+			return nil, &SweepPrepError{
+				Msg: fmt.Sprintf("unable to open repository root %s for sibling enumeration: %v", prescreens.RedactSecretsInText(repoRoot), openErr),
+				Err: openErr,
 			}
+		}
+		defer rootHandle.Close()
+		for _, item := range tracked {
+			if item.gitMode == "160000" || item.gitMode == "120000" {
+				continue
+			}
+			relPath := strings.TrimPrefix(path.Clean(item.relPath), "./")
+			if relPath == "" || relPath == "." || touchedSet[relPath] {
+				continue
+			}
+			if relPath == ".git" || strings.HasPrefix(relPath, ".git/") || strings.Contains(relPath, "/.git/") {
+				continue
+			}
+			dir := path.Dir(relPath)
+			if dir == "" {
+				dir = "."
+			}
+			if _, ok := touchedByDir[dir]; !ok {
+				continue
+			}
+			if prescreens.IsPathExempt(relPath, exemptPatterns) {
+				continue
+			}
+			gitPath := relPath
+			if repoSubpath != "" {
+				gitPath = path.Join(repoSubpath, relPath)
+			}
+			if isPathBlocked(relPath, gitPath, blockedMatcher) {
+				continue
+			}
+			if isBinarySiblingExt(relPath) {
+				continue
+			}
+			info, lerr := rootHandle.Lstat(relPath)
+			if lerr != nil || fsutil.IsInfoSymlinkOrJunction(info) || !info.Mode().IsRegular() {
+				continue
+			}
+			siblingsByDir[dir] = append(siblingsByDir[dir], relPath)
 		}
 	}
 
 	out := make([]SiblingSurfaceDir, 0, len(dirs))
-	totalCount := 0
 	for _, dir := range dirs {
 		sibs := siblingsByDir[dir]
 		sort.Strings(sibs)
-		truncated := false
-		limit := maxSiblingFilesPerDir
-		if rem := maxSiblingFilesTotal - totalCount; rem < limit {
-			limit = rem
-		}
-		if limit < 0 {
-			limit = 0
-		}
-		if len(sibs) > limit {
-			sibs = sibs[:limit]
-			truncated = true
-		}
-		totalCount += len(sibs)
 		if sibs == nil {
 			sibs = []string{}
 		}
@@ -257,10 +388,108 @@ func collectPreCommitSiblingSurface(
 			Directory:    dir,
 			TouchedFiles: touchedByDir[dir],
 			SiblingFiles: sibs,
-			Truncated:    truncated,
+			Truncated:    false,
 		})
 	}
-	return out
+	return out, nil
+}
+
+func collectBranchSiblingSurface(
+	ctx context.Context,
+	repoRoot, gitToplevel, scope, repoSubpath string,
+	mergeBase *string,
+	uncommittedSurface []SiblingSurfaceDir,
+	exemptPatterns []string,
+	blockedMatcher *gitutil.BlockedGlobMatcher,
+	caseInsensitive bool,
+) ([]SiblingSurfaceDir, error) {
+	if mergeBase == nil || strings.TrimSpace(*mergeBase) == "" {
+		return nil, nil
+	}
+	mb := strings.TrimSpace(*mergeBase)
+	res, err := gitutil.RunGit(
+		ctx,
+		gitToplevel,
+		"-c", "core.quotepath=false",
+		"diff", "--no-ext-diff", "--no-textconv", "--no-color",
+		"--name-only", "-z",
+		mb+"..HEAD",
+		"--",
+		scope,
+	)
+	if err != nil {
+		if ctx.Err() != nil || res.ExitCode < 0 || errors.Is(err, exec.ErrNotFound) || errors.Is(err, gitutil.ErrOutputTooLarge) {
+			return nil, &SweepPrepError{
+				Msg: fmt.Sprintf("unable to enumerate branch-touched cross-package siblings (%s..HEAD): %s", prescreens.RedactSecretsInText(mb), gitutil.FormatGitErrDetail(err, res.Stderr)),
+				Err: err,
+			}
+		}
+		return nil, nil
+	}
+	uncommittedDirs := make(map[string]bool, len(uncommittedSurface))
+	for _, entry := range uncommittedSurface {
+		key := entry.Directory
+		if caseInsensitive {
+			key = strings.ToLower(key)
+		}
+		uncommittedDirs[key] = true
+	}
+
+	var branchFiles []ChangedFile
+	seen := make(map[string]bool)
+	for _, rawPath := range strings.Split(res.Stdout, "\x00") {
+		if rawPath == "" {
+			continue
+		}
+		rel, inside := prescreens.ToRepoRel(rawPath, repoSubpath, caseInsensitive)
+		if !inside || rel == "" || rel == "." {
+			continue
+		}
+		rel = strings.TrimPrefix(path.Clean(rel), "./")
+		if rel == "" || rel == "." {
+			continue
+		}
+		if prescreens.IsPathExempt(rel, exemptPatterns) {
+			continue
+		}
+		if isPathBlocked(rel, rawPath, blockedMatcher) {
+			continue
+		}
+		dir := path.Dir(rel)
+		if dir == "" {
+			dir = "."
+		}
+		dirKey := dir
+		if caseInsensitive {
+			dirKey = strings.ToLower(dirKey)
+		}
+		if uncommittedDirs[dirKey] {
+			continue
+		}
+		seenKey := rel
+		if caseInsensitive {
+			seenKey = strings.ToLower(seenKey)
+		}
+		if seen[seenKey] {
+			continue
+		}
+		seen[seenKey] = true
+		branchFiles = append(branchFiles, ChangedFile{Status: "M", Path: rel})
+	}
+	if len(branchFiles) == 0 {
+		return nil, nil
+	}
+	return collectPreCommitSiblingSurface(
+		ctx,
+		repoRoot,
+		gitToplevel,
+		scope,
+		repoSubpath,
+		branchFiles,
+		exemptPatterns,
+		blockedMatcher,
+		caseInsensitive,
+	)
 }
 
 func isPathBlocked(rel, gitPath string, matcher *gitutil.BlockedGlobMatcher) bool {
@@ -518,7 +747,7 @@ func runPreCommitChecks(
 	return results, nil
 }
 
-func buildPreCommitNonConvergenceCheck(warnings []findings.NonConvergenceWarning, ack bool) *checks.CheckResult {
+func buildPreCommitNonConvergenceCheck(warnings []findings.NonConvergenceWarning, ack bool, mode string) *checks.CheckResult {
 	if len(warnings) == 0 {
 		return nil
 	}
@@ -531,11 +760,11 @@ func buildPreCommitNonConvergenceCheck(warnings []findings.NonConvergenceWarning
 			parts = append(parts, safeFile)
 		}
 	}
-	nc := resolveSweepNonConvergenceCheck(checks.CheckResult{
+	nc := resolveSweepNonConvergenceCheckWithMode(checks.CheckResult{
 		Name:   "non_convergence",
 		Status: checks.StatusWarn,
 		Detail: fmt.Sprintf("2+ consecutive rounds on same file: %s — pause for owner design check-in", strings.Join(parts, ", ")),
-	}, ack)
+	}, ack, mode)
 	return &nc
 }
 
@@ -547,6 +776,22 @@ func loadPriorFindingsForPreCommit(
 	branch string,
 	ackNonConvergence bool,
 ) (*PreCommitPriorFindings, string, checks.CheckResult, *checks.CheckResult) {
+	if cfg.EffectiveFindingsHygieneMode() == "off" && cfg.EffectiveNonConvergenceMode() == "off" {
+		pf := &PreCommitPriorFindings{
+			Exists:                  false,
+			StorageMode:             "disabled",
+			FollowupCheckinRequired: false,
+			MissingDropReasons:      []string{},
+			Items:                   []findings.FindingItem{},
+		}
+		chk := checks.CheckResult{
+			Name:   "prior_findings",
+			Status: checks.StatusPass,
+			Detail: "skipped by workflow.findings_hygiene_mode = off",
+		}
+		return pf, "", chk, nil
+	}
+
 	listOpts := findings.ListOptions{
 		StatusFilter: "all",
 		HomeDir:      resolvedHome,
@@ -591,9 +836,17 @@ func loadPriorFindingsForPreCommit(
 	}
 
 	var nonConvCheck *checks.CheckResult
-	isLight := cfg != nil && strings.EqualFold(strings.TrimSpace(cfg.Profile), "light")
-	if !isLight && listRes.NonConvergenceWarning && len(listRes.NonConvergenceWarnings) > 0 {
-		nonConvCheck = buildPreCommitNonConvergenceCheck(listRes.NonConvergenceWarnings, ackNonConvergence)
+	nonConvMode := cfg.EffectiveNonConvergenceMode()
+	if nonConvMode != "off" && listRes.NonConvergenceWarning && len(listRes.NonConvergenceWarnings) > 0 {
+		nonConvCheck = buildPreCommitNonConvergenceCheck(listRes.NonConvergenceWarnings, ackNonConvergence, nonConvMode)
+	}
+
+	if cfg.EffectiveFindingsHygieneMode() == "off" {
+		return pf, "", checks.CheckResult{
+			Name:   "prior_findings",
+			Status: checks.StatusPass,
+			Detail: "skipped by workflow.findings_hygiene_mode = off",
+		}, nonConvCheck
 	}
 
 	if pf.FollowupCheckinRequired || len(pf.MissingDropReasons) > 0 {
@@ -711,6 +964,12 @@ func resolvePreCommitGitState(
 	hasHead := false
 	headSHA := ""
 	headRes, headErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+	if headErr != nil && (ctx.Err() != nil || headRes.ExitCode < 0 || errors.Is(headErr, exec.ErrNotFound) || errors.Is(headErr, gitutil.ErrOutputTooLarge)) {
+		return preCommitGitState{}, &SweepPrepError{
+			Msg: fmt.Sprintf("unable to resolve HEAD: %s", gitutil.FormatGitErrDetail(headErr, headRes.Stderr)),
+			Err: headErr,
+		}
+	}
 	if headErr == nil {
 		candidate := strings.TrimSpace(headRes.Stdout)
 		if oidHexRE.MatchString(candidate) {
@@ -721,6 +980,12 @@ func resolvePreCommitGitState(
 
 	baseSHA := ""
 	baseRes, baseErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", effectiveBase+"^{commit}")
+	if baseErr != nil && (ctx.Err() != nil || baseRes.ExitCode < 0 || errors.Is(baseErr, exec.ErrNotFound) || errors.Is(baseErr, gitutil.ErrOutputTooLarge)) {
+		return preCommitGitState{}, &SweepPrepError{
+			Msg: fmt.Sprintf("unable to resolve base ref %s: %s", checkbar.PythonReprString(effectiveBase), gitutil.FormatGitErrDetail(baseErr, baseRes.Stderr)),
+			Err: baseErr,
+		}
+	}
 	if baseErr == nil {
 		candidate := strings.TrimSpace(baseRes.Stdout)
 		if oidHexRE.MatchString(candidate) {
@@ -735,19 +1000,42 @@ func resolvePreCommitGitState(
 	}
 
 	branch := "HEAD"
-	if branchRes, branchErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--abbrev-ref", "HEAD"); branchErr == nil {
+	branchRes, branchErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--abbrev-ref", "HEAD")
+	if branchErr != nil && (ctx.Err() != nil || branchRes.ExitCode < 0 || errors.Is(branchErr, exec.ErrNotFound) || errors.Is(branchErr, gitutil.ErrOutputTooLarge)) {
+		return preCommitGitState{}, &SweepPrepError{
+			Msg: fmt.Sprintf("unable to determine current branch: %s", gitutil.FormatGitErrDetail(branchErr, branchRes.Stderr)),
+			Err: branchErr,
+		}
+	}
+	if branchErr == nil {
 		if b := strings.TrimSpace(branchRes.Stdout); b != "" {
 			branch = b
 		}
-	} else if symRes, symErr := gitutil.RunGit(ctx, gitToplevel, "symbolic-ref", "--short", "HEAD"); symErr == nil {
-		if b := strings.TrimSpace(symRes.Stdout); b != "" {
-			branch = b
+	} else {
+		symRes, symErr := gitutil.RunGit(ctx, gitToplevel, "symbolic-ref", "--short", "HEAD")
+		if symErr != nil && (ctx.Err() != nil || symRes.ExitCode < 0 || errors.Is(symErr, exec.ErrNotFound) || errors.Is(symErr, gitutil.ErrOutputTooLarge)) {
+			return preCommitGitState{}, &SweepPrepError{
+				Msg: fmt.Sprintf("unable to resolve symbolic HEAD ref: %s", gitutil.FormatGitErrDetail(symErr, symRes.Stderr)),
+				Err: symErr,
+			}
+		}
+		if symErr == nil {
+			if b := strings.TrimSpace(symRes.Stdout); b != "" {
+				branch = b
+			}
 		}
 	}
 
 	var mergeBase *string
 	if baseSHA != "" && headSHA != "" {
-		if mbRes, mbErr := gitutil.RunGit(ctx, gitToplevel, "merge-base", baseSHA, headSHA); mbErr == nil {
+		mbRes, mbErr := gitutil.RunGit(ctx, gitToplevel, "merge-base", baseSHA, headSHA)
+		if mbErr != nil && (ctx.Err() != nil || mbRes.ExitCode < 0 || errors.Is(mbErr, exec.ErrNotFound) || errors.Is(mbErr, gitutil.ErrOutputTooLarge)) {
+			return preCommitGitState{}, &SweepPrepError{
+				Msg: fmt.Sprintf("unable to compute merge-base for %s and %s: %s", prescreens.RedactSecretsInText(baseSHA), prescreens.RedactSecretsInText(headSHA), gitutil.FormatGitErrDetail(mbErr, mbRes.Stderr)),
+				Err: mbErr,
+			}
+		}
+		if mbErr == nil {
 			mbText := strings.TrimSpace(mbRes.Stdout)
 			if oidHexRE.MatchString(mbText) {
 				mergeBase = &mbText
@@ -1370,8 +1658,8 @@ func routePreCommitSpecialists(
 		ReleaseFiles:         relFiles,
 		IncludeCodeReview:    skills.Bool(true),
 		IncludeGitWorkflow:   cfg.OrchestrationMode != "single-agent",
-		IncludeTriage:        cfg.OrchestrationMode != "single-agent" && cfg.Profile != "light",
-		IncludeCoordinator:   cfg.OrchestrationMode != "single-agent" && cfg.Profile != "light",
+		IncludeTriage:        shouldIncludeTriage(cfg),
+		IncludeCoordinator:   shouldIncludeCoordinator(cfg),
 		IncludeDebugger:      openFindings > 0 || !findings.HasActiveLedger(cfg),
 		AutoDetectSupporting: true,
 		CoordinatorSignals: skills.CoordinatorEscalationSignals{
@@ -1379,7 +1667,7 @@ func routePreCommitSpecialists(
 			Round:                 round,
 			OpenFindings:          openFindings,
 			SecurityAuditRequired: audit.securityAuditRequired,
-			StrictProfile:         cfg.Profile == "strict",
+			StrictEnforcement:     config.IsStrictEnforcementActive(cfg),
 			KeptSecurityFindings:  keptSecurityFindings,
 		},
 		Harnesses:        filterHarnesses,
@@ -1526,7 +1814,7 @@ func preparePreCommitSweep(ctx context.Context, repoRoot string, opts SweepOptio
 		}
 	}
 
-	siblingSurface := collectPreCommitSiblingSurface(
+	siblingSurface, err := collectPreCommitSiblingSurface(
 		ctx,
 		root,
 		gitToplevel,
@@ -1537,15 +1825,43 @@ func preparePreCommitSweep(ctx context.Context, repoRoot string, opts SweepOptio
 		blockedMatcher,
 		caseInsensitive,
 	)
+	if err != nil {
+		return nil, err
+	}
+
+	branchSiblingSurface, err := collectBranchSiblingSurface(
+		ctx,
+		root,
+		gitToplevel,
+		scope,
+		repoSubpath,
+		gitState.mergeBase,
+		siblingSurface,
+		exemptPatterns,
+		blockedMatcher,
+		caseInsensitive,
+	)
+	if err != nil {
+		return nil, err
+	}
 
 	archSpec, err := resolveArchitectSpecForSweep(root, cfg.Mode, gitState.branch, resolvedHome, diffBundle.zeroChangeExit, opts)
 	if err != nil {
 		return nil, err
 	}
 
+	var specBoundaryDrift []string
+	if !diffBundle.zeroChangeExit {
+		specBoundaryDrift = collectSpecBoundaryDrift(files.reviewableFiles, audit.redactedDiffText, archSpec, audit, cfg, caseInsensitive)
+		if len(specBoundaryDrift) > 0 {
+			audit.checkList = append(audit.checkList, buildSpecBoundaryDriftCheck(specBoundaryDrift))
+		}
+	}
+
 	bundleMarkdown := renderPreCommitBundle(PreCommitRenderInput{
 		Mode:                     cfg.Mode,
 		Profile:                  cfg.Profile,
+		IndependentTriage:        boolPtr(cfg.Workflow.IndependentTriage),
 		Branch:                   gitState.branch,
 		BaseRef:                  effectiveBase,
 		BaseSHA:                  gitState.baseSHA,
@@ -1579,10 +1895,14 @@ func preparePreCommitSweep(ctx context.Context, repoRoot string, opts SweepOptio
 		TestResult:               testResult,
 		PrescreenFindings:        audit.prescreenFindings,
 		OrchestrationMode:        cfg.OrchestrationMode,
+		FixVerifyMode:            cfg.EffectiveWorkflow().FixVerifyMode,
+		SiblingsCheckedMode:      cfg.EffectiveSiblingsCheckedMode(),
 		PriorFindings:            priorFindings,
 		PriorFindingsError:       priorFindingsErrNote,
 		SiblingSurface:           siblingSurface,
+		BranchSiblingSurface:     branchSiblingSurface,
 		ContractDriftPaths:       collectSpecContractDriftPaths(files.reviewableFiles, cfg, caseInsensitive),
+		SpecBoundaryDrift:        specBoundaryDrift,
 		ArchitectSpec:            archSpec,
 		ConfigWarnings:           cfg.ConfigWarnings,
 	}, true)
@@ -1644,8 +1964,10 @@ func preparePreCommitSweep(ctx context.Context, repoRoot string, opts SweepOptio
 		PreCommit:                true,
 		PriorFindings:            priorFindings,
 		SiblingSurface:           siblingSurface,
+		BranchSiblingSurface:     branchSiblingSurface,
 		SimplifyTriggers:         []string{},
 		SimplifyScopePaths:       []string{},
 		ArchitectSpec:            archSpec,
+		SpecBoundaryDrift:        specBoundaryDrift,
 	}, nil
 }

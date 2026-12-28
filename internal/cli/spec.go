@@ -2,7 +2,9 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os/exec"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -25,21 +27,50 @@ func (a *App) newSpecCommand() *cobra.Command {
 	)
 }
 
+func isGitExecFailure(ctx context.Context, res gitutil.RunResult, err error) bool {
+	return ctx.Err() != nil || res.ExitCode < 0 || errors.Is(err, exec.ErrNotFound) || errors.Is(err, gitutil.ErrOutputTooLarge)
+}
+
 func resolveSpecBranch(ctx context.Context, repoRoot, explicitBranch string) (string, error) {
 	if trimmed := strings.TrimSpace(explicitBranch); trimmed != "" {
+		if err := sweepreceipt.ValidateBranchName(trimmed); err != nil {
+			return "", err
+		}
 		return trimmed, nil
 	}
 	topRes, topErr := gitutil.RunGit(ctx, repoRoot, "rev-parse", "--show-toplevel")
+	if isGitExecFailure(ctx, topRes, topErr) {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", fmt.Errorf("failed to execute git rev-parse --show-toplevel: %w", topErr)
+	}
 	if topErr != nil || strings.TrimSpace(topRes.Stdout) == "" {
 		return "", fmt.Errorf("not a git repository; pass --branch <name> to specify a branch explicitly")
 	}
 	symRes, symErr := gitutil.RunGit(ctx, repoRoot, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if isGitExecFailure(ctx, symRes, symErr) {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", fmt.Errorf("failed to execute git symbolic-ref HEAD: %w", symErr)
+	}
 	if symErr == nil {
 		if b := strings.TrimSpace(symRes.Stdout); b != "" {
+			if err := sweepreceipt.ValidateBranchName(b); err != nil {
+				return "", err
+			}
 			return b, nil
 		}
 	}
-	if _, headErr := gitutil.RunGit(ctx, repoRoot, "rev-parse", "--verify", "HEAD"); headErr == nil {
+	headRes, headErr := gitutil.RunGit(ctx, repoRoot, "rev-parse", "--verify", "HEAD")
+	if isGitExecFailure(ctx, headRes, headErr) {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", fmt.Errorf("failed to execute git rev-parse --verify HEAD: %w", headErr)
+	}
+	if headErr == nil {
 		return "", fmt.Errorf("detached HEAD detected; pass --branch <name> to specify a branch explicitly")
 	}
 	return "", fmt.Errorf("unable to determine active git branch; pass --branch <name> to specify a branch explicitly")
@@ -171,10 +202,10 @@ func (a *App) newSpecSaveCommand() *cobra.Command {
 
 	cmd.Flags().StringVar(&fileFlag, "file", "", "Path to the Architect Spec Markdown file to validate and save (required).")
 	cmd.Flags().StringVar(&branchFlag, "branch", "", "Explicit branch name (required on detached HEAD or non-git directories).")
-	cmd.Flags().StringVar(&reasonFlag, "reason", "", "Concise reason for this spec revision (recommended on v2+).")
+	cmd.Flags().StringVar(&reasonFlag, "reason", "", "Concise reason for this spec revision (recommended on v2+; required on v2+ in hookless fallback when specialists.architect_provenance=enforce and spawn_log.json is unavailable).")
 	cmd.Flags().StringVar(&modelTierFlag, "model-tier", "", "Optional architect model tier used to author this spec (lightweight, standard, flagship, frontier, fallback).")
 	cmd.Flags().StringVar(&effortFlag, "effort", "", "Optional architect reasoning effort used to author this spec (low, medium, high, xhigh, fallback).")
-	cmd.Flags().StringVar(&agentIDFlag, "agent-id", "", "Optional authoring architect agent ID recorded in spec metadata (redacted).")
+	cmd.Flags().StringVar(&agentIDFlag, "agent-id", "", "Authoring architect agent ID recorded in spec metadata (redacted; required in hookless fallback when specialists.architect_provenance=enforce and spawn_log.json is unavailable).")
 	common.bind(cmd.Flags(), "Validate and preview spec save without writing files.", "Output spec save results as JSON.")
 	return cmd
 }
@@ -232,6 +263,7 @@ func (a *App) newSpecValidateCommand() *cobra.Command {
 					valOpts.ModelTier = loaded.Metadata.AuthorModelTier
 					valOpts.Effort = loaded.Metadata.AuthorEffort
 				}
+				valOpts.Harness = sweepreceipt.ResolveSpecHarnessScope(repo, cfg.Mode, config.ResolveOptions{HomeDir: homeDir})
 			}
 
 			valRes, err := sweepreceipt.ValidateArchitectSpec(repo, cfg, rawMarkdown, valOpts)

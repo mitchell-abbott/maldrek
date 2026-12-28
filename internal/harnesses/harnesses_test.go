@@ -323,13 +323,24 @@ func TestResolvePathsCrossOSAndHermesHome(t *testing.T) {
 	}
 
 	// 3. Windows APPDATA for goose (Block/goose/config), opencode, and amp.
-	assertResolvedGlobalPaths(t, "goose win", "goose", config.ResolveOptions{
+	winAppData := appdata
+	if runtime.GOOS != "windows" {
+		winAppData = `C:\Users\dev\AppData\Roaming`
+	}
+	gooseWin := mustResolvePaths(t, "goose", config.ResolveOptions{
 		HomeDir:  home,
-		Env:      map[string]string{"APPDATA": appdata},
+		Env:      map[string]string{"APPDATA": winAppData},
 		Platform: "windows",
-	}, filepath.Join(appdata, "Block", "goose", "config", "skills"), filepath.Join(appdata, "Block", "goose", "config", "AGENTS.md"))
+	})
+	if !strings.Contains(gooseWin.GlobalDir, winAppData) || !strings.HasSuffix(filepath.ToSlash(gooseWin.GlobalDir), "Block/goose/config/skills") {
+		t.Errorf("goose win dir = %q, want %s/.../Block/goose/config/skills", gooseWin.GlobalDir, winAppData)
+	}
+	if !strings.Contains(gooseWin.GlobalRulesPath, winAppData) || !strings.HasSuffix(filepath.ToSlash(gooseWin.GlobalRulesPath), "Block/goose/config/AGENTS.md") {
+		t.Errorf("goose win rules = %q, want %s/.../Block/goose/config/AGENTS.md", gooseWin.GlobalRulesPath, winAppData)
+	}
 
-	// Windows native drive-letter APPDATA & UNC path accepted; drive-relative / root-relative rejected.
+	// Windows native drive-letter APPDATA & UNC path accepted; leading '/', drive-relative,
+	// root-relative, and incomplete UNC prefixes rejected.
 	ocWinDrive := mustResolvePaths(t, "opencode", config.ResolveOptions{
 		HomeDir:  home,
 		Env:      map[string]string{"APPDATA": `C:\Users\dev\AppData\Roaming`},
@@ -339,7 +350,16 @@ func TestResolvePathsCrossOSAndHermesHome(t *testing.T) {
 		t.Errorf("opencode win drive = %q", ocWinDrive.GlobalDir)
 	}
 
-	for _, badAppData := range []string{"", "relative/dir", `C:relative`, `\rootrel`, "/bad\x00dir"} {
+	for _, badAppData := range []string{
+		"",
+		"relative/dir",
+		"/posix/leading/slash",
+		`C:relative`,
+		`\rootrel`,
+		"/bad\x00dir",
+		`\\server`,
+		`\\server\\share`,
+	} {
 		assertResolvedGlobalPaths(t, "amp bad APPDATA", "amp", config.ResolveOptions{
 			HomeDir:  home,
 			Env:      map[string]string{"APPDATA": badAppData},
@@ -362,11 +382,35 @@ func TestResolvePathsCrossOSAndHermesHome(t *testing.T) {
 		}, filepath.Join(home, ".hermes", "skills"), filepath.Join(home, ".hermes", "SOUL.md"))
 	}
 
-	assertResolvedGlobalPaths(t, "hermes win", "hermes", config.ResolveOptions{
+	winHermesBase := filepath.Join(appdata, "hermes")
+	if runtime.GOOS != "windows" {
+		winHermesBase = `C:\Users\dev\AppData\Roaming\hermes`
+	}
+	hermesWin := mustResolvePaths(t, "hermes", config.ResolveOptions{
 		HomeDir:  home,
-		Env:      map[string]string{"HERMES_HOME": filepath.Join(appdata, "hermes")},
+		Env:      map[string]string{"HERMES_HOME": winHermesBase},
 		Platform: "windows",
-	}, filepath.Join(appdata, "hermes", "skills"), filepath.Join(appdata, "hermes", "SOUL.md"))
+	})
+	if !strings.Contains(hermesWin.GlobalDir, winHermesBase) || !strings.HasSuffix(filepath.ToSlash(hermesWin.GlobalDir), "hermes/skills") {
+		t.Errorf("hermes win dir = %q, want %s/.../skills", hermesWin.GlobalDir, winHermesBase)
+	}
+	if !strings.Contains(hermesWin.GlobalRulesPath, winHermesBase) || !strings.HasSuffix(filepath.ToSlash(hermesWin.GlobalRulesPath), "hermes/SOUL.md") {
+		t.Errorf("hermes win rules = %q, want %s/.../SOUL.md", hermesWin.GlobalRulesPath, winHermesBase)
+	}
+
+	for _, badWinHermes := range []string{
+		"/posix/hermes",
+		`C:relative`,
+		`\rootrel`,
+		`\\server`,
+		`\\server\\share`,
+	} {
+		assertResolvedGlobalPaths(t, "hermes bad win HERMES_HOME", "hermes", config.ResolveOptions{
+			HomeDir:  home,
+			Env:      map[string]string{"HERMES_HOME": badWinHermes},
+			Platform: "windows",
+		}, filepath.Join(home, ".hermes", "skills"), filepath.Join(home, ".hermes", "SOUL.md"))
+	}
 
 	// 5. Specialist skill dirs for plugin and dual-root harnesses.
 	ag, err := harnesses.ResolvePaths("antigravity", config.ResolveOptions{HomeDir: home, Env: map[string]string{}, Platform: "linux"})
@@ -479,7 +523,12 @@ func TestResolvePathsAmbientEnvContainedInCustomHomeOnly(t *testing.T) {
 	t.Setenv("HERMES_HOME", insideHermes)
 
 	assertResolvedGlobalPaths(t, "inside XDG", "opencode", config.ResolveOptions{HomeDir: customHome, Platform: "linux"}, filepath.Join(insideXDG, "opencode", "skills"), "")
-	assertResolvedGlobalPaths(t, "inside APPDATA", "goose", config.ResolveOptions{HomeDir: customHome, Platform: "windows"}, filepath.Join(insideAppData, "Block", "goose", "config", "skills"), "")
+	if runtime.GOOS == "windows" {
+		assertResolvedGlobalPaths(t, "inside APPDATA", "goose", config.ResolveOptions{HomeDir: customHome, Platform: "windows"}, filepath.Join(insideAppData, "Block", "goose", "config", "skills"), "")
+	} else {
+		// On POSIX hosts, POSIX APPDATA is rejected under simulated Platform: "windows".
+		assertResolvedGlobalPaths(t, "inside APPDATA POSIX rejected on windows", "goose", config.ResolveOptions{HomeDir: customHome, Platform: "windows"}, filepath.Join(customHome, ".config", "goose", "skills"), "")
+	}
 	assertResolvedGlobalPaths(t, "inside HERMES_HOME", "hermes", config.ResolveOptions{HomeDir: customHome, Platform: "linux"}, filepath.Join(insideHermes, "skills"), "")
 
 	// 4. Explicit Env map is always honored even outside customHome.
@@ -575,6 +624,13 @@ func TestDetectGlobalHarnessesRespectsXDGAppDataHermesAndNeverCreatesDirs(t *tes
 		"antigravity", "codex", "pi", "deepseek", "goose",
 		"cursor", "cline", "roo", "amp", "kiro", "factory",
 	}
+	if runtime.GOOS != "windows" {
+		// POSIX APPDATA path is rejected under simulated Platform: "windows".
+		wantWin = []string{
+			"antigravity", "codex", "pi", "deepseek",
+			"cursor", "cline", "roo", "kiro", "factory",
+		}
+	}
 	if !slices.Equal(winDetected, wantWin) {
 		t.Errorf("win detected = %v, want %v", winDetected, wantWin)
 	}
@@ -587,8 +643,11 @@ func TestDetectGlobalHarnessesRespectsXDGAppDataHermesAndNeverCreatesDirs(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(winHermes, "hermes") {
+	if runtime.GOOS == "windows" && !slices.Contains(winHermes, "hermes") {
 		t.Errorf("expected hermes in winHermes = %v", winHermes)
+	}
+	if runtime.GOOS != "windows" && slices.Contains(winHermes, "hermes") {
+		t.Errorf("expected POSIX HERMES_HOME to be rejected under simulated Platform: windows, got %v", winHermes)
 	}
 }
 
@@ -703,5 +762,168 @@ func TestDetectGlobalHarnessesDisambiguatesGeminiAndWindsurfDualRoots(t *testing
 	}
 	if got := detect(wsPrimary); !slices.Equal(got, []string{"windsurf"}) {
 		t.Errorf("~/.codeium/windsurf detected %v, want [windsurf]", got)
+	}
+}
+
+func TestResolveSpecPathsPlatformNormalization(t *testing.T) {
+	home := t.TempDir()
+	localAppData := filepath.Join(home, "AppData", "Roaming")
+	if runtime.GOOS == "windows" {
+		// Ensure absolute Windows path.
+		localAppData = filepath.Clean(localAppData)
+	}
+	for _, plat := range []string{"windows", "win32", " Windows ", "WIN32"} {
+		res, err := harnesses.ResolvePaths("opencode", config.ResolveOptions{
+			HomeDir:  home,
+			Env:      map[string]string{"APPDATA": `C:\Users\dev\AppData\Roaming`},
+			Platform: plat,
+		})
+		if err != nil {
+			t.Fatalf("ResolvePaths(opencode, plat=%q) error: %v", plat, err)
+		}
+		if !strings.Contains(res.GlobalDir, `C:\Users\dev\AppData\Roaming`) {
+			t.Errorf("ResolvePaths(opencode, plat=%q).GlobalDir = %q, want APPDATA path", plat, res.GlobalDir)
+		}
+	}
+	_ = localAppData
+}
+
+func TestHarnessesCrossOSPlatformDispatchAndEqualResolvedPath(t *testing.T) {
+	home := t.TempDir()
+	malformedWinPaths := []string{"C:relative", `\rootrel`, `\\server`, "relative/dir"}
+
+	// opencode on simulated linux: reject Windows drive path on POSIX hosts, accept valid Windows-host path on Windows hosts.
+	resLinux, err := harnesses.ResolvePaths("opencode", config.ResolveOptions{
+		HomeDir:  home,
+		Env:      map[string]string{"XDG_CONFIG_HOME": `C:\Windows\Only`},
+		Platform: "linux",
+	})
+	if err != nil {
+		t.Fatalf("ResolvePaths(opencode, linux) error: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		if filepath.ToSlash(resLinux.GlobalDir) != "C:/Windows/Only/opencode/skills" {
+			t.Errorf("opencode(linux, windows host) = %q, want C:/Windows/Only/opencode/skills", resLinux.GlobalDir)
+		}
+		for _, bad := range malformedWinPaths {
+			resBad, badErr := harnesses.ResolvePaths("opencode", config.ResolveOptions{
+				HomeDir:  home,
+				Env:      map[string]string{"XDG_CONFIG_HOME": bad},
+				Platform: "linux",
+			})
+			if badErr != nil {
+				t.Fatalf("ResolvePaths(opencode, linux, bad=%q) error: %v", bad, badErr)
+			}
+			if strings.Contains(resBad.GlobalDir, bad) || !strings.HasSuffix(filepath.ToSlash(resBad.GlobalDir), "/.config/opencode/skills") {
+				t.Errorf("opencode(linux, bad=%q) = %q, want fallback under .config/opencode/skills", bad, resBad.GlobalDir)
+			}
+		}
+	} else {
+		if strings.Contains(resLinux.GlobalDir, `C:\Windows\Only`) || !strings.HasSuffix(filepath.ToSlash(resLinux.GlobalDir), "/.config/opencode/skills") {
+			t.Errorf("opencode(linux) = %q, want fallback under .config/opencode/skills", resLinux.GlobalDir)
+		}
+	}
+	resOpencodePosix, err := harnesses.ResolvePaths("opencode", config.ResolveOptions{
+		HomeDir:  home,
+		Env:      map[string]string{"XDG_CONFIG_HOME": "/opt/xdg-opencode"},
+		Platform: "linux",
+	})
+	if err != nil {
+		t.Fatalf("ResolvePaths(opencode, linux, posix path) error: %v", err)
+	}
+	if filepath.ToSlash(resOpencodePosix.GlobalDir) != "/opt/xdg-opencode/opencode/skills" {
+		t.Errorf("opencode(linux, posix path) = %q, want /opt/xdg-opencode/opencode/skills", resOpencodePosix.GlobalDir)
+	}
+	resOpencodeWinReject, err := harnesses.ResolvePaths("opencode", config.ResolveOptions{
+		HomeDir:  home,
+		Env:      map[string]string{"APPDATA": "/tmp/posix-appdata"},
+		Platform: "windows",
+	})
+	if err != nil {
+		t.Fatalf("ResolvePaths(opencode, windows, posix path) error: %v", err)
+	}
+	if strings.Contains(filepath.ToSlash(resOpencodeWinReject.GlobalDir), "/tmp/posix-appdata") ||
+		!strings.HasSuffix(filepath.ToSlash(resOpencodeWinReject.GlobalDir), "/.config/opencode/skills") {
+		t.Errorf("opencode(windows, posix path) = %q, want fallback under .config/opencode/skills", resOpencodeWinReject.GlobalDir)
+	}
+
+	// hermes on simulated linux: reject Windows drive path on POSIX hosts, accept valid Windows-host path on Windows hosts.
+	hermesWin, err := harnesses.ResolvePaths("hermes", config.ResolveOptions{
+		HomeDir:  home,
+		Env:      map[string]string{"HERMES_HOME": `C:\Hermes\Win`},
+		Platform: "linux",
+	})
+	if err != nil {
+		t.Fatalf("ResolvePaths(hermes, linux, win path) error: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		if filepath.ToSlash(hermesWin.GlobalDir) != "C:/Hermes/Win/skills" {
+			t.Errorf("hermes(linux, windows host) = %q, want C:/Hermes/Win/skills", hermesWin.GlobalDir)
+		}
+		for _, bad := range malformedWinPaths {
+			hermesBad, badErr := harnesses.ResolvePaths("hermes", config.ResolveOptions{
+				HomeDir:  home,
+				Env:      map[string]string{"HERMES_HOME": bad},
+				Platform: "linux",
+			})
+			if badErr != nil {
+				t.Fatalf("ResolvePaths(hermes, linux, bad=%q) error: %v", bad, badErr)
+			}
+			if strings.Contains(hermesBad.GlobalDir, bad) || !strings.HasSuffix(filepath.ToSlash(hermesBad.GlobalDir), "/.hermes/skills") {
+				t.Errorf("hermes(linux, bad=%q) = %q, want fallback under .hermes/skills", bad, hermesBad.GlobalDir)
+			}
+		}
+	} else {
+		if strings.Contains(hermesWin.GlobalDir, `C:\Hermes\Win`) || !strings.HasSuffix(filepath.ToSlash(hermesWin.GlobalDir), "/.hermes/skills") {
+			t.Errorf("hermes(linux) = %q, want fallback under .hermes/skills", hermesWin.GlobalDir)
+		}
+	}
+	hermesGood, err := harnesses.ResolvePaths("hermes", config.ResolveOptions{
+		HomeDir:  home,
+		Env:      map[string]string{"HERMES_HOME": "/opt/hermes"},
+		Platform: "linux",
+	})
+	if err != nil {
+		t.Fatalf("ResolvePaths(hermes, linux, posix path) error: %v", err)
+	}
+	if filepath.ToSlash(hermesGood.GlobalDir) != "/opt/hermes/skills" {
+		t.Errorf("hermes(linux) = %q, want /opt/hermes/skills", hermesGood.GlobalDir)
+	}
+	hermesWinReject, err := harnesses.ResolvePaths("hermes", config.ResolveOptions{
+		HomeDir:  home,
+		Env:      map[string]string{"HERMES_HOME": "/tmp/posix-hermes"},
+		Platform: "windows",
+	})
+	if err != nil {
+		t.Fatalf("ResolvePaths(hermes, windows, posix path) error: %v", err)
+	}
+	if strings.Contains(filepath.ToSlash(hermesWinReject.GlobalDir), "/tmp/posix-hermes") ||
+		!strings.HasSuffix(filepath.ToSlash(hermesWinReject.GlobalDir), "/.hermes/skills") {
+		t.Errorf("hermes(windows, posix path) = %q, want fallback under .hermes/skills", hermesWinReject.GlobalDir)
+	}
+
+	// Case-insensitive equalResolvedPath under simulated Platform="windows" vs "linux".
+	realHome, err := os.UserHomeDir()
+	if err == nil && realHome != "" {
+		altHome := strings.ToUpper(realHome)
+		if altHome == realHome {
+			altHome = strings.ToLower(realHome)
+		}
+		if altHome != realHome {
+			if _, statErr := os.Stat(altHome); statErr == nil {
+				outsideWin := `C:\Other\AppData`
+				t.Setenv("APPDATA", outsideWin)
+				resWin, wErr := harnesses.ResolvePaths("opencode", config.ResolveOptions{
+					HomeDir:  altHome,
+					Platform: "windows",
+				})
+				if wErr != nil {
+					t.Fatalf("ResolvePaths(opencode, windows, case-varied HomeDir) error: %v", wErr)
+				}
+				if !strings.HasPrefix(strings.ToLower(resWin.GlobalDir), strings.ToLower(outsideWin)) {
+					t.Errorf("opencode(windows, case-varied HomeDir) = %q, want ambient APPDATA %q", resWin.GlobalDir, outsideWin)
+				}
+			}
+		}
 	}
 }

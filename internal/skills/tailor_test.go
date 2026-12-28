@@ -695,34 +695,35 @@ func TestInspectRepoContextContainmentSizeCapAndSecretRedaction(t *testing.T) {
 		}
 	})
 
-	t.Run("bounded_excerpt_lookahead_redacts_boundary_secret", func(t *testing.T) {
+	t.Run("policy_text_zero_truncation_and_secret_redaction", func(t *testing.T) {
 		boundaryTok := "npm_" + strings.Repeat("Z9y8", 7)
-		pad := strings.Repeat("x", maxPolicyExcerptChars-6)
-		raw := pad + " " + boundaryTok + " trailing\n"
-		ex := extractBoundedExcerpt(raw, maxPolicyExcerptChars)
-		if strings.Contains(ex, "Z9y8") || strings.Contains(ex, "npm_") {
-			t.Fatalf("boundary secret leaked through extractBoundedExcerpt:\n%s", ex)
+		// Build >1200-char and >24-line policy text with secret past char 1200.
+		var sb strings.Builder
+		for i := 1; i <= 30; i++ {
+			fmt.Fprintf(&sb, "Rule line %02d: %s\n", i, strings.Repeat("a", 50))
+		}
+		sb.WriteString("Final secret line: " + boundaryTok + " trailing\n")
+		raw := sb.String()
+		got := extractPolicyText(raw)
+		if strings.Contains(got, "Z9y8") || strings.Contains(got, "npm_") {
+			t.Fatalf("secret past 1200 chars leaked through extractPolicyText:\n%s", got)
+		}
+		if !strings.Contains(got, "[REDACTED]") {
+			t.Fatalf("expected [REDACTED] for secret past 1200 chars, got:\n%s", got)
+		}
+		if !strings.Contains(got, "Rule line 30:") || !strings.Contains(got, "Final secret line:") {
+			t.Fatalf("expected zero truncation on >1200-char / >24-line policy text, got:\n%s", got)
 		}
 
-		// Heavy ANSI escape padding before a boundary secret must be stripped prior to
-		// byte budgeting so the secret is still redacted (never chopped mid-token).
+		// Heavy ANSI escape padding before a secret must still redact cleanly.
 		ansiPad := strings.Repeat("\x1b[31m", 1500)
 		rawANSI := ansiPad + "prefix " + boundaryTok + " suffix\n"
-		exANSI := extractBoundedExcerpt(rawANSI, maxPolicyExcerptChars)
+		exANSI := extractPolicyText(rawANSI)
 		if strings.Contains(exANSI, "Z9y8") || strings.Contains(exANSI, "npm_") {
-			t.Fatalf("ANSI-padded secret leaked through extractBoundedExcerpt:\n%s", exANSI)
+			t.Fatalf("ANSI-padded secret leaked through extractPolicyText:\n%s", exANSI)
 		}
 		if !strings.Contains(exANSI, "[REDACTED]") {
-			t.Fatalf("expected [REDACTED] after ANSI-padded boundary secret, got:\n%s", exANSI)
-		}
-
-		// Token straddling maxWorkBytes must be dropped cleanly at whitespace boundary
-		// rather than truncated mid-token below redaction regex length.
-		maxWork := maxPolicyExcerptChars*4 + excerptLookaheadGuardBytes
-		rawMidCut := strings.Repeat("a ", (maxWork-8)/2) + boundaryTok + "\n"
-		exMidCut := extractBoundedExcerpt(rawMidCut, maxPolicyExcerptChars)
-		if strings.Contains(exMidCut, "Z9y8") || strings.Contains(exMidCut, "npm_") {
-			t.Fatalf("mid-token cut secret leaked through extractBoundedExcerpt:\n%s", exMidCut)
+			t.Fatalf("expected [REDACTED] after ANSI-padded secret, got:\n%s", exANSI)
 		}
 	})
 
@@ -1272,7 +1273,7 @@ func TestTailoredStoreWriteInspectListAndFreshnessStates(t *testing.T) {
 			live.RulesHash,
 			fixedNow.Add(-24*time.Hour).Format(time.RFC3339),
 		)
-		_, state, reason := evaluateTailoredContent(docOneDayOld, "backend", live, 200_000, func() time.Time { return fixedNow })
+		_, state, reason := evaluateTailoredContent(docOneDayOld, "backend", live, 200_000, func() time.Time { return fixedNow }, nil)
 		if state != FreshnessFresh {
 			t.Fatalf("expected ttlDays=200000 not to overflow duration, got %q (%s)", state, reason)
 		}
@@ -1285,7 +1286,7 @@ func TestTailoredStoreWriteInspectListAndFreshnessStates(t *testing.T) {
 			live.RulesHash,
 			fixedNow.Add(-30*24*time.Hour).Format(time.RFC3339Nano),
 		)
-		_, sExact, _ := evaluateTailoredContent(exact30d, "backend", live, 30, func() time.Time { return fixedNow })
+		_, sExact, _ := evaluateTailoredContent(exact30d, "backend", live, 30, func() time.Time { return fixedNow }, nil)
 		if sExact != FreshnessFresh {
 			t.Fatalf("expected exact 30d boundary to be fresh, got %q", sExact)
 		}
@@ -1297,7 +1298,7 @@ func TestTailoredStoreWriteInspectListAndFreshnessStates(t *testing.T) {
 			live.RulesHash,
 			fixedNow.Add(-(30*24*time.Hour + time.Nanosecond)).Format(time.RFC3339Nano),
 		)
-		_, sOver, _ := evaluateTailoredContent(over30d, "backend", live, 30, func() time.Time { return fixedNow })
+		_, sOver, _ := evaluateTailoredContent(over30d, "backend", live, 30, func() time.Time { return fixedNow }, nil)
 		if sOver != FreshnessStaleTTL {
 			t.Fatalf("expected 30d+1ns to be stale_ttl, got %q", sOver)
 		}
@@ -2444,6 +2445,7 @@ func TestRenderTailorBriefContractAndGuardrails(t *testing.T) {
 		pkt.Fingerprint,
 		30,
 		func() time.Time { return fixedNow },
+		nil,
 	)
 	if freshness != FreshnessFresh {
 		t.Fatalf("brief YAML frontmatter did not evaluate as fresh: state=%q reason=%q meta=%+v\nyaml:\n%s", freshness, reason, meta, yamlBlock)
@@ -2618,4 +2620,360 @@ func TestRenderTailorBriefContractAndGuardrails(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestResolveTailorCacheBaseForStoreWindowsPrefixes(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	wantFallback := filepath.Join(home, "AppData", "Local")
+	if resolved, err := fsutil.ResolveDirStrictCycles(wantFallback); err == nil {
+		wantFallback = resolved
+	}
+
+	badLocalAppData := []string{
+		"/posix/leading/slash",
+		`C:relative`,
+		`\rootrel`,
+		`\\server`,
+		`\\`,
+		`\\server\\share`,
+		`\\\a\b`,
+	}
+	for _, bad := range badLocalAppData {
+		got, err := resolveTailorCacheBaseForStore(TailorStoreOptions{
+			HomeDir:  home,
+			Env:      map[string]string{"LOCALAPPDATA": bad},
+			Platform: "windows",
+		})
+		if err != nil {
+			t.Fatalf("resolveTailorCacheBaseForStore(bad=%q) unexpected error: %v", bad, err)
+		}
+		if got != wantFallback {
+			t.Errorf("resolveTailorCacheBaseForStore(windows, LOCALAPPDATA=%q) = %q, want fallback %q", bad, got, wantFallback)
+		}
+	}
+
+	// Valid Windows local drive and extended-length LOCALAPPDATA values are honored
+	// (never falling back to home/AppData/Local). On Windows, test against local temp
+	// dir to avoid triggering live SMB os.Lstat on synthetic UNC hosts.
+	localWinCases := []string{
+		`C:\Users\dev\AppData\Local`,
+		`\\?\C:\Users\dev\AppData\Local`,
+	}
+	if runtime.GOOS == "windows" {
+		localDir := t.TempDir()
+		if resolved, err := filepath.EvalSymlinks(localDir); err == nil {
+			localDir = resolved
+		}
+		extLocalDir := localDir
+		if !strings.HasPrefix(extLocalDir, `\\?\`) {
+			extLocalDir = `\\?\` + extLocalDir
+		}
+		localWinCases = []string{localDir, extLocalDir}
+	}
+	for _, good := range localWinCases {
+		got, err := resolveTailorCacheBaseForStore(TailorStoreOptions{
+			HomeDir:  home,
+			Env:      map[string]string{"LOCALAPPDATA": good},
+			Platform: "windows",
+		})
+		if err != nil {
+			t.Fatalf("resolveTailorCacheBaseForStore(good=%q) unexpected error: %v", good, err)
+		}
+		if got == wantFallback {
+			t.Errorf("resolveTailorCacheBaseForStore(windows, LOCALAPPDATA=%q) unexpectedly fell back to %q", good, wantFallback)
+		}
+		if runtime.GOOS == "windows" && strings.HasPrefix(good, `\\?\`) && !strings.HasPrefix(got, `\\?\`) {
+			t.Errorf("resolveTailorCacheBaseForStore(windows, LOCALAPPDATA=%q) = %q, lost \\\\?\\ prefix", good, got)
+		}
+		if !strings.Contains(got, good) {
+			t.Errorf("resolveTailorCacheBaseForStore(windows, LOCALAPPDATA=%q) = %q, want path containing %q", good, got, good)
+		}
+	}
+
+	// Verify UNC and extended UNC paths via pure lexical check so Windows CI never triggers live SMB os.Lstat.
+	for _, unc := range []string{
+		`\\server\share\local`,
+		`\\?\UNC\server\share\local`,
+	} {
+		if !fsutil.IsTrulyAbsoluteEnvPathForOS(unc, "windows") {
+			t.Errorf("IsTrulyAbsoluteEnvPathForOS(%q, \"windows\") = false, want true", unc)
+		}
+	}
+
+	// win32 platform alias resolves to AppData/Local fallback.
+	gotWin32, err := resolveTailorCacheBaseForStore(TailorStoreOptions{
+		HomeDir:  home,
+		Env:      map[string]string{},
+		Platform: "win32",
+	})
+	if err != nil {
+		t.Fatalf("resolveTailorCacheBaseForStore(win32) unexpected error: %v", err)
+	}
+	if gotWin32 != wantFallback {
+		t.Errorf("resolveTailorCacheBaseForStore(win32) = %q, want %q", gotWin32, wantFallback)
+	}
+}
+
+func TestIsCanonicalStackManifestPath(t *testing.T) {
+	pos := []struct {
+		path string
+		ci   bool
+	}{
+		{"go.mod", false},
+		{"sub/go.sum", false},
+		{"package.json", false},
+		{"package-lock.json", false},
+		{"pnpm-lock.yaml", false},
+		{"yarn.lock", false},
+		{"Cargo.toml", false},
+		{"Cargo.lock", false},
+		{"pyproject.toml", false},
+		{"poetry.lock", false},
+		{"uv.lock", false},
+		{"Gemfile", false},
+		{"Gemfile.lock", false},
+		{"composer.json", false},
+		{"composer.lock", false},
+		{"pubspec.yaml", false},
+		{"pubspec.lock", false},
+		{"app/MyApp.csproj", false},
+		{"app/MyApp.CSPROJ", true},
+		{"dir/Chart.yaml", false},
+	}
+	if runtime.GOOS == "windows" {
+		pos = append(pos, struct {
+			path string
+			ci   bool
+		}{`win\Cargo.Lock`, true})
+	}
+	for _, tc := range pos {
+		if !IsCanonicalStackManifestPath(tc.path, tc.ci) {
+			t.Errorf("IsCanonicalStackManifestPath(%q, ci=%v) = false, want true", tc.path, tc.ci)
+		}
+	}
+	neg := []string{"", "README.md", "internal/app/main.go", ".csproj", "go.mod.bak"}
+	for _, p := range neg {
+		if IsCanonicalStackManifestPath(p, false) {
+			t.Errorf("IsCanonicalStackManifestPath(%q, false) = true, want false", p)
+		}
+	}
+}
+
+func TestRenderPerTaskOverlayZeroTruncation(t *testing.T) {
+	files := make([]string, 60)
+	for i := 0; i < 60; i++ {
+		files[i] = fmt.Sprintf("pkg/file_%02d.go", 59-i)
+	}
+	var pkt RepoContextPacket
+	out := pkt.RenderPerTaskOverlay("backend", "verify zero truncation", files)
+	if strings.Contains(out, "more files") {
+		t.Fatalf("expected zero truncation in RenderPerTaskOverlay, got:\n%s", out)
+	}
+	prevIdx := -1
+	for i := 0; i < 60; i++ {
+		needle := fmt.Sprintf("`pkg/file_%02d.go`", i)
+		idx := strings.Index(out, needle)
+		if idx < 0 {
+			t.Fatalf("missing %s in RenderPerTaskOverlay output", needle)
+		}
+		if idx <= prevIdx {
+			t.Fatalf("expected sorted order in RenderPerTaskOverlay: %s appeared before previous item", needle)
+		}
+		prevIdx = idx
+	}
+}
+
+func TestPruneTailoredCacheHonorsEffectiveDomainFloor(t *testing.T) {
+	repo := t.TempDir()
+	cacheDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/prune\n\ngo 1.26.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fixedNow := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	baseCfg, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseCfg.Mode = config.ModeProject
+	pkt, err := InspectRepoContext(context.Background(), repo, baseCfg, TailorContextOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Write a security-audit skill with lightweight/low (below blueprint flagship/high floor).
+	lowSkill := makeTailoredSkillDoc(
+		"stewardkit-tailored-security-audit",
+		"security-audit",
+		pkt.Fingerprint.StewardKitVersion,
+		pkt.Fingerprint.StackManifestHash,
+		pkt.Fingerprint.RulesHash,
+		fixedNow.Add(-time.Hour).Format(time.RFC3339),
+	)
+	lowSkill = strings.Replace(lowSkill, "recommended_model_tier: flagship", "recommended_model_tier: lightweight", 1)
+	lowSkill = strings.Replace(lowSkill, "recommended_effort: high", "recommended_effort: low", 1)
+	if !strings.Contains(lowSkill, "recommended_model_tier: lightweight") {
+		lowSkill = strings.Replace(lowSkill, "generated_at:", "recommended_model_tier: lightweight\nrecommended_effort: low\ngenerated_at:", 1)
+	}
+
+	writeOpts := TailorStoreOptions{
+		RepoRoot:         repo,
+		Config:           baseCfg,
+		CacheDirOverride: cacheDir,
+		StorageOverride:  string(TailoredStorageCache),
+		Now:              func() time.Time { return fixedNow },
+	}
+	if _, err := WriteTailoredSkill(writeOpts, "security-audit", lowSkill); err != nil {
+		t.Fatalf("WriteTailoredSkill: %v", err)
+	}
+
+	cases := []struct {
+		name string
+		cfg  func() *config.Config
+	}{
+		{
+			name: "advisory",
+			cfg: func() *config.Config {
+				c := *baseCfg
+				c.Specialists.ModelFloorEnforcement = "advisory"
+				return &c
+			},
+		},
+		{
+			name: "off",
+			cfg: func() *config.Config {
+				c := *baseCfg
+				c.Specialists.ModelFloorEnforcement = "off"
+				return &c
+			},
+		},
+		{
+			name: "user_tier_map_override",
+			cfg: func() *config.Config {
+				c := *baseCfg
+				c.Specialists.ModelFloorEnforcement = "enforce"
+				c.Specialists.TierMap = map[string]config.HarnessTierMap{
+					"claude-code": {
+						Lightweight: []string{"m-lite (low)"},
+						Domains:     map[string][]string{"security-audit": {"m-lite (low)"}},
+					},
+				}
+				return &c
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := writeOpts
+			opts.Config = tc.cfg()
+			res, err := PruneTailoredCache(opts, pkt.Fingerprint)
+			if err != nil {
+				t.Fatalf("PruneTailoredCache(%s): %v", tc.name, err)
+			}
+			if !slices.Contains(res.KeptDomains, "security-audit") || len(res.RemovedDomains) != 0 {
+				t.Fatalf("PruneTailoredCache(%s) should preserve security-audit: kept=%v removed=%v", tc.name, res.KeptDomains, res.RemovedDomains)
+			}
+		})
+	}
+}
+
+func TestTailorContextTwoPassANSIBiDiSecretRedaction(t *testing.T) {
+	t.Parallel()
+	// Split a GitHub token with an ANSI escape and BiDi control so single-pass redaction misses it.
+	splitSecret := "ghp_\x1b[31m1234567890\u202e12345678901234567890123456\x1b[0m"
+	rawSecret := "ghp_" + "1234567890" + "12345678901234567890123456"
+
+	gotFact := sanitizeFact("value=" + splitSecret)
+	if strings.Contains(gotFact, rawSecret) || strings.Contains(gotFact, "1234567890123456") {
+		t.Errorf("sanitizeFact leaked ANSI/BiDi-split secret: %q", gotFact)
+	}
+	gotPolicy := extractPolicyText("token: " + splitSecret + "\n")
+	if strings.Contains(gotPolicy, rawSecret) || strings.Contains(gotPolicy, "1234567890123456") {
+		t.Errorf("extractPolicyText leaked ANSI/BiDi-split secret: %q", gotPolicy)
+	}
+
+	// Verify addWarning inside InspectRepoContext strips and redacts raw ANSI/BiDi-split
+	// secrets from warnings (using a directory at docs.intent so %s preserves raw bytes).
+	repo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/test\n\ngo 1.26.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	intentDir := "dir-" + splitSecret
+	if err := os.MkdirAll(filepath.Join(repo, intentDir), 0o755); err != nil {
+		t.Skipf("host filesystem rejected control characters in directory name: %v", err)
+	}
+	cfg, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Docs.Intent = intentDir
+	pkt, err := InspectRepoContext(context.Background(), repo, cfg, TailorContextOptions{})
+	if err != nil {
+		t.Fatalf("InspectRepoContext: %v", err)
+	}
+	if pkt == nil || len(pkt.Warnings) == 0 {
+		t.Fatalf("expected non-empty pkt.Warnings for non-regular docs.intent, got %+v", pkt)
+	}
+	for _, w := range pkt.Warnings {
+		if strings.Contains(w, rawSecret) || strings.Contains(w, "1234567890123456") {
+			t.Errorf("addWarning leaked ANSI/BiDi-split secret in warning: %q", w)
+		}
+	}
+}
+
+func TestBlueprintsAndTailorBriefIncludeExhaustiveAndChunkedHardRules(t *testing.T) {
+	t.Parallel()
+	const exhaustivePhrase = "Comprehensive, Complete, and Exhaustive Within Scope (Hard Rule)"
+	const chunkedPhrase = "Zero-Compaction Chunked Context Dispatch & Exact `tier_map` Primary Model Adherence"
+
+	exhaustiveDomains := []string{
+		"auditor",
+		"code-review",
+		"security-audit",
+		"performance-audit",
+		"refactoring",
+		"verifier",
+		"release-manager",
+		"triage",
+		"coordinator",
+		"architect",
+	}
+	for _, dom := range exhaustiveDomains {
+		bp := BlueprintForDomain(dom)
+		joined := strings.Join(bp.WorkflowGuardrails, "\n")
+		if !strings.Contains(joined, exhaustivePhrase) {
+			t.Errorf("blueprint %q WorkflowGuardrails missing %q", dom, exhaustivePhrase)
+		}
+	}
+	coordBP := BlueprintForDomain("coordinator")
+	if !strings.Contains(strings.Join(coordBP.WorkflowGuardrails, "\n"), chunkedPhrase) {
+		t.Errorf("coordinator WorkflowGuardrails missing %q", chunkedPhrase)
+	}
+
+	repo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/test\n\ngo 1.26.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkt, err := InspectRepoContext(context.Background(), repo, cfg, TailorContextOptions{})
+	if err != nil {
+		t.Fatalf("InspectRepoContext: %v", err)
+	}
+	brief, err := RenderTailorBrief(TailorBriefOptions{
+		Domain:  "backend",
+		Context: pkt,
+		Storage: TailoredStorageCache,
+	})
+	if err != nil {
+		t.Fatalf("RenderTailorBrief: %v", err)
+	}
+	if !strings.Contains(brief, exhaustivePhrase) {
+		t.Errorf("RenderTailorBrief missing %q", exhaustivePhrase)
+	}
+	if !strings.Contains(brief, chunkedPhrase) {
+		t.Errorf("RenderTailorBrief missing %q", chunkedPhrase)
+	}
 }

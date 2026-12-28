@@ -900,7 +900,11 @@ func TestStage5DoctorSweepPrepDeliveryCleanupCLI(t *testing.T) {
 
 	// sweep-prep flag conflict errors
 	conflictCases := [][]string{
-		{"sweep-prep", repo, "--max-bytes", "1000", "--json"},
+		{"sweep-prep", repo, "--pre-commit", "--max-bytes", "1000", "--json"},
+		{"sweep-prep", repo, "--context-tokens", "0", "--json"},
+		{"sweep-prep", repo, "--max-bytes", "0", "--json"},
+		{"sweep-prep", repo, "--baseline", "--context-tokens", "64000", "--json"},
+		{"sweep-prep", repo, "--pre-commit", "--context-tokens", "64000", "--json"},
 		{"sweep-prep", repo, "--baseline", "--prev-sha", "HEAD", "--json"},
 		{"sweep-prep", repo, "--baseline", "--grep", "foo", "--json"},
 		{"sweep-prep", repo, "--baseline", "--no-auto-refs", "--json"},
@@ -909,8 +913,8 @@ func TestStage5DoctorSweepPrepDeliveryCleanupCLI(t *testing.T) {
 	}
 	for _, args := range conflictCases {
 		code, errJSON, _ := runCLI(t, nil, args...)
-		if code != 1 || !strings.Contains(errJSON, `"ok": false`) {
-			t.Errorf("%v expected exit 1 JSON error, got code=%d out=%q", args, code, errJSON)
+		if (code != 1 && code != 2) || !strings.Contains(errJSON, `"ok": false`) {
+			t.Errorf("%v expected exit 1/2 JSON error, got code=%d out=%q", args, code, errJSON)
 		}
 	}
 }
@@ -1657,5 +1661,60 @@ func TestSweepStampAndVerifyCLI(t *testing.T) {
 	code, badPassJSON, _ := runCLI(t, nil, "sweep-stamp", "--repo", repo, "--home", home, "--pass", "invalid-pass", "--json")
 	if code != 1 || !strings.Contains(badPassJSON, `"ok": false`) {
 		t.Errorf("sweep-stamp invalid pass expected exit 1 JSON error, got code=%d out=%s", code, badPassJSON)
+	}
+}
+
+func TestSweepPrepFreezeDetachedHeadAndWorkflowOffSkipsWorkflowSync(t *testing.T) {
+	// 1. Detached HEAD with sweep-prep --freeze retains active_freeze.json cleanly.
+	home1 := makeTempDirResolved(t)
+	repo1 := makeTempDirResolved(t)
+	setupSkillsHome(t, home1)
+	setupProjectGitRepo(t, repo1)
+	writeFixtureFile(t, repo1, "src/app.py", "def add(a: int, b: int) -> int:\n    return a + b + 2\n")
+	runGitFixture(t, repo1, "add", "src/app.py")
+	runGitFixture(t, repo1, "commit", "-m", "change before detach")
+	runGitFixture(t, repo1, "checkout", "--detach", "HEAD")
+
+	code, out1, err1 := runCLI(t, nil, "sweep-prep", repo1, "--freeze", "--no-skills", "--home", home1, "--json")
+	if code != 0 {
+		t.Fatalf("sweep-prep --freeze on detached HEAD failed (%d): %s %s", code, out1, err1)
+	}
+	var payload1 map[string]any
+	if err := json.Unmarshal([]byte(out1), &payload1); err != nil {
+		t.Fatalf("unmarshal detached output: %v", err)
+	}
+	if payload1["freeze_active"] != true {
+		t.Errorf("expected freeze_active=true on detached HEAD, got %v", payload1["freeze_active"])
+	}
+
+	// 2. workflow.state_machine = "off" with sweep-prep --freeze retains active_freeze.json cleanly.
+	home2 := makeTempDirResolved(t)
+	repo2 := makeTempDirResolved(t)
+	setupSkillsHome(t, home2)
+	setupProjectGitRepo(t, repo2)
+	cfgPath2 := filepath.Join(repo2, ".stewardkit.toml")
+	rawCfg2, err := os.ReadFile(cfgPath2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfgPath2, []byte(string(rawCfg2)+"\n[stewardkit.workflow]\nstate_machine = \"off\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitFixture(t, repo2, "add", ".stewardkit.toml")
+	runGitFixture(t, repo2, "commit", "-m", "disable workflow state machine")
+	writeFixtureFile(t, repo2, "src/app.py", "def add(a: int, b: int) -> int:\n    return a + b + 3\n")
+	runGitFixture(t, repo2, "add", "src/app.py")
+	runGitFixture(t, repo2, "commit", "-m", "change under workflow off")
+
+	code, out2, err2 := runCLI(t, nil, "sweep-prep", repo2, "--freeze", "--no-skills", "--home", home2, "--json")
+	if code != 0 {
+		t.Fatalf("sweep-prep --freeze with workflow off failed (%d): %s %s", code, out2, err2)
+	}
+	var payload2 map[string]any
+	if err := json.Unmarshal([]byte(out2), &payload2); err != nil {
+		t.Fatalf("unmarshal wf-off output: %v", err)
+	}
+	if payload2["freeze_active"] != true {
+		t.Errorf("expected freeze_active=true when workflow.state_machine=off, got %v", payload2["freeze_active"])
 	}
 }

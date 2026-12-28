@@ -74,30 +74,48 @@ func IsAnchoredPath(raw string) bool {
 	return len(raw) >= 2 && raw[1] == ':' && isASCIIAlpha(raw[0])
 }
 
+// IsWindowsPlatform reports whether platform names Windows ("windows" or "win32",
+// case-insensitive after trimming whitespace).
+func IsWindowsPlatform(platform string) bool {
+	plat := strings.ToLower(strings.TrimSpace(platform))
+	return plat == "windows" || plat == "win32"
+}
+
+func isWinAbsEnvPath(val string) bool {
+	if len(val) >= 3 && isASCIIAlpha(val[0]) && val[1] == ':' && (val[2] == '\\' || val[2] == '/') {
+		return true
+	}
+	if (strings.HasPrefix(val, `\\`) || strings.HasPrefix(val, "//")) && len(val) > 2 {
+		rest := val[2:]
+		sep := strings.IndexAny(rest, `\/`)
+		return sep > 0 && sep+1 < len(rest) && rest[0] != '\\' && rest[0] != '/' && rest[sep+1] != '\\' && rest[sep+1] != '/'
+	}
+	return false
+}
+
+// IsTrulyAbsoluteEnvPathForOS reports whether val is a truly absolute path for
+// the given target platform ("windows", "win32", or POSIX; defaults to runtime.GOOS
+// when empty).
+func IsTrulyAbsoluteEnvPathForOS(val, platform string) bool {
+	if val == "" || strings.ContainsRune(val, 0) {
+		return false
+	}
+	plat := strings.ToLower(strings.TrimSpace(platform))
+	if plat == "" {
+		plat = runtime.GOOS
+	}
+	if IsWindowsPlatform(plat) {
+		return isWinAbsEnvPath(val)
+	}
+	return strings.HasPrefix(val, "/")
+}
+
 // IsTrulyAbsoluteEnvPath reports whether val is a truly absolute POSIX or Windows path.
-// Rejects relative paths, Windows drive-relative paths ("C:rel"), and root-relative ("\rel").
 func IsTrulyAbsoluteEnvPath(val string) bool {
 	if val == "" || strings.ContainsRune(val, 0) {
 		return false
 	}
-	// POSIX absolute path.
-	if strings.HasPrefix(val, "/") {
-		return true
-	}
-	// Windows drive-letter absolute path: C:\... or C:/...
-	if len(val) >= 3 && isASCIIAlpha(val[0]) && val[1] == ':' && (val[2] == '\\' || val[2] == '/') {
-		return true
-	}
-	// Windows UNC path: \\server\share...
-	if strings.HasPrefix(val, `\\`) {
-		rest := val[2:]
-		if rest == "" || rest[0] == '\\' || rest[0] == '/' {
-			return false
-		}
-		parts := SplitRawSegments(rest)
-		return len(parts) >= 2 && parts[0] != "" && parts[1] != ""
-	}
-	return false
+	return strings.HasPrefix(val, "/") || isWinAbsEnvPath(val)
 }
 
 func splitRawSegments(p string, splitBackslash bool) []string {

@@ -3540,3 +3540,51 @@ func TestNitsCMD07ResolveAddDedupArchiveCategoryAndListUnlinked(t *testing.T) {
 		}
 	})
 }
+
+func TestLintNitsFindingsHygieneModeSovereignty(t *testing.T) {
+	ctx := context.Background()
+	setup := func(t *testing.T, profile, hygieneMode string) (string, *config.Config) {
+		t.Helper()
+		repo := t.TempDir()
+		stylePath := filepath.Join(repo, "docs", "nits", "style.md")
+		if err := os.MkdirAll(filepath.Dir(stylePath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(stylePath, []byte("unstructured non-table content\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.DefaultConfigForProfile(profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Mode = config.ModeProject
+		cfg.Docs.NitsDir = "docs/nits"
+		cfg.Workflow.FindingsHygieneMode = hygieneMode
+		return repo, cfg
+	}
+
+	// strict + off skips with OK=true, Skipped=true.
+	repoOff, cfgOff := setup(t, "strict", "off")
+	resOff, err := LintNits(ctx, repoOff, LintOptions{Config: cfgOff})
+	if err != nil || !resOff.OK || !resOff.Skipped {
+		t.Fatalf("strict+off LintNits = (%+v, %v), want OK=true Skipped=true", resOff, err)
+	}
+
+	// strict + advisory downgrades FAIL to WARN with OK=true; Strict=true preserves FAIL.
+	repoAdv, cfgAdv := setup(t, "strict", "advisory")
+	resAdv, err := LintNits(ctx, repoAdv, LintOptions{Config: cfgAdv})
+	if err != nil || !resAdv.OK || len(resAdv.Issues) == 0 || resAdv.Issues[0].Severity != "WARN" {
+		t.Fatalf("strict+advisory LintNits = (%+v, %v), want OK=true with WARN issue", resAdv, err)
+	}
+	resStrictFlag, err := LintNits(ctx, repoAdv, LintOptions{Config: cfgAdv, Strict: true})
+	if err != nil || resStrictFlag.OK || len(resStrictFlag.Issues) == 0 || resStrictFlag.Issues[0].Severity != "FAIL" {
+		t.Fatalf("strict+advisory+Strict LintNits = (%+v, %v), want OK=false with FAIL issue", resStrictFlag, err)
+	}
+
+	// light + enforce fails closed on missing_table.
+	repoEnf, cfgEnf := setup(t, "light", "enforce")
+	resEnf, err := LintNits(ctx, repoEnf, LintOptions{Config: cfgEnf})
+	if err != nil || resEnf.OK || resEnf.Skipped || len(resEnf.Issues) == 0 || resEnf.Issues[0].Code != "missing_table" {
+		t.Fatalf("light+enforce LintNits = (%+v, %v), want OK=false missing_table", resEnf, err)
+	}
+}

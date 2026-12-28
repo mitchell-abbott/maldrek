@@ -450,7 +450,7 @@ func TestSpecialistAuthorBootstrapAndCoordinatorRecommendation(t *testing.T) {
 		IncludeCoordinator: true,
 		CoordinatorSignals: CoordinatorEscalationSignals{
 			SecurityAuditRequired: true,
-			StrictProfile:         true,
+			StrictEnforcement:     true,
 		},
 		Limit:            3,
 		RepoRoot:         repo,
@@ -597,12 +597,12 @@ func TestSpecialistAuthorBootstrapAndCoordinatorRecommendation(t *testing.T) {
 
 		// 3. B4: evaluateTailoredContent rejects quoted tier/effort scalars and asymmetric partial frontmatter.
 		quotedSkill := strings.Replace(backendSkill, "recommended_model_tier: flagship", `recommended_model_tier: "flagship"`, 1)
-		_, freshQuoted, _ := evaluateTailoredContent(quotedSkill, "backend", pkt.Fingerprint, 30, nil)
+		_, freshQuoted, _ := evaluateTailoredContent(quotedSkill, "backend", pkt.Fingerprint, 30, nil, nil)
 		if freshQuoted != FreshnessInvalid {
 			t.Errorf("B4: quoted recommended_model_tier must be FreshnessInvalid, got %s", freshQuoted)
 		}
 		partialSkill := strings.Replace(backendSkill, "recommended_effort: high\n", "", 1)
-		_, freshPartial, _ := evaluateTailoredContent(partialSkill, "backend", pkt.Fingerprint, 30, nil)
+		_, freshPartial, _ := evaluateTailoredContent(partialSkill, "backend", pkt.Fingerprint, 30, nil, nil)
 		if freshPartial != FreshnessInvalid {
 			t.Errorf("B4: asymmetric partial tier/effort must be FreshnessInvalid, got %s", freshPartial)
 		}
@@ -1670,6 +1670,8 @@ func TestCoordinatorEscalationSurfacesSubtreesAndStackDeps(t *testing.T) {
 	coordBP := BlueprintForDomain("coordinator")
 	joinedCoord := strings.Join(append(slices.Clone(coordBP.CoreMethodology), coordBP.OutputContract...), "\n")
 	for _, phrase := range []string{
+		"security-sensitive diffs under enforced workflow/model-floor policy",
+		"specialists.coordinator_ack_pause",
 		"pause and verify",
 		"Turn 0",
 		"phase escalation",
@@ -2035,4 +2037,535 @@ func TestAuditFixesVendorFrontmatterDuplicateTierAndPresetPhaseCoordinator(t *te
 		}
 		assertNoCrossPhaseDupes("design-to-build", resDTB.Phases)
 	})
+}
+
+func TestResolveEffectiveDomainFloorAndModelFloorEnforcement(t *testing.T) {
+	t.Parallel()
+
+	t.Run("resolve_effective_domain_floor_modes_and_user_override", func(t *testing.T) {
+		t.Parallel()
+
+		// 1. Default strict enforces blueprint floor (`flagship`/`high` for security-audit).
+		strictCfg, err := config.DefaultConfigForProfile("strict")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defFloor := ResolveEffectiveDomainFloor("security-audit", "antigravity", strictCfg)
+		if defFloor.EnforcementMode != "enforce" || defFloor.EffectiveMinTier != "flagship" || defFloor.EffectiveMinEffort != "high" || defFloor.UserDomainOverride {
+			t.Fatalf("unexpected default strict floor: %+v", defFloor)
+		}
+
+		// 2. User-defined tier_map.<h>.domains.<d> lowers effective floor & authorizes exact model.
+		overrideCfg, err := config.DefaultConfigForProfile("strict")
+		if err != nil {
+			t.Fatal(err)
+		}
+		overrideCfg.Specialists.TierMap = map[string]config.HarnessTierMap{
+			"antigravity": {
+				Standard: []string{"Custom Std Model (Medium)"},
+				Domains: map[string][]string{
+					"security-audit": {"Custom Std Model (Medium)"},
+				},
+			},
+		}
+		ovFloor := ResolveEffectiveDomainFloor("security-audit", "antigravity", overrideCfg)
+		if !ovFloor.UserDomainOverride || ovFloor.EffectiveMinTier != "standard" || ovFloor.EffectiveMinEffort != "medium" {
+			t.Fatalf("expected lowered effective floor standard/medium, got %+v", ovFloor)
+		}
+		if !ovFloor.IsAuthorizedModel("custom std model (medium)") || ovFloor.IsAuthorizedModel("Unlisted Model") {
+			t.Fatalf("IsAuthorizedModel mismatch for %+v", ovFloor.AuthorizedModels)
+		}
+
+		// 3. model_routing = "inherit" disables floor enforcement cleanly.
+		inheritCfg, err := config.DefaultConfigForProfile("strict")
+		if err != nil {
+			t.Fatal(err)
+		}
+		inheritCfg.Specialists.ModelRouting = "inherit"
+		inhFloor := ResolveEffectiveDomainFloor("security-audit", "", inheritCfg)
+		if inhFloor.EnforcementMode != "off" {
+			t.Fatalf("model_routing=inherit should yield off enforcement, got %+v", inhFloor)
+		}
+	})
+
+	t.Run("validate_and_sync_metadata_honor_model_floor_enforcement", func(t *testing.T) {
+		t.Parallel()
+		ctx := context.Background()
+		repo := t.TempDir()
+		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n\n[stewardkit.specialists]\nstorage = \"repo\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/floor\n\ngo 1.26.0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte("# Rules\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: t.TempDir(), DisableUser: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pkt, err := InspectRepoContext(ctx, repo, cfg, TailorContextOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lowSkill := makeRealisticUnslopSkill(
+			"security-audit", "lightweight", "low", "go.mod",
+			"Honor Hard Blockers.", "Validate all boundaries.",
+			pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash,
+			"2026-12-23T12:00:00Z",
+		)
+
+		// enforce -> validation error & sync auto-bump
+		enfRes, err := ValidateTailoredSkillContent(ctx, "security-audit/SKILL.md", lowSkill, ValidateTailoredOptions{
+			Domain: "security-audit", Config: cfg, Context: pkt,
+		})
+		if err != nil || enfRes.OK {
+			t.Fatalf("enforce mode should fail validation below floor: ok=%v err=%v errs=%+v", enfRes.OK, err, enfRes.Errors)
+		}
+		syncedEnf, changedEnf, bumpsEnf, warnsEnf, err := planFrontmatterMetadataSyncWithConfig("security-audit/SKILL.md", lowSkill, pkt.Fingerprint, cfg)
+		if err != nil || !changedEnf || len(bumpsEnf) == 0 || len(warnsEnf) != 0 || !strings.Contains(syncedEnf, "recommended_model_tier: flagship") {
+			t.Fatalf("enforce sync should auto-bump: changed=%v bumps=%v warns=%v err=%v", changedEnf, bumpsEnf, warnsEnf, err)
+		}
+
+		// advisory -> validation passes with warning & sync preserves value with warning
+		advCfg := *cfg
+		advCfg.Specialists.ModelFloorEnforcement = "advisory"
+		advRes, err := ValidateTailoredSkillContent(ctx, "security-audit/SKILL.md", lowSkill, ValidateTailoredOptions{
+			Domain: "security-audit", Config: &advCfg, Context: pkt,
+		})
+		if err != nil || !advRes.OK || len(advRes.Warnings) == 0 {
+			t.Fatalf("advisory mode should pass with warning: ok=%v warns=%+v errs=%+v err=%v", advRes.OK, advRes.Warnings, advRes.Errors, err)
+		}
+		_, changedAdv, bumpsAdv, warnsAdv, err := planFrontmatterMetadataSyncWithConfig("security-audit/SKILL.md", lowSkill, pkt.Fingerprint, &advCfg)
+		if err != nil || changedAdv || len(bumpsAdv) != 0 || len(warnsAdv) == 0 {
+			t.Fatalf("advisory sync should preserve value and warn: changed=%v bumps=%v warns=%v err=%v", changedAdv, bumpsAdv, warnsAdv, err)
+		}
+
+		// off -> validation passes without floor error/warning & sync preserves value silently
+		offCfg := *cfg
+		offCfg.Specialists.ModelFloorEnforcement = "off"
+		offRes, err := ValidateTailoredSkillContent(ctx, "security-audit/SKILL.md", lowSkill, ValidateTailoredOptions{
+			Domain: "security-audit", Config: &offCfg, Context: pkt,
+		})
+		if err != nil || !offRes.OK || len(offRes.Warnings) != 0 {
+			t.Fatalf("off mode should skip floor check silently: ok=%v warns=%+v errs=%+v err=%v", offRes.OK, offRes.Warnings, offRes.Errors, err)
+		}
+		_, changedOff, bumpsOff, warnsOff, err := planFrontmatterMetadataSyncWithConfig("security-audit/SKILL.md", lowSkill, pkt.Fingerprint, &offCfg)
+		if err != nil || changedOff || len(bumpsOff) != 0 || len(warnsOff) != 0 {
+			t.Fatalf("off sync should preserve value silently: changed=%v bumps=%v warns=%v err=%v", changedOff, bumpsOff, warnsOff, err)
+		}
+	})
+
+	t.Run("coordinator_recommendation_honors_model_floor_enforcement", func(t *testing.T) {
+		t.Parallel()
+		binding := &DomainSkillMatch{
+			Domain:               "coordinator",
+			RecommendedModelTier: "lightweight",
+			RecommendedEffort:    "low",
+		}
+		strictCfg, _ := config.DefaultConfigForProfile("strict")
+		enfRec := ComputeCoordinatorRecommendationWithConfig(binding, CoordinatorEscalationSignals{}, strictCfg, nil, nil)
+		if enfRec.Tier != "standard" || enfRec.Effort != "medium" {
+			t.Fatalf("enforce without override should keep coordinator floor standard/medium, got %+v", enfRec)
+		}
+		advCfg, _ := config.DefaultConfigForProfile("standard")
+		advRec := ComputeCoordinatorRecommendationWithConfig(binding, CoordinatorEscalationSignals{}, advCfg, nil, nil)
+		if advRec.Tier != "lightweight" || advRec.Effort != "low" {
+			t.Fatalf("advisory mode should honor skill tier/effort lightweight/low, got %+v", advRec)
+		}
+	})
+
+	t.Run("relaxed_strict_profile_does_not_escalate_on_security_scope", func(t *testing.T) {
+		t.Parallel()
+		cfg, _ := config.DefaultConfigForProfile("strict")
+		cfg.Workflow.StateMachine = "advisory"
+		cfg.Specialists.ModelFloorEnforcement = "advisory"
+		if config.IsStrictEnforcementActive(cfg) {
+			t.Fatalf("expected IsStrictEnforcementActive=false for relaxed strict profile")
+		}
+		rec := ComputeCoordinatorRecommendationWithConfig(nil, CoordinatorEscalationSignals{
+			SecurityAuditRequired: true,
+			StrictEnforcement:     config.IsStrictEnforcementActive(cfg),
+		}, cfg, nil, nil)
+		if rec.Phase != "routine" {
+			t.Fatalf("expected routine phase for relaxed strict profile without kept security findings, got %+v", rec)
+		}
+		enfRec := ComputeCoordinatorRecommendationWithConfig(nil, CoordinatorEscalationSignals{
+			SecurityAuditRequired: true,
+			StrictEnforcement:     true,
+		}, cfg, nil, nil)
+		if enfRec.Phase != "escalated" || !strings.Contains(enfRec.Reason, "enforced workflow/model-floor policy") {
+			t.Fatalf("expected escalated phase with updated reason, got %+v", enfRec)
+		}
+	})
+
+	t.Run("preset_match_populates_coordinator_ack_pause", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		home := t.TempDir()
+		if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/ack\n\ngo 1.26.0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, ".stewardkit.toml"), []byte("[stewardkit]\nprofile = \"strict\"\n\n[stewardkit.specialists]\ncoordinator_ack_pause = \"always\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		res, err := MatchSkillsForPresetOrDomains(context.Background(), repo, PresetOrDomainsMatchOptions{
+			HomeDir: home,
+			Env:     map[string]string{},
+			Preset:  "discovery",
+		})
+		if err != nil {
+			t.Fatalf("MatchSkillsForPresetOrDomains: %v", err)
+		}
+		if res.CoordinatorAckPause != "always" {
+			t.Fatalf("PresetMatchResult.CoordinatorAckPause = %q, want \"always\"", res.CoordinatorAckPause)
+		}
+	})
+
+	t.Run("list_blueprints_and_discover_honor_effective_domain_floor", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		home := t.TempDir()
+		if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/floor\n\ngo 1.26.0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, ".stewardkit.toml"), []byte("[stewardkit]\nprofile = \"strict\"\n\n[stewardkit.specialists]\nmodel_floor_enforcement = \"advisory\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		secDir := filepath.Join(home, ".claude", "skills", "security-audit")
+		if err := os.MkdirAll(secDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		lowSkill := "---\nname: security-audit\ndescription: low skill\nrecommended_model_tier: lightweight\nrecommended_effort: low\n---\n\n# Security\n"
+		if err := os.WriteFile(filepath.Join(secDir, "SKILL.md"), []byte(lowSkill), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.Load(context.Background(), repo, config.LoadOptions{HomeDir: home, Env: map[string]string{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		inv, err := discoverSkillsWithConfig(context.Background(), DiscoverOptions{
+			RepoRoot: repo,
+			HomeDir:  home,
+			Env:      map[string]string{},
+		}, cfg)
+		if err != nil {
+			t.Fatalf("discoverSkillsWithConfig: %v", err)
+		}
+		found := false
+		for _, sk := range inv.Skills {
+			if sk.Name == "security-audit" {
+				found = true
+				if sk.RecommendedModelTier != "lightweight" || sk.RecommendedEffort != "low" {
+					t.Fatalf("discoverSkillsWithConfig advisory should keep lightweight/low, got %+v", sk)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("expected security-audit skill in inventory")
+		}
+
+		bpRes, err := ListBlueprints(context.Background(), ListBlueprintsOptions{
+			RepoRoot: repo,
+			HomeDir:  home,
+			Env:      map[string]string{},
+		})
+		if err != nil {
+			t.Fatalf("ListBlueprints: %v", err)
+		}
+		for _, e := range bpRes.Blueprints {
+			if e.Domain == "security-audit" {
+				if e.RecommendedModelTier != "lightweight" || e.RecommendedEffort != "low" {
+					t.Fatalf("ListBlueprints advisory should keep lightweight/low, got %+v", e)
+				}
+				return
+			}
+		}
+		t.Fatalf("security-audit missing from ListBlueprints")
+	})
+}
+
+func TestResolveEffectiveDomainFloorPreservesOverrideWhenEnforcementOff(t *testing.T) {
+	t.Parallel()
+	cfg, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Specialists.ModelFloorEnforcement = "off"
+	cfg.Specialists.TierMap = map[string]config.HarnessTierMap{
+		"claude": {
+			Standard: []string{"claude-sonnet-4"},
+			Domains: map[string][]string{
+				"security-audit": {"claude-sonnet-4"},
+			},
+		},
+	}
+	floor := ResolveEffectiveDomainFloor("security-audit", "claude", cfg)
+	if floor.EnforcementMode != "off" {
+		t.Fatalf("EnforcementMode = %q, want off", floor.EnforcementMode)
+	}
+	if !floor.UserDomainOverride || floor.EffectiveMinTier != "standard" || !floor.IsAuthorizedModel("claude-sonnet-4") {
+		t.Fatalf("expected user domain override preserved under off enforcement, got %+v", floor)
+	}
+}
+
+func TestListBlueprintsUsesEffectiveDomainFloorAndHarnessFilter(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/bp\n\ngo 1.26.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".stewardkit.toml"), []byte("[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	localTOML := `[stewardkit.specialists.tier_map.claude]
+standard = ["claude-sonnet-4"]
+[stewardkit.specialists.tier_map.claude.domains]
+security-audit = ["claude-sonnet-4"]
+[stewardkit.specialists.tier_map.codex]
+flagship = ["codex-pro"]
+`
+	if err := os.WriteFile(filepath.Join(repo, ".stewardkit.local.toml"), []byte(localTOML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	resClaude, err := ListBlueprints(context.Background(), ListBlueprintsOptions{
+		RepoRoot:  repo,
+		HomeDir:   home,
+		Env:       map[string]string{},
+		Harnesses: []string{"claude"},
+	})
+	if err != nil {
+		t.Fatalf("ListBlueprints(claude): %v", err)
+	}
+	resCodex, err := ListBlueprints(context.Background(), ListBlueprintsOptions{
+		RepoRoot:  repo,
+		HomeDir:   home,
+		Env:       map[string]string{},
+		Harnesses: []string{"codex"},
+	})
+	if err != nil {
+		t.Fatalf("ListBlueprints(codex): %v", err)
+	}
+	findSec := func(entries []BlueprintStatusEntry) BlueprintStatusEntry {
+		for _, e := range entries {
+			if e.Domain == "security-audit" {
+				return e
+			}
+		}
+		t.Fatalf("security-audit missing from ListBlueprints")
+		return BlueprintStatusEntry{}
+	}
+	if got := findSec(resClaude.Blueprints); got.MinModelTier != "standard" {
+		t.Errorf("claude-filtered security-audit MinModelTier = %q, want standard", got.MinModelTier)
+	}
+	if got := findSec(resCodex.Blueprints); got.MinModelTier != "flagship" {
+		t.Errorf("codex-filtered security-audit MinModelTier = %q, want flagship", got.MinModelTier)
+	}
+}
+
+func TestCrossHarnessTierMapFilterIsolation(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo := t.TempDir()
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/iso\n\ngo 1.26.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".stewardkit.toml"), []byte("[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// claude lowers security-audit and coordinator floors to standard; antigravity has no domain overrides.
+	localTOML := `[stewardkit.specialists.tier_map.claude]
+standard = ["claude-sonnet-4"]
+flagship = ["claude-opus-4"]
+[stewardkit.specialists.tier_map.claude.domains]
+security-audit = ["claude-sonnet-4"]
+coordinator = ["claude-sonnet-4"]
+[stewardkit.specialists.tier_map.antigravity]
+standard = ["ag-std"]
+flagship = ["ag-flagship"]
+`
+	if err := os.WriteFile(filepath.Join(repo, ".stewardkit.local.toml"), []byte(localTOML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Installed low-tier security-audit and coordinator skills (standard/medium).
+	for _, skillDir := range []struct {
+		dir    string
+		domain string
+	}{
+		{"security-audit", "security-audit"},
+		{"coordinator", "coordinator"},
+	} {
+		p := filepath.Join(home, ".gemini", "config", "skills", skillDir.dir)
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		doc := "---\nname: " + skillDir.dir + "\ndescription: " + skillDir.dir + " skill\ndomain: " + skillDir.domain + "\nrecommended_model_tier: standard\nrecommended_effort: high\n---\n\n# " + skillDir.dir + "\n"
+		if err := os.WriteFile(filepath.Join(p, "SKILL.md"), []byte(doc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: map[string]string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. enrichDomainMatchMetadataWithConfig: antigravity stays flagship (no leak from claude); claude/nil honor standard.
+	for _, tc := range []struct {
+		name      string
+		harnesses []string
+		wantTier  string
+	}{
+		{"antigravity_isolated", []string{"antigravity"}, BlueprintForDomain("security-audit").RecommendedModelTier},
+		{"claude_override", []string{"claude"}, "standard"},
+		{"nil_union", nil, "standard"},
+	} {
+		dm := DomainSkillMatch{
+			Domain:        "security-audit",
+			Source:        "tailored",
+			TailoredSkill: &TailoredSkillBinding{RecommendedModelTier: "standard", RecommendedEffort: "high"},
+		}
+		enrichDomainMatchMetadataWithConfig(&dm, cfg, cfg.Specialists.TierMap, tc.harnesses)
+		if dm.RecommendedModelTier != tc.wantTier {
+			t.Errorf("enrichDomainMatchMetadataWithConfig(%s) = %q, want %q", tc.name, dm.RecommendedModelTier, tc.wantTier)
+		}
+	}
+
+	// 2. ComputeCoordinatorRecommendationWithConfig: antigravity keeps blueprint floor; claude/nil honor standard.
+	coordBinding := &DomainSkillMatch{Domain: "coordinator", RecommendedModelTier: "standard", RecommendedEffort: "high"}
+	for _, tc := range []struct {
+		name      string
+		harnesses []string
+		wantTier  string
+	}{
+		{"antigravity_isolated", []string{"antigravity"}, BlueprintForDomain("coordinator").RecommendedModelTier},
+		{"claude_override", []string{"claude"}, "standard"},
+		{"nil_union", nil, "standard"},
+	} {
+		rec := ComputeCoordinatorRecommendationWithConfig(coordBinding, CoordinatorEscalationSignals{}, cfg, cfg.Specialists.TierMap, tc.harnesses)
+		if rec.Tier != tc.wantTier {
+			t.Errorf("ComputeCoordinatorRecommendationWithConfig(%s) = %q, want %q", tc.name, rec.Tier, tc.wantTier)
+		}
+	}
+
+	// 3. ResolveCoordinatorBindingReadOnly: antigravity clamps installed coordinator to blueprint; claude keeps standard.
+	agCoord := ResolveCoordinatorBindingReadOnly(ctx, repo, cfg, config.ResolveOptions{HomeDir: home, Env: map[string]string{}}, []string{"antigravity"})
+	clCoord := ResolveCoordinatorBindingReadOnly(ctx, repo, cfg, config.ResolveOptions{HomeDir: home, Env: map[string]string{}}, []string{"claude"})
+	if agCoord != nil && agCoord.RecommendedModelTier != BlueprintForDomain("coordinator").RecommendedModelTier {
+		t.Errorf("ResolveCoordinatorBindingReadOnly(antigravity) = %q, want blueprint %q", agCoord.RecommendedModelTier, BlueprintForDomain("coordinator").RecommendedModelTier)
+	}
+	if clCoord != nil && clCoord.RecommendedModelTier != "standard" {
+		t.Errorf("ResolveCoordinatorBindingReadOnly(claude) = %q, want standard", clCoord.RecommendedModelTier)
+	}
+
+	// 4. ListBlueprints: antigravity stays flagship for security-audit; claude lowers to standard; nil uses union (standard).
+	findSec := func(harnesses []string) string {
+		res, lerr := ListBlueprints(ctx, ListBlueprintsOptions{RepoRoot: repo, HomeDir: home, Env: map[string]string{}, Harnesses: harnesses})
+		if lerr != nil {
+			t.Fatalf("ListBlueprints(%v): %v", harnesses, lerr)
+		}
+		for _, e := range res.Blueprints {
+			if e.Domain == "security-audit" {
+				return e.MinModelTier
+			}
+		}
+		t.Fatalf("security-audit missing")
+		return ""
+	}
+	if got := findSec([]string{"antigravity"}); got != "flagship" {
+		t.Errorf("ListBlueprints(antigravity) MinModelTier = %q, want flagship", got)
+	}
+	if got := findSec([]string{"claude"}); got != "standard" {
+		t.Errorf("ListBlueprints(claude) MinModelTier = %q, want standard", got)
+	}
+	if got := findSec(nil); got != "standard" {
+		t.Errorf("ListBlueprints(nil) MinModelTier = %q, want standard", got)
+	}
+
+	// 5. discoverSkillsWithConfig: antigravity clamps security-audit frontmatter standard to default (no leak from claude).
+	invAG, err := discoverSkillsWithConfig(ctx, DiscoverOptions{RepoRoot: repo, HomeDir: home, Env: map[string]string{}, Harnesses: []string{"antigravity"}}, cfg)
+	if err != nil {
+		t.Fatalf("discoverSkillsWithConfig(antigravity): %v", err)
+	}
+	foundAG := false
+	for _, sk := range invAG.Skills {
+		if sk.Name == "security-audit" {
+			foundAG = true
+			if sk.RecommendedModelTier == "standard" {
+				t.Errorf("discoverSkillsWithConfig(antigravity) leaked claude domain override: got tier=standard")
+			}
+		}
+	}
+	if !foundAG {
+		t.Errorf("security-audit missing from discoverSkillsWithConfig(antigravity)")
+	}
+	invCL, err := discoverSkillsWithConfig(ctx, DiscoverOptions{RepoRoot: repo, HomeDir: home, Env: map[string]string{}, Harnesses: []string{"antigravity", "claude"}}, cfg)
+	if err != nil {
+		t.Fatalf("discoverSkillsWithConfig(antigravity+claude): %v", err)
+	}
+	foundCL := false
+	for _, sk := range invCL.Skills {
+		if sk.Name == "security-audit" {
+			foundCL = true
+			if sk.RecommendedModelTier != "standard" {
+				t.Errorf("discoverSkillsWithConfig(antigravity+claude) = %q, want standard", sk.RecommendedModelTier)
+			}
+		}
+	}
+	if !foundCL {
+		t.Errorf("security-audit missing from discoverSkillsWithConfig(antigravity+claude)")
+	}
+}
+
+func TestListBlueprintsHonorsEnvHarnessFilter(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	home := t.TempDir()
+	repo, _, _ := setupStage4GoRepoFixture(t, string(TailoredStorageCache))
+	localCfg := `
+[stewardkit.specialists.tier_map.claude]
+standard = ["claude-sonnet-4-6 (medium)"]
+flagship = ["claude-opus-4-6 (high)"]
+domains = { security-audit = ["claude-sonnet-4-6 (medium)"] }
+
+[stewardkit.specialists.tier_map.antigravity]
+standard = ["Gemini Helium (Medium)"]
+flagship = ["Gemini Neon (High)"]
+`
+	if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte(localCfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	findSec := func(harnesses []string, env map[string]string) (string, error) {
+		res, lerr := ListBlueprints(ctx, ListBlueprintsOptions{
+			RepoRoot:  repo,
+			HomeDir:   home,
+			Env:       env,
+			Harnesses: harnesses,
+		})
+		if lerr != nil {
+			return "", lerr
+		}
+		for _, e := range res.Blueprints {
+			if e.Domain == "security-audit" {
+				return e.MinModelTier, nil
+			}
+		}
+		t.Fatalf("security-audit missing")
+		return "", nil
+	}
+	if got, err := findSec(nil, map[string]string{"STEWARDKIT_HARNESS": "antigravity"}); err != nil || got != "flagship" {
+		t.Errorf("ListBlueprints(STEWARDKIT_HARNESS=antigravity) = (%q, %v), want (flagship, nil)", got, err)
+	}
+	if got, err := findSec(nil, map[string]string{"STEWARDKIT_HARNESS": "claude"}); err != nil || got != "standard" {
+		t.Errorf("ListBlueprints(STEWARDKIT_HARNESS=claude) = (%q, %v), want (standard, nil)", got, err)
+	}
+	if got, err := findSec([]string{"antigravity"}, map[string]string{"STEWARDKIT_HARNESS": "claude"}); err != nil || got != "flagship" {
+		t.Errorf("ListBlueprints(explicit antigravity over env claude) = (%q, %v), want (flagship, nil)", got, err)
+	}
+	if _, err := findSec(nil, map[string]string{"STEWARDKIT_HARNESS": "unknown-harness"}); err == nil {
+		t.Errorf("ListBlueprints(invalid STEWARDKIT_HARNESS) should fail closed")
+	}
 }

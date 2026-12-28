@@ -1642,7 +1642,9 @@ func TestSyncBackfillConfigAndUserConfigBackfillCLI(t *testing.T) {
 		t.Errorf("user-config must never contain storage: %+v", specMap)
 	}
 	simpMap, hasSimp := ucMap["simplify"].(map[string]any)
-	if !hasSimp || simpMap["auto_sweep"] != true || simpMap["dedup_prescreen"] != true || simpMap["min_lines"] != 8.0 || simpMap["test_min_lines"] != 15.0 || simpMap["min_tokens"] != 50.0 {
+	_, hasAutoSweep := simpMap["auto_sweep"]
+	_, hasDedup := simpMap["dedup_prescreen"]
+	if !hasSimp || hasAutoSweep || hasDedup || simpMap["min_lines"] != 8.0 || simpMap["test_min_lines"] != 15.0 || simpMap["min_tokens"] != 50.0 {
 		t.Errorf("unexpected user-config show simplify: %+v", ucMap["simplify"])
 	}
 	// Fresh user-config init immediately passes user-config backfill as unchanged.
@@ -2059,4 +2061,58 @@ performance_audit_mode = "off"
 				forceBase["security_audit_required"], forceBase["performance_audit_required"])
 		}
 	})
+}
+
+func TestCLITwoPassANSIBiDiErrorRedaction(t *testing.T) {
+	t.Parallel()
+	splitSecret := "ghp_\x1b[31m1234567890\u202e12345678901234567890123456\x1b[0m"
+	rawSecret := "ghp_" + "1234567890" + "12345678901234567890123456"
+
+	// 1. Operational error (emitError) human & JSON
+	badRepo := filepath.Join(t.TempDir(), "missing-"+splitSecret)
+	var out, errBuf bytes.Buffer
+	app := cli.NewApp(&out, &errBuf)
+	if code := app.Execute([]string{"config", badRepo}); code != 1 {
+		t.Errorf("config missing(human) exit code = %d, want 1", code)
+	}
+	if strings.Contains(errBuf.String(), rawSecret) || strings.Contains(errBuf.String(), "1234567890123456") {
+		t.Errorf("emitError(human) leaked split secret: %q", errBuf.String())
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := app.Execute([]string{"config", badRepo, "--json"}); code != 1 {
+		t.Errorf("config missing(json) exit code = %d, want 1", code)
+	}
+	if strings.Contains(out.String(), rawSecret) || strings.Contains(out.String(), "1234567890123456") {
+		t.Errorf("emitError(json) leaked split secret: %q", out.String())
+	}
+
+	// 2. Usage error (emitUsageError) human & JSON
+	out.Reset()
+	errBuf.Reset()
+	if code := app.Execute([]string{"sweep-prep", "--max-bytes", "0", "--repo", badRepo}); code != 2 {
+		t.Errorf("sweep-prep usage(human) exit code = %d, want 2", code)
+	}
+	if strings.Contains(errBuf.String(), rawSecret) || strings.Contains(errBuf.String(), "1234567890123456") {
+		t.Errorf("emitUsageError(human) leaked split secret: %q", errBuf.String())
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := app.Execute([]string{"sweep-prep", "--max-bytes", "0", "--repo", badRepo, "--json"}); code != 2 {
+		t.Errorf("sweep-prep usage(json) exit code = %d, want 2", code)
+	}
+	if strings.Contains(out.String(), rawSecret) || strings.Contains(out.String(), "1234567890123456") {
+		t.Errorf("emitUsageError(json) leaked split secret: %q", out.String())
+	}
+
+	// 3. Execute unknown flag containing ANSI/BiDi-split secret
+	out.Reset()
+	errBuf.Reset()
+	code := app.Execute([]string{"--bad-" + splitSecret})
+	if code != 2 {
+		t.Errorf("Execute unknown flag exit code = %d, want 2", code)
+	}
+	if strings.Contains(errBuf.String(), rawSecret) || strings.Contains(errBuf.String(), "1234567890123456") {
+		t.Errorf("Execute leaked split secret: %q", errBuf.String())
+	}
 }

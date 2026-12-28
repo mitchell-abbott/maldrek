@@ -377,7 +377,7 @@ func runCLICommandsCheck(reader *repoReader) CheckSummary {
 }
 
 // ============================================================================
-// Check 2 — Config Schema Keys & 12-Key Personal/Machine Allowlist
+// Check 2 — Config Schema Keys & 47-Key Personal/Workflow/Model Allowlist
 // ============================================================================
 
 func collectStructSchemaKeys(t reflect.Type, prefix string) []string {
@@ -441,7 +441,10 @@ func collectLocalAllowlistKeys() ([]string, error) {
 		"git":         config.LocalAllowedGitKeys,
 		"docs":        config.LocalAllowedDocsKeys,
 		"hygiene":     config.LocalAllowedHygieneKeys,
+		"workflow":    config.LocalAllowedWorkflowKeys,
 		"specialists": config.LocalAllowedSpecialistsKeys,
+		"simplify":    config.LocalAllowedSimplifyKeys,
+		"bar":         config.LocalAllowedBarKeys,
 	}
 	for tbl := range config.LocalAllowedTables {
 		allowed, ok := tableMap[tbl]
@@ -623,7 +626,7 @@ func runConfigSchemaCheck(reader *repoReader) CheckSummary {
 			}
 		}
 
-		// Scope the 12-key local-override check to the Allowlisted Local Keys (or
+		// Scope the 47-key local-override check to the Allowlisted Local Keys (or
 		// enclosing Local Repo Overrides) section when present, excluding individual
 		// `[stewardkit.*]` table reference headings.
 		localScope := cfgDoc

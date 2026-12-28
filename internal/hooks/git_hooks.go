@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -132,7 +133,15 @@ func resolveGitHooksDir(ctx context.Context, repoRoot string) (gitToplevel, hook
 
 	// Respect git config core.hooksPath when configured.
 	cfgRes, cfgErr := gitutil.RunGit(ctx, resolvedTop, "config", "--get", "core.hooksPath")
-	if cfgErr == nil {
+	if cfgErr != nil {
+		if ctx.Err() != nil || cfgRes.ExitCode < 0 || errors.Is(cfgErr, exec.ErrNotFound) || errors.Is(cfgErr, gitutil.ErrOutputTooLarge) {
+			return "", "", wrapHooksError(
+				cfgErr,
+				"unable to read git core.hooksPath: %s",
+				gitutil.FormatGitErrDetail(cfgErr, cfgRes.Stderr),
+			)
+		}
+	} else {
 		rawHooksPath := strings.TrimSpace(cfgRes.Stdout)
 		if rawHooksPath != "" {
 			expandedHooks, expErr := config.ExpandUser(rawHooksPath)

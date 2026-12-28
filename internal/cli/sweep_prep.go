@@ -184,7 +184,7 @@ func sweepAuditStatusRows(report *sweepprep.SweepPrepReport) [][3]string {
 
 func validateSweepPrepFlagConflicts(
 	flags *pflag.FlagSet,
-	freezeFlag, unfreezeFlag, preCommit, baseline, simplifyMode, noAutoRefs, noPrescreens, forceVerifierAudit, forceReleaseAudit, noArchSpec bool,
+	freezeFlag, unfreezeFlag, preCommit, baseline, simplifyMode, skipChecks, noAutoRefs, noPrescreens, forceVerifierAudit, forceReleaseAudit, noArchSpec bool,
 	scopePaths, grepPatterns []string,
 ) error {
 	hasScope := len(scopePaths) > 0
@@ -198,13 +198,16 @@ func validateSweepPrepFlagConflicts(
 		{freezeFlag && preCommit, "cannot combine --freeze with --pre-commit"},
 		{freezeFlag && baseline, "cannot combine --freeze with --baseline"},
 		{freezeFlag && hasScope, "cannot combine --freeze with --scope"},
+		{freezeFlag && skipChecks, "cannot combine --freeze with --skip-checks"},
+		{freezeFlag && noPrescreens, "cannot combine --freeze with --no-prescreens"},
 		{unfreezeFlag && preCommit, "cannot combine --unfreeze with --pre-commit"},
 		{unfreezeFlag && baseline, "cannot combine --unfreeze with --baseline"},
 		{unfreezeFlag && simplifyMode, "cannot combine --unfreeze with --simplify"},
 		{unfreezeFlag && hasScope, "cannot combine --unfreeze with --scope"},
 		{unfreezeFlag && flags.Changed("out"), "cannot combine --unfreeze with --out"},
 		{unfreezeFlag && hasPrevSHA, "cannot combine --unfreeze with --prev-sha"},
-		{flags.Changed("max-bytes") && !baseline, "--max-bytes requires --baseline"},
+		{flags.Changed("max-bytes") && (unfreezeFlag || preCommit || hasScope), "cannot combine --max-bytes with --unfreeze, --pre-commit, or --scope"},
+		{flags.Changed("context-tokens") && (unfreezeFlag || preCommit || baseline || hasScope), "cannot combine --context-tokens with --unfreeze, --pre-commit, --baseline, or --scope"},
 		{hasScope && !simplifyMode, "--scope requires --simplify"},
 		{simplifyMode && preCommit, "cannot combine --simplify with --pre-commit"},
 		{baseline && hasScope, "cannot combine --baseline with --scope"},
@@ -240,6 +243,7 @@ func (a *App) newSweepPrepCommand() *cobra.Command {
 		simplifyMode          bool
 		scopePaths            []string
 		maxBytesFlag          int
+		contextTokensFlag     int
 		prevSHAFlag           string
 		allowProtected        bool
 		allowDirty            bool
@@ -279,9 +283,15 @@ func (a *App) newSweepPrepCommand() *cobra.Command {
 			if flags.Changed("arch-spec") && strings.TrimSpace(archSpecFlag) == "" {
 				return a.emitUsageError("sweep-prep", fmt.Errorf("--arch-spec must be non-empty"), common.asJSON)
 			}
+			if flags.Changed("max-bytes") && maxBytesFlag <= 0 {
+				return a.emitUsageError("sweep-prep", fmt.Errorf("--max-bytes must be > 0"), common.asJSON)
+			}
+			if flags.Changed("context-tokens") && contextTokensFlag <= 0 {
+				return a.emitUsageError("sweep-prep", fmt.Errorf("--context-tokens must be > 0"), common.asJSON)
+			}
 			if err := validateSweepPrepFlagConflicts(
 				flags,
-				freezeFlag, unfreezeFlag, preCommit, baseline, simplifyMode, noAutoRefs, noPrescreens, forceVerifierAudit, forceReleaseAudit, noArchSpec,
+				freezeFlag, unfreezeFlag, preCommit, baseline, simplifyMode, skipChecks, noAutoRefs, noPrescreens, forceVerifierAudit, forceReleaseAudit, noArchSpec,
 				scopePaths, grepPatterns,
 			); err != nil {
 				return a.emitError("sweep-prep", err, common.asJSON)
@@ -418,6 +428,13 @@ func (a *App) newSweepPrepCommand() *cobra.Command {
 
 			var prevSHAPtr *string
 			applyChangedFlag(flags, "prev-sha", prevSHAFlag, &prevSHAPtr)
+			var contextTokensPtr, maxBytesPtr *int
+			if flags.Changed("context-tokens") {
+				contextTokensPtr = sweepprep.Int(contextTokensFlag)
+			}
+			if flags.Changed("max-bytes") {
+				maxBytesPtr = sweepprep.Int(maxBytesFlag)
+			}
 
 			report, err := sweepprep.PrepareSweep(cmd.Context(), repo, sweepprep.SweepOptions{
 				BaseRef:               basePtr,
@@ -425,6 +442,8 @@ func (a *App) newSweepPrepCommand() *cobra.Command {
 				SkipChecks:            skipChecks,
 				HomeDir:               homeDir,
 				PrevSHA:               prevSHAPtr,
+				ContextTokens:         contextTokensPtr,
+				MaxBytes:              maxBytesPtr,
 				AllowProtected:        allowProtected,
 				AllowDirty:            allowDirty,
 				AckNonConvergence:     ackNonConvergence,
@@ -451,6 +470,37 @@ func (a *App) newSweepPrepCommand() *cobra.Command {
 			})
 			if err != nil {
 				return a.emitError("sweep-prep", err, common.asJSON)
+			}
+
+			wfBranch := strings.TrimSpace(report.Branch)
+			if freezeFlag && report.OK && report.FreezeActive && !report.ZeroChangeExit &&
+				report.Mode != config.ModeExcluded &&
+				wfBranch != "" && !strings.EqualFold(wfBranch, "HEAD") &&
+				!strings.EqualFold(strings.TrimSpace(report.WorkflowStateMachine), "off") {
+				wfOpts := sweepreceipt.WorkflowOptions{
+					Branch:  report.Branch,
+					BaseRef: report.BaseRef,
+					HomeDir: homeDir,
+				}
+				releaseFreezeOnSyncErr := func() {
+					_, _ = sweepreceipt.ReleaseFreeze(cmd.Context(), repo, sweepreceipt.FreezeOptions{HomeDir: homeDir})
+				}
+				wfStatus, werr := sweepreceipt.ReadBranchWorkflow(cmd.Context(), repo, wfOpts, false)
+				if werr != nil {
+					releaseFreezeOnSyncErr()
+					return a.emitError("sweep-prep", werr, common.asJSON)
+				}
+				if wfStatus != nil && wfStatus.Exists && wfStatus.State != nil && wfStatus.State.Phase == sweepreceipt.WorkflowPhaseS6 {
+					if _, aerr := sweepreceipt.AdvanceBranchWorkflow(cmd.Context(), repo, sweepreceipt.AdvanceWorkflowOptions{
+						WorkflowOptions: wfOpts,
+						ToPhase:         sweepreceipt.WorkflowPhaseS7,
+						Event:           "sweep_freeze",
+						Reason:          "sweep-prep --freeze acquired lockfile",
+					}); aerr != nil {
+						releaseFreezeOnSyncErr()
+						return a.emitError("sweep-prep", aerr, common.asJSON)
+					}
+				}
 			}
 
 			exitErr := sweepPrepExitError(report.OK, report.Checks, report.OrchestrationMode, report.SpecialistRouting)
@@ -669,7 +719,8 @@ func (a *App) newSweepPrepCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&preCommit, "pre-commit", false, "Bundle uncommitted working-tree and staged changes (plus prior findings regression checklist) for Round 2+ pre-commit fix-verification triage.")
 	cmd.Flags().BoolVar(&simplifyMode, "simplify", false, "Run Tier 2 deterministic simplification & deduplication analysis and route refactoring/triage specialists.")
 	cmd.Flags().StringArrayVar(&scopePaths, "scope", nil, "Repository-relative file or directory path to analyze for simplification (requires --simplify; repeatable; cannot combine with --baseline).")
-	cmd.Flags().IntVar(&maxBytesFlag, "max-bytes", 0, "Maximum byte budget per baseline chunk (requires --baseline; default: 100000).")
+	cmd.Flags().IntVar(&maxBytesFlag, "max-bytes", 0, "Maximum byte budget per baseline chunk or diff review lane (default: 100000 for --baseline; derived from context window for diff sweeps).")
+	cmd.Flags().IntVar(&contextTokensFlag, "context-tokens", 0, "Context window token budget for diff-sweep multi-lane partitioning (overrides STEWARDKIT_CONTEXT_TOKENS and workflow.context_window_tokens).")
 	cmd.Flags().StringVar(&prevSHAFlag, "prev-sha", "", "Previous checkpoint commit ref to compute an incremental fix diff (<prev-sha>..HEAD).")
 	cmd.Flags().BoolVar(&allowProtected, "allow-protected", false, "Downgrade modified bar.protected_files, bar.blocked_new_globs, and bar.ratchet_no_growth_globs violations from FAIL to WARN after explicit owner approval.")
 	cmd.Flags().BoolVar(&allowDirty, "allow-dirty", false, "Downgrade dirty working_tree from FAIL to WARN for preview bundles (never bypasses --freeze).")

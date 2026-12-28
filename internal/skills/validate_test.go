@@ -2539,6 +2539,9 @@ func TestValidateTailoredSkillHardBlockerCoverage(t *testing.T) {
 	t.Run("auditor_floor_and_readonly_gate_e", func(t *testing.T) {
 		t.Parallel()
 		_, cfg, pkt := makeRepoWithHardBlockers(t)
+		enfCfg := *cfg
+		enfCfg.Specialists.ModelFloorEnforcement = "enforce"
+		cfg = &enfCfg
 		baseDoc := makeRichDomainSkill(
 			"auditor",
 			pkt.Fingerprint.StewardKitVersion,
@@ -2803,4 +2806,42 @@ func TestValidateTailoredSkillHardBlockerCoverage(t *testing.T) {
 			t.Fatalf("expected repo without Hard Blockers to pass, got errors=%+v", res.Errors)
 		}
 	})
+}
+
+func TestValidateTailoredSkillContentHonorsEffectiveDomainFloor(t *testing.T) {
+	t.Parallel()
+	_, cfg, pkt := makeSampleGoRepo(t)
+	cfg.Specialists.ModelFloorEnforcement = "enforce"
+	cfg.Specialists.TierMap = map[string]config.HarnessTierMap{
+		"claude-code": {
+			Lightweight: []string{"m-lite (low)"},
+			Domains:     map[string][]string{"security-audit": {"m-lite (low)"}},
+		},
+	}
+	fixedNow := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	doc := makeRichDomainSkill(
+		"security-audit",
+		pkt.Fingerprint.StewardKitVersion,
+		pkt.Fingerprint.StackManifestHash,
+		pkt.Fingerprint.RulesHash,
+		fixedNow.Add(-time.Hour).Format(time.RFC3339),
+	)
+	doc = strings.Replace(doc, "recommended_model_tier: flagship", "recommended_model_tier: lightweight", 1)
+	doc = strings.Replace(doc, "recommended_effort: high", "recommended_effort: low", 1)
+	if !strings.Contains(doc, "recommended_model_tier: lightweight") {
+		doc = strings.Replace(doc, "generated_at:", "recommended_model_tier: lightweight\nrecommended_effort: low\ngenerated_at:", 1)
+	}
+
+	res, err := ValidateTailoredSkillContent(context.Background(), "security-audit/SKILL.md", doc, ValidateTailoredOptions{
+		Domain:  "security-audit",
+		Config:  cfg,
+		Context: pkt,
+		Now:     func() time.Time { return fixedNow },
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !res.OK {
+		t.Fatalf("expected user tier_map domain override to satisfy ResolveEffectiveDomainFloor, got errors=%+v", res.Errors)
+	}
 }

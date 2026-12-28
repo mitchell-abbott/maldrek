@@ -147,8 +147,8 @@ func TestUserConfigSetTierAndInitRoutingCLI(t *testing.T) {
 		t.Fatalf("unmarshal user-config show: %v\n%s", err, showJSON)
 	}
 	if !showPayload.OK || !showPayload.Exists ||
-		showPayload.Config.Bar.VerifierAuditMode != "auto" ||
-		showPayload.Config.Bar.ReleaseAuditMode != "auto" ||
+		showPayload.Config.Bar.VerifierAuditMode != "" ||
+		showPayload.Config.Bar.ReleaseAuditMode != "" ||
 		showPayload.Config.Specialists.ModelRouting != "inherit" ||
 		showPayload.Config.Specialists.CoordinatorModelRouting != "auto" ||
 		!slices.Equal(showPayload.Config.Specialists.TierMap["antigravity"].Flagship, []string{"Gemini Neon (High)", "Claude Sonnet, High"}) ||
@@ -161,9 +161,9 @@ func TestUserConfigSetTierAndInitRoutingCLI(t *testing.T) {
 		!strings.Contains(showHuman, "specialists.model_routing") ||
 		!strings.Contains(showHuman, "specialists.coordinator_model_routing") ||
 		!strings.Contains(showHuman, "specialists.tier_map") ||
-		!strings.Contains(showHuman, "bar.verifier_audit_mode") ||
-		!strings.Contains(showHuman, "bar.release_audit_mode") {
-		t.Errorf("user-config show human missing new keys: code=%d err=%s\n%s", code, errOut, showHuman)
+		strings.Contains(showHuman, "bar.verifier_audit_mode") ||
+		strings.Contains(showHuman, "bar.release_audit_mode") {
+		t.Errorf("user-config show human mismatch: code=%d err=%s\n%s", code, errOut, showHuman)
 	}
 
 	// 7. Idempotent --remove emits non-nil models: [] and prunes cleanly.
@@ -1513,4 +1513,124 @@ func mustJSONString(t *testing.T, s string) string {
 		t.Fatalf("json.Marshal(%q): %v", s, err)
 	}
 	return string(b)
+}
+
+func TestSkillsMatchCoordinatorAckPauseOverridesProfileCLI(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		profile  string
+		ackPause string
+		wantSub  string
+		forbid   string
+	}{
+		{
+			profile:  "strict",
+			ackPause: "off",
+			wantSub:  "never pause when coordinator_ack_pause = off",
+			forbid:   "pause and verify with user",
+		},
+		{
+			profile:  "light",
+			ackPause: "always",
+			wantSub:  "pause and verify with user on Turn 0 mismatch",
+			forbid:   "never pause",
+		},
+	} {
+		t.Run(tc.profile+"_"+tc.ackPause, func(t *testing.T) {
+			t.Parallel()
+			repo := t.TempDir()
+			home := t.TempDir()
+			cacheDir := t.TempDir()
+			writeFixtureFile(t, repo, "go.mod", "module example.com/ackoverride\n\ngo 1.24.0\n")
+			writeFixtureFile(t, repo, "docs/intent.md", "# Intent\n")
+			writeFixtureFile(t, repo, ".stewardkit.toml", "[stewardkit]\nschema_version = 1\nprofile = \""+tc.profile+"\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\"]\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n\n[stewardkit.specialists]\ncoordinator_model_routing = \"advisory\"\ncoordinator_ack_pause = \""+tc.ackPause+"\"\n")
+			writeFixtureFile(t, repo, "app.go", "package app\n")
+			initGitFixture(t, repo, "main")
+			runGitFixture(t, repo, "add", "-A")
+			runGitFixture(t, repo, "commit", "-m", "init")
+			runGitFixture(t, repo, "checkout", "-b", "feat/ack-override")
+			writeFixtureFile(t, repo, "app.go", "package app\nfunc Hi() string { return \"hi\" }\n")
+			runGitFixture(t, repo, "add", "app.go")
+			runGitFixture(t, repo, "commit", "-m", "feat: hi")
+
+			code, out, errOut := runCLI(t, nil, "skills", "match", "--preset", "arena", "--repo", repo, "--cache-dir", cacheDir, "--home", home)
+			if code != 0 && code != cli.ExitCodePauseRequired {
+				t.Fatalf("preset match failed (%d): out=%s err=%s", code, out, errOut)
+			}
+			if !strings.Contains(out, tc.wantSub) {
+				t.Errorf("expected output to contain %q, got:\n%s", tc.wantSub, out)
+			}
+			if strings.Contains(out, tc.forbid) {
+				t.Errorf("expected output NOT to contain %q, got:\n%s", tc.forbid, out)
+			}
+		})
+	}
+}
+
+func TestSkillsMatchDisplayUsesEffectiveDomainFloor(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	home := t.TempDir()
+	cacheDir := t.TempDir()
+	writeFixtureFile(t, repo, "go.mod", "module example.com/efffloor\n\ngo 1.24.0\n")
+	writeFixtureFile(t, repo, "docs/intent.md", "# Intent\n")
+	writeFixtureFile(t, repo, ".stewardkit.toml", "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\"]\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n")
+	writeFixtureFile(t, repo, ".stewardkit.local.toml", "[stewardkit.specialists]\nmodel_floor_enforcement = \"enforce\"\n\n[stewardkit.specialists.tier_map.claude]\nlightweight = [\"claude-haiku-4\"]\nstandard = [\"claude-sonnet-4\"]\nflagship = [\"claude-opus-4\"]\n\n[stewardkit.specialists.tier_map.claude.domains]\nsecurity-audit = [\"claude-sonnet-4\"]\n")
+	writeFixtureFile(t, repo, "auth.go", "package auth\n")
+	initGitFixture(t, repo, "main")
+	runGitFixture(t, repo, "add", "-A")
+	runGitFixture(t, repo, "commit", "-m", "init")
+	runGitFixture(t, repo, "checkout", "-b", "feat/eff-floor")
+	writeFixtureFile(t, repo, "auth.go", "package auth\nfunc VerifyToken() bool { return true }\n")
+	runGitFixture(t, repo, "add", "auth.go")
+	runGitFixture(t, repo, "commit", "-m", "feat: auth")
+
+	code, out, errOut := runCLI(t, nil, "skills", "match", "--from-diff", "--repo", repo, "--cache-dir", cacheDir, "--home", home, "--harness", "claude")
+	if code != 0 && code != cli.ExitCodePauseRequired {
+		t.Fatalf("skills match --from-diff failed (%d): out=%s err=%s", code, out, errOut)
+	}
+	if !strings.Contains(out, "min standard/") {
+		t.Errorf("expected --from-diff output to show lowered effective floor 'min standard/...', got:\n%s", out)
+	}
+
+	codeP, outP, errP := runCLI(t, nil, "skills", "match", "--domain", "security-audit", "--repo", repo, "--cache-dir", cacheDir, "--home", home, "--harness", "claude")
+	if codeP != 0 && codeP != cli.ExitCodePauseRequired {
+		t.Fatalf("skills match --domain security-audit failed (%d): out=%s err=%s", codeP, outP, errP)
+	}
+	if !strings.Contains(outP, "min standard/") {
+		t.Errorf("expected --domain output to show lowered effective floor 'min standard/...', got:\n%s", outP)
+	}
+}
+
+func TestSkillsBlueprintsUsesEffectiveDomainFloor(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	home := t.TempDir()
+	writeFixtureFile(t, repo, "go.mod", "module example.com/bpfloor\n\ngo 1.24.0\n")
+	writeFixtureFile(t, repo, "docs/intent.md", "# Intent\n")
+	writeFixtureFile(t, repo, ".stewardkit.toml", "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\"]\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n")
+	writeFixtureFile(t, repo, ".stewardkit.local.toml", "[stewardkit.specialists]\nmodel_floor_enforcement = \"off\"\n\n[stewardkit.specialists.tier_map.claude]\nstandard = [\"claude-sonnet-4\"]\n\n[stewardkit.specialists.tier_map.claude.domains]\nsecurity-audit = [\"claude-sonnet-4\"]\n")
+
+	code, out, errOut := runCLI(t, nil, "skills", "blueprints", "--repo", repo, "--home", home, "--json")
+	if code != 0 {
+		t.Fatalf("skills blueprints --json failed (%d): out=%s err=%s", code, out, errOut)
+	}
+	var decoded struct {
+		Blueprints []struct {
+			Domain       string `json:"domain"`
+			MinModelTier string `json:"min_model_tier"`
+		} `json:"blueprints"`
+	}
+	if err := json.Unmarshal([]byte(out), &decoded); err != nil {
+		t.Fatalf("json.Unmarshal: %v\nout=%s", err, out)
+	}
+	for _, bp := range decoded.Blueprints {
+		if bp.Domain == "security-audit" {
+			if bp.MinModelTier != "standard" {
+				t.Fatalf("security-audit min_model_tier = %q, want standard", bp.MinModelTier)
+			}
+			return
+		}
+	}
+	t.Fatalf("security-audit missing from skills blueprints --json output")
 }

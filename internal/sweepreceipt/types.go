@@ -7,7 +7,6 @@ package sweepreceipt
 import (
 	"fmt"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/mitchell-abbott/stewardkit/internal/config"
@@ -123,19 +122,20 @@ func wrapReceiptError(err error, format string, args ...any) error {
 
 // PassStamp records a single completed review, audit, triage, or fix-verify pass.
 type PassStamp struct {
-	Pass             string `json:"pass"`
-	AgentID          string `json:"agent_id"`
-	LoadedSkill      string `json:"loaded_skill"`
-	ModelTier        string `json:"model_tier,omitempty"`
-	Effort           string `json:"effort,omitempty"`
-	FallbackReason   string `json:"fallback_reason,omitempty"`
-	Findings         int    `json:"findings"`
-	SeverityTally    string `json:"severity_tally,omitempty"`
-	PreCommit        bool   `json:"pre_commit,omitempty"`
-	StagedTreeHash   string `json:"staged_tree_hash,omitempty"`
-	SiblingsChecked  *int   `json:"siblings_checked,omitempty"`
-	SiblingScopeNote string `json:"sibling_scope_note,omitempty"`
-	StampedAt        string `json:"stamped_at"`
+	Pass              string `json:"pass"`
+	AgentID           string `json:"agent_id"`
+	LoadedSkill       string `json:"loaded_skill"`
+	ModelTier         string `json:"model_tier,omitempty"`
+	Effort            string `json:"effort,omitempty"`
+	FallbackReason    string `json:"fallback_reason,omitempty"`
+	Findings          int    `json:"findings"`
+	SeverityTally     string `json:"severity_tally,omitempty"`
+	PreCommit         bool   `json:"pre_commit,omitempty"`
+	StagedTreeHash    string `json:"staged_tree_hash,omitempty"`
+	SiblingsChecked   *int   `json:"siblings_checked,omitempty"`
+	SiblingScopeNote  string `json:"sibling_scope_note,omitempty"`
+	ArchitectRequired bool   `json:"architect_required,omitempty"`
+	StampedAt         string `json:"stamped_at"`
 }
 
 // RedactedCopy returns a non-mutating copy of PassStamp with defense-in-depth
@@ -150,19 +150,20 @@ func (s *PassStamp) RedactedCopy() PassStamp {
 		siblingsChecked = &v
 	}
 	return PassStamp{
-		Pass:             prescreens.RedactSecretsInText(s.Pass),
-		AgentID:          prescreens.RedactSecretsInText(s.AgentID),
-		LoadedSkill:      prescreens.RedactSecretsInText(s.LoadedSkill),
-		ModelTier:        prescreens.RedactSecretsInText(s.ModelTier),
-		Effort:           prescreens.RedactSecretsInText(s.Effort),
-		FallbackReason:   prescreens.RedactSecretsInText(s.FallbackReason),
-		Findings:         s.Findings,
-		SeverityTally:    prescreens.RedactSecretsInText(s.SeverityTally),
-		PreCommit:        s.PreCommit,
-		StagedTreeHash:   prescreens.RedactSecretsInText(s.StagedTreeHash),
-		SiblingsChecked:  siblingsChecked,
-		SiblingScopeNote: prescreens.RedactSecretsInText(s.SiblingScopeNote),
-		StampedAt:        prescreens.RedactSecretsInText(s.StampedAt),
+		Pass:              prescreens.RedactSecretsInText(s.Pass),
+		AgentID:           prescreens.RedactSecretsInText(s.AgentID),
+		LoadedSkill:       prescreens.RedactSecretsInText(s.LoadedSkill),
+		ModelTier:         prescreens.RedactSecretsInText(s.ModelTier),
+		Effort:            prescreens.RedactSecretsInText(s.Effort),
+		FallbackReason:    prescreens.RedactSecretsInText(s.FallbackReason),
+		Findings:          s.Findings,
+		SeverityTally:     prescreens.RedactSecretsInText(s.SeverityTally),
+		PreCommit:         s.PreCommit,
+		StagedTreeHash:    prescreens.RedactSecretsInText(s.StagedTreeHash),
+		SiblingsChecked:   siblingsChecked,
+		SiblingScopeNote:  prescreens.RedactSecretsInText(s.SiblingScopeNote),
+		ArchitectRequired: s.ArchitectRequired,
+		StampedAt:         prescreens.RedactSecretsInText(s.StampedAt),
 	}
 }
 
@@ -260,22 +261,23 @@ func (r SweepReceipt) MarshalJSON() ([]byte, error) {
 
 // StampOptions configures StampPass.
 type StampOptions struct {
-	BaseRef          string            `json:"base_ref"`
-	Pass             string            `json:"pass"`
-	AgentID          string            `json:"agent_id"`
-	LoadedSkill      string            `json:"loaded_skill"`
-	ModelTier        string            `json:"model_tier,omitempty"`
-	Effort           string            `json:"effort,omitempty"`
-	FallbackReason   string            `json:"fallback_reason,omitempty"`
-	Findings         int               `json:"findings"`
-	SeverityTally    string            `json:"severity_tally,omitempty"`
-	PreCommit        bool              `json:"pre_commit,omitempty"`
-	SiblingsChecked  *int              `json:"siblings_checked,omitempty"`
-	SiblingScopeNote string            `json:"sibling_scope_note,omitempty"`
-	HomeDir          string            `json:"home_dir,omitempty"`
-	Config           *config.Config    `json:"-"`
-	Env              map[string]string `json:"-"`
-	Platform         string            `json:"-"`
+	BaseRef           string            `json:"base_ref"`
+	Pass              string            `json:"pass"`
+	AgentID           string            `json:"agent_id"`
+	LoadedSkill       string            `json:"loaded_skill"`
+	ModelTier         string            `json:"model_tier,omitempty"`
+	Effort            string            `json:"effort,omitempty"`
+	FallbackReason    string            `json:"fallback_reason,omitempty"`
+	Findings          int               `json:"findings"`
+	SeverityTally     string            `json:"severity_tally,omitempty"`
+	PreCommit         bool              `json:"pre_commit,omitempty"`
+	SiblingsChecked   *int              `json:"siblings_checked,omitempty"`
+	SiblingScopeNote  string            `json:"sibling_scope_note,omitempty"`
+	ArchitectRequired bool              `json:"architect_required,omitempty"`
+	HomeDir           string            `json:"home_dir,omitempty"`
+	Config            *config.Config    `json:"-"`
+	Env               map[string]string `json:"-"`
+	Platform          string            `json:"-"`
 }
 
 // RedactedCopy returns a non-mutating copy of StampOptions with defense-in-depth
@@ -290,22 +292,23 @@ func (o *StampOptions) RedactedCopy() StampOptions {
 		siblingsChecked = &v
 	}
 	return StampOptions{
-		BaseRef:          prescreens.RedactSecretsInText(o.BaseRef),
-		Pass:             prescreens.RedactSecretsInText(o.Pass),
-		AgentID:          prescreens.RedactSecretsInText(o.AgentID),
-		LoadedSkill:      prescreens.RedactSecretsInText(o.LoadedSkill),
-		ModelTier:        prescreens.RedactSecretsInText(o.ModelTier),
-		Effort:           prescreens.RedactSecretsInText(o.Effort),
-		FallbackReason:   prescreens.RedactSecretsInText(o.FallbackReason),
-		Findings:         o.Findings,
-		SeverityTally:    prescreens.RedactSecretsInText(o.SeverityTally),
-		PreCommit:        o.PreCommit,
-		SiblingsChecked:  siblingsChecked,
-		SiblingScopeNote: prescreens.RedactSecretsInText(o.SiblingScopeNote),
-		HomeDir:          prescreens.RedactSecretsInText(o.HomeDir),
-		Config:           o.Config,
-		Env:              o.Env,
-		Platform:         o.Platform,
+		BaseRef:           prescreens.RedactSecretsInText(o.BaseRef),
+		Pass:              prescreens.RedactSecretsInText(o.Pass),
+		AgentID:           prescreens.RedactSecretsInText(o.AgentID),
+		LoadedSkill:       prescreens.RedactSecretsInText(o.LoadedSkill),
+		ModelTier:         prescreens.RedactSecretsInText(o.ModelTier),
+		Effort:            prescreens.RedactSecretsInText(o.Effort),
+		FallbackReason:    prescreens.RedactSecretsInText(o.FallbackReason),
+		Findings:          o.Findings,
+		SeverityTally:     prescreens.RedactSecretsInText(o.SeverityTally),
+		PreCommit:         o.PreCommit,
+		SiblingsChecked:   siblingsChecked,
+		SiblingScopeNote:  prescreens.RedactSecretsInText(o.SiblingScopeNote),
+		ArchitectRequired: o.ArchitectRequired,
+		HomeDir:           prescreens.RedactSecretsInText(o.HomeDir),
+		Config:            o.Config,
+		Env:               o.Env,
+		Platform:          o.Platform,
 	}
 }
 
@@ -375,6 +378,7 @@ type PreResolvedGit struct {
 type VerifyOptions struct {
 	BaseRef        string            `json:"base_ref"`
 	HeadRef        string            `json:"head_ref,omitempty"`
+	TargetBranch   string            `json:"target_branch,omitempty"`
 	HomeDir        string            `json:"home_dir,omitempty"`
 	Config         *config.Config    `json:"-"`
 	Env            map[string]string `json:"-"`
@@ -391,6 +395,7 @@ func (o *VerifyOptions) RedactedCopy() VerifyOptions {
 	return VerifyOptions{
 		BaseRef:        prescreens.RedactSecretsInText(o.BaseRef),
 		HeadRef:        prescreens.RedactSecretsInText(o.HeadRef),
+		TargetBranch:   prescreens.RedactSecretsInText(o.TargetBranch),
 		HomeDir:        prescreens.RedactSecretsInText(o.HomeDir),
 		Config:         o.Config,
 		Env:            o.Env,
@@ -460,11 +465,12 @@ func (r VerifyResult) MarshalJSON() ([]byte, error) {
 	return prescreens.MarshalJSONNoEscape(verifyResultAlias(r.RedactedCopy()))
 }
 
-// ComputeRequiredReviewPasses returns the deterministic ordered slice of review
-// and triage passes required for a sweep bundle. Returns a non-nil empty slice
-// when zeroChangeExit is true. Never includes coordinator, supporting roles, or
-// DomainKindSDLC domains.
-func ComputeRequiredReviewPasses(zeroChangeExit, securityReq, perfReq, simplifyReq, verifierReq, releaseReq bool, profile string) []string {
+// ComputeRequiredReviewPassesForWorkflow returns the deterministic ordered slice
+// of review and triage passes required for a sweep bundle, driven directly by
+// workflow.independent_triage instead of a hardcoded profile check. Returns a
+// non-nil empty slice when zeroChangeExit is true. Never includes coordinator,
+// supporting roles, or DomainKindSDLC domains.
+func ComputeRequiredReviewPassesForWorkflow(zeroChangeExit, securityReq, perfReq, simplifyReq, verifierReq, releaseReq, independentTriage bool) []string {
 	if zeroChangeExit {
 		return []string{}
 	}
@@ -484,7 +490,7 @@ func ComputeRequiredReviewPasses(zeroChangeExit, securityReq, perfReq, simplifyR
 	if releaseReq {
 		passes = append(passes, PassReleaseManager)
 	}
-	if strings.ToLower(strings.TrimSpace(profile)) != "light" {
+	if independentTriage {
 		passes = append(passes, PassTriage)
 	}
 	return passes

@@ -405,10 +405,12 @@ func (a *App) newHooksGuardCommand() *cobra.Command {
 			if cleanEvent != "" &&
 				cleanEvent != hooks.GuardEventPreToolUse &&
 				cleanEvent != hooks.GuardEventPostToolUse &&
-				cleanEvent != hooks.GuardEventStop {
+				cleanEvent != hooks.GuardEventStop &&
+				cleanEvent != "subagentStop" &&
+				cleanEvent != "subagent_stop" {
 				return a.emitError(
 					"hooks guard",
-					fmt.Errorf("invalid --event %q (expected %s, %s, or %s)", prescreens.RedactSecretsInText(eventFlag), hooks.GuardEventPreToolUse, hooks.GuardEventPostToolUse, hooks.GuardEventStop),
+					fmt.Errorf("invalid --event %q (expected %s, %s, %s, subagentStop, or subagent_stop)", prescreens.RedactSecretsInText(eventFlag), hooks.GuardEventPreToolUse, hooks.GuardEventPostToolUse, hooks.GuardEventStop),
 					common.asJSON,
 				)
 			}
@@ -488,7 +490,7 @@ func (a *App) newHooksGuardCommand() *cobra.Command {
 
 	supportedFormats := strings.Join(hooks.SupportedHookFormats(), ", ")
 	cmd.Flags().StringVar(&repoFlag, "repo", "", "Target repository directory (defaults to stdin cwd or current directory).")
-	cmd.Flags().StringVar(&eventFlag, "event", "", "Hook event name (PreToolUse, PostToolUse, or Stop).")
+	cmd.Flags().StringVar(&eventFlag, "event", "", "Hook event name (PreToolUse, PostToolUse, Stop, subagentStop, or subagent_stop).")
 	cmd.Flags().StringVar(&formatFlag, "format", "", fmt.Sprintf("Hook wire format (%s; default: auto-detect from stdin).", supportedFormats))
 	cmd.Flags().BoolVar(&assumeSubagents, "assume-subagents", false, "Treat orchestration_mode = \"auto\" as having subagents active.")
 	common.bind(cmd.Flags(), "Output guard decision strictly as JSON without stderr summary lines.")
@@ -894,7 +896,7 @@ func (a *App) newHooksAllowOnceCommand() *cobra.Command {
 	}
 
 	cmd.Flags().StringVar(&repoFlag, "repo", ".", "Target repository directory (default: .).")
-	cmd.Flags().StringVar(&actionFlag, "action", sweepreceipt.AllowActionAll, "Single-use exception action (lead-edit, git-mutate, protected-file, model-inherit, architect-spec, all).")
+	cmd.Flags().StringVar(&actionFlag, "action", sweepreceipt.AllowActionAll, "Single-use exception action (lead-edit, git-mutate, protected-file, model-inherit, architect-spec, workflow-override, all).")
 	cmd.Flags().StringVar(&reasonFlag, "reason", "", "Required human-readable reason for the owner-approved exception.")
 	cmd.Flags().DurationVar(&ttlFlag, "ttl", sweepreceipt.DefaultAllowOnceTTL, "Token time-to-live (default: 10m, max: 60m).")
 	common.bind(cmd.Flags(), "Output hooks allow-once results as JSON.")

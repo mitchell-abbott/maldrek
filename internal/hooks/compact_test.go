@@ -570,6 +570,22 @@ func TestHooksCompactReminderHardeningRegressions(t *testing.T) {
 			t.Fatalf("with cfg.UserConfigPath set = %v, want empty", gotLoaded)
 		}
 	})
+
+	t.Run("HardBan3ConfigDrivenTriageWording", func(t *testing.T) {
+		t.Parallel()
+		md := formatCompactReminderMarkdown(&CompactReminderResult{
+			Mode:              config.ModeProject,
+			Profile:           "strict",
+			OrchestrationMode: "subagents",
+		}, nil)
+		want := "skipped when `workflow.independent_triage = false`, `light` profile default"
+		if !strings.Contains(md, want) {
+			t.Errorf("compact reminder missing %q:\n%s", want, md)
+		}
+		if strings.Contains(md, "skipped in `light`") {
+			t.Errorf("compact reminder still contains stale 'skipped in `light`':\n%s", md)
+		}
+	})
 }
 
 func TestCompactReminderModelRoutingCoordinatorAndHarnessFilter(t *testing.T) {
@@ -785,6 +801,7 @@ func TestCompactReminderCoordinatorFailClosed(t *testing.T) {
 		name    string
 		setup   func(t *testing.T)
 		cleanup func()
+		enforce bool
 	}{
 		{
 			name: "gate_e_poisoned",
@@ -803,6 +820,9 @@ func TestCompactReminderCoordinatorFailClosed(t *testing.T) {
 			setup: func(t *testing.T) {
 				writeTestFile(t, coordPath, makeSkill("coordinator", "lightweight", "low", "Delegate git commit and push exclusively to git-workflow."), 0o644)
 			},
+			// Under OD-3, standard defaults model_floor_enforcement="advisory";
+			// test fail-closed floor rejection with explicit enforce mode.
+			enforce: true,
 		},
 		{
 			name: "symlink_skill",
@@ -825,11 +845,21 @@ func TestCompactReminderCoordinatorFailClosed(t *testing.T) {
 			tc.setup(t)
 			t.Cleanup(func() { _ = os.RemoveAll(filepath.Join(repo, ".stewardkit", "specialists")) })
 
+			var loadCfg *config.Config
+			if tc.enforce {
+				c, cerr := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+				if cerr != nil {
+					t.Fatalf("config.Load: %v", cerr)
+				}
+				c.Specialists.ModelFloorEnforcement = "enforce"
+				loadCfg = c
+			}
 			rem, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
 				Event:     GuardEventPreCompact,
 				BaseRef:   "main",
 				HomeDir:   home,
 				Harnesses: []string{"claude"},
+				Config:    loadCfg,
 				Env:       env,
 			})
 			if err != nil {
@@ -930,7 +960,7 @@ func TestBatch2ACompactReminderProfileActionsAndHints(t *testing.T) {
 		wantAction    string
 		wantCoordHint bool
 	}{
-		{"strict", "on Turn 0 or phase escalation", true},
+		{"strict", "on phase escalation; state a concise 1-line model/effort note on routine Turn 0", true},
 		{"standard", "on phase escalation; state a concise 1-line model/effort note on routine Turn 0", true},
 		{"light", "State a concise 1-line model/effort note only (never pause)", false},
 	} {
@@ -1090,7 +1120,8 @@ flagship = "opus"
 func TestBuildCompactReminder_CoordinatorAckLatchC2(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC()
-	strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)
+	strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
+		"\n[stewardkit.specialists]\ncoordinator_ack_pause = \"always\"\n"
 
 	t.Run("strict_advisory_stop_capable_writes_latch_with_session_id", func(t *testing.T) {
 		repo, home, env := initTestGitRepo(t, strictTOML)
@@ -1170,11 +1201,11 @@ func TestBuildCompactReminder_CoordinatorAckLatchC2(t *testing.T) {
 			},
 			{
 				name: "routing_off",
-				toml: strictTOML + "\n[stewardkit.specialists]\ncoordinator_model_routing = \"off\"\n",
+				toml: strings.Replace(strictTOML, `coordinator_ack_pause = "always"`, "coordinator_ack_pause = \"always\"\ncoordinator_model_routing = \"off\"", 1),
 			},
 			{
 				name: "routing_auto",
-				toml: strictTOML + "\n[stewardkit.specialists]\ncoordinator_model_routing = \"auto\"\n",
+				toml: strings.Replace(strictTOML, `coordinator_ack_pause = "always"`, "coordinator_ack_pause = \"always\"\ncoordinator_model_routing = \"auto\"", 1),
 			},
 			{
 				name: "single_agent",
@@ -1328,7 +1359,7 @@ func TestCompactReminder_CoordinatorModelRoutingActionMatrix(t *testing.T) {
 			wantSubstr: []string{
 				"- **Coordinator Action:**",
 				"Switch your active model/effort losslessly where natively supported by the harness",
-				"on Turn 0 or phase escalation",
+				"on phase escalation",
 				"when native lossless self-switching is unavailable",
 			},
 		},
@@ -1353,7 +1384,7 @@ func TestCompactReminder_CoordinatorModelRoutingActionMatrix(t *testing.T) {
 			wantSubstr: []string{
 				"- **Coordinator Action:**",
 				"Pause and verify with the user",
-				"on Turn 0 or phase escalation",
+				"on phase escalation; state a concise 1-line model/effort note on routine Turn 0",
 			},
 			forbid: []string{"Switch your active model/effort losslessly"},
 		},
@@ -1669,20 +1700,20 @@ const sampleValidCompactArchitectSpec = `# Feature Spec
 - New internal/ packages: None
 
 ## Interface & Invariant Contracts
-- Keep existing CompactReminderResult JSON backward-compatible.
+- Keep existing ` + "`CompactReminderResult`" + ` JSON backward-compatible.
 
 ## Statechart & Failure Modes
-- Stateless — N/A. Absent spec renders hint.
+- Stateless — N/A; absent spec renders hint.
 
 ## Sibling-Sink Inventory
-- Checked compact.go and types.go.
+- Checked ` + "`compact.go`" + ` and ` + "`types.go`" + `.
 
 ## Hard-Blocker & Trust-Boundary Check
 - No hand-rolled grammar parsers.
 - Open Decisions / Unvetted Dependencies: Need owner sign-off on flag name
 
 ## Work Slices & Test Matrix
-- Slice 2C: hooks compact and guard_subagent unit tests.
+- Slice 2C: ` + "`internal/hooks/compact.go`" + ` and ` + "`guard_subagent`" + ` unit tests.
 `
 
 func TestBuildCompactReminder_ArchitectSpecReinjection(t *testing.T) {
@@ -1995,7 +2026,7 @@ func TestBuildCompactReminder_ArchitectSpecReinjection(t *testing.T) {
 		}
 
 		// I7C-3: verify syncCoordinatorAckLatch persists Format on Stop-capable harnesses.
-		repo, home, env := initTestGitRepo(t, strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)+"\n[stewardkit.specialists]\ncoordinator_model_routing = \"advisory\"\n")
+		repo, home, env := initTestGitRepo(t, strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)+"\n[stewardkit.specialists]\ncoordinator_model_routing = \"advisory\"\ncoordinator_ack_pause = \"always\"\n")
 		ctx := context.Background()
 		if _, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
 			Event:     GuardEventSessionStart,
@@ -2042,12 +2073,19 @@ func TestBuildCompactReminder_ArchitectSpecReinjection(t *testing.T) {
 		}, config.ResolveOptions{HomeDir: home, Env: env}); err != nil {
 			t.Fatalf("RecordObservedSpawn(architect): %v", err)
 		}
+		// SaveBranchSpec must reject literal "HEAD" fail-closed.
 		if _, err := sweepreceipt.SaveBranchSpec(ctx, repo, cfg, "HEAD", sampleValidCompactArchitectSpec, sweepreceipt.SaveSpecOptions{
 			ResolveOpts: config.ResolveOptions{HomeDir: home, Env: env},
 			Now:         nowFn,
-		}); err != nil {
-			t.Fatalf("SaveBranchSpec(HEAD): %v", err)
+		}); err == nil {
+			t.Fatalf("SaveBranchSpec(HEAD) unexpectedly succeeded, want fail-closed error")
 		}
+		// Seed a literal "HEAD" branch spec directly on disk in the external store to prove detached HEAD never probes it.
+		specDir, err := config.ExternalStateDir(repo, config.ResolveOptions{HomeDir: home, Env: env})
+		if err != nil {
+			t.Fatalf("ExternalStateDir: %v", err)
+		}
+		writeTestFile(t, filepath.Join(specDir, "specs", "head.md"), sampleValidCompactArchitectSpec, 0o600)
 		// In per-branch directory mode (docs.findings = "docs/findings"), seed docs/findings/head.md
 		// to prove detached HEAD leaves listOpts.Branch nil and never loads a literal "HEAD" branch ledger.
 		writeTestFile(t, filepath.Join(repo, "docs", "findings", "head.md"), "# Findings & Sweep Log\n\n## Active Branch Steps & Kept Findings\n\n| ID | Triage | Bar | Status | Summary |\n| --- | --- | --- | --- | --- |\n| `F-HEAD` | Keep | Bar #1 | Open | bogus head finding |\n", 0o644)
@@ -2090,4 +2128,308 @@ func TestBuildCompactReminder_ArchitectSpecReinjection(t *testing.T) {
 			t.Errorf("expected OpenFindingsCount == 0 on detached HEAD (must not load docs/findings/head.md), got %d", res.OpenFindingsCount)
 		}
 	})
+}
+
+func TestCompactReminderCoordinatorHintConfigDriven(t *testing.T) {
+	ctx := context.Background()
+	// light profile with coordinator_ack_pause = "escalated" emits Optional Coordinator Skill Hint.
+	lightTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "light"`, 1) +
+		"\n[stewardkit.specialists]\ncoordinator_ack_pause = \"escalated\"\n"
+	repo, home, env := initTestGitRepo(t, lightTOML)
+	res, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+		Event:   GuardEventSessionStart,
+		HomeDir: home,
+		Env:     env,
+	})
+	if err != nil {
+		t.Fatalf("BuildCompactReminder(light+escalated): %v", err)
+	}
+	if !strings.Contains(res.ReminderMarkdown, "Optional Coordinator Skill Hint") {
+		t.Fatalf("expected Optional Coordinator Skill Hint when coordinator_ack_pause=escalated under light:\n%s", res.ReminderMarkdown)
+	}
+
+	// strict profile with coordinator_ack_pause = "off" and no workflow suppresses the hint.
+	strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
+		"\n[stewardkit.specialists]\ncoordinator_ack_pause = \"off\"\n"
+	repo2, home2, env2 := initTestGitRepo(t, strictTOML)
+	res2, err := BuildCompactReminder(ctx, repo2, CompactReminderOptions{
+		Event:   GuardEventSessionStart,
+		HomeDir: home2,
+		Env:     env2,
+	})
+	if err != nil {
+		t.Fatalf("BuildCompactReminder(strict+off): %v", err)
+	}
+	if strings.Contains(res2.ReminderMarkdown, "Optional Coordinator Skill Hint") {
+		t.Fatalf("expected Optional Coordinator Skill Hint suppressed when coordinator_ack_pause=off and no workflow:\n%s", res2.ReminderMarkdown)
+	}
+}
+
+func TestCompactReminderCoordinatorHonorsTierMapAndStrictEnforcement(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	toml := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)
+	repo, home, env := initTestGitRepo(t, toml)
+	runTestGit(t, repo, "checkout", "-b", "feat/coord-tiermap-override")
+
+	localTOML := `
+[stewardkit.specialists]
+model_routing = "recommended"
+coordinator_model_routing = "advisory"
+coordinator_ack_pause = "escalated"
+model_floor_enforcement = "advisory"
+
+[stewardkit.workflow]
+state_machine = "advisory"
+
+[stewardkit.specialists.tier_map.antigravity.domains]
+coordinator = "Custom Coordinator Model"
+`
+	writeTestFile(t, filepath.Join(repo, config.LocalConfigFilename), localTOML, 0o644)
+
+	res, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+		Event:   GuardEventSessionStart,
+		Format:  HookFormatAntigravity,
+		HomeDir: home,
+		Env:     env,
+	})
+	if err != nil {
+		t.Fatalf("BuildCompactReminder: %v", err)
+	}
+	if res.CoordinatorRecommendation == nil {
+		t.Fatalf("expected non-nil CoordinatorRecommendation")
+	}
+	if got := res.CoordinatorRecommendation.TierMapModels["antigravity"]; !strings.Contains(strings.Join(got, ","), "Custom Coordinator Model") {
+		t.Errorf("CoordinatorRecommendation.TierMapModels[antigravity] = %v, want Custom Coordinator Model override", got)
+	}
+}
+
+func TestCompactReminderTwoPassANSIBiDiSecretRedaction(t *testing.T) {
+	t.Parallel()
+	splitSecret := "ghp_\x1b[31m1234567890\u202e12345678901234567890123456\x1b[0m"
+	rawSecret := "ghp_" + "1234567890" + "12345678901234567890123456"
+
+	res := &CompactReminderResult{
+		Mode:                    "project",
+		Profile:                 "strict",
+		OrchestrationMode:       "subagents",
+		Branch:                  "feat/" + splitSecret,
+		HeadSHA:                 "abc123-" + splitSecret,
+		ModelRouting:            "recommended",
+		CoordinatorModelRouting: "advisory",
+		CoordinatorSkillPath:    "skills/" + splitSecret + "/SKILL.md",
+		CoordinatorRecommendation: &skills.CoordinatorRecommendation{
+			Phase:  "escalated",
+			Tier:   "flagship",
+			Effort: "high",
+			Reason: "reason " + splitSecret,
+			TierMapModels: map[string][]string{
+				"antigravity": {"model-" + splitSecret},
+			},
+		},
+		TierMap: map[string]config.HarnessTierMap{
+			"antigravity": {
+				Standard: []string{"std-" + splitSecret},
+				Domains:  map[string][]string{"dom-" + splitSecret: {"dm-" + splitSecret}},
+			},
+		},
+		RequiredReads: []string{"read/" + splitSecret + ".md"},
+	}
+
+	out := formatCompactReminderMarkdownWithSpecWarning(res, []string{"warn " + splitSecret}, "specwarn "+splitSecret, nil, "")
+	if strings.Contains(out, rawSecret) || strings.Contains(out, "1234567890123456") {
+		t.Errorf("formatCompactReminderMarkdownWithSpecWarning leaked ANSI/BiDi-split secret:\n%s", out)
+	}
+}
+
+func TestCompactReminderLockedBaseRefAndUnresolvableFallback(t *testing.T) {
+	ctx := context.Background()
+	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+	runGit := func(args ...string) string {
+		t.Helper()
+		return runTestGit(t, repo, args...)
+	}
+	runGit("checkout", "-b", "release/next")
+	writeTestFile(t, filepath.Join(repo, "rel.go"), "package rel\n", 0o644)
+	runGit("add", "rel.go")
+	runGit("commit", "-m", "release base")
+	runGit("checkout", "-b", "feat/compact-locked")
+	writeTestFile(t, filepath.Join(repo, "feat.go"), "package rel\nfunc F() int { return 1 }\n", 0o644)
+	runGit("add", "feat.go")
+	runGit("commit", "-m", "feat commit")
+	headSHA := runGit("rev-parse", "HEAD")
+
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	treeHash, _, err := sweepreceipt.ComputeNonExemptTreeHash(ctx, repo, "release/next", headSHA, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sweepreceipt.RecordPendingReceipt(
+		repo,
+		"release/next",
+		headSHA,
+		treeHash,
+		false,
+		[]string{sweepreceipt.PassCodeReview, sweepreceipt.PassTriage},
+		cfg,
+		config.ResolveOptions{HomeDir: home, Env: env},
+	); err != nil {
+		t.Fatalf("RecordPendingReceipt: %v", err)
+	}
+	// Stamp required passes so VerifyReceipt returns OK against release/next.
+	for _, pass := range []string{sweepreceipt.PassCodeReview, sweepreceipt.PassTriage} {
+		if _, err := sweepreceipt.StampPass(ctx, repo, sweepreceipt.StampOptions{
+			Pass:        pass,
+			BaseRef:     "release/next",
+			Findings:    0,
+			AgentID:     "agent-" + pass,
+			LoadedSkill: "steward-sweep",
+			HomeDir:     home,
+			Config:      cfg,
+			Env:         env,
+		}); err != nil {
+			t.Fatalf("StampPass(%s): %v", pass, err)
+		}
+	}
+	now := time.Now().UTC()
+	nowFn := func() time.Time { now = now.Add(time.Second); return now }
+	wfOpts := sweepreceipt.WorkflowOptions{Branch: "feat/compact-locked", BaseRef: "release/next", HomeDir: home, Config: cfg, Env: env, Now: nowFn}
+	if _, err := sweepreceipt.InitBranchWorkflow(ctx, repo, sweepreceipt.InitWorkflowOptions{WorkflowOptions: wfOpts, PlanMode: sweepreceipt.PlanModeDetailed}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sweepreceipt.ConfirmBranchWorkflowPlan(ctx, repo, sweepreceipt.ConfirmPlanOptions{WorkflowOptions: wfOpts, OwnerApproved: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sweepreceipt.AddWorkflowTask(ctx, repo, sweepreceipt.AddTaskOptions{WorkflowOptions: wfOpts, Task: sweepreceipt.WorkflowTask{ID: "aud-1", Title: "Audit", Slot: sweepreceipt.TaskSlotInLoop}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{WorkflowOptions: wfOpts, ToPhase: sweepreceipt.WorkflowPhaseS4}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{WorkflowOptions: wfOpts, ToPhase: sweepreceipt.WorkflowPhaseS6}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{WorkflowOptions: wfOpts, ToPhase: sweepreceipt.WorkflowPhaseS7}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sweepreceipt.MarkWorkflowSweptClean(ctx, repo, cfg, "feat/compact-locked", "release/next", headSHA, treeHash, false, config.ResolveOptions{HomeDir: home, Env: env}, nowFn); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+		Event:   GuardEventSessionStart,
+		Format:  HookFormatAntigravity,
+		HomeDir: home,
+		Env:     env,
+	})
+	if err != nil {
+		t.Fatalf("BuildCompactReminder: %v", err)
+	}
+	if res.ReceiptStatus != ReceiptStatusVerified {
+		t.Errorf("ReceiptStatus = %q, want %q against locked release/next", res.ReceiptStatus, ReceiptStatusVerified)
+	}
+	if res.Workflow == nil || res.Workflow.Phase != sweepreceipt.WorkflowPhaseS8 || res.Workflow.CommitStatus != sweepreceipt.CommitStatusSweptClean {
+		t.Fatalf("Workflow = %+v, want S8/SWEPT_CLEAN without false drift", res.Workflow)
+	}
+
+	// Unresolvable locked state.BaseRef falls back cleanly without failing BuildCompactReminder.
+	wfDir, err := sweepreceipt.ResolveWorkflowStoreDir(repo, config.ResolveOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	branchKey, err := sweepreceipt.SpecBranchKey("feat/compact-locked")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wfPath := filepath.Join(wfDir, branchKey+".json")
+	raw, err := os.ReadFile(wfPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := strings.Replace(string(raw), `"release/next"`, `"refs/heads/deleted-base"`, 1)
+	if err := os.WriteFile(wfPath, []byte(updated), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resFallback, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+		Event:   GuardEventSessionStart,
+		Format:  HookFormatAntigravity,
+		HomeDir: home,
+		Env:     env,
+	})
+	if err != nil {
+		t.Fatalf("BuildCompactReminder fallback on unresolvable base: %v", err)
+	}
+	if !resFallback.OK {
+		t.Fatalf("expected OK=true on unresolvable locked base fallback, got %+v", resFallback)
+	}
+}
+
+func TestCompactReminderStateMachineOffAndCaseInsensitiveHEAD(t *testing.T) {
+	ctx := context.Background()
+	toml := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
+		"\n[stewardkit.workflow]\nstate_machine = \"off\"\n"
+	repo, home, env := initTestGitRepo(t, toml)
+	runTestGit(t, repo, "checkout", "-b", "feat/wf-off-compact")
+
+	// Seed a workflow state file that would populate res.Workflow if read.
+	wfDir, err := sweepreceipt.ResolveWorkflowStoreDir(repo, config.ResolveOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(wfDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	branchKey, err := sweepreceipt.SpecBranchKey("feat/wf-off-compact")
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := &sweepreceipt.BranchWorkflowState{
+		SchemaVersion: 1,
+		Branch:        "feat/wf-off-compact",
+		BaseRef:       "main",
+		Phase:         sweepreceipt.WorkflowPhaseS6,
+		CommitStatus:  sweepreceipt.CommitStatusUncommitted,
+		PlanMode:      "detailed",
+		Tasks:         []sweepreceipt.WorkflowTask{},
+		History:       []sweepreceipt.WorkflowTransitionEntry{},
+	}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wfDir, branchKey+".json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+		Event:   GuardEventSessionStart,
+		Format:  HookFormatAntigravity,
+		HomeDir: home,
+		Env:     env,
+	})
+	if err != nil {
+		t.Fatalf("BuildCompactReminder(state_machine=off): %v", err)
+	}
+	if res.Workflow != nil {
+		t.Fatalf("expected res.Workflow == nil when workflow.state_machine=off, got %+v", res.Workflow)
+	}
+
+	// Lowercase "head" in markdown formatting renders as "(detached)".
+	md := formatCompactReminderMarkdownWithSpecWarning(&CompactReminderResult{
+		Event:             GuardEventSessionStart,
+		Mode:              config.ModeProject,
+		Profile:           "strict",
+		OrchestrationMode: "auto",
+		PushPolicy:        "on-delivery",
+		DeliveryMode:      "pull-request",
+		ReceiptStatus:     ReceiptStatusMissing,
+		Branch:            "head",
+		HeadSHA:           "abc1234",
+	}, nil, "", nil, "off")
+	if !strings.Contains(md, "(detached)") {
+		t.Fatalf("expected lowercase branch %q to render as (detached), got:\n%s", "head", md)
+	}
 }

@@ -202,7 +202,7 @@ func buildInitConfig(opts InitOptions) (*config.Config, error) {
 	if opts.ReleaseAudit != nil && !*opts.ReleaseAudit {
 		relMode = "off"
 	}
-	specCfg := config.DefaultSpecialistsConfigForProfile(base.Profile)
+	specCfg := base.Specialists
 	if opts.NoArchitectHandoff {
 		specCfg.ArchitectHandoff = "off"
 	}
@@ -250,6 +250,7 @@ func buildInitConfig(opts InitOptions) (*config.Config, error) {
 		},
 		Docs:           docsCfg,
 		Tests:          config.TestsConfig{Roots: testRoots, CheckDocReaders: true, IgnoreGlobs: []string{}, Command: []string{}},
+		Workflow:       base.Workflow,
 		Specialists:    specCfg,
 		Simplify:       config.DefaultSimplifyConfig(base.Profile),
 		LocalOverrides: []string{},
@@ -289,7 +290,7 @@ func planInitScaffolds(root string, rootExists bool, cfg *config.Config, opts In
 		}
 		scaffolds = append(scaffolds, initScaffoldEntry{relPath: testsTarget, content: templates.RenderTestsScaffold(cfg)})
 	}
-	if cfg.Profile != "light" {
+	if cfg.Workflow.FindingsHygieneMode != "off" {
 		if cfg.Docs.Findings != "" {
 			findingsTarget, err := resolveScaffoldTarget(root, rootExists, cfg.Docs.Findings)
 			if err != nil {

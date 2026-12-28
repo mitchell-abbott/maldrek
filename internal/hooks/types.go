@@ -452,14 +452,30 @@ func (d *GuardDecision) RedactedCopy() GuardDecision {
 		cp := d.HookSpecificOutput.RedactedCopy()
 		hookOut = &cp
 	}
+	redEvent := prescreens.RedactSecretsInText(d.Event)
+	redDecision := prescreens.RedactSecretsInText(d.Decision)
+	redReason := prescreens.RedactSecretsInText(d.Reason)
+	redAddCtx := prescreens.RedactSecretsInText(d.AdditionalContext)
+	if redDecision == GuardDecisionAllow && redAddCtx != "" {
+		if hookOut != nil {
+			hookOut.AdditionalContext = redAddCtx
+		} else if redEvent == GuardEventPreToolUse || redEvent == GuardEventPostToolUse {
+			hookOut = &ClaudeHookSpecificOutput{
+				HookEventName:            redEvent,
+				PermissionDecision:       GuardDecisionAllow,
+				PermissionDecisionReason: redReason,
+				AdditionalContext:        redAddCtx,
+			}
+		}
+	}
 	return GuardDecision{
 		OK:                 d.OK,
 		Mode:               prescreens.RedactSecretsInText(d.Mode),
-		Event:              prescreens.RedactSecretsInText(d.Event),
-		Decision:           prescreens.RedactSecretsInText(d.Decision),
-		Reason:             prescreens.RedactSecretsInText(d.Reason),
+		Event:              redEvent,
+		Decision:           redDecision,
+		Reason:             redReason,
 		Rule:               prescreens.RedactSecretsInText(d.Rule),
-		AdditionalContext:  prescreens.RedactSecretsInText(d.AdditionalContext),
+		AdditionalContext:  redAddCtx,
 		AllowOnceConsumed:  d.AllowOnceConsumed,
 		HookSpecificOutput: hookOut,
 		EffectiveFormat:    d.EffectiveFormat,
@@ -545,6 +561,42 @@ func (s CompactArchitectSpec) MarshalJSON() ([]byte, error) {
 	return prescreens.MarshalJSONNoEscape(compactArchitectSpecAlias(s.RedactedCopy()))
 }
 
+// CompactWorkflowState summarizes the active branch's external workflow state
+// machine for post-compaction / session-start re-injection (Defense #4).
+type CompactWorkflowState struct {
+	Phase            string   `json:"phase"`
+	CommitStatus     string   `json:"commit_status"`
+	PlanMode         string   `json:"plan_mode"`
+	PlanConfirmed    bool     `json:"plan_confirmed"`
+	LockedTasks      []string `json:"locked_tasks"`
+	NextRequiredStep string   `json:"next_required_step"`
+}
+
+// RedactedCopy returns a deep, non-mutating copy of CompactWorkflowState with
+// guaranteed non-nil slices and defense-in-depth secret redaction.
+func (w *CompactWorkflowState) RedactedCopy() CompactWorkflowState {
+	if w == nil {
+		return CompactWorkflowState{
+			LockedTasks: []string{},
+		}
+	}
+	return CompactWorkflowState{
+		Phase:            sanitizeCompactSpecInline(w.Phase),
+		CommitStatus:     sanitizeCompactSpecInline(w.CommitStatus),
+		PlanMode:         sanitizeCompactSpecInline(w.PlanMode),
+		PlanConfirmed:    w.PlanConfirmed,
+		LockedTasks:      prescreens.RedactStringSlice(w.LockedTasks),
+		NextRequiredStep: sanitizeCompactSpecInline(w.NextRequiredStep),
+	}
+}
+
+// MarshalJSON serializes CompactWorkflowState with SetEscapeHTML(false),
+// non-nil arrays, and defense-in-depth secret redaction.
+func (w CompactWorkflowState) MarshalJSON() ([]byte, error) {
+	type compactWorkflowStateAlias CompactWorkflowState
+	return prescreens.MarshalJSONNoEscape(compactWorkflowStateAlias(w.RedactedCopy()))
+}
+
 // CompactReminderResult is returned by BuildCompactReminder.
 type CompactReminderResult struct {
 	OK                        bool                              `json:"ok"`
@@ -561,6 +613,7 @@ type CompactReminderResult struct {
 	TierMap                   map[string]config.HarnessTierMap  `json:"tier_map,omitempty"`
 	ArchitectHandoff          string                            `json:"architect_handoff,omitempty"`
 	ArchitectSpec             *CompactArchitectSpec             `json:"architect_spec,omitempty"`
+	Workflow                  *CompactWorkflowState             `json:"workflow,omitempty"`
 	Branch                    string                            `json:"branch"`
 	HeadSHA                   string                            `json:"head_sha"`
 	FreezeActive              bool                              `json:"freeze_active"`
@@ -595,6 +648,11 @@ func (r *CompactReminderResult) RedactedCopy() CompactReminderResult {
 		cp := r.ArchitectSpec.RedactedCopy()
 		archSpecOut = &cp
 	}
+	var wfOut *CompactWorkflowState
+	if r.Workflow != nil {
+		cp := r.Workflow.RedactedCopy()
+		wfOut = &cp
+	}
 	return CompactReminderResult{
 		OK:                        r.OK,
 		Mode:                      prescreens.RedactSecretsInText(r.Mode),
@@ -610,6 +668,7 @@ func (r *CompactReminderResult) RedactedCopy() CompactReminderResult {
 		TierMap:                   config.RedactedTierMap(r.TierMap),
 		ArchitectHandoff:          sanitizeCompactSpecInline(r.ArchitectHandoff),
 		ArchitectSpec:             archSpecOut,
+		Workflow:                  wfOut,
 		Branch:                    prescreens.RedactSecretsInText(r.Branch),
 		HeadSHA:                   prescreens.RedactSecretsInText(r.HeadSHA),
 		FreezeActive:              r.FreezeActive,

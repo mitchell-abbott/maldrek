@@ -347,12 +347,61 @@ func TestIsWithinRootForOS(t *testing.T) {
 			{`c:/Users/Alice`, true},
 			{`\\server\share`, true},
 			{`\\server\share\sub`, true},
+			{`//server/share`, true},
+			{`//server/share/sub`, true},
 			{`\\server`, false},
+			{`\\`, false},
 			{`\\\server\share`, false},
-			{`\\/server/share`, false},
+			{`\\server\\share`, false},
 		} {
 			if got := IsTrulyAbsoluteEnvPath(tc.in); got != tc.want {
 				t.Errorf("IsTrulyAbsoluteEnvPath(%q) = %v, want %v", tc.in, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("IsTrulyAbsoluteEnvPathForOS", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			in   string
+			plat string
+			want bool
+		}{
+			// POSIX platforms (linux, darwin)
+			{"", "linux", false},
+			{"/tmp/dir", "linux", true},
+			{"/tmp/dir", "darwin", true},
+			{"/tmp/\x00dir", "linux", false},
+			{"relative/dir", "linux", false},
+			{`C:\Users\Alice`, "linux", false},
+			{`C:/Users/Alice`, "linux", false},
+			{`C:\Users\Alice`, "darwin", false},
+			{`\\server\share`, "linux", false},
+			// Windows platforms (windows, win32)
+			{"", "windows", false},
+			{"/tmp/dir", "windows", false},
+			{"/tmp/dir", "win32", false},
+			{"relative/dir", "windows", false},
+			{`\rootrel`, "windows", false},
+			{`C:rel`, "windows", false},
+			{`C:\Users\Alice`, "windows", true},
+			{`C:\Users\Alice`, "win32", true},
+			{`c:/Users/Alice`, "windows", true},
+			{`C:\Users\x00` + "\x00bad", "windows", false},
+			{`\\server\share`, "windows", true},
+			{`\\server\share\sub`, "windows", true},
+			{`//server/share`, "windows", true},
+			{`//server/share/sub`, "win32", true},
+			{`\\server`, "windows", false},
+			{`\\`, "windows", false},
+			{`\\\a\b`, "windows", false},
+			{`\\server\\share`, "windows", false},
+			// Empty platform defaults to runtime.GOOS
+			{"/tmp/dir", "", runtime.GOOS != "windows"},
+			{`C:\Users\Alice`, "", runtime.GOOS == "windows"},
+		} {
+			if got := IsTrulyAbsoluteEnvPathForOS(tc.in, tc.plat); got != tc.want {
+				t.Errorf("IsTrulyAbsoluteEnvPathForOS(%q, %q) = %v, want %v", tc.in, tc.plat, got, tc.want)
 			}
 		}
 	})
@@ -2183,4 +2232,25 @@ func TestOpenRootAncestorWalkers(t *testing.T) {
 			_ = litRes.Close()
 		}
 	})
+}
+
+func TestIsWindowsPlatform(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		plat string
+		want bool
+	}{
+		{"windows", true},
+		{"WINDOWS", true},
+		{"win32", true},
+		{"WIN32", true},
+		{" linux ", false},
+		{"darwin", false},
+		{"", false},
+	}
+	for _, tc := range cases {
+		if got := IsWindowsPlatform(tc.plat); got != tc.want {
+			t.Errorf("IsWindowsPlatform(%q) = %v, want %v", tc.plat, got, tc.want)
+		}
+	}
 }

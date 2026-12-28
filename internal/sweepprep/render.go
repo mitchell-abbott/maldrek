@@ -107,21 +107,29 @@ func renderLiveRepoContextLines(pkt *skills.RepoContextPacket) []string {
 	return out
 }
 
-func renderSimplifyFocusLine(profile, orchMode string) string {
+func resolveRenderIndependentTriage(ptr *bool, profile string) bool {
+	if ptr != nil {
+		return *ptr
+	}
+	return strings.ToLower(strings.TrimSpace(profile)) != "light"
+}
+
+func renderSimplifyFocusLineWithTriage(profile, orchMode string, indepTriage bool) string {
 	if orchMode == "" {
 		orchMode = "auto"
 	}
 	isSingle := orchMode == "single-agent"
-	isLight := profile == "light"
+	noTriage := !indepTriage
+	const skipLabel = "independent triage is skipped (`workflow.independent_triage = false`)"
 	switch {
-	case isSingle && isLight:
-		return "- **Simplification Focus:** Review diff-scoped candidates using a dedicated single-agent Simplification Reviewer hat (no subagent delegation; independent triage is skipped by `light` profile policy; Lossless Invariants, Rule-of-Three, zero-caller verification)."
+	case isSingle && noTriage:
+		return fmt.Sprintf("- **Simplification Focus:** Review diff-scoped candidates using a dedicated single-agent Simplification Reviewer hat (no subagent delegation; %s; Lossless Invariants, Rule-of-Three, zero-caller verification).", skipLabel)
 	case isSingle:
 		return "- **Simplification Focus:** Review diff-scoped candidates using a dedicated single-agent Simplification Reviewer hat and a separate Triage hat (no subagent delegation; Lossless Invariants, Rule-of-Three, zero-caller verification)."
-	case isLight && orchMode == "auto":
-		return "- **Simplification Focus:** Review diff-scoped candidates with the `refactoring` specialist (or a dedicated single-agent Simplification Reviewer hat if subagents are unavailable; independent triage is skipped by `light` profile policy; Lossless Invariants, Rule-of-Three, zero-caller verification)."
-	case isLight:
-		return "- **Simplification Focus:** Review diff-scoped candidates with the `refactoring` specialist (independent triage is skipped by `light` profile policy; Lossless Invariants, Rule-of-Three, zero-caller verification)."
+	case noTriage && orchMode == "auto":
+		return fmt.Sprintf("- **Simplification Focus:** Review diff-scoped candidates with the `refactoring` specialist (or a dedicated single-agent Simplification Reviewer hat if subagents are unavailable; %s; Lossless Invariants, Rule-of-Three, zero-caller verification).", skipLabel)
+	case noTriage:
+		return fmt.Sprintf("- **Simplification Focus:** Review diff-scoped candidates with the `refactoring` specialist (%s; Lossless Invariants, Rule-of-Three, zero-caller verification).", skipLabel)
 	case orchMode == "auto":
 		return "- **Simplification Focus:** Review diff-scoped candidates with the `refactoring` specialist and independent `triage` (or dedicated single-agent Simplification Reviewer and separate Triage hats if subagents are unavailable; Lossless Invariants, Rule-of-Three, zero-caller verification)."
 	default:
@@ -129,23 +137,24 @@ func renderSimplifyFocusLine(profile, orchMode string) string {
 	}
 }
 
-func renderSimplifyTriggerGuidance(profile, orchMode string) string {
+func renderSimplifyTriggerGuidanceWithTriage(profile, orchMode string, indepTriage bool) string {
 	if orchMode == "" {
 		orchMode = "auto"
 	}
 	isSingle := orchMode == "single-agent"
-	isLight := profile == "light"
+	noTriage := !indepTriage
+	const skipLabel = "independent triage is skipped (`workflow.independent_triage = false`)"
 	const prefix = "Diff-scoped simplification candidates were automatically detected (`simplify.auto_sweep = true`). "
 	const suffix = " to enforce Lossless Invariants, Rule-of-Three discipline, and zero-caller verification — and fix valid diff-scoped clones, complexity hotspots, unused private helpers, and trivial redundancies in the fix round rather than dropping warnings."
 	switch {
-	case isSingle && isLight:
-		return prefix + "Switch to a dedicated single-agent Simplification Reviewer hat (no subagent delegation; independent triage is skipped by `light` profile policy)" + suffix
+	case isSingle && noTriage:
+		return prefix + fmt.Sprintf("Switch to a dedicated single-agent Simplification Reviewer hat (no subagent delegation; %s)", skipLabel) + suffix
 	case isSingle:
 		return prefix + "Switch to a dedicated single-agent Simplification Reviewer hat followed by a separate Triage hat (no subagent delegation)" + suffix
-	case isLight && orchMode == "auto":
-		return prefix + "Bind the `refactoring` specialist (or use a dedicated single-agent Simplification Reviewer hat if subagents are unavailable; independent triage is skipped by `light` profile policy)" + suffix
-	case isLight:
-		return prefix + "Bind the `refactoring` specialist (independent triage is skipped by `light` profile policy)" + suffix
+	case noTriage && orchMode == "auto":
+		return prefix + fmt.Sprintf("Bind the `refactoring` specialist (or use a dedicated single-agent Simplification Reviewer hat if subagents are unavailable; %s)", skipLabel) + suffix
+	case noTriage:
+		return prefix + fmt.Sprintf("Bind the `refactoring` specialist (%s)", skipLabel) + suffix
 	case orchMode == "auto":
 		return prefix + "Bind the `refactoring` specialist alongside independent `triage` (or switch to dedicated single-agent Simplification Reviewer and separate Triage hats if subagents are unavailable)" + suffix
 	default:
@@ -153,16 +162,22 @@ func renderSimplifyTriggerGuidance(profile, orchMode string) string {
 	}
 }
 
-func renderLightProfileSimplifyAdvisory(orchMode string) string {
+func renderNoIndependentTriageSimplifyAdvisory(profile, orchMode string) string {
+	_ = profile
+	const prefix = "Independent triage disabled (`workflow.independent_triage = false`):"
 	if orchMode == "single-agent" {
-		return "_Light profile (`profile = light`): independent triage is skipped by policy; use a dedicated single-agent Simplification Reviewer hat (subagent specialist binding is inactive under `orchestration_mode = single-agent`)._"
+		return fmt.Sprintf("_%s independent triage is skipped by policy; use a dedicated single-agent Simplification Reviewer hat (subagent specialist binding is inactive under `orchestration_mode = single-agent`)._", prefix)
 	}
-	return "_Light profile (`profile = light`): independent triage is skipped by policy; refactoring specialist binding remains available._"
+	return fmt.Sprintf("_%s independent triage is skipped by policy; refactoring specialist binding remains available._", prefix)
 }
 
-func renderPerTaskOverlayLines(mode, profile, orchMode, branch, baseRef, headSHA string, sr *skills.DiffSkillRouting, secRequired, perfRequired, simplifyRequired, verifierRequired, releaseRequired bool) []string {
+func renderPerTaskOverlayLines(mode, profile, orchMode, branch, baseRef, headSHA string, sr *skills.DiffSkillRouting, secRequired, perfRequired, simplifyRequired, verifierRequired, releaseRequired bool, indepTriageOpt ...bool) []string {
 	if sr == nil {
 		return nil
+	}
+	indepTriage := strings.ToLower(strings.TrimSpace(profile)) != "light"
+	if len(indepTriageOpt) > 0 {
+		indepTriage = indepTriageOpt[0]
 	}
 	rangeLabel := headSHA
 	if baseRef != "" && headSHA != "" {
@@ -175,7 +190,7 @@ func renderPerTaskOverlayLines(mode, profile, orchMode, branch, baseRef, headSHA
 		fmt.Sprintf("- **Audit Triggers:** security_audit=%t, performance_audit=%t, simplification=%t, verifier_audit=%t, release_audit=%t", secRequired, perfRequired, simplifyRequired, verifierRequired, releaseRequired),
 	}
 	if simplifyRequired {
-		out = append(out, renderSimplifyFocusLine(profile, orchMode))
+		out = append(out, renderSimplifyFocusLineWithTriage(profile, orchMode, indepTriage))
 	}
 	out = append(out, wholeClassSiblingEnumerationMandateLine)
 	out = append(out, "- **Binding Citation Format:** Cite installed specialists as `Loaded skill: <name> (<path>)` and repo/cache tailored specialists as `Loaded skill: <name> (<path>) [tailored]`.")
@@ -301,19 +316,19 @@ func formatInlineTierMapModelsMD(tierMapModels map[string][]string) string {
 	return strings.Join(parts, "; ")
 }
 
-func coordinatorActionGuidanceMD(profile, phase, coordModelRouting string) string {
-	normProfile := strings.ToLower(strings.TrimSpace(profile))
-	if normProfile == "" {
-		normProfile = "standard"
+func coordinatorActionGuidanceMD(ackPause, phase, coordModelRouting string) string {
+	normAck := strings.ToLower(strings.TrimSpace(ackPause))
+	if normAck == "" {
+		normAck = "escalated"
 	}
 	switch strings.ToLower(strings.TrimSpace(coordModelRouting)) {
 	case "off":
 		return ""
 	case "auto":
-		switch normProfile {
-		case "light":
-			return "State a concise 1-line model/effort note only (advisory only; never pause under `light` profile)."
-		case "strict":
+		switch normAck {
+		case "off":
+			return "State a concise 1-line model/effort note only (advisory only; never pause under `specialists.coordinator_ack_pause = off`)."
+		case "always":
 			return "Switch your active model/effort losslessly where natively supported by the harness (stating the reason) whenever your active model/effort does not match the recommended tier/effort above on Turn 0 or phase escalation; when native lossless self-switching is unavailable, degrade to **pausing and verifying with the user** (stating current vs. recommended tier/effort and reason) before proceeding."
 		default:
 			if strings.EqualFold(strings.TrimSpace(phase), "escalated") {
@@ -322,11 +337,11 @@ func coordinatorActionGuidanceMD(profile, phase, coordModelRouting string) strin
 			return "Switch your active model/effort losslessly where natively supported by the harness (stating the reason) when helpful; when native lossless self-switching is unavailable, degrade to stating a concise 1-line self-recommendation on routine Turn 0 (and pausing and verifying with the user on phase escalation)."
 		}
 	default:
-		switch normProfile {
-		case "strict":
+		switch normAck {
+		case "always":
 			return "If your active model/effort does not match the recommended tier/effort above, **pause and verify with the user** (stating current vs. recommended tier/effort and reason) before proceeding on both Turn 0 and phase escalation."
-		case "light":
-			return "State a concise 1-line self-recommendation noting current vs. recommended tier/effort (advisory only; never pause under `light` profile)."
+		case "off":
+			return "State a concise 1-line self-recommendation noting current vs. recommended tier/effort (advisory only; never pause under `specialists.coordinator_ack_pause = off`)."
 		default:
 			if strings.EqualFold(strings.TrimSpace(phase), "escalated") {
 				return "Phase escalated — if your active model/effort does not match the recommended tier/effort above, **pause and verify with the user** (stating current vs. recommended tier/effort and reason) before proceeding."
@@ -376,7 +391,11 @@ func renderCoordinatorRecommendationLines(sr *skills.DiffSkillRouting, profile s
 	if modelsText := formatInlineTierMapModelsMD(rec.TierMapModels); modelsText != "" {
 		out = append(out, fmt.Sprintf("- **Configured Coordinator Models (`tier_map`):** %s", modelsText))
 	}
-	if actionGuidance := coordinatorActionGuidanceMD(profile, rec.Phase, sr.CoordinatorModelRouting); actionGuidance != "" {
+	ackPause := strings.ToLower(strings.TrimSpace(sr.CoordinatorAckPause))
+	if ackPause == "" {
+		ackPause = config.ProfileDefaultsFor(strings.ToLower(strings.TrimSpace(profile))).SpecialistsCoordinatorAckPause
+	}
+	if actionGuidance := coordinatorActionGuidanceMD(ackPause, rec.Phase, sr.CoordinatorModelRouting); actionGuidance != "" {
 		out = append(out, fmt.Sprintf("- **Coordinator Action:** %s", actionGuidance))
 	}
 	if !suppressHint && len(rec.TierMapModels) == 0 && len(sr.TierMap) == 0 {
@@ -386,6 +405,22 @@ func renderCoordinatorRecommendationLines(sr *skills.DiffSkillRouting, profile s
 		out = append(out, "- **Optional Coordinator Skill:** No repo/cache `coordinator` skill bound yet; tailor one anytime via `stewardkit skills tailor-brief --domain coordinator`.")
 	}
 	return out
+}
+
+func effectiveDisplayFloorConfig(tierMap map[string]config.HarnessTierMap, enforcementMode string) *config.Config {
+	if len(tierMap) == 0 {
+		return nil
+	}
+	mode := strings.TrimSpace(enforcementMode)
+	if mode == "" {
+		mode = "enforce"
+	}
+	return &config.Config{
+		Specialists: config.SpecialistsConfig{
+			ModelFloorEnforcement: mode,
+			TierMap:               tierMap,
+		},
+	}
 }
 
 func renderSpecialistBindingsLines(sr *skills.DiffSkillRouting) []string {
@@ -453,8 +488,8 @@ func renderSpecialistBindingsLines(sr *skills.DiffSkillRouting) []string {
 			}
 			tierCell := mdutil.EscapeTableCell(renderInlineCode(prescreens.RedactSecretsInText(tierVal)))
 			effortCell := mdutil.EscapeTableCell(renderInlineCode(prescreens.RedactSecretsInText(effortVal)))
-			minTier, minEffort := skills.DomainMinFloor(dom.Domain)
-			minFloorCell := mdutil.EscapeTableCell(renderInlineCode(minTier + "/" + minEffort))
+			effFloor := skills.ResolveEffectiveDomainFloor(dom.Domain, "", effectiveDisplayFloorConfig(sr.TierMap, sr.ModelFloorEnforcement))
+			minFloorCell := mdutil.EscapeTableCell(renderInlineCode(effFloor.EffectiveMinTier + "/" + effFloor.EffectiveMinEffort))
 			resolvedModelsCell := "-"
 			if modelsText := formatInlineTierMapModelsMD(dom.TierMapModels); modelsText != "" {
 				resolvedModelsCell = mdutil.EscapeTableCell(modelsText)
@@ -860,8 +895,7 @@ func renderArchitectSpecSection(spec *ArchitectSpecSummary) []string {
 		return nil
 	}
 	safe := spec.RedactedCopy()
-	inlineContent, extraTrunc := truncateUTF8Bytes(safe.Content, maxArchitectSpecInlineBytes)
-	truncated := safe.Truncated || extraTrunc
+	inlineContent := safe.Content
 
 	sourceLabel := strings.TrimSpace(safe.Source)
 	if sourceLabel == "" {
@@ -915,13 +949,6 @@ func renderArchitectSpecSection(spec *ArchitectSpecSummary) []string {
 		out = append(out, mdutil.RenderFencedBlock(inlineContent, "markdown"))
 	} else {
 		out = append(out, "_No inline Architect Spec content._")
-	}
-	if truncated {
-		if strings.TrimSpace(safe.Path) != "" {
-			out = append(out, "", fmt.Sprintf("_Architect Spec inline content truncated to 16 KiB (%d bytes); read the complete specification at %s._", maxArchitectSpecInlineBytes, renderInlineCode(safe.Path)))
-		} else {
-			out = append(out, "", fmt.Sprintf("_Architect Spec inline content truncated to 16 KiB (%d bytes)._", maxArchitectSpecInlineBytes))
-		}
 	}
 	return out
 }
@@ -1096,6 +1123,7 @@ func appendSpecialistBindingsBlock(
 type HandoffRenderInput struct {
 	Mode                     string
 	Profile                  string
+	IndependentTriage        *bool
 	Branch                   string
 	BaseRef                  string
 	BaseSHA                  string
@@ -1147,6 +1175,8 @@ type HandoffRenderInput struct {
 	SimplifyReport           *simplify.SimplifyReport
 	ArchitectSpec            *ArchitectSpecSummary
 	ConfigWarnings           []string
+	MultiLanePartition       *MultiLanePartitionJSON
+	UntouchedBranchPackages  []UntouchedBranchPackageJSON
 }
 
 func renderRequiredReviewPassesLines(in HandoffRenderInput) []string {
@@ -1190,14 +1220,14 @@ func renderRequiredReviewPassesLines(in HandoffRenderInput) []string {
 
 	passes := in.RequiredReviewPasses
 	if len(passes) == 0 && !in.ZeroChangeExit {
-		passes = sweepreceipt.ComputeRequiredReviewPasses(
+		passes = sweepreceipt.ComputeRequiredReviewPassesForWorkflow(
 			false,
 			in.SecurityAuditRequired,
 			in.PerformanceAuditRequired,
 			in.SimplifyRequired,
 			in.VerifierAuditRequired,
 			in.ReleaseAuditRequired,
-			in.Profile,
+			resolveRenderIndependentTriage(in.IndependentTriage, in.Profile),
 		)
 	}
 
@@ -1363,7 +1393,8 @@ func renderHandoffBundle(in HandoffRenderInput, alreadyRedacted bool) string {
 		if len(safeSimplifyTriggers) > 0 {
 			trigSummary = strings.Join(safeSimplifyTriggers, ", ")
 		}
-		lines = append(lines, "", "## Simplification Trigger", "", fmt.Sprintf("**Simplification Required:** yes (%s)", trigSummary), "", renderSimplifyTriggerGuidance(in.Profile, orchMode))
+		indepTriage := resolveRenderIndependentTriage(in.IndependentTriage, in.Profile)
+		lines = append(lines, "", "## Simplification Trigger", "", fmt.Sprintf("**Simplification Required:** yes (%s)", trigSummary), "", renderSimplifyTriggerGuidanceWithTriage(in.Profile, orchMode, indepTriage))
 		if len(safeSimplifyTriggers) > 0 {
 			lines = append(lines, "")
 			for _, trig := range safeSimplifyTriggers {
@@ -1382,11 +1413,12 @@ func renderHandoffBundle(in HandoffRenderInput, alreadyRedacted bool) string {
 		lines = append(lines, renderLiveRepoContextLines(in.LiveRepoContext)...)
 	}
 	if in.SpecialistRouting != nil {
+		indepTriage := resolveRenderIndependentTriage(in.IndependentTriage, in.Profile)
 		lines = append(lines, "", "## Per-Task Focus Overlay", "")
-		lines = append(lines, renderPerTaskOverlayLines(in.Mode, in.Profile, orchMode, in.Branch, in.BaseRef, in.HeadSHA, in.SpecialistRouting, in.SecurityAuditRequired, in.PerformanceAuditRequired, in.SimplifyRequired, in.VerifierAuditRequired, in.ReleaseAuditRequired)...)
+		lines = append(lines, renderPerTaskOverlayLines(in.Mode, in.Profile, orchMode, in.Branch, in.BaseRef, in.HeadSHA, in.SpecialistRouting, in.SecurityAuditRequired, in.PerformanceAuditRequired, in.SimplifyRequired, in.VerifierAuditRequired, in.ReleaseAuditRequired, indepTriage)...)
 		var advisory []string
-		if (in.SimplifyMode || in.SimplifyRequired) && in.Profile == "light" {
-			advisory = []string{renderLightProfileSimplifyAdvisory(orchMode), ""}
+		if (in.SimplifyMode || in.SimplifyRequired) && !indepTriage {
+			advisory = []string{renderNoIndependentTriageSimplifyAdvisory(in.Profile, orchMode), ""}
 		}
 		lines = appendSpecialistBindingsBlock(lines, "##", "Recommended Specialist Bindings", in.SpecialistRouting, advisory, in.Profile, true, in.ConfigWarnings)
 	} else if len(filterUserConfigWarnings(in.ConfigWarnings)) > 0 {
@@ -1398,6 +1430,8 @@ func renderHandoffBundle(in HandoffRenderInput, alreadyRedacted bool) string {
 	}
 	lines = append(lines, renderArchitectSpecSection(in.ArchitectSpec)...)
 
+	lines = append(lines, renderMultiLanePartitionSection(in.MultiLanePartition)...)
+	lines = append(lines, renderUntouchedBranchPackagesSection(in.UntouchedBranchPackages)...)
 	lines = append(lines, renderChangedFilesSection(in.ReviewableFiles, in.ExemptFiles)...)
 	lines = append(lines, renderHandoffDiffBlocks(in, safeDiffStat, safeDiffText, safeIncStat, safeIncrementalDiffText)...)
 	if in.SimplifyMode || in.SimplifyRequired {
@@ -1452,6 +1486,7 @@ func renderTestRunSection(tr *TestRunResult) []string {
 type BaselineRenderInput struct {
 	Mode                     string
 	Profile                  string
+	IndependentTriage        *bool
 	Branch                   string
 	HeadSHA                  string
 	Dirty                    bool
@@ -1476,6 +1511,8 @@ type BaselineRenderInput struct {
 	SimplifyReport           *simplify.SimplifyReport
 	SpecialistRouting        *skills.DiffSkillRouting
 	ConfigWarnings           []string
+	MultiLanePartition       *MultiLanePartitionJSON
+	UntouchedBranchPackages  []UntouchedBranchPackageJSON
 }
 
 func renderBaselineChunkPlan(in BaselineRenderInput) []string {
@@ -1640,8 +1677,8 @@ func RenderBaselineBundle(in BaselineRenderInput) string {
 		lines = append(lines, "", "## Simplification & Deduplication Candidates", "")
 		lines = append(lines, renderSimplifyCandidatesSection(in.SimplifyReport)...)
 		var advisory []string
-		if in.Profile == "light" {
-			advisory = []string{renderLightProfileSimplifyAdvisory(orchMode), ""}
+		if !resolveRenderIndependentTriage(in.IndependentTriage, in.Profile) {
+			advisory = []string{renderNoIndependentTriageSimplifyAdvisory(in.Profile, orchMode), ""}
 		}
 		lines = appendSpecialistBindingsBlock(lines, "##", "Simplification Specialist Bindings", in.SpecialistRouting, advisory, in.Profile, false)
 		lines = append(lines, "", "## Lossless Simplification Guardrails", "")
@@ -1665,6 +1702,7 @@ func RenderBaselineBundle(in BaselineRenderInput) string {
 type PreCommitRenderInput struct {
 	Mode                     string
 	Profile                  string
+	IndependentTriage        *bool
 	Branch                   string
 	BaseRef                  string
 	BaseSHA                  string
@@ -1698,12 +1736,18 @@ type PreCommitRenderInput struct {
 	TestResult               *TestRunResult
 	PrescreenFindings        []prescreens.PrescreenFinding
 	OrchestrationMode        string
+	FixVerifyMode            string
+	SiblingsCheckedMode      string
 	PriorFindings            *PreCommitPriorFindings
 	PriorFindingsError       string
 	SiblingSurface           []SiblingSurfaceDir
+	BranchSiblingSurface     []SiblingSurfaceDir
 	ContractDriftPaths       []string
+	SpecBoundaryDrift        []string
 	ArchitectSpec            *ArchitectSpecSummary
 	ConfigWarnings           []string
+	MultiLanePartition       *MultiLanePartitionJSON
+	UntouchedBranchPackages  []UntouchedBranchPackageJSON
 }
 
 func renderPriorFindingsSection(pf *PreCommitPriorFindings, errNote string, alreadyRedacted bool) []string {
@@ -1838,28 +1882,69 @@ func renderPreCommitHeader(in PreCommitRenderInput, orchMode string) []string {
 }
 
 func renderPreCommitSiblingGateSection(in PreCommitRenderInput) []string {
+	fixVerifyMode := strings.ToLower(strings.TrimSpace(in.FixVerifyMode))
+	if fixVerifyMode == "" {
+		fixVerifyMode = "enforce"
+	}
+	siblingsMode := strings.ToLower(strings.TrimSpace(in.SiblingsCheckedMode))
+	if siblingsMode == "" {
+		siblingsMode = "enforce"
+	}
+
 	baseArg := ""
 	if strings.TrimSpace(in.BaseRef) != "" {
 		baseArg = " --base " + skills.ShellQuotePOSIXArg(prescreens.RedactSecretsInText(in.BaseRef))
 	}
 	fixTier, fixEffort := resolvePassStampTierEffort(sweepreceipt.PassFixVerify, in.SpecialistRouting)
+	siblingsFlag := ""
+	if siblingsMode != "off" {
+		siblingsFlag = " --siblings-checked <N>"
+	}
 	fixStampCmd := fmt.Sprintf(
-		"stewardkit sweep-stamp --pre-commit --pass fix-verify%s --agent-id <distinct-triager-id> --loaded-skill <skill> --model-tier %s --effort %s --siblings-checked <N> --findings 0",
+		"stewardkit sweep-stamp --pre-commit --pass fix-verify%s --agent-id <distinct-triager-id> --loaded-skill <skill> --model-tier %s --effort %s%s --findings 0",
 		baseArg,
 		fixTier,
 		fixEffort,
+		siblingsFlag,
 	)
+
+	var ruleLine string
+	switch {
+	case fixVerifyMode == "off":
+		ruleLine = "- **Fix-Verification Mode (`off`):** Pre-Commit Fix-Verification Triage is disabled under `workflow.fix_verify_mode = off`; the sibling surface below is provided for optional context only."
+	case siblingsMode == "off":
+		if fixVerifyMode == "advisory" {
+			ruleLine = "- **Advisory Mode:** Pre-Commit Fix-Verification Triage is advisory under `workflow.fix_verify_mode = advisory`; sibling-checked enforcement is disabled under `workflow.siblings_checked_mode = off`."
+		} else {
+			ruleLine = "- **Sibling Check Disabled (`off`):** `workflow.siblings_checked_mode = off` — `--siblings-checked` is omitted from the stamp command; the sibling surface below is provided for optional review context."
+		}
+	case fixVerifyMode == "advisory" || siblingsMode == "advisory":
+		ruleLine = fmt.Sprintf(
+			"- **Advisory Sibling-Class Verification (`workflow.fix_verify_mode = %s`, `workflow.siblings_checked_mode = %s`):** Pre-Commit Fix-Verification Triage SHOULD verify a `Sibling-Class Coverage Table` covering every sibling sink/caller in both uncommitted touched packages AND `<base>..HEAD` cross-package sibling directories (advisory, non-blocking).",
+			fixVerifyMode,
+			siblingsMode,
+		)
+	default:
+		ruleLine = "- **Fail-Closed Pre-Commit Rejection Rule:** Pre-Commit Fix-Verification Triage MUST verify a `Sibling-Class Coverage Table` covering every sibling sink/caller in both uncommitted touched packages AND `<base>..HEAD` cross-package sibling directories, returning **`FAIL`** if the fix patched only 1 site of a multi-site class."
+	}
+
+	stampNote := fmt.Sprintf("- **Required Stamp Command:** Stage explicit fix paths ('git add -- <paths>'), then stamp: %s", renderInlineCode(fixStampCmd))
+	if siblingsMode != "off" {
+		stampNote += " (if `--siblings-checked 0`, also pass `--sibling-scope-note \"<reason>\"`)."
+	} else {
+		stampNote += "."
+	}
 
 	lines := []string{
 		"",
 		"## Mandatory Sibling-Class Verification Gate",
 		"",
-		"- **Fail-Closed Pre-Commit Rejection Rule:** Pre-Commit Fix-Verification Triage MUST verify a `Sibling-Class Coverage Table` covering every sibling sink/caller in the touched package/surface and return **`FAIL`** if the fix patched only 1 site of a multi-site class.",
-		fmt.Sprintf("- **Required Stamp Command:** %s (if `--siblings-checked 0`, also pass `--sibling-scope-note \"<reason>\"`).", renderInlineCode(fixStampCmd)),
+		ruleLine,
+		stampNote,
 	}
 
 	if len(in.SiblingSurface) > 0 {
-		lines = append(lines, "", "### Touched Directories & Sibling Files", "")
+		lines = append(lines, "", "### Uncommitted Touched Packages", "")
 		for _, entry := range in.SiblingSurface {
 			safeDir := prescreens.RedactSecretsInText(entry.Directory)
 			lines = append(lines, fmt.Sprintf("- **Directory %s** (touched: %s):", renderInlineCode(safeDir), renderInlineCodeList(entry.TouchedFiles)))
@@ -1870,8 +1955,24 @@ func renderPreCommitSiblingGateSection(in PreCommitRenderInput) []string {
 			for _, sib := range entry.SiblingFiles {
 				lines = append(lines, fmt.Sprintf("  - %s", renderInlineCode(prescreens.RedactSecretsInText(sib))))
 			}
-			if entry.Truncated {
-				lines = append(lines, "  - _(sibling list truncated to bounded cap)_")
+		}
+	}
+
+	if len(in.BranchSiblingSurface) > 0 {
+		mbLabel := "<base>"
+		if in.MergeBase != nil && strings.TrimSpace(*in.MergeBase) != "" {
+			mbLabel = strings.TrimSpace(*in.MergeBase)
+		}
+		lines = append(lines, "", fmt.Sprintf("### Branch-Touched Cross-Package Siblings (`%s..HEAD`)", prescreens.RedactSecretsInText(mbLabel)), "")
+		for _, entry := range in.BranchSiblingSurface {
+			safeDir := prescreens.RedactSecretsInText(entry.Directory)
+			lines = append(lines, fmt.Sprintf("- **Directory %s** (branch-touched: %s):", renderInlineCode(safeDir), renderInlineCodeList(entry.TouchedFiles)))
+			if len(entry.SiblingFiles) == 0 {
+				lines = append(lines, "  - _No other tracked regular sibling files in this directory._")
+				continue
+			}
+			for _, sib := range entry.SiblingFiles {
+				lines = append(lines, fmt.Sprintf("  - %s", renderInlineCode(prescreens.RedactSecretsInText(sib))))
 			}
 		}
 	}
@@ -1882,6 +1983,60 @@ func renderPreCommitSiblingGateSection(in PreCommitRenderInput) []string {
 		"",
 		fmt.Sprintf("- **Stamp Command:** %s", renderInlineCode(fixStampCmd)),
 	)
+	return lines
+}
+
+func renderMultiLanePartitionSection(mp *MultiLanePartitionJSON) []string {
+	if mp == nil || !mp.Active || len(mp.Lanes) == 0 {
+		return nil
+	}
+	lines := []string{
+		"",
+		"## Multi-Lane Review Partition",
+		"",
+		fmt.Sprintf("- **Context Budget:** `%d` tokens (source: `%s`) -> `lane_max_bytes = %d` B, `lane_file_trigger = %d` files",
+			mp.ContextTokens, prescreens.RedactSecretsInText(mp.ContextTokensSource), mp.LaneMaxBytes, mp.LaneFileTrigger),
+		fmt.Sprintf("- **Dispatch Guidance:** Partition frozen read-only review passes across the `%d` disjoint subsystem lanes below. *(Under `orchestration_mode = single-agent`: review each lane sequentially in separate focused passes without fabricating parallel subagents.)*",
+			len(mp.Lanes)),
+		"",
+		"| Lane | Subsystems | Files | Diff Bytes | Oversized |",
+		"| --- | --- | ---: | ---: | --- |",
+	}
+	for _, lane := range mp.Lanes {
+		oversized := "no"
+		if lane.Oversized {
+			oversized = "yes"
+		}
+		lines = append(lines, fmt.Sprintf("| %d | %s | %d | %d | %s |",
+			lane.Index, mdutil.EscapeTableCell(renderInlineCodeList(lane.Subsystems)), len(lane.Files), lane.DiffBytes, oversized))
+	}
+	for _, lane := range mp.Lanes {
+		lines = append(lines, "", fmt.Sprintf("#### Lane %d — %s (`%d` bytes)", lane.Index, renderInlineCodeList(lane.Subsystems), lane.DiffBytes))
+		for _, f := range lane.Files {
+			lines = append(lines, fmt.Sprintf("- %s", renderInlineCode(prescreens.RedactSecretsInText(f))))
+		}
+	}
+	return lines
+}
+
+func renderUntouchedBranchPackagesSection(pkgs []UntouchedBranchPackageJSON) []string {
+	if len(pkgs) == 0 {
+		return nil
+	}
+	lines := []string{
+		"",
+		"## Untouched Branch Packages (Anti-Tunnel-Focus Surface)",
+		"",
+		"- **Anti-Tunnel-Focus Mandate:** Recent fix rounds only touched a subset of branch packages. Read-only reviewers MUST also inspect the untouched `<base>..HEAD` packages below rather than tunnel-focusing solely on the incremental diff.",
+		"",
+		"| Directory | Branch-Modified Files (`<base>..HEAD`) |",
+		"| --- | --- |",
+	}
+	for _, p := range pkgs {
+		lines = append(lines, fmt.Sprintf("| %s | %s |",
+			mdutil.EscapeTableCell(renderInlineCode(prescreens.RedactSecretsInText(p.Directory))),
+			mdutil.EscapeTableCell(renderInlineCodeList(p.Files))))
+	}
 	return lines
 }
 
@@ -1900,6 +2055,23 @@ func renderPreCommitSpecContractDriftSection(in PreCommitRenderInput) []string {
 		fmt.Sprintf("- **Contract-Sensitive Files Touched:** %s", renderInlineCodeList(driftPaths)),
 		"- **Fail-Closed Pre-Commit Rejection Rule:** Pre-Commit Fix-Verification Triage MUST return **`FAIL`** if any documented CLI/API contract, guardrail, or workflow rule was restricted, blocked, or downgraded without explicit owner approval. Never resolve a sweep finding by disabling or downgrading a documented user flow without owner sign-off.",
 	}
+}
+
+func renderPreCommitSpecBoundaryDriftSection(in PreCommitRenderInput) []string {
+	if len(in.SpecBoundaryDrift) == 0 {
+		return nil
+	}
+	lines := []string{
+		"",
+		"## Spec Boundary Drift Alert (S5 -> S7B)",
+		"",
+		"- **Architect Spec Revision Trigger:** The uncommitted diff touches boundary-sensitive path(s) not listed in the branch Architect Spec's `proposed_paths` (`workflow.triage_architect_trigger = auto`, `specialists.architect_handoff != off`). Triage MUST evaluate whether to escalate **`S5 -> S7B`** for an updated Architect Spec revision before advancing to `S6`.",
+		"",
+	}
+	for _, item := range in.SpecBoundaryDrift {
+		lines = append(lines, fmt.Sprintf("- %s", renderInlineCode(prescreens.RedactSecretsInText(item))))
+	}
+	return lines
 }
 
 func renderPreCommitBundle(in PreCommitRenderInput, alreadyRedacted bool) string {
@@ -1924,6 +2096,7 @@ func renderPreCommitBundle(in PreCommitRenderInput, alreadyRedacted bool) string
 	if !in.ZeroChangeExit {
 		lines = append(lines, renderPreCommitSiblingGateSection(in)...)
 		lines = append(lines, renderPreCommitSpecContractDriftSection(in)...)
+		lines = append(lines, renderPreCommitSpecBoundaryDriftSection(in)...)
 	}
 
 	if in.LiveRepoContext != nil {
@@ -1931,11 +2104,12 @@ func renderPreCommitBundle(in PreCommitRenderInput, alreadyRedacted bool) string
 		lines = append(lines, renderLiveRepoContextLines(in.LiveRepoContext)...)
 	}
 	if in.SpecialistRouting != nil {
+		indepTriage := resolveRenderIndependentTriage(in.IndependentTriage, in.Profile)
 		lines = append(lines, "", "## Per-Task Focus Overlay", "")
-		lines = append(lines, renderPerTaskOverlayLines(in.Mode, in.Profile, orchMode, in.Branch, in.BaseRef, in.HeadSHA, in.SpecialistRouting, in.SecurityAuditRequired, in.PerformanceAuditRequired, false, in.VerifierAuditRequired, in.ReleaseAuditRequired)...)
+		lines = append(lines, renderPerTaskOverlayLines(in.Mode, in.Profile, orchMode, in.Branch, in.BaseRef, in.HeadSHA, in.SpecialistRouting, in.SecurityAuditRequired, in.PerformanceAuditRequired, false, in.VerifierAuditRequired, in.ReleaseAuditRequired, indepTriage)...)
 		var advisory []string
-		if in.Profile == "light" {
-			advisory = []string{"_Light profile (`profile = light`): independent triage is skipped by policy; specialist bindings below remain available for review._", ""}
+		if !indepTriage {
+			advisory = []string{"_Independent triage disabled (`workflow.independent_triage = false`): independent triage is skipped by policy; specialist bindings below remain available for review._", ""}
 		} else if orchMode == "single-agent" {
 			advisory = []string{"- **Single-Agent Triage Hat:** `orchestration_mode = single-agent` — perform pre-commit fix-verification triage sequentially against the Prior Findings Regression Checklist without subagent delegation.", ""}
 		}
@@ -1949,6 +2123,8 @@ func renderPreCommitBundle(in PreCommitRenderInput, alreadyRedacted bool) string
 	}
 	lines = append(lines, renderArchitectSpecSection(in.ArchitectSpec)...)
 
+	lines = append(lines, renderMultiLanePartitionSection(in.MultiLanePartition)...)
+	lines = append(lines, renderUntouchedBranchPackagesSection(in.UntouchedBranchPackages)...)
 	lines = append(lines, renderChangedFilesSection(in.ReviewableFiles, in.ExemptFiles)...)
 	if len(in.BlockedFiles) > 0 {
 		lines = append(lines, "", fmt.Sprintf("### Blocked Files Excluded (%d)", len(in.BlockedFiles)), "", "_Files matching `git.blocked_staged_globs` are omitted from the diff to prevent secret leakage._", "")

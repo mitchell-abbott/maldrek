@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/mitchell-abbott/stewardkit/internal/config"
 	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
+	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
 	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
 	"github.com/mitchell-abbott/stewardkit/internal/skills"
 )
@@ -106,36 +108,71 @@ func validateStampEffort(raw string) (string, error) {
 	)
 }
 
-func effectiveStampProfile(cfg *config.Config) string {
-	if cfg != nil {
-		if p := strings.ToLower(strings.TrimSpace(cfg.Profile)); p != "" {
-			return p
-		}
-	}
-	return "standard"
-}
-
 func requiresSeverityTallyForPass(pass string, cfg *config.Config) bool {
 	if pass != PassSecurityAudit && pass != PassPerformanceAudit {
 		return false
 	}
-	return effectiveStampProfile(cfg) != "light"
+	if cfg == nil {
+		return true
+	}
+	return cfg.Workflow.IndependentTriage
 }
 
-func requiresModelFlags(cfg *config.Config) (require bool, hasTierMap bool, profile string) {
-	profile = effectiveStampProfile(cfg)
+func resolveActiveHarnessScope(observedHarness string, env map[string]string) string {
+	if h := strings.ToLower(strings.TrimSpace(observedHarness)); h != "" {
+		return h
+	}
+	var raw string
+	if env != nil {
+		raw = env["STEWARDKIT_HARNESS"]
+	} else {
+		raw = os.Getenv("STEWARDKIT_HARNESS")
+	}
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	if trimmed == "" || strings.Contains(trimmed, ",") {
+		return ""
+	}
+	if _, ok := harnesses.Lookup(trimmed); ok {
+		return trimmed
+	}
+	return ""
+}
+
+func resolvePassHarness(pass, treeHash string, recCreatedAt, refTime time.Time, useFallbackWindow bool, entries []ObservedSpawnEntry, env map[string]string) string {
+	explicitHarness := resolveActiveHarnessScope("", env)
+	if explicitHarness != "" {
+		return explicitHarness
+	}
+	if obs, ok := findMatchingObservedSpawn(pass, treeHash, recCreatedAt, refTime, useFallbackWindow, "", entries); ok {
+		return resolveActiveHarnessScope(obs.Harness, env)
+	}
+	return ""
+}
+
+func requiresModelFlags(cfg *config.Config, harness string) (require bool, hasTierMap bool, reqMode string) {
+	reqMode = cfg.EffectiveRequireExplicitModel()
 	modelRouting := config.DefaultSpecialistsModelRouting
 	if cfg != nil {
 		if mr := strings.ToLower(strings.TrimSpace(cfg.Specialists.ModelRouting)); mr != "" {
 			modelRouting = mr
 		}
-		hasTierMap = len(cfg.Specialists.TierMap) > 0
+		if normHarness := strings.ToLower(strings.TrimSpace(harness)); normHarness != "" {
+			hm, ok := cfg.Specialists.TierMap[normHarness]
+			hasTierMap = ok && !hm.IsEmpty()
+		} else {
+			for _, hm := range cfg.Specialists.TierMap {
+				if !hm.IsEmpty() {
+					hasTierMap = true
+					break
+				}
+			}
+		}
 	}
-	if modelRouting == "inherit" {
-		return false, hasTierMap, profile
+	if (cfg != nil && strings.EqualFold(strings.TrimSpace(cfg.OrchestrationMode), "single-agent")) || modelRouting == "inherit" || reqMode == "off" {
+		return false, hasTierMap, reqMode
 	}
-	require = profile == "strict" || (profile == "standard" && hasTierMap)
-	return require, hasTierMap, profile
+	require = reqMode == "always" || (reqMode == "with_tier_map" && hasTierMap)
+	return require, hasTierMap, reqMode
 }
 
 func requiresLoadedSkill(cfg *config.Config) bool {
@@ -170,10 +207,14 @@ func evaluateStampLoadedSkill(pass string, st PassStamp, cfg *config.Config) str
 	}
 	loaded := strings.TrimSpace(st.LoadedSkill)
 	if loaded == "" {
+		profile := strings.ToLower(strings.TrimSpace(cfg.Profile))
+		if profile == "" {
+			profile = "standard"
+		}
 		return fmt.Sprintf(
 			"pass %s requires a non-empty --loaded-skill specialist reference when require_specialist_skills=true (profile=%s, orchestration_mode=%s)",
 			pass,
-			effectiveStampProfile(cfg),
+			profile,
 			cfg.OrchestrationMode,
 		)
 	}
@@ -187,28 +228,31 @@ func evaluateStampLoadedSkill(pass string, st PassStamp, cfg *config.Config) str
 	return ""
 }
 
-func evaluateStampModelFloor(pass string, st PassStamp, cfg *config.Config) (issues []string, warnings []string) {
-	minTier, minEffort := skills.DomainMinFloor(passFloorDomain(pass))
+func evaluateStampModelFloor(pass string, st PassStamp, harness string, cfg *config.Config) (issues []string, warnings []string) {
+	effFloor := skills.ResolveEffectiveDomainFloor(passFloorDomain(pass), harness, cfg)
+	minTier, minEffort := effFloor.EffectiveMinTier, effFloor.EffectiveMinEffort
 	tier := strings.ToLower(strings.TrimSpace(st.ModelTier))
 	effort := strings.ToLower(strings.TrimSpace(st.Effort))
 	fallbackReason := strings.TrimSpace(st.FallbackReason)
-	requireFlags, hasTierMap, profile := requiresModelFlags(cfg)
+	requireFlags, hasTierMap, reqMode := requiresModelFlags(cfg, harness)
+	enforceFloor := effFloor.EnforcementMode == "enforce"
+	advisoryFloor := effFloor.EnforcementMode == "advisory"
 
 	var tierAdvisory, effortAdvisory string
 	switch {
 	case tier == "":
 		if requireFlags {
 			issues = append(issues, fmt.Sprintf(
-				"pass %s is missing required --model-tier (minimum floor: %s) under profile=%s",
+				"pass %s is missing required --model-tier (minimum floor: %s) under require_explicit_model=%s",
 				pass,
 				minTier,
-				profile,
+				reqMode,
 			))
 		} else {
 			tierAdvisory = "omitted model_tier"
 		}
 	case tier == config.ModelTierFallback:
-		if requireFlags && profile == "strict" && hasTierMap && minTier != config.ModelTierLightweight && fallbackReason == "" {
+		if enforceFloor && requireFlags && reqMode == "always" && hasTierMap && minTier != config.ModelTierLightweight && fallbackReason == "" {
 			issues = append(issues, fmt.Sprintf(
 				"pass %s stamped model_tier=fallback without --fallback-reason while tier_map is configured (minimum floor: %s)",
 				pass,
@@ -228,30 +272,35 @@ func evaluateStampModelFloor(pass string, st PassStamp, cfg *config.Config) (iss
 	case !config.ModelTierMeetsFloor(tier, minTier):
 		safeTier := prescreens.RedactSecretsInText(tier)
 		safeMinTier := prescreens.RedactSecretsInText(minTier)
-		issues = append(issues, fmt.Sprintf(
+		msg := fmt.Sprintf(
 			"pass %s stamped model_tier %q below minimum floor %q; re-run pass at >= %s/%s and re-stamp",
 			pass,
 			safeTier,
 			safeMinTier,
 			minTier,
 			minEffort,
-		))
+		)
+		if enforceFloor {
+			issues = append(issues, msg)
+		} else if advisoryFloor {
+			warnings = append(warnings, msg)
+		}
 	}
 
 	switch {
 	case effort == "":
 		if requireFlags {
 			issues = append(issues, fmt.Sprintf(
-				"pass %s is missing required --effort (minimum floor: %s) under profile=%s",
+				"pass %s is missing required --effort (minimum floor: %s) under require_explicit_model=%s",
 				pass,
 				minEffort,
-				profile,
+				reqMode,
 			))
 		} else {
 			effortAdvisory = "omitted effort"
 		}
 	case effort == config.EffortFallback:
-		if requireFlags && profile == "strict" && hasTierMap && minEffort != config.EffortLow && fallbackReason == "" {
+		if enforceFloor && requireFlags && reqMode == "always" && hasTierMap && minEffort != config.EffortLow && fallbackReason == "" {
 			issues = append(issues, fmt.Sprintf(
 				"pass %s stamped effort=fallback without --fallback-reason while tier_map is configured (minimum floor: %s)",
 				pass,
@@ -271,14 +320,19 @@ func evaluateStampModelFloor(pass string, st PassStamp, cfg *config.Config) (iss
 	case !config.EffortMeetsFloor(effort, minEffort):
 		safeEffort := prescreens.RedactSecretsInText(effort)
 		safeMinEffort := prescreens.RedactSecretsInText(minEffort)
-		issues = append(issues, fmt.Sprintf(
+		msg := fmt.Sprintf(
 			"pass %s stamped effort %q below minimum floor %q; re-run pass at >= %s/%s and re-stamp",
 			pass,
 			safeEffort,
 			safeMinEffort,
 			minTier,
 			minEffort,
-		))
+		)
+		if enforceFloor {
+			issues = append(issues, msg)
+		} else if advisoryFloor {
+			warnings = append(warnings, msg)
+		}
 	}
 
 	switch {
@@ -339,8 +393,8 @@ func evaluateStampSiblingAttestation(st PassStamp, cfg *config.Config) (issue st
 	if st.SiblingsChecked != nil && *st.SiblingsChecked < 0 {
 		return fmt.Sprintf("pre-commit fix-verify has invalid siblings_checked %d (must be >= 0)", *st.SiblingsChecked), ""
 	}
-	profile := effectiveStampProfile(cfg)
-	if profile == "light" {
+	mode := cfg.EffectiveSiblingsCheckedMode()
+	if mode == "off" {
 		return "", ""
 	}
 	var msg string
@@ -353,13 +407,13 @@ func evaluateStampSiblingAttestation(st PassStamp, cfg *config.Config) (issue st
 	if msg == "" {
 		return "", ""
 	}
-	if profile == "strict" {
+	if mode == "enforce" {
 		return msg, ""
 	}
 	return "", msg
 }
 
-func stampIsClean(s PassStamp, cfg *config.Config) bool {
+func stampIsClean(s PassStamp, harness string, cfg *config.Config) bool {
 	if s.Findings != 0 {
 		return false
 	}
@@ -373,7 +427,7 @@ func stampIsClean(s PassStamp, cfg *config.Config) bool {
 	if evaluateStampLoadedSkill(s.Pass, s, cfg) != "" {
 		return false
 	}
-	floorIssues, _ := evaluateStampModelFloor(s.Pass, s, cfg)
+	floorIssues, _ := evaluateStampModelFloor(s.Pass, s, harness, cfg)
 	if len(floorIssues) != 0 {
 		return false
 	}
@@ -572,6 +626,14 @@ func StampPass(ctx context.Context, repoRoot string, opts StampOptions) (*StampR
 	if opts.Findings < 0 {
 		return nil, newReceiptError("findings count must be >= 0 (got %d)", opts.Findings)
 	}
+	if opts.ArchitectRequired {
+		if pass != PassTriage {
+			return nil, newReceiptError("--architect-required is only valid for --pass triage (got --pass %s)", pass)
+		}
+		if opts.Findings <= 0 {
+			return nil, newReceiptError("--architect-required requires --findings > 0 (got %d)", opts.Findings)
+		}
+	}
 	if opts.SiblingsChecked != nil || strings.TrimSpace(opts.SiblingScopeNote) != "" {
 		if pass != PassFixVerify {
 			return nil, newReceiptError("--siblings-checked and --sibling-scope-note are only valid for --pass fix-verify (got --pass %s)", pass)
@@ -599,9 +661,8 @@ func StampPass(ctx context.Context, repoRoot string, opts StampOptions) (*StampR
 		}
 	} else if requiresSeverityTallyForPass(pass, cfg) {
 		return nil, newReceiptError(
-			"pass %s requires a non-empty --severity-tally (e.g., 0/0/0/0) under profile=%s",
+			"pass %s requires a non-empty --severity-tally (e.g., 0/0/0/0) under workflow.independent_triage=true",
 			pass,
-			effectiveStampProfile(cfg),
 		)
 	}
 	modelTier, err := validateStampModelTier(opts.ModelTier)
@@ -624,15 +685,6 @@ func StampPass(ctx context.Context, repoRoot string, opts StampOptions) (*StampR
 	if utf8.RuneCountInString(loadedSkill) > maxStampFieldRunes {
 		return nil, newReceiptError("--loaded-skill exceeds maximum length of %d characters", maxStampFieldRunes)
 	}
-	floorIssues, _ := evaluateStampModelFloor(pass, PassStamp{
-		Pass:           pass,
-		ModelTier:      modelTier,
-		Effort:         effort,
-		FallbackReason: fallbackReason,
-	}, cfg)
-	if len(floorIssues) > 0 {
-		return nil, newReceiptError("%s", strings.Join(floorIssues, "; "))
-	}
 	if skillErr := evaluateStampLoadedSkill(pass, PassStamp{Pass: pass, LoadedSkill: loadedSkill}, cfg); skillErr != "" {
 		return nil, newReceiptError("%s", skillErr)
 	}
@@ -640,6 +692,12 @@ func StampPass(ctx context.Context, repoRoot string, opts StampOptions) (*StampR
 	loc, storeRepo, err := resolveStoreLocationForMode(repoRoot, cfg.Mode, resolveOpts)
 	if err != nil {
 		return nil, err
+	}
+
+	if strings.TrimSpace(opts.BaseRef) != "" {
+		if verr := ValidateWorkflowBaseRef(opts.BaseRef, "", opts.Platform); verr != nil {
+			return nil, verr
+		}
 	}
 
 	resolvedBase, resolvedHead, treeHash, _, err := computeLiveGitHash(ctx, storeRepo, opts.BaseRef, "", cfg)
@@ -657,16 +715,23 @@ func StampPass(ctx context.Context, repoRoot string, opts StampOptions) (*StampR
 	if err != nil {
 		return nil, err
 	}
-	if spawnIssues := evaluateObservedSpawnMatch(pass, PassStamp{
+	now := time.Now().UTC()
+	nowStr := now.Format(time.RFC3339)
+	useFallbackWindow := pass == PassFixVerify || (rec != nil && len(rec.RequiredReviewPasses) == 0)
+	passHarness := resolvePassHarness(pass, treeHash, recCreatedAt, now, useFallbackWindow, observedSpawns, opts.Env)
+	stampCandidate := PassStamp{
 		Pass:           pass,
 		ModelTier:      modelTier,
 		Effort:         effort,
 		FallbackReason: fallbackReason,
-	}, treeHash, recCreatedAt, observedSpawns, cfg); len(spawnIssues) > 0 {
+	}
+	if floorIssues, _ := evaluateStampModelFloor(pass, stampCandidate, passHarness, cfg); len(floorIssues) > 0 {
+		return nil, newReceiptError("%s", strings.Join(floorIssues, "; "))
+	}
+	if spawnIssues := evaluateObservedSpawnMatch(pass, stampCandidate, treeHash, recCreatedAt, now, useFallbackWindow, observedSpawns, opts.Env, cfg); len(spawnIssues) > 0 {
 		return nil, newReceiptError("%s", strings.Join(spawnIssues, "; "))
 	}
 
-	nowStr := time.Now().UTC().Format(time.RFC3339)
 	if !found {
 		if opts.PreCommit && pass == PassFixVerify {
 			rec = &SweepReceipt{
@@ -692,27 +757,33 @@ func StampPass(ctx context.Context, repoRoot string, opts StampOptions) (*StampR
 
 	var stagedTreeHash string
 	if opts.PreCommit && pass == PassFixVerify {
-		sh, _, serr := ComputeStagedNonExemptTreeHash(ctx, storeRepo, cfg)
+		sh, zeroStaged, serr := ComputeStagedNonExemptTreeHash(ctx, storeRepo, cfg)
 		if serr != nil {
 			return nil, serr
+		}
+		if zeroStaged || strings.TrimSpace(sh) == "" || sh == emptySHA256Hex {
+			return nil, newReceiptError(
+				"no non-exempt staged changes found for --pre-commit --pass fix-verify; stage explicit fix paths with 'git add -- <paths>' before running 'stewardkit sweep-stamp --pre-commit --pass fix-verify'",
+			)
 		}
 		stagedTreeHash = sh
 	}
 
 	newStamp := PassStamp{
-		Pass:             pass,
-		AgentID:          agentID,
-		LoadedSkill:      loadedSkill,
-		ModelTier:        modelTier,
-		Effort:           effort,
-		FallbackReason:   fallbackReason,
-		Findings:         opts.Findings,
-		SeverityTally:    tally,
-		PreCommit:        opts.PreCommit,
-		StagedTreeHash:   stagedTreeHash,
-		SiblingsChecked:  siblingsChecked,
-		SiblingScopeNote: siblingScopeNote,
-		StampedAt:        nowStr,
+		Pass:              pass,
+		AgentID:           agentID,
+		LoadedSkill:       loadedSkill,
+		ModelTier:         modelTier,
+		Effort:            effort,
+		FallbackReason:    fallbackReason,
+		Findings:          opts.Findings,
+		SeverityTally:     tally,
+		PreCommit:         opts.PreCommit,
+		StagedTreeHash:    stagedTreeHash,
+		SiblingsChecked:   siblingsChecked,
+		SiblingScopeNote:  siblingScopeNote,
+		ArchitectRequired: opts.ArchitectRequired,
+		StampedAt:         nowStr,
 	}
 
 	replaced := false
@@ -747,13 +818,21 @@ func StampPass(ctx context.Context, repoRoot string, opts StampOptions) (*StampR
 	reqSet := make(map[string]bool, len(rec.RequiredReviewPasses))
 	for _, reqPass := range rec.RequiredReviewPasses {
 		reqSet[reqPass] = true
-		if st, ok := stampsByPass[reqPass]; ok && stampIsClean(st, cfg) {
+		reqRefTime := now
+		if st, ok := stampsByPass[reqPass]; ok {
+			if ts, okTS := parseObservedSpawnTimestamp(st.StampedAt); okTS {
+				reqRefTime = ts
+			}
+		}
+		reqUseFallback := reqPass == PassFixVerify || len(rec.RequiredReviewPasses) == 0
+		reqHarness := resolvePassHarness(reqPass, treeHash, recCreatedAt, reqRefTime, reqUseFallback, observedSpawns, opts.Env)
+		if st, ok := stampsByPass[reqPass]; ok && stampIsClean(st, reqHarness, cfg) {
 			completed = append(completed, reqPass)
 		} else {
 			missing = append(missing, reqPass)
 		}
 	}
-	if !reqSet[pass] && stampIsClean(newStamp, cfg) {
+	if !reqSet[pass] && stampIsClean(newStamp, passHarness, cfg) {
 		completed = append(completed, pass)
 	}
 
@@ -801,6 +880,16 @@ func VerifyReceipt(ctx context.Context, repoRoot string, opts VerifyOptions) (*V
 		return nil, err
 	}
 
+	if strings.TrimSpace(opts.BaseRef) != "" {
+		targetBranch := strings.TrimSpace(opts.TargetBranch)
+		if targetBranch == "" {
+			targetBranch = strings.TrimSpace(opts.HeadRef)
+		}
+		if verr := ValidateWorkflowBaseRef(opts.BaseRef, targetBranch, opts.Platform); verr != nil {
+			return nil, verr
+		}
+	}
+
 	var (
 		resolvedBase   string
 		resolvedHead   string
@@ -813,7 +902,7 @@ func VerifyReceipt(ctx context.Context, repoRoot string, opts VerifyOptions) (*V
 		resolvedBase, resolvedHead, treeHash, zeroChangeExit, err = computeLiveGitHash(ctx, storeRepo, opts.BaseRef, opts.HeadRef, cfg)
 	}
 	if err != nil {
-		if errors.Is(err, gitutil.ErrNotGitRepo) && cfg.Mode == config.ModeGlobal {
+		if errors.Is(err, gitutil.ErrNotGitRepo) && cfg.Mode == config.ModeGlobal && gitutil.FindGitRootPureFS(storeRepo) == "" {
 			return &VerifyResult{
 				OK:                   true,
 				Mode:                 config.ModeGlobal,
@@ -886,8 +975,8 @@ func VerifyReceipt(ctx context.Context, repoRoot string, opts VerifyOptions) (*V
 		if !slices.Contains(required, PassCodeReview) {
 			issues = append(issues, "sweep receipt is missing required 'code-review' pass; re-run 'stewardkit sweep-prep'")
 		}
-		if strings.ToLower(strings.TrimSpace(cfg.Profile)) != "light" && !slices.Contains(required, PassTriage) {
-			issues = append(issues, "sweep receipt is missing required 'triage' pass for non-light profile; re-run 'stewardkit sweep-prep'")
+		if cfg.Workflow.IndependentTriage && !slices.Contains(required, PassTriage) {
+			issues = append(issues, "sweep receipt is missing required 'triage' pass for workflow.independent_triage=true; re-run 'stewardkit sweep-prep'")
 		}
 		if cfg.Bar.EffectiveSecurityAuditMode() == "always" && !slices.Contains(required, PassSecurityAudit) {
 			issues = append(issues, "sweep receipt is missing required 'security-audit' pass for bar.security_audit_mode=always; re-run 'stewardkit sweep-prep'")
@@ -914,6 +1003,7 @@ func VerifyReceipt(ctx context.Context, repoRoot string, opts VerifyOptions) (*V
 
 	missingSet := make(map[string]bool)
 	failedSet := make(map[string]bool)
+	recCreated := receiptCreatedAt(rec)
 
 	for _, reqPass := range required {
 		if !validPasses[reqPass] {
@@ -933,7 +1023,7 @@ func VerifyReceipt(ctx context.Context, repoRoot string, opts VerifyOptions) (*V
 		}
 		if requiresSeverityTallyForPass(reqPass, cfg) && strings.TrimSpace(st.SeverityTally) == "" {
 			failedSet[reqPass] = true
-			issues = append(issues, fmt.Sprintf("required pass %s is missing required severity_tally (expected 0/0/0/0) under profile=%s", reqPass, effectiveStampProfile(cfg)))
+			issues = append(issues, fmt.Sprintf("required pass %s is missing required severity_tally (expected 0/0/0/0) under workflow.independent_triage=true", reqPass))
 		}
 		badFmt, nonZero := hasNonZeroSeverityTally(st.SeverityTally)
 		if badFmt {
@@ -947,7 +1037,13 @@ func VerifyReceipt(ctx context.Context, repoRoot string, opts VerifyOptions) (*V
 			failedSet[reqPass] = true
 			issues = append(issues, skillIssue)
 		}
-		floorIssues, floorWarnings := evaluateStampModelFloor(reqPass, st, cfg)
+		refTime := time.Now().UTC()
+		if ts, okTS := parseObservedSpawnTimestamp(st.StampedAt); okTS {
+			refTime = ts
+		}
+		useFallbackWindow := reqPass == PassFixVerify || (rec != nil && len(rec.RequiredReviewPasses) == 0)
+		passHarness := resolvePassHarness(reqPass, treeHash, recCreated, refTime, useFallbackWindow, observedSpawns, opts.Env)
+		floorIssues, floorWarnings := evaluateStampModelFloor(reqPass, st, passHarness, cfg)
 		if len(floorIssues) > 0 {
 			failedSet[reqPass] = true
 			issues = append(issues, floorIssues...)
@@ -955,7 +1051,7 @@ func VerifyReceipt(ctx context.Context, repoRoot string, opts VerifyOptions) (*V
 		if len(floorWarnings) > 0 {
 			warnings = append(warnings, floorWarnings...)
 		}
-		if spawnIssues := evaluateObservedSpawnMatch(reqPass, st, treeHash, receiptCreatedAt(rec), observedSpawns, cfg); len(spawnIssues) > 0 {
+		if spawnIssues := evaluateObservedSpawnMatch(reqPass, st, treeHash, recCreated, refTime, useFallbackWindow, observedSpawns, opts.Env, cfg); len(spawnIssues) > 0 {
 			failedSet[reqPass] = true
 			issues = append(issues, spawnIssues...)
 		}
@@ -973,7 +1069,13 @@ func VerifyReceipt(ctx context.Context, repoRoot string, opts VerifyOptions) (*V
 		if !ok {
 			continue
 		}
-		floorIssues, floorWarnings := evaluateStampModelFloor(passName, st, cfg)
+		refTime := time.Now().UTC()
+		if ts, okTS := parseObservedSpawnTimestamp(st.StampedAt); okTS {
+			refTime = ts
+		}
+		useFallbackWindow := passName == PassFixVerify || (rec != nil && len(rec.RequiredReviewPasses) == 0)
+		passHarness := resolvePassHarness(passName, treeHash, recCreated, refTime, useFallbackWindow, observedSpawns, opts.Env)
+		floorIssues, floorWarnings := evaluateStampModelFloor(passName, st, passHarness, cfg)
 		if len(floorIssues) > 0 {
 			failedSet[passName] = true
 			issues = append(issues, floorIssues...)
@@ -981,16 +1083,16 @@ func VerifyReceipt(ctx context.Context, repoRoot string, opts VerifyOptions) (*V
 		if len(floorWarnings) > 0 {
 			warnings = append(warnings, floorWarnings...)
 		}
-		if spawnIssues := evaluateObservedSpawnMatch(passName, st, treeHash, receiptCreatedAt(rec), observedSpawns, cfg); len(spawnIssues) > 0 {
+		if spawnIssues := evaluateObservedSpawnMatch(passName, st, treeHash, recCreated, refTime, useFallbackWindow, observedSpawns, opts.Env, cfg); len(spawnIssues) > 0 {
 			failedSet[passName] = true
 			issues = append(issues, spawnIssues...)
 		}
 	}
 
 	// Hard Ban #3: distinct independent triager required when subagents may be
-	// active (orchestration_mode != "single-agent") and profile != "light".
+	// active (orchestration_mode != "single-agent") and workflow.independent_triage=true.
 	enforceHardBan3 := strings.ToLower(strings.TrimSpace(cfg.OrchestrationMode)) != "single-agent" &&
-		strings.ToLower(strings.TrimSpace(cfg.Profile)) != "light" &&
+		cfg.Workflow.IndependentTriage &&
 		slices.Contains(required, PassTriage)
 	if enforceHardBan3 {
 		triageStamp, hasTriage := stampsByPass[PassTriage]
@@ -1092,6 +1194,16 @@ func VerifyPreCommitFixVerify(ctx context.Context, repoRoot string, opts VerifyO
 		return false, "", err
 	}
 
+	if strings.TrimSpace(opts.BaseRef) != "" {
+		targetBranch := strings.TrimSpace(opts.TargetBranch)
+		if targetBranch == "" {
+			targetBranch = strings.TrimSpace(opts.HeadRef)
+		}
+		if verr := ValidateWorkflowBaseRef(opts.BaseRef, targetBranch, opts.Platform); verr != nil {
+			return false, "", verr
+		}
+	}
+
 	var treeHash string
 	if opts.PreResolvedGit != nil {
 		_, _, treeHash, _, err = computePreResolvedGitHash(ctx, opts.PreResolvedGit, opts.BaseRef, cfg)
@@ -1134,11 +1246,18 @@ func VerifyPreCommitFixVerify(ctx context.Context, repoRoot string, opts VerifyO
 	if err != nil {
 		return false, "", err
 	}
-	if spawnIssues := evaluateObservedSpawnMatch(PassFixVerify, latestStamp, treeHash, receiptCreatedAt(rec), observedSpawns, cfg); len(spawnIssues) > 0 {
+	recCreated := receiptCreatedAt(rec)
+	refTime := time.Now().UTC()
+	if ts, okTS := parseObservedSpawnTimestamp(latestStamp.StampedAt); okTS {
+		refTime = ts
+	}
+	useFallbackWindow := true
+	fixHarness := resolvePassHarness(PassFixVerify, treeHash, recCreated, refTime, useFallbackWindow, observedSpawns, opts.Env)
+	if spawnIssues := evaluateObservedSpawnMatch(PassFixVerify, latestStamp, treeHash, recCreated, refTime, useFallbackWindow, observedSpawns, opts.Env, cfg); len(spawnIssues) > 0 {
 		return false, strings.Join(spawnIssues, "; "), nil
 	}
 
-	if !stampIsClean(latestStamp, cfg) {
+	if !stampIsClean(latestStamp, fixHarness, cfg) {
 		if latestStamp.Findings != 0 {
 			return false, fmt.Sprintf(
 				"pre-commit fix-verify stamp recorded %d finding(s); resolve before committing",
@@ -1161,7 +1280,7 @@ func VerifyPreCommitFixVerify(ctx context.Context, repoRoot string, opts VerifyO
 		if skillIssue := evaluateStampLoadedSkill(PassFixVerify, latestStamp, cfg); skillIssue != "" {
 			return false, skillIssue, nil
 		}
-		floorIssues, _ := evaluateStampModelFloor(PassFixVerify, latestStamp, cfg)
+		floorIssues, _ := evaluateStampModelFloor(PassFixVerify, latestStamp, fixHarness, cfg)
 		if len(floorIssues) > 0 {
 			return false, strings.Join(floorIssues, "; "), nil
 		}
@@ -1170,7 +1289,7 @@ func VerifyPreCommitFixVerify(ctx context.Context, repoRoot string, opts VerifyO
 		}
 	}
 
-	_, floorWarnings := evaluateStampModelFloor(PassFixVerify, latestStamp, cfg)
+	_, floorWarnings := evaluateStampModelFloor(PassFixVerify, latestStamp, fixHarness, cfg)
 	siblingIssue, siblingWarning := evaluateStampSiblingAttestation(latestStamp, cfg)
 	if siblingIssue != "" {
 		return false, siblingIssue, nil
@@ -1188,7 +1307,7 @@ func VerifyPreCommitFixVerify(ctx context.Context, repoRoot string, opts VerifyO
 				cfg.OrchestrationMode,
 			), nil
 		}
-		if effectiveStampProfile(cfg) != "light" {
+		if cfg.Workflow.IndependentTriage {
 			for _, st := range rec.Stamps {
 				if !slices.Contains(reviewerPasses, st.Pass) {
 					continue
@@ -1206,6 +1325,7 @@ func VerifyPreCommitFixVerify(ctx context.Context, repoRoot string, opts VerifyO
 	}
 
 	var liveStagedHash string
+	var liveZeroStaged bool
 	if opts.PreResolvedGit != nil {
 		gitToplevel, repoSubpath, _, _, _, caseInsensitive, verr := validatePreResolvedGit(opts.PreResolvedGit, opts.BaseRef)
 		if verr != nil {
@@ -1214,17 +1334,23 @@ func VerifyPreCommitFixVerify(ctx context.Context, repoRoot string, opts VerifyO
 		if cfg.Mode == config.ModeGlobal {
 			repoSubpath = ""
 		}
-		liveStagedHash, _, err = computeStagedNonExemptTreeHashFromGit(ctx, gitToplevel, repoSubpath, caseInsensitive, cfg)
+		liveStagedHash, liveZeroStaged, err = computeStagedNonExemptTreeHashFromGit(ctx, gitToplevel, repoSubpath, caseInsensitive, cfg)
 	} else {
-		liveStagedHash, _, err = ComputeStagedNonExemptTreeHash(ctx, storeRepo, cfg)
+		liveStagedHash, liveZeroStaged, err = ComputeStagedNonExemptTreeHash(ctx, storeRepo, cfg)
 	}
 	if err != nil {
 		return false, "", err
 	}
 	stampedHash := strings.TrimSpace(latestStamp.StagedTreeHash)
-	if !sha256HexRE.MatchString(stampedHash) {
+	if !sha256HexRE.MatchString(stampedHash) || stampedHash == emptySHA256Hex {
 		return false, fmt.Sprintf(
-			"pre-commit fix-verify stamp (%s) is missing or has an invalid staged_tree_hash; re-run 'stewardkit sweep-stamp --pass fix-verify --pre-commit'",
+			"pre-commit fix-verify stamp (%s) is missing, invalid, or bound to an empty staged diff; stage explicit fix paths with 'git add -- <paths>' and re-run 'stewardkit sweep-stamp --pass fix-verify --pre-commit'",
+			treeHash[:12],
+		), nil
+	}
+	if liveZeroStaged || liveStagedHash == emptySHA256Hex {
+		return false, fmt.Sprintf(
+			"no non-exempt staged changes found for pre-commit fix-verify (%s); stage explicit fix paths with 'git add -- <paths>' before committing or advancing S5 -> S6",
 			treeHash[:12],
 		), nil
 	}
@@ -1441,6 +1567,7 @@ func LoadObservedSpawns(repoRoot, mode string, opts ...config.ResolveOptions) ([
 }
 
 const observedSpawnFallbackWindow = 15 * time.Minute
+const observedSpawnFutureDriftTolerance = time.Minute
 
 func parseObservedSpawnTimestamp(raw string) (time.Time, bool) {
 	trimmed := strings.TrimSpace(raw)
@@ -1471,18 +1598,21 @@ func receiptCreatedAt(rec *SweepReceipt) time.Time {
 	return time.Time{}
 }
 
-func observedSpawnFallbackEligible(entry ObservedSpawnEntry, recCreatedAt, now time.Time) bool {
+func observedSpawnFallbackEligible(entry ObservedSpawnEntry, recCreatedAt, refTime time.Time, useFallbackWindow bool) bool {
 	ts, ok := parseObservedSpawnTimestamp(entry.Timestamp)
 	if !ok {
 		return false
 	}
-	if !recCreatedAt.IsZero() {
-		return !ts.Before(recCreatedAt)
+	if refTime.IsZero() {
+		refTime = time.Now().UTC()
 	}
-	if now.IsZero() {
-		now = time.Now().UTC()
+	if useFallbackWindow || recCreatedAt.IsZero() {
+		if ts.After(refTime.Add(observedSpawnFutureDriftTolerance)) {
+			return false
+		}
+		return refTime.Sub(ts) <= observedSpawnFallbackWindow
 	}
-	return now.Sub(ts) <= observedSpawnFallbackWindow
+	return !ts.Before(recCreatedAt)
 }
 
 func observedSpawnMatchesPass(entry ObservedSpawnEntry, pass string) bool {
@@ -1493,26 +1623,41 @@ func observedSpawnMatchesPass(entry ObservedSpawnEntry, pass string) bool {
 	return dom == pass || dom == passFloorDomain(pass)
 }
 
-func findMatchingObservedSpawn(pass, treeHash string, recCreatedAt time.Time, entries []ObservedSpawnEntry) (ObservedSpawnEntry, bool) {
+func observedSpawnMatchesHarness(entry ObservedSpawnEntry, activeHarness string) bool {
+	if activeHarness == "" {
+		return true
+	}
+	normEntryHarness := strings.ToLower(strings.TrimSpace(entry.Harness))
+	return normEntryHarness == "" || normEntryHarness == activeHarness
+}
+
+func findMatchingObservedSpawn(pass, treeHash string, recCreatedAt, refTime time.Time, useFallbackWindow bool, activeHarness string, entries []ObservedSpawnEntry) (ObservedSpawnEntry, bool) {
 	if len(entries) == 0 {
 		return ObservedSpawnEntry{}, false
 	}
+	normHarness := strings.ToLower(strings.TrimSpace(activeHarness))
 	// Pre-commit fix-verify has no frozen tree hash; require TreeHash == "" so
 	// Round 1 frozen triage entries never cross-contaminate Round 2 fix-verify.
 	if pass != PassFixVerify && treeHash != "" {
 		for i := len(entries) - 1; i >= 0; i-- {
-			if strings.TrimSpace(entries[i].TreeHash) == treeHash && observedSpawnMatchesPass(entries[i], pass) {
+			if strings.TrimSpace(entries[i].TreeHash) == treeHash &&
+				observedSpawnMatchesPass(entries[i], pass) &&
+				observedSpawnMatchesHarness(entries[i], normHarness) {
 				return entries[i], true
 			}
 		}
 	}
 	// Fallback: newest active-sweep entry with empty TreeHash within the receipt
-	// lifetime (not older than recCreatedAt, or within 15m when recCreatedAt is zero).
-	now := time.Now().UTC()
+	// lifetime (or within observedSpawnFallbackWindow relative to refTime when
+	// unfrozen, forbidding >1m future drift).
+	if refTime.IsZero() {
+		refTime = time.Now().UTC()
+	}
 	for i := len(entries) - 1; i >= 0; i-- {
 		if strings.TrimSpace(entries[i].TreeHash) == "" &&
 			observedSpawnMatchesPass(entries[i], pass) &&
-			observedSpawnFallbackEligible(entries[i], recCreatedAt, now) {
+			observedSpawnMatchesHarness(entries[i], normHarness) &&
+			observedSpawnFallbackEligible(entries[i], recCreatedAt, refTime, useFallbackWindow) {
 			return entries[i], true
 		}
 	}
@@ -1528,7 +1673,8 @@ func observedModelMatchesConfiguredTier(model, harness, obsTier, stampTier, pass
 		return false
 	}
 	floorDomain := passFloorDomain(pass)
-	minTier, _ := skills.DomainMinFloor(floorDomain)
+	effFloor := skills.ResolveEffectiveDomainFloor(floorDomain, harness, cfg)
+	minTier := effFloor.EffectiveMinTier
 	// Never allow a below-floor observed spawn or an upward concrete tier spoof
 	// (stampTier > obsTier) to bypass cross-verification via shared tier_map or
 	// .domains.<pass> entries.
@@ -1583,12 +1729,13 @@ func observedModelMatchesConfiguredTier(model, harness, obsTier, stampTier, pass
 	return false
 }
 
-func evaluateObservedSpawnMatch(pass string, st PassStamp, treeHash string, recCreatedAt time.Time, entries []ObservedSpawnEntry, cfg *config.Config) []string {
+func evaluateObservedSpawnMatch(pass string, st PassStamp, treeHash string, recCreatedAt, refTime time.Time, useFallbackWindow bool, entries []ObservedSpawnEntry, env map[string]string, cfg *config.Config) []string {
 	if cfg != nil && (strings.EqualFold(strings.TrimSpace(cfg.OrchestrationMode), "single-agent") ||
 		strings.EqualFold(strings.TrimSpace(cfg.Specialists.ModelRouting), "inherit")) {
 		return nil
 	}
-	obs, ok := findMatchingObservedSpawn(pass, treeHash, recCreatedAt, entries)
+	explicitHarness := resolveActiveHarnessScope("", env)
+	obs, ok := findMatchingObservedSpawn(pass, treeHash, recCreatedAt, refTime, useFallbackWindow, explicitHarness, entries)
 	if !ok {
 		return nil
 	}
@@ -1601,8 +1748,20 @@ func evaluateObservedSpawnMatch(pass string, st PassStamp, treeHash string, recC
 	stampTier := strings.ToLower(strings.TrimSpace(st.ModelTier))
 	stampEffort := strings.ToLower(strings.TrimSpace(st.Effort))
 
-	minTier, minEffort := skills.DomainMinFloor(passFloorDomain(pass))
+	obsHarness := explicitHarness
+	if obsHarness == "" {
+		obsHarness = resolveActiveHarnessScope(obs.Harness, env)
+	}
+	effFloor := skills.ResolveEffectiveDomainFloor(passFloorDomain(pass), obsHarness, cfg)
+	minTier, minEffort := effFloor.EffectiveMinTier, effFloor.EffectiveMinEffort
+	if effFloor.EnforcementMode == "off" {
+		return nil
+	}
+	userAuthModel := effFloor.IsAuthorizedModel(obs.Model)
 	formatBelowFloorHint := func() string {
+		if userAuthModel {
+			return fmt.Sprintf("re-stamp matching user-authorized model %q", safeObsModel)
+		}
 		return fmt.Sprintf(
 			`re-run pass at >= %s/%s or stamp --model-tier fallback --effort fallback --fallback-reason "<reason>"`,
 			minTier,
@@ -1612,7 +1771,7 @@ func evaluateObservedSpawnMatch(pass string, st PassStamp, treeHash string, recC
 
 	var issues []string
 	if obsTier != "" && config.IsValidModelTier(obsTier) && config.IsValidModelTier(stampTier) && stampTier != obsTier &&
-		!observedModelMatchesConfiguredTier(obs.Model, obs.Harness, obsTier, stampTier, pass, cfg) {
+		!observedModelMatchesConfiguredTier(obs.Model, obsHarness, obsTier, stampTier, pass, cfg) {
 		tierHint := fmt.Sprintf("re-stamp with --model-tier %s", obsTier)
 		if !config.ModelTierMeetsFloor(obsTier, minTier) {
 			tierHint = formatBelowFloorHint()

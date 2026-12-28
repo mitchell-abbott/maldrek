@@ -47,20 +47,21 @@ func formatReceiptPassList(passes []string) string {
 
 func (a *App) newSweepStampCommand() *cobra.Command {
 	var (
-		repoFlag             string
-		baseFlag             string
-		passFlag             string
-		agentIDFlag          string
-		loadedSkillFlag      string
-		modelTierFlag        string
-		effortFlag           string
-		fallbackReasonFlag   string
-		findingsFlag         int
-		severityTallyFlag    string
-		preCommitFlag        bool
-		siblingsCheckedFlag  int
-		siblingScopeNoteFlag string
-		common               homeJSONFlags
+		repoFlag              string
+		baseFlag              string
+		passFlag              string
+		agentIDFlag           string
+		loadedSkillFlag       string
+		modelTierFlag         string
+		effortFlag            string
+		fallbackReasonFlag    string
+		findingsFlag          int
+		architectRequiredFlag bool
+		severityTallyFlag     string
+		preCommitFlag         bool
+		siblingsCheckedFlag   int
+		siblingScopeNoteFlag  string
+		common                homeJSONFlags
 	)
 
 	cmd := &cobra.Command{
@@ -80,22 +81,51 @@ func (a *App) newSweepStampCommand() *cobra.Command {
 			}
 
 			res, err := sweepreceipt.StampPass(cmd.Context(), repo, sweepreceipt.StampOptions{
-				BaseRef:          baseFlag,
-				Pass:             passFlag,
-				AgentID:          agentIDFlag,
-				LoadedSkill:      loadedSkillFlag,
-				ModelTier:        modelTierFlag,
-				Effort:           effortFlag,
-				FallbackReason:   fallbackReasonFlag,
-				Findings:         findingsFlag,
-				SeverityTally:    severityTallyFlag,
-				PreCommit:        preCommitFlag,
-				SiblingsChecked:  siblingsChecked,
-				SiblingScopeNote: siblingScopeNoteFlag,
-				HomeDir:          homeDir,
+				BaseRef:           baseFlag,
+				Pass:              passFlag,
+				AgentID:           agentIDFlag,
+				LoadedSkill:       loadedSkillFlag,
+				ModelTier:         modelTierFlag,
+				Effort:            effortFlag,
+				FallbackReason:    fallbackReasonFlag,
+				Findings:          findingsFlag,
+				ArchitectRequired: architectRequiredFlag,
+				SeverityTally:     severityTallyFlag,
+				PreCommit:         preCommitFlag,
+				SiblingsChecked:   siblingsChecked,
+				SiblingScopeNote:  siblingScopeNoteFlag,
+				HomeDir:           homeDir,
 			})
 			if err != nil {
 				return a.emitError("sweep-stamp", err, common.asJSON)
+			}
+
+			if strings.EqualFold(strings.TrimSpace(passFlag), sweepreceipt.PassTriage) && findingsFlag > 0 && res.Mode != config.ModeExcluded {
+				wfCfg, cfgErr := config.Load(cmd.Context(), repo, config.LoadOptions{HomeDir: homeDir})
+				if cfgErr != nil {
+					return a.emitError("sweep-stamp", cfgErr, common.asJSON)
+				}
+				if wfCfg.EffectiveWorkflow().StateMachine != "off" {
+					effectiveBase := strings.TrimSpace(baseFlag)
+					if effectiveBase == "" {
+						effectiveBase = strings.TrimSpace(wfCfg.Git.DefaultBranch)
+					}
+					if syncErr := sweepreceipt.MarkWorkflowTriageFindings(
+						cmd.Context(),
+						repo,
+						wfCfg,
+						"",
+						effectiveBase,
+						res.HeadSHA,
+						res.NonExemptTreeHash,
+						findingsFlag,
+						architectRequiredFlag,
+						config.ResolveOptions{HomeDir: homeDir},
+						nil,
+					); syncErr != nil {
+						return a.emitError("sweep-stamp", syncErr, common.asJSON)
+					}
+				}
 			}
 
 			if common.asJSON {
@@ -123,14 +153,15 @@ func (a *App) newSweepStampCommand() *cobra.Command {
 	cmd.Flags().StringVar(&passFlag, "pass", "", "Review or verification pass to stamp (required: code-review, security-audit, performance-audit, refactoring, verifier, release-manager, triage, fix-verify).")
 	cmd.Flags().StringVar(&agentIDFlag, "agent-id", "", "Identifier of the agent or hat that executed this pass.")
 	cmd.Flags().StringVar(&loadedSkillFlag, "loaded-skill", "", "Specialist skill cited during this pass (required non-steward-* strictly when require_specialist_skills = true and orchestration_mode != single-agent).")
-	cmd.Flags().StringVar(&modelTierFlag, "model-tier", "", "Model capability tier used for this pass (lightweight, standard, flagship, frontier, fallback; required in strict or standard with tier_map).")
-	cmd.Flags().StringVar(&effortFlag, "effort", "", "Reasoning effort level used for this pass (low, medium, high, xhigh, fallback; required in strict or standard with tier_map).")
-	cmd.Flags().StringVar(&fallbackReasonFlag, "fallback-reason", "", "Reason for using --model-tier fallback or --effort fallback (required under strict profile with configured tier_map when min floor > lightweight/low).")
+	cmd.Flags().StringVar(&modelTierFlag, "model-tier", "", "Model capability tier used for this pass (lightweight, standard, flagship, frontier, fallback; governed by specialists.require_explicit_model and specialists.model_floor_enforcement).")
+	cmd.Flags().StringVar(&effortFlag, "effort", "", "Reasoning effort level used for this pass (low, medium, high, xhigh, fallback; governed by specialists.require_explicit_model and specialists.model_floor_enforcement).")
+	cmd.Flags().StringVar(&fallbackReasonFlag, "fallback-reason", "", "Reason for using --model-tier fallback or --effort fallback (required when specialists.model_floor_enforcement=enforce with configured tier_map, specialists.model_routing!=inherit, and specialists.require_explicit_model=always and min floor > lightweight/low).")
 	cmd.Flags().IntVar(&findingsFlag, "findings", 0, "Number of kept findings recorded by this pass (must be 0 to clear delivery).")
-	cmd.Flags().StringVar(&severityTallyFlag, "severity-tally", "", "C/H/M/L severity tally (e.g. 0/0/0/0; required for security-audit and performance-audit in standard/strict).")
-	cmd.Flags().BoolVar(&preCommitFlag, "pre-commit", false, "Mark this pass as a Round 2+ pre-commit fix-verification stamp.")
-	cmd.Flags().IntVar(&siblingsCheckedFlag, "siblings-checked", -1, "Number of sibling sinks/callers verified across the touched package/surface during fix-verify (required >= 1 in strict profile, or 0 with --sibling-scope-note).")
-	cmd.Flags().StringVar(&siblingScopeNoteFlag, "sibling-scope-note", "", "Concise justification required in strict profile when --siblings-checked 0 confirms no sibling sites exist.")
+	cmd.Flags().BoolVar(&architectRequiredFlag, "architect-required", false, "Signal that triage findings require an Architect spec revision (S7A -> S7B; valid only with --pass triage and --findings > 0).")
+	cmd.Flags().StringVar(&severityTallyFlag, "severity-tally", "", "C/H/M/L severity tally (e.g. 0/0/0/0; required for security-audit and performance-audit when workflow.independent_triage=true).")
+	cmd.Flags().BoolVar(&preCommitFlag, "pre-commit", false, "Mark this pass as a Round 2+ pre-commit fix-verification stamp (governed by workflow.fix_verify_mode).")
+	cmd.Flags().IntVar(&siblingsCheckedFlag, "siblings-checked", -1, "Number of sibling sinks/callers verified across the touched package/surface during fix-verify (governed by workflow.siblings_checked_mode; >= 1 required when enforce, or 0 with --sibling-scope-note).")
+	cmd.Flags().StringVar(&siblingScopeNoteFlag, "sibling-scope-note", "", "Concise justification required when workflow.siblings_checked_mode=enforce and --siblings-checked 0 confirms no sibling sites exist.")
 	common.bind(cmd.Flags(), "Output sweep-stamp results as JSON.")
 	_ = cmd.MarkFlagRequired("pass")
 	return cmd
@@ -146,7 +177,7 @@ func (a *App) newSweepVerifyCommand() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "sweep-verify [repo]",
-		Short: "Verify that the external sweep receipt satisfies all required review passes, profile-scaled model/skill/tally gates, and Hard Ban #3.",
+		Short: "Verify that the external sweep receipt satisfies all required review passes, config-driven model/skill/tally gates, and workflow.independent_triage.",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			homeDir, repo, err := a.resolveOptionalRepoAndHome(cmd, args, repoFlag, common, "sweep-verify")
@@ -161,6 +192,33 @@ func (a *App) newSweepVerifyCommand() *cobra.Command {
 			})
 			if err != nil {
 				return a.emitError("sweep-verify", err, common.asJSON)
+			}
+
+			if res.OK && res.Mode != config.ModeExcluded && strings.TrimSpace(headFlag) == "" {
+				wfCfg, cfgErr := config.Load(cmd.Context(), repo, config.LoadOptions{HomeDir: homeDir})
+				if cfgErr != nil {
+					return a.emitError("sweep-verify", cfgErr, common.asJSON)
+				}
+				if wfCfg.EffectiveWorkflow().StateMachine != "off" {
+					effectiveBase := strings.TrimSpace(baseFlag)
+					if effectiveBase == "" {
+						effectiveBase = strings.TrimSpace(res.BaseRef)
+					}
+					if syncErr := sweepreceipt.MarkWorkflowSweptClean(
+						cmd.Context(),
+						repo,
+						wfCfg,
+						"",
+						effectiveBase,
+						res.HeadSHA,
+						res.NonExemptTreeHash,
+						res.ZeroChangeExit,
+						config.ResolveOptions{HomeDir: homeDir},
+						nil,
+					); syncErr != nil {
+						return a.emitError("sweep-verify", syncErr, common.asJSON)
+					}
+				}
 			}
 
 			if common.asJSON {

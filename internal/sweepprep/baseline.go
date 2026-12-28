@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path"
 	"sort"
 	"strings"
@@ -534,6 +535,12 @@ func resolveBaselineGitAndChecks(
 	}
 
 	branchRes, branchErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--abbrev-ref", "HEAD")
+	if branchErr != nil && (ctx.Err() != nil || branchRes.ExitCode < 0 || errors.Is(branchErr, exec.ErrNotFound) || errors.Is(branchErr, gitutil.ErrOutputTooLarge)) {
+		return baselineGitAndChecks{}, &SweepPrepError{
+			Msg: fmt.Sprintf("unable to determine current branch: %s", gitutil.FormatGitErrDetail(branchErr, branchRes.Stderr)),
+			Err: branchErr,
+		}
+	}
 	branch := "HEAD"
 	if branchErr == nil {
 		if b := strings.TrimSpace(branchRes.Stdout); b != "" {
@@ -813,11 +820,11 @@ func enrichBaselineChunksAndAudits(
 				IncludeCodeReview:    skills.Bool(true),
 				IncludeGitWorkflow:   false,
 				IncludeTriage:        false,
-				IncludeCoordinator:   cfg.OrchestrationMode != "single-agent" && cfg.Profile != "light",
+				IncludeCoordinator:   shouldIncludeCoordinator(cfg),
 				CoordinatorSignals: skills.CoordinatorEscalationSignals{
 					IsBaseline:            len(rawChunks) > 1,
 					SecurityAuditRequired: chunkSecRequired,
-					StrictProfile:         cfg.Profile == "strict",
+					StrictEnforcement:     config.IsStrictEnforcementActive(cfg),
 				},
 				Harnesses:        filterHarnesses,
 				Limit:            3,
@@ -927,7 +934,7 @@ func runBaselineSimplifyPhase(
 			skills.CoordinatorEscalationSignals{
 				IsBaseline:            isMultiChunk,
 				SecurityAuditRequired: overallSecurityRequired,
-				StrictProfile:         cfg.Profile == "strict",
+				StrictEnforcement:     config.IsStrictEnforcementActive(cfg),
 			},
 		)
 		if err != nil {
@@ -1054,6 +1061,7 @@ func PrepareBaselineSweep(ctx context.Context, repoRoot string, opts BaselineOpt
 	bundleMarkdown := RenderBaselineBundle(BaselineRenderInput{
 		Mode:                     cfg.Mode,
 		Profile:                  cfg.Profile,
+		IndependentTriage:        boolPtr(cfg.Workflow.IndependentTriage),
 		Branch:                   gitChecks.branch,
 		HeadSHA:                  gitChecks.headSHA,
 		Dirty:                    gitChecks.dirty,

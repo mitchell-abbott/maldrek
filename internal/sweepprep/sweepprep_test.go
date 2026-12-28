@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -3486,8 +3487,11 @@ func TestPrepareSweepPreCommitModesOrchestrationAndLightProfile(t *testing.T) {
 				}
 			}
 		}
-		if !strings.Contains(rep.BundleMarkdown, "Light profile (`profile = light`)") {
-			t.Errorf("expected light profile note in bundle")
+		if !strings.Contains(rep.BundleMarkdown, "Independent triage disabled (`workflow.independent_triage = false`): independent triage is skipped by policy") {
+			t.Errorf("expected workflow.independent_triage = false note in bundle, got:\n%s", rep.BundleMarkdown)
+		}
+		if strings.Contains(rep.BundleMarkdown, "Light profile (`profile = light`)") || strings.Contains(rep.BundleMarkdown, "skipped by `light` profile policy") {
+			t.Errorf("light bundle must attribute skipped triage to workflow.independent_triage = false, not profile name:\n%s", rep.BundleMarkdown)
 		}
 	})
 }
@@ -3834,8 +3838,11 @@ func TestPrepareSweepPreCommitRenderConfigMatrixAndColonGrepRedaction(t *testing
 			BaseRef:           "main",
 			SpecialistRouting: sr,
 		})
-		if !strings.Contains(mdLightSingle, "Light profile (`profile = light`): independent triage is skipped by policy") {
-			t.Errorf("expected light profile skip-triage note for light + single-agent, got:\n%s", mdLightSingle)
+		if !strings.Contains(mdLightSingle, "Independent triage disabled (`workflow.independent_triage = false`): independent triage is skipped by policy") {
+			t.Errorf("expected config-driven skip-triage note for light + single-agent, got:\n%s", mdLightSingle)
+		}
+		if strings.Contains(mdLightSingle, "Light profile (`profile = light`)") || strings.Contains(mdLightSingle, "skipped by `light` profile policy") {
+			t.Errorf("light + single-agent bundle must not attribute skipped triage to profile name, got:\n%s", mdLightSingle)
 		}
 		if strings.Contains(mdLightSingle, "Single-Agent Triage Hat") {
 			t.Errorf("light + single-agent must NOT emit Single-Agent Triage Hat, got:\n%s", mdLightSingle)
@@ -6025,9 +6032,12 @@ func TestUntouchedExisting(t *testing.T) {
 							if !strings.Contains(triggerSec, "independent triage is skipped") || !strings.Contains(overlaySec, "independent triage is skipped") {
 								t.Errorf("%s/%s: light profile must note skipped independent triage", orch, prof)
 							}
-							if !strings.Contains(bindingsSec, "Light profile (`profile = light`): independent triage is skipped by policy") ||
+							if !strings.Contains(bindingsSec, "Independent triage disabled (`workflow.independent_triage = false`): independent triage is skipped by policy") ||
 								!strings.Contains(bindingsSec, "single-agent Simplification Reviewer hat") {
 								t.Errorf("%s/%s: light+single-agent advisory mismatch:\n%s", orch, prof, bindingsSec)
+							}
+							if strings.Contains(triggerSec, "skipped by `light` profile policy") || strings.Contains(overlaySec, "skipped by `light` profile policy") || strings.Contains(bindingsSec, "Light profile (`profile = light`)") {
+								t.Errorf("%s/%s: light bundle must attribute skipped triage to workflow.independent_triage = false", orch, prof)
 							}
 						} else {
 							if !strings.Contains(triggerSec, "separate Triage hat") || !strings.Contains(overlaySec, "separate Triage hat") {
@@ -6739,7 +6749,6 @@ func TestSweepPrepRequiredReviewPassesAndPendingReceipt(t *testing.T) {
 		_, dirtyErr := PrepareSweep(ctx, fRepo, SweepOptions{
 			HomeDir:       fHome,
 			IncludeSkills: Bool(false),
-			SkipChecks:    true,
 			Freeze:        true,
 			DiskUsageFn:   ampleDisk,
 		})
@@ -6760,7 +6769,6 @@ func TestSweepPrepRequiredReviewPassesAndPendingReceipt(t *testing.T) {
 		rep, err := PrepareSweep(ctx, fRepo, SweepOptions{
 			HomeDir:       fHome,
 			IncludeSkills: Bool(false),
-			SkipChecks:    true,
 			Freeze:        true,
 			DiskUsageFn:   ampleDisk,
 		})
@@ -7322,6 +7330,7 @@ func TestPrepareSweepWave4AGates(t *testing.T) {
 		// 3. Light profile skips findings_hygiene cleanly even if ledger has malformed content.
 		lightHome, lightRepo := initProjectRepo(t, t.TempDir(), func(cfg *config.Config) {
 			cfg.Profile = "light"
+			cfg.Workflow = config.DefaultWorkflowConfigForProfile("light")
 		})
 		writeFile(t, filepath.Join(lightRepo, "src", "app.py"), "def greet() -> str:\n    return 'light'\n")
 		writeFile(t, filepath.Join(lightRepo, "docs", "findings.md"), strings.Join([]string{
@@ -7457,6 +7466,7 @@ func TestPrepareSweepWave4AGates(t *testing.T) {
 		// 4. Light profile skips non_convergence in --pre-commit mode (config-matrix parity).
 		lightHome, lightRepo := initProjectRepo(t, t.TempDir(), func(c *config.Config) {
 			c.Profile = "light"
+			c.Workflow = config.DefaultWorkflowConfigForProfile("light")
 		})
 		writeFile(t, filepath.Join(lightRepo, "docs", "findings.md"), strings.Join([]string{
 			"# Findings",
@@ -8450,9 +8460,13 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 	runGitTest(t, repo, "config", "user.email", "test@example.com")
 	runGitTest(t, repo, "config", "user.name", "Test User")
 	// Write a standard-profile project repo so routine Turn 0 wouldn't escalate without open findings or freeze.
+	writeFile(t, filepath.Join(repo, ".gitignore"), ".stewardkit.local.toml\n")
 	writeFile(t, filepath.Join(repo, ".stewardkit.toml"), "[stewardkit]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"auto\"\n\n[stewardkit.git]\ndefault_branch = \"main\"\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n")
 	writeFile(t, filepath.Join(repo, ".stewardkit.local.toml"), "[stewardkit.specialists.tier_map.claude]\nlightweight = [\"c-lite\"]\nstandard = [\"c-std\"]\nflagship = [\"c-flag\"]\nfrontier = [\"c-front\"]\n")
 	writeFile(t, filepath.Join(repo, "src", "app.go"), "package app\n\nfunc Run() int { return 1 }\n")
+	if _, err := installer.SyncRepo(ctx, repo, installer.SyncOptions{}); err != nil {
+		t.Fatalf("SyncRepo: %v", err)
+	}
 	runGitTest(t, repo, "add", "-A")
 	runGitTest(t, repo, "commit", "-m", "init")
 
@@ -8476,13 +8490,15 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 	rep, err := PrepareSweep(ctx, repo, SweepOptions{
 		HomeDir:          home,
 		DiskUsageFn:      ampleDisk,
-		SkipChecks:       true,
 		Freeze:           true,
 		CacheDirOverride: cacheDir,
 		Harnesses:        []string{"claude"},
 	})
 	if err != nil {
 		t.Fatalf("PrepareSweep(round1+freeze): %v", err)
+	}
+	if !rep.FreezeActive {
+		t.Fatalf("expected round1 FreezeActive=true; ok=%v checks=%+v pause=%v", rep.OK, rep.Checks, rep.SpecialistRouting != nil && rep.SpecialistRouting.PauseRequired)
 	}
 	if rep.SpecialistRouting == nil || rep.SpecialistRouting.CoordinatorRecommendation == nil {
 		t.Fatalf("expected non-nil CoordinatorRecommendation")
@@ -8500,7 +8516,6 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 	repFrozen, err := PrepareSweep(ctx, repo, SweepOptions{
 		HomeDir:          home,
 		DiskUsageFn:      ampleDisk,
-		SkipChecks:       true,
 		Freeze:           true,
 		CacheDirOverride: cacheDir,
 		Harnesses:        []string{"claude"},
@@ -8525,7 +8540,7 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 		}
 	}
 
-	// 2. Profile-calibrated Coordinator Action + optional tier_map / coordinator tailor hints when absent.
+	// 2. Config-driven Coordinator Action (coordinator_ack_pause) + optional tier_map / coordinator tailor hints when absent.
 	bareSR := &skills.DiffSkillRouting{
 		CoordinatorRecommendation: &skills.CoordinatorRecommendation{
 			Phase:  "routine",
@@ -8534,19 +8549,27 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 			Reason: "routine orchestration",
 		},
 	}
-	strictText := strings.Join(renderCoordinatorRecommendationLines(bareSR, "strict"), "\n")
-	if !strings.Contains(strictText, "pause and verify with the user") || !strings.Contains(strictText, "Turn 0 and phase escalation") {
-		t.Errorf("strict Coordinator Action mismatch:\n%s", strictText)
+	strictDefaultText := strings.Join(renderCoordinatorRecommendationLines(bareSR, "strict"), "\n")
+	if !strings.Contains(strictDefaultText, "1-line self-recommendation") || !strings.Contains(strictDefaultText, "pause and verify with the user on phase escalation") {
+		t.Errorf("strict default (escalated) Coordinator Action mismatch:\n%s", strictDefaultText)
 	}
-	if !strings.Contains(strictText, "stewardkit user-config set-tier --harness <id> --tier <tier> --model <model>") || !strings.Contains(strictText, "stewardkit skills tailor-brief --domain coordinator") {
-		t.Errorf("expected optional tier_map (with valid flag syntax) and coordinator tailor hints when absent:\n%s", strictText)
+	if !strings.Contains(strictDefaultText, "stewardkit user-config set-tier --harness <id> --tier <tier> --model <model>") || !strings.Contains(strictDefaultText, "stewardkit skills tailor-brief --domain coordinator") {
+		t.Errorf("expected optional tier_map (with valid flag syntax) and coordinator tailor hints when absent:\n%s", strictDefaultText)
+	}
+	alwaysSR := &skills.DiffSkillRouting{
+		CoordinatorAckPause:       "always",
+		CoordinatorRecommendation: bareSR.CoordinatorRecommendation,
+	}
+	alwaysText := strings.Join(renderCoordinatorRecommendationLines(alwaysSR, "light"), "\n")
+	if !strings.Contains(alwaysText, "pause and verify with the user") || !strings.Contains(alwaysText, "Turn 0 and phase escalation") {
+		t.Errorf("coordinator_ack_pause=always on light profile should pause on Turn 0 and escalation:\n%s", alwaysText)
 	}
 	stdRoutineText := strings.Join(renderCoordinatorRecommendationLines(bareSR, "standard"), "\n")
 	if !strings.Contains(stdRoutineText, "1-line self-recommendation") || !strings.Contains(stdRoutineText, "pause and verify with the user on phase escalation") {
 		t.Errorf("standard routine Coordinator Action mismatch:\n%s", stdRoutineText)
 	}
 	lightText := strings.Join(renderCoordinatorRecommendationLines(bareSR, "light"), "\n")
-	if !strings.Contains(lightText, "never pause under `light` profile") {
+	if !strings.Contains(lightText, "never pause under `specialists.coordinator_ack_pause = off`") {
 		t.Errorf("light Coordinator Action mismatch:\n%s", lightText)
 	}
 
@@ -9200,6 +9223,7 @@ func TestRenderCoordinatorModelRoutingActionMatrix(t *testing.T) {
 	type tc struct {
 		name           string
 		routing        string
+		ackPause       string
 		profile        string
 		phase          string
 		wantSubstrings []string
@@ -9232,7 +9256,16 @@ func TestRenderCoordinatorModelRoutingActionMatrix(t *testing.T) {
 			routing:        "auto",
 			profile:        "light",
 			phase:          "routine",
-			wantSubstrings: []string{"- **Coordinator Action:**", "1-line model/effort note only", "never pause under `light` profile"},
+			wantSubstrings: []string{"- **Coordinator Action:**", "1-line model/effort note only", "never pause under `specialists.coordinator_ack_pause = off`"},
+			forbid:         []string{"Switch your active model/effort losslessly", "pausing and verifying"},
+		},
+		{
+			name:           "auto_strict_ack_off_overrides_profile",
+			routing:        "auto",
+			ackPause:       "off",
+			profile:        "strict",
+			phase:          "escalated",
+			wantSubstrings: []string{"- **Coordinator Action:**", "1-line model/effort note only", "never pause under `specialists.coordinator_ack_pause = off`"},
 			forbid:         []string{"Switch your active model/effort losslessly", "pausing and verifying"},
 		},
 		{
@@ -9250,9 +9283,17 @@ func TestRenderCoordinatorModelRoutingActionMatrix(t *testing.T) {
 			wantSubstrings: []string{"- **Coordinator Action:** Phase escalated", "switch your active model/effort losslessly where natively supported", "degrade to **pausing and verifying with the user**"},
 		},
 		{
-			name:           "auto_strict_routine",
+			name:           "auto_strict_default_escalated_routine",
 			routing:        "auto",
 			profile:        "strict",
+			phase:          "routine",
+			wantSubstrings: []string{"- **Coordinator Action:**", "Switch your active model/effort losslessly where natively supported", "1-line self-recommendation on routine Turn 0"},
+		},
+		{
+			name:           "auto_light_ack_always_overrides_profile",
+			routing:        "auto",
+			ackPause:       "always",
+			profile:        "light",
 			phase:          "routine",
 			wantSubstrings: []string{"- **Coordinator Action:**", "Switch your active model/effort losslessly where natively supported", "Turn 0 or phase escalation", "degrade to **pausing and verifying with the user**"},
 		},
@@ -9261,8 +9302,17 @@ func TestRenderCoordinatorModelRoutingActionMatrix(t *testing.T) {
 			routing:        "advisory",
 			profile:        "light",
 			phase:          "routine",
-			wantSubstrings: []string{"- **Coordinator Action:**", "1-line self-recommendation", "never pause under `light` profile"},
+			wantSubstrings: []string{"- **Coordinator Action:**", "1-line self-recommendation", "never pause under `specialists.coordinator_ack_pause = off`"},
 			forbid:         []string{"Switch your active model/effort losslessly"},
+		},
+		{
+			name:           "advisory_strict_ack_off_overrides_profile",
+			routing:        "advisory",
+			ackPause:       "off",
+			profile:        "strict",
+			phase:          "escalated",
+			wantSubstrings: []string{"- **Coordinator Action:**", "1-line self-recommendation", "never pause under `specialists.coordinator_ack_pause = off`"},
+			forbid:         []string{"Switch your active model/effort losslessly", "pause and verify"},
 		},
 		{
 			name:           "advisory_standard_routine",
@@ -9281,16 +9331,26 @@ func TestRenderCoordinatorModelRoutingActionMatrix(t *testing.T) {
 			forbid:         []string{"switch your active model/effort losslessly"},
 		},
 		{
-			name:           "advisory_strict_routine",
+			name:           "advisory_strict_default_escalated_routine",
 			routing:        "advisory",
 			profile:        "strict",
+			phase:          "routine",
+			wantSubstrings: []string{"- **Coordinator Action:**", "1-line self-recommendation", "pause and verify with the user on phase escalation"},
+			forbid:         []string{"Switch your active model/effort losslessly"},
+		},
+		{
+			name:           "advisory_light_ack_always_overrides_profile",
+			routing:        "advisory",
+			ackPause:       "always",
+			profile:        "light",
 			phase:          "routine",
 			wantSubstrings: []string{"- **Coordinator Action:**", "**pause and verify with the user**", "Turn 0 and phase escalation"},
 			forbid:         []string{"Switch your active model/effort losslessly"},
 		},
 		{
-			name:           "empty_default_strict",
+			name:           "empty_default_strict_ack_always",
 			routing:        "",
+			ackPause:       "always",
 			profile:        "strict",
 			phase:          "routine",
 			wantSubstrings: []string{"- **Coordinator Action:**", "**pause and verify with the user**", "Turn 0 and phase escalation"},
@@ -9304,6 +9364,7 @@ func TestRenderCoordinatorModelRoutingActionMatrix(t *testing.T) {
 			t.Parallel()
 			sr := &skills.DiffSkillRouting{
 				CoordinatorModelRouting: c.routing,
+				CoordinatorAckPause:     c.ackPause,
 				CoordinatorRecommendation: &skills.CoordinatorRecommendation{
 					Phase:  c.phase,
 					Tier:   "flagship",
@@ -9380,6 +9441,7 @@ func TestPrepareBaselineSweepSingleVsMultiChunkEscalation(t *testing.T) {
 		runGitTest(t, repo, "init", "-b", "main")
 		runGitTest(t, repo, "config", "user.email", "test@example.com")
 		runGitTest(t, repo, "config", "user.name", "Test User")
+		writeFile(t, filepath.Join(repo, ".gitignore"), ".stewardkit.local.toml\n")
 		writeFile(t, filepath.Join(repo, ".stewardkit.toml"), "[stewardkit]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"auto\"\n\n[stewardkit.git]\ndefault_branch = \"main\"\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n")
 		writeFile(t, filepath.Join(repo, "worker.go"), "package main\n\nfunc Work() int { return 1 }\n")
 		runGitTest(t, repo, "add", "-A")
@@ -9418,6 +9480,7 @@ func TestPrepareBaselineSweepSingleVsMultiChunkEscalation(t *testing.T) {
 		runGitTest(t, repo, "init", "-b", "main")
 		runGitTest(t, repo, "config", "user.email", "test@example.com")
 		runGitTest(t, repo, "config", "user.name", "Test User")
+		writeFile(t, filepath.Join(repo, ".gitignore"), ".stewardkit.local.toml\n")
 		writeFile(t, filepath.Join(repo, ".stewardkit.toml"), "[stewardkit]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"auto\"\n\n[stewardkit.git]\ndefault_branch = \"main\"\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n")
 		writeFile(t, filepath.Join(repo, "pkg", "alpha", "worker.go"), "package alpha\n\nfunc WorkA() int { return 1 }\n")
 		writeFile(t, filepath.Join(repo, "pkg", "beta", "worker.go"), "package beta\n\nfunc WorkB() int { return 2 }\n")
@@ -9450,7 +9513,7 @@ func TestPrepareBaselineSweepSingleVsMultiChunkEscalation(t *testing.T) {
 	})
 
 	t.Run("I7F_1_strict_security_sensitive_baseline_simplify_escalation", func(t *testing.T) {
-		const secReason = "security-sensitive scope under strict profile or kept security findings"
+		const secReason = "security-sensitive scope under enforced workflow/model-floor policy or kept security findings"
 		const multiReason = "multi-chunk --baseline sweep"
 
 		setupBaselineRepo := func(t *testing.T, profile string, files map[string]string) (string, string, string) {
@@ -9567,7 +9630,7 @@ func makeValidArchitectSpecMarkdown(extraBody string) string {
 - ` + "`Compute()`" + ` is deterministic and side-effect free.
 
 ## Statechart & Failure Modes
-- Invalid input fails closed with typed error.
+- Stateless — N/A; invalid input fails closed with typed error.
 
 ## Sibling-Sink Inventory
 - Checked all sibling callers in ` + "`pkg/`" + `.
@@ -9760,12 +9823,10 @@ func TestSweepPrepArchitectSpecAttachment(t *testing.T) {
 			}
 		}
 
-		// >16 KiB UTF-8 rune-safe truncation + secret redaction + dynamic fencing.
-		// Place a 3-byte UTF-8 rune ('€' = 0xE2 0x82 0xAC) straddling byte 16384.
+		// 24 KiB (<= 64 KiB) spec renders completely inline with zero truncation + secret redaction + dynamic fencing.
 		secretToken := "ghp_" + strings.Repeat("A1b2", 9)
 		prefix := "# Spec\nSecret: " + secretToken + "\n```bash\necho hi\n```\n"
-		padLen := maxArchitectSpecInlineBytes - len(prefix) - 1
-		longSpec := prefix + strings.Repeat("x", padLen) + "€" + strings.Repeat("y", 200)
+		longSpec := prefix + strings.Repeat("x", 24*1024-len(prefix)) + "€" + strings.Repeat("y", 200)
 		longPath := filepath.Join(tmpDir, "long-spec.md")
 		writeFile(t, longPath, longSpec)
 
@@ -9779,20 +9840,20 @@ func TestSweepPrepArchitectSpecAttachment(t *testing.T) {
 		if err != nil {
 			t.Fatalf("PrepareSweep(--arch-spec long): %v", err)
 		}
-		if rep.ArchitectSpec == nil || !rep.ArchitectSpec.Present || rep.ArchitectSpec.Source != "flag" || !rep.ArchitectSpec.Truncated {
-			t.Fatalf("expected truncated flag ArchitectSpec, got %+v", rep.ArchitectSpec)
+		if rep.ArchitectSpec == nil || !rep.ArchitectSpec.Present || rep.ArchitectSpec.Source != "flag" || rep.ArchitectSpec.Truncated {
+			t.Fatalf("expected non-truncated flag ArchitectSpec, got %+v", rep.ArchitectSpec)
 		}
-		if len(rep.ArchitectSpec.Content) > maxArchitectSpecInlineBytes {
-			t.Errorf("inline Content len=%d exceeds %d", len(rep.ArchitectSpec.Content), maxArchitectSpecInlineBytes)
+		if !strings.Contains(rep.ArchitectSpec.Content, "€"+strings.Repeat("y", 200)) {
+			t.Errorf("inline ArchitectSpec Content was truncated; missing tail content")
 		}
 		if !utf8.ValidString(rep.ArchitectSpec.Content) || !utf8.ValidString(rep.BundleMarkdown) {
-			t.Errorf("truncated Architect Spec broke UTF-8 validity")
+			t.Errorf("Architect Spec broke UTF-8 validity")
 		}
 		if strings.Contains(rep.BundleMarkdown, secretToken) || strings.Contains(rep.ArchitectSpec.Content, secretToken) {
 			t.Errorf("secret token leaked into Architect Spec bundle")
 		}
-		if !strings.Contains(rep.BundleMarkdown, "truncated to 16 KiB") || !strings.Contains(rep.BundleMarkdown, "````markdown") {
-			t.Errorf("expected truncation notice and dynamic fence in bundle:\n%s", rep.BundleMarkdown)
+		if strings.Contains(rep.BundleMarkdown, "truncated to 16 KiB") || !strings.Contains(rep.BundleMarkdown, "````markdown") {
+			t.Errorf("expected no truncation notice and dynamic fence in bundle")
 		}
 	})
 
@@ -10159,4 +10220,1037 @@ func TestSweepPrepArchitectSpecAttachment(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestSlice3WorkflowConfigModesAndSpecBoundaryDrift(t *testing.T) {
+	t.Parallel()
+
+	t.Run("non_convergence_mode_matrix", func(t *testing.T) {
+		t.Parallel()
+		warn := checks.CheckResult{Name: "non_convergence", Status: checks.StatusWarn, Detail: "2+ rounds on foo.go"}
+
+		enf := resolveSweepNonConvergenceCheckWithMode(warn, false, "enforce")
+		if enf.Status != checks.StatusFail {
+			t.Fatalf("enforce unacked should fail, got %+v", enf)
+		}
+		enfAck := resolveSweepNonConvergenceCheckWithMode(warn, true, "enforce")
+		if enfAck.Status != checks.StatusWarn {
+			t.Fatalf("enforce acked should warn, got %+v", enfAck)
+		}
+		adv := resolveSweepNonConvergenceCheckWithMode(warn, false, "advisory")
+		if adv.Status != checks.StatusWarn {
+			t.Fatalf("advisory should remain warn, got %+v", adv)
+		}
+		off := resolveSweepNonConvergenceCheckWithMode(warn, false, "off")
+		if off.Status != checks.StatusPass {
+			t.Fatalf("off should pass, got %+v", off)
+		}
+	})
+
+	t.Run("independent_triage_and_coordinator_helpers", func(t *testing.T) {
+		t.Parallel()
+		lightCfg, _ := config.DefaultConfigForProfile("light")
+		if shouldIncludeTriage(lightCfg) || shouldIncludeCoordinator(lightCfg) {
+			t.Fatalf("default light should omit triage and coordinator")
+		}
+		lightCfg.OrchestrationMode = "subagents"
+		lightCfg.Workflow.IndependentTriage = true
+		if !shouldIncludeTriage(lightCfg) || !shouldIncludeCoordinator(lightCfg) {
+			t.Fatalf("light with independent_triage=true + subagents should include triage and coordinator")
+		}
+		lightCfg.OrchestrationMode = "single-agent"
+		if shouldIncludeTriage(lightCfg) || shouldIncludeCoordinator(lightCfg) {
+			t.Fatalf("single-agent should never delegate triage/coordinator")
+		}
+	})
+
+	t.Run("spec_boundary_drift_detection_and_rendering", func(t *testing.T) {
+		t.Parallel()
+		cfg, err := config.DefaultConfigForProfile("strict")
+		if err != nil {
+			t.Fatal(err)
+		}
+		archSpec := &ArchitectSpecSummary{
+			Present:       true,
+			Source:        "branch-store",
+			ProposedPaths: []string{"internal/allowed/a.go"},
+		}
+		files := []ChangedFile{
+			{Path: "internal/allowed/a.go", Status: "M"},
+			{Path: "internal/config/extra.go", Status: "A"},
+			{Path: "Cargo.toml", Status: "M"},
+			{Path: "internal/other/api_test.go", Status: "A"},
+		}
+		diffText := strings.Join([]string{
+			"diff --git a/Cargo.toml b/Cargo.toml",
+			"+++ b/Cargo.toml",
+			"+[dependencies]",
+			"diff --git a/internal/allowed/a.go b/internal/allowed/a.go",
+			"+++ b/internal/allowed/a.go",
+			"+func AllowedExported() {}",
+		}, "\n")
+
+		drift := collectSpecBoundaryDrift(files, diffText, archSpec, preCommitAuditResult{}, cfg, false)
+		if len(drift) != 2 {
+			t.Fatalf("expected 2 boundary drift items, got %v", drift)
+		}
+		if !strings.Contains(drift[0], "Cargo.toml") || !strings.Contains(drift[1], "internal/config/extra.go") {
+			t.Fatalf("unexpected boundary drift items: %v", drift)
+		}
+
+		// Disabled when triage_architect_trigger == "off".
+		offTrig := *cfg
+		offTrig.Workflow.TriageArchitectTrigger = "off"
+		if got := collectSpecBoundaryDrift(files, diffText, archSpec, preCommitAuditResult{}, &offTrig, false); len(got) != 0 {
+			t.Fatalf("expected no drift when triage_architect_trigger=off, got %v", got)
+		}
+
+		// Disabled when architect_handoff == "off".
+		offArch := *cfg
+		offArch.Specialists.ArchitectHandoff = "off"
+		if got := collectSpecBoundaryDrift(files, diffText, archSpec, preCommitAuditResult{}, &offArch, false); len(got) != 0 {
+			t.Fatalf("expected no drift when architect_handoff=off, got %v", got)
+		}
+
+		// Verify rendered pre-commit bundle alert section and non-fail check.
+		chk := buildSpecBoundaryDriftCheck(drift)
+		if chk.Name != "spec_boundary_drift" || chk.Status != checks.StatusWarn {
+			t.Fatalf("unexpected spec_boundary_drift check: %+v", chk)
+		}
+		md := RenderPreCommitBundle(PreCommitRenderInput{
+			Mode:              "project",
+			Profile:           "strict",
+			Branch:            "feat/test",
+			Checks:            []checks.CheckResult{chk},
+			SpecBoundaryDrift: drift,
+			ReviewableFiles:   files,
+		})
+		if !strings.Contains(md, "## Spec Boundary Drift Alert (S5 -> S7B)") || !strings.Contains(md, "internal/config/extra.go") {
+			t.Fatalf("rendered pre-commit bundle missing spec_boundary_drift alert:\n%s", md)
+		}
+	})
+}
+
+func TestSpecBoundaryDriftUsesCanonicalTestAndManifestRegistries(t *testing.T) {
+	cfg, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatalf("DefaultConfigForProfile: %v", err)
+	}
+	cfg.Workflow.TriageArchitectTrigger = "auto"
+	cfg.Specialists.ArchitectHandoff = "auto"
+
+	archSpec := &ArchitectSpecSummary{
+		Present:       true,
+		Source:        "branch-store",
+		ProposedPaths: []string{"src/app.py"},
+	}
+	files := []ChangedFile{
+		{Status: "A", Path: "tests/test_app.py"},
+		{Status: "A", Path: "web/app.spec.ts"},
+		{Status: "M", Path: "Cargo.toml"},
+		{Status: "M", Path: "package.json"},
+		{Status: "M", Path: "pyproject.toml"},
+		{Status: "M", Path: "go.mod"},
+	}
+	drift := collectSpecBoundaryDrift(files, "", archSpec, preCommitAuditResult{}, cfg, false)
+	joined := strings.Join(drift, "\n")
+	if strings.Contains(joined, "test_app.py") || strings.Contains(joined, "app.spec.ts") {
+		t.Errorf("expected canonical test files excluded from boundary drift, got:\n%s", joined)
+	}
+	for _, manifest := range []string{"Cargo.toml", "package.json", "pyproject.toml", "go.mod"} {
+		if !strings.Contains(joined, manifest) {
+			t.Errorf("expected canonical manifest %q in boundary drift, got:\n%s", manifest, joined)
+		}
+	}
+}
+
+func TestPreCommitSiblingsAndBoundaryDriftNoTruncation(t *testing.T) {
+	home, repo := initProjectRepo(t, t.TempDir(), nil)
+	_ = home
+	// Create 40 sibling files in one dir and 100 across other dirs (>32 per dir and >128 total).
+	for i := 0; i < 40; i++ {
+		writeFile(t, filepath.Join(repo, "pkg", fmt.Sprintf("sib_%02d.go", i)), "package pkg\n")
+	}
+	for d := 0; d < 5; d++ {
+		for i := 0; i < 20; i++ {
+			writeFile(t, filepath.Join(repo, fmt.Sprintf("d%d", d), fmt.Sprintf("f_%02d.go", i)), fmt.Sprintf("package d%d\n", d))
+		}
+	}
+	runGitTest(t, repo, "add", ".")
+	runGitTest(t, repo, "commit", "-m", "add many siblings")
+
+	var touched []ChangedFile
+	touched = append(touched, ChangedFile{Status: "M", Path: "pkg/sib_00.go"})
+	for d := 0; d < 5; d++ {
+		touched = append(touched, ChangedFile{Status: "M", Path: fmt.Sprintf("d%d/f_00.go", d)})
+	}
+
+	sibs, err := collectPreCommitSiblingSurface(context.Background(), repo, repo, ".", "", touched, nil, nil, false)
+	if err != nil {
+		t.Fatalf("collectPreCommitSiblingSurface: %v", err)
+	}
+	totalSibs := 0
+	pkgSibs := 0
+	for _, entry := range sibs {
+		if entry.Truncated {
+			t.Errorf("dir %q unexpectedly truncated", entry.Directory)
+		}
+		if entry.Directory == "pkg" {
+			pkgSibs = len(entry.SiblingFiles)
+		}
+		totalSibs += len(entry.SiblingFiles)
+	}
+	if pkgSibs != 39 {
+		t.Errorf("pkg sibling count = %d, want 39 (untruncated)", pkgSibs)
+	}
+	if totalSibs != 39+5*19 {
+		t.Errorf("total sibling count = %d, want %d (untruncated)", totalSibs, 39+5*19)
+	}
+
+	// >32 boundary drift items must all be emitted without truncation.
+	cfg, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatalf("DefaultConfigForProfile: %v", err)
+	}
+	cfg.Workflow.TriageArchitectTrigger = "auto"
+	cfg.Specialists.ArchitectHandoff = "auto"
+	archSpec := &ArchitectSpecSummary{Present: true, Source: "branch-store", ProposedPaths: []string{"allowed/a.go"}}
+	var driftFiles []ChangedFile
+	for i := 0; i < 40; i++ {
+		driftFiles = append(driftFiles, ChangedFile{Status: "A", Path: fmt.Sprintf("newpkg/file_%02d.go", i)})
+	}
+	drift := collectSpecBoundaryDrift(driftFiles, "", archSpec, preCommitAuditResult{}, cfg, false)
+	if len(drift) != 40 {
+		t.Errorf("spec boundary drift count = %d, want 40 (untruncated)", len(drift))
+	}
+}
+
+func TestZeroChangeFreezeSkipped(t *testing.T) {
+	ctx := context.Background()
+	home, repo := initProjectRepo(t, t.TempDir(), nil)
+	runGitTest(t, repo, "checkout", "-b", "feat/zero-change-no-freeze")
+	// Only an exempt doc edit -> ZeroChangeExit == true.
+	writeFile(t, filepath.Join(repo, "docs", "findings.md"), "# Findings\n\nNo code change.\n")
+	runGitTest(t, repo, "add", "docs/findings.md")
+	runGitTest(t, repo, "commit", "-m", "exempt only")
+
+	rep, err := PrepareSweep(ctx, repo, SweepOptions{
+		Freeze:        true,
+		IncludeSkills: Bool(false),
+		HomeDir:       home,
+		DiskUsageFn:   ampleDisk,
+	})
+	if err != nil {
+		t.Fatalf("PrepareSweep: %v", err)
+	}
+	if !rep.ZeroChangeExit {
+		t.Fatalf("expected ZeroChangeExit=true")
+	}
+	if rep.FreezeActive {
+		t.Fatalf("expected FreezeActive=false when ZeroChangeExit=true")
+	}
+}
+
+func TestMultiLanePartitionContextWindowScalingAndPrecedence(t *testing.T) {
+	cfg, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatalf("DefaultConfigForProfile: %v", err)
+	}
+	cfg.Workflow.MultiLanePartition = true
+	cfg.Workflow.ContextWindowTokens = 128_000
+
+	// default -> config -> env -> cli precedence.
+	cfgStd, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatalf("DefaultConfigForProfile: %v", err)
+	}
+	tok, src, err := ResolveEffectiveContextTokens(cfgStd, SweepOptions{Env: map[string]string{}})
+	if err != nil || tok != 200_000 || src != "default" {
+		t.Fatalf("default = (%d, %q, %v), want (200000, default, nil)", tok, src, err)
+	}
+	tok, src, err = ResolveEffectiveContextTokens(cfg, SweepOptions{Env: map[string]string{}})
+	if err != nil || tok != 128_000 || src != "config" {
+		t.Fatalf("config = (%d, %q, %v), want (128000, config, nil)", tok, src, err)
+	}
+	tok, src, err = ResolveEffectiveContextTokens(cfg, SweepOptions{Env: map[string]string{"STEWARDKIT_CONTEXT_TOKENS": "64000"}})
+	if err != nil || tok != 64_000 || src != "env" {
+		t.Fatalf("env = (%d, %q, %v), want (64000, env, nil)", tok, src, err)
+	}
+	tok, src, err = ResolveEffectiveContextTokens(cfg, SweepOptions{ContextTokens: Int(32_000), Env: map[string]string{"STEWARDKIT_CONTEXT_TOKENS": "64000"}})
+	if err != nil || tok != 32_000 || src != "cli" {
+		t.Fatalf("cli = (%d, %q, %v), want (32000, cli, nil)", tok, src, err)
+	}
+
+	// Scaling clamps across 32k/64k/128k/200k/1M and direct --max-bytes override.
+	cases := []struct {
+		tokens      int
+		maxOverride *int
+		wantBytes   int
+		wantTrigger int
+	}{
+		{32_000, nil, 16_000, 4},
+		{64_000, nil, 32_000, 4},
+		{128_000, nil, 64_000, 9},
+		{200_000, nil, 100_000, 15},
+		{1_000_000, nil, 250_000, 15},
+		{200_000, Int(20_000), 20_000, 4},
+	}
+	for _, tc := range cases {
+		gotB, gotT, err := ResolveMultiLaneThresholds(tc.tokens, tc.maxOverride)
+		if err != nil || gotB != tc.wantBytes || gotT != tc.wantTrigger {
+			t.Errorf("thresholds(%d, %v) = (%d, %d, %v), want (%d, %d, nil)", tc.tokens, tc.maxOverride, gotB, gotT, err, tc.wantBytes, tc.wantTrigger)
+		}
+	}
+
+	// Opt-out disables activation and keeps lanes non-nil [].
+	offCfg, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatalf("DefaultConfigForProfile: %v", err)
+	}
+	offCfg.Workflow.MultiLanePartition = false
+	mpOff, err := buildMultiLanePartition(offCfg, SweepOptions{Env: map[string]string{}}, false, "diff --git a/a.go b/a.go\n", 500_000, []ChangedFile{{Status: "M", Path: "a.go"}}, "", false)
+	if err != nil || mpOff.Enabled || mpOff.Active || mpOff.Lanes == nil {
+		t.Fatalf("opt-out partition = (%+v, %v), want enabled=false active=false non-nil lanes", mpOff, err)
+	}
+
+	// Active partition renders Markdown with single-agent guidance.
+	diffText := "diff --git a/pkg1/a.go b/pkg1/a.go\n" + strings.Repeat("+a\n", 4000) +
+		"diff --git a/pkg2/b.go b/pkg2/b.go\n" + strings.Repeat("+b\n", 4000)
+	mpOn, err := buildMultiLanePartition(cfg, SweepOptions{MaxBytes: Int(10_000), Env: map[string]string{}}, false, diffText, len(diffText), []ChangedFile{
+		{Status: "M", Path: "pkg1/a.go"},
+		{Status: "M", Path: "pkg2/b.go"},
+	}, "", false)
+	if err != nil || !mpOn.Active || len(mpOn.Lanes) < 2 {
+		t.Fatalf("active partition = (%+v, %v), want active with >=2 lanes", mpOn, err)
+	}
+	md := strings.Join(renderMultiLanePartitionSection(mpOn), "\n")
+	if !strings.Contains(md, "## Multi-Lane Review Partition") || !strings.Contains(md, "orchestration_mode = single-agent") {
+		t.Errorf("multi-lane markdown missing expected headers/guidance:\n%s", md)
+	}
+}
+
+func TestUntouchedBranchPackagesAndBranchSiblingSurface(t *testing.T) {
+	cfg, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatalf("DefaultConfigForProfile: %v", err)
+	}
+	files := []ChangedFile{
+		{Status: "M", Path: "pkg1/a.go"},
+		{Status: "M", Path: "pkg2/b.go"},
+	}
+	prev := "deadbeef"
+	incFiles := []ChangedFile{{Status: "M", Path: "pkg1/a.go"}}
+	pkgs := buildUntouchedBranchPackages(files, false, &prev, incFiles, cfg, false, nil, false)
+	if len(pkgs) != 1 || pkgs[0].Directory != "pkg2" {
+		t.Fatalf("prev-sha untouched packages = %+v, want [pkg2]", pkgs)
+	}
+	md := strings.Join(renderUntouchedBranchPackagesSection(pkgs), "\n")
+	if !strings.Contains(md, "## Untouched Branch Packages (Anti-Tunnel-Focus Surface)") || !strings.Contains(md, "`pkg2`") {
+		t.Errorf("untouched packages markdown missing expected content:\n%s", md)
+	}
+
+	// non_convergence_mode = "off" suppresses non-convergence trigger when prevSHA is nil.
+	cfgOff, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatalf("DefaultConfigForProfile: %v", err)
+	}
+	cfgOff.Workflow.NonConvergenceMode = "off"
+	if got := buildUntouchedBranchPackages(files, false, nil, nil, cfgOff, true, map[string]bool{"pkg1/a.go": true}, false); len(got) != 0 {
+		t.Fatalf("expected nil/empty untouched packages when non_convergence_mode=off, got %+v", got)
+	}
+
+	// BranchSiblingSurface collects cross-package siblings outside uncommitted dir.
+	_, repo := initProjectRepo(t, t.TempDir(), nil)
+	writeFile(t, filepath.Join(repo, "pkg1", "a.go"), "package pkg1\n")
+	writeFile(t, filepath.Join(repo, "pkg1", "a_sib.go"), "package pkg1\n")
+	writeFile(t, filepath.Join(repo, "pkg2", "b.go"), "package pkg2\n")
+	writeFile(t, filepath.Join(repo, "pkg2", "b_sib.go"), "package pkg2\n")
+	runGitTest(t, repo, "add", ".")
+	runGitTest(t, repo, "commit", "-m", "base pkgs")
+	mb := strings.TrimSpace(runGitTest(t, repo, "rev-parse", "HEAD"))
+
+	runGitTest(t, repo, "checkout", "-b", "feat/branch-sibs")
+	writeFile(t, filepath.Join(repo, "pkg2", "b.go"), "package pkg2\nfunc B() {}\n")
+	runGitTest(t, repo, "add", "pkg2/b.go")
+	runGitTest(t, repo, "commit", "-m", "modify pkg2")
+
+	uncommitted := []SiblingSurfaceDir{{Directory: "pkg1", TouchedFiles: []string{"pkg1/a.go"}, SiblingFiles: []string{"pkg1/a_sib.go"}}}
+	branchSibs, err := collectBranchSiblingSurface(context.Background(), repo, repo, ".", "", &mb, uncommitted, nil, nil, false)
+	if err != nil {
+		t.Fatalf("collectBranchSiblingSurface: %v", err)
+	}
+	if len(branchSibs) != 1 || branchSibs[0].Directory != "pkg2" || !slices.Contains(branchSibs[0].SiblingFiles, "pkg2/b_sib.go") {
+		t.Fatalf("branchSibs = %+v, want pkg2 with pkg2/b_sib.go", branchSibs)
+	}
+}
+
+func TestMultiLanePartitionLiveDiffSplittingSubpathSpacesAndTableEscape(t *testing.T) {
+	cfg, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatalf("DefaultConfigForProfile: %v", err)
+	}
+
+	// 1. 2-segment container grouping for multiLaneSubsystemKey (baselineSubsystemKey unchanged).
+	if got := multiLaneSubsystemKey("internal/sweepprep/render.go"); got != "internal/sweepprep" {
+		t.Errorf("multiLaneSubsystemKey(internal/sweepprep/render.go) = %q, want internal/sweepprep", got)
+	}
+	if got := multiLaneSubsystemKey("cmd/stewardkit/main.go"); got != "cmd/stewardkit" {
+		t.Errorf("multiLaneSubsystemKey(cmd/stewardkit/main.go) = %q, want cmd/stewardkit", got)
+	}
+	if got := multiLaneSubsystemKey("docs/guide.md"); got != "docs" {
+		t.Errorf("multiLaneSubsystemKey(docs/guide.md) = %q, want docs", got)
+	}
+	if got := baselineSubsystemKey("internal/sweepprep/render.go"); got != "internal" {
+		t.Errorf("baselineSubsystemKey must stay unchanged, got %q", got)
+	}
+
+	// 2. countDiffBytesByFile handles spaces, quotes, monorepo subpath, and hunk-line spoofing.
+	subDiff := strings.Join([]string{
+		`diff --git a/sub/pkg/my file.go b/sub/pkg/my file.go`,
+		`--- a/sub/pkg/my file.go`,
+		`+++ b/sub/pkg/my file.go`,
+		`@@ -1,1 +1,2 @@`,
+		`+++ b/sub/pkg/spoof.go`,
+		`+hello`,
+		`diff --git "a/sub/pkg/quoted name.go" "b/sub/pkg/quoted name.go"`,
+		`rename from "sub/pkg/old name.go"`,
+		`rename to "sub/pkg/quoted name.go"`,
+		``,
+	}, "\n")
+	counts := countDiffBytesByFile(subDiff, "sub", false)
+	if counts["pkg/my file.go"] == 0 {
+		t.Errorf("expected non-zero bytes for spaced subpath file, got %+v", counts)
+	}
+	if counts["pkg/quoted name.go"] == 0 {
+		t.Errorf("expected non-zero bytes for quoted renamed subpath file, got %+v", counts)
+	}
+	if counts["pkg/spoof.go"] != 0 {
+		t.Errorf("expected added line starting with +++ not to spoof attribution, got %+v", counts)
+	}
+
+	// 3. Multi-file bucket exceeding laneMaxBytes splits into <= laneMaxBytes sub-lanes;
+	// only single files > laneMaxBytes are marked Oversized: true.
+	chunkSmall := strings.Repeat("+x\n", 1500) // ~4500 B each
+	chunkHuge := strings.Repeat("+z\n", 4500)  // ~13500 B > 10000 B
+	splitDiff := "diff --git a/internal/alpha/a.go b/internal/alpha/a.go\n--- a/internal/alpha/a.go\n+++ b/internal/alpha/a.go\n@@ -1 +1 @@\n" + chunkSmall +
+		"diff --git a/internal/alpha/b.go b/internal/alpha/b.go\n--- a/internal/alpha/b.go\n+++ b/internal/alpha/b.go\n@@ -1 +1 @@\n" + chunkSmall +
+		"diff --git a/internal/alpha/c.go b/internal/alpha/c.go\n--- a/internal/alpha/c.go\n+++ b/internal/alpha/c.go\n@@ -1 +1 @@\n" + chunkSmall +
+		"diff --git a/internal/alpha/huge.go b/internal/alpha/huge.go\n--- a/internal/alpha/huge.go\n+++ b/internal/alpha/huge.go\n@@ -1 +1 @@\n" + chunkHuge
+	mp, err := buildMultiLanePartition(cfg, SweepOptions{MaxBytes: Int(10_000), Env: map[string]string{}}, false, splitDiff, len(splitDiff), []ChangedFile{
+		{Status: "M", Path: "internal/alpha/a.go"},
+		{Status: "M", Path: "internal/alpha/b.go"},
+		{Status: "M", Path: "internal/alpha/c.go"},
+		{Status: "M", Path: "internal/alpha/huge.go"},
+	}, "", false)
+	if err != nil {
+		t.Fatalf("buildMultiLanePartition: %v", err)
+	}
+	if !mp.Active || len(mp.Lanes) < 3 {
+		t.Fatalf("expected >=3 split lanes, got %+v", mp.Lanes)
+	}
+	oversizedCount := 0
+	for _, lane := range mp.Lanes {
+		if lane.Oversized {
+			oversizedCount++
+			if len(lane.Files) != 1 || lane.Files[0] != "internal/alpha/huge.go" {
+				t.Errorf("unexpected oversized lane: %+v", lane)
+			}
+		} else if lane.DiffBytes > 10_000 {
+			t.Errorf("non-oversized lane exceeded laneMaxBytes: %+v", lane)
+		}
+	}
+	if oversizedCount != 1 {
+		t.Errorf("oversized lane count = %d, want 1 (%+v)", oversizedCount, mp.Lanes)
+	}
+
+	// 4. End-to-end PrepareSweep passes redactedDiffText (non-zero per-lane DiffBytes).
+	home, repo := initProjectRepo(t, t.TempDir(), nil)
+	writeFile(t, filepath.Join(repo, "internal", "one", "a.go"), "package one\n")
+	writeFile(t, filepath.Join(repo, "internal", "two", "b.go"), "package two\n")
+	runGitTest(t, repo, "add", ".")
+	runGitTest(t, repo, "commit", "-m", "seed")
+	runGitTest(t, repo, "checkout", "-b", "feat/live-multilane")
+	writeFile(t, filepath.Join(repo, "internal", "one", "a.go"), "package one\nvar A = \""+strings.Repeat("a", 1200)+"\"\n")
+	writeFile(t, filepath.Join(repo, "internal", "two", "b.go"), "package two\nvar B = \""+strings.Repeat("b", 1200)+"\"\n")
+	runGitTest(t, repo, "add", ".")
+	runGitTest(t, repo, "commit", "-m", "grow")
+	noSkills := false
+	rep, err := PrepareSweep(context.Background(), repo, SweepOptions{
+		HomeDir:       home,
+		SkipChecks:    true,
+		IncludeSkills: &noSkills,
+		MaxBytes:      Int(1000),
+		Env:           map[string]string{},
+	})
+	if err != nil {
+		t.Fatalf("PrepareSweep: %v", err)
+	}
+	if rep.MultiLanePartition == nil || !rep.MultiLanePartition.Active {
+		t.Fatalf("expected active MultiLanePartition from live PrepareSweep, got %+v", rep.MultiLanePartition)
+	}
+	for _, lane := range rep.MultiLanePartition.Lanes {
+		if lane.DiffBytes <= 0 {
+			t.Errorf("live PrepareSweep lane %d has zero DiffBytes (cleared diffText bug): %+v", lane.Index, lane)
+		}
+	}
+
+	// 5. Blocked-glob + monorepo subpath filtering in collectBranchSiblingSurface.
+	mHome, mRoot := initProjectRepo(t, t.TempDir(), nil)
+	_ = mHome
+	writeFile(t, filepath.Join(mRoot, "sub", "pkg1", "a.go"), "package pkg1\n")
+	writeFile(t, filepath.Join(mRoot, "sub", "pkg2", "b.go"), "package pkg2\n")
+	writeFile(t, filepath.Join(mRoot, "sub", "pkg2", "b_sib.go"), "package pkg2\n")
+	writeFile(t, filepath.Join(mRoot, "sub", "secret", "s.go"), "package secret\n")
+	writeFile(t, filepath.Join(mRoot, "other", "x.go"), "package other\n")
+	runGitTest(t, mRoot, "add", ".")
+	runGitTest(t, mRoot, "commit", "-m", "mono base")
+	mb := strings.TrimSpace(runGitTest(t, mRoot, "rev-parse", "HEAD"))
+	runGitTest(t, mRoot, "checkout", "-b", "feat/mono-sibs")
+	writeFile(t, filepath.Join(mRoot, "sub", "pkg2", "b.go"), "package pkg2\nfunc B() {}\n")
+	writeFile(t, filepath.Join(mRoot, "sub", "secret", "s.go"), "package secret\nfunc S() {}\n")
+	writeFile(t, filepath.Join(mRoot, "other", "x.go"), "package other\nfunc X() {}\n")
+	runGitTest(t, mRoot, "add", ".")
+	runGitTest(t, mRoot, "commit", "-m", "mono change")
+	blockedMatcher := gitutil.CompileBlockedStagedGlobs([]string{"secret/**"})
+	subSibs, err := collectBranchSiblingSurface(context.Background(), filepath.Join(mRoot, "sub"), mRoot, ".", "sub", &mb, nil, nil, blockedMatcher, false)
+	if err != nil {
+		t.Fatalf("collectBranchSiblingSurface(sub): %v", err)
+	}
+	if len(subSibs) != 1 || subSibs[0].Directory != "pkg2" {
+		t.Fatalf("subSibs = %+v, want only pkg2 (secret and other filtered)", subSibs)
+	}
+
+	// 6. Markdown table pipe escaping in both multi-lane and untouched-package renderers.
+	pipeMP := &MultiLanePartitionJSON{
+		Enabled:             true,
+		Active:              true,
+		ContextTokens:       200_000,
+		ContextTokensSource: "default",
+		LaneMaxBytes:        1000,
+		LaneFileTrigger:     4,
+		Lanes: []ReviewLaneJSON{{
+			Index:      1,
+			Subsystems: []string{"internal/a|b"},
+			Files:      []string{"internal/a|b/f.go"},
+			DiffBytes:  500,
+		}},
+	}
+	mpMD := strings.Join(renderMultiLanePartitionSection(pipeMP), "\n")
+	if !strings.Contains(mpMD, `\|`) {
+		t.Errorf("renderMultiLanePartitionSection did not escape pipe:\n%s", mpMD)
+	}
+	untMD := strings.Join(renderUntouchedBranchPackagesSection([]UntouchedBranchPackageJSON{{
+		Directory: "pkg|one",
+		Files:     []string{"pkg|one/a|b.go"},
+	}}), "\n")
+	if strings.Count(untMD, `\|`) < 2 {
+		t.Errorf("renderUntouchedBranchPackagesSection did not escape pipes:\n%s", untMD)
+	}
+}
+
+func TestSweepPrepSiblingAndGitHelpersFailClosedOnFatalGitError(t *testing.T) {
+	_, repo := initProjectRepo(t, t.TempDir(), nil)
+	writeFile(t, filepath.Join(repo, "pkg", "a.go"), "package pkg\n")
+	runGitTest(t, repo, "add", ".")
+	runGitTest(t, repo, "commit", "-m", "base")
+
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if _, err := collectPreCommitSiblingSurface(cancelCtx, repo, repo, ".", "", []ChangedFile{{Status: "M", Path: "pkg/a.go"}}, nil, nil, false); err == nil {
+		t.Errorf("collectPreCommitSiblingSurface expected error on cancelled context")
+	}
+	if _, err := resolvePreCommitGitState(cancelCtx, repo, ".", "", false, "main", false); err == nil {
+		t.Errorf("resolvePreCommitGitState expected error on cancelled context")
+	}
+	missingRoot := filepath.Join(t.TempDir(), "does-not-exist")
+	if _, err := collectPreCommitSiblingSurface(context.Background(), missingRoot, repo, ".", "", []ChangedFile{{Status: "M", Path: "pkg/a.go"}}, nil, nil, false); err == nil {
+		t.Errorf("collectPreCommitSiblingSurface expected error on unreadable root")
+	}
+}
+
+func TestRenderSpecialistBindingsUsesEffectiveDomainFloor(t *testing.T) {
+	sr := &skills.DiffSkillRouting{
+		OrchestrationMode:     "subagents",
+		ModelFloorEnforcement: "enforce",
+		TierMap: map[string]config.HarnessTierMap{
+			"claude": {
+				Lightweight: []string{"claude-haiku-4"},
+				Standard:    []string{"claude-sonnet-4"},
+				Flagship:    []string{"claude-opus-4"},
+				Domains: map[string][]string{
+					"security-audit": {"claude-sonnet-4"},
+				},
+			},
+		},
+		Domains: []skills.DomainSkillMatch{
+			{
+				Domain:               "security-audit",
+				Matched:              true,
+				RecommendedModelTier: "flagship",
+				RecommendedEffort:    "high",
+				TierMapModels:        map[string][]string{"claude": {"claude-sonnet-4"}},
+			},
+		},
+	}
+	md := strings.Join(renderSpecialistBindingsLines(sr), "\n")
+	if !strings.Contains(md, "`standard/high`") {
+		t.Fatalf("expected lowered effective domain floor `standard/high` in Min Floor column, got:\n%s", md)
+	}
+}
+
+func TestPreCommitSpecBoundaryDriftJSONUntruncatedAndRedacted(t *testing.T) {
+	ctx := context.Background()
+	home := t.TempDir()
+	_, repo := initProjectRepo(t, home, nil)
+	writeFile(t, filepath.Join(repo, "internal", "allowed", "a.go"), "package allowed\nfunc Base() {}\n")
+	runGitTest(t, repo, "add", ".")
+	runGitTest(t, repo, "commit", "-m", "base")
+	runGitTest(t, repo, "checkout", "-b", "feat/boundary-json")
+
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home})
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	specMD := makeValidArchitectSpecMarkdown("")
+	specMD = strings.Replace(specMD, "internal/pkg/a.go", "internal/allowed/a.go", 1)
+	if _, err := sweepreceipt.SaveBranchSpec(ctx, repo, cfg, "feat/boundary-json", specMD, sweepreceipt.SaveSpecOptions{
+		Reason:      "boundary drift json test",
+		ResolveOpts: config.ResolveOptions{HomeDir: home},
+	}); err != nil {
+		t.Fatalf("SaveBranchSpec: %v", err)
+	}
+
+	// Stage 6 out-of-spec files (exceeding the 5-item summarized check detail limit)
+	// plus a filename carrying a fake secret token to verify redaction.
+	secretToken := "ghp_" + "1234567890" + "12345678901234567890123456"
+	for _, rel := range []string{
+		"internal/extra1/e1.go",
+		"internal/extra2/e2.go",
+		"internal/extra3/e3.go",
+		"internal/extra4/e4.go",
+		"internal/extra5/e5.go",
+		"internal/extra6/e6_" + secretToken + ".go",
+	} {
+		writeFile(t, filepath.Join(repo, rel), "package extra\n")
+	}
+	runGitTest(t, repo, "add", ".")
+
+	rep, err := PrepareSweep(ctx, repo, SweepOptions{
+		PreCommit:     true,
+		SkipChecks:    true,
+		IncludeSkills: Bool(false),
+		HomeDir:       home,
+		DiskUsageFn:   ampleDisk,
+	})
+	if err != nil {
+		t.Fatalf("PrepareSweep(PreCommit): %v", err)
+	}
+	if len(rep.SpecBoundaryDrift) < 6 {
+		t.Fatalf("expected >=6 SpecBoundaryDrift entries, got %d: %v", len(rep.SpecBoundaryDrift), rep.SpecBoundaryDrift)
+	}
+
+	payload := rep.ToJSONPayload()
+	rawJSON, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("json.Marshal: %v", err)
+	}
+	if strings.Contains(string(rawJSON), secretToken) {
+		t.Fatalf("spec_boundary_drift JSON leaked secret token:\n%s", string(rawJSON))
+	}
+	var decoded struct {
+		SpecBoundaryDrift []string `json:"spec_boundary_drift"`
+		Checks            []struct {
+			Name   string `json:"name"`
+			Detail string `json:"detail"`
+		} `json:"checks"`
+	}
+	if err := json.Unmarshal(rawJSON, &decoded); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
+	if len(decoded.SpecBoundaryDrift) != len(rep.SpecBoundaryDrift) || len(decoded.SpecBoundaryDrift) < 6 {
+		t.Fatalf("expected untruncated spec_boundary_drift array (%d items), got %d: %v", len(rep.SpecBoundaryDrift), len(decoded.SpecBoundaryDrift), decoded.SpecBoundaryDrift)
+	}
+	foundCheck := false
+	for _, chk := range decoded.Checks {
+		if chk.Name == "spec_boundary_drift" {
+			foundCheck = true
+			if !strings.Contains(chk.Detail, "and 1 more") && !strings.Contains(chk.Detail, "more") {
+				t.Errorf("expected summarized check detail for >5 boundary drift items, got: %q", chk.Detail)
+			}
+		}
+	}
+	if !foundCheck {
+		t.Fatalf("expected spec_boundary_drift check in JSON payload")
+	}
+}
+
+func TestSpecBoundaryDriftUntrackedAndRenamedCopiedFiles(t *testing.T) {
+	t.Parallel()
+	cfg, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatalf("DefaultConfigForProfile: %v", err)
+	}
+	cfg.Workflow.TriageArchitectTrigger = "auto"
+	cfg.Specialists.ArchitectHandoff = "auto"
+	archSpec := &ArchitectSpecSummary{
+		Present:       true,
+		Source:        "branch-store",
+		ProposedPaths: []string{"internal/allowed/dest.go", "internal/allowed/copy.go"},
+	}
+	oldSrc := "internal/old/src.go"
+	files := []ChangedFile{
+		{Status: "??", Path: "internal/untracked/new.go"},
+		{Status: "R100", Path: "internal/moved/a.go", OldPath: &oldSrc},
+		{Status: "R085", Path: "internal/moved/b.go", OldPath: &oldSrc},
+		{Status: "C100", Path: "internal/copied/c.go", OldPath: &oldSrc},
+		{Status: "??", Path: "internal/untracked/new_test.go"},
+		{Status: "R100", Path: "internal/moved/b_test.go", OldPath: &oldSrc},
+		{Status: "R100", Path: "internal/allowed/dest.go", OldPath: &oldSrc},
+		{Status: "C100", Path: "internal/allowed/copy.go", OldPath: &oldSrc},
+	}
+
+	drift := collectSpecBoundaryDrift(files, "", archSpec, preCommitAuditResult{}, cfg, false)
+	want := []string{
+		"internal/copied/c.go (renamed/copied file outside spec proposed_paths)",
+		"internal/moved/a.go (renamed/copied file outside spec proposed_paths)",
+		"internal/moved/b.go (renamed/copied file outside spec proposed_paths)",
+		"internal/untracked/new.go (new file outside spec proposed_paths)",
+	}
+	if !slices.Equal(drift, want) {
+		t.Fatalf("collectSpecBoundaryDrift mismatch:\ngot:  %v\nwant: %v", drift, want)
+	}
+}
+
+func TestMultiLanePartitionFileCountTriggerAndSingleLaneInactive(t *testing.T) {
+	t.Parallel()
+	cfg, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatalf("DefaultConfigForProfile: %v", err)
+	}
+	cfg.Workflow.MultiLanePartition = true
+	opts := SweepOptions{MaxBytes: Int(10_000), Env: map[string]string{}}
+	_, laneFileTrigger, err := ResolveMultiLaneThresholds(200_000, opts.MaxBytes)
+	if err != nil {
+		t.Fatalf("ResolveMultiLaneThresholds: %v", err)
+	}
+	if laneFileTrigger != 4 {
+		t.Fatalf("laneFileTrigger = %d, want 4", laneFileTrigger)
+	}
+
+	makeSmallDiff := func(paths []string) string {
+		var b strings.Builder
+		for _, p := range paths {
+			fmt.Fprintf(&b, "diff --git a/%s b/%s\n--- a/%s\n+++ b/%s\n@@ -1 +1 @@\n+x\n", p, p, p, p)
+		}
+		return b.String()
+	}
+
+	t.Run("file_count_trigger_small_bytes_two_subsystems", func(t *testing.T) {
+		t.Parallel()
+		paths := []string{
+			"internal/alpha/a.go",
+			"internal/alpha/b.go",
+			"internal/beta/c.go",
+			"internal/beta/d.go",
+			"internal/gamma/e.go",
+		}
+		diffText := makeSmallDiff(paths)
+		if len(diffText) > 10_000 {
+			t.Fatalf("expected small diff <= 10000 bytes, got %d", len(diffText))
+		}
+		files := make([]ChangedFile, len(paths))
+		for i, p := range paths {
+			files[i] = ChangedFile{Status: "M", Path: p}
+		}
+		mp, err := buildMultiLanePartition(cfg, opts, false, diffText, len(diffText), files, "", false)
+		if err != nil {
+			t.Fatalf("buildMultiLanePartition: %v", err)
+		}
+		if !mp.Active || len(mp.Lanes) < 2 {
+			t.Fatalf("expected Active=true with >=2 lanes, got %+v", mp)
+		}
+		seen := 0
+		for _, lane := range mp.Lanes {
+			if lane.Oversized {
+				t.Errorf("unexpected Oversized lane: %+v", lane)
+			}
+			if len(lane.Files) > laneFileTrigger {
+				t.Errorf("lane %d has %d files > laneFileTrigger %d: %+v", lane.Index, len(lane.Files), laneFileTrigger, lane)
+			}
+			if lane.DiffBytes > mp.LaneMaxBytes {
+				t.Errorf("lane %d has %d bytes > laneMaxBytes %d: %+v", lane.Index, lane.DiffBytes, mp.LaneMaxBytes, lane)
+			}
+			seen += len(lane.Files)
+		}
+		if seen != len(paths) {
+			t.Errorf("total partitioned files = %d, want %d", seen, len(paths))
+		}
+	})
+
+	t.Run("single_bucket_exceeds_file_trigger_splits_non_oversized", func(t *testing.T) {
+		t.Parallel()
+		paths := []string{
+			"internal/alpha/f1.go",
+			"internal/alpha/f2.go",
+			"internal/alpha/f3.go",
+			"internal/alpha/f4.go",
+			"internal/alpha/f5.go",
+			"internal/alpha/f6.go",
+			"internal/beta/g1.go",
+		}
+		diffText := makeSmallDiff(paths)
+		files := make([]ChangedFile, len(paths))
+		for i, p := range paths {
+			files[i] = ChangedFile{Status: "M", Path: p}
+		}
+		mp, err := buildMultiLanePartition(cfg, opts, false, diffText, len(diffText), files, "", false)
+		if err != nil {
+			t.Fatalf("buildMultiLanePartition: %v", err)
+		}
+		if !mp.Active || len(mp.Lanes) < 2 {
+			t.Fatalf("expected Active=true with >=2 lanes, got %+v", mp)
+		}
+		alphaLanes := 0
+		for _, lane := range mp.Lanes {
+			if lane.Oversized {
+				t.Errorf("unexpected Oversized lane: %+v", lane)
+			}
+			if len(lane.Files) > laneFileTrigger {
+				t.Errorf("lane %d exceeds laneFileTrigger %d: %+v", lane.Index, laneFileTrigger, lane)
+			}
+			if slices.Contains(lane.Subsystems, "internal/alpha") {
+				alphaLanes++
+			}
+		}
+		if alphaLanes < 2 {
+			t.Errorf("expected internal/alpha split across >=2 sub-lanes, got %+v", mp.Lanes)
+		}
+	})
+
+	t.Run("single_oversized_file_stays_active", func(t *testing.T) {
+		t.Parallel()
+		hugeDiff := "diff --git a/internal/alpha/huge.go b/internal/alpha/huge.go\n--- a/internal/alpha/huge.go\n+++ b/internal/alpha/huge.go\n@@ -1 +1 @@\n" + strings.Repeat("+z\n", 4500)
+		mp, err := buildMultiLanePartition(cfg, opts, false, hugeDiff, len(hugeDiff), []ChangedFile{
+			{Status: "M", Path: "internal/alpha/huge.go"},
+		}, "", false)
+		if err != nil {
+			t.Fatalf("buildMultiLanePartition: %v", err)
+		}
+		if !mp.Active || len(mp.Lanes) != 1 || !mp.Lanes[0].Oversized {
+			t.Fatalf("expected Active=true with 1 Oversized lane, got %+v", mp)
+		}
+	})
+
+	t.Run("header_overhead_single_non_oversized_lane_inactive", func(t *testing.T) {
+		t.Parallel()
+		smallDiff := makeSmallDiff([]string{"internal/alpha/only.go"})
+		mp, err := buildMultiLanePartition(cfg, opts, false, smallDiff, 10_500, []ChangedFile{
+			{Status: "M", Path: "internal/alpha/only.go"},
+		}, "", false)
+		if err != nil {
+			t.Fatalf("buildMultiLanePartition: %v", err)
+		}
+		if mp.Active || mp.Lanes == nil || len(mp.Lanes) != 0 {
+			t.Fatalf("expected Active=false and empty non-nil Lanes, got %+v", mp)
+		}
+	})
+}
+
+func TestSweepPrepUntouchedPackagesFreezeAndDecoupledHygiene(t *testing.T) {
+	t.Run("M7_2_case_insensitive_dir_folding", func(t *testing.T) {
+		cfg, err := config.DefaultConfigForProfile("standard")
+		if err != nil {
+			t.Fatalf("DefaultConfigForProfile: %v", err)
+		}
+		files := []ChangedFile{
+			{Status: "M", Path: "pkg1/a.go"},
+			{Status: "M", Path: "Pkg1/b.go"},
+			{Status: "M", Path: "pkg2/c.go"},
+		}
+		prev := "deadbeef"
+		inc := []ChangedFile{{Status: "M", Path: "pkg2/c.go"}}
+		pkgs := buildUntouchedBranchPackages(files, false, &prev, inc, cfg, false, nil, true)
+		if len(pkgs) != 1 {
+			t.Fatalf("expected 1 folded package, got %+v", pkgs)
+		}
+		if pkgs[0].Directory != "Pkg1" {
+			t.Errorf("expected canonical lexicographically smallest casing Pkg1, got %q", pkgs[0].Directory)
+		}
+		if len(pkgs[0].Files) != 2 {
+			t.Errorf("expected 2 merged files in Pkg1, got %+v", pkgs[0].Files)
+		}
+	})
+
+	t.Run("M7_3_freeze_rejects_skip_checks_and_no_prescreens", func(t *testing.T) {
+		repo := t.TempDir()
+		if _, err := PrepareSweep(context.Background(), repo, SweepOptions{Freeze: true, SkipChecks: true}); err == nil || !strings.Contains(err.Error(), "--skip-checks") {
+			t.Fatalf("expected error for Freeze+SkipChecks, got %v", err)
+		}
+		noPrescreens := false
+		if _, err := PrepareSweep(context.Background(), repo, SweepOptions{Freeze: true, IncludePrescreens: &noPrescreens}); err == nil || !strings.Contains(err.Error(), "--no-prescreens") {
+			t.Fatalf("expected error for Freeze+IncludePrescreens=false, got %v", err)
+		}
+	})
+
+	t.Run("M7_4_precommit_render_modes", func(t *testing.T) {
+		baseIn := PreCommitRenderInput{
+			Mode:            "project",
+			Profile:         "standard",
+			Branch:          "feat/test",
+			BaseRef:         "main",
+			ReviewableFiles: []ChangedFile{{Status: "M", Path: "a.go"}},
+		}
+
+		// Default (empty -> enforce) includes --siblings-checked and fail-closed rule.
+		enfMD := RenderPreCommitBundle(baseIn)
+		if !strings.Contains(enfMD, "--siblings-checked <N>") || !strings.Contains(enfMD, "--sibling-scope-note") || !strings.Contains(enfMD, "Fail-Closed Pre-Commit Rejection Rule") {
+			t.Errorf("enforce render missing expected sibling flags/rule:\n%s", enfMD)
+		}
+
+		// siblings_checked_mode = off omits --siblings-checked and --sibling-scope-note.
+		offSib := baseIn
+		offSib.SiblingsCheckedMode = "off"
+		offSibMD := RenderPreCommitBundle(offSib)
+		if strings.Contains(offSibMD, "--siblings-checked <N>") || strings.Contains(offSibMD, "--sibling-scope-note") {
+			t.Errorf("siblings_checked_mode=off should omit sibling flags:\n%s", offSibMD)
+		}
+		if !strings.Contains(offSibMD, "workflow.siblings_checked_mode = off") {
+			t.Errorf("siblings_checked_mode=off missing off wording:\n%s", offSibMD)
+		}
+
+		// advisory mode renders advisory wording.
+		adv := baseIn
+		adv.FixVerifyMode = "advisory"
+		adv.SiblingsCheckedMode = "advisory"
+		advMD := RenderPreCommitBundle(adv)
+		if !strings.Contains(advMD, "Advisory Sibling-Class Verification") || !strings.Contains(advMD, "--siblings-checked <N>") {
+			t.Errorf("advisory render missing expected wording:\n%s", advMD)
+		}
+
+		// fix_verify_mode = off renders off wording.
+		offFV := baseIn
+		offFV.FixVerifyMode = "off"
+		offFVMD := RenderPreCommitBundle(offFV)
+		if !strings.Contains(offFVMD, "workflow.fix_verify_mode = off") {
+			t.Errorf("fix_verify_mode=off missing off wording:\n%s", offFVMD)
+		}
+	})
+
+	t.Run("M7_1_and_M7_5_decoupled_precommit_and_exact_nonconv", func(t *testing.T) {
+		home, repo := initProjectRepo(t, t.TempDir(), nil)
+		writeFile(t, filepath.Join(repo, "docs", "findings.md"), strings.Join([]string{
+			"# Findings",
+			"",
+			"## Active Branch Steps & Kept Findings",
+			"",
+			"| ID | Status | Summary |",
+			"| --- | --- | --- |",
+			"| `R1-1` | Closed | Touch `pkg1/a.go` |",
+			"| `R2-1` | Open | Touch `pkg1/a.go` |",
+			"| `R2-2` | Dropped | Touch `pkg2/b.go` |",
+			"",
+		}, "\n"))
+		cfg, err := config.DefaultConfigForProfile("strict")
+		if err != nil {
+			t.Fatalf("DefaultConfigForProfile: %v", err)
+		}
+		cfg.Workflow.FindingsHygieneMode = "off"
+		cfg.Workflow.NonConvergenceMode = "enforce"
+		pf, errNote, pfCheck, ncCheck := loadPriorFindingsForPreCommit(context.Background(), repo, cfg, home, "feat/test", false)
+		if errNote != "" || pf == nil {
+			t.Fatalf("unexpected error loading prior findings: errNote=%q pf=%+v", errNote, pf)
+		}
+		if pfCheck.Status != checks.StatusPass || !strings.Contains(pfCheck.Detail, "findings_hygiene_mode = off") {
+			t.Errorf("expected skipped PASS prior_findings when findings_hygiene_mode=off, got %+v", pfCheck)
+		}
+		if ncCheck == nil || ncCheck.Status != checks.StatusFail {
+			t.Errorf("expected non_convergence FAIL when non_convergence_mode=enforce, got %+v", ncCheck)
+		}
+
+		// Verify M7-1 exact normalized matching does not false-match suffix/prefix paths.
+		warned := []findings.NonConvergenceWarning{{File: "pkg1/a.go", Rounds: []int{1, 2}}}
+		reviewable := []ChangedFile{
+			{Status: "M", Path: "a.go"},
+			{Status: "M", Path: "pkg1/a.go"},
+			{Status: "M", Path: "pkg2/b.go"},
+		}
+		nonConvFiles := make(map[string]bool)
+		warnedPaths := make(map[string]bool, len(warned))
+		for _, w := range warned {
+			warnedPaths[strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(w.File)), "./")] = true
+		}
+		for _, cf := range reviewable {
+			if warnedPaths[strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(cf.Path)), "./")] {
+				nonConvFiles[cf.Path] = true
+			}
+		}
+		if nonConvFiles["a.go"] || !nonConvFiles["pkg1/a.go"] {
+			t.Fatalf("exact matching failed: %+v", nonConvFiles)
+		}
+		untouched := buildUntouchedBranchPackages(reviewable, false, nil, nil, cfg, true, nonConvFiles, false)
+		if len(untouched) != 2 || untouched[0].Directory != "." || untouched[1].Directory != "pkg2" {
+			t.Fatalf("expected untouched [., pkg2], got %+v", untouched)
+		}
+	})
+}
+
+func TestPreCommitSkipsPriorFindingsWhenBothModesOff(t *testing.T) {
+	t.Parallel()
+	home, repo := initProjectRepo(t, t.TempDir(), nil)
+	// Place a directory at docs/findings.md so any attempt to read the single-file ledger fails closed
+	// deterministically on both POSIX and Windows without requiring symlink privileges.
+	docsDir := filepath.Join(repo, "docs")
+	if err := os.MkdirAll(docsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(filepath.Join(docsDir, "findings.md"))
+	if err := os.Mkdir(filepath.Join(docsDir, "findings.md"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatalf("DefaultConfigForProfile: %v", err)
+	}
+	cfg.Workflow.FindingsHygieneMode = "off"
+	cfg.Workflow.NonConvergenceMode = "off"
+
+	pf, errNote, pfCheck, ncCheck := loadPriorFindingsForPreCommit(context.Background(), repo, cfg, home, "feat/test", false)
+	if errNote != "" || ncCheck != nil {
+		t.Fatalf("expected empty errNote and nil ncCheck when both modes off, got errNote=%q ncCheck=%+v", errNote, ncCheck)
+	}
+	if pf == nil || pf.Exists || pf.StorageMode != "disabled" || len(pf.Items) != 0 || len(pf.MissingDropReasons) != 0 {
+		t.Fatalf("unexpected prior findings struct when both modes off: %+v", pf)
+	}
+	if pfCheck.Name != "prior_findings" || pfCheck.Status != checks.StatusPass || pfCheck.Detail != "skipped by workflow.findings_hygiene_mode = off" {
+		t.Fatalf("unexpected prior_findings check when both modes off: %+v", pfCheck)
+	}
+
+	// When non_convergence_mode != "off", ledger reading still runs and evaluates non-convergence.
+	if err := os.Remove(filepath.Join(docsDir, "findings.md")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(repo, "docs", "findings.md"), strings.Join([]string{
+		"# Findings",
+		"",
+		"## Active Branch Steps & Kept Findings",
+		"",
+		"| ID | Status | Summary |",
+		"| --- | --- | --- |",
+		"| `R1-1` | Closed | Touch `pkg1/a.go` |",
+		"| `R2-1` | Open | Touch `pkg1/a.go` |",
+		"",
+	}, "\n"))
+	cfg.Workflow.NonConvergenceMode = "enforce"
+	pf2, errNote2, pfCheck2, ncCheck2 := loadPriorFindingsForPreCommit(context.Background(), repo, cfg, home, "feat/test", false)
+	if errNote2 != "" || pf2 == nil {
+		t.Fatalf("unexpected error when non_convergence_mode=enforce: errNote=%q pf=%+v", errNote2, pf2)
+	}
+	if pfCheck2.Status != checks.StatusPass || pfCheck2.Detail != "skipped by workflow.findings_hygiene_mode = off" {
+		t.Fatalf("expected skipped PASS prior_findings when findings_hygiene_mode=off, got %+v", pfCheck2)
+	}
+	if ncCheck2 == nil || ncCheck2.Status != checks.StatusFail {
+		t.Fatalf("expected non_convergence FAIL when non_convergence_mode=enforce, got %+v", ncCheck2)
+	}
 }

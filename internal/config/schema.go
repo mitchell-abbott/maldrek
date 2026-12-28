@@ -72,20 +72,25 @@ const (
 
 // Valid enum values matching StewardKit v0.9.0.
 var (
-	ValidProfiles                 = []string{"light", "standard", "strict"}
-	ValidOrchestrationModes       = []string{"auto", "subagents", "single-agent"}
-	ValidDeliveryModes            = []string{"pull-request", "direct-merge"}
-	ValidMergeStrategies          = []string{"no-ff", "squash", "ff-only"}
-	ValidPushPolicies             = []string{"on-delivery", "every-commit"}
-	ValidClockFormats             = []string{"12h", "24h"}
-	ValidSkillsModes              = []string{"global"}
-	ValidAntigravityFiles         = []string{"AGENTS.md", "GEMINI.md"}
-	ValidStateModes               = []string{"chat", "external"}
-	ValidModes                    = []string{ModeProject, ModeGlobal, ModeExcluded}
-	ValidSpecialistsTailorMissing = []string{"auto", "prompt", "off"}
-	ValidSpecialistsStorages      = []string{"cache", "repo"}
-	ValidAuditModes               = []string{"auto", "always", "off"}
-	ValidArchitectHandoffModes    = []string{"auto", "always", "off"}
+	ValidProfiles                    = []string{"light", "standard", "strict"}
+	ValidOrchestrationModes          = []string{"auto", "subagents", "single-agent"}
+	ValidDeliveryModes               = []string{"pull-request", "direct-merge"}
+	ValidMergeStrategies             = []string{"no-ff", "squash", "ff-only"}
+	ValidPushPolicies                = []string{"on-delivery", "every-commit"}
+	ValidClockFormats                = []string{"12h", "24h"}
+	ValidSkillsModes                 = []string{"global"}
+	ValidAntigravityFiles            = []string{"AGENTS.md", "GEMINI.md"}
+	ValidStateModes                  = []string{"chat", "external"}
+	ValidModes                       = []string{ModeProject, ModeGlobal, ModeExcluded}
+	ValidSpecialistsTailorMissing    = []string{"auto", "prompt", "off"}
+	ValidSpecialistsStorages         = []string{"cache", "repo"}
+	ValidAuditModes                  = []string{"auto", "always", "off"}
+	ValidArchitectHandoffModes       = []string{"auto", "always", "off"}
+	ValidWorkflowEnforcementModes    = []string{"enforce", "advisory", "off"}
+	ValidPlanConfirmationModes       = []string{"always", "auto", "off"}
+	ValidTriageArchitectTriggerModes = []string{"auto", "off"}
+	ValidRequireExplicitModelModes   = []string{"always", "with_tier_map", "off"}
+	ValidCoordinatorAckPauseModes    = []string{"always", "escalated", "off"}
 
 	ValidHarnesses = []string{
 		"antigravity",
@@ -154,6 +159,7 @@ var (
 		"bar",
 		"docs",
 		"tests",
+		"workflow",
 		"specialists",
 		"simplify",
 	)
@@ -169,6 +175,19 @@ var (
 		"disk_check_path",
 		"max_followups_before_checkin",
 		"allow_overnight_loops",
+	)
+	workflowKeys = toSet(
+		"state_machine",
+		"plan_confirmation",
+		"sweep_gate",
+		"independent_triage",
+		"fix_verify_mode",
+		"siblings_checked_mode",
+		"findings_hygiene_mode",
+		"non_convergence_mode",
+		"triage_architect_trigger",
+		"multi_lane_partition",
+		"context_window_tokens",
 	)
 	barKeys = toSet(
 		"real_cases_only",
@@ -214,6 +233,11 @@ var (
 		"model_routing",
 		"coordinator_model_routing",
 		"architect_handoff",
+		"require_explicit_model",
+		"model_floor_enforcement",
+		"architect_provenance",
+		"coordinator_ack_pause",
+		"subagent_authority_enforcement",
 	)
 	simplifyKeys = toSet(
 		"auto_sweep",
@@ -224,35 +248,88 @@ var (
 		"ignore_globs",
 	)
 
-	// Exact 12-key allowlist for .stewardkit.local.toml and Project Mode user fallbacks:
-	//   1. orchestration_mode
-	//   2. recommended_specialist_catalog
-	//   3. git.push_policy
-	//   4. docs.timezone
-	//   5. docs.clock_format
-	//   6. hygiene.min_free_disk_gb
-	//   7. hygiene.disk_check_path
-	//   8. hygiene.allow_overnight_loops
-	//   9. hygiene.allow_agent_allow_once
-	//  10. specialists.model_routing
-	//  11. specialists.coordinator_model_routing
-	//  12. specialists.tier_map
-	LocalAllowedStewardkitKeys  = toSet("orchestration_mode", "recommended_specialist_catalog")
-	LocalAllowedTables          = toSet("git", "docs", "hygiene", "specialists")
-	LocalAllowedGitKeys         = toSet("push_policy")
-	LocalAllowedDocsKeys        = toSet("timezone", "clock_format")
-	LocalAllowedHygieneKeys     = toSet("min_free_disk_gb", "disk_check_path", "allow_overnight_loops", "allow_agent_allow_once")
-	LocalAllowedSpecialistsKeys = toSet("model_routing", "coordinator_model_routing", "tier_map")
-	localLockedTables           = toSet("bar", "tests", "simplify")
-	localLockedStewardkitKeys   = setDiff(stewardkitKeys, LocalAllowedStewardkitKeys, LocalAllowedTables, localLockedTables)
-	localLockedGitKeys          = setDiff(gitKeys, LocalAllowedGitKeys)
-	localLockedDocsKeys         = setDiff(docsKeys, LocalAllowedDocsKeys)
-	localLockedHygieneKeys      = setDiff(hygieneKeys, LocalAllowedHygieneKeys)
-	localHygieneAllKeys         = setUnion(hygieneKeys, LocalAllowedHygieneKeys)
-	localLockedSpecialistsKeys  = setDiff(specialistsKeys, LocalAllowedSpecialistsKeys)
-	localSpecialistsAllKeys     = setUnion(specialistsKeys, LocalAllowedSpecialistsKeys)
+	// Exact 47-key allowlist for .stewardkit.local.toml and Project Mode user fallbacks:
+	//   - stewardkit (3): orchestration_mode, require_specialist_skills, recommended_specialist_catalog
+	//   - git (1): push_policy
+	//   - docs (2): timezone, clock_format
+	//   - hygiene (5): min_free_disk_gb, disk_check_path, max_followups_before_checkin, allow_overnight_loops, allow_agent_allow_once
+	//   - workflow (11): all workflow.* keys
+	//   - specialists (13): all specialists.* keys except storage, repo_dir (tier_map stays personal/local-only)
+	//   - simplify (6): all simplify.* keys
+	//   - bar (6): security_audit, security_audit_mode, performance_audit, performance_audit_mode, verifier_audit_mode, release_audit_mode
+	// All remaining 33 project keys are locked to shared .stewardkit.toml.
+	LocalAllowedStewardkitKeys = toSet(
+		"orchestration_mode",
+		"require_specialist_skills",
+		"recommended_specialist_catalog",
+	)
+	LocalAllowedTables      = toSet("git", "docs", "hygiene", "workflow", "specialists", "simplify", "bar")
+	LocalAllowedGitKeys     = toSet("push_policy")
+	LocalAllowedDocsKeys    = toSet("timezone", "clock_format")
+	LocalAllowedHygieneKeys = toSet(
+		"min_free_disk_gb",
+		"disk_check_path",
+		"max_followups_before_checkin",
+		"allow_overnight_loops",
+		"allow_agent_allow_once",
+	)
+	LocalAllowedWorkflowKeys = toSet(
+		"state_machine",
+		"plan_confirmation",
+		"sweep_gate",
+		"independent_triage",
+		"fix_verify_mode",
+		"siblings_checked_mode",
+		"findings_hygiene_mode",
+		"non_convergence_mode",
+		"triage_architect_trigger",
+		"multi_lane_partition",
+		"context_window_tokens",
+	)
+	LocalAllowedSpecialistsKeys = toSet(
+		"tailor_missing",
+		"min_match_score",
+		"ttl_days",
+		"installed_stale_days",
+		"model_routing",
+		"coordinator_model_routing",
+		"tier_map",
+		"architect_handoff",
+		"require_explicit_model",
+		"model_floor_enforcement",
+		"architect_provenance",
+		"coordinator_ack_pause",
+		"subagent_authority_enforcement",
+	)
+	LocalAllowedSimplifyKeys = toSet(
+		"auto_sweep",
+		"dedup_prescreen",
+		"min_lines",
+		"test_min_lines",
+		"min_tokens",
+		"ignore_globs",
+	)
+	LocalAllowedBarKeys = toSet(
+		"security_audit",
+		"security_audit_mode",
+		"performance_audit",
+		"performance_audit_mode",
+		"verifier_audit_mode",
+		"release_audit_mode",
+	)
+	localLockedTables          = toSet("tests")
+	localLockedStewardkitKeys  = setDiff(stewardkitKeys, LocalAllowedStewardkitKeys, LocalAllowedTables, localLockedTables)
+	localLockedGitKeys         = setDiff(gitKeys, LocalAllowedGitKeys)
+	localLockedDocsKeys        = setDiff(docsKeys, LocalAllowedDocsKeys)
+	localLockedHygieneKeys     = setDiff(hygieneKeys, LocalAllowedHygieneKeys)
+	localHygieneAllKeys        = setUnion(hygieneKeys, LocalAllowedHygieneKeys)
+	localLockedWorkflowKeys    = setDiff(workflowKeys, LocalAllowedWorkflowKeys)
+	localLockedSpecialistsKeys = setDiff(specialistsKeys, LocalAllowedSpecialistsKeys)
+	localSpecialistsAllKeys    = setUnion(specialistsKeys, LocalAllowedSpecialistsKeys)
+	localLockedSimplifyKeys    = setDiff(simplifyKeys, LocalAllowedSimplifyKeys)
+	localLockedBarKeys         = setDiff(barKeys, LocalAllowedBarKeys)
 
-	// User config (~/.config/stewardkit/config.toml) allowed keys.
+	// User config (~/.config/stewardkit/config.toml) allowed keys (57 leaf keys).
 	UserAllowedStewardkitKeys = toSet(
 		"schema_version",
 		"profile",
@@ -263,6 +340,7 @@ var (
 		"hygiene",
 		"bar",
 		"docs",
+		"workflow",
 		"specialists",
 		"simplify",
 		"projectless",
@@ -281,7 +359,20 @@ var (
 		"release_audit_mode",
 		"release_audit_paths",
 	)
-	UserAllowedDocsKeys        = toSet("timezone", "clock_format")
+	UserAllowedDocsKeys     = toSet("timezone", "clock_format")
+	UserAllowedWorkflowKeys = toSet(
+		"state_machine",
+		"plan_confirmation",
+		"sweep_gate",
+		"independent_triage",
+		"fix_verify_mode",
+		"siblings_checked_mode",
+		"findings_hygiene_mode",
+		"non_convergence_mode",
+		"triage_architect_trigger",
+		"multi_lane_partition",
+		"context_window_tokens",
+	)
 	UserAllowedSpecialistsKeys = toSet(
 		"tailor_missing",
 		"min_match_score",
@@ -291,6 +382,11 @@ var (
 		"coordinator_model_routing",
 		"tier_map",
 		"architect_handoff",
+		"require_explicit_model",
+		"model_floor_enforcement",
+		"architect_provenance",
+		"coordinator_ack_pause",
+		"subagent_authority_enforcement",
 	)
 	UserAllowedSimplifyKeys    = toSet("auto_sweep", "dedup_prescreen", "min_lines", "test_min_lines", "min_tokens", "ignore_globs")
 	UserAllowedProjectlessKeys = toSet("state_mode", "exclude_paths")
@@ -299,6 +395,7 @@ var (
 	userRepoOnlyGitKeys         = setDiff(gitKeys, UserAllowedGitKeys)
 	userRepoOnlyBarKeys         = setDiff(barKeys, UserAllowedBarKeys)
 	userRepoOnlyDocsKeys        = setDiff(docsKeys, UserAllowedDocsKeys)
+	userRepoOnlyWorkflowKeys    = setDiff(workflowKeys, UserAllowedWorkflowKeys)
 	userRepoOnlySpecialistsKeys = setDiff(specialistsKeys, UserAllowedSpecialistsKeys)
 	userRepoOnlySimplifyKeys    = setDiff(simplifyKeys, UserAllowedSimplifyKeys)
 
@@ -307,71 +404,131 @@ var (
 
 // ProfilePreset holds the profile-governed default values for light, standard, or strict.
 type ProfilePreset struct {
-	OrchestrationMode           string
-	RequireSpecialistSkills     bool
-	GitDeliveryMode             string
-	BarRequireTestsDocParity    bool
-	BarNoTestFiguresInDocs      bool
-	BarRealCasesOnly            bool
-	BarVerifierAuditMode        string
-	BarReleaseAuditMode         string
-	HygieneMaxFollowupsCheckin  int
-	HygieneAllowOvernightLoops  bool
-	HygieneAllowAgentAllowOnce  bool
-	SpecialistsArchitectHandoff string
-	SimplifyAutoSweep           bool
-	SimplifyDedupPrescreen      bool
+	OrchestrationMode                       string
+	RequireSpecialistSkills                 bool
+	GitDeliveryMode                         string
+	BarRequireTestsDocParity                bool
+	BarNoTestFiguresInDocs                  bool
+	BarRealCasesOnly                        bool
+	BarVerifierAuditMode                    string
+	BarReleaseAuditMode                     string
+	HygieneMaxFollowupsCheckin              int
+	HygieneAllowOvernightLoops              bool
+	HygieneAllowAgentAllowOnce              bool
+	WorkflowStateMachine                    string
+	WorkflowPlanConfirmation                string
+	WorkflowSweepGate                       string
+	WorkflowIndependentTriage               bool
+	WorkflowFixVerifyMode                   string
+	WorkflowSiblingsCheckedMode             string
+	WorkflowFindingsHygieneMode             string
+	WorkflowNonConvergenceMode              string
+	WorkflowTriageArchitectTrigger          string
+	WorkflowMultiLanePartition              bool
+	SpecialistsArchitectHandoff             string
+	SpecialistsRequireExplicitModel         string
+	SpecialistsModelFloorEnforcement        string
+	SpecialistsArchitectProvenance          string
+	SpecialistsCoordinatorAckPause          string
+	SpecialistsSubagentAuthorityEnforcement string
+	SimplifyAutoSweep                       bool
+	SimplifyDedupPrescreen                  bool
 }
 
 // ProfileDefaults maps each profile name to its canonical defaults.
 var ProfileDefaults = map[string]ProfilePreset{
 	"light": {
-		OrchestrationMode:           "auto",
-		RequireSpecialistSkills:     false,
-		GitDeliveryMode:             "direct-merge",
-		BarRequireTestsDocParity:    false,
-		BarNoTestFiguresInDocs:      false,
-		BarRealCasesOnly:            false,
-		BarVerifierAuditMode:        "off",
-		BarReleaseAuditMode:         "off",
-		HygieneMaxFollowupsCheckin:  0,
-		HygieneAllowOvernightLoops:  false,
-		HygieneAllowAgentAllowOnce:  true,
-		SpecialistsArchitectHandoff: "off",
-		SimplifyAutoSweep:           false,
-		SimplifyDedupPrescreen:      false,
+		OrchestrationMode:                       "auto",
+		RequireSpecialistSkills:                 false,
+		GitDeliveryMode:                         "direct-merge",
+		BarRequireTestsDocParity:                false,
+		BarNoTestFiguresInDocs:                  false,
+		BarRealCasesOnly:                        false,
+		BarVerifierAuditMode:                    "off",
+		BarReleaseAuditMode:                     "off",
+		HygieneMaxFollowupsCheckin:              0,
+		HygieneAllowOvernightLoops:              false,
+		HygieneAllowAgentAllowOnce:              true,
+		WorkflowStateMachine:                    "off",
+		WorkflowPlanConfirmation:                "off",
+		WorkflowSweepGate:                       "off",
+		WorkflowIndependentTriage:               false,
+		WorkflowFixVerifyMode:                   "off",
+		WorkflowSiblingsCheckedMode:             "off",
+		WorkflowFindingsHygieneMode:             "off",
+		WorkflowNonConvergenceMode:              "off",
+		WorkflowTriageArchitectTrigger:          "off",
+		WorkflowMultiLanePartition:              false,
+		SpecialistsArchitectHandoff:             "off",
+		SpecialistsRequireExplicitModel:         "off",
+		SpecialistsModelFloorEnforcement:        "off",
+		SpecialistsArchitectProvenance:          "off",
+		SpecialistsCoordinatorAckPause:          "off",
+		SpecialistsSubagentAuthorityEnforcement: "off",
+		SimplifyAutoSweep:                       false,
+		SimplifyDedupPrescreen:                  false,
 	},
 	"standard": {
-		OrchestrationMode:           "auto",
-		RequireSpecialistSkills:     false,
-		GitDeliveryMode:             "pull-request",
-		BarRequireTestsDocParity:    false,
-		BarNoTestFiguresInDocs:      true,
-		BarRealCasesOnly:            false,
-		BarVerifierAuditMode:        DefaultAuditMode,
-		BarReleaseAuditMode:         DefaultAuditMode,
-		HygieneMaxFollowupsCheckin:  2,
-		HygieneAllowOvernightLoops:  false,
-		HygieneAllowAgentAllowOnce:  false,
-		SpecialistsArchitectHandoff: DefaultSpecialistsArchitectHandoff,
-		SimplifyAutoSweep:           true,
-		SimplifyDedupPrescreen:      true,
+		OrchestrationMode:                       "auto",
+		RequireSpecialistSkills:                 false,
+		GitDeliveryMode:                         "pull-request",
+		BarRequireTestsDocParity:                false,
+		BarNoTestFiguresInDocs:                  true,
+		BarRealCasesOnly:                        false,
+		BarVerifierAuditMode:                    DefaultAuditMode,
+		BarReleaseAuditMode:                     DefaultAuditMode,
+		HygieneMaxFollowupsCheckin:              2,
+		HygieneAllowOvernightLoops:              false,
+		HygieneAllowAgentAllowOnce:              false,
+		WorkflowStateMachine:                    "advisory",
+		WorkflowPlanConfirmation:                "auto",
+		WorkflowSweepGate:                       "enforce",
+		WorkflowIndependentTriage:               true,
+		WorkflowFixVerifyMode:                   "advisory",
+		WorkflowSiblingsCheckedMode:             "advisory",
+		WorkflowFindingsHygieneMode:             "enforce",
+		WorkflowNonConvergenceMode:              "enforce",
+		WorkflowTriageArchitectTrigger:          "auto",
+		WorkflowMultiLanePartition:              true,
+		SpecialistsArchitectHandoff:             DefaultSpecialistsArchitectHandoff,
+		SpecialistsRequireExplicitModel:         "with_tier_map",
+		SpecialistsModelFloorEnforcement:        "advisory",
+		SpecialistsArchitectProvenance:          "advisory",
+		SpecialistsCoordinatorAckPause:          "escalated",
+		SpecialistsSubagentAuthorityEnforcement: "advisory",
+		SimplifyAutoSweep:                       true,
+		SimplifyDedupPrescreen:                  true,
 	},
 	"strict": {
-		OrchestrationMode:           "subagents",
-		RequireSpecialistSkills:     true,
-		GitDeliveryMode:             "pull-request",
-		BarRequireTestsDocParity:    true,
-		BarNoTestFiguresInDocs:      true,
-		BarRealCasesOnly:            false,
-		BarVerifierAuditMode:        DefaultAuditMode,
-		BarReleaseAuditMode:         DefaultAuditMode,
-		HygieneMaxFollowupsCheckin:  2,
-		HygieneAllowOvernightLoops:  false,
-		HygieneAllowAgentAllowOnce:  false,
-		SpecialistsArchitectHandoff: DefaultSpecialistsArchitectHandoff,
-		SimplifyAutoSweep:           true,
-		SimplifyDedupPrescreen:      true,
+		OrchestrationMode:                       "subagents",
+		RequireSpecialistSkills:                 true,
+		GitDeliveryMode:                         "pull-request",
+		BarRequireTestsDocParity:                true,
+		BarNoTestFiguresInDocs:                  true,
+		BarRealCasesOnly:                        false,
+		BarVerifierAuditMode:                    DefaultAuditMode,
+		BarReleaseAuditMode:                     DefaultAuditMode,
+		HygieneMaxFollowupsCheckin:              2,
+		HygieneAllowOvernightLoops:              false,
+		HygieneAllowAgentAllowOnce:              false,
+		WorkflowStateMachine:                    "enforce",
+		WorkflowPlanConfirmation:                "always",
+		WorkflowSweepGate:                       "enforce",
+		WorkflowIndependentTriage:               true,
+		WorkflowFixVerifyMode:                   "enforce",
+		WorkflowSiblingsCheckedMode:             "enforce",
+		WorkflowFindingsHygieneMode:             "enforce",
+		WorkflowNonConvergenceMode:              "enforce",
+		WorkflowTriageArchitectTrigger:          "auto",
+		WorkflowMultiLanePartition:              true,
+		SpecialistsArchitectHandoff:             DefaultSpecialistsArchitectHandoff,
+		SpecialistsRequireExplicitModel:         "always",
+		SpecialistsModelFloorEnforcement:        "enforce",
+		SpecialistsArchitectProvenance:          "enforce",
+		SpecialistsCoordinatorAckPause:          "escalated",
+		SpecialistsSubagentAuthorityEnforcement: "enforce",
+		SimplifyAutoSweep:                       true,
+		SimplifyDedupPrescreen:                  true,
 	},
 }
 
@@ -382,6 +539,222 @@ func ProfileDefaultsFor(profile string) ProfilePreset {
 		return pdef
 	}
 	return ProfileDefaults["standard"]
+}
+
+func effectiveNormalizedProfile(c *Config) string {
+	if c == nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(c.Profile))
+}
+
+func effectiveNormalizedField(explicit, profileFallback, nilFallback string, c *Config) string {
+	if c == nil {
+		return nilFallback
+	}
+	if v := strings.ToLower(strings.TrimSpace(explicit)); v != "" {
+		return v
+	}
+	return strings.ToLower(strings.TrimSpace(profileFallback))
+}
+
+// EffectiveWorkflow returns a normalized WorkflowConfig falling back to
+// ProfileDefaultsFor(profile) for blank fields (and "standard" when c is nil).
+func (c *Config) EffectiveWorkflow() WorkflowConfig {
+	if c == nil {
+		return DefaultWorkflowConfig()
+	}
+	def := DefaultWorkflowConfigForProfile(effectiveNormalizedProfile(c))
+	w := c.Workflow
+	pick := func(raw, fallback string) string {
+		if v := strings.ToLower(strings.TrimSpace(raw)); v != "" {
+			return v
+		}
+		return fallback
+	}
+	w.StateMachine = pick(w.StateMachine, def.StateMachine)
+	w.PlanConfirmation = pick(w.PlanConfirmation, def.PlanConfirmation)
+	w.SweepGate = pick(w.SweepGate, def.SweepGate)
+	w.FixVerifyMode = pick(w.FixVerifyMode, def.FixVerifyMode)
+	w.SiblingsCheckedMode = pick(w.SiblingsCheckedMode, def.SiblingsCheckedMode)
+	w.FindingsHygieneMode = pick(w.FindingsHygieneMode, def.FindingsHygieneMode)
+	w.NonConvergenceMode = pick(w.NonConvergenceMode, def.NonConvergenceMode)
+	w.TriageArchitectTrigger = pick(w.TriageArchitectTrigger, def.TriageArchitectTrigger)
+	return w
+}
+
+// EffectiveFindingsHygieneMode returns the normalized workflow.findings_hygiene_mode,
+// falling back to "enforce" when c or c.Profile is blank.
+func (c *Config) EffectiveFindingsHygieneMode() string {
+	if c == nil {
+		return "enforce"
+	}
+	if v := strings.ToLower(strings.TrimSpace(c.Workflow.FindingsHygieneMode)); v != "" {
+		return v
+	}
+	p := effectiveNormalizedProfile(c)
+	if p == "" {
+		return "enforce"
+	}
+	return ProfileDefaultsFor(p).WorkflowFindingsHygieneMode
+}
+
+// EffectiveNonConvergenceMode returns the normalized workflow.non_convergence_mode,
+// falling back to "enforce" when c or c.Profile is blank.
+func (c *Config) EffectiveNonConvergenceMode() string {
+	if c == nil {
+		return "enforce"
+	}
+	if v := strings.ToLower(strings.TrimSpace(c.Workflow.NonConvergenceMode)); v != "" {
+		return v
+	}
+	p := effectiveNormalizedProfile(c)
+	if p == "" {
+		return "enforce"
+	}
+	return ProfileDefaultsFor(p).WorkflowNonConvergenceMode
+}
+
+// EffectiveArchitectHandoff returns the normalized specialists.architect_handoff,
+// falling back to DefaultSpecialistsArchitectHandoff when c is nil.
+func (c *Config) EffectiveArchitectHandoff() string {
+	if c == nil {
+		return DefaultSpecialistsArchitectHandoff
+	}
+	return effectiveNormalizedField(
+		c.Specialists.ArchitectHandoff,
+		ProfileDefaultsFor(effectiveNormalizedProfile(c)).SpecialistsArchitectHandoff,
+		DefaultSpecialistsArchitectHandoff,
+		c,
+	)
+}
+
+// EffectiveRequireExplicitModel returns the normalized specialists.require_explicit_model,
+// falling back to "always" when c is nil.
+func (c *Config) EffectiveRequireExplicitModel() string {
+	if c == nil {
+		return "always"
+	}
+	return effectiveNormalizedField(
+		c.Specialists.RequireExplicitModel,
+		ProfileDefaultsFor(effectiveNormalizedProfile(c)).SpecialistsRequireExplicitModel,
+		"always",
+		c,
+	)
+}
+
+// EffectiveModelFloorEnforcement returns the normalized specialists.model_floor_enforcement,
+// returning "off" when specialists.model_routing is "inherit" and "enforce" when c or c.Profile is blank.
+func (c *Config) EffectiveModelFloorEnforcement() string {
+	if c == nil {
+		return "enforce"
+	}
+	if strings.EqualFold(strings.TrimSpace(c.Specialists.ModelRouting), "inherit") {
+		return "off"
+	}
+	if v := strings.ToLower(strings.TrimSpace(c.Specialists.ModelFloorEnforcement)); v != "" {
+		return v
+	}
+	p := effectiveNormalizedProfile(c)
+	if p == "" {
+		return "enforce"
+	}
+	return ProfileDefaultsFor(p).SpecialistsModelFloorEnforcement
+}
+
+// EffectiveCoordinatorAckPause returns the normalized specialists.coordinator_ack_pause,
+// falling back to the "standard" profile default when c is nil.
+func (c *Config) EffectiveCoordinatorAckPause() string {
+	if c == nil {
+		return ProfileDefaultsFor("standard").SpecialistsCoordinatorAckPause
+	}
+	return effectiveNormalizedField(
+		c.Specialists.CoordinatorAckPause,
+		ProfileDefaultsFor(effectiveNormalizedProfile(c)).SpecialistsCoordinatorAckPause,
+		ProfileDefaultsFor("standard").SpecialistsCoordinatorAckPause,
+		c,
+	)
+}
+
+// EffectiveSubagentAuthorityEnforcement returns the normalized specialists.subagent_authority_enforcement,
+// falling back to the "standard" profile default when c is nil.
+func (c *Config) EffectiveSubagentAuthorityEnforcement() string {
+	if c == nil {
+		return ProfileDefaultsFor("standard").SpecialistsSubagentAuthorityEnforcement
+	}
+	return effectiveNormalizedField(
+		c.Specialists.SubagentAuthorityEnforcement,
+		ProfileDefaultsFor(effectiveNormalizedProfile(c)).SpecialistsSubagentAuthorityEnforcement,
+		ProfileDefaultsFor("standard").SpecialistsSubagentAuthorityEnforcement,
+		c,
+	)
+}
+
+// EffectiveSiblingsCheckedMode returns the normalized workflow.siblings_checked_mode,
+// falling back to "enforce" when c is nil.
+func (c *Config) EffectiveSiblingsCheckedMode() string {
+	if c == nil {
+		return "enforce"
+	}
+	return effectiveNormalizedField(
+		c.Workflow.SiblingsCheckedMode,
+		ProfileDefaultsFor(effectiveNormalizedProfile(c)).WorkflowSiblingsCheckedMode,
+		"enforce",
+		c,
+	)
+}
+
+// EffectiveArchitectProvenance returns the normalized specialists.architect_provenance,
+// falling back to "enforce" when c is nil.
+func (c *Config) EffectiveArchitectProvenance() string {
+	if c == nil {
+		return "enforce"
+	}
+	return effectiveNormalizedField(
+		c.Specialists.ArchitectProvenance,
+		ProfileDefaultsFor(effectiveNormalizedProfile(c)).SpecialistsArchitectProvenance,
+		"enforce",
+		c,
+	)
+}
+
+// EffectiveMultiLanePartition reports whether context-window-scaled multi-lane
+// review partitioning is enabled (defaults to true when c is nil).
+func (c *Config) EffectiveMultiLanePartition() bool {
+	if c == nil {
+		return true
+	}
+	return c.Workflow.MultiLanePartition
+}
+
+// EffectiveContextWindowTokens returns the configured context window token
+// budget for multi-lane partitioning (0 = auto 200000; returns 0 when c is nil or negative).
+func (c *Config) EffectiveContextWindowTokens() int {
+	if c == nil || c.Workflow.ContextWindowTokens < 0 {
+		return 0
+	}
+	return c.Workflow.ContextWindowTokens
+}
+
+// IsStrictEnforcementActive reports whether strict workflow or model-floor
+// enforcement is active for cfg (config-driven replacement for profile == "strict").
+func IsStrictEnforcementActive(cfg *Config) bool {
+	return cfg != nil && (cfg.EffectiveWorkflow().StateMachine == "enforce" || cfg.EffectiveModelFloorEnforcement() == "enforce")
+}
+
+func validateEnumField(val *string, field, defaultVal string, valid []string) error {
+	if *val == "" && defaultVal != "" {
+		*val = defaultVal
+	}
+	if !slices.Contains(valid, *val) {
+		return newConfigError(
+			"%s must be one of %s (got %q)",
+			field,
+			strings.Join(valid, ", "),
+			prescreens.RedactSecretsInText(*val),
+		)
+	}
+	return nil
 }
 
 // ConfigError represents a configuration loading, validation, or serialization failure.
@@ -442,26 +815,12 @@ func (g *GitConfig) Validate() error {
 	}
 	g.DefaultBranch = branch
 
-	if !slices.Contains(ValidDeliveryModes, g.DeliveryMode) {
-		return newConfigError(
-			"git.delivery_mode must be one of %s (got %q)",
-			strings.Join(ValidDeliveryModes, ", "),
-			prescreens.RedactSecretsInText(g.DeliveryMode),
-		)
-	}
-	if !slices.Contains(ValidMergeStrategies, g.MergeStrategy) {
-		return newConfigError(
-			"git.merge_strategy must be one of %s (got %q)",
-			strings.Join(ValidMergeStrategies, ", "),
-			prescreens.RedactSecretsInText(g.MergeStrategy),
-		)
-	}
-	if !slices.Contains(ValidPushPolicies, g.PushPolicy) {
-		return newConfigError(
-			"git.push_policy must be one of %s (got %q)",
-			strings.Join(ValidPushPolicies, ", "),
-			prescreens.RedactSecretsInText(g.PushPolicy),
-		)
+	if err := firstError(
+		validateEnumField(&g.DeliveryMode, "git.delivery_mode", "", ValidDeliveryModes),
+		validateEnumField(&g.MergeStrategy, "git.merge_strategy", "", ValidMergeStrategies),
+		validateEnumField(&g.PushPolicy, "git.push_policy", "", ValidPushPolicies),
+	); err != nil {
+		return err
 	}
 
 	cleaned, err := validateStringSlice(g.BlockedStagedGlobs, "git.blocked_staged_globs", true, false, false, false)
@@ -650,18 +1009,11 @@ func (b BarConfig) EffectivePerformanceAuditEnabled() bool {
 }
 
 func validateAuditModeField(raw, fieldName string) (string, error) {
-	if raw == "" {
-		return DefaultAuditMode, nil
+	val := raw
+	if err := validateEnumField(&val, fieldName, DefaultAuditMode, ValidAuditModes); err != nil {
+		return "", err
 	}
-	if !slices.Contains(ValidAuditModes, raw) {
-		return "", newConfigError(
-			"%s must be one of %s (got %q)",
-			fieldName,
-			strings.Join(ValidAuditModes, ", "),
-			prescreens.RedactSecretsInText(raw),
-		)
-	}
-	return raw, nil
+	return val, nil
 }
 
 func validateAuditPathGlobs(values []string, fieldName string) ([]string, error) {
@@ -920,12 +1272,8 @@ func (d *DocsConfig) Validate() error {
 		return err
 	}
 	d.Timezone = tz
-	if !slices.Contains(ValidClockFormats, d.ClockFormat) {
-		return newConfigError(
-			"docs.clock_format must be one of %s (got %q)",
-			strings.Join(ValidClockFormats, ", "),
-			prescreens.RedactSecretsInText(d.ClockFormat),
-		)
+	if err := validateEnumField(&d.ClockFormat, "docs.clock_format", "", ValidClockFormats); err != nil {
+		return err
 	}
 	return nil
 }
@@ -974,34 +1322,121 @@ func (t *TestsConfig) Validate() error {
 	return nil
 }
 
+// WorkflowConfig represents [stewardkit.workflow].
+type WorkflowConfig struct {
+	StateMachine           string `json:"state_machine"`
+	PlanConfirmation       string `json:"plan_confirmation"`
+	SweepGate              string `json:"sweep_gate"`
+	IndependentTriage      bool   `json:"independent_triage"`
+	FixVerifyMode          string `json:"fix_verify_mode"`
+	SiblingsCheckedMode    string `json:"siblings_checked_mode"`
+	FindingsHygieneMode    string `json:"findings_hygiene_mode"`
+	NonConvergenceMode     string `json:"non_convergence_mode"`
+	TriageArchitectTrigger string `json:"triage_architect_trigger"`
+	MultiLanePartition     bool   `json:"multi_lane_partition"`
+	ContextWindowTokens    int    `json:"context_window_tokens"`
+}
+
+// DefaultWorkflowConfigForProfile returns a WorkflowConfig initialized from
+// ProfileDefaultsFor(profile).
+func DefaultWorkflowConfigForProfile(profile string) WorkflowConfig {
+	pdef := ProfileDefaultsFor(profile)
+	return WorkflowConfig{
+		StateMachine:           pdef.WorkflowStateMachine,
+		PlanConfirmation:       pdef.WorkflowPlanConfirmation,
+		SweepGate:              pdef.WorkflowSweepGate,
+		IndependentTriage:      pdef.WorkflowIndependentTriage,
+		FixVerifyMode:          pdef.WorkflowFixVerifyMode,
+		SiblingsCheckedMode:    pdef.WorkflowSiblingsCheckedMode,
+		FindingsHygieneMode:    pdef.WorkflowFindingsHygieneMode,
+		NonConvergenceMode:     pdef.WorkflowNonConvergenceMode,
+		TriageArchitectTrigger: pdef.WorkflowTriageArchitectTrigger,
+		MultiLanePartition:     pdef.WorkflowMultiLanePartition,
+		ContextWindowTokens:    0,
+	}
+}
+
+// DefaultWorkflowConfig returns a WorkflowConfig with standard defaults.
+func DefaultWorkflowConfig() WorkflowConfig {
+	return DefaultWorkflowConfigForProfile("standard")
+}
+
+// RedactedCopy returns a copy of WorkflowConfig with defense-in-depth secret redaction.
+func (w WorkflowConfig) RedactedCopy() WorkflowConfig {
+	return WorkflowConfig{
+		StateMachine:           prescreens.RedactSecretsInText(w.StateMachine),
+		PlanConfirmation:       prescreens.RedactSecretsInText(w.PlanConfirmation),
+		SweepGate:              prescreens.RedactSecretsInText(w.SweepGate),
+		IndependentTriage:      w.IndependentTriage,
+		FixVerifyMode:          prescreens.RedactSecretsInText(w.FixVerifyMode),
+		SiblingsCheckedMode:    prescreens.RedactSecretsInText(w.SiblingsCheckedMode),
+		FindingsHygieneMode:    prescreens.RedactSecretsInText(w.FindingsHygieneMode),
+		NonConvergenceMode:     prescreens.RedactSecretsInText(w.NonConvergenceMode),
+		TriageArchitectTrigger: prescreens.RedactSecretsInText(w.TriageArchitectTrigger),
+		MultiLanePartition:     w.MultiLanePartition,
+		ContextWindowTokens:    w.ContextWindowTokens,
+	}
+}
+
+// Validate normalizes and validates WorkflowConfig in place.
+func (w *WorkflowConfig) Validate() error {
+	def := DefaultWorkflowConfig()
+	if err := firstError(
+		validateEnumField(&w.StateMachine, "workflow.state_machine", def.StateMachine, ValidWorkflowEnforcementModes),
+		validateEnumField(&w.PlanConfirmation, "workflow.plan_confirmation", def.PlanConfirmation, ValidPlanConfirmationModes),
+		validateEnumField(&w.SweepGate, "workflow.sweep_gate", def.SweepGate, ValidWorkflowEnforcementModes),
+		validateEnumField(&w.FixVerifyMode, "workflow.fix_verify_mode", def.FixVerifyMode, ValidWorkflowEnforcementModes),
+		validateEnumField(&w.SiblingsCheckedMode, "workflow.siblings_checked_mode", def.SiblingsCheckedMode, ValidWorkflowEnforcementModes),
+		validateEnumField(&w.FindingsHygieneMode, "workflow.findings_hygiene_mode", def.FindingsHygieneMode, ValidWorkflowEnforcementModes),
+		validateEnumField(&w.NonConvergenceMode, "workflow.non_convergence_mode", def.NonConvergenceMode, ValidWorkflowEnforcementModes),
+		validateEnumField(&w.TriageArchitectTrigger, "workflow.triage_architect_trigger", def.TriageArchitectTrigger, ValidTriageArchitectTriggerModes),
+	); err != nil {
+		return err
+	}
+	if w.ContextWindowTokens < 0 {
+		return newConfigError("workflow.context_window_tokens must be >= 0 (0 = auto 200000)")
+	}
+	return nil
+}
+
 // SpecialistsConfig represents [stewardkit.specialists].
 type SpecialistsConfig struct {
-	TailorMissing           string                    `json:"tailor_missing"`
-	Storage                 string                    `json:"storage"`
-	RepoDir                 string                    `json:"repo_dir"`
-	MinMatchScore           float64                   `json:"min_match_score"`
-	TTLDays                 int                       `json:"ttl_days"`
-	InstalledStaleDays      int                       `json:"installed_stale_days"`
-	ModelRouting            string                    `json:"model_routing"`
-	CoordinatorModelRouting string                    `json:"coordinator_model_routing"`
-	TierMap                 map[string]HarnessTierMap `json:"tier_map,omitempty"`
-	ArchitectHandoff        string                    `json:"architect_handoff"`
+	TailorMissing                string                    `json:"tailor_missing"`
+	Storage                      string                    `json:"storage"`
+	RepoDir                      string                    `json:"repo_dir"`
+	MinMatchScore                float64                   `json:"min_match_score"`
+	TTLDays                      int                       `json:"ttl_days"`
+	InstalledStaleDays           int                       `json:"installed_stale_days"`
+	ModelRouting                 string                    `json:"model_routing"`
+	CoordinatorModelRouting      string                    `json:"coordinator_model_routing"`
+	TierMap                      map[string]HarnessTierMap `json:"tier_map,omitempty"`
+	ArchitectHandoff             string                    `json:"architect_handoff"`
+	RequireExplicitModel         string                    `json:"require_explicit_model"`
+	ModelFloorEnforcement        string                    `json:"model_floor_enforcement"`
+	ArchitectProvenance          string                    `json:"architect_provenance"`
+	CoordinatorAckPause          string                    `json:"coordinator_ack_pause"`
+	SubagentAuthorityEnforcement string                    `json:"subagent_authority_enforcement"`
 }
 
 // DefaultSpecialistsConfigForProfile returns a SpecialistsConfig with
-// profile-appropriate defaults (architect_handoff derives from ProfileDefaultsFor(profile)).
+// profile-appropriate defaults (profile-governed fields derive from ProfileDefaultsFor(profile)).
 func DefaultSpecialistsConfigForProfile(profile string) SpecialistsConfig {
 	pdef := ProfileDefaultsFor(profile)
 	return SpecialistsConfig{
-		TailorMissing:           DefaultSpecialistsTailorMissing,
-		Storage:                 DefaultSpecialistsStorage,
-		RepoDir:                 DefaultSpecialistsRepoDir,
-		MinMatchScore:           DefaultSpecialistsMinMatchScore,
-		TTLDays:                 DefaultSpecialistsTTLDays,
-		InstalledStaleDays:      DefaultSpecialistsInstalledStaleDays,
-		ModelRouting:            DefaultSpecialistsModelRouting,
-		CoordinatorModelRouting: DefaultSpecialistsCoordinatorModelRouting,
-		ArchitectHandoff:        pdef.SpecialistsArchitectHandoff,
+		TailorMissing:                DefaultSpecialistsTailorMissing,
+		Storage:                      DefaultSpecialistsStorage,
+		RepoDir:                      DefaultSpecialistsRepoDir,
+		MinMatchScore:                DefaultSpecialistsMinMatchScore,
+		TTLDays:                      DefaultSpecialistsTTLDays,
+		InstalledStaleDays:           DefaultSpecialistsInstalledStaleDays,
+		ModelRouting:                 DefaultSpecialistsModelRouting,
+		CoordinatorModelRouting:      DefaultSpecialistsCoordinatorModelRouting,
+		ArchitectHandoff:             pdef.SpecialistsArchitectHandoff,
+		RequireExplicitModel:         pdef.SpecialistsRequireExplicitModel,
+		ModelFloorEnforcement:        pdef.SpecialistsModelFloorEnforcement,
+		ArchitectProvenance:          pdef.SpecialistsArchitectProvenance,
+		CoordinatorAckPause:          pdef.SpecialistsCoordinatorAckPause,
+		SubagentAuthorityEnforcement: pdef.SpecialistsSubagentAuthorityEnforcement,
 	}
 }
 
@@ -1021,16 +1456,21 @@ func (s SpecialistsConfig) Clone() SpecialistsConfig {
 // secret redaction applied to all string fields and TierMap entries.
 func (s SpecialistsConfig) RedactedCopy() SpecialistsConfig {
 	return SpecialistsConfig{
-		TailorMissing:           prescreens.RedactSecretsInText(s.TailorMissing),
-		Storage:                 prescreens.RedactSecretsInText(s.Storage),
-		RepoDir:                 prescreens.RedactSecretsInText(s.RepoDir),
-		MinMatchScore:           s.MinMatchScore,
-		TTLDays:                 s.TTLDays,
-		InstalledStaleDays:      s.InstalledStaleDays,
-		ModelRouting:            prescreens.RedactSecretsInText(s.ModelRouting),
-		CoordinatorModelRouting: prescreens.RedactSecretsInText(s.CoordinatorModelRouting),
-		TierMap:                 RedactedTierMap(s.TierMap),
-		ArchitectHandoff:        prescreens.RedactSecretsInText(s.ArchitectHandoff),
+		TailorMissing:                prescreens.RedactSecretsInText(s.TailorMissing),
+		Storage:                      prescreens.RedactSecretsInText(s.Storage),
+		RepoDir:                      prescreens.RedactSecretsInText(s.RepoDir),
+		MinMatchScore:                s.MinMatchScore,
+		TTLDays:                      s.TTLDays,
+		InstalledStaleDays:           s.InstalledStaleDays,
+		ModelRouting:                 prescreens.RedactSecretsInText(s.ModelRouting),
+		CoordinatorModelRouting:      prescreens.RedactSecretsInText(s.CoordinatorModelRouting),
+		TierMap:                      RedactedTierMap(s.TierMap),
+		ArchitectHandoff:             prescreens.RedactSecretsInText(s.ArchitectHandoff),
+		RequireExplicitModel:         prescreens.RedactSecretsInText(s.RequireExplicitModel),
+		ModelFloorEnforcement:        prescreens.RedactSecretsInText(s.ModelFloorEnforcement),
+		ArchitectProvenance:          prescreens.RedactSecretsInText(s.ArchitectProvenance),
+		CoordinatorAckPause:          prescreens.RedactSecretsInText(s.CoordinatorAckPause),
+		SubagentAuthorityEnforcement: prescreens.RedactSecretsInText(s.SubagentAuthorityEnforcement),
 	}
 }
 
@@ -1045,24 +1485,21 @@ func (s SpecialistsConfig) Equal(other SpecialistsConfig) bool {
 		s.ModelRouting == other.ModelRouting &&
 		s.CoordinatorModelRouting == other.CoordinatorModelRouting &&
 		s.ArchitectHandoff == other.ArchitectHandoff &&
+		s.RequireExplicitModel == other.RequireExplicitModel &&
+		s.ModelFloorEnforcement == other.ModelFloorEnforcement &&
+		s.ArchitectProvenance == other.ArchitectProvenance &&
+		s.CoordinatorAckPause == other.CoordinatorAckPause &&
+		s.SubagentAuthorityEnforcement == other.SubagentAuthorityEnforcement &&
 		EqualTierMaps(s.TierMap, other.TierMap)
 }
 
 // Validate normalizes and validates SpecialistsConfig in place.
 func (s *SpecialistsConfig) Validate() error {
-	if !slices.Contains(ValidSpecialistsTailorMissing, s.TailorMissing) {
-		return newConfigError(
-			"specialists.tailor_missing must be one of %s (got %q)",
-			strings.Join(ValidSpecialistsTailorMissing, ", "),
-			prescreens.RedactSecretsInText(s.TailorMissing),
-		)
-	}
-	if !slices.Contains(ValidSpecialistsStorages, s.Storage) {
-		return newConfigError(
-			"specialists.storage must be one of %s (got %q)",
-			strings.Join(ValidSpecialistsStorages, ", "),
-			prescreens.RedactSecretsInText(s.Storage),
-		)
+	if err := firstError(
+		validateEnumField(&s.TailorMissing, "specialists.tailor_missing", "", ValidSpecialistsTailorMissing),
+		validateEnumField(&s.Storage, "specialists.storage", "", ValidSpecialistsStorages),
+	); err != nil {
+		return err
 	}
 	cleanedDir, err := validateSpecialistsRepoDir(s.RepoDir)
 	if err != nil {
@@ -1079,35 +1516,18 @@ func (s *SpecialistsConfig) Validate() error {
 	if s.InstalledStaleDays < 0 {
 		return newConfigError("specialists.installed_stale_days must be >= 0 (got %d)", s.InstalledStaleDays)
 	}
-	if s.ModelRouting == "" {
-		s.ModelRouting = DefaultSpecialistsModelRouting
-	}
-	if !slices.Contains(ValidModelRoutingModes, s.ModelRouting) {
-		return newConfigError(
-			"specialists.model_routing must be one of %s (got %q)",
-			strings.Join(ValidModelRoutingModes, ", "),
-			prescreens.RedactSecretsInText(s.ModelRouting),
-		)
-	}
-	if s.CoordinatorModelRouting == "" {
-		s.CoordinatorModelRouting = DefaultSpecialistsCoordinatorModelRouting
-	}
-	if !slices.Contains(ValidCoordinatorModelRoutingModes, s.CoordinatorModelRouting) {
-		return newConfigError(
-			"specialists.coordinator_model_routing must be one of %s (got %q)",
-			strings.Join(ValidCoordinatorModelRoutingModes, ", "),
-			prescreens.RedactSecretsInText(s.CoordinatorModelRouting),
-		)
-	}
-	if s.ArchitectHandoff == "" {
-		s.ArchitectHandoff = DefaultSpecialistsArchitectHandoff
-	}
-	if !slices.Contains(ValidArchitectHandoffModes, s.ArchitectHandoff) {
-		return newConfigError(
-			"specialists.architect_handoff must be one of %s (got %q)",
-			strings.Join(ValidArchitectHandoffModes, ", "),
-			prescreens.RedactSecretsInText(s.ArchitectHandoff),
-		)
+	def := DefaultSpecialistsConfig()
+	if err := firstError(
+		validateEnumField(&s.ModelRouting, "specialists.model_routing", DefaultSpecialistsModelRouting, ValidModelRoutingModes),
+		validateEnumField(&s.CoordinatorModelRouting, "specialists.coordinator_model_routing", DefaultSpecialistsCoordinatorModelRouting, ValidCoordinatorModelRoutingModes),
+		validateEnumField(&s.ArchitectHandoff, "specialists.architect_handoff", DefaultSpecialistsArchitectHandoff, ValidArchitectHandoffModes),
+		validateEnumField(&s.RequireExplicitModel, "specialists.require_explicit_model", def.RequireExplicitModel, ValidRequireExplicitModelModes),
+		validateEnumField(&s.ModelFloorEnforcement, "specialists.model_floor_enforcement", def.ModelFloorEnforcement, ValidWorkflowEnforcementModes),
+		validateEnumField(&s.ArchitectProvenance, "specialists.architect_provenance", def.ArchitectProvenance, ValidWorkflowEnforcementModes),
+		validateEnumField(&s.CoordinatorAckPause, "specialists.coordinator_ack_pause", def.CoordinatorAckPause, ValidCoordinatorAckPauseModes),
+		validateEnumField(&s.SubagentAuthorityEnforcement, "specialists.subagent_authority_enforcement", def.SubagentAuthorityEnforcement, ValidWorkflowEnforcementModes),
+	); err != nil {
+		return err
 	}
 	cleanedTierMap, err := ValidateTierMap(s.TierMap)
 	if err != nil {
@@ -1304,12 +1724,8 @@ func DefaultProjectlessConfig() ProjectlessConfig {
 
 // Validate normalizes and validates ProjectlessConfig in place.
 func (p *ProjectlessConfig) Validate() error {
-	if !slices.Contains(ValidStateModes, p.StateMode) {
-		return newConfigError(
-			"projectless.state_mode must be one of %s (got %q)",
-			strings.Join(ValidStateModes, ", "),
-			prescreens.RedactSecretsInText(p.StateMode),
-		)
+	if err := validateEnumField(&p.StateMode, "projectless.state_mode", "", ValidStateModes); err != nil {
+		return err
 	}
 	cleaned := make([]string, 0, len(p.ExcludePaths))
 	seen := make(map[string]bool, len(p.ExcludePaths))
@@ -1355,6 +1771,7 @@ type Config struct {
 	Bar                          BarConfig
 	Docs                         DocsConfig
 	Tests                        TestsConfig
+	Workflow                     WorkflowConfig
 	Specialists                  SpecialistsConfig
 	Simplify                     SimplifyConfig
 	LocalOverrides               []string
@@ -1382,6 +1799,7 @@ type ConfigDict struct {
 	Bar                          BarConfig         `json:"bar"`
 	Docs                         DocsConfig        `json:"docs"`
 	Tests                        TestsConfig       `json:"tests"`
+	Workflow                     WorkflowConfig    `json:"workflow"`
 	Specialists                  SpecialistsConfig `json:"specialists"`
 	Simplify                     SimplifyConfig    `json:"simplify"`
 }
@@ -1475,6 +1893,7 @@ func (d *ConfigDict) RedactedCopy() ConfigDict {
 			IgnoreGlobs:     prescreens.RedactStringSlice(d.Tests.IgnoreGlobs),
 			Command:         prescreens.RedactStringSlice(d.Tests.Command),
 		},
+		Workflow:    d.Workflow.RedactedCopy(),
 		Specialists: d.Specialists.RedactedCopy(),
 		Simplify: SimplifyConfig{
 			AutoSweep:      d.Simplify.AutoSweep,
@@ -1542,6 +1961,7 @@ func (c *Config) ToDict() ConfigDict {
 			IgnoreGlobs:     nonNilStrings(c.Tests.IgnoreGlobs),
 			Command:         nonNilStrings(c.Tests.Command),
 		},
+		Workflow:    c.Workflow.RedactedCopy(),
 		Specialists: c.Specialists.RedactedCopy(),
 		Simplify: SimplifyConfig{
 			AutoSweep:      c.Simplify.AutoSweep,
@@ -1611,6 +2031,17 @@ func (d ConfigDict) FlatItems() []KeyValue {
 		{"tests.check_doc_readers", d.Tests.CheckDocReaders},
 		{"tests.ignore_globs", d.Tests.IgnoreGlobs},
 		{"tests.command", d.Tests.Command},
+		{"workflow.state_machine", d.Workflow.StateMachine},
+		{"workflow.plan_confirmation", d.Workflow.PlanConfirmation},
+		{"workflow.sweep_gate", d.Workflow.SweepGate},
+		{"workflow.independent_triage", d.Workflow.IndependentTriage},
+		{"workflow.fix_verify_mode", d.Workflow.FixVerifyMode},
+		{"workflow.siblings_checked_mode", d.Workflow.SiblingsCheckedMode},
+		{"workflow.findings_hygiene_mode", d.Workflow.FindingsHygieneMode},
+		{"workflow.non_convergence_mode", d.Workflow.NonConvergenceMode},
+		{"workflow.triage_architect_trigger", d.Workflow.TriageArchitectTrigger},
+		{"workflow.multi_lane_partition", d.Workflow.MultiLanePartition},
+		{"workflow.context_window_tokens", d.Workflow.ContextWindowTokens},
 		{"specialists.tailor_missing", d.Specialists.TailorMissing},
 		{"specialists.storage", d.Specialists.Storage},
 		{"specialists.repo_dir", d.Specialists.RepoDir},
@@ -1621,6 +2052,11 @@ func (d ConfigDict) FlatItems() []KeyValue {
 		{"specialists.coordinator_model_routing", d.Specialists.CoordinatorModelRouting},
 		{"specialists.tier_map", d.Specialists.TierMap},
 		{"specialists.architect_handoff", d.Specialists.ArchitectHandoff},
+		{"specialists.require_explicit_model", d.Specialists.RequireExplicitModel},
+		{"specialists.model_floor_enforcement", d.Specialists.ModelFloorEnforcement},
+		{"specialists.architect_provenance", d.Specialists.ArchitectProvenance},
+		{"specialists.coordinator_ack_pause", d.Specialists.CoordinatorAckPause},
+		{"specialists.subagent_authority_enforcement", d.Specialists.SubagentAuthorityEnforcement},
 		{"simplify.auto_sweep", d.Simplify.AutoSweep},
 		{"simplify.dedup_prescreen", d.Simplify.DedupPrescreen},
 		{"simplify.min_lines", d.Simplify.MinLines},
@@ -1667,6 +2103,7 @@ func DefaultConfigForProfile(profile string) (*Config, error) {
 		Bar:                          barCfg,
 		Docs:                         DefaultDocsConfig(),
 		Tests:                        DefaultTestsConfig(),
+		Workflow:                     DefaultWorkflowConfigForProfile(profile),
 		Specialists:                  DefaultSpecialistsConfigForProfile(profile),
 		Simplify:                     DefaultSimplifyConfig(profile),
 		LocalOverrides:               []string{},
@@ -1690,12 +2127,8 @@ func (c *Config) Validate() error {
 	if _, err := validateProfileValue(c.Profile); err != nil {
 		return err
 	}
-	if !slices.Contains(ValidOrchestrationModes, c.OrchestrationMode) {
-		return newConfigError(
-			"orchestration_mode must be one of %s (got %q)",
-			strings.Join(ValidOrchestrationModes, ", "),
-			prescreens.RedactSecretsInText(c.OrchestrationMode),
-		)
+	if err := validateEnumField(&c.OrchestrationMode, "orchestration_mode", "", ValidOrchestrationModes); err != nil {
+		return err
 	}
 	harnesses, err := normalizeHarnessesSlice(c.Harnesses)
 	if err != nil {
@@ -1703,12 +2136,8 @@ func (c *Config) Validate() error {
 	}
 	c.Harnesses = harnesses
 
-	if !slices.Contains(ValidAntigravityFiles, c.AntigravityFile) {
-		return newConfigError(
-			"antigravity_file must be one of %s (got %q)",
-			strings.Join(ValidAntigravityFiles, ", "),
-			prescreens.RedactSecretsInText(c.AntigravityFile),
-		)
+	if err := validateEnumField(&c.AntigravityFile, "antigravity_file", "", ValidAntigravityFiles); err != nil {
+		return err
 	}
 	if c.CopilotApplyTo, err = validateNonEmptyStr(c.CopilotApplyTo, "copilot_apply_to"); err != nil {
 		return err
@@ -1736,6 +2165,9 @@ func (c *Config) Validate() error {
 	if err := c.Tests.Validate(); err != nil {
 		return err
 	}
+	if err := c.Workflow.Validate(); err != nil {
+		return err
+	}
 	if err := c.Specialists.Validate(); err != nil {
 		return err
 	}
@@ -1748,8 +2180,8 @@ func (c *Config) Validate() error {
 	if c.ConfigWarnings, err = validateStringSlice(c.ConfigWarnings, "config_warnings", true, false, false, true); err != nil {
 		return err
 	}
-	if !slices.Contains(ValidModes, c.Mode) {
-		return newConfigError("mode must be one of %s (got %q)", strings.Join(ValidModes, ", "), prescreens.RedactSecretsInText(c.Mode))
+	if err := validateEnumField(&c.Mode, "mode", "", ValidModes); err != nil {
+		return err
 	}
 	if err := c.Projectless.Validate(); err != nil {
 		return err
@@ -1769,6 +2201,7 @@ type UserConfig struct {
 	Hygiene        map[string]any
 	Bar            map[string]any
 	Docs           map[string]any
+	Workflow       map[string]any
 	Specialists    map[string]any
 	Simplify       map[string]any
 	ProjectlessRaw map[string]any
@@ -1821,6 +2254,13 @@ func (u *UserConfig) ToMap() map[string]any {
 			m[k] = v
 		}
 		out["docs"] = m
+	}
+	if len(u.Workflow) > 0 {
+		m := make(map[string]any, len(u.Workflow))
+		for k, v := range u.Workflow {
+			m[k] = v
+		}
+		out["workflow"] = m
 	}
 	if len(u.Specialists) > 0 {
 		m := make(map[string]any, len(u.Specialists))
@@ -1959,11 +2399,33 @@ func (u *UserConfig) FlatItems() []KeyValue {
 		}
 	}
 	for _, key := range []string{
+		"state_machine",
+		"plan_confirmation",
+		"sweep_gate",
+		"independent_triage",
+		"fix_verify_mode",
+		"siblings_checked_mode",
+		"findings_hygiene_mode",
+		"non_convergence_mode",
+		"triage_architect_trigger",
+		"multi_lane_partition",
+		"context_window_tokens",
+	} {
+		if v, ok := u.Workflow[key]; ok {
+			items = append(items, KeyValue{Key: "workflow." + key, Value: v})
+		}
+	}
+	for _, key := range []string{
 		"tailor_missing",
 		"min_match_score",
 		"ttl_days",
 		"installed_stale_days",
 		"architect_handoff",
+		"require_explicit_model",
+		"model_floor_enforcement",
+		"architect_provenance",
+		"coordinator_ack_pause",
+		"subagent_authority_enforcement",
 		"model_routing",
 		"coordinator_model_routing",
 		"tier_map",
@@ -2085,10 +2547,11 @@ func IsLegacyDefaultHarnesses(raw any) bool {
 }
 
 func validateProfileValue(profile string) (string, error) {
-	if !slices.Contains(ValidProfiles, profile) {
-		return "", newConfigError("profile must be one of %s (got %q)", strings.Join(ValidProfiles, ", "), prescreens.RedactSecretsInText(profile))
+	val := profile
+	if err := validateEnumField(&val, "profile", "", ValidProfiles); err != nil {
+		return "", err
 	}
-	return profile, nil
+	return val, nil
 }
 
 func validateTimezoneValue(tz string) (string, error) {

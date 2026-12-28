@@ -338,6 +338,8 @@ type DiffSkillRouting struct {
 	TailorRequiredDomains        []TailorRequiredDomain
 	CoordinatorRecommendation    *CoordinatorRecommendation
 	CoordinatorModelRouting      string `json:"coordinator_model_routing,omitempty"`
+	CoordinatorAckPause          string `json:"coordinator_ack_pause,omitempty"`
+	ModelFloorEnforcement        string `json:"-"`
 	TierMap                      map[string]config.HarnessTierMap
 }
 
@@ -452,6 +454,7 @@ type DiffSkillRoutingJSON struct {
 	TailorRequiredDomains        []TailorRequiredDomain           `json:"tailor_required_domains"`
 	CoordinatorRecommendation    *CoordinatorRecommendation       `json:"coordinator_recommendation,omitempty"`
 	CoordinatorModelRouting      string                           `json:"coordinator_model_routing,omitempty"`
+	CoordinatorAckPause          string                           `json:"coordinator_ack_pause,omitempty"`
 	TierMap                      map[string]config.HarnessTierMap `json:"tier_map,omitempty"`
 }
 
@@ -484,6 +487,7 @@ func (r DiffSkillRoutingJSON) RedactedCopy() DiffSkillRoutingJSON {
 		TailorRequiredDomains:        tailorReq,
 		CoordinatorRecommendation:    coord,
 		CoordinatorModelRouting:      prescreens.RedactSecretsInText(r.CoordinatorModelRouting),
+		CoordinatorAckPause:          prescreens.RedactSecretsInText(r.CoordinatorAckPause),
 		TierMap:                      config.RedactedTierMap(r.TierMap),
 	}
 }
@@ -587,6 +591,7 @@ type DiffMatchJSONPayload struct {
 	TailorRequiredDomains        []TailorRequiredDomain           `json:"tailor_required_domains"`
 	CoordinatorRecommendation    *CoordinatorRecommendation       `json:"coordinator_recommendation,omitempty"`
 	CoordinatorModelRouting      string                           `json:"coordinator_model_routing,omitempty"`
+	CoordinatorAckPause          string                           `json:"coordinator_ack_pause,omitempty"`
 	TierMap                      map[string]config.HarnessTierMap `json:"tier_map,omitempty"`
 }
 
@@ -628,6 +633,7 @@ func (p DiffMatchJSONPayload) MarshalJSON() ([]byte, error) {
 		TailorRequiredDomains:        tailorReq,
 		CoordinatorRecommendation:    coord,
 		CoordinatorModelRouting:      prescreens.RedactSecretsInText(p.CoordinatorModelRouting),
+		CoordinatorAckPause:          prescreens.RedactSecretsInText(p.CoordinatorAckPause),
 		TierMap:                      config.RedactedTierMap(p.TierMap),
 	})
 }
@@ -810,6 +816,7 @@ func (r DiffSkillRouting) ToRoutingJSON() DiffSkillRoutingJSON {
 		TailorRequiredDomains:        cloneTailorRequiredDomains(r.TailorRequiredDomains),
 		CoordinatorRecommendation:    coord,
 		CoordinatorModelRouting:      redactRoutingText(r.CoordinatorModelRouting),
+		CoordinatorAckPause:          redactRoutingText(r.CoordinatorAckPause),
 		TierMap:                      config.RedactedTierMap(r.TierMap),
 	}
 }
@@ -869,6 +876,7 @@ func ToDiffMatchJSONPayload(
 		TailorRequiredDomains:        rj.TailorRequiredDomains,
 		CoordinatorRecommendation:    rj.CoordinatorRecommendation,
 		CoordinatorModelRouting:      rj.CoordinatorModelRouting,
+		CoordinatorAckPause:          rj.CoordinatorAckPause,
 		TierMap:                      rj.TierMap,
 	}
 }
@@ -1236,11 +1244,13 @@ func discoverSkillsWithConfig(
 	repoMode := ""
 	var cfgHarnesses []string
 	var cfgWarnings []string
+	var resolvedCfg *config.Config
 
 	applyCfg := func(c *config.Config) {
 		if c == nil {
 			return
 		}
+		resolvedCfg = c
 		requireSpecialistSkills = c.RequireSpecialistSkills
 		recommendedCatalog = c.RecommendedSpecialistCatalog
 		orchestrationMode = c.OrchestrationMode
@@ -1377,6 +1387,10 @@ func discoverSkillsWithConfig(
 		return candidate
 	}
 
+	floorCfg := resolvedCfg
+	if resolvedCfg != nil && len(opts.Harnesses) > 0 {
+		floorCfg = effectiveFloorConfigForHarnesses(resolvedCfg, nil, harnessesScanned)
+	}
 	inspectSkillMD := func(skillMD, dirName string, category *string, harnessID string) {
 		canonical, resErr := fsutil.ResolvePathStrictCycles(skillMD)
 		if resErr != nil {
@@ -1435,11 +1449,13 @@ func discoverSkillsWithConfig(
 					floorDomain = dirCand
 				}
 			}
-			minTier, minEffort := DomainMinFloor(floorDomain)
-			if rawTier := fm["recommended_model_tier"]; config.IsValidModelTier(rawTier) && config.ModelTierMeetsFloor(rawTier, minTier) {
+			floor := ResolveEffectiveDomainFloor(floorDomain, "", floorCfg)
+			minTier, minEffort := floor.EffectiveMinTier, floor.EffectiveMinEffort
+			floorEnf := floor.EnforcementMode
+			if rawTier := fm["recommended_model_tier"]; config.IsValidModelTier(rawTier) && (floorEnf != "enforce" || config.ModelTierMeetsFloor(rawTier, minTier)) {
 				recTier = rawTier
 			}
-			if rawEffort := fm["recommended_effort"]; config.IsValidEffortLevel(rawEffort) && config.EffortMeetsFloor(rawEffort, minEffort) {
+			if rawEffort := fm["recommended_effort"]; config.IsValidEffortLevel(rawEffort) && (floorEnf != "enforce" || config.EffortMeetsFloor(rawEffort, minEffort)) {
 				recEffort = rawEffort
 			}
 		}

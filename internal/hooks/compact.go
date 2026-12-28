@@ -2,7 +2,9 @@ package hooks
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os/exec"
 	"slices"
 	"sort"
 	"strings"
@@ -138,16 +140,16 @@ func syncCoordinatorAckLatch(
 	if format == HookFormatAntigravity && isAntigravityNonLeadWorker(opts.Env, opts.ConversationID, false) {
 		return
 	}
-	profile := strings.ToLower(strings.TrimSpace(cfg.Profile))
-	switch profile {
-	case "light":
+	ackPause := cfg.EffectiveCoordinatorAckPause()
+	switch ackPause {
+	case "off":
 		return
-	case "standard":
+	case "escalated":
 		if !strings.EqualFold(strings.TrimSpace(coordRec.Phase), "escalated") {
 			return
 		}
 	default:
-		// strict (and any non-light/non-standard profile): always require pause-and-verify on Turn 0 / compaction / escalation.
+		// "always": require pause-and-verify on Turn 0 / compaction / escalation.
 	}
 	sessionID := strings.TrimSpace(opts.SessionID)
 	if sessionID == "" {
@@ -174,10 +176,14 @@ func syncCoordinatorAckLatch(
 }
 
 func formatCompactReminderMarkdown(res *CompactReminderResult, userConfigWarnings []string) string {
-	return formatCompactReminderMarkdownWithSpecWarning(res, userConfigWarnings, "", nil)
+	return formatCompactReminderMarkdownWithSpecWarning(res, userConfigWarnings, "", nil, config.ProfileDefaultsFor(res.Profile).SpecialistsCoordinatorAckPause)
 }
 
-func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, userConfigWarnings []string, archSpecWarning string, coordBinding *skills.DomainSkillMatch) string {
+func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, userConfigWarnings []string, archSpecWarning string, coordBinding *skills.DomainSkillMatch, ackPause string) string {
+	resAckPause := strings.ToLower(strings.TrimSpace(ackPause))
+	if resAckPause == "" {
+		resAckPause = config.ProfileDefaultsFor(res.Profile).SpecialistsCoordinatorAckPause
+	}
 	var b strings.Builder
 	safeEvent := skills.SanitizeTerminalText(res.Event)
 	safeMode := skills.SanitizeTerminalText(res.Mode)
@@ -202,11 +208,11 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 		mdutil.FormatInlineCode(safeDelivery),
 	)
 	if res.Branch != "" || res.HeadSHA != "" {
-		branch := skills.SanitizeTerminalText(res.Branch)
-		if branch == "" || branch == "HEAD" {
+		branch := sanitizeCompactSpecInline(res.Branch)
+		if branch == "" || strings.EqualFold(branch, "HEAD") {
 			branch = "(detached)"
 		}
-		sha := skills.SanitizeTerminalText(res.HeadSHA)
+		sha := sanitizeCompactSpecInline(res.HeadSHA)
 		if sha == "" {
 			sha = "(unborn)"
 		}
@@ -256,6 +262,27 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 			fmt.Fprintf(&b, "- **Architect Handoff:** %s\n", mdutil.FormatInlineCode(safeArchHandoff))
 		}
 	}
+	if res.Workflow != nil {
+		wf := res.Workflow.RedactedCopy()
+		wfLocked := "none"
+		if len(wf.LockedTasks) > 0 {
+			safeLocked := make([]string, len(wf.LockedTasks))
+			for i, lt := range wf.LockedTasks {
+				safeLocked[i] = sanitizeCompactSpecInline(lt)
+			}
+			wfLocked = strings.Join(safeLocked, ", ")
+		}
+		fmt.Fprintf(
+			&b,
+			"- **Workflow State:** phase=%s | commit_status=%s | plan_mode=%s | plan_confirmed=%t | locked_tasks=%s | next=%s\n",
+			mdutil.FormatInlineCode(sanitizeCompactSpecInline(wf.Phase)),
+			mdutil.FormatInlineCode(sanitizeCompactSpecInline(wf.CommitStatus)),
+			mdutil.FormatInlineCode(sanitizeCompactSpecInline(wf.PlanMode)),
+			wf.PlanConfirmed,
+			mdutil.FormatInlineCode(wfLocked),
+			sanitizeCompactSpecInline(wf.NextRequiredStep),
+		)
+	}
 	if safeSpecWarn := sanitizeCompactSpecInline(archSpecWarning); safeSpecWarn != "" {
 		fmt.Fprintf(&b, "- **WARNING (Architect Spec):** %s\n", safeSpecWarn)
 	}
@@ -264,7 +291,7 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 	b.WriteString("### Hard Bans (Always Active — Even After Context Compaction)\n")
 	b.WriteString("1. **Lead never edits or mutates git when subagents are active** (`subagents`, or `auto` with subagents): delegate repo edits and git/PR commands to matched specialists.\n")
 	b.WriteString("2. **No un-swept post-sweep pushes:** NEVER push any post-sweep code or test edit without a fresh re-sweep (`stewardkit sweep-prep` + clean review passes + `stewardkit sweep-stamp`).\n")
-	b.WriteString("3. **Mandatory independent triage & fix verification:** ALWAYS run independent triage (distinct triager agent/hat; skipped in `light`) and Round 2+ pre-commit fix-verification triage.\n")
+	b.WriteString("3. **Mandatory independent triage & fix verification:** ALWAYS run independent triage (distinct triager agent/hat; skipped when `workflow.independent_triage = false`, `light` profile default) and Round 2+ pre-commit fix-verification triage.\n")
 	b.WriteString("4. **Turn-0, new-branch, & post-compaction re-read:** Re-read `steward-orchestrate`, `steward-sweep`, and the active `coordinator` `SKILL.md` (repo or external cache, re-citing `Loaded skill: ...`) on session start (Turn 0, including existing branches), before starting a new branch, and after context compaction.\n")
 	b.WriteString("5. **Whole-class sibling sweep:** Never patch or report a single hunk site of a multi-site failure class; require a package/surface-wide Sibling-Class Coverage Table in fix briefs and fail closed in pre-commit fix-verify (`--siblings-checked <N>`).\n\n")
 	b.WriteString("### Standing Guardrails\n")
@@ -273,38 +300,38 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 	if len(userConfigWarnings) > 0 || res.ModelRouting != "" || res.CoordinatorModelRouting != "" || res.CoordinatorRecommendation != nil || len(res.TierMap) > 0 {
 		b.WriteString("### Model Routing & Coordinator State\n")
 		for _, w := range userConfigWarnings {
-			safeWarn := skills.SanitizeTerminalText(prescreens.RedactSecretsInText(w))
+			safeWarn := sanitizeCompactSpecInline(w)
 			if safeWarn == "" {
 				continue
 			}
 			fmt.Fprintf(&b, "- **WARNING (User Config):** %s\n", safeWarn)
 		}
-		safeMR := skills.SanitizeTerminalText(res.ModelRouting)
+		safeMR := sanitizeCompactSpecInline(res.ModelRouting)
 		if safeMR == "" {
 			safeMR = config.DefaultSpecialistsModelRouting
 		}
-		safeCMR := skills.SanitizeTerminalText(res.CoordinatorModelRouting)
+		safeCMR := sanitizeCompactSpecInline(res.CoordinatorModelRouting)
 		if safeCMR == "" {
 			safeCMR = config.DefaultSpecialistsCoordinatorModelRouting
 		}
 		fmt.Fprintf(&b, "- **Routing Policy:** model_routing=%s | coordinator_model_routing=%s\n", mdutil.FormatInlineCode(safeMR), mdutil.FormatInlineCode(safeCMR))
 		if res.CoordinatorSkillPath != "" {
-			safePath := skills.SanitizeTerminalText(prescreens.RedactSecretsInText(res.CoordinatorSkillPath))
+			safePath := sanitizeCompactSpecInline(res.CoordinatorSkillPath)
 			citeHint := fmt.Sprintf("Loaded skill: coordinator (%s)", safePath)
 			switch {
 			case coordBinding != nil && coordBinding.TailoredSkill != nil:
-				safeName := skills.SanitizeTerminalText(prescreens.RedactSecretsInText(coordBinding.TailoredSkill.Name))
+				safeName := sanitizeCompactSpecInline(coordBinding.TailoredSkill.Name)
 				citeHint = fmt.Sprintf("Loaded skill: %s (%s) [tailored]", safeName, safePath)
 			case coordBinding != nil && len(coordBinding.Matches) > 0:
-				safeName := skills.SanitizeTerminalText(prescreens.RedactSecretsInText(coordBinding.Matches[0].Skill.Name))
+				safeName := sanitizeCompactSpecInline(coordBinding.Matches[0].Skill.Name)
 				citeHint = fmt.Sprintf("Loaded skill: %s (%s)", safeName, safePath)
 			case res.CoordinatorRecommendation != nil && res.CoordinatorRecommendation.Binding != nil:
 				bind := res.CoordinatorRecommendation.Binding
 				if bind.TailoredSkill != nil {
-					safeName := skills.SanitizeTerminalText(prescreens.RedactSecretsInText(bind.TailoredSkill.Name))
+					safeName := sanitizeCompactSpecInline(bind.TailoredSkill.Name)
 					citeHint = fmt.Sprintf("Loaded skill: %s (%s) [tailored]", safeName, safePath)
 				} else if len(bind.Matches) > 0 {
-					safeName := skills.SanitizeTerminalText(prescreens.RedactSecretsInText(bind.Matches[0].Name))
+					safeName := sanitizeCompactSpecInline(bind.Matches[0].Name)
 					citeHint = fmt.Sprintf("Loaded skill: %s (%s)", safeName, safePath)
 				}
 			}
@@ -315,10 +342,10 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 			fmt.Fprintf(
 				&b,
 				"- **Coordinator Recommendation:** phase=%s | tier=%s | effort=%s | reason=%s\n",
-				mdutil.FormatInlineCode(skills.SanitizeTerminalText(rec.Phase)),
-				mdutil.FormatInlineCode(skills.SanitizeTerminalText(rec.Tier)),
-				mdutil.FormatInlineCode(skills.SanitizeTerminalText(rec.Effort)),
-				skills.SanitizeTerminalText(rec.Reason),
+				mdutil.FormatInlineCode(sanitizeCompactSpecInline(rec.Phase)),
+				mdutil.FormatInlineCode(sanitizeCompactSpecInline(rec.Tier)),
+				mdutil.FormatInlineCode(sanitizeCompactSpecInline(rec.Effort)),
+				sanitizeCompactSpecInline(rec.Reason),
 			)
 			if len(rec.TierMapModels) > 0 {
 				hKeys := make([]string, 0, len(rec.TierMapModels))
@@ -334,9 +361,9 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 					}
 					mParts := make([]string, len(models))
 					for i, m := range models {
-						mParts[i] = mdutil.FormatInlineCode(skills.SanitizeTerminalText(m))
+						mParts[i] = mdutil.FormatInlineCode(sanitizeCompactSpecInline(m))
 					}
-					modelSegs = append(modelSegs, fmt.Sprintf("%s=%s", mdutil.FormatInlineCode(skills.SanitizeTerminalText(hk)), strings.Join(mParts, "->")))
+					modelSegs = append(modelSegs, fmt.Sprintf("%s=%s", mdutil.FormatInlineCode(sanitizeCompactSpecInline(hk)), strings.Join(mParts, "->")))
 				}
 				if len(modelSegs) > 0 {
 					fmt.Fprintf(&b, "- **Coordinator Tier Map Models:** %s\n", strings.Join(modelSegs, "; "))
@@ -347,19 +374,19 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 		case "off":
 			// Omit Coordinator Action completely when coordinator_model_routing = "off".
 		case "auto":
-			switch strings.ToLower(strings.TrimSpace(res.Profile)) {
-			case "light":
+			switch resAckPause {
+			case "off":
 				b.WriteString("- **Coordinator Action:** State a concise 1-line model/effort note only (never pause).\n")
-			case "standard":
+			case "escalated":
 				b.WriteString("- **Coordinator Action:** Switch your active model/effort losslessly where natively supported by the harness (stating the reason) on phase escalation; when native lossless self-switching is unavailable, degrade to pausing and verifying with the user on phase escalation and stating a concise 1-line model/effort note on routine Turn 0.\n")
 			default:
 				b.WriteString("- **Coordinator Action:** Switch your active model/effort losslessly where natively supported by the harness (stating the reason) whenever your active model/effort does not match on Turn 0 or phase escalation; when native lossless self-switching is unavailable, degrade to pausing and verifying with the user (stating current vs. suggested tier/effort, configured `tier_map` models if set, and why).\n")
 			}
 		default: // "advisory"
-			switch strings.ToLower(strings.TrimSpace(res.Profile)) {
-			case "light":
+			switch resAckPause {
+			case "off":
 				b.WriteString("- **Coordinator Action:** State a concise 1-line model/effort note only (never pause).\n")
-			case "standard":
+			case "escalated":
 				b.WriteString("- **Coordinator Action:** Pause and verify with the user (stating current vs. suggested tier/effort, configured `tier_map` models if set, and why) on phase escalation; state a concise 1-line model/effort note on routine Turn 0.\n")
 			default:
 				b.WriteString("- **Coordinator Action:** Pause and verify with the user (stating current vs. suggested tier/effort, configured `tier_map` models if set, and why) before proceeding whenever your active model/effort does not match on Turn 0 or phase escalation.\n")
@@ -369,7 +396,7 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 			b.WriteString("- **Optional Tier Map Hint:** No personal `specialists.tier_map` configured; run `stewardkit user-config set-tier --harness <id> --tier <tier> --model <model>` (run `stewardkit user-config init` in your terminal first if absent) to map concrete harness models (or rely on blueprint default tiers).\n")
 		}
 		if res.CoordinatorSkillPath == "" &&
-			!strings.EqualFold(strings.TrimSpace(res.Profile), "light") &&
+			(resAckPause != "off" || res.Workflow != nil) &&
 			!strings.EqualFold(strings.TrimSpace(res.OrchestrationMode), "single-agent") {
 			b.WriteString("- **Optional Coordinator Skill Hint:** No active `coordinator` `SKILL.md` found; run `stewardkit skills tailor-brief --domain coordinator` to tailor one.\n")
 		}
@@ -387,7 +414,7 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 					}
 					mParts := make([]string, len(models))
 					for i, m := range models {
-						mParts[i] = mdutil.FormatInlineCode(skills.SanitizeTerminalText(prescreens.RedactSecretsInText(m)))
+						mParts[i] = mdutil.FormatInlineCode(sanitizeCompactSpecInline(m))
 					}
 					segs = append(segs, fmt.Sprintf("%s=%s", t, strings.Join(mParts, "->")))
 				}
@@ -404,9 +431,9 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 						}
 						mParts := make([]string, len(models))
 						for i, m := range models {
-							mParts[i] = mdutil.FormatInlineCode(skills.SanitizeTerminalText(prescreens.RedactSecretsInText(m)))
+							mParts[i] = mdutil.FormatInlineCode(sanitizeCompactSpecInline(m))
 						}
-						segs = append(segs, fmt.Sprintf("domain:%s=%s", skills.SanitizeTerminalText(prescreens.RedactSecretsInText(dk)), strings.Join(mParts, "->")))
+						segs = append(segs, fmt.Sprintf("domain:%s=%s", sanitizeCompactSpecInline(dk), strings.Join(mParts, "->")))
 					}
 				}
 				if len(segs) > 0 {
@@ -420,7 +447,7 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 	if len(res.RequiredReads) > 0 {
 		b.WriteString("### Mandatory Re-Reads\n")
 		for _, r := range res.RequiredReads {
-			safeRead := skills.SanitizeTerminalText(r)
+			safeRead := sanitizeCompactSpecInline(r)
 			if safeRead == "" {
 				continue
 			}
@@ -470,7 +497,7 @@ func buildCompactPreResolvedGit(
 		if mbSHA := strings.TrimSpace(mbRes.Stdout); oidHexRE.MatchString(mbSHA) {
 			diffBase = mbSHA
 		}
-	} else if ctx.Err() != nil {
+	} else if ctx.Err() != nil || mbRes.ExitCode < 0 || errors.Is(mbErr, exec.ErrNotFound) || errors.Is(mbErr, gitutil.ErrOutputTooLarge) {
 		return nil
 	}
 
@@ -560,7 +587,9 @@ func BuildCompactReminder(
 	headSHA := ""
 	if top, gerr := gitutil.RepoRoot(ctx, resolvedRepo); gerr == nil {
 		gitTop = top
-		branch = currentBranchOrUnborn(ctx, gitTop)
+		if b, cbErr := currentBranchOrUnborn(ctx, gitTop); cbErr == nil {
+			branch = b
+		}
 		if sha, serr := gitutil.HeadSHA(ctx, gitTop); serr == nil {
 			fullSHA = sha
 			if len(fullSHA) > 12 {
@@ -598,7 +627,23 @@ func BuildCompactReminder(
 	receiptStatus := ReceiptStatusMissing
 	securitySensitive := cfg.Bar.EffectiveSecurityAuditMode() == "always"
 	keptSecurityFindings := false
-	if preGit := buildCompactPreResolvedGit(ctx, storeRepo, gitTop, fullSHA, opts.BaseRef, cfg); preGit != nil {
+	var preResolvedWFGit *sweepreceipt.PreResolvedWorkflowGit
+	effectiveBaseRef := strings.TrimSpace(opts.BaseRef)
+	if effectiveBaseRef == "" && gitTop != "" && strings.TrimSpace(branch) != "" && !strings.EqualFold(branch, "HEAD") && cfg.EffectiveWorkflow().StateMachine != "off" {
+		if wfState, wfFound, wfErr := readWorkflowStatePureFS(storeRepo, branch, cfg, GuardOptions{
+			HomeDir:  opts.HomeDir,
+			Config:   cfg,
+			Env:      opts.Env,
+			Platform: opts.Platform,
+		}); wfErr == nil && wfFound && wfState != nil && strings.TrimSpace(wfState.BaseRef) != "" {
+			effectiveBaseRef = strings.TrimSpace(wfState.BaseRef)
+		}
+	}
+	preGit := buildCompactPreResolvedGit(ctx, storeRepo, gitTop, fullSHA, effectiveBaseRef, cfg)
+	if preGit == nil && effectiveBaseRef != "" && strings.TrimSpace(opts.BaseRef) == "" {
+		preGit = buildCompactPreResolvedGit(ctx, storeRepo, gitTop, fullSHA, "", cfg)
+	}
+	if preGit != nil {
 		if vRes, verr := sweepreceipt.VerifyReceipt(ctx, storeRepo, sweepreceipt.VerifyOptions{
 			BaseRef:        preGit.BaseRef,
 			HomeDir:        opts.HomeDir,
@@ -607,6 +652,12 @@ func BuildCompactReminder(
 			Platform:       opts.Platform,
 			PreResolvedGit: preGit,
 		}); verr == nil && vRes != nil {
+			preResolvedWFGit = &sweepreceipt.PreResolvedWorkflowGit{
+				HeadSHA:           fullSHA,
+				NonExemptTreeHash: vRes.NonExemptTreeHash,
+				ZeroChangeExit:    vRes.ZeroChangeExit,
+				BaseRef:           preGit.BaseRef,
+			}
 			if slices.Contains(vRes.RequiredReviewPasses, sweepreceipt.PassSecurityAudit) {
 				securitySensitive = true
 			}
@@ -632,14 +683,14 @@ func BuildCompactReminder(
 	}
 
 	openFindingsCount := 0
-	if strings.ToLower(strings.TrimSpace(cfg.Profile)) != "light" && findings.HasActiveLedger(cfg) {
+	if cfg.EffectiveFindingsHygieneMode() != "off" && findings.HasActiveLedger(cfg) {
 		listOpts := findings.ListOptions{
 			StatusFilter: "all",
 			HomeDir:      opts.HomeDir,
 			Env:          opts.Env,
 			Platform:     opts.Platform,
 		}
-		if branch != "" && branch != "HEAD" {
+		if branch != "" && !strings.EqualFold(branch, "HEAD") {
 			b := branch
 			listOpts.Branch = &b
 		}
@@ -675,27 +726,65 @@ func BuildCompactReminder(
 			requiredReads = append(requiredReads, coordSkillPath)
 		}
 	}
+	var (
+		compactWF    *CompactWorkflowState
+		wfIsPlanning bool
+		wfRound      int
+		wfIsBaseline bool
+	)
+	if gitTop != "" && strings.TrimSpace(branch) != "" && !strings.EqualFold(branch, "HEAD") && cfg.EffectiveWorkflow().StateMachine != "off" {
+		if wfRes, wferr := sweepreceipt.ReadBranchWorkflow(ctx, storeRepo, sweepreceipt.WorkflowOptions{
+			Branch:             branch,
+			BaseRef:            opts.BaseRef,
+			HomeDir:            opts.HomeDir,
+			Config:             cfg,
+			Env:                opts.Env,
+			Platform:           opts.Platform,
+			PreResolvedLiveGit: preResolvedWFGit,
+		}, false); wferr == nil && wfRes != nil && wfRes.Exists && wfRes.State != nil {
+			st := wfRes.State
+			locked := make([]string, 0)
+			for _, tk := range st.Tasks {
+				if tk.OwnerConfirmed || tk.Status == sweepreceipt.TaskStatusFailed {
+					locked = append(locked, tk.ID+":"+tk.Slot+":"+tk.Status)
+				}
+			}
+			compactWF = &CompactWorkflowState{
+				Phase:            st.Phase,
+				CommitStatus:     st.CommitStatus,
+				PlanMode:         st.PlanMode,
+				PlanConfirmed:    st.PlanConfirmed,
+				LockedTasks:      locked,
+				NextRequiredStep: wfRes.NextRequiredStep,
+			}
+			wfIsPlanning = st.Phase == sweepreceipt.WorkflowPhaseS1 ||
+				st.Phase == sweepreceipt.WorkflowPhaseS3 ||
+				st.Phase == sweepreceipt.WorkflowPhaseS7B
+			wfRound = st.Round
+		}
+	}
+
 	var coordRecPtr *skills.CoordinatorRecommendation
 	if !strings.EqualFold(strings.TrimSpace(coordRouting), "off") {
-		coordRec := skills.ComputeCoordinatorRecommendation(coordBinding, skills.CoordinatorEscalationSignals{
+		coordRec := skills.ComputeCoordinatorRecommendationWithConfig(coordBinding, skills.CoordinatorEscalationSignals{
+			IsPlanning:            wfIsPlanning,
+			Round:                 wfRound,
+			IsBaseline:            wfIsBaseline,
 			FreezeActive:          freezeActive,
 			OpenFindings:          openFindingsCount,
 			SecurityAuditRequired: securitySensitive,
-			StrictProfile:         strings.EqualFold(strings.TrimSpace(cfg.Profile), "strict"),
+			StrictEnforcement:     config.IsStrictEnforcementActive(cfg),
 			KeptSecurityFindings:  keptSecurityFindings,
-		}, filteredTierMap, filterHarnesses)
+		}, cfg, filteredTierMap, filterHarnesses)
 		coordRecPtr = &coordRec
 		syncCoordinatorAckLatch(ctx, storeRepo, gitTop != "", cfg, opts, event, coordRec)
 	}
 	userConfigWarnings := collectCompactUserConfigWarnings(cfg, opts)
 
-	archHandoff := strings.TrimSpace(cfg.Specialists.ArchitectHandoff)
-	if archHandoff == "" {
-		archHandoff = config.ProfileDefaultsFor(cfg.Profile).SpecialistsArchitectHandoff
-	}
+	archHandoff := cfg.EffectiveArchitectHandoff()
 	var archSpec *CompactArchitectSpec
 	archSpecWarning := ""
-	if gitTop != "" && strings.TrimSpace(branch) != "" && branch != "HEAD" {
+	if gitTop != "" && strings.TrimSpace(branch) != "" && !strings.EqualFold(branch, "HEAD") {
 		archSpec = &CompactArchitectSpec{Present: false}
 		specRes, serr := sweepreceipt.LoadBranchSpec(storeRepo, cfg.Mode, branch, resolveOpts)
 		if serr != nil {
@@ -728,6 +817,7 @@ func BuildCompactReminder(
 		TierMap:                   filteredTierMap,
 		ArchitectHandoff:          archHandoff,
 		ArchitectSpec:             archSpec,
+		Workflow:                  compactWF,
 		Branch:                    branch,
 		HeadSHA:                   headSHA,
 		FreezeActive:              freezeActive,
@@ -735,7 +825,7 @@ func BuildCompactReminder(
 		OpenFindingsCount:         openFindingsCount,
 		RequiredReads:             requiredReads,
 	}
-	md := formatCompactReminderMarkdownWithSpecWarning(res, userConfigWarnings, archSpecWarning, coordBinding)
+	md := formatCompactReminderMarkdownWithSpecWarning(res, userConfigWarnings, archSpecWarning, coordBinding, cfg.EffectiveCoordinatorAckPause())
 	res.ReminderMarkdown = md
 	res.AdditionalContext = md
 	if md != "" {

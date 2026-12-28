@@ -16,7 +16,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/pelletier/go-toml/v2"
 	"go.yaml.in/yaml/v4"
@@ -48,19 +47,6 @@ const (
 
 	// maxExtractedScripts caps extracted scripts/targets per manifest.
 	maxExtractedScripts = 12
-
-	// maxPolicyExcerptChars bounds rules and intent excerpts in context packets.
-	maxPolicyExcerptChars = 1200
-
-	// maxPolicyExcerptLines bounds the number of non-empty lines collected per excerpt.
-	maxPolicyExcerptLines = 24
-
-	// excerptLookaheadGuardBytes keeps extra bytes before redaction so secrets near
-	// the truncation boundary are still fully visible to redaction regexes.
-	excerptLookaheadGuardBytes = 1024
-
-	// maxOverlayChangedFiles caps changed file listings rendered in per-task overlays.
-	maxOverlayChangedFiles = 40
 )
 
 var (
@@ -190,6 +176,63 @@ var ManifestLanguageRegistry = []ManifestLanguageCapability{
 	{Name: "Terraform/OpenTofu", Status: ManifestSupported, Manifests: []string{".terraform.lock.hcl", "versions.tf"}},
 	{Name: "OPA/Rego", Status: ManifestNoRootManifest, Rationale: "OPA/Rego policy bundles have no mandatory root manifest filename (optional .manifest is bundle-relative)"},
 	{Name: "Helm", Status: ManifestSupported, Manifests: []string{"Chart.yaml"}},
+}
+
+var canonicalStackLockfiles = []string{
+	"go.sum",
+	"package-lock.json",
+	"pnpm-lock.yaml",
+	"yarn.lock",
+	"Cargo.lock",
+	"poetry.lock",
+	"uv.lock",
+	"Gemfile.lock",
+	"composer.lock",
+	"pubspec.lock",
+}
+
+// IsCanonicalStackManifestPath reports whether relPath identifies a canonical
+// stack manifest from ManifestLanguageRegistry or a standard ecosystem lockfile.
+func IsCanonicalStackManifestPath(relPath string, caseInsensitive bool) bool {
+	trimmed := strings.TrimSpace(relPath)
+	if trimmed == "" {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		trimmed = strings.ReplaceAll(trimmed, `\`, "/")
+	}
+	base := path.Base(trimmed)
+	if base == "" || base == "." || base == "/" {
+		return false
+	}
+	match := func(pattern string) bool {
+		b, p := base, pattern
+		if caseInsensitive {
+			b = strings.ToLower(b)
+			p = strings.ToLower(p)
+		}
+		if strings.HasPrefix(p, "*.") {
+			suffix := p[1:]
+			return len(b) > len(suffix) && strings.HasSuffix(b, suffix)
+		}
+		return b == p
+	}
+	for _, capEntry := range ManifestLanguageRegistry {
+		if capEntry.Status != ManifestSupported {
+			continue
+		}
+		for _, m := range capEntry.Manifests {
+			if match(m) {
+				return true
+			}
+		}
+	}
+	for _, lf := range canonicalStackLockfiles {
+		if match(lf) {
+			return true
+		}
+	}
+	return false
 }
 
 // TailorContextOptions configures InspectRepoContext.
@@ -644,7 +687,7 @@ func InspectRepoContext(
 
 	warnings := make([]string, 0)
 	addWarning := func(msg string) {
-		safe := SanitizeTerminalText(redactTailorContextSecrets(msg))
+		safe := redactTailorContextSecrets(SanitizeTerminalText(redactTailorContextSecrets(msg)))
 		if safe != "" && !slices.Contains(warnings, safe) {
 			warnings = append(warnings, safe)
 		}
@@ -831,7 +874,7 @@ func InspectRepoContext(
 		}
 		if intentRel != "" && relPath == intentRel {
 			policy.IntentFile = sanitizeFact(intentRel)
-			policy.IntentExcerpt = extractBoundedExcerpt(content, maxPolicyExcerptChars)
+			policy.IntentExcerpt = extractPolicyText(content)
 		}
 	}
 	if rawHeadings := ExtractHardBlockerHeadings(agentsContent); len(rawHeadings) > 0 {
@@ -929,7 +972,7 @@ func readConfinedRepoFile(rootHandle *os.Root, relPath string, maxBytes int64) (
 }
 
 func sanitizeFact(s string) string {
-	return SanitizeTerminalText(redactTailorContextSecrets(s))
+	return redactTailorContextSecrets(SanitizeTerminalText(redactTailorContextSecrets(s)))
 }
 
 // stripManagedBlockFailClosed removes a valid standalone StewardKit managed
@@ -950,7 +993,7 @@ func extractRuleExcerpt(raw, filename string) string {
 	if strings.TrimSpace(stripped) == "" {
 		return ""
 	}
-	return extractBoundedExcerpt(stripped, maxPolicyExcerptChars)
+	return extractPolicyText(stripped)
 }
 
 // ExtractHardBlockerHeadings deterministically extracts all `(Hard Blocker)`
@@ -991,121 +1034,19 @@ func ExtractHardBlockerHeadings(agentsMD string) []string {
 	return out
 }
 
-// extractBoundedExcerpt lazily scans up to maxPolicyExcerptLines non-empty lines
-// bounded to max(maxChars*4, 1024) + 1024 bytes (guaranteeing >= 1 KiB lookahead
-// past the truncation point before secret redaction), runs secret redaction and
-// multiline terminal sanitization on that small slice only, and truncates to
-// maxChars runes via UTF-8 byte-index scanning without full-string []rune copies.
-func extractBoundedExcerpt(raw string, maxChars int) string {
-	if raw == "" || maxChars <= 0 {
+// extractPolicyText normalizes line endings, runs secret redaction and multiline
+// terminal sanitization across the complete text (bounded strictly by
+// maxManifestReadBytes on read), and trims outer blank lines with zero inline truncation.
+func extractPolicyText(raw string) string {
+	if raw == "" {
 		return ""
 	}
-	workBase := maxChars * 4
-	if workBase < 1024 {
-		workBase = 1024
-	}
-	maxWorkBytes := workBase + excerptLookaheadGuardBytes
-
-	var work strings.Builder
-	workCap := len(raw)
-	if workCap > maxWorkBytes {
-		workCap = maxWorkBytes
-	}
-	work.Grow(workCap)
-
-	lineCount := 0
-	pos := 0
-	n := len(raw)
-	for pos < n && lineCount < maxPolicyExcerptLines && work.Len() < maxWorkBytes {
-		nl := strings.IndexByte(raw[pos:], '\n')
-		var line string
-		if nl < 0 {
-			line = raw[pos:]
-			pos = n
-		} else {
-			line = raw[pos : pos+nl]
-			pos += nl + 1
-		}
-		// Strip ANSI/control sequences and collapse whitespace before byte budgeting
-		// so ANSI padding cannot exhaust maxWorkBytes before real content/secrets.
-		trimmed := SanitizeTerminalText(line)
-		if trimmed == "" {
-			continue
-		}
-		needSep := 0
-		if work.Len() > 0 {
-			needSep = 1
-		}
-		remaining := maxWorkBytes - work.Len() - needSep
-		if remaining <= 0 {
-			break
-		}
-		if len(trimmed) > remaining {
-			cut := remaining
-			for cut > 0 && !utf8.RuneStart(trimmed[cut]) {
-				cut--
-			}
-			// Walk back to the preceding whitespace boundary (or drop the partial token)
-			// so a secret token can never be chopped mid-value below redaction regex length.
-			if cut < len(trimmed) && trimmed[cut] != ' ' {
-				if sp := strings.LastIndexByte(trimmed[:cut], ' '); sp >= 0 {
-					cut = sp
-				} else {
-					cut = 0
-				}
-			}
-			if cut > 0 {
-				if needSep == 1 {
-					work.WriteByte('\n')
-				}
-				work.WriteString(strings.TrimRight(trimmed[:cut], " "))
-				lineCount++
-			}
-			break
-		}
-		if needSep == 1 {
-			work.WriteByte('\n')
-		}
-		work.WriteString(trimmed)
-		lineCount++
-	}
-
-	if work.Len() == 0 {
-		return ""
-	}
-	redacted := redactTailorContextSecrets(work.String())
+	normalized := strings.ReplaceAll(raw, "\r\n", "\n")
+	normalized = strings.ReplaceAll(normalized, "\r", "\n")
+	redacted := redactTailorContextSecrets(normalized)
 	cleaned := SanitizeMultilineTerminalText(redacted)
-	return truncateRunesStreaming(cleaned, maxChars)
-}
-
-func truncateRunesStreaming(s string, maxChars int) string {
-	if maxChars <= 0 || s == "" {
-		return ""
-	}
-	runeCount := 0
-	prefixEnd := 0
-	prefixLimit := maxChars - 3
-	for i := 0; i < len(s); {
-		_, sz := utf8.DecodeRuneInString(s[i:])
-		runeCount++
-		if runeCount <= prefixLimit {
-			prefixEnd = i + sz
-		}
-		if runeCount > maxChars {
-			if maxChars <= 3 {
-				// Collect exact maxChars runes from start.
-				end := 0
-				for c := 0; c < maxChars && end < len(s); c++ {
-					_, rsz := utf8.DecodeRuneInString(s[end:])
-					end += rsz
-				}
-				return s[:end]
-			}
-			return strings.TrimSpace(s[:prefixEnd]) + "..."
-		}
-		i += sz
-	}
-	return s
+	cleaned = redactTailorContextSecrets(cleaned)
+	return strings.Trim(cleaned, "\n")
 }
 
 func extractManifestSummary(relPath, content string) ManifestSummary {
@@ -2620,16 +2561,10 @@ func (p *RepoContextPacket) RenderPerTaskOverlay(domain, taskDesc string, change
 
 	deduped := dedupeNonEmptyStrings(changedFiles)
 	if len(deduped) > 0 {
+		sort.Strings(deduped)
 		b.WriteString("\n#### Scoped Changed Files\n")
-		limit := len(deduped)
-		if limit > maxOverlayChangedFiles {
-			limit = maxOverlayChangedFiles
-		}
-		for _, f := range deduped[:limit] {
+		for _, f := range deduped {
 			fmt.Fprintf(&b, "- %s\n", markdownCodeSpan(sanitizeFact(f)))
-		}
-		if len(deduped) > limit {
-			fmt.Fprintf(&b, "- ... (+%d more files)\n", len(deduped)-limit)
 		}
 	}
 	return strings.TrimRight(b.String(), "\n") + "\n"

@@ -604,6 +604,7 @@ func TestGitHooksRunPreCommitPrePushAndCommitMsg(t *testing.T) {
 		// 8. light profile: skipped cleanly -> PASS even with open/uncleared ledger.
 		lightCfg := *cfg
 		lightCfg.Profile = "light"
+		lightCfg.Workflow = config.DefaultWorkflowConfigForProfile("light")
 		resLight, err := RunGitHook(ctx, repo, "pre-push", nil, strings.NewReader("refs/heads/feat/hygiene-push "+sha2+" refs/heads/feat/hygiene-push "+zeroOID+"\n"), GitHookOptions{HomeDir: home, Env: env, Config: &lightCfg})
 		if err != nil || resLight.Blocked || !resLight.OK {
 			t.Fatalf("expected light profile pre-push to PASS, got (%+v, %v)", resLight, err)
@@ -617,6 +618,9 @@ func TestGitHooksRunPreCommitPrePushAndCommitMsg(t *testing.T) {
 schema_version = 1
 profile = "strict"
 orchestration_mode = "auto"
+
+[stewardkit.workflow]
+state_machine = "off"
 
 [stewardkit.git]
 default_branch = "main"
@@ -891,6 +895,9 @@ schema_version = 1
 profile = "strict"
 orchestration_mode = "auto"
 
+[stewardkit.workflow]
+state_machine = "off"
+
 [stewardkit.git]
 default_branch = "main"
 delivery_mode = "pull-request"
@@ -984,6 +991,8 @@ check_doc_readers = false
 		if err != nil || !resMissingFix.Blocked {
 			t.Fatalf("expected STEWARDKIT_REQUIRE_FIX_VERIFY=1 without stamp to block, got (%+v, %v)", resMissingFix, err)
 		}
+		writeTestFile(t, filepath.Join(repo, "staged_fix.go"), "package app\nfunc Fix() int { return 1 }\n", 0o644)
+		runTestGit(t, repo, "add", "staged_fix.go")
 		if _, err := sweepreceipt.StampPass(ctx, repo, sweepreceipt.StampOptions{
 			BaseRef: "main", Pass: sweepreceipt.PassFixVerify, AgentID: "triager-1", LoadedSkill: "triage", Findings: 0, PreCommit: true, HomeDir: home, Env: envFix,
 		}); err != nil {
