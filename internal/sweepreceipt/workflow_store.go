@@ -950,8 +950,10 @@ func ReadBranchWorkflow(ctx context.Context, repoRoot string, opts WorkflowOptio
 	if branchMissing {
 		warnings = append(warnings, fmt.Sprintf("target branch %q does not exist in refs/heads/; skipping live git reconciliation", sanitizeSpecInline(branch)))
 	} else {
+		prevHead := state.BoundHeadSHA
 		drifted, driftReason = ReconcileBranchWorkflowState(state, headSHA, treeHash, zeroChangeExit, nowFn())
-		if drifted && reconcile && !opts.DryRun {
+		headUpdated := state.BoundHeadSHA != prevHead
+		if (drifted || headUpdated) && reconcile && !opts.DryRun {
 			wfRoot.Close()
 			lRoot, lAbs, resolvedBase, unlock, lerr := lockWorkflowStore(ctx, loc, nowFn)
 			if lerr != nil {
@@ -964,8 +966,9 @@ func ReadBranchWorkflow(ctx context.Context, repoRoot string, opts WorkflowOptio
 				return nil, rerr
 			}
 			if lFound {
+				prevFreshHead := fresh.BoundHeadSHA
 				drifted, driftReason = ReconcileBranchWorkflowState(fresh, headSHA, treeHash, zeroChangeExit, nowFn())
-				if drifted {
+				if drifted || fresh.BoundHeadSHA != prevFreshHead {
 					if werr := writeWorkflowInRoot(resolvedBase, loc, fileName, fresh); werr != nil {
 						return nil, werr
 					}

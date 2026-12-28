@@ -1388,4 +1388,28 @@ flagship = ["Gemini Neon (High)"]
 			t.Errorf("--severity-tally help missing independent_triage condition: %s", out)
 		}
 	})
+
+	t.Run("HooksGuardAndSpecSaveFlagHelpAligned", func(t *testing.T) {
+		code, out, errOut := runCLIForWorkflowTest(t, "hooks", "guard", "--help")
+		if code != 0 {
+			t.Fatalf("hooks guard --help failed code=%d out=%s err=%s", code, out, errOut)
+		}
+		wantGuardEvent := "Hook event name (PreToolUse, PostToolUse, Stop, subagentStop, or subagent_stop)."
+		if !strings.Contains(out, wantGuardEvent) {
+			t.Errorf("hooks guard --event help missing %q:\n%s", wantGuardEvent, out)
+		}
+
+		code, out, errOut = runCLIForWorkflowTest(t, "spec", "save", "--help")
+		if code != 0 {
+			t.Fatalf("spec save --help failed code=%d out=%s err=%s", code, out, errOut)
+		}
+		wantReason := "Concise reason for this spec revision (recommended on v2+; required on v2+ in hookless fallback when specialists.architect_provenance=enforce and spawn_log.json is unavailable)."
+		if !strings.Contains(out, wantReason) {
+			t.Errorf("spec save --reason help missing %q:\n%s", wantReason, out)
+		}
+		wantAgentID := "Authoring architect agent ID recorded in spec metadata (redacted; required in hookless fallback when specialists.architect_provenance=enforce and spawn_log.json is unavailable)."
+		if !strings.Contains(out, wantAgentID) {
+			t.Errorf("spec save --agent-id help missing %q:\n%s", wantAgentID, out)
+		}
+	})
 }

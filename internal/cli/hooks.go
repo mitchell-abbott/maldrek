@@ -490,7 +490,7 @@ func (a *App) newHooksGuardCommand() *cobra.Command {
 
 	supportedFormats := strings.Join(hooks.SupportedHookFormats(), ", ")
 	cmd.Flags().StringVar(&repoFlag, "repo", "", "Target repository directory (defaults to stdin cwd or current directory).")
-	cmd.Flags().StringVar(&eventFlag, "event", "", "Hook event name (PreToolUse, PostToolUse, or Stop).")
+	cmd.Flags().StringVar(&eventFlag, "event", "", "Hook event name (PreToolUse, PostToolUse, Stop, subagentStop, or subagent_stop).")
 	cmd.Flags().StringVar(&formatFlag, "format", "", fmt.Sprintf("Hook wire format (%s; default: auto-detect from stdin).", supportedFormats))
 	cmd.Flags().BoolVar(&assumeSubagents, "assume-subagents", false, "Treat orchestration_mode = \"auto\" as having subagents active.")
 	common.bind(cmd.Flags(), "Output guard decision strictly as JSON without stderr summary lines.")

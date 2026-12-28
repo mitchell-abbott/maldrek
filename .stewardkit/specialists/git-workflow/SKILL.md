@@ -8,7 +8,7 @@ recommended_effort: low
 stewardkit_version: "2.0.0"
 stack_manifest_hash: "db0107f812d1bebbdc6692b53c5dbbf814d3a39b0cab8537ca736415e2c906c5"
 rules_hash: "e5df366113548fcc4e4674b302f71142d8a87b82e07757f4148613464f7c75f8"
-generated_at: "2026-12-27T19:01:00Z"
+generated_at: "2026-12-28T00:18:00Z"
 promoted_from: "cache:6b6f47094b338803/git-workflow"
 promoted_at: "2026-12-16T01:46:39Z"
 ---
@@ -108,7 +108,7 @@ Run every command below as a standalone invocation (no shell chaining or `$(...)
    - `stewardkit doctor --allow-missing-specialists --json`
    - `stewardkit check-bar --base release/next --json` and `stewardkit sweep-verify --base release/next --json` (pre-PR local preflight on releasable branches; use `--base main` for main-only maintenance PRs; also enforced natively on `git push` by `stewardkit hooks run pre-push`).
 5. **Push cadence, PR creation, live CI verification, squash delivery, and cleanup:**
-   - Honor `git.push_policy` (`stewardkit config` / `sweep-prep` `## Live Repo-Context Packet`): under `"on-delivery"` (default), commit checkpoints and Round 2+ fix rounds locally and run `git push -u origin <branch>` **once** at Step 6 delivery after the sweep clears and completion is stamped (`stewardkit findings complete` clears non-dropped active rows by default while preserving `Dropped` rows; `pre-push` enforces `sweep_receipt`, `check_bar`, `tests_parity`, and `findings_hygiene`); under `"every-commit"`, push to `origin` after each checkpoint and fix-round commit when `git remote` lists `origin`.
+   - Honor `git.push_policy` (`stewardkit config` / `sweep-prep` `## Live Repo-Context Packet`): under `"on-delivery"` (default), commit checkpoints and Round 2+ fix rounds locally and run `git push -u origin <branch>` **once** at Step 6 delivery after the sweep clears and completion is stamped (`stewardkit findings complete` clears non-dropped active rows by default while preserving `Dropped` rows; `pre-push` enforces `no_force_push`, `default_branch_push`, `sweep_receipt`, `check_bar`, `tests_parity`, `workflow_state`, and `findings_hygiene`); under `"every-commit"`, push to `origin` after each checkpoint and fix-round commit when `git remote` lists `origin`.
    - Releasable PR: `gh pr create --base release/next --title "<conventional title>" --body-file <scratchpad-pr-body.md>`
    - Maintenance PR touching gated files (e.g., `README.md`): `gh pr create --base main --label allow-main --title "<conventional title>" --body-file <scratchpad-pr-body.md>`
    - Check required CI checks: `gh pr checks <pr-number>` and `gh pr view <pr-number> --json state,isDraft,baseRefName,headRefOid,mergeStateStatus,statusCheckRollup` alongside `stewardkit check-bar --base <target-branch> --json` and `stewardkit sweep-verify --base <target-branch> --json`.

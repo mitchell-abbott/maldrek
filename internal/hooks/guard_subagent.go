@@ -4754,15 +4754,16 @@ func checkPreToolUseSubagentSpawn(
 					if bound.boundDomain == "git-workflow" {
 						scanTexts := append(slices.Clone(u.prompts), u.taskTexts...)
 						if mutatingCmds := findSubagentMutatingStewardkitCommands(scanTexts); len(mutatingCmds) > 0 {
-							required = append(required, requiredAllowOnce{
-								action: sweepreceipt.AllowActionAll,
-								rule:   "subagent_domain_mismatch",
-								reason: fmt.Sprintf(
-									"subagent domain mismatch blocked: specialist domain %q cannot run content-mutating stewardkit command(s) (%s); delegate repository content, doc, or ledger mutations to the matched domain specialist (e.g. documentation or backend) before delegating git/PR lifecycle work to git-workflow",
-									prescreens.RedactSecretsInText(bound.boundDomain),
-									strings.Join(prescreens.RedactStringSlice(mutatingCmds), ", "),
-								),
-							})
+							reason := fmt.Sprintf(
+								"subagent domain mismatch blocked: specialist domain %q cannot run content-mutating stewardkit command(s) (%s); delegate repository content, doc, or ledger mutations to the matched domain specialist (e.g. documentation or backend) before delegating git/PR lifecycle work to git-workflow",
+								prescreens.RedactSecretsInText(bound.boundDomain),
+								strings.Join(prescreens.RedactStringSlice(mutatingCmds), ", "),
+							)
+							if req, adv := subagentAuthorityOutcome(cfg.EffectiveSubagentAuthorityEnforcement(), "subagent_domain_mismatch", reason); req != nil {
+								required = append(required, *req)
+							} else if adv != "" {
+								appendAdvisory(adv)
+							}
 						}
 					}
 					if typeMismatch, typeAdv := checkSubagentTypeCompatibility(u.types, bound.boundDomain, cfg); typeMismatch != nil {

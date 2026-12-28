@@ -7778,7 +7778,7 @@ func TestGuardSubagentDomainMismatch(t *testing.T) {
 		return b
 	}
 
-	repoSpecTOML := strings.Replace(minimalProjectTOML, `harnesses = ["claude"]`, "harnesses = [\"claude\"]\nrequire_specialist_skills = true", 1) + "\n[stewardkit.specialists]\nstorage = \"repo\"\ntailor_missing = \"auto\"\n"
+	repoSpecTOML := strings.Replace(minimalProjectTOML, `harnesses = ["claude"]`, "harnesses = [\"claude\"]\nrequire_specialist_skills = true", 1) + "\n[stewardkit.specialists]\nstorage = \"repo\"\ntailor_missing = \"auto\"\nsubagent_authority_enforcement = \"enforce\"\n"
 	repo, home, env := initTestGitRepo(t, repoSpecTOML)
 	writeTestFile(t, filepath.Join(repo, ".stewardkit", "specialists", "git-workflow", "SKILL.md"), makeValidGuardSpecialistSkill("git-workflow", "", "lightweight", "low"), 0o644)
 	writeTestFile(t, filepath.Join(repo, ".stewardkit", "specialists", "documentation", "SKILL.md"), makeValidGuardSpecialistSkill("documentation", "", "lightweight", "medium"), 0o644)
@@ -7788,6 +7788,55 @@ func TestGuardSubagentDomainMismatch(t *testing.T) {
 
 	preOpts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env}
 	gitHeader := "Read .stewardkit/specialists/git-workflow/SKILL.md first and cite Loaded skill: stewardkit-tailored-git-workflow (.stewardkit/specialists/git-workflow/SKILL.md) [tailored].\n"
+
+	t.Run("GitWorkflowMutatingStewardkitTriStateAuthorityEnforcement", func(t *testing.T) {
+		prompt := gitHeader + "Run stewardkit sync."
+		payload := mustJSON(t, GuardInput{
+			ToolName:  "Agent",
+			ToolInput: map[string]any{"prompt": prompt},
+		})
+		for _, mode := range []string{"enforce", "advisory", "off"} {
+			t.Run(mode, func(t *testing.T) {
+				cfg, cerr := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+				if cerr != nil {
+					t.Fatalf("config.Load: %v", cerr)
+				}
+				cfg.Specialists.SubagentAuthorityEnforcement = mode
+				opts := preOpts
+				opts.Config = cfg
+				dec, err := EvaluateGuard(ctx, repo, payload, opts)
+				if err != nil {
+					t.Fatalf("EvaluateGuard(%s): %v", mode, err)
+				}
+				switch mode {
+				case "enforce":
+					if dec.Decision != GuardDecisionDeny || dec.Rule != "subagent_domain_mismatch" {
+						t.Fatalf("enforce = (%s, rule=%q, reason=%q), want deny/subagent_domain_mismatch", dec.Decision, dec.Rule, dec.Reason)
+					}
+				case "advisory":
+					if dec.Decision != GuardDecisionAllow {
+						t.Fatalf("advisory = (%s, rule=%q, reason=%q), want allow", dec.Decision, dec.Rule, dec.Reason)
+					}
+					if !strings.Contains(dec.AdditionalContext, "Subagent authority advisory (subagent_domain_mismatch):") || !strings.Contains(dec.AdditionalContext, "stewardkit sync") {
+						t.Errorf("advisory AdditionalContext missing expected advisory, got %q", dec.AdditionalContext)
+					}
+					if dec.HookSpecificOutput == nil || !strings.Contains(dec.HookSpecificOutput.AdditionalContext, "Subagent authority advisory (subagent_domain_mismatch):") || !strings.Contains(dec.HookSpecificOutput.AdditionalContext, "stewardkit sync") {
+						t.Errorf("advisory HookSpecificOutput.AdditionalContext missing expected advisory, got %+v", dec.HookSpecificOutput)
+					}
+				case "off":
+					if dec.Decision != GuardDecisionAllow {
+						t.Fatalf("off = (%s, rule=%q, reason=%q), want allow", dec.Decision, dec.Rule, dec.Reason)
+					}
+					if strings.Contains(dec.AdditionalContext, "subagent_domain_mismatch") {
+						t.Errorf("off unexpectedly included subagent_domain_mismatch in AdditionalContext: %q", dec.AdditionalContext)
+					}
+					if dec.HookSpecificOutput != nil && strings.Contains(dec.HookSpecificOutput.AdditionalContext, "subagent_domain_mismatch") {
+						t.Errorf("off unexpectedly included subagent_domain_mismatch in HookSpecificOutput.AdditionalContext: %q", dec.HookSpecificOutput.AdditionalContext)
+					}
+				}
+			})
+		}
+	})
 
 	t.Run("GitWorkflowMutatingStewardkitCommandsDenied", func(t *testing.T) {
 		cases := []struct {

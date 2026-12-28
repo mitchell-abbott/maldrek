@@ -1898,7 +1898,25 @@ func runPrePushHook(
 			Detail: fmt.Sprintf("base ref %q cannot match pushed branch ref", prescreens.RedactSecretsInText(diffBase)),
 		}
 	} else {
-		barCheck = runCheckBarHookCheck(ctx, resolvedRepo, gitTop, cfg, diffBase, explicitBaseSet, hasHead, isInitialRepoCommit, allowProtected, false, willRunFindingsHygiene, opts.HomeDir)
+		barDiffBase := diffBase
+		if !explicitBaseSet && cfg.EffectiveWorkflow().StateMachine != "off" {
+			if curBranch, curErr := currentBranchOrUnborn(ctx, gitTop); curErr == nil && strings.TrimSpace(curBranch) != "" && !strings.EqualFold(strings.TrimSpace(curBranch), "HEAD") {
+				normDefault := normalizeDefaultBranchName(defaultBranch, caseInsensitive)
+				if normDefault == "" || !branchNamesEqual(curBranch, normDefault, caseInsensitive) {
+					if wfBase := resolveWorkflowBaseRefFallback(resolvedRepo, curBranch, cfg, GuardOptions{
+						HomeDir:  opts.HomeDir,
+						Config:   cfg,
+						Env:      opts.Env,
+						Platform: opts.Platform,
+					}); wfBase != "" {
+						if _, valErr := validateExplicitBaseBranch(ctx, gitTop, wfBase, caseInsensitive); valErr == nil {
+							barDiffBase = wfBase
+						}
+					}
+				}
+			}
+		}
+		barCheck = runCheckBarHookCheck(ctx, resolvedRepo, gitTop, cfg, barDiffBase, explicitBaseSet, hasHead, isInitialRepoCommit, allowProtected, false, willRunFindingsHygiene, opts.HomeDir)
 	}
 
 	results := make([]checks.CheckResult, 0, 6)

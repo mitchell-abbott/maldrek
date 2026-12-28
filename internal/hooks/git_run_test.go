@@ -2621,3 +2621,96 @@ func TestPrePushWorkflowStateBaseRefAndCaseInsensitiveMetaKey(t *testing.T) {
 		t.Fatalf("(c2) caseInsensitive=false must match identical case")
 	}
 }
+
+func TestPrePushCheckBarUsesWorkflowBaseRefFallback(t *testing.T) {
+	ctx := context.Background()
+	tomlText := "[stewardkit]\nprofile = \"strict\"\n[stewardkit.git]\ndefault_branch = \"main\"\npush_policy = \"on-delivery\"\n[stewardkit.bar]\nprotected_files = [\"docs/intent.md\"]\nrequire_tests_doc_parity = false\n[stewardkit.workflow]\nstate_machine = \"enforce\"\nsweep_gate = \"off\"\nfindings_hygiene_mode = \"off\"\n"
+	repo, home, env := initTestGitRepo(t, tomlText)
+
+	// Seed docs/intent.md on main.
+	writeTestFile(t, filepath.Join(repo, "docs", "intent.md"), "# Intent v1\n", 0o644)
+	runTestGit(t, repo, "add", "docs/intent.md")
+	runTestGit(t, repo, "commit", "-m", "chore: seed intent")
+
+	// Branch release/next edits protected docs/intent.md ahead of main.
+	runTestGit(t, repo, "checkout", "-b", "release/next")
+	writeTestFile(t, filepath.Join(repo, "docs", "intent.md"), "# Intent v2\n", 0o644)
+	runTestGit(t, repo, "add", "docs/intent.md")
+	runTestGit(t, repo, "commit", "-m", "docs: update intent on release/next")
+
+	// Branch feat/bar-wf-base branches from release/next and adds a normal file only.
+	runTestGit(t, repo, "checkout", "-b", "feat/bar-wf-base")
+	writeTestFile(t, filepath.Join(repo, "feature.go"), "package main\nfunc Feature() int { return 1 }\n", 0o644)
+	runTestGit(t, repo, "add", "feature.go")
+	runTestGit(t, repo, "commit", "-m", "feat: add feature")
+	featSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	cfg.RequireSpecialistSkills = false
+	cfg.Specialists.ArchitectHandoff = "off"
+	cfg.Specialists.CoordinatorAckPause = "off"
+	stdin := func() *strings.Reader {
+		return strings.NewReader("refs/heads/feat/bar-wf-base " + featSHA + " refs/heads/feat/bar-wf-base " + strings.Repeat("0", 40) + "\n")
+	}
+
+	// (1) Without workflow state, check_bar diffs against main and FAILS on docs/intent.md.
+	resNoWF, err := RunGitHook(ctx, repo, "pre-push", nil, stdin(), GitHookOptions{HomeDir: home, Config: cfg, Env: env})
+	if err != nil {
+		t.Fatalf("RunGitHook(no workflow state): %v", err)
+	}
+	if c := findHookCheck(t, resNoWF.Checks, "check_bar"); c.Status != checks.StatusFail {
+		t.Fatalf("without workflow state expected check_bar FAIL against main, got %+v", c)
+	}
+
+	// (2) With workflow state locked to release/next, check_bar diffs against release/next and PASSES.
+	wfDir, err := sweepreceipt.ResolveWorkflowStoreDir(repo, config.ResolveOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(wfDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	branchKey, err := sweepreceipt.SpecBranchKey("feat/bar-wf-base")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &sweepreceipt.BranchWorkflowState{
+		SchemaVersion: 1,
+		Branch:        "feat/bar-wf-base",
+		BaseRef:       "release/next",
+		Phase:         sweepreceipt.WorkflowPhaseS8,
+		CommitStatus:  sweepreceipt.CommitStatusSweptClean,
+		PlanMode:      sweepreceipt.PlanModeDetailed,
+		PlanConfirmed: true,
+		Tasks:         []sweepreceipt.WorkflowTask{},
+		History:       []sweepreceipt.WorkflowTransitionEntry{},
+	}
+	raw, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wfDir, branchKey+".json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resWithWF, err := RunGitHook(ctx, repo, "pre-push", nil, stdin(), GitHookOptions{HomeDir: home, Config: cfg, Env: env})
+	if err != nil {
+		t.Fatalf("RunGitHook(with workflow state): %v", err)
+	}
+	if c := findHookCheck(t, resWithWF.Checks, "check_bar"); c.Status != checks.StatusPass {
+		t.Fatalf("with workflow state base=release/next expected check_bar PASS, got %+v", c)
+	}
+
+	// (3) With state_machine=off, check_bar falls back to defaultBranch (main) and FAILS.
+	cfgOff := *cfg
+	cfgOff.Workflow.StateMachine = "off"
+	resSMOff, err := RunGitHook(ctx, repo, "pre-push", nil, stdin(), GitHookOptions{HomeDir: home, Config: &cfgOff, Env: env})
+	if err != nil {
+		t.Fatalf("RunGitHook(state_machine=off): %v", err)
+	}
+	if c := findHookCheck(t, resSMOff.Checks, "check_bar"); c.Status != checks.StatusFail {
+		t.Fatalf("with state_machine=off expected check_bar FAIL against main, got %+v", c)
+	}
+}

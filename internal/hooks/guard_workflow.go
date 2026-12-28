@@ -287,7 +287,8 @@ func syncWorkflowPlanConfirmStopLatch(
 	if !leadStopAllowed || resolvedRoot == "" || cfg == nil || cfg.Mode == config.ModeExcluded {
 		return
 	}
-	if cfg.EffectiveWorkflow().PlanConfirmation == "off" {
+	wf := cfg.EffectiveWorkflow()
+	if wf.StateMachine == "off" || wf.PlanConfirmation == "off" {
 		return
 	}
 	if !IsLeadStopCapableFormat(effectiveFormat) {
@@ -352,7 +353,7 @@ func checkWorkflowConfirmStopLatch(
 		return nil
 	}
 	wf := cfg.EffectiveWorkflow()
-	if wf.PlanConfirmation == "off" {
+	if wf.StateMachine == "off" || wf.PlanConfirmation == "off" {
 		return nil
 	}
 	for _, sc := range shellCmds {

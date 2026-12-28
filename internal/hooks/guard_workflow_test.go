@@ -2375,3 +2375,60 @@ func TestSubagentAuthorityEnforcementTriState(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkflowPlanConfirmStopLatchSkippedWhenStateMachineOff(t *testing.T) {
+	tomlText := "[stewardkit]\nprofile = \"strict\"\n[stewardkit.workflow]\nstate_machine = \"off\"\nplan_confirmation = \"always\"\n"
+	repo, home, env := initTestGitRepo(t, tomlText)
+	runTestGit(t, repo, "checkout", "-b", "feat/sm-off-latch")
+	cfg, err := config.Load(context.Background(), repo, config.LoadOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	wfDir, err := sweepreceipt.ResolveWorkflowStoreDir(repo, config.ResolveOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(wfDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	branchKey, err := sweepreceipt.SpecBranchKey("feat/sm-off-latch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &sweepreceipt.BranchWorkflowState{
+		SchemaVersion:      1,
+		Branch:             "feat/sm-off-latch",
+		BaseRef:            "main",
+		Phase:              sweepreceipt.WorkflowPhaseS1,
+		CommitStatus:       sweepreceipt.CommitStatusUncommitted,
+		PlanMode:           sweepreceipt.PlanModeDetailed,
+		PlanSHA256:         strings.Repeat("a", 64),
+		PlanConfirmPending: true,
+		Tasks:              []sweepreceipt.WorkflowTask{},
+		History:            []sweepreceipt.WorkflowTransitionEntry{},
+	}
+	raw, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wfDir, branchKey+".json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opts := GuardOptions{HomeDir: home, Config: cfg, Env: env}
+
+	// Stop latch sync must NOT write a stop marker when state_machine=off.
+	syncWorkflowPlanConfirmStopLatch(repo, cfg, opts, HookFormatClaude, true)
+	markerPath := filepath.Join(wfDir, workflowConfirmStopMarkerPath(branchKey))
+	if _, err := os.Lstat(markerPath); !os.IsNotExist(err) {
+		t.Fatalf("expected no stop marker when state_machine=off, got stat err=%v", err)
+	}
+
+	// Same-turn workflow confirm check must NOT deny when state_machine=off.
+	shellCmds := []parsedShellCmd{{
+		bin:     "stewardkit",
+		rawArgs: []string{"workflow", "confirm", "--branch", "feat/sm-off-latch"},
+	}}
+	if dec := checkWorkflowConfirmStopLatch(shellCmds, repo, cfg, GuardEventPreToolUse, HookFormatClaude, opts); dec != nil {
+		t.Fatalf("expected nil decision when state_machine=off, got %+v", dec)
+	}
+}

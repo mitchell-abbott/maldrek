@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/item8-workflow-state-machine` | Dec 26, 2026, 3:55 PM CST | Ready for Sweep | R21-CR-1 and R21-CR-2 remediated; run pre-commit fix-verify and fresh frozen re-sweep |
+| `feat/item8-workflow-state-machine` | Dec 26, 2026, 3:55 PM CST | Ready for Sweep | Pass 6 8-lane audit remediated in v28; run pre-commit fix-verify and fresh frozen re-sweep |
 
 ## Active Branch Steps & Kept Findings
 
@@ -240,6 +240,26 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `R20-4` | Dropped | — | Dropped | Cosmetic `t.Run` subtest naming prefix style — Dropped: Out-of-bar cosmetic style preference matching existing repository conventions (`R20-4`). |
 | `R21-CR-1` | Keep | Incorrect docs (Medium) | Fixed | Aligned backfill and `--freeze` mutual-exclusion wording across `docs/how-it-works.md`, `skills/steward-sweep/SKILL.md`, and `README.md` with `internal/config/backfill.go` and `internal/cli/sweep_prep.go`. |
 | `R21-CR-2` | Keep | Bug / Test hardening (Medium) | Fixed | Hardened `TestPrePushWorkflowStateBaseRefAndCaseInsensitiveMetaKey` in `internal/hooks/git_run_test.go` by removing unused `ctx`, asserting exact `res.Detail` substrings on `(a1)`/`(a2)`/`(c1)`, and splitting `(b)` into `(b1)` corrupt `BaseRef` rejection in `readWorkflowStatePureFS` and `(b2)` valid persisted state fallback to `diffBase` with stale-hash fail and live-hash pass assertions. |
+| `L4-1` | Keep | Bug / Policy bypass | Fixed | Pass 6 lane audit remediated in v28 (see `Sibling-Class Coverage Table`). |
+| `L2-2` | Keep | Bug / Workflow consistency | Fixed | Pass 6 lane audit remediated in v28 (`TestPrePushCheckBarUsesWorkflowBaseRefFallback`). |
+| `L3-1` | Keep | Incorrect docs / Policy alignment | Fixed | Reconciled tri-state `subagent_authority_enforcement` (`enforce`, `advisory`, `off`) on `git-workflow` mutating commands across `docs/how-it-works.md`, `skills/steward-orchestrate/SKILL.md`, and `TestGuardSubagentDomainMismatch`. |
+| `L4-2` | Keep | Bug / Workflow state | Fixed | Pass 6 lane audit remediated in v28 (`TestReadBranchWorkflowPersistsExemptBoundHeadSHARefresh`). |
+| `L5-1` | Keep | Bug / Workflow state | Fixed | Pass 6 lane audit remediated in v28 (`TestWorkflowPlanConfirmStopLatchSkippedWhenStateMachineOff`). |
+| `L6-1` | Keep | Bug / Sweep prep | Fixed | Pass 6 lane audit remediated in v28 (`TestPreCommitSkipsPriorFindingsWhenBothModesOff`). |
+| `L6-2` | Keep | Bug / Sweep prep | Fixed | Pass 6 lane audit remediated in v28. |
+| `L7-2` | Keep | Incorrect docs | Fixed | Updated annotated `~/.config/stewardkit/config.toml` example in `docs/configuration.md` to comment out profile-varying keys omitted by `user-config init`. |
+| `L7-3` | Keep | Incorrect docs | Fixed | Aligned `spec save` observed `spawn_log.json` provenance text across `docs/configuration.md`, `docs/how-it-works.md`, and `README.md` with `skills.ResolveEffectiveDomainFloor` and `specialists.architect_provenance != "off"`. |
+| `L7-5` | Keep | Incorrect docs | Fixed | Qualified `non_convergence` fail-closed behavior with `workflow.non_convergence_mode` across `docs/configuration.md`, `docs/how-it-works.md`, and `skills/steward-orchestrate/SKILL.md`. |
+| `L7-6` | Keep | Incorrect docs | Fixed | Marked `--owner-approved` required on `stewardkit workflow confirm` in `docs/configuration.md`. |
+| `L8-1` | Keep | Bug / CLI | Fixed | Pass 6 lane audit remediated in v28. |
+| `L8-2` | Keep | Bug / CLI | Fixed | Pass 6 lane audit remediated in v28. |
+| `L8-3` | Keep | Bug / CLI | Fixed | Pass 6 lane audit remediated in v28. |
+| `L8-4` | Keep | Incorrect docs / CLI | Fixed | Aligned `S7 -> S7A -> S4` `PassTriage` stamp guard note in `docs/configuration.md` (`sweep_gate != "off"` and not entering from `S8`/`S9`/`S10`). |
+| `L8-5` | Keep | Bug / CLI | Fixed | Pass 6 lane audit remediated in v28. |
+| `L2-1` | Dropped | — | Dropped | Self-inflicted CLI misuse — Dropped: Delivery gates already enforce non-self-ref base. |
+| `L7-1` | Dropped | — | Dropped | Protected `docs/intent.md` high-level wording — Dropped: Left untouched per zero-friction directive while detailed rules are aligned across all sibling docs, skills, and specialists. |
+| `L7-4` | Dropped | — | Dropped | Protected `docs/intent.md` high-level wording — Dropped: Left untouched per zero-friction directive while detailed rules are aligned across all sibling docs, skills, and specialists. |
+| `L7-5-intent` | Dropped | — | Dropped | Protected `docs/intent.md` high-level wording — Dropped: Left untouched per zero-friction directive while detailed rules are aligned across all sibling docs, skills, and specialists. |
 
 ## Completed Branches
 

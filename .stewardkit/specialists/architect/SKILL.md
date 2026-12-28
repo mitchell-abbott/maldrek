@@ -8,7 +8,7 @@ recommended_effort: high
 stewardkit_version: "2.0.0"
 stack_manifest_hash: "db0107f812d1bebbdc6692b53c5dbbf814d3a39b0cab8537ca736415e2c906c5"
 rules_hash: "e5df366113548fcc4e4674b302f71142d8a87b82e07757f4148613464f7c75f8"
-generated_at: "2026-12-27T22:45:00Z"
+generated_at: "2026-12-28T00:18:00Z"
 ---
 
 # Systems & Software Architect Specialist (`architect`) — StewardKit
@@ -64,7 +64,7 @@ generated_at: "2026-12-27T22:45:00Z"
 
 - **Spec Validation & Inspection Commands (external state / read-only):**
   - `stewardkit spec validate --file <scratchpad> --json` — validate the 6 ordered H2 headings, size cap (`<= 64 KiB`), proposed paths, `owner_checkin_required`, and `has_open_decisions` before saving.
-  - `stewardkit spec save --file <scratchpad> [--branch <name>] [--reason "<why>"] [--agent-id <id>] [--model-tier frontier] [--effort high] [--dry-run] [--json]` — persist `v1` or `v2+` spec revision to zero-footprint external per-branch state. Observed `architect` spawn provenance in `spawn_log.json` is enforced when `specialists.architect_provenance = "enforce"` (when `orchestration_mode != "single-agent"`, `model_routing != "inherit"`, and `architect_handoff != "off"`), (`>= flagship / high` for `v1`, fresh `RFC3339Nano` `architect` spawn after `existing.UpdatedAt` for `v2+`; non-`model`-capable spawns qualify as `inherit_exempt`, mapped models check the active harness's `tier_map`, unmapped concrete models qualify when `resolved_tier` is absent, missing provenance accepts single-use `allow-once --action architect-spec` without consuming the token on `--dry-run`, and when no subagent-spawn hook is installed and `spawn_log.json` is absent, hookless fallback requires `--agent-id` plus `v2+` `--reason` with a non-blocking warning) and records `author_agent_id`.
+  - `stewardkit spec save --file <scratchpad> [--branch <name>] [--reason "<why>"] [--agent-id <id>] [--model-tier frontier] [--effort high] [--dry-run] [--json]` — persist `v1` or `v2+` spec revision to zero-footprint external per-branch state. Observed `architect` spawn provenance in `spawn_log.json` is checked via `skills.ResolveEffectiveDomainFloor` (default `flagship / high`, honoring explicit `.domains.architect` overrides and `specialists.model_floor_enforcement`) whenever `specialists.architect_provenance != "off"` (`"enforce"` blocks, `"advisory"` warns; when `orchestration_mode != "single-agent"`, `model_routing != "inherit"`, and `architect_handoff != "off"`) and records `author_agent_id`.
   - `stewardkit spec show [--meta-only] --json` and `stewardkit spec clear [--branch <name>|--all] [--dry-run] --json` — inspect active revision history or clean up retired branch specs.
 - **Contract & Matrix Test Specifications (mapped in `## Work Slices & Test Matrix`):**
   - Specify table-driven unit tests (`t.TempDir()`, injectable `Now`/`HomeDir`/`Env`/`Platform`, `cli.NewApp`), state-transition matrix tests covering every allowed and forbidden transition in `## Statechart & Failure Modes`, and negative security/cross-OS tests (symlinks, traversal, FIFOs, oversize caps, secret redaction, Windows path forms).

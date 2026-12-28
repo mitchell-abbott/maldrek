@@ -3567,3 +3567,108 @@ func TestWorkflowLifecycleDriftTaskAndHintRegressions(t *testing.T) {
 		}
 	})
 }
+
+func TestReadBranchWorkflowPersistsExemptBoundHeadSHARefresh(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo, home, cfg := initTestRepo(t, "strict", "single-agent")
+	writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc Run() int { return 1 }\n")
+	runGit(t, repo, "add", "app.go")
+	runGit(t, repo, "commit", "-m", "feat: initial")
+	initialHEAD := runGit(t, repo, "rev-parse", "HEAD")
+	treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", initialHEAD, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	opts := WorkflowOptions{
+		BaseRef: "main",
+		HomeDir: home,
+		Config:  cfg,
+	}
+	if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{
+		WorkflowOptions: opts,
+		PlanMode:        PlanModeDetailed,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ConfirmBranchWorkflowPlan(ctx, repo, ConfirmPlanOptions{
+		WorkflowOptions: opts,
+		OwnerApproved:   true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stRes, err := ReadBranchWorkflow(ctx, repo, opts, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stRes.State.Phase = WorkflowPhaseS8
+	stRes.State.CommitStatus = CommitStatusSweptClean
+	stRes.State.BoundHeadSHA = initialHEAD
+	stRes.State.BoundNonExemptTreeHash = treeHash
+	stRes.State.ImplementationLocked = true
+	loc, _, err := resolveStoreLocationForMode(repo, cfg.Mode, config.ResolveOptions{HomeDir: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, resolvedBase, err := ensureWorkflowStore(loc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeWorkflowInRoot(resolvedBase, loc, stRes.BranchKey+".json", stRes.State); err != nil {
+		t.Fatal(err)
+	}
+
+	// Commit an exempt docs/findings.md change so HEAD advances while non-exempt tree hash stays identical.
+	writeTestFile(t, filepath.Join(repo, "docs", "findings.md"), "# Findings\n\nExempt update.\n")
+	runGit(t, repo, "add", "docs/findings.md")
+	runGit(t, repo, "commit", "-m", "docs: exempt findings update")
+	exemptHEAD := runGit(t, repo, "rev-parse", "HEAD")
+	if exemptHEAD == initialHEAD {
+		t.Fatalf("expected exempt commit to advance HEAD beyond %s", initialHEAD)
+	}
+
+	// (b) DryRun=true refreshes in-memory response but MUST NOT persist updated BoundHeadSHA on disk.
+	dryOpts := opts
+	dryOpts.DryRun = true
+	dryRes, err := ReadBranchWorkflow(ctx, repo, dryOpts, true)
+	if err != nil {
+		t.Fatalf("ReadBranchWorkflow(DryRun=true): %v", err)
+	}
+	if dryRes.DriftDetected || len(dryRes.Warnings) != 0 {
+		t.Fatalf("expected no drift/warnings on exempt commit, got drifted=%v warnings=%v", dryRes.DriftDetected, dryRes.Warnings)
+	}
+	if dryRes.State.BoundHeadSHA != exemptHEAD {
+		t.Fatalf("DryRun returned BoundHeadSHA=%s, want %s", dryRes.State.BoundHeadSHA, exemptHEAD)
+	}
+	readDiskBoundHead := func(t *testing.T) string {
+		t.Helper()
+		raw, rerr := os.ReadFile(stRes.WorkflowPath)
+		if rerr != nil {
+			t.Fatalf("read workflow file: %v", rerr)
+		}
+		var diskState BranchWorkflowState
+		if uerr := json.Unmarshal(raw, &diskState); uerr != nil {
+			t.Fatalf("unmarshal workflow file: %v", uerr)
+		}
+		return diskState.BoundHeadSHA
+	}
+	if got := readDiskBoundHead(t); got != initialHEAD {
+		t.Fatalf("DryRun=true unexpectedly persisted BoundHeadSHA=%s (want %s)", got, initialHEAD)
+	}
+
+	// (a) reconcile=true, DryRun=false persists updated BoundHeadSHA on disk with DriftDetected=false and zero warnings.
+	liveRes, err := ReadBranchWorkflow(ctx, repo, opts, true)
+	if err != nil {
+		t.Fatalf("ReadBranchWorkflow(reconcile=true): %v", err)
+	}
+	if liveRes.DriftDetected || len(liveRes.Warnings) != 0 {
+		t.Fatalf("expected no drift/warnings on exempt commit, got drifted=%v warnings=%v", liveRes.DriftDetected, liveRes.Warnings)
+	}
+	if liveRes.State.BoundHeadSHA != exemptHEAD {
+		t.Fatalf("live ReadBranchWorkflow returned BoundHeadSHA=%s, want %s", liveRes.State.BoundHeadSHA, exemptHEAD)
+	}
+	if got := readDiskBoundHead(t); got != exemptHEAD {
+		t.Fatalf("expected persisted BoundHeadSHA=%s on disk, got %s", exemptHEAD, got)
+	}
+}

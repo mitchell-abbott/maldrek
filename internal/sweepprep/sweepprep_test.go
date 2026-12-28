@@ -11194,3 +11194,62 @@ func TestSweepPrepUntouchedPackagesFreezeAndDecoupledHygiene(t *testing.T) {
 		}
 	})
 }
+
+func TestPreCommitSkipsPriorFindingsWhenBothModesOff(t *testing.T) {
+	t.Parallel()
+	home, repo := initProjectRepo(t, t.TempDir(), nil)
+	// Place a malformed symlink at docs/findings.md so any attempt to read the ledger fails closed.
+	docsDir := filepath.Join(repo, "docs")
+	if err := os.MkdirAll(docsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(filepath.Join(docsDir, "findings.md"))
+	if err := os.Symlink(filepath.Join(t.TempDir(), "nonexistent.md"), filepath.Join(docsDir, "findings.md")); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatalf("DefaultConfigForProfile: %v", err)
+	}
+	cfg.Workflow.FindingsHygieneMode = "off"
+	cfg.Workflow.NonConvergenceMode = "off"
+
+	pf, errNote, pfCheck, ncCheck := loadPriorFindingsForPreCommit(context.Background(), repo, cfg, home, "feat/test", false)
+	if errNote != "" || ncCheck != nil {
+		t.Fatalf("expected empty errNote and nil ncCheck when both modes off, got errNote=%q ncCheck=%+v", errNote, ncCheck)
+	}
+	if pf == nil || pf.Exists || pf.StorageMode != "disabled" || len(pf.Items) != 0 || len(pf.MissingDropReasons) != 0 {
+		t.Fatalf("unexpected prior findings struct when both modes off: %+v", pf)
+	}
+	if pfCheck.Name != "prior_findings" || pfCheck.Status != checks.StatusPass || pfCheck.Detail != "skipped by workflow.findings_hygiene_mode = off" {
+		t.Fatalf("unexpected prior_findings check when both modes off: %+v", pfCheck)
+	}
+
+	// When non_convergence_mode != "off", ledger reading still runs and evaluates non-convergence.
+	if err := os.Remove(filepath.Join(docsDir, "findings.md")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(repo, "docs", "findings.md"), strings.Join([]string{
+		"# Findings",
+		"",
+		"## Active Branch Steps & Kept Findings",
+		"",
+		"| ID | Status | Summary |",
+		"| --- | --- | --- |",
+		"| `R1-1` | Closed | Touch `pkg1/a.go` |",
+		"| `R2-1` | Open | Touch `pkg1/a.go` |",
+		"",
+	}, "\n"))
+	cfg.Workflow.NonConvergenceMode = "enforce"
+	pf2, errNote2, pfCheck2, ncCheck2 := loadPriorFindingsForPreCommit(context.Background(), repo, cfg, home, "feat/test", false)
+	if errNote2 != "" || pf2 == nil {
+		t.Fatalf("unexpected error when non_convergence_mode=enforce: errNote=%q pf=%+v", errNote2, pf2)
+	}
+	if pfCheck2.Status != checks.StatusPass || pfCheck2.Detail != "skipped by workflow.findings_hygiene_mode = off" {
+		t.Fatalf("expected skipped PASS prior_findings when findings_hygiene_mode=off, got %+v", pfCheck2)
+	}
+	if ncCheck2 == nil || ncCheck2.Status != checks.StatusFail {
+		t.Fatalf("expected non_convergence FAIL when non_convergence_mode=enforce, got %+v", ncCheck2)
+	}
+}

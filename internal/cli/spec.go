@@ -202,10 +202,10 @@ func (a *App) newSpecSaveCommand() *cobra.Command {
 
 	cmd.Flags().StringVar(&fileFlag, "file", "", "Path to the Architect Spec Markdown file to validate and save (required).")
 	cmd.Flags().StringVar(&branchFlag, "branch", "", "Explicit branch name (required on detached HEAD or non-git directories).")
-	cmd.Flags().StringVar(&reasonFlag, "reason", "", "Concise reason for this spec revision (recommended on v2+).")
+	cmd.Flags().StringVar(&reasonFlag, "reason", "", "Concise reason for this spec revision (recommended on v2+; required on v2+ in hookless fallback when specialists.architect_provenance=enforce and spawn_log.json is unavailable).")
 	cmd.Flags().StringVar(&modelTierFlag, "model-tier", "", "Optional architect model tier used to author this spec (lightweight, standard, flagship, frontier, fallback).")
 	cmd.Flags().StringVar(&effortFlag, "effort", "", "Optional architect reasoning effort used to author this spec (low, medium, high, xhigh, fallback).")
-	cmd.Flags().StringVar(&agentIDFlag, "agent-id", "", "Optional authoring architect agent ID recorded in spec metadata (redacted).")
+	cmd.Flags().StringVar(&agentIDFlag, "agent-id", "", "Authoring architect agent ID recorded in spec metadata (redacted; required in hookless fallback when specialists.architect_provenance=enforce and spawn_log.json is unavailable).")
 	common.bind(cmd.Flags(), "Validate and preview spec save without writing files.", "Output spec save results as JSON.")
 	return cmd
 }
