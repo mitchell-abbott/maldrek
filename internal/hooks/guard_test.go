@@ -3075,6 +3075,7 @@ protected_files = ["docs/intent.md", ".github/workflows/stewardkit-ci.yml"]
 			Branch:            "feat/r1-check",
 			HomeDir:           home,
 			Env:               env,
+			Platform:          "linux",
 			Config:            cfg,
 		}); err != nil {
 			t.Fatalf("AcquireFreeze: %v", err)
@@ -3255,7 +3256,7 @@ protected_files = ["docs/intent.md", ".github/workflows/stewardkit-ci.yml"]
 		}
 
 		// SEC-2: when user opts into AllowAgentAllowOnce=true, hooks allow-once --home <repo>/.git still denies via git_hook_bypass.
-		if allowCfg, lerr := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env}); lerr == nil {
+		if allowCfg, lerr := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env, Platform: "linux"}); lerr == nil {
 			allowCfg.Hygiene.AllowAgentAllowOnce = true
 			aoOpts := opts
 			aoOpts.Config = allowCfg

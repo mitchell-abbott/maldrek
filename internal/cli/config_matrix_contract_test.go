@@ -4786,7 +4786,9 @@ func TestConfigSovereigntyStrictProfileRelaxationContract(t *testing.T) {
 		xdgCfg := filepath.Join(home, ".config")
 		xdgState := filepath.Join(home, ".local", "state")
 		xdgCache := filepath.Join(home, ".cache")
-		for _, d := range []string{xdgCfg, xdgState, xdgCache} {
+		winAppData := filepath.Join(home, "AppData", "Roaming")
+		winLocalAppData := filepath.Join(home, "AppData", "Local")
+		for _, d := range []string{xdgCfg, xdgState, xdgCache, winAppData, winLocalAppData} {
 			if err := os.MkdirAll(d, 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -4795,8 +4797,8 @@ func TestConfigSovereigntyStrictProfileRelaxationContract(t *testing.T) {
 			"HOME":            home,
 			"USERPROFILE":     home,
 			"XDG_CONFIG_HOME": xdgCfg,
-			"APPDATA":         xdgCfg,
-			"LOCALAPPDATA":    filepath.Join(home, ".local"),
+			"APPDATA":         winAppData,
+			"LOCALAPPDATA":    winLocalAppData,
 			"XDG_CACHE_HOME":  xdgCache,
 			"XDG_STATE_HOME":  xdgState,
 		}

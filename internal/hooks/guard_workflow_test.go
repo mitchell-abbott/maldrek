@@ -34,6 +34,9 @@ func initWorkflowGitRepo(t *testing.T, branch string) string {
 		}
 	}
 	runGit("init", "-b", "main")
+	runGit("config", "user.name", "StewardKit Test")
+	runGit("config", "user.email", "test@example.com")
+	runGit("config", "commit.gpgsign", "false")
 	writeTestFile(t, filepath.Join(repo, "README.md"), "# Test Repo\n", 0o644)
 	runGit("add", "README.md")
 	runGit("commit", "-m", "initial")

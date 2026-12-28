@@ -777,17 +777,19 @@ func loadPriorFindingsForPreCommit(
 	ackNonConvergence bool,
 ) (*PreCommitPriorFindings, string, checks.CheckResult, *checks.CheckResult) {
 	if cfg.EffectiveFindingsHygieneMode() == "off" && cfg.EffectiveNonConvergenceMode() == "off" {
-		return &PreCommitPriorFindings{
+		pf := &PreCommitPriorFindings{
 			Exists:                  false,
 			StorageMode:             "disabled",
 			FollowupCheckinRequired: false,
 			MissingDropReasons:      []string{},
 			Items:                   []findings.FindingItem{},
-		}, "", checks.CheckResult{
+		}
+		chk := checks.CheckResult{
 			Name:   "prior_findings",
 			Status: checks.StatusPass,
 			Detail: "skipped by workflow.findings_hygiene_mode = off",
-		}, nil
+		}
+		return pf, "", chk, nil
 	}
 
 	listOpts := findings.ListOptions{

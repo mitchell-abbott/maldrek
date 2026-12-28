@@ -367,7 +367,8 @@ func resolveSpecPathsWithEnv(
 			}
 		} else {
 			xdg := strings.TrimSpace(lookupEnv("XDG_CONFIG_HOME"))
-			useXDG := fsutil.IsTrulyAbsoluteEnvPathForOS(xdg, plat)
+			useXDG := fsutil.IsTrulyAbsoluteEnvPathForOS(xdg, plat) ||
+				(runtime.GOOS == "windows" && fsutil.IsTrulyAbsoluteEnvPathForOS(xdg, "windows"))
 			if useXDG && ambientEnv && customHome && !isContainedInHome(xdg, homePath) {
 				useXDG = false
 			}
@@ -387,7 +388,8 @@ func resolveSpecPathsWithEnv(
 
 	case "hermes":
 		hermesHome := strings.TrimSpace(lookupEnv("HERMES_HOME"))
-		useHermesHome := fsutil.IsTrulyAbsoluteEnvPathForOS(hermesHome, plat)
+		useHermesHome := fsutil.IsTrulyAbsoluteEnvPathForOS(hermesHome, plat) ||
+			(!fsutil.IsWindowsPlatform(plat) && runtime.GOOS == "windows" && fsutil.IsTrulyAbsoluteEnvPathForOS(hermesHome, "windows"))
 		if useHermesHome && ambientEnv && customHome && !isContainedInHome(hermesHome, homePath) {
 			useHermesHome = false
 		}

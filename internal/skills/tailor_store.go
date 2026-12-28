@@ -415,6 +415,13 @@ func osNativeCacheSubdir(homeDir, plat string) string {
 //     XDG_CACHE_HOME/LOCALAPPDATA pointing outside HomeDir are ignored so --home stays hermetic.
 //   - Default host resolution matches os.UserCacheDir() (~/Library/Caches on macOS,
 //     %LOCALAPPDATA% on Windows, ~/.cache on Linux) while honoring XDG_CACHE_HOME on non-Windows.
+func isTailorEnvPathAbsForOS(raw, plat string) bool {
+	if fsutil.IsTrulyAbsoluteEnvPathForOS(raw, plat) {
+		return true
+	}
+	return !fsutil.IsWindowsPlatform(plat) && runtime.GOOS == "windows" && fsutil.IsTrulyAbsoluteEnvPathForOS(raw, "windows")
+}
+
 func resolveTailorCacheBaseForStore(opts TailorStoreOptions) (string, error) {
 	if rawOverride := strings.TrimSpace(opts.CacheDirOverride); rawOverride != "" {
 		return validateCacheBaseDir(rawOverride, "cache directory override")
@@ -430,7 +437,7 @@ func resolveTailorCacheBaseForStore(opts TailorStoreOptions) (string, error) {
 				return validateCacheBaseDir(localApp, "LOCALAPPDATA")
 			}
 		} else {
-			if xdg := strings.TrimSpace(opts.Env["XDG_CACHE_HOME"]); fsutil.IsTrulyAbsoluteEnvPathForOS(xdg, plat) {
+			if xdg := strings.TrimSpace(opts.Env["XDG_CACHE_HOME"]); isTailorEnvPathAbsForOS(xdg, plat) {
 				return validateCacheBaseDir(xdg, "XDG_CACHE_HOME")
 			}
 		}
@@ -509,7 +516,7 @@ func resolveTailorCacheBaseForStore(opts TailorStoreOptions) (string, error) {
 				return validateCacheBaseDir(localApp, "LOCALAPPDATA")
 			}
 		} else {
-			if xdg := strings.TrimSpace(os.Getenv("XDG_CACHE_HOME")); fsutil.IsTrulyAbsoluteEnvPathForOS(xdg, plat) {
+			if xdg := strings.TrimSpace(os.Getenv("XDG_CACHE_HOME")); isTailorEnvPathAbsForOS(xdg, plat) {
 				return validateCacheBaseDir(xdg, "XDG_CACHE_HOME")
 			}
 		}
@@ -530,7 +537,7 @@ func resolveTailorCacheBaseForStore(opts TailorStoreOptions) (string, error) {
 			return validateCacheBaseDir(localApp, "LOCALAPPDATA")
 		}
 	} else {
-		if xdg := strings.TrimSpace(os.Getenv("XDG_CACHE_HOME")); fsutil.IsTrulyAbsoluteEnvPathForOS(xdg, plat) && isContainedInResolvedHome(xdg, homePath) {
+		if xdg := strings.TrimSpace(os.Getenv("XDG_CACHE_HOME")); isTailorEnvPathAbsForOS(xdg, plat) && isContainedInResolvedHome(xdg, homePath) {
 			return validateCacheBaseDir(xdg, "XDG_CACHE_HOME")
 		}
 	}

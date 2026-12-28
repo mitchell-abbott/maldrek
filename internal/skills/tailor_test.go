@@ -2662,7 +2662,14 @@ func TestResolveTailorCacheBaseForStoreWindowsPrefixes(t *testing.T) {
 	}
 	if runtime.GOOS == "windows" {
 		localDir := t.TempDir()
-		localWinCases = []string{localDir, `\\?\` + localDir}
+		if resolved, err := filepath.EvalSymlinks(localDir); err == nil {
+			localDir = resolved
+		}
+		extLocalDir := localDir
+		if !strings.HasPrefix(extLocalDir, `\\?\`) {
+			extLocalDir = `\\?\` + extLocalDir
+		}
+		localWinCases = []string{localDir, extLocalDir}
 	}
 	for _, good := range localWinCases {
 		got, err := resolveTailorCacheBaseForStore(TailorStoreOptions{
@@ -2675,6 +2682,9 @@ func TestResolveTailorCacheBaseForStoreWindowsPrefixes(t *testing.T) {
 		}
 		if got == wantFallback {
 			t.Errorf("resolveTailorCacheBaseForStore(windows, LOCALAPPDATA=%q) unexpectedly fell back to %q", good, wantFallback)
+		}
+		if runtime.GOOS == "windows" && strings.HasPrefix(good, `\\?\`) && !strings.HasPrefix(got, `\\?\`) {
+			t.Errorf("resolveTailorCacheBaseForStore(windows, LOCALAPPDATA=%q) = %q, lost \\\\?\\ prefix", good, got)
 		}
 		if !strings.Contains(got, good) {
 			t.Errorf("resolveTailorCacheBaseForStore(windows, LOCALAPPDATA=%q) = %q, want path containing %q", good, got, good)
