@@ -498,20 +498,6 @@ func allInsideRepoPathsGitignoredCached(
 	return true
 }
 
-func allInsideRepoPathsGitignored(
-	insideRepoPaths []string,
-	resolvedRoot string,
-	gitRoots guardGitControlRoots,
-	cfg *config.Config,
-	caseInsensitive bool,
-	platform string,
-) bool {
-	if len(insideRepoPaths) == 0 {
-		return false
-	}
-	return allInsideRepoPathsGitignoredCached(insideRepoPaths, newGitignoreEvalCache(resolvedRoot, gitRoots, cfg, caseInsensitive, platform))
-}
-
 func isWorkflowExemptRelPathCached(
 	rel string,
 	giCache *gitignoreEvalCache,
@@ -557,17 +543,6 @@ func hasNonExemptWorkflowRepoPathsCached(
 		}
 	}
 	return false
-}
-
-func hasNonExemptWorkflowRepoPaths(
-	insideRepoPaths []string,
-	resolvedRoot string,
-	gitRoots guardGitControlRoots,
-	cfg *config.Config,
-	caseInsensitive bool,
-	platform string,
-) bool {
-	return hasNonExemptWorkflowRepoPathsCached(insideRepoPaths, newGitignoreEvalCache(resolvedRoot, gitRoots, cfg, caseInsensitive, platform))
 }
 
 type workflowGitMutationClass struct {

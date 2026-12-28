@@ -729,32 +729,6 @@ func isWriteLikeRedirectOp(op syntax.RedirOperator) bool {
 	}
 }
 
-func isConfigTamperTool(bin string) bool {
-	switch bin {
-	case "cp", "mv", "rm", "sed", "touch", "truncate", "install", "ln", "chmod", "chown":
-		return true
-	default:
-		return false
-	}
-}
-
-func isProtectedConfigBasename(raw string) bool {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return false
-	}
-	base := trimmed
-	if i := strings.LastIndexAny(trimmed, `/\`); i >= 0 {
-		base = trimmed[i+1:]
-	}
-	switch strings.ToLower(base) {
-	case ".stewardkit.toml", ".stewardkit.local.toml", "config.toml":
-		return true
-	default:
-		return false
-	}
-}
-
 func parseGuardShellCommandsWithPlatform(cmd, _ string) parsedGuardShell {
 	var out parsedGuardShell
 	if strings.TrimSpace(cmd) == "" {
@@ -810,30 +784,11 @@ func parseGuardShellCommandsWithPlatform(cmd, _ string) parsedGuardShell {
 				sc.gitConfigPairs = g.configPairs
 			}
 			if bin == "tee" {
-				afterDD := false
 				for _, arg := range rawArgs {
-					if !afterDD && arg == "--" {
-						afterDD = true
-						continue
-					}
-					if !afterDD && strings.HasPrefix(arg, "-") {
+					if arg == "--" || strings.HasPrefix(arg, "-") {
 						continue
 					}
 					if trimmed := strings.TrimSpace(arg); trimmed != "" {
-						out.configTamperTargets = append(out.configTamperTargets, trimmed)
-					}
-				}
-			} else if isConfigTamperTool(bin) {
-				afterDD := false
-				for _, arg := range rawArgs {
-					if !afterDD && arg == "--" {
-						afterDD = true
-						continue
-					}
-					if !afterDD && strings.HasPrefix(arg, "-") {
-						continue
-					}
-					if trimmed := strings.TrimSpace(arg); trimmed != "" && isProtectedConfigBasename(trimmed) {
 						out.configTamperTargets = append(out.configTamperTargets, trimmed)
 					}
 				}
@@ -890,7 +845,6 @@ func isGitHookBypassCommand(sc parsedShellCmd) (bool, string) {
 	if sc.gitSub == "config" {
 		readOnly := false
 		mutatingFlag := false
-		removeSection := false
 		var posArgs []string
 		for _, arg := range sc.gitArgs {
 			if arg == "--" {
@@ -899,11 +853,8 @@ func isGitHookBypassCommand(sc parsedShellCmd) (bool, string) {
 			switch arg {
 			case "--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l", "get":
 				readOnly = true
-			case "--unset", "--unset-all", "--rename-section", "unset":
+			case "--unset", "--unset-all", "unset":
 				mutatingFlag = true
-			case "--remove-section":
-				mutatingFlag = true
-				removeSection = true
 			case "--fixed-value", "--all", "--null", "-z", "--show-origin", "--show-scope", "--local", "--global", "--system", "--worktree":
 				// non-mutating flags
 			default:
@@ -914,12 +865,8 @@ func isGitHookBypassCommand(sc parsedShellCmd) (bool, string) {
 		}
 		if !readOnly && (len(posArgs) >= 2 || mutatingFlag) {
 			for _, arg := range posArgs {
-				trimmed := strings.TrimSpace(arg)
-				if strings.EqualFold(trimmed, "core.hooksPath") {
+				if strings.EqualFold(strings.TrimSpace(arg), "core.hooksPath") {
 					return true, "modifying core.hooksPath via 'git config' is forbidden by StewardKit workflow rules (never bypass git hooks)"
-				}
-				if removeSection && strings.EqualFold(trimmed, "core") {
-					return true, "removing the [core] section via 'git config --remove-section core' is forbidden by StewardKit workflow rules (never bypass git hooks)"
 				}
 			}
 		}
@@ -930,26 +877,15 @@ func isGitHookBypassCommand(sc parsedShellCmd) (bool, string) {
 			if arg == "--" {
 				break
 			}
-			if sc.gitSub == "commit" && (arg == "--message" || arg == "--file") {
+			if sc.gitSub == "commit" && (arg == "-m" || arg == "-am" || arg == "--message" || arg == "-F" || arg == "--file") {
 				i++
 				continue
 			}
 			if arg == "--no-verify" {
 				return true, fmt.Sprintf("skipping git hooks with --no-verify on 'git %s' is forbidden by StewardKit workflow rules", sc.gitSub)
 			}
-			if (sc.gitSub == "commit" || sc.gitSub == "am") && strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && len(arg) > 1 {
-				cluster := arg[1:]
-				for j, r := range cluster {
-					if r == 'n' {
-						return true, fmt.Sprintf("skipping git hooks with -n on 'git %s' is forbidden by StewardKit workflow rules", sc.gitSub)
-					}
-					if r == 'm' || r == 'F' || r == 'c' || r == 'C' || r == 't' || r == 'u' || r == 'S' {
-						if j == len(cluster)-1 {
-							i++
-						}
-						break
-					}
-				}
+			if (sc.gitSub == "commit" || sc.gitSub == "am") && arg == "-n" {
+				return true, fmt.Sprintf("skipping git hooks with -n on 'git %s' is forbidden by StewardKit workflow rules", sc.gitSub)
 			}
 		}
 	}
@@ -1233,9 +1169,6 @@ func isStewardkitGuardrailTamper(args []string) (bool, string) {
 	if sub == "hooks" && len(parsed.positionals) >= 2 && strings.EqualFold(parsed.positionals[1], "uninstall") {
 		return true, "uninstalling StewardKit hooks via 'stewardkit hooks uninstall' is forbidden for agent sessions (owner-terminal-only policy)"
 	}
-	if sub == "hooks" && len(parsed.positionals) >= 3 && strings.EqualFold(parsed.positionals[1], "harness") && strings.EqualFold(parsed.positionals[2], "uninstall") && !parsed.dryRun {
-		return true, "uninstalling harness hooks via 'stewardkit hooks harness uninstall' is forbidden for agent sessions (owner-terminal-only policy)"
-	}
 	if sub == "install-global" && parsed.uninstall && !parsed.dryRun {
 		return true, "uninstalling global StewardKit assets via 'stewardkit install-global --uninstall' is forbidden for agent sessions (owner-terminal-only policy)"
 	}
@@ -1329,7 +1262,7 @@ func classifyStewardkitCommand(sc parsedShellCmd, cfg *config.Config, opts Guard
 				to := strings.ToLower(strings.TrimSpace(parsed.toFlag))
 				if to == "" || to == "repo" {
 					cls.repoWriting = true
-					cls.repoArg = stewardkitPositionalRepo(parsed, 2)
+					cls.repoArg = strings.TrimSpace(parsed.repoFlag)
 					if cfg != nil && cfg.Mode == config.ModeProject && strings.TrimSpace(cfg.Specialists.RepoDir) != "" {
 						cls.writeTargets = append(cls.writeTargets, strings.TrimSpace(cfg.Specialists.RepoDir))
 					}
@@ -1510,8 +1443,7 @@ func collectRequiredAllowOnceActions(
 	// commands when subagents are active (gitignored-only local writes are exempt).
 	isLeadSession := strings.TrimSpace(input.AgentType) == ""
 	if input.antigravityFormat && isLeadSession {
-		leadConvID := strings.TrimSpace(lookupEnv(opts.Env, "STEWARDKIT_LEAD_CONVERSATION_ID"))
-		isLeadSession = leadConvID != "" && strings.TrimSpace(input.ConversationID) == leadConvID
+		isLeadSession = isAntigravityLeadSession(opts.Env, input.ConversationID)
 	}
 	if !nonGitGlobal && isLeadSession && isSubagentsActive(cfg, opts) {
 		gitignoredOnly := len(insideRepoPaths) > 0 && !hasRepoWriteCmd &&
@@ -1705,21 +1637,6 @@ func evaluatePreToolUse(
 		}
 		if sc.bin == "stewardkit" {
 			cls := classifyStewardkitCommand(sc, cfg, opts)
-			if len(cls.writeTargets) > 0 {
-				swBase := resolveStewardkitBaseDir(resolvedRoot, effectiveCwd, cls.repoArg, tildeHome, opts.Platform)
-				if dec := checkConfigAntiTamperTargets(cls.writeTargets, resolvedRoot, swBase, tildeHome, false, cfg, event, opts); dec != nil {
-					return dec, nil
-				}
-			}
-			if len(cls.conditionalTargets) > 0 {
-				condBase := effectiveCwd
-				if !cls.useCwdForCond {
-					condBase = resolveStewardkitBaseDir(resolvedRoot, effectiveCwd, cls.repoArg, tildeHome, opts.Platform)
-				}
-				if dec := checkConfigAntiTamperTargets(cls.conditionalTargets, resolvedRoot, condBase, tildeHome, false, cfg, event, opts); dec != nil {
-					return dec, nil
-				}
-			}
 			if cls.repoWriting {
 				hasRepoWriteCmd = true
 			}

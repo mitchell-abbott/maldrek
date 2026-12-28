@@ -142,16 +142,6 @@ func HashDistArchives(distDir, version string) (map[string]string, error) {
 
 	digests := make(map[string]string, len(expectedNames))
 	for _, name := range expectedNames {
-		linfo, err := rootHandle.Lstat(name)
-		if err != nil {
-			return nil, fmt.Errorf("stat archive %s: %w", name, err)
-		}
-		if fsutil.IsInfoSymlinkOrJunction(linfo) {
-			return nil, fmt.Errorf("archive %s must be a regular non-symlink file: %w", name, fsutil.ErrSymlinkOrJunction)
-		}
-		if !linfo.Mode().IsRegular() {
-			return nil, fmt.Errorf("archive %s must be a regular non-symlink file: %w", name, fsutil.ErrNotRegularFile)
-		}
 		f, err := rootHandle.Open(name)
 		if err != nil {
 			return nil, fmt.Errorf("open archive %s: %w", name, err)

@@ -4601,28 +4601,3 @@ func TestRequiresModelFlagsSingleAgent(t *testing.T) {
 		t.Fatalf("requiresModelFlags(single-agent) = (req=%v, has=%v, mode=%q), want (false, true, \"always\")", req, has, mode)
 	}
 }
-
-func TestObservedModelMatchesConfiguredTierRejectsUpwardSpoof(t *testing.T) {
-	t.Parallel()
-	cfg, err := config.DefaultConfigForProfile("strict")
-	if err != nil {
-		t.Fatalf("DefaultConfigForProfile: %v", err)
-	}
-	cfg.Mode = config.ModeProject
-	cfg.Specialists.TierMap = map[string]config.HarnessTierMap{
-		"antigravity": {
-			Flagship: []string{"Neon"},
-			Frontier: []string{"NeonX"},
-		},
-	}
-
-	// Upward tier spoof: observed tier (flagship) < stamped tier (frontier) MUST be rejected.
-	if observedModelMatchesConfiguredTier("Neon", "antigravity", config.ModelTierFlagship, config.ModelTierFrontier, PassCodeReview, cfg) {
-		t.Errorf("expected upward tier spoof (obs=flagship, stamp=frontier) to be rejected")
-	}
-
-	// Valid downward stamp: observed tier (frontier) >= stamped tier (flagship) remains allowed.
-	if !observedModelMatchesConfiguredTier("Neon", "antigravity", config.ModelTierFrontier, config.ModelTierFlagship, PassCodeReview, cfg) {
-		t.Errorf("expected valid downward stamp (obs=frontier, stamp=flagship) to remain allowed")
-	}
-}

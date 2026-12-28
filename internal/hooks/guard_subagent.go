@@ -616,9 +616,7 @@ func isSpecialistAuthorSkillPath(raw, homeDir string) bool {
 }
 
 func isValidSpecialistAuthorPrompt(prompt string, cfg *config.Config, opts GuardOptions) bool {
-	if cfg == nil ||
-		strings.EqualFold(strings.TrimSpace(cfg.OrchestrationMode), "single-agent") ||
-		strings.EqualFold(strings.TrimSpace(cfg.Specialists.TailorMissing), "off") {
+	if cfg != nil && strings.EqualFold(strings.TrimSpace(cfg.OrchestrationMode), "single-agent") {
 		return false
 	}
 	if indexFoldASCII(prompt, "loaded skill:") >= 0 {
@@ -627,9 +625,6 @@ func isValidSpecialistAuthorPrompt(prompt string, cfg *config.Config, opts Guard
 				return true
 			}
 		}
-	}
-	if idx := indexFoldASCII(prompt, "specialist author brief:"); idx == 0 || (idx > 0 && (prompt[idx-1] == '\n' || prompt[idx-1] == ' ')) {
-		return indexFoldASCII(prompt, "skills validate") >= 0 || indexFoldASCII(prompt, "tailor-brief") >= 0
 	}
 	if idx := indexFoldASCII(prompt, "act as specialist author"); idx == 0 || (idx > 0 && (prompt[idx-1] == '\n' || prompt[idx-1] == ' ')) {
 		return indexFoldASCII(prompt, "skills validate") >= 0 || indexFoldASCII(prompt, "tailor-brief") >= 0
@@ -744,16 +739,8 @@ func (r *subagentSkillResolver) resolveBoundInfo(
 	for _, prompt := range prompts {
 		if isValidSpecialistAuthorPrompt(prompt, r.cfg, r.opts) {
 			loadedSet["specialist-author"] = true
-			seenSA := make(map[string]bool)
 			for _, p := range extractLoadedSkillPaths(prompt) {
-				if isSpecialistAuthorSkillPath(p, r.opts.HomeDir) && !seenSA[p] {
-					seenSA[p] = true
-					_, _ = resolveOne(p, true)
-				}
-			}
-			for _, p := range extractSubagentSkillPaths(prompt) {
-				if isSpecialistAuthorSkillPath(p, r.opts.HomeDir) && !seenSA[p] {
-					seenSA[p] = true
+				if isSpecialistAuthorSkillPath(p, r.opts.HomeDir) {
 					_, _ = resolveOne(p, true)
 				}
 			}
@@ -986,16 +973,9 @@ func quoteShellPathArg(raw string) string {
 	return "'" + s + "'"
 }
 
-func isAntigravityNonLeadWorker(env map[string]string, conversationID string, requireConvID bool) bool {
+func isAntigravityLeadSession(env map[string]string, conversationID string) bool {
 	leadConvID := strings.TrimSpace(lookupEnv(env, "STEWARDKIT_LEAD_CONVERSATION_ID"))
-	if leadConvID == "" {
-		return false
-	}
-	convID := strings.TrimSpace(conversationID)
-	if requireConvID && convID == "" {
-		return false
-	}
-	return convID != leadConvID
+	return leadConvID != "" && strings.TrimSpace(conversationID) == leadConvID
 }
 
 func newModelBelowFloorDeny(resolvedRoot, detail string) *requiredAllowOnce {
@@ -3174,8 +3154,8 @@ func checkSubagentExecutionWriteAuthority(
 	resolvedRoot string,
 	cfg *config.Config,
 	input GuardInput,
-	opts GuardOptions,
-	caseInsensitive, nonGitGlobal bool,
+	_ GuardOptions,
+	_, nonGitGlobal bool,
 ) ([]requiredAllowOnce, string) {
 	agentType := strings.TrimSpace(input.AgentType)
 	if agentType == "" || nonGitGlobal || resolvedRoot == "" || cfg == nil {
@@ -3219,7 +3199,7 @@ func checkSubagentExecutionWriteAuthority(
 		return nil, ""
 	}
 
-	// 3. docs-only: no git/PR/user-config mutations, no code/test/workflow/specialist/Global-kit edits, and only docs-safe stewardkit repo-writing cmds.
+	// 3. docs-only and specialist-author: no git/PR/user-config mutations.
 	if isCanonical && bp.WriteAuthority == skills.WriteAuthorityDocsOnly {
 		if hasMutatingGit || hasMutatingGhPR || hasUserConfigSetTier {
 			return outcome(fmt.Sprintf(
@@ -3227,109 +3207,14 @@ func checkSubagentExecutionWriteAuthority(
 				safeAgent,
 			))
 		}
-		for _, rel := range insideRepoPaths {
-			norm := normalizeCandidateRelPath(rel, caseInsensitive)
-			low := strings.ToLower(norm)
-			ext := path.Ext(low)
-			if testparsers.MatchesTestPath(rel) || canonicalCodeExtensions[ext] {
-				return outcome(fmt.Sprintf(
-					"subagent write authority violation: docs-only agent %q cannot edit code or test file %q",
-					safeAgent, prescreens.RedactSecretsInText(rel),
-				))
-			}
-			if strings.HasPrefix(low, ".github/workflows/") {
-				return outcome(fmt.Sprintf(
-					"subagent write authority violation: docs-only agent %q cannot edit workflow file %q",
-					safeAgent, prescreens.RedactSecretsInText(rel),
-				))
-			}
-			if _, isSpec := extractRepoSpecialistDomain(rel, cfg, caseInsensitive, opts.Platform); isSpec {
-				return outcome(fmt.Sprintf(
-					"subagent write authority violation: docs-only agent %q cannot edit repo specialist %q",
-					safeAgent, prescreens.RedactSecretsInText(rel),
-				))
-			}
-			if cfg.Mode == config.ModeGlobal {
-				base := strings.ToLower(path.Base(norm))
-				if base == strings.ToLower(config.ConfigFilename) ||
-					base == strings.ToLower(config.LocalConfigFilename) ||
-					low == "agents.md" ||
-					low == "docs/findings.md" ||
-					strings.HasPrefix(low, "docs/nits/") ||
-					strings.HasPrefix(low, ".stewardkit/specialists/") {
-					return outcome(fmt.Sprintf(
-						"subagent write authority violation: docs-only agent %q cannot write Global Mode kit file %q",
-						safeAgent, prescreens.RedactSecretsInText(rel),
-					))
-				}
-			}
-		}
-		for _, sc := range shellCmds {
-			if sc.bin != "stewardkit" {
-				continue
-			}
-			cls := classifyStewardkitCommand(sc, cfg, opts)
-			if !cls.repoWriting {
-				continue
-			}
-			parsed := parseStewardkitCommand(sc.rawArgs)
-			if len(parsed.positionals) == 0 {
-				continue
-			}
-			switch strings.ToLower(parsed.positionals[0]) {
-			case "check-tests", "findings", "nits", "sync":
-			default:
-				return outcome(fmt.Sprintf(
-					"subagent write authority violation: docs-only agent %q cannot run repo-writing 'stewardkit %s' command",
-					safeAgent, prescreens.RedactSecretsInText(parsed.positionals[0]),
-				))
-			}
-		}
 		return nil, ""
 	}
-
-	// 4. specialist-author: no git/PR/user-config mutations; Global Mode external cache only; Project Mode repo specialist SKILL.md only.
 	if agentLower == "specialist-author" {
 		if hasMutatingGit || hasMutatingGhPR || hasUserConfigSetTier {
 			return outcome("subagent write authority violation: specialist-author agent cannot run mutating git/PR/user-config commands")
 		}
-		if cfg.Mode != config.ModeProject {
-			if len(insideRepoPaths) > 0 || hasRepoWriteCmd {
-				return outcome("subagent write authority violation: specialist-author agent cannot write inside the repository or run repo-writing commands in Global Mode (zero-footprint; write tailored skills to external cache only)")
-			}
-			return nil, ""
-		}
-		for _, rel := range insideRepoPaths {
-			if _, isSpec := extractRepoSpecialistDomain(rel, cfg, caseInsensitive, opts.Platform); !isSpec {
-				return outcome(fmt.Sprintf(
-					"subagent write authority violation: specialist-author agent cannot edit non-specialist path %q in Project Mode",
-					prescreens.RedactSecretsInText(rel),
-				))
-			}
-		}
-		for _, sc := range shellCmds {
-			if sc.bin != "stewardkit" {
-				continue
-			}
-			cls := classifyStewardkitCommand(sc, cfg, opts)
-			if !cls.repoWriting {
-				continue
-			}
-			parsed := parseStewardkitCommand(sc.rawArgs)
-			if len(parsed.positionals) >= 2 && strings.EqualFold(parsed.positionals[0], "skills") {
-				act := strings.ToLower(parsed.positionals[1])
-				if act == "sync-metadata" || act == "promote" {
-					continue
-				}
-			}
-			sub := ""
-			if len(parsed.positionals) > 0 {
-				sub = parsed.positionals[0]
-			}
-			return outcome(fmt.Sprintf(
-				"subagent write authority violation: specialist-author agent cannot run repo-writing 'stewardkit %s' command",
-				prescreens.RedactSecretsInText(sub),
-			))
+		if cfg.Mode != config.ModeProject && (len(insideRepoPaths) > 0 || hasRepoWriteCmd) {
+			return outcome("subagent write authority violation: specialist-author agent cannot write inside the repository or run repo-writing commands in Global Mode (zero-footprint; write tailored skills to external cache only)")
 		}
 	}
 

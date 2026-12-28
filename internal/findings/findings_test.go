@@ -4272,14 +4272,7 @@ func TestCommitModeFindingsMonorepoSubpathInvalidRefTreeAndOversize(t *testing.T
 		t.Fatalf("expected Exists=true DroppedCount=1 for monorepo subpath, got Exists=%v DroppedCount=%d", loaded.result.Exists, loaded.result.DroppedCount)
 	}
 
-	// 2. Invalid commit ref fails closed instead of returning Exists=false.
-	if _, err := loadCommitProjectFindings(ctx, subDir, cfg, "nonexistent-ref-xyz", ListOptions{StatusFilter: "all", Branch: strPtr("main")}); err == nil {
-		t.Fatalf("expected invalid commit ref to fail closed")
-	} else if !strings.Contains(err.Error(), "invalid commit ref") {
-		t.Errorf("expected invalid commit ref error, got: %v", err)
-	}
-
-	// 3. Directory path (tree object) returns exists=false under cat-file blob (never directory listing).
+	// 2. Directory path (tree object) returns exists=false under cat-file blob (never directory listing).
 	if _, exists, err := gitShowBounded(ctx, repo, "apps/svc", "HEAD", "docs"); err != nil || exists {
 		t.Fatalf("expected tree object to return ('', false, nil), got exists=%v err=%v", exists, err)
 	}

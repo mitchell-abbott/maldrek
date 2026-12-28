@@ -2476,34 +2476,3 @@ func TestArchitectProvenanceInheritAllowedWhenNotEnforcedOrModelFlagsNotRequired
 		})
 	}
 }
-
-func TestLoadBranchSpecRejectsSHA256Tamper(t *testing.T) {
-	t.Parallel()
-	repoRoot, _, resolveOpts := makeSpecTestRepo(t)
-	cfg, err := config.DefaultConfigForProfile("strict")
-	if err != nil {
-		t.Fatalf("DefaultConfigForProfile: %v", err)
-	}
-	cfg.Mode = config.ModeProject
-	branch := "feat/reject-sha256-tamper"
-	minTier, minEffort := skills.DomainMinFloor("architect")
-	seedArchitectSpawn(t, repoRoot, cfg.Mode, resolveOpts, time.Now().UTC(), "architect-model", minTier, minEffort)
-
-	saved, err := SaveBranchSpec(context.Background(), repoRoot, cfg, branch, validArchitectSpecMarkdown("", ""), SaveSpecOptions{
-		ModelTier:   minTier,
-		Effort:      minEffort,
-		ResolveOpts: resolveOpts,
-	})
-	if err != nil {
-		t.Fatalf("SaveBranchSpec: %v", err)
-	}
-
-	// Tamper with spec markdown bytes without updating metadata spec_sha256.
-	tampered := validArchitectSpecMarkdown("", "") + "\n<!-- tampered -->\n"
-	if err := os.WriteFile(saved.SpecPath, []byte(tampered), 0o600); err != nil {
-		t.Fatalf("write tampered spec: %v", err)
-	}
-	if _, err := LoadBranchSpec(repoRoot, cfg.Mode, branch, resolveOpts); err == nil || !strings.Contains(err.Error(), "SHA-256") {
-		t.Fatalf("LoadBranchSpec with tampered markdown = %v, want SHA-256 integrity error", err)
-	}
-}

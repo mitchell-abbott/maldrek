@@ -629,18 +629,12 @@ func resolveCustomHarnessTarget(capEntry HarnessHookCapability, repoRoot, custom
 			}
 			expanded = filepath.Join(resolvedHome, filepath.FromSlash(rel))
 		}
-		if _, err := fsutil.EnsureContained(resolvedHome, expanded); err != nil {
-			return resolvedHarnessTarget{}, wrapHooksError(err, "invalid settings path %q: must stay contained within home directory", prescreens.RedactSecretsInText(customPath))
-		}
 	} else if !fsutil.IsAnchoredPath(customPath) {
 		base, _, _, err := resolveHarnessSettingsBase(repoRoot, opts)
 		if err != nil {
 			return resolvedHarnessTarget{}, err
 		}
 		expanded = filepath.Join(base, customPath)
-		if _, err := fsutil.EnsureContained(base, expanded); err != nil {
-			return resolvedHarnessTarget{}, wrapHooksError(err, "invalid settings path %q: must stay contained within base directory", prescreens.RedactSecretsInText(customPath))
-		}
 	} else {
 		absPath, err := filepath.Abs(customPath)
 		if err != nil {

@@ -851,7 +851,7 @@ func evaluateStopHook(
 	if input.isSubagentStop ||
 		isSubagentStopEvent(opts.Event) ||
 		strings.TrimSpace(input.AgentType) != "" ||
-		(effectiveFormat == HookFormatAntigravity && isAntigravityNonLeadWorker(opts.Env, input.ConversationID, false)) {
+		(effectiveFormat == HookFormatAntigravity && !isAntigravityLeadSession(opts.Env, input.ConversationID)) {
 		return allow, nil
 	}
 	if input.ContinuationActive {

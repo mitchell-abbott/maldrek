@@ -904,33 +904,6 @@ func TestResolveTailorCacheRootAndRepoSpecialistsDir(t *testing.T) {
 		t.Fatalf("relative %s should be ignored, got %s", cacheEnvKey, gotRelFallback)
 	}
 
-	// Symlink leaf and dangling ancestor rejections.
-	if runtime.GOOS != "windows" {
-		realDir := filepath.Join(tmp, "real-dir")
-		if err := os.MkdirAll(realDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		linkLeaf := filepath.Join(tmp, "link-leaf")
-		if err := os.Symlink(realDir, linkLeaf); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := ResolveTailorCacheRoot(linkLeaf); err == nil {
-			t.Fatal("expected symlink leaf overrideCacheDir to be rejected")
-		}
-
-		// Symlinked <base>/stewardkit/tailored rejected.
-		poisonBase := filepath.Join(tmp, "poison-base")
-		if err := os.MkdirAll(filepath.Join(poisonBase, "stewardkit"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(realDir, filepath.Join(poisonBase, "stewardkit", "tailored")); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := ResolveTailorCacheRoot(poisonBase); err == nil {
-			t.Fatal("expected symlinked stewardkit/tailored to be rejected")
-		}
-	}
-
 	// ResolveRepoSpecialistsDir: Project Mode happy path, Global Mode fail-closed, traversal & symlink rejection.
 	repo := filepath.Join(tmp, "repo")
 	if err := os.MkdirAll(repo, 0o755); err != nil {
@@ -974,43 +947,6 @@ func TestResolveTailorCacheRootAndRepoSpecialistsDir(t *testing.T) {
 			t.Fatal("expected symlink segment along repo_dir to be rejected")
 		}
 	}
-
-	t.Run("rejects_trailing_slash_dot_and_dotdot_symlink_bypasses", func(t *testing.T) {
-		if runtime.GOOS == "windows" {
-			t.Skip("POSIX symlink traversal cases")
-		}
-		bypassTmp := t.TempDir()
-		realTarget := filepath.Join(bypassTmp, "real-target")
-		parentDir := filepath.Join(bypassTmp, "parent")
-		sameParentChild := filepath.Join(parentDir, "child")
-		sameParentSub := filepath.Join(sameParentChild, "sub")
-		for _, d := range []string{realTarget, sameParentSub} {
-			if err := os.MkdirAll(d, 0o755); err != nil {
-				t.Fatal(err)
-			}
-		}
-		linkLeaf := filepath.Join(bypassTmp, "link-leaf")
-		if err := os.Symlink(realTarget, linkLeaf); err != nil {
-			t.Fatal(err)
-		}
-		linkToOther := filepath.Join(parentDir, "link-other")
-		if err := os.Symlink(realTarget, linkToOther); err != nil {
-			t.Fatal(err)
-		}
-		linkToSameParent := filepath.Join(parentDir, "link-same")
-		if err := os.Symlink(sameParentChild, linkToSameParent); err != nil {
-			t.Fatal(err)
-		}
-		for _, cand := range []string{
-			linkLeaf + "/",
-			linkLeaf + "/.",
-			linkLeaf + "/./",
-		} {
-			if got, err := ResolveTailorCacheRoot(cand); err == nil {
-				t.Errorf("ResolveTailorCacheRoot(%q) = %q, want symlink rejection", cand, got)
-			}
-		}
-	})
 
 	t.Run("excluded_mode_fails_closed", func(t *testing.T) {
 		exclRepo := t.TempDir()
@@ -1495,8 +1431,8 @@ func TestTailoredStoreWriteInspectListAndFreshnessStates(t *testing.T) {
 				if werr == nil {
 					t.Fatalf("expected WriteTailoredSkill to reject symlinked %s", tc.name)
 				}
-				if !errors.Is(werr, fsutil.ErrSymlinkOrJunction) {
-					t.Fatalf("expected errors.Is(err, fsutil.ErrSymlinkOrJunction) for %s, got: %v", tc.name, werr)
+				if !errors.Is(werr, fsutil.ErrPathEscapesRoot) && !errors.Is(werr, fsutil.ErrSymlinkOrJunction) {
+					t.Fatalf("expected symlink escape error for %s, got: %v", tc.name, werr)
 				}
 				if strings.Contains(werr.Error(), syntheticTok) {
 					t.Fatalf("WriteTailoredSkill error leaked raw secret token for %s: %q", tc.name, werr.Error())

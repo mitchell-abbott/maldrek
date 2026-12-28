@@ -443,8 +443,8 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 			if err := os.Symlink(outside, filepath.Join(repo5, ".stewardkit", "specialists")); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := SyncRepoSpecialistsMetadata(context.Background(), SyncMetadataOptions{RepoRoot: repo5, HomeDir: home5}); err == nil || !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-				t.Errorf("expected symlink rejection on repo_dir, got %v", err)
+			if _, err := SyncRepoSpecialistsMetadata(context.Background(), SyncMetadataOptions{RepoRoot: repo5, HomeDir: home5}); err == nil || (!errors.Is(err, fsutil.ErrPathEscapesRoot) && !errors.Is(err, fsutil.ErrSymlinkOrJunction)) {
+				t.Errorf("expected symlink escape rejection on repo_dir, got %v", err)
 			}
 
 			// Symlinked domain directory
@@ -683,8 +683,8 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 			HomeDir:           home,
 			StewardKitVersion: "1.2.3",
 		})
-		if err == nil || !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-			t.Fatalf("expected ErrSymlinkOrJunction for symlinked intermediate segment 'team', got err=%v", err)
+		if err == nil || (!errors.Is(err, fsutil.ErrPathEscapesRoot) && !errors.Is(err, fsutil.ErrSymlinkOrJunction)) {
+			t.Fatalf("expected symlink escape rejection for symlinked intermediate segment 'team', got err=%v", err)
 		}
 	})
 

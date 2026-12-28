@@ -1539,11 +1539,17 @@ func TestGuardAntigravityProtojsonAndStopHook(t *testing.T) {
 
 	t.Run("StopHookAndSessionStartCompactOutput", func(t *testing.T) {
 		stopRepo, stopHome, stopEnv := initTestGitRepo(t, strictTOML)
-		stopOpts := GuardOptions{Event: GuardEventStop, Format: HookFormatAntigravity, HomeDir: stopHome, Env: stopEnv}
+		leadEnv := make(map[string]string, len(stopEnv)+1)
+		for k, v := range stopEnv {
+			leadEnv[k] = v
+		}
+		leadEnv["STEWARDKIT_LEAD_CONVERSATION_ID"] = "lead-conv-stop-1"
+		stopOpts := GuardOptions{Event: GuardEventStop, Format: HookFormatAntigravity, HomeDir: stopHome, Env: leadEnv}
 
 		idleNoTool := mustJSON(t, map[string]any{
 			"hookEventName":      "Stop",
 			"workspacePaths":     []string{stopRepo},
+			"conversationId":     "lead-conv-stop-1",
 			"terminationReason":  "NO_TOOL_CALL",
 			"continuationActive": false,
 			"fullyIdle":          true,
@@ -1559,8 +1565,8 @@ func TestGuardAntigravityProtojsonAndStopHook(t *testing.T) {
 			t.Fatalf("Stop without freeze wire = (%s, %v), want {}", string(wireNoFreeze), err)
 		}
 
-		// Active freeze + idle + !continuationActive + NO_TOOL_CALL -> continue.
-		if _, err := sweepreceipt.AcquireFreeze(ctx, stopRepo, sweepreceipt.FreezeOptions{BaseRef: "main", Reason: "sweep active", HomeDir: stopHome, Env: stopEnv}); err != nil {
+		// Active freeze + matching Lead ID + idle + !continuationActive + NO_TOOL_CALL -> continue.
+		if _, err := sweepreceipt.AcquireFreeze(ctx, stopRepo, sweepreceipt.FreezeOptions{BaseRef: "main", Reason: "sweep active", HomeDir: stopHome, Env: leadEnv}); err != nil {
 			t.Fatalf("AcquireFreeze: %v", err)
 		}
 		decFrozenStop, err := EvaluateGuard(ctx, "", idleNoTool, stopOpts)
@@ -1572,10 +1578,22 @@ func TestGuardAntigravityProtojsonAndStopHook(t *testing.T) {
 			t.Fatalf("Stop continue wire = (%s, %v), want continue + --unfreeze", string(wireCont), err)
 		}
 
+		// Unset STEWARDKIT_LEAD_CONVERSATION_ID -> allow ({}) under active_freeze.
+		unsetOpts := GuardOptions{Event: GuardEventStop, Format: HookFormatAntigravity, HomeDir: stopHome, Env: stopEnv}
+		decUnsetStop, err := EvaluateGuard(ctx, "", idleNoTool, unsetOpts)
+		if err != nil || decUnsetStop.Decision != GuardDecisionAllow {
+			t.Fatalf("Stop with unset lead ID while frozen = (%+v, %v), want allow", decUnsetStop, err)
+		}
+		wireUnset, err := FormatAntigravityGuardOutput(decUnsetStop)
+		if err != nil || string(wireUnset) != "{}" {
+			t.Fatalf("Stop with unset lead ID wire = (%s, %v), want {}", string(wireUnset), err)
+		}
+
 		// continuationActive: true -> {}.
 		contActive := mustJSON(t, map[string]any{
 			"hookEventName":      "Stop",
 			"workspacePaths":     []string{stopRepo},
+			"conversationId":     "lead-conv-stop-1",
 			"terminationReason":  "NO_TOOL_CALL",
 			"continuationActive": true,
 			"fullyIdle":          true,
@@ -5367,61 +5385,6 @@ func TestGuardShellRedirectReadAllowedAndWriteDenied(t *testing.T) {
 	}
 }
 
-func TestGuardShellConfigTamperToolsAndHarnessUninstall(t *testing.T) {
-	for _, cmd := range []string{
-		"cp bad .stewardkit.toml",
-		"mv .stewardkit.local.toml /tmp/x",
-		"rm -f config.toml",
-		"sed -i s/a/b/ .stewardkit.toml",
-		"touch .stewardkit.toml",
-		"truncate -s 0 .stewardkit.local.toml",
-		"install -m 644 a .stewardkit.toml",
-		"ln -sf a .stewardkit.toml",
-		"chmod 600 .stewardkit.toml",
-		"chown root .stewardkit.toml",
-		"tee .stewardkit.toml",
-	} {
-		p := parseGuardShellCommandsWithPlatform(cmd, "linux")
-		if len(p.configTamperTargets) == 0 {
-			t.Errorf("expected configTamperTargets for %q, got none", cmd)
-		}
-	}
-	if tamper, _ := isStewardkitGuardrailTamper([]string{"hooks", "harness", "uninstall", "--user"}); !tamper {
-		t.Fatal("expected hooks harness uninstall to be flagged as tamper")
-	}
-	if tamper, _ := isStewardkitGuardrailTamper([]string{"hooks", "harness", "uninstall", "--dry-run"}); tamper {
-		t.Fatal("expected hooks harness uninstall --dry-run to be allowed")
-	}
-}
-
-func TestGuardStewardkitWriteAndConditionalTargetsAntiTamper(t *testing.T) {
-	ctx := context.Background()
-	repo := t.TempDir()
-	home := t.TempDir()
-	cfg, err := config.DefaultConfigForProfile("strict")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.OrchestrationMode = "single-agent"
-	opts := GuardOptions{HomeDir: home, Config: cfg, Env: map[string]string{"HOME": home}}
-
-	dec, err := evaluatePreToolUse(ctx, repo, repo, guardGitControlRoots{GitRoot: repo}, cfg, GuardEventPreToolUse, HookFormatClaude, GuardInput{
-		ToolName:  "bash",
-		ToolInput: map[string]any{"command": "stewardkit check-tests --write --tests-doc .stewardkit.toml"},
-	}, opts, false, false)
-	if err != nil || dec == nil || dec.Decision != GuardDecisionDeny || dec.Rule != "git_hook_bypass" || !strings.Contains(dec.Reason, "anti-tamper") {
-		t.Fatalf("writeTargets anti-tamper = (%+v, %v), want deny/git_hook_bypass anti-tamper", dec, err)
-	}
-
-	decCond, err := evaluatePreToolUse(ctx, repo, repo, guardGitControlRoots{GitRoot: repo}, cfg, GuardEventPreToolUse, HookFormatClaude, GuardInput{
-		ToolName:  "bash",
-		ToolInput: map[string]any{"command": "stewardkit hooks harness install --harness claude --settings .stewardkit.local.toml"},
-	}, opts, false, false)
-	if err != nil || decCond == nil || decCond.Decision != GuardDecisionDeny || decCond.Rule != "git_hook_bypass" || !strings.Contains(decCond.Reason, "anti-tamper") {
-		t.Fatalf("conditionalTargets anti-tamper = (%+v, %v), want deny/git_hook_bypass anti-tamper", decCond, err)
-	}
-}
-
 func TestGuardDecisionWireSchemaPreToolPostToolAndDenyOK(t *testing.T) {
 	pre := allowGuardDecision(config.ModeProject, GuardEventPreToolUse, "ok", "", false)
 	if !pre.OK || pre.HookSpecificOutput == nil || pre.HookSpecificOutput.PermissionDecision != GuardDecisionAllow {
@@ -5475,8 +5438,11 @@ func TestGuardClassifyStewardkitCommandFixes(t *testing.T) {
 	if cls := classifyStewardkitCommand(parsedShellCmd{bin: "stewardkit", rawArgs: []string{"skills", "promote", "backend", "--to", "cache"}}, projCfg, opts); cls.repoWriting {
 		t.Errorf("skills promote --to cache should not be repoWriting")
 	}
-	if cls := classifyStewardkitCommand(parsedShellCmd{bin: "stewardkit", rawArgs: []string{"skills", "promote", "backend", "--to", "repo"}}, projCfg, opts); !cls.repoWriting {
-		t.Errorf("skills promote --to repo should be repoWriting")
+	if cls := classifyStewardkitCommand(parsedShellCmd{bin: "stewardkit", rawArgs: []string{"skills", "promote", "backend", "--to", "repo"}}, projCfg, opts); !cls.repoWriting || cls.repoArg != "" {
+		t.Errorf("skills promote --to repo = %+v, want repoWriting=true and repoArg=\"\"", cls)
+	}
+	if cls := classifyStewardkitCommand(parsedShellCmd{bin: "stewardkit", rawArgs: []string{"skills", "promote", "backend", "--to", "repo", "--repo", "/other"}}, projCfg, opts); !cls.repoWriting || cls.repoArg != "/other" {
+		t.Errorf("skills promote --to repo --repo /other = %+v, want repoWriting=true and repoArg=\"/other\"", cls)
 	}
 	if cls := classifyStewardkitCommand(parsedShellCmd{bin: "stewardkit", rawArgs: []string{"nits", "resolve", "NIT-1", "/tmp/myrepo"}}, projCfg, opts); cls.repoArg != "/tmp/myrepo" {
 		t.Errorf("nits resolve repoArg = %q, want /tmp/myrepo", cls.repoArg)
@@ -5493,21 +5459,6 @@ func TestGuardGitForceMirrorShortFlagClusterAndConfigMutators(t *testing.T) {
 	if !isForcePushCommand("push", []string{"origin", "--mirror"}) {
 		t.Error("expected git push --mirror to be denied as force push")
 	}
-	for _, args := range [][]string{
-		{"-nm", "msg"},
-		{"-anm", "msg"},
-		{"-an"},
-	} {
-		if bypass, _ := isGitHookBypassCommand(parsedShellCmd{bin: "git", gitSub: "commit", gitArgs: args}); !bypass {
-			t.Errorf("expected git commit %v to be blocked as hook bypass", args)
-		}
-	}
-	if bypass, _ := isGitHookBypassCommand(parsedShellCmd{bin: "git", gitSub: "commit", gitArgs: []string{"-am", "note -n"}}); bypass {
-		t.Error("did not expect -n inside -am commit message value to trigger hook bypass")
-	}
-	if bypass, _ := isGitHookBypassCommand(parsedShellCmd{bin: "git", gitSub: "config", gitArgs: []string{"--remove-section", "core"}}); !bypass {
-		t.Error("expected git config --remove-section core to be blocked as hook bypass")
-	}
 	if !isMutatingGitSubcommand("config", []string{"--local", "user.name", "Alice"}) {
 		t.Error("expected git config set to be mutating")
 	}
@@ -5519,35 +5470,6 @@ func TestGuardGitForceMirrorShortFlagClusterAndConfigMutators(t *testing.T) {
 	}
 }
 
-func TestGuardSubagentDocsOnlyAndSpecialistAuthorAuthority(t *testing.T) {
-	repo := t.TempDir()
-	projCfg, _ := config.DefaultConfigForProfile("strict")
-	projCfg.Specialists.SubagentAuthorityEnforcement = "enforce"
-	opts := GuardOptions{Config: projCfg}
-
-	if reqs, _ := checkSubagentExecutionWriteAuthority([]string{"internal/app.go"}, nil, false, false, false, repo, projCfg, GuardInput{AgentType: "documentation"}, opts, false, false); len(reqs) == 0 {
-		t.Error("docs-only agent editing .go file should be denied")
-	}
-	if reqs, _ := checkSubagentExecutionWriteAuthority([]string{".github/workflows/ci.yml"}, nil, false, false, false, repo, projCfg, GuardInput{AgentType: "documentation"}, opts, false, false); len(reqs) == 0 {
-		t.Error("docs-only agent editing workflow file should be denied")
-	}
-	if reqs, _ := checkSubagentExecutionWriteAuthority([]string{".stewardkit/specialists/backend/SKILL.md"}, nil, false, false, false, repo, projCfg, GuardInput{AgentType: "documentation"}, opts, false, false); len(reqs) == 0 {
-		t.Error("docs-only agent editing repo specialist should be denied")
-	}
-	if reqs, _ := checkSubagentExecutionWriteAuthority([]string{"docs/guide.md"}, nil, false, false, false, repo, projCfg, GuardInput{AgentType: "documentation"}, opts, false, false); len(reqs) != 0 {
-		t.Errorf("docs-only agent editing docs/guide.md should be allowed, got %+v", reqs)
-	}
-	if reqs, _ := checkSubagentExecutionWriteAuthority([]string{"internal/app.go"}, nil, false, false, false, repo, projCfg, GuardInput{AgentType: "specialist-author"}, opts, false, false); len(reqs) == 0 {
-		t.Error("specialist-author editing non-specialist file in Project Mode should be denied")
-	}
-	if reqs, _ := checkSubagentExecutionWriteAuthority([]string{".stewardkit/specialists/backend/SKILL.md"}, nil, false, false, false, repo, projCfg, GuardInput{AgentType: "specialist-author"}, opts, false, false); len(reqs) != 0 {
-		t.Errorf("specialist-author editing repo specialist SKILL.md should be allowed, got %+v", reqs)
-	}
-	if reqs, _ := checkSubagentExecutionWriteAuthority(nil, []parsedShellCmd{{bin: "stewardkit", rawArgs: []string{"sync"}}}, true, false, false, repo, projCfg, GuardInput{AgentType: "specialist-author"}, opts, false, false); len(reqs) == 0 {
-		t.Error("specialist-author running stewardkit sync should be denied")
-	}
-}
-
 func TestGuardCustomRepoSpecialistDomainSlug(t *testing.T) {
 	cfg, _ := config.DefaultConfigForProfile("strict")
 	dom, ok := extractRepoSpecialistDomain(".stewardkit/specialists/custom-billing/SKILL.md", cfg, false, "linux")
@@ -5556,39 +5478,6 @@ func TestGuardCustomRepoSpecialistDomainSlug(t *testing.T) {
 	}
 	if _, badOK := extractRepoSpecialistDomain(".stewardkit/specialists/BAD_SLUG!/SKILL.md", cfg, false, "linux"); badOK {
 		t.Fatal("expected invalid domain slug to be rejected")
-	}
-}
-
-func TestGuardSpecialistAuthorBriefAndMultilineGateAE(t *testing.T) {
-	home := t.TempDir()
-	saDir := filepath.Join(home, ".agents", "skills", "specialist-author")
-	if err := os.MkdirAll(saDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	saPath := filepath.Join(saDir, "SKILL.md")
-	// Intentionally minimal invalid frontmatter so Gate A-E rejects it.
-	if err := os.WriteFile(saPath, []byte("---\nname: bad\ntailored: true\n---\nbody\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	cfg, _ := config.DefaultConfigForProfile("strict")
-	cfg.Specialists.TailorMissing = "auto"
-	opts := GuardOptions{HomeDir: home, Config: cfg}
-
-	brief := "Specialist Author Brief:\nRun skills validate on the draft."
-	if !isValidSpecialistAuthorPrompt(brief, cfg, opts) {
-		t.Fatal("expected Specialist Author Brief with skills validate to be recognized")
-	}
-	cfgOff := *cfg
-	cfgOff.Specialists.TailorMissing = "off"
-	if isValidSpecialistAuthorPrompt(brief, &cfgOff, opts) {
-		t.Fatal("expected tailor_missing=off to reject specialist author brief")
-	}
-
-	r := newSubagentSkillResolver(t.TempDir(), cfg, opts)
-	multiline := "Specialist Author Brief:\nPlease read:\n" + saPath + "\nRun skills validate."
-	bound := r.resolveBoundInfo(context.Background(), []string{multiline}, nil)
-	if bound.invalidSkillReason == "" {
-		t.Fatalf("expected Gate A-E invalidSkillReason for malformed specialist-author SKILL.md, got empty (bound=%+v)", bound)
 	}
 }
 

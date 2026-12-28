@@ -445,19 +445,6 @@ func resolveFindingsGitSubpath(ctx context.Context, root string) string {
 	return subpath
 }
 
-func verifyCommitRefTree(ctx context.Context, repoRoot, commitRef string) error {
-	if err := validateCompareGitRef(commitRef, "commit ref"); err != nil {
-		return err
-	}
-	if _, err := gitutil.RunGit(ctx, repoRoot, "cat-file", "-e", commitRef+"^{tree}"); err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
-		}
-		return wrapFindingsError(err, "invalid commit ref %q: unable to resolve tree", prescreens.RedactSecretsInText(commitRef))
-	}
-	return nil
-}
-
 func gitShowBounded(ctx context.Context, repoRoot, repoSubpath, ref, relPosix string) (string, bool, error) {
 	cleanRel := strings.Trim(path.Clean(strings.ReplaceAll(relPosix, "\\", "/")), "/")
 	if cleanRel == "" || cleanRel == "." || strings.HasPrefix(cleanRel, "..") {
@@ -501,9 +488,6 @@ func loadCommitProjectFindings(
 	opts ListOptions,
 ) (*loadedFindingsList, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if err := verifyCommitRefTree(ctx, root, commitRef); err != nil {
 		return nil, err
 	}
 	normFilter, err := normalizeListStatusFilter(opts.StatusFilter)

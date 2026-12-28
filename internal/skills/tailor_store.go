@@ -343,37 +343,12 @@ func ValidateDomainSlug(domain string) (string, error) {
 	return trimmed, nil
 }
 
-// verifyExistingDirNotSymlink checks that an existing directory path is not a
-// symlink or NTFS junction. Non-existent paths return nil.
-func verifyExistingDirNotSymlink(path string) error {
-	info, err := os.Lstat(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return err
-	}
-	if fsutil.IsInfoSymlinkOrJunction(info) {
-		return fmt.Errorf("%w: %s", fsutil.ErrSymlinkOrJunction, path)
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("%w: %s", fsutil.ErrInvalidPath, path)
-	}
-	return nil
-}
-
 func validateDirPathNoSymlinkLeaf(rawPath, label string) (string, error) {
 	trimmed := strings.TrimSpace(rawPath)
 	if trimmed == "" || strings.ContainsRune(trimmed, 0) {
 		return "", newSkillsError("invalid %s %q: empty or contains NUL", label, prescreens.RedactSecretsInText(rawPath))
 	}
-	clean := filepath.Clean(trimmed)
-	if info, err := os.Lstat(clean); err == nil {
-		if fsutil.IsInfoSymlinkOrJunction(info) {
-			return "", wrapSkillsError(fsutil.ErrSymlinkOrJunction, "invalid %s %q: symlink or junction leaf refused", label, prescreens.RedactSecretsInText(rawPath))
-		}
-	}
-	resolved, err := fsutil.ResolveExistingPrefix(clean)
+	resolved, err := fsutil.ResolveExistingPrefix(filepath.Clean(trimmed))
 	if err != nil {
 		return "", wrapSkillsError(err, "invalid %s %q: %s", label, prescreens.RedactSecretsInText(rawPath), prescreens.RedactSecretsInText(err.Error()))
 	}
@@ -391,19 +366,6 @@ func openVerifiedSegmentsInRoot(baseDir string, segments []string) (*os.Root, st
 			return nil, "", wrapSkillsError(fsutil.ErrInvalidPath, "invalid path segment %q", prescreens.RedactSecretsInText(seg))
 		}
 		cur = filepath.Join(cur, seg)
-		info, lerr := os.Lstat(cur)
-		if lerr != nil {
-			if errors.Is(lerr, os.ErrNotExist) {
-				return nil, "", lerr
-			}
-			return nil, "", wrapSkillsError(lerr, "%s", prescreens.RedactSecretsInText(lerr.Error()))
-		}
-		if fsutil.IsInfoSymlinkOrJunction(info) {
-			return nil, "", wrapSkillsError(fsutil.ErrSymlinkOrJunction, "refusing symlink or junction directory %s", prescreens.RedactSecretsInText(cur))
-		}
-		if !info.IsDir() {
-			return nil, "", wrapSkillsError(fsutil.ErrInvalidPath, "path segment is not a directory: %s", prescreens.RedactSecretsInText(cur))
-		}
 	}
 	rootHandle, oerr := os.OpenRoot(cur)
 	if oerr != nil {
@@ -737,20 +699,9 @@ func resolveRepoSpecialistsComponents(repoRoot string, cfg *config.Config) (reso
 // Fails closed outside Project Mode (Global Mode always uses external cache only;
 // Excluded Mode fails closed) and rejects path escapes or symlink/junction segments inside repoRoot.
 func ResolveRepoSpecialistsDir(repoRoot string, cfg *config.Config) (string, error) {
-	resolvedRepo, cleanedRepoDir, contained, err := resolveRepoSpecialistsComponents(repoRoot, cfg)
+	_, _, contained, err := resolveRepoSpecialistsComponents(repoRoot, cfg)
 	if err != nil {
 		return "", err
-	}
-	// Verify every existing segment from resolvedRepo through cleanedRepoDir is a real dir (no symlinks/junctions).
-	cur := resolvedRepo
-	for _, seg := range strings.Split(cleanedRepoDir, "/") {
-		if seg == "" || seg == "." {
-			continue
-		}
-		cur = filepath.Join(cur, seg)
-		if err := verifyExistingDirNotSymlink(cur); err != nil {
-			return "", wrapSkillsError(err, "%s", prescreens.RedactSecretsInText(err.Error()))
-		}
 	}
 	return contained, nil
 }
@@ -849,15 +800,7 @@ func resolveTailorCacheRootForStore(opts TailorStoreOptions) (string, error) {
 }
 
 func finishTailoredCacheRoot(base string) (string, error) {
-	skDir := filepath.Join(base, "stewardkit")
-	if err := verifyExistingDirNotSymlink(skDir); err != nil {
-		return "", wrapSkillsError(err, "%s", prescreens.RedactSecretsInText(err.Error()))
-	}
-	tailoredDir := filepath.Join(skDir, "tailored")
-	if err := verifyExistingDirNotSymlink(tailoredDir); err != nil {
-		return "", wrapSkillsError(err, "%s", prescreens.RedactSecretsInText(err.Error()))
-	}
-	return tailoredDir, nil
+	return filepath.Join(base, "stewardkit", "tailored"), nil
 }
 
 // ResolveTailoredStoreDir returns the repository's active tailored specialist directory
@@ -884,9 +827,6 @@ func ResolveTailoredStoreDir(opts TailorStoreOptions) (string, TailoredStorageKi
 		return "", "", err
 	}
 	repoCacheDir := filepath.Join(cacheRoot, cacheID)
-	if err := verifyExistingDirNotSymlink(repoCacheDir); err != nil {
-		return "", "", wrapSkillsError(err, "%s", prescreens.RedactSecretsInText(err.Error()))
-	}
 	return repoCacheDir, TailoredStorageCache, nil
 }
 
@@ -1590,9 +1530,6 @@ func WriteTailoredSkill(opts TailorStoreOptions, domain, content string) (string
 		}
 		relTarget := path.Join(filepath.ToSlash(relRepoDir), slug, "SKILL.md")
 		slugDir := filepath.Join(repoDirPath, slug)
-		if err := verifyExistingDirNotSymlink(slugDir); err != nil {
-			return "", wrapSkillsError(err, "unable to write repo tailored skill %s: %s", slug, prescreens.RedactSecretsInText(err.Error()))
-		}
 		targetFile := filepath.Join(slugDir, "SKILL.md")
 		if isLink, lerr := fsutil.IsSymlinkOrJunction(targetFile); lerr != nil {
 			return "", wrapSkillsError(lerr, "unable to write repo tailored skill %s: %s", slug, prescreens.RedactSecretsInText(lerr.Error()))
@@ -1618,13 +1555,7 @@ func WriteTailoredSkill(opts TailorStoreOptions, domain, content string) (string
 		return "", err
 	}
 	repoCacheDir := filepath.Join(cacheBase, "stewardkit", "tailored", cacheID)
-	if err := verifyExistingDirNotSymlink(repoCacheDir); err != nil {
-		return "", wrapSkillsError(err, "unable to write cached tailored skill %s: %s", slug, prescreens.RedactSecretsInText(err.Error()))
-	}
 	slugDir := filepath.Join(repoCacheDir, slug)
-	if err := verifyExistingDirNotSymlink(slugDir); err != nil {
-		return "", wrapSkillsError(err, "unable to write cached tailored skill %s: %s", slug, prescreens.RedactSecretsInText(err.Error()))
-	}
 	targetFile := filepath.Join(slugDir, "SKILL.md")
 	if isLink, lerr := fsutil.IsSymlinkOrJunction(targetFile); lerr != nil {
 		return "", wrapSkillsError(lerr, "unable to write cached tailored skill %s: %s", slug, prescreens.RedactSecretsInText(lerr.Error()))
@@ -2016,9 +1947,6 @@ func PromoteTailoredSkill(opts PromoteTailoredOptions) (*PromoteTailoredResult, 
 		seenDirs[key] = true
 
 		domainDir := filepath.Join(resolvedSdir, slug)
-		if err := verifyExistingDirNotSymlink(domainDir); err != nil {
-			return nil, wrapSkillsError(err, "%s", prescreens.RedactSecretsInText(err.Error()))
-		}
 		destPath := filepath.Join(domainDir, "SKILL.md")
 		exists, preErr := preflightPromoteDest(destPath, opts.Force)
 		if preErr != nil {

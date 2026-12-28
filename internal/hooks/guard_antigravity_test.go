@@ -293,3 +293,58 @@ func TestEvaluateStopHookSubagentEarlyAllowUnderActiveFreeze(t *testing.T) {
 		})
 	}
 }
+
+func TestEvaluateStopHookAntigravityUnsetLeadIDAllowsUnderFreeze(t *testing.T) {
+	ctx := context.Background()
+	repo := initWorkflowGitRepo(t, "feat/r2-k2-unset-lead")
+	home := t.TempDir()
+	envUnset := map[string]string{"HOME": home}
+	envLead := map[string]string{"HOME": home, "STEWARDKIT_LEAD_CONVERSATION_ID": "lead-conv-r2k2"}
+	now := time.Now().UTC()
+	cfg := makeWorkflowTestConfig("strict")
+
+	if _, err := sweepreceipt.AcquireFreeze(ctx, repo, sweepreceipt.FreezeOptions{
+		BaseRef: "main",
+		Reason:  "frozen for review",
+		HomeDir: home,
+		Config:  cfg,
+		Env:     envUnset,
+		Now:     func() time.Time { return now },
+	}); err != nil {
+		t.Fatalf("AcquireFreeze: %v", err)
+	}
+
+	fullyIdle := true
+	input := GuardInput{
+		ConversationID:    "lead-conv-r2k2",
+		FullyIdle:         &fullyIdle,
+		TerminationReason: "NO_TOOL_CALL",
+	}
+	decUnset, err := evaluateStopHook(ctx, repo, cfg, input, GuardOptions{
+		Event:   GuardEventStop,
+		HomeDir: home,
+		Config:  cfg,
+		Env:     envUnset,
+		Now:     func() time.Time { return now },
+	}, HookFormatAntigravity, false)
+	if err != nil {
+		t.Fatalf("evaluateStopHook (unset lead ID): %v", err)
+	}
+	if decUnset.Decision != GuardDecisionAllow {
+		t.Fatalf("evaluateStopHook (unset lead ID) = %+v, want allow", decUnset)
+	}
+
+	decLead, err := evaluateStopHook(ctx, repo, cfg, input, GuardOptions{
+		Event:   GuardEventStop,
+		HomeDir: home,
+		Config:  cfg,
+		Env:     envLead,
+		Now:     func() time.Time { return now },
+	}, HookFormatAntigravity, false)
+	if err != nil {
+		t.Fatalf("evaluateStopHook (matching lead ID): %v", err)
+	}
+	if decLead.Decision != GuardDecisionContinue || decLead.Rule != "active_freeze" {
+		t.Fatalf("evaluateStopHook (matching lead ID) = %+v, want continue/active_freeze", decLead)
+	}
+}

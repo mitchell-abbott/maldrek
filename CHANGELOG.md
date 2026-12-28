@@ -44,7 +44,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Removed
 
-- **Hard-Removed `[stewardkit.bar].ratchet_no_growth_globs` (`internal/config`, `internal/checkbar`, `internal/sweepprep`, `internal/cli`, `docs/`):** Removed `bar.ratchet_no_growth_globs` across configuration, Bar enforcement, sweep pre-checks, hooks, tests, and documentation (shared repo-locked keys `33 -> 32`, shared `.stewardkit.toml` keys `78 -> 77`, `ConfigDict` project fields `80 -> 79`, total schema keys `82 -> 81`; personal/local allowlist `47` and user-level `57` keys unchanged).
+- **BREAKING CHANGE (SemVer major):** **Hard-Removed `[stewardkit.bar].ratchet_no_growth_globs` (`internal/config`, `internal/checkbar`, `internal/sweepprep`, `internal/cli`, `docs/`):** Removed `bar.ratchet_no_growth_globs` across configuration, Bar enforcement, sweep pre-checks, hooks, tests, and documentation (shared repo-locked keys `33 -> 32`, shared `.stewardkit.toml` keys `78 -> 77`, `ConfigDict` project fields `80 -> 79`, total schema keys `82 -> 81`; personal/local allowlist `47` and user-level `57` keys unchanged). Migration: remove `ratchet_no_growth_globs` from `.stewardkit.toml` and `.stewardkit.local.toml` before upgrading because unknown TOML keys fail closed.
 
 ### Fixed
 

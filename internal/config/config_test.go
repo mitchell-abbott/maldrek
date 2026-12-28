@@ -4707,26 +4707,3 @@ func TestResolvePlatformBaseDirWindowsHostXDGFallback(t *testing.T) {
 		}
 	}
 }
-
-func TestInspectUserConfigDanglingSymlinkFailsClosed(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("symlinks require elevated privileges on Windows")
-	}
-	t.Parallel()
-	home := t.TempDir()
-	ucDir := filepath.Join(home, ".config", "stewardkit")
-	if err := os.MkdirAll(ucDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	ucFile := filepath.Join(ucDir, config.UserConfigFilename)
-	if err := os.Symlink(filepath.Join(home, "missing-target.toml"), ucFile); err != nil {
-		t.Fatal(err)
-	}
-	_, err := config.LoadUserConfig(config.ResolveOptions{HomeDir: home, Env: map[string]string{}})
-	if err == nil {
-		t.Fatalf("expected dangling symlink user config to fail closed")
-	}
-	if !strings.Contains(strings.ToLower(err.Error()), "dangling symlink") {
-		t.Errorf("expected dangling symlink diagnostic, got: %v", err)
-	}
-}

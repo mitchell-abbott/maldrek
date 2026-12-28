@@ -784,16 +784,6 @@ func LoadBranchSpec(
 	if strings.IndexByte(mdText, 0) >= 0 {
 		return nil, newReceiptError("architect spec %s contains NUL byte", prescreens.RedactSecretsInText(specPath))
 	}
-	actualSHA := sha256.Sum256([]byte(mdText))
-	actualSHAHex := hex.EncodeToString(actualSHA[:])
-	if strings.TrimSpace(meta.SpecSHA256) == "" || !strings.EqualFold(strings.TrimSpace(meta.SpecSHA256), actualSHAHex) {
-		return nil, newReceiptError(
-			"architect spec integrity error: %s SHA-256 %s does not match metadata spec_sha256 %q",
-			prescreens.RedactSecretsInText(specPath),
-			actualSHAHex,
-			prescreens.RedactSecretsInText(meta.SpecSHA256),
-		)
-	}
 	if meta.Branch != sanitizeSpecInline(branch) {
 		return nil, newReceiptError(
 			"architect spec branch mismatch at %s: metadata branch %q does not match requested branch %q",

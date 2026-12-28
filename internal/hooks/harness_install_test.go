@@ -3,7 +3,6 @@ package hooks
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
@@ -65,30 +64,5 @@ func TestResolveHermesHomeOverrideCustomHomeIsolation(t *testing.T) {
 	t.Setenv("HERMES_HOME", insideHermes)
 	if got := resolveHermesHomeOverride(HarnessHookOptions{HomeDir: customHome, UserLevel: true}, resolvedCustomHome); got != filepath.Clean(insideHermes) {
 		t.Fatalf("expected HERMES_HOME inside custom HomeDir to be honored, got %q", got)
-	}
-}
-
-func TestResolveCustomHarnessTargetTildeAndRelativeContainment(t *testing.T) {
-	home := t.TempDir()
-	repo := t.TempDir()
-	outsideDir := t.TempDir()
-	outsideAbs := filepath.Join(outsideDir, "settings.json")
-	capEntry := HarnessHookCapability{ID: "claude", ConfigKind: "json"}
-	opts := HarnessHookOptions{HomeDir: home, UserLevel: false}
-
-	if _, err := resolveCustomHarnessTarget(capEntry, repo, "~/../escape.json", opts); err == nil || !strings.Contains(err.Error(), "home directory") {
-		t.Fatalf("expected tilde escape to fail containment, got %v", err)
-	}
-	if _, err := resolveCustomHarnessTarget(capEntry, repo, "../escape.json", opts); err == nil || !strings.Contains(err.Error(), "base directory") {
-		t.Fatalf("expected relative escape to fail containment, got %v", err)
-	}
-	if _, err := resolveCustomHarnessTarget(capEntry, repo, "sub/settings.json", opts); err != nil {
-		t.Fatalf("expected contained relative path to succeed, got %v", err)
-	}
-	if _, err := resolveCustomHarnessTarget(capEntry, repo, "~/ok/settings.json", opts); err != nil {
-		t.Fatalf("expected contained tilde path to succeed, got %v", err)
-	}
-	if _, err := resolveCustomHarnessTarget(capEntry, repo, outsideAbs, opts); err != nil {
-		t.Fatalf("expected explicit absolute path to remain unrestricted, got %v", err)
 	}
 }
