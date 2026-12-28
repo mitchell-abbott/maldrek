@@ -406,6 +406,13 @@ func osNativeCacheSubdir(homeDir, plat string) string {
 	return filepath.Join(homeDir, ".cache")
 }
 
+func isTailorEnvPathAbsForOS(raw, plat string) bool {
+	if fsutil.IsTrulyAbsoluteEnvPathForOS(raw, plat) {
+		return true
+	}
+	return !fsutil.IsWindowsPlatform(plat) && runtime.GOOS == "windows" && fsutil.IsTrulyAbsoluteEnvPathForOS(raw, "windows")
+}
+
 // resolveTailorCacheBaseForStore is the single canonical resolver for the external
 // tailored-specialist cache base directory across all store operations (read, write,
 // validate, list, prune, clear). Mirrors internal/config/paths.go isolation rules:
@@ -415,13 +422,6 @@ func osNativeCacheSubdir(homeDir, plat string) string {
 //     XDG_CACHE_HOME/LOCALAPPDATA pointing outside HomeDir are ignored so --home stays hermetic.
 //   - Default host resolution matches os.UserCacheDir() (~/Library/Caches on macOS,
 //     %LOCALAPPDATA% on Windows, ~/.cache on Linux) while honoring XDG_CACHE_HOME on non-Windows.
-func isTailorEnvPathAbsForOS(raw, plat string) bool {
-	if fsutil.IsTrulyAbsoluteEnvPathForOS(raw, plat) {
-		return true
-	}
-	return !fsutil.IsWindowsPlatform(plat) && runtime.GOOS == "windows" && fsutil.IsTrulyAbsoluteEnvPathForOS(raw, "windows")
-}
-
 func resolveTailorCacheBaseForStore(opts TailorStoreOptions) (string, error) {
 	if rawOverride := strings.TrimSpace(opts.CacheDirOverride); rawOverride != "" {
 		return validateCacheBaseDir(rawOverride, "cache directory override")

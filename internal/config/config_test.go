@@ -5377,7 +5377,6 @@ func TestExternalStateDirWorktreeCaseAwareDotGitAndSpoofIsolation(t *testing.T) 
 
 func TestConfigPathsCrossOSPosixAbsOnSimulatedLinux(t *testing.T) {
 	home := t.TempDir()
-	// A Windows-style path must NOT be treated as absolute when Platform is "linux".
 	got, err := config.UserConfigPath(config.ResolveOptions{
 		HomeDir:  home,
 		Env:      map[string]string{"XDG_CONFIG_HOME": `C:\NotPosixAbs`},
@@ -5386,14 +5385,35 @@ func TestConfigPathsCrossOSPosixAbsOnSimulatedLinux(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UserConfigPath(linux) error: %v", err)
 	}
-	if strings.Contains(got, `C:\NotPosixAbs`) {
-		t.Errorf("UserConfigPath(linux) accepted Windows path as POSIX abs: %q", got)
-	}
-	if !strings.HasSuffix(filepath.ToSlash(got), "/.config/stewardkit/config.toml") {
-		t.Errorf("UserConfigPath(linux) = %q, want fallback under .config/stewardkit/config.toml", got)
+	if runtime.GOOS == "windows" {
+		// On Windows hosts, valid Windows-host absolute paths ARE accepted under Platform="linux".
+		if filepath.ToSlash(got) != "C:/NotPosixAbs/stewardkit/config.toml" {
+			t.Errorf("UserConfigPath(linux, windows host) = %q, want C:/NotPosixAbs/stewardkit/config.toml", got)
+		}
+		for _, bad := range []string{"C:relative", `\rootrel`, `\\server`, "relative/dir"} {
+			gotBad, badErr := config.UserConfigPath(config.ResolveOptions{
+				HomeDir:  home,
+				Env:      map[string]string{"XDG_CONFIG_HOME": bad},
+				Platform: "linux",
+			})
+			if badErr != nil {
+				t.Fatalf("UserConfigPath(linux, bad=%q) error: %v", bad, badErr)
+			}
+			if strings.Contains(gotBad, bad) || !strings.HasSuffix(filepath.ToSlash(gotBad), "/.config/stewardkit/config.toml") {
+				t.Errorf("UserConfigPath(linux, bad=%q) = %q, want fallback under .config/stewardkit/config.toml", bad, gotBad)
+			}
+		}
+	} else {
+		// On POSIX hosts, a Windows-style path must NOT be treated as absolute when Platform is "linux".
+		if strings.Contains(got, `C:\NotPosixAbs`) {
+			t.Errorf("UserConfigPath(linux) accepted Windows path as POSIX abs: %q", got)
+		}
+		if !strings.HasSuffix(filepath.ToSlash(got), "/.config/stewardkit/config.toml") {
+			t.Errorf("UserConfigPath(linux) = %q, want fallback under .config/stewardkit/config.toml", got)
+		}
 	}
 
-	// A POSIX absolute path IS accepted when Platform is "linux".
+	// A POSIX absolute path IS unconditionally accepted when Platform is "linux" on all hosts.
 	gotAbs, err := config.UserConfigPath(config.ResolveOptions{
 		HomeDir:  home,
 		Env:      map[string]string{"XDG_CONFIG_HOME": "/opt/xdg-config"},
@@ -5402,7 +5422,21 @@ func TestConfigPathsCrossOSPosixAbsOnSimulatedLinux(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UserConfigPath(linux, posix abs) error: %v", err)
 	}
-	if !strings.HasPrefix(filepath.ToSlash(gotAbs), "/opt/xdg-config/stewardkit/") {
-		t.Errorf("UserConfigPath(linux, posix abs) = %q, want /opt/xdg-config/stewardkit/...", gotAbs)
+	if filepath.ToSlash(gotAbs) != "/opt/xdg-config/stewardkit/config.toml" {
+		t.Errorf("UserConfigPath(linux, posix abs) = %q, want /opt/xdg-config/stewardkit/config.toml", gotAbs)
+	}
+
+	// Simulated Windows still rejects POSIX paths on all hosts.
+	gotWinReject, err := config.UserConfigPath(config.ResolveOptions{
+		HomeDir:  home,
+		Env:      map[string]string{"APPDATA": "/tmp/posix-appdata"},
+		Platform: "windows",
+	})
+	if err != nil {
+		t.Fatalf("UserConfigPath(windows, posix path) error: %v", err)
+	}
+	if strings.Contains(filepath.ToSlash(gotWinReject), "/tmp/posix-appdata") ||
+		!strings.HasSuffix(filepath.ToSlash(gotWinReject), "/AppData/Roaming/stewardkit/config.toml") {
+		t.Errorf("UserConfigPath(windows, posix path) = %q, want fallback under AppData/Roaming/stewardkit/config.toml", gotWinReject)
 	}
 }

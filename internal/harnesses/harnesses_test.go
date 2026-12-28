@@ -790,8 +790,9 @@ func TestResolveSpecPathsPlatformNormalization(t *testing.T) {
 
 func TestHarnessesCrossOSPlatformDispatchAndEqualResolvedPath(t *testing.T) {
 	home := t.TempDir()
+	malformedWinPaths := []string{"C:relative", `\rootrel`, `\\server`, "relative/dir"}
 
-	// opencode on simulated linux must reject Windows drive path in XDG_CONFIG_HOME.
+	// opencode on simulated linux: reject Windows drive path on POSIX hosts, accept valid Windows-host path on Windows hosts.
 	resLinux, err := harnesses.ResolvePaths("opencode", config.ResolveOptions{
 		HomeDir:  home,
 		Env:      map[string]string{"XDG_CONFIG_HOME": `C:\Windows\Only`},
@@ -800,12 +801,54 @@ func TestHarnessesCrossOSPlatformDispatchAndEqualResolvedPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolvePaths(opencode, linux) error: %v", err)
 	}
-	if strings.Contains(resLinux.GlobalDir, `C:\Windows\Only`) {
-		t.Errorf("opencode(linux) accepted non-POSIX XDG_CONFIG_HOME: %q", resLinux.GlobalDir)
+	if runtime.GOOS == "windows" {
+		if filepath.ToSlash(resLinux.GlobalDir) != "C:/Windows/Only/opencode/skills" {
+			t.Errorf("opencode(linux, windows host) = %q, want C:/Windows/Only/opencode/skills", resLinux.GlobalDir)
+		}
+		for _, bad := range malformedWinPaths {
+			resBad, badErr := harnesses.ResolvePaths("opencode", config.ResolveOptions{
+				HomeDir:  home,
+				Env:      map[string]string{"XDG_CONFIG_HOME": bad},
+				Platform: "linux",
+			})
+			if badErr != nil {
+				t.Fatalf("ResolvePaths(opencode, linux, bad=%q) error: %v", bad, badErr)
+			}
+			if strings.Contains(resBad.GlobalDir, bad) || !strings.HasSuffix(filepath.ToSlash(resBad.GlobalDir), "/.config/opencode/skills") {
+				t.Errorf("opencode(linux, bad=%q) = %q, want fallback under .config/opencode/skills", bad, resBad.GlobalDir)
+			}
+		}
+	} else {
+		if strings.Contains(resLinux.GlobalDir, `C:\Windows\Only`) || !strings.HasSuffix(filepath.ToSlash(resLinux.GlobalDir), "/.config/opencode/skills") {
+			t.Errorf("opencode(linux) = %q, want fallback under .config/opencode/skills", resLinux.GlobalDir)
+		}
+	}
+	resOpencodePosix, err := harnesses.ResolvePaths("opencode", config.ResolveOptions{
+		HomeDir:  home,
+		Env:      map[string]string{"XDG_CONFIG_HOME": "/opt/xdg-opencode"},
+		Platform: "linux",
+	})
+	if err != nil {
+		t.Fatalf("ResolvePaths(opencode, linux, posix path) error: %v", err)
+	}
+	if filepath.ToSlash(resOpencodePosix.GlobalDir) != "/opt/xdg-opencode/opencode/skills" {
+		t.Errorf("opencode(linux, posix path) = %q, want /opt/xdg-opencode/opencode/skills", resOpencodePosix.GlobalDir)
+	}
+	resOpencodeWinReject, err := harnesses.ResolvePaths("opencode", config.ResolveOptions{
+		HomeDir:  home,
+		Env:      map[string]string{"APPDATA": "/tmp/posix-appdata"},
+		Platform: "windows",
+	})
+	if err != nil {
+		t.Fatalf("ResolvePaths(opencode, windows, posix path) error: %v", err)
+	}
+	if strings.Contains(filepath.ToSlash(resOpencodeWinReject.GlobalDir), "/tmp/posix-appdata") ||
+		!strings.HasSuffix(filepath.ToSlash(resOpencodeWinReject.GlobalDir), "/.config/opencode/skills") {
+		t.Errorf("opencode(windows, posix path) = %q, want fallback under .config/opencode/skills", resOpencodeWinReject.GlobalDir)
 	}
 
-	// hermes on simulated linux must reject Windows drive path in HERMES_HOME and accept POSIX abs.
-	hermesBad, err := harnesses.ResolvePaths("hermes", config.ResolveOptions{
+	// hermes on simulated linux: reject Windows drive path on POSIX hosts, accept valid Windows-host path on Windows hosts.
+	hermesWin, err := harnesses.ResolvePaths("hermes", config.ResolveOptions{
 		HomeDir:  home,
 		Env:      map[string]string{"HERMES_HOME": `C:\Hermes\Win`},
 		Platform: "linux",
@@ -813,8 +856,27 @@ func TestHarnessesCrossOSPlatformDispatchAndEqualResolvedPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolvePaths(hermes, linux, win path) error: %v", err)
 	}
-	if strings.Contains(hermesBad.GlobalDir, `C:\Hermes\Win`) {
-		t.Errorf("hermes(linux) accepted non-POSIX HERMES_HOME: %q", hermesBad.GlobalDir)
+	if runtime.GOOS == "windows" {
+		if filepath.ToSlash(hermesWin.GlobalDir) != "C:/Hermes/Win/skills" {
+			t.Errorf("hermes(linux, windows host) = %q, want C:/Hermes/Win/skills", hermesWin.GlobalDir)
+		}
+		for _, bad := range malformedWinPaths {
+			hermesBad, badErr := harnesses.ResolvePaths("hermes", config.ResolveOptions{
+				HomeDir:  home,
+				Env:      map[string]string{"HERMES_HOME": bad},
+				Platform: "linux",
+			})
+			if badErr != nil {
+				t.Fatalf("ResolvePaths(hermes, linux, bad=%q) error: %v", bad, badErr)
+			}
+			if strings.Contains(hermesBad.GlobalDir, bad) || !strings.HasSuffix(filepath.ToSlash(hermesBad.GlobalDir), "/.hermes/skills") {
+				t.Errorf("hermes(linux, bad=%q) = %q, want fallback under .hermes/skills", bad, hermesBad.GlobalDir)
+			}
+		}
+	} else {
+		if strings.Contains(hermesWin.GlobalDir, `C:\Hermes\Win`) || !strings.HasSuffix(filepath.ToSlash(hermesWin.GlobalDir), "/.hermes/skills") {
+			t.Errorf("hermes(linux) = %q, want fallback under .hermes/skills", hermesWin.GlobalDir)
+		}
 	}
 	hermesGood, err := harnesses.ResolvePaths("hermes", config.ResolveOptions{
 		HomeDir:  home,
@@ -824,8 +886,20 @@ func TestHarnessesCrossOSPlatformDispatchAndEqualResolvedPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolvePaths(hermes, linux, posix path) error: %v", err)
 	}
-	if !strings.HasPrefix(filepath.ToSlash(hermesGood.GlobalDir), "/opt/hermes/") {
-		t.Errorf("hermes(linux) = %q, want /opt/hermes/...", hermesGood.GlobalDir)
+	if filepath.ToSlash(hermesGood.GlobalDir) != "/opt/hermes/skills" {
+		t.Errorf("hermes(linux) = %q, want /opt/hermes/skills", hermesGood.GlobalDir)
+	}
+	hermesWinReject, err := harnesses.ResolvePaths("hermes", config.ResolveOptions{
+		HomeDir:  home,
+		Env:      map[string]string{"HERMES_HOME": "/tmp/posix-hermes"},
+		Platform: "windows",
+	})
+	if err != nil {
+		t.Fatalf("ResolvePaths(hermes, windows, posix path) error: %v", err)
+	}
+	if strings.Contains(filepath.ToSlash(hermesWinReject.GlobalDir), "/tmp/posix-hermes") ||
+		!strings.HasSuffix(filepath.ToSlash(hermesWinReject.GlobalDir), "/.hermes/skills") {
+		t.Errorf("hermes(windows, posix path) = %q, want fallback under .hermes/skills", hermesWinReject.GlobalDir)
 	}
 
 	// Case-insensitive equalResolvedPath under simulated Platform="windows" vs "linux".

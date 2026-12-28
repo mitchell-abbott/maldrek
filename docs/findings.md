@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/item8-workflow-state-machine` | Dec 26, 2026, 3:55 PM CST | Completed (Dec 27, 2026, 8:14 PM CST) | Item 8 workflow state machine, asymmetric 3-TOML config sovereignty, config-driven workflow/specialist keys, user model override sovereignty, worktree state unification, same-turn code-doc bidirectional parity gate, and 8-lane scoped conformance audit cleared cleanly across all passes. |
+| `feat/item8-workflow-state-machine` | Dec 26, 2026, 3:55 PM CST | Completed (Dec 27, 2026, 9:02 PM CST) | PR #533 CI portability and cross-OS test alignment fixes (v32/v33) complete |
 
 ## Active Branch Steps & Kept Findings
 
@@ -77,7 +77,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Merged (CT) | Merge Commit | Summary |
 | --- | --- | --- | --- | --- |
-| `feat/item8-workflow-state-machine` | Dec 26, 2026, 3:55 PM CST | Dec 27, 2026, 8:14 PM CST | — | Item 8 workflow state machine, asymmetric 3-TOML config sovereignty, config-driven workflow/specialist keys, user model override sovereignty, worktree state unification, same-turn code-doc bidirectional parity gate, and 8-lane scoped conformance audit cleared cleanly across all passes. |
+| `feat/item8-workflow-state-machine` | Dec 26, 2026, 3:55 PM CST | Dec 27, 2026, 9:02 PM CST | — | PR #533 CI portability and cross-OS test alignment fixes (v32/v33) complete |
 | `fix/item7-spec-audit-closures` | — | Dec 25, 2026, 6:01 PM CST | — | Unified spec & hardening audit closures (Round 1 T1..T3, Round 2 S1) completed and verified with 0 remaining gaps |
 | `feat/auditor-specialist` | — | Dec 25, 2026, 4:13 PM CST | — | Add canonical auditor specialist role blueprint (38 domains, 15 roles) and repo specialist verified cleanly on Round 1 |
 | `feat/architect-first-spec-handoff` | Dec 25, 2026 | Dec 25, 2026, 2:27 PM CST | — | Architect-First Spec Handoff + hardening gap & leak closures + R7/R8 fixes verified cleanly |

@@ -240,7 +240,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestPathsRejectMalformedWindowsPrefixesAndPOSIXSlashOnWindows`: Verifies `UserConfigPath` and `ExternalStateBase` reject leading POSIX slashes, drive-relative, root-relative, and incomplete or double-slash UNC prefixes under simulated Windows while accepting valid Windows drive, UNC, and extended-length `APPDATA`/`LOCALAPPDATA` paths, and that `IsValidExcludePath` and `IsPathExcluded` reject malformed prefixes while preserving valid POSIX, drive, and UNC exclude paths.
 - `TestCrossOSEqualResolvedPathViaUserConfigPath`: Verifies cross-OS `equalResolvedPath` honors the supplied platform string rather than host `GOOS` when comparing resolved user-config paths.
 - `TestExternalStateDirWorktreeCaseAwareDotGitAndSpoofIsolation`: Verifies `ExternalStateDir` strips `.GIT` case-aware across Linux, macOS, and Windows and unifies linked worktrees via `commondir` pointers.
-- `TestConfigPathsCrossOSPosixAbsOnSimulatedLinux`: Verifies `resolvePlatformBaseDir` evaluates environment path absoluteness against the simulated platform string rather than host OS semantics.
+- `TestConfigPathsCrossOSPosixAbsOnSimulatedLinux`: Verifies `UserConfigPath` under simulated Linux rejects Windows drive paths on POSIX hosts, accepts valid Windows-host absolute `XDG_CONFIG_HOME` paths while rejecting malformed or non-absolute paths on Windows hosts, accepts POSIX absolute paths on all hosts, and rejects POSIX paths under simulated Windows on all hosts.
 
 ### internal/config/model_tiers_test.go
 
@@ -411,7 +411,7 @@ Every Go unit, integration, and contract test in `stewardkit` paired with the ap
 - `TestDetectGlobalHarnessesRespectsXDGAppDataHermesAndNeverCreatesDirs`: Verifies installed harness auto-detection across environment overrides without creating directories on disk.
 - `TestDetectGlobalHarnessesDisambiguatesGeminiAndWindsurfDualRoots`: Verifies disambiguation of Antigravity versus Gemini CLI markers under `~/.gemini` and dual Windsurf config roots.
 - `TestResolveSpecPathsPlatformNormalization`: Verifies harness spec path resolution delegates Windows and `win32` platform normalization to `fsutil.IsWindowsPlatform`.
-- `TestHarnessesCrossOSPlatformDispatchAndEqualResolvedPath`: Verifies harness config path resolution and resolved-path equality dispatch strictly on the supplied platform string across simulated OSes.
+- `TestHarnessesCrossOSPlatformDispatchAndEqualResolvedPath`: Verifies `opencode` and `hermes` path resolution under simulated Linux rejects Windows drive paths on POSIX hosts, accepts valid Windows-host absolute paths while rejecting malformed or non-absolute paths on Windows hosts, accepts POSIX absolute paths and rejects POSIX paths under simulated Windows on all hosts, and dispatches `equalResolvedPath` case-insensitively on simulated Windows.
 
 ### internal/hooks/compact_test.go
 
