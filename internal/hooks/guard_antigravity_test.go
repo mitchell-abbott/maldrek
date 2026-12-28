@@ -155,7 +155,7 @@ func TestCheckWorkflowDeliveryGateSweepGateModesAndHelpers(t *testing.T) {
 	cfgEnf := makeWorkflowTestConfig("strict")
 	cfgEnf.Workflow.StateMachine = "enforce"
 	cfgEnf.Workflow.SweepGate = "enforce"
-	if wfProbs, sweepProbs := checkWorkflowDeliveryGate(repo, "feat/m1-7-delivery", liveTree, cfgEnf, GuardOptions{HomeDir: home, Config: cfgEnf, Env: env}); len(wfProbs) != 0 || len(sweepProbs) == 0 {
+	if wfProbs, sweepProbs := checkWorkflowDeliveryGate(repo, "feat/m1-7-delivery", liveTree, false, cfgEnf, GuardOptions{HomeDir: home, Config: cfgEnf, Env: env}); len(wfProbs) != 0 || len(sweepProbs) == 0 {
 		t.Fatalf("sweep_gate=enforce = (wf=%v, sweep=%v), want empty wf and non-empty sweep", wfProbs, sweepProbs)
 	}
 
@@ -163,7 +163,7 @@ func TestCheckWorkflowDeliveryGateSweepGateModesAndHelpers(t *testing.T) {
 	cfgAdv := makeWorkflowTestConfig("strict")
 	cfgAdv.Workflow.StateMachine = "enforce"
 	cfgAdv.Workflow.SweepGate = "advisory"
-	if wfProbs, sweepProbs := checkWorkflowDeliveryGate(repo, "feat/m1-7-delivery", liveTree, cfgAdv, GuardOptions{HomeDir: home, Config: cfgAdv, Env: env}); len(wfProbs) != 0 || len(sweepProbs) == 0 {
+	if wfProbs, sweepProbs := checkWorkflowDeliveryGate(repo, "feat/m1-7-delivery", liveTree, false, cfgAdv, GuardOptions{HomeDir: home, Config: cfgAdv, Env: env}); len(wfProbs) != 0 || len(sweepProbs) == 0 {
 		t.Fatalf("sweep_gate=advisory = (wf=%v, sweep=%v), want empty wf and non-empty sweep", wfProbs, sweepProbs)
 	}
 
@@ -171,7 +171,7 @@ func TestCheckWorkflowDeliveryGateSweepGateModesAndHelpers(t *testing.T) {
 	cfgOff := makeWorkflowTestConfig("strict")
 	cfgOff.Workflow.StateMachine = "enforce"
 	cfgOff.Workflow.SweepGate = "off"
-	if wfProbs, sweepProbs := checkWorkflowDeliveryGate(repo, "feat/m1-7-delivery", liveTree, cfgOff, GuardOptions{HomeDir: home, Config: cfgOff, Env: env}); len(wfProbs) != 0 || len(sweepProbs) != 0 {
+	if wfProbs, sweepProbs := checkWorkflowDeliveryGate(repo, "feat/m1-7-delivery", liveTree, false, cfgOff, GuardOptions{HomeDir: home, Config: cfgOff, Env: env}); len(wfProbs) != 0 || len(sweepProbs) != 0 {
 		t.Fatalf("sweep_gate=off = (wf=%v, sweep=%v), want (nil, nil)", wfProbs, sweepProbs)
 	}
 

@@ -5565,9 +5565,14 @@ func checkEveryCommitPRReceiptWithAdvisory(
 	var sweepProblems []string
 	var wfProblems []string
 	var advisories []string
-	wfChecked := make(map[string]bool)
+	type wfDeliveryCheckKey struct {
+		treeHash       string
+		zeroChangeExit bool
+	}
+	wfChecked := make(map[wfDeliveryCheckKey]bool)
 	for _, baseRef := range baseRefs {
 		liveTreeHash := ""
+		zeroChangeExit := false
 		if wf.SweepGate != "off" {
 			baseValid := true
 			if strings.TrimSpace(baseRef) != "" {
@@ -5588,6 +5593,7 @@ func checkEveryCommitPRReceiptWithAdvisory(
 				if vRes != nil {
 					liveTreeHash = vRes.NonExemptTreeHash
 				}
+				zeroChangeExit = err == nil && vRes != nil && vRes.ZeroChangeExit
 				if err != nil {
 					sweepProblems = append(sweepProblems, prescreens.RedactSecretsInText(err.Error()))
 				} else if vRes == nil || !vRes.OK {
@@ -5600,9 +5606,10 @@ func checkEveryCommitPRReceiptWithAdvisory(
 			}
 		}
 		if wf.StateMachine != "off" {
-			if !wfChecked[liveTreeHash] {
-				wfChecked[liveTreeHash] = true
-				delWFProblems, delSweepProblems := checkWorkflowDeliveryGate(resolvedRoot, curBranch, liveTreeHash, cfg, opts)
+			checkKey := wfDeliveryCheckKey{treeHash: liveTreeHash, zeroChangeExit: zeroChangeExit}
+			if !wfChecked[checkKey] {
+				wfChecked[checkKey] = true
+				delWFProblems, delSweepProblems := checkWorkflowDeliveryGate(resolvedRoot, curBranch, liveTreeHash, zeroChangeExit, cfg, opts)
 				wfProblems = append(wfProblems, delWFProblems...)
 				sweepProblems = append(sweepProblems, delSweepProblems...)
 			}

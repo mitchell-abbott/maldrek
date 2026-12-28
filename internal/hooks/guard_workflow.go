@@ -957,6 +957,7 @@ func lookupPrePushBranchMeta(metaBySHA map[string]prePushBranchMeta, sha, effect
 // (b) sweep_gate-owned sweepProblems (mirroring checkPrePushWorkflowState).
 func checkWorkflowDeliveryGate(
 	resolvedRoot, branch, liveTreeHash string,
+	zeroChangeExit bool,
 	cfg *config.Config,
 	opts GuardOptions,
 ) (wfProblems []string, sweepProblems []string) {
@@ -995,11 +996,13 @@ func checkWorkflowDeliveryGate(
 	if clean, reason := allPostLoopTasksClean(state.Tasks); !clean {
 		wfProblems = append(wfProblems, reason)
 	}
-	// (b) sweep_gate-owned checks (skipped when sweep_gate=off).
+	// (b) sweep_gate-owned checks (skipped when sweep_gate=off or zeroChangeExit).
 	wf := cfg.EffectiveWorkflow()
-	if wf.SweepGate != "off" {
-		if state.CommitStatus != sweepreceipt.CommitStatusDeliverable && state.CommitStatus != sweepreceipt.CommitStatusDelivered {
-			sweepProblems = append(sweepProblems, fmt.Sprintf("workflow branch %q is in commit_status=%s (phase=%s); advance to DELIVERABLE (S10) before delivery", safeBranch, prescreens.RedactSecretsInText(state.CommitStatus), prescreens.RedactSecretsInText(state.Phase)))
+	if wf.SweepGate != "off" && !zeroChangeExit {
+		switch state.CommitStatus {
+		case sweepreceipt.CommitStatusSweptClean, sweepreceipt.CommitStatusDeliverable, sweepreceipt.CommitStatusDelivered:
+		default:
+			sweepProblems = append(sweepProblems, fmt.Sprintf("workflow branch %q is in commit_status=%s (phase=%s); commit_status must be SWEPT_CLEAN, DELIVERABLE, or DELIVERED before delivery", safeBranch, prescreens.RedactSecretsInText(state.CommitStatus), prescreens.RedactSecretsInText(state.Phase)))
 		}
 		inLoopTreeHash := strings.TrimSpace(liveTreeHash)
 		if inLoopTreeHash != "" {

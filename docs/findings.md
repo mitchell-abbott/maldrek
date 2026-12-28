@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/item8-workflow-state-machine` | Dec 26, 2026, 3:55 PM CST | Ready for Sweep | Pass 7 fixes (`P7-L4-1`–`P7-L7-3`) + Same-Turn Code↔Doc Parity Gate remediated in v30; run pre-commit fix-verify and fresh frozen re-sweep |
+| `feat/item8-workflow-state-machine` | Dec 26, 2026, 3:55 PM CST | Ready for Sweep | Pass 8 fixes (`P8-L3-1`, `P8-L3-2`) remediated in v31; run pre-commit fix-verify and fresh frozen re-sweep |
 
 ## Active Branch Steps & Kept Findings
 
@@ -263,6 +263,8 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `P7-L7-1` | Keep | Incorrect docs (Medium) | Fixed | Aligned the annotated `~/.config/stewardkit/config.toml` example in `docs/configuration.md` with `DefaultUserConfigInitOptions()`/`DumpUserConfig()` and aligned `user-config backfill` profile-key omission prose across `docs/configuration.md` and `docs/how-it-works.md`. |
 | `P7-L7-2` | Keep | Incorrect docs (Medium) | Fixed | Aligned `specialists.subagent_authority_enforcement` and `subagent_domain_mismatch` scope across `docs/configuration.md`, `docs/how-it-works.md`, `skills/steward-orchestrate/SKILL.md`, and `.stewardkit/specialists/coordinator/SKILL.md` (updating `generated_at`) to match `internal/hooks/guard_subagent.go` verbatim. |
 | `P7-L7-3` | Keep | Incorrect docs (Low) | Fixed | Aligned `non_convergence` and `workflow.non_convergence_mode` (`off`/`advisory`/`enforce`) parity across `docs/how-it-works.md`, `docs/configuration.md`, and `.stewardkit/specialists/coordinator/SKILL.md`. |
+| `P8-L3-1` | Keep | Bug / Policy sovereignty (High) | Fixed | Aligned `(b) sweep_gate`-owned `CommitStatus` checks in `checkWorkflowDeliveryGate` (`internal/hooks/guard_workflow.go`) with `checkPrePushWorkflowState` to accept `SWEPT_CLEAN`, `DELIVERABLE`, and `DELIVERED` while keeping `Phase == S10` enforced in `(a) wfProblems`, pinned in `TestWorkflowDeliveryGateSovereigntySplit`. |
+| `P8-L3-2` | Keep | Bug / Policy parity (Medium) | Fixed | Added `zeroChangeExit bool` parity to `checkWorkflowDeliveryGate` (`wf.SweepGate != "off" && !zeroChangeExit`) and `checkEveryCommitPRReceiptWithAdvisory` (fail-closed `err == nil && vRes != nil && vRes.ZeroChangeExit` plus `{treeHash, zeroChangeExit}` cache key) across `internal/hooks/guard_workflow.go` and `internal/hooks/guard_subagent.go`, updated all direct test call sites, and pinned unit and end-to-end exempt-only coverage in `TestWorkflowDeliveryGateSovereigntySplit`. |
 | `L7-4` | Dropped | — | Dropped | Protected `docs/intent.md` high-level wording — Dropped: Left untouched per zero-friction directive while detailed rules are aligned across all sibling docs, skills, and specialists. |
 | `L7-5-intent` | Dropped | — | Dropped | Protected `docs/intent.md` high-level wording — Dropped: Left untouched per zero-friction directive while detailed rules are aligned across all sibling docs, skills, and specialists. |
 | `R23-CR-2` | Keep | Incorrect docs (Medium) | Fixed | Replaced both hardcoded `>= flagship/high` literals inside the `stewardkit spec save` provenance parenthetical in `docs/configuration.md` with the effective `architect` floor resolved via `skills.ResolveEffectiveDomainFloor` (default `flagship / high`, honoring `.domains.architect` overrides and `specialists.model_floor_enforcement`). |

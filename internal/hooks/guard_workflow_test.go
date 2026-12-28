@@ -1165,7 +1165,7 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 		cfgSMOff := makeWorkflowTestConfig("strict")
 		cfgSMOff.Workflow.StateMachine = "off"
 		cfgSMOff.Workflow.SweepGate = "enforce"
-		if wfProbs, sweepProbs := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, cfgSMOff, GuardOptions{HomeDir: home, Config: cfgSMOff, Env: env}); len(wfProbs) != 0 || len(sweepProbs) != 0 {
+		if wfProbs, sweepProbs := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, false, cfgSMOff, GuardOptions{HomeDir: home, Config: cfgSMOff, Env: env}); len(wfProbs) != 0 || len(sweepProbs) != 0 {
 			t.Fatalf("state_machine=off delivery gate = (wf=%v, sweep=%v), want (nil, nil)", wfProbs, sweepProbs)
 		}
 
@@ -1178,7 +1178,7 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 			PlanConfirmed:          true,
 			BoundNonExemptTreeHash: staleTree,
 		})
-		if wfProbs, sweepProbs := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, cfg, gOpts); len(wfProbs) != 0 || !strings.Contains(strings.Join(sweepProbs, "; "), "bound_non_exempt_tree_hash") {
+		if wfProbs, sweepProbs := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, false, cfg, gOpts); len(wfProbs) != 0 || !strings.Contains(strings.Join(sweepProbs, "; "), "bound_non_exempt_tree_hash") {
 			t.Fatalf("stale BoundNonExemptTreeHash delivery gate = (wf=%v, sweep=%v), want sweep fail", wfProbs, sweepProbs)
 		}
 
@@ -1192,7 +1192,7 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 			BoundNonExemptTreeHash: liveTree,
 			Tasks:                  []sweepreceipt.WorkflowTask{{ID: "pre1", Title: "Pre", Slot: sweepreceipt.TaskSlotPreLoop, Status: sweepreceipt.TaskStatusPending}},
 		})
-		if wfProbs, sweepProbs := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, cfg, gOpts); len(sweepProbs) != 0 || !strings.Contains(strings.Join(wfProbs, "; "), "pre_loop task") {
+		if wfProbs, sweepProbs := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, false, cfg, gOpts); len(sweepProbs) != 0 || !strings.Contains(strings.Join(wfProbs, "; "), "pre_loop task") {
 			t.Fatalf("pending pre_loop delivery gate = (wf=%v, sweep=%v), want wf fail", wfProbs, sweepProbs)
 		}
 
@@ -1206,7 +1206,7 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 			BoundNonExemptTreeHash: liveTree,
 			Tasks:                  []sweepreceipt.WorkflowTask{{ID: "in1", Title: "In", Slot: sweepreceipt.TaskSlotInLoop, Status: sweepreceipt.TaskStatusPending, BoundTreeHash: liveTree}},
 		})
-		if wfProbs, sweepProbs := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, cfg, gOpts); len(sweepProbs) != 0 || !strings.Contains(strings.Join(wfProbs, "; "), "in_loop task") {
+		if wfProbs, sweepProbs := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, false, cfg, gOpts); len(sweepProbs) != 0 || !strings.Contains(strings.Join(wfProbs, "; "), "in_loop task") {
 			t.Fatalf("pending in_loop delivery gate = (wf=%v, sweep=%v), want wf fail", wfProbs, sweepProbs)
 		}
 
@@ -1223,7 +1223,7 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 				{ID: "post1", Title: "Post", Slot: sweepreceipt.TaskSlotPostLoop, Status: sweepreceipt.TaskStatusPending},
 			},
 		})
-		if wfProbs, sweepProbs := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, cfg, gOpts); len(sweepProbs) != 0 || !strings.Contains(strings.Join(wfProbs, "; "), "post_loop task") {
+		if wfProbs, sweepProbs := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, false, cfg, gOpts); len(sweepProbs) != 0 || !strings.Contains(strings.Join(wfProbs, "; "), "post_loop task") {
 			t.Fatalf("pending post_loop delivery gate = (wf=%v, sweep=%v), want wf fail", wfProbs, sweepProbs)
 		}
 
@@ -1240,7 +1240,7 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 				{ID: "post1", Title: "Post", Slot: sweepreceipt.TaskSlotPostLoop, Status: sweepreceipt.TaskStatusClean},
 			},
 		})
-		if wfProbs, sweepProbs := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, cfg, gOpts); len(wfProbs) != 0 || len(sweepProbs) != 0 {
+		if wfProbs, sweepProbs := checkWorkflowDeliveryGate(repo, "feat/r3b-wf", liveTree, false, cfg, gOpts); len(wfProbs) != 0 || len(sweepProbs) != 0 {
 			t.Fatalf("clean delivery gate = (wf=%v, sweep=%v), want (nil, nil)", wfProbs, sweepProbs)
 		}
 	})
@@ -1386,10 +1386,10 @@ func TestGuardDeliveryGateMissingWorkflowAndRunGitFailClosed(t *testing.T) {
 	gOpts := GuardOptions{HomeDir: home, Config: cfg, Env: env}
 
 	t.Run("detached_head_and_missing_workflow_fail_closed", func(t *testing.T) {
-		if wfProbs, sweepProbs := checkWorkflowDeliveryGate(repo, "HEAD", "", cfg, gOpts); len(sweepProbs) != 0 || !strings.Contains(strings.Join(wfProbs, "; "), sweepreceipt.ErrCodeWorkflowDetachedHead) {
+		if wfProbs, sweepProbs := checkWorkflowDeliveryGate(repo, "HEAD", "", false, cfg, gOpts); len(sweepProbs) != 0 || !strings.Contains(strings.Join(wfProbs, "; "), sweepreceipt.ErrCodeWorkflowDetachedHead) {
 			t.Fatalf("checkWorkflowDeliveryGate(HEAD) = (wf=%v, sweep=%v), want workflow_detached_head", wfProbs, sweepProbs)
 		}
-		if wfProbs, sweepProbs := checkWorkflowDeliveryGate(repo, "feat/uninit-alias", "", cfg, gOpts); len(sweepProbs) != 0 || !strings.Contains(strings.Join(wfProbs, "; "), sweepreceipt.ErrCodeWorkflowPlanMissing) {
+		if wfProbs, sweepProbs := checkWorkflowDeliveryGate(repo, "feat/uninit-alias", "", false, cfg, gOpts); len(sweepProbs) != 0 || !strings.Contains(strings.Join(wfProbs, "; "), sweepreceipt.ErrCodeWorkflowPlanMissing) {
 			t.Fatalf("checkWorkflowDeliveryGate(uninit) = (wf=%v, sweep=%v), want workflow_plan_missing", wfProbs, sweepProbs)
 		}
 
@@ -1402,14 +1402,14 @@ func TestGuardDeliveryGateMissingWorkflowAndRunGitFailClosed(t *testing.T) {
 		if err := exec.Command("git", "-C", detachedRepo, "checkout", "--detach", strings.TrimSpace(string(detSHAOut))).Run(); err != nil {
 			t.Fatalf("checkout --detach: %v", err)
 		}
-		if wfProbs, sweepProbs := checkWorkflowDeliveryGate(detachedRepo, "", "", cfg, gOpts); len(sweepProbs) != 0 || !strings.Contains(strings.Join(wfProbs, "; "), sweepreceipt.ErrCodeWorkflowDetachedHead) {
+		if wfProbs, sweepProbs := checkWorkflowDeliveryGate(detachedRepo, "", "", false, cfg, gOpts); len(sweepProbs) != 0 || !strings.Contains(strings.Join(wfProbs, "; "), sweepreceipt.ErrCodeWorkflowDetachedHead) {
 			t.Fatalf("checkWorkflowDeliveryGate(detached repo) = (wf=%v, sweep=%v), want workflow_detached_head", wfProbs, sweepProbs)
 		}
 
 		// state_machine=off preserves U2 early return.
 		cfgOff := makeWorkflowTestConfig("strict")
 		cfgOff.Workflow.StateMachine = "off"
-		if wfProbs, sweepProbs := checkWorkflowDeliveryGate(detachedRepo, "", "", cfgOff, GuardOptions{HomeDir: home, Config: cfgOff, Env: env}); len(wfProbs) != 0 || len(sweepProbs) != 0 {
+		if wfProbs, sweepProbs := checkWorkflowDeliveryGate(detachedRepo, "", "", false, cfgOff, GuardOptions{HomeDir: home, Config: cfgOff, Env: env}); len(wfProbs) != 0 || len(sweepProbs) != 0 {
 			t.Fatalf("checkWorkflowDeliveryGate(state_machine=off) = (wf=%v, sweep=%v), want (nil, nil)", wfProbs, sweepProbs)
 		}
 	})
@@ -2008,7 +2008,7 @@ func TestWorkflowFailClosedS0UnknownPhasesLockedS4AndDeliveryPhase(t *testing.T)
 			PlanConfirmed: true,
 			History:       []sweepreceipt.WorkflowTransitionEntry{{From: sweepreceipt.WorkflowPhaseS0, To: ph, Event: "seed", Timestamp: nowTS}},
 		})
-		if wfProbs, sweepProbs := checkWorkflowDeliveryGate(repo, "feat/fail-closed", "", cfg, gOpts); len(sweepProbs) != 0 || !strings.Contains(strings.Join(wfProbs, "; "), "advance to S10") {
+		if wfProbs, sweepProbs := checkWorkflowDeliveryGate(repo, "feat/fail-closed", "", false, cfg, gOpts); len(sweepProbs) != 0 || !strings.Contains(strings.Join(wfProbs, "; "), "advance to S10") {
 			t.Errorf("checkWorkflowDeliveryGate(phase=%s, DELIVERABLE) = (wf=%v, sweep=%v), want wf fail mentioning advance to S10", ph, wfProbs, sweepProbs)
 		}
 	}
@@ -2021,7 +2021,7 @@ func TestWorkflowFailClosedS0UnknownPhasesLockedS4AndDeliveryPhase(t *testing.T)
 		PlanConfirmed: true,
 		History:       []sweepreceipt.WorkflowTransitionEntry{{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS10, Event: "seed", Timestamp: nowTS}},
 	})
-	if wfProbs, sweepProbs := checkWorkflowDeliveryGate(repo, "feat/fail-closed", "", cfg, gOpts); len(wfProbs) != 0 || len(sweepProbs) != 0 {
+	if wfProbs, sweepProbs := checkWorkflowDeliveryGate(repo, "feat/fail-closed", "", false, cfg, gOpts); len(wfProbs) != 0 || len(sweepProbs) != 0 {
 		t.Errorf("checkWorkflowDeliveryGate(S10, DELIVERABLE) = (wf=%v, sweep=%v), want (nil, nil)", wfProbs, sweepProbs)
 	}
 }
@@ -2448,18 +2448,18 @@ func TestWorkflowDeliveryGateSovereigntySplit(t *testing.T) {
 		t.Fatalf("(1ii) got reqs=%+v adv=%q, want sweep_receipt_unverified/AllowActionGitMutate", reqs, adv)
 	}
 
-	// (1iii) combined phase != S10 + stale BoundNonExemptTreeHash + non-DELIVERABLE CommitStatus
+	// (1iii) combined phase != S10 + stale BoundNonExemptTreeHash + non-clean CommitStatus
 	// emits workflow advisory AND still blocks with sweep_receipt_unverified.
 	seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
 		Branch:                 "feat/del-split",
 		BaseRef:                "main",
 		Phase:                  sweepreceipt.WorkflowPhaseS8,
-		CommitStatus:           sweepreceipt.CommitStatusSweptClean,
+		CommitStatus:           sweepreceipt.CommitStatusCommittedUnswept,
 		PlanMode:               sweepreceipt.PlanModeDetailed,
 		PlanConfirmed:          true,
 		BoundNonExemptTreeHash: staleTree,
 	})
-	wfP, swP := checkWorkflowDeliveryGate(repo, "feat/del-split", liveTree, cfgAdvEnf, optsAdvEnf)
+	wfP, swP := checkWorkflowDeliveryGate(repo, "feat/del-split", liveTree, false, cfgAdvEnf, optsAdvEnf)
 	if len(wfP) == 0 || len(swP) == 0 {
 		t.Fatalf("(1iii direct) want both wfProblems and sweepProblems, got wf=%v sweep=%v", wfP, swP)
 	}
@@ -2513,13 +2513,13 @@ func TestWorkflowDeliveryGateSovereigntySplit(t *testing.T) {
 	cfgEnfOff.Workflow.SweepGate = "off"
 	optsEnfOff := GuardOptions{HomeDir: home, Config: cfgEnfOff, Env: env}
 
-	// (3i) S10 + non-DELIVERABLE CommitStatus + stale BoundNonExemptTreeHash + stale in_loop BoundTreeHash
+	// (3i) S10 + non-clean CommitStatus + stale BoundNonExemptTreeHash + stale in_loop BoundTreeHash
 	// passes with zero errors and zero advisories.
 	seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
 		Branch:                 "feat/del-split",
 		BaseRef:                "main",
 		Phase:                  sweepreceipt.WorkflowPhaseS10,
-		CommitStatus:           sweepreceipt.CommitStatusSweptClean,
+		CommitStatus:           sweepreceipt.CommitStatusCommittedUnswept,
 		PlanMode:               sweepreceipt.PlanModeDetailed,
 		PlanConfirmed:          true,
 		BoundNonExemptTreeHash: staleTree,
@@ -2544,6 +2544,217 @@ func TestWorkflowDeliveryGateSovereigntySplit(t *testing.T) {
 	if !hasRule(reqs, "workflow_delivery_blocked", sweepreceipt.AllowActionWorkflowOverride) || adv != "" {
 		t.Fatalf("(3ii) got reqs=%+v adv=%q, want workflow_delivery_blocked and no adv", reqs, adv)
 	}
+
+	cfgStrictEnf := makeWorkflowTestConfig("strict")
+	cfgStrictEnf.Git.PushPolicy = "every-commit"
+	cfgStrictEnf.Workflow.StateMachine = "enforce"
+	cfgStrictEnf.Workflow.SweepGate = "enforce"
+	optsStrictEnf := GuardOptions{HomeDir: home, Config: cfgStrictEnf, Env: env}
+
+	t.Run("P8_L3_1a_StandardEveryCommitS8SweptClean", func(t *testing.T) {
+		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+			Branch:                 "feat/del-split",
+			BaseRef:                "main",
+			Phase:                  sweepreceipt.WorkflowPhaseS8,
+			CommitStatus:           sweepreceipt.CommitStatusSweptClean,
+			PlanMode:               sweepreceipt.PlanModeDetailed,
+			PlanConfirmed:          true,
+			BoundNonExemptTreeHash: liveTree,
+			Tasks:                  []sweepreceipt.WorkflowTask{{ID: "in-1", Title: "In", Slot: sweepreceipt.TaskSlotInLoop, Status: sweepreceipt.TaskStatusClean, BoundTreeHash: liveTree}},
+		})
+		wfP, swP := checkWorkflowDeliveryGate(repo, "feat/del-split", liveTree, false, cfgAdvEnf, optsAdvEnf)
+		if len(wfP) == 0 || len(swP) != 0 {
+			t.Fatalf("direct check got wf=%v sweep=%v, want non-empty wf and empty sweep", wfP, swP)
+		}
+		reqs, adv := checkEveryCommitPRReceiptWithAdvisory(ctx, prCmds, repo, cfgAdvEnf, optsAdvEnf, false)
+		if len(reqs) != 0 || !strings.Contains(adv, "PR delivery workflow advisory") || strings.Contains(adv, "PR delivery sweep advisory") {
+			t.Fatalf("got reqs=%+v adv=%q, want allow + workflow advisory only", reqs, adv)
+		}
+	})
+
+	t.Run("P8_L3_1b_StrictEveryCommitS8SweptCleanWorkflowOverride", func(t *testing.T) {
+		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+			Branch:                 "feat/del-split",
+			BaseRef:                "main",
+			Phase:                  sweepreceipt.WorkflowPhaseS8,
+			CommitStatus:           sweepreceipt.CommitStatusSweptClean,
+			PlanMode:               sweepreceipt.PlanModeDetailed,
+			PlanConfirmed:          true,
+			BoundNonExemptTreeHash: liveTree,
+			Tasks:                  []sweepreceipt.WorkflowTask{{ID: "in-1", Title: "In", Slot: sweepreceipt.TaskSlotInLoop, Status: sweepreceipt.TaskStatusClean, BoundTreeHash: liveTree}},
+		})
+		reqs, adv := checkEveryCommitPRReceiptWithAdvisory(ctx, prCmds, repo, cfgStrictEnf, optsStrictEnf, false)
+		if len(reqs) != 1 || reqs[0].rule != "workflow_delivery_blocked" || reqs[0].action != sweepreceipt.AllowActionWorkflowOverride || hasRule(reqs, "sweep_receipt_unverified", "") || adv != "" {
+			t.Fatalf("got reqs=%+v adv=%q, want single workflow_delivery_blocked/AllowActionWorkflowOverride", reqs, adv)
+		}
+		if _, gerr := sweepreceipt.GrantAllowOnce(ctx, repo, sweepreceipt.AllowOnceOptions{
+			Action:  sweepreceipt.AllowActionWorkflowOverride,
+			Reason:  "test workflow override",
+			HomeDir: home,
+			Config:  cfgStrictEnf,
+			Env:     env,
+		}); gerr != nil {
+			t.Fatalf("GrantAllowOnce: %v", gerr)
+		}
+		dec, rerr := resolveRequiredAllowOnce(ctx, repo, repo, cfgStrictEnf, GuardEventPreToolUse, GuardInput{ToolName: "Bash"}, optsStrictEnf, reqs, "grant")
+		if rerr != nil || dec == nil || dec.Decision != GuardDecisionAllow || !dec.AllowOnceConsumed {
+			t.Fatalf("resolveRequiredAllowOnce = (%+v, %v), want allow with AllowOnceConsumed=true", dec, rerr)
+		}
+	})
+
+	t.Run("P8_L3_1c_S10CommittedUnsweptBlocksSweepReceiptUnverified", func(t *testing.T) {
+		seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+			Branch:                 "feat/del-split",
+			BaseRef:                "main",
+			Phase:                  sweepreceipt.WorkflowPhaseS10,
+			CommitStatus:           sweepreceipt.CommitStatusCommittedUnswept,
+			PlanMode:               sweepreceipt.PlanModeDetailed,
+			PlanConfirmed:          true,
+			BoundNonExemptTreeHash: liveTree,
+		})
+		wfP, swP := checkWorkflowDeliveryGate(repo, "feat/del-split", liveTree, false, cfgStrictEnf, optsStrictEnf)
+		if len(wfP) != 0 || len(swP) != 1 || !strings.Contains(swP[0], "COMMITTED_UNSWEPT") {
+			t.Fatalf("direct check got wf=%v sweep=%v, want empty wf and single COMMITTED_UNSWEPT sweep problem", wfP, swP)
+		}
+		reqs, adv := checkEveryCommitPRReceiptWithAdvisory(ctx, prCmds, repo, cfgStrictEnf, optsStrictEnf, false)
+		if len(reqs) != 1 || reqs[0].rule != "sweep_receipt_unverified" || reqs[0].action != sweepreceipt.AllowActionGitMutate || adv != "" {
+			t.Fatalf("got reqs=%+v adv=%q, want single sweep_receipt_unverified/AllowActionGitMutate", reqs, adv)
+		}
+	})
+
+	exemptRepo := initWorkflowGitRepo(t, "feat/exempt-only")
+	exemptHome := t.TempDir()
+	exemptEnv := map[string]string{"HOME": exemptHome}
+	writeTestFile(t, filepath.Join(exemptRepo, "docs", "findings.md"), "# Findings\n", 0o644)
+	runTestGit(t, exemptRepo, "add", "docs/findings.md")
+	runTestGit(t, exemptRepo, "commit", "-m", "docs: exempt only")
+	exemptOpts := GuardOptions{HomeDir: exemptHome, Config: cfgStrictEnf, Env: exemptEnv}
+
+	t.Run("P8_L3_2a_ZeroChangeExitSkipsSweepProblems", func(t *testing.T) {
+		for _, boundHash := range []string{"", staleTree} {
+			seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+				Branch:                 "feat/del-split",
+				BaseRef:                "main",
+				Phase:                  sweepreceipt.WorkflowPhaseS10,
+				CommitStatus:           sweepreceipt.CommitStatusUncommitted,
+				PlanMode:               sweepreceipt.PlanModeDetailed,
+				PlanConfirmed:          true,
+				BoundNonExemptTreeHash: boundHash,
+				Tasks:                  []sweepreceipt.WorkflowTask{{ID: "in-1", Title: "In", Slot: sweepreceipt.TaskSlotInLoop, Status: sweepreceipt.TaskStatusClean, BoundTreeHash: staleTree}},
+			})
+			wfP, swP := checkWorkflowDeliveryGate(repo, "feat/del-split", liveTree, true, cfgStrictEnf, optsStrictEnf)
+			if len(wfP) != 0 || len(swP) != 0 {
+				t.Fatalf("zeroChangeExit=true boundHash=%q got wf=%v sweep=%v, want (nil, nil)", boundHash, wfP, swP)
+			}
+			wfP, swP = checkWorkflowDeliveryGate(repo, "feat/del-split", liveTree, false, cfgStrictEnf, optsStrictEnf)
+			if len(wfP) != 0 || len(swP) == 0 {
+				t.Fatalf("zeroChangeExit=false boundHash=%q got wf=%v sweep=%v, want empty wf and non-empty sweep", boundHash, wfP, swP)
+			}
+		}
+
+		// End-to-end every-commit exempt-only branch (no sweep receipt stamped).
+		seedWorkflowState(t, exemptRepo, exemptHome, &sweepreceipt.BranchWorkflowState{
+			Branch:                 "feat/exempt-only",
+			BaseRef:                "main",
+			Phase:                  sweepreceipt.WorkflowPhaseS10,
+			CommitStatus:           sweepreceipt.CommitStatusUncommitted,
+			PlanMode:               sweepreceipt.PlanModeDetailed,
+			PlanConfirmed:          true,
+			BoundNonExemptTreeHash: staleTree,
+			Tasks:                  []sweepreceipt.WorkflowTask{{ID: "in-1", Title: "In", Slot: sweepreceipt.TaskSlotInLoop, Status: sweepreceipt.TaskStatusClean, BoundTreeHash: staleTree}},
+		})
+		reqs, adv := checkEveryCommitPRReceiptWithAdvisory(ctx, prCmds, exemptRepo, cfgStrictEnf, exemptOpts, false)
+		if len(reqs) != 0 || adv != "" {
+			t.Fatalf("exempt-only got reqs=%+v adv=%q, want allow with no advisory", reqs, adv)
+		}
+
+		// Multi-base cache-key isolation: exempt-only base (zeroChangeExit=true) followed by invalid base (zeroChangeExit=false).
+		multiCmds := []parsedShellCmd{
+			{bin: "gh", rawArgs: []string{"pr", "create", "--base", "main", "--title", "test"}},
+			{bin: "gh", rawArgs: []string{"pr", "create", "--base", "HEAD", "--title", "test"}},
+		}
+		reqs, adv = checkEveryCommitPRReceiptWithAdvisory(ctx, multiCmds, exemptRepo, cfgStrictEnf, exemptOpts, false)
+		if !hasRule(reqs, "sweep_receipt_unverified", sweepreceipt.AllowActionGitMutate) {
+			t.Fatalf("multi-base got reqs=%+v adv=%q, want sweep_receipt_unverified", reqs, adv)
+		}
+		foundReason := false
+		for _, r := range reqs {
+			if r.rule == "sweep_receipt_unverified" && strings.Contains(r.reason, "HEAD") && strings.Contains(r.reason, "UNCOMMITTED") {
+				foundReason = true
+			}
+		}
+		if !foundReason {
+			t.Fatalf("multi-base sweep_receipt_unverified reason missing base-ref error and UNCOMMITTED status: %+v", reqs)
+		}
+	})
+
+	t.Run("P8_L3_2b_ZeroChangeExitStillEnforcesStateMachinePartA", func(t *testing.T) {
+		unitCases := []struct {
+			name string
+			st   *sweepreceipt.BranchWorkflowState
+			want string
+		}{
+			{
+				name: "phase_s8",
+				st: &sweepreceipt.BranchWorkflowState{
+					Branch:                 "feat/del-split",
+					BaseRef:                "main",
+					Phase:                  sweepreceipt.WorkflowPhaseS8,
+					CommitStatus:           sweepreceipt.CommitStatusUncommitted,
+					PlanMode:               sweepreceipt.PlanModeDetailed,
+					PlanConfirmed:          true,
+					BoundNonExemptTreeHash: staleTree,
+				},
+				want: "advance to S10",
+			},
+			{
+				name: "plan_mode_discovery",
+				st: &sweepreceipt.BranchWorkflowState{
+					Branch:        "feat/del-split",
+					BaseRef:       "main",
+					Phase:         sweepreceipt.WorkflowPhaseS10,
+					CommitStatus:  sweepreceipt.CommitStatusUncommitted,
+					PlanMode:      sweepreceipt.PlanModeDiscovery,
+					PlanConfirmed: true,
+				},
+				want: "plan_mode=discovery",
+			},
+			{
+				name: "non_clean_in_loop_task",
+				st: &sweepreceipt.BranchWorkflowState{
+					Branch:        "feat/del-split",
+					BaseRef:       "main",
+					Phase:         sweepreceipt.WorkflowPhaseS10,
+					CommitStatus:  sweepreceipt.CommitStatusUncommitted,
+					PlanMode:      sweepreceipt.PlanModeDetailed,
+					PlanConfirmed: true,
+					Tasks:         []sweepreceipt.WorkflowTask{{ID: "in-1", Title: "In", Slot: sweepreceipt.TaskSlotInLoop, Status: sweepreceipt.TaskStatusPending, BoundTreeHash: staleTree}},
+				},
+				want: "in_loop task",
+			},
+		}
+		for _, tc := range unitCases {
+			seedWorkflowState(t, repo, home, tc.st)
+			wfP, swP := checkWorkflowDeliveryGate(repo, "feat/del-split", liveTree, true, cfgStrictEnf, optsStrictEnf)
+			if len(swP) != 0 || !strings.Contains(strings.Join(wfP, "; "), tc.want) {
+				t.Fatalf("%s: got wf=%v sweep=%v, want wf containing %q and empty sweep", tc.name, wfP, swP, tc.want)
+			}
+		}
+
+		// End-to-end exempt-only branch in S8 still blocks with workflow_delivery_blocked.
+		seedWorkflowState(t, exemptRepo, exemptHome, &sweepreceipt.BranchWorkflowState{
+			Branch:        "feat/exempt-only",
+			BaseRef:       "main",
+			Phase:         sweepreceipt.WorkflowPhaseS8,
+			CommitStatus:  sweepreceipt.CommitStatusUncommitted,
+			PlanMode:      sweepreceipt.PlanModeDetailed,
+			PlanConfirmed: true,
+		})
+		reqs, adv := checkEveryCommitPRReceiptWithAdvisory(ctx, prCmds, exemptRepo, cfgStrictEnf, exemptOpts, false)
+		if len(reqs) != 1 || reqs[0].rule != "workflow_delivery_blocked" || reqs[0].action != sweepreceipt.AllowActionWorkflowOverride || hasRule(reqs, "sweep_receipt_unverified", "") || adv != "" {
+			t.Fatalf("exempt-only S8 got reqs=%+v adv=%q, want single workflow_delivery_blocked/AllowActionWorkflowOverride", reqs, adv)
+		}
+	})
 }
 
 func TestWorkflowPlanConfirmStopLatchSkippedWhenStateMachineOff(t *testing.T) {
