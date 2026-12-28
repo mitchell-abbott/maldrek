@@ -151,28 +151,28 @@ func TestCheckWorkflowDeliveryGateSweepGateModesAndHelpers(t *testing.T) {
 		}},
 	})
 
-	// sweep_gate = enforce blocks.
+	// sweep_gate = enforce returns sweepProblems (no wfProblems).
 	cfgEnf := makeWorkflowTestConfig("strict")
 	cfgEnf.Workflow.StateMachine = "enforce"
 	cfgEnf.Workflow.SweepGate = "enforce"
-	if ok, detail, adv := checkWorkflowDeliveryGate(repo, "feat/m1-7-delivery", liveTree, cfgEnf, GuardOptions{HomeDir: home, Config: cfgEnf, Env: env}); ok || detail == "" || adv != "" {
-		t.Fatalf("sweep_gate=enforce = (%v, %q, %q), want block", ok, detail, adv)
+	if wfProbs, sweepProbs := checkWorkflowDeliveryGate(repo, "feat/m1-7-delivery", liveTree, cfgEnf, GuardOptions{HomeDir: home, Config: cfgEnf, Env: env}); len(wfProbs) != 0 || len(sweepProbs) == 0 {
+		t.Fatalf("sweep_gate=enforce = (wf=%v, sweep=%v), want empty wf and non-empty sweep", wfProbs, sweepProbs)
 	}
 
-	// sweep_gate = advisory allows with advisory string.
+	// sweep_gate = advisory still reports sweepProblems for caller routing (empty wfProblems).
 	cfgAdv := makeWorkflowTestConfig("strict")
 	cfgAdv.Workflow.StateMachine = "enforce"
 	cfgAdv.Workflow.SweepGate = "advisory"
-	if ok, detail, adv := checkWorkflowDeliveryGate(repo, "feat/m1-7-delivery", liveTree, cfgAdv, GuardOptions{HomeDir: home, Config: cfgAdv, Env: env}); !ok || detail != "" || !strings.HasPrefix(adv, "PR delivery sweep advisory (workflow tree-hash): ") {
-		t.Fatalf("sweep_gate=advisory = (%v, %q, %q), want allow with advisory", ok, detail, adv)
+	if wfProbs, sweepProbs := checkWorkflowDeliveryGate(repo, "feat/m1-7-delivery", liveTree, cfgAdv, GuardOptions{HomeDir: home, Config: cfgAdv, Env: env}); len(wfProbs) != 0 || len(sweepProbs) == 0 {
+		t.Fatalf("sweep_gate=advisory = (wf=%v, sweep=%v), want empty wf and non-empty sweep", wfProbs, sweepProbs)
 	}
 
 	// sweep_gate = off skips tree-hash checks.
 	cfgOff := makeWorkflowTestConfig("strict")
 	cfgOff.Workflow.StateMachine = "enforce"
 	cfgOff.Workflow.SweepGate = "off"
-	if ok, detail, adv := checkWorkflowDeliveryGate(repo, "feat/m1-7-delivery", liveTree, cfgOff, GuardOptions{HomeDir: home, Config: cfgOff, Env: env}); !ok || detail != "" || adv != "" {
-		t.Fatalf("sweep_gate=off = (%v, %q, %q), want allow no advisory", ok, detail, adv)
+	if wfProbs, sweepProbs := checkWorkflowDeliveryGate(repo, "feat/m1-7-delivery", liveTree, cfgOff, GuardOptions{HomeDir: home, Config: cfgOff, Env: env}); len(wfProbs) != 0 || len(sweepProbs) != 0 {
+		t.Fatalf("sweep_gate=off = (wf=%v, sweep=%v), want (nil, nil)", wfProbs, sweepProbs)
 	}
 
 	// Shared helpers: resolveWorkflowBaseRefFallback, prePushMetaKey, lookupPrePushBranchMeta.

@@ -952,15 +952,16 @@ func lookupPrePushBranchMeta(metaBySHA map[string]prePushBranchMeta, sha, effect
 	return meta, ok
 }
 
-// checkWorkflowDeliveryGate verifies DELIVERABLE/DELIVERED, tree-hash binding,
-// and clean pre_loop/in_loop/post_loop tasks when a branch workflow state exists.
+// checkWorkflowDeliveryGate verifies workflow delivery readiness, partitioning
+// failures into independent (a) state_machine-owned wfProblems and
+// (b) sweep_gate-owned sweepProblems (mirroring checkPrePushWorkflowState).
 func checkWorkflowDeliveryGate(
 	resolvedRoot, branch, liveTreeHash string,
 	cfg *config.Config,
 	opts GuardOptions,
-) (ok bool, detail string, sweepAdv string) {
+) (wfProblems []string, sweepProblems []string) {
 	if cfg == nil || cfg.Mode == config.ModeExcluded || cfg.EffectiveWorkflow().StateMachine == "off" {
-		return true, "", ""
+		return nil, nil
 	}
 	branch = strings.TrimSpace(branch)
 	if branch == "" {
@@ -968,59 +969,51 @@ func checkWorkflowDeliveryGate(
 		branch = strings.TrimSpace(branch)
 	}
 	if branch == "" || strings.EqualFold(branch, "HEAD") {
-		return false, fmt.Sprintf("%s: HEAD is detached or branch cannot be determined; check out a feature branch and run 'stewardkit workflow init'", sweepreceipt.ErrCodeWorkflowDetachedHead), ""
+		return []string{fmt.Sprintf("%s: HEAD is detached or branch cannot be determined; check out a feature branch and run 'stewardkit workflow init'", sweepreceipt.ErrCodeWorkflowDetachedHead)}, nil
 	}
 	state, found, err := readWorkflowStatePureFS(resolvedRoot, branch, cfg, opts)
 	if err != nil {
-		return false, fmt.Sprintf("unable to inspect workflow state for %q: %s", prescreens.RedactSecretsInText(branch), prescreens.RedactSecretsInText(err.Error())), ""
+		return []string{fmt.Sprintf("unable to inspect workflow state for %q: %s", prescreens.RedactSecretsInText(branch), prescreens.RedactSecretsInText(err.Error()))}, nil
 	}
 	if !found {
-		return false, fmt.Sprintf("%s: no branch workflow exists for %q; run 'stewardkit workflow init --mode detailed|discovery'", sweepreceipt.ErrCodeWorkflowPlanMissing, prescreens.RedactSecretsInText(branch)), ""
+		return []string{fmt.Sprintf("%s: no branch workflow exists for %q; run 'stewardkit workflow init --mode detailed|discovery'", sweepreceipt.ErrCodeWorkflowPlanMissing, prescreens.RedactSecretsInText(branch))}, nil
 	}
+	safeBranch := prescreens.RedactSecretsInText(branch)
+	// (a) state_machine-owned checks (never early-return before (b)).
 	if state.PlanMode == sweepreceipt.PlanModeDiscovery {
-		return false, fmt.Sprintf("workflow branch %q is in plan_mode=discovery; promote to detailed before delivery", prescreens.RedactSecretsInText(branch)), ""
+		wfProblems = append(wfProblems, fmt.Sprintf("workflow branch %q is in plan_mode=discovery; promote to detailed before delivery", safeBranch))
 	}
 	if state.Phase != sweepreceipt.WorkflowPhaseS10 {
-		return false, fmt.Sprintf("workflow branch %q is in phase=%s (commit_status=%s); advance to S10 (DELIVERABLE) before delivery", prescreens.RedactSecretsInText(branch), prescreens.RedactSecretsInText(state.Phase), prescreens.RedactSecretsInText(state.CommitStatus)), ""
-	}
-	if state.CommitStatus != sweepreceipt.CommitStatusDeliverable && state.CommitStatus != sweepreceipt.CommitStatusDelivered {
-		return false, fmt.Sprintf("workflow branch %q is in commit_status=%s (phase=%s); advance to DELIVERABLE (S10) before delivery", prescreens.RedactSecretsInText(branch), state.CommitStatus, state.Phase), ""
+		wfProblems = append(wfProblems, fmt.Sprintf("workflow branch %q is in phase=%s (commit_status=%s); advance to S10 (DELIVERABLE) before delivery", safeBranch, prescreens.RedactSecretsInText(state.Phase), prescreens.RedactSecretsInText(state.CommitStatus)))
 	}
 	if clean, reason := allPreLoopTasksClean(state.Tasks); !clean {
-		return false, reason, ""
+		wfProblems = append(wfProblems, reason)
 	}
 	if clean, reason := allInLoopTasksClean(state.Tasks, ""); !clean {
-		return false, reason, ""
+		wfProblems = append(wfProblems, reason)
 	}
 	if clean, reason := allPostLoopTasksClean(state.Tasks); !clean {
-		return false, reason, ""
+		wfProblems = append(wfProblems, reason)
 	}
+	// (b) sweep_gate-owned checks (skipped when sweep_gate=off).
 	wf := cfg.EffectiveWorkflow()
 	if wf.SweepGate != "off" {
+		if state.CommitStatus != sweepreceipt.CommitStatusDeliverable && state.CommitStatus != sweepreceipt.CommitStatusDelivered {
+			sweepProblems = append(sweepProblems, fmt.Sprintf("workflow branch %q is in commit_status=%s (phase=%s); advance to DELIVERABLE (S10) before delivery", safeBranch, prescreens.RedactSecretsInText(state.CommitStatus), prescreens.RedactSecretsInText(state.Phase)))
+		}
 		inLoopTreeHash := strings.TrimSpace(liveTreeHash)
 		if inLoopTreeHash != "" {
-			var sweepMsgs []string
 			if strings.TrimSpace(state.BoundNonExemptTreeHash) != inLoopTreeHash {
-				sweepMsgs = append(sweepMsgs, fmt.Sprintf("workflow branch %q bound_non_exempt_tree_hash is missing or does not match live non_exempt_tree_hash", prescreens.RedactSecretsInText(branch)))
+				sweepProblems = append(sweepProblems, fmt.Sprintf("workflow branch %q bound_non_exempt_tree_hash is missing or does not match live non_exempt_tree_hash", safeBranch))
 			}
 			for _, t := range state.Tasks {
-				if t.Slot != sweepreceipt.TaskSlotInLoop || t.Status != sweepreceipt.TaskStatusClean {
-					continue
+				if t.Slot == sweepreceipt.TaskSlotInLoop && t.Status == sweepreceipt.TaskStatusClean && strings.TrimSpace(t.BoundTreeHash) != inLoopTreeHash {
+					sweepProblems = append(sweepProblems, fmt.Sprintf("in_loop task %q is missing or bound to stale tree hash", prescreens.RedactSecretsInText(t.ID)))
 				}
-				if strings.TrimSpace(t.BoundTreeHash) != inLoopTreeHash {
-					sweepMsgs = append(sweepMsgs, fmt.Sprintf("in_loop task %q is missing or bound to stale tree hash", prescreens.RedactSecretsInText(t.ID)))
-				}
-			}
-			if len(sweepMsgs) > 0 {
-				msg := strings.Join(sweepMsgs, "; ")
-				if wf.SweepGate == "advisory" {
-					return true, "", "PR delivery sweep advisory (workflow tree-hash): " + msg
-				}
-				return false, msg, ""
 			}
 		}
 	}
-	return true, "", ""
+	return wfProblems, sweepProblems
 }
 
 // checkPreCommitWorkflowState enforces Defense #9 in the native pre-commit hook

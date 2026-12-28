@@ -5602,13 +5602,9 @@ func checkEveryCommitPRReceiptWithAdvisory(
 		if wf.StateMachine != "off" {
 			if !wfChecked[liveTreeHash] {
 				wfChecked[liveTreeHash] = true
-				wfOK, wfDetail, wfSweepAdv := checkWorkflowDeliveryGate(resolvedRoot, curBranch, liveTreeHash, cfg, opts)
-				if !wfOK && wfDetail != "" {
-					wfProblems = append(wfProblems, wfDetail)
-				}
-				if wfSweepAdv != "" {
-					advisories = append(advisories, wfSweepAdv)
-				}
+				delWFProblems, delSweepProblems := checkWorkflowDeliveryGate(resolvedRoot, curBranch, liveTreeHash, cfg, opts)
+				wfProblems = append(wfProblems, delWFProblems...)
+				sweepProblems = append(sweepProblems, delSweepProblems...)
 			}
 		}
 	}

@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/item8-workflow-state-machine` | Dec 26, 2026, 3:55 PM CST | Ready for Sweep | Round 23 fixes (`R23-CR-2`, `R23-CR-3`) remediated in v29; run pre-commit fix-verify and fresh frozen re-sweep |
+| `feat/item8-workflow-state-machine` | Dec 26, 2026, 3:55 PM CST | Ready for Sweep | Pass 7 fixes (`P7-L4-1`–`P7-L7-3`) + Same-Turn Code↔Doc Parity Gate remediated in v30; run pre-commit fix-verify and fresh frozen re-sweep |
 
 ## Active Branch Steps & Kept Findings
 
@@ -258,6 +258,11 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `L8-5` | Keep | Incorrect docs / Specialist | Fixed | Pass 6 lane audit remediated in v28: synced repo specialist bodies and `generated_at` metadata across `.stewardkit/specialists/{coordinator,architect,git-workflow,triage}/SKILL.md`. |
 | `L2-1` | Dropped | — | Dropped | Self-inflicted CLI misuse — Dropped: Delivery gates already enforce non-self-ref base. |
 | `L7-1` | Dropped | — | Dropped | Protected `docs/intent.md` high-level wording — Dropped: Left untouched per zero-friction directive while detailed rules are aligned across all sibling docs, skills, and specialists. |
+| `P7-L4-1` | Keep | Bug / Policy sovereignty (Medium) | Fixed | Split `checkWorkflowDeliveryGate` into independent `(a) state_machine`-owned `wfProblems` and `(b) sweep_gate`-owned `sweepProblems` with zero early return between `(a)` and `(b)`, routed cleanly in `checkEveryCommitPRReceiptWithAdvisory`, updated unit-test call sites, and added `TestWorkflowDeliveryGateSovereigntySplit`. |
+| `P7-L4-2` | Keep | Bug / Test hardening (Low) | Fixed | Hardened `TestWorkflowPlanConfirmStopLatchSkippedWhenStateMachineOff` to use Stop-capable `HookFormatCursor`, `seedWorkflowState`, and an `enforce` positive control verifying denial and marker write before confirming both skip under `state_machine = "off"`. |
+| `P7-L7-1` | Keep | Incorrect docs (Medium) | Fixed | Aligned the annotated `~/.config/stewardkit/config.toml` example in `docs/configuration.md` with `DefaultUserConfigInitOptions()`/`DumpUserConfig()` and aligned `user-config backfill` profile-key omission prose across `docs/configuration.md` and `docs/how-it-works.md`. |
+| `P7-L7-2` | Keep | Incorrect docs (Medium) | Fixed | Aligned `specialists.subagent_authority_enforcement` and `subagent_domain_mismatch` scope across `docs/configuration.md`, `docs/how-it-works.md`, `skills/steward-orchestrate/SKILL.md`, and `.stewardkit/specialists/coordinator/SKILL.md` (updating `generated_at`) to match `internal/hooks/guard_subagent.go` verbatim. |
+| `P7-L7-3` | Keep | Incorrect docs (Low) | Fixed | Aligned `non_convergence` and `workflow.non_convergence_mode` (`off`/`advisory`/`enforce`) parity across `docs/how-it-works.md`, `docs/configuration.md`, and `.stewardkit/specialists/coordinator/SKILL.md`. |
 | `L7-4` | Dropped | — | Dropped | Protected `docs/intent.md` high-level wording — Dropped: Left untouched per zero-friction directive while detailed rules are aligned across all sibling docs, skills, and specialists. |
 | `L7-5-intent` | Dropped | — | Dropped | Protected `docs/intent.md` high-level wording — Dropped: Left untouched per zero-friction directive while detailed rules are aligned across all sibling docs, skills, and specialists. |
 | `R23-CR-2` | Keep | Incorrect docs (Medium) | Fixed | Replaced both hardcoded `>= flagship/high` literals inside the `stewardkit spec save` provenance parenthetical in `docs/configuration.md` with the effective `architect` floor resolved via `skills.ResolveEffectiveDomainFloor` (default `flagship / high`, honoring `.domains.architect` overrides and `specialists.model_floor_enforcement`). |
