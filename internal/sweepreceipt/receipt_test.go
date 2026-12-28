@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -1961,6 +1962,37 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 		}
 		if _, statErr := os.Stat(lockPath); !os.IsNotExist(statErr) {
 			t.Fatalf("allow_once.lock should be removed after stale recovery and unlock, statErr=%v", statErr)
+		}
+	})
+
+	t.Run("AllowOnceTransientWindowsLockErrClassification", func(t *testing.T) {
+		t.Parallel()
+		cases := []struct {
+			name string
+			goos string
+			err  error
+			want bool
+		}{
+			{"windows_perm", "windows", os.ErrPermission, true},
+			{"windows_access_denied", "windows", &os.PathError{Op: "open", Path: "x", Err: syscall.Errno(5)}, true},
+			{"windows_sharing_violation", "windows", &os.PathError{Op: "open", Path: "x", Err: syscall.Errno(32)}, true},
+			{"windows_lock_violation", "windows", &os.PathError{Op: "open", Path: "x", Err: syscall.Errno(33)}, true},
+			{"windows_nil", "windows", nil, false},
+			{"windows_exist", "windows", os.ErrExist, false},
+			{"windows_not_exist", "windows", os.ErrNotExist, false},
+			{"linux_perm", "linux", os.ErrPermission, false},
+			{"linux_errno5", "linux", &os.PathError{Op: "open", Path: "x", Err: syscall.Errno(5)}, false},
+			{"linux_errno32", "linux", &os.PathError{Op: "open", Path: "x", Err: syscall.Errno(32)}, false},
+			{"linux_errno33", "linux", &os.PathError{Op: "open", Path: "x", Err: syscall.Errno(33)}, false},
+			{"darwin_perm", "darwin", os.ErrPermission, false},
+			{"darwin_errno5", "darwin", &os.PathError{Op: "open", Path: "x", Err: syscall.Errno(5)}, false},
+			{"darwin_errno32", "darwin", &os.PathError{Op: "open", Path: "x", Err: syscall.Errno(32)}, false},
+			{"darwin_errno33", "darwin", &os.PathError{Op: "open", Path: "x", Err: syscall.Errno(33)}, false},
+		}
+		for _, tc := range cases {
+			if got := isTransientWindowsLockErr(tc.goos, tc.err); got != tc.want {
+				t.Errorf("%s: isTransientWindowsLockErr(%q, %v) = %v, want %v", tc.name, tc.goos, tc.err, got, tc.want)
+			}
 		}
 	})
 }

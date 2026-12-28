@@ -6,7 +6,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -22,6 +24,11 @@ const (
 	allowOnceLockStaleAge  = 15 * time.Second
 	allowOnceLockSleepBase = 2 * time.Millisecond
 	allowOnceLockSleepMax  = 25 * time.Millisecond
+	allowOnceUnlockRetries = 5
+
+	winErrAccessDenied     = syscall.Errno(5)
+	winErrSharingViolation = syscall.Errno(32)
+	winErrLockViolation    = syscall.Errno(33)
 
 	// Valid single-use escape-hatch action identifiers.
 	AllowActionLeadEdit         = "lead-edit"
@@ -394,6 +401,23 @@ func acquireStoreLock(
 	return acquireLockAt(ctx, loc.storeDir, lockFileName, label, nowFn)
 }
 
+func isTransientWindowsLockErr(goos string, err error) bool {
+	if goos != "windows" || err == nil {
+		return false
+	}
+	if errors.Is(err, os.ErrPermission) {
+		return true
+	}
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		switch errno {
+		case winErrAccessDenied, winErrSharingViolation, winErrLockViolation:
+			return true
+		}
+	}
+	return false
+}
+
 func acquireLockAt(
 	ctx context.Context,
 	dir, lockFileName, label string,
@@ -420,10 +444,24 @@ func acquireLockAt(
 		if err == nil {
 			_ = f.Close()
 			return func() {
-				_ = os.Remove(lockFullPath)
+				unlockSleep := allowOnceLockSleepBase
+				for attempt := 0; attempt < allowOnceUnlockRetries; attempt++ {
+					rmErr := os.Remove(lockFullPath)
+					if rmErr == nil || errors.Is(rmErr, os.ErrNotExist) || !isTransientWindowsLockErr(runtime.GOOS, rmErr) {
+						return
+					}
+					if attempt+1 < allowOnceUnlockRetries {
+						time.Sleep(unlockSleep)
+						unlockSleep += allowOnceLockSleepBase
+						if unlockSleep > allowOnceLockSleepMax {
+							unlockSleep = allowOnceLockSleepMax
+						}
+					}
+				}
 			}, nil
 		}
-		if !errors.Is(err, os.ErrExist) {
+		isExist := errors.Is(err, os.ErrExist)
+		if !isExist && !isTransientWindowsLockErr(runtime.GOOS, err) {
 			return nil, wrapReceiptError(
 				err,
 				"unable to acquire %s %s: %s",
@@ -432,10 +470,12 @@ func acquireLockAt(
 				prescreens.RedactSecretsInText(err.Error()),
 			)
 		}
-		if info, serr := os.Stat(lockFullPath); serr == nil && !reapedStale && nowFn().Sub(info.ModTime()) > allowOnceLockStaleAge {
-			reapedStale = true
-			_ = os.Remove(lockFullPath)
-			continue
+		if isExist {
+			if info, serr := os.Stat(lockFullPath); serr == nil && !reapedStale && nowFn().Sub(info.ModTime()) > allowOnceLockStaleAge {
+				reapedStale = true
+				_ = os.Remove(lockFullPath)
+				continue
+			}
 		}
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
