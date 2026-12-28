@@ -8,7 +8,7 @@ recommended_effort: high
 stewardkit_version: "2.0.0"
 stack_manifest_hash: "db0107f812d1bebbdc6692b53c5dbbf814d3a39b0cab8537ca736415e2c906c5"
 rules_hash: "826b05bc7ea61dba22b593d31d5d747d8a69873987661fd8a399ef5244b46aa2"
-generated_at: "2026-12-28T06:15:00Z"
+generated_at: "2026-12-28T17:15:00Z"
 ---
 
 # Application Security Audit Specialist (`security-audit`) — StewardKit
@@ -43,7 +43,7 @@ Every code change touching security-sensitive packages MUST uphold these reposit
 3. **CI Supply-Chain & Release Integrity**:
    - Generated workflows (`internal/scaffoldci/`) and repository workflows (`.github/workflows/`) must pin third-party GitHub Actions to full 40-hex commit SHAs, pass untrusted event fields exclusively via `env:` bindings rather than `${{ github.event.* }}` shell interpolation, declare minimal `permissions:`, set `persist-credentials: false`, and verify downloaded release binaries against published SHA-256 checksums (`install.sh`, `install.ps1`).
 4. **Shell-Free Execution, Markdown Fencing & Terminal Sanitization**:
-   - Subprocess calls (`gitutil.RunGitWithLimits`, `gitutil.DiffToWriter`, test/tool runners) must invoke `exec.CommandContext` with explicit argv slices (zero `sh -c` / `cmd /c` shell interpolation), pass `--` end-of-options separators where user/ref arguments follow flags, enforce context timeouts and `gitutil.LimitedBuffer` output caps, and never auto-execute repository test commands without explicit `--run-tests`.
+   - Subprocess calls (`gitutil.RunGit`, `gitutil.RunGitWithLimits`, test/tool runners) must invoke `exec.CommandContext` with explicit argv slices (zero `sh -c` / `cmd /c` shell interpolation), pass `--` end-of-options separators where user/ref arguments follow flags, enforce context timeouts and `gitutil.LimitedBuffer` output caps, and never auto-execute repository test commands without explicit `--run-tests`.
    - `internal/sweepprep/render.go` must wrap untrusted content via dynamic `mdutil.SafeBacktickFence` / `mdutil.RenderFencedBlock`, CommonMark inline code fencing (`renderInlineCode`), and `mdutil.EscapeTableCell`; `internal/skills/sanitize.go` (`SanitizeTerminalText`, `SanitizeMultilineTerminalText`) must strip ANSI/C1 escapes, C0/C1 controls, invalid UTF-8, and BiDi overrides in O(N) time.
    - Managed-block writes (`internal/markers/`, `internal/installer/`) must preserve unmanaged project rules byte-for-byte outside `` `<!-- stewardkit:start -->` `` and `` `<!-- stewardkit:end -->` ``.
 5. **Auth, Private Permissions (`0o600`/`0o700`) & `..` Path Containment**:

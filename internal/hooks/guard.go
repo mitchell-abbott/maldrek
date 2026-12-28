@@ -190,12 +190,20 @@ func allowGuardDecision(mode, event, reason, additionalContext string, allowOnce
 	redReason := prescreens.RedactSecretsInText(reason)
 	redAddCtx := prescreens.RedactSecretsInText(additionalContext)
 	var hookOut *ClaudeHookSpecificOutput
-	if redAddCtx != "" {
+	switch event {
+	case GuardEventPreToolUse:
 		hookOut = &ClaudeHookSpecificOutput{
 			HookEventName:            event,
 			PermissionDecision:       GuardDecisionAllow,
 			PermissionDecisionReason: redReason,
 			AdditionalContext:        redAddCtx,
+		}
+	case GuardEventPostToolUse:
+		if redAddCtx != "" {
+			hookOut = &ClaudeHookSpecificOutput{
+				HookEventName:     event,
+				AdditionalContext: redAddCtx,
+			}
 		}
 	}
 	return &GuardDecision{
@@ -213,7 +221,7 @@ func allowGuardDecision(mode, event, reason, additionalContext string, allowOnce
 func denyGuardDecision(mode, event, rule, reason string) *GuardDecision {
 	redReason := prescreens.RedactSecretsInText(reason)
 	return &GuardDecision{
-		OK:       true,
+		OK:       false,
 		Mode:     mode,
 		Event:    event,
 		Decision: GuardDecisionDeny,
@@ -712,6 +720,41 @@ func parseGitInvocation(args []string) parsedGitCmd {
 	return out
 }
 
+func isWriteLikeRedirectOp(op syntax.RedirOperator) bool {
+	switch op {
+	case syntax.RdrOut, syntax.AppOut, syntax.RdrInOut, syntax.RdrAll, syntax.AppAll, syntax.ClbOut:
+		return true
+	default:
+		return false
+	}
+}
+
+func isConfigTamperTool(bin string) bool {
+	switch bin {
+	case "cp", "mv", "rm", "sed", "touch", "truncate", "install", "ln", "chmod", "chown":
+		return true
+	default:
+		return false
+	}
+}
+
+func isProtectedConfigBasename(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false
+	}
+	base := trimmed
+	if i := strings.LastIndexAny(trimmed, `/\`); i >= 0 {
+		base = trimmed[i+1:]
+	}
+	switch strings.ToLower(base) {
+	case ".stewardkit.toml", ".stewardkit.local.toml", "config.toml":
+		return true
+	default:
+		return false
+	}
+}
+
 func parseGuardShellCommandsWithPlatform(cmd, _ string) parsedGuardShell {
 	var out parsedGuardShell
 	if strings.TrimSpace(cmd) == "" {
@@ -733,7 +776,7 @@ func parseGuardShellCommandsWithPlatform(cmd, _ string) parsedGuardShell {
 	syntax.Walk(file, func(node syntax.Node) bool {
 		switch n := node.(type) {
 		case *syntax.Redirect:
-			if n.Word != nil {
+			if isWriteLikeRedirectOp(n.Op) && n.Word != nil {
 				target := strings.TrimSpace(extractPlainWord(n.Word))
 				if target != "" {
 					out.configTamperTargets = append(out.configTamperTargets, target)
@@ -767,11 +810,30 @@ func parseGuardShellCommandsWithPlatform(cmd, _ string) parsedGuardShell {
 				sc.gitConfigPairs = g.configPairs
 			}
 			if bin == "tee" {
+				afterDD := false
 				for _, arg := range rawArgs {
-					if arg == "--" || strings.HasPrefix(arg, "-") {
+					if !afterDD && arg == "--" {
+						afterDD = true
+						continue
+					}
+					if !afterDD && strings.HasPrefix(arg, "-") {
 						continue
 					}
 					if trimmed := strings.TrimSpace(arg); trimmed != "" {
+						out.configTamperTargets = append(out.configTamperTargets, trimmed)
+					}
+				}
+			} else if isConfigTamperTool(bin) {
+				afterDD := false
+				for _, arg := range rawArgs {
+					if !afterDD && arg == "--" {
+						afterDD = true
+						continue
+					}
+					if !afterDD && strings.HasPrefix(arg, "-") {
+						continue
+					}
+					if trimmed := strings.TrimSpace(arg); trimmed != "" && isProtectedConfigBasename(trimmed) {
 						out.configTamperTargets = append(out.configTamperTargets, trimmed)
 					}
 				}
@@ -805,7 +867,7 @@ func isForcePushCommand(subcmd string, subArgs []string) bool {
 		}
 		low := strings.ToLower(arg)
 		if low == "-f" || low == "--force" || low == "--force-with-lease" ||
-			strings.HasPrefix(low, "--force-with-lease=") || low == "--force-if-includes" {
+			strings.HasPrefix(low, "--force-with-lease=") || low == "--force-if-includes" || low == "--mirror" {
 			return true
 		}
 		if strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && strings.ContainsRune(arg[1:], 'f') {
@@ -828,6 +890,7 @@ func isGitHookBypassCommand(sc parsedShellCmd) (bool, string) {
 	if sc.gitSub == "config" {
 		readOnly := false
 		mutatingFlag := false
+		removeSection := false
 		var posArgs []string
 		for _, arg := range sc.gitArgs {
 			if arg == "--" {
@@ -836,8 +899,11 @@ func isGitHookBypassCommand(sc parsedShellCmd) (bool, string) {
 			switch arg {
 			case "--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l", "get":
 				readOnly = true
-			case "--unset", "--unset-all", "unset":
+			case "--unset", "--unset-all", "--rename-section", "unset":
 				mutatingFlag = true
+			case "--remove-section":
+				mutatingFlag = true
+				removeSection = true
 			case "--fixed-value", "--all", "--null", "-z", "--show-origin", "--show-scope", "--local", "--global", "--system", "--worktree":
 				// non-mutating flags
 			default:
@@ -848,8 +914,12 @@ func isGitHookBypassCommand(sc parsedShellCmd) (bool, string) {
 		}
 		if !readOnly && (len(posArgs) >= 2 || mutatingFlag) {
 			for _, arg := range posArgs {
-				if strings.EqualFold(strings.TrimSpace(arg), "core.hooksPath") {
+				trimmed := strings.TrimSpace(arg)
+				if strings.EqualFold(trimmed, "core.hooksPath") {
 					return true, "modifying core.hooksPath via 'git config' is forbidden by StewardKit workflow rules (never bypass git hooks)"
+				}
+				if removeSection && strings.EqualFold(trimmed, "core") {
+					return true, "removing the [core] section via 'git config --remove-section core' is forbidden by StewardKit workflow rules (never bypass git hooks)"
 				}
 			}
 		}
@@ -860,15 +930,26 @@ func isGitHookBypassCommand(sc parsedShellCmd) (bool, string) {
 			if arg == "--" {
 				break
 			}
-			if sc.gitSub == "commit" && (arg == "-m" || arg == "-am" || arg == "--message" || arg == "-F" || arg == "--file") {
+			if sc.gitSub == "commit" && (arg == "--message" || arg == "--file") {
 				i++
 				continue
 			}
 			if arg == "--no-verify" {
 				return true, fmt.Sprintf("skipping git hooks with --no-verify on 'git %s' is forbidden by StewardKit workflow rules", sc.gitSub)
 			}
-			if (sc.gitSub == "commit" || sc.gitSub == "am") && arg == "-n" {
-				return true, fmt.Sprintf("skipping git hooks with -n on 'git %s' is forbidden by StewardKit workflow rules", sc.gitSub)
+			if (sc.gitSub == "commit" || sc.gitSub == "am") && strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && len(arg) > 1 {
+				cluster := arg[1:]
+				for j, r := range cluster {
+					if r == 'n' {
+						return true, fmt.Sprintf("skipping git hooks with -n on 'git %s' is forbidden by StewardKit workflow rules", sc.gitSub)
+					}
+					if r == 'm' || r == 'F' || r == 'c' || r == 'C' || r == 't' || r == 'u' || r == 'S' {
+						if j == len(cluster)-1 {
+							i++
+						}
+						break
+					}
+				}
 			}
 		}
 	}
@@ -930,6 +1011,26 @@ func isMutatingGitSubcommand(subcmd string, subArgs []string) bool {
 		return firstPos != "" && firstPos != "log" && firstPos != "view" && firstPos != "help"
 	case "remote":
 		return firstPos == "add" || firstPos == "rename" || firstPos == "remove" || firstPos == "rm" || firstPos == "set-head" || firstPos == "set-branches" || firstPos == "set-url" || firstPos == "prune"
+	case "config":
+		readOnly := false
+		mutatingFlag := false
+		var posArgs []string
+		for _, arg := range subArgs {
+			if arg == "--" {
+				continue
+			}
+			switch arg {
+			case "--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l", "get":
+				readOnly = true
+			case "--unset", "--unset-all", "--replace-all", "--add", "--remove-section", "--rename-section", "-e", "--edit", "set", "unset":
+				mutatingFlag = true
+			default:
+				if !strings.HasPrefix(arg, "-") {
+					posArgs = append(posArgs, arg)
+				}
+			}
+		}
+		return !readOnly && (mutatingFlag || len(posArgs) >= 2)
 	}
 	return false
 }
@@ -1080,11 +1181,6 @@ func parseStewardkitCommand(args []string) parsedStewardkitCmd {
 	return res
 }
 
-func hasTildePrefix(s string) bool {
-	trimmed := strings.TrimSpace(s)
-	return trimmed == "~" || strings.HasPrefix(trimmed, "~/") || strings.HasPrefix(trimmed, `~\`)
-}
-
 func resolveFirstTildeHome(opts GuardOptions) string {
 	if h := strings.TrimSpace(opts.HomeDir); h != "" {
 		return h
@@ -1137,6 +1233,9 @@ func isStewardkitGuardrailTamper(args []string) (bool, string) {
 	if sub == "hooks" && len(parsed.positionals) >= 2 && strings.EqualFold(parsed.positionals[1], "uninstall") {
 		return true, "uninstalling StewardKit hooks via 'stewardkit hooks uninstall' is forbidden for agent sessions (owner-terminal-only policy)"
 	}
+	if sub == "hooks" && len(parsed.positionals) >= 3 && strings.EqualFold(parsed.positionals[1], "harness") && strings.EqualFold(parsed.positionals[2], "uninstall") && !parsed.dryRun {
+		return true, "uninstalling harness hooks via 'stewardkit hooks harness uninstall' is forbidden for agent sessions (owner-terminal-only policy)"
+	}
 	if sub == "install-global" && parsed.uninstall && !parsed.dryRun {
 		return true, "uninstalling global StewardKit assets via 'stewardkit install-global --uninstall' is forbidden for agent sessions (owner-terminal-only policy)"
 	}
@@ -1167,9 +1266,14 @@ func classifyStewardkitCommand(sc parsedShellCmd, cfg *config.Config, opts Guard
 			cls.repoWriting = true
 			cls.repoArg = stewardkitPositionalRepo(parsed, 1)
 		}
-	case "uninstall-repo", "scaffold-ci":
+	case "uninstall-repo":
 		cls.repoWriting = true
 		cls.repoArg = stewardkitPositionalRepo(parsed, 1)
+	case "scaffold-ci":
+		if !parsed.check {
+			cls.repoWriting = true
+			cls.repoArg = stewardkitPositionalRepo(parsed, 1)
+		}
 	case "check-tests":
 		if parsed.write {
 			cls.repoWriting = true
@@ -1186,8 +1290,8 @@ func classifyStewardkitCommand(sc parsedShellCmd, cfg *config.Config, opts Guard
 		if len(parsed.positionals) >= 2 {
 			action := strings.ToLower(parsed.positionals[1])
 			if action == "record" || action == "drop" || action == "complete" || action == "archive" {
-				cls.repoWriting = true
 				cls.repoArg = stewardkitPositionalRepo(parsed, 2)
+				cls.repoWriting = cfg == nil || cfg.Mode == config.ModeProject || cls.repoArg != ""
 				if cfg != nil && cfg.Mode == config.ModeProject && strings.TrimSpace(cfg.Docs.Findings) != "" {
 					cls.writeTargets = append(cls.writeTargets, strings.TrimSpace(cfg.Docs.Findings))
 				}
@@ -1197,8 +1301,12 @@ func classifyStewardkitCommand(sc parsedShellCmd, cfg *config.Config, opts Guard
 		if len(parsed.positionals) >= 2 {
 			action := strings.ToLower(parsed.positionals[1])
 			if action == "add" || action == "resolve" || action == "archive" {
-				cls.repoWriting = true
-				cls.repoArg = stewardkitPositionalRepo(parsed, 2)
+				posIdx := 2
+				if action == "resolve" {
+					posIdx = 3
+				}
+				cls.repoArg = stewardkitPositionalRepo(parsed, posIdx)
+				cls.repoWriting = cfg == nil || cfg.Mode == config.ModeProject || cls.repoArg != ""
 				dir := strings.TrimSpace(parsed.nitsDir)
 				if dir == "" && cfg != nil {
 					dir = strings.TrimSpace(cfg.Docs.NitsDir)
@@ -1211,11 +1319,20 @@ func classifyStewardkitCommand(sc parsedShellCmd, cfg *config.Config, opts Guard
 	case "skills":
 		if len(parsed.positionals) >= 2 {
 			action := strings.ToLower(parsed.positionals[1])
-			if action == "sync-metadata" || action == "promote" {
+			if action == "sync-metadata" {
 				cls.repoWriting = true
 				cls.repoArg = stewardkitPositionalRepo(parsed, 2)
 				if cfg != nil && cfg.Mode == config.ModeProject && strings.TrimSpace(cfg.Specialists.RepoDir) != "" {
 					cls.writeTargets = append(cls.writeTargets, strings.TrimSpace(cfg.Specialists.RepoDir))
+				}
+			} else if action == "promote" {
+				to := strings.ToLower(strings.TrimSpace(parsed.toFlag))
+				if to == "" || to == "repo" {
+					cls.repoWriting = true
+					cls.repoArg = stewardkitPositionalRepo(parsed, 2)
+					if cfg != nil && cfg.Mode == config.ModeProject && strings.TrimSpace(cfg.Specialists.RepoDir) != "" {
+						cls.writeTargets = append(cls.writeTargets, strings.TrimSpace(cfg.Specialists.RepoDir))
+					}
 				}
 			}
 		}
@@ -1223,6 +1340,14 @@ func classifyStewardkitCommand(sc parsedShellCmd, cfg *config.Config, opts Guard
 		if len(parsed.positionals) >= 2 && strings.EqualFold(parsed.positionals[1], "install") {
 			cls.repoWriting = true
 			cls.repoArg = stewardkitPositionalRepo(parsed, 2)
+		} else if len(parsed.positionals) >= 3 && strings.EqualFold(parsed.positionals[1], "harness") && strings.EqualFold(parsed.positionals[2], "install") {
+			if !parsed.user {
+				cls.repoWriting = true
+				cls.repoArg = stewardkitPositionalRepo(parsed, 3)
+			}
+			if parsed.settingsFlag != "" {
+				cls.addConditionalTarget(parsed.settingsFlag)
+			}
 		}
 	case "workflow":
 		return classifyStewardkitWorkflow(parsed, cfg, opts)
@@ -1244,7 +1369,7 @@ func isSubagentsActive(cfg *config.Config, opts GuardOptions) bool {
 	case "single-agent":
 		return false
 	default:
-		return opts.AssumeSubagents
+		return opts.AssumeSubagents || strings.TrimSpace(lookupEnv(opts.Env, "STEWARDKIT_SUBAGENTS_ACTIVE")) == "1"
 	}
 }
 
@@ -1270,7 +1395,7 @@ func extractRepoSpecialistDomain(relPath string, cfg *config.Config, caseInsensi
 		return "", false
 	}
 	domain := strings.ToLower(strings.TrimSpace(parts[0]))
-	if domain == "" || !skills.IsCanonicalDomain(domain) {
+	if _, err := skills.ValidateDomainSlug(domain); err != nil {
 		return "", false
 	}
 	return domain, true
@@ -1338,7 +1463,7 @@ func collectRequiredAllowOnceActions(
 	insideRepoPaths []string,
 	hasRepoWriteCmd, hasMutatingGit, hasMutatingGhPR bool,
 	resolvedRoot string,
-	gitRoots guardGitControlRoots,
+	giCache *gitignoreEvalCache,
 	cfg *config.Config,
 	input GuardInput,
 	opts GuardOptions,
@@ -1390,7 +1515,7 @@ func collectRequiredAllowOnceActions(
 	}
 	if !nonGitGlobal && isLeadSession && isSubagentsActive(cfg, opts) {
 		gitignoredOnly := len(insideRepoPaths) > 0 && !hasRepoWriteCmd &&
-			allInsideRepoPathsGitignored(insideRepoPaths, resolvedRoot, gitRoots, cfg, caseInsensitive, opts.Platform)
+			allInsideRepoPathsGitignoredCached(insideRepoPaths, giCache)
 		if (len(insideRepoPaths) > 0 || hasRepoWriteCmd) && !gitignoredOnly {
 			required = append(required, requiredAllowOnce{
 				action: sweepreceipt.AllowActionLeadEdit,
@@ -1570,6 +1695,7 @@ func evaluatePreToolUse(
 		return dec, nil
 	}
 
+	giCache := newGitignoreEvalCache(resolvedRoot, gitRoots, cfg, caseInsensitive, opts.Platform)
 	hasRepoWriteCmd := false
 	hasMutatingGit := false
 	hasMutatingGhPR := false
@@ -1579,6 +1705,21 @@ func evaluatePreToolUse(
 		}
 		if sc.bin == "stewardkit" {
 			cls := classifyStewardkitCommand(sc, cfg, opts)
+			if len(cls.writeTargets) > 0 {
+				swBase := resolveStewardkitBaseDir(resolvedRoot, effectiveCwd, cls.repoArg, tildeHome, opts.Platform)
+				if dec := checkConfigAntiTamperTargets(cls.writeTargets, resolvedRoot, swBase, tildeHome, false, cfg, event, opts); dec != nil {
+					return dec, nil
+				}
+			}
+			if len(cls.conditionalTargets) > 0 {
+				condBase := effectiveCwd
+				if !cls.useCwdForCond {
+					condBase = resolveStewardkitBaseDir(resolvedRoot, effectiveCwd, cls.repoArg, tildeHome, opts.Platform)
+				}
+				if dec := checkConfigAntiTamperTargets(cls.conditionalTargets, resolvedRoot, condBase, tildeHome, false, cfg, event, opts); dec != nil {
+					return dec, nil
+				}
+			}
 			if cls.repoWriting {
 				hasRepoWriteCmd = true
 			}
@@ -1607,7 +1748,7 @@ func evaluatePreToolUse(
 		hasUserConfigSetTier := hasMutatingUserConfigSetTier(parsedShell.cmds)
 		gitignoredOnly := !hasRepoWriteCmd && !hasMutatingGit && !hasMutatingGhPR && !hasUserConfigSetTier &&
 			len(insideRepoPaths) > 0 &&
-			allInsideRepoPathsGitignored(insideRepoPaths, resolvedRoot, gitRoots, cfg, caseInsensitive, opts.Platform)
+			allInsideRepoPathsGitignoredCached(insideRepoPaths, giCache)
 		if (len(insideRepoPaths) > 0 || hasRepoWriteCmd || hasMutatingGit || hasMutatingGhPR || hasUserConfigSetTier) && !gitignoredOnly {
 			if dec, err := checkPreToolUseFreeze(ctx, resolvedRoot, cfg, event, opts); err != nil || dec != nil {
 				return dec, err
@@ -1646,7 +1787,7 @@ func evaluatePreToolUse(
 		hasMutatingGit,
 		hasMutatingGhPR,
 		resolvedRoot,
-		gitRoots,
+		giCache,
 		cfg,
 		input,
 		opts,
@@ -1655,7 +1796,7 @@ func evaluatePreToolUse(
 	)
 	return finalizePreToolUseGuard(
 		ctx, resolvedRoot, effectiveCwd, gitRoots, cfg, event, input, opts, required,
-		insideRepoPaths, parsedShell.cmds, hasRepoWriteCmd, hasMutatingGit, hasMutatingGhPR, caseInsensitive, nonGitGlobal,
+		insideRepoPaths, parsedShell.cmds, hasRepoWriteCmd, hasMutatingGit, hasMutatingGhPR, caseInsensitive, nonGitGlobal, giCache,
 	)
 }
 

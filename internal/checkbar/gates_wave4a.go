@@ -1216,15 +1216,7 @@ func resolveContainedIntentTarget(repoRoot, rawIntent string) (resolvedRoot, con
 	if err != nil {
 		return "", "", err
 	}
-	expandedIntent, err := config.ExpandUser(rawIntent)
-	if err != nil {
-		return "", "", err
-	}
-	intentTarget := expandedIntent
-	if !fsutil.IsAnchoredPath(rawIntent) && !fsutil.IsAnchoredPath(expandedIntent) {
-		intentTarget = filepath.Join(resolvedRoot, filepath.FromSlash(expandedIntent))
-	}
-	contained, err = fsutil.EnsureContained(resolvedRoot, intentTarget)
+	contained, err = resolveContainedRepoPath(resolvedRoot, rawIntent)
 	if err != nil {
 		return "", "", err
 	}

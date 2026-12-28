@@ -519,7 +519,7 @@ func targetMatchesSnapshot(resolvedTarget string, expected map[string][]byte) bo
 			if cinfo.Size() != int64(len(want)) {
 				return false
 			}
-			got, readErr := fsutil.ReadBytesBounded(fullChild, int64(len(want)))
+			got, readErr := fsutil.ReadBytesBounded(fullChild, int64(len(want))+1)
 			if readErr != nil || !bytes.Equal(got, want) {
 				return false
 			}

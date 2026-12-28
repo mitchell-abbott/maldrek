@@ -1671,6 +1671,9 @@ func observedModelMatchesConfiguredTier(model, harness, obsTier, stampTier, pass
 	if !config.ModelTierMeetsFloor(obsTier, minTier) {
 		return false
 	}
+	if !config.ModelTierMeetsFloor(obsTier, stampTier) {
+		return false
+	}
 	tierMeetsFloor := config.ModelTierMeetsFloor(stampTier, minTier)
 	checkHarnessMap := func(hm config.HarnessTierMap) bool {
 		inAnyTier := false

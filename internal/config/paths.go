@@ -174,7 +174,7 @@ func resolvePlatformBaseDir(opts ResolveOptions, winEnvVar string, winFallback [
 		fallback = winFallback
 	} else {
 		raw = strings.TrimSpace(lookupEnv(posixEnvVar))
-		useEnv = isAbsEnvPathForOS(raw, plat)
+		useEnv = isAbsEnvPathForOS(raw, plat) || (runtime.GOOS == "windows" && isAbsEnvPathForOS(raw, "windows"))
 		fallback = posixFallback
 	}
 	if useEnv && opts.Env == nil && customHome && !isContainedInHome(raw, homePath) {

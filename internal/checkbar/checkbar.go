@@ -1919,21 +1919,6 @@ func formatRepoSpecialistsFreshResult(violations []RepoSpecialistFreshnessViolat
 	}
 }
 
-func openRepoRoot(root string) (*os.Root, error) {
-	rootHandle, openErr := os.OpenRoot(root)
-	if openErr != nil {
-		return nil, &CheckBarError{
-			Msg: fmt.Sprintf(
-				"unable to open repository root %s: %s",
-				prescreens.RedactSecretsInText(root),
-				prescreens.RedactSecretsInText(openErr.Error()),
-			),
-			Err: openErr,
-		}
-	}
-	return rootHandle, nil
-}
-
 func invalidRepoSpecialistViolation(file, domain, reason string) RepoSpecialistFreshnessViolation {
 	return RepoSpecialistFreshnessViolation{
 		File:      file,
@@ -2551,6 +2536,18 @@ func scanContainedTestsDocForFigures(
 	return scanTestsDocRelFilesForFigures(root, relFiles, allowISODates)
 }
 
+func resolveContainedRepoPath(resolvedRoot, rawPath string) (string, error) {
+	expanded, err := config.ExpandUser(rawPath)
+	if err != nil {
+		return "", err
+	}
+	target := expanded
+	if !fsutil.IsAnchoredPath(rawPath) && !fsutil.IsAnchoredPath(expanded) {
+		target = filepath.Join(resolvedRoot, filepath.FromSlash(expanded))
+	}
+	return fsutil.EnsureContained(resolvedRoot, target)
+}
+
 // ScanTestsDocForFigures scans docs.tests (file or directory) inside repoRoot
 // for concrete test figures leaked into prose. Rejects symlinks, junctions, and
 // paths escaping repoRoot.
@@ -2564,16 +2561,7 @@ func ScanTestsDocForFigures(repoRoot, docsTestsPath string, allowISODates bool) 
 		return []FigureViolation{}, []string{err.Error()}
 	}
 
-	expandedDoc, err := config.ExpandUser(docsTestsPath)
-	if err != nil {
-		return []FigureViolation{}, []string{err.Error()}
-	}
-	docTarget := expandedDoc
-	if !fsutil.IsAnchoredPath(docsTestsPath) && !fsutil.IsAnchoredPath(expandedDoc) {
-		docTarget = filepath.Join(root, filepath.FromSlash(expandedDoc))
-	}
-
-	contained, err := fsutil.EnsureContained(root, docTarget)
+	contained, err := resolveContainedRepoPath(root, docsTestsPath)
 	if err != nil {
 		return []FigureViolation{}, []string{err.Error()}
 	}
@@ -2655,21 +2643,7 @@ func checkNoTestFiguresGate(
 	}
 
 	docsTests := cfg.Docs.Tests
-	expandedDoc, err := config.ExpandUser(docsTests)
-	if err != nil {
-		*parseErrors = append(*parseErrors, err.Error())
-		return checks.CheckResult{
-			Name:   "no_test_figures_in_docs",
-			Status: checks.StatusFail,
-			Detail: err.Error(),
-		}, []FigureViolation{}
-	}
-	docTarget := expandedDoc
-	if !fsutil.IsAnchoredPath(docsTests) && !fsutil.IsAnchoredPath(expandedDoc) {
-		docTarget = filepath.Join(root, filepath.FromSlash(expandedDoc))
-	}
-
-	contained, err := fsutil.EnsureContained(root, docTarget)
+	contained, err := resolveContainedRepoPath(root, docsTests)
 	if err != nil {
 		*parseErrors = append(*parseErrors, err.Error())
 		return checks.CheckResult{

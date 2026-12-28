@@ -190,3 +190,106 @@ func TestCheckWorkflowDeliveryGateSweepGateModesAndHelpers(t *testing.T) {
 		t.Fatalf("lookupPrePushBranchMeta(caseSensitive mismatch) unexpectedly matched case-insensitive key")
 	}
 }
+
+func TestEvaluateStopHookSubagentEarlyAllowUnderActiveFreeze(t *testing.T) {
+	ctx := context.Background()
+	repo := initWorkflowGitRepo(t, "feat/r1-k21-subagent-stop")
+	home := t.TempDir()
+	env := map[string]string{
+		"HOME":                              home,
+		"STEWARDKIT_LEAD_CONVERSATION_ID": "lead-conv-1",
+	}
+	now := time.Now().UTC()
+	cfg := makeWorkflowTestConfig("strict")
+	if _, err := sweepreceipt.AcquireFreeze(ctx, repo, sweepreceipt.FreezeOptions{
+		BaseRef: "main",
+		Reason:  "frozen for review",
+		HomeDir: home,
+		Config:  cfg,
+		Env:     env,
+		Now:     func() time.Time { return now },
+	}); err != nil {
+		t.Fatalf("AcquireFreeze: %v", err)
+	}
+
+	fullyIdle := true
+	cases := []struct {
+		name      string
+		format    string
+		input     GuardInput
+		event     string
+		wantDec   string
+		wantRule  string
+	}{
+		{
+			name:   "antigravity_non_lead_worker_allows",
+			format: HookFormatAntigravity,
+			input: GuardInput{
+				ConversationID:    "subagent-conv-2",
+				FullyIdle:         &fullyIdle,
+				TerminationReason: "NO_TOOL_CALL",
+			},
+			event:   GuardEventStop,
+			wantDec: GuardDecisionAllow,
+		},
+		{
+			name:   "claude_agent_type_allows",
+			format: HookFormatClaude,
+			input: GuardInput{
+				AgentType: "code-review",
+				SessionID: "sess-1",
+			},
+			event:   GuardEventStop,
+			wantDec: GuardDecisionAllow,
+		},
+		{
+			name:   "subagent_stop_flag_allows",
+			format: HookFormatClaude,
+			input: GuardInput{
+				isSubagentStop: true,
+				SessionID:      "sess-2",
+			},
+			event:   GuardEventStop,
+			wantDec: GuardDecisionAllow,
+		},
+		{
+			name:   "copilot_subagent_stop_event_allows",
+			format: HookFormatCopilot,
+			input: GuardInput{
+				SessionID: "sess-3",
+			},
+			event:   "subagentStop",
+			wantDec: GuardDecisionAllow,
+		},
+		{
+			name:   "antigravity_lead_still_continues_on_freeze",
+			format: HookFormatAntigravity,
+			input: GuardInput{
+				ConversationID:    "lead-conv-1",
+				FullyIdle:         &fullyIdle,
+				TerminationReason: "NO_TOOL_CALL",
+			},
+			event:    GuardEventStop,
+			wantDec:  GuardDecisionContinue,
+			wantRule: "active_freeze",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dec, err := evaluateStopHook(ctx, repo, cfg, tc.input, GuardOptions{
+				Event:   tc.event,
+				HomeDir: home,
+				Config:  cfg,
+				Env:     env,
+				Now:     func() time.Time { return now },
+			}, tc.format, false)
+			if err != nil {
+				t.Fatalf("evaluateStopHook error: %v", err)
+			}
+			if dec.Decision != tc.wantDec || dec.Rule != tc.wantRule {
+				t.Fatalf("evaluateStopHook = (decision=%q, rule=%q), want (%q, %q)", dec.Decision, dec.Rule, tc.wantDec, tc.wantRule)
+			}
+		})
+	}
+}

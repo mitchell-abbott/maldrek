@@ -330,12 +330,9 @@ func sanitizeArchSpecInlineSlice(src []string) []string {
 	return out
 }
 
-func sanitizeArchSpecMultiline(s string) string {
-	return prescreens.RedactSecretsInText(s)
-}
-
 // RedactedCopy returns a deep, non-mutating copy of ArchitectSpecSummary with
-// guaranteed non-nil slices and two-pass BiDi/ANSI + secret sanitization.
+// guaranteed non-nil slices, inline BiDi/ANSI + secret sanitization on metadata
+// fields, and secret redaction on multiline Content.
 func (s *ArchitectSpecSummary) RedactedCopy() ArchitectSpecSummary {
 	if s == nil {
 		return ArchitectSpecSummary{
@@ -361,7 +358,7 @@ func (s *ArchitectSpecSummary) RedactedCopy() ArchitectSpecSummary {
 		ProposedPaths:        sanitizeArchSpecInlineSlice(s.ProposedPaths),
 		Revisions:            revs,
 		Truncated:            s.Truncated,
-		Content:              sanitizeArchSpecMultiline(s.Content),
+		Content:              prescreens.RedactSecretsInText(s.Content),
 	}
 }
 
@@ -3639,7 +3636,7 @@ func resolveArchitectSpecForSweep(
 				Err: err,
 			}
 		}
-		redacted := sanitizeArchSpecMultiline(rawContent)
+		redacted := prescreens.RedactSecretsInText(rawContent)
 		specSHA := sha256HexString(redacted)
 		return &ArchitectSpecSummary{
 			Present:              true,
@@ -3668,7 +3665,7 @@ func resolveArchitectSpecForSweep(
 		return nil, nil
 	}
 	meta := showRes.Metadata.RedactedCopy()
-	redacted := sanitizeArchSpecMultiline(showRes.Content)
+	redacted := prescreens.RedactSecretsInText(showRes.Content)
 	summary := &ArchitectSpecSummary{
 		Present:              true,
 		Source:               "branch-store",

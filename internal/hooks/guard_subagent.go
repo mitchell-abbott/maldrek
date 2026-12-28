@@ -18,6 +18,7 @@ import (
 	"github.com/mitchell-abbott/stewardkit/internal/config"
 	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
 	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
+	"github.com/mitchell-abbott/stewardkit/internal/perfspecs"
 	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
 	"github.com/mitchell-abbott/stewardkit/internal/skills"
 	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
@@ -65,7 +66,10 @@ var (
 	loadedSkillCitationRE = regexp.MustCompile(`(?i)loaded skill:\s+\S+`)
 
 	// Lightweight path-like token scan used only for architect-spec scope heuristics.
-	architectScopePathRE = regexp.MustCompile(`(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+`)
+	architectScopePathRE = regexp.MustCompile(`[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]*[A-Za-z0-9_.-]`)
+
+	// Canonical code extensions derived from all 27 language adapters and 9 companion format specs (excluding .mdx).
+	canonicalCodeExtensions = buildCanonicalCodeExtensions()
 
 	subagentPromptKeys      = []string{"prompt", "Prompt", "task", "Task", "message", "Message", "brief", "Brief"}
 	subagentRuntimeTypeKeys = []string{"subagent_type", "SubagentType", "type_name", "TypeName", "SubagentName", "subagent_name"}
@@ -446,22 +450,6 @@ func resolveSkillMetaFromData(
 		if extracted, ok := extractRepoSpecialistDomain(repoRel, cfg, caseInsensitive, opts.Platform); ok {
 			isRepoSpec = true
 			repoDomain = extracted
-		} else if cfg != nil && cfg.Mode == config.ModeProject {
-			repoDir := normalizeConfigRelPath(cfg.Specialists.RepoDir, opts.Platform)
-			if repoDir == "" {
-				repoDir = ".stewardkit/specialists"
-			}
-			cand := normalizeCandidateRelPath(repoRel, caseInsensitive)
-			prefix := repoDir
-			if caseInsensitive {
-				prefix = strings.ToLower(prefix)
-			}
-			if rest, ok := strings.CutPrefix(cand, prefix+"/"); ok {
-				if parts := strings.Split(rest, "/"); len(parts) == 2 && strings.EqualFold(parts[1], "SKILL.md") {
-					isRepoSpec = true
-					repoDomain = strings.ToLower(strings.TrimSpace(parts[0]))
-				}
-			}
 		}
 	}
 	isCacheSpec := isCacheTailoredSkillPath(rawPath, resolvedRoot, cfg, opts)
@@ -628,7 +616,9 @@ func isSpecialistAuthorSkillPath(raw, homeDir string) bool {
 }
 
 func isValidSpecialistAuthorPrompt(prompt string, cfg *config.Config, opts GuardOptions) bool {
-	if cfg != nil && strings.EqualFold(strings.TrimSpace(cfg.OrchestrationMode), "single-agent") {
+	if cfg == nil ||
+		strings.EqualFold(strings.TrimSpace(cfg.OrchestrationMode), "single-agent") ||
+		strings.EqualFold(strings.TrimSpace(cfg.Specialists.TailorMissing), "off") {
 		return false
 	}
 	if indexFoldASCII(prompt, "loaded skill:") >= 0 {
@@ -637,6 +627,9 @@ func isValidSpecialistAuthorPrompt(prompt string, cfg *config.Config, opts Guard
 				return true
 			}
 		}
+	}
+	if idx := indexFoldASCII(prompt, "specialist author brief:"); idx == 0 || (idx > 0 && (prompt[idx-1] == '\n' || prompt[idx-1] == ' ')) {
+		return indexFoldASCII(prompt, "skills validate") >= 0 || indexFoldASCII(prompt, "tailor-brief") >= 0
 	}
 	if idx := indexFoldASCII(prompt, "act as specialist author"); idx == 0 || (idx > 0 && (prompt[idx-1] == '\n' || prompt[idx-1] == ' ')) {
 		return indexFoldASCII(prompt, "skills validate") >= 0 || indexFoldASCII(prompt, "tailor-brief") >= 0
@@ -751,8 +744,16 @@ func (r *subagentSkillResolver) resolveBoundInfo(
 	for _, prompt := range prompts {
 		if isValidSpecialistAuthorPrompt(prompt, r.cfg, r.opts) {
 			loadedSet["specialist-author"] = true
+			seenSA := make(map[string]bool)
 			for _, p := range extractLoadedSkillPaths(prompt) {
-				if isSpecialistAuthorSkillPath(p, r.opts.HomeDir) {
+				if isSpecialistAuthorSkillPath(p, r.opts.HomeDir) && !seenSA[p] {
+					seenSA[p] = true
+					_, _ = resolveOne(p, true)
+				}
+			}
+			for _, p := range extractSubagentSkillPaths(prompt) {
+				if isSpecialistAuthorSkillPath(p, r.opts.HomeDir) && !seenSA[p] {
+					seenSA[p] = true
 					_, _ = resolveOne(p, true)
 				}
 			}
@@ -1822,10 +1823,11 @@ func finalizePreToolUseGuard(
 	shellCmds []parsedShellCmd,
 	hasRepoWriteCmd, hasMutatingGit, hasMutatingGhPR bool,
 	caseInsensitive, nonGitGlobal bool,
+	giCache *gitignoreEvalCache,
 ) (*GuardDecision, error) {
 	authReqs, authAdv := checkSubagentExecutionWriteAuthority(insideRepoPaths, shellCmds, hasRepoWriteCmd, hasMutatingGit, hasMutatingGhPR, resolvedRoot, cfg, input, opts, caseInsensitive, nonGitGlobal)
 	required = append(required, authReqs...)
-	wfReqs, wfAdv := checkPreToolUseWorkflowGate(insideRepoPaths, shellCmds, hasRepoWriteCmd, resolvedRoot, gitRoots, cfg, opts, caseInsensitive, nonGitGlobal)
+	wfReqs, wfAdv := checkPreToolUseWorkflowGateCached(insideRepoPaths, shellCmds, hasRepoWriteCmd, resolvedRoot, gitRoots, cfg, opts, caseInsensitive, nonGitGlobal, giCache)
 	required = append(required, wfReqs...)
 	prReqs, prAdv := checkEveryCommitPRReceiptWithAdvisory(ctx, shellCmds, resolvedRoot, cfg, opts, nonGitGlobal)
 	required = append(required, prReqs...)
@@ -2217,7 +2219,7 @@ func checkPreToolUseSubagentSpawn(
 					if len(bound.loadedDomains) == 0 && !wfCheckedUnbound {
 						shouldCheckWF := mode == architectSpecEvalCodingSpawn
 						if !shouldCheckWF {
-							_, anyCodeOrConfig, _ := evaluateArchitectSpecScope(unitTexts, resolvedRoot, cfg)
+							_, anyCodeOrConfig, _ := evaluateArchitectSpecScope(unitTexts, resolvedRoot, cfg, opts)
 							shouldCheckWF = anyCodeOrConfig
 						}
 						if shouldCheckWF {
@@ -2843,18 +2845,34 @@ func isNonDocCodeOrConfigPath(rel string) bool {
 	case "go.mod", "go.sum", "package.json", "cargo.toml", "pyproject.toml", "makefile", "dockerfile", ".stewardkit.toml":
 		return true
 	}
-	return ext != "" && testparsers.MatchesTestPath(norm) || isGoOrCodeExt(ext)
+	return ext != "" && testparsers.MatchesTestPath(norm) || canonicalCodeExtensions[ext]
 }
 
-func isGoOrCodeExt(ext string) bool {
-	switch ext {
-	case ".go", ".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".rs", ".java", ".kt", ".kts",
-		".rb", ".php", ".cs", ".fs", ".vb", ".c", ".h", ".cc", ".cpp", ".hpp", ".swift", ".scala",
-		".sh", ".bash", ".zsh", ".ps1", ".lua", ".ex", ".exs", ".erl", ".hs", ".ml", ".mli",
-		".clj", ".cljs", ".dart", ".r", ".jl", ".zig", ".nim", ".svelte", ".vue", ".astro":
-		return true
+func buildCanonicalCodeExtensions() map[string]bool {
+	exts := make(map[string]bool, 96)
+	for _, adapter := range testparsers.AllLanguageAdapters {
+		for _, ext := range adapter.TestExtensions {
+			if e := strings.ToLower(strings.TrimSpace(ext)); e != "" {
+				exts[e] = true
+			}
+		}
 	}
-	return false
+	for _, spec := range perfspecs.LanguagePerfSpecList {
+		for _, ext := range spec.Extensions {
+			if e := strings.ToLower(strings.TrimSpace(ext)); e != "" {
+				exts[e] = true
+			}
+		}
+	}
+	for _, spec := range perfspecs.ExtraSurfacePerfSpecs {
+		for _, ext := range spec.Extensions {
+			e := strings.ToLower(strings.TrimSpace(ext))
+			if e != "" && e != ".mdx" {
+				exts[e] = true
+			}
+		}
+	}
+	return exts
 }
 
 // evaluateArchitectSpecScope is a lightweight heuristic scan for coding spawns
@@ -2863,8 +2881,9 @@ func evaluateArchitectSpecScope(
 	prompts []string,
 	resolvedRoot string,
 	cfg *config.Config,
+	opts GuardOptions,
 ) (multiOrBoundary, anyCodeOrConfig bool, triggers []string) {
-	caseInsensitive := false
+	caseInsensitive := isCaseInsensitivePlatform(opts.Platform)
 	var (
 		blockedMatcher *gitutil.BlockedGlobMatcher
 		secMatcher     *gitutil.BlockedGlobMatcher
@@ -2909,7 +2928,7 @@ func evaluateArchitectSpecScope(
 		}
 		if cfg != nil {
 			for _, pf := range cfg.Bar.ProtectedFiles {
-				if pathMatchesProtectedEntry(rel, pf, caseInsensitive, "") {
+				if pathMatchesProtectedEntry(rel, pf, caseInsensitive, opts.Platform) {
 					hasBoundary = true
 					addTrigger("protected_file:" + sanitizeGuardAdvisoryInline(rel))
 					break
@@ -3049,12 +3068,12 @@ func evaluateArchitectSpecBlockOrAdvisory(
 	prompts []string,
 	resolvedRoot string,
 	cfg *config.Config,
-	_ GuardOptions,
+	opts GuardOptions,
 ) (reqAllow *requiredAllowOnce, advisory string) {
 	if branch == "" {
 		return nil, ""
 	}
-	multiOrBoundary, anyCodeOrConfig, triggers := evaluateArchitectSpecScope(prompts, resolvedRoot, cfg)
+	multiOrBoundary, anyCodeOrConfig, triggers := evaluateArchitectSpecScope(prompts, resolvedRoot, cfg, opts)
 	return evaluateArchitectSpecBlockOrAdvisoryWithScope(branch, specErr, archHandoff, mode, multiOrBoundary, anyCodeOrConfig, triggers, resolvedRoot)
 }
 
@@ -3128,34 +3147,6 @@ func evaluateArchitectSpecBlockOrAdvisoryWithScope(
 	)
 }
 
-func classifyStewardkitUserConfig(parsed parsedStewardkitCmd, _ *config.Config, opts GuardOptions) stewardkitClassification {
-	if len(parsed.positionals) < 2 || !strings.EqualFold(parsed.positionals[1], "set-tier") {
-		return stewardkitClassification{}
-	}
-	var cls stewardkitClassification
-	tildeHome := resolveFirstTildeHome(opts)
-	baseHome := strings.TrimSpace(parsed.homeFlag)
-	if baseHome != "" {
-		if expanded, err := expandGuardUserPath(baseHome, tildeHome); err == nil {
-			baseHome = expanded
-		}
-	} else {
-		baseHome = tildeHome
-		if ucPath, err := config.UserConfigPath(config.ResolveOptions{Env: opts.Env, Platform: opts.Platform}); err == nil && strings.TrimSpace(ucPath) != "" {
-			cls.addConditionalTarget(ucPath)
-		}
-	}
-	if baseHome != "" {
-		cls.addConditionalTarget(baseHome)
-		userRel := ".config/stewardkit/config.toml"
-		if isWinPlatform(opts.Platform) {
-			userRel = "AppData/Roaming/stewardkit/config.toml"
-		}
-		cls.addConditionalTarget(filepath.Join(baseHome, filepath.FromSlash(userRel)))
-	}
-	return cls
-}
-
 func isMutatingStewardkitUserConfigSetTier(sc parsedShellCmd) bool {
 	if sc.bin != "stewardkit" {
 		return false
@@ -3183,8 +3174,8 @@ func checkSubagentExecutionWriteAuthority(
 	resolvedRoot string,
 	cfg *config.Config,
 	input GuardInput,
-	_ GuardOptions,
-	_, nonGitGlobal bool,
+	opts GuardOptions,
+	caseInsensitive, nonGitGlobal bool,
 ) ([]requiredAllowOnce, string) {
 	agentType := strings.TrimSpace(input.AgentType)
 	if agentType == "" || nonGitGlobal || resolvedRoot == "" || cfg == nil {
@@ -3228,7 +3219,7 @@ func checkSubagentExecutionWriteAuthority(
 		return nil, ""
 	}
 
-	// 3. docs-only and specialist-author: no git/PR/user-config mutations.
+	// 3. docs-only: no git/PR/user-config mutations, no code/test/workflow/specialist/Global-kit edits, and only docs-safe stewardkit repo-writing cmds.
 	if isCanonical && bp.WriteAuthority == skills.WriteAuthorityDocsOnly {
 		if hasMutatingGit || hasMutatingGhPR || hasUserConfigSetTier {
 			return outcome(fmt.Sprintf(
@@ -3236,14 +3227,109 @@ func checkSubagentExecutionWriteAuthority(
 				safeAgent,
 			))
 		}
+		for _, rel := range insideRepoPaths {
+			norm := normalizeCandidateRelPath(rel, caseInsensitive)
+			low := strings.ToLower(norm)
+			ext := path.Ext(low)
+			if testparsers.MatchesTestPath(rel) || canonicalCodeExtensions[ext] {
+				return outcome(fmt.Sprintf(
+					"subagent write authority violation: docs-only agent %q cannot edit code or test file %q",
+					safeAgent, prescreens.RedactSecretsInText(rel),
+				))
+			}
+			if strings.HasPrefix(low, ".github/workflows/") {
+				return outcome(fmt.Sprintf(
+					"subagent write authority violation: docs-only agent %q cannot edit workflow file %q",
+					safeAgent, prescreens.RedactSecretsInText(rel),
+				))
+			}
+			if _, isSpec := extractRepoSpecialistDomain(rel, cfg, caseInsensitive, opts.Platform); isSpec {
+				return outcome(fmt.Sprintf(
+					"subagent write authority violation: docs-only agent %q cannot edit repo specialist %q",
+					safeAgent, prescreens.RedactSecretsInText(rel),
+				))
+			}
+			if cfg.Mode == config.ModeGlobal {
+				base := strings.ToLower(path.Base(norm))
+				if base == strings.ToLower(config.ConfigFilename) ||
+					base == strings.ToLower(config.LocalConfigFilename) ||
+					low == "agents.md" ||
+					low == "docs/findings.md" ||
+					strings.HasPrefix(low, "docs/nits/") ||
+					strings.HasPrefix(low, ".stewardkit/specialists/") {
+					return outcome(fmt.Sprintf(
+						"subagent write authority violation: docs-only agent %q cannot write Global Mode kit file %q",
+						safeAgent, prescreens.RedactSecretsInText(rel),
+					))
+				}
+			}
+		}
+		for _, sc := range shellCmds {
+			if sc.bin != "stewardkit" {
+				continue
+			}
+			cls := classifyStewardkitCommand(sc, cfg, opts)
+			if !cls.repoWriting {
+				continue
+			}
+			parsed := parseStewardkitCommand(sc.rawArgs)
+			if len(parsed.positionals) == 0 {
+				continue
+			}
+			switch strings.ToLower(parsed.positionals[0]) {
+			case "check-tests", "findings", "nits", "sync":
+			default:
+				return outcome(fmt.Sprintf(
+					"subagent write authority violation: docs-only agent %q cannot run repo-writing 'stewardkit %s' command",
+					safeAgent, prescreens.RedactSecretsInText(parsed.positionals[0]),
+				))
+			}
+		}
 		return nil, ""
 	}
+
+	// 4. specialist-author: no git/PR/user-config mutations; Global Mode external cache only; Project Mode repo specialist SKILL.md only.
 	if agentLower == "specialist-author" {
 		if hasMutatingGit || hasMutatingGhPR || hasUserConfigSetTier {
 			return outcome("subagent write authority violation: specialist-author agent cannot run mutating git/PR/user-config commands")
 		}
-		if cfg.Mode != config.ModeProject && (len(insideRepoPaths) > 0 || hasRepoWriteCmd) {
-			return outcome("subagent write authority violation: specialist-author agent cannot write inside the repository or run repo-writing commands in Global Mode (zero-footprint; write tailored skills to external cache only)")
+		if cfg.Mode != config.ModeProject {
+			if len(insideRepoPaths) > 0 || hasRepoWriteCmd {
+				return outcome("subagent write authority violation: specialist-author agent cannot write inside the repository or run repo-writing commands in Global Mode (zero-footprint; write tailored skills to external cache only)")
+			}
+			return nil, ""
+		}
+		for _, rel := range insideRepoPaths {
+			if _, isSpec := extractRepoSpecialistDomain(rel, cfg, caseInsensitive, opts.Platform); !isSpec {
+				return outcome(fmt.Sprintf(
+					"subagent write authority violation: specialist-author agent cannot edit non-specialist path %q in Project Mode",
+					prescreens.RedactSecretsInText(rel),
+				))
+			}
+		}
+		for _, sc := range shellCmds {
+			if sc.bin != "stewardkit" {
+				continue
+			}
+			cls := classifyStewardkitCommand(sc, cfg, opts)
+			if !cls.repoWriting {
+				continue
+			}
+			parsed := parseStewardkitCommand(sc.rawArgs)
+			if len(parsed.positionals) >= 2 && strings.EqualFold(parsed.positionals[0], "skills") {
+				act := strings.ToLower(parsed.positionals[1])
+				if act == "sync-metadata" || act == "promote" {
+					continue
+				}
+			}
+			sub := ""
+			if len(parsed.positionals) > 0 {
+				sub = parsed.positionals[0]
+			}
+			return outcome(fmt.Sprintf(
+				"subagent write authority violation: specialist-author agent cannot run repo-writing 'stewardkit %s' command",
+				prescreens.RedactSecretsInText(sub),
+			))
 		}
 	}
 

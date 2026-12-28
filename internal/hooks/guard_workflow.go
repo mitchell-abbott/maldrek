@@ -274,7 +274,7 @@ func parseGitignoreLines(content, dirPrefix string) []string {
 		var scoped string
 		if dirPrefix == "" {
 			if anchored {
-				scoped = line
+				scoped = "/" + line
 			} else {
 				scoped = "**/" + line
 			}
@@ -285,21 +285,190 @@ func parseGitignoreLines(content, dirPrefix string) []string {
 				scoped = dirPrefix + "/**/" + line
 			}
 		}
-		if dirOnly {
-			scoped += "/**"
-		}
+		pfx := ""
 		if negated {
-			out = append(out, "!"+scoped)
+			pfx = "!"
+		}
+		if dirOnly {
+			out = append(out, pfx+scoped+"/**")
 		} else {
-			out = append(out, scoped)
+			out = append(out, pfx+scoped, pfx+scoped+"/**")
 		}
 	}
 	return out
 }
 
+func normalizeNonConfigRepoRelPath(rel, platform string) (string, bool) {
+	raw := strings.TrimSpace(rel)
+	if raw == "" || strings.ContainsRune(raw, 0) || strings.HasPrefix(raw, "/") ||
+		(isWinPlatform(platform) && (strings.HasPrefix(raw, `\`) || (len(raw) >= 2 && raw[1] == ':'))) {
+		return "", false
+	}
+	cleaned := strings.Trim(strings.TrimPrefix(path.Clean(normalizeConfigRelPath(raw, platform)), "./"), "/")
+	if cleaned == "" || cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return "", false
+	}
+	base := path.Base(cleaned)
+	if strings.EqualFold(base, config.ConfigFilename) || strings.EqualFold(base, config.LocalConfigFilename) {
+		return "", false
+	}
+	return cleaned, true
+}
+
+// gitignoreEvalCache caches compiled globs, info/exclude + root .gitignore,
+// per-directory .gitignore lines/matchers, and per-path verdicts for a single
+// evaluatePreToolUse request.
+type gitignoreEvalCache struct {
+	resolvedRoot    string
+	gitRoots        guardGitControlRoots
+	cfg             *config.Config
+	caseInsensitive bool
+	platform        string
+	blockedMatcher  *gitutil.BlockedGlobMatcher
+	baseLoaded      bool
+	basePatterns    []string
+	dirLoaded       map[string]bool
+	dirPatterns     map[string][]string
+	dirMatchers     map[string]*gitutil.BlockedGlobMatcher
+	pathVerdicts    map[string]bool
+}
+
+func newGitignoreEvalCache(
+	resolvedRoot string,
+	gitRoots guardGitControlRoots,
+	cfg *config.Config,
+	caseInsensitive bool,
+	platform string,
+) *gitignoreEvalCache {
+	c := &gitignoreEvalCache{
+		resolvedRoot:    resolvedRoot,
+		gitRoots:        gitRoots,
+		cfg:             cfg,
+		caseInsensitive: caseInsensitive,
+		platform:        platform,
+		dirLoaded:       make(map[string]bool),
+		dirPatterns:     make(map[string][]string),
+		dirMatchers:     make(map[string]*gitutil.BlockedGlobMatcher),
+		pathVerdicts:    make(map[string]bool),
+	}
+	if cfg != nil && cfg.Mode == config.ModeProject && len(cfg.Bar.BlockedNewGlobs) > 0 {
+		c.blockedMatcher = gitutil.CompileBlockedStagedGlobs(cfg.Bar.BlockedNewGlobs)
+	}
+	return c
+}
+
+func (c *gitignoreEvalCache) loadBasePatterns() []string {
+	if c.baseLoaded {
+		return c.basePatterns
+	}
+	c.baseLoaded = true
+	excludeDir := c.gitRoots.GitCommonDir
+	if excludeDir == "" {
+		excludeDir = c.gitRoots.GitDir
+	}
+	if excludeDir != "" {
+		if content, err := fsutil.ReadRegularUTF8Bounded(filepath.Join(excludeDir, "info", "exclude"), maxGitignoreReadBytes); err == nil {
+			c.basePatterns = append(c.basePatterns, parseGitignoreLines(content, "")...)
+		}
+	}
+	if content, err := fsutil.ReadRegularUTF8Bounded(filepath.Join(c.resolvedRoot, ".gitignore"), maxGitignoreReadBytes); err == nil {
+		c.basePatterns = append(c.basePatterns, parseGitignoreLines(content, "")...)
+	}
+	return c.basePatterns
+}
+
+func (c *gitignoreEvalCache) loadDirPatterns(prefix string) []string {
+	if c.dirLoaded[prefix] {
+		return c.dirPatterns[prefix]
+	}
+	c.dirLoaded[prefix] = true
+	giPath := filepath.Join(c.resolvedRoot, filepath.FromSlash(prefix), ".gitignore")
+	if content, err := fsutil.ReadRegularUTF8Bounded(giPath, maxGitignoreReadBytes); err == nil {
+		c.dirPatterns[prefix] = parseGitignoreLines(content, prefix)
+	}
+	return c.dirPatterns[prefix]
+}
+
+func (c *gitignoreEvalCache) matcherForDir(dir string) *gitutil.BlockedGlobMatcher {
+	key := dir
+	if key == "" || key == "." || key == "/" {
+		key = ""
+	}
+	if m, ok := c.dirMatchers[key]; ok {
+		return m
+	}
+	var patterns []string
+	patterns = append(patterns, c.loadBasePatterns()...)
+	if key != "" {
+		var prefix string
+		for _, seg := range strings.Split(key, "/") {
+			if prefix == "" {
+				prefix = seg
+			} else {
+				prefix += "/" + seg
+			}
+			patterns = append(patterns, c.loadDirPatterns(prefix)...)
+		}
+	}
+	var m *gitutil.BlockedGlobMatcher
+	if len(patterns) > 0 {
+		m = gitutil.CompileBlockedStagedGlobs(patterns)
+	}
+	c.dirMatchers[key] = m
+	return m
+}
+
+func (c *gitignoreEvalCache) isGitignored(rel string) bool {
+	if c == nil || c.resolvedRoot == "" {
+		return false
+	}
+	cleaned, ok := normalizeNonConfigRepoRelPath(rel, c.platform)
+	if !ok {
+		return false
+	}
+	if verdict, cached := c.pathVerdicts[cleaned]; cached {
+		return verdict
+	}
+	res := false
+	defer func() {
+		c.pathVerdicts[cleaned] = res
+	}()
+	// Step 1: Hard non-exempt denylist checked FIRST (never exempt even if gitignored).
+	for _, seg := range strings.Split(cleaned, "/") {
+		if strings.EqualFold(seg, ".git") {
+			return false
+		}
+	}
+	absTarget := filepath.Join(c.resolvedRoot, filepath.FromSlash(cleaned))
+	if c.gitRoots.GitDir != "" && fsutil.IsWithinRoot(c.gitRoots.GitDir, absTarget) {
+		return false
+	}
+	if c.gitRoots.GitCommonDir != "" && fsutil.IsWithinRoot(c.gitRoots.GitCommonDir, absTarget) {
+		return false
+	}
+	if c.cfg != nil && c.cfg.Mode == config.ModeProject {
+		for _, prot := range c.cfg.Bar.ProtectedFiles {
+			if pathMatchesProtectedEntry(cleaned, prot, c.caseInsensitive, c.platform) {
+				return false
+			}
+		}
+		if c.blockedMatcher != nil && c.blockedMatcher.Match(cleaned) {
+			return false
+		}
+	}
+	// Step 2: Match against cached exclude + root/ancestor .gitignore matcher.
+	m := c.matcherForDir(path.Dir(cleaned))
+	if m == nil {
+		return false
+	}
+	res = m.Match(cleaned)
+	return res
+}
+
 // isGitignoredLocalRelPath reports whether repo-relative path rel is ignored by
-// local .gitignore files or <gitDir>/info/exclude using pure bounded FS reads
-// (zero subprocesses). Hard non-exempt targets are NEVER exempt even if ignored.
+// local .gitignore files or <gitCommonDir>/info/exclude (falling back to
+// <gitDir>/info/exclude) using pure bounded FS reads (zero subprocesses).
+// Hard non-exempt targets are NEVER exempt even if ignored.
 func isGitignoredLocalRelPath(
 	resolvedRoot string,
 	gitRoots guardGitControlRoots,
@@ -311,75 +480,22 @@ func isGitignoredLocalRelPath(
 	if resolvedRoot == "" {
 		return false
 	}
-	raw := strings.TrimSpace(rel)
-	if raw == "" || strings.ContainsRune(raw, 0) || strings.HasPrefix(raw, "/") ||
-		(isWinPlatform(platform) && (strings.HasPrefix(raw, `\`) || (len(raw) >= 2 && raw[1] == ':'))) {
+	return newGitignoreEvalCache(resolvedRoot, gitRoots, cfg, caseInsensitive, platform).isGitignored(rel)
+}
+
+func allInsideRepoPathsGitignoredCached(
+	insideRepoPaths []string,
+	giCache *gitignoreEvalCache,
+) bool {
+	if len(insideRepoPaths) == 0 || giCache == nil {
 		return false
 	}
-	cleaned := strings.Trim(strings.TrimPrefix(path.Clean(normalizeConfigRelPath(raw, platform)), "./"), "/")
-	if cleaned == "" || cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
-		return false
-	}
-	// Step 1: Hard non-exempt denylist checked FIRST (never exempt even if gitignored).
-	base := path.Base(cleaned)
-	if strings.EqualFold(base, config.ConfigFilename) || strings.EqualFold(base, config.LocalConfigFilename) {
-		return false
-	}
-	for _, seg := range strings.Split(cleaned, "/") {
-		if strings.EqualFold(seg, ".git") {
+	for _, rel := range insideRepoPaths {
+		if !giCache.isGitignored(rel) {
 			return false
 		}
 	}
-	absTarget := filepath.Join(resolvedRoot, filepath.FromSlash(cleaned))
-	if gitRoots.GitDir != "" && fsutil.IsWithinRoot(gitRoots.GitDir, absTarget) {
-		return false
-	}
-	if gitRoots.GitCommonDir != "" && fsutil.IsWithinRoot(gitRoots.GitCommonDir, absTarget) {
-		return false
-	}
-	if cfg != nil && cfg.Mode == config.ModeProject {
-		for _, prot := range cfg.Bar.ProtectedFiles {
-			if pathMatchesProtectedEntry(cleaned, prot, caseInsensitive, platform) {
-				return false
-			}
-		}
-		if len(cfg.Bar.BlockedNewGlobs) > 0 {
-			if gitutil.CompileBlockedStagedGlobs(cfg.Bar.BlockedNewGlobs).Match(cleaned) {
-				return false
-			}
-		}
-	}
-
-	// Step 2: Assemble .git/info/exclude + root .gitignore + ancestor .gitignore files.
-	var patterns []string
-	if gitRoots.GitDir != "" {
-		if content, err := fsutil.ReadRegularUTF8Bounded(filepath.Join(gitRoots.GitDir, "info", "exclude"), maxGitignoreReadBytes); err == nil {
-			patterns = append(patterns, parseGitignoreLines(content, "")...)
-		}
-	}
-	if content, err := fsutil.ReadRegularUTF8Bounded(filepath.Join(resolvedRoot, ".gitignore"), maxGitignoreReadBytes); err == nil {
-		patterns = append(patterns, parseGitignoreLines(content, "")...)
-	}
-	dir := path.Dir(cleaned)
-	if dir != "." && dir != "" && dir != "/" {
-		parts := strings.Split(dir, "/")
-		var prefix string
-		for _, seg := range parts {
-			if prefix == "" {
-				prefix = seg
-			} else {
-				prefix += "/" + seg
-			}
-			giPath := filepath.Join(resolvedRoot, filepath.FromSlash(prefix), ".gitignore")
-			if content, err := fsutil.ReadRegularUTF8Bounded(giPath, maxGitignoreReadBytes); err == nil {
-				patterns = append(patterns, parseGitignoreLines(content, prefix)...)
-			}
-		}
-	}
-	if len(patterns) == 0 {
-		return false
-	}
-	return gitutil.CompileBlockedStagedGlobs(patterns).Match(cleaned)
+	return true
 }
 
 func allInsideRepoPathsGitignored(
@@ -393,12 +509,28 @@ func allInsideRepoPathsGitignored(
 	if len(insideRepoPaths) == 0 {
 		return false
 	}
-	for _, rel := range insideRepoPaths {
-		if !isGitignoredLocalRelPath(resolvedRoot, gitRoots, rel, cfg, caseInsensitive, platform) {
-			return false
+	return allInsideRepoPathsGitignoredCached(insideRepoPaths, newGitignoreEvalCache(resolvedRoot, gitRoots, cfg, caseInsensitive, platform))
+}
+
+func isWorkflowExemptRelPathCached(
+	rel string,
+	giCache *gitignoreEvalCache,
+) bool {
+	if giCache == nil || giCache.cfg == nil || giCache.cfg.Mode == config.ModeExcluded {
+		return false
+	}
+	cleaned, ok := normalizeNonConfigRepoRelPath(rel, giCache.platform)
+	if !ok {
+		return false
+	}
+	if giCache.cfg.Mode == config.ModeProject {
+		for _, ex := range giCache.cfg.Bar.ExemptReviewFiles {
+			if pathMatchesProtectedEntry(cleaned, ex, giCache.caseInsensitive, giCache.platform) {
+				return true
+			}
 		}
 	}
-	return true
+	return giCache.isGitignored(cleaned)
 }
 
 func isWorkflowExemptRelPath(
@@ -412,27 +544,19 @@ func isWorkflowExemptRelPath(
 	if cfg == nil || cfg.Mode == config.ModeExcluded {
 		return false
 	}
-	raw := strings.TrimSpace(rel)
-	if raw == "" || strings.ContainsRune(raw, 0) || strings.HasPrefix(raw, "/") ||
-		(isWinPlatform(platform) && (strings.HasPrefix(raw, `\`) || (len(raw) >= 2 && raw[1] == ':'))) {
-		return false
-	}
-	cleaned := strings.Trim(strings.TrimPrefix(path.Clean(normalizeConfigRelPath(raw, platform)), "./"), "/")
-	if cleaned == "" || cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
-		return false
-	}
-	base := path.Base(cleaned)
-	if strings.EqualFold(base, config.ConfigFilename) || strings.EqualFold(base, config.LocalConfigFilename) {
-		return false
-	}
-	if cfg.Mode == config.ModeProject {
-		for _, ex := range cfg.Bar.ExemptReviewFiles {
-			if pathMatchesProtectedEntry(cleaned, ex, caseInsensitive, platform) {
-				return true
-			}
+	return isWorkflowExemptRelPathCached(rel, newGitignoreEvalCache(resolvedRoot, gitRoots, cfg, caseInsensitive, platform))
+}
+
+func hasNonExemptWorkflowRepoPathsCached(
+	insideRepoPaths []string,
+	giCache *gitignoreEvalCache,
+) bool {
+	for _, rel := range insideRepoPaths {
+		if !isWorkflowExemptRelPathCached(rel, giCache) {
+			return true
 		}
 	}
-	return isGitignoredLocalRelPath(resolvedRoot, gitRoots, cleaned, cfg, caseInsensitive, platform)
+	return false
 }
 
 func hasNonExemptWorkflowRepoPaths(
@@ -443,12 +567,7 @@ func hasNonExemptWorkflowRepoPaths(
 	caseInsensitive bool,
 	platform string,
 ) bool {
-	for _, rel := range insideRepoPaths {
-		if !isWorkflowExemptRelPath(resolvedRoot, gitRoots, rel, cfg, caseInsensitive, platform) {
-			return true
-		}
-	}
-	return false
+	return hasNonExemptWorkflowRepoPathsCached(insideRepoPaths, newGitignoreEvalCache(resolvedRoot, gitRoots, cfg, caseInsensitive, platform))
 }
 
 type workflowGitMutationClass struct {
@@ -691,13 +810,11 @@ func evaluateWorkflowStateWithLoaded(
 	return nil, ""
 }
 
-func hasNonExemptStewardkitRepoWriteCmd(
+func hasNonExemptStewardkitRepoWriteCmdCached(
 	shellCmds []parsedShellCmd,
-	resolvedRoot string,
-	gitRoots guardGitControlRoots,
+	giCache *gitignoreEvalCache,
 	cfg *config.Config,
 	opts GuardOptions,
-	caseInsensitive bool,
 ) (sawStewardkitRepoWrite bool, nonExempt bool) {
 	for _, sc := range shellCmds {
 		if sc.bin != "stewardkit" {
@@ -712,12 +829,23 @@ func hasNonExemptStewardkitRepoWriteCmd(
 			return true, true
 		}
 		for _, target := range cls.writeTargets {
-			if !isWorkflowExemptRelPath(resolvedRoot, gitRoots, target, cfg, caseInsensitive, opts.Platform) {
+			if !isWorkflowExemptRelPathCached(target, giCache) {
 				return true, true
 			}
 		}
 	}
 	return sawStewardkitRepoWrite, false
+}
+
+func hasNonExemptStewardkitRepoWriteCmd(
+	shellCmds []parsedShellCmd,
+	resolvedRoot string,
+	gitRoots guardGitControlRoots,
+	cfg *config.Config,
+	opts GuardOptions,
+	caseInsensitive bool,
+) (sawStewardkitRepoWrite bool, nonExempt bool) {
+	return hasNonExemptStewardkitRepoWriteCmdCached(shellCmds, newGitignoreEvalCache(resolvedRoot, gitRoots, cfg, caseInsensitive, opts.Platform), cfg, opts)
 }
 
 // checkPreToolUseWorkflowGate enforces S0-S10 workflow phase rules on file
@@ -732,6 +860,20 @@ func checkPreToolUseWorkflowGate(
 	opts GuardOptions,
 	caseInsensitive, nonGitGlobal bool,
 ) (reqs []requiredAllowOnce, advisory string) {
+	return checkPreToolUseWorkflowGateCached(insideRepoPaths, shellCmds, hasRepoWriteCmd, resolvedRoot, gitRoots, cfg, opts, caseInsensitive, nonGitGlobal, nil)
+}
+
+func checkPreToolUseWorkflowGateCached(
+	insideRepoPaths []string,
+	shellCmds []parsedShellCmd,
+	hasRepoWriteCmd bool,
+	resolvedRoot string,
+	gitRoots guardGitControlRoots,
+	cfg *config.Config,
+	opts GuardOptions,
+	caseInsensitive, nonGitGlobal bool,
+	giCache *gitignoreEvalCache,
+) (reqs []requiredAllowOnce, advisory string) {
 	if nonGitGlobal || resolvedRoot == "" || cfg == nil || cfg.Mode == config.ModeExcluded {
 		return nil, ""
 	}
@@ -739,9 +881,12 @@ func checkPreToolUseWorkflowGate(
 	if wf.StateMachine == "off" {
 		return nil, ""
 	}
-	hasNonExemptPaths := hasNonExemptWorkflowRepoPaths(insideRepoPaths, resolvedRoot, gitRoots, cfg, caseInsensitive, opts.Platform)
+	if giCache == nil {
+		giCache = newGitignoreEvalCache(resolvedRoot, gitRoots, cfg, caseInsensitive, opts.Platform)
+	}
+	hasNonExemptPaths := hasNonExemptWorkflowRepoPathsCached(insideRepoPaths, giCache)
 	gitMut := classifyWorkflowGitMutations(shellCmds)
-	sawStewardkitRepoWrite, hasNonExemptStewardkitWrite := hasNonExemptStewardkitRepoWriteCmd(shellCmds, resolvedRoot, gitRoots, cfg, opts, caseInsensitive)
+	sawStewardkitRepoWrite, hasNonExemptStewardkitWrite := hasNonExemptStewardkitRepoWriteCmdCached(shellCmds, giCache, cfg, opts)
 	exemptOnlyFallback := !sawStewardkitRepoWrite && hasRepoWriteCmd && len(insideRepoPaths) > 0 && !hasNonExemptPaths
 	isCodingAction := hasNonExemptPaths || hasNonExemptStewardkitWrite || gitMut.hasTreeMutator || (!sawStewardkitRepoWrite && hasRepoWriteCmd && !exemptOnlyFallback)
 	if !isCodingAction && !gitMut.hasCommit && !gitMut.hasStage {
@@ -835,18 +980,6 @@ func (c *workflowSpawnGateCache) check(boundDomains []string) (req *requiredAllo
 // checkPreToolUseWorkflowGateForSpawn enforces S0-S10 phase rules on subagent
 // and /swarm launches targeting mutating domains.
 func checkPreToolUseWorkflowGateForSpawn(
-	resolvedRoot string,
-	cfg *config.Config,
-	opts GuardOptions,
-	nonGitGlobal bool,
-	boundDomains []string,
-) (req *requiredAllowOnce, advisory string) {
-	return newWorkflowSpawnGateCache(resolvedRoot, cfg, opts, nonGitGlobal).check(boundDomains)
-}
-
-// checkPreToolUseWorkflowGateForMessage enforces S0-S10 phase rules on
-// send_message/SendMessage dispatches targeting mutating domains.
-func checkPreToolUseWorkflowGateForMessage(
 	resolvedRoot string,
 	cfg *config.Config,
 	opts GuardOptions,

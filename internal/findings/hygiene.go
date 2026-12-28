@@ -429,20 +429,58 @@ func validateCompareGitRef(ref, label string) error {
 	return nil
 }
 
-func gitShowBounded(ctx context.Context, repoRoot, ref, relPosix string) (string, bool, error) {
+func resolveFindingsGitSubpath(ctx context.Context, root string) string {
+	resolvedRoot := filepath.Clean(root)
+	if abs, err := filepath.Abs(root); err == nil {
+		resolvedRoot = filepath.Clean(abs)
+	}
+	if eval, err := filepath.EvalSymlinks(resolvedRoot); err == nil && eval != "" {
+		resolvedRoot = filepath.Clean(eval)
+	}
+	top, err := gitutil.RepoRoot(ctx, resolvedRoot)
+	if err != nil {
+		return ""
+	}
+	_, subpath := gitutil.ResolveRepoSubpath(top, resolvedRoot)
+	return subpath
+}
+
+func verifyCommitRefTree(ctx context.Context, repoRoot, commitRef string) error {
+	if err := validateCompareGitRef(commitRef, "commit ref"); err != nil {
+		return err
+	}
+	if _, err := gitutil.RunGit(ctx, repoRoot, "cat-file", "-e", commitRef+"^{tree}"); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		return wrapFindingsError(err, "invalid commit ref %q: unable to resolve tree", prescreens.RedactSecretsInText(commitRef))
+	}
+	return nil
+}
+
+func gitShowBounded(ctx context.Context, repoRoot, repoSubpath, ref, relPosix string) (string, bool, error) {
 	cleanRel := strings.Trim(path.Clean(strings.ReplaceAll(relPosix, "\\", "/")), "/")
 	if cleanRel == "" || cleanRel == "." || strings.HasPrefix(cleanRel, "..") {
 		return "", false, nil
 	}
-	res, err := gitutil.RunGitWithLimits(ctx, repoRoot, MaxFindingsFileBytes, gitutil.DefaultMaxStderrBytes, "show", "--no-textconv", ref+":"+cleanRel)
+	gitPath := cleanRel
+	if repoSubpath != "" {
+		gitPath = path.Join(repoSubpath, cleanRel)
+	}
+	res, err := gitutil.RunGitWithLimits(ctx, repoRoot, MaxFindingsFileBytes, gitutil.DefaultMaxStderrBytes, "cat-file", "blob", ref+":"+gitPath)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return "", false, ctxErr
 	}
 	if err != nil {
 		if errors.Is(err, gitutil.ErrOutputTooLarge) {
-			return "", false, err
+			return "", false, wrapFindingsError(
+				err,
+				"committed findings file %s exceeds maximum size of %d bytes",
+				prescreens.RedactSecretsInText(cleanRel),
+				MaxFindingsFileBytes,
+			)
 		}
-		// Non-zero exit from git show means the path does not exist in ref (or ref is invalid).
+		// Non-zero exit from git cat-file blob means the path does not exist as a blob in ref.
 		return "", false, nil
 	}
 	if !utf8.ValidString(res.Stdout) {
@@ -463,6 +501,9 @@ func loadCommitProjectFindings(
 	opts ListOptions,
 ) (*loadedFindingsList, error) {
 	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := verifyCommitRefTree(ctx, root, commitRef); err != nil {
 		return nil, err
 	}
 	normFilter, err := normalizeListStatusFilter(opts.StatusFilter)
@@ -510,7 +551,11 @@ func loadCommitProjectFindings(
 		fileLabel = path.Join(relFindings, slug+".md")
 	}
 
-	blobText, exists, err := gitShowBounded(ctx, root, commitRef, fileLabel)
+	repoSubpath := resolveFindingsGitSubpath(ctx, root)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	blobText, exists, err := gitShowBounded(ctx, root, repoSubpath, commitRef, fileLabel)
 	if err != nil {
 		return nil, err
 	}
@@ -595,7 +640,11 @@ func findDeletedCommittedDroppedIDsInternal(
 		}
 	}
 
-	baseText, exists, err := gitShowBounded(ctx, repoRoot, compareRef, ledgerRelPosix)
+	repoSubpath := resolveFindingsGitSubpath(ctx, repoRoot)
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
+	}
+	baseText, exists, err := gitShowBounded(ctx, repoRoot, repoSubpath, compareRef, ledgerRelPosix)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -643,7 +692,7 @@ func findDeletedCommittedDroppedIDsInternal(
 
 	var archiveFilesRead int
 	if trimmedCommit := strings.TrimSpace(opts.CommitRef); trimmedCommit != "" {
-		archiveFilesRead, err = resolveMissingIDsFromCommitArchives(ctx, repoRoot, trimmedCommit, ledgerRelPosix, loaded, missingKeys)
+		archiveFilesRead, err = resolveMissingIDsFromCommitArchives(ctx, repoRoot, repoSubpath, trimmedCommit, ledgerRelPosix, loaded, missingKeys)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -681,7 +730,7 @@ func resolveMissingFindingIDsFromMarkdown(text string, missing map[string]bool) 
 
 func resolveMissingIDsFromCommitArchives(
 	ctx context.Context,
-	repoRoot, commitRef, ledgerRelPosix string,
+	repoRoot, repoSubpath, commitRef, ledgerRelPosix string,
 	loaded *loadedFindingsList,
 	missing map[string]bool,
 ) (int, error) {
@@ -713,7 +762,7 @@ func resolveMissingIDsFromCommitArchives(
 
 	filesRead := 0
 	if singleArchivePosix != "" {
-		text, exists, err := gitShowBounded(ctx, repoRoot, commitRef, singleArchivePosix)
+		text, exists, err := gitShowBounded(ctx, repoRoot, repoSubpath, commitRef, singleArchivePosix)
 		if err != nil {
 			return filesRead, err
 		}
@@ -727,7 +776,11 @@ func resolveMissingIDsFromCommitArchives(
 	}
 
 	if archiveDirPosix != "" {
-		lsRes, lsErr := gitutil.RunGit(ctx, repoRoot, "ls-tree", "--name-only", commitRef+":"+archiveDirPosix)
+		gitArchiveDir := archiveDirPosix
+		if repoSubpath != "" {
+			gitArchiveDir = path.Join(repoSubpath, archiveDirPosix)
+		}
+		lsRes, lsErr := gitutil.RunGit(ctx, repoRoot, "ls-tree", "--name-only", commitRef+":"+gitArchiveDir)
 		if lsErr == nil {
 			for _, name := range strings.Split(lsRes.Stdout, "\n") {
 				if len(missing) == 0 || filesRead >= maxFindingsArchiveFiles {
@@ -737,7 +790,7 @@ func resolveMissingIDsFromCommitArchives(
 				if name == "" || !strings.HasSuffix(strings.ToLower(name), ".md") {
 					continue
 				}
-				text, exists, err := gitShowBounded(ctx, repoRoot, commitRef, path.Join(archiveDirPosix, name))
+				text, exists, err := gitShowBounded(ctx, repoRoot, repoSubpath, commitRef, path.Join(archiveDirPosix, name))
 				if err != nil {
 					return filesRead, err
 				}

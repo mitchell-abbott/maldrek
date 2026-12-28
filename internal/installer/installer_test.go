@@ -1665,3 +1665,44 @@ func TestCheckCanonicalRulesDuplicationStrictModesAndSymlinks(t *testing.T) {
 		}
 	})
 }
+
+func TestInstallGlobalCopyZeroByteIdempotent(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	kit := makeFakeKit(t, root)
+	// Add a 0-byte file inside a skill directory to pin idempotent copy snapshots.
+	emptyPath := filepath.Join(kit, "skills", "steward-init", "empty.txt")
+	if err := os.MkdirAll(filepath.Dir(emptyPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(emptyPath, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	opts := installer.InstallGlobalOptions{
+		KitRoot:   kit,
+		HomeDir:   home,
+		Harnesses: []string{"claude"},
+		Mode:      "copy",
+		Env:       map[string]string{},
+	}
+	first, err := installer.InstallGlobal(ctx, opts)
+	if err != nil {
+		t.Fatalf("first InstallGlobal error: %v", err)
+	}
+	if len(first) == 0 {
+		t.Fatalf("expected actions from first InstallGlobal")
+	}
+
+	second, err := installer.InstallGlobal(ctx, opts)
+	if err != nil {
+		t.Fatalf("second InstallGlobal error: %v", err)
+	}
+	for _, act := range second {
+		if act.Action != "unchanged" {
+			t.Errorf("expected second copy install action=unchanged for %s, got %q (%s)", act.Target, act.Action, act.Detail)
+		}
+	}
+}

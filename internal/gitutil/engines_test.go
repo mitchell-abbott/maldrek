@@ -165,6 +165,55 @@ func TestStagedHelpers(t *testing.T) {
 	})
 }
 
+func TestStripTerminalControlsMultilineWithSplitExactOffset(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name      string
+		prefix    string
+		suffix    string
+		wantClean string
+		wantSplit int
+	}{
+		{
+			name:      "ansi_before_split",
+			prefix:    "\x1b[31mred\x1b[0m:",
+			suffix:    "tail",
+			wantClean: "red:tail",
+			wantSplit: len("red:"),
+		},
+		{
+			name:      "ansi_straddling_split",
+			prefix:    "ab\x1b[31",
+			suffix:    "mred",
+			wantClean: "abred",
+			wantSplit: len("ab"),
+		},
+		{
+			name:      "osc_st_straddling_split",
+			prefix:    "ab\x1b]8;;https://evil",
+			suffix:    ".example\x1b\\click",
+			wantClean: "abclick",
+			wantSplit: len("ab"),
+		},
+		{
+			name:      "no_esc_control_chars_only",
+			prefix:    "a\r\nb\x00c",
+			suffix:    "d\x07e",
+			wantClean: "a\nbcde",
+			wantSplit: len("a\nbc"),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotClean, gotSplit := StripTerminalControlsMultilineWithSplit(tc.prefix, tc.suffix)
+			if gotClean != tc.wantClean || gotSplit != tc.wantSplit {
+				t.Errorf("StripTerminalControlsMultilineWithSplit(%q, %q) = (%q, %d), want (%q, %d)",
+					tc.prefix, tc.suffix, gotClean, gotSplit, tc.wantClean, tc.wantSplit)
+			}
+		})
+	}
+}
+
 func TestPorcelainStatusAndParsers(t *testing.T) {
 	t.Parallel()
 

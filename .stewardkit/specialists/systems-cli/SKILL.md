@@ -8,7 +8,7 @@ recommended_effort: medium
 stewardkit_version: "2.0.0"
 stack_manifest_hash: "db0107f812d1bebbdc6692b53c5dbbf814d3a39b0cab8537ca736415e2c906c5"
 rules_hash: "826b05bc7ea61dba22b593d31d5d747d8a69873987661fd8a399ef5244b46aa2"
-generated_at: "2026-12-28T06:15:00Z"
+generated_at: "2026-12-28T17:15:00Z"
 ---
 
 # Systems & CLI Engineering Specialist (`systems-cli`) — StewardKit
@@ -24,7 +24,7 @@ generated_at: "2026-12-28T06:15:00Z"
 - **Model Tier Calibration:** Baseline `standard / medium` when executing concrete Work Slices from an Architect Spec (`stewardkit spec`); elevate ad-hoc to `flagship / medium` when implementing complex multi-file systems work without an Architect Spec.
 - **Core Systems & CLI Packages (`internal/`):**
   - `internal/cli/`: 19 Cobra subcommands + default shell completions (`root.go`, `init.go`, `config.go`, `user_config.go`, `sync.go`, `uninstall.go`, `install_global.go`, `scaffold_ci.go`, `check_tests.go`, `check_bar.go`, `nits.go`, `findings.go`, `doctor.go`, `sweep_prep.go`, `sweep_receipt.go`, `spec.go`, `workflow.go`, `skills.go`, `skills_tailor.go`, `hooks.go`).
-  - `internal/fsutil/`: `os.Root` containment (`fsutil.go`, `dir_root.go`, `walk_root.go`), repo-aware output writes (`safe_out.go`), argv splitting (`cmdsplit.go`), and build-tagged OS modules (`open_root_linux.go`, `open_root_unix.go`, `proc_unix.go`, `proc_windows.go`, `disk_unix.go`, `disk_windows.go`).
+  - `internal/fsutil/`: root containment, bounded UTF-8 reads, and atomic writes (`fsutil.go`, `walk_root.go`), repo-aware output writes (`safe_out.go`), argv splitting (`cmdsplit.go`), and build-tagged OS modules (`symlink_unix.go`, `symlink_windows.go`, `proc_unix.go`, `proc_windows.go`, `disk_unix.go`, `disk_windows.go`).
   - `internal/gitutil/`: Shell-free bounded git runner (`gitutil.go`), segment-aware `BlockedGlobMatcher` (`globs.go`, `ignore_globs.go`), porcelain/staged/untracked diff plumbing (`porcelain.go`, `staged.go`, `untracked_diff.go`), and output/error sanitization (`sanitize.go`).
   - `internal/hooks/`: Native Git hook runner/installer (`git_hooks.go`, `git_run.go`), lean `<10ms` static AST guardrail (`guard.go` using `mvdan.cc/sh/v3/syntax`, `guard_antigravity.go`, `guard_subagent.go`, `guard_workflow.go` — zero wrapper unwrappers, zero Stop latches, pure-FS gitignored local-file exemption), compaction reminders (`compact.go`), and 19-harness hook registry (`harness_registry.go`, `harness_install.go`).
   - Adjacent platform engines: `internal/config`, `internal/harnesses`, `internal/installer`, `internal/markers`, `internal/prescreens`, `internal/sweepprep`, `internal/sweepreceipt`, `internal/skills`, `internal/checkbar`, `internal/testparsers`, `internal/perfspecs`, `internal/simplify`, `internal/doctor`, `internal/timeutil`.
@@ -33,7 +33,7 @@ generated_at: "2026-12-28T06:15:00Z"
 ## Core Invariants & Architecture Rules
 
 - **OS-Portable Filesystem Confinement & Atomic Persistence (`internal/fsutil`):**
-  - Confine every repo read/write through `os.Root` helpers (`fsutil.EnsureContained`, `fsutil.OpenInRoot`, `fsutil.OpenRegularInOpenRoot`, `fsutil.ReadRegularUTF8InRoot`, `fsutil.ReadRegularUTF8InOpenRoot`, `fsutil.WriteFileAtomicInRoot`) to enforce `..` path containment and bounded UTF-8 reads (`maxBytes+1` fail-closed with `*fsutil.FileTooLargeError`). Route user-supplied output paths (such as `--out`) through `fsutil.WriteFileSafelyForRepo` (`0o644` inside repo, `0o600` outside).
+  - Confine every repo read/write through containment-checked helpers (`fsutil.EnsureContained`, `fsutil.ReadRegularUTF8InRoot`, `fsutil.WriteFileAtomicInRoot`, or stdlib `os.OpenRoot` where directory-handle confinement is used) to enforce `..` path containment and bounded UTF-8 reads (`maxBytes+1` fail-closed with `*fsutil.FileTooLargeError`). Route user-supplied output paths (such as `--out`) through `fsutil.WriteFileSafelyForRepo` (`0o644` inside repo, `0o600` outside).
   - Perform atomic writes via same-directory crypto-random temp file (`os.O_WRONLY|os.O_CREATE|os.O_EXCL` at `0o600`) + `Chmod` + `Sync` + `Close` + `os.Rename`, preserving existing POSIX permissions and `CRLF`/`LF` line endings byte-for-byte.
 - **Deterministic CLI Ergonomics & JSON Envelopes (`internal/cli/root.go`):**
   - Build commands on injectable `cli.App{Stdin, Stdout, Stderr, SyncDriftChecker}` so tests run in-process without shelling out.
@@ -43,7 +43,7 @@ generated_at: "2026-12-28T06:15:00Z"
   - Validate every ref, branch, and remote via `gitutil.ValidateGitRef` (including symref targets in `NormalizeBaseBranchName`), pass `-C <dir>`, `GIT_TERMINAL_PROMPT=0`, `--no-color`, and `--` option separators before untrusted refs/paths.
   - Bound every subprocess with `context.Context` timeouts (`gitutil.DefaultTimeout`), `cmd.WaitDelay` (`gitutil.DefaultWaitDelay`), `fsutil.ConfigureProcessGroup`, and `fsutil.AttachProcessTree` (Unix process groups / Windows Job Objects) so timed-out trees tear down with zero leaked descriptors or goroutines.
 - **Cross-OS Build-Tag Parity (Linux, macOS, Windows):**
-  - Isolate OS syscalls behind matching `*_linux.go`, `*_unix.go`, and `*_windows.go` files with symmetric behavior; preserve `_ "time/tzdata"` in `internal/timeutil/timeutil.go`; handle POSIX `/` vs. Windows `\` separators, case-insensitive macOS/Windows matching, and literal `\` characters on POSIX filenames.
+  - Isolate OS syscalls behind matching `*_unix.go` and `*_windows.go` files with symmetric behavior; preserve `_ "time/tzdata"` in `internal/timeutil/timeutil.go`; handle POSIX `/` vs. Windows `\` separators, case-insensitive macOS/Windows matching, and literal `\` characters on POSIX filenames.
 - **Code-First, Config-Matrix, Language-Registry, & Harness-Registry Parity (`AGENTS.md`, `docs/intent.md` 1.18, 1.21, 1.26–1.29):**
   - Implement deterministic workflow checks, guards, ledger mutations, and hook enforcement in compiled Go under `cmd/` and `internal/` (excluding thin `git`/`gh`/shell wrappers, test-exit wrappers, and external issue-tracker syncers).
   - Honor all config/mode/profile combinations (`orchestration_mode`, `profile`, `bar.*`, `docs.*`, `git.*`, `hygiene.*`, `tests.*`, `projectless.*`, strict **47-key** `.stewardkit.local.toml` / Project-Mode user allowlist (with **32 repo-locked keys** shared-only in `.stewardkit.toml` and ignored from Project-Mode user config, and rejecting personal/local-only `specialists.tier_map` and `hygiene.allow_agent_allow_once` fail-closed with `ConfigError` in shared `.stewardkit.toml`), and user `config.toml`); enforce shared-only loading (`DisableLocal: true, DisableUser: true`) in CI-facing commands (`sync`, `uninstall-repo`, `check-tests`, `scaffold-ci`) and fail closed on `config.ModeExcluded`.
@@ -69,9 +69,9 @@ generated_at: "2026-12-28T06:15:00Z"
 ## Security & Performance Pitfalls
 
 - **Secret Redaction & Terminal/Markdown Injection Defense:** Run `prescreens.RedactSecretsInText` / `SanitizeSubprocessErrorText` before emitting diagnostics, JSON, errors (including before `%q` formatting in `checkbar`/`hooks`/`sweepprep`), or handoff bundles. Strip ANSI/CSI/OSC/C1 escapes and Unicode BiDi controls via `sanitizeTerminalText` / `skills.SanitizeTerminalText`, and fence untrusted Markdown with dynamic `mdutil.SafeBacktickFence`.
-- **Strict Memory & Stream Bounds:** Enforce explicit byte caps everywhere (`config.MaxConfigBytes` 1 MiB, `installer.MaxManagedFileBytes` 4 MiB, `skills.MaxSkillReadBytes`, `gitutil.DefaultMaxStdoutBytes` 64 MiB, `gitutil.DefaultMaxStderrBytes` 4 MiB). Stream large diffs via `gitutil.DiffToWriter` + `gitutil.LimitedBuffer` (canceling on overflow).
+- **Strict Memory & Stream Bounds:** Enforce explicit byte caps everywhere (`config.MaxConfigBytes` 1 MiB, `installer.MaxManagedFileBytes` 4 MiB, `skills.MaxSkillReadBytes`, `gitutil.DefaultMaxStdoutBytes` 64 MiB, `gitutil.DefaultMaxStderrBytes` 4 MiB). Bound large git diffs and subprocess output via `gitutil.RunGitWithLimits` + `gitutil.LimitedBuffer` (canceling on overflow).
 - **Linear-Time Scanning & Low-Allocation Hot Paths:** Compile RE2 `regexp` patterns once at package init (never inside file/line loops); keep `hooks guard` under `<10ms` with monotonic `O(N)` checks; reuse compiled `gitutil.BlockedGlobMatcher` instances; assemble multi-line strings with `strings.Builder`/`bytes.Buffer`; cache timezones in `timeutil.locationCache`; verify zero races under `go test -race`.
-- **Syscall & Cross-Platform Safety:** Retry `EINTR` on raw POSIX syscalls (`open`, `statfs`), guard `st.Bsize <= 0` and integer overflow in disk checks, mirror Unix containment across `*_windows.go` siblings, and verify zero stray files leak in `install-global --mode copy` outside the 7-entry `antigravityPluginAssets` allowlist (`plugin.json`, `.claude-plugin`, `rules`, `skills`, `assets`, `hooks.json`, `hooks`).
+- **Syscall & Cross-Platform Safety:** Retry `EINTR` on raw POSIX `open` syscalls where used (`internal/skills/read_unix.go`, `internal/doctor/doctor.go`), guard `st.Bsize <= 0` in disk checks (`internal/fsutil/disk_unix.go`), mirror Unix containment across `*_windows.go` siblings, and verify zero stray files leak in `install-global --mode copy` outside the 7-entry `antigravityPluginAssets` allowlist (`plugin.json`, `.claude-plugin`, `rules`, `skills`, `assets`, `hooks.json`, `hooks`).
 
 ## Testing & Verification Idioms
 

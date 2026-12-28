@@ -848,6 +848,12 @@ func evaluateStopHook(
 	if cfg.Mode == config.ModeExcluded || nonGitGlobal || resolvedRoot == "" {
 		return allow, nil
 	}
+	if input.isSubagentStop ||
+		isSubagentStopEvent(opts.Event) ||
+		strings.TrimSpace(input.AgentType) != "" ||
+		(effectiveFormat == HookFormatAntigravity && isAntigravityNonLeadWorker(opts.Env, input.ConversationID, false)) {
+		return allow, nil
+	}
 	if input.ContinuationActive {
 		return allow, nil
 	}

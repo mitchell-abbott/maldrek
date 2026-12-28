@@ -144,3 +144,54 @@ func TestDefaultSkipDirsAndNormalizeLineEndings(t *testing.T) {
 		t.Fatalf("NormalizeLineEndings modified plain string")
 	}
 }
+
+func TestWalkRepoBoundedExactMaxDirDepthBoundary(t *testing.T) {
+	root := t.TempDir()
+	files := map[string]string{
+		"root.go":              "package root",
+		"d1/one.go":            "package d1",
+		"d1/d2/two.go":         "package d2",
+		"d1/d2/d3/too_deep.go": "package d3",
+	}
+	for rel, content := range files {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// With MaxDirDepth=1, root.go (depth 0) and d1/one.go (depth 1) are visited,
+	// while d1/d2 (depth 1 dir) is pruned without descending into it.
+	state := NewRootWalkState(RootWalkBudget{
+		MaxFiles:      20,
+		MaxDirs:       20,
+		MaxEntries:    50,
+		MaxDirDepth:   1,
+		MaxFileBytes:  1024,
+		MaxTotalBytes: 4096,
+	}, false)
+
+	var seen []string
+	WalkRepoBounded(root, BoundedWalkOptions{
+		State: state,
+		VisitFile: func(_, _, relPath string, _ os.FileInfo) {
+			seen = append(seen, relPath)
+		},
+	})
+	want := []string{"d1/one.go", "root.go"}
+	slices.Sort(seen)
+	if !slices.Equal(seen, want) {
+		t.Fatalf("seen = %v, want %v", seen, want)
+	}
+	if !state.Truncated {
+		t.Fatalf("expected Truncated=true when subdir at exact MaxDirDepth is pruned")
+	}
+	// Verify d1/d2 was pruned directly (never visited as a directory).
+	// VisitedDirs should be 2: "." (root) and "d1".
+	if state.VisitedDirs != 2 {
+		t.Errorf("VisitedDirs = %d, want 2 (root and d1 only)", state.VisitedDirs)
+	}
+}

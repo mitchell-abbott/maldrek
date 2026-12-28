@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/item8-workflow-state-machine` | Dec 26, 2026, 3:55 PM CST | Completed (Dec 27, 2026, 9:02 PM CST) | PR #533 CI portability and cross-OS test alignment fixes (v32/v33) complete |
+| `feat/item8-2-anti-adversarial-and-bloat-removal` | Dec 28, 2026, 4:27 AM CST | In Progress (Round 2 fixes) | Pre-commit fix-verify and Round 2 frozen sweep |
 
 ## Active Branch Steps & Kept Findings
 
@@ -72,6 +72,29 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `R23-CR-1` | Dropped | — | Dropped | `loadPriorFindingsForPreCommit` returns `StorageMode: "disabled"` rather than `"skipped"` — Dropped: `"disabled"` is the canonical `storage_mode` value across `docs/configuration.md`, `internal/findings/list.go`, `internal/cli/config_matrix_contract_test.go`, and `internal/sweepprep/sweepprep_test.go`; `v29` spec supersedes the `v28` §5 typo with zero Go code edits. |
 | `P9-L3-1` | Dropped | — | Dropped | Out-of-bar adversarial/fake-git evasion scenario (AGENTS.md / docs/intent.md 1.28 Non-Goals #5-#6; settled SEC-R15-1/SEC-R15-2/L2-1) and sweep_gate=off sovereignty false positive: workflow CLI/sweep-verify already lock BaseRef, explicit STEWARDKIT_BASE_REF overrides are documented/tested rolling-release behavior, Part (a) state_machine stays enforced on zeroChangeExit, and baseRef is unused when sweep_gate=off. (Dec 27, 2026, 8:14 PM CST) |
 | `P9-L3-2` | Dropped | — | Dropped | Intentional documented design (docs/intent.md 1.23/1.28/1.33, docs/configuration.md Rule 6 & Enforcement Matrix, docs/how-it-works.md, skills/steward-sweep/SKILL.md:91): on-delivery enforces sweep_receipt + workflow_state natively at git push via hooks run pre-push across all 19 harnesses, whereas every-commit defers pre-push and enforces gh pr {create,ready,merge} in hooks guard. (Dec 27, 2026, 8:14 PM CST) |
+| `R1-K1` | Keep | Bar #1 (High) | Fixed | internal/config/paths.go: restored Windows-host XDG fallback in resolvePlatformBaseDir (pinned by TestResolvePlatformBaseDirWindowsHostXDGFallback). |
+| `R1-K2` | Keep | Bar #1 (High) | Fixed | internal/findings/hygiene.go: added monorepo repoSubpath, commitRef^{tree} validation, cat-file blob reads, and wrapFindingsError on ErrOutputTooLarge. |
+| `R1-K3` | Keep | Bar #1 (High) | Fixed | internal/installer/install_global.go: fixed 0-byte file ReadBytesBounded limit in targetMatchesSnapshot (+1 bound). |
+| `R1-K4` | Keep | Bar #1 (Medium) | Fixed | internal/config/load.go: added os.Lstat dangling-symlink check in inspectUserConfigPathWithDiagnostic. |
+| `R1-K5` | Keep | Bar #1 (Medium) | Fixed | internal/gitutil/worktree.go: ResolveGitControlDirsPureFS now resolves relative startDir with filepath.Abs and fsutil.ResolveExistingPrefix. |
+| `R1-K6` | Keep | Bar #1 (Medium) | Fixed | internal/fsutil/walk_root.go: fixed WalkRepoBounded max-dir-depth off-by-one (>= instead of >). |
+| `R1-K7` | Keep | Bar #1 (Low) | Fixed | internal/gitutil/sanitize.go: adjusted splitAt offset in stripTerminalControls for removed ANSI bytes. |
+| `R1-K8` | Keep | Bar #1 (High) | Fixed | internal/hooks/guard_workflow.go: fixed root-anchored gitignore patterns, slashless dir descendant emission, and GitCommonDir worktree exclude lookup. |
+| `R1-K9` | Keep | Bar #3 (High) | Fixed | internal/hooks/guard.go: filtered write-like redirect ops, restored 11-tool 3-TOML anti-tamper, added hooks harness uninstall check, and checked classified write/conditional targets. |
+| `R1-K10` | Keep | Bar #1 (High) | Fixed | internal/hooks/guard.go: restored OK=false on denyGuardDecision and event-scoped hookSpecificOutput on allowGuardDecision. |
+| `R1-K11` | Keep | Bar #3 (High) | Fixed | internal/hooks/guard.go: restored STEWARDKIT_SUBAGENTS_ACTIVE in auto mode, fixed 5 classifyStewardkitCommand subcommands, and fixed force-mirror, short-flag no-verify clusters, and git config mutators. |
+| `R1-K12` | Keep | Bar #3 (High) | Fixed | internal/hooks/guard_subagent.go & guard.go: restored WriteAuthorityDocsOnly and Project-Mode specialist-author checks, custom repo specialist slug validation, tailor-brief/multiline Gate A-E checks, and canonical 27+9 language registry parity. |
+| `R1-K13` | Keep | Bar #3 (High) | Fixed | internal/hooks/harness_install.go: resolveHermesHomeOverride now isolates custom --home from ambient HERMES_HOME. |
+| `R1-K14` | Keep | Bar #3 (Medium) | Fixed | internal/hooks/harness_install.go: resolveCustomHarnessTarget enforces fsutil.EnsureContained on tilde and relative --settings paths. |
+| `R1-K15` | Keep | Bar #3 (Medium) | Fixed | internal/sweepreceipt/receipt.go & spec_store.go: restored upward tier-spoof rejection and LoadBranchSpec SHA-256 verification. |
+| `R1-K16` | Keep | Bar #1 (Medium) | Fixed | internal/hooks/guard_workflow.go, guard.go & guard_subagent.go: added request-scoped gitignoreEvalCache to avoid repeated ignore-file reads. |
+| `R1-K17` | Keep | Bar #1 (Low) | Fixed | internal/checkbar, internal/sweepprep & internal/hooks: deleted dead helpers, deduplicated normalizeNonConfigRepoRelPath and resolveContainedRepoPath, and inlined trivial passthroughs. |
+| `R1-K18` | Keep | Bar #4 (High) | Fixed | README.md, CHANGELOG.md, docs/configuration.md, docs/how-it-works.md, skills/ & specialists: aligned stale hooks guard claims, removed Stop-latch/send_message/blocked_staged_globs inaccuracies, replaced adversarial verifier wording, and merged duplicate CHANGELOG headings. |
+| `R1-K19` | Keep | Bar #4 (High) | Fixed | README.md, docs/configuration.md, docs/how-it-works.md, docs/tests.md & specialists: fixed stale counts (20 core domains, 32 repo-locked keys, 10 locked bar keys, 17 check-bar gates), table row numbering (14-21), and deleted-file/symbol references. |
+| `R1-K20` | Keep | Bar #6 (Medium) | Fixed | docs/tests.md: scaffolded all 26 new pinning tests, rewrote misdescribed bullets, and restored 1:1 figure-free parity. |
+| `R1-K21` | Keep | Bar #1 (High) | Fixed | internal/hooks/guard_antigravity.go: evaluateStopHook returns allow early for subagent Stop events under active freeze across all harnesses including Antigravity non-lead workers. |
+| `SEC-1-08` | Dropped | — | Dropped | internal/sweepreceipt/hash.go: validatePreResolvedGit exported-struct ref/OID/subpath validation. — Dropped: Out-of-bar hostile-repo red-hat theater (trust-boundary Hard Blocker; internal callers validate refs/paths in trusted developer workspaces). (Dec 28, 2026, 11:16 AM CST) |
+| `REF-4` | Dropped | — | Dropped | internal/config/backfill.go & set_tier.go: 48-line user-config mutation lifecycle duplication. — Dropped: Non-blocking simplification polish below Bar; logged to docs/nits/refactor.md. (Dec 28, 2026, 11:16 AM CST) |
 
 ## Completed Branches
 

@@ -451,23 +451,6 @@ func (t resolvedHarnessTarget) expectedPath() string {
 	return filepath.Join(parts...)
 }
 
-func splitRelSegmentsOS(rel string) []string {
-	if rel == "" || rel == "." {
-		return nil
-	}
-	norm := strings.ReplaceAll(rel, `\`, "/")
-	if runtime.GOOS != "windows" {
-		norm = rel
-	}
-	var segs []string
-	for _, s := range strings.Split(norm, "/") {
-		if s != "" && s != "." {
-			segs = append(segs, s)
-		}
-	}
-	return segs
-}
-
 func rawTrailingSepOrDotLeaf(raw, platform string) bool {
 	if raw == "" || raw == "~" {
 		return true
@@ -540,7 +523,7 @@ func resolveHarnessSettingsBase(repoRoot string, opts HarnessHookOptions) (baseD
 	return resolvedRepo, 0o755, 0o644, nil
 }
 
-func resolveHermesHomeOverride(opts HarnessHookOptions) string {
+func resolveHermesHomeOverride(opts HarnessHookOptions, resolvedHome string) string {
 	var raw string
 	if opts.Env != nil {
 		raw = strings.TrimSpace(opts.Env["HERMES_HOME"])
@@ -550,7 +533,28 @@ func resolveHermesHomeOverride(opts HarnessHookOptions) string {
 	if raw == "" || strings.ContainsRune(raw, 0) || !filepath.IsAbs(raw) {
 		return ""
 	}
-	return filepath.Clean(raw)
+	cleaned := filepath.Clean(raw)
+	if opts.Env == nil && strings.TrimSpace(opts.HomeDir) != "" && resolvedHome != "" {
+		resolvedHermes := cleaned
+		if r, rerr := fsutil.ResolveExistingPrefix(cleaned); rerr == nil {
+			resolvedHermes = r
+		}
+		if fsutil.IsWithinRoot(resolvedHome, resolvedHermes) {
+			return cleaned
+		}
+		realHome, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		realHome = filepath.Clean(realHome)
+		if r, rerr := fsutil.ResolveExistingPrefix(realHome); rerr == nil {
+			realHome = r
+		}
+		if !strings.EqualFold(filepath.Clean(resolvedHome), realHome) && filepath.Clean(resolvedHome) != realHome {
+			return ""
+		}
+	}
+	return cleaned
 }
 
 func targetContainsDotGit(t resolvedHarnessTarget) bool {
@@ -563,10 +567,8 @@ func targetContainsDotGit(t resolvedHarnessTarget) bool {
 		}
 	}
 	dirAbs := targetDirAbs(t)
-	if resolved, err := fsutil.ResolveExistingPrefix(dirAbs); err == nil && isDotGitRelPath(resolved) {
-		return true
-	}
-	return false
+	resolved, err := fsutil.ResolveExistingPrefix(dirAbs)
+	return err == nil && isDotGitRelPath(resolved)
 }
 
 func buildResolvedTargetFromPath(fullPath string, isScript bool, dirPerm, filePerm os.FileMode) (resolvedHarnessTarget, error) {
@@ -627,12 +629,18 @@ func resolveCustomHarnessTarget(capEntry HarnessHookCapability, repoRoot, custom
 			}
 			expanded = filepath.Join(resolvedHome, filepath.FromSlash(rel))
 		}
+		if _, err := fsutil.EnsureContained(resolvedHome, expanded); err != nil {
+			return resolvedHarnessTarget{}, wrapHooksError(err, "invalid settings path %q: must stay contained within home directory", prescreens.RedactSecretsInText(customPath))
+		}
 	} else if !fsutil.IsAnchoredPath(customPath) {
 		base, _, _, err := resolveHarnessSettingsBase(repoRoot, opts)
 		if err != nil {
 			return resolvedHarnessTarget{}, err
 		}
 		expanded = filepath.Join(base, customPath)
+		if _, err := fsutil.EnsureContained(base, expanded); err != nil {
+			return resolvedHarnessTarget{}, wrapHooksError(err, "invalid settings path %q: must stay contained within base directory", prescreens.RedactSecretsInText(customPath))
+		}
 	} else {
 		absPath, err := filepath.Abs(customPath)
 		if err != nil {
@@ -685,7 +693,7 @@ func resolveHarnessTargetInner(capEntry HarnessHookCapability, repoRoot string, 
 	}
 
 	if capEntry.ID == "hermes" && opts.UserLevel {
-		if hermesHome := resolveHermesHomeOverride(opts); hermesHome != "" {
+		if hermesHome := resolveHermesHomeOverride(opts, baseDir); hermesHome != "" {
 			return resolvedHarnessTarget{
 				baseDir:  hermesHome,
 				segments: nil,

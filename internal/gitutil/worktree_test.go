@@ -189,3 +189,33 @@ func TestReadBoundedGitPointerLine(t *testing.T) {
 		t.Errorf("expected oversized .git pointer to be refused, got %+v", got)
 	}
 }
+
+func TestResolveGitControlDirsPureFSRelativeStartDir(t *testing.T) {
+	base := t.TempDir()
+	gitDir := filepath.Join(base, ".git")
+	sub := filepath.Join(base, "pkg", "sub")
+	if err := os.MkdirAll(gitDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(sub); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+
+	wantRoot := canonicalTestDir(t, base)
+	got := gitutil.ResolveGitControlDirsPureFS(".")
+	if got.GitRoot != wantRoot {
+		t.Errorf("ResolveGitControlDirsPureFS(\".\") GitRoot = %q, want %q", got.GitRoot, wantRoot)
+	}
+	if got.GitDir != filepath.Join(wantRoot, ".git") {
+		t.Errorf("ResolveGitControlDirsPureFS(\".\") GitDir = %q, want %q", got.GitDir, filepath.Join(wantRoot, ".git"))
+	}
+}

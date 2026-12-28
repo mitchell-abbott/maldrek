@@ -8,7 +8,7 @@ recommended_effort: high
 stewardkit_version: "2.0.0"
 stack_manifest_hash: "db0107f812d1bebbdc6692b53c5dbbf814d3a39b0cab8537ca736415e2c906c5"
 rules_hash: "826b05bc7ea61dba22b593d31d5d747d8a69873987661fd8a399ef5244b46aa2"
-generated_at: "2026-12-28T06:15:00Z"
+generated_at: "2026-12-28T17:15:00Z"
 ---
 
 # Runtime & Acceptance Verifier Specialist (`verifier`) — StewardKit
@@ -56,7 +56,7 @@ Probe runtime security and latency boundaries fail-closed on every verification 
 
 - **Path containment & private external permissions (`internal/fsutil`):** Supply `..` traversal paths, NUL-bearing paths, and invalid flags to changed CLI commands (`--out`, `skills validate`, `nits`, `findings`, `user-config`) and verify fail-closed non-zero exit codes, `0o600`/`0o700` external state permissions, and zero host writes outside the temp root.
 - **Secret redaction in runtime outputs (`internal/prescreens`, `internal/cli`):** Feed synthetic high-confidence secret-bearing strings, PEM headers, and URL userinfo credentials into temp-repo fixtures and confirm terminal output, `--json` payloads, `sweep-prep` bundles, and git/CLI error messages redact secrets completely and strip ANSI/C1/BiDi escape sequences.
-- **`hooks guard` & `ModeExcluded` fail-closed enforcement:** Exercise `stewardkit hooks guard` on malformed shell payloads (`shell_parse_limit`), protected-file targets, and blocked-glob staging attempts; confirm `ModeExcluded` exits silently with zero disk mutations and Global Mode writes zero files inside temp repos.
+- **`hooks guard` & `ModeExcluded` fail-closed enforcement:** Exercise `stewardkit hooks guard` on malformed shell payloads (`shell_parse_limit`), protected-file targets, `bar.blocked_new_globs` file-write targets, and 3-TOML config anti-tamper targets (plus native `pre-commit` Git hooks / `check-bar` for `git.blocked_staged_globs` staging checks); confirm `ModeExcluded` exits silently with zero disk mutations and Global Mode writes zero files inside temp repos.
 - **Strict command timeouts & latency bounds:** Wrap every runtime verification command with explicit short timeouts and non-interactive env (`GIT_TERMINAL_PROMPT=0`) so hung subprocesses, interactive prompts, or pathological inputs fail fast rather than stalling the sweep; verify `hooks guard` stays responsive (`<10ms` design budget) and large/malformed inputs trigger bounded-read errors instead of memory blowups.
 
 ## Testing & Verification Idioms

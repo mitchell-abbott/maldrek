@@ -2646,3 +2646,88 @@ func TestGitignoredLocalFileExemptionAndCdGitAdd(t *testing.T) {
 		t.Fatalf("parsed cmds = %+v, want [cd, git add]", parsed.cmds)
 	}
 }
+
+func TestIsGitignoredLocalRelPathRootAnchoredSlashlessDirAndWorktreeExclude(t *testing.T) {
+	repo := t.TempDir()
+	gitDir := filepath.Join(repo, ".git-worktree")
+	gitCommonDir := filepath.Join(repo, ".git-common")
+	if err := os.MkdirAll(filepath.Join(gitCommonDir, "info"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(gitDir, "info"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Worktree info/exclude lives under GitCommonDir, NOT GitDir.
+	if err := os.WriteFile(filepath.Join(gitCommonDir, "info", "exclude"), []byte("wt-local.txt\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Root .gitignore: root-anchored file + slashless directory.
+	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("/config.json\nscratch\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRoots := guardGitControlRoots{
+		GitRoot:      repo,
+		GitDir:       gitDir,
+		GitCommonDir: gitCommonDir,
+	}
+	cfg := makeWorkflowTestConfig("strict")
+
+	cases := []struct {
+		name string
+		rel  string
+		want bool
+	}{
+		{"root_anchored_matches_root", "config.json", true},
+		{"root_anchored_does_not_match_nested", "internal/config/config.json", false},
+		{"slashless_dir_matches_exact", "scratch", true},
+		{"slashless_dir_matches_descendant", "scratch/notes.md", true},
+		{"slashless_dir_matches_nested_descendant", "scratch/sub/deep.md", true},
+		{"worktree_common_dir_exclude", "wt-local.txt", true},
+		{"unignored_file", "internal/app.go", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isGitignoredLocalRelPath(repo, gitRoots, tc.rel, cfg, false, "linux"); got != tc.want {
+				t.Errorf("isGitignoredLocalRelPath(%q) = %v, want %v", tc.rel, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestGitignoreEvalCacheMatchesUncachedAndReusesReads(t *testing.T) {
+	repo := t.TempDir()
+	subDir := filepath.Join(repo, "sub")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("*.log\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(subDir, ".gitignore"), []byte("local.tmp\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := makeWorkflowTestConfig("strict")
+	gitRoots := guardGitControlRoots{GitRoot: repo}
+	cache := newGitignoreEvalCache(repo, gitRoots, cfg, false, "linux")
+
+	paths := []string{"a.log", "sub/local.tmp", "sub/keep.go", "sub/local.tmp", "a.log"}
+	for _, p := range paths {
+		gotCached := cache.isGitignored(p)
+		gotUncached := isGitignoredLocalRelPath(repo, gitRoots, p, cfg, false, "linux")
+		if gotCached != gotUncached {
+			t.Errorf("path %q: cached=%v, uncached=%v", p, gotCached, gotUncached)
+		}
+	}
+	if !cache.baseLoaded {
+		t.Error("expected cache.baseLoaded == true")
+	}
+	if !cache.dirLoaded["sub"] {
+		t.Error("expected cache.dirLoaded[\"sub\"] == true")
+	}
+	if len(cache.dirMatchers) != 2 { // "" and "sub"
+		t.Errorf("len(cache.dirMatchers) = %d, want 2", len(cache.dirMatchers))
+	}
+	if len(cache.pathVerdicts) != 3 {
+		t.Errorf("len(cache.pathVerdicts) = %d, want 3", len(cache.pathVerdicts))
+	}
+}

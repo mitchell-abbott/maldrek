@@ -4216,3 +4216,111 @@ func TestFindingsHygieneAndNonConvergenceConfigModes(t *testing.T) {
 		t.Fatalf("expected populated List.NonConvergenceWarnings, got %+v", decRep.List)
 	}
 }
+
+func TestCommitModeFindingsMonorepoSubpathInvalidRefTreeAndOversize(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	home := t.TempDir()
+	repo := t.TempDir()
+	initGitRepo(t, repo, "main")
+
+	subDir := filepath.Join(repo, "apps", "svc")
+	findingsDir := filepath.Join(subDir, "docs")
+	if err := os.MkdirAll(findingsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ledger := strings.Join([]string{
+		"# Findings",
+		"",
+		"## Dropped Findings",
+		"",
+		"| ID | Status | Reason |",
+		"| --- | --- | --- |",
+		"| `D-1` | Dropped | synthetic |",
+		"",
+	}, "\n")
+	if err := os.WriteFile(filepath.Join(findingsDir, "findings.md"), []byte(ledger), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, cfgErr := config.DefaultConfigForProfile("strict")
+	if cfgErr != nil {
+		t.Fatal(cfgErr)
+	}
+	cfg.Mode = config.ModeProject
+	cfg.Docs.Findings = "docs/findings.md"
+	cfg.Git.DefaultBranch = "main"
+
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+	runGit("add", ".")
+	runGit("commit", "-m", "add monorepo findings ledger")
+
+	// 1. Monorepo subpath loads committed findings via cat-file blob.
+	loaded, err := loadCommitProjectFindings(ctx, subDir, cfg, "HEAD", ListOptions{StatusFilter: "all", Branch: strPtr("main")})
+	if err != nil {
+		t.Fatalf("monorepo loadCommitProjectFindings error: %v", err)
+	}
+	if !loaded.result.Exists || loaded.result.DroppedCount != 1 {
+		t.Fatalf("expected Exists=true DroppedCount=1 for monorepo subpath, got Exists=%v DroppedCount=%d", loaded.result.Exists, loaded.result.DroppedCount)
+	}
+
+	// 2. Invalid commit ref fails closed instead of returning Exists=false.
+	if _, err := loadCommitProjectFindings(ctx, subDir, cfg, "nonexistent-ref-xyz", ListOptions{StatusFilter: "all", Branch: strPtr("main")}); err == nil {
+		t.Fatalf("expected invalid commit ref to fail closed")
+	} else if !strings.Contains(err.Error(), "invalid commit ref") {
+		t.Errorf("expected invalid commit ref error, got: %v", err)
+	}
+
+	// 3. Directory path (tree object) returns exists=false under cat-file blob (never directory listing).
+	if _, exists, err := gitShowBounded(ctx, repo, "apps/svc", "HEAD", "docs"); err != nil || exists {
+		t.Fatalf("expected tree object to return ('', false, nil), got exists=%v err=%v", exists, err)
+	}
+
+	// 4. Oversized committed file wraps gitutil.ErrOutputTooLarge via wrapFindingsError.
+	oversize := strings.Repeat("x", int(MaxFindingsFileBytes)+16)
+	if err := os.WriteFile(filepath.Join(findingsDir, "big.md"), []byte(oversize), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", ".")
+	runGit("commit", "-m", "add oversized findings file")
+
+	_, _, overErr := gitShowBounded(ctx, repo, "apps/svc", "HEAD", "docs/big.md")
+	if overErr == nil {
+		t.Fatalf("expected oversize error from gitShowBounded")
+	}
+	var fErr *FindingsError
+	if !errors.As(overErr, &fErr) {
+		t.Errorf("expected *FindingsError wrapper, got %T: %v", overErr, overErr)
+	}
+	if !errors.Is(overErr, gitutil.ErrOutputTooLarge) {
+		t.Errorf("expected wrapped gitutil.ErrOutputTooLarge, got: %v", overErr)
+	}
+
+	// 5. Commit archive lookup respects monorepo subpath when resolving dropped IDs.
+	archiveDir := filepath.Join(findingsDir, "findings", "archive")
+	if err := os.MkdirAll(archiveDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(archiveDir, "archived.md"), []byte(ledger), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", ".")
+	runGit("commit", "-m", "add monorepo archive")
+	missing := map[string]bool{"d-1": true}
+	readCount, archErr := resolveMissingIDsFromCommitArchives(ctx, repo, "apps/svc", "HEAD", "docs/findings.md", loaded, missing)
+	if archErr != nil {
+		t.Fatalf("resolveMissingIDsFromCommitArchives error: %v", archErr)
+	}
+	if readCount != 1 || len(missing) != 0 {
+		t.Errorf("expected archive lookup to resolve d-1 (readCount=1, missing=0), got readCount=%d missing=%v", readCount, missing)
+	}
+	_ = home
+}

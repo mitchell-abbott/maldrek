@@ -615,6 +615,9 @@ func inspectUserConfigPathWithDiagnostic(ucFile string) (bool, string, string, e
 		return true, ucFile, "", nil
 	}
 	if errors.Is(err, os.ErrNotExist) {
+		if _, lerr := os.Lstat(ucFile); lerr == nil {
+			return false, "", "", wrapConfigError(err, "dangling symlink user config: %s", prescreens.RedactSecretsInText(ucFile))
+		}
 		return false, "", "", nil
 	}
 	if errors.Is(err, os.ErrPermission) {

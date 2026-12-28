@@ -11,9 +11,11 @@ import (
 	"time"
 
 	"github.com/mitchell-abbott/stewardkit/internal/config"
+	"github.com/mitchell-abbott/stewardkit/internal/perfspecs"
 	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
 	"github.com/mitchell-abbott/stewardkit/internal/skills"
 	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
+	"github.com/mitchell-abbott/stewardkit/internal/testparsers"
 )
 
 func flipASCIICase(s string) string {
@@ -1880,6 +1882,12 @@ func TestGuardAntigravityProtojsonAndStopHook(t *testing.T) {
 		for _, stopEv := range []string{"agentStop", "subagentStop"} {
 			cpStopPayload := mustJSON(t, map[string]any{"hookEventName": stopEv, "cwd": w4cRepo})
 			decCPStop, err := EvaluateGuard(ctx, "", cpStopPayload, GuardOptions{Event: GuardEventStop, HomeDir: w4cHome, Env: w4cEnv})
+			if stopEv == "subagentStop" {
+				if err != nil || decCPStop.EffectiveFormat != HookFormatCopilot || decCPStop.Decision != GuardDecisionAllow {
+					t.Fatalf("W4C-R1-5 Copilot %s frozen = (%+v, %v), want copilot/allow (R1-K21)", stopEv, decCPStop, err)
+				}
+				continue
+			}
 			if err != nil || decCPStop.EffectiveFormat != HookFormatCopilot || decCPStop.Decision != GuardDecisionContinue {
 				t.Fatalf("W4C-R1-5 Copilot %s frozen = (%+v, %v), want copilot/continue", stopEv, decCPStop, err)
 			}
@@ -5336,5 +5344,283 @@ func TestEvaluateSingleWorkerModelsEffectiveDomainFloorFrontmatter(t *testing.T)
 	reqPlain, _, _ := evaluateSingleWorkerModels([]string{"claude-sonnet-4"}, t.TempDir(), "agent", HookFormatClaude, bound, enfPlainCfg)
 	if reqPlain == nil || reqPlain.rule != "model_below_floor" || !strings.Contains(reqPlain.reason, "flagship") {
 		t.Fatalf("enforce without override expected deny referencing blueprint flagship, got %+v", reqPlain)
+	}
+}
+
+func TestGuardShellRedirectReadAllowedAndWriteDenied(t *testing.T) {
+	readParsed := parseGuardShellCommandsWithPlatform("cat < .stewardkit.toml", "linux")
+	if len(readParsed.configTamperTargets) != 0 {
+		t.Fatalf("read-only redirect collected config tamper targets: %v", readParsed.configTamperTargets)
+	}
+	for _, cmd := range []string{
+		"echo x > .stewardkit.toml",
+		"echo x >> .stewardkit.toml",
+		"echo x >| .stewardkit.toml",
+		"echo x &> .stewardkit.toml",
+		"echo x &>> .stewardkit.toml",
+		"cat <> .stewardkit.toml",
+	} {
+		p := parseGuardShellCommandsWithPlatform(cmd, "linux")
+		if len(p.configTamperTargets) != 1 || p.configTamperTargets[0] != ".stewardkit.toml" {
+			t.Errorf("parseGuardShellCommandsWithPlatform(%q).configTamperTargets = %v, want [.stewardkit.toml]", cmd, p.configTamperTargets)
+		}
+	}
+}
+
+func TestGuardShellConfigTamperToolsAndHarnessUninstall(t *testing.T) {
+	for _, cmd := range []string{
+		"cp bad .stewardkit.toml",
+		"mv .stewardkit.local.toml /tmp/x",
+		"rm -f config.toml",
+		"sed -i s/a/b/ .stewardkit.toml",
+		"touch .stewardkit.toml",
+		"truncate -s 0 .stewardkit.local.toml",
+		"install -m 644 a .stewardkit.toml",
+		"ln -sf a .stewardkit.toml",
+		"chmod 600 .stewardkit.toml",
+		"chown root .stewardkit.toml",
+		"tee .stewardkit.toml",
+	} {
+		p := parseGuardShellCommandsWithPlatform(cmd, "linux")
+		if len(p.configTamperTargets) == 0 {
+			t.Errorf("expected configTamperTargets for %q, got none", cmd)
+		}
+	}
+	if tamper, _ := isStewardkitGuardrailTamper([]string{"hooks", "harness", "uninstall", "--user"}); !tamper {
+		t.Fatal("expected hooks harness uninstall to be flagged as tamper")
+	}
+	if tamper, _ := isStewardkitGuardrailTamper([]string{"hooks", "harness", "uninstall", "--dry-run"}); tamper {
+		t.Fatal("expected hooks harness uninstall --dry-run to be allowed")
+	}
+}
+
+func TestGuardStewardkitWriteAndConditionalTargetsAntiTamper(t *testing.T) {
+	ctx := context.Background()
+	repo := t.TempDir()
+	home := t.TempDir()
+	cfg, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.OrchestrationMode = "single-agent"
+	opts := GuardOptions{HomeDir: home, Config: cfg, Env: map[string]string{"HOME": home}}
+
+	dec, err := evaluatePreToolUse(ctx, repo, repo, guardGitControlRoots{GitRoot: repo}, cfg, GuardEventPreToolUse, HookFormatClaude, GuardInput{
+		ToolName:  "bash",
+		ToolInput: map[string]any{"command": "stewardkit check-tests --write --tests-doc .stewardkit.toml"},
+	}, opts, false, false)
+	if err != nil || dec == nil || dec.Decision != GuardDecisionDeny || dec.Rule != "git_hook_bypass" || !strings.Contains(dec.Reason, "anti-tamper") {
+		t.Fatalf("writeTargets anti-tamper = (%+v, %v), want deny/git_hook_bypass anti-tamper", dec, err)
+	}
+
+	decCond, err := evaluatePreToolUse(ctx, repo, repo, guardGitControlRoots{GitRoot: repo}, cfg, GuardEventPreToolUse, HookFormatClaude, GuardInput{
+		ToolName:  "bash",
+		ToolInput: map[string]any{"command": "stewardkit hooks harness install --harness claude --settings .stewardkit.local.toml"},
+	}, opts, false, false)
+	if err != nil || decCond == nil || decCond.Decision != GuardDecisionDeny || decCond.Rule != "git_hook_bypass" || !strings.Contains(decCond.Reason, "anti-tamper") {
+		t.Fatalf("conditionalTargets anti-tamper = (%+v, %v), want deny/git_hook_bypass anti-tamper", decCond, err)
+	}
+}
+
+func TestGuardDecisionWireSchemaPreToolPostToolAndDenyOK(t *testing.T) {
+	pre := allowGuardDecision(config.ModeProject, GuardEventPreToolUse, "ok", "", false)
+	if !pre.OK || pre.HookSpecificOutput == nil || pre.HookSpecificOutput.PermissionDecision != GuardDecisionAllow {
+		t.Fatalf("PreToolUse allow schema = %+v, want OK=true and HookSpecificOutput allow", pre)
+	}
+
+	postEmpty := allowGuardDecision(config.ModeProject, GuardEventPostToolUse, "", "", false)
+	if !postEmpty.OK || postEmpty.HookSpecificOutput != nil {
+		t.Fatalf("PostToolUse allow (no context) = %+v, want nil HookSpecificOutput", postEmpty)
+	}
+
+	postCtx := allowGuardDecision(config.ModeProject, GuardEventPostToolUse, "", "note", false)
+	if !postCtx.OK || postCtx.HookSpecificOutput == nil || postCtx.HookSpecificOutput.PermissionDecision != "" || postCtx.HookSpecificOutput.AdditionalContext != "note" {
+		t.Fatalf("PostToolUse allow (with context) = %+v, want AdditionalContext only and empty PermissionDecision", postCtx)
+	}
+
+	deny := denyGuardDecision(config.ModeProject, GuardEventPreToolUse, "test_rule", "blocked")
+	if deny.OK || deny.Decision != GuardDecisionDeny {
+		t.Fatalf("denyGuardDecision = %+v, want OK=false and Decision=deny", deny)
+	}
+}
+
+func TestGuardAutoModeSubagentsActiveEnv(t *testing.T) {
+	cfg, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.OrchestrationMode = "auto"
+	if isSubagentsActive(cfg, GuardOptions{Env: map[string]string{}}) {
+		t.Fatal("expected auto mode inactive without env or AssumeSubagents")
+	}
+	if !isSubagentsActive(cfg, GuardOptions{Env: map[string]string{"STEWARDKIT_SUBAGENTS_ACTIVE": "1"}}) {
+		t.Fatal("expected auto mode active with STEWARDKIT_SUBAGENTS_ACTIVE=1")
+	}
+}
+
+func TestGuardClassifyStewardkitCommandFixes(t *testing.T) {
+	projCfg, _ := config.DefaultConfigForProfile("strict")
+	globalCfg := defaultGlobalConfig()
+	opts := GuardOptions{}
+
+	if cls := classifyStewardkitCommand(parsedShellCmd{bin: "stewardkit", rawArgs: []string{"scaffold-ci", "--check"}}, projCfg, opts); cls.repoWriting {
+		t.Errorf("scaffold-ci --check should not be repoWriting")
+	}
+	if cls := classifyStewardkitCommand(parsedShellCmd{bin: "stewardkit", rawArgs: []string{"hooks", "harness", "install", "--harness", "claude", "--settings", "custom.json"}}, projCfg, opts); !cls.repoWriting || len(cls.conditionalTargets) != 1 || cls.conditionalTargets[0] != "custom.json" {
+		t.Errorf("hooks harness install = %+v, want repoWriting=true and conditionalTargets=[custom.json]", cls)
+	}
+	if cls := classifyStewardkitCommand(parsedShellCmd{bin: "stewardkit", rawArgs: []string{"hooks", "harness", "install", "--user", "--harness", "claude"}}, projCfg, opts); cls.repoWriting {
+		t.Errorf("hooks harness install --user should not be repoWriting")
+	}
+	if cls := classifyStewardkitCommand(parsedShellCmd{bin: "stewardkit", rawArgs: []string{"skills", "promote", "backend", "--to", "cache"}}, projCfg, opts); cls.repoWriting {
+		t.Errorf("skills promote --to cache should not be repoWriting")
+	}
+	if cls := classifyStewardkitCommand(parsedShellCmd{bin: "stewardkit", rawArgs: []string{"skills", "promote", "backend", "--to", "repo"}}, projCfg, opts); !cls.repoWriting {
+		t.Errorf("skills promote --to repo should be repoWriting")
+	}
+	if cls := classifyStewardkitCommand(parsedShellCmd{bin: "stewardkit", rawArgs: []string{"nits", "resolve", "NIT-1", "/tmp/myrepo"}}, projCfg, opts); cls.repoArg != "/tmp/myrepo" {
+		t.Errorf("nits resolve repoArg = %q, want /tmp/myrepo", cls.repoArg)
+	}
+	if cls := classifyStewardkitCommand(parsedShellCmd{bin: "stewardkit", rawArgs: []string{"findings", "record"}}, globalCfg, opts); cls.repoWriting {
+		t.Errorf("global findings record without explicit repo should not be repoWriting")
+	}
+	if cls := classifyStewardkitCommand(parsedShellCmd{bin: "stewardkit", rawArgs: []string{"nits", "add"}}, globalCfg, opts); cls.repoWriting {
+		t.Errorf("global nits add without explicit repo should not be repoWriting")
+	}
+}
+
+func TestGuardGitForceMirrorShortFlagClusterAndConfigMutators(t *testing.T) {
+	if !isForcePushCommand("push", []string{"origin", "--mirror"}) {
+		t.Error("expected git push --mirror to be denied as force push")
+	}
+	for _, args := range [][]string{
+		{"-nm", "msg"},
+		{"-anm", "msg"},
+		{"-an"},
+	} {
+		if bypass, _ := isGitHookBypassCommand(parsedShellCmd{bin: "git", gitSub: "commit", gitArgs: args}); !bypass {
+			t.Errorf("expected git commit %v to be blocked as hook bypass", args)
+		}
+	}
+	if bypass, _ := isGitHookBypassCommand(parsedShellCmd{bin: "git", gitSub: "commit", gitArgs: []string{"-am", "note -n"}}); bypass {
+		t.Error("did not expect -n inside -am commit message value to trigger hook bypass")
+	}
+	if bypass, _ := isGitHookBypassCommand(parsedShellCmd{bin: "git", gitSub: "config", gitArgs: []string{"--remove-section", "core"}}); !bypass {
+		t.Error("expected git config --remove-section core to be blocked as hook bypass")
+	}
+	if !isMutatingGitSubcommand("config", []string{"--local", "user.name", "Alice"}) {
+		t.Error("expected git config set to be mutating")
+	}
+	if !isMutatingGitSubcommand("config", []string{"--unset", "user.name"}) {
+		t.Error("expected git config --unset to be mutating")
+	}
+	if isMutatingGitSubcommand("config", []string{"--get", "user.name"}) {
+		t.Error("expected git config --get to be read-only")
+	}
+}
+
+func TestGuardSubagentDocsOnlyAndSpecialistAuthorAuthority(t *testing.T) {
+	repo := t.TempDir()
+	projCfg, _ := config.DefaultConfigForProfile("strict")
+	projCfg.Specialists.SubagentAuthorityEnforcement = "enforce"
+	opts := GuardOptions{Config: projCfg}
+
+	if reqs, _ := checkSubagentExecutionWriteAuthority([]string{"internal/app.go"}, nil, false, false, false, repo, projCfg, GuardInput{AgentType: "documentation"}, opts, false, false); len(reqs) == 0 {
+		t.Error("docs-only agent editing .go file should be denied")
+	}
+	if reqs, _ := checkSubagentExecutionWriteAuthority([]string{".github/workflows/ci.yml"}, nil, false, false, false, repo, projCfg, GuardInput{AgentType: "documentation"}, opts, false, false); len(reqs) == 0 {
+		t.Error("docs-only agent editing workflow file should be denied")
+	}
+	if reqs, _ := checkSubagentExecutionWriteAuthority([]string{".stewardkit/specialists/backend/SKILL.md"}, nil, false, false, false, repo, projCfg, GuardInput{AgentType: "documentation"}, opts, false, false); len(reqs) == 0 {
+		t.Error("docs-only agent editing repo specialist should be denied")
+	}
+	if reqs, _ := checkSubagentExecutionWriteAuthority([]string{"docs/guide.md"}, nil, false, false, false, repo, projCfg, GuardInput{AgentType: "documentation"}, opts, false, false); len(reqs) != 0 {
+		t.Errorf("docs-only agent editing docs/guide.md should be allowed, got %+v", reqs)
+	}
+	if reqs, _ := checkSubagentExecutionWriteAuthority([]string{"internal/app.go"}, nil, false, false, false, repo, projCfg, GuardInput{AgentType: "specialist-author"}, opts, false, false); len(reqs) == 0 {
+		t.Error("specialist-author editing non-specialist file in Project Mode should be denied")
+	}
+	if reqs, _ := checkSubagentExecutionWriteAuthority([]string{".stewardkit/specialists/backend/SKILL.md"}, nil, false, false, false, repo, projCfg, GuardInput{AgentType: "specialist-author"}, opts, false, false); len(reqs) != 0 {
+		t.Errorf("specialist-author editing repo specialist SKILL.md should be allowed, got %+v", reqs)
+	}
+	if reqs, _ := checkSubagentExecutionWriteAuthority(nil, []parsedShellCmd{{bin: "stewardkit", rawArgs: []string{"sync"}}}, true, false, false, repo, projCfg, GuardInput{AgentType: "specialist-author"}, opts, false, false); len(reqs) == 0 {
+		t.Error("specialist-author running stewardkit sync should be denied")
+	}
+}
+
+func TestGuardCustomRepoSpecialistDomainSlug(t *testing.T) {
+	cfg, _ := config.DefaultConfigForProfile("strict")
+	dom, ok := extractRepoSpecialistDomain(".stewardkit/specialists/custom-billing/SKILL.md", cfg, false, "linux")
+	if !ok || dom != "custom-billing" {
+		t.Fatalf("extractRepoSpecialistDomain custom slug = (%q, %v), want (custom-billing, true)", dom, ok)
+	}
+	if _, badOK := extractRepoSpecialistDomain(".stewardkit/specialists/BAD_SLUG!/SKILL.md", cfg, false, "linux"); badOK {
+		t.Fatal("expected invalid domain slug to be rejected")
+	}
+}
+
+func TestGuardSpecialistAuthorBriefAndMultilineGateAE(t *testing.T) {
+	home := t.TempDir()
+	saDir := filepath.Join(home, ".agents", "skills", "specialist-author")
+	if err := os.MkdirAll(saDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	saPath := filepath.Join(saDir, "SKILL.md")
+	// Intentionally minimal invalid frontmatter so Gate A-E rejects it.
+	if err := os.WriteFile(saPath, []byte("---\nname: bad\ntailored: true\n---\nbody\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := config.DefaultConfigForProfile("strict")
+	cfg.Specialists.TailorMissing = "auto"
+	opts := GuardOptions{HomeDir: home, Config: cfg}
+
+	brief := "Specialist Author Brief:\nRun skills validate on the draft."
+	if !isValidSpecialistAuthorPrompt(brief, cfg, opts) {
+		t.Fatal("expected Specialist Author Brief with skills validate to be recognized")
+	}
+	cfgOff := *cfg
+	cfgOff.Specialists.TailorMissing = "off"
+	if isValidSpecialistAuthorPrompt(brief, &cfgOff, opts) {
+		t.Fatal("expected tailor_missing=off to reject specialist author brief")
+	}
+
+	r := newSubagentSkillResolver(t.TempDir(), cfg, opts)
+	multiline := "Specialist Author Brief:\nPlease read:\n" + saPath + "\nRun skills validate."
+	bound := r.resolveBoundInfo(context.Background(), []string{multiline}, nil)
+	if bound.invalidSkillReason == "" {
+		t.Fatalf("expected Gate A-E invalidSkillReason for malformed specialist-author SKILL.md, got empty (bound=%+v)", bound)
+	}
+}
+
+func TestGuardCanonicalLanguageRegistryParity(t *testing.T) {
+	for _, adapter := range testparsers.AllLanguageAdapters {
+		for _, ext := range adapter.TestExtensions {
+			e := strings.ToLower(strings.TrimSpace(ext))
+			if e != "" && !canonicalCodeExtensions[e] {
+				t.Errorf("missing test extension %q from adapter %q in canonicalCodeExtensions", e, adapter.Name)
+			}
+		}
+	}
+	for _, spec := range perfspecs.LanguagePerfSpecList {
+		for _, ext := range spec.Extensions {
+			e := strings.ToLower(strings.TrimSpace(ext))
+			if e != "" && !canonicalCodeExtensions[e] {
+				t.Errorf("missing perf extension %q from %q in canonicalCodeExtensions", e, spec.Name)
+			}
+		}
+	}
+	for _, spec := range perfspecs.ExtraSurfacePerfSpecs {
+		for _, ext := range spec.Extensions {
+			e := strings.ToLower(strings.TrimSpace(ext))
+			if e == ".mdx" {
+				if canonicalCodeExtensions[e] {
+					t.Errorf(".mdx must be excluded from canonicalCodeExtensions")
+				}
+				continue
+			}
+			if e != "" && !canonicalCodeExtensions[e] {
+				t.Errorf("missing companion extension %q from %q in canonicalCodeExtensions", e, spec.Name)
+			}
+		}
 	}
 }

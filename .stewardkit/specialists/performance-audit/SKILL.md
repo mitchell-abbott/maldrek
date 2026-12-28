@@ -8,7 +8,7 @@ recommended_effort: high
 stewardkit_version: "2.0.0"
 stack_manifest_hash: "db0107f812d1bebbdc6692b53c5dbbf814d3a39b0cab8537ca736415e2c906c5"
 rules_hash: "826b05bc7ea61dba22b593d31d5d747d8a69873987661fd8a399ef5244b46aa2"
-generated_at: "2026-12-28T06:15:00Z"
+generated_at: "2026-12-28T17:15:00Z"
 ---
 
 # Performance Audit Specialist (`stewardkit` — Go `1.26`, Strict Profile)
@@ -58,8 +58,8 @@ Also verify **`perf_prescreen` advisory escalation & linear-time `dedup_prescree
 
 Every repository read, directory walk, cache, and subprocess output MUST enforce explicit upper bounds:
 
-- **Skill & Manifest Reads**: `skills.MaxSkillReadBytes` (`65_536` / 64 KiB) via `io.LimitReader(f, MaxSkillReadBytes+1)` and `readVerifiedRegularSkillFile` (`internal/skills/validate.go`); `maxManifestReadBytes` (`128 * 1024` / 128 KiB), `maxInspectedManifests` (`24`), `maxRootDirScanEntries` (`256`), `maxWildcardProjectFiles` (`8`), `maxExtractedDeps` (`24`), `maxExtractedScripts` (`12`), `maxPolicyExcerptChars` (`1200`) in `internal/skills/tailor_context.go`.
-- **Filesystem Discovery & Test Parsers**: `detect.MaxDetectReadBytes` (1 MiB), `MaxWalkFiles` (`5_000`), `MaxWalkDirs` (`2_000`), `MaxWalkEntries` (`10_000`), `MaxWalkDepth` (`8`), `GitDetectTimeout` (`10s`) in `internal/detect/detect.go`; `testparsers.MaxParserReadBytes` (10 MiB) and `MaxDiscoveredTestBytes` (`4 * MaxParserReadBytes`) in `internal/testparsers/types.go`; `fsutil.ReadRegularUTF8Bounded` / `ReadRegularUTF8InOpenRoot` / `ReadRegularUTF8InRoot`.
+- **Skill & Manifest Reads**: `skills.MaxSkillReadBytes` (`65_536` / 64 KiB) via `io.LimitReader(f, MaxSkillReadBytes+1)` and `readVerifiedRegularSkillFile` (`internal/skills/validate.go`); `maxManifestReadBytes` (`128 * 1024` / 128 KiB), `maxInspectedManifests` (`24`), `maxRootDirScanEntries` (`256`), `maxWildcardProjectFiles` (`8`), `maxExtractedDeps` (`24`), `maxExtractedScripts` (`12`) in `internal/skills/tailor_context.go`.
+- **Filesystem Discovery & Test Parsers**: `detect.MaxDetectReadBytes` (1 MiB), `MaxWalkFiles` (`5_000`), `MaxWalkDirs` (`2_000`), `MaxWalkEntries` (`10_000`), `MaxWalkDepth` (`8`), `GitDetectTimeout` (`10s`) in `internal/detect/detect.go`; `testparsers.MaxParserReadBytes` (10 MiB) and `MaxDiscoveredTestBytes` (`4 * MaxParserReadBytes`) in `internal/testparsers/types.go`; `fsutil.ReadRegularUTF8Bounded` / `fsutil.ReadRegularUTF8InRoot`.
 - **Pre-Screens, Git & Sweep-Prep Caps**: `prescreens` per-run `.py` `pySourceCache` (`maxCachedPySourceBytes = 20 MiB`, `maxCachedPySourceEntries = 4096`), `maxFindingsPerCategory = 50`, `maxPyScopeDepth = 256`; `gitutil` `DefaultTimeout` (`30s`), `DefaultWaitDelay` (`2s`), `DefaultMaxStdoutBytes` (`64 MiB`), `DefaultMaxStderrBytes` (`4 MiB`) via `gitutil.LimitedBuffer`; `sweepprep` `maxAutoSymbols` (`20`), `maxGrepLinesPerQuery` (`25`), `maxGrepLineChars` (`512`), `maxGrepRawLineBytes` (`4096`), `grepQueryTimeout` (`15s`), `maxInteractionRefBytes` (`32_768`), `maxTestOutputBytes` (`16_384`), `defaultBaselineMaxByte` (`100_000`).
 
 ### 4. Deterministic Parity & Repository Hard Blockers
@@ -84,10 +84,10 @@ Flag these concrete failure modes when auditing diffs or baseline chunks in `ste
    - Re-scanning prefixes/suffixes from index `0` inside a loop over tokens, lines, or brackets (e.g., unindexed matching-bracket searches instead of linear `testparsers.PrecomputeDelims` / `simplify.buildMatchingDelimMaps`, or rescanning full diff text per rule instead of single-pass `walkDiffAddedLines`).
    - Unbounded slice deduplication via nested loops over large lists instead of `map[K]bool` or sorted deduplication.
 3. **Unbounded File, Stream, or Subprocess Buffering**:
-   - Calling `os.ReadFile` or bare `io.ReadAll(r)` on repository files, manifests, `SKILL.md` files, or subprocess pipes without `io.LimitReader`, `fsutil.ReadRegularUTF8Bounded`, `fsutil.ReadRegularUTF8InOpenRoot`, or `gitutil.LimitedBuffer`.
+   - Calling `os.ReadFile` or bare `io.ReadAll(r)` on repository files, manifests, `SKILL.md` files, or subprocess pipes without `io.LimitReader`, `fsutil.ReadRegularUTF8Bounded`, `fsutil.ReadRegularUTF8InRoot`, or `gitutil.LimitedBuffer`.
    - Omitting directory entry, file count, or BFS depth caps on repository walkers (risking OOM or stall on large monorepos / `node_modules` / `.git`).
 4. **File Descriptor & `os.Root` Handle Leaks**:
-   - Opening `*os.Root` (`os.OpenRoot` / `fsutil.OpenVerifiedDirRoot`) or `*os.File` without immediately scheduling `defer root.Close()` / `defer f.Close()` before any error return.
+   - Opening `*os.Root` (`os.OpenRoot`) or `*os.File` without immediately scheduling `defer root.Close()` / `defer f.Close()` before any error return.
    - Placing `defer f.Close()` or `defer root.Close()` **inside a `for` loop** over hundreds/thousands of files, holding every FD open until the enclosing function returns and exhausting `RLIMIT_NOFILE` (`EMFILE`). Always hoist per-iteration open/read/close into a dedicated helper function.
 5. **Recursive Stack Overflow on Deeply Nested Input**: Using unbounded Go call-stack recursion over deeply nested source/markdown/regex structures (e.g., nested Python f-strings, parentheses, or JSON/TOML structures) instead of an explicit heap stack with depth bounds (`maxPyScopeDepth`).
 6. **Shared-State Data Races & Lock Contention**:
@@ -101,7 +101,7 @@ Flag these concrete failure modes when auditing diffs or baseline chunks in `ste
 In `stewardkit`, algorithmic complexity and resource-exhaustion bugs affect real developer workflows on large repositories, large diffs, and large generated files:
 
 - **Worst-Case Bounded Scanner Inputs (`MaxSkillReadBytes` & Large Diff Hunks)**: Every scanner in `internal/skills/validate.go`, `internal/prescreens/`, `internal/perfspecs/`, and `internal/markers/` must handle large inputs (repeated `<script ` / `<img` tags, deeply nested regexes, deeply nested f-strings, thousands of lines, long wildcard patterns, and large code fences) in strictly linear time with bounded heap allocations and zero stack overflow.
-- **Bounded File Reads & Handle Cleanup**: Verify every repository, manifest, and skill file read enforces its explicit byte cap (`MaxSkillReadBytes`, `maxManifestReadBytes`, `MaxDetectReadBytes`, `MaxParserReadBytes`) via `fsutil.ReadRegularUTF8Bounded` / `ReadRegularUTF8InOpenRoot` and closes handles promptly so large generated artifacts never cause OOM or FD exhaustion. Avoid filing hostile-repo FIFO/device/symlink-TOCTOU red-hat theater.
+- **Bounded File Reads & Handle Cleanup**: Verify every repository, manifest, and skill file read enforces its explicit byte cap (`MaxSkillReadBytes`, `maxManifestReadBytes`, `MaxDetectReadBytes`, `MaxParserReadBytes`) via `fsutil.ReadRegularUTF8Bounded` / `fsutil.ReadRegularUTF8InRoot` and closes handles promptly so large generated artifacts never cause OOM or FD exhaustion. Avoid filing hostile-repo FIFO/device/symlink-TOCTOU red-hat theater.
 - **Allocation & GC Pressure Under `-race`**:
   - Under `go test -race`, per-character string allocations, un-grown `strings.Builder` chains, or repeated `[]byte(str)` / `string(buf)` conversions in inner loops amplify latency and memory usage sharply. Inspect inner loops over `content`, `diffText`, and `tokens` for unnecessary copies, slice re-allocations, or map allocations per line.
   - Watch for sub-slice memory pinning: retaining a tiny slice or substring extracted from a multi-megabyte `diffText` or file buffer in a long-lived struct (`PrescreenFinding.Snippet`, cached metadata) can keep the entire backing buffer alive unless copied via `strings.Clone` or bounded slices when appropriate.
@@ -118,7 +118,7 @@ Performance findings MUST be paired with concrete, deterministic verification ex
   - Static & workflow parity gates: `stewardkit check-tests`, `stewardkit check-bar`, `stewardkit sync --check`
 - **Existing Linear-Time & Contract Regression Patterns to Extend** (never hardcode concrete run counts or benchmark timings in Markdown docs—`bar.no_test_figures_in_docs = true`):
   - `internal/perfspecs/specs_test.go`: `TestPerfSpecsRegistryContractCoversAllSupportedLanguages`, `TestResolvePerfFocusDomainsOrderingAndRouting`, `TestAdversarialWildcardsAndReDoSLinearTime` (repeated `<script ` / `<img>` and wildcard stress).
-  - `internal/prescreens/prescreens_test.go`: `TestPerfPrescreenAdvisoryWarnsWithoutFailingChecks`, `TestAdversarialLinearTimeAndStackSafety` (deeply nested f-strings, unclosed brackets, deeply nested regex quantifiers).
+  - `internal/prescreens/prescreens_test.go`: `TestPerfPrescreenAdvisoryWarnsWithoutFailingChecks`, `TestBoundedDepthAndRegexExtraction` (deeply nested f-strings, deeply nested regex quantifiers, and C# regex extraction regressions).
   - `internal/skills/skills_test.go`: `TestParseFrontmatterLinearIndentedContinuations` (linear-time frontmatter parsing under pathological continuations).
   - `internal/cli/orchestration_mode_contract_test.go`, `internal/cli/config_matrix_contract_test.go`, and `internal/cli/language_parity_contract_test.go` (`TestUniversalLanguageParityContract`): confirm performance changes preserve config-matrix, orchestration-mode, and 27-language + 9-companion-format registry parity.
 - **Pinning Failure Classes**: Every kept performance finding (quadratic loop, ReDoS/backtracking path, unbounded read/walk, FD leak, or data race) MUST be pinned with a deterministic failing regression test under `tests.roots` (e.g., a large-input linear-time complexity assertion, bounded-read limit test, `os.Root` handle cleanup test, or concurrent `-race` test) before fixing the whole class, followed by `stewardkit check-tests --scaffold` and `stewardkit check-tests` to keep `docs/tests.md` in 1:1 parity without concrete test figures.

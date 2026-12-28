@@ -4671,3 +4671,62 @@ func TestConfigPathsCrossOSPosixAbsOnSimulatedLinux(t *testing.T) {
 		t.Errorf("UserConfigPath(windows, posix path) = %q, want fallback under AppData/Roaming/stewardkit/config.toml", gotWinReject)
 	}
 }
+
+func TestResolvePlatformBaseDirWindowsHostXDGFallback(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	// Verify POSIX absolute XDG_CONFIG_HOME is accepted when Platform is linux.
+	gotPosix, err := config.UserConfigPath(config.ResolveOptions{
+		HomeDir:  home,
+		Env:      map[string]string{"XDG_CONFIG_HOME": "/opt/xdg-linux"},
+		Platform: "linux",
+	})
+	if err != nil {
+		t.Fatalf("UserConfigPath(linux, posix) error: %v", err)
+	}
+	if filepath.ToSlash(gotPosix) != "/opt/xdg-linux/stewardkit/config.toml" {
+		t.Errorf("UserConfigPath(linux, posix) = %q, want /opt/xdg-linux/stewardkit/config.toml", gotPosix)
+	}
+	// Verify host-OS semantics for Windows-style XDG_CONFIG_HOME under Platform=linux:
+	// accepted on a Windows host, rejected on a POSIX host.
+	gotWinStyle, err := config.UserConfigPath(config.ResolveOptions{
+		HomeDir:  home,
+		Env:      map[string]string{"XDG_CONFIG_HOME": `C:\xdg-host`},
+		Platform: "linux",
+	})
+	if err != nil {
+		t.Fatalf("UserConfigPath(linux, win-style) error: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		if !strings.Contains(gotWinStyle, `C:\xdg-host`) {
+			t.Errorf("UserConfigPath(linux, win-style on windows host) = %q, want accepted C:\\xdg-host", gotWinStyle)
+		}
+	} else {
+		if strings.Contains(gotWinStyle, `C:\xdg-host`) || !strings.HasSuffix(filepath.ToSlash(gotWinStyle), "/.config/stewardkit/config.toml") {
+			t.Errorf("UserConfigPath(linux, win-style on posix host) = %q, want fallback under .config/stewardkit/config.toml", gotWinStyle)
+		}
+	}
+}
+
+func TestInspectUserConfigDanglingSymlinkFailsClosed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks require elevated privileges on Windows")
+	}
+	t.Parallel()
+	home := t.TempDir()
+	ucDir := filepath.Join(home, ".config", "stewardkit")
+	if err := os.MkdirAll(ucDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ucFile := filepath.Join(ucDir, config.UserConfigFilename)
+	if err := os.Symlink(filepath.Join(home, "missing-target.toml"), ucFile); err != nil {
+		t.Fatal(err)
+	}
+	_, err := config.LoadUserConfig(config.ResolveOptions{HomeDir: home, Env: map[string]string{}})
+	if err == nil {
+		t.Fatalf("expected dangling symlink user config to fail closed")
+	}
+	if !strings.Contains(strings.ToLower(err.Error()), "dangling symlink") {
+		t.Errorf("expected dangling symlink diagnostic, got: %v", err)
+	}
+}

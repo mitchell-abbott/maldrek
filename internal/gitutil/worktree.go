@@ -102,9 +102,13 @@ func ResolveGitControlDirsPureFS(startDir string) GitControlDirs {
 	if strings.TrimSpace(startDir) == "" {
 		return GitControlDirs{}
 	}
-	resolved, err := filepath.EvalSymlinks(startDir)
+	absStart, err := filepath.Abs(startDir)
 	if err != nil {
-		resolved = filepath.Clean(startDir)
+		absStart = filepath.Clean(startDir)
+	}
+	resolved, err := fsutil.ResolveExistingPrefix(absStart)
+	if err != nil {
+		resolved = filepath.Clean(absStart)
 	}
 	cur := resolved
 	for {

@@ -56,10 +56,6 @@ func pathCoveredBySpecProposedPaths(relPath string, proposed []string, caseInsen
 	return false
 }
 
-func isBoundaryConfigOrRootFile(relPath string, caseInsensitive bool) bool {
-	return skills.IsCanonicalStackManifestPath(relPath, caseInsensitive)
-}
-
 // collectSpecBoundaryDrift implements the S5 pre-commit boundary-drift check.
 // It is active only when workflow.triage_architect_trigger == "auto",
 // specialists.architect_handoff != "off", and a branch-store Architect Spec with
@@ -128,7 +124,7 @@ func collectSpecBoundaryDrift(
 		case strings.HasPrefix(status, "R") || strings.HasPrefix(status, "C"):
 			reasons = append(reasons, "renamed/copied file")
 		}
-		if contractMatcher.matches(cf.Path) || isBoundaryConfigOrRootFile(cf.Path, caseInsensitive) {
+		if contractMatcher.matches(cf.Path) || skills.IsCanonicalStackManifestPath(cf.Path, caseInsensitive) {
 			reasons = append(reasons, "config/contract/protected boundary")
 		}
 		if trigLabel, ok := triggerPaths[norm]; ok {

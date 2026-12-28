@@ -159,7 +159,7 @@ func WalkRepoBounded(rootDir string, opts BoundedWalkOptions) {
 			if opts.SkipDir != nil && opts.SkipDir(name, relPath) {
 				return filepath.SkipDir
 			}
-			if depth > state.Budget.MaxDirDepth || state.VisitedDirs >= state.Budget.MaxDirs {
+			if depth >= state.Budget.MaxDirDepth || state.VisitedDirs >= state.Budget.MaxDirs {
 				state.Truncated = true
 				return filepath.SkipDir
 			}

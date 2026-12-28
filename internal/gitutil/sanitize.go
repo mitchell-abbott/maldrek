@@ -266,13 +266,38 @@ func stripTerminalControls(s string, splitAt int, multiline bool) (string, int) 
 	if cleanASCII {
 		return s, splitAt
 	}
-	cleaned := ansiCSIOrOscRE.ReplaceAllString(s, "")
+	var cleaned string
+	adjSplit := splitAt
+	if strings.IndexByte(s, 0x1b) < 0 {
+		cleaned = s
+	} else {
+		locs := ansiCSIOrOscRE.FindAllStringIndex(s, -1)
+		if len(locs) == 0 {
+			cleaned = s
+		} else {
+			var b strings.Builder
+			b.Grow(len(s))
+			pos := 0
+			for _, loc := range locs {
+				start, end := loc[0], loc[1]
+				b.WriteString(s[pos:start])
+				pos = end
+				if end <= splitAt {
+					adjSplit -= end - start
+				} else if start < splitAt {
+					adjSplit -= splitAt - start
+				}
+			}
+			b.WriteString(s[pos:])
+			cleaned = b.String()
+		}
+	}
 	var out strings.Builder
 	out.Grow(len(cleaned))
 	splitOffset := 0
 	splitRecorded := false
 	for i, r := range cleaned {
-		if !splitRecorded && i >= splitAt {
+		if !splitRecorded && i >= adjSplit {
 			splitOffset = out.Len()
 			splitRecorded = true
 		}
