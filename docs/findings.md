@@ -82,6 +82,11 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `R2-K4` | Keep | Bar #4 (High) | Fixed | docs/configuration.md, docs/how-it-works.md & .stewardkit/specialists/prompt-engineering/SKILL.md: synced all 12 stale doc/specialist sites and Antigravity Stop-hook notes to live code. |
 | `R2-K5` | Keep | Bar #6 (Medium) | Fixed | docs/tests.md: rewrote 4 drifted bullets and scaffolded/described 2 new Round 3 pinning tests with figure-free 1:1 parity. |
 | `R2-K6` | Keep | Bar #4 (Medium) | Fixed | CHANGELOG.md: prefixed bar.ratchet_no_growth_globs removal with BREAKING CHANGE (SemVer major) and migration guidance. |
+| `CR3-1` | Keep | Bar #4 (High) | Closed | docs/configuration.md:300 & CHANGELOG.md [Unreleased]:21,28,29,55,59 — removed stale Stop-latch, coordinator_pause_required, ratchet_no_growth_globs, send_message, and isAntigravityNonLeadWorker claims. |
+| `CR3-2` | Keep | Bar #4 (High) | Closed | docs/configuration.md & docs/how-it-works.md — removed stale cut self-defense claims (spec --file FIFOs/symlinks, user config.toml broken-symlink refusal, core.hooksPath containment, --settings containment, nits --staged, staged-index snapshots). |
+| `CR3-3` | Keep | Bar #4 (Medium) | Closed | docs/configuration.md, docs/how-it-works.md, CHANGELOG.md [Unreleased] & README.md:467 — updated migrated os.Root/os.OpenRoot claims to match live fsutil/os.Stat/os.ReadFile code while preserving genuine os.OpenRoot lines. |
+| `R3-SIMP-1` | Dropped | — | Dropped | internal/skills/tailor_store.go:802-804,1554-1557: finishTailoredCacheRoot dead nil error return. — Dropped: Out-of-bar minor internal refactor polish (3-line unexported helper finishTailoredCacheRoot dead nil error return at internal/skills/tailor_store.go:802-804,1554-1557); zero Bar #1-#7 defect; routed to docs/nits/refactor.md. (Dec 28, 2026, 12:45 PM CST) |
+| `R3-SIMP-2` | Dropped | — | Dropped | internal/hooks/guard_subagent.go:3150-3158: unused blanked parameters on checkSubagentExecutionWriteAuthority. — Dropped: Out-of-bar minor internal refactor polish (two unused blanked parameters on unexported checkSubagentExecutionWriteAuthority at internal/hooks/guard_subagent.go:3150-3158); zero Bar #1-#7 defect; routed to docs/nits/refactor.md. (Dec 28, 2026, 12:45 PM CST) |
 
 ## Completed Branches
 
