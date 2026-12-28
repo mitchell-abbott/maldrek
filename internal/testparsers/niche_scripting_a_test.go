@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -844,7 +843,7 @@ func TestNSAPerlDiscoveryAndMatcher(t *testing.T) {
 	nsaAssertDiscovered(t, flatGot, []string{}, 0)
 }
 
-func TestNSASymlinkAndOversizedFileGuards(t *testing.T) {
+func TestNSAOversizedAndUTF8FileGuards(t *testing.T) {
 	tmp := t.TempDir()
 
 	type parserCase struct {
@@ -864,28 +863,7 @@ func TestNSASymlinkAndOversizedFileGuards(t *testing.T) {
 		{"perl", "a.t", DiscoverPerlTests},
 	}
 
-	// 1. Symlink rejection across all 9 Discover*Tests + IsZigTestFile
-	target := nsaWriteFile(t, tmp, "target.txt", "test \"symlinked\" {}\n")
-	for _, tc := range cases {
-		link := filepath.Join(tmp, "link_"+tc.filename)
-		if err := os.Symlink(target, link); err != nil {
-			if runtime.GOOS == "windows" {
-				t.Skip("symlinks unavailable on Windows without privileges")
-			}
-			t.Fatalf("symlink %s: %v", link, err)
-		}
-		if _, err := tc.discover(link); !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-			t.Errorf("%s Discover*(symlink) err = %v, want ErrSymlinkOrJunction", tc.name, err)
-		}
-	}
-	zigLink := filepath.Join(tmp, "symlinked.zig")
-	if err := os.Symlink(target, zigLink); err == nil {
-		if IsZigTestFile(zigLink, "src/symlinked.zig") {
-			t.Errorf("IsZigTestFile(symlink) = true, want false")
-		}
-	}
-
-	// 2. Oversized file (> MaxParserReadBytes = 10 MiB) rejection
+	// 1. Oversized file (> MaxParserReadBytes = 10 MiB) rejection
 	oversized := filepath.Join(tmp, "oversized_test.cpp")
 	tpCreateOversizedFile(t, oversized)
 	for _, tc := range cases {

@@ -401,11 +401,6 @@ func validateBatchStoreEntry(
 	}
 	defer domRoot.Close()
 
-	domStat, domStatErr := domRoot.Stat(".")
-	if domStatErr != nil || !os.SameFile(entLinfo, domStat) {
-		return makeFailedBatchEntry(slug, skillPath, "symlink_rejected", "specialist directory changed concurrently or failed containment check"), nil
-	}
-
 	fileInfo, fileErr := domRoot.Lstat("SKILL.md")
 	if fileErr != nil {
 		if errors.Is(fileErr, os.ErrNotExist) {
@@ -423,7 +418,7 @@ func validateBatchStoreEntry(
 		return makeFailedBatchEntry(slug, skillPath, "file_too_large", fmt.Sprintf("SKILL.md exceeds maximum size of %d bytes", MaxSkillReadBytes)), nil
 	}
 
-	content, readErr := fsutil.ReadRegularUTF8InOpenRoot(domRoot, "SKILL.md", skillPath, MaxSkillReadBytes)
+	content, readErr := fsutil.ReadRegularUTF8Bounded(skillPath, MaxSkillReadBytes)
 	if readErr != nil {
 		return makeFailedBatchEntry(slug, skillPath, "store_read_error", fmt.Sprintf("unable to read SKILL.md: %v", readErr)), nil
 	}

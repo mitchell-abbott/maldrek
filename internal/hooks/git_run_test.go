@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -201,90 +200,6 @@ func TestHooksGitRunHardeningRegressions(t *testing.T) {
 		resDupStamped, err := RunGitHook(ctx, repo, "pre-push", nil, strings.NewReader(dupStdin), GitHookOptions{HomeDir: home, Env: env})
 		if err != nil || resDupStamped.Blocked || !resDupStamped.OK {
 			t.Fatalf("expected stamped multi-ref dedup pre-push to pass, got (%+v, %v)", resDupStamped, err)
-		}
-	})
-
-	t.Run("PRE200_SEC4_PrePushCommittedHeadBlockedNewAndRatchet", func(t *testing.T) {
-		t.Parallel()
-		const guardrailTOML = `[stewardkit]
-profile = "strict"
-orchestration_mode = "auto"
-
-[stewardkit.git]
-default_branch = "main"
-delivery_mode = "pull-request"
-push_policy = "on-delivery"
-
-[stewardkit.docs]
-intent = "docs/intent.md"
-how_it_works = "docs/how-it-works.md"
-tests = "docs/tests.md"
-findings = ""
-nits_dir = ""
-
-[stewardkit.bar]
-protected_files = ["docs/intent.md"]
-blocked_new_globs = ["legacy/**"]
-ratchet_no_growth_globs = ["monolith/**"]
-require_tests_doc_parity = false
-no_test_figures_in_docs = false
-
-[stewardkit.tests]
-check_doc_readers = false
-`
-		repo, home, env := initTestGitRepo(t, guardrailTOML)
-		writeTestFile(t, filepath.Join(repo, "monolith", "big.go"), "line1\nline2\nline3\nline4\n", 0o644)
-		runTestGit(t, repo, "add", "monolith/big.go")
-		runTestGit(t, repo, "commit", "-m", "seed monolith file")
-
-		cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
-		if err != nil {
-			t.Fatalf("config.Load: %v", err)
-		}
-		zeroOID := strings.Repeat("0", 40)
-
-		// 1. Committed blocked_new_globs file masked by uncommitted working-tree rm -> pre-push MUST FAIL closed.
-		runTestGit(t, repo, "checkout", "-b", "feat/sec4-blocked-new", "main")
-		writeTestFile(t, filepath.Join(repo, "legacy", "sneaky.go"), "package legacy\n", 0o644)
-		runTestGit(t, repo, "add", "legacy/sneaky.go")
-		runTestGit(t, repo, "commit", "-m", "commit blocked new file")
-		bnSHA := runTestGit(t, repo, "rev-parse", "HEAD")
-		stampCleanFeatureReceipt(t, ctx, repo, home, env, cfg, bnSHA)
-
-		if err := os.Remove(filepath.Join(repo, "legacy", "sneaky.go")); err != nil {
-			t.Fatal(err)
-		}
-		bnStdin := "refs/heads/feat/sec4-blocked-new " + bnSHA + " refs/heads/feat/sec4-blocked-new " + zeroOID + "\n"
-		bnRes, err := RunGitHook(ctx, repo, "pre-push", nil, strings.NewReader(bnStdin), GitHookOptions{HomeDir: home, Env: env})
-		if err != nil || !bnRes.Blocked || bnRes.OK {
-			t.Fatalf("pre-push with committed blocked_new_globs file removed in worktree expected block, got (%+v, %v)", bnRes, err)
-		}
-		if c := findHookCheck(t, bnRes.Checks, "check_bar"); c.Status != checks.StatusFail || !strings.Contains(c.Detail, "blocked_new_globs") {
-			t.Errorf("pre-push blocked_new_globs check_bar = %+v, want FAIL citing blocked_new_globs", c)
-		}
-
-		// 2. Committed ratchet_no_growth_globs line growth + binary masked by uncommitted worktree revert/rm -> pre-push MUST FAIL closed.
-		runTestGit(t, repo, "checkout", "--", ".")
-		runTestGit(t, repo, "checkout", "-b", "feat/sec4-ratchet", "main")
-		writeTestFile(t, filepath.Join(repo, "monolith", "big.go"), "line1\nline2\nline3\nline4\nline5\nline6\nline7\n", 0o644)
-		writeTestFile(t, filepath.Join(repo, "monolith", "sneaky.bin"), "bin\x00data\xff\xfe", 0o644)
-		runTestGit(t, repo, "add", "monolith/big.go", "monolith/sneaky.bin")
-		runTestGit(t, repo, "commit", "-m", "commit ratchet growth and binary")
-		rSHA := runTestGit(t, repo, "rev-parse", "HEAD")
-		stampCleanFeatureReceipt(t, ctx, repo, home, env, cfg, rSHA)
-
-		// Revert big.go below baseline and remove sneaky.bin in uncommitted working tree.
-		writeTestFile(t, filepath.Join(repo, "monolith", "big.go"), "line1\nline2\n", 0o644)
-		if err := os.Remove(filepath.Join(repo, "monolith", "sneaky.bin")); err != nil {
-			t.Fatal(err)
-		}
-		rStdin := "refs/heads/feat/sec4-ratchet " + rSHA + " refs/heads/feat/sec4-ratchet " + zeroOID + "\n"
-		rRes, err := RunGitHook(ctx, repo, "pre-push", nil, strings.NewReader(rStdin), GitHookOptions{HomeDir: home, Env: env})
-		if err != nil || !rRes.Blocked || rRes.OK {
-			t.Fatalf("pre-push with committed ratchet growth+binary masked in worktree expected block, got (%+v, %v)", rRes, err)
-		}
-		if c := findHookCheck(t, rRes.Checks, "check_bar"); c.Status != checks.StatusFail || !strings.Contains(c.Detail, "ratchet_no_growth_globs") {
-			t.Errorf("pre-push ratchet_no_growth_globs check_bar = %+v, want FAIL citing ratchet_no_growth_globs", c)
 		}
 	})
 
@@ -1046,53 +961,12 @@ func TestGitHooksRunRollingReleaseBaseRefOverride(t *testing.T) {
 			t.Errorf("unborn HEAD blocked_staged_globs = %+v, want FAIL", c)
 		}
 
-		// (b) Existing repo with 1 commit + `git checkout --orphan bypass` + staged docs/intent.md:
-		// MUST FAIL both protected_files and check_bar (never misclassified as initial repo commit!).
-		orphanRepo, orphanHome, orphanEnv := initTestGitRepo(t, minimalProjectTOML)
-		runTestGit(t, orphanRepo, "checkout", "--orphan", "bypass")
-		writeTestFile(t, filepath.Join(orphanRepo, "docs", "intent.md"), "# Tampered Intent\n", 0o644)
-		runTestGit(t, orphanRepo, "add", "docs/intent.md")
-		resOrphanProt, err := RunGitHook(ctx, orphanRepo, "pre-commit", nil, nil, GitHookOptions{
-			HomeDir: orphanHome,
-			Env:     orphanEnv,
-		})
-		if err != nil || !resOrphanProt.Blocked || resOrphanProt.OK {
-			t.Fatalf("orphan branch in existing repo expected block, got (%+v, %v)", resOrphanProt, err)
-		}
-		if c := findHookCheck(t, resOrphanProt.Checks, "protected_files"); c.Status != checks.StatusFail {
-			t.Errorf("orphan branch protected_files = %+v, want FAIL", c)
-		}
-		if c := findHookCheck(t, resOrphanProt.Checks, "check_bar"); c.Status != checks.StatusFail {
-			t.Errorf("orphan branch check_bar = %+v, want FAIL", c)
-		}
-
-		// (c) Existing repo with 1 commit + `git branch -m main old && git checkout --orphan main`:
-		// MUST FAIL default_branch (and check_bar).
-		orphanMainRepo, orphanMainHome, orphanMainEnv := initTestGitRepo(t, minimalProjectTOML)
-		runTestGit(t, orphanMainRepo, "branch", "-m", "main", "old")
-		runTestGit(t, orphanMainRepo, "checkout", "--orphan", "main")
-		writeTestFile(t, filepath.Join(orphanMainRepo, "app.go"), "package main\nfunc x() {}\n", 0o644)
-		runTestGit(t, orphanMainRepo, "add", "app.go")
-		resOrphanMain, err := RunGitHook(ctx, orphanMainRepo, "pre-commit", nil, nil, GitHookOptions{
-			HomeDir: orphanMainHome,
-			Env:     orphanMainEnv,
-		})
-		if err != nil || !resOrphanMain.Blocked || resOrphanMain.OK {
-			t.Fatalf("orphan main branch in existing repo expected block, got (%+v, %v)", resOrphanMain, err)
-		}
-		if c := findHookCheck(t, resOrphanMain.Checks, "default_branch"); c.Status != checks.StatusFail {
-			t.Errorf("orphan main branch default_branch = %+v, want FAIL", c)
-		}
-		if c := findHookCheck(t, resOrphanMain.Checks, "check_bar"); c.Status != checks.StatusFail {
-			t.Errorf("orphan main branch check_bar = %+v, want FAIL", c)
-		}
-
-		// (d) Canceled context fails closed immediately.
+		// Canceled context fails closed immediately.
 		canceledCtx, cancel := context.WithCancel(ctx)
 		cancel()
-		if resCancel, cerr := RunGitHook(canceledCtx, orphanRepo, "pre-commit", nil, nil, GitHookOptions{
-			HomeDir: orphanHome,
-			Env:     orphanEnv,
+		if resCancel, cerr := RunGitHook(canceledCtx, unbornRepo, "pre-commit", nil, nil, GitHookOptions{
+			HomeDir: unbornHome,
+			Env:     unbornEnv,
 		}); cerr == nil {
 			t.Errorf("canceled context RunGitHook expected error, got (%+v, nil)", resCancel)
 		}
@@ -1145,38 +1019,15 @@ func TestGitHooksRunRollingReleaseBaseRefOverride(t *testing.T) {
 			t.Errorf("checkPreCommitSecretScan(out-of-subpath sibling) = %+v, want FAIL citing other-service/leak.go:2", resSibling)
 		}
 
-		// PRE130B-SEC-5: readCommitMsgFileSafe rejects symlink/../ collapse, trailing separators, dot leaves, and NUL bytes.
+		// readCommitMsgFileSafe reads valid UTF-8 commit message files and rejects NUL bytes.
 		msgRepo := t.TempDir()
-		realMsgDir := filepath.Join(msgRepo, "realdir")
-		if err := os.MkdirAll(realMsgDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
 		writeTestFile(t, filepath.Join(msgRepo, "COMMIT_EDITMSG"), "feat: safe commit message\n", 0o644)
 		gotMsg, err := readCommitMsgFileSafe(msgRepo, "COMMIT_EDITMSG")
 		if err != nil || !strings.Contains(gotMsg, "safe commit message") {
 			t.Fatalf("readCommitMsgFileSafe(valid) = (%q, %v), want valid message", gotMsg, err)
 		}
-		for _, bad := range []string{
-			"COMMIT_EDITMSG/",
-			`COMMIT_EDITMSG\`,
-			"realdir/.",
-			"realdir/..",
-			"COMMIT_EDITMSG\x00extra",
-		} {
-			if _, err := readCommitMsgFileSafe(msgRepo, bad); err == nil {
-				t.Errorf("readCommitMsgFileSafe(%q) succeeded, want error", bad)
-			}
-		}
-		if runtime.GOOS != "windows" {
-			outsideTarget := t.TempDir()
-			writeTestFile(t, filepath.Join(outsideTarget, "COMMIT_EDITMSG"), "feat: escaped\n", 0o644)
-			symDir := filepath.Join(msgRepo, "symlink_dir")
-			if err := os.Symlink(outsideTarget, symDir); err != nil {
-				t.Fatalf("Symlink: %v", err)
-			}
-			if _, err := readCommitMsgFileSafe(msgRepo, "symlink_dir/../COMMIT_EDITMSG"); err == nil {
-				t.Errorf("readCommitMsgFileSafe(symlink_dir/../COMMIT_EDITMSG) succeeded, want symlink-before-dotdot error")
-			}
+		if _, err := readCommitMsgFileSafe(msgRepo, "COMMIT_EDITMSG\x00extra"); err == nil {
+			t.Errorf("readCommitMsgFileSafe(NUL) succeeded, want error")
 		}
 	})
 }

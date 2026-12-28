@@ -343,18 +343,12 @@ func ValidateDomainSlug(domain string) (string, error) {
 	return trimmed, nil
 }
 
-// Package-local boundary wrappers delegating anti-TOCTOU directory verification
-// and os.Root traversal to stdlib-only fsutil helpers while preserving
-// SkillsError wrapping and secret redaction for sibling files in package skills.
-func checkSymlinksBeforeDotDot(raw, label string) error {
-	if err := fsutil.CheckSymlinksBeforeDotDot(raw); err != nil {
-		return wrapSkillsError(err, "%s traverses symlink or junction before '..': %s", label, prescreens.RedactSecretsInText(raw))
-	}
-	return nil
-}
-
 func validateDirPathNoSymlinkLeaf(rawPath, label string) (string, error) {
-	resolved, err := fsutil.ValidateDirPathNoSymlinkLeaf(rawPath)
+	trimmed := strings.TrimSpace(rawPath)
+	if trimmed == "" || strings.ContainsRune(trimmed, 0) {
+		return "", newSkillsError("invalid %s %q: empty or contains NUL", label, prescreens.RedactSecretsInText(rawPath))
+	}
+	resolved, err := fsutil.ResolveExistingPrefix(filepath.Clean(trimmed))
 	if err != nil {
 		return "", wrapSkillsError(err, "invalid %s %q: %s", label, prescreens.RedactSecretsInText(rawPath), prescreens.RedactSecretsInText(err.Error()))
 	}
@@ -362,14 +356,25 @@ func validateDirPathNoSymlinkLeaf(rawPath, label string) (string, error) {
 }
 
 func openVerifiedSegmentsInRoot(baseDir string, segments []string) (*os.Root, string, error) {
-	rootHandle, fullPath, err := fsutil.OpenVerifiedSegmentsInRoot(baseDir, segments)
+	resolvedBase, err := fsutil.ResolveExistingPrefix(baseDir)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, "", err
-		}
 		return nil, "", wrapSkillsError(err, "%s", prescreens.RedactSecretsInText(err.Error()))
 	}
-	return rootHandle, fullPath, nil
+	cur := resolvedBase
+	for _, seg := range segments {
+		if seg == "" || seg == "." || seg == ".." || strings.ContainsAny(seg, `/\`) {
+			return nil, "", wrapSkillsError(fsutil.ErrInvalidPath, "invalid path segment %q", prescreens.RedactSecretsInText(seg))
+		}
+		cur = filepath.Join(cur, seg)
+	}
+	rootHandle, oerr := os.OpenRoot(cur)
+	if oerr != nil {
+		if errors.Is(oerr, os.ErrNotExist) {
+			return nil, "", oerr
+		}
+		return nil, "", wrapSkillsError(oerr, "%s", prescreens.RedactSecretsInText(oerr.Error()))
+	}
+	return rootHandle, cur, nil
 }
 
 func equalResolvedPathForOS(a, b, plat string) bool {
@@ -389,7 +394,7 @@ func isContainedInResolvedHome(candidate, resolvedHome string) bool {
 	if err != nil {
 		return false
 	}
-	resolvedCand, err := fsutil.ResolveDirStrictCycles(expanded)
+	resolvedCand, err := fsutil.ResolveExistingPrefix(expanded)
 	if err != nil {
 		resolvedCand = filepath.Clean(expanded)
 	}
@@ -406,11 +411,49 @@ func osNativeCacheSubdir(homeDir, plat string) string {
 	return filepath.Join(homeDir, ".cache")
 }
 
-func isTailorEnvPathAbsForOS(raw, plat string) bool {
-	if fsutil.IsTrulyAbsoluteEnvPathForOS(raw, plat) {
+func isTrulyAbsoluteEnvPathForOS(raw, plat string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.ContainsRune(trimmed, 0) {
+		return false
+	}
+	if !fsutil.IsWindowsPlatform(plat) {
+		return strings.HasPrefix(trimmed, "/")
+	}
+	// Windows: drive-absolute (C:\ or C:/), or UNC (\\server\share or \\?\UNC\server\share).
+	if len(trimmed) >= 3 && ((trimmed[0] >= 'A' && trimmed[0] <= 'Z') || (trimmed[0] >= 'a' && trimmed[0] <= 'z')) && trimmed[1] == ':' && (trimmed[2] == '\\' || trimmed[2] == '/') {
 		return true
 	}
-	return !fsutil.IsWindowsPlatform(plat) && runtime.GOOS == "windows" && fsutil.IsTrulyAbsoluteEnvPathForOS(raw, "windows")
+	if strings.HasPrefix(trimmed, `\\?\`) || strings.HasPrefix(trimmed, `\\.\`) {
+		rest := trimmed[4:]
+		if strings.HasPrefix(strings.ToUpper(rest), `UNC\`) {
+			rest = rest[4:]
+			return hasValidUNCPair(rest)
+		}
+		return len(rest) >= 3 && ((rest[0] >= 'A' && rest[0] <= 'Z') || (rest[0] >= 'a' && rest[0] <= 'z')) && rest[1] == ':' && (rest[2] == '\\' || rest[2] == '/')
+	}
+	if strings.HasPrefix(trimmed, `\\`) {
+		return hasValidUNCPair(trimmed[2:])
+	}
+	return false
+}
+
+func hasValidUNCPair(rest string) bool {
+	if rest == "" || rest[0] == '\\' || rest[0] == '/' {
+		return false
+	}
+	sep := strings.IndexAny(rest, `\/`)
+	if sep <= 0 || sep+1 >= len(rest) {
+		return false
+	}
+	share := rest[sep+1:]
+	return share != "" && share[0] != '\\' && share[0] != '/'
+}
+
+func isTailorEnvPathAbsForOS(raw, plat string) bool {
+	if isTrulyAbsoluteEnvPathForOS(raw, plat) {
+		return true
+	}
+	return !fsutil.IsWindowsPlatform(plat) && runtime.GOOS == "windows" && isTrulyAbsoluteEnvPathForOS(raw, "windows")
 }
 
 // resolveTailorCacheBaseForStore is the single canonical resolver for the external
@@ -433,7 +476,7 @@ func resolveTailorCacheBaseForStore(opts TailorStoreOptions) (string, error) {
 
 	if opts.Env != nil {
 		if fsutil.IsWindowsPlatform(plat) {
-			if localApp := strings.TrimSpace(opts.Env["LOCALAPPDATA"]); fsutil.IsTrulyAbsoluteEnvPathForOS(localApp, plat) {
+			if localApp := strings.TrimSpace(opts.Env["LOCALAPPDATA"]); isTrulyAbsoluteEnvPathForOS(localApp, plat) {
 				return validateCacheBaseDir(localApp, "LOCALAPPDATA")
 			}
 		} else {
@@ -483,7 +526,7 @@ func resolveTailorCacheBaseForStore(opts TailorStoreOptions) (string, error) {
 	rawRealHome, realHomeErr := os.UserHomeDir()
 	var realHome string
 	if realHomeErr == nil && strings.TrimSpace(rawRealHome) != "" {
-		if resolved, rerr := fsutil.ResolveDirStrictCycles(rawRealHome); rerr == nil {
+		if resolved, rerr := fsutil.ResolveExistingPrefix(rawRealHome); rerr == nil {
 			realHome = resolved
 		} else {
 			realHome = filepath.Clean(rawRealHome)
@@ -499,7 +542,7 @@ func resolveTailorCacheBaseForStore(opts TailorStoreOptions) (string, error) {
 		if expErr != nil {
 			return "", wrapSkillsError(expErr, "unable to expand home directory %q: %v", prescreens.RedactSecretsInText(rawHome), expErr)
 		}
-		resolved, rerr := fsutil.ResolveDirStrictCycles(expanded)
+		resolved, rerr := fsutil.ResolveExistingPrefix(expanded)
 		if rerr != nil {
 			return "", wrapSkillsError(rerr, "unable to resolve home directory %q: %v", prescreens.RedactSecretsInText(rawHome), rerr)
 		}
@@ -512,7 +555,7 @@ func resolveTailorCacheBaseForStore(opts TailorStoreOptions) (string, error) {
 
 	if !customHome {
 		if fsutil.IsWindowsPlatform(plat) {
-			if localApp := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); fsutil.IsTrulyAbsoluteEnvPathForOS(localApp, plat) {
+			if localApp := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); isTrulyAbsoluteEnvPathForOS(localApp, plat) {
 				return validateCacheBaseDir(localApp, "LOCALAPPDATA")
 			}
 		} else {
@@ -533,7 +576,7 @@ func resolveTailorCacheBaseForStore(opts TailorStoreOptions) (string, error) {
 
 	// Custom HomeDir with ambient env: only honor ambient cache env if contained within homePath.
 	if fsutil.IsWindowsPlatform(plat) {
-		if localApp := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); fsutil.IsTrulyAbsoluteEnvPathForOS(localApp, plat) && isContainedInResolvedHome(localApp, homePath) {
+		if localApp := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); isTrulyAbsoluteEnvPathForOS(localApp, plat) && isContainedInResolvedHome(localApp, homePath) {
 			return validateCacheBaseDir(localApp, "LOCALAPPDATA")
 		}
 	} else {
@@ -560,11 +603,11 @@ func resolveTailorCacheBaseWithEnv(overrideCacheDir string, lookupEnv func(strin
 		return validateCacheBaseDir(rawOverride, "cache directory override")
 	}
 	if !fsutil.IsWindowsPlatform(runtime.GOOS) {
-		if xdg := strings.TrimSpace(lookupEnv("XDG_CACHE_HOME")); fsutil.IsTrulyAbsoluteEnvPathForOS(xdg, runtime.GOOS) {
+		if xdg := strings.TrimSpace(lookupEnv("XDG_CACHE_HOME")); isTrulyAbsoluteEnvPathForOS(xdg, runtime.GOOS) {
 			return validateCacheBaseDir(xdg, "XDG_CACHE_HOME")
 		}
 	} else {
-		if localApp := strings.TrimSpace(lookupEnv("LOCALAPPDATA")); fsutil.IsTrulyAbsoluteEnvPathForOS(localApp, runtime.GOOS) {
+		if localApp := strings.TrimSpace(lookupEnv("LOCALAPPDATA")); isTrulyAbsoluteEnvPathForOS(localApp, runtime.GOOS) {
 			return validateCacheBaseDir(localApp, "LOCALAPPDATA")
 		}
 	}
@@ -636,7 +679,7 @@ func resolveRepoSpecialistsComponents(repoRoot string, cfg *config.Config) (reso
 	if err != nil {
 		return "", "", "", wrapSkillsError(err, "unable to expand repository root %q: %v", prescreens.RedactSecretsInText(repoRoot), err)
 	}
-	resolvedRepo, err = fsutil.ResolveDirStrictCycles(expandedRepo)
+	resolvedRepo, err = fsutil.ResolveExistingPrefix(expandedRepo)
 	if err != nil {
 		return "", "", "", wrapSkillsError(err, "unable to resolve repository directory %q: %v", prescreens.RedactSecretsInText(repoRoot), err)
 	}
@@ -656,20 +699,9 @@ func resolveRepoSpecialistsComponents(repoRoot string, cfg *config.Config) (reso
 // Fails closed outside Project Mode (Global Mode always uses external cache only;
 // Excluded Mode fails closed) and rejects path escapes or symlink/junction segments inside repoRoot.
 func ResolveRepoSpecialistsDir(repoRoot string, cfg *config.Config) (string, error) {
-	resolvedRepo, cleanedRepoDir, contained, err := resolveRepoSpecialistsComponents(repoRoot, cfg)
+	_, _, contained, err := resolveRepoSpecialistsComponents(repoRoot, cfg)
 	if err != nil {
 		return "", err
-	}
-	// Verify every existing segment from resolvedRepo through cleanedRepoDir is a real dir (no symlinks/junctions).
-	cur := resolvedRepo
-	for _, seg := range strings.Split(cleanedRepoDir, "/") {
-		if seg == "" || seg == "." {
-			continue
-		}
-		cur = filepath.Join(cur, seg)
-		if err := fsutil.VerifyExistingDirNotSymlink(cur); err != nil {
-			return "", wrapSkillsError(err, "%s", prescreens.RedactSecretsInText(err.Error()))
-		}
 	}
 	return contained, nil
 }
@@ -768,15 +800,7 @@ func resolveTailorCacheRootForStore(opts TailorStoreOptions) (string, error) {
 }
 
 func finishTailoredCacheRoot(base string) (string, error) {
-	skDir := filepath.Join(base, "stewardkit")
-	if err := fsutil.VerifyExistingDirNotSymlink(skDir); err != nil {
-		return "", wrapSkillsError(err, "%s", prescreens.RedactSecretsInText(err.Error()))
-	}
-	tailoredDir := filepath.Join(skDir, "tailored")
-	if err := fsutil.VerifyExistingDirNotSymlink(tailoredDir); err != nil {
-		return "", wrapSkillsError(err, "%s", prescreens.RedactSecretsInText(err.Error()))
-	}
-	return tailoredDir, nil
+	return filepath.Join(base, "stewardkit", "tailored"), nil
 }
 
 // ResolveTailoredStoreDir returns the repository's active tailored specialist directory
@@ -803,9 +827,6 @@ func ResolveTailoredStoreDir(opts TailorStoreOptions) (string, TailoredStorageKi
 		return "", "", err
 	}
 	repoCacheDir := filepath.Join(cacheRoot, cacheID)
-	if err := fsutil.VerifyExistingDirNotSymlink(repoCacheDir); err != nil {
-		return "", "", wrapSkillsError(err, "%s", prescreens.RedactSecretsInText(err.Error()))
-	}
 	return repoCacheDir, TailoredStorageCache, nil
 }
 
@@ -1135,7 +1156,7 @@ func inspectTailoredSkillInOpenRoot(
 		return rec, true
 	}
 
-	text, readErr := fsutil.ReadRegularUTF8InOpenRoot(rootHandle, relSkill, skillPath, MaxSkillReadBytes)
+	text, readErr := fsutil.ReadRegularUTF8Bounded(skillPath, MaxSkillReadBytes)
 	if readErr != nil {
 		rec.Freshness = FreshnessInvalid
 		rec.Reason = fmt.Sprintf("unable to read SKILL.md: %v", readErr)
@@ -1243,7 +1264,7 @@ func validateTailoredSkillInOpenRoot(
 		return makeInvalidValidationRecord(domain, skillPath, kind, "file_too_large", fmt.Sprintf("SKILL.md exceeds maximum size of %d bytes", MaxSkillReadBytes)), true
 	}
 
-	text, readErr := fsutil.ReadRegularUTF8InOpenRoot(rootHandle, relSkill, skillPath, MaxSkillReadBytes)
+	text, readErr := fsutil.ReadRegularUTF8Bounded(skillPath, MaxSkillReadBytes)
 	if readErr != nil {
 		return makeInvalidValidationRecord(domain, skillPath, kind, "store_read_error", fmt.Sprintf("unable to read SKILL.md: %v", readErr)), true
 	}
@@ -1499,7 +1520,7 @@ func WriteTailoredSkill(opts TailorStoreOptions, domain, content string) (string
 		if err != nil {
 			return "", wrapSkillsError(err, "unable to expand repository root %q: %v", prescreens.RedactSecretsInText(opts.RepoRoot), err)
 		}
-		resolvedRepo, err := fsutil.ResolveDirStrictCycles(expandedRepo)
+		resolvedRepo, err := fsutil.ResolveExistingPrefix(expandedRepo)
 		if err != nil {
 			return "", wrapSkillsError(err, "unable to resolve repository root %q: %v", prescreens.RedactSecretsInText(opts.RepoRoot), err)
 		}
@@ -1508,13 +1529,20 @@ func WriteTailoredSkill(opts TailorStoreOptions, domain, content string) (string
 			return "", wrapSkillsError(err, "unable to compute relative specialists dir: %v", err)
 		}
 		relTarget := path.Join(filepath.ToSlash(relRepoDir), slug, "SKILL.md")
+		slugDir := filepath.Join(repoDirPath, slug)
+		targetFile := filepath.Join(slugDir, "SKILL.md")
+		if isLink, lerr := fsutil.IsSymlinkOrJunction(targetFile); lerr != nil {
+			return "", wrapSkillsError(lerr, "unable to write repo tailored skill %s: %s", slug, prescreens.RedactSecretsInText(lerr.Error()))
+		} else if isLink {
+			return "", wrapSkillsError(fsutil.ErrSymlinkOrJunction, "refusing symlink or junction repo tailored skill %s: %s", slug, prescreens.RedactSecretsInText(targetFile))
+		}
 		if err := fsutil.WriteFileAtomicInRoot(resolvedRepo, relTarget, []byte(content), tailoredRepoFilePerm); err != nil {
 			return "", wrapSkillsError(err, "unable to write repo tailored skill %s: %s", slug, prescreens.RedactSecretsInText(err.Error()))
 		}
-		return filepath.Join(repoDirPath, slug, "SKILL.md"), nil
+		return targetFile, nil
 	}
 
-	// External cache store: enforce 0700 dir chain + 0600 file atomically inside os.Root.
+	// External cache store: enforce 0700 dir chain + 0600 file atomically.
 	cacheBase, err := resolveTailorCacheBaseForStore(opts)
 	if err != nil {
 		return "", err
@@ -1526,16 +1554,22 @@ func WriteTailoredSkill(opts TailorStoreOptions, domain, content string) (string
 	if _, err := finishTailoredCacheRoot(cacheBase); err != nil {
 		return "", err
 	}
-	slugRoot, slugDir, err := fsutil.EnsureVerifiedSegmentsInRoot(cacheBase, []string{"stewardkit", "tailored", cacheID, slug}, tailoredCacheDirPerm)
-	if err != nil {
-		return "", wrapSkillsError(err, "unable to ensure cached domain directory %s: %s", prescreens.RedactSecretsInText(filepath.Join(cacheBase, "stewardkit", "tailored", cacheID, slug)), prescreens.RedactSecretsInText(err.Error()))
+	repoCacheDir := filepath.Join(cacheBase, "stewardkit", "tailored", cacheID)
+	slugDir := filepath.Join(repoCacheDir, slug)
+	targetFile := filepath.Join(slugDir, "SKILL.md")
+	if isLink, lerr := fsutil.IsSymlinkOrJunction(targetFile); lerr != nil {
+		return "", wrapSkillsError(lerr, "unable to write cached tailored skill %s: %s", slug, prescreens.RedactSecretsInText(lerr.Error()))
+	} else if isLink {
+		return "", wrapSkillsError(fsutil.ErrSymlinkOrJunction, "refusing symlink or junction cached tailored skill %s: %s", slug, prescreens.RedactSecretsInText(targetFile))
 	}
-	_ = slugRoot.Close()
+	if err := os.MkdirAll(slugDir, tailoredCacheDirPerm); err != nil {
+		return "", wrapSkillsError(err, "unable to ensure cached domain directory %s: %s", prescreens.RedactSecretsInText(slugDir), prescreens.RedactSecretsInText(err.Error()))
+	}
 	relTarget := path.Join("stewardkit", "tailored", cacheID, slug, "SKILL.md")
 	if err := fsutil.WriteFileAtomicInRoot(cacheBase, relTarget, []byte(content), tailoredCacheFilePerm); err != nil {
 		return "", wrapSkillsError(err, "unable to write cached tailored skill %s: %s", slug, prescreens.RedactSecretsInText(err.Error()))
 	}
-	return filepath.Join(slugDir, "SKILL.md"), nil
+	return targetFile, nil
 }
 
 // PruneTailoredCache removes stale or invalid cached tailored skills for opts.RepoRoot
@@ -1559,7 +1593,7 @@ func verifyExistingRepoDir(repoRoot string) error {
 	if err != nil {
 		return wrapSkillsError(err, "unable to expand repository root %q: %v", prescreens.RedactSecretsInText(repoRoot), err)
 	}
-	resolved, err := fsutil.ResolveDirStrictCycles(expanded)
+	resolved, err := fsutil.ResolveExistingPrefix(expanded)
 	if err != nil {
 		return wrapSkillsError(err, "unable to resolve repository directory %q: %v", prescreens.RedactSecretsInText(repoRoot), err)
 	}
@@ -1687,7 +1721,7 @@ func cleanTailoredCache(opts TailorStoreOptions, live *TailorFingerprint, clearA
 	// Close root handle before attempting safe parent-rooted removal of empty cacheDir (Windows-safe).
 	_ = rootHandle.Close()
 	if cacheBase, bErr := resolveTailorCacheBaseForStore(cacheOpts); bErr == nil {
-		if parentRoot, _, pErr := fsutil.OpenVerifiedSegmentsInRoot(cacheBase, []string{"stewardkit", "tailored"}); pErr == nil {
+		if parentRoot, _, pErr := openVerifiedSegmentsInRoot(cacheBase, []string{"stewardkit", "tailored"}); pErr == nil {
 			base := filepath.Base(cacheDir)
 			if info, lErr := parentRoot.Lstat(base); lErr == nil && !fsutil.IsInfoSymlinkOrJunction(info) && info.IsDir() {
 				_ = parentRoot.Remove(base)
@@ -1837,7 +1871,7 @@ func PromoteTailoredSkill(opts PromoteTailoredOptions) (*PromoteTailoredResult, 
 		if err != nil {
 			return nil, wrapSkillsError(err, "unable to expand repository root %q: %v", prescreens.RedactSecretsInText(opts.Store.RepoRoot), err)
 		}
-		resolvedRepo, err := fsutil.ResolveDirStrictCycles(expandedRepo)
+		resolvedRepo, err := fsutil.ResolveExistingPrefix(expandedRepo)
 		if err != nil {
 			return nil, wrapSkillsError(err, "unable to resolve repository root %q: %v", prescreens.RedactSecretsInText(opts.Store.RepoRoot), err)
 		}
@@ -1848,10 +1882,10 @@ func PromoteTailoredSkill(opts PromoteTailoredOptions) (*PromoteTailoredResult, 
 		relRepoSlash := filepath.ToSlash(relRepoDir)
 
 		// Preflight <relRepoDir>, <relRepoDir>/<slug>, and <relRepoDir>/<slug>/SKILL.md
-		// strictly inside a verified os.Root handle in BOTH DryRun and live modes.
-		repoRootHandle, err := fsutil.OpenVerifiedDirRoot(resolvedRepo)
+		// inside an os.Root handle in BOTH DryRun and live modes.
+		repoRootHandle, err := os.OpenRoot(resolvedRepo)
 		if err != nil {
-			return nil, wrapSkillsError(err, "unable to open verified repository root %s: %s", prescreens.RedactSecretsInText(resolvedRepo), prescreens.RedactSecretsInText(err.Error()))
+			return nil, wrapSkillsError(err, "unable to open repository root %s: %s", prescreens.RedactSecretsInText(resolvedRepo), prescreens.RedactSecretsInText(err.Error()))
 		}
 		exists, preErr := preflightRepoPromoteInRoot(repoRootHandle, resolvedRepo, relRepoSlash, slug, opts.Force)
 		_ = repoRootHandle.Close()
@@ -1913,9 +1947,6 @@ func PromoteTailoredSkill(opts PromoteTailoredOptions) (*PromoteTailoredResult, 
 		seenDirs[key] = true
 
 		domainDir := filepath.Join(resolvedSdir, slug)
-		if err := fsutil.VerifyExistingDirNotSymlink(domainDir); err != nil {
-			return nil, wrapSkillsError(err, "%s", prescreens.RedactSecretsInText(err.Error()))
-		}
 		destPath := filepath.Join(domainDir, "SKILL.md")
 		exists, preErr := preflightPromoteDest(destPath, opts.Force)
 		if preErr != nil {
@@ -1938,12 +1969,6 @@ func PromoteTailoredSkill(opts PromoteTailoredOptions) (*PromoteTailoredResult, 
 			if err := os.MkdirAll(d.skillDir, tailoredRepoDirPerm); err != nil {
 				return nil, wrapSkillsError(err, "unable to create harness skills directory %s: %v", d.skillDir, err)
 			}
-			// Re-verify opened harness root after MkdirAll before atomic write.
-			verifiedRoot, vErr := fsutil.OpenVerifiedDirRoot(d.skillDir)
-			if vErr != nil {
-				return nil, wrapSkillsError(vErr, "unable to verify harness skills directory %s: %s", prescreens.RedactSecretsInText(d.skillDir), prescreens.RedactSecretsInText(vErr.Error()))
-			}
-			_ = verifiedRoot.Close()
 			if err := fsutil.WriteFileAtomicInRoot(d.skillDir, path.Join(slug, "SKILL.md"), []byte(stamped), tailoredRepoFilePerm); err != nil {
 				return nil, wrapSkillsError(err, "unable to write promoted global skill %s: %v", d.destPath, err)
 			}
@@ -2062,7 +2087,7 @@ func loadPromotionSource(
 			return "", kind, "", false, wrapSkillsError(fsutil.ErrSymlinkOrJunction, "refusing symlink or junction source SKILL.md: %s", fullPath)
 		}
 
-		text, readErr := fsutil.ReadRegularUTF8InOpenRoot(rootHandle, relSkill, fullPath, MaxSkillReadBytes)
+		text, readErr := fsutil.ReadRegularUTF8Bounded(fullPath, MaxSkillReadBytes)
 		if readErr != nil {
 			return "", kind, "", false, wrapSkillsError(readErr, "unable to read source tailored skill %s: %v", fullPath, readErr)
 		}
@@ -2255,7 +2280,7 @@ func deriveFilePromotedFrom(resolvedSrcPath, repoRoot, slug string) string {
 	trimmedRepo := strings.TrimSpace(repoRoot)
 	if trimmedRepo != "" {
 		if expandedRepo, err := config.ExpandUser(trimmedRepo); err == nil {
-			if resolvedRepo, rerr := fsutil.ResolveDirStrictCycles(expandedRepo); rerr == nil {
+			if resolvedRepo, rerr := fsutil.ResolveExistingPrefix(expandedRepo); rerr == nil {
 				if fsutil.IsWithinRoot(resolvedRepo, resolvedSrcPath) {
 					if rel, relErr := filepath.Rel(resolvedRepo, resolvedSrcPath); relErr == nil &&
 						rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -31,7 +32,6 @@ const (
 	readmeRel            = "README.md"
 	securityRel          = "SECURITY.md"
 	changelogRel         = "CHANGELOG.md"
-	stewardkitDirRel     = ".stewardkit"
 	specialistsDirRel    = ".stewardkit/specialists"
 	specialistSkillFile  = "SKILL.md"
 
@@ -167,64 +167,12 @@ func ParseISODate(raw string) (string, error) {
 	return raw, nil
 }
 
-func validateRepoRelPath(rel string) error {
-	if rel == "" || strings.ContainsRune(rel, 0) {
-		return fmt.Errorf("invalid repository-relative path: %q", rel)
-	}
-	if fsutil.IsAnchoredPath(rel) {
-		return fmt.Errorf("path must be repository-relative (got absolute/rooted path): %q", rel)
-	}
-	parts := strings.Split(strings.ReplaceAll(rel, `\`, "/"), "/")
-	nonEmpty := 0
-	for _, seg := range parts {
-		if seg == "" || seg == "." {
-			continue
-		}
-		if seg == ".." {
-			return fmt.Errorf("path escapes repository root: %q", rel)
-		}
-		if strings.ContainsRune(seg, ':') {
-			return fmt.Errorf("path segment contains forbidden colon/drive specifier: %q", rel)
-		}
-		nonEmpty++
-	}
-	if nonEmpty == 0 {
-		return fmt.Errorf("invalid empty repository-relative path: %q", rel)
-	}
-	return nil
-}
-
-func assertContainedRepoFile(repoRoot, rel string) (string, error) {
-	if err := validateRepoRelPath(rel); err != nil {
-		return "", err
-	}
-	resolved, err := fsutil.EnsureContained(repoRoot, rel)
-	if err != nil {
-		return "", err
-	}
-	return resolved, nil
-}
-
-func readUTF8FromOpenRoot(rootHandle *os.Root, rel string) (lfText string, eol string, rawBytes []byte, err error) {
-	if err := validateRepoRelPath(rel); err != nil {
-		return "", "", nil, err
-	}
-	relSlash := strings.ReplaceAll(rel, `\`, "/")
-	text, err := fsutil.ReadRegularUTF8InOpenRoot(rootHandle, relSlash, rel, maxManagedFileBytes)
-	if err != nil {
-		return "", "", nil, fmt.Errorf("read %s: %w", rel, err)
-	}
-	rawBytes = []byte(text)
-	eol = "\n"
-	if strings.Contains(text, "\r\n") {
-		eol = "\r\n"
-	}
-	return strings.ReplaceAll(text, "\r\n", "\n"), eol, rawBytes, nil
-}
-
-func readUTF8InRootExact(repoRoot, rel string) (lfText string, eol string, rawBytes []byte, err error) {
-	if _, err := assertContainedRepoFile(repoRoot, rel); err != nil {
-		return "", "", nil, err
+func readUTF8InRoot(repoRoot, rel string) (lfText string, eol string, rawBytes []byte, err error) {
+	fullPath := filepath.Join(repoRoot, filepath.FromSlash(rel))
+	if isLink, linkErr := fsutil.IsSymlinkOrJunction(fullPath); linkErr != nil {
+		return "", "", nil, fmt.Errorf("inspect %s: %w", rel, linkErr)
+	} else if isLink {
+		return "", "", nil, fmt.Errorf("%w: %s", fsutil.ErrSymlinkOrJunction, rel)
 	}
 	text, err := fsutil.ReadRegularUTF8InRoot(repoRoot, rel, maxManagedFileBytes)
 	if err != nil {
@@ -480,8 +428,8 @@ func parseVersionGoInfo(lfText, eol string, rawBytes []byte) (SemVer, string, st
 	return ver, lfText, eol, rawBytes, nil
 }
 
-func readVersionGoInfoFromRoot(rootHandle *os.Root) (SemVer, string, string, []byte, error) {
-	lfText, eol, rawBytes, err := readUTF8FromOpenRoot(rootHandle, versionGoRel)
+func readVersionGoInfo(repoRoot string) (SemVer, string, string, []byte, error) {
+	lfText, eol, rawBytes, err := readUTF8InRoot(repoRoot, versionGoRel)
 	if err != nil {
 		return SemVer{}, "", "", nil, err
 	}
@@ -719,80 +667,24 @@ func planChangelogEdit(lfText string, newVer SemVer, releaseDate string, allowEm
 	return prefix + inserted + suffix, nil
 }
 
-// discoverSpecialistSkillsFromRoot inspects .stewardkit/specialists/ within an
-// already-open os.Root and returns the sorted list of repo-relative SKILL.md paths.
-// Returns (nil, nil) when .stewardkit or .stewardkit/specialists does not exist.
-// Fails closed on symlinks/junctions, non-directory entries, invalid domain slugs,
-// or missing/non-regular SKILL.md files.
-func discoverSpecialistSkillsFromRoot(rootHandle *os.Root) ([]string, error) {
-	info, err := rootHandle.Lstat(stewardkitDirRel)
+// discoverSpecialistSkills inspects .stewardkit/specialists/ and returns the
+// sorted list of repo-relative SKILL.md paths. Returns (nil, nil) when
+// .stewardkit or .stewardkit/specialists does not exist.
+func discoverSpecialistSkills(repoRoot string) ([]string, error) {
+	specDir := filepath.Join(repoRoot, filepath.FromSlash(specialistsDirRel))
+	entries, err := os.ReadDir(specDir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("inspect %s: %w", stewardkitDirRel, err)
-	}
-	if fsutil.IsInfoSymlinkOrJunction(info) {
-		return nil, fmt.Errorf("%w: %s", fsutil.ErrSymlinkOrJunction, stewardkitDirRel)
-	}
-	if !info.IsDir() {
-		return nil, fmt.Errorf("%s is not a directory", stewardkitDirRel)
-	}
-
-	specInfo, err := rootHandle.Lstat(specialistsDirRel)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("inspect %s: %w", specialistsDirRel, err)
-	}
-	if fsutil.IsInfoSymlinkOrJunction(specInfo) {
-		return nil, fmt.Errorf("%w: %s", fsutil.ErrSymlinkOrJunction, specialistsDirRel)
-	}
-	if !specInfo.IsDir() {
-		return nil, fmt.Errorf("%s is not a directory", specialistsDirRel)
-	}
-
-	dirFile, err := rootHandle.Open(specialistsDirRel)
-	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", specialistsDirRel, err)
-	}
-	defer dirFile.Close()
-
-	openedInfo, err := dirFile.Stat()
-	if err != nil {
-		return nil, fmt.Errorf("stat %s: %w", specialistsDirRel, err)
-	}
-	if fsutil.IsInfoSymlinkOrJunction(openedInfo) || !os.SameFile(specInfo, openedInfo) {
-		return nil, fmt.Errorf("%w: %s", fsutil.ErrSymlinkOrJunction, specialistsDirRel)
-	}
-	if !openedInfo.IsDir() {
-		return nil, fmt.Errorf("%s is not a directory", specialistsDirRel)
-	}
-
-	entries, err := dirFile.ReadDir(-1)
-	if err != nil {
 		return nil, fmt.Errorf("read directory %s: %w", specialistsDirRel, err)
 	}
-	sort.Slice(entries, func(i, j int) bool {
-		return entries[i].Name() < entries[j].Name()
-	})
 
 	skills := make([]string, 0, len(entries))
 	for _, entry := range entries {
 		name := entry.Name()
 		domainRel := specialistsDirRel + "/" + name
-		if entry.Type()&os.ModeSymlink != 0 {
-			return nil, fmt.Errorf("%w: %s", fsutil.ErrSymlinkOrJunction, domainRel)
-		}
-		entryInfo, lstatErr := rootHandle.Lstat(domainRel)
-		if lstatErr != nil {
-			return nil, fmt.Errorf("inspect %s: %w", domainRel, lstatErr)
-		}
-		if fsutil.IsInfoSymlinkOrJunction(entryInfo) {
-			return nil, fmt.Errorf("%w: %s", fsutil.ErrSymlinkOrJunction, domainRel)
-		}
-		if !entryInfo.IsDir() {
+		if !entry.IsDir() {
 			return nil, fmt.Errorf("unexpected non-directory entry in %s: %s", specialistsDirRel, domainRel)
 		}
 		if !specialistDomainRe.MatchString(name) {
@@ -800,15 +692,12 @@ func discoverSpecialistSkillsFromRoot(rootHandle *os.Root) ([]string, error) {
 		}
 
 		skillRel := domainRel + "/" + specialistSkillFile
-		skillInfo, skillErr := rootHandle.Lstat(skillRel)
+		skillInfo, skillErr := os.Stat(filepath.Join(repoRoot, filepath.FromSlash(skillRel)))
 		if skillErr != nil {
 			if errors.Is(skillErr, os.ErrNotExist) {
 				return nil, fmt.Errorf("missing %s: %w", skillRel, skillErr)
 			}
 			return nil, fmt.Errorf("inspect %s: %w", skillRel, skillErr)
-		}
-		if fsutil.IsInfoSymlinkOrJunction(skillInfo) {
-			return nil, fmt.Errorf("%w: %s", fsutil.ErrSymlinkOrJunction, skillRel)
 		}
 		if !skillInfo.Mode().IsRegular() {
 			return nil, fmt.Errorf("%w: %s", fsutil.ErrNotRegularFile, skillRel)
@@ -906,7 +795,7 @@ func ExtractReleaseNotes(repoRoot, versionStr string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	lfText, _, _, err := readUTF8InRootExact(repoRoot, changelogRel)
+	lfText, _, _, err := readUTF8InRoot(repoRoot, changelogRel)
 	if err != nil {
 		return "", err
 	}
@@ -1052,17 +941,12 @@ func CheckVersions(repoRoot string) (SemVer, []string, error) {
 }
 
 func checkVersionsWithFiles(repoRoot string) (SemVer, []string, []string, error) {
-	resolvedRoot, err := fsutil.ResolveDirStrictCycles(repoRoot)
+	resolvedRoot, err := filepath.Abs(repoRoot)
 	if err != nil {
 		return SemVer{}, nil, nil, fmt.Errorf("resolve root %s: %w", repoRoot, err)
 	}
-	rootHandle, err := os.OpenRoot(resolvedRoot)
-	if err != nil {
-		return SemVer{}, nil, nil, fmt.Errorf("open root %s: %w", resolvedRoot, err)
-	}
-	defer rootHandle.Close()
 
-	expected, _, _, _, err := readVersionGoInfoFromRoot(rootHandle)
+	expected, _, _, _, err := readVersionGoInfo(resolvedRoot)
 	if err != nil {
 		return SemVer{}, nil, nil, err
 	}
@@ -1072,7 +956,7 @@ func checkVersionsWithFiles(repoRoot string) (SemVer, []string, []string, error)
 
 	// 2 & 3. plugin.json and .claude-plugin/plugin.json
 	for _, rel := range []string{pluginRel, claudePluginRel} {
-		text, _, _, readErr := readUTF8FromOpenRoot(rootHandle, rel)
+		text, _, _, readErr := readUTF8InRoot(resolvedRoot, rel)
 		if readErr != nil {
 			if errors.Is(readErr, fsutil.ErrSymlinkOrJunction) || errors.Is(readErr, fsutil.ErrPathEscapesRoot) {
 				return SemVer{}, nil, nil, readErr
@@ -1093,7 +977,7 @@ func checkVersionsWithFiles(repoRoot string) (SemVer, []string, []string, error)
 	}
 
 	// 4. .claude-plugin/marketplace.json
-	if mktText, _, _, readErr := readUTF8FromOpenRoot(rootHandle, claudeMarketplaceRel); readErr != nil {
+	if mktText, _, _, readErr := readUTF8InRoot(resolvedRoot, claudeMarketplaceRel); readErr != nil {
 		if errors.Is(readErr, fsutil.ErrSymlinkOrJunction) || errors.Is(readErr, fsutil.ErrPathEscapesRoot) {
 			return SemVer{}, nil, nil, readErr
 		}
@@ -1134,7 +1018,7 @@ func checkVersionsWithFiles(repoRoot string) (SemVer, []string, []string, error)
 	}
 
 	// 5. README.md
-	if readmeText, _, _, readErr := readUTF8FromOpenRoot(rootHandle, readmeRel); readErr != nil {
+	if readmeText, _, _, readErr := readUTF8InRoot(resolvedRoot, readmeRel); readErr != nil {
 		if errors.Is(readErr, fsutil.ErrSymlinkOrJunction) || errors.Is(readErr, fsutil.ErrPathEscapesRoot) {
 			return SemVer{}, nil, nil, readErr
 		}
@@ -1157,7 +1041,7 @@ func checkVersionsWithFiles(repoRoot string) (SemVer, []string, []string, error)
 	}
 
 	// 6. SECURITY.md
-	if secText, _, _, readErr := readUTF8FromOpenRoot(rootHandle, securityRel); readErr != nil {
+	if secText, _, _, readErr := readUTF8InRoot(resolvedRoot, securityRel); readErr != nil {
 		if errors.Is(readErr, fsutil.ErrSymlinkOrJunction) || errors.Is(readErr, fsutil.ErrPathEscapesRoot) {
 			return SemVer{}, nil, nil, readErr
 		}
@@ -1178,7 +1062,7 @@ func checkVersionsWithFiles(repoRoot string) (SemVer, []string, []string, error)
 	}
 
 	// 7. CHANGELOG.md
-	if changelogText, _, _, readErr := readUTF8FromOpenRoot(rootHandle, changelogRel); readErr != nil {
+	if changelogText, _, _, readErr := readUTF8InRoot(resolvedRoot, changelogRel); readErr != nil {
 		if errors.Is(readErr, fsutil.ErrSymlinkOrJunction) || errors.Is(readErr, fsutil.ErrPathEscapesRoot) {
 			return SemVer{}, nil, nil, readErr
 		}
@@ -1188,13 +1072,13 @@ func checkVersionsWithFiles(repoRoot string) (SemVer, []string, []string, error)
 	}
 
 	// 8+. Repo-stored specialist skills (.stewardkit/specialists/<domain>/SKILL.md)
-	specialistRels, err := discoverSpecialistSkillsFromRoot(rootHandle)
+	specialistRels, err := discoverSpecialistSkills(resolvedRoot)
 	if err != nil {
 		return SemVer{}, nil, nil, err
 	}
 	for _, rel := range specialistRels {
 		checkedFiles = append(checkedFiles, rel)
-		specText, _, _, readErr := readUTF8FromOpenRoot(rootHandle, rel)
+		specText, _, _, readErr := readUTF8InRoot(resolvedRoot, rel)
 		if readErr != nil {
 			if errors.Is(readErr, fsutil.ErrSymlinkOrJunction) || errors.Is(readErr, fsutil.ErrPathEscapesRoot) {
 				return SemVer{}, nil, nil, readErr
@@ -1276,17 +1160,12 @@ func computeBumpManifestSHA256(edits []plannedEdit) (string, error) {
 }
 
 func inspectManagedFiles(repoRoot string) ([]string, map[string]string, error) {
-	resolvedRoot, err := fsutil.ResolveDirStrictCycles(repoRoot)
+	resolvedRoot, err := filepath.Abs(repoRoot)
 	if err != nil {
 		return nil, nil, fmt.Errorf("resolve root %s: %w", repoRoot, err)
 	}
-	rootHandle, err := os.OpenRoot(resolvedRoot)
-	if err != nil {
-		return nil, nil, fmt.Errorf("open root %s: %w", resolvedRoot, err)
-	}
-	defer rootHandle.Close()
 
-	specialistRels, err := discoverSpecialistSkillsFromRoot(rootHandle)
+	specialistRels, err := discoverSpecialistSkills(resolvedRoot)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1298,7 +1177,7 @@ func inspectManagedFiles(repoRoot string) ([]string, map[string]string, error) {
 
 	manifest := make(map[string]string, len(managedFiles))
 	for _, rel := range managedFiles {
-		_, _, rawBytes, readErr := readUTF8FromOpenRoot(rootHandle, rel)
+		_, _, rawBytes, readErr := readUTF8InRoot(resolvedRoot, rel)
 		if readErr != nil {
 			return nil, nil, readErr
 		}
@@ -1403,7 +1282,7 @@ func parseGitStatusPorcelainV1Z(raw string) ([]string, error) {
 // parses all dirty/untracked/renamed/copied paths (including original paths on R/C),
 // and returns (dirtyFiles, managedFiles, unexpectedFiles, err).
 func VerifyOnlyManagedDirty(ctx context.Context, repoRoot string) ([]string, []string, []string, error) {
-	resolvedRoot, err := fsutil.ResolveDirStrictCycles(repoRoot)
+	resolvedRoot, err := filepath.Abs(repoRoot)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("resolve root %s: %w", repoRoot, err)
 	}
@@ -1477,22 +1356,12 @@ func BumpVersion(repoRoot string, opts BumpOptions) (BumpResult, error) {
 		validatedDate = time.Now().UTC().Format("2006-01-02")
 	}
 
-	resolvedRoot, err := fsutil.ResolveDirStrictCycles(repoRoot)
+	resolvedRoot, err := filepath.Abs(repoRoot)
 	if err != nil {
 		return BumpResult{}, fmt.Errorf("resolve root %s: %w", repoRoot, err)
 	}
-	rootHandle, err := os.OpenRoot(resolvedRoot)
-	if err != nil {
-		return BumpResult{}, fmt.Errorf("open root %s: %w", resolvedRoot, err)
-	}
-	rootClosed := false
-	defer func() {
-		if !rootClosed {
-			_ = rootHandle.Close()
-		}
-	}()
 
-	oldVer, verGoLF, verGoEOL, verGoRaw, err := readVersionGoInfoFromRoot(rootHandle)
+	oldVer, verGoLF, verGoEOL, verGoRaw, err := readVersionGoInfo(resolvedRoot)
 	if err != nil {
 		return BumpResult{}, err
 	}
@@ -1514,31 +1383,31 @@ func BumpVersion(repoRoot string, opts BumpOptions) (BumpResult, error) {
 	}
 
 	// Read and pre-validate ALL managed files (7 core + repo specialists) in memory before touching disk.
-	pluginLF, pluginEOL, pluginRaw, err := readUTF8FromOpenRoot(rootHandle, pluginRel)
+	pluginLF, pluginEOL, pluginRaw, err := readUTF8InRoot(resolvedRoot, pluginRel)
 	if err != nil {
 		return BumpResult{}, err
 	}
-	claudePluginLF, claudePluginEOL, claudePluginRaw, err := readUTF8FromOpenRoot(rootHandle, claudePluginRel)
+	claudePluginLF, claudePluginEOL, claudePluginRaw, err := readUTF8InRoot(resolvedRoot, claudePluginRel)
 	if err != nil {
 		return BumpResult{}, err
 	}
-	mktLF, mktEOL, mktRaw, err := readUTF8FromOpenRoot(rootHandle, claudeMarketplaceRel)
+	mktLF, mktEOL, mktRaw, err := readUTF8InRoot(resolvedRoot, claudeMarketplaceRel)
 	if err != nil {
 		return BumpResult{}, err
 	}
-	readmeLF, readmeEOL, readmeRaw, err := readUTF8FromOpenRoot(rootHandle, readmeRel)
+	readmeLF, readmeEOL, readmeRaw, err := readUTF8InRoot(resolvedRoot, readmeRel)
 	if err != nil {
 		return BumpResult{}, err
 	}
-	secLF, secEOL, secRaw, err := readUTF8FromOpenRoot(rootHandle, securityRel)
+	secLF, secEOL, secRaw, err := readUTF8InRoot(resolvedRoot, securityRel)
 	if err != nil {
 		return BumpResult{}, err
 	}
-	changelogLF, changelogEOL, changelogRaw, err := readUTF8FromOpenRoot(rootHandle, changelogRel)
+	changelogLF, changelogEOL, changelogRaw, err := readUTF8InRoot(resolvedRoot, changelogRel)
 	if err != nil {
 		return BumpResult{}, err
 	}
-	specialistRels, err := discoverSpecialistSkillsFromRoot(rootHandle)
+	specialistRels, err := discoverSpecialistSkills(resolvedRoot)
 	if err != nil {
 		return BumpResult{}, err
 	}
@@ -1550,7 +1419,7 @@ func BumpVersion(repoRoot string, opts BumpOptions) (BumpResult, error) {
 	}
 	specialists := make([]specialistSnapshot, 0, len(specialistRels))
 	for _, rel := range specialistRels {
-		spLF, spEOL, spRaw, readErr := readUTF8FromOpenRoot(rootHandle, rel)
+		spLF, spEOL, spRaw, readErr := readUTF8InRoot(resolvedRoot, rel)
 		if readErr != nil {
 			return BumpResult{}, readErr
 		}
@@ -1561,8 +1430,6 @@ func BumpVersion(repoRoot string, opts BumpOptions) (BumpResult, error) {
 			raw: spRaw,
 		})
 	}
-	rootClosed = true
-	_ = rootHandle.Close()
 
 	newVerGoLF, err := planVersionGoEdit(verGoLF, oldVer, newVer)
 	if err != nil {
@@ -1650,10 +1517,6 @@ func BumpVersion(repoRoot string, opts BumpOptions) (BumpResult, error) {
 	for _, e := range planned {
 		if e.newLF == e.oldLF {
 			continue
-		}
-		if _, err := assertContainedRepoFile(repoRoot, e.rel); err != nil {
-			rollback(written)
-			return BumpResult{}, err
 		}
 		payload := []byte(restoreEOL(e.newLF, e.eol))
 		if err := atomicWriteInRootFn(repoRoot, e.rel, payload, 0); err != nil {
@@ -1985,7 +1848,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return toolio.EmitError(stdout, stderr, asJSON, errors.New("invalid date \"\": expected YYYY-MM-DD"))
 	}
 
-	resolvedRepo, err := fsutil.ResolveDirStrictCycles(repoPath)
+	resolvedRepo, err := filepath.Abs(repoPath)
 	if err != nil {
 		return toolio.EmitError(stdout, stderr, asJSON, fmt.Errorf("invalid repository root %q: %w", repoPath, err))
 	}

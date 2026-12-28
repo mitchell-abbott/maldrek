@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -1144,7 +1143,7 @@ func TestPHPDiscoveryPHPUnitAndPest(t *testing.T) {
 	}
 }
 
-func TestCFamilyParsersRejectSymlinksInvalidUTF8AndOversizedFiles(t *testing.T) {
+func TestCFamilyParsersRejectInvalidUTF8AndOversizedFiles(t *testing.T) {
 	tmp := t.TempDir()
 
 	// Invalid UTF-8 rejected across parsers
@@ -1178,49 +1177,5 @@ func TestCFamilyParsersRejectSymlinksInvalidUTF8AndOversizedFiles(t *testing.T) 
 	_ = f.Close()
 	if _, err := DiscoverGoTests(oversized); err == nil {
 		t.Fatalf("expected error on oversized file")
-	}
-
-	// Symlink rejected (skip symlink creation only if OS disallows it)
-	target := cfWriteFile(t, tmp, "real_test.go", "package p\nfunc TestReal(t *testing.T) {}\n")
-	link := filepath.Join(tmp, "link_test.go")
-	if err := os.Symlink(target, link); err != nil {
-		if runtime.GOOS == "windows" {
-			t.Skipf("symlink creation unavailable on Windows: %v", err)
-		}
-		t.Fatalf("symlink failed: %v", err)
-	}
-	if _, err := DiscoverGoTests(link); err == nil {
-		t.Fatalf("expected DiscoverGoTests to reject symlink")
-	}
-	if _, err := DiscoverPythonTests(link); err == nil {
-		t.Fatalf("expected DiscoverPythonTests to reject symlink")
-	}
-	if _, err := DiscoverRustTests(link); err == nil {
-		t.Fatalf("expected DiscoverRustTests to reject symlink")
-	}
-	if _, err := DiscoverJavaTests(link); err == nil {
-		t.Fatalf("expected DiscoverJavaTests to reject symlink")
-	}
-	if _, err := DiscoverKotlinTests(link); err == nil {
-		t.Fatalf("expected DiscoverKotlinTests to reject symlink")
-	}
-	if _, err := DiscoverCSharpTests(link); err == nil {
-		t.Fatalf("expected DiscoverCSharpTests to reject symlink")
-	}
-	if _, err := DiscoverSwiftTests(link); err == nil {
-		t.Fatalf("expected DiscoverSwiftTests to reject symlink")
-	}
-	if _, err := DiscoverPHPTests(link); err == nil {
-		t.Fatalf("expected DiscoverPHPTests to reject symlink")
-	}
-
-	// IsRustTestFile must NOT follow symlinks during content sniffing
-	rsTarget := cfWriteFile(t, tmp, "real.rs", "#[test]\nfn leaked() {}\n")
-	rsLink := filepath.Join(tmp, "sneaky.rs")
-	if err := os.Symlink(rsTarget, rsLink); err != nil {
-		t.Fatalf("rs symlink failed: %v", err)
-	}
-	if IsRustTestFile(rsLink, "src/sneaky.rs") {
-		t.Fatalf("expected IsRustTestFile to reject symlinked .rs file during content sniffing")
 	}
 }

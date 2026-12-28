@@ -516,7 +516,7 @@ func detectGitBranch(ctx context.Context, repoRoot string) string {
 }
 
 func assertContainedNoSymlinks(target, containmentRoot string) (string, error) {
-	contained, err := fsutil.VerifyContainedNoSymlinks(containmentRoot, target, isSymlinkOrJunction)
+	contained, err := fsutil.EnsureContained(containmentRoot, target)
 	if err != nil {
 		return "", wrapConfigError(err, "%v", err)
 	}
@@ -768,35 +768,11 @@ func writeContainedFile(targetPath, containmentRoot, text string, useFindingsErr
 }
 
 func removeContainedFile(targetPath, containmentRoot string) error {
-	verified, err := assertContainedNoSymlinks(targetPath, containmentRoot)
+	verified, err := fsutil.EnsureContained(containmentRoot, targetPath)
 	if err != nil {
-		return err
+		return wrapConfigError(err, "%v", err)
 	}
-	isLink, linkErr := isSymlinkOrJunction(verified)
-	if linkErr != nil {
-		return wrapConfigError(linkErr, "unable to inspect path %s: %v", verified, linkErr)
-	}
-	if isLink {
-		return wrapConfigError(fsutil.ErrSymlinkOrJunction, "refusing to delete symlink or junction: %s", verified)
-	}
-
-	rootResolved, err := fsutil.ResolveDirStrictCycles(containmentRoot)
-	if err != nil {
-		return wrapConfigError(err, "unable to resolve containment root %s: %v", containmentRoot, err)
-	}
-	rel, err := filepath.Rel(rootResolved, verified)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-		return wrapConfigError(fsutil.ErrPathEscapesRoot, "path %s escapes root %s", verified, rootResolved)
-	}
-	relSlash := filepath.ToSlash(rel)
-
-	rootHandle, err := os.OpenRoot(rootResolved)
-	if err != nil {
-		return wrapConfigError(err, "unable to open root %s: %v", rootResolved, err)
-	}
-	defer rootHandle.Close()
-
-	info, err := rootHandle.Lstat(relSlash)
+	info, err := os.Lstat(verified)
 	if err != nil {
 		return wrapFindingsError(err, "unable to remove findings file %s: %v", verified, err)
 	}
@@ -806,7 +782,7 @@ func removeContainedFile(targetPath, containmentRoot string) error {
 	if !info.Mode().IsRegular() {
 		return wrapConfigError(fsutil.ErrNotRegularFile, "refusing to delete non-regular findings path: %s", verified)
 	}
-	if err := rootHandle.Remove(relSlash); err != nil {
+	if err := os.Remove(verified); err != nil {
 		return wrapFindingsError(err, "unable to remove findings file %s: %v", verified, err)
 	}
 	return nil

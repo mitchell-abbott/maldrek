@@ -443,8 +443,8 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 			if err := os.Symlink(outside, filepath.Join(repo5, ".stewardkit", "specialists")); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := SyncRepoSpecialistsMetadata(context.Background(), SyncMetadataOptions{RepoRoot: repo5, HomeDir: home5}); err == nil || !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-				t.Errorf("expected symlink rejection on repo_dir, got %v", err)
+			if _, err := SyncRepoSpecialistsMetadata(context.Background(), SyncMetadataOptions{RepoRoot: repo5, HomeDir: home5}); err == nil || (!errors.Is(err, fsutil.ErrPathEscapesRoot) && !errors.Is(err, fsutil.ErrSymlinkOrJunction)) {
+				t.Errorf("expected symlink escape rejection on repo_dir, got %v", err)
 			}
 
 			// Symlinked domain directory
@@ -683,8 +683,8 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 			HomeDir:           home,
 			StewardKitVersion: "1.2.3",
 		})
-		if err == nil || !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-			t.Fatalf("expected ErrSymlinkOrJunction for symlinked intermediate segment 'team', got err=%v", err)
+		if err == nil || (!errors.Is(err, fsutil.ErrPathEscapesRoot) && !errors.Is(err, fsutil.ErrSymlinkOrJunction)) {
+			t.Fatalf("expected symlink escape rejection for symlinked intermediate segment 'team', got err=%v", err)
 		}
 	})
 
@@ -741,7 +741,7 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 			t.Fatalf("git-workflow SKILL.md was NOT rolled back byte-for-byte after missing_hard_blocker failure")
 		}
 
-		// Once backend mirrors the Hard Blocker in its Markdown body, sync-metadata succeeds cleanly.
+		// Once backend and git-workflow mirror the Hard Blocker in their Markdown bodies, sync-metadata succeeds cleanly.
 		updatedBackend := makeSyncTestSkillDoc(
 			"backend",
 			"0.9.0",
@@ -752,6 +752,16 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 			"- **No Hand-Rolled Grammar Parsers & `hooks guard` Threat-Model Boundary**: use vetted AST parsers.",
 		)
 		writeSyncTestSkill(t, repo, "backend", updatedBackend)
+		updatedGitWorkflow := makeSyncTestSkillDoc(
+			"git-workflow",
+			"0.9.0",
+			strings.Repeat("3", 64),
+			strings.Repeat("4", 64),
+			"2026-01-20T00:00:00Z",
+			"\n",
+			"- **No Hand-Rolled Grammar Parsers & `hooks guard` Threat-Model Boundary**: use vetted AST parsers.",
+		)
+		writeSyncTestSkill(t, repo, "git-workflow", updatedGitWorkflow)
 
 		res, err := SyncRepoSpecialistsMetadata(context.Background(), SyncMetadataOptions{
 			RepoRoot:          repo,

@@ -2,7 +2,6 @@ package gitutil
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -138,10 +137,16 @@ func SynthesizeUntrackedDiff(rootHandle *os.Root, relPaths []string, opts Untrac
 			}
 		}
 
-		f, info, err := fsutil.OpenRegularInOpenRoot(rootHandle, rel)
-		if err != nil {
-			if opts.EmitDiagnostics &&
-				(errors.Is(err, fsutil.ErrSymlinkOrJunction) || errors.Is(err, fsutil.ErrNotRegularFile) || errors.Is(err, fsutil.ErrPathEscapesRoot)) {
+		info, err := rootHandle.Lstat(rel)
+		if err != nil || fsutil.IsInfoSymlinkOrJunction(info) || !info.Mode().IsRegular() {
+			if err != nil && opts.EmitDiagnostics && (os.IsNotExist(err) == false) {
+				statLines = append(statLines, fmt.Sprintf(" %s (untracked) | skipped (symlink or non-regular file)", safeRelPath))
+				fmt.Fprintf(
+					&chunks,
+					"diff --git a/%s b/%s\n# [untracked symlink or non-regular file skipped for safety]\n",
+					safeGitPath, safeGitPath,
+				)
+			} else if err == nil && opts.EmitDiagnostics {
 				statLines = append(statLines, fmt.Sprintf(" %s (untracked) | skipped (symlink or non-regular file)", safeRelPath))
 				fmt.Fprintf(
 					&chunks,
@@ -149,6 +154,10 @@ func SynthesizeUntrackedDiff(rootHandle *os.Root, relPaths []string, opts Untrac
 					safeGitPath, safeGitPath,
 				)
 			}
+			continue
+		}
+		f, err := rootHandle.Open(rel)
+		if err != nil {
 			continue
 		}
 

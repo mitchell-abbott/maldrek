@@ -207,3 +207,27 @@ func TestPathIsRegularOrSymlinkPropagatesErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestTargetMatchesSnapshotZeroByteFile(t *testing.T) {
+	t.Parallel()
+
+	expected := map[string][]byte{
+		"empty.txt":     {},
+		"sub/empty.txt": {},
+	}
+	dir := t.TempDir()
+	if err := writeSnapshotToDir(dir, expected); err != nil {
+		t.Fatal(err)
+	}
+	if !targetMatchesSnapshot(dir, expected) {
+		t.Fatalf("expected 0-byte snapshot files to match targetMatchesSnapshot")
+	}
+
+	// Non-empty file on disk must fail when snapshot expects 0 bytes.
+	if err := os.WriteFile(filepath.Join(dir, "empty.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if targetMatchesSnapshot(dir, expected) {
+		t.Fatalf("expected non-empty file to fail 0-byte snapshot match")
+	}
+}

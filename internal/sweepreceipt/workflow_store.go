@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -35,55 +34,11 @@ func ResolveWorkflowStoreDir(repoRoot string, resolveOpts config.ResolveOptions)
 }
 
 func workflowStoreDir(loc storeLocation) string {
-	return fsutil.JoinPreservingRawSegments(filepath.Dir(loc.storeDir), []string{"workflow"})
+	return filepath.Join(filepath.Dir(loc.storeDir), "workflow")
 }
 
-func workflowStoreSegments(loc storeLocation) []string {
-	return []string{"stewardkit", "repos", loc.repoID, "workflow"}
-}
-
-func openWorkflowStore(loc storeLocation) (wfRoot *os.Root, wfAbs string, exists bool, err error) {
-	root, abs, openErr := fsutil.OpenVerifiedSegmentsInRoot(loc.stateBase, workflowStoreSegments(loc))
-	if openErr != nil {
-		if errors.Is(openErr, os.ErrNotExist) {
-			return nil, workflowStoreDir(loc), false, nil
-		}
-		return nil, workflowStoreDir(loc), false, wrapReceiptError(
-			openErr,
-			"unable to open workflow store: %s",
-			prescreens.RedactSecretsInText(openErr.Error()),
-		)
-	}
-	return root, abs, true, nil
-}
-
-func ensureWorkflowStore(loc storeLocation) (wfRoot *os.Root, wfAbs string, resolvedBase string, err error) {
-	resolvedBase, err = fsutil.ValidateDirPathNoSymlinkLeaf(loc.stateBase)
-	if err != nil {
-		return nil, "", "", wrapReceiptError(
-			err,
-			"invalid workflow state directory %q: %s",
-			prescreens.RedactSecretsInText(loc.stateBase),
-			prescreens.RedactSecretsInText(err.Error()),
-		)
-	}
-	wfRoot, wfAbs, err = fsutil.EnsureVerifiedSegmentsInRoot(
-		resolvedBase,
-		workflowStoreSegments(loc),
-		receiptStoreDirPerm,
-	)
-	if err != nil {
-		return nil, "", "", wrapReceiptError(
-			err,
-			"unable to prepare workflow store: %s",
-			prescreens.RedactSecretsInText(err.Error()),
-		)
-	}
-	return wfRoot, wfAbs, resolvedBase, nil
-}
-
-func readWorkflowInOpenRoot(wfRoot *os.Root, fileName, fullPath string) (*BranchWorkflowState, bool, error) {
-	rawText, readErr := fsutil.ReadRegularUTF8InOpenRoot(wfRoot, fileName, fullPath, maxWorkflowBytes)
+func readWorkflowFile(fullPath string) (*BranchWorkflowState, bool, error) {
+	rawText, readErr := fsutil.ReadRegularUTF8Bounded(fullPath, maxWorkflowBytes)
 	if readErr != nil {
 		if errors.Is(readErr, os.ErrNotExist) {
 			return nil, false, nil
@@ -121,7 +76,7 @@ func readWorkflowInOpenRoot(wfRoot *os.Root, fileName, fullPath string) (*Branch
 	return &state, true, nil
 }
 
-func writeWorkflowInRoot(resolvedBase string, loc storeLocation, fileName string, state *BranchWorkflowState) error {
+func writeWorkflowFile(wfAbs, fileName string, state *BranchWorkflowState) error {
 	if state == nil {
 		return newReceiptError("workflow state must not be nil")
 	}
@@ -145,8 +100,10 @@ func writeWorkflowInRoot(resolvedBase string, loc storeLocation, fileName string
 			len(payload),
 		)
 	}
-	relPath := path.Join("stewardkit", "repos", loc.repoID, "workflow", fileName)
-	if werr := fsutil.WriteFileAtomicInRoot(resolvedBase, relPath, payload, receiptStoreFilePerm); werr != nil {
+	if err := os.MkdirAll(wfAbs, receiptStoreDirPerm); err != nil {
+		return wrapReceiptError(err, "unable to prepare workflow store: %s", prescreens.RedactSecretsInText(err.Error()))
+	}
+	if werr := fsutil.WriteFileAtomic(filepath.Join(wfAbs, fileName), payload, receiptStoreFilePerm); werr != nil {
 		return wrapReceiptError(werr, "unable to persist branch workflow: %s", prescreens.RedactSecretsInText(werr.Error()))
 	}
 	return nil
@@ -308,16 +265,8 @@ func resolveWorkflowLiveGit(
 }
 
 func workflowStorePeekState(loc storeLocation, fileName string) (*BranchWorkflowState, string, bool, error) {
-	wfRoot, wfAbs, exists, err := openWorkflowStore(loc)
-	if err != nil {
-		return nil, "", false, err
-	}
-	fullPath := filepath.Join(wfAbs, fileName)
-	if !exists {
-		return nil, fullPath, false, nil
-	}
-	defer wfRoot.Close()
-	state, found, readErr := readWorkflowInOpenRoot(wfRoot, fileName, fullPath)
+	fullPath := filepath.Join(workflowStoreDir(loc), fileName)
+	state, found, readErr := readWorkflowFile(fullPath)
 	if readErr != nil {
 		return nil, fullPath, false, readErr
 	}
@@ -367,29 +316,13 @@ func lockWorkflowStore(
 	ctx context.Context,
 	loc storeLocation,
 	nowFn func() time.Time,
-) (wfRoot *os.Root, wfAbs string, resolvedBase string, unlock func(), err error) {
-	wfRoot, wfAbs, resolvedBase, err = ensureWorkflowStore(loc)
+) (wfAbs string, unlock func(), err error) {
+	wfAbs = workflowStoreDir(loc)
+	unlock, err = acquireLockAt(ctx, wfAbs, workflowLockFileName, "branch workflow lock", nowFn)
 	if err != nil {
-		return nil, "", "", nil, err
+		return "", nil, err
 	}
-	rawUnlock, lerr := acquireStoreLockWithOptions(
-		ctx,
-		wfRoot,
-		wfAbs,
-		workflowLockFileName,
-		"branch workflow lock",
-		nowFn,
-		allowOnceLockTimeout,
-		func(err error) bool { return isTransientWindowsLockErr(runtime.GOOS, err) },
-	)
-	if lerr != nil {
-		_ = wfRoot.Close()
-		return nil, "", "", nil, lerr
-	}
-	return wfRoot, wfAbs, resolvedBase, func() {
-		rawUnlock()
-		_ = wfRoot.Close()
-	}, nil
+	return wfAbs, unlock, nil
 }
 
 // InitBranchWorkflow initializes a new per-branch workflow in S1.
@@ -504,19 +437,13 @@ func InitBranchWorkflow(ctx context.Context, repoRoot string, opts InitWorkflowO
 	}
 
 	if opts.DryRun {
-		wfRoot, wfAbs, exists, openErr := openWorkflowStore(loc)
-		if openErr != nil {
-			return nil, openErr
+		fullPath := filepath.Join(workflowStoreDir(loc), fileName)
+		existing, found, readErr := readWorkflowFile(fullPath)
+		if readErr != nil {
+			return nil, readErr
 		}
-		if exists {
-			defer wfRoot.Close()
-			existing, found, readErr := readWorkflowInOpenRoot(wfRoot, fileName, filepath.Join(wfAbs, fileName))
-			if readErr != nil {
-				return nil, readErr
-			}
-			if found && isWorkflowStateActiveForInitGuard(existing) {
-				return nil, newWorkflowError(ErrCodeWorkflowAlreadyActive, "refusing to overwrite active branch workflow in phase %s; owner must run 'stewardkit workflow reset' in terminal", existing.Phase)
-			}
+		if found && isWorkflowStateActiveForInitGuard(existing) {
+			return nil, newWorkflowError(ErrCodeWorkflowAlreadyActive, "refusing to overwrite active branch workflow in phase %s; owner must run 'stewardkit workflow reset' in terminal", existing.Phase)
 		}
 		return &WorkflowMutationResult{
 			OK:               true,
@@ -524,28 +451,28 @@ func InitBranchWorkflow(ctx context.Context, repoRoot string, opts InitWorkflowO
 			DryRun:           true,
 			Branch:           branch,
 			BranchKey:        branchKey,
-			WorkflowPath:     filepath.Join(wfAbs, fileName),
+			WorkflowPath:     fullPath,
 			NextRequiredStep: nextRequiredStepForState(newState, cfg),
 			State:            newState,
 			Warnings:         initWarnings,
 		}, nil
 	}
 
-	wfRoot, wfAbs, resolvedBase, unlock, err := lockWorkflowStore(ctx, loc, nowFn)
+	wfAbs, unlock, err := lockWorkflowStore(ctx, loc, nowFn)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
 
 	fullPath := filepath.Join(wfAbs, fileName)
-	existing, found, readErr := readWorkflowInOpenRoot(wfRoot, fileName, fullPath)
+	existing, found, readErr := readWorkflowFile(fullPath)
 	if readErr != nil {
 		return nil, readErr
 	}
 	if found && isWorkflowStateActiveForInitGuard(existing) {
 		return nil, newWorkflowError(ErrCodeWorkflowAlreadyActive, "refusing to overwrite active branch workflow in phase %s; owner must run 'stewardkit workflow reset' in terminal", existing.Phase)
 	}
-	if err := writeWorkflowInRoot(resolvedBase, loc, fileName, newState); err != nil {
+	if err := writeWorkflowFile(wfAbs, fileName, newState); err != nil {
 		return nil, err
 	}
 	return &WorkflowMutationResult{
@@ -718,14 +645,14 @@ func SetBranchWorkflowPlan(ctx context.Context, repoRoot string, opts SetPlanOpt
 		}, nil
 	}
 
-	wfRoot, wfAbs, resolvedBase, unlock, err := lockWorkflowStore(ctx, loc, nowFn)
+	wfAbs, unlock, err := lockWorkflowStore(ctx, loc, nowFn)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
 
 	fullPath := filepath.Join(wfAbs, fileName)
-	state, found, err := readWorkflowInOpenRoot(wfRoot, fileName, fullPath)
+	state, found, err := readWorkflowFile(fullPath)
 	if err != nil {
 		return nil, err
 	}
@@ -735,7 +662,7 @@ func SetBranchWorkflowPlan(ctx context.Context, repoRoot string, opts SetPlanOpt
 	if merr := mutate(state); merr != nil {
 		return nil, merr
 	}
-	if err := writeWorkflowInRoot(resolvedBase, loc, fileName, state); err != nil {
+	if err := writeWorkflowFile(wfAbs, fileName, state); err != nil {
 		return nil, err
 	}
 	return &WorkflowMutationResult{
@@ -806,14 +733,14 @@ func ConfirmBranchWorkflowPlan(ctx context.Context, repoRoot string, opts Confir
 		}, nil
 	}
 
-	wfRoot, wfAbs, resolvedBase, unlock, err := lockWorkflowStore(ctx, loc, nowFn)
+	wfAbs, unlock, err := lockWorkflowStore(ctx, loc, nowFn)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
 
 	fullPath := filepath.Join(wfAbs, fileName)
-	state, found, err := readWorkflowInOpenRoot(wfRoot, fileName, fullPath)
+	state, found, err := readWorkflowFile(fullPath)
 	if err != nil {
 		return nil, err
 	}
@@ -821,7 +748,7 @@ func ConfirmBranchWorkflowPlan(ctx context.Context, repoRoot string, opts Confir
 		return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'stewardkit workflow init'", sanitizeSpecInline(branch))
 	}
 	applyConfirm(state)
-	if err := writeWorkflowInRoot(resolvedBase, loc, fileName, state); err != nil {
+	if err := writeWorkflowFile(wfAbs, fileName, state); err != nil {
 		return nil, err
 	}
 	return &WorkflowMutationResult{
@@ -862,27 +789,8 @@ func ReadBranchWorkflow(ctx context.Context, repoRoot string, opts WorkflowOptio
 	}
 	fileName := branchKey + ".json"
 
-	wfRoot, wfAbs, exists, err := openWorkflowStore(loc)
-	if err != nil {
-		return nil, err
-	}
-	fullPath := filepath.Join(wfAbs, fileName)
-	if !exists {
-		return &WorkflowStatusResult{
-			OK:                true,
-			Mode:              cfg.Mode,
-			Exists:            false,
-			Branch:            branch,
-			BranchKey:         branchKey,
-			WorkflowPath:      fullPath,
-			NextRequiredStep:  nextRequiredStepForState(nil, cfg),
-			EffectiveWorkflow: wfCfg,
-			Warnings:          []string{},
-		}, nil
-	}
-	defer wfRoot.Close()
-
-	state, found, err := readWorkflowInOpenRoot(wfRoot, fileName, fullPath)
+	fullPath := filepath.Join(workflowStoreDir(loc), fileName)
+	state, found, err := readWorkflowFile(fullPath)
 	if err != nil {
 		return nil, err
 	}
@@ -954,14 +862,13 @@ func ReadBranchWorkflow(ctx context.Context, repoRoot string, opts WorkflowOptio
 		drifted, driftReason = ReconcileBranchWorkflowState(state, headSHA, treeHash, zeroChangeExit, nowFn())
 		headUpdated := state.BoundHeadSHA != prevHead
 		if (drifted || headUpdated) && reconcile && !opts.DryRun {
-			wfRoot.Close()
-			lRoot, lAbs, resolvedBase, unlock, lerr := lockWorkflowStore(ctx, loc, nowFn)
+			lAbs, unlock, lerr := lockWorkflowStore(ctx, loc, nowFn)
 			if lerr != nil {
 				return nil, lerr
 			}
 			defer unlock()
 			lPath := filepath.Join(lAbs, fileName)
-			fresh, lFound, rerr := readWorkflowInOpenRoot(lRoot, fileName, lPath)
+			fresh, lFound, rerr := readWorkflowFile(lPath)
 			if rerr != nil {
 				return nil, rerr
 			}
@@ -969,7 +876,7 @@ func ReadBranchWorkflow(ctx context.Context, repoRoot string, opts WorkflowOptio
 				prevFreshHead := fresh.BoundHeadSHA
 				drifted, driftReason = ReconcileBranchWorkflowState(fresh, headSHA, treeHash, zeroChangeExit, nowFn())
 				if drifted || fresh.BoundHeadSHA != prevFreshHead {
-					if werr := writeWorkflowInRoot(resolvedBase, loc, fileName, fresh); werr != nil {
+					if werr := writeWorkflowFile(lAbs, fileName, fresh); werr != nil {
 						return nil, werr
 					}
 				}
@@ -1182,14 +1089,14 @@ func AdvanceBranchWorkflow(ctx context.Context, repoRoot string, opts AdvanceWor
 		}, nil
 	}
 
-	wfRoot, wfAbs, resolvedBase, unlock, err := lockWorkflowStore(ctx, loc, nowFn)
+	wfAbs, unlock, err := lockWorkflowStore(ctx, loc, nowFn)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
 
 	fullPath := filepath.Join(wfAbs, fileName)
-	state, found, err := readWorkflowInOpenRoot(wfRoot, fileName, fullPath)
+	state, found, err := readWorkflowFile(fullPath)
 	if err != nil {
 		return nil, err
 	}
@@ -1200,11 +1107,11 @@ func AdvanceBranchWorkflow(ctx context.Context, repoRoot string, opts AdvanceWor
 	drifted, driftReason, _, aerr := applyAdvance(state)
 	if aerr != nil {
 		if drifted {
-			_ = writeWorkflowInRoot(resolvedBase, loc, fileName, state)
+			_ = writeWorkflowFile(wfAbs, fileName, state)
 		}
 		return nil, aerr
 	}
-	if err := writeWorkflowInRoot(resolvedBase, loc, fileName, state); err != nil {
+	if err := writeWorkflowFile(wfAbs, fileName, state); err != nil {
 		return nil, err
 	}
 	warnings := []string{}
@@ -1300,14 +1207,14 @@ func AddWorkflowTask(ctx context.Context, repoRoot string, opts AddTaskOptions) 
 		}, nil
 	}
 
-	wfRoot, wfAbs, resolvedBase, unlock, err := lockWorkflowStore(ctx, loc, nowFn)
+	wfAbs, unlock, err := lockWorkflowStore(ctx, loc, nowFn)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
 
 	fullPath := filepath.Join(wfAbs, fileName)
-	state, found, err := readWorkflowInOpenRoot(wfRoot, fileName, fullPath)
+	state, found, err := readWorkflowFile(fullPath)
 	if err != nil {
 		return nil, err
 	}
@@ -1317,7 +1224,7 @@ func AddWorkflowTask(ctx context.Context, repoRoot string, opts AddTaskOptions) 
 	if aerr := applyAdd(state); aerr != nil {
 		return nil, aerr
 	}
-	if err := writeWorkflowInRoot(resolvedBase, loc, fileName, state); err != nil {
+	if err := writeWorkflowFile(wfAbs, fileName, state); err != nil {
 		return nil, err
 	}
 	return &WorkflowMutationResult{
@@ -1589,14 +1496,14 @@ func RecordWorkflowTask(ctx context.Context, repoRoot string, opts RecordTaskOpt
 		}, nil
 	}
 
-	wfRoot, wfAbs, resolvedBase, unlock, err := lockWorkflowStore(ctx, loc, nowFn)
+	wfAbs, unlock, err := lockWorkflowStore(ctx, loc, nowFn)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
 
 	fullPath := filepath.Join(wfAbs, fileName)
-	state, found, err := readWorkflowInOpenRoot(wfRoot, fileName, fullPath)
+	state, found, err := readWorkflowFile(fullPath)
 	if err != nil {
 		return nil, err
 	}
@@ -1606,11 +1513,11 @@ func RecordWorkflowTask(ctx context.Context, repoRoot string, opts RecordTaskOpt
 	drifted, driftReason, warnings, rerr := applyRecord(state)
 	if rerr != nil {
 		if drifted && state.Phase == WorkflowPhaseS6 {
-			_ = writeWorkflowInRoot(resolvedBase, loc, fileName, state)
+			_ = writeWorkflowFile(wfAbs, fileName, state)
 		}
 		return nil, rerr
 	}
-	if err := writeWorkflowInRoot(resolvedBase, loc, fileName, state); err != nil {
+	if err := writeWorkflowFile(wfAbs, fileName, state); err != nil {
 		return nil, err
 	}
 	return &WorkflowMutationResult{
@@ -1710,14 +1617,14 @@ func RemoveWorkflowTask(ctx context.Context, repoRoot string, opts RemoveTaskOpt
 		}, nil
 	}
 
-	wfRoot, wfAbs, resolvedBase, unlock, err := lockWorkflowStore(ctx, loc, nowFn)
+	wfAbs, unlock, err := lockWorkflowStore(ctx, loc, nowFn)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
 
 	fullPath := filepath.Join(wfAbs, fileName)
-	state, found, err := readWorkflowInOpenRoot(wfRoot, fileName, fullPath)
+	state, found, err := readWorkflowFile(fullPath)
 	if err != nil {
 		return nil, err
 	}
@@ -1768,7 +1675,7 @@ func RemoveWorkflowTask(ctx context.Context, repoRoot string, opts RemoveTaskOpt
 
 	state.Tasks = append(state.Tasks[:idx], state.Tasks[idx+1:]...)
 	appendWorkflowHistory(state, state.Phase, state.Phase, "task_removed", task.ID+": "+reason, state.BoundHeadSHA, state.BoundNonExemptTreeHash, nowFn())
-	if err := writeWorkflowInRoot(resolvedBase, loc, fileName, state); err != nil {
+	if err := writeWorkflowFile(wfAbs, fileName, state); err != nil {
 		return nil, err
 	}
 	return &WorkflowMutationResult{
@@ -1804,42 +1711,32 @@ func ResetBranchWorkflow(ctx context.Context, repoRoot string, opts ResetWorkflo
 	}
 	fileName := branchKey + ".json"
 
-	wfRoot, wfAbs, exists, err := openWorkflowStore(loc)
-	if err != nil {
-		return nil, err
-	}
+	wfAbs := workflowStoreDir(loc)
 	fullPath := filepath.Join(wfAbs, fileName)
-	if !exists {
-		return &WorkflowMutationResult{
-			OK:               true,
-			Mode:             cfg.Mode,
-			DryRun:           opts.DryRun,
-			Branch:           branch,
-			BranchKey:        branchKey,
-			WorkflowPath:     fullPath,
-			NextRequiredStep: nextRequiredStepForState(nil, cfg),
-			Warnings:         []string{},
-		}, nil
+	if _, err := os.Stat(fullPath); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return &WorkflowMutationResult{
+				OK:               true,
+				Mode:             cfg.Mode,
+				DryRun:           opts.DryRun,
+				Branch:           branch,
+				BranchKey:        branchKey,
+				WorkflowPath:     fullPath,
+				NextRequiredStep: nextRequiredStepForState(nil, cfg),
+				Warnings:         []string{},
+			}, nil
+		}
+		return nil, wrapReceiptError(err, "unable to inspect branch workflow %s: %s", prescreens.RedactSecretsInText(fullPath), prescreens.RedactSecretsInText(err.Error()))
 	}
-	defer wfRoot.Close()
 
 	if !opts.DryRun {
-		unlock, lerr := acquireStoreLockWithOptions(
-			ctx,
-			wfRoot,
-			wfAbs,
-			workflowLockFileName,
-			"branch workflow lock",
-			nowFn,
-			allowOnceLockTimeout,
-			func(err error) bool { return isTransientWindowsLockErr(runtime.GOOS, err) },
-		)
+		unlock, lerr := acquireLockAt(ctx, wfAbs, workflowLockFileName, "branch workflow lock", nowFn)
 		if lerr != nil {
 			return nil, lerr
 		}
 		defer unlock()
-		if _, rmErr := removeRegularFileInOpenRoot(wfRoot, fileName, fullPath, "branch workflow"); rmErr != nil {
-			return nil, rmErr
+		if rmErr := os.Remove(fullPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			return nil, wrapReceiptError(rmErr, "unable to remove branch workflow %s: %s", prescreens.RedactSecretsInText(fullPath), prescreens.RedactSecretsInText(rmErr.Error()))
 		}
 	}
 	return &WorkflowMutationResult{
@@ -1901,14 +1798,10 @@ func SyncWorkflowAfterSpecSave(
 	if err != nil {
 		return err
 	}
-	wfRoot, wfAbs, exists, err := openWorkflowStore(loc)
-	if err != nil || !exists {
-		return err
-	}
+	wfAbs := workflowStoreDir(loc)
 	fileName := branchKey + ".json"
 	fullPath := filepath.Join(wfAbs, fileName)
-	_, found, readErr := readWorkflowInOpenRoot(wfRoot, fileName, fullPath)
-	_ = wfRoot.Close()
+	_, found, readErr := readWorkflowFile(fullPath)
 	if readErr != nil || !found {
 		return readErr
 	}
@@ -1916,13 +1809,13 @@ func SyncWorkflowAfterSpecSave(
 		nowFn = time.Now
 	}
 
-	lRoot, lAbs, resolvedBase, unlock, err := lockWorkflowStore(ctx, loc, nowFn)
+	lAbs, unlock, err := lockWorkflowStore(ctx, loc, nowFn)
 	if err != nil {
 		return err
 	}
 	defer unlock()
 
-	state, found, err := readWorkflowInOpenRoot(lRoot, fileName, filepath.Join(lAbs, fileName))
+	state, found, err := readWorkflowFile(filepath.Join(lAbs, fileName))
 	if err != nil || !found {
 		return err
 	}
@@ -1959,7 +1852,7 @@ func SyncWorkflowAfterSpecSave(
 		}
 		appendWorkflowHistory(state, state.Phase, state.Phase, "spec_saved", fmt.Sprintf("architect spec v%d saved", revision), state.BoundHeadSHA, state.BoundNonExemptTreeHash, now)
 	}
-	return writeWorkflowInRoot(resolvedBase, loc, fileName, state)
+	return writeWorkflowFile(lAbs, fileName, state)
 }
 
 // MarkWorkflowSweptClean transitions an active branch workflow in S7 (or S6
@@ -2004,16 +1897,12 @@ func MarkWorkflowSweptClean(
 	if err != nil {
 		return nil
 	}
-	wfRoot, wfAbs, exists, err := openWorkflowStore(loc)
-	if err != nil || !exists {
-		return err
-	}
+	wfAbs := workflowStoreDir(loc)
 	phaseEligible := func(phase string) bool {
 		return phase == WorkflowPhaseS7 || (zeroChangeExit && phase == WorkflowPhaseS6)
 	}
 	fileName := branchKey + ".json"
-	peekState, found, readErr := readWorkflowInOpenRoot(wfRoot, fileName, filepath.Join(wfAbs, fileName))
-	_ = wfRoot.Close()
+	peekState, found, readErr := readWorkflowFile(filepath.Join(wfAbs, fileName))
 	if readErr != nil || !found || !phaseEligible(peekState.Phase) {
 		return readErr
 	}
@@ -2026,13 +1915,13 @@ func MarkWorkflowSweptClean(
 		nowFn = time.Now
 	}
 
-	lRoot, lAbs, resolvedBase, unlock, err := lockWorkflowStore(ctx, loc, nowFn)
+	lAbs, unlock, err := lockWorkflowStore(ctx, loc, nowFn)
 	if err != nil {
 		return err
 	}
 	defer unlock()
 
-	state, found, err := readWorkflowInOpenRoot(lRoot, fileName, filepath.Join(lAbs, fileName))
+	state, found, err := readWorkflowFile(filepath.Join(lAbs, fileName))
 	if err != nil || !found {
 		return err
 	}
@@ -2060,7 +1949,7 @@ func MarkWorkflowSweptClean(
 		}
 	}
 	applyWorkflowTransition(state, target, "sweep_verify_ok", "sweep-verify cleared cleanly", headSHA, treeHash, zeroChangeExit, false, "", 0, now, cfg)
-	return writeWorkflowInRoot(resolvedBase, loc, fileName, state)
+	return writeWorkflowFile(lAbs, fileName, state)
 }
 
 // MarkWorkflowTriageFindings transitions an active branch workflow in S7 to S7A,
@@ -2109,13 +1998,9 @@ func MarkWorkflowTriageFindings(
 	if err != nil {
 		return nil
 	}
-	wfRoot, wfAbs, exists, err := openWorkflowStore(loc)
-	if err != nil || !exists {
-		return err
-	}
+	wfAbs := workflowStoreDir(loc)
 	fileName := branchKey + ".json"
-	peekState, found, readErr := readWorkflowInOpenRoot(wfRoot, fileName, filepath.Join(wfAbs, fileName))
-	_ = wfRoot.Close()
+	peekState, found, readErr := readWorkflowFile(filepath.Join(wfAbs, fileName))
 	if readErr != nil || !found || (peekState.Phase != WorkflowPhaseS7 && peekState.Phase != WorkflowPhaseS7A) {
 		return readErr
 	}
@@ -2136,13 +2021,13 @@ func MarkWorkflowTriageFindings(
 		nowFn = time.Now
 	}
 
-	lRoot, lAbs, resolvedBase, unlock, err := lockWorkflowStore(ctx, loc, nowFn)
+	lAbs, unlock, err := lockWorkflowStore(ctx, loc, nowFn)
 	if err != nil {
 		return err
 	}
 	defer unlock()
 
-	state, found, err := readWorkflowInOpenRoot(lRoot, fileName, filepath.Join(lAbs, fileName))
+	state, found, err := readWorkflowFile(filepath.Join(lAbs, fileName))
 	if err != nil || !found {
 		return err
 	}
@@ -2164,7 +2049,7 @@ func MarkWorkflowTriageFindings(
 			nowFn().UTC(),
 			cfg,
 		)
-		return writeWorkflowInRoot(resolvedBase, loc, fileName, state)
+		return writeWorkflowFile(lAbs, fileName, state)
 	case WorkflowPhaseS7A:
 		req, trigReason := EvaluateDeterministicS7ATrigger(state, ev, reason, architectRequired, cfg)
 		if !req {
@@ -2177,7 +2062,7 @@ func MarkWorkflowTriageFindings(
 				state.ArchitectTriggerReason = truncateUTF8Runes(sanitizeSpecInline(trigReason), maxWorkflowReasonRunes)
 			}
 			appendWorkflowHistory(state, WorkflowPhaseS7A, WorkflowPhaseS7A, "triage_findings", reason, headSHA, treeHash, nowFn().UTC())
-			return writeWorkflowInRoot(resolvedBase, loc, fileName, state)
+			return writeWorkflowFile(lAbs, fileName, state)
 		}
 		return nil
 	}

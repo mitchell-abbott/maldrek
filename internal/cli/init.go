@@ -151,7 +151,7 @@ func (a *App) newInitCommand() *cobra.Command {
 			if err != nil {
 				return a.emitError("init", err, asJSON)
 			}
-			repo, err := fsutil.ResolveDirStrictCycles(expandedRepo)
+			repo, err := fsutil.ResolveExistingPrefix(expandedRepo)
 			if err != nil {
 				return a.emitError("init", err, asJSON)
 			}

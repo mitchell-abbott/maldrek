@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -39,10 +38,9 @@ const (
 )
 
 var (
-	workflowBranchRE    = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
-	pinVersionRE        = regexp.MustCompile(`^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
-	extractPinnedTagRE  = regexp.MustCompile(`(?m)^[ \t]*TAG="\$\{STEWARDKIT_VERSION:-(v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))\}"[ \t]*\r?$`)
-	isSymlinkOrJunction = fsutil.IsSymlinkOrJunction
+	workflowBranchRE   = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+	pinVersionRE       = regexp.MustCompile(`^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+	extractPinnedTagRE = regexp.MustCompile(`(?m)^[ \t]*TAG="\$\{STEWARDKIT_VERSION:-(v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))\}"[ \t]*\r?$`)
 )
 
 // ScaffoldCIError is returned when workflow scaffolding inputs, mode, or containment checks fail.
@@ -253,74 +251,6 @@ func ValidateWorkflowBranch(branch string) (string, error) {
 	return branch, nil
 }
 
-// ValidateScaffoldCIPaths pre-validates `.github`, `.github/workflows`, and every
-// workflow target path inside repoRoot fail-closed. Rejects symlinks/junctions at
-// any component and rejects non-directory parent components or non-regular-file
-// workflow targets.
-func ValidateScaffoldCIPaths(repoRoot string, relPaths []string) ([]string, error) {
-	githubDir, err := fsutil.EnsureContained(repoRoot, ".github")
-	if err != nil {
-		return nil, wrapScaffoldError(err, "%v", err)
-	}
-	if info, lErr := os.Lstat(githubDir); lErr == nil {
-		isLink, linkErr := isSymlinkOrJunction(githubDir)
-		if linkErr != nil && !errors.Is(linkErr, os.ErrNotExist) {
-			return nil, wrapScaffoldError(linkErr, "unable to inspect .github: %v", linkErr)
-		}
-		if isLink {
-			return nil, newScaffoldError("refusing to traverse symlink or junction: %s", githubDir)
-		}
-		if !info.IsDir() {
-			return nil, newScaffoldError(".github exists and is not a directory: %s", githubDir)
-		}
-	} else if !errors.Is(lErr, os.ErrNotExist) {
-		return nil, wrapScaffoldError(lErr, "unable to inspect .github: %v", lErr)
-	}
-
-	workflowsDir, err := fsutil.EnsureContained(repoRoot, filepath.Join(".github", "workflows"))
-	if err != nil {
-		return nil, wrapScaffoldError(err, "%v", err)
-	}
-	if info, lErr := os.Lstat(workflowsDir); lErr == nil {
-		isLink, linkErr := isSymlinkOrJunction(workflowsDir)
-		if linkErr != nil && !errors.Is(linkErr, os.ErrNotExist) {
-			return nil, wrapScaffoldError(linkErr, "unable to inspect .github/workflows: %v", linkErr)
-		}
-		if isLink {
-			return nil, newScaffoldError("refusing to traverse symlink or junction: %s", workflowsDir)
-		}
-		if !info.IsDir() {
-			return nil, newScaffoldError(".github/workflows exists and is not a directory: %s", workflowsDir)
-		}
-	} else if !errors.Is(lErr, os.ErrNotExist) {
-		return nil, wrapScaffoldError(lErr, "unable to inspect .github/workflows: %v", lErr)
-	}
-
-	resolved := make([]string, 0, len(relPaths))
-	for _, rel := range relPaths {
-		target, err := fsutil.EnsureContained(repoRoot, rel)
-		if err != nil {
-			return nil, wrapScaffoldError(err, "%v", err)
-		}
-		if info, lErr := os.Lstat(target); lErr == nil {
-			isLink, linkErr := isSymlinkOrJunction(target)
-			if linkErr != nil && !errors.Is(linkErr, os.ErrNotExist) {
-				return nil, wrapScaffoldError(linkErr, "unable to inspect workflow target %s: %v", rel, linkErr)
-			}
-			if isLink {
-				return nil, newScaffoldError("refusing to modify symlink or junction: %s", rel)
-			}
-			if !info.Mode().IsRegular() {
-				return nil, newScaffoldError("workflow target path is not a regular file: %s", rel)
-			}
-		} else if !errors.Is(lErr, os.ErrNotExist) {
-			return nil, wrapScaffoldError(lErr, "unable to inspect workflow target %s: %v", rel, lErr)
-		}
-		resolved = append(resolved, target)
-	}
-	return resolved, nil
-}
-
 func renderInstallStewardKitStep(pinVersion string) []string {
 	lines := []string{
 		"      - name: Install stewardkit binary",
@@ -506,40 +436,6 @@ func RenderCIWorkflowWithPin(cfg *config.Config, baseBranch string, withCheckBar
 	return strings.Join(lines, "\n") + "\n", nil
 }
 
-// readRegularBytesInRoot opens relPath strictly inside root without following
-// symlinks/junctions or blocking on FIFOs, reading at most maxBytes.
-// Returns (nil, false, nil) if the file or its parent directory does not exist.
-func readRegularBytesInRoot(root, relPath string, maxBytes int64) ([]byte, bool, error) {
-	f, err := fsutil.OpenInRoot(root, relPath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, false, nil
-		}
-		return nil, false, err
-	}
-	defer f.Close()
-
-	info, err := f.Stat()
-	if err != nil {
-		return nil, false, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, false, fmt.Errorf("%w: %s", fsutil.ErrNotRegularFile, relPath)
-	}
-	if info.Size() > maxBytes {
-		return nil, false, &fsutil.FileTooLargeError{Path: relPath, MaxBytes: maxBytes}
-	}
-
-	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
-	if err != nil {
-		return nil, false, err
-	}
-	if int64(len(data)) > maxBytes {
-		return nil, false, &fsutil.FileTooLargeError{Path: relPath, MaxBytes: maxBytes}
-	}
-	return data, true, nil
-}
-
 type plannedWorkflow struct {
 	relPath string
 	content string
@@ -550,7 +446,7 @@ func resolveScaffoldRootAndConfig(ctx context.Context, repoRoot string, opts Opt
 	if err != nil {
 		return "", false, nil, wrapScaffoldError(err, "unable to resolve repository root %s: %v", repoRoot, err)
 	}
-	root, err := fsutil.ResolveDirStrictCycles(expanded)
+	root, err := fsutil.ResolveExistingPrefix(expanded)
 	if err != nil {
 		return "", false, nil, wrapScaffoldError(err, "unable to resolve repository root %s: %v", repoRoot, err)
 	}
@@ -596,17 +492,10 @@ func resolveScaffoldRootAndConfig(ctx context.Context, repoRoot string, opts Opt
 }
 
 func runScaffoldCheck(root, effectiveBranch, pinVer, resyncCmd string, planned []plannedWorkflow) (*Report, error) {
-	rootHandle, err := os.OpenRoot(root)
-	if err != nil {
-		return nil, wrapScaffoldError(err, "unable to open repository root %s: %v", root, err)
-	}
-	defer rootHandle.Close()
-
 	actions := make([]Action, 0, len(planned))
 	drifted := make([]string, 0)
 	for _, item := range planned {
-		absPath := filepath.Join(root, filepath.FromSlash(item.relPath))
-		existing, readErr := fsutil.ReadRegularUTF8InOpenRoot(rootHandle, item.relPath, absPath, MaxWorkflowReadBytes)
+		existing, readErr := fsutil.ReadRegularUTF8InRoot(root, item.relPath, MaxWorkflowReadBytes)
 		if errors.Is(readErr, os.ErrNotExist) {
 			actions = append(actions, Action{
 				RelPath: item.relPath,
@@ -657,9 +546,11 @@ func applyScaffoldWorkflows(root string, rootExists bool, effectiveBranch, pinVe
 		var existingBytes []byte
 		exists := false
 		if rootExists {
-			var readErr error
-			existingBytes, exists, readErr = readRegularBytesInRoot(root, item.relPath, MaxWorkflowReadBytes)
-			if readErr != nil {
+			existing, readErr := fsutil.ReadRegularUTF8InRoot(root, item.relPath, MaxWorkflowReadBytes)
+			if readErr == nil {
+				existingBytes = []byte(existing)
+				exists = true
+			} else if !errors.Is(readErr, os.ErrNotExist) {
 				return nil, wrapScaffoldError(readErr, "unable to read existing workflow %s: %v", item.relPath, readErr)
 			}
 		}
@@ -734,16 +625,6 @@ func ScaffoldCI(ctx context.Context, repoRoot string, opts Options) (*Report, er
 		return nil, err
 	}
 	planned := []plannedWorkflow{{relPath: CIWorkflowRel, content: ciContent}}
-
-	if rootExists {
-		relPaths := make([]string, len(planned))
-		for i, item := range planned {
-			relPaths[i] = item.relPath
-		}
-		if _, err := ValidateScaffoldCIPaths(root, relPaths); err != nil {
-			return nil, err
-		}
-	}
 
 	if opts.Check {
 		resyncCmd := FormatResyncCommand(opts.WithCheckBar, effectiveBranch, cfg.Git.DefaultBranch, pinVer)

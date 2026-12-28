@@ -16,7 +16,6 @@ import (
 	"testing"
 
 	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
 	"github.com/mitchell-abbott/stewardkit/internal/markers"
 	"github.com/mitchell-abbott/stewardkit/internal/skills"
 )
@@ -143,15 +142,6 @@ func TestDetectRepoOnboardingFullPolyglot(t *testing.T) {
 	mustWriteFile(t, filepath.Join(repo, "crates", "engine", "tests", "engine_test.rs"), "#[test]\nfn it_works() {}\n")
 	mustWriteFile(t, filepath.Join(repo, "web", "src", "app.test.ts"), "test('renders', () => {});\n")
 
-	// Symlink fixtures pointing outside repo (must NEVER be followed)
-	outside := filepath.Join(tmp, "outside")
-	outsideRule := filepath.Join(outside, "secret_claude.md")
-	mustWriteFile(t, outsideRule, "# OUTSIDE SECRET\n")
-	outsideTests := filepath.Join(outside, "outside_tests")
-	mustWriteFile(t, filepath.Join(outsideTests, "test_escape.py"), "def test_escape():\n    pass\n")
-	_ = os.Symlink(outsideRule, filepath.Join(repo, "CLAUDE.md"))
-	_ = os.Symlink(outsideTests, filepath.Join(repo, "linked_tests"))
-
 	// Git repo with non-main default branch 'master' and 2 distinct authors
 	runGitCmd(t, repo, nil, "init", "-b", "master")
 	runGitCmd(t, repo, nil, "config", "commit.gpgsign", "false")
@@ -205,7 +195,7 @@ func TestDetectRepoOnboardingFullPolyglot(t *testing.T) {
 		t.Fatalf("ExistingDocs = %v, want %v", report.ExistingDocs, wantDocs)
 	}
 
-	// Rule files: AGENTS.md (markers=true), GEMINI.md (markers=false); symlinked CLAUDE.md skipped!
+	// Rule files: AGENTS.md (markers=true), GEMINI.md (markers=false)
 	rulesByPath := make(map[string]ExistingRuleFile)
 	for _, rf := range report.ExistingRuleFiles {
 		rulesByPath[rf.Path] = rf
@@ -386,21 +376,6 @@ func TestDetectAll27LanguagesAndUnsupported(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Symlinked Rust and Zig files must be rejected by bounded readers
-	realRS := filepath.Join(repo, "rust", "src", "lib.rs")
-	symRS := filepath.Join(repo, "rust", "src", "sym.rs")
-	if err := os.Symlink(realRS, symRS); err == nil {
-		if isRustTestFileInRoot(repo, "rust/src/sym.rs", "sym.rs") {
-			t.Fatal("isRustTestFileInRoot must reject symlinked .rs file")
-		}
-	}
-	realZig := filepath.Join(repo, "zig", "src", "inline.zig")
-	symZig := filepath.Join(repo, "zig", "src", "sym.zig")
-	if err := os.Symlink(realZig, symZig); err == nil {
-		if isZigTestFileInRoot(repo, "zig/src/sym.zig", "sym.zig") {
-			t.Fatal("isZigTestFileInRoot must reject symlinked .zig file")
-		}
-	}
 	if isRustTestFileInRoot(repo, "rust/src/big.rs", "big.rs") {
 		t.Fatal("isRustTestFileInRoot must reject oversized .rs file")
 	}
@@ -417,7 +392,7 @@ func TestDetectAll27LanguagesAndUnsupported(t *testing.T) {
 		t.Fatalf("DetectedLanguages = %v\nwant              = %v", walk.DetectedLanguages, wantAll27)
 	}
 	if walk.DetectedTestFiles != 27 {
-		t.Fatalf("DetectedTestFiles = %d, want 27 (mod.rs, common.rs, plain.rs, plain.zig, big.*, sym.* excluded)", walk.DetectedTestFiles)
+		t.Fatalf("DetectedTestFiles = %d, want 27 (mod.rs, common.rs, plain.rs, plain.zig, big.* excluded)", walk.DetectedTestFiles)
 	}
 	wantUnsup := []string{
 		"unsup/CalcTests.fs",
@@ -474,7 +449,7 @@ func TestDetectAll9CompanionFormatsAndSymlinkSafety(t *testing.T) {
 	}
 	repo := filepath.Join(tmp, "companion_repo")
 
-	// First test 7 companion formats + oversized .ipynb + symlinked Mobile UI skipped
+	// First test 7 companion formats + oversized .ipynb
 	mustWriteFile(t, filepath.Join(repo, "project.godot"), "[application]\n")
 	mustWriteFile(t, filepath.Join(repo, "src", "player.gd"), "extends Node2D\n")
 	mustWriteFile(t, filepath.Join(repo, "index.html"), "<!doctype html>\n")
@@ -486,14 +461,6 @@ func TestDetectAll9CompanionFormatsAndSymlinkSafety(t *testing.T) {
 	if err := os.Truncate(bigNB, MaxDetectReadBytes+4096); err != nil {
 		t.Fatal(err)
 	}
-
-	outside := filepath.Join(tmp, "outside_comp")
-	outsideSB := filepath.Join(outside, "Main.storyboard")
-	mustWriteFile(t, outsideSB, "<document/>\n")
-	outsideIOS := filepath.Join(outside, "ios_ui")
-	mustWriteFile(t, filepath.Join(outsideIOS, "Cell.xib"), "<document/>\n")
-	_ = os.Symlink(outsideSB, filepath.Join(repo, "Main.storyboard"))
-	_ = os.Symlink(outsideIOS, filepath.Join(repo, "linked_ios"))
 
 	rep, err := DetectRepoOnboarding(context.Background(), repo, Options{HomeDir: home})
 	if err != nil {
@@ -762,117 +729,6 @@ func TestDetectHarnessesAndSkillsIsolation(t *testing.T) {
 	}
 	if rep.SpecialistSkillCount != 1 {
 		t.Fatalf("expected canonical deduplicated SpecialistSkillCount=1, got %d", rep.SpecialistSkillCount)
-	}
-}
-
-func assertAmbientXDGSymlinkDotDotRejected(t *testing.T, repo, home, linkTarget, linkPath, label string) string {
-	t.Helper()
-	if err := os.Symlink(linkTarget, linkPath); err != nil {
-		t.Fatal(err)
-	}
-	rawXDG := linkPath + string(os.PathSeparator) + ".."
-	t.Setenv("XDG_CONFIG_HOME", rawXDG)
-	rep, err := DetectRepoOnboarding(context.Background(), repo, Options{
-		HomeDir:  home,
-		Platform: "linux",
-	})
-	if err != nil {
-		t.Fatalf("DetectRepoOnboarding(%s) failed: %v", label, err)
-	}
-	if slices.Contains(rep.InstalledHarnesses, "opencode") {
-		t.Fatalf("%s must fail closed and ignore ambient XDG_CONFIG_HOME (detected opencode): %v", label, rep.InstalledHarnesses)
-	}
-	if rep.SpecialistSkillCount != 0 {
-		t.Fatalf("%s must count 0 skills, got %d", label, rep.SpecialistSkillCount)
-	}
-	return rawXDG
-}
-
-func TestDetectDelegatesHarnessContainmentDirLinkDotDot(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("symlink containment test requires POSIX symlinks")
-	}
-
-	tmp := t.TempDir()
-	home := filepath.Join(tmp, "home")
-	outside := filepath.Join(tmp, "outside")
-	outsideSub := filepath.Join(outside, "sub")
-	repo := filepath.Join(tmp, "repo")
-	for _, d := range []string{home, outsideSub, repo} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	// Put an opencode installation and skill OUTSIDE home.
-	mustWriteFile(
-		t,
-		filepath.Join(outside, "opencode", "skills", "escaped-skill", "SKILL.md"),
-		"---\nname: escaped-skill\ndescription: Outside skill\n---\n# Escaped\n",
-	)
-
-	// 1. Symlink dir_link inside home pointing to outside/sub.
-	// Raw path "<home>/dir_link/.." traverses dir_link -> outside/sub -> .. -> outside (escapes home!).
-	rawEscapeXDG := assertAmbientXDGSymlinkDotDotRejected(
-		t,
-		repo,
-		home,
-		outsideSub,
-		filepath.Join(home, "dir_link"),
-		"escape ambient XDG",
-	)
-
-	// 2. Dangling symlink inside home: "<home>/dangling_link/.." must fail closed under
-	// internal/harnesses's ResolveDirStrictCycles rather than collapsing to <home> and
-	// falsely detecting <home>/opencode.
-	mustWriteFile(
-		t,
-		filepath.Join(home, "opencode", "skills", "dangling-trap", "SKILL.md"),
-		"---\nname: dangling-trap\ndescription: Should not be reached via dangling_link/..\n---\n# Trap\n",
-	)
-	_ = assertAmbientXDGSymlinkDotDotRejected(
-		t,
-		repo,
-		home,
-		filepath.Join(home, "nonexistent_target"),
-		filepath.Join(home, "dangling_link"),
-		"dangling ambient XDG",
-	)
-
-	// 3. Explicit Env map preserves raw dir_link/.. segments (never lexically collapsing to <home>/opencode),
-	// so OS resolution lands on <outside>/opencode rather than <home>/opencode.
-	if err := os.RemoveAll(filepath.Join(home, "opencode")); err != nil {
-		t.Fatal(err)
-	}
-	repExplicit, err := DetectRepoOnboarding(context.Background(), repo, Options{
-		HomeDir:  home,
-		Env:      map[string]string{"XDG_CONFIG_HOME": rawEscapeXDG},
-		Platform: "linux",
-	})
-	if err != nil {
-		t.Fatalf("DetectRepoOnboarding(explicit Env dir_link/..) failed: %v", err)
-	}
-	if !slices.Contains(repExplicit.InstalledHarnesses, "opencode") {
-		t.Fatalf("explicit Env dir_link/.. should preserve raw segments and resolve outside/opencode, got %v", repExplicit.InstalledHarnesses)
-	}
-	if repExplicit.SpecialistSkillCount != 1 {
-		t.Fatalf("explicit Env dir_link/.. SpecialistSkillCount = %d, want 1", repExplicit.SpecialistSkillCount)
-	}
-
-	// 4. Error propagation: cyclic HomeDir fails closed instead of falling back to filepath.Clean.
-	cycA := filepath.Join(tmp, "cyc_a")
-	cycB := filepath.Join(tmp, "cyc_b")
-	if err := os.Symlink(cycB, cycA); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(cycA, cycB); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := harnesses.DetectGlobalHarnesses(config.ResolveOptions{HomeDir: cycA}); err == nil {
-		t.Fatal("harnesses.DetectGlobalHarnesses must propagate cyclic HomeDir error")
-	}
-	if _, err := defaultCountSpecialistSkills(context.Background(), repo, config.ResolveOptions{HomeDir: cycA}); err == nil {
-		t.Fatal("defaultCountSpecialistSkills must propagate cyclic HomeDir error")
 	}
 }
 

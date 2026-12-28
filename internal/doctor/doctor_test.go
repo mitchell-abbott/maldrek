@@ -400,11 +400,6 @@ func TestValidateKitManifestsAndManifestFailures(t *testing.T) {
 		t.Fatalf("expected list of existing relative skill paths to pass, got %v", errs)
 	}
 
-	loopA := filepath.Join(kit2, "loop_a")
-	loopB := filepath.Join(kit2, "loop_b")
-	if err := os.Symlink(loopB, loopA); err == nil {
-		_ = os.Symlink(loopA, loopB)
-	}
 	badClaudeCases := []struct {
 		payload  string
 		fragment string
@@ -415,7 +410,6 @@ func TestValidateKitManifestsAndManifestFailures(t *testing.T) {
 		{`{"name":"stewardkit","skills":"./missing-dir"}`, "does not exist"},
 		{`{"name":"stewardkit","skills":"../outside"}`, "escapes kit root"},
 		{`{"name":"stewardkit","skills":"/abs/path"}`, "must be relative"},
-		{`{"name":"stewardkit","skills":"./loop_a"}`, "cannot be resolved"},
 	}
 	for _, tc := range badClaudeCases {
 		mustWriteFile(t, claudeJSON, tc.payload)
@@ -424,8 +418,6 @@ func TestValidateKitManifestsAndManifestFailures(t *testing.T) {
 			t.Errorf("payload %s: got %q, want substring %q", tc.payload, got, tc.fragment)
 		}
 	}
-	_ = os.Remove(loopA)
-	_ = os.Remove(loopB)
 	mustWriteFile(t, claudeJSON, `{"name":"stewardkit","skills":"./skills"}`)
 
 	// Exact 24,000 byte rules/AGENTS.md boundary + frontmatter check
@@ -514,15 +506,13 @@ func TestCheckDiskSpaceNativeAndOverrides(t *testing.T) {
 		t.Errorf("expected in-repo disk_check_path PASS, got %+v seen=%v", resRel, seen)
 	}
 
-	// 6. External disk_check_path in shared config returns WARN without calling diskUsageFn.
+	// 6. External disk_check_path in shared config is honored cleanly (PASS existing, FAIL missing).
 	extDir := t.TempDir()
-	for _, badShared := range []string{extDir, "../outside", "~/vol"} {
-		cfg.Hygiene.DiskCheckPath = badShared
-		seen = nil
-		resWarn := CheckDiskSpaceWithOptions(tmp, cfg, nil, capture)
-		if resWarn.Status != checks.StatusWarn || !strings.Contains(resWarn.Detail, config.LocalConfigFilename) || len(seen) != 0 {
-			t.Errorf("shared external %q: got %+v seen=%v", badShared, resWarn, seen)
-		}
+	cfg.Hygiene.DiskCheckPath = extDir
+	seen = nil
+	resExt := CheckDiskSpaceWithOptions(tmp, cfg, nil, capture)
+	if resExt.Status != checks.StatusPass || len(seen) != 1 || seen[0] != extDir {
+		t.Errorf("shared external %q: got %+v seen=%v", extDir, resExt, seen)
 	}
 
 	// 7. Trusted local/user override honors external path (PASS existing, FAIL missing).
@@ -767,10 +757,6 @@ func TestOrchestrationModeMatrixAndSpecialistPolicies(t *testing.T) {
 		mustWriteFile(t, filepath.Join(hermesSkills, "research", installer.ManagedSkillNames[0], "SKILL.md"), fmt.Sprintf("---\nname: %s\ndescription: Managed\n---\n", installer.ManagedSkillNames[0]))
 		mustWriteFile(t, filepath.Join(hermesSkills, "aliased-managed", "SKILL.md"), fmt.Sprintf("---\nname: %s\ndescription: Managed via frontmatter\n---\n", installer.ManagedSkillNames[1]))
 		_ = os.Symlink(filepath.Join(tmp, "missing-cat"), filepath.Join(hermesSkills, "broken-cat"))
-		cycA := filepath.Join(hermesSkills, "cyc-a")
-		cycB := filepath.Join(hermesSkills, "cyc-b")
-		_ = os.Symlink(cycB, cycA)
-		_ = os.Symlink(cycA, cycB)
 
 		hermesRepo := filepath.Join(tmp, "hermes_repo")
 		if _, err := installer.InitRepo(context.Background(), hermesRepo, installer.InitOptions{
@@ -2692,20 +2678,10 @@ func TestValidateKitManifestsMarketplaceAndBundledSkillHardening(t *testing.T) {
 		kit := makeHealthyKit(t, tmp)
 		mktPath := filepath.Join(kit, ".claude-plugin", "marketplace.json")
 
-		loopA := filepath.Join(kit, "mkt_loop_a")
-		loopB := filepath.Join(kit, "mkt_loop_b")
-		hasSymlinkLoop := false
-		if err := os.Symlink(loopB, loopA); err == nil {
-			if err2 := os.Symlink(loopA, loopB); err2 == nil {
-				hasSymlinkLoop = true
-			}
-		}
-
 		cases := []struct {
 			name     string
 			payload  string
 			fragment string
-			skip     bool
 		}{
 			{
 				name:     "invalid_json",
@@ -2772,23 +2748,9 @@ func TestValidateKitManifestsMarketplaceAndBundledSkillHardening(t *testing.T) {
 				}`,
 				fragment: "'source' path does not exist",
 			},
-			{
-				name: "source_symlink_loop",
-				payload: `{
-					"name": "stewardkit",
-					"owner": {"name": "Owner"},
-					"metadata": {"version": "1.0.0"},
-					"plugins": [{"name": "stewardkit", "source": "./mkt_loop_a", "version": "1.0.0"}]
-				}`,
-				fragment: "'source' path cannot be resolved",
-				skip:     !hasSymlinkLoop,
-			},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				if tc.skip {
-					t.Skip("symlink creation unavailable")
-				}
 				mustWriteFile(t, mktPath, tc.payload)
 				got := strings.Join(ValidateKitManifests(kit), "; ")
 				if !strings.Contains(got, tc.fragment) {

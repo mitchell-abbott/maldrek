@@ -413,9 +413,9 @@ func repoCacheIDForOS(repoRoot, goos string) (string, error) {
 	if err != nil {
 		return "", wrapSkillsError(err, "unable to expand repository root %q: %v", prescreens.RedactSecretsInText(repoRoot), err)
 	}
-	resolved, resErr := fsutil.ResolvePathStrictCycles(expanded)
+	resolved, resErr := fsutil.ResolveExistingPrefix(expanded)
 	if resErr != nil {
-		if errors.Is(resErr, fsutil.ErrSymlinkLoop) || errors.Is(resErr, fsutil.ErrInvalidPath) {
+		if !errors.Is(resErr, os.ErrNotExist) {
 			return "", wrapSkillsError(resErr, "unable to resolve repository root %q: %v", prescreens.RedactSecretsInText(repoRoot), resErr)
 		}
 		absPath, absErr := filepath.Abs(expanded)
@@ -659,7 +659,7 @@ func InspectRepoContext(
 	if err != nil {
 		return nil, wrapSkillsError(err, "unable to expand repository root %q: %v", prescreens.RedactSecretsInText(repoRoot), err)
 	}
-	resolvedRoot, err := fsutil.ResolveDirStrictCycles(expanded)
+	resolvedRoot, err := fsutil.ResolveExistingPrefix(expanded)
 	if err != nil {
 		return nil, wrapSkillsError(err, "unable to resolve repository directory %q: %v", prescreens.RedactSecretsInText(repoRoot), err)
 	}
@@ -964,7 +964,7 @@ func readConfinedRepoFile(rootHandle *os.Root, relPath string, maxBytes int64) (
 	if !linfo.Mode().IsRegular() {
 		return "", false, fmt.Sprintf("skipped %s: not a regular file", relPath)
 	}
-	text, err := fsutil.ReadRegularUTF8InOpenRoot(rootHandle, relPath, relPath, maxBytes)
+	text, err := fsutil.ReadRegularUTF8Bounded(filepath.Join(rootHandle.Name(), relPath), maxBytes)
 	if err != nil {
 		return "", false, fmt.Sprintf("skipped %s: %v", relPath, err)
 	}

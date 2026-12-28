@@ -501,7 +501,7 @@ func parseNitsFileContained(filePath, containmentRoot, labelRoot string) (*NitsF
 
 // ParseNitsFile reads and parses a contained nits Markdown file inside repoRoot.
 func ParseNitsFile(filePath, repoRoot string) (*NitsFile, error) {
-	rootResolved, err := fsutil.ResolveDirStrictCycles(repoRoot)
+	rootResolved, err := fsutil.ResolveExistingPrefix(repoRoot)
 	if err != nil {
 		return nil, wrapConfigError(err, "unable to resolve repository directory %s: %v", repoRoot, err)
 	}
@@ -658,7 +658,7 @@ func ResolveExistingRepoRoot(repoRoot string) (string, error) {
 	if err != nil {
 		return "", wrapConfigError(err, "unable to resolve repository directory %s: %v", repoRoot, err)
 	}
-	root, err := fsutil.ResolvePathStrictCycles(expanded)
+	root, err := fsutil.ResolveExistingPrefix(expanded)
 	if err != nil {
 		return "", wrapConfigError(err, "unable to resolve repository directory %s: %v", repoRoot, err)
 	}
@@ -676,7 +676,7 @@ func ResolveExistingRepoRoot(repoRoot string) (string, error) {
 }
 
 func assertContainedNoSymlinks(target, containmentRoot string) (string, error) {
-	contained, err := fsutil.VerifyContainedNoSymlinks(containmentRoot, target, isSymlinkOrJunction)
+	contained, err := fsutil.EnsureContained(containmentRoot, target)
 	if err != nil {
 		return "", wrapConfigError(err, "%v", err)
 	}

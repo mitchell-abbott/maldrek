@@ -108,7 +108,7 @@ func newFindingsTestRepo(t *testing.T, ctx context.Context, parent, name string,
 
 func withSimulatedJunction(t *testing.T, targetPath string, fn func()) {
 	t.Helper()
-	resolved, err := fsutil.ResolvePathStrictCycles(targetPath)
+	resolved, err := fsutil.ResolveExistingPrefix(targetPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1524,8 +1524,8 @@ func TestFindingsPerBranchArchiveRefusesSymlinkArchiveDirAndSource(t *testing.T)
 		Branch:  strPtr("feat/sym-archive"),
 		HomeDir: home,
 	})
-	if !errors.As(err, &ce) || !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-		t.Fatalf("expected ConfigError(ErrSymlinkOrJunction) for symlinked archive/, got %v", err)
+	if !errors.As(err, &ce) || (!errors.Is(err, fsutil.ErrSymlinkOrJunction) && !errors.Is(err, fsutil.ErrPathEscapesRoot)) {
+		t.Fatalf("expected ConfigError(containment) for symlinked archive/, got %v", err)
 	}
 	if entries, readErr := os.ReadDir(outsideArchive); readErr != nil || len(entries) != 0 {
 		t.Fatalf("symlinked archive/ leaked writes outside containmentRoot: err=%v entries=%v", readErr, entries)
@@ -1549,8 +1549,8 @@ func TestFindingsPerBranchArchiveRefusesSymlinkArchiveDirAndSource(t *testing.T)
 		Branch:  strPtr("feat/sym-archive"),
 		HomeDir: home,
 	})
-	if !errors.As(err, &ce) || !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-		t.Fatalf("expected ConfigError(ErrSymlinkOrJunction) for symlinked archive dst, got %v", err)
+	if !errors.As(err, &ce) || (!errors.Is(err, fsutil.ErrSymlinkOrJunction) && !errors.Is(err, fsutil.ErrPathEscapesRoot)) {
+		t.Fatalf("expected ConfigError(containment) for symlinked archive dst, got %v", err)
 	}
 	if got := readFileText(t, outsideDst); got != outsideDstContent {
 		t.Fatalf("symlinked archive dst overwrote file outside containmentRoot: %q", got)
@@ -1570,8 +1570,8 @@ func TestFindingsPerBranchArchiveRefusesSymlinkArchiveDirAndSource(t *testing.T)
 		Branch:  strPtr("feat/sym-src"),
 		HomeDir: home,
 	})
-	if !errors.As(err, &ce) || !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-		t.Fatalf("expected ConfigError(ErrSymlinkOrJunction) for symlinked source archive, got %v", err)
+	if !errors.As(err, &ce) || (!errors.Is(err, fsutil.ErrSymlinkOrJunction) && !errors.Is(err, fsutil.ErrPathEscapesRoot)) {
+		t.Fatalf("expected ConfigError(containment) for symlinked source archive, got %v", err)
 	}
 	if _, statErr := os.Lstat(filepath.Join(archiveDir, "feat-sym-src.md")); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("symlinked source should not create archived file, statErr=%v", statErr)
@@ -1585,14 +1585,14 @@ func TestFindingsPerBranchArchiveRefusesSymlinkArchiveDirAndSource(t *testing.T)
 		Delete:  true,
 		HomeDir: home,
 	})
-	if !errors.As(err, &ce) || !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-		t.Fatalf("expected ConfigError(ErrSymlinkOrJunction) for symlinked source delete, got %v", err)
+	if !errors.As(err, &ce) || (!errors.Is(err, fsutil.ErrSymlinkOrJunction) && !errors.Is(err, fsutil.ErrPathEscapesRoot)) {
+		t.Fatalf("expected ConfigError(containment) for symlinked source delete, got %v", err)
 	}
 	if _, statErr := os.Lstat(symSrc); statErr != nil {
 		t.Fatalf("symlinked source should not have been removed: %v", statErr)
 	}
-	if err := removeContainedFile(symSrc, repo); !errors.As(err, &ce) || !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-		t.Fatalf("expected removeContainedFile to refuse symlink with ErrSymlinkOrJunction, got %v", err)
+	if err := removeContainedFile(symSrc, repo); !errors.As(err, &ce) || (!errors.Is(err, fsutil.ErrSymlinkOrJunction) && !errors.Is(err, fsutil.ErrPathEscapesRoot)) {
+		t.Fatalf("expected removeContainedFile to refuse symlink with containment error, got %v", err)
 	}
 
 	// 4. Positive control: valid contained per-branch archive copies content atomically and removes source.
@@ -2138,8 +2138,8 @@ func TestListFindingsSymlinkAndJunctionRefusal(t *testing.T) {
 	)
 
 	_, err = ListFindings(ctx, symRepo, ListOptions{HomeDir: home})
-	if !errors.As(err, &ce) || !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-		t.Fatalf("expected ConfigError(ErrSymlinkOrJunction) for symlinked findings.md, got %v", err)
+	if !errors.As(err, &ce) || (!errors.Is(err, fsutil.ErrSymlinkOrJunction) && !errors.Is(err, fsutil.ErrPathEscapesRoot)) {
+		t.Fatalf("expected ConfigError(containment) for symlinked findings.md, got %v", err)
 	}
 
 	// Dangling symlink must also be refused rather than silently treated as Exists=false.
@@ -2148,8 +2148,8 @@ func TestListFindingsSymlinkAndJunctionRefusal(t *testing.T) {
 	}
 	createSymlinkOrSkip(t, filepath.Join(tmp, "does_not_exist.md"), findingsFile)
 	_, err = ListFindings(ctx, symRepo, ListOptions{HomeDir: home})
-	if !errors.As(err, &ce) || !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-		t.Fatalf("expected ConfigError(ErrSymlinkOrJunction) for dangling symlink, got %v", err)
+	if !errors.As(err, &ce) || (!errors.Is(err, fsutil.ErrSymlinkOrJunction) && !errors.Is(err, fsutil.ErrPathEscapesRoot)) {
+		t.Fatalf("expected ConfigError(containment) for dangling symlink, got %v", err)
 	}
 
 	// 3. Global external mode refuses symlinked ancestor directory (`stewardkit`) and symlinked leaf `findings.md`.
@@ -2157,8 +2157,8 @@ func TestListFindingsSymlinkAndJunctionRefusal(t *testing.T) {
 
 	var fe *FindingsError
 	_, err = ListFindings(ctx, extRepo, ListOptions{HomeDir: symHomeAncestor})
-	if !errors.As(err, &fe) || !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-		t.Fatalf("expected FindingsError(ErrSymlinkOrJunction) for symlinked external ancestor, got %v", err)
+	if !errors.As(err, &fe) || (!errors.Is(err, fsutil.ErrSymlinkOrJunction) && !errors.Is(err, fsutil.ErrPathEscapesRoot)) {
+		t.Fatalf("expected FindingsError(containment) for symlinked external ancestor, got %v", err)
 	}
 
 	symHomeLeaf, _ := newExternalStateHome(t, tmp, "sym_ext_leaf_home")
@@ -2171,8 +2171,8 @@ func TestListFindingsSymlinkAndJunctionRefusal(t *testing.T) {
 	}
 	createSymlinkOrSkip(t, outside, filepath.Join(extDir, "findings.md"))
 	_, err = ListFindings(ctx, extRepo, ListOptions{HomeDir: symHomeLeaf})
-	if !errors.As(err, &fe) || !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-		t.Fatalf("expected FindingsError(ErrSymlinkOrJunction) for symlinked external findings.md, got %v", err)
+	if !errors.As(err, &fe) || (!errors.Is(err, fsutil.ErrSymlinkOrJunction) && !errors.Is(err, fsutil.ErrPathEscapesRoot)) {
+		t.Fatalf("expected FindingsError(containment) for symlinked external findings.md, got %v", err)
 	}
 }
 
@@ -3429,411 +3429,6 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 		}
 	})
 
-	t.Run("StagedOnlyEvaluatesIndexAndIgnoresUnstagedWorktree", func(t *testing.T) {
-		repo := newFindingsTestRepo(t, ctx, tmp, "hygiene_staged_only", installer.InitOptions{
-			Profile:      strPtr("standard"),
-			ScaffoldDocs: true,
-		})
-		initGitRepo(t, repo, "main")
-		findingsPath := filepath.Join(repo, "docs", "findings.md")
-
-		cleanDoc := "# Findings & Sweep Log\n\n" +
-			"## Current Branch Overview\n\n" +
-			"| Branch | Started | Status | Next Gate |\n" +
-			"| --- | --- | --- | --- |\n" +
-			"| `feat/staged` | Dec 20, 2026 | In progress | Sweep |\n\n" +
-			"## Active Branch Steps & Kept Findings\n\n" +
-			"| ID | Triage | Bar | Status | Summary |\n" +
-			"| --- | --- | --- | --- | --- |\n" +
-			"| `R1-1` | Keep | Bug | Fixed | Fixed cleanly |\n"
-		if err := os.WriteFile(findingsPath, []byte(cleanDoc), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		runGitCmdForFindingsTest(t, repo, "add", ".")
-		runGitCmdForFindingsTest(t, repo, "commit", "-m", "commit clean findings ledger")
-		runGitCmdForFindingsTest(t, repo, "checkout", "-b", "feat/staged")
-
-		// 1. Dirty unstaged working-tree edits (missing drop reason + open finding) MUST be ignored under StagedOnly=true.
-		brokenDoc := strings.Replace(cleanDoc, "Fixed | Fixed cleanly", "Open | Unstaged open finding", 1) +
-			"| `D-BAD` | Dropped | — | Dropped | — |\n"
-		if err := os.WriteFile(findingsPath, []byte(brokenDoc), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		repUnstaged, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{
-			BaseRef:         "main",
-			StagedOnly:      true,
-			RequireZeroOpen: true,
-			HomeDir:         home,
-		})
-		if err != nil || !repUnstaged.OK || repUnstaged.Check.Status != checks.StatusPass {
-			t.Fatalf("StagedOnly=true must ignore unstaged working-tree edits: err=%v rep=%+v", err, repUnstaged)
-		}
-
-		// 2. Stage the broken ledger, then fix ONLY the unstaged working tree -> StagedOnly=true MUST FAIL on staged blob.
-		runGitCmdForFindingsTest(t, repo, "add", "docs/findings.md")
-		if err := os.WriteFile(findingsPath, []byte(cleanDoc), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		repStagedBroken, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{
-			BaseRef:         "main",
-			StagedOnly:      true,
-			RequireZeroOpen: true,
-			HomeDir:         home,
-		})
-		if err != nil || repStagedBroken.OK || repStagedBroken.Check.Status != checks.StatusFail {
-			t.Fatalf("StagedOnly=true must evaluate staged index blob even if worktree is fixed: err=%v rep=%+v", err, repStagedBroken)
-		}
-
-		// 3. Untracked (never staged) broken findings.md -> StagedOnly=true skips cleanly (Exists=false).
-		untrackedRepo := newFindingsTestRepo(t, ctx, tmp, "hygiene_staged_untracked", installer.InitOptions{
-			Profile:      strPtr("standard"),
-			ScaffoldDocs: false,
-		})
-		initGitRepo(t, untrackedRepo, "main")
-		runGitCmdForFindingsTest(t, untrackedRepo, "checkout", "-b", "feat/untracked")
-		if err := os.MkdirAll(filepath.Join(untrackedRepo, "docs"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(untrackedRepo, "docs", "findings.md"), []byte(brokenDoc), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		repUntracked, err := CheckFindingsHygiene(ctx, untrackedRepo, HygieneOptions{
-			BaseRef:         "main",
-			StagedOnly:      true,
-			RequireZeroOpen: true,
-			HomeDir:         home,
-		})
-		if err != nil || !repUntracked.OK || repUntracked.List.Exists {
-			t.Fatalf("StagedOnly=true must ignore untracked findings.md: err=%v rep=%+v", err, repUntracked)
-		}
-	})
-
-	t.Run("PRE130B_SEC9_SEC10_StagedArchivesAndIgnorecaseParity", func(t *testing.T) {
-		t.Parallel()
-		tmp := t.TempDir()
-		home := filepath.Join(tmp, "home")
-		if err := os.MkdirAll(home, 0o755); err != nil {
-			t.Fatal(err)
-		}
-
-		droppedLedger := "# Findings\n\n## Current Branch\n\n| Branch | Base | Status |\n| --- | --- | --- |\n| `feat/sec9` | `main` | Open |\n\n## Round 1 Findings\n\n| ID | Triage | Bar | Status | Summary |\n| --- | --- | --- | --- | --- |\n| `F-DROP-1` | Dropped | — | Dropped | Verified out of bar |\n"
-		emptyActiveLedger := "# Findings\n\n## Current Branch\n\n| Branch | Base | Status |\n| --- | --- | --- |\n| `feat/sec9` | `main` | Open |\n\n## Round 1 Findings\n\n| ID | Triage | Bar | Status | Summary |\n| --- | --- | --- | --- | --- |\n| — | — | — | — | — |\n"
-		archiveWithDropped := "# Findings Archive\n\n| ID | Triage | Bar | Status | Summary |\n| --- | --- | --- | --- | --- |\n| `F-DROP-1` | Dropped | — | Dropped | Verified out of bar |\n"
-
-		// 1 & 2. StagedOnly ignores untracked/unstaged archives; passes once archive is staged.
-		repo := newFindingsTestRepo(t, ctx, tmp, "sec9_archives", installer.InitOptions{
-			Profile:      strPtr("standard"),
-			ScaffoldDocs: false,
-		})
-		initGitRepo(t, repo, "main")
-		if err := os.MkdirAll(filepath.Join(repo, "docs"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(repo, "docs", "findings.md"), []byte(droppedLedger), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		runGitCmdForFindingsTest(t, repo, "add", "docs/findings.md")
-		runGitCmdForFindingsTest(t, repo, "commit", "-m", "commit dropped finding")
-		runGitCmdForFindingsTest(t, repo, "checkout", "-b", "feat/sec9")
-
-		// Stage removal of F-DROP-1 from docs/findings.md, leave archives UNTRACKED on disk.
-		if err := os.WriteFile(filepath.Join(repo, "docs", "findings.md"), []byte(emptyActiveLedger), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		runGitCmdForFindingsTest(t, repo, "add", "docs/findings.md")
-		if err := os.WriteFile(filepath.Join(repo, "docs", "findings-archive.md"), []byte(archiveWithDropped), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.MkdirAll(filepath.Join(repo, "docs", "findings", "archive"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(repo, "docs", "findings", "archive", "old.md"), []byte(archiveWithDropped), 0o644); err != nil {
-			t.Fatal(err)
-		}
-
-		repUnstagedArch, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{
-			BaseRef:    "main",
-			StagedOnly: true,
-			HomeDir:    home,
-		})
-		if err != nil || repUnstagedArch.OK || len(repUnstagedArch.DeletedDroppedIDs) != 1 {
-			t.Fatalf("StagedOnly=true with unstaged archive must still FAIL: err=%v rep=%+v", err, repUnstagedArch)
-		}
-
-		// Stage docs/findings-archive.md -> PASS.
-		runGitCmdForFindingsTest(t, repo, "add", "docs/findings-archive.md")
-		repStagedSingle, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{
-			BaseRef:    "main",
-			StagedOnly: true,
-			HomeDir:    home,
-		})
-		if err != nil || !repStagedSingle.OK {
-			t.Fatalf("StagedOnly=true with staged docs/findings-archive.md must PASS: err=%v rep=%+v", err, repStagedSingle)
-		}
-
-		// Unstage single archive, stage docs/findings/archive/old.md -> PASS.
-		runGitCmdForFindingsTest(t, repo, "reset", "HEAD", "--", "docs/findings-archive.md")
-		runGitCmdForFindingsTest(t, repo, "add", "docs/findings/archive/old.md")
-		repStagedDir, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{
-			BaseRef:    "main",
-			StagedOnly: true,
-			HomeDir:    home,
-		})
-		if err != nil || !repStagedDir.OK {
-			t.Fatalf("StagedOnly=true with staged docs/findings/archive/old.md must PASS: err=%v rep=%+v", err, repStagedDir)
-		}
-
-		// 3. Staged 120000 symlink at archive path fails closed with ErrSymlinkOrJunction.
-		runGitCmdForFindingsTest(t, repo, "reset", "HEAD", "--", "docs/findings/archive/old.md")
-		hashBlobInRepo := func(dir, content string) string {
-			t.Helper()
-			f := filepath.Join(tmp, "hash_blob_tmp")
-			if err := os.WriteFile(f, []byte(content), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			cmd := exec.Command("git", "-c", "core.autocrlf=false", "hash-object", "--no-filters", "-w", f)
-			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-			var stdout, stderr strings.Builder
-			cmd.Stdout = &stdout
-			cmd.Stderr = &stderr
-			if err := cmd.Run(); err != nil {
-				t.Fatalf("git hash-object failed: %v\nstdout=%s\nstderr=%s", err, stdout.String(), stderr.String())
-			}
-			return strings.TrimSpace(stdout.String())
-		}
-		symOID := hashBlobInRepo(repo, "../../etc/passwd")
-		runGitCmdForFindingsTest(t, repo, "update-index", "--add", "--cacheinfo", "120000,"+symOID+",docs/findings-archive.md")
-		if _, symArchErr := CheckFindingsHygiene(ctx, repo, HygieneOptions{
-			BaseRef:    "main",
-			StagedOnly: true,
-			HomeDir:    home,
-		}); !errors.Is(symArchErr, fsutil.ErrSymlinkOrJunction) {
-			t.Fatalf("staged 120000 archive symlink err = %v, want ErrSymlinkOrJunction", symArchErr)
-		}
-
-		// 4, 5, 6, 7. core.ignorecase=true staged & base-commit parity tests.
-		icRepo := newFindingsTestRepo(t, ctx, tmp, "sec10_ignorecase", installer.InitOptions{
-			Profile:      strPtr("standard"),
-			ScaffoldDocs: false,
-		})
-		initGitRepo(t, icRepo, "main")
-		runGitCmdForFindingsTest(t, icRepo, "config", "core.ignorecase", "true")
-
-		hashContent := func(content string) string {
-			t.Helper()
-			return hashBlobInRepo(icRepo, content)
-		}
-
-		runGitCmdForFindingsTest(t, icRepo, "checkout", "-b", "feat/sec10")
-
-		// (4) Stage DOCS/findings.md with missing drop reason -> FAIL!
-		missingReasonDoc := "# Findings\n\n## Current Branch\n\n| Branch | Base | Status |\n| --- | --- | --- |\n| `feat/sec10` | `main` | Open |\n\n## Round 1 Findings\n\n| ID | Triage | Bar | Status | Summary |\n| --- | --- | --- | --- | --- |\n| `F-BAD-1` | Dropped | — | Dropped | — |\n"
-		badOID := hashContent(missingReasonDoc)
-		runGitCmdForFindingsTest(t, icRepo, "update-index", "--add", "--cacheinfo", "100644,"+badOID+",DOCS/findings.md")
-		repUpper, err := CheckFindingsHygiene(ctx, icRepo, HygieneOptions{
-			BaseRef:    "main",
-			StagedOnly: true,
-			HomeDir:    home,
-		})
-		if err != nil || repUpper.OK || len(repUpper.List.MissingDropReasons) == 0 {
-			t.Fatalf("core.ignorecase=true staged DOCS/findings.md missing reason = (%+v, %v), want FAIL", repUpper, err)
-		}
-
-		// (5) Staged 120000 symlink at DOCS/findings.md -> FAIL with ErrSymlinkOrJunction!
-		runGitCmdForFindingsTest(t, icRepo, "rm", "--cached", "DOCS/findings.md")
-		icSymOID := hashContent("../../etc/passwd")
-		runGitCmdForFindingsTest(t, icRepo, "update-index", "--add", "--cacheinfo", "120000,"+icSymOID+",DOCS/findings.md")
-		if _, icSymErr := CheckFindingsHygiene(ctx, icRepo, HygieneOptions{
-			BaseRef:    "main",
-			StagedOnly: true,
-			HomeDir:    home,
-		}); !errors.Is(icSymErr, fsutil.ErrSymlinkOrJunction) {
-			t.Fatalf("core.ignorecase=true staged 120000 DOCS/findings.md err = %v, want ErrSymlinkOrJunction", icSymErr)
-		}
-	})
-
-	t.Run("PRE130B_R1_2_3_4_6_ExactStagedLsTreeAndBatchedArchives", func(t *testing.T) {
-		tmp := t.TempDir()
-		home := filepath.Join(tmp, "home")
-		if err := os.MkdirAll(home, 0o755); err != nil {
-			t.Fatal(err)
-		}
-
-		gitOut := func(dir string, stdin string, args ...string) string {
-			t.Helper()
-			cmd := exec.Command("git", args...)
-			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-			if stdin != "" {
-				cmd.Stdin = strings.NewReader(stdin)
-			}
-			var stdout, stderr strings.Builder
-			cmd.Stdout = &stdout
-			cmd.Stderr = &stderr
-			if err := cmd.Run(); err != nil {
-				t.Fatalf("git %v failed: %v\nstdout=%s\nstderr=%s", args, err, stdout.String(), stderr.String())
-			}
-			return strings.TrimSpace(stdout.String())
-		}
-		hashBlob := func(dir, content string) string {
-			t.Helper()
-			return gitOut(dir, content, "-c", "core.autocrlf=false", "hash-object", "--no-filters", "-w", "--stdin")
-		}
-
-		droppedLedger := "# Findings\n\n## Current Branch\n\n| Branch | Base | Status |\n| --- | --- | --- |\n| `main` | `main` | Completed |\n\n## Round 1 Findings\n\n| ID | Triage | Bar | Status | Summary |\n| --- | --- | --- | --- | --- |\n| `F-DROP-1` | Dropped | — | Dropped | Reason: out-of-bar noise |\n"
-		emptyLedgerFor := func(branch string) string {
-			return fmt.Sprintf("# Findings\n\n## Current Branch\n\n| Branch | Base | Status |\n| --- | --- | --- |\n| `%s` | `main` | Open |\n\n## Round 1 Findings\n\n| ID | Triage | Bar | Status | Summary |\n| --- | --- | --- | --- | --- |\n| — | — | — | — | — |\n", branch)
-		}
-		archiveWithDropped := "# Archived Findings\n\n| ID | Triage | Bar | Status | Summary |\n| --- | --- | --- | --- | --- |\n| `F-DROP-1` | Dropped | — | Dropped | Reason: out-of-bar noise |\n"
-
-		// 1. PRE130B-R1-2: Decoy directory docs/findings-archive.md/decoy.md must NOT clear
-		// deleted Dropped IDs, and staged directory docs/findings.md/clean.md must FAIL closed.
-		r2Repo := newFindingsTestRepo(t, ctx, tmp, "r1_2_exact_staged", installer.InitOptions{
-			Profile:      strPtr("standard"),
-			ScaffoldDocs: false,
-		})
-		initGitRepo(t, r2Repo, "main")
-		runGitCmdForFindingsTest(t, r2Repo, "config", "core.ignorecase", "false")
-		droppedOID := hashBlob(r2Repo, droppedLedger)
-		emptyOID := hashBlob(r2Repo, emptyLedgerFor("feat/r1-2"))
-		archiveOID := hashBlob(r2Repo, archiveWithDropped)
-		runGitCmdForFindingsTest(t, r2Repo, "update-index", "--add", "--cacheinfo", "100644,"+droppedOID+",docs/findings.md")
-		runGitCmdForFindingsTest(t, r2Repo, "commit", "-m", "commit dropped on main")
-		runGitCmdForFindingsTest(t, r2Repo, "checkout", "-b", "feat/r1-2")
-
-		// Stage removal of F-DROP-1 plus decoy directory docs/findings-archive.md/decoy.md.
-		runGitCmdForFindingsTest(t, r2Repo, "update-index", "--add", "--cacheinfo", "100644,"+emptyOID+",docs/findings.md")
-		runGitCmdForFindingsTest(t, r2Repo, "update-index", "--add", "--cacheinfo", "100644,"+archiveOID+",docs/findings-archive.md/decoy.md")
-		repDecoy, err := CheckFindingsHygiene(ctx, r2Repo, HygieneOptions{
-			BaseRef:    "main",
-			StagedOnly: true,
-			HomeDir:    home,
-		})
-		if err != nil || repDecoy.OK || len(repDecoy.DeletedDroppedIDs) != 1 {
-			t.Fatalf("PRE130B-R1-2 decoy docs/findings-archive.md/decoy.md = (%+v, %v), want FAIL with deleted F-DROP-1", repDecoy, err)
-		}
-
-		// Replace staged docs/findings.md with a directory entry docs/findings.md/clean.md -> FAIL closed!
-		runGitCmdForFindingsTest(t, r2Repo, "rm", "--cached", "docs/findings.md", "docs/findings-archive.md/decoy.md")
-		runGitCmdForFindingsTest(t, r2Repo, "update-index", "--add", "--cacheinfo", "100644,"+emptyOID+",docs/findings.md/clean.md")
-		_, dirLedgerErr := CheckFindingsHygiene(ctx, r2Repo, HygieneOptions{
-			BaseRef:    "main",
-			StagedOnly: true,
-			HomeDir:    home,
-		})
-		var fErr *FindingsError
-		if !errors.As(dirLedgerErr, &fErr) || !strings.Contains(dirLedgerErr.Error(), "staged directory exists") {
-			t.Fatalf("PRE130B-R1-2 staged docs/findings.md/clean.md err = %v, want *FindingsError mentioning staged directory exists", dirLedgerErr)
-		}
-
-		// 2. PRE130B-R1-3: Base commit with 120000 symlink at docs/findings.md fails closed
-		// for BOTH core.ignorecase=false and core.ignorecase=true.
-		for _, icVal := range []string{"false", "true"} {
-			symRepo := newFindingsTestRepo(t, ctx, tmp, "r1_3_base_sym_"+icVal, installer.InitOptions{
-				Profile:      strPtr("standard"),
-				ScaffoldDocs: false,
-			})
-			initGitRepo(t, symRepo, "main")
-			runGitCmdForFindingsTest(t, symRepo, "config", "core.ignorecase", icVal)
-			symOID := hashBlob(symRepo, "../../etc/passwd")
-			cleanOID := hashBlob(symRepo, emptyLedgerFor("feat/sym-"+icVal))
-			runGitCmdForFindingsTest(t, symRepo, "update-index", "--add", "--cacheinfo", "120000,"+symOID+",docs/findings.md")
-			runGitCmdForFindingsTest(t, symRepo, "commit", "-m", "commit base symlink")
-			runGitCmdForFindingsTest(t, symRepo, "checkout", "-b", "feat/sym-"+icVal)
-			runGitCmdForFindingsTest(t, symRepo, "update-index", "--add", "--cacheinfo", "100644,"+cleanOID+",docs/findings.md")
-			if _, symErr := CheckFindingsHygiene(ctx, symRepo, HygieneOptions{
-				BaseRef:    "main",
-				StagedOnly: true,
-				HomeDir:    home,
-			}); !errors.Is(symErr, fsutil.ErrSymlinkOrJunction) {
-				t.Fatalf("PRE130B-R1-3 base 120000 symlink (ignorecase=%s) err = %v, want ErrSymlinkOrJunction", icVal, symErr)
-			}
-		}
-
-		// 4. PRE130B-R1-4: UTF-8 multi-byte case-folding (U+212A Kelvin 'K' <-> 'k',
-		// U+017F long-s 'ſ' <-> 's') in prescreens.ToRepoRel.
-		if rel, inside := prescreens.ToRepoRel("\u212a/findings/archive/old.md", "k/findings/archive", true); !inside || rel != "old.md" {
-			t.Fatalf("ToRepoRel(Kelvin->k) = (%q, %v), want (old.md, true)", rel, inside)
-		}
-		if rel, inside := prescreens.ToRepoRel("k/f", "\u212a/f", true); !inside || rel != "." {
-			t.Fatalf("ToRepoRel(k/f -> Kelvin/f) = (%q, %v), want (., true)", rel, inside)
-		}
-		if rel, inside := prescreens.ToRepoRel("\u017f/findings/archive/old.md", "s/findings/archive", true); !inside || rel != "old.md" {
-			t.Fatalf("ToRepoRel(long-s->s) = (%q, %v), want (old.md, true)", rel, inside)
-		}
-
-		// 5. PRE130B-R1-6: Staged archive OID deduplication, early stop, Phase 1 symlink
-		// preflight before early stop, and ErrBatchTotalBytesExceeded aggregate byte cap.
-		archRepo := newFindingsTestRepo(t, ctx, tmp, "r1_6_batched_archives", installer.InitOptions{
-			Profile:      strPtr("standard"),
-			ScaffoldDocs: false,
-		})
-		initGitRepo(t, archRepo, "main")
-		runGitCmdForFindingsTest(t, archRepo, "config", "core.ignorecase", "false")
-		aDropOID := hashBlob(archRepo, droppedLedger)
-		aEmptyOID := hashBlob(archRepo, emptyLedgerFor("feat/r1-6"))
-		aMatchOID := hashBlob(archRepo, archiveWithDropped)
-		aOther1OID := hashBlob(archRepo, "# Archive 1\n\n| ID | Triage | Bar | Status | Summary |\n| --- | --- | --- | --- | --- |\n| `F-OTHER-1` | Kept | #1 | Fixed | unrelated item one |\n")
-		aOther2OID := hashBlob(archRepo, "# Archive 2\n\n| ID | Triage | Bar | Status | Summary |\n| --- | --- | --- | --- | --- |\n| `F-OTHER-2` | Kept | #1 | Fixed | unrelated item two |\n")
-		aSymOID := hashBlob(archRepo, "../../etc/passwd")
-
-		runGitCmdForFindingsTest(t, archRepo, "update-index", "--add", "--cacheinfo", "100644,"+aDropOID+",docs/findings.md")
-		runGitCmdForFindingsTest(t, archRepo, "commit", "-m", "commit dropped on main")
-		runGitCmdForFindingsTest(t, archRepo, "checkout", "-b", "feat/r1-6")
-		runGitCmdForFindingsTest(t, archRepo, "update-index", "--add", "--cacheinfo", "100644,"+aEmptyOID+",docs/findings.md")
-
-		// (5a) 64 staged archive files sharing 1 blob OID -> OID deduplication yields filesRead == 1!
-		for i := 0; i < 64; i++ {
-			rel := fmt.Sprintf("docs/findings/archive/a_%02d.md", i)
-			runGitCmdForFindingsTest(t, archRepo, "update-index", "--add", "--cacheinfo", "100644,"+aMatchOID+","+rel)
-		}
-		archSnap, err := gitutil.NewStagedSnapshot(archRepo, "", false)
-		if err != nil {
-			t.Fatalf("NewStagedSnapshot: %v", err)
-		}
-		missingDedup := map[string]bool{"f-drop-1": true}
-		dedupRead, err := resolveStagedArchiveDirMissingIDs(ctx, archSnap, "docs/findings/archive", missingDedup, 4*MaxFindingsFileBytes)
-		if err != nil || dedupRead != 1 || len(missingDedup) != 0 {
-			t.Fatalf("PRE130B-R1-6 64-file OID dedup = (read=%d, missing=%v, err=%v), want (read=1, empty, nil)", dedupRead, missingDedup, err)
-		}
-		repDedup, err := CheckFindingsHygiene(ctx, archRepo, HygieneOptions{
-			BaseRef:    "main",
-			StagedOnly: true,
-			HomeDir:    home,
-		})
-		if err != nil || !repDedup.OK {
-			t.Fatalf("PRE130B-R1-6 CheckFindingsHygiene 64-file dedup = (%+v, %v), want OK", repDedup, err)
-		}
-
-		// (5b) 3 distinct archive blobs: 01_match.md resolves F-DROP-1 -> early stop reads ONLY 1 blob!
-		runGitCmdForFindingsTest(t, archRepo, "read-tree", "--empty")
-		runGitCmdForFindingsTest(t, archRepo, "update-index", "--add", "--cacheinfo", "100644,"+aEmptyOID+",docs/findings.md")
-		runGitCmdForFindingsTest(t, archRepo, "update-index", "--add", "--cacheinfo", "100644,"+aMatchOID+",docs/findings/archive/01_match.md")
-		runGitCmdForFindingsTest(t, archRepo, "update-index", "--add", "--cacheinfo", "100644,"+aOther1OID+",docs/findings/archive/02_other.md")
-		runGitCmdForFindingsTest(t, archRepo, "update-index", "--add", "--cacheinfo", "100644,"+aOther2OID+",docs/findings/archive/03_other.md")
-		archSnapEarly, _ := gitutil.NewStagedSnapshot(archRepo, "", false)
-		missingEarly := map[string]bool{"f-drop-1": true}
-		earlyRead, err := resolveStagedArchiveDirMissingIDs(ctx, archSnapEarly, "docs/findings/archive", missingEarly, 4*MaxFindingsFileBytes)
-		if err != nil || earlyRead != 1 || len(missingEarly) != 0 {
-			t.Fatalf("PRE130B-R1-6 early stop = (read=%d, missing=%v, err=%v), want (read=1, empty, nil)", earlyRead, missingEarly, err)
-		}
-
-		// (5c) Phase 1 symlink preflight STILL catches 99_link.md even when 01_match.md would resolve F-DROP-1!
-		runGitCmdForFindingsTest(t, archRepo, "update-index", "--add", "--cacheinfo", "120000,"+aSymOID+",docs/findings/archive/99_link.md")
-		archSnapSym, _ := gitutil.NewStagedSnapshot(archRepo, "", false)
-		if _, symDirErr := resolveStagedArchiveDirMissingIDs(ctx, archSnapSym, "docs/findings/archive", map[string]bool{"f-drop-1": true}, 4*MaxFindingsFileBytes); !errors.Is(symDirErr, fsutil.ErrSymlinkOrJunction) {
-			t.Fatalf("PRE130B-R1-6 Phase 1 symlink preflight err = %v, want ErrSymlinkOrJunction", symDirErr)
-		}
-
-		// (5d) Aggregate byte cap wraps gitutil.ErrBatchTotalBytesExceeded!
-		runGitCmdForFindingsTest(t, archRepo, "rm", "--cached", "docs/findings/archive/01_match.md", "docs/findings/archive/99_link.md")
-		archSnapCap, _ := gitutil.NewStagedSnapshot(archRepo, "", false)
-		if _, capErr := resolveStagedArchiveDirMissingIDs(ctx, archSnapCap, "docs/findings/archive", map[string]bool{"f-drop-1": true}, 64); !errors.Is(capErr, gitutil.ErrBatchTotalBytesExceeded) {
-			t.Fatalf("PRE130B-R1-6 aggregate byte cap err = %v, want wrapping ErrBatchTotalBytesExceeded", capErr)
-		}
-	})
-
 	t.Run("IsKnownSummaryFileExtCanonicalLanguageParity", func(t *testing.T) {
 		// Every extension in all 27 canonical languages and 9 companion format families must be recognized.
 		for _, cap := range prescreens.CommentSyntaxLanguageRegistry {
@@ -4217,210 +3812,6 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 		}
 	})
 
-	t.Run("CommitRefInspectionArchivesSymlinksAndPerBranch", func(t *testing.T) {
-		repo := newFindingsTestRepo(t, ctx, tmp, "hygiene_commit_ref", installer.InitOptions{
-			Profile:      strPtr("strict"),
-			ScaffoldDocs: true,
-		})
-		initGitRepo(t, repo, "main")
-		findingsPath := filepath.Join(repo, "docs", "findings.md")
-		baseDoc := "# Findings & Sweep Log\n\n" +
-			"## Active Branch Steps & Kept Findings\n\n| ID | Triage | Bar | Status | Summary |\n| --- | --- | --- | --- | --- |\n" +
-			"| `D-BASE-1` | Dropped | — | Dropped | Retained base drop |\n"
-		if err := os.WriteFile(findingsPath, []byte(baseDoc), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		runGitCmdForFindingsTest(t, repo, "add", ".")
-		runGitCmdForFindingsTest(t, repo, "commit", "-m", "base dropped")
-
-		// Reject conflicting StagedOnly + CommitRef and invalid CommitRef syntax.
-		if _, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{
-			StagedOnly: true,
-			CommitRef:  "HEAD",
-			HomeDir:    home,
-		}); err == nil {
-			t.Fatal("expected StagedOnly + CommitRef to fail closed")
-		}
-		if _, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{
-			CommitRef: "HEAD:evil",
-			HomeDir:   home,
-		}); err == nil {
-			t.Fatal("expected CommitRef containing ':' to fail closed")
-		}
-
-		// Commit an Open, uncompleted findings.md on feat/commit-check, then overwrite working tree with a clean completed ledger.
-		runGitCmdForFindingsTest(t, repo, "checkout", "-b", "feat/commit-check")
-		dirtyCommitted := "# Findings & Sweep Log\n\n" +
-			"## Current Branch Overview\n\n| Branch | Status |\n| --- | --- |\n| `feat/commit-check` | In progress |\n\n" +
-			"## Active Branch Steps & Kept Findings\n\n| ID | Triage | Bar | Status | Summary |\n| --- | --- | --- | --- | --- |\n" +
-			"| `R1-1` | Keep | Bug | Open | Unresolved committed bug |\n" +
-			"| `D-BASE-1` | Dropped | — | Dropped | Retained base drop |\n"
-		if err := os.WriteFile(findingsPath, []byte(dirtyCommitted), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		runGitCmdForFindingsTest(t, repo, "add", "docs/findings.md")
-		runGitCmdForFindingsTest(t, repo, "commit", "-m", "commit open findings")
-		openRes, err := gitutil.RunGit(ctx, repo, "rev-parse", "HEAD")
-		if err != nil {
-			t.Fatalf("rev-parse HEAD: %v", err)
-		}
-		openSHA := strings.TrimSpace(openRes.Stdout)
-
-		cleanCompleted := "# Findings & Sweep Log\n\n" +
-			"## Current Branch Overview\n\n| Branch | Status |\n| --- | --- |\n| `feat/commit-check` | Completed |\n\n" +
-			"## Active Branch Steps & Kept Findings\n\n| ID | Triage | Bar | Status | Summary |\n| --- | --- | --- | --- | --- |\n" +
-			"| `D-BASE-1` | Dropped | — | Dropped | Retained base drop |\n\n" +
-			"## Completed Branches\n\n| Branch | Completed | Summary |\n| --- | --- | --- |\n| `feat/commit-check` | Dec 22, 2026 | Clean |\n"
-		if err := os.WriteFile(findingsPath, []byte(cleanCompleted), 0o644); err != nil {
-			t.Fatal(err)
-		}
-
-		// CommitRef must inspect openSHA and ignore clean working-tree docs/findings.md.
-		repOpen, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{
-			BaseRef:              "main",
-			CommitRef:            openSHA,
-			Branch:               "feat/commit-check",
-			RequireZeroOpen:      true,
-			RequireCompleted:     true,
-			RequireClearedActive: true,
-			HomeDir:              home,
-		})
-		if err != nil {
-			t.Fatalf("CheckFindingsHygiene(CommitRef=openSHA): %v", err)
-		}
-		if repOpen.OK || !strings.Contains(repOpen.Check.Detail, "1 open finding(s)") || !repOpen.MissingCompletionStamp {
-			t.Fatalf("expected CommitRef to see committed open/uncompleted ledger, got %+v", repOpen)
-		}
-
-		// Committed archive retention: remove D-BASE-1 from active ledger in a commit.
-		// Uncommitted working-tree archive must NOT satisfy CommitRef, whereas committed archive MUST.
-		noDropDoc := "# Findings & Sweep Log\n\n" +
-			"## Current Branch Overview\n\n| Branch | Status |\n| --- | --- |\n| `feat/commit-check` | Completed |\n\n" +
-			"## Active Branch Steps & Kept Findings\n\n| ID | Triage | Bar | Status | Summary |\n| --- | --- | --- | --- | --- |\n" +
-			"| — | — | — | — | None |\n\n" +
-			"## Completed Branches\n\n| Branch | Completed | Summary |\n| --- | --- | --- |\n| `feat/commit-check` | Dec 22, 2026 | Clean |\n"
-		if err := os.WriteFile(findingsPath, []byte(noDropDoc), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		runGitCmdForFindingsTest(t, repo, "add", "docs/findings.md")
-		runGitCmdForFindingsTest(t, repo, "commit", "-m", "drop removed without committed archive")
-		missingArchRes, err := gitutil.RunGit(ctx, repo, "rev-parse", "HEAD")
-		if err != nil {
-			t.Fatalf("rev-parse HEAD: %v", err)
-		}
-		missingArchSHA := strings.TrimSpace(missingArchRes.Stdout)
-
-		archiveFile := filepath.Join(repo, "docs", "findings", "archive", "2026-12.md")
-		if err := os.MkdirAll(filepath.Dir(archiveFile), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(archiveFile, []byte("## Dropped Findings\n\n| ID | Status | Reason |\n| --- | --- | --- |\n| `D-BASE-1` | Dropped | Archived |\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-
-		repMissingArch, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{
-			BaseRef:   "main",
-			CommitRef: missingArchSHA,
-			Branch:    "feat/commit-check",
-			HomeDir:   home,
-		})
-		if err != nil {
-			t.Fatalf("CheckFindingsHygiene(missingArchSHA): %v", err)
-		}
-		if repMissingArch.OK || !reflect.DeepEqual(repMissingArch.DeletedDroppedIDs, []string{"D-BASE-1"}) {
-			t.Fatalf("uncommitted working-tree archive must not satisfy CommitRef, got %+v", repMissingArch)
-		}
-
-		runGitCmdForFindingsTest(t, repo, "add", "docs/findings/archive/2026-12.md")
-		runGitCmdForFindingsTest(t, repo, "commit", "-m", "commit archive")
-		withArchRes, err := gitutil.RunGit(ctx, repo, "rev-parse", "HEAD")
-		if err != nil {
-			t.Fatalf("rev-parse HEAD: %v", err)
-		}
-		withArchSHA := strings.TrimSpace(withArchRes.Stdout)
-		// Delete working-tree archive to prove CommitRef reads committed archive tree, not disk.
-		if err := os.Remove(archiveFile); err != nil {
-			t.Fatal(err)
-		}
-		repWithArch, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{
-			BaseRef:              "main",
-			CommitRef:            withArchSHA,
-			Branch:               "feat/commit-check",
-			RequireZeroOpen:      true,
-			RequireCompleted:     true,
-			RequireClearedActive: true,
-			HomeDir:              home,
-		})
-		if err != nil || !repWithArch.OK || len(repWithArch.DeletedDroppedIDs) != 0 {
-			t.Fatalf("committed archive should satisfy CommitRef even after working-tree removal, got err=%v rep=%+v", err, repWithArch)
-		}
-
-		// Committed 120000 symlink at docs/findings.md fails closed with fsutil.ErrSymlinkOrJunction.
-		runGitCmdForFindingsTest(t, repo, "checkout", "-b", "feat/symlink-commit", "main")
-		symTargetFile := filepath.Join(tmp, "sym_target.txt")
-		if err := os.WriteFile(symTargetFile, []byte("/etc/passwd"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		symBlobRes, err := gitutil.RunGit(ctx, repo, "hash-object", "-w", symTargetFile)
-		if err != nil {
-			t.Fatalf("hash-object symlink target: %v", err)
-		}
-		symBlobOID := strings.TrimSpace(symBlobRes.Stdout)
-		runGitCmdForFindingsTest(t, repo, "update-index", "--add", "--cacheinfo", "120000,"+symBlobOID+",docs/findings.md")
-		runGitCmdForFindingsTest(t, repo, "commit", "-m", "commit symlink findings")
-		symRes, err := gitutil.RunGit(ctx, repo, "rev-parse", "HEAD")
-		if err != nil {
-			t.Fatalf("rev-parse HEAD: %v", err)
-		}
-		symSHA := strings.TrimSpace(symRes.Stdout)
-		if _, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{
-			BaseRef:   "main",
-			CommitRef: symSHA,
-			Branch:    "feat/symlink-commit",
-			HomeDir:   home,
-		}); !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-			t.Fatalf("expected fsutil.ErrSymlinkOrJunction for committed 120000 symlink, got: %v", err)
-		}
-
-		// Per-branch directory mode in CommitRef (ignoring working-tree edits).
-		pbRepo := newFindingsTestRepo(t, ctx, tmp, "hygiene_commit_ref_pb", installer.InitOptions{
-			Profile:      strPtr("strict"),
-			DocsFindings: strPtr("docs/findings"),
-			ScaffoldDocs: true,
-		})
-		initGitRepo(t, pbRepo, "main")
-		runGitCmdForFindingsTest(t, pbRepo, "checkout", "-b", "feat/pb-commit")
-		pbFile := filepath.Join(pbRepo, "docs", "findings", "feat-pb-commit.md")
-		pbCompleted := "# Sweep Log: `feat/pb-commit`\n\n| Branch | Status |\n| --- | --- |\n| `feat/pb-commit` | Completed |\n\n" +
-			"## Kept Findings\n\n| ID | Status | Summary |\n| --- | --- |\n| `PB-1` | Fixed | Fixed in commit |\n"
-		if err := os.WriteFile(pbFile, []byte(pbCompleted), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		runGitCmdForFindingsTest(t, pbRepo, "add", ".")
-		runGitCmdForFindingsTest(t, pbRepo, "commit", "-m", "commit completed per-branch ledger")
-		pbCommitRes, err := gitutil.RunGit(ctx, pbRepo, "rev-parse", "HEAD")
-		if err != nil {
-			t.Fatalf("rev-parse HEAD: %v", err)
-		}
-		pbCommitSHA := strings.TrimSpace(pbCommitRes.Stdout)
-		// Corrupt working tree with an Open row to prove CommitRef reads committed tree.
-		if err := os.WriteFile(pbFile, []byte("# Sweep Log\n\n| ID | Status | Summary |\n| --- | --- | --- |\n| `PB-OPEN` | Open | Working tree noise |\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		repPBCommit, err := CheckFindingsHygiene(ctx, pbRepo, HygieneOptions{
-			BaseRef:              "main",
-			CommitRef:            pbCommitSHA,
-			Branch:               "feat/pb-commit",
-			RequireZeroOpen:      true,
-			RequireCompleted:     true,
-			RequireClearedActive: true,
-			HomeDir:              home,
-		})
-		if err != nil || !repPBCommit.OK || repPBCommit.List == nil || repPBCommit.List.StorageMode != "per_branch_dir" {
-			t.Fatalf("expected CommitRef per_branch_dir PASS ignoring working-tree edits, got err=%v rep=%+v", err, repPBCommit)
-		}
-	})
-
 	t.Run("InjectedEnvAndPlatformGlobalExternal", func(t *testing.T) {
 		extRepo := filepath.Join(tmp, "hygiene_injected_env_repo")
 		if err := os.MkdirAll(extRepo, 0o755); err != nil {
@@ -4578,433 +3969,6 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 		}
 	})
 
-	t.Run("R2_1_CommitTreeIgnorecaseStickySymlinkAndArchives", func(t *testing.T) {
-		t.Parallel()
-		icTmp := t.TempDir()
-		icHome := filepath.Join(icTmp, "home")
-		if err := os.MkdirAll(icHome, 0o755); err != nil {
-			t.Fatal(err)
-		}
-
-		gitEnvOut := func(dir string, extraEnv []string, stdin string, args ...string) string {
-			t.Helper()
-			cmd := exec.Command("git", args...)
-			cmd.Dir = dir
-			cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0",
-				"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com",
-				"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com",
-			), extraEnv...)
-			if stdin != "" {
-				cmd.Stdin = strings.NewReader(stdin)
-			}
-			var stdout, stderr strings.Builder
-			cmd.Stdout = &stdout
-			cmd.Stderr = &stderr
-			if err := cmd.Run(); err != nil {
-				t.Fatalf("git %v failed: %v\nstdout=%s\nstderr=%s", args, err, stdout.String(), stderr.String())
-			}
-			return strings.TrimSpace(stdout.String())
-		}
-		hashBlob := func(dir, content string) string {
-			t.Helper()
-			return gitEnvOut(dir, nil, content, "-c", "core.autocrlf=false", "hash-object", "--no-filters", "-w", "--stdin")
-		}
-		// commitSyntheticTree creates a commit directly in the object DB using an isolated
-		// GIT_INDEX_FILE with core.ignorecase=false so colliding/mixed-case tree entries
-		// work identically across Linux, macOS, and Windows.
-		commitSyntheticTree := func(dir, parentSHA, msg string, entries [][3]string) string {
-			t.Helper()
-			idxFile := filepath.Join(t.TempDir(), "synthetic.index")
-			env := []string{"GIT_INDEX_FILE=" + idxFile}
-			for _, ent := range entries {
-				gitEnvOut(dir, env, "", "-c", "core.ignorecase=false", "update-index", "--add", "--cacheinfo", ent[0]+","+ent[1]+","+ent[2])
-			}
-			treeOID := gitEnvOut(dir, env, "", "write-tree")
-			commitArgs := []string{"commit-tree", treeOID, "-m", msg}
-			if parentSHA != "" {
-				commitArgs = append(commitArgs, "-p", parentSHA)
-			}
-			return gitEnvOut(dir, nil, "", commitArgs...)
-		}
-
-		openDoc := "# Findings & Sweep Log\n\n" +
-			"## Current Branch Overview\n\n| Branch | Status |\n| --- | --- |\n| `feat/ic` | In progress |\n\n" +
-			"## Active Branch Steps & Kept Findings\n\n| ID | Triage | Bar | Status | Summary |\n| --- | --- | --- | --- | --- |\n" +
-			"| `IC-OPEN-1` | Keep | Bug | Open | Unresolved case-mismatched bug |\n" +
-			"| `D-IC-1` | Dropped | — | Dropped | Intentional baseline drop |\n"
-		cleanCompletedDoc := "# Findings & Sweep Log\n\n" +
-			"## Current Branch Overview\n\n| Branch | Status |\n| --- | --- |\n| `feat/ic` | Completed |\n\n" +
-			"## Active Branch Steps & Kept Findings\n\n| ID | Triage | Bar | Status | Summary |\n| --- | --- | --- | --- | --- |\n" +
-			"| `D-IC-1` | Dropped | — | Dropped | Intentional baseline drop |\n\n" +
-			"## Completed Branches\n\n| Branch | Completed | Summary |\n| --- | --- | --- |\n| `feat/ic` | Dec 22, 2026 | Clean |\n"
-		deletedDropDoc := "# Findings & Sweep Log\n\n" +
-			"## Current Branch Overview\n\n| Branch | Status |\n| --- | --- |\n| `feat/ic` | Completed |\n\n" +
-			"## Active Branch Steps & Kept Findings\n\n| ID | Triage | Bar | Status | Summary |\n| --- | --- | --- | --- | --- |\n" +
-			"| — | — | — | — | None |\n\n" +
-			"## Completed Branches\n\n| Branch | Completed | Summary |\n| --- | --- | --- |\n| `feat/ic` | Dec 22, 2026 | Clean |\n"
-		archiveWithDrop := "## Dropped Findings\n\n| ID | Status | Reason |\n| --- | --- | --- |\n| `D-IC-1` | Dropped | Archived drop |\n"
-		baseDroppedDoc := "# Findings & Sweep Log\n\n" +
-			"## Active Branch Steps & Kept Findings\n\n| ID | Triage | Bar | Status | Summary |\n| --- | --- | --- | --- | --- |\n" +
-			"| `D-IC-1` | Dropped | — | Dropped | Intentional baseline drop |\n"
-
-		repo := newFindingsTestRepo(t, ctx, icTmp, "r2_1_ignorecase", installer.InitOptions{
-			Profile:      strPtr("strict"),
-			ScaffoldDocs: false,
-		})
-		initGitRepo(t, repo, "main")
-		runGitCmdForFindingsTest(t, repo, "config", "core.ignorecase", "true")
-
-		tomlBytes, err := os.ReadFile(filepath.Join(repo, ".stewardkit.toml"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		tomlOID := hashBlob(repo, string(tomlBytes))
-		baseDropOID := hashBlob(repo, baseDroppedDoc)
-		openOID := hashBlob(repo, openDoc)
-		cleanOID := hashBlob(repo, cleanCompletedDoc)
-		delDropOID := hashBlob(repo, deletedDropDoc)
-		archOID := hashBlob(repo, archiveWithDrop)
-		symOID := hashBlob(repo, "/etc/passwd")
-
-		// Seed main with a case-mismatched base ledger at Docs/Findings.md containing D-IC-1.
-		mainParent := gitEnvOut(repo, nil, "", "rev-parse", "HEAD")
-		baseCommitSHA := commitSyntheticTree(repo, mainParent, "base case-mismatched dropped ledger", [][3]string{
-			{"100644", tomlOID, ".stewardkit.toml"},
-			{"100644", baseDropOID, "Docs/Findings.md"},
-		})
-		gitEnvOut(repo, nil, "", "update-ref", "refs/heads/main", baseCommitSHA)
-
-		// 1. Case-mismatched committed ledgers (Docs/findings.md and docs/Findings.md) fail hygiene on Open/uncompleted findings.
-		for _, ledgerPath := range []string{"Docs/findings.md", "docs/Findings.md"} {
-			sha := commitSyntheticTree(repo, baseCommitSHA, "open "+ledgerPath, [][3]string{
-				{"100644", tomlOID, ".stewardkit.toml"},
-				{"100644", openOID, ledgerPath},
-			})
-			rep, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{
-				BaseRef:              "main",
-				CommitRef:            sha,
-				Branch:               "feat/ic",
-				RequireZeroOpen:      true,
-				RequireCompleted:     true,
-				RequireClearedActive: true,
-				HomeDir:              icHome,
-			})
-			if err != nil {
-				t.Fatalf("CheckFindingsHygiene(%s): unexpected err=%v", ledgerPath, err)
-			}
-			if rep.OK || !strings.Contains(rep.Check.Detail, "1 open finding(s)") || !rep.MissingCompletionStamp {
-				t.Fatalf("expected FAIL with 1 open finding & missing completion stamp for %s, got %+v", ledgerPath, rep)
-			}
-		}
-
-		// 2. Case-mismatched base-commit ledger (Docs/Findings.md on main) catches deleted committed Dropped row D-IC-1.
-		delDropSHA := commitSyntheticTree(repo, baseCommitSHA, "delete dropped without archive", [][3]string{
-			{"100644", tomlOID, ".stewardkit.toml"},
-			{"100644", delDropOID, "Docs/findings.md"},
-		})
-		repDelDrop, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{
-			BaseRef:              "main",
-			CommitRef:            delDropSHA,
-			Branch:               "feat/ic",
-			RequireZeroOpen:      true,
-			RequireCompleted:     true,
-			RequireClearedActive: true,
-			HomeDir:              icHome,
-		})
-		if err != nil {
-			t.Fatalf("CheckFindingsHygiene(deleted drop): unexpected err=%v", err)
-		}
-		if repDelDrop.OK || !reflect.DeepEqual(repDelDrop.DeletedDroppedIDs, []string{"D-IC-1"}) {
-			t.Fatalf("expected DeletedDroppedIDs=[D-IC-1] against case-mismatched base ledger, got %+v", repDelDrop)
-		}
-
-		// Nonexistent BaseRef still degrades gracefully when CommitRef ledger is clean.
-		cleanSHA := commitSyntheticTree(repo, baseCommitSHA, "clean completed", [][3]string{
-			{"100644", tomlOID, ".stewardkit.toml"},
-			{"100644", cleanOID, "Docs/findings.md"},
-		})
-		repMissingBase, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{
-			BaseRef:              "nonexistent-base-ref",
-			CommitRef:            cleanSHA,
-			Branch:               "feat/ic",
-			RequireZeroOpen:      true,
-			RequireCompleted:     true,
-			RequireClearedActive: true,
-			HomeDir:              icHome,
-		})
-		if err != nil || !repMissingBase.OK {
-			t.Fatalf("nonexistent BaseRef should degrade gracefully, got err=%v rep=%+v", err, repMissingBase)
-		}
-
-		// 3. Committed 120000 symlinks (standalone AND colliding with clean exact-case docs/findings.md) fail closed with ErrSymlinkOrJunction.
-		symlinkCases := []struct {
-			name    string
-			entries [][3]string
-		}{
-			{
-				name: "standalone_Docs_symlink",
-				entries: [][3]string{
-					{"100644", tomlOID, ".stewardkit.toml"},
-					{"120000", symOID, "Docs"},
-				},
-			},
-			{
-				name: "standalone_docs_Findings_symlink",
-				entries: [][3]string{
-					{"100644", tomlOID, ".stewardkit.toml"},
-					{"120000", symOID, "docs/Findings.md"},
-				},
-			},
-			{
-				name: "colliding_Docs_symlink_and_clean_exact_case",
-				entries: [][3]string{
-					{"100644", tomlOID, ".stewardkit.toml"},
-					{"120000", symOID, "Docs"},
-					{"100644", cleanOID, "docs/findings.md"},
-				},
-			},
-			{
-				name: "colliding_docs_Findings_symlink_and_clean_exact_case",
-				entries: [][3]string{
-					{"100644", tomlOID, ".stewardkit.toml"},
-					{"100644", cleanOID, "docs/findings.md"},
-					{"120000", symOID, "docs/Findings.md"},
-				},
-			},
-		}
-		for _, tc := range symlinkCases {
-			sha := commitSyntheticTree(repo, baseCommitSHA, tc.name, tc.entries)
-			_, symErr := CheckFindingsHygiene(ctx, repo, HygieneOptions{
-				BaseRef:   "main",
-				CommitRef: sha,
-				Branch:    "feat/ic",
-				HomeDir:   icHome,
-			})
-			var fe *FindingsError
-			if !errors.As(symErr, &fe) || !errors.Is(symErr, fsutil.ErrSymlinkOrJunction) {
-				t.Fatalf("%s: expected *FindingsError wrapping ErrSymlinkOrJunction, got %v", tc.name, symErr)
-			}
-		}
-
-		// Base commit with colliding 120000 symlink also fails closed in resolveBaseBlobOID.
-		badBaseSymSHA := commitSyntheticTree(repo, mainParent, "base colliding symlink", [][3]string{
-			{"100644", tomlOID, ".stewardkit.toml"},
-			{"100644", baseDropOID, "docs/findings.md"},
-			{"120000", symOID, "docs/Findings.md"},
-		})
-		if _, baseSymErr := CheckFindingsHygiene(ctx, repo, HygieneOptions{
-			DiffBase:  badBaseSymSHA,
-			CommitRef: cleanSHA,
-			Branch:    "feat/ic",
-			HomeDir:   icHome,
-		}); !errors.Is(baseSymErr, fsutil.ErrSymlinkOrJunction) {
-			t.Fatalf("colliding base-commit symlink err = %v, want ErrSymlinkOrJunction", baseSymErr)
-		}
-
-		// Ambiguous non-symlink case collision fails closed with FindingsError.
-		ambigSHA := commitSyntheticTree(repo, baseCommitSHA, "ambiguous non-symlink", [][3]string{
-			{"100644", tomlOID, ".stewardkit.toml"},
-			{"100644", cleanOID, "docs/findings.md"},
-			{"100644", openOID, "docs/Findings.md"},
-		})
-		_, ambigErr := CheckFindingsHygiene(ctx, repo, HygieneOptions{
-			BaseRef:   "main",
-			CommitRef: ambigSHA,
-			Branch:    "feat/ic",
-			HomeDir:   icHome,
-		})
-		var ambigFE *FindingsError
-		if !errors.As(ambigErr, &ambigFE) || !strings.Contains(ambigErr.Error(), "ambiguous case-colliding") {
-			t.Fatalf("ambiguous case-colliding entries err = %v, want *FindingsError mentioning ambiguous case-colliding", ambigErr)
-		}
-
-		// 4. Case-mismatched committed archives preserve Dropped IDs, skip 040000 decoy dir at single-file archive path, and reject symlinked archive dirs.
-		singleArchSHA := commitSyntheticTree(repo, baseCommitSHA, "case-mismatched single archive", [][3]string{
-			{"100644", tomlOID, ".stewardkit.toml"},
-			{"100644", delDropOID, "Docs/findings.md"},
-			{"100644", archOID, "Docs/findings-archive.md"},
-		})
-		repSingleArch, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{
-			BaseRef:              "main",
-			CommitRef:            singleArchSHA,
-			Branch:               "feat/ic",
-			RequireZeroOpen:      true,
-			RequireCompleted:     true,
-			RequireClearedActive: true,
-			HomeDir:              icHome,
-		})
-		if err != nil || !repSingleArch.OK || len(repSingleArch.DeletedDroppedIDs) != 0 {
-			t.Fatalf("case-mismatched Docs/findings-archive.md should preserve D-IC-1, got err=%v rep=%+v", err, repSingleArch)
-		}
-
-		dirArchSHA := commitSyntheticTree(repo, baseCommitSHA, "case-mismatched dir archive", [][3]string{
-			{"100644", tomlOID, ".stewardkit.toml"},
-			{"100644", delDropOID, "Docs/findings.md"},
-			{"100644", archOID, "Docs/findings/archive/2026-12.md"},
-		})
-		repDirArch, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{
-			BaseRef:              "main",
-			CommitRef:            dirArchSHA,
-			Branch:               "feat/ic",
-			RequireZeroOpen:      true,
-			RequireCompleted:     true,
-			RequireClearedActive: true,
-			HomeDir:              icHome,
-		})
-		if err != nil || !repDirArch.OK || len(repDirArch.DeletedDroppedIDs) != 0 {
-			t.Fatalf("case-mismatched Docs/findings/archive/2026-12.md should preserve D-IC-1, got err=%v rep=%+v", err, repDirArch)
-		}
-
-		// 040000 directory at Docs/findings-archive.md is skipped gracefully (does not error, does not clear D-IC-1).
-		decoyDirArchSHA := commitSyntheticTree(repo, baseCommitSHA, "decoy dir at single archive path", [][3]string{
-			{"100644", tomlOID, ".stewardkit.toml"},
-			{"100644", delDropOID, "Docs/findings.md"},
-			{"100644", archOID, "Docs/findings-archive.md/decoy.md"},
-		})
-		repDecoyDir, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{
-			BaseRef:   "main",
-			CommitRef: decoyDirArchSHA,
-			Branch:    "feat/ic",
-			HomeDir:   icHome,
-		})
-		if err != nil {
-			t.Fatalf("040000 directory at Docs/findings-archive.md should skip gracefully without error, got err=%v", err)
-		}
-		if repDecoyDir.OK || !reflect.DeepEqual(repDecoyDir.DeletedDroppedIDs, []string{"D-IC-1"}) {
-			t.Fatalf("decoy dir at Docs/findings-archive.md must not clear D-IC-1, got %+v", repDecoyDir)
-		}
-
-		// Symlinked archive directory (Docs/findings/Archive 120000) fails closed with ErrSymlinkOrJunction.
-		symArchDirSHA := commitSyntheticTree(repo, baseCommitSHA, "symlinked archive dir", [][3]string{
-			{"100644", tomlOID, ".stewardkit.toml"},
-			{"100644", delDropOID, "Docs/findings.md"},
-			{"120000", symOID, "Docs/findings/Archive"},
-		})
-		if _, symArchDirErr := CheckFindingsHygiene(ctx, repo, HygieneOptions{
-			BaseRef:   "main",
-			CommitRef: symArchDirSHA,
-			Branch:    "feat/ic",
-			HomeDir:   icHome,
-		}); !errors.Is(symArchDirErr, fsutil.ErrSymlinkOrJunction) {
-			t.Fatalf("symlinked archive dir Docs/findings/Archive err = %v, want ErrSymlinkOrJunction", symArchDirErr)
-		}
-
-		// 5. Monorepo subpath (SubDir/docs/findings.md invoked from subdir) under core.ignorecase=true.
-		monoTop := filepath.Join(icTmp, "r2_1_monorepo")
-		monoSub := filepath.Join(monoTop, "subdir")
-		if err := os.MkdirAll(monoSub, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := installer.InitRepo(ctx, monoSub, installer.InitOptions{
-			Profile:      strPtr("strict"),
-			ScaffoldDocs: false,
-		}); err != nil {
-			t.Fatalf("InitRepo monorepo subdir: %v", err)
-		}
-		initGitRepo(t, monoTop, "main")
-		runGitCmdForFindingsTest(t, monoTop, "config", "core.ignorecase", "true")
-		monoMainParent := gitEnvOut(monoTop, nil, "", "rev-parse", "HEAD")
-		monoTomlBytes, err := os.ReadFile(filepath.Join(monoSub, ".stewardkit.toml"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		monoTomlOID := hashBlob(monoTop, string(monoTomlBytes))
-		monoOpenOID := hashBlob(monoTop, openDoc)
-		monoCommitSHA := commitSyntheticTree(monoTop, monoMainParent, "monorepo mixed-case subdir open findings", [][3]string{
-			{"100644", monoTomlOID, "SubDir/.stewardkit.toml"},
-			{"100644", monoOpenOID, "SubDir/docs/findings.md"},
-		})
-		repMono, err := CheckFindingsHygiene(ctx, monoSub, HygieneOptions{
-			BaseRef:              "main",
-			CommitRef:            monoCommitSHA,
-			Branch:               "feat/ic",
-			RequireZeroOpen:      true,
-			RequireCompleted:     true,
-			RequireClearedActive: true,
-			HomeDir:              icHome,
-		})
-		if err != nil {
-			t.Fatalf("monorepo CheckFindingsHygiene(SubDir/docs/findings.md): unexpected err=%v", err)
-		}
-		if repMono.OK || !strings.Contains(repMono.Check.Detail, "1 open finding(s)") || !repMono.MissingCompletionStamp {
-			t.Fatalf("monorepo SubDir/docs/findings.md expected FAIL with open finding + missing completion, got %+v", repMono)
-		}
-	})
-
-	t.Run("PRE200_SEC_3_5_StagedMissingBlobAndAncestorSymlinks", func(t *testing.T) {
-		secTmp, secHome := newTempHome(t)
-		repo := newFindingsTestRepo(t, ctx, secTmp, "sec_staged", installer.InitOptions{
-			Profile:      strPtr("standard"),
-			ScaffoldDocs: false,
-		})
-		initGitRepo(t, repo, "main")
-
-		gitOut := func(stdin string, args ...string) string {
-			t.Helper()
-			cmd := exec.Command("git", args...)
-			cmd.Dir = repo
-			cmd.Env = append(os.Environ(),
-				"GIT_TERMINAL_PROMPT=0",
-				"GIT_AUTHOR_NAME=Test",
-				"GIT_AUTHOR_EMAIL=test@example.com",
-				"GIT_COMMITTER_NAME=Test",
-				"GIT_COMMITTER_EMAIL=test@example.com",
-			)
-			if stdin != "" {
-				cmd.Stdin = strings.NewReader(stdin)
-			}
-			out, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
-			}
-			return strings.TrimSpace(string(out))
-		}
-		hashBlob := func(content string) string {
-			t.Helper()
-			return gitOut(content, "-c", "core.autocrlf=false", "hash-object", "--no-filters", "-w", "--stdin")
-		}
-
-		// 1. PRE200-SEC-5: Staged docs/findings.md referencing a missing blob OID fails closed with ErrStagedBlobMissing.
-		missingOID := "1111111111111111111111111111111111111111"
-		gitOut("", "update-index", "--add", "--cacheinfo", "100644,"+missingOID+",docs/findings.md")
-		if _, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{
-			BaseRef:    "main",
-			StagedOnly: true,
-			HomeDir:    secHome,
-		}); !errors.Is(err, gitutil.ErrStagedBlobMissing) {
-			t.Fatalf("PRE200-SEC-5 missing staged blob OID err = %v, want ErrStagedBlobMissing", err)
-		}
-		gitOut("", "rm", "--cached", "docs/findings.md")
-
-		// 2. PRE200-SEC-3: Staged 120000 ancestor symlink at `docs` fails closed with ErrSymlinkOrJunction.
-		symOID := hashBlob("../../etc")
-		cleanDoc := "# Findings & Sweep Log\n\n## Current Branch Overview\n\n| Branch | Status |\n| --- | --- |\n| `feat/sec` | Completed |\n\n## Completed Branches\n\n| Branch | Completed | Summary |\n| --- | --- | --- |\n| `feat/sec` | Dec 22, 2026 | Clean |\n"
-		cleanOID := hashBlob(cleanDoc)
-
-		gitOut("", "config", "core.ignorecase", "false")
-		gitOut("", "update-index", "--add", "--cacheinfo", "120000,"+symOID+",docs")
-		if _, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{
-			BaseRef:    "main",
-			StagedOnly: true,
-			HomeDir:    secHome,
-		}); !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-			t.Fatalf("PRE200-SEC-3 staged 120000 ancestor `docs` err = %v, want ErrSymlinkOrJunction", err)
-		}
-		gitOut("", "rm", "--cached", "docs")
-
-		// 3. PRE200-SEC-3: Under core.ignorecase=true, colliding 120000 `Docs` alongside clean `docs/findings.md`
-		// fails closed with ErrSymlinkOrJunction.
-		gitOut("", "config", "core.ignorecase", "true")
-		gitOut("", "-c", "core.ignorecase=false", "update-index", "--add", "--cacheinfo", "100644,"+cleanOID+",docs/findings.md")
-		gitOut("", "-c", "core.ignorecase=false", "update-index", "--add", "--cacheinfo", "120000,"+symOID+",Docs")
-		if _, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{
-			BaseRef:    "main",
-			StagedOnly: true,
-			HomeDir:    secHome,
-		}); !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-			t.Fatalf("PRE200-SEC-3 core.ignorecase=true colliding `Docs` 120000 + clean `docs/findings.md` err = %v, want ErrSymlinkOrJunction", err)
-		}
-	})
 }
 
 func TestHasOpenSecurityFindingAndActiveLedger(t *testing.T) {
@@ -5251,4 +4215,105 @@ func TestFindingsHygieneAndNonConvergenceConfigModes(t *testing.T) {
 	if decRep.List == nil || !decRep.List.NonConvergenceWarning || len(decRep.List.NonConvergenceWarnings) == 0 {
 		t.Fatalf("expected populated List.NonConvergenceWarnings, got %+v", decRep.List)
 	}
+}
+
+func TestCommitModeFindingsMonorepoSubpathInvalidRefTreeAndOversize(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	home := t.TempDir()
+	repo := t.TempDir()
+	initGitRepo(t, repo, "main")
+
+	subDir := filepath.Join(repo, "apps", "svc")
+	findingsDir := filepath.Join(subDir, "docs")
+	if err := os.MkdirAll(findingsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ledger := strings.Join([]string{
+		"# Findings",
+		"",
+		"## Dropped Findings",
+		"",
+		"| ID | Status | Reason |",
+		"| --- | --- | --- |",
+		"| `D-1` | Dropped | synthetic |",
+		"",
+	}, "\n")
+	if err := os.WriteFile(filepath.Join(findingsDir, "findings.md"), []byte(ledger), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, cfgErr := config.DefaultConfigForProfile("strict")
+	if cfgErr != nil {
+		t.Fatal(cfgErr)
+	}
+	cfg.Mode = config.ModeProject
+	cfg.Docs.Findings = "docs/findings.md"
+	cfg.Git.DefaultBranch = "main"
+
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+	runGit("add", ".")
+	runGit("commit", "-m", "add monorepo findings ledger")
+
+	// 1. Monorepo subpath loads committed findings via cat-file blob.
+	loaded, err := loadCommitProjectFindings(ctx, subDir, cfg, "HEAD", ListOptions{StatusFilter: "all", Branch: strPtr("main")})
+	if err != nil {
+		t.Fatalf("monorepo loadCommitProjectFindings error: %v", err)
+	}
+	if !loaded.result.Exists || loaded.result.DroppedCount != 1 {
+		t.Fatalf("expected Exists=true DroppedCount=1 for monorepo subpath, got Exists=%v DroppedCount=%d", loaded.result.Exists, loaded.result.DroppedCount)
+	}
+
+	// 2. Directory path (tree object) returns exists=false under cat-file blob (never directory listing).
+	if _, exists, err := gitShowBounded(ctx, repo, "apps/svc", "HEAD", "docs"); err != nil || exists {
+		t.Fatalf("expected tree object to return ('', false, nil), got exists=%v err=%v", exists, err)
+	}
+
+	// 4. Oversized committed file wraps gitutil.ErrOutputTooLarge via wrapFindingsError.
+	oversize := strings.Repeat("x", int(MaxFindingsFileBytes)+16)
+	if err := os.WriteFile(filepath.Join(findingsDir, "big.md"), []byte(oversize), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", ".")
+	runGit("commit", "-m", "add oversized findings file")
+
+	_, _, overErr := gitShowBounded(ctx, repo, "apps/svc", "HEAD", "docs/big.md")
+	if overErr == nil {
+		t.Fatalf("expected oversize error from gitShowBounded")
+	}
+	var fErr *FindingsError
+	if !errors.As(overErr, &fErr) {
+		t.Errorf("expected *FindingsError wrapper, got %T: %v", overErr, overErr)
+	}
+	if !errors.Is(overErr, gitutil.ErrOutputTooLarge) {
+		t.Errorf("expected wrapped gitutil.ErrOutputTooLarge, got: %v", overErr)
+	}
+
+	// 5. Commit archive lookup respects monorepo subpath when resolving dropped IDs.
+	archiveDir := filepath.Join(findingsDir, "findings", "archive")
+	if err := os.MkdirAll(archiveDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(archiveDir, "archived.md"), []byte(ledger), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", ".")
+	runGit("commit", "-m", "add monorepo archive")
+	missing := map[string]bool{"d-1": true}
+	readCount, archErr := resolveMissingIDsFromCommitArchives(ctx, repo, "apps/svc", "HEAD", "docs/findings.md", loaded, missing)
+	if archErr != nil {
+		t.Fatalf("resolveMissingIDsFromCommitArchives error: %v", archErr)
+	}
+	if readCount != 1 || len(missing) != 0 {
+		t.Errorf("expected archive lookup to resolve d-1 (readCount=1, missing=0), got readCount=%d missing=%v", readCount, missing)
+	}
+	_ = home
 }

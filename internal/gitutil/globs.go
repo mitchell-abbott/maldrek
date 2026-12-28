@@ -78,82 +78,6 @@ func NormalizeBlockedStagedGlobPattern(pattern string) (negated, anchored, dirOn
 	return negated, anchored, dirOnly, segments
 }
 
-// SanitizeDoublestarPattern transforms pat in strictly O(len(pat)) time so it
-// is always a valid doublestar.Match pattern with gitignore/fnmatch semantics:
-//   - literal '\', '{', and '}' are escaped so brace expansion and stray
-//     backslash escapes are disabled
-//   - closed character classes '[...]' (including leading ']' after '[', '[!',
-//     or '[^') are preserved with any internal '\' escaped
-//   - unclosed '[' characters are escaped to '\[' in O(1) amortized time using
-//     a precomputed lastClose index so adversarial inputs like "*[[[[..."
-//     complete linearly without ErrBadPattern
-func SanitizeDoublestarPattern(pat string) string {
-	n := len(pat)
-	if n == 0 {
-		return ""
-	}
-	lastClose := strings.LastIndexByte(pat, ']')
-
-	// Fast path: if pat has none of '\', '{', '}', '[', return unchanged.
-	if !strings.ContainsAny(pat, `\{}[`) {
-		return pat
-	}
-
-	var b strings.Builder
-	b.Grow(n + 8)
-	for i := 0; i < n; {
-		c := pat[i]
-		switch c {
-		case '\\', '{', '}':
-			b.WriteByte('\\')
-			b.WriteByte(c)
-			i++
-		case '[':
-			j := i + 1
-			if j < n && (pat[j] == '!' || pat[j] == '^') {
-				j++
-			}
-			classStart := j
-			if classStart < n && pat[classStart] == ']' {
-				// Leading ']' right after '[', '[!', or '[^' is a literal member
-				// of the class; a closing ']' must appear strictly after it.
-				j = classStart + 1
-			}
-			if lastClose < j {
-				b.WriteString(`\[`)
-				i++
-				continue
-			}
-			closeIdx := -1
-			for k := j; k <= lastClose; k++ {
-				if pat[k] == ']' {
-					closeIdx = k
-					break
-				}
-			}
-			if closeIdx == -1 {
-				b.WriteString(`\[`)
-				i++
-				continue
-			}
-			b.WriteByte('[')
-			for k := i + 1; k < closeIdx; k++ {
-				if pat[k] == '\\' {
-					b.WriteString(`\\`)
-				} else {
-					b.WriteByte(pat[k])
-				}
-			}
-			b.WriteByte(']')
-			i = closeIdx + 1
-		default:
-			b.WriteByte(c)
-			i++
-		}
-	}
-	return b.String()
-}
-
 type compiledBlockedPattern struct {
 	negated       bool
 	dirOnly       bool
@@ -182,7 +106,7 @@ func compileBlockedPatterns(patterns []string) []compiledBlockedPattern {
 		}
 		patSegs := make([]string, len(rawSegs))
 		for i, seg := range rawSegs {
-			patSegs[i] = SanitizeDoublestarPattern(strings.ToLower(seg))
+			patSegs[i] = strings.ToLower(seg)
 		}
 
 		cp := compiledBlockedPattern{

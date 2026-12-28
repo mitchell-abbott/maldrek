@@ -272,7 +272,7 @@ func FindKitRoot(start string, lookupEnv func(string) string) (string, error) {
 		if err != nil {
 			return err
 		}
-		resolved, err := fsutil.ResolveDirStrictCycles(expanded)
+		resolved, err := fsutil.ResolveExistingPrefix(expanded)
 		if err != nil {
 			return err
 		}
@@ -335,7 +335,7 @@ func resolveRepoRoot(raw string) (string, error) {
 			Err: err,
 		}
 	}
-	resolved, err := fsutil.ResolveDirStrictCycles(expanded)
+	resolved, err := fsutil.ResolveExistingPrefix(expanded)
 	if err != nil {
 		return "", &config.ConfigError{
 			Msg: fmt.Sprintf("unable to resolve repository root %s: %s", prescreens.RedactSecretsInText(raw), prescreens.RedactSecretsInText(err.Error())),

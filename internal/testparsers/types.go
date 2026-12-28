@@ -4,7 +4,6 @@
 package testparsers
 
 import (
-	"os"
 	"strings"
 
 	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
@@ -251,54 +250,6 @@ func ReadTestFileUTF8(path string) (string, error) {
 // and normalizes CRLF/CR line endings to LF.
 func ReadTestFileUTF8Bounded(path string, maxBytes int64) (string, error) {
 	raw, err := fsutil.ReadRegularUTF8Bounded(path, maxBytes)
-	if err != nil {
-		return "", err
-	}
-	return normalizeTestSource(raw), nil
-}
-
-// ReadTestFileInRoot reads a regular UTF-8 test file strictly inside root up to
-// MaxParserReadBytes using os.Root containment (rejecting symlinks, junctions,
-// and root-escaping paths), strips an optional leading UTF-8 BOM, and normalizes
-// CRLF/CR line endings to LF.
-func ReadTestFileInRoot(root, relPath string) (string, error) {
-	return ReadTestFileInRootBounded(root, relPath, MaxParserReadBytes)
-}
-
-// ReadTestFileInRootBounded reads a regular UTF-8 test file strictly inside root
-// up to maxBytes using os.Root containment (rejecting symlinks, junctions, and
-// root-escaping paths), strips an optional leading UTF-8 BOM, and normalizes
-// CRLF/CR line endings to LF.
-func ReadTestFileInRootBounded(root, relPath string, maxBytes int64) (string, error) {
-	raw, err := fsutil.ReadRegularUTF8InRoot(root, relPath, maxBytes)
-	if err != nil {
-		return "", err
-	}
-	return normalizeTestSource(raw), nil
-}
-
-// ReadRegularUTF8InOpenRoot reads a regular UTF-8 file strictly inside an
-// already-open os.Root handle up to maxBytes without following symlinks or
-// junctions and without blocking on FIFOs. Unlike ReadTestFileInOpenRoot, it
-// returns the raw validated UTF-8 text without BOM/line-ending normalization.
-func ReadRegularUTF8InOpenRoot(rootHandle *os.Root, relPath, displayPath string, maxBytes int64) (string, error) {
-	return fsutil.ReadRegularUTF8InOpenRoot(rootHandle, relPath, displayPath, maxBytes)
-}
-
-// ReadTestFileInOpenRoot reads a regular UTF-8 test file strictly inside an
-// already-open os.Root handle up to MaxParserReadBytes without following
-// symlinks or junctions, strips an optional leading UTF-8 BOM, and normalizes
-// CRLF/CR line endings to LF.
-func ReadTestFileInOpenRoot(rootHandle *os.Root, relPath string) (string, error) {
-	return ReadTestFileInOpenRootBounded(rootHandle, relPath, MaxParserReadBytes)
-}
-
-// ReadTestFileInOpenRootBounded reads a regular UTF-8 test file strictly inside
-// an already-open os.Root handle up to maxBytes without following symlinks or
-// junctions, strips an optional leading UTF-8 BOM, and normalizes CRLF/CR line
-// endings to LF.
-func ReadTestFileInOpenRootBounded(rootHandle *os.Root, relPath string, maxBytes int64) (string, error) {
-	raw, err := ReadRegularUTF8InOpenRoot(rootHandle, relPath, relPath, maxBytes)
 	if err != nil {
 		return "", err
 	}

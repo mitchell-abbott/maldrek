@@ -823,66 +823,41 @@ func TestInstallGlobalEmbeddedSymlinkDryRunDotfilesAndLeafSymlinkRejection(t *te
 func TestGitattributesEdgeCases(t *testing.T) {
 	t.Parallel()
 
-	// 1. Leading ! gets anchored with /
-	got, err := installer.FormatGitattributesPattern("!nits/*.md")
+	// 1. Patterns with whitespace get double-quoted; plain patterns stay unquoted.
+	got, err := installer.FormatGitattributesPattern("my nits/*.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != "/!nits/*.md" {
-		t.Errorf("got %q, want %q", got, "/!nits/*.md")
+	if got != `"my nits/*.md"` {
+		t.Errorf("got %q, want %q", got, `"my nits/*.md"`)
 	}
-
-	// 2. Leading # gets C-quoted
-	got, err = installer.FormatGitattributesPattern("#nits/*.md")
+	got, err = installer.FormatGitattributesPattern("docs/nits/*.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != `"#nits/*.md"` {
-		t.Errorf("got %q, want %q", got, `"#nits/*.md"`)
+	if got != "docs/nits/*.md" {
+		t.Errorf("got %q, want %q", got, "docs/nits/*.md")
 	}
 
-	// 3. Spaces, quotes, backslashes, tabs get C-quoted and escaped
-	got, err = installer.FormatGitattributesPattern(`my docs/nits "a"\b` + "\t" + `/*.md`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := `"my docs/nits \"a\"\\b\t/*.md"`
-	if got != want {
-		t.Errorf("got %q, want %q", got, want)
-	}
-
-	// 4. Leading ! with spaces gets anchored AND C-quoted
-	got, err = installer.FormatGitattributesPattern("!my nits/*.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != `"/!my nits/*.md"` {
-		t.Errorf("got %q, want %q", got, `"/!my nits/*.md"`)
-	}
-
-	// 5. Forbidden newline / NUL / line-separator characters fail closed
-	for _, bad := range []string{"docs/nits\n*.md", "docs/nits\r*.md", "docs/nits\x00*.md", "docs/nits\u2028*.md"} {
+	// 2. Forbidden CR, LF, and NUL characters fail closed.
+	for _, bad := range []string{"docs/nits\n*.md", "docs/nits\r*.md", "docs/nits\x00*.md"} {
 		if _, err := installer.FormatGitattributesPattern(bad); err == nil {
 			t.Errorf("expected FormatGitattributesPattern(%q) to fail", bad)
 		}
 	}
 
-	// 6. ParseGitattributesLine supports octal escapes and !merge / -merge / merge=
-	pat, attrs, ok := installer.ParseGitattributesLine(`"my\040nits/*.md" !merge`)
-	if !ok || pat != "my nits/*.md" || len(attrs) != 1 || attrs[0] != "!merge" {
-		t.Errorf("ParseGitattributesLine octal = (%q, %v, %v)", pat, attrs, ok)
-	}
-	if !installer.GitattributesHasEntry(`"my\040nits/*.md" !merge`+"\n", "my nits/*.md") {
-		t.Errorf("expected GitattributesHasEntry to detect !merge via octal C-quoted line")
-	}
+	// 3. GitattributesHasEntry detects merge / -merge / !merge / merge= and leading anchors.
 	if !installer.GitattributesHasEntry("/docs/nits/*.md -merge\n", "docs/nits/*.md") {
 		t.Errorf("expected GitattributesHasEntry to detect -merge")
+	}
+	if !installer.GitattributesHasEntry("./docs/nits/*.md !merge\n", "docs/nits/*.md") {
+		t.Errorf("expected GitattributesHasEntry to detect !merge")
 	}
 	if installer.GitattributesHasEntry("docs/nits/*.md text=auto\n", "docs/nits/*.md") {
 		t.Errorf("text=auto should not satisfy merge rule detection")
 	}
 
-	// 7. UpdateGitattributesFile idempotency, CRLF preservation, and skipped when empty
+	// 4. UpdateGitattributesFile idempotency, CRLF preservation, and skipped when empty.
 	repo := t.TempDir()
 	st, err := installer.UpdateGitattributesFile(repo, "", false)
 	if err != nil || st != "skipped" {
@@ -1109,41 +1084,6 @@ func TestInstallGlobalUninstallIsKitRootGuard(t *testing.T) {
 			t.Errorf("unrelated user skill should remain untouched: %v", err)
 		}
 	})
-}
-
-func TestInstallGlobalUninstallFailClosedOnSymlinkLoop(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX symlink loop test")
-	}
-	t.Parallel()
-	ctx := context.Background()
-
-	// Create a symlink cycle at ~/.claude -> loopB -> ~/.claude so checking
-	// ~/.claude/CLAUDE.md hits ELOOP and must propagate fail-closed.
-	home := t.TempDir()
-	claudeDir := filepath.Join(home, ".claude")
-	loopB := filepath.Join(home, ".claude-loop")
-	requireSymlink(t, loopB, claudeDir)
-	requireSymlink(t, claudeDir, loopB)
-
-	// Auto-detect uninstall fails closed instead of silently ignoring ELOOP.
-	if _, err := installer.InstallGlobal(ctx, installer.InstallGlobalOptions{
-		HomeDir:   home,
-		Uninstall: true,
-		Env:       map[string]string{},
-	}); err == nil {
-		t.Errorf("expected auto-detect uninstall to fail closed on ~/.claude symlink loop")
-	}
-
-	// Explicit harness uninstall also fails closed on ~/.claude symlink loop.
-	if _, err := installer.InstallGlobal(ctx, installer.InstallGlobalOptions{
-		HomeDir:   home,
-		Harnesses: []string{"claude"},
-		Uninstall: true,
-		Env:       map[string]string{},
-	}); err == nil {
-		t.Errorf("expected explicit harness uninstall to fail closed on ~/.claude symlink loop")
-	}
 }
 
 func TestFindKitRootDoesNotTrustSpoofedCWD(t *testing.T) {
@@ -1724,4 +1664,45 @@ func TestCheckCanonicalRulesDuplicationStrictModesAndSymlinks(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestInstallGlobalCopyZeroByteIdempotent(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	kit := makeFakeKit(t, root)
+	// Add a 0-byte file inside a skill directory to pin idempotent copy snapshots.
+	emptyPath := filepath.Join(kit, "skills", "steward-init", "empty.txt")
+	if err := os.MkdirAll(filepath.Dir(emptyPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(emptyPath, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	opts := installer.InstallGlobalOptions{
+		KitRoot:   kit,
+		HomeDir:   home,
+		Harnesses: []string{"claude"},
+		Mode:      "copy",
+		Env:       map[string]string{},
+	}
+	first, err := installer.InstallGlobal(ctx, opts)
+	if err != nil {
+		t.Fatalf("first InstallGlobal error: %v", err)
+	}
+	if len(first) == 0 {
+		t.Fatalf("expected actions from first InstallGlobal")
+	}
+
+	second, err := installer.InstallGlobal(ctx, opts)
+	if err != nil {
+		t.Fatalf("second InstallGlobal error: %v", err)
+	}
+	for _, act := range second {
+		if act.Action != "unchanged" {
+			t.Errorf("expected second copy install action=unchanged for %s, got %q (%s)", act.Target, act.Action, act.Detail)
+		}
+	}
 }

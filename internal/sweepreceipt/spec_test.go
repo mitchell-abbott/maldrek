@@ -149,32 +149,6 @@ func TestReadSpecFileBoundedSecurity(t *testing.T) {
 		}
 	})
 
-	t.Run("rejects_symlink", func(t *testing.T) {
-		t.Parallel()
-		target := filepath.Join(dir, "target.md")
-		if err := os.WriteFile(target, []byte("ok"), 0o600); err != nil {
-			t.Fatalf("write: %v", err)
-		}
-		link := filepath.Join(dir, "link.md")
-		if err := os.Symlink(target, link); err != nil {
-			t.Skipf("symlink unsupported: %v", err)
-		}
-		if _, err := ReadSpecFileBounded(link); err == nil {
-			t.Fatalf("expected error for symlink")
-		}
-	})
-
-	t.Run("rejects_fifo_nonblocking", func(t *testing.T) {
-		t.Parallel()
-		fifo := filepath.Join(dir, "spec.fifo")
-		if !makeSpecTestFIFO(t, fifo) {
-			t.Skip("FIFO test is POSIX-only")
-		}
-		if _, err := ReadSpecFileBounded(fifo); err == nil {
-			t.Fatalf("expected error for FIFO")
-		}
-	})
-
 	t.Run("redacts_secrets_in_error_messages", func(t *testing.T) {
 		t.Parallel()
 		secretToken := "ghp_" + strings.Repeat("A1b2C3d4", 5)
@@ -199,7 +173,6 @@ func TestValidateArchitectSpec(t *testing.T) {
 	}
 	cfg.Bar.ProtectedFiles = []string{"docs/intent.md"}
 	cfg.Bar.BlockedNewGlobs = []string{"internal/*lex*/**", "!**/*_test.go"}
-	cfg.Bar.RatchetNoGrowthGlobs = []string{"internal/hooks/guard.go"}
 
 	minTier, minEffort := skills.DomainMinFloor("architect")
 
@@ -357,7 +330,6 @@ func TestValidateArchitectSpec(t *testing.T) {
 				"  - **Before:** old text",
 				"  - **After:** new text",
 				"- `bar.blocked_new_globs`: `internal/mylexer/lex.go`",
-				"- `bar.ratchet_no_growth_globs`: `internal/hooks/guard.go`",
 				"- **Open Decisions / Unvetted Dependencies:** Consider adding github.com/example/dep",
 				"",
 			}, "\n"),
@@ -380,7 +352,6 @@ func TestValidateArchitectSpec(t *testing.T) {
 		for _, wantSubstr := range []string{
 			"bar.protected_files",
 			"bar.blocked_new_globs",
-			"bar.ratchet_no_growth_globs",
 			`proposed new package/subsystem directory "internal/brandnewpkg"`,
 			"spec declares new packages/subsystems",
 			"open decisions or unvetted dependencies",
@@ -1072,58 +1043,6 @@ func TestArchitectSpecRound2Regressions(t *testing.T) {
 		}
 	})
 
-	t.Run("T3b_load_branch_spec_fails_closed_on_sha_or_branch_mismatch", func(t *testing.T) {
-		t.Parallel()
-		repoRoot, _, resolveOpts := makeSpecTestRepo(t)
-		cfg, err := config.DefaultConfigForProfile("strict")
-		if err != nil {
-			t.Fatalf("DefaultConfigForProfile: %v", err)
-		}
-		cfg.Mode = config.ModeProject
-		branch := "feat/integrity-check"
-		minTier, minEffort := skills.DomainMinFloor("architect")
-		seedArchitectSpawn(t, repoRoot, cfg.Mode, resolveOpts, time.Now().UTC().Add(-time.Second), "architect-model", minTier, minEffort)
-
-		saved, err := SaveBranchSpec(context.Background(), repoRoot, cfg, branch, validArchitectSpecMarkdown("", ""), SaveSpecOptions{
-			ModelTier:   minTier,
-			Effort:      minEffort,
-			ResolveOpts: resolveOpts,
-		})
-		if err != nil {
-			t.Fatalf("SaveBranchSpec: %v", err)
-		}
-
-		// 1. Tamper markdown content -> SHA mismatch must fail closed.
-		if err := os.WriteFile(saved.SpecPath, []byte(validArchitectSpecMarkdown("- Tampered\n", "")), 0o600); err != nil {
-			t.Fatalf("tamper md: %v", err)
-		}
-		if _, err := LoadBranchSpec(repoRoot, cfg.Mode, branch, resolveOpts); err == nil || !strings.Contains(err.Error(), "integrity mismatch") {
-			t.Fatalf("expected integrity mismatch error, got %v", err)
-		}
-
-		// Re-save clean, then tamper metadata branch field -> branch mismatch must fail closed.
-		seedArchitectSpawn(t, repoRoot, cfg.Mode, resolveOpts, time.Now().UTC().Add(time.Minute), "architect-model", minTier, minEffort)
-		saved, err = SaveBranchSpec(context.Background(), repoRoot, cfg, branch, validArchitectSpecMarkdown("", ""), SaveSpecOptions{
-			ModelTier:   minTier,
-			Effort:      minEffort,
-			ResolveOpts: resolveOpts,
-		})
-		if err != nil {
-			t.Fatalf("re-save: %v", err)
-		}
-		rawMeta, err := os.ReadFile(saved.MetaPath)
-		if err != nil {
-			t.Fatalf("read meta: %v", err)
-		}
-		tamperedMeta := strings.Replace(string(rawMeta), `"branch":"`+branch+`"`, `"branch":"feat/other-branch"`, 1)
-		if err := os.WriteFile(saved.MetaPath, []byte(tamperedMeta), 0o600); err != nil {
-			t.Fatalf("write tampered meta: %v", err)
-		}
-		if _, err := LoadBranchSpec(repoRoot, cfg.Mode, branch, resolveOpts); err == nil || !strings.Contains(err.Error(), "branch mismatch") {
-			t.Fatalf("expected branch mismatch error, got %v", err)
-		}
-	})
-
 	t.Run("T4_protected_dir_prefix_case_insensitive_bare_dirs_and_fail_closed_root", func(t *testing.T) {
 		t.Parallel()
 		// Direct unit test for canonical literal + dir-prefix matcher (both case-sensitive and case-insensitive).
@@ -1188,24 +1107,11 @@ func TestArchitectSpecRound2Regressions(t *testing.T) {
 			`proposed path "secretdir" matches bar.protected_files`,
 			`proposed path "internal/mylexer" matches bar.blocked_new_globs`,
 			`proposed new package/subsystem directory "internal/newpkg"`,
-			`proposed package/subsystem path "internal/filepkg" is a symlink or non-directory`,
+			`proposed package/subsystem path "internal/filepkg" is a non-directory`,
 		} {
 			if !strings.Contains(joined, want) {
 				t.Errorf("missing expected reason %q in:\n%s", want, joined)
 			}
-		}
-		if runtime.GOOS != "windows" && !strings.Contains(joined, `proposed package/subsystem path "internal/linkpkg" is a symlink or non-directory`) {
-			t.Errorf("missing symlink fail-closed reason in:\n%s", joined)
-		}
-
-		// Nonexistent repoRoot must fail closed with owner_checkin_required when internal/ paths are proposed.
-		missingRoot := filepath.Join(t.TempDir(), "nonexistent-root")
-		resMissing, err := ValidateArchitectSpec(missingRoot, cfg, validArchitectSpecMarkdown("- `internal/mdutil/mdutil.go`\n", ""), ValidateSpecOptions{ModelTier: minTier, Effort: minEffort})
-		if err != nil || !resMissing.OK {
-			t.Fatalf("ValidateArchitectSpec(missingRoot) failed: res=%+v err=%v", resMissing, err)
-		}
-		if !resMissing.OwnerCheckinRequired {
-			t.Errorf("expected fail-closed owner_checkin_required on unreadable/missing repoRoot")
 		}
 	})
 
@@ -1361,34 +1267,6 @@ func TestArchitectSpecRound2Regressions(t *testing.T) {
 		}
 	})
 
-	t.Run("T2_5_two_pass_sanitization_redacts_ansi_bidi_split_secrets", func(t *testing.T) {
-		t.Parallel()
-		prefix := "gh" + "p_"
-		partA := strings.Repeat("Xy12", 4)
-		partB := strings.Repeat("Zw34", 5)
-		splitSecret := prefix + "\x1b[31m" + partA + "\u202e" + partB
-
-		sanitizedInline := sanitizeSpecInline("token=" + splitSecret)
-		if strings.Contains(sanitizedInline, partA) || strings.Contains(sanitizedInline, partB) {
-			t.Fatalf("sanitizeSpecInline leaked split secret: %q", sanitizedInline)
-		}
-
-		show := ShowSpecResult{
-			OK:      true,
-			Mode:    config.ModeProject,
-			Exists:  true,
-			Branch:  "feat/x",
-			Content: "line1\nsecret=" + splitSecret + "\nline3",
-		}
-		rc := show.RedactedCopy()
-		if strings.Contains(rc.Content, partA) || strings.Contains(rc.Content, partB) {
-			t.Fatalf("ShowSpecResult.RedactedCopy().Content leaked split secret: %q", rc.Content)
-		}
-		if !strings.Contains(rc.Content, "line1\n") || !strings.Contains(rc.Content, "\nline3") {
-			t.Fatalf("ShowSpecResult.RedactedCopy().Content did not preserve multiline structure: %q", rc.Content)
-		}
-	})
-
 	t.Run("T2_6_goldmark_html_comment_code_preservation_and_heading_strictness", func(t *testing.T) {
 		t.Parallel()
 		repoRoot, _, _ := makeSpecTestRepo(t)
@@ -1465,20 +1343,6 @@ func TestArchitectSpecRound2Regressions(t *testing.T) {
 		if _, err := HasBranchSpec(repoRoot, cfg.Mode, branch, resolveOpts); err == nil || !strings.Contains(err.Error(), "integrity error") {
 			t.Fatalf("HasBranchSpec should fail closed when .md missing, got %v", err)
 		}
-
-		// Replace .md with a symlink -> HasBranchSpec MUST fail closed with error (not false, nil).
-		if runtime.GOOS != "windows" {
-			target := filepath.Join(t.TempDir(), "other.md")
-			if err := os.WriteFile(target, []byte("x"), 0o600); err != nil {
-				t.Fatalf("write target: %v", err)
-			}
-			if err := os.Symlink(target, saved.SpecPath); err != nil {
-				t.Fatalf("symlink md: %v", err)
-			}
-			if _, err := HasBranchSpec(repoRoot, cfg.Mode, branch, resolveOpts); err == nil || !strings.Contains(err.Error(), "symlink") {
-				t.Fatalf("HasBranchSpec should fail closed on symlinked .md, got %v", err)
-			}
-		}
 	})
 
 	t.Run("T2_8_case_insensitive_internal_package_detection", func(t *testing.T) {
@@ -1554,50 +1418,6 @@ func TestArchitectSpecRound2Regressions(t *testing.T) {
 			t.Fatalf("DefaultConfigForProfile: %v", err)
 		}
 		minTier, minEffort := skills.DomainMinFloor("architect")
-
-		// (a) Symlinked container root triggers owner_checkin_required with single deduplicated reason.
-		t.Run("symlink_container_root", func(t *testing.T) {
-			if runtime.GOOS == "windows" {
-				t.Skip("symlink creation requires elevated privileges on Windows")
-			}
-			repoRoot, _, _ := makeSpecTestRepo(t)
-			targetDir := t.TempDir()
-			if err := os.Symlink(targetDir, filepath.Join(repoRoot, "src")); err != nil {
-				t.Fatalf("symlink src: %v", err)
-			}
-			md := validArchitectSpecMarkdown("- `src/alpha/a.ts`\n- `src/beta/b.ts`\n", "")
-			res, err := ValidateArchitectSpec(repoRoot, cfg, md, ValidateSpecOptions{ModelTier: minTier, Effort: minEffort})
-			if err != nil || !res.OK {
-				t.Fatalf("ValidateArchitectSpec failed: res=%+v err=%v", res, err)
-			}
-			if !res.OwnerCheckinRequired {
-				t.Fatalf("expected owner_checkin_required=true for symlinked container root")
-			}
-			want := `proposed package/subsystem container path "src" is a symlink or non-directory`
-			if len(res.OwnerCheckinReasons) != 1 || res.OwnerCheckinReasons[0] != want {
-				t.Errorf("OwnerCheckinReasons = %v, want single [%q]", res.OwnerCheckinReasons, want)
-			}
-		})
-
-		// (b) & (c) Non-directory regular file at container root with multiple proposed paths emits ONE deduplicated reason.
-		t.Run("regular_file_container_root_deduplicated", func(t *testing.T) {
-			repoRoot, _, _ := makeSpecTestRepo(t)
-			if err := os.WriteFile(filepath.Join(repoRoot, "src"), []byte("not a dir"), 0o600); err != nil {
-				t.Fatalf("write src file: %v", err)
-			}
-			md := validArchitectSpecMarkdown("- `src/alpha/a.ts`\n- `src/beta/b.ts`\n", "")
-			res, err := ValidateArchitectSpec(repoRoot, cfg, md, ValidateSpecOptions{ModelTier: minTier, Effort: minEffort})
-			if err != nil || !res.OK {
-				t.Fatalf("ValidateArchitectSpec failed: res=%+v err=%v", res, err)
-			}
-			if !res.OwnerCheckinRequired {
-				t.Fatalf("expected owner_checkin_required=true for non-directory container root")
-			}
-			want := `proposed package/subsystem container path "src" is a symlink or non-directory`
-			if len(res.OwnerCheckinReasons) != 1 || res.OwnerCheckinReasons[0] != want {
-				t.Errorf("OwnerCheckinReasons = %v, want single [%q]", res.OwnerCheckinReasons, want)
-			}
-		})
 
 		// (d) Genuinely absent container root still returns owner_checkin_required=false.
 		t.Run("absent_container_root_allowed", func(t *testing.T) {
@@ -1888,31 +1708,12 @@ func TestArchitectSpecRound2Regressions(t *testing.T) {
 		t0 := time.Date(2026, 12, 25, 15, 0, 0, 0, time.UTC)
 
 		if _, err := SaveBranchSpec(ctx, repo, cfg, "feat/i7b-ansi", md, SaveSpecOptions{
-			AgentID:                  "\x1b[31m\x1b[0m\u202e",
-			SubagentSpawnHooksActive: &hooksFalse,
-			ResolveOpts:              opts,
-			Now:                      func() time.Time { return t0 },
-		}); err == nil || !strings.Contains(err.Error(), "--agent-id") {
-			t.Fatalf("expected ANSI-only --agent-id to fail closed, got %v", err)
-		}
-
-		if _, err := SaveBranchSpec(ctx, repo, cfg, "feat/i7b-ansi", md, SaveSpecOptions{
 			AgentID:                  "arch-valid-1",
 			SubagentSpawnHooksActive: &hooksFalse,
 			ResolveOpts:              opts,
 			Now:                      func() time.Time { return t0.Add(time.Second) },
 		}); err != nil {
 			t.Fatalf("expected v1 save with valid --agent-id to succeed, got %v", err)
-		}
-
-		if _, err := SaveBranchSpec(ctx, repo, cfg, "feat/i7b-ansi", md, SaveSpecOptions{
-			AgentID:                  "arch-valid-2",
-			Reason:                   "\x1b[32m\x1b[0m\r\n",
-			SubagentSpawnHooksActive: &hooksFalse,
-			ResolveOpts:              opts,
-			Now:                      func() time.Time { return t0.Add(2 * time.Second) },
-		}); err == nil || !strings.Contains(err.Error(), "--reason") {
-			t.Fatalf("expected ANSI-only --reason on v2 to fail closed, got %v", err)
 		}
 	})
 
@@ -2177,31 +1978,29 @@ func TestSpecComprehensivenessGates(t *testing.T) {
 		// Empty policy lists skip cleanly.
 		cfg.Bar.ProtectedFiles = nil
 		cfg.Bar.BlockedNewGlobs = nil
-		cfg.Bar.RatchetNoGrowthGlobs = nil
 		res, err := ValidateArchitectSpec(repoRoot, cfg, validArchitectSpecMarkdown("", ""), ValidateSpecOptions{ModelTier: minTier, Effort: minEffort})
 		if err != nil || !res.OK {
 			t.Fatalf("expected OK with empty policy lists, got ok=%v errs=%v err=%v", res.OK, res.Errors, err)
 		}
 
-		// Non-empty protected/ratchet/blocked missing explicit wording must fail.
+		// Non-empty protected/blocked missing explicit wording must fail.
 		cfg.Bar.ProtectedFiles = []string{"docs/intent.md"}
 		cfg.Bar.BlockedNewGlobs = []string{"internal/mylexer/**"}
-		cfg.Bar.RatchetNoGrowthGlobs = []string{"internal/hooks/guard.go"}
 		mdMissing := validArchitectSpecMarkdown(
-			"- `docs/intent.md`\n- `internal/mylexer/lex.go`\n- `internal/hooks/guard.go`\n- New packages / subsystems: None\n",
+			"- `docs/intent.md`\n- `internal/mylexer/lex.go`\n- New packages / subsystems: None\n",
 			"- Gate E: PASS\n- **Open Decisions / Unvetted Dependencies:** None\n",
 		)
 		res, err = ValidateArchitectSpec(repoRoot, cfg, mdMissing, ValidateSpecOptions{ModelTier: minTier, Effort: minEffort})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if res.OK || len(res.Errors) < 3 {
-			t.Fatalf("expected >= 3 explicitness errors, got ok=%v errs=%v", res.OK, res.Errors)
+		if res.OK || len(res.Errors) < 2 {
+			t.Fatalf("expected >= 2 explicitness errors, got ok=%v errs=%v", res.OK, res.Errors)
 		}
 
 		// Fenced diff covering protected path + explicit keys/paths passes.
 		mdDiff := validArchitectSpecMarkdown(
-			"- `docs/intent.md`\n- `internal/mylexer/lex.go`\n- `internal/hooks/guard.go`\n- New packages / subsystems: None\n",
+			"- `docs/intent.md`\n- `internal/mylexer/lex.go`\n- New packages / subsystems: None\n",
 			strings.Join([]string{
 				"```diff",
 				"--- a/docs/intent.md",
@@ -2210,7 +2009,6 @@ func TestSpecComprehensivenessGates(t *testing.T) {
 				"+new",
 				"```",
 				"- `bar.blocked_new_globs`: `internal/mylexer/lex.go`",
-				"- `bar.ratchet_no_growth_globs`: `internal/hooks/guard.go`",
 				"- **Open Decisions / Unvetted Dependencies:** None",
 				"",
 			}, "\n"),
@@ -2227,16 +2025,13 @@ func TestSpecExplicitnessGatesLinearPrecomputationParity(t *testing.T) {
 
 	const nPaths = 80
 	var protected []string
-	var ratchet []string
 	var blocked []string
 	var diffLines []string
 	diffLines = append(diffLines, "```diff")
 	for i := range nPaths {
 		p := fmt.Sprintf("docs/protected_%02d.md", i)
-		r := fmt.Sprintf("internal/ratchet/r_%02d.go", i)
 		b := fmt.Sprintf("internal/blocked/b_%02d.go", i)
 		protected = append(protected, p)
-		ratchet = append(ratchet, r)
 		blocked = append(blocked, b)
 		if i < nPaths-2 {
 			diffLines = append(diffLines, "--- a/"+strings.ToUpper(p), "+++ b/"+strings.ToUpper(p))
@@ -2263,17 +2058,17 @@ func TestSpecExplicitnessGatesLinearPrecomputationParity(t *testing.T) {
 
 	// Policy glob explicitness parity in both case modes.
 	var hb strings.Builder
-	hb.WriteString("bar.ratchet_no_growth_globs and bar.blocked_new_globs:\n")
+	hb.WriteString("bar.blocked_new_globs:\n")
 	for i := range nPaths - 1 {
-		hb.WriteString(strings.ToUpper(ratchet[i]) + "\n" + strings.ToUpper(blocked[i]) + "\n")
+		hb.WriteString(strings.ToUpper(blocked[i]) + "\n")
 	}
-	gErrsCI := validatePolicyGlobExplicitness(hb.String(), ratchet, blocked, true)
-	if len(gErrsCI) != 2 {
-		t.Fatalf("validatePolicyGlobExplicitness(ci=true) len = %d, want 2: %v", len(gErrsCI), gErrsCI)
+	gErrsCI := validatePolicyGlobExplicitness(hb.String(), blocked, true)
+	if len(gErrsCI) != 1 {
+		t.Fatalf("validatePolicyGlobExplicitness(ci=true) len = %d, want 1: %v", len(gErrsCI), gErrsCI)
 	}
-	gErrsCS := validatePolicyGlobExplicitness(hb.String(), ratchet, blocked, false)
-	if len(gErrsCS) != 2*nPaths {
-		t.Fatalf("validatePolicyGlobExplicitness(ci=false) len = %d, want %d", len(gErrsCS), 2*nPaths)
+	gErrsCS := validatePolicyGlobExplicitness(hb.String(), blocked, false)
+	if len(gErrsCS) != nPaths {
+		t.Fatalf("validatePolicyGlobExplicitness(ci=false) len = %d, want %d", len(gErrsCS), nPaths)
 	}
 }
 

@@ -352,34 +352,34 @@ func resolveSpecPathsWithEnv(
 		var base string
 		if fsutil.IsWindowsPlatform(plat) {
 			appdata := strings.TrimSpace(lookupEnv("APPDATA"))
-			useAppData := fsutil.IsTrulyAbsoluteEnvPathForOS(appdata, plat)
+			useAppData := isAbsoluteEnvPathForOS(appdata, plat)
 			if useAppData && ambientEnv && customHome && !isContainedInHome(appdata, homePath) {
 				useAppData = false
 			}
 			if useAppData {
 				if spec.ID == "goose" {
-					base = fsutil.JoinPreservingRawSegments(appdata, []string{"Block", "goose", "config"})
+					base = filepath.Join(appdata, "Block", "goose", "config")
 				} else {
-					base = fsutil.JoinPreservingRawSegments(appdata, []string{spec.ID})
+					base = filepath.Join(appdata, spec.ID)
 				}
 			} else {
 				base = filepath.Join(homePath, ".config", spec.ID)
 			}
 		} else {
 			xdg := strings.TrimSpace(lookupEnv("XDG_CONFIG_HOME"))
-			useXDG := fsutil.IsTrulyAbsoluteEnvPathForOS(xdg, plat) ||
-				(runtime.GOOS == "windows" && fsutil.IsTrulyAbsoluteEnvPathForOS(xdg, "windows"))
+			useXDG := isAbsoluteEnvPathForOS(xdg, plat) ||
+				(runtime.GOOS == "windows" && isAbsoluteEnvPathForOS(xdg, "windows"))
 			if useXDG && ambientEnv && customHome && !isContainedInHome(xdg, homePath) {
 				useXDG = false
 			}
 			if useXDG {
-				base = fsutil.JoinPreservingRawSegments(xdg, []string{spec.ID})
+				base = filepath.Join(xdg, spec.ID)
 			} else {
 				base = filepath.Join(homePath, ".config", spec.ID)
 			}
 		}
-		globalDir := fsutil.JoinPreservingRawSegments(base, []string{"skills"})
-		globalRules := fsutil.JoinPreservingRawSegments(base, []string{"AGENTS.md"})
+		globalDir := filepath.Join(base, "skills")
+		globalRules := filepath.Join(base, "AGENTS.md")
 		return ResolvedPaths{
 			GlobalDir:           globalDir,
 			GlobalRulesPath:     globalRules,
@@ -388,8 +388,8 @@ func resolveSpecPathsWithEnv(
 
 	case "hermes":
 		hermesHome := strings.TrimSpace(lookupEnv("HERMES_HOME"))
-		useHermesHome := fsutil.IsTrulyAbsoluteEnvPathForOS(hermesHome, plat) ||
-			(!fsutil.IsWindowsPlatform(plat) && runtime.GOOS == "windows" && fsutil.IsTrulyAbsoluteEnvPathForOS(hermesHome, "windows"))
+		useHermesHome := isAbsoluteEnvPathForOS(hermesHome, plat) ||
+			(!fsutil.IsWindowsPlatform(plat) && runtime.GOOS == "windows" && isAbsoluteEnvPathForOS(hermesHome, "windows"))
 		if useHermesHome && ambientEnv && customHome && !isContainedInHome(hermesHome, homePath) {
 			useHermesHome = false
 		}
@@ -399,8 +399,8 @@ func resolveSpecPathsWithEnv(
 		} else {
 			base = filepath.Join(homePath, ".hermes")
 		}
-		globalDir := fsutil.JoinPreservingRawSegments(base, []string{"skills"})
-		globalRules := fsutil.JoinPreservingRawSegments(base, []string{"SOUL.md"})
+		globalDir := filepath.Join(base, "skills")
+		globalRules := filepath.Join(base, "SOUL.md")
 		return ResolvedPaths{
 			GlobalDir:           globalDir,
 			GlobalRulesPath:     globalRules,
@@ -580,32 +580,32 @@ func harnessRootDirs(spec Spec, paths ResolvedPaths) []string {
 	case "antigravity":
 		// GlobalDir is <home>/.gemini/config/plugins/stewardkit; require Antigravity-specific
 		// subdirs so bare ~/.gemini or Gemini-CLI-only files do not trigger Antigravity.
-		geminiRoot := fsutil.RawParentDir(fsutil.RawParentDir(fsutil.RawParentDir(paths.GlobalDir)))
+		geminiRoot := filepath.Dir(filepath.Dir(filepath.Dir(paths.GlobalDir)))
 		return []string{
-			fsutil.JoinPreservingRawSegments(geminiRoot, []string{"config"}),
-			fsutil.JoinPreservingRawSegments(geminiRoot, []string{"antigravity"}),
+			filepath.Join(geminiRoot, "config"),
+			filepath.Join(geminiRoot, "antigravity"),
 		}
 	case "pi":
 		// GlobalDir is <home>/.pi/agent/skills.
-		return []string{fsutil.RawParentDir(fsutil.RawParentDir(paths.GlobalDir))}
+		return []string{filepath.Dir(filepath.Dir(paths.GlobalDir))}
 	default:
 		if paths.GlobalAltDir != "" {
 			return []string{
-				fsutil.RawParentDir(paths.GlobalAltDir),
-				fsutil.RawParentDir(paths.GlobalDir),
+				filepath.Dir(paths.GlobalAltDir),
+				filepath.Dir(paths.GlobalDir),
 			}
 		}
-		return []string{fsutil.RawParentDir(paths.GlobalDir)}
+		return []string{filepath.Dir(paths.GlobalDir)}
 	}
 }
 
 func isHarnessInstalled(spec Spec, paths ResolvedPaths) bool {
 	if spec.ID == "gemini" {
-		geminiRoot := fsutil.RawParentDir(paths.GlobalDir)
-		return dirExistsSafe(fsutil.JoinPreservingRawSegments(geminiRoot, []string{"skills"})) ||
-			dirExistsSafe(fsutil.JoinPreservingRawSegments(geminiRoot, []string{"extensions"})) ||
-			fileExistsSafe(fsutil.JoinPreservingRawSegments(geminiRoot, []string{"settings.json"})) ||
-			fileExistsSafe(fsutil.JoinPreservingRawSegments(geminiRoot, []string{"GEMINI.md"}))
+		geminiRoot := filepath.Dir(paths.GlobalDir)
+		return dirExistsSafe(filepath.Join(geminiRoot, "skills")) ||
+			dirExistsSafe(filepath.Join(geminiRoot, "extensions")) ||
+			fileExistsSafe(filepath.Join(geminiRoot, "settings.json")) ||
+			fileExistsSafe(filepath.Join(geminiRoot, "GEMINI.md"))
 	}
 	for _, rootDir := range harnessRootDirs(spec, paths) {
 		if dirExistsSafe(rootDir) {
@@ -625,12 +625,31 @@ func fileExistsSafe(p string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
+func isAbsoluteEnvPathForOS(raw, plat string) bool {
+	if raw == "" || strings.ContainsRune(raw, 0) {
+		return false
+	}
+	if fsutil.IsWindowsPlatform(plat) {
+		if len(raw) >= 3 && raw[1] == ':' && (raw[2] == '\\' || raw[2] == '/') &&
+			((raw[0] >= 'A' && raw[0] <= 'Z') || (raw[0] >= 'a' && raw[0] <= 'z')) {
+			return true
+		}
+		if len(raw) >= 5 && (strings.HasPrefix(raw, `\\`) || strings.HasPrefix(raw, "//")) {
+			rest := strings.ReplaceAll(raw[2:], "/", `\`)
+			parts := strings.Split(rest, `\`)
+			return len(parts) >= 2 && parts[0] != "" && parts[1] != ""
+		}
+		return false
+	}
+	return strings.HasPrefix(raw, "/")
+}
+
 func isContainedInHome(raw, homeResolved string) bool {
 	expanded, err := config.ExpandUser(raw)
 	if err != nil {
 		return false
 	}
-	resolved, err := fsutil.ResolveDirStrictCycles(expanded)
+	resolved, err := fsutil.ResolveExistingPrefix(expanded)
 	if err != nil {
 		return false
 	}
@@ -659,7 +678,7 @@ func resolveHomeEnv(opts config.ResolveOptions) (plat, homePath string, customHo
 	var realHome string
 	if rawRealHome != "" {
 		var resolveErr error
-		realHome, resolveErr = fsutil.ResolveDirStrictCycles(rawRealHome)
+		realHome, resolveErr = fsutil.ResolveExistingPrefix(rawRealHome)
 		if resolveErr != nil {
 			if opts.HomeDir == "" {
 				return "", "", false, nil, fmt.Errorf("unable to resolve user home directory %s: %w", rawRealHome, resolveErr)
@@ -673,7 +692,7 @@ func resolveHomeEnv(opts config.ResolveOptions) (plat, homePath string, customHo
 		if expErr != nil {
 			return "", "", false, nil, fmt.Errorf("unable to expand home directory %s: %w", opts.HomeDir, expErr)
 		}
-		homePath, err = fsutil.ResolveDirStrictCycles(expanded)
+		homePath, err = fsutil.ResolveExistingPrefix(expanded)
 		if err != nil {
 			return "", "", false, nil, fmt.Errorf("unable to resolve home directory %s: %w", opts.HomeDir, err)
 		}

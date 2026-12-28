@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -406,11 +405,10 @@ func TestRegistryAdapterForFileAll27Languages(t *testing.T) {
 	})
 }
 
-func TestRegistryMatchAdapterInRootAndSourceHooks(t *testing.T) {
+func TestRegistryMatchAdapterAndSourceHooks(t *testing.T) {
 	t.Parallel()
 
 	tmp := t.TempDir()
-	outside := t.TempDir()
 
 	write := func(base, rel string, data []byte) string {
 		t.Helper()
@@ -426,58 +424,46 @@ func TestRegistryMatchAdapterInRootAndSourceHooks(t *testing.T) {
 
 	// Path-only matched files return hasSource=false (zero disk reads during matching).
 	pyPath := write(tmp, "tests/test_py.py", []byte("def test_ok():\n    assert True\n"))
-	adapter, src, hasSource, err := testparsers.MatchAdapterInRoot(tmp, pyPath, "tests/test_py.py")
+	adapter, src, hasSource, err := testparsers.MatchAdapter(pyPath, "tests/test_py.py")
 	if err != nil || adapter == nil || adapter.Name != "Python" || hasSource || src != "" {
-		t.Fatalf("MatchAdapterInRoot(tests/test_py.py) = (%v, %q, %v, %v), want Python/no-source", adapter, src, hasSource, err)
+		t.Fatalf("MatchAdapter(tests/test_py.py) = (%v, %q, %v, %v), want Python/no-source", adapter, src, hasSource, err)
 	}
 
 	rustInTests := write(tmp, "tests/math.rs", []byte("#[test]\nfn adds() {}\n"))
-	adapter, src, hasSource, err = testparsers.MatchAdapterInRoot(tmp, rustInTests, "tests/math.rs")
+	adapter, src, hasSource, err = testparsers.MatchAdapter(rustInTests, "tests/math.rs")
 	if err != nil || adapter == nil || adapter.Name != "Rust" || hasSource || src != "" {
-		t.Fatalf("MatchAdapterInRoot(tests/math.rs) = (%v, %q, %v, %v), want Rust/no-source", adapter, src, hasSource, err)
+		t.Fatalf("MatchAdapter(tests/math.rs) = (%v, %q, %v, %v), want Rust/no-source", adapter, src, hasSource, err)
 	}
 
-	// Content-probed Rust & Zig files outside tests/ read once via os.Root and return source.
+	// Content-probed Rust & Zig files outside tests/ read once and return source.
 	rustSrcText := "pub fn add(a: i32, b: i32) -> i32 { a + b }\n#[test]\nfn adds() {}\n"
 	rustLib := write(tmp, "src/lib.rs", []byte("\xef\xbb\xbf"+strings.ReplaceAll(rustSrcText, "\n", "\r\n")))
-	adapter, src, hasSource, err = testparsers.MatchAdapterInRoot(tmp, rustLib, "src/lib.rs")
+	adapter, src, hasSource, err = testparsers.MatchAdapter(rustLib, "src/lib.rs")
 	if err != nil || adapter == nil || adapter.Name != "Rust" || !hasSource || src != rustSrcText {
-		t.Fatalf("MatchAdapterInRoot(src/lib.rs) = (%v, %q, %v, %v), want Rust + normalized source", adapter, src, hasSource, err)
+		t.Fatalf("MatchAdapter(src/lib.rs) = (%v, %q, %v, %v), want Rust + normalized source", adapter, src, hasSource, err)
 	}
 
 	zigSrcText := "const std = @import(\"std\");\ntest \"adds\" {}\n"
 	zigLib := write(tmp, "src/math.zig", []byte(zigSrcText))
-	adapter, src, hasSource, err = testparsers.MatchAdapterInRoot(tmp, zigLib, "src/math.zig")
+	adapter, src, hasSource, err = testparsers.MatchAdapter(zigLib, "src/math.zig")
 	if err != nil || adapter == nil || adapter.Name != "Zig" || !hasSource || src != zigSrcText {
-		t.Fatalf("MatchAdapterInRoot(src/math.zig) = (%v, %q, %v, %v), want Zig + source", adapter, src, hasSource, err)
+		t.Fatalf("MatchAdapter(src/math.zig) = (%v, %q, %v, %v), want Zig + source", adapter, src, hasSource, err)
 	}
 
 	// Non-test .rs and .zig files outside tests/ do not match.
 	rustPlain := write(tmp, "src/plain.rs", []byte("pub fn plain() {}\n"))
-	if a, _, _, err := testparsers.MatchAdapterInRoot(tmp, rustPlain, "src/plain.rs"); err != nil || a != nil {
-		t.Errorf("MatchAdapterInRoot(src/plain.rs) = (%v, %v), want (nil, nil)", a, err)
+	if a, _, _, err := testparsers.MatchAdapter(rustPlain, "src/plain.rs"); err != nil || a != nil {
+		t.Errorf("MatchAdapter(src/plain.rs) = (%v, %v), want (nil, nil)", a, err)
 	}
 	zigPlain := write(tmp, "src/plain.zig", []byte("pub fn plain() void {}\n"))
-	if a, _, _, err := testparsers.MatchAdapterInRoot(tmp, zigPlain, "src/plain.zig"); err != nil || a != nil {
-		t.Errorf("MatchAdapterInRoot(src/plain.zig) = (%v, %v), want (nil, nil)", a, err)
+	if a, _, _, err := testparsers.MatchAdapter(zigPlain, "src/plain.zig"); err != nil || a != nil {
+		t.Errorf("MatchAdapter(src/plain.zig) = (%v, %v), want (nil, nil)", a, err)
 	}
 
 	// Non-UTF-8 .rs outside tests/ fails closed cleanly as non-matching (matching IsRustTestFile).
 	rustBadUTF8 := write(tmp, "src/bad.rs", []byte{0xff, 0xfe, '#', '[', 't', 'e', 's', 't', ']'})
-	if a, _, _, err := testparsers.MatchAdapterInRoot(tmp, rustBadUTF8, "src/bad.rs"); err != nil || a != nil {
-		t.Errorf("MatchAdapterInRoot(src/bad.rs) = (%v, %v), want (nil, nil)", a, err)
-	}
-
-	// Symlinked .rs outside tests/ rejected by os.Root fail-closed.
-	if runtime.GOOS != "windows" {
-		outsideRS := write(outside, "leak.rs", []byte("#[test]\nfn leaked() {}\n"))
-		linkRS := filepath.Join(tmp, "src", "link.rs")
-		if err := os.Symlink(outsideRS, linkRS); err != nil {
-			t.Fatal(err)
-		}
-		if a, _, _, err := testparsers.MatchAdapterInRoot(tmp, linkRS, "src/link.rs"); err != nil || a != nil {
-			t.Errorf("MatchAdapterInRoot(symlink src/link.rs) = (%v, %v), want (nil, nil)", a, err)
-		}
+	if a, _, _, err := testparsers.MatchAdapter(rustBadUTF8, "src/bad.rs"); err != nil || a != nil {
+		t.Errorf("MatchAdapter(src/bad.rs) = (%v, %v), want (nil, nil)", a, err)
 	}
 
 	// Python CheckDocReadersSource matches ScanPythonFileForDocReaders 1:1 on syntax errors.

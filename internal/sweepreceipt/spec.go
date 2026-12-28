@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
@@ -274,37 +275,6 @@ type SaveSpecOptions struct {
 	Now                      func() time.Time      `json:"-"`
 }
 
-// RedactedCopy returns a non-mutating copy of SaveSpecOptions with secret
-// redaction and inline control-char sanitization.
-func (o *SaveSpecOptions) RedactedCopy() SaveSpecOptions {
-	if o == nil {
-		return SaveSpecOptions{}
-	}
-	var hooksActive *bool
-	if o.SubagentSpawnHooksActive != nil {
-		v := *o.SubagentSpawnHooksActive
-		hooksActive = &v
-	}
-	return SaveSpecOptions{
-		Reason:                   sanitizeSpecInline(o.Reason),
-		ModelTier:                sanitizeSpecInline(o.ModelTier),
-		Effort:                   sanitizeSpecInline(o.Effort),
-		Harness:                  sanitizeSpecInline(o.Harness),
-		AgentID:                  truncateUTF8Runes(sanitizeSpecInline(o.AgentID), maxStampFieldRunes),
-		DryRun:                   o.DryRun,
-		SubagentSpawnHooksActive: hooksActive,
-		ResolveOpts:              o.ResolveOpts,
-		Now:                      o.Now,
-	}
-}
-
-// MarshalJSON serializes SaveSpecOptions using SetEscapeHTML(false) and
-// defense-in-depth secret redaction.
-func (o SaveSpecOptions) MarshalJSON() ([]byte, error) {
-	type saveSpecOptionsAlias SaveSpecOptions
-	return prescreens.MarshalJSONNoEscape(saveSpecOptionsAlias(o.RedactedCopy()))
-}
-
 // SaveSpecResult is the structured result returned by SaveBranchSpec.
 type SaveSpecResult struct {
 	OK                   bool                   `json:"ok"`
@@ -512,13 +482,7 @@ func (r ClearSpecResult) MarshalJSON() ([]byte, error) {
 }
 
 func sanitizeSpecInline(s string) string {
-	return mdutil.SanitizeInlineControlChars(
-		prescreens.RedactSecretsInText(
-			skills.SanitizeTerminalText(
-				prescreens.RedactSecretsInText(s),
-			),
-		),
-	)
+	return mdutil.SanitizeInlineControlChars(prescreens.RedactSecretsInText(s))
 }
 
 func sanitizeSpecInlineSlice(src []string) []string {
@@ -529,31 +493,14 @@ func sanitizeSpecInlineSlice(src []string) []string {
 	return out
 }
 
-// ReadSpecFileBounded safely reads a regular Architect Spec Markdown file at
-// filePath, rejecting symlinks/NTFS junctions, FIFOs, directories, files larger
-// than MaxArchitectSpecBytes (64 KiB), NUL bytes, and invalid UTF-8. All error
-// messages are secret-redacted.
+// ReadSpecFileBounded reads an Architect Spec Markdown file at filePath,
+// rejecting files larger than MaxArchitectSpecBytes (64 KiB), NUL bytes, and
+// invalid UTF-8. All error messages are secret-redacted.
 func ReadSpecFileBounded(filePath string) (string, error) {
 	if strings.TrimSpace(filePath) == "" {
 		return "", newReceiptError("architect spec file path must not be empty")
 	}
 	safePath := prescreens.RedactSecretsInText(filePath)
-	linfo, lerr := os.Lstat(filePath)
-	if lerr != nil {
-		return "", wrapReceiptError(
-			lerr,
-			"unable to inspect architect spec file %s: %s",
-			safePath,
-			prescreens.RedactSecretsInText(lerr.Error()),
-		)
-	}
-	if fsutil.IsInfoSymlinkOrJunction(linfo) {
-		return "", newReceiptError("refusing to read symlinked or junction architect spec file %s", safePath)
-	}
-	if !linfo.Mode().IsRegular() {
-		return "", newReceiptError("refusing to read non-regular architect spec file %s", safePath)
-	}
-
 	raw, err := fsutil.ReadRegularUTF8Bounded(filePath, MaxArchitectSpecBytes)
 	if err != nil {
 		return "", wrapReceiptError(
@@ -655,12 +602,11 @@ func ValidateArchitectSpec(
 
 	// 4. Policy checks (canonical literal/dir-prefix protected_files + ordered globs).
 	caseInsensitive := runtime.GOOS == "darwin" || runtime.GOOS == "windows"
-	var matchedProtected, matchedRatchet, matchedBlocked []string
+	var matchedProtected, matchedBlocked []string
 	if cfg != nil && len(proposedEntries) > 0 {
 		protPatterns := prescreens.NormalizeExemptPatterns(cfg.Bar.ProtectedFiles)
 		protMatcher := newSpecProtectedPathMatcher(protPatterns, caseInsensitive)
 		blockedNewMatcher := gitutil.CompileBlockedStagedGlobs(cfg.Bar.BlockedNewGlobs)
-		ratchetMatcher := gitutil.CompileBlockedStagedGlobs(cfg.Bar.RatchetNoGrowthGlobs)
 
 		for _, entry := range proposedEntries {
 			p := entry.path
@@ -679,19 +625,12 @@ func ValidateArchitectSpec(
 					safePath,
 				))
 			}
-			if ratchetMatcher != nil && (ratchetMatcher.Match(p) || (entry.isDir && ratchetMatcher.MatchDir(p))) {
-				matchedRatchet = append(matchedRatchet, p)
-				res.OwnerCheckinReasons = append(res.OwnerCheckinReasons, fmt.Sprintf(
-					"proposed path %q matches bar.ratchet_no_growth_globs",
-					safePath,
-				))
-			}
 		}
 	}
 
 	// 4b. Deterministic O(N) Spec-Comprehensiveness Gates (anti-placeholder,
 	// structural section anchors, protected-file Before/After or diff explicitness,
-	// and ratchet/blocked-new policy explicitness).
+	// and blocked-new policy explicitness).
 	for _, sectionName := range CanonicalArchitectSpecSections {
 		if body, ok := sectionBodies[sectionName]; ok && strings.TrimSpace(mdutil.StripHTMLCommentsOutsideCode(body)) != "" {
 			res.Errors = append(res.Errors, scanSpecPlaceholders(sectionName, body)...)
@@ -699,9 +638,9 @@ func ValidateArchitectSpec(
 	}
 	res.Errors = append(res.Errors, validateSpecSectionAnchors(sectionBodies, proposedEntries)...)
 	res.Errors = append(res.Errors, validateProtectedFileExplicitness(sectionBodies, matchedProtected, caseInsensitive)...)
-	res.Errors = append(res.Errors, validatePolicyGlobExplicitness(sectionBodies[CanonicalArchitectSpecSections[4]], matchedRatchet, matchedBlocked, caseInsensitive)...)
+	res.Errors = append(res.Errors, validatePolicyGlobExplicitness(sectionBodies[CanonicalArchitectSpecSections[4]], matchedBlocked, caseInsensitive)...)
 
-	// 5. New package/subsystem directory detection via os.Root (gracefully skipped if repoRoot == "").
+	// 5. New package/subsystem directory detection (gracefully skipped if repoRoot == "").
 	if strings.TrimSpace(repoRoot) != "" && len(proposedEntries) > 0 {
 		res.OwnerCheckinReasons = append(res.OwnerCheckinReasons, detectNewPackagesOrSubsystems(repoRoot, cfg, proposedEntries)...)
 	}
@@ -728,36 +667,18 @@ func ValidateArchitectSpec(
 }
 
 func scanSpecSecrets(rawMarkdown string) []string {
-	type secretKey struct {
-		line    int
-		ruleID  string
-		snippet string
-	}
-	seen := make(map[secretKey]bool)
 	var errs []string
-	candidates := []string{rawMarkdown}
-	if sanitized := skills.SanitizeMultilineTerminalText(rawMarkdown); sanitized != rawMarkdown {
-		candidates = append(candidates, sanitized)
-	}
-	for _, candidate := range candidates {
-		for _, f := range prescreens.ScanDiffSecrets(buildSyntheticSpecDiff(candidate), "", nil) {
-			lineNo := 0
-			if f.Line != nil {
-				lineNo = *f.Line
-			}
-			snippet := prescreens.RedactSecretsInText(f.Snippet)
-			key := secretKey{line: lineNo, ruleID: f.RuleID, snippet: snippet}
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			errs = append(errs, fmt.Sprintf(
-				"embedded secret detected on line %d (%s: %s)",
-				lineNo,
-				f.RuleID,
-				snippet,
-			))
+	for _, f := range prescreens.ScanDiffSecrets(buildSyntheticSpecDiff(rawMarkdown), "", nil) {
+		lineNo := 0
+		if f.Line != nil {
+			lineNo = *f.Line
 		}
+		errs = append(errs, fmt.Sprintf(
+			"embedded secret detected on line %d (%s: %s)",
+			lineNo,
+			f.RuleID,
+			prescreens.RedactSecretsInText(f.Snippet),
+		))
 	}
 	return errs
 }
@@ -977,7 +898,7 @@ func extractAndValidateSpecPaths(sectionBody string) ([]proposedPathEntry, []str
 		// Strip optional line/range suffix (`:42`, `:10-20`, `#L10`, `#L10-L20`).
 		cleaned := specPathLineSuffixRE.ReplaceAllString(tok, "")
 		// Reject explicit traversal segments (`..`) across both POSIX and Windows separators before lexical cleaning.
-		if fsutil.PathHasDotDotSegmentForOS(cleaned, "windows") {
+		if hasDotDotSegment(cleaned) {
 			errs = append(errs, fmt.Sprintf(
 				"Component & File Map contains path traversal %q",
 				sanitizeSpecInline(tok),
@@ -1089,14 +1010,27 @@ func looksLikeRepoRelativePath(norm string) bool {
 	return false
 }
 
+func hasDotDotSegment(p string) bool {
+	for _, seg := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
 func resolveEffectiveSpecRepoRoot(repoRoot string, cfg *config.Config) (string, error) {
 	expandedRepo, err := config.ExpandUser(repoRoot)
 	if err != nil {
 		return "", err
 	}
-	resolvedRepo, err := fsutil.ResolveDirStrictCycles(expandedRepo)
+	absRepo, err := filepath.Abs(expandedRepo)
 	if err != nil {
 		return "", err
+	}
+	resolvedRepo := absRepo
+	if realRepo, rerr := filepath.EvalSymlinks(absRepo); rerr == nil {
+		resolvedRepo = realRepo
 	}
 	if cfg != nil && cfg.Mode == config.ModeGlobal {
 		if gitRoot := gitutil.FindGitRootPureFS(resolvedRepo); gitRoot != "" {
@@ -1175,15 +1109,6 @@ func detectNewPackagesOrSubsystemsForOS(
 		)}
 	}
 
-	root, err := fsutil.OpenVerifiedDirRoot(effectiveRoot)
-	if err != nil {
-		return []string{fmt.Sprintf(
-			"unable to open repository root for proposed packages/subsystems (%s)",
-			prescreens.RedactSecretsInText(err.Error()),
-		)}
-	}
-	defer root.Close()
-
 	keys := make([]string, 0, len(pkgMap))
 	for k := range pkgMap {
 		keys = append(keys, k)
@@ -1202,36 +1127,23 @@ func detectNewPackagesOrSubsystemsForOS(
 		cand := pkgMap[k]
 		state, checked := containerStates[cand.container]
 		if !checked {
-			safeContainer := prescreens.RedactSecretsInText(cand.container)
-			cInfo, cErr := root.Lstat(cand.container)
+			cInfo, cErr := os.Stat(filepath.Join(effectiveRoot, cand.container))
 			switch {
 			case errors.Is(cErr, os.ErrNotExist):
 				state = containerAbsent
-			case cErr != nil:
+			case cErr != nil || !cInfo.IsDir():
 				state = containerUnsafe
-				reasons = append(reasons, fmt.Sprintf(
-					"unable to verify package/subsystem container directory %q (%s)",
-					safeContainer,
-					prescreens.SanitizeSubprocessErrorText(cErr.Error()),
-				))
-			case fsutil.IsInfoSymlinkOrJunction(cInfo) || !cInfo.IsDir():
-				state = containerUnsafe
-				reasons = append(reasons, fmt.Sprintf(
-					"proposed package/subsystem container path %q is a symlink or non-directory",
-					safeContainer,
-				))
 			default:
 				state = containerDir
 			}
 			containerStates[cand.container] = state
 		}
-		// Only check <container>/<pkg> when <container> is a verified real directory.
 		if state != containerDir {
 			continue
 		}
 		rel := cand.container + "/" + cand.pkgName
 		safeRel := prescreens.RedactSecretsInText(rel)
-		info, statErr := root.Lstat(rel)
+		info, statErr := os.Stat(filepath.Join(effectiveRoot, cand.container, cand.pkgName))
 		switch {
 		case errors.Is(statErr, os.ErrNotExist):
 			reasons = append(reasons, fmt.Sprintf("proposed new package/subsystem directory %q", safeRel))
@@ -1241,9 +1153,9 @@ func detectNewPackagesOrSubsystemsForOS(
 				safeRel,
 				prescreens.SanitizeSubprocessErrorText(statErr.Error()),
 			))
-		case fsutil.IsInfoSymlinkOrJunction(info) || !info.IsDir():
+		case !info.IsDir():
 			reasons = append(reasons, fmt.Sprintf(
-				"proposed package/subsystem path %q is a symlink or non-directory",
+				"proposed package/subsystem path %q is a non-directory",
 				safeRel,
 			))
 		}
@@ -1773,8 +1685,8 @@ func validateProtectedFileExplicitness(sectionBodies map[string]string, matchedP
 	return errs
 }
 
-func validatePolicyGlobExplicitness(hbBody string, matchedRatchet, matchedBlocked []string, caseInsensitive bool) []string {
-	if len(matchedRatchet) == 0 && len(matchedBlocked) == 0 {
+func validatePolicyGlobExplicitness(hbBody string, matchedBlocked []string, caseInsensitive bool) []string {
+	if len(matchedBlocked) == 0 {
 		return nil
 	}
 	cleaned := mdutil.StripHTMLCommentsOutsideCode(hbBody)
@@ -1783,27 +1695,9 @@ func validatePolicyGlobExplicitness(hbBody string, matchedRatchet, matchedBlocke
 	if caseInsensitive {
 		searchCleaned = lowerCleaned
 	}
-	hasRatchetKey := strings.Contains(lowerCleaned, "bar.ratchet_no_growth_globs")
 	hasBlockedKey := strings.Contains(lowerCleaned, "bar.blocked_new_globs")
 
 	var errs []string
-	seenRatchet := make(map[string]bool, len(matchedRatchet))
-	for _, p := range matchedRatchet {
-		if seenRatchet[p] {
-			continue
-		}
-		seenRatchet[p] = true
-		needle := p
-		if caseInsensitive {
-			needle = strings.ToLower(p)
-		}
-		if !hasRatchetKey || !strings.Contains(searchCleaned, needle) {
-			errs = append(errs, fmt.Sprintf(
-				`section "Hard-Blocker & Trust-Boundary Check" must explicitly name bar.ratchet_no_growth_globs and matched path %q`,
-				prescreens.RedactSecretsInText(p),
-			))
-		}
-	}
 	seenBlocked := make(map[string]bool, len(matchedBlocked))
 	for _, p := range matchedBlocked {
 		if seenBlocked[p] {

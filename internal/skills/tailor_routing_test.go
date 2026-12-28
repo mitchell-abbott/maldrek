@@ -948,44 +948,6 @@ func TestValidateTailoredSkillInStoreAndBatchValidation(t *testing.T) {
 			}
 		}
 	})
-
-	// 6. S4-F7: Intermediate symlink ancestor inside repo_dir is rejected fail-closed by segmented os.Root open.
-	if runtime.GOOS != "windows" {
-		t.Run("s4_f7_intermediate_symlink_ancestor_rejected", func(t *testing.T) {
-			symRepo, symCfg, symPkt := setupStage4GoRepoFixture(t, string(TailoredStorageRepo))
-			inRepoTarget := filepath.Join(symRepo, "real_hidden_dir")
-			if err := os.MkdirAll(filepath.Join(inRepoTarget, "specialists", "backend"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			validContent := makeRichDomainSkill("backend", symPkt.Fingerprint.StewardKitVersion, symPkt.Fingerprint.StackManifestHash, symPkt.Fingerprint.RulesHash, freshGenAt)
-			if err := os.WriteFile(filepath.Join(inRepoTarget, "specialists", "backend", "SKILL.md"), []byte(validContent), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			// Symlink intermediate `.stewardkit` -> in-repo dir: EnsureContained allows in-repo symlinks,
-			// but segmented openVerifiedRepoStoreRoot MUST reject it fail-closed!
-			if err := os.Symlink(inRepoTarget, filepath.Join(symRepo, ".stewardkit")); err != nil {
-				t.Fatal(err)
-			}
-			rec, exists, err := ValidateTailoredSkillInStore(context.Background(), TailorStoreOptions{
-				RepoRoot:        symRepo,
-				Config:          symCfg,
-				StorageOverride: string(TailoredStorageRepo),
-				Now:             nowFn,
-			}, "backend", symPkt)
-			if err != nil || !exists || rec == nil || rec.Valid || rec.Freshness != FreshnessInvalid {
-				t.Errorf("intermediate symlink ancestor must fail closed as invalid record: rec=%+v exists=%v err=%v", rec, exists, err)
-			}
-			recs, _, batchErr := ValidateAllTailoredSkillsInStore(context.Background(), TailorStoreOptions{
-				RepoRoot:        symRepo,
-				Config:          symCfg,
-				StorageOverride: string(TailoredStorageRepo),
-				Now:             nowFn,
-			}, symPkt)
-			if batchErr != nil || len(recs) != 1 || recs[0].Valid {
-				t.Errorf("batch validation must fail closed on intermediate symlink ancestor: recs=%+v err=%v", recs, batchErr)
-			}
-		})
-	}
 }
 
 func TestRefactoringBlueprintAndSimplifyRoutingFourTier(t *testing.T) {

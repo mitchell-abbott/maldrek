@@ -3,6 +3,7 @@ package skills
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -789,13 +790,15 @@ func TestGateADEValidationFloorsHardBlockersReadOnlyAndRealisticUnslopSkills(t *
 		})
 	}
 
-	// 4. Gate D HardBlockerRequiredDomains covers all 13 core domains.
+	// 4. Gate D HardBlockerRequiredDomains covers all 20 domains (18 repo-tailored + specialist-author + debugger).
 	wantHB := []string{
-		"backend", "systems-cli", "coordinator", "architect", "verifier", "specialist-author",
-		"debugger", "code-review", "security-audit", "triage", "refactoring", "testing", "auditor",
+		"architect", "auditor", "backend", "code-review", "coordinator",
+		"debugger", "devops", "documentation", "git-workflow", "performance-audit",
+		"prompt-engineering", "refactoring", "release-manager", "researcher", "security-audit",
+		"specialist-author", "systems-cli", "testing", "triage", "verifier",
 	}
-	if len(HardBlockerRequiredDomains) != 13 {
-		t.Fatalf("HardBlockerRequiredDomains count = %d, want 13", len(HardBlockerRequiredDomains))
+	if len(HardBlockerRequiredDomains) != 20 {
+		t.Fatalf("HardBlockerRequiredDomains count = %d, want 20", len(HardBlockerRequiredDomains))
 	}
 	for _, dom := range wantHB {
 		if !HardBlockerRequiredDomains[dom] {
@@ -2567,5 +2570,135 @@ flagship = ["Gemini Neon (High)"]
 	}
 	if _, err := findSec(nil, map[string]string{"STEWARDKIT_HARNESS": "unknown-harness"}); err == nil {
 		t.Errorf("ListBlueprints(invalid STEWARDKIT_HARNESS) should fail closed")
+	}
+}
+
+func TestUniversalAntiAdversarialGuardrailsAndFramingGate(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	// 1. All 38 canonical blueprints carry both universal guardrails.
+	if len(CanonicalDomains) != 38 {
+		t.Fatalf("CanonicalDomains count = %d, want 38", len(CanonicalDomains))
+	}
+	for _, dom := range CanonicalDomains {
+		bp := BlueprintForDomain(dom)
+		joined := strings.Join(bp.WorkflowGuardrails, "\n")
+		if !strings.Contains(joined, "Real-Scenario Product Scope, Anti-Adversarial Boundary, & Self-Detecting Safety Rule") {
+			t.Errorf("blueprint %q missing Anti-Adversarial guardrail", dom)
+		}
+		if !strings.Contains(joined, "User Config Sovereignty & Zero Added Friction") {
+			t.Errorf("blueprint %q missing User Config Sovereignty guardrail", dom)
+		}
+	}
+
+	// 2. RenderTailorBrief for a custom domain carries both universal guardrails.
+	brief, err := RenderTailorBrief(TailorBriefOptions{
+		Domain: "custom-widget",
+		Context: &RepoContextPacket{
+			Policy: RepoPolicyCues{
+				Mode:    config.ModeGlobal,
+				Profile: "standard",
+			},
+			Fingerprint: TailorFingerprint{
+				StewardKitVersion: "2.0.0",
+			},
+		},
+		Storage: TailoredStorageCache,
+	})
+	if err != nil {
+		t.Fatalf("RenderTailorBrief(custom-widget): %v", err)
+	}
+	if !strings.Contains(brief, "Real-Scenario Product Scope, Anti-Adversarial Boundary, & Self-Detecting Safety Rule") {
+		t.Error("RenderTailorBrief missing Anti-Adversarial guardrail")
+	}
+	if !strings.Contains(brief, "User Config Sovereignty & Zero Added Friction") {
+		t.Error("RenderTailorBrief missing User Config Sovereignty guardrail")
+	}
+
+	// 3. Specific re-scoped blueprints drop legacy adversarial/ratchet phrasing.
+	secBP := BlueprintForDomain("security-audit")
+	if strings.Contains(strings.ToLower(secBP.Mission), "adversarial, threat-model-driven") {
+		t.Errorf("security-audit mission still contains legacy adversarial framing: %q", secBP.Mission)
+	}
+	verBP := BlueprintForDomain("verifier")
+	if strings.Contains(strings.ToLower(verBP.Title), "adversarial") {
+		t.Errorf("verifier title still contains adversarial: %q", verBP.Title)
+	}
+	if strings.Contains(strings.ToLower(verBP.Mission), "adversarial proof-by-run") {
+		t.Errorf("verifier mission still contains adversarial proof-by-run: %q", verBP.Mission)
+	}
+	audBP := BlueprintForDomain("auditor")
+	if strings.Contains(strings.ToLower(audBP.Mission), "adversarial audits") {
+		t.Errorf("auditor mission still contains adversarial audits: %q", audBP.Mission)
+	}
+	archBP := BlueprintForDomain("architect")
+	if strings.Contains(strings.Join(archBP.OutputContract, "\n"), "bar.ratchet_no_growth_globs") {
+		t.Errorf("architect output contract still mentions bar.ratchet_no_growth_globs")
+	}
+
+	// 4. Gate D adversarial_mission_framing rejects legacy framing in description & H1 only, permits negated body prose.
+	const baseBody = `## Scope & Stack Context
+Repository uses Go 1.26 with go.mod, cmd/stewardkit, and internal/skills for deterministic validation and routing.
+
+## Core Invariants & Architecture Rules
+Keep validation deterministic, bounded, and linear-time with zero hand-rolled grammar parsers and zero unvetted dependencies.
+
+## Domain Failure Modes & Anti-Patterns
+Do not run adversarial, threat-model-driven theater or adversarial runtime stunts in normal developer workflows.
+
+## Security & Performance Pitfalls
+Enforce '..' path containment, bounded UTF-8 reads, atomic writes, secret redaction, and explicit error wrapping everywhere.
+
+## Testing & Verification Idioms
+Pin every failure class with deterministic table-driven Go unit tests and verify with go test -race -count=1 ./internal/skills/...
+
+## Workflow & Bar Guardrails
+Honor StewardKit Hard Bans, docs.intent truth, user-configured overrides, and strict 7-item Bar triage before delivery.
+`
+	makeSkill := func(desc, h1 string) string {
+		return fmt.Sprintf(`---
+name: stewardkit-tailored-verifier
+description: %q
+tailored: true
+domain: verifier
+recommended_model_tier: standard
+recommended_effort: high
+stewardkit_version: "2.0.0"
+stack_manifest_hash: "0123456789abcdef"
+rules_hash: "0123456789abcdef"
+generated_at: "2026-12-28T00:00:00Z"
+---
+
+%s
+
+%s`, desc, h1, baseBody)
+	}
+
+	// Clean description & H1 with negated body prose mentioning legacy phrase MUST pass.
+	okRes, err := ValidateTailoredSkillContent(ctx, "SKILL.md", makeSkill("Runtime & Acceptance Verifier Specialist", "# Runtime & Acceptance Verifier Specialist"), ValidateTailoredOptions{Domain: "verifier"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if hasIssueCode(okRes.Errors, "adversarial_mission_framing") {
+		t.Errorf("negated body prose should NOT trigger adversarial_mission_framing: %+v", okRes.Errors)
+	}
+
+	// Legacy description framing MUST fail.
+	badDescRes, err := ValidateTailoredSkillContent(ctx, "SKILL.md", makeSkill("Conduct adversarial, threat-model-driven audits", "# Security Audit Specialist"), ValidateTailoredOptions{Domain: "verifier"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !hasIssueCode(badDescRes.Errors, "adversarial_mission_framing") {
+		t.Errorf("expected adversarial_mission_framing on legacy description, got errors=%+v", badDescRes.Errors)
+	}
+
+	// Legacy H1 framing MUST fail.
+	badH1Res, err := ValidateTailoredSkillContent(ctx, "SKILL.md", makeSkill("Verifier specialist", "# Adversarial Runtime & Acceptance Verifier Specialist"), ValidateTailoredOptions{Domain: "verifier"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !hasIssueCode(badH1Res.Errors, "adversarial_mission_framing") {
+		t.Errorf("expected adversarial_mission_framing on legacy H1, got errors=%+v", badH1Res.Errors)
 	}
 }

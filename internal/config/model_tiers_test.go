@@ -105,7 +105,7 @@ func TestModelTiersEffortsAndDomainSlugSyntax(t *testing.T) {
 	}
 	invalidSlugs := []string{
 		"", "   ", "-leading", "trailing-", "double--hyphen", "Upper", "under_score",
-		"path/sep", "dot.name", "con", "nul", "prn", "aux", "com1", "lpt9",
+		"path/sep", "dot.name",
 		"steward-sweep", "steward-init", strings.Repeat("a", 65), "bad\x00slug",
 	}
 	for _, s := range invalidSlugs {
@@ -147,9 +147,9 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 
 	dictKeys := countStructKeys(reflect.TypeOf(config.ConfigDict{}), "")
 	projKeys := countStructKeys(reflect.TypeOf(config.ProjectlessConfig{}), "projectless")
-	// ConfigDict has 78 shared-valid keys + 2 personal/local-only keys (specialists.tier_map, hygiene.allow_agent_allow_once) = 80 keys.
-	if len(dictKeys) != 80 {
-		t.Errorf("ConfigDict key count = %d, want 80 (78 shared + specialists.tier_map + hygiene.allow_agent_allow_once): %v", len(dictKeys), dictKeys)
+	// ConfigDict has 77 shared-valid keys + 2 personal/local-only keys (specialists.tier_map, hygiene.allow_agent_allow_once) = 79 keys.
+	if len(dictKeys) != 79 {
+		t.Errorf("ConfigDict key count = %d, want 79 (77 shared + specialists.tier_map + hygiene.allow_agent_allow_once): %v", len(dictKeys), dictKeys)
 	}
 	if !slices.Contains(dictKeys, "specialists.tier_map") ||
 		!slices.Contains(dictKeys, "hygiene.allow_agent_allow_once") ||
@@ -447,7 +447,6 @@ security-audit = ["Gemini Carbon (High)"]
 		{"invalid_domain_upper", "[stewardkit.specialists.tier_map.antigravity.domains]\nBackend = \"m\"\n"},
 		{"invalid_domain_double_hyphen", "[stewardkit.specialists.tier_map.antigravity.domains]\n\"a--b\" = \"m\"\n"},
 		{"invalid_domain_reserved_steward", "[stewardkit.specialists.tier_map.antigravity.domains]\nsteward-sweep = \"m\"\n"},
-		{"invalid_domain_windows_con", "[stewardkit.specialists.tier_map.antigravity.domains]\ncon = \"m\"\n"},
 		{"invalid_domain_spaces", "[stewardkit.specialists.tier_map.antigravity.domains]\n\" backend \" = \"m\"\n"},
 		{"too_many_domains", tooManyDomains.String()},
 	}

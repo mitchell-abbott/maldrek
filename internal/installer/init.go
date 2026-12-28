@@ -11,7 +11,6 @@ import (
 	"github.com/mitchell-abbott/stewardkit/internal/config"
 	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
 	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
 	"github.com/mitchell-abbott/stewardkit/internal/scaffoldci"
 	"github.com/mitchell-abbott/stewardkit/internal/templates"
 )
@@ -57,32 +56,6 @@ type InitOptions struct {
 	DocsTests                    *string
 	DocsFindings                 *string
 	ScaffoldCI                   bool
-}
-
-func validateExistingAncestorDirs(rootHandle *os.Root, relPath string) error {
-	err := fsutil.ValidateExistingAncestorsInOpenRoot(rootHandle, relPath)
-	if err == nil {
-		return nil
-	}
-	safeRel := prescreens.RedactSecretsInText(relPath)
-	safeErr := prescreens.RedactSecretsInText(err.Error())
-	switch {
-	case errors.Is(err, fsutil.ErrSymlinkOrJunction):
-		return &config.ConfigError{
-			Msg: fmt.Sprintf("parent path for %s is a symlink or junction: %s", safeRel, safeErr),
-			Err: fsutil.ErrSymlinkOrJunction,
-		}
-	case errors.Is(err, fsutil.ErrNotDirectory):
-		return &config.ConfigError{
-			Msg: fmt.Sprintf("parent path for %s exists and is not a directory: %s", safeRel, safeErr),
-			Err: fsutil.ErrNotDirectory,
-		}
-	default:
-		return &config.ConfigError{
-			Msg: fmt.Sprintf("unable to inspect parent path for %s: %s", safeRel, safeErr),
-			Err: err,
-		}
-	}
 }
 
 func resolveScaffoldTarget(root string, rootExists bool, relDoc string) (string, error) {
@@ -367,25 +340,9 @@ func prevalidateInitTargets(
 			),
 		}
 	}
-	rootHandle, err := os.OpenRoot(root)
-	if err != nil {
-		return &config.ConfigError{
-			Msg: fmt.Sprintf(
-				"unable to open repository root %s: %s",
-				prescreens.RedactSecretsInText(root),
-				prescreens.RedactSecretsInText(err.Error()),
-			),
-			Err: err,
-		}
-	}
-	defer rootHandle.Close()
-
 	for _, sc := range scaffolds {
 		if _, err := fsutil.EnsureContained(root, sc.relPath); err != nil {
 			return &config.ConfigError{Msg: err.Error(), Err: err}
-		}
-		if err := validateExistingAncestorDirs(rootHandle, sc.relPath); err != nil {
-			return err
 		}
 	}
 	if opts.ScaffoldCI {
@@ -402,9 +359,6 @@ func prevalidateInitTargets(
 		targetAbs, err := fsutil.EnsureContained(root, target.RelPath)
 		if err != nil {
 			return &config.ConfigError{Msg: err.Error(), Err: err}
-		}
-		if err := validateExistingAncestorDirs(rootHandle, target.RelPath); err != nil {
-			return err
 		}
 		if info, lerr := os.Lstat(targetAbs); lerr == nil && !info.Mode().IsRegular() {
 			return &config.ConfigError{

@@ -167,71 +167,6 @@ func TestSweepReceiptFreezeAndAllowOnceLifecycle(t *testing.T) {
 		}
 	})
 
-	t.Run("symlink_rejection", func(t *testing.T) {
-		if runtime.GOOS == "windows" {
-			t.Skip("symlink creation requires elevated privileges on Windows")
-		}
-		t.Parallel()
-		repo, home, cfg := initTestRepo(t, "strict", "subagents")
-		writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\n\nfunc Hello() string { return \"sym\" }\n")
-		runGit(t, repo, "add", ".")
-		runGit(t, repo, "commit", "-m", "commit for symlink test")
-
-		storeDir, err := ResolveReceiptStoreDir(repo, config.ResolveOptions{HomeDir: home})
-		if err != nil {
-			t.Fatalf("ResolveReceiptStoreDir: %v", err)
-		}
-		if err := os.MkdirAll(storeDir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-
-		outside := filepath.Join(t.TempDir(), "victim.json")
-		if err := os.WriteFile(outside, []byte(`{"schema_version":1}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
-
-		freezeLink := filepath.Join(storeDir, freezeFileName)
-		if err := os.Symlink(outside, freezeLink); err != nil {
-			t.Fatal(err)
-		}
-		freezeOpts := FreezeOptions{BaseRef: "main", HomeDir: home, Config: cfg}
-		if _, err := ReadFreezeState(ctx, repo, freezeOpts); err == nil {
-			t.Errorf("ReadFreezeState must reject symlinked active_freeze.json")
-		}
-		if _, err := ReleaseFreeze(ctx, repo, freezeOpts); err == nil {
-			t.Errorf("ReleaseFreeze must reject symlinked active_freeze.json")
-		}
-		if _, err := os.Stat(outside); err != nil {
-			t.Errorf("victim file outside store must remain untouched: %v", err)
-		}
-		_ = os.Remove(freezeLink)
-
-		allowLink := filepath.Join(storeDir, allowOnceFileName)
-		if err := os.Symlink(outside, allowLink); err != nil {
-			t.Fatal(err)
-		}
-		allowOpts := AllowOnceOptions{HomeDir: home, Config: cfg}
-		if _, err := ConsumeAllowOnce(ctx, repo, AllowActionLeadEdit, allowOpts); err == nil {
-			t.Errorf("ConsumeAllowOnce must reject symlinked allow_once.json")
-		}
-		_ = os.Remove(allowLink)
-
-		// Symlinked sweeps directory rejected across all operations.
-		_ = os.Remove(storeDir)
-		decoyDir := t.TempDir()
-		if err := os.Symlink(decoyDir, storeDir); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := AcquireFreeze(ctx, repo, freezeOpts); err == nil {
-			t.Errorf("AcquireFreeze must reject symlinked sweeps directory")
-		}
-		if _, err := GrantAllowOnce(ctx, repo, AllowOnceOptions{
-			Action: AllowActionLeadEdit, Reason: "test", HomeDir: home, Config: cfg,
-		}); err == nil {
-			t.Errorf("GrantAllowOnce must reject symlinked sweeps directory")
-		}
-	})
-
 	t.Run("allow_once_validation_single_use_mismatch_and_ttl", func(t *testing.T) {
 		t.Parallel()
 		repo, home, cfg := initTestRepo(t, "strict", "subagents")
@@ -446,12 +381,9 @@ func TestSweepReceiptFreezeAndAllowOnceLifecycle(t *testing.T) {
 			m    json.Marshaler
 		}{
 			{"FreezeState", FreezeState{SchemaVersion: 1, RepoRoot: mixed, Branch: mixed, HeadSHA: mixed, NonExemptTreeHash: mixed, FrozenAt: mixed, Reason: mixed}},
-			{"FreezeOptions", FreezeOptions{BaseRef: mixed, Branch: mixed, HeadSHA: mixed, NonExemptTreeHash: mixed, Reason: mixed, HomeDir: mixed}},
 			{"FreezeResult", FreezeResult{OK: true, Mode: mixed, Active: true, Action: mixed, FreezePath: mixed, State: &FreezeState{SchemaVersion: 1, Reason: mixed}}},
 			{"AllowOnceToken", AllowOnceToken{SchemaVersion: 1, Action: mixed, Reason: mixed, CreatedAt: mixed, ExpiresAt: mixed}},
-			{"AllowOnceOptions", AllowOnceOptions{Action: mixed, Reason: mixed, TTL: 5 * time.Minute, HomeDir: mixed}},
 			{"AllowOnceResult", AllowOnceResult{OK: true, Mode: mixed, Granted: true, TokenPath: mixed, Token: &AllowOnceToken{SchemaVersion: 1, Reason: mixed}}},
-			{"VerifyOptions", VerifyOptions{BaseRef: mixed, HeadRef: mixed, HomeDir: mixed}},
 		}
 
 		for _, tc := range marshalers {

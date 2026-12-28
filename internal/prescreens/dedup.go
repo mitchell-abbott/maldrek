@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
@@ -668,8 +669,8 @@ var (
 // Scoping by resolved repoRoot prevents cross-talk between parallel tests.
 func ObserveDedupRepoWalkFileReads(repoRoot string, fn func(relPath string)) (restore func()) {
 	key := repoRoot
-	if resolved, err := fsutil.ResolveDirStrictCycles(repoRoot); err == nil {
-		key = resolved
+	if resolved, err := filepath.Abs(repoRoot); err == nil {
+		key = filepath.Clean(resolved)
 	}
 	dedupRepoWalkObserversMu.Lock()
 	prev, hadPrev := dedupRepoWalkObservers[key]
@@ -1656,13 +1657,11 @@ func newDedupLoadState(caseInsensitive bool) *dedupLoadState {
 	}
 }
 
-// loadRepoFile opens and tokenizes a single regular UTF-8 source file strictly inside openRoot,
+// loadRepoFile opens and tokenizes a single regular UTF-8 source file at fullPath,
 // charging attempted reads against state budgets even when rejected for NUL/invalid-UTF-8/empty.
 func loadRepoFile(
-	openRoot *os.Root,
-	openRel string,
+	fullPath string,
 	relPath string,
-	knownLinfo os.FileInfo,
 	state *dedupLoadState,
 	normExempt []string,
 	ignoreMatcher *gitutil.BlockedGlobMatcher,
@@ -1673,7 +1672,7 @@ func loadRepoFile(
 	onRawFile func(relPath, partition, content string),
 	fromRepoWalk bool,
 ) (tokenizedFile, bool) {
-	if state.BudgetExhausted() || state.IsLoaded(relPath, knownLinfo) {
+	if state.BudgetExhausted() || state.IsLoaded(relPath) {
 		return tokenizedFile{}, false
 	}
 	style, hasDedupStyle := dedupLexStyleForPath(relPath)
@@ -1698,13 +1697,12 @@ func loadRepoFile(
 		return tokenizedFile{}, false
 	}
 
-	var onRead func()
-	if fromRepoWalk {
-		onRead = func() { notifyDedupRepoWalkFileRead(state.resolvedRoot, relPath) }
-	}
-	data, ok := fsutil.ReadBudgetedRegularUTF8InOpenRoot(openRoot, openRel, relPath, knownLinfo, state.RootWalkState, onRead)
+	data, ok, _ := fsutil.ReadBudgetedRegularUTF8(fullPath, relPath, state.RootWalkState)
 	if !ok {
 		return tokenizedFile{}, false
+	}
+	if fromRepoWalk {
+		notifyDedupRepoWalkFileRead(state.resolvedRoot, relPath)
 	}
 
 	normContent := fsutil.NormalizeLineEndings(string(data))
@@ -1731,11 +1729,10 @@ func loadRepoFile(
 	return tf, true
 }
 
-// walkRepoSourceFilesStreaming traverses rootHandle strictly via os.Root, bounding visited
-// directories and entries, pruning test directories when !needTest, opening leaf files
-// directly on dirRoot (O(1) syscalls), and passing each loaded file to onFile.
+// walkRepoSourceFilesStreaming traverses resolvedRoot via WalkRepoBounded, bounding visited
+// directories and entries, pruning test directories when !needTest, and passing each loaded file to onFile.
 func walkRepoSourceFilesStreaming(
-	rootHandle *os.Root,
+	resolvedRoot string,
 	state *dedupLoadState,
 	normExempt []string,
 	ignoreMatcher *gitutil.BlockedGlobMatcher,
@@ -1746,11 +1743,11 @@ func walkRepoSourceFilesStreaming(
 	onRawFile func(relPath, partition, content string),
 	onFile func(tf tokenizedFile),
 ) {
-	if rootHandle == nil || (!needProd && !needTest && extraFileMatcher == nil && onRawFile == nil) || state.BudgetExhausted() {
+	if resolvedRoot == "" || (!needProd && !needTest && extraFileMatcher == nil && onRawFile == nil) || state.BudgetExhausted() {
 		return
 	}
 
-	fsutil.WalkRootBounded(rootHandle, fsutil.BoundedWalkOptions{
+	fsutil.WalkRepoBounded(resolvedRoot, fsutil.BoundedWalkOptions{
 		State: state.RootWalkState,
 		SkipDir: func(name, relPath string) bool {
 			if fsutil.IsDefaultSkipDir(name) {
@@ -1761,8 +1758,8 @@ func walkRepoSourceFilesStreaming(
 			}
 			return len(normExempt) > 0 && IsPathExempt(relPath, normExempt)
 		},
-		VisitFile: func(dirRoot *os.Root, name, relPath string, linfo os.FileInfo) {
-			if tf, ok := loadRepoFile(dirRoot, name, relPath, linfo, state, normExempt, ignoreMatcher, needProd, needTest, keepLines, extraFileMatcher, onRawFile, true); ok {
+		VisitFile: func(fullPath, name, relPath string, info os.FileInfo) {
+			if tf, ok := loadRepoFile(fullPath, relPath, state, normExempt, ignoreMatcher, needProd, needTest, keepLines, extraFileMatcher, onRawFile, true); ok {
 				onFile(tf)
 			}
 		},
@@ -2022,19 +2019,14 @@ func ScanDiffDedup(
 		lowerAddedByPath = buildLowerAddedByPath(diffInput.addedByPath)
 	}
 
-	var rootHandle *os.Root
 	var resolvedRoot string
 	if repoRoot != "" {
-		if rr, err := fsutil.ResolveDirStrictCycles(repoRoot); err == nil {
-			if rh, rerr := os.OpenRoot(rr); rerr == nil {
-				resolvedRoot = rr
-				rootHandle = rh
-				defer rootHandle.Close()
-			}
+		if rr, err := filepath.Abs(repoRoot); err == nil {
+			resolvedRoot = filepath.Clean(rr)
 		}
 	}
 
-	state := newDedupLoadState(caseInsensitiveSubpath)
+	state := newDedupLoadState(caseInsensitiveSubpath || runtime.GOOS == "darwin" || runtime.GOOS == "windows")
 	state.resolvedRoot = resolvedRoot
 
 	// 2. Phase 1: Load diff-touched priority paths FIRST (retaining lines ONLY for diff-touched files).
@@ -2047,9 +2039,10 @@ func ScanDiffDedup(
 	var prodFiles []tokenizedFile
 	var testFiles []tokenizedFile
 
-	if rootHandle != nil {
+	if resolvedRoot != "" {
 		for _, relPath := range priorityPaths {
-			if tf, ok := loadRepoFile(rootHandle, relPath, relPath, nil, state, normExempt, ignoreMatcher, diffInput.needProd, diffInput.needTest, true, nil, nil, false); ok {
+			fullPath := filepath.Join(resolvedRoot, filepath.FromSlash(relPath))
+			if tf, ok := loadRepoFile(fullPath, relPath, state, normExempt, ignoreMatcher, diffInput.needProd, diffInput.needTest, true, nil, nil, false); ok {
 				if tf.partition == PartitionTest {
 					testFiles = append(testFiles, tf)
 				} else {
@@ -2062,7 +2055,7 @@ func ScanDiffDedup(
 	// Bounded sparse fallback for synthetic diff-only invocations where a diff path does not exist on disk
 	// (strictly skips any path that exists on disk as symlink/junction/non-regular/binary/oversized).
 	addSyntheticMissingDiffFiles(
-		rootHandle,
+		resolvedRoot,
 		diffInput.addedByPath,
 		diffInput.addedTextByPath,
 		state,
@@ -2092,13 +2085,13 @@ func ScanDiffDedup(
 
 	// 4. Phase 3: Diff-guided streaming of untouched repo files one-by-one.
 	// Never retains lines, hashes, or hashValid for untouched files; discards non-matching files immediately.
-	if rootHandle != nil && (streamProd || streamTest) {
+	if resolvedRoot != "" && (streamProd || streamTest) {
 		var scratchHashes []uint64
 		var scratchValid []bool
 		var matchedPos []int32
 
 		walkRepoSourceFilesStreaming(
-			rootHandle,
+			resolvedRoot,
 			state,
 			normExempt,
 			ignoreMatcher,
@@ -2177,7 +2170,7 @@ func sanitizeSyntheticDiffLine(raw string) string {
 }
 
 func addSyntheticMissingDiffFiles(
-	rootHandle *os.Root,
+	resolvedRoot string,
 	addedByPath map[string]map[int]bool,
 	addedTextByPath map[string]map[int]string,
 	state *dedupLoadState,
@@ -2191,12 +2184,12 @@ func addSyntheticMissingDiffFiles(
 
 	missingPaths := make([]string, 0)
 	for p := range addedByPath {
-		if state.IsLoaded(p, nil) {
+		if state.IsLoaded(p) {
 			continue
 		}
 		// Never synthesize if the path exists on disk (e.g. skipped because symlink, binary, or oversized).
-		if rootHandle != nil {
-			_, lerr := rootHandle.Lstat(p)
+		if resolvedRoot != "" {
+			_, lerr := os.Lstat(filepath.Join(resolvedRoot, filepath.FromSlash(p)))
 			if lerr == nil || !errors.Is(lerr, os.ErrNotExist) {
 				continue
 			}
@@ -2210,7 +2203,7 @@ func addSyntheticMissingDiffFiles(
 		if state.BudgetExhausted() || synthLinesUsed >= dedupMaxSyntheticTotalLines {
 			break
 		}
-		if state.IsLoaded(p, nil) {
+		if state.IsLoaded(p) {
 			continue
 		}
 		style, ok := dedupLexStyleForPath(p)
@@ -2292,7 +2285,7 @@ func addSyntheticMissingDiffFiles(
 		state.FileCount++
 		state.TotalBytes += int64(len(joined))
 		synthLinesUsed += len(sparse)
-		state.MarkLoaded(p, nil)
+		state.MarkLoaded(p)
 
 		if !utf8.ValidString(joined) {
 			continue
@@ -2684,20 +2677,19 @@ func ScanRepoDedupClustersAndDiffWithOptions(
 		return clusters, diffFindings, false
 	}
 
-	resolvedRoot, err := fsutil.ResolveDirStrictCycles(repoRoot)
+	resolvedRoot, err := filepath.Abs(repoRoot)
 	if err != nil {
 		return clusters, diffFindings, false
 	}
-	rootHandle, err := os.OpenRoot(resolvedRoot)
-	if err != nil {
+	resolvedRoot = filepath.Clean(resolvedRoot)
+	if info, serr := os.Stat(resolvedRoot); serr != nil || !info.IsDir() {
 		return clusters, diffFindings, false
 	}
-	defer rootHandle.Close()
 
 	cfg = normalizeDedupConfig(cfg)
 	normExempt := NormalizeExemptPatterns(cfg.ExemptPatterns)
 	ignoreMatcher := gitutil.CompileBlockedStagedGlobs(cfg.IgnoreGlobs)
-	caseInsensitive := opts.CaseInsensitive || runtime.GOOS == "windows"
+	caseInsensitive := opts.CaseInsensitive || runtime.GOOS == "darwin" || runtime.GOOS == "windows"
 
 	wantDiff := false
 	var diffInput parsedDiffDedupInput
@@ -2720,7 +2712,7 @@ func ScanRepoDedupClustersAndDiffWithOptions(
 	if len(opts.SeedPaths) == 0 {
 		// Unseeded whole-repo mode (ScopeBaseline / `--scope .`): preserve exact whole-repo clustering.
 		walkRepoSourceFilesStreaming(
-			rootHandle,
+			resolvedRoot,
 			state,
 			normExempt,
 			ignoreMatcher,
@@ -2759,7 +2751,7 @@ func ScanRepoDedupClustersAndDiffWithOptions(
 			)
 		}
 
-		clusters = finalizeRepoCloneClusters(rootHandle, clusters, nil)
+		clusters = finalizeRepoCloneClusters(resolvedRoot, clusters, nil)
 		return clusters, diffFindings, state.Truncated
 	}
 
@@ -2800,10 +2792,11 @@ func ScanRepoDedupClustersAndDiffWithOptions(
 	}
 	sort.Strings(priorityPaths)
 
-	// 2. Phase 1: Load and tokenize seed/diff priority files FIRST inside os.Root
+	// 2. Phase 1: Load and tokenize seed/diff priority files FIRST
 	// (retaining lines ONLY for these bounded seed/diff files).
 	for _, relPath := range priorityPaths {
-		if tf, ok := loadRepoFile(rootHandle, relPath, relPath, nil, state, normExempt, ignoreMatcher, true, true, true, opts.ExtraFileMatcher, opts.OnFile, false); ok {
+		fullPath := filepath.Join(resolvedRoot, filepath.FromSlash(relPath))
+		if tf, ok := loadRepoFile(fullPath, relPath, state, normExempt, ignoreMatcher, true, true, true, opts.ExtraFileMatcher, opts.OnFile, false); ok {
 			tf.isClusterSeed = isClusterSeedPath(tf.path)
 			if tf.partition == PartitionTest {
 				testFiles = append(testFiles, tf)
@@ -2815,7 +2808,7 @@ func ScanRepoDedupClustersAndDiffWithOptions(
 
 	if wantDiff {
 		addSyntheticMissingDiffFiles(
-			rootHandle,
+			resolvedRoot,
 			diffInput.addedByPath,
 			diffInput.addedTextByPath,
 			state,
@@ -2877,7 +2870,7 @@ func ScanRepoDedupClustersAndDiffWithOptions(
 	var matchedPos []int32
 
 	walkRepoSourceFilesStreaming(
-		rootHandle,
+		resolvedRoot,
 		state,
 		normExempt,
 		ignoreMatcher,
@@ -2977,12 +2970,12 @@ func ScanRepoDedupClustersAndDiffWithOptions(
 			seedLineCache[testFiles[i].path] = testFiles[i].lines
 		}
 	}
-	clusters = finalizeRepoCloneClusters(rootHandle, clusters, seedLineCache)
+	clusters = finalizeRepoCloneClusters(resolvedRoot, clusters, seedLineCache)
 
 	return clusters, diffFindings, state.Truncated
 }
 
-func finalizeRepoCloneClusters(rootHandle *os.Root, clusters []CloneCluster, seedLineCache map[string][]string) []CloneCluster {
+func finalizeRepoCloneClusters(resolvedRoot string, clusters []CloneCluster, seedLineCache map[string][]string) []CloneCluster {
 	sort.Slice(clusters, func(i, j int) bool {
 		if clusters[i].TokenCount != clusters[j].TokenCount {
 			return clusters[i].TokenCount > clusters[j].TokenCount
@@ -3014,7 +3007,8 @@ func finalizeRepoCloneClusters(rootHandle *os.Root, clusters []CloneCluster, see
 		occ := clusters[i].Occurrences[0]
 		lines, cached := lineCache[occ.Path]
 		if !cached {
-			if content, rerr := fsutil.ReadRegularUTF8InOpenRoot(rootHandle, occ.Path, occ.Path, dedupMaxFileBytes); rerr == nil && strings.IndexByte(content, 0) < 0 {
+			fullPath := filepath.Join(resolvedRoot, filepath.FromSlash(occ.Path))
+			if content, rerr := fsutil.ReadRegularUTF8Bounded(fullPath, dedupMaxFileBytes); rerr == nil && strings.IndexByte(content, 0) < 0 {
 				lines = strings.Split(fsutil.NormalizeLineEndings(content), "\n")
 			}
 			lineCache[occ.Path] = lines

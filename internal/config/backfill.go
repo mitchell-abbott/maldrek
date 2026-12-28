@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 
@@ -752,9 +751,7 @@ func BackfillUserConfigTOML(text, label string) (*BackfillResult, error) {
 }
 
 // BackfillUserConfig surgically backfills the user-level config.toml resolved
-// from opts, refusing missing files, symlinks/junctions, non-regular files, and
-// dangling/cyclic XDG/APPDATA ancestors. Reads and atomic writes are strictly
-// pinned to the resolved parent directory via os.Root.
+// from opts, refusing missing files, symlinks/junctions, and non-regular files.
 func BackfillUserConfig(opts ResolveOptions, dryRun bool) (*BackfillResult, error) {
 	ucFile, err := UserConfigPath(opts)
 	if err != nil {
@@ -768,10 +765,15 @@ func BackfillUserConfig(opts ResolveOptions, dryRun bool) (*BackfillResult, erro
 		return nil, newConfigError("user config not found at %s (run `stewardkit user-config init` to create one)", prescreens.RedactSecretsInText(ucFile))
 	}
 
-	resolvedParent := filepath.Dir(resolvedFile)
-	base := filepath.Base(resolvedFile)
+	isLink, err := fsutil.IsSymlinkOrJunction(resolvedFile)
+	if err != nil {
+		return nil, wrapConfigError(err, "unable to inspect user config %s: %s", prescreens.RedactSecretsInText(ucFile), prescreens.RedactSecretsInText(err.Error()))
+	}
+	if isLink {
+		return nil, newConfigError("refusing to overwrite symlinked user config: %s", prescreens.RedactSecretsInText(ucFile))
+	}
 
-	rawText, err := fsutil.ReadRegularUTF8InRoot(resolvedParent, base, MaxConfigBytes)
+	rawText, err := fsutil.ReadRegularUTF8Bounded(resolvedFile, MaxConfigBytes)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, newConfigError("user config not found at %s (run `stewardkit user-config init` to create one)", prescreens.RedactSecretsInText(ucFile))
@@ -799,7 +801,7 @@ func BackfillUserConfig(opts ResolveOptions, dryRun bool) (*BackfillResult, erro
 		res.Action = "would-update"
 		return res, nil
 	}
-	if err := fsutil.WriteFileAtomicInRoot(resolvedParent, base, []byte(res.Content), 0); err != nil {
+	if err := fsutil.WriteFileAtomic(resolvedFile, []byte(res.Content), 0o600); err != nil {
 		if errors.Is(err, fsutil.ErrSymlinkOrJunction) {
 			return nil, newConfigError("refusing to overwrite symlinked user config: %s", prescreens.RedactSecretsInText(ucFile))
 		}

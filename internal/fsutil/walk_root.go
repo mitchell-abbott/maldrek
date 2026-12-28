@@ -2,16 +2,16 @@ package fsutil
 
 import (
 	"bytes"
-	"errors"
 	"io"
+	"io/fs"
 	"os"
-	"sort"
+	"path/filepath"
 	"strings"
 	"unicode/utf8"
 )
 
-// RootWalkBudget defines hard resource ceilings for bounded os.Root directory
-// walks and regular-file reads. Zero or negative caps fail closed.
+// RootWalkBudget defines hard resource ceilings for bounded directory walks and
+// regular-file reads. Zero or negative caps fail closed.
 type RootWalkBudget struct {
 	MaxFiles      int
 	MaxDirs       int
@@ -22,8 +22,7 @@ type RootWalkBudget struct {
 }
 
 // RootWalkState tracks scan-wide I/O budgets, directory/entry visit counts,
-// truncation status, and case-insensitive/same-file duplicate load tracking
-// shared across priority path loading and bounded repository directory walks.
+// truncation status, and duplicate load tracking.
 type RootWalkState struct {
 	Budget          RootWalkBudget
 	FileCount       int
@@ -31,8 +30,8 @@ type RootWalkState struct {
 	VisitedDirs     int
 	VisitedEntries  int
 	Truncated       bool
-	loadedPaths     map[string]os.FileInfo
-	loadedByLower   map[string][]os.FileInfo
+	loadedPaths     map[string]bool
+	loadedByLower   map[string]bool
 	caseInsensitive bool
 }
 
@@ -41,8 +40,8 @@ type RootWalkState struct {
 func NewRootWalkState(budget RootWalkBudget, caseInsensitive bool) *RootWalkState {
 	return &RootWalkState{
 		Budget:          budget,
-		loadedPaths:     make(map[string]os.FileInfo),
-		loadedByLower:   make(map[string][]os.FileInfo),
+		loadedPaths:     make(map[string]bool),
+		loadedByLower:   make(map[string]bool),
 		caseInsensitive: caseInsensitive,
 	}
 }
@@ -60,262 +59,181 @@ func (s *RootWalkState) BudgetExhausted() bool {
 	return false
 }
 
-// IsLoaded reports whether relPath (or an alias resolving to the same file on
-// case-insensitive filesystems / hardlinks) has already been marked loaded.
-func (s *RootWalkState) IsLoaded(relPath string, curInfo os.FileInfo) bool {
+// IsLoaded reports whether relPath has already been marked loaded (matching
+// case-insensitively when configured).
+func (s *RootWalkState) IsLoaded(relPath string) bool {
 	if s == nil {
 		return false
 	}
-	if _, ok := s.loadedPaths[relPath]; ok {
+	if s.loadedPaths[relPath] {
 		return true
 	}
-	lower := strings.ToLower(relPath)
-	prevs := s.loadedByLower[lower]
-	if len(prevs) == 0 {
-		return false
-	}
-	if s.caseInsensitive {
-		return true
-	}
-	if curInfo != nil {
-		for _, prevInfo := range prevs {
-			if prevInfo != nil && os.SameFile(prevInfo, curInfo) {
-				return true
-			}
-		}
-	}
-	return false
+	return s.caseInsensitive && s.loadedByLower[strings.ToLower(relPath)]
 }
 
-// MarkLoaded records relPath and its optional FileInfo (may be nil for
-// synthetic paths) in both exact-path and lowercase alias tables.
-func (s *RootWalkState) MarkLoaded(relPath string, info os.FileInfo) {
+// MarkLoaded records relPath in exact-path and lowercase alias tables.
+func (s *RootWalkState) MarkLoaded(relPath string) {
 	if s == nil {
 		return
 	}
 	if s.loadedPaths == nil {
-		s.loadedPaths = make(map[string]os.FileInfo)
+		s.loadedPaths = make(map[string]bool)
 	}
 	if s.loadedByLower == nil {
-		s.loadedByLower = make(map[string][]os.FileInfo)
+		s.loadedByLower = make(map[string]bool)
 	}
-	s.loadedPaths[relPath] = info
-	lower := strings.ToLower(relPath)
-	s.loadedByLower[lower] = append(s.loadedByLower[lower], info)
+	s.loadedPaths[relPath] = true
+	s.loadedByLower[strings.ToLower(relPath)] = true
 }
 
-// BoundedWalkOptions configures WalkRootBounded traversal behavior.
+// BoundedWalkOptions configures WalkRepoBounded traversal behavior.
 type BoundedWalkOptions struct {
-	// StartRelDir is the optional slash-separated relative directory prefix
-	// corresponding to startRoot (empty string or "." for the root directory).
+	// StartRelDir is an optional slash-separated relative prefix prepended to
+	// visited relPath values (empty or "." for rootDir).
 	StartRelDir string
 	// State holds budgets, counters, truncation flag, and loaded-file tracking.
 	State *RootWalkState
-	// SkipDir is invoked before descending into each verified directory entry.
-	// Returning true prunes that directory without opening it or counting it
-	// toward MaxDirs.
+	// SkipDir is invoked before descending into each directory entry.
+	// Returning true prunes that directory without counting it toward MaxDirs.
 	SkipDir func(name, relPath string) bool
-	// VisitFile is invoked for each verified non-symlink regular file entry in
-	// deterministic lexicographical name order within each directory.
-	VisitFile func(dirRoot *os.Root, name, relPath string, linfo os.FileInfo)
+	// VisitFile is invoked for each non-symlink regular file entry in
+	// deterministic lexicographical order within each directory.
+	VisitFile func(fullPath, name, relPath string, info os.FileInfo)
 }
 
-// WalkRootBounded traverses startRoot strictly via confined *os.Root handles,
-// enforcing depth, directory-count, entry-count, file-count, and byte budgets.
-//
-// Security and resource invariants:
-//   - Directory FDs are closed immediately after bounded df.ReadDir(remaining)
-//     and child *os.Root handles are closed immediately after recursion (never
-//     deferred inside loops), keeping open FDs <= depth + 2.
-//   - Symlinks, NTFS junctions, non-directory swaps (via Lstat + OpenRoot +
-//     Stat(".") + os.SameFile), and non-regular files (FIFOs/sockets/devices)
-//     are skipped without following or blocking.
-//   - Entries within each directory are sorted lexicographically by Name() for
-//     deterministic traversal order.
-func WalkRootBounded(startRoot *os.Root, opts BoundedWalkOptions) {
+// WalkRepoBounded traverses rootDir using filepath.WalkDir, skipping symlinks
+// and configured skip directories while enforcing depth, directory-count,
+// entry-count, file-count, and byte budgets in deterministic sorted order.
+func WalkRepoBounded(rootDir string, opts BoundedWalkOptions) {
 	state := opts.State
-	if startRoot == nil || state == nil || state.BudgetExhausted() {
+	if rootDir == "" || state == nil || state.BudgetExhausted() {
 		return
 	}
-
+	cleanRoot := filepath.Clean(rootDir)
 	startRel := strings.TrimRight(opts.StartRelDir, "/")
 	if startRel == "." {
 		startRel = ""
 	}
 
-	var walkDir func(dirRoot *os.Root, relDir string, depth int)
-	walkDir = func(dirRoot *os.Root, relDir string, depth int) {
-		if depth > state.Budget.MaxDirDepth {
-			state.Truncated = true
-			return
+	_ = filepath.WalkDir(cleanRoot, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
 		}
 		if state.BudgetExhausted() {
-			return
+			return filepath.SkipAll
 		}
-		if state.VisitedDirs >= state.Budget.MaxDirs || state.VisitedEntries >= state.Budget.MaxEntries {
+		relFS, rerr := filepath.Rel(cleanRoot, path)
+		if rerr != nil {
+			return nil
+		}
+		if relFS == "." {
+			if state.VisitedDirs >= state.Budget.MaxDirs {
+				state.Truncated = true
+				return filepath.SkipAll
+			}
+			state.VisitedDirs++
+			return nil
+		}
+		if state.VisitedEntries >= state.Budget.MaxEntries {
 			state.Truncated = true
-			return
+			return filepath.SkipAll
 		}
-		state.VisitedDirs++
+		state.VisitedEntries++
 
-		df, openErr := dirRoot.Open(".")
-		if openErr != nil {
-			return
+		if d.Type()&os.ModeSymlink != 0 {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
-		remainingEntries := state.Budget.MaxEntries - state.VisitedEntries
-		entries, readErr := df.ReadDir(remainingEntries)
-		_ = df.Close()
-		state.VisitedEntries += len(entries)
-		if readErr == nil && len(entries) >= remainingEntries {
+
+		relSlash := filepath.ToSlash(relFS)
+		relPath := relSlash
+		if startRel != "" {
+			relPath = startRel + "/" + relSlash
+		}
+		name := d.Name()
+		depth := strings.Count(relSlash, "/")
+
+		if d.IsDir() {
+			if opts.SkipDir != nil && opts.SkipDir(name, relPath) {
+				return filepath.SkipDir
+			}
+			if depth >= state.Budget.MaxDirDepth || state.VisitedDirs >= state.Budget.MaxDirs {
+				state.Truncated = true
+				return filepath.SkipDir
+			}
+			state.VisitedDirs++
+			return nil
+		}
+
+		if depth > state.Budget.MaxDirDepth {
 			state.Truncated = true
+			return nil
 		}
-		if readErr != nil && !errors.Is(readErr, io.EOF) {
-			return
+		info, ierr := d.Info()
+		if ierr != nil || IsInfoSymlinkOrJunction(info) || !info.Mode().IsRegular() {
+			return nil
 		}
-
-		sort.Slice(entries, func(i, j int) bool {
-			return entries[i].Name() < entries[j].Name()
-		})
-
-		for _, ent := range entries {
-			if state.BudgetExhausted() {
-				return
-			}
-			name := ent.Name()
-			if validateOpenRootSegment(name) != nil {
-				continue
-			}
-
-			linfo, lerr := dirRoot.Lstat(name)
-			if lerr != nil || IsInfoSymlinkOrJunction(linfo) {
-				continue
-			}
-
-			relPath := name
-			if relDir != "" {
-				relPath = relDir + "/" + name
-			}
-
-			if linfo.IsDir() {
-				if opts.SkipDir != nil && opts.SkipDir(name, relPath) {
-					continue
-				}
-				if depth >= state.Budget.MaxDirDepth ||
-					state.VisitedDirs >= state.Budget.MaxDirs ||
-					state.VisitedEntries >= state.Budget.MaxEntries {
-					state.Truncated = true
-					continue
-				}
-				childRoot, _, cerr := openVerifiedChildFromLstat(dirRoot, relPath, name, linfo)
-				if cerr != nil {
-					continue
-				}
-				walkDir(childRoot, relPath, depth+1)
-				_ = childRoot.Close()
-				continue
-			}
-
-			if !linfo.Mode().IsRegular() {
-				continue
-			}
-			if opts.VisitFile != nil {
-				opts.VisitFile(dirRoot, name, relPath, linfo)
-			}
+		if opts.VisitFile != nil {
+			opts.VisitFile(path, name, relPath, info)
 		}
-	}
-
-	walkDir(startRoot, startRel, 0)
+		return nil
+	})
 }
 
-// ReadBudgetedRegularUTF8InOpenRoot atomically opens and reads a non-empty,
-// NUL-free, valid UTF-8 regular file strictly inside openRoot while enforcing
-// RootWalkState file-count, per-file byte, and total-byte budgets.
-//
-// Attempted reads are always charged against state.FileCount and
-// state.TotalBytes even when rejected for oversize, read errors, emptiness,
-// embedded NUL bytes, or invalid UTF-8. If non-nil, onRead is invoked
-// immediately after io.ReadAll returns.
-func ReadBudgetedRegularUTF8InOpenRoot(
-	openRoot *os.Root,
-	openRel string,
-	relPath string,
-	knownLinfo os.FileInfo,
-	state *RootWalkState,
-	onRead func(),
-) ([]byte, bool) {
-	if openRoot == nil || state == nil {
-		return nil, false
+// ReadBudgetedRegularUTF8 reads a non-empty, NUL-free, valid UTF-8 regular file
+// while enforcing RootWalkState file-count, per-file byte, and total-byte budgets.
+// Returns (content, true, nil) on success, or ("", false, err) when skipped or rejected.
+func ReadBudgetedRegularUTF8(path, relPath string, state *RootWalkState) (string, bool, error) {
+	if state == nil || state.BudgetExhausted() || state.IsLoaded(relPath) {
+		return "", false, nil
 	}
-	if state.BudgetExhausted() {
-		return nil, false
-	}
-	if state.IsLoaded(relPath, knownLinfo) {
-		return nil, false
-	}
-
 	remainingBytes := state.Budget.MaxTotalBytes - state.TotalBytes
-	if remainingBytes <= 0 {
-		state.Truncated = true
-		return nil, false
-	}
 	limitBytes := min(state.Budget.MaxFileBytes, remainingBytes)
 	if limitBytes <= 0 {
 		state.Truncated = true
-		return nil, false
+		return "", false, nil
 	}
-
-	if knownLinfo != nil {
-		if IsInfoSymlinkOrJunction(knownLinfo) || !knownLinfo.Mode().IsRegular() {
-			return nil, false
-		}
-		if knownLinfo.Size() <= 0 {
-			return nil, false
-		}
-		if knownLinfo.Size() > limitBytes {
-			state.Truncated = true
-			return nil, false
-		}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", false, err
 	}
-
-	f, finfo, openErr := OpenRegularInOpenRoot(openRoot, openRel)
-	if openErr != nil {
-		return nil, false
+	if IsInfoSymlinkOrJunction(info) || !info.Mode().IsRegular() || info.Size() <= 0 {
+		return "", false, nil
+	}
+	state.MarkLoaded(relPath)
+	if info.Size() > limitBytes {
+		state.FileCount++
+		state.TotalBytes += min(info.Size(), limitBytes)
+		state.Truncated = true
+		return "", false, nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", false, err
 	}
 	defer f.Close()
 
-	if state.IsLoaded(relPath, finfo) {
-		return nil, false
-	}
-	state.MarkLoaded(relPath, finfo)
-
-	if finfo.Size() > limitBytes {
-		state.FileCount++
-		state.TotalBytes += min(finfo.Size(), limitBytes)
-		state.Truncated = true
-		return nil, false
-	}
-
 	raw, readErr := io.ReadAll(io.LimitReader(f, limitBytes+1))
-	if onRead != nil {
-		onRead()
-	}
-
-	// Always charge attempted reads against scan budgets even when rejected below.
 	state.FileCount++
 	charged := int64(len(raw))
-	if charged == 0 && finfo.Size() > 0 {
-		charged = min(finfo.Size(), limitBytes)
+	if charged == 0 && info.Size() > 0 {
+		charged = min(info.Size(), limitBytes)
 	}
 	state.TotalBytes += charged
 
 	if int64(len(raw)) > limitBytes {
 		state.Truncated = true
-		return nil, false
+		return "", false, nil
 	}
-	if readErr != nil || len(raw) == 0 || bytes.IndexByte(raw, 0) >= 0 || !utf8.Valid(raw) {
-		return nil, false
+	if readErr != nil {
+		return "", false, readErr
 	}
-	return raw, true
+	if len(raw) == 0 || bytes.IndexByte(raw, 0) >= 0 || !utf8.Valid(raw) {
+		return "", false, nil
+	}
+	return string(raw), true, nil
 }
 
 // defaultSkipDirs is the canonical 23-entry set of build, dependency, cache,

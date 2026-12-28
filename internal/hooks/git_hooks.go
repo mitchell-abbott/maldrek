@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 
@@ -82,7 +81,11 @@ func resolveHookRepoRoot(repoRoot string) (string, error) {
 	if err != nil {
 		return "", wrapHooksError(err, "unable to expand repository root: %s", prescreens.RedactSecretsInText(err.Error()))
 	}
-	resolvedRepo, err := fsutil.ResolveDirStrictCycles(expandedRepo)
+	absRepo, err := filepath.Abs(expandedRepo)
+	if err != nil {
+		return "", wrapHooksError(err, "unable to resolve repository root: %s", prescreens.RedactSecretsInText(err.Error()))
+	}
+	resolvedRepo, err := fsutil.ResolveExistingPrefix(absRepo)
 	if err != nil {
 		return "", wrapHooksError(err, "unable to resolve repository root: %s", prescreens.RedactSecretsInText(err.Error()))
 	}
@@ -126,12 +129,12 @@ func resolveGitHooksDir(ctx context.Context, repoRoot string) (gitToplevel, hook
 	if err != nil {
 		return "", "", wrapHooksError(err, "unable to locate git repository root: %s", prescreens.SanitizeSubprocessErrorText(err.Error()))
 	}
-	resolvedTop, err := fsutil.ResolveDirStrictCycles(topRaw)
+	resolvedTop, err := fsutil.ResolveExistingPrefix(topRaw)
 	if err != nil {
 		return "", "", wrapHooksError(err, "unable to resolve git repository toplevel: %s", prescreens.RedactSecretsInText(err.Error()))
 	}
 
-	// Respect git config core.hooksPath when configured.
+	// Respect git config core.hooksPath when configured (including relative paths like ../shared-hooks).
 	cfgRes, cfgErr := gitutil.RunGit(ctx, resolvedTop, "config", "--get", "core.hooksPath")
 	if cfgErr != nil {
 		if ctx.Err() != nil || cfgRes.ExitCode < 0 || errors.Is(cfgErr, exec.ErrNotFound) || errors.Is(cfgErr, gitutil.ErrOutputTooLarge) {
@@ -148,29 +151,17 @@ func resolveGitHooksDir(ctx context.Context, repoRoot string) (gitToplevel, hook
 			if expErr != nil {
 				return "", "", wrapHooksError(expErr, "unable to expand core.hooksPath: %s", prescreens.RedactSecretsInText(expErr.Error()))
 			}
+			var candidate string
 			if !fsutil.IsAnchoredPath(rawHooksPath) && !fsutil.IsAnchoredPath(expandedHooks) {
-				candidate := fsutil.JoinPreservingRaw(resolvedTop, expandedHooks)
-				contained, cerr := fsutil.EnsureContained(resolvedTop, candidate)
-				if cerr != nil {
-					return "", "", wrapHooksError(
-						cerr,
-						"relative core.hooksPath %q must stay contained inside git root without symlinks: %s",
-						prescreens.RedactSecretsInText(rawHooksPath),
-						prescreens.RedactSecretsInText(cerr.Error()),
-					)
+				candidate = filepath.Clean(filepath.Join(resolvedTop, expandedHooks))
+			} else {
+				absHooks, aerr := filepath.Abs(expandedHooks)
+				if aerr != nil {
+					return "", "", wrapHooksError(aerr, "invalid core.hooksPath %q: %s", prescreens.RedactSecretsInText(rawHooksPath), prescreens.RedactSecretsInText(aerr.Error()))
 				}
-				return resolvedTop, contained, nil
+				candidate = filepath.Clean(absHooks)
 			}
-			validated, verr := fsutil.ValidateDirPathNoSymlinkLeaf(expandedHooks)
-			if verr != nil {
-				return "", "", wrapHooksError(
-					verr,
-					"invalid core.hooksPath %q: %s",
-					prescreens.RedactSecretsInText(rawHooksPath),
-					prescreens.RedactSecretsInText(verr.Error()),
-				)
-			}
-			return resolvedTop, validated, nil
+			return resolvedTop, candidate, nil
 		}
 	}
 
@@ -189,83 +180,14 @@ func resolveGitHooksDir(ctx context.Context, repoRoot string) (gitToplevel, hook
 	}
 	candidate := rawGitHooks
 	if !filepath.IsAbs(candidate) {
-		candidate = fsutil.JoinPreservingRaw(resolvedTop, candidate)
+		candidate = filepath.Join(resolvedTop, candidate)
 	}
-	validated, verr := fsutil.ValidateDirPathNoSymlinkLeaf(candidate)
-	if verr != nil {
-		return "", "", wrapHooksError(
-			verr,
-			"invalid git hooks directory %q: %s",
-			prescreens.RedactSecretsInText(candidate),
-			prescreens.RedactSecretsInText(verr.Error()),
-		)
-	}
-	return resolvedTop, validated, nil
+	return resolvedTop, filepath.Clean(candidate), nil
 }
 
-func splitDirCreationAnchor(targetDir string) (string, []string, error) {
-	cleaned := filepath.Clean(targetDir)
-	var missing []string
-	cur := cleaned
-	for {
-		info, err := os.Lstat(cur)
-		if err == nil {
-			if fsutil.IsInfoSymlinkOrJunction(info) {
-				return "", nil, newHooksError("refusing symlink or junction directory %q", prescreens.RedactSecretsInText(cur))
-			}
-			if !info.IsDir() {
-				return "", nil, newHooksError("path %q is not a directory", prescreens.RedactSecretsInText(cur))
-			}
-			slices.Reverse(missing)
-			return cur, missing, nil
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return "", nil, wrapHooksError(err, "unable to inspect directory %q: %s", prescreens.RedactSecretsInText(cur), prescreens.RedactSecretsInText(err.Error()))
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return "", nil, newHooksError("unable to locate existing ancestor directory for %q", prescreens.RedactSecretsInText(targetDir))
-		}
-		missing = append(missing, filepath.Base(cur))
-		cur = parent
-	}
-}
-
-func ensureHooksDirRoot(gitToplevel, hooksDir string) (*os.Root, string, error) {
-	if fsutil.IsWithinRoot(gitToplevel, hooksDir) {
-		rel, err := filepath.Rel(gitToplevel, hooksDir)
-		if err != nil {
-			return nil, "", wrapHooksError(err, "unable to compute relative hooks path: %s", prescreens.RedactSecretsInText(err.Error()))
-		}
-		var segs []string
-		if rel != "." && rel != "" {
-			if runtime.GOOS == "windows" {
-				segs = fsutil.SplitRawSegments(rel)
-			} else {
-				segs = fsutil.SplitRawSegmentsOS(rel)
-			}
-		}
-		rootHandle, resolvedDir, err := fsutil.EnsureVerifiedSegmentsInRoot(gitToplevel, segs, 0o755)
-		if err != nil {
-			return nil, "", wrapHooksError(err, "unable to prepare git hooks directory %q: %s", prescreens.RedactSecretsInText(hooksDir), prescreens.RedactSecretsInText(err.Error()))
-		}
-		return rootHandle, resolvedDir, nil
-	}
-
-	anchor, segs, err := splitDirCreationAnchor(hooksDir)
-	if err != nil {
-		return nil, "", err
-	}
-	rootHandle, resolvedDir, err := fsutil.EnsureVerifiedSegmentsInRoot(anchor, segs, 0o755)
-	if err != nil {
-		return nil, "", wrapHooksError(err, "unable to prepare git hooks directory %q: %s", prescreens.RedactSecretsInText(hooksDir), prescreens.RedactSecretsInText(err.Error()))
-	}
-	return rootHandle, resolvedDir, nil
-}
-
-func inspectHookInRoot(hooksRoot *os.Root, hooksDir, hookName string) (status string, err error) {
+func inspectHookFile(hooksDir, hookName string) (status string, err error) {
 	fullPath := filepath.Join(hooksDir, hookName)
-	info, statErr := hooksRoot.Lstat(hookName)
+	info, statErr := os.Lstat(fullPath)
 	if statErr != nil {
 		if errors.Is(statErr, os.ErrNotExist) {
 			return HookStatusMissing, nil
@@ -275,7 +197,7 @@ func inspectHookInRoot(hooksRoot *os.Root, hooksDir, hookName string) (status st
 	if fsutil.IsInfoSymlinkOrJunction(info) || !info.Mode().IsRegular() {
 		return "", newHooksError("refusing symlink or non-regular git hook file %q", prescreens.RedactSecretsInText(fullPath))
 	}
-	raw, readErr := fsutil.ReadRegularUTF8InOpenRoot(hooksRoot, hookName, fullPath, maxHookFileBytes)
+	raw, readErr := fsutil.ReadRegularUTF8Bounded(fullPath, maxHookFileBytes)
 	if readErr != nil {
 		if errors.Is(readErr, fsutil.ErrInvalidUTF8) || errors.Is(readErr, fsutil.ErrFileTooLarge) {
 			return HookStatusCustomExisting, nil
@@ -290,9 +212,8 @@ func inspectHookInRoot(hooksRoot *os.Root, hooksDir, hookName string) (status st
 
 // InstallGitHooks installs StewardKit-managed Git hooks (pre-commit, pre-push,
 // commit-msg or a validated subset) into the repository's resolved hooks
-// directory using verified os.Root containment and atomic writes. Rejects
-// config.ModeExcluded fail-closed and refuses to overwrite custom hooks unless
-// opts.Force is true.
+// directory using atomic writes. Rejects config.ModeExcluded fail-closed and
+// refuses to overwrite custom hooks unless opts.Force is true.
 func InstallGitHooks(ctx context.Context, repoRoot string, opts GitHookOptions) (*HookInstallResult, error) {
 	resolveOpts := config.ResolveOptions{
 		HomeDir:  opts.HomeDir,
@@ -309,22 +230,20 @@ func InstallGitHooks(ctx context.Context, repoRoot string, opts GitHookOptions) 
 		return nil, err
 	}
 
-	gitTop, hooksDir, err := resolveGitHooksDir(ctx, repoRoot)
+	_, hooksDir, err := resolveGitHooksDir(ctx, repoRoot)
 	if err != nil {
 		return nil, err
 	}
 
-	hooksRoot, resolvedHooksDir, err := ensureHooksDirRoot(gitTop, hooksDir)
-	if err != nil {
-		return nil, err
+	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
+		return nil, wrapHooksError(err, "unable to prepare git hooks directory %q: %s", prescreens.RedactSecretsInText(hooksDir), prescreens.RedactSecretsInText(err.Error()))
 	}
-	defer hooksRoot.Close()
 
 	// Pre-validate all target hooks before mutating any file so a conflict never
 	// leaves the hooks directory partially installed.
 	warnings := []string{}
 	for _, hookName := range targets {
-		status, ierr := inspectHookInRoot(hooksRoot, resolvedHooksDir, hookName)
+		status, ierr := inspectHookFile(hooksDir, hookName)
 		if ierr != nil {
 			return nil, ierr
 		}
@@ -333,7 +252,7 @@ func InstallGitHooks(ctx context.Context, repoRoot string, opts GitHookOptions) 
 				return nil, newHooksError(
 					"existing custom git hook %q at %s would be overwritten; re-run with --force to replace it",
 					prescreens.RedactSecretsInText(hookName),
-					prescreens.RedactSecretsInText(filepath.Join(resolvedHooksDir, hookName)),
+					prescreens.RedactSecretsInText(filepath.Join(hooksDir, hookName)),
 				)
 			}
 			warnings = append(warnings, fmt.Sprintf("overwrote existing custom git hook %s (--force)", hookName))
@@ -343,7 +262,8 @@ func InstallGitHooks(ctx context.Context, repoRoot string, opts GitHookOptions) 
 	installed := make([]string, 0, len(targets))
 	for _, hookName := range targets {
 		script := renderManagedHookScript(hookName)
-		if werr := fsutil.WriteFileAtomicInRoot(resolvedHooksDir, hookName, []byte(script), 0o755); werr != nil {
+		fullPath := filepath.Join(hooksDir, hookName)
+		if werr := fsutil.WriteFileAtomic(fullPath, []byte(script), 0o755); werr != nil {
 			return nil, wrapHooksError(
 				werr,
 				"unable to write git hook %q: %s",
@@ -357,7 +277,7 @@ func InstallGitHooks(ctx context.Context, repoRoot string, opts GitHookOptions) 
 	return &HookInstallResult{
 		OK:          true,
 		Mode:        cfg.Mode,
-		HooksDir:    resolvedHooksDir,
+		HooksDir:    hooksDir,
 		Installed:   installed,
 		Skipped:     []string{},
 		Uninstalled: []string{},
@@ -366,9 +286,9 @@ func InstallGitHooks(ctx context.Context, repoRoot string, opts GitHookOptions) 
 }
 
 // UninstallGitHooks removes ONLY StewardKit-managed Git hooks (identified by
-// ManagedHookMarker) from the repository's hooks directory via os.Root.Remove.
-// Custom user hooks are preserved intact and recorded in Skipped with warnings.
-// Rejects config.ModeExcluded fail-closed.
+// ManagedHookMarker) from the repository's hooks directory. Custom user hooks
+// are preserved intact and recorded in Skipped with warnings. Rejects
+// config.ModeExcluded fail-closed.
 func UninstallGitHooks(ctx context.Context, repoRoot string, opts GitHookOptions) (*HookInstallResult, error) {
 	resolveOpts := config.ResolveOptions{
 		HomeDir:  opts.HomeDir,
@@ -390,9 +310,8 @@ func UninstallGitHooks(ctx context.Context, repoRoot string, opts GitHookOptions
 		return nil, err
 	}
 
-	hooksRoot, openErr := fsutil.OpenVerifiedDirRoot(hooksDir)
-	if openErr != nil {
-		if errors.Is(openErr, os.ErrNotExist) {
+	if _, statErr := os.Stat(hooksDir); statErr != nil {
+		if errors.Is(statErr, os.ErrNotExist) {
 			return &HookInstallResult{
 				OK:          true,
 				Mode:        cfg.Mode,
@@ -403,16 +322,15 @@ func UninstallGitHooks(ctx context.Context, repoRoot string, opts GitHookOptions
 				Warnings:    []string{},
 			}, nil
 		}
-		return nil, wrapHooksError(openErr, "unable to open git hooks directory %q: %s", prescreens.RedactSecretsInText(hooksDir), prescreens.RedactSecretsInText(openErr.Error()))
+		return nil, wrapHooksError(statErr, "unable to inspect git hooks directory %q: %s", prescreens.RedactSecretsInText(hooksDir), prescreens.RedactSecretsInText(statErr.Error()))
 	}
-	defer hooksRoot.Close()
 
 	uninstalled := []string{}
 	skipped := []string{}
 	warnings := []string{}
 
 	for _, hookName := range targets {
-		status, ierr := inspectHookInRoot(hooksRoot, hooksDir, hookName)
+		status, ierr := inspectHookFile(hooksDir, hookName)
 		if ierr != nil {
 			return nil, ierr
 		}
@@ -423,7 +341,7 @@ func UninstallGitHooks(ctx context.Context, repoRoot string, opts GitHookOptions
 			skipped = append(skipped, hookName)
 			warnings = append(warnings, fmt.Sprintf("preserved custom non-StewardKit git hook %s", hookName))
 		case HookStatusInstalled:
-			if rmErr := hooksRoot.Remove(hookName); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			if rmErr := os.Remove(filepath.Join(hooksDir, hookName)); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 				return nil, wrapHooksError(
 					rmErr,
 					"unable to remove git hook %q: %s",
@@ -478,9 +396,8 @@ func StatusGitHooks(ctx context.Context, repoRoot string, opts GitHookOptions) (
 	}
 
 	entries := make([]HookStatusEntry, 0, len(targets))
-	hooksRoot, openErr := fsutil.OpenVerifiedDirRoot(hooksDir)
-	if openErr != nil {
-		if errors.Is(openErr, os.ErrNotExist) {
+	if _, statErr := os.Stat(hooksDir); statErr != nil {
+		if errors.Is(statErr, os.ErrNotExist) {
 			for _, hookName := range targets {
 				entries = append(entries, HookStatusEntry{
 					Name:   hookName,
@@ -495,12 +412,11 @@ func StatusGitHooks(ctx context.Context, repoRoot string, opts GitHookOptions) (
 				Entries:  entries,
 			}, nil
 		}
-		return nil, wrapHooksError(openErr, "unable to open git hooks directory %q: %s", prescreens.RedactSecretsInText(hooksDir), prescreens.RedactSecretsInText(openErr.Error()))
+		return nil, wrapHooksError(statErr, "unable to inspect git hooks directory %q: %s", prescreens.RedactSecretsInText(hooksDir), prescreens.RedactSecretsInText(statErr.Error()))
 	}
-	defer hooksRoot.Close()
 
 	for _, hookName := range targets {
-		status, ierr := inspectHookInRoot(hooksRoot, hooksDir, hookName)
+		status, ierr := inspectHookFile(hooksDir, hookName)
 		if ierr != nil {
 			return nil, ierr
 		}

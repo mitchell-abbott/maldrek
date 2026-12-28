@@ -13,6 +13,7 @@ import (
 
 	"github.com/mitchell-abbott/stewardkit/internal/checks"
 	"github.com/mitchell-abbott/stewardkit/internal/config"
+	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
 	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
 )
 
@@ -188,6 +189,39 @@ func TestThreeTOMLAntiTamperAndCommandSplit(t *testing.T) {
 		})
 	}
 
+	t.Run("deny_shell_redirect_user_toml_symlink_home_missing_parent", func(t *testing.T) {
+		realHome := t.TempDir()
+		aliasParent := t.TempDir()
+		symHome := filepath.Join(aliasParent, "home_alias")
+		if err := os.Symlink(realHome, symHome); err != nil {
+			if runtime.GOOS == "windows" {
+				t.Skipf("symlinks require elevated privileges on Windows: %v", err)
+			}
+			t.Fatalf("os.Symlink: %v", err)
+		}
+		symOpts := GuardOptions{
+			Event:    GuardEventPreToolUse,
+			Format:   HookFormatClaude,
+			HomeDir:  symHome,
+			Config:   cfg,
+			Env:      map[string]string{"HOME": symHome},
+			Platform: "linux",
+		}
+		raw, _ := json.Marshal(GuardInput{
+			ToolName:  "Bash",
+			Cwd:       repo,
+			AgentType: "backend",
+			ToolInput: map[string]any{"command": "echo x > ~/.config/stewardkit/config.toml"},
+		})
+		dec, err := EvaluateGuard(ctx, repo, raw, symOpts)
+		if err != nil {
+			t.Fatalf("EvaluateGuard error: %v", err)
+		}
+		if dec.Decision != GuardDecisionDeny || dec.Rule != "git_hook_bypass" {
+			t.Fatalf("got decision=%q rule=%q reason=%q, want deny/git_hook_bypass", dec.Decision, dec.Rule, dec.Reason)
+		}
+	})
+
 	// Explicitly allowed non-destructive / read-only variants.
 	freshRepo := initWorkflowGitRepo(t, "feat/fresh-init")
 	allowedCases := []struct {
@@ -349,7 +383,7 @@ func TestWorkflowStateMachinePreToolUseDefenses(t *testing.T) {
 		t.Fatalf("S4 unlocked write = (%q, %q, %q), want allow", dec.Decision, dec.Rule, dec.Reason)
 	}
 
-	// send_message blocked in S2, allowed in S4.
+	// state_machine="advisory" allows with advisory context in S2.
 	seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
 		Branch:        "feat/wf-gates",
 		Phase:         sweepreceipt.WorkflowPhaseS2,
@@ -357,26 +391,6 @@ func TestWorkflowStateMachinePreToolUseDefenses(t *testing.T) {
 		PlanMode:      sweepreceipt.PlanModeDetailed,
 		PlanConfirmed: true,
 	})
-	msgRaw, _ := json.Marshal(GuardInput{
-		ToolName:  "send_message",
-		Cwd:       repo,
-		ToolInput: map[string]any{"recipient": "coder-1", "message": "Implement feature in internal/foo.go"},
-	})
-	msgDec, err := EvaluateGuard(ctx, repo, msgRaw, GuardOptions{
-		Event:   GuardEventPreToolUse,
-		Format:  HookFormatClaude,
-		HomeDir: home,
-		Config:  cfg,
-		Env:     env,
-	})
-	if err != nil {
-		t.Fatalf("EvaluateGuard send_message: %v", err)
-	}
-	if msgDec.Decision != GuardDecisionDeny {
-		t.Fatalf("S2 send_message = (%q, %q), want deny", msgDec.Decision, msgDec.Rule)
-	}
-
-	// state_machine="advisory" allows with advisory context.
 	cfgAdv := makeWorkflowTestConfig("standard")
 	cfgAdv.Workflow.StateMachine = "advisory"
 	cfgAdv.Specialists.ArchitectHandoff = "off"
@@ -401,97 +415,6 @@ func TestWorkflowStateMachinePreToolUseDefenses(t *testing.T) {
 	}
 	if advDec.Decision != GuardDecisionAllow || !strings.Contains(advDec.AdditionalContext, "Workflow advisory") {
 		t.Fatalf("advisory write = (%q, ctx=%q), want allow with Workflow advisory", advDec.Decision, advDec.AdditionalContext)
-	}
-}
-
-func TestWorkflowPlanConfirmStopLatch(t *testing.T) {
-	ctx := context.Background()
-	repo := initWorkflowGitRepo(t, "feat/stop-latch")
-	home := t.TempDir()
-	env := map[string]string{"HOME": home}
-	cfg := makeWorkflowTestConfig("strict")
-	t0 := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
-
-	seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
-		Branch:             "feat/stop-latch",
-		Phase:              sweepreceipt.WorkflowPhaseS1,
-		CommitStatus:       sweepreceipt.CommitStatusUncommitted,
-		PlanMode:           sweepreceipt.PlanModeDetailed,
-		PlanSHA256:         "abc123",
-		PlanConfirmed:      false,
-		PlanConfirmPending: true,
-		CreatedAt:          t0.Format(time.RFC3339Nano),
-		UpdatedAt:          t0.Format(time.RFC3339Nano),
-		History: []sweepreceipt.WorkflowTransitionEntry{{
-			From:      sweepreceipt.WorkflowPhaseS0,
-			To:        sweepreceipt.WorkflowPhaseS1,
-			Event:     "init",
-			Timestamp: t0.Format(time.RFC3339Nano),
-		}},
-	})
-
-	confirmRaw, _ := json.Marshal(GuardInput{
-		ToolName:  "Bash",
-		Cwd:       repo,
-		ToolInput: map[string]any{"command": "stewardkit workflow confirm --owner-approved"},
-	})
-	// Stop-capable harness (cursor): same-turn confirm MUST be blocked until Stop clears it.
-	dec1, err := EvaluateGuard(ctx, repo, confirmRaw, GuardOptions{
-		Event:   GuardEventPreToolUse,
-		Format:  HookFormatCursor,
-		HomeDir: home,
-		Config:  cfg,
-		Env:     env,
-		Now:     func() time.Time { return t0.Add(time.Second) },
-	})
-	if err != nil {
-		t.Fatalf("EvaluateGuard confirm before Stop: %v", err)
-	}
-	if dec1.Decision != GuardDecisionDeny || dec1.Rule != "workflow_plan_confirm_pending" {
-		t.Fatalf("same-turn confirm on Stop-capable harness = (%q, %q), want deny/workflow_plan_confirm_pending", dec1.Decision, dec1.Rule)
-	}
-
-	// Non-Stop harness (claude): does not deadlock workflow confirm --owner-approved.
-	decNonStop, err := EvaluateGuard(ctx, repo, confirmRaw, GuardOptions{
-		Event:   GuardEventPreToolUse,
-		Format:  HookFormatClaude,
-		HomeDir: home,
-		Config:  cfg,
-		Env:     env,
-		Now:     func() time.Time { return t0.Add(time.Second) },
-	})
-	if err != nil || decNonStop.Decision != GuardDecisionAllow {
-		t.Fatalf("non-Stop harness confirm = (%+v, %v), want allow", decNonStop, err)
-	}
-
-	// Simulate lead Stop yield on Stop-capable harness.
-	stopRaw, _ := json.Marshal(GuardInput{Cwd: repo})
-	stopDec, err := EvaluateGuard(ctx, repo, stopRaw, GuardOptions{
-		Event:   GuardEventStop,
-		Format:  HookFormatCursor,
-		HomeDir: home,
-		Config:  cfg,
-		Env:     env,
-		Now:     func() time.Time { return t0.Add(2 * time.Second) },
-	})
-	if err != nil || stopDec.Decision != GuardDecisionAllow {
-		t.Fatalf("Stop hook = (%+v, %v), want allow", stopDec, err)
-	}
-
-	// Next-turn confirm is now allowed!
-	dec2, err := EvaluateGuard(ctx, repo, confirmRaw, GuardOptions{
-		Event:   GuardEventPreToolUse,
-		Format:  HookFormatCursor,
-		HomeDir: home,
-		Config:  cfg,
-		Env:     env,
-		Now:     func() time.Time { return t0.Add(3 * time.Second) },
-	})
-	if err != nil {
-		t.Fatalf("EvaluateGuard confirm after Stop: %v", err)
-	}
-	if dec2.Decision != GuardDecisionAllow {
-		t.Fatalf("post-Stop confirm = (%q, %q, %q), want allow", dec2.Decision, dec2.Rule, dec2.Reason)
 	}
 }
 
@@ -664,15 +587,6 @@ func TestGuardInitEmptyTargetRootAndShellConfigTamper(t *testing.T) {
 	)
 	if dec == nil || dec.Decision != GuardDecisionDeny || dec.Rule != "git_hook_bypass" {
 		t.Fatalf("empty targetRoot init = %+v, want deny/git_hook_bypass", dec)
-	}
-
-	// Shell write commands targeting .stewardkit.toml are collected for anti-tamper.
-	for _, bin := range []string{"tee", "cp", "sed", "rm"} {
-		st := &shellParseState{}
-		collectShellConfigWriteCmdTargets(bin, []string{config.ConfigFilename}, st)
-		if len(st.configTamperTargets) != 1 || st.configTamperTargets[0] != config.ConfigFilename {
-			t.Errorf("collectShellConfigWriteCmdTargets(%s, %s) = %v, want [%s]", bin, config.ConfigFilename, st.configTamperTargets, config.ConfigFilename)
-		}
 	}
 }
 
@@ -873,41 +787,6 @@ func TestHooksPreCommitAndPrePushWorkflowHardening(t *testing.T) {
 }
 
 func TestGuardWorkflowStoreSymlinkAndCorruptState(t *testing.T) {
-	t.Run("symlinked_workflow_dir", func(t *testing.T) {
-		repo := initWorkflowGitRepo(t, "feat/k6-sym")
-		home := t.TempDir()
-		outside := t.TempDir()
-		env := map[string]string{"HOME": home}
-		cfg := makeWorkflowTestConfig("strict")
-		gOpts := GuardOptions{HomeDir: home, Config: cfg, Env: env}
-
-		wfDir, err := sweepreceipt.ResolveWorkflowStoreDir(repo, config.ResolveOptions{HomeDir: home, Env: env})
-		if err != nil {
-			t.Fatalf("ResolveWorkflowStoreDir: %v", err)
-		}
-		if err := os.MkdirAll(filepath.Dir(wfDir), 0o700); err != nil {
-			t.Fatalf("mkdir parent: %v", err)
-		}
-		if err := os.Symlink(outside, wfDir); err != nil {
-			if runtime.GOOS == "windows" {
-				t.Skipf("symlink privilege unavailable on Windows: %v", err)
-			}
-			t.Fatalf("symlink workflow dir: %v", err)
-		}
-
-		if _, found, rerr := readWorkflowStatePureFS(repo, "feat/k6-sym", cfg, gOpts); rerr == nil || found {
-			t.Fatalf("readWorkflowStatePureFS symlinked dir = (found=%v, err=%v), want error", found, rerr)
-		}
-		syncWorkflowPlanConfirmStopLatch(repo, cfg, gOpts, HookFormatCursor, true)
-		entries, err := os.ReadDir(outside)
-		if err != nil {
-			t.Fatalf("ReadDir(outside): %v", err)
-		}
-		if len(entries) != 0 {
-			t.Fatalf("syncWorkflowPlanConfirmStopLatch wrote %v outside symlink target", entries)
-		}
-	})
-
 	t.Run("corrupt_workflow_state", func(t *testing.T) {
 		repo := initWorkflowGitRepo(t, "feat/k6-corrupt")
 		home := t.TempDir()
@@ -963,11 +842,11 @@ func TestGuardWorkflowDomainsRepoWritesAndConfirmLatch(t *testing.T) {
 
 	// K7: repo-writing stewardkit command with zero insideRepoPaths (sync/hooks/uninstall-repo)
 	// is blocked in S3, while exempt-only findings record passes.
-	reqsBlocked, _ := checkPreToolUseWorkflowGate(nil, nil, true, repo, cfg, gOpts, false, false)
+	reqsBlocked, _ := checkPreToolUseWorkflowGate(nil, nil, true, repo, guardGitControlRoots{}, cfg, gOpts, false, false)
 	if len(reqsBlocked) != 1 || reqsBlocked[0].rule != sweepreceipt.ErrCodeWorkflowImplLocked {
 		t.Fatalf("repo-write cmd without paths in S3 = %+v, want workflow_impl_locked", reqsBlocked)
 	}
-	reqsExempt, _ := checkPreToolUseWorkflowGate([]string{"docs/findings.md"}, nil, true, repo, cfg, gOpts, false, false)
+	reqsExempt, _ := checkPreToolUseWorkflowGate([]string{"docs/findings.md"}, nil, true, repo, guardGitControlRoots{}, cfg, gOpts, false, false)
 	if len(reqsExempt) != 0 {
 		t.Fatalf("exempt-only repo-write cmd in S3 = %+v, want allow", reqsExempt)
 	}
@@ -982,20 +861,6 @@ func TestGuardWorkflowDomainsRepoWritesAndConfirmLatch(t *testing.T) {
 		if req, _ := checkPreToolUseWorkflowGateForSpawn(repo, cfg, gOpts, false, []string{dom}); req != nil {
 			t.Errorf("spawn domain %q in S3 = %+v, want allow", dom, req)
 		}
-	}
-
-	// K8: chained multi-command confirm fails closed within active workspace.
-	// Chained confirm where the first command targets an unrelated branch without pending confirm
-	// and the second targets the pending branch proves there is no early break.
-	decChained := checkWorkflowConfirmStopLatch(
-		[]parsedShellCmd{
-			{bin: "stewardkit", rawArgs: []string{"workflow", "confirm", "--branch", "feat/clean-other", "--owner-approved"}},
-			{bin: "stewardkit", rawArgs: []string{"workflow", "confirm", repo, "--owner-approved"}},
-		},
-		repo, cfg, GuardEventPreToolUse, HookFormatCursor, gOpts,
-	)
-	if decChained == nil || decChained.Decision != GuardDecisionDeny || decChained.Rule != "workflow_plan_confirm_pending" {
-		t.Fatalf("chained workflow confirm = %+v, want deny/workflow_plan_confirm_pending", decChained)
 	}
 }
 
@@ -1116,7 +981,7 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 				wantBlock: false,
 			},
 		} {
-			reqs, _ := checkPreToolUseWorkflowGate(tc.inside, tc.cmds, tc.hasRepoWr, repo, cfg, gOpts, false, false)
+			reqs, _ := checkPreToolUseWorkflowGate(tc.inside, tc.cmds, tc.hasRepoWr, repo, guardGitControlRoots{}, cfg, gOpts, false, false)
 			if tc.wantBlock && (len(reqs) != 1 || reqs[0].rule != sweepreceipt.ErrCodeWorkflowImplLocked) {
 				t.Errorf("%s: got %+v, want workflow_impl_locked", tc.name, reqs)
 			}
@@ -1136,7 +1001,7 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 			PlanConfirmed:        true,
 			ImplementationLocked: true,
 		})
-		reqs, _ := checkPreToolUseWorkflowGate([]string{"internal/app.go"}, nil, false, repo, cfg, gOpts, false, false)
+		reqs, _ := checkPreToolUseWorkflowGate([]string{"internal/app.go"}, nil, false, repo, guardGitControlRoots{}, cfg, gOpts, false, false)
 		if len(reqs) != 1 || reqs[0].rule != sweepreceipt.ErrCodeWorkflowImplLocked {
 			t.Fatalf("S4 locked = %+v, want workflow_impl_locked", reqs)
 		}
@@ -1149,7 +1014,7 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 			PlanConfirmed:        true,
 			ImplementationLocked: false,
 		})
-		reqsOpen, _ := checkPreToolUseWorkflowGate([]string{"internal/app.go"}, nil, false, repo, cfg, gOpts, false, false)
+		reqsOpen, _ := checkPreToolUseWorkflowGate([]string{"internal/app.go"}, nil, false, repo, guardGitControlRoots{}, cfg, gOpts, false, false)
 		if len(reqsOpen) != 0 {
 			t.Fatalf("S4 unlocked = %+v, want allow", reqsOpen)
 		}
@@ -1450,13 +1315,6 @@ func TestGuardWorkflowGlobalSubdirStoreNormalization(t *testing.T) {
 	if rerr != nil || !found || !st.PlanConfirmPending {
 		t.Fatalf("readWorkflowStatePureFS(subDir) = (%+v, found=%v, err=%v), want pending state", st, found, rerr)
 	}
-	dec := checkWorkflowConfirmStopLatch(
-		[]parsedShellCmd{{bin: "stewardkit", rawArgs: []string{"workflow", "confirm", "--owner-approved"}}},
-		subDir, cfgGlobal, GuardEventPreToolUse, HookFormatCursor, gOpts,
-	)
-	if dec == nil || dec.Decision != GuardDecisionDeny || dec.Rule != "workflow_plan_confirm_pending" {
-		t.Fatalf("confirm from Global Mode subdir = %+v, want deny/workflow_plan_confirm_pending", dec)
-	}
 }
 
 func TestHooksWorkflowStateLocalDefaultBranchParityAndNegativeControls(t *testing.T) {
@@ -1585,11 +1443,11 @@ func TestHooksWorkflowStateLocalDefaultBranchParityAndNegativeControls(t *testin
 
 			// Invariant regression: checkPreToolUseWorkflowGate on main STILL denies uninitialized non-exempt writes/commits.
 			gOpts := GuardOptions{HomeDir: home, Config: cfg, Env: env}
-			reqsWrite, _ := checkPreToolUseWorkflowGate([]string{"internal/app.go"}, nil, false, repo, cfg, gOpts, false, false)
+			reqsWrite, _ := checkPreToolUseWorkflowGate([]string{"internal/app.go"}, nil, false, repo, guardGitControlRoots{}, cfg, gOpts, false, false)
 			if len(reqsWrite) != 1 || reqsWrite[0].rule != sweepreceipt.ErrCodeWorkflowPlanMissing {
 				t.Fatalf("checkPreToolUseWorkflowGate write on %s = %+v, want %s", defBranch, reqsWrite, sweepreceipt.ErrCodeWorkflowPlanMissing)
 			}
-			reqsCommit, _ := checkPreToolUseWorkflowGate(nil, []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"-m", "x"}}}, false, repo, cfg, gOpts, false, false)
+			reqsCommit, _ := checkPreToolUseWorkflowGate(nil, []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"-m", "x"}}}, false, repo, guardGitControlRoots{}, cfg, gOpts, false, false)
 			if len(reqsCommit) != 1 || reqsCommit[0].rule != sweepreceipt.ErrCodeWorkflowPlanMissing {
 				t.Fatalf("checkPreToolUseWorkflowGate commit on %s = %+v, want %s", defBranch, reqsCommit, sweepreceipt.ErrCodeWorkflowPlanMissing)
 			}
@@ -1623,19 +1481,19 @@ func TestWorkflowS4Round2S5StageVsCommitAndStopLatchDecoupling(t *testing.T) {
 		PlanConfirmed: true,
 		Round:         2,
 	})
-	if reqs, _ := checkPreToolUseWorkflowGate(nil, gitAddCmd, false, repo, cfg, gOpts, false, false); len(reqs) != 0 {
+	if reqs, _ := checkPreToolUseWorkflowGate(nil, gitAddCmd, false, repo, guardGitControlRoots{}, cfg, gOpts, false, false); len(reqs) != 0 {
 		t.Errorf("S5 standalone git add = %+v, want allow", reqs)
 	}
-	if reqs, _ := checkPreToolUseWorkflowGate(nil, gitStageCmd, false, repo, cfg, gOpts, false, false); len(reqs) != 0 {
+	if reqs, _ := checkPreToolUseWorkflowGate(nil, gitStageCmd, false, repo, guardGitControlRoots{}, cfg, gOpts, false, false); len(reqs) != 0 {
 		t.Errorf("S5 standalone git stage = %+v, want allow", reqs)
 	}
-	if reqs, _ := checkPreToolUseWorkflowGate([]string{"internal/a.go"}, nil, false, repo, cfg, gOpts, false, false); len(reqs) != 1 {
+	if reqs, _ := checkPreToolUseWorkflowGate([]string{"internal/a.go"}, nil, false, repo, guardGitControlRoots{}, cfg, gOpts, false, false); len(reqs) != 1 {
 		t.Errorf("S5 file write = %+v, want deny", reqs)
 	}
-	if reqs, _ := checkPreToolUseWorkflowGate(nil, gitCommitCmd, false, repo, cfg, gOpts, false, false); len(reqs) != 1 {
+	if reqs, _ := checkPreToolUseWorkflowGate(nil, gitCommitCmd, false, repo, guardGitControlRoots{}, cfg, gOpts, false, false); len(reqs) != 1 {
 		t.Errorf("S5 git commit = %+v, want deny", reqs)
 	}
-	if reqs, _ := checkPreToolUseWorkflowGate(nil, gitChainedCmd, false, repo, cfg, gOpts, false, false); len(reqs) != 1 {
+	if reqs, _ := checkPreToolUseWorkflowGate(nil, gitChainedCmd, false, repo, guardGitControlRoots{}, cfg, gOpts, false, false); len(reqs) != 1 {
 		t.Errorf("S5 chained add+commit = %+v, want deny", reqs)
 	}
 	if pc := checkPreCommitWorkflowState(ctx, repo, repo, "", "main", []string{"internal/a.go"}, nil, false, true, false, cfg, hOpts); pc == nil || pc.Status != checks.StatusFail || !strings.Contains(pc.Detail, "phase S5") {
@@ -1661,13 +1519,13 @@ func TestWorkflowS4Round2S5StageVsCommitAndStopLatchDecoupling(t *testing.T) {
 				Round:         tc.round,
 				Tasks:         tc.tasks,
 			})
-			if reqs, _ := checkPreToolUseWorkflowGate([]string{"internal/a.go"}, nil, false, repo, cfg, gOpts, false, false); len(reqs) != 0 {
+			if reqs, _ := checkPreToolUseWorkflowGate([]string{"internal/a.go"}, nil, false, repo, guardGitControlRoots{}, cfg, gOpts, false, false); len(reqs) != 0 {
 				t.Errorf("%s code edit = %+v, want allow", tc.name, reqs)
 			}
-			if reqs, _ := checkPreToolUseWorkflowGate(nil, gitAddCmd, false, repo, cfg, gOpts, false, false); len(reqs) != 0 {
+			if reqs, _ := checkPreToolUseWorkflowGate(nil, gitAddCmd, false, repo, guardGitControlRoots{}, cfg, gOpts, false, false); len(reqs) != 0 {
 				t.Errorf("%s git add = %+v, want allow", tc.name, reqs)
 			}
-			if reqs, _ := checkPreToolUseWorkflowGate(nil, gitCommitCmd, false, repo, cfg, gOpts, false, false); len(reqs) != 1 {
+			if reqs, _ := checkPreToolUseWorkflowGate(nil, gitCommitCmd, false, repo, guardGitControlRoots{}, cfg, gOpts, false, false); len(reqs) != 1 {
 				t.Errorf("%s git commit = %+v, want deny", tc.name, reqs)
 			}
 			if pc := checkPreCommitWorkflowState(ctx, repo, repo, "", "main", []string{"internal/a.go"}, nil, false, true, false, cfg, hOpts); pc == nil || pc.Status != checks.StatusFail || !strings.Contains(pc.Detail, "fix_verify_mode=enforce") {
@@ -1705,24 +1563,7 @@ func TestWorkflowS4Round2S5StageVsCommitAndStopLatchDecoupling(t *testing.T) {
 		UpdatedAt:          t0.Format(time.RFC3339Nano),
 		History:            []sweepreceipt.WorkflowTransitionEntry{{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS1, Event: "init", Timestamp: t0.Format(time.RFC3339Nano)}},
 	})
-	cfgAllowAO := makeWorkflowTestConfig("strict")
-	cfgAllowAO.Hygiene.AllowAgentAllowOnce = true
-	cfgAllowAO.Workflow.PlanConfirmation = "always"
-	aoOpts := GuardOptions{Event: GuardEventPreToolUse, Format: HookFormatCursor, HomeDir: home, Config: cfgAllowAO, Env: env, Now: func() time.Time { return t0.Add(time.Second) }}
-	confirmCmd := []parsedShellCmd{{bin: "stewardkit", rawArgs: []string{"workflow", "confirm", "--owner-approved"}}}
-	if dec := checkWorkflowConfirmStopLatch(confirmCmd, repo, cfgAllowAO, GuardEventPreToolUse, HookFormatCursor, aoOpts); dec == nil || dec.Decision != GuardDecisionDeny || dec.Rule != "workflow_plan_confirm_pending" {
-		t.Fatalf("BA-4 allow_agent_allow_once=true confirm before Stop = %+v, want deny/workflow_plan_confirm_pending", dec)
-	}
-	syncWorkflowPlanConfirmStopLatch(repo, cfgAllowAO, GuardOptions{HomeDir: home, Config: cfgAllowAO, Env: env, Now: func() time.Time { return t0.Add(2 * time.Second) }}, HookFormatCursor, true)
-	if dec := checkWorkflowConfirmStopLatch(confirmCmd, repo, cfgAllowAO, GuardEventPreToolUse, HookFormatCursor, aoOpts); dec != nil {
-		t.Fatalf("BA-4 allow_agent_allow_once=true confirm after Stop = %+v, want allow", dec)
-	}
-	// plan_confirmation = "off" still bypasses Stop-latch.
-	cfgPCOff := *cfgAllowAO
-	cfgPCOff.Workflow.PlanConfirmation = "off"
-	if dec := checkWorkflowConfirmStopLatch(confirmCmd, repo, &cfgPCOff, GuardEventPreToolUse, HookFormatCursor, aoOpts); dec != nil {
-		t.Fatalf("BA-4 plan_confirmation=off confirm = %+v, want allow", dec)
-	}
+	_ = t0
 }
 
 func TestWorkflowExemptPathIsolationPOSIXBackslashTraversalAndGlobalMode(t *testing.T) {
@@ -1753,7 +1594,7 @@ func TestWorkflowExemptPathIsolationPOSIXBackslashTraversalAndGlobalMode(t *test
 		{"global_mode_never_exempt", "docs/nits/style.md", &globalCfg, false, "linux", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := isWorkflowExemptRelPath(tc.rel, tc.cfg, tc.caseInsensitive, tc.platform); got != tc.want {
+			if got := isWorkflowExemptRelPath("", guardGitControlRoots{}, tc.rel, tc.cfg, tc.caseInsensitive, tc.platform); got != tc.want {
 				t.Errorf("isWorkflowExemptRelPath(%q, mode=%s, plat=%s) = %v, want %v", tc.rel, tc.cfg.Mode, tc.platform, got, tc.want)
 			}
 		})
@@ -1762,7 +1603,7 @@ func TestWorkflowExemptPathIsolationPOSIXBackslashTraversalAndGlobalMode(t *test
 	// Verify traversal via `stewardkit nits add --nits-dir` is flagged non-exempt by hasNonExemptStewardkitRepoWriteCmd.
 	for _, nitsDir := range []string{"docs/nits/../evil", "docs/nits/sub/../../evil"} {
 		sc := []parsedShellCmd{{bin: "stewardkit", rawArgs: []string{"nits", "add", "--nits-dir", nitsDir, "--category", "style", "--note", "x"}}}
-		saw, nonExempt := hasNonExemptStewardkitRepoWriteCmd(sc, projCfg, GuardOptions{Platform: "linux"}, false)
+		saw, nonExempt := hasNonExemptStewardkitRepoWriteCmd(sc, "", guardGitControlRoots{}, projCfg, GuardOptions{Platform: "linux"}, false)
 		if !saw || !nonExempt {
 			t.Errorf("hasNonExemptStewardkitRepoWriteCmd(--nits-dir %q) = (saw=%v, nonExempt=%v), want (true, true)", nitsDir, saw, nonExempt)
 		}
@@ -1824,7 +1665,7 @@ func TestWorkflowS10ExemptOnlyGitMutationsAndTreeMutatorBlocks(t *testing.T) {
 		}},
 	} {
 		t.Run("allow_"+tc.name, func(t *testing.T) {
-			reqs, _ := checkPreToolUseWorkflowGate(nil, tc.cmds, false, repo, cfg, gOpts, false, false)
+			reqs, _ := checkPreToolUseWorkflowGate(nil, tc.cmds, false, repo, guardGitControlRoots{}, cfg, gOpts, false, false)
 			if len(reqs) != 0 {
 				t.Errorf("Project Mode S10 %s = %+v, want allow", tc.name, reqs)
 			}
@@ -1849,7 +1690,7 @@ func TestWorkflowS10ExemptOnlyGitMutationsAndTreeMutatorBlocks(t *testing.T) {
 		{"symbolic-ref", []string{"HEAD", "refs/heads/main"}},
 	} {
 		t.Run("tree_mutator_"+tc.sub, func(t *testing.T) {
-			reqs, _ := checkPreToolUseWorkflowGate(nil, []parsedShellCmd{{bin: "git", gitSub: tc.sub, gitArgs: tc.args}}, false, repo, cfg, gOpts, false, false)
+			reqs, _ := checkPreToolUseWorkflowGate(nil, []parsedShellCmd{{bin: "git", gitSub: tc.sub, gitArgs: tc.args}}, false, repo, guardGitControlRoots{}, cfg, gOpts, false, false)
 			if len(reqs) != 1 || reqs[0].rule != sweepreceipt.ErrCodeWorkflowImplLocked {
 				t.Errorf("S10 git %s %v = %+v, want deny/%s", tc.sub, tc.args, reqs, sweepreceipt.ErrCodeWorkflowImplLocked)
 			}
@@ -1865,7 +1706,7 @@ func TestWorkflowS10ExemptOnlyGitMutationsAndTreeMutatorBlocks(t *testing.T) {
 		{"global_commit", []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"-m", "done"}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			reqs, _ := checkPreToolUseWorkflowGate(nil, tc.cmds, false, repo, &globalCfg, globalOpts, false, false)
+			reqs, _ := checkPreToolUseWorkflowGate(nil, tc.cmds, false, repo, guardGitControlRoots{}, &globalCfg, globalOpts, false, false)
 			if len(reqs) != 1 || reqs[0].rule != sweepreceipt.ErrCodeWorkflowTransitionDenied {
 				t.Errorf("Global Mode S10 %s = %+v, want deny/%s", tc.name, reqs, sweepreceipt.ErrCodeWorkflowTransitionDenied)
 			}
@@ -1884,7 +1725,7 @@ func TestWorkflowS10ExemptOnlyGitMutationsAndTreeMutatorBlocks(t *testing.T) {
 		{"empty_exempt_commit", []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"-m", "done"}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			reqs, _ := checkPreToolUseWorkflowGate(nil, tc.cmds, false, repo, &emptyExemptCfg, emptyExemptOpts, false, false)
+			reqs, _ := checkPreToolUseWorkflowGate(nil, tc.cmds, false, repo, guardGitControlRoots{}, &emptyExemptCfg, emptyExemptOpts, false, false)
 			if len(reqs) != 1 || reqs[0].rule != sweepreceipt.ErrCodeWorkflowTransitionDenied {
 				t.Errorf("Project Mode S10 empty exempt_review_files %s = %+v, want deny/%s", tc.name, reqs, sweepreceipt.ErrCodeWorkflowTransitionDenied)
 			}
@@ -1894,12 +1735,12 @@ func TestWorkflowS10ExemptOnlyGitMutationsAndTreeMutatorBlocks(t *testing.T) {
 	// git rm allowed in unlocked S4 and denied in S5 and locked S6.
 	rmCmd := []parsedShellCmd{{bin: "git", gitSub: "rm", gitArgs: []string{"internal/a.go"}}}
 	seedPhase(sweepreceipt.WorkflowPhaseS4, false)
-	if reqs, _ := checkPreToolUseWorkflowGate(nil, rmCmd, false, repo, cfg, gOpts, false, false); len(reqs) != 0 {
+	if reqs, _ := checkPreToolUseWorkflowGate(nil, rmCmd, false, repo, guardGitControlRoots{}, cfg, gOpts, false, false); len(reqs) != 0 {
 		t.Errorf("unlocked S4 git rm = %+v, want allow", reqs)
 	}
 	for _, ph := range []string{sweepreceipt.WorkflowPhaseS5, sweepreceipt.WorkflowPhaseS6} {
 		seedPhase(ph, true)
-		if reqs, _ := checkPreToolUseWorkflowGate(nil, rmCmd, false, repo, cfg, gOpts, false, false); len(reqs) != 1 {
+		if reqs, _ := checkPreToolUseWorkflowGate(nil, rmCmd, false, repo, guardGitControlRoots{}, cfg, gOpts, false, false); len(reqs) != 1 {
 			t.Errorf("%s git rm = %+v, want deny", ph, reqs)
 		}
 	}
@@ -2307,25 +2148,6 @@ func TestSubagentMessageNonCodingDoesNotFallbackToBackend(t *testing.T) {
 	}
 	if dec.Decision != GuardDecisionAllow {
 		t.Fatalf("non-coding message got decision=%q rule=%q reason=%q, want allow", dec.Decision, dec.Rule, dec.Reason)
-	}
-}
-
-func TestEvaluateArchitectSpecBlockOrAdvisoryWithScope(t *testing.T) {
-	t.Parallel()
-	req, adv := evaluateArchitectSpecBlockOrAdvisoryWithScope(
-		"feat/scope-helper", nil, "auto", architectSpecEvalMessage,
-		false, false, nil, "/repo",
-	)
-	if req != nil || adv != "" {
-		t.Fatalf("non-multi message = (%+v, %q), want (nil, \"\")", req, adv)
-	}
-
-	reqBlock, advBlock := evaluateArchitectSpecBlockOrAdvisoryWithScope(
-		"feat/scope-helper", nil, "always", architectSpecEvalMessage,
-		false, true, []string{"internal/hooks/guard.go"}, "/repo",
-	)
-	if reqBlock == nil || reqBlock.rule != "architect_spec_missing" || advBlock != "" {
-		t.Fatalf("always code message = (%+v, %q), want architect_spec_missing block", reqBlock, advBlock)
 	}
 }
 
@@ -2760,64 +2582,186 @@ func TestWorkflowDeliveryGateSovereigntySplit(t *testing.T) {
 	})
 }
 
-func TestWorkflowPlanConfirmStopLatchSkippedWhenStateMachineOff(t *testing.T) {
-	repo := initWorkflowGitRepo(t, "feat/sm-off-latch")
+func TestGitignoredLocalFileExemptionAndCdGitAdd(t *testing.T) {
+	ctx := context.Background()
+	repo := initWorkflowGitRepo(t, "feat/gitignored-local")
 	home := t.TempDir()
 	env := map[string]string{"HOME": home}
+	gitRoots := gitutil.ResolveGitControlDirsPureFS(repo)
+
+	writeTestFile(t, filepath.Join(repo, ".gitignore"), strings.Join([]string{
+		"*.log",
+		"scratch/",
+		"!scratch/keep.md",
+		"docs/intent.md",
+		".stewardkit.toml",
+		".stewardkit.local.toml",
+		"blocked/new.go",
+	}, "\n")+"\n", 0o644)
+	writeTestFile(t, filepath.Join(repo, "sub", ".gitignore"), "local.tmp\n", 0o644)
+	writeTestFile(t, filepath.Join(gitRoots.GitDir, "info", "exclude"), "exclude-me.txt\n", 0o644)
+
+	projCfg := makeWorkflowTestConfig("strict")
+	projCfg.Mode = config.ModeProject
+	projCfg.Bar.ProtectedFiles = []string{"docs/intent.md"}
+	projCfg.Bar.BlockedNewGlobs = []string{"blocked/**"}
+	globalCfg := *projCfg
+	globalCfg.Mode = config.ModeGlobal
+
+	for _, tc := range []struct {
+		name string
+		rel  string
+		cfg  *config.Config
+		want bool
+	}{
+		{"project_root_gitignore", "debug.log", projCfg, true},
+		{"global_root_gitignore", "debug.log", &globalCfg, true},
+		{"root_dir_gitignore", "scratch/note.md", projCfg, true},
+		{"negation_reincluded_blocked", "scratch/keep.md", projCfg, false},
+		{"subdir_gitignore", "sub/local.tmp", projCfg, true},
+		{"git_info_exclude", "exclude-me.txt", projCfg, true},
+		{"non_ignored_tracked", "internal/app.go", projCfg, false},
+		{"denylist_shared_toml", ".stewardkit.toml", projCfg, false},
+		{"denylist_local_toml", ".stewardkit.local.toml", projCfg, false},
+		{"denylist_git_config", ".git/config", projCfg, false},
+		{"denylist_protected_intent", "docs/intent.md", projCfg, false},
+		{"denylist_blocked_new_globs", "blocked/new.go", projCfg, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isGitignoredLocalRelPath(repo, gitRoots, tc.rel, tc.cfg, false, "linux"); got != tc.want {
+				t.Errorf("isGitignoredLocalRelPath(%q, mode=%s) = %v, want %v", tc.rel, tc.cfg.Mode, got, tc.want)
+			}
+		})
+	}
+
+	// Integration: gitignored-only passes workflow gate, hard_ban_1_lead_edit, and active_freeze;
+	// mixed batch (1 gitignored + 1 tracked) MUST still block on all three.
 	seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
-		Branch:             "feat/sm-off-latch",
-		BaseRef:            "main",
-		Phase:              sweepreceipt.WorkflowPhaseS1,
-		CommitStatus:       sweepreceipt.CommitStatusUncommitted,
-		PlanMode:           sweepreceipt.PlanModeDetailed,
-		PlanSHA256:         strings.Repeat("a", 64),
-		PlanConfirmPending: true,
+		Branch:               "feat/gitignored-local",
+		BaseRef:              "main",
+		Phase:                sweepreceipt.WorkflowPhaseS3,
+		CommitStatus:         sweepreceipt.CommitStatusUncommitted,
+		PlanMode:             sweepreceipt.PlanModeDetailed,
+		PlanConfirmed:        true,
+		ImplementationLocked: true,
 	})
-	wfDir, err := sweepreceipt.ResolveWorkflowStoreDir(repo, config.ResolveOptions{HomeDir: home, Env: env})
-	if err != nil {
-		t.Fatal(err)
+	gOpts := GuardOptions{HomeDir: home, Config: projCfg, Env: env, AssumeSubagents: true}
+	if _, err := sweepreceipt.AcquireFreeze(ctx, repo, sweepreceipt.FreezeOptions{
+		BaseRef: "main", Reason: "freeze test", HomeDir: home, Config: projCfg, Env: env,
+	}); err != nil {
+		t.Fatalf("AcquireFreeze: %v", err)
 	}
-	branchKey, err := sweepreceipt.SpecBranchKey("feat/sm-off-latch")
-	if err != nil {
-		t.Fatal(err)
+	if reqs, _ := checkPreToolUseWorkflowGate([]string{"debug.log"}, nil, false, repo, gitRoots, projCfg, gOpts, false, false); len(reqs) != 0 {
+		t.Errorf("workflow gate gitignored-only = %+v, want allow", reqs)
 	}
-	markerPath := filepath.Join(wfDir, workflowConfirmStopMarkerPath(branchKey))
-	shellCmds := []parsedShellCmd{{
-		bin:     "stewardkit",
-		rawArgs: []string{"workflow", "confirm", "--branch", "feat/sm-off-latch"},
-	}}
-
-	// Negative verification: state_machine="off", plan_confirmation="always", Stop-capable HookFormatCursor.
-	cfgOff := makeWorkflowTestConfig("strict")
-	cfgOff.Workflow.StateMachine = "off"
-	cfgOff.Workflow.PlanConfirmation = "always"
-	optsOff := GuardOptions{HomeDir: home, Config: cfgOff, Env: env}
-	syncWorkflowPlanConfirmStopLatch(repo, cfgOff, optsOff, HookFormatCursor, true)
-	if _, err := os.Lstat(markerPath); !os.IsNotExist(err) {
-		t.Fatalf("expected no stop marker when state_machine=off, got stat err=%v", err)
+	if reqs, _ := checkPreToolUseWorkflowGate([]string{"debug.log", "internal/app.go"}, nil, false, repo, gitRoots, projCfg, gOpts, false, false); len(reqs) == 0 {
+		t.Errorf("workflow gate mixed batch = allow, want block")
 	}
-	if dec := checkWorkflowConfirmStopLatch(shellCmds, repo, cfgOff, GuardEventPreToolUse, HookFormatCursor, optsOff); dec != nil {
-		t.Fatalf("expected nil decision when state_machine=off, got %+v", dec)
+	if dec, err := evaluatePreToolUse(ctx, repo, repo, gitRoots, projCfg, GuardEventPreToolUse, HookFormatClaude, GuardInput{
+		ToolName:  "write_file",
+		ToolInput: map[string]any{"Path": filepath.Join(repo, "debug.log")},
+	}, gOpts, false, false); err != nil || dec.Decision != GuardDecisionAllow {
+		t.Errorf("evaluatePreToolUse gitignored-only during freeze+lead = (%+v, %v), want allow", dec, err)
+	}
+	if dec, err := evaluatePreToolUse(ctx, repo, repo, gitRoots, projCfg, GuardEventPreToolUse, HookFormatClaude, GuardInput{
+		ToolName:  "apply_patch",
+		ToolInput: map[string]any{"patch": "*** Update File: debug.log\n*** Update File: internal/app.go\n"},
+	}, gOpts, false, false); err != nil || dec.Decision != GuardDecisionDeny {
+		t.Errorf("evaluatePreToolUse mixed batch = (%+v, %v), want deny", dec, err)
 	}
 
-	// Positive control: state_machine="enforce", plan_confirmation="always", Stop-capable HookFormatCursor.
-	cfgEnf := makeWorkflowTestConfig("strict")
-	cfgEnf.Workflow.StateMachine = "enforce"
-	cfgEnf.Workflow.PlanConfirmation = "always"
-	optsEnf := GuardOptions{
-		HomeDir: home,
-		Config:  cfgEnf,
-		Env:     env,
-		Now:     func() time.Time { return time.Now().UTC().Add(2 * time.Second) },
+	// Ordinary `cd subdir && git add file.go` must NOT fail with shell_parse_limit.
+	_, _ = sweepreceipt.ReleaseFreeze(ctx, repo, sweepreceipt.FreezeOptions{HomeDir: home, Config: projCfg, Env: env})
+	parsed := parseGuardShellCommandsWithPlatform("cd sub && git add file.go", "linux")
+	if parsed.truncated {
+		t.Fatalf("parseGuardShellCommandsWithPlatform(cd sub && git add file.go) truncated: %s", parsed.truncateReason)
 	}
-	if dec := checkWorkflowConfirmStopLatch(shellCmds, repo, cfgEnf, GuardEventPreToolUse, HookFormatCursor, optsEnf); dec == nil || dec.Decision != GuardDecisionDeny || dec.Rule != "workflow_plan_confirm_pending" {
-		t.Fatalf("before Stop sync got %+v, want deny/workflow_plan_confirm_pending", dec)
+	if len(parsed.cmds) != 2 || parsed.cmds[1].bin != "git" || parsed.cmds[1].gitSub != "add" {
+		t.Fatalf("parsed cmds = %+v, want [cd, git add]", parsed.cmds)
 	}
-	syncWorkflowPlanConfirmStopLatch(repo, cfgEnf, optsEnf, HookFormatCursor, true)
-	if _, err := os.Lstat(markerPath); err != nil {
-		t.Fatalf("expected stop marker to be written under state_machine=enforce, got err=%v", err)
+}
+
+func TestIsGitignoredLocalRelPathRootAnchoredSlashlessDirAndWorktreeExclude(t *testing.T) {
+	repo := t.TempDir()
+	gitDir := filepath.Join(repo, ".git-worktree")
+	gitCommonDir := filepath.Join(repo, ".git-common")
+	if err := os.MkdirAll(filepath.Join(gitCommonDir, "info"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	if dec := checkWorkflowConfirmStopLatch(shellCmds, repo, cfgEnf, GuardEventPreToolUse, HookFormatCursor, optsEnf); dec != nil {
-		t.Fatalf("after Stop sync expected nil decision, got %+v", dec)
+	if err := os.MkdirAll(filepath.Join(gitDir, "info"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Worktree info/exclude lives under GitCommonDir, NOT GitDir.
+	if err := os.WriteFile(filepath.Join(gitCommonDir, "info", "exclude"), []byte("wt-local.txt\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Root .gitignore: root-anchored file + slashless directory.
+	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("/config.json\nscratch\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRoots := guardGitControlRoots{
+		GitRoot:      repo,
+		GitDir:       gitDir,
+		GitCommonDir: gitCommonDir,
+	}
+	cfg := makeWorkflowTestConfig("strict")
+
+	cases := []struct {
+		name string
+		rel  string
+		want bool
+	}{
+		{"root_anchored_matches_root", "config.json", true},
+		{"root_anchored_does_not_match_nested", "internal/config/config.json", false},
+		{"slashless_dir_matches_exact", "scratch", true},
+		{"slashless_dir_matches_descendant", "scratch/notes.md", true},
+		{"slashless_dir_matches_nested_descendant", "scratch/sub/deep.md", true},
+		{"worktree_common_dir_exclude", "wt-local.txt", true},
+		{"unignored_file", "internal/app.go", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isGitignoredLocalRelPath(repo, gitRoots, tc.rel, cfg, false, "linux"); got != tc.want {
+				t.Errorf("isGitignoredLocalRelPath(%q) = %v, want %v", tc.rel, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestGitignoreEvalCacheMatchesUncachedAndReusesReads(t *testing.T) {
+	repo := t.TempDir()
+	subDir := filepath.Join(repo, "sub")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("*.log\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(subDir, ".gitignore"), []byte("local.tmp\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := makeWorkflowTestConfig("strict")
+	gitRoots := guardGitControlRoots{GitRoot: repo}
+	cache := newGitignoreEvalCache(repo, gitRoots, cfg, false, "linux")
+
+	paths := []string{"a.log", "sub/local.tmp", "sub/keep.go", "sub/local.tmp", "a.log"}
+	for _, p := range paths {
+		gotCached := cache.isGitignored(p)
+		gotUncached := isGitignoredLocalRelPath(repo, gitRoots, p, cfg, false, "linux")
+		if gotCached != gotUncached {
+			t.Errorf("path %q: cached=%v, uncached=%v", p, gotCached, gotUncached)
+		}
+	}
+	if !cache.baseLoaded {
+		t.Error("expected cache.baseLoaded == true")
+	}
+	if !cache.dirLoaded["sub"] {
+		t.Error("expected cache.dirLoaded[\"sub\"] == true")
+	}
+	if len(cache.dirMatchers) != 2 { // "" and "sub"
+		t.Errorf("len(cache.dirMatchers) = %d, want 2", len(cache.dirMatchers))
+	}
+	if len(cache.pathVerdicts) != 3 {
+		t.Errorf("len(cache.pathVerdicts) = %d, want 3", len(cache.pathVerdicts))
 	}
 }

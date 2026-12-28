@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 
@@ -51,7 +50,7 @@ func resolveStoreLocation(repoRoot string, resolveOpts config.ResolveOptions) (s
 	if repoID == "" || repoID == "." || repoID == ".." || strings.ContainsAny(repoID, `/\`) {
 		return storeLocation{}, newReceiptError("invalid derived repo_id %q", prescreens.RedactSecretsInText(repoID))
 	}
-	storeDir := fsutil.JoinPreservingRawSegments(extDir, []string{"sweeps"})
+	storeDir := filepath.Join(extDir, "sweeps")
 	return storeLocation{
 		stateBase: stateBase,
 		repoID:    repoID,
@@ -59,9 +58,8 @@ func resolveStoreLocation(repoRoot string, resolveOpts config.ResolveOptions) (s
 	}, nil
 }
 
-// resolveStoreLocationForMode resolves repoRoot (expanding "~" and validating
-// symlink cycles with secret-redacted error messages) and, strictly when
-// mode == config.ModeGlobal (after callers have already verified
+// resolveStoreLocationForMode resolves repoRoot (expanding "~") and, strictly
+// when mode == config.ModeGlobal (after callers have already verified
 // cfg.Mode != config.ModeExcluded), normalizes subdirectories to their
 // enclosing .git root via pure-FS lookup. Project Mode never walks above
 // repoRoot so monorepo sub-project isolation is preserved.
@@ -70,9 +68,13 @@ func resolveStoreLocationForMode(repoRoot string, mode string, resolveOpts confi
 	if err != nil {
 		return storeLocation{}, "", wrapReceiptError(err, "unable to expand repository root: %s", prescreens.RedactSecretsInText(err.Error()))
 	}
-	resolvedRepo, err := fsutil.ResolveDirStrictCycles(expandedRepo)
+	absRepo, err := filepath.Abs(expandedRepo)
 	if err != nil {
 		return storeLocation{}, "", wrapReceiptError(err, "unable to resolve repository root: %s", prescreens.RedactSecretsInText(err.Error()))
+	}
+	resolvedRepo := absRepo
+	if realRepo, rerr := filepath.EvalSymlinks(absRepo); rerr == nil {
+		resolvedRepo = realRepo
 	}
 	storeRepo := resolvedRepo
 	if mode == config.ModeGlobal {
@@ -94,33 +96,9 @@ func validateTreeHash(treeHash string) error {
 	return nil
 }
 
-func openSweepsStore(loc storeLocation) (sweepsRoot *os.Root, sweepsAbs string, exists bool, err error) {
-	root, abs, openErr := fsutil.OpenVerifiedSegmentsInRoot(
-		loc.stateBase,
-		[]string{"stewardkit", "repos", loc.repoID, "sweeps"},
-	)
-	if openErr != nil {
-		if errors.Is(openErr, os.ErrNotExist) {
-			return nil, loc.storeDir, false, nil
-		}
-		return nil, loc.storeDir, false, wrapReceiptError(
-			openErr,
-			"unable to open sweep receipt store: %s",
-			prescreens.RedactSecretsInText(openErr.Error()),
-		)
-	}
-	return root, abs, true, nil
-}
-
 func readFileFromStore(loc storeLocation, fileName, label string) (string, string, bool, error) {
-	sweepsRoot, sweepsAbs, exists, err := openSweepsStore(loc)
-	if err != nil || !exists {
-		return "", filepath.Join(sweepsAbs, fileName), false, err
-	}
-	defer sweepsRoot.Close()
-
-	fullPath := filepath.Join(sweepsAbs, fileName)
-	rawText, readErr := fsutil.ReadRegularUTF8InOpenRoot(sweepsRoot, fileName, fullPath, maxReceiptBytes)
+	fullPath := filepath.Join(loc.storeDir, fileName)
+	rawText, readErr := fsutil.ReadRegularUTF8Bounded(fullPath, maxReceiptBytes)
 	if readErr != nil {
 		if errors.Is(readErr, os.ErrNotExist) {
 			return "", fullPath, false, nil
@@ -157,35 +135,19 @@ func writeRawJSONToStore(loc storeLocation, fileName, label string, payload []by
 		payload = withNL
 	}
 
-	resolvedBase, err := fsutil.ValidateDirPathNoSymlinkLeaf(loc.stateBase)
-	if err != nil {
-		return "", wrapReceiptError(
-			err,
-			"invalid receipt state directory %q: %s",
-			prescreens.RedactSecretsInText(loc.stateBase),
-			prescreens.RedactSecretsInText(err.Error()),
-		)
-	}
-
-	sweepsRoot, sweepsAbs, err := fsutil.EnsureVerifiedSegmentsInRoot(
-		resolvedBase,
-		[]string{"stewardkit", "repos", loc.repoID, "sweeps"},
-		receiptStoreDirPerm,
-	)
-	if err != nil {
+	if err := os.MkdirAll(loc.storeDir, receiptStoreDirPerm); err != nil {
 		return "", wrapReceiptError(
 			err,
 			"unable to prepare sweep receipt store: %s",
 			prescreens.RedactSecretsInText(err.Error()),
 		)
 	}
-	_ = sweepsRoot.Close()
 
-	relPath := path.Join("stewardkit", "repos", loc.repoID, "sweeps", fileName)
-	if werr := fsutil.WriteFileAtomicInRoot(resolvedBase, relPath, payload, receiptStoreFilePerm); werr != nil {
+	fullPath := filepath.Join(loc.storeDir, fileName)
+	if werr := fsutil.WriteFileAtomic(fullPath, payload, receiptStoreFilePerm); werr != nil {
 		return "", wrapReceiptError(werr, "unable to persist %s: %s", label, prescreens.RedactSecretsInText(werr.Error()))
 	}
-	return filepath.Join(sweepsAbs, fileName), nil
+	return fullPath, nil
 }
 
 func writeJSONToStore(loc storeLocation, fileName, label string, value any) (string, error) {
@@ -196,32 +158,13 @@ func writeJSONToStore(loc storeLocation, fileName, label string, value any) (str
 	return writeRawJSONToStore(loc, fileName, label, payload)
 }
 
-func removeRegularFileInOpenRoot(sweepsRoot *os.Root, fileName, fullPath, label string) (bool, error) {
-	info, statErr := sweepsRoot.Lstat(fileName)
-	if statErr != nil {
-		if errors.Is(statErr, os.ErrNotExist) {
-			return false, nil
-		}
-		return false, wrapReceiptError(
-			statErr,
-			"unable to inspect %s %s: %s",
-			label,
-			prescreens.RedactSecretsInText(fullPath),
-			prescreens.RedactSecretsInText(statErr.Error()),
-		)
-	}
-	if fsutil.IsInfoSymlinkOrJunction(info) || !info.Mode().IsRegular() {
-		return false, newReceiptError(
-			"refusing to remove non-regular or symlinked %s at %s",
-			label,
-			prescreens.RedactSecretsInText(fullPath),
-		)
-	}
-	if rmErr := sweepsRoot.Remove(fileName); rmErr != nil {
+func removeRegularFileFromStore(loc storeLocation, fileName, label string) (string, bool, error) {
+	fullPath := filepath.Join(loc.storeDir, fileName)
+	if rmErr := os.Remove(fullPath); rmErr != nil {
 		if errors.Is(rmErr, os.ErrNotExist) {
-			return false, nil
+			return fullPath, false, nil
 		}
-		return false, wrapReceiptError(
+		return fullPath, false, wrapReceiptError(
 			rmErr,
 			"unable to remove %s %s: %s",
 			label,
@@ -229,19 +172,7 @@ func removeRegularFileInOpenRoot(sweepsRoot *os.Root, fileName, fullPath, label 
 			prescreens.RedactSecretsInText(rmErr.Error()),
 		)
 	}
-	return true, nil
-}
-
-func removeRegularFileFromStore(loc storeLocation, fileName, label string) (string, bool, error) {
-	sweepsRoot, sweepsAbs, exists, err := openSweepsStore(loc)
-	if err != nil || !exists {
-		return filepath.Join(sweepsAbs, fileName), false, err
-	}
-	defer sweepsRoot.Close()
-
-	fullPath := filepath.Join(sweepsAbs, fileName)
-	removed, rmErr := removeRegularFileInOpenRoot(sweepsRoot, fileName, fullPath, label)
-	return fullPath, removed, rmErr
+	return fullPath, true, nil
 }
 
 func readReceiptFromStore(loc storeLocation, treeHash string) (*SweepReceipt, string, bool, error) {

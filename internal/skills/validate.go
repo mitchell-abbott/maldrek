@@ -216,24 +216,35 @@ var (
 		"data-analyst":       true,
 	}
 
-	// HardBlockerRequiredDomains lists the 13 canonical engineering, lead, planning,
-	// review, authoring, debugging, auditing, and verification domains whose Markdown
-	// bodies MUST mirror every `(Hard Blocker)` heading declared in AGENTS.md.
+	// HardBlockerRequiredDomains lists the 20 canonical domains (all 18 repo-tailored
+	// domains plus specialist-author and debugger) whose Markdown bodies MUST mirror
+	// every `(Hard Blocker)` heading declared in AGENTS.md.
 	HardBlockerRequiredDomains = map[string]bool{
-		"backend":           true,
-		"systems-cli":       true,
-		"coordinator":       true,
-		"architect":         true,
-		"verifier":          true,
-		"specialist-author": true,
-		"debugger":          true,
-		"code-review":       true,
-		"security-audit":    true,
-		"triage":            true,
-		"refactoring":       true,
-		"testing":           true,
-		"auditor":           true,
+		"architect":          true,
+		"auditor":            true,
+		"backend":            true,
+		"code-review":        true,
+		"coordinator":        true,
+		"debugger":           true,
+		"devops":             true,
+		"documentation":      true,
+		"git-workflow":       true,
+		"performance-audit":  true,
+		"prompt-engineering": true,
+		"refactoring":        true,
+		"release-manager":    true,
+		"researcher":         true,
+		"security-audit":     true,
+		"specialist-author":  true,
+		"systems-cli":        true,
+		"testing":            true,
+		"triage":             true,
+		"verifier":           true,
 	}
+
+	// adversarialMissionFramingRE rejects legacy adversarial-theater framing strictly
+	// in frontmatter description: and H1 "# " title lines (never body prose).
+	adversarialMissionFramingRE = regexp.MustCompile(`(?i)\badversarial,\s+threat-model-driven\b|\badversarial\s+runtime\b`)
 
 	// Required and canonical optional metadata keys that must be lowercase and unique in frontmatter.
 	uniqueFrontmatterKeys = map[string]bool{
@@ -492,12 +503,6 @@ func readVerifiedRegularSkillFile(rawPath string) (string, string, error) {
 	if base == "" || base == "." || base == ".." || hasBaseSep {
 		return "", "", newSkillsError("skill file path must reference a regular file: %s", rawPath)
 	}
-	if fsutil.PathHasDotDotSegment(expanded) {
-		if err := checkSymlinksBeforeDotDot(expanded, "skill file path"); err != nil {
-			return "", "", err
-		}
-	}
-
 	if linfo, lerr := os.Lstat(expanded); lerr == nil {
 		if fsutil.IsInfoSymlinkOrJunction(linfo) {
 			return "", "", wrapSkillsError(fsutil.ErrSymlinkOrJunction, "refusing symlink or junction skill file: %s", rawPath)
@@ -509,18 +514,12 @@ func readVerifiedRegularSkillFile(rawPath string) (string, string, error) {
 		return "", "", wrapSkillsError(lerr, "unable to inspect skill file %s: %v", rawPath, lerr)
 	}
 
-	rawParent := fsutil.RawParentDirOS(expanded)
-	resolvedParent, err := fsutil.ResolveDirStrictCycles(rawParent)
+	resolvedParent, err := fsutil.ResolveExistingPrefix(filepath.Dir(expanded))
 	if err != nil {
 		return "", "", wrapSkillsError(err, "unable to resolve parent directory for %s: %v", rawPath, err)
 	}
-	parentRoot, err := fsutil.OpenVerifiedDirRoot(resolvedParent)
-	if err != nil {
-		return "", "", wrapSkillsError(err, "unable to open verified parent directory for %s: %s", prescreens.RedactSecretsInText(rawPath), prescreens.RedactSecretsInText(err.Error()))
-	}
-	defer parentRoot.Close()
-
-	leafInfo, leafErr := parentRoot.Lstat(base)
+	fullPath := filepath.Join(resolvedParent, base)
+	leafInfo, leafErr := os.Lstat(fullPath)
 	if leafErr != nil {
 		if errors.Is(leafErr, os.ErrNotExist) {
 			return "", "", wrapSkillsError(leafErr, "skill file does not exist: %s", rawPath)
@@ -533,7 +532,6 @@ func readVerifiedRegularSkillFile(rawPath string) (string, string, error) {
 	if !leafInfo.Mode().IsRegular() {
 		return "", "", wrapSkillsError(fsutil.ErrNotRegularFile, "skill path is not a regular file: %s", rawPath)
 	}
-	fullPath := filepath.Join(resolvedParent, base)
 	if leafInfo.Size() > MaxSkillReadBytes {
 		return "", "", wrapSkillsError(
 			&fsutil.FileTooLargeError{Path: fullPath, MaxBytes: MaxSkillReadBytes},
@@ -543,7 +541,7 @@ func readVerifiedRegularSkillFile(rawPath string) (string, string, error) {
 		)
 	}
 
-	text, readErr := fsutil.ReadRegularUTF8InOpenRoot(parentRoot, base, fullPath, MaxSkillReadBytes)
+	text, readErr := fsutil.ReadRegularUTF8Bounded(fullPath, MaxSkillReadBytes)
 	if readErr != nil {
 		return "", "", wrapSkillsError(readErr, "unable to read skill file %s: %v", fullPath, readErr)
 	}
@@ -771,6 +769,19 @@ func ValidateTailoredSkillContent(
 	}
 	if secretFound {
 		addErr("embedded_secret", "", "potential embedded secret or credential detected in skill content (redacted)")
+	}
+	if adversarialMissionFramingRE.MatchString(res.Meta.Description) {
+		addErr("adversarial_mission_framing", "description", "frontmatter description uses deprecated adversarial-theater framing; anchor in real-scenario product scope")
+	}
+	for i, line := range parsedBody.bodyLines {
+		if parsedBody.lineInFence[i] {
+			continue
+		}
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "# ") && adversarialMissionFramingRE.MatchString(trimmed) {
+			addErr("adversarial_mission_framing", "", "H1 title uses deprecated adversarial-theater framing; anchor in real-scenario product scope")
+			break
+		}
 	}
 	if pkt != nil && parsedBody.reqCounts["Scope & Stack Context"] > 0 {
 		if !isStackGrounded(parsedBody.scopeText, pkt) {

@@ -122,14 +122,15 @@ func harnessRepoRuleCandidates(cfg *config.Config) []string {
 	return append(base, rel)
 }
 
-func readOptionalRuleFileInRoot(rootHandle *os.Root, root, relPath string) (content string, exists bool, err error) {
-	if _, err := fsutil.EnsureContained(root, relPath); err != nil {
-		return "", false, &config.ConfigError{Msg: prescreens.RedactSecretsInText(err.Error()), Err: err}
+func readOptionalRuleFileInRoot(root, relPath string) (content string, exists bool, err error) {
+	absPath, err := fsutil.EnsureContained(root, relPath)
+	if err != nil {
+		return "", false, &config.ConfigError{
+			Msg: fmt.Sprintf("unable to inspect rule file %s: %s", prescreens.RedactSecretsInText(relPath), prescreens.RedactSecretsInText(err.Error())),
+			Err: err,
+		}
 	}
-	if err := validateExistingAncestorDirs(rootHandle, relPath); err != nil {
-		return "", false, err
-	}
-	info, lerr := rootHandle.Lstat(relPath)
+	info, lerr := os.Lstat(absPath)
 	if lerr != nil {
 		if errors.Is(lerr, os.ErrNotExist) {
 			return "", false, nil
@@ -144,7 +145,7 @@ func readOptionalRuleFileInRoot(rootHandle *os.Root, root, relPath string) (cont
 			Msg: fmt.Sprintf("rule file path is not a regular file (symlink or non-regular file rejected): %s", prescreens.RedactSecretsInText(relPath)),
 		}
 	}
-	text, rerr := fsutil.ReadRegularUTF8InOpenRoot(rootHandle, relPath, relPath, MaxManagedFileBytes)
+	text, rerr := fsutil.ReadRegularUTF8Bounded(absPath, MaxManagedFileBytes)
 	if rerr != nil {
 		return "", false, &config.ConfigError{Msg: prescreens.RedactSecretsInText(rerr.Error()), Err: rerr}
 	}
@@ -367,19 +368,10 @@ func CheckCanonicalRules(ctx context.Context, repoRoot string, opts CanonicalRul
 		}, nil
 	}
 
-	rootHandle, err := os.OpenRoot(root)
-	if err != nil {
-		return nil, &config.ConfigError{
-			Msg: fmt.Sprintf("unable to open repository root %s: %s", prescreens.RedactSecretsInText(root), prescreens.RedactSecretsInText(err.Error())),
-			Err: err,
-		}
-	}
-	defer rootHandle.Close()
-
 	canonicalFile := ""
 	canonicalText := ""
 	for _, cand := range []string{"AGENTS.md", "GEMINI.md"} {
-		text, exists, rerr := readOptionalRuleFileInRoot(rootHandle, root, cand)
+		text, exists, rerr := readOptionalRuleFileInRoot(root, cand)
 		if rerr != nil {
 			return nil, rerr
 		}
@@ -413,7 +405,7 @@ func CheckCanonicalRules(ctx context.Context, repoRoot string, opts CanonicalRul
 		if relPath == canonicalFile {
 			continue
 		}
-		secText, exists, rerr := readOptionalRuleFileInRoot(rootHandle, root, relPath)
+		secText, exists, rerr := readOptionalRuleFileInRoot(root, relPath)
 		if rerr != nil {
 			return nil, rerr
 		}

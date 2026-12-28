@@ -16,9 +16,7 @@
 //     README.md and/or docs.how_it_works when present in the repository.
 //  7. blocked_new_globs: no newly added files matching bar.blocked_new_globs
 //     without explicit owner approval (--allow-protected).
-//  8. ratchet_no_growth_globs: no net line growth (or binary additions) on
-//     files matching bar.ratchet_no_growth_globs without --allow-protected.
-//  9. Folded static pre-screens: secret_scan, python_compat, advisory
+//  8. Folded static pre-screens: secret_scan, python_compat, advisory
 //     perf_prescreen, and advisory dedup_prescreen (when enabled).
 package checkbar
 
@@ -26,7 +24,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -136,30 +133,6 @@ func (rv RepoSpecialistFreshnessViolation) MarshalJSON() ([]byte, error) {
 	return prescreens.MarshalJSONNoEscape(out)
 }
 
-// RatchetNoGrowthViolation represents a net line-count growth (or binary
-// addition/modification) detected on a path matching bar.ratchet_no_growth_globs.
-type RatchetNoGrowthViolation struct {
-	Path     string `json:"path"`
-	Added    int    `json:"added"`
-	Deleted  int    `json:"deleted"`
-	NetDelta int    `json:"net_delta"`
-	Binary   bool   `json:"binary,omitempty"`
-}
-
-// RedactedCopy returns a copy of RatchetNoGrowthViolation with defense-in-depth
-// secret redaction applied to Path.
-func (v RatchetNoGrowthViolation) RedactedCopy() RatchetNoGrowthViolation {
-	v.Path = prescreens.RedactSecretsInText(v.Path)
-	return v
-}
-
-// MarshalJSON applies mandatory defense-in-depth secret redaction to all string
-// fields with SetEscapeHTML(false) so direct json.Marshal callers cannot leak secrets.
-func (v RatchetNoGrowthViolation) MarshalJSON() ([]byte, error) {
-	type ratchetNoGrowthViolationAlias RatchetNoGrowthViolation
-	return prescreens.MarshalJSONNoEscape(ratchetNoGrowthViolationAlias(v.RedactedCopy()))
-}
-
 // CheckBarReport is the structured result returned by RunCheckBar.
 // All slice fields are guaranteed non-nil so JSON serialization emits `[]`, never `null`.
 type CheckBarReport struct {
@@ -171,7 +144,6 @@ type CheckBarReport struct {
 	Checks                            []checks.CheckResult               `json:"checks"`
 	ProtectedViolations               []string                           `json:"protected_violations"`
 	BlockedNewViolations              []string                           `json:"blocked_new_violations"`
-	RatchetNoGrowthViolations         []RatchetNoGrowthViolation         `json:"ratchet_no_growth_violations"`
 	DocReaders                        []testparsers.DocReaderFinding     `json:"doc_readers"`
 	FigureViolations                  []FigureViolation                  `json:"figure_violations"`
 	SpecialistGeneratedAtViolations   []SpecialistGeneratedAtViolation   `json:"specialist_generated_at_violations"`
@@ -188,7 +160,6 @@ func (r *CheckBarReport) RedactedCopy() CheckBarReport {
 			Checks:                            []checks.CheckResult{},
 			ProtectedViolations:               []string{},
 			BlockedNewViolations:              []string{},
-			RatchetNoGrowthViolations:         []RatchetNoGrowthViolation{},
 			DocReaders:                        []testparsers.DocReaderFinding{},
 			FigureViolations:                  []FigureViolation{},
 			SpecialistGeneratedAtViolations:   []SpecialistGeneratedAtViolation{},
@@ -202,11 +173,6 @@ func (r *CheckBarReport) RedactedCopy() CheckBarReport {
 	checksOut := prescreens.RedactCheckResults(r.Checks)
 	protOut := prescreens.RedactStringSlice(r.ProtectedViolations)
 	blockedNewOut := prescreens.RedactStringSlice(r.BlockedNewViolations)
-
-	ratchetOut := make([]RatchetNoGrowthViolation, len(r.RatchetNoGrowthViolations))
-	for i, rv := range r.RatchetNoGrowthViolations {
-		ratchetOut[i] = rv.RedactedCopy()
-	}
 
 	docReadersOut := make([]testparsers.DocReaderFinding, len(r.DocReaders))
 	for i, dr := range r.DocReaders {
@@ -256,7 +222,6 @@ func (r *CheckBarReport) RedactedCopy() CheckBarReport {
 		Checks:                            checksOut,
 		ProtectedViolations:               protOut,
 		BlockedNewViolations:              blockedNewOut,
-		RatchetNoGrowthViolations:         ratchetOut,
 		DocReaders:                        docReadersOut,
 		FigureViolations:                  figOut,
 		SpecialistGeneratedAtViolations:   specGenOut,
@@ -337,20 +302,6 @@ func (r *CheckBarReport) ToDict() map[string]any {
 		specFreshOut = append(specFreshOut, entry)
 	}
 
-	ratchetOut := make([]map[string]any, 0, len(redacted.RatchetNoGrowthViolations))
-	for _, rv := range redacted.RatchetNoGrowthViolations {
-		entry := map[string]any{
-			"path":      rv.Path,
-			"added":     rv.Added,
-			"deleted":   rv.Deleted,
-			"net_delta": rv.NetDelta,
-		}
-		if rv.Binary {
-			entry["binary"] = true
-		}
-		ratchetOut = append(ratchetOut, entry)
-	}
-
 	psOut := make([]map[string]any, 0, len(redacted.PrescreenFindings))
 	for _, pf := range redacted.PrescreenFindings {
 		psOut = append(psOut, pf.ToDict())
@@ -370,7 +321,6 @@ func (r *CheckBarReport) ToDict() map[string]any {
 		"checks":                               checksOut,
 		"protected_violations":                 redacted.ProtectedViolations,
 		"blocked_new_violations":               redacted.BlockedNewViolations,
-		"ratchet_no_growth_violations":         ratchetOut,
 		"doc_readers":                          docReadersOut,
 		"figure_violations":                    figOut,
 		"specialist_generated_at_violations":   specGenOut,
@@ -389,17 +339,12 @@ func (r *CheckBarReport) ToDict() map[string]any {
 // run testparity doc-reader checks directly.
 // When SkipFindingsHygiene is true, CheckFindingsHygiene is skipped for callers
 // (such as pre-push hooks) that run per-branch findings hygiene checks directly.
-// When CheckCommittedHead is true (and StagedOnly is false), blocked_new_globs
-// and ratchet_no_growth_globs also enforce committed diffBase..HEAD additions
-// and growth so uncommitted working-tree deletions or reverts cannot mask
-// violations about to be pushed.
 // When Config is non-nil, RunCheckBar reuses it instead of calling config.Load
 // again while still enforcing config.ModeExcluded fail-closed.
 type Options struct {
 	BaseRef                *string
 	AllowProtected         bool
 	StagedOnly             bool
-	CheckCommittedHead     bool
 	IncludePrescreens      *bool
 	SkipAdvisoryPrescreens bool
 	SkipDocReaders         bool
@@ -772,8 +717,27 @@ func parseDiffChangedPathsZ(raw, repoSubpath string, caseInsensitive bool) []str
 	return out
 }
 
+func resolveExistingDirPath(p string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return "", err
+	}
+	abs, err := filepath.Abs(resolved)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("not a directory: %s", abs)
+	}
+	return abs, nil
+}
+
 func resolveGitToplevelAndSubpath(root, toplevelStr string) (gitToplevel, repoSubpath string, err error) {
-	gitToplevel, err = fsutil.ResolveDirStrictCycles(toplevelStr)
+	gitToplevel, err = resolveExistingDirPath(toplevelStr)
 	if err != nil {
 		return "", "", err
 	}
@@ -809,13 +773,11 @@ type gitCheckContext struct {
 }
 
 type gitContextCache struct {
-	*gitutil.StagedSnapshot
 	ctx                    context.Context
 	root                   string
 	cfg                    *config.Config
 	explicitBaseRef        *string
 	stagedOnly             bool
-	checkCommittedHead     bool
 	resolved               bool
 	gctx                   *gitCheckContext
 	err                    error
@@ -1586,48 +1548,6 @@ func wrapLsTreeError(ctx context.Context, effectiveBase, abortPhase, failPhase s
 	}
 }
 
-func findCaseFoldTreeEntryOID(raw, seg string) (string, bool) {
-	for _, rec := range strings.Split(raw, "\x00") {
-		meta, name, ok := strings.Cut(rec, "\t")
-		if !ok || !strings.EqualFold(name, seg) {
-			continue
-		}
-		fields := strings.Fields(meta)
-		if len(fields) == 3 && fields[0] == "040000" && fields[1] == "tree" && oidHexRE.MatchString(fields[2]) {
-			return fields[2], true
-		}
-	}
-	return "", false
-}
-
-func resolveCaseFoldTreeOID(
-	ctx context.Context,
-	gitToplevel, effectiveBase, diffBase, gitRepoDir string,
-) (string, bool, error) {
-	curOID := diffBase
-	matchedAny := false
-	for _, seg := range strings.Split(gitRepoDir, "/") {
-		if seg == "" {
-			continue
-		}
-		lsRes, lsErr := gitutil.RunGit(
-			ctx, gitToplevel,
-			"-c", "core.quotepath=false",
-			"ls-tree", "-d", "-z", curOID,
-		)
-		if lsErr != nil {
-			return "", false, wrapLsTreeError(ctx, effectiveBase, "checking base specialists", "list base specialist tree", lsErr, lsRes.Stderr)
-		}
-		nextOID, ok := findCaseFoldTreeEntryOID(lsRes.Stdout, seg)
-		if !ok {
-			return "", false, nil
-		}
-		curOID = nextOID
-		matchedAny = true
-	}
-	return curOID, matchedAny, nil
-}
-
 func loadBaseSpecialistBlobs(
 	ctx context.Context,
 	gitToplevel, effectiveBase, diffBase, repoSubpath, repoDir string,
@@ -1647,23 +1567,14 @@ func loadBaseSpecialistBlobs(
 	if lsErr != nil {
 		return nil, wrapLsTreeError(ctx, effectiveBase, "checking base specialists", "list base specialist tree", lsErr, lsRes.Stderr)
 	}
-	pathPrefix := ""
 	if caseInsensitive && lsRes.Stdout == "" {
-		leafOID, found, foldErr := resolveCaseFoldTreeOID(ctx, gitToplevel, effectiveBase, diffBase, gitRepoDir)
-		if foldErr != nil || !found {
-			return blobs, foldErr
-		}
-		lsRes, lsErr = gitutil.RunGit(ctx, gitToplevel, "-c", "core.quotepath=false", "ls-tree", "-r", "-l", "-z", leafOID)
+		lsRes, lsErr = gitutil.RunGit(ctx, gitToplevel, "-c", "core.quotepath=false", "ls-tree", "-r", "-l", "-z", diffBase)
 		if lsErr != nil {
 			return nil, wrapLsTreeError(ctx, effectiveBase, "checking base specialists", "list base specialist tree", lsErr, lsRes.Stderr)
 		}
-		pathPrefix = gitRepoDir + "/"
 	}
 
 	parseLsTreeBlobEntries(lsRes.Stdout, func(gitPath string, blob baseSpecialistBlob) {
-		if pathPrefix != "" {
-			gitPath = pathPrefix + gitPath
-		}
 		rel, inside := prescreens.ToRepoRel(gitPath, repoSubpath, caseInsensitive)
 		if !inside || rel == "" || rel == "." || !matchRepoSpecialistSkillPathSegs(rel, dirSegs, caseInsensitive) {
 			return
@@ -1719,50 +1630,35 @@ func evaluateSpecialistGeneratedAt(
 	}
 
 	diskEntries := make([]specialistDiskEntry, 0, len(matchedPaths))
-	if gitCache != nil && gitCache.stagedOnly {
-		gctx, gerr := gitCache.get()
-		if gerr != nil {
-			return checks.CheckResult{}, nil, gerr
-		}
-		gitPaths := make([]string, len(matchedPaths))
-		for i, relPath := range matchedPaths {
-			gitPaths[i] = joinRepoSubpathPosix(repoSubpath, relPath)
-		}
-		stagedBlobs, batchErr := gitCache.readStagedUTF8Blobs(gctx, gitPaths, maxSpecialistSkillBytes)
-		if batchErr != nil {
-			return checks.CheckResult{}, nil, batchErr
-		}
-		for i, relPath := range matchedPaths {
-			res := stagedBlobs[gitPaths[i]]
-			if !res.Found {
+	for _, relPath := range matchedPaths {
+		fullPath := filepath.Join(root, filepath.FromSlash(relPath))
+		linfo, lerr := os.Lstat(fullPath)
+		if lerr != nil {
+			if errors.Is(lerr, os.ErrNotExist) {
 				continue
 			}
 			diskEntries = append(diskEntries, specialistDiskEntry{
 				relPath: relPath,
-				content: res.Content,
-				readErr: res.Err,
+				readErr: lerr,
 			})
+			continue
 		}
-	} else {
-		// Open a single os.Root handle and read matched current files FIRST so
-		// deleted specialists (os.ErrNotExist) are skipped with 0 extra git spawns.
-		rootHandle, openErr := openRepoRoot(root)
-		if openErr != nil {
-			return checks.CheckResult{}, nil, openErr
-		}
-		defer rootHandle.Close()
-
-		for _, relPath := range matchedPaths {
-			content, readErr := fsutil.ReadRegularUTF8InOpenRoot(rootHandle, relPath, relPath, maxSpecialistSkillBytes)
-			if readErr != nil && errors.Is(readErr, os.ErrNotExist) {
-				continue
-			}
+		if fsutil.IsInfoSymlinkOrJunction(linfo) {
 			diskEntries = append(diskEntries, specialistDiskEntry{
 				relPath: relPath,
-				content: content,
-				readErr: readErr,
+				readErr: fsutil.ErrSymlinkOrJunction,
 			})
+			continue
 		}
+		content, readErr := fsutil.ReadRegularUTF8InRoot(root, relPath, maxSpecialistSkillBytes)
+		if readErr != nil && errors.Is(readErr, os.ErrNotExist) {
+			continue
+		}
+		diskEntries = append(diskEntries, specialistDiskEntry{
+			relPath: relPath,
+			content: content,
+			readErr: readErr,
+		})
 	}
 	if len(diskEntries) == 0 {
 		return checks.CheckResult{
@@ -1974,35 +1870,31 @@ const (
 	intentTargetDir
 )
 
-// statIntentTargetInOpenRoot verifies relPath inside rootHandle one directory
-// segment at a time via os.Root, rejecting symlinks, NTFS junctions, and
-// non-regular/non-directory nodes.
-func statIntentTargetInOpenRoot(rootHandle *os.Root, relPath string) intentTargetKind {
-	if rootHandle == nil || relPath == "" {
+func statIntentTarget(root, relPath string) intentTargetKind {
+	if root == "" || relPath == "" {
 		return intentTargetMissing
 	}
+	cur := root
+	var info os.FileInfo
 	for _, seg := range strings.Split(relPath, "/") {
 		if seg == "" || seg == "." || seg == ".." || strings.ContainsRune(seg, 0) {
 			return intentTargetMissing
 		}
+		cur = filepath.Join(cur, seg)
+		linfo, err := os.Lstat(cur)
+		if err != nil || fsutil.IsInfoSymlinkOrJunction(linfo) {
+			return intentTargetMissing
+		}
+		info = linfo
 	}
-	res, err := fsutil.InspectRelPathInOpenRoot(rootHandle, relPath)
-	if err != nil || !res.Exists {
+	if info == nil {
 		return intentTargetMissing
 	}
-	defer res.Close()
-	if res.IsSymlinkOrJunction {
-		return intentTargetMissing
-	}
-	if res.IsRegular {
+	if info.Mode().IsRegular() {
 		return intentTargetFile
 	}
-	if res.IsDir {
-		dirRoot, openErr := fsutil.OpenVerifiedChildRoot(res.ParentRoot, res.LeafName)
-		if openErr == nil {
-			_ = dirRoot.Close()
-			return intentTargetDir
-		}
+	if info.IsDir() {
+		return intentTargetDir
 	}
 	return intentTargetMissing
 }
@@ -2025,21 +1917,6 @@ func formatRepoSpecialistsFreshResult(violations []RepoSpecialistFreshnessViolat
 		Status: checks.StatusPass,
 		Detail: fmt.Sprintf("%d repo specialist(s) valid and fresh", checkedCount),
 	}
-}
-
-func openRepoRoot(root string) (*os.Root, error) {
-	rootHandle, openErr := os.OpenRoot(root)
-	if openErr != nil {
-		return nil, &CheckBarError{
-			Msg: fmt.Sprintf(
-				"unable to open repository root %s: %s",
-				prescreens.RedactSecretsInText(root),
-				prescreens.RedactSecretsInText(openErr.Error()),
-			),
-			Err: openErr,
-		}
-	}
-	return rootHandle, nil
 }
 
 func invalidRepoSpecialistViolation(file, domain, reason string) RepoSpecialistFreshnessViolation {
@@ -2091,90 +1968,12 @@ func resolveRepoSpecialistsDirConfig(rawDir string) (repoDir string, dirSegs []s
 	return repoDir, dirSegs, nil, nil
 }
 
-// openVerifiedRepoSpecialistsDir walks every ancestor segment of dirSegs through
-// rootHandle via fsutil.OpenVerifiedChildRoot, rejecting symlinks, junctions,
-// non-directories, and symlink swaps fail-closed. On success the caller owns
-// and must close dirRoot.
-func openVerifiedRepoSpecialistsDir(
-	rootHandle *os.Root,
-	dirSegs []string,
-) (dirRoot *os.Root, leafLinfo os.FileInfo, missing bool, viol *RepoSpecialistFreshnessViolation) {
-	if len(dirSegs) == 0 {
-		return nil, nil, true, nil
-	}
-	curRoot := rootHandle
-	ownsCur := false
-
-	curRel := ""
-	for _, seg := range dirSegs {
-		if curRel == "" {
-			curRel = seg
-		} else {
-			curRel = curRel + "/" + seg
-		}
-		safeCurRel := prescreens.RedactSecretsInText(curRel)
-		nextRoot, stepErr := fsutil.OpenVerifiedChildRoot(curRoot, seg)
-		if ownsCur {
-			_ = curRoot.Close()
-			ownsCur = false
-		}
-		if stepErr != nil {
-			if errors.Is(stepErr, os.ErrNotExist) {
-				return nil, nil, true, nil
-			}
-			var reason string
-			switch {
-			case errors.Is(stepErr, fsutil.ErrSymlinkOrJunction):
-				if strings.Contains(stepErr.Error(), "changed during open") {
-					reason = "specialists.repo_dir identity verification failed (possible symlink swap)"
-				} else {
-					reason = "specialists.repo_dir path is a symlink or junction (refused for containment safety)"
-				}
-			case errors.Is(stepErr, fsutil.ErrNotDirectory):
-				reason = "specialists.repo_dir path is not a directory"
-			default:
-				reason = fmt.Sprintf("unable to open specialists.repo_dir: %s", prescreens.RedactSecretsInText(stepErr.Error()))
-			}
-			v := invalidRepoSpecialistViolation(safeCurRel, "", reason)
-			return nil, nil, false, &v
-		}
-		curRoot = nextRoot
-		ownsCur = true
-	}
-
-	sinfo, statErr := curRoot.Stat(".")
-	if statErr != nil || !sinfo.IsDir() {
-		_ = curRoot.Close()
-		v := invalidRepoSpecialistViolation(prescreens.RedactSecretsInText(curRel), "", "specialists.repo_dir identity verification failed (possible symlink swap)")
-		return nil, nil, false, &v
-	}
-	return curRoot, sinfo, false, nil
-}
-
 func readRepoSpecialistDirEntries(
-	dirRoot *os.Root,
+	dirPath string,
 	safeRepoDir string,
-	leafLinfo os.FileInfo,
 ) ([]os.DirEntry, *RepoSpecialistFreshnessViolation) {
-	dirFile, dirOpenErr := dirRoot.Open(".")
-	if dirOpenErr != nil {
-		v := invalidRepoSpecialistViolation(
-			safeRepoDir,
-			"",
-			fmt.Sprintf("unable to open specialists.repo_dir: %s", prescreens.RedactSecretsInText(dirOpenErr.Error())),
-		)
-		return nil, &v
-	}
-	dirStat, dirStatErr := dirFile.Stat()
-	if dirStatErr != nil || !dirStat.IsDir() || (leafLinfo != nil && !os.SameFile(leafLinfo, dirStat)) {
-		_ = dirFile.Close()
-		v := invalidRepoSpecialistViolation(safeRepoDir, "", "specialists.repo_dir handle identity verification failed")
-		return nil, &v
-	}
-
-	entries, readDirErr := dirFile.ReadDir(maxRepoSpecialistDirEntries + 1)
-	_ = dirFile.Close()
-	if readDirErr != nil && !errors.Is(readDirErr, io.EOF) {
+	entries, readDirErr := os.ReadDir(dirPath)
+	if readDirErr != nil {
 		v := invalidRepoSpecialistViolation(
 			safeRepoDir,
 			"",
@@ -2197,17 +1996,9 @@ func readRepoSpecialistDirEntries(
 }
 
 func readVerifiedSpecialistSkill(
-	domRoot *os.Root,
-	entLinfo os.FileInfo,
-	skillRel, safeSkillRel, safeDomain string,
+	skillPath, skillRel, safeSkillRel, safeDomain string,
 ) (string, *RepoSpecialistFreshnessViolation) {
-	domStat, domStatErr := domRoot.Stat(".")
-	if domStatErr != nil || !domStat.IsDir() || !os.SameFile(entLinfo, domStat) {
-		v := invalidRepoSpecialistViolation(safeSkillRel, safeDomain, "specialist directory identity verification failed (possible symlink swap)")
-		return "", &v
-	}
-
-	sLinfo, sLerr := domRoot.Lstat("SKILL.md")
+	sLinfo, sLerr := os.Lstat(skillPath)
 	if sLerr != nil {
 		reason := fmt.Sprintf("unable to inspect SKILL.md: %s", prescreens.RedactSecretsInText(sLerr.Error()))
 		if errors.Is(sLerr, os.ErrNotExist) {
@@ -2225,7 +2016,7 @@ func readVerifiedSpecialistSkill(
 		return "", &v
 	}
 
-	content, readErr := fsutil.ReadRegularUTF8InOpenRoot(domRoot, "SKILL.md", skillRel, skills.MaxSkillReadBytes)
+	content, readErr := fsutil.ReadRegularUTF8Bounded(skillPath, skills.MaxSkillReadBytes)
 	if readErr != nil {
 		reason := fmt.Sprintf("unable to read SKILL.md safely: %s", prescreens.RedactSecretsInText(readErr.Error()))
 		switch {
@@ -2295,7 +2086,7 @@ func evaluateTailoredValidationOutcome(
 
 func validateRepoSpecialistEntry(
 	ctx context.Context,
-	dirRoot *os.Root,
+	dirPath string,
 	repoDir string,
 	entry os.DirEntry,
 	cfg *config.Config,
@@ -2313,7 +2104,8 @@ func validateRepoSpecialistEntry(
 		return false, &v, nil
 	}
 
-	entLinfo, entLerr := dirRoot.Lstat(name)
+	entryPath := filepath.Join(dirPath, name)
+	entLinfo, entLerr := os.Lstat(entryPath)
 	if entLerr != nil {
 		v := invalidRepoSpecialistViolation(
 			safeEntryRel,
@@ -2344,19 +2136,9 @@ func validateRepoSpecialistEntry(
 	safeDomain := prescreens.RedactSecretsInText(slug)
 	skillRel := entryRel + "/SKILL.md"
 	safeSkillRel := prescreens.RedactSecretsInText(skillRel)
+	skillPath := filepath.Join(entryPath, "SKILL.md")
 
-	domRoot, domOpenErr := dirRoot.OpenRoot(name)
-	if domOpenErr != nil {
-		v := invalidRepoSpecialistViolation(
-			safeSkillRel,
-			safeDomain,
-			fmt.Sprintf("unable to open specialist directory: %s", prescreens.RedactSecretsInText(domOpenErr.Error())),
-		)
-		return false, &v, nil
-	}
-	defer domRoot.Close()
-
-	content, readViol := readVerifiedSpecialistSkill(domRoot, entLinfo, skillRel, safeSkillRel, safeDomain)
+	content, readViol := readVerifiedSpecialistSkill(skillPath, skillRel, safeSkillRel, safeDomain)
 	if readViol != nil {
 		return false, readViol, nil
 	}
@@ -2378,211 +2160,11 @@ func validateRepoSpecialistEntry(
 	return valid, valViol, nil
 }
 
-type stagedSpecialistCandidate struct {
-	gitPath string
-	relPath string
-	domain  string
-}
-
-func classifyStagedSpecialists(
-	entries []gitutil.StagedIndexEntry,
-	repoDir string,
-	snap *gitutil.StagedSnapshot,
-	gctx *gitCheckContext,
-) (candidates []stagedSpecialistCandidate, violations []RepoSpecialistFreshnessViolation) {
-	safeRepoDir := prescreens.RedactSecretsInText(repoDir)
-	violations = make([]RepoSpecialistFreshnessViolation, 0)
-	matchedEntries := 0
-	for _, ent := range entries {
-		gp := ent.GitPath
-		rel, inside := prescreens.ToRepoRel(gp, gctx.repoSubpath, gctx.caseInsensitive)
-		if !inside || rel == "" || rel == "." {
-			continue
-		}
-		isExactRepoDir := matchRelPathExact(rel, repoDir, gctx.caseInsensitive)
-		var suffixSegs []string
-		if !isExactRepoDir {
-			var under bool
-			suffixSegs, under = stripRelPathPrefixSegs(rel, repoDir, gctx.caseInsensitive)
-			if !under || len(suffixSegs) == 0 {
-				continue
-			}
-		}
-		matchedEntries++
-		if matchedEntries > maxRepoSpecialistDirEntries {
-			limitViol := invalidRepoSpecialistViolation(
-				safeRepoDir,
-				"",
-				fmt.Sprintf("specialists.repo_dir exceeds maximum entry limit (%d)", maxRepoSpecialistDirEntries),
-			)
-			return nil, []RepoSpecialistFreshnessViolation{limitViol}
-		}
-		safeRel := prescreens.RedactSecretsInText(rel)
-		idxEntry := ent
-		if looked, ok := snap.Lookup(gp); ok {
-			idxEntry = looked
-		}
-		if isExactRepoDir {
-			reason := "specialists.repo_dir is not a directory in staged index"
-			if idxEntry.IsLink {
-				reason = "specialists.repo_dir is a symlink (mode 120000) in staged index"
-			} else if idxEntry.NonReg {
-				reason = fmt.Sprintf("specialists.repo_dir has non-regular git mode %s in staged index", idxEntry.Mode)
-			}
-			violations = append(violations, invalidRepoSpecialistViolation(safeRel, "", reason))
-			continue
-		}
-		if idxEntry.IsLink {
-			violations = append(violations, invalidRepoSpecialistViolation(safeRel, "", "staged specialist entry is a symlink (mode 120000, refused for containment safety)"))
-			continue
-		}
-		if idxEntry.NonReg {
-			violations = append(violations, invalidRepoSpecialistViolation(safeRel, "", fmt.Sprintf("staged specialist entry has non-regular git mode %s", idxEntry.Mode)))
-			continue
-		}
-		if len(suffixSegs) == 1 {
-			violations = append(violations, invalidRepoSpecialistViolation(safeRel, "", "unexpected non-directory entry inside specialists.repo_dir"))
-			continue
-		}
-		if len(suffixSegs) != 2 || suffixSegs[1] != "SKILL.md" {
-			violations = append(violations, invalidRepoSpecialistViolation(safeRel, "", "unexpected file or nesting inside specialists.repo_dir (only <domain>/SKILL.md is allowed)"))
-			continue
-		}
-		rawDomain := suffixSegs[0]
-		slug, slugErr := skills.ValidateDomainSlug(rawDomain)
-		if slugErr != nil || slug != rawDomain {
-			reason := "invalid specialist domain slug: directory name must match canonical domain slug exactly"
-			if slugErr != nil {
-				reason = fmt.Sprintf("invalid specialist domain slug: %s", prescreens.RedactSecretsInText(slugErr.Error()))
-			}
-			violations = append(violations, invalidRepoSpecialistViolation(safeRel, "", reason))
-			continue
-		}
-		candidates = append(candidates, stagedSpecialistCandidate{
-			gitPath: gp,
-			relPath: rel,
-			domain:  slug,
-		})
-	}
-	return candidates, violations
-}
-
-func checkRepoSpecialistsFreshStaged(
-	ctx context.Context,
-	root, repoDir string,
-	cfg *config.Config,
-	gitCache *gitContextCache,
-	gctx *gitCheckContext,
-) (checks.CheckResult, []RepoSpecialistFreshnessViolation, error) {
-	gitPrefix := repoDir
-	if gctx.repoSubpath != "" {
-		gitPrefix = gctx.repoSubpath + "/" + repoDir
-	}
-	entries, err := gitCache.loadStagedPrefix(gctx, gitPrefix)
-	if err != nil {
-		return checks.CheckResult{}, nil, err
-	}
-	candidates, violations := classifyStagedSpecialists(entries, repoDir, gitCache.StagedSnapshot, gctx)
-	if len(candidates) == 0 && len(violations) == 0 {
-		res := checks.CheckResult{
-			Name:   "repo_specialists_fresh",
-			Status: checks.StatusPass,
-			Detail: "no repo specialists present",
-		}
-		return res, []RepoSpecialistFreshnessViolation{}, nil
-	}
-	if len(candidates) == 0 {
-		return formatRepoSpecialistsFreshResult(violations, 0), violations, nil
-	}
-
-	candGitPaths := make([]string, len(candidates))
-	for i, c := range candidates {
-		candGitPaths[i] = c.gitPath
-	}
-	blobs, batchErr := gitCache.readStagedUTF8Blobs(gctx, candGitPaths, skills.MaxSkillReadBytes)
-	if batchErr != nil {
-		return checks.CheckResult{}, nil, batchErr
-	}
-
-	const maxStagedAgentsMDBytes int64 = 128 * 1024
-	var tailorOpts skills.TailorContextOptions
-	agentsGitPath := joinRepoSubpathPosix(gctx.repoSubpath, "AGENTS.md")
-	agentsBlobs, agentsErr := gitCache.readStagedUTF8Blobs(gctx, []string{agentsGitPath}, maxStagedAgentsMDBytes)
-	if agentsErr != nil {
-		return checks.CheckResult{}, nil, agentsErr
-	}
-	if ab := agentsBlobs[agentsGitPath]; ab.Found {
-		if ab.Err != nil {
-			return checks.CheckResult{}, nil, &CheckBarError{
-				Msg: fmt.Sprintf(
-					"unable to read staged AGENTS.md for repo_specialists_fresh: %s",
-					prescreens.RedactSecretsInText(ab.Err.Error()),
-				),
-				Err: ab.Err,
-			}
-		}
-		stagedAgents := ab.Content
-		tailorOpts.AgentsMDOverride = &stagedAgents
-	}
-
-	pkt, ctxErr := skills.InspectRepoContext(ctx, root, cfg, tailorOpts)
-	if ctxErr != nil {
-		if ctx.Err() != nil {
-			return checks.CheckResult{}, nil, ctx.Err()
-		}
-		return checks.CheckResult{}, nil, &CheckBarError{
-			Msg: fmt.Sprintf(
-				"unable to inspect live repository context for repo_specialists_fresh: %s",
-				prescreens.RedactSecretsInText(ctxErr.Error()),
-			),
-			Err: ctxErr,
-		}
-	}
-
-	checkedCount := 0
-	for _, cand := range candidates {
-		if err := ctx.Err(); err != nil {
-			return checks.CheckResult{}, nil, err
-		}
-		safeSkillRel := prescreens.RedactSecretsInText(cand.relPath)
-		safeDomain := prescreens.RedactSecretsInText(cand.domain)
-		blob := blobs[cand.gitPath]
-		if blob.Err != nil {
-			violations = append(violations, invalidRepoSpecialistViolation(safeSkillRel, safeDomain, prescreens.RedactSecretsInText(blob.Err.Error())))
-			continue
-		}
-		if !blob.Found {
-			violations = append(violations, invalidRepoSpecialistViolation(safeSkillRel, safeDomain, "staged SKILL.md blob missing from git index"))
-			continue
-		}
-		valRes, valErr := skills.ValidateTailoredSkillContent(ctx, cand.relPath, blob.Content, skills.ValidateTailoredOptions{
-			Domain:  cand.domain,
-			Config:  cfg,
-			Context: pkt,
-		})
-		if valErr != nil {
-			if ctx.Err() != nil {
-				return checks.CheckResult{}, nil, ctx.Err()
-			}
-			violations = append(violations, invalidRepoSpecialistViolation(safeSkillRel, safeDomain, prescreens.RedactSecretsInText(valErr.Error())))
-			continue
-		}
-		valid, valViol := evaluateTailoredValidationOutcome(valRes, safeSkillRel, safeDomain)
-		if valid {
-			checkedCount++
-		}
-		if valViol != nil {
-			violations = append(violations, *valViol)
-		}
-	}
-	return formatRepoSpecialistsFreshResult(violations, checkedCount), violations, nil
-}
-
 func checkRepoSpecialistsFresh(
 	ctx context.Context,
 	root string,
 	cfg *config.Config,
-	gitCache *gitContextCache,
+	_ *gitContextCache,
 ) (checks.CheckResult, []RepoSpecialistFreshnessViolation, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -2613,38 +2195,40 @@ func checkRepoSpecialistsFresh(
 		return formatRepoSpecialistsFreshResult(cfgViols, 0), cfgViols, nil
 	}
 
-	if gitCache != nil && gitCache.stagedOnly {
-		gctx, gerr := gitCache.get()
-		if gerr != nil {
-			return checks.CheckResult{}, nil, gerr
+	dirPath := filepath.Join(root, filepath.FromSlash(repoDir))
+	cur := root
+	curRel := ""
+	for _, seg := range dirSegs {
+		cur = filepath.Join(cur, seg)
+		if curRel == "" {
+			curRel = seg
+		} else {
+			curRel = curRel + "/" + seg
 		}
-		if gctx != nil && gctx.inGitRepo && gctx.toplevelResolveErr == nil {
-			return checkRepoSpecialistsFreshStaged(ctx, root, repoDir, cfg, gitCache, gctx)
+		info, statErr := os.Lstat(cur)
+		if statErr != nil {
+			if errors.Is(statErr, os.ErrNotExist) {
+				return checks.CheckResult{
+					Name:   "repo_specialists_fresh",
+					Status: checks.StatusPass,
+					Detail: "no repo specialists directory present",
+				}, []RepoSpecialistFreshnessViolation{}, nil
+			}
+			v := invalidRepoSpecialistViolation(prescreens.RedactSecretsInText(curRel), "", fmt.Sprintf("unable to open specialists.repo_dir: %s", prescreens.RedactSecretsInText(statErr.Error())))
+			return formatRepoSpecialistsFreshResult([]RepoSpecialistFreshnessViolation{v}, 0), []RepoSpecialistFreshnessViolation{v}, nil
+		}
+		if fsutil.IsInfoSymlinkOrJunction(info) {
+			v := invalidRepoSpecialistViolation(prescreens.RedactSecretsInText(curRel), "", "specialists.repo_dir path is a symlink or junction (refused for containment safety)")
+			return formatRepoSpecialistsFreshResult([]RepoSpecialistFreshnessViolation{v}, 0), []RepoSpecialistFreshnessViolation{v}, nil
+		}
+		if !info.IsDir() {
+			v := invalidRepoSpecialistViolation(prescreens.RedactSecretsInText(curRel), "", "specialists.repo_dir path is not a directory")
+			return formatRepoSpecialistsFreshResult([]RepoSpecialistFreshnessViolation{v}, 0), []RepoSpecialistFreshnessViolation{v}, nil
 		}
 	}
-
-	rootHandle, openErr := openRepoRoot(root)
-	if openErr != nil {
-		return checks.CheckResult{}, nil, openErr
-	}
-	defer rootHandle.Close()
-
-	dirRoot, leafLinfo, missing, walkViol := openVerifiedRepoSpecialistsDir(rootHandle, dirSegs)
-	if missing {
-		return checks.CheckResult{
-			Name:   "repo_specialists_fresh",
-			Status: checks.StatusPass,
-			Detail: "no repo specialists directory present",
-		}, []RepoSpecialistFreshnessViolation{}, nil
-	}
-	if walkViol != nil {
-		viols := []RepoSpecialistFreshnessViolation{*walkViol}
-		return formatRepoSpecialistsFreshResult(viols, 0), viols, nil
-	}
-	defer dirRoot.Close()
 
 	safeRepoDir := prescreens.RedactSecretsInText(repoDir)
-	entries, readViol := readRepoSpecialistDirEntries(dirRoot, safeRepoDir, leafLinfo)
+	entries, readViol := readRepoSpecialistDirEntries(dirPath, safeRepoDir)
 	if readViol != nil {
 		viols := []RepoSpecialistFreshnessViolation{*readViol}
 		return formatRepoSpecialistsFreshResult(viols, 0), viols, nil
@@ -2675,7 +2259,7 @@ func checkRepoSpecialistsFresh(
 	violations := make([]RepoSpecialistFreshnessViolation, 0)
 	checkedCount := 0
 	for _, entry := range entries {
-		valid, viol, entryErr := validateRepoSpecialistEntry(ctx, dirRoot, repoDir, entry, cfg, pkt)
+		valid, viol, entryErr := validateRepoSpecialistEntry(ctx, dirPath, repoDir, entry, cfg, pkt)
 		if entryErr != nil {
 			return checks.CheckResult{}, nil, entryErr
 		}
@@ -2798,16 +2382,10 @@ func checkIntentPropagationFromPaths(
 		}, nil
 	}
 
-	rootHandle, openErr := openRepoRoot(root)
-	if openErr != nil {
-		return checks.CheckResult{}, openErr
-	}
-	defer rootHandle.Close()
-
 	existingTargets := make([]intentPropTarget, 0, 2)
 	if !sameRelPath("README.md", intentPath, caseInsensitive) &&
 		!matchRelPathOrDescendant("README.md", intentPath, caseInsensitive) {
-		if statIntentTargetInOpenRoot(rootHandle, "README.md") == intentTargetFile {
+		if statIntentTarget(root, "README.md") == intentTargetFile {
 			existingTargets = append(existingTargets, intentPropTarget{path: "README.md", isDir: false})
 		}
 	}
@@ -2817,7 +2395,7 @@ func checkIntentPropagationFromPaths(
 		if howPath != "" &&
 			!sameRelPath(howPath, intentPath, caseInsensitive) &&
 			!sameRelPath(howPath, "README.md", caseInsensitive) {
-			switch statIntentTargetInOpenRoot(rootHandle, howPath) {
+			switch statIntentTarget(root, howPath) {
 			case intentTargetFile:
 				existingTargets = append(existingTargets, intentPropTarget{path: howPath, isDir: false})
 			case intentTargetDir:
@@ -2958,6 +2536,18 @@ func scanContainedTestsDocForFigures(
 	return scanTestsDocRelFilesForFigures(root, relFiles, allowISODates)
 }
 
+func resolveContainedRepoPath(resolvedRoot, rawPath string) (string, error) {
+	expanded, err := config.ExpandUser(rawPath)
+	if err != nil {
+		return "", err
+	}
+	target := expanded
+	if !fsutil.IsAnchoredPath(rawPath) && !fsutil.IsAnchoredPath(expanded) {
+		target = filepath.Join(resolvedRoot, filepath.FromSlash(expanded))
+	}
+	return fsutil.EnsureContained(resolvedRoot, target)
+}
+
 // ScanTestsDocForFigures scans docs.tests (file or directory) inside repoRoot
 // for concrete test figures leaked into prose. Rejects symlinks, junctions, and
 // paths escaping repoRoot.
@@ -2966,21 +2556,12 @@ func ScanTestsDocForFigures(repoRoot, docsTestsPath string, allowISODates bool) 
 	if err != nil {
 		return []FigureViolation{}, []string{err.Error()}
 	}
-	root, err := fsutil.ResolveDirStrictCycles(expandedRepo)
+	root, err := resolveExistingDirPath(expandedRepo)
 	if err != nil {
 		return []FigureViolation{}, []string{err.Error()}
 	}
 
-	expandedDoc, err := config.ExpandUser(docsTestsPath)
-	if err != nil {
-		return []FigureViolation{}, []string{err.Error()}
-	}
-	docTarget := expandedDoc
-	if !fsutil.IsAnchoredPath(docsTestsPath) && !fsutil.IsAnchoredPath(expandedDoc) {
-		docTarget = fsutil.JoinPreservingRaw(root, expandedDoc)
-	}
-
-	contained, err := fsutil.EnsureContained(root, docTarget)
+	contained, err := resolveContainedRepoPath(root, docsTestsPath)
 	if err != nil {
 		return []FigureViolation{}, []string{err.Error()}
 	}
@@ -3062,21 +2643,7 @@ func checkNoTestFiguresGate(
 	}
 
 	docsTests := cfg.Docs.Tests
-	expandedDoc, err := config.ExpandUser(docsTests)
-	if err != nil {
-		*parseErrors = append(*parseErrors, err.Error())
-		return checks.CheckResult{
-			Name:   "no_test_figures_in_docs",
-			Status: checks.StatusFail,
-			Detail: err.Error(),
-		}, []FigureViolation{}
-	}
-	docTarget := expandedDoc
-	if !fsutil.IsAnchoredPath(docsTests) && !fsutil.IsAnchoredPath(expandedDoc) {
-		docTarget = fsutil.JoinPreservingRaw(root, expandedDoc)
-	}
-
-	contained, err := fsutil.EnsureContained(root, docTarget)
+	contained, err := resolveContainedRepoPath(root, docsTests)
 	if err != nil {
 		*parseErrors = append(*parseErrors, err.Error())
 		return checks.CheckResult{
@@ -3089,24 +2656,17 @@ func checkNoTestFiguresGate(
 	violations := []FigureViolation{}
 	figParseErrors := []string{}
 	testsDocPresent := false
-	usedStaged, stagedPresent, stagedViols, stagedErrs := scanStagedTestsDocForFigures(root, contained, cfg.Bar.RealCasesOnly, gitCache)
-	if usedStaged {
-		testsDocPresent = stagedPresent
-		violations = append(violations, stagedViols...)
-		figParseErrors = append(figParseErrors, stagedErrs...)
+	relFiles, collectErr := collectTestsDocRelFiles(contained, root)
+	if collectErr != nil {
+		figParseErrors = append(figParseErrors, prescreens.RedactSecretsInText(collectErr.Error()))
+	} else if len(relFiles) > 0 {
+		testsDocPresent = true
+		docViols, docErrs := scanTestsDocRelFilesForFigures(root, relFiles, cfg.Bar.RealCasesOnly)
+		violations = append(violations, docViols...)
+		figParseErrors = append(figParseErrors, docErrs...)
 	} else {
-		relFiles, collectErr := collectTestsDocRelFiles(contained, root)
-		if collectErr != nil {
-			figParseErrors = append(figParseErrors, prescreens.RedactSecretsInText(collectErr.Error()))
-		} else if len(relFiles) > 0 {
-			testsDocPresent = true
-			docViols, docErrs := scanTestsDocRelFilesForFigures(root, relFiles, cfg.Bar.RealCasesOnly)
-			violations = append(violations, docViols...)
-			figParseErrors = append(figParseErrors, docErrs...)
-		} else {
-			info, statErr := os.Lstat(contained)
-			testsDocPresent = statErr == nil && info.IsDir()
-		}
+		info, statErr := os.Lstat(contained)
+		testsDocPresent = statErr == nil && info.IsDir()
 	}
 
 	diffViolCount := 0
@@ -3203,14 +2763,11 @@ func collectGitPrescreenInputs(
 	exemptPatterns := prescreens.NormalizeExemptPatterns(cfg.Bar.ExemptReviewFiles)
 
 	var diffTargetArgs []string
-	primaryDiffBase := ""
 	if gitCache.stagedOnly || gctx.headSHA == "" {
 		diffTargetArgs = []string{"--cached"}
 	} else if gctx.diffBase != "" {
-		primaryDiffBase = gctx.diffBase
 		diffTargetArgs = []string{gctx.diffBase}
 	} else {
-		primaryDiffBase = gctx.headSHA
 		diffTargetArgs = []string{gctx.headSHA}
 	}
 
@@ -3283,93 +2840,6 @@ func collectGitPrescreenInputs(
 	}
 
 	porcelainEntries := gitutil.ParsePorcelainZ(gctx.porcelainRaw)
-	allowNonExempt := func(rel, _ string, inside bool) bool {
-		return inside && rel != "" && rel != "." && !prescreens.IsPathExempt(rel, exemptPatterns)
-	}
-
-	// Close index vs. working-tree divergence blind spots for any tracked entry
-	// where y != ' ' (including " M", " D", " T", unborn " A", "AD", "MM", "AM"),
-	// strictly scoped to divergent paths so normal staged "A "/"M " files (y == ' ')
-	// are never double-diffed.
-	divergent := gitutil.PorcelainDivergentPaths(porcelainEntries, gctx.repoSubpath, gctx.caseInsensitive, gitutil.PorcelainDivergentWorktree, allowNonExempt)
-	if len(divergent) > 0 {
-		baseDivArgs := []string{
-			"-c", "core.quotepath=false",
-			"diff",
-			"--no-ext-diff",
-			"--no-textconv",
-			"--no-color",
-			"--src-prefix=a/",
-			"--dst-prefix=b/",
-			"--unified=3",
-		}
-		if gctx.headSHA != "" {
-			baseDivArgs = append(baseDivArgs, "--cached", primaryDiffBase)
-		}
-		baseDivArgs = append(baseDivArgs, "--")
-		divGitPaths := make([]string, 0, len(divergent))
-		for _, item := range divergent {
-			divGitPaths = append(divGitPaths, item.GitPath)
-			if !seenRel[item.Rel] {
-				seenRel[item.Rel] = true
-				reviewableRel = append(reviewableRel, item.Rel)
-			}
-		}
-		for _, batch := range gitutil.ChunkLiteralPathspecs(gctx.gitToplevel, baseDivArgs, divGitPaths, gctx.caseInsensitive, cmdBudget) {
-			divArgs := make([]string, 0, len(baseDivArgs)+len(batch))
-			divArgs = append(divArgs, baseDivArgs...)
-			divArgs = append(divArgs, batch...)
-			divRes, divErr := gitutil.RunGit(ctx, gctx.gitToplevel, divArgs...)
-			if divErr != nil {
-				return nil, &CheckBarError{
-					Msg: fmt.Sprintf("unable to generate staged/working-tree git diff for prescreens: %s", prescreens.FormatGitErrDetail(divErr, divRes.Stderr)),
-					Err: divErr,
-				}
-			}
-			diffAcc.Append(divRes.Stdout)
-		}
-	}
-
-	// Close HEAD vs. index divergence blind spots for staged entries where x != ' '
-	// (excluding non-unmerged staged adds) so committed secrets in diffBase..HEAD
-	// cannot be masked by staged reverts, deletions, renames to exempt paths,
-	// overwrites, or typechanges. Intentionally do NOT append headDivergent to
-	// reviewableRel so working-tree file counts for python_compat remain exact.
-	if gctx.headSHA != "" && gctx.diffBase != "" && gctx.diffBase != gctx.headSHA {
-		headDivergent := gitutil.PorcelainDivergentPaths(porcelainEntries, gctx.repoSubpath, gctx.caseInsensitive, gitutil.PorcelainDivergentHead, allowNonExempt)
-		if len(headDivergent) > 0 {
-			baseHeadArgs := []string{
-				"-c", "core.quotepath=false",
-				"diff",
-				"--no-ext-diff",
-				"--no-textconv",
-				"--no-color",
-				"--src-prefix=a/",
-				"--dst-prefix=b/",
-				"--unified=3",
-				gctx.diffBase + ".." + gctx.headSHA,
-				"--",
-			}
-			headGitPaths := make([]string, 0, len(headDivergent))
-			for _, item := range headDivergent {
-				headGitPaths = append(headGitPaths, item.GitPath)
-			}
-			for _, batch := range gitutil.ChunkLiteralPathspecs(gctx.gitToplevel, baseHeadArgs, headGitPaths, gctx.caseInsensitive, cmdBudget) {
-				headArgs := make([]string, 0, len(baseHeadArgs)+len(batch))
-				headArgs = append(headArgs, baseHeadArgs...)
-				headArgs = append(headArgs, batch...)
-				headRes, headErr := gitutil.RunGit(ctx, gctx.gitToplevel, headArgs...)
-				if headErr != nil {
-					return nil, &CheckBarError{
-						Msg: fmt.Sprintf("unable to compute git HEAD diff: %s", prescreens.FormatGitErrDetail(headErr, headRes.Stderr)),
-						Err: headErr,
-					}
-				}
-				diffAcc.Append(headRes.Stdout)
-			}
-		}
-	}
-
 	untracked := gitutil.PorcelainUntrackedPaths(porcelainEntries, gctx.repoSubpath, gctx.caseInsensitive)
 	if len(untracked) > 0 {
 		relPaths := make([]string, 0, len(untracked))
@@ -3421,7 +2891,7 @@ func collectGitPrescreenInputs(
 // ResolveExistingDir canonicalizes expandedPath as an existing directory while
 // failing closed on symlink loops, missing paths, and non-directory paths.
 func ResolveExistingDir(expandedPath, displayPath, kind, statErrVerb string) (string, error) {
-	root, err := fsutil.ResolveDirStrictCycles(expandedPath)
+	root, err := resolveExistingDirPath(expandedPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return "", &CheckBarError{
@@ -3868,7 +3338,7 @@ func RunCheckBar(ctx context.Context, repoRoot string, opts Options) (*CheckBarR
 					Err: herr,
 				}
 			}
-			resolvedHome, herr = fsutil.ResolveDirStrictCycles(expandedHome)
+			resolvedHome, herr = resolveExistingDirPath(expandedHome)
 			if herr != nil {
 				return nil, &CheckBarError{
 					Msg: fmt.Sprintf("unable to resolve home directory %s: %v", opts.HomeDir, herr),
@@ -3902,12 +3372,11 @@ func RunCheckBar(ctx context.Context, repoRoot string, opts Options) (*CheckBarR
 
 	parseErrors := []string{}
 	gitCache := &gitContextCache{
-		ctx:                ctx,
-		root:               root,
-		cfg:                cfg,
-		explicitBaseRef:    validatedBase,
-		stagedOnly:         opts.StagedOnly,
-		checkCommittedHead: opts.CheckCommittedHead,
+		ctx:             ctx,
+		root:            root,
+		cfg:             cfg,
+		explicitBaseRef: validatedBase,
+		stagedOnly:      opts.StagedOnly,
 	}
 
 	protCheck, protectedViolations, err := checkProtectedFiles(ctx, root, cfg, opts.AllowProtected, gitCache)
@@ -3915,10 +3384,6 @@ func RunCheckBar(ctx context.Context, repoRoot string, opts Options) (*CheckBarR
 		return nil, err
 	}
 	blockedNewCheck, blockedNewViolations, err := checkBlockedNewGlobs(ctx, root, cfg, opts.AllowProtected, gitCache)
-	if err != nil {
-		return nil, err
-	}
-	ratchetCheck, ratchetViolations, err := checkRatchetNoGrowthGlobs(ctx, root, cfg, opts.AllowProtected, gitCache)
 	if err != nil {
 		return nil, err
 	}
@@ -3994,8 +3459,8 @@ func RunCheckBar(ctx context.Context, repoRoot string, opts Options) (*CheckBarR
 		HomeDir:    opts.HomeDir,
 	})
 
-	checkList := make([]checks.CheckResult, 0, 18)
-	checkList = append(checkList, protCheck, blockedNewCheck, ratchetCheck)
+	checkList := make([]checks.CheckResult, 0, 17)
+	checkList = append(checkList, protCheck, blockedNewCheck)
 	if !opts.SkipDocReaders {
 		checkList = append(checkList, docCheck)
 	}
@@ -4073,7 +3538,6 @@ func RunCheckBar(ctx context.Context, repoRoot string, opts Options) (*CheckBarR
 		Checks:                            checkList,
 		ProtectedViolations:               protectedViolations,
 		BlockedNewViolations:              blockedNewViolations,
-		RatchetNoGrowthViolations:         ratchetViolations,
 		DocReaders:                        docReaders,
 		FigureViolations:                  figureViolations,
 		SpecialistGeneratedAtViolations:   specGenViolations,

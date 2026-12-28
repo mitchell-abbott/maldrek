@@ -488,6 +488,9 @@ func TestResolvePathsAmbientEnvContainedInCustomHomeOnly(t *testing.T) {
 
 	// 2. Escaping symlink and symlink cycle inside customHome are also ignored.
 	if runtime.GOOS != "windows" {
+		if err := os.MkdirAll(outsideXDG, 0o755); err != nil {
+			t.Fatal(err)
+		}
 		escLink := filepath.Join(customHome, "xdg_link")
 		if err := os.Symlink(outsideXDG, escLink); err != nil {
 			t.Fatal(err)

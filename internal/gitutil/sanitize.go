@@ -244,256 +244,114 @@ func IsPlaceholderTokenBody(body string) bool {
 	return false
 }
 
-func isCSIParamByte(b byte) bool {
-	return b >= 0x30 && b <= 0x3f // '0'-'?'
-}
+var ansiCSIOrOscRE = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]`)
 
-func isCSIIntermediateByte(b byte) bool {
-	return b >= 0x20 && b <= 0x2f // ' '-'/'
-}
-
-func isCSIFinalByte(b byte) bool {
-	return b >= 0x40 && b <= 0x7e // '@'-'~'
-}
-
-func isESCFeTwoByte(b byte) bool {
-	return (b >= '@' && b <= 'Z') || (b >= '\\' && b <= '_')
-}
-
-func scanCSI(s string, start int) (int, bool) {
-	n := len(s)
-	j := start
-	for j < n && isCSIParamByte(s[j]) {
-		j++
-	}
-	for j < n && isCSIIntermediateByte(s[j]) {
-		j++
-	}
-	if j < n && isCSIFinalByte(s[j]) {
-		return j + 1, true
-	}
-	return start, false
-}
-
-func scanStringEscape(s string, start int, allowBEL bool) int {
-	n := len(s)
-	j := start
-	for j < n {
-		b := s[j]
-		if allowBEL && b == 0x07 {
-			return j + 1
-		}
-		if b == 0x1b {
-			if j+1 < n && s[j+1] == '\\' {
-				return j + 2
-			}
-			// ESC-aborted string sequence: leave the ESC for the next iteration.
-			return j
-		}
-		// U+009C (ST) in UTF-8 is 0xC2 0x9C.
-		if b == 0xc2 && j+1 < n && s[j+1] == 0x9c {
-			return j + 2
-		}
-		j++
-	}
-	return n
-}
-
-func isDisallowedCtrlRune(r rune) bool {
-	if (r >= 0x00 && r <= 0x08) ||
-		(r >= 0x0e && r <= 0x1f) ||
-		(r >= 0x7f && r <= 0x84) ||
-		(r >= 0x86 && r <= 0x9f) {
-		return true
-	}
-	switch r {
-	case 0x061c, 0x200e, 0x200f:
-		return true
-	}
-	return (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069)
-}
-
-// StripTerminalControlsMultiline strips ANSI/C1 escape sequences (CSI, OSC,
-// DCS/SOS/PM/APC, 2-byte ESC Fe, lone ESC), disallowed C0/C1 control characters,
-// and Unicode BiDi override characters in strictly O(N) single-pass time.
-// CRLF is normalized to LF; lone CR and vertical/Unicode line-break controls
-// are replaced with ASCII space to neutralize line-overwrite spoofing while
-// preserving legitimate multiline text and PEM key blocks.
-func StripTerminalControlsMultiline(s string) string {
-	clean, _ := stripTerminalControlsWithSplit(s, len(s), true)
-	return clean
-}
-
-// StripTerminalControlsMultilineWithSplit strips ANSI/C1 escape sequences,
-// disallowed C0/C1 controls, and Unicode BiDi override characters across
-// prefix+suffix in a single O(N) pass so split escape sequences spanning the
-// prefix/suffix boundary cannot survive sanitization. Returns the sanitized
-// combined string and the byte offset in clean corresponding to the seam.
-func StripTerminalControlsMultilineWithSplit(prefix, suffix string) (clean string, splitOffset int) {
-	if prefix == "" {
-		clean, _ = stripTerminalControlsWithSplit(suffix, 0, true)
-		return clean, 0
-	}
-	if suffix == "" {
-		return stripTerminalControlsWithSplit(prefix, len(prefix), true)
-	}
-	return stripTerminalControlsWithSplit(prefix+suffix, len(prefix), true)
-}
-
-// StripTerminalControlsSingleLine strips ANSI/C1 escape sequences (CSI, OSC,
-// DCS/SOS/PM/APC, 2-byte ESC Fe, lone ESC), maps all line-break and horizontal
-// tab controls (\t, \n, \r, \v, \f, U+0085, U+2028, U+2029) to ASCII space,
-// drops disallowed C0/C1/BiDi controls, and replaces invalid UTF-8 bytes with
-// U+FFFD in strictly O(N) single-pass time.
-func StripTerminalControlsSingleLine(s string) string {
-	clean, _ := stripTerminalControlsWithSplit(s, len(s), false)
-	return clean
-}
-
-func isCleanASCIIByte(b byte, multiline bool) bool {
-	if b >= 0x20 && b <= 0x7e {
-		return true
-	}
-	return multiline && (b == '\n' || b == '\t')
-}
-
-func stripTerminalControlsWithSplit(s string, splitAt int, multiline bool) (string, int) {
-	n := len(s)
-	if n == 0 {
+func stripTerminalControls(s string, splitAt int, multiline bool) (string, int) {
+	if s == "" {
 		return "", 0
 	}
 	if splitAt < 0 {
 		splitAt = 0
-	} else if splitAt > n {
-		splitAt = n
+	} else if splitAt > len(s) {
+		splitAt = len(s)
 	}
-
-	// Clean-ASCII zero-allocation fast path.
-	i := 0
-	for i < n && isCleanASCIIByte(s[i], multiline) {
-		i++
+	cleanASCII := true
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if !((b >= 0x20 && b <= 0x7e) || (multiline && (b == '\n' || b == '\t'))) {
+			cleanASCII = false
+			break
+		}
 	}
-	if i == n {
+	if cleanASCII {
 		return s, splitAt
 	}
-
+	var cleaned string
+	adjSplit := splitAt
+	if strings.IndexByte(s, 0x1b) < 0 {
+		cleaned = s
+	} else {
+		locs := ansiCSIOrOscRE.FindAllStringIndex(s, -1)
+		if len(locs) == 0 {
+			cleaned = s
+		} else {
+			var b strings.Builder
+			b.Grow(len(s))
+			pos := 0
+			for _, loc := range locs {
+				start, end := loc[0], loc[1]
+				b.WriteString(s[pos:start])
+				pos = end
+				if end <= splitAt {
+					adjSplit -= end - start
+				} else if start < splitAt {
+					adjSplit -= splitAt - start
+				}
+			}
+			b.WriteString(s[pos:])
+			cleaned = b.String()
+		}
+	}
 	var out strings.Builder
-	out.Grow(n)
-	out.WriteString(s[:i])
-
+	out.Grow(len(cleaned))
 	splitOffset := 0
 	splitRecorded := false
-	if i >= splitAt {
-		splitOffset = splitAt
-		splitRecorded = true
-	}
-
-	for i < n {
-		if !splitRecorded && i >= splitAt {
+	for i, r := range cleaned {
+		if !splitRecorded && i >= adjSplit {
 			splitOffset = out.Len()
 			splitRecorded = true
 		}
-
-		b := s[i]
-		// Fast path for printable ASCII (and LF/TAB in multiline mode).
-		if isCleanASCIIByte(b, multiline) {
-			out.WriteByte(b)
-			i++
-			continue
-		}
-
-		if b == '\r' {
-			if multiline && i+1 < n && s[i+1] == '\n' {
-				out.WriteByte('\n')
-				i += 2
+		switch {
+		case r == '\n' || r == '\t':
+			if multiline {
+				out.WriteRune(r)
 			} else {
 				out.WriteByte(' ')
-				i++
 			}
-			continue
-		}
-
-		// ESC-introduced sequences (0x1B).
-		if b == 0x1b {
-			if i+1 < n {
-				next := s[i+1]
-				switch next {
-				case '[':
-					if end, ok := scanCSI(s, i+2); ok {
-						i = end
-						continue
-					}
-					i++
-					continue
-				case ']':
-					i = scanStringEscape(s, i+2, true)
-					continue
-				case 'P', 'X', '^', '_':
-					i = scanStringEscape(s, i+2, false)
-					continue
-				default:
-					if isESCFeTwoByte(next) {
-						i += 2
-						continue
-					}
-				}
-			}
-			i++
-			continue
-		}
-
-		if b == '\v' || b == '\f' || (!multiline && (b == '\n' || b == '\t')) {
-			out.WriteByte(' ')
-			i++
-			continue
-		}
-
-		// Other C0 controls and DEL.
-		if b < 0x20 || b == 0x7f {
-			i++
-			continue
-		}
-
-		r, size := utf8.DecodeRuneInString(s[i:])
-		if r == utf8.RuneError && size == 1 {
-			out.WriteRune(utf8.RuneError)
-			i++
-			continue
-		}
-
-		switch r {
-		case 0x009b: // C1 CSI
-			if end, ok := scanCSI(s, i+size); ok {
-				i = end
+		case r == '\r' || r == '\v' || r == '\f':
+			if multiline && r == '\r' && i+1 < len(cleaned) && cleaned[i+1] == '\n' {
 				continue
 			}
-			i += size
-			continue
-		case 0x009d: // C1 OSC
-			i = scanStringEscape(s, i+size, true)
-			continue
-		case 0x0090, 0x0098, 0x009e, 0x009f: // C1 DCS / SOS / PM / APC
-			i = scanStringEscape(s, i+size, false)
-			continue
-		case 0x0085, 0x2028, 0x2029: // NEL, LS, PS
 			out.WriteByte(' ')
-			i += size
-			continue
+		case r < 0x20 || r == 0x7f:
+			// Drop remaining C0 control characters and DEL.
+		default:
+			out.WriteRune(r)
 		}
-
-		if isDisallowedCtrlRune(r) {
-			i += size
-			continue
-		}
-
-		out.WriteString(s[i : i+size])
-		i += size
 	}
-
 	if !splitRecorded {
 		splitOffset = out.Len()
 	}
 	return out.String(), splitOffset
+}
+
+// StripTerminalControlsMultiline strips ANSI CSI/OSC escape sequences and
+// basic C0 control characters while preserving legitimate multiline text and
+// normalizing CRLF to LF.
+func StripTerminalControlsMultiline(s string) string {
+	clean, _ := stripTerminalControls(s, len(s), true)
+	return clean
+}
+
+// StripTerminalControlsMultilineWithSplit strips ANSI escape sequences and
+// basic C0 control characters across prefix+suffix, returning the sanitized
+// string and the approximate byte offset corresponding to the seam.
+func StripTerminalControlsMultilineWithSplit(prefix, suffix string) (clean string, splitOffset int) {
+	if prefix == "" {
+		clean, _ = stripTerminalControls(suffix, 0, true)
+		return clean, 0
+	}
+	if suffix == "" {
+		return stripTerminalControls(prefix, len(prefix), true)
+	}
+	return stripTerminalControls(prefix+suffix, len(prefix), true)
+}
+
+// StripTerminalControlsSingleLine strips ANSI escape sequences, maps line
+// breaks and tabs to ASCII spaces, and drops basic C0 control characters.
+func StripTerminalControlsSingleLine(s string) string {
+	clean, _ := stripTerminalControls(s, len(s), false)
+	return clean
 }
 
 func redactGitPEMBlocks(text string) string {

@@ -1970,7 +1970,7 @@ func MatchSkillsFromDiff(
 	if toplevelStr == "" {
 		return nil, DiffSkillRouting{}, nil, newSkillsError("not a git repository")
 	}
-	gitToplevel, err := fsutil.ResolvePathStrictCycles(toplevelStr)
+	gitToplevel, err := fsutil.ResolveExistingPrefix(toplevelStr)
 	if err != nil {
 		return nil, DiffSkillRouting{}, nil, wrapSkillsError(err, "unable to resolve git worktree for %s: %s", prescreens.RedactSecretsInText(root), prescreens.RedactSecretsInText(err.Error()))
 	}
@@ -2250,7 +2250,7 @@ func CollectTailorChangedFiles(
 	if err != nil {
 		return nil, wrapSkillsError(err, "unable to resolve repository directory %s: %s", prescreens.RedactSecretsInText(repoRoot), prescreens.RedactSecretsInText(err.Error()))
 	}
-	root, err := fsutil.ResolvePathStrictCycles(expandedRepo)
+	root, err := fsutil.ResolveExistingPrefix(expandedRepo)
 	if err != nil {
 		return nil, wrapSkillsError(err, "unable to resolve repository directory %s: %s", prescreens.RedactSecretsInText(repoRoot), prescreens.RedactSecretsInText(err.Error()))
 	}
@@ -2265,7 +2265,7 @@ func CollectTailorChangedFiles(
 		}
 		return []string{}, nil
 	}
-	gitToplevel, err := fsutil.ResolvePathStrictCycles(strings.TrimSpace(toplevelRes.Stdout))
+	gitToplevel, err := fsutil.ResolveExistingPrefix(strings.TrimSpace(toplevelRes.Stdout))
 	if err != nil {
 		if explicitBase {
 			return nil, wrapSkillsError(err, "unable to resolve git worktree for %s: %s", prescreens.RedactSecretsInText(root), prescreens.RedactSecretsInText(err.Error()))

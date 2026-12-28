@@ -699,7 +699,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	ctx := context.Background()
 	if useGitDiff {
-		resolvedRepo, err := fsutil.ResolveDirStrictCycles(repoPath)
+		resolvedRepo, err := fsutil.ResolveExistingPrefix(repoPath)
 		if err != nil {
 			return toolio.EmitError(stdout, stderr, asJSON, fmt.Errorf("invalid --repo %q: %w", gitutil.SanitizeGitErrText(repoPath), err))
 		}

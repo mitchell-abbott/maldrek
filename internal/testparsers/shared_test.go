@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -85,16 +84,6 @@ func TestTypesAndReadTestFileUTF8(t *testing.T) {
 	// Directory rejected as non-regular file.
 	if _, err := ReadTestFileUTF8(tmp); err == nil {
 		t.Errorf("ReadTestFileUTF8(dir) expected error, got nil")
-	}
-
-	// Symlink rejected (skip if platform denies symlink creation).
-	linkPath := filepath.Join(tmp, "link.go")
-	if err := os.Symlink(bomPath, linkPath); err == nil {
-		if _, err := ReadTestFileUTF8(linkPath); !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-			t.Errorf("ReadTestFileUTF8(symlink) err = %v, want ErrSymlinkOrJunction", err)
-		}
-	} else if runtime.GOOS != "windows" {
-		t.Fatalf("os.Symlink failed: %v", err)
 	}
 }
 
@@ -1461,14 +1450,6 @@ func TestCheckFileForDocReadersAndMakeChecker(t *testing.T) {
 	badChecker := MakeLexerDocReaderChecker("NonExistent")
 	if _, err := badChecker(goFile, "tests/sample_test.go"); err == nil {
 		t.Errorf("MakeLexerDocReaderChecker unknown lang expected error")
-	}
-
-	// Symlink rejected fail-closed.
-	linkFile := filepath.Join(tmp, "link_test.go")
-	if err := os.Symlink(goFile, linkFile); err == nil {
-		if _, err := CheckFileForDocReaders(linkFile, "Go", "tests/link_test.go"); !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-			t.Errorf("CheckFileForDocReaders(symlink) err = %v, want ErrSymlinkOrJunction", err)
-		}
 	}
 
 	// Invalid UTF-8 rejected fail-closed.

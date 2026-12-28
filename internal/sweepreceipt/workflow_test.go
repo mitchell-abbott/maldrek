@@ -1622,9 +1622,7 @@ func TestWorkflowSweepCleanTriageTriggersAndBaseRefValidation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, _, resolvedBase, err := ensureWorkflowStore(loc); err != nil {
-			t.Fatal(err)
-		} else if err := writeWorkflowInRoot(resolvedBase, loc, st.BranchKey+".json", st.State); err != nil {
+		if err := writeWorkflowFile(workflowStoreDir(loc), st.BranchKey+".json", st.State); err != nil {
 			t.Fatal(err)
 		}
 		_, err = RecordWorkflowTask(ctx, repo, RecordTaskOptions{WorkflowOptions: opts, TaskID: "aud-1", Status: TaskStatusClean})
@@ -1772,19 +1770,8 @@ func TestWorkflowTargetBranchBaseRefTaskAndReceiptHardening(t *testing.T) {
 
 		// Retarget rejected when DELIVERED.
 		retargetRes.State.CommitStatus = CommitStatusDelivered
-		if err := writeWorkflowInRoot(
-			func() string {
-				loc, _, _ := resolveStoreLocationForMode(repo, cfg.Mode, config.ResolveOptions{HomeDir: home})
-				_, _, rb, _ := ensureWorkflowStore(loc)
-				return rb
-			}(),
-			func() storeLocation {
-				loc, _, _ := resolveStoreLocationForMode(repo, cfg.Mode, config.ResolveOptions{HomeDir: home})
-				return loc
-			}(),
-			retargetRes.BranchKey+".json",
-			retargetRes.State,
-		); err != nil {
+		loc, _, _ := resolveStoreLocationForMode(repo, cfg.Mode, config.ResolveOptions{HomeDir: home})
+		if err := writeWorkflowFile(workflowStoreDir(loc), retargetRes.BranchKey+".json", retargetRes.State); err != nil {
 			t.Fatalf("write delivered state: %v", err)
 		}
 		if _, err := SetBranchWorkflowPlan(ctx, repo, SetPlanOptions{WorkflowOptions: opts}); err == nil || !strings.Contains(err.Error(), "DELIVERED") {
@@ -1917,10 +1904,6 @@ func TestWorkflowCrossBranchBindingAndDeliveryHeadRef(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, resolvedBase, err := ensureWorkflowStore(loc)
-	if err != nil {
-		t.Fatal(err)
-	}
 	stB, err = ReadBranchWorkflow(ctx, repo, optsB, false)
 	if err != nil {
 		t.Fatal(err)
@@ -1930,7 +1913,7 @@ func TestWorkflowCrossBranchBindingAndDeliveryHeadRef(t *testing.T) {
 	stB.State.ImplementationLocked = true
 	stB.State.BoundHeadSHA = headB
 	stB.State.BoundNonExemptTreeHash = treeB
-	if err := writeWorkflowInRoot(resolvedBase, loc, stB.BranchKey+".json", stB.State); err != nil {
+	if err := writeWorkflowFile(workflowStoreDir(loc), stB.BranchKey+".json", stB.State); err != nil {
 		t.Fatal(err)
 	}
 	delivRes, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{
@@ -2056,15 +2039,11 @@ func TestWorkflowTaskSlotPhaseBindingRunningGuardAndPostLoopReset(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, resolvedBase, err := ensureWorkflowStore(loc)
-	if err != nil {
-		t.Fatal(err)
-	}
 	branchKey, err := SpecBranchKey("feat/task-guards")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := writeWorkflowInRoot(resolvedBase, loc, branchKey+".json", failedState); err != nil {
+	if err := writeWorkflowFile(workflowStoreDir(loc), branchKey+".json", failedState); err != nil {
 		t.Fatal(err)
 	}
 	_, runOverFailErr := RecordWorkflowTask(ctx, repo, RecordTaskOptions{WorkflowOptions: opts, TaskID: "in-1", Status: TaskStatusRunning, Findings: 0})
@@ -2837,11 +2816,7 @@ func TestWorkflowAutomaticSyncNoOpWhenStateMachineOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, resolvedBase, err := ensureWorkflowStore(loc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := writeWorkflowInRoot(resolvedBase, loc, stRes.BranchKey+".json", stRes.State); err != nil {
+	if err := writeWorkflowFile(workflowStoreDir(loc), stRes.BranchKey+".json", stRes.State); err != nil {
 		t.Fatal(err)
 	}
 	beforeBytes, err := os.ReadFile(stRes.WorkflowPath)
@@ -2974,11 +2949,7 @@ func TestRecordWorkflowTaskS8UnfrozenSpawnFreshness(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, _, resolvedBase, err := ensureWorkflowStore(loc)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := writeWorkflowInRoot(resolvedBase, loc, stRes.BranchKey+".json", stRes.State); err != nil {
+		if err := writeWorkflowFile(workflowStoreDir(loc), stRes.BranchKey+".json", stRes.State); err != nil {
 			t.Fatal(err)
 		}
 		return repo, home, cfg, treeHash, opts
@@ -3187,11 +3158,7 @@ func TestWorkflowLifecycleDriftTaskAndHintRegressions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, _, resolvedBase, err := ensureWorkflowStore(loc)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := writeWorkflowInRoot(resolvedBase, loc, stRes.BranchKey+".json", stRes.State); err != nil {
+		if err := writeWorkflowFile(workflowStoreDir(loc), stRes.BranchKey+".json", stRes.State); err != nil {
 			t.Fatal(err)
 		}
 
@@ -3308,10 +3275,6 @@ func TestWorkflowLifecycleDriftTaskAndHintRegressions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, _, resolvedBase, err := ensureWorkflowStore(loc)
-		if err != nil {
-			t.Fatal(err)
-		}
 		setPhase := func(phase, status string) {
 			t.Helper()
 			stRes, rerr := ReadBranchWorkflow(ctx, repo, opts, false)
@@ -3320,7 +3283,7 @@ func TestWorkflowLifecycleDriftTaskAndHintRegressions(t *testing.T) {
 			}
 			stRes.State.Phase = phase
 			stRes.State.CommitStatus = status
-			if werr := writeWorkflowInRoot(resolvedBase, loc, stRes.BranchKey+".json", stRes.State); werr != nil {
+			if werr := writeWorkflowFile(workflowStoreDir(loc), stRes.BranchKey+".json", stRes.State); werr != nil {
 				t.Fatal(werr)
 			}
 		}
@@ -3413,10 +3376,6 @@ func TestWorkflowLifecycleDriftTaskAndHintRegressions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, _, resolvedBase, err := ensureWorkflowStore(loc)
-		if err != nil {
-			t.Fatal(err)
-		}
 		stRes, err := ReadBranchWorkflow(ctx, repo, opts, false)
 		if err != nil {
 			t.Fatal(err)
@@ -3429,7 +3388,7 @@ func TestWorkflowLifecycleDriftTaskAndHintRegressions(t *testing.T) {
 		stRes.State.Tasks[0].BoundTreeHash = strings.Repeat("d", 64)
 		stRes.State.Tasks[1].Status = TaskStatusClean
 		stRes.State.Tasks[1].BoundTreeHash = strings.Repeat("d", 64)
-		if err := writeWorkflowInRoot(resolvedBase, loc, stRes.BranchKey+".json", stRes.State); err != nil {
+		if err := writeWorkflowFile(workflowStoreDir(loc), stRes.BranchKey+".json", stRes.State); err != nil {
 			t.Fatal(err)
 		}
 		if err := MarkWorkflowSweptClean(ctx, repo, cfg, stRes.Branch, "main", headSHA, newTree, false, config.ResolveOptions{HomeDir: home}, time.Now); err != nil {
@@ -3470,10 +3429,6 @@ func TestWorkflowLifecycleDriftTaskAndHintRegressions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, _, resolvedBase, err := ensureWorkflowStore(loc)
-		if err != nil {
-			t.Fatal(err)
-		}
 		stRes, err := ReadBranchWorkflow(ctx, repo, opts, false)
 		if err != nil {
 			t.Fatal(err)
@@ -3486,7 +3441,7 @@ func TestWorkflowLifecycleDriftTaskAndHintRegressions(t *testing.T) {
 		stRes.State.Tasks[0].Status = TaskStatusClean
 		stRes.State.Tasks[0].BoundTreeHash = treeHash
 		histBefore := len(stRes.State.History)
-		if err := writeWorkflowInRoot(resolvedBase, loc, stRes.BranchKey+".json", stRes.State); err != nil {
+		if err := writeWorkflowFile(workflowStoreDir(loc), stRes.BranchKey+".json", stRes.State); err != nil {
 			t.Fatal(err)
 		}
 
@@ -3611,11 +3566,7 @@ func TestReadBranchWorkflowPersistsExemptBoundHeadSHARefresh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, resolvedBase, err := ensureWorkflowStore(loc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := writeWorkflowInRoot(resolvedBase, loc, stRes.BranchKey+".json", stRes.State); err != nil {
+	if err := writeWorkflowFile(workflowStoreDir(loc), stRes.BranchKey+".json", stRes.State); err != nil {
 		t.Fatal(err)
 	}
 

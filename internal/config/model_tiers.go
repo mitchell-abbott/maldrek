@@ -229,9 +229,6 @@ func ValidateDomainSlugSyntax(domain string) (string, error) {
 			)
 		}
 	}
-	if windowsReservedDeviceNames[trimmed] {
-		return "", newConfigError("invalid domain slug %q: reserved Windows device name", safeDomain)
-	}
 	if strings.HasPrefix(trimmed, "steward-") {
 		return "", newConfigError("invalid domain slug %q: reserved StewardKit managed skill prefix", safeDomain)
 	}

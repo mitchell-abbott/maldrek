@@ -538,8 +538,8 @@ func TestConfigMatrixNitsArchiveAndSyncHonorExcludedAndGlobalModes(t *testing.T)
 		t.Skipf("symlink unavailable: %v", err)
 	}
 
-	if _, err := nits.ArchiveNits(ctx, extRepo, nits.ArchiveOptions{HomeDir: symHome}); err == nil || !strings.Contains(strings.ToLower(err.Error()), "symlink") {
-		t.Errorf("ArchiveNits(symlinked external ancestor) err=%v, want symlink error", err)
+	if _, err := nits.ArchiveNits(ctx, extRepo, nits.ArchiveOptions{HomeDir: symHome}); err == nil || (!strings.Contains(strings.ToLower(err.Error()), "symlink") && !strings.Contains(strings.ToLower(err.Error()), "escapes")) {
+		t.Errorf("ArchiveNits(symlinked external ancestor) err=%v, want symlink or escapes error", err)
 	}
 
 	// ArchiveNits symlinked archive directory fails closed with zero external writes
@@ -1197,17 +1197,15 @@ allow_overnight_loops = true
 	if hygCfg.Hygiene.MaxFollowupsBeforeCheckin != 5 || !hygCfg.Hygiene.AllowOvernightLoops {
 		t.Errorf("hygiene values mismatch: %+v", hygCfg.Hygiene)
 	}
-	// Security guard: external host disk_check_path in shared .stewardkit.toml is ignored with WARN
+	// Configured external host disk_check_path is probed directly (hostile-repo refusal removed in Option A).
 	var sharedCheckedPath string
 	sharedExtDiskChk := doctor.CheckDiskSpaceWithOptions(hygRepo, hygCfg, nil, func(p string) (float64, error) {
 		sharedCheckedPath = p
 		return 2.5, nil
 	})
-	if sharedExtDiskChk.Status != checks.StatusWarn ||
-		!strings.Contains(sharedExtDiskChk.Detail, "ignoring external hygiene.disk_check_path") ||
-		sharedCheckedPath != "" {
-		t.Errorf("shared external disk_check_path = %+v checkedPath=%q, want WARN without probing external path",
-			sharedExtDiskChk, sharedCheckedPath)
+	if sharedExtDiskChk.Status != checks.StatusFail || sharedCheckedPath != customDiskPath {
+		t.Errorf("shared external disk_check_path = %+v checkedPath=%q, want FAIL on %q",
+			sharedExtDiskChk, sharedCheckedPath, customDiskPath)
 	}
 
 	// Setting external host disk_check_path in .stewardkit.local.toml IS trusted and probed -> FAIL on low disk
@@ -1415,7 +1413,6 @@ release_audit_mode = "off"
 		{"bar.release_audit_paths", "[stewardkit.bar]\nrelease_audit_paths = [\"packaging/**\"]\n"},
 		{"bar.protected_files", "[stewardkit.bar]\nprotected_files = []\n"},
 		{"bar.blocked_new_globs", "[stewardkit.bar]\nblocked_new_globs = [\"internal/**\"]\n"},
-		{"bar.ratchet_no_growth_globs", "[stewardkit.bar]\nratchet_no_growth_globs = [\"internal/hooks/guard.go\"]\n"},
 		{"profile", "[stewardkit]\nprofile = \"light\"\n"},
 		{"skills_mode", "[stewardkit]\nskills_mode = \"global\"\n"},
 		{"git.default_branch", "[stewardkit.git]\ndefault_branch = \"develop\"\n"},
@@ -4081,12 +4078,11 @@ func TestConfigMatrixTeamDirModeContract(t *testing.T) {
 	})
 }
 
-// TestConfigMatrixBlockedNewAndRatchetNoGrowthGlobs verifies bar.blocked_new_globs
-// and bar.ratchet_no_growth_globs across Project Mode profiles (light/standard/strict),
-// --allow-protected (FAIL -> WARN), .stewardkit.local.toml lockout, user config.toml
-// repo-only rejection, Global Mode skip (PASS), and ModeExcluded fail-closed across
-// check-bar, sweep-prep, and check-delivery.
-func TestConfigMatrixBlockedNewAndRatchetNoGrowthGlobs(t *testing.T) {
+// TestConfigMatrixBlockedNewGlobs verifies bar.blocked_new_globs across
+// Project Mode profiles (light/standard/strict), --allow-protected (FAIL -> WARN),
+// .stewardkit.local.toml lockout, user config.toml repo-only rejection, Global Mode
+// skip (PASS), and ModeExcluded fail-closed across check-bar and sweep-prep.
+func TestConfigMatrixBlockedNewGlobs(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	tmpDir := makeTempDirResolved(t)
@@ -4100,7 +4096,6 @@ func TestConfigMatrixBlockedNewAndRatchetNoGrowthGlobs(t *testing.T) {
 	writeFixtureFile(t, repo, "AGENTS.md", "# Rules\n")
 	writeFixtureFile(t, repo, "docs/intent.md", "# Intent\n")
 	writeFixtureFile(t, repo, "src/app.go", "package app\n\nfunc Run() int {\n\treturn 1\n}\n")
-	writeFixtureFile(t, repo, "legacy/ratchet.go", "package legacy\n\n// line 1\n// line 2\nfunc Old() int {\n\treturn 1\n}\n")
 
 	configureProfile := func(profile string, overwrite bool) {
 		t.Helper()
@@ -4112,7 +4107,6 @@ func TestConfigMatrixBlockedNewAndRatchetNoGrowthGlobs(t *testing.T) {
 		cfg.Bar.RequireTestsDocParity = false
 		cfg.Hygiene.MinFreeDiskGB = 0
 		cfg.Bar.BlockedNewGlobs = []string{"internal/*lex*/**", "**/*_lexer.go", "legacy/*.go", "!legacy/allowed.go"}
-		cfg.Bar.RatchetNoGrowthGlobs = []string{"legacy/ratchet.go"}
 		if _, err := config.WriteConfig(repo, cfg, overwrite); err != nil {
 			t.Fatalf("WriteConfig(%s): %v", profile, err)
 		}
@@ -4125,13 +4119,12 @@ func TestConfigMatrixBlockedNewAndRatchetNoGrowthGlobs(t *testing.T) {
 	cmInitGitRepo(t, repo, "main", true)
 	runGitFixture(t, repo, "checkout", "-b", "feat/hard-blocker-matrix")
 
-	// Add a blocked new file (matching internal/*lex*/**) and grow legacy/ratchet.go (+2 net lines),
+	// Add a blocked new file (matching internal/*lex*/**),
 	// plus add negated legacy/allowed.go (must NOT trigger blocked_new_globs).
 	writeFixtureFile(t, repo, "internal/mylexer/lex.go", "package mylexer\n\nfunc Lex() {}\n")
 	writeFixtureFile(t, repo, "legacy/allowed.go", "package legacy\n\nfunc Allowed() {}\n")
-	writeFixtureFile(t, repo, "legacy/ratchet.go", "package legacy\n\n// line 1\n// line 2\n// line 3\n// line 4\nfunc Old() int {\n\treturn 1\n}\n")
 	runGitFixture(t, repo, "add", "-A")
-	runGitFixture(t, repo, "commit", "-m", "trigger blocked_new_globs and ratchet_no_growth_globs")
+	runGitFixture(t, repo, "commit", "-m", "trigger blocked_new_globs")
 
 	for i, profile := range []string{"light", "standard", "strict"} {
 		if i > 0 {
@@ -4139,8 +4132,6 @@ func TestConfigMatrixBlockedNewAndRatchetNoGrowthGlobs(t *testing.T) {
 			runGitFixture(t, repo, "commit", "-am", "switch profile to "+profile)
 		}
 		if profile == "standard" {
-			// Ensure findings completion once (shared by standard & strict) so check-delivery fails
-			// ONLY on our two Bar gates when unapproved and passes completely with --allow-protected.
 			if _, err := findings.CompleteBranch(ctx, repo, findings.CompleteOptions{
 				Branch:  omcStrPtr("feat/hard-blocker-matrix"),
 				Summary: "Completed feat/hard-blocker-matrix for config-matrix test",
@@ -4162,11 +4153,9 @@ func TestConfigMatrixBlockedNewAndRatchetNoGrowthGlobs(t *testing.T) {
 				}
 				if failRep.OK ||
 					cmFindCheck(t, failRep.Checks, "blocked_new_globs").Status != checks.StatusFail ||
-					cmFindCheck(t, failRep.Checks, "ratchet_no_growth_globs").Status != checks.StatusFail ||
-					!slices.Equal(failRep.BlockedNewViolations, []string{"internal/mylexer/lex.go"}) ||
-					len(failRep.RatchetNoGrowthViolations) != 1 || failRep.RatchetNoGrowthViolations[0].Path != "legacy/ratchet.go" {
-					t.Errorf("check-bar(%s, unapproved) mismatch: ok=%v blocked=%v ratchet=%+v checks=%+v",
-						profile, failRep.OK, failRep.BlockedNewViolations, failRep.RatchetNoGrowthViolations, failRep.Checks)
+					!slices.Equal(failRep.BlockedNewViolations, []string{"internal/mylexer/lex.go"}) {
+					t.Errorf("check-bar(%s, unapproved) mismatch: ok=%v blocked=%v checks=%+v",
+						profile, failRep.OK, failRep.BlockedNewViolations, failRep.Checks)
 				}
 
 				warnRep, err := checkbar.RunCheckBar(ctx, repo, checkbar.Options{AllowProtected: true, HomeDir: home})
@@ -4174,8 +4163,7 @@ func TestConfigMatrixBlockedNewAndRatchetNoGrowthGlobs(t *testing.T) {
 					t.Fatalf("RunCheckBar(%s, allow-protected): %v", profile, err)
 				}
 				if !warnRep.OK ||
-					cmFindCheck(t, warnRep.Checks, "blocked_new_globs").Status != checks.StatusWarn ||
-					cmFindCheck(t, warnRep.Checks, "ratchet_no_growth_globs").Status != checks.StatusWarn {
+					cmFindCheck(t, warnRep.Checks, "blocked_new_globs").Status != checks.StatusWarn {
 					t.Errorf("check-bar(%s, allow-protected) expected OK + WARN, got ok=%v checks=%+v", profile, warnRep.OK, warnRep.Checks)
 				}
 			})
@@ -4191,8 +4179,7 @@ func TestConfigMatrixBlockedNewAndRatchetNoGrowthGlobs(t *testing.T) {
 					t.Fatalf("PrepareSweep(%s, unapproved): %v", profile, err)
 				}
 				if failSweep.OK ||
-					cmFindCheck(t, failSweep.Checks, "blocked_new_globs").Status != checks.StatusFail ||
-					cmFindCheck(t, failSweep.Checks, "ratchet_no_growth_globs").Status != checks.StatusFail {
+					cmFindCheck(t, failSweep.Checks, "blocked_new_globs").Status != checks.StatusFail {
 					t.Errorf("sweep-prep(%s, unapproved) expected FAIL, got ok=%v checks=%+v", profile, failSweep.OK, failSweep.Checks)
 				}
 
@@ -4206,8 +4193,7 @@ func TestConfigMatrixBlockedNewAndRatchetNoGrowthGlobs(t *testing.T) {
 					t.Fatalf("PrepareSweep(%s, allow-protected): %v", profile, err)
 				}
 				if !warnSweep.OK ||
-					cmFindCheck(t, warnSweep.Checks, "blocked_new_globs").Status != checks.StatusWarn ||
-					cmFindCheck(t, warnSweep.Checks, "ratchet_no_growth_globs").Status != checks.StatusWarn {
+					cmFindCheck(t, warnSweep.Checks, "blocked_new_globs").Status != checks.StatusWarn {
 					t.Errorf("sweep-prep(%s, allow-protected) expected OK + WARN, got ok=%v checks=%+v", profile, warnSweep.OK, warnSweep.Checks)
 				}
 			})
@@ -4223,7 +4209,6 @@ func TestConfigMatrixBlockedNewAndRatchetNoGrowthGlobs(t *testing.T) {
 			line string
 		}{
 			{"blocked_new_globs", `blocked_new_globs = ["internal/*lex*/**"]`},
-			{"ratchet_no_growth_globs", `ratchet_no_growth_globs = ["legacy/ratchet.go"]`},
 		} {
 			lockRepo := filepath.Join(tmpDir, "lock_"+tc.name)
 			writeFixtureFile(t, lockRepo, config.ConfigFilename, "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n")
@@ -4261,15 +4246,14 @@ func TestConfigMatrixBlockedNewAndRatchetNoGrowthGlobs(t *testing.T) {
 		}
 	})
 
-	// 3. Global Mode skips both gates cleanly (PASS) across check-bar, sweep-prep, and check-delivery.
+	// 3. Global Mode skips blocked_new_globs cleanly (PASS) across check-bar and sweep-prep.
 	t.Run("global_mode_skip", func(t *testing.T) {
 		t.Parallel()
-		globalRepo := filepath.Join(tmpDir, "global_ratchet_repo")
-		writeFixtureFile(t, globalRepo, "legacy/ratchet.go", "package legacy\n\nfunc Old() int { return 1 }\n")
+		globalRepo := filepath.Join(tmpDir, "global_blocked_repo")
+		writeFixtureFile(t, globalRepo, "legacy/file.go", "package legacy\n\nfunc Old() int { return 1 }\n")
 		cmInitGitRepo(t, globalRepo, "main", true)
-		runGitFixture(t, globalRepo, "checkout", "-b", "feat/global-ratchet")
+		runGitFixture(t, globalRepo, "checkout", "-b", "feat/global-blocked")
 		writeFixtureFile(t, globalRepo, "internal/mylexer/lex.go", "package mylexer\n")
-		writeFixtureFile(t, globalRepo, "legacy/ratchet.go", "package legacy\n\n// extra\nfunc Old() int { return 2 }\n")
 		runGitFixture(t, globalRepo, "add", "-A")
 		runGitFixture(t, globalRepo, "commit", "-m", "global change")
 
@@ -4277,7 +4261,7 @@ func TestConfigMatrixBlockedNewAndRatchetNoGrowthGlobs(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Global RunCheckBar: %v", err)
 		}
-		for _, gate := range []string{"blocked_new_globs", "ratchet_no_growth_globs"} {
+		for _, gate := range []string{"blocked_new_globs"} {
 			c := cmFindCheck(t, barRep.Checks, gate)
 			if c.Status != checks.StatusPass || !strings.Contains(c.Detail, "global mode") {
 				t.Errorf("Global check-bar %s = %+v, want PASS skipped global mode", gate, c)
@@ -4292,7 +4276,7 @@ func TestConfigMatrixBlockedNewAndRatchetNoGrowthGlobs(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Global PrepareSweep: %v", err)
 		}
-		for _, gate := range []string{"blocked_new_globs", "ratchet_no_growth_globs"} {
+		for _, gate := range []string{"blocked_new_globs"} {
 			c := cmFindCheck(t, sweepRep.Checks, gate)
 			if c.Status != checks.StatusPass || !strings.Contains(c.Detail, "global mode") {
 				t.Errorf("Global sweep-prep %s = %+v, want PASS skipped global mode", gate, c)
@@ -4303,8 +4287,8 @@ func TestConfigMatrixBlockedNewAndRatchetNoGrowthGlobs(t *testing.T) {
 	// 4. ModeExcluded fails closed across check-bar and sweep-prep.
 	t.Run("excluded_mode_fail_closed", func(t *testing.T) {
 		t.Parallel()
-		exclHome, exclRepo := cmSetupUserConfigWithExcludedRepo(t, filepath.Join(tmpDir, "excl_wrap"), "excl_ratchet_repo", nil)
-		writeFixtureFile(t, exclRepo, "legacy/ratchet.go", "package legacy\n")
+		exclHome, exclRepo := cmSetupUserConfigWithExcludedRepo(t, filepath.Join(tmpDir, "excl_wrap"), "excl_blocked_repo", nil)
+		writeFixtureFile(t, exclRepo, "legacy/file.go", "package legacy\n")
 
 		if _, err := checkbar.RunCheckBar(ctx, exclRepo, checkbar.Options{HomeDir: exclHome}); err == nil || !strings.Contains(strings.ToLower(err.Error()), "excluded") {
 			t.Errorf("ModeExcluded RunCheckBar expected excluded error, got %v", err)
@@ -5682,10 +5666,10 @@ func TestConfigSovereigntyStrictProfileRelaxationContract(t *testing.T) {
 		_ = env
 	})
 
-	// 13. specialists.coordinator_ack_pause = "off"
+	// 13. specialists.coordinator_ack_pause = "off" (verified as valid config key; latch state removed in Wave 2).
 	t.Run("specialists_coordinator_ack_pause", func(t *testing.T) {
 		t.Parallel()
-		home, env, resOpts := newHomeEnv("sp-cap")
+		home, env, _ := newHomeEnv("sp-cap")
 		enfCfg := strictCfg(t, func(c *config.Config) {
 			c.Specialists.CoordinatorModelRouting = "advisory"
 			c.Specialists.CoordinatorAckPause = "always"
@@ -5699,13 +5683,8 @@ func TestConfigSovereigntyStrictProfileRelaxationContract(t *testing.T) {
 			Config:    enfCfg,
 			Env:       env,
 		}); err != nil {
-			t.Fatalf("BuildCompactReminder(enforce): %v", err)
+			t.Fatalf("BuildCompactReminder(always): %v", err)
 		}
-		if _, active, err := sweepreceipt.ReadCoordinatorAckPending(repo, config.ModeProject, now, resOpts); err != nil || !active {
-			t.Fatalf("coordinator_ack_pause=always expected pending ack latch, got active=%v err=%v", active, err)
-		}
-		// Clear and re-run with coordinator_ack_pause = "off" -> latch stays inactive.
-		_ = sweepreceipt.ClearCoordinatorAckPending(repo, config.ModeProject, resOpts)
 		offCfg := strictCfg(t, func(c *config.Config) {
 			c.Specialists.CoordinatorModelRouting = "advisory"
 			c.Specialists.CoordinatorAckPause = "off"
@@ -5719,9 +5698,6 @@ func TestConfigSovereigntyStrictProfileRelaxationContract(t *testing.T) {
 			Env:       env,
 		}); err != nil {
 			t.Fatalf("BuildCompactReminder(off): %v", err)
-		}
-		if _, active, err := sweepreceipt.ReadCoordinatorAckPending(repo, config.ModeProject, now, resOpts); err != nil || active {
-			t.Errorf("coordinator_ack_pause=off expected inactive latch, got active=%v err=%v", active, err)
 		}
 	})
 

@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -149,19 +148,7 @@ func TestStage4CheckBarCLIBehaviorAndSanitization(t *testing.T) {
 		}
 	}
 
-	// 5. Dangling --home symlink fails closed
-	if runtime.GOOS != "windows" {
-		dangling := filepath.Join(tmp, "dangling_home")
-		if err := os.Symlink(filepath.Join(tmp, "nonexistent_target"), dangling); err != nil {
-			t.Fatal(err)
-		}
-		code, errJSON, _ := runCLI(t, nil, "check-bar", nonGit, "--home", dangling+string(os.PathSeparator)+"..", "--json")
-		if code != 1 || !strings.Contains(errJSON, `"ok": false`) {
-			t.Errorf("dangling --home expected exit 1 JSON error, got code=%d out=%q", code, errJSON)
-		}
-	}
-
-	// 6. PRE120-SEC-1: End-to-end check-bar (human table + --json) redacts secrets across
+	// 5. PRE120-SEC-1: End-to-end check-bar (human table + --json) redacts secrets across
 	//    docs/tests.md figure excerpts (including rune-120 straddling token and multiline PEM body)
 	//    and secret-bearing filenames / parse errors.
 	t.Run("PRE120_SEC_1_cli_redacts_figure_excerpts_and_secret_filenames", func(t *testing.T) {

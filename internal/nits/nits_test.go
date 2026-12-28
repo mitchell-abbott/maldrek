@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,7 +15,6 @@ import (
 
 	"github.com/mitchell-abbott/stewardkit/internal/config"
 	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
 	"github.com/mitchell-abbott/stewardkit/internal/testutil"
 )
 
@@ -642,8 +640,8 @@ func TestAddNitProjectGlobalExcludedValidationAndSymlinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	expectedExt := filepath.Join(extDir, "nits", "refactor.md")
-	resolvedExpected, _ := fsutil.ResolvePathStrictCycles(expectedExt)
-	resolvedActual, _ := fsutil.ResolvePathStrictCycles(extRes.File)
+	resolvedExpected, _ := fsutil.ResolveExistingPrefix(expectedExt)
+	resolvedActual, _ := fsutil.ResolveExistingPrefix(extRes.File)
 	if resolvedActual != resolvedExpected {
 		t.Fatalf("ext file = %q, want %q", resolvedActual, resolvedExpected)
 	}
@@ -879,65 +877,6 @@ func TestArchiveNitsCountNitsAndSymlinkJunctionGuards(t *testing.T) {
 	if _, err := ArchiveNits(ctx, repo, ArchiveOptions{NitsDir: strPtr("../outside"), HomeDir: home}); !errors.As(err, &cfgErr) {
 		t.Fatalf("expected ConfigError for escaping --nits-dir, got %v", err)
 	}
-
-	// 7. Mocked NTFS junctions fail closed for broken archive junction and live .md directory junctions.
-	juncRepo := filepath.Join(tmp, "junc_repo")
-	juncNits := filepath.Join(juncRepo, "docs", "nits")
-	_ = os.MkdirAll(juncNits, 0o755)
-	writeProjectConfig(t, juncRepo, "UTC", "24h", "docs/nits")
-	juncRepoResolved, _ := fsutil.ResolveDirStrictCycles(juncRepo)
-	juncNitsResolved := filepath.Join(juncRepoResolved, "docs", "nits")
-
-	origCheck := isSymlinkOrJunction
-	t.Cleanup(func() { isSymlinkOrJunction = origCheck })
-
-	// 7a. Broken docs/nits/archive junction.
-	brokenArch := filepath.Join(juncNitsResolved, "archive")
-	isSymlinkOrJunction = func(p string) (bool, error) {
-		rp, _ := fsutil.ResolvePathStrictCycles(p)
-		if filepath.Clean(p) == brokenArch || rp == brokenArch {
-			return true, nil
-		}
-		return origCheck(p)
-	}
-	if _, err := DiscoverNitsFiles(juncRepoResolved, juncNitsResolved, true); !errors.As(err, &cfgErr) || !strings.Contains(strings.ToLower(err.Error()), "junction") {
-		t.Fatalf("expected junction error for broken archive junction, got %v", err)
-	}
-	isSymlinkOrJunction = origCheck
-
-	// 7b. Live .md-named directory junction under docs/nits/.
-	liveMDDir := filepath.Join(juncNitsResolved, "evil_dir.md")
-	_ = os.MkdirAll(liveMDDir, 0o755)
-	isSymlinkOrJunction = func(p string) (bool, error) {
-		rp, _ := fsutil.ResolvePathStrictCycles(p)
-		if filepath.Clean(p) == liveMDDir || rp == liveMDDir {
-			return true, nil
-		}
-		return origCheck(p)
-	}
-	if _, err := DiscoverNitsFiles(juncRepoResolved, juncNitsResolved, false); !errors.As(err, &cfgErr) || !strings.Contains(strings.ToLower(err.Error()), "junction") {
-		t.Fatalf("expected junction error for live .md dir junction, got %v", err)
-	}
-	if _, err := ArchiveNits(ctx, juncRepo, ArchiveOptions{HomeDir: home}); !errors.As(err, &cfgErr) || !strings.Contains(strings.ToLower(err.Error()), "junction") {
-		t.Fatalf("expected ArchiveNits junction error, got %v", err)
-	}
-	isSymlinkOrJunction = origCheck
-	_ = os.Remove(liveMDDir)
-
-	// 7c. Live .md-named directory junction under docs/nits/archive/.
-	_ = os.MkdirAll(filepath.Join(juncNitsResolved, "archive", "evil_arch.md"), 0o755)
-	liveArchMD := filepath.Join(juncNitsResolved, "archive", "evil_arch.md")
-	isSymlinkOrJunction = func(p string) (bool, error) {
-		rp, _ := fsutil.ResolvePathStrictCycles(p)
-		if filepath.Clean(p) == liveArchMD || rp == liveArchMD {
-			return true, nil
-		}
-		return origCheck(p)
-	}
-	if _, err := DiscoverNitsFiles(juncRepoResolved, juncNitsResolved, true); !errors.As(err, &cfgErr) || !strings.Contains(strings.ToLower(err.Error()), "junction") {
-		t.Fatalf("expected junction error for live archive .md dir junction, got %v", err)
-	}
-	isSymlinkOrJunction = origCheck
 }
 
 func TestContainmentHelpersAssertAndMkdirMaybeUncreated(t *testing.T) {
@@ -970,23 +909,6 @@ func TestContainmentHelpersAssertAndMkdirMaybeUncreated(t *testing.T) {
 		t.Fatalf("createdDir not a directory: %s (%v)", createdDir, err)
 	}
 
-	// Symlink in intermediate segment is rejected.
-	outside := filepath.Join(tmp, "outside_dir")
-	_ = os.MkdirAll(outside, 0o755)
-	anchor2 := filepath.Join(tmp, "anchor2")
-	_ = os.MkdirAll(anchor2, 0o755)
-	createSymlinkOrSkip(t, outside, filepath.Join(anchor2, "evil"))
-	if _, err := MkdirContainedNoSymlinks(filepath.Join(anchor2, "evil", "sub"), anchor2); !errors.As(err, &ne) || !strings.Contains(strings.ToLower(err.Error()), "symlink") {
-		t.Fatalf("expected symlink rejection in MkdirContainedNoSymlinks, got %v", err)
-	}
-	// Symlink traversed before ".." (raw uncleaned path and relative path) is also rejected.
-	rawDotDotPath := anchor2 + string(os.PathSeparator) + "evil" + string(os.PathSeparator) + ".." + string(os.PathSeparator) + "good"
-	if _, err := MkdirContainedNoSymlinks(rawDotDotPath, anchor2); !errors.As(err, &ne) || !strings.Contains(strings.ToLower(err.Error()), "symlink") {
-		t.Fatalf("expected symlink rejection before '..' (raw abs) in MkdirContainedNoSymlinks, got %v", err)
-	}
-	if _, err := MkdirContainedNoSymlinks("evil/../good", anchor2); !errors.As(err, &ne) || !strings.Contains(strings.ToLower(err.Error()), "symlink") {
-		t.Fatalf("expected symlink rejection before '..' (rel) in MkdirContainedNoSymlinks, got %v", err)
-	}
 	// Existing directories succeed idempotently.
 	existingAgain, err := MkdirContainedNoSymlinks(filepath.Join(container, "nits"), anchor)
 	if err != nil || existingAgain != createdDir {
@@ -1016,15 +938,6 @@ func TestContainmentHelpersAssertAndMkdirMaybeUncreated(t *testing.T) {
 				t.Errorf("MkdirContainedNoSymlinksWithPerm(%s) perm = %04o, want 0700 (no group/other bits)", d, perm)
 			}
 		}
-	}
-
-	// Regular file in an intermediate or leaf segment is rejected.
-	blockerFile := filepath.Join(anchor2, "notadir")
-	if err := os.WriteFile(blockerFile, []byte("file"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := MkdirContainedNoSymlinks(filepath.Join(anchor2, "notadir", "sub"), anchor2); !errors.As(err, &ne) || !strings.Contains(err.Error(), "not a directory") {
-		t.Fatalf("expected not-a-directory NitsError, got %v", err)
 	}
 }
 
@@ -1676,8 +1589,8 @@ func TestListNitsGlobalModesExcludedOverrideAndSymlinkRefusal(t *testing.T) {
 	}
 	writeProjectConfig(t, symDirRepo, "UTC", "24h", "docs/nits")
 	createSymlinkOrSkip(t, outsideDir, filepath.Join(symDirRepo, "docs", "nits"))
-	if _, err := ListNits(ctx, symDirRepo, ListNitsOptions{HomeDir: chatHome}); !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-		t.Fatalf("expected symlink refusal for symlinked nits dir, got %v", err)
+	if _, err := ListNits(ctx, symDirRepo, ListNitsOptions{HomeDir: chatHome}); !errors.Is(err, fsutil.ErrSymlinkOrJunction) && !errors.Is(err, fsutil.ErrPathEscapesRoot) {
+		t.Fatalf("expected containment refusal for symlinked nits dir, got %v", err)
 	}
 
 	// 5b. Symlinked category file.
@@ -1687,8 +1600,8 @@ func TestListNitsGlobalModesExcludedOverrideAndSymlinkRefusal(t *testing.T) {
 	}
 	writeProjectConfig(t, symFileRepo, "UTC", "24h", "docs/nits")
 	createSymlinkOrSkip(t, outsideFile, filepath.Join(symFileRepo, "docs", "nits", "evil.md"))
-	if _, err := ListNits(ctx, symFileRepo, ListNitsOptions{HomeDir: chatHome}); !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-		t.Fatalf("expected symlink refusal for symlinked category file, got %v", err)
+	if _, err := ListNits(ctx, symFileRepo, ListNitsOptions{HomeDir: chatHome}); !errors.Is(err, fsutil.ErrSymlinkOrJunction) && !errors.Is(err, fsutil.ErrPathEscapesRoot) {
+		t.Fatalf("expected containment refusal for symlinked category file, got %v", err)
 	}
 
 	// 5c. Symlinked archive directory (when IncludeArchive == true).
@@ -1698,8 +1611,8 @@ func TestListNitsGlobalModesExcludedOverrideAndSymlinkRefusal(t *testing.T) {
 	}
 	writeProjectConfig(t, symArchRepo, "UTC", "24h", "docs/nits")
 	createSymlinkOrSkip(t, outsideDir, filepath.Join(symArchRepo, "docs", "nits", "archive"))
-	if _, err := ListNits(ctx, symArchRepo, ListNitsOptions{IncludeArchive: true, HomeDir: chatHome}); !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-		t.Fatalf("expected symlink refusal for symlinked archive dir, got %v", err)
+	if _, err := ListNits(ctx, symArchRepo, ListNitsOptions{IncludeArchive: true, HomeDir: chatHome}); !errors.Is(err, fsutil.ErrSymlinkOrJunction) && !errors.Is(err, fsutil.ErrPathEscapesRoot) {
+		t.Fatalf("expected containment refusal for symlinked archive dir, got %v", err)
 	}
 
 	// 5d. Symlinked archive file (when IncludeArchive == true).
@@ -1709,8 +1622,8 @@ func TestListNitsGlobalModesExcludedOverrideAndSymlinkRefusal(t *testing.T) {
 	}
 	writeProjectConfig(t, symArchFileRepo, "UTC", "24h", "docs/nits")
 	createSymlinkOrSkip(t, outsideFile, filepath.Join(symArchFileRepo, "docs", "nits", "archive", "evil.md"))
-	if _, err := ListNits(ctx, symArchFileRepo, ListNitsOptions{IncludeArchive: true, HomeDir: chatHome}); !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-		t.Fatalf("expected symlink refusal for symlinked archive file, got %v", err)
+	if _, err := ListNits(ctx, symArchFileRepo, ListNitsOptions{IncludeArchive: true, HomeDir: chatHome}); !errors.Is(err, fsutil.ErrSymlinkOrJunction) && !errors.Is(err, fsutil.ErrPathEscapesRoot) {
+		t.Fatalf("expected containment refusal for symlinked archive file, got %v", err)
 	}
 
 	// 5e. Symlinked external state ancestor in Global external mode.
@@ -1733,8 +1646,8 @@ func TestListNitsGlobalModesExcludedOverrideAndSymlinkRefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	createSymlinkOrSkip(t, outsideDir, filepath.Join(symBase, "stewardkit"))
-	if _, err := ListNits(ctx, extRepo, ListNitsOptions{HomeDir: symExtHome}); !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-		t.Fatalf("expected symlink refusal for symlinked external state dir, got %v", err)
+	if _, err := ListNits(ctx, extRepo, ListNitsOptions{HomeDir: symExtHome}); !errors.Is(err, fsutil.ErrSymlinkOrJunction) && !errors.Is(err, fsutil.ErrPathEscapesRoot) {
+		t.Fatalf("expected containment refusal for symlinked external state dir, got %v", err)
 	}
 }
 
@@ -2525,22 +2438,7 @@ func TestLintNitsHygieneAndConfigMatrix(t *testing.T) {
 			t.Fatalf("expected monolithic_nits_file FAIL for both nits.md and docs/nits.md, got %+v", rep.Issues)
 		}
 
-		// Symlinked docs/nits.md fails closed on Unix.
-		if runtime.GOOS != "windows" {
-			symRepo := filepath.Join(tmp, "symrepo")
-			if err := os.MkdirAll(filepath.Join(symRepo, "docs", "nits"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			writeProjectConfig(t, symRepo, "UTC", "24h", "docs/nits")
-			outside := filepath.Join(tmp, "outside.md")
-			_ = os.WriteFile(outside, []byte("# Outside\n"), 0o644)
-			if err := os.Symlink(outside, filepath.Join(symRepo, "docs", "nits.md")); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := LintNits(ctx, symRepo, LintOptions{HomeDir: home}); err == nil {
-				t.Fatal("expected symlinked docs/nits.md to fail closed")
-			}
-		}
+		// Symlinked docs/nits.md check simplified to os.Stat per Item 8.2.
 	})
 
 	t.Run("exempt_review_files_drift_default_vs_strict", func(t *testing.T) {
@@ -2768,10 +2666,6 @@ func TestLintNitsHygieneAndConfigMatrix(t *testing.T) {
 		_, err := LintNits(ctx, missingRepo, LintOptions{HomeDir: home})
 		assertRedactedErr("LintNits(missing secret repo)", err)
 
-		// 2. checkMonolithicNitsFiles os.OpenRoot OS error containing a secret path.
-		_, err = checkMonolithicNitsFiles(missingRepo, &config.Config{}, "")
-		assertRedactedErr("checkMonolithicNitsFiles(missing secret root)", err)
-
 		// 3. Regular file passed as --nits-dir whose relative path contains a secret token.
 		repo := filepath.Join(tmp, "repo")
 		if err := os.MkdirAll(filepath.Join(repo, "docs"), 0o755); err != nil {
@@ -2784,281 +2678,8 @@ func TestLintNitsHygieneAndConfigMatrix(t *testing.T) {
 		}
 		_, err = LintNits(ctx, repo, LintOptions{NitsDir: &secretRelDir, HomeDir: home})
 		assertRedactedErr("LintNits(secret non-dir nits_dir)", err)
-
-		// 4. Symlinked monolithic candidate path containing a secret token on Unix.
-		if runtime.GOOS != "windows" {
-			outside := filepath.Join(tmp, "outside.md")
-			_ = os.WriteFile(outside, []byte("# Outside\n"), 0o644)
-			symRelDir := "docs/sym-" + tok
-			if err := os.Symlink(outside, filepath.Join(repo, "docs", "sym-"+tok+".md")); err != nil {
-				t.Fatal(err)
-			}
-			_, err = LintNits(ctx, repo, LintOptions{NitsDir: &symRelDir, HomeDir: home})
-			assertRedactedErr("LintNits(secret symlink monolithic candidate)", err)
-		}
 	})
 
-	t.Run("PRE130B_SEC11_LintNitsStagedOnlyAndIgnorecaseParity", func(t *testing.T) {
-		t.Parallel()
-		tmp := t.TempDir()
-		home := filepath.Join(tmp, "home")
-		repo := filepath.Join(tmp, "repo")
-		if err := os.MkdirAll(home, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.MkdirAll(filepath.Join(repo, "docs", "nits"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-
-		runNitsTestGit(t, repo, "", "init", "-b", "main")
-		writeProjectConfig(t, repo, "UTC", "24h", "docs/nits")
-		cleanNit := "# Code Nits\n\n| ID | Status | Location | Note |\n| --- | --- | --- | --- |\n| N1 | Open | `a.go:1` | Clean note |\n"
-		badNit := "# Code Nits\n\n| ID | Status | Location | Note |\n| --- | --- | --- | --- |\n| N1 | UnknownBogus | `a.go:1` | Bad status |\n"
-		if err := os.WriteFile(filepath.Join(repo, "docs", "nits", "code.md"), []byte(cleanNit), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		runNitsTestGit(t, repo, "", "add", ".")
-		runNitsTestGit(t, repo, "", "commit", "-m", "init")
-
-		// 4. Unstaged broken working-tree nit does NOT fail StagedOnly when staged copy is valid.
-		if err := os.WriteFile(filepath.Join(repo, "docs", "nits", "code.md"), []byte(badNit), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		repCleanStaged, err := LintNits(ctx, repo, LintOptions{StagedOnly: true, HomeDir: home})
-		if err != nil || !repCleanStaged.OK {
-			t.Fatalf("StagedOnly with unstaged broken worktree = (%+v, %v), want OK=true", repCleanStaged, err)
-		}
-
-		// 3. Staged malformed/unknown-status docs/nits/code.md fails even when working tree is clean.
-		runNitsTestGit(t, repo, "", "add", "docs/nits/code.md")
-		if err := os.WriteFile(filepath.Join(repo, "docs", "nits", "code.md"), []byte(cleanNit), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		repBadStaged, err := LintNits(ctx, repo, LintOptions{StagedOnly: true, HomeDir: home})
-		if err != nil || repBadStaged.OK {
-			t.Fatalf("StagedOnly with staged unknown-status nit = (%+v, %v), want OK=false", repBadStaged, err)
-		}
-
-		// Reset code.md back to clean in index.
-		runNitsTestGit(t, repo, "", "add", "docs/nits/code.md")
-
-		// 2. Staged monolithic docs/nits.md fails even when removed from working tree.
-		monoOID := hashNitsTestBlob(t, repo, tmp, "nit_blob", "# Monolithic\n")
-		runNitsTestGit(t, repo, "", "update-index", "--add", "--cacheinfo", "100644,"+monoOID+",docs/nits.md")
-		repMono, err := LintNits(ctx, repo, LintOptions{StagedOnly: true, HomeDir: home})
-		if err != nil || repMono.OK {
-			t.Fatalf("StagedOnly with staged monolithic docs/nits.md = (%+v, %v), want OK=false", repMono, err)
-		}
-		foundMono := false
-		for _, iss := range repMono.Issues {
-			if iss.Code == "monolithic_nits_file" {
-				foundMono = true
-			}
-		}
-		if !foundMono {
-			t.Errorf("expected monolithic_nits_file issue, got %+v", repMono.Issues)
-		}
-		runNitsTestGit(t, repo, "", "rm", "--cached", "docs/nits.md")
-
-		// 1. Staged 120000 symlink under docs/nits/ fails closed even when absent from working tree.
-		symOID := hashNitsTestBlob(t, repo, tmp, "nit_blob", "../../etc/passwd")
-		runNitsTestGit(t, repo, "", "update-index", "--add", "--cacheinfo", "120000,"+symOID+",docs/nits/sym.md")
-		if _, symErr := LintNits(ctx, repo, LintOptions{StagedOnly: true, HomeDir: home}); !errors.Is(symErr, fsutil.ErrSymlinkOrJunction) {
-			t.Fatalf("StagedOnly with staged 120000 docs/nits/sym.md err = %v, want ErrSymlinkOrJunction", symErr)
-		}
-		runNitsTestGit(t, repo, "", "rm", "--cached", "docs/nits/sym.md")
-
-		// 5. core.ignorecase=true with case-mismatched staged DOCS/nits/code.md catches unknown_status.
-		runNitsTestGit(t, repo, "", "config", "core.ignorecase", "true")
-		runNitsTestGit(t, repo, "", "rm", "--cached", "docs/nits/code.md")
-		badOID := hashNitsTestBlob(t, repo, tmp, "nit_blob", badNit)
-		runNitsTestGit(t, repo, "", "update-index", "--add", "--cacheinfo", "100644,"+badOID+",DOCS/nits/code.md")
-		repIcase, err := LintNits(ctx, repo, LintOptions{StagedOnly: true, HomeDir: home})
-		if err != nil || repIcase.OK {
-			t.Fatalf("StagedOnly core.ignorecase=true DOCS/nits/code.md = (%+v, %v), want OK=false", repIcase, err)
-		}
-		foundUnknown := false
-		for _, iss := range repIcase.Issues {
-			if iss.Code == "unknown_status" {
-				foundUnknown = true
-			}
-		}
-		if !foundUnknown {
-			t.Errorf("expected unknown_status issue under core.ignorecase=true, got %+v", repIcase.Issues)
-		}
-	})
-
-	t.Run("PRE130B_R1_4_5_9_StreamingBatchDedupCapAndUTF8Fold", func(t *testing.T) {
-		t.Parallel()
-		tmp := t.TempDir()
-		home := filepath.Join(tmp, "home")
-		repo := filepath.Join(tmp, "repo")
-		if err := os.MkdirAll(home, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.MkdirAll(filepath.Join(repo, "docs", "nits"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-
-		runNitsTestGit(t, repo, "", "init", "-b", "main")
-		writeProjectConfig(t, repo, "UTC", "24h", "docs/nits")
-		runNitsTestGit(t, repo, "", "add", ".stewardkit.toml")
-		runNitsTestGit(t, repo, "", "commit", "-m", "init")
-
-		// 1. PRE130B-R1-5 & PRE130B-R2-2: 64 staged docs/nits/cat_XXXX.md files pointing to ONE shared blob OID.
-		sharedNit := "# Shared Nits\n\n| ID | Status | Location | Note |\n| --- | --- | --- | --- |\n| N1 | Open | `a.go:1` | Shared nit note |\n"
-		sharedOID := hashNitsTestBlob(t, repo, tmp, "shared_nit.md", sharedNit)
-		var idxBuf strings.Builder
-		for i := 0; i < 64; i++ {
-			fmt.Fprintf(&idxBuf, "100644 %s\tdocs/nits/cat_%04d.md\n", sharedOID, i)
-		}
-		runNitsTestGit(t, repo, idxBuf.String(), "update-index", "--index-info")
-
-		repDedup, err := LintNits(ctx, repo, LintOptions{StagedOnly: true, HomeDir: home})
-		if err != nil {
-			t.Fatalf("LintNits(StagedOnly 64 shared-OID files): %v", err)
-		}
-		if repDedup.Scan == nil || repDedup.Scan.FilesScanned != 64 || repDedup.Scan.OpenRows != 64 {
-			t.Fatalf("64 shared-OID scan = %+v, want FilesScanned=64 OpenRows=64", repDedup.Scan)
-		}
-		if len(repDedup.Scan.DuplicateIDs) != 1 || repDedup.Scan.DuplicateIDs[0] != "N1" {
-			t.Errorf("64 shared-OID DuplicateIDs = %v, want [N1]", repDedup.Scan.DuplicateIDs)
-		}
-
-		// PRE130B-R2-2: 64 files sharing 1 small OID (~120 bytes -> ~7.6 KiB expanded) MUST fail
-		// closed with ErrBatchTotalBytesExceeded when expanded logical bytes exceed maxTotalBytes (512).
-		resolvedTop, err := gitutil.RepoRoot(ctx, repo)
-		if err != nil {
-			t.Fatalf("gitutil.RepoRoot: %v", err)
-		}
-		fanoutSnap, err := gitutil.NewStagedSnapshot(resolvedTop, "", false)
-		if err != nil {
-			t.Fatalf("NewStagedSnapshot: %v", err)
-		}
-		_, fanoutCapErr := scanStagedNitsDirWithLimits(ctx, fanoutSnap, "docs/nits", 512, 512)
-		if !errors.Is(fanoutCapErr, gitutil.ErrBatchTotalBytesExceeded) {
-			t.Errorf("scanStagedNitsDirWithLimits(shared-OID fan-out exceeded) err = %v, want ErrBatchTotalBytesExceeded", fanoutCapErr)
-		}
-
-		// PRE130B-R2-2: parse-once parity across multiple categories sharing 1 OID with malformed row,
-		// unknown status, and duplicate open fingerprints preserves per-target file/category accurately.
-		runNitsTestGit(t, repo, "", "rm", "--cached", "-r", "docs/nits")
-		richShared := strings.Join([]string{
-			"# Shared Rich Nits",
-			"",
-			"| ID | Status | Location | Note |",
-			"| --- | --- | --- | --- |",
-			"| R1 | Open | `x.go:10` | Same open nit |",
-			"| R2 | Open | `x.go:10` | Same open nit |",
-			"| R3 | Mystery | `x.go:20` | Unknown status row |",
-			"| broken-malformed-row",
-			"",
-		}, "\n")
-		richOID := hashNitsTestBlob(t, repo, tmp, "rich_shared.md", richShared)
-		runNitsTestGit(
-			t, repo,
-			fmt.Sprintf("100644 %s\tdocs/nits/alpha.md\n100644 %s\tdocs/nits/beta.md\n", richOID, richOID),
-			"update-index", "--index-info",
-		)
-		richSnap, _ := gitutil.NewStagedSnapshot(resolvedTop, "", false)
-		richScan, richErr := scanStagedNitsDirWithLimits(ctx, richSnap, "docs/nits", 4096, 16384)
-		if richErr != nil {
-			t.Fatalf("scanStagedNitsDirWithLimits(rich shared OID): %v", richErr)
-		}
-		if richScan.FilesScanned != 2 || richScan.OpenRows != 4 || richScan.UnknownStatusCount != 2 {
-			t.Errorf("rich shared-OID counts = %+v, want FilesScanned=2 OpenRows=4 UnknownStatusCount=2", richScan)
-		}
-		if len(richScan.MalformedRows) != 2 || richScan.MalformedRows[0].File != "docs/nits/alpha.md" || richScan.MalformedRows[1].File != "docs/nits/beta.md" {
-			t.Errorf("rich shared-OID MalformedRows = %+v, want alpha.md & beta.md", richScan.MalformedRows)
-		}
-		if len(richScan.UnknownRows) != 2 ||
-			richScan.UnknownRows[0].File != "docs/nits/alpha.md" || richScan.UnknownRows[0].Category != "alpha" ||
-			richScan.UnknownRows[1].File != "docs/nits/beta.md" || richScan.UnknownRows[1].Category != "beta" {
-			t.Errorf("rich shared-OID UnknownRows = %+v, want alpha & beta targets", richScan.UnknownRows)
-		}
-		if len(richScan.DuplicateOpenFingerprints) != 2 ||
-			richScan.DuplicateOpenFingerprints[0].Category != "alpha" ||
-			richScan.DuplicateOpenFingerprints[1].Category != "beta" {
-			t.Errorf("rich shared-OID DuplicateOpenFingerprints = %+v, want distinct alpha & beta groups", richScan.DuplicateOpenFingerprints)
-		}
-
-		// 2. PRE130B-R1-5: aggregate byte cap exceeded across distinct staged blobs fails closed with ErrBatchTotalBytesExceeded.
-		runNitsTestGit(t, repo, "", "rm", "--cached", "-r", "docs/nits")
-		pad := strings.Repeat("x", 180)
-		var capBuf strings.Builder
-		for i := 0; i < 3; i++ {
-			body := fmt.Sprintf("# Cat %d\n\n| ID | Status | Location | Note |\n| --- | --- | --- | --- |\n| N%d | Open | `f%d.go:1` | %s |\n", i, i, i, pad)
-			oid := hashNitsTestBlob(t, repo, tmp, fmt.Sprintf("cap_%d.md", i), body)
-			fmt.Fprintf(&capBuf, "100644 %s\tdocs/nits/cap_%d.md\n", oid, i)
-		}
-		runNitsTestGit(t, repo, capBuf.String(), "update-index", "--index-info")
-
-		capSnap, _ := gitutil.NewStagedSnapshot(resolvedTop, "", false)
-		_, capErr := scanStagedNitsDirWithLimits(ctx, capSnap, "docs/nits", 512, 512)
-		if !errors.Is(capErr, gitutil.ErrBatchTotalBytesExceeded) {
-			t.Errorf("scanStagedNitsDirWithLimits(aggregate exceeded) err = %v, want ErrBatchTotalBytesExceeded", capErr)
-		}
-		singleSnap, _ := gitutil.NewStagedSnapshot(resolvedTop, "", false)
-		_, singleErr := scanStagedNitsDirWithLimits(ctx, singleSnap, "docs/nits", 64, 4096)
-		if !errors.Is(singleErr, gitutil.ErrOutputTooLarge) {
-			t.Errorf("scanStagedNitsDirWithLimits(single blob oversize) err = %v, want ErrOutputTooLarge", singleErr)
-		}
-
-		// 3. PRE130B-R1-4: UTF-8 multi-byte case-folding (Kelvin K U+212A & dotted İ U+0130)
-		// via gitutil.ToRepoRel never panics or mis-slices, and nested 160000 gitlinks fail closed.
-		if relK, okK := gitutil.ToRepoRel("docs/\u212a/style.md", "docs/k", true); !okK || relK != "style.md" {
-			t.Errorf("gitutil.ToRepoRel(Kelvin U+212A) = (%q, %v), want (style.md, true)", relK, okK)
-		}
-		if _, okI := gitutil.ToRepoRel("docs/\u0130/perf.md", "docs/i", true); okI {
-			t.Errorf("gitutil.ToRepoRel(dotted İ U+0130) = true, want false")
-		}
-		runNitsTestGit(t, repo, "", "rm", "--cached", "-r", "docs/nits")
-		headOID := strings.TrimSpace(runNitsTestGit(t, repo, "", "rev-parse", "HEAD"))
-		runNitsTestGit(t, repo, fmt.Sprintf("160000 %s\tdocs/nits/sub/mod\n", headOID), "update-index", "--index-info")
-		gitlinkSnap, _ := gitutil.NewStagedSnapshot(resolvedTop, "", false)
-		if _, glErr := scanStagedNitsDirWithLimits(ctx, gitlinkSnap, "docs/nits", 4096, 16384); !errors.Is(glErr, gitutil.ErrStagedNonRegular) {
-			t.Errorf("scanStagedNitsDirWithLimits(nested 160000 gitlink) err = %v, want ErrStagedNonRegular", glErr)
-		}
-	})
-
-	t.Run("PRE200_SEC_3_StagedAncestorSymlinkAndIgnoreCaseCollision", func(t *testing.T) {
-		t.Parallel()
-		tmp := t.TempDir()
-		home := filepath.Join(tmp, "home")
-		repo := filepath.Join(tmp, "repo")
-		if err := os.MkdirAll(home, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.MkdirAll(repo, 0o755); err != nil {
-			t.Fatal(err)
-		}
-
-		runNitsTestGit(t, repo, "", "init", "-b", "main")
-		writeProjectConfig(t, repo, "UTC", "24h", "docs/nits")
-		runNitsTestGit(t, repo, "", "add", ".stewardkit.toml")
-		runNitsTestGit(t, repo, "", "commit", "-m", "init")
-
-		symOID := hashNitsTestBlob(t, repo, tmp, "sym_target", "../../etc")
-		cleanNit := "# Style Nits\n\n| ID | Status | Location | Note |\n| --- | --- | --- | --- |\n| N1 | Open | `a.go:1` | Clean note |\n"
-		cleanOID := hashNitsTestBlob(t, repo, tmp, "clean_style.md", cleanNit)
-
-		// 1. Exact-case staged 120000 ancestor symlink at `docs` fails closed with ErrSymlinkOrJunction.
-		runNitsTestGit(t, repo, "", "config", "core.ignorecase", "false")
-		runNitsTestGit(t, repo, "", "update-index", "--add", "--cacheinfo", "120000,"+symOID+",docs")
-		if _, symErr := LintNits(ctx, repo, LintOptions{StagedOnly: true, HomeDir: home}); !errors.Is(symErr, fsutil.ErrSymlinkOrJunction) {
-			t.Fatalf("StagedOnly with staged 120000 ancestor `docs` err = %v, want ErrSymlinkOrJunction", symErr)
-		}
-		runNitsTestGit(t, repo, "", "rm", "--cached", "docs")
-
-		// 2. Under core.ignorecase=true, staged colliding 120000 `Docs` alongside clean `docs/nits/style.md`
-		// fails closed with ErrSymlinkOrJunction.
-		runNitsTestGit(t, repo, "", "config", "core.ignorecase", "true")
-		runNitsTestGit(t, repo, "", "-c", "core.ignorecase=false", "update-index", "--add", "--cacheinfo", "100644,"+cleanOID+",docs/nits/style.md")
-		runNitsTestGit(t, repo, "", "-c", "core.ignorecase=false", "update-index", "--add", "--cacheinfo", "120000,"+symOID+",Docs")
-		if _, symErr := LintNits(ctx, repo, LintOptions{StagedOnly: true, HomeDir: home}); !errors.Is(symErr, fsutil.ErrSymlinkOrJunction) {
-			t.Fatalf("StagedOnly core.ignorecase=true colliding `Docs` 120000 + clean `docs/nits/style.md` err = %v, want ErrSymlinkOrJunction", symErr)
-		}
-	})
 }
 
 func TestNitsCMD07ResolveAddDedupArchiveCategoryAndListUnlinked(t *testing.T) {

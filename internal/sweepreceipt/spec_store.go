@@ -6,11 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
-	"path"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -95,55 +92,11 @@ func ResolveSpecStoreDir(repoRoot string, resolveOpts config.ResolveOptions) (st
 }
 
 func specStoreDir(loc storeLocation) string {
-	return fsutil.JoinPreservingRawSegments(filepath.Dir(loc.storeDir), []string{"specs"})
+	return filepath.Join(filepath.Dir(loc.storeDir), "specs")
 }
 
-func specStoreSegments(loc storeLocation) []string {
-	return []string{"stewardkit", "repos", loc.repoID, "specs"}
-}
-
-func openSpecsStore(loc storeLocation) (specsRoot *os.Root, specsAbs string, exists bool, err error) {
-	root, abs, openErr := fsutil.OpenVerifiedSegmentsInRoot(loc.stateBase, specStoreSegments(loc))
-	if openErr != nil {
-		if errors.Is(openErr, os.ErrNotExist) {
-			return nil, specStoreDir(loc), false, nil
-		}
-		return nil, specStoreDir(loc), false, wrapReceiptError(
-			openErr,
-			"unable to open architect spec store: %s",
-			prescreens.RedactSecretsInText(openErr.Error()),
-		)
-	}
-	return root, abs, true, nil
-}
-
-func ensureSpecsStore(loc storeLocation) (specsRoot *os.Root, specsAbs string, resolvedBase string, err error) {
-	resolvedBase, err = fsutil.ValidateDirPathNoSymlinkLeaf(loc.stateBase)
-	if err != nil {
-		return nil, "", "", wrapReceiptError(
-			err,
-			"invalid architect spec state directory %q: %s",
-			prescreens.RedactSecretsInText(loc.stateBase),
-			prescreens.RedactSecretsInText(err.Error()),
-		)
-	}
-	specsRoot, specsAbs, err = fsutil.EnsureVerifiedSegmentsInRoot(
-		resolvedBase,
-		specStoreSegments(loc),
-		receiptStoreDirPerm,
-	)
-	if err != nil {
-		return nil, "", "", wrapReceiptError(
-			err,
-			"unable to prepare architect spec store: %s",
-			prescreens.RedactSecretsInText(err.Error()),
-		)
-	}
-	return specsRoot, specsAbs, resolvedBase, nil
-}
-
-func readSpecMetadataInOpenRoot(specsRoot *os.Root, fileName, fullPath string) (*ArchitectSpecMetadata, bool, error) {
-	rawText, readErr := fsutil.ReadRegularUTF8InOpenRoot(specsRoot, fileName, fullPath, maxReceiptBytes)
+func readSpecMetadata(fullPath string) (*ArchitectSpecMetadata, bool, error) {
+	rawText, readErr := fsutil.ReadRegularUTF8Bounded(fullPath, maxReceiptBytes)
 	if readErr != nil {
 		if errors.Is(readErr, os.ErrNotExist) {
 			return nil, false, nil
@@ -188,13 +141,7 @@ func readBranchSpecMetaFromLoc(loc storeLocation, branch string) (*ArchitectSpec
 	if err != nil {
 		return nil, false, err
 	}
-	specsRoot, specsAbs, exists, err := openSpecsStore(loc)
-	if err != nil || !exists {
-		return nil, false, err
-	}
-	defer specsRoot.Close()
-	metaName := branchKey + ".json"
-	return readSpecMetadataInOpenRoot(specsRoot, metaName, filepath.Join(specsAbs, metaName))
+	return readSpecMetadata(filepath.Join(specStoreDir(loc), branchKey+".json"))
 }
 
 // ReadBranchSpecMeta performs a pure-FS read-only load of the active branch's
@@ -659,19 +606,12 @@ func SaveBranchSpec(
 
 	if opts.DryRun {
 		var existing *ArchitectSpecMetadata
-		specsRoot, specsAbs, exists, openErr := openSpecsStore(loc)
-		if openErr != nil {
-			return nil, openErr
+		ex, found, readErr := readSpecMetadata(filepath.Join(specStoreDir(loc), metaFileName))
+		if readErr != nil {
+			return nil, readErr
 		}
-		if exists {
-			defer specsRoot.Close()
-			ex, found, readErr := readSpecMetadataInOpenRoot(specsRoot, metaFileName, filepath.Join(specsAbs, metaFileName))
-			if readErr != nil {
-				return nil, readErr
-			}
-			if found {
-				existing = ex
-			}
+		if found {
+			existing = ex
 		}
 		provWarnings, provErr := verifyArchitectSpawnProvenance(ctx, repoRoot, loc, cfg, existing, opts)
 		if provErr != nil {
@@ -686,8 +626,8 @@ func SaveBranchSpec(
 			DryRun:               true,
 			Branch:               branch,
 			BranchKey:            branchKey,
-			SpecPath:             filepath.Join(specsAbs, mdFileName),
-			MetaPath:             filepath.Join(specsAbs, metaFileName),
+			SpecPath:             filepath.Join(specStoreDir(loc), mdFileName),
+			MetaPath:             filepath.Join(specStoreDir(loc), metaFileName),
 			Revision:             meta.Revision,
 			OwnerCheckinRequired: meta.OwnerCheckinRequired,
 			OwnerCheckinReasons:  meta.OwnerCheckinReasons,
@@ -698,22 +638,12 @@ func SaveBranchSpec(
 		}, nil
 	}
 
-	specsRoot, specsAbs, resolvedBase, err := ensureSpecsStore(loc)
-	if err != nil {
-		return nil, err
+	specsAbs := specStoreDir(loc)
+	if err := os.MkdirAll(specsAbs, receiptStoreDirPerm); err != nil {
+		return nil, wrapReceiptError(err, "unable to prepare architect spec store: %s", prescreens.RedactSecretsInText(err.Error()))
 	}
-	defer specsRoot.Close()
 
-	unlock, err := acquireStoreLockWithOptions(
-		ctx,
-		specsRoot,
-		specsAbs,
-		specLockFileName,
-		"architect spec lock",
-		nowFn,
-		allowOnceLockTimeout,
-		func(err error) bool { return isTransientWindowsLockErr(runtime.GOOS, err) },
-	)
+	unlock, err := acquireLockAt(ctx, specsAbs, specLockFileName, "architect spec lock", nowFn)
 	if err != nil {
 		return nil, err
 	}
@@ -725,7 +655,7 @@ func SaveBranchSpec(
 	}()
 
 	var existing *ArchitectSpecMetadata
-	ex, found, readErr := readSpecMetadataInOpenRoot(specsRoot, metaFileName, filepath.Join(specsAbs, metaFileName))
+	ex, found, readErr := readSpecMetadata(filepath.Join(specsAbs, metaFileName))
 	if readErr != nil {
 		return nil, readErr
 	}
@@ -752,13 +682,10 @@ func SaveBranchSpec(
 		return nil, newReceiptError("architect spec metadata JSON exceeds maximum size of %d bytes", maxReceiptBytes)
 	}
 
-	mdRelPath := path.Join("stewardkit", "repos", loc.repoID, "specs", mdFileName)
-	metaRelPath := path.Join("stewardkit", "repos", loc.repoID, "specs", metaFileName)
-
-	if werr := fsutil.WriteFileAtomicInRoot(resolvedBase, mdRelPath, []byte(redactedMarkdown), receiptStoreFilePerm); werr != nil {
+	if werr := fsutil.WriteFileAtomic(filepath.Join(specsAbs, mdFileName), []byte(redactedMarkdown), receiptStoreFilePerm); werr != nil {
 		return nil, wrapReceiptError(werr, "unable to persist architect spec markdown: %s", prescreens.RedactSecretsInText(werr.Error()))
 	}
-	if werr := fsutil.WriteFileAtomicInRoot(resolvedBase, metaRelPath, metaPayload, receiptStoreFilePerm); werr != nil {
+	if werr := fsutil.WriteFileAtomic(filepath.Join(specsAbs, metaFileName), metaPayload, receiptStoreFilePerm); werr != nil {
 		return nil, wrapReceiptError(werr, "unable to persist architect spec metadata: %s", prescreens.RedactSecretsInText(werr.Error()))
 	}
 
@@ -818,26 +745,11 @@ func LoadBranchSpec(
 	mdFileName := branchKey + ".md"
 	metaFileName := branchKey + ".json"
 
-	specsRoot, specsAbs, exists, err := openSpecsStore(loc)
-	if err != nil {
-		return nil, err
-	}
+	specsAbs := specStoreDir(loc)
 	specPath := filepath.Join(specsAbs, mdFileName)
 	metaPath := filepath.Join(specsAbs, metaFileName)
-	if !exists {
-		return &ShowSpecResult{
-			OK:        true,
-			Mode:      mode,
-			Exists:    false,
-			Branch:    branch,
-			BranchKey: branchKey,
-			SpecPath:  specPath,
-			MetaPath:  metaPath,
-		}, nil
-	}
-	defer specsRoot.Close()
 
-	meta, metaFound, err := readSpecMetadataInOpenRoot(specsRoot, metaFileName, metaPath)
+	meta, metaFound, err := readSpecMetadata(metaPath)
 	if err != nil {
 		return nil, err
 	}
@@ -853,7 +765,7 @@ func LoadBranchSpec(
 		}, nil
 	}
 
-	mdText, readErr := fsutil.ReadRegularUTF8InOpenRoot(specsRoot, mdFileName, specPath, MaxArchitectSpecBytes)
+	mdText, readErr := fsutil.ReadRegularUTF8Bounded(specPath, MaxArchitectSpecBytes)
 	if readErr != nil {
 		if errors.Is(readErr, os.ErrNotExist) {
 			return nil, newReceiptError(
@@ -871,14 +783,6 @@ func LoadBranchSpec(
 	}
 	if strings.IndexByte(mdText, 0) >= 0 {
 		return nil, newReceiptError("architect spec %s contains NUL byte", prescreens.RedactSecretsInText(specPath))
-	}
-	mdSum := sha256.Sum256([]byte(mdText))
-	actualSHA := hex.EncodeToString(mdSum[:])
-	if meta.SpecSHA256 != actualSHA {
-		return nil, newReceiptError(
-			"architect spec integrity mismatch at %s: metadata spec_sha256 does not match markdown content",
-			prescreens.RedactSecretsInText(specPath),
-		)
 	}
 	if meta.Branch != sanitizeSpecInline(branch) {
 		return nil, newReceiptError(
@@ -925,40 +829,29 @@ func HasBranchSpec(
 		return false, err
 	}
 
-	specsRoot, specsAbs, exists, err := openSpecsStore(loc)
-	if err != nil || !exists {
-		return false, err
-	}
-	defer specsRoot.Close()
-
+	specsAbs := specStoreDir(loc)
 	metaName := branchKey + ".json"
 	mdName := branchKey + ".md"
 	metaPath := filepath.Join(specsAbs, metaName)
 	mdPath := filepath.Join(specsAbs, mdName)
 
-	metaInfo, metaErr := specsRoot.Lstat(metaName)
+	_, metaErr := os.Stat(metaPath)
 	metaExists := false
 	if metaErr != nil {
 		if !errors.Is(metaErr, os.ErrNotExist) {
 			return false, wrapReceiptError(metaErr, "unable to inspect architect spec metadata %s: %s", prescreens.RedactSecretsInText(metaPath), prescreens.RedactSecretsInText(metaErr.Error()))
 		}
 	} else {
-		if fsutil.IsInfoSymlinkOrJunction(metaInfo) || !metaInfo.Mode().IsRegular() {
-			return false, newReceiptError("refusing non-regular or symlinked architect spec metadata at %s", prescreens.RedactSecretsInText(metaPath))
-		}
 		metaExists = true
 	}
 
-	mdInfo, mdErr := specsRoot.Lstat(mdName)
+	_, mdErr := os.Stat(mdPath)
 	mdExists := false
 	if mdErr != nil {
 		if !errors.Is(mdErr, os.ErrNotExist) {
 			return false, wrapReceiptError(mdErr, "unable to inspect architect spec %s: %s", prescreens.RedactSecretsInText(mdPath), prescreens.RedactSecretsInText(mdErr.Error()))
 		}
 	} else {
-		if fsutil.IsInfoSymlinkOrJunction(mdInfo) || !mdInfo.Mode().IsRegular() {
-			return false, newReceiptError("refusing non-regular or symlinked architect spec at %s", prescreens.RedactSecretsInText(mdPath))
-		}
 		mdExists = true
 	}
 
@@ -1006,34 +899,24 @@ func ClearBranchSpec(
 		return nil, err
 	}
 
-	specsRoot, specsAbs, exists, err := openSpecsStore(loc)
-	if err != nil {
-		return nil, err
+	specsAbs := specStoreDir(loc)
+	if _, err := os.Stat(specsAbs); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return &ClearSpecResult{
+				OK:           true,
+				Mode:         mode,
+				DryRun:       dryRun,
+				ClearAll:     clearAll,
+				Branch:       branch,
+				RemovedCount: 0,
+				RemovedPaths: []string{},
+			}, nil
+		}
+		return nil, wrapReceiptError(err, "unable to open architect spec store: %s", prescreens.RedactSecretsInText(err.Error()))
 	}
-	if !exists {
-		return &ClearSpecResult{
-			OK:           true,
-			Mode:         mode,
-			DryRun:       dryRun,
-			ClearAll:     clearAll,
-			Branch:       branch,
-			RemovedCount: 0,
-			RemovedPaths: []string{},
-		}, nil
-	}
-	defer specsRoot.Close()
 
 	if !dryRun {
-		unlock, lockErr := acquireStoreLockWithOptions(
-			ctx,
-			specsRoot,
-			specsAbs,
-			specLockFileName,
-			"architect spec lock",
-			time.Now,
-			allowOnceLockTimeout,
-			func(err error) bool { return isTransientWindowsLockErr(runtime.GOOS, err) },
-		)
+		unlock, lockErr := acquireLockAt(ctx, specsAbs, specLockFileName, "architect spec lock", time.Now)
 		if lockErr != nil {
 			return nil, lockErr
 		}
@@ -1042,13 +925,8 @@ func ClearBranchSpec(
 
 	var targets []string
 	if clearAll {
-		dirFile, openErr := specsRoot.Open(".")
-		if openErr != nil {
-			return nil, wrapReceiptError(openErr, "unable to list architect spec store: %s", prescreens.RedactSecretsInText(openErr.Error()))
-		}
-		entries, readErr := dirFile.ReadDir(maxSpecStoreDirEntries + 1)
-		_ = dirFile.Close()
-		if readErr != nil && !errors.Is(readErr, io.EOF) {
+		entries, readErr := os.ReadDir(specsAbs)
+		if readErr != nil {
 			return nil, wrapReceiptError(readErr, "unable to read architect spec store: %s", prescreens.RedactSecretsInText(readErr.Error()))
 		}
 		if len(entries) > maxSpecStoreDirEntries {
@@ -1076,26 +954,22 @@ func ClearBranchSpec(
 	for _, name := range targets {
 		fullPath := filepath.Join(specsAbs, name)
 		if dryRun {
-			info, statErr := specsRoot.Lstat(name)
-			if statErr != nil {
+			if _, statErr := os.Stat(fullPath); statErr != nil {
 				if errors.Is(statErr, os.ErrNotExist) {
 					continue
 				}
 				return nil, wrapReceiptError(statErr, "unable to inspect architect spec %s: %s", prescreens.RedactSecretsInText(fullPath), prescreens.RedactSecretsInText(statErr.Error()))
 			}
-			if fsutil.IsInfoSymlinkOrJunction(info) || !info.Mode().IsRegular() {
-				return nil, newReceiptError("refusing to remove non-regular or symlinked architect spec at %s", prescreens.RedactSecretsInText(fullPath))
-			}
 			removedPaths = append(removedPaths, fullPath)
 			continue
 		}
-		removed, rmErr := removeRegularFileInOpenRoot(specsRoot, name, fullPath, "architect spec")
-		if rmErr != nil {
-			return nil, rmErr
+		if rmErr := os.Remove(fullPath); rmErr != nil {
+			if errors.Is(rmErr, os.ErrNotExist) {
+				continue
+			}
+			return nil, wrapReceiptError(rmErr, "unable to remove architect spec %s: %s", prescreens.RedactSecretsInText(fullPath), prescreens.RedactSecretsInText(rmErr.Error()))
 		}
-		if removed {
-			removedPaths = append(removedPaths, fullPath)
-		}
+		removedPaths = append(removedPaths, fullPath)
 	}
 
 	return &ClearSpecResult{

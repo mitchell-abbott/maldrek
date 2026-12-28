@@ -587,31 +587,6 @@ type WorkflowOptions struct {
 	PreResolvedLiveGit       *PreResolvedWorkflowGit `json:"-"`
 }
 
-// RedactedCopy returns a non-mutating copy of WorkflowOptions with secret redaction.
-func (o *WorkflowOptions) RedactedCopy() WorkflowOptions {
-	if o == nil {
-		return WorkflowOptions{}
-	}
-	return WorkflowOptions{
-		Branch:                   sanitizeSpecInline(o.Branch),
-		BaseRef:                  sanitizeSpecInline(o.BaseRef),
-		HomeDir:                  sanitizeSpecInline(o.HomeDir),
-		Config:                   o.Config,
-		Env:                      o.Env,
-		Platform:                 o.Platform,
-		Now:                      o.Now,
-		DryRun:                   o.DryRun,
-		SubagentSpawnHooksActive: o.SubagentSpawnHooksActive,
-		PreResolvedLiveGit:       o.PreResolvedLiveGit,
-	}
-}
-
-// MarshalJSON serializes WorkflowOptions using SetEscapeHTML(false) and secret redaction.
-func (o WorkflowOptions) MarshalJSON() ([]byte, error) {
-	type workflowOptionsAlias WorkflowOptions
-	return prescreens.MarshalJSONNoEscape(workflowOptionsAlias(o.RedactedCopy()))
-}
-
 // InitWorkflowOptions configures InitBranchWorkflow.
 type InitWorkflowOptions struct {
 	WorkflowOptions

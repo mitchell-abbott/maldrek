@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -313,29 +312,19 @@ func snapshotDiskSubtree(srcRoot string, allowlist []string) (map[string][]byte,
 		if fileCount >= MaxSnapshotFiles {
 			return fmt.Errorf("snapshot of %s exceeds maximum file count (%d)", srcRoot, MaxSnapshotFiles)
 		}
-		f, oerr := fsutil.OpenInRoot(srcRoot, relPath)
-		if oerr != nil {
-			return oerr
-		}
-		defer f.Close()
-
-		info, serr := f.Stat()
-		if serr != nil {
-			return serr
-		}
-		if info.Size() > MaxManagedFileBytes {
-			return &fsutil.FileTooLargeError{Path: relPath, MaxBytes: MaxManagedFileBytes}
-		}
 		remaining := MaxSnapshotTotalBytes - totalBytes
-		if info.Size() > remaining {
+		if remaining <= 0 {
 			return fmt.Errorf("snapshot of %s exceeds maximum total size (%d bytes)", srcRoot, MaxSnapshotTotalBytes)
 		}
-
 		readLimit := MaxManagedFileBytes
 		if remaining < readLimit {
 			readLimit = remaining
 		}
-		data, rerr := readAllBoundedFile(f, relPath, readLimit)
+		absPath, cerr := fsutil.EnsureContained(srcRoot, relPath)
+		if cerr != nil {
+			return cerr
+		}
+		data, rerr := fsutil.ReadBytesBounded(absPath, readLimit)
 		if rerr != nil {
 			var tooLarge *fsutil.FileTooLargeError
 			if errors.As(rerr, &tooLarge) && readLimit < MaxManagedFileBytes {
@@ -459,54 +448,13 @@ func snapshotDiskSubtree(srcRoot string, allowlist []string) (map[string][]byte,
 	return snap, nil
 }
 
-func readAllBoundedFile(f *os.File, displayPath string, maxBytes int64) ([]byte, error) {
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if info.Size() > maxBytes {
-		return nil, &fsutil.FileTooLargeError{Path: displayPath, MaxBytes: maxBytes}
-	}
-	buf := make([]byte, 0, info.Size())
-	tmp := make([]byte, 32*1024)
-	for {
-		n, rerr := f.Read(tmp)
-		if n > 0 {
-			if int64(len(buf)+n) > maxBytes {
-				return nil, &fsutil.FileTooLargeError{Path: displayPath, MaxBytes: maxBytes}
-			}
-			buf = append(buf, tmp[:n]...)
-		}
-		if rerr != nil {
-			if errors.Is(rerr, io.EOF) {
-				break
-			}
-			return nil, rerr
-		}
-	}
-	return buf, nil
-}
-
 // targetMatchesSnapshot reports whether resolvedTarget is an existing non-symlink
 // directory whose non-ignored files match expected byte-for-byte with zero symlinks inside.
-//
-// Uses a bounded, streaming fail-fast walk via os.OpenRoot so extra, oversized, or
-// mismatched files are rejected immediately without buffering the target tree in memory.
 func targetMatchesSnapshot(resolvedTarget string, expected map[string][]byte) bool {
-	isLink, err := fsutil.IsSymlinkOrJunction(resolvedTarget)
-	if err != nil || isLink {
-		return false
-	}
 	info, err := os.Lstat(resolvedTarget)
-	if err != nil || !info.IsDir() {
+	if err != nil || fsutil.IsInfoSymlinkOrJunction(info) || !info.IsDir() {
 		return false
 	}
-
-	rootHandle, err := os.OpenRoot(resolvedTarget)
-	if err != nil {
-		return false
-	}
-	defer rootHandle.Close()
 
 	expectedDirs := make(map[string]bool)
 	for rel := range expected {
@@ -526,72 +474,56 @@ func targetMatchesSnapshot(resolvedTarget string, expected map[string][]byte) bo
 		if depth > MaxSnapshotDepth {
 			return false
 		}
-		dirFile, err := rootHandle.Open(relDir)
+		fullDir := resolvedTarget
+		if relDir != "." && relDir != "" {
+			fullDir = filepath.Join(resolvedTarget, filepath.FromSlash(relDir))
+		}
+		entries, err := os.ReadDir(fullDir)
 		if err != nil {
 			return false
 		}
-		defer dirFile.Close()
-
-		for {
-			entries, rerr := dirFile.ReadDir(64)
-			for _, entry := range entries {
-				seenEntries++
-				if seenEntries > maxWalkEntries {
-					return false
-				}
-				name := entry.Name()
-				if shouldIgnoreCopyName(name) {
-					continue
-				}
-				childRel := name
-				if relDir != "." && relDir != "" {
-					childRel = relDir + "/" + name
-				}
-				fullChild := filepath.Join(resolvedTarget, filepath.FromSlash(childRel))
-				childLink, lerr := fsutil.IsSymlinkOrJunction(fullChild)
-				if lerr != nil || childLink {
-					return false
-				}
-				cinfo, serr := rootHandle.Lstat(childRel)
-				if serr != nil || cinfo.Mode()&os.ModeSymlink != 0 {
-					return false
-				}
-				if cinfo.IsDir() {
-					if !expectedDirs[childRel] {
-						return false
-					}
-					if !walk(childRel, depth+1) {
-						return false
-					}
-					continue
-				}
-				if !cinfo.Mode().IsRegular() {
-					return false
-				}
-				want, ok := expected[childRel]
-				if !ok {
-					return false
-				}
-				if cinfo.Size() != int64(len(want)) {
-					return false
-				}
-				f, oerr := fsutil.OpenInRoot(resolvedTarget, childRel)
-				if oerr != nil {
-					return false
-				}
-				got, readErr := io.ReadAll(io.LimitReader(f, int64(len(want))+1))
-				_ = f.Close()
-				if readErr != nil || !bytes.Equal(got, want) {
-					return false
-				}
-				matchedCount++
-			}
-			if rerr != nil {
-				if errors.Is(rerr, io.EOF) {
-					break
-				}
+		for _, entry := range entries {
+			seenEntries++
+			if seenEntries > maxWalkEntries {
 				return false
 			}
+			name := entry.Name()
+			if shouldIgnoreCopyName(name) {
+				continue
+			}
+			childRel := name
+			if relDir != "." && relDir != "" {
+				childRel = relDir + "/" + name
+			}
+			fullChild := filepath.Join(resolvedTarget, filepath.FromSlash(childRel))
+			cinfo, serr := os.Lstat(fullChild)
+			if serr != nil || fsutil.IsInfoSymlinkOrJunction(cinfo) {
+				return false
+			}
+			if cinfo.IsDir() {
+				if !expectedDirs[childRel] {
+					return false
+				}
+				if !walk(childRel, depth+1) {
+					return false
+				}
+				continue
+			}
+			if !cinfo.Mode().IsRegular() {
+				return false
+			}
+			want, ok := expected[childRel]
+			if !ok {
+				return false
+			}
+			if cinfo.Size() != int64(len(want)) {
+				return false
+			}
+			got, readErr := fsutil.ReadBytesBounded(fullChild, int64(len(want))+1)
+			if readErr != nil || !bytes.Equal(got, want) {
+				return false
+			}
+			matchedCount++
 		}
 		return true
 	}
@@ -621,12 +553,15 @@ func writeSnapshotToDir(stagedDir string, files map[string][]byte) error {
 }
 
 func resolveGlobalTargetParent(target string) (string, string, error) {
-	rawParent := fsutil.RawParentDir(target)
-	resolvedParent, err := fsutil.ResolveDirStrictCycles(rawParent)
+	absTarget, err := filepath.Abs(target)
 	if err != nil {
 		return "", "", err
 	}
-	return resolvedParent, filepath.Join(resolvedParent, filepath.Base(target)), nil
+	resolvedParent, err := fsutil.ResolveExistingPrefix(filepath.Dir(absTarget))
+	if err != nil {
+		return "", "", err
+	}
+	return resolvedParent, filepath.Join(resolvedParent, filepath.Base(absTarget)), nil
 }
 
 func installSnapshotCopy(
@@ -684,7 +619,7 @@ func installDiskDirEntry(
 	dryRun bool,
 	allowlist []string,
 ) (InstallAction, error) {
-	resolvedSrc, err := fsutil.ResolveDirStrictCycles(source)
+	resolvedSrc, err := fsutil.ResolveExistingPrefix(source)
 	if err != nil {
 		return InstallAction{}, err
 	}
@@ -698,7 +633,7 @@ func installDiskDirEntry(
 		return InstallAction{}, err
 	}
 	if !isTargetLink {
-		targetResolved, rerr := fsutil.ResolvePathStrictCycles(resolvedTarget)
+		targetResolved, rerr := fsutil.ResolveExistingPrefix(resolvedTarget)
 		if rerr != nil {
 			return InstallAction{}, rerr
 		}
@@ -1061,7 +996,7 @@ func resolveGlobalInstallEnv(opts InstallGlobalOptions) (*globalInstallEnv, erro
 		if err != nil {
 			return nil, err
 		}
-		resolved, err := fsutil.ResolveDirStrictCycles(expanded)
+		resolved, err := fsutil.ResolveExistingPrefix(expanded)
 		if err != nil {
 			return nil, err
 		}
@@ -1071,7 +1006,7 @@ func resolveGlobalInstallEnv(opts InstallGlobalOptions) (*globalInstallEnv, erro
 		if err != nil {
 			return nil, err
 		}
-		resolved, err := fsutil.ResolveDirStrictCycles(rawHome)
+		resolved, err := fsutil.ResolveExistingPrefix(rawHome)
 		if err != nil {
 			return nil, err
 		}
@@ -1112,7 +1047,7 @@ func collectManagedUninstallSkills(env *globalInstallEnv) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		resolvedKit, err := fsutil.ResolveDirStrictCycles(expanded)
+		resolvedKit, err := fsutil.ResolveExistingPrefix(expanded)
 		if err != nil {
 			return nil, err
 		}
@@ -1151,7 +1086,7 @@ func collectInstalledPluginSkills(env *globalInstallEnv, managedSet map[string]b
 		if err != nil || !pathIsExistingDir(pluginPaths.GlobalDir) {
 			continue
 		}
-		resolvedPlugin, err := fsutil.ResolveDirStrictCycles(pluginPaths.GlobalDir)
+		resolvedPlugin, err := fsutil.ResolveExistingPrefix(pluginPaths.GlobalDir)
 		if err != nil || !IsKitRoot(resolvedPlugin) {
 			continue
 		}
@@ -1281,7 +1216,7 @@ func resolveGlobalKitSource(env *globalInstallEnv) (*globalKitSource, error) {
 		if err != nil {
 			return nil, err
 		}
-		kitPath, err := fsutil.ResolveDirStrictCycles(expanded)
+		kitPath, err := fsutil.ResolveExistingPrefix(expanded)
 		if err != nil {
 			return nil, err
 		}
@@ -1422,7 +1357,7 @@ func installHarnessArtifacts(
 	}
 
 	skillRoots := []string{paths.GlobalDir}
-	if paths.GlobalAltDir != "" && pathIsExistingDir(fsutil.RawParentDir(paths.GlobalAltDir)) {
+	if paths.GlobalAltDir != "" && pathIsExistingDir(filepath.Dir(paths.GlobalAltDir)) {
 		skillRoots = append(skillRoots, paths.GlobalAltDir)
 	}
 

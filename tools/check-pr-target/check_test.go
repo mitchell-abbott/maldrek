@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -658,21 +657,6 @@ func TestInvalidCLIAndJSONInputsExitCleanly(t *testing.T) {
 	}
 	if !strings.Contains(err6.String(), "Releasable files:") || !strings.Contains(err6.String(), "How to fix:") {
 		t.Errorf("expected human remediation on stderr, got %q", err6.String())
-	}
-
-	// Symlinked --files-json-file is rejected on Unix
-	if runtime.GOOS != "windows" {
-		target := filepath.Join(tmpDir, "real.json")
-		if err := os.WriteFile(target, []byte(`["tools/a.go"]`), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		link := filepath.Join(tmpDir, "link.json")
-		if err := os.Symlink(target, link); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := LoadFilesJSONFile(link); err == nil {
-			t.Error("expected symlinked --files-json-file to be rejected")
-		}
 	}
 }
 

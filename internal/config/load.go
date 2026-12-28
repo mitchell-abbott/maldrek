@@ -610,87 +610,23 @@ func inspectUserConfigPath(ucFile string) (bool, string, error) {
 }
 
 func inspectUserConfigPathWithDiagnostic(ucFile string) (bool, string, string, error) {
-	rawParent := fsutil.RawParentDir(ucFile)
-	resolvedParent, resolveErr := fsutil.ResolveDirStrictCycles(rawParent)
-	if resolveErr != nil {
-		// Sandboxed macOS environments (Seatbelt) can return EPERM when inspecting
-		// a protected ancestor like ~/.config above an absent stewardkit/ dir.
-		// Preserve graceful absence only when ucFile and rawParent are absent and
-		// the failure is a permission error rather than a broken/cyclic symlink.
-		if errors.Is(resolveErr, os.ErrPermission) && !errors.Is(resolveErr, fsutil.ErrSymlinkLoop) {
-			if _, lerr := os.Lstat(ucFile); errors.Is(lerr, os.ErrNotExist) {
-				if _, perr := os.Lstat(rawParent); errors.Is(perr, os.ErrNotExist) {
-					warn := "user_config_inaccessible: unable to inspect user config path (permission denied); personal settings such as specialists.tier_map may be hidden by sandbox permissions"
-					return false, "", warn, nil
-				}
-			}
-		}
-		return false, "", "", wrapConfigError(
-			resolveErr,
-			"unable to inspect user config parent directory %s: %s",
-			prescreens.RedactSecretsInText(rawParent),
-			prescreens.RedactSecretsInText(resolveErr.Error()),
-		)
+	_, err := os.Stat(ucFile)
+	if err == nil {
+		return true, ucFile, "", nil
 	}
-
-	resolvedFile := filepath.Join(resolvedParent, filepath.Base(ucFile))
-	if _, err := os.Lstat(resolvedFile); err == nil {
-		return true, resolvedFile, "", nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return false, "", "", wrapConfigError(
-			err,
-			"unable to inspect user config path %s: %s",
-			prescreens.RedactSecretsInText(ucFile),
-			prescreens.RedactSecretsInText(err.Error()),
-		)
-	}
-
-	immediateParent := resolvedParent
-	cur := immediateParent
-	for {
-		linfo, lerr := os.Lstat(cur)
-		if lerr != nil {
-			if errors.Is(lerr, os.ErrNotExist) {
-				parent := filepath.Dir(cur)
-				if parent == cur {
-					return false, "", "", nil
-				}
-				cur = parent
-				continue
-			}
-			// Sandboxed macOS environments (Seatbelt) can return EPERM when walking
-			// above an absent stewardkit/ dir onto a protected ancestor like ~/.config.
-			if cur != immediateParent && errors.Is(lerr, os.ErrPermission) {
-				warn := "user_config_inaccessible: unable to inspect user config ancestor directory (permission denied); personal settings such as specialists.tier_map may be hidden by sandbox permissions"
-				return false, "", warn, nil
-			}
-			return false, "", "", wrapConfigError(
-				lerr,
-				"unable to inspect user config parent directory %s: %s",
-				prescreens.RedactSecretsInText(cur),
-				prescreens.RedactSecretsInText(lerr.Error()),
-			)
-		}
-
-		sinfo, serr := os.Stat(cur)
-		if serr != nil {
-			kind := "inaccessible path"
-			if linfo.Mode()&os.ModeSymlink != 0 {
-				kind = "broken symlink"
-			}
-			return false, "", "", wrapConfigError(
-				serr,
-				"user config parent directory %s is a %s: %s",
-				prescreens.RedactSecretsInText(cur),
-				kind,
-				prescreens.RedactSecretsInText(serr.Error()),
-			)
-		}
-		if !sinfo.IsDir() {
-			return false, "", "", newConfigError("user config parent directory %s is not a directory", prescreens.RedactSecretsInText(cur))
-		}
+	if errors.Is(err, os.ErrNotExist) {
 		return false, "", "", nil
 	}
+	if errors.Is(err, os.ErrPermission) {
+		warn := "user_config_inaccessible: unable to inspect user config path (permission denied); personal settings such as specialists.tier_map may be hidden by sandbox permissions"
+		return false, "", warn, nil
+	}
+	return false, "", "", wrapConfigError(
+		err,
+		"unable to inspect user config path %s: %s",
+		prescreens.RedactSecretsInText(ucFile),
+		prescreens.RedactSecretsInText(err.Error()),
+	)
 }
 
 func isTempDirPath(p string) bool {
@@ -788,9 +724,6 @@ func loadUserConfigWithDiagnostics(opts ResolveOptions) (*UserConfig, []string, 
 		return nil, nil, nil
 	}
 
-	if _, err := fsutil.ResolvePathStrictCycles(resolvedFile); err != nil {
-		return nil, nil, wrapConfigError(err, "unable to resolve user config %s: %s", prescreens.RedactSecretsInText(ucFile), prescreens.RedactSecretsInText(err.Error()))
-	}
 	resolved, err := filepath.EvalSymlinks(resolvedFile)
 	if err != nil {
 		return nil, nil, wrapConfigError(err, "unable to resolve user config %s: %s", prescreens.RedactSecretsInText(ucFile), prescreens.RedactSecretsInText(err.Error()))
@@ -1227,28 +1160,27 @@ func loadLocalOverrideTables(localFile string) (localOverrideTables, error) {
 	if err != nil {
 		return localOverrideTables{}, wrapConfigError(err, "unable to resolve local config path %s: %v", localFile, err)
 	}
-	rawParent := fsutil.RawParentDir(rawLocal)
-	parentResolved, err := fsutil.ResolveDirStrictCycles(rawParent)
+	parentResolved, err := fsutil.ResolveExistingPrefix(filepath.Dir(rawLocal))
 	if err != nil {
 		return localOverrideTables{}, wrapConfigError(err, "unable to resolve local config directory %s: %v", rawLocal, err)
 	}
 	parentInfo, statErr := os.Stat(parentResolved)
 	if statErr != nil {
 		if errors.Is(statErr, os.ErrNotExist) {
-			if _, lerr := os.Lstat(rawParent); lerr == nil {
-				return localOverrideTables{}, wrapConfigError(statErr, "unable to resolve local config directory %s: %v", rawParent, statErr)
-			}
 			return emptyLocalOverrideTables(), nil
 		}
-		return localOverrideTables{}, wrapConfigError(statErr, "unable to resolve local config directory %s: %v", rawParent, statErr)
+		return localOverrideTables{}, wrapConfigError(statErr, "unable to resolve local config directory %s: %v", parentResolved, statErr)
 	}
 	if !parentInfo.IsDir() {
-		return localOverrideTables{}, newConfigError("local config directory is not a directory: %s", rawParent)
+		return localOverrideTables{}, newConfigError("local config directory is not a directory: %s", parentResolved)
 	}
 
 	rawText, err := fsutil.ReadRegularUTF8InRoot(parentResolved, filepath.Base(rawLocal), MaxConfigBytes)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			if _, lerr := os.Lstat(filepath.Join(parentResolved, filepath.Base(rawLocal))); lerr == nil {
+				return localOverrideTables{}, wrapConfigError(err, "dangling symlink local config: %s", localFile)
+			}
 			return emptyLocalOverrideTables(), nil
 		}
 		if errors.Is(err, fsutil.ErrNotRegularFile) {
@@ -1421,7 +1353,6 @@ func applyLocalOverrides(baseCfg *Config, localFile string) (*Config, error) {
 	merged.Bar.ProtectedFiles = slices.Clone(baseCfg.Bar.ProtectedFiles)
 	merged.Bar.ExemptReviewFiles = slices.Clone(baseCfg.Bar.ExemptReviewFiles)
 	merged.Bar.BlockedNewGlobs = slices.Clone(baseCfg.Bar.BlockedNewGlobs)
-	merged.Bar.RatchetNoGrowthGlobs = slices.Clone(baseCfg.Bar.RatchetNoGrowthGlobs)
 	merged.Tests.Roots = slices.Clone(baseCfg.Tests.Roots)
 	merged.Tests.IgnoreGlobs = slices.Clone(baseCfg.Tests.IgnoreGlobs)
 	merged.Tests.Command = slices.Clone(baseCfg.Tests.Command)
@@ -1914,7 +1845,6 @@ func resolveGlobalConfig(ctx context.Context, repoDir string, opts LoadOptions) 
 		"bar.protected_files":                        "default",
 		"bar.exempt_review_files":                    "default",
 		"bar.blocked_new_globs":                      "default",
-		"bar.ratchet_no_growth_globs":                "default",
 		"docs.intent":                                "default",
 		"docs.how_it_works":                          "default",
 		"docs.tests":                                 "default",
@@ -1988,17 +1918,14 @@ func ResolveWithSources(ctx context.Context, pathOrRepo string, opts LoadOptions
 	var rawText string
 	if isExplicitTOMLPath(rawIn) {
 		rawCfg := ConfigPathFor(rawIn)
-		rawParent := fsutil.RawParentDir(rawCfg)
-		parentResolved, cycleErr := fsutil.ResolveDirStrictCycles(rawParent)
-		if cycleErr != nil {
-			return nil, wrapConfigError(cycleErr, "unable to resolve repository root %s: %v", rawCfg, cycleErr)
+		rawParent := filepath.Dir(rawCfg)
+		parentResolved, resolveErr := fsutil.ResolveExistingPrefix(rawParent)
+		if resolveErr != nil {
+			return nil, wrapConfigError(resolveErr, "unable to resolve repository root %s: %v", rawCfg, resolveErr)
 		}
 		parentInfo, statErr := os.Stat(parentResolved)
 		if statErr != nil {
 			if errors.Is(statErr, os.ErrNotExist) {
-				if _, lerr := os.Lstat(rawParent); lerr == nil {
-					return nil, wrapConfigError(statErr, "unable to resolve repository root %s: %v", rawParent, statErr)
-				}
 				return nil, newConfigError("config file not found: %s", rawCfg)
 			}
 			return nil, wrapConfigError(statErr, "unable to resolve repository root %s: %v", rawParent, statErr)
@@ -2019,9 +1946,9 @@ func ResolveWithSources(ctx context.Context, pathOrRepo string, opts LoadOptions
 			return nil, wrapConfigError(err, "unable to read %s: %v", cfgFile, err)
 		}
 	} else {
-		repoDir, cycleErr := fsutil.ResolveDirStrictCycles(rawIn)
-		if cycleErr != nil {
-			return nil, wrapConfigError(cycleErr, "unable to resolve repository directory %s: %v", pathOrRepo, cycleErr)
+		repoDir, resolveErr := fsutil.ResolveExistingPrefix(rawIn)
+		if resolveErr != nil {
+			return nil, wrapConfigError(resolveErr, "unable to resolve repository directory %s: %v", pathOrRepo, resolveErr)
 		}
 		repoInfo, statErr := os.Stat(repoDir)
 		if statErr != nil {
@@ -2035,6 +1962,9 @@ func ResolveWithSources(ctx context.Context, pathOrRepo string, opts LoadOptions
 		rawText, err = fsutil.ReadRegularUTF8InRoot(repoDir, ConfigFilename, MaxConfigBytes)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
+				if _, lerr := os.Lstat(cfgFile); lerr == nil {
+					return nil, wrapConfigError(err, "dangling symlink config: %s", cfgFile)
+				}
 				return resolveGlobalConfig(ctx, repoDir, opts)
 			}
 			if errors.Is(err, fsutil.ErrNotRegularFile) {
@@ -2529,7 +2459,6 @@ func parseProjectDocsAndBar(
 		ProtectedFiles:        []string{docsCfg.Intent},
 		ExemptReviewFiles:     defaultExempt,
 		BlockedNewGlobs:       []string{},
-		RatchetNoGrowthGlobs:  []string{},
 	}
 	if err := firstError(
 		parseOptionalField(barRaw, "real_cases_only", "bar.real_cases_only", parseBoolStrict, &barCfg.RealCasesOnly),
@@ -2542,7 +2471,6 @@ func parseProjectDocsAndBar(
 		parseOptionalField(barRaw, "protected_files", "bar.protected_files", parseStringSliceStrict, &barCfg.ProtectedFiles),
 		parseOptionalField(barRaw, "exempt_review_files", "bar.exempt_review_files", parseStringSliceStrict, &barCfg.ExemptReviewFiles),
 		parseOptionalField(barRaw, "blocked_new_globs", "bar.blocked_new_globs", parseStringSliceStrict, &barCfg.BlockedNewGlobs),
-		parseOptionalField(barRaw, "ratchet_no_growth_globs", "bar.ratchet_no_growth_globs", parseStringSliceStrict, &barCfg.RatchetNoGrowthGlobs),
 	); err != nil {
 		return DocsConfig{}, BarConfig{}, err
 	}
@@ -2681,7 +2609,6 @@ func buildProjectConfigSources(
 		"bar.protected_files":                        srcIf(tables.bar, "protected_files", "shared", "default"),
 		"bar.exempt_review_files":                    srcIf(tables.bar, "exempt_review_files", "shared", "default"),
 		"bar.blocked_new_globs":                      srcIf(tables.bar, "blocked_new_globs", "shared", "default"),
-		"bar.ratchet_no_growth_globs":                srcIf(tables.bar, "ratchet_no_growth_globs", "shared", "default"),
 		"docs.intent":                                srcIf(tables.docs, "intent", "shared", "default"),
 		"docs.how_it_works":                          srcIf(tables.docs, "how_it_works", "shared", "default"),
 		"docs.tests":                                 srcIf(tables.docs, "tests", "shared", "default"),
