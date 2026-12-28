@@ -1,15 +1,14 @@
 package simplify
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"sort"
 	"strings"
-	"unicode"
 
 	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
 	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
@@ -22,24 +21,14 @@ type validatedScopeTarget struct {
 }
 
 // ValidateScopePaths validates user-supplied `--scope` paths fail-closed inside repoRoot.
-// Rejects empty paths, control/invisible Unicode characters, anchored/UNC/drive-relative
-// paths, `..` traversal, symlinks/NTFS junctions (intermediate or leaf), non-regular/non-dir
-// targets, and nonexistent paths with actionable *SimplifyError messages.
+// Rejects empty paths, NUL bytes, anchored paths, `..` traversal, symlinks/junctions,
+// non-regular/non-dir targets, and nonexistent paths with actionable *SimplifyError messages.
 func ValidateScopePaths(repoRoot string, rawPaths []string) ([]string, error) {
 	resolvedRoot, err := resolveSimplifyRepoRoot(repoRoot)
 	if err != nil {
 		return nil, err
 	}
-	rootHandle, err := os.OpenRoot(resolvedRoot)
-	if err != nil {
-		return nil, &SimplifyError{
-			Msg: fmt.Sprintf("unable to open repository root %s: %v", resolvedRoot, err),
-			Err: err,
-		}
-	}
-	defer rootHandle.Close()
-
-	targets, err := validateScopeTargetsInRoot(rootHandle, rawPaths)
+	targets, err := validateScopeTargets(resolvedRoot, rawPaths)
 	if err != nil {
 		return nil, err
 	}
@@ -54,30 +43,24 @@ func resolveSimplifyRepoRoot(repoRoot string) (string, error) {
 	if strings.TrimSpace(repoRoot) == "" {
 		return "", &SimplifyError{Msg: "repository root path must be non-empty"}
 	}
-	resolved, err := fsutil.ResolveDirStrictCycles(repoRoot)
+	resolved, err := fsutil.ResolveExistingPrefix(repoRoot)
 	if err != nil {
 		return "", &SimplifyError{
 			Msg: fmt.Sprintf("unable to resolve repository root %q: %v", prescreens.RedactSecretsInText(repoRoot), err),
 			Err: err,
 		}
 	}
+	info, err := os.Stat(resolved)
+	if err != nil || !info.IsDir() {
+		return "", &SimplifyError{
+			Msg: fmt.Sprintf("repository root %q is not an accessible directory", prescreens.RedactSecretsInText(repoRoot)),
+			Err: err,
+		}
+	}
 	return resolved, nil
 }
 
-func hasInvalidScopeRune(raw string) bool {
-	for _, r := range raw {
-		if r == 0 ||
-			unicode.IsControl(r) ||
-			unicode.Is(unicode.Cf, r) ||
-			unicode.Is(unicode.Zl, r) ||
-			unicode.Is(unicode.Zp, r) {
-			return true
-		}
-	}
-	return false
-}
-
-func validateScopeTargetsInRoot(rootHandle *os.Root, rawPaths []string) ([]validatedScopeTarget, error) {
+func validateScopeTargets(resolvedRoot string, rawPaths []string) ([]validatedScopeTarget, error) {
 	if len(rawPaths) == 0 {
 		return nil, &SimplifyError{Msg: "--scope requires at least one repository-relative path"}
 	}
@@ -86,56 +69,62 @@ func validateScopeTargetsInRoot(rootHandle *os.Root, rawPaths []string) ([]valid
 	targets := make([]validatedScopeTarget, 0, len(rawPaths))
 
 	for _, raw := range rawPaths {
-		if raw == "" || strings.TrimSpace(raw) == "" {
+		if strings.TrimSpace(raw) == "" {
 			return nil, &SimplifyError{Msg: "invalid --scope path: path must be non-empty"}
 		}
 		safeRaw := prescreens.RedactSecretsInText(raw)
-		if hasInvalidScopeRune(raw) {
-			return nil, &SimplifyError{Msg: fmt.Sprintf("invalid --scope path %q: contains control or invisible characters", safeRaw)}
+		if strings.IndexByte(raw, 0) >= 0 {
+			return nil, &SimplifyError{Msg: fmt.Sprintf("invalid --scope path %q: contains NUL byte", safeRaw)}
 		}
 		if fsutil.IsAnchoredPath(raw) {
 			return nil, &SimplifyError{Msg: fmt.Sprintf("invalid --scope path %q: path must be relative to repository root", safeRaw)}
 		}
+		if slices.Contains(strings.Split(strings.ReplaceAll(raw, `\`, "/"), "/"), "..") {
+			return nil, &SimplifyError{Msg: fmt.Sprintf("invalid --scope path %q: parent traversal ('..') is not allowed", safeRaw)}
+		}
 
-		// Reject `..` across both POSIX and Windows separators before any cleaning.
-		for _, seg := range fsutil.SplitRawSegments(raw) {
-			if seg == ".." {
-				return nil, &SimplifyError{Msg: fmt.Sprintf("invalid --scope path %q: parent traversal ('..') is not allowed", safeRaw)}
+		candidate := filepath.Join(resolvedRoot, filepath.FromSlash(raw))
+		if !fsutil.IsWithinRoot(resolvedRoot, candidate) {
+			return nil, &SimplifyError{Msg: fmt.Sprintf("invalid --scope path %q: escapes repository root", safeRaw)}
+		}
+		if isSym, _ := fsutil.IsSymlinkOrJunction(candidate); isSym {
+			return nil, &SimplifyError{
+				Msg: fmt.Sprintf("invalid --scope path %q: refusing to traverse symlink or junction", safeRaw),
+				Err: fsutil.ErrSymlinkOrJunction,
+			}
+		}
+		contained, cerr := fsutil.EnsureContained(resolvedRoot, candidate)
+		if cerr != nil {
+			return nil, &SimplifyError{
+				Msg: fmt.Sprintf("invalid --scope path %q: %s", safeRaw, prescreens.RedactSecretsInText(cerr.Error())),
+				Err: cerr,
+			}
+		}
+		info, serr := os.Stat(contained)
+		if serr != nil {
+			return nil, &SimplifyError{
+				Msg: fmt.Sprintf("invalid --scope path %q: path does not exist inside repository", safeRaw),
+				Err: serr,
+			}
+		}
+		if !info.IsDir() && !info.Mode().IsRegular() {
+			return nil, &SimplifyError{
+				Msg: fmt.Sprintf("invalid --scope path %q: target is neither a regular file nor a directory", safeRaw),
+				Err: fsutil.ErrNotRegularFile,
 			}
 		}
 
-		// Compute OS-aware clean segments BEFORE checking for repo root (`.`) so
-		// POSIX `.\.` and `.\` (where `\` is a literal filename character) never collapse to `.`.
-		var cleanParts []string
-		if runtime.GOOS == "windows" {
-			for _, seg := range fsutil.SplitRawSegments(raw) {
-				if seg == "" || seg == "." {
-					continue
-				}
-				cleanParts = append(cleanParts, seg)
-			}
-		} else {
-			cleanParts = splitPOSIXScopeSegments(raw)
+		relOS, rerr := filepath.Rel(resolvedRoot, candidate)
+		if rerr != nil {
+			return nil, &SimplifyError{Msg: fmt.Sprintf("invalid --scope path %q: %v", safeRaw, rerr), Err: rerr}
 		}
-
-		var relPath string
-		var isDir bool
-		if len(cleanParts) == 0 {
-			// Refers to repository root (e.g. `.` or `./` on POSIX, or `.\` on Windows).
+		relPath := filepath.ToSlash(relOS)
+		if relPath == "" {
 			relPath = "."
-			isDir = true
-		} else {
-			var verr error
-			isDir, verr = verifyTargetInOpenRoot(rootHandle, cleanParts, raw)
-			if verr != nil {
-				return nil, verr
-			}
-			relPath = path.Clean(strings.Join(cleanParts, "/"))
 		}
-
 		if !seen[relPath] {
 			seen[relPath] = true
-			targets = append(targets, validatedScopeTarget{relPath: relPath, isDir: isDir})
+			targets = append(targets, validatedScopeTarget{relPath: relPath, isDir: info.IsDir()})
 		}
 	}
 
@@ -143,100 +132,6 @@ func validateScopeTargetsInRoot(rootHandle *os.Root, rawPaths []string) ([]valid
 		return targets[i].relPath < targets[j].relPath
 	})
 	return targets, nil
-}
-
-func splitPOSIXScopeSegments(raw string) []string {
-	var parts []string
-	for _, seg := range strings.Split(raw, "/") {
-		if seg == "" || seg == "." {
-			continue
-		}
-		parts = append(parts, seg)
-	}
-	return parts
-}
-
-// verifyTargetInOpenRoot traverses cleanParts segment-by-segment inside rootHandle,
-// enforcing Lstat + IsInfoSymlinkOrJunction + OpenRoot/OpenRegular + os.SameFile
-// and closing every intermediate handle immediately.
-func verifyTargetInOpenRoot(rootHandle *os.Root, cleanParts []string, rawLabel string) (bool, error) {
-	safeLabel := prescreens.RedactSecretsInText(rawLabel)
-	if len(cleanParts) == 0 {
-		return false, &SimplifyError{Msg: fmt.Sprintf("invalid --scope path %q", safeLabel)}
-	}
-
-	res, err := fsutil.InspectRelPathInOpenRoot(rootHandle, strings.Join(cleanParts, "/"))
-	if err != nil {
-		switch {
-		case errors.Is(err, fsutil.ErrSymlinkOrJunction):
-			return false, &SimplifyError{
-				Msg: fmt.Sprintf("invalid --scope path %q: refusing to traverse symlink or junction", safeLabel),
-				Err: fsutil.ErrSymlinkOrJunction,
-			}
-		case errors.Is(err, fsutil.ErrNotDirectory):
-			return false, &SimplifyError{
-				Msg: fmt.Sprintf("invalid --scope path %q: intermediate path component is not a directory", safeLabel),
-				Err: fsutil.ErrNotDirectory,
-			}
-		default:
-			return false, &SimplifyError{
-				Msg: fmt.Sprintf("invalid --scope path %q: unable to inspect path: %s", safeLabel, prescreens.RedactSecretsInText(err.Error())),
-				Err: err,
-			}
-		}
-	}
-	defer res.Close()
-
-	if !res.Exists {
-		return false, &SimplifyError{
-			Msg: fmt.Sprintf("invalid --scope path %q: path does not exist inside repository", safeLabel),
-			Err: os.ErrNotExist,
-		}
-	}
-	if res.IsSymlinkOrJunction {
-		return false, &SimplifyError{
-			Msg: fmt.Sprintf("invalid --scope path %q: refusing to traverse symlink or junction", safeLabel),
-			Err: fsutil.ErrSymlinkOrJunction,
-		}
-	}
-	if res.IsDir {
-		leafRoot, oerr := fsutil.OpenVerifiedChildRoot(res.ParentRoot, res.LeafName)
-		if oerr != nil {
-			if errors.Is(oerr, fsutil.ErrSymlinkOrJunction) {
-				return false, &SimplifyError{
-					Msg: fmt.Sprintf("invalid --scope path %q: directory identity verification failed (possible symlink or junction)", safeLabel),
-					Err: fsutil.ErrSymlinkOrJunction,
-				}
-			}
-			return false, &SimplifyError{
-				Msg: fmt.Sprintf("invalid --scope path %q: unable to open directory: %s", safeLabel, prescreens.RedactSecretsInText(oerr.Error())),
-				Err: oerr,
-			}
-		}
-		_ = leafRoot.Close()
-		return true, nil
-	}
-	if !res.IsRegular {
-		return false, &SimplifyError{
-			Msg: fmt.Sprintf("invalid --scope path %q: target is neither a regular file nor a directory", safeLabel),
-			Err: fsutil.ErrNotRegularFile,
-		}
-	}
-	f, finfo, oerr := fsutil.OpenRegularInOpenRoot(res.ParentRoot, res.LeafName)
-	if oerr != nil {
-		return false, &SimplifyError{
-			Msg: fmt.Sprintf("invalid --scope path %q: unable to open regular file: %s", safeLabel, prescreens.RedactSecretsInText(oerr.Error())),
-			Err: oerr,
-		}
-	}
-	_ = f.Close()
-	if !os.SameFile(res.Info, finfo) {
-		return false, &SimplifyError{
-			Msg: fmt.Sprintf("invalid --scope path %q: file identity verification failed (possible symlink swap)", safeLabel),
-			Err: fsutil.ErrSymlinkOrJunction,
-		}
-	}
-	return false, nil
 }
 
 var simplifyWalkBudget = fsutil.RootWalkBudget{
@@ -259,18 +154,16 @@ type loadedSourceFile struct {
 	content   string
 }
 
-// loadSourceFileInRoot opens and reads a single regular UTF-8 source file strictly inside openRoot,
-// charging attempted reads (including rejected binary/invalid-UTF-8/empty/oversized reads) against state budgets.
-func loadSourceFileInRoot(
-	openRoot *os.Root,
-	openRel string,
+// loadSourceFile opens and reads a single regular UTF-8 source file,
+// charging attempted reads against state budgets.
+func loadSourceFile(
+	absPath string,
 	relPath string,
-	knownLinfo os.FileInfo,
 	state *fsutil.RootWalkState,
 	normExempt []string,
 	ignoreMatcher *gitutil.BlockedGlobMatcher,
 ) (loadedSourceFile, bool) {
-	if state.BudgetExhausted() || state.IsLoaded(relPath, knownLinfo) {
+	if state.BudgetExhausted() || state.IsLoaded(relPath) {
 		return loadedSourceFile{}, false
 	}
 	spec, ok := langSpecForPath(relPath)
@@ -284,29 +177,28 @@ func loadSourceFileInRoot(
 		return loadedSourceFile{}, false
 	}
 
-	data, ok := fsutil.ReadBudgetedRegularUTF8InOpenRoot(openRoot, openRel, relPath, knownLinfo, state, nil)
-	if !ok {
+	content, ok, err := fsutil.ReadBudgetedRegularUTF8(absPath, relPath, state)
+	if err != nil || !ok {
 		return loadedSourceFile{}, false
 	}
 	return loadedSourceFile{
 		relPath:   relPath,
 		partition: prescreens.ClassifyDedupPartition(relPath),
 		spec:      spec,
-		content:   fsutil.NormalizeLineEndings(string(data)),
+		content:   fsutil.NormalizeLineEndings(content),
 	}, true
 }
 
-// walkSubtreeStreaming traverses dirRoot strictly via os.Root, closing directory FDs immediately
-// after bounded ReadDir and closing each child os.Root immediately after recursion (<= depth+2 FDs).
+// walkSubtreeStreaming traverses startDir via fsutil.WalkRepoBounded.
 func walkSubtreeStreaming(
-	startRoot *os.Root,
+	startDir string,
 	startRelDir string,
 	state *fsutil.RootWalkState,
 	normExempt []string,
 	ignoreMatcher *gitutil.BlockedGlobMatcher,
 	onFile func(loadedSourceFile),
 ) {
-	fsutil.WalkRootBounded(startRoot, fsutil.BoundedWalkOptions{
+	fsutil.WalkRepoBounded(startDir, fsutil.BoundedWalkOptions{
 		StartRelDir: startRelDir,
 		State:       state,
 		SkipDir: func(name, relPath string) bool {
@@ -315,89 +207,36 @@ func walkSubtreeStreaming(
 			}
 			return len(normExempt) > 0 && prescreens.IsPathExempt(relPath, normExempt)
 		},
-		VisitFile: func(dirRoot *os.Root, name, relPath string, linfo os.FileInfo) {
-			if sf, ok := loadSourceFileInRoot(dirRoot, name, relPath, linfo, state, normExempt, ignoreMatcher); ok {
+		VisitFile: func(fullPath, _, relPath string, _ os.FileInfo) {
+			if sf, ok := loadSourceFile(fullPath, relPath, state, normExempt, ignoreMatcher); ok {
 				onFile(sf)
 			}
 		},
 	})
 }
 
-// openVerifiedSubdirRoot walks relDir segments inside rootHandle verifying Lstat + SameFile at each step,
-// closing every intermediate handle immediately so open descriptor usage stays O(1).
-func openVerifiedSubdirRoot(rootHandle *os.Root, relDir string) (*os.Root, error) {
-	if relDir == "" || relDir == "." {
-		return nil, nil
-	}
-	dirRoot, owned, err := fsutil.OpenVerifiedSegmentsInOpenRoot(rootHandle, strings.Split(relDir, "/"))
-	if err != nil {
-		if errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-			return nil, fsutil.ErrSymlinkOrJunction
-		}
-		return nil, fmt.Errorf("cannot open verified directory %q", prescreens.RedactSecretsInText(relDir))
-	}
-	if !owned {
-		return nil, nil
-	}
-	return dirRoot, nil
-}
-
-// openVerifiedParentDirInRoot validates relPath, opens any intermediate parent directory
-// segments strictly inside rootHandle, and returns the parent *os.Root, an optional close
-// callback (nil when parent is rootHandle itself), leaf baseName, and cleaned relPath.
-func openVerifiedParentDirInRoot(rootHandle *os.Root, relPath string) (dirRoot *os.Root, closeDir func(), baseName, norm string, ok bool) {
-	norm = path.Clean(normalizeRelPathForOS(relPath))
-	if norm == "" || norm == "." || norm == ".." || strings.HasPrefix(norm, "/") || strings.HasPrefix(norm, "../") {
-		return nil, nil, "", "", false
-	}
-	parts := strings.Split(norm, "/")
-	for _, seg := range parts {
-		if seg == "" || seg == "." || seg == ".." {
-			return nil, nil, "", "", false
-		}
-	}
-	baseName = parts[len(parts)-1]
-	if len(parts) == 1 {
-		return rootHandle, nil, baseName, norm, true
-	}
-	subRoot, err := openVerifiedSubdirRoot(rootHandle, strings.Join(parts[:len(parts)-1], "/"))
-	if err != nil || subRoot == nil {
-		return nil, nil, "", "", false
-	}
-	return subRoot, func() { _ = subRoot.Close() }, baseName, norm, true
-}
-
-// loadVerifiedFilePathInRoot opens a repo-relative file path segment-by-segment inside rootHandle.
-func loadVerifiedFilePathInRoot(
-	rootHandle *os.Root,
+func loadRelFile(
+	resolvedRoot string,
 	relPath string,
 	state *fsutil.RootWalkState,
 	normExempt []string,
 	ignoreMatcher *gitutil.BlockedGlobMatcher,
 ) (loadedSourceFile, bool) {
-	dirRoot, closeDir, baseName, norm, ok := openVerifiedParentDirInRoot(rootHandle, relPath)
-	if !ok {
+	norm := path.Clean(normalizeRelPathForOS(relPath))
+	if norm == "" || norm == "." || norm == ".." || strings.HasPrefix(norm, "/") || strings.HasPrefix(norm, "../") {
 		return loadedSourceFile{}, false
 	}
-	if closeDir != nil {
-		defer closeDir()
-	}
-	linfo, lerr := dirRoot.Lstat(baseName)
-	if lerr != nil || fsutil.IsInfoSymlinkOrJunction(linfo) || !linfo.Mode().IsRegular() {
-		return loadedSourceFile{}, false
-	}
-	return loadSourceFileInRoot(dirRoot, baseName, norm, linfo, state, normExempt, ignoreMatcher)
+	full := filepath.Join(resolvedRoot, filepath.FromSlash(norm))
+	return loadSourceFile(full, norm, state, normExempt, ignoreMatcher)
 }
 
-func readVerifiedFileLinesInRoot(rootHandle *os.Root, relPath string) ([]string, bool) {
-	dirRoot, closeDir, baseName, norm, ok := openVerifiedParentDirInRoot(rootHandle, relPath)
-	if !ok {
+func readFileLines(resolvedRoot, relPath string) ([]string, bool) {
+	norm := path.Clean(normalizeRelPathForOS(relPath))
+	if norm == "" || norm == "." || norm == ".." || strings.HasPrefix(norm, "/") || strings.HasPrefix(norm, "../") {
 		return nil, false
 	}
-	if closeDir != nil {
-		defer closeDir()
-	}
-	content, err := fsutil.ReadRegularUTF8InOpenRoot(dirRoot, baseName, norm, maxFileBytes)
+	full := filepath.Join(resolvedRoot, filepath.FromSlash(norm))
+	content, err := fsutil.ReadRegularUTF8Bounded(full, maxFileBytes)
 	if err != nil || strings.IndexByte(content, 0) >= 0 {
 		return nil, false
 	}
@@ -405,19 +244,19 @@ func readVerifiedFileLinesInRoot(rootHandle *os.Root, relPath string) ([]string,
 }
 
 func populateWinningSnippets(
-	rootHandle *os.Root,
+	resolvedRoot string,
 	hotspots []ComplexityHotspot,
 	candidates []UnusedHelperCandidate,
 	redundancies []RedundancyPattern,
 ) {
-	if rootHandle == nil || (len(hotspots) == 0 && len(candidates) == 0 && len(redundancies) == 0) {
+	if resolvedRoot == "" || (len(hotspots) == 0 && len(candidates) == 0 && len(redundancies) == 0) {
 		return
 	}
 	lineCache := make(map[string][]string, len(hotspots)+len(candidates)+len(redundancies))
 	getLines := func(p string) []string {
 		lines, cached := lineCache[p]
 		if !cached {
-			if loaded, ok := readVerifiedFileLinesInRoot(rootHandle, p); ok {
+			if loaded, ok := readFileLines(resolvedRoot, p); ok {
 				lines = loaded
 			}
 			lineCache[p] = lines
@@ -479,7 +318,7 @@ func normalizeSimplifyScopeKind(raw string) (string, error) {
 }
 
 func resolveSimplifyScope(
-	rootHandle *os.Root,
+	resolvedRoot string,
 	scopeKind string,
 	rawScopePaths []string,
 ) (resolvedSimplifyScope, error) {
@@ -489,7 +328,7 @@ func resolveSimplifyScope(
 	}
 	switch scopeKind {
 	case ScopePaths:
-		targets, err := validateScopeTargetsInRoot(rootHandle, rawScopePaths)
+		targets, err := validateScopeTargets(resolvedRoot, rawScopePaths)
 		if err != nil {
 			return resolvedSimplifyScope{}, err
 		}
@@ -556,7 +395,6 @@ func collectUnusedFromCounts(helperDefs []privateHelperDef, counts map[string]*i
 // simplifyAnalysisState holds streaming accumulator state across Pass 1 and Pass 2
 // for a single AnalyzeWithDiffPrescreen invocation.
 type simplifyAnalysisState struct {
-	rootHandle      *os.Root
 	resolvedRoot    string
 	scope           resolvedSimplifyScope
 	dedupCfg        prescreens.DedupConfig
@@ -580,7 +418,6 @@ type simplifyAnalysisState struct {
 }
 
 func newSimplifyAnalysisState(
-	rootHandle *os.Root,
 	resolvedRoot string,
 	scope resolvedSimplifyScope,
 	dedupCfg prescreens.DedupConfig,
@@ -589,7 +426,6 @@ func newSimplifyAnalysisState(
 ) *simplifyAnalysisState {
 	caseInsensitive := opts.CaseInsensitive || runtime.GOOS == "windows"
 	s := &simplifyAnalysisState{
-		rootHandle:      rootHandle,
 		resolvedRoot:    resolvedRoot,
 		scope:           scope,
 		dedupCfg:        dedupCfg,
@@ -720,7 +556,7 @@ func (s *simplifyAnalysisState) finalizeWholeRepoWalk() {
 		} else {
 			s.candidateSymbolCounts, s.hasFoldedCandidate = initCandidateSymbolCounts(s.helperDefs)
 			pass2State := newSimplifyWalkState(s.caseInsensitive)
-			walkSubtreeStreaming(s.rootHandle, "", pass2State, s.normExempt, s.ignoreMatcher, func(sf loadedSourceFile) {
+			walkSubtreeStreaming(s.resolvedRoot, "", pass2State, s.normExempt, s.ignoreMatcher, func(sf loadedSourceFile) {
 				countCandidateIdentifiers(sf.content, sf.spec.style, s.candidateSymbolCounts, s.hasFoldedCandidate)
 			})
 			if pass2State.Truncated {
@@ -738,26 +574,22 @@ func (s *simplifyAnalysisState) finalizeWholeRepoWalk() {
 	s.candidateSymbolCounts = nil
 }
 
-// analyzeScopedPass1 loads and analyzes only in-scope files strictly via os.Root
-// for ScopeDiff and non-root ScopePaths requests.
+// analyzeScopedPass1 loads and analyzes only in-scope files for ScopeDiff and non-root ScopePaths requests.
 func (s *simplifyAnalysisState) analyzeScopedPass1() {
 	switch s.scope.scopeKind {
 	case ScopeDiff:
 		for _, relPath := range s.scope.diffTargetPaths {
-			if sf, ok := loadVerifiedFilePathInRoot(s.rootHandle, relPath, s.walkState, s.normExempt, s.ignoreMatcher); ok {
+			if sf, ok := loadRelFile(s.resolvedRoot, relPath, s.walkState, s.normExempt, s.ignoreMatcher); ok {
 				s.analyzeInScopeFile(sf)
 			}
 		}
 	case ScopePaths:
 		for _, target := range s.scope.validatedTargets {
 			if target.isDir {
-				subRoot, serr := openVerifiedSubdirRoot(s.rootHandle, target.relPath)
-				if serr == nil && subRoot != nil {
-					walkSubtreeStreaming(subRoot, target.relPath, s.walkState, s.normExempt, s.ignoreMatcher, s.analyzeInScopeFile)
-					_ = subRoot.Close()
-				}
+				startDir := filepath.Join(s.resolvedRoot, filepath.FromSlash(target.relPath))
+				walkSubtreeStreaming(startDir, target.relPath, s.walkState, s.normExempt, s.ignoreMatcher, s.analyzeInScopeFile)
 			} else {
-				if sf, ok := loadVerifiedFilePathInRoot(s.rootHandle, target.relPath, s.walkState, s.normExempt, s.ignoreMatcher); ok {
+				if sf, ok := loadRelFile(s.resolvedRoot, target.relPath, s.walkState, s.normExempt, s.ignoreMatcher); ok {
 					s.analyzeInScopeFile(sf)
 				}
 			}
@@ -839,7 +671,7 @@ func (s *simplifyAnalysisState) runSeededRepoWalk() ([]prescreens.CloneCluster, 
 					if visitedInScope[relPath] || (s.caseInsensitive && visitedInScopeLower[strings.ToLower(relPath)]) {
 						continue
 					}
-					if sf, ok := loadVerifiedFilePathInRoot(s.rootHandle, relPath, fallbackState, s.normExempt, s.ignoreMatcher); ok {
+					if sf, ok := loadRelFile(s.resolvedRoot, relPath, fallbackState, s.normExempt, s.ignoreMatcher); ok {
 						countCandidateIdentifiers(sf.content, sf.spec.style, s.candidateSymbolCounts, s.hasFoldedCandidate)
 					}
 				}
@@ -879,7 +711,7 @@ func (s *simplifyAnalysisState) populateReport(
 	s.hotspots = sortAndCapComplexityHotspots(s.hotspots)
 	s.unusedCandidates = sortAndCapUnusedHelpers(s.unusedCandidates)
 	s.redundancies = sortAndCapRedundancyPatterns(s.redundancies)
-	populateWinningSnippets(s.rootHandle, s.hotspots, s.unusedCandidates, s.redundancies)
+	populateWinningSnippets(s.resolvedRoot, s.hotspots, s.unusedCandidates, s.redundancies)
 
 	sort.Strings(s.scannedFiles)
 
@@ -910,16 +742,8 @@ func AnalyzeWithDiffPrescreen(
 	if err != nil {
 		return nil, nil, err
 	}
-	rootHandle, err := os.OpenRoot(resolvedRoot)
-	if err != nil {
-		return nil, nil, &SimplifyError{
-			Msg: fmt.Sprintf("unable to open repository root %s: %v", resolvedRoot, err),
-			Err: err,
-		}
-	}
-	defer rootHandle.Close()
 
-	scope, err := resolveSimplifyScope(rootHandle, scopeKind, opts.ScopePaths)
+	scope, err := resolveSimplifyScope(resolvedRoot, scopeKind, opts.ScopePaths)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -956,7 +780,7 @@ func AnalyzeWithDiffPrescreen(
 		return report, diffFindings, nil
 	}
 
-	analysis := newSimplifyAnalysisState(rootHandle, resolvedRoot, scope, dedupCfg, diffOpts, opts)
+	analysis := newSimplifyAnalysisState(resolvedRoot, scope, dedupCfg, diffOpts, opts)
 
 	var (
 		rawClusters    []prescreens.CloneCluster

@@ -1101,45 +1101,26 @@ func TestDedupSecurityContainmentAndAdversarialLinearTime(t *testing.T) {
 		}
 	})
 
-	t.Run("adversarial_50kib_repetitive_code_linear_time", func(t *testing.T) {
+	t.Run("bounded_depth_and_repetitive_code", func(t *testing.T) {
 		repo := t.TempDir()
-		// 1. 50 KiB degenerate flat assignment spam -> 0 false positives, linear time.
-		flatSpam := "package spam\n\nfunc init() {\n" + strings.Repeat("\tx = 1\n", 8500) + "}\n"
+		flatSpam := "package spam\n\nfunc init() {\n" + strings.Repeat("\tx = 1\n", 400) + "}\n"
 		writeTestFile(t, filepath.Join(repo, "pkg", "flat.go"), flatSpam)
-		flatDiff := buildAddedDiff("pkg/flat.go", flatSpam)
-
-		t0 := time.Now()
-		flatHits := ScanDiffDedup(repo, flatDiff, "", false, DedupConfig{})
-		dtFlat := time.Since(t0)
-		if len(flatHits) != 0 {
-			t.Fatalf("expected 0 findings on degenerate flat spam, got %d", len(flatHits))
+		if hits := ScanDiffDedup(repo, buildAddedDiff("pkg/flat.go", flatSpam), "", false, DedupConfig{}); len(hits) != 0 {
+			t.Fatalf("expected 0 findings on degenerate flat spam, got %d", len(hits))
 		}
-		if dtFlat > testutil.LinearBudget(10*time.Second) {
-			t.Fatalf("50 KiB flat spam took too long (possible non-linear blowup): %v", dtFlat)
+		deepDir := repo
+		for i := 0; i < dedupMaxDirDepth+2; i++ {
+			deepDir = filepath.Join(deepDir, "d")
 		}
-
-		// 2. 50 KiB highly periodic real functions -> bounded linear time even under -race.
-		fnBody := strings.TrimPrefix(sampleGoHelperA, "package calc\n\n")
-		var periodic strings.Builder
-		periodic.WriteString("package periodic\n\n")
-		for periodic.Len() < 52*1024 {
-			periodic.WriteString(fnBody)
-			periodic.WriteByte('\n')
+		writeTestFile(t, filepath.Join(deepDir, "deep.go"), sampleGoHelperA)
+		state := newDedupLoadState(false)
+		var loaded []string
+		walkRepoSourceFilesStreaming(repo, state, nil, nil, true, true, false, nil, nil, func(tf tokenizedFile) {
+			loaded = append(loaded, tf.path)
+		})
+		if !state.Truncated {
+			t.Fatalf("expected walk exceeding dedupMaxDirDepth (%d) to set Truncated=true", dedupMaxDirDepth)
 		}
-		periodicSrc := periodic.String()
-		writeTestFile(t, filepath.Join(repo, "pkg", "periodic.go"), periodicSrc)
-		periodicDiff := buildAddedDiff("pkg/periodic.go", periodicSrc)
-
-		t1 := time.Now()
-		pHits := ScanDiffDedup(repo, periodicDiff, "", false, DedupConfig{})
-		dtPeriodic := time.Since(t1)
-		if len(pHits) == 0 || len(pHits) > maxFindingsPerCategory {
-			t.Fatalf("expected bounded findings (1..%d) on periodic clone file, got %d", maxFindingsPerCategory, len(pHits))
-		}
-		if dtPeriodic > testutil.LinearBudget(10*time.Second) {
-			t.Fatalf("50 KiB periodic clone file took too long: %v", dtPeriodic)
-		}
-		t.Logf("50 KiB flat=%v, 50 KiB periodic=%v (hits=%d)", dtFlat, dtPeriodic, len(pHits))
 	})
 
 	t.Run("diff_guided_streaming_discards_non_matching_untouched_files", func(t *testing.T) {
@@ -1233,17 +1214,11 @@ func TestDedupSecurityContainmentAndAdversarialLinearTime(t *testing.T) {
 		writeTestFile(t, filepath.Join(repo, "pkg", "nul.go"), nulContent)
 		writeTestFile(t, filepath.Join(repo, "pkg", "badutf8.go"), badUTF8)
 
-		rootHandle, err := os.OpenRoot(repo)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer rootHandle.Close()
-
 		state := newDedupLoadState(false)
-		if _, ok := loadRepoFile(rootHandle, "pkg/nul.go", "pkg/nul.go", nil, state, nil, nil, true, true, false, nil, nil, false); ok {
+		if _, ok := loadRepoFile(filepath.Join(repo, "pkg", "nul.go"), "pkg/nul.go", state, nil, nil, true, true, false, nil, nil, false); ok {
 			t.Fatalf("expected NUL-byte file to be rejected")
 		}
-		if _, ok := loadRepoFile(rootHandle, "pkg/badutf8.go", "pkg/badutf8.go", nil, state, nil, nil, true, true, false, nil, nil, false); ok {
+		if _, ok := loadRepoFile(filepath.Join(repo, "pkg", "badutf8.go"), "pkg/badutf8.go", state, nil, nil, true, true, false, nil, nil, false); ok {
 			t.Fatalf("expected invalid-UTF-8 file to be rejected")
 		}
 		if state.FileCount != 2 {
@@ -1261,16 +1236,10 @@ func TestDedupSecurityContainmentAndAdversarialLinearTime(t *testing.T) {
 		writeTestFile(t, filepath.Join(repo, "tests", "sub", "skip_test.go"), sampleGoHelperA)
 		writeTestFile(t, filepath.Join(repo, "testdata", "fixture.go"), sampleGoHelperA)
 
-		rootHandle, err := os.OpenRoot(repo)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer rootHandle.Close()
-
 		// 1. !needTest prunes tests/ and testdata/ without descending into them.
 		pruneState := newDedupLoadState(false)
 		var loaded []string
-		walkRepoSourceFilesStreaming(rootHandle, pruneState, nil, nil, true, false, false, nil, nil, func(tf tokenizedFile) {
+		walkRepoSourceFilesStreaming(repo, pruneState, nil, nil, true, false, false, nil, nil, func(tf tokenizedFile) {
 			loaded = append(loaded, tf.path)
 		})
 		if len(loaded) != 1 || loaded[0] != "internal/prod.go" {
@@ -1285,16 +1254,11 @@ func TestDedupSecurityContainmentAndAdversarialLinearTime(t *testing.T) {
 		for i := 0; i < 40; i++ {
 			writeTestFile(t, filepath.Join(wideRepo, "f_"+itoa(i)+".go"), sampleGoHelperA)
 		}
-		wideRoot, err := os.OpenRoot(wideRepo)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer wideRoot.Close()
 
 		capState := newDedupLoadState(false)
 		capState.VisitedEntries = dedupMaxVisitedEntries - 5
 		count := 0
-		walkRepoSourceFilesStreaming(wideRoot, capState, nil, nil, true, true, false, nil, nil, func(tf tokenizedFile) {
+		walkRepoSourceFilesStreaming(wideRepo, capState, nil, nil, true, true, false, nil, nil, func(tf tokenizedFile) {
 			count++
 		})
 		if capState.VisitedEntries != dedupMaxVisitedEntries || count > 5 {

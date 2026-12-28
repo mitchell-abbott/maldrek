@@ -1,7 +1,6 @@
 package gitutil
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,24 +23,14 @@ type GitControlDirs struct {
 	GitCommonDir string
 }
 
-// ReadBoundedGitPointerLine opens dir via os.OpenRoot, verifies fileName is a
-// regular non-symlink/non-junction file, reads up to MaxGitPointerFileBytes as
-// valid UTF-8, and returns the trimmed first line.
+// ReadBoundedGitPointerLine reads fileName inside dir up to
+// MaxGitPointerFileBytes as valid UTF-8 and returns the trimmed first line.
 func ReadBoundedGitPointerLine(dir, fileName string) (string, bool) {
 	if dir == "" || fileName == "" {
 		return "", false
 	}
-	rootHandle, err := os.OpenRoot(dir)
-	if err != nil {
-		return "", false
-	}
-	defer rootHandle.Close()
-
-	info, err := rootHandle.Lstat(fileName)
-	if err != nil || fsutil.IsInfoSymlinkOrJunction(info) || !info.Mode().IsRegular() {
-		return "", false
-	}
-	content, err := fsutil.ReadRegularUTF8InOpenRoot(rootHandle, fileName, filepath.Join(dir, fileName), MaxGitPointerFileBytes)
+	target := filepath.Join(dir, fileName)
+	content, err := fsutil.ReadRegularUTF8Bounded(target, MaxGitPointerFileBytes)
 	if err != nil {
 		return "", false
 	}
@@ -50,7 +39,7 @@ func ReadBoundedGitPointerLine(dir, fileName string) (string, bool) {
 }
 
 // ResolveGitPointerDir resolves a relative or absolute gitdir/commondir pointer
-// target against baseDir, refusing NUL bytes and symlink loops.
+// target against baseDir.
 func ResolveGitPointerDir(baseDir, rawTarget string) string {
 	trimmed := strings.TrimSpace(rawTarget)
 	if trimmed == "" || strings.ContainsRune(trimmed, 0) {
@@ -58,12 +47,10 @@ func ResolveGitPointerDir(baseDir, rawTarget string) string {
 	}
 	joined := trimmed
 	if !filepath.IsAbs(joined) && !fsutil.IsAnchoredPath(joined) {
-		joined = fsutil.JoinPreservingRaw(baseDir, joined)
+		joined = filepath.Join(baseDir, joined)
 	}
-	if resolved, err := fsutil.ResolvePathStrictCycles(joined); err == nil && resolved != "" {
+	if resolved, err := filepath.EvalSymlinks(joined); err == nil && resolved != "" {
 		return resolved
-	} else if errors.Is(err, fsutil.ErrSymlinkLoop) {
-		return ""
 	}
 	return filepath.Clean(joined)
 }
@@ -81,20 +68,10 @@ func resolveExistingGitDir(baseDir, rawTarget string) string {
 }
 
 func resolveGitControlDirsAtRoot(rootDir string) (GitControlDirs, bool) {
-	rootHandle, err := os.OpenRoot(rootDir)
+	info, err := os.Lstat(filepath.Join(rootDir, ".git"))
 	if err != nil {
 		return GitControlDirs{}, false
 	}
-	info, err := rootHandle.Lstat(".git")
-	_ = rootHandle.Close()
-	if err != nil {
-		return GitControlDirs{}, false
-	}
-	// Refuse symlink/junction .git markers fail-closed.
-	if fsutil.IsInfoSymlinkOrJunction(info) {
-		return GitControlDirs{}, true
-	}
-
 	dirs := GitControlDirs{GitRoot: rootDir}
 	switch {
 	case info.IsDir():
@@ -106,7 +83,6 @@ func resolveGitControlDirsAtRoot(rootDir string) (GitControlDirs, bool) {
 		}
 		dirs.GitDir = resolveExistingGitDir(rootDir, line[7:])
 	default:
-		// Refuse non-regular/non-dir .git entries (FIFOs, sockets, devices).
 		return GitControlDirs{}, true
 	}
 
@@ -119,19 +95,16 @@ func resolveGitControlDirsAtRoot(rootDir string) (GitControlDirs, bool) {
 }
 
 // ResolveGitControlDirsPureFS walks upward from startDir to locate the nearest
-// enclosing .git directory or regular gitdir pointer file using os.OpenRoot and
-// zero subprocesses. Linked worktrees populate GitCommonDir via commondir;
-// standard repos and submodules (no commondir) leave GitCommonDir empty.
-//
-// Symlink/junction .git markers, symlink cycles, non-regular entries, and
-// non-git directories return a zero GitControlDirs value.
+// enclosing .git directory or regular gitdir pointer file with zero
+// subprocesses. Linked worktrees populate GitCommonDir via commondir; standard
+// repos and submodules (no commondir) leave GitCommonDir empty.
 func ResolveGitControlDirsPureFS(startDir string) GitControlDirs {
 	if strings.TrimSpace(startDir) == "" {
 		return GitControlDirs{}
 	}
-	resolved, err := fsutil.ResolveDirStrictCycles(startDir)
-	if err != nil || resolved == "" {
-		return GitControlDirs{}
+	resolved, err := filepath.EvalSymlinks(startDir)
+	if err != nil {
+		resolved = filepath.Clean(startDir)
 	}
 	cur := resolved
 	for {

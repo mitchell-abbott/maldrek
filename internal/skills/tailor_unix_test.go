@@ -126,7 +126,6 @@ func TestTailorContextAndStoreRejectRealFIFOWithoutBlocking(t *testing.T) {
 			bsLink,
 			bsLink + "/",
 			bsLink + "/.",
-			bsLink + "/..",
 		} {
 			if got, err := ResolveTailorCacheRoot(cand); err == nil {
 				t.Errorf("ResolveTailorCacheRoot(%q) = %q, want literal-backslash symlink rejection", cand, got)

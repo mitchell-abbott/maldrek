@@ -206,7 +206,6 @@ var (
 		"protected_files",
 		"exempt_review_files",
 		"blocked_new_globs",
-		"ratchet_no_growth_globs",
 	)
 	docsKeys = toSet(
 		"intent",
@@ -257,7 +256,7 @@ var (
 	//   - specialists (13): all specialists.* keys except storage, repo_dir (tier_map stays personal/local-only)
 	//   - simplify (6): all simplify.* keys
 	//   - bar (6): security_audit, security_audit_mode, performance_audit, performance_audit_mode, verifier_audit_mode, release_audit_mode
-	// All remaining 33 project keys are locked to shared .stewardkit.toml.
+	// All remaining 32 project keys are locked to shared .stewardkit.toml.
 	LocalAllowedStewardkitKeys = toSet(
 		"orchestration_mode",
 		"require_specialist_skills",
@@ -890,7 +889,6 @@ type BarConfig struct {
 	ProtectedFiles        []string `json:"protected_files"`
 	ExemptReviewFiles     []string `json:"exempt_review_files"`
 	BlockedNewGlobs       []string `json:"blocked_new_globs"`
-	RatchetNoGrowthGlobs  []string `json:"ratchet_no_growth_globs"`
 }
 
 // DefaultBarConfig returns a BarConfig with standard Project Mode defaults.
@@ -912,7 +910,6 @@ func DefaultBarConfig() BarConfig {
 		ProtectedFiles:        []string{"docs/intent.md"},
 		ExemptReviewFiles:     []string{"docs/findings.md", "docs/nits"},
 		BlockedNewGlobs:       []string{},
-		RatchetNoGrowthGlobs:  []string{},
 	}
 }
 
@@ -936,7 +933,6 @@ func DefaultGlobalBarConfig() BarConfig {
 		ProtectedFiles:        []string{},
 		ExemptReviewFiles:     []string{},
 		BlockedNewGlobs:       []string{},
-		RatchetNoGrowthGlobs:  []string{},
 	}
 }
 
@@ -1198,10 +1194,6 @@ func (b *BarConfig) Validate() error {
 	if err != nil {
 		return err
 	}
-	ratchetNoGrowth, err := validateBarGlobList("bar.ratchet_no_growth_globs", b.RatchetNoGrowthGlobs)
-	if err != nil {
-		return err
-	}
 	b.SecurityAuditMode = secMode
 	b.PerformanceAuditMode = perfMode
 	b.SecurityAuditPaths = secPaths
@@ -1213,7 +1205,6 @@ func (b *BarConfig) Validate() error {
 	b.ProtectedFiles = protected
 	b.ExemptReviewFiles = exempt
 	b.BlockedNewGlobs = blockedNew
-	b.RatchetNoGrowthGlobs = ratchetNoGrowth
 	return nil
 }
 
@@ -1537,83 +1528,19 @@ func (s *SpecialistsConfig) Validate() error {
 	return nil
 }
 
-var windowsReservedDeviceNames = toSet(
-	"con", "prn", "aux", "nul",
-	"com0", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
-	"lpt0", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
-	"com\u00b9", "com\u00b2", "com\u00b3",
-	"lpt\u00b9", "lpt\u00b2", "lpt\u00b3",
-)
-
-func isGitMetaSegment(seg string) bool {
-	lower := strings.ToLower(seg)
-	if lower == ".git" {
-		return true
-	}
-	trimmed := strings.TrimPrefix(lower, ".")
-	if strings.HasPrefix(trimmed, "git~") {
-		rest := trimmed[len("git~"):]
-		if len(rest) > 0 {
-			allDigits := true
-			for i := 0; i < len(rest); i++ {
-				if rest[i] < '0' || rest[i] > '9' {
-					allDigits = false
-					break
-				}
-			}
-			if allDigits {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func validateSpecialistsRepoDir(value string) (string, error) {
 	safeValue := prescreens.RedactSecretsInText(value)
-	for _, r := range value {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r) {
-			return "", newConfigError("specialists.repo_dir must not contain control or invisible format characters (got %q)", safeValue)
-		}
-	}
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
 		return "", newConfigError("specialists.repo_dir must be a non-empty relative path inside the repo")
 	}
-	if fsutil.IsAnchoredPath(trimmed) || strings.ContainsAny(trimmed, `<>:"|?*`) {
-		return "", newConfigError("specialists.repo_dir must be a safe relative path inside the repo (got %q)", safeValue)
-	}
-	norm := strings.ReplaceAll(trimmed, `\`, "/")
-	if strings.HasPrefix(norm, "/") {
-		return "", newConfigError("specialists.repo_dir must be a relative path inside the repo (got %q)", safeValue)
-	}
-	for _, seg := range strings.Split(norm, "/") {
-		if seg == ".." {
-			return "", newConfigError("specialists.repo_dir must not contain '..' traversal segments (got %q)", safeValue)
-		}
-	}
-	cleaned := path.Clean(norm)
-	if cleaned == "" || cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "/") || strings.HasPrefix(cleaned, "../") {
-		return "", newConfigError("specialists.repo_dir must point to a subdirectory inside the repo (got %q)", safeValue)
+	cleaned, err := ValidateRelPath(trimmed, "specialists.repo_dir", false)
+	if err != nil {
+		return "", err
 	}
 	for _, seg := range strings.Split(cleaned, "/") {
-		safeSeg := prescreens.RedactSecretsInText(seg)
-		if strings.TrimRight(seg, ". ") != seg || strings.TrimSpace(seg) != seg {
-			return "", newConfigError("specialists.repo_dir segment %q must not have leading/trailing spaces or trailing dots (got %q)", safeSeg, safeValue)
-		}
-		if isGitMetaSegment(seg) {
+		if strings.EqualFold(seg, ".git") {
 			return "", newConfigError("specialists.repo_dir must not target .git metadata (got %q)", safeValue)
-		}
-		stem := seg
-		if dot := strings.IndexByte(stem, '.'); dot >= 0 {
-			stem = stem[:dot]
-		}
-		if isGitMetaSegment(stem) {
-			return "", newConfigError("specialists.repo_dir must not target .git metadata (got %q)", safeValue)
-		}
-		stemLower := strings.ToLower(strings.TrimRight(stem, " "))
-		if windowsReservedDeviceNames[stemLower] {
-			return "", newConfigError("specialists.repo_dir must not contain reserved Windows device name %q (got %q)", safeSeg, safeValue)
 		}
 	}
 	return cleaned, nil
@@ -1822,7 +1749,6 @@ func (d *ConfigDict) RedactedCopy() ConfigDict {
 				ProtectedFiles:        []string{},
 				ExemptReviewFiles:     []string{},
 				BlockedNewGlobs:       []string{},
-				RatchetNoGrowthGlobs:  []string{},
 			},
 			Tests: TestsConfig{
 				Roots:       []string{},
@@ -1876,7 +1802,6 @@ func (d *ConfigDict) RedactedCopy() ConfigDict {
 			ProtectedFiles:        prescreens.RedactStringSlice(d.Bar.ProtectedFiles),
 			ExemptReviewFiles:     prescreens.RedactStringSlice(d.Bar.ExemptReviewFiles),
 			BlockedNewGlobs:       prescreens.RedactStringSlice(d.Bar.BlockedNewGlobs),
-			RatchetNoGrowthGlobs:  prescreens.RedactStringSlice(d.Bar.RatchetNoGrowthGlobs),
 		},
 		Docs: DocsConfig{
 			Intent:      prescreens.RedactSecretsInText(d.Docs.Intent),
@@ -1952,7 +1877,6 @@ func (c *Config) ToDict() ConfigDict {
 			ProtectedFiles:        nonNilStrings(c.Bar.ProtectedFiles),
 			ExemptReviewFiles:     nonNilStrings(c.Bar.ExemptReviewFiles),
 			BlockedNewGlobs:       nonNilStrings(c.Bar.BlockedNewGlobs),
-			RatchetNoGrowthGlobs:  nonNilStrings(c.Bar.RatchetNoGrowthGlobs),
 		},
 		Docs: c.Docs,
 		Tests: TestsConfig{
@@ -2019,7 +1943,6 @@ func (d ConfigDict) FlatItems() []KeyValue {
 		{"bar.protected_files", d.Bar.ProtectedFiles},
 		{"bar.exempt_review_files", d.Bar.ExemptReviewFiles},
 		{"bar.blocked_new_globs", d.Bar.BlockedNewGlobs},
-		{"bar.ratchet_no_growth_globs", d.Bar.RatchetNoGrowthGlobs},
 		{"docs.intent", d.Docs.Intent},
 		{"docs.how_it_works", d.Docs.HowItWorks},
 		{"docs.tests", d.Docs.Tests},

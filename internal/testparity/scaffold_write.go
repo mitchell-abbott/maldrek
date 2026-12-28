@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
 	"strings"
-	"unicode"
 
 	"github.com/mitchell-abbott/stewardkit/internal/config"
 	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
@@ -67,86 +67,6 @@ func (r ScaffoldWriteResult) MarshalJSON() ([]byte, error) {
 	return prescreens.MarshalJSONNoEscape(scaffoldWriteResultAlias(r.RedactedCopy()))
 }
 
-var scaffoldWindowsReservedDevices = map[string]bool{
-	"con": true, "prn": true, "aux": true, "nul": true,
-	"com0": true, "com1": true, "com2": true, "com3": true, "com4": true,
-	"com5": true, "com6": true, "com7": true, "com8": true, "com9": true,
-	"lpt0": true, "lpt1": true, "lpt2": true, "lpt3": true, "lpt4": true,
-	"lpt5": true, "lpt6": true, "lpt7": true, "lpt8": true, "lpt9": true,
-	"com\u00b9": true, "com\u00b2": true, "com\u00b3": true,
-	"lpt\u00b9": true, "lpt\u00b2": true, "lpt\u00b3": true,
-}
-
-func isScaffoldGitMetaAlias(seg string) bool {
-	lower := strings.ToLower(seg)
-	if lower == ".git" {
-		return true
-	}
-	trimmed := strings.TrimPrefix(lower, ".")
-	if !strings.HasPrefix(trimmed, "git~") {
-		return false
-	}
-	rest := trimmed[len("git~"):]
-	if len(rest) == 0 {
-		return false
-	}
-	for i := 0; i < len(rest); i++ {
-		if rest[i] < '0' || rest[i] > '9' {
-			return false
-		}
-	}
-	return true
-}
-
-func validateScaffoldSegment(seg, rawRel string) error {
-	if seg == "." || seg == ".." {
-		return fmt.Errorf("tests doc path %q must not contain '.' or '..' segments", prescreens.RedactSecretsInText(rawRel))
-	}
-	if strings.HasSuffix(seg, ".") || strings.HasSuffix(seg, " ") {
-		return fmt.Errorf("tests doc path %q contains segment with trailing dot or space", prescreens.RedactSecretsInText(rawRel))
-	}
-	if strings.ContainsRune(seg, ':') {
-		return fmt.Errorf("tests doc path %q must not contain ':' characters", prescreens.RedactSecretsInText(rawRel))
-	}
-	for _, r := range seg {
-		if r < 0x20 || r == 0x7f || unicode.IsControl(r) {
-			return fmt.Errorf("tests doc path %q must not contain control characters", prescreens.RedactSecretsInText(rawRel))
-		}
-	}
-	stem := seg
-	if dot := strings.IndexByte(stem, '.'); dot >= 0 {
-		stem = stem[:dot]
-	}
-	if isScaffoldGitMetaAlias(seg) || isScaffoldGitMetaAlias(stem) {
-		return fmt.Errorf("refusing to write git control path %q", prescreens.RedactSecretsInText(rawRel))
-	}
-	if scaffoldWindowsReservedDevices[strings.ToLower(strings.TrimRight(stem, " "))] {
-		return fmt.Errorf("tests doc path %q must not contain reserved Windows device name", prescreens.RedactSecretsInText(rawRel))
-	}
-	return nil
-}
-
-func validateScaffoldRelSyntax(rawRel string) error {
-	if strings.TrimSpace(rawRel) == "" || strings.IndexByte(rawRel, 0) >= 0 {
-		return errors.New("tests doc path must be non-empty and free of NUL bytes")
-	}
-	if rawRel == "~" || strings.HasPrefix(rawRel, "~/") || strings.HasPrefix(rawRel, `~\`) {
-		return fmt.Errorf("tests doc path %q must not use home-directory tilde expansion", prescreens.RedactSecretsInText(rawRel))
-	}
-	if strings.HasSuffix(rawRel, "/") || strings.HasSuffix(rawRel, `\`) {
-		return fmt.Errorf("tests doc path %q must not end with a directory separator", prescreens.RedactSecretsInText(rawRel))
-	}
-	if fsutil.IsAnchoredPath(rawRel) {
-		return fmt.Errorf("tests doc path %q must be relative to repository root", prescreens.RedactSecretsInText(rawRel))
-	}
-	for _, seg := range fsutil.SplitRawSegments(rawRel) {
-		if err := validateScaffoldSegment(seg, rawRel); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func matchesProtectedPattern(relPosix, pat string, caseInsensitive bool) bool {
 	cand, p := relPosix, pat
 	if caseInsensitive {
@@ -184,54 +104,62 @@ func checkScaffoldTargetPolicy(relPosix string, parts, protectedFiles []string) 
 	return nil
 }
 
-func validateScaffoldRelPath(resolvedRoot, testsDocRel string, protectedFiles []string) (relPosix string, parentSegs []string, leaf string, err error) {
-	rawRel := testsDocRel
-	if err := validateScaffoldRelSyntax(rawRel); err != nil {
-		return "", nil, "", err
+func validateScaffoldRelPath(resolvedRoot, testsDocRel string, protectedFiles []string) (relPosix, absPath string, err error) {
+	if strings.TrimSpace(testsDocRel) == "" || strings.IndexByte(testsDocRel, 0) >= 0 {
+		return "", "", errors.New("tests doc path must be non-empty and free of NUL bytes")
 	}
-	joined := fsutil.JoinPreservingRaw(resolvedRoot, rawRel)
-	if err := fsutil.CheckSymlinksBeforeDotDot(joined); err != nil {
-		return "", nil, "", fmt.Errorf("invalid tests doc path %q: %s", prescreens.RedactSecretsInText(rawRel), prescreens.RedactSecretsInText(err.Error()))
+	if testsDocRel == "~" || strings.HasPrefix(testsDocRel, "~/") || strings.HasPrefix(testsDocRel, `~\`) {
+		return "", "", fmt.Errorf("tests doc path %q must not use home-directory tilde expansion", prescreens.RedactSecretsInText(testsDocRel))
+	}
+	if strings.HasSuffix(testsDocRel, "/") || strings.HasSuffix(testsDocRel, `\`) {
+		return "", "", fmt.Errorf("tests doc path %q must not end with a directory separator", prescreens.RedactSecretsInText(testsDocRel))
+	}
+	if fsutil.IsAnchoredPath(testsDocRel) {
+		return "", "", fmt.Errorf("tests doc path %q must be relative to repository root", prescreens.RedactSecretsInText(testsDocRel))
+	}
+	for _, seg := range strings.Split(strings.ReplaceAll(testsDocRel, `\`, "/"), "/") {
+		if seg == "." || seg == ".." {
+			return "", "", fmt.Errorf("tests doc path %q must not contain '.' or '..' segments", prescreens.RedactSecretsInText(testsDocRel))
+		}
+	}
+	cleaned := filepath.Clean(filepath.FromSlash(testsDocRel))
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(os.PathSeparator)) {
+		return "", "", fmt.Errorf("tests doc path %q escapes repository root", prescreens.RedactSecretsInText(testsDocRel))
+	}
+	joined := filepath.Join(resolvedRoot, cleaned)
+	if isSym, _ := fsutil.IsSymlinkOrJunction(joined); isSym {
+		return "", "", fmt.Errorf("refusing symlink or junction tests doc %q", prescreens.RedactSecretsInText(testsDocRel))
 	}
 	contained, err := fsutil.EnsureContained(resolvedRoot, joined)
 	if err != nil {
-		return "", nil, "", fmt.Errorf("invalid tests doc path %q: %s", prescreens.RedactSecretsInText(rawRel), prescreens.RedactSecretsInText(err.Error()))
+		return "", "", fmt.Errorf("invalid tests doc path %q: %s", prescreens.RedactSecretsInText(testsDocRel), prescreens.RedactSecretsInText(err.Error()))
 	}
 	relPosix, err = relPosixPath(resolvedRoot, contained)
 	if err != nil || relPosix == "" || relPosix == "." || strings.HasPrefix(relPosix, "../") || relPosix == ".." {
-		return "", nil, "", fmt.Errorf("tests doc path %q escapes repository root", prescreens.RedactSecretsInText(rawRel))
+		return "", "", fmt.Errorf("tests doc path %q escapes repository root", prescreens.RedactSecretsInText(testsDocRel))
 	}
 	parts := strings.Split(relPosix, "/")
 	if err := checkScaffoldTargetPolicy(relPosix, parts, protectedFiles); err != nil {
-		return "", nil, "", err
+		return "", "", err
 	}
-	return relPosix, parts[:len(parts)-1], parts[len(parts)-1], nil
+	return relPosix, contained, nil
 }
 
-func resolveScaffoldTarget(repoRoot, testsDocRel string, protectedFiles []string) (resolvedRoot, relPosix string, parentSegs []string, leaf string, err error) {
+func resolveScaffoldTarget(repoRoot, testsDocRel string, protectedFiles []string) (resolvedRoot, relPosix, absPath string, err error) {
 	expandedRoot, err := config.ExpandUser(strings.TrimSpace(repoRoot))
 	if err != nil {
-		return "", "", nil, "", fmt.Errorf("invalid repo root %q: %s", prescreens.RedactSecretsInText(repoRoot), prescreens.RedactSecretsInText(err.Error()))
+		return "", "", "", fmt.Errorf("invalid repo root %q: %s", prescreens.RedactSecretsInText(repoRoot), prescreens.RedactSecretsInText(err.Error()))
 	}
-	resolvedRoot, err = fsutil.ResolvePathStrictCycles(expandedRoot)
+	resolvedRoot, err = fsutil.ResolveExistingPrefix(expandedRoot)
 	if err != nil {
-		return "", "", nil, "", fmt.Errorf("unable to resolve repo root %q: %s", prescreens.RedactSecretsInText(repoRoot), prescreens.RedactSecretsInText(err.Error()))
+		return "", "", "", fmt.Errorf("unable to resolve repo root %q: %s", prescreens.RedactSecretsInText(repoRoot), prescreens.RedactSecretsInText(err.Error()))
 	}
-	relPosix, parentSegs, leaf, err = validateScaffoldRelPath(resolvedRoot, testsDocRel, protectedFiles)
-	return resolvedRoot, relPosix, parentSegs, leaf, err
+	relPosix, absPath, err = validateScaffoldRelPath(resolvedRoot, testsDocRel, protectedFiles)
+	return resolvedRoot, relPosix, absPath, err
 }
 
-func readExistingTestsDoc(resolvedRoot, relPosix string, parentSegs []string, leaf string) (string, bool, error) {
-	parentRoot, _, err := fsutil.OpenVerifiedSegmentsInRoot(resolvedRoot, parentSegs)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return "", false, nil
-		}
-		return "", false, fmt.Errorf("unable to verify tests doc parent for %q: %s", prescreens.RedactSecretsInText(relPosix), prescreens.RedactSecretsInText(err.Error()))
-	}
-	defer parentRoot.Close()
-
-	linfo, lerr := parentRoot.Lstat(leaf)
+func readExistingTestsDoc(absPath, relPosix string) (string, bool, error) {
+	linfo, lerr := os.Lstat(absPath)
 	if lerr != nil {
 		if errors.Is(lerr, os.ErrNotExist) {
 			return "", false, nil
@@ -244,7 +172,7 @@ func readExistingTestsDoc(resolvedRoot, relPosix string, parentSegs []string, le
 	if !linfo.Mode().IsRegular() {
 		return "", false, fmt.Errorf("tests doc path %q is not a regular file", prescreens.RedactSecretsInText(relPosix))
 	}
-	raw, rerr := fsutil.ReadRegularUTF8InOpenRoot(parentRoot, leaf, relPosix, maxScaffoldTestsDocBytes)
+	raw, rerr := fsutil.ReadRegularUTF8Bounded(absPath, maxScaffoldTestsDocBytes)
 	if rerr != nil {
 		return "", false, fmt.Errorf("unable to read tests doc %q: %s", prescreens.RedactSecretsInText(relPosix), prescreens.RedactSecretsInText(rerr.Error()))
 	}
@@ -545,15 +473,11 @@ func renderTestsDocBlocks(blocks []testsDocBlock) string {
 	return strings.Join(parts, "\n\n") + "\n"
 }
 
-func writeScaffoldTestsDoc(resolvedRoot, relPosix string, parentSegs []string, rendered string) error {
-	if len(parentSegs) > 0 {
-		parentRoot, _, mkErr := fsutil.EnsureVerifiedSegmentsInRoot(resolvedRoot, parentSegs, 0o755)
-		if mkErr != nil {
-			return fmt.Errorf("unable to ensure tests doc directory for %q: %s", prescreens.RedactSecretsInText(relPosix), prescreens.RedactSecretsInText(mkErr.Error()))
-		}
-		_ = parentRoot.Close()
+func writeScaffoldTestsDoc(absPath, relPosix, rendered string) error {
+	if mkErr := os.MkdirAll(filepath.Dir(absPath), 0o755); mkErr != nil {
+		return fmt.Errorf("unable to ensure tests doc directory for %q: %s", prescreens.RedactSecretsInText(relPosix), prescreens.RedactSecretsInText(mkErr.Error()))
 	}
-	if werr := fsutil.WriteFileAtomicInRoot(resolvedRoot, relPosix, []byte(rendered), 0o644); werr != nil {
+	if werr := fsutil.WriteFileAtomic(absPath, []byte(rendered), 0o644); werr != nil {
 		return fmt.Errorf("unable to write tests doc %q: %s", prescreens.RedactSecretsInText(relPosix), prescreens.RedactSecretsInText(werr.Error()))
 	}
 	return nil
@@ -561,16 +485,16 @@ func writeScaffoldTestsDoc(resolvedRoot, relPosix string, parentSegs []string, r
 
 // ApplyScaffoldToTestsDoc splices missing test stubs (and optionally prunes
 // stale extra entries) directly into docs/tests.md while preserving existing
-// custom descriptions and fenced code blocks, writing atomically via os.Root.
+// custom descriptions and fenced code blocks, writing atomically.
 func ApplyScaffoldToTestsDoc(repoRoot, testsDocRel string, report *TestParityReport, opts ScaffoldWriteOptions) (ScaffoldWriteResult, error) {
 	if report == nil {
 		return ScaffoldWriteResult{}, errors.New("test parity report must not be nil")
 	}
-	resolvedRoot, relPosix, parentSegs, leaf, err := resolveScaffoldTarget(repoRoot, testsDocRel, opts.ProtectedFiles)
+	_, relPosix, absPath, err := resolveScaffoldTarget(repoRoot, testsDocRel, opts.ProtectedFiles)
 	if err != nil {
 		return ScaffoldWriteResult{}, err
 	}
-	existingText, exists, err := readExistingTestsDoc(resolvedRoot, relPosix, parentSegs, leaf)
+	existingText, exists, err := readExistingTestsDoc(absPath, relPosix)
 	if err != nil {
 		return ScaffoldWriteResult{}, err
 	}
@@ -598,7 +522,7 @@ func ApplyScaffoldToTestsDoc(repoRoot, testsDocRel string, report *TestParityRep
 	if opts.DryRun {
 		return result, nil
 	}
-	if err := writeScaffoldTestsDoc(resolvedRoot, relPosix, parentSegs, result.RenderedMarkdown); err != nil {
+	if err := writeScaffoldTestsDoc(absPath, relPosix, result.RenderedMarkdown); err != nil {
 		return ScaffoldWriteResult{}, err
 	}
 	result.Applied = true

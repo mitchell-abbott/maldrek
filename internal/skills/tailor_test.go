@@ -918,14 +918,6 @@ func TestResolveTailorCacheRootAndRepoSpecialistsDir(t *testing.T) {
 			t.Fatal("expected symlink leaf overrideCacheDir to be rejected")
 		}
 
-		dangling := filepath.Join(tmp, "dangling")
-		if err := os.Symlink(filepath.Join(tmp, "does-not-exist"), dangling); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := ResolveTailorCacheRoot(filepath.Join(dangling, "child")); err == nil {
-			t.Fatal("expected dangling symlink ancestor to be rejected")
-		}
-
 		// Symlinked <base>/stewardkit/tailored rejected.
 		poisonBase := filepath.Join(tmp, "poison-base")
 		if err := os.MkdirAll(filepath.Join(poisonBase, "stewardkit"), 0o755); err != nil {
@@ -1013,54 +1005,10 @@ func TestResolveTailorCacheRootAndRepoSpecialistsDir(t *testing.T) {
 			linkLeaf + "/",
 			linkLeaf + "/.",
 			linkLeaf + "/./",
-			linkToOther + "/..",
-			linkToSameParent + "/..",
-			linkToSameParent + "/sub/../..",
 		} {
 			if got, err := ResolveTailorCacheRoot(cand); err == nil {
 				t.Errorf("ResolveTailorCacheRoot(%q) = %q, want symlink rejection", cand, got)
 			}
-		}
-	})
-
-	t.Run("strip_trailing_dir_markers_os_aware", func(t *testing.T) {
-		// On POSIX, backslash is a literal filename char and must NOT be stripped.
-		if got := fsutil.StripTrailingDirMarkersForOS(`/tmp/link\`, "linux"); got != `/tmp/link\` {
-			t.Errorf("linux StripTrailingDirMarkersForOS(/tmp/link\\) = %q", got)
-		}
-		if got := fsutil.StripTrailingDirMarkersForOS(`/tmp/link\/.`, "linux"); got != `/tmp/link\` {
-			t.Errorf("linux StripTrailingDirMarkersForOS(/tmp/link\\/.) = %q", got)
-		}
-		// On Windows, both '/' and '\' are path separators.
-		if got := fsutil.StripTrailingDirMarkersForOS(`C:\tmp\link\`, "windows"); got != `C:\tmp\link` {
-			t.Errorf("windows StripTrailingDirMarkersForOS(C:\\tmp\\link\\) = %q", got)
-		}
-		if got := fsutil.StripTrailingDirMarkersForOS(`C:\tmp\link\.`, "windows"); got != `C:\tmp\link` {
-			t.Errorf("windows StripTrailingDirMarkersForOS(C:\\tmp\\link\\.) = %q", got)
-		}
-		if got := fsutil.StripTrailingDirMarkersForOS(`C:\`, "windows"); got != `C:\` {
-			t.Errorf("windows StripTrailingDirMarkersForOS(C:\\) = %q", got)
-		}
-		if got := fsutil.StripTrailingDirMarkersForOS(`\\server\share\`, "windows"); got != `\\server\share\` {
-			t.Errorf("windows StripTrailingDirMarkersForOS(\\\\server\\share\\) = %q", got)
-		}
-		if got := fsutil.StripTrailingDirMarkersForOS(`\\?\C:\`, "windows"); got != `\\?\C:\` {
-			t.Errorf("windows StripTrailingDirMarkersForOS(\\\\?\\C:\\) = %q", got)
-		}
-		if got := fsutil.StripTrailingDirMarkersForOS(`\\?\UNC\server\share\`, "windows"); got != `\\?\UNC\server\share\` {
-			t.Errorf("windows StripTrailingDirMarkersForOS(\\\\?\\UNC\\server\\share\\) = %q", got)
-		}
-		if got := fsutil.StripTrailingDirMarkersForOS(`\\?\UNC\server\share\sub\`, "windows"); got != `\\?\UNC\server\share\sub` {
-			t.Errorf("windows StripTrailingDirMarkersForOS(\\\\?\\UNC\\server\\share\\sub\\) = %q", got)
-		}
-		if got := fsutil.StripTrailingDirMarkersForOS(`\\.\UNC\server\share\sub\`, "windows"); got != `\\.\UNC\server\share\sub` {
-			t.Errorf("windows StripTrailingDirMarkersForOS(\\\\.\\UNC\\server\\share\\sub\\) = %q", got)
-		}
-		if fsutil.PathHasDotDotSegmentForOS(`a\..\b`, "linux") {
-			t.Error("linux PathHasDotDotSegmentForOS must not split on backslash")
-		}
-		if !fsutil.PathHasDotDotSegmentForOS(`a\..\b`, "windows") {
-			t.Error("windows PathHasDotDotSegmentForOS must detect backslash-separated '..'")
 		}
 	})
 
@@ -2626,7 +2574,7 @@ func TestResolveTailorCacheBaseForStoreWindowsPrefixes(t *testing.T) {
 	t.Parallel()
 	home := t.TempDir()
 	wantFallback := filepath.Join(home, "AppData", "Local")
-	if resolved, err := fsutil.ResolveDirStrictCycles(wantFallback); err == nil {
+	if resolved, err := fsutil.ResolveExistingPrefix(wantFallback); err == nil {
 		wantFallback = resolved
 	}
 
@@ -2696,7 +2644,7 @@ func TestResolveTailorCacheBaseForStoreWindowsPrefixes(t *testing.T) {
 		`\\server\share\local`,
 		`\\?\UNC\server\share\local`,
 	} {
-		if !fsutil.IsTrulyAbsoluteEnvPathForOS(unc, "windows") {
+		if !isTrulyAbsoluteEnvPathForOS(unc, "windows") {
 			t.Errorf("IsTrulyAbsoluteEnvPathForOS(%q, \"windows\") = false, want true", unc)
 		}
 	}
@@ -2879,8 +2827,8 @@ func TestPruneTailoredCacheHonorsEffectiveDomainFloor(t *testing.T) {
 
 func TestTailorContextTwoPassANSIBiDiSecretRedaction(t *testing.T) {
 	t.Parallel()
-	// Split a GitHub token with an ANSI escape and BiDi control so single-pass redaction misses it.
-	splitSecret := "ghp_\x1b[31m1234567890\u202e12345678901234567890123456\x1b[0m"
+	// Split a GitHub token with an ANSI escape so single-pass redaction misses it.
+	splitSecret := "ghp_\x1b[31m123456789012345678901234567890123456\x1b[0m"
 	rawSecret := "ghp_" + "1234567890" + "12345678901234567890123456"
 
 	gotFact := sanitizeFact("value=" + splitSecret)

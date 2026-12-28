@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"unicode"
@@ -479,145 +478,11 @@ func categoryTitle(category string) string {
 }
 
 // ---------------------------------------------------------------------------
-// Containment & symlink-safe directory creation helpers (shared with findings)
+// Containment & atomic markdown write helpers (shared with findings)
 // ---------------------------------------------------------------------------
 
-func splitAnchorAndRawParts(p string) (string, []string) {
-	vol := filepath.VolumeName(p)
-	rest := p[len(vol):]
-	hasRoot := false
-	for len(rest) > 0 && (rest[0] == '/' || rest[0] == '\\') {
-		hasRoot = true
-		rest = rest[1:]
-	}
-	var anchor string
-	if vol != "" {
-		if hasRoot {
-			anchor = vol + string(os.PathSeparator)
-		} else {
-			anchor = vol
-		}
-	} else if hasRoot {
-		anchor = string(os.PathSeparator)
-	}
-	return anchor, fsutil.SplitRawSegments(rest)
-}
-
-func equalPathSeg(a, b string) bool {
-	if runtime.GOOS == "windows" {
-		return strings.EqualFold(a, b)
-	}
-	return a == b
-}
-
-func relativePartsLexical(child string, bases ...string) ([]string, bool) {
-	childAnchor, childParts := splitAnchorAndRawParts(child)
-	for _, base := range bases {
-		if base == "" {
-			continue
-		}
-		baseAnchor, baseParts := splitAnchorAndRawParts(filepath.Clean(base))
-		if !equalPathSeg(baseAnchor, childAnchor) {
-			continue
-		}
-		if len(childParts) < len(baseParts) {
-			continue
-		}
-		match := true
-		for i := range baseParts {
-			if !equalPathSeg(childParts[i], baseParts[i]) {
-				match = false
-				break
-			}
-		}
-		if match {
-			return childParts[len(baseParts):], true
-		}
-	}
-	return nil, false
-}
-
-func ensureAnchorDir(rawAnchor string, dirPerm os.FileMode) (string, error) {
-	dirPerm = dirPerm.Perm()
-	if dirPerm == 0 {
-		dirPerm = 0o755
-	}
-	info, statErr := os.Stat(rawAnchor)
-	if statErr == nil {
-		if !info.IsDir() {
-			return "", newNitsError("state anchor is not a directory: %s", rawAnchor)
-		}
-		resolved, err := fsutil.ResolvePathStrictCycles(rawAnchor)
-		if err != nil {
-			return "", wrapNitsError(err, "unable to resolve state anchor %s: %v", rawAnchor, err)
-		}
-		return resolved, nil
-	}
-
-	var toCreate []string
-	cur := filepath.Clean(rawAnchor)
-	for {
-		isLink, err := isSymlinkOrJunction(cur)
-		if err != nil {
-			return "", wrapNitsError(err, "unable to inspect state anchor component %s: %v", cur, err)
-		}
-		if isLink {
-			return "", wrapNitsError(fsutil.ErrSymlinkOrJunction, "refusing to traverse or modify symlink or junction: %s", cur)
-		}
-		cInfo, cErr := os.Stat(cur)
-		if cErr == nil {
-			if !cInfo.IsDir() {
-				return "", newNitsError("state anchor ancestor is not a directory: %s", cur)
-			}
-			break
-		}
-		toCreate = append(toCreate, cur)
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			break
-		}
-		cur = parent
-	}
-
-	for i := len(toCreate) - 1; i >= 0; i-- {
-		seg := toCreate[i]
-		isLink, err := isSymlinkOrJunction(seg)
-		if err != nil {
-			return "", wrapNitsError(err, "unable to create state anchor directory %s: %v", seg, err)
-		}
-		if isLink {
-			return "", wrapNitsError(fsutil.ErrSymlinkOrJunction, "refusing to traverse or modify symlink or junction: %s", seg)
-		}
-		if mkErr := os.Mkdir(seg, dirPerm); mkErr != nil && !errors.Is(mkErr, os.ErrExist) {
-			return "", wrapNitsError(mkErr, "unable to create state anchor directory %s: %v", seg, mkErr)
-		}
-		isLinkAfter, err := isSymlinkOrJunction(seg)
-		if err != nil {
-			return "", wrapNitsError(err, "unable to create state anchor directory %s: %v", seg, err)
-		}
-		if isLinkAfter {
-			return "", wrapNitsError(fsutil.ErrSymlinkOrJunction, "refusing to traverse or modify symlink or junction: %s", seg)
-		}
-		sInfo, sErr := os.Stat(seg)
-		if sErr != nil {
-			return "", wrapNitsError(sErr, "unable to create state anchor directory %s: %v", seg, sErr)
-		}
-		if !sInfo.IsDir() {
-			return "", newNitsError("state anchor component is not a directory: %s", seg)
-		}
-	}
-
-	resolved, err := fsutil.ResolvePathStrictCycles(rawAnchor)
-	if err != nil {
-		return "", wrapNitsError(err, "unable to resolve state anchor %s: %v", rawAnchor, err)
-	}
-	return resolved, nil
-}
-
 // AssertContainedMaybeUncreated verifies that target stays strictly inside container and
-// anchor with no symlinks or NTFS junctions, even when intermediate directories under
-// anchor do not exist yet.
-//
+// anchor even when intermediate directories under anchor do not exist yet.
 // When anchor is empty, container is used as the anchor.
 func AssertContainedMaybeUncreated(target, container, anchor string) (string, error) {
 	anchorInput := anchor
@@ -628,130 +493,43 @@ func AssertContainedMaybeUncreated(target, container, anchor string) (string, er
 	if err != nil {
 		return "", wrapNitsError(err, "unable to resolve state anchor %s: %v", anchorInput, err)
 	}
-
-	if _, statErr := os.Stat(rawAnchor); errors.Is(statErr, os.ErrNotExist) {
-		isLink, linkErr := isSymlinkOrJunction(rawAnchor)
-		if linkErr != nil {
-			return "", wrapNitsError(linkErr, "unable to inspect state anchor %s: %v", rawAnchor, linkErr)
-		}
-		if isLink {
-			return "", wrapNitsError(fsutil.ErrSymlinkOrJunction, "refusing to traverse or modify symlink or junction: %s", rawAnchor)
-		}
-	}
-
-	anchorResolved, err := fsutil.ResolvePathStrictCycles(rawAnchor)
+	anchorResolved, err := fsutil.ResolveExistingPrefix(rawAnchor)
 	if err != nil {
 		return "", wrapNitsError(err, "unable to resolve state anchor %s: %v", rawAnchor, err)
 	}
-	if aInfo, aErr := os.Stat(anchorResolved); aErr == nil && !aInfo.IsDir() {
-		return "", newNitsError("state anchor is not a directory: %s", anchorResolved)
-	}
-
 	rawContainer, err := config.ExpandUser(container)
 	if err != nil {
 		return "", wrapNitsError(err, "unable to resolve state container %s: %v", container, err)
 	}
-	rawAnchorAbs, _ := filepath.Abs(rawAnchor)
-	containerRel, ok := relativePartsLexical(rawContainer, anchorResolved, rawAnchor, rawAnchorAbs)
-	if !ok {
-		return "", wrapNitsError(fsutil.ErrPathEscapesRoot, "state container %s escapes anchor %s", container, anchorResolved)
+	containerResolved, err := fsutil.EnsureContained(anchorResolved, rawContainer)
+	if err != nil {
+		return "", wrapNitsError(err, "state container %s escapes anchor %s: %v", container, anchorResolved, err)
 	}
-
-	cur := anchorResolved
-	for _, part := range containerRel {
-		if part == "" || part == "." {
-			continue
-		}
-		if part == ".." {
-			cur = filepath.Dir(cur)
-			if !fsutil.IsWithinRoot(anchorResolved, cur) {
-				return "", wrapNitsError(fsutil.ErrPathEscapesRoot, "state container %s escapes anchor %s", container, anchorResolved)
-			}
-			continue
-		}
-		cur = filepath.Join(cur, part)
-		isLink, linkErr := isSymlinkOrJunction(cur)
-		if linkErr != nil {
-			return "", wrapNitsError(linkErr, "unable to inspect path component %s: %v", cur, linkErr)
-		}
-		if isLink {
-			return "", wrapNitsError(fsutil.ErrSymlinkOrJunction, "refusing to traverse or modify symlink or junction: %s", cur)
-		}
-		if cInfo, cErr := os.Stat(cur); cErr == nil && !cInfo.IsDir() {
-			return "", newNitsError("state container component is not a directory: %s", cur)
-		}
-	}
-	walkedContainer := cur
-
 	rawTarget, err := config.ExpandUser(target)
 	if err != nil {
 		return "", wrapNitsError(err, "unable to resolve path %s: %v", target, err)
 	}
-	var targetRel []string
 	if !fsutil.IsAnchoredPath(target) && !fsutil.IsAnchoredPath(rawTarget) {
-		targetRel = fsutil.SplitRawSegments(rawTarget)
-	} else {
-		var matched bool
-		targetRel, matched = relativePartsLexical(rawTarget, walkedContainer, rawContainer)
-		if !matched {
-			return "", wrapNitsError(fsutil.ErrPathEscapesRoot, "path %s escapes state container %s", target, walkedContainer)
-		}
+		rawTarget = filepath.Join(containerResolved, rawTarget)
 	}
-
-	targetParts := make([]string, 0, len(targetRel))
-	for _, p := range targetRel {
-		if p != "" && p != "." {
-			targetParts = append(targetParts, p)
-		}
-	}
-
-	cur = walkedContainer
-	for idx, part := range targetParts {
-		if part == ".." {
-			cur = filepath.Dir(cur)
-			if !fsutil.IsWithinRoot(walkedContainer, cur) || !fsutil.IsWithinRoot(anchorResolved, cur) {
-				return "", wrapNitsError(fsutil.ErrPathEscapesRoot, "path %s escapes state container %s", target, walkedContainer)
-			}
-			continue
-		}
-		cur = filepath.Join(cur, part)
-		isLink, linkErr := isSymlinkOrJunction(cur)
-		if linkErr != nil {
-			return "", wrapNitsError(linkErr, "unable to inspect path component %s: %v", cur, linkErr)
-		}
-		if isLink {
-			return "", wrapNitsError(fsutil.ErrSymlinkOrJunction, "refusing to traverse or modify symlink or junction: %s", cur)
-		}
-		isLast := idx == len(targetParts)-1
-		if !isLast {
-			if cInfo, cErr := os.Stat(cur); cErr == nil && !cInfo.IsDir() {
-				return "", newNitsError("path component is not a directory: %s", cur)
-			}
-		}
-	}
-
-	resolved, err := fsutil.ResolvePathStrictCycles(cur)
+	resolved, err := fsutil.EnsureContained(containerResolved, rawTarget)
 	if err != nil {
-		return "", wrapNitsError(err, "unable to resolve path %s: %v", target, err)
+		return "", wrapNitsError(err, "path %s escapes state container %s: %v", target, containerResolved, err)
 	}
-	if !fsutil.IsWithinRoot(walkedContainer, resolved) || !fsutil.IsWithinRoot(anchorResolved, resolved) {
-		return "", wrapNitsError(fsutil.ErrPathEscapesRoot, "path %s resolves outside state container %s", target, walkedContainer)
+	if !fsutil.IsWithinRoot(anchorResolved, resolved) {
+		return "", wrapNitsError(fsutil.ErrPathEscapesRoot, "path %s resolves outside anchor %s", target, anchorResolved)
 	}
 	return resolved, nil
 }
 
-// MkdirContainedNoSymlinks creates directory downward from anchor one component at a time
-// using a Go 1.24 os.Root handle pinned to anchor with default 0o755 directory permissions,
-// strictly rejecting any symlink or NTFS junction or non-directory component encountered
-// before or after creation.
+// MkdirContainedNoSymlinks creates directory under anchor with default 0o755 permissions
+// after verifying containment.
 func MkdirContainedNoSymlinks(directory, anchor string) (string, error) {
 	return MkdirContainedNoSymlinksWithPerm(directory, anchor, 0o755)
 }
 
-// MkdirContainedNoSymlinksWithPerm creates directory downward from anchor one component at a time
-// using a Go 1.24 os.Root handle pinned to anchor with dirPerm (defaulting to 0o755 when 0),
-// strictly rejecting any symlink or NTFS junction or non-directory component encountered
-// before or after creation.
+// MkdirContainedNoSymlinksWithPerm creates directory under anchor with dirPerm
+// (defaulting to 0o755 when 0) after verifying containment.
 func MkdirContainedNoSymlinksWithPerm(directory, anchor string, dirPerm os.FileMode) (string, error) {
 	dirPerm = dirPerm.Perm()
 	if dirPerm == 0 {
@@ -761,125 +539,25 @@ func MkdirContainedNoSymlinksWithPerm(directory, anchor string, dirPerm os.FileM
 	if err != nil {
 		return "", wrapNitsError(err, "unable to resolve state anchor %s: %v", anchor, err)
 	}
-	anchorResolved, err := ensureAnchorDir(rawAnchor, dirPerm)
+	anchorResolved, err := fsutil.ResolveExistingPrefix(rawAnchor)
 	if err != nil {
-		return "", err
+		return "", wrapNitsError(err, "unable to resolve state anchor %s: %v", rawAnchor, err)
 	}
-
 	rawDir, err := config.ExpandUser(directory)
 	if err != nil {
 		return "", wrapNitsError(err, "unable to resolve directory %s: %v", directory, err)
 	}
-	var relParts []string
 	if !fsutil.IsAnchoredPath(directory) && !fsutil.IsAnchoredPath(rawDir) {
-		relParts = fsutil.SplitRawSegments(rawDir)
-	} else {
-		rawAnchorAbs, _ := filepath.Abs(rawAnchor)
-		var ok bool
-		relParts, ok = relativePartsLexical(rawDir, anchorResolved, rawAnchor, rawAnchorAbs)
-		if !ok {
-			return "", wrapNitsError(fsutil.ErrPathEscapesRoot, "directory %s escapes anchor %s", directory, anchorResolved)
-		}
+		rawDir = filepath.Join(anchorResolved, rawDir)
 	}
-
-	rootHandle, err := os.OpenRoot(anchorResolved)
+	cleanTarget, err := fsutil.EnsureContained(anchorResolved, rawDir)
 	if err != nil {
-		return "", wrapNitsError(err, "unable to open state anchor %s: %v", anchorResolved, err)
+		return "", wrapNitsError(err, "directory %s escapes anchor %s: %v", directory, anchorResolved, err)
 	}
-	defer rootHandle.Close()
-
-	checkSymlinkOrJunction := func(info os.FileInfo, fullSeg string) error {
-		if info != nil && info.Mode()&os.ModeSymlink != 0 {
-			return wrapNitsError(fsutil.ErrSymlinkOrJunction, "refusing to traverse or modify symlink or junction: %s", fullSeg)
-		}
-		isLink, linkErr := isSymlinkOrJunction(fullSeg)
-		if linkErr != nil {
-			return wrapNitsError(linkErr, "unable to inspect directory component %s: %v", fullSeg, linkErr)
-		}
-		if isLink {
-			return wrapNitsError(fsutil.ErrSymlinkOrJunction, "refusing to traverse or modify symlink or junction: %s", fullSeg)
-		}
-		return nil
+	if err := os.MkdirAll(cleanTarget, dirPerm); err != nil {
+		return "", wrapNitsError(err, "unable to create directory %s: %v", cleanTarget, err)
 	}
-
-	// Pass 1: validate every segment (including any popped by "..") inside rootHandle
-	// to reject escapes, existing symlinks/junctions, and non-directory components.
-	stack := make([]string, 0, len(relParts))
-	for _, part := range relParts {
-		if part == "" || part == "." {
-			continue
-		}
-		if part == ".." {
-			if len(stack) == 0 {
-				return "", wrapNitsError(fsutil.ErrPathEscapesRoot, "directory %s escapes anchor %s", directory, anchorResolved)
-			}
-			stack = stack[:len(stack)-1]
-			continue
-		}
-		stack = append(stack, part)
-		segSlash := strings.Join(stack, "/")
-		fullSeg := filepath.Join(anchorResolved, filepath.FromSlash(segSlash))
-
-		info, lstatErr := rootHandle.Lstat(segSlash)
-		switch {
-		case lstatErr == nil:
-			if err := checkSymlinkOrJunction(info, fullSeg); err != nil {
-				return "", err
-			}
-			if !info.IsDir() {
-				return "", newNitsError("path component is not a directory: %s", fullSeg)
-			}
-		case errors.Is(lstatErr, os.ErrNotExist):
-			if err := checkSymlinkOrJunction(nil, fullSeg); err != nil {
-				return "", err
-			}
-		default:
-			return "", wrapNitsError(lstatErr, "unable to inspect directory component %s: %v", fullSeg, lstatErr)
-		}
-	}
-
-	// Pass 2: create missing segments inside rootHandle one component at a time
-	// and re-verify via rootHandle.Lstat + isSymlinkOrJunction to eliminate TOCTOU.
-	for i := 0; i < len(stack); i++ {
-		segSlash := strings.Join(stack[:i+1], "/")
-		fullSeg := filepath.Join(anchorResolved, filepath.FromSlash(segSlash))
-
-		info, lstatErr := rootHandle.Lstat(segSlash)
-		switch {
-		case lstatErr == nil:
-			if err := checkSymlinkOrJunction(info, fullSeg); err != nil {
-				return "", err
-			}
-			if !info.IsDir() {
-				return "", newNitsError("path component is not a directory: %s", fullSeg)
-			}
-		case errors.Is(lstatErr, os.ErrNotExist):
-			if err := checkSymlinkOrJunction(nil, fullSeg); err != nil {
-				return "", err
-			}
-			if mkErr := rootHandle.Mkdir(segSlash, dirPerm); mkErr != nil && !errors.Is(mkErr, os.ErrExist) {
-				return "", wrapNitsError(mkErr, "unable to create directory %s: %v", fullSeg, mkErr)
-			}
-			reInfo, reErr := rootHandle.Lstat(segSlash)
-			if reErr != nil {
-				return "", wrapNitsError(reErr, "unable to inspect directory component %s: %v", fullSeg, reErr)
-			}
-			if err := checkSymlinkOrJunction(reInfo, fullSeg); err != nil {
-				return "", err
-			}
-			if !reInfo.IsDir() {
-				return "", newNitsError("path component is not a directory: %s", fullSeg)
-			}
-		default:
-			return "", wrapNitsError(lstatErr, "unable to inspect directory component %s: %v", fullSeg, lstatErr)
-		}
-	}
-
-	cur := anchorResolved
-	if len(stack) > 0 {
-		cur = filepath.Join(anchorResolved, filepath.FromSlash(strings.Join(stack, "/")))
-	}
-	verified, err := fsutil.EnsureContained(anchorResolved, cur)
+	verified, err := fsutil.EnsureContained(anchorResolved, cleanTarget)
 	if err != nil {
 		return "", wrapNitsError(err, "%v", err)
 	}
@@ -905,8 +583,8 @@ func WrapWriteError[E error](err error, useDomainErr bool, wrapDomain func(error
 }
 
 // WriteContainedMarkdownFile optionally creates parent directories under containmentRoot
-// without traversing symlinks or NTFS junctions and atomically writes text to targetPath
-// using default repo permissions (0o755 dirs, 0o644 files). Shared with internal/findings.
+// and atomically writes text to targetPath using default repo permissions (0o755 dirs, 0o644 files).
+// Shared with internal/findings.
 func WriteContainedMarkdownFile(
 	targetPath, containmentRoot, text string,
 	createParents bool,
@@ -916,14 +594,13 @@ func WriteContainedMarkdownFile(
 }
 
 // WriteContainedMarkdownFileWithPerm optionally creates parent directories under containmentRoot
-// with dirPerm (defaulting to 0o755 when 0) without traversing symlinks or NTFS junctions and
-// atomically writes text to targetPath with filePerm (defaulting to 0o644 when 0).
-// Shared with internal/findings.
+// with dirPerm (defaulting to 0o755 when 0) and atomically writes text to targetPath with filePerm
+// (defaulting to 0o644 when 0). Shared with internal/findings.
 func WriteContainedMarkdownFileWithPerm(
 	targetPath, containmentRoot, text string,
 	createParents bool,
 	dirPerm, filePerm os.FileMode,
-	checkLink func(string) (bool, error),
+	_ func(string) (bool, error),
 ) error {
 	dirPerm = dirPerm.Perm()
 	if dirPerm == 0 {
@@ -938,5 +615,9 @@ func WriteContainedMarkdownFileWithPerm(
 			return err
 		}
 	}
-	return fsutil.WriteContainedFileNoSymlinks(containmentRoot, targetPath, []byte(text), filePerm, checkLink)
+	verified, err := fsutil.EnsureContained(containmentRoot, targetPath)
+	if err != nil {
+		return wrapNitsError(err, "%v", err)
+	}
+	return fsutil.WriteFileAtomic(verified, []byte(text), filePerm)
 }

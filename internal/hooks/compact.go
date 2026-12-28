@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -12,7 +14,6 @@ import (
 	"github.com/mitchell-abbott/stewardkit/internal/checkbar"
 	"github.com/mitchell-abbott/stewardkit/internal/config"
 	"github.com/mitchell-abbott/stewardkit/internal/findings"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
 	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
 	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
 	"github.com/mitchell-abbott/stewardkit/internal/mdutil"
@@ -30,18 +31,9 @@ func resolveRequiredSkillReads(resolvedRepo string) []string {
 		{rel: "skills/steward-sweep/SKILL.md", name: "steward-sweep"},
 	}
 	out := make([]string, 0, len(candidates))
-	rootHandle, err := fsutil.OpenVerifiedDirRoot(resolvedRepo)
-	if err != nil {
-		for _, c := range candidates {
-			out = append(out, c.name)
-		}
-		return out
-	}
-	defer rootHandle.Close()
-
 	for _, c := range candidates {
-		info, lerr := rootHandle.Lstat(c.rel)
-		if lerr == nil && !fsutil.IsInfoSymlinkOrJunction(info) && info.Mode().IsRegular() {
+		info, err := os.Stat(filepath.Join(resolvedRepo, filepath.FromSlash(c.rel)))
+		if err == nil && info.Mode().IsRegular() {
 			out = append(out, c.rel)
 		} else {
 			out = append(out, c.name)
@@ -75,104 +67,6 @@ func collectCompactUserConfigWarnings(cfg *config.Config, opts CompactReminderOp
 		}
 	}
 	return out
-}
-
-var leadStopEventNames = map[string]bool{
-	"Stop":                  true,
-	"stop":                  true,
-	"agentStop":             true,
-	"post_cascade_response": true,
-}
-
-// IsLeadStopCapableFormat reports whether the harness wire format has a
-// lead-level Stop lifecycle event in HarnessHookRegistry() (explicitly excluding
-// subagent-only stop events such as subagentStop / subagent_stop).
-func IsLeadStopCapableFormat(format string) bool {
-	norm := strings.ToLower(strings.TrimSpace(format))
-	if norm == "" {
-		return false
-	}
-	for _, capEntry := range HarnessHookRegistry() {
-		if capEntry.Status != HarnessHookSupported {
-			continue
-		}
-		if !strings.EqualFold(strings.TrimSpace(capEntry.WireFormat), norm) {
-			continue
-		}
-		for _, ev := range capEntry.Events {
-			if leadStopEventNames[ev] {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// syncCoordinatorAckLatch persists the external coordinator pause-and-verify
-// latch (sweepreceipt.WriteCoordinatorAckPending) whenever pause-and-verify is
-// required under the active profile on SessionStart or PreCompact for a lead
-// session on a Stop-capable harness under coordinator_model_routing = "advisory".
-func syncCoordinatorAckLatch(
-	_ context.Context,
-	storeRepo string,
-	hasGitRepo bool,
-	cfg *config.Config,
-	opts CompactReminderOptions,
-	event string,
-	coordRec skills.CoordinatorRecommendation,
-) {
-	if cfg == nil || cfg.Mode == config.ModeExcluded || !hasGitRepo || strings.TrimSpace(storeRepo) == "" {
-		return
-	}
-	if strings.EqualFold(strings.TrimSpace(cfg.OrchestrationMode), "single-agent") {
-		return
-	}
-	if !strings.EqualFold(strings.TrimSpace(cfg.Specialists.CoordinatorModelRouting), "advisory") {
-		return
-	}
-	format := strings.ToLower(strings.TrimSpace(opts.Format))
-	if !IsLeadStopCapableFormat(format) {
-		return
-	}
-	if strings.TrimSpace(opts.AgentType) != "" {
-		return
-	}
-	if format == HookFormatAntigravity && isAntigravityNonLeadWorker(opts.Env, opts.ConversationID, false) {
-		return
-	}
-	ackPause := cfg.EffectiveCoordinatorAckPause()
-	switch ackPause {
-	case "off":
-		return
-	case "escalated":
-		if !strings.EqualFold(strings.TrimSpace(coordRec.Phase), "escalated") {
-			return
-		}
-	default:
-		// "always": require pause-and-verify on Turn 0 / compaction / escalation.
-	}
-	sessionID := strings.TrimSpace(opts.SessionID)
-	if sessionID == "" {
-		sessionID = strings.TrimSpace(opts.ConversationID)
-	}
-	_ = sweepreceipt.WriteCoordinatorAckPending(
-		storeRepo,
-		cfg.Mode,
-		sweepreceipt.CoordinatorAckPending{
-			SessionID: sessionID,
-			Format:    format,
-			Event:     event,
-			Phase:     coordRec.Phase,
-			Tier:      coordRec.Tier,
-			Effort:    coordRec.Effort,
-			Reason:    coordRec.Reason,
-		},
-		config.ResolveOptions{
-			HomeDir:  opts.HomeDir,
-			Env:      opts.Env,
-			Platform: opts.Platform,
-		},
-	)
 }
 
 func formatCompactReminderMarkdown(res *CompactReminderResult, userConfigWarnings []string) string {
@@ -777,7 +671,6 @@ func BuildCompactReminder(
 			KeptSecurityFindings:  keptSecurityFindings,
 		}, cfg, filteredTierMap, filterHarnesses)
 		coordRecPtr = &coordRec
-		syncCoordinatorAckLatch(ctx, storeRepo, gitTop != "", cfg, opts, event, coordRec)
 	}
 	userConfigWarnings := collectCompactUserConfigWarnings(cfg, opts)
 

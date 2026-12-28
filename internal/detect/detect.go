@@ -297,45 +297,18 @@ type WalkResult struct {
 	DetectedCompanionFormats []string
 }
 
-func pathExistsNoFollow(p string) bool {
-	_, err := os.Lstat(p)
+func pathExists(p string) bool {
+	_, err := os.Stat(p)
 	return err == nil
 }
 
-func isContainedRegularNonSymlink(root, relPath string) bool {
-	contained, err := fsutil.EnsureContained(root, relPath)
-	if err != nil {
-		return false
-	}
-	isLink, err := fsutil.IsSymlinkOrJunction(contained)
-	if err != nil || isLink {
-		return false
-	}
-	info, err := os.Lstat(contained)
-	if err != nil {
-		return false
-	}
-	return info.Mode().IsRegular()
-}
-
-func isContainedDirNonSymlink(root, relPath string) bool {
-	contained, err := fsutil.EnsureContained(root, relPath)
-	if err != nil {
-		return false
-	}
-	isLink, err := fsutil.IsSymlinkOrJunction(contained)
-	if err != nil || isLink {
-		return false
-	}
-	info, err := os.Lstat(contained)
-	if err != nil {
-		return false
-	}
-	return info.IsDir()
+func isRegularFile(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && info.Mode().IsRegular()
 }
 
 func hasReadme(root string) bool {
-	if isContainedRegularNonSymlink(root, "README.md") {
+	if isRegularFile(filepath.Join(root, "README.md")) {
 		return true
 	}
 	entries, err := os.ReadDir(root)
@@ -344,7 +317,7 @@ func hasReadme(root string) bool {
 	}
 	for _, entry := range entries {
 		if strings.EqualFold(entry.Name(), "readme.md") {
-			if isContainedRegularNonSymlink(root, entry.Name()) {
+			if isRegularFile(filepath.Join(root, entry.Name())) {
 				return true
 			}
 		}
@@ -353,9 +326,6 @@ func hasReadme(root string) bool {
 }
 
 func hasGitHubWorkflows(root string) bool {
-	if !isContainedDirNonSymlink(root, ".github/workflows") {
-		return false
-	}
 	wfDir := filepath.Join(root, ".github", "workflows")
 	entries, err := os.ReadDir(wfDir)
 	if err != nil {
@@ -366,16 +336,7 @@ func hasGitHubWorkflows(root string) bool {
 		if !strings.HasSuffix(lower, ".yml") && !strings.HasSuffix(lower, ".yaml") {
 			continue
 		}
-		entryPath := filepath.Join(wfDir, entry.Name())
-		isLink, err := fsutil.IsSymlinkOrJunction(entryPath)
-		if err != nil || isLink {
-			continue
-		}
-		info, err := os.Lstat(entryPath)
-		if err != nil {
-			continue
-		}
-		if info.Mode().IsRegular() {
+		if isRegularFile(filepath.Join(wfDir, entry.Name())) {
 			return true
 		}
 	}
@@ -385,20 +346,13 @@ func hasGitHubWorkflows(root string) bool {
 func inspectRuleFiles(root string) []ExistingRuleFile {
 	found := []ExistingRuleFile{}
 	for _, rel := range harnesses.AllRepoRuleCandidates() {
-		contained, err := fsutil.EnsureContained(root, rel)
-		if err != nil {
-			continue
-		}
-		isLink, err := fsutil.IsSymlinkOrJunction(contained)
-		if err != nil || isLink {
-			continue
-		}
-		info, err := os.Lstat(contained)
+		p := filepath.Join(root, rel)
+		info, err := os.Stat(p)
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
 		hasMarkers := false
-		if text, readErr := fsutil.ReadRegularUTF8InRoot(root, rel, MaxDetectReadBytes); readErr == nil {
+		if text, readErr := fsutil.ReadRegularUTF8Bounded(p, MaxDetectReadBytes); readErr == nil {
 			hasMarkers = markers.HasMarkers(text)
 		}
 		found = append(found, ExistingRuleFile{
@@ -411,7 +365,7 @@ func inspectRuleFiles(root string) []ExistingRuleFile {
 }
 
 func gitignoreHasLocalConfig(root string) bool {
-	text, err := fsutil.ReadRegularUTF8InRoot(root, ".gitignore", MaxDetectReadBytes)
+	text, err := fsutil.ReadRegularUTF8Bounded(filepath.Join(root, ".gitignore"), MaxDetectReadBytes)
 	if err != nil {
 		return false
 	}
@@ -618,15 +572,10 @@ func DiscoverTestsUniversal(root string, limits WalkLimits) WalkResult {
 			}
 
 			name := entry.Name()
+			if entry.Type()&os.ModeSymlink != 0 {
+				continue
+			}
 			entryPath := filepath.Join(cur.absDir, name)
-			isLink, linkErr := fsutil.IsSymlinkOrJunction(entryPath)
-			if linkErr != nil || isLink {
-				continue
-			}
-			info, lstatErr := os.Lstat(entryPath)
-			if lstatErr != nil {
-				continue
-			}
 
 			var relPosix string
 			if cur.relDir == "" {
@@ -635,7 +584,7 @@ func DiscoverTestsUniversal(root string, limits WalkLimits) WalkResult {
 				relPosix = cur.relDir + "/" + name
 			}
 
-			if info.IsDir() {
+			if entry.IsDir() {
 				if detectSkipDirs[name] {
 					continue
 				}
@@ -649,7 +598,7 @@ func DiscoverTestsUniversal(root string, limits WalkLimits) WalkResult {
 				continue
 			}
 
-			if !info.Mode().IsRegular() {
+			if !entry.Type().IsRegular() {
 				continue
 			}
 
@@ -665,7 +614,8 @@ func DiscoverTestsUniversal(root string, limits WalkLimits) WalkResult {
 				detectedCompanionsSet[compName] = true
 			}
 
-			if info.Size() > MaxDetectReadBytes {
+			info, infoErr := entry.Info()
+			if infoErr != nil || info.Size() > MaxDetectReadBytes {
 				continue
 			}
 
@@ -738,7 +688,7 @@ func DetectRepoOnboarding(ctx context.Context, repoRoot string, opts Options) (*
 			Err: err,
 		}
 	}
-	root, err := fsutil.ResolveDirStrictCycles(expandedRepo)
+	root, err := fsutil.ResolveExistingPrefix(expandedRepo)
 	if err != nil {
 		return nil, &DetectError{
 			Msg: fmt.Sprintf("unable to resolve repository directory %s: %v", repoRoot, err),
@@ -773,7 +723,7 @@ func DetectRepoOnboarding(ctx context.Context, repoRoot string, opts Options) (*
 				Err: hErr,
 			}
 		}
-		rh, hErr := fsutil.ResolveDirStrictCycles(expandedHome)
+		rh, hErr := fsutil.ResolveExistingPrefix(expandedHome)
 		if hErr != nil {
 			return nil, &DetectError{
 				Msg: fmt.Sprintf("unable to resolve home directory %s: %v", opts.HomeDir, hErr),
@@ -825,32 +775,32 @@ func DetectRepoOnboarding(ctx context.Context, repoRoot string, opts Options) (*
 
 	hasCodeowners := false
 	for _, cand := range codeownersCandidates {
-		if isContainedRegularNonSymlink(root, cand) {
+		if isRegularFile(filepath.Join(root, cand)) {
 			hasCodeowners = true
 			break
 		}
 	}
 	hasWorkflows := hasGitHubWorkflows(root)
-	hasGitattributes := isContainedRegularNonSymlink(root, ".gitattributes")
+	hasGitattributes := isRegularFile(filepath.Join(root, ".gitattributes"))
 	teamDetected := authorCount >= 2 || hasCodeowners
 
-	// 2. Existing config & harness rule files (read-only, no-follow)
-	hasStewardkitConfig := pathExistsNoFollow(filepath.Join(root, config.ConfigFilename))
-	hasLocalConfig := pathExistsNoFollow(filepath.Join(root, config.LocalConfigFilename))
+	// 2. Existing config & harness rule files (read-only)
+	hasStewardkitConfig := pathExists(filepath.Join(root, config.ConfigFilename))
+	hasLocalConfig := pathExists(filepath.Join(root, config.LocalConfigFilename))
 	existingRuleFiles := inspectRuleFiles(root)
 
 	// 3. Existing docs & .gitignore
 	hasReadmeFile := hasReadme(root)
 	existingDocs := map[string]bool{
-		"intent": isContainedRegularNonSymlink(root, "docs/intent.md") ||
-			isContainedDirNonSymlink(root, "docs/decisions"),
-		"how_it_works": isContainedRegularNonSymlink(root, "docs/how-it-works.md") ||
-			isContainedDirNonSymlink(root, "docs/architecture"),
-		"tests": isContainedRegularNonSymlink(root, "docs/tests.md") ||
-			isContainedDirNonSymlink(root, "docs/tests"),
-		"findings": isContainedRegularNonSymlink(root, "docs/findings.md") ||
-			isContainedDirNonSymlink(root, "docs/findings"),
-		"nits_dir": isContainedDirNonSymlink(root, "docs/nits"),
+		"intent": isRegularFile(filepath.Join(root, "docs", "intent.md")) ||
+			dirExistsSafe(filepath.Join(root, "docs", "decisions")),
+		"how_it_works": isRegularFile(filepath.Join(root, "docs", "how-it-works.md")) ||
+			dirExistsSafe(filepath.Join(root, "docs", "architecture")),
+		"tests": isRegularFile(filepath.Join(root, "docs", "tests.md")) ||
+			dirExistsSafe(filepath.Join(root, "docs", "tests")),
+		"findings": isRegularFile(filepath.Join(root, "docs", "findings.md")) ||
+			dirExistsSafe(filepath.Join(root, "docs", "findings")),
+		"nits_dir": dirExistsSafe(filepath.Join(root, "docs", "nits")),
 	}
 	gitignoreHasLocal := gitignoreHasLocalConfig(root)
 

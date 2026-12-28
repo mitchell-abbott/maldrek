@@ -9,7 +9,6 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/mitchell-abbott/stewardkit/internal/checks"
 	"github.com/mitchell-abbott/stewardkit/internal/config"
@@ -21,18 +20,9 @@ import (
 )
 
 const (
-	workflowPlanConfirmStopFileName = "plan_confirm_stop.json"
-	maxWorkflowHookReadBytes        = 256 << 10 // 256 KiB, matching sweepreceipt.maxWorkflowBytes
+	maxWorkflowHookReadBytes = 256 << 10 // 256 KiB, matching sweepreceipt.maxWorkflowBytes
+	maxGitignoreReadBytes    = 256 << 10 // 256 KiB per ignore file
 )
-
-// workflowPlanConfirmStopMarker records the latest lead Stop yield so that
-// same-turn `stewardkit workflow confirm` is blocked on Stop-capable harnesses
-// until the coordinator actually yields its turn to the user.
-type workflowPlanConfirmStopMarker struct {
-	BranchKey  string `json:"branch_key"`
-	PlanSHA256 string `json:"plan_sha256,omitempty"`
-	StoppedAt  string `json:"stopped_at"`
-}
 
 // isStewardkitWorkflowTamper unconditionally blocks `stewardkit workflow reset`
 // for all agent sessions (zero allow-once bypass; owner-terminal-only).
@@ -72,7 +62,8 @@ func hasStewardkitRemoveConfigFlag(rawArgs []string) bool {
 			removeConfig = parseStewardkitBoolFlagVal(val)
 			continue
 		}
-		if stewardkitValueFlags[tok] || (strings.HasPrefix(tok, "--") && stewardkitValueFlags[lower]) {
+		switch lower {
+		case "-c", "--repo", "--home", "--out", "--settings", "--format", "--mode", "--profile", "--reason", "--branch":
 			if i+1 < len(rawArgs) {
 				i++
 			}
@@ -189,7 +180,7 @@ func resolveWorkflowStoreLocationPureFS(
 	}
 	stateBase = filepath.Dir(filepath.Dir(filepath.Dir(repoDir)))
 	segments = []string{"stewardkit", "repos", repoID, "workflow"}
-	wfDir = fsutil.JoinPreservingRawSegments(repoDir, []string{"workflow"})
+	wfDir = filepath.Join(repoDir, "workflow")
 	return stateBase, segments, wfDir, true
 }
 
@@ -205,22 +196,12 @@ func readWorkflowStatePureFS(
 	if kerr != nil {
 		return nil, false, nil
 	}
-	stateBase, segments, _, ok := resolveWorkflowStoreLocationPureFS(resolvedRoot, cfg, opts)
+	_, _, wfDir, ok := resolveWorkflowStoreLocationPureFS(resolvedRoot, cfg, opts)
 	if !ok {
 		return nil, false, nil
 	}
-	wfRoot, wfAbs, err := fsutil.OpenVerifiedSegmentsInRoot(stateBase, segments)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, false, nil
-		}
-		return nil, false, err
-	}
-	defer wfRoot.Close()
-
-	fileName := branchKey + ".json"
-	fullPath := filepath.Join(wfAbs, fileName)
-	raw, rerr := fsutil.ReadRegularUTF8InOpenRoot(wfRoot, fileName, fullPath, maxWorkflowHookReadBytes)
+	fullPath := filepath.Join(wfDir, branchKey+".json")
+	raw, rerr := fsutil.ReadRegularUTF8Bounded(fullPath, maxWorkflowHookReadBytes)
 	if rerr != nil {
 		if errors.Is(rerr, os.ErrNotExist) {
 			return nil, false, nil
@@ -243,199 +224,192 @@ func readWorkflowStatePureFS(
 	return &st, true, nil
 }
 
-func workflowConfirmStopMarkerPath(branchKey string) string {
-	return "stop_" + branchKey + "_" + workflowPlanConfirmStopFileName
-}
-
-func readWorkflowConfirmStopMarkerPureFS(
-	resolvedRoot, branchKey string,
-	cfg *config.Config,
-	opts GuardOptions,
-) (*workflowPlanConfirmStopMarker, bool) {
-	stateBase, segments, _, ok := resolveWorkflowStoreLocationPureFS(resolvedRoot, cfg, opts)
-	if !ok || branchKey == "" {
-		return nil, false
-	}
-	wfRoot, wfAbs, err := fsutil.OpenVerifiedSegmentsInRoot(stateBase, segments)
-	if err != nil {
-		return nil, false
-	}
-	defer wfRoot.Close()
-
-	fileName := workflowConfirmStopMarkerPath(branchKey)
-	raw, rerr := fsutil.ReadRegularUTF8InOpenRoot(wfRoot, fileName, filepath.Join(wfAbs, fileName), 16<<10)
-	if rerr != nil {
-		return nil, false
-	}
-	var m workflowPlanConfirmStopMarker
-	if jerr := json.Unmarshal([]byte(raw), &m); jerr != nil {
-		return nil, false
-	}
-	return &m, true
-}
-
-// syncWorkflowPlanConfirmStopLatch records that the lead yielded its turn on a
-// Stop-capable harness while PlanConfirmPending was active, allowing the next
-// turn's `stewardkit workflow confirm` to proceed without same-turn self-confirm.
-func syncWorkflowPlanConfirmStopLatch(
-	resolvedRoot string,
-	cfg *config.Config,
-	opts GuardOptions,
-	effectiveFormat string,
-	leadStopAllowed bool,
-) {
-	if !leadStopAllowed || resolvedRoot == "" || cfg == nil || cfg.Mode == config.ModeExcluded {
-		return
-	}
-	wf := cfg.EffectiveWorkflow()
-	if wf.StateMachine == "off" || wf.PlanConfirmation == "off" {
-		return
-	}
-	if !IsLeadStopCapableFormat(effectiveFormat) {
-		return
-	}
-	_, branch := resolveBranchPureFS(resolvedRoot)
-	if branch == "" {
-		return
-	}
-	branchKey, err := sweepreceipt.SpecBranchKey(branch)
-	if err != nil {
-		return
-	}
-	state, found, rerr := readWorkflowStatePureFS(resolvedRoot, branch, cfg, opts)
-	if rerr != nil || !found || !state.PlanConfirmPending {
-		return
-	}
-	stateBase, segments, _, ok := resolveWorkflowStoreLocationPureFS(resolvedRoot, cfg, opts)
-	if !ok {
-		return
-	}
-	resolvedBase, err := fsutil.ValidateDirPathNoSymlinkLeaf(stateBase)
-	if err != nil {
-		return
-	}
-	wfRoot, _, err := fsutil.EnsureVerifiedSegmentsInRoot(resolvedBase, segments, 0o700)
-	if err != nil {
-		return
-	}
-	defer wfRoot.Close()
-	now := time.Now().UTC()
-	if opts.Now != nil {
-		now = opts.Now().UTC()
-	}
-	marker := workflowPlanConfirmStopMarker{
-		BranchKey:  branchKey,
-		PlanSHA256: state.PlanSHA256,
-		StoppedAt:  now.Format(time.RFC3339Nano),
-	}
-	payload, merr := prescreens.MarshalJSONNoEscape(marker)
-	if merr != nil {
-		return
-	}
-	if len(payload) == 0 || payload[len(payload)-1] != '\n' {
-		payload = append(payload, '\n')
-	}
-	relPath := path.Join(segments[0], segments[1], segments[2], segments[3], workflowConfirmStopMarkerPath(branchKey))
-	_ = fsutil.WriteFileAtomicInRoot(resolvedBase, relPath, payload, 0o600)
-}
-
-func checkWorkflowConfirmStopLatch(
-	shellCmds []parsedShellCmd,
-	resolvedRoot string,
-	cfg *config.Config,
-	event, effectiveFormat string,
-	opts GuardOptions,
-) *GuardDecision {
-	if !IsLeadStopCapableFormat(effectiveFormat) {
-		return nil
-	}
-	if cfg == nil || cfg.Mode == config.ModeExcluded || resolvedRoot == "" {
-		return nil
-	}
-	wf := cfg.EffectiveWorkflow()
-	if wf.StateMachine == "off" || wf.PlanConfirmation == "off" {
-		return nil
-	}
-	for _, sc := range shellCmds {
-		if sc.bin != "stewardkit" {
+// parseGitignoreLines converts a .gitignore / .git/info/exclude file into
+// ordered glob patterns scoped to dirPrefix ("" for repo root / info/exclude).
+func parseGitignoreLines(content, dirPrefix string) []string {
+	var out []string
+	lines := strings.Split(content, "\n")
+	for _, rawLine := range lines {
+		line := strings.TrimSuffix(rawLine, "\r")
+		// Trim unescaped trailing spaces/tabs per gitignore(5).
+		for len(line) > 0 && (line[len(line)-1] == ' ' || line[len(line)-1] == '\t') {
+			bs := 0
+			for i := len(line) - 2; i >= 0 && line[i] == '\\'; i-- {
+				bs++
+			}
+			if bs%2 == 1 {
+				break
+			}
+			line = line[:len(line)-1]
+		}
+		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		parsed := parseStewardkitCommand(sc.rawArgs)
-		if parsed.help || parsed.dryRun || len(parsed.positionals) < 2 {
-			continue
+		negated := false
+		if strings.HasPrefix(line, "!") {
+			negated = true
+			line = line[1:]
+			if line == "" {
+				continue
+			}
+		} else if strings.HasPrefix(line, `\#`) || strings.HasPrefix(line, `\!`) {
+			line = line[1:]
 		}
-		if !strings.EqualFold(parsed.positionals[0], "workflow") || !strings.EqualFold(parsed.positionals[1], "confirm") {
-			continue
-		}
-		branch := strings.TrimSpace(extractStewardkitBranchFlag(sc.rawArgs))
-		if branch == "" {
-			_, branch = resolveBranchPureFS(resolvedRoot)
-		}
-		if branch == "" {
-			continue
-		}
-		state, found, err := readWorkflowStatePureFS(resolvedRoot, branch, cfg, opts)
-		if err != nil {
-			return denyGuardDecision(
-				cfg.Mode,
-				event,
-				"workflow_plan_confirm_pending",
-				fmt.Sprintf("unable to inspect workflow state for %q before 'stewardkit workflow confirm' (%s); failing closed", prescreens.RedactSecretsInText(branch), prescreens.RedactSecretsInText(err.Error())),
-			)
-		}
-		if !found || !state.PlanConfirmPending {
-			continue
-		}
-		branchKey, kerr := sweepreceipt.SpecBranchKey(branch)
-		if kerr != nil {
-			continue
-		}
-		if marker, ok := readWorkflowConfirmStopMarkerPureFS(resolvedRoot, branchKey, cfg, opts); ok {
-			stoppedAt, sErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(marker.StoppedAt))
-			updatedAt, uErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(state.UpdatedAt))
-			if sErr == nil && uErr == nil && !stoppedAt.Before(updatedAt) && marker.PlanSHA256 == state.PlanSHA256 {
+		dirOnly := strings.HasSuffix(line, "/")
+		if dirOnly {
+			line = strings.TrimRight(line, "/")
+			if line == "" {
 				continue
 			}
 		}
-		return denyGuardDecision(
-			cfg.Mode,
-			event,
-			"workflow_plan_confirm_pending",
-			fmt.Sprintf(
-				"same-turn 'stewardkit workflow confirm' blocked on branch %q while plan_confirm_pending=true: present the workflow plan and end your turn (Stop event) so the owner can review before confirming, or have the owner run 'stewardkit workflow confirm --owner-approved' in their terminal",
-				prescreens.RedactSecretsInText(branch),
-			),
-		)
-	}
-	return nil
-}
-
-func extractStewardkitBranchFlag(rawArgs []string) string {
-	for i := 0; i < len(rawArgs); i++ {
-		tok := rawArgs[i]
-		if tok == "--" {
-			break
+		anchored := strings.HasPrefix(line, "/")
+		if anchored {
+			line = strings.TrimLeft(line, "/")
+		} else if strings.Contains(line, "/") {
+			anchored = true
 		}
-		if strings.EqualFold(tok, "--branch") {
-			if i+1 < len(rawArgs) {
-				return strings.TrimSpace(rawArgs[i+1])
+		if line == "" {
+			continue
+		}
+		var scoped string
+		if dirPrefix == "" {
+			if anchored {
+				scoped = line
+			} else {
+				scoped = "**/" + line
 			}
-			return ""
-		}
-		if rawName, val, hasEq := strings.Cut(tok, "="); hasEq && strings.EqualFold(rawName, "--branch") {
-			return strings.TrimSpace(val)
-		}
-		if stewardkitValueFlags[tok] || (strings.HasPrefix(tok, "--") && stewardkitValueFlags[strings.ToLower(tok)]) {
-			if i+1 < len(rawArgs) {
-				i++
+		} else {
+			if anchored {
+				scoped = dirPrefix + "/" + line
+			} else {
+				scoped = dirPrefix + "/**/" + line
 			}
 		}
+		if dirOnly {
+			scoped += "/**"
+		}
+		if negated {
+			out = append(out, "!"+scoped)
+		} else {
+			out = append(out, scoped)
+		}
 	}
-	return ""
+	return out
 }
 
-func isWorkflowExemptRelPath(rel string, cfg *config.Config, caseInsensitive bool, platform string) bool {
-	if cfg == nil || cfg.Mode != config.ModeProject {
+// isGitignoredLocalRelPath reports whether repo-relative path rel is ignored by
+// local .gitignore files or <gitDir>/info/exclude using pure bounded FS reads
+// (zero subprocesses). Hard non-exempt targets are NEVER exempt even if ignored.
+func isGitignoredLocalRelPath(
+	resolvedRoot string,
+	gitRoots guardGitControlRoots,
+	rel string,
+	cfg *config.Config,
+	caseInsensitive bool,
+	platform string,
+) bool {
+	if resolvedRoot == "" {
+		return false
+	}
+	raw := strings.TrimSpace(rel)
+	if raw == "" || strings.ContainsRune(raw, 0) || strings.HasPrefix(raw, "/") ||
+		(isWinPlatform(platform) && (strings.HasPrefix(raw, `\`) || (len(raw) >= 2 && raw[1] == ':'))) {
+		return false
+	}
+	cleaned := strings.Trim(strings.TrimPrefix(path.Clean(normalizeConfigRelPath(raw, platform)), "./"), "/")
+	if cleaned == "" || cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return false
+	}
+	// Step 1: Hard non-exempt denylist checked FIRST (never exempt even if gitignored).
+	base := path.Base(cleaned)
+	if strings.EqualFold(base, config.ConfigFilename) || strings.EqualFold(base, config.LocalConfigFilename) {
+		return false
+	}
+	for _, seg := range strings.Split(cleaned, "/") {
+		if strings.EqualFold(seg, ".git") {
+			return false
+		}
+	}
+	absTarget := filepath.Join(resolvedRoot, filepath.FromSlash(cleaned))
+	if gitRoots.GitDir != "" && fsutil.IsWithinRoot(gitRoots.GitDir, absTarget) {
+		return false
+	}
+	if gitRoots.GitCommonDir != "" && fsutil.IsWithinRoot(gitRoots.GitCommonDir, absTarget) {
+		return false
+	}
+	if cfg != nil && cfg.Mode == config.ModeProject {
+		for _, prot := range cfg.Bar.ProtectedFiles {
+			if pathMatchesProtectedEntry(cleaned, prot, caseInsensitive, platform) {
+				return false
+			}
+		}
+		if len(cfg.Bar.BlockedNewGlobs) > 0 {
+			if gitutil.CompileBlockedStagedGlobs(cfg.Bar.BlockedNewGlobs).Match(cleaned) {
+				return false
+			}
+		}
+	}
+
+	// Step 2: Assemble .git/info/exclude + root .gitignore + ancestor .gitignore files.
+	var patterns []string
+	if gitRoots.GitDir != "" {
+		if content, err := fsutil.ReadRegularUTF8Bounded(filepath.Join(gitRoots.GitDir, "info", "exclude"), maxGitignoreReadBytes); err == nil {
+			patterns = append(patterns, parseGitignoreLines(content, "")...)
+		}
+	}
+	if content, err := fsutil.ReadRegularUTF8Bounded(filepath.Join(resolvedRoot, ".gitignore"), maxGitignoreReadBytes); err == nil {
+		patterns = append(patterns, parseGitignoreLines(content, "")...)
+	}
+	dir := path.Dir(cleaned)
+	if dir != "." && dir != "" && dir != "/" {
+		parts := strings.Split(dir, "/")
+		var prefix string
+		for _, seg := range parts {
+			if prefix == "" {
+				prefix = seg
+			} else {
+				prefix += "/" + seg
+			}
+			giPath := filepath.Join(resolvedRoot, filepath.FromSlash(prefix), ".gitignore")
+			if content, err := fsutil.ReadRegularUTF8Bounded(giPath, maxGitignoreReadBytes); err == nil {
+				patterns = append(patterns, parseGitignoreLines(content, prefix)...)
+			}
+		}
+	}
+	if len(patterns) == 0 {
+		return false
+	}
+	return gitutil.CompileBlockedStagedGlobs(patterns).Match(cleaned)
+}
+
+func allInsideRepoPathsGitignored(
+	insideRepoPaths []string,
+	resolvedRoot string,
+	gitRoots guardGitControlRoots,
+	cfg *config.Config,
+	caseInsensitive bool,
+	platform string,
+) bool {
+	if len(insideRepoPaths) == 0 {
+		return false
+	}
+	for _, rel := range insideRepoPaths {
+		if !isGitignoredLocalRelPath(resolvedRoot, gitRoots, rel, cfg, caseInsensitive, platform) {
+			return false
+		}
+	}
+	return true
+}
+
+func isWorkflowExemptRelPath(
+	resolvedRoot string,
+	gitRoots guardGitControlRoots,
+	rel string,
+	cfg *config.Config,
+	caseInsensitive bool,
+	platform string,
+) bool {
+	if cfg == nil || cfg.Mode == config.ModeExcluded {
 		return false
 	}
 	raw := strings.TrimSpace(rel)
@@ -451,17 +425,26 @@ func isWorkflowExemptRelPath(rel string, cfg *config.Config, caseInsensitive boo
 	if strings.EqualFold(base, config.ConfigFilename) || strings.EqualFold(base, config.LocalConfigFilename) {
 		return false
 	}
-	for _, ex := range cfg.Bar.ExemptReviewFiles {
-		if pathMatchesProtectedEntry(cleaned, ex, caseInsensitive, platform) {
-			return true
+	if cfg.Mode == config.ModeProject {
+		for _, ex := range cfg.Bar.ExemptReviewFiles {
+			if pathMatchesProtectedEntry(cleaned, ex, caseInsensitive, platform) {
+				return true
+			}
 		}
 	}
-	return false
+	return isGitignoredLocalRelPath(resolvedRoot, gitRoots, cleaned, cfg, caseInsensitive, platform)
 }
 
-func hasNonExemptWorkflowRepoPaths(insideRepoPaths []string, cfg *config.Config, caseInsensitive bool, platform string) bool {
+func hasNonExemptWorkflowRepoPaths(
+	insideRepoPaths []string,
+	resolvedRoot string,
+	gitRoots guardGitControlRoots,
+	cfg *config.Config,
+	caseInsensitive bool,
+	platform string,
+) bool {
 	for _, rel := range insideRepoPaths {
-		if !isWorkflowExemptRelPath(rel, cfg, caseInsensitive, platform) {
+		if !isWorkflowExemptRelPath(resolvedRoot, gitRoots, rel, cfg, caseInsensitive, platform) {
 			return true
 		}
 	}
@@ -710,6 +693,8 @@ func evaluateWorkflowStateWithLoaded(
 
 func hasNonExemptStewardkitRepoWriteCmd(
 	shellCmds []parsedShellCmd,
+	resolvedRoot string,
+	gitRoots guardGitControlRoots,
 	cfg *config.Config,
 	opts GuardOptions,
 	caseInsensitive bool,
@@ -727,7 +712,7 @@ func hasNonExemptStewardkitRepoWriteCmd(
 			return true, true
 		}
 		for _, target := range cls.writeTargets {
-			if !isWorkflowExemptRelPath(target, cfg, caseInsensitive, opts.Platform) {
+			if !isWorkflowExemptRelPath(resolvedRoot, gitRoots, target, cfg, caseInsensitive, opts.Platform) {
 				return true, true
 			}
 		}
@@ -742,6 +727,7 @@ func checkPreToolUseWorkflowGate(
 	shellCmds []parsedShellCmd,
 	hasRepoWriteCmd bool,
 	resolvedRoot string,
+	gitRoots guardGitControlRoots,
 	cfg *config.Config,
 	opts GuardOptions,
 	caseInsensitive, nonGitGlobal bool,
@@ -753,9 +739,9 @@ func checkPreToolUseWorkflowGate(
 	if wf.StateMachine == "off" {
 		return nil, ""
 	}
-	hasNonExemptPaths := hasNonExemptWorkflowRepoPaths(insideRepoPaths, cfg, caseInsensitive, opts.Platform)
+	hasNonExemptPaths := hasNonExemptWorkflowRepoPaths(insideRepoPaths, resolvedRoot, gitRoots, cfg, caseInsensitive, opts.Platform)
 	gitMut := classifyWorkflowGitMutations(shellCmds)
-	sawStewardkitRepoWrite, hasNonExemptStewardkitWrite := hasNonExemptStewardkitRepoWriteCmd(shellCmds, cfg, opts, caseInsensitive)
+	sawStewardkitRepoWrite, hasNonExemptStewardkitWrite := hasNonExemptStewardkitRepoWriteCmd(shellCmds, resolvedRoot, gitRoots, cfg, opts, caseInsensitive)
 	exemptOnlyFallback := !sawStewardkitRepoWrite && hasRepoWriteCmd && len(insideRepoPaths) > 0 && !hasNonExemptPaths
 	isCodingAction := hasNonExemptPaths || hasNonExemptStewardkitWrite || gitMut.hasTreeMutator || (!sawStewardkitRepoWrite && hasRepoWriteCmd && !exemptOnlyFallback)
 	if !isCodingAction && !gitMut.hasCommit && !gitMut.hasStage {

@@ -97,24 +97,12 @@ func defaultCountSpecialistSkills(ctx context.Context, repoRoot string, opts con
 
 	seenCanonical := make(map[string]bool)
 
-	validateDirEntry := func(entry string) bool {
-		isLink, err := fsutil.IsSymlinkOrJunction(entry)
-		if err != nil {
-			return false
-		}
-		if isLink {
-			if _, err := fsutil.ResolvePathStrictCycles(entry); err != nil {
-				return false
-			}
-			if _, err := os.Stat(entry); err != nil {
-				return false
-			}
-		}
-		return dirExistsSafe(entry)
-	}
-
 	inspectSkillMD := func(skillMD, dirName string) {
-		canonical, err := fsutil.ResolvePathStrictCycles(skillMD)
+		canonical, err := filepath.EvalSymlinks(skillMD)
+		if err != nil {
+			return
+		}
+		canonical, err = filepath.Abs(canonical)
 		if err != nil {
 			return
 		}
@@ -166,7 +154,7 @@ func defaultCountSpecialistSkills(ctx context.Context, repoRoot string, opts con
 				continue
 			}
 			entryPath := filepath.Join(dir, name)
-			if !validateDirEntry(entryPath) {
+			if !dirExistsSafe(entryPath) {
 				continue
 			}
 			if skillMD := probeSkillMD(entryPath); skillMD != "" {
@@ -189,10 +177,10 @@ func defaultCountSpecialistSkills(ctx context.Context, repoRoot string, opts con
 			return 0, err
 		}
 		for _, sdir := range dirs.SpecialistSkillDirs {
-			if !validateDirEntry(sdir) {
+			if !dirExistsSafe(sdir) {
 				continue
 			}
-			resolvedSdir, err := fsutil.ResolveDirStrictCycles(sdir)
+			resolvedSdir, err := fsutil.ResolveExistingPrefix(sdir)
 			if err != nil {
 				continue
 			}

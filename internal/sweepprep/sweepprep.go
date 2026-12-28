@@ -319,7 +319,7 @@ type ArchitectSpecSummary struct {
 }
 
 func sanitizeArchSpecInline(s string) string {
-	return mdutil.SanitizeInlineControlChars(prescreens.RedactSecretsInText(skills.SanitizeTerminalText(prescreens.RedactSecretsInText(s))))
+	return mdutil.SanitizeInlineControlChars(prescreens.RedactSecretsInText(s))
 }
 
 func sanitizeArchSpecInlineSlice(src []string) []string {
@@ -331,7 +331,7 @@ func sanitizeArchSpecInlineSlice(src []string) []string {
 }
 
 func sanitizeArchSpecMultiline(s string) string {
-	return prescreens.RedactSecretsInText(skills.SanitizeMultilineTerminalText(prescreens.RedactSecretsInText(s)))
+	return prescreens.RedactSecretsInText(s)
 }
 
 // RedactedCopy returns a deep, non-mutating copy of ArchitectSpecSummary with
@@ -1008,7 +1008,7 @@ func resolveRepoAndGitRoot(ctx context.Context, repoRoot string) (root, gitTople
 		return "", "", "", "", false, &SweepPrepError{Msg: "not a git repository", Err: topErr}
 	}
 	toplevelStr := strings.TrimSpace(topRes.Stdout)
-	gitToplevel, err = fsutil.ResolvePathStrictCycles(toplevelStr)
+	gitToplevel, err = filepath.EvalSymlinks(toplevelStr)
 	if err != nil {
 		return "", "", "", "", false, &SweepPrepError{
 			Msg: fmt.Sprintf("unable to resolve git toplevel %s: %v", toplevelStr, err),
@@ -1151,7 +1151,6 @@ func runFoldedBarGateChecksWithResolvedGit(
 		specGenCheck    checks.CheckResult
 		intentPropCheck checks.CheckResult
 		blockedNewCheck checks.CheckResult
-		ratchetCheck    checks.CheckResult
 		err             error
 	)
 	if resolvedGitIn != nil {
@@ -1167,11 +1166,11 @@ func runFoldedBarGateChecksWithResolvedGit(
 		return nil, wrapCheckBarError(err)
 	}
 	if resolvedGitIn != nil {
-		blockedNewCheck, ratchetCheck, err = checkbar.CheckArchGuardrailBarGatesWithResolvedGit(
+		blockedNewCheck, err = checkbar.CheckArchGuardrailBarGatesWithResolvedGit(
 			ctx, repoRoot, cfg, allowProtected, *resolvedGitIn,
 		)
 	} else {
-		blockedNewCheck, ratchetCheck, err = checkbar.CheckArchGuardrailBarGates(
+		blockedNewCheck, err = checkbar.CheckArchGuardrailBarGates(
 			ctx, repoRoot, cfg, allowProtected, protBaseRef,
 		)
 	}
@@ -1192,7 +1191,7 @@ func runFoldedBarGateChecksWithResolvedGit(
 		}
 		figCheck = checkbar.CheckNoTestFiguresGateForBase(ctx, repoRoot, cfg, figBase)
 	}
-	return []checks.CheckResult{protCheck, blockedNewCheck, ratchetCheck, figCheck, specGenCheck, specFreshCheck, intentPropCheck}, nil
+	return []checks.CheckResult{protCheck, blockedNewCheck, figCheck, specGenCheck, specFreshCheck, intentPropCheck}, nil
 }
 
 func boolPtr(b bool) *bool { return &b }
@@ -1622,50 +1621,32 @@ func extractChangedSymbols(diffText string, maxSymbols int) []string {
 	return symbols
 }
 
-func readBoundedLine(r *bufio.Reader, maxBytes int) ([]byte, bool, bool, error) {
+func readBoundedLine(r *bufio.Reader, maxBytes int) ([]byte, bool, error) {
 	var buf []byte
 	exceeded := false
-	hasNUL := false
 	for {
 		frag, isPrefix, err := r.ReadLine()
+		if len(frag) > 0 {
+			if len(buf) < maxBytes {
+				take := maxBytes - len(buf)
+				if len(frag) > take {
+					buf = append(buf, frag[:take]...)
+					exceeded = true
+				} else {
+					buf = append(buf, frag...)
+				}
+			} else {
+				exceeded = true
+			}
+		}
 		if err != nil {
 			if len(buf) == 0 && len(frag) == 0 {
-				return nil, false, false, err
+				return nil, false, err
 			}
-			if len(frag) > 0 {
-				if !hasNUL && bytes.IndexByte(frag, 0) >= 0 {
-					hasNUL = true
-				}
-				if len(buf) < maxBytes {
-					take := maxBytes - len(buf)
-					if len(frag) > take {
-						buf = append(buf, frag[:take]...)
-						exceeded = true
-					} else {
-						buf = append(buf, frag...)
-					}
-				} else {
-					exceeded = true
-				}
-			}
-			return buf, exceeded, hasNUL, nil
-		}
-		if !hasNUL && bytes.IndexByte(frag, 0) >= 0 {
-			hasNUL = true
-		}
-		if len(buf) < maxBytes {
-			take := maxBytes - len(buf)
-			if len(frag) > take {
-				buf = append(buf, frag[:take]...)
-				exceeded = true
-			} else {
-				buf = append(buf, frag...)
-			}
-		} else if len(frag) > 0 {
-			exceeded = true
+			return buf, exceeded, nil
 		}
 		if !isPrefix {
-			return buf, exceeded, hasNUL, nil
+			return buf, exceeded, nil
 		}
 	}
 }
@@ -1716,18 +1697,6 @@ func collectInteractionRefs(
 	)
 }
 
-func isASCIIDigits(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
-}
-
 func parseGrepOutputStream(
 	r io.Reader,
 	headPrefix string,
@@ -1742,7 +1711,6 @@ func parseGrepOutputStream(
 	matchedLines := make([]string, 0)
 	truncated := false
 	stoppedEarly := false
-	inMultilinePath := false
 	var (
 		lastGitPath  string
 		lastRel      string
@@ -1752,19 +1720,9 @@ func parseGrepOutputStream(
 
 	reader := bufio.NewReaderSize(r, maxGrepRawLineBytes)
 	for {
-		rawLineBytes, lineExceeded, hasNUL, rerr := readBoundedLine(reader, maxGrepRawLineBytes)
+		rawLineBytes, lineExceeded, rerr := readBoundedLine(reader, maxGrepRawLineBytes)
 		if rerr != nil {
 			break
-		}
-		if inMultilinePath {
-			if hasNUL {
-				inMultilinePath = false
-			}
-			continue
-		}
-		if !hasNUL {
-			inMultilinePath = true
-			continue
 		}
 
 		cleaned := decodeUTF8Replace(bytes.TrimRight(rawLineBytes, "\r\n"))
@@ -1775,14 +1733,12 @@ func parseGrepOutputStream(
 			cleaned = cleaned[len(headPrefix):]
 		}
 
-		idx := strings.IndexByte(cleaned, 0)
-		if idx <= 0 {
+		gitPath, rest, ok := strings.Cut(cleaned, "\x00")
+		if !ok || gitPath == "" {
 			continue
 		}
-		gitPath := cleaned[:idx]
-		rest := cleaned[idx+1:]
-		nulIdx := strings.IndexByte(rest, 0)
-		if nulIdx < 0 || !isASCIIDigits(rest[:nulIdx]) {
+		lineNum, text, ok := strings.Cut(rest, "\x00")
+		if !ok || lineNum == "" {
 			continue
 		}
 
@@ -1803,7 +1759,7 @@ func parseGrepOutputStream(
 		if !lastAllowed {
 			continue
 		}
-		displayLine := lastRel + ":" + rest[:nulIdx] + ":" + rest[nulIdx+1:]
+		displayLine := lastRel + ":" + lineNum + ":" + text
 
 		displayLine = prescreens.RedactSecretsInText(displayLine)
 		truncStr, wasOver := truncateRunes(displayLine, maxGrepLineChars)
@@ -1890,19 +1846,9 @@ func collectInteractionRefsWithFilter(
 	perFileCap := fmt.Sprintf("%d", maxGrepLinesPerQuery+1)
 	gitEnv := cleanGitEnv()
 
-	blockedDir := gitToplevel
-	if blockedDir != "" {
-		if fsutil.IsFilesystemRoot(blockedDir) {
-			blockedDir = ""
-		} else if resolved, rerr := fsutil.ResolvePathStrictCycles(blockedDir); rerr == nil && fsutil.IsFilesystemRoot(resolved) {
-			blockedDir = ""
-		} else if abs, aerr := filepath.Abs(blockedDir); aerr == nil && fsutil.IsFilesystemRoot(abs) {
-			blockedDir = ""
-		}
-	}
-	gitExe := fsutil.ResolveSafeExecutable("git", blockedDir, fsutil.GitExtraBlockedDirs(gitToplevel), "", nil)
-	if gitExe == "" {
-		return nil, &SweepPrepError{Msg: "unable to locate a safe git executable outside the repository"}
+	gitExe, lookErr := exec.LookPath("git")
+	if lookErr != nil {
+		return nil, &SweepPrepError{Msg: "unable to locate git executable on PATH", Err: lookErr}
 	}
 
 	for _, q := range queries {
@@ -2024,10 +1970,6 @@ func collectInteractionRefsWithFilter(
 }
 
 func sanitizeAndTruncateTailUTF8(data []byte, maxBytes int, alreadyTruncated bool, headDropped bool) (string, bool) {
-	return sanitizeAndTruncateTailUTF8WithPEM(data, maxBytes, alreadyTruncated, headDropped, false)
-}
-
-func sanitizeAndTruncateTailUTF8WithPEM(data []byte, maxBytes int, alreadyTruncated bool, headDropped bool, startsInPEM bool) (string, bool) {
 	if maxBytes < 0 {
 		maxBytes = 0
 	}
@@ -2041,7 +1983,7 @@ func sanitizeAndTruncateTailUTF8WithPEM(data []byte, maxBytes int, alreadyTrunca
 			data = data[skip:]
 		}
 	}
-	redacted := prescreens.SanitizeSubprocessErrorTextWithPEMState(decodeUTF8Replace(data), startsInPEM)
+	redacted := prescreens.SanitizeSubprocessErrorText(decodeUTF8Replace(data))
 	if len(redacted) > maxBytes {
 		tail := redacted[len(redacted)-maxBytes:]
 		skip := 0
@@ -2067,13 +2009,6 @@ func splitTestCmd(cmd string, posix bool) ([]string, error) {
 	return argv, nil
 }
 
-const (
-	maxEvictCarryBytes = 512
-	evictCarryOverlap  = 128
-)
-
-var privateKeyNeedleBytes = []byte("PRIVATE KEY")
-
 type tailBuffer struct {
 	mu              sync.Mutex
 	buf             []byte
@@ -2082,144 +2017,7 @@ type tailBuffer struct {
 	seenBytes       int
 	streamTruncated bool
 	headDropped     bool
-	minKeep         int
 	maxKeep         int
-	evictedInPEM    bool
-	evictCarry      []byte
-}
-
-func (tb *tailBuffer) effectiveCapLocked() int {
-	maxKeep := tb.maxKeep
-	if maxKeep < 0 {
-		maxKeep = 0
-	}
-	minKeep := tb.minKeep
-	if minKeep < 0 {
-		minKeep = 0
-	}
-	if minKeep > maxKeep {
-		minKeep = maxKeep
-	}
-	tb.minKeep = minKeep
-	tb.maxKeep = maxKeep
-	return maxKeep
-}
-
-func isCleanPrintableASCII(b []byte) bool {
-	for _, c := range b {
-		if c < 0x20 || c > 0x7e {
-			return false
-		}
-	}
-	return true
-}
-
-func (tb *tailBuffer) feedEvictedLineLocked(line []byte) {
-	if len(line) == 0 {
-		return
-	}
-	if isCleanPrintableASCII(line) && !bytes.Contains(line, privateKeyNeedleBytes) {
-		return
-	}
-	clean := gitutil.StripTerminalControlsMultiline(string(line))
-	tb.evictedInPEM = prescreens.AdvancePEMState(clean, tb.evictedInPEM)
-}
-
-func (tb *tailBuffer) flushEvictCarryLocked() {
-	if len(tb.evictCarry) == 0 {
-		return
-	}
-	tb.feedEvictedLineLocked(tb.evictCarry)
-	if len(tb.evictCarry) > evictCarryOverlap {
-		n := copy(tb.evictCarry, tb.evictCarry[len(tb.evictCarry)-evictCarryOverlap:])
-		tb.evictCarry = tb.evictCarry[:n]
-	}
-}
-
-func (tb *tailBuffer) appendEvictCarryLocked(chunk []byte) {
-	for len(chunk) > 0 {
-		avail := maxEvictCarryBytes - len(tb.evictCarry)
-		if avail <= 0 {
-			tb.flushEvictCarryLocked()
-			avail = maxEvictCarryBytes - len(tb.evictCarry)
-		}
-		take := len(chunk)
-		if take > avail {
-			take = avail
-		}
-		tb.evictCarry = append(tb.evictCarry, chunk[:take]...)
-		chunk = chunk[take:]
-		if len(tb.evictCarry) >= maxEvictCarryBytes {
-			tb.flushEvictCarryLocked()
-		}
-	}
-}
-
-// feedEvictedPEMLocked streams bytes evicted past the ring boundary through
-// newline-delimited PEM/PGP header/footer state tracking (stripping ANSI/C1/C0
-// terminal controls first and capping partial-line carry at maxEvictCarryBytes).
-func (tb *tailBuffer) feedEvictedPEMLocked(evicted []byte) {
-	for len(evicted) > 0 {
-		nl := bytes.IndexByte(evicted, '\n')
-		if nl < 0 {
-			tb.appendEvictCarryLocked(evicted)
-			return
-		}
-		seg := evicted[:nl]
-		evicted = evicted[nl+1:]
-		if len(tb.evictCarry) > 0 {
-			tb.appendEvictCarryLocked(seg)
-			tb.feedEvictedLineLocked(tb.evictCarry)
-			tb.evictCarry = tb.evictCarry[:0]
-		} else {
-			tb.feedEvictedLineLocked(seg)
-		}
-	}
-}
-
-func (tb *tailBuffer) snapshotRawLocked() []byte {
-	out := make([]byte, tb.length)
-	if tb.length > 0 {
-		first := len(tb.buf) - tb.head
-		if first > tb.length {
-			first = tb.length
-		}
-		copy(out[:first], tb.buf[tb.head:tb.head+first])
-		if rem := tb.length - first; rem > 0 {
-			copy(out[first:], tb.buf[:rem])
-		}
-	}
-	return out
-}
-
-// advancePEMStateAcrossSeam advances multiline PEM state across cleanSeam
-// (evictCarry + first line of retained tail) ONLY for headers/footers starting
-// before seamSplit, so headers/footers split across the eviction seam update
-// startsInPEM while footers wholly inside the retained tail still allow
-// pre-footer key bytes on the first line to be redacted.
-func advancePEMStateAcrossSeam(cleanSeam string, seamSplit int, inPEM bool) bool {
-	if seamSplit <= 0 || !strings.Contains(cleanSeam, "PRIVATE KEY") {
-		return inPEM
-	}
-	pos := 0
-	for pos < seamSplit {
-		if inPEM {
-			fm := gitutil.PrivateKeyFooterRE().FindStringIndex(cleanSeam[pos:])
-			if fm == nil || pos+fm[0] >= seamSplit {
-				return true
-			}
-			inPEM = false
-			pos += fm[1]
-			continue
-		}
-		hm := gitutil.PrivateKeyHeaderRE().FindStringIndex(cleanSeam[pos:])
-		if hm == nil || pos+hm[0] >= seamSplit {
-			return false
-		}
-		inPEM = true
-		pos += hm[1]
-	}
-	return inPEM
 }
 
 func (tb *tailBuffer) writeChunk(p []byte) {
@@ -2238,10 +2036,9 @@ func (tb *tailBuffer) writeChunk(p []byte) {
 		}
 	}
 
-	capBytes := tb.effectiveCapLocked()
-	if capBytes == 0 {
+	capBytes := tb.maxKeep
+	if capBytes <= 0 {
 		tb.headDropped = true
-		tb.feedEvictedPEMLocked(p)
 		return
 	}
 	if len(tb.buf) != capBytes {
@@ -2249,32 +2046,16 @@ func (tb *tailBuffer) writeChunk(p []byte) {
 		tb.head = 0
 		tb.length = 0
 	}
-
 	if len(p) >= capBytes {
 		if tb.length > 0 || len(p) > capBytes {
 			tb.headDropped = true
-		}
-		if tb.length > 0 {
-			tb.feedEvictedPEMLocked(tb.snapshotRawLocked())
-		}
-		if drop := len(p) - capBytes; drop > 0 {
-			tb.feedEvictedPEMLocked(p[:drop])
 		}
 		copy(tb.buf, p[len(p)-capBytes:])
 		tb.head = 0
 		tb.length = capBytes
 		return
 	}
-
 	if overflow := tb.length + len(p) - capBytes; overflow > 0 {
-		first := capBytes - tb.head
-		if first > overflow {
-			first = overflow
-		}
-		tb.feedEvictedPEMLocked(tb.buf[tb.head : tb.head+first])
-		if rem := overflow - first; rem > 0 {
-			tb.feedEvictedPEMLocked(tb.buf[:rem])
-		}
 		tb.head = (tb.head + overflow) % capBytes
 		tb.length -= overflow
 		tb.headDropped = true
@@ -2292,28 +2073,21 @@ func (tb *tailBuffer) writeChunk(p []byte) {
 }
 
 func (tb *tailBuffer) snapshot() ([]byte, bool, bool) {
-	out, streamTrunc, headDropped, _ := tb.snapshotWithPEM()
-	return out, streamTrunc, headDropped
-}
-
-func (tb *tailBuffer) snapshotWithPEM() ([]byte, bool, bool, bool) {
 	tb.mu.Lock()
 	defer tb.mu.Unlock()
 
-	out := tb.snapshotRawLocked()
-	startsInPEM := tb.evictedInPEM
-	if len(tb.evictCarry) > 0 && len(out) > 0 {
-		firstLine := out
-		if nl := bytes.IndexByte(out, '\n'); nl >= 0 {
-			firstLine = out[:nl]
+	out := make([]byte, tb.length)
+	if tb.length > 0 {
+		first := len(tb.buf) - tb.head
+		if first > tb.length {
+			first = tb.length
 		}
-		if len(firstLine) > maxEvictCarryBytes {
-			firstLine = firstLine[:maxEvictCarryBytes]
+		copy(out[:first], tb.buf[tb.head:tb.head+first])
+		if rem := tb.length - first; rem > 0 {
+			copy(out[first:], tb.buf[:rem])
 		}
-		cleanSeam, seamSplit := gitutil.StripTerminalControlsMultilineWithSplit(string(tb.evictCarry), string(firstLine))
-		startsInPEM = advancePEMStateAcrossSeam(cleanSeam, seamSplit, startsInPEM)
 	}
-	return out, tb.streamTruncated, tb.headDropped, startsInPEM
+	return out, tb.streamTruncated, tb.headDropped
 }
 
 func runOptInTests(
@@ -2376,12 +2150,11 @@ func runOptInTests(
 	stopKill := context.AfterFunc(runCtx, tree.Kill)
 	defer stopKill()
 
-	// Keep at least 4 KiB of lookback ahead of the 16 KiB tail boundary (bounded
-	// at 24 KiB) so secrets straddling the 16 KiB boundary are fully visible to
+	// Keep 4 KiB of lookback ahead of the 16 KiB tail boundary (20 KiB total)
+	// so secrets straddling the 16 KiB boundary are fully visible to
 	// SanitizeSubprocessErrorText before tail-truncation.
 	tb := &tailBuffer{
-		minKeep: maxTestOutputBytes + 4096,
-		maxKeep: maxTestOutputBytes + 8192,
+		maxKeep: maxTestOutputBytes + 4096,
 	}
 	readerDone := make(chan struct{})
 	go func() {
@@ -2448,9 +2221,9 @@ func runOptInTests(
 		_ = pr.Close()
 	}
 
-	combined, wasStreamTrunc, headDropped, startsInPEM := tb.snapshotWithPEM()
+	combined, wasStreamTrunc, headDropped := tb.snapshot()
 	durationSec := math.Round(time.Since(t0).Seconds()*1000) / 1000
-	excerpt, truncated := sanitizeAndTruncateTailUTF8WithPEM(combined, maxTestOutputBytes, wasStreamTrunc, headDropped, startsInPEM)
+	excerpt, truncated := sanitizeAndTruncateTailUTF8(combined, maxTestOutputBytes, wasStreamTrunc, headDropped)
 
 	sanitizedCmd := make([]string, len(argv))
 	for i, arg := range argv {

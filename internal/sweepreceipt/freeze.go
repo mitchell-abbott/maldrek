@@ -74,33 +74,6 @@ type FreezeOptions struct {
 	Now               func() time.Time  `json:"-"`
 }
 
-// RedactedCopy returns a non-mutating copy of FreezeOptions with defense-in-depth
-// secret redaction applied to all serialized string fields.
-func (o *FreezeOptions) RedactedCopy() FreezeOptions {
-	if o == nil {
-		return FreezeOptions{}
-	}
-	return FreezeOptions{
-		BaseRef:           prescreens.RedactSecretsInText(o.BaseRef),
-		Branch:            prescreens.RedactSecretsInText(o.Branch),
-		HeadSHA:           prescreens.RedactSecretsInText(o.HeadSHA),
-		NonExemptTreeHash: prescreens.RedactSecretsInText(o.NonExemptTreeHash),
-		Reason:            prescreens.RedactSecretsInText(o.Reason),
-		HomeDir:           prescreens.RedactSecretsInText(o.HomeDir),
-		Config:            o.Config,
-		Env:               o.Env,
-		Platform:          o.Platform,
-		Now:               o.Now,
-	}
-}
-
-// MarshalJSON serializes FreezeOptions using SetEscapeHTML(false) and
-// defense-in-depth secret redaction.
-func (o FreezeOptions) MarshalJSON() ([]byte, error) {
-	type freezeOptionsAlias FreezeOptions
-	return prescreens.MarshalJSONNoEscape(freezeOptionsAlias(o.RedactedCopy()))
-}
-
 // FreezeResult is the structured result returned by AcquireFreeze,
 // ReleaseFreeze, and ReadFreezeState.
 type FreezeResult struct {

@@ -110,7 +110,7 @@ func (r *repoReader) readFile(relPath string) (string, error) {
 	if cached, ok := r.cache[relPath]; ok {
 		return cached, nil
 	}
-	content, err := fsutil.ReadRegularUTF8InOpenRoot(r.rootHandle, relPath, relPath, maxDocFileBytes)
+	content, err := fsutil.ReadRegularUTF8InRoot(r.rootHandle.Name(), relPath, maxDocFileBytes)
 	if err != nil {
 		return "", err
 	}
@@ -189,7 +189,7 @@ func CheckDocsParity(repoPath string) (ParityReport, error) {
 	if strings.TrimSpace(repoPath) == "" {
 		return ParityReport{}, errors.New("--repo path must not be empty")
 	}
-	resolvedRepo, err := fsutil.ResolveDirStrictCycles(repoPath)
+	resolvedRepo, err := fsutil.ResolveExistingPrefix(repoPath)
 	if err != nil {
 		return ParityReport{}, fmt.Errorf("resolve repo directory %s: %w", repoPath, err)
 	}

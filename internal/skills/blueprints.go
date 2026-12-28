@@ -245,6 +245,7 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 			"Enforce StewardKit's exact 7-item Bar — only keep findings that are: (1) bugs/regressions/edge-case crashes, (2) bad/noisy/missing alerts or misleading diagnostics, (3) security/safety/containment bypasses, (4) wrong or drifted docs, (5) doc-reading tests when tests.check_doc_readers is enabled, (6) missing docs.tests 1:1 parity when bar.require_tests_doc_parity is enabled, or (7) avoidable manual steps.",
 			"Route pure style, naming, or non-Bar polish items to docs.nits_dir/<category>.md instead of inflating findings.",
 			"Group repeated instances of the same defect into a single root-cause failure class so fixes eliminate the entire class in one round.",
+			"Self-detect and immediately stop/flag loops, fragile heuristics, English/language semantics, synthetic edge-case arms races, or adversarial/red-hat theater before filing findings or requesting rework.",
 			"Whenever reporting a class-level Bar finding (path normalization, containment, validation, redaction, parsing, auth/guard/error checks), inspect upfront-provided repo-wide grep/file-list outputs for sibling sinks in the same package/surface and enumerate EVERY affected sibling site in the initial report — never report 1 hunk site and leave identical siblings for the next round.",
 			"Cite exact file paths, line numbers, symbols, and concrete failure scenarios for every finding.",
 			"When an `## Architect Spec Contract` section is attached to the review brief, cross-check the implementation against it alongside docs.intent and flag silent architectural, interface, schema, config, or statechart drift as a Bar finding.",
@@ -287,29 +288,29 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 		RecommendedEffort:    config.EffortHigh,
 		MinModelTier:         config.ModelTierFlagship,
 		MinEffort:            config.EffortHigh,
-		Mission:              "Conduct adversarial, threat-model-driven security audits using STRIDE and OWASP/CWE methodology over the diff and its trust boundaries, producing zero-ambiguity severity tallies and exploit-grounded remediations.",
+		Mission:              "Conduct real-scenario, threat-model-driven security audits using STRIDE and OWASP/CWE methodology over the diff and its real repository and developer-workflow trust boundaries (secrets/credentials, config/mode isolation, CI supply-chain, command/template/Markdown/terminal injection, permissions, and '..' path containment), producing zero-ambiguity severity tallies and exploit-grounded remediations.",
 		CoreMethodology: []string{
 			"Map trust boundaries, attacker-controlled inputs, privileged sinks, and sensitive data flows across the diff and its callers.",
 			"Apply STRIDE (Spoofing, Tampering, Repudiation, Information Disclosure, Denial of Service, Elevation of Privilege) and OWASP Top 10 / CWE checklists systematically.",
-			"Trace full source-to-sink paths before reporting; verify whether existing sanitization, path/root containment, or authorization checks can be bypassed via encoding, symlinks, junctions, race conditions, or alternate code paths.",
+			"Trace full source-to-sink paths before reporting; verify whether existing sanitization, path/root containment, or authorization checks can be bypassed via encoding, '..' path traversal, or alternate code paths.",
 			"Whenever reporting a class-level security finding (path normalization, containment, validation, redaction, parsing, auth/guard/error checks), inspect upfront-provided repo-wide grep/file-list outputs for sibling sinks in the same package/surface and enumerate EVERY affected sibling site in the initial report — never report 1 hunk site and leave identical siblings for the next round.",
 			"Verify pre-release security gate readiness: any release requires all 0s (0 Critical | 0 High | 0 Medium | 0 Low) from a fresh audit after the final fix.",
 		},
 		FailureModes: []string{
-			"Path traversal, symlink/NTFS-junction escape, TOCTOU check-then-act races, or non-atomic writes outside root containment.",
+			"Path traversal ('..' escape) or non-atomic writes outside root containment.",
 			"Command/shell injection, argument injection (leading '-' flags), SQL/NoSQL/template/prompt injection, or XSS/CSRF/SSRF.",
 			"Authentication/authorization bypass, IDOR, cross-tenant data leakage, privilege escalation, or fail-open policy defaults.",
 			"Secret/credential/PII leakage in logs, errors, diffs, rendered packets, or git history; weak crypto or hardcoded keys.",
-			"Denial of Service via ReDoS (catastrophic regex backtracking), unbounded file/HTTP reads, zip/YAML bombs, or FIFO/device blocking.",
+			"Denial of Service via ReDoS (catastrophic regex backtracking), unbounded file/HTTP reads, or zip/YAML bombs.",
 		},
 		SecurityPerfChecks: []string{
 			"Verify all regular expressions run in linear time (non-backtracking or bounded patterns) with zero catastrophic-backtracking risk on attacker input.",
-			"Verify all filesystem reads/writes are size-bounded, reject FIFOs/devices/symlinks/junctions, and use atomic temp+sync+rename.",
+			"Verify all filesystem reads/writes are size-bounded, enforce '..' path containment, and use atomic temp+sync+rename.",
 			"Verify all subprocess invocations use explicit argv slices (no shell interpolation), safe '--' separators, and context timeouts.",
 			"Verify secret redaction covers error strings, URL userinfo credentials, private key blocks, and API tokens.",
 		},
 		VerificationIdioms: []string{
-			"Require negative security tests pinning every discovered vulnerability class (traversal, symlink/junction, FIFO, secret leak, injection, authz bypass).",
+			"Require negative security tests pinning every discovered vulnerability class (traversal, secret leak, injection, authz bypass).",
 			"Verify security controls work identically across POSIX and Windows path/permission models.",
 		},
 		WorkflowGuardrails: []string{
@@ -380,6 +381,7 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 			"On Round 2+ pre-commit fix-verification triage: confirm each kept finding was fixed across the ENTIRE failure class (not patched at one call site), require a complete `Sibling-Class Coverage Table` across all sibling sinks/callers in the touched package/surface and return **FAIL** on any partial single-site patch before stamping `fix-verify --siblings-checked <N>`, confirm a regression test pins the failure class, verify no new regressions or same-spot conflicts were introduced, and verify safety guards were never weakened.",
 			"When an `## Architect Spec Contract` section is attached to the review brief, verify fixes and findings stay aligned with it (or flag unapproved drift alongside docs.intent).",
 			"Escalate same-spot conflicts (where fixing finding A re-opens finding B) so both regression test sets pass simultaneously and the design tradeoff is recorded in docs.how_it_works.",
+			"Self-detect and drop/flag loops, fragile heuristics, English/language semantics, synthetic edge-case arms races, or adversarial/red-hat theater upfront — without forcing the owner to play \"20 questions\".",
 		},
 		FailureModes: []string{
 			"Rubber-stamping false positives or dropping genuine security/correctness bugs without tracing the code path.",
@@ -514,7 +516,7 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 			"Mixing behavioral feature changes or bug fixes into a lossless refactoring pass instead of isolating behavior-preserving edits.",
 		},
 		SecurityPerfChecks: []string{
-			"Preserve every security boundary (path/root containment, symlink/NTFS-junction rejection, bounded reads, secret redaction, linear-time regex patterns, shell-free exec) verbatim across extracted helpers and simplified control flow.",
+			"Preserve every security boundary (path/root containment, bounded reads, secret redaction, linear-time regex patterns, shell-free exec) verbatim across extracted helpers and simplified control flow.",
 			"Verify simplified code does not regress algorithmic complexity, memory allocations, concurrency/race safety, or file-descriptor cleanup on all return paths.",
 		},
 		VerificationIdioms: []string{
@@ -559,7 +561,7 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 		},
 		SecurityPerfChecks: []string{
 			"Use linear-time regex engines/patterns (zero ReDoS), explicit argv execution (zero shell injection), and strict input/size bounds.",
-			"Contain all repo/cache file I/O against symlink/junction escapes and FIFO/device blocking; redact secrets before logging or rendering diagnostics.",
+			"Contain all repo/cache file I/O against '..' path escapes; redact secrets before logging or rendering diagnostics.",
 			"Keep hot paths allocation-conscious, sort outputs deterministically, and verify concurrency safety under race detection.",
 		},
 		VerificationIdioms: []string{
@@ -780,7 +782,7 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 			"Leaving stale test entries out of sync with docs.tests when bar.require_tests_doc_parity is enabled.",
 		},
 		SecurityPerfChecks: []string{
-			"Include negative security tests for every trust boundary (path traversal, symlink/junction, FIFO non-blocking, secret redaction, fail-closed errors).",
+			"Include negative security tests for every trust boundary (path traversal, secret redaction, fail-closed errors).",
 			"Keep test suites fast and bounded so developers and CI run them continuously with race detection enabled.",
 		},
 		VerificationIdioms: []string{
@@ -860,18 +862,33 @@ func IsSDLCOnlyDomain(domain string) bool {
 	return ok && bp.Kind == DomainKindSDLC
 }
 
+const (
+	universalAntiAdversarialGuardrail   = "Real-Scenario Product Scope, Anti-Adversarial Boundary, & Self-Detecting Safety Rule: anchor work strictly in real developer-workflow scenarios (when a guard blocks you, understand why and honor the plugin's intent and user config — never hunt for workarounds, hacks, or escape paths around a block); reject hostile-repo red-hat theater (local symlink-swap TOCTOU, committed FIFOs/devices, trojan PATH binaries, untrusted git config/fsmonitor, Windows UNC/ADS fuzzing, cross-repo evasion, git-flag smuggling); proactively self-detect and immediately stop/flag to the owner whenever a thread, review, triage, audit, or fix is chasing loops, fragile heuristics, English/language semantics, synthetic edge-case arms races, or adversarial/red-hat scenarios — without forcing the owner to play \"20 questions\"."
+	universalConfigSovereigntyGuardrail = "User Config Sovereignty & Zero Added Friction: always conform strictly to user-configured settings across every mode, profile, and override; never introduce unnecessary blocking gates, false-positive friction on normal developer workflows, or unrequested owner-intervention pauses."
+)
+
+func applyUniversalBlueprintGuardrails(bp DomainBlueprint) DomainBlueprint {
+	if !slices.Contains(bp.WorkflowGuardrails, universalAntiAdversarialGuardrail) {
+		bp.WorkflowGuardrails = append(bp.WorkflowGuardrails, universalAntiAdversarialGuardrail)
+	}
+	if !slices.Contains(bp.WorkflowGuardrails, universalConfigSovereigntyGuardrail) {
+		bp.WorkflowGuardrails = append(bp.WorkflowGuardrails, universalConfigSovereigntyGuardrail)
+	}
+	return bp
+}
+
 // BlueprintForDomain returns the embedded DomainBlueprint for any canonical
 // domain, or a structured custom-domain rubric for any other valid domain slug.
 func BlueprintForDomain(domain string) DomainBlueprint {
 	norm := strings.ToLower(strings.TrimSpace(domain))
 	if bp, ok := canonicalBlueprints[norm]; ok {
-		return cloneBlueprint(bp)
+		return applyUniversalBlueprintGuardrails(cloneBlueprint(bp))
 	}
 	if norm == "" {
 		norm = "custom"
 	}
 	title := formatDomainTitle(norm)
-	return DomainBlueprint{
+	return applyUniversalBlueprintGuardrails(DomainBlueprint{
 		Domain:               norm,
 		Title:                title + " Specialist",
 		Kind:                 DomainKindCustom,
@@ -905,7 +922,7 @@ func BlueprintForDomain(domain string) DomainBlueprint {
 			"Before writing a class fix, enumerate every sibling sink/caller in the touched package/surface, fix every affected sibling in one round, and return a `Sibling-Class Coverage Table` (`Sink / File:Line | Fixed / Already Covered / N/A + proof`); fail closed on Round 2+ fix-verify (`--siblings-checked`).",
 			"Route non-Bar polish items to docs.nits_dir/<category>.md and never weaken safety guards.",
 		},
-	}
+	})
 }
 
 func formatDomainTitle(slug string) string {
@@ -1041,6 +1058,8 @@ func RenderTailorBrief(opts TailorBriefOptions) (string, error) {
 	b.WriteString("- **Stack-Grounding Mandate**: Anchor invariants, idioms, failure modes, and verification commands directly to this repository's detected languages, runtimes, manifests, dependencies, and configured test command.\n")
 	b.WriteString("- **Secret & Hygiene Mandate**: Never embed credentials, tokens, private keys, or machine-local secret paths in the tailored skill.\n")
 	b.WriteString("- **Hard-Ban Fidelity**: Preserve all StewardKit Hard Bans (read-only reviewer discipline, no un-swept post-sweep pushes, mandatory independent triage & Round 2+ fix verification, no unapproved edits to `bar.protected_files`, and never weakening safety guards).\n")
+	fmt.Fprintf(&b, "- **%s**\n", universalAntiAdversarialGuardrail)
+	fmt.Fprintf(&b, "- **%s**\n", universalConfigSovereigntyGuardrail)
 	b.WriteString("- **Whole-Class Sibling-Sink Mandate**: During reviews, fix briefs, and class fixes, enumerate every sibling sink/caller sharing the failure class in the touched package/surface (never reporting or patching only 1 hunk site), return a `Sibling-Class Coverage Table` (`Sink / File:Line | Fixed / Already Covered / N/A + proof`), and enforce fail-closed Round 2+ pre-commit fix-verification (`--siblings-checked`).\n")
 	b.WriteString("- **Comprehensive, Complete, and Exhaustive Within Scope (Hard Rule)**: Cover 100% of `<base>..HEAD` / task scope plus direct affected callers, wire formats, and config combinations with zero sampling and zero early stopping; do not blanket-hunt unrelated untouched legacy code.\n")
 	b.WriteString("- **Zero-Compaction Chunked Context Dispatch & Exact `tier_map` Primary Model Adherence**: Split large audits, reviews, and coding slices into focused small-context lanes with exact target files instead of dumping monolithic bundles, and dispatch the exact primary `tier_map` model/effort for each tier/domain.\n")

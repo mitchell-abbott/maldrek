@@ -4,8 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
-	"path"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -24,11 +25,6 @@ import (
 )
 
 const (
-	maxShellRecursionDepth    = 4
-	maxParsedShellCommands    = 256
-	maxASTWalkNodes           = 32768
-	maxShellRecursions        = 64
-	maxNestedPayloadBytes     = 2 << 20
 	maxGuardResolvedPaths     = 512
 	maxGuardResolvedPathBytes = 2 << 20
 )
@@ -99,30 +95,6 @@ var (
 		"pre_run_command":      true,
 	}
 
-	shellWrapperBins = map[string]bool{
-		"command": true,
-		"builtin": true,
-		"exec":    true,
-		"env":     true,
-		"sudo":    true,
-	}
-
-	posixSubshellBins = map[string]bool{
-		"sh":   true,
-		"bash": true,
-		"zsh":  true,
-		"dash": true,
-		"ksh":  true,
-		"ash":  true,
-	}
-
-	nonBashSubshellBins = map[string]bool{
-		"fish":       true,
-		"pwsh":       true,
-		"powershell": true,
-		"cmd":        true,
-	}
-
 	gitGlobalFlagsWithArg = map[string]bool{
 		"-c":             true,
 		"-C":             true,
@@ -179,12 +151,13 @@ var (
 		"comment": true,
 		"review":  true,
 	}
+
+	stewardkitSubcmdClassifiers = map[string]stewardkitSubcmdClassifier{}
 )
 
 type parsedGitCmd struct {
 	subcmd      string
 	subArgs     []string
-	workDirs    []string
 	configPairs []string
 }
 
@@ -192,12 +165,9 @@ type parsedShellCmd struct {
 	bin            string
 	gitSub         string
 	gitArgs        []string
-	gitWorkDirs    []string
 	gitConfigPairs []string
 	envVars        []string
 	rawArgs        []string
-	inTestCmd      bool
-	testCmdRepoArg string
 }
 
 type requiredAllowOnce struct {
@@ -205,6 +175,8 @@ type requiredAllowOnce struct {
 	rule   string
 	reason string
 }
+
+type guardGitControlRoots = gitutil.GitControlDirs
 
 func isCaseInsensitivePlatform(platform string) bool {
 	p := strings.ToLower(strings.TrimSpace(platform))
@@ -214,26 +186,16 @@ func isCaseInsensitivePlatform(platform string) bool {
 	return p == "darwin" || p == "windows" || p == "win32"
 }
 
-func isASCIIAlphaByte(b byte) bool {
-	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
-}
-
 func allowGuardDecision(mode, event, reason, additionalContext string, allowOnceConsumed bool) *GuardDecision {
-	var hso *ClaudeHookSpecificOutput
-	switch event {
-	case GuardEventPreToolUse:
-		hso = &ClaudeHookSpecificOutput{
+	redReason := prescreens.RedactSecretsInText(reason)
+	redAddCtx := prescreens.RedactSecretsInText(additionalContext)
+	var hookOut *ClaudeHookSpecificOutput
+	if redAddCtx != "" {
+		hookOut = &ClaudeHookSpecificOutput{
 			HookEventName:            event,
 			PermissionDecision:       GuardDecisionAllow,
-			PermissionDecisionReason: reason,
-			AdditionalContext:        additionalContext,
-		}
-	case GuardEventPostToolUse:
-		if additionalContext != "" {
-			hso = &ClaudeHookSpecificOutput{
-				HookEventName:     event,
-				AdditionalContext: additionalContext,
-			}
+			PermissionDecisionReason: redReason,
+			AdditionalContext:        redAddCtx,
 		}
 	}
 	return &GuardDecision{
@@ -241,247 +203,111 @@ func allowGuardDecision(mode, event, reason, additionalContext string, allowOnce
 		Mode:               mode,
 		Event:              event,
 		Decision:           GuardDecisionAllow,
-		Reason:             reason,
-		AdditionalContext:  additionalContext,
+		Reason:             redReason,
+		AdditionalContext:  redAddCtx,
 		AllowOnceConsumed:  allowOnceConsumed,
-		HookSpecificOutput: hso,
+		HookSpecificOutput: hookOut,
 	}
 }
 
 func denyGuardDecision(mode, event, rule, reason string) *GuardDecision {
+	redReason := prescreens.RedactSecretsInText(reason)
 	return &GuardDecision{
-		OK:       false,
+		OK:       true,
 		Mode:     mode,
 		Event:    event,
 		Decision: GuardDecisionDeny,
 		Rule:     rule,
-		Reason:   reason,
+		Reason:   redReason,
 		HookSpecificOutput: &ClaudeHookSpecificOutput{
 			HookEventName:            event,
 			PermissionDecision:       GuardDecisionDeny,
-			PermissionDecisionReason: reason,
+			PermissionDecisionReason: redReason,
 		},
 	}
 }
 
-const maxPatchScanBytes = 4 << 20
+// ---------------------------------------------------------------------------
+// File-write & patch target extraction
+// ---------------------------------------------------------------------------
 
-var (
-	codexPatchHeaderPrefixes = []string{
-		"*** Update File:",
-		"*** Add File:",
-		"*** Delete File:",
-		"*** Move to:",
-	}
-	unifiedPatchHeaderPrefixes = []string{
-		"+++ ",
-		"--- ",
-		"rename from ",
-		"rename to ",
-		"copy from ",
-		"copy to ",
-	}
-)
-
-type patchTargetCollector struct {
-	seen          map[string]bool
-	out           []string
-	targetBytes   int
-	scanBytes     int
-	limitExceeded bool
-	invalidReason string
-}
-
-func newPatchTargetCollector() *patchTargetCollector {
-	return &patchTargetCollector{seen: make(map[string]bool)}
-}
-
-func (c *patchTargetCollector) stopped() bool {
-	return c.limitExceeded || c.invalidReason != ""
-}
-
-func (c *patchTargetCollector) failInvalid(reason string) {
-	if c.invalidReason == "" {
-		c.invalidReason = reason
-	}
-}
-
-func (c *patchTargetCollector) chargeScanBytes(n int) bool {
-	if n < 0 || c.scanBytes > maxPatchScanBytes-n {
-		c.limitExceeded = true
-		return false
-	}
-	c.scanBytes += n
-	return true
-}
-
-func (c *patchTargetCollector) addPath(raw string) {
-	if c.stopped() {
+func addUniqueNonEmptyTarget(dst *[]string, seen map[string]bool, raw string) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "/dev/null" || seen[trimmed] {
 		return
 	}
-	if raw == "" || c.seen[raw] {
-		return
-	}
-	if len(c.out) >= maxGuardResolvedPaths || c.targetBytes > maxGuardResolvedPathBytes-len(raw) {
-		c.limitExceeded = true
-		return
-	}
-	c.seen[raw] = true
-	c.out = append(c.out, raw)
-	c.targetBytes += len(raw)
+	seen[trimmed] = true
+	*dst = append(*dst, trimmed)
 }
 
-func normalizePatchHeaderPath(raw string) (string, string) {
-	if tab := strings.IndexByte(raw, '\t'); tab >= 0 {
-		raw = raw[:tab]
+func stripPatchDiffPrefix(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || s == "/dev/null" {
+		return ""
 	}
-	p := strings.TrimSpace(raw)
-	if p == "" {
-		return "", ""
+	if i := strings.IndexByte(s, '\t'); i >= 0 {
+		s = strings.TrimSpace(s[:i])
 	}
-	if strings.HasPrefix(p, "\"") {
-		if len(p) < 2 || p[len(p)-1] != '"' {
-			return "", "unterminated quoted patch path"
-		}
-		inner := p[1 : len(p)-1]
-		if strings.ContainsAny(inner, "\\\"\x00") {
-			return "", "escaped or invalid quoted patch path"
-		}
-		p = inner
-	} else if strings.ContainsRune(p, 0) {
-		return "", "NUL byte in patch path"
+	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
+		s = s[1 : len(s)-1]
 	}
-	if p == "" || p == "/dev/null" {
-		return "", ""
-	}
-	if stripped, ok := strings.CutPrefix(p, "a/"); ok {
-		p = stripped
-	} else if stripped, ok := strings.CutPrefix(p, "b/"); ok {
-		p = stripped
-	}
-	return p, ""
-}
-
-func extractDiffGitTargets(rest string, col *patchTargetCollector) {
-	rest = strings.TrimSpace(rest)
-	if strings.HasPrefix(rest, "a/") && !strings.ContainsRune(rest, '"') {
-		if idx := strings.Index(rest, " b/"); idx > 2 {
-			col.addPath(rest[2:idx])
-			col.addPath(rest[idx+3:])
-			return
-		}
-	}
-	if strings.ContainsRune(rest, '"') && strings.ContainsRune(rest, '\\') {
-		col.failInvalid("escaped quoted path in diff --git header")
-		return
-	}
-	for pos := 0; pos < len(rest) && !col.stopped(); {
-		for pos < len(rest) && (rest[pos] == ' ' || rest[pos] == '\t' || rest[pos] == '\r') {
-			pos++
-		}
-		if pos >= len(rest) {
+	for _, pref := range []string{"a/", "b/", "i/", "w/", "c/", "o/"} {
+		if strings.HasPrefix(s, pref) && len(s) > len(pref) {
+			s = s[len(pref):]
 			break
 		}
-		var tok string
-		if rest[pos] == '"' {
-			end := strings.IndexByte(rest[pos+1:], '"')
-			if end < 0 {
-				col.failInvalid("unterminated quoted path in diff --git header")
-				return
+	}
+	if s == "" || s == "/dev/null" {
+		return ""
+	}
+	return s
+}
+
+func extractPatchTargets(patch string, dst *[]string, seen map[string]bool) {
+	for _, rawLine := range strings.Split(patch, "\n") {
+		line := strings.TrimSuffix(rawLine, "\r")
+		switch {
+		case strings.HasPrefix(line, "*** Update File:"):
+			addUniqueNonEmptyTarget(dst, seen, strings.TrimPrefix(line, "*** Update File:"))
+		case strings.HasPrefix(line, "*** Add File:"):
+			addUniqueNonEmptyTarget(dst, seen, strings.TrimPrefix(line, "*** Add File:"))
+		case strings.HasPrefix(line, "*** Delete File:"):
+			addUniqueNonEmptyTarget(dst, seen, strings.TrimPrefix(line, "*** Delete File:"))
+		case strings.HasPrefix(line, "*** Move to:"):
+			addUniqueNonEmptyTarget(dst, seen, strings.TrimPrefix(line, "*** Move to:"))
+		case strings.HasPrefix(line, "+++ "):
+			addUniqueNonEmptyTarget(dst, seen, stripPatchDiffPrefix(strings.TrimPrefix(line, "+++ ")))
+		case strings.HasPrefix(line, "--- "):
+			addUniqueNonEmptyTarget(dst, seen, stripPatchDiffPrefix(strings.TrimPrefix(line, "--- ")))
+		}
+	}
+}
+
+func collectMapPathTargets(m map[string]any, dst *[]string, seen map[string]bool) {
+	for _, key := range []string{
+		"file_path", "filePath", "filepath", "path", "Path", "TargetFile", "target_file",
+		"target_path", "targetPath", "notebook_path", "notebookPath", "file", "filename",
+		"old_path", "new_path", "destination", "dst", "src",
+	} {
+		if s, ok := m[key].(string); ok {
+			addUniqueNonEmptyTarget(dst, seen, s)
+		}
+	}
+	for _, key := range []string{"paths", "files", "edits", "changes", "replacements"} {
+		switch arr := m[key].(type) {
+		case []string:
+			for _, s := range arr {
+				addUniqueNonEmptyTarget(dst, seen, s)
 			}
-			tok = rest[pos : pos+1+end+1]
-			pos += end + 2
-		} else {
-			end := pos
-			for end < len(rest) && rest[end] != ' ' && rest[end] != '\t' && rest[end] != '\r' {
-				end++
+		case []any:
+			for _, item := range arr {
+				switch v := item.(type) {
+				case string:
+					addUniqueNonEmptyTarget(dst, seen, v)
+				case map[string]any:
+					collectMapPathTargets(v, dst, seen)
+				}
 			}
-			tok = rest[pos:end]
-			pos = end
-		}
-		clean, inv := normalizePatchHeaderPath(tok)
-		if inv != "" {
-			col.failInvalid(inv)
-			return
-		}
-		col.addPath(clean)
-	}
-}
-
-func extractPatchLineTarget(line string, col *patchTargetCollector) {
-	for _, prefix := range codexPatchHeaderPrefixes {
-		if rest, ok := strings.CutPrefix(line, prefix); ok {
-			col.addPath(strings.TrimSpace(rest))
-			return
-		}
-	}
-	if rest, ok := strings.CutPrefix(line, "diff --git "); ok {
-		extractDiffGitTargets(rest, col)
-		return
-	}
-	for _, prefix := range unifiedPatchHeaderPrefixes {
-		if rest, ok := strings.CutPrefix(line, prefix); ok {
-			clean, inv := normalizePatchHeaderPath(rest)
-			if inv != "" {
-				col.failInvalid(inv)
-				return
-			}
-			col.addPath(clean)
-			return
-		}
-	}
-}
-
-func extractPatchTargets(patch string, col *patchTargetCollector) {
-	if !col.chargeScanBytes(len(patch)) {
-		return
-	}
-	rem := patch
-	for len(rem) > 0 && !col.stopped() {
-		var line string
-		if nl := strings.IndexByte(rem, '\n'); nl >= 0 {
-			line = rem[:nl]
-			rem = rem[nl+1:]
-		} else {
-			line = rem
-			rem = ""
-		}
-		line = strings.TrimSuffix(line, "\r")
-		extractPatchLineTarget(line, col)
-	}
-}
-
-var fileWritePathKeys = []string{
-	"file_path",
-	"filePath",
-	"filepath",
-	"path",
-	"Path",
-	"TargetFile",
-	"target_file",
-	"target_path",
-	"targetPath",
-	"filename",
-	"file",
-	"notebook_path",
-	"AbsolutePath",
-}
-
-func collectMapPathTargets(m map[string]any, col *patchTargetCollector) {
-	for _, k := range fileWritePathKeys {
-		if v, ok := m[k].(string); ok {
-			col.addPath(strings.TrimSpace(v))
-		}
-	}
-}
-
-func collectPatchPayloads(toolInput map[string]any, col *patchTargetCollector) {
-	for _, k := range patchPayloadKeys {
-		if col.stopped() {
-			return
-		}
-		if v, ok := toolInput[k].(string); ok && v != "" {
-			extractPatchTargets(v, col)
 		}
 	}
 }
@@ -490,1187 +316,253 @@ func extractFileWriteTargetsForTool(toolLower string, toolInput map[string]any) 
 	if len(toolInput) == 0 {
 		return nil, false, ""
 	}
-	col := newPatchTargetCollector()
-	collectMapPathTargets(toolInput, col)
-	if edits, ok := toolInput["edits"].([]any); ok {
-		for _, item := range edits {
-			if col.stopped() {
-				break
-			}
-			if m, ok := item.(map[string]any); ok {
-				collectMapPathTargets(m, col)
+	var out []string
+	seen := make(map[string]bool)
+	collectMapPathTargets(toolInput, &out, seen)
+	if patchWriteTools[toolLower] {
+		for _, key := range patchPayloadKeys {
+			if raw, ok := toolInput[key].(string); ok && raw != "" {
+				if strings.ContainsRune(raw, 0) {
+					return out, false, "patch payload contains NUL byte"
+				}
+				extractPatchTargets(raw, &out, seen)
 			}
 		}
 	}
-	if patchWriteTools[toolLower] && !col.stopped() {
-		collectPatchPayloads(toolInput, col)
-	}
-	return col.out, col.limitExceeded, col.invalidReason
+	return out, false, ""
 }
 
-func posixSingleQuoteArgv(tokens []string) (string, string) {
-	if len(tokens) == 0 {
-		return "", ""
+func joinShellArgv(parts []string) string {
+	quoted := make([]string, len(parts))
+	for i, p := range parts {
+		quoted[i] = "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"
 	}
-	quoted := make([]string, len(tokens))
-	for i, tok := range tokens {
-		if strings.IndexByte(tok, 0) >= 0 {
-			return "", "raw NUL byte in shell command argv"
-		}
-		quoted[i] = "'" + strings.ReplaceAll(tok, "'", `'\''`) + "'"
-	}
-	return strings.Join(quoted, " "), ""
-}
-
-func decodeShellArgvValue(raw any) (string, string) {
-	switch v := raw.(type) {
-	case []string:
-		return posixSingleQuoteArgv(v)
-	case []any:
-		if len(v) == 0 {
-			return "", ""
-		}
-		tokens := make([]string, len(v))
-		for i, item := range v {
-			s, ok := item.(string)
-			if !ok {
-				return "", "non-string element in shell command argv"
-			}
-			tokens[i] = s
-		}
-		return posixSingleQuoteArgv(tokens)
-	default:
-		return "", "unsupported shell command field type"
-	}
-}
-
-func decodeShellCommandsList(raw any) (string, string) {
-	var items []string
-	switch list := raw.(type) {
-	case []string:
-		items = list
-	case []any:
-		items = make([]string, len(list))
-		for i, item := range list {
-			s, ok := item.(string)
-			if !ok {
-				return "", "non-string element in shell commands list"
-			}
-			items[i] = s
-		}
-	default:
-		return "", "unsupported shell commands field type"
-	}
-	parts := make([]string, 0, len(items))
-	for _, s := range items {
-		if strings.IndexByte(s, 0) >= 0 {
-			return "", "raw NUL byte in shell commands list"
-		}
-		if strings.TrimSpace(s) != "" {
-			parts = append(parts, s)
-		}
-	}
-	return strings.Join(parts, "\n"), ""
+	return strings.Join(quoted, " ")
 }
 
 func extractShellCommand(toolInput map[string]any) (string, string) {
 	if len(toolInput) == 0 {
 		return "", ""
 	}
-	for _, k := range []string{"command", "CommandLine", "command_line", "commandLine", "cmd", "script", "shell_command"} {
-		raw, exists := toolInput[k]
+	for _, key := range []string{"command", "CommandLine", "command_line", "commandLine", "shell_command", "cmd", "script"} {
+		raw, exists := toolInput[key]
 		if !exists || raw == nil {
 			continue
 		}
-		if v, ok := raw.(string); ok {
-			if strings.TrimSpace(v) != "" {
-				return v, ""
+		switch v := raw.(type) {
+		case string:
+			return v, ""
+		case []string:
+			return joinShellArgv(v), ""
+		case []any:
+			parts := make([]string, 0, len(v))
+			for _, item := range v {
+				s, ok := item.(string)
+				if !ok {
+					return "", "non-string command argv element"
+				}
+				parts = append(parts, s)
 			}
-			continue
+			return joinShellArgv(parts), ""
+		default:
+			return "", fmt.Sprintf("unsupported %s payload type %T", key, raw)
 		}
-		if k == "command" || k == "cmd" {
-			cmdStr, invalid := decodeShellArgvValue(raw)
-			if invalid != "" || cmdStr != "" {
-				return cmdStr, invalid
-			}
-			continue
-		}
-		return "", "unsupported shell command field type"
 	}
-	if rawList, exists := toolInput["commands"]; exists && rawList != nil {
-		return decodeShellCommandsList(rawList)
+	if rawArgv, ok := toolInput["argv"]; ok {
+		switch v := rawArgv.(type) {
+		case []string:
+			return joinShellArgv(v), ""
+		case []any:
+			var parts []string
+			for _, item := range v {
+				s, ok := item.(string)
+				if !ok {
+					return "", "non-string argv element"
+				}
+				parts = append(parts, s)
+			}
+			return joinShellArgv(parts), ""
+		}
+	}
+	if rawCmds, ok := toolInput["commands"]; ok {
+		switch v := rawCmds.(type) {
+		case []string:
+			return strings.Join(v, "\n"), ""
+		case []any:
+			var parts []string
+			for _, item := range v {
+				s, ok := item.(string)
+				if !ok {
+					return "", "non-string commands element"
+				}
+				parts = append(parts, s)
+			}
+			return strings.Join(parts, "\n"), ""
+		}
 	}
 	return "", ""
 }
 
-func stripWinExtendedPrefixNorm(p string) string {
-	if strings.HasPrefix(p, "//?/") || strings.HasPrefix(p, "//./") {
-		rest := p[4:]
-		if len(rest) > 4 && strings.EqualFold(rest[:3], "unc") && rest[3] == '/' && rest[4] != '/' {
-			afterUNC := rest[4:]
-			if sep := strings.IndexByte(afterUNC, '/'); sep > 0 && sep+1 < len(afterUNC) && afterUNC[sep+1] != '/' {
-				server := afterUNC[:sep]
-				if server != "." && server != ".." && server != "?" {
-					return "//" + afterUNC
-				}
-			}
-		}
-		if len(rest) >= 2 && isASCIIAlphaByte(rest[0]) && rest[1] == ':' && (len(rest) == 2 || rest[2] == '/') {
-			return rest
-		}
-	}
-	return p
-}
+// ---------------------------------------------------------------------------
+// Simple path normalization & containment (~30L)
+// ---------------------------------------------------------------------------
 
-func splitWinVolumeAndRest(slashNorm string) (vol, rest string) {
-	if len(slashNorm) >= 2 && isASCIIAlphaByte(slashNorm[0]) && slashNorm[1] == ':' {
-		return slashNorm[:2], slashNorm[2:]
-	}
-	if strings.HasPrefix(slashNorm, "//") {
-		trimmed := slashNorm[2:]
-		firstSlash := strings.IndexByte(trimmed, '/')
-		if firstSlash > 0 {
-			afterHost := trimmed[firstSlash+1:]
-			secondSlash := strings.IndexByte(afterHost, '/')
-			if secondSlash > 0 {
-				end := 2 + firstSlash + 1 + secondSlash
-				return slashNorm[:end], slashNorm[end:]
-			}
-			if secondSlash < 0 && len(afterHost) > 0 {
-				return slashNorm, ""
-			}
-		}
-	}
-	return "", slashNorm
-}
-
-func splitSlashNonEmpty(p string) []string {
-	raw := strings.Split(p, "/")
-	out := make([]string, 0, len(raw))
-	for _, seg := range raw {
-		if seg != "" {
-			out = append(out, seg)
-		}
-	}
-	return out
-}
-
-// containmentRelativePath checks whether target is lexically contained within
-// root under platform semantics (case-insensitive segment folding on macOS and
-// Windows, case-sensitive on Linux/other POSIX), returning (repoRel, inside).
 func containmentRelativePath(root, target, platform string) (string, bool) {
-	if root == "" || target == "" {
+	cleanRoot := strings.TrimSpace(root)
+	cleanTarget := strings.TrimSpace(target)
+	if cleanRoot == "" || cleanTarget == "" || strings.ContainsRune(cleanRoot, 0) || strings.ContainsRune(cleanTarget, 0) {
 		return "", false
 	}
-	if isWinPlatform(platform) {
-		rNorm := stripWinExtendedPrefixNorm(strings.ReplaceAll(root, `\`, "/"))
-		tNorm := stripWinExtendedPrefixNorm(strings.ReplaceAll(target, `\`, "/"))
-
-		rVol, rRest := splitWinVolumeAndRest(rNorm)
-		tVol, tRest := splitWinVolumeAndRest(tNorm)
-		if !strings.EqualFold(rVol, tVol) {
-			return "", false
-		}
-		if rRest == "" {
-			if strings.HasPrefix(rVol, "//") {
-				rRest = "/"
-			} else {
-				rRest = "."
-			}
-		}
-		if tRest == "" {
-			if strings.HasPrefix(tVol, "//") {
-				tRest = "/"
-			} else {
-				tRest = "."
-			}
-		}
-		if strings.HasPrefix(rRest, "/") != strings.HasPrefix(tRest, "/") {
-			return "", false
-		}
-		cr := path.Clean(rRest)
-		ct := path.Clean(tRest)
-		if cr == "." {
-			if ct == "." {
-				return "", true
-			}
-			if ct == ".." || strings.HasPrefix(ct, "../") || strings.HasPrefix(ct, "/") {
-				return "", false
-			}
-			return ct, true
-		}
-		rSegs := splitSlashNonEmpty(cr)
-		tSegs := splitSlashNonEmpty(ct)
-		if len(tSegs) < len(rSegs) {
-			return "", false
-		}
-		for i := range rSegs {
-			if !winNTFSSegmentsEqual(rSegs[i], tSegs[i]) {
-				return "", false
-			}
-		}
-		return strings.Join(tSegs[len(rSegs):], "/"), true
-	}
-
-	cr := filepath.Clean(root)
-	ct := filepath.Clean(target)
-	if !isCaseInsensitivePlatform(platform) {
-		if !fsutil.IsWithinRoot(cr, ct) {
-			return "", false
-		}
-		rel, err := filepath.Rel(cr, ct)
-		if err != nil {
-			return "", false
-		}
-		if rel == "." {
-			return "", true
-		}
-		// Normalize host OS separators via filepath.ToSlash (a no-op on POSIX, and
-		// handles backslash paths when Platform="linux" is evaluated on Windows).
-		return filepath.ToSlash(rel), true
-	}
-
-	// Case-insensitive POSIX (macOS APFS/HFS+): fold segments via strings.EqualFold
-	// to close prefix-case bypasses while preserving original relative casing.
-	// Normalize host OS separators via filepath.ToSlash (a no-op on POSIX, and
-	// handles backslash paths when Platform="darwin" is evaluated on Windows).
-	cr = filepath.ToSlash(cr)
-	ct = filepath.ToSlash(ct)
-	rAbs := strings.HasPrefix(cr, "/")
-	tAbs := strings.HasPrefix(ct, "/")
-	if rAbs != tAbs {
+	absRoot, err := filepath.Abs(cleanRoot)
+	if err != nil {
 		return "", false
 	}
-	if !rAbs && cr == "." {
-		if ct == "." {
-			return "", true
-		}
-		if ct == ".." || strings.HasPrefix(ct, "../") {
-			return "", false
-		}
-		return ct, true
-	}
-	rSegs := splitSlashNonEmpty(cr)
-	tSegs := splitSlashNonEmpty(ct)
-	if len(tSegs) < len(rSegs) {
+	absTarget, err := filepath.Abs(cleanTarget)
+	if err != nil {
 		return "", false
 	}
-	for i := range rSegs {
-		if !strings.EqualFold(rSegs[i], tSegs[i]) {
-			return "", false
-		}
+	absRoot = filepath.Clean(absRoot)
+	absTarget = filepath.Clean(absTarget)
+
+	cmpRoot, cmpTarget := absRoot, absTarget
+	if isCaseInsensitivePlatform(platform) {
+		cmpRoot = strings.ToLower(cmpRoot)
+		cmpTarget = strings.ToLower(cmpTarget)
 	}
-	return strings.Join(tSegs[len(rSegs):], "/"), true
+	rel, err := filepath.Rel(cmpRoot, cmpTarget)
+	if err != nil {
+		return "", false
+	}
+	if rel == "." {
+		return "", true
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	// Preserve original casing from absTarget for the matched suffix.
+	origRel, origErr := filepath.Rel(absRoot, absTarget)
+	if origErr == nil && origRel != "." && origRel != ".." && !strings.HasPrefix(origRel, ".."+string(filepath.Separator)) {
+		return filepath.ToSlash(origRel), true
+	}
+	return filepath.ToSlash(rel), true
 }
 
 func expandGuardUserPath(raw, tildeHome string) (string, error) {
-	if tildeHome != "" {
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "~" {
-			return tildeHome, nil
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "~" || strings.HasPrefix(trimmed, "~/") || strings.HasPrefix(trimmed, `~\`) {
+		if tildeHome != "" {
+			if trimmed == "~" {
+				return tildeHome, nil
+			}
+			return filepath.Join(tildeHome, trimmed[2:]), nil
 		}
-		if strings.HasPrefix(trimmed, "~/") || strings.HasPrefix(trimmed, `~\`) {
-			return fsutil.JoinPreservingRaw(tildeHome, trimmed[2:]), nil
-		}
-		return raw, nil
+		return config.ExpandUser(trimmed)
 	}
-	return config.ExpandUser(raw)
+	return trimmed, nil
 }
 
 func resolveTargetNormalizedPath(resolvedRoot, baseDir, rawTarget, tildeHome, platform string) (resolvedTarget, rel string, inside, unresolvable bool) {
 	trimmed := strings.TrimSpace(rawTarget)
-	if trimmed == "" || resolvedRoot == "" {
-		return "", "", false, false
-	}
-	if strings.ContainsRune(trimmed, 0) {
-		return "", "", true, true
+	if trimmed == "" || strings.ContainsRune(trimmed, 0) {
+		return "", "", false, trimmed != ""
 	}
 	expanded, err := expandGuardUserPath(trimmed, tildeHome)
-	if err != nil || strings.ContainsRune(expanded, 0) {
-		return "", "", true, true
+	if err != nil {
+		return "", "", false, true
 	}
-
-	base := baseDir
-	if base == "" {
-		base = resolvedRoot
-	}
-
-	var candidate string
-	if isWinPlatform(platform) {
-		var earlyInside, earlyUnresolvable, handled bool
-		candidate, earlyInside, earlyUnresolvable, handled = buildWinTargetCandidate(resolvedRoot, base, expanded)
-		if handled {
-			return "", "", earlyInside, earlyUnresolvable
+	candidate := expanded
+	if !filepath.IsAbs(candidate) {
+		base := baseDir
+		if base == "" {
+			base = resolvedRoot
 		}
-
-		if runtime.GOOS != "windows" {
-			relPath, in := containmentRelativePath(resolvedRoot, candidate, platform)
-			return candidate, relPath, in, false
-		}
-	} else {
-		if !filepath.IsAbs(expanded) {
-			candidate = fsutil.JoinPreservingRawSegments(base, fsutil.SplitRawSegmentsOS(expanded))
-		} else {
-			candidate = expanded
+		if base != "" {
+			candidate = filepath.Join(base, expanded)
 		}
 	}
-
-	resolved, resolveErr := fsutil.ResolvePathStrictCycles(candidate)
-	if resolveErr != nil {
-		lexRel, _ := containmentRelativePath(resolvedRoot, candidate, platform)
-		return "", lexRel, true, true
+	absCand, err := filepath.Abs(candidate)
+	if err != nil {
+		return "", "", false, true
 	}
-	relPath, in := containmentRelativePath(resolvedRoot, resolved, platform)
-	return resolved, relPath, in, false
+	absCand = filepath.Clean(absCand)
+	resolved := absCand
+	if len(absCand) <= 4096 {
+		if r, rerr := fsutil.ResolveExistingPrefix(absCand); rerr == nil {
+			resolved = r
+		} else if !errors.Is(rerr, os.ErrNotExist) {
+			return "", "", false, true
+		}
+	}
+	if resolvedRoot != "" {
+		cmpRoot := resolvedRoot
+		if r, rerr := fsutil.ResolveExistingPrefix(resolvedRoot); rerr == nil {
+			cmpRoot = r
+		}
+		if relPath, ok := containmentRelativePath(cmpRoot, resolved, platform); ok {
+			return resolved, relPath, true, false
+		}
+		if relPath, ok := containmentRelativePath(resolvedRoot, absCand, platform); ok {
+			return resolved, relPath, true, false
+		}
+	}
+	return resolved, "", false, false
 }
 
-// resolveTargetRelativeToRepo maps rawTarget against baseDir (falling back to
-// resolvedRoot) without spawning subprocesses, returning (repoRel, insideRepo,
-// unresolvable). Fails closed as insideRepo=true, unresolvable=true whenever a
-// target contains NUL bytes, symlink cycles, or cannot be proven outside root.
-func resolveTargetRelativeToRepo(resolvedRoot, baseDir, rawTarget, platform string) (rel string, inside bool, unresolvable bool) {
+func resolveTargetRelativeToRepo(resolvedRoot, baseDir, rawTarget, platform string) (rel string, inside, unresolvable bool) {
 	_, rel, inside, unresolvable = resolveTargetNormalizedPath(resolvedRoot, baseDir, rawTarget, "", platform)
 	return rel, inside, unresolvable
 }
 
-func isAllASCIIDigits(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
+func isDotGitSegment(seg string) bool {
+	return strings.EqualFold(strings.TrimSpace(seg), ".git")
 }
 
-func decodeSimpleAnsiCEscape(ch byte) (byte, bool) {
-	switch ch {
-	case 'a':
-		return '\a', true
-	case 'b':
-		return '\b', true
-	case 'f':
-		return '\f', true
-	case 'n':
-		return '\n', true
-	case 'r':
-		return '\r', true
-	case 't':
-		return '\t', true
-	case 'v':
-		return '\v', true
-	case '\\', '\'', '"', '?':
-		return ch, true
-	default:
-		return 0, false
-	}
-}
-
-func isUnsafeAnsiCEscape(ch byte) bool {
-	return ch == 'x' || ch == 'u' || ch == 'U' || ch == 'c' || (ch >= '0' && ch <= '7')
-}
-
-func decodeAnsiCSimple(s string, st *shellParseState) string {
-	if strings.ContainsRune(s, 0) {
-		st.markTruncated("ANSI-C NUL escape cannot be safely validated statically")
-		return ""
-	}
-	if !strings.ContainsRune(s, '\\') {
-		return s
-	}
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); i++ {
-		if s[i] != '\\' || i+1 >= len(s) {
-			b.WriteByte(s[i])
-			continue
-		}
-		i++
-		ch := s[i]
-		if simple, ok := decodeSimpleAnsiCEscape(ch); ok {
-			b.WriteByte(simple)
-			continue
-		}
-		if isUnsafeAnsiCEscape(ch) {
-			st.markTruncated("ANSI-C hex/octal/unicode/control escape in $'...' cannot be safely validated statically")
-			return ""
-		}
-		b.WriteByte('\\')
-		b.WriteByte(ch)
-	}
-	return b.String()
-}
-
-func transformBackslashEscapes(s string, onEscape func(s string, i int, b *strings.Builder) int) string {
-	if !strings.ContainsRune(s, '\\') {
-		return s
-	}
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\\' && i+1 < len(s) {
-			i = onEscape(s, i+1, &b)
-			continue
-		}
-		b.WriteByte(s[i])
-	}
-	return b.String()
-}
-
-func unescapeUnquotedLit(s string) string {
-	return transformBackslashEscapes(s, func(raw string, i int, b *strings.Builder) int {
-		if raw[i] == '\n' {
-			return i
-		}
-		if raw[i] == '\r' && i+1 < len(raw) && raw[i+1] == '\n' {
-			return i + 1
-		}
-		b.WriteByte(raw[i])
-		return i
-	})
-}
-
-func unescapeDblQuotedLit(s string) string {
-	return transformBackslashEscapes(s, func(raw string, i int, b *strings.Builder) int {
-		switch raw[i] {
-		case '"', '\\', '$', '`':
-			b.WriteByte(raw[i])
-			return i
-		case '\n':
-			return i
-		case '\r':
-			if i+1 < len(raw) && raw[i+1] == '\n' {
-				return i + 1
-			}
-		}
-		b.WriteByte('\\')
-		b.WriteByte(raw[i])
-		return i
-	})
-}
-
-func writeStaticDblQuoted(dq *syntax.DblQuoted, b *strings.Builder, st *shellParseState) {
-	for _, part := range dq.Parts {
-		if st.truncated {
-			return
-		}
-		switch p := part.(type) {
-		case *syntax.Lit:
-			b.WriteString(unescapeDblQuotedLit(p.Value))
-		case *syntax.DblQuoted:
-			writeStaticDblQuoted(p, b, st)
-		case *syntax.SglQuoted:
-			if p.Dollar {
-				b.WriteString(decodeAnsiCSimple(p.Value, st))
-			} else {
-				b.WriteString(p.Value)
-			}
-		}
-	}
-}
-
-func writeStaticWordPart(part syntax.WordPart, b *strings.Builder, st *shellParseState) {
-	switch p := part.(type) {
-	case *syntax.Lit:
-		b.WriteString(unescapeUnquotedLit(p.Value))
-	case *syntax.SglQuoted:
-		if p.Dollar {
-			b.WriteString(decodeAnsiCSimple(p.Value, st))
-		} else {
-			b.WriteString(p.Value)
-		}
-	case *syntax.DblQuoted:
-		writeStaticDblQuoted(p, b, st)
-	case *syntax.ExtGlob:
-		b.WriteString(p.Op.String())
-		if p.Pattern != nil {
-			b.WriteString(p.Pattern.Value)
-		}
-		b.WriteByte(')')
-	}
-}
-
-// evalStaticWord resolves static literal, single-quoted, simple ANSI-C $'...',
-// double-quoted ("..." and $"..."), and extglob word parts without executing
-// runtime expansions (whose nested commands are visited by syntax.Walk).
-func evalStaticWord(w *syntax.Word, st *shellParseState) string {
-	if w == nil || len(w.Parts) == 0 {
-		return ""
-	}
-	var b strings.Builder
-	for _, part := range w.Parts {
-		if st.truncated {
-			return ""
-		}
-		writeStaticWordPart(part, &b, st)
-	}
-	return b.String()
-}
-
-func chargeWordNodes(w *syntax.Word, st *shellParseState) bool {
-	if w == nil {
-		return st.chargeEvalNodes(1)
-	}
-	if !st.chargeEvalNodes(1 + len(w.Parts)) {
-		return false
-	}
-	for _, part := range w.Parts {
-		if dq, ok := part.(*syntax.DblQuoted); ok && !st.chargeEvalNodes(len(dq.Parts)) {
-			return false
-		}
-	}
-	return true
-}
-
-func appendArrayAssignElems(dst []string, prefix string, elems []*syntax.ArrayElem, st *shellParseState) []string {
-	for _, elem := range elems {
-		if !st.chargeEvalNodes(1) {
-			break
-		}
-		if elem == nil || elem.Value == nil {
-			continue
-		}
-		if !chargeWordNodes(elem.Value, st) {
-			break
-		}
-		v := evalStaticWord(elem.Value, st)
-		if !st.chargeNestedPayload(len(prefix) + len(v)) {
-			break
-		}
-		dst = append(dst, prefix+v)
-	}
-	return dst
-}
-
-func appendAssignValues(dst []string, a *syntax.Assign, st *shellParseState) []string {
-	if a == nil || a.Name == nil || !st.chargeEvalNodes(1) {
-		return dst
-	}
-	op := "="
-	if a.Append {
-		op = "+="
-	}
-	prefix := a.Name.Value + op
-	if a.Array != nil {
-		return appendArrayAssignElems(dst, prefix, a.Array.Elems, st)
-	}
-	if !chargeWordNodes(a.Value, st) {
-		return dst
-	}
-	v := evalStaticWord(a.Value, st)
-	if !st.chargeNestedPayload(len(prefix) + len(v)) {
-		return dst
-	}
-	return append(dst, prefix+v)
-}
-
-func extractAssignEnvVars(assigns []*syntax.Assign, st *shellParseState) []string {
-	var out []string
-	for _, a := range assigns {
-		if st.truncated {
-			break
-		}
-		out = appendAssignValues(out, a, st)
-	}
-	return out
-}
-
-func appendDeclClauseArg(dst []string, a *syntax.Assign, st *shellParseState) []string {
-	if a == nil {
-		return dst
-	}
-	if a.Name == nil {
-		if !st.chargeEvalNodes(1) || !chargeWordNodes(a.Value, st) {
-			return dst
-		}
-		return append(dst, evalStaticWord(a.Value, st))
-	}
-	if a.Naked {
-		if !st.chargeEvalNodes(1) {
-			return dst
-		}
-		return append(dst, a.Name.Value)
-	}
-	return appendAssignValues(dst, a, st)
-}
-
-func extractDeclClauseArgs(args []*syntax.Assign, st *shellParseState) []string {
-	if len(args) == 0 || st.truncated {
-		return nil
-	}
-	if len(args) > maxASTWalkNodes-st.evalNodes {
-		st.markTruncated("shell AST node limit exceeded")
-		return nil
-	}
-	out := make([]string, 0, len(args))
-	for _, a := range args {
-		if st.truncated {
-			break
-		}
-		out = appendDeclClauseArg(out, a, st)
-	}
-	return out
-}
-
-func hasGuardRelevantEnvVars(vals []string) bool {
-	for _, kv := range vals {
-		if bypass, _ := checkGitHooksPathEnvAssignment(kv); bypass {
+func isDotGitRelPath(rel string) bool {
+	slashed := strings.ReplaceAll(strings.TrimSpace(rel), `\`, "/")
+	for _, seg := range strings.Split(slashed, "/") {
+		if isDotGitSegment(seg) {
 			return true
 		}
 	}
 	return false
 }
 
-func isDeclBuiltin(bin string) bool {
-	switch bin {
-	case "export", "declare", "typeset", "readonly", "local":
-		return true
-	default:
-		return false
-	}
-}
-
-func isGuardRelevantCmd(bin string, envVars, rawArgs []string) bool {
-	if bin == "git" || bin == "gh" || bin == "stewardkit" || hasGuardRelevantEnvVars(envVars) {
+func targetHitsGitControlRoots(resolvedTarget, rawTarget, baseDir, resolvedRoot, tildeHome, platform string, gitRoots guardGitControlRoots) bool {
+	if isDotGitRelPath(rawTarget) {
 		return true
 	}
-	return isDeclBuiltin(bin) && hasGuardRelevantEnvVars(rawArgs)
-}
-
-func mergeStringSlices(a, b []string) []string {
-	if len(a) == 0 {
-		return b
-	}
-	if len(b) == 0 {
-		return a
-	}
-	out := make([]string, 0, len(a)+len(b))
-	out = append(out, a...)
-	return append(out, b...)
-}
-
-type shellParseState struct {
-	out                 []parsedShellCmd
-	configTamperTargets []string
-	recursions          int
-	astNodes            int
-	evalNodes           int
-	nestedPayloadBytes  int
-	posixTestCmd        bool
-	hasChdir            bool
-	inTestCmd           bool
-	testCmdRepoArg      string
-	truncated           bool
-	truncateReason      string
-}
-
-func (st *shellParseState) markTruncated(reason string) {
-	if st.truncated {
-		return
-	}
-	st.truncated = true
-	st.truncateReason = reason
-}
-
-func (st *shellParseState) chargeBudget(cur *int, delta, limit int, reason string) bool {
-	if st.truncated {
-		return false
-	}
-	if delta <= 0 {
-		return true
-	}
-	if delta > limit-*cur {
-		st.markTruncated(reason)
-		return false
-	}
-	*cur += delta
-	return true
-}
-
-func (st *shellParseState) chargeEvalNodes(n int) bool {
-	return st.chargeBudget(&st.evalNodes, n, maxASTWalkNodes, "shell AST node limit exceeded")
-}
-
-func (st *shellParseState) chargeNestedPayload(n int) bool {
-	return st.chargeBudget(&st.nestedPayloadBytes, n, maxNestedPayloadBytes, "nested shell payload byte limit exceeded")
-}
-
-func joinNestedPayload(parts []string, st *shellParseState) (string, bool) {
-	if st.truncated || len(parts) == 0 {
-		return "", false
-	}
-	rem := maxNestedPayloadBytes - st.nestedPayloadBytes
-	if len(parts)-1 > rem {
-		st.markTruncated("nested shell payload byte limit exceeded")
-		return "", false
-	}
-	total := len(parts) - 1
-	for _, p := range parts {
-		if len(p) > rem-total {
-			st.markTruncated("nested shell payload byte limit exceeded")
-			return "", false
-		}
-		total += len(p)
-	}
-	return strings.Join(parts, " "), true
-}
-
-func (st *shellParseState) appendCmd(pc parsedShellCmd) {
-	if len(st.out) >= maxParsedShellCommands {
-		st.markTruncated("parsed shell command limit exceeded")
-		return
-	}
-	if st.inTestCmd {
-		pc.inTestCmd = true
-		pc.testCmdRepoArg = st.testCmdRepoArg
-	}
-	st.out = append(st.out, pc)
-}
-
-func extractNestedCommandPayloads(bin string, args []string, st *shellParseState) []string {
-	if bin == "eval" {
-		evalArgs := args
-		if len(evalArgs) > 0 && evalArgs[0] == "--" {
-			evalArgs = evalArgs[1:]
-		}
-		if payload, ok := joinNestedPayload(evalArgs, st); ok {
-			return []string{payload}
-		}
-		return nil
-	}
-	if nonBashSubshellBins[bin] {
-		if hasNonBashInlineCommandFlag(bin, args) {
-			st.markTruncated(fmt.Sprintf("non-Bash subshell %s inline command cannot be safely validated statically", bin))
-		}
-		return nil
-	}
-	if posixSubshellBins[bin] {
-		if payload, ok := extractPOSIXSubshellPayload(args); ok {
-			return []string{payload}
-		}
-	}
-	return nil
-}
-
-func parseNestedPayloads(payloads []string, depth int, st *shellParseState) {
-	for _, cmd := range payloads {
-		extractShellCommands(cmd, depth+1, st)
-		if st.truncated {
-			return
-		}
-	}
-}
-
-func buildParsedShellCmd(bin string, envVars, args []string) parsedShellCmd {
-	pc := parsedShellCmd{bin: bin, envVars: envVars, rawArgs: args}
-	if bin == "git" {
-		parsed := parseGitSubcommand(args)
-		pc.gitSub = parsed.subcmd
-		pc.gitArgs = parsed.subArgs
-		pc.gitWorkDirs = parsed.workDirs
-		pc.gitConfigPairs = parsed.configPairs
-	}
-	return pc
-}
-
-func emitCallTokens(vals, prefixEnv []string, depth int, st *shellParseState) {
-	if st.truncated {
-		return
-	}
-	bin, args, unwrappedEnv := unwrapCommandTokens(vals, st)
-	if st.truncated {
-		return
-	}
-	envVars := mergeStringSlices(prefixEnv, unwrappedEnv)
-	if bin == "" {
-		if hasGuardRelevantEnvVars(envVars) {
-			st.appendCmd(parsedShellCmd{envVars: envVars})
-		}
-		return
-	}
-	if bin == "cd" || bin == "chdir" || bin == "pushd" || bin == "popd" {
-		st.hasChdir = true
-	}
-	if payloads := extractNestedCommandPayloads(bin, args, st); len(payloads) > 0 {
-		parseNestedPayloads(payloads, depth, st)
-	}
-	if bin == "stewardkit" {
-		unwrapStewardkitTestCmds(args, depth, st)
-	}
-	collectShellConfigWriteCmdTargets(bin, args, st)
-	if st.truncated || !isGuardRelevantCmd(bin, envVars, args) {
-		return
-	}
-	st.appendCmd(buildParsedShellCmd(bin, envVars, args))
-}
-
-func walkCallExpr(n *syntax.CallExpr, depth int, st *shellParseState) {
-	assigns := extractAssignEnvVars(n.Assigns, st)
-	if st.truncated {
-		return
-	}
-	if len(n.Args) > maxASTWalkNodes-st.evalNodes {
-		st.markTruncated("shell AST node limit exceeded")
-		return
-	}
-	vals := make([]string, 0, len(n.Args))
-	for _, arg := range n.Args {
-		if !chargeWordNodes(arg, st) {
-			return
-		}
-		vals = append(vals, evalStaticWord(arg, st))
-		if st.truncated {
-			return
-		}
-	}
-	emitCallTokens(vals, assigns, depth, st)
-}
-
-func walkDeclClause(n *syntax.DeclClause, st *shellParseState) {
-	variant := ""
-	if n.Variant != nil {
-		variant = strings.ToLower(n.Variant.Value)
-	}
-	assigns := extractAssignEnvVars(n.Assigns, st)
-	rawArgs := extractDeclClauseArgs(n.Args, st)
-	if !st.truncated && isGuardRelevantCmd(variant, assigns, rawArgs) {
-		st.appendCmd(parsedShellCmd{
-			bin:     variant,
-			envVars: assigns,
-			rawArgs: rawArgs,
-		})
-	}
-}
-
-func walkShellAST(file *syntax.File, depth int, st *shellParseState) {
-	syntax.Walk(file, func(node syntax.Node) bool {
-		if node == nil || st.truncated {
+	check := func(p string) bool {
+		if p == "" {
 			return false
 		}
-		st.astNodes++
-		if st.astNodes > maxASTWalkNodes {
-			st.markTruncated("shell AST node limit exceeded")
-			return false
-		}
-		switch n := node.(type) {
-		case *syntax.CallExpr:
-			walkCallExpr(n, depth, st)
-		case *syntax.DeclClause:
-			walkDeclClause(n, st)
-		case *syntax.Redirect:
-			collectShellRedirectTarget(n, st)
-		}
-		return !st.truncated
-	})
-}
-
-func parseShellCommandBody(cmd string, depth int, st *shellParseState) {
-	parser := syntax.NewParser(syntax.Variant(syntax.LangBash))
-	file, err := parser.Parse(strings.NewReader(cmd), "")
-	if err != nil {
-		st.markTruncated("unsupported or invalid POSIX/Bash shell syntax")
-		return
-	}
-	if file != nil {
-		walkShellAST(file, depth, st)
-	}
-}
-
-func extractShellCommands(cmd string, depth int, st *shellParseState) {
-	if st.truncated {
-		return
-	}
-	if depth > 0 && !st.chargeNestedPayload(len(cmd)) {
-		return
-	}
-	if strings.TrimSpace(cmd) == "" {
-		return
-	}
-	if depth > maxShellRecursionDepth {
-		st.markTruncated("nested shell recursion depth limit exceeded")
-		return
-	}
-	if depth > 0 {
-		if st.recursions >= maxShellRecursions {
-			st.markTruncated("nested shell recursion count limit exceeded")
-			return
-		}
-		st.recursions++
-	}
-	if nul := strings.IndexByte(cmd, 0); nul >= 0 {
-		if strings.TrimSpace(cmd[:nul]) != "" {
-			parseShellCommandBody(cmd[:nul], depth, st)
-		}
-		st.markTruncated("raw NUL byte in shell command")
-		return
-	}
-	parseShellCommandBody(cmd, depth, st)
-}
-
-type parsedGuardShell struct {
-	cmds                []parsedShellCmd
-	configTamperTargets []string
-	hasChdir            bool
-	truncated           bool
-	truncateReason      string
-}
-
-func parseGuardShellCommandsWithPlatform(cmdStr, platform string) parsedGuardShell {
-	st := shellParseState{posixTestCmd: !isWinPlatform(platform)}
-	extractShellCommands(cmdStr, 0, &st)
-	return parsedGuardShell{
-		cmds:                st.out,
-		configTamperTargets: st.configTamperTargets,
-		hasChdir:            st.hasChdir,
-		truncated:           st.truncated,
-		truncateReason:      st.truncateReason,
-	}
-}
-
-// scanShortFlagClusterOpt scans a POSIX short-flag cluster (e.g., `-anm`,
-// `-uo`, `-Skey`) in a single linear pass. When a byte in valueFlags is seen,
-// trailing bytes belong to that flag's attached argument and consumesNext is
-// true iff it is the last byte. When a byte in optValueFlags is seen, any
-// trailing bytes belong to that flag's optional attached argument and
-// consumesNext is always false. Any byte in targetFlags encountered before a
-// value or optional-value flag sets hitTarget = true.
-func scanShortFlagClusterOpt(arg, valueFlags, optValueFlags, targetFlags string) (hitTarget bool, consumesNext bool) {
-	if len(arg) < 2 || arg[0] != '-' || strings.HasPrefix(arg, "--") {
-		return false, false
-	}
-	for i := 1; i < len(arg); i++ {
-		c := arg[i]
-		if targetFlags != "" && strings.IndexByte(targetFlags, c) >= 0 {
-			hitTarget = true
-		}
-		if valueFlags != "" && strings.IndexByte(valueFlags, c) >= 0 {
-			return hitTarget, i == len(arg)-1
-		}
-		if optValueFlags != "" && strings.IndexByte(optValueFlags, c) >= 0 {
-			return hitTarget, false
-		}
-	}
-	return hitTarget, false
-}
-
-func scanShortFlagCluster(arg, valueFlags, targetFlags string) (hitTarget bool, consumesNext bool) {
-	return scanShortFlagClusterOpt(arg, valueFlags, "", targetFlags)
-}
-
-func isEnvAssignmentToken(tok string) bool {
-	eq := strings.IndexByte(tok, '=')
-	if eq <= 0 {
-		return false
-	}
-	key := strings.TrimSuffix(tok[:eq], "+")
-	if key == "" {
-		return false
-	}
-	for i := 0; i < len(key); i++ {
-		c := key[i]
-		if i == 0 {
-			if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_') {
-				return false
-			}
-		} else {
-			if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_') {
-				return false
+		if gitRoots.GitDir != "" {
+			if _, inside := containmentRelativePath(gitRoots.GitDir, p, platform); inside {
+				return true
 			}
 		}
-	}
-	return true
-}
-
-func commandBaseName(raw string) string {
-	// Support both '/' and '\' separators for cross-platform binary paths.
-	idx := strings.LastIndexAny(raw, `/\`)
-	base := raw
-	if idx >= 0 {
-		base = raw[idx+1:]
-	}
-	lower := strings.ToLower(base)
-	return strings.TrimSuffix(lower, ".exe")
-}
-
-func consumeEnvLongFlag(tokens []string, idx int, long string, st *shellParseState) int {
-	name, _, hasEq := strings.Cut(long, "=")
-	switch name {
-	case "split-string":
-		st.markTruncated("env -S/--split-string cannot be safely validated statically")
-		return len(tokens)
-	case "chdir":
-		st.hasChdir = true
-	case "unset", "argv0":
-	default:
-		return idx + 1
-	}
-	return consumeFlagArgIfTail(tokens, idx, !hasEq)
-}
-
-func consumeEnvShortFlag(tokens []string, idx int, flag string, st *shellParseState) int {
-	for j := 1; j < len(flag); j++ {
-		switch flag[j] {
-		case 'S':
-			st.markTruncated("env -S/--split-string cannot be safely validated statically")
-			return len(tokens)
-		case 'C':
-			st.hasChdir = true
-			return consumeFlagArgIfTail(tokens, idx, j+1 == len(flag))
-		case 'u', 'P', 'a':
-			return consumeFlagArgIfTail(tokens, idx, j+1 == len(flag))
+		if gitRoots.GitCommonDir != "" {
+			if _, inside := containmentRelativePath(gitRoots.GitCommonDir, p, platform); inside {
+				return true
+			}
 		}
-	}
-	return idx + 1
-}
-
-func consumeFlagArgIfTail(tokens []string, idx int, atTail bool) int {
-	if atTail && idx+1 < len(tokens) {
-		return idx + 2
-	}
-	return idx + 1
-}
-
-func consumeEnvFlag(tokens []string, idx int, st *shellParseState) int {
-	flag := tokens[idx]
-	if long, ok := strings.CutPrefix(flag, "--"); ok {
-		return consumeEnvLongFlag(tokens, idx, long, st)
-	}
-	return consumeEnvShortFlag(tokens, idx, flag, st)
-}
-
-func isSudoChdirFlag(tok string) (hit, consumesNext bool) {
-	if long, ok := strings.CutPrefix(tok, "--"); ok {
-		name, _, hasEq := strings.Cut(long, "=")
-		if name == "chdir" || name == "chroot" {
-			return true, !hasEq
-		}
-		return false, false
-	}
-	return scanShortFlagCluster(tok, "ugCphrtUDRT", "DR")
-}
-
-func isSudoValueLongFlag(tok string) bool {
-	switch tok {
-	case "--user", "--group", "--close-from", "--prompt", "--host", "--role", "--type", "--other-user", "--command-timeout":
-		return true
-	default:
 		return false
 	}
-}
-
-func stepSudoWrapperFlag(tokens []string, i int, st *shellParseState) int {
-	tok := tokens[i]
-	if hit, consumesNext := isSudoChdirFlag(tok); hit {
-		st.hasChdir = true
-		return consumeFlagArgIfTail(tokens, i, consumesNext)
+	if check(resolvedTarget) {
+		return true
 	}
-	if isSudoValueLongFlag(tok) {
-		return consumeFlagArgIfTail(tokens, i, true)
-	}
-	_, consumesNext := scanShortFlagCluster(tok, "ugCphrtUDRT", "")
-	return consumeFlagArgIfTail(tokens, i, consumesNext)
-}
-
-func stepWrapperFlag(base string, tokens []string, i int, st *shellParseState) int {
-	switch base {
-	case "env":
-		return consumeEnvFlag(tokens, i, st)
-	case "sudo":
-		return stepSudoWrapperFlag(tokens, i, st)
-	case "exec":
-		return consumeFlagArgIfTail(tokens, i, tokens[i] == "-a")
-	default:
-		return i + 1
-	}
-}
-
-// consumeWrapperFlags advances past leading env assignments and wrapper flags
-// for a single wrapper binary, returning the remaining tokens and captured env.
-func consumeWrapperFlags(base string, tokens []string, st *shellParseState) ([]string, []string) {
-	var envVars []string
-	i := 0
-	for i < len(tokens) && !st.truncated {
-		tok := tokens[i]
-		if isEnvAssignmentToken(tok) {
-			envVars = append(envVars, tok)
-			i++
-			continue
-		}
-		if tok == "--" {
-			i++
-			break
-		}
-		if !strings.HasPrefix(tok, "-") {
-			break
-		}
-		i = stepWrapperFlag(base, tokens, i, st)
-	}
-	return tokens[i:], envVars
-}
-
-// unwrapCommandTokens strips leading KEY=VAL env assignments and standard
-// shell wrapper commands (`env`, `command`, `builtin`, `exec`, `sudo`),
-// returning the unwrapped binary, its args, and stripped env assignments.
-func unwrapCommandTokens(tokens []string, st *shellParseState) (bin string, args []string, envVars []string) {
-	for len(tokens) > 0 && !st.truncated {
-		tok := tokens[0]
-		if isEnvAssignmentToken(tok) {
-			envVars = append(envVars, tok)
-			tokens = tokens[1:]
-			continue
-		}
-		base := commandBaseName(tok)
-		if !shellWrapperBins[base] {
-			return base, tokens[1:], envVars
-		}
-		rest, wrappedEnv := consumeWrapperFlags(base, tokens[1:], st)
-		envVars = append(envVars, wrappedEnv...)
-		tokens = rest
-	}
-	return "", nil, envVars
-}
-
-func hasCmdInlineFlag(args []string) bool {
-	for _, arg := range args {
-		if len(arg) < 2 || (arg[0] != '/' && arg[0] != '-') {
-			continue
-		}
-		if c := arg[1]; c == 'c' || c == 'C' || c == 'k' || c == 'K' {
-			return true
-		}
-	}
-	return false
-}
-
-func hasPwshInlineFlag(args []string) bool {
-	for _, arg := range args {
-		if arg == "--" {
-			return false
-		}
-		if len(arg) < 2 || (arg[0] != '-' && arg[0] != '/') {
-			continue
-		}
-		name, _, _ := strings.Cut(strings.ToLower(arg[1:]), ":")
-		switch name {
-		case "c", "cmd", "command", "cwa", "commandwithargs", "e", "ec", "enc", "encodedcommand":
-			return true
-		}
-	}
-	return false
-}
-
-func hasFishInlineFlag(args []string) bool {
-	for _, arg := range args {
-		if arg == "--" {
-			return false
-		}
-		if arg == "--command" || arg == "--init-command" || strings.HasPrefix(arg, "--command=") || strings.HasPrefix(arg, "--init-command=") {
-			return true
-		}
-		if len(arg) > 1 && arg[0] == '-' && arg[1] != '-' {
-			if hit, _ := scanShortFlagCluster(arg, "dopf", "cC"); hit {
+	if rawTarget != "" {
+		if expanded, err := expandGuardUserPath(rawTarget, tildeHome); err == nil {
+			cand := expanded
+			if !filepath.IsAbs(cand) {
+				base := baseDir
+				if base == "" {
+					base = resolvedRoot
+				}
+				if base != "" {
+					cand = filepath.Join(base, cand)
+				}
+			}
+			if check(cand) {
 				return true
 			}
 		}
@@ -1678,787 +570,372 @@ func hasFishInlineFlag(args []string) bool {
 	return false
 }
 
-func hasNonBashInlineCommandFlag(bin string, args []string) bool {
-	switch bin {
-	case "cmd":
-		return hasCmdInlineFlag(args)
-	case "pwsh", "powershell":
-		return hasPwshInlineFlag(args)
-	case "fish":
-		return hasFishInlineFlag(args)
-	default:
+func resolveStewardkitBaseDir(resolvedRoot, effectiveCwd, repoArg, tildeHome, platform string) string {
+	_ = platform
+	trimmed := strings.TrimSpace(repoArg)
+	if trimmed == "" {
+		if effectiveCwd != "" {
+			return effectiveCwd
+		}
+		return resolvedRoot
+	}
+	expanded, err := expandGuardUserPath(trimmed, tildeHome)
+	if err != nil {
+		return ""
+	}
+	if !filepath.IsAbs(expanded) {
+		base := effectiveCwd
+		if base == "" {
+			base = resolvedRoot
+		}
+		if base != "" {
+			expanded = filepath.Join(base, expanded)
+		}
+	}
+	abs, err := filepath.Abs(expanded)
+	if err != nil {
+		return filepath.Clean(expanded)
+	}
+	return filepath.Clean(abs)
+}
+
+func chargeResolvedPath(count, bytes *int, delta int) bool {
+	if count != nil {
+		if *count >= maxGuardResolvedPaths {
+			return false
+		}
+		*count++
+	}
+	return chargeResolvedPathBytes(bytes, delta)
+}
+
+func chargeResolvedPathBytes(bytes *int, delta int) bool {
+	if bytes == nil {
+		return true
+	}
+	if delta < 0 {
+		delta = 0
+	}
+	if *bytes+delta > maxGuardResolvedPathBytes {
 		return false
 	}
+	*bytes += delta
+	return true
 }
 
-func stepPOSIXShellFlag(arg string) (advance int, hitC bool, handled bool) {
-	if arg == "--rcfile" || arg == "--init-file" {
-		return 2, false, true
-	}
-	if strings.HasPrefix(arg, "--") {
-		return 1, false, true
-	}
-	if strings.HasPrefix(arg, "-") && len(arg) > 1 {
-		c, consumesNext := scanShortFlagCluster(arg, "oO", "c")
-		if consumesNext {
-			return 2, c, true
-		}
-		return 1, c, true
-	}
-	if strings.HasPrefix(arg, "+") && len(arg) > 1 {
-		if _, consumesNext := scanShortFlagCluster("-"+arg[1:], "oO", ""); consumesNext {
-			return 2, false, true
-		}
-		return 1, false, true
-	}
-	return 0, false, false
+// ---------------------------------------------------------------------------
+// Shell AST parsing (mvdan.cc/sh/v3/syntax, LangBash)
+// ---------------------------------------------------------------------------
+
+type parsedGuardShell struct {
+	cmds                []parsedShellCmd
+	configTamperTargets []string
+	truncated           bool
+	truncateReason      string
 }
 
-func extractPOSIXSubshellPayload(args []string) (string, bool) {
-	hasC := false
-	i := 0
-	for i < len(args) {
-		arg := args[i]
-		if arg == "--" || arg == "-" {
-			i++
-			break
-		}
-		if strings.ContainsAny(arg, " \t\n\r") {
-			break
-		}
-		adv, c, handled := stepPOSIXShellFlag(arg)
-		if !handled {
-			break
-		}
-		if c {
-			hasC = true
-		}
-		i += adv
+func extractPlainWord(w *syntax.Word) string {
+	if w == nil {
+		return ""
 	}
-	if !hasC || i >= len(args) {
-		return "", false
+	var b strings.Builder
+	for _, part := range w.Parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			b.WriteString(p.Value)
+		case *syntax.SglQuoted:
+			b.WriteString(p.Value)
+		case *syntax.DblQuoted:
+			for _, dp := range p.Parts {
+				if lit, ok := dp.(*syntax.Lit); ok {
+					b.WriteString(lit.Value)
+				}
+			}
+		}
 	}
-	return args[i], true
+	return b.String()
 }
 
-// parseGitSubcommand extracts the git subcommand, its arguments, sequential
-// `-C <dir>` working directory overrides, and `-c` / `--config-env` pairs.
-func parseGitSubcommand(args []string) parsedGitCmd {
+func normalizeBinName(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	base := trimmed
+	if i := strings.LastIndexAny(trimmed, `/\`); i >= 0 {
+		base = trimmed[i+1:]
+	}
+	base = strings.ToLower(base)
+	base = strings.TrimSuffix(base, ".exe")
+	base = strings.TrimSuffix(base, ".cmd")
+	base = strings.TrimSuffix(base, ".bat")
+	return base
+}
+
+func parseGitInvocation(args []string) parsedGitCmd {
 	var out parsedGitCmd
 	i := 0
 	for i < len(args) {
-		tok := args[i]
-		if tok == "--" {
-			return out
+		arg := args[i]
+		if arg == "--" {
+			i++
+			break
 		}
-		switch {
-		case tok == "-C":
-			if i+1 < len(args) {
-				out.workDirs = append(out.workDirs, args[i+1])
-				i += 2
-			} else {
-				i++
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			break
+		}
+		if name, val, hasEq := strings.Cut(arg, "="); hasEq {
+			if name == "-c" && strings.TrimSpace(val) != "" {
+				out.configPairs = append(out.configPairs, val)
 			}
-			continue
-		case strings.HasPrefix(tok, "-C") && len(tok) > 2:
-			out.workDirs = append(out.workDirs, tok[2:])
 			i++
 			continue
-		case tok == "-c":
-			if i+1 < len(args) {
+		}
+		if strings.HasPrefix(arg, "-c") && len(arg) > 2 {
+			out.configPairs = append(out.configPairs, arg[2:])
+			i++
+			continue
+		}
+		if gitGlobalFlagsWithArg[arg] {
+			if arg == "-c" && i+1 < len(args) {
 				out.configPairs = append(out.configPairs, args[i+1])
-				i += 2
-			} else {
-				i++
 			}
-			continue
-		case strings.HasPrefix(tok, "-c") && len(tok) > 2:
-			out.configPairs = append(out.configPairs, tok[2:])
-			i++
-			continue
-		case tok == "--config-env":
-			if i+1 < len(args) {
-				out.configPairs = append(out.configPairs, args[i+1])
-				i += 2
-			} else {
-				i++
-			}
-			continue
-		case strings.HasPrefix(tok, "--config-env="):
-			out.configPairs = append(out.configPairs, tok[len("--config-env="):])
-			i++
-			continue
-		case gitGlobalFlagsWithArg[tok]:
 			i += 2
 			continue
-		case strings.HasPrefix(tok, "-"):
-			i++
-			continue
-		default:
-			out.subcmd = strings.ToLower(tok)
-			out.subArgs = args[i+1:]
-			return out
 		}
+		i++
+	}
+	if i < len(args) {
+		out.subcmd = strings.ToLower(strings.TrimSpace(args[i]))
+		out.subArgs = args[i+1:]
 	}
 	return out
 }
 
-func isGitAddSubcommand(subcmd string) bool {
-	return subcmd == "add" || subcmd == "stage"
+func parseGuardShellCommandsWithPlatform(cmd, _ string) parsedGuardShell {
+	var out parsedGuardShell
+	if strings.TrimSpace(cmd) == "" {
+		return out
+	}
+	if strings.ContainsRune(cmd, 0) {
+		out.truncated = true
+		out.truncateReason = "shell command contains NUL byte"
+		return out
+	}
+	parser := syntax.NewParser(syntax.Variant(syntax.LangBash))
+	file, err := parser.Parse(strings.NewReader(cmd), "guard")
+	if err != nil {
+		out.truncated = true
+		out.truncateReason = fmt.Sprintf("shell syntax parse error: %s", prescreens.RedactSecretsInText(err.Error()))
+		return out
+	}
+
+	syntax.Walk(file, func(node syntax.Node) bool {
+		switch n := node.(type) {
+		case *syntax.Redirect:
+			if n.Word != nil {
+				target := strings.TrimSpace(extractPlainWord(n.Word))
+				if target != "" {
+					out.configTamperTargets = append(out.configTamperTargets, target)
+				}
+			}
+		case *syntax.CallExpr:
+			var envVars []string
+			for _, a := range n.Assigns {
+				if a.Name != nil {
+					envVars = append(envVars, a.Name.Value+"="+extractPlainWord(a.Value))
+				}
+			}
+			if len(n.Args) == 0 {
+				return true
+			}
+			vals := make([]string, len(n.Args))
+			for i, w := range n.Args {
+				vals[i] = extractPlainWord(w)
+			}
+			bin := normalizeBinName(vals[0])
+			rawArgs := vals[1:]
+			sc := parsedShellCmd{
+				bin:     bin,
+				envVars: envVars,
+				rawArgs: rawArgs,
+			}
+			if bin == "git" {
+				g := parseGitInvocation(rawArgs)
+				sc.gitSub = g.subcmd
+				sc.gitArgs = g.subArgs
+				sc.gitConfigPairs = g.configPairs
+			}
+			if bin == "tee" {
+				for _, arg := range rawArgs {
+					if arg == "--" || strings.HasPrefix(arg, "-") {
+						continue
+					}
+					if trimmed := strings.TrimSpace(arg); trimmed != "" {
+						out.configTamperTargets = append(out.configTamperTargets, trimmed)
+					}
+				}
+			}
+			out.cmds = append(out.cmds, sc)
+		}
+		return true
+	})
+	return out
 }
+
+// ---------------------------------------------------------------------------
+// Git & gh policy checks
+// ---------------------------------------------------------------------------
 
 func isForcePushCommand(subcmd string, subArgs []string) bool {
 	if subcmd != "push" {
 		return false
 	}
-	afterDoubleDash := false
-	for i := 0; i < len(subArgs); i++ {
-		arg := subArgs[i]
-		if !afterDoubleDash && arg == "--" {
-			afterDoubleDash = true
+	afterDD := false
+	for _, arg := range subArgs {
+		if !afterDD && arg == "--" {
+			afterDD = true
 			continue
 		}
-		if !afterDoubleDash && strings.HasPrefix(arg, "-") {
-			switch arg {
-			case "-o", "--push-option", "--repo", "--receive-pack", "--exec":
-				i++
-				continue
-			case "--force", "--force-with-lease", "--force-if-includes", "--mirror":
-				return true
-			}
-			if strings.HasPrefix(arg, "--force-with-lease=") {
-				return true
-			}
-			if !strings.HasPrefix(arg, "--") && len(arg) > 1 {
-				hitForce, consumesNext := scanShortFlagCluster(arg, "o", "f")
-				if hitForce {
-					return true
-				}
-				if consumesNext {
-					i++
-				}
-			}
+		if strings.HasPrefix(arg, "+") && len(arg) > 1 {
+			return true
+		}
+		if afterDD {
 			continue
 		}
-		// Forced refspec (+<src>:<dst> or +<branch>).
-		if strings.HasPrefix(arg, "+") {
+		low := strings.ToLower(arg)
+		if low == "-f" || low == "--force" || low == "--force-with-lease" ||
+			strings.HasPrefix(low, "--force-with-lease=") || low == "--force-if-includes" {
+			return true
+		}
+		if strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && strings.ContainsRune(arg[1:], 'f') {
 			return true
 		}
 	}
 	return false
-}
-
-func isGitHookBypassLongValueFlag(subcmd, arg string) bool {
-	switch arg {
-	case "--squash":
-		return subcmd == "commit"
-	case "--include":
-		return subcmd == "am"
-	case "--message", "--file", "--reedit-message", "--reuse-message",
-		"--fixup", "--template", "--author", "--date",
-		"--cleanup", "--trailer", "--pathspec-from-file",
-		"--strategy", "--strategy-option", "--into-name",
-		"--mainline", "--directory", "--exclude",
-		"--whitespace", "--patch-format", "--quoted-cr",
-		"--onto", "--exec", "--empty",
-		"--push-option", "--repo", "--receive-pack",
-		"--server-option", "--jobs", "--depth", "--shallow-since",
-		"--shallow-exclude", "--negotiation-tip", "--upload-pack":
-		return true
-	default:
-		return false
-	}
-}
-
-func gitSubcommandShortFlagSpec(subcmd string) (valueFlags, optValueFlags, targetFlags string) {
-	switch subcmd {
-	case "commit":
-		return "mFcCt", "uS", "n"
-	case "push":
-		return "o", "", ""
-	case "merge":
-		return "mFsX", "S", ""
-	case "cherry-pick":
-		return "mX", "S", ""
-	case "am":
-		return "pC", "S", "n"
-	case "rebase":
-		return "sXxC", "Sr", ""
-	case "pull":
-		return "sXoj", "Sr", ""
-	default:
-		return "", "", ""
-	}
-}
-
-func stripQuotesAndBackslashes(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); i++ {
-		switch s[i] {
-		case '\'', '"', '\\':
-			continue
-		default:
-			b.WriteByte(s[i])
-		}
-	}
-	return b.String()
-}
-
-func isGitConfigKeyEnvName(key string) bool {
-	const prefix = "GIT_CONFIG_KEY_"
-	if len(key) <= len(prefix) || !strings.EqualFold(key[:len(prefix)], prefix) {
-		return false
-	}
-	return isAllASCIIDigits(key[len(prefix):])
-}
-
-func checkGitHooksPathEnvAssignment(tok string) (bool, string) {
-	eq := strings.IndexByte(tok, '=')
-	if eq <= 0 {
-		return false, ""
-	}
-	key := strings.TrimSuffix(tok[:eq], "+")
-	if key == "" || !isEnvAssignmentToken(key+"=") {
-		return false, ""
-	}
-	val := tok[eq+1:]
-	if strings.EqualFold(key, "GIT_CONFIG_PARAMETERS") {
-		cleaned := strings.ToLower(stripQuotesAndBackslashes(val))
-		if strings.Contains(cleaned, "core.hookspath") {
-			return true, "overriding core.hooksPath via GIT_CONFIG_PARAMETERS is forbidden by StewardKit workflow rules (never bypass git hooks)"
-		}
-		return false, ""
-	}
-	if isGitConfigKeyEnvName(key) {
-		cleaned := strings.TrimSpace(stripQuotesAndBackslashes(val))
-		if strings.EqualFold(cleaned, "core.hookspath") {
-			return true, fmt.Sprintf("overriding core.hooksPath via %s is forbidden by StewardKit workflow rules (never bypass git hooks)", key)
-		}
-	}
-	return false, ""
-}
-
-func stepGitConfigFlag(arg string) (mutating, section, readOnly, consumesNext bool) {
-	switch arg {
-	case "--remove-section", "--rename-section":
-		return true, true, false, false
-	case "-e", "--edit", "--add", "--replace-all", "--unset", "--unset-all":
-		return true, false, false, false
-	case "-l", "-h", "--list", "--help", "--get", "--get-all", "--get-regexp", "--get-urlmatch", "--get-color", "--get-colorbool":
-		return false, false, true, false
-	case "-f", "-t", "--file", "--blob", "--type", "--default", "--comment", "--value", "--url":
-		return false, false, false, true
-	}
-	if !strings.HasPrefix(arg, "--") && len(arg) > 1 {
-		hitEdit, takesArg := scanShortFlagCluster(arg, "ft", "e")
-		hitRO, _ := scanShortFlagCluster(arg, "ft", "lh")
-		return hitEdit, false, hitRO, takesArg
-	}
-	return false, false, false, false
-}
-
-func classifyGitConfigSubcmd(positionals []string) (mutating, readOnly, section bool) {
-	if len(positionals) == 0 {
-		return false, false, false
-	}
-	switch strings.ToLower(positionals[0]) {
-	case "rename-section", "remove-section":
-		return true, false, true
-	case "set", "unset", "edit":
-		return true, false, false
-	case "get", "list":
-		return false, true, false
-	default:
-		return false, false, false
-	}
-}
-
-func isMutatingGitConfig(subArgs []string) (mutating bool, targetsHooksPath bool) {
-	explicitMutating := false
-	isSectionMutation := false
-	hasReadOnlyFlag := false
-	var positionals []string
-
-	for i := 0; i < len(subArgs); i++ {
-		arg := subArgs[i]
-		if arg == "--" {
-			positionals = append(positionals, subArgs[i+1:]...)
-			break
-		}
-		if strings.HasPrefix(arg, "-") {
-			mut, sec, ro, takesArg := stepGitConfigFlag(arg)
-			explicitMutating = explicitMutating || mut
-			isSectionMutation = isSectionMutation || sec
-			hasReadOnlyFlag = hasReadOnlyFlag || ro
-			if takesArg {
-				i++
-			}
-			continue
-		}
-		positionals = append(positionals, arg)
-	}
-
-	keyPositionals := positionals
-	modernMutating, modernReadOnly, modernSection := classifyGitConfigSubcmd(positionals)
-	if modernMutating || modernReadOnly || modernSection {
-		keyPositionals = positionals[1:]
-		isSectionMutation = isSectionMutation || modernSection
-	}
-	if explicitMutating || (!hasReadOnlyFlag && modernMutating) {
-		mutating = true
-	} else if !hasReadOnlyFlag && !modernReadOnly && len(positionals) >= 2 {
-		mutating = true
-	}
-
-	if isSectionMutation {
-		for _, pos := range keyPositionals {
-			if strings.EqualFold(strings.TrimSpace(pos), "core") {
-				targetsHooksPath = true
-				break
-			}
-		}
-	} else if len(keyPositionals) > 0 && strings.EqualFold(strings.TrimSpace(keyPositionals[0]), "core.hookspath") {
-		targetsHooksPath = true
-	}
-	return mutating, targetsHooksPath
 }
 
 func isGitHookBypassCommand(sc parsedShellCmd) (bool, string) {
-	// 1. Env-based Git config overrides captured from leading KEY=VAL or `env`.
-	for _, kv := range sc.envVars {
-		if bypass, reason := checkGitHooksPathEnvAssignment(kv); bypass {
-			return true, reason
-		}
-	}
-
-	// 2. Shell export/declare/typeset/readonly/local assignments targeting core.hooksPath.
-	if isDeclBuiltin(sc.bin) {
-		afterDoubleDash := false
-		for _, arg := range sc.rawArgs {
-			if !afterDoubleDash && arg == "--" {
-				afterDoubleDash = true
-				continue
-			}
-			if !afterDoubleDash && strings.HasPrefix(arg, "-") {
-				continue
-			}
-			if bypass, reason := checkGitHooksPathEnvAssignment(arg); bypass {
-				return true, reason
-			}
-		}
-		return false, ""
-	}
-
 	if sc.bin != "git" {
 		return false, ""
 	}
-
-	// 3. `-c core.hooksPath=...` and `--config-env=core.hooksPath=...` on ANY git subcommand.
 	for _, pair := range sc.gitConfigPairs {
-		key, _, _ := strings.Cut(pair, "=")
-		if strings.EqualFold(strings.TrimSpace(key), "core.hookspath") {
-			if sc.gitSub != "" {
-				return true, fmt.Sprintf("overriding core.hooksPath is forbidden on git %s (StewardKit hook bypass ban)", sc.gitSub)
-			}
-			return true, "overriding core.hooksPath is forbidden on git (StewardKit hook bypass ban)"
+		k, _, _ := strings.Cut(pair, "=")
+		if strings.EqualFold(strings.TrimSpace(k), "core.hooksPath") {
+			return true, "overriding core.hooksPath via 'git -c' is forbidden by StewardKit workflow rules (never bypass git hooks)"
 		}
 	}
-
-	if sc.gitSub == "" {
-		return false, ""
-	}
-
-	// 4. Mutating `git config` targeting `core.hooksPath`.
 	if sc.gitSub == "config" {
-		mutating, targetsHooksPath := isMutatingGitConfig(sc.gitArgs)
-		if mutating && targetsHooksPath {
-			return true, "mutating core.hooksPath via git config is forbidden by StewardKit workflow rules (never bypass git hooks)"
-		}
-		return false, ""
-	}
-
-	if !gitNoVerifyBypassSubcmds[sc.gitSub] {
-		return false, ""
-	}
-	valueFlags, optValueFlags, targetFlags := gitSubcommandShortFlagSpec(sc.gitSub)
-	for i := 0; i < len(sc.gitArgs); i++ {
-		arg := sc.gitArgs[i]
-		if arg == "--" {
-			break
-		}
-		if !strings.HasPrefix(arg, "-") {
-			continue
-		}
-		if arg == "--no-verify" {
-			return true, fmt.Sprintf("git %s --no-verify is forbidden by StewardKit workflow rules (never bypass git hooks)", sc.gitSub)
-		}
-		if isGitHookBypassLongValueFlag(sc.gitSub, arg) {
-			i++
-			continue
-		}
-		if !strings.HasPrefix(arg, "--") && len(arg) > 1 {
-			hitTarget, consumesNext := scanShortFlagClusterOpt(arg, valueFlags, optValueFlags, targetFlags)
-			if hitTarget {
-				return true, fmt.Sprintf("git %s -n (--no-verify) is forbidden by StewardKit workflow rules (never bypass git hooks)", sc.gitSub)
+		readOnly := false
+		mutatingFlag := false
+		var posArgs []string
+		for _, arg := range sc.gitArgs {
+			if arg == "--" {
+				continue
 			}
-			if consumesNext {
+			switch arg {
+			case "--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l", "get":
+				readOnly = true
+			case "--unset", "--unset-all", "unset":
+				mutatingFlag = true
+			case "--fixed-value", "--all", "--null", "-z", "--show-origin", "--show-scope", "--local", "--global", "--system", "--worktree":
+				// non-mutating flags
+			default:
+				if !strings.HasPrefix(arg, "-") {
+					posArgs = append(posArgs, arg)
+				}
+			}
+		}
+		if !readOnly && (len(posArgs) >= 2 || mutatingFlag) {
+			for _, arg := range posArgs {
+				if strings.EqualFold(strings.TrimSpace(arg), "core.hooksPath") {
+					return true, "modifying core.hooksPath via 'git config' is forbidden by StewardKit workflow rules (never bypass git hooks)"
+				}
+			}
+		}
+	}
+	if gitNoVerifyBypassSubcmds[sc.gitSub] {
+		for i := 0; i < len(sc.gitArgs); i++ {
+			arg := sc.gitArgs[i]
+			if arg == "--" {
+				break
+			}
+			if sc.gitSub == "commit" && (arg == "-m" || arg == "-am" || arg == "--message" || arg == "-F" || arg == "--file") {
 				i++
+				continue
+			}
+			if arg == "--no-verify" {
+				return true, fmt.Sprintf("skipping git hooks with --no-verify on 'git %s' is forbidden by StewardKit workflow rules", sc.gitSub)
+			}
+			if (sc.gitSub == "commit" || sc.gitSub == "am") && arg == "-n" {
+				return true, fmt.Sprintf("skipping git hooks with -n on 'git %s' is forbidden by StewardKit workflow rules", sc.gitSub)
 			}
 		}
 	}
 	return false, ""
-}
-
-func isAnchoredWorkDir(expanded string, win bool) bool {
-	if win {
-		return fsutil.IsAnchoredPath(expanded)
-	}
-	return filepath.IsAbs(expanded)
-}
-
-func splitWorkDirSegments(expanded string, win bool) []string {
-	if win {
-		return fsutil.SplitRawSegments(expanded)
-	}
-	return fsutil.SplitRawSegmentsOS(expanded)
-}
-
-func chargeResolvedPathBytes(used *int, delta int) bool {
-	if delta <= 0 {
-		return true
-	}
-	if delta > maxGuardResolvedPathBytes-*used {
-		return false
-	}
-	*used += delta
-	return true
-}
-
-func hasNonEmptyWorkDir(workDirs []string) bool {
-	for _, rawDir := range workDirs {
-		if strings.TrimSpace(rawDir) != "" {
-			return true
-		}
-	}
-	return false
-}
-
-func expandWorkDir(dir, tildeHome string) string {
-	expanded, err := expandGuardUserPath(dir, tildeHome)
-	if err != nil {
-		return dir
-	}
-	return expanded
-}
-
-func workDirExpandedBytes(dir, tildeHome string) int {
-	if (dir == "~" || strings.HasPrefix(dir, "~/") || strings.HasPrefix(dir, `~\`)) && tildeHome != "" {
-		return len(tildeHome) + len(dir)
-	}
-	return len(dir)
-}
-
-func chargeResolvedPath(count, bytes *int, delta int) bool {
-	if *count >= maxGuardResolvedPaths || !chargeResolvedPathBytes(bytes, delta) {
-		return false
-	}
-	*count++
-	return true
-}
-
-func finalizeGitAddBaseDir(base string, win bool) string {
-	if base == "" {
-		return ""
-	}
-	if !win || runtime.GOOS == "windows" {
-		if r, err := fsutil.ResolvePathStrictCycles(base); err == nil {
-			return r
-		}
-	}
-	return base
-}
-
-func resolveGitAddBaseDir(resolvedRoot, effectiveCwd string, workDirs []string, tildeHome, platform string, resolvedBytes *int) (string, bool) {
-	base := effectiveCwd
-	if base == "" {
-		base = resolvedRoot
-	}
-	if !hasNonEmptyWorkDir(workDirs) {
-		return base, false
-	}
-	if !chargeResolvedPathBytes(resolvedBytes, len(base)) {
-		return "", true
-	}
-	win := isWinPlatform(platform)
-	var relSegs []string
-	for _, rawDir := range workDirs {
-		dir := strings.TrimSpace(rawDir)
-		if dir == "" {
-			continue
-		}
-		if !chargeResolvedPathBytes(resolvedBytes, workDirExpandedBytes(dir, tildeHome)+1) {
-			return "", true
-		}
-		expanded := expandWorkDir(dir, tildeHome)
-		if isAnchoredWorkDir(expanded, win) {
-			base = expanded
-			relSegs = relSegs[:0]
-			continue
-		}
-		relSegs = append(relSegs, splitWorkDirSegments(expanded, win)...)
-	}
-	if len(relSegs) > 0 {
-		base = fsutil.JoinPreservingRawSegments(base, relSegs)
-	}
-	return finalizeGitAddBaseDir(base, win), false
-}
-
-func extractGitAddPaths(subcmd string, subArgs []string) []string {
-	if !isGitAddSubcommand(subcmd) {
-		return nil
-	}
-	afterDoubleDash := false
-	var paths []string
-	for i := 0; i < len(subArgs); i++ {
-		arg := subArgs[i]
-		if !afterDoubleDash && arg == "--" {
-			afterDoubleDash = true
-			continue
-		}
-		if !afterDoubleDash && strings.HasPrefix(arg, "-") {
-			if arg == "--chmod" || arg == "--pathspec-from-file" {
-				i++
-			}
-			continue
-		}
-		paths = append(paths, arg)
-	}
-	return paths
-}
-
-func hasLeadingASCIIDigit(s string) bool {
-	return len(s) > 0 && s[0] >= '0' && s[0] <= '9'
-}
-
-func evalGitListOrMutateArgs(
-	subArgs []string,
-	stepFlag func(arg string) (mutating, readOnly, consumesNext bool),
-	allowDashN bool,
-) bool {
-	hasReadOnlyFlag := false
-	positionalCount := 0
-	for i := 0; i < len(subArgs); i++ {
-		arg := subArgs[i]
-		if arg == "--" {
-			positionalCount += len(subArgs) - i - 1
-			break
-		}
-		if allowDashN && arg == "-n" {
-			hasReadOnlyFlag = true
-			if i+1 < len(subArgs) && hasLeadingASCIIDigit(subArgs[i+1]) {
-				i++
-			}
-			continue
-		}
-		if strings.HasPrefix(arg, "-") {
-			mut, ro, takesArg := stepFlag(arg)
-			if mut {
-				return true
-			}
-			if ro {
-				hasReadOnlyFlag = true
-			}
-			if takesArg {
-				i++
-			}
-			continue
-		}
-		positionalCount++
-	}
-	return positionalCount > 0 && !hasReadOnlyFlag
-}
-
-func stepGitBranchFlag(arg string) (mutating, readOnly, consumesNext bool) {
-	name, _, hasEq := strings.Cut(arg, "=")
-	switch name {
-	case "--delete", "--move", "--copy", "--force", "--set-upstream-to", "--unset-upstream", "--edit-description":
-		return true, false, false
-	case "-l", "-a", "-r", "-v", "-vv", "--list", "--all", "--remotes", "--show-current", "--verbose", "--merged", "--no-merged":
-		return false, true, false
-	case "--contains", "--no-contains", "--points-at", "--sort", "--format":
-		return false, true, !hasEq
-	}
-	if !strings.HasPrefix(arg, "--") && len(arg) > 1 && strings.ContainsAny(arg[1:], "dDmMcCuf") {
-		return true, false, false
-	}
-	return false, false, false
-}
-
-func isMutatingGitBranch(subArgs []string) bool {
-	return evalGitListOrMutateArgs(subArgs, stepGitBranchFlag, false)
-}
-
-func stepGitTagFlag(arg string) (mutating, readOnly, consumesNext bool) {
-	name, _, hasEq := strings.Cut(arg, "=")
-	switch name {
-	case "--annotate", "--sign", "--no-sign", "--local-user", "--delete", "--force", "--message", "--file", "--edit", "--create-reflog":
-		return true, false, false
-	case "--list", "--verify", "--merged", "--no-merged":
-		return false, true, false
-	case "--format", "--sort", "--points-at", "--contains", "--no-contains":
-		return false, true, !hasEq
-	}
-	if !strings.HasPrefix(arg, "--") && len(arg) > 1 {
-		if strings.ContainsAny(arg[1:], "asudfmFe") {
-			return true, false, false
-		}
-		if strings.ContainsAny(arg[1:], "lv") {
-			return false, true, false
-		}
-	}
-	return false, false, false
-}
-
-func isMutatingGitTag(subArgs []string) bool {
-	if len(subArgs) == 0 {
-		return false
-	}
-	return evalGitListOrMutateArgs(subArgs, stepGitTagFlag, true)
-}
-
-func isMutatingGitStash(subArgs []string) bool {
-	if len(subArgs) == 0 {
-		return true
-	}
-	first := strings.ToLower(subArgs[0])
-	return first != "list" && first != "show"
-}
-
-func isMutatingGitWorktree(subArgs []string) bool {
-	for _, arg := range subArgs {
-		if arg == "--" {
-			return false
-		}
-		if strings.HasPrefix(arg, "-") {
-			continue
-		}
-		return strings.ToLower(arg) != "list"
-	}
-	return false
-}
-
-func isMutatingGitSubmodule(subArgs []string) bool {
-	for _, arg := range subArgs {
-		if arg == "--" {
-			return false
-		}
-		if strings.HasPrefix(arg, "-") {
-			continue
-		}
-		action := strings.ToLower(arg)
-		return action != "status" && action != "summary"
-	}
-	return false
-}
-
-func isMutatingGitNotes(subArgs []string) bool {
-	for i := 0; i < len(subArgs); i++ {
-		arg := subArgs[i]
-		if arg == "--" {
-			return false
-		}
-		if arg == "--ref" {
-			i++
-			continue
-		}
-		if strings.HasPrefix(arg, "-") {
-			continue
-		}
-		action := strings.ToLower(arg)
-		return action != "list" && action != "show"
-	}
-	return false
-}
-
-func isMutatingGitBisect(subArgs []string) bool {
-	for _, arg := range subArgs {
-		if arg == "--" {
-			return false
-		}
-		if strings.HasPrefix(arg, "-") {
-			continue
-		}
-		action := strings.ToLower(arg)
-		return action != "log" && action != "view"
-	}
-	return false
-}
-
-func isMutatingGitRemote(subArgs []string) bool {
-	for _, arg := range subArgs {
-		if arg == "--" {
-			return false
-		}
-		if arg == "-h" || arg == "--help" {
-			return false
-		}
-		if strings.HasPrefix(arg, "-") {
-			continue
-		}
-		action := strings.ToLower(arg)
-		return action != "show" && action != "get-url"
-	}
-	return false
 }
 
 func isMutatingGitSubcommand(subcmd string, subArgs []string) bool {
 	if gitAlwaysMutatingSubcommands[subcmd] {
 		return true
 	}
+	firstPos := ""
+	for _, arg := range subArgs {
+		if arg == "--" {
+			break
+		}
+		if !strings.HasPrefix(arg, "-") {
+			firstPos = strings.ToLower(arg)
+			break
+		}
+	}
 	switch subcmd {
 	case "branch":
-		return isMutatingGitBranch(subArgs)
+		for _, arg := range subArgs {
+			if arg == "--" {
+				break
+			}
+			if strings.HasPrefix(arg, "--set-upstream-to=") {
+				return true
+			}
+			switch arg {
+			case "-d", "-D", "-m", "-M", "-c", "-C", "--delete", "--move", "--copy", "--set-upstream-to", "-u", "--unset-upstream", "--edit-description":
+				return true
+			}
+		}
+		return firstPos != "" && !slices.ContainsFunc(subArgs, func(a string) bool {
+			return a == "-l" || a == "--list" || a == "--show-current" || a == "-a" || a == "--all" || a == "-r" || a == "--remotes"
+		})
 	case "tag":
-		return isMutatingGitTag(subArgs)
+		for _, arg := range subArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-d" || arg == "--delete" || arg == "-a" || arg == "-s" || arg == "-f" || arg == "--force" || arg == "-m" {
+				return true
+			}
+		}
+		return firstPos != "" && !slices.ContainsFunc(subArgs, func(a string) bool {
+			return a == "-l" || a == "--list" || a == "-v" || a == "--verify"
+		})
 	case "stash":
-		return isMutatingGitStash(subArgs)
+		return firstPos == "" || firstPos == "push" || firstPos == "save" || firstPos == "pop" || firstPos == "apply" || firstPos == "drop" || firstPos == "clear" || firstPos == "branch"
 	case "worktree":
-		return isMutatingGitWorktree(subArgs)
+		return firstPos == "add" || firstPos == "remove" || firstPos == "move" || firstPos == "prune" || firstPos == "repair" || firstPos == "lock" || firstPos == "unlock"
 	case "submodule":
-		return isMutatingGitSubmodule(subArgs)
+		return firstPos == "add" || firstPos == "init" || firstPos == "deinit" || firstPos == "update" || firstPos == "sync" || firstPos == "absorbgitdirs" || firstPos == "set-branch" || firstPos == "set-url"
 	case "notes":
-		return isMutatingGitNotes(subArgs)
+		return firstPos == "add" || firstPos == "copy" || firstPos == "append" || firstPos == "edit" || firstPos == "remove" || firstPos == "prune" || firstPos == "merge"
 	case "bisect":
-		return isMutatingGitBisect(subArgs)
+		return firstPos != "" && firstPos != "log" && firstPos != "view" && firstPos != "help"
 	case "remote":
-		return isMutatingGitRemote(subArgs)
-	case "config":
-		mut, _ := isMutatingGitConfig(subArgs)
-		return mut
-	default:
-		return false
+		return firstPos == "add" || firstPos == "rename" || firstPos == "remove" || firstPos == "rm" || firstPos == "set-head" || firstPos == "set-branches" || firstPos == "set-url" || firstPos == "prune"
 	}
+	return false
 }
 
 func isMutatingGhPRCommand(args []string) bool {
 	i := 0
-	for i < len(args) {
-		tok := args[i]
-		if tok == "-R" || tok == "--repo" {
-			i += 2
-			continue
-		}
-		if strings.HasPrefix(tok, "-") {
-			i++
-			continue
-		}
-		break
-	}
-	if i >= len(args) || strings.ToLower(args[i]) != "pr" {
-		return false
-	}
-	i++
 	for i < len(args) && strings.HasPrefix(args[i], "-") {
 		if args[i] == "-R" || args[i] == "--repo" {
 			i += 2
@@ -2466,11 +943,22 @@ func isMutatingGhPRCommand(args []string) bool {
 		}
 		i++
 	}
+	if i+1 >= len(args) || !strings.EqualFold(args[i], "pr") {
+		return false
+	}
+	i++
+	for i < len(args) && strings.HasPrefix(args[i], "-") {
+		i++
+	}
 	if i >= len(args) {
 		return false
 	}
 	return ghPRMutatingSubcommands[strings.ToLower(args[i])]
 }
+
+// ---------------------------------------------------------------------------
+// Slim StewardKit CLI subcommand classifier (~90L)
+// ---------------------------------------------------------------------------
 
 type parsedStewardkitCmd struct {
 	positionals  []string
@@ -2490,130 +978,6 @@ type parsedStewardkitCmd struct {
 	homeFlag     string
 	cacheDirFlag string
 	harnessFlag  string
-	testCmds     []string
-}
-
-func parseStewardkitBoolFlagVal(val string) bool {
-	switch strings.ToLower(strings.TrimSpace(val)) {
-	case "true", "1", "t", "yes":
-		return true
-	default:
-		return false
-	}
-}
-
-func applyStewardkitFlagPair(res *parsedStewardkitCmd, key, val string) {
-	switch key {
-	case "--tests-doc":
-		res.testsDoc = val
-	case "--repo", "-C":
-		res.repoFlag = val
-	case "--out":
-		res.outFlag = val
-	case "--nits-dir":
-		res.nitsDir = val
-	case "--settings":
-		res.settingsFlag = val
-	case "--to":
-		res.toFlag = val
-	case "--home":
-		res.homeFlag = val
-	case "--cache-dir":
-		res.cacheDirFlag = val
-	case "--harness":
-		res.harnessFlag = val
-	case "--test-cmd":
-		res.testCmds = append(res.testCmds, val)
-	}
-}
-
-func applyStewardkitBoolFlag(res *parsedStewardkitCmd, name string, val bool) bool {
-	switch name {
-	case "--dry-run":
-		res.dryRun = val
-	case "--check":
-		res.check = val
-	case "--write":
-		res.write = val
-	case "--detect":
-		res.detect = val
-	case "--user":
-		res.user = val
-	case "--uninstall":
-		res.uninstall = val
-	default:
-		return false
-	}
-	return true
-}
-
-func applyStewardkitInlineFlag(res *parsedStewardkitCmd, tok string) bool {
-	if !strings.HasPrefix(tok, "-") {
-		return false
-	}
-	rawName, val, hasEq := strings.Cut(tok, "=")
-	if !hasEq || rawName == "" {
-		return false
-	}
-	name := strings.ToLower(rawName)
-	if applyStewardkitBoolFlag(res, name, parseStewardkitBoolFlagVal(val)) {
-		return true
-	}
-	if rawName == "-C" {
-		applyStewardkitFlagPair(res, "-C", val)
-		return true
-	}
-	applyStewardkitFlagPair(res, name, val)
-	return true
-}
-
-func applyStewardkitStandaloneBool(res *parsedStewardkitCmd, lower string) bool {
-	if lower == "--help" || lower == "-h" {
-		res.help = true
-		return true
-	}
-	return applyStewardkitBoolFlag(res, lower, true)
-}
-
-func parseStewardkitCommand(args []string) parsedStewardkitCmd {
-	var res parsedStewardkitCmd
-	subcmd := ""
-	for i := 0; i < len(args); i++ {
-		tok := args[i]
-		if tok == "--" {
-			res.positionals = append(res.positionals, args[i+1:]...)
-			break
-		}
-		lower := strings.ToLower(tok)
-		if applyStewardkitStandaloneBool(&res, lower) || applyStewardkitInlineFlag(&res, tok) {
-			continue
-		}
-		if multi := stewardkitMultiValueFlags[subcmd]; multi[lower] {
-			for i+1 < len(args) && (!strings.HasPrefix(args[i+1], "-") || args[i+1] == "-") {
-				i++
-			}
-			continue
-		}
-		if stewardkitValueFlags[tok] || (strings.HasPrefix(tok, "--") && stewardkitValueFlags[lower]) {
-			if i+1 < len(args) {
-				key := lower
-				if !strings.HasPrefix(tok, "--") {
-					key = tok
-				}
-				applyStewardkitFlagPair(&res, key, args[i+1])
-				i++ // skip flag value so e.g. `--pin-version --dry-run` cannot spoof flags
-			}
-			continue
-		}
-		if strings.HasPrefix(tok, "-") {
-			continue
-		}
-		if subcmd == "" {
-			subcmd = lower
-		}
-		res.positionals = append(res.positionals, tok)
-	}
-	return res
 }
 
 type stewardkitClassification struct {
@@ -2631,36 +995,129 @@ func (c *stewardkitClassification) addConditionalTarget(val string) {
 	}
 }
 
+type stewardkitSubcmdClassifier func(parsed parsedStewardkitCmd, cfg *config.Config, opts GuardOptions) stewardkitClassification
+
+func parseStewardkitBoolFlagVal(val string) bool {
+	switch strings.ToLower(strings.TrimSpace(val)) {
+	case "true", "1", "t", "yes":
+		return true
+	default:
+		return false
+	}
+}
+
+func parseStewardkitCommand(args []string) parsedStewardkitCmd {
+	var res parsedStewardkitCmd
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
+		if tok == "--" {
+			res.positionals = append(res.positionals, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(tok, "--") {
+			name, val, hasEq := strings.Cut(tok, "=")
+			low := strings.ToLower(name)
+			switch low {
+			case "--help":
+				res.help = !hasEq || parseStewardkitBoolFlagVal(val)
+			case "--dry-run":
+				res.dryRun = !hasEq || parseStewardkitBoolFlagVal(val)
+			case "--check":
+				res.check = !hasEq || parseStewardkitBoolFlagVal(val)
+			case "--write":
+				res.write = !hasEq || parseStewardkitBoolFlagVal(val)
+			case "--detect":
+				res.detect = !hasEq || parseStewardkitBoolFlagVal(val)
+			case "--user":
+				res.user = !hasEq || parseStewardkitBoolFlagVal(val)
+			case "--uninstall":
+				res.uninstall = !hasEq || parseStewardkitBoolFlagVal(val)
+			case "--repo", "--out", "--nits-dir", "--settings", "--to", "--home", "--cache-dir", "--harness", "--tests-doc",
+				"--profile", "--reason", "--branch", "--tier", "--model", "--format", "--mode", "--base", "--base-branch",
+				"--event", "--action", "--scope", "--domain", "--category", "--note", "--summary", "--title", "--status",
+				"--step", "--slot", "--id", "--round", "--pass", "--triage", "--file", "--plan", "--plan-file", "--ttl":
+				v := val
+				if !hasEq && i+1 < len(args) {
+					i++
+					v = args[i]
+				}
+				switch low {
+				case "--repo":
+					res.repoFlag = v
+				case "--out":
+					res.outFlag = v
+				case "--nits-dir":
+					res.nitsDir = v
+				case "--settings":
+					res.settingsFlag = v
+				case "--to":
+					res.toFlag = v
+				case "--home":
+					res.homeFlag = v
+				case "--cache-dir":
+					res.cacheDirFlag = v
+				case "--harness":
+					res.harnessFlag = v
+				case "--tests-doc":
+					res.testsDoc = v
+				}
+			}
+			continue
+		}
+		if tok == "-h" {
+			res.help = true
+			continue
+		}
+		if tok == "-C" && i+1 < len(args) {
+			i++
+			res.repoFlag = args[i]
+			continue
+		}
+		if !strings.HasPrefix(tok, "-") {
+			res.positionals = append(res.positionals, tok)
+		}
+	}
+	return res
+}
+
 func hasTildePrefix(s string) bool {
 	trimmed := strings.TrimSpace(s)
 	return trimmed == "~" || strings.HasPrefix(trimmed, "~/") || strings.HasPrefix(trimmed, `~\`)
 }
 
 func resolveFirstTildeHome(opts GuardOptions) string {
-	primary, secondary := "HOME", "USERPROFILE"
-	if isWinPlatform(opts.Platform) {
-		primary, secondary = "USERPROFILE", "HOME"
+	if h := strings.TrimSpace(opts.HomeDir); h != "" {
+		return h
 	}
-	if v := strings.TrimSpace(lookupEnv(opts.Env, primary)); v != "" {
-		return v
+	if h := strings.TrimSpace(lookupEnv(opts.Env, "HOME")); h != "" {
+		return h
 	}
-	if v := strings.TrimSpace(lookupEnv(opts.Env, secondary)); v != "" {
-		return v
+	if h := strings.TrimSpace(lookupEnv(opts.Env, "USERPROFILE")); h != "" {
+		return h
 	}
-	return strings.TrimSpace(opts.HomeDir)
+	return ""
+}
+
+func stewardkitPositionalRepo(parsed parsedStewardkitCmd, posIdx int) string {
+	if strings.TrimSpace(parsed.repoFlag) != "" {
+		return strings.TrimSpace(parsed.repoFlag)
+	}
+	if posIdx >= 0 && posIdx < len(parsed.positionals) {
+		return strings.TrimSpace(parsed.positionals[posIdx])
+	}
+	return ""
 }
 
 func isStewardkitUserConfigTamper(parsed parsedStewardkitCmd) (bool, string) {
-	if len(parsed.positionals) < 2 {
+	if parsed.help || parsed.dryRun || len(parsed.positionals) < 2 {
 		return false, ""
 	}
-	switch sub := strings.ToLower(parsed.positionals[1]); sub {
-	case "init":
-		return true, "modifying user-level StewardKit policy via 'stewardkit user-config init' is forbidden for agent sessions (never weaken global workflow guardrails)"
-	case "backfill", "set-tier":
-		if !parsed.dryRun {
-			return true, fmt.Sprintf("modifying user-level StewardKit policy via 'stewardkit user-config %s' is forbidden for agent sessions (owner-terminal-only policy)", sub)
-		}
+	if !strings.EqualFold(parsed.positionals[0], "user-config") {
+		return false, ""
+	}
+	switch strings.ToLower(parsed.positionals[1]) {
+	case "init", "backfill", "set-tier":
+		return true, fmt.Sprintf("modifying user config via 'stewardkit user-config %s' is forbidden for agent sessions (owner-terminal-only policy)", strings.ToLower(parsed.positionals[1]))
 	}
 	return false, ""
 }
@@ -2670,669 +1127,161 @@ func isStewardkitGuardrailTamper(args []string) (bool, string) {
 	if parsed.help || len(parsed.positionals) == 0 {
 		return false, ""
 	}
-	switch strings.ToLower(parsed.positionals[0]) {
-	case "hooks":
-		if len(parsed.positionals) >= 2 && strings.EqualFold(parsed.positionals[1], "uninstall") {
-			return true, "uninstalling StewardKit git hooks via 'stewardkit hooks uninstall' is forbidden by StewardKit workflow rules (never bypass git hooks)"
-		}
-	case "user-config":
-		return isStewardkitUserConfigTamper(parsed)
-	case "workflow":
-		return isStewardkitWorkflowTamper(parsed)
-	case "install-global":
-		if parsed.uninstall && !parsed.dryRun {
-			return true, "uninstalling global StewardKit hooks and workflow rules via 'stewardkit install-global --uninstall' is forbidden for agent sessions (never bypass workflow guardrails)"
-		}
+	if tamper, reason := isStewardkitUserConfigTamper(parsed); tamper {
+		return true, reason
+	}
+	if tamper, reason := isStewardkitWorkflowTamper(parsed); tamper {
+		return true, reason
+	}
+	sub := strings.ToLower(parsed.positionals[0])
+	if sub == "hooks" && len(parsed.positionals) >= 2 && strings.EqualFold(parsed.positionals[1], "uninstall") {
+		return true, "uninstalling StewardKit hooks via 'stewardkit hooks uninstall' is forbidden for agent sessions (owner-terminal-only policy)"
+	}
+	if sub == "install-global" && parsed.uninstall && !parsed.dryRun {
+		return true, "uninstalling global StewardKit assets via 'stewardkit install-global --uninstall' is forbidden for agent sessions (owner-terminal-only policy)"
 	}
 	return false, ""
 }
 
-func stewardkitPositionalRepo(parsed parsedStewardkitCmd, posIdx int) string {
-	if parsed.repoFlag != "" {
-		return parsed.repoFlag
-	}
-	if len(parsed.positionals) > posIdx {
-		return parsed.positionals[posIdx]
-	}
-	return ""
-}
-
-func classifyStewardkitSkillsCache(parsed parsedStewardkitCmd) stewardkitClassification {
-	if len(parsed.positionals) < 3 {
-		return stewardkitClassification{}
-	}
-	act := strings.ToLower(parsed.positionals[2])
-	if act != "clear" && act != "prune" {
-		return stewardkitClassification{}
-	}
-	var cls stewardkitClassification
-	cls.addConditionalTarget(parsed.cacheDirFlag)
-	cls.addConditionalTarget(parsed.homeFlag)
-	return cls
-}
-
-func classifyStewardkitSkills(parsed parsedStewardkitCmd, _ *config.Config, _ GuardOptions) stewardkitClassification {
-	if len(parsed.positionals) < 2 {
-		return stewardkitClassification{}
-	}
-	switch strings.ToLower(parsed.positionals[1]) {
-	case "tailor-brief":
-		var cls stewardkitClassification
-		cls.addConditionalTarget(parsed.outFlag)
-		return cls
-	case "sync-metadata":
-		return stewardkitClassification{repoWriting: true, repoArg: stewardkitPositionalRepo(parsed, 2)}
-	case "promote":
-		var cls stewardkitClassification
-		to := strings.ToLower(strings.TrimSpace(parsed.toFlag))
-		if to == "" || to == "repo" {
-			cls.repoWriting = true
-			cls.repoArg = parsed.repoFlag
-		}
-		cls.addConditionalTarget(parsed.homeFlag)
-		return cls
-	case "cache":
-		return classifyStewardkitSkillsCache(parsed)
-	}
-	return stewardkitClassification{}
-}
-
-func classifyStewardkitHarnessInstallUser(parsed parsedStewardkitCmd, opts GuardOptions) stewardkitClassification {
-	var cls stewardkitClassification
-	tildeHome := resolveFirstTildeHome(opts)
-	baseHome := strings.TrimSpace(parsed.homeFlag)
-	if baseHome != "" {
-		if expanded, err := expandGuardUserPath(baseHome, tildeHome); err == nil {
-			baseHome = expanded
-		}
-	} else {
-		baseHome = tildeHome
-	}
-	if settings := strings.TrimSpace(parsed.settingsFlag); settings != "" {
-		if hasTildePrefix(settings) {
-			if baseHome != "" {
-				if expanded, err := expandGuardUserPath(settings, baseHome); err == nil {
-					cls.addConditionalTarget(expanded)
-				}
-			}
-			cls.addConditionalTarget(settings)
-		} else if fsutil.IsAnchoredPath(settings) || baseHome == "" {
-			cls.addConditionalTarget(settings)
-		} else {
-			cls.addConditionalTarget(fsutil.JoinPreservingRaw(baseHome, settings))
-		}
-		return cls
-	}
-	harnessID := strings.ToLower(strings.TrimSpace(parsed.harnessFlag))
-	if harnessID == "" {
-		harnessID = "claude"
-	}
-	userRel := ""
-	if capEntry, ok := LookupHarnessHookCapability(harnessID); ok {
-		userRel = capEntry.UserPathRel
-	}
-	if baseHome != "" {
-		cls.addConditionalTarget(baseHome)
-		if userRel != "" {
-			cls.addConditionalTarget(fsutil.JoinPreservingRaw(baseHome, userRel))
-		}
-	}
-	return cls
-}
-
-func classifyStewardkitHooks(parsed parsedStewardkitCmd, _ *config.Config, opts GuardOptions) stewardkitClassification {
-	if len(parsed.positionals) < 2 {
-		return stewardkitClassification{}
-	}
-	switch strings.ToLower(parsed.positionals[1]) {
-	case "install":
-		return stewardkitClassification{repoWriting: true, repoArg: stewardkitPositionalRepo(parsed, 2)}
-	case "allow-once":
-		var cls stewardkitClassification
-		cls.addConditionalTarget(parsed.homeFlag)
-		return cls
-	case "harness":
-		if len(parsed.positionals) < 3 || !strings.EqualFold(parsed.positionals[2], "install") {
-			return stewardkitClassification{}
-		}
-		if parsed.user {
-			return classifyStewardkitHarnessInstallUser(parsed, opts)
-		}
-		cls := stewardkitClassification{repoWriting: true, repoArg: stewardkitPositionalRepo(parsed, 3)}
-		if settings := strings.TrimSpace(parsed.settingsFlag); settings != "" {
-			if hasTildePrefix(settings) {
-				cls.addConditionalTarget(settings)
-			} else {
-				// Non-~ relative --settings anchors to repoArg/resolvedRoot (matching resolveCustomHarnessTarget).
-				cls.writeTargets = append(cls.writeTargets, settings)
-			}
-		}
-		return cls
-	}
-	return stewardkitClassification{}
-}
-
-var (
-	stewardkitMutatingFindingsActions = map[string]bool{
-		"record":   true,
-		"drop":     true,
-		"complete": true,
-		"archive":  true,
-	}
-	stewardkitMutatingNitsActions = map[string]bool{
-		"add":     true,
-		"resolve": true,
-		"archive": true,
-	}
-)
-
-func classifyStewardkitFindings(parsed parsedStewardkitCmd, cfg *config.Config, _ GuardOptions) stewardkitClassification {
-	if len(parsed.positionals) < 2 || !stewardkitMutatingFindingsActions[strings.ToLower(parsed.positionals[1])] {
-		return stewardkitClassification{}
-	}
-	target := "docs/findings.md"
-	if cfg != nil && strings.TrimSpace(cfg.Docs.Findings) != "" {
-		target = strings.TrimSpace(cfg.Docs.Findings)
-	}
-	repoArg := stewardkitPositionalRepo(parsed, 2)
-	var cls stewardkitClassification
-	if cfg == nil || cfg.Mode == config.ModeProject || repoArg != "" {
-		cls = stewardkitClassification{repoWriting: true, writeTargets: []string{target}, repoArg: repoArg}
-	}
-	cls.addConditionalTarget(parsed.homeFlag)
-	return cls
-}
-
-func resolveNitsTargetDir(parsed parsedStewardkitCmd, cfg *config.Config) string {
-	nitsTarget := strings.TrimSpace(parsed.nitsDir)
-	if nitsTarget == "" && cfg != nil {
-		nitsTarget = strings.TrimSpace(cfg.Docs.NitsDir)
-	}
-	if nitsTarget == "" {
-		return "docs/nits"
-	}
-	return nitsTarget
-}
-
-func classifyStewardkitNits(parsed parsedStewardkitCmd, cfg *config.Config, _ GuardOptions) stewardkitClassification {
-	if len(parsed.positionals) < 2 {
-		return stewardkitClassification{}
-	}
-	action := strings.ToLower(parsed.positionals[1])
-	if !stewardkitMutatingNitsActions[action] {
-		return stewardkitClassification{}
-	}
-	repoIdx := 2
-	if action == "resolve" {
-		repoIdx = 3
-	}
-	repoArg := ""
-	if len(parsed.positionals) > repoIdx {
-		repoArg = parsed.positionals[repoIdx]
-	}
-	isProject := cfg == nil || cfg.Mode == config.ModeProject
-	nitsTarget := resolveNitsTargetDir(parsed, cfg)
-	cls := stewardkitClassification{repoArg: repoArg}
-	if isProject || repoArg != "" {
-		cls.repoWriting = true
-		cls.writeTargets = []string{nitsTarget}
-	} else if strings.TrimSpace(parsed.nitsDir) != "" {
-		cls.conditionalTargets = []string{parsed.nitsDir}
-		cls.useCwdForCond = true
-	}
-	cls.addConditionalTarget(parsed.homeFlag)
-	return cls
-}
-
-func classifyStewardkitCheckTests(parsed parsedStewardkitCmd, cfg *config.Config, _ GuardOptions) stewardkitClassification {
-	if !parsed.write {
-		return stewardkitClassification{}
-	}
-	target := strings.TrimSpace(parsed.testsDoc)
-	if target == "" && cfg != nil {
-		target = strings.TrimSpace(cfg.Docs.Tests)
-	}
-	if target == "" {
-		target = "docs/tests.md"
-	}
-	return stewardkitClassification{repoWriting: true, writeTargets: []string{target}, repoArg: stewardkitPositionalRepo(parsed, 1)}
-}
-
-func classifyStewardkitScaffoldCI(parsed parsedStewardkitCmd) stewardkitClassification {
-	if parsed.check {
-		return stewardkitClassification{}
-	}
-	return stewardkitClassification{
-		repoWriting:  true,
-		writeTargets: []string{".github/workflows/stewardkit-ci.yml"},
-		repoArg:      stewardkitPositionalRepo(parsed, 1),
-	}
-}
-
-func classifyStewardkitRepoWriteSubcmd(sub string, parsed parsedStewardkitCmd) stewardkitClassification {
-	switch sub {
-	case "sync":
-		if parsed.check {
-			return stewardkitClassification{}
-		}
-	case "init":
-		if parsed.detect {
-			return stewardkitClassification{}
-		}
-	case "uninstall-repo":
-		// Always mutates repo state when not --dry-run/--help.
-	default:
-		return stewardkitClassification{}
-	}
-	return stewardkitClassification{repoWriting: true, repoArg: stewardkitPositionalRepo(parsed, 1)}
-}
-
-type stewardkitSubcmdClassifier func(parsed parsedStewardkitCmd, cfg *config.Config, opts GuardOptions) stewardkitClassification
-
-var stewardkitSubcmdClassifiers = map[string]stewardkitSubcmdClassifier{
-	"check-tests": classifyStewardkitCheckTests,
-	"scaffold-ci": func(parsed parsedStewardkitCmd, _ *config.Config, _ GuardOptions) stewardkitClassification {
-		return classifyStewardkitScaffoldCI(parsed)
-	},
-	"sweep-prep": func(parsed parsedStewardkitCmd, _ *config.Config, _ GuardOptions) stewardkitClassification {
-		var cls stewardkitClassification
-		cls.addConditionalTarget(parsed.outFlag)
-		cls.addConditionalTarget(parsed.homeFlag)
-		return cls
-	},
-	"sweep-stamp": func(parsed parsedStewardkitCmd, _ *config.Config, _ GuardOptions) stewardkitClassification {
-		var cls stewardkitClassification
-		cls.addConditionalTarget(parsed.homeFlag)
-		return cls
-	},
-	"install-global": func(parsed parsedStewardkitCmd, _ *config.Config, _ GuardOptions) stewardkitClassification {
-		var cls stewardkitClassification
-		cls.addConditionalTarget(parsed.homeFlag)
-		return cls
-	},
-	"sync": func(parsed parsedStewardkitCmd, _ *config.Config, _ GuardOptions) stewardkitClassification {
-		return classifyStewardkitRepoWriteSubcmd("sync", parsed)
-	},
-	"init": func(parsed parsedStewardkitCmd, _ *config.Config, _ GuardOptions) stewardkitClassification {
-		return classifyStewardkitRepoWriteSubcmd("init", parsed)
-	},
-	"uninstall-repo": func(parsed parsedStewardkitCmd, _ *config.Config, _ GuardOptions) stewardkitClassification {
-		return classifyStewardkitRepoWriteSubcmd("uninstall-repo", parsed)
-	},
-	"skills":      classifyStewardkitSkills,
-	"hooks":       classifyStewardkitHooks,
-	"findings":    classifyStewardkitFindings,
-	"nits":        classifyStewardkitNits,
-	"user-config": classifyStewardkitUserConfig,
-	"workflow":    classifyStewardkitWorkflow,
-}
-
-func stewardkitSupportsDryRun(positionals []string) bool {
-	if len(positionals) == 0 {
-		return false
-	}
-	sub := strings.ToLower(positionals[0])
-	if stewardkitDryRunSubcommands[sub] {
-		return true
-	}
-	if len(positionals) >= 2 {
-		return stewardkitDryRunSubcommands[sub+" "+strings.ToLower(positionals[1])]
-	}
-	return false
-}
-
 func classifyStewardkitCommand(sc parsedShellCmd, cfg *config.Config, opts GuardOptions) stewardkitClassification {
 	parsed := parseStewardkitCommand(sc.rawArgs)
-	if parsed.help || len(parsed.positionals) == 0 {
-		return stewardkitClassification{}
-	}
-	if parsed.dryRun && stewardkitSupportsDryRun(parsed.positionals) {
-		return stewardkitClassification{}
-	}
-	fn := stewardkitSubcmdClassifiers[strings.ToLower(parsed.positionals[0])]
-	if fn == nil {
-		return stewardkitClassification{}
-	}
-	return fn(parsed, cfg, opts)
-}
-
-func unwrapStewardkitTestCmds(args []string, depth int, st *shellParseState) {
-	if st.truncated {
-		return
-	}
-	parsed := parseStewardkitCommand(args)
-	if parsed.help || len(parsed.positionals) == 0 || len(parsed.testCmds) == 0 {
-		return
+	var cls stewardkitClassification
+	if parsed.help || parsed.dryRun || len(parsed.positionals) == 0 {
+		return cls
 	}
 	sub := strings.ToLower(parsed.positionals[0])
-	if sub != "sweep-prep" {
-		return
+	if fn, ok := stewardkitSubcmdClassifiers[sub]; ok {
+		return fn(parsed, cfg, opts)
 	}
-	if st.inTestCmd {
-		st.markTruncated("nested --test-cmd unwrapping is not supported")
-		return
+	if parsed.outFlag != "" {
+		cls.addConditionalTarget(parsed.outFlag)
 	}
-	repoArg := strings.TrimSpace(parsed.repoFlag)
-	if repoArg == "" && len(parsed.positionals) > 1 {
-		repoArg = strings.TrimSpace(parsed.positionals[1])
+	switch sub {
+	case "sync":
+		if !parsed.check {
+			cls.repoWriting = true
+			cls.repoArg = stewardkitPositionalRepo(parsed, 1)
+		}
+	case "init":
+		if !parsed.detect {
+			cls.repoWriting = true
+			cls.repoArg = stewardkitPositionalRepo(parsed, 1)
+		}
+	case "uninstall-repo", "scaffold-ci":
+		cls.repoWriting = true
+		cls.repoArg = stewardkitPositionalRepo(parsed, 1)
+	case "check-tests":
+		if parsed.write {
+			cls.repoWriting = true
+			cls.repoArg = stewardkitPositionalRepo(parsed, 1)
+			doc := strings.TrimSpace(parsed.testsDoc)
+			if doc == "" && cfg != nil {
+				doc = strings.TrimSpace(cfg.Docs.Tests)
+			}
+			if doc != "" {
+				cls.writeTargets = append(cls.writeTargets, doc)
+			}
+		}
+	case "findings":
+		if len(parsed.positionals) >= 2 {
+			action := strings.ToLower(parsed.positionals[1])
+			if action == "record" || action == "drop" || action == "complete" || action == "archive" {
+				cls.repoWriting = true
+				cls.repoArg = stewardkitPositionalRepo(parsed, 2)
+				if cfg != nil && cfg.Mode == config.ModeProject && strings.TrimSpace(cfg.Docs.Findings) != "" {
+					cls.writeTargets = append(cls.writeTargets, strings.TrimSpace(cfg.Docs.Findings))
+				}
+			}
+		}
+	case "nits":
+		if len(parsed.positionals) >= 2 {
+			action := strings.ToLower(parsed.positionals[1])
+			if action == "add" || action == "resolve" || action == "archive" {
+				cls.repoWriting = true
+				cls.repoArg = stewardkitPositionalRepo(parsed, 2)
+				dir := strings.TrimSpace(parsed.nitsDir)
+				if dir == "" && cfg != nil {
+					dir = strings.TrimSpace(cfg.Docs.NitsDir)
+				}
+				if dir != "" {
+					cls.writeTargets = append(cls.writeTargets, dir)
+				}
+			}
+		}
+	case "skills":
+		if len(parsed.positionals) >= 2 {
+			action := strings.ToLower(parsed.positionals[1])
+			if action == "sync-metadata" || action == "promote" {
+				cls.repoWriting = true
+				cls.repoArg = stewardkitPositionalRepo(parsed, 2)
+				if cfg != nil && cfg.Mode == config.ModeProject && strings.TrimSpace(cfg.Specialists.RepoDir) != "" {
+					cls.writeTargets = append(cls.writeTargets, strings.TrimSpace(cfg.Specialists.RepoDir))
+				}
+			}
+		}
+	case "hooks":
+		if len(parsed.positionals) >= 2 && strings.EqualFold(parsed.positionals[1], "install") {
+			cls.repoWriting = true
+			cls.repoArg = stewardkitPositionalRepo(parsed, 2)
+		}
+	case "workflow":
+		return classifyStewardkitWorkflow(parsed, cfg, opts)
 	}
-	st.inTestCmd = true
-	st.testCmdRepoArg = repoArg
-	defer func() {
-		st.inTestCmd = false
-		st.testCmdRepoArg = ""
-	}()
-	for _, rawCmd := range parsed.testCmds {
-		if st.truncated {
-			return
-		}
-		if depth+1 > maxShellRecursionDepth {
-			st.markTruncated("nested shell recursion depth limit exceeded")
-			return
-		}
-		if st.recursions >= maxShellRecursions {
-			st.markTruncated("nested shell recursion count limit exceeded")
-			return
-		}
-		st.recursions++
-		if !st.chargeNestedPayload(len(rawCmd)) {
-			return
-		}
-		if strings.TrimSpace(rawCmd) == "" && !strings.ContainsRune(rawCmd, 0) {
-			continue
-		}
-		argv, err := fsutil.SplitCommandLine(rawCmd, st.posixTestCmd)
-		if err != nil {
-			st.markTruncated("invalid --test-cmd: " + err.Error())
-			return
-		}
-		if !st.chargeEvalNodes(len(argv)) {
-			return
-		}
-		emitCallTokens(argv, nil, depth+1, st)
-	}
+	return cls
 }
 
-func isDotGitSegment(seg string) bool {
-	if seg == "" {
-		return false
-	}
-	seg, _, _ = strings.Cut(seg, ":")
-	seg = strings.TrimRight(seg, ". ")
-	if seg == "" {
-		return false
-	}
-	if strings.EqualFold(seg, ".git") {
-		return true
-	}
-	rest := seg
-	if rest[0] == '.' {
-		rest = rest[1:]
-	}
-	if len(rest) > 4 && strings.EqualFold(rest[:4], "git~") {
-		return isAllASCIIDigits(rest[4:])
-	}
-	return false
-}
-
-func isDotGitRelPath(rel string) bool {
-	norm := strings.ReplaceAll(strings.TrimSpace(rel), `\`, "/")
-	for _, seg := range strings.Split(norm, "/") {
-		if isDotGitSegment(seg) {
-			return true
-		}
-	}
-	return false
-}
-
-type guardGitControlRoots = gitutil.GitControlDirs
-
-func simWinTargetHitsGitControlRoots(rawTarget, baseDir, tildeHome, platform string, gitRoots guardGitControlRoots) bool {
-	if !isWinPlatform(platform) || runtime.GOOS == "windows" {
-		return false
-	}
-	for _, root := range []string{gitRoots.GitDir, gitRoots.GitCommonDir} {
-		if root == "" {
-			continue
-		}
-		if _, _, inside, unres := resolveTargetNormalizedPath(root, baseDir, rawTarget, tildeHome, platform); inside && !unres {
-			return true
-		}
-	}
-	return false
-}
-
-func targetHitsGitControlRoots(resolvedTarget, rawTarget, baseDir, resolvedRoot, tildeHome, platform string, gitRoots guardGitControlRoots) bool {
-	if resolvedTarget == "" {
-		return simWinTargetHitsGitControlRoots(rawTarget, baseDir, tildeHome, platform, gitRoots)
-	}
-	if gitRoots.GitRoot != "" && gitRoots.GitRoot != resolvedRoot {
-		if rel, inside := containmentRelativePath(gitRoots.GitRoot, resolvedTarget, platform); inside && isDotGitRelPath(rel) {
-			return true
-		}
-	}
-	for _, root := range []string{gitRoots.GitDir, gitRoots.GitCommonDir} {
-		if root == "" {
-			continue
-		}
-		if _, inside := containmentRelativePath(root, resolvedTarget, platform); inside {
-			return true
-		}
-	}
-	return false
-}
-
-func expandStewardkitRepoCandidate(effectiveCwd, trimmed, tildeHome, platform string) (expanded, candidate string) {
-	expanded, expErr := expandGuardUserPath(trimmed, tildeHome)
-	if expErr != nil {
-		expanded = trimmed
-	}
-	candidate = expanded
-	if effectiveCwd != "" && !filepath.IsAbs(expanded) && !fsutil.IsAnchoredPath(expanded) {
-		if isWinPlatform(platform) {
-			candidate = fsutil.JoinPreservingRaw(effectiveCwd, expanded)
-		} else {
-			candidate = fsutil.JoinPreservingRawSegments(effectiveCwd, fsutil.SplitRawSegmentsOS(expanded))
-		}
-	}
-	return expanded, candidate
-}
-
-func resolveStewardkitBaseDir(resolvedRoot, effectiveCwd, repoArg, tildeHome, platform string) string {
-	trimmed := strings.TrimSpace(repoArg)
-	if trimmed == "" {
-		if resolvedRoot != "" {
-			return resolvedRoot
-		}
-		return effectiveCwd
-	}
-	expanded, candidate := expandStewardkitRepoCandidate(effectiveCwd, trimmed, tildeHome, platform)
-	res := candidate
-	simWinCand := isWinPlatform(platform) && runtime.GOOS != "windows" &&
-		fsutil.IsAnchoredPath(candidate) && !filepath.IsAbs(candidate)
-	if !simWinCand {
-		if found, err := config.FindRepoRoot(candidate); err == nil && found != "" {
-			res = found
-		}
-	}
-	if res == candidate && resolvedRoot != "" {
-		if _, _, inside, unres := resolveTargetNormalizedPath(resolvedRoot, effectiveCwd, expanded, tildeHome, platform); inside && !unres {
-			res = resolvedRoot
-		}
-	}
-	return res
-}
+// ---------------------------------------------------------------------------
+// PreToolUse evaluation
+// ---------------------------------------------------------------------------
 
 func isSubagentsActive(cfg *config.Config, opts GuardOptions) bool {
 	if cfg == nil {
-		return false
+		return opts.AssumeSubagents
 	}
 	switch strings.ToLower(strings.TrimSpace(cfg.OrchestrationMode)) {
 	case "subagents":
 		return true
-	case "auto":
-		return opts.AssumeSubagents || lookupEnv(opts.Env, "STEWARDKIT_SUBAGENTS_ACTIVE") == "1"
-	default:
+	case "single-agent":
 		return false
+	default:
+		return opts.AssumeSubagents
 	}
 }
 
 func extractRepoSpecialistDomain(relPath string, cfg *config.Config, caseInsensitive bool, platform string) (string, bool) {
-	repoDir := config.DefaultSpecialistsRepoDir
-	if cfg != nil && strings.TrimSpace(cfg.Specialists.RepoDir) != "" {
-		repoDir = cfg.Specialists.RepoDir
-	}
-	prefix := normalizeConfigRelPath(repoDir, platform)
-	if prefix == "" {
+	if cfg == nil || cfg.Mode != config.ModeProject {
 		return "", false
 	}
-	prefixSegs := strings.Split(prefix, "/")
-	candSegs := strings.Split(relPath, "/")
-	if len(candSegs) != len(prefixSegs)+2 {
+	repoDir := normalizeConfigRelPath(cfg.Specialists.RepoDir, platform)
+	if repoDir == "" {
+		repoDir = ".stewardkit/specialists"
+	}
+	cand := normalizeCandidateRelPath(relPath, caseInsensitive)
+	prefix := repoDir
+	if caseInsensitive {
+		prefix = strings.ToLower(prefix)
+	}
+	if !strings.HasPrefix(cand, prefix+"/") {
 		return "", false
 	}
-	segEq := func(a, b string) bool {
-		if caseInsensitive {
-			return strings.EqualFold(a, b)
-		}
-		return a == b
+	rest := strings.TrimPrefix(cand, prefix+"/")
+	parts := strings.Split(rest, "/")
+	if len(parts) != 2 || !strings.EqualFold(parts[1], "SKILL.md") {
+		return "", false
 	}
-	for i, pseg := range prefixSegs {
-		if !segEq(candSegs[i], pseg) {
-			return "", false
-		}
-	}
-	domain := candSegs[len(prefixSegs)]
-	if domain == "" || !segEq(candSegs[len(prefixSegs)+1], "SKILL.md") {
+	domain := strings.ToLower(strings.TrimSpace(parts[0]))
+	if domain == "" || !skills.IsCanonicalDomain(domain) {
 		return "", false
 	}
 	return domain, true
 }
 
-type gitAddResolveKey struct {
-	base string
-	path string
-}
-
-func checkSingleGitAddPath(
-	rawPath, gitBase, resolvedRoot, tildeHome, platform string,
-	matcher *gitutil.BlockedGlobMatcher,
-	seen map[gitAddResolveKey]bool,
-	resolvedCount, resolvedBytes *int,
-) (blockedPath string, limitExceeded bool) {
-	if rawPath == "" {
-		return "", false
-	}
-	if strings.ContainsRune(rawPath, 0) {
-		return prescreens.RedactSecretsInText(rawPath), false
-	}
-	key := gitAddResolveKey{base: gitBase, path: rawPath}
-	if seen[key] {
-		return "", false
-	}
-	if !chargeResolvedPath(resolvedCount, resolvedBytes, len(gitBase)+1+len(rawPath)) {
-		return "", true
-	}
-	seen[key] = true
-	_, rel, inside, unresolvable := resolveTargetNormalizedPath(resolvedRoot, gitBase, rawPath, tildeHome, platform)
-	if unresolvable {
-		return prescreens.RedactSecretsInText(rawPath), false
-	}
-	cand := rawPath
-	if inside && rel != "" {
-		cand = rel
-	}
-	if matchesBlockedGlobForPlatform(matcher, cand, platform) {
-		return prescreens.RedactSecretsInText(rawPath), false
-	}
-	return "", false
-}
-
-func collectBlockedGitAddPaths(
-	sc parsedShellCmd,
-	resolvedRoot, effectiveCwd, tildeHome string,
-	opts GuardOptions,
-	matcher *gitutil.BlockedGlobMatcher,
-	seen map[gitAddResolveKey]bool,
-	resolvedCount, resolvedBytes *int,
-) (blocked []string, limitExceeded bool) {
-	addPaths := extractGitAddPaths(sc.gitSub, sc.gitArgs)
-	if len(addPaths) == 0 {
-		return nil, false
-	}
-	base := effectiveCwd
-	if sc.inTestCmd {
-		if repoArg := strings.TrimSpace(sc.testCmdRepoArg); repoArg != "" {
-			if !chargeResolvedPath(resolvedCount, resolvedBytes, len(effectiveCwd)+1+len(repoArg)) {
-				return nil, true
-			}
-		}
-		base = resolveStewardkitBaseDir(resolvedRoot, effectiveCwd, sc.testCmdRepoArg, tildeHome, opts.Platform)
-	}
-	gitBase, baseExceeded := resolveGitAddBaseDir(resolvedRoot, base, sc.gitWorkDirs, tildeHome, opts.Platform, resolvedBytes)
-	if baseExceeded {
-		return nil, true
-	}
-	for _, rawPath := range addPaths {
-		blockedPath, exceeded := checkSingleGitAddPath(rawPath, gitBase, resolvedRoot, tildeHome, opts.Platform, matcher, seen, resolvedCount, resolvedBytes)
-		if exceeded {
-			return blocked, true
-		}
-		if blockedPath != "" {
-			blocked = append(blocked, blockedPath)
-		}
-	}
-	return blocked, false
-}
-
-func checkPreToolUseBlockedStagedGlobs(
-	shellCmds []parsedShellCmd,
-	resolvedRoot, effectiveCwd, tildeHome string,
-	cfg *config.Config,
-	event string,
-	opts GuardOptions,
-	resolvedCount, resolvedBytes *int,
-) *GuardDecision {
-	if len(cfg.Git.BlockedStagedGlobs) == 0 {
-		return nil
-	}
-	matcher := gitutil.CompileBlockedStagedGlobs(cfg.Git.BlockedStagedGlobs)
-	seen := make(map[gitAddResolveKey]bool)
-	for _, sc := range shellCmds {
-		if sc.bin != "git" || !isGitAddSubcommand(sc.gitSub) {
-			continue
-		}
-		blocked, exceeded := collectBlockedGitAddPaths(sc, resolvedRoot, effectiveCwd, tildeHome, opts, matcher, seen, resolvedCount, resolvedBytes)
-		if len(blocked) > 0 {
-			slices.Sort(blocked)
-			return denyGuardDecision(
-				cfg.Mode,
-				event,
-				"blocked_staged_globs",
-				fmt.Sprintf("git %s blocked for path(s) matching git.blocked_staged_globs: %s", sc.gitSub, strings.Join(blocked, ", ")),
-			)
-		}
-		if exceeded {
-			return denyGuardDecision(
-				cfg.Mode,
-				event,
-				"shell_parse_limit",
-				fmt.Sprintf("git %s path resolution exceeded StewardKit safety limit (%d distinct paths / %d bytes); split the command into smaller invocations", sc.gitSub, maxGuardResolvedPaths, maxGuardResolvedPathBytes),
-			)
-		}
-	}
-	return nil
-}
-
 func checkPreToolUseShellHardBans(
 	shellCmds []parsedShellCmd,
-	resolvedRoot, effectiveCwd, tildeHome string,
+	resolvedRoot string,
 	cfg *config.Config,
 	event string,
-	opts GuardOptions,
-	resolvedCount, resolvedBytes *int,
 ) *GuardDecision {
-	// Rule 1 (force_push — ALL sessions): block any force-push command.
 	for _, sc := range shellCmds {
 		if sc.bin == "git" && isForcePushCommand(sc.gitSub, sc.gitArgs) {
 			return denyGuardDecision(
@@ -3342,11 +1291,6 @@ func checkPreToolUseShellHardBans(
 				"force-push is forbidden by StewardKit workflow rules (never force-push)",
 			)
 		}
-	}
-
-	// Rule 2 (git_hook_bypass — ALL sessions): block --no-verify, commit -n, core.hooksPath overrides,
-	// stewardkit hooks uninstall, user-config init/backfill, and install-global --uninstall.
-	for _, sc := range shellCmds {
 		if bypass, reason := isGitHookBypassCommand(sc); bypass {
 			return denyGuardDecision(cfg.Mode, event, "git_hook_bypass", reason)
 		}
@@ -3359,9 +1303,7 @@ func checkPreToolUseShellHardBans(
 			}
 		}
 	}
-
-	// Rule 3 (blocked_staged_globs — ALL sessions): block `git add` on blocked globs.
-	return checkPreToolUseBlockedStagedGlobs(shellCmds, resolvedRoot, effectiveCwd, tildeHome, cfg, event, opts, resolvedCount, resolvedBytes)
+	return nil
 }
 
 func checkPreToolUseFreeze(
@@ -3396,6 +1338,7 @@ func collectRequiredAllowOnceActions(
 	insideRepoPaths []string,
 	hasRepoWriteCmd, hasMutatingGit, hasMutatingGhPR bool,
 	resolvedRoot string,
+	gitRoots guardGitControlRoots,
 	cfg *config.Config,
 	input GuardInput,
 	opts GuardOptions,
@@ -3439,17 +1382,16 @@ func collectRequiredAllowOnceActions(
 	}
 
 	// Rule 6 (Hard Ban #1): Lead never edits repo files or runs mutating git/PR
-	// commands when subagents are active. In Antigravity protojson payloads (which
-	// omit agent_type), only enforce Lead-only bans when STEWARDKIT_LEAD_CONVERSATION_ID
-	// explicitly matches conversationId so legitimate Antigravity subagents are never
-	// falsely blocked.
+	// commands when subagents are active (gitignored-only local writes are exempt).
 	isLeadSession := strings.TrimSpace(input.AgentType) == ""
 	if input.antigravityFormat && isLeadSession {
 		leadConvID := strings.TrimSpace(lookupEnv(opts.Env, "STEWARDKIT_LEAD_CONVERSATION_ID"))
 		isLeadSession = leadConvID != "" && strings.TrimSpace(input.ConversationID) == leadConvID
 	}
 	if !nonGitGlobal && isLeadSession && isSubagentsActive(cfg, opts) {
-		if len(insideRepoPaths) > 0 || hasRepoWriteCmd {
+		gitignoredOnly := len(insideRepoPaths) > 0 && !hasRepoWriteCmd &&
+			allInsideRepoPathsGitignored(insideRepoPaths, resolvedRoot, gitRoots, cfg, caseInsensitive, opts.Platform)
+		if (len(insideRepoPaths) > 0 || hasRepoWriteCmd) && !gitignoredOnly {
 			required = append(required, requiredAllowOnce{
 				action: sweepreceipt.AllowActionLeadEdit,
 				rule:   "hard_ban_1_lead_edit",
@@ -3498,9 +1440,6 @@ func resolvePreToolUseFileTargets(
 		if inside {
 			insideRepoPaths = append(insideRepoPaths, rel)
 		}
-		if lexRel, lexInside := lexicalPreToolUseRelPath(resolvedRoot, effectiveCwd, rawTarget, tildeHome, platform); lexInside && lexRel != "" && (!inside || lexRel != rel) {
-			insideRepoPaths = append(insideRepoPaths, lexRel)
-		}
 		if unresolvable {
 			unresolvableTargets = append(unresolvableTargets, prescreens.RedactSecretsInText(rawTarget))
 		}
@@ -3509,7 +1448,6 @@ func resolvePreToolUseFileTargets(
 }
 
 func resolveStewardkitWriteTargets(
-	sc parsedShellCmd,
 	cls stewardkitClassification,
 	resolvedRoot, cmdCwd, tildeHome, platform string,
 	gitRoots guardGitControlRoots,
@@ -3520,13 +1458,7 @@ func resolveStewardkitWriteTargets(
 			return false
 		}
 		baseDir := cmdCwd
-		if !useCwd && (cls.repoArg != "" || !sc.inTestCmd) {
-			if repoArg := strings.TrimSpace(cls.repoArg); repoArg != "" {
-				if !chargeResolvedPath(resolvedCount, resolvedBytes, len(cmdCwd)+1+len(repoArg)) {
-					limitExceeded = true
-					return true
-				}
-			}
+		if !useCwd {
 			baseDir = resolveStewardkitBaseDir(resolvedRoot, cmdCwd, cls.repoArg, tildeHome, platform)
 		}
 		inB, unB, dgB, limB := resolvePreToolUseFileTargets(targets, resolvedRoot, baseDir, tildeHome, platform, gitRoots, resolvedCount, resolvedBytes)
@@ -3562,7 +1494,7 @@ func evaluatePreToolUse(
 	caseInsensitive, nonGitGlobal bool,
 ) (*GuardDecision, error) {
 	toolLower := strings.ToLower(strings.TrimSpace(input.ToolName))
-	if subagentSpawnTools[toolLower] || subagentMessageTools[toolLower] {
+	if subagentSpawnTools[toolLower] {
 		return checkPreToolUseSubagentSpawn(ctx, resolvedRoot, effectiveCwd, cfg, event, effectiveFormat, input, opts, nonGitGlobal)
 	}
 	isFileWrite := fileWriteTools[toolLower]
@@ -3611,11 +1543,7 @@ func evaluatePreToolUse(
 			&resolvedCount,
 			&resolvedBytes,
 		)
-		if !nonGitGlobal && resolvedRoot != "" {
-			targetLimitExceeded = patchLim || resolveLim
-		} else {
-			targetLimitExceeded = resolveLim
-		}
+		targetLimitExceeded = resolveLim || (patchLim && !nonGitGlobal && resolvedRoot != "")
 		if !nonGitGlobal && dotGitHit {
 			return denyGuardDecision(cfg.Mode, event, "git_hook_bypass", "modifying .git/ files is forbidden by StewardKit workflow rules (never bypass git hooks)"), nil
 		}
@@ -3632,54 +1560,31 @@ func evaluatePreToolUse(
 		}
 	}
 
-	if dec := checkConfigAntiTamperTargets(parsedShell.configTamperTargets, resolvedRoot, effectiveCwd, tildeHome, parsedShell.hasChdir, cfg, event, opts); dec != nil {
+	if dec := checkConfigAntiTamperTargets(parsedShell.configTamperTargets, resolvedRoot, effectiveCwd, tildeHome, false, cfg, event, opts); dec != nil {
 		return dec, nil
 	}
 	if dec := checkStewardkitInitAntiTamper(parsedShell.cmds, resolvedRoot, effectiveCwd, tildeHome, cfg, event, opts); dec != nil {
 		return dec, nil
 	}
-	if dec := checkWorkflowConfirmStopLatch(parsedShell.cmds, resolvedRoot, cfg, event, effectiveFormat, opts); dec != nil {
-		return dec, nil
-	}
-	if dec := checkPreToolUseShellHardBans(parsedShell.cmds, resolvedRoot, effectiveCwd, tildeHome, cfg, event, opts, &resolvedCount, &resolvedBytes); dec != nil {
+	if dec := checkPreToolUseShellHardBans(parsedShell.cmds, resolvedRoot, cfg, event); dec != nil {
 		return dec, nil
 	}
 
 	hasRepoWriteCmd := false
 	hasMutatingGit := false
 	hasMutatingGhPR := false
-	hasPathSensitiveCmd := false
 	for _, sc := range parsedShell.cmds {
-		if sc.bin == "git" {
-			if isGitAddSubcommand(sc.gitSub) {
-				hasPathSensitiveCmd = true
-			}
-			if isMutatingGitSubcommand(sc.gitSub, sc.gitArgs) {
-				hasMutatingGit = true
-			}
+		if sc.bin == "git" && isMutatingGitSubcommand(sc.gitSub, sc.gitArgs) {
+			hasMutatingGit = true
 		}
 		if sc.bin == "stewardkit" {
-			cmdCwd := effectiveCwd
-			if sc.inTestCmd && !targetLimitExceeded {
-				if repoArg := strings.TrimSpace(sc.testCmdRepoArg); repoArg != "" {
-					if !chargeResolvedPath(&resolvedCount, &resolvedBytes, len(effectiveCwd)+1+len(repoArg)) {
-						targetLimitExceeded = true
-					}
-				}
-				if !targetLimitExceeded {
-					cmdCwd = resolveStewardkitBaseDir(resolvedRoot, effectiveCwd, sc.testCmdRepoArg, tildeHome, opts.Platform)
-				}
-			}
 			cls := classifyStewardkitCommand(sc, cfg, opts)
 			if cls.repoWriting {
 				hasRepoWriteCmd = true
 			}
-			if cls.repoWriting || len(cls.writeTargets) > 0 || len(cls.conditionalTargets) > 0 {
-				hasPathSensitiveCmd = true
-			}
 			if (len(cls.writeTargets) > 0 || len(cls.conditionalTargets) > 0) && !targetLimitExceeded {
 				swInside, swUnres, dotGit, swLim := resolveStewardkitWriteTargets(
-					sc, cls, resolvedRoot, cmdCwd, tildeHome, opts.Platform, gitRoots, &resolvedCount, &resolvedBytes,
+					cls, resolvedRoot, effectiveCwd, tildeHome, opts.Platform, gitRoots, &resolvedCount, &resolvedBytes,
 				)
 				if dotGit {
 					return denyGuardDecision(cfg.Mode, event, "git_hook_bypass", "modifying .git/ files via stewardkit write command is forbidden"), nil
@@ -3696,15 +1601,20 @@ func evaluatePreToolUse(
 		}
 	}
 
-	// Active sweep freeze (ALL sessions): block repo writes, mutating git/stewardkit, user-config set-tier, and mutating gh pr while frozen.
-	if !nonGitGlobal && resolvedRoot != "" && (len(insideRepoPaths) > 0 || hasRepoWriteCmd || hasMutatingGit || hasMutatingGhPR || hasMutatingUserConfigSetTier(parsedShell.cmds)) {
-		if dec, err := checkPreToolUseFreeze(ctx, resolvedRoot, cfg, event, opts); err != nil || dec != nil {
-			return dec, err
+	// Active sweep freeze (ALL sessions): block repo writes, mutating git/stewardkit,
+	// user-config set-tier, and mutating gh pr while frozen (gitignored-only local writes are exempt).
+	if !nonGitGlobal && resolvedRoot != "" {
+		hasUserConfigSetTier := hasMutatingUserConfigSetTier(parsedShell.cmds)
+		gitignoredOnly := !hasRepoWriteCmd && !hasMutatingGit && !hasMutatingGhPR && !hasUserConfigSetTier &&
+			len(insideRepoPaths) > 0 &&
+			allInsideRepoPathsGitignored(insideRepoPaths, resolvedRoot, gitRoots, cfg, caseInsensitive, opts.Platform)
+		if (len(insideRepoPaths) > 0 || hasRepoWriteCmd || hasMutatingGit || hasMutatingGhPR || hasUserConfigSetTier) && !gitignoredOnly {
+			if dec, err := checkPreToolUseFreeze(ctx, resolvedRoot, cfg, event, opts); err != nil || dec != nil {
+				return dec, err
+			}
 		}
 	}
 
-	// Fail closed on unresolvable file targets (symlink cycles, NUL bytes) BEFORE
-	// consuming any allow-once token so a denied attempt never burns a valid token.
 	if len(unresolvableTargets) > 0 {
 		slices.Sort(unresolvableTargets)
 		return denyGuardDecision(
@@ -3722,21 +1632,6 @@ func evaluatePreToolUse(
 			fmt.Sprintf("file write path resolution exceeded StewardKit safety limit (%d distinct paths / %d bytes); split edits into smaller batches", maxGuardResolvedPaths, maxGuardResolvedPathBytes),
 		), nil
 	}
-
-	// Fail closed when shell parsing hit a resource cap (command count, AST node
-	// budget, nested shell recursion cap, or path resolution cap), LangBash syntax
-	// parse error, raw NUL byte, non-Bash dialect rejection, or working-directory
-	// change combined with a path-sensitive git/stewardkit command BEFORE
-	// consuming any allow-once token so truncated or rejected commands neither
-	// burn tokens nor bypass hard bans via `--action all`.
-	if parsedShell.hasChdir && hasPathSensitiveCmd {
-		return denyGuardDecision(
-			cfg.Mode,
-			event,
-			"shell_parse_limit",
-			"working-directory change (cd/pushd/popd/env -C/sudo -D) combined with path-sensitive git/stewardkit command cannot be safely verified statically; use 'git -C <dir>' or explicit target paths instead",
-		), nil
-	}
 	if parsedShell.truncated {
 		reason := "shell command exceeded StewardKit parser safety limits; split the command into smaller invocations"
 		if parsedShell.truncateReason != "" {
@@ -3745,16 +1640,13 @@ func evaluatePreToolUse(
 		return denyGuardDecision(cfg.Mode, event, "shell_parse_limit", reason), nil
 	}
 
-	// Non-destructive allow-once resolution: collect ALL triggered rules first.
-	// When >1 distinct rules trigger simultaneously (e.g., Lead editing a protected
-	// file requires BOTH protected-file AND lead-edit), require AllowActionAll so a
-	// denied Lead attempt never burns a valid specialist protected-file token.
 	required := collectRequiredAllowOnceActions(
 		insideRepoPaths,
 		hasRepoWriteCmd,
 		hasMutatingGit,
 		hasMutatingGhPR,
 		resolvedRoot,
+		gitRoots,
 		cfg,
 		input,
 		opts,
@@ -3762,15 +1654,11 @@ func evaluatePreToolUse(
 		nonGitGlobal,
 	)
 	return finalizePreToolUseGuard(
-		ctx, resolvedRoot, effectiveCwd, cfg, event, input, opts, required,
+		ctx, resolvedRoot, effectiveCwd, gitRoots, cfg, event, input, opts, required,
 		insideRepoPaths, parsedShell.cmds, hasRepoWriteCmd, hasMutatingGit, hasMutatingGhPR, caseInsensitive, nonGitGlobal,
 	)
 }
 
-// computeGuardCallFingerprint returns a deterministic SHA-256 fingerprint for a
-// PreToolUse guard invocation so duplicate user-level and repo-level hooks firing
-// for the exact same tool call within allowOnceDuplicateHookGrace share one
-// single-use allow-once grant while any different edit/command/cwd fails closed.
 func computeGuardCallFingerprint(input GuardInput, effectiveCwd, requestedAction string) string {
 	cleanEffectiveCwd := strings.TrimSpace(effectiveCwd)
 	if cleanEffectiveCwd != "" {
@@ -3845,7 +1733,7 @@ func (ps *postToolUseSpecialistState) validate(
 			prescreens.RedactSecretsInText(ps.repoCtxErr.Error()),
 		)
 	}
-	fullPath := fsutil.JoinPreservingRaw(resolvedRoot, relPath)
+	fullPath := filepath.Join(resolvedRoot, filepath.FromSlash(relPath))
 	valRes, valErr := skills.ValidateTailoredSkillFile(ctx, fullPath, skills.ValidateTailoredOptions{
 		Domain:   domain,
 		RepoRoot: resolvedRoot,
@@ -3941,7 +1829,7 @@ func evaluatePostToolUse(
 			}
 		}
 
-		// 2. Repo-stored specialist SKILL.md validation (deduplicated & sharing one InspectRepoContext)
+		// 2. Repo-stored specialist SKILL.md validation
 		if note := specState.validate(ctx, resolvedRoot, relPath, cfg, opts, caseInsensitive); note != "" {
 			notes = append(notes, note)
 		}
@@ -3973,16 +1861,11 @@ func evaluatePostToolUse(
 		}
 	}
 
-	additional := strings.Join(notes, "\n")
-	return allowGuardDecision(cfg.Mode, GuardEventPostToolUse, "", additional, false)
+	return allowGuardDecision(cfg.Mode, GuardEventPostToolUse, "", strings.Join(notes, "\n"), false)
 }
 
-// EvaluateGuard evaluates a Claude Code / harness PreToolUse or PostToolUse
+// EvaluateGuard evaluates a Claude Code / harness PreToolUse, PostToolUse, or Stop
 // payload in pure Go with zero subprocesses on the PreToolUse fast path.
-// Enforces force-push blocking, git hook-bypass bans, blocked_staged_globs,
-// active sweep freeze, protected_files, Hard Ban #1 (Lead edit & git/PR
-// mutation bans), and non-destructive single-use allow-once escape hatches.
-// Honors config.ModeExcluded silently with zero subprocesses.
 func EvaluateGuard(
 	ctx context.Context,
 	repoRoot string,
@@ -4046,7 +1929,6 @@ func EvaluateGuard(
 		cfg = defaultGlobalConfig()
 	} else {
 		var excluded bool
-		var err error
 		ctx, cfg, excluded, err = prepareHookConfig(ctx, effectiveRoot, opts.Config, resolveOpts, true)
 		if err != nil {
 			if event == GuardEventPostToolUse {
@@ -4113,7 +1995,7 @@ func EvaluateGuard(
 			if expErr != nil {
 				expandedCwd = rawCwd
 			}
-			if r, rerr := fsutil.ResolvePathStrictCycles(expandedCwd); rerr == nil {
+			if r, rerr := fsutil.ResolveExistingPrefix(expandedCwd); rerr == nil {
 				effectiveCwd = r
 			} else {
 				effectiveCwd = filepath.Clean(expandedCwd)
@@ -4122,17 +2004,14 @@ func EvaluateGuard(
 	}
 
 	caseInsensitive := isCaseInsensitivePlatform(opts.Platform)
-
 	if event == GuardEventStop {
 		return evaluateStopHook(ctx, resolvedRoot, cfg, input, opts, effectiveFormat, nonGitGlobal)
 	}
-
 	if event == GuardEventPostToolUse {
 		dec := evaluatePostToolUse(ctx, resolvedRoot, effectiveCwd, cfg, input, opts, caseInsensitive, nonGitGlobal)
 		dec.EffectiveFormat = effectiveFormat
 		return dec, nil
 	}
-
 	dec, err := evaluatePreToolUse(ctx, resolvedRoot, effectiveCwd, gitRoots, cfg, event, effectiveFormat, input, opts, caseInsensitive, nonGitGlobal)
 	if dec != nil {
 		dec.EffectiveFormat = effectiveFormat

@@ -6,11 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
 	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
 )
 
-func TestEvaluateStopHookActiveFreezePreservesLatches(t *testing.T) {
+func TestEvaluateStopHookActiveFreezeStateless(t *testing.T) {
 	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "feat/m1-3-freeze-latch")
 	home := t.TempDir()
@@ -29,15 +28,6 @@ func TestEvaluateStopHookActiveFreezePreservesLatches(t *testing.T) {
 		PlanConfirmPending: true,
 		CommitStatus:       sweepreceipt.CommitStatusUncommitted,
 	})
-
-	resolveOpts := config.ResolveOptions{HomeDir: home, Env: env}
-	if err := sweepreceipt.WriteCoordinatorAckPending(repo, config.ModeProject, sweepreceipt.CoordinatorAckPending{
-		SessionID: "sess-m1-3",
-		Format:    HookFormatClaude,
-		CreatedAt: now.Format(time.RFC3339Nano),
-	}, resolveOpts); err != nil {
-		t.Fatalf("WriteCoordinatorAckPending: %v", err)
-	}
 
 	if _, err := sweepreceipt.AcquireFreeze(ctx, repo, sweepreceipt.FreezeOptions{
 		BaseRef: "main",
@@ -64,10 +54,6 @@ func TestEvaluateStopHookActiveFreezePreservesLatches(t *testing.T) {
 		t.Fatalf("evaluateStopHook = (%+v), want continue/active_freeze", dec)
 	}
 
-	_, ackActive, err := sweepreceipt.ReadCoordinatorAckPending(repo, config.ModeProject, now.Add(time.Second), resolveOpts)
-	if err != nil || !ackActive {
-		t.Fatalf("coordinator ack latch cleared during active_freeze: active=%v err=%v", ackActive, err)
-	}
 	wfState, found, err := readWorkflowStatePureFS(repo, "feat/m1-3-freeze-latch", cfg, GuardOptions{HomeDir: home, Config: cfg, Env: env})
 	if err != nil || !found || !wfState.PlanConfirmPending {
 		t.Fatalf("workflow plan confirm stop latch mutated during active_freeze: state=%+v found=%v err=%v", wfState, found, err)

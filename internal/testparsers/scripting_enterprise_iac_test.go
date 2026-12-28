@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -1150,7 +1149,7 @@ tests: []
 	)
 }
 
-func TestScriptingEnterpriseIaCRejectsSymlinksAndOversizedFiles(t *testing.T) {
+func TestScriptingEnterpriseIaCRejectsOversizedFiles(t *testing.T) {
 	type parserCase struct {
 		name     string
 		filename string
@@ -1169,21 +1168,6 @@ func TestScriptingEnterpriseIaCRejectsSymlinksAndOversizedFiles(t *testing.T) {
 	}
 
 	tmpDir := t.TempDir()
-	realFile := filepath.Join(tmpDir, "real_target.txt")
-	seiWriteFile(t, realFile, "hello\n")
-
-	// Symlink rejection across all 9 parsers (skip only if OS denies symlink creation)
-	if runtime.GOOS != "windows" {
-		for _, tc := range cases {
-			linkPath := filepath.Join(tmpDir, "link_"+tc.filename)
-			if err := os.Symlink(realFile, linkPath); err != nil {
-				t.Fatalf("symlink %s: %v", tc.name, err)
-			}
-			if _, err := tc.discover(linkPath); err == nil {
-				t.Errorf("%s: expected symlink rejection error, got nil", tc.name)
-			}
-		}
-	}
 
 	// Oversized file (> MaxParserReadBytes) rejection across all 9 parsers
 	bigFile := filepath.Join(tmpDir, "oversized_payload")

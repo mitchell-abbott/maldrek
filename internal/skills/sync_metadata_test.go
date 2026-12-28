@@ -741,7 +741,7 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 			t.Fatalf("git-workflow SKILL.md was NOT rolled back byte-for-byte after missing_hard_blocker failure")
 		}
 
-		// Once backend mirrors the Hard Blocker in its Markdown body, sync-metadata succeeds cleanly.
+		// Once backend and git-workflow mirror the Hard Blocker in their Markdown bodies, sync-metadata succeeds cleanly.
 		updatedBackend := makeSyncTestSkillDoc(
 			"backend",
 			"0.9.0",
@@ -752,6 +752,16 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 			"- **No Hand-Rolled Grammar Parsers & `hooks guard` Threat-Model Boundary**: use vetted AST parsers.",
 		)
 		writeSyncTestSkill(t, repo, "backend", updatedBackend)
+		updatedGitWorkflow := makeSyncTestSkillDoc(
+			"git-workflow",
+			"0.9.0",
+			strings.Repeat("3", 64),
+			strings.Repeat("4", 64),
+			"2026-01-20T00:00:00Z",
+			"\n",
+			"- **No Hand-Rolled Grammar Parsers & `hooks guard` Threat-Model Boundary**: use vetted AST parsers.",
+		)
+		writeSyncTestSkill(t, repo, "git-workflow", updatedGitWorkflow)
 
 		res, err := SyncRepoSpecialistsMetadata(context.Background(), SyncMetadataOptions{
 			RepoRoot:          repo,

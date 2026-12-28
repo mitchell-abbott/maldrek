@@ -6,9 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -24,13 +22,6 @@ const (
 	allowOnceLockStaleAge  = 15 * time.Second
 	allowOnceLockSleepBase = 2 * time.Millisecond
 	allowOnceLockSleepMax  = 25 * time.Millisecond
-	allowOnceUnlockRetries = 5
-
-	// Windows Win32 error codes observed during NTFS STATUS_DELETE_PENDING and
-	// transient lock-file handle teardown races.
-	winErrAccessDenied     syscall.Errno = 5  // ERROR_ACCESS_DENIED
-	winErrSharingViolation syscall.Errno = 32 // ERROR_SHARING_VIOLATION
-	winErrLockViolation    syscall.Errno = 33 // ERROR_LOCK_VIOLATION
 
 	// Valid single-use escape-hatch action identifiers.
 	AllowActionLeadEdit         = "lead-edit"
@@ -141,32 +132,6 @@ type AllowOnceOptions struct {
 	Env             map[string]string `json:"-"`
 	Platform        string            `json:"-"`
 	Now             func() time.Time  `json:"-"`
-}
-
-// RedactedCopy returns a non-mutating copy of AllowOnceOptions with
-// defense-in-depth secret redaction applied to all serialized string fields.
-func (o *AllowOnceOptions) RedactedCopy() AllowOnceOptions {
-	if o == nil {
-		return AllowOnceOptions{}
-	}
-	return AllowOnceOptions{
-		Action:          prescreens.RedactSecretsInText(o.Action),
-		Reason:          prescreens.RedactSecretsInText(o.Reason),
-		TTL:             o.TTL,
-		HomeDir:         prescreens.RedactSecretsInText(o.HomeDir),
-		CallFingerprint: prescreens.RedactSecretsInText(o.CallFingerprint),
-		Config:          o.Config,
-		Env:             o.Env,
-		Platform:        o.Platform,
-		Now:             o.Now,
-	}
-}
-
-// MarshalJSON serializes AllowOnceOptions using SetEscapeHTML(false) and
-// defense-in-depth secret redaction.
-func (o AllowOnceOptions) MarshalJSON() ([]byte, error) {
-	type allowOnceOptionsAlias AllowOnceOptions
-	return prescreens.MarshalJSONNoEscape(allowOnceOptionsAlias(o.RedactedCopy()))
 }
 
 // AllowOnceResult is the structured result returned by GrantAllowOnce and
@@ -281,13 +246,7 @@ func GrantAllowOnce(ctx context.Context, repoRoot string, opts AllowOnceOptions)
 		nowFn = time.Now
 	}
 
-	sweepsRoot, sweepsAbs, err := ensureSweepsStore(loc)
-	if err != nil {
-		return nil, err
-	}
-	defer sweepsRoot.Close()
-
-	unlock, err := acquireAllowOnceLock(ctx, sweepsRoot, sweepsAbs, nowFn)
+	unlock, err := acquireStoreLock(ctx, loc, allowOnceLockFileName, "allow-once lock", nowFn)
 	if err != nil {
 		return nil, err
 	}
@@ -353,33 +312,31 @@ func ConsumeAllowOnce(ctx context.Context, repoRoot string, action string, opts 
 		return nil, err
 	}
 
-	sweepsRoot, sweepsAbs, exists, err := openSweepsStore(loc)
-	if err != nil {
-		return nil, err
+	fullPath := filepath.Join(loc.storeDir, allowOnceFileName)
+	if _, err := os.Stat(loc.storeDir); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return &AllowOnceResult{
+				OK:        true,
+				Mode:      cfg.Mode,
+				Consumed:  false,
+				TokenPath: fullPath,
+			}, nil
+		}
+		return nil, wrapReceiptError(err, "unable to inspect sweep receipt store: %s", prescreens.RedactSecretsInText(err.Error()))
 	}
-	if !exists {
-		return &AllowOnceResult{
-			OK:        true,
-			Mode:      cfg.Mode,
-			Consumed:  false,
-			TokenPath: filepath.Join(sweepsAbs, allowOnceFileName),
-		}, nil
-	}
-	defer sweepsRoot.Close()
 
 	nowFn := opts.Now
 	if nowFn == nil {
 		nowFn = time.Now
 	}
 
-	unlock, err := acquireAllowOnceLock(ctx, sweepsRoot, sweepsAbs, nowFn)
+	unlock, err := acquireStoreLock(ctx, loc, allowOnceLockFileName, "allow-once lock", nowFn)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
 
-	fullPath := filepath.Join(sweepsAbs, allowOnceFileName)
-	tok, expiresAt, found, err := readAndValidateAllowOnceToken(sweepsRoot, fullPath)
+	tok, expiresAt, found, err := readAndValidateAllowOnceToken(fullPath)
 	if err != nil {
 		return nil, err
 	}
@@ -394,7 +351,7 @@ func ConsumeAllowOnce(ctx context.Context, repoRoot string, action string, opts 
 
 	now := nowFn().UTC()
 	if !now.Before(expiresAt) {
-		if _, rmErr := removeRegularFileInOpenRoot(sweepsRoot, allowOnceFileName, fullPath, "expired allow-once token"); rmErr != nil {
+		if _, _, rmErr := removeRegularFileFromStore(loc, allowOnceFileName, "expired allow-once token"); rmErr != nil {
 			return nil, rmErr
 		}
 		return &AllowOnceResult{
@@ -408,34 +365,9 @@ func ConsumeAllowOnce(ctx context.Context, repoRoot string, action string, opts 
 	cleanFP := strings.TrimSpace(opts.CallFingerprint)
 	consumedHash := strings.TrimSpace(tok.ConsumedCallHash)
 	if consumedHash != "" || strings.TrimSpace(tok.ConsumedAt) != "" || strings.TrimSpace(tok.ConsumedAction) != "" {
-		return consumeAlreadyMarkedAllowOnce(sweepsRoot, fullPath, cfg.Mode, cleanAction, cleanFP, consumedHash, now, tok)
+		return consumeAlreadyMarkedAllowOnce(loc, fullPath, cfg.Mode, cleanAction, cleanFP, consumedHash, now, tok)
 	}
-	return consumeFreshAllowOnce(loc, sweepsRoot, fullPath, cfg.Mode, cleanAction, cleanFP, now, tok)
-}
-
-func ensureSweepsStore(loc storeLocation) (*os.Root, string, error) {
-	resolvedBase, err := fsutil.ValidateDirPathNoSymlinkLeaf(loc.stateBase)
-	if err != nil {
-		return nil, "", wrapReceiptError(
-			err,
-			"invalid receipt state directory %q: %s",
-			prescreens.RedactSecretsInText(loc.stateBase),
-			prescreens.RedactSecretsInText(err.Error()),
-		)
-	}
-	sweepsRoot, sweepsAbs, err := fsutil.EnsureVerifiedSegmentsInRoot(
-		resolvedBase,
-		[]string{"stewardkit", "repos", loc.repoID, "sweeps"},
-		receiptStoreDirPerm,
-	)
-	if err != nil {
-		return nil, "", wrapReceiptError(
-			err,
-			"unable to prepare sweep receipt store: %s",
-			prescreens.RedactSecretsInText(err.Error()),
-		)
-	}
-	return sweepsRoot, sweepsAbs, nil
+	return consumeFreshAllowOnce(loc, fullPath, cfg.Mode, cleanAction, cleanFP, now, tok)
 }
 
 func sleepWithContext(ctx context.Context, d time.Duration) error {
@@ -453,223 +385,28 @@ func sleepWithContext(ctx context.Context, d time.Duration) error {
 	}
 }
 
-func isTransientWindowsLockErr(goos string, err error) bool {
-	if err == nil || goos != "windows" {
-		return false
-	}
-	if errors.Is(err, os.ErrPermission) {
-		return true
-	}
-	var errno syscall.Errno
-	if errors.As(err, &errno) {
-		return errno == winErrAccessDenied || errno == winErrSharingViolation || errno == winErrLockViolation
-	}
-	return false
-}
-
-func waitForAllowOnceLockRetry(ctx context.Context, deadline time.Time, sleep *time.Duration) (retry bool, err error) {
-	remaining := time.Until(deadline)
-	if remaining <= 0 {
-		return false, nil
-	}
-	d := *sleep
-	if d > remaining {
-		d = remaining
-	}
-	if serr := sleepWithContext(ctx, d); serr != nil {
-		return false, serr
-	}
-	next := *sleep + allowOnceLockSleepBase
-	if next > allowOnceLockSleepMax {
-		next = allowOnceLockSleepMax
-	}
-	*sleep = next
-	return true, nil
-}
-
-func releaseStoreLock(sweepsRoot *os.Root, lockFileName, lockFullPath, label string, isTransientErr func(error) bool) {
-	sleep := allowOnceLockSleepBase
-	for attempt := 0; ; attempt++ {
-		_, rmErr := removeRegularFileInOpenRoot(sweepsRoot, lockFileName, lockFullPath, label)
-		if rmErr == nil || attempt >= allowOnceUnlockRetries || isTransientErr == nil || !isTransientErr(rmErr) {
-			return
-		}
-		_ = sleepWithContext(context.Background(), sleep)
-		sleep += allowOnceLockSleepBase
-		if sleep > allowOnceLockSleepMax {
-			sleep = allowOnceLockSleepMax
-		}
-	}
-}
-
-func releaseAllowOnceLock(sweepsRoot *os.Root, lockFullPath string, isTransientErr func(error) bool) {
-	releaseStoreLock(sweepsRoot, allowOnceLockFileName, lockFullPath, "allow-once lock", isTransientErr)
-}
-
 func acquireStoreLock(
 	ctx context.Context,
 	loc storeLocation,
 	lockFileName, label string,
 	nowFn func() time.Time,
 ) (func(), error) {
+	return acquireLockAt(ctx, loc.storeDir, lockFileName, label, nowFn)
+}
+
+func acquireLockAt(
+	ctx context.Context,
+	dir, lockFileName, label string,
+	nowFn func() time.Time,
+) (func(), error) {
 	if nowFn == nil {
 		nowFn = time.Now
 	}
-	sweepsRoot, sweepsAbs, err := ensureSweepsStore(loc)
-	if err != nil {
-		return nil, err
+	if err := os.MkdirAll(dir, receiptStoreDirPerm); err != nil {
+		return nil, wrapReceiptError(err, "unable to prepare store directory: %s", prescreens.RedactSecretsInText(err.Error()))
 	}
-	rawUnlock, err := acquireStoreLockWithOptions(
-		ctx,
-		sweepsRoot,
-		sweepsAbs,
-		lockFileName,
-		label,
-		nowFn,
-		allowOnceLockTimeout,
-		func(err error) bool { return isTransientWindowsLockErr(runtime.GOOS, err) },
-	)
-	if err != nil {
-		_ = sweepsRoot.Close()
-		return nil, err
-	}
-	return func() {
-		rawUnlock()
-		_ = sweepsRoot.Close()
-	}, nil
-}
-
-func acquireAllowOnceLock(
-	ctx context.Context,
-	sweepsRoot *os.Root,
-	sweepsAbs string,
-	nowFn func() time.Time,
-) (func(), error) {
-	return acquireStoreLockWithOptions(
-		ctx,
-		sweepsRoot,
-		sweepsAbs,
-		allowOnceLockFileName,
-		"allow-once lock",
-		nowFn,
-		allowOnceLockTimeout,
-		func(err error) bool { return isTransientWindowsLockErr(runtime.GOOS, err) },
-	)
-}
-
-func retryTransientAllowOnceLockErr(
-	ctx context.Context,
-	err error,
-	deadline time.Time,
-	sleep *time.Duration,
-	isTransientErr func(error) bool,
-) (bool, error) {
-	if !isTransientErr(err) {
-		return false, nil
-	}
-	return waitForAllowOnceLockRetry(ctx, deadline, sleep)
-}
-
-func retryOrWrapStoreLockErr(
-	ctx context.Context,
-	lockFullPath, label, op string,
-	opErr error,
-	deadline time.Time,
-	sleep *time.Duration,
-	isTransientErr func(error) bool,
-) (bool, error) {
-	retry, serr := retryTransientAllowOnceLockErr(ctx, opErr, deadline, sleep, isTransientErr)
-	if serr != nil {
-		return false, serr
-	}
-	if retry {
-		return true, nil
-	}
-	return false, wrapReceiptError(
-		opErr,
-		"unable to %s %s %s: %s",
-		op,
-		label,
-		prescreens.RedactSecretsInText(lockFullPath),
-		prescreens.RedactSecretsInText(opErr.Error()),
-	)
-}
-
-func handleStoreLockOpenErr(
-	ctx context.Context,
-	sweepsRoot *os.Root,
-	lockFileName, lockFullPath, label string,
-	openErr error,
-	deadline time.Time,
-	sleep *time.Duration,
-	isTransientErr func(error) bool,
-) (bool, error) {
-	if info, lerr := sweepsRoot.Lstat(lockFileName); lerr == nil && (fsutil.IsInfoSymlinkOrJunction(info) || !info.Mode().IsRegular()) {
-		return false, newReceiptError(
-			"refusing non-regular or symlinked %s at %s",
-			label,
-			prescreens.RedactSecretsInText(lockFullPath),
-		)
-	}
-	return retryOrWrapStoreLockErr(ctx, lockFullPath, label, "acquire", openErr, deadline, sleep, isTransientErr)
-}
-
-func handleContendedStoreLock(
-	ctx context.Context,
-	sweepsRoot *os.Root,
-	lockFileName, lockFullPath, label string,
-	nowFn func() time.Time,
-	deadline time.Time,
-	sleep *time.Duration,
-	reapedStale *bool,
-	isTransientErr func(error) bool,
-) (bool, error) {
-	info, lerr := sweepsRoot.Lstat(lockFileName)
-	if lerr != nil {
-		if errors.Is(lerr, os.ErrNotExist) {
-			return true, nil
-		}
-		return retryOrWrapStoreLockErr(ctx, lockFullPath, label, "inspect", lerr, deadline, sleep, isTransientErr)
-	}
-	if fsutil.IsInfoSymlinkOrJunction(info) || !info.Mode().IsRegular() {
-		return false, newReceiptError(
-			"refusing non-regular or symlinked %s at %s",
-			label,
-			prescreens.RedactSecretsInText(lockFullPath),
-		)
-	}
-	if !*reapedStale && nowFn().Sub(info.ModTime()) > allowOnceLockStaleAge {
-		*reapedStale = true
-		_, rmErr := removeRegularFileInOpenRoot(sweepsRoot, lockFileName, lockFullPath, "stale "+label)
-		if rmErr == nil {
-			return true, nil
-		}
-		retry, serr := retryTransientAllowOnceLockErr(ctx, rmErr, deadline, sleep, isTransientErr)
-		if serr != nil {
-			return false, serr
-		}
-		if retry {
-			*reapedStale = false
-			return true, nil
-		}
-		return false, rmErr
-	}
-	return waitForAllowOnceLockRetry(ctx, deadline, sleep)
-}
-
-func acquireStoreLockWithOptions(
-	ctx context.Context,
-	sweepsRoot *os.Root,
-	sweepsAbs, lockFileName, label string,
-	nowFn func() time.Time,
-	timeout time.Duration,
-	isTransientErr func(error) bool,
-) (func(), error) {
-	if isTransientErr == nil {
-		isTransientErr = func(error) bool { return false }
-	}
-	lockFullPath := filepath.Join(sweepsAbs, lockFileName)
-	deadline := time.Now().Add(timeout)
+	lockFullPath := filepath.Join(dir, lockFileName)
+	deadline := time.Now().Add(allowOnceLockTimeout)
 	sleep := allowOnceLockSleepBase
 	reapedStale := false
 
@@ -679,59 +416,47 @@ func acquireStoreLockWithOptions(
 				return nil, err
 			}
 		}
-		f, err := sweepsRoot.OpenFile(lockFileName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, receiptStoreFilePerm)
+		f, err := os.OpenFile(lockFullPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, receiptStoreFilePerm)
 		if err == nil {
-			// Close handle immediately so Windows never hits ERROR_SHARING_VIOLATION on unlock.
 			_ = f.Close()
 			return func() {
-				releaseStoreLock(sweepsRoot, lockFileName, lockFullPath, label, isTransientErr)
+				_ = os.Remove(lockFullPath)
 			}, nil
 		}
-
-		var (
-			retry   bool
-			stepErr error
-		)
 		if !errors.Is(err, os.ErrExist) {
-			retry, stepErr = handleStoreLockOpenErr(ctx, sweepsRoot, lockFileName, lockFullPath, label, err, deadline, &sleep, isTransientErr)
-		} else {
-			retry, stepErr = handleContendedStoreLock(ctx, sweepsRoot, lockFileName, lockFullPath, label, nowFn, deadline, &sleep, &reapedStale, isTransientErr)
-		}
-		if stepErr != nil {
-			return nil, stepErr
-		}
-		if !retry {
-			return nil, newReceiptError(
-				"timed out waiting for %s %s",
+			return nil, wrapReceiptError(
+				err,
+				"unable to acquire %s %s: %s",
 				label,
 				prescreens.RedactSecretsInText(lockFullPath),
+				prescreens.RedactSecretsInText(err.Error()),
 			)
+		}
+		if info, serr := os.Stat(lockFullPath); serr == nil && !reapedStale && nowFn().Sub(info.ModTime()) > allowOnceLockStaleAge {
+			reapedStale = true
+			_ = os.Remove(lockFullPath)
+			continue
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return nil, newReceiptError("timed out waiting for %s %s", label, prescreens.RedactSecretsInText(lockFullPath))
+		}
+		d := sleep
+		if d > remaining {
+			d = remaining
+		}
+		if serr := sleepWithContext(ctx, d); serr != nil {
+			return nil, serr
+		}
+		sleep += allowOnceLockSleepBase
+		if sleep > allowOnceLockSleepMax {
+			sleep = allowOnceLockSleepMax
 		}
 	}
 }
 
-func acquireAllowOnceLockWithOptions(
-	ctx context.Context,
-	sweepsRoot *os.Root,
-	sweepsAbs string,
-	nowFn func() time.Time,
-	timeout time.Duration,
-	isTransientErr func(error) bool,
-) (func(), error) {
-	return acquireStoreLockWithOptions(
-		ctx,
-		sweepsRoot,
-		sweepsAbs,
-		allowOnceLockFileName,
-		"allow-once lock",
-		nowFn,
-		timeout,
-		isTransientErr,
-	)
-}
-
-func readAndValidateAllowOnceToken(sweepsRoot *os.Root, fullPath string) (*AllowOnceToken, time.Time, bool, error) {
-	rawText, readErr := fsutil.ReadRegularUTF8InOpenRoot(sweepsRoot, allowOnceFileName, fullPath, maxReceiptBytes)
+func readAndValidateAllowOnceToken(fullPath string) (*AllowOnceToken, time.Time, bool, error) {
+	rawText, readErr := fsutil.ReadRegularUTF8Bounded(fullPath, maxReceiptBytes)
 	if readErr != nil {
 		if errors.Is(readErr, os.ErrNotExist) {
 			return nil, time.Time{}, false, nil
@@ -792,7 +517,7 @@ func parseAllowOnceConsumedAt(raw string) (time.Time, bool) {
 }
 
 func consumeAlreadyMarkedAllowOnce(
-	sweepsRoot *os.Root,
+	loc storeLocation,
 	fullPath, mode, cleanAction, cleanFP, consumedHash string,
 	now time.Time,
 	tok *AllowOnceToken,
@@ -812,7 +537,7 @@ func consumeAlreadyMarkedAllowOnce(
 			Token:     tok,
 		}, nil
 	}
-	if _, rmErr := removeRegularFileInOpenRoot(sweepsRoot, allowOnceFileName, fullPath, "consumed allow-once token"); rmErr != nil {
+	if _, _, rmErr := removeRegularFileFromStore(loc, allowOnceFileName, "consumed allow-once token"); rmErr != nil {
 		return nil, rmErr
 	}
 	return &AllowOnceResult{
@@ -825,7 +550,6 @@ func consumeAlreadyMarkedAllowOnce(
 
 func consumeFreshAllowOnce(
 	loc storeLocation,
-	sweepsRoot *os.Root,
 	fullPath, mode, cleanAction, cleanFP string,
 	now time.Time,
 	tok *AllowOnceToken,
@@ -839,7 +563,7 @@ func consumeFreshAllowOnce(
 		}, nil
 	}
 	if cleanFP == "" {
-		removed, rmErr := removeRegularFileInOpenRoot(sweepsRoot, allowOnceFileName, fullPath, "allow-once token")
+		_, removed, rmErr := removeRegularFileFromStore(loc, allowOnceFileName, "allow-once token")
 		if rmErr != nil {
 			return nil, rmErr
 		}
@@ -891,14 +615,8 @@ func peekAllowOnceValid(ctx context.Context, loc storeLocation, action string, n
 			strings.Join(ValidAllowActions, ", "),
 		)
 	}
-	sweepsRoot, sweepsAbs, exists, err := openSweepsStore(loc)
-	if err != nil || !exists {
-		return false, err
-	}
-	defer sweepsRoot.Close()
-
-	fullPath := filepath.Join(sweepsAbs, allowOnceFileName)
-	tok, expiresAt, found, err := readAndValidateAllowOnceToken(sweepsRoot, fullPath)
+	fullPath := filepath.Join(loc.storeDir, allowOnceFileName)
+	tok, expiresAt, found, err := readAndValidateAllowOnceToken(fullPath)
 	if err != nil || !found {
 		return false, err
 	}

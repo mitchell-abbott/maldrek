@@ -329,15 +329,13 @@ func collectPreCommitSiblingSurface(
 		}
 	}
 	if lsRes.Stdout != "" {
-		tracked := parseLsFilesStageZ(lsRes.Stdout, repoSubpath, caseInsensitive)
-		rootHandle, openErr := fsutil.OpenVerifiedDirRoot(repoRoot)
-		if openErr != nil {
+		if _, statErr := os.Stat(repoRoot); statErr != nil {
 			return nil, &SweepPrepError{
-				Msg: fmt.Sprintf("unable to open repository root %s for sibling enumeration: %v", prescreens.RedactSecretsInText(repoRoot), openErr),
-				Err: openErr,
+				Msg: fmt.Sprintf("unable to access repository root %s for sibling enumeration: %v", prescreens.RedactSecretsInText(repoRoot), statErr),
+				Err: statErr,
 			}
 		}
-		defer rootHandle.Close()
+		tracked := parseLsFilesStageZ(lsRes.Stdout, repoSubpath, caseInsensitive)
 		for _, item := range tracked {
 			if item.gitMode == "160000" || item.gitMode == "120000" {
 				continue
@@ -369,7 +367,7 @@ func collectPreCommitSiblingSurface(
 			if isBinarySiblingExt(relPath) {
 				continue
 			}
-			info, lerr := rootHandle.Lstat(relPath)
+			info, lerr := os.Lstat(filepath.Join(repoRoot, filepath.FromSlash(relPath)))
 			if lerr != nil || fsutil.IsInfoSymlinkOrJunction(info) || !info.Mode().IsRegular() {
 				continue
 			}
@@ -560,33 +558,12 @@ func parsePreCommitTrackedNameStatusZ(
 
 			oldBlocked := checkBlocked(oldRel, oldInside, oldGit)
 			newBlocked := checkBlocked(newRel, newInside, newGit)
-			switch {
-			case oldBlocked && newBlocked:
-				recordBlocked(oldRel, oldInside, oldGit)
-				recordBlocked(newRel, newInside, newGit)
-				continue
-			case oldBlocked && !newBlocked:
-				recordBlocked(oldRel, oldInside, oldGit)
-				if newInside {
-					if prescreens.IsPathExempt(newRel, exemptPatterns) {
-						exempt = append(exempt, ChangedFile{Status: "A", Path: newRel, OldPath: nil, Exempt: true})
-						exemptGitCandidates = append(exemptGitCandidates, newGit)
-					} else {
-						reviewable = append(reviewable, ChangedFile{Status: "A", Path: newRel, OldPath: nil, Exempt: false})
-						trackedReviewableGitPaths[newGit] = true
-					}
+			if oldBlocked || newBlocked {
+				if oldBlocked {
+					recordBlocked(oldRel, oldInside, oldGit)
 				}
-				continue
-			case !oldBlocked && newBlocked:
-				recordBlocked(newRel, newInside, newGit)
-				if status[0] == 'R' && oldInside {
-					if prescreens.IsPathExempt(oldRel, exemptPatterns) {
-						exempt = append(exempt, ChangedFile{Status: "D", Path: oldRel, OldPath: nil, Exempt: true})
-						exemptGitCandidates = append(exemptGitCandidates, oldGit)
-					} else {
-						reviewable = append(reviewable, ChangedFile{Status: "D", Path: oldRel, OldPath: nil, Exempt: false})
-						trackedReviewableGitPaths[oldGit] = true
-					}
+				if newBlocked {
+					recordBlocked(newRel, newInside, newGit)
 				}
 				continue
 			}

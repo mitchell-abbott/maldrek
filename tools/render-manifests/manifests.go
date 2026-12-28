@@ -86,7 +86,7 @@ func HashDistArchives(distDir, version string) (map[string]string, error) {
 		return nil, errors.New("--dist-dir is required")
 	}
 
-	resolvedDist, err := fsutil.ResolveDirStrictCycles(distDir)
+	resolvedDist, err := fsutil.ResolveExistingPrefix(distDir)
 	if err != nil {
 		return nil, fmt.Errorf("invalid --dist-dir %q: %w", distDir, err)
 	}
@@ -142,12 +142,28 @@ func HashDistArchives(distDir, version string) (map[string]string, error) {
 
 	digests := make(map[string]string, len(expectedNames))
 	for _, name := range expectedNames {
-		f, finfo, err := fsutil.OpenRegularInOpenRoot(rootHandle, name)
+		linfo, err := rootHandle.Lstat(name)
 		if err != nil {
-			if errors.Is(err, fsutil.ErrSymlinkOrJunction) || errors.Is(err, fsutil.ErrNotRegularFile) {
-				return nil, fmt.Errorf("archive %s must be a regular non-symlink file: %w", name, err)
-			}
+			return nil, fmt.Errorf("stat archive %s: %w", name, err)
+		}
+		if fsutil.IsInfoSymlinkOrJunction(linfo) {
+			return nil, fmt.Errorf("archive %s must be a regular non-symlink file: %w", name, fsutil.ErrSymlinkOrJunction)
+		}
+		if !linfo.Mode().IsRegular() {
+			return nil, fmt.Errorf("archive %s must be a regular non-symlink file: %w", name, fsutil.ErrNotRegularFile)
+		}
+		f, err := rootHandle.Open(name)
+		if err != nil {
 			return nil, fmt.Errorf("open archive %s: %w", name, err)
+		}
+		finfo, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			return nil, fmt.Errorf("stat archive %s: %w", name, err)
+		}
+		if !finfo.Mode().IsRegular() {
+			_ = f.Close()
+			return nil, fmt.Errorf("archive %s must be a regular non-symlink file: %w", name, fsutil.ErrNotRegularFile)
 		}
 		if finfo.Size() == 0 {
 			_ = f.Close()

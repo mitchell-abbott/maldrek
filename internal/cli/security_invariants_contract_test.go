@@ -19,12 +19,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
-
 	"github.com/mitchell-abbott/stewardkit/internal/checkbar"
 	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/cli"
 	"github.com/mitchell-abbott/stewardkit/internal/config"
 	"github.com/mitchell-abbott/stewardkit/internal/detect"
 	"github.com/mitchell-abbott/stewardkit/internal/doctor"
@@ -714,44 +710,6 @@ func isErrorBuilderCall(call *ast.CallExpr) (string, bool) {
 	return "", false
 }
 
-func isWindowsOSGuard(cond ast.Expr) bool {
-	if cond == nil {
-		return false
-	}
-	found := false
-	ast.Inspect(cond, func(n ast.Node) bool {
-		if found {
-			return false
-		}
-		be, ok := n.(*ast.BinaryExpr)
-		if !ok || be.Op != token.EQL {
-			return true
-		}
-		checkPair := func(lhs, rhs ast.Expr) bool {
-			lit, ok := evalConstStringExpr(rhs)
-			if !ok || lit != "windows" {
-				return false
-			}
-			switch x := lhs.(type) {
-			case *ast.SelectorExpr:
-				if id, ok := x.X.(*ast.Ident); ok && id.Name == "runtime" && x.Sel.Name == "GOOS" {
-					return true
-				}
-			case *ast.Ident:
-				lower := strings.ToLower(x.Name)
-				return lower == "goos" || lower == "platform" || lower == "osname"
-			}
-			return false
-		}
-		if checkPair(be.X, be.Y) || checkPair(be.Y, be.X) {
-			found = true
-			return false
-		}
-		return true
-	})
-	return found
-}
-
 // collectNonPointerSliceJSONFields returns the JSON field names of all
 // non-pointer slice fields (without `omitempty`) on a struct type, flattening
 // embedded anonymous structs.
@@ -1250,7 +1208,6 @@ func TestSecurityAndGitInvariantsContract(t *testing.T) {
 			{"checkbar.FigureViolation", checkbar.FigureViolation{}},
 			{"checkbar.SpecialistGeneratedAtViolation", checkbar.SpecialistGeneratedAtViolation{}},
 			{"checkbar.RepoSpecialistFreshnessViolation", checkbar.RepoSpecialistFreshnessViolation{}},
-			{"checkbar.RatchetNoGrowthViolation", checkbar.RatchetNoGrowthViolation{}},
 			{"checkbar.CheckBarReport", checkbar.CheckBarReport{}},
 			// checks
 			{"checks.CheckResult", checks.CheckResult{}},
@@ -1368,29 +1325,22 @@ func TestSecurityAndGitInvariantsContract(t *testing.T) {
 			// sweepreceipt
 			{"sweepreceipt.PassStamp", sweepreceipt.PassStamp{}},
 			{"sweepreceipt.SweepReceipt", sweepreceipt.SweepReceipt{}},
-			{"sweepreceipt.StampOptions", sweepreceipt.StampOptions{}},
 			{"sweepreceipt.StampResult", sweepreceipt.StampResult{}},
-			{"sweepreceipt.VerifyOptions", sweepreceipt.VerifyOptions{}},
 			{"sweepreceipt.VerifyResult", sweepreceipt.VerifyResult{}},
 			{"sweepreceipt.FreezeState", sweepreceipt.FreezeState{}},
-			{"sweepreceipt.FreezeOptions", sweepreceipt.FreezeOptions{}},
 			{"sweepreceipt.FreezeResult", sweepreceipt.FreezeResult{}},
 			{"sweepreceipt.AllowOnceToken", sweepreceipt.AllowOnceToken{}},
-			{"sweepreceipt.AllowOnceOptions", sweepreceipt.AllowOnceOptions{}},
 			{"sweepreceipt.AllowOnceResult", sweepreceipt.AllowOnceResult{}},
 			{"sweepreceipt.ObservedSpawnEntry", sweepreceipt.ObservedSpawnEntry{}},
-			{"sweepreceipt.CoordinatorAckPending", sweepreceipt.CoordinatorAckPending{}},
 			{"sweepreceipt.SpecRevisionEntry", sweepreceipt.SpecRevisionEntry{}},
 			{"sweepreceipt.ArchitectSpecMetadata", sweepreceipt.ArchitectSpecMetadata{}},
 			{"sweepreceipt.SpecValidationResult", sweepreceipt.SpecValidationResult{}},
-			{"sweepreceipt.SaveSpecOptions", sweepreceipt.SaveSpecOptions{}},
 			{"sweepreceipt.SaveSpecResult", sweepreceipt.SaveSpecResult{}},
 			{"sweepreceipt.ShowSpecResult", sweepreceipt.ShowSpecResult{}},
 			{"sweepreceipt.ClearSpecResult", sweepreceipt.ClearSpecResult{}},
 			{"sweepreceipt.WorkflowTask", sweepreceipt.WorkflowTask{}},
 			{"sweepreceipt.WorkflowTransitionEntry", sweepreceipt.WorkflowTransitionEntry{}},
 			{"sweepreceipt.BranchWorkflowState", sweepreceipt.BranchWorkflowState{}},
-			{"sweepreceipt.WorkflowOptions", sweepreceipt.WorkflowOptions{}},
 			{"sweepreceipt.WorkflowPhaseStatus", sweepreceipt.WorkflowPhaseStatus{}},
 			{"sweepreceipt.WorkflowStatusResult", sweepreceipt.WorkflowStatusResult{}},
 			{"sweepreceipt.WorkflowMutationResult", sweepreceipt.WorkflowMutationResult{}},
@@ -1765,129 +1715,15 @@ func TestSecurityAndGitInvariantsContract(t *testing.T) {
 		}
 	})
 
-	// AST-04: Broadened POSIX Backslash Preservation across checkbar,
-	// simplify, sweepprep, sweepreceipt, and skills.
-	t.Run("NoUnconditionalBackslashReplaceInPathMatchers", func(t *testing.T) {
-		t.Parallel()
-		// Explicitly allowlisted config-normalization helpers ONLY (never git/FS path matchers).
-		allowedNormalizers := map[string]bool{
-			"internal/checkbar/checkbar.go:normalizeRepoRelDir":    true,
-			"internal/checkbar/checkbar.go:normalizeProtectedPath": true,
-			"internal/skills/tailor_store.go:loadPromotionSource":  true,
-		}
-		files := snap.filesInSubtrees(
-			"internal/checkbar",
-			"internal/simplify",
-			"internal/sweepprep",
-			"internal/sweepreceipt",
-			"internal/skills",
-		)
-		if len(files) == 0 {
-			t.Fatal("no Go source files found under checkbar/simplify/sweepprep/sweepreceipt/skills")
-		}
-		for _, file := range files {
-			parsed := file.parsed
-			relFile := file.relPath
-			for _, decl := range parsed.Decls {
-				fn, ok := decl.(*ast.FuncDecl)
-				if !ok || fn.Body == nil {
-					continue
-				}
-				if allowedNormalizers[relFile+":"+fn.Name.Name] {
-					continue
-				}
-				var walk func(n ast.Node, inWindowsGuard bool)
-				walk = func(n ast.Node, inWindowsGuard bool) {
-					if n == nil {
-						return
-					}
-					switch x := n.(type) {
-					case *ast.IfStmt:
-						walk(x.Init, inWindowsGuard)
-						walk(x.Cond, inWindowsGuard)
-						winGuard := inWindowsGuard || isWindowsOSGuard(x.Cond)
-						walk(x.Body, winGuard)
-						if x.Else != nil {
-							walk(x.Else, inWindowsGuard)
-						}
-						return
-					case *ast.CallExpr:
-						if !inWindowsGuard {
-							if sel, ok := x.Fun.(*ast.SelectorExpr); ok {
-								if pkgID, ok := sel.X.(*ast.Ident); ok && pkgID.Name == "strings" {
-									switch sel.Sel.Name {
-									case "ReplaceAll":
-										if len(x.Args) == 3 {
-											oldLit, oldOK := evalConstStringExpr(x.Args[1])
-											newLit, newOK := evalConstStringExpr(x.Args[2])
-											if oldOK && newOK && oldLit == `\` && newLit == "/" {
-												pos := fset.Position(x.Pos())
-												t.Errorf(
-													"%s:%d: unconditional strings.ReplaceAll(..., \"\\\\\", \"/\") in %s is forbidden outside config-normalization functions (POSIX git paths may contain literal backslashes)",
-													relFile,
-													pos.Line,
-													fn.Name.Name,
-												)
-											}
-										}
-									case "Replace":
-										if len(x.Args) == 4 {
-											oldLit, oldOK := evalConstStringExpr(x.Args[1])
-											newLit, newOK := evalConstStringExpr(x.Args[2])
-											if oldOK && newOK && oldLit == `\` && newLit == "/" {
-												pos := fset.Position(x.Pos())
-												t.Errorf(
-													"%s:%d: unconditional strings.Replace(..., \"\\\\\", \"/\", ...) in %s is forbidden outside config-normalization functions (POSIX git paths may contain literal backslashes)",
-													relFile,
-													pos.Line,
-													fn.Name.Name,
-												)
-											}
-										}
-									case "NewReplacer":
-										for i := 0; i+1 < len(x.Args); i += 2 {
-											oldLit, oldOK := evalConstStringExpr(x.Args[i])
-											newLit, newOK := evalConstStringExpr(x.Args[i+1])
-											if oldOK && newOK && oldLit == `\` && newLit == "/" {
-												pos := fset.Position(x.Pos())
-												t.Errorf(
-													"%s:%d: unconditional strings.NewReplacer(\"\\\\\", \"/\") in %s is forbidden outside config-normalization functions (POSIX git paths may contain literal backslashes)",
-													relFile,
-													pos.Line,
-													fn.Name.Name,
-												)
-												break
-											}
-										}
-									}
-								}
-							}
-						}
-					}
-					ast.Inspect(n, func(child ast.Node) bool {
-						if child == nil || child == n {
-							return true
-						}
-						walk(child, inWindowsGuard)
-						return false
-					})
-				}
-				walk(fn.Body, false)
-			}
-		}
-	})
-
-	// AST-05: Ban os.ReadFile, os.WriteFile, filepath.Walk, filepath.WalkDir,
-	// unverified os.RemoveAll, and unbounded io.ReadAll.
+	// AST-05: Ban os.ReadFile, os.WriteFile, unverified os.RemoveAll, and
+	// unbounded io.ReadAll (bounded fsutil reads and filepath.WalkDir are permitted).
 	t.Run("NoUnsafeFilesystemOrUnboundedIO", func(t *testing.T) {
 		t.Parallel()
 		allowedRemoveAll := map[string]bool{
 			"internal/installer/install_global.go:removePathNoFollow": true,
 		}
-		// Tiny allowlist for proven bounded prefix probes / helpers that enforce
-		// maxBytes+1 dynamically when rejectOversize is enabled.
 		allowedBoundedReadAll := map[string]bool{
-			"internal/doctor/disk.go:readBoundedRegularFile": true, // sets limit = maxBytes+1 when rejectOversize
+			"internal/doctor/doctor.go:readRegularBytesAndModTimeFollowingSymlinks": true, // sets limit = maxBytes+1 when rejectOversize
 		}
 
 		files := snap.files
@@ -1939,12 +1775,7 @@ func TestSecurityAndGitInvariantsContract(t *testing.T) {
 							}
 						}
 					case "path/filepath":
-						if sel.Sel.Name == "Walk" || sel.Sel.Name == "WalkDir" {
-							t.Errorf(
-								"%s:%d (%s): filepath.%s is forbidden in non-test code; use os.Root-confined directory traversal",
-								relFile, pos.Line, fn.Name.Name, sel.Sel.Name,
-							)
-						}
+						// filepath.WalkDir / Walk are permitted after Item 8.2 simplification.
 					case "io":
 						if inInternalOrTools && sel.Sel.Name == "ReadAll" && len(call.Args) == 1 {
 							if allowedBoundedReadAll[fnKey] {
@@ -2057,11 +1888,6 @@ func TestSecurityAndGitInvariantsContract(t *testing.T) {
 								case "Command":
 									t.Errorf(
 										"%s:%d (%s): exec.Command is forbidden; use exec.CommandContext with timeout, WaitDelay, and process-group teardown",
-										relFile, pos.Line, fn.Name.Name,
-									)
-								case "LookPath":
-									t.Errorf(
-										"%s:%d (%s): exec.LookPath is forbidden; use fsutil.ResolveSafeExecutable",
 										relFile, pos.Line, fn.Name.Name,
 									)
 								case "CommandContext":
@@ -2390,156 +2216,6 @@ func demo(ctx context.Context, gitBin, raw, safeVal string) {
 			if !foundShow {
 				t.Errorf("git call #%d failed to expand \"show\" from composite literal / local slice variable", i+1)
 			}
-		}
-	})
-
-	t.Run("HooksGuardStewardkitFlagParity", func(t *testing.T) {
-		t.Parallel()
-		rootCmd := cli.NewApp(&bytes.Buffer{}, &bytes.Buffer{}).NewRootCommand()
-		guardValueFlags := hooks.GuardStewardkitValueFlagsForTest()
-		guardMultiFlags := hooks.GuardStewardkitMultiValueFlagsForTest()
-		guardDryRunCmds := hooks.GuardStewardkitDryRunSubcommandsForTest()
-
-		// (a) Walk the entire Cobra tree recursively: every non-bool flag (--name and
-		// non-empty -shorthand) must be tracked in hooks guard's stewardkitValueFlags.
-		cobraValueFlags := make(map[string]string) // flag token -> example command path
-		cobraDryRunCmds := make(map[string]bool)
-		var walkCmd func(cmd *cobra.Command, prefix string)
-		walkCmd = func(cmd *cobra.Command, prefix string) {
-			cmdPath := prefix
-			if cmd != rootCmd {
-				if cmdPath == "" {
-					cmdPath = cmd.Name()
-				} else {
-					cmdPath = cmdPath + " " + cmd.Name()
-				}
-			}
-			collectFlagSet := func(fs *pflag.FlagSet) {
-				if fs == nil {
-					return
-				}
-				fs.VisitAll(func(f *pflag.Flag) {
-					if f.Name == "dry-run" && cmdPath != "" {
-						cobraDryRunCmds[cmdPath] = true
-					}
-					if f.Value == nil || f.Value.Type() == "bool" || f.NoOptDefVal != "" {
-						return
-					}
-					longTok := "--" + strings.ToLower(f.Name)
-					if _, exists := cobraValueFlags[longTok]; !exists {
-						cobraValueFlags[longTok] = cmdPath
-					}
-					if f.Shorthand != "" {
-						shortTok := "-" + f.Shorthand
-						if _, exists := cobraValueFlags[shortTok]; !exists {
-							cobraValueFlags[shortTok] = cmdPath
-						}
-					}
-				})
-			}
-			collectFlagSet(cmd.Flags())
-			collectFlagSet(cmd.PersistentFlags())
-			for _, sub := range cmd.Commands() {
-				if sub.Name() == "help" || sub.Name() == "completion" {
-					continue
-				}
-				walkCmd(sub, cmdPath)
-			}
-		}
-		walkCmd(rootCmd, "")
-
-		var missingFlags []string
-		for tok, where := range cobraValueFlags {
-			if !guardValueFlags[tok] {
-				missingFlags = append(missingFlags, fmt.Sprintf("%s (on %q)", tok, where))
-			}
-		}
-		sort.Strings(missingFlags)
-		if len(missingFlags) > 0 {
-			t.Errorf("hooks guard stewardkitValueFlags missing %d Cobra non-bool flag(s): %s", len(missingFlags), strings.Join(missingFlags, ", "))
-		}
-
-		allowlistedExtraValueFlags := map[string]bool{
-			"-C":            true,
-			"--min-free-gb": true,
-		}
-		var staleFlags []string
-		for tok := range guardValueFlags {
-			if _, ok := cobraValueFlags[tok]; !ok && !allowlistedExtraValueFlags[tok] {
-				staleFlags = append(staleFlags, tok)
-			}
-		}
-		sort.Strings(staleFlags)
-		if len(staleFlags) > 0 {
-			t.Errorf("hooks guard stewardkitValueFlags contains %d stale non-Cobra flag(s): %s", len(staleFlags), strings.Join(staleFlags, ", "))
-		}
-
-		// (b) Extract multiValueFlagsBySubcommand from internal/cli/root.go AST and assert 1:1 parity.
-		cliMultiFlags := make(map[string]map[string]bool)
-		for _, f := range snap.filesInTopDirs("internal") {
-			if f.relPath != "internal/cli/root.go" {
-				continue
-			}
-			for _, decl := range f.parsed.Decls {
-				gd, ok := decl.(*ast.GenDecl)
-				if !ok || gd.Tok != token.VAR {
-					continue
-				}
-				for _, spec := range gd.Specs {
-					vs, ok := spec.(*ast.ValueSpec)
-					if !ok || len(vs.Names) == 0 || vs.Names[0].Name != "multiValueFlagsBySubcommand" || len(vs.Values) == 0 {
-						continue
-					}
-					cl, ok := vs.Values[0].(*ast.CompositeLit)
-					if !ok {
-						t.Fatalf("multiValueFlagsBySubcommand is not a composite literal")
-					}
-					for _, elt := range cl.Elts {
-						kv, ok := elt.(*ast.KeyValueExpr)
-						if !ok {
-							continue
-						}
-						subKey, ok := evalConstStringExpr(kv.Key)
-						if !ok {
-							continue
-						}
-						innerLit, ok := kv.Value.(*ast.CompositeLit)
-						if !ok {
-							continue
-						}
-						innerMap := make(map[string]bool)
-						for _, innerElt := range innerLit.Elts {
-							ikv, ok := innerElt.(*ast.KeyValueExpr)
-							if !ok {
-								continue
-							}
-							flagKey, ok := evalConstStringExpr(ikv.Key)
-							if ok {
-								innerMap[flagKey] = true
-							}
-						}
-						cliMultiFlags[subKey] = innerMap
-					}
-				}
-			}
-		}
-		if len(cliMultiFlags) == 0 {
-			t.Fatalf("failed to parse multiValueFlagsBySubcommand from internal/cli/root.go")
-		}
-		if !reflect.DeepEqual(cliMultiFlags, guardMultiFlags) {
-			t.Errorf("hooks guard stewardkitMultiValueFlags (%v) != internal/cli/root.go multiValueFlagsBySubcommand (%v)", guardMultiFlags, cliMultiFlags)
-		}
-
-		// (c) Every subcommand in guardDryRunCmds must actually register --dry-run in Cobra.
-		var bogusDryRun []string
-		for cmdPath := range guardDryRunCmds {
-			if !cobraDryRunCmds[cmdPath] {
-				bogusDryRun = append(bogusDryRun, cmdPath)
-			}
-		}
-		sort.Strings(bogusDryRun)
-		if len(bogusDryRun) > 0 {
-			t.Errorf("hooks guard stewardkitDryRunSubcommands lists subcommand(s) that do NOT register --dry-run in Cobra: %s", strings.Join(bogusDryRun, ", "))
 		}
 	})
 

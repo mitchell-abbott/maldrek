@@ -56,20 +56,17 @@ func fnmatchEncodePattern(rawPat string, caseInsensitive bool) (string, bool) {
 	// Replace '/' with '\x00' before delegating to doublestar.Match (whose
 	// separator is hardcoded '/') so single '*' and '?' match across '/'.
 	s = strings.ReplaceAll(s, "/", "\x00")
-	return SanitizeDoublestarPattern(s), false
+	return s, false
 }
 
 func buildPosixSuffixPattern(trimmed string) string {
 	// Consecutive slashes cannot match normalized relative paths; preserve them
 	// verbatim so doublestar.Match never collapses them into a match.
 	if strings.Contains(trimmed, "//") {
-		return "**/" + SanitizeDoublestarPattern(trimmed)
+		return "**/" + trimmed
 	}
 	segs := strings.Split(trimmed, "/")
 	collapsed := collapseDoubleStars(segs)
-	for i, seg := range collapsed {
-		collapsed[i] = SanitizeDoublestarPattern(seg)
-	}
 	joined := strings.Join(collapsed, "/")
 	if joined == "**" || strings.HasPrefix(joined, "**/") {
 		return joined
@@ -320,7 +317,7 @@ func MatchAuditPathPattern(relPath, pattern string, caseInsensitive bool) bool {
 	}
 	if !strings.Contains(normPat, "/") {
 		base := path.Base(normPath)
-		matched, err := doublestar.Match(SanitizeDoublestarPattern(normPat), base)
+		matched, err := doublestar.Match(normPat, base)
 		return err == nil && matched
 	}
 	patSegs := cleanPosixSegments(normPat)
@@ -329,9 +326,6 @@ func MatchAuditPathPattern(relPath, pattern string, caseInsensitive bool) bool {
 		return false
 	}
 	patSegs = collapseDoubleStars(patSegs)
-	for i, seg := range patSegs {
-		patSegs[i] = SanitizeDoublestarPattern(seg)
-	}
 	matched, err := doublestar.Match(strings.Join(patSegs, "/"), strings.Join(pathSegs, "/"))
 	return err == nil && matched
 }

@@ -25,9 +25,7 @@ func (a *App) newUserConfigCommand() *cobra.Command {
 	)
 }
 
-// resolveHomeFlag resolves an explicit --home directory while preserving
-// Stage 1/4 fail-closed protection against lexical ".." collapse over dangling
-// symlinks or nonexistent ancestors (and symlink cycles).
+// resolveHomeFlag expands and resolves an explicit --home directory path.
 func resolveHomeFlag(homeFlag string) (string, error) {
 	if homeFlag == "" {
 		return "", nil
@@ -36,13 +34,11 @@ func resolveHomeFlag(homeFlag string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fsutil.ResolveDirStrictCycles(expanded)
+	return fsutil.ResolveExistingPrefix(expanded)
 }
 
-// resolvePathFlag resolves an arbitrary path flag (such as --kit-root) via
-// ExpandUser + ResolvePathStrictCycles so regular files and broken symlinks
-// reach downstream validation (e.g., doctor's kit_manifests FAIL check) while
-// symlink cycles still fail closed.
+// resolvePathFlag expands and resolves an arbitrary path flag (such as --kit-root)
+// so regular files and broken symlinks reach downstream validation.
 func resolvePathFlag(pathFlag string) (string, error) {
 	if pathFlag == "" {
 		return "", nil
@@ -51,15 +47,19 @@ func resolvePathFlag(pathFlag string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fsutil.ResolvePathStrictCycles(expanded)
+	return fsutil.ResolveExistingPrefix(expanded)
 }
 
 func resolveUserConfigTarget(target string) (string, error) {
-	resolvedParent, err := fsutil.ResolveDirStrictCycles(fsutil.RawParentDir(target))
+	absTarget, err := filepath.Abs(target)
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(resolvedParent, filepath.Base(target)), nil
+	resolvedParent, err := fsutil.ResolveExistingPrefix(filepath.Dir(absTarget))
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(resolvedParent, filepath.Base(absTarget)), nil
 }
 
 func (a *App) newUserConfigSubcommand(

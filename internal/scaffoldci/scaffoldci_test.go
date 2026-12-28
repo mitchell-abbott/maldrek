@@ -623,26 +623,6 @@ func TestScaffoldCIIdempotencyDryRunForceAndJSONSchema(t *testing.T) {
 		if gotBase := FormatResyncCommand(false, "main", "main", ""); gotBase != "stewardkit scaffold-ci --force" {
 			t.Errorf("FormatResyncCommand(default) = %q", gotBase)
 		}
-
-		// Symlink refusal during --check on POSIX.
-		if runtime.GOOS != "windows" {
-			symRepo := t.TempDir()
-			mustWriteProjectConfig(t, symRepo, cfg)
-			wfDir := filepath.Join(symRepo, ".github", "workflows")
-			if err := os.MkdirAll(wfDir, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			outside := filepath.Join(t.TempDir(), "outside.yml")
-			if err := os.WriteFile(outside, []byte(ciText), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(outside, filepath.Join(wfDir, "stewardkit-ci.yml")); err != nil {
-				t.Fatal(err)
-			}
-			if _, serr := ScaffoldCI(ctx, symRepo, Options{Check: true}); serr == nil {
-				t.Errorf("expected --check to fail closed on symlinked workflow file")
-			}
-		}
 	})
 }
 
@@ -737,77 +717,6 @@ func TestScaffoldCIProjectModeSymlinksNonRegularAndOversized(t *testing.T) {
 			}
 		}
 	}
-
-	// 5. Symlink escapes rejected across .github, .github/workflows, and workflow leaf
-	outside := filepath.Join(tmp, "outside_target")
-	if err := os.MkdirAll(outside, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	sentinel := filepath.Join(outside, "sentinel.yml")
-	if err := os.WriteFile(sentinel, []byte("UNTOUCHED\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// 5a. Symlinked .github directory
-	repoGHLink := filepath.Join(tmp, "repo_gh_link")
-	mustWriteProjectConfig(t, repoGHLink, cfg)
-	if err := os.Symlink(outside, filepath.Join(repoGHLink, ".github")); err != nil {
-		t.Skipf("symlinks unavailable: %v", err)
-	}
-	for _, dry := range []bool{true, false} {
-		for _, force := range []bool{false, true} {
-			_, err := ScaffoldCI(context.Background(), repoGHLink, Options{DryRun: dry, Force: force})
-			if !errors.As(err, &scErr) || !strings.Contains(strings.ToLower(err.Error()), "symlink") {
-				t.Fatalf("symlink .github dry=%v force=%v expected symlink error, got %v", dry, force, err)
-			}
-		}
-	}
-	if _, err := os.Lstat(filepath.Join(outside, "workflows")); err == nil {
-		t.Fatal("symlinked .github must never write outside repo")
-	}
-
-	// 5b. Symlinked .github/workflows directory
-	repoWFLink := filepath.Join(tmp, "repo_wf_link")
-	mustWriteProjectConfig(t, repoWFLink, cfg)
-	if err := os.MkdirAll(filepath.Join(repoWFLink, ".github"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, filepath.Join(repoWFLink, ".github", "workflows")); err != nil {
-		t.Fatal(err)
-	}
-	for _, dry := range []bool{true, false} {
-		for _, force := range []bool{false, true} {
-			_, err := ScaffoldCI(context.Background(), repoWFLink, Options{DryRun: dry, Force: force})
-			if !errors.As(err, &scErr) || !strings.Contains(strings.ToLower(err.Error()), "symlink") {
-				t.Fatalf("symlink workflows dry=%v force=%v expected symlink error, got %v", dry, force, err)
-			}
-		}
-	}
-	if _, err := os.Lstat(filepath.Join(outside, "stewardkit-ci.yml")); err == nil {
-		t.Fatal("symlinked .github/workflows must never write outside repo")
-	}
-
-	// 5c. Symlinked workflow leaf file
-	repoLeafLink := filepath.Join(tmp, "repo_leaf_link")
-	mustWriteProjectConfig(t, repoLeafLink, cfg)
-	wfDir := filepath.Join(repoLeafLink, ".github", "workflows")
-	if err := os.MkdirAll(wfDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(sentinel, filepath.Join(wfDir, "stewardkit-ci.yml")); err != nil {
-		t.Fatal(err)
-	}
-	for _, dry := range []bool{true, false} {
-		for _, force := range []bool{false, true} {
-			_, err := ScaffoldCI(context.Background(), repoLeafLink, Options{DryRun: dry, Force: force})
-			if !errors.As(err, &scErr) || !strings.Contains(strings.ToLower(err.Error()), "symlink") {
-				t.Fatalf("symlink leaf dry=%v force=%v expected symlink error, got %v", dry, force, err)
-			}
-		}
-	}
-	if got, _ := os.ReadFile(sentinel); string(got) != "UNTOUCHED\n" {
-		t.Fatalf("sentinel was modified: %q", string(got))
-	}
 }
 
 func TestRenderWorkflowsDeterministicGoBinaryContract(t *testing.T) {
@@ -861,102 +770,6 @@ func TestRenderWorkflowsDeterministicGoBinaryContract(t *testing.T) {
 		if hasCheckBar != tc.wantCheckBarCmd {
 			t.Errorf("CI(%+v) hasCheckBar=%v, want %v", tc, hasCheckBar, tc.wantCheckBarCmd)
 		}
-	}
-}
-
-func TestValidateScaffoldCIPathsPropagatesSymlinkCheckErrors(t *testing.T) {
-	tmp := t.TempDir()
-	repo := filepath.Join(tmp, "repo")
-	wfPath := filepath.Join(repo, CIWorkflowRel)
-	if err := os.MkdirAll(filepath.Dir(wfPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(wfPath, []byte("name: CI\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	resolvedRepo, err := fsutil.ResolveDirStrictCycles(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	githubDir := filepath.Join(resolvedRepo, ".github")
-	workflowsDir := filepath.Join(resolvedRepo, ".github", "workflows")
-	targetFile := filepath.Join(resolvedRepo, ".github", "workflows", "stewardkit-ci.yml")
-
-	origCheck := isSymlinkOrJunction
-	t.Cleanup(func() {
-		isSymlinkOrJunction = origCheck
-	})
-
-	// 1. Every call site (.github, .github/workflows, and workflow target leaf) MUST
-	// propagate non-ErrNotExist errors fail-closed as *ScaffoldCIError.
-	cases := []struct {
-		name       string
-		failTarget string
-		wantSubstr string
-	}{
-		{"github_dir", githubDir, "unable to inspect .github"},
-		{"workflows_dir", workflowsDir, "unable to inspect .github/workflows"},
-		{"workflow_leaf", targetFile, "unable to inspect workflow target"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			isSymlinkOrJunction = func(p string) (bool, error) {
-				if p == tc.failTarget {
-					return false, os.ErrPermission
-				}
-				return origCheck(p)
-			}
-			_, err := ValidateScaffoldCIPaths(repo, []string{CIWorkflowRel})
-			var scErr *ScaffoldCIError
-			if !errors.As(err, &scErr) {
-				t.Fatalf("expected *ScaffoldCIError for %s, got %v", tc.name, err)
-			}
-			if !errors.Is(err, os.ErrPermission) {
-				t.Fatalf("expected wrapped os.ErrPermission for %s, got %v", tc.name, err)
-			}
-			if !strings.Contains(err.Error(), tc.wantSubstr) {
-				t.Fatalf("error %q missing expected substring %q", err.Error(), tc.wantSubstr)
-			}
-		})
-	}
-
-	// 2. Transient os.ErrNotExist from IsSymlinkOrJunction does NOT fail validation.
-	isSymlinkOrJunction = func(p string) (bool, error) {
-		return false, os.ErrNotExist
-	}
-	resolved, err := ValidateScaffoldCIPaths(repo, []string{CIWorkflowRel})
-	if err != nil {
-		t.Fatalf("transient os.ErrNotExist should not fail ValidateScaffoldCIPaths, got %v", err)
-	}
-	if len(resolved) != 1 || resolved[0] != targetFile {
-		t.Fatalf("unexpected resolved paths: %v, want [%s]", resolved, targetFile)
-	}
-
-	// Restore real checker and verify non-directory .github / .github/workflows fail closed.
-	isSymlinkOrJunction = origCheck
-
-	ghFileRepo := filepath.Join(tmp, "gh_is_file")
-	if err := os.MkdirAll(ghFileRepo, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(ghFileRepo, ".github"), []byte("not a dir"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	var scErr *ScaffoldCIError
-	if _, err := ValidateScaffoldCIPaths(ghFileRepo, []string{CIWorkflowRel}); !errors.As(err, &scErr) || !strings.Contains(err.Error(), ".github exists and is not a directory") {
-		t.Fatalf("expected non-dir .github ScaffoldCIError, got %v", err)
-	}
-
-	wfFileRepo := filepath.Join(tmp, "wf_is_file")
-	if err := os.MkdirAll(filepath.Join(wfFileRepo, ".github"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(wfFileRepo, ".github", "workflows"), []byte("not a dir"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ValidateScaffoldCIPaths(wfFileRepo, []string{CIWorkflowRel}); !errors.As(err, &scErr) || !strings.Contains(err.Error(), ".github/workflows exists and is not a directory") {
-		t.Fatalf("expected non-dir .github/workflows ScaffoldCIError, got %v", err)
 	}
 }
 

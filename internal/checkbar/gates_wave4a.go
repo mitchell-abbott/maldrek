@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -20,7 +21,6 @@ import (
 	"github.com/mitchell-abbott/stewardkit/internal/nits"
 	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
 	"github.com/mitchell-abbott/stewardkit/internal/skills"
-	"github.com/mitchell-abbott/stewardkit/internal/testparity"
 	"github.com/mitchell-abbott/stewardkit/internal/testparsers"
 )
 
@@ -168,75 +168,6 @@ func joinRepoSubpathPosix(repoSubpath, relPath string) string {
 		return repoSubpath
 	}
 	return path.Join(repoSubpath, norm)
-}
-
-// --- P3: Staged index lookup + bounded `git cat-file --batch` reader via gitutil.StagedSnapshot ---
-
-func (c *gitContextCache) stagedSnapshot(gctx *gitCheckContext) (*gitutil.StagedSnapshot, error) {
-	if c.StagedSnapshot != nil {
-		return c.StagedSnapshot, nil
-	}
-	if gctx == nil || !gctx.inGitRepo || gctx.toplevelResolveErr != nil {
-		return nil, nil
-	}
-	if err := requireNonEmptyGitToplevel(gctx.gitToplevel); err != nil {
-		return nil, err
-	}
-	snap, err := gitutil.NewStagedSnapshot(gctx.gitToplevel, gctx.repoSubpath, gctx.caseInsensitive)
-	if err != nil {
-		return nil, &CheckBarError{
-			Msg: prescreens.RedactSecretsInText(err.Error()),
-			Err: err,
-		}
-	}
-	c.StagedSnapshot = snap
-	return snap, nil
-}
-
-func (c *gitContextCache) loadStagedPrefix(gctx *gitCheckContext, gitPrefix string) ([]gitutil.StagedIndexEntry, error) {
-	if gitPrefix == "" {
-		return nil, nil
-	}
-	snap, err := c.stagedSnapshot(gctx)
-	if err != nil || snap == nil {
-		return nil, err
-	}
-	entries, err := snap.LoadPrefix(c.ctx, gitPrefix)
-	if err != nil {
-		return nil, &CheckBarError{
-			Msg: prescreens.RedactSecretsInText(err.Error()),
-			Err: err,
-		}
-	}
-	return entries, nil
-}
-
-func (c *gitContextCache) readStagedUTF8Blobs(
-	gctx *gitCheckContext,
-	gitPaths []string,
-	maxBytes int64,
-) (map[string]gitutil.StagedBlobResult, error) {
-	if len(gitPaths) == 0 {
-		return map[string]gitutil.StagedBlobResult{}, nil
-	}
-	snap, err := c.stagedSnapshot(gctx)
-	if err != nil {
-		return nil, err
-	}
-	if snap == nil {
-		return map[string]gitutil.StagedBlobResult{}, nil
-	}
-	blobs, err := snap.ReadBlobs(c.ctx, gitPaths, gitutil.StagedBlobValidation{
-		MaxBlobBytes: maxBytes,
-		RequireUTF8:  true,
-	})
-	if err != nil {
-		return nil, &CheckBarError{
-			Msg: fmt.Sprintf("unable to read staged git blobs: %s", prescreens.RedactSecretsInText(err.Error())),
-			Err: err,
-		}
-	}
-	return blobs, nil
 }
 
 // --- P2: Path-scoped diff caching & ResolvedGitInput bridge ---
@@ -452,7 +383,7 @@ func newGitContextCacheFromResolvedGit(ctx context.Context, resolvedRoot string,
 		}
 	} else {
 		var err error
-		resolvedTop, err = fsutil.ResolveDirStrictCycles(gitIn.GitToplevel)
+		resolvedTop, err = resolveExistingDirPath(gitIn.GitToplevel)
 		if err != nil {
 			return nil, &CheckBarError{
 				Msg: fmt.Sprintf(
@@ -510,24 +441,11 @@ func newGitContextCacheFromResolvedGit(ctx context.Context, resolvedRoot string,
 }
 
 func readGateTargetUTF8(
-	stagedOnly bool,
-	stagedBlobs map[string]gitutil.StagedBlobResult,
-	rootHandle *os.Root,
+	root string,
 	rel string,
-	gitPath string,
 	maxBytes int64,
 ) (content string, found bool, err error) {
-	if stagedOnly {
-		res := stagedBlobs[gitPath]
-		if !res.Found {
-			return "", false, nil
-		}
-		if res.Err != nil {
-			return "", true, res.Err
-		}
-		return res.Content, true, nil
-	}
-	c, readErr := fsutil.ReadRegularUTF8InOpenRoot(rootHandle, rel, rel, maxBytes)
+	c, readErr := fsutil.ReadRegularUTF8InRoot(root, rel, maxBytes)
 	if readErr != nil {
 		if errors.Is(readErr, os.ErrNotExist) {
 			return "", false, nil
@@ -544,8 +462,8 @@ func capUntrackedEntries(untracked []gitutil.PorcelainPath) []gitutil.PorcelainP
 	return untracked
 }
 
-func readUntrackedUTF8Text(rootHandle *os.Root, rel string) (content string, ok bool, err error) {
-	c, readErr := fsutil.ReadRegularUTF8InOpenRoot(rootHandle, rel, rel, gitutil.DefaultMaxUntrackedFileBytes)
+func readUntrackedUTF8Text(root string, rel string) (content string, ok bool, err error) {
+	c, readErr := fsutil.ReadRegularUTF8InRoot(root, rel, gitutil.DefaultMaxUntrackedFileBytes)
 	if readErr != nil {
 		if errors.Is(readErr, os.ErrNotExist) {
 			return "", false, nil
@@ -574,77 +492,76 @@ func collectContainedMarkdownRelFiles(containedPath, repoRoot string, matchFile 
 		return nil, fmt.Errorf("path %q escapes repository root", prescreens.RedactSecretsInText(relBaseSlash))
 	}
 
-	repoRootHandle, err := os.OpenRoot(repoRoot)
-	if err != nil {
-		return nil, err
-	}
-	defer repoRootHandle.Close()
-
-	startRoot := repoRootHandle
-	ownsStart := false
-	startPrefix := ""
+	var info os.FileInfo
 	if relBaseSlash != "." {
-		parts := strings.Split(relBaseSlash, "/")
-		for _, seg := range parts {
+		cur := repoRoot
+		for _, seg := range strings.Split(relBaseSlash, "/") {
 			if seg == "" || seg == "." || seg == ".." {
 				return nil, fmt.Errorf("invalid path segment in %q", prescreens.RedactSecretsInText(relBaseSlash))
 			}
-		}
-
-		res, inspectErr := fsutil.InspectRelPathInOpenRoot(repoRootHandle, relBaseSlash)
-		if inspectErr != nil {
-			if errors.Is(inspectErr, fsutil.ErrNotDirectory) {
-				return nil, fmt.Errorf("%s: %w", prescreens.RedactSecretsInText(relBaseSlash), fsutil.ErrNotRegularFile)
+			cur = filepath.Join(cur, seg)
+			linfo, lerr := os.Lstat(cur)
+			if lerr != nil {
+				if errors.Is(lerr, os.ErrNotExist) {
+					return nil, nil
+				}
+				return nil, fmt.Errorf("%s: %w", prescreens.RedactSecretsInText(relBaseSlash), lerr)
 			}
-			return nil, fmt.Errorf("%s: %w", prescreens.RedactSecretsInText(relBaseSlash), inspectErr)
+			if fsutil.IsInfoSymlinkOrJunction(linfo) {
+				return nil, fmt.Errorf("%s: %w", prescreens.RedactSecretsInText(relBaseSlash), fsutil.ErrSymlinkOrJunction)
+			}
+			info = linfo
 		}
-		if !res.Exists {
-			return nil, nil
+	} else {
+		var statErr error
+		info, statErr = os.Lstat(containedPath)
+		if statErr != nil {
+			if errors.Is(statErr, os.ErrNotExist) {
+				return nil, nil
+			}
+			return nil, fmt.Errorf("%s: %w", prescreens.RedactSecretsInText(relBaseSlash), statErr)
 		}
-		if res.IsSymlinkOrJunction {
-			_ = res.Close()
+		if fsutil.IsInfoSymlinkOrJunction(info) {
 			return nil, fmt.Errorf("%s: %w", prescreens.RedactSecretsInText(relBaseSlash), fsutil.ErrSymlinkOrJunction)
 		}
-		if res.IsRegular {
-			_ = res.Close()
-			return []string{relBaseSlash}, nil
-		}
-		if !res.IsDir {
-			_ = res.Close()
-			return nil, fmt.Errorf("%s: %w", prescreens.RedactSecretsInText(relBaseSlash), fsutil.ErrNotRegularFile)
-		}
-		sub, openErr := fsutil.OpenVerifiedChildRoot(res.ParentRoot, res.LeafName)
-		_ = res.Close()
-		if openErr != nil {
-			return nil, fmt.Errorf("%s: %w", prescreens.RedactSecretsInText(relBaseSlash), openErr)
-		}
-		startRoot = sub
-		ownsStart = true
-		startPrefix = relBaseSlash
 	}
-	if ownsStart {
-		defer startRoot.Close()
+	if info.Mode().IsRegular() {
+		return []string{relBaseSlash}, nil
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("%s: %w", prescreens.RedactSecretsInText(relBaseSlash), fsutil.ErrNotRegularFile)
 	}
 
 	var collected []string
 	var walkErrs []string
-	testparity.WalkOpenRootPreOrder(startRoot, testparity.RootWalkOptions{
-		MaxDepth:            maxTestsDocDirDepth,
-		StartRelPosix:       startPrefix,
-		RejectPathSepInName: true,
-		VerifyEntryLstat:    true,
-		SkipDir:             func(name, _ string) bool { return fsutil.IsDefaultSkipDirExact(name) },
-		MatchFile:           matchFile,
-		VisitFile: func(_ *os.Root, relFilePosix, _, _ string) {
-			collected = append(collected, relFilePosix)
-		},
-		OnError: func(relPosix string, walkErr error) {
-			label := relPosix
-			if label == "" {
-				label = relBaseSlash
+	_ = filepath.WalkDir(containedPath, func(curPath string, d fs.DirEntry, walkErr error) error {
+		relCur, _ := filepath.Rel(repoRoot, curPath)
+		relPosix := filepath.ToSlash(relCur)
+		if walkErr != nil {
+			walkErrs = append(walkErrs, fmt.Sprintf("%s: %s", prescreens.RedactSecretsInText(relPosix), prescreens.RedactSecretsInText(walkErr.Error())))
+			return nil
+		}
+		if curPath == containedPath {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			if d.IsDir() {
+				return filepath.SkipDir
 			}
-			walkErrs = append(walkErrs, fmt.Sprintf("%s: %s", prescreens.RedactSecretsInText(label), prescreens.RedactSecretsInText(walkErr.Error())))
-		},
+			return nil
+		}
+		relFromBase, _ := filepath.Rel(containedPath, curPath)
+		depth := strings.Count(filepath.ToSlash(relFromBase), "/")
+		if d.IsDir() {
+			if fsutil.IsDefaultSkipDirExact(d.Name()) || depth >= maxTestsDocDirDepth {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Type().IsRegular() && (matchFile == nil || matchFile(d.Name())) {
+			collected = append(collected, relPosix)
+		}
+		return nil
 	})
 	if len(walkErrs) > 0 {
 		return nil, fmt.Errorf("unable to traverse %s: %s", prescreens.RedactSecretsInText(relBaseSlash), strings.Join(walkErrs, "; "))
@@ -889,21 +806,18 @@ func collectAddedPathsFromNameStatusZ(raw, repoSubpath string, caseInsensitive b
 }
 
 func checkGlobalZeroFootprintNonGit(root string) checks.CheckResult {
-	rootHandle, openErr := os.OpenRoot(root)
-	if openErr != nil {
+	if _, statErr := os.Stat(root); statErr != nil {
 		return checks.CheckResult{
 			Name:   "global_zero_footprint",
 			Status: checks.StatusFail,
-			Detail: fmt.Sprintf("unable to open directory %s: %s", prescreens.RedactSecretsInText(root), prescreens.RedactSecretsInText(openErr.Error())),
+			Detail: fmt.Sprintf("unable to open directory %s: %s", prescreens.RedactSecretsInText(root), prescreens.RedactSecretsInText(statErr.Error())),
 		}
 	}
-	defer rootHandle.Close()
-
 	var found []string
-	if statIntentTargetInOpenRoot(rootHandle, config.ConfigFilename) != intentTargetMissing {
+	if statIntentTarget(root, config.ConfigFilename) != intentTargetMissing {
 		found = append(found, config.ConfigFilename)
 	}
-	if statIntentTargetInOpenRoot(rootHandle, ".stewardkit/specialists") != intentTargetMissing {
+	if statIntentTarget(root, ".stewardkit/specialists") != intentTargetMissing {
 		found = append(found, ".stewardkit/specialists")
 	}
 	if len(found) > 0 {
@@ -1009,14 +923,8 @@ func collectGlobalFootprintMarkerViolations(
 		return nil
 	}
 
-	rootHandle, openErr := os.OpenRoot(root)
-	if openErr != nil {
-		return fmt.Errorf("unable to open repository root %s: %s", prescreens.RedactSecretsInText(root), prescreens.RedactSecretsInText(openErr.Error()))
-	}
-	defer rootHandle.Close()
-
 	for _, item := range capUntrackedEntries(untracked) {
-		content, ok, readErr := readUntrackedUTF8Text(rootHandle, item.Rel)
+		content, ok, readErr := readUntrackedUTF8Text(root, item.Rel)
 		if readErr != nil {
 			return fmt.Errorf("unable to scan untracked file %s: %s", prescreens.RedactSecretsInText(item.Rel), prescreens.RedactSecretsInText(readErr.Error()))
 		}
@@ -1256,228 +1164,12 @@ func appendUnconfirmedIntentHits(relFile string, lineNos []int, cited *[]string,
 	}
 }
 
-func stripRelPathPrefixSegs(rel, relBaseSlash string, caseInsensitive bool) ([]string, bool) {
-	relSegs := strings.Split(rel, "/")
-	if relBaseSlash == "." {
-		return relSegs, true
-	}
-	baseSegs := strings.Split(relBaseSlash, "/")
-	if len(relSegs) <= len(baseSegs) {
-		return nil, false
-	}
-	for i, bSeg := range baseSegs {
-		if !sameRelPath(relSegs[i], bSeg, caseInsensitive) {
-			return nil, false
-		}
-	}
-	return relSegs[len(baseSegs):], true
-}
-
-func filterStagedMarkdownPaths(
-	entries []gitutil.StagedIndexEntry,
-	relBaseSlash string,
-	gctx *gitCheckContext,
-	matchDirFile func(string) bool,
-) ([]string, []string) {
-	var matchedRel []string
-	var matchedGit []string
-	for _, ent := range entries {
-		gp := ent.GitPath
-		rel, inside := prescreens.ToRepoRel(gp, gctx.repoSubpath, gctx.caseInsensitive)
-		if !inside || rel == "" || rel == "." {
-			continue
-		}
-		if relBaseSlash == "." || !matchRelPathExact(rel, relBaseSlash, gctx.caseInsensitive) {
-			segs, underBase := stripRelPathPrefixSegs(rel, relBaseSlash, gctx.caseInsensitive)
-			if !underBase || len(segs) == 0 {
-				continue
-			}
-			if !matchDirFile(path.Base(rel)) {
-				continue
-			}
-			if len(segs) > maxTestsDocDirDepth+1 {
-				continue
-			}
-			skip := false
-			for _, dirSeg := range segs[:len(segs)-1] {
-				if fsutil.IsDefaultSkipDirExact(dirSeg) {
-					skip = true
-					break
-				}
-			}
-			if skip {
-				continue
-			}
-		}
-		matchedRel = append(matchedRel, rel)
-		matchedGit = append(matchedGit, gp)
-	}
-	return matchedRel, matchedGit
-}
-
-func filterStagedIntentPaths(entries []gitutil.StagedIndexEntry, relBaseSlash string, gctx *gitCheckContext) ([]string, []string) {
-	return filterStagedMarkdownPaths(entries, relBaseSlash, gctx, isMarkdownFileExt)
-}
-
-func scanStagedTestsDocForFigures(
-	root string,
-	contained string,
-	allowISODates bool,
-	gitCache *gitContextCache,
-) (usedStaged bool, present bool, violations []FigureViolation, parseErrors []string) {
-	if gitCache == nil || !gitCache.stagedOnly {
-		return false, false, nil, nil
-	}
-	gctx, gerr := gitCache.get()
-	if gerr != nil {
-		return true, false, []FigureViolation{}, []string{prescreens.RedactSecretsInText(gerr.Error())}
-	}
-	if gctx == nil || !gctx.inGitRepo || gctx.toplevelResolveErr != nil {
-		return false, false, nil, nil
-	}
-
-	relBase, relErr := filepath.Rel(root, contained)
-	if relErr != nil {
-		return true, false, []FigureViolation{}, []string{prescreens.RedactSecretsInText(relErr.Error())}
-	}
-	relBaseSlash := filepath.ToSlash(relBase)
-	gitPrefix := joinRepoSubpathPosix(gctx.repoSubpath, relBaseSlash)
-	if gitPrefix == "" {
-		gitPrefix = "."
-	}
-
-	indexedEntries, lsErr := gitCache.loadStagedPrefix(gctx, gitPrefix)
-	if lsErr != nil {
-		return true, false, []FigureViolation{}, []string{prescreens.RedactSecretsInText(lsErr.Error())}
-	}
-	matchedRel, matchedGit := filterStagedMarkdownPaths(indexedEntries, relBaseSlash, gctx, isTestsDocMarkdownFile)
-	if len(matchedGit) == 0 {
-		return true, false, []FigureViolation{}, []string{}
-	}
-	if len(matchedGit) > maxStagedTestsDocFiles {
-		return true, true, []FigureViolation{}, []string{
-			fmt.Sprintf("staged docs.tests exceeds safety limit of %d files (%d indexed)", maxStagedTestsDocFiles, len(matchedGit)),
-		}
-	}
-
-	blobs, batchErr := gitCache.readStagedUTF8Blobs(gctx, matchedGit, testparsers.MaxParserReadBytes)
-	if batchErr != nil {
-		return true, true, []FigureViolation{}, []string{prescreens.RedactSecretsInText(batchErr.Error())}
-	}
-
-	violations = []FigureViolation{}
-	parseErrors = []string{}
-	for i, relFile := range matchedRel {
-		res := blobs[matchedGit[i]]
-		if !res.Found {
-			continue
-		}
-		redactedFile := prescreens.RedactSecretsInText(relFile)
-		if res.Err != nil {
-			redactedErr := prescreens.RedactSecretsInText(res.Err.Error())
-			if errors.Is(res.Err, fsutil.ErrInvalidUTF8) {
-				parseErrors = append(parseErrors, fmt.Sprintf("%s: unable to decode UTF-8: %s", redactedFile, redactedErr))
-			} else {
-				parseErrors = append(parseErrors, fmt.Sprintf("%s: unable to read staged file: %s", redactedFile, redactedErr))
-			}
-			continue
-		}
-		remaining := maxFigureViolations - len(violations)
-		if remaining <= 0 {
-			return true, true, violations, parseErrors
-		}
-		found := scanMarkdownForFigures(
-			redactedFile,
-			res.Content,
-			allowISODates,
-			false,
-			nil,
-			remaining,
-		)
-		violations = append(violations, found...)
-		if len(violations) >= maxFigureViolations {
-			return true, true, violations, parseErrors
-		}
-	}
-	return true, true, violations, parseErrors
-}
-
 func unconfirmedIntentResult(status, detail string) checks.CheckResult {
 	return checks.CheckResult{
 		Name:   "unconfirmed_intent",
 		Status: status,
 		Detail: detail,
 	}
-}
-
-func scanStagedUnconfirmedIntent(
-	ctx context.Context,
-	resolvedRoot, contained, rawIntent string,
-	gctx *gitCheckContext,
-	gitCache *gitContextCache,
-) (cited []string, totalHits int, early *checks.CheckResult) {
-	relBase, relErr := filepath.Rel(resolvedRoot, contained)
-	if relErr != nil {
-		res := unconfirmedIntentResult(checks.StatusFail, prescreens.RedactSecretsInText(relErr.Error()))
-		return nil, 0, &res
-	}
-	relBaseSlash := filepath.ToSlash(relBase)
-	gitPrefix := joinRepoSubpathPosix(gctx.repoSubpath, relBaseSlash)
-	indexedEntries, lsErr := gitCache.loadStagedPrefix(gctx, gitPrefix)
-	if lsErr != nil {
-		res := unconfirmedIntentResult(checks.StatusFail, prescreens.RedactSecretsInText(lsErr.Error()))
-		return nil, 0, &res
-	}
-	matchedRel, matchedGit := filterStagedIntentPaths(indexedEntries, relBaseSlash, gctx)
-	if len(matchedGit) > maxStagedTestsDocFiles {
-		res := unconfirmedIntentResult(
-			checks.StatusFail,
-			fmt.Sprintf("staged %s directory exceeds %d-file safety scan limit (%d files)", prescreens.RedactSecretsInText(rawIntent), maxStagedTestsDocFiles, len(matchedGit)),
-		)
-		return nil, 0, &res
-	}
-	if len(matchedGit) == 0 {
-		res := unconfirmedIntentResult(checks.StatusPass, fmt.Sprintf("skipped (%s not present)", prescreens.RedactSecretsInText(rawIntent)))
-		return nil, 0, &res
-	}
-	blobs, batchErr := gitCache.readStagedUTF8Blobs(gctx, matchedGit, testparsers.MaxParserReadBytes)
-	if batchErr != nil {
-		res := unconfirmedIntentResult(checks.StatusFail, prescreens.RedactSecretsInText(batchErr.Error()))
-		return nil, 0, &res
-	}
-	oidLines := make(map[string][]int, len(matchedGit))
-	for i, relFile := range matchedRel {
-		if err := ctx.Err(); err != nil {
-			res := unconfirmedIntentResult(checks.StatusFail, prescreens.RedactSecretsInText(err.Error()))
-			return nil, 0, &res
-		}
-		blob := blobs[matchedGit[i]]
-		if !blob.Found {
-			continue
-		}
-		if blob.Err != nil {
-			res := unconfirmedIntentResult(
-				checks.StatusFail,
-				fmt.Sprintf("unable to read staged %s: %s", prescreens.RedactSecretsInText(relFile), prescreens.RedactSecretsInText(blob.Err.Error())),
-			)
-			return nil, 0, &res
-		}
-		lineNos := findMemoizedUnconfirmedIntentLines(blob.OID, blob.Content, oidLines)
-		appendUnconfirmedIntentHits(relFile, lineNos, &cited, &totalHits)
-	}
-	return cited, totalHits, nil
-}
-
-func findMemoizedUnconfirmedIntentLines(oid, content string, oidLines map[string][]int) []int {
-	if oid == "" {
-		return findUnconfirmedIntentLines(content)
-	}
-	if cached, ok := oidLines[oid]; ok {
-		return cached
-	}
-	lines := findUnconfirmedIntentLines(content)
-	oidLines[oid] = lines
-	return lines
 }
 
 func scanWorkingTreeUnconfirmedIntent(
@@ -1501,19 +1193,12 @@ func scanWorkingTreeUnconfirmedIntent(
 		return nil, 0, &res
 	}
 
-	rootHandle, openErr := os.OpenRoot(resolvedRoot)
-	if openErr != nil {
-		res := unconfirmedIntentResult(checks.StatusFail, prescreens.RedactSecretsInText(openErr.Error()))
-		return nil, 0, &res
-	}
-	defer rootHandle.Close()
-
 	for _, relFile := range files {
 		if err := ctx.Err(); err != nil {
 			res := unconfirmedIntentResult(checks.StatusFail, prescreens.RedactSecretsInText(err.Error()))
 			return nil, 0, &res
 		}
-		content, readErr := fsutil.ReadRegularUTF8InOpenRoot(rootHandle, relFile, relFile, testparsers.MaxParserReadBytes)
+		content, readErr := fsutil.ReadRegularUTF8InRoot(resolvedRoot, relFile, testparsers.MaxParserReadBytes)
 		if readErr != nil {
 			res := unconfirmedIntentResult(
 				checks.StatusFail,
@@ -1537,7 +1222,7 @@ func resolveContainedIntentTarget(repoRoot, rawIntent string) (resolvedRoot, con
 	}
 	intentTarget := expandedIntent
 	if !fsutil.IsAnchoredPath(rawIntent) && !fsutil.IsAnchoredPath(expandedIntent) {
-		intentTarget = fsutil.JoinPreservingRaw(resolvedRoot, expandedIntent)
+		intentTarget = filepath.Join(resolvedRoot, filepath.FromSlash(expandedIntent))
 	}
 	contained, err = fsutil.EnsureContained(resolvedRoot, intentTarget)
 	if err != nil {
@@ -1551,7 +1236,7 @@ func checkUnconfirmedIntentWithCache(
 	repoRoot string,
 	cfg *config.Config,
 	failOnUnconfirmed bool,
-	gitCache *gitContextCache,
+	_ *gitContextCache,
 ) checks.CheckResult {
 	if ctx == nil {
 		ctx = context.Background()
@@ -1577,23 +1262,7 @@ func checkUnconfirmedIntentWithCache(
 		return unconfirmedIntentResult(checks.StatusFail, prescreens.RedactSecretsInText(err.Error()))
 	}
 
-	var cited []string
-	totalHits := 0
-	var early *checks.CheckResult
-	usedStaged := false
-	if gitCache != nil && gitCache.stagedOnly {
-		gctx, gerr := gitCache.get()
-		if gerr != nil {
-			return unconfirmedIntentResult(checks.StatusFail, prescreens.RedactSecretsInText(gerr.Error()))
-		}
-		if gctx != nil && gctx.inGitRepo && gctx.toplevelResolveErr == nil {
-			usedStaged = true
-			cited, totalHits, early = scanStagedUnconfirmedIntent(ctx, resolvedRoot, contained, rawIntent, gctx, gitCache)
-		}
-	}
-	if !usedStaged {
-		cited, totalHits, early = scanWorkingTreeUnconfirmedIntent(ctx, resolvedRoot, contained, rawIntent)
-	}
+	cited, totalHits, early := scanWorkingTreeUnconfirmedIntent(ctx, resolvedRoot, contained, rawIntent)
 	if early != nil {
 		return *early
 	}
@@ -1718,54 +1387,26 @@ func scanDiffMarkdownForFiguresWithCache(
 	seenFiles := make(map[string]bool)
 
 	var targetRels []string
-	var targetGitPaths []string
 	for _, rel := range parsed.files {
 		if !matchTarget(rel) || len(parsed.addedByFile[rel]) == 0 {
 			continue
 		}
 		targetRels = append(targetRels, rel)
-		targetGitPaths = append(targetGitPaths, parsed.gitPathByRel[rel])
 	}
 
-	var stagedBlobs map[string]gitutil.StagedBlobResult
-	var rootHandle *os.Root
-	if gitCache.stagedOnly {
-		if len(targetGitPaths) > 0 {
-			var batchErr error
-			stagedBlobs, batchErr = gitCache.readStagedUTF8Blobs(gctx, targetGitPaths, testparsers.MaxParserReadBytes)
-			if batchErr != nil {
-				return nil, nil, batchErr
-			}
-		}
-	} else {
-		h, openErr := os.OpenRoot(root)
-		if openErr != nil {
-			return nil, nil, &CheckBarError{
-				Msg: fmt.Sprintf("unable to open repository root %s: %s", prescreens.RedactSecretsInText(root), prescreens.RedactSecretsInText(openErr.Error())),
-				Err: openErr,
-			}
-		}
-		rootHandle = h
-		defer rootHandle.Close()
-	}
-
-	for i, rel := range targetRels {
+	for _, rel := range targetRels {
 		if len(violations) >= maxViolations {
 			break
 		}
 		seenFiles[rel] = true
 		redactedFile := prescreens.RedactSecretsInText(rel)
 
-		content, found, readErr := readGateTargetUTF8(gitCache.stagedOnly, stagedBlobs, rootHandle, rel, targetGitPaths[i], testparsers.MaxParserReadBytes)
+		content, found, readErr := readGateTargetUTF8(root, rel, testparsers.MaxParserReadBytes)
 		if !found {
 			continue
 		}
 		if readErr != nil {
-			label := "unable to read file"
-			if gitCache.stagedOnly {
-				label = "unable to read staged file"
-			}
-			parseErrors = append(parseErrors, fmt.Sprintf("%s: %s: %s", redactedFile, label, prescreens.RedactSecretsInText(readErr.Error())))
+			parseErrors = append(parseErrors, fmt.Sprintf("%s: unable to read file: %s", redactedFile, prescreens.RedactSecretsInText(readErr.Error())))
 			continue
 		}
 
@@ -1797,7 +1438,7 @@ func scanDiffMarkdownForFiguresWithCache(
 				continue
 			}
 			redactedFile := prescreens.RedactSecretsInText(item.Rel)
-			content, ok, readErr := readUntrackedUTF8Text(rootHandle, item.Rel)
+			content, ok, readErr := readUntrackedUTF8Text(root, item.Rel)
 			if readErr != nil {
 				parseErrors = append(parseErrors, fmt.Sprintf("%s: unable to read untracked file: %s", redactedFile, prescreens.RedactSecretsInText(readErr.Error())))
 				continue
@@ -2309,7 +1950,7 @@ func scanCodeTestLinesForProvenance(rel, content string, adapter *testparsers.La
 func scanDocsTestsRealCaseProvenance(
 	gctx *gitCheckContext,
 	gitCache *gitContextCache,
-	rootHandle *os.Root,
+	root string,
 	parsed parsedUnifiedDiff,
 	docsTestsNorm string,
 	untracked []gitutil.PorcelainPath,
@@ -2323,20 +1964,9 @@ func scanDocsTestsRealCaseProvenance(
 	}
 
 	var targetRels []string
-	var targetGitPaths []string
 	for _, rel := range parsed.files {
 		if matchesDocsTests(rel) && len(parsed.addedByFile[rel]) > 0 {
 			targetRels = append(targetRels, rel)
-			targetGitPaths = append(targetGitPaths, parsed.gitPathByRel[rel])
-		}
-	}
-
-	var stagedBlobs map[string]gitutil.StagedBlobResult
-	if gitCache.stagedOnly && len(targetGitPaths) > 0 {
-		var batchErr error
-		stagedBlobs, batchErr = gitCache.readStagedUTF8Blobs(gctx, targetGitPaths, testparsers.MaxParserReadBytes)
-		if batchErr != nil {
-			return 0, nil, nil, batchErr
 		}
 	}
 
@@ -2345,9 +1975,9 @@ func scanDocsTestsRealCaseProvenance(
 	var readErrs []string
 	seenFiles := make(map[string]bool)
 
-	for i, rel := range targetRels {
+	for _, rel := range targetRels {
 		seenFiles[rel] = true
-		content, found, readErr := readGateTargetUTF8(gitCache.stagedOnly, stagedBlobs, rootHandle, rel, targetGitPaths[i], testparsers.MaxParserReadBytes)
+		content, found, readErr := readGateTargetUTF8(root, rel, testparsers.MaxParserReadBytes)
 		if !found {
 			continue
 		}
@@ -2365,7 +1995,7 @@ func scanDocsTestsRealCaseProvenance(
 			if seenFiles[item.Rel] || !matchesDocsTests(item.Rel) {
 				continue
 			}
-			content, ok, readErr := readUntrackedUTF8Text(rootHandle, item.Rel)
+			content, ok, readErr := readUntrackedUTF8Text(root, item.Rel)
 			if readErr != nil {
 				readErrs = append(readErrs, fmt.Sprintf("%s: %s", prescreens.RedactSecretsInText(item.Rel), prescreens.RedactSecretsInText(readErr.Error())))
 				continue
@@ -2386,7 +2016,7 @@ func scanCodeTestsRealCaseProvenance(
 	gctx *gitCheckContext,
 	gitCache *gitContextCache,
 	cfg *config.Config,
-	rootHandle *os.Root,
+	root string,
 	parsed parsedUnifiedDiff,
 	untracked []gitutil.PorcelainPath,
 ) (int, []string, []string, error) {
@@ -2411,23 +2041,12 @@ func scanCodeTestsRealCaseProvenance(
 	}
 
 	var targets []codeTarget
-	var targetGitPaths []string
 	for _, rel := range parsed.files {
 		if len(parsed.addedByFile[rel]) == 0 {
 			continue
 		}
 		if t, ok := resolveTarget(rel, parsed.gitPathByRel[rel]); ok {
 			targets = append(targets, t)
-			targetGitPaths = append(targetGitPaths, t.gitPath)
-		}
-	}
-
-	var stagedBlobs map[string]gitutil.StagedBlobResult
-	if gitCache.stagedOnly && len(targetGitPaths) > 0 {
-		var batchErr error
-		stagedBlobs, batchErr = gitCache.readStagedUTF8Blobs(gctx, targetGitPaths, testparsers.MaxParserReadBytes)
-		if batchErr != nil {
-			return 0, nil, nil, batchErr
 		}
 	}
 
@@ -2438,7 +2057,7 @@ func scanCodeTestsRealCaseProvenance(
 
 	for _, t := range targets {
 		seenFiles[t.rel] = true
-		content, found, readErr := readGateTargetUTF8(gitCache.stagedOnly, stagedBlobs, rootHandle, t.rel, t.gitPath, testparsers.MaxParserReadBytes)
+		content, found, readErr := readGateTargetUTF8(root, t.rel, testparsers.MaxParserReadBytes)
 		if !found {
 			continue
 		}
@@ -2460,7 +2079,7 @@ func scanCodeTestsRealCaseProvenance(
 			if !ok {
 				continue
 			}
-			content, okRead, readErr := readUntrackedUTF8Text(rootHandle, item.Rel)
+			content, okRead, readErr := readUntrackedUTF8Text(root, item.Rel)
 			if readErr != nil {
 				readErrs = append(readErrs, fmt.Sprintf("%s: %s", prescreens.RedactSecretsInText(item.Rel), prescreens.RedactSecretsInText(readErr.Error())))
 				continue
@@ -2541,10 +2160,7 @@ func checkRealCasesOnlyWithCache(
 		}
 	}
 
-	var (
-		rootHandle *os.Root
-		untracked  []gitutil.PorcelainPath
-	)
+	var untracked []gitutil.PorcelainPath
 	if !gitCache.stagedOnly {
 		if porErr := gitCache.ensurePorcelain(gctx); porErr != nil {
 			return checks.CheckResult{
@@ -2554,21 +2170,10 @@ func checkRealCasesOnlyWithCache(
 			}
 		}
 		untracked = gitutil.PorcelainUntrackedPaths(gitutil.ParsePorcelainZ(gctx.porcelainRaw), gctx.repoSubpath, gctx.caseInsensitive)
-
-		h, openErr := os.OpenRoot(root)
-		if openErr != nil {
-			return checks.CheckResult{
-				Name:   "real_cases_only",
-				Status: checks.StatusFail,
-				Detail: prescreens.RedactSecretsInText(openErr.Error()),
-			}
-		}
-		rootHandle = h
-		defer rootHandle.Close()
 	}
 
 	checkedDocsEntries, violations, readErrs, docsErr := scanDocsTestsRealCaseProvenance(
-		gctx, gitCache, rootHandle, parsed, docsTestsNorm, untracked,
+		gctx, gitCache, root, parsed, docsTestsNorm, untracked,
 	)
 	if docsErr != nil {
 		return checks.CheckResult{
@@ -2581,7 +2186,7 @@ func checkRealCasesOnlyWithCache(
 	checkedCodeEntries := 0
 	if !cfg.Bar.RequireTestsDocParity && checkedDocsEntries == 0 {
 		codeChecked, codeViols, codeReadErrs, codeErr := scanCodeTestsRealCaseProvenance(
-			gctx, gitCache, cfg, rootHandle, parsed, untracked,
+			gctx, gitCache, cfg, root, parsed, untracked,
 		)
 		if codeErr != nil {
 			return checks.CheckResult{
@@ -2848,17 +2453,6 @@ func anyPathMatches(paths []string, matcher *gitutil.BlockedGlobMatcher) bool {
 	return false
 }
 
-func countTextLines(content string) int {
-	if content == "" {
-		return 0
-	}
-	n := strings.Count(content, "\n")
-	if !strings.HasSuffix(content, "\n") {
-		n++
-	}
-	return n
-}
-
 func validateProjectGlobBarGate(
 	ctx context.Context,
 	cfg *config.Config,
@@ -2895,160 +2489,6 @@ func validateProjectGlobBarGate(
 	return ctx, nil, nil
 }
 
-type lsTreeEntry struct {
-	objType string
-	oid     string
-}
-
-type caseFoldTreeWalker struct {
-	ctx           context.Context
-	gitToplevel   string
-	effectiveBase string
-	cache         map[string]map[string][]lsTreeEntry
-}
-
-func (w *caseFoldTreeWalker) entriesForTree(treeOID string) (map[string][]lsTreeEntry, error) {
-	if cached, ok := w.cache[treeOID]; ok {
-		return cached, nil
-	}
-	lsRes, lsErr := gitutil.RunGit(
-		w.ctx, w.gitToplevel,
-		"-c", "core.quotepath=false",
-		"ls-tree", "-z", treeOID,
-	)
-	if lsErr != nil {
-		return nil, wrapLsTreeError(w.ctx, w.effectiveBase, "checking base paths", "list base paths", lsErr, lsRes.Stderr)
-	}
-	byLower := make(map[string][]lsTreeEntry)
-	for _, rec := range strings.Split(lsRes.Stdout, "\x00") {
-		if rec == "" {
-			continue
-		}
-		meta, name, ok := strings.Cut(rec, "\t")
-		if !ok || name == "" {
-			continue
-		}
-		fields := strings.Fields(meta)
-		if len(fields) != 3 || !oidHexRE.MatchString(fields[2]) {
-			continue
-		}
-		lower := strings.ToLower(name)
-		byLower[lower] = append(byLower[lower], lsTreeEntry{
-			objType: fields[1],
-			oid:     fields[2],
-		})
-	}
-	w.cache[treeOID] = byLower
-	return byLower, nil
-}
-
-func (w *caseFoldTreeWalker) stepSubtrees(curOIDs []string, seg string) ([]string, error) {
-	lowerSeg := strings.ToLower(seg)
-	var next []string
-	var seen map[string]bool
-	for _, oid := range curOIDs {
-		byLower, err := w.entriesForTree(oid)
-		if err != nil {
-			return nil, err
-		}
-		for _, ent := range byLower[lowerSeg] {
-			if ent.objType != "tree" {
-				continue
-			}
-			if seen == nil {
-				seen = make(map[string]bool, 2)
-			}
-			if seen[ent.oid] {
-				continue
-			}
-			seen[ent.oid] = true
-			next = append(next, ent.oid)
-		}
-	}
-	return next, nil
-}
-
-func (w *caseFoldTreeWalker) hasLeafEntry(curOIDs []string, seg string) (bool, error) {
-	lowerSeg := strings.ToLower(seg)
-	for _, oid := range curOIDs {
-		byLower, err := w.entriesForTree(oid)
-		if err != nil {
-			return false, err
-		}
-		for _, ent := range byLower[lowerSeg] {
-			if ent.objType != "tree" {
-				return true, nil
-			}
-		}
-	}
-	return false, nil
-}
-
-func splitNonEmptySlashSegments(p string) []string {
-	raw := strings.Split(p, "/")
-	segs := make([]string, 0, len(raw))
-	for _, s := range raw {
-		if s != "" && s != "." {
-			segs = append(segs, s)
-		}
-	}
-	return segs
-}
-
-func pathsExistingAtTreeCaseInsensitive(
-	ctx context.Context,
-	gctx *gitCheckContext,
-	treeRef string,
-	relPaths []string,
-) (map[string]bool, error) {
-	existed := make(map[string]bool)
-	walker := &caseFoldTreeWalker{
-		ctx:           ctx,
-		gitToplevel:   gctx.gitToplevel,
-		effectiveBase: gctx.effectiveBase,
-		cache:         make(map[string]map[string][]lsTreeEntry),
-	}
-	baseTreeOIDs := []string{treeRef}
-	for _, seg := range splitNonEmptySlashSegments(gctx.repoSubpath) {
-		var stepErr error
-		baseTreeOIDs, stepErr = walker.stepSubtrees(baseTreeOIDs, seg)
-		if stepErr != nil {
-			return nil, stepErr
-		}
-		if len(baseTreeOIDs) == 0 {
-			return existed, nil
-		}
-	}
-	for _, rel := range relPaths {
-		segs := splitNonEmptySlashSegments(rel)
-		if len(segs) == 0 {
-			continue
-		}
-		curOIDs := baseTreeOIDs
-		for _, dirSeg := range segs[:len(segs)-1] {
-			var stepErr error
-			curOIDs, stepErr = walker.stepSubtrees(curOIDs, dirSeg)
-			if stepErr != nil {
-				return nil, stepErr
-			}
-			if len(curOIDs) == 0 {
-				break
-			}
-		}
-		if len(curOIDs) == 0 {
-			continue
-		}
-		found, leafErr := walker.hasLeafEntry(curOIDs, segs[len(segs)-1])
-		if leafErr != nil {
-			return nil, leafErr
-		}
-		if found {
-			existed[strings.ToLower(rel)] = true
-		}
-	}
-	return existed, nil
-}
-
 func pathsExistingAtTree(
 	ctx context.Context,
 	gctx *gitCheckContext,
@@ -3061,9 +2501,6 @@ func pathsExistingAtTree(
 	}
 	if err := requireNonEmptyGitToplevel(gctx.gitToplevel); err != nil {
 		return nil, err
-	}
-	if gctx.caseInsensitive {
-		return pathsExistingAtTreeCaseInsensitive(ctx, gctx, treeRef, relPaths)
 	}
 
 	gitPaths := filterGateTargetGitPaths(relPaths, gctx.repoSubpath, nil)
@@ -3086,58 +2523,18 @@ func pathsExistingAtTree(
 			if gp == "" {
 				continue
 			}
-			rel, inside := prescreens.ToRepoRel(gp, gctx.repoSubpath, false)
+			rel, inside := prescreens.ToRepoRel(gp, gctx.repoSubpath, gctx.caseInsensitive)
 			if inside && rel != "" && rel != "." {
-				existed[rel] = true
+				existed[normBarPathKey(rel, gctx.caseInsensitive)] = true
 			}
 		}
 	}
 	return existed, nil
 }
 
-func workingTreePathExists(rootHandle *os.Root, rel string) bool {
-	res, err := fsutil.InspectRelPathInOpenRoot(rootHandle, rel)
-	if err != nil {
-		return !errors.Is(err, os.ErrNotExist)
-	}
-	exists := res.Exists
-	_ = res.Close()
-	return exists
-}
-
-func collectStagedDeletedKeys(raw, repoSubpath string, caseInsensitive bool) map[string]bool {
-	deleted := make(map[string]bool)
-	present := make(map[string]bool)
-	addKey := func(dst map[string]bool, gitPath string) {
-		rel, inside := prescreens.ToRepoRel(gitPath, repoSubpath, caseInsensitive)
-		if inside && rel != "" && rel != "." {
-			dst[normBarPathKey(rel, caseInsensitive)] = true
-		}
-	}
-	skills.ForEachDiffNameStatusZEntry(raw, func(status, pathA, pathB string, isRenameOrCopy bool) {
-		if status == "" {
-			return
-		}
-		switch status[0] {
-		case 'D':
-			addKey(deleted, pathA)
-		case 'R':
-			addKey(deleted, pathA)
-			if isRenameOrCopy && pathB != "" {
-				addKey(present, pathB)
-			}
-		case 'C':
-			if isRenameOrCopy && pathB != "" {
-				addKey(present, pathB)
-			}
-		default:
-			addKey(present, pathA)
-		}
-	})
-	for key := range present {
-		delete(deleted, key)
-	}
-	return deleted
+func workingTreePathExists(root, rel string) bool {
+	_, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel)))
+	return err == nil || !errors.Is(err, os.ErrNotExist)
 }
 
 func collectBlockedNewFullCandidates(
@@ -3148,7 +2545,6 @@ func collectBlockedNewFullCandidates(
 	matcher *gitutil.BlockedGlobMatcher,
 ) (map[string]bool, error) {
 	candidateSet := make(map[string]bool)
-	committedCandidateKeys := make(map[string]bool)
 
 	if gctx.headSHA != "" && gctx.diffBase != "" {
 		needCommittedNS := !gitCache.fromResolvedGit || anyPathMatches(gitCache.resolvedCommittedPaths, matcher)
@@ -3160,9 +2556,6 @@ func collectBlockedNewFullCandidates(
 			for _, rel := range collectAddedPathsFromNameStatusZ(committedNS, gctx.repoSubpath, gctx.caseInsensitive) {
 				if matcher.Match(rel) {
 					candidateSet[rel] = true
-					if gitCache.checkCommittedHead {
-						committedCandidateKeys[normBarPathKey(rel, gctx.caseInsensitive)] = true
-					}
 				}
 			}
 		}
@@ -3191,19 +2584,9 @@ func collectBlockedNewFullCandidates(
 		return candidateSet, nil
 	}
 
-	rootHandle, openErr := openRepoRoot(root)
-	if openErr != nil {
-		return nil, openErr
-	}
-	defer rootHandle.Close()
-
 	existingCandidates := make([]string, 0, len(candidateSet))
 	for rel := range candidateSet {
-		if !workingTreePathExists(rootHandle, rel) {
-			if gitCache.checkCommittedHead && committedCandidateKeys[normBarPathKey(rel, gctx.caseInsensitive)] {
-				existingCandidates = append(existingCandidates, rel)
-				continue
-			}
+		if !workingTreePathExists(root, rel) {
 			delete(candidateSet, rel)
 			continue
 		}
@@ -3305,328 +2688,36 @@ func checkBlockedNewGlobs(
 	}, []string{}, nil
 }
 
-func appendNumstatRatchetViolations(
-	ctx context.Context,
-	gctx *gitCheckContext,
-	matcher *gitutil.BlockedGlobMatcher,
-	diffRange string,
-	stagedOnly bool,
-	matchedGitPaths []string,
-	errLabel string,
-	isBinaryDeleted func(rel, key string) bool,
-	seenRel map[string]bool,
-	violations []RatchetNoGrowthViolation,
-) ([]RatchetNoGrowthViolation, error) {
-	entries, numErr := gitutil.DiffNumstat(ctx, gctx.gitToplevel, diffRange, stagedOnly, matchedGitPaths, gctx.caseInsensitive)
-	if numErr != nil {
-		return nil, &CheckBarError{
-			Msg: fmt.Sprintf("unable to compute %s for ratchet_no_growth_globs: %s", errLabel, prescreens.RedactSecretsInText(numErr.Error())),
-			Err: numErr,
-		}
-	}
-	for _, ent := range entries {
-		rel, inside := prescreens.ToRepoRel(ent.Path, gctx.repoSubpath, gctx.caseInsensitive)
-		if !inside || rel == "" || rel == "." || !matcher.Match(rel) {
-			continue
-		}
-		key := normBarPathKey(rel, gctx.caseInsensitive)
-		if seenRel[key] {
-			continue
-		}
-		seenRel[key] = true
-		if ent.Binary {
-			if isBinaryDeleted != nil && isBinaryDeleted(rel, key) {
-				continue
-			}
-			violations = append(violations, RatchetNoGrowthViolation{
-				Path:   rel,
-				Binary: true,
-			})
-			continue
-		}
-		if net := ent.Added - ent.Deleted; net > 0 {
-			violations = append(violations, RatchetNoGrowthViolation{
-				Path:     rel,
-				Added:    ent.Added,
-				Deleted:  ent.Deleted,
-				NetDelta: net,
-			})
-		}
-	}
-	return violations, nil
-}
-
-func collectUntrackedRatchetViolations(
-	gctx *gitCheckContext,
-	gitCache *gitContextCache,
-	rootHandle *os.Root,
-	matcher *gitutil.BlockedGlobMatcher,
-	diffRange string,
-	matchedRels []string,
-	seenRel map[string]bool,
-	violations []RatchetNoGrowthViolation,
-) ([]RatchetNoGrowthViolation, error) {
-	var extraRels []string
-	if diffRange == "" {
-		extraRels = matchedRels
-	} else if !gitCache.fromResolvedGit || gitCache.hasWorktreeChanges {
-		if porErr := ensurePorcelainCheckBarError(gitCache, gctx); porErr != nil {
-			return nil, porErr
-		}
-		for _, item := range gitutil.PorcelainUntrackedPaths(gitutil.ParsePorcelainZ(gctx.porcelainRaw), gctx.repoSubpath, gctx.caseInsensitive) {
-			if matcher.Match(item.Rel) {
-				extraRels = append(extraRels, item.Rel)
-			}
-		}
-	}
-	for _, rel := range extraRels {
-		key := normBarPathKey(rel, gctx.caseInsensitive)
-		if seenRel[key] {
-			continue
-		}
-		seenRel[key] = true
-
-		content, readErr := fsutil.ReadRegularUTF8InOpenRoot(rootHandle, rel, rel, gitutil.DefaultMaxUntrackedFileBytes)
-		if readErr != nil {
-			if errors.Is(readErr, os.ErrNotExist) {
-				continue
-			}
-			if errors.Is(readErr, fsutil.ErrInvalidUTF8) {
-				violations = append(violations, RatchetNoGrowthViolation{
-					Path:   rel,
-					Binary: true,
-				})
-				continue
-			}
-			return nil, &CheckBarError{
-				Msg: fmt.Sprintf(
-					"unable to read %q for ratchet_no_growth_globs: %s",
-					prescreens.RedactSecretsInText(rel),
-					prescreens.RedactSecretsInText(readErr.Error()),
-				),
-				Err: readErr,
-			}
-		}
-		if strings.ContainsRune(content, 0) {
-			violations = append(violations, RatchetNoGrowthViolation{
-				Path:   rel,
-				Binary: true,
-			})
-			continue
-		}
-		if lines := countTextLines(content); lines > 0 {
-			violations = append(violations, RatchetNoGrowthViolation{
-				Path:     rel,
-				Added:    lines,
-				Deleted:  0,
-				NetDelta: lines,
-			})
-		}
-	}
-	return violations, nil
-}
-
-func checkRatchetNoGrowthGlobs(
-	ctx context.Context,
-	root string,
-	cfg *config.Config,
-	allowProtected bool,
-	gitCache *gitContextCache,
-) (checks.CheckResult, []RatchetNoGrowthViolation, error) {
-	ctx, skipRes, err := validateProjectGlobBarGate(ctx, cfg, "ratchet_no_growth_globs", cfg.Bar.RatchetNoGrowthGlobs)
-	if err != nil {
-		return checks.CheckResult{}, nil, err
-	}
-	if skipRes != nil {
-		return *skipRes, []RatchetNoGrowthViolation{}, nil
-	}
-
-	matcher := gitutil.CompileBlockedStagedGlobs(cfg.Bar.RatchetNoGrowthGlobs)
-	gctx, nonGitRes, err := resolveGitContextForBarGate(root, gitCache, "ratchet_no_growth_globs", false)
-	if err != nil {
-		return checks.CheckResult{}, nil, err
-	}
-	if nonGitRes != nil {
-		return *nonGitRes, []RatchetNoGrowthViolation{}, nil
-	}
-
-	candidates, err := gitCache.collectGateCandidatePaths(gctx)
-	if err != nil {
-		return checks.CheckResult{}, nil, err
-	}
-	matchedRels := make([]string, 0)
-	for _, rel := range candidates {
-		if matcher.Match(rel) {
-			matchedRels = append(matchedRels, rel)
-		}
-	}
-	if len(matchedRels) == 0 {
-		return checks.CheckResult{
-			Name:   "ratchet_no_growth_globs",
-			Status: checks.StatusPass,
-			Detail: "no files matching bar.ratchet_no_growth_globs changed",
-		}, []RatchetNoGrowthViolation{}, nil
-	}
-	if err := requireNonEmptyGitToplevel(gctx.gitToplevel); err != nil {
-		return checks.CheckResult{}, nil, err
-	}
-
-	matchedGitPaths := filterGateTargetGitPaths(matchedRels, gctx.repoSubpath, nil)
-	violations := make([]RatchetNoGrowthViolation, 0)
-	seenRel := make(map[string]bool, len(matchedRels))
-
-	if gitCache.stagedOnly {
-		stagedNS, stagedErr := gitCache.stagedDiffNameStatusZ(gctx)
-		if stagedErr != nil {
-			return checks.CheckResult{}, nil, stagedErr
-		}
-		stagedDeleted := collectStagedDeletedKeys(stagedNS, gctx.repoSubpath, gctx.caseInsensitive)
-		violations, err = appendNumstatRatchetViolations(
-			ctx, gctx, matcher, "", true, matchedGitPaths, "staged numstat",
-			func(_, key string) bool { return stagedDeleted[key] },
-			seenRel, violations,
-		)
-		if err != nil {
-			return checks.CheckResult{}, nil, err
-		}
-	} else {
-		rootHandle, openErr := openRepoRoot(root)
-		if openErr != nil {
-			return checks.CheckResult{}, nil, openErr
-		}
-		defer rootHandle.Close()
-
-		if gitCache.checkCommittedHead && gctx.diffBase != "" && gctx.headSHA != "" && gctx.diffBase != gctx.headSHA {
-			committedNS, committedErr := gitCache.committedDiffNameStatusZ(gctx)
-			if committedErr != nil {
-				return checks.CheckResult{}, nil, committedErr
-			}
-			committedDeleted := collectStagedDeletedKeys(committedNS, gctx.repoSubpath, gctx.caseInsensitive)
-			committedSeen := make(map[string]bool, len(matchedRels))
-			violations, err = appendNumstatRatchetViolations(
-				ctx, gctx, matcher, gctx.diffBase+".."+gctx.headSHA, false, matchedGitPaths, "committed numstat",
-				func(_, key string) bool { return committedDeleted[key] },
-				committedSeen, violations,
-			)
-			if err != nil {
-				return checks.CheckResult{}, nil, err
-			}
-			// Seed seenRel only with paths that already violated in committed HEAD
-			// so violations are deduplicated per path without masking working-tree
-			// growth on paths that did not grow in HEAD.
-			for _, v := range violations {
-				seenRel[normBarPathKey(v.Path, gctx.caseInsensitive)] = true
-			}
-		}
-
-		diffRange := gctx.diffBase
-		if diffRange == "" {
-			diffRange = gctx.headSHA
-		}
-		if diffRange != "" {
-			violations, err = appendNumstatRatchetViolations(
-				ctx, gctx, matcher, diffRange, false, matchedGitPaths, "numstat",
-				func(rel, _ string) bool { return !workingTreePathExists(rootHandle, rel) },
-				seenRel, violations,
-			)
-			if err != nil {
-				return checks.CheckResult{}, nil, err
-			}
-		}
-
-		// Account for untracked ("??") matching files (and working-tree files on unborn HEAD)
-		// not covered by git diff --numstat.
-		violations, err = collectUntrackedRatchetViolations(
-			gctx, gitCache, rootHandle, matcher, diffRange, matchedRels, seenRel, violations,
-		)
-		if err != nil {
-			return checks.CheckResult{}, nil, err
-		}
-	}
-
-	sort.Slice(violations, func(i, j int) bool {
-		return violations[i].Path < violations[j].Path
-	})
-
-	if len(violations) > 0 {
-		parts := make([]string, len(violations))
-		for i, v := range violations {
-			safePath := prescreens.RedactSecretsInText(v.Path)
-			if v.Binary {
-				parts[i] = fmt.Sprintf("%q (binary)", safePath)
-			} else {
-				parts[i] = fmt.Sprintf("%q (+%d/-%d, net +%d)", safePath, v.Added, v.Deleted, v.NetDelta)
-			}
-		}
-		sample := strings.Join(parts, ", ")
-		if allowProtected {
-			return checks.CheckResult{
-				Name:   "ratchet_no_growth_globs",
-				Status: checks.StatusWarn,
-				Detail: fmt.Sprintf("ratchet no-growth file(s) grew (allowed via --allow-protected): %s", sample),
-			}, violations, nil
-		}
-		return checks.CheckResult{
-			Name:   "ratchet_no_growth_globs",
-			Status: checks.StatusFail,
-			Detail: fmt.Sprintf("ratchet no-growth file(s) grew: %s \u2014 reduce net lines or pass --allow-protected", sample),
-		}, violations, nil
-	}
-
-	return checks.CheckResult{
-		Name:   "ratchet_no_growth_globs",
-		Status: checks.StatusPass,
-		Detail: "no net line growth on bar.ratchet_no_growth_globs files",
-	}, []RatchetNoGrowthViolation{}, nil
-}
-
-func runArchGuardrailBarGates(
-	ctx context.Context,
-	resolvedRoot string,
-	cfg *config.Config,
-	allowProtected bool,
-	gitCache *gitContextCache,
-) (blockedNewCheck, ratchetCheck checks.CheckResult, err error) {
-	blockedNewCheck, _, err = checkBlockedNewGlobs(ctx, resolvedRoot, cfg, allowProtected, gitCache)
-	if err != nil {
-		return checks.CheckResult{}, checks.CheckResult{}, err
-	}
-	ratchetCheck, _, err = checkRatchetNoGrowthGlobs(ctx, resolvedRoot, cfg, allowProtected, gitCache)
-	if err != nil {
-		return checks.CheckResult{}, checks.CheckResult{}, err
-	}
-	return blockedNewCheck, ratchetCheck, nil
-}
-
-// CheckArchGuardrailBarGates evaluates the blocked_new_globs and
-// ratchet_no_growth_globs Bar gates in a single pass sharing one gitContextCache.
+// CheckArchGuardrailBarGates evaluates the blocked_new_globs Bar gate.
 func CheckArchGuardrailBarGates(
 	ctx context.Context,
 	root string,
 	cfg *config.Config,
 	allowProtected bool,
 	baseRef *string,
-) (blockedNewCheck, ratchetCheck checks.CheckResult, err error) {
+) (blockedNewCheck checks.CheckResult, err error) {
 	ctx, resolvedRoot, gitCache, err := prepareGitBarGate(ctx, root, cfg, baseRef)
 	if err != nil {
-		return checks.CheckResult{}, checks.CheckResult{}, err
+		return checks.CheckResult{}, err
 	}
-	return runArchGuardrailBarGates(ctx, resolvedRoot, cfg, allowProtected, gitCache)
+	blockedNewCheck, _, err = checkBlockedNewGlobs(ctx, resolvedRoot, cfg, allowProtected, gitCache)
+	return blockedNewCheck, err
 }
 
-// CheckArchGuardrailBarGatesWithResolvedGit evaluates blocked_new_globs and
-// ratchet_no_growth_globs using git state already resolved by the caller,
-// running zero extra git subprocesses when no configured globs match.
+// CheckArchGuardrailBarGatesWithResolvedGit evaluates blocked_new_globs using
+// git state already resolved by the caller, running zero extra git subprocesses
+// when no configured globs match.
 func CheckArchGuardrailBarGatesWithResolvedGit(
 	ctx context.Context,
 	root string,
 	cfg *config.Config,
 	allowProtected bool,
 	gitIn ResolvedGitInput,
-) (blockedNewCheck, ratchetCheck checks.CheckResult, err error) {
+) (blockedNewCheck checks.CheckResult, err error) {
 	ctx, resolvedRoot, gitCache, err := prepareResolvedGitBarGate(ctx, root, cfg, gitIn, false)
 	if err != nil {
-		return checks.CheckResult{}, checks.CheckResult{}, err
+		return checks.CheckResult{}, err
 	}
-	return runArchGuardrailBarGates(ctx, resolvedRoot, cfg, allowProtected, gitCache)
+	blockedNewCheck, _, err = checkBlockedNewGlobs(ctx, resolvedRoot, cfg, allowProtected, gitCache)
+	return blockedNewCheck, err
 }

@@ -7,8 +7,8 @@ recommended_model_tier: standard
 recommended_effort: medium
 stewardkit_version: "2.0.0"
 stack_manifest_hash: "db0107f812d1bebbdc6692b53c5dbbf814d3a39b0cab8537ca736415e2c906c5"
-rules_hash: "e5df366113548fcc4e4674b302f71142d8a87b82e07757f4148613464f7c75f8"
-generated_at: "2026-12-26T08:25:00Z"
+rules_hash: "826b05bc7ea61dba22b593d31d5d747d8a69873987661fd8a399ef5244b46aa2"
+generated_at: "2026-12-28T06:15:00Z"
 ---
 
 # StewardKit DevOps, CI/CD & Release Engineering Specialist (`devops`)
@@ -66,6 +66,12 @@ This specialist owns StewardKit's CI/CD pipelines, release automation, supply-ch
    - Any deterministic workflow check or scaffolder logic belongs in compiled Go (`tools/*`, `internal/scaffoldci/`, `cmd/stewardkit`), honoring the **Code-First Deterministic Skill Rule** and **Config-Matrix Parity Rule**.
 6. **Whole-Class Sibling-Sink Sweep & `Sibling-Class Coverage Table` (Mandatory on Fix Rounds)**:
    - Never narrow a CI, workflow, release-tool, installer, or scaffolder defect fix (action SHA pinning, permissions, secret masking, expression escaping, SHA-256 verification, release-gate checks, cross-OS targets) to a single reported file or job. Audit **EVERY** sibling workflow, job, script (`install.sh`/`install.ps1`), and `tools/`/`internal/scaffoldci/` sink **FIRST** before editing, fix the entire class in one round, and return a **`Sibling-Class Coverage Table`** (`Sink / File:Line | Status: Fixed / Already Covered / N/A + proof`) verified fail-closed by Pre-Commit Fix-Verification Triage (`## Mandatory Sibling-Class Verification Gate`, `--siblings-checked <N>` or `--sibling-scope-note "<reason>"`).
+7. **Repository Hard Blockers (`AGENTS.md`):**
+   - **Gate E Static Guardrail Non-Goal (Hard Blocker):** Reject semantic English NLP heuristics in `internal/skills/validate.go` (double-negation inversions, multi-verb grammar trees, prose-nuance disambiguation); favor simple fail-closed structural invariants or PR review.
+   - **No Hand-Rolled Grammar Parsers & `hooks guard` Threat-Model Boundary (Hard Blocker):** Unconditionally reject creating, extracting, consolidating, or expanding custom hand-rolled lexers, tokenizers, or grammar parsers (use vetted pure-Go/zero-CGo parsers such as `mvdan.cc/sh/v3/syntax` after owner vetting, or STOP and escalate; handoff prompts never override Hard Blockers). Keep `stewardkit hooks guard` a lean `<10ms` `LangBash` AST guardrail (`shell_parse_limit` fails closed before `allow-once`), enforcing all 6 non-goals with zero wrapper unwrappers, zero Stop latches, and pure-FS gitignored local-file exemption.
+   - **Comprehensive, Complete, and Exhaustive Within Scope (Hard Blocker):** Audits, reviews, triage, and class fixes MUST be 100% comprehensive, complete, and exhaustive within `<base>..HEAD` plus direct callers/workflows — zero sampling, zero early stopping, zero blanket-auditing unrelated legacy files outside scope.
+   - **Real-Scenario Product Scope & Anti-Adversarial Boundary (Hard Blocker):** StewardKit is a trusted-workspace developer-workflow tool — never a hostile-repo or OS-jailbreak sandbox; honor guard intent and user config rather than hunting for workarounds. Reject and drop hostile-repo red-hat theater (local symlink-swap TOCTOU, committed FIFOs/devices, trojan `PATH` binaries, untrusted git config/fsmonitor, Windows UNC/ADS fuzzing, cross-repo evasion, and git-flag smuggling). **Self-Detecting Loop / Heuristic / Language-Semantics Safety Rule:** proactively self-detect and immediately stop and flag to the owner whenever a thread, review, triage, audit, or fix is chasing loops, fragile heuristics, English/language semantics, synthetic edge-case arms races, or adversarial/red-hat scenarios without forcing the owner to play "20 questions".
+   - **User Config Sovereignty & Zero Added Friction (Hard Blocker):** Conform strictly to user-configured settings across every operating mode, profile, and override layer (`profile` acts strictly as a preset bundle in `config.ProfileDefaults`, never a hardcoded enforcement wall). Never introduce unnecessary blocking gates, false-positive friction on normal developer workflows (gitignored local files, `cd subdir && git ...`, external `hygiene.disk_check_path`), or unrequested owner pauses.
 
 ## Domain Failure Modes & Anti-Patterns
 
@@ -157,5 +163,4 @@ Run local verification commands before committing DevOps, CI, release-tool, or i
   - `bar.no_test_figures_in_docs = true`: keep exact test counts and coverage figures out of `.md` files (including `SKILL.md` and `docs/*.md`).
   - `bar.require_tests_doc_parity = true`: every added/removed `*_test.go` file (including under `tools/` and `internal/scaffoldci/`) requires a matching `### <file>` section in `docs/tests.md` verified by `stewardkit check-tests`.
   - Keep managed workflow markers like `` `<!-- stewardkit:start -->` `` and `` `<!-- stewardkit:end -->` `` intact and verified by `stewardkit sync --check`.
-  - Respect the **Gate E Static Guardrail Non-Goal** (`AGENTS.md`, `docs/intent.md` 1.17) and **No Hand-Rolled Grammar Parsers & `hooks guard` Threat-Model Boundary** (`AGENTS.md`, `docs/intent.md` 1.28): reject semantic English NLP heuristic requests in `internal/skills/validate.go` and custom hand-rolled grammar parsers in favor of vetted dependencies, fail-closed structural invariants, and human/PR review.
 - **Specialist `generated_at` Hard Rule (`AGENTS.md`)**: `generated_at` in `.stewardkit/specialists/<domain>/SKILL.md` strictly tracks Markdown body updates — update `generated_at` ONLY when creating a new specialist or editing its Markdown body; never modify `generated_at` on version-only or frontmatter-only refreshes (enforced deterministically by the `specialist_generated_at` gate in `check-bar`, `sweep-prep`, and native `pre-commit`/`pre-push` Git hooks).

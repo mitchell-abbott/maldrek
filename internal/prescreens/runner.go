@@ -2,6 +2,7 @@ package prescreens
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/mitchell-abbott/stewardkit/internal/checks"
@@ -37,12 +38,12 @@ func newPySourceCache(repoRoot string, maxBytes int64) *pySourceCache {
 
 func readPySource(repoRoot, relPath string, cache *pySourceCache) (string, error) {
 	if cache == nil {
-		return testparsers.ReadTestFileInRoot(repoRoot, relPath)
+		return testparsers.ReadTestFileUTF8(filepath.Join(repoRoot, filepath.FromSlash(relPath)))
 	}
 	if entry, ok := cache.entries[relPath]; ok {
 		return entry.content, entry.err
 	}
-	content, err := testparsers.ReadTestFileInRoot(cache.repoRoot, relPath)
+	content, err := testparsers.ReadTestFileUTF8(filepath.Join(cache.repoRoot, filepath.FromSlash(relPath)))
 	if len(cache.entries) < maxCachedPySourceEntries {
 		if err != nil {
 			cache.entries[relPath] = pySourceCacheEntry{err: err}

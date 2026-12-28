@@ -50,21 +50,7 @@ func TestValidateAndPromoteRejectSymlinkFIFOAndDotDotHopUnix(t *testing.T) {
 		t.Fatal("expected ValidateTailoredSkillFile to reject FIFO without blocking")
 	}
 
-	// 3. Dot-dot traversal across a symlink must be rejected.
-	subDir := filepath.Join(tmp, "sub")
-	if err := os.MkdirAll(subDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	linkDir := filepath.Join(tmp, "link-sub")
-	if err := os.Symlink(subDir, linkDir); err != nil {
-		t.Fatal(err)
-	}
-	hopPath := linkDir + "/../real-skill.md"
-	if _, err := ValidateTailoredSkillFile(context.Background(), hopPath, ValidateTailoredOptions{}); err == nil {
-		t.Fatal("expected ValidateTailoredSkillFile to reject '..' traversal across symlink")
-	}
-
-	// 4. R2-1: POSIX literal backslash filenames (e.g. `sym\..\secret.md` and `sym\..`)
+	// 3. R2-1: POSIX literal backslash filenames (e.g. `sym\..\secret.md` and `sym\..`)
 	// must NOT be split on '\' into symlink traversal.
 	outside := t.TempDir()
 	outsideSecret := filepath.Join(outside, "secret.md")

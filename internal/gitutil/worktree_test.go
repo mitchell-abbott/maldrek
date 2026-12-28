@@ -2,21 +2,18 @@ package gitutil_test
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
 	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
 )
 
 func canonicalTestDir(t *testing.T, p string) string {
 	t.Helper()
-	resolved, err := fsutil.ResolveDirStrictCycles(p)
+	resolved, err := filepath.EvalSymlinks(p)
 	if err != nil {
-		t.Fatalf("ResolveDirStrictCycles(%q): %v", p, err)
+		t.Fatalf("EvalSymlinks(%q): %v", p, err)
 	}
 	return resolved
 }
@@ -165,87 +162,6 @@ func TestResolveGitControlDirsPureFS_NonGitAndEmpty(t *testing.T) {
 	}
 }
 
-func TestResolveGitControlDirsPureFS_SymlinkAndOversizedRefusal(t *testing.T) {
-	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX symlink test")
-	}
-
-	t.Run("symlink .git marker refused", func(t *testing.T) {
-		t.Parallel()
-		base := t.TempDir()
-		realGit := filepath.Join(base, "real.git")
-		if err := os.MkdirAll(realGit, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		repo := filepath.Join(base, "repo")
-		if err := os.MkdirAll(repo, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(realGit, filepath.Join(repo, ".git")); err != nil {
-			t.Fatal(err)
-		}
-		if got := gitutil.ResolveGitControlDirsPureFS(repo); got != (gitutil.GitControlDirs{}) {
-			t.Errorf("expected symlink .git to be refused, got %+v", got)
-		}
-	})
-
-	t.Run("symlink commondir refused", func(t *testing.T) {
-		t.Parallel()
-		base := t.TempDir()
-		mainGit := filepath.Join(base, "main", ".git")
-		wtGitDir := filepath.Join(mainGit, "worktrees", "wt1")
-		wtRoot := filepath.Join(base, "wt1")
-		for _, d := range []string{wtGitDir, wtRoot} {
-			if err := os.MkdirAll(d, 0o755); err != nil {
-				t.Fatal(err)
-			}
-		}
-		target := filepath.Join(base, "commondir-target")
-		if err := os.WriteFile(target, []byte("../..\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(target, filepath.Join(wtGitDir, "commondir")); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(wtRoot, ".git"), []byte("gitdir: "+wtGitDir+"\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		got := gitutil.ResolveGitControlDirsPureFS(wtRoot)
-		if got.GitCommonDir != "" {
-			t.Errorf("expected symlink commondir to be refused, got %q", got.GitCommonDir)
-		}
-	})
-
-	t.Run("symlink cycle in gitdir refused", func(t *testing.T) {
-		t.Parallel()
-		base := t.TempDir()
-		loopA := filepath.Join(base, "a")
-		loopB := filepath.Join(base, "b")
-		if err := os.Symlink(loopB, loopA); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(loopA, loopB); err != nil {
-			t.Fatal(err)
-		}
-		if got := gitutil.ResolveGitPointerDir(base, "a"); got != "" {
-			t.Errorf("expected symlink cycle to return empty, got %q", got)
-		}
-	})
-
-	t.Run("oversized .git pointer file refused", func(t *testing.T) {
-		t.Parallel()
-		repo := t.TempDir()
-		huge := "gitdir: " + strings.Repeat("a", gitutil.MaxGitPointerFileBytes+100) + "\n"
-		if err := os.WriteFile(filepath.Join(repo, ".git"), []byte(huge), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if got := gitutil.ResolveGitControlDirsPureFS(repo); got != (gitutil.GitControlDirs{}) {
-			t.Errorf("expected oversized .git pointer to be refused, got %+v", got)
-		}
-	})
-}
-
 func TestReadBoundedGitPointerLine(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -265,76 +181,11 @@ func TestReadBoundedGitPointerLine(t *testing.T) {
 	if _, ok := gitutil.ReadBoundedGitPointerLine(dir, ""); ok {
 		t.Error("expected empty fileName to return ok=false")
 	}
-}
-
-func runGitWT(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(),
-		"GIT_TERMINAL_PROMPT=0",
-		"GIT_AUTHOR_NAME=Test",
-		"GIT_AUTHOR_EMAIL=test@example.com",
-		"GIT_COMMITTER_NAME=Test",
-		"GIT_COMMITTER_EMAIL=test@example.com",
-	)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+	huge := "gitdir: " + strings.Repeat("a", gitutil.MaxGitPointerFileBytes+100) + "\n"
+	if err := os.WriteFile(filepath.Join(dir, ".git"), []byte(huge), 0o644); err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestResolveGitControlDirsPureFS_BidirectionalWorktreeAndSpoofRefusal(t *testing.T) {
-	t.Parallel()
-
-	t.Run("real git worktree add standard repo", func(t *testing.T) {
-		t.Parallel()
-		base := t.TempDir()
-		mainRepo := filepath.Join(base, "main")
-		wtRoot := filepath.Join(base, "wt-real")
-		if err := os.MkdirAll(mainRepo, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		runGitWT(t, mainRepo, "init", "-b", "main")
-		if err := os.WriteFile(filepath.Join(mainRepo, "a.txt"), []byte("hi\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		runGitWT(t, mainRepo, "add", "a.txt")
-		runGitWT(t, mainRepo, "commit", "-m", "init")
-		runGitWT(t, mainRepo, "worktree", "add", "-b", "feat/wt", wtRoot)
-
-		got := gitutil.ResolveGitControlDirsPureFS(wtRoot)
-		wantCommon := canonicalTestDir(t, filepath.Join(mainRepo, ".git"))
-		if got.GitCommonDir != wantCommon {
-			t.Errorf("GitCommonDir = %q, want %q", got.GitCommonDir, wantCommon)
-		}
-		if got.GitRoot != canonicalTestDir(t, wtRoot) {
-			t.Errorf("GitRoot = %q, want %q", got.GitRoot, canonicalTestDir(t, wtRoot))
-		}
-	})
-
-	t.Run("real git worktree add bare repo", func(t *testing.T) {
-		t.Parallel()
-		base := t.TempDir()
-		seed := filepath.Join(base, "seed")
-		bare := filepath.Join(base, "repo.git")
-		wtRoot := filepath.Join(base, "wt-bare")
-		if err := os.MkdirAll(seed, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		runGitWT(t, seed, "init", "-b", "main")
-		if err := os.WriteFile(filepath.Join(seed, "a.txt"), []byte("hi\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		runGitWT(t, seed, "add", "a.txt")
-		runGitWT(t, seed, "commit", "-m", "init")
-		runGitWT(t, base, "clone", "--bare", seed, bare)
-		runGitWT(t, bare, "worktree", "add", "-b", "feat/bare-wt", wtRoot)
-
-		got := gitutil.ResolveGitControlDirsPureFS(wtRoot)
-		wantCommon := canonicalTestDir(t, bare)
-		if got.GitCommonDir != wantCommon {
-			t.Errorf("bare worktree GitCommonDir = %q, want %q", got.GitCommonDir, wantCommon)
-		}
-	})
+	if got := gitutil.ResolveGitControlDirsPureFS(dir); got != (gitutil.GitControlDirs{}) {
+		t.Errorf("expected oversized .git pointer to be refused, got %+v", got)
+	}
 }

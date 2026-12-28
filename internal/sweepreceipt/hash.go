@@ -13,7 +13,6 @@ import (
 
 	"github.com/mitchell-abbott/stewardkit/internal/checkbar"
 	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
 	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
 	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
 )
@@ -50,9 +49,13 @@ func ComputeStagedNonExemptTreeHash(
 	if err != nil {
 		return "", false, wrapReceiptError(err, "unable to expand repository root: %s", prescreens.RedactSecretsInText(err.Error()))
 	}
-	resolvedRepo, err := fsutil.ResolveDirStrictCycles(expandedRepo)
+	absRepo, err := filepath.Abs(expandedRepo)
 	if err != nil {
 		return "", false, wrapReceiptError(err, "unable to resolve repository root: %s", prescreens.RedactSecretsInText(err.Error()))
+	}
+	resolvedRepo := absRepo
+	if realRepo, rerr := filepath.EvalSymlinks(absRepo); rerr == nil {
+		resolvedRepo = realRepo
 	}
 
 	gitToplevel, err := gitutil.RepoRoot(ctx, resolvedRepo)
@@ -184,39 +187,6 @@ func ComputeNonExemptTreeHashWithGit(
 	return hash, zero, nil
 }
 
-func validatePreResolvedRepoSubpath(raw string) (string, error) {
-	if raw == "" {
-		return "", nil
-	}
-	if strings.ContainsRune(raw, 0) {
-		return "", newReceiptError("invalid pre-resolved repo_subpath: contains NUL byte")
-	}
-	if strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, `\`) || filepath.IsAbs(raw) {
-		return "", newReceiptError("invalid pre-resolved repo_subpath %q: must be relative", prescreens.RedactSecretsInText(raw))
-	}
-	if len(raw) >= 2 && raw[1] == ':' && ((raw[0] >= 'a' && raw[0] <= 'z') || (raw[0] >= 'A' && raw[0] <= 'Z')) {
-		return "", newReceiptError("invalid pre-resolved repo_subpath %q: must not include drive prefix", prescreens.RedactSecretsInText(raw))
-	}
-	for _, seg := range strings.Split(raw, "/") {
-		if seg == ".." {
-			return "", newReceiptError("invalid pre-resolved repo_subpath %q: must not contain '..'", prescreens.RedactSecretsInText(raw))
-		}
-		for _, sub := range strings.Split(seg, `\`) {
-			if sub == ".." {
-				return "", newReceiptError("invalid pre-resolved repo_subpath %q: must not contain '..'", prescreens.RedactSecretsInText(raw))
-			}
-		}
-	}
-	cleaned := path.Clean(raw)
-	if cleaned == "." {
-		return "", nil
-	}
-	if cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.HasPrefix(cleaned, "/") {
-		return "", newReceiptError("invalid pre-resolved repo_subpath %q: escapes repository root", prescreens.RedactSecretsInText(raw))
-	}
-	return cleaned, nil
-}
-
 func validatePreResolvedGit(pre *PreResolvedGit, fallbackBaseRef string) (gitToplevel, repoSubpath, baseRef, diffBase, headSHA string, caseInsensitive bool, err error) {
 	if pre == nil {
 		return "", "", "", "", "", false, newReceiptError("pre-resolved git metadata must not be nil")
@@ -225,33 +195,25 @@ func validatePreResolvedGit(pre *PreResolvedGit, fallbackBaseRef string) (gitTop
 	if gitToplevel == "" {
 		return "", "", "", "", "", false, newReceiptError("pre-resolved git_toplevel must be non-empty")
 	}
-	if strings.ContainsRune(gitToplevel, 0) {
-		return "", "", "", "", "", false, newReceiptError("pre-resolved git_toplevel must not contain NUL bytes")
-	}
-
 	baseRef = strings.TrimSpace(pre.BaseRef)
 	if baseRef == "" {
 		baseRef = strings.TrimSpace(fallbackBaseRef)
 	}
-	if err := gitutil.ValidateGitRef(baseRef); err != nil {
-		return "", "", "", "", "", false, wrapReceiptError(err, "invalid pre-resolved base ref: %s", prescreens.RedactSecretsInText(err.Error()))
+	if baseRef == "" {
+		return "", "", "", "", "", false, newReceiptError("invalid pre-resolved base ref: must be non-empty")
 	}
-
 	diffBase = strings.TrimSpace(pre.DiffBase)
-	if !oidHexRE.MatchString(diffBase) {
-		return "", "", "", "", "", false, newReceiptError("invalid pre-resolved diff_base OID %q", prescreens.RedactSecretsInText(diffBase))
-	}
-
 	headSHA = strings.TrimSpace(pre.HeadSHA)
-	if !oidHexRE.MatchString(headSHA) {
-		return "", "", "", "", "", false, newReceiptError("invalid pre-resolved head_sha OID %q", prescreens.RedactSecretsInText(headSHA))
+	if diffBase == "" || headSHA == "" {
+		return "", "", "", "", "", false, newReceiptError("pre-resolved diff_base and head_sha must be non-empty")
 	}
-
-	repoSubpath, err = validatePreResolvedRepoSubpath(pre.RepoSubpath)
-	if err != nil {
-		return "", "", "", "", "", false, err
+	repoSubpath = strings.TrimSpace(pre.RepoSubpath)
+	if repoSubpath != "" {
+		repoSubpath = path.Clean(repoSubpath)
+		if repoSubpath == "." {
+			repoSubpath = ""
+		}
 	}
-
 	return gitToplevel, repoSubpath, baseRef, diffBase, headSHA, pre.CaseInsensitive, nil
 }
 
@@ -301,9 +263,13 @@ func computeLiveGitHash(
 	if err != nil {
 		return "", "", "", false, wrapReceiptError(err, "unable to expand repository root: %s", prescreens.RedactSecretsInText(err.Error()))
 	}
-	resolvedRepo, err := fsutil.ResolveDirStrictCycles(expandedRepo)
+	absRepo, err := filepath.Abs(expandedRepo)
 	if err != nil {
 		return "", "", "", false, wrapReceiptError(err, "unable to resolve repository root: %s", prescreens.RedactSecretsInText(err.Error()))
+	}
+	resolvedRepo := absRepo
+	if realRepo, rerr := filepath.EvalSymlinks(absRepo); rerr == nil {
+		resolvedRepo = realRepo
 	}
 
 	gitToplevel, err := gitutil.RepoRoot(ctx, resolvedRepo)

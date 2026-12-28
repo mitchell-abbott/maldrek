@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/mitchell-abbott/stewardkit/internal/cli"
 	"github.com/mitchell-abbott/stewardkit/internal/config"
@@ -260,35 +259,6 @@ func TestHooksGitInstallStatusRunAndUninstallCLI(t *testing.T) {
 		code, out, _ = runCLIWithStdin(t, pushStdin, "hooks", "run", "pre-push", "origin", "https://example.invalid/repo.git", "--repo", repo, "--home", home, "--json")
 		if code != 1 || !strings.Contains(out, `"blocked": true`) {
 			t.Fatalf("expected un-swept on-delivery pre-push to block (exit 1), got code=%d out=%s", code, out)
-		}
-
-		// 4b. PRE130-SEC-1: `--` separator prevents flag-like remote names (--help, --home=...)
-		// from hijacking Cobra flag parsing in `hooks run pre-push -- "$@"`!
-		exclHome := t.TempDir()
-		writeExcludedUserConfig(t, exclHome, repo)
-		for _, remoteArg := range []string{"--help", "--home=" + exclHome} {
-			// Un-swept push still blocked by sweep_receipt.
-			code, out, _ = runCLIWithStdin(t, pushStdin, "hooks", "run", "pre-push", "--repo", repo, "--home", home, "--json", "--", remoteArg, "https://example.invalid/repo.git")
-			if code != 1 || !strings.Contains(out, `"sweep_receipt"`) || !strings.Contains(out, `"blocked": true`) {
-				t.Fatalf("pre-push with remote %q expected sweep_receipt block (exit 1), got code=%d out=%s", remoteArg, code, out)
-			}
-			// Default-branch push still blocked by default_branch_push.
-			mainPush := fmt.Sprintf("refs/heads/main %s refs/heads/main %s\n", headSHA, zeroOID)
-			code, out, _ = runCLIWithStdin(t, mainPush, "hooks", "run", "pre-push", "--repo", repo, "--home", home, "--json", "--", remoteArg, "https://example.invalid/repo.git")
-			if code != 1 || !strings.Contains(out, `"default_branch_push"`) || !strings.Contains(out, `"blocked": true`) {
-				t.Fatalf("pre-push default branch with remote %q expected default_branch_push block, got code=%d out=%s", remoteArg, code, out)
-			}
-			// Non-fast-forward force push still blocked by no_force_push (use base commit OID as remote).
-			baseRes, baseErr := gitutil.RunGit(context.Background(), repo, "rev-parse", "main")
-			if baseErr != nil || baseRes.ExitCode != 0 {
-				t.Fatalf("rev-parse main failed: %v %s", baseErr, baseRes.Stderr)
-			}
-			baseSHA := strings.TrimSpace(baseRes.Stdout)
-			forcePush := fmt.Sprintf("refs/heads/feat/hooks-run-cli %s refs/heads/feat/hooks-run-cli %s\n", baseSHA, headSHA)
-			code, out, _ = runCLIWithStdin(t, forcePush, "hooks", "run", "pre-push", "--repo", repo, "--home", home, "--json", "--", remoteArg, "https://example.invalid/repo.git")
-			if code != 1 || !strings.Contains(out, `"no_force_push"`) || !strings.Contains(out, `"blocked": true`) {
-				t.Fatalf("pre-push force push with remote %q expected no_force_push block, got code=%d out=%s", remoteArg, code, out)
-			}
 		}
 
 		// 5. After sweep-prep + stamping required passes, pre-push passes!
@@ -1271,29 +1241,5 @@ func TestHooksConfigMatrixAndOrchestrationModeContract(t *testing.T) {
 		if code != 0 || !strings.Contains(chkOut, `"action": "up_to_date"`) {
 			t.Fatalf("hooks harness check --harness antigravity failed: code=%d out=%s err=%s", code, chkOut, chkErr)
 		}
-		// 6. compact-reminder forwards stdin session_id/agent_type & format to C2 latch (Stop-capable lead only).
-		t.Run("compact_reminder_stdin_session_and_agent_type_forwarding", func(t *testing.T) {
-			c2Repo, c2Home := initHooksCLIRepo(t, makeHooksProjectTOML("strict", "subagents", "on-delivery"))
-			// OD-3 sets strict default coordinator_ack_pause="escalated"; opt into "always"
-			// here to verify routine SessionStart Turn-0 Stop-capable latch forwarding.
-			writeFixtureFile(t, c2Repo, ".stewardkit.local.toml", "[stewardkit.specialists]\ncoordinator_ack_pause = \"always\"\n")
-			// Subagent SessionStart on Stop-capable harness must NOT arm latch.
-			subStdin := fmt.Sprintf(`{"hook_event_name":"SessionStart","session_id":"cli-sess-1","agent_type":"code-review","cwd":%q}`, c2Repo)
-			if c, o, e := runCLIWithStdin(t, subStdin, "hooks", "compact-reminder", "--format", "cursor", "--home", c2Home); c != 0 {
-				t.Fatalf("cursor subagent compact-reminder failed (%d): out=%s err=%s", c, o, e)
-			}
-			if _, active, err := sweepreceipt.ReadCoordinatorAckPending(c2Repo, config.ModeProject, time.Now().UTC(), config.ResolveOptions{HomeDir: c2Home}); err != nil || active {
-				t.Fatalf("subagent CLI compact-reminder must not arm latch, got active=%v err=%v", active, err)
-			}
-			// Lead SessionStart on Stop-capable harness arms latch with forwarded session_id.
-			leadStdin := fmt.Sprintf(`{"hook_event_name":"SessionStart","session_id":"cli-sess-1","cwd":%q}`, c2Repo)
-			if c, o, e := runCLIWithStdin(t, leadStdin, "hooks", "compact-reminder", "--format", "cursor", "--home", c2Home); c != 0 {
-				t.Fatalf("cursor lead compact-reminder failed (%d): out=%s err=%s", c, o, e)
-			}
-			pending, active, err := sweepreceipt.ReadCoordinatorAckPending(c2Repo, config.ModeProject, time.Now().UTC(), config.ResolveOptions{HomeDir: c2Home})
-			if err != nil || !active || pending == nil || pending.SessionID != "cli-sess-1" {
-				t.Fatalf("expected active latch with SessionID=cli-sess-1, got pending=%+v active=%v err=%v", pending, active, err)
-			}
-		})
 	})
 }

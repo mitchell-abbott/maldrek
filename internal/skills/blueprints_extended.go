@@ -58,6 +58,7 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 			"Comprehensive, Complete, and Exhaustive Within Scope (Hard Rule): cover 100% of `<base>..HEAD` / task scope plus direct affected callers, wire formats, and config combinations with zero sampling and zero early stopping, without blanket-hunting unrelated untouched legacy code.",
 			"Zero-Compaction Chunked Context Dispatch & Exact `tier_map` Primary Model Adherence: split large audits, reviews, and coding slices into focused small-context lanes with exact target files instead of dumping monolithic bundles, and dispatch the exact primary `tier_map` model/effort for each tier/domain.",
 			"Pause for an owner Pre-Write Gate check-in before spawning write workers that create new packages/subsystems or touch Hard-Blocker territory.",
+			"Self-detect and immediately stop/flag loops, fragile heuristics, English/language semantics, synthetic edge-case arms races, or adversarial/red-hat theater — without forcing the owner to play \"20 questions\".",
 		},
 		OutputContract: []string{
 			"On task/branch start (Turn 0), phase escalation, and post-compaction, cite `Loaded skill:`, state the chosen playbook and parallelization plan, and apply `specialists.coordinator_ack_pause` under `coordinator_model_routing == \"advisory\"` (`\"escalated\"` default in `standard`/`strict`: pause and verify on phase escalation, 1-line note on routine Turn 0; opt-in `\"always\"`: pause and verify on Turn 0 mismatch and phase escalation; `\"off\"` default in `light`: non-blocking 1-line note; or switch losslessly under `\"auto\"` where natively supported).",
@@ -67,7 +68,7 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 	},
 	"verifier": {
 		Domain:               "verifier",
-		Title:                "Adversarial Runtime & Acceptance Verifier Specialist",
+		Title:                "Runtime & Acceptance Verifier Specialist",
 		Kind:                 DomainKindRole,
 		Role:                 RoleDelegate,
 		WriteAuthority:       WriteAuthorityScratchpadPropose,
@@ -75,9 +76,9 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 		RecommendedEffort:    config.EffortHigh,
 		MinModelTier:         config.ModelTierStandard,
 		MinEffort:            config.EffortMedium,
-		Mission:              "Perform adversarial proof-by-run verification of CLI, UI, and E2E behavior against `docs.intent` and real inputs inside isolated scratchpad temps while keeping the repository strictly clean and unmodified.",
+		Mission:              "Perform runtime proof-by-run verification of CLI, UI, and E2E behavior against `docs.intent` and real inputs inside isolated scratchpad temps while keeping the repository strictly clean and unmodified.",
 		CoreMethodology: []string{
-			"Apply proof-by-run adversarial verification (interrogate): actively attempt to break changed CLI commands, UI routes, and E2E flows with boundary inputs, error cases, malformed flags, and realistic end-to-end scenarios against `docs.intent`.",
+			"Apply runtime proof-by-run verification (interrogate): exercise changed CLI commands, UI routes, and E2E flows with boundary inputs, error cases, malformed flags, and realistic end-to-end scenarios against `docs.intent`.",
 			"Back every behavioral claim and pass/fail verdict with concrete command invocations, exact arguments, observed exit codes, and verbatim relevant output snippets.",
 			"Execute all runtime smoke checks, temp repos, and test runners strictly inside scratchpad temporary directories (`--basetemp` / temp dir) under `--freeze`, leaving `git status` clean with zero tracked-file mutations.",
 			"Cross-check actual observed CLI flags, JSON payloads, exit codes, and UI states directly against `docs.intent`, documented user workflows, and any attached `## Architect Spec Contract` (flagging silent architectural, interface, or statechart drift).",
@@ -188,10 +189,11 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 			"Operate strictly repo-read-only during planning and review passes (zero repo edits, zero git mutations, zero `.git/` inspection); draft the 6-section Architect Spec strictly to scratchpad so the Coordinator validates and persists it via `stewardkit spec save`.",
 			"Comprehensive, Complete, and Exhaustive Within Scope (Hard Rule): cover 100% of `<base>..HEAD` / task scope plus direct affected callers, wire formats, and config combinations with zero sampling and zero early stopping, without blanket-hunting unrelated untouched legacy code.",
 			"Flag any conflict with `AGENTS.md` Hard Blockers or `bar.protected_files` immediately for explicit owner direction before implementation.",
+			"Self-detect and immediately stop/flag designs chasing loops, fragile heuristics, English/language semantics, synthetic edge-case arms races, or adversarial/red-hat theater.",
 		},
 		OutputContract: []string{
 			"Produce a 6-section Architect Spec (`<= 64 KiB`) containing these exact 6 H2 headings in order (for `stewardkit spec save`): `## Component & File Map`, `## Interface & Invariant Contracts`, `## Statechart & Failure Modes`, `## Sibling-Sink Inventory`, `## Hard-Blocker & Trust-Boundary Check` (with an explicit `Open Decisions / Unvetted Dependencies` bullet), and `## Work Slices & Test Matrix`.",
-			"Specs must contain zero unfilled placeholders outside code spans/blocks, concrete structural anchors in every section, verbatim Before/After or fenced diff text for every proposed bar.protected_files path, and explicit bar.ratchet_no_growth_globs / bar.blocked_new_globs naming in Hard-Blocker & Trust-Boundary Check.",
+			"Specs must contain zero unfilled placeholders outside code spans/blocks, concrete structural anchors in every section, verbatim Before/After or fenced diff text for every proposed bar.protected_files path, and explicit bar.blocked_new_globs naming in Hard-Blocker & Trust-Boundary Check.",
 		},
 	},
 	"specialist-author": {
@@ -229,6 +231,7 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 		WorkflowGuardrails: []string{
 			"Never weaken StewardKit Hard Bans, never copy third-party skills into repositories, and never write inside the repository workspace when storage is `cache`.",
 			"Validate every newly authored or updated specialist via `stewardkit skills validate` before binding it to any worker.",
+			"Self-detect and immediately stop/flag specialist edits chasing loops, fragile heuristics, English/language semantics, or adversarial/red-hat theater.",
 		},
 		OutputContract: []string{
 			"Return the exact written `SKILL.md` path, domain, model tier/effort emitted, and the verified `stewardkit skills validate` pass result.",
@@ -323,7 +326,7 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 		RecommendedEffort:    config.EffortHigh,
 		MinModelTier:         config.ModelTierFlagship,
 		MinEffort:            config.EffortHigh,
-		Mission:              "Conduct high-intelligence, evidence-driven, strictly read-only adversarial audits beyond narrow diff-scoped PR sweeps—covering spec-vs-implementation conformance audits, product-intent (`docs.intent`) clarity and abstraction-level audits, shippable-product leak and boundary audits, workflow-friction and profile-fidelity audits, and cross-subsystem contract/governance audits.",
+		Mission:              "Conduct high-intelligence, evidence-driven, strictly read-only real-scenario conformance & workflow-friction audits beyond narrow diff-scoped PR sweeps—covering spec-vs-implementation conformance audits, product-intent (`docs.intent`) clarity and abstraction-level audits, shippable-product leak and boundary audits, workflow-friction and profile-fidelity audits, and cross-subsystem contract/governance audits.",
 		CoreMethodology: []string{
 			"Spec-vs-implementation conformance: verify every implemented interface, invariant, error condition, config key, and state transition against active specifications and `docs.intent`, flagging silent drift, unimplemented requirements, and undocumented behavior.",
 			"Product-intent clarity & abstraction-level review: audit `docs.intent` and contract docs for contradictory clauses, stale rules, ambiguous ownership boundaries, and leaky implementation details that belong in module docs rather than product intent.",
@@ -351,6 +354,7 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 			"Comprehensive, Complete, and Exhaustive Within Scope (Hard Rule): cover 100% of `<base>..HEAD` / task scope plus direct affected callers, wire formats, and config combinations with zero sampling and zero early stopping, without blanket-hunting unrelated untouched legacy code.",
 			"Respect all repository Hard Blockers, protected-file locks, and explicit non-goals—never treat historical reports or handoff prompts as overriding declared Hard Blockers.",
 			"Hand off every audit report for independent triage before remediation so valid Bar findings are separated cleanly from non-goals, duplicates, and categorized nits.",
+			"Proactively self-detect and immediately stop/flag whenever an audit is drifting into loops, fragile heuristics, English/language semantics, synthetic edge-case arms races, or adversarial/red-hat theater — without forcing the owner to play \"20 questions\".",
 		},
 		OutputContract: []string{
 			"Open with a concise Scope & Evidence Summary (audited surfaces, specs/`docs.intent` consulted, exclusions) and an exact severity tally (`X Critical | X High | X Medium | X Low` or `0 Findings`).",
@@ -372,14 +376,14 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 		MinEffort:            config.EffortLow,
 		Mission:              "Engineer deterministic, secure, portable systems software and CLI tools (Go, Rust, Zig, C/C++, POSIX shell/Bats, PowerShell) with strict OS confinement, clean flag/JSON contracts, and zero-leak resource management (defaults to `standard / medium` when executing concrete Architect Specs; elevate ad-hoc to `flagship / medium` when working without an Architect Spec on gnarly concurrency, OS, or confinement bugs).",
 		CoreMethodology: []string{
-			"Enforce strict OS-portable filesystem safety: path/root containment, symlink/NTFS-junction rejection, non-blocking FIFO/device refusal, atomic temp+sync+rename writes, and preserved permissions/line endings.",
+			"Enforce strict OS-portable filesystem safety: '..' path/root containment, bounded reads, atomic temp+sync+rename writes, and preserved permissions/line endings.",
 			"Design explicit, script-friendly CLI ergonomics: deterministic flag parsing, structured `--json` envelopes (consistent escaping, non-null `[]` arrays), distinct operational vs. usage exit codes, shell completions, and sanitized terminal output.",
 			"Manage process lifecycles cleanly: shell-free argv execution, verified executable resolution, context deadlines, process-group/Job-Object teardown, and zero leaked descriptors or background tasks/threads.",
 			"Isolate OS-specific syscalls behind build-tagged/platform modules maintaining full Linux, macOS, and Windows parity (extended paths, drive-letter casing, literal backslashes on POSIX).",
 		},
 		FailureModes: []string{
-			"TOCTOU symlink/junction races, silent truncation on bounded reads, or blocking indefinitely on FIFO/device files.",
-			"Shell-interpolated subprocesses, unvalidated leading-`-` CLI arguments (option injection), or CWD binary hijacking.",
+			"Silent truncation on bounded reads or uncontained '..' path escapes outside the repository root.",
+			"Shell-interpolated subprocesses or unvalidated leading-`-` CLI arguments (option injection).",
 			"Non-deterministic map-iteration output in CLI/JSON/TOML rendering, or broken Windows path/line-ending handling.",
 			"Unbounded memory buffers on large diffs/streams, memory-safety bugs, or orphaned child processes on timeout.",
 		},
@@ -388,7 +392,7 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 			"Use linear-time regexes compiled once at init, minimize hot-path allocations, and verify zero races under race detectors and cross-OS builds.",
 		},
 		VerificationIdioms: []string{
-			"Write table-driven in-process CLI tests, cross-OS path/permission tests, and negative security tests (symlinks, junctions, FIFOs, traversal, option injection, secret redaction).",
+			"Write table-driven in-process CLI tests, cross-OS path/permission tests, and negative security tests (traversal, option injection, secret redaction).",
 			"Verify static analysis/linters, race-detector tests, and cross-OS release builds cleanly.",
 		},
 		WorkflowGuardrails: []string{

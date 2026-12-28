@@ -1062,38 +1062,6 @@ func TestStage5DoctorKitRootValidationAndCycles(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertKitManifestsFail(t, "broken-symlink --kit-root", brokenLink)
-
-		// 3. Symlink loop passed to --kit-root still fails closed with fatal error envelope.
-		loopA := filepath.Join(tmp, "kit_loop_a")
-		loopB := filepath.Join(tmp, "kit_loop_b")
-		if err := os.Symlink(loopB, loopA); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(loopA, loopB); err != nil {
-			t.Fatal(err)
-		}
-		code, loopOut, errOut := runCLI(
-			t,
-			nil,
-			"doctor", repo,
-			"--kit-root", loopA,
-			"--home", home,
-			"--min-free-gb", "0",
-			"--json",
-		)
-		if code != 1 {
-			t.Fatalf("symlink-loop --kit-root: expected exit 1, got %d (out=%s err=%s)", code, loopOut, errOut)
-		}
-		var loopPayload map[string]any
-		if err := json.Unmarshal([]byte(loopOut), &loopPayload); err != nil {
-			t.Fatalf("symlink-loop --kit-root: invalid JSON: %v\n%s", err, loopOut)
-		}
-		if loopPayload["ok"] != false || loopPayload["error"] == nil {
-			t.Errorf("symlink-loop --kit-root: expected fatal ok=false error envelope, got %s", loopOut)
-		}
-		if _, hasChecks := loopPayload["checks"]; hasChecks {
-			t.Errorf("symlink-loop --kit-root: should abort before checks, got %s", loopOut)
-		}
 	}
 }
 

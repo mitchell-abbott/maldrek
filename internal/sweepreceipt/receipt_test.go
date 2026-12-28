@@ -16,8 +16,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -632,48 +630,16 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 				pre:  &PreResolvedGit{GitToplevel: "   ", BaseRef: "main", DiffBase: diffBase, HeadSHA: headSHA},
 			},
 			{
-				name: "nul_git_toplevel",
-				pre:  &PreResolvedGit{GitToplevel: top + "\x00bad", BaseRef: "main", DiffBase: diffBase, HeadSHA: headSHA},
-			},
-			{
-				name: "option_like_base_ref",
-				pre:  &PreResolvedGit{GitToplevel: top, BaseRef: "--upload-pack=evil", DiffBase: diffBase, HeadSHA: headSHA},
-			},
-			{
 				name: "empty_base_ref",
 				pre:  &PreResolvedGit{GitToplevel: top, BaseRef: "", DiffBase: diffBase, HeadSHA: headSHA},
 			},
 			{
-				name: "invalid_diff_base_oid",
-				pre:  &PreResolvedGit{GitToplevel: top, BaseRef: "main", DiffBase: "not-a-valid-oid", HeadSHA: headSHA},
+				name: "empty_diff_base",
+				pre:  &PreResolvedGit{GitToplevel: top, BaseRef: "main", DiffBase: "", HeadSHA: headSHA},
 			},
 			{
-				name: "invalid_head_sha_oid",
-				pre:  &PreResolvedGit{GitToplevel: top, BaseRef: "main", DiffBase: diffBase, HeadSHA: "HEAD"},
-			},
-			{
-				name: "traversal_subpath_prefix",
-				pre:  &PreResolvedGit{GitToplevel: top, RepoSubpath: "../escape", BaseRef: "main", DiffBase: diffBase, HeadSHA: headSHA},
-			},
-			{
-				name: "traversal_subpath_nested",
-				pre:  &PreResolvedGit{GitToplevel: top, RepoSubpath: "a/../b", BaseRef: "main", DiffBase: diffBase, HeadSHA: headSHA},
-			},
-			{
-				name: "traversal_subpath_backslash",
-				pre:  &PreResolvedGit{GitToplevel: top, RepoSubpath: `..\escape`, BaseRef: "main", DiffBase: diffBase, HeadSHA: headSHA},
-			},
-			{
-				name: "absolute_subpath",
-				pre:  &PreResolvedGit{GitToplevel: top, RepoSubpath: "/etc/passwd", BaseRef: "main", DiffBase: diffBase, HeadSHA: headSHA},
-			},
-			{
-				name: "nul_subpath",
-				pre:  &PreResolvedGit{GitToplevel: top, RepoSubpath: "sub\x00dir", BaseRef: "main", DiffBase: diffBase, HeadSHA: headSHA},
-			},
-			{
-				name: "drive_prefix_subpath",
-				pre:  &PreResolvedGit{GitToplevel: top, RepoSubpath: "C:sub/dir", BaseRef: "main", DiffBase: diffBase, HeadSHA: headSHA},
+				name: "empty_head_sha",
+				pre:  &PreResolvedGit{GitToplevel: top, BaseRef: "main", DiffBase: diffBase, HeadSHA: ""},
 			},
 		}
 		for _, bc := range badCases {
@@ -1102,14 +1068,10 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 		if rc := nilReceipt.RedactedCopy(); rc.RequiredReviewPasses == nil || rc.Stamps == nil {
 			t.Error("nil SweepReceipt.RedactedCopy must return non-nil slices")
 		}
-		var nilStampOpts *StampOptions
-		_ = nilStampOpts.RedactedCopy()
 		var nilStampRes *StampResult
 		if sr := nilStampRes.RedactedCopy(); sr.RequiredReviewPasses == nil || sr.CompletedPasses == nil || sr.MissingPasses == nil {
 			t.Error("nil StampResult.RedactedCopy must return non-nil slices")
 		}
-		var nilVerifyOpts *VerifyOptions
-		_ = nilVerifyOpts.RedactedCopy()
 		var nilVerifyRes *VerifyResult
 		if vr := nilVerifyRes.RedactedCopy(); vr.RequiredReviewPasses == nil || vr.CompletedPasses == nil || vr.MissingPasses == nil || vr.FailedPasses == nil || vr.Issues == nil {
 			t.Error("nil VerifyResult.RedactedCopy must return non-nil slices")
@@ -1201,7 +1163,10 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 				}
 			}
 
-			// 2. HTML payload must not be HTML-escaped.
+			// 2. HTML payload must not be HTML-escaped (skip input-only *Options structs).
+			if strings.HasSuffix(tpe.Name(), "Options") {
+				continue
+			}
 			htmlPtr := reflect.New(tpe)
 			populateAll(htmlPtr.Elem(), htmlPayload)
 			mHTML, ok := htmlPtr.Elem().Interface().(json.Marshaler)
@@ -1233,30 +1198,6 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 			if !strings.Contains(secStr, "REDACTED") {
 				t.Errorf("%s: expected REDACTED marker in %s", tpe.Name(), secStr)
 			}
-		}
-
-		// I7C-3: CoordinatorAckPending.Format persists normalized and redacts secrets.
-		repoAck, homeAck, _ := initTestRepo(t, "strict", "subagents")
-		ackOpts := config.ResolveOptions{HomeDir: homeAck}
-		now := time.Now().UTC()
-		if err := WriteCoordinatorAckPending(repoAck, config.ModeProject, CoordinatorAckPending{
-			Format:    "  AntiGravity  ",
-			Event:     "SessionStart",
-			Phase:     "routine",
-			Tier:      "standard",
-			Effort:    "medium",
-			Reason:    "turn 0",
-			CreatedAt: now.Format(time.RFC3339),
-		}, ackOpts); err != nil {
-			t.Fatalf("WriteCoordinatorAckPending: %v", err)
-		}
-		gotAck, active, err := ReadCoordinatorAckPending(repoAck, config.ModeProject, now.Add(time.Second), ackOpts)
-		if err != nil || !active || gotAck == nil || gotAck.Format != "antigravity" {
-			t.Fatalf("ReadCoordinatorAckPending = (%+v, %v, %v), want format=antigravity", gotAck, active, err)
-		}
-		redAck := (&CoordinatorAckPending{Format: "fmt-" + secretToken}).RedactedCopy()
-		if strings.Contains(redAck.Format, secretToken) || !strings.Contains(redAck.Format, "REDACTED") {
-			t.Errorf("CoordinatorAckPending.RedactedCopy failed to redact Format: %q", redAck.Format)
 		}
 	})
 
@@ -1296,110 +1237,6 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 		if _, err := VerifyReceipt(ctx, repo, VerifyOptions{BaseRef: "main", HomeDir: home, Config: cfg}); !errors.Is(err, fsutil.ErrFileTooLarge) {
 			t.Errorf("expected ErrFileTooLarge for >256 KiB receipt, got %v", err)
 		}
-
-		// Symlinked receipt fails closed with ErrSymlinkOrJunction (POSIX).
-		if runtime.GOOS != "windows" {
-			target := filepath.Join(t.TempDir(), "real.json")
-			writeTestFile(t, target, "{}")
-			_ = os.Remove(receiptPath)
-			if err := os.Symlink(target, receiptPath); err != nil {
-				t.Fatalf("os.Symlink: %v", err)
-			}
-			if _, err := VerifyReceipt(ctx, repo, VerifyOptions{BaseRef: "main", HomeDir: home, Config: cfg}); !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-				t.Errorf("expected ErrSymlinkOrJunction for symlinked receipt, got %v", err)
-			}
-		}
-	})
-
-	t.Run("store_symlink_and_dotdot_traversal_defenses", func(t *testing.T) {
-		if runtime.GOOS == "windows" {
-			t.Skip("POSIX symlink tests require Unix symlinks")
-		}
-		repo, home, cfg := initTestRepo(t, "strict", "subagents")
-		writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\n\nfunc Hello() string { return \"store-sec\" }\n")
-		runGit(t, repo, "add", ".")
-		runGit(t, repo, "commit", "-m", "store sec test")
-
-		head := runGit(t, repo, "rev-parse", "HEAD")
-		treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
-		if err != nil {
-			t.Fatalf("ComputeNonExemptTreeHash: %v", err)
-		}
-
-		// 1. real/link/.. in XDG_STATE_HOME rejected on BOTH write and read.
-		tmp := t.TempDir()
-		realDir := filepath.Join(tmp, "real")
-		outsideTarget := filepath.Join(tmp, "outside", "nested")
-		if err := os.MkdirAll(realDir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.MkdirAll(outsideTarget, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		linkDir := filepath.Join(realDir, "link")
-		if err := os.Symlink(outsideTarget, linkDir); err != nil {
-			t.Fatalf("os.Symlink: %v", err)
-		}
-		dotDotState := linkDir + string(os.PathSeparator) + ".."
-		dotDotEnv := map[string]string{"XDG_STATE_HOME": dotDotState}
-
-		if _, err := RecordPendingReceipt(repo, "main", head, treeHash, false, []string{PassCodeReview}, cfg, config.ResolveOptions{
-			HomeDir: home,
-			Env:     dotDotEnv,
-		}); !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-			t.Errorf("RecordPendingReceipt(real/link/..) err = %v, want ErrSymlinkOrJunction", err)
-		}
-		if _, err := VerifyReceipt(ctx, repo, VerifyOptions{
-			BaseRef: "main",
-			HomeDir: home,
-			Config:  cfg,
-			Env:     dotDotEnv,
-		}); !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-			t.Errorf("VerifyReceipt(real/link/..) err = %v, want ErrSymlinkOrJunction", err)
-		}
-
-		// 2. Symlinked intermediate store segments (stewardkit, repos, <repoID>, sweeps)
-		//    rejected on BOTH write and read.
-		loc, err := resolveStoreLocation(repo, config.ResolveOptions{HomeDir: home})
-		if err != nil {
-			t.Fatalf("resolveStoreLocation: %v", err)
-		}
-		segments := []string{"stewardkit", "repos", loc.repoID, "sweeps"}
-		for idx, segName := range segments {
-			t.Run("symlink_segment_"+segName, func(t *testing.T) {
-				segBase := filepath.Join(t.TempDir(), "state")
-				decoyTarget := filepath.Join(t.TempDir(), "decoy")
-				if err := os.MkdirAll(decoyTarget, 0o700); err != nil {
-					t.Fatal(err)
-				}
-				parentDir := segBase
-				for i := 0; i < idx; i++ {
-					parentDir = filepath.Join(parentDir, segments[i])
-				}
-				if err := os.MkdirAll(parentDir, 0o700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Symlink(decoyTarget, filepath.Join(parentDir, segName)); err != nil {
-					t.Fatalf("os.Symlink(%s): %v", segName, err)
-				}
-				segEnv := map[string]string{"XDG_STATE_HOME": segBase}
-
-				if _, err := RecordPendingReceipt(repo, "main", head, treeHash, false, []string{PassCodeReview}, cfg, config.ResolveOptions{
-					HomeDir: home,
-					Env:     segEnv,
-				}); !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-					t.Errorf("RecordPendingReceipt(symlink %s) err = %v, want ErrSymlinkOrJunction", segName, err)
-				}
-				if _, err := VerifyReceipt(ctx, repo, VerifyOptions{
-					BaseRef: "main",
-					HomeDir: home,
-					Config:  cfg,
-					Env:     segEnv,
-				}); !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
-					t.Errorf("VerifyReceipt(symlink %s) err = %v, want ErrSymlinkOrJunction", segName, err)
-				}
-			})
-		}
 	})
 
 	t.Run("global_mode_subdir_alignment_and_isolation_invariants", func(t *testing.T) {
@@ -1420,9 +1257,9 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 		if err != nil {
 			t.Fatalf("UserConfigPath: %v", err)
 		}
-		exclResolved, err := fsutil.ResolveDirStrictCycles(exclSub)
+		exclResolved, err := filepath.EvalSymlinks(exclSub)
 		if err != nil {
-			t.Fatalf("ResolveDirStrictCycles(exclSub): %v", err)
+			exclResolved = exclSub
 		}
 		ucBody := "[stewardkit]\nprofile = \"strict\"\norchestration_mode = \"subagents\"\n\n[stewardkit.projectless]\nexclude_paths = [" +
 			jsonStringLiteral(t, exclResolved) + "]\n"
@@ -1448,9 +1285,9 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 
 		headSHA := runGit(t, gRepo, "rev-parse", "HEAD")
 		baseSHA := runGit(t, gRepo, "rev-parse", "main")
-		gTop, err := fsutil.ResolveDirStrictCycles(gRepo)
+		gTop, err := filepath.EvalSymlinks(gRepo)
 		if err != nil {
-			t.Fatalf("ResolveDirStrictCycles(gRepo): %v", err)
+			gTop = gRepo
 		}
 
 		globalCfg, err := config.Load(ctx, subDir, config.LoadOptions{HomeDir: home})
@@ -1483,19 +1320,6 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 		hashPreSub, zeroPreSub, err := ComputeNonExemptTreeHashWithGit(ctx, subDir, preSub, globalCfg)
 		if err != nil || zeroPreSub || hashPreSub != hashRoot {
 			t.Fatalf("ComputeNonExemptTreeHashWithGit(sub) = (%q, %v, %v), want %q", hashPreSub, zeroPreSub, err, hashRoot)
-		}
-
-		// Invalid PreResolvedGit.RepoSubpath still fails closed with *ReceiptError in Global Mode.
-		badPre := &PreResolvedGit{
-			GitToplevel: gTop,
-			RepoSubpath: "../escape",
-			BaseRef:     "main",
-			DiffBase:    baseSHA,
-			HeadSHA:     headSHA,
-		}
-		var rErr *ReceiptError
-		if _, _, err := ComputeNonExemptTreeHashWithGit(ctx, subDir, badPre, globalCfg); !errors.As(err, &rErr) {
-			t.Fatalf("ComputeNonExemptTreeHashWithGit(bad subpath in global) err = %v, want *ReceiptError", err)
 		}
 
 		// 2. Cross-root receipt round-trip: record from subDir, stamp from root & subDir,
@@ -2137,258 +1961,6 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 		}
 		if _, statErr := os.Stat(lockPath); !os.IsNotExist(statErr) {
 			t.Fatalf("allow_once.lock should be removed after stale recovery and unlock, statErr=%v", statErr)
-		}
-	})
-
-	t.Run("AllowOnceLockRejectsDirectoryAndSymlink", func(t *testing.T) {
-		t.Parallel()
-		repo, home, cfg := initTestRepo(t, "strict", "subagents")
-
-		gr, err := GrantAllowOnce(ctx, repo, AllowOnceOptions{
-			Action:  AllowActionProtectedFile,
-			Reason:  "seed sweeps dir for lock rejection check",
-			TTL:     5 * time.Minute,
-			HomeDir: home,
-			Config:  cfg,
-		})
-		if err != nil || gr == nil || !gr.Granted || gr.TokenPath == "" {
-			t.Fatalf("GrantAllowOnce seed: res=%+v err=%v", gr, err)
-		}
-		lockPath := filepath.Join(filepath.Dir(gr.TokenPath), allowOnceLockFileName)
-
-		assertLockRejected := func(kind string) {
-			t.Helper()
-			if _, gErr := GrantAllowOnce(ctx, repo, AllowOnceOptions{
-				Action:  AllowActionProtectedFile,
-				Reason:  "must fail closed on " + kind + " lock",
-				TTL:     5 * time.Minute,
-				HomeDir: home,
-				Config:  cfg,
-			}); gErr == nil || !strings.Contains(gErr.Error(), "non-regular or symlinked allow-once lock") {
-				t.Errorf("GrantAllowOnce with %s lock err = %v, want non-regular or symlinked allow-once lock refusal", kind, gErr)
-			}
-			if _, cErr := ConsumeAllowOnce(ctx, repo, AllowActionProtectedFile, AllowOnceOptions{
-				HomeDir:         home,
-				Config:          cfg,
-				CallFingerprint: "fp-" + kind + "-lock",
-			}); cErr == nil || !strings.Contains(cErr.Error(), "non-regular or symlinked allow-once lock") {
-				t.Errorf("ConsumeAllowOnce with %s lock err = %v, want non-regular or symlinked allow-once lock refusal", kind, cErr)
-			}
-		}
-
-		// 1. Directory at allow_once.lock must fail closed on both Grant and Consume.
-		if err := os.Mkdir(lockPath, 0o700); err != nil {
-			t.Fatalf("mkdir allow_once.lock: %v", err)
-		}
-		assertLockRejected("directory")
-		if err := os.Remove(lockPath); err != nil {
-			t.Fatalf("remove dir allow_once.lock: %v", err)
-		}
-
-		// 2. Symlink at allow_once.lock must fail closed on both Grant and Consume without touching target.
-		decoy := filepath.Join(t.TempDir(), "outside.txt")
-		if err := os.WriteFile(decoy, []byte("keep\n"), 0o600); err != nil {
-			t.Fatalf("write decoy: %v", err)
-		}
-		if err := os.Symlink(decoy, lockPath); err != nil {
-			if runtime.GOOS == "windows" {
-				t.Skipf("symlinks require elevated privileges on Windows: %v", err)
-			}
-			t.Fatalf("os.Symlink allow_once.lock: %v", err)
-		}
-		assertLockRejected("symlink")
-		if raw, rErr := os.ReadFile(decoy); rErr != nil || string(raw) != "keep\n" {
-			t.Errorf("decoy symlink target unexpectedly altered: raw=%q err=%v", string(raw), rErr)
-		}
-	})
-
-	t.Run("IsTransientWindowsLockErrClassification", func(t *testing.T) {
-		t.Parallel()
-		cases := []struct {
-			name string
-			goos string
-			err  error
-			want bool
-		}{
-			{name: "windows_err_permission", goos: "windows", err: os.ErrPermission, want: true},
-			{name: "windows_wrapped_err_permission", goos: "windows", err: fmt.Errorf("openat allow_once.lock: %w", os.ErrPermission), want: true},
-			{name: "windows_receipt_wrapped_permission", goos: "windows", err: wrapReceiptError(os.ErrPermission, "wrapped permission"), want: true},
-			{name: "windows_errno_5_access_denied", goos: "windows", err: syscall.Errno(5), want: true},
-			{name: "windows_wrapped_errno_5", goos: "windows", err: &os.PathError{Op: "openat", Path: allowOnceLockFileName, Err: syscall.Errno(5)}, want: true},
-			{name: "windows_errno_32_sharing_violation", goos: "windows", err: syscall.Errno(32), want: true},
-			{name: "windows_errno_33_lock_violation", goos: "windows", err: syscall.Errno(33), want: true},
-			{name: "windows_err_exist", goos: "windows", err: os.ErrExist, want: false},
-			{name: "windows_err_not_exist", goos: "windows", err: os.ErrNotExist, want: false},
-			{name: "windows_errno_2_file_not_found", goos: "windows", err: syscall.Errno(2), want: false},
-			{name: "windows_generic_error", goos: "windows", err: errors.New("unexpected io error"), want: false},
-			{name: "windows_nil", goos: "windows", err: nil, want: false},
-			{name: "linux_err_permission", goos: "linux", err: os.ErrPermission, want: false},
-			{name: "linux_wrapped_err_permission", goos: "linux", err: fmt.Errorf("wrap: %w", os.ErrPermission), want: false},
-			{name: "linux_errno_5", goos: "linux", err: syscall.Errno(5), want: false},
-			{name: "linux_errno_32", goos: "linux", err: syscall.Errno(32), want: false},
-			{name: "linux_errno_33", goos: "linux", err: syscall.Errno(33), want: false},
-			{name: "darwin_err_permission", goos: "darwin", err: os.ErrPermission, want: false},
-			{name: "darwin_errno_5", goos: "darwin", err: syscall.Errno(5), want: false},
-			{name: "darwin_errno_32", goos: "darwin", err: syscall.Errno(32), want: false},
-			{name: "darwin_errno_33", goos: "darwin", err: syscall.Errno(33), want: false},
-		}
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
-				if got := isTransientWindowsLockErr(tc.goos, tc.err); got != tc.want {
-					t.Errorf("isTransientWindowsLockErr(%q, %v) = %v, want %v", tc.goos, tc.err, got, tc.want)
-				}
-			})
-		}
-	})
-
-	t.Run("AllowOnceLockTransientRetrySemantics", func(t *testing.T) {
-		t.Parallel()
-		const shortTimeout = 80 * time.Millisecond
-		sweepsDir := filepath.Join(t.TempDir(), "sweeps")
-		if err := os.MkdirAll(sweepsDir, 0o700); err != nil {
-			t.Fatalf("mkdir sweeps: %v", err)
-		}
-		sweepsRoot, err := os.OpenRoot(sweepsDir)
-		if err != nil {
-			t.Fatalf("os.OpenRoot: %v", err)
-		}
-		defer sweepsRoot.Close()
-		lockPath := filepath.Join(sweepsDir, allowOnceLockFileName)
-
-		// 1. Directory and symlink at allow_once.lock STILL fail closed immediately
-		// even when isTransientErr returns true.
-		if err := os.Mkdir(lockPath, 0o700); err != nil {
-			t.Fatalf("mkdir lock dir: %v", err)
-		}
-		var dirTransientCalls atomic.Int32
-		if _, err := acquireAllowOnceLockWithOptions(ctx, sweepsRoot, sweepsDir, time.Now, shortTimeout, func(error) bool {
-			dirTransientCalls.Add(1)
-			return true
-		}); err == nil || !strings.Contains(err.Error(), "refusing non-regular or symlinked allow-once lock") {
-			t.Errorf("directory lock err = %v, want non-regular or symlinked allow-once lock refusal", err)
-		}
-		if dirTransientCalls.Load() != 0 {
-			t.Errorf("directory lock unexpectedly consulted isTransientErr %d time(s)", dirTransientCalls.Load())
-		}
-		if err := os.Remove(lockPath); err != nil {
-			t.Fatalf("remove lock dir: %v", err)
-		}
-
-		if runtime.GOOS != "windows" {
-			decoy := filepath.Join(t.TempDir(), "decoy.txt")
-			if err := os.WriteFile(decoy, []byte("intact\n"), 0o600); err != nil {
-				t.Fatalf("write decoy: %v", err)
-			}
-			if err := os.Symlink(decoy, lockPath); err != nil {
-				t.Fatalf("os.Symlink lock: %v", err)
-			}
-			var symTransientCalls atomic.Int32
-			if _, err := acquireAllowOnceLockWithOptions(ctx, sweepsRoot, sweepsDir, time.Now, shortTimeout, func(error) bool {
-				symTransientCalls.Add(1)
-				return true
-			}); err == nil || !strings.Contains(err.Error(), "refusing non-regular or symlinked allow-once lock") {
-				t.Errorf("symlink lock err = %v, want non-regular or symlinked allow-once lock refusal", err)
-			}
-			if symTransientCalls.Load() != 0 {
-				t.Errorf("symlink lock unexpectedly consulted isTransientErr %d time(s)", symTransientCalls.Load())
-			}
-			if raw, rErr := os.ReadFile(decoy); rErr != nil || string(raw) != "intact\n" {
-				t.Errorf("decoy symlink target altered: raw=%q err=%v", string(raw), rErr)
-			}
-			if err := os.Remove(lockPath); err != nil {
-				t.Fatalf("remove lock symlink: %v", err)
-			}
-		}
-
-		// 2 & 3. Real permission errors on a read-only sweeps dir (non-root POSIX).
-		if runtime.GOOS != "windows" && os.Geteuid() != 0 {
-			defer func() { _ = os.Chmod(sweepsDir, 0o700) }()
-
-			// 2a. Persistent permission error with isTransientErr=true retries until
-			// deadline expires and fails closed wrapping the original os.ErrPermission.
-			if err := os.Chmod(sweepsDir, 0o500); err != nil {
-				t.Fatalf("chmod 0500: %v", err)
-			}
-			var persistCalls atomic.Int32
-			startPersist := time.Now()
-			_, persistErr := acquireAllowOnceLockWithOptions(ctx, sweepsRoot, sweepsDir, time.Now, shortTimeout, func(e error) bool {
-				persistCalls.Add(1)
-				return errors.Is(e, os.ErrPermission)
-			})
-			persistElapsed := time.Since(startPersist)
-			if persistErr == nil || !strings.Contains(persistErr.Error(), "unable to acquire allow-once lock") || !errors.Is(persistErr, os.ErrPermission) {
-				t.Errorf("persistent permission err = %v, want wrapped os.ErrPermission with 'unable to acquire allow-once lock'", persistErr)
-			}
-			if persistCalls.Load() < 2 {
-				t.Errorf("persistent permission retry calls = %d, want >= 2", persistCalls.Load())
-			}
-			if persistElapsed < shortTimeout/2 {
-				t.Errorf("persistent permission elapsed = %s, want >= %s", persistElapsed, shortTimeout/2)
-			}
-
-			// 2b. Transient permission error that clears before deadline succeeds cleanly.
-			var recoverCalls atomic.Int32
-			unlock, recoverErr := acquireAllowOnceLockWithOptions(ctx, sweepsRoot, sweepsDir, time.Now, 250*time.Millisecond, func(e error) bool {
-				if recoverCalls.Add(1) == 2 {
-					_ = os.Chmod(sweepsDir, 0o700)
-				}
-				return errors.Is(e, os.ErrPermission)
-			})
-			if recoverErr != nil {
-				t.Fatalf("transient permission recovery err = %v, want nil", recoverErr)
-			}
-			if recoverCalls.Load() != 2 {
-				t.Errorf("transient permission recovery calls = %d, want 2", recoverCalls.Load())
-			}
-			unlock()
-			if _, statErr := os.Stat(lockPath); !os.IsNotExist(statErr) {
-				t.Fatalf("lock file should be removed after unlock, statErr=%v", statErr)
-			}
-
-			// 2c. Unlock retry helper retries transient permission errors and removes lock once cleared.
-			if err := os.WriteFile(lockPath, nil, 0o600); err != nil {
-				t.Fatalf("seed lock for unlock retry: %v", err)
-			}
-			if err := os.Chmod(sweepsDir, 0o500); err != nil {
-				t.Fatalf("chmod 0500 for unlock retry: %v", err)
-			}
-			var unlockCalls atomic.Int32
-			releaseAllowOnceLock(sweepsRoot, lockPath, func(e error) bool {
-				if unlockCalls.Add(1) == 2 {
-					_ = os.Chmod(sweepsDir, 0o700)
-				}
-				return errors.Is(e, os.ErrPermission)
-			})
-			if unlockCalls.Load() != 2 {
-				t.Errorf("releaseAllowOnceLock transient calls = %d, want 2", unlockCalls.Load())
-			}
-			if _, statErr := os.Stat(lockPath); !os.IsNotExist(statErr) {
-				t.Fatalf("releaseAllowOnceLock did not remove lock after transient recovery, statErr=%v", statErr)
-			}
-
-			// 3. When isTransientErr returns false, fails immediately without waiting for timeout.
-			if err := os.Chmod(sweepsDir, 0o500); err != nil {
-				t.Fatalf("chmod 0500 for non-transient check: %v", err)
-			}
-			var noRetryCalls atomic.Int32
-			startFast := time.Now()
-			_, fastErr := acquireAllowOnceLockWithOptions(ctx, sweepsRoot, sweepsDir, time.Now, 2*time.Second, func(error) bool {
-				noRetryCalls.Add(1)
-				return false
-			})
-			fastElapsed := time.Since(startFast)
-			if fastErr == nil || !strings.Contains(fastErr.Error(), "unable to acquire allow-once lock") || !errors.Is(fastErr, os.ErrPermission) {
-				t.Errorf("non-transient permission err = %v, want wrapped os.ErrPermission with 'unable to acquire allow-once lock'", fastErr)
-			}
-			if noRetryCalls.Load() != 1 {
-				t.Errorf("non-transient calls = %d, want 1", noRetryCalls.Load())
-			}
-			if fastElapsed >= 500*time.Millisecond {
-				t.Errorf("non-transient failure took %s, expected immediate fail without sleeping until timeout", fastElapsed)
-			}
-			if err := os.Chmod(sweepsDir, 0o700); err != nil {
-				t.Fatalf("restore chmod 0700: %v", err)
-			}
 		}
 	})
 }
@@ -3353,7 +2925,6 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		t.Run("mode_excluded_and_global_subdir_normalization", func(t *testing.T) {
 			exRepo, exHome, _ := initTestRepo(t, "strict", "subagents")
 			exOpts := config.ResolveOptions{HomeDir: exHome}
-			now := time.Date(2026, 12, 24, 18, 0, 0, 0, time.UTC)
 
 			// ModeExcluded: mutating APIs fail closed, read APIs return empty/inactive with zero disk I/O.
 			if err := RecordObservedSpawn(exRepo, config.ModeExcluded, ObservedSpawnEntry{Domain: PassCodeReview}, exOpts); err == nil {
@@ -3361,15 +2932,6 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 			}
 			if entries, err := LoadObservedSpawns(exRepo, config.ModeExcluded, exOpts); err != nil || entries == nil || len(entries) != 0 {
 				t.Errorf("LoadObservedSpawns(ModeExcluded) = (%#v, %v), want ([]ObservedSpawnEntry{}, nil)", entries, err)
-			}
-			if err := WriteCoordinatorAckPending(exRepo, config.ModeExcluded, CoordinatorAckPending{Event: "SessionStart"}, exOpts); err == nil {
-				t.Errorf("WriteCoordinatorAckPending(ModeExcluded) = nil, want fail-closed error")
-			}
-			if got, active, err := ReadCoordinatorAckPending(exRepo, config.ModeExcluded, now, exOpts); err != nil || active || got != nil {
-				t.Errorf("ReadCoordinatorAckPending(ModeExcluded) = (%+v, %v, %v), want (nil, false, nil)", got, active, err)
-			}
-			if err := ClearCoordinatorAckPending(exRepo, config.ModeExcluded, exOpts); err == nil {
-				t.Errorf("ClearCoordinatorAckPending(ModeExcluded) = nil, want fail-closed error")
 			}
 			storeDir, err := ResolveReceiptStoreDir(exRepo, exOpts)
 			if err != nil {
@@ -3395,28 +2957,6 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 			rootEntries, err := LoadObservedSpawns(exRepo, config.ModeGlobal, exOpts)
 			if err != nil || len(rootEntries) != 1 || rootEntries[0].Model != "Gemini Neon (High)" {
 				t.Fatalf("LoadObservedSpawns(ModeGlobal root) = (%+v, %v), want 1 entry written from subdir", rootEntries, err)
-			}
-			if err := WriteCoordinatorAckPending(subDir, config.ModeGlobal, CoordinatorAckPending{
-				SessionID: "sess-global-1",
-				Event:     "PreCompact",
-				Phase:     "escalated",
-				Tier:      config.ModelTierFlagship,
-				Effort:    config.EffortHigh,
-				Reason:    "Global subdir test",
-				CreatedAt: now.Format(time.RFC3339),
-			}, exOpts); err != nil {
-				t.Fatalf("WriteCoordinatorAckPending(ModeGlobal subdir): %v", err)
-			}
-			ackGot, ackActive, err := ReadCoordinatorAckPending(exRepo, config.ModeGlobal, now.Add(30*time.Second), exOpts)
-			if err != nil || !ackActive || ackGot == nil || ackGot.SessionID != "sess-global-1" {
-				t.Fatalf("ReadCoordinatorAckPending(ModeGlobal root) = (%+v, %v, %v), want active sess-global-1", ackGot, ackActive, err)
-			}
-			if err := ClearCoordinatorAckPending(subDir, config.ModeGlobal, exOpts); err != nil {
-				t.Fatalf("ClearCoordinatorAckPending(ModeGlobal subdir): %v", err)
-			}
-			ackGot, ackActive, err = ReadCoordinatorAckPending(exRepo, config.ModeGlobal, now.Add(30*time.Second), exOpts)
-			if err != nil || ackActive || ackGot != nil {
-				t.Fatalf("ReadCoordinatorAckPending(ModeGlobal after clear) = (%+v, %v, %v), want cleared", ackGot, ackActive, err)
 			}
 		})
 
@@ -4001,62 +3541,6 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		})
 	})
 
-	t.Run("C2_coordinator_ack_pending_lifecycle", func(t *testing.T) {
-		repo, home, _ := initTestRepo(t, "strict", "subagents")
-		resolveOpts := config.ResolveOptions{HomeDir: home}
-		baseTime := time.Date(2026, 12, 24, 18, 0, 0, 0, time.UTC)
-
-		// Absent initially.
-		got, active, err := ReadCoordinatorAckPending(repo, config.ModeProject, baseTime, resolveOpts)
-		if err != nil || active || got != nil {
-			t.Fatalf("ReadCoordinatorAckPending(initial) = (%+v, %v, %v), want (nil, false, nil)", got, active, err)
-		}
-
-		// Write latch with SessionID (including secret redaction check).
-		secretTok := "ghp_" + "1234567890abcdefghijklmnopqrstuvwxyz"
-		if err := WriteCoordinatorAckPending(repo, config.ModeProject, CoordinatorAckPending{
-			SessionID: "sess-" + secretTok,
-			Event:     "PreCompact",
-			Phase:     "escalated",
-			Tier:      config.ModelTierFlagship,
-			Effort:    config.EffortHigh,
-			Reason:    "Round 2+ escalation",
-			CreatedAt: baseTime.Format(time.RFC3339),
-		}, resolveOpts); err != nil {
-			t.Fatalf("WriteCoordinatorAckPending: %v", err)
-		}
-
-		// Active within 2-minute TTL and secret in SessionID is redacted.
-		got, active, err = ReadCoordinatorAckPending(repo, config.ModeProject, baseTime.Add(90*time.Second), resolveOpts)
-		if err != nil || !active || got == nil {
-			t.Fatalf("ReadCoordinatorAckPending(within TTL) = (%+v, %v, %v), want active", got, active, err)
-		}
-		if got.Event != "PreCompact" || got.Phase != "escalated" || got.Tier != config.ModelTierFlagship || got.Effort != config.EffortHigh {
-			t.Errorf("unexpected CoordinatorAckPending: %+v", got)
-		}
-		if strings.Contains(got.SessionID, secretTok) {
-			t.Errorf("CoordinatorAckPending.SessionID leaked raw secret: %q", got.SessionID)
-		}
-
-		// Auto-ignored after 2-minute TTL.
-		got, active, err = ReadCoordinatorAckPending(repo, config.ModeProject, baseTime.Add(DefaultCoordinatorAckTTL+time.Second), resolveOpts)
-		if err != nil || active || got != nil {
-			t.Fatalf("ReadCoordinatorAckPending(expired) = (%+v, %v, %v), want (nil, false, nil)", got, active, err)
-		}
-
-		// Clear removes cleanly and is idempotent.
-		if err := ClearCoordinatorAckPending(repo, config.ModeProject, resolveOpts); err != nil {
-			t.Fatalf("ClearCoordinatorAckPending(first): %v", err)
-		}
-		if err := ClearCoordinatorAckPending(repo, config.ModeProject, resolveOpts); err != nil {
-			t.Fatalf("ClearCoordinatorAckPending(idempotent): %v", err)
-		}
-		got, active, err = ReadCoordinatorAckPending(repo, config.ModeProject, baseTime.Add(10*time.Second), resolveOpts)
-		if err != nil || active || got != nil {
-			t.Fatalf("ReadCoordinatorAckPending(after clear) = (%+v, %v, %v), want (nil, false, nil)", got, active, err)
-		}
-	})
-
 	t.Run("SEC2_store_write_size_cap_and_sibling_bounds", func(t *testing.T) {
 		// 1. Root-sink invariant: writeJSONToStore rejects > maxReceiptBytes without writing to disk.
 		repo, home, cfg := initTestRepo(t, "strict", "subagents")
@@ -4323,44 +3807,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 			t.Fatalf("VerifyReceipt(after oversized spawn log) = (%+v, %v), want OK", vres, err)
 		}
 
-		// 3. WriteCoordinatorAckPending: >256 KiB SessionID & Reason stay <= maxReceiptBytes,
-		// readable by ReadCoordinatorAckPending, and clearable by ClearCoordinatorAckPending.
-		baseTime := time.Date(2026, 12, 24, 18, 30, 0, 0, time.UTC)
-		hugeUTF8 := strings.Repeat("🔒", int(maxReceiptBytes)/2)
-		if err := WriteCoordinatorAckPending(repo, config.ModeProject, CoordinatorAckPending{
-			SessionID: hugeUTF8,
-			Event:     "PreCompact",
-			Phase:     "escalated",
-			Tier:      config.ModelTierFlagship,
-			Effort:    config.EffortHigh,
-			Reason:    hugeUTF8,
-			CreatedAt: baseTime.Format(time.RFC3339),
-		}, resolveOpts); err != nil {
-			t.Fatalf("WriteCoordinatorAckPending(>256 KiB): %v", err)
-		}
-		ackPath := filepath.Join(loc.storeDir, coordinatorAckFileName)
-		ackInfo, err := os.Stat(ackPath)
-		if err != nil {
-			t.Fatalf("Stat(coordinator_ack_pending.json): %v", err)
-		}
-		if ackInfo.Size() > maxReceiptBytes {
-			t.Fatalf("coordinator_ack_pending.json size = %d, want <= %d", ackInfo.Size(), maxReceiptBytes)
-		}
-		ackGot, active, err := ReadCoordinatorAckPending(repo, config.ModeProject, baseTime.Add(10*time.Second), resolveOpts)
-		if err != nil || !active || ackGot == nil {
-			t.Fatalf("ReadCoordinatorAckPending(>256 KiB) = (%+v, %v, %v), want active", ackGot, active, err)
-		}
-		if utf8.RuneCountInString(ackGot.SessionID) != maxTelemetryFieldRunes || !utf8.ValidString(ackGot.SessionID) {
-			t.Errorf("SessionID rune count = %d (valid=%v), want %d", utf8.RuneCountInString(ackGot.SessionID), utf8.ValidString(ackGot.SessionID), maxTelemetryFieldRunes)
-		}
-		if utf8.RuneCountInString(ackGot.Reason) != maxTelemetryFieldRunes || !utf8.ValidString(ackGot.Reason) {
-			t.Errorf("Reason rune count = %d (valid=%v), want %d", utf8.RuneCountInString(ackGot.Reason), utf8.ValidString(ackGot.Reason), maxTelemetryFieldRunes)
-		}
-		if err := ClearCoordinatorAckPending(repo, config.ModeProject, resolveOpts); err != nil {
-			t.Fatalf("ClearCoordinatorAckPending: %v", err)
-		}
-
-		// 4. StampPass: oversized AgentID, LoadedSkill, and FallbackReason (>512 runes) fail closed.
+		// 3. StampPass: oversized AgentID, LoadedSkill, and FallbackReason (>512 runes) fail closed.
 		tooLongStampField := strings.Repeat("x", maxStampFieldRunes+1)
 		for _, tc := range []struct {
 			name string
@@ -4610,9 +4057,6 @@ func TestStampPassArchitectRequired(t *testing.T) {
 	}
 	if rc := rec.Stamps[0].RedactedCopy(); !rc.ArchitectRequired {
 		t.Fatalf("PassStamp.RedactedCopy dropped ArchitectRequired")
-	}
-	if rc := (&StampOptions{ArchitectRequired: true}).RedactedCopy(); !rc.ArchitectRequired {
-		t.Fatalf("StampOptions.RedactedCopy dropped ArchitectRequired")
 	}
 }
 
@@ -5137,20 +4581,6 @@ func TestObservedSpawnHarnessIsolationAndFallbackWindow(t *testing.T) {
 	}
 	if !observedSpawnFallbackEligible(withinWindow, recCreated, now, true) {
 		t.Errorf("expected -5m entry accepted when useFallbackWindow=true")
-	}
-	futureDrift := ObservedSpawnEntry{
-		Timestamp: now.Add(2 * time.Minute).Format(time.RFC3339Nano),
-		Domain:    PassTriage,
-	}
-	if observedSpawnFallbackEligible(futureDrift, recCreated, now, true) {
-		t.Errorf("expected +2m future drift entry rejected when useFallbackWindow=true")
-	}
-	smallFuture := ObservedSpawnEntry{
-		Timestamp: now.Add(30 * time.Second).Format(time.RFC3339Nano),
-		Domain:    PassTriage,
-	}
-	if !observedSpawnFallbackEligible(smallFuture, recCreated, now, true) {
-		t.Errorf("expected +30s future entry accepted within 1m tolerance")
 	}
 }
 

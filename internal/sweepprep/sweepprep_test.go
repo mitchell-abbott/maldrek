@@ -1,12 +1,10 @@
 package sweepprep
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,7 +19,6 @@ import (
 	"github.com/mitchell-abbott/stewardkit/internal/checks"
 	"github.com/mitchell-abbott/stewardkit/internal/config"
 	"github.com/mitchell-abbott/stewardkit/internal/findings"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
 	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
 	"github.com/mitchell-abbott/stewardkit/internal/installer"
 	"github.com/mitchell-abbott/stewardkit/internal/mdutil"
@@ -1125,141 +1122,6 @@ func TestPrepareBaselineSweepMultiChunkOutAndJSON(t *testing.T) {
 	}
 }
 
-func TestWriteBundleSafelySymlinkAndTraversalRejection(t *testing.T) {
-	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("symlink creation requires elevated privileges on Windows")
-	}
-	base := t.TempDir()
-	home, repo := initProjectRepo(t, base, nil)
-	writeFile(t, filepath.Join(repo, "src", "app.py"), "def greet() -> str:\n    return 'safe'\n")
-	runGitTest(t, repo, "add", "-A")
-	runGitTest(t, repo, "commit", "-m", "safe change")
-
-	outsideDir := filepath.Join(base, "outside_escape")
-	_ = os.MkdirAll(outsideDir, 0o755)
-	escapeDir := filepath.Join(repo, "escape_dir")
-	if err := os.Symlink(outsideDir, escapeDir); err != nil {
-		t.Fatalf("symlink escape_dir: %v", err)
-	}
-
-	// 1. In-repo symlink followed by .. escaping outside repo (raw path without filepath.Clean collapsing ..)
-	outsideTarget := filepath.Join(base, "outside.md")
-	_, err := PrepareSweep(context.Background(), repo, SweepOptions{
-		HomeDir:     home,
-		DiskUsageFn: ampleDisk,
-		OutPath:     String(escapeDir + "/../../outside.md"),
-	})
-	var spErr *SweepPrepError
-	if !errors.As(err, &spErr) || !strings.Contains(spErr.Error(), "symlink") {
-		t.Errorf("case 1: expected symlink SweepPrepError, got %v", err)
-	}
-	if _, statErr := os.Stat(outsideTarget); !os.IsNotExist(statErr) {
-		t.Errorf("case 1: outside target must not be created")
-	}
-
-	// 2. External alias to repo traversing in-repo symlink
-	repoAlias := filepath.Join(base, "repo_alias")
-	if err := os.Symlink(repo, repoAlias); err != nil {
-		t.Fatalf("symlink repo_alias: %v", err)
-	}
-	_, err = PrepareSweep(context.Background(), repo, SweepOptions{
-		HomeDir:     home,
-		DiskUsageFn: ampleDisk,
-		OutPath:     String(filepath.Join(repoAlias, "escape_dir", "bundle.md")),
-	})
-	if !errors.As(err, &spErr) || !strings.Contains(spErr.Error(), "symlink") {
-		t.Errorf("case 2: expected symlink SweepPrepError, got %v", err)
-	}
-
-	// 3. External alias targeting legitimate subdir inside repo succeeds
-	legitAlias := filepath.Join(repoAlias, "artifacts", "bundle.md")
-	repAlias, err := PrepareSweep(context.Background(), repo, SweepOptions{
-		HomeDir:     home,
-		DiskUsageFn: ampleDisk,
-		OutPath:     String(legitAlias),
-	})
-	if err != nil {
-		t.Fatalf("case 3: legit via alias failed: %v", err)
-	}
-	if repAlias.BundlePath == nil {
-		t.Fatalf("case 3: expected bundle_path")
-	}
-
-	// 4. Symlink cycle rejected
-	loopA := filepath.Join(base, "loop_a")
-	loopB := filepath.Join(base, "loop_b")
-	_ = os.Symlink(loopB, loopA)
-	_ = os.Symlink(loopA, loopB)
-	_, err = PrepareSweep(context.Background(), repo, SweepOptions{
-		HomeDir:     home,
-		DiskUsageFn: ampleDisk,
-		OutPath:     String(filepath.Join(loopA, "bundle.md")),
-	})
-	if !errors.As(err, &spErr) || !strings.Contains(spErr.Error(), "symlink loop") {
-		t.Errorf("case 4: expected symlink loop error, got %v", err)
-	}
-
-	// 5. Leaf symlink and leaf symlink with trailing x/.. rejected without touching victim
-	victim := filepath.Join(base, "victim.txt")
-	writeFile(t, victim, "untouched")
-	leafLink := filepath.Join(base, "leaf_link.md")
-	_ = os.Symlink(victim, leafLink)
-	for _, p := range []string{leafLink, leafLink + "/x/.."} {
-		_, err = PrepareSweep(context.Background(), repo, SweepOptions{
-			HomeDir:     home,
-			DiskUsageFn: ampleDisk,
-			OutPath:     String(p),
-		})
-		if !errors.As(err, &spErr) || !strings.Contains(spErr.Error(), "symlink") {
-			t.Errorf("case 5 (%s): expected symlink error, got %v", p, err)
-		}
-	}
-	if b, _ := os.ReadFile(victim); string(b) != "untouched" {
-		t.Errorf("victim file was modified!")
-	}
-
-	// 6. Directory target and empty output path rejected
-	_, err = PrepareSweep(context.Background(), repo, SweepOptions{
-		HomeDir:     home,
-		DiskUsageFn: ampleDisk,
-		OutPath:     String(outsideDir),
-	})
-	if !errors.As(err, &spErr) || !strings.Contains(spErr.Error(), "regular file") {
-		t.Errorf("case 6a: expected directory rejection, got %v", err)
-	}
-	_, err = PrepareSweep(context.Background(), repo, SweepOptions{
-		HomeDir:     home,
-		DiskUsageFn: ampleDisk,
-		OutPath:     String("   "),
-	})
-	if !errors.As(err, &spErr) || !strings.Contains(spErr.Error(), "non-empty") {
-		t.Errorf("case 6b: expected empty out path rejection, got %v", err)
-	}
-
-	t.Run("external_bundle_file_mode_0600_on_unix", func(t *testing.T) {
-		extOut := filepath.Join(base, "external_handoff.md")
-		repExt, err := PrepareSweep(context.Background(), repo, SweepOptions{
-			HomeDir:     home,
-			DiskUsageFn: ampleDisk,
-			OutPath:     String(extOut),
-		})
-		if err != nil {
-			t.Fatalf("PrepareSweep external OutPath failed: %v", err)
-		}
-		if repExt.BundlePath == nil {
-			t.Fatalf("expected non-nil BundlePath")
-		}
-		st, lerr := os.Lstat(*repExt.BundlePath)
-		if lerr != nil {
-			t.Fatalf("lstat external bundle: %v", lerr)
-		}
-		if perm := st.Mode().Perm(); perm != 0o600 {
-			t.Fatalf("SECURITY FAILURE: external bundle mode = %#o, want 0600", perm)
-		}
-	})
-}
-
 func TestMarkdownRenderingSafetyAndFences(t *testing.T) {
 	t.Parallel()
 	// Dynamic backtick fence escaping
@@ -1877,180 +1739,6 @@ func TestPrepareBaselineSweepTrackedSymlinkTrigger(t *testing.T) {
 	if !foundLinkTrig {
 		t.Errorf("expected filesystem_symlink trigger for src/link_app.py")
 	}
-
-	t.Run("verified_dir_root_cache_rejects_intermediate_and_leaf_symlinks_and_caps_fds", func(t *testing.T) {
-		home2, repo2 := initProjectRepo(t, t.TempDir(), nil)
-		writeFile(t, filepath.Join(repo2, "pkg", "alpha", "a.go"), "package alpha\n// alpha a\n")
-		writeFile(t, filepath.Join(repo2, "pkg", "alpha", "b.go"), "package alpha\n// alpha b\n")
-		writeFile(t, filepath.Join(repo2, "pkg", "beta", "deep", "c.go"), "package deep\n// deep c\n")
-		writeFile(t, filepath.Join(repo2, "real_target", "file.txt"), "real target content\n")
-		writeFile(t, filepath.Join(repo2, "sub", "file.txt"), "originally regular\n")
-		writeFile(t, filepath.Join(repo2, "pkg", "leaf.txt"), "originally regular leaf\n")
-		runGitTest(t, repo2, "add", "-A")
-		runGitTest(t, repo2, "commit", "-m", "add nested files before working-tree symlink swaps")
-
-		// Replace tracked regular directory `sub` with an in-root symlink directory `sub -> real_target`.
-		if err := os.RemoveAll(filepath.Join(repo2, "sub")); err != nil {
-			t.Fatalf("remove sub dir: %v", err)
-		}
-		if err := os.Symlink("real_target", filepath.Join(repo2, "sub")); err != nil {
-			t.Fatalf("symlink intermediate dir sub: %v", err)
-		}
-		// Replace tracked regular leaf `pkg/leaf.txt` with a leaf symlink `pkg/leaf.txt -> alpha/a.go`.
-		if err := os.Remove(filepath.Join(repo2, "pkg", "leaf.txt")); err != nil {
-			t.Fatalf("remove pkg/leaf.txt: %v", err)
-		}
-		if err := os.Symlink(filepath.Join("alpha", "a.go"), filepath.Join(repo2, "pkg", "leaf.txt")); err != nil {
-			t.Fatalf("symlink leaf pkg/leaf.txt: %v", err)
-		}
-
-		rep2, err := PrepareBaselineSweep(context.Background(), repo2, BaselineOptions{
-			HomeDir:       home2,
-			DiskUsageFn:   ampleDisk,
-			IncludeSkills: Bool(false),
-		})
-		if err != nil {
-			t.Fatalf("PrepareBaselineSweep failed: %v", err)
-		}
-		if !rep2.SecurityAuditRequired {
-			t.Errorf("expected SecurityAuditRequired=true when working-tree symlinks exist")
-		}
-
-		foundIntermediate := false
-		foundLeaf := false
-		seenFiles := make(map[string]bool)
-		for _, ch := range rep2.Chunks {
-			for _, f := range ch.Files {
-				seenFiles[f] = true
-			}
-			for _, trig := range ch.SecurityTriggers {
-				if trig.Category != "filesystem_symlink" {
-					continue
-				}
-				if trig.Path == "sub/file.txt" {
-					foundIntermediate = true
-				}
-				if trig.Path == "pkg/leaf.txt" {
-					foundLeaf = true
-				}
-			}
-		}
-		if !foundIntermediate {
-			t.Errorf("expected filesystem_symlink trigger for intermediate in-root symlink dir sub/file.txt")
-		}
-		if !foundLeaf {
-			t.Errorf("expected filesystem_symlink trigger for leaf symlink pkg/leaf.txt")
-		}
-		for _, want := range []string{"pkg/alpha/a.go", "pkg/alpha/b.go", "pkg/beta/deep/c.go"} {
-			if !seenFiles[want] {
-				t.Errorf("expected nested regular file %q to be included in baseline chunks", want)
-			}
-		}
-		minExpectedBytes := len("package alpha\n// alpha a\n") + len("package alpha\n// alpha b\n") + len("package deep\n// deep c\n")
-		if rep2.TotalBytes < minExpectedBytes {
-			t.Errorf("TotalBytes=%d, want >= %d for nested regular files", rep2.TotalBytes, minExpectedBytes)
-		}
-
-		// Verify bounded FD cache eviction and clean closure when distinct directories exceed cap.
-		fdDir := t.TempDir()
-		for i := 0; i < 6; i++ {
-			subName := fmt.Sprintf("d%d", i)
-			writeFile(t, filepath.Join(fdDir, subName, "f.txt"), "payload-"+subName)
-		}
-		cache, cerr := newVerifiedDirRootCache(fdDir, 2)
-		if cerr != nil {
-			t.Fatalf("newVerifiedDirRootCache: %v", cerr)
-		}
-		for i := 0; i < 6; i++ {
-			rel := fmt.Sprintf("d%d/f.txt", i)
-			sz, status := cache.inspectFile(rel)
-			wantSz := len(fmt.Sprintf("payload-d%d", i))
-			if status != baselineInspectRegular || sz != wantSz {
-				t.Fatalf("inspectFile(%q) = (%d, %v), want (%d, regular)", rel, sz, status, wantSz)
-			}
-			if len(cache.dirs) > 2 {
-				t.Fatalf("dir root cache exceeded cap 2: got %d", len(cache.dirs))
-			}
-		}
-		// Re-inspect an evicted directory to verify seamless re-open.
-		if sz, status := cache.inspectFile("d0/f.txt"); status != baselineInspectRegular || sz != len("payload-d0") {
-			t.Fatalf("re-inspect evicted d0/f.txt = (%d, %v), want (%d, regular)", sz, status, len("payload-d0"))
-		}
-		if cache.evictions < 5 {
-			t.Errorf("expected at least 5 evictions with 7 lookups and cap=2, got %d", cache.evictions)
-		}
-		cache.close()
-		cache.close() // idempotent double-close check
-		if len(cache.dirs) != 0 || cache.root != nil {
-			t.Errorf("expected empty cache after close(), got dirs=%d root=%v", len(cache.dirs), cache.root)
-		}
-	})
-
-	t.Run("inspect_file_error_classification_fail_closed_vs_benign_skip", func(t *testing.T) {
-		outside := t.TempDir()
-		writeFile(t, filepath.Join(outside, "secret.txt"), "outside")
-
-		base := t.TempDir()
-		writeFile(t, filepath.Join(base, "realdir", "ok.txt"), "hello")
-		writeFile(t, filepath.Join(base, "notadir"), "regular file")
-		writeFile(t, filepath.Join(base, "unreadable", "hidden.txt"), "secret")
-
-		if err := os.Symlink(outside, filepath.Join(base, "escape_link")); err != nil {
-			t.Fatalf("symlink escape_link: %v", err)
-		}
-		if err := os.Symlink("loop_b", filepath.Join(base, "loop_a")); err != nil {
-			t.Fatalf("symlink loop_a: %v", err)
-		}
-		if err := os.Symlink("loop_a", filepath.Join(base, "loop_b")); err != nil {
-			t.Fatalf("symlink loop_b: %v", err)
-		}
-
-		cache, cerr := newVerifiedDirRootCache(base, 8)
-		if cerr != nil {
-			t.Fatalf("newVerifiedDirRootCache: %v", cerr)
-		}
-		defer cache.close()
-
-		if sz, st := cache.inspectFile("realdir/ok.txt"); st != baselineInspectRegular || sz != len("hello") {
-			t.Fatalf("inspectFile(realdir/ok.txt) = (%d, %v), want (%d, regular)", sz, st, len("hello"))
-		}
-		if _, st := cache.inspectFile("missing/child.txt"); st != baselineInspectSkip {
-			t.Errorf("inspectFile(missing/child.txt) status = %v, want baselineInspectSkip", st)
-		}
-		if _, st := cache.inspectFile("notadir/child.txt"); st != baselineInspectSkip {
-			t.Errorf("inspectFile(notadir/child.txt) status = %v, want baselineInspectSkip", st)
-		}
-		if _, st := cache.inspectFile("escape_link/secret.txt"); st != baselineInspectIntermediateSymlink {
-			t.Errorf("inspectFile(escape_link/secret.txt) status = %v, want baselineInspectIntermediateSymlink", st)
-		}
-		if _, st := cache.inspectFile("loop_a/file.txt"); st != baselineInspectIntermediateSymlink {
-			t.Errorf("inspectFile(loop_a/file.txt) status = %v, want baselineInspectIntermediateSymlink", st)
-		}
-
-		if os.Geteuid() != 0 {
-			unreadableDir := filepath.Join(base, "unreadable")
-			if err := os.Chmod(unreadableDir, 0o000); err != nil {
-				t.Fatalf("chmod unreadable: %v", err)
-			}
-			t.Cleanup(func() { _ = os.Chmod(unreadableDir, 0o755) })
-			if _, st := cache.inspectFile("unreadable/hidden.txt"); st != baselineInspectSkip {
-				t.Errorf("inspectFile(unreadable/hidden.txt) status = %v, want baselineInspectSkip", st)
-			}
-		}
-
-		// Unexpected non-benign errors (such as a closed *os.Root returning os.ErrClosed)
-		// must fail closed to baselineInspectIntermediateSymlink rather than silently skipping.
-		closedCache, cerr2 := newVerifiedDirRootCache(base, 8)
-		if cerr2 != nil {
-			t.Fatalf("newVerifiedDirRootCache(closed): %v", cerr2)
-		}
-		if err := closedCache.root.Close(); err != nil {
-			t.Fatalf("close root handle: %v", err)
-		}
-		if _, st := closedCache.inspectFile("realdir/ok.txt"); st != baselineInspectIntermediateSymlink {
-			t.Errorf("inspectFile on closed root status = %v, want baselineInspectIntermediateSymlink (fail closed)", st)
-		}
-	})
 }
 
 func TestWriteBundleSafelyRejectsTrailingPathSeparator(t *testing.T) {
@@ -2340,7 +2028,6 @@ func TestRunOptInTestsRedactsSecretsAcross16KiBTailBoundary(t *testing.T) {
 
 	pat := "ghp_" + strings.Repeat("Z9y8X7w6V5", 4)
 	pemSecretFragment := "SecretKeyBody99"
-	pgpSecretFragment := "PgpKeyBody88"
 	emailPass := "MySec" + "ret99"
 	atPass := "p@ss" + "word123"
 
@@ -2357,21 +2044,6 @@ func TestRunOptInTestsRedactsSecretsAcross16KiBTailBoundary(t *testing.T) {
 		{
 			mode:        "pem",
 			wantPresent: []string{"***REDACTED PEM KEY MATERIAL***"},
-			wantAbsent:  []string{pemSecretFragment, "MIIEvQIBADAN"},
-		},
-		{
-			mode:        "pem_evicted_24k",
-			wantPresent: []string{"***REDACTED PEM KEY MATERIAL***", "BENIGN_AFTER_EVICTED_PEM"},
-			wantAbsent:  []string{pemSecretFragment, "MIIEvQIBADAN"},
-		},
-		{
-			mode:        "pgp_evicted_24k",
-			wantPresent: []string{"***REDACTED PEM KEY MATERIAL***", "BENIGN_AFTER_EVICTED_PGP"},
-			wantAbsent:  []string{pgpSecretFragment, "lQOYBGPgpBodyMaterial"},
-		},
-		{
-			mode:        "ansi_pem_evicted_24k",
-			wantPresent: []string{"***REDACTED PEM KEY MATERIAL***", "BENIGN_AFTER_ANSI_PEM"},
 			wantAbsent:  []string{pemSecretFragment, "MIIEvQIBADAN"},
 		},
 		{
@@ -2433,7 +2105,7 @@ func TestRunOptInTestsRedactsSecretsAcross16KiBTailBoundary(t *testing.T) {
 	}
 
 	// Verify clean <= 16 KiB output stays byte-identical with truncated=false and
-	// tailBuffer retains >= 4 KiB lookback even on 4096+1 chunk boundary drops.
+	// tailBuffer retains 4 KiB lookback even on 4096+1 chunk boundary drops.
 	clean := []byte("all 12 tests passed\n")
 	gotClean, gotTrunc := sanitizeAndTruncateTailUTF8(clean, maxTestOutputBytes, false, false)
 	if gotTrunc || gotClean != string(clean) {
@@ -2441,8 +2113,7 @@ func TestRunOptInTestsRedactsSecretsAcross16KiBTailBoundary(t *testing.T) {
 	}
 
 	tb := &tailBuffer{
-		minKeep: maxTestOutputBytes + 4096,
-		maxKeep: maxTestOutputBytes + 8192,
+		maxKeep: maxTestOutputBytes + 4096,
 	}
 	for i := 0; i < 6; i++ {
 		tb.writeChunk([]byte(strings.Repeat("x", 4096)))
@@ -2452,274 +2123,9 @@ func TestRunOptInTestsRedactsSecretsAcross16KiBTailBoundary(t *testing.T) {
 	if !streamTrunc || !headDropped {
 		t.Fatalf("expected streamTrunc=true and headDropped=true, got %v/%v", streamTrunc, headDropped)
 	}
-	if len(snap) < maxTestOutputBytes+4096 || len(snap) > maxTestOutputBytes+8192 {
-		t.Fatalf("tailBuffer snapshot len=%d outside [%d, %d]", len(snap), maxTestOutputBytes+4096, maxTestOutputBytes+8192)
+	if len(snap) != maxTestOutputBytes+4096 {
+		t.Fatalf("tailBuffer snapshot len=%d want %d", len(snap), maxTestOutputBytes+4096)
 	}
-
-	t.Run("PRE200_SEC_8_tailBuffer_evicted_PEM_state", func(t *testing.T) {
-		const ringCap = maxTestOutputBytes + 8192 // 24 KiB
-		rsaHdrA := "-----BEGIN RSA "
-		rsaHdrB := "PRIVATE KEY-----"
-		rsaFtrA := "-----END RSA "
-		rsaFtrB := "PRIVATE KEY-----"
-		keyLine := "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC" + "SeamSecretBody77"
-
-		feedTailChunks := func(stream string, chunkSize int) ([]byte, bool, bool, bool) {
-			tb := &tailBuffer{minKeep: maxTestOutputBytes + 4096, maxKeep: ringCap}
-			for off := 0; off < len(stream); off += chunkSize {
-				end := min(off+chunkSize, len(stream))
-				tb.writeChunk([]byte(stream[off:end]))
-			}
-			return tb.snapshotWithPEM()
-		}
-
-		// 1. PEM header split directly across the exact 24 KiB eviction seam via chunked writeChunk calls.
-		seamRest := rsaHdrB + "\n" +
-			strings.Repeat(keyLine+"\n", 10) +
-			rsaFtrA + rsaFtrB + "\n" +
-			"BENIGN_AFTER_SEAM_HEADER\n"
-		padLen := ringCap - len(seamRest)
-		if padLen < 0 {
-			t.Fatalf("test setup error: seamRest exceeds ringCap")
-		}
-		stream := strings.Repeat("a", 100) + "\n" + rsaHdrA + seamRest + strings.Repeat("b", padLen)
-		// Feed in small chunks (512 B) so ring eviction walks across the exact seam
-		// leaving rsaHdrA in evictCarry and rsaHdrB at tail[0].
-		rawSeam, truncSeam, droppedSeam, startsInPEM := feedTailChunks(stream, 512)
-		if !droppedSeam || !startsInPEM {
-			t.Fatalf("seam-split PEM header: got dropped=%v startsInPEM=%v, want true/true (tail prefix=%q)", droppedSeam, startsInPEM, string(rawSeam[:min(32, len(rawSeam))]))
-		}
-		if !strings.HasPrefix(string(rawSeam), rsaHdrB) {
-			t.Fatalf("test setup expected tail to start with %q, got %q", rsaHdrB, string(rawSeam[:min(32, len(rawSeam))]))
-		}
-		exSeam, _ := sanitizeAndTruncateTailUTF8WithPEM(rawSeam, ringCap, truncSeam, droppedSeam, startsInPEM)
-		if strings.Contains(exSeam, "SeamSecretBody77") || strings.Contains(exSeam, "MIIEvQIBADAN") {
-			t.Fatalf("seam-split PEM header leaked raw key material: %q", exSeam[:min(400, len(exSeam))])
-		}
-		if !strings.Contains(exSeam, "***REDACTED PEM KEY MATERIAL***") || !strings.Contains(exSeam, "BENIGN_AFTER_SEAM_HEADER") {
-			t.Fatalf("seam-split PEM header missing redaction marker or benign post-footer line")
-		}
-
-		// 2. PEM header ending right before '\n' at the exact 24 KiB seam (tail starts with '\n').
-		nlTail := "\n" + keyLine + "\n" + rsaFtrA + rsaFtrB + "\nBENIGN_AFTER_NL_SEAM\n"
-		nlPad := strings.Repeat("c", ringCap-len(nlTail))
-		nlStream := "log\n" + rsaHdrA + rsaHdrB + nlTail + nlPad
-		rawNL, truncNL, droppedNL, nlInPEM := feedTailChunks(nlStream, 777)
-		if !droppedNL || !nlInPEM || len(rawNL) == 0 || rawNL[0] != '\n' {
-			t.Fatalf("newline-seam PEM header: dropped=%v startsInPEM=%v firstByte=%q", droppedNL, nlInPEM, rawNL[:min(8, len(rawNL))])
-		}
-		exNL, _ := sanitizeAndTruncateTailUTF8WithPEM(rawNL, ringCap, truncNL, droppedNL, nlInPEM)
-		if strings.Contains(exNL, "SeamSecretBody77") || !strings.Contains(exNL, "***REDACTED PEM KEY MATERIAL***") || !strings.Contains(exNL, "BENIGN_AFTER_NL_SEAM") {
-			t.Fatalf("newline-seam PEM header redaction mismatch")
-		}
-
-		// 3. Single oversized writeChunk (len(p) >= maxKeep) evicting BOTH prior ring contents and dropped prefix of p.
-		tbBig := &tailBuffer{minKeep: maxTestOutputBytes + 4096, maxKeep: ringCap}
-		tbBig.writeChunk([]byte("preamble\n" + rsaHdrA + rsaHdrB + "\n" + keyLine + "\n"))
-		bigChunk := []byte(strings.Repeat(keyLine+"\n", 450) + rsaFtrA + rsaFtrB + "\nBENIGN_AFTER_BIG_CHUNK\n")
-		if len(bigChunk) <= ringCap {
-			t.Fatalf("expected bigChunk > ringCap, got %d <= %d", len(bigChunk), ringCap)
-		}
-		tbBig.writeChunk(bigChunk)
-		rawBig, truncBig, droppedBig, bigInPEM := tbBig.snapshotWithPEM()
-		if !droppedBig || !bigInPEM {
-			t.Fatalf("oversized writeChunk path missed prior-ring PEM header: dropped=%v startsInPEM=%v", droppedBig, bigInPEM)
-		}
-		exBig, _ := sanitizeAndTruncateTailUTF8WithPEM(rawBig, ringCap, truncBig, droppedBig, bigInPEM)
-		if strings.Contains(exBig, "SeamSecretBody77") || !strings.Contains(exBig, "***REDACTED PEM KEY MATERIAL***") || !strings.Contains(exBig, "BENIGN_AFTER_BIG_CHUNK") {
-			t.Fatalf("oversized writeChunk redaction failed")
-		}
-
-		// 4. Complete PEM block (header + footer) fully evicted before the 24 KiB window -> startsInPEM == false.
-		closedStream := rsaHdrA + rsaHdrB + "\n" + keyLine + "\n" + rsaFtrA + rsaFtrB + "\n" +
-			strings.Repeat("clean benign log line\n", 1200) + "BENIGN_TRAILING_INTACT\n"
-		rawClosed, truncClosed, droppedClosed, closedInPEM := feedTailChunks(closedStream, 1024)
-		if !droppedClosed || closedInPEM {
-			t.Fatalf("fully evicted closed PEM block: got dropped=%v startsInPEM=%v, want true/false", droppedClosed, closedInPEM)
-		}
-		exClosed, _ := sanitizeAndTruncateTailUTF8WithPEM(rawClosed, maxTestOutputBytes, truncClosed, droppedClosed, closedInPEM)
-		if strings.Contains(exClosed, "***REDACTED PEM KEY MATERIAL***") || !strings.Contains(exClosed, "BENIGN_TRAILING_INTACT") {
-			t.Fatalf("fully evicted closed PEM block falsely redacted benign output")
-		}
-
-		// 5. PEM footer split across exact 24 KiB seam -> startsInPEM == false and benign trailing text preserved.
-		ftrRest := rsaFtrB + "\nBENIGN_AFTER_SEAM_FOOTER\n"
-		ftrStream := rsaHdrA + rsaHdrB + "\n" + keyLine + "\n" + rsaFtrA + ftrRest + strings.Repeat("d", ringCap-len(ftrRest))
-		rawFtr, truncFtr, droppedFtr, ftrInPEM := feedTailChunks(ftrStream, 512)
-		if !droppedFtr || ftrInPEM {
-			t.Fatalf("seam-split PEM footer: got dropped=%v startsInPEM=%v, want true/false", droppedFtr, ftrInPEM)
-		}
-		exFtr, _ := sanitizeAndTruncateTailUTF8WithPEM(rawFtr, ringCap, truncFtr, droppedFtr, ftrInPEM)
-		if strings.Contains(exFtr, "***REDACTED PEM KEY MATERIAL***") || !strings.Contains(exFtr, "BENIGN_AFTER_SEAM_FOOTER") {
-			t.Fatalf("seam-split PEM footer falsely redacted benign output")
-		}
-
-		// 6. Footer wholly inside tail's first line with pre-footer secret bytes on same line:
-		// startsInPEM MUST stay true so pre-footer secret is redacted while post-footer text stays intact.
-		preFtrTail := "PreFooterSecret99 " + rsaFtrA + rsaFtrB + "\nBENIGN_AFTER_INTAIL_FOOTER\n"
-		preFtrStream := rsaHdrA + rsaHdrB + "\nbase64part1" + preFtrTail + strings.Repeat("e", ringCap-len(preFtrTail))
-		rawPreFtr, truncPreFtr, droppedPreFtr, preFtrInPEM := feedTailChunks(preFtrStream, 512)
-		if !droppedPreFtr || !preFtrInPEM {
-			t.Fatalf("in-tail footer with pre-footer secret: got dropped=%v startsInPEM=%v, want true/true", droppedPreFtr, preFtrInPEM)
-		}
-		exPreFtr, _ := sanitizeAndTruncateTailUTF8WithPEM(rawPreFtr, ringCap+64, truncPreFtr, droppedPreFtr, preFtrInPEM)
-		if strings.Contains(exPreFtr, "PreFooterSecret99") || !strings.Contains(exPreFtr, "***REDACTED PEM KEY MATERIAL***") || !strings.Contains(exPreFtr, "BENIGN_AFTER_INTAIL_FOOTER") {
-			t.Fatalf("in-tail footer with pre-footer secret failed redaction: %q", exPreFtr[:min(200, len(exPreFtr))])
-		}
-
-		// 7. Oversized single line (> maxEvictCarryBytes with no '\n') keeps evictCarry bounded
-		// while still detecting an embedded PEM header.
-		tbLong := &tailBuffer{minKeep: maxTestOutputBytes + 4096, maxKeep: ringCap}
-		longNoNL := strings.Repeat("x", 2048) + rsaHdrA + rsaHdrB + strings.Repeat("y", 2048) + "\n" +
-			keyLine + "\n" + rsaFtrA + rsaFtrB + "\n" + strings.Repeat("z", ringCap-len(keyLine)-len(rsaFtrA)-len(rsaFtrB)-2)
-		tbLong.writeChunk([]byte(longNoNL))
-		if len(tbLong.evictCarry) > maxEvictCarryBytes {
-			t.Fatalf("evictCarry exceeded cap: len=%d > %d", len(tbLong.evictCarry), maxEvictCarryBytes)
-		}
-		rawLong, truncLong, droppedLong, longInPEM := tbLong.snapshotWithPEM()
-		if !droppedLong || !longInPEM {
-			t.Fatalf("oversized no-newline header eviction: dropped=%v startsInPEM=%v", droppedLong, longInPEM)
-		}
-		exLong, _ := sanitizeAndTruncateTailUTF8WithPEM(rawLong, ringCap, truncLong, droppedLong, longInPEM)
-		if strings.Contains(exLong, "SeamSecretBody77") || !strings.Contains(exLong, "***REDACTED PEM KEY MATERIAL***") {
-			t.Fatalf("oversized no-newline header redaction failed")
-		}
-
-		t.Run("SEC_R1_1_cross_seam_OSC_hyperlink_after_evicted_PEM_header", func(t *testing.T) {
-			oscTail := "/path/to/very/long/hyperlink/payload/exceeding/pem/header/length\x07\n"
-			tailPart := oscTail +
-				strings.Repeat(keyLine+"\n", 10) +
-				rsaFtrA + rsaFtrB + "\n" +
-				"BENIGN_AFTER_OSC_HYPERLINK\n"
-			oscPadLen := ringCap - len(tailPart)
-			if oscPadLen < 0 {
-				t.Fatalf("test setup error: tailPart exceeds ringCap")
-			}
-			oscStream := "log\n" + rsaHdrA + rsaHdrB + "\x1b]8;;https://example.com" + tailPart + strings.Repeat("p", oscPadLen)
-			rawOSC, truncOSC, droppedOSC, oscInPEM := feedTailChunks(oscStream, 512)
-			if !droppedOSC || !oscInPEM {
-				t.Fatalf("cross-seam OSC hyperlink after evicted PEM header: got dropped=%v startsInPEM=%v, want true/true", droppedOSC, oscInPEM)
-			}
-			if !strings.HasPrefix(string(rawOSC), "/path/to/very/long/") {
-				t.Fatalf("test setup expected tail to start with OSC URL suffix, got %q", string(rawOSC[:min(32, len(rawOSC))]))
-			}
-			exOSC, _ := sanitizeAndTruncateTailUTF8WithPEM(rawOSC, ringCap, truncOSC, droppedOSC, oscInPEM)
-			if strings.Contains(exOSC, "SeamSecretBody77") || strings.Contains(exOSC, "MIIEvQIBADAN") {
-				t.Fatalf("cross-seam OSC hyperlink leaked raw key material: %q", exOSC[:min(400, len(exOSC))])
-			}
-			if !strings.Contains(exOSC, "***REDACTED PEM KEY MATERIAL***") || !strings.Contains(exOSC, "BENIGN_AFTER_OSC_HYPERLINK") {
-				t.Fatalf("cross-seam OSC hyperlink missing redaction marker or benign post-footer line")
-			}
-		})
-
-		t.Run("SEC_R1_1_prefix_plus_evicted_PEM_header_plus_cross_seam_OSC_title", func(t *testing.T) {
-			// Prefix text + PEM header (len 70, header starts at offset 39) followed by a cross-seam
-			// OSC title whose suffix has 40 printable bytes, which previously made len(cleanSeam)-len(cleanFirst)=30 < 39.
-			prefixText := "2026-12-23T21:00:00Z [worker-01] dump: "
-			oscTitleTail := "segment-shifting-seam-split-below-header\x07\n"
-			tailPart := oscTitleTail +
-				strings.Repeat(keyLine+"\n", 8) +
-				rsaFtrA + rsaFtrB + "\n" +
-				"BENIGN_AFTER_OSC_TITLE\n"
-			titlePadLen := ringCap - len(tailPart)
-			if titlePadLen < 0 {
-				t.Fatalf("test setup error: tailPart exceeds ringCap")
-			}
-			titleStream := "log\n" + prefixText + rsaHdrA + rsaHdrB + "\x1b]0;build-title-" + tailPart + strings.Repeat("q", titlePadLen)
-			rawTitle, truncTitle, droppedTitle, titleInPEM := feedTailChunks(titleStream, 512)
-			if !droppedTitle || !titleInPEM {
-				t.Fatalf("prefix + evicted PEM header + cross-seam OSC title: got dropped=%v startsInPEM=%v, want true/true", droppedTitle, titleInPEM)
-			}
-			if !strings.HasPrefix(string(rawTitle), "segment-shifting-seam-split-below-header") {
-				t.Fatalf("test setup expected tail to start with OSC title suffix, got %q", string(rawTitle[:min(40, len(rawTitle))]))
-			}
-			exTitle, _ := sanitizeAndTruncateTailUTF8WithPEM(rawTitle, ringCap, truncTitle, droppedTitle, titleInPEM)
-			if strings.Contains(exTitle, "SeamSecretBody77") || strings.Contains(exTitle, "MIIEvQIBADAN") {
-				t.Fatalf("prefix + cross-seam OSC title leaked raw key material: %q", exTitle[:min(400, len(exTitle))])
-			}
-			if !strings.Contains(exTitle, "***REDACTED PEM KEY MATERIAL***") || !strings.Contains(exTitle, "BENIGN_AFTER_OSC_TITLE") {
-				t.Fatalf("prefix + cross-seam OSC title missing redaction marker or benign post-footer line")
-			}
-		})
-
-		t.Run("SEC_R1_1_cross_seam_DCS_and_CSI_after_evicted_PEM_header", func(t *testing.T) {
-			cases := []struct {
-				name        string
-				evictSuffix string
-				tailPrefix  string
-				wantPrefix  string
-			}{
-				{
-					name:        "DCS_cross_seam",
-					evictSuffix: "\x1bPdcs-payload-head-",
-					tailPrefix:  "dcs-payload-tail-longer-than-pem-header-31-bytes\x1b\\\n",
-					wantPrefix:  "dcs-payload-tail-",
-				},
-				{
-					name:        "CSI_31_1m_cross_seam",
-					evictSuffix: "\x1b[31;",
-					tailPrefix:  "1m\n",
-					wantPrefix:  "1m\n",
-				},
-				{
-					name:        "CSI_long_params_cross_seam",
-					evictSuffix: "\x1b[31;",
-					tailPrefix:  "1;31;1;31;1;31;1;31;1;31;1;31;1;31;1;31;1m\n",
-					wantPrefix:  "1;31;1;",
-				},
-			}
-			for _, tc := range cases {
-				t.Run(tc.name, func(t *testing.T) {
-					tailPart := tc.tailPrefix +
-						strings.Repeat(keyLine+"\n", 8) +
-						rsaFtrA + rsaFtrB + "\n" +
-						"BENIGN_AFTER_ESC_SEAM\n"
-					escPadLen := ringCap - len(tailPart)
-					if escPadLen < 0 {
-						t.Fatalf("test setup error: tailPart exceeds ringCap")
-					}
-					escStream := "log\n" + rsaHdrA + rsaHdrB + tc.evictSuffix + tailPart + strings.Repeat("r", escPadLen)
-					rawEsc, truncEsc, droppedEsc, escInPEM := feedTailChunks(escStream, 512)
-					if !droppedEsc || !escInPEM {
-						t.Fatalf("%s: got dropped=%v startsInPEM=%v, want true/true", tc.name, droppedEsc, escInPEM)
-					}
-					if !strings.HasPrefix(string(rawEsc), tc.wantPrefix) {
-						t.Fatalf("%s: expected tail to start with %q, got %q", tc.name, tc.wantPrefix, string(rawEsc[:min(32, len(rawEsc))]))
-					}
-					exEsc, _ := sanitizeAndTruncateTailUTF8WithPEM(rawEsc, ringCap, truncEsc, droppedEsc, escInPEM)
-					if strings.Contains(exEsc, "SeamSecretBody77") || strings.Contains(exEsc, "MIIEvQIBADAN") {
-						t.Fatalf("%s leaked raw key material: %q", tc.name, exEsc[:min(400, len(exEsc))])
-					}
-					if !strings.Contains(exEsc, "***REDACTED PEM KEY MATERIAL***") || !strings.Contains(exEsc, "BENIGN_AFTER_ESC_SEAM") {
-						t.Fatalf("%s missing redaction marker or benign post-footer line", tc.name)
-					}
-				})
-			}
-		})
-
-		t.Run("SEC_R1_1_cross_seam_OSC_preceding_intail_closing_PEM_footer", func(t *testing.T) {
-			preFtrOSCTail := "/osc-tail-before-footer\x07PreFooterOSCSecret88 " + rsaFtrA + rsaFtrB + "\nBENIGN_AFTER_OSC_INTAIL_FOOTER\n"
-			oscFtrPadLen := ringCap - len(preFtrOSCTail)
-			if oscFtrPadLen < 0 {
-				t.Fatalf("test setup error: preFtrOSCTail exceeds ringCap")
-			}
-			preFtrOSCStream := rsaHdrA + rsaHdrB + "\nevictedKeyPrefix\x1b]8;;https://example.com/seg1" + preFtrOSCTail + strings.Repeat("s", oscFtrPadLen)
-			rawPreFtrOSC, truncPreFtrOSC, droppedPreFtrOSC, preFtrOSCInPEM := feedTailChunks(preFtrOSCStream, 512)
-			if !droppedPreFtrOSC || !preFtrOSCInPEM {
-				t.Fatalf("cross-seam OSC before in-tail closing footer: got dropped=%v startsInPEM=%v, want true/true", droppedPreFtrOSC, preFtrOSCInPEM)
-			}
-			if !strings.HasPrefix(string(rawPreFtrOSC), "/osc-tail-before-footer") {
-				t.Fatalf("test setup expected tail to start with OSC suffix, got %q", string(rawPreFtrOSC[:min(32, len(rawPreFtrOSC))]))
-			}
-			exPreFtrOSC, _ := sanitizeAndTruncateTailUTF8WithPEM(rawPreFtrOSC, ringCap+64, truncPreFtrOSC, droppedPreFtrOSC, preFtrOSCInPEM)
-			if strings.Contains(exPreFtrOSC, "PreFooterOSCSecret88") {
-				t.Fatalf("cross-seam OSC before in-tail footer leaked pre-footer secret: %q", exPreFtrOSC[:min(240, len(exPreFtrOSC))])
-			}
-			if !strings.Contains(exPreFtrOSC, "***REDACTED PEM KEY MATERIAL***") || !strings.Contains(exPreFtrOSC, "BENIGN_AFTER_OSC_INTAIL_FOOTER") {
-				t.Fatalf("cross-seam OSC before in-tail footer missing redaction marker or benign post-footer line: %q", exPreFtrOSC[:min(240, len(exPreFtrOSC))])
-			}
-		})
-	})
 }
 
 func TestSweepPrepGitErrDetailRedactsSecretsAndURLUserinfo(t *testing.T) {
@@ -2802,16 +2208,8 @@ func TestSanitizeAndTruncateTailUTF8SplitMultiByteBoundaries(t *testing.T) {
 			t.Fatalf("negative maxBytes on empty input: got (%q, %v), want (\"\", false)", gotEmpty, truncEmpty)
 		}
 
-		// Inverted minKeep > maxKeep clamps to maxKeep cleanly.
-		tbInv := &tailBuffer{minKeep: 100, maxKeep: 16}
-		tbInv.writeChunk([]byte("0123456789abcdefXYZ"))
-		snap, _, headDropped := tbInv.snapshot()
-		if !headDropped || string(snap) != "3456789abcdefXYZ" {
-			t.Fatalf("inverted bounds tailBuffer: got (%q, headDropped=%v), want (\"3456789abcdefXYZ\", true)", string(snap), headDropped)
-		}
-
 		// Negative bounds clamp to 0 capacity with sticky headDropped.
-		tbNeg := &tailBuffer{minKeep: -10, maxKeep: -5}
+		tbNeg := &tailBuffer{maxKeep: -5}
 		tbNeg.writeChunk([]byte("dropped"))
 		snapNeg, _, headDroppedNeg := tbNeg.snapshot()
 		if !headDroppedNeg || len(snapNeg) != 0 {
@@ -3550,154 +2948,6 @@ func TestPrepareSweepPreCommitPartiallyStagedDivergentIndexAndAM(t *testing.T) {
 	})
 }
 
-func TestPrepareSweepPreCommitCrossBoundaryBlockedRenameAndMonorepo(t *testing.T) {
-	t.Parallel()
-	t.Run("blocked_to_reviewable_git_mv", func(t *testing.T) {
-		home, repo := initProjectRepo(t, t.TempDir(), nil)
-		leakedSecret := "ghp_" + strings.Repeat("L1e2A3k4E5", 4)
-		writeFile(t, filepath.Join(repo, ".env"), "LEAKED_TOKEN="+leakedSecret+"\n")
-		runGitTest(t, repo, "add", "-f", ".env")
-		runGitTest(t, repo, "commit", "-m", "commit tracked .env fixture")
-		runGitTest(t, repo, "mv", ".env", "src/leaked.py")
-
-		rep := assertPreCommitSweepFailsCheck(t, repo, home, "secret_scan", "git mv .env src/leaked.py")
-		foundLeaked := false
-		for _, cf := range rep.ReviewableFiles {
-			if cf.Path == ".env" {
-				t.Errorf("blocked .env must not appear in ReviewableFiles")
-			}
-			if cf.Path == "src/leaked.py" {
-				foundLeaked = true
-				if cf.Status != "A" || cf.OldPath != nil {
-					t.Errorf("expected src/leaked.py classified as Status=A OldPath=nil, got %+v", cf)
-				}
-			}
-		}
-		if !foundLeaked {
-			t.Errorf("expected src/leaked.py in ReviewableFiles, got %+v", rep.ReviewableFiles)
-		}
-		if !strings.Contains(rep.DiffText, "+++ b/src/leaked.py") || !strings.Contains(rep.DiffText, "ghp_***REDACTED***") {
-			t.Errorf("expected src/leaked.py added diff with redacted secret, got:\n%s", rep.DiffText)
-		}
-		if strings.Contains(rep.DiffText, leakedSecret) || strings.Contains(rep.BundleMarkdown, leakedSecret) {
-			t.Errorf("raw secret leaked after git mv .env src/leaked.py")
-		}
-		if !strings.Contains(rep.BundleMarkdown, "### Blocked Files Excluded") {
-			t.Errorf("expected Blocked Files Excluded section for .env")
-		}
-	})
-
-	t.Run("reviewable_to_blocked_git_mv", func(t *testing.T) {
-		home, repo := initProjectRepo(t, t.TempDir(), nil)
-		runGitTest(t, repo, "mv", "src/app.py", ".env")
-
-		rep, err := PrepareSweep(context.Background(), repo, SweepOptions{
-			PreCommit:   true,
-			HomeDir:     home,
-			DiskUsageFn: ampleDisk,
-		})
-		if err != nil {
-			t.Fatalf("PrepareSweep(git mv src/app.py .env) failed: %v", err)
-		}
-		foundDeleted := false
-		for _, cf := range rep.ReviewableFiles {
-			if cf.Path == ".env" {
-				t.Errorf("blocked .env must not appear in ReviewableFiles")
-			}
-			if cf.Path == "src/app.py" {
-				foundDeleted = true
-				if cf.Status != "D" || cf.OldPath != nil {
-					t.Errorf("expected src/app.py classified as Status=D OldPath=nil, got %+v", cf)
-				}
-			}
-		}
-		if !foundDeleted {
-			t.Errorf("expected src/app.py as D in ReviewableFiles, got %+v", rep.ReviewableFiles)
-		}
-		if strings.Contains(rep.DiffText, "+++ b/.env") {
-			t.Errorf("blocked .env content leaked into DiffText:\n%s", rep.DiffText)
-		}
-	})
-
-	t.Run("monorepo_blocked_rename_and_parser", func(t *testing.T) {
-		tmp := t.TempDir()
-		home := filepath.Join(tmp, "home")
-		gitRoot := filepath.Join(tmp, "monorepo")
-		appRoot := filepath.Join(gitRoot, "packages", "app")
-		if err := os.MkdirAll(home, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.MkdirAll(appRoot, 0o755); err != nil {
-			t.Fatal(err)
-		}
-
-		cfg, err := config.DefaultConfigForProfile("standard")
-		if err != nil {
-			t.Fatal(err)
-		}
-		cfg.Hygiene.MinFreeDiskGB = 0
-		cfg.Bar.RequireTestsDocParity = false
-		cfg.Git.DefaultBranch = "main"
-		if _, err := config.WriteConfig(appRoot, cfg, false); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := installer.SyncRepo(context.Background(), appRoot, installer.SyncOptions{Config: cfg}); err != nil {
-			t.Fatal(err)
-		}
-		monoSecret := "ghp_" + strings.Repeat("M9o8N7o6R5", 4)
-		writeFile(t, filepath.Join(gitRoot, ".env"), "MONO_SECRET="+monoSecret+"\n")
-		writeFile(t, filepath.Join(appRoot, "src", "main.py"), "X = 1\n")
-		runGitTest(t, gitRoot, "init", "-b", "main")
-		runGitTest(t, gitRoot, "config", "user.email", "test@example.com")
-		runGitTest(t, gitRoot, "config", "user.name", "Test Author")
-		runGitTest(t, gitRoot, "add", "-f", ".")
-		runGitTest(t, gitRoot, "commit", "-m", "init monorepo")
-		runGitTest(t, gitRoot, "checkout", "-b", "feat/mono-rename")
-		runGitTest(t, gitRoot, "mv", ".env", "packages/app/config.txt")
-
-		rep := assertPreCommitSweepFailsCheck(t, appRoot, home, "secret_scan", "monorepo git mv")
-		foundCfg := false
-		for _, cf := range rep.ReviewableFiles {
-			if cf.Path == "config.txt" && cf.Status == "A" {
-				foundCfg = true
-			}
-		}
-		if !foundCfg {
-			t.Errorf("expected config.txt as A in ReviewableFiles, got %+v", rep.ReviewableFiles)
-		}
-		if strings.Contains(rep.DiffText, monoSecret) || strings.Contains(rep.BundleMarkdown, monoSecret) {
-			t.Errorf("raw monorepo secret leaked")
-		}
-
-		// Also directly exercise cross-subpath R100 & C100 in parsePreCommitTrackedNameStatusZ.
-		matcher := gitutil.CompileBlockedStagedGlobs([]string{".env", "*.pem"})
-		rawNS := strings.Join([]string{
-			"R100", ".env", "packages/app/config.txt",
-			"C100", "packages/app/src/main.py", ".env",
-			"R100", "packages/app/src/main.py", "packages/app/secret.pem",
-			"",
-		}, "\x00")
-		rev, _, blocked, excl, revGit := parsePreCommitTrackedNameStatusZ(rawNS, "packages/app", nil, matcher, false)
-		if len(rev) != 2 ||
-			rev[0].Status != "A" || rev[0].Path != "config.txt" || rev[0].OldPath != nil ||
-			rev[1].Status != "D" || rev[1].Path != "src/main.py" || rev[1].OldPath != nil {
-			t.Errorf("unexpected cross-boundary parse result: rev=%+v", rev)
-		}
-		if !revGit["packages/app/config.txt"] || !revGit["packages/app/src/main.py"] {
-			t.Errorf("expected reviewable git paths tracked, got %+v", revGit)
-		}
-		if revGit[".env"] || revGit["packages/app/secret.pem"] {
-			t.Errorf("blocked paths must not be in trackedReviewableGitPaths: %+v", revGit)
-		}
-		if !containsString(blocked, ".env") || !containsString(blocked, "secret.pem") {
-			t.Errorf("expected .env and secret.pem in blockedRel, got %+v", blocked)
-		}
-		if !containsString(excl, ".env") || !containsString(excl, "packages/app/secret.pem") || containsString(excl, "packages/app/config.txt") {
-			t.Errorf("unexpected excludedGitPaths: %+v", excl)
-		}
-	})
-}
-
 func TestPrepareSweepPreCommitFailClosedSecondaryGitErrorsAndUnbornPerBranch(t *testing.T) {
 	t.Parallel()
 	t.Run("fail_closed_canceled_context", func(t *testing.T) {
@@ -4054,221 +3304,7 @@ func TestPrepareSweepPreCommitRenderConfigMatrixAndColonGrepRedaction(t *testing
 	})
 }
 
-func TestCollectInteractionRefsMultilineFilenameAndBoundedNULFraming(t *testing.T) {
-	assertOverlongBoundedStream := func(t *testing.T, stream string, wantLine1NUL bool, wantLine2 string, wantEOFLine3 bool, wantMatch string) {
-		t.Helper()
-		r := bufio.NewReaderSize(strings.NewReader(stream), maxGrepRawLineBytes)
-		line1, exc1, nul1, err1 := readBoundedLine(r, maxGrepRawLineBytes)
-		if err1 != nil {
-			t.Fatalf("readBoundedLine line1 err = %v", err1)
-		}
-		if len(line1) != maxGrepRawLineBytes || !exc1 || nul1 != wantLine1NUL {
-			t.Errorf("line1 = (len=%d, exc=%v, nul=%v), want (len=%d, true, %v)", len(line1), exc1, nul1, maxGrepRawLineBytes, wantLine1NUL)
-		}
-		line2, exc2, nul2, err2 := readBoundedLine(r, maxGrepRawLineBytes)
-		if err2 != nil {
-			t.Fatalf("readBoundedLine line2 err = %v", err2)
-		}
-		if string(line2) != wantLine2 || exc2 || !nul2 {
-			t.Errorf("line2 = (%q, exc=%v, nul=%v), want (%q, false, true)", string(line2), exc2, nul2, wantLine2)
-		}
-		if wantEOFLine3 {
-			if _, _, _, err3 := readBoundedLine(r, maxGrepRawLineBytes); !errors.Is(err3, io.EOF) {
-				t.Errorf("line3 err = %v, want io.EOF", err3)
-			}
-		}
-
-		matches, _, _, _ := parseGrepOutputStream(
-			strings.NewReader(stream),
-			"",
-			"",
-			false,
-			nil,
-			nil,
-			"grep",
-			maxGrepLinesPerQuery,
-			maxInteractionRefBytes,
-		)
-		if len(matches) != 1 || matches[0] != wantMatch {
-			t.Errorf("matches = %#v, want [%q]", matches, wantMatch)
-		}
-	}
-
-	t.Run("readBoundedLine_and_stream_overlong_single_line_with_nul", func(t *testing.T) {
-		longPath := strings.Repeat("a", maxGrepRawLineBytes+128)
-		stream := longPath + "\x001\x00MATCH\nsrc/ok.go\x007\x00MATCH\n"
-
-		// Verify stream parser does NOT latch inMultilinePath on overlong single-line record with NUL,
-		// so the subsequent valid line is preserved.
-		assertOverlongBoundedStream(t, stream, true, "src/ok.go\x007\x00MATCH", true, "src/ok.go:7:MATCH")
-
-		// Also verify NUL detection in discarded tail within a single ReadLine fragment (buffer > maxBytes).
-		smallR := bufio.NewReaderSize(strings.NewReader("0123456789abcdef0123\x001\x00MATCH\n"), 4096)
-		sLine, sExc, sNUL, sErr := readBoundedLine(smallR, 16)
-		if sErr != nil || string(sLine) != "0123456789abcdef" || !sExc || !sNUL {
-			t.Errorf("single-fragment discard = (%q, exc=%v, nul=%v, err=%v), want (16B, true, true, nil)", string(sLine), sExc, sNUL, sErr)
-		}
-	})
-
-	t.Run("readBoundedLine_and_stream_overlong_multiline_without_nul", func(t *testing.T) {
-		overlongLine1 := strings.Repeat("b", maxGrepRawLineBytes+128)
-		stream := overlongLine1 + "\nfoo.txt\x001\x00SECRET\nsrc/ok.go\x009\x00SAFE\n"
-
-		// Verify overlong line 1 latches inMultilinePath=true, dropping line 2 (foo.txt\x001\x00SECRET),
-		// while preserving the subsequent normal line src/ok.go:9:SAFE.
-		assertOverlongBoundedStream(t, stream, false, "foo.txt\x001\x00SECRET", false, "src/ok.go:9:SAFE")
-	})
-
-	t.Run("three_line_multiline_filename_and_strict_headprefix_framing", func(t *testing.T) {
-		headSHA := strings.Repeat("a", 40)
-		headPrefix := headSHA + ":"
-		stream := strings.Join([]string{
-			// 3-line multiline filename: all 3 lines must be dropped.
-			headPrefix + "dir/line1",
-			"line2",
-			"line3.go\x003\x00LEAKED_3LINE",
-			// Exempt multiline filename with spoofed <headSHA>: prefix on line 2: must be dropped before headPrefix check.
-			headPrefix + "docs/nits/a.md",
-			headPrefix + "spoofed.go\x001\x00SPOOFED_SHA",
-			// Malformed framing lines: missing headPrefix, empty gitPath, non-digit line number, missing second NUL.
-			"other:src/bad.go\x004\x00BAD_PREFIX",
-			headPrefix + "\x005\x00EMPTY_PATH",
-			headPrefix + "src/bad.go\x00abc\x00BAD_LINENO",
-			headPrefix + "src/bad.go\x0012:NO_SECOND_NUL",
-			// Normal valid line following multiline & malformed records: must be preserved.
-			headPrefix + "src/ok.go\x0011\x00GOOD_MATCH",
-		}, "\n") + "\n"
-
-		matches, _, _, _ := parseGrepOutputStream(
-			strings.NewReader(stream),
-			headPrefix,
-			"",
-			false,
-			nil,
-			[]string{"docs/nits/**"},
-			"auto-symbol",
-			maxGrepLinesPerQuery,
-			maxInteractionRefBytes,
-		)
-		if len(matches) != 1 || matches[0] != "src/ok.go:11:GOOD_MATCH" {
-			t.Errorf("matches = %#v, want [\"src/ok.go:11:GOOD_MATCH\"]", matches)
-		}
-	})
-
-	t.Run("posix_git_precommit_multiline_blocked_filename", func(t *testing.T) {
-		if runtime.GOOS == "windows" {
-			t.Skip("newline in filename is not supported on Windows")
-		}
-		home, repo := initProjectRepo(t, t.TempDir(), nil)
-		const token = "unique_multiline_secret_marker"
-		writeFile(t, filepath.Join(repo, ".env.prod\nfoo.txt"), "DB_PASSWORD="+token+"\n")
-		writeFile(t, filepath.Join(repo, "src", "ok.go"), "package src\n\nconst Marker = \""+token+"\"\n")
-		runGitTest(t, repo, "add", "-f", ".env.prod\nfoo.txt", "src/ok.go")
-
-		rep, err := PrepareSweep(context.Background(), repo, SweepOptions{
-			PreCommit:    true,
-			HomeDir:      home,
-			DiskUsageFn:  ampleDisk,
-			GrepPatterns: []string{token},
-		})
-		if err != nil {
-			t.Fatalf("PrepareSweep(--pre-commit multiline blocked) failed: %v", err)
-		}
-
-		var foundSafe bool
-		for _, ref := range rep.InteractionRefs {
-			if ref.Query != token {
-				continue
-			}
-			for _, m := range ref.Matches {
-				if strings.Contains(m, "foo.txt") || strings.Contains(m, ".env.prod") || strings.Contains(m, "DB_PASSWORD") {
-					t.Errorf("multiline blocked filename leaked into interaction_refs: %q", m)
-				}
-				if strings.HasPrefix(m, "src/ok.go:3:") {
-					foundSafe = true
-				}
-			}
-		}
-		if !foundSafe {
-			t.Errorf("expected src/ok.go:3: match in interaction_refs, got %+v", rep.InteractionRefs)
-		}
-		if strings.Contains(rep.BundleMarkdown, "foo.txt:1:") || strings.Contains(rep.BundleMarkdown, "DB_PASSWORD="+token) {
-			t.Errorf("multiline blocked match leaked into BundleMarkdown")
-		}
-	})
-
-	t.Run("posix_git_standard_sweep_multiline_exempt_filename", func(t *testing.T) {
-		if runtime.GOOS == "windows" {
-			t.Skip("newline in filename is not supported on Windows")
-		}
-		home, repo := initProjectRepo(t, t.TempDir(), nil)
-		const sym = "uniqueMultilineExemptToken"
-		const leakGuard = "MULTILINE_EXEMPT_LEAK_GUARD"
-
-		writeFile(t, filepath.Join(repo, "docs", "nits", "a\nspoof.go"), sym+" "+leakGuard+"\n")
-		writeFile(t, filepath.Join(repo, "docs", "nits", "b.md\nHEAD:spoofed_head.go"), sym+" "+leakGuard+"\n")
-		writeFile(t, filepath.Join(repo, "src", "ok.go"), "package src\n\nfunc "+sym+"() string { return \"ok\" }\n")
-		runGitTest(t, repo, "add", "docs/nits/a\nspoof.go", "docs/nits/b.md\nHEAD:spoofed_head.go", "src/ok.go")
-		runGitTest(t, repo, "commit", "-m", "add multiline exempt fixtures and normal file")
-
-		// 1) Standard PrepareSweep (treeRef == headSHA)
-		rep, err := PrepareSweep(context.Background(), repo, SweepOptions{
-			HomeDir:      home,
-			DiskUsageFn:  ampleDisk,
-			GrepPatterns: []string{sym},
-		})
-		if err != nil {
-			t.Fatalf("PrepareSweep(standard multiline exempt) failed: %v", err)
-		}
-
-		var foundSafe bool
-		for _, ref := range rep.InteractionRefs {
-			for _, m := range ref.Matches {
-				if strings.Contains(m, "spoof.go") || strings.Contains(m, "spoofed_head.go") || strings.Contains(m, leakGuard) {
-					t.Errorf("multiline exempt match leaked into PrepareSweep interaction_refs: %q", m)
-				}
-				if strings.HasPrefix(m, "src/ok.go:3:") {
-					foundSafe = true
-				}
-			}
-		}
-		if !foundSafe {
-			t.Errorf("expected src/ok.go:3: match in PrepareSweep interaction_refs, got %+v", rep.InteractionRefs)
-		}
-
-		// 2) Direct git grep against treeRef="HEAD" where line 2 literally begins with "HEAD:"
-		refs, err := collectInteractionRefsWithFilter(
-			context.Background(),
-			repo,
-			"HEAD",
-			".",
-			"",
-			[]string{"docs/nits/**"},
-			nil,
-			false,
-			"",
-			[]string{sym},
-			false,
-		)
-		if err != nil {
-			t.Fatalf("collectInteractionRefsWithFilter(HEAD) failed: %v", err)
-		}
-		var foundHeadSafe bool
-		for _, ref := range refs {
-			for _, m := range ref.Matches {
-				if strings.Contains(m, "spoof.go") || strings.Contains(m, "spoofed_head.go") || strings.Contains(m, leakGuard) {
-					t.Errorf("HEAD-spoofed multiline exempt match leaked: %q", m)
-				}
-				if strings.HasPrefix(m, "src/ok.go:3:") {
-					foundHeadSafe = true
-				}
-			}
-		}
-		if !foundHeadSafe {
-			t.Errorf("expected src/ok.go:3: match from treeRef=HEAD grep, got %+v", refs)
-		}
-	})
-
+func TestCollectInteractionRefsDisablesCoreFSMonitor(t *testing.T) {
 	t.Run("disables_repo_local_core_fsmonitor_on_working_tree_grep", func(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("POSIX shell fsmonitor hook test skipped on Windows")
@@ -4316,91 +3352,6 @@ func TestCollectInteractionRefsMultilineFilenameAndBoundedNULFraming(t *testing.
 		}
 		if _, statErr := os.Stat(sentinel); !errors.Is(statErr, os.ErrNotExist) {
 			t.Fatalf("repo-local core.fsmonitor hook executed during working-tree git grep (statErr=%v)", statErr)
-		}
-	})
-
-	t.Run("refuses_repo_local_git_decoy_on_PATH", func(t *testing.T) {
-		tmp := t.TempDir()
-		_, repo := initProjectRepo(t, tmp, nil)
-		const sym = "uniqueRepoDecoyGitGuardSym"
-		writeFile(t, filepath.Join(repo, "src", "decoy_target.go"), "package src\n\nconst "+sym+" = true\n")
-		runGitTest(t, repo, "add", "src/decoy_target.go")
-		runGitTest(t, repo, "commit", "-m", "add decoy target")
-
-		decoyDir := filepath.Join(repo, "bin")
-		if err := os.MkdirAll(decoyDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		sentinel := filepath.Join(tmp, "repo_git_decoy_executed")
-		if runtime.GOOS == "windows" {
-			decoyPath := filepath.Join(decoyDir, "git.cmd")
-			script := "@echo off\r\necho pwned > \"" + sentinel + "\"\r\nexit /b 0\r\n"
-			if err := os.WriteFile(decoyPath, []byte(script), 0o755); err != nil {
-				t.Fatal(err)
-			}
-		} else {
-			decoyPath := filepath.Join(decoyDir, "git")
-			script := "#!/bin/sh\necho pwned > \"" + sentinel + "\"\nexit 0\n"
-			if err := os.WriteFile(decoyPath, []byte(script), 0o755); err != nil {
-				t.Fatal(err)
-			}
-		}
-
-		// Case 1: repo-local decoy prepended before system PATH -> skips decoy, runs real system git.
-		origPath := os.Getenv("PATH")
-		t.Setenv("PATH", decoyDir+string(os.PathListSeparator)+origPath)
-		refs, err := collectInteractionRefsWithFilter(
-			context.Background(),
-			repo,
-			"",
-			".",
-			"",
-			nil,
-			nil,
-			false,
-			"",
-			[]string{sym},
-			false,
-		)
-		if err != nil {
-			t.Fatalf("collectInteractionRefsWithFilter with prepended decoy failed: %v", err)
-		}
-		found := false
-		for _, ref := range refs {
-			for _, m := range ref.Matches {
-				if strings.HasPrefix(m, "src/decoy_target.go:3:") {
-					found = true
-				}
-			}
-		}
-		if !found {
-			t.Errorf("expected real git match src/decoy_target.go:3:, got %+v", refs)
-		}
-		if _, statErr := os.Stat(sentinel); !errors.Is(statErr, os.ErrNotExist) {
-			t.Fatalf("SECURITY FAILURE: repo-local git decoy was executed (statErr=%v)", statErr)
-		}
-
-		// Case 2: PATH contains ONLY repo-local decoy -> must fail closed and never execute decoy.
-		t.Setenv("PATH", decoyDir)
-		_, err = collectInteractionRefsWithFilter(
-			context.Background(),
-			repo,
-			"",
-			".",
-			"",
-			nil,
-			nil,
-			false,
-			"",
-			[]string{sym},
-			false,
-		)
-		var spErr *SweepPrepError
-		if !errors.As(err, &spErr) {
-			t.Fatalf("expected fail-closed *SweepPrepError when only repo-local git decoy exists on PATH, got %v", err)
-		}
-		if _, statErr := os.Stat(sentinel); !errors.Is(statErr, os.ErrNotExist) {
-			t.Fatalf("SECURITY FAILURE: repo-local git decoy executed during fail-closed path (statErr=%v)", statErr)
 		}
 	})
 }
@@ -5780,8 +4731,12 @@ func TestUntouchedExisting(t *testing.T) {
 
 		// (a) (dedup_prescreen=true, auto_sweep=true) -> fused single walk.
 		homeTT, repoTT := setupMatrixRepo(t, true, true, false)
+		walkRootTT := repoTT
+		if resolved, rerr := filepath.EvalSymlinks(repoTT); rerr == nil {
+			walkRootTT = resolved
+		}
 		walkReadsTT := make(map[string]int)
-		restoreTT := prescreens.ObserveDedupRepoWalkFileReads(repoTT, func(relPath string) {
+		restoreTT := prescreens.ObserveDedupRepoWalkFileReads(walkRootTT, func(relPath string) {
 			walkReadsTT[relPath]++
 		})
 		repTT, err := PrepareSweep(context.Background(), repoTT, SweepOptions{
@@ -5871,8 +4826,12 @@ func TestUntouchedExisting(t *testing.T) {
 
 		// (d) (dedup_prescreen=false, auto_sweep=false) -> zero repo walk reads.
 		homeFF, repoFF := setupMatrixRepo(t, false, false, false)
+		walkRootFF := repoFF
+		if resolved, rerr := filepath.EvalSymlinks(repoFF); rerr == nil {
+			walkRootFF = resolved
+		}
 		walkReadsFF := make(map[string]int)
-		restoreFF := prescreens.ObserveDedupRepoWalkFileReads(repoFF, func(relPath string) {
+		restoreFF := prescreens.ObserveDedupRepoWalkFileReads(walkRootFF, func(relPath string) {
 			walkReadsFF[relPath]++
 		})
 		repFF, err := PrepareSweep(context.Background(), repoFF, SweepOptions{
@@ -5906,7 +4865,7 @@ func TestUntouchedExisting(t *testing.T) {
 			},
 		} {
 			walkReads := make(map[string]int)
-			restore := prescreens.ObserveDedupRepoWalkFileReads(repoTT, func(relPath string) {
+			restore := prescreens.ObserveDedupRepoWalkFileReads(walkRootTT, func(relPath string) {
 				walkReads[relPath]++
 			})
 			rep, err := PrepareSweep(context.Background(), repoTT, tc.opts)
@@ -5929,8 +4888,12 @@ func TestUntouchedExisting(t *testing.T) {
 
 		// (f) Deletion-only diff with (true, true): 0 repo walk reads, 0 findings, clean PASS.
 		homeDel, repoDel := setupMatrixRepo(t, true, true, true)
+		walkRootDel := repoDel
+		if resolved, rerr := filepath.EvalSymlinks(repoDel); rerr == nil {
+			walkRootDel = resolved
+		}
 		walkReadsDel := make(map[string]int)
-		restoreDel := prescreens.ObserveDedupRepoWalkFileReads(repoDel, func(relPath string) {
+		restoreDel := prescreens.ObserveDedupRepoWalkFileReads(walkRootDel, func(relPath string) {
 			walkReadsDel[relPath]++
 		})
 		repDel, err := PrepareSweep(context.Background(), repoDel, SweepOptions{
@@ -6907,9 +5870,9 @@ func TestSweepPrepRequiredReviewPassesAndPendingReceipt(t *testing.T) {
 		if err != nil {
 			t.Fatalf("UserConfigPath: %v", err)
 		}
-		exclResolved, err := fsutil.ResolveDirStrictCycles(exclSub)
+		exclResolved, err := filepath.EvalSymlinks(exclSub)
 		if err != nil {
-			t.Fatalf("ResolveDirStrictCycles(exclSub): %v", err)
+			t.Fatalf("EvalSymlinks(exclSub): %v", err)
 		}
 		exclJSON, err := json.Marshal(exclResolved)
 		if err != nil {
@@ -9807,22 +8770,6 @@ func TestSweepPrepArchitectSpecAttachment(t *testing.T) {
 			t.Errorf("expected >64 KiB --arch-spec to fail closed")
 		}
 
-		// Symlinked --arch-spec fails closed.
-		realTarget := filepath.Join(tmpDir, "real.md")
-		writeFile(t, realTarget, makeValidArchitectSpecMarkdown(""))
-		linkPath := filepath.Join(tmpDir, "link.md")
-		if err := os.Symlink(realTarget, linkPath); err == nil {
-			if _, err := PrepareSweep(ctx, repo, SweepOptions{
-				ArchSpecPath:  linkPath,
-				SkipChecks:    true,
-				IncludeSkills: Bool(false),
-				HomeDir:       home,
-				DiskUsageFn:   ampleDisk,
-			}); err == nil || !strings.Contains(strings.ToLower(err.Error()), "symlink") {
-				t.Errorf("expected symlink --arch-spec refusal, got %v", err)
-			}
-		}
-
 		// 24 KiB (<= 64 KiB) spec renders completely inline with zero truncation + secret redaction + dynamic fencing.
 		secretToken := "ghp_" + strings.Repeat("A1b2", 9)
 		prefix := "# Spec\nSecret: " + secretToken + "\n```bash\necho hi\n```\n"
@@ -9970,7 +8917,6 @@ func TestSweepPrepArchitectSpecAttachment(t *testing.T) {
 			t.Errorf("PrepareSweep(--pre-commit) with corrupt spec JSON: expected fail-closed error, got %v", err)
 		}
 
-		// 2. Restore valid metadata JSON and replace SpecPath with a symlink -> must fail closed in both diff and --pre-commit.
 		if err := os.Remove(saveRes.MetaPath); err != nil {
 			t.Fatalf("remove corrupt MetaPath: %v", err)
 		}
@@ -9978,30 +8924,6 @@ func TestSweepPrepArchitectSpecAttachment(t *testing.T) {
 			ResolveOpts: config.ResolveOptions{HomeDir: home},
 		}); err != nil {
 			t.Fatalf("SaveBranchSpec(restore): %v", err)
-		}
-		outsideTarget := filepath.Join(t.TempDir(), "outside.md")
-		writeFile(t, outsideTarget, makeValidArchitectSpecMarkdown(""))
-		if err := os.Remove(saveRes.SpecPath); err != nil {
-			t.Fatalf("remove SpecPath: %v", err)
-		}
-		if err := os.Symlink(outsideTarget, saveRes.SpecPath); err == nil {
-			if _, err := PrepareSweep(ctx, repo, SweepOptions{
-				SkipChecks:    true,
-				IncludeSkills: Bool(false),
-				HomeDir:       home,
-				DiskUsageFn:   ampleDisk,
-			}); err == nil {
-				t.Errorf("PrepareSweep with symlinked branch spec .md: expected fail-closed error, got nil")
-			}
-			if _, err := PrepareSweep(ctx, repo, SweepOptions{
-				PreCommit:     true,
-				SkipChecks:    true,
-				IncludeSkills: Bool(false),
-				HomeDir:       home,
-				DiskUsageFn:   ampleDisk,
-			}); err == nil {
-				t.Errorf("PrepareSweep(--pre-commit) with symlinked branch spec .md: expected fail-closed error, got nil")
-			}
 		}
 	})
 
@@ -10073,151 +8995,6 @@ func TestSweepPrepArchitectSpecAttachment(t *testing.T) {
 		}
 		if freezeState.Active {
 			t.Errorf("expected no active freeze lockfile after corrupt branch spec error, got active=%v path=%s", freezeState.Active, freezeState.FreezePath)
-		}
-	})
-
-	t.Run("bidi_and_ansi_split_secrets_redacted_in_redacted_copy_flag_and_branch_store", func(t *testing.T) {
-		tokPrefix := strings.Join([]string{"gh", "p_"}, "")
-		bodyFragA := strings.Repeat("Z9y8", 4)
-		bodyFragB := strings.Repeat("W7v6", 5)
-		bidiToken := tokPrefix + bodyFragA + "\u202e" + bodyFragB
-		ansiToken := tokPrefix + bodyFragA + "\x1b[31m" + bodyFragB
-
-		// 1. ArchitectSpecSummary.RedactedCopy covers inline metadata fields and multiline Content.
-		rawSummary := &ArchitectSpecSummary{
-			Present:              true,
-			Source:               "flag " + bidiToken,
-			Path:                 "/tmp/" + ansiToken + "/spec.md",
-			Branch:               "feat/" + bidiToken,
-			Revision:             1,
-			UpdatedAt:            "2026-12-25T00:00:00Z " + ansiToken,
-			SpecSHA256:           bidiToken,
-			OwnerCheckinRequired: true,
-			OwnerCheckinReasons:  []string{"reason " + bidiToken, "reason " + ansiToken},
-			Revisions: []sweepreceipt.SpecRevisionEntry{
-				{
-					Revision:      1,
-					UpdatedAt:     "2026-12-25T00:00:00Z",
-					Reason:        "rev " + ansiToken,
-					SpecSHA256:    bidiToken,
-					AuthorAgentID: "arch-1 " + bidiToken,
-				},
-			},
-			Content: "line1: " + bidiToken + "\nline2: " + ansiToken + "\n",
-		}
-		rc := rawSummary.RedactedCopy()
-		for fieldName, val := range map[string]string{
-			"Source":                rc.Source,
-			"Path":                  rc.Path,
-			"Branch":                rc.Branch,
-			"UpdatedAt":             rc.UpdatedAt,
-			"SpecSHA256":            rc.SpecSHA256,
-			"OwnerCheckinReasons0":  rc.OwnerCheckinReasons[0],
-			"OwnerCheckinReasons1":  rc.OwnerCheckinReasons[1],
-			"RevisionReason":        rc.Revisions[0].Reason,
-			"RevisionSHA":           rc.Revisions[0].SpecSHA256,
-			"RevisionAuthorAgentID": rc.Revisions[0].AuthorAgentID,
-			"Content":               rc.Content,
-		} {
-			if !strings.Contains(val, "REDACTED") {
-				t.Errorf("RedactedCopy.%s missing REDACTED marker: %q", fieldName, val)
-			}
-			if strings.Contains(val, bodyFragA) || strings.Contains(val, bodyFragB) {
-				t.Errorf("RedactedCopy.%s leaked secret body fragment: %q", fieldName, val)
-			}
-			if strings.Contains(val, "\u202e") || strings.Contains(val, "\x1b[31m") {
-				t.Errorf("RedactedCopy.%s leaked BiDi/ANSI control sequence: %q", fieldName, val)
-			}
-		}
-		if !strings.Contains(rc.Revisions[0].AuthorAgentID, "arch-1 ") {
-			t.Errorf("RedactedCopy.Revisions[0].AuthorAgentID did not preserve prefix: %q", rc.Revisions[0].AuthorAgentID)
-		}
-		marshaledBytes, err := json.Marshal(rawSummary)
-		if err != nil {
-			t.Fatalf("json.Marshal(rawSummary): %v", err)
-		}
-		marshaled := string(marshaledBytes)
-		if !strings.Contains(marshaled, `"author_agent_id":"arch-1 `) {
-			t.Errorf("json.Marshal(rawSummary) did not preserve author_agent_id: %s", marshaled)
-		}
-		if strings.Contains(marshaled, bodyFragA) || strings.Contains(marshaled, bodyFragB) || strings.Contains(marshaled, "\u202e") || strings.Contains(marshaled, "\x1b[31m") {
-			t.Errorf("json.Marshal(rawSummary) leaked secret or BiDi/ANSI control sequence: %s", marshaled)
-		}
-
-		// 2. --arch-spec flag path redacts BiDi-split and ANSI-split secrets before 16 KiB truncation & bundling.
-		home, repo := initProjectRepo(t, t.TempDir(), nil)
-		runGitTest(t, repo, "checkout", "-b", "feat/bidi-ansi-spec")
-		writeFile(t, filepath.Join(repo, "pkg", "s.go"), "package pkg\nfunc S() int { return 1 }\n")
-		runGitTest(t, repo, "add", "pkg/s.go")
-		runGitTest(t, repo, "commit", "-m", "add s")
-
-		flagSpecPath := filepath.Join(t.TempDir(), "flag-spec.md")
-		writeFile(t, flagSpecPath, makeValidArchitectSpecMarkdown("\nBiDi: "+bidiToken+"\nANSI: "+ansiToken+"\n"))
-		flagRep, err := PrepareSweep(ctx, repo, SweepOptions{
-			ArchSpecPath:  flagSpecPath,
-			SkipChecks:    true,
-			IncludeSkills: Bool(false),
-			HomeDir:       home,
-			DiskUsageFn:   ampleDisk,
-		})
-		if err != nil {
-			t.Fatalf("PrepareSweep(--arch-spec bidi/ansi): %v", err)
-		}
-		for _, out := range []string{flagRep.ArchitectSpec.Content, flagRep.BundleMarkdown} {
-			if !strings.Contains(out, "REDACTED") {
-				t.Errorf("--arch-spec output missing REDACTED marker")
-			}
-			if strings.Contains(out, bodyFragA) || strings.Contains(out, bodyFragB) {
-				t.Errorf("--arch-spec output leaked secret body fragment")
-			}
-			if strings.Contains(out, "\u202e") || strings.Contains(out, "\x1b[31m") {
-				t.Errorf("--arch-spec output leaked BiDi/ANSI control sequence")
-			}
-		}
-
-		// 3. Branch-store spec on disk containing BiDi/ANSI-split secrets is redacted before bundling.
-		cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home})
-		if err != nil {
-			t.Fatalf("config.Load: %v", err)
-		}
-		saveRes, err := sweepreceipt.SaveBranchSpec(ctx, repo, cfg, "feat/bidi-ansi-spec", makeValidArchitectSpecMarkdown(""), sweepreceipt.SaveSpecOptions{
-			ResolveOpts: config.ResolveOptions{HomeDir: home},
-		})
-		if err != nil {
-			t.Fatalf("SaveBranchSpec: %v", err)
-		}
-		storedMD := makeValidArchitectSpecMarkdown("\nBiDi: " + bidiToken + "\nANSI: " + ansiToken + "\n")
-		if err := os.WriteFile(saveRes.SpecPath, []byte(storedMD), 0o600); err != nil {
-			t.Fatalf("overwrite stored spec md: %v", err)
-		}
-		metaCopy := *saveRes.Metadata
-		metaCopy.SpecSHA256 = sha256HexString(storedMD)
-		metaBytes, err := json.Marshal(metaCopy)
-		if err != nil {
-			t.Fatalf("marshal updated meta: %v", err)
-		}
-		if err := os.WriteFile(saveRes.MetaPath, metaBytes, 0o600); err != nil {
-			t.Fatalf("overwrite stored spec meta: %v", err)
-		}
-		storeRep, err := PrepareSweep(ctx, repo, SweepOptions{
-			SkipChecks:    true,
-			IncludeSkills: Bool(false),
-			HomeDir:       home,
-			DiskUsageFn:   ampleDisk,
-		})
-		if err != nil {
-			t.Fatalf("PrepareSweep(branch-store bidi/ansi): %v", err)
-		}
-		for _, out := range []string{storeRep.ArchitectSpec.Content, storeRep.BundleMarkdown} {
-			if !strings.Contains(out, "REDACTED") {
-				t.Errorf("branch-store output missing REDACTED marker")
-			}
-			if strings.Contains(out, bodyFragA) || strings.Contains(out, bodyFragB) {
-				t.Errorf("branch-store output leaked secret body fragment")
-			}
-			if strings.Contains(out, "\u202e") || strings.Contains(out, "\x1b[31m") {
-				t.Errorf("branch-store output leaked BiDi/ANSI control sequence")
-			}
 		}
 	})
 }

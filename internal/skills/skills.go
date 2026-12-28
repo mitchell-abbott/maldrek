@@ -1163,7 +1163,7 @@ func resolveSkillsRepoDir(repoRoot string, defaultDot bool) (string, error) {
 			prescreens.RedactSecretsInText(err.Error()),
 		)
 	}
-	resolved, err := fsutil.ResolvePathStrictCycles(expanded)
+	resolved, err := fsutil.ResolveExistingPrefix(expanded)
 	if err != nil {
 		return "", wrapSkillsError(
 			err,
@@ -1203,7 +1203,7 @@ func resolveSkillsHomeDir(homeDir string) (string, error) {
 			prescreens.RedactSecretsInText(err.Error()),
 		)
 	}
-	resolved, err := fsutil.ResolvePathStrictCycles(expanded)
+	resolved, err := fsutil.ResolveExistingPrefix(expanded)
 	if err != nil {
 		return "", wrapSkillsError(
 			err,
@@ -1348,8 +1348,12 @@ func discoverSkillsWithConfig(
 			return false
 		}
 		if isLink {
-			if _, resErr := fsutil.ResolvePathStrictCycles(entry); resErr != nil {
-				warn(fmt.Sprintf("%s: skipping cyclic or unreadable symlink (%v)", entry, resErr))
+			if _, resErr := filepath.EvalSymlinks(entry); resErr != nil {
+				if errors.Is(resErr, os.ErrNotExist) {
+					warn(fmt.Sprintf("%s: skipping broken symlink", entry))
+				} else {
+					warn(fmt.Sprintf("%s: skipping cyclic or unreadable symlink (%v)", entry, resErr))
+				}
 				return false
 			}
 			info, statErr := os.Stat(entry)
@@ -1392,9 +1396,13 @@ func discoverSkillsWithConfig(
 		floorCfg = effectiveFloorConfigForHarnesses(resolvedCfg, nil, harnessesScanned)
 	}
 	inspectSkillMD := func(skillMD, dirName string, category *string, harnessID string) {
-		canonical, resErr := fsutil.ResolvePathStrictCycles(skillMD)
+		canonical, resErr := filepath.EvalSymlinks(skillMD)
 		if resErr != nil {
-			warn(fmt.Sprintf("%s: skipping cyclic or unreadable symlink (%v)", skillMD, resErr))
+			if errors.Is(resErr, os.ErrNotExist) {
+				warn(fmt.Sprintf("%s: skipping broken symlink", skillMD))
+			} else {
+				warn(fmt.Sprintf("%s: skipping cyclic or unreadable symlink (%v)", skillMD, resErr))
+			}
 			return
 		}
 		_, statErr := os.Stat(canonical)
@@ -1497,8 +1505,12 @@ func discoverSkillsWithConfig(
 				continue
 			}
 			if sdirIsLink {
-				if _, resErr := fsutil.ResolvePathStrictCycles(sdir); resErr != nil {
-					warn(fmt.Sprintf("%s: skipping cyclic or unreadable symlink (%v)", sdir, resErr))
+				if _, resErr := filepath.EvalSymlinks(sdir); resErr != nil {
+					if errors.Is(resErr, os.ErrNotExist) {
+						warn(fmt.Sprintf("%s: skipping broken symlink", sdir))
+					} else {
+						warn(fmt.Sprintf("%s: skipping cyclic or unreadable symlink (%v)", sdir, resErr))
+					}
 					continue
 				}
 				if _, statErr := os.Stat(sdir); statErr != nil {

@@ -7,7 +7,6 @@ package sweepreceipt
 import (
 	"fmt"
 	"regexp"
-	"time"
 
 	"github.com/mitchell-abbott/stewardkit/internal/config"
 	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
@@ -37,8 +36,8 @@ const (
 	// LoadedSkill, FallbackReason), matching maxSiblingScopeNoteRunes.
 	maxStampFieldRunes = 512
 
-	// maxTelemetryFieldRunes bounds telemetry/latch string fields persisted in
-	// spawn_log.json and coordinator_ack_pending.json on UTF-8 rune boundaries.
+	// maxTelemetryFieldRunes bounds telemetry string fields persisted in
+	// spawn_log.json on UTF-8 rune boundaries.
 	maxTelemetryFieldRunes = 512
 
 	// maxReasonRunes bounds free-form CLI reason fields persisted in
@@ -53,11 +52,6 @@ const (
 	spawnLogFileName     = "spawn_log.json"
 	spawnLogLockFileName = "spawn_log.lock"
 	maxObservedSpawns    = 64
-
-	// coordinatorAckFileName is the external, zero-footprint pause-and-verify latch
-	// written by `hooks compact-reminder` and cleared on `Stop` or after TTL expiry.
-	coordinatorAckFileName   = "coordinator_ack_pending.json"
-	DefaultCoordinatorAckTTL = 2 * time.Minute
 )
 
 var (
@@ -280,45 +274,6 @@ type StampOptions struct {
 	Platform          string            `json:"-"`
 }
 
-// RedactedCopy returns a non-mutating copy of StampOptions with defense-in-depth
-// secret redaction applied to all serialized string fields.
-func (o *StampOptions) RedactedCopy() StampOptions {
-	if o == nil {
-		return StampOptions{}
-	}
-	var siblingsChecked *int
-	if o.SiblingsChecked != nil {
-		v := *o.SiblingsChecked
-		siblingsChecked = &v
-	}
-	return StampOptions{
-		BaseRef:           prescreens.RedactSecretsInText(o.BaseRef),
-		Pass:              prescreens.RedactSecretsInText(o.Pass),
-		AgentID:           prescreens.RedactSecretsInText(o.AgentID),
-		LoadedSkill:       prescreens.RedactSecretsInText(o.LoadedSkill),
-		ModelTier:         prescreens.RedactSecretsInText(o.ModelTier),
-		Effort:            prescreens.RedactSecretsInText(o.Effort),
-		FallbackReason:    prescreens.RedactSecretsInText(o.FallbackReason),
-		Findings:          o.Findings,
-		SeverityTally:     prescreens.RedactSecretsInText(o.SeverityTally),
-		PreCommit:         o.PreCommit,
-		SiblingsChecked:   siblingsChecked,
-		SiblingScopeNote:  prescreens.RedactSecretsInText(o.SiblingScopeNote),
-		ArchitectRequired: o.ArchitectRequired,
-		HomeDir:           prescreens.RedactSecretsInText(o.HomeDir),
-		Config:            o.Config,
-		Env:               o.Env,
-		Platform:          o.Platform,
-	}
-}
-
-// MarshalJSON serializes StampOptions using SetEscapeHTML(false) and
-// defense-in-depth secret redaction.
-func (o StampOptions) MarshalJSON() ([]byte, error) {
-	type stampOptionsAlias StampOptions
-	return prescreens.MarshalJSONNoEscape(stampOptionsAlias(o.RedactedCopy()))
-}
-
 // StampResult is the structured result returned by StampPass.
 type StampResult struct {
 	OK                   bool     `json:"ok"`
@@ -384,31 +339,6 @@ type VerifyOptions struct {
 	Env            map[string]string `json:"-"`
 	Platform       string            `json:"-"`
 	PreResolvedGit *PreResolvedGit   `json:"-"`
-}
-
-// RedactedCopy returns a non-mutating copy of VerifyOptions with defense-in-depth
-// secret redaction applied to all serialized string fields.
-func (o *VerifyOptions) RedactedCopy() VerifyOptions {
-	if o == nil {
-		return VerifyOptions{}
-	}
-	return VerifyOptions{
-		BaseRef:        prescreens.RedactSecretsInText(o.BaseRef),
-		HeadRef:        prescreens.RedactSecretsInText(o.HeadRef),
-		TargetBranch:   prescreens.RedactSecretsInText(o.TargetBranch),
-		HomeDir:        prescreens.RedactSecretsInText(o.HomeDir),
-		Config:         o.Config,
-		Env:            o.Env,
-		Platform:       o.Platform,
-		PreResolvedGit: o.PreResolvedGit,
-	}
-}
-
-// MarshalJSON serializes VerifyOptions using SetEscapeHTML(false) and
-// defense-in-depth secret redaction.
-func (o VerifyOptions) MarshalJSON() ([]byte, error) {
-	type verifyOptionsAlias VerifyOptions
-	return prescreens.MarshalJSONNoEscape(verifyOptionsAlias(o.RedactedCopy()))
 }
 
 // VerifyResult is the structured result returned by VerifyReceipt.
@@ -581,45 +511,4 @@ func (l observedSpawnLog) MarshalJSON() ([]byte, error) {
 		Entries:       entries,
 	}
 	return prescreens.MarshalJSONNoEscape(wire)
-}
-
-// CoordinatorAckPending is the persisted external pause-and-verify latch stored
-// at `<storeDir>/coordinator_ack_pending.json` while awaiting user verification
-// after Turn 0, compaction, or coordinator phase escalation.
-type CoordinatorAckPending struct {
-	SchemaVersion int    `json:"schema_version"`
-	SessionID     string `json:"session_id,omitempty"`
-	Format        string `json:"format,omitempty"`
-	Event         string `json:"event"`
-	Phase         string `json:"phase"`
-	Tier          string `json:"tier"`
-	Effort        string `json:"effort"`
-	Reason        string `json:"reason"`
-	CreatedAt     string `json:"created_at"`
-}
-
-// RedactedCopy returns a non-mutating copy of CoordinatorAckPending with
-// defense-in-depth secret redaction applied to every string field.
-func (p *CoordinatorAckPending) RedactedCopy() CoordinatorAckPending {
-	if p == nil {
-		return CoordinatorAckPending{}
-	}
-	return CoordinatorAckPending{
-		SchemaVersion: p.SchemaVersion,
-		SessionID:     prescreens.RedactSecretsInText(p.SessionID),
-		Format:        prescreens.RedactSecretsInText(p.Format),
-		Event:         prescreens.RedactSecretsInText(p.Event),
-		Phase:         prescreens.RedactSecretsInText(p.Phase),
-		Tier:          prescreens.RedactSecretsInText(p.Tier),
-		Effort:        prescreens.RedactSecretsInText(p.Effort),
-		Reason:        prescreens.RedactSecretsInText(p.Reason),
-		CreatedAt:     prescreens.RedactSecretsInText(p.CreatedAt),
-	}
-}
-
-// MarshalJSON serializes CoordinatorAckPending using SetEscapeHTML(false) and
-// defense-in-depth secret redaction.
-func (p CoordinatorAckPending) MarshalJSON() ([]byte, error) {
-	type coordinatorAckPendingAlias CoordinatorAckPending
-	return prescreens.MarshalJSONNoEscape(coordinatorAckPendingAlias(p.RedactedCopy()))
 }

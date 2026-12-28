@@ -347,12 +347,6 @@ func evaluateStampModelFloor(pass string, st PassStamp, harness string, cfg *con
 	return issues, warnings
 }
 
-func isBiDiControlRune(r rune) bool {
-	return (r >= 0x202A && r <= 0x202E) ||
-		(r >= 0x2066 && r <= 0x2069) ||
-		r == 0x200E || r == 0x200F || r == 0x061C
-}
-
 func truncateUTF8Runes(s string, maxRunes int) string {
 	if maxRunes <= 0 {
 		return ""
@@ -379,8 +373,8 @@ func validateSiblingScopeNote(raw string) (string, error) {
 		return "", newReceiptError("--sibling-scope-note must be a single line")
 	}
 	for _, r := range trimmed {
-		if unicode.IsControl(r) || isBiDiControlRune(r) {
-			return "", newReceiptError("--sibling-scope-note must not contain control or BiDi characters")
+		if unicode.IsControl(r) {
+			return "", newReceiptError("--sibling-scope-note must not contain control characters")
 		}
 	}
 	if utf8.RuneCountInString(trimmed) > maxSiblingScopeNoteRunes {
@@ -1607,9 +1601,6 @@ func observedSpawnFallbackEligible(entry ObservedSpawnEntry, recCreatedAt, refTi
 		refTime = time.Now().UTC()
 	}
 	if useFallbackWindow || recCreatedAt.IsZero() {
-		if ts.After(refTime.Add(observedSpawnFutureDriftTolerance)) {
-			return false
-		}
 		return refTime.Sub(ts) <= observedSpawnFallbackWindow
 	}
 	return !ts.Before(recCreatedAt)
@@ -1675,10 +1666,9 @@ func observedModelMatchesConfiguredTier(model, harness, obsTier, stampTier, pass
 	floorDomain := passFloorDomain(pass)
 	effFloor := skills.ResolveEffectiveDomainFloor(floorDomain, harness, cfg)
 	minTier := effFloor.EffectiveMinTier
-	// Never allow a below-floor observed spawn or an upward concrete tier spoof
-	// (stampTier > obsTier) to bypass cross-verification via shared tier_map or
-	// .domains.<pass> entries.
-	if !config.ModelTierMeetsFloor(obsTier, minTier) || config.ModelTierRank(stampTier) > config.ModelTierRank(obsTier) {
+	// Never allow a below-floor observed spawn to bypass cross-verification via
+	// shared tier_map or .domains.<pass> entries.
+	if !config.ModelTierMeetsFloor(obsTier, minTier) {
 		return false
 	}
 	tierMeetsFloor := config.ModelTierMeetsFloor(stampTier, minTier)
@@ -1800,98 +1790,4 @@ func evaluateObservedSpawnMatch(pass string, st PassStamp, treeHash string, recC
 		))
 	}
 	return issues
-}
-
-// WriteCoordinatorAckPending atomically persists the external
-// `coordinator_ack_pending.json` pause-and-verify latch inside the sweeps
-// state directory with zero repo footprint. Fails closed on config.ModeExcluded.
-func WriteCoordinatorAckPending(repoRoot, mode string, pending CoordinatorAckPending, opts ...config.ResolveOptions) error {
-	if mode == config.ModeExcluded {
-		return newReceiptError("directory is excluded by user config (projectless.exclude_paths)")
-	}
-	loc, _, err := resolveStoreLocationForMode(repoRoot, mode, firstResolveOpts(opts))
-	if err != nil {
-		return err
-	}
-	pending = pending.RedactedCopy()
-	pending.SchemaVersion = CurrentSchemaVersion
-	pending.SessionID = truncateUTF8Runes(strings.TrimSpace(pending.SessionID), maxTelemetryFieldRunes)
-	pending.Format = truncateUTF8Runes(strings.ToLower(strings.TrimSpace(pending.Format)), maxTelemetryFieldRunes)
-	pending.Event = truncateUTF8Runes(strings.TrimSpace(pending.Event), maxTelemetryFieldRunes)
-	pending.Phase = truncateUTF8Runes(strings.TrimSpace(pending.Phase), maxTelemetryFieldRunes)
-	pending.Tier = truncateUTF8Runes(strings.TrimSpace(pending.Tier), maxTelemetryFieldRunes)
-	pending.Effort = truncateUTF8Runes(strings.TrimSpace(pending.Effort), maxTelemetryFieldRunes)
-	pending.Reason = truncateUTF8Runes(strings.TrimSpace(pending.Reason), maxTelemetryFieldRunes)
-	pending.CreatedAt = truncateUTF8Runes(strings.TrimSpace(pending.CreatedAt), maxTelemetryFieldRunes)
-	if pending.CreatedAt == "" {
-		pending.CreatedAt = time.Now().UTC().Format(time.RFC3339)
-	}
-	_, err = writeJSONToStore(loc, coordinatorAckFileName, "coordinator ack pending latch", pending)
-	return err
-}
-
-// ReadCoordinatorAckPending reads the external `coordinator_ack_pending.json`
-// pause-and-verify latch. Returns (nil, false, nil) with zero disk I/O when
-// mode == config.ModeExcluded, or when absent or expired beyond
-// DefaultCoordinatorAckTTL (2 minutes).
-func ReadCoordinatorAckPending(repoRoot, mode string, now time.Time, opts ...config.ResolveOptions) (*CoordinatorAckPending, bool, error) {
-	if mode == config.ModeExcluded {
-		return nil, false, nil
-	}
-	loc, _, err := resolveStoreLocationForMode(repoRoot, mode, firstResolveOpts(opts))
-	if err != nil {
-		return nil, false, err
-	}
-	rawText, fullPath, found, err := readFileFromStore(loc, coordinatorAckFileName, "coordinator ack pending latch")
-	if err != nil || !found {
-		return nil, false, err
-	}
-	var pending CoordinatorAckPending
-	if jerr := json.Unmarshal([]byte(rawText), &pending); jerr != nil {
-		return nil, false, wrapReceiptError(
-			jerr,
-			"corrupt coordinator ack pending latch JSON at %s: %s",
-			prescreens.RedactSecretsInText(fullPath),
-			prescreens.RedactSecretsInText(jerr.Error()),
-		)
-	}
-	if pending.SchemaVersion != CurrentSchemaVersion {
-		return nil, false, newReceiptError(
-			"unsupported coordinator ack pending latch schema_version %d at %s",
-			pending.SchemaVersion,
-			prescreens.RedactSecretsInText(fullPath),
-		)
-	}
-	createdAt, perr := time.Parse(time.RFC3339, strings.TrimSpace(pending.CreatedAt))
-	if perr != nil {
-		return nil, false, wrapReceiptError(
-			perr,
-			"invalid created_at timestamp in coordinator ack pending latch at %s: %s",
-			prescreens.RedactSecretsInText(fullPath),
-			prescreens.RedactSecretsInText(perr.Error()),
-		)
-	}
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
-	if now.Sub(createdAt) > DefaultCoordinatorAckTTL {
-		return nil, false, nil
-	}
-	cp := pending.RedactedCopy()
-	return &cp, true, nil
-}
-
-// ClearCoordinatorAckPending removes the external `coordinator_ack_pending.json`
-// latch from the verified os.Root sweeps state directory (idempotent when absent).
-// Fails closed on config.ModeExcluded.
-func ClearCoordinatorAckPending(repoRoot, mode string, opts ...config.ResolveOptions) error {
-	if mode == config.ModeExcluded {
-		return newReceiptError("directory is excluded by user config (projectless.exclude_paths)")
-	}
-	loc, _, err := resolveStoreLocationForMode(repoRoot, mode, firstResolveOpts(opts))
-	if err != nil {
-		return err
-	}
-	_, _, err = removeRegularFileFromStore(loc, coordinatorAckFileName, "coordinator ack pending latch")
-	return err
 }

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"math"
 	"os"
@@ -236,52 +237,18 @@ func CheckDiskSpaceWithOptions(
 	configuredPath := cfg.Hygiene.DiskCheckPath
 	var target string
 	if configuredPath != "" {
-		isTrustedOverride := slices.Contains(cfg.LocalOverrides, "hygiene.disk_check_path") ||
-			slices.Contains(cfg.UserOverrides, "hygiene.disk_check_path")
 		expandedPath, expErr := config.ExpandUser(configuredPath)
-		if !isTrustedOverride {
-			if expErr != nil ||
-				fsutil.IsAnchoredPath(configuredPath) ||
-				fsutil.IsAnchoredPath(expandedPath) ||
-				strings.HasPrefix(configuredPath, "~") {
-				return checks.CheckResult{
-					Name:   "disk_space",
-					Status: checks.StatusWarn,
-					Detail: fmt.Sprintf(
-						"ignoring external hygiene.disk_check_path (%s) from shared %s; set external host paths in %s",
-						pythonRepr(configuredPath),
-						config.ConfigFilename,
-						config.LocalConfigFilename,
-					),
-				}
+		if expErr != nil {
+			return checks.CheckResult{
+				Name:   "disk_space",
+				Status: checks.StatusFail,
+				Detail: fmt.Sprintf("unable to inspect disk space for %s: %v", configuredPath, expErr),
 			}
-			contained, cerr := fsutil.EnsureContained(repoRoot, expandedPath)
-			if cerr != nil {
-				return checks.CheckResult{
-					Name:   "disk_space",
-					Status: checks.StatusWarn,
-					Detail: fmt.Sprintf(
-						"ignoring external hygiene.disk_check_path (%s) from shared %s; set external host paths in %s",
-						pythonRepr(configuredPath),
-						config.ConfigFilename,
-						config.LocalConfigFilename,
-					),
-				}
-			}
-			target = contained
+		}
+		if fsutil.IsAnchoredPath(expandedPath) {
+			target = expandedPath
 		} else {
-			if expErr != nil {
-				return checks.CheckResult{
-					Name:   "disk_space",
-					Status: checks.StatusFail,
-					Detail: fmt.Sprintf("unable to inspect disk space for %s: %v", configuredPath, expErr),
-				}
-			}
-			if fsutil.IsAnchoredPath(expandedPath) {
-				target = expandedPath
-			} else {
-				target = filepath.Join(repoRoot, expandedPath)
-			}
+			target = filepath.Join(repoRoot, expandedPath)
 		}
 
 		if _, statErr := os.Stat(target); statErr != nil {
@@ -430,7 +397,7 @@ func loadJSONObjectManifest(path, label string) (map[string]any, string) {
 }
 
 func resolveKitRootBestEffort(kitRoot string) string {
-	resolvedKit, err := fsutil.ResolvePathStrictCycles(kitRoot)
+	resolvedKit, err := fsutil.ResolveExistingPrefix(kitRoot)
 	if err != nil {
 		return filepath.Clean(kitRoot)
 	}
@@ -439,18 +406,17 @@ func resolveKitRootBestEffort(kitRoot string) string {
 
 func validateContainedKitRelPath(resolvedKit, rawPath, errPrefix string) []string {
 	if fsutil.IsAnchoredPath(rawPath) {
-		return []string{fmt.Sprintf("%s path must be relative: %s", errPrefix, pythonRepr(rawPath))}
+		return []string{fmt.Sprintf("%s path must be relative: %s", errPrefix, prescreens.PythonReprString(rawPath))}
 	}
-	candidate := fsutil.JoinPreservingRaw(resolvedKit, rawPath)
-	resolvedEntry, rerr := fsutil.ResolvePathStrictCycles(candidate)
+	resolvedEntry, rerr := fsutil.EnsureContained(resolvedKit, rawPath)
 	if rerr != nil {
-		return []string{fmt.Sprintf("%s path cannot be resolved (%s): %v", errPrefix, pythonRepr(rawPath), rerr)}
-	}
-	if !fsutil.IsWithinRoot(resolvedKit, resolvedEntry) {
-		return []string{fmt.Sprintf("%s path escapes kit root: %s", errPrefix, pythonRepr(rawPath))}
+		if errors.Is(rerr, fsutil.ErrPathEscapesRoot) {
+			return []string{fmt.Sprintf("%s path escapes kit root: %s", errPrefix, prescreens.PythonReprString(rawPath))}
+		}
+		return []string{fmt.Sprintf("%s path cannot be resolved (%s): %v", errPrefix, prescreens.PythonReprString(rawPath), rerr)}
 	}
 	if _, serr := os.Stat(resolvedEntry); serr != nil {
-		return []string{fmt.Sprintf("%s path does not exist: %s", errPrefix, pythonRepr(rawPath))}
+		return []string{fmt.Sprintf("%s path does not exist: %s", errPrefix, prescreens.PythonReprString(rawPath))}
 	}
 	return nil
 }
@@ -538,39 +504,28 @@ func validateClaudeHooksPathField(resolvedKit string, rawVal any) (string, []str
 	if !ok || trimmed == "" {
 		return "", []string{".claude-plugin/plugin.json 'hooks' must be a non-empty relative path string"}
 	}
-	if strings.ContainsRune(trimmed, 0) {
-		return "", []string{fmt.Sprintf(".claude-plugin/plugin.json 'hooks' path is invalid: %s", pythonRepr(trimmed))}
+	if fsutil.IsAnchoredPath(trimmed) {
+		return "", []string{fmt.Sprintf(".claude-plugin/plugin.json 'hooks' path must be relative: %s", prescreens.PythonReprString(trimmed))}
 	}
-	if fsutil.IsAnchoredPath(trimmed) || filepath.IsAbs(trimmed) || strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, `\`) {
-		return "", []string{fmt.Sprintf(".claude-plugin/plugin.json 'hooks' path must be relative: %s", pythonRepr(trimmed))}
-	}
-	for _, seg := range strings.FieldsFunc(trimmed, func(r rune) bool { return r == '/' || r == '\\' }) {
-		if seg == ".." {
-			return "", []string{fmt.Sprintf(".claude-plugin/plugin.json 'hooks' path escapes kit root: %s", pythonRepr(trimmed))}
-		}
+	if slices.Contains(strings.FieldsFunc(trimmed, func(r rune) bool { return r == '/' || r == '\\' }), "..") {
+		return "", []string{fmt.Sprintf(".claude-plugin/plugin.json 'hooks' path escapes kit root: %s", prescreens.PythonReprString(trimmed))}
 	}
 	cleanRel := path.Clean(strings.ReplaceAll(trimmed, `\`, "/"))
 	if cleanRel == "." || cleanRel == "" || cleanRel == ".." || strings.HasPrefix(cleanRel, "../") {
-		return "", []string{fmt.Sprintf(".claude-plugin/plugin.json 'hooks' path escapes kit root: %s", pythonRepr(trimmed))}
+		return "", []string{fmt.Sprintf(".claude-plugin/plugin.json 'hooks' path escapes kit root: %s", prescreens.PythonReprString(trimmed))}
 	}
 	if _, cerr := fsutil.EnsureContained(resolvedKit, cleanRel); cerr != nil {
-		return "", []string{fmt.Sprintf(".claude-plugin/plugin.json 'hooks' path escapes kit root: %s (%v)", pythonRepr(trimmed), cerr)}
+		return "", []string{fmt.Sprintf(".claude-plugin/plugin.json 'hooks' path escapes kit root: %s (%v)", prescreens.PythonReprString(trimmed), cerr)}
 	}
 	return cleanRel, nil
 }
 
 func readBoundedJSONInKitRoot(kitRoot, relPath, label string) (map[string]any, string) {
-	resolvedKit, err := fsutil.ResolvePathStrictCycles(kitRoot)
+	absKit, err := filepath.Abs(kitRoot)
 	if err != nil {
 		return nil, fmt.Sprintf("invalid %s: %v", label, err)
 	}
-	rootHandle, err := os.OpenRoot(resolvedKit)
-	if err != nil {
-		return nil, fmt.Sprintf("invalid %s: %v", label, err)
-	}
-	defer rootHandle.Close()
-
-	rawText, readErr := fsutil.ReadRegularUTF8InOpenRoot(rootHandle, relPath, label, maxManifestReadBytes)
+	rawText, readErr := fsutil.ReadRegularUTF8InRoot(absKit, relPath, maxManifestReadBytes)
 	if readErr != nil {
 		if errors.Is(readErr, os.ErrNotExist) {
 			return nil, "missing " + label
@@ -836,8 +791,8 @@ func validateClaudePluginManifest(kitRoot, pluginVersion string) claudePluginVal
 	if pluginVersion != "" && claudeVersion != "" && pluginVersion != claudeVersion {
 		errs = append(errs, fmt.Sprintf(
 			"plugin.json version (%s) != .claude-plugin/plugin.json version (%s)",
-			pythonRepr(pluginVersion),
-			pythonRepr(claudeVersion),
+			prescreens.PythonReprString(pluginVersion),
+			prescreens.PythonReprString(claudeVersion),
 		))
 	}
 
@@ -924,13 +879,13 @@ func validateBundledSkillFile(skillsDir, sname string) []string {
 	if fmName, ok := fm["name"]; !ok || fmName != sname {
 		nameRepr := "None"
 		if ok {
-			nameRepr = pythonRepr(fmName)
+			nameRepr = prescreens.PythonReprString(fmName)
 		}
 		errs = append(errs, fmt.Sprintf(
 			"skills/%s/SKILL.md: frontmatter name %s != directory name %s",
 			sname,
 			nameRepr,
-			pythonRepr(sname),
+			prescreens.PythonReprString(sname),
 		))
 	}
 	if strings.TrimSpace(fm["description"]) == "" {
@@ -1003,8 +958,8 @@ func validateMarketplaceManifest(
 		} else if metaVersion != "" && strings.TrimSpace(tv) != metaVersion {
 			errs = append(errs, fmt.Sprintf(
 				".claude-plugin/marketplace.json version (%s) != metadata.version (%s)",
-				pythonRepr(strings.TrimSpace(tv)),
-				pythonRepr(metaVersion),
+				prescreens.PythonReprString(strings.TrimSpace(tv)),
+				prescreens.PythonReprString(metaVersion),
 			))
 		}
 	}
@@ -1013,15 +968,15 @@ func validateMarketplaceManifest(
 		if pluginVersion != "" && metaVersion != pluginVersion {
 			errs = append(errs, fmt.Sprintf(
 				".claude-plugin/marketplace.json metadata.version (%s) != plugin.json version (%s)",
-				pythonRepr(metaVersion),
-				pythonRepr(pluginVersion),
+				prescreens.PythonReprString(metaVersion),
+				prescreens.PythonReprString(pluginVersion),
 			))
 		}
 		if claudeVersion != "" && metaVersion != claudeVersion {
 			errs = append(errs, fmt.Sprintf(
 				".claude-plugin/marketplace.json metadata.version (%s) != .claude-plugin/plugin.json version (%s)",
-				pythonRepr(metaVersion),
-				pythonRepr(claudeVersion),
+				prescreens.PythonReprString(metaVersion),
+				prescreens.PythonReprString(claudeVersion),
 			))
 		}
 	}
@@ -1051,24 +1006,24 @@ func validateMarketplaceManifest(
 				errs = append(errs, fmt.Sprintf(
 					".claude-plugin/marketplace.json plugins[%d].version (%s) != metadata.version (%s)",
 					idx,
-					pythonRepr(pver),
-					pythonRepr(metaVersion),
+					prescreens.PythonReprString(pver),
+					prescreens.PythonReprString(metaVersion),
 				))
 			}
 			if pluginVersion != "" && pver != pluginVersion {
 				errs = append(errs, fmt.Sprintf(
 					".claude-plugin/marketplace.json plugins[%d].version (%s) != plugin.json version (%s)",
 					idx,
-					pythonRepr(pver),
-					pythonRepr(pluginVersion),
+					prescreens.PythonReprString(pver),
+					prescreens.PythonReprString(pluginVersion),
 				))
 			}
 			if claudeVersion != "" && pver != claudeVersion {
 				errs = append(errs, fmt.Sprintf(
 					".claude-plugin/marketplace.json plugins[%d].version (%s) != .claude-plugin/plugin.json version (%s)",
 					idx,
-					pythonRepr(pver),
-					pythonRepr(claudeVersion),
+					prescreens.PythonReprString(pver),
+					prescreens.PythonReprString(claudeVersion),
 				))
 			}
 		}
@@ -1228,7 +1183,7 @@ func resolveKitRootsForDoctor(
 		if err != nil {
 			return "", "", &config.ConfigError{Msg: fmt.Sprintf("unable to resolve kit root %s: %v", kitRoot, err), Err: err}
 		}
-		resolved, err := fsutil.ResolvePathStrictCycles(expanded)
+		resolved, err := fsutil.ResolveExistingPrefix(expanded)
 		if err != nil {
 			return "", "", &config.ConfigError{Msg: fmt.Sprintf("unable to resolve kit root %s: %v", kitRoot, err), Err: err}
 		}
@@ -1246,7 +1201,7 @@ func resolveKitRootsForDoctor(
 	}
 	if agPaths, aerr := harnesses.ResolvePaths("antigravity", resolveOpts); aerr == nil {
 		if isDirSafe(agPaths.GlobalDir) {
-			if resolved, rerr := fsutil.ResolvePathStrictCycles(agPaths.GlobalDir); rerr == nil {
+			if resolved, rerr := fsutil.ResolveExistingPrefix(agPaths.GlobalDir); rerr == nil {
 				return resolved, sourceKitRoot, nil
 			}
 		}
@@ -2044,11 +1999,37 @@ func CheckDocReaders(ctx context.Context, repoRoot string, cfg *config.Config) c
 }
 
 func readRegularBytesAndModTimeFollowingSymlinks(p string, maxBytes int64, rejectOversize bool) ([]byte, time.Time, error) {
-	resolved, err := fsutil.ResolvePathStrictCycles(p)
+	if p == "" || strings.ContainsRune(p, 0) {
+		return nil, time.Time{}, fmt.Errorf("%w: %q", fsutil.ErrInvalidPath, prescreens.RedactSecretsInText(p))
+	}
+	f, err := os.Open(p)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	return readRegularBytesAndModTimeNoFollow(resolved, maxBytes, rejectOversize)
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, time.Time{}, fmt.Errorf("%w: %s", fsutil.ErrNotRegularFile, p)
+	}
+	if rejectOversize && info.Size() > maxBytes {
+		return nil, time.Time{}, &fsutil.FileTooLargeError{Path: p, MaxBytes: maxBytes}
+	}
+	limit := maxBytes
+	if rejectOversize {
+		limit = maxBytes + 1
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit))
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	if rejectOversize && int64(len(data)) > maxBytes {
+		return nil, time.Time{}, &fsutil.FileTooLargeError{Path: p, MaxBytes: maxBytes}
+	}
+	return data, info.ModTime().UTC(), nil
 }
 
 func discoverSpecialistSkillsWithAge(sdir string, managed map[string]bool, needAge bool) map[string]time.Time {
@@ -2251,7 +2232,7 @@ func checkSpecialists(
 	dirCache := make(map[string]map[string]time.Time)
 	lookupDirSkills := func(sdir string) map[string]time.Time {
 		key := filepath.Clean(sdir)
-		if resolved, rerr := fsutil.ResolvePathStrictCycles(sdir); rerr == nil {
+		if resolved, rerr := fsutil.ResolveExistingPrefix(sdir); rerr == nil {
 			key = resolved
 		}
 		if runtime.GOOS == "windows" {
@@ -2640,44 +2621,22 @@ func checkNitsHygieneWithOptions(ctx context.Context, repoRoot string, cfg *conf
 	if _, lerr := os.Lstat(absDir); errors.Is(lerr, os.ErrNotExist) {
 		nitsDirExists = false
 	} else if lerr != nil {
-		res := checks.CheckResult{
-			Name:   "nits_hygiene",
-			Status: checks.StatusFail,
-			Detail: prescreens.RedactSecretsInText(lerr.Error()),
-		}
-		return res
+		return checks.CheckResult{Name: "nits_hygiene", Status: checks.StatusFail, Detail: prescreens.RedactSecretsInText(lerr.Error())}
 	}
-
 	if nitsDirExists {
-		archiveRaw := filepath.Join(absDir, "archive")
-		isArchLink, linkErr := fsutil.IsSymlinkOrJunction(archiveRaw)
-		if linkErr != nil {
-			res := checks.CheckResult{
+		archivePath := filepath.Join(absDir, "archive")
+		if isArchLink, linkErr := fsutil.IsSymlinkOrJunction(archivePath); linkErr != nil || isArchLink {
+			msg := fmt.Sprintf("nits archive path must not be a symlink: %s/archive", nitsDir)
+			if linkErr != nil {
+				msg = linkErr.Error()
+			}
+			return checks.CheckResult{Name: "nits_hygiene", Status: checks.StatusFail, Detail: prescreens.RedactSecretsInText(msg)}
+		}
+		if archInfo, serr := os.Stat(archivePath); serr == nil && !archInfo.IsDir() {
+			return checks.CheckResult{
 				Name:   "nits_hygiene",
 				Status: checks.StatusFail,
-				Detail: prescreens.RedactSecretsInText(linkErr.Error()),
-			}
-			return res
-		}
-		_, archStatErr := os.Stat(archiveRaw)
-		if isArchLink || archStatErr == nil || !errors.Is(archStatErr, os.ErrNotExist) {
-			archiveDir, aerr := fsutil.EnsureContained(repoRoot, filepath.Join(nitsDir, "archive"))
-			if aerr != nil {
-				res := checks.CheckResult{
-					Name:   "nits_hygiene",
-					Status: checks.StatusFail,
-					Detail: prescreens.RedactSecretsInText(aerr.Error()),
-				}
-				return res
-			}
-			archInfo, serr := os.Stat(archiveDir)
-			if serr != nil || !archInfo.IsDir() {
-				res := checks.CheckResult{
-					Name:   "nits_hygiene",
-					Status: checks.StatusFail,
-					Detail: fmt.Sprintf("nits archive path is not a directory: %s/archive", prescreens.RedactSecretsInText(nitsDir)),
-				}
-				return res
+				Detail: fmt.Sprintf("nits archive path is not a directory: %s/archive", prescreens.RedactSecretsInText(nitsDir)),
 			}
 		}
 	}
@@ -2826,7 +2785,7 @@ func RunDoctor(ctx context.Context, repoRoot string, opts DoctorOptions) (*Docto
 			Err: err,
 		}
 	}
-	root, err := fsutil.ResolvePathStrictCycles(expandedRepo)
+	root, err := fsutil.ResolveExistingPrefix(expandedRepo)
 	if err != nil {
 		return nil, &config.ConfigError{
 			Msg: fmt.Sprintf("unable to resolve repository directory %s: %v", repoRoot, err),
@@ -2861,7 +2820,7 @@ func RunDoctor(ctx context.Context, repoRoot string, opts DoctorOptions) (*Docto
 				Err: herr,
 			}
 		}
-		resolvedHome, rerr := fsutil.ResolvePathStrictCycles(expandedHome)
+		resolvedHome, rerr := fsutil.ResolveExistingPrefix(expandedHome)
 		if rerr != nil {
 			return nil, &config.ConfigError{
 				Msg: fmt.Sprintf("unable to resolve home directory %s: %v", opts.HomeDir, rerr),
@@ -2877,7 +2836,7 @@ func RunDoctor(ctx context.Context, repoRoot string, opts DoctorOptions) (*Docto
 				Err: herr,
 			}
 		}
-		resolvedHome, rerr := fsutil.ResolvePathStrictCycles(rawHome)
+		resolvedHome, rerr := fsutil.ResolveExistingPrefix(rawHome)
 		if rerr != nil {
 			return nil, &config.ConfigError{
 				Msg: fmt.Sprintf("unable to resolve user home directory %s: %v", rawHome, rerr),
@@ -3140,34 +3099,12 @@ func checkFindingsHygiene(ctx context.Context, root string, cfg *config.Config, 
 	return out
 }
 
-func readOptionalWorkflowInOpenRoot(rootHandle *os.Root, root, rel string) (string, bool, error) {
-	absPath := filepath.Join(root, filepath.FromSlash(rel))
-	content, err := fsutil.ReadRegularUTF8InOpenRoot(rootHandle, rel, absPath, scaffoldci.MaxWorkflowReadBytes)
-	if err == nil {
-		return content, true, nil
-	}
-	if errors.Is(err, os.ErrNotExist) {
-		return "", false, nil
-	}
-	return "", true, err
-}
-
 func checkScaffoldCIDrift(ctx context.Context, root string, cfg *config.Config, sharedConfigError string) (checks.CheckResult, bool) {
 	if cfg == nil || cfg.Mode != config.ModeProject || sharedConfigError != "" {
 		return checks.CheckResult{}, false
 	}
-	rootHandle, err := os.OpenRoot(root)
-	if err != nil {
-		res := checks.CheckResult{
-			Name:   "scaffold_ci_drift",
-			Status: checks.StatusWarn,
-			Detail: prescreens.RedactSecretsInText(fmt.Sprintf("unable to inspect scaffolded CI workflows: %v", err)),
-		}
-		return res, true
-	}
-	ciContent, ciExists, ciErr := readOptionalWorkflowInOpenRoot(rootHandle, root, scaffoldci.CIWorkflowRel)
-	_ = rootHandle.Close()
-	if !ciExists {
+	ciContent, ciErr := fsutil.ReadRegularUTF8InRoot(root, scaffoldci.CIWorkflowRel, scaffoldci.MaxWorkflowReadBytes)
+	if errors.Is(ciErr, os.ErrNotExist) {
 		return checks.CheckResult{}, false
 	}
 	if ciErr != nil {
@@ -3217,26 +3154,16 @@ func checkScaffoldCIDrift(ctx context.Context, root string, cfg *config.Config, 
 }
 
 func isDirSafe(p string) bool {
-	if _, err := fsutil.ResolvePathStrictCycles(p); err != nil {
-		return false
-	}
 	info, err := os.Stat(p)
 	return err == nil && info.IsDir()
 }
 
 func isRegularFileFollowingSymlinks(p string) bool {
-	resolved, err := fsutil.ResolvePathStrictCycles(p)
-	if err != nil {
-		return false
-	}
-	info, err := os.Stat(resolved)
+	info, err := os.Stat(p)
 	return err == nil && info.Mode().IsRegular()
 }
 
 func pathExistsSafe(p string) bool {
-	if _, err := fsutil.ResolvePathStrictCycles(p); err != nil {
-		return false
-	}
 	_, err := os.Stat(p)
 	return err == nil
 }
@@ -3251,11 +3178,8 @@ func isBrokenSymlink(p string) bool {
 }
 
 func readRegularBytesFollowingSymlinks(p string, maxBytes int64, rejectOversize bool) ([]byte, error) {
-	resolved, err := fsutil.ResolvePathStrictCycles(p)
-	if err != nil {
-		return nil, err
-	}
-	return readRegularBytesNoFollow(resolved, maxBytes, rejectOversize)
+	data, _, err := readRegularBytesAndModTimeFollowingSymlinks(p, maxBytes, rejectOversize)
+	return data, err
 }
 
 func readRegularUTF8FollowingSymlinks(p string, maxBytes int64) (string, error) {
@@ -3271,40 +3195,6 @@ func readRegularUTF8FollowingSymlinks(p string, maxBytes int64) (string, error) 
 
 func formatGeneralFloat(v float64) string {
 	return strconv.FormatFloat(v, 'g', -1, 64)
-}
-
-func pythonRepr(s string) string {
-	useDouble := strings.ContainsRune(s, '\'') && !strings.ContainsRune(s, '"')
-	quote := byte('\'')
-	if useDouble {
-		quote = '"'
-	}
-	var b strings.Builder
-	b.Grow(len(s) + 2)
-	b.WriteByte(quote)
-	for _, r := range s {
-		switch r {
-		case '\\':
-			b.WriteString(`\\`)
-		case '\n':
-			b.WriteString(`\n`)
-		case '\r':
-			b.WriteString(`\r`)
-		case '\t':
-			b.WriteString(`\t`)
-		case rune(quote):
-			b.WriteByte('\\')
-			b.WriteByte(quote)
-		default:
-			if r < 0x20 || r == 0x7f {
-				fmt.Fprintf(&b, `\x%02x`, r)
-			} else {
-				b.WriteRune(r)
-			}
-		}
-	}
-	b.WriteByte(quote)
-	return b.String()
 }
 
 func mergeUniqueDoctorWarnings(groups ...[]string) []string {

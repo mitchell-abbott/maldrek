@@ -12,12 +12,12 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/mitchell-abbott/stewardkit/internal/checkbar"
 	"github.com/mitchell-abbott/stewardkit/internal/checks"
 	"github.com/mitchell-abbott/stewardkit/internal/config"
 	"github.com/mitchell-abbott/stewardkit/internal/findings"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
 	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
 	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
 	"github.com/mitchell-abbott/stewardkit/internal/installer"
@@ -301,14 +301,7 @@ func pathMatchesProtectedEntry(relPath, protectedEntry string, caseInsensitive b
 		pat = strings.ToLower(pat)
 	}
 	cand := normalizeCandidateRelPath(relPath, caseInsensitive)
-	if cand == pat || strings.HasPrefix(cand, pat+"/") {
-		return true
-	}
-	if isWinPlatform(platform) {
-		normCand := normalizeCandidateRelPath(normalizeWinNTFSRelSegments(relPath), caseInsensitive)
-		return normCand == pat || strings.HasPrefix(normCand, pat+"/")
-	}
-	return false
+	return cand == pat || strings.HasPrefix(cand, pat+"/")
 }
 
 func matchProtectedFiles(paths []string, protected []string, caseInsensitive bool, platform string) []string {
@@ -340,7 +333,6 @@ func matchProtectedFiles(paths []string, protected []string, caseInsensitive boo
 	}
 
 	var hits []string
-	winPlat := isWinPlatform(platform)
 	seenPath := make(map[string]bool, len(paths))
 	for _, p := range paths {
 		if seenPath[p] {
@@ -348,13 +340,8 @@ func matchProtectedFiles(paths []string, protected []string, caseInsensitive boo
 		}
 		seenPath[p] = true
 		cand := normalizeCandidateRelPath(p, caseInsensitive)
-		normCand := ""
-		if winPlat {
-			normCand = normalizeCandidateRelPath(normalizeWinNTFSRelSegments(p), caseInsensitive)
-		}
 		for _, np := range normProt {
-			if cand == np.exact || strings.HasPrefix(cand, np.prefix) ||
-				(winPlat && (normCand == np.exact || strings.HasPrefix(normCand, np.prefix))) {
+			if cand == np.exact || strings.HasPrefix(cand, np.prefix) {
 				hits = append(hits, p)
 				break
 			}
@@ -376,21 +363,6 @@ func toRepoRelativePaths(gitPaths []string, repoSubpath string, caseInsensitive 
 		}
 	}
 	return out
-}
-
-func isTrulyUnbornInitialRepo(ctx context.Context, gitTop string) bool {
-	if ctx.Err() != nil {
-		return false
-	}
-	symRes, symErr := gitutil.RunGit(ctx, gitTop, "symbolic-ref", "-q", "HEAD")
-	if symErr != nil || !strings.HasPrefix(strings.TrimSpace(symRes.Stdout), "refs/heads/") {
-		return false
-	}
-	revRes, revErr := gitutil.RunGit(ctx, gitTop, "rev-list", "--all", "--max-count=1")
-	if revErr != nil {
-		return false
-	}
-	return strings.TrimSpace(revRes.Stdout) == ""
 }
 
 func runCheckBarHookCheck(
@@ -443,7 +415,6 @@ func runCheckBarHookCheck(
 		BaseRef:                basePtr,
 		AllowProtected:         allowProtected,
 		StagedOnly:             stagedOnly,
-		CheckCommittedHead:     !stagedOnly,
 		IncludePrescreens:      checkbar.Bool(true),
 		SkipAdvisoryPrescreens: true,
 		SkipDocReaders:         true,
@@ -1932,60 +1903,34 @@ func runPrePushHook(
 	return results, nil
 }
 
-func validateCommitMsgCandidate(resolvedRepo, rawPath string) (candidate, baseName string, err error) {
+func readCommitMsgFileSafe(resolvedRepo, rawPath string) (string, error) {
 	trimmed := strings.TrimSpace(rawPath)
 	if trimmed == "" {
-		return "", "", newHooksError("commit-msg requires a commit message file path argument")
+		return "", newHooksError("commit-msg requires a commit message file path argument")
 	}
 	if strings.ContainsRune(trimmed, 0) {
-		return "", "", newHooksError("invalid commit message file path %q: contains NUL byte", prescreens.RedactSecretsInText(rawPath))
+		return "", newHooksError("invalid commit message file path %q: contains NUL byte", prescreens.RedactSecretsInText(rawPath))
 	}
-	if strings.HasSuffix(trimmed, "/") || strings.HasSuffix(trimmed, `\`) {
-		return "", "", newHooksError("invalid commit message file path %q: trailing path separator", prescreens.RedactSecretsInText(rawPath))
-	}
-	candidate = trimmed
+	candidate := trimmed
 	if !filepath.IsAbs(candidate) {
-		candidate = fsutil.JoinPreservingRawSegments(resolvedRepo, fsutil.SplitRawSegmentsOS(candidate))
+		candidate = filepath.Join(resolvedRepo, candidate)
 	}
-	if err := fsutil.CheckSymlinksBeforeDotDot(candidate); err != nil {
-		return "", "", wrapHooksError(err, "invalid commit message file path %q: %s", prescreens.RedactSecretsInText(rawPath), prescreens.RedactSecretsInText(err.Error()))
-	}
-	rawSegs := fsutil.SplitRawSegmentsOS(candidate)
-	if len(rawSegs) == 0 {
-		return "", "", newHooksError("invalid commit message file path %q", prescreens.RedactSecretsInText(rawPath))
-	}
-	baseName = rawSegs[len(rawSegs)-1]
-	if baseName == "" || baseName == "." || baseName == ".." {
-		return "", "", newHooksError("invalid commit message file path %q", prescreens.RedactSecretsInText(rawPath))
-	}
-	return candidate, baseName, nil
-}
-
-func readCommitMsgFileSafe(resolvedRepo, rawPath string) (string, error) {
-	candidate, baseName, err := validateCommitMsgCandidate(resolvedRepo, rawPath)
-	if err != nil {
-		return "", err
-	}
-	parentDir := fsutil.RawParentDirOS(candidate)
-	if parentDir == "" {
-		return "", newHooksError("invalid commit message file path %q", prescreens.RedactSecretsInText(rawPath))
-	}
-	validatedParent, err := fsutil.ValidateDirPathNoSymlinkLeaf(parentDir)
-	if err != nil {
-		return "", wrapHooksError(err, "unable to validate commit message directory for %q: %s", prescreens.RedactSecretsInText(rawPath), prescreens.RedactSecretsInText(err.Error()))
-	}
-	parentRoot, err := fsutil.OpenVerifiedDirRoot(validatedParent)
-	if err != nil {
-		return "", wrapHooksError(err, "unable to open commit message directory for %q: %s", prescreens.RedactSecretsInText(rawPath), prescreens.RedactSecretsInText(err.Error()))
-	}
-	defer parentRoot.Close()
-
-	fullPath := filepath.Join(validatedParent, baseName)
-	content, err := fsutil.ReadRegularUTF8InOpenRoot(parentRoot, baseName, fullPath, maxCommitMsgBytes)
+	f, err := os.Open(candidate)
 	if err != nil {
 		return "", wrapHooksError(err, "unable to read commit message file %q: %s", prescreens.RedactSecretsInText(rawPath), prescreens.RedactSecretsInText(err.Error()))
 	}
-	return content, nil
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxCommitMsgBytes+1))
+	if err != nil {
+		return "", wrapHooksError(err, "unable to read commit message file %q: %s", prescreens.RedactSecretsInText(rawPath), prescreens.RedactSecretsInText(err.Error()))
+	}
+	if int64(len(data)) > maxCommitMsgBytes {
+		return "", newHooksError("commit message file %q exceeds %d byte limit", prescreens.RedactSecretsInText(rawPath), maxCommitMsgBytes)
+	}
+	if !utf8.Valid(data) {
+		return "", newHooksError("commit message file %q is not valid UTF-8", prescreens.RedactSecretsInText(rawPath))
+	}
+	return string(data), nil
 }
 
 func verifyPreCommitFixVerifyStamp(
@@ -2228,7 +2173,7 @@ func RunGitHook(
 			return nil, ctx.Err()
 		}
 		hasHead := headErr == nil
-		isInitialRepoCommit := !hasHead && isTrulyUnbornInitialRepo(ctx, resolvedTop)
+		isInitialRepoCommit := !hasHead
 
 		switch cleanHook {
 		case "pre-commit":

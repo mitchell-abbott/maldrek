@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/mitchell-abbott/stewardkit/internal/config"
 	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
@@ -885,44 +884,6 @@ func evaluateStopHook(
 		}, nil
 	}
 
-	// Yielding the coordinator turn to the user automatically clears any pending
-	// coordinator pause-and-verify latch so the next turn is never deadlocked.
-	// Only lead Stop events (never subagentStop/subagent_stop, non-empty AgentType,
-	// non-lead Antigravity conversationId, or mismatched SessionID) may clear it.
-	// Mutate latches strictly after active_freeze check so they clear only when returning allow.
-	canClearLatch := !input.isSubagentStop && !isSubagentStopEvent(opts.Event) && strings.TrimSpace(input.AgentType) == ""
-	if canClearLatch && effectiveFormat == HookFormatAntigravity && isAntigravityNonLeadWorker(opts.Env, input.ConversationID, false) {
-		canClearLatch = false
-	}
-	syncWorkflowPlanConfirmStopLatch(resolvedRoot, cfg, opts, effectiveFormat, canClearLatch)
-	if canClearLatch {
-		resolveOpts := config.ResolveOptions{
-			HomeDir:  opts.HomeDir,
-			Env:      opts.Env,
-			Platform: opts.Platform,
-		}
-		inputSessionID := firstNonEmptyString(input.SessionID, input.ConversationID)
-		now := time.Now().UTC()
-		if opts.Now != nil {
-			now = opts.Now().UTC()
-		}
-		pending, active, rerr := sweepreceipt.ReadCoordinatorAckPending(resolvedRoot, cfg.Mode, now, resolveOpts)
-		if rerr != nil || !active {
-			canClearLatch = false
-		} else if pending != nil {
-			if pendingSID := strings.TrimSpace(pending.SessionID); pendingSID != "" && pendingSID != inputSessionID {
-				canClearLatch = false
-			}
-			pendingFmt := strings.ToLower(strings.TrimSpace(pending.Format))
-			normEffFmt := strings.ToLower(strings.TrimSpace(effectiveFormat))
-			if pendingFmt != "" && normEffFmt != "" && pendingFmt != normEffFmt {
-				canClearLatch = false
-			}
-		}
-		if canClearLatch {
-			_ = sweepreceipt.ClearCoordinatorAckPending(resolvedRoot, cfg.Mode, resolveOpts)
-		}
-	}
 	return allow, nil
 }
 

@@ -12,7 +12,6 @@ import (
 	"time"
 	_ "time/tzdata" // Embed IANA timezone database for Windows and minimal containers.
 
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
 	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
 )
 
@@ -105,13 +104,11 @@ func DetectLocalTimezone(tzEnv, localtimePath string) string {
 	if ltPath == "" {
 		ltPath = "/etc/localtime"
 	}
-	if _, err := os.Lstat(ltPath); err == nil {
-		if resolved, err := fsutil.ResolvePathStrictCycles(ltPath); err == nil {
-			slashed := filepath.ToSlash(resolved)
-			if m := zoneinfoSegmentRE.FindStringSubmatch(slashed); len(m) == 2 {
-				if detected, ok := tryIANAZone(m[1]); ok {
-					return detected
-				}
+	if resolved, err := filepath.EvalSymlinks(ltPath); err == nil {
+		slashed := filepath.ToSlash(resolved)
+		if m := zoneinfoSegmentRE.FindStringSubmatch(slashed); len(m) == 2 {
+			if detected, ok := tryIANAZone(m[1]); ok {
+				return detected
 			}
 		}
 	}

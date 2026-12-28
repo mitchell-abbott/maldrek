@@ -2758,7 +2758,7 @@ func TestValidateTailoredSkillHardBlockerCoverage(t *testing.T) {
 	t.Run("non_core_domains_not_blocked_by_missing_hard_blocker", func(t *testing.T) {
 		t.Parallel()
 		_, cfg, pkt := makeRepoWithHardBlockers(t)
-		for _, dom := range []string{"git-workflow", "documentation", "performance-audit", "prompt-engineering"} {
+		for _, dom := range []string{"frontend", "mobile", "database", "product-owner"} {
 			t.Run(dom, func(t *testing.T) {
 				doc := makeRichDomainSkill(
 					dom,

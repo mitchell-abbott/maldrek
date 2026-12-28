@@ -182,9 +182,6 @@ func DumpConfig(cfg *Config, full bool) (string, error) {
 	if full || len(cfg.Bar.BlockedNewGlobs) > 0 {
 		lines = append(lines, fmt.Sprintf("blocked_new_globs = %s", tomlStrList(cfg.Bar.BlockedNewGlobs)))
 	}
-	if full || len(cfg.Bar.RatchetNoGrowthGlobs) > 0 {
-		lines = append(lines, fmt.Sprintf("ratchet_no_growth_globs = %s", tomlStrList(cfg.Bar.RatchetNoGrowthGlobs)))
-	}
 	lines = append(lines,
 		"",
 		"[stewardkit.docs]",
@@ -302,7 +299,7 @@ func WriteConfig(repoRoot string, cfg *Config, full bool) (string, error) {
 	if err != nil {
 		return "", wrapConfigError(err, "unable to resolve repository root %s: %v", repoRoot, err)
 	}
-	resolvedRoot, err := fsutil.ResolveDirStrictCycles(rawRoot)
+	resolvedRoot, err := fsutil.ResolveExistingPrefix(rawRoot)
 	if err != nil {
 		return "", wrapConfigError(err, "unable to resolve repository root %s: %v", repoRoot, err)
 	}
@@ -984,7 +981,7 @@ func WriteUserConfig(path string, opts UserConfigInitOptions) (string, error) {
 		return "", wrapConfigError(err, "unable to inspect user config path %s: %v", path, err)
 	}
 
-	resolvedParent, err := fsutil.ResolveDirStrictCycles(fsutil.RawParentDir(target))
+	resolvedParent, err := fsutil.ResolveExistingPrefix(filepath.Dir(target))
 	if err != nil {
 		return "", wrapConfigError(err, "unable to inspect user config path %s: %v", target, err)
 	}
@@ -1011,18 +1008,11 @@ func WriteUserConfig(path string, opts UserConfigInitOptions) (string, error) {
 		return "", wrapConfigError(statErr, "unable to inspect user config path %s: %v", target, statErr)
 	}
 
-	if parentInfo, pErr := os.Stat(resolvedParent); pErr != nil {
-		if !errors.Is(pErr, os.ErrNotExist) {
-			return "", wrapConfigError(pErr, "unable to inspect user config directory %s: %v", resolvedParent, pErr)
-		}
-		if err := os.MkdirAll(resolvedParent, 0o755); err != nil {
-			return "", wrapConfigError(err, "unable to write user config %s: %v", target, err)
-		}
-	} else if !parentInfo.IsDir() {
-		return "", newConfigError("user config parent directory %s is not a directory", resolvedParent)
+	if err := os.MkdirAll(resolvedParent, 0o755); err != nil {
+		return "", wrapConfigError(err, "unable to write user config %s: %v", target, err)
 	}
 
-	if err := fsutil.WriteFileAtomicInRoot(resolvedParent, base, []byte(normalizeLF(content)), 0); err != nil {
+	if err := fsutil.WriteFileAtomic(resolvedTarget, []byte(normalizeLF(content)), 0o600); err != nil {
 		if errors.Is(err, fsutil.ErrSymlinkOrJunction) {
 			return "", newConfigError("refusing to overwrite symlinked user config: %s", target)
 		}
