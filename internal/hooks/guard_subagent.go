@@ -2441,8 +2441,9 @@ func checkStewardkitAgentAllowOnce(args []string, resolvedRoot string, cfg *conf
 
 // checkConfigAntiTamperTargets preserves 3-TOML anti-tamper protection for
 // .stewardkit.toml, .stewardkit.local.toml, and ~/.config/stewardkit/config.toml
-// using plain filepath.Clean + exact-match comparison (resolving OS temp symlinks
-// such as /var -> /private/var on macOS).
+// using fsutil.ResolveExistingPrefix canonicalization (covering macOS
+// /var -> /private/var and Windows 8.3 short paths such as RUNNER~1 -> runneradmin
+// even when ~/.config/stewardkit does not yet exist).
 func checkConfigAntiTamperTargets(
 	targets []string,
 	resolvedRoot, effectiveCwd, tildeHome string,
@@ -2461,15 +2462,10 @@ func checkConfigAntiTamperTargets(
 	caseInsensitive := isCaseInsensitivePlatform(opts.Platform)
 
 	canonForCompare := func(p string) string {
-		c := filepath.Clean(p)
-		if resolved, err := filepath.EvalSymlinks(c); err == nil {
+		if resolved, err := fsutil.ResolveExistingPrefix(p); err == nil {
 			return filepath.Clean(resolved)
 		}
-		dir := filepath.Dir(c)
-		if resolvedDir, err := filepath.EvalSymlinks(dir); err == nil {
-			return filepath.Join(resolvedDir, filepath.Base(c))
-		}
-		return c
+		return filepath.Clean(p)
 	}
 
 	userCfgRaw, _ := config.UserConfigPath(config.ResolveOptions{

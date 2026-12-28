@@ -196,7 +196,7 @@ func TestEvaluateStopHookSubagentEarlyAllowUnderActiveFreeze(t *testing.T) {
 	repo := initWorkflowGitRepo(t, "feat/r1-k21-subagent-stop")
 	home := t.TempDir()
 	env := map[string]string{
-		"HOME":                              home,
+		"HOME":                            home,
 		"STEWARDKIT_LEAD_CONVERSATION_ID": "lead-conv-1",
 	}
 	now := time.Now().UTC()
@@ -214,12 +214,12 @@ func TestEvaluateStopHookSubagentEarlyAllowUnderActiveFreeze(t *testing.T) {
 
 	fullyIdle := true
 	cases := []struct {
-		name      string
-		format    string
-		input     GuardInput
-		event     string
-		wantDec   string
-		wantRule  string
+		name     string
+		format   string
+		input    GuardInput
+		event    string
+		wantDec  string
+		wantRule string
 	}{
 		{
 			name:   "antigravity_non_lead_worker_allows",

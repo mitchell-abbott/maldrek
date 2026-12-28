@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -187,6 +188,39 @@ func TestThreeTOMLAntiTamperAndCommandSplit(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("deny_shell_redirect_user_toml_symlink_home_missing_parent", func(t *testing.T) {
+		realHome := t.TempDir()
+		aliasParent := t.TempDir()
+		symHome := filepath.Join(aliasParent, "home_alias")
+		if err := os.Symlink(realHome, symHome); err != nil {
+			if runtime.GOOS == "windows" {
+				t.Skipf("symlinks require elevated privileges on Windows: %v", err)
+			}
+			t.Fatalf("os.Symlink: %v", err)
+		}
+		symOpts := GuardOptions{
+			Event:    GuardEventPreToolUse,
+			Format:   HookFormatClaude,
+			HomeDir:  symHome,
+			Config:   cfg,
+			Env:      map[string]string{"HOME": symHome},
+			Platform: "linux",
+		}
+		raw, _ := json.Marshal(GuardInput{
+			ToolName:  "Bash",
+			Cwd:       repo,
+			AgentType: "backend",
+			ToolInput: map[string]any{"command": "echo x > ~/.config/stewardkit/config.toml"},
+		})
+		dec, err := EvaluateGuard(ctx, repo, raw, symOpts)
+		if err != nil {
+			t.Fatalf("EvaluateGuard error: %v", err)
+		}
+		if dec.Decision != GuardDecisionDeny || dec.Rule != "git_hook_bypass" {
+			t.Fatalf("got decision=%q rule=%q reason=%q, want deny/git_hook_bypass", dec.Decision, dec.Rule, dec.Reason)
+		}
+	})
 
 	// Explicitly allowed non-destructive / read-only variants.
 	freshRepo := initWorkflowGitRepo(t, "feat/fresh-init")

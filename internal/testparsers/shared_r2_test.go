@@ -372,7 +372,6 @@ func TestSharedR2DelimTable(t *testing.T) {
 	}
 }
 
-
 func TestSharedR2CFamilyNestedInterpolationCompact(t *testing.T) {
 	// Compact depth regression proving iterative nesting handles bounded depth without stack overflow.
 	const depth = 64

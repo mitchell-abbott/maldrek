@@ -10,11 +10,11 @@ import (
 func TestWalkRepoBounded(t *testing.T) {
 	root := t.TempDir()
 	for rel, content := range map[string]string{
-		"a.go":            "package a",
-		"sub/b.go":        "package b",
-		"sub/deep/c.go":   "package c",
-		"node_modules/x":  "skip me",
-		"vendor/y/z.go":   "skip me",
+		"a.go":           "package a",
+		"sub/b.go":       "package b",
+		"sub/deep/c.go":  "package c",
+		"node_modules/x": "skip me",
+		"vendor/y/z.go":  "skip me",
 	} {
 		full := filepath.Join(root, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {

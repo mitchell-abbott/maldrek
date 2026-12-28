@@ -6073,4 +6073,3 @@ func TestCheckBarBlockedNewGlobs(t *testing.T) {
 		t.Error("CheckArchGuardrailBarGatesWithResolvedGit with ModeExcluded expected error")
 	}
 }
-

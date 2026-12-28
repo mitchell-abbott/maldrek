@@ -123,6 +123,15 @@ func ResolveExistingPrefix(path string) (string, error) {
 	for {
 		resolved, evalErr := filepath.EvalSymlinks(cur)
 		if evalErr == nil {
+			if len(tail) > 0 {
+				if info, statErr := os.Stat(resolved); statErr == nil && !info.IsDir() {
+					return "", &os.PathError{
+						Op:   "stat",
+						Path: abs,
+						Err:  fmt.Errorf("%w: ancestor %s is not a directory", ErrInvalidPath, resolved),
+					}
+				}
+			}
 			for i := len(tail) - 1; i >= 0; i-- {
 				resolved = filepath.Join(resolved, tail[i])
 			}

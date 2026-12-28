@@ -144,6 +144,32 @@ func TestIsWithinRootAndEnsureContained(t *testing.T) {
 	if _, err := EnsureContained(root, filepath.Join(escapeLink, "file.txt")); !errors.Is(err, ErrPathEscapesRoot) {
 		t.Fatalf("EnsureContained symlink escape err = %v, want ErrPathEscapesRoot", err)
 	}
+
+	t.Run("non-directory ancestor rejected", func(t *testing.T) {
+		regFile := filepath.Join(root, "notadir")
+		if err := os.WriteFile(regFile, []byte("file"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []string{
+			filepath.Join(regFile, "child.txt"),
+			filepath.Join(regFile, "nested", "deep.txt"),
+		} {
+			if _, err := ResolveExistingPrefix(tc); err == nil || errors.Is(err, os.ErrNotExist) {
+				t.Errorf("ResolveExistingPrefix(%q) err = %v, want non-ErrNotExist error", tc, err)
+			}
+		}
+		for _, rel := range []string{"notadir/child.txt", "notadir/nested/child.txt"} {
+			if _, err := EnsureContained(root, rel); err == nil || errors.Is(err, os.ErrNotExist) {
+				t.Errorf("EnsureContained(%q) err = %v, want non-ErrNotExist error", rel, err)
+			}
+		}
+		if _, err := ResolveExistingPrefix(regFile); err != nil {
+			t.Errorf("ResolveExistingPrefix(regFile) unexpected err = %v", err)
+		}
+		if _, err := EnsureContained(root, "notadir"); err != nil {
+			t.Errorf("EnsureContained(root, \"notadir\") unexpected err = %v", err)
+		}
+	})
 }
 
 func TestReadBytesAndUTF8BoundedAndInRoot(t *testing.T) {
