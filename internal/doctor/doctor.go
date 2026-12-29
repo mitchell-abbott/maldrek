@@ -679,7 +679,7 @@ func validateAntigravityHooksManifest(kitRoot, relPath string) []string {
 		return append(errs, fmt.Sprintf("%s missing non-empty 'maldrek-guard' object", label))
 	}
 
-	for _, reqEvent := range []string{"PreToolUse", "SessionStart", "Stop"} {
+	for _, reqEvent := range []string{"PreToolUse", "PreInvocation", "SessionStart", "Stop"} {
 		if _, exists := guardObj[reqEvent]; !exists {
 			errs = append(errs, fmt.Sprintf("%s missing required hook event '%s'", label, reqEvent))
 		}
@@ -695,7 +695,7 @@ func validateAntigravityHooksManifest(kitRoot, relPath string) []string {
 		switch eventName {
 		case "PreToolUse", "PostToolUse":
 			errs = append(errs, validateAntigravityGroupedEvent(label, eventName, guardObj[eventName])...)
-		case "SessionStart", "Stop":
+		case "PreInvocation", "SessionStart", "Stop":
 			errs = append(errs, validateAntigravityFlatEvent(label, eventName, guardObj[eventName])...)
 		default:
 			errs = append(errs, fmt.Sprintf(

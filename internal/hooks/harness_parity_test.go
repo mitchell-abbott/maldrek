@@ -63,6 +63,48 @@ func TestHarnessHookRegistryAndInstallCheckAll19Harnesses(t *testing.T) {
 			t.Fatalf("SupportedHookHarnesses=%d, SupportedHookFormats=%d, want 13/13", len(supIDs), len(supFmts))
 		}
 
+		// Item 8.3: verify exact 19-harness CompactionStrategy & SubagentLedgerPersist counts.
+		strategyCounts := make(map[CompactionStrategy]int)
+		subagentPersistCount := 0
+		for _, entry := range reg {
+			if entry.CompactionStrategy == "" {
+				t.Errorf("harness %q missing CompactionStrategy", entry.ID)
+			}
+			strategyCounts[entry.CompactionStrategy]++
+			if entry.SubagentLedgerPersist {
+				subagentPersistCount++
+			}
+		}
+		if strategyCounts[CompactionPreInvocationDetector] != 1 ||
+			strategyCounts[CompactionNativePreCompact] != 4 ||
+			strategyCounts[CompactionSubagentLedgerOnly] != 6 ||
+			strategyCounts[CompactionRuleOnly] != 2 ||
+			strategyCounts[CompactionNotApplicable] != 6 {
+			t.Fatalf("unexpected CompactionStrategy counts: %+v, want 1/4/6/2/6", strategyCounts)
+		}
+		if subagentPersistCount != 11 {
+			t.Fatalf("SubagentLedgerPersist count = %d, want 11", subagentPersistCount)
+		}
+		subHarnesses := SubagentLedgerHarnesses()
+		if len(subHarnesses) != 11 {
+			t.Fatalf("SubagentLedgerHarnesses len = %d, want 11 (%v)", len(subHarnesses), subHarnesses)
+		}
+		natHarnesses := NativeCompactionHarnesses()
+		if len(natHarnesses) != 4 {
+			t.Fatalf("NativeCompactionHarnesses len = %d, want 4 (%v)", len(natHarnesses), natHarnesses)
+		}
+		for _, wantNat := range []string{"claude", "gemini", "qwen", "factory"} {
+			if !slices.Contains(natHarnesses, wantNat) {
+				t.Errorf("NativeCompactionHarnesses missing %q (got %v)", wantNat, natHarnesses)
+			}
+		}
+		// Defensive copy check on new slice helpers.
+		subHarnesses[0] = "MUTATED"
+		natHarnesses[0] = "MUTATED"
+		if SubagentLedgerHarnesses()[0] == "MUTATED" || NativeCompactionHarnesses()[0] == "MUTATED" {
+			t.Fatalf("SubagentLedgerHarnesses/NativeCompactionHarnesses must return defensive copies")
+		}
+
 		// Defensive copy check: mutating returned slices must not alter registry state.
 		reg[0].Events[0] = "MUTATED"
 		supIDs[0] = "MUTATED"

@@ -46,6 +46,20 @@ func (a *App) emitWorkflowMutationResult(cmdName, rowAction string, res *sweepre
 	return statusExitError(res.OK)
 }
 
+func syncWorkflowCoordinatorLedger(cmd *cobra.Command, repo, homeDir string, res *sweepreceipt.WorkflowMutationResult) {
+	if res == nil || !res.OK || res.DryRun || res.Mode == config.ModeExcluded {
+		return
+	}
+	baseRef := ""
+	if res.State != nil {
+		baseRef = res.State.BaseRef
+	}
+	syncCoordinatorLedgerBestEffort(cmd.Context(), repo, homeDir, hooks.CoordinatorSnapshotHints{
+		Branch:  res.Branch,
+		BaseRef: baseRef,
+	})
+}
+
 func resolveWorkflowPlanText(planFlag, planFileFlag string, planSet, planFileSet bool) (string, error) {
 	if planSet && planFileSet {
 		return "", workflowUsageError{err: fmt.Errorf("cannot combine --plan with --plan-file")}
@@ -178,6 +192,7 @@ func (a *App) newWorkflowInitCommand() *cobra.Command {
 			if err != nil {
 				return a.emitError("workflow init", err, common.asJSON)
 			}
+			syncWorkflowCoordinatorLedger(cmd, repo, homeDir, res)
 			return a.emitWorkflowMutationResult("workflow init", "init", res, common.asJSON)
 		},
 	}
@@ -243,6 +258,7 @@ func (a *App) newWorkflowPlanCommand() *cobra.Command {
 			if err != nil {
 				return a.emitError("workflow plan", err, common.asJSON)
 			}
+			syncWorkflowCoordinatorLedger(cmd, repo, homeDir, res)
 			return a.emitWorkflowMutationResult("workflow plan", "plan", res, common.asJSON)
 		},
 	}
@@ -284,6 +300,7 @@ func (a *App) newWorkflowConfirmCommand() *cobra.Command {
 			if err != nil {
 				return a.emitError("workflow confirm", err, common.asJSON)
 			}
+			syncWorkflowCoordinatorLedger(cmd, repo, homeDir, res)
 			return a.emitWorkflowMutationResult("workflow confirm", "confirm", res, common.asJSON)
 		},
 	}
@@ -419,6 +436,7 @@ func (a *App) newWorkflowAdvanceCommand() *cobra.Command {
 			if err != nil {
 				return a.emitError("workflow advance", err, common.asJSON)
 			}
+			syncWorkflowCoordinatorLedger(cmd, repo, homeDir, res)
 			return a.emitWorkflowMutationResult("workflow advance", "advance", res, common.asJSON)
 		},
 	}
@@ -480,6 +498,7 @@ func (a *App) newWorkflowTaskAddCommand() *cobra.Command {
 			if err != nil {
 				return a.emitError("workflow task add", err, common.asJSON)
 			}
+			syncWorkflowCoordinatorLedger(cmd, repo, homeDir, res)
 			return a.emitWorkflowMutationResult("workflow task add", "task_add", res, common.asJSON)
 		},
 	}
@@ -544,6 +563,7 @@ func (a *App) newWorkflowTaskRecordCommand() *cobra.Command {
 			if err != nil {
 				return a.emitError("workflow task record", err, common.asJSON)
 			}
+			syncWorkflowCoordinatorLedger(cmd, repo, homeDir, res)
 			return a.emitWorkflowMutationResult("workflow task record", "task_record", res, common.asJSON)
 		},
 	}
@@ -592,6 +612,7 @@ func (a *App) newWorkflowTaskRemoveCommand() *cobra.Command {
 			if err != nil {
 				return a.emitError("workflow task remove", err, common.asJSON)
 			}
+			syncWorkflowCoordinatorLedger(cmd, repo, homeDir, res)
 			return a.emitWorkflowMutationResult("workflow task remove", "task_remove", res, common.asJSON)
 		},
 	}
@@ -632,6 +653,7 @@ func (a *App) newWorkflowResetCommand() *cobra.Command {
 			if err != nil {
 				return a.emitError("workflow reset", err, common.asJSON)
 			}
+			syncWorkflowCoordinatorLedger(cmd, repo, homeDir, res)
 			return a.emitWorkflowMutationResult("workflow reset", "reset", res, common.asJSON)
 		},
 	}

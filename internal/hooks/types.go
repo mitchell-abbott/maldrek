@@ -30,11 +30,49 @@ const (
 	GuardDecisionContinue = "continue"
 
 	// Canonical Guard event names.
-	GuardEventPreToolUse   = "PreToolUse"
-	GuardEventPostToolUse  = "PostToolUse"
-	GuardEventPreCompact   = "PreCompact"
-	GuardEventSessionStart = "SessionStart"
-	GuardEventStop         = "Stop"
+	GuardEventPreToolUse    = "PreToolUse"
+	GuardEventPostToolUse   = "PostToolUse"
+	GuardEventPreInvocation = "PreInvocation"
+	GuardEventPreCompact    = "PreCompact"
+	GuardEventSessionStart  = "SessionStart"
+	GuardEventStop          = "Stop"
+
+	// EnvDisableCompactionHook disables compaction ledger persistence and
+	// PreInvocation compaction re-anchoring when set to "1".
+	EnvDisableCompactionHook = "MALDREK_DISABLE_COMPACTION_HOOK"
+
+	// Compaction persistence schema versions, roles, and bounded I/O caps.
+	CompactionLedgerSchemaVersion             = 1
+	CompactionCursorSchemaVersion             = 1
+	CompactionRoleSubagent                    = "subagent"
+	CompactionRoleCoordinator                 = "coordinator"
+	MaxCompactionLedgerBytes            int64 = 64 << 10  // 64 KiB
+	MaxCompactionTailBytes              int64 = 256 << 10 // 256 KiB
+	MaxCompactionHeadBytes              int64 = 256 << 10 // 256 KiB
+	MaxCompactionTailLines                    = 128
+	MaxCompactionHeadLines                    = 16
+	MaxCompactionInlineSubagentBytes          = 4096
+	MaxCompactionInlineCoordinatorBytes       = 4096
+	MaxCompactionStoreEntries                 = 128
+	MaxCompactionSubagentEntries              = 64
+	MaxCompactionFollowupEntries              = 64
+	MaxCompactionPromptExcerptBytes           = 8 << 10 // 8 KiB
+	MaxCompactionOriginalRequestBytes         = 1024
+	MaxCompactionObservedLanes                = 24
+	MaxCompactionWorkflowTasks                = 32
+	MaxCompactionTierMapSummaryEntries        = 24
+	MaxCompactionUserDirectiveBytes           = 512
+	MaxCompactionUserDirectives               = 16
+	MaxCompactionAdhocMessageBytes            = 300
+	MaxCompactionAdhocMessages                = 16
+	MaxCompactionFollowupMessageBytes         = 1024
+	MaxCompactionFollowupMessages             = 16
+	CompactionPromptPrefixBytes               = 256
+	CompactionMinPrefixMatchBytes             = 32
+	CompactionTokenDropMinPrevTokens          = 100000
+	CompactionTokenDropMaxRatio               = 0.50
+	CompactionDefaultTTL                      = 7 * 24 * time.Hour
+	CompactionCoordinatorTTL                  = 30 * 24 * time.Hour
 
 	// Canonical Guard/Compact wire formats across all 13 hook-capable harnesses.
 	HookFormatAntigravity = "antigravity"
@@ -347,14 +385,18 @@ func (o GuardOptions) MarshalJSON() ([]byte, error) {
 type GuardInput struct {
 	HookEventName      string         `json:"hook_event_name,omitempty"`
 	ToolName           string         `json:"tool_name,omitempty"`
+	ToolCallID         string         `json:"tool_call_id,omitempty"`
 	ToolInput          map[string]any `json:"tool_input,omitempty"`
 	ToolResponse       any            `json:"tool_response,omitempty"`
 	AgentType          string         `json:"agent_type,omitempty"`
 	SessionID          string         `json:"session_id,omitempty"`
 	ConversationID     string         `json:"conversation_id,omitempty"`
+	TranscriptPath     string         `json:"transcript_path,omitempty"`
 	TerminationReason  string         `json:"termination_reason,omitempty"`
 	ContinuationActive bool           `json:"continuation_active,omitempty"`
 	FullyIdle          *bool          `json:"fully_idle,omitempty"`
+	InvocationNum      *int           `json:"invocation_num,omitempty"`
+	LastUserInput      string         `json:"last_user_input,omitempty"`
 	Cwd                string         `json:"cwd,omitempty"`
 	antigravityFormat  bool
 	isSubagentStop     bool
@@ -377,17 +419,26 @@ func (g *GuardInput) RedactedCopy() GuardInput {
 		v := *g.FullyIdle
 		fullyIdleCopy = &v
 	}
+	var invocationNumCopy *int
+	if g.InvocationNum != nil {
+		v := *g.InvocationNum
+		invocationNumCopy = &v
+	}
 	return GuardInput{
 		HookEventName:      prescreens.RedactSecretsInText(g.HookEventName),
 		ToolName:           prescreens.RedactSecretsInText(g.ToolName),
+		ToolCallID:         prescreens.RedactSecretsInText(g.ToolCallID),
 		ToolInput:          toolInputOut,
 		ToolResponse:       redactAnyValue(g.ToolResponse),
 		AgentType:          prescreens.RedactSecretsInText(g.AgentType),
 		SessionID:          prescreens.RedactSecretsInText(g.SessionID),
 		ConversationID:     prescreens.RedactSecretsInText(g.ConversationID),
+		TranscriptPath:     prescreens.RedactSecretsInText(g.TranscriptPath),
 		TerminationReason:  prescreens.RedactSecretsInText(g.TerminationReason),
 		ContinuationActive: g.ContinuationActive,
 		FullyIdle:          fullyIdleCopy,
+		InvocationNum:      invocationNumCopy,
+		LastUserInput:      prescreens.RedactSecretsInText(g.LastUserInput),
 		Cwd:                prescreens.RedactSecretsInText(g.Cwd),
 		antigravityFormat:  g.antigravityFormat,
 		isSubagentStop:     g.isSubagentStop,
@@ -497,7 +548,9 @@ type CompactReminderOptions struct {
 	Format         string            `json:"format,omitempty"`
 	SessionID      string            `json:"session_id,omitempty"`
 	ConversationID string            `json:"conversation_id,omitempty"`
+	TranscriptPath string            `json:"transcript_path,omitempty"`
 	AgentType      string            `json:"agent_type,omitempty"`
+	LastUserInput  string            `json:"last_user_input,omitempty"`
 	Config         *config.Config    `json:"-"`
 	Env            map[string]string `json:"-"`
 	Platform       string            `json:"-"`
@@ -516,7 +569,9 @@ func (o *CompactReminderOptions) RedactedCopy() CompactReminderOptions {
 		Format:         prescreens.RedactSecretsInText(o.Format),
 		SessionID:      prescreens.RedactSecretsInText(o.SessionID),
 		ConversationID: prescreens.RedactSecretsInText(o.ConversationID),
+		TranscriptPath: prescreens.RedactSecretsInText(o.TranscriptPath),
 		AgentType:      prescreens.RedactSecretsInText(o.AgentType),
+		LastUserInput:  prescreens.RedactSecretsInText(o.LastUserInput),
 		Config:         o.Config,
 		Env:            o.Env,
 		Platform:       o.Platform,
@@ -614,6 +669,7 @@ type CompactReminderResult struct {
 	ArchitectHandoff          string                            `json:"architect_handoff,omitempty"`
 	ArchitectSpec             *CompactArchitectSpec             `json:"architect_spec,omitempty"`
 	Workflow                  *CompactWorkflowState             `json:"workflow,omitempty"`
+	CompactionLedger          *CompactLedgerSummary             `json:"compaction_ledger,omitempty"`
 	Branch                    string                            `json:"branch"`
 	HeadSHA                   string                            `json:"head_sha"`
 	FreezeActive              bool                              `json:"freeze_active"`
@@ -653,6 +709,11 @@ func (r *CompactReminderResult) RedactedCopy() CompactReminderResult {
 		cp := r.Workflow.RedactedCopy()
 		wfOut = &cp
 	}
+	var ledgerOut *CompactLedgerSummary
+	if r.CompactionLedger != nil {
+		cp := r.CompactionLedger.RedactedCopy()
+		ledgerOut = &cp
+	}
 	return CompactReminderResult{
 		OK:                        r.OK,
 		Mode:                      prescreens.RedactSecretsInText(r.Mode),
@@ -669,6 +730,7 @@ func (r *CompactReminderResult) RedactedCopy() CompactReminderResult {
 		ArchitectHandoff:          sanitizeCompactSpecInline(r.ArchitectHandoff),
 		ArchitectSpec:             archSpecOut,
 		Workflow:                  wfOut,
+		CompactionLedger:          ledgerOut,
 		Branch:                    prescreens.RedactSecretsInText(r.Branch),
 		HeadSHA:                   prescreens.RedactSecretsInText(r.HeadSHA),
 		FreezeActive:              r.FreezeActive,
@@ -763,4 +825,473 @@ func (r *HarnessHookResult) RedactedCopy() HarnessHookResult {
 func (r HarnessHookResult) MarshalJSON() ([]byte, error) {
 	type harnessHookResultAlias HarnessHookResult
 	return prescreens.MarshalJSONNoEscape(harnessHookResultAlias(r.RedactedCopy()))
+}
+
+// CompactLedgerSummary summarizes the active Coordinator or Subagent compaction
+// ledger surfaced during compact-reminder or PreInvocation re-anchoring.
+type CompactLedgerSummary struct {
+	Present      bool   `json:"present"`
+	Role         string `json:"role,omitempty"`
+	LedgerID     string `json:"ledger_id,omitempty"`
+	LedgerPath   string `json:"ledger_path,omitempty"`
+	Domain       string `json:"domain,omitempty"`
+	UpdatedAt    string `json:"updated_at,omitempty"`
+	InlineAnchor string `json:"inline_anchor,omitempty"`
+}
+
+// RedactedCopy returns a non-mutating copy of CompactLedgerSummary with
+// defense-in-depth secret redaction.
+func (s *CompactLedgerSummary) RedactedCopy() CompactLedgerSummary {
+	if s == nil {
+		return CompactLedgerSummary{}
+	}
+	return CompactLedgerSummary{
+		Present:      s.Present,
+		Role:         sanitizeCompactSpecInline(s.Role),
+		LedgerID:     sanitizeCompactSpecInline(s.LedgerID),
+		LedgerPath:   sanitizeCompactSpecInline(s.LedgerPath),
+		Domain:       sanitizeCompactSpecInline(s.Domain),
+		UpdatedAt:    sanitizeCompactSpecInline(s.UpdatedAt),
+		InlineAnchor: prescreens.RedactSecretsInText(s.InlineAnchor),
+	}
+}
+
+// MarshalJSON serializes CompactLedgerSummary with SetEscapeHTML(false) and secret redaction.
+func (s CompactLedgerSummary) MarshalJSON() ([]byte, error) {
+	type compactLedgerSummaryAlias CompactLedgerSummary
+	return prescreens.MarshalJSONNoEscape(compactLedgerSummaryAlias(s.RedactedCopy()))
+}
+
+// SubagentLedgerRecord persists a passively captured subagent task ledger in
+// worktree-unified external per-repo state.
+type SubagentLedgerRecord struct {
+	SchemaVersion        int    `json:"schema_version"`
+	LedgerID             string `json:"ledger_id"`
+	Role                 string `json:"role"`
+	Harness              string `json:"harness,omitempty"`
+	ToolName             string `json:"tool_name,omitempty"`
+	ToolCallID           string `json:"tool_call_id,omitempty"`
+	ParentConversationID string `json:"parent_conversation_id,omitempty"`
+	Branch               string `json:"branch,omitempty"`
+	Domain               string `json:"domain,omitempty"`
+	SpecialistSkill      string `json:"specialist_skill,omitempty"`
+	WorkerRoleLabel      string `json:"worker_role_label,omitempty"`
+	Model                string `json:"model,omitempty"`
+	PromptSHA256         string `json:"prompt_sha256"`
+	PromptPrefixSHA256   string `json:"prompt_prefix_sha256"`
+	PromptPrefixLen      int    `json:"prompt_prefix_len"`
+	PromptExcerpt        string `json:"prompt_excerpt"`
+	CreatedAt            string `json:"created_at"`
+	UpdatedAt            string `json:"updated_at"`
+}
+
+// RedactedCopy returns a non-mutating copy of SubagentLedgerRecord with secret redaction.
+func (r *SubagentLedgerRecord) RedactedCopy() SubagentLedgerRecord {
+	if r == nil {
+		return SubagentLedgerRecord{Role: CompactionRoleSubagent}
+	}
+	return SubagentLedgerRecord{
+		SchemaVersion:        r.SchemaVersion,
+		LedgerID:             sanitizeCompactSpecInline(r.LedgerID),
+		Role:                 sanitizeCompactSpecInline(r.Role),
+		Harness:              sanitizeCompactSpecInline(r.Harness),
+		ToolName:             sanitizeCompactSpecInline(r.ToolName),
+		ToolCallID:           sanitizeCompactSpecInline(r.ToolCallID),
+		ParentConversationID: sanitizeCompactSpecInline(r.ParentConversationID),
+		Branch:               sanitizeCompactSpecInline(r.Branch),
+		Domain:               sanitizeCompactSpecInline(r.Domain),
+		SpecialistSkill:      sanitizeCompactSpecInline(r.SpecialistSkill),
+		WorkerRoleLabel:      sanitizeCompactSpecInline(r.WorkerRoleLabel),
+		Model:                sanitizeCompactSpecInline(r.Model),
+		PromptSHA256:         sanitizeCompactSpecInline(r.PromptSHA256),
+		PromptPrefixSHA256:   sanitizeCompactSpecInline(r.PromptPrefixSHA256),
+		PromptPrefixLen:      r.PromptPrefixLen,
+		PromptExcerpt:        prescreens.RedactSecretsInText(r.PromptExcerpt),
+		CreatedAt:            sanitizeCompactSpecInline(r.CreatedAt),
+		UpdatedAt:            sanitizeCompactSpecInline(r.UpdatedAt),
+	}
+}
+
+// MarshalJSON serializes SubagentLedgerRecord with SetEscapeHTML(false) and secret redaction.
+func (r SubagentLedgerRecord) MarshalJSON() ([]byte, error) {
+	type subagentLedgerRecordAlias SubagentLedgerRecord
+	return prescreens.MarshalJSONNoEscape(subagentLedgerRecordAlias(r.RedactedCopy()))
+}
+
+// CoordinatorLedgerRecord persists an explicit and auto-hydrated Coordinator
+// task ledger in worktree-unified external per-repo state.
+type CoordinatorLedgerRecord struct {
+	SchemaVersion       int      `json:"schema_version"`
+	LedgerID            string   `json:"ledger_id"`
+	Role                string   `json:"role"`
+	Branch              string   `json:"branch,omitempty"`
+	BaseRef             string   `json:"base_ref,omitempty"`
+	ConversationID      string   `json:"conversation_id,omitempty"`
+	Goal                string   `json:"goal,omitempty"`
+	OriginalRequest     string   `json:"original_request,omitempty"`
+	LastUserInputSHA256 string   `json:"last_user_input_sha256,omitempty"`
+	Phase               string   `json:"phase,omitempty"`
+	Round               int      `json:"round,omitempty"`
+	PlanMode            string   `json:"plan_mode,omitempty"`
+	CommitStatus        string   `json:"commit_status,omitempty"`
+	NextRequiredStep    string   `json:"next_required_step,omitempty"`
+	WorkflowTasks       []string `json:"workflow_tasks"`
+	SpecRevision        int      `json:"spec_revision,omitempty"`
+	SpecSHA256          string   `json:"spec_sha256,omitempty"`
+	SpecPath            string   `json:"spec_path,omitempty"`
+	FreezeActive        bool     `json:"freeze_active"`
+	ReceiptStatus       string   `json:"receipt_status,omitempty"`
+	RequiredPasses      []string `json:"required_passes"`
+	CompletedPasses     []string `json:"completed_passes"`
+	MissingPasses       []string `json:"missing_passes"`
+	OpenFindingsCount   int      `json:"open_findings_count"`
+	TierMapSummary      []string `json:"tier_map_summary"`
+	ObservedLanes       []string `json:"observed_lanes"`
+	UserDirectives      []string `json:"user_directives"`
+	AdhocMessages       []string `json:"adhoc_messages"`
+	LockedDecisions     []string `json:"locked_decisions"`
+	NegativeConstraints []string `json:"negative_constraints"`
+	ActiveLanes         []string `json:"active_lanes"`
+	Milestones          []string `json:"milestones"`
+	Notes               []string `json:"notes"`
+	CreatedAt           string   `json:"created_at"`
+	UpdatedAt           string   `json:"updated_at"`
+}
+
+// RedactedCopy returns a deep, non-mutating copy of CoordinatorLedgerRecord with
+// guaranteed non-nil slices and secret redaction.
+func (r *CoordinatorLedgerRecord) RedactedCopy() CoordinatorLedgerRecord {
+	if r == nil {
+		return CoordinatorLedgerRecord{
+			Role:                CompactionRoleCoordinator,
+			WorkflowTasks:       []string{},
+			RequiredPasses:      []string{},
+			CompletedPasses:     []string{},
+			MissingPasses:       []string{},
+			TierMapSummary:      []string{},
+			ObservedLanes:       []string{},
+			UserDirectives:      []string{},
+			AdhocMessages:       []string{},
+			LockedDecisions:     []string{},
+			NegativeConstraints: []string{},
+			ActiveLanes:         []string{},
+			Milestones:          []string{},
+			Notes:               []string{},
+		}
+	}
+	return CoordinatorLedgerRecord{
+		SchemaVersion:       r.SchemaVersion,
+		LedgerID:            sanitizeCompactSpecInline(r.LedgerID),
+		Role:                sanitizeCompactSpecInline(r.Role),
+		Branch:              sanitizeCompactSpecInline(r.Branch),
+		BaseRef:             sanitizeCompactSpecInline(r.BaseRef),
+		ConversationID:      sanitizeCompactSpecInline(r.ConversationID),
+		Goal:                prescreens.RedactSecretsInText(r.Goal),
+		OriginalRequest:     prescreens.RedactSecretsInText(r.OriginalRequest),
+		LastUserInputSHA256: sanitizeCompactSpecInline(r.LastUserInputSHA256),
+		Phase:               sanitizeCompactSpecInline(r.Phase),
+		Round:               r.Round,
+		PlanMode:            sanitizeCompactSpecInline(r.PlanMode),
+		CommitStatus:        sanitizeCompactSpecInline(r.CommitStatus),
+		NextRequiredStep:    sanitizeCompactSpecInline(r.NextRequiredStep),
+		WorkflowTasks:       prescreens.RedactStringSlice(r.WorkflowTasks),
+		SpecRevision:        r.SpecRevision,
+		SpecSHA256:          sanitizeCompactSpecInline(r.SpecSHA256),
+		SpecPath:            sanitizeCompactSpecInline(r.SpecPath),
+		FreezeActive:        r.FreezeActive,
+		ReceiptStatus:       sanitizeCompactSpecInline(r.ReceiptStatus),
+		RequiredPasses:      prescreens.RedactStringSlice(r.RequiredPasses),
+		CompletedPasses:     prescreens.RedactStringSlice(r.CompletedPasses),
+		MissingPasses:       prescreens.RedactStringSlice(r.MissingPasses),
+		OpenFindingsCount:   r.OpenFindingsCount,
+		TierMapSummary:      prescreens.RedactStringSlice(r.TierMapSummary),
+		ObservedLanes:       prescreens.RedactStringSlice(r.ObservedLanes),
+		UserDirectives:      prescreens.RedactStringSlice(r.UserDirectives),
+		AdhocMessages:       prescreens.RedactStringSlice(r.AdhocMessages),
+		LockedDecisions:     prescreens.RedactStringSlice(r.LockedDecisions),
+		NegativeConstraints: prescreens.RedactStringSlice(r.NegativeConstraints),
+		ActiveLanes:         prescreens.RedactStringSlice(r.ActiveLanes),
+		Milestones:          prescreens.RedactStringSlice(r.Milestones),
+		Notes:               prescreens.RedactStringSlice(r.Notes),
+		CreatedAt:           sanitizeCompactSpecInline(r.CreatedAt),
+		UpdatedAt:           sanitizeCompactSpecInline(r.UpdatedAt),
+	}
+}
+
+// MarshalJSON serializes CoordinatorLedgerRecord with SetEscapeHTML(false),
+// non-nil arrays, and secret redaction.
+func (r CoordinatorLedgerRecord) MarshalJSON() ([]byte, error) {
+	type coordinatorLedgerRecordAlias CoordinatorLedgerRecord
+	return prescreens.MarshalJSONNoEscape(coordinatorLedgerRecordAlias(r.RedactedCopy()))
+}
+
+// SubagentFollowupEntry records a single ad-hoc follow-up directive sent from
+// the Coordinator to a running subagent via send_message / SendMessage.
+type SubagentFollowupEntry struct {
+	Timestamp            string `json:"timestamp"`
+	SenderConversationID string `json:"sender_conversation_id,omitempty"`
+	MessageExcerpt       string `json:"message_excerpt"`
+}
+
+// RedactedCopy returns a non-mutating copy of SubagentFollowupEntry with secret redaction.
+func (e *SubagentFollowupEntry) RedactedCopy() SubagentFollowupEntry {
+	if e == nil {
+		return SubagentFollowupEntry{}
+	}
+	return SubagentFollowupEntry{
+		Timestamp:            sanitizeCompactSpecInline(e.Timestamp),
+		SenderConversationID: sanitizeCompactSpecInline(e.SenderConversationID),
+		MessageExcerpt:       prescreens.RedactSecretsInText(e.MessageExcerpt),
+	}
+}
+
+// MarshalJSON serializes SubagentFollowupEntry with SetEscapeHTML(false) and secret redaction.
+func (e SubagentFollowupEntry) MarshalJSON() ([]byte, error) {
+	type subagentFollowupEntryAlias SubagentFollowupEntry
+	return prescreens.MarshalJSONNoEscape(subagentFollowupEntryAlias(e.RedactedCopy()))
+}
+
+// SubagentFollowupRecord persists recent ad-hoc follow-up directives addressed
+// to a specific recipient subagent conversation ID.
+type SubagentFollowupRecord struct {
+	SchemaVersion           int                     `json:"schema_version"`
+	LedgerID                string                  `json:"ledger_id"`
+	RecipientConversationID string                  `json:"recipient_conversation_id"`
+	Branch                  string                  `json:"branch,omitempty"`
+	Entries                 []SubagentFollowupEntry `json:"entries"`
+	CreatedAt               string                  `json:"created_at"`
+	UpdatedAt               string                  `json:"updated_at"`
+}
+
+// RedactedCopy returns a deep, non-mutating copy of SubagentFollowupRecord with
+// guaranteed non-nil Entries slice and secret redaction.
+func (r *SubagentFollowupRecord) RedactedCopy() SubagentFollowupRecord {
+	if r == nil {
+		return SubagentFollowupRecord{
+			Entries: []SubagentFollowupEntry{},
+		}
+	}
+	entries := make([]SubagentFollowupEntry, len(r.Entries))
+	for i := range r.Entries {
+		entries[i] = r.Entries[i].RedactedCopy()
+	}
+	return SubagentFollowupRecord{
+		SchemaVersion:           r.SchemaVersion,
+		LedgerID:                sanitizeCompactSpecInline(r.LedgerID),
+		RecipientConversationID: sanitizeCompactSpecInline(r.RecipientConversationID),
+		Branch:                  sanitizeCompactSpecInline(r.Branch),
+		Entries:                 entries,
+		CreatedAt:               sanitizeCompactSpecInline(r.CreatedAt),
+		UpdatedAt:               sanitizeCompactSpecInline(r.UpdatedAt),
+	}
+}
+
+// MarshalJSON serializes SubagentFollowupRecord with SetEscapeHTML(false),
+// non-nil arrays, and secret redaction.
+func (r SubagentFollowupRecord) MarshalJSON() ([]byte, error) {
+	type subagentFollowupRecordAlias SubagentFollowupRecord
+	return prescreens.MarshalJSONNoEscape(subagentFollowupRecordAlias(r.RedactedCopy()))
+}
+
+// CoordinatorSnapshotHints supplies optional caller-verified live state hints
+// for pure-FS passive synchronization of the active Coordinator ledger.
+type CoordinatorSnapshotHints struct {
+	Branch                string
+	BaseRef               string
+	ConversationID        string
+	RefreshConversationID bool
+	LastUserInput         string
+	RecordUserDirective   bool
+	NonExemptTreeHash     string
+	FreezeActive          *bool
+	ReceiptStatus         string
+	RequiredPasses        []string
+	CompletedPasses       []string
+	MissingPasses         []string
+	OpenFindingsCount     *int
+	AppendedLanes         []string
+	AppendedAdhocMessages []string
+	Harnesses             []string
+	HomeDir               string
+	Config                *config.Config
+	Env                   map[string]string
+	Platform              string
+	Now                   func() time.Time
+}
+
+// CompactionCursor tracks the last injected compaction step and correlated
+// ledger for a single conversation ID to guarantee idempotent re-anchoring.
+type CompactionCursor struct {
+	SchemaVersion      int    `json:"schema_version"`
+	ConversationID     string `json:"conversation_id"`
+	LastCheckpointStep int    `json:"last_checkpoint_step"`
+	LastTokenDropStep  int    `json:"last_token_drop_step"`
+	LastInjectedAt     string `json:"last_injected_at,omitempty"`
+	CorrelatedRole     string `json:"correlated_role,omitempty"`
+	CorrelatedLedgerID string `json:"correlated_ledger_id,omitempty"`
+	UpdatedAt          string `json:"updated_at"`
+}
+
+// RedactedCopy returns a non-mutating copy of CompactionCursor with secret redaction.
+func (c *CompactionCursor) RedactedCopy() CompactionCursor {
+	if c == nil {
+		return CompactionCursor{}
+	}
+	return CompactionCursor{
+		SchemaVersion:      c.SchemaVersion,
+		ConversationID:     sanitizeCompactSpecInline(c.ConversationID),
+		LastCheckpointStep: c.LastCheckpointStep,
+		LastTokenDropStep:  c.LastTokenDropStep,
+		LastInjectedAt:     sanitizeCompactSpecInline(c.LastInjectedAt),
+		CorrelatedRole:     sanitizeCompactSpecInline(c.CorrelatedRole),
+		CorrelatedLedgerID: sanitizeCompactSpecInline(c.CorrelatedLedgerID),
+		UpdatedAt:          sanitizeCompactSpecInline(c.UpdatedAt),
+	}
+}
+
+// MarshalJSON serializes CompactionCursor with SetEscapeHTML(false) and secret redaction.
+func (c CompactionCursor) MarshalJSON() ([]byte, error) {
+	type compactionCursorAlias CompactionCursor
+	return prescreens.MarshalJSONNoEscape(compactionCursorAlias(c.RedactedCopy()))
+}
+
+// PersistTaskOptions configures PersistCompactionTask.
+type PersistTaskOptions struct {
+	Role                string
+	Branch              string
+	ConversationID      string
+	Goal                string
+	Phase               string
+	LockedDecisions     []string
+	NegativeConstraints []string
+	ActiveLanes         []string
+	Milestones          []string
+	Notes               []string
+	Replace             bool
+	Clear               bool
+	Harness             string
+	ToolName            string
+	ToolCallID          string
+	Domain              string
+	SpecialistSkill     string
+	WorkerRoleLabel     string
+	Model               string
+	Prompt              string
+	RawStdin            []byte
+	Format              string
+	HomeDir             string
+	Config              *config.Config
+	Env                 map[string]string
+	Platform            string
+	Now                 func() time.Time
+}
+
+// PersistTaskResult is returned by PersistCompactionTask.
+type PersistTaskResult struct {
+	OK           bool   `json:"ok"`
+	Mode         string `json:"mode"`
+	Skipped      bool   `json:"skipped,omitempty"`
+	SkipReason   string `json:"skip_reason,omitempty"`
+	Action       string `json:"action"`
+	Role         string `json:"role,omitempty"`
+	LedgerID     string `json:"ledger_id,omitempty"`
+	LedgerPath   string `json:"ledger_path,omitempty"`
+	MetadataPath string `json:"metadata_path,omitempty"`
+	Branch       string `json:"branch,omitempty"`
+	UpdatedAt    string `json:"updated_at,omitempty"`
+}
+
+// RedactedCopy returns a non-mutating copy of PersistTaskResult with secret redaction.
+func (r *PersistTaskResult) RedactedCopy() PersistTaskResult {
+	if r == nil {
+		return PersistTaskResult{}
+	}
+	return PersistTaskResult{
+		OK:           r.OK,
+		Mode:         sanitizeCompactSpecInline(r.Mode),
+		Skipped:      r.Skipped,
+		SkipReason:   sanitizeCompactSpecInline(r.SkipReason),
+		Action:       sanitizeCompactSpecInline(r.Action),
+		Role:         sanitizeCompactSpecInline(r.Role),
+		LedgerID:     sanitizeCompactSpecInline(r.LedgerID),
+		LedgerPath:   sanitizeCompactSpecInline(r.LedgerPath),
+		MetadataPath: sanitizeCompactSpecInline(r.MetadataPath),
+		Branch:       sanitizeCompactSpecInline(r.Branch),
+		UpdatedAt:    sanitizeCompactSpecInline(r.UpdatedAt),
+	}
+}
+
+// MarshalJSON serializes PersistTaskResult with SetEscapeHTML(false) and secret redaction.
+func (r PersistTaskResult) MarshalJSON() ([]byte, error) {
+	type persistTaskResultAlias PersistTaskResult
+	return prescreens.MarshalJSONNoEscape(persistTaskResultAlias(r.RedactedCopy()))
+}
+
+// CompactionCheckOptions configures CheckCompaction.
+type CompactionCheckOptions struct {
+	Format          string
+	TranscriptPath  string
+	ConversationID  string
+	BaseRef         string
+	InvocationNum   *int
+	LastUserInput   string
+	Harnesses       []string
+	HomeDir         string
+	FallbackRepoDir string
+	Config          *config.Config
+	Env             map[string]string
+	Platform        string
+	Now             func() time.Time
+}
+
+// CompactionCheckResult is returned by CheckCompaction.
+type CompactionCheckResult struct {
+	OK                bool                  `json:"ok"`
+	Mode              string                `json:"mode"`
+	Compacted         bool                  `json:"compacted"`
+	AlreadyInjected   bool                  `json:"already_injected,omitempty"`
+	Skipped           bool                  `json:"skipped,omitempty"`
+	SkipReason        string                `json:"skip_reason,omitempty"`
+	DetectionSignal   string                `json:"detection_signal,omitempty"`
+	DetectedStepIndex int                   `json:"detected_step_index,omitempty"`
+	PrevTotalTokens   int                   `json:"prev_total_tokens,omitempty"`
+	CurrTotalTokens   int                   `json:"curr_total_tokens,omitempty"`
+	Role              string                `json:"role,omitempty"`
+	Ledger            *CompactLedgerSummary `json:"ledger,omitempty"`
+	EffectiveFormat   string                `json:"effective_format,omitempty"`
+	InjectedMarkdown  string                `json:"injected_markdown,omitempty"`
+}
+
+// RedactedCopy returns a deep, non-mutating copy of CompactionCheckResult with secret redaction.
+func (r *CompactionCheckResult) RedactedCopy() CompactionCheckResult {
+	if r == nil {
+		return CompactionCheckResult{}
+	}
+	var ledgerOut *CompactLedgerSummary
+	if r.Ledger != nil {
+		cp := r.Ledger.RedactedCopy()
+		ledgerOut = &cp
+	}
+	return CompactionCheckResult{
+		OK:                r.OK,
+		Mode:              sanitizeCompactSpecInline(r.Mode),
+		Compacted:         r.Compacted,
+		AlreadyInjected:   r.AlreadyInjected,
+		Skipped:           r.Skipped,
+		SkipReason:        sanitizeCompactSpecInline(r.SkipReason),
+		DetectionSignal:   sanitizeCompactSpecInline(r.DetectionSignal),
+		DetectedStepIndex: r.DetectedStepIndex,
+		PrevTotalTokens:   r.PrevTotalTokens,
+		CurrTotalTokens:   r.CurrTotalTokens,
+		Role:              sanitizeCompactSpecInline(r.Role),
+		Ledger:            ledgerOut,
+		EffectiveFormat:   sanitizeCompactSpecInline(r.EffectiveFormat),
+		InjectedMarkdown:  prescreens.RedactSecretsInText(r.InjectedMarkdown),
+	}
+}
+
+// MarshalJSON serializes CompactionCheckResult with SetEscapeHTML(false) and secret redaction.
+func (r CompactionCheckResult) MarshalJSON() ([]byte, error) {
+	type compactionCheckResultAlias CompactionCheckResult
+	return prescreens.MarshalJSONNoEscape(compactionCheckResultAlias(r.RedactedCopy()))
 }

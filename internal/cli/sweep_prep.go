@@ -10,6 +10,7 @@ import (
 
 	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/hooks"
 	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 	"github.com/mitchell-abbott/maldrek/v3/internal/simplify"
 	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
@@ -309,6 +310,12 @@ func (a *App) newSweepPrepCommand() *cobra.Command {
 				if err != nil {
 					return a.emitError("sweep-prep", err, common.asJSON)
 				}
+				if res != nil && res.OK && res.Mode != config.ModeExcluded {
+					freezeActive := false
+					syncCoordinatorLedgerBestEffort(cmd.Context(), repo, homeDir, hooks.CoordinatorSnapshotHints{
+						FreezeActive: &freezeActive,
+					})
+				}
 				if common.asJSON {
 					return a.emitCommandJSONStatus("sweep-prep", res, res.OK)
 				}
@@ -501,6 +508,28 @@ func (a *App) newSweepPrepCommand() *cobra.Command {
 						return a.emitError("sweep-prep", aerr, common.asJSON)
 					}
 				}
+			}
+
+			if report != nil && report.Mode != config.ModeExcluded {
+				hints := hooks.CoordinatorSnapshotHints{
+					Branch:            report.Branch,
+					BaseRef:           report.BaseRef,
+					NonExemptTreeHash: report.NonExemptTreeHash,
+				}
+				if !report.PreCommit {
+					fa := report.FreezeActive
+					hints.FreezeActive = &fa
+					if report.RequiredReviewPasses != nil {
+						hints.RequiredPasses = report.RequiredReviewPasses
+					}
+					if report.ZeroChangeExit {
+						hints.ReceiptStatus = hooks.ReceiptStatusZeroChange
+					}
+				} else if report.PriorFindings != nil {
+					ofc := report.PriorFindings.OpenCount
+					hints.OpenFindingsCount = &ofc
+				}
+				syncCoordinatorLedgerBestEffort(cmd.Context(), repo, homeDir, hints)
 			}
 
 			exitErr := sweepPrepExitError(report.OK, report.Checks, report.OrchestrationMode, report.SpecialistRouting)

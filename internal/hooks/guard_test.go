@@ -1630,15 +1630,15 @@ func TestGuardAntigravityProtojsonAndStopHook(t *testing.T) {
 		}
 
 		inst1, err := InstallHarnessHooks(ctx, agRepo, HarnessHookOptions{Harness: "antigravity", HomeDir: agHome, Env: agEnv})
-		if err != nil || !inst1.OK || inst1.Action != HarnessActionInstalled || len(inst1.Events) != 3 {
-			t.Fatalf("InstallHarnessHooks(antigravity) = (%+v, %v), want installed with 3 events", inst1, err)
+		if err != nil || !inst1.OK || inst1.Action != HarnessActionInstalled || len(inst1.Events) != 4 {
+			t.Fatalf("InstallHarnessHooks(antigravity) = (%+v, %v), want installed with 4 events", inst1, err)
 		}
 		raw, err := os.ReadFile(inst1.SettingsPath)
 		if err != nil {
 			t.Fatalf("read .agents/hooks.json: %v", err)
 		}
-		if !strings.Contains(string(raw), `"user-custom-hook"`) || !strings.Contains(string(raw), `"maldrek-guard"`) {
-			t.Fatalf("merged .agents/hooks.json missing custom or maldrek-guard entry:\n%s", string(raw))
+		if !strings.Contains(string(raw), `"user-custom-hook"`) || !strings.Contains(string(raw), `"maldrek-guard"`) || !strings.Contains(string(raw), `"PreInvocation"`) {
+			t.Fatalf("merged .agents/hooks.json missing custom, maldrek-guard, or PreInvocation entry:\n%s", string(raw))
 		}
 
 		inst2, err := InstallHarnessHooks(ctx, agRepo, HarnessHookOptions{Harness: "antigravity", HomeDir: agHome, Env: agEnv})
@@ -1647,7 +1647,7 @@ func TestGuardAntigravityProtojsonAndStopHook(t *testing.T) {
 		}
 
 		chkAfter, err := CheckHarnessHooks(ctx, agRepo, HarnessHookOptions{Harness: "antigravity", HomeDir: agHome, Env: agEnv})
-		if err != nil || !chkAfter.OK || chkAfter.Action != HarnessActionUpToDate || len(chkAfter.Events) != 3 {
+		if err != nil || !chkAfter.OK || chkAfter.Action != HarnessActionUpToDate || len(chkAfter.Events) != 4 {
 			t.Fatalf("CheckHarnessHooks(antigravity after) = (%+v, %v), want up_to_date", chkAfter, err)
 		}
 
@@ -5560,4 +5560,71 @@ func TestLegacyConfigAntiTamperAndDiagnostics(t *testing.T) {
 			t.Fatalf("unexpected diagnostic: %v", err)
 		}
 	})
+}
+
+func TestGuardAllowsLeadCompactionCommandsAndBlocksInRepoHome(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)
+	repo, home, env := initTestGitRepo(t, strictTOML)
+
+	// Activate freeze to prove Lead compaction commands remain allowed even while frozen.
+	if _, err := sweepreceipt.AcquireFreeze(ctx, repo, sweepreceipt.FreezeOptions{
+		BaseRef: "main",
+		Reason:  "review in progress",
+		HomeDir: home,
+		Env:     env,
+	}); err != nil {
+		t.Fatalf("AcquireFreeze: %v", err)
+	}
+
+	leadEnv := make(map[string]string, len(env)+1)
+	for k, v := range env {
+		leadEnv[k] = v
+	}
+
+	// 1. Lead allowed to run maldrek hooks persist-task and maldrek hooks check-compaction.
+	for _, cmd := range []string{
+		`maldrek hooks persist-task --goal "keep going" --decision "D1"`,
+		`maldrek hooks check-compaction --format antigravity`,
+	} {
+		payload, merr := prescreens.MarshalJSONNoEscape(map[string]any{
+			"hookEventName":  "PreToolUse",
+			"workspacePaths": []string{repo},
+			"toolCall": map[string]any{
+				"name": "run_command",
+				"args": map[string]any{"CommandLine": cmd},
+			},
+		})
+		if merr != nil {
+			t.Fatalf("MarshalJSONNoEscape: %v", merr)
+		}
+		dec, err := EvaluateGuard(ctx, repo, payload, GuardOptions{Event: GuardEventPreToolUse, Format: HookFormatAntigravity, HomeDir: home, Env: leadEnv})
+		if err != nil || dec.Decision != GuardDecisionAllow {
+			t.Errorf("Lead command %q should be allowed under Hard Ban #1 + active_freeze, got (%+v, %v)", cmd, dec, err)
+		}
+	}
+
+	// 2. --home ./in-repo MUST be blocked inside the repository.
+	inRepoHome := filepath.Join(repo, "in-repo-home")
+	for _, cmd := range []string{
+		`maldrek hooks persist-task --home ./in-repo-home --goal "escape"`,
+		`maldrek hooks check-compaction --home ` + inRepoHome + ` --format antigravity`,
+	} {
+		payload, merr := prescreens.MarshalJSONNoEscape(map[string]any{
+			"hookEventName":  "PreToolUse",
+			"workspacePaths": []string{repo},
+			"toolCall": map[string]any{
+				"name": "run_command",
+				"args": map[string]any{"CommandLine": cmd},
+			},
+		})
+		if merr != nil {
+			t.Fatalf("MarshalJSONNoEscape: %v", merr)
+		}
+		dec, err := EvaluateGuard(ctx, repo, payload, GuardOptions{Event: GuardEventPreToolUse, Format: HookFormatAntigravity, HomeDir: home, Env: leadEnv})
+		if err != nil || dec.Decision != GuardDecisionDeny {
+			t.Errorf("command %q with in-repo --home should be denied, got (%+v, %v)", cmd, dec, err)
+		}
+	}
 }

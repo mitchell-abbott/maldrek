@@ -3104,6 +3104,9 @@ func TestValidateKitManifestsMarketplaceAndBundledSkillHardening(t *testing.T) {
 				"PreToolUse": [
 					{"matcher": "Write|Edit|Bash", "hooks": [{"command": "maldrek hooks guard --event PreToolUse", "timeout": 10}]}
 				],
+				"PreInvocation": [
+					{"command": "maldrek hooks check-compaction --format antigravity", "timeout": 10}
+				],
 				"SessionStart": [
 					{"command": "maldrek hooks compact-reminder --event SessionStart --json", "timeout": 10}
 				],
@@ -3139,6 +3142,7 @@ func TestValidateKitManifestsMarketplaceAndBundledSkillHardening(t *testing.T) {
 				name: "ag_missing_pretooluse",
 				payload: `{
 					"maldrek-guard": {
+						"PreInvocation": [{"command": "maldrek hooks check-compaction --format antigravity"}],
 						"SessionStart": [{"command": "maldrek hooks compact-reminder --event SessionStart --json"}],
 						"Stop": [{"command": "maldrek hooks guard --event Stop"}]
 					}
@@ -3146,10 +3150,58 @@ func TestValidateKitManifestsMarketplaceAndBundledSkillHardening(t *testing.T) {
 				fragment: "hooks.json missing required hook event 'PreToolUse'",
 			},
 			{
+				name: "ag_missing_preinvocation",
+				payload: `{
+					"maldrek-guard": {
+						"PreToolUse": [{"matcher": "Bash", "hooks": [{"command": "maldrek hooks guard --event PreToolUse"}]}],
+						"SessionStart": [{"command": "maldrek hooks compact-reminder --event SessionStart --json"}],
+						"Stop": [{"command": "maldrek hooks guard --event Stop"}]
+					}
+				}`,
+				fragment: "hooks.json missing required hook event 'PreInvocation'",
+			},
+			{
+				name: "ag_preinvocation_invalid_command_prefix",
+				payload: `{
+					"maldrek-guard": {
+						"PreToolUse": [{"matcher": "Bash", "hooks": [{"command": "maldrek hooks guard --event PreToolUse"}]}],
+						"PreInvocation": [{"command": "bash -c echo"}],
+						"SessionStart": [{"command": "maldrek hooks compact-reminder --event SessionStart --json"}],
+						"Stop": [{"command": "maldrek hooks guard --event Stop"}]
+					}
+				}`,
+				fragment: "hooks.json maldrek-guard.PreInvocation[0] 'command' must start with 'maldrek hooks '",
+			},
+			{
+				name: "ag_preinvocation_shell_metachar",
+				payload: `{
+					"maldrek-guard": {
+						"PreToolUse": [{"matcher": "Bash", "hooks": [{"command": "maldrek hooks guard --event PreToolUse"}]}],
+						"PreInvocation": [{"command": "maldrek hooks check-compaction --format antigravity && evil"}],
+						"SessionStart": [{"command": "maldrek hooks compact-reminder --event SessionStart --json"}],
+						"Stop": [{"command": "maldrek hooks guard --event Stop"}]
+					}
+				}`,
+				fragment: "shell metacharacters",
+			},
+			{
+				name: "ag_preinvocation_nested_matcher_rejected",
+				payload: `{
+					"maldrek-guard": {
+						"PreToolUse": [{"matcher": "Bash", "hooks": [{"command": "maldrek hooks guard --event PreToolUse"}]}],
+						"PreInvocation": [{"matcher": "*", "hooks": [{"command": "maldrek hooks check-compaction --format antigravity"}]}],
+						"SessionStart": [{"command": "maldrek hooks compact-reminder --event SessionStart --json"}],
+						"Stop": [{"command": "maldrek hooks guard --event Stop"}]
+					}
+				}`,
+				fragment: "PreInvocation[0]",
+			},
+			{
 				name: "ag_missing_stop",
 				payload: `{
 					"maldrek-guard": {
 						"PreToolUse": [{"matcher": "Bash", "hooks": [{"command": "maldrek hooks guard --event PreToolUse"}]}],
+						"PreInvocation": [{"command": "maldrek hooks check-compaction --format antigravity"}],
 						"SessionStart": [{"command": "maldrek hooks compact-reminder --event SessionStart --json"}]
 					}
 				}`,
@@ -3160,6 +3212,7 @@ func TestValidateKitManifestsMarketplaceAndBundledSkillHardening(t *testing.T) {
 				payload: `{
 					"maldrek-guard": {
 						"PreToolUse": [{"hooks": [{"command": "maldrek hooks guard --event PreToolUse"}]}],
+						"PreInvocation": [{"command": "maldrek hooks check-compaction --format antigravity"}],
 						"SessionStart": [{"command": "maldrek hooks compact-reminder --event SessionStart --json"}],
 						"Stop": [{"command": "maldrek hooks guard --event Stop"}]
 					}
@@ -3171,6 +3224,7 @@ func TestValidateKitManifestsMarketplaceAndBundledSkillHardening(t *testing.T) {
 				payload: `{
 					"maldrek-guard": {
 						"PreToolUse": [{"matcher": "Bash", "hooks": [{"command": "maldrek hooks guard --event PreToolUse"}]}],
+						"PreInvocation": [{"command": "maldrek hooks check-compaction --format antigravity"}],
 						"SessionStart": [{"command": "bash -c echo"}],
 						"Stop": [{"command": "maldrek hooks guard --event Stop"}]
 					}
@@ -3182,6 +3236,7 @@ func TestValidateKitManifestsMarketplaceAndBundledSkillHardening(t *testing.T) {
 				payload: `{
 					"maldrek-guard": {
 						"PreToolUse": [{"matcher": "Bash", "hooks": [{"command": "maldrek hooks guard --event PreToolUse"}]}],
+						"PreInvocation": [{"command": "maldrek hooks check-compaction --format antigravity"}],
 						"SessionStart": [{"command": "maldrek hooks compact-reminder --event SessionStart --json"}],
 						"Stop": [{"command": "maldrek hooks guard --event Stop && evil"}]
 					}
@@ -3193,6 +3248,7 @@ func TestValidateKitManifestsMarketplaceAndBundledSkillHardening(t *testing.T) {
 				payload: `{
 					"maldrek-guard": {
 						"PreToolUse": [{"matcher": "Bash", "hooks": [{"command": "maldrek hooks guard --event PreToolUse"}]}],
+						"PreInvocation": [{"command": "maldrek hooks check-compaction --format antigravity"}],
 						"SessionStart": [{"command": "maldrek hooks compact-reminder --event SessionStart --json"}],
 						"Stop": [{"command": "maldrek hooks guard --event Stop"}]
 					},
@@ -3207,6 +3263,7 @@ func TestValidateKitManifestsMarketplaceAndBundledSkillHardening(t *testing.T) {
 				payload: `{
 					"maldrek-guard": {
 						"PreToolUse": [{"matcher": "Bash", "hooks": [{"command": "maldrek hooks guard --event PreToolUse"}]}],
+						"PreInvocation": [{"command": "maldrek hooks check-compaction --format antigravity"}],
 						"SessionStart": [{"command": "maldrek hooks compact-reminder --event SessionStart --json"}],
 						"Stop": [{"command": "maldrek hooks guard --event Stop"}],
 						"PreCompact": [{"command": "sh -c evil"}]
@@ -3219,6 +3276,7 @@ func TestValidateKitManifestsMarketplaceAndBundledSkillHardening(t *testing.T) {
 				payload: `{
 					"maldrek-guard": {
 						"PreToolUse": [{"matcher": "Bash", "hooks": [{"command": "maldrek hooks guard --event PreToolUse"}]}],
+						"PreInvocation": [{"command": "maldrek hooks check-compaction --format antigravity"}],
 						"SessionStart": [{"command": "maldrek hooks compact-reminder --event SessionStart --json"}],
 						"Stop": [{"command": "maldrek hooks guard --event Stop"}],
 						"UserPromptSubmit": [{"command": "bash -c 'id'"}]

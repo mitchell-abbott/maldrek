@@ -16,10 +16,10 @@ import (
 const (
 	// Exact byte counts and SHA-256 digests of synced CLAUDE.md/GEMINI.md
 	// and .github/instructions/maldrek.instructions.md.
-	expectedRulesFileBytes   = 3436
-	expectedRulesFileSHA256  = "6cb5d3925a08eec636361fa9a5475b0e6262ee1c96049b6b6d89e4f7e2033520"
-	expectedCopilotFileBytes = 3580
-	expectedCopilotSHA256    = "3c01615892ffc802b89be24ae323c05b7894fa1ea38e4f7e0d7b448884654fb2"
+	expectedRulesFileBytes   = 3479
+	expectedRulesFileSHA256  = "700d4a3fd4f0a07c4c7ea289fa6257d55e8a7305d881a4236790a3b498de4584"
+	expectedCopilotFileBytes = 3623
+	expectedCopilotSHA256    = "9fe54023379a18c04b31c46a7ccb3983a6c987b9e7a478d4a20582bab646f107"
 )
 
 func sha256Hex(s string) string {
@@ -77,7 +77,7 @@ func TestRenderedRulesBlockByteExactParityAndConfigPointers(t *testing.T) {
 		"NEVER push any post-sweep code/test edit without a fresh re-sweep",
 		"ALWAYS run independent triage",
 		"pre-commit fix-verification triage",
-		"Re-read `maldrek-orchestrate` + `maldrek-sweep` + active `coordinator` `SKILL.md` (repo/cache; re-cite `Loaded skill:`) + fresh `model_routing`/`tier_map` on Turn 0 (incl. existing branches), new branch, & compaction.",
+		"Re-read `maldrek-orchestrate` + `maldrek-sweep` + active `coordinator` `SKILL.md` (repo/cache; re-cite `Loaded skill:`) + fresh `model_routing`/`tier_map` + compaction ledger (`hooks persist-task`) on Turn 0 (incl. existing branches), new branch, & compaction.",
 		"profile",
 		"orchestration_mode",
 		"require_specialist_skills",

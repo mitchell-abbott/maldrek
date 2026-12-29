@@ -38,26 +38,38 @@ type antigravitySessionStartOutput struct {
 	InjectSteps []antigravityInjectStep `json:"injectSteps,omitempty"`
 }
 
+type antigravityPreInvocationOutput struct {
+	InjectSteps         []antigravityInjectStep `json:"injectSteps,omitempty"`
+	TerminationBehavior string                  `json:"terminationBehavior,omitempty"`
+}
+
 type antigravityToolCall struct {
+	ID   string         `json:"id,omitempty"`
 	Name string         `json:"name"`
 	Args map[string]any `json:"args"`
 }
 
 type antigravityStdinPayload struct {
-	HookEventName      string               `json:"hookEventName"`
-	ToolCall           *antigravityToolCall `json:"toolCall"`
-	Cwd                string               `json:"cwd"`
-	WorkspacePaths     []string             `json:"workspacePaths"`
-	ConversationID     string               `json:"conversationId"`
-	TerminationReason  string               `json:"terminationReason"`
-	ContinuationActive bool                 `json:"continuationActive"`
-	FullyIdle          *bool                `json:"fullyIdle"`
-	SnakeEvent         string               `json:"hook_event_name"`
-	SnakeTool          string               `json:"tool_name"`
-	SnakeInput         map[string]any       `json:"tool_input"`
-	ToolResponse       any                  `json:"tool_response"`
-	AgentType          string               `json:"agent_type"`
-	SessionID          string               `json:"session_id"`
+	HookEventName       string               `json:"hookEventName"`
+	ToolCall            *antigravityToolCall `json:"toolCall"`
+	Cwd                 string               `json:"cwd"`
+	WorkspacePaths      []string             `json:"workspacePaths"`
+	ConversationID      string               `json:"conversationId"`
+	TranscriptPath      string               `json:"transcriptPath"`
+	SnakeTranscriptPath string               `json:"transcript_path"`
+	TerminationReason   string               `json:"terminationReason"`
+	ContinuationActive  bool                 `json:"continuationActive"`
+	FullyIdle           *bool                `json:"fullyIdle"`
+	InvocationNum       *int                 `json:"invocationNum"`
+	SnakeInvocationNum  *int                 `json:"invocation_num"`
+	LastUserInput       string               `json:"lastUserInput"`
+	SnakeLastUserInput  string               `json:"last_user_input"`
+	SnakeEvent          string               `json:"hook_event_name"`
+	SnakeTool           string               `json:"tool_name"`
+	SnakeInput          map[string]any       `json:"tool_input"`
+	ToolResponse        any                  `json:"tool_response"`
+	AgentType           string               `json:"agent_type"`
+	SessionID           string               `json:"session_id"`
 }
 
 type cursorStdinPayload struct {
@@ -178,6 +190,8 @@ var (
 		"terminationReason",
 		"continuationActive",
 		"fullyIdle",
+		"invocationNum",
+		"lastUserInput",
 	}
 
 	antigravityToolCallKeys = []string{
@@ -236,7 +250,7 @@ func normalizeGuardEventName(raw string) string {
 		return GuardEventStop
 	}
 	switch trimmed {
-	case "", GuardEventPreToolUse, GuardEventPostToolUse, GuardEventPreCompact, GuardEventSessionStart, GuardEventStop:
+	case "", GuardEventPreToolUse, GuardEventPostToolUse, GuardEventPreInvocation, GuardEventPreCompact, GuardEventSessionStart, GuardEventStop:
 		return trimmed
 	case "preToolUse", "BeforeTool", "beforeShellExecution", "beforeMCPExecution",
 		"pre_run_command", "pre_write_code", "pre_mcp_tool_use", "pre_tool_call":
@@ -744,8 +758,12 @@ func parseGuardStdinPayload(rawStdin []byte, explicitFormat string) (GuardInput,
 			cwd = firstNonEmptyString(agy.WorkspacePaths...)
 		}
 		toolName := strings.TrimSpace(agy.SnakeTool)
+		toolCallID := ""
 		toolInput := agy.SnakeInput
 		if agy.ToolCall != nil {
+			if id := strings.TrimSpace(agy.ToolCall.ID); id != "" {
+				toolCallID = id
+			}
 			if name := strings.TrimSpace(agy.ToolCall.Name); name != "" {
 				toolName = name
 			}
@@ -754,17 +772,25 @@ func parseGuardStdinPayload(rawStdin []byte, explicitFormat string) (GuardInput,
 			}
 		}
 		rawEvent := firstNonEmptyString(agy.HookEventName, agy.SnakeEvent)
+		invNum := agy.InvocationNum
+		if invNum == nil {
+			invNum = agy.SnakeInvocationNum
+		}
 		return GuardInput{
 			HookEventName:      normalizeGuardEventName(rawEvent),
 			ToolName:           toolName,
+			ToolCallID:         toolCallID,
 			ToolInput:          toolInput,
 			ToolResponse:       agy.ToolResponse,
 			AgentType:          strings.TrimSpace(agy.AgentType),
 			SessionID:          strings.TrimSpace(agy.SessionID),
 			ConversationID:     firstNonEmptyString(agy.ConversationID, agy.SessionID),
+			TranscriptPath:     firstNonEmptyString(agy.TranscriptPath, agy.SnakeTranscriptPath),
 			TerminationReason:  strings.TrimSpace(agy.TerminationReason),
 			ContinuationActive: agy.ContinuationActive,
 			FullyIdle:          agy.FullyIdle,
+			InvocationNum:      invNum,
+			LastUserInput:      firstNonEmptyString(agy.LastUserInput, agy.SnakeLastUserInput),
 			Cwd:                cwd,
 			antigravityFormat:  true,
 			isSubagentStop:     isSubagentStopEvent(rawEvent),
@@ -794,9 +820,12 @@ func parseGuardStdinPayload(rawStdin []byte, explicitFormat string) (GuardInput,
 		// Claude-compatible formats: claude, codex, junie, qwen, gemini, kiro, factory.
 		type claudeCompatStdin struct {
 			GuardInput
-			StopHookActive bool           `json:"stop_hook_active,omitempty"`
-			CamelToolName  string         `json:"toolName,omitempty"`
-			CamelToolInput map[string]any `json:"toolInput,omitempty"`
+			StopHookActive      bool           `json:"stop_hook_active,omitempty"`
+			CamelToolName       string         `json:"toolName,omitempty"`
+			CamelToolInput      map[string]any `json:"toolInput,omitempty"`
+			CamelTranscriptPath string         `json:"transcriptPath,omitempty"`
+			CamelInvocationNum  *int           `json:"invocationNum,omitempty"`
+			CamelLastUserInput  string         `json:"lastUserInput,omitempty"`
 		}
 		var compat claudeCompatStdin
 		if jerr := json.Unmarshal(trimmed, &compat); jerr != nil {
@@ -810,6 +839,15 @@ func parseGuardStdinPayload(rawStdin []byte, explicitFormat string) (GuardInput,
 		}
 		if input.ToolInput == nil && compat.CamelToolInput != nil {
 			input.ToolInput = compat.CamelToolInput
+		}
+		if strings.TrimSpace(input.TranscriptPath) == "" && strings.TrimSpace(compat.CamelTranscriptPath) != "" {
+			input.TranscriptPath = strings.TrimSpace(compat.CamelTranscriptPath)
+		}
+		if input.InvocationNum == nil && compat.CamelInvocationNum != nil {
+			input.InvocationNum = compat.CamelInvocationNum
+		}
+		if strings.TrimSpace(input.LastUserInput) == "" && strings.TrimSpace(compat.CamelLastUserInput) != "" {
+			input.LastUserInput = strings.TrimSpace(compat.CamelLastUserInput)
 		}
 		if compat.StopHookActive {
 			input.ContinuationActive = true
@@ -930,6 +968,28 @@ func FormatAntigravityCompactOutput(res *CompactReminderResult) ([]byte, error) 
 		return []byte("{}"), nil
 	}
 	return prescreens.MarshalJSONNoEscape(antigravitySessionStartOutput{
+		InjectSteps: []antigravityInjectStep{
+			{
+				SystemMessage: &antigravitySystemMessagePayload{
+					SystemMessage: msg,
+				},
+			},
+		},
+	})
+}
+
+// FormatAntigravityPreInvocationOutput serializes a CompactionCheckResult into
+// strict Antigravity PreInvocation protojson (`{"injectSteps":[{"systemMessage":{"systemMessage":"..."}}]}` or `{}`).
+func FormatAntigravityPreInvocationOutput(res *CompactionCheckResult) ([]byte, error) {
+	if res == nil || !res.Compacted || res.AlreadyInjected || res.Skipped || res.Mode == config.ModeExcluded {
+		return []byte("{}"), nil
+	}
+	red := res.RedactedCopy()
+	msg := strings.TrimSpace(red.InjectedMarkdown)
+	if msg == "" {
+		return []byte("{}"), nil
+	}
+	return prescreens.MarshalJSONNoEscape(antigravityPreInvocationOutput{
 		InjectSteps: []antigravityInjectStep{
 			{
 				SystemMessage: &antigravitySystemMessagePayload{

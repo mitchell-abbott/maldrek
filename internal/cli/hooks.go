@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -40,6 +41,8 @@ func (a *App) newHooksCommand() *cobra.Command {
 		a.newHooksRunCommand(),
 		a.newHooksGuardCommand(),
 		a.newHooksCompactReminderCommand(),
+		a.newHooksPersistTaskCommand(),
+		a.newHooksCheckCompactionCommand(),
 		a.newHooksHarnessCommand(),
 		a.newHooksAllowOnceCommand(),
 	)
@@ -278,10 +281,14 @@ type hookStdinMeta struct {
 	CamelSessionID      string         `json:"sessionId"`
 	ConversationID      string         `json:"conversation_id"`
 	CamelConversationID string         `json:"conversationId"`
+	TranscriptPath      string         `json:"transcriptPath"`
+	SnakeTranscriptPath string         `json:"transcript_path"`
 	TrajectoryID        string         `json:"trajectory_id"`
 	CamelTrajectoryID   string         `json:"trajectoryId"`
 	AgentType           string         `json:"agent_type"`
 	CamelAgentType      string         `json:"agentType"`
+	LastUserInput       string         `json:"last_user_input"`
+	CamelLastUserInput  string         `json:"lastUserInput"`
 	WorkspacePaths      []string       `json:"workspacePaths"`
 	SnakeWorkspacePaths []string       `json:"workspace_paths"`
 	WorkspaceRoots      []string       `json:"workspace_roots"`
@@ -356,13 +363,35 @@ func extractHookStdinMeta(raw []byte) hookStdinMeta {
 	); cid != "" {
 		probe.ConversationID = cid
 	}
+	if tp := firstNonEmptyTrimmedString(
+		probe.TranscriptPath,
+		probe.SnakeTranscriptPath,
+	); tp != "" {
+		probe.TranscriptPath = tp
+	}
 	if at := firstNonEmptyTrimmedString(
 		probe.AgentType,
 		probe.CamelAgentType,
 	); at != "" {
 		probe.AgentType = at
 	}
+	if lui := firstNonEmptyTrimmedString(
+		probe.LastUserInput,
+		probe.CamelLastUserInput,
+	); lui != "" {
+		probe.LastUserInput = lui
+	}
 	return probe
+}
+
+func syncCoordinatorLedgerBestEffort(ctx context.Context, repo, homeDir string, hints hooks.CoordinatorSnapshotHints) {
+	if strings.TrimSpace(repo) == "" {
+		return
+	}
+	if hints.HomeDir == "" {
+		hints.HomeDir = homeDir
+	}
+	_, _ = hooks.SyncCoordinatorLedgerSnapshot(ctx, repo, hints)
 }
 
 func firstNonEmptyTrimmedString(cands ...string) string {
@@ -381,6 +410,21 @@ func isTerminalReader(r io.Reader) bool {
 		}
 	}
 	return false
+}
+
+func (a *App) readBoundedHookStdin(label string, skipIfTTY bool) ([]byte, error) {
+	r := a.stdinReader()
+	if skipIfTTY && isTerminalReader(r) {
+		return nil, nil
+	}
+	raw, err := io.ReadAll(io.LimitReader(r, maxGuardStdinBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("unable to read %s stdin: %w", label, err)
+	}
+	if int64(len(raw)) > maxGuardStdinBytes {
+		return nil, fmt.Errorf("%s stdin exceeds %d byte limit", label, maxGuardStdinBytes)
+	}
+	return raw, nil
 }
 
 func (a *App) newHooksGuardCommand() *cobra.Command {
@@ -424,12 +468,9 @@ func (a *App) newHooksGuardCommand() *cobra.Command {
 				return a.emitError("hooks guard", err, common.asJSON)
 			}
 
-			rawStdin, err := io.ReadAll(io.LimitReader(a.stdinReader(), maxGuardStdinBytes+1))
+			rawStdin, err := a.readBoundedHookStdin("guard hook", false)
 			if err != nil {
-				return a.emitError("hooks guard", fmt.Errorf("unable to read guard hook stdin: %w", err), common.asJSON)
-			}
-			if int64(len(rawStdin)) > maxGuardStdinBytes {
-				return a.emitError("hooks guard", fmt.Errorf("guard hook stdin exceeds %d byte limit", maxGuardStdinBytes), common.asJSON)
+				return a.emitError("hooks guard", err, common.asJSON)
 			}
 
 			explicitRepo := len(args) == 1 || cmd.Flags().Changed("repo")
@@ -524,17 +565,12 @@ func (a *App) newHooksCompactReminderCommand() *cobra.Command {
 
 			effectiveRepo := repoFlag
 			cleanEvent := strings.TrimSpace(eventFlag)
-			var rawStdin []byte
 			var meta hookStdinMeta
-			if r := a.stdinReader(); !isTerminalReader(r) {
-				var readErr error
-				rawStdin, readErr = io.ReadAll(io.LimitReader(r, maxGuardStdinBytes+1))
-				if readErr != nil {
-					return a.emitError("hooks compact-reminder", fmt.Errorf("unable to read compact-reminder stdin: %w", readErr), common.asJSON)
-				}
-				if int64(len(rawStdin)) > maxGuardStdinBytes {
-					return a.emitError("hooks compact-reminder", fmt.Errorf("compact-reminder stdin exceeds %d byte limit", maxGuardStdinBytes), common.asJSON)
-				}
+			rawStdin, err := a.readBoundedHookStdin("compact-reminder", true)
+			if err != nil {
+				return a.emitError("hooks compact-reminder", err, common.asJSON)
+			}
+			if len(rawStdin) > 0 {
 				meta = extractHookStdinMeta(rawStdin)
 				if len(args) == 0 && !cmd.Flags().Changed("repo") && meta.Cwd != "" {
 					effectiveRepo = meta.Cwd
@@ -584,7 +620,9 @@ func (a *App) newHooksCompactReminderCommand() *cobra.Command {
 				Format:         compactFormat,
 				SessionID:      meta.SessionID,
 				ConversationID: meta.ConversationID,
+				TranscriptPath: meta.TranscriptPath,
 				AgentType:      meta.AgentType,
+				LastUserInput:  meta.LastUserInput,
 			})
 			if err != nil {
 				return a.emitError("hooks compact-reminder", err, common.asJSON)
@@ -619,6 +657,281 @@ func (a *App) newHooksCompactReminderCommand() *cobra.Command {
 	cmd.Flags().StringVar(&formatFlag, "format", "", fmt.Sprintf("Hook wire format (%s; default: auto-detect from stdin).", supportedFormats))
 	cmd.Flags().StringArrayVar(&harnessFlags, "harness", nil, fmt.Sprintf("Filter rendered tier_map entries to specific harness ID(s) (%s; repeatable or comma-separated; falls back to MALDREK_HARNESS, explicit --format, or unambiguous auto-detected non-Claude stdin format).", strings.Join(config.ValidHarnesses, ", ")))
 	common.bind(cmd.Flags(), "Output compact-reminder payload as JSON (including hookSpecificOutput, additionalContext, and reminder_markdown).")
+	return cmd
+}
+
+func (a *App) newHooksPersistTaskCommand() *cobra.Command {
+	var (
+		repoFlag       string
+		roleFlag       string
+		branchFlag     string
+		convIDFlag     string
+		goalFlag       string
+		phaseFlag      string
+		decisions      []string
+		constraints    []string
+		lanes          []string
+		milestones     []string
+		notes          []string
+		replaceFlag    bool
+		clearFlag      bool
+		domainFlag     string
+		skillFlag      string
+		workerRoleFlag string
+		modelFlag      string
+		promptFlag     string
+		formatFlag     string
+		common         homeJSONFlags
+	)
+
+	cmd := &cobra.Command{
+		Use:   "persist-task [repo]",
+		Short: "Persist, update, or clear an external Coordinator or Subagent compaction task ledger.",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			homeDir, repo, err := a.resolveOptionalRepoAndHome(cmd, args, repoFlag, common, "hooks persist-task")
+			if err != nil {
+				return err
+			}
+
+			normFormat, err := hooks.NormalizeHookFormat(formatFlag)
+			if err != nil {
+				return a.emitError("hooks persist-task", err, common.asJSON)
+			}
+
+			if clearFlag {
+				hasMutating := cmd.Flags().Changed("goal") ||
+					cmd.Flags().Changed("decision") ||
+					cmd.Flags().Changed("constraint") ||
+					cmd.Flags().Changed("lane") ||
+					cmd.Flags().Changed("milestone") ||
+					cmd.Flags().Changed("note") ||
+					cmd.Flags().Changed("prompt")
+				if hasMutating {
+					return a.emitError(
+						"hooks persist-task",
+						fmt.Errorf("--clear cannot be combined with --goal, --decision, --constraint, --lane, --milestone, --note, or --prompt"),
+						common.asJSON,
+					)
+				}
+			}
+
+			rawStdin, err := a.readBoundedHookStdin("persist-task", true)
+			if err != nil {
+				return a.emitError("hooks persist-task", err, common.asJSON)
+			}
+
+			role := strings.ToLower(strings.TrimSpace(roleFlag))
+			hasCoordFlags := clearFlag ||
+				cmd.Flags().Changed("goal") ||
+				cmd.Flags().Changed("phase") ||
+				cmd.Flags().Changed("decision") ||
+				cmd.Flags().Changed("constraint") ||
+				cmd.Flags().Changed("lane") ||
+				cmd.Flags().Changed("milestone") ||
+				cmd.Flags().Changed("note")
+			if role == "" && !hasCoordFlags && len(bytes.TrimSpace(rawStdin)) > 0 {
+				role = hooks.CompactionRoleSubagent
+			}
+
+			res, err := hooks.PersistCompactionTask(cmd.Context(), repo, hooks.PersistTaskOptions{
+				Role:                role,
+				Branch:              branchFlag,
+				ConversationID:      convIDFlag,
+				Goal:                goalFlag,
+				Phase:               phaseFlag,
+				LockedDecisions:     decisions,
+				NegativeConstraints: constraints,
+				ActiveLanes:         lanes,
+				Milestones:          milestones,
+				Notes:               notes,
+				Replace:             replaceFlag,
+				Clear:               clearFlag,
+				Domain:              domainFlag,
+				SpecialistSkill:     skillFlag,
+				WorkerRoleLabel:     workerRoleFlag,
+				Model:               modelFlag,
+				Prompt:              promptFlag,
+				RawStdin:            rawStdin,
+				Format:              normFormat,
+				HomeDir:             homeDir,
+			})
+			if err != nil {
+				return a.emitError("hooks persist-task", err, common.asJSON)
+			}
+
+			if common.asJSON {
+				return a.emitCommandJSONStatus("hooks persist-task", res, res.OK)
+			}
+
+			redacted := res.RedactedCopy()
+			if redacted.Skipped {
+				printTable(a.Stdout, [][3]string{
+					{"INFO", "persist_task", fmt.Sprintf("skipped (%s)", redacted.SkipReason)},
+				})
+				return statusExitError(redacted.OK)
+			}
+			rows := make([][3]string, 0, 4)
+			rows = append(rows, [3]string{"PASS", "persist_task", fmt.Sprintf("%s %s ledger (%s)", redacted.Action, redacted.Role, redacted.LedgerID)})
+			if redacted.Branch != "" {
+				rows = append(rows, [3]string{"INFO", "branch", redacted.Branch})
+			}
+			if redacted.LedgerPath != "" {
+				rows = append(rows, [3]string{"INFO", "ledger_path", sanitizeTerminalPath(redacted.LedgerPath)})
+			}
+			printTable(a.Stdout, rows)
+			return statusExitError(redacted.OK)
+		},
+	}
+
+	supportedFormats := strings.Join(hooks.SupportedHookFormats(), ", ")
+	cmd.Flags().StringVar(&repoFlag, "repo", ".", "Target repository directory (default: .).")
+	cmd.Flags().StringVar(&roleFlag, "role", "", "Ledger role (coordinator or subagent; defaults to coordinator, or subagent when --prompt or subagent stdin is supplied).")
+	cmd.Flags().StringVar(&branchFlag, "branch", "", "Target git branch for Coordinator ledger keying (default: current branch).")
+	cmd.Flags().StringVar(&convIDFlag, "conversation-id", "", "Optional conversation identifier recorded on the ledger.")
+	cmd.Flags().StringVar(&goalFlag, "goal", "", "High-level branch/task goal (Coordinator ledger).")
+	cmd.Flags().StringVar(&phaseFlag, "phase", "", "Active workflow phase label (Coordinator ledger).")
+	cmd.Flags().StringArrayVar(&decisions, "decision", nil, "Repeatable locked owner decision (merged deduplicated unless --replace).")
+	cmd.Flags().StringArrayVar(&constraints, "constraint", nil, "Repeatable negative constraint / do-not-do rule (merged deduplicated unless --replace).")
+	cmd.Flags().StringArrayVar(&lanes, "lane", nil, "Repeatable active worker lane summary (merged deduplicated unless --replace).")
+	cmd.Flags().StringArrayVar(&milestones, "milestone", nil, "Repeatable completed or pending milestone entry (merged deduplicated unless --replace).")
+	cmd.Flags().StringArrayVar(&notes, "note", nil, "Repeatable supplemental note (merged deduplicated unless --replace).")
+	cmd.Flags().BoolVar(&replaceFlag, "replace", false, "Replace provided slice fields instead of merging/appending deduplicated entries.")
+	cmd.Flags().BoolVar(&clearFlag, "clear", false, "Remove the active Coordinator ledger for the branch.")
+	cmd.Flags().StringVar(&domainFlag, "domain", "", "Specialist domain slug (standalone subagent ledger mode).")
+	cmd.Flags().StringVar(&skillFlag, "skill", "", "Specialist SKILL.md path (standalone subagent ledger mode).")
+	cmd.Flags().StringVar(&workerRoleFlag, "worker-role", "", "Human-readable worker role label (standalone subagent ledger mode).")
+	cmd.Flags().StringVar(&modelFlag, "model", "", "Model identifier (standalone subagent ledger mode).")
+	cmd.Flags().StringVar(&promptFlag, "prompt", "", "Assigned subagent task prompt (hashed and redacted; triggers subagent role).")
+	cmd.Flags().StringVar(&formatFlag, "format", "", fmt.Sprintf("Optional hook stdin wire format (%s; default: auto-detect).", supportedFormats))
+	common.bind(cmd.Flags(), "Output persist-task results as JSON.")
+	return cmd
+}
+
+func (a *App) newHooksCheckCompactionCommand() *cobra.Command {
+	var (
+		repoFlag       string
+		formatFlag     string
+		transcriptFlag string
+		convIDFlag     string
+		baseFlag       string
+		harnessFlags   []string
+		common         homeJSONFlags
+	)
+
+	cmd := &cobra.Command{
+		Use:   "check-compaction [repo]",
+		Short: "Detect post-compaction state and emit strict protojson injectSteps for Antigravity PreInvocation hooks.",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("repo") && len(args) > 0 {
+				return fmt.Errorf("cannot specify both positional repo path and --repo")
+			}
+
+			normFormat, err := hooks.NormalizeHookFormat(formatFlag)
+			if err != nil {
+				return a.emitError("hooks check-compaction", err, common.asJSON)
+			}
+
+			selectedHarnesses, err := resolveOptionalHarnessesWithEnv(cmd.Flags(), harnessFlags)
+			if err != nil {
+				return a.emitError("hooks check-compaction", err, common.asJSON)
+			}
+
+			homeDir, err := resolveHomeFlag(common.home)
+			if err != nil {
+				if normFormat == hooks.HookFormatAntigravity {
+					_, _ = a.Stdout.Write([]byte("{}\n"))
+					return nil
+				}
+				return a.emitError("hooks check-compaction", err, common.asJSON)
+			}
+
+			rawStdin, err := a.readBoundedHookStdin("check-compaction", true)
+			if err != nil {
+				if normFormat == hooks.HookFormatAntigravity {
+					_, _ = a.Stdout.Write([]byte("{}\n"))
+					return nil
+				}
+				return a.emitError("hooks check-compaction", err, common.asJSON)
+			}
+
+			explicitRepo := len(args) == 1 || cmd.Flags().Changed("repo")
+			repo := ""
+			fallbackRepoDir := ""
+			if explicitRepo {
+				if len(args) == 1 {
+					repo = args[0]
+				} else {
+					repo = repoFlag
+				}
+			} else {
+				fallbackRepoDir = "."
+			}
+
+			wireMode := normFormat == hooks.HookFormatAntigravity || (normFormat == "" && !common.asJSON)
+
+			res, err := hooks.CheckCompaction(cmd.Context(), repo, rawStdin, hooks.CompactionCheckOptions{
+				Format:          normFormat,
+				TranscriptPath:  transcriptFlag,
+				ConversationID:  convIDFlag,
+				BaseRef:         baseFlag,
+				Harnesses:       selectedHarnesses,
+				HomeDir:         homeDir,
+				FallbackRepoDir: fallbackRepoDir,
+			})
+			if err != nil {
+				if wireMode {
+					_, _ = a.Stdout.Write([]byte("{}\n"))
+					return nil
+				}
+				return a.emitError("hooks check-compaction", err, common.asJSON)
+			}
+
+			if normFormat == hooks.HookFormatAntigravity || (!common.asJSON && res.EffectiveFormat == hooks.HookFormatAntigravity) {
+				wire, ferr := hooks.FormatAntigravityPreInvocationOutput(res)
+				if ferr != nil {
+					_, _ = a.Stdout.Write([]byte("{}\n"))
+					return nil
+				}
+				_, _ = a.Stdout.Write(wire)
+				_, _ = a.Stdout.Write([]byte("\n"))
+				return nil
+			}
+
+			if common.asJSON {
+				return a.emitCommandJSONStatus("hooks check-compaction", res, res.OK)
+			}
+
+			redacted := res.RedactedCopy()
+			rows := [][3]string{
+				{"INFO", "compacted", fmt.Sprintf("%v", redacted.Compacted)},
+			}
+			if redacted.Skipped {
+				rows = append(rows, [3]string{"INFO", "skipped", redacted.SkipReason})
+			}
+			if redacted.AlreadyInjected {
+				rows = append(rows, [3]string{"INFO", "already_injected", "true"})
+			}
+			if redacted.DetectionSignal != "" {
+				rows = append(rows, [3]string{"INFO", "signal", redacted.DetectionSignal})
+			}
+			if redacted.Role != "" {
+				rows = append(rows, [3]string{"INFO", "role", redacted.Role})
+			}
+			printTable(a.Stdout, rows)
+			return statusExitError(redacted.OK)
+		},
+	}
+
+	supportedFormats := strings.Join(hooks.SupportedHookFormats(), ", ")
+	cmd.Flags().StringVar(&repoFlag, "repo", "", "Target repository directory (defaults to stdin cwd or current directory).")
+	cmd.Flags().StringVar(&formatFlag, "format", "", fmt.Sprintf("Hook wire format (%s; --format antigravity emits strict protojson and exits 0).", supportedFormats))
+	cmd.Flags().StringVar(&transcriptFlag, "transcript", "", "Explicit transcript JSONL path override for compaction detection and passive correlation.")
+	cmd.Flags().StringVar(&convIDFlag, "conversation-id", "", "Explicit conversation ID override for idempotency cursor keying.")
+	cmd.Flags().StringVar(&baseFlag, "base", "", "Base git ref passed to BuildCompactReminder for Coordinator re-anchors.")
+	cmd.Flags().StringArrayVar(&harnessFlags, "harness", nil, fmt.Sprintf("Filter rendered tier_map entries to specific harness ID(s) (%s; repeatable or comma-separated).", strings.Join(config.ValidHarnesses, ", ")))
+	common.bind(cmd.Flags(), "Output diagnostic check-compaction results as JSON.")
 	return cmd
 }
 

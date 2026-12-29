@@ -341,6 +341,16 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 		b.WriteString("- **Zero-Memory Delegation & Chat Reporting:** Always read worker `Model Tier`, `Effort`, and `SKILL.md` paths from the latest `sweep-prep` or `skills match` output rather than memory; when `coordinator_model_routing != \"off\"`, state a concise 1-line coordinator model/effort self-recommendation before starting tasks/phase shifts (pausing and verifying when `Coordinator Action` above requires it), and report each launched subagent/`/swarm` worker's domain and model/effort/tier (or `inherit`/`fallback`) in chat.\n\n")
 	}
 
+	if res.CompactionLedger != nil && res.CompactionLedger.Present && strings.TrimSpace(res.CompactionLedger.InlineAnchor) != "" {
+		b.WriteString("### Active Compaction Ledger\n")
+		b.WriteString(prescreens.RedactSecretsInText(res.CompactionLedger.InlineAnchor))
+		b.WriteString("\n\n")
+	}
+	if res.CompactionLedger == nil || res.CompactionLedger.Role != CompactionRoleCoordinator {
+		b.WriteString(formatStandingCoordinatorInlineChecklist())
+		b.WriteString("\n\n")
+	}
+
 	if len(res.RequiredReads) > 0 {
 		b.WriteString("### Mandatory Re-Reads\n")
 		for _, r := range res.RequiredReads {
@@ -448,19 +458,12 @@ func BuildCompactReminder(
 		return nil, wrapHooksError(herr, "invalid harness filter: %s", prescreens.RedactSecretsInText(herr.Error()))
 	}
 
-	effectiveRepoRoot := repoRoot
-	if opts.Config == nil && strings.TrimSpace(repoRoot) != "" {
-		if found, ferr := config.FindRepoRoot(repoRoot); ferr == nil && found != "" {
-			effectiveRepoRoot = found
-		}
-	}
-
 	resolveOpts := config.ResolveOptions{
 		HomeDir:  opts.HomeDir,
 		Env:      opts.Env,
 		Platform: opts.Platform,
 	}
-	ctx, cfg, excluded, err := prepareHookConfig(ctx, effectiveRepoRoot, opts.Config, resolveOpts, false)
+	ctx, cfg, resolvedRepo, excluded, err := resolveActiveHookRepoConfig(ctx, repoRoot, opts.Config, resolveOpts, false)
 	if err != nil {
 		return nil, err
 	}
@@ -471,11 +474,6 @@ func BuildCompactReminder(
 			Event:         event,
 			RequiredReads: []string{},
 		}, nil
-	}
-
-	resolvedRepo, err := resolveHookRepoRoot(effectiveRepoRoot)
-	if err != nil {
-		return nil, err
 	}
 
 	gitTop := ""
@@ -524,6 +522,12 @@ func BuildCompactReminder(
 	receiptStatus := ReceiptStatusMissing
 	securitySensitive := cfg.Bar.EffectiveSecurityAuditMode() == "always"
 	keptSecurityFindings := false
+	var (
+		verifiedTreeHash        string
+		verifiedRequiredPasses  []string
+		verifiedCompletedPasses []string
+		verifiedMissingPasses   []string
+	)
 	var preResolvedWFGit *sweepreceipt.PreResolvedWorkflowGit
 	effectiveBaseRef := strings.TrimSpace(opts.BaseRef)
 	if effectiveBaseRef == "" && gitTop != "" && strings.TrimSpace(branch) != "" && !strings.EqualFold(branch, "HEAD") && cfg.EffectiveWorkflow().StateMachine != "off" {
@@ -555,6 +559,10 @@ func BuildCompactReminder(
 				ZeroChangeExit:    vRes.ZeroChangeExit,
 				BaseRef:           preGit.BaseRef,
 			}
+			verifiedTreeHash = strings.TrimSpace(vRes.NonExemptTreeHash)
+			verifiedRequiredPasses = slices.Clone(vRes.RequiredReviewPasses)
+			verifiedCompletedPasses = slices.Clone(vRes.CompletedPasses)
+			verifiedMissingPasses = slices.Clone(vRes.MissingPasses)
 			if slices.Contains(vRes.RequiredReviewPasses, sweepreceipt.PassSecurityAudit) {
 				securitySensitive = true
 			}
@@ -698,6 +706,65 @@ func BuildCompactReminder(
 		}
 	}
 
+	var compactionLedger *CompactLedgerSummary
+	if !isCompactionHookDisabled(opts.Env) {
+		effectiveConvID := firstNonEmptyString(opts.ConversationID, opts.SessionID)
+		isSubagent := strings.TrimSpace(opts.AgentType) != "" || isNonLeadAntigravitySession(opts.Format, opts.Env, effectiveConvID)
+		if strings.TrimSpace(opts.TranscriptPath) != "" || effectiveConvID != "" {
+			var isSubEnv bool
+			compactionLedger, isSubEnv = loadSubagentCompactLedgerSummary(storeRepo, opts.TranscriptPath, effectiveConvID, opts.Format, cfg, resolveOpts)
+			if isSubEnv {
+				isSubagent = true
+			}
+		}
+		if compactionLedger == nil && !isSubagent {
+			hasUserConfigMasked := false
+			for _, w := range userConfigWarnings {
+				if strings.Contains(w, "user_config_masked") {
+					hasUserConfigMasked = true
+					break
+				}
+			}
+			if !hasUserConfigMasked {
+				allowCoordConvID := effectiveConvID != "" &&
+					!(strings.EqualFold(strings.TrimSpace(opts.Format), HookFormatAntigravity) &&
+						strings.EqualFold(event, GuardEventSessionStart) &&
+						!isAntigravityLeadSession(opts.Env, effectiveConvID))
+				coordConvID := ""
+				if allowCoordConvID {
+					coordConvID = effectiveConvID
+				}
+				fa := freezeActive
+				of := openFindingsCount
+				synced, serr := SyncCoordinatorLedgerSnapshot(ctx, storeRepo, CoordinatorSnapshotHints{
+					Branch:                branch,
+					BaseRef:               effectiveBaseRef,
+					ConversationID:        coordConvID,
+					RefreshConversationID: allowCoordConvID,
+					LastUserInput:         opts.LastUserInput,
+					RecordUserDirective:   strings.TrimSpace(opts.LastUserInput) != "",
+					NonExemptTreeHash:     verifiedTreeHash,
+					FreezeActive:          &fa,
+					ReceiptStatus:         receiptStatus,
+					RequiredPasses:        verifiedRequiredPasses,
+					CompletedPasses:       verifiedCompletedPasses,
+					MissingPasses:         verifiedMissingPasses,
+					OpenFindingsCount:     &of,
+					Harnesses:             opts.Harnesses,
+					HomeDir:               opts.HomeDir,
+					Config:                cfg,
+					Env:                   opts.Env,
+					Platform:              opts.Platform,
+				})
+				if serr == nil && synced != nil {
+					compactionLedger = synced
+				} else {
+					compactionLedger = loadCoordinatorCompactLedgerSummary(storeRepo, branch, coordConvID, cfg, resolveOpts)
+				}
+			}
+		}
+	}
+
 	res := &CompactReminderResult{
 		OK:                        true,
 		Mode:                      cfg.Mode,
@@ -714,6 +781,7 @@ func BuildCompactReminder(
 		ArchitectHandoff:          archHandoff,
 		ArchitectSpec:             archSpec,
 		Workflow:                  compactWF,
+		CompactionLedger:          compactionLedger,
 		Branch:                    branch,
 		HeadSHA:                   headSHA,
 		FreezeActive:              freezeActive,

@@ -12,6 +12,13 @@
         ]
       }
     ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "maldrek hooks check-compaction --format antigravity",
+        "timeout": 10
+      }
+    ],
     "SessionStart": [
       {
         "type": "command",

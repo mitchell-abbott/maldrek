@@ -23,18 +23,32 @@ const (
 	HarnessHookNotApplicable HarnessHookStatus = "not_applicable"
 )
 
+// CompactionStrategy classifies how a canonical coding harness persists and
+// re-anchors Coordinator and subagent task invariants across compactions.
+type CompactionStrategy string
+
+const (
+	CompactionPreInvocationDetector CompactionStrategy = "pre_invocation_detector"
+	CompactionNativePreCompact      CompactionStrategy = "native_pre_compact"
+	CompactionSubagentLedgerOnly    CompactionStrategy = "subagent_ledger_only"
+	CompactionRuleOnly              CompactionStrategy = "rule_only"
+	CompactionNotApplicable         CompactionStrategy = "not_applicable"
+)
+
 // HarnessHookCapability declares the lifecycle-hook capability metadata for a
 // single canonical coding harness from internal/harnesses.
 type HarnessHookCapability struct {
-	ID          string            `json:"id"`
-	DisplayName string            `json:"display_name"`
-	Status      HarnessHookStatus `json:"status"`
-	WireFormat  string            `json:"wire_format,omitempty"`
-	ConfigKind  string            `json:"config_kind,omitempty"`
-	RepoPathRel string            `json:"repo_path_rel,omitempty"`
-	UserPathRel string            `json:"user_path_rel,omitempty"`
-	Events      []string          `json:"events"`
-	Rationale   string            `json:"rationale,omitempty"`
+	ID                    string             `json:"id"`
+	DisplayName           string             `json:"display_name"`
+	Status                HarnessHookStatus  `json:"status"`
+	WireFormat            string             `json:"wire_format,omitempty"`
+	ConfigKind            string             `json:"config_kind,omitempty"`
+	RepoPathRel           string             `json:"repo_path_rel,omitempty"`
+	UserPathRel           string             `json:"user_path_rel,omitempty"`
+	Events                []string           `json:"events"`
+	CompactionStrategy    CompactionStrategy `json:"compaction_strategy,omitempty"`
+	SubagentLedgerPersist bool               `json:"subagent_ledger_persist"`
+	Rationale             string             `json:"rationale,omitempty"`
 }
 
 // RedactedCopy returns a deep, non-mutating copy of HarnessHookCapability with
@@ -46,15 +60,17 @@ func (c *HarnessHookCapability) RedactedCopy() HarnessHookCapability {
 		}
 	}
 	return HarnessHookCapability{
-		ID:          prescreens.RedactSecretsInText(c.ID),
-		DisplayName: prescreens.RedactSecretsInText(c.DisplayName),
-		Status:      HarnessHookStatus(prescreens.RedactSecretsInText(string(c.Status))),
-		WireFormat:  prescreens.RedactSecretsInText(c.WireFormat),
-		ConfigKind:  prescreens.RedactSecretsInText(c.ConfigKind),
-		RepoPathRel: prescreens.RedactSecretsInText(c.RepoPathRel),
-		UserPathRel: prescreens.RedactSecretsInText(c.UserPathRel),
-		Events:      prescreens.RedactStringSlice(c.Events),
-		Rationale:   prescreens.RedactSecretsInText(c.Rationale),
+		ID:                    prescreens.RedactSecretsInText(c.ID),
+		DisplayName:           prescreens.RedactSecretsInText(c.DisplayName),
+		Status:                HarnessHookStatus(prescreens.RedactSecretsInText(string(c.Status))),
+		WireFormat:            prescreens.RedactSecretsInText(c.WireFormat),
+		ConfigKind:            prescreens.RedactSecretsInText(c.ConfigKind),
+		RepoPathRel:           prescreens.RedactSecretsInText(c.RepoPathRel),
+		UserPathRel:           prescreens.RedactSecretsInText(c.UserPathRel),
+		Events:                prescreens.RedactStringSlice(c.Events),
+		CompactionStrategy:    CompactionStrategy(prescreens.RedactSecretsInText(string(c.CompactionStrategy))),
+		SubagentLedgerPersist: c.SubagentLedgerPersist,
+		Rationale:             prescreens.RedactSecretsInText(c.Rationale),
 	}
 }
 
@@ -104,157 +120,187 @@ func (r HarnessHookListResult) MarshalJSON() ([]byte, error) {
 
 var harnessHookCapabilitiesByID = map[string]HarnessHookCapability{
 	"antigravity": {
-		ID:          "antigravity",
-		Status:      HarnessHookSupported,
-		WireFormat:  HookFormatAntigravity,
-		ConfigKind:  "json",
-		RepoPathRel: ".agents/hooks.json",
-		UserPathRel: ".gemini/config/hooks.json",
-		Events:      []string{"PreToolUse", "SessionStart", "Stop"},
+		ID:                    "antigravity",
+		Status:                HarnessHookSupported,
+		WireFormat:            HookFormatAntigravity,
+		ConfigKind:            "json",
+		RepoPathRel:           ".agents/hooks.json",
+		UserPathRel:           ".gemini/config/hooks.json",
+		Events:                []string{"PreToolUse", "PreInvocation", "SessionStart", "Stop"},
+		CompactionStrategy:    CompactionPreInvocationDetector,
+		SubagentLedgerPersist: true,
 	},
 	"claude": {
-		ID:          "claude",
-		Status:      HarnessHookSupported,
-		WireFormat:  HookFormatClaude,
-		ConfigKind:  "json",
-		RepoPathRel: ".claude/settings.json",
-		UserPathRel: ".claude/settings.json",
-		Events:      []string{"PreToolUse", "PostToolUse", "PreCompact", "SessionStart"},
+		ID:                    "claude",
+		Status:                HarnessHookSupported,
+		WireFormat:            HookFormatClaude,
+		ConfigKind:            "json",
+		RepoPathRel:           ".claude/settings.json",
+		UserPathRel:           ".claude/settings.json",
+		Events:                []string{"PreToolUse", "PostToolUse", "PreCompact", "SessionStart"},
+		CompactionStrategy:    CompactionNativePreCompact,
+		SubagentLedgerPersist: true,
 	},
 	"codex": {
-		ID:          "codex",
-		Status:      HarnessHookSupported,
-		WireFormat:  HookFormatCodex,
-		ConfigKind:  "json",
-		RepoPathRel: ".codex/hooks.json",
-		UserPathRel: ".codex/hooks.json",
-		Events:      []string{"PreToolUse", "PostToolUse", "SessionStart", "Stop"},
+		ID:                    "codex",
+		Status:                HarnessHookSupported,
+		WireFormat:            HookFormatCodex,
+		ConfigKind:            "json",
+		RepoPathRel:           ".codex/hooks.json",
+		UserPathRel:           ".codex/hooks.json",
+		Events:                []string{"PreToolUse", "PostToolUse", "SessionStart", "Stop"},
+		CompactionStrategy:    CompactionSubagentLedgerOnly,
+		SubagentLedgerPersist: true,
 	},
 	"copilot": {
-		ID:          "copilot",
-		Status:      HarnessHookSupported,
-		WireFormat:  HookFormatCopilot,
-		ConfigKind:  "json",
-		RepoPathRel: ".github/hooks/maldrek.json",
-		UserPathRel: "",
-		Events:      []string{"preToolUse", "postToolUse", "sessionStart", "agentStop", "subagentStop"},
+		ID:                    "copilot",
+		Status:                HarnessHookSupported,
+		WireFormat:            HookFormatCopilot,
+		ConfigKind:            "json",
+		RepoPathRel:           ".github/hooks/maldrek.json",
+		UserPathRel:           "",
+		Events:                []string{"preToolUse", "postToolUse", "sessionStart", "agentStop", "subagentStop"},
+		CompactionStrategy:    CompactionSubagentLedgerOnly,
+		SubagentLedgerPersist: true,
 	},
 	"junie": {
-		ID:          "junie",
-		Status:      HarnessHookSupported,
-		WireFormat:  HookFormatJunie,
-		ConfigKind:  "json",
-		RepoPathRel: ".junie/config.json",
-		UserPathRel: ".junie/config.json",
-		Events:      []string{"PreToolUse", "PostToolUse", "Stop"},
+		ID:                    "junie",
+		Status:                HarnessHookSupported,
+		WireFormat:            HookFormatJunie,
+		ConfigKind:            "json",
+		RepoPathRel:           ".junie/config.json",
+		UserPathRel:           ".junie/config.json",
+		Events:                []string{"PreToolUse", "PostToolUse", "Stop"},
+		CompactionStrategy:    CompactionSubagentLedgerOnly,
+		SubagentLedgerPersist: true,
 	},
 	"opencode": {
-		ID:        "opencode",
-		Status:    HarnessHookNotApplicable,
-		Events:    []string{},
-		Rationale: "TypeScript/JS plugin API only (.opencode/plugin/*.ts); no declarative shell-command hook config.",
+		ID:                 "opencode",
+		Status:             HarnessHookNotApplicable,
+		Events:             []string{},
+		CompactionStrategy: CompactionNotApplicable,
+		Rationale:          "TypeScript/JS plugin API only (.opencode/plugin/*.ts); no declarative shell-command hook config.",
 	},
 	"pi": {
-		ID:        "pi",
-		Status:    HarnessHookNotApplicable,
-		Events:    []string{},
-		Rationale: "TypeScript extension API only (.pi/extensions/*.ts / ~/.pi/agent/extensions/); no declarative shell-command hook config.",
+		ID:                 "pi",
+		Status:             HarnessHookNotApplicable,
+		Events:             []string{},
+		CompactionStrategy: CompactionNotApplicable,
+		Rationale:          "TypeScript extension API only (.pi/extensions/*.ts / ~/.pi/agent/extensions/); no declarative shell-command hook config.",
 	},
 	"qwen": {
-		ID:          "qwen",
-		Status:      HarnessHookSupported,
-		WireFormat:  HookFormatQwen,
-		ConfigKind:  "json",
-		RepoPathRel: ".qwen/settings.json",
-		UserPathRel: ".qwen/settings.json",
-		Events:      []string{"PreToolUse", "PostToolUse", "PreCompact", "SessionStart", "Stop"},
+		ID:                    "qwen",
+		Status:                HarnessHookSupported,
+		WireFormat:            HookFormatQwen,
+		ConfigKind:            "json",
+		RepoPathRel:           ".qwen/settings.json",
+		UserPathRel:           ".qwen/settings.json",
+		Events:                []string{"PreToolUse", "PostToolUse", "PreCompact", "SessionStart", "Stop"},
+		CompactionStrategy:    CompactionNativePreCompact,
+		SubagentLedgerPersist: true,
 	},
 	"deepseek": {
-		ID:        "deepseek",
-		Status:    HarnessHookNotApplicable,
-		Events:    []string{},
-		Rationale: "Requires @deepseek-ai/dsh-hooks-claude-code compatibility bridge (install --harness claude) or native Cordis TS plugins.",
+		ID:                 "deepseek",
+		Status:             HarnessHookNotApplicable,
+		Events:             []string{},
+		CompactionStrategy: CompactionNotApplicable,
+		Rationale:          "Requires @deepseek-ai/dsh-hooks-claude-code compatibility bridge (install --harness claude) or native Cordis TS plugins.",
 	},
 	"goose": {
-		ID:        "goose",
-		Status:    HarnessHookNotApplicable,
-		Events:    []string{},
-		Rationale: "Hooks live inside extension manifests (hooks/hooks.json), not a standalone repo/user settings file.",
+		ID:                 "goose",
+		Status:             HarnessHookNotApplicable,
+		Events:             []string{},
+		CompactionStrategy: CompactionNotApplicable,
+		Rationale:          "Hooks live inside extension manifests (hooks/hooks.json), not a standalone repo/user settings file.",
 	},
 	"hermes": {
-		ID:          "hermes",
-		Status:      HarnessHookSupported,
-		WireFormat:  HookFormatHermes,
-		ConfigKind:  "yaml",
-		RepoPathRel: ".hermes/config.yaml",
-		UserPathRel: ".hermes/config.yaml",
-		Events:      []string{"pre_tool_call", "post_tool_call", "on_session_start", "subagent_stop"},
+		ID:                    "hermes",
+		Status:                HarnessHookSupported,
+		WireFormat:            HookFormatHermes,
+		ConfigKind:            "yaml",
+		RepoPathRel:           ".hermes/config.yaml",
+		UserPathRel:           ".hermes/config.yaml",
+		Events:                []string{"pre_tool_call", "post_tool_call", "on_session_start", "subagent_stop"},
+		CompactionStrategy:    CompactionSubagentLedgerOnly,
+		SubagentLedgerPersist: true,
 	},
 	"cursor": {
-		ID:          "cursor",
-		Status:      HarnessHookSupported,
-		WireFormat:  HookFormatCursor,
-		ConfigKind:  "json",
-		RepoPathRel: ".cursor/hooks.json",
-		UserPathRel: ".cursor/hooks.json",
-		Events:      []string{"beforeShellExecution", "beforeMCPExecution", "afterFileEdit", "stop"},
+		ID:                 "cursor",
+		Status:             HarnessHookSupported,
+		WireFormat:         HookFormatCursor,
+		ConfigKind:         "json",
+		RepoPathRel:        ".cursor/hooks.json",
+		UserPathRel:        ".cursor/hooks.json",
+		Events:             []string{"beforeShellExecution", "beforeMCPExecution", "afterFileEdit", "stop"},
+		CompactionStrategy: CompactionRuleOnly,
 	},
 	"windsurf": {
-		ID:          "windsurf",
-		Status:      HarnessHookSupported,
-		WireFormat:  HookFormatWindsurf,
-		ConfigKind:  "json",
-		RepoPathRel: ".windsurf/hooks.json",
-		UserPathRel: ".codeium/windsurf/hooks.json",
-		Events:      []string{"pre_run_command", "pre_write_code", "post_write_code", "pre_mcp_tool_use", "post_cascade_response"},
+		ID:                 "windsurf",
+		Status:             HarnessHookSupported,
+		WireFormat:         HookFormatWindsurf,
+		ConfigKind:         "json",
+		RepoPathRel:        ".windsurf/hooks.json",
+		UserPathRel:        ".codeium/windsurf/hooks.json",
+		Events:             []string{"pre_run_command", "pre_write_code", "post_write_code", "pre_mcp_tool_use", "post_cascade_response"},
+		CompactionStrategy: CompactionRuleOnly,
 	},
 	"gemini": {
-		ID:          "gemini",
-		Status:      HarnessHookSupported,
-		WireFormat:  HookFormatGemini,
-		ConfigKind:  "json",
-		RepoPathRel: ".gemini/settings.json",
-		UserPathRel: ".gemini/settings.json",
-		Events:      []string{"BeforeTool", "AfterTool", "PreCompress", "SessionStart"},
+		ID:                    "gemini",
+		Status:                HarnessHookSupported,
+		WireFormat:            HookFormatGemini,
+		ConfigKind:            "json",
+		RepoPathRel:           ".gemini/settings.json",
+		UserPathRel:           ".gemini/settings.json",
+		Events:                []string{"BeforeTool", "AfterTool", "PreCompress", "SessionStart"},
+		CompactionStrategy:    CompactionNativePreCompact,
+		SubagentLedgerPersist: true,
 	},
 	"cline": {
-		ID:          "cline",
-		Status:      HarnessHookSupported,
-		WireFormat:  HookFormatCline,
-		ConfigKind:  "script",
-		RepoPathRel: ".clinerules/hooks",
-		UserPathRel: "Documents/Cline/Hooks",
-		Events:      []string{"PreToolUse", "PostToolUse"},
+		ID:                    "cline",
+		Status:                HarnessHookSupported,
+		WireFormat:            HookFormatCline,
+		ConfigKind:            "script",
+		RepoPathRel:           ".clinerules/hooks",
+		UserPathRel:           "Documents/Cline/Hooks",
+		Events:                []string{"PreToolUse", "PostToolUse"},
+		CompactionStrategy:    CompactionSubagentLedgerOnly,
+		SubagentLedgerPersist: true,
 	},
 	"roo": {
-		ID:        "roo",
-		Status:    HarnessHookNotApplicable,
-		Events:    []string{},
-		Rationale: "No native upstream PreToolUse/PostToolUse lifecycle hook system yet (static auto-approval and denied commands only).",
+		ID:                 "roo",
+		Status:             HarnessHookNotApplicable,
+		Events:             []string{},
+		CompactionStrategy: CompactionNotApplicable,
+		Rationale:          "No native upstream PreToolUse/PostToolUse lifecycle hook system yet (static auto-approval and denied commands only).",
 	},
 	"amp": {
-		ID:        "amp",
-		Status:    HarnessHookNotApplicable,
-		Events:    []string{},
-		Rationale: "Static amp.permissions glob rules and TypeScript plugins (.amp/plugins/*.ts); no declarative shell-command hook config.",
+		ID:                 "amp",
+		Status:             HarnessHookNotApplicable,
+		Events:             []string{},
+		CompactionStrategy: CompactionNotApplicable,
+		Rationale:          "Static amp.permissions glob rules and TypeScript plugins (.amp/plugins/*.ts); no declarative shell-command hook config.",
 	},
 	"kiro": {
-		ID:          "kiro",
-		Status:      HarnessHookSupported,
-		WireFormat:  HookFormatKiro,
-		ConfigKind:  "json",
-		RepoPathRel: ".kiro/hooks/maldrek.json",
-		UserPathRel: ".kiro/hooks/maldrek.json",
-		Events:      []string{"PreToolUse", "PostToolUse"},
+		ID:                    "kiro",
+		Status:                HarnessHookSupported,
+		WireFormat:            HookFormatKiro,
+		ConfigKind:            "json",
+		RepoPathRel:           ".kiro/hooks/maldrek.json",
+		UserPathRel:           ".kiro/hooks/maldrek.json",
+		Events:                []string{"PreToolUse", "PostToolUse"},
+		CompactionStrategy:    CompactionSubagentLedgerOnly,
+		SubagentLedgerPersist: true,
 	},
 	"factory": {
-		ID:          "factory",
-		Status:      HarnessHookSupported,
-		WireFormat:  HookFormatFactory,
-		ConfigKind:  "json",
-		RepoPathRel: ".factory/settings.json",
-		UserPathRel: ".factory/settings.json",
-		Events:      []string{"PreToolUse", "PostToolUse", "PreCompact", "SessionStart", "Stop"},
+		ID:                    "factory",
+		Status:                HarnessHookSupported,
+		WireFormat:            HookFormatFactory,
+		ConfigKind:            "json",
+		RepoPathRel:           ".factory/settings.json",
+		UserPathRel:           ".factory/settings.json",
+		Events:                []string{"PreToolUse", "PostToolUse", "PreCompact", "SessionStart", "Stop"},
+		CompactionStrategy:    CompactionNativePreCompact,
+		SubagentLedgerPersist: true,
 	},
 }
 
@@ -264,6 +310,8 @@ var (
 	supportedHookHarnessIDs      []string
 	supportedHookFormatNames     []string
 	supportedHookFormatSet       map[string]bool
+	subagentLedgerHarnessIDs     []string
+	nativeCompactionHarnessIDs   []string
 )
 
 func init() {
@@ -273,6 +321,8 @@ func init() {
 	supportedHookHarnessIDs = make([]string, 0, len(specs))
 	supportedHookFormatNames = make([]string, 0, len(specs))
 	supportedHookFormatSet = make(map[string]bool, len(specs))
+	subagentLedgerHarnessIDs = make([]string, 0, len(specs))
+	nativeCompactionHarnessIDs = make([]string, 0, len(specs))
 
 	for _, spec := range specs {
 		capEntry, ok := harnessHookCapabilitiesByID[spec.ID]
@@ -292,6 +342,12 @@ func init() {
 				supportedHookFormatSet[capEntry.WireFormat] = true
 				supportedHookFormatNames = append(supportedHookFormatNames, capEntry.WireFormat)
 			}
+		}
+		if capEntry.SubagentLedgerPersist {
+			subagentLedgerHarnessIDs = append(subagentLedgerHarnessIDs, spec.ID)
+		}
+		if capEntry.CompactionStrategy == CompactionNativePreCompact {
+			nativeCompactionHarnessIDs = append(nativeCompactionHarnessIDs, spec.ID)
 		}
 	}
 }
@@ -358,6 +414,18 @@ func SupportedHookHarnesses() []string {
 // compact-reminder wire format names in canonical order.
 func SupportedHookFormats() []string {
 	return slices.Clone(supportedHookFormatNames)
+}
+
+// SubagentLedgerHarnesses returns a defensive copy of the 11 canonical harness
+// IDs that persist passive subagent task ledgers on allowed spawns.
+func SubagentLedgerHarnesses() []string {
+	return slices.Clone(subagentLedgerHarnessIDs)
+}
+
+// NativeCompactionHarnesses returns a defensive copy of the 4 canonical harness
+// IDs with native PreCompact/PreCompress compaction reminder hooks.
+func NativeCompactionHarnesses() []string {
+	return slices.Clone(nativeCompactionHarnessIDs)
 }
 
 var subagentSpawnPreToolEventPriority = []string{
