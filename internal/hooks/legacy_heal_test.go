@@ -200,6 +200,61 @@ func TestHasLegacyUserArtifacts(t *testing.T) {
 			t.Fatal("expected true when legacy claude hook exists")
 		}
 	})
+
+	t.Run("unmanaged custom cline hook mentioning legacy prefix without sentinel returns false", func(t *testing.T) {
+		home := t.TempDir()
+		env := map[string]string{
+			"XDG_CONFIG_HOME": filepath.Join(home, ".config"),
+			"XDG_STATE_HOME":  filepath.Join(home, ".local", "state"),
+		}
+		opts := LegacyHealOptions{HomeDir: home, Env: env, Platform: "linux"}
+		hooksDir := filepath.Join(home, "Documents", "Cline", "Hooks")
+		if err := os.MkdirAll(hooksDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+
+		// Case A: unmanaged PreToolUse referencing legacy prefix without sentinel.
+		prePath := filepath.Join(hooksDir, "PreToolUse")
+		preContent := "#!/usr/bin/env bash\n# custom hook referencing stewardkit hooks guard\necho ok\n"
+		if err := os.WriteFile(prePath, []byte(preContent), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if HasLegacyUserArtifacts(opts) {
+			t.Fatal("expected false for unmanaged custom Cline PreToolUse script without sentinel")
+		}
+
+		// Case B: unmanaged PostToolUse referencing legacy prefix without sentinel; heal leaves both untouched.
+		postPath := filepath.Join(hooksDir, "PostToolUse")
+		postContent := "#!/usr/bin/env bash\n# note: stewardkit hooks post-edit\nexit 0\n"
+		if err := os.WriteFile(postPath, []byte(postContent), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if HasLegacyUserArtifacts(opts) {
+			t.Fatal("expected false for unmanaged custom Cline PreToolUse/PostToolUse scripts without sentinel")
+		}
+		rep, err := HealLegacyUserInstallation(context.Background(), opts)
+		if err != nil {
+			t.Fatalf("HealLegacyUserInstallation unexpected error: %v", err)
+		}
+		if rep.Triggered || len(rep.Actions) != 0 || len(rep.Warnings) != 0 {
+			t.Fatalf("HealLegacyUserInstallation = %+v, want Triggered=false, 0 actions, 0 warnings", rep)
+		}
+		if gotPre, _ := os.ReadFile(prePath); string(gotPre) != preContent {
+			t.Fatalf("unmanaged PreToolUse modified: got %q, want %q", string(gotPre), preContent)
+		}
+		if gotPost, _ := os.ReadFile(postPath); string(gotPost) != postContent {
+			t.Fatalf("unmanaged PostToolUse modified: got %q, want %q", string(gotPost), postContent)
+		}
+
+		// Case C: managed legacy Cline script positive check.
+		managedPre := "#!/usr/bin/env bash\n# stewardkit:managed-hook\nexec stewardkit hooks guard --event PreToolUse --format cline\n"
+		if err := os.WriteFile(prePath, []byte(managedPre), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if !HasLegacyUserArtifacts(opts) {
+			t.Fatal("expected true for managed legacy Cline PreToolUse script with sentinel")
+		}
+	})
 }
 
 func TestHealLegacyUserInstallation_DryRunAndFullHeal(t *testing.T) {

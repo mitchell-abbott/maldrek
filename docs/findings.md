@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/item8-2-5-maldrek-rebrand` | Dec 28, 2026, 6:57 PM CST | Round 1 fixes applied (`R1-K1`–`R1-K12` Fixed, `R1-D1`–`R1-D2` Dropped) | Pre-commit fix verification & Round 2 re-review |
+| `feat/item8-2-5-maldrek-rebrand` | Dec 28, 2026, 6:57 PM CST | Round 2 fixes applied (R1-K1–R1-K12 Fixed, CR2-1/R2-K1 Fixed, R1-D1–R1-D2 Dropped) | Pre-commit fix verification & Round 2 re-review |
 
 ## Active Branch Steps & Kept Findings
 
@@ -74,6 +74,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `R1-K12` | Keep | Bar #1/#3 (Medium) | Fixed | Consolidate duplicated removeDirNoFollow (internal/config/legacy_migrate.go:477-515 dead condition at :501 & internal/hooks/legacy_heal.go:601-642) into shared helper fsutil.RemoveDirNoFollow in internal/fsutil with unit tests. |
 | `R1-D1` | Dropped | — | Dropped | Out-of-bar style polish (REF-02, internal/cli/root.go:171-174); naturally subsumed by R1-K6. (Dec 28, 2026, 6:57 PM CST) |
 | `R1-D2` | Dropped | — | Dropped | Out-of-bar style polish (REF-03, internal/hooks/guard_subagent.go:382-385); routed to docs/nits/refactor.md. (Dec 28, 2026, 6:57 PM CST) |
+| `CR2-1` | Keep | Bar #1 (Bug) | Fixed | Code / internal/hooks/legacy_heal.go:391 (R2-K1 / CR2-1) — HasLegacyUserArtifacts Cline probe checked strings.Contains(raw, legacyHookCmdPrefix) while healLegacyUserHooks and Spec v2 §4.6 strictly require # stewardkit:managed-hook; aligned detector to hasExactLine(raw, legacyClineManagedHookSentinel) and added unmanaged custom Cline script subtest in TestHasLegacyUserArtifacts. |
 
 ## Completed Branches
 

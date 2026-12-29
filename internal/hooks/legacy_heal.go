@@ -388,7 +388,7 @@ func HasLegacyUserArtifacts(opts LegacyHealOptions) bool {
 				if err != nil {
 					continue
 				}
-				if hasExactLine(raw, legacyClineManagedHookSentinel) || strings.Contains(raw, legacyHookCmdPrefix) {
+				if hasExactLine(raw, legacyClineManagedHookSentinel) {
 					return true
 				}
 			}
