@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/testutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func hasIssueCode(issues []ValidationIssue, code string) bool {
@@ -48,7 +48,7 @@ func makeRichDomainSkill(domain, ver, stackHash, rulesHash, genAt string) string
 		},
 		"documentation": {
 			"- Editing bar.protected_files (such as docs/intent.md) without explicit owner approval, or embedding concrete test figures in Markdown files.",
-			"- Never edit `bar.protected_files` (`docs/intent.md`) without explicit owner approval; run `stewardkit check-tests` and `stewardkit check-bar` before delivery.",
+			"- Never edit `bar.protected_files` (`docs/intent.md`) without explicit owner approval; run `maldrek check-tests` and `maldrek check-bar` before delivery.",
 		},
 		"backend": {
 			"- Enforce Go 1.24 `os.Root` containment, context timeouts on subprocesses, atomic temp+sync+rename writes, and linear-time RE2 patterns.",
@@ -67,11 +67,11 @@ func makeRichDomainSkill(domain, ver, stackHash, rulesHash, genAt string) string
 
 	var b strings.Builder
 	b.WriteString("---\n")
-	b.WriteString("name: stewardkit-tailored-" + domain + "\n")
+	b.WriteString("name: maldrek-tailored-" + domain + "\n")
 	b.WriteString("description: \"Repo-tailored " + domain + " specialist grounded in Go 1.24 (go.mod), Cobra CLI, and StewardKit Hard Bans\"\n")
 	b.WriteString("tailored: true\n")
 	b.WriteString("domain: " + domain + "\n")
-	b.WriteString("stewardkit_version: \"" + ver + "\"\n")
+	b.WriteString("maldrek_version: \"" + ver + "\"\n")
 	b.WriteString("stack_manifest_hash: \"" + stackHash + "\"\n")
 	b.WriteString("rules_hash: \"" + rulesHash + "\"\n")
 	b.WriteString("generated_at: \"" + genAt + "\"\n")
@@ -95,7 +95,7 @@ func makeRichDomainSkill(domain, ver, stackHash, rulesHash, genAt string) string
 
 	b.WriteString("## Testing & Verification Idioms\n\n")
 	b.WriteString("- Write hermetic, table-driven regression tests under `tests.roots` covering boundary conditions, `-race`, and negative security paths.\n")
-	b.WriteString("- Run `go vet ./...`, `go test -race ./...`, and `stewardkit check-tests` to confirm 1:1 `docs/tests.md` parity without doc-reading tests.\n\n")
+	b.WriteString("- Run `go vet ./...`, `go test -race ./...`, and `maldrek check-tests` to confirm 1:1 `docs/tests.md` parity without doc-reading tests.\n\n")
 
 	b.WriteString("## Workflow & Bar Guardrails\n\n")
 	b.WriteString(pair[1] + "\n")
@@ -120,9 +120,9 @@ func makeSampleGoRepo(t *testing.T) (string, *config.Config, *RepoContextPacket)
 	mustWrite("AGENTS.md", "# Repo Rules\nAlways fail closed on containment.\n")
 	mustWrite("docs/intent.md", "# Owner Intent\nSingle static Go binary with zero runtime dependencies.\n")
 
-	cfg := makeProjectConfig("cache", ".stewardkit/specialists", 30)
+	cfg := makeProjectConfig("cache", ".maldrek/specialists", 30)
 	pkt, err := InspectRepoContext(context.Background(), repo, cfg, TailorContextOptions{
-		StewardKitVersion: "1.1.0",
+		MaldrekVersion: "1.1.0",
 	})
 	if err != nil {
 		t.Fatalf("InspectRepoContext failed: %v", err)
@@ -194,7 +194,7 @@ func TestValidateTailoredSkillValidAllWorkflowAndStackDomains(t *testing.T) {
 		t.Run(dom, func(t *testing.T) {
 			doc := makeRichDomainSkill(
 				dom,
-				pkt.Fingerprint.StewardKitVersion,
+				pkt.Fingerprint.MaldrekVersion,
 				pkt.Fingerprint.StackManifestHash,
 				pkt.Fingerprint.RulesHash,
 				fixedNow.Add(-24*time.Hour).Format(time.RFC3339),
@@ -263,7 +263,7 @@ func TestValidateTailoredSkillFrontmatterAndMetadata(t *testing.T) {
 		},
 		{
 			name:     "unicode_line_sep_in_frontmatter",
-			doc:      strings.Replace(validDoc, "domain: backend", "domain: backend\u2028name: steward-sweep", 1),
+			doc:      strings.Replace(validDoc, "domain: backend", "domain: backend\u2028name: maldrek-sweep", 1),
 			wantCode: "invalid_frontmatter",
 		},
 		{
@@ -273,12 +273,12 @@ func TestValidateTailoredSkillFrontmatterAndMetadata(t *testing.T) {
 		},
 		{
 			name:     "quoted_key_in_frontmatter",
-			doc:      strings.Replace(validDoc, "name: stewardkit-tailored-backend", "\"name\": stewardkit-tailored-backend", 1),
+			doc:      strings.Replace(validDoc, "name: maldrek-tailored-backend", "\"name\": maldrek-tailored-backend", 1),
 			wantCode: "invalid_frontmatter",
 		},
 		{
 			name:     "indented_root_mapping",
-			doc:      strings.Replace(validDoc, "name: stewardkit-tailored-backend", "  name: stewardkit-tailored-backend", 1),
+			doc:      strings.Replace(validDoc, "name: maldrek-tailored-backend", "  name: maldrek-tailored-backend", 1),
 			wantCode: "invalid_frontmatter",
 		},
 		{
@@ -293,7 +293,7 @@ func TestValidateTailoredSkillFrontmatterAndMetadata(t *testing.T) {
 		},
 		{
 			name:     "reserved_steward_managed_name",
-			doc:      strings.Replace(validDoc, "name: stewardkit-tailored-backend", "name: steward-sweep", 1),
+			doc:      strings.Replace(validDoc, "name: maldrek-tailored-backend", "name: maldrek-sweep", 1),
 			wantCode: "reserved_skill_name",
 		},
 		{
@@ -409,7 +409,7 @@ func TestValidateTailoredSkillSectionsDepthAndAntiStub(t *testing.T) {
 	t.Run("shallow_section_and_html_comments_do_not_count", func(t *testing.T) {
 		doc := strings.Replace(
 			validDoc,
-			"## Testing & Verification Idioms\n\n- Write hermetic, table-driven regression tests under `tests.roots` covering boundary conditions, `-race`, and negative security paths.\n- Run `go vet ./...`, `go test -race ./...`, and `stewardkit check-tests` to confirm 1:1 `docs/tests.md` parity without doc-reading tests.",
+			"## Testing & Verification Idioms\n\n- Write hermetic, table-driven regression tests under `tests.roots` covering boundary conditions, `-race`, and negative security paths.\n- Run `go vet ./...`, `go test -race ./...`, and `maldrek check-tests` to confirm 1:1 `docs/tests.md` parity without doc-reading tests.",
 			"## Testing & Verification Idioms\n\n<!-- hidden filler comment that must not satisfy section depth requirements at all -->\n- Run tests.",
 			1,
 		)
@@ -486,7 +486,7 @@ func TestValidateTailoredSkillStackGroundingFreshnessAndSecrets(t *testing.T) {
 	fixedNow := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 
 	t.Run("ungrounded_generic_boilerplate_fails_and_good_does_not_match_go", func(t *testing.T) {
-		doc := makeRichDomainSkill("backend", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, fixedNow.Format(time.RFC3339))
+		doc := makeRichDomainSkill("backend", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, fixedNow.Format(time.RFC3339))
 		assertUngroundedScopeReplacement(
 			t,
 			doc,
@@ -506,9 +506,9 @@ func TestValidateTailoredSkillStackGroundingFreshnessAndSecrets(t *testing.T) {
 			wantFresh TailoredFreshness
 		}{
 			{"stale_version", "1.0.0", pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, fixedNow.Format(time.RFC3339), FreshnessStaleVersion},
-			{"stale_stack_hash", pkt.Fingerprint.StewardKitVersion, strings.Repeat("f", 64), pkt.Fingerprint.RulesHash, fixedNow.Format(time.RFC3339), FreshnessStaleFingerprint},
-			{"stale_rules_hash", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, strings.Repeat("e", 64), fixedNow.Format(time.RFC3339), FreshnessStaleFingerprint},
-			{"stale_ttl", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, fixedNow.Add(-(31 * 24 * time.Hour)).Format(time.RFC3339), FreshnessStaleTTL},
+			{"stale_stack_hash", pkt.Fingerprint.MaldrekVersion, strings.Repeat("f", 64), pkt.Fingerprint.RulesHash, fixedNow.Format(time.RFC3339), FreshnessStaleFingerprint},
+			{"stale_rules_hash", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, strings.Repeat("e", 64), fixedNow.Format(time.RFC3339), FreshnessStaleFingerprint},
+			{"stale_ttl", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, fixedNow.Add(-(31 * 24 * time.Hour)).Format(time.RFC3339), FreshnessStaleTTL},
 		}
 		for _, tc := range staleCases {
 			doc := makeRichDomainSkill("backend", tc.ver, tc.stackHash, tc.rulesHash, tc.genAt)
@@ -544,7 +544,7 @@ func TestValidateTailoredSkillStackGroundingFreshnessAndSecrets(t *testing.T) {
 	})
 
 	t.Run("embedded_secrets_rejected_without_echoing_secret", func(t *testing.T) {
-		baseDoc := makeRichDomainSkill("backend", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, fixedNow.Format(time.RFC3339))
+		baseDoc := makeRichDomainSkill("backend", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, fixedNow.Format(time.RFC3339))
 		ghTok := "ghp_" + strings.Repeat("A1b2", 10)
 		awsKey := "AKIA" + "9X8Y7Z6W5V4U3T2S"
 		pemSample := "-----BEGIN " + "RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\n-----END " + "RSA PRIVATE KEY-----"
@@ -703,7 +703,7 @@ func TestValidateTailoredSkillFileSafetyAndPromoteValidation(t *testing.T) {
 		exclCfg := makeGlobalConfig(30)
 		exclCfg.Mode = config.ModeExcluded
 		validPath := filepath.Join(tmp, "valid.md")
-		validDoc := makeRichDomainSkill("backend", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, fixedNow.Format(time.RFC3339))
+		validDoc := makeRichDomainSkill("backend", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, fixedNow.Format(time.RFC3339))
 		if err := os.WriteFile(validPath, []byte(validDoc), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -744,7 +744,7 @@ func TestValidateTailoredSkillFileSafetyAndPromoteValidation(t *testing.T) {
 
 		// 2. Stub skill file cannot be promoted via SourcePath.
 		stubPath := filepath.Join(tmp, "stub-skill.md")
-		stubDoc := "---\nname: stewardkit-tailored-backend\ndescription: \"Short\"\ntailored: true\ndomain: backend\nstewardkit_version: \"1.1.0\"\nstack_manifest_hash: \"" + strings.Repeat("a", 64) + "\"\nrules_hash: \"" + strings.Repeat("b", 64) + "\"\ngenerated_at: \"" + fixedNow.Format(time.RFC3339) + "\"\n---\n\n## Scope & Stack Context\n\n- TODO: fill in\n"
+		stubDoc := "---\nname: maldrek-tailored-backend\ndescription: \"Short\"\ntailored: true\ndomain: backend\nmaldrek_version: \"1.1.0\"\nstack_manifest_hash: \"" + strings.Repeat("a", 64) + "\"\nrules_hash: \"" + strings.Repeat("b", 64) + "\"\ngenerated_at: \"" + fixedNow.Format(time.RFC3339) + "\"\n---\n\n## Scope & Stack Context\n\n- TODO: fill in\n"
 		if err := os.WriteFile(stubPath, []byte(stubDoc), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -819,8 +819,8 @@ func TestValidateTailoredSkillFileSafetyAndPromoteValidation(t *testing.T) {
 func TestValidateRound2SecurityAndRegressionFixes(t *testing.T) {
 	fixedNow := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	repo, cfg, pkt := makeSampleGoRepo(t)
-	baseBackend := makeRichDomainSkill("backend", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, fixedNow.Format(time.RFC3339))
-	baseReview := makeRichDomainSkill("code-review", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, fixedNow.Format(time.RFC3339))
+	baseBackend := makeRichDomainSkill("backend", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, fixedNow.Format(time.RFC3339))
+	baseReview := makeRichDomainSkill("code-review", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, fixedNow.Format(time.RFC3339))
 
 	t.Run("F1_hidden_unicode_multiline_comments_wraps_and_normalization", func(t *testing.T) {
 		// Expanded E1 hidden Unicode rejection
@@ -1322,7 +1322,7 @@ func TestValidateRound2SecurityAndRegressionFixes(t *testing.T) {
 			t.Fatalf("res.Meta.Description leaked raw secret: %q", res.Meta.Description)
 		}
 
-		// Also verify raw secret in domain / promoted_from / stewardkit_version is redacted in Meta & Domain.
+		// Also verify raw secret in domain / promoted_from / maldrek_version is redacted in Meta & Domain.
 		docMetaSec := strings.Replace(baseBackend, "domain: backend", "domain: "+ghTok+"\npromoted_from: repo:"+ghTok, 1)
 		resMeta, err := ValidateTailoredSkillContent(context.Background(), "SKILL.md", docMetaSec, ValidateTailoredOptions{})
 		if err != nil {
@@ -1669,7 +1669,7 @@ func setupBatchValidationProjectRepo(t *testing.T, storage string) (repo string,
 	if err := os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte("# Rules\nKeep clean.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	tomlCfg := "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n\n[stewardkit.specialists]\nstorage = \"" + storage + "\"\nrepo_dir = \".stewardkit/specialists\"\nttl_days = 30\n"
+	tomlCfg := "[maldrek]\nschema_version = 1\nprofile = \"strict\"\n\n[maldrek.specialists]\nstorage = \"" + storage + "\"\nrepo_dir = \".maldrek/specialists\"\nttl_days = 30\n"
 	if err := os.WriteFile(filepath.Join(repo, ".stewardkit.toml"), []byte(tomlCfg), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -1679,7 +1679,7 @@ func setupBatchValidationProjectRepo(t *testing.T, storage string) (repo string,
 	if err != nil {
 		t.Fatalf("config.Load: %v", err)
 	}
-	pkt, err = InspectRepoContext(context.Background(), repo, cfg, TailorContextOptions{StewardKitVersion: "1.2.1"})
+	pkt, err = InspectRepoContext(context.Background(), repo, cfg, TailorContextOptions{MaldrekVersion: "1.2.1"})
 	if err != nil {
 		t.Fatalf("InspectRepoContext: %v", err)
 	}
@@ -1691,12 +1691,12 @@ func TestValidateTailoredStoreBatch(t *testing.T) {
 	t.Run("all_repo_missing_and_empty_dir_returns_ok_zero_checked", func(t *testing.T) {
 		repo, home, _, _, now := setupBatchValidationProjectRepo(t, "repo")
 		rep, err := ValidateTailoredStoreBatch(context.Background(), BatchValidationOptions{
-			RepoRoot:          repo,
-			Storage:           TailoredStorageRepo,
-			HomeDir:           home,
-			Env:               map[string]string{},
-			StewardKitVersion: "1.2.1",
-			Now:               func() time.Time { return now },
+			RepoRoot:       repo,
+			Storage:        TailoredStorageRepo,
+			HomeDir:        home,
+			Env:            map[string]string{},
+			MaldrekVersion: "1.2.1",
+			Now:            func() time.Time { return now },
 		})
 		if err != nil {
 			t.Fatalf("ValidateTailoredStoreBatch(missing dir): %v", err)
@@ -1705,17 +1705,17 @@ func TestValidateTailoredStoreBatch(t *testing.T) {
 			t.Fatalf("expected clean 0-checked report, got %+v", rep)
 		}
 
-		// Create empty .stewardkit/specialists directory -> still ok: true, checked_count: 0.
-		if err := os.MkdirAll(filepath.Join(repo, ".stewardkit", "specialists"), 0o755); err != nil {
+		// Create empty .maldrek/specialists directory -> still ok: true, checked_count: 0.
+		if err := os.MkdirAll(filepath.Join(repo, ".maldrek", "specialists"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		repEmpty, err := ValidateTailoredStoreBatch(context.Background(), BatchValidationOptions{
-			RepoRoot:          repo,
-			Storage:           TailoredStorageRepo,
-			HomeDir:           home,
-			Env:               map[string]string{},
-			StewardKitVersion: "1.2.1",
-			Now:               func() time.Time { return now },
+			RepoRoot:       repo,
+			Storage:        TailoredStorageRepo,
+			HomeDir:        home,
+			Env:            map[string]string{},
+			MaldrekVersion: "1.2.1",
+			Now:            func() time.Time { return now },
 		})
 		if err != nil || !repEmpty.OK || repEmpty.CheckedCount != 0 {
 			t.Fatalf("expected clean empty dir report, got err=%v rep=%+v", err, repEmpty)
@@ -1727,7 +1727,7 @@ func TestValidateTailoredStoreBatch(t *testing.T) {
 		nowStr := now.Format(time.RFC3339)
 		for _, dom := range []string{"security-audit", "backend"} {
 			doc := makeRichDomainSkill(dom, "1.2.1", pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, nowStr)
-			dir := filepath.Join(repo, ".stewardkit", "specialists", dom)
+			dir := filepath.Join(repo, ".maldrek", "specialists", dom)
 			if err := os.MkdirAll(dir, 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -1742,7 +1742,7 @@ func TestValidateTailoredStoreBatch(t *testing.T) {
 			StrictFingerprint: true,
 			HomeDir:           home,
 			Env:               map[string]string{},
-			StewardKitVersion: "1.2.1",
+			MaldrekVersion:    "1.2.1",
 			Now:               func() time.Time { return now },
 		})
 		if err != nil {
@@ -1760,7 +1760,7 @@ func TestValidateTailoredStoreBatch(t *testing.T) {
 	t.Run("all_repo_gate_failures_stale_freshness_and_unexpected_entries", func(t *testing.T) {
 		repo, home, _, pkt, now := setupBatchValidationProjectRepo(t, "repo")
 		nowStr := now.Format(time.RFC3339)
-		specDir := filepath.Join(repo, ".stewardkit", "specialists")
+		specDir := filepath.Join(repo, ".maldrek", "specialists")
 
 		// 1. Valid backend skill
 		validDoc := makeRichDomainSkill("backend", "1.2.1", pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, nowStr)
@@ -1787,7 +1787,7 @@ func TestValidateTailoredStoreBatch(t *testing.T) {
 			StrictFingerprint: false,
 			HomeDir:           home,
 			Env:               map[string]string{},
-			StewardKitVersion: "1.2.1",
+			MaldrekVersion:    "1.2.1",
 			Now:               func() time.Time { return now },
 		})
 		if err != nil {
@@ -1807,7 +1807,7 @@ func TestValidateTailoredStoreBatch(t *testing.T) {
 			StrictFingerprint: true,
 			HomeDir:           home,
 			Env:               map[string]string{},
-			StewardKitVersion: "1.2.1",
+			MaldrekVersion:    "1.2.1",
 			Now:               func() time.Time { return now },
 		})
 		if err != nil {
@@ -1837,12 +1837,12 @@ func TestValidateTailoredStoreBatch(t *testing.T) {
 		}
 
 		repBad, err := ValidateTailoredStoreBatch(context.Background(), BatchValidationOptions{
-			RepoRoot:          repo,
-			Storage:           TailoredStorageRepo,
-			HomeDir:           home,
-			Env:               map[string]string{},
-			StewardKitVersion: "1.2.1",
-			Now:               func() time.Time { return now },
+			RepoRoot:       repo,
+			Storage:        TailoredStorageRepo,
+			HomeDir:        home,
+			Env:            map[string]string{},
+			MaldrekVersion: "1.2.1",
+			Now:            func() time.Time { return now },
 		})
 		if err != nil {
 			t.Fatalf("ValidateTailoredStoreBatch(bad entries): %v", err)
@@ -1898,7 +1898,7 @@ func TestValidateTailoredStoreBatch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		pkt, err := InspectRepoContext(context.Background(), globalRepo, cfg, TailorContextOptions{StewardKitVersion: "1.2.1"})
+		pkt, err := InspectRepoContext(context.Background(), globalRepo, cfg, TailorContextOptions{MaldrekVersion: "1.2.1"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1922,7 +1922,7 @@ func TestValidateTailoredStoreBatch(t *testing.T) {
 			CacheDirOverride:  cacheBase,
 			HomeDir:           home,
 			Env:               map[string]string{},
-			StewardKitVersion: "1.2.1",
+			MaldrekVersion:    "1.2.1",
 			Now:               func() time.Time { return now },
 		})
 		if err != nil {
@@ -1942,11 +1942,11 @@ func TestValidateTailoredStoreBatch(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfgBase := filepath.Join(home, ".config")
-		userCfgDir := filepath.Join(cfgBase, "stewardkit")
+		userCfgDir := filepath.Join(cfgBase, "maldrek")
 		if err := os.MkdirAll(userCfgDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		uc := "[stewardkit]\nschema_version = 1\n\n[stewardkit.projectless]\nexclude_paths = [" + strconvQuoteForTest(exclRepo) + "]\n"
+		uc := "[maldrek]\nschema_version = 1\n\n[maldrek.projectless]\nexclude_paths = [" + strconvQuoteForTest(exclRepo) + "]\n"
 		if err := os.WriteFile(filepath.Join(userCfgDir, "config.toml"), []byte(uc), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -2015,7 +2015,7 @@ func TestSkillsMarshalJSONHardening(t *testing.T) {
 		Path:   "/tmp/" + htmlExpr + "/" + fakeGH,
 		Domain: "backend",
 		Meta: TailoredSkillMeta{
-			Name:        "stewardkit-tailored-backend",
+			Name:        "maldrek-tailored-backend",
 			Description: "desc " + htmlExpr + " " + fakeURL,
 		},
 		SectionsFound: nil,
@@ -2156,21 +2156,21 @@ func TestValidateTailoredStoreBatchFailsClosedOnEntryLimitOverflow(t *testing.T)
 		if err := os.MkdirAll(home, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[maldrek]\nschema_version = 1\nprofile = \"strict\"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/overflow\n\ngo 1.24\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		specDir := filepath.Join(repo, ".stewardkit", "specialists")
+		specDir := filepath.Join(repo, ".maldrek", "specialists")
 		populateOverflow(t, specDir)
 
 		report, err := ValidateTailoredStoreBatch(context.Background(), BatchValidationOptions{
-			RepoRoot:          repo,
-			Storage:           TailoredStorageRepo,
-			HomeDir:           home,
-			Env:               map[string]string{},
-			StewardKitVersion: "1.2.1",
+			RepoRoot:       repo,
+			Storage:        TailoredStorageRepo,
+			HomeDir:        home,
+			Env:            map[string]string{},
+			MaldrekVersion: "1.2.1",
 		})
 		if err != nil {
 			t.Fatalf("ValidateTailoredStoreBatch(repo overflow) unexpected error: %v", err)
@@ -2222,12 +2222,12 @@ func TestValidateTailoredStoreBatchFailsClosedOnEntryLimitOverflow(t *testing.T)
 		populateOverflow(t, cacheDir)
 
 		report, err := ValidateTailoredStoreBatch(context.Background(), BatchValidationOptions{
-			RepoRoot:          repo,
-			Storage:           TailoredStorageCache,
-			CacheDirOverride:  cacheBase,
-			HomeDir:           home,
-			Env:               map[string]string{},
-			StewardKitVersion: "1.2.1",
+			RepoRoot:         repo,
+			Storage:          TailoredStorageCache,
+			CacheDirOverride: cacheBase,
+			HomeDir:          home,
+			Env:              map[string]string{},
+			MaldrekVersion:   "1.2.1",
 		})
 		if err != nil {
 			t.Fatalf("ValidateTailoredStoreBatch(cache overflow) unexpected error: %v", err)
@@ -2283,9 +2283,9 @@ func TestExtractHardBlockerHeadings(t *testing.T) {
 			"## (Hard Blocker)",
 			"Empty title after stripping tag should be ignored.",
 			"",
-			"<!-- stewardkit:start -->",
+			"<!-- maldrek:start -->",
 			"## Managed Block Fake Rule (Hard Blocker)",
-			"<!-- stewardkit:end -->",
+			"<!-- maldrek:end -->",
 		}, "\n")
 
 		got := ExtractHardBlockerHeadings(agentsMD)
@@ -2305,7 +2305,7 @@ func TestExtractHardBlockerHeadings(t *testing.T) {
 			"",
 			"   \n\t\n",
 			"# Plain Rules\n\n## Normal Section\nBody only.\n",
-			"<!-- stewardkit:start -->\n## Inside Managed Only (Hard Blocker)\n<!-- stewardkit:end -->\n",
+			"<!-- maldrek:start -->\n## Inside Managed Only (Hard Blocker)\n<!-- maldrek:end -->\n",
 		} {
 			if got := ExtractHardBlockerHeadings(raw); len(got) != 0 {
 				t.Errorf("ExtractHardBlockerHeadings(%q) = %#v, want empty", raw, got)
@@ -2322,8 +2322,8 @@ func TestExtractHardBlockerHeadings(t *testing.T) {
 
 		stagedAgents := "# Staged Rules\n\n## No Hand-Rolled Grammar Parsers & `hooks guard` Threat-Model Boundary (Hard Blocker)\nBody.\n"
 		overridePkt, err := InspectRepoContext(context.Background(), repo, cfg, TailorContextOptions{
-			StewardKitVersion: "1.1.0",
-			AgentsMDOverride:  &stagedAgents,
+			MaldrekVersion:   "1.1.0",
+			AgentsMDOverride: &stagedAgents,
 		})
 		if err != nil {
 			t.Fatalf("InspectRepoContext(AgentsMDOverride) failed: %v", err)
@@ -2371,14 +2371,14 @@ func TestExtractHardBlockerHeadings(t *testing.T) {
 			agentsMD := strings.Join([]string{
 				"# Repo Rules",
 				"",
-				"Never edit lines inside `<!-- stewardkit:start -->` blocks manually.",
+				"Never edit lines inside `<!-- maldrek:start -->` blocks manually.",
 				"",
 				"## Gate E Static Guardrail Non-Goal (Hard Blocker)",
 				"No semantic English NLP heuristics.",
 				"",
-				"<!-- stewardkit:start -->",
+				"<!-- maldrek:start -->",
 				"## Managed Block Fake Rule (Hard Blocker)",
-				"<!-- stewardkit:end -->",
+				"<!-- maldrek:end -->",
 			}, "\n") + "\n"
 
 			got := ExtractHardBlockerHeadings(agentsMD)
@@ -2400,16 +2400,16 @@ func TestExtractHardBlockerHeadings(t *testing.T) {
 				"# Repo Rules",
 				"",
 				"```markdown",
-				"<!-- stewardkit:start -->",
+				"<!-- maldrek:start -->",
 				"example shim block",
 				"```",
 				"",
 				"## No Hand-Rolled Grammar Parsers & `hooks guard` Threat-Model Boundary (Hard Blocker)",
 				"Use vetted AST parsers.",
 				"",
-				"<!-- stewardkit:start -->",
+				"<!-- maldrek:start -->",
 				"## Managed Block Fake Rule (Hard Blocker)",
-				"<!-- stewardkit:end -->",
+				"<!-- maldrek:end -->",
 			}, "\n") + "\n"
 
 			got := ExtractHardBlockerHeadings(agentsMD)
@@ -2430,7 +2430,7 @@ func TestExtractHardBlockerHeadings(t *testing.T) {
 			unclosed := strings.Join([]string{
 				"# Repo Rules",
 				"",
-				"<!-- stewardkit:start -->",
+				"<!-- maldrek:start -->",
 				"",
 				"## Gate E Static Guardrail Non-Goal (Hard Blocker)",
 				"No semantic English NLP heuristics.",
@@ -2443,14 +2443,14 @@ func TestExtractHardBlockerHeadings(t *testing.T) {
 			duplicate := strings.Join([]string{
 				"# Repo Rules",
 				"",
-				"<!-- stewardkit:start -->",
+				"<!-- maldrek:start -->",
 				"",
 				"## Gate E Static Guardrail Non-Goal (Hard Blocker)",
 				"No semantic English NLP heuristics.",
 				"",
-				"<!-- stewardkit:start -->",
+				"<!-- maldrek:start -->",
 				"Managed body.",
-				"<!-- stewardkit:end -->",
+				"<!-- maldrek:end -->",
 			}, "\n") + "\n"
 			if got := ExtractHardBlockerHeadings(duplicate); !slices.Equal(got, want) {
 				t.Fatalf("duplicate start marker: ExtractHardBlockerHeadings() = %#v, want %#v", got, want)
@@ -2484,7 +2484,7 @@ func TestValidateTailoredSkillHardBlockerCoverage(t *testing.T) {
 			t.Fatal(err)
 		}
 		pkt, err := InspectRepoContext(context.Background(), repo, cfg, TailorContextOptions{
-			StewardKitVersion: "1.1.0",
+			MaldrekVersion: "1.1.0",
 		})
 		if err != nil {
 			t.Fatalf("InspectRepoContext failed: %v", err)
@@ -2500,7 +2500,7 @@ func TestValidateTailoredSkillHardBlockerCoverage(t *testing.T) {
 			t.Run(dom, func(t *testing.T) {
 				doc := makeRichDomainSkill(
 					dom,
-					pkt.Fingerprint.StewardKitVersion,
+					pkt.Fingerprint.MaldrekVersion,
 					pkt.Fingerprint.StackManifestHash,
 					pkt.Fingerprint.RulesHash,
 					fixedNow.Add(-time.Hour).Format(time.RFC3339),
@@ -2544,7 +2544,7 @@ func TestValidateTailoredSkillHardBlockerCoverage(t *testing.T) {
 		cfg = &enfCfg
 		baseDoc := makeRichDomainSkill(
 			"auditor",
-			pkt.Fingerprint.StewardKitVersion,
+			pkt.Fingerprint.MaldrekVersion,
 			pkt.Fingerprint.StackManifestHash,
 			pkt.Fingerprint.RulesHash,
 			fixedNow.Add(-time.Hour).Format(time.RFC3339),
@@ -2592,7 +2592,7 @@ func TestValidateTailoredSkillHardBlockerCoverage(t *testing.T) {
 		repo, cfg, pkt := makeRepoWithHardBlockers(t)
 		doc := makeRichDomainSkill(
 			"backend",
-			pkt.Fingerprint.StewardKitVersion,
+			pkt.Fingerprint.MaldrekVersion,
 			pkt.Fingerprint.StackManifestHash,
 			pkt.Fingerprint.RulesHash,
 			fixedNow.Add(-time.Hour).Format(time.RFC3339),
@@ -2615,11 +2615,11 @@ func TestValidateTailoredSkillHardBlockerCoverage(t *testing.T) {
 
 		// Also verify RepoRoot auto-inspection path produces the same pass outcome.
 		resFromRoot, err := ValidateTailoredSkillContent(context.Background(), "backend/SKILL.md", doc, ValidateTailoredOptions{
-			Domain:            "backend",
-			RepoRoot:          repo,
-			Config:            cfg,
-			StewardKitVersion: "1.1.0",
-			Now:               func() time.Time { return fixedNow },
+			Domain:         "backend",
+			RepoRoot:       repo,
+			Config:         cfg,
+			MaldrekVersion: "1.1.0",
+			Now:            func() time.Time { return fixedNow },
 		})
 		if err != nil {
 			t.Fatalf("unexpected RepoRoot validation error: %v", err)
@@ -2634,7 +2634,7 @@ func TestValidateTailoredSkillHardBlockerCoverage(t *testing.T) {
 		_, cfg, pkt := makeRepoWithHardBlockers(t)
 		doc := makeRichDomainSkill(
 			"backend",
-			pkt.Fingerprint.StewardKitVersion,
+			pkt.Fingerprint.MaldrekVersion,
 			pkt.Fingerprint.StackManifestHash,
 			pkt.Fingerprint.RulesHash,
 			fixedNow.Add(-time.Hour).Format(time.RFC3339),
@@ -2660,7 +2660,7 @@ func TestValidateTailoredSkillHardBlockerCoverage(t *testing.T) {
 		_, cfg, pkt := makeRepoWithHardBlockers(t)
 		baseDoc := makeRichDomainSkill(
 			"backend",
-			pkt.Fingerprint.StewardKitVersion,
+			pkt.Fingerprint.MaldrekVersion,
 			pkt.Fingerprint.StackManifestHash,
 			pkt.Fingerprint.RulesHash,
 			fixedNow.Add(-time.Hour).Format(time.RFC3339),
@@ -2717,7 +2717,7 @@ func TestValidateTailoredSkillHardBlockerCoverage(t *testing.T) {
 		_, cfg, pkt := makeRepoWithHardBlockers(t)
 		baseDoc := makeRichDomainSkill(
 			"backend",
-			pkt.Fingerprint.StewardKitVersion,
+			pkt.Fingerprint.MaldrekVersion,
 			pkt.Fingerprint.StackManifestHash,
 			pkt.Fingerprint.RulesHash,
 			fixedNow.Add(-time.Hour).Format(time.RFC3339),
@@ -2762,7 +2762,7 @@ func TestValidateTailoredSkillHardBlockerCoverage(t *testing.T) {
 			t.Run(dom, func(t *testing.T) {
 				doc := makeRichDomainSkill(
 					dom,
-					pkt.Fingerprint.StewardKitVersion,
+					pkt.Fingerprint.MaldrekVersion,
 					pkt.Fingerprint.StackManifestHash,
 					pkt.Fingerprint.RulesHash,
 					fixedNow.Add(-time.Hour).Format(time.RFC3339),
@@ -2788,7 +2788,7 @@ func TestValidateTailoredSkillHardBlockerCoverage(t *testing.T) {
 		_, cfg, pkt := makeSampleGoRepo(t)
 		doc := makeRichDomainSkill(
 			"backend",
-			pkt.Fingerprint.StewardKitVersion,
+			pkt.Fingerprint.MaldrekVersion,
 			pkt.Fingerprint.StackManifestHash,
 			pkt.Fingerprint.RulesHash,
 			fixedNow.Add(-time.Hour).Format(time.RFC3339),
@@ -2821,7 +2821,7 @@ func TestValidateTailoredSkillContentHonorsEffectiveDomainFloor(t *testing.T) {
 	fixedNow := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	doc := makeRichDomainSkill(
 		"security-audit",
-		pkt.Fingerprint.StewardKitVersion,
+		pkt.Fingerprint.MaldrekVersion,
 		pkt.Fingerprint.StackManifestHash,
 		pkt.Fingerprint.RulesHash,
 		fixedNow.Add(-time.Hour).Format(time.RFC3339),

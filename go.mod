@@ -1,4 +1,4 @@
-module github.com/mitchell-abbott/stewardkit
+module github.com/mitchell-abbott/maldrek/v3
 
 go 1.26.0
 

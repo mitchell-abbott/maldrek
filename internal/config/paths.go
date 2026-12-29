@@ -11,8 +11,8 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
 )
 
 var sanitizeRepoNameRE = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
@@ -189,12 +189,12 @@ func resolvePlatformBaseDir(opts ResolveOptions, winEnvVar string, winFallback [
 	return filepath.Join(parts...), false, nil
 }
 
-// UserConfigPath resolves the cross-OS path to the user-level stewardkit config.toml.
+// UserConfigPath resolves the cross-OS path to the user-level maldrek config.toml.
 //
-//   - Windows: %APPDATA%/stewardkit/config.toml when APPDATA is set and truly absolute,
-//     else <home>/AppData/Roaming/stewardkit/config.toml.
-//   - POSIX: $XDG_CONFIG_HOME/stewardkit/config.toml when XDG_CONFIG_HOME is set and
-//     absolute, else <home>/.config/stewardkit/config.toml.
+//   - Windows: %APPDATA%/maldrek/config.toml when APPDATA is set and truly absolute,
+//     else <home>/AppData/Roaming/maldrek/config.toml.
+//   - POSIX: $XDG_CONFIG_HOME/maldrek/config.toml when XDG_CONFIG_HOME is set and
+//     absolute, else <home>/.config/maldrek/config.toml.
 //   - When a custom HomeDir is passed with ambient env (opts.Env == nil), env vars
 //     pointing outside HomeDir are ignored so sandboxed --home calls stay isolated.
 func UserConfigPath(opts ResolveOptions) (string, error) {
@@ -207,13 +207,13 @@ func UserConfigPath(opts ResolveOptions) (string, error) {
 		return "", err
 	}
 	if fromEnv {
-		return filepath.Join(base, "stewardkit", UserConfigFilename), nil
+		return filepath.Join(base, "maldrek", UserConfigFilename), nil
 	}
-	return filepath.Join(base, "stewardkit", UserConfigFilename), nil
+	return filepath.Join(base, "maldrek", UserConfigFilename), nil
 }
 
 // ExternalStateBase returns the trusted state-base directory above
-// stewardkit/repos/<slug> for Global Mode. Never creates directories on read.
+// maldrek/repos/<slug> for Global Mode. Never creates directories on read.
 func ExternalStateBase(opts ResolveOptions) (string, error) {
 	base, _, err := resolvePlatformBaseDir(
 		opts,
@@ -261,7 +261,7 @@ func ExternalStateDir(repoRoot string, opts ResolveOptions) (string, error) {
 	if sanitized == "" {
 		sanitized = "repo"
 	}
-	return filepath.Join(stateBase, "stewardkit", "repos", sanitized+"-"+digest), nil
+	return filepath.Join(stateBase, "maldrek", "repos", sanitized+"-"+digest), nil
 }
 
 func canonicalExternalStateRepoPath(resolvedRepo, platform string) string {
@@ -370,8 +370,9 @@ func IsPathExcluded(target string, excludePaths []string, homeDir string) bool {
 	return false
 }
 
-// FindRepoRoot walks upward from start to locate the nearest .stewardkit.toml,
-// stopping at a .git boundary or filesystem root.
+// FindRepoRoot walks upward from start to locate the nearest .maldrek.toml
+// (or legacy .stewardkit.toml when .maldrek.toml is absent), stopping at a
+// .git boundary or filesystem root.
 //
 // If start does not exist, returns the resolved path immediately without walking
 // upward so typo paths fail closed.
@@ -406,6 +407,10 @@ func FindRepoRoot(start string) (string, error) {
 		if _, err := os.Lstat(cfgCandidate); err == nil {
 			return cur, nil
 		}
+		legacyCandidate := filepath.Join(cur, LegacyConfigFilename)
+		if _, err := os.Lstat(legacyCandidate); err == nil {
+			return cur, nil
+		}
 
 		gitMarker := filepath.Join(cur, ".git")
 		if _, err := os.Lstat(gitMarker); err == nil {
@@ -422,7 +427,7 @@ func FindRepoRoot(start string) (string, error) {
 
 func isExplicitTOMLPath(p string) bool {
 	base := filepath.Base(p)
-	if base == ConfigFilename || base == LocalConfigFilename {
+	if base == ConfigFilename || base == LocalConfigFilename || base == LegacyConfigFilename || base == LegacyLocalConfigFilename {
 		return true
 	}
 	if strings.EqualFold(filepath.Ext(p), ".toml") {
@@ -440,7 +445,7 @@ func isExplicitTOMLPath(p string) bool {
 	return false
 }
 
-// ConfigPathFor resolves a repo directory or explicit file path to the .stewardkit.toml file.
+// ConfigPathFor resolves a repo directory or explicit file path to the .maldrek.toml file.
 func ConfigPathFor(pathOrRepo string) string {
 	expanded, err := ExpandUser(pathOrRepo)
 	if err != nil {
@@ -452,13 +457,13 @@ func ConfigPathFor(pathOrRepo string) string {
 	return filepath.Join(expanded, ConfigFilename)
 }
 
-// LocalConfigPathFor resolves a repo directory or explicit config path to its sibling .stewardkit.local.toml.
+// LocalConfigPathFor resolves a repo directory or explicit config path to its sibling .maldrek.local.toml.
 func LocalConfigPathFor(pathOrRepo string) string {
 	expanded, err := ExpandUser(pathOrRepo)
 	if err != nil {
 		expanded = pathOrRepo
 	}
-	if filepath.Base(expanded) == LocalConfigFilename {
+	if filepath.Base(expanded) == LocalConfigFilename || filepath.Base(expanded) == LegacyLocalConfigFilename {
 		return expanded
 	}
 	if isExplicitTOMLPath(expanded) {

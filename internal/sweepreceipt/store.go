@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 const (
@@ -25,8 +25,8 @@ type storeLocation struct {
 }
 
 // ResolveReceiptStoreDir computes the external, zero-footprint sweep receipt
-// directory for repoRoot (`$XDG_STATE_HOME/stewardkit/repos/<repo-id>/sweeps`
-// on POSIX, `%LOCALAPPDATA%\stewardkit\repos\<repo-id>\sweeps` on Windows),
+// directory for repoRoot (`$XDG_STATE_HOME/maldrek/repos/<repo-id>/sweeps`
+// on POSIX, `%LOCALAPPDATA%\maldrek\repos\<repo-id>\sweeps` on Windows),
 // strictly respecting resolveOpts.HomeDir without ambient env escape outside
 // --home. Never creates directories on disk.
 func ResolveReceiptStoreDir(repoRoot string, resolveOpts config.ResolveOptions) (string, error) {

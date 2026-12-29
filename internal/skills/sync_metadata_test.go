@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
 )
 
 func makeSyncTestRepo(t *testing.T, storage string) (string, string) {
@@ -31,8 +31,8 @@ func makeSyncTestRepo(t *testing.T, storage string) (string, string) {
 			t.Fatal(err)
 		}
 	}
-	tomlBody := "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\n" +
-		"\n[stewardkit.specialists]\nstorage = \"" + storage + "\"\nrepo_dir = \".stewardkit/specialists\"\n"
+	tomlBody := "[maldrek]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\n" +
+		"\n[maldrek.specialists]\nstorage = \"" + storage + "\"\nrepo_dir = \".maldrek/specialists\"\n"
 	mustWrite(".stewardkit.toml", tomlBody)
 	mustWrite("go.mod", "module example.com/sync-test\n\ngo 1.24.0\n\nrequire github.com/spf13/cobra v1.9.1\n")
 	mustWrite("AGENTS.md", "# Repo Rules\nAlways preserve generated_at during metadata-only syncs.\n")
@@ -44,11 +44,11 @@ func makeSyncTestSkillDoc(domain, ver, stackHash, rulesHash, genAt, eol, extraBo
 	lines := []string{
 		"---",
 		"# Preserve this frontmatter comment verbatim",
-		"name: stewardkit-tailored-" + domain,
+		"name: maldrek-tailored-" + domain,
 		"description: \"Repo-tailored " + domain + " specialist grounded in Go 1.24 (go.mod) and StewardKit invariants\"",
 		"tailored: true",
 		"domain: " + domain,
-		"stewardkit_version: \"" + ver + "\"",
+		"maldrek_version: \"" + ver + "\"",
 		"stack_manifest_hash: \"" + stackHash + "\"",
 		"rules_hash: \"" + rulesHash + "\"",
 		"generated_at: \"" + genAt + "\"",
@@ -57,7 +57,7 @@ func makeSyncTestSkillDoc(domain, ver, stackHash, rulesHash, genAt, eol, extraBo
 		"## Scope & Stack Context",
 		"",
 		"- Ground all " + domain + " tasks in Go 1.24 (`go.mod`), `AGENTS.md`, and `docs/intent.md`.",
-		"- Prose intentionally mentions rules_hash: \"deadbeef\" and stewardkit_version: \"0.0.1\" and stack_manifest_hash: \"0000\" which must never be rewritten.",
+		"- Prose intentionally mentions rules_hash: \"deadbeef\" and maldrek_version: \"0.0.1\" and stack_manifest_hash: \"0000\" which must never be rewritten.",
 		"",
 		"---",
 		"",
@@ -94,7 +94,7 @@ func makeSyncTestSkillDoc(domain, ver, stackHash, rulesHash, genAt, eol, extraBo
 
 func writeSyncTestSkill(t *testing.T, repo, domain, content string) string {
 	t.Helper()
-	skillPath := filepath.Join(repo, ".stewardkit", "specialists", domain, "SKILL.md")
+	skillPath := filepath.Join(repo, ".maldrek", "specialists", domain, "SKILL.md")
 	if err := os.MkdirAll(filepath.Dir(skillPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -122,11 +122,11 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 
 		// Dry-run plans update without mutating file on disk.
 		dryRes, err := SyncRepoSpecialistsMetadata(context.Background(), SyncMetadataOptions{
-			RepoRoot:          repo,
-			HomeDir:           home,
-			DryRun:            true,
-			StewardKitVersion: "1.2.3",
-			Now:               fixedNow,
+			RepoRoot:       repo,
+			HomeDir:        home,
+			DryRun:         true,
+			MaldrekVersion: "1.2.3",
+			Now:            fixedNow,
 		})
 		if err != nil {
 			t.Fatalf("dry-run sync failed: %v", err)
@@ -134,7 +134,7 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 		if !dryRes.OK || !dryRes.DryRun {
 			t.Fatalf("unexpected dry-run flags: %+v", dryRes)
 		}
-		if !slices.Equal(dryRes.UpdatedFiles, []string{".stewardkit/specialists/backend/SKILL.md"}) || len(dryRes.UnchangedFiles) != 0 {
+		if !slices.Equal(dryRes.UpdatedFiles, []string{".maldrek/specialists/backend/SKILL.md"}) || len(dryRes.UnchangedFiles) != 0 {
 			t.Fatalf("unexpected dry-run plan: updated=%v unchanged=%v", dryRes.UpdatedFiles, dryRes.UnchangedFiles)
 		}
 		afterDry, err := os.ReadFile(skillPath)
@@ -147,11 +147,11 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 
 		// Live run updates ONLY the 3 fingerprint keys while preserving generated_at, comments, and Markdown body verbatim.
 		liveRes, err := SyncRepoSpecialistsMetadata(context.Background(), SyncMetadataOptions{
-			RepoRoot:          repo,
-			HomeDir:           home,
-			DryRun:            false,
-			StewardKitVersion: "1.2.3",
-			Now:               fixedNow,
+			RepoRoot:       repo,
+			HomeDir:        home,
+			DryRun:         false,
+			MaldrekVersion: "1.2.3",
+			Now:            fixedNow,
 		})
 		if err != nil {
 			t.Fatalf("live sync failed: %v", err)
@@ -159,7 +159,7 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 		if !liveRes.OK || liveRes.DryRun {
 			t.Fatalf("unexpected live flags: %+v", liveRes)
 		}
-		if !slices.Equal(liveRes.UpdatedFiles, []string{".stewardkit/specialists/backend/SKILL.md"}) {
+		if !slices.Equal(liveRes.UpdatedFiles, []string{".maldrek/specialists/backend/SKILL.md"}) {
 			t.Fatalf("updated_files = %v", liveRes.UpdatedFiles)
 		}
 		afterLiveBytes, err := os.ReadFile(skillPath)
@@ -185,8 +185,8 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 		if !strings.Contains(afterLive, "generated_at: \""+fixedGenAt+"\"\n") {
 			t.Errorf("generated_at was altered:\n%s", afterLive)
 		}
-		if !strings.Contains(afterLive, "stewardkit_version: \"1.2.3\"\n") {
-			t.Errorf("stewardkit_version not updated:\n%s", afterLive)
+		if !strings.Contains(afterLive, "maldrek_version: \"1.2.3\"\n") {
+			t.Errorf("maldrek_version not updated:\n%s", afterLive)
 		}
 		if !strings.Contains(afterLive, "stack_manifest_hash: \""+liveRes.Fingerprint.StackManifestHash+"\"\n") {
 			t.Errorf("stack_manifest_hash not updated:\n%s", afterLive)
@@ -194,21 +194,21 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 		if !strings.Contains(afterLive, "rules_hash: \""+liveRes.Fingerprint.RulesHash+"\"\n") {
 			t.Errorf("rules_hash not updated:\n%s", afterLive)
 		}
-		if !strings.Contains(afterLive, `Prose intentionally mentions rules_hash: "deadbeef" and stewardkit_version: "0.0.1"`) {
+		if !strings.Contains(afterLive, `Prose intentionally mentions rules_hash: "deadbeef" and maldrek_version: "0.0.1"`) {
 			t.Errorf("body prose mentioning frontmatter keys was corrupted")
 		}
 
 		// Second run is strictly idempotent -> unchanged_files.
 		secondRes, err := SyncRepoSpecialistsMetadata(context.Background(), SyncMetadataOptions{
-			RepoRoot:          repo,
-			HomeDir:           home,
-			StewardKitVersion: "1.2.3",
-			Now:               fixedNow,
+			RepoRoot:       repo,
+			HomeDir:        home,
+			MaldrekVersion: "1.2.3",
+			Now:            fixedNow,
 		})
 		if err != nil {
 			t.Fatalf("second sync failed: %v", err)
 		}
-		if len(secondRes.UpdatedFiles) != 0 || !slices.Equal(secondRes.UnchangedFiles, []string{".stewardkit/specialists/backend/SKILL.md"}) {
+		if len(secondRes.UpdatedFiles) != 0 || !slices.Equal(secondRes.UnchangedFiles, []string{".maldrek/specialists/backend/SKILL.md"}) {
 			t.Fatalf("expected idempotent unchanged result, got updated=%v unchanged=%v", secondRes.UpdatedFiles, secondRes.UnchangedFiles)
 		}
 		afterSecondBytes, err := os.ReadFile(skillPath)
@@ -229,10 +229,10 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 		)
 
 		res, err := SyncRepoSpecialistsMetadata(context.Background(), SyncMetadataOptions{
-			RepoRoot:          repo,
-			HomeDir:           home,
-			StewardKitVersion: "1.2.3",
-			Now:               fixedNow,
+			RepoRoot:       repo,
+			HomeDir:        home,
+			MaldrekVersion: "1.2.3",
+			Now:            fixedNow,
 		})
 		if err != nil {
 			t.Fatalf("CRLF + stale TTL sync failed: %v", err)
@@ -299,10 +299,10 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 		}
 
 		_, err := SyncRepoSpecialistsMetadata(context.Background(), SyncMetadataOptions{
-			RepoRoot:          repo,
-			HomeDir:           home,
-			StewardKitVersion: "1.2.3",
-			Now:               fixedNow,
+			RepoRoot:       repo,
+			HomeDir:        home,
+			MaldrekVersion: "1.2.3",
+			Now:            fixedNow,
 		})
 		if err == nil || !strings.Contains(err.Error(), "simulated disk write failure") {
 			t.Fatalf("expected simulated write failure, got %v", err)
@@ -334,10 +334,10 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 		pathB := writeSyncTestSkill(t, repo, "frontend", invalidStale)
 
 		_, err := SyncRepoSpecialistsMetadata(context.Background(), SyncMetadataOptions{
-			RepoRoot:          repo,
-			HomeDir:           home,
-			StewardKitVersion: "1.2.3",
-			Now:               fixedNow,
+			RepoRoot:       repo,
+			HomeDir:        home,
+			MaldrekVersion: "1.2.3",
+			Now:            fixedNow,
 		})
 		if err == nil || !strings.Contains(err.Error(), "validation failed") {
 			t.Fatalf("expected validation failure with rollback, got %v", err)
@@ -395,7 +395,7 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 	t.Run("fail_closed_on_symlinks_non_dirs_bad_slugs_and_missing_skill", func(t *testing.T) {
 		// Non-directory entry inside specialists dir
 		repo1, home1 := makeSyncTestRepo(t, "repo")
-		specDir1 := filepath.Join(repo1, ".stewardkit", "specialists")
+		specDir1 := filepath.Join(repo1, ".maldrek", "specialists")
 		if err := os.MkdirAll(specDir1, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -408,7 +408,7 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 
 		// Invalid domain slug directory
 		repo2, home2 := makeSyncTestRepo(t, "repo")
-		if err := os.MkdirAll(filepath.Join(repo2, ".stewardkit", "specialists", "Bad_Slug"), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(repo2, ".maldrek", "specialists", "Bad_Slug"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := SyncRepoSpecialistsMetadata(context.Background(), SyncMetadataOptions{RepoRoot: repo2, HomeDir: home2}); err == nil || !strings.Contains(err.Error(), "invalid specialist domain") {
@@ -417,7 +417,7 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 
 		// Missing SKILL.md inside valid domain dir
 		repo3, home3 := makeSyncTestRepo(t, "repo")
-		if err := os.MkdirAll(filepath.Join(repo3, ".stewardkit", "specialists", "backend"), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(repo3, ".maldrek", "specialists", "backend"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := SyncRepoSpecialistsMetadata(context.Background(), SyncMetadataOptions{RepoRoot: repo3, HomeDir: home3}); err == nil || !strings.Contains(err.Error(), "missing SKILL.md") {
@@ -426,7 +426,7 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 
 		// Non-regular SKILL.md (directory named SKILL.md)
 		repo4, home4 := makeSyncTestRepo(t, "repo")
-		if err := os.MkdirAll(filepath.Join(repo4, ".stewardkit", "specialists", "backend", "SKILL.md"), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(repo4, ".maldrek", "specialists", "backend", "SKILL.md"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := SyncRepoSpecialistsMetadata(context.Background(), SyncMetadataOptions{RepoRoot: repo4, HomeDir: home4}); err == nil || !strings.Contains(err.Error(), "non-regular") {
@@ -437,10 +437,10 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 			// Symlinked repo_dir
 			repo5, home5 := makeSyncTestRepo(t, "repo")
 			outside := t.TempDir()
-			if err := os.MkdirAll(filepath.Join(repo5, ".stewardkit"), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Join(repo5, ".maldrek"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Symlink(outside, filepath.Join(repo5, ".stewardkit", "specialists")); err != nil {
+			if err := os.Symlink(outside, filepath.Join(repo5, ".maldrek", "specialists")); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := SyncRepoSpecialistsMetadata(context.Background(), SyncMetadataOptions{RepoRoot: repo5, HomeDir: home5}); err == nil || (!errors.Is(err, fsutil.ErrPathEscapesRoot) && !errors.Is(err, fsutil.ErrSymlinkOrJunction)) {
@@ -449,10 +449,10 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 
 			// Symlinked domain directory
 			repo6, home6 := makeSyncTestRepo(t, "repo")
-			if err := os.MkdirAll(filepath.Join(repo6, ".stewardkit", "specialists"), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Join(repo6, ".maldrek", "specialists"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Symlink(outside, filepath.Join(repo6, ".stewardkit", "specialists", "backend")); err != nil {
+			if err := os.Symlink(outside, filepath.Join(repo6, ".maldrek", "specialists", "backend")); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := SyncRepoSpecialistsMetadata(context.Background(), SyncMetadataOptions{RepoRoot: repo6, HomeDir: home6}); err == nil || !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
@@ -461,14 +461,14 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 
 			// Symlinked SKILL.md
 			repo7, home7 := makeSyncTestRepo(t, "repo")
-			if err := os.MkdirAll(filepath.Join(repo7, ".stewardkit", "specialists", "backend"), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Join(repo7, ".maldrek", "specialists", "backend"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			outsideFile := filepath.Join(outside, "SKILL.md")
 			if err := os.WriteFile(outsideFile, []byte("irrelevant"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Symlink(outsideFile, filepath.Join(repo7, ".stewardkit", "specialists", "backend", "SKILL.md")); err != nil {
+			if err := os.Symlink(outsideFile, filepath.Join(repo7, ".maldrek", "specialists", "backend", "SKILL.md")); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := SyncRepoSpecialistsMetadata(context.Background(), SyncMetadataOptions{RepoRoot: repo7, HomeDir: home7}); err == nil || !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
@@ -485,24 +485,24 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 		}{
 			{
 				name:    "missing_rules_hash",
-				content: "---\nname: stewardkit-tailored-backend\nstewardkit_version: \"1.0.0\"\nstack_manifest_hash: \"aaa\"\ngenerated_at: \"2026-01-01T00:00:00Z\"\n---\nbody\n",
+				content: "---\nname: maldrek-tailored-backend\nmaldrek_version: \"1.0.0\"\nstack_manifest_hash: \"aaa\"\ngenerated_at: \"2026-01-01T00:00:00Z\"\n---\nbody\n",
 				wantErr: "missing required frontmatter key \"rules_hash\"",
 			},
 			{
-				name:    "duplicate_stewardkit_version",
-				content: "---\nname: stewardkit-tailored-backend\nstewardkit_version: \"1.0.0\"\nstewardkit_version: \"1.1.0\"\nstack_manifest_hash: \"aaa\"\nrules_hash: \"bbb\"\ngenerated_at: \"2026-01-01T00:00:00Z\"\n---\nbody\n",
-				wantErr: "duplicate frontmatter key \"stewardkit_version\"",
+				name:    "duplicate_maldrek_version",
+				content: "---\nname: maldrek-tailored-backend\nmaldrek_version: \"1.0.0\"\nmaldrek_version: \"1.1.0\"\nstack_manifest_hash: \"aaa\"\nrules_hash: \"bbb\"\ngenerated_at: \"2026-01-01T00:00:00Z\"\n---\nbody\n",
+				wantErr: "duplicate frontmatter key \"maldrek_version\"",
 			},
 			{
 				name:    "unclosed_frontmatter",
-				content: "---\nname: stewardkit-tailored-backend\nstewardkit_version: \"1.0.0\"\n",
+				content: "---\nname: maldrek-tailored-backend\nmaldrek_version: \"1.0.0\"\n",
 				wantErr: "unclosed YAML frontmatter",
 			},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				repo, home := makeSyncTestRepo(t, "repo")
-				p := filepath.Join(repo, ".stewardkit", "specialists", "backend", "SKILL.md")
+				p := filepath.Join(repo, ".maldrek", "specialists", "backend", "SKILL.md")
 				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 					t.Fatal(err)
 				}
@@ -531,7 +531,7 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		realSkill := filepath.Join(repo, ".stewardkit", "specialists", "backend", "SKILL.md")
+		realSkill := filepath.Join(repo, ".maldrek", "specialists", "backend", "SKILL.md")
 		if err := os.MkdirAll(filepath.Dir(realSkill), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -540,7 +540,7 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		paddedDir := filepath.Join(repo, ".stewardkit", "specialists", " backend ")
+		paddedDir := filepath.Join(repo, ".maldrek", "specialists", " backend ")
 		if err := os.MkdirAll(paddedDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -549,9 +549,9 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 		}
 
 		_, err := SyncRepoSpecialistsMetadata(context.Background(), SyncMetadataOptions{
-			RepoRoot:          repo,
-			HomeDir:           home,
-			StewardKitVersion: "1.2.3",
+			RepoRoot:       repo,
+			HomeDir:        home,
+			MaldrekVersion: "1.2.3",
 		})
 		if err == nil || !strings.Contains(err.Error(), "invalid specialist domain directory") {
 			t.Fatalf("expected whitespace-padded domain directory rejection, got err=%v", err)
@@ -583,7 +583,7 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 			RepoRoot: "/tmp/" + ghTok + "/repo",
 			DryRun:   true,
 			Fingerprint: TailorFingerprint{
-				StewardKitVersion: "1.2.3-" + ghTok,
+				MaldrekVersion:    "1.2.3-" + ghTok,
 				StackManifestHash: strings.Repeat("a", 64),
 				RulesHash:         strings.Repeat("b", 64),
 			},
@@ -623,8 +623,8 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 		// End-to-end SyncRepoSpecialistsMetadata with synthetic token in specialists.repo_dir.
 		repo, home := makeSyncTestRepo(t, "repo")
 		secretRepoDir := ".stewardkit/" + ghTok + "/specialists"
-		tomlBody := "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\n" +
-			"\n[stewardkit.specialists]\nstorage = \"repo\"\nrepo_dir = \"" + secretRepoDir + "\"\n"
+		tomlBody := "[maldrek]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\n" +
+			"\n[maldrek.specialists]\nstorage = \"repo\"\nrepo_dir = \"" + secretRepoDir + "\"\n"
 		if err := os.WriteFile(filepath.Join(repo, ".stewardkit.toml"), []byte(tomlBody), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -638,10 +638,10 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 		}
 
 		res, err := SyncRepoSpecialistsMetadata(context.Background(), SyncMetadataOptions{
-			RepoRoot:          repo,
-			HomeDir:           home,
-			StewardKitVersion: "1.2.3",
-			Now:               func() time.Time { return time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC) },
+			RepoRoot:       repo,
+			HomeDir:        home,
+			MaldrekVersion: "1.2.3",
+			Now:            func() time.Time { return time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC) },
 		})
 		if err != nil {
 			t.Fatalf("SyncRepoSpecialistsMetadata with secret repo_dir failed: %v", err)
@@ -660,8 +660,8 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 			t.Skip("POSIX symlink intermediate ancestor test")
 		}
 		repo, home := makeSyncTestRepo(t, "repo")
-		tomlBody := "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\n" +
-			"\n[stewardkit.specialists]\nstorage = \"repo\"\nrepo_dir = \"team/specialists\"\n"
+		tomlBody := "[maldrek]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\n" +
+			"\n[maldrek.specialists]\nstorage = \"repo\"\nrepo_dir = \"team/specialists\"\n"
 		if err := os.WriteFile(filepath.Join(repo, ".stewardkit.toml"), []byte(tomlBody), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -679,9 +679,9 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 		}
 
 		_, err := SyncRepoSpecialistsMetadata(context.Background(), SyncMetadataOptions{
-			RepoRoot:          repo,
-			HomeDir:           home,
-			StewardKitVersion: "1.2.3",
+			RepoRoot:       repo,
+			HomeDir:        home,
+			MaldrekVersion: "1.2.3",
 		})
 		if err == nil || (!errors.Is(err, fsutil.ErrPathEscapesRoot) && !errors.Is(err, fsutil.ErrSymlinkOrJunction)) {
 			t.Fatalf("expected symlink escape rejection for symlinked intermediate segment 'team', got err=%v", err)
@@ -706,10 +706,10 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 		}
 
 		_, err := SyncRepoSpecialistsMetadata(context.Background(), SyncMetadataOptions{
-			RepoRoot:          repo,
-			HomeDir:           home,
-			StewardKitVersion: "1.2.3",
-			Now:               fixedNow,
+			RepoRoot:       repo,
+			HomeDir:        home,
+			MaldrekVersion: "1.2.3",
+			Now:            fixedNow,
 		})
 		if err == nil {
 			t.Fatalf("expected SyncRepoSpecialistsMetadata to fail when core specialist omits AGENTS.md Hard Blocker")
@@ -764,10 +764,10 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 		writeSyncTestSkill(t, repo, "git-workflow", updatedGitWorkflow)
 
 		res, err := SyncRepoSpecialistsMetadata(context.Background(), SyncMetadataOptions{
-			RepoRoot:          repo,
-			HomeDir:           home,
-			StewardKitVersion: "1.2.3",
-			Now:               fixedNow,
+			RepoRoot:       repo,
+			HomeDir:        home,
+			MaldrekVersion: "1.2.3",
+			Now:            fixedNow,
 		})
 		if err != nil {
 			t.Fatalf("expected SyncRepoSpecialistsMetadata to succeed after mirroring Hard Blocker, got: %v", err)
@@ -792,11 +792,11 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 
 		// (a) --dry-run MUST fail closed on missing_hard_blocker without modifying files.
 		_, dryErr := SyncRepoSpecialistsMetadata(context.Background(), SyncMetadataOptions{
-			RepoRoot:          repo,
-			HomeDir:           home,
-			DryRun:            true,
-			StewardKitVersion: "1.2.3",
-			Now:               fixedNow,
+			RepoRoot:       repo,
+			HomeDir:        home,
+			DryRun:         true,
+			MaldrekVersion: "1.2.3",
+			Now:            fixedNow,
 		})
 		if dryErr == nil || !strings.Contains(dryErr.Error(), "missing_hard_blocker") {
 			t.Fatalf("expected --dry-run to fail closed with missing_hard_blocker, got %v", dryErr)
@@ -812,13 +812,13 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 		if err != nil {
 			t.Fatalf("config.Load: %v", err)
 		}
-		pkt, err := InspectRepoContext(context.Background(), repo, cfg, TailorContextOptions{StewardKitVersion: "1.2.3"})
+		pkt, err := InspectRepoContext(context.Background(), repo, cfg, TailorContextOptions{MaldrekVersion: "1.2.3"})
 		if err != nil {
 			t.Fatalf("InspectRepoContext: %v", err)
 		}
 		unchangedDrifted := makeSyncTestSkillDoc(
 			"backend",
-			pkt.Fingerprint.StewardKitVersion,
+			pkt.Fingerprint.MaldrekVersion,
 			pkt.Fingerprint.StackManifestHash,
 			pkt.Fingerprint.RulesHash,
 			fixedGenAt,
@@ -828,10 +828,10 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 		writeSyncTestSkill(t, repo, "backend", unchangedDrifted)
 
 		_, unchangedErr := SyncRepoSpecialistsMetadata(context.Background(), SyncMetadataOptions{
-			RepoRoot:          repo,
-			HomeDir:           home,
-			StewardKitVersion: "1.2.3",
-			Now:               fixedNow,
+			RepoRoot:       repo,
+			HomeDir:        home,
+			MaldrekVersion: "1.2.3",
+			Now:            fixedNow,
 		})
 		if unchangedErr == nil || !strings.Contains(unchangedErr.Error(), "missing_hard_blocker") {
 			t.Fatalf("expected unchanged specialist with body drift to fail closed with missing_hard_blocker, got %v", unchangedErr)
@@ -847,13 +847,13 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 		if err != nil {
 			t.Fatalf("config.Load: %v", err)
 		}
-		pkt, err := InspectRepoContext(context.Background(), repo, cfg, TailorContextOptions{StewardKitVersion: "2.2.0"})
+		pkt, err := InspectRepoContext(context.Background(), repo, cfg, TailorContextOptions{MaldrekVersion: "2.2.0"})
 		if err != nil {
 			t.Fatalf("InspectRepoContext: %v", err)
 		}
 
 		injectTierEffort := func(doc, tierLine, effortLine, eol string) string {
-			needle := "stewardkit_version: "
+			needle := "maldrek_version: "
 			return strings.Replace(doc, needle, tierLine+eol+effortLine+eol+needle, 1)
 		}
 
@@ -861,7 +861,7 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 		// and already-matching fingerprint hashes (CRLF): effort MUST auto-bump to high
 		// while preserving flagship, generated_at, comment, CRLF, and Markdown body byte-for-byte.
 		archDoc := injectTierEffort(
-			makeSyncTestSkillDoc("architect", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, fixedGenAt, "\r\n", ""),
+			makeSyncTestSkillDoc("architect", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, fixedGenAt, "\r\n", ""),
 			"recommended_model_tier: flagship",
 			"recommended_effort: medium",
 			"\r\n",
@@ -871,7 +871,7 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 		// 2. Tier-only below-floor bump: security-audit with standard + xhigh -> flagship + xhigh
 		// (only tier bumped; above-floor xhigh effort preserved!).
 		secDoc := injectTierEffort(
-			makeSyncTestSkillDoc("security-audit", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, fixedGenAt, "\n", ""),
+			makeSyncTestSkillDoc("security-audit", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, fixedGenAt, "\n", ""),
 			"recommended_model_tier: standard",
 			"recommended_effort: xhigh",
 			"\n",
@@ -881,7 +881,7 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 		// 3. Valid above-floor customization: systems-cli intentionally customized to flagship/medium
 		// (above its standard/medium default and lightweight/low floor) MUST remain untouched.
 		sysDoc := injectTierEffort(
-			makeSyncTestSkillDoc("systems-cli", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, fixedGenAt, "\n", ""),
+			makeSyncTestSkillDoc("systems-cli", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, fixedGenAt, "\n", ""),
 			"recommended_model_tier: flagship",
 			"recommended_effort: medium",
 			"\n",
@@ -889,10 +889,10 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 		sysPath := writeSyncTestSkill(t, repo, "systems-cli", sysDoc)
 
 		res, err := SyncRepoSpecialistsMetadata(context.Background(), SyncMetadataOptions{
-			RepoRoot:          repo,
-			HomeDir:           home,
-			StewardKitVersion: "2.2.0",
-			Now:               fixedNow,
+			RepoRoot:       repo,
+			HomeDir:        home,
+			MaldrekVersion: "2.2.0",
+			Now:            fixedNow,
 		})
 		if err != nil {
 			t.Fatalf("SyncRepoSpecialistsMetadata failed: %v", err)
@@ -901,12 +901,12 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 			t.Fatalf("expected OK=true, got %+v", res)
 		}
 		if !slices.Equal(res.UpdatedFiles, []string{
-			".stewardkit/specialists/architect/SKILL.md",
-			".stewardkit/specialists/security-audit/SKILL.md",
+			".maldrek/specialists/architect/SKILL.md",
+			".maldrek/specialists/security-audit/SKILL.md",
 		}) {
 			t.Fatalf("UpdatedFiles = %v, want [architect, security-audit]", res.UpdatedFiles)
 		}
-		if !slices.Equal(res.UnchangedFiles, []string{".stewardkit/specialists/systems-cli/SKILL.md"}) {
+		if !slices.Equal(res.UnchangedFiles, []string{".maldrek/specialists/systems-cli/SKILL.md"}) {
 			t.Fatalf("UnchangedFiles = %v, want [systems-cli]", res.UnchangedFiles)
 		}
 		if len(res.FloorBumps) != 2 {
@@ -964,10 +964,10 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 
 		// Idempotent second run produces zero updates and zero floor bumps.
 		res2, err := SyncRepoSpecialistsMetadata(context.Background(), SyncMetadataOptions{
-			RepoRoot:          repo,
-			HomeDir:           home,
-			StewardKitVersion: "2.2.0",
-			Now:               fixedNow,
+			RepoRoot:       repo,
+			HomeDir:        home,
+			MaldrekVersion: "2.2.0",
+			Now:            fixedNow,
 		})
 		if err != nil {
 			t.Fatalf("second sync failed: %v", err)
@@ -1001,10 +1001,10 @@ func TestSyncRepoSpecialistsMetadata(t *testing.T) {
 				badPath := writeSyncTestSkill(t, badRepo, "architect", badDoc)
 
 				_, badErr := SyncRepoSpecialistsMetadata(context.Background(), SyncMetadataOptions{
-					RepoRoot:          badRepo,
-					HomeDir:           badHome,
-					StewardKitVersion: "2.2.0",
-					Now:               fixedNow,
+					RepoRoot:       badRepo,
+					HomeDir:        badHome,
+					MaldrekVersion: "2.2.0",
+					Now:            fixedNow,
 				})
 				if badErr == nil || !strings.Contains(badErr.Error(), tc.wantSub) {
 					t.Fatalf("%s: expected error containing %q, got %v", tc.name, tc.wantSub, badErr)
@@ -1022,9 +1022,9 @@ func TestSyncRepoSpecialistsMetadataUsesEffectiveDomainFloor(t *testing.T) {
 	t.Parallel()
 	fixedGenAt := "2026-12-20T10:00:00Z"
 	repo, home := makeSyncTestRepo(t, "repo")
-	localTOML := `[stewardkit.specialists.tier_map.claude]
+	localTOML := `[maldrek.specialists.tier_map.claude]
 standard = ["claude-sonnet-4"]
-[stewardkit.specialists.tier_map.claude.domains]
+[maldrek.specialists.tier_map.claude.domains]
 security-audit = ["claude-sonnet-4"]
 `
 	if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte(localTOML), 0o644); err != nil {
@@ -1035,7 +1035,7 @@ security-audit = ["claude-sonnet-4"]
 		t.Fatal(err)
 	}
 	live := TailorFingerprint{
-		StewardKitVersion: "2.2.0",
+		MaldrekVersion:    "2.2.0",
 		StackManifestHash: strings.Repeat("1", 64),
 		RulesHash:         strings.Repeat("2", 64),
 	}

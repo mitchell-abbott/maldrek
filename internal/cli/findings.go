@@ -7,8 +7,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mitchell-abbott/stewardkit/internal/findings"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/findings"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 // Unexported defined types (not `=` aliases) intentionally hide the domain

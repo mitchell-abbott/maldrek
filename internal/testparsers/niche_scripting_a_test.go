@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/testutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func nsaWriteFile(t *testing.T, dir, rel, content string) string {

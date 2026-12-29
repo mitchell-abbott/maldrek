@@ -10,9 +10,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 type validatedScopeTarget struct {

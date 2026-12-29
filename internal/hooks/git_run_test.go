@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/installer"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 )
 
 func findHookCheck(t *testing.T, list []checks.CheckResult, name string) checks.CheckResult {
@@ -255,7 +255,7 @@ func TestHooksGitRunHardeningRegressions(t *testing.T) {
 		// succeeds with PATH="" in a non-git directory (both Project Mode and Global Mode).
 		nonGitProject := t.TempDir()
 		homeNoGit := t.TempDir()
-		writeTestFile(t, filepath.Join(nonGitProject, ".stewardkit.toml"), minimalProjectTOML, 0o644)
+		writeTestFile(t, filepath.Join(nonGitProject, ".maldrek.toml"), minimalProjectTOML, 0o644)
 		msgNoGit := filepath.Join(nonGitProject, "COMMIT_EDITMSG")
 		writeTestFile(t, msgNoGit, "feat: zero git fast path\n", 0o644)
 
@@ -291,7 +291,7 @@ func TestHooksGitRunHardeningRegressions(t *testing.T) {
 		// Light profile skips git spawns even when STEWARDKIT_REQUIRE_FIX_VERIFY=1.
 		nonGitLight := t.TempDir()
 		lightTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "light"`, 1)
-		writeTestFile(t, filepath.Join(nonGitLight, ".stewardkit.toml"), lightTOML, 0o644)
+		writeTestFile(t, filepath.Join(nonGitLight, ".maldrek.toml"), lightTOML, 0o644)
 		msgLight := filepath.Join(nonGitLight, "COMMIT_EDITMSG")
 		writeTestFile(t, msgLight, "fix: light profile skips fix-verify\n", 0o644)
 		lightEnv := make(map[string]string, len(emptyPathEnv)+1)
@@ -926,12 +926,12 @@ func TestGitHooksRunRollingReleaseBaseRefOverride(t *testing.T) {
 		runTestGit(t, unbornRepo, "init", "-b", "main")
 		runTestGit(t, unbornRepo, "config", "user.email", "test@example.com")
 		runTestGit(t, unbornRepo, "config", "user.name", "Test User")
-		writeTestFile(t, filepath.Join(unbornRepo, ".stewardkit.toml"), minimalProjectTOML, 0o644)
+		writeTestFile(t, filepath.Join(unbornRepo, ".maldrek.toml"), minimalProjectTOML, 0o644)
 		writeTestFile(t, filepath.Join(unbornRepo, "docs", "intent.md"), "# Intent\nInitial repo intent.\n", 0o644)
 		if _, err := installer.SyncRepo(ctx, unbornRepo, installer.SyncOptions{}); err != nil {
 			t.Fatalf("SyncRepo(unbornRepo): %v", err)
 		}
-		runTestGit(t, unbornRepo, "add", ".stewardkit.toml", "docs/intent.md", "CLAUDE.md")
+		runTestGit(t, unbornRepo, "add", ".maldrek.toml", "docs/intent.md", "CLAUDE.md")
 
 		resUnborn, err := RunGitHook(ctx, unbornRepo, "pre-commit", nil, nil, GitHookOptions{
 			HomeDir: unbornHome,
@@ -1472,7 +1472,7 @@ func TestPrePushLocalDefaultBranchSweepAndFindingsParity(t *testing.T) {
 
 	setupRepo := func(t *testing.T, defaultBranch, deliveryMode string, ignoreCase bool) (repo, home string, env map[string]string, baseSHA, tipSHA string, cfg *config.Config) {
 		t.Helper()
-		tomlText := "[stewardkit]\nprofile = \"strict\"\n[stewardkit.git]\ndefault_branch = \"" + defaultBranch + "\"\ndelivery_mode = \"" + deliveryMode + "\"\n[stewardkit.docs]\nfindings = \"docs/findings.md\"\n"
+		tomlText := "[maldrek]\nprofile = \"strict\"\n[maldrek.git]\ndefault_branch = \"" + defaultBranch + "\"\ndelivery_mode = \"" + deliveryMode + "\"\n[maldrek.docs]\nfindings = \"docs/findings.md\"\n"
 		repo, home, env = initTestGitRepo(t, tomlText)
 		runTestGit(t, repo, "checkout", "main")
 		if ignoreCase {
@@ -1722,7 +1722,7 @@ func TestPrePushDefaultToFeatureBypassAndMultiRefKeyIsolation(t *testing.T) {
 
 	setup := func(t *testing.T, defaultBranch string, ignoreCase bool) (repo, home string, env map[string]string, baseSHA, tipSHA string, cfg *config.Config) {
 		t.Helper()
-		tomlText := "[stewardkit]\nprofile = \"strict\"\n[stewardkit.git]\ndefault_branch = \"" + defaultBranch + "\"\ndelivery_mode = \"direct-merge\"\n[stewardkit.docs]\nfindings = \"docs/findings.md\"\n"
+		tomlText := "[maldrek]\nprofile = \"strict\"\n[maldrek.git]\ndefault_branch = \"" + defaultBranch + "\"\ndelivery_mode = \"direct-merge\"\n[maldrek.docs]\nfindings = \"docs/findings.md\"\n"
 		repo, home, env = initTestGitRepo(t, tomlText)
 		runTestGit(t, repo, "checkout", "main")
 		if ignoreCase {
@@ -1847,7 +1847,7 @@ func TestPrePushDefaultToFeatureBypassAndMultiRefKeyIsolation(t *testing.T) {
 
 func TestPrePushPreCommitEnvUnsetLocalBranchFailClosed(t *testing.T) {
 	ctx := context.Background()
-	tomlText := "[stewardkit]\nprofile = \"strict\"\n[stewardkit.git]\ndefault_branch = \"origin/main\"\ndelivery_mode = \"direct-merge\"\n[stewardkit.docs]\nfindings = \"docs/findings.md\"\n"
+	tomlText := "[maldrek]\nprofile = \"strict\"\n[maldrek.git]\ndefault_branch = \"origin/main\"\ndelivery_mode = \"direct-merge\"\n[maldrek.docs]\nfindings = \"docs/findings.md\"\n"
 	repo, home, env := initTestGitRepo(t, tomlText)
 	runTestGit(t, repo, "checkout", "main")
 	writeTestFile(t, filepath.Join(repo, "docs", "findings.md"), "# Findings\n", 0o644)
@@ -1908,7 +1908,7 @@ func TestPrePushPreCommitEnvUnsetLocalBranchFailClosed(t *testing.T) {
 
 func TestPreCommitFixVerifyTriggeredByWorkflowRoundOrS5(t *testing.T) {
 	ctx := context.Background()
-	tomlText := "[stewardkit]\nprofile = \"strict\"\n[stewardkit.workflow]\nstate_machine = \"enforce\"\nfix_verify_mode = \"enforce\"\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n"
+	tomlText := "[maldrek]\nprofile = \"strict\"\n[maldrek.workflow]\nstate_machine = \"enforce\"\nfix_verify_mode = \"enforce\"\n[maldrek.bar]\nrequire_tests_doc_parity = false\n"
 	repo, home, env := initTestGitRepo(t, tomlText)
 	runTestGit(t, repo, "checkout", "-b", "feat/wf-fv")
 	writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc A() int { return 1 }\n", 0o644)
@@ -2141,7 +2141,7 @@ func TestCheckPrePushSweepReceiptAdvisoryAllFailureReturns(t *testing.T) {
 func TestCheckPrePushFindingsHygieneLazyMetaWhenSweepGateOff(t *testing.T) {
 	ctx := context.Background()
 	toml := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
-		"\n[stewardkit.workflow]\nsweep_gate = \"off\"\nfindings_hygiene_mode = \"enforce\"\n"
+		"\n[maldrek.workflow]\nsweep_gate = \"off\"\nfindings_hygiene_mode = \"enforce\"\n"
 	repo, home, env := initTestGitRepo(t, toml)
 	runTestGit(t, repo, "checkout", "-b", "feat/lazy-meta")
 
@@ -2475,7 +2475,7 @@ func TestPrePushWorkflowStateBaseRefAndCaseInsensitiveMetaKey(t *testing.T) {
 
 func TestPrePushCheckBarUsesWorkflowBaseRefFallback(t *testing.T) {
 	ctx := context.Background()
-	tomlText := "[stewardkit]\nprofile = \"strict\"\n[stewardkit.git]\ndefault_branch = \"main\"\npush_policy = \"on-delivery\"\n[stewardkit.bar]\nprotected_files = [\"docs/intent.md\"]\nrequire_tests_doc_parity = false\n[stewardkit.workflow]\nstate_machine = \"enforce\"\nsweep_gate = \"off\"\nfindings_hygiene_mode = \"off\"\n"
+	tomlText := "[maldrek]\nprofile = \"strict\"\n[maldrek.git]\ndefault_branch = \"main\"\npush_policy = \"on-delivery\"\n[maldrek.bar]\nprotected_files = [\"docs/intent.md\"]\nrequire_tests_doc_parity = false\n[maldrek.workflow]\nstate_machine = \"enforce\"\nsweep_gate = \"off\"\nfindings_hygiene_mode = \"off\"\n"
 	repo, home, env := initTestGitRepo(t, tomlText)
 
 	// Seed docs/intent.md on main.

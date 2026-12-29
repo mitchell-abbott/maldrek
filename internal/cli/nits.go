@@ -7,7 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mitchell-abbott/stewardkit/internal/nits"
+	"github.com/mitchell-abbott/maldrek/v3/internal/nits"
 )
 
 // Unexported defined types (not `=` aliases) intentionally hide the domain
@@ -128,7 +128,7 @@ func (a *App) newNitsAddCommand() *cobra.Command {
 	return a.newNitsSubcommand(
 		"add",
 		"Deterministically append a GFM-escaped, timestamped nit to <nits_dir>/<category>.md.",
-		"Relative nits directory override in Project Mode (default: [stewardkit.docs].nits_dir).",
+		"Relative nits directory override in Project Mode (default: [maldrek.docs].nits_dir).",
 		"Preview without writing.",
 		"Output nit add result as JSON.",
 		func(cmd *cobra.Command) {
@@ -258,7 +258,7 @@ func (a *App) newNitsResolveCommand() *cobra.Command {
 	cmd.Flags().StringVar(&status, "status", "Resolved", "Target status for the nit (Resolved or Closed; default: Resolved).")
 	cmd.Flags().StringVar(&issue, "issue", "", "Optional GitHub issue link or #NN reference to set on the row.")
 	cmd.Flags().StringVar(&note, "note", "", "Optional resolution note to append to the nit.")
-	cmd.Flags().StringVar(&nitsDir, "nits-dir", "", "Relative nits directory override in Project Mode (default: [stewardkit.docs].nits_dir).")
+	cmd.Flags().StringVar(&nitsDir, "nits-dir", "", "Relative nits directory override in Project Mode (default: [maldrek.docs].nits_dir).")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Preview without writing.")
 	common.bind(cmd.Flags(), "Output nit resolve result as JSON.")
 	return cmd
@@ -270,7 +270,7 @@ func (a *App) newNitsLintCommand() *cobra.Command {
 	return a.newNitsSubcommand(
 		"lint",
 		"Verify structural integrity, duplicate IDs/fingerprints, and exempt_review_files hygiene for categorized nits.",
-		"Relative nits directory override in Project Mode (default: [stewardkit.docs].nits_dir).",
+		"Relative nits directory override in Project Mode (default: [maldrek.docs].nits_dir).",
 		"",
 		"Output nits lint result as JSON.",
 		func(cmd *cobra.Command) {
@@ -329,7 +329,7 @@ func (a *App) newNitsArchiveCommand() *cobra.Command {
 	return a.newNitsSubcommand(
 		"archive",
 		"Move resolved/closed nits from <nits_dir>/<category>.md into <nits_dir>/archive/<category>.md.",
-		"Relative nits directory override in Project Mode (default: [stewardkit.docs].nits_dir).",
+		"Relative nits directory override in Project Mode (default: [maldrek.docs].nits_dir).",
 		"Preview without writing.",
 		"Output archive results as JSON.",
 		func(cmd *cobra.Command) {
@@ -397,7 +397,7 @@ func (a *App) newNitsListCommand() *cobra.Command {
 	return a.newNitsSubcommand(
 		"list",
 		"List, filter, and summarize categorized nits across active and optional archive tables.",
-		"Relative nits directory override (default: [stewardkit.docs].nits_dir).",
+		"Relative nits directory override (default: [maldrek.docs].nits_dir).",
 		"",
 		"Output nits list as JSON.",
 		func(cmd *cobra.Command) {

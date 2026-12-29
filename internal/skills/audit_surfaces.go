@@ -10,10 +10,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/perfspecs"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/testparsers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/perfspecs"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testparsers"
 )
 
 // SecurityTrigger represents a deterministic security-sensitive surface trigger
@@ -588,7 +588,7 @@ var (
 
 	// removedSafetyGuardRules detects deleted ("-") diff lines that remove
 	// confinement, symlink, validation, redaction, rate-limit, crypto, or auth
-	// safety guards across StewardKit's canonical languages.
+	// safety guards across Maldrek's canonical languages.
 	removedSafetyGuardRules = []SecurityHunkRule{
 		secRule("removed_safety_guard", "deleted line removes os.OpenRoot containment guard", "OpenRoot", `\bos\.OpenRoot\b`),
 		secRuleCI("removed_safety_guard", "deleted line removes path containment guard", "contain", `(?i)\b(?:ensure|assert|check|verify)_?contained(?:_?path)?\b`),
@@ -1029,7 +1029,7 @@ func detectPathSecurityCategories(relPath string) [][2]string {
 		strings.HasSuffix(lowerName, ".gemspec") {
 		hits = append(hits, [2]string{"dependencies_packaging", "dependency or packaging manifest (" + name + ")"})
 	}
-	if lowerName == ".stewardkit.toml" {
+	if lowerName == ".maldrek.toml" || lowerName == ".stewardkit.toml" {
 		hits = append(hits, [2]string{"workflow_policy_config", "workflow policy/tests.command config"})
 	}
 

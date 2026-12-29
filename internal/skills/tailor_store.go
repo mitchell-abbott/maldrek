@@ -16,11 +16,11 @@ import (
 
 	"go.yaml.in/yaml/v4"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/installer"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 const (
@@ -59,7 +59,7 @@ func isReservedManagedSkillName(name string) bool {
 	if lower == "" {
 		return false
 	}
-	return strings.HasPrefix(lower, "steward-") || managedSkillNameSet[lower]
+	return (strings.HasPrefix(lower, "maldrek-") && !strings.HasPrefix(lower, "maldrek-tailored-")) || strings.HasPrefix(lower, "steward-") || managedSkillNameSet[lower]
 }
 
 // TailoredFreshness classifies the cache/store freshness state of a tailored skill.
@@ -89,7 +89,7 @@ type TailoredSkillMeta struct {
 	Domain               string `json:"domain"`
 	RecommendedModelTier string `json:"recommended_model_tier,omitempty"`
 	RecommendedEffort    string `json:"recommended_effort,omitempty"`
-	StewardKitVersion    string `json:"stewardkit_version"`
+	MaldrekVersion       string `json:"maldrek_version"`
 	StackManifestHash    string `json:"stack_manifest_hash"`
 	RulesHash            string `json:"rules_hash"`
 	GeneratedAt          string `json:"generated_at"`
@@ -107,7 +107,7 @@ func (m TailoredSkillMeta) RedactedCopy() TailoredSkillMeta {
 		Domain:               prescreens.RedactSecretsInText(m.Domain),
 		RecommendedModelTier: prescreens.RedactSecretsInText(m.RecommendedModelTier),
 		RecommendedEffort:    prescreens.RedactSecretsInText(m.RecommendedEffort),
-		StewardKitVersion:    prescreens.RedactSecretsInText(m.StewardKitVersion),
+		MaldrekVersion:       prescreens.RedactSecretsInText(m.MaldrekVersion),
 		StackManifestHash:    prescreens.RedactSecretsInText(m.StackManifestHash),
 		RulesHash:            prescreens.RedactSecretsInText(m.RulesHash),
 		GeneratedAt:          prescreens.RedactSecretsInText(m.GeneratedAt),
@@ -325,7 +325,7 @@ func (r PromoteTailoredResult) MarshalJSON() ([]byte, error) {
 // ValidateDomainSlug validates and trims a specialist domain slug.
 // Requires lowercase `^[a-z0-9][a-z0-9-]{0,63}$` and rejects traversal,
 // separators, uppercase, whitespace, control chars, Windows DOS device names,
-// and reserved StewardKit managed skill names (`steward-*`).
+// and reserved Maldrek/StewardKit managed skill names (`maldrek-*`, `steward-*`).
 func ValidateDomainSlug(domain string) (string, error) {
 	trimmed := strings.TrimSpace(domain)
 	if !domainSlugRE.MatchString(trimmed) {
@@ -338,7 +338,7 @@ func ValidateDomainSlug(domain string) (string, error) {
 		return "", newSkillsError("invalid domain slug %q: reserved Windows device name", prescreens.RedactSecretsInText(domain))
 	}
 	if isReservedManagedSkillName(trimmed) {
-		return "", newSkillsError("invalid domain slug %q: reserved StewardKit managed skill name", prescreens.RedactSecretsInText(domain))
+		return "", newSkillsError("invalid domain slug %q: reserved Maldrek managed skill name", prescreens.RedactSecretsInText(domain))
 	}
 	return trimmed, nil
 }
@@ -588,7 +588,7 @@ func resolveTailorCacheBaseForStore(opts TailorStoreOptions) (string, error) {
 }
 
 // ResolveTailorCacheRoot resolves the base tailored specialist cache directory
-// (`<base>/stewardkit/tailored`), honoring overrideCacheDir, then XDG_CACHE_HOME,
+// (`<base>/maldrek/tailored`), honoring overrideCacheDir, then XDG_CACHE_HOME,
 // then os.UserCacheDir(), with OS-native home cache fallback. Rejects symlinked
 // leaves and dangling/cyclic symlink ancestors cleanly.
 func ResolveTailorCacheRoot(overrideCacheDir string) (string, error) {
@@ -668,7 +668,7 @@ func resolveRepoSpecialistsComponents(repoRoot string, cfg *config.Config) (reso
 		return "", "", "", newSkillsError("directory is excluded by user config (projectless.exclude_paths)")
 	}
 	if cfg == nil || cfg.Mode != config.ModeProject {
-		return "", "", "", newSkillsError("repo specialists storage requires Project Mode (.stewardkit.toml); Global Mode uses external cache only")
+		return "", "", "", newSkillsError("repo specialists storage requires Project Mode (.maldrek.toml); Global Mode uses external cache only")
 	}
 	cleanedRepoDir, err = validateRepoSpecialistsRelDir(cfg.Specialists.RepoDir)
 	if err != nil {
@@ -723,7 +723,7 @@ func openVerifiedCacheStoreRoot(opts TailorStoreOptions) (*os.Root, string, erro
 	if err != nil {
 		return nil, "", err
 	}
-	return openVerifiedSegmentsInRoot(cacheBase, []string{"stewardkit", "tailored", cacheID})
+	return openVerifiedSegmentsInRoot(cacheBase, []string{"maldrek", "tailored", cacheID})
 }
 
 func openVerifiedActiveStoreRoot(opts TailorStoreOptions) (*os.Root, string, TailoredStorageKind, error) {
@@ -800,7 +800,7 @@ func resolveTailorCacheRootForStore(opts TailorStoreOptions) (string, error) {
 }
 
 func finishTailoredCacheRoot(base string) (string, error) {
-	return filepath.Join(base, "stewardkit", "tailored"), nil
+	return filepath.Join(base, "maldrek", "tailored"), nil
 }
 
 // ResolveTailoredStoreDir returns the repository's active tailored specialist directory
@@ -956,7 +956,10 @@ func evaluateTailoredContent(
 	domainRaw := strings.TrimSpace(fm["domain"])
 	modelTierRaw := fm["recommended_model_tier"]
 	effortRaw := fm["recommended_effort"]
-	ver := strings.TrimSpace(fm["stewardkit_version"])
+	ver := strings.TrimSpace(fm["maldrek_version"])
+	if ver == "" {
+		ver = strings.TrimSpace(fm["stewardkit_version"])
+	}
 	stackHash := strings.TrimSpace(fm["stack_manifest_hash"])
 	rulesHash := strings.TrimSpace(fm["rules_hash"])
 	genRaw := strings.TrimSpace(fm["generated_at"])
@@ -970,7 +973,7 @@ func evaluateTailoredContent(
 		Domain:               domainRaw,
 		RecommendedModelTier: modelTierRaw,
 		RecommendedEffort:    effortRaw,
-		StewardKitVersion:    ver,
+		MaldrekVersion:       ver,
 		StackManifestHash:    stackHash,
 		RulesHash:            rulesHash,
 		GeneratedAt:          genRaw,
@@ -1014,7 +1017,7 @@ func evaluateTailoredContent(
 		}
 	}
 	if ver == "" {
-		return finish(meta, FreshnessInvalid, "missing required frontmatter field 'stewardkit_version'")
+		return finish(meta, FreshnessInvalid, "missing required frontmatter field 'maldrek_version'")
 	}
 	if stackHash == "" {
 		return finish(meta, FreshnessInvalid, "missing required frontmatter field 'stack_manifest_hash'")
@@ -1030,11 +1033,11 @@ func evaluateTailoredContent(
 		return finish(meta, FreshnessInvalid, fmt.Sprintf("invalid RFC3339 'generated_at' timestamp %q", prescreens.RedactSecretsInText(genRaw)))
 	}
 
-	if live.StewardKitVersion != "" && meta.StewardKitVersion != live.StewardKitVersion {
+	if live.MaldrekVersion != "" && meta.MaldrekVersion != live.MaldrekVersion {
 		return finish(meta, FreshnessStaleVersion, fmt.Sprintf(
-			"stewardkit_version mismatch (skill=%s, live=%s)",
-			meta.StewardKitVersion,
-			live.StewardKitVersion,
+			"maldrek_version mismatch (skill=%s, live=%s)",
+			meta.MaldrekVersion,
+			live.MaldrekVersion,
 		))
 	}
 	if live.StackManifestHash != "" && meta.StackManifestHash != live.StackManifestHash {
@@ -1554,7 +1557,7 @@ func WriteTailoredSkill(opts TailorStoreOptions, domain, content string) (string
 	if _, err := finishTailoredCacheRoot(cacheBase); err != nil {
 		return "", err
 	}
-	repoCacheDir := filepath.Join(cacheBase, "stewardkit", "tailored", cacheID)
+	repoCacheDir := filepath.Join(cacheBase, "maldrek", "tailored", cacheID)
 	slugDir := filepath.Join(repoCacheDir, slug)
 	targetFile := filepath.Join(slugDir, "SKILL.md")
 	if isLink, lerr := fsutil.IsSymlinkOrJunction(targetFile); lerr != nil {
@@ -1565,7 +1568,7 @@ func WriteTailoredSkill(opts TailorStoreOptions, domain, content string) (string
 	if err := os.MkdirAll(slugDir, tailoredCacheDirPerm); err != nil {
 		return "", wrapSkillsError(err, "unable to ensure cached domain directory %s: %s", prescreens.RedactSecretsInText(slugDir), prescreens.RedactSecretsInText(err.Error()))
 	}
-	relTarget := path.Join("stewardkit", "tailored", cacheID, slug, "SKILL.md")
+	relTarget := path.Join("maldrek", "tailored", cacheID, slug, "SKILL.md")
 	if err := fsutil.WriteFileAtomicInRoot(cacheBase, relTarget, []byte(content), tailoredCacheFilePerm); err != nil {
 		return "", wrapSkillsError(err, "unable to write cached tailored skill %s: %s", slug, prescreens.RedactSecretsInText(err.Error()))
 	}
@@ -1721,7 +1724,7 @@ func cleanTailoredCache(opts TailorStoreOptions, live *TailorFingerprint, clearA
 	// Close root handle before attempting safe parent-rooted removal of empty cacheDir (Windows-safe).
 	_ = rootHandle.Close()
 	if cacheBase, bErr := resolveTailorCacheBaseForStore(cacheOpts); bErr == nil {
-		if parentRoot, _, pErr := openVerifiedSegmentsInRoot(cacheBase, []string{"stewardkit", "tailored"}); pErr == nil {
+		if parentRoot, _, pErr := openVerifiedSegmentsInRoot(cacheBase, []string{"maldrek", "tailored"}); pErr == nil {
 			base := filepath.Base(cacheDir)
 			if info, lErr := parentRoot.Lstat(base); lErr == nil && !fsutil.IsInfoSymlinkOrJunction(info) && info.IsDir() {
 				_ = parentRoot.Remove(base)
@@ -1768,7 +1771,7 @@ func PromoteTailoredSkill(opts PromoteTailoredOptions) (*PromoteTailoredResult, 
 
 	if target == "repo" {
 		if opts.Store.Config == nil || opts.Store.Config.Mode != config.ModeProject {
-			return nil, newSkillsError("cannot promote tailored skill to 'repo' outside Project Mode (.stewardkit.toml)")
+			return nil, newSkillsError("cannot promote tailored skill to 'repo' outside Project Mode (.maldrek.toml)")
 		}
 	}
 

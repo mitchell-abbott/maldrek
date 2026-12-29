@@ -12,11 +12,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/mdutil"
-	"github.com/mitchell-abbott/stewardkit/internal/nits"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/mdutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/nits"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 var (

@@ -266,7 +266,7 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	if err := os.MkdirAll(dir, dirPerm); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".stewardkit-tmp-*")
+	tmp, err := os.CreateTemp(dir, ".maldrek-tmp-*")
 	if err != nil {
 		return err
 	}

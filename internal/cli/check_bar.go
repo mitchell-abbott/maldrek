@@ -5,10 +5,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checkbar"
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/testparsers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checkbar"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testparsers"
 )
 
 type checkBarJSONPayload struct {

@@ -12,16 +12,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checkbar"
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/doctor"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/perfspecs"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/simplify"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checkbar"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/doctor"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/perfspecs"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/simplify"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
 )
 
 // BaselineChunk represents one deterministic subsystem-grouped chunk for a
@@ -40,7 +40,7 @@ type BaselineChunk struct {
 }
 
 // BaselineChunkJSON is the exact snake_case JSON schema for each chunk in
-// `stewardkit sweep-prep --baseline --json`.
+// `maldrek sweep-prep --baseline --json`.
 type BaselineChunkJSON struct {
 	Index                    int                          `json:"index"`
 	Subsystem                string                       `json:"subsystem"`
@@ -116,7 +116,7 @@ type BaselineSweepReport struct {
 }
 
 // BaselineSweepJSONPayload is the exact snake_case JSON schema emitted by
-// `stewardkit sweep-prep --baseline --json`.
+// `maldrek sweep-prep --baseline --json`.
 type BaselineSweepJSONPayload struct {
 	OK                       bool                         `json:"ok"`
 	Baseline                 bool                         `json:"baseline"`

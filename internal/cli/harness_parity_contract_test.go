@@ -17,14 +17,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/detect"
-	"github.com/mitchell-abbott/stewardkit/internal/doctor"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/hooks"
-	"github.com/mitchell-abbott/stewardkit/internal/installer"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/detect"
+	"github.com/mitchell-abbott/maldrek/v3/internal/doctor"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/hooks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
 )
 
 // TestUniversalHarnessParityContract is the permanent CI-blocking repo-wide
@@ -252,7 +252,7 @@ func TestUniversalHarnessParityContract(t *testing.T) {
 			if spec.GlobalKind == harnesses.GlobalKindPlugin {
 				mutatePath = filepath.Join(paths.GlobalDir, "hooks.json")
 			} else {
-				mutatePath = filepath.Join(paths.GlobalDir, "steward-init", "SKILL.md")
+				mutatePath = filepath.Join(paths.GlobalDir, "maldrek-init", "SKILL.md")
 			}
 			if err := os.WriteFile(mutatePath, []byte("drifted content\n"), 0o644); err != nil {
 				t.Fatalf("mutate %s for %q: %v", mutatePath, spec.ID, err)
@@ -303,9 +303,9 @@ func TestUniversalHarnessParityContract(t *testing.T) {
 			if spec.ID == "junie" {
 				junieLegacy = "junie_legacy_guidelines = true\n"
 			}
-			cfgTOML := fmt.Sprintf("[stewardkit]\nschema_version = 1\nprofile = \"standard\"\nharnesses = [%q]\n%s", spec.ID, junieLegacy)
+			cfgTOML := fmt.Sprintf("[maldrek]\nschema_version = 1\nprofile = \"standard\"\nharnesses = [%q]\n%s", spec.ID, junieLegacy)
 			if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte(cfgTOML), 0o644); err != nil {
-				t.Fatalf("write .stewardkit.toml for %q: %v", spec.ID, err)
+				t.Fatalf("write .maldrek.toml for %q: %v", spec.ID, err)
 			}
 
 			syncRep, err := installer.SyncRepo(ctx, repo, installer.SyncOptions{})
@@ -407,11 +407,11 @@ func TestUniversalHarnessParityContract(t *testing.T) {
 		srcSkillPath := filepath.Join(promRepo, "SKILL.md")
 		validTailored := strings.Join([]string{
 			"---",
-			"name: stewardkit-tailored-backend",
+			"name: maldrek-tailored-backend",
 			"description: \"Tailored backend specialist for harness promotion parity check across all canonical harnesses.\"",
 			"tailored: true",
 			"domain: backend",
-			"stewardkit_version: \"1.0.0\"",
+			"maldrek_version: \"1.0.0\"",
 			"stack_manifest_hash: \"0000000000000000000000000000000000000000000000000000000000000000\"",
 			"rules_hash: \"0000000000000000000000000000000000000000000000000000000000000000\"",
 			"generated_at: \"2026-01-01T00:00:00Z\"",

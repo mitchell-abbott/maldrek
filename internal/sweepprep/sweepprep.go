@@ -1,6 +1,6 @@
 // Package sweepprep implements StewardKit's pre-sweep verification and frozen
-// review handoff bundle generator (`stewardkit sweep-prep` and
-// `stewardkit sweep-prep --baseline`) with 1:1 parity to StewardKit v0.9.0.
+// review handoff bundle generator (`maldrek sweep-prep` and
+// `maldrek sweep-prep --baseline`) with 1:1 parity to Maldrek v3.
 package sweepprep
 
 import (
@@ -26,19 +26,19 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checkbar"
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/doctor"
-	"github.com/mitchell-abbott/stewardkit/internal/findings"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/mdutil"
-	"github.com/mitchell-abbott/stewardkit/internal/perfspecs"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/simplify"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
-	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checkbar"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/doctor"
+	"github.com/mitchell-abbott/maldrek/v3/internal/findings"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/mdutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/perfspecs"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/simplify"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 )
 
 const (
@@ -182,6 +182,8 @@ var (
 	}
 
 	nonExemptPolicyFilenames = map[string]bool{
+		".maldrek.toml":          true,
+		".maldrek.local.toml":    true,
 		".stewardkit.toml":       true,
 		".stewardkit.local.toml": true,
 	}
@@ -286,7 +288,7 @@ type SiblingSurfaceDir struct {
 }
 
 // PreCommitPriorFindings summarizes the active findings ledger for pre-commit
-// fix-verification triage (`stewardkit sweep-prep --pre-commit`).
+// fix-verification triage (`maldrek sweep-prep --pre-commit`).
 type PreCommitPriorFindings struct {
 	Exists                  bool                   `json:"exists"`
 	StorageMode             string                 `json:"storage_mode"`
@@ -553,7 +555,7 @@ type SweepPrepReport struct {
 	SpecBoundaryDrift        []string
 }
 
-// SweepPrepJSONPayload is the exact snake_case JSON schema emitted by `stewardkit sweep-prep --json`.
+// SweepPrepJSONPayload is the exact snake_case JSON schema emitted by `maldrek sweep-prep --json`.
 type SweepPrepJSONPayload struct {
 	OK                       bool                          `json:"ok"`
 	Mode                     string                        `json:"mode"`
@@ -752,7 +754,7 @@ func (p SweepPrepJSONPayload) MarshalJSON() ([]byte, error) {
 	return prescreens.MarshalJSONNoEscape(sweepPrepJSONPayloadAlias(p.redactedCopy()))
 }
 
-// ToJSONPayload returns the exact JSON payload matching Python `stewardkit sweep-prep --json`,
+// ToJSONPayload returns the exact JSON payload matching `maldrek sweep-prep --json`,
 // applying mandatory defense-in-depth secret redaction across repo/git metadata, checks,
 // interaction_refs, test_result, prescreen_findings, and simplify outputs.
 func (r *SweepPrepReport) ToJSONPayload() SweepPrepJSONPayload {
@@ -2107,7 +2109,7 @@ func runOptInTests(
 		if len(argv) == 0 {
 			return nil, checks.CheckResult{}, &SweepPrepError{
 				Msg: "no test command configured; pass --test-cmd <cmd> or set " +
-					"[stewardkit.tests].command in .stewardkit.toml",
+					"[maldrek.tests].command in .maldrek.toml",
 			}
 		}
 	}
@@ -3142,7 +3144,7 @@ func cloneAndRedactUntouchedBranchPackages(pkgs []UntouchedBranchPackageJSON) []
 }
 
 // ResolveEffectiveContextTokens resolves the context window token budget with
-// precedence: cli (--context-tokens) > env (STEWARDKIT_CONTEXT_TOKENS) >
+// precedence: cli (--context-tokens) > env (MALDREK_CONTEXT_TOKENS) >
 // config (workflow.context_window_tokens) > default (200000).
 func ResolveEffectiveContextTokens(cfg *config.Config, opts SweepOptions) (int, string, error) {
 	if opts.ContextTokens != nil {
@@ -3153,14 +3155,17 @@ func ResolveEffectiveContextTokens(cfg *config.Config, opts SweepOptions) (int, 
 	}
 	rawEnv := ""
 	if opts.Env != nil {
-		rawEnv = strings.TrimSpace(opts.Env["STEWARDKIT_CONTEXT_TOKENS"])
+		rawEnv = strings.TrimSpace(opts.Env["MALDREK_CONTEXT_TOKENS"])
+		if rawEnv == "" {
+			rawEnv = strings.TrimSpace(opts.Env["STEWARDKIT_CONTEXT_TOKENS"])
+		}
 	} else {
-		rawEnv = strings.TrimSpace(os.Getenv("STEWARDKIT_CONTEXT_TOKENS"))
+		rawEnv = strings.TrimSpace(config.GetEnv("MALDREK_CONTEXT_TOKENS"))
 	}
 	if rawEnv != "" {
 		v, err := strconv.Atoi(rawEnv)
 		if err != nil || v <= 0 {
-			return 0, "", &SweepPrepError{Msg: fmt.Sprintf("invalid STEWARDKIT_CONTEXT_TOKENS=%q: must be a positive integer", prescreens.RedactSecretsInText(rawEnv))}
+			return 0, "", &SweepPrepError{Msg: fmt.Sprintf("invalid MALDREK_CONTEXT_TOKENS=%q: must be a positive integer", prescreens.RedactSecretsInText(rawEnv))}
 		}
 		return v, "env", nil
 	}

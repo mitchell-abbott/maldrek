@@ -12,11 +12,11 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/markers"
-	"github.com/mitchell-abbott/stewardkit/internal/templates"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/markers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/templates"
 )
 
 // SyncOptions controls SyncRepo behavior.
@@ -51,9 +51,9 @@ func isFrontmatterOnly(text string) bool {
 	return false
 }
 
-// ReplaceTOMLHarnessesWithAll surgically replaces `[stewardkit].harnesses` in TOML text
+// ReplaceTOMLHarnessesWithAll surgically replaces `[maldrek].harnesses` in TOML text
 // with `"all"`, preserving comments, layout, and LF/CRLF line endings, and verifying via
-// TOML round-trip that only `stewardkit.harnesses` changed semantically.
+// TOML round-trip that only `maldrek.harnesses` changed semantically.
 func ReplaceTOMLHarnessesWithAll(text string) (string, error) {
 	return config.ReplaceTOMLHarnessesWithAll(text)
 }
@@ -72,7 +72,7 @@ func planHarnessesBackfillText(rawText string, loadedCfg *config.Config) (*backf
 	}
 
 	var rawHarnesses any
-	if wk, ok := data["stewardkit"].(map[string]any); ok {
+	if wk, ok := data["maldrek"].(map[string]any); ok {
 		rawHarnesses = wk["harnesses"]
 	}
 
@@ -123,7 +123,7 @@ func planHarnessesBackfillText(rawText string, loadedCfg *config.Config) (*backf
 
 	return &backfillPlan{
 		status:    "skipped",
-		detail:    `custom harnesses subset preserved; set harnesses = "all" in .stewardkit.toml to opt in`,
+		detail:    `custom harnesses subset preserved; set harnesses = "all" in .maldrek.toml to opt in`,
 		loadedCfg: loadedCfg,
 	}, nil
 }
@@ -160,7 +160,7 @@ func planHarnessesBackfill(root string) (*backfillPlan, error) {
 }
 
 // BackfillHarnessesConfig migrates a legacy default `harnesses` list in
-// `.stewardkit.toml` to `"all"`, returning `(status, detail)` where status is
+// `.maldrek.toml` to `"all"`, returning `(status, detail)` where status is
 // `"updated"`, `"unchanged"`, or `"skipped"`.
 func BackfillHarnessesConfig(ctx context.Context, repoRoot string, dryRun bool) (string, string, error) {
 	if ctx == nil {
@@ -202,6 +202,11 @@ func SyncRepo(ctx context.Context, repoRoot string, opts SyncOptions) (*SyncRepo
 	}
 
 	root, err := resolveRepoRoot(repoRoot)
+	if err != nil {
+		return nil, err
+	}
+
+	legacyActions, migratedCfg, err := MigrateLegacyRepo(ctx, root, opts.Check, opts.DryRun)
 	if err != nil {
 		return nil, err
 	}
@@ -261,6 +266,8 @@ func SyncRepo(ctx context.Context, repoRoot string, opts SyncOptions) (*SyncRepo
 		}
 	} else if opts.Config != nil {
 		cfg = opts.Config
+	} else if migratedCfg != nil {
+		cfg = migratedCfg
 	} else {
 		cfgCandidate := filepath.Join(root, config.ConfigFilename)
 		if _, lerr := os.Lstat(cfgCandidate); errors.Is(lerr, os.ErrNotExist) {
@@ -290,6 +297,7 @@ func SyncRepo(ctx context.Context, repoRoot string, opts SyncOptions) (*SyncRepo
 		ConfigBackfill:          cfgBFStatus,
 		ConfigBackfillDetail:    cfgBFDetail,
 		ConfigBackfillChanges:   cfgBFChanges,
+		LegacyMigrations:        legacyActions,
 	}
 
 	targets := harnesses.RepoManagedTargets(cfg)
@@ -440,7 +448,7 @@ func SyncRepo(ctx context.Context, repoRoot string, opts SyncOptions) (*SyncRepo
 
 // CheckSyncDrift checks whether managed instruction files in repoRoot are out of
 // sync with cfg (in Project Mode) and returns `(driftedRelPaths, warningMessages)`
-// matching `stewardkit config` v0.9.0 parity.
+// matching `maldrek config` parity.
 func CheckSyncDrift(ctx context.Context, repoRoot string, cfg *config.Config) ([]string, []string) {
 	if cfg == nil || cfg.Mode != config.ModeProject {
 		return nil, nil
@@ -452,7 +460,7 @@ func CheckSyncDrift(ctx context.Context, repoRoot string, cfg *config.Config) ([
 	})
 	if err != nil {
 		return nil, []string{
-			fmt.Sprintf("unable to check managed instruction sync (%v) — run `stewardkit sync --check`", err),
+			fmt.Sprintf("unable to check managed instruction sync (%v) — run `maldrek sync --check`", err),
 		}
 	}
 
@@ -465,7 +473,7 @@ func CheckSyncDrift(ctx context.Context, repoRoot string, cfg *config.Config) ([
 	var syncWarnings []string
 	if len(drifted) > 0 {
 		syncWarnings = append(syncWarnings, fmt.Sprintf(
-			"managed instruction file(s) out of sync (%s) — run `stewardkit sync`",
+			"managed instruction file(s) out of sync (%s) — run `maldrek sync`",
 			strings.Join(drifted, ", "),
 		))
 	}
@@ -475,8 +483,8 @@ func CheckSyncDrift(ctx context.Context, repoRoot string, cfg *config.Config) ([
 	return drifted, syncWarnings
 }
 
-// UninstallRepo removes stewardkit managed blocks from repository harness files
-// (and optionally `.stewardkit.toml`), preserving unmanaged user content and
+// UninstallRepo removes maldrek managed blocks from repository harness files
+// (and optionally `.maldrek.toml`), preserving unmanaged user content and
 // refusing symlinks/junctions.
 func UninstallRepo(ctx context.Context, repoRoot string, opts UninstallRepoOptions) ([]SyncAction, error) {
 	if ctx == nil {

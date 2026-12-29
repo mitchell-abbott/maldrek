@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/testparsers"
-	"github.com/mitchell-abbott/stewardkit/internal/testutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testparsers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func TestPerfSpecsRegistryContractCoversAllSupportedLanguages(t *testing.T) {

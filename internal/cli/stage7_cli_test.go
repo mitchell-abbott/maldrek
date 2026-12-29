@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 )
 
 func TestStage7SubcommandsAndHelp(t *testing.T) {
@@ -75,7 +75,7 @@ func TestStage7FindingsListProjectCLI(t *testing.T) {
 	}
 	if !replaced {
 		for i, line := range cfgLines {
-			if strings.TrimSpace(line) == "[stewardkit.hygiene]" {
+			if strings.TrimSpace(line) == "[maldrek.hygiene]" {
 				cfgLines[i] = line + "\nmax_followups_before_checkin = 1"
 				replaced = true
 				break
@@ -83,7 +83,7 @@ func TestStage7FindingsListProjectCLI(t *testing.T) {
 		}
 	}
 	if !replaced {
-		cfgLines = append(cfgLines, "", "[stewardkit.hygiene]", "max_followups_before_checkin = 1")
+		cfgLines = append(cfgLines, "", "[maldrek.hygiene]", "max_followups_before_checkin = 1")
 	}
 	if err := os.WriteFile(cfgPath, []byte(strings.Join(cfgLines, "\n")), 0o644); err != nil {
 		t.Fatalf("write config: %v", err)
@@ -775,7 +775,7 @@ func TestStage7SweepPrepPreCommitCLI(t *testing.T) {
 	unresHome := makeTempDirResolved(t)
 	unresRepo := filepath.Join(makeTempDirResolved(t), "precommit_unresolved_base_repo")
 	initGitFixture(t, unresRepo, "develop")
-	writeFixtureFile(t, unresRepo, ".stewardkit.toml", "[stewardkit]\nschema_version = 1\nprofile = \"standard\"\n\n[stewardkit.git]\ndefault_branch = \"nonexistent-base\"\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n")
+	writeFixtureFile(t, unresRepo, ".maldrek.toml", "[maldrek]\nschema_version = 1\nprofile = \"standard\"\n\n[maldrek.git]\ndefault_branch = \"nonexistent-base\"\n\n[maldrek.bar]\nrequire_tests_doc_parity = false\n")
 	writeFixtureFile(t, unresRepo, "app.go", "package app\n\nfunc V() int { return 1 }\n")
 	runGitFixture(t, unresRepo, "add", ".")
 	runGitFixture(t, unresRepo, "commit", "-m", "init develop")

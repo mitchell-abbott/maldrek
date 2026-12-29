@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/testutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func TestParseGFMAndFrontmatter(t *testing.T) {
@@ -678,8 +678,8 @@ func TestInlineCodeHelpers(t *testing.T) {
 		}{
 			{
 				name: "preserves_inline_code_span_comment_markers",
-				in:   "Marker `<!-- stewardkit:start` stays intact <!-- real comment --> end.",
-				want: "Marker `<!-- stewardkit:start` stays intact  end.",
+				in:   "Marker `<!-- maldrek:start` stays intact <!-- real comment --> end.",
+				want: "Marker `<!-- maldrek:start` stays intact  end.",
 			},
 			{
 				name: "preserves_fenced_and_indented_code_blocks",

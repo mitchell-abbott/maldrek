@@ -1,5 +1,5 @@
 // Package checkbar implements StewardKit's automated Bar gate checker
-// (`stewardkit check-bar`):
+// (`maldrek check-bar`):
 //  1. protected_files: no unapproved modifications to bar.protected_files across
 //     committed branch diffs (merge-base..HEAD), staged changes, and working tree.
 //  2. doc_readers: zero test files across all 27 supported languages reading
@@ -36,16 +36,16 @@ import (
 
 	"go.yaml.in/yaml/v4"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/doctor"
-	"github.com/mitchell-abbott/stewardkit/internal/findings"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
-	"github.com/mitchell-abbott/stewardkit/internal/testparity"
-	"github.com/mitchell-abbott/stewardkit/internal/testparsers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/doctor"
+	"github.com/mitchell-abbott/maldrek/v3/internal/findings"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testparity"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testparsers"
 )
 
 const (
@@ -2058,7 +2058,7 @@ func evaluateTailoredValidationOutcome(
 			}
 		}
 		if valRes.Freshness == skills.FreshnessStaleVersion || valRes.Freshness == skills.FreshnessStaleFingerprint {
-			reason = fmt.Sprintf("%s; freshness=%s (run 'stewardkit skills sync-metadata' after fixing)", reason, valRes.Freshness)
+			reason = fmt.Sprintf("%s; freshness=%s (run 'maldrek skills sync-metadata' after fixing)", reason, valRes.Freshness)
 		}
 		v := invalidRepoSpecialistViolation(safeSkillRel, safeDomain, prescreens.RedactSecretsInText(reason))
 		return false, &v
@@ -2074,7 +2074,7 @@ func evaluateTailoredValidationOutcome(
 		}
 	}
 	safeWarnMsg := prescreens.RedactSecretsInText(warnMsg)
-	reason := fmt.Sprintf("%s \u2014 run 'stewardkit skills sync-metadata' to refresh frontmatter", safeWarnMsg)
+	reason := fmt.Sprintf("%s \u2014 run 'maldrek skills sync-metadata' to refresh frontmatter", safeWarnMsg)
 	v := RepoSpecialistFreshnessViolation{
 		File:      safeSkillRel,
 		Domain:    safeDomain,

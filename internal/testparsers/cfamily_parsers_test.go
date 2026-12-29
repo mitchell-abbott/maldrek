@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/testutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func cfWriteFile(t *testing.T, dir, name, content string) string {

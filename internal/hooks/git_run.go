@@ -14,16 +14,16 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checkbar"
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/findings"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/installer"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
-	"github.com/mitchell-abbott/stewardkit/internal/testparity"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checkbar"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/findings"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testparity"
 )
 
 var (
@@ -36,10 +36,8 @@ var (
 )
 
 func lookupEnv(env map[string]string, key string) string {
-	if env != nil {
-		return env[key]
-	}
-	return os.Getenv(key)
+	val, _ := config.LookupEnv(key, env)
+	return val
 }
 
 func isWinPlatform(platform string) bool {
@@ -107,7 +105,7 @@ func parseStagedNameStatusZ(raw string) (acmr []string, acmrd []string) {
 func resolveExplicitBaseRef(opts GitHookOptions) (string, error) {
 	raw := strings.TrimSpace(opts.BaseRef)
 	if raw == "" {
-		raw = strings.TrimSpace(lookupEnv(opts.Env, "STEWARDKIT_BASE_REF"))
+		raw = strings.TrimSpace(lookupEnv(opts.Env, "MALDREK_BASE_REF"))
 	}
 	if raw == "" {
 		return "", nil
@@ -559,13 +557,13 @@ func checkPreCommitDefaultBranch(ctx context.Context, gitTop, effectiveBase stri
 			return checks.CheckResult{
 				Name:   "default_branch",
 				Status: checks.StatusPass,
-				Detail: fmt.Sprintf("direct commit on default branch %s allowed via STEWARDKIT_ALLOW_DEFAULT_BRANCH=1", branch),
+				Detail: fmt.Sprintf("direct commit on default branch %s allowed via MALDREK_ALLOW_DEFAULT_BRANCH=1", branch),
 			}
 		}
 		return checks.CheckResult{
 			Name:   "default_branch",
 			Status: checks.StatusFail,
-			Detail: fmt.Sprintf("direct commit on default branch %s is blocked; switch to a feature branch or set STEWARDKIT_ALLOW_DEFAULT_BRANCH=1", branch),
+			Detail: fmt.Sprintf("direct commit on default branch %s is blocked; switch to a feature branch or set MALDREK_ALLOW_DEFAULT_BRANCH=1", branch),
 		}
 	}
 	detail := "not on default branch"
@@ -661,13 +659,13 @@ func checkPreCommitProtectedFiles(
 		return checks.CheckResult{
 			Name:   "protected_files",
 			Status: checks.StatusPass,
-			Detail: fmt.Sprintf("staged protected file(s) allowed via STEWARDKIT_ALLOW_PROTECTED=1: %s", strings.Join(redHits, ", ")),
+			Detail: fmt.Sprintf("staged protected file(s) allowed via MALDREK_ALLOW_PROTECTED=1: %s", strings.Join(redHits, ", ")),
 		}
 	}
 	return checks.CheckResult{
 		Name:   "protected_files",
 		Status: checks.StatusFail,
-		Detail: fmt.Sprintf("unapproved staged edit to bar.protected_files: %s (set STEWARDKIT_ALLOW_PROTECTED=1 after owner approval)", strings.Join(redHits, ", ")),
+		Detail: fmt.Sprintf("unapproved staged edit to bar.protected_files: %s (set MALDREK_ALLOW_PROTECTED=1 after owner approval)", strings.Join(redHits, ", ")),
 	}
 }
 
@@ -769,7 +767,7 @@ func checkPreCommitRepoSync(
 	}
 	detail := strings.Join(prescreens.RedactStringSlice(warnings), "; ")
 	if detail == "" {
-		detail = fmt.Sprintf("managed instruction file(s) out of sync: %s — run 'stewardkit sync'", strings.Join(prescreens.RedactStringSlice(drifted), ", "))
+		detail = fmt.Sprintf("managed instruction file(s) out of sync: %s — run 'maldrek sync'", strings.Join(prescreens.RedactStringSlice(drifted), ", "))
 	}
 	return checks.CheckResult{
 		Name:   "repo_sync",
@@ -892,19 +890,19 @@ func checkPreCommitFixVerifyReceipt(
 	if !hasNonExemptStagedFiles(stagedAll, repoSubpath, caseInsensitive, cfg) {
 		return nil
 	}
-	if lookupEnv(opts.Env, "STEWARDKIT_SKIP_FIX_VERIFY") == "1" {
+	if lookupEnv(opts.Env, "MALDREK_SKIP_FIX_VERIFY") == "1" {
 		return &checks.CheckResult{
 			Name:   "fix_verify_receipt",
 			Status: checks.StatusPass,
-			Detail: "Round 2+ pre-commit fix-verify skipped via STEWARDKIT_SKIP_FIX_VERIFY=1",
+			Detail: "Round 2+ pre-commit fix-verify skipped via MALDREK_SKIP_FIX_VERIFY=1",
 		}
 	}
-	enforce := fixVerifyMode == "enforce" || lookupEnv(opts.Env, "STEWARDKIT_REQUIRE_FIX_VERIFY") == "1"
+	enforce := fixVerifyMode == "enforce" || lookupEnv(opts.Env, "MALDREK_REQUIRE_FIX_VERIFY") == "1"
 	failOrWarn := func(detail string) *checks.CheckResult {
 		if enforce {
 			return &checks.CheckResult{Name: "fix_verify_receipt", Status: checks.StatusFail, Detail: detail}
 		}
-		return &checks.CheckResult{Name: "fix_verify_receipt", Status: checks.StatusWarn, Detail: detail + " (advisory under workflow.fix_verify_mode=advisory; set STEWARDKIT_REQUIRE_FIX_VERIFY=1 to fail closed)"}
+		return &checks.CheckResult{Name: "fix_verify_receipt", Status: checks.StatusWarn, Detail: detail + " (advisory under workflow.fix_verify_mode=advisory; set MALDREK_REQUIRE_FIX_VERIFY=1 to fail closed)"}
 	}
 	curBranch, curErr := currentBranchOrUnborn(ctx, gitTop)
 	if curErr != nil && (ctx.Err() != nil || errors.Is(curErr, exec.ErrNotFound) || errors.Is(curErr, gitutil.ErrOutputTooLarge)) {
@@ -954,7 +952,7 @@ func checkPreCommitFixVerifyReceipt(
 		return &checks.CheckResult{
 			Name:   "fix_verify_receipt",
 			Status: checks.StatusWarn,
-			Detail: detail + " (advisory under workflow.fix_verify_mode=advisory; set STEWARDKIT_REQUIRE_FIX_VERIFY=1 to fail closed)",
+			Detail: detail + " (advisory under workflow.fix_verify_mode=advisory; set MALDREK_REQUIRE_FIX_VERIFY=1 to fail closed)",
 		}
 	}
 	verified, detail, err := sweepreceipt.VerifyPreCommitFixVerify(ctx, resolvedRepo, sweepreceipt.VerifyOptions{
@@ -985,7 +983,7 @@ func checkPreCommitFixVerifyReceipt(
 	return &checks.CheckResult{
 		Name:   "fix_verify_receipt",
 		Status: checks.StatusWarn,
-		Detail: detail + " (advisory under workflow.fix_verify_mode=advisory; set STEWARDKIT_REQUIRE_FIX_VERIFY=1 to fail closed)",
+		Detail: detail + " (advisory under workflow.fix_verify_mode=advisory; set MALDREK_REQUIRE_FIX_VERIFY=1 to fail closed)",
 	}
 }
 
@@ -998,8 +996,8 @@ func runPreCommitHook(
 	headSHA string,
 	opts GitHookOptions,
 ) []checks.CheckResult {
-	allowDefaultBranch := lookupEnv(opts.Env, "STEWARDKIT_ALLOW_DEFAULT_BRANCH") == "1"
-	allowProtected := lookupEnv(opts.Env, "STEWARDKIT_ALLOW_PROTECTED") == "1"
+	allowDefaultBranch := lookupEnv(opts.Env, "MALDREK_ALLOW_DEFAULT_BRANCH") == "1"
+	allowProtected := lookupEnv(opts.Env, "MALDREK_ALLOW_PROTECTED") == "1"
 
 	// Single-pass staged file inspection with --no-renames so renames emit both
 	// D <src> and A <dst>, catching renamed/deleted protected & managed files.
@@ -1124,7 +1122,7 @@ func resolvePrePushUpdates(
 	}
 
 	// Support Python pre-commit framework pre-push environment variables when
-	// stdin is empty (e.g., `stewardkit-pre-push-guard`).
+	// stdin is empty (e.g., `maldrek-pre-push-guard`).
 	toRef := strings.TrimSpace(lookupEnv(opts.Env, "PRE_COMMIT_TO_REF"))
 	fromRef := strings.TrimSpace(lookupEnv(opts.Env, "PRE_COMMIT_FROM_REF"))
 	remoteBranch := strings.TrimSpace(lookupEnv(opts.Env, "PRE_COMMIT_REMOTE_BRANCH"))
@@ -1275,13 +1273,13 @@ func checkPrePushDefaultBranch(
 		return checks.CheckResult{
 			Name:   "default_branch_push",
 			Status: checks.StatusPass,
-			Detail: fmt.Sprintf("push to default branch %s allowed via STEWARDKIT_ALLOW_DEFAULT_BRANCH=1", effectiveBase),
+			Detail: fmt.Sprintf("push to default branch %s allowed via MALDREK_ALLOW_DEFAULT_BRANCH=1", effectiveBase),
 		}
 	}
 	return checks.CheckResult{
 		Name:   "default_branch_push",
 		Status: checks.StatusFail,
-		Detail: fmt.Sprintf("direct push to default branch %s is blocked under git.delivery_mode=pull-request; open a PR or set STEWARDKIT_ALLOW_DEFAULT_BRANCH=1", effectiveBase),
+		Detail: fmt.Sprintf("direct push to default branch %s is blocked under git.delivery_mode=pull-request; open a PR or set MALDREK_ALLOW_DEFAULT_BRANCH=1", effectiveBase),
 	}
 }
 
@@ -1844,8 +1842,8 @@ func runPrePushHook(
 		return nil, err
 	}
 
-	allowDefaultBranch := lookupEnv(opts.Env, "STEWARDKIT_ALLOW_DEFAULT_BRANCH") == "1"
-	allowProtected := lookupEnv(opts.Env, "STEWARDKIT_ALLOW_PROTECTED") == "1"
+	allowDefaultBranch := lookupEnv(opts.Env, "MALDREK_ALLOW_DEFAULT_BRANCH") == "1"
+	allowProtected := lookupEnv(opts.Env, "MALDREK_ALLOW_PROTECTED") == "1"
 
 	selfRefPush := false
 	if explicitBaseSet {
@@ -2052,7 +2050,7 @@ func runCommitMsgHook(
 	return results, nil
 }
 
-// RunGitHook executes a StewardKit-managed Git hook (`pre-commit`, `pre-push`,
+// RunGitHook executes a Maldrek-managed Git hook (`pre-commit`, `pre-push`,
 // or `commit-msg`) deterministically. Honors config.ModeExcluded as a clean
 // zero-footprint no-op.
 func RunGitHook(
@@ -2077,7 +2075,7 @@ func RunGitHook(
 		Env:      opts.Env,
 		Platform: opts.Platform,
 	}
-	requireFixVerify := lookupEnv(opts.Env, "STEWARDKIT_REQUIRE_FIX_VERIFY") == "1"
+	requireFixVerify := lookupEnv(opts.Env, "MALDREK_REQUIRE_FIX_VERIFY") == "1"
 	skipGitContext := cleanHook == "commit-msg" && !requireFixVerify
 	ctx, cfg, excluded, err := prepareHookConfig(ctx, repoRoot, opts.Config, resolveOpts, skipGitContext)
 	if err != nil {

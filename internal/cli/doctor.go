@@ -9,11 +9,11 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/doctor"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/doctor"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 )
 
 type doctorCLIJSONPayload struct {
@@ -80,7 +80,7 @@ func (a *App) newDoctorCommand() *cobra.Command {
 		return pflag.NormalizedName(name)
 	})
 
-	cmd.Flags().StringVar(&kitRootFlag, "kit-root", "", "Optional explicit stewardkit root directory.")
+	cmd.Flags().StringVar(&kitRootFlag, "kit-root", "", "Optional explicit maldrek root directory.")
 	cmd.Flags().StringVar(&cacheDirFlag, "cache-dir", "", "Override tailored-specialist cache root directory.")
 	cmd.Flags().Float64Var(&minFreeDiskGB, "min-free-disk-gb", 0, "Override configured hygiene.min_free_disk_gb threshold (0 disables; alias: --min-free-gb).")
 	cmd.Flags().BoolVar(

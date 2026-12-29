@@ -10,10 +10,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 func defaultGlobalConfig() *config.Config {
@@ -116,7 +116,7 @@ func resolveTargetHooks(requested []string) ([]string, error) {
 }
 
 func renderManagedHookScript(hookName string) string {
-	return fmt.Sprintf("#!/bin/sh\n%s v1 (%s)\nexec stewardkit hooks run %s -- \"$@\"\n", ManagedHookMarker, hookName, hookName)
+	return fmt.Sprintf("#!/bin/sh\n%s v1 (%s)\nexec maldrek hooks run %s -- \"$@\"\n", ManagedHookMarker, hookName, hookName)
 }
 
 func resolveGitHooksDir(ctx context.Context, repoRoot string) (gitToplevel, hooksDir string, err error) {
@@ -204,13 +204,13 @@ func inspectHookFile(hooksDir, hookName string) (status string, err error) {
 		}
 		return "", wrapHooksError(readErr, "unable to read hook %q: %s", prescreens.RedactSecretsInText(fullPath), prescreens.RedactSecretsInText(readErr.Error()))
 	}
-	if strings.Contains(raw, ManagedHookMarker) {
+	if strings.Contains(raw, ManagedHookMarker) || strings.Contains(raw, LegacyManagedHookMarker) {
 		return HookStatusInstalled, nil
 	}
 	return HookStatusCustomExisting, nil
 }
 
-// InstallGitHooks installs StewardKit-managed Git hooks (pre-commit, pre-push,
+// InstallGitHooks installs Maldrek-managed Git hooks (pre-commit, pre-push,
 // commit-msg or a validated subset) into the repository's resolved hooks
 // directory using atomic writes. Rejects config.ModeExcluded fail-closed and
 // refuses to overwrite custom hooks unless opts.Force is true.
@@ -285,8 +285,8 @@ func InstallGitHooks(ctx context.Context, repoRoot string, opts GitHookOptions) 
 	}, nil
 }
 
-// UninstallGitHooks removes ONLY StewardKit-managed Git hooks (identified by
-// ManagedHookMarker) from the repository's hooks directory. Custom user hooks
+// UninstallGitHooks removes ONLY Maldrek-managed Git hooks (identified by
+// ManagedHookMarker or LegacyManagedHookMarker) from the repository's hooks directory. Custom user hooks
 // are preserved intact and recorded in Skipped with warnings. Rejects
 // config.ModeExcluded fail-closed.
 func UninstallGitHooks(ctx context.Context, repoRoot string, opts GitHookOptions) (*HookInstallResult, error) {
@@ -339,7 +339,7 @@ func UninstallGitHooks(ctx context.Context, repoRoot string, opts GitHookOptions
 			continue
 		case HookStatusCustomExisting:
 			skipped = append(skipped, hookName)
-			warnings = append(warnings, fmt.Sprintf("preserved custom non-StewardKit git hook %s", hookName))
+			warnings = append(warnings, fmt.Sprintf("preserved custom non-Maldrek git hook %s", hookName))
 		case HookStatusInstalled:
 			if rmErr := os.Remove(filepath.Join(hooksDir, hookName)); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 				return nil, wrapHooksError(

@@ -1,0 +1,407 @@
+package hooks
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+)
+
+func TestIsLegacyInvocation(t *testing.T) {
+	cases := []struct {
+		argv0 string
+		want  bool
+	}{
+		{"stewardkit", true},
+		{"STEWARDKIT", true},
+		{"/usr/local/bin/stewardkit", true},
+		{`C:\Program Files\stewardkit\stewardkit.exe`, true},
+		{"stewardkit.EXE", true},
+		{"maldrek", false},
+		{"/usr/local/bin/maldrek", false},
+		{"", false},
+		{"other-tool", false},
+	}
+	for _, tc := range cases {
+		if got := IsLegacyInvocation(tc.argv0); got != tc.want {
+			t.Errorf("IsLegacyInvocation(%q) = %v, want %v", tc.argv0, got, tc.want)
+		}
+	}
+}
+
+func TestHasLegacyUserArtifacts(t *testing.T) {
+	t.Run("clean home", func(t *testing.T) {
+		home := t.TempDir()
+		env := map[string]string{
+			"XDG_CONFIG_HOME": filepath.Join(home, ".config"),
+			"XDG_STATE_HOME":  filepath.Join(home, ".local", "state"),
+		}
+		if HasLegacyUserArtifacts(LegacyHealOptions{HomeDir: home, Env: env, Platform: "linux"}) {
+			t.Fatal("expected false on clean home")
+		}
+	})
+
+	t.Run("legacy user config", func(t *testing.T) {
+		home := t.TempDir()
+		cfgPath := filepath.Join(home, ".config", "stewardkit", "config.toml")
+		if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(cfgPath, []byte("[stewardkit]\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		env := map[string]string{
+			"XDG_CONFIG_HOME": filepath.Join(home, ".config"),
+			"XDG_STATE_HOME":  filepath.Join(home, ".local", "state"),
+		}
+		if !HasLegacyUserArtifacts(LegacyHealOptions{HomeDir: home, Env: env, Platform: "linux"}) {
+			t.Fatal("expected true when legacy user config exists")
+		}
+	})
+
+	t.Run("legacy antigravity plugin dir", func(t *testing.T) {
+		home := t.TempDir()
+		dir := filepath.Join(home, ".gemini", "config", "plugins", "stewardkit")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		env := map[string]string{
+			"XDG_CONFIG_HOME": filepath.Join(home, ".config"),
+			"XDG_STATE_HOME":  filepath.Join(home, ".local", "state"),
+		}
+		if !HasLegacyUserArtifacts(LegacyHealOptions{HomeDir: home, Env: env, Platform: "linux"}) {
+			t.Fatal("expected true when legacy plugin dir exists")
+		}
+	})
+
+	t.Run("legacy claude hook", func(t *testing.T) {
+		home := t.TempDir()
+		p := filepath.Join(home, ".claude", "settings.json")
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(`{"hooks":{"PreToolUse":[{"matcher":".*","hooks":[{"type":"command","command":"stewardkit hooks guard --event PreToolUse --format claude"}]}]}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		env := map[string]string{
+			"XDG_CONFIG_HOME": filepath.Join(home, ".config"),
+			"XDG_STATE_HOME":  filepath.Join(home, ".local", "state"),
+		}
+		if !HasLegacyUserArtifacts(LegacyHealOptions{HomeDir: home, Env: env, Platform: "linux"}) {
+			t.Fatal("expected true when legacy claude hook exists")
+		}
+	})
+}
+
+func TestHealLegacyUserInstallation_DryRunAndFullHeal(t *testing.T) {
+	home := t.TempDir()
+	env := map[string]string{
+		"XDG_CONFIG_HOME": filepath.Join(home, ".config"),
+		"XDG_STATE_HOME":  filepath.Join(home, ".local", "state"),
+	}
+	opts := LegacyHealOptions{HomeDir: home, Env: env, Platform: "linux"}
+
+	write := func(rel, content string, perm os.FileMode) string {
+		full := filepath.Join(home, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), perm); err != nil {
+			t.Fatal(err)
+		}
+		return full
+	}
+
+	// 1. Legacy user config & state dir.
+	legacyCfg := write(".config/stewardkit/config.toml", "[stewardkit]\nprofile = \"standard\"\n", 0o600)
+	write(".local/state/stewardkit/marker.txt", "ok", 0o600)
+
+	// 2. Antigravity user hook with custom group preserved.
+	agPath := write(".gemini/config/hooks.json", `{
+  "custom-user-hook": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo hi"}]}]},
+  "stewardkit-guard": {"SessionStart": [{"type": "command", "command": "stewardkit hooks compact-reminder --event SessionStart --format antigravity --harness antigravity"}]}
+}`, 0o600)
+
+	// 3. Claude grouped JSON with custom hook preserved.
+	claudePath := write(".claude/settings.json", `{
+  "hooks": {
+    "PreToolUse": [
+      {"matcher": "Bash", "hooks": [{"type": "command", "command": "echo custom"}]},
+      {"matcher": ".*", "hooks": [{"type": "command", "command": "stewardkit hooks guard --event PreToolUse --format claude"}]}
+    ]
+  }
+}`, 0o600)
+
+	// 4. Cursor flat JSON with custom hook preserved.
+	cursorPath := write(".cursor/hooks.json", `{
+  "hooks": {
+    "beforeShellExecution": [
+      {"command": "echo custom"},
+      {"command": "stewardkit hooks guard --event PreToolUse --format cursor"}
+    ]
+  }
+}`, 0o600)
+
+	// 5. Kiro legacy hook file.
+	kiroLegacy := write(".kiro/hooks/stewardkit.json", `{
+  "hooks": {
+    "PreToolUse": [{"matcher": ".*", "hooks": [{"type": "command", "command": "stewardkit hooks guard --event PreToolUse --format kiro"}]}]
+  }
+}`, 0o600)
+
+	// 6. Hermes YAML with custom hook preserved.
+	hermesPath := write(".hermes/config.yaml", `hooks:
+  pre_tool_call:
+    - command: echo custom
+    - command: stewardkit hooks guard --event PreToolUse --format hermes
+`, 0o600)
+
+	// 7. Cline scripts (managed + custom unmanaged).
+	clinePre := write("Documents/Cline/Hooks/PreToolUse", "#!/usr/bin/env bash\n# stewardkit:managed-hook\nexec stewardkit hooks guard --event PreToolUse --format cline\n", 0o755)
+	clinePost := write("Documents/Cline/Hooks/PostToolUse", "#!/usr/bin/env bash\necho custom-cline-hook\n", 0o755)
+
+	// 8. Antigravity plugin dir with matching plugin.json.
+	write(".gemini/config/plugins/stewardkit/plugin.json", `{"name":"stewardkit","version":"2.0.0"}`, 0o600)
+
+	// 9. Exact 5 legacy bundled skills + 1 custom user skill under ~/.claude/skills.
+	for _, s := range legacyBundledSkillNames {
+		write(".claude/skills/"+s+"/SKILL.md", "legacy", 0o600)
+	}
+	userSkill := write(".claude/skills/my-custom-skill/SKILL.md", "keep me", 0o600)
+
+	// 10. Legacy global rules: one pure marker block (removed), one with user content (preserved).
+	rooRule := write(".roo/rules/stewardkit.md", "<!-- stewardkit:start -->\nold\n<!-- stewardkit:end -->\n", 0o600)
+	kiroRule := write(".kiro/steering/stewardkit.md", "# My Custom Rules\n<!-- stewardkit:start -->\nold\n<!-- stewardkit:end -->\nFooter\n", 0o600)
+
+	// DryRun first: must report actions without modifying disk.
+	dryOpts := opts
+	dryOpts.DryRun = true
+	dryReport, err := HealLegacyUserInstallation(context.Background(), dryOpts)
+	if err != nil {
+		t.Fatalf("DryRun error: %v", err)
+	}
+	if !dryReport.Triggered || len(dryReport.Actions) == 0 {
+		t.Fatalf("expected DryRun to trigger actions, got %+v", dryReport)
+	}
+	if _, err := os.Stat(legacyCfg); err != nil {
+		t.Fatalf("DryRun should preserve legacy config: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".config", "maldrek", "config.toml")); !os.IsNotExist(err) {
+		t.Fatalf("DryRun should not create maldrek config")
+	}
+	if _, err := os.Stat(rooRule); err != nil {
+		t.Fatalf("DryRun should not remove roo rule")
+	}
+
+	// Real heal.
+	report, err := HealLegacyUserInstallation(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("HealLegacyUserInstallation error: %v", err)
+	}
+	if !report.Triggered {
+		t.Fatal("expected Triggered=true")
+	}
+	if report.Actions == nil || report.Warnings == nil {
+		t.Fatal("expected non-nil Actions and Warnings slices")
+	}
+
+	// Verify user config migrated and header rewritten.
+	newCfgBytes, err := os.ReadFile(filepath.Join(home, ".config", "maldrek", "config.toml"))
+	if err != nil {
+		t.Fatalf("expected migrated user config: %v", err)
+	}
+	if !strings.Contains(string(newCfgBytes), "[maldrek]") {
+		t.Errorf("expected [maldrek] header in migrated user config, got %q", string(newCfgBytes))
+	}
+
+	// Verify state dir migrated.
+	if _, err := os.Stat(filepath.Join(home, ".local", "state", "maldrek", "marker.txt")); err != nil {
+		t.Fatalf("expected migrated state marker: %v", err)
+	}
+
+	// Verify Antigravity hook key renamed and custom hook preserved.
+	agBytes, _ := os.ReadFile(agPath)
+	var agDoc map[string]any
+	if err := json.Unmarshal(agBytes, &agDoc); err != nil {
+		t.Fatalf("invalid rewritten ag json: %v", err)
+	}
+	if _, ok := agDoc["stewardkit-guard"]; ok {
+		t.Error("expected legacy stewardkit-guard key removed")
+	}
+	if _, ok := agDoc["maldrek-guard"]; !ok {
+		t.Error("expected maldrek-guard key created")
+	}
+	if _, ok := agDoc["custom-user-hook"]; !ok {
+		t.Error("expected custom-user-hook preserved")
+	}
+	if strings.Contains(string(agBytes), "stewardkit hooks ") {
+		t.Errorf("expected legacy command rewritten in ag hooks: %s", string(agBytes))
+	}
+
+	// Verify Claude hook rewritten & custom preserved.
+	claudeBytes, _ := os.ReadFile(claudePath)
+	if !strings.Contains(string(claudeBytes), "echo custom") {
+		t.Error("expected Claude custom hook preserved")
+	}
+	if !strings.Contains(string(claudeBytes), "maldrek hooks guard") || strings.Contains(string(claudeBytes), "stewardkit hooks ") {
+		t.Errorf("unexpected Claude hooks content: %s", string(claudeBytes))
+	}
+
+	// Verify Cursor flat hook rewritten & custom preserved.
+	cursorBytes, _ := os.ReadFile(cursorPath)
+	if !strings.Contains(string(cursorBytes), "echo custom") {
+		t.Error("expected Cursor custom hook preserved")
+	}
+	if !strings.Contains(string(cursorBytes), "maldrek hooks guard") || strings.Contains(string(cursorBytes), "stewardkit hooks ") {
+		t.Errorf("unexpected Cursor hooks content: %s", string(cursorBytes))
+	}
+
+	// Verify Kiro file migrated.
+	if _, err := os.Stat(kiroLegacy); !os.IsNotExist(err) {
+		t.Error("expected legacy Kiro hooks file removed")
+	}
+	kiroNewBytes, err := os.ReadFile(filepath.Join(home, ".kiro", "hooks", "maldrek.json"))
+	if err != nil {
+		t.Fatalf("expected migrated Kiro hooks file: %v", err)
+	}
+	if !strings.Contains(string(kiroNewBytes), "maldrek hooks guard") {
+		t.Errorf("unexpected Kiro hooks content: %s", string(kiroNewBytes))
+	}
+
+	// Verify Hermes YAML rewritten & custom preserved.
+	hermesBytes, _ := os.ReadFile(hermesPath)
+	if !strings.Contains(string(hermesBytes), "echo custom") {
+		t.Error("expected Hermes custom hook preserved")
+	}
+	if !strings.Contains(string(hermesBytes), "maldrek hooks guard") || strings.Contains(string(hermesBytes), "stewardkit hooks ") {
+		t.Errorf("unexpected Hermes hooks content: %s", string(hermesBytes))
+	}
+
+	// Verify Cline scripts.
+	clinePreBytes, _ := os.ReadFile(clinePre)
+	if !strings.Contains(string(clinePreBytes), "# maldrek:managed-hook") || !strings.Contains(string(clinePreBytes), "exec maldrek hooks guard") {
+		t.Errorf("unexpected Cline PreToolUse script: %s", string(clinePreBytes))
+	}
+	clinePostBytes, _ := os.ReadFile(clinePost)
+	if !strings.Contains(string(clinePostBytes), "echo custom-cline-hook") {
+		t.Errorf("expected custom Cline PostToolUse preserved, got %s", string(clinePostBytes))
+	}
+
+	// Verify Antigravity plugin dir migrated.
+	if _, err := os.Stat(filepath.Join(home, ".gemini", "config", "plugins", "maldrek", "plugin.json")); err != nil {
+		t.Fatalf("expected migrated Antigravity plugin dir: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".gemini", "config", "plugins", "stewardkit")); !os.IsNotExist(err) {
+		t.Error("expected legacy Antigravity plugin dir gone")
+	}
+
+	// Verify legacy bundled skills removed & custom user skill preserved.
+	for _, s := range legacyBundledSkillNames {
+		p := filepath.Join(home, ".claude", "skills", s)
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("expected legacy skill %s removed", s)
+		}
+	}
+	if _, err := os.Stat(userSkill); err != nil {
+		t.Fatalf("expected custom user skill preserved: %v", err)
+	}
+
+	// Verify legacy global rules.
+	if _, err := os.Stat(rooRule); !os.IsNotExist(err) {
+		t.Error("expected marker-only roo rule file removed")
+	}
+	kiroRuleBytes, err := os.ReadFile(kiroRule)
+	if err != nil {
+		t.Fatalf("expected kiro rule file with user content preserved: %v", err)
+	}
+	if strings.Contains(string(kiroRuleBytes), "stewardkit:start") || !strings.Contains(string(kiroRuleBytes), "# My Custom Rules") || !strings.Contains(string(kiroRuleBytes), "Footer") {
+		t.Errorf("unexpected cleaned kiro rule content: %q", string(kiroRuleBytes))
+	}
+}
+
+func TestHealLegacyAntigravityPluginDir_DuplicateRemovalRequiresMatchingName(t *testing.T) {
+	home := t.TempDir()
+	pluginsRoot := filepath.Join(home, ".gemini", "config", "plugins")
+	legacyDir := filepath.Join(pluginsRoot, config.LegacyDirName)
+	targetDir := filepath.Join(pluginsRoot, "maldrek")
+	if err := os.MkdirAll(legacyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(targetDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(targetDir, "plugin.json"), []byte(`{"name":"maldrek"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Wrong name -> must NOT remove legacyDir.
+	if err := os.WriteFile(filepath.Join(legacyDir, "plugin.json"), []byte(`{"name":"custom-user-plugin"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report := &LegacyHealReport{Actions: []LegacyHealAction{}, Warnings: []string{}}
+	healLegacyAntigravityPluginDir(home, false, report)
+	if _, err := os.Stat(legacyDir); err != nil {
+		t.Fatal("expected legacyDir preserved when plugin.json name != stewardkit")
+	}
+
+	// Matching name -> removes legacyDir.
+	if err := os.WriteFile(filepath.Join(legacyDir, "plugin.json"), []byte(`{"name":"stewardkit"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	healLegacyAntigravityPluginDir(home, false, report)
+	if _, err := os.Stat(legacyDir); !os.IsNotExist(err) {
+		t.Fatal("expected legacyDir removed when target exists and plugin.json name == stewardkit")
+	}
+}
+
+func TestHealLegacyGitHooks_RepoOnly(t *testing.T) {
+	repo := t.TempDir()
+	runTestGit(t, repo, "init", "-b", "main")
+	hooksDir := filepath.Join(repo, ".git", "hooks")
+	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	preCommit := filepath.Join(hooksDir, "pre-commit")
+	prePush := filepath.Join(hooksDir, "pre-push")
+	if err := os.WriteFile(preCommit, []byte("#!/bin/sh\n# stewardkit-managed-hook: v1 (pre-commit)\nexec stewardkit hooks run pre-commit -- \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	customPrePush := "#!/bin/sh\necho custom-user-pre-push\n"
+	if err := os.WriteFile(prePush, []byte(customPrePush), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Empty repoRoot returns non-nil slices.
+	emptyActions, emptyWarnings := HealLegacyGitHooks(context.Background(), "", false)
+	if emptyActions == nil || emptyWarnings == nil || len(emptyActions) != 0 {
+		t.Fatalf("empty repoRoot = (%v, %v), want non-nil empty slices", emptyActions, emptyWarnings)
+	}
+
+	// DryRun reports rewrite without mutating disk.
+	dryActions, _ := HealLegacyGitHooks(context.Background(), repo, true)
+	if len(dryActions) != 1 || dryActions[0].Action != "would_rewritten" {
+		t.Fatalf("DryRun actions = %+v, want 1 would_rewritten", dryActions)
+	}
+	rawDry, _ := os.ReadFile(preCommit)
+	if !strings.Contains(string(rawDry), LegacyManagedHookMarker) {
+		t.Fatal("DryRun mutated legacy pre-commit hook")
+	}
+
+	// Real heal rewrites legacy pre-commit and preserves custom pre-push.
+	actions, warnings := HealLegacyGitHooks(context.Background(), repo, false)
+	if len(actions) != 1 || len(warnings) != 0 || actions[0].Action != "rewritten" {
+		t.Fatalf("heal = (%+v, %+v), want 1 rewritten and 0 warnings", actions, warnings)
+	}
+	rawAfter, _ := os.ReadFile(preCommit)
+	if !strings.Contains(string(rawAfter), ManagedHookMarker) || !strings.Contains(string(rawAfter), "exec maldrek hooks run pre-commit -- \"$@\"") {
+		t.Fatalf("unexpected rewritten pre-commit: %q", string(rawAfter))
+	}
+	rawPush, _ := os.ReadFile(prePush)
+	if string(rawPush) != customPrePush {
+		t.Fatalf("custom pre-push modified: %q", string(rawPush))
+	}
+}

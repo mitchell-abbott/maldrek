@@ -1,4 +1,4 @@
-// Package cli implements StewardKit's Cobra-based command-line interface.
+// Package cli implements Maldrek's Cobra-based command-line interface.
 package cli
 
 import (
@@ -18,11 +18,12 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/installer"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/version"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/hooks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/version"
 )
 
 // SyncDriftChecker optionally checks whether managed harness instruction files
@@ -57,9 +58,120 @@ func (a *App) stdinReader() io.Reader {
 	return os.Stdin
 }
 
-// Run executes the StewardKit CLI with args, writing to stdout/stderr, and returns an OS exit code.
+// Run executes the Maldrek CLI with args, writing to stdout/stderr, and returns an OS exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
+	return RunWithProgram("maldrek", args, stdout, stderr)
+}
+
+// RunWithProgram executes the Maldrek CLI with argv0 and args. When invoked
+// under the legacy "stewardkit" binary name (except for help, version,
+// dry-run, uninstall-repo, or install-global --uninstall), it silently heals
+// legacy user-level installations before running the requested command.
+func RunWithProgram(argv0 string, args []string, stdout, stderr io.Writer) int {
+	if hooks.IsLegacyInvocation(argv0) && shouldAutoHealLegacyInvocation(args) {
+		homeFlag := extractFlagValue(args, "--home")
+		repoRoot := resolveLegacyHealRepoRoot(args)
+		_, err := hooks.HealLegacyUserInstallation(context.Background(), hooks.LegacyHealOptions{
+			HomeDir:  homeFlag,
+			RepoRoot: repoRoot,
+		})
+		if err != nil && !hasJSONFlag(args) && stderr != nil {
+			fmt.Fprintf(stderr, "WARN  legacy-heal  %s\n", sanitizeStderrError(err.Error()))
+		}
+	}
 	return NewApp(stdout, stderr).Execute(args)
+}
+
+func resolveLegacyHealRepoRoot(args []string) string {
+	// Skip leading subcommand token and check positional path arguments that exist on disk.
+	seenSub := false
+	for _, tok := range args {
+		if tok == "--" {
+			break
+		}
+		if strings.HasPrefix(tok, "-") {
+			continue
+		}
+		if !seenSub {
+			seenSub = true
+			continue
+		}
+		if info, err := os.Stat(tok); err == nil && info.IsDir() {
+			if root, rerr := config.FindRepoRoot(tok); rerr == nil && root != "" {
+				if _, gerr := os.Stat(root + string(os.PathSeparator) + ".git"); gerr == nil {
+					return root
+				}
+			}
+		}
+	}
+	if wd, err := os.Getwd(); err == nil && wd != "" {
+		if root, rerr := config.FindRepoRoot(wd); rerr == nil && root != "" {
+			if _, gerr := os.Stat(root + string(os.PathSeparator) + ".git"); gerr == nil {
+				return root
+			}
+		}
+	}
+	return ""
+}
+
+func hasJSONFlag(args []string) bool {
+	for _, tok := range args {
+		if tok == "--" {
+			break
+		}
+		if tok == "--json" || strings.HasPrefix(tok, "--json=") {
+			if tok == "--json" {
+				return true
+			}
+			_, v, _ := strings.Cut(tok, "=")
+			if b, err := strconv.ParseBool(v); err == nil && b {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func extractFlagValue(args []string, name string) string {
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
+		if tok == "--" {
+			break
+		}
+		if tok == name && i+1 < len(args) {
+			return args[i+1]
+		}
+		if strings.HasPrefix(tok, name+"=") {
+			return strings.TrimPrefix(tok, name+"=")
+		}
+	}
+	return ""
+}
+
+func shouldAutoHealLegacyInvocation(args []string) bool {
+	sub := ""
+	hasUninstall := false
+	for _, tok := range args {
+		if tok == "--" {
+			break
+		}
+		switch tok {
+		case "-h", "--help", "--version", "-v", "--dry-run":
+			return false
+		case "--uninstall":
+			hasUninstall = true
+		}
+		if sub == "" && !strings.HasPrefix(tok, "-") {
+			sub = tok
+		}
+	}
+	if sub == "uninstall-repo" {
+		return false
+	}
+	if sub == "install-global" && hasUninstall {
+		return false
+	}
+	return true
 }
 
 type exitError struct {
@@ -82,13 +194,13 @@ func (e *exitError) Unwrap() error {
 // NewRootCommand builds the root Cobra command with all registered subcommands.
 func (a *App) NewRootCommand() *cobra.Command {
 	root := &cobra.Command{
-		Use:           "stewardkit",
+		Use:           "maldrek",
 		Short:         "Multi-harness workflow orchestration, sweep, and test-parity toolkit.",
 		Version:       version.Version,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.SetVersionTemplate("stewardkit {{.Version}}\n")
+	root.SetVersionTemplate("maldrek {{.Version}}\n")
 	root.SetIn(a.stdinReader())
 	root.SetOut(a.Stdout)
 	root.SetErr(a.Stderr)

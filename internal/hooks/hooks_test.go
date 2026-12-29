@@ -12,14 +12,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/findings"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/installer"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/findings"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 )
 
 func testEnv(homeDir string) map[string]string {
@@ -65,7 +65,7 @@ func initTestGitRepo(t *testing.T, projectTOML string) (repoDir, homeDir string,
 	runTestGit(t, repoDir, "config", "commit.gpgsign", "false")
 
 	if projectTOML != "" {
-		writeTestFile(t, filepath.Join(repoDir, ".stewardkit.toml"), projectTOML, 0o644)
+		writeTestFile(t, filepath.Join(repoDir, ".maldrek.toml"), projectTOML, 0o644)
 	}
 	writeTestFile(t, filepath.Join(repoDir, "README.md"), "# Demo\n", 0o644)
 	writeTestFile(t, filepath.Join(repoDir, "docs", "intent.md"), "# Intent\n", 0o644)
@@ -76,24 +76,24 @@ func initTestGitRepo(t *testing.T, projectTOML string) (repoDir, homeDir string,
 	return repoDir, homeDir, env
 }
 
-const minimalProjectTOML = `[stewardkit]
+const minimalProjectTOML = `[maldrek]
 schema_version = 1
 profile = "standard"
 orchestration_mode = "subagents"
 harnesses = ["claude"]
 
-[stewardkit.git]
+[maldrek.git]
 default_branch = "main"
 delivery_mode = "pull-request"
 push_policy = "on-delivery"
 
-[stewardkit.bar]
+[maldrek.bar]
 require_tests_doc_parity = false
 no_test_figures_in_docs = true
 protected_files = ["docs/intent.md"]
 exempt_review_files = ["docs/findings.md", "docs/nits/**"]
 
-[stewardkit.tests]
+[maldrek.tests]
 check_doc_readers = false
 `
 
@@ -140,7 +140,7 @@ func TestGitHooksInstallStatusAndUninstall(t *testing.T) {
 			if rerr != nil {
 				t.Fatalf("read installed hook %s: %v", h, rerr)
 			}
-			if !strings.Contains(string(raw), ManagedHookMarker) || !strings.Contains(string(raw), "exec stewardkit hooks run "+h+" -- \"$@\"") {
+			if !strings.Contains(string(raw), ManagedHookMarker) || !strings.Contains(string(raw), "exec maldrek hooks run "+h+" -- \"$@\"") {
 				t.Errorf("hook %s unexpected content: %q", h, string(raw))
 			}
 			if runtime.GOOS != "windows" {
@@ -600,28 +600,28 @@ func TestGitHooksRunPreCommitPrePushAndCommitMsg(t *testing.T) {
 		}
 
 		// 9. per_branch_dir: completed branch with Fixed + Open Follow-Up rows -> PASS!
-		pbTOML := `[stewardkit]
+		pbTOML := `[maldrek]
 schema_version = 1
 profile = "strict"
 orchestration_mode = "auto"
 
-[stewardkit.workflow]
+[maldrek.workflow]
 state_machine = "off"
 
-[stewardkit.git]
+[maldrek.git]
 default_branch = "main"
 delivery_mode = "pull-request"
 push_policy = "on-delivery"
 
-[stewardkit.docs]
+[maldrek.docs]
 findings = "docs/findings"
 
-[stewardkit.bar]
+[maldrek.bar]
 require_tests_doc_parity = false
 protected_files = ["docs/intent.md"]
 exempt_review_files = ["docs/findings/**", "docs/nits/**"]
 
-[stewardkit.tests]
+[maldrek.tests]
 roots = ["tests"]
 check_doc_readers = false
 `
@@ -876,28 +876,28 @@ check_doc_readers = false
 		}
 
 		// 8. Multi-branch push in per_branch_dir mode (feat/pb-done + feat/pb-uncomp).
-		pbTOML := `[stewardkit]
+		pbTOML := `[maldrek]
 schema_version = 1
 profile = "strict"
 orchestration_mode = "auto"
 
-[stewardkit.workflow]
+[maldrek.workflow]
 state_machine = "off"
 
-[stewardkit.git]
+[maldrek.git]
 default_branch = "main"
 delivery_mode = "pull-request"
 push_policy = "on-delivery"
 
-[stewardkit.docs]
+[maldrek.docs]
 findings = "docs/findings"
 
-[stewardkit.bar]
+[maldrek.bar]
 require_tests_doc_parity = false
 protected_files = ["docs/intent.md"]
 exempt_review_files = ["docs/findings/**", "docs/nits/**"]
 
-[stewardkit.tests]
+[maldrek.tests]
 roots = ["tests"]
 check_doc_readers = false
 `
@@ -1028,8 +1028,8 @@ func TestHooksGuardPreAndPostToolUse(t *testing.T) {
 		if err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != "hard_ban_1_lead_edit" {
 			t.Fatalf("Lead edit inside repo = (%+v, %v), want deny/hard_ban_1_lead_edit", dec, err)
 		}
-		if !strings.Contains(dec.Reason, "stewardkit hooks allow-once") {
-			t.Errorf("Lead edit deny reason should reference 'stewardkit hooks allow-once', got %q", dec.Reason)
+		if !strings.Contains(dec.Reason, "maldrek hooks allow-once") {
+			t.Errorf("Lead edit deny reason should reference 'maldrek hooks allow-once', got %q", dec.Reason)
 		}
 		if dec.HookSpecificOutput == nil || dec.HookSpecificOutput.PermissionDecision != GuardDecisionDeny {
 			t.Errorf("missing Claude hookSpecificOutput deny payload: %+v", dec.HookSpecificOutput)
@@ -1197,7 +1197,7 @@ func TestHooksGuardPreAndPostToolUse(t *testing.T) {
 		}
 
 		// 2. Invalid specialist SKILL.md emits validation warning.
-		badSkill := filepath.Join(repo, ".stewardkit", "specialists", "backend", "SKILL.md")
+		badSkill := filepath.Join(repo, ".maldrek", "specialists", "backend", "SKILL.md")
 		writeTestFile(t, badSkill, "---\nname: stub\n---\n# Stub\nTODO\n", 0o644)
 		skillEdit := mustJSON(t, GuardInput{ToolName: "Write", ToolInput: map[string]any{"file_path": badSkill}})
 		dSkill, err := EvaluateGuard(ctx, repo, skillEdit, opts)
@@ -1205,11 +1205,11 @@ func TestHooksGuardPreAndPostToolUse(t *testing.T) {
 			t.Fatalf("PostToolUse invalid specialist = (%+v, %v), want allow + specialist warning", dSkill, err)
 		}
 
-		// 3. .stewardkit.toml sync drift emits warning.
-		cfgEdit := mustJSON(t, GuardInput{ToolName: "Edit", ToolInput: map[string]any{"file_path": filepath.Join(repo, ".stewardkit.toml")}})
+		// 3. .maldrek.toml sync drift emits warning.
+		cfgEdit := mustJSON(t, GuardInput{ToolName: "Edit", ToolInput: map[string]any{"file_path": filepath.Join(repo, ".maldrek.toml")}})
 		dDrift, err := EvaluateGuard(ctx, repo, cfgEdit, opts)
 		if err != nil || dDrift.Decision != GuardDecisionAllow || !strings.Contains(dDrift.AdditionalContext, "sync") {
-			t.Fatalf("PostToolUse .stewardkit.toml drift = (%+v, %v), want allow + sync warning", dDrift, err)
+			t.Fatalf("PostToolUse .maldrek.toml drift = (%+v, %v), want allow + sync warning", dDrift, err)
 		}
 	})
 }
@@ -1242,7 +1242,7 @@ func TestHooksCompactReminderAndHarnessInstall(t *testing.T) {
 			t.Errorf("unexpected reminder markdown/reads: %+v", rem)
 		}
 
-		// Global Mode (repo without .stewardkit.toml).
+		// Global Mode (repo without .maldrek.toml).
 		globalRepo, globalHome, globalEnv := initTestGitRepo(t, "")
 		remGlobal, err := BuildCompactReminder(ctx, globalRepo, CompactReminderOptions{HomeDir: globalHome, Env: globalEnv})
 		if err != nil || !remGlobal.OK || remGlobal.Mode != config.ModeGlobal {
@@ -1292,8 +1292,8 @@ func TestHooksCompactReminderAndHarnessInstall(t *testing.T) {
 		}
 		rawStr := string(raw)
 		if !strings.Contains(rawStr, `"permissions"`) || !strings.Contains(rawStr, "echo user-pre-hook") ||
-			!strings.Contains(rawStr, "stewardkit hooks guard --event PreToolUse --format claude") ||
-			!strings.Contains(rawStr, "stewardkit hooks guard --event PostToolUse --format claude") ||
+			!strings.Contains(rawStr, "maldrek hooks guard --event PreToolUse --format claude") ||
+			!strings.Contains(rawStr, "maldrek hooks guard --event PostToolUse --format claude") ||
 			!strings.Contains(rawStr, "Write|Edit|MultiEdit|NotebookEdit|Bash|Agent|Task|invoke_subagent|SendMessage|send_message") ||
 			!strings.Contains(rawStr, "Write|Edit|MultiEdit|NotebookEdit|Agent|Task|invoke_subagent") {
 			t.Errorf("merged settings missing user or StewardKit entries:\n%s", rawStr)

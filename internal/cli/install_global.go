@@ -6,9 +6,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/installer"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/hooks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 type installGlobalJSONPayload struct {
@@ -35,7 +36,7 @@ func (a *App) newInstallGlobalCommand() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "install-global",
-		Short: "Install or uninstall stewardkit globally across coding harnesses.",
+		Short: "Install or uninstall maldrek globally across coding harnesses.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			flags := cmd.Flags()
@@ -49,6 +50,40 @@ func (a *App) newInstallGlobalCommand() *cobra.Command {
 			var harnessesList []string
 			if flags.Changed("harnesses") {
 				harnessesList = flattenCSV(harnessesFlag)
+			}
+
+			var healActions []installer.InstallAction
+			if !uninstall {
+				healReport, herr := hooks.HealLegacyUserInstallation(cmd.Context(), hooks.LegacyHealOptions{
+					HomeDir:  homeFlag,
+					RepoRoot: resolveLegacyHealRepoRoot(nil),
+					DryRun:   dryRun,
+				})
+				if herr != nil {
+					return a.emitError("install-global", herr, asJSON)
+				}
+				if healReport != nil {
+					for _, ha := range healReport.Actions {
+						harnessName := ha.Harness
+						if harnessName == "" {
+							harnessName = "legacy"
+						}
+						target := ha.Target
+						if target == "" {
+							target = ha.Source
+						}
+						detail := ha.Detail
+						if detail == "" {
+							detail = ha.Category
+						}
+						healActions = append(healActions, installer.InstallAction{
+							Harness: harnessName,
+							Action:  "legacy_heal:" + ha.Action,
+							Target:  prescreens.RedactSecretsInText(target),
+							Detail:  prescreens.RedactSecretsInText(detail),
+						})
+					}
+				}
 			}
 
 			actions, err := installer.InstallGlobal(cmd.Context(), installer.InstallGlobalOptions{
@@ -71,6 +106,9 @@ func (a *App) newInstallGlobalCommand() *cobra.Command {
 					return a.emitError("install-global", herr, asJSON)
 				}
 				actions = append(actions, hookActions...)
+			}
+			if len(healActions) > 0 {
+				actions = append(healActions, actions...)
 			}
 
 			if asJSON {
@@ -107,14 +145,14 @@ func (a *App) newInstallGlobalCommand() *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&kitRoot, "kit-root", "", "Path to stewardkit repo root.")
+	cmd.Flags().StringVar(&kitRoot, "kit-root", "", "Path to maldrek repo root.")
 	cmd.Flags().StringVar(&homeFlag, "home", "", "Override user home directory (useful for testing).")
 	cmd.Flags().StringArrayVar(&harnessesFlag, "harnesses", nil, fmt.Sprintf("Target harnesses (%s).", strings.Join(config.ValidHarnesses, ", ")))
 	cmd.Flags().BoolVar(&installAll, "all", false, "Install across all supported harnesses instead of only auto-detected ones.")
-	cmd.Flags().StringVar(&mode, "mode", "auto", "Install mode (default: auto — copy from embedded assets or on Windows; symlink with copy fallback on macOS/Linux when --kit-root or STEWARDKIT_ROOT is set).")
+	cmd.Flags().StringVar(&mode, "mode", "auto", "Install mode (default: auto — copy from embedded assets or on Windows; symlink with copy fallback on macOS/Linux when --kit-root or MALDREK_ROOT is set).")
 	cmd.Flags().BoolVar(&withGlobalRules, "with-global-rules", false, "Also upsert managed workflow rules into global harness rules files.")
 	cmd.Flags().BoolVar(&noHooks, "no-hooks", false, "Skip installing user-level harness lifecycle hooks for detected/selected hook-capable harnesses.")
-	cmd.Flags().BoolVar(&uninstall, "uninstall", false, "Remove stewardkit's global plugin and workflow skills and strip managed workflow blocks from global harness rules files without touching other skills.")
+	cmd.Flags().BoolVar(&uninstall, "uninstall", false, "Remove maldrek's global plugin and workflow skills and strip managed workflow blocks from global harness rules files without touching other skills.")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Print actions without writing.")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Output install-global actions as JSON.")
 	return cmd

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mitchell-abbott/stewardkit/internal/testparsers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testparsers"
 )
 
 func TestRegistryCanonicalAdaptersAndContracts(t *testing.T) {

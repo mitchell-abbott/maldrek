@@ -10,10 +10,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/mdutil"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/mdutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 // NitDuplicateGroup records two or more open nit rows sharing the same fingerprint.
@@ -523,7 +523,7 @@ func detectExemptReviewFilesDrift(cfg *config.Config, severity string) []NitLint
 			issues = append(issues, NitLintIssue{
 				Severity: severity,
 				Code:     "exempt_review_files_drift",
-				File:     ".stewardkit.toml",
+				File:     ".maldrek.toml",
 				Detail:   fmt.Sprintf("docs.nits_dir (%s) is not matched by bar.exempt_review_files", cleanDir),
 			})
 		}
@@ -540,7 +540,7 @@ func detectExemptReviewFilesDrift(cfg *config.Config, severity string) []NitLint
 				issues = append(issues, NitLintIssue{
 					Severity: severity,
 					Code:     "exempt_review_files_drift",
-					File:     ".stewardkit.toml",
+					File:     ".maldrek.toml",
 					Detail:   fmt.Sprintf("docs.findings (%s) is not matched by bar.exempt_review_files", cleanFindings),
 				})
 			}
@@ -910,7 +910,7 @@ func ResolveNit(ctx context.Context, repoRoot string, opts ResolveOptions) (*Res
 		if stateMode != "external" {
 			return nil, newNitsError(
 				"Global Mode state_mode = 'chat' keeps nits in chat only (zero-footprint); " +
-					"set projectless.state_mode = 'external' or initialize .stewardkit.toml to resolve nit files",
+					"set projectless.state_mode = 'external' or initialize .maldrek.toml to resolve nit files",
 			)
 		}
 		resolveOpts := config.ResolveOptions{HomeDir: opts.HomeDir, Env: opts.Env, Platform: opts.Platform}
@@ -930,7 +930,7 @@ func ResolveNit(ctx context.Context, repoRoot string, opts ResolveOptions) (*Res
 			fieldName = "nits_dir"
 		}
 		if effectiveDir == "" {
-			return nil, newNitsError("docs.nits_dir is disabled in .stewardkit.toml; pass --nits-dir to specify a directory")
+			return nil, newNitsError("docs.nits_dir is disabled in .maldrek.toml; pass --nits-dir to specify a directory")
 		}
 		relDir, valErr := config.ValidateRelPath(effectiveDir, fieldName, false)
 		if valErr != nil {

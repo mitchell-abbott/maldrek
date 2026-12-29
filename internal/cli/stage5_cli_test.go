@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mitchell-abbott/stewardkit/internal/cli"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/cli"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 )
 
 func evalPath(t *testing.T, p string) string {
@@ -36,8 +36,8 @@ func setupSkillsHome(t *testing.T, home string) {
 	writeFixtureFile(t, home, ".claude/skills/agency-security-engineer/SKILL.md",
 		"---\nname: agency-security-engineer\ndescription: Application security specialist for authentication, authorization, crypto, secrets, and threat modeling.\n---\n# Security Engineer\n",
 	)
-	writeFixtureFile(t, home, ".claude/skills/steward-init/SKILL.md",
-		"---\nname: steward-init\ndescription: Managed StewardKit onboarding workflow skill.\n---\n# Steward Init\n",
+	writeFixtureFile(t, home, ".claude/skills/maldrek-init/SKILL.md",
+		"---\nname: maldrek-init\ndescription: Managed StewardKit onboarding workflow skill.\n---\n# Steward Init\n",
 	)
 }
 
@@ -199,7 +199,7 @@ func TestStage5UninstallRepoCLI(t *testing.T) {
 		t.Fatalf("uninstall-repo --remove-config --json failed: %d %s %s", code, realJSON, errOut)
 	}
 	if _, err := os.Stat(filepath.Join(repo, config.ConfigFilename)); !os.IsNotExist(err) {
-		t.Errorf("expected .stewardkit.toml to be removed, stat err=%v", err)
+		t.Errorf("expected .maldrek.toml to be removed, stat err=%v", err)
 	}
 
 	// Nonexistent directory fails closed with JSON error envelope.
@@ -1207,7 +1207,7 @@ func TestInitDetectAndScaffoldCICLIRedactSecrets(t *testing.T) {
 	runGitFixture(t, repo, "update-ref", "refs/remotes/origin/"+secretBranch, "HEAD")
 	runGitFixture(t, repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/"+secretBranch)
 
-	// 1. `stewardkit init --detect --json`: must redact token across repo, branch, test roots, and recommended command.
+	// 1. `maldrek init --detect --json`: must redact token across repo, branch, test roots, and recommended command.
 	code, detJSON, detErr := runCLI(t, nil, "init", "--detect", repo, "--home", home, "--json")
 	if code != 0 {
 		t.Fatalf("init --detect --json failed (code=%d): out=%s err=%s", code, detJSON, detErr)
@@ -1232,7 +1232,7 @@ func TestInitDetectAndScaffoldCICLIRedactSecrets(t *testing.T) {
 		}
 	}
 
-	// 2. `stewardkit init --detect` human table: must redact token across repo, git branch, test roots, and recommended command.
+	// 2. `maldrek init --detect` human table: must redact token across repo, git branch, test roots, and recommended command.
 	code, detHuman, detHumanErr := runCLI(t, nil, "init", "--detect", repo, "--home", home)
 	if code != 0 {
 		t.Fatalf("init --detect human failed (code=%d): out=%s err=%s", code, detHuman, detHumanErr)
@@ -1244,7 +1244,7 @@ func TestInitDetectAndScaffoldCICLIRedactSecrets(t *testing.T) {
 		t.Fatalf("init --detect human output expected redaction marker:\nout=%s", detHuman)
 	}
 
-	// 3. `stewardkit init --json`: initializes Project Mode with secret branch/repo path while redacting JSON output.
+	// 3. `maldrek init --json`: initializes Project Mode with secret branch/repo path while redacting JSON output.
 	code, initJSON, initErr := runCLI(
 		t, nil,
 		"init", repo,
@@ -1273,7 +1273,7 @@ func TestInitDetectAndScaffoldCICLIRedactSecrets(t *testing.T) {
 		}
 	}
 
-	// 4. `stewardkit scaffold-ci --json` (dry-run and real write): must redact token in repo and base_branch.
+	// 4. `maldrek scaffold-ci --json` (dry-run and real write): must redact token in repo and base_branch.
 	code, ciDryJSON, ciDryErr := runCLI(t, nil, "scaffold-ci", repo, "--base-branch", secretBranch, "--dry-run", "--json")
 	if code != 0 {
 		t.Fatalf("scaffold-ci --dry-run --json failed (code=%d): out=%s err=%s", code, ciDryJSON, ciDryErr)
@@ -1298,7 +1298,7 @@ func TestInitDetectAndScaffoldCICLIRedactSecrets(t *testing.T) {
 		}
 	}
 
-	// 5. `stewardkit scaffold-ci` human table: must never leak secret token.
+	// 5. `maldrek scaffold-ci` human table: must never leak secret token.
 	code, ciHuman, ciHumanErr := runCLI(t, nil, "scaffold-ci", repo, "--base-branch", secretBranch, "--dry-run")
 	if code != 0 {
 		t.Fatalf("scaffold-ci --dry-run human failed (code=%d): out=%s err=%s", code, ciHuman, ciHumanErr)
@@ -1307,7 +1307,7 @@ func TestInitDetectAndScaffoldCICLIRedactSecrets(t *testing.T) {
 		t.Fatalf("scaffold-ci --dry-run human output leaked secret token:\nout=%s\nerr=%s", ciHuman, ciHumanErr)
 	}
 
-	// 6. `stewardkit scaffold-ci` error path (invalid base-branch embedding token): both JSON and human error details must redact.
+	// 6. `maldrek scaffold-ci` error path (invalid base-branch embedding token): both JSON and human error details must redact.
 	badBranch := "bad branch " + tok
 	code, ciErrJSON, ciErrStderr := runCLI(t, nil, "scaffold-ci", repo, "--base-branch", badBranch, "--json")
 	if code == 0 {
@@ -1324,7 +1324,7 @@ func TestInitDetectAndScaffoldCICLIRedactSecrets(t *testing.T) {
 		t.Fatalf("scaffold-ci error human leaked secret token:\nout=%s\nerr=%s", ciErrHumanOut, ciErrHumanErr)
 	}
 
-	// 7. `stewardkit config` & `stewardkit user-config show` (JSON + human): must redact secrets
+	// 7. `maldrek config` & `maldrek user-config show` (JSON + human): must redact secrets
 	// embedded in git.default_branch, hygiene.disk_check_path, projectless.exclude_paths, and
 	// recommended_specialist_catalog.
 	cfgHome := filepath.Join(tmp, "cfg_home")
@@ -1359,12 +1359,12 @@ func TestInitDetectAndScaffoldCICLIRedactSecrets(t *testing.T) {
 	}
 	updatedUC := strings.Replace(
 		string(rawUC),
-		"[stewardkit.hygiene]\n",
-		"[stewardkit.hygiene]\ndisk_check_path = \""+filepath.ToSlash(diskPath)+"\"\n",
+		"[maldrek.hygiene]\n",
+		"[maldrek.hygiene]\ndisk_check_path = \""+filepath.ToSlash(diskPath)+"\"\n",
 		1,
 	)
 	if updatedUC == string(rawUC) {
-		t.Fatalf("expected [stewardkit.hygiene] header in user config:\n%s", string(rawUC))
+		t.Fatalf("expected [maldrek.hygiene] header in user config:\n%s", string(rawUC))
 	}
 	if err := os.WriteFile(ucPath, []byte(updatedUC), 0o600); err != nil {
 		t.Fatalf("update user config failed: %v", err)
@@ -1660,15 +1660,15 @@ func TestSweepPrepFreezeDetachedHeadAndWorkflowOffSkipsWorkflowSync(t *testing.T
 	repo2 := makeTempDirResolved(t)
 	setupSkillsHome(t, home2)
 	setupProjectGitRepo(t, repo2)
-	cfgPath2 := filepath.Join(repo2, ".stewardkit.toml")
+	cfgPath2 := filepath.Join(repo2, ".maldrek.toml")
 	rawCfg2, err := os.ReadFile(cfgPath2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(cfgPath2, []byte(string(rawCfg2)+"\n[stewardkit.workflow]\nstate_machine = \"off\"\n"), 0o644); err != nil {
+	if err := os.WriteFile(cfgPath2, []byte(string(rawCfg2)+"\n[maldrek.workflow]\nstate_machine = \"off\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	runGitFixture(t, repo2, "add", ".stewardkit.toml")
+	runGitFixture(t, repo2, "add", ".maldrek.toml")
 	runGitFixture(t, repo2, "commit", "-m", "disable workflow state machine")
 	writeFixtureFile(t, repo2, "src/app.py", "def add(a: int, b: int) -> int:\n    return a + b + 3\n")
 	runGitFixture(t, repo2, "add", "src/app.py")

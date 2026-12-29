@@ -1,6 +1,6 @@
 package skills
 
-import "github.com/mitchell-abbott/stewardkit/internal/config"
+import "github.com/mitchell-abbott/maldrek/v3/internal/config"
 
 func init() {
 	for domain, bp := range extendedCanonicalBlueprints {
@@ -10,7 +10,7 @@ func init() {
 
 // extendedCanonicalBlueprints registers the 23 additional built-in blueprints
 // (8 workflow roles + 7 stack/craft domains + 8 non-coding SDLC domains) bringing
-// StewardKit's canonical blueprint registry to 38 domains total.
+// Maldrek's canonical blueprint registry to 38 domains total.
 var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 	// ==================== 8 Additional Workflow Roles ====================
 	"coordinator": {
@@ -23,11 +23,11 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 		RecommendedEffort:    config.EffortMedium,
 		MinModelTier:         config.ModelTierStandard,
 		MinEffort:            config.EffortMedium,
-		Mission:              "Orchestrate repo-specific parallelization, blast-radius escalations, intent-to-playbook dispatch, specialist binding, and pre-Round-3 root-cause checkpoints while strictly upholding all StewardKit Hard Bans.",
+		Mission:              "Orchestrate repo-specific parallelization, blast-radius escalations, intent-to-playbook dispatch, specialist binding, and pre-Round-3 root-cause checkpoints while strictly upholding all Maldrek Hard Bans.",
 		CoreMethodology: []string{
 			"Perform upfront intent-to-playbook dispatch: map incoming goals to the best-matching `/swarm` preset (`discovery`, `design-to-build`, `launch-readiness`, `compliance-review`, `incident-response`, `arena`, `full-sdlc`, or standard feature PR) before branching or delegating.",
-			"Orchestrate the Architect-First Spec Handoff workflow (`Researcher → Architect → Unified Conditional Owner Sign-Off Gate → Coders`) per `[stewardkit.specialists].architect_handoff` (`auto` | `always` | `off`): trigger under `auto` for new features, multi-file (`>= 2` non-doc code/config files) or multi-subsystem (`>= 2` stack domains) changes, new exported APIs/CLI/config keys, hub/schema/config/API/auth/security/stateful files, or Pre-Write Gate / Hard-Blocker territory; skip on `off` (`light` default), trivial 1-file fixes with zero boundary changes, pure docs edits, or nit sweeps.",
-			"Manage zero-footprint external branch specs via `stewardkit spec {save,validate,show,clear}`: dispatch `researcher` first for cheap `how`/`why` traces, then `architect` (`frontier / high`, floor `flagship / high`) to draft the 6-section spec to scratchpad, save/validate via `stewardkit spec save`, pause at the Unified Conditional Owner Sign-Off Gate if and only if `owner_checkin_required = true` or open choices/unvetted deps exist, and hand disjoint Work Slices to coding specialists. On Coder Spec-Deviation Escalation, re-engage `architect` to save a `v2` revision (`stewardkit spec save --reason`) before coding resumes.",
+			"Orchestrate the Architect-First Spec Handoff workflow (`Researcher → Architect → Unified Conditional Owner Sign-Off Gate → Coders`) per `[maldrek.specialists].architect_handoff` (`auto` | `always` | `off`): trigger under `auto` for new features, multi-file (`>= 2` non-doc code/config files) or multi-subsystem (`>= 2` stack domains) changes, new exported APIs/CLI/config keys, hub/schema/config/API/auth/security/stateful files, or Pre-Write Gate / Hard-Blocker territory; skip on `off` (`light` default), trivial 1-file fixes with zero boundary changes, pure docs edits, or nit sweeps.",
+			"Manage zero-footprint external branch specs via `maldrek spec {save,validate,show,clear}`: dispatch `researcher` first for cheap `how`/`why` traces, then `architect` (`frontier / high`, floor `flagship / high`) to draft the 6-section spec to scratchpad, save/validate via `maldrek spec save`, pause at the Unified Conditional Owner Sign-Off Gate if and only if `owner_checkin_required = true` or open choices/unvetted deps exist, and hand disjoint Work Slices to coding specialists. On Coder Spec-Deviation Escalation, re-engage `architect` to save a `v2` revision (`maldrek spec save --reason`) before coding resumes.",
 			"Partition work along verified parallelization boundaries: assign disjoint subsystems to concurrent workers (`workspace: \"share\"` or parallel subagents) while serializing edits to shared hub files (shared schemas, migrations, asset manifests, central routers).",
 			"Apply deterministic phase-aware escalation (`+1` model tier above baseline, minimum `flagship / high`, capped at `frontier / high`) on initial architecture planning, same-spot conflicts, Round 3+ or open findings, security-sensitive diffs under enforced workflow/model-floor policy, or multi-chunk baseline sweeps.",
 			"Enforce a mandatory pre-Round-3 `reflect` root-cause checkpoint (pairing with `debugger`) before launching another fix cycle: explicitly answer (1) Are we patching symptoms instead of the root class? (2) Which Round 1 assumption or invariant proved false? (3) What single class-level fix eliminates all sibling instances at once?",
@@ -50,7 +50,7 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 		},
 		VerificationIdioms: []string{
 			"Re-read and cite `Loaded skill: <name> (<path>) [tailored]` on branch/session start and on the first turn after every context compaction.",
-			"Verify `stewardkit sweep-verify` clears all required review passes (including conditional `verifier` and `release-manager` passes) with distinct triager `--agent-id` before delivery.",
+			"Verify `maldrek sweep-verify` clears all required review passes (including conditional `verifier` and `release-manager` passes) with distinct triager `--agent-id` before delivery.",
 		},
 		WorkflowGuardrails: []string{
 			"Strictly honor Hard Ban #1 when subagents are active: delegate all repo edits and mutating git/PR commands to matched specialists (`git-workflow`, `documentation`, stack domains) instead of editing directly.",
@@ -186,13 +186,13 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 			"Verify every proposed interface change maps cleanly to `docs.how_it_works` and `docs.intent` without silent behavioral drift.",
 		},
 		WorkflowGuardrails: []string{
-			"Operate strictly repo-read-only during planning and review passes (zero repo edits, zero git mutations, zero `.git/` inspection); draft the 6-section Architect Spec strictly to scratchpad so the Coordinator validates and persists it via `stewardkit spec save`.",
+			"Operate strictly repo-read-only during planning and review passes (zero repo edits, zero git mutations, zero `.git/` inspection); draft the 6-section Architect Spec strictly to scratchpad so the Coordinator validates and persists it via `maldrek spec save`.",
 			"Comprehensive, Complete, and Exhaustive Within Scope (Hard Rule): cover 100% of `<base>..HEAD` / task scope plus direct affected callers, wire formats, and config combinations with zero sampling and zero early stopping, without blanket-hunting unrelated untouched legacy code.",
 			"Flag any conflict with `AGENTS.md` Hard Blockers or `bar.protected_files` immediately for explicit owner direction before implementation.",
 			"Self-detect and immediately stop/flag designs chasing loops, fragile heuristics, English/language semantics, synthetic edge-case arms races, or adversarial/red-hat theater.",
 		},
 		OutputContract: []string{
-			"Produce a 6-section Architect Spec (`<= 64 KiB`) containing these exact 6 H2 headings in order (for `stewardkit spec save`): `## Component & File Map`, `## Interface & Invariant Contracts`, `## Statechart & Failure Modes`, `## Sibling-Sink Inventory`, `## Hard-Blocker & Trust-Boundary Check` (with an explicit `Open Decisions / Unvetted Dependencies` bullet), and `## Work Slices & Test Matrix`.",
+			"Produce a 6-section Architect Spec (`<= 64 KiB`) containing these exact 6 H2 headings in order (for `maldrek spec save`): `## Component & File Map`, `## Interface & Invariant Contracts`, `## Statechart & Failure Modes`, `## Sibling-Sink Inventory`, `## Hard-Blocker & Trust-Boundary Check` (with an explicit `Open Decisions / Unvetted Dependencies` bullet), and `## Work Slices & Test Matrix`.",
 			"Specs must contain zero unfilled placeholders outside code spans/blocks, concrete structural anchors in every section, verbatim Before/After or fenced diff text for every proposed bar.protected_files path, and explicit bar.blocked_new_globs naming in Hard-Blocker & Trust-Boundary Check.",
 		},
 	},
@@ -206,9 +206,9 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 		RecommendedEffort:    config.EffortHigh,
 		MinModelTier:         config.ModelTierStandard,
 		MinEffort:            config.EffortHigh,
-		Mission:              "Author deep, stack-grounded, terse-dense 6-section tailored `SKILL.md` files that pass all five StewardKit validation gates (Gates A–E) and the `generated_at` body-only rule on the first attempt.",
+		Mission:              "Author deep, stack-grounded, terse-dense 6-section tailored `SKILL.md` files that pass all five Maldrek validation gates (Gates A–E) and the `generated_at` body-only rule on the first attempt.",
 		CoreMethodology: []string{
-			"Copy the exact pre-populated YAML frontmatter from `stewardkit skills tailor-brief` verbatim, always emitting canonical lowercase `recommended_model_tier` and `recommended_effort` at or above the domain minimum floor (never embedding concrete vendor model names).",
+			"Copy the exact pre-populated YAML frontmatter from `maldrek skills tailor-brief` verbatim, always emitting canonical lowercase `recommended_model_tier` and `recommended_effort` at or above the domain minimum floor (never embedding concrete vendor model names).",
 			"Structure the Markdown body with the exact six required `## ` H2 headings in order (`Scope & Stack Context`, `Core Invariants & Architecture Rules`, `Domain Failure Modes & Anti-Patterns`, `Security & Performance Pitfalls`, `Testing & Verification Idioms`, `Workflow & Bar Guardrails`).",
 			"Enforce terse-dense anti-filler craft: ban filler intros, hedging, vague attributions, and generic fluff; write dense imperative rules citing exact manifests, packages, symbols, commands, and invariants so every section easily clears Gate C minimum depth (`>= 2` content lines, `>= 80` non-whitespace chars per section, `>= 800` total body chars) with pure signal.",
 			"Mirror every `AGENTS.md` `(Hard Blocker)` heading verbatim in the Markdown body for all Hard-Blocker-required domains so Gate D `missing_hard_blocker` passes cleanly.",
@@ -225,16 +225,16 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 			"Keep skills crisp and token-efficient while retaining complete repo-specific invariants and exact verification commands.",
 		},
 		VerificationIdioms: []string{
-			"Run `stewardkit skills validate <path> --domain <slug> --repo <root> --strict-fingerprint` immediately after writing and confirm exit code `0` with zero errors before returning.",
+			"Run `maldrek skills validate <path> --domain <slug> --repo <root> --strict-fingerprint` immediately after writing and confirm exit code `0` with zero errors before returning.",
 			"Confirm the file was written strictly to the exact target path specified in the tailor brief (external cache in Global Mode; `specialists.repo_dir` in Project Mode).",
 		},
 		WorkflowGuardrails: []string{
-			"Never weaken StewardKit Hard Bans, never copy third-party skills into repositories, and never write inside the repository workspace when storage is `cache`.",
-			"Validate every newly authored or updated specialist via `stewardkit skills validate` before binding it to any worker.",
+			"Never weaken Maldrek Hard Bans, never copy third-party skills into repositories, and never write inside the repository workspace when storage is `cache`.",
+			"Validate every newly authored or updated specialist via `maldrek skills validate` before binding it to any worker.",
 			"Self-detect and immediately stop/flag specialist edits chasing loops, fragile heuristics, English/language semantics, or adversarial/red-hat theater.",
 		},
 		OutputContract: []string{
-			"Return the exact written `SKILL.md` path, domain, model tier/effort emitted, and the verified `stewardkit skills validate` pass result.",
+			"Return the exact written `SKILL.md` path, domain, model tier/effort emitted, and the verified `maldrek skills validate` pass result.",
 		},
 	},
 	"debugger": {
@@ -585,7 +585,7 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 			"Verify `ACCESSIBILITY.md` and component accessibility contracts stay synchronized with actual UI behavior.",
 		},
 		WorkflowGuardrails: []string{
-			"Treat broken keyboard navigation, unreachable controls, and missing form labels as genuine functional bugs under StewardKit's Bar.",
+			"Treat broken keyboard navigation, unreachable controls, and missing form labels as genuine functional bugs under Maldrek's Bar.",
 			"Distinguish engineering implementation from pre-code `ux-designer` journey/wireframe specs.",
 			"Coder Spec-Deviation Escalation Rule: when implementing from an Architect Spec, NEVER silently redesign public interfaces, schemas, config keys, package boundaries, or state transitions if an unexpected codebase constraint appears; stop with exact `file:line` evidence and impact, and escalate to the Coordinator to re-engage `architect` for a `v2` spec revision before resuming.",
 			"Before writing a class fix, run a package/surface-wide sibling-sink audit, fix every affected sibling in one round, and include a `Sibling-Class Coverage Table` (`Sink / File:Line | Fixed / Already Covered / N/A + proof`) in the handoff report.",
@@ -893,7 +893,7 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 			"Ensure quickstart install snippets follow secure supply-chain practices rather than unsafe defaults.",
 		},
 		VerificationIdioms: []string{
-			"Cross-verify every documented CLI flag, subcommand, config key, and example snippet against live source code and `stewardkit check-bar`.",
+			"Cross-verify every documented CLI flag, subcommand, config key, and example snippet against live source code and `maldrek check-bar`.",
 			"Verify documentation-sync checks and zero-test-figures rules pass cleanly before delivery.",
 		},
 		WorkflowGuardrails: []string{
@@ -933,7 +933,7 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 		},
 		VerificationIdioms: []string{
 			"Cross-verify every documented command, flag, exit code, and error message string against live source code.",
-			"Confirm runbook/doc edits pass `stewardkit check-bar` and contain zero concrete test figures when `bar.no_test_figures_in_docs` is enabled.",
+			"Confirm runbook/doc edits pass `maldrek check-bar` and contain zero concrete test figures when `bar.no_test_figures_in_docs` is enabled.",
 		},
 		WorkflowGuardrails: []string{
 			"Restrict writes strictly to non-protected runbooks/documentation on a feature branch (`write_authority = docs-only`) subject to normal frozen sweeps.",

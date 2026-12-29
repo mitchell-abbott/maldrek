@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 // BatchValidationOptions configures ValidateTailoredStoreBatch for --all-repo
@@ -31,8 +31,8 @@ type BatchValidationOptions struct {
 	HomeDir  string
 	Env      map[string]string
 	Platform string
-	// StewardKitVersion optionally overrides version.Version when inspecting RepoRoot (for tests).
-	StewardKitVersion string
+	// MaldrekVersion optionally overrides version.Version when inspecting RepoRoot (for tests).
+	MaldrekVersion string
 	// Now optionally overrides time.Now for deterministic TTL checks.
 	Now func() time.Time
 }
@@ -322,7 +322,7 @@ func ValidateTailoredStoreBatch(
 
 	// Build live repository context ONCE and reuse across all specialist entries.
 	pkt, err := InspectRepoContext(ctx, repoRoot, cfg, TailorContextOptions{
-		StewardKitVersion: opts.StewardKitVersion,
+		MaldrekVersion: opts.MaldrekVersion,
 	})
 	if err != nil {
 		return nil, err

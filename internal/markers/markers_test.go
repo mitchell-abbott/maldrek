@@ -6,7 +6,7 @@ import (
 	"testing"
 	"unicode"
 
-	"github.com/mitchell-abbott/stewardkit/internal/markers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/markers"
 )
 
 func TestUpsertCreatesNewBlockWhenExistingIsEmpty(t *testing.T) {
@@ -306,7 +306,7 @@ func TestMarkersIgnoreInlineProseAndFencedCodeBlocks(t *testing.T) {
 	t.Parallel()
 
 	proseAndFences := "# Repo Docs\n\n" +
-		"StewardKit wraps blocks between `" + markers.StartMarker + "` and `" + markers.EndMarker + "` inline.\n\n" +
+		"Maldrek wraps blocks between `" + markers.StartMarker + "` and `" + markers.EndMarker + "` inline.\n\n" +
 		"```markdown\n" +
 		markers.StartMarker + "\n" +
 		"example inside backtick fence\n" +

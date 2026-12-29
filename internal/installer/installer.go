@@ -1,4 +1,4 @@
-// Package installer implements StewardKit's repository initialization (`init`),
+// Package installer implements Maldrek's repository initialization (`init`),
 // managed instruction synchronization (`sync`), live drift checking, `.gitignore` /
 // `.gitattributes` helpers, and global multi-harness installation (`install-global`).
 package installer
@@ -14,10 +14,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 const (
@@ -26,13 +26,13 @@ const (
 	MaxManagedFileBytes int64 = 4 << 20
 )
 
-// ManagedSkillNames lists the canonical bundled StewardKit workflow skills.
+// ManagedSkillNames lists the canonical bundled Maldrek workflow skills.
 var ManagedSkillNames = []string{
-	"steward-init",
-	"steward-orchestrate",
-	"steward-sweep",
-	"steward-intent-bar",
-	"steward-simplify",
+	"maldrek-init",
+	"maldrek-orchestrate",
+	"maldrek-sweep",
+	"maldrek-intent-bar",
+	"maldrek-simplify",
 }
 
 var (
@@ -124,9 +124,68 @@ type SyncReport struct {
 	ConfigBackfillDetail    string
 	ConfigBackfillChanges   []string
 	CanonicalRules          *CanonicalRulesResult
+	LegacyMigrations        []LegacyRepoMigrationAction `json:"legacy_migrations,omitempty"`
 }
 
-// HasDrift reports whether any managed file is drifted or errored, or any sync error occurred.
+// MarshalJSON serializes SyncReport with SetEscapeHTML(false), non-nil slices,
+// and mandatory defense-in-depth secret redaction across string fields.
+func (r SyncReport) MarshalJSON() ([]byte, error) {
+	type syncReportAlias SyncReport
+	out := syncReportAlias(r)
+	out.RepoRoot = prescreens.RedactSecretsInText(out.RepoRoot)
+	out.HarnessesBackfillDetail = prescreens.RedactSecretsInText(out.HarnessesBackfillDetail)
+	out.ConfigBackfillDetail = prescreens.RedactSecretsInText(out.ConfigBackfillDetail)
+	if out.Results == nil {
+		out.Results = []FileSyncResult{}
+	}
+	if out.Errors == nil {
+		out.Errors = []string{}
+	} else {
+		redacted := make([]string, len(out.Errors))
+		for i, s := range out.Errors {
+			redacted[i] = prescreens.RedactSecretsInText(s)
+		}
+		out.Errors = redacted
+	}
+	if out.Scaffolded == nil {
+		out.Scaffolded = []string{}
+	} else {
+		redacted := make([]string, len(out.Scaffolded))
+		for i, s := range out.Scaffolded {
+			redacted[i] = prescreens.RedactSecretsInText(s)
+		}
+		out.Scaffolded = redacted
+	}
+	if out.ConfigBackfillChanges == nil {
+		out.ConfigBackfillChanges = []string{}
+	} else {
+		redacted := make([]string, len(out.ConfigBackfillChanges))
+		for i, s := range out.ConfigBackfillChanges {
+			redacted[i] = prescreens.RedactSecretsInText(s)
+		}
+		out.ConfigBackfillChanges = redacted
+	}
+	if out.GitignoreStatus != nil {
+		s := prescreens.RedactSecretsInText(*out.GitignoreStatus)
+		out.GitignoreStatus = &s
+	}
+	if out.GitattributesStatus != nil {
+		s := prescreens.RedactSecretsInText(*out.GitattributesStatus)
+		out.GitattributesStatus = &s
+	}
+	if out.HarnessesBackfill != nil {
+		s := prescreens.RedactSecretsInText(*out.HarnessesBackfill)
+		out.HarnessesBackfill = &s
+	}
+	if out.ConfigBackfill != nil {
+		s := prescreens.RedactSecretsInText(*out.ConfigBackfill)
+		out.ConfigBackfill = &s
+	}
+	return prescreens.MarshalJSONNoEscape(out)
+}
+
+// HasDrift reports whether any managed file is drifted or errored, any legacy
+// migration drift was detected, or any sync error occurred.
 func (r *SyncReport) HasDrift() bool {
 	if r == nil {
 		return false
@@ -136,6 +195,11 @@ func (r *SyncReport) HasDrift() bool {
 	}
 	for _, res := range r.Results {
 		if res.Status == "drift" || res.Status == "error" {
+			return true
+		}
+	}
+	for _, m := range r.LegacyMigrations {
+		if m.Action == "drift" {
 			return true
 		}
 	}
@@ -213,8 +277,8 @@ func NormalizeHarnesses(raw []string) ([]string, error) {
 	return out, nil
 }
 
-// IsKitRoot reports whether candidate is a valid on-disk stewardkit root containing
-// plugin.json (with name == "stewardkit"), .claude-plugin/plugin.json,
+// IsKitRoot reports whether candidate is a valid on-disk maldrek root containing
+// plugin.json (with name == "maldrek"), .claude-plugin/plugin.json,
 // rules/AGENTS.md, and a skills/ directory without escaping symlinks.
 func IsKitRoot(candidate string) bool {
 	if candidate == "" {
@@ -255,8 +319,8 @@ func IsKitRoot(candidate string) bool {
 	return ok && name == harnesses.KitPluginName
 }
 
-// FindKitRoot locates an on-disk stewardkit root directory using search order:
-//  1. Explicit STEWARDKIT_ROOT env var (if lookupEnv returns non-empty)
+// FindKitRoot locates an on-disk maldrek root directory using search order:
+//  1. Explicit MALDREK_ROOT env var (falling back to STEWARDKIT_ROOT if unset)
 //  2. Explicit start directory and its ancestors
 //  3. Current executable directory and its ancestors
 func FindKitRoot(start string, lookupEnv func(string) string) (string, error) {
@@ -291,8 +355,12 @@ func FindKitRoot(start string, lookupEnv func(string) string) (string, error) {
 		return nil
 	}
 
-	if envRoot := strings.TrimSpace(lookupEnv("STEWARDKIT_ROOT")); envRoot != "" {
+	if envRoot := strings.TrimSpace(lookupEnv("MALDREK_ROOT")); envRoot != "" {
 		if err := addCandidate(envRoot, false); err != nil {
+			return "", err
+		}
+	} else if legacyRoot := strings.TrimSpace(lookupEnv("STEWARDKIT_ROOT")); legacyRoot != "" {
+		if err := addCandidate(legacyRoot, false); err != nil {
 			return "", err
 		}
 	}
@@ -320,9 +388,9 @@ func FindKitRoot(start string, lookupEnv func(string) string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf(
-		"%w: could not locate stewardkit root (expected plugin.json, "+
+		"%w: could not locate maldrek root (expected plugin.json, "+
 			".claude-plugin/plugin.json, rules/AGENTS.md, and skills/ directory). "+
-			"Pass --kit-root or set STEWARDKIT_ROOT",
+			"Pass --kit-root or set MALDREK_ROOT",
 		fs.ErrNotExist,
 	)
 }

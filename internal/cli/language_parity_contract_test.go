@@ -10,15 +10,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checkbar"
-	"github.com/mitchell-abbott/stewardkit/internal/detect"
-	"github.com/mitchell-abbott/stewardkit/internal/findings"
-	"github.com/mitchell-abbott/stewardkit/internal/perfspecs"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/simplify"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
-	"github.com/mitchell-abbott/stewardkit/internal/sweepprep"
-	"github.com/mitchell-abbott/stewardkit/internal/testparsers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checkbar"
+	"github.com/mitchell-abbott/maldrek/v3/internal/detect"
+	"github.com/mitchell-abbott/maldrek/v3/internal/findings"
+	"github.com/mitchell-abbott/maldrek/v3/internal/perfspecs"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/simplify"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepprep"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testparsers"
 )
 
 func lpcBuildDiff(relPath string, addedLines ...string) string {

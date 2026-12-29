@@ -14,14 +14,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/installer"
-	"github.com/mitchell-abbott/stewardkit/internal/nits"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/testutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
+	"github.com/mitchell-abbott/maldrek/v3/internal/nits"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func strPtr(s string) *string { return &s }
@@ -165,7 +165,7 @@ func setupSymlinkedExternalStateAncestor(t *testing.T, tmp, repoName, outsideNam
 	if err := os.MkdirAll(base, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	createSymlinkOrSkip(t, outsideDir, filepath.Join(base, "stewardkit"))
+	createSymlinkOrSkip(t, outsideDir, filepath.Join(base, "maldrek"))
 	return repoDir, outsideDir, symHome
 }
 
@@ -971,8 +971,8 @@ func TestFindingsGlobalModesLightProfileDisabledAndSecurityGuards(t *testing.T) 
 		}
 		for _, dirPath := range []string{
 			stateBase,
-			filepath.Join(stateBase, "stewardkit"),
-			filepath.Join(stateBase, "stewardkit", "repos"),
+			filepath.Join(stateBase, "maldrek"),
+			filepath.Join(stateBase, "maldrek", "repos"),
 			extDir,
 		} {
 			info, statErr := os.Stat(dirPath)
@@ -1175,30 +1175,30 @@ func TestFindingsSymlinkAndJunctionGuards(t *testing.T) {
 		t.Fatalf("expected ConfigError(symlink), got %v", err)
 	}
 
-	// 3. Symlinked intermediate ancestors in Global external state (`stewardkit` and `stewardkit/repos`) fail closed.
+	// 3. Symlinked intermediate ancestors in Global external state (`maldrek` and `maldrek/repos`) fail closed.
 	chatRepo, outsideExt, symHome1 := setupSymlinkedExternalStateAncestor(t, tmp, "global_repo", "outside_ext_findings", "sym_ext_home_1")
 
 	_, err = RecordFinding(ctx, chatRepo, RecordOptions{
 		FindingID: "EXT-SYM-1",
 		Status:    "Open",
-		Summary:   "No escape via stewardkit symlink",
+		Summary:   "No escape via maldrek symlink",
 		Branch:    strPtr("feat/ext"),
 		HomeDir:   symHome1,
 		Now:       &fixedNow,
 	})
 	var fe *FindingsError
 	if !errors.As(err, &fe) || !strings.Contains(strings.ToLower(err.Error()), "symlink") {
-		t.Fatalf("expected FindingsError(symlink) for stewardkit symlink, got %v", err)
+		t.Fatalf("expected FindingsError(symlink) for maldrek symlink, got %v", err)
 	}
 	if entries, _ := os.ReadDir(outsideExt); len(entries) != 0 {
 		t.Fatalf("symlink escape wrote outside: %v", entries)
 	}
 
 	symHome2, base2 := newExternalStateHome(t, tmp, "sym_ext_home_2")
-	if err := os.MkdirAll(filepath.Join(base2, "stewardkit"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(base2, "maldrek"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	createSymlinkOrSkip(t, outsideExt, filepath.Join(base2, "stewardkit", "repos"))
+	createSymlinkOrSkip(t, outsideExt, filepath.Join(base2, "maldrek", "repos"))
 
 	_, err = RecordFinding(ctx, chatRepo, RecordOptions{
 		FindingID: "EXT-SYM-2",
@@ -2152,7 +2152,7 @@ func TestListFindingsSymlinkAndJunctionRefusal(t *testing.T) {
 		t.Fatalf("expected ConfigError(containment) for dangling symlink, got %v", err)
 	}
 
-	// 3. Global external mode refuses symlinked ancestor directory (`stewardkit`) and symlinked leaf `findings.md`.
+	// 3. Global external mode refuses symlinked ancestor directory (`maldrek`) and symlinked leaf `findings.md`.
 	extRepo, _, symHomeAncestor := setupSymlinkedExternalStateAncestor(t, tmp, "ext_sym_repo", "outside_ext_dir", "sym_ext_ancestor_home")
 
 	var fe *FindingsError

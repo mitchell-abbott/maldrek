@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/testutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func TestSharedR2LanguageAdapterSourceHooks(t *testing.T) {

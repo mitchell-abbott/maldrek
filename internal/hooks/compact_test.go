@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/mdutil"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
-	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/mdutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 )
 
 func seedVerifiedCompactReceipt(
@@ -419,7 +419,7 @@ func TestHooksCompactReminderHardeningRegressions(t *testing.T) {
 		}
 
 		// 2. Project Mode repo: direct Go call from <projRepo>/sub loads root
-		//    .stewardkit.toml and resolves root freeze, receipt, and findings.
+		//    .maldrek.toml and resolves root freeze, receipt, and findings.
 		projRepo, projHome, projEnv := initTestGitRepo(t, minimalProjectTOML)
 		runTestGit(t, projRepo, "checkout", "-b", "feat/project-subdir")
 		projSub := filepath.Join(projRepo, "sub")
@@ -460,7 +460,7 @@ func TestHooksCompactReminderHardeningRegressions(t *testing.T) {
 			t.Fatalf("BuildCompactReminder(projSub) mode/ok = (%q, %v), want (%q, true)", projRem.Mode, projRem.OK, config.ModeProject)
 		}
 		if projRem.OrchestrationMode != "subagents" {
-			t.Errorf("BuildCompactReminder(projSub) OrchestrationMode = %q, want %q (from root .stewardkit.toml)", projRem.OrchestrationMode, "subagents")
+			t.Errorf("BuildCompactReminder(projSub) OrchestrationMode = %q, want %q (from root .maldrek.toml)", projRem.OrchestrationMode, "subagents")
 		}
 		if !projRem.FreezeActive {
 			t.Errorf("BuildCompactReminder(projSub) FreezeActive = false, want true")
@@ -508,7 +508,7 @@ func TestHooksCompactReminderHardeningRegressions(t *testing.T) {
 			t.Errorf("FormatCompactReminderOutput(non-git, cline) = (%s, %v), want {\"cancel\":false}", string(clineWire), err)
 		}
 
-		// A git repo without .stewardkit.toml (Global Mode) still emits a non-empty reminder.
+		// A git repo without .maldrek.toml (Global Mode) still emits a non-empty reminder.
 		gitGlobalRepo, gitGlobalHome, gitGlobalEnv := initTestGitRepo(t, "")
 		gitRem, err := BuildCompactReminder(ctx, gitGlobalRepo, CompactReminderOptions{
 			Event:   GuardEventSessionStart,
@@ -556,8 +556,8 @@ func TestHooksCompactReminderHardeningRegressions(t *testing.T) {
 		}
 
 		// 3. Temp XDG WITH existing config.toml (and cfg.UserConfigPath set or unset) -> returns empty.
-		ucPath := filepath.Join(xdgTmp, "stewardkit", config.UserConfigFilename)
-		writeTestFile(t, ucPath, "[stewardkit]\nschema_version = 1\n", 0o600)
+		ucPath := filepath.Join(xdgTmp, "maldrek", config.UserConfigFilename)
+		writeTestFile(t, ucPath, "[maldrek]\nschema_version = 1\n", 0o600)
 		if gotExists := collectCompactUserConfigWarnings(&config.Config{}, opts); len(gotExists) != 0 {
 			t.Fatalf("temp XDG with existing config.toml = %v, want empty", gotExists)
 		}
@@ -588,15 +588,15 @@ func TestCompactReminderModelRoutingCoordinatorAndHarnessFilter(t *testing.T) {
 	ctx := context.Background()
 
 	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
-	writeTestFile(t, filepath.Join(repo, ".stewardkit.local.toml"), `[stewardkit.specialists]
+	writeTestFile(t, filepath.Join(repo, ".maldrek.local.toml"), `[maldrek.specialists]
 model_routing = "recommended"
 coordinator_model_routing = "auto"
 
-[stewardkit.specialists.tier_map.antigravity]
+[maldrek.specialists.tier_map.antigravity]
 standard = "Gemini Helium (Medium)"
 flagship = "Gemini Neon (High)"
 
-[stewardkit.specialists.tier_map.claude]
+[maldrek.specialists.tier_map.claude]
 standard = "sonnet"
 flagship = "opus"
 `, 0o644)
@@ -617,7 +617,7 @@ generated_at: "2026-12-23T12:00:00Z"
 
 ## Scope & Stack Context
 
-- Primary repo anchor: .stewardkit.toml and docs/intent.md governing workflow orchestration and delegation boundaries.
+- Primary repo anchor: .maldrek.toml and docs/intent.md governing workflow orchestration and delegation boundaries.
 - Enforce deterministic behavior across light, standard, and strict profiles plus auto, subagents, and single-agent modes.
 
 ## Core Invariants & Architecture Rules
@@ -645,7 +645,7 @@ generated_at: "2026-12-23T12:00:00Z"
 - Uphold StewardKit Hard Bans, the 7-item Bar, and bar.protected_files without weakening safety guards.
 - Route non-Bar style polish to docs/nits/ and keep concrete test figures out of Markdown documentation.
 `
-	writeTestFile(t, filepath.Join(repo, ".stewardkit", "specialists", "coordinator", "SKILL.md"), validCoordSkill, 0o644)
+	writeTestFile(t, filepath.Join(repo, ".maldrek", "specialists", "coordinator", "SKILL.md"), validCoordSkill, 0o644)
 
 	// 1. Routine reminder includes coordinator skill path, routing policy, and filtered tier_map.
 	rem, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
@@ -661,8 +661,8 @@ generated_at: "2026-12-23T12:00:00Z"
 	if !rem.OK || rem.ModelRouting != "recommended" || rem.CoordinatorModelRouting != "auto" {
 		t.Fatalf("unexpected routing fields: %+v", rem)
 	}
-	if rem.CoordinatorSkillPath != ".stewardkit/specialists/coordinator/SKILL.md" {
-		t.Errorf("CoordinatorSkillPath = %q, want .stewardkit/specialists/coordinator/SKILL.md", rem.CoordinatorSkillPath)
+	if rem.CoordinatorSkillPath != ".maldrek/specialists/coordinator/SKILL.md" {
+		t.Errorf("CoordinatorSkillPath = %q, want .maldrek/specialists/coordinator/SKILL.md", rem.CoordinatorSkillPath)
 	}
 	if rem.CoordinatorRecommendation == nil || rem.CoordinatorRecommendation.Phase != "routine" || rem.CoordinatorRecommendation.Tier != "standard" {
 		t.Errorf("expected routine/standard coordinator recommendation, got %+v", rem.CoordinatorRecommendation)
@@ -677,7 +677,7 @@ generated_at: "2026-12-23T12:00:00Z"
 		"### Model Routing & Coordinator State",
 		"model_routing=`recommended`",
 		"coordinator_model_routing=`auto`",
-		".stewardkit/specialists/coordinator/SKILL.md",
+		".maldrek/specialists/coordinator/SKILL.md",
 		"Zero-Memory Delegation",
 		"coordinator model/effort self-recommendation before starting tasks/phase shifts",
 		"report each launched subagent/`/swarm` worker's domain and model/effort/tier",
@@ -772,7 +772,7 @@ func TestCompactReminderCoordinatorFailClosed(t *testing.T) {
 			"---\n\n" +
 			"# Coordinator Specialist\n\n" +
 			"## Scope & Stack Context\n\n" +
-			"- Primary repo anchor: .stewardkit.toml and docs/intent.md governing workflow orchestration and delegation boundaries.\n" +
+			"- Primary repo anchor: .maldrek.toml and docs/intent.md governing workflow orchestration and delegation boundaries.\n" +
 			"- Enforce deterministic behavior across light, standard, and strict profiles plus auto, subagents, and single-agent modes.\n\n" +
 			"## Core Invariants & Architecture Rules\n\n" +
 			"- Enforce strict fail-closed validation at every trust boundary and preserve backwards-compatible wire schemas.\n" +
@@ -791,7 +791,7 @@ func TestCompactReminderCoordinatorFailClosed(t *testing.T) {
 			"- Route non-Bar style polish to docs/nits/ and keep concrete test figures out of Markdown documentation.\n"
 	}
 
-	coordPath := filepath.Join(repo, ".stewardkit", "specialists", "coordinator", "SKILL.md")
+	coordPath := filepath.Join(repo, ".maldrek", "specialists", "coordinator", "SKILL.md")
 	cases := []struct {
 		name    string
 		setup   func(t *testing.T)
@@ -836,9 +836,9 @@ func TestCompactReminderCoordinatorFailClosed(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_ = os.RemoveAll(filepath.Join(repo, ".stewardkit", "specialists"))
+			_ = os.RemoveAll(filepath.Join(repo, ".maldrek", "specialists"))
 			tc.setup(t)
-			t.Cleanup(func() { _ = os.RemoveAll(filepath.Join(repo, ".stewardkit", "specialists")) })
+			t.Cleanup(func() { _ = os.RemoveAll(filepath.Join(repo, ".maldrek", "specialists")) })
 
 			var loadCfg *config.Config
 			if tc.enforce {
@@ -976,7 +976,7 @@ func TestBatch2ACompactReminderProfileActionsAndHints(t *testing.T) {
 			if !strings.Contains(res.ReminderMarkdown, "**Coordinator Action:**") || !strings.Contains(res.ReminderMarkdown, tc.wantAction) {
 				t.Errorf("%s: missing expected Coordinator Action %q:\n%s", tc.profile, tc.wantAction, res.ReminderMarkdown)
 			}
-			if !strings.Contains(res.ReminderMarkdown, "stewardkit user-config set-tier --harness <id> --tier <tier> --model <model>") {
+			if !strings.Contains(res.ReminderMarkdown, "maldrek user-config set-tier --harness <id> --tier <tier> --model <model>") {
 				t.Errorf("%s: expected optional tier_map hint with valid flag syntax when unconfigured:\n%s", tc.profile, res.ReminderMarkdown)
 			}
 			hasCoordHint := strings.Contains(res.ReminderMarkdown, "Optional Coordinator Skill Hint")
@@ -988,7 +988,7 @@ func TestBatch2ACompactReminderProfileActionsAndHints(t *testing.T) {
 
 	// Configured tier_map emits Coordinator Tier Map Models and omits the tier_map onboarding hint.
 	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
-	writeTestFile(t, filepath.Join(repo, ".stewardkit.local.toml"), `[stewardkit.specialists.tier_map.claude]
+	writeTestFile(t, filepath.Join(repo, ".maldrek.local.toml"), `[maldrek.specialists.tier_map.claude]
 standard = "sonnet"
 flagship = "opus"
 `, 0o644)
@@ -1194,7 +1194,7 @@ func TestCompactReminder_CoordinatorModelRoutingActionMatrix(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.routing+"_"+tc.profile, func(t *testing.T) {
 			toml := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "`+tc.profile+`"`, 1) +
-				"\n[stewardkit.specialists]\ncoordinator_model_routing = \"" + tc.routing + "\"\n"
+				"\n[maldrek.specialists]\ncoordinator_model_routing = \"" + tc.routing + "\"\n"
 			repo, home, env := initTestGitRepo(t, toml)
 			res, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
 				Event:   GuardEventSessionStart,
@@ -1234,17 +1234,17 @@ func TestCompactReminder_CoordinatorModelRoutingActionMatrix(t *testing.T) {
 
 	t.Run("I7E_2_CoordinatorModelRoutingOffPreservesHardBan4CitationAndTierMap", func(t *testing.T) {
 		toml := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
-			"\n[stewardkit.specialists]\ncoordinator_model_routing = \"off\"\n"
+			"\n[maldrek.specialists]\ncoordinator_model_routing = \"off\"\n"
 		repo, home, env := initTestGitRepo(t, toml)
-		writeTestFile(t, filepath.Join(repo, ".stewardkit", "specialists", "coordinator", "SKILL.md"),
+		writeTestFile(t, filepath.Join(repo, ".maldrek", "specialists", "coordinator", "SKILL.md"),
 			makeValidGuardSpecialistSkill("coordinator", "stewardkit-tailored-coordinator", "flagship", "high"), 0o644)
 		ucPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home, Env: env})
 		if err != nil {
 			t.Fatalf("config.UserConfigPath: %v", err)
 		}
-		writeTestFile(t, ucPath, `[stewardkit]
+		writeTestFile(t, ucPath, `[maldrek]
 schema_version = 1
-[stewardkit.specialists.tier_map.claude]
+[maldrek.specialists.tier_map.claude]
 lightweight = ["haiku"]
 standard = ["sonnet"]
 frontier = ["opus"]
@@ -1279,7 +1279,7 @@ flagship = ["opus-max"]
 				t.Errorf("ReminderMarkdown unexpectedly contained %q:\n%s", bad, res.ReminderMarkdown)
 			}
 		}
-		wantCoordPath := ".stewardkit/specialists/coordinator/SKILL.md"
+		wantCoordPath := ".maldrek/specialists/coordinator/SKILL.md"
 		wantCiteLine := "- **Coordinator Skill:** `" + wantCoordPath + "` — re-cite `Loaded skill: stewardkit-tailored-coordinator (" + wantCoordPath + ") [tailored]`"
 		if !strings.Contains(res.ReminderMarkdown, wantCiteLine) {
 			t.Errorf("missing Hard Ban #4 Coordinator Skill citation line:\nwant: %s\ngot:\n%s", wantCiteLine, res.ReminderMarkdown)
@@ -1594,7 +1594,7 @@ func TestBuildCompactReminder_ArchitectSpecReinjection(t *testing.T) {
 		if remAuto.ArchitectSpec == nil || remAuto.ArchitectSpec.Present {
 			t.Fatalf("expected ArchitectSpec.Present=false, got %+v", remAuto.ArchitectSpec)
 		}
-		if !strings.Contains(remAuto.ReminderMarkdown, "stewardkit spec save --file <scratchpad>") {
+		if !strings.Contains(remAuto.ReminderMarkdown, "maldrek spec save --file <scratchpad>") {
 			t.Errorf("expected 1-line spec save hint when architect_handoff=auto:\n%s", remAuto.ReminderMarkdown)
 		}
 
@@ -1789,7 +1789,7 @@ func TestBuildCompactReminder_ArchitectSpecReinjection(t *testing.T) {
 			"5. **Whole-class sibling sweep:**",
 			"### Standing Guardrails",
 			"require_specialist_skills = true",
-			"stewardkit user-config init",
+			"maldrek user-config init",
 		} {
 			if !strings.Contains(md, want) {
 				t.Errorf("compact reminder missing %q:\n%s", want, md)
@@ -1806,8 +1806,8 @@ func TestBuildCompactReminder_ArchitectSpecReinjection(t *testing.T) {
 	t.Run("I7H_1_DetachedHEADSkipsBranchSpecAndFindingsLookup", func(t *testing.T) {
 		ctx := context.Background()
 		tomlCfg := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
-			"\n[stewardkit.docs]\nfindings = \"docs/findings\"\n" +
-			"\n[stewardkit.specialists]\narchitect_handoff = \"auto\"\n"
+			"\n[maldrek.docs]\nfindings = \"docs/findings\"\n" +
+			"\n[maldrek.specialists]\narchitect_handoff = \"auto\"\n"
 		repo, home, env := initTestGitRepo(t, tomlCfg)
 		// Create a second commit so we can detach HEAD cleanly.
 		writeTestFile(t, filepath.Join(repo, "file.txt"), "hello\n", 0o644)
@@ -1891,7 +1891,7 @@ func TestCompactReminderCoordinatorHintConfigDriven(t *testing.T) {
 	ctx := context.Background()
 	// light profile with coordinator_ack_pause = "escalated" emits Optional Coordinator Skill Hint.
 	lightTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "light"`, 1) +
-		"\n[stewardkit.specialists]\ncoordinator_ack_pause = \"escalated\"\n"
+		"\n[maldrek.specialists]\ncoordinator_ack_pause = \"escalated\"\n"
 	repo, home, env := initTestGitRepo(t, lightTOML)
 	res, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
 		Event:   GuardEventSessionStart,
@@ -1907,7 +1907,7 @@ func TestCompactReminderCoordinatorHintConfigDriven(t *testing.T) {
 
 	// strict profile with coordinator_ack_pause = "off" and no workflow suppresses the hint.
 	strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
-		"\n[stewardkit.specialists]\ncoordinator_ack_pause = \"off\"\n"
+		"\n[maldrek.specialists]\ncoordinator_ack_pause = \"off\"\n"
 	repo2, home2, env2 := initTestGitRepo(t, strictTOML)
 	res2, err := BuildCompactReminder(ctx, repo2, CompactReminderOptions{
 		Event:   GuardEventSessionStart,
@@ -1930,16 +1930,16 @@ func TestCompactReminderCoordinatorHonorsTierMapAndStrictEnforcement(t *testing.
 	runTestGit(t, repo, "checkout", "-b", "feat/coord-tiermap-override")
 
 	localTOML := `
-[stewardkit.specialists]
+[maldrek.specialists]
 model_routing = "recommended"
 coordinator_model_routing = "advisory"
 coordinator_ack_pause = "escalated"
 model_floor_enforcement = "advisory"
 
-[stewardkit.workflow]
+[maldrek.workflow]
 state_machine = "advisory"
 
-[stewardkit.specialists.tier_map.antigravity.domains]
+[maldrek.specialists.tier_map.antigravity.domains]
 coordinator = "Custom Coordinator Model"
 `
 	writeTestFile(t, filepath.Join(repo, config.LocalConfigFilename), localTOML, 0o644)
@@ -2089,7 +2089,7 @@ func TestCompactReminderLockedBaseRefAndUnresolvableFallback(t *testing.T) {
 func TestCompactReminderStateMachineOffAndCaseInsensitiveHEAD(t *testing.T) {
 	ctx := context.Background()
 	toml := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
-		"\n[stewardkit.workflow]\nstate_machine = \"off\"\n"
+		"\n[maldrek.workflow]\nstate_machine = \"off\"\n"
 	repo, home, env := initTestGitRepo(t, toml)
 	runTestGit(t, repo, "checkout", "-b", "feat/wf-off-compact")
 
@@ -2147,7 +2147,7 @@ func TestCompactReminderStateMachineOffAndCaseInsensitiveHEAD(t *testing.T) {
 		ReceiptStatus:     ReceiptStatusMissing,
 		Branch:            "head",
 		HeadSHA:           "abc1234",
-	}, nil, "", nil, "off")
+	}, nil, "", nil, "off", false)
 	if !strings.Contains(md, "(detached)") {
 		t.Fatalf("expected lowercase branch %q to render as (detached), got:\n%s", "head", md)
 	}

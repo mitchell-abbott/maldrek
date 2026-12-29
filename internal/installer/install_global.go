@@ -17,13 +17,13 @@ import (
 	"strings"
 	"syscall"
 
-	stewardkit "github.com/mitchell-abbott/stewardkit"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/markers"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/templates"
+	maldrek "github.com/mitchell-abbott/maldrek/v3"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/markers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/templates"
 )
 
 const (
@@ -1015,6 +1015,9 @@ func resolveGlobalInstallEnv(opts InstallGlobalOptions) (*globalInstallEnv, erro
 
 	explicitKitRoot := strings.TrimSpace(opts.KitRoot)
 	if explicitKitRoot == "" {
+		explicitKitRoot = strings.TrimSpace(lookupEnv("MALDREK_ROOT"))
+	}
+	if explicitKitRoot == "" {
 		explicitKitRoot = strings.TrimSpace(lookupEnv("STEWARDKIT_ROOT"))
 	}
 
@@ -1037,7 +1040,7 @@ func collectManagedUninstallSkills(env *globalInstallEnv) ([]string, error) {
 	for _, name := range ManagedSkillNames {
 		managedSet[name] = true
 	}
-	if embSkills, err := discoverEmbeddedKitSkills(stewardkit.KitAssets); err == nil {
+	if embSkills, err := discoverEmbeddedKitSkills(maldrek.KitAssets); err == nil {
 		for _, name := range embSkills {
 			managedSet[name] = true
 		}
@@ -1053,7 +1056,7 @@ func collectManagedUninstallSkills(env *globalInstallEnv) ([]string, error) {
 		}
 		if !IsKitRoot(resolvedKit) {
 			return nil, fmt.Errorf(
-				"%w: kit_root %s is not a valid stewardkit root (expected plugin.json, .claude-plugin/plugin.json, rules/AGENTS.md, and skills/ directory)",
+				"%w: kit_root %s is not a valid maldrek root (expected plugin.json, .claude-plugin/plugin.json, rules/AGENTS.md, and skills/ directory)",
 				fs.ErrNotExist,
 				resolvedKit,
 			)
@@ -1194,7 +1197,7 @@ func runGlobalUninstall(env *globalInstallEnv, opts InstallGlobalOptions) ([]Ins
 			Harness: "auto",
 			Action:  "skip",
 			Target:  env.home,
-			Detail:  "no stewardkit global installation found",
+			Detail:  "no maldrek global installation found",
 		}}, nil
 	}
 
@@ -1241,8 +1244,8 @@ func resolveGlobalKitSource(env *globalInstallEnv) (*globalKitSource, error) {
 		kitPath, err := FindKitRoot("", env.lookupEnv)
 		if err != nil {
 			return nil, fmt.Errorf(
-				"%w: --mode symlink requires a real on-disk stewardkit root "+
-					"(pass --kit-root, set STEWARDKIT_ROOT, or use --mode copy)",
+				"%w: --mode symlink requires a real on-disk maldrek root "+
+					"(pass --kit-root, set MALDREK_ROOT, or use --mode copy)",
 				fs.ErrNotExist,
 			)
 		}
@@ -1262,9 +1265,9 @@ func resolveGlobalKitSource(env *globalInstallEnv) (*globalKitSource, error) {
 
 	default:
 		// --mode copy or --mode auto without explicit on-disk kit root: use embedded KitAssets.
-		skills, err := discoverEmbeddedKitSkills(stewardkit.KitAssets)
+		skills, err := discoverEmbeddedKitSkills(maldrek.KitAssets)
 		if err != nil {
-			return nil, fmt.Errorf("failed reading embedded stewardkit skills: %w", err)
+			return nil, fmt.Errorf("failed reading embedded maldrek skills: %w", err)
 		}
 		if len(skills) == 0 {
 			return nil, fmt.Errorf("%w: no skills with SKILL.md found in embedded assets", fs.ErrNotExist)
@@ -1281,13 +1284,13 @@ func (src *globalKitSource) loadEmbeddedSnapshots() error {
 	if !src.useEmbedded {
 		return nil
 	}
-	pluginSnap, err := snapshotEmbeddedSubtree(stewardkit.KitAssets, "", antigravityPluginAssets)
+	pluginSnap, err := snapshotEmbeddedSubtree(maldrek.KitAssets, "", antigravityPluginAssets)
 	if err != nil {
 		return err
 	}
 	skillSnaps := make(map[string]map[string][]byte, len(src.skillNames))
 	for _, skillName := range src.skillNames {
-		snap, serr := snapshotEmbeddedSubtree(stewardkit.KitAssets, path.Join("skills", skillName), nil)
+		snap, serr := snapshotEmbeddedSubtree(maldrek.KitAssets, path.Join("skills", skillName), nil)
 		if serr != nil {
 			return serr
 		}
@@ -1403,16 +1406,16 @@ func installHarnessArtifacts(
 	return actions, nil
 }
 
-// InstallGlobal installs (or cleanly uninstalls) StewardKit globally across selected harnesses.
+// InstallGlobal installs (or cleanly uninstalls) Maldrek globally across selected harnesses.
 //
-//   - In `--mode copy` (or `--mode auto` without `--kit-root` / `STEWARDKIT_ROOT`): copies directly
-//     from the binary's embedded `stewardkit.KitAssets` (or from the validated on-disk `KitRoot`
+//   - In `--mode copy` (or `--mode auto` without `--kit-root` / `MALDREK_ROOT`): copies directly
+//     from the binary's embedded `maldrek.KitAssets` (or from the validated on-disk `KitRoot`
 //     when explicitly provided).
-//   - In `--mode symlink`: requires a real on-disk kit root (via `--kit-root`, `STEWARDKIT_ROOT`,
+//   - In `--mode symlink`: requires a real on-disk kit root (via `--kit-root`, `MALDREK_ROOT`,
 //     or checkout discovery) and fails cleanly if none is found rather than silently falling back.
 //   - Preserves dotfiles-symlinked parent directories while refusing leaf symlinks on global rules
 //     files and broken/cyclic symlink ancestors.
-//   - Never touches `~/.gemini/config/config.json` or any non-stewardkit user skills.
+//   - Never touches `~/.gemini/config/config.json` or any non-maldrek user skills.
 func InstallGlobal(_ context.Context, opts InstallGlobalOptions) ([]InstallAction, error) {
 	env, err := resolveGlobalInstallEnv(opts)
 	if err != nil {

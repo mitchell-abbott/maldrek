@@ -9,7 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
 )
 
 // All regular expressions are compiled once at package init using Go's linear-time RE2 engine

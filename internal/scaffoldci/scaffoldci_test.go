@@ -18,9 +18,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/version"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/version"
 )
 
 var (
@@ -148,7 +148,7 @@ func assertWorkflowHardened(t *testing.T, wf string) {
 		"checksums.txt",
 		"sha256sum",
 		"--no-same-owner --no-same-permissions",
-		StewardKitRunnerBin,
+		MaldrekRunnerBin,
 	} {
 		if !strings.Contains(wf, want) {
 			t.Errorf("hardened Go-binary workflow missing %q", want)
@@ -214,7 +214,7 @@ func TestScaffoldCIDefaultWorkflowSecurityAndExactStructure(t *testing.T) {
 	assertWorkflowHardened(t, strictText)
 
 	wantStrictLines := []string{
-		"name: StewardKit Checks",
+		"name: Maldrek Checks",
 		"",
 		"on:",
 		"  push:",
@@ -227,11 +227,11 @@ func TestScaffoldCIDefaultWorkflowSecurityAndExactStructure(t *testing.T) {
 		"  contents: read",
 		"",
 		"concurrency:",
-		"  group: stewardkit-ci-${{ github.event.pull_request.number || github.ref }}",
+		"  group: maldrek-ci-${{ github.event.pull_request.number || github.ref }}",
 		"  cancel-in-progress: ${{ github.ref != 'refs/heads/release/next' }}",
 		"",
 		"jobs:",
-		"  stewardkit:",
+		"  maldrek:",
 		"    runs-on: ubuntu-latest",
 		"    timeout-minutes: 10",
 		"    steps:",
@@ -241,23 +241,23 @@ func TestScaffoldCIDefaultWorkflowSecurityAndExactStructure(t *testing.T) {
 		"          persist-credentials: false",
 		"",
 	}
-	wantStrictLines = append(wantStrictLines, renderInstallStewardKitStep("")...)
+	wantStrictLines = append(wantStrictLines, renderInstallMaldrekStep("")...)
 	wantStrictLines = append(wantStrictLines,
 		"",
 		"      - name: Check managed harness sync",
 		"        shell: bash",
 		"        run: |",
-		"          "+StewardKitRunnerBin+" sync --check --json",
+		"          "+MaldrekRunnerBin+" sync --check --json",
 		"",
 		"      - name: Run doctor diagnostics",
 		"        shell: bash",
 		"        run: |",
-		"          "+StewardKitRunnerBin+" doctor --allow-missing-specialists --json",
+		"          "+MaldrekRunnerBin+" doctor --allow-missing-specialists --json",
 		"",
 		"      - name: Check test-doc parity",
 		"        shell: bash",
 		"        run: |",
-		"          "+StewardKitRunnerBin+" check-tests --json",
+		"          "+MaldrekRunnerBin+" check-tests --json",
 	)
 	assertWorkflowMatchesLines(t, "strict CI workflow", strictText, wantStrictLines)
 
@@ -280,10 +280,10 @@ func TestScaffoldCIDefaultWorkflowSecurityAndExactStructure(t *testing.T) {
 	}
 	stdText := string(stdBytes)
 	assertWorkflowHardened(t, stdText)
-	if !strings.Contains(stdText, StewardKitRunnerBin+" check-tests --doc-readers-only --json") {
+	if !strings.Contains(stdText, MaldrekRunnerBin+" check-tests --doc-readers-only --json") {
 		t.Fatalf("expected --doc-readers-only step in standard workflow:\n%s", stdText)
 	}
-	if strings.Contains(stdText, StewardKitRunnerBin+" check-tests --json") {
+	if strings.Contains(stdText, MaldrekRunnerBin+" check-tests --json") {
 		t.Fatalf("unexpected full check-tests step in standard workflow:\n%s", stdText)
 	}
 }
@@ -321,7 +321,7 @@ func TestScaffoldCIWithCheckBarAndSyncNits(t *testing.T) {
 		"PR_BASE_REF: ${{ github.event.pull_request.base.ref }}",
 		`DEFAULT_BASE_REF: "release/v2"`,
 		`BASE_BRANCH="${PR_BASE_REF:-$DEFAULT_BASE_REF}"`,
-		StewardKitRunnerBin + ` check-bar --base "origin/${BASE_BRANCH}" --json`,
+		MaldrekRunnerBin + ` check-bar --base "origin/${BASE_BRANCH}" --json`,
 	} {
 		if !strings.Contains(ciText, want) {
 			t.Errorf("CI workflow missing %q", want)
@@ -448,7 +448,7 @@ func TestScaffoldCIIdempotencyDryRunForceAndJSONSchema(t *testing.T) {
 		t.Fatal("--force must restore canonical workflow content")
 	}
 
-	// 9. Exact JSON schema parity with `stewardkit scaffold-ci --json`
+	// 9. Exact JSON schema parity with `maldrek scaffold-ci --json`
 	rawJSON, err := json.Marshal(forced)
 	if err != nil {
 		t.Fatalf("json.Marshal failed: %v", err)
@@ -558,7 +558,7 @@ func TestScaffoldCIIdempotencyDryRunForceAndJSONSchema(t *testing.T) {
 			t.Fatalf("read generated CI workflow: %v", err)
 		}
 		ciText := string(ciRaw)
-		if !strings.Contains(ciText, `TAG="${STEWARDKIT_VERSION:-`+curWant+`}"`) {
+		if !strings.Contains(ciText, `TAG="${MALDREK_VERSION:-`+curWant+`}"`) {
 			t.Errorf("pinned workflow missing expected TAG line for %s", curWant)
 		}
 		if strings.Contains(ciText, "/releases/latest") {
@@ -572,10 +572,10 @@ func TestScaffoldCIIdempotencyDryRunForceAndJSONSchema(t *testing.T) {
 		}
 		for _, negative := range []string{
 			"",
-			"TAG=\"${STEWARDKIT_VERSION:-latest}\"\r\n",
-			"TAG=\"${STEWARDKIT_VERSION:-v01.2.3}\"\r\n",
-			"TAG=\"${STEWARDKIT_VERSION:-1.2.3}\"\n",
-			"TAG=\"${STEWARDKIT_VERSION:-v1.2.3}\" # trailing comment\r\n",
+			"TAG=\"${MALDREK_VERSION:-latest}\"\r\n",
+			"TAG=\"${MALDREK_VERSION:-v01.2.3}\"\r\n",
+			"TAG=\"${MALDREK_VERSION:-1.2.3}\"\n",
+			"TAG=\"${MALDREK_VERSION:-v1.2.3}\" # trailing comment\r\n",
 		} {
 			if gotPin := ExtractPinnedVersionFromWorkflow(negative); gotPin != "" {
 				t.Errorf("ExtractPinnedVersionFromWorkflow(%q) = %q, want empty", negative, gotPin)
@@ -617,10 +617,10 @@ func TestScaffoldCIIdempotencyDryRunForceAndJSONSchema(t *testing.T) {
 		if driftRep.Actions[0].Status != "drifted" || !strings.Contains(driftRep.Actions[0].Detail, wantResync) {
 			t.Errorf("expected status=drifted mentioning %q, got %+v", wantResync, driftRep.Actions[0])
 		}
-		if gotFmt := FormatResyncCommand(true, "release/next", "main", "v1.2.1"); gotFmt != "stewardkit scaffold-ci --with-check-bar --base-branch release/next --pin-version v1.2.1 --force" {
+		if gotFmt := FormatResyncCommand(true, "release/next", "main", "v1.2.1"); gotFmt != "maldrek scaffold-ci --with-check-bar --base-branch release/next --pin-version v1.2.1 --force" {
 			t.Errorf("FormatResyncCommand = %q", gotFmt)
 		}
-		if gotBase := FormatResyncCommand(false, "main", "main", ""); gotBase != "stewardkit scaffold-ci --force" {
+		if gotBase := FormatResyncCommand(false, "main", "main", ""); gotBase != "maldrek scaffold-ci --force" {
 			t.Errorf("FormatResyncCommand(default) = %q", gotBase)
 		}
 	})
@@ -665,7 +665,7 @@ func TestScaffoldCIProjectModeSymlinksNonRegularAndOversized(t *testing.T) {
 	tmp := t.TempDir()
 	var scErr *ScaffoldCIError
 
-	// 1. Global Mode (no .stewardkit.toml) fails closed without touching disk
+	// 1. Global Mode (no .maldrek.toml) fails closed without touching disk
 	globalRepo := filepath.Join(tmp, "global_only")
 	if err := os.MkdirAll(globalRepo, 0o755); err != nil {
 		t.Fatal(err)
@@ -758,9 +758,9 @@ func TestRenderWorkflowsDeterministicGoBinaryContract(t *testing.T) {
 		}
 		assertWorkflowHardened(t, first)
 
-		hasFullTests := strings.Contains(first, StewardKitRunnerBin+" check-tests --json")
-		hasDocReaders := strings.Contains(first, StewardKitRunnerBin+" check-tests --doc-readers-only --json")
-		hasCheckBar := strings.Contains(first, StewardKitRunnerBin+` check-bar --base "origin/${BASE_BRANCH}" --json`)
+		hasFullTests := strings.Contains(first, MaldrekRunnerBin+" check-tests --json")
+		hasDocReaders := strings.Contains(first, MaldrekRunnerBin+" check-tests --doc-readers-only --json")
+		hasCheckBar := strings.Contains(first, MaldrekRunnerBin+` check-bar --base "origin/${BASE_BRANCH}" --json`)
 		if hasFullTests != tc.wantFullTests {
 			t.Errorf("CI(%+v) hasFullTests=%v, want %v", tc, hasFullTests, tc.wantFullTests)
 		}
@@ -815,7 +815,7 @@ func writeTestTarGz(t *testing.T, archivePath string, members []string) {
 }
 
 func TestInstallStepTarMemberCheckNoSigpipeAndRejectsDuplicates(t *testing.T) {
-	stepLines := renderInstallStewardKitStep("")
+	stepLines := renderInstallMaldrekStep("")
 	stepText := strings.Join(stepLines, "\n")
 
 	// Verify all hardening flags and absence of early-exit pipes on the rendered install step.
@@ -854,7 +854,7 @@ func TestInstallStepTarMemberCheckNoSigpipeAndRejectsDuplicates(t *testing.T) {
 		t.Fatalf("expected 4 curl invocations in install step, found %d", curlCount)
 	}
 
-	// Extract the exact rendered BIN_MEMBER inspection block from renderInstallStewardKitStep.
+	// Extract the exact rendered BIN_MEMBER inspection block from renderInstallMaldrekStep.
 	var binCheckLines []string
 	capturing := false
 	for _, line := range stepLines {
@@ -870,7 +870,7 @@ func TestInstallStepTarMemberCheckNoSigpipeAndRejectsDuplicates(t *testing.T) {
 		}
 	}
 	if len(binCheckLines) < 4 {
-		t.Fatalf("failed to extract BIN_MEMBER check from renderInstallStewardKitStep: %v", binCheckLines)
+		t.Fatalf("failed to extract BIN_MEMBER check from renderInstallMaldrekStep: %v", binCheckLines)
 	}
 	binCheckSnippet := strings.Join(binCheckLines, "\n")
 
@@ -887,10 +887,10 @@ func TestInstallStepTarMemberCheckNoSigpipeAndRejectsDuplicates(t *testing.T) {
 
 	tmp := t.TempDir()
 
-	// Build a multi-member archive where stewardkit is first before LICENSE, README.md,
+	// Build a multi-member archive where maldrek is first before LICENSE, README.md,
 	// and hundreds of additional entries so an early-exit awk/head would trigger SIGPIPE-141.
 	manyMembers := make([]string, 0, 260)
-	manyMembers = append(manyMembers, "stewardkit", "LICENSE", "README.md")
+	manyMembers = append(manyMembers, "maldrek", "LICENSE", "README.md")
 	for i := 0; i < 250; i++ {
 		manyMembers = append(manyMembers, fmt.Sprintf("extra/padding_directory_name/member_%03d_long_filename.txt", i))
 	}
@@ -898,13 +898,13 @@ func TestInstallStepTarMemberCheckNoSigpipeAndRejectsDuplicates(t *testing.T) {
 	writeTestTarGz(t, filepath.Join(tmp, validArchive), manyMembers)
 
 	dotSlashArchive := "dotslash.tar.gz"
-	writeTestTarGz(t, filepath.Join(tmp, dotSlashArchive), []string{"./stewardkit", "./LICENSE", "./README.md"})
+	writeTestTarGz(t, filepath.Join(tmp, dotSlashArchive), []string{"./maldrek", "./LICENSE", "./README.md"})
 
 	dupMixedArchive := "dup_mixed.tar.gz"
-	writeTestTarGz(t, filepath.Join(tmp, dupMixedArchive), []string{"stewardkit", "LICENSE", "./stewardkit", "README.md"})
+	writeTestTarGz(t, filepath.Join(tmp, dupMixedArchive), []string{"maldrek", "LICENSE", "./maldrek", "README.md"})
 
 	dupExactArchive := "dup_exact.tar.gz"
-	writeTestTarGz(t, filepath.Join(tmp, dupExactArchive), []string{"stewardkit", "stewardkit", "LICENSE"})
+	writeTestTarGz(t, filepath.Join(tmp, dupExactArchive), []string{"maldrek", "maldrek", "LICENSE"})
 
 	missingArchive := "missing.tar.gz"
 	writeTestTarGz(t, filepath.Join(tmp, missingArchive), []string{"LICENSE", "README.md"})
@@ -916,20 +916,20 @@ func TestInstallStepTarMemberCheckNoSigpipeAndRejectsDuplicates(t *testing.T) {
 		return string(out), runErr
 	}
 
-	if got, err := runCheck(validArchive); err != nil || got != "stewardkit" {
+	if got, err := runCheck(validArchive); err != nil || got != "maldrek" {
 		t.Fatalf("valid multi-member archive failed under bash -euo pipefail: got=%q err=%v", got, err)
 	}
-	if got, err := runCheck(dotSlashArchive); err != nil || got != "./stewardkit" {
-		t.Fatalf("./stewardkit archive failed under bash -euo pipefail: got=%q err=%v", got, err)
+	if got, err := runCheck(dotSlashArchive); err != nil || got != "./maldrek" {
+		t.Fatalf("./maldrek archive failed under bash -euo pipefail: got=%q err=%v", got, err)
 	}
 	if got, err := runCheck(dupMixedArchive); err == nil {
-		t.Fatalf("expected duplicate (stewardkit + ./stewardkit) archive to fail closed, succeeded with %q", got)
+		t.Fatalf("expected duplicate (maldrek + ./maldrek) archive to fail closed, succeeded with %q", got)
 	}
 	if got, err := runCheck(dupExactArchive); err == nil {
-		t.Fatalf("expected duplicate (stewardkit + stewardkit) archive to fail closed, succeeded with %q", got)
+		t.Fatalf("expected duplicate (maldrek + maldrek) archive to fail closed, succeeded with %q", got)
 	}
 	if got, err := runCheck(missingArchive); err == nil {
-		t.Fatalf("expected archive missing stewardkit to fail closed, succeeded with %q", got)
+		t.Fatalf("expected archive missing maldrek to fail closed, succeeded with %q", got)
 	}
 }
 

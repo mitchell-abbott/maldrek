@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/installer"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/testutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func writeSkillFixture(t *testing.T, root, relDir, name, description, rawContent string) string {
@@ -598,12 +598,12 @@ func TestValidationErrors(t *testing.T) {
 			RepoCacheID: "deadbeef01",
 			Policy:      RepoPolicyCues{Mode: config.ModeProject, Profile: "strict"},
 			Fingerprint: TailorFingerprint{
-				StewardKitVersion: "2.0.0",
+				MaldrekVersion:    "2.0.0",
 				StackManifestHash: "1111111111111111",
 				RulesHash:         "2222222222222222",
 			},
 		}
-		target := "/tmp/cache dir/stewardkit/tailored/deadbeef01/auditor/SKILL.md"
+		target := "/tmp/cache dir/maldrek/tailored/deadbeef01/auditor/SKILL.md"
 		brief, err := RenderTailorBrief(TailorBriefOptions{
 			Domain:     "auditor",
 			Context:    pkt,
@@ -613,7 +613,7 @@ func TestValidationErrors(t *testing.T) {
 		if err != nil {
 			t.Fatalf("RenderTailorBrief: %v", err)
 		}
-		want := "stewardkit skills validate --domain auditor -- '" + target + "'"
+		want := "maldrek skills validate --domain auditor -- '" + target + "'"
 		if !strings.Contains(brief, want) {
 			t.Errorf("RenderTailorBrief missing quoted validation command %q:\n%s", want, brief)
 		}
@@ -625,7 +625,7 @@ func TestValidationErrors(t *testing.T) {
 		if err != nil {
 			t.Fatalf("RenderTailorBrief(no target): %v", err)
 		}
-		wantPlaceholder := "stewardkit skills validate --domain coordinator -- <target-skill-path>"
+		wantPlaceholder := "maldrek skills validate --domain coordinator -- <target-skill-path>"
 		if !strings.Contains(noTarget, wantPlaceholder) {
 			t.Errorf("RenderTailorBrief(no target) missing placeholder command %q", wantPlaceholder)
 		}
@@ -639,7 +639,7 @@ func TestValidationErrors(t *testing.T) {
 			ChangedFiles: []string{
 				"internal/app/run.go",
 				".stewardkit/specialists/backend/SKILL.md",
-				`skills\steward-orchestrate\skill.md`,
+				`skills\maldrek-orchestrate\skill.md`,
 			},
 		})
 		if err != nil {
@@ -648,7 +648,7 @@ func TestValidationErrors(t *testing.T) {
 		if !strings.Contains(mixedBrief, "internal/app/run.go") {
 			t.Errorf("mixed brief dropped non-SKILL.md file:\n%s", mixedBrief)
 		}
-		if strings.Contains(mixedBrief, ".stewardkit/specialists/backend/SKILL.md") || strings.Contains(mixedBrief, `skills\steward-orchestrate\skill.md`) {
+		if strings.Contains(mixedBrief, ".stewardkit/specialists/backend/SKILL.md") || strings.Contains(mixedBrief, `skills\maldrek-orchestrate\skill.md`) {
 			t.Errorf("mixed brief leaked SKILL.md entry into ChangedFiles:\n%s", mixedBrief)
 		}
 		onlySkillBrief, err := RenderTailorBrief(TailorBriefOptions{
@@ -657,7 +657,7 @@ func TestValidationErrors(t *testing.T) {
 			Storage: TailoredStorageCache,
 			ChangedFiles: []string{
 				".stewardkit/specialists/backend/SKILL.md",
-				`C:\repo\skills\steward-sweep\SKILL.MD`,
+				`C:\repo\skills\maldrek-sweep\SKILL.MD`,
 			},
 		})
 		if err != nil {
@@ -1050,7 +1050,7 @@ func TestMatchSkillsFromDiffEndToEndAndAuditToggles(t *testing.T) {
 		writeBarTOML := func(barBody string) {
 			t.Helper()
 			writeSkillFile(t, filepath.Join(gRepo, ".stewardkit.toml"),
-				"[stewardkit]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"subagents\"\n\n[stewardkit.git]\ndefault_branch = \"main\"\n\n[stewardkit.bar]\n"+barBody,
+				"[maldrek]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"subagents\"\n\n[maldrek.git]\ndefault_branch = \"main\"\n\n[maldrek.bar]\n"+barBody,
 			)
 		}
 		hasDomain := func(r DiffSkillRouting, name string) bool {
@@ -1130,7 +1130,7 @@ func TestMatchSkillsFromDiffEndToEndAndAuditToggles(t *testing.T) {
 		runGitCmd(t, mono, "config", "user.name", "Test")
 		runGitCmd(t, mono, "config", "core.ignorecase", "true")
 
-		tomlCfg := "[stewardkit]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"subagents\"\n\n[stewardkit.git]\ndefault_branch = \"main\"\n\n[stewardkit.bar]\nsecurity_audit_mode = \"auto\"\n"
+		tomlCfg := "[maldrek]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"subagents\"\n\n[maldrek.git]\ndefault_branch = \"main\"\n\n[maldrek.bar]\nsecurity_audit_mode = \"auto\"\n"
 		writeSkillFile(t, filepath.Join(mono, "Services", "Api", ".stewardkit.toml"), tomlCfg)
 		writeSkillFile(t, filepath.Join(mono, "Services", "Api", "main.go"), "package api\n\nfunc Health() string { return \"ok\" }\n")
 		runGitCmd(t, mono, "add", ".")

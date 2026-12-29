@@ -6,9 +6,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 func gitignoreHasEntry(text, entry string) bool {
@@ -26,7 +26,7 @@ func gitignoreHasEntry(text, entry string) bool {
 	return false
 }
 
-// UpdateGitignoreFile idempotently appends `.stewardkit.local.toml` to `<root>/.gitignore`.
+// UpdateGitignoreFile idempotently appends `.maldrek.local.toml` to `<root>/.gitignore`.
 // Returns "created", "updated", or "unchanged".
 func UpdateGitignoreFile(root string, dryRun bool) (string, error) {
 	rootExists, err := dirExists(root)

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 )
 
 func TestSweepReceiptFreezeAndAllowOnceLifecycle(t *testing.T) {
@@ -826,7 +826,7 @@ func TestSweepReceiptFreezeAndAllowOnceLifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatalf("UserConfigPath: %v", err)
 		}
-		userCfgBody := fmt.Sprintf("[stewardkit]\nschema_version = 1\n\n[stewardkit.projectless]\nexclude_paths = [%q]\n", resolvedExcludedSub)
+		userCfgBody := fmt.Sprintf("[maldrek]\nschema_version = 1\n\n[maldrek.projectless]\nexclude_paths = [%q]\n", resolvedExcludedSub)
 		writeTestFile(t, userCfgPath, userCfgBody)
 
 		fixedNow := time.Date(2026, 12, 20, 1, 0, 0, 0, time.UTC)

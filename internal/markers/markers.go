@@ -9,13 +9,17 @@ import (
 )
 
 const (
-	// StartMarker opens a StewardKit managed block.
-	StartMarker = "<!-- stewardkit:start -->"
-	// EndMarker closes a StewardKit managed block.
-	EndMarker = "<!-- stewardkit:end -->"
+	// StartMarker opens a Maldrek managed block.
+	StartMarker = "<!-- maldrek:start -->"
+	// EndMarker closes a Maldrek managed block.
+	EndMarker = "<!-- maldrek:end -->"
+	// LegacyStartMarker opens a pre-v3 StewardKit managed block.
+	LegacyStartMarker = "<!-- stewardkit:start -->"
+	// LegacyEndMarker closes a pre-v3 StewardKit managed block.
+	LegacyEndMarker = "<!-- stewardkit:end -->"
 )
 
-// MarkerError is returned when stewardkit managed-block markers are malformed.
+// MarkerError is returned when maldrek managed-block markers are malformed.
 type MarkerError struct {
 	Msg string
 }
@@ -252,7 +256,7 @@ func formatBlock(blockBody, pathLabel, eol string) (string, error) {
 	label := normalizePathLabel(pathLabel)
 	if strings.Contains(blockBody, StartMarker) || strings.Contains(blockBody, EndMarker) {
 		return "", &MarkerError{
-			Msg: fmt.Sprintf("%s: block_body must not itself contain stewardkit markers", label),
+			Msg: fmt.Sprintf("%s: block_body must not itself contain maldrek markers", label),
 		}
 	}
 	normalized := strings.ReplaceAll(blockBody, "\r\n", "\n")
@@ -297,7 +301,7 @@ func stripLeadingEOLsCount(text string) (string, int) {
 	return text, count
 }
 
-// UpsertManagedBlock inserts or replaces ONLY the stewardkit managed block while
+// UpsertManagedBlock inserts or replaces ONLY the maldrek managed block while
 // preserving all surrounding bytes and dominant EOL (\r\n vs \n).
 //
 //   - If existing is empty (""): returns the managed block terminated by a single \n.
@@ -337,7 +341,7 @@ func UpsertManagedBlock(existing, blockBody, pathLabel string) (string, error) {
 	return existing + sep + rendered + eol, nil
 }
 
-// RemoveManagedBlock strips the stewardkit managed block cleanly, preserving
+// RemoveManagedBlock strips the maldrek managed block cleanly, preserving
 // surrounding user content and dominant EOL.
 //
 //   - Returns (existing, false, nil) if no managed block exists.

@@ -10,13 +10,13 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/mdutil"
-	"github.com/mitchell-abbott/stewardkit/internal/nits"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/mdutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/nits"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 const maxFindingsArchiveFiles = 512
@@ -288,14 +288,14 @@ func buildFindingsHygieneCheck(
 		if opts.RequireZeroOpen {
 			if remaining := list.ClosedCount + list.OpenFollowupCount; remaining > 0 {
 				failReasons = append(failReasons, fmt.Sprintf(
-					"%d uncleared active finding row(s) in single-file ledger (closed=%d, followup=%d); run 'stewardkit findings complete --summary \"...\"' to clear active rows while preserving Dropped rows",
+					"%d uncleared active finding row(s) in single-file ledger (closed=%d, followup=%d); run 'maldrek findings complete --summary \"...\"' to clear active rows while preserving Dropped rows",
 					remaining, list.ClosedCount, list.OpenFollowupCount,
 				))
 			}
 		} else {
 			if unclearedCount := list.OpenCount + list.ClosedCount + list.OpenFollowupCount; unclearedCount > 0 {
 				failReasons = append(failReasons, fmt.Sprintf(
-					"%d uncleared active finding row(s) in completed single-file ledger (open=%d, closed=%d, followup=%d); run 'stewardkit findings complete --summary \"...\"' to clear active rows while preserving Dropped rows",
+					"%d uncleared active finding row(s) in completed single-file ledger (open=%d, closed=%d, followup=%d); run 'maldrek findings complete --summary \"...\"' to clear active rows while preserving Dropped rows",
 					unclearedCount, list.OpenCount, list.ClosedCount, list.OpenFollowupCount,
 				))
 			}

@@ -1,22 +1,22 @@
 <#
 .SYNOPSIS
-    StewardKit zero-tap Windows installer (amd64 and arm64).
+    Maldrek zero-tap Windows installer (amd64 and arm64).
 
 .DESCRIPTION
-    Downloads the StewardKit Windows release archive and checksums.txt over
-    TLS 1.2+, verifies the SHA-256 digest fail-closed, extracts stewardkit.exe,
+    Downloads the Maldrek Windows release archive and checksums.txt over
+    TLS 1.2+, verifies the SHA-256 digest fail-closed, extracts maldrek.exe,
     installs it atomically into InstallDir, and optionally updates User PATH.
 
 .PARAMETER Version
     Release version to install (e.g. v1.0.0 or 1.0.0). Defaults to latest
-    (or $env:STEWARDKIT_VERSION if set).
+    (or $env:MALDREK_VERSION if set).
 
 .PARAMETER InstallDir
-    Destination directory for stewardkit.exe. Defaults to
-    "$env:LOCALAPPDATA\Programs\stewardkit\bin" (or $env:STEWARDKIT_INSTALL_DIR).
+    Destination directory for maldrek.exe. Defaults to
+    "$env:LOCALAPPDATA\Programs\maldrek\bin" (or $env:MALDREK_INSTALL_DIR).
 
 .PARAMETER Repo
-    GitHub repository in owner/name format. Defaults to "mitchell-abbott/stewardkit".
+    GitHub repository in owner/name format. Defaults to "mitchell-abbott/maldrek".
 
 .PARAMETER NoPathUpdate
     Skip adding InstallDir to the User PATH environment variable.
@@ -28,7 +28,7 @@
 param(
     [string]$Version = "",
     [string]$InstallDir = "",
-    [string]$Repo = "mitchell-abbott/stewardkit",
+    [string]$Repo = "mitchell-abbott/maldrek",
     [switch]$NoPathUpdate,
     [switch]$DryRun
 )
@@ -512,7 +512,7 @@ function Invoke-HttpsDownloadFile {
     [void](Invoke-HttpsRequest -Uri $Uri -Headers $Headers -OutFile $OutFile -TimeoutSec $TimeoutSec -MaxAttempts $MaxAttempts -RetryDelaySec $RetryDelaySec)
 }
 
-function Expand-StewardKitBinary {
+function Expand-MaldrekBinary {
     param(
         [Parameter(Mandatory = $true)][string]$ArchivePath,
         [Parameter(Mandatory = $true)][string]$DestinationPath
@@ -534,16 +534,16 @@ function Expand-StewardKitBinary {
             }
 
             $isDir = $fullName.EndsWith('/') -or $fullName.EndsWith('\') -or [string]::IsNullOrEmpty($entry.Name)
-            if ($fullName -ceq 'stewardkit.exe') {
+            if ($fullName -ceq 'maldrek.exe') {
                 if ($isDir -or $entry.Length -le 0) {
-                    throw "Archive entry 'stewardkit.exe' is a directory or empty; refusing to install."
+                    throw "Archive entry 'maldrek.exe' is a directory or empty; refusing to install."
                 }
                 [void]$matchedEntries.Add($entry)
             }
         }
 
         if ($matchedEntries.Count -ne 1) {
-            throw "Expected exactly 1 top-level 'stewardkit.exe' entry in archive, found $($matchedEntries.Count)."
+            throw "Expected exactly 1 top-level 'maldrek.exe' entry in archive, found $($matchedEntries.Count)."
         }
 
         $targetEntry = $matchedEntries[0]
@@ -602,7 +602,7 @@ function Resolve-LatestTag {
     $apiUrl = "https://api.github.com/repos/$Repository/releases/latest"
     $apiHeaders = @{
         'Accept'     = 'application/vnd.github+json'
-        'User-Agent' = 'stewardkit-installer'
+        'User-Agent' = 'maldrek-installer'
     }
     $apiError = $null
     try {
@@ -622,7 +622,7 @@ function Resolve-LatestTag {
     $latestUrl = "https://github.com/$Repository/releases/latest"
     $tagPrefix = "https://github.com/$Repository/releases/tag/"
     $expectedPathPrefix = "/$Repository/releases/tag/"
-    $headHeaders = @{ 'User-Agent' = 'stewardkit-installer' }
+    $headHeaders = @{ 'User-Agent' = 'maldrek-installer' }
     try {
         $resolvedUri = Invoke-HttpsHeadRedirectUri `
             -Uri $latestUrl `
@@ -799,17 +799,17 @@ try {
 
     Assert-ValidRepo -Value $Repo
 
-    if ([string]::IsNullOrWhiteSpace($Version) -and -not [string]::IsNullOrWhiteSpace($env:STEWARDKIT_VERSION)) {
-        $Version = $env:STEWARDKIT_VERSION
+    if ([string]::IsNullOrWhiteSpace($Version) -and -not [string]::IsNullOrWhiteSpace($env:MALDREK_VERSION)) {
+        $Version = $env:MALDREK_VERSION
     }
     if ([string]::IsNullOrEmpty($InstallDir) -and -not $PSBoundParameters.ContainsKey('InstallDir')) {
-        if (-not [string]::IsNullOrEmpty($env:STEWARDKIT_INSTALL_DIR)) {
-            $InstallDir = $env:STEWARDKIT_INSTALL_DIR
+        if (-not [string]::IsNullOrEmpty($env:MALDREK_INSTALL_DIR)) {
+            $InstallDir = $env:MALDREK_INSTALL_DIR
         } else {
             if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
                 throw "LOCALAPPDATA is unset; specify -InstallDir."
             }
-            $InstallDir = Join-Path $env:LOCALAPPDATA "Programs\stewardkit\bin"
+            $InstallDir = Join-Path $env:LOCALAPPDATA "Programs\maldrek\bin"
         }
     }
     $InstallDir = Resolve-InstallDir -Value $InstallDir
@@ -826,14 +826,14 @@ try {
 
     $Ver = if ($rawTag.StartsWith('v', [StringComparison]::Ordinal)) { $rawTag.Substring(1) } else { $rawTag }
     $Tag = "v$Ver"
-    $Archive = "stewardkit_${Ver}_windows_${Arch}.zip"
+    $Archive = "maldrek_${Ver}_windows_${Arch}.zip"
     $BaseUrl = "https://github.com/$Repo/releases/download/$Tag"
     $ArchiveUrl = "$BaseUrl/$Archive"
     $ChecksumsUrl = "$BaseUrl/checksums.txt"
-    $DestPath = Join-Path $InstallDir "stewardkit.exe"
+    $DestPath = Join-Path $InstallDir "maldrek.exe"
 
     if ($DryRun) {
-        Write-Host "dry-run: stewardkit installer plan"
+        Write-Host "dry-run: maldrek installer plan"
         Write-Host "  repo:        $Repo"
         Write-Host "  platform:    windows/$Arch"
         Write-Host "  version:     $Tag"
@@ -844,15 +844,15 @@ try {
         return
     }
 
-    $tmpDir = Join-Path ([IO.Path]::GetTempPath()) ("stewardkit-install-" + [Guid]::NewGuid().ToString("N"))
+    $tmpDir = Join-Path ([IO.Path]::GetTempPath()) ("maldrek-install-" + [Guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
 
     $archivePath = Join-Path $tmpDir $Archive
     $checksumsPath = Join-Path $tmpDir "checksums.txt"
     $extractDir = Join-Path $tmpDir "extract"
 
-    $dlHeaders = @{ 'User-Agent' = 'stewardkit-installer' }
-    Write-Host "Downloading stewardkit $Tag (windows/$Arch)..."
+    $dlHeaders = @{ 'User-Agent' = 'maldrek-installer' }
+    Write-Host "Downloading maldrek $Tag (windows/$Arch)..."
     Invoke-HttpsDownloadFile -Uri $ArchiveUrl -OutFile $archivePath -Headers $dlHeaders -TimeoutSec 120
     Invoke-HttpsDownloadFile -Uri $ChecksumsUrl -OutFile $checksumsPath -Headers $dlHeaders -TimeoutSec 30
 
@@ -864,18 +864,18 @@ try {
     Write-Host "SHA-256 verified: $Archive"
 
     New-Item -ItemType Directory -Path $extractDir -Force | Out-Null
-    $extractedBin = Join-Path $extractDir "stewardkit.exe"
-    Expand-StewardKitBinary -ArchivePath $archivePath -DestinationPath $extractedBin
+    $extractedBin = Join-Path $extractDir "maldrek.exe"
+    Expand-MaldrekBinary -ArchivePath $archivePath -DestinationPath $extractedBin
 
     if (-not (Test-Path -LiteralPath $extractedBin)) {
-        throw "Archive '$Archive' did not contain top-level stewardkit.exe."
+        throw "Archive '$Archive' did not contain top-level maldrek.exe."
     }
     $binItem = Get-Item -LiteralPath $extractedBin -Force
     if ($binItem.PSIsContainer) {
-        throw "Extracted stewardkit.exe is a directory; refusing to install."
+        throw "Extracted maldrek.exe is a directory; refusing to install."
     }
     if (($binItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-        throw "Extracted stewardkit.exe is a symlink or reparse point; refusing to install."
+        throw "Extracted maldrek.exe is a symlink or reparse point; refusing to install."
     }
 
     if (-not (Test-Path -LiteralPath $InstallDir)) {
@@ -892,7 +892,7 @@ try {
         }
     }
 
-    $stagePath = Join-Path $InstallDir (".stewardkit.exe.tmp." + [Guid]::NewGuid().ToString("N"))
+    $stagePath = Join-Path $InstallDir (".maldrek.exe.tmp." + [Guid]::NewGuid().ToString("N"))
     Copy-Item -LiteralPath $extractedBin -Destination $stagePath -Force
     Move-Item -LiteralPath $stagePath -Destination $DestPath -Force
     $stagePath = $null
@@ -906,6 +906,49 @@ try {
         throw "Installed binary failed verification ('$DestPath --version' exited with $LASTEXITCODE)."
     }
     Write-Host "Installed $installedVersion to $DestPath"
+
+    # Existing legacy stewardkit.exe install migration (never runs on fresh installs).
+    $legacyCandidates = New-Object 'System.Collections.Generic.List[string]'
+    if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        [void]$legacyCandidates.Add((Join-Path $env:LOCALAPPDATA "Programs\stewardkit\bin\stewardkit.exe"))
+    }
+    [void]$legacyCandidates.Add((Join-Path $InstallDir "stewardkit.exe"))
+    $legacyCmd = Get-Command stewardkit.exe -ErrorAction SilentlyContinue
+    if ($null -ne $legacyCmd -and -not [string]::IsNullOrWhiteSpace($legacyCmd.Source)) {
+        [void]$legacyCandidates.Add($legacyCmd.Source)
+    }
+
+    $legacyExe = $null
+    foreach ($cand in $legacyCandidates) {
+        if ([string]::IsNullOrWhiteSpace($cand) -or [string]::Equals($cand, $DestPath, [StringComparison]::OrdinalIgnoreCase)) {
+            continue
+        }
+        if (Test-Path -LiteralPath $cand -PathType Leaf) {
+            $candItem = Get-Item -LiteralPath $cand -Force
+            if (-not $candItem.PSIsContainer -and (($candItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0)) {
+                $legacyExe = $candItem.FullName
+                break
+            }
+        }
+    }
+
+    if ($null -ne $legacyExe) {
+        $legacyDir = Split-Path -Parent $legacyExe
+        $legacyStage = $null
+        try {
+            $legacyStage = Join-Path $legacyDir (".stewardkit.exe.shim." + [Guid]::NewGuid().ToString("N"))
+            Copy-Item -LiteralPath $DestPath -Destination $legacyStage -Force
+            Move-Item -LiteralPath $legacyStage -Destination $legacyExe -Force
+            $legacyStage = $null
+            Write-Host "Replaced legacy stewardkit.exe at $legacyExe with maldrek binary copy."
+        } catch {
+            if ($legacyStage -and (Test-Path -LiteralPath $legacyStage)) {
+                Remove-Item -LiteralPath $legacyStage -Force -ErrorAction SilentlyContinue
+            }
+            Write-Host "Note: could not update legacy stewardkit.exe at $legacyExe ($($_.Exception.Message)); update or remove it manually."
+        }
+        & $DestPath install-global --mode copy
+    }
 } finally {
     $ProgressPreference = $prevProgress
     if ($stagePath -and (Test-Path -LiteralPath $stagePath)) {

@@ -14,16 +14,16 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 const workflowLockFileName = "workflow.lock"
 
 // ResolveWorkflowStoreDir computes the external, zero-footprint per-branch
-// workflow store directory for repoRoot (`<stateBase>/stewardkit/repos/<repo-id>/workflow`).
+// workflow store directory for repoRoot (`<stateBase>/maldrek/repos/<repo-id>/workflow`).
 // Never creates directories on disk.
 func ResolveWorkflowStoreDir(repoRoot string, resolveOpts config.ResolveOptions) (string, error) {
 	loc, err := resolveStoreLocation(repoRoot, resolveOpts)
@@ -198,7 +198,7 @@ func assertWorkflowBaseRefMatches(storedBase, overrideBase, platform string) err
 	if !isDefaultBranchName(normalizeWorkflowDefaultBranch(ob, platform), normalizeWorkflowDefaultBranch(sb, platform), platform) {
 		return newWorkflowError(
 			ErrCodeWorkflowTransitionDenied,
-			"base ref %q does not match locked workflow base ref %q; run 'stewardkit workflow plan --base %s' to retarget",
+			"base ref %q does not match locked workflow base ref %q; run 'maldrek workflow plan --base %s' to retarget",
 			prescreens.RedactSecretsInText(ob),
 			prescreens.RedactSecretsInText(sb),
 			prescreens.RedactSecretsInText(ob),
@@ -443,7 +443,7 @@ func InitBranchWorkflow(ctx context.Context, repoRoot string, opts InitWorkflowO
 			return nil, readErr
 		}
 		if found && isWorkflowStateActiveForInitGuard(existing) {
-			return nil, newWorkflowError(ErrCodeWorkflowAlreadyActive, "refusing to overwrite active branch workflow in phase %s; owner must run 'stewardkit workflow reset' in terminal", existing.Phase)
+			return nil, newWorkflowError(ErrCodeWorkflowAlreadyActive, "refusing to overwrite active branch workflow in phase %s; owner must run 'maldrek workflow reset' in terminal", existing.Phase)
 		}
 		return &WorkflowMutationResult{
 			OK:               true,
@@ -470,7 +470,7 @@ func InitBranchWorkflow(ctx context.Context, repoRoot string, opts InitWorkflowO
 		return nil, readErr
 	}
 	if found && isWorkflowStateActiveForInitGuard(existing) {
-		return nil, newWorkflowError(ErrCodeWorkflowAlreadyActive, "refusing to overwrite active branch workflow in phase %s; owner must run 'stewardkit workflow reset' in terminal", existing.Phase)
+		return nil, newWorkflowError(ErrCodeWorkflowAlreadyActive, "refusing to overwrite active branch workflow in phase %s; owner must run 'maldrek workflow reset' in terminal", existing.Phase)
 	}
 	if err := writeWorkflowFile(wfAbs, fileName, newState); err != nil {
 		return nil, err
@@ -627,7 +627,7 @@ func SetBranchWorkflowPlan(ctx context.Context, repoRoot string, opts SetPlanOpt
 			return nil, rerr
 		}
 		if !found {
-			return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'stewardkit workflow init'", sanitizeSpecInline(branch))
+			return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'maldrek workflow init'", sanitizeSpecInline(branch))
 		}
 		if merr := mutate(state); merr != nil {
 			return nil, merr
@@ -657,7 +657,7 @@ func SetBranchWorkflowPlan(ctx context.Context, repoRoot string, opts SetPlanOpt
 		return nil, err
 	}
 	if !found {
-		return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'stewardkit workflow init'", sanitizeSpecInline(branch))
+		return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'maldrek workflow init'", sanitizeSpecInline(branch))
 	}
 	if merr := mutate(state); merr != nil {
 		return nil, merr
@@ -717,7 +717,7 @@ func ConfirmBranchWorkflowPlan(ctx context.Context, repoRoot string, opts Confir
 			return nil, rerr
 		}
 		if !found {
-			return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'stewardkit workflow init'", sanitizeSpecInline(branch))
+			return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'maldrek workflow init'", sanitizeSpecInline(branch))
 		}
 		applyConfirm(state)
 		return &WorkflowMutationResult{
@@ -745,7 +745,7 @@ func ConfirmBranchWorkflowPlan(ctx context.Context, repoRoot string, opts Confir
 		return nil, err
 	}
 	if !found {
-		return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'stewardkit workflow init'", sanitizeSpecInline(branch))
+		return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'maldrek workflow init'", sanitizeSpecInline(branch))
 	}
 	applyConfirm(state)
 	if err := writeWorkflowFile(wfAbs, fileName, state); err != nil {
@@ -927,7 +927,7 @@ func AdvanceBranchWorkflow(ctx context.Context, repoRoot string, opts AdvanceWor
 		return nil, peekErr
 	}
 	if !peekFound {
-		return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'stewardkit workflow init'", sanitizeSpecInline(branch))
+		return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'maldrek workflow init'", sanitizeSpecInline(branch))
 	}
 
 	overrideBase := strings.TrimSpace(opts.BaseRef)
@@ -1101,7 +1101,7 @@ func AdvanceBranchWorkflow(ctx context.Context, repoRoot string, opts AdvanceWor
 		return nil, err
 	}
 	if !found {
-		return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'stewardkit workflow init'", sanitizeSpecInline(branch))
+		return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'maldrek workflow init'", sanitizeSpecInline(branch))
 	}
 
 	drifted, driftReason, _, aerr := applyAdvance(state)
@@ -1189,7 +1189,7 @@ func AddWorkflowTask(ctx context.Context, repoRoot string, opts AddTaskOptions) 
 			return nil, rerr
 		}
 		if !found {
-			return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'stewardkit workflow init'", sanitizeSpecInline(branch))
+			return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'maldrek workflow init'", sanitizeSpecInline(branch))
 		}
 		if aerr := applyAdd(state); aerr != nil {
 			return nil, aerr
@@ -1219,7 +1219,7 @@ func AddWorkflowTask(ctx context.Context, repoRoot string, opts AddTaskOptions) 
 		return nil, err
 	}
 	if !found {
-		return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'stewardkit workflow init'", sanitizeSpecInline(branch))
+		return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'maldrek workflow init'", sanitizeSpecInline(branch))
 	}
 	if aerr := applyAdd(state); aerr != nil {
 		return nil, aerr
@@ -1298,7 +1298,7 @@ func RecordWorkflowTask(ctx context.Context, repoRoot string, opts RecordTaskOpt
 		return nil, peekErr
 	}
 	if !peekFound {
-		return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'stewardkit workflow init'", sanitizeSpecInline(branch))
+		return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'maldrek workflow init'", sanitizeSpecInline(branch))
 	}
 	overrideBase := strings.TrimSpace(opts.BaseRef)
 	if overrideBase != "" && peekState.BaseRef != "" {
@@ -1508,7 +1508,7 @@ func RecordWorkflowTask(ctx context.Context, repoRoot string, opts RecordTaskOpt
 		return nil, err
 	}
 	if !found {
-		return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'stewardkit workflow init'", sanitizeSpecInline(branch))
+		return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'maldrek workflow init'", sanitizeSpecInline(branch))
 	}
 	drifted, driftReason, warnings, rerr := applyRecord(state)
 	if rerr != nil {
@@ -1567,7 +1567,7 @@ func RemoveWorkflowTask(ctx context.Context, repoRoot string, opts RemoveTaskOpt
 			return nil, rerr
 		}
 		if !found {
-			return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'stewardkit workflow init'", sanitizeSpecInline(branch))
+			return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'maldrek workflow init'", sanitizeSpecInline(branch))
 		}
 		idx := -1
 		for i := range state.Tasks {
@@ -1593,7 +1593,7 @@ func RemoveWorkflowTask(ctx context.Context, repoRoot string, opts RemoveTaskOpt
 			if !valid {
 				return nil, newWorkflowError(
 					ErrCodeWorkflowTaskLocked,
-					"task %q is locked (phase=%s, owner_confirmed=%v, status=%s); owner must grant 'stewardkit hooks allow-once --action workflow-override --reason \"<why>\"' in terminal",
+					"task %q is locked (phase=%s, owner_confirmed=%v, status=%s); owner must grant 'maldrek hooks allow-once --action workflow-override --reason \"<why>\"' in terminal",
 					prescreens.RedactSecretsInText(task.ID),
 					state.Phase,
 					task.OwnerConfirmed,
@@ -1629,7 +1629,7 @@ func RemoveWorkflowTask(ctx context.Context, repoRoot string, opts RemoveTaskOpt
 		return nil, err
 	}
 	if !found {
-		return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'stewardkit workflow init'", sanitizeSpecInline(branch))
+		return nil, newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists for %q; run 'maldrek workflow init'", sanitizeSpecInline(branch))
 	}
 
 	idx := -1
@@ -1663,7 +1663,7 @@ func RemoveWorkflowTask(ctx context.Context, repoRoot string, opts RemoveTaskOpt
 		if allowRes == nil || !allowRes.Consumed {
 			return nil, newWorkflowError(
 				ErrCodeWorkflowTaskLocked,
-				"task %q is locked (phase=%s, owner_confirmed=%v, status=%s); owner must grant 'stewardkit hooks allow-once --action workflow-override --reason \"<why>\"' in terminal",
+				"task %q is locked (phase=%s, owner_confirmed=%v, status=%s); owner must grant 'maldrek hooks allow-once --action workflow-override --reason \"<why>\"' in terminal",
 				prescreens.RedactSecretsInText(task.ID),
 				state.Phase,
 				task.OwnerConfirmed,

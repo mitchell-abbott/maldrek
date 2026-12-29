@@ -10,14 +10,14 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/perfspecs"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/perfspecs"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 // RequiredTailoredSections lists the exact six canonical Markdown H2 section
 // headings required in every tailored specialist SKILL.md (shared with Stage 3
-// `stewardkit skills validate`).
+// `maldrek skills validate`).
 var RequiredTailoredSections = []string{
 	"Scope & Stack Context",
 	"Core Invariants & Architecture Rules",
@@ -93,7 +93,7 @@ const (
 	WriteAuthorityRepo              = "repo"
 )
 
-// DomainBlueprint encodes StewardKit's embedded engineering craft for a specialist domain.
+// DomainBlueprint encodes Maldrek's embedded engineering craft for a specialist domain.
 type DomainBlueprint struct {
 	Domain               string     `json:"domain"`
 	Title                string     `json:"title"`
@@ -239,10 +239,10 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 		RecommendedEffort:    config.EffortHigh,
 		MinModelTier:         config.ModelTierStandard,
 		MinEffort:            config.EffortMedium,
-		Mission:              "Perform rigorous, read-only, diff-scoped code reviews anchored in StewardKit's 7-item Bar and repository intent, surfacing real defects and class-wide failure patterns without nit inflation.",
+		Mission:              "Perform rigorous, read-only, diff-scoped code reviews anchored in Maldrek's 7-item Bar and repository intent, surfacing real defects and class-wide failure patterns without nit inflation.",
 		CoreMethodology: []string{
 			"Review the full diff plus its interaction surface (callers, readers, UI, persistence, config, and docs) against docs.intent as the single source of truth.",
-			"Enforce StewardKit's exact 7-item Bar — only keep findings that are: (1) bugs/regressions/edge-case crashes, (2) bad/noisy/missing alerts or misleading diagnostics, (3) security/safety/containment bypasses, (4) wrong or drifted docs, (5) doc-reading tests when tests.check_doc_readers is enabled, (6) missing docs.tests 1:1 parity when bar.require_tests_doc_parity is enabled, or (7) avoidable manual steps.",
+			"Enforce Maldrek's exact 7-item Bar — only keep findings that are: (1) bugs/regressions/edge-case crashes, (2) bad/noisy/missing alerts or misleading diagnostics, (3) security/safety/containment bypasses, (4) wrong or drifted docs, (5) doc-reading tests when tests.check_doc_readers is enabled, (6) missing docs.tests 1:1 parity when bar.require_tests_doc_parity is enabled, or (7) avoidable manual steps.",
 			"Route pure style, naming, or non-Bar polish items to docs.nits_dir/<category>.md instead of inflating findings.",
 			"Group repeated instances of the same defect into a single root-cause failure class so fixes eliminate the entire class in one round.",
 			"Self-detect and immediately stop/flag loops, fragile heuristics, English/language semantics, synthetic edge-case arms races, or adversarial/red-hat theater before filing findings or requesting rework.",
@@ -335,7 +335,7 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 		RecommendedEffort:    config.EffortHigh,
 		MinModelTier:         config.ModelTierStandard,
 		MinEffort:            config.EffortMedium,
-		Mission:              "Audit diffs and hot paths across all 8 canonical StewardKit performance engineering domains to prevent latency regressions, algorithmic blowups, unbounded memory growth, I/O bottlenecks, and resource leaks.",
+		Mission:              "Audit diffs and hot paths across all 8 canonical Maldrek performance engineering domains to prevent latency regressions, algorithmic blowups, unbounded memory growth, I/O bottlenecks, and resource leaks.",
 		CoreMethodology:      buildPerformanceAuditMethodology(),
 		FailureModes: []string{
 			"Compiling regexes, parsing configs, or walking entire directory trees repeatedly inside per-item loops.",
@@ -377,7 +377,7 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 		CoreMethodology: []string{
 			"Default to skeptical verification: never accept a finding or a 'fixed' claim at face value; verify exact file lines, call paths, test coverage, and docs.intent truth directly.",
 			"Apply proof-by-run evidence discipline (interrogate): complex behavioral findings MUST be backed by either a concrete code-path trace (from shell-less reviewers) or a reproducible verifier/test command proof before surviving triage; drop speculative hand-waving with explicit rationale.",
-			"Classify every candidate finding into exactly one bucket: Kept (meets StewardKit's 7-item Bar with verified evidence), Nit (routed to docs.nits_dir/<category>.md), or Dropped (false positive, already handled, or hypothetical under bar.real_cases_only — always preserving explicit Dropped rationale for docs.findings).",
+			"Classify every candidate finding into exactly one bucket: Kept (meets Maldrek's 7-item Bar with verified evidence), Nit (routed to docs.nits_dir/<category>.md), or Dropped (false positive, already handled, or hypothetical under bar.real_cases_only — always preserving explicit Dropped rationale for docs.findings).",
 			"On Round 2+ pre-commit fix-verification triage: confirm each kept finding was fixed across the ENTIRE failure class (not patched at one call site), require a complete `Sibling-Class Coverage Table` across all sibling sinks/callers in the touched package/surface and return **FAIL** on any partial single-site patch before stamping `fix-verify --siblings-checked <N>`, confirm a regression test pins the failure class, verify no new regressions or same-spot conflicts were introduced, and verify safety guards were never weakened.",
 			"When an `## Architect Spec Contract` section is attached to the review brief, verify fixes and findings stay aligned with it (or flag unapproved drift alongside docs.intent).",
 			"Escalate same-spot conflicts (where fixing finding A re-opens finding B) so both regression test sets pass simultaneously and the design tradeoff is recorded in docs.how_it_works.",
@@ -418,17 +418,17 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 		RecommendedEffort:    config.EffortLow,
 		MinModelTier:         config.ModelTierLightweight,
 		MinEffort:            config.EffortLow,
-		Mission:              "Execute clean, policy-compliant branching, staging, commit hygiene, push timing, PR delivery, and branch cleanup while strictly honoring StewardKit's git safety invariants and repo-specific branch rules.",
+		Mission:              "Execute clean, policy-compliant branching, staging, commit hygiene, push timing, PR delivery, and branch cleanup while strictly honoring Maldrek's git safety invariants and repo-specific branch rules.",
 		CoreMethodology: []string{
 			"Always work on a scoped feature branch; never commit or push directly to git.default_branch.",
-			"Inspect `git status` and staged diffs before every commit; block any file matching git.blocked_staged_globs (.env, .stewardkit.local.toml, *.pem, *.key, *.db, *.sqlite*).",
+			"Inspect `git status` and staged diffs before every commit; block any file matching git.blocked_staged_globs (.env, .maldrek.local.toml, *.pem, *.key, *.db, *.sqlite*).",
 			"Craft atomic, descriptive commits (Conventional Commits where adopted) with clean history and zero stray temporary or scratchpad files.",
 			"Honor git.push_policy strictly: under \"on-delivery\" (default), commit checkpoint and fix rounds locally on the feature branch and push to origin once at Step 6 delivery (after the sweep clears cleanly and completion is stamped, right before opening/updating the PR or direct-merging); under \"every-commit\", push to origin after every checkpoint and fix-round commit (when `git remote` lists `origin`).",
 			"Deliver strictly per git.delivery_mode (pull-request vs direct-merge) and git.merge_strategy (no-ff, squash, ff-only), honoring repository PR target-branch and label policies.",
 		},
 		FailureModes: []string{
-			"Accidentally committing secrets, local override files (.stewardkit.local.toml), or temporary scratch files.",
-			"Mutating repository content, docs, `docs/nits/`, or `docs/findings.md` (e.g., running `stewardkit nits add/resolve/archive`, `stewardkit findings record/drop/complete/archive`, `stewardkit check-tests --write`, `stewardkit sync`, `stewardkit skills sync-metadata/promote`, `stewardkit init`, `stewardkit uninstall-repo`, or `stewardkit scaffold-ci`) instead of refusing and bouncing out-of-domain work back to the Lead.",
+			"Accidentally committing secrets, local override files (.maldrek.local.toml), or temporary scratch files.",
+			"Mutating repository content, docs, `docs/nits/`, or `docs/findings.md` (e.g., running `maldrek nits add/resolve/archive`, `maldrek findings record/drop/complete/archive`, `maldrek check-tests --write`, `maldrek sync`, `maldrek skills sync-metadata/promote`, `maldrek init`, `maldrek uninstall-repo`, or `maldrek scaffold-ci`) instead of refusing and bouncing out-of-domain work back to the Lead.",
 			"Pushing checkpoint or fix-round commits prematurely when git.push_policy is \"on-delivery\", or failing to push checkpoint/fix commits when git.push_policy is \"every-commit\" (with an origin remote).",
 			"Pushing post-sweep code or test edits without running a fresh re-sweep first (violates Hard Ban #2).",
 			"Merging PRs before required CI/status checks pass, or opening PRs against the wrong target branch (e.g. default vs. configured release branch).",
@@ -443,7 +443,7 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 			"Confirm post-merge local/remote branch cleanup only deletes merged feature branches and never touches protected branches.",
 		},
 		WorkflowGuardrails: []string{
-			"Strictly own git/branch/PR lifecycle only — NEVER edit repository content or run content-mutating `stewardkit` commands (`nits add/resolve/archive`, `findings record/drop/complete/archive`, `check-tests --write`, `sync`, `skills sync-metadata/promote`, `init`, `uninstall-repo`, `scaffold-ci`); refuse out-of-domain mutations and return to the Lead to delegate to the matched domain specialist (`documentation`, `backend`, etc.).",
+			"Strictly own git/branch/PR lifecycle only — NEVER edit repository content or run content-mutating `maldrek` commands (`nits add/resolve/archive`, `findings record/drop/complete/archive`, `check-tests --write`, `sync`, `skills sync-metadata/promote`, `init`, `uninstall-repo`, `scaffold-ci`); refuse out-of-domain mutations and return to the Lead to delegate to the matched domain specialist (`documentation`, `backend`, etc.).",
 			"Honor git.push_policy (\"on-delivery\" pushes once at Step 6 delivery; \"every-commit\" pushes after each checkpoint/fix commit when origin exists) — and in BOTH modes enforce Hard Ban #2: NEVER push any post-sweep code or test edit (even 1 line) without a fresh re-sweep clearing to 0 kept findings.",
 			"NEVER force-push or stage files matching git.blocked_staged_globs.",
 			"NEVER merge a PR while required CI/status checks are pending or failing.",
@@ -459,7 +459,7 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 		RecommendedEffort:    config.EffortMedium,
 		MinModelTier:         config.ModelTierLightweight,
 		MinEffort:            config.EffortLow,
-		Mission:              "Maintain accurate, concise, drift-free technical documentation synchronized with code behavior, owner intent, test parity, and StewardKit's documentation Bar rules.",
+		Mission:              "Maintain accurate, concise, drift-free technical documentation synchronized with code behavior, owner intent, test parity, and Maldrek's documentation Bar rules.",
 		CoreMethodology: []string{
 			"Treat docs.intent as the canonical source of owner truth; propagate architectural and behavioral decisions across docs.intent (when approved), docs.how_it_works, and README.md in the same turn.",
 			"Enforce terse anti-filler prose discipline: eliminate filler intros, hedging, vague attributions, and generic prose; favor short imperative guidance, concrete commands, and exact file/symbol references.",
@@ -478,8 +478,8 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 			"Avoid bloating managed rule files past harness byte caps (e.g. Antigravity's 24 KB limit).",
 		},
 		VerificationIdioms: []string{
-			"Run `stewardkit check-tests` to verify 1:1 docs.tests parity and absence of doc-reading tests.",
-			"Run `stewardkit check-bar` to verify no concrete test figures leaked into Markdown files.",
+			"Run `maldrek check-tests` to verify 1:1 docs.tests parity and absence of doc-reading tests.",
+			"Run `maldrek check-bar` to verify no concrete test figures leaked into Markdown files.",
 			"Cross-verify every documented command, flag, and config snippet against actual source code.",
 		},
 		WorkflowGuardrails: []string{
@@ -502,8 +502,8 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 		CoreMethodology: []string{
 			"Enforce strict lossless equivalence: preserve 100% of observable behavior, public API signatures, CLI flags and exit codes, JSON/TOML wire schemas, error contracts, cross-OS path semantics, and safety guards.",
 			"Apply the Rule-of-Three for shared abstractions: extract cohesive helpers when non-trivial logic genuinely repeats across 3+ sites or creates real maintenance drift, while avoiding premature or flag-laden abstractions over 2 incidental similarities.",
-			"Work systematically from deterministic `stewardkit sweep-prep --simplify` candidates: ranked Type-1/Type-2 clone clusters, structural complexity hotspots (deep nesting, long functions, high branch counts), verified zero-caller unexported/private helpers, and trivial redundancy patterns (`redundant_bool_return`, `identical_if_else_branch`, `empty_passthrough_wrapper`).",
-			"Apply diff-scoped comment hygiene (no-comments craft): flag or strip newly added obvious narrating 'what-not-why' comments during lossless simplification (routing non-blocking style polish to `docs/nits/style.md`; never expanding StewardKit's 7-item Bar), while STRICTLY preserving meaningful 'why'/invariant comments and all executable/directive comments: Go `//go:embed`, `//go:build`, `//go:generate`, `//nolint`; Python `# type: ignore`, `# noqa`, `# pragma`; JS/TS `// @ts-expect-error`, `// eslint-disable`, JSDoc; Rust `///` doctests and `// SAFETY:`; shebangs `#!/...`; `<!-- stewardkit:start/end -->` managed markers; and `bar.real_cases_only` proof comments.",
+			"Work systematically from deterministic `maldrek sweep-prep --simplify` candidates: ranked Type-1/Type-2 clone clusters, structural complexity hotspots (deep nesting, long functions, high branch counts), verified zero-caller unexported/private helpers, and trivial redundancy patterns (`redundant_bool_return`, `identical_if_else_branch`, `empty_passthrough_wrapper`).",
+			"Apply diff-scoped comment hygiene (no-comments craft): flag or strip newly added obvious narrating 'what-not-why' comments during lossless simplification (routing non-blocking style polish to `docs/nits/style.md`; never expanding Maldrek's 7-item Bar), while STRICTLY preserving meaningful 'why'/invariant comments and all executable/directive comments: Go `//go:embed`, `//go:build`, `//go:generate`, `//nolint`; Python `# type: ignore`, `# noqa`, `# pragma`; JS/TS `// @ts-expect-error`, `// eslint-disable`, JSDoc; Rust `///` doctests and `// SAFETY:`; shebangs `#!/...`; `<!-- maldrek:start/end -->` / `<!-- stewardkit:start/end -->` managed markers; and `bar.real_cases_only` proof comments.",
 			"Require an explicit owner plan check-in before executing broad scoped (`--scope`) or whole-repo (`--baseline`) refactors; keep diff-scoped (`--simplify`) refactors tightly bounded to the active branch's changes.",
 			"Decompose refactors into small, atomic, behavior-preserving steps with pre-refactor and post-refactor test proof at every step.",
 			"When fixing or simplifying a class-level pattern, enumerate every sibling sink/caller in the touched package/surface in the initial pass so identical sites are resolved together rather than deferred to later rounds.",
@@ -521,10 +521,10 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 		},
 		VerificationIdioms: []string{
 			"Capture a green pre-refactor test proof (full suite plus race detection where supported) before editing, add characterization tests for any uncovered behavior being refactored, and prove identical green post-refactor test results.",
-			"Verify `stewardkit check-tests` and `stewardkit check-bar` pass cleanly with zero doc/test drift or parity regressions.",
+			"Verify `maldrek check-tests` and `maldrek check-bar` pass cleanly with zero doc/test drift or parity regressions.",
 		},
 		WorkflowGuardrails: []string{
-			"Mandatory frozen `steward-sweep` before delivery: every refactoring change MUST pass a full read-only review sweep (plus independent triage and Round 2+ fix verification) clearing to 0 kept findings before commit, push, or PR merge.",
+			"Mandatory frozen `maldrek-sweep` before delivery: every refactoring change MUST pass a full read-only review sweep (plus independent triage and Round 2+ fix verification) clearing to 0 kept findings before commit, push, or PR merge.",
 			"Comprehensive, Complete, and Exhaustive Within Scope (Hard Rule): cover 100% of `<base>..HEAD` / task scope plus direct affected callers, wire formats, and config combinations with zero sampling and zero early stopping, without blanket-hunting unrelated untouched legacy code.",
 			"Never weaken safety guards, narrow standing workflow rules, or modify `bar.protected_files` without explicit owner approval.",
 			"Always require explicit owner approval before acting on broad `--scope` or `--baseline` simplification plans.",
@@ -769,7 +769,7 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 		RecommendedEffort:    config.EffortMedium,
 		MinModelTier:         config.ModelTierLightweight,
 		MinEffort:            config.EffortLow,
-		Mission:              "Author deterministic, fast, isolated, high-signal tests that pin failure classes, validate cross-OS and config-matrix contracts, and uphold StewardKit's zero-doc-reader and test-parity standards.",
+		Mission:              "Author deterministic, fast, isolated, high-signal tests that pin failure classes, validate cross-OS and config-matrix contracts, and uphold Maldrek's zero-doc-reader and test-parity standards.",
 		CoreMethodology: []string{
 			"Pin every bug or security/performance finding as a failing test first, verify it fails for the right reason, then verify it passes after the class-wide fix.",
 			"Design tests to be 100% deterministic and hermetic: use temp dirs, injectable clocks/env maps, isolated home/cache dirs, and zero wall-clock sleeps or external network dependencies.",
@@ -787,7 +787,7 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 		},
 		VerificationIdioms: []string{
 			"Run the full test suite with stack race/concurrency detection and uncached execution via the configured `tests.command` (or language equivalent).",
-			"Verify `stewardkit check-tests` passes with 1:1 docs.tests parity and zero doc-reading tests.",
+			"Verify `maldrek check-tests` passes with 1:1 docs.tests parity and zero doc-reading tests.",
 		},
 		WorkflowGuardrails: []string{
 			"Never write doc-reading tests (`tests.check_doc_readers`).",
@@ -827,7 +827,7 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 			"Verify harness manifest/size constraints and cross-harness rule sync cleanly.",
 		},
 		WorkflowGuardrails: []string{
-			"Never weaken StewardKit Hard Bans, read-only reviewer constraints, or configuration/mode parity across profiles and orchestration modes.",
+			"Never weaken Maldrek Hard Bans, read-only reviewer constraints, or configuration/mode parity across profiles and orchestration modes.",
 			"Keep unmanaged repo rules in one canonical file and point secondary harness files to it.",
 			"Before writing a class fix, run a package/surface-wide sibling-sink audit, fix every affected sibling in one round, and include a `Sibling-Class Coverage Table` (`Sink / File:Line | Fixed / Already Covered / N/A + proof`) in the handoff report.",
 		},
@@ -848,7 +848,7 @@ func DefaultModelRecommendation(domain string) (tier, effort string) {
 	return bp.RecommendedModelTier, bp.RecommendedEffort
 }
 
-// IsCanonicalDomain reports whether domain is one of StewardKit's 38 built-in canonical domains.
+// IsCanonicalDomain reports whether domain is one of Maldrek's 38 built-in canonical domains.
 func IsCanonicalDomain(domain string) bool {
 	norm := strings.ToLower(strings.TrimSpace(domain))
 	_, ok := canonicalBlueprints[norm]
@@ -898,7 +898,7 @@ func BlueprintForDomain(domain string) DomainBlueprint {
 		RecommendedEffort:    config.EffortMedium,
 		MinModelTier:         config.ModelTierLightweight,
 		MinEffort:            config.EffortLow,
-		Mission:              fmt.Sprintf("Deliver high-craft, repo-grounded engineering guidance, implementation, and verification for the %q domain anchored in this repository's live stack, runtimes, and StewardKit workflow contract.", prescreens.RedactSecretsInText(norm)),
+		Mission:              fmt.Sprintf("Deliver high-craft, repo-grounded engineering guidance, implementation, and verification for the %q domain anchored in this repository's live stack, runtimes, and Maldrek workflow contract.", prescreens.RedactSecretsInText(norm)),
 		CoreMethodology: []string{
 			fmt.Sprintf("Ground every %s design and implementation decision in the repository's detected languages, runtimes, dependencies, and docs.intent requirements.", norm),
 			"Enforce clear module boundaries, explicit contracts, deterministic error handling (fail closed), and maintainable abstractions without premature over-engineering.",
@@ -918,7 +918,7 @@ func BlueprintForDomain(domain string) DomainBlueprint {
 			"Verify tests, static checks, and docs parity (docs.intent, docs.how_it_works, docs.tests) cleanly before delivery.",
 		},
 		WorkflowGuardrails: []string{
-			"Honor StewardKit's 7-item Bar, Hard Bans, protected-file locks (bar.protected_files), and zero-test-figures-in-docs policy.",
+			"Honor Maldrek's 7-item Bar, Hard Bans, protected-file locks (bar.protected_files), and zero-test-figures-in-docs policy.",
 			"Before writing a class fix, enumerate every sibling sink/caller in the touched package/surface, fix every affected sibling in one round, and return a `Sibling-Class Coverage Table` (`Sink / File:Line | Fixed / Already Covered / N/A + proof`); fail closed on Round 2+ fix-verify (`--siblings-checked`).",
 			"Route non-Bar polish items to docs.nits_dir/<category>.md and never weaken safety guards.",
 		},
@@ -965,7 +965,7 @@ func RenderTailorBrief(opts TailorBriefOptions) (string, error) {
 		// Valid in both Project Mode and Global Mode.
 	case TailoredStorageRepo:
 		if opts.Context.Policy.Mode != config.ModeProject {
-			return "", newSkillsError("tailor brief storage 'repo' requires Project Mode (.stewardkit.toml)")
+			return "", newSkillsError("tailor brief storage 'repo' requires Project Mode (.maldrek.toml)")
 		}
 	default:
 		return "", newSkillsError("invalid tailor brief storage %q: must be 'cache' or 'repo'", prescreens.RedactSecretsInText(string(opts.Storage)))
@@ -974,11 +974,11 @@ func RenderTailorBrief(opts TailorBriefOptions) (string, error) {
 	bp := BlueprintForDomain(slug)
 	generatedAt := resolveClock(opts.Now).Format(time.RFC3339)
 
-	skillName := "stewardkit-tailored-" + slug
+	skillName := "maldrek-tailored-" + slug
 	desc := buildTailoredSkillDescription(bp, opts.Context)
 
 	safeCacheID := sanitizeFact(opts.Context.RepoCacheID)
-	safeVer := sanitizeFact(opts.Context.Fingerprint.StewardKitVersion)
+	safeVer := sanitizeFact(opts.Context.Fingerprint.MaldrekVersion)
 	safeStackHash := sanitizeFact(opts.Context.Fingerprint.StackManifestHash)
 	safeRulesHash := sanitizeFact(opts.Context.Fingerprint.RulesHash)
 	safeTargetPath := sanitizeFact(opts.TargetPath)
@@ -991,7 +991,7 @@ func RenderTailorBrief(opts TailorBriefOptions) (string, error) {
 	fmt.Fprintf(&yamlBuf, "domain: %s\n", slug)
 	fmt.Fprintf(&yamlBuf, "recommended_model_tier: %s\n", bp.RecommendedModelTier)
 	fmt.Fprintf(&yamlBuf, "recommended_effort: %s\n", bp.RecommendedEffort)
-	fmt.Fprintf(&yamlBuf, "stewardkit_version: %s\n", quoteYAMLString(safeVer))
+	fmt.Fprintf(&yamlBuf, "maldrek_version: %s\n", quoteYAMLString(safeVer))
 	fmt.Fprintf(&yamlBuf, "stack_manifest_hash: %s\n", quoteYAMLString(safeStackHash))
 	fmt.Fprintf(&yamlBuf, "rules_hash: %s\n", quoteYAMLString(safeRulesHash))
 	fmt.Fprintf(&yamlBuf, "generated_at: %s\n", quoteYAMLString(generatedAt))
@@ -1006,7 +1006,7 @@ func RenderTailorBrief(opts TailorBriefOptions) (string, error) {
 		fmt.Fprintf(&b, "- **Target SKILL.md Path**: %s\n", markdownCodeSpan(safeTargetPath))
 	}
 	fmt.Fprintf(&b, "- **Repo Cache ID**: %s\n", markdownCodeSpan(safeCacheID))
-	fmt.Fprintf(&b, "- **StewardKit Version**: %s\n", markdownCodeSpan(safeVer))
+	fmt.Fprintf(&b, "- **Maldrek Version**: %s\n", markdownCodeSpan(safeVer))
 	fmt.Fprintf(&b, "- **Generated At**: %s\n\n", markdownCodeSpan(generatedAt))
 
 	sec := 1
@@ -1057,7 +1057,7 @@ func RenderTailorBrief(opts TailorBriefOptions) (string, error) {
 	fmt.Fprintf(&b, "- **Model/Effort Tier Contract**: Always emit canonical lowercase `recommended_model_tier` (`lightweight`|`standard`|`flagship`|`frontier`) and `recommended_effort` (`low`|`medium`|`high`|`xhigh`) in YAML frontmatter at or above this domain's minimum floor (`%s` / `%s`). Never embed concrete vendor model names inside `SKILL.md`.\n", bp.MinModelTier, bp.MinEffort)
 	b.WriteString("- **Stack-Grounding Mandate**: Anchor invariants, idioms, failure modes, and verification commands directly to this repository's detected languages, runtimes, manifests, dependencies, and configured test command.\n")
 	b.WriteString("- **Secret & Hygiene Mandate**: Never embed credentials, tokens, private keys, or machine-local secret paths in the tailored skill.\n")
-	b.WriteString("- **Hard-Ban Fidelity**: Preserve all StewardKit Hard Bans (read-only reviewer discipline, no un-swept post-sweep pushes, mandatory independent triage & Round 2+ fix verification, no unapproved edits to `bar.protected_files`, and never weakening safety guards).\n")
+	b.WriteString("- **Hard-Ban Fidelity**: Preserve all Maldrek Hard Bans (read-only reviewer discipline, no un-swept post-sweep pushes, mandatory independent triage & Round 2+ fix verification, no unapproved edits to `bar.protected_files`, and never weakening safety guards).\n")
 	fmt.Fprintf(&b, "- **%s**\n", universalAntiAdversarialGuardrail)
 	fmt.Fprintf(&b, "- **%s**\n", universalConfigSovereigntyGuardrail)
 	b.WriteString("- **Whole-Class Sibling-Sink Mandate**: During reviews, fix briefs, and class fixes, enumerate every sibling sink/caller sharing the failure class in the touched package/surface (never reporting or patching only 1 hunk site), return a `Sibling-Class Coverage Table` (`Sink / File:Line | Fixed / Already Covered / N/A + proof`), and enforce fail-closed Round 2+ pre-commit fix-verification (`--siblings-checked`).\n")
@@ -1069,9 +1069,9 @@ func RenderTailorBrief(opts TailorBriefOptions) (string, error) {
 		if strings.ContainsAny(validateTarget, " \t'\"\\$`!;|&()<>[]{}*?") {
 			validateTarget = "'" + strings.ReplaceAll(validateTarget, "'", `'\''`) + "'"
 		}
-		fmt.Fprintf(&b, "- **Mandatory Validation Command**: Run after drafting and confirm exit 0 before reporting completion:\n\n%s\n", markdownFence(fmt.Sprintf("stewardkit skills validate --domain %s -- %s", slug, validateTarget), "sh"))
+		fmt.Fprintf(&b, "- **Mandatory Validation Command**: Run after drafting and confirm exit 0 before reporting completion:\n\n%s\n", markdownFence(fmt.Sprintf("maldrek skills validate --domain %s -- %s", slug, validateTarget), "sh"))
 	} else {
-		fmt.Fprintf(&b, "- **Mandatory Validation Command**: Run %s after drafting and confirm exit 0 before reporting completion.\n", markdownCodeSpan(fmt.Sprintf("stewardkit skills validate --domain %s -- <target-skill-path>", slug)))
+		fmt.Fprintf(&b, "- **Mandatory Validation Command**: Run %s after drafting and confirm exit 0 before reporting completion.\n", markdownCodeSpan(fmt.Sprintf("maldrek skills validate --domain %s -- <target-skill-path>", slug)))
 	}
 	if storage == TailoredStorageCache {
 		b.WriteString("- **Zero-Footprint Storage Guard**: Write ONLY to the external cache target path above; never create or modify files inside the repository workspace.\n")

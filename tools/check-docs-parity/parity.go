@@ -18,12 +18,12 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mitchell-abbott/stewardkit/internal/cli"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
-	"github.com/mitchell-abbott/stewardkit/tools/internal/toolio"
+	"github.com/mitchell-abbott/maldrek/v3/internal/cli"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/tools/internal/toolio"
 )
 
 const (
@@ -42,28 +42,28 @@ const (
 	fileREADME               = "README.md"
 	fileAgentsMD             = "AGENTS.md"
 	fileRulesAgentsMD        = "rules/AGENTS.md"
-	fileStewardInitSkill     = "skills/steward-init/SKILL.md"
+	fileMaldrekInitSkill     = "skills/maldrek-init/SKILL.md"
 	fileCheckPRTargetGo      = "tools/check-pr-target/check.go"
 )
 
 var (
 	legacyDriftRE = regexp.MustCompile(
-		`(?i)(?:\b(?:uvx\s+stewardkit|pipx\s+install\s+stewardkit|pip\s+install\s+stewardkit)\b|src/stewardkit/)`,
+		`(?i)(?:\b(?:uvx\s+(?:stewardkit|maldrek)|pipx\s+install\s+(?:stewardkit|maldrek)|pip\s+install\s+(?:stewardkit|maldrek))\b|src/(?:stewardkit|maldrek)/)`,
 	)
-	headingLineRE              = regexp.MustCompile(`^(#{1,6})\s+(.+?)\s*$`)
-	mdFenceRE                  = regexp.MustCompile("^\\s*(`{3,}|~{3,})")
-	codeSpanRE                 = regexp.MustCompile("`([^`\\r\\n]+)`")
-	stewardkitCmdGroupRE       = regexp.MustCompile(`\bstewardkit[ \t]+([a-z][a-z0-9-]*(?:[ \t]+[a-z][a-z0-9-]*){0,3})[ \t]*(?:\{([^}\r\n]+)\}|\[([^\]\r\n]*\|[^\]\r\n]*)\])`)
-	stewardkitCmdPlainRE       = regexp.MustCompile(`\bstewardkit[ \t]+([a-z][a-z0-9-]*(?:[ \t]+[a-z][a-z0-9-]*){0,3})`)
-	headingStewardkitSectionRE = regexp.MustCompile(`\[stewardkit(?:\.([a-z][a-z0-9_]*))?\]`)
-	tomlSectionHeaderRE        = regexp.MustCompile(`^\s*\[stewardkit(?:\.([a-z][a-z0-9_]*))?\]\s*(?:#.*)?$`)
-	tomlSubtableHeaderRE       = regexp.MustCompile(`^\s*\[stewardkit\.([a-z][a-z0-9_]*)\.([a-z][a-z0-9_]*)(?:\.[^\]]*)?\]\s*(?:#.*)?$`)
-	tomlKeyAssignRE            = regexp.MustCompile(`^\s*#?\s*([a-z][a-z0-9_]*)\s*=`)
-	sectionBraceKeysRE         = regexp.MustCompile(`\b([a-z][a-z0-9_]*)\.\{([^}\r\n]+)\}`)
-	stewardkitDottedKeyRE      = regexp.MustCompile(`\bstewardkit\.([a-z][a-z0-9_]*)\.([a-z][a-z0-9_]*)\b`)
-	dottedKeyRE                = regexp.MustCompile(`\b([a-z][a-z0-9_]*)\.([a-z][a-z0-9_]*)\b`)
-	cmdTokenRE                 = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
-	identTokenRE               = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+	headingLineRE           = regexp.MustCompile(`^(#{1,6})\s+(.+?)\s*$`)
+	mdFenceRE               = regexp.MustCompile("^\\s*(`{3,}|~{3,})")
+	codeSpanRE              = regexp.MustCompile("`([^`\\r\\n]+)`")
+	maldrekCmdGroupRE       = regexp.MustCompile(`\bmaldrek[ \t]+([a-z][a-z0-9-]*(?:[ \t]+[a-z][a-z0-9-]*){0,3})[ \t]*(?:\{([^}\r\n]+)\}|\[([^\]\r\n]*\|[^\]\r\n]*)\])`)
+	maldrekCmdPlainRE       = regexp.MustCompile(`\bmaldrek[ \t]+([a-z][a-z0-9-]*(?:[ \t]+[a-z][a-z0-9-]*){0,3})`)
+	headingMaldrekSectionRE = regexp.MustCompile(`\[maldrek(?:\.([a-z][a-z0-9_]*))?\]`)
+	tomlSectionHeaderRE     = regexp.MustCompile(`^\s*\[maldrek(?:\.([a-z][a-z0-9_]*))?\]\s*(?:#.*)?$`)
+	tomlSubtableHeaderRE    = regexp.MustCompile(`^\s*\[maldrek\.([a-z][a-z0-9_]*)\.([a-z][a-z0-9_]*)(?:\.[^\]]*)?\]\s*(?:#.*)?$`)
+	tomlKeyAssignRE         = regexp.MustCompile(`^\s*#?\s*([a-z][a-z0-9_]*)\s*=`)
+	sectionBraceKeysRE      = regexp.MustCompile(`\b([a-z][a-z0-9_]*)\.\{([^}\r\n]+)\}`)
+	maldrekDottedKeyRE      = regexp.MustCompile(`\bmaldrek\.([a-z][a-z0-9_]*)\.([a-z][a-z0-9_]*)\b`)
+	dottedKeyRE             = regexp.MustCompile(`\b([a-z][a-z0-9_]*)\.([a-z][a-z0-9_]*)\b`)
+	cmdTokenRE              = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+	identTokenRE            = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 )
 
 // Violation describes a single documentation-vs-code parity failure.
@@ -136,9 +136,9 @@ func (r *repoReader) checkedFilesSorted() []string {
 	return sortedKeys(r.checked)
 }
 
-// listStewardSkillDocs enumerates `skills/steward-*/SKILL.md` strictly inside
+// listMaldrekSkillDocs enumerates `skills/maldrek-*/SKILL.md` strictly inside
 // rootHandle without using filepath.Walk/WalkDir or following symlinks/junctions.
-func listStewardSkillDocs(rootHandle *os.Root) ([]string, error) {
+func listMaldrekSkillDocs(rootHandle *os.Root) ([]string, error) {
 	linfo, err := rootHandle.Lstat("skills")
 	if err != nil {
 		return nil, err
@@ -164,7 +164,7 @@ func listStewardSkillDocs(rootHandle *os.Root) ([]string, error) {
 	paths := make([]string, 0, len(entries))
 	for _, entry := range entries {
 		name := entry.Name()
-		if !strings.HasPrefix(name, "steward-") {
+		if !strings.HasPrefix(name, "maldrek-") {
 			continue
 		}
 		subRel := "skills/" + name
@@ -276,9 +276,9 @@ func extractDocumentedCommands(docText string) map[string]bool {
 	}
 
 	// Expand grouped forms like:
-	//   `stewardkit hooks harness {install, check}`
-	//   `stewardkit skills cache [list | prune | clear]`
-	for _, m := range stewardkitCmdGroupRE.FindAllStringSubmatch(docText, -1) {
+	//   `maldrek hooks harness {install, check}`
+	//   `maldrek skills cache [list | prune | clear]`
+	for _, m := range maldrekCmdGroupRE.FindAllStringSubmatch(docText, -1) {
 		prefixTokens := strings.Fields(m[1])
 		if len(prefixTokens) == 0 {
 			continue
@@ -300,8 +300,8 @@ func extractDocumentedCommands(docText string) map[string]bool {
 		}
 	}
 
-	// Capture plain command chains like `stewardkit findings record [repo]`.
-	for _, m := range stewardkitCmdPlainRE.FindAllStringSubmatch(docText, -1) {
+	// Capture plain command chains like `maldrek findings record [repo]`.
+	for _, m := range maldrekCmdPlainRE.FindAllStringSubmatch(docText, -1) {
 		tokens := strings.Fields(m[1])
 		if len(tokens) == 0 {
 			continue
@@ -325,7 +325,7 @@ func extractReferencedTopCommands(docText string) map[string]bool {
 			continue
 		}
 		tok := fields[0]
-		if tok == "stewardkit" && len(fields) >= 2 {
+		if tok == "maldrek" && len(fields) >= 2 {
 			tok = fields[1]
 		}
 		if cmdTokenRE.MatchString(tok) {
@@ -348,21 +348,21 @@ func runCLICommandsCheck(reader *repoReader) CheckSummary {
 					Check:   checkCLICommands,
 					File:    fileConfigDoc,
 					Symbol:  cmdPath,
-					Message: fmt.Sprintf("CLI command `stewardkit %s` is not documented in %s", cmdPath, fileConfigDoc),
+					Message: fmt.Sprintf("CLI command `maldrek %s` is not documented in %s", cmdPath, fileConfigDoc),
 				})
 			}
 		}
 	}
 
-	if initSkill, ok := reader.readFileOrViolation(checkCLICommands, fileStewardInitSkill, &violations); ok {
+	if initSkill, ok := reader.readFileOrViolation(checkCLICommands, fileMaldrekInitSkill, &violations); ok {
 		referenced := extractReferencedTopCommands(initSkill)
 		for _, grp := range topGroups {
 			if !referenced[grp] {
 				violations = append(violations, Violation{
 					Check:   checkCLICommands,
-					File:    fileStewardInitSkill,
+					File:    fileMaldrekInitSkill,
 					Symbol:  grp,
-					Message: fmt.Sprintf("top-level CLI command group `%s` is not referenced in %s", grp, fileStewardInitSkill),
+					Message: fmt.Sprintf("top-level CLI command group `%s` is not referenced in %s", grp, fileMaldrekInitSkill),
 				})
 			}
 		}
@@ -434,7 +434,7 @@ func collectAllConfigSchemaKeys() []string {
 
 func collectLocalAllowlistKeys() ([]string, error) {
 	keySet := make(map[string]bool)
-	for k := range config.LocalAllowedStewardkitKeys {
+	for k := range config.LocalAllowedMaldrekKeys {
 		keySet[k] = true
 	}
 	tableMap := map[string]map[string]bool{
@@ -466,7 +466,7 @@ func extractDocumentedConfigKeys(docText string) (sectionedKeys map[string]bool,
 	inFence := false
 	fenceChar := byte(0)
 	fenceLen := 0
-	inStewardkitTOML := false
+	inMaldrekTOML := false
 	tomlSection := ""
 
 	mdSectionActive := false
@@ -492,7 +492,7 @@ func extractDocumentedConfigKeys(docText string) (sectionedKeys map[string]bool,
 				inFence = true
 				fenceChar = marker[0]
 				fenceLen = len(marker)
-				inStewardkitTOML = false
+				inMaldrekTOML = false
 				tomlSection = ""
 				continue
 			}
@@ -500,7 +500,7 @@ func extractDocumentedConfigKeys(docText string) (sectionedKeys map[string]bool,
 				inFence = false
 				fenceChar = 0
 				fenceLen = 0
-				inStewardkitTOML = false
+				inMaldrekTOML = false
 				tomlSection = ""
 				continue
 			}
@@ -509,22 +509,22 @@ func extractDocumentedConfigKeys(docText string) (sectionedKeys map[string]bool,
 		if inFence {
 			trimmed := strings.TrimSpace(line)
 			if sm := tomlSectionHeaderRE.FindStringSubmatch(line); len(sm) == 2 {
-				inStewardkitTOML = true
+				inMaldrekTOML = true
 				tomlSection = sm[1]
 				continue
 			}
 			if sub := tomlSubtableHeaderRE.FindStringSubmatch(line); len(sub) == 3 {
 				addKey(sub[1], sub[2])
-				inStewardkitTOML = false
+				inMaldrekTOML = false
 				tomlSection = ""
 				continue
 			}
 			if strings.HasPrefix(trimmed, "[") {
-				inStewardkitTOML = false
+				inMaldrekTOML = false
 				tomlSection = ""
 				continue
 			}
-			if inStewardkitTOML {
+			if inMaldrekTOML {
 				if km := tomlKeyAssignRE.FindStringSubmatch(line); len(km) == 2 {
 					addKey(tomlSection, km[1])
 				}
@@ -532,11 +532,11 @@ func extractDocumentedConfigKeys(docText string) (sectionedKeys map[string]bool,
 			continue
 		}
 
-		// Track Markdown headings announcing [stewardkit] or [stewardkit.<section>].
+		// Track Markdown headings announcing [maldrek] or [maldrek.<section>].
 		if hm := headingLineRE.FindStringSubmatch(line); len(hm) == 3 {
 			lvl := len(hm[1])
 			title := hm[2]
-			if sm := headingStewardkitSectionRE.FindStringSubmatch(title); len(sm) == 2 {
+			if sm := headingMaldrekSectionRE.FindStringSubmatch(title); len(sm) == 2 {
 				mdSectionActive = true
 				mdSectionLevel = lvl
 				mdSectionName = sm[1]
@@ -547,8 +547,8 @@ func extractDocumentedConfigKeys(docText string) (sectionedKeys map[string]bool,
 			}
 		}
 
-		// Record explicit dotted keys (`section.key` and `stewardkit.section.key`) anywhere outside fenced blocks.
-		for _, sm := range stewardkitDottedKeyRE.FindAllStringSubmatch(line, -1) {
+		// Record explicit dotted keys (`section.key` and `maldrek.section.key`) anywhere outside fenced blocks.
+		for _, sm := range maldrekDottedKeyRE.FindAllStringSubmatch(line, -1) {
 			addKey(sm[1], sm[2])
 		}
 		for _, dm := range dottedKeyRE.FindAllStringSubmatch(line, -1) {
@@ -578,7 +578,7 @@ func extractDocumentedConfigKeys(docText string) (sectionedKeys map[string]bool,
 			if len(rawCells) >= 2 {
 				cell0 := strings.TrimSpace(rawCells[0])
 				cell1 := strings.TrimSpace(rawCells[1])
-				if sm := headingStewardkitSectionRE.FindStringSubmatch(cell0); len(sm) == 2 {
+				if sm := headingMaldrekSectionRE.FindStringSubmatch(cell0); len(sm) == 2 {
 					for _, cm := range codeSpanRE.FindAllStringSubmatch(cell1, -1) {
 						addKey(sm[1], strings.TrimSpace(cm[1]))
 					}
@@ -628,10 +628,10 @@ func runConfigSchemaCheck(reader *repoReader) CheckSummary {
 
 		// Scope the 47-key local-override check to the Allowlisted Local Keys (or
 		// enclosing Local Repo Overrides) section when present, excluding individual
-		// `[stewardkit.*]` table reference headings.
+		// `[maldrek.*]` table reference headings.
 		localScope := cfgDoc
 		if sec, found := extractMarkdownSection(cfgDoc, func(title string) bool {
-			if headingStewardkitSectionRE.MatchString(title) {
+			if headingMaldrekSectionRE.MatchString(title) {
 				return false
 			}
 			lower := strings.ToLower(title)
@@ -639,7 +639,7 @@ func runConfigSchemaCheck(reader *repoReader) CheckSummary {
 		}); found {
 			localScope = sec
 		} else if sec, found := extractMarkdownSection(cfgDoc, func(title string) bool {
-			if headingStewardkitSectionRE.MatchString(title) {
+			if headingMaldrekSectionRE.MatchString(title) {
 				return false
 			}
 			lower := strings.ToLower(title)
@@ -660,15 +660,15 @@ func runConfigSchemaCheck(reader *repoReader) CheckSummary {
 		}
 	}
 
-	if initSkill, ok := reader.readFileOrViolation(checkConfigSchema, fileStewardInitSkill, &violations); ok {
+	if initSkill, ok := reader.readFileOrViolation(checkConfigSchema, fileMaldrekInitSkill, &violations); ok {
 		initSecKeys, initBareKeys := extractDocumentedConfigKeys(initSkill)
 		for _, key := range localKeys {
 			if !configKeyDocumented(key, initSecKeys, initBareKeys) {
 				violations = append(violations, Violation{
 					Check:   checkConfigSchema,
-					File:    fileStewardInitSkill,
+					File:    fileMaldrekInitSkill,
 					Symbol:  key,
-					Message: fmt.Sprintf("local-override allowlisted key `%s` is not documented in %s", key, fileStewardInitSkill),
+					Message: fmt.Sprintf("local-override allowlisted key `%s` is not documented in %s", key, fileMaldrekInitSkill),
 				})
 			}
 		}
@@ -1025,12 +1025,12 @@ func runLegacyPythonDriftCheck(reader *repoReader) CheckSummary {
 		fileRulesAgentsMD,
 	}
 
-	skillDocs, skillErr := listStewardSkillDocs(reader.rootHandle)
+	skillDocs, skillErr := listMaldrekSkillDocs(reader.rootHandle)
 	if skillErr != nil {
 		violations = append(violations, Violation{
 			Check:   checkNoLegacyPythonDrift,
 			File:    "skills",
-			Message: fmt.Sprintf("unable to enumerate skills/steward-*/SKILL.md: %v", skillErr),
+			Message: fmt.Sprintf("unable to enumerate skills/maldrek-*/SKILL.md: %v", skillErr),
 		})
 	} else {
 		targets = append(targets, skillDocs...)

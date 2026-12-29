@@ -7,19 +7,19 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/markers"
-	"github.com/mitchell-abbott/stewardkit/internal/templates"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/markers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/templates"
 )
 
 const (
 	// Exact byte counts and SHA-256 digests of synced CLAUDE.md/GEMINI.md
-	// and .github/instructions/stewardkit.instructions.md.
-	expectedRulesFileBytes   = 3457
-	expectedRulesFileSHA256  = "03202779be44ee4f26db5ef5bed67247a40145f640e00e54379d2dab5a863c28"
-	expectedCopilotFileBytes = 3604
-	expectedCopilotSHA256    = "b2a29dd20f7d1aa2b4ad532ebee2421ce8c3fe4fe043f52117da3ce6d698e584"
+	// and .github/instructions/maldrek.instructions.md.
+	expectedRulesFileBytes   = 3436
+	expectedRulesFileSHA256  = "6cb5d3925a08eec636361fa9a5475b0e6262ee1c96049b6b6d89e4f7e2033520"
+	expectedCopilotFileBytes = 3580
+	expectedCopilotSHA256    = "3c01615892ffc802b89be24ae323c05b7894fa1ea38e4f7e0d7b448884654fb2"
 )
 
 func sha256Hex(s string) string {
@@ -55,7 +55,7 @@ func TestRenderedRulesBlockByteExactParityAndConfigPointers(t *testing.T) {
 
 	// Copilot instructions default rendering must match expected byte-exact parity.
 	copilotTarget := harnesses.RepoTarget{
-		RelPath:   ".github/instructions/stewardkit.instructions.md",
+		RelPath:   ".github/instructions/maldrek.instructions.md",
 		Kind:      harnesses.TargetKindCopilotInstructions,
 		Harnesses: []string{"copilot"},
 	}
@@ -77,7 +77,7 @@ func TestRenderedRulesBlockByteExactParityAndConfigPointers(t *testing.T) {
 		"NEVER push any post-sweep code/test edit without a fresh re-sweep",
 		"ALWAYS run independent triage",
 		"pre-commit fix-verification triage",
-		"Re-read `steward-orchestrate` + `steward-sweep` + active `coordinator` `SKILL.md` (repo/cache; re-cite `Loaded skill:`) + fresh `model_routing`/`tier_map` on Turn 0 (incl. existing branches), new branch, & compaction.",
+		"Re-read `maldrek-orchestrate` + `maldrek-sweep` + active `coordinator` `SKILL.md` (repo/cache; re-cite `Loaded skill:`) + fresh `model_routing`/`tier_map` on Turn 0 (incl. existing branches), new branch, & compaction.",
 		"profile",
 		"orchestration_mode",
 		"require_specialist_skills",
@@ -90,7 +90,7 @@ func TestRenderedRulesBlockByteExactParityAndConfigPointers(t *testing.T) {
 		"coordinator_model_routing",
 		"tier_map",
 		"specialists.architect_handoff",
-		"stewardkit spec",
+		"maldrek spec",
 		"coordinator pause-and-verify (`specialists.coordinator_ack_pause`)",
 		"report launched worker model/effort in chat",
 		"skills tailor-brief",
@@ -124,7 +124,7 @@ func TestRenderedRulesBlockByteExactParityAndConfigPointers(t *testing.T) {
 		"tests.roots",
 		"tests.check_doc_readers",
 		"tests.ignore_globs",
-		"steward-simplify",
+		"maldrek-simplify",
 		"simplify.auto_sweep",
 		"5. Whole-class sweep:",
 		"enumerate all sibling sinks",
@@ -188,7 +188,7 @@ func TestCopilotFrontmatterSyncAndRenderTargetContent(t *testing.T) {
 	t.Parallel()
 
 	target := harnesses.RepoTarget{
-		RelPath:   ".github/instructions/stewardkit.instructions.md",
+		RelPath:   ".github/instructions/maldrek.instructions.md",
 		Kind:      harnesses.TargetKindCopilotInstructions,
 		Harnesses: []string{"copilot"},
 	}
@@ -302,15 +302,15 @@ func TestAllStarterDocScaffolds(t *testing.T) {
 	}
 
 	howItWorks := templates.RenderHowItWorksScaffold()
-	if len(howItWorks) != 366 || sha256Hex(howItWorks) != "c6e3de8c9c02be5ce10ea150474879c798228eb04d9cda7d28f2425039b1dac2" {
-		t.Errorf("how-it-works scaffold drifted from v0.9.0: len=%d sha256=%s", len(howItWorks), sha256Hex(howItWorks))
+	if len(howItWorks) != 360 || sha256Hex(howItWorks) != "934bd151bdbc2a5afe6a50146dca8a74ce1a8df5c608219b98f389046ad08fe1" {
+		t.Errorf("how-it-works scaffold drifted from v3: len=%d sha256=%s", len(howItWorks), sha256Hex(howItWorks))
 	}
 
 	testsDoc := templates.RenderTestsScaffold(customCfg)
 	if testsDoc != templates.RenderTestsScaffold(baseCfg) || testsDoc != templates.RenderTestsScaffold(nil) {
 		t.Error("RenderTestsScaffold should be invariant across configs")
 	}
-	if len(testsDoc) != 528 || sha256Hex(testsDoc) != "284b5389f4e6aaa3afcac44af48f3985b65f4e38de895b72e1d4590bafce6fe4" {
+	if len(testsDoc) != 519 || sha256Hex(testsDoc) != "59df1feff6c98d05218ae70135a7324464eb12ee2bcc165fb5faa9dc4d4617c3" {
 		t.Errorf("tests scaffold drifted from expected parity: len=%d sha256=%s", len(testsDoc), sha256Hex(testsDoc))
 	}
 
@@ -318,16 +318,16 @@ func TestAllStarterDocScaffolds(t *testing.T) {
 	if findingsDoc != templates.RenderFindingsScaffold(baseCfg) || findingsDoc != templates.RenderFindingsScaffold(nil) {
 		t.Error("RenderFindingsScaffold should be invariant across configs")
 	}
-	if len(findingsDoc) != 625 || sha256Hex(findingsDoc) != "e2612df2dedc5e05b55e95d51198e5bbfc90757c25ac11b7a630a9fc0d2450b4" {
-		t.Errorf("findings scaffold drifted from v0.9.0: len=%d sha256=%s", len(findingsDoc), sha256Hex(findingsDoc))
+	if len(findingsDoc) != 607 || sha256Hex(findingsDoc) != "a7bb8a2ec292baa95fece343d4f84837e1b3440b2d510be19bf1d90cf9d856f3" {
+		t.Errorf("findings scaffold drifted from v3: len=%d sha256=%s", len(findingsDoc), sha256Hex(findingsDoc))
 	}
 
 	findingsDir := templates.RenderFindingsDirReadme(customCfg)
 	if findingsDir != templates.RenderFindingsDirReadme(baseCfg) {
 		t.Error("RenderFindingsDirReadme should be invariant across configs")
 	}
-	if len(findingsDir) != 1172 || sha256Hex(findingsDir) != "d211c0e6f7b4ae11c4250b6f176f84464c2985e39d4973a3e8dc586b22f726b4" {
-		t.Errorf("findings dir readme drifted from v0.9.0: len=%d sha256=%s", len(findingsDir), sha256Hex(findingsDir))
+	if len(findingsDir) != 1148 || sha256Hex(findingsDir) != "fe2c3e1f17cbaa18dda22707743178893a95544d9a6b83544c428545015aa2cd" {
+		t.Errorf("findings dir readme drifted from v3: len=%d sha256=%s", len(findingsDir), sha256Hex(findingsDir))
 	}
 	for _, baked := range []string{"trunk", "America/Chicago", "24h", "docs/findings.md", "`main`"} {
 		if strings.Contains(findingsDir, baked) {
@@ -339,7 +339,7 @@ func TestAllStarterDocScaffolds(t *testing.T) {
 	if nitsReadme != templates.ScaffoldNitsReadme(baseCfg) {
 		t.Error("ScaffoldNitsReadme should be invariant across configs")
 	}
-	if len(nitsReadme) != 1328 || sha256Hex(nitsReadme) != "14b587fd66059252908714018ceb2867f01aa7fb48fcfa6a377d4cbb67ba7914" {
+	if len(nitsReadme) != 1313 || sha256Hex(nitsReadme) != "2dec11c979452456e74830d0b4045adf1215843a650af2b45e2e1815c33131ce" {
 		t.Errorf("nits readme drifted: len=%d sha256=%s", len(nitsReadme), sha256Hex(nitsReadme))
 	}
 	if strings.Contains(nitsReadme, "sync-github") {

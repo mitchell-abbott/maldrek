@@ -5,9 +5,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/installer"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/hooks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 type syncActionJSON struct {
@@ -17,18 +18,19 @@ type syncActionJSON struct {
 }
 
 type syncJSONPayload struct {
-	OK                      bool                            `json:"ok"`
-	Repo                    string                          `json:"repo"`
-	Check                   bool                            `json:"check"`
-	DryRun                  bool                            `json:"dry_run"`
-	Actions                 []syncActionJSON                `json:"actions"`
-	Errors                  []string                        `json:"errors"`
-	HarnessesBackfill       *string                         `json:"harnesses_backfill,omitempty"`
-	HarnessesBackfillDetail *string                         `json:"harnesses_backfill_detail,omitempty"`
-	ConfigBackfill          *string                         `json:"config_backfill,omitempty"`
-	ConfigBackfillDetail    *string                         `json:"config_backfill_detail,omitempty"`
-	ConfigBackfillChanges   *[]string                       `json:"config_backfill_changes,omitempty"`
-	CanonicalRules          *installer.CanonicalRulesResult `json:"canonical_rules,omitempty"`
+	OK                      bool                                  `json:"ok"`
+	Repo                    string                                `json:"repo"`
+	Check                   bool                                  `json:"check"`
+	DryRun                  bool                                  `json:"dry_run"`
+	Actions                 []syncActionJSON                      `json:"actions"`
+	Errors                  []string                              `json:"errors"`
+	HarnessesBackfill       *string                               `json:"harnesses_backfill,omitempty"`
+	HarnessesBackfillDetail *string                               `json:"harnesses_backfill_detail,omitempty"`
+	ConfigBackfill          *string                               `json:"config_backfill,omitempty"`
+	ConfigBackfillDetail    *string                               `json:"config_backfill_detail,omitempty"`
+	ConfigBackfillChanges   *[]string                             `json:"config_backfill_changes,omitempty"`
+	CanonicalRules          *installer.CanonicalRulesResult       `json:"canonical_rules,omitempty"`
+	LegacyMigrations        []installer.LegacyRepoMigrationAction `json:"legacy_migrations,omitempty"`
 }
 
 func toSyncActionJSON(results []installer.FileSyncResult) []syncActionJSON {
@@ -87,6 +89,20 @@ func (a *App) newSyncCommand() *cobra.Command {
 				return a.emitError("sync", err, common.asJSON)
 			}
 
+			if !check && !common.dryRun {
+				healActions, _ := hooks.HealLegacyGitHooks(cmd.Context(), repo, false)
+				for _, ha := range healActions {
+					if ha.Category == "git_hook" {
+						report.LegacyMigrations = append(report.LegacyMigrations, installer.LegacyRepoMigrationAction{
+							Source: ha.Source,
+							Target: ha.Target,
+							Action: ha.Action,
+							Detail: "rewrote legacy managed git hook shim",
+						})
+					}
+				}
+			}
+
 			if common.asJSON {
 				payload := syncJSONPayload{
 					OK:      report.OK(),
@@ -112,6 +128,18 @@ func (a *App) newSyncCommand() *cobra.Command {
 					cr := report.CanonicalRules.RedactedCopy()
 					payload.CanonicalRules = &cr
 				}
+				if len(report.LegacyMigrations) > 0 {
+					migs := make([]installer.LegacyRepoMigrationAction, len(report.LegacyMigrations))
+					for i, m := range report.LegacyMigrations {
+						migs[i] = installer.LegacyRepoMigrationAction{
+							Source: prescreens.RedactSecretsInText(m.Source),
+							Target: prescreens.RedactSecretsInText(m.Target),
+							Action: prescreens.RedactSecretsInText(m.Action),
+							Detail: prescreens.RedactSecretsInText(m.Detail),
+						}
+					}
+					payload.LegacyMigrations = migs
+				}
 				return a.emitCommandJSONStatus("sync", payload, report.OK())
 			}
 
@@ -119,11 +147,26 @@ func (a *App) newSyncCommand() *cobra.Command {
 			if common.dryRun {
 				prefix = "[dry-run] "
 			}
-			extraCap := 3
+			extraCap := 3 + len(report.LegacyMigrations)
 			if report.CanonicalRules != nil {
 				extraCap += len(report.CanonicalRules.Violations)
 			}
 			rows := make([][3]string, 0, len(report.Results)+len(report.Errors)+extraCap)
+			for _, m := range report.LegacyMigrations {
+				status := "PASS"
+				if m.Action == "drift" {
+					status = "WARN"
+				}
+				label := m.Source
+				if m.Target != "" && m.Target != m.Source {
+					label = m.Source + " -> " + m.Target
+				}
+				rows = append(rows, [3]string{
+					status,
+					label,
+					fmt.Sprintf("%s%s (%s)", prefix, m.Action, m.Detail),
+				})
+			}
 			if report.HarnessesBackfill != nil {
 				rows = append(rows, [3]string{
 					"PASS",
@@ -156,13 +199,13 @@ func (a *App) newSyncCommand() *cobra.Command {
 		&backfillHarnesses,
 		"backfill-harnesses",
 		false,
-		`Migrate a legacy default harnesses list in .stewardkit.toml to "all" before syncing (preserves custom subsets).`,
+		`Migrate a legacy default harnesses list in .maldrek.toml to "all" before syncing (preserves custom subsets).`,
 	)
 	cmd.Flags().BoolVar(
 		&backfillConfig,
 		"backfill-config",
 		false,
-		`Surgically backfill missing [stewardkit.bar] audit defaults, [stewardkit.specialists], and [stewardkit.simplify] defaults and clear legacy recommended_specialist_catalog in .stewardkit.toml before syncing.`,
+		`Surgically backfill missing [maldrek.bar] audit defaults, [maldrek.specialists], and [maldrek.simplify] defaults and clear legacy recommended_specialist_catalog in .maldrek.toml before syncing.`,
 	)
 	cmd.Flags().BoolVar(
 		&strictCanonical,

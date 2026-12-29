@@ -5,7 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mitchell-abbott/stewardkit/internal/scaffoldci"
+	"github.com/mitchell-abbott/maldrek/v3/internal/scaffoldci"
 )
 
 func scaffoldCIActionRowStatus(status string) string {
@@ -77,10 +77,10 @@ func (a *App) newScaffoldCICommand() *cobra.Command {
 		},
 	)
 
-	cmd.Flags().BoolVar(&withCheckBar, "with-check-bar", false, "Include automated `stewardkit check-bar` step (sets checkout fetch-depth: 0).")
+	cmd.Flags().BoolVar(&withCheckBar, "with-check-bar", false, "Include automated `maldrek check-bar` step (sets checkout fetch-depth: 0).")
 	cmd.Flags().StringVar(&baseBranch, "base-branch", "", "Base branch for workflow triggers and guards (default: configured git.default_branch).")
 	cmd.Flags().StringVar(&pinVersionFlag, "pin-version", "", "Pin scaffolded workflow downloads to an explicit release tag (vX.Y.Z) or 'current' instead of floating latest.")
-	cmd.Flags().BoolVar(&checkFlag, "check", false, "Read-only check verifying committed .github/workflows/stewardkit-*.yml match .stewardkit.toml.")
+	cmd.Flags().BoolVar(&checkFlag, "check", false, "Read-only check verifying committed .github/workflows/maldrek-*.yml match .maldrek.toml.")
 	cmd.Flags().BoolVar(&force, "force", false, "Overwrite existing workflow files when rendered content differs.")
 	common.bind(cmd.Flags(), "", "Output scaffold-ci results as JSON.")
 	return cmd

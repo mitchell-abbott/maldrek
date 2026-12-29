@@ -1,6 +1,6 @@
 // Command bump-version performs strict SemVer bumping, consistency checking, and
-// changelog release-notes extraction across StewardKit's managed files and any
-// repo-stored specialist skills under .stewardkit/specialists/.
+// changelog release-notes extraction across Maldrek's managed files and any
+// repo-stored specialist skills under .maldrek/specialists/.
 package main
 
 import "os"

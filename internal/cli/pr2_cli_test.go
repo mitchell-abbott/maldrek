@@ -14,8 +14,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/version"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/version"
 )
 
 func collectFileTree(t *testing.T, root string) map[string][]byte {
@@ -152,7 +152,7 @@ func TestPR2CLICommandsHumanJSONErrorsAndSanitization(t *testing.T) {
 
 	// 3. scaffold-ci (human + JSON + --with-check-bar --force; removed --with-sync-nits exits 2)
 	code, sciOut, errOut := runCLI(t, nil, "scaffold-ci", repo, "--with-check-bar", "--force")
-	if code != 0 || !strings.Contains(sciOut, "stewardkit-ci.yml") {
+	if code != 0 || !strings.Contains(sciOut, "maldrek-ci.yml") {
 		t.Errorf("scaffold-ci human failed: code=%d out=%q err=%q", code, sciOut, errOut)
 	}
 	code, _, errOut = runCLI(t, nil, "scaffold-ci", repo, "--with-sync-nits")
@@ -217,7 +217,7 @@ func TestPR2DogfoodAndEmbeddedKitAssets(t *testing.T) {
 	t.Parallel()
 	repoRoot := findRepoRoot(t)
 
-	// 1. `sync --check --json` on real dogfooded stewardkit repo and drifted synthetic repo
+	// 1. `sync --check --json` on real dogfooded maldrek repo and drifted synthetic repo
 	syncPayload := runCLIJSONOK(t, "sync --check dogfood", "sync", repoRoot, "--check", "--json")
 
 	driftedRepo := t.TempDir()
@@ -291,7 +291,7 @@ func TestPR2DogfoodAndEmbeddedKitAssets(t *testing.T) {
 	if detPayload["ok"] != true {
 		t.Errorf("init --detect ok = %v, want true", detPayload["ok"])
 	}
-	if recCmd, _ := detPayload["recommended_command"].(string); !strings.HasPrefix(recCmd, "stewardkit init") {
+	if recCmd, _ := detPayload["recommended_command"].(string); !strings.HasPrefix(recCmd, "maldrek init") {
 		t.Errorf("unexpected recommended_command: %q", recCmd)
 	}
 
@@ -324,7 +324,7 @@ func TestMultiValueNargsPlusFlagsAndDetectRecommendedCommand(t *testing.T) {
 	// Not parallel: calls os.Chdir to test default [repo] = "." behavior.
 	ctx := context.Background()
 
-	// 1. `init --harnesses claude codex` binds BOTH harnesses to CWD repo and does NOT create codex/.stewardkit.toml!
+	// 1. `init --harnesses claude codex` binds BOTH harnesses to CWD repo and does NOT create codex/.maldrek.toml!
 	cwdRepo := t.TempDir()
 	codexSubdir := filepath.Join(cwdRepo, "codex")
 	if err := os.MkdirAll(codexSubdir, 0o755); err != nil {
@@ -344,7 +344,7 @@ func TestMultiValueNargsPlusFlagsAndDetectRecommendedCommand(t *testing.T) {
 		t.Fatalf("init --harnesses claude codex failed (code=%d): %s %s", code, out, errOut)
 	}
 	if _, err := os.Stat(filepath.Join(codexSubdir, config.ConfigFilename)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("codex/.stewardkit.toml should NOT have been created!")
+		t.Fatalf("codex/.maldrek.toml should NOT have been created!")
 	}
 	cfg, err := config.Load(ctx, cwdRepo, config.LoadOptions{DisableLocal: true, DisableUser: true})
 	if err != nil {
@@ -427,7 +427,7 @@ func TestMultiValueNargsPlusFlagsAndDetectRecommendedCommand(t *testing.T) {
 		t.Fatalf("expected multi-root recommended_command containing '--test-roots e2e tests', got %q", recCmd)
 	}
 	tokens := strings.Fields(recCmd)
-	if len(tokens) < 2 || tokens[0] != "stewardkit" {
+	if len(tokens) < 2 || tokens[0] != "maldrek" {
 		t.Fatalf("unexpected recommended_command tokens: %v", tokens)
 	}
 	if err := os.Chdir(detRepo); err != nil {

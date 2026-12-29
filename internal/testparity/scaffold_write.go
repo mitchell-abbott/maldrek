@@ -11,11 +11,11 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/markers"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/markers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 const maxScaffoldTestsDocBytes int64 = 4 << 20 // 4 MiB
@@ -92,8 +92,11 @@ func checkScaffoldTargetPolicy(relPosix string, parts, protectedFiles []string) 
 		}
 	}
 	base := parts[len(parts)-1]
-	if strings.EqualFold(base, config.ConfigFilename) || strings.EqualFold(base, config.LocalConfigFilename) {
-		return fmt.Errorf("refusing to write StewardKit config file %q", prescreens.RedactSecretsInText(relPosix))
+	if strings.EqualFold(base, config.ConfigFilename) ||
+		strings.EqualFold(base, config.LocalConfigFilename) ||
+		strings.EqualFold(base, config.LegacyConfigFilename) ||
+		strings.EqualFold(base, config.LegacyLocalConfigFilename) {
+		return fmt.Errorf("refusing to write Maldrek config file %q", prescreens.RedactSecretsInText(relPosix))
 	}
 	caseInsensitive := runtime.GOOS == "windows" || runtime.GOOS == "darwin"
 	for _, pat := range prescreens.NormalizeExemptPatterns(protectedFiles) {

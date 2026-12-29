@@ -14,14 +14,14 @@ import (
 
 	"mvdan.cc/sh/v3/syntax"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checkbar"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/installer"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
-	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checkbar"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 )
 
 const (
@@ -832,6 +832,10 @@ func isForcePushCommand(subcmd string, subArgs []string) bool {
 	return false
 }
 
+func isMaldrekBin(bin string) bool {
+	return bin == "maldrek" || bin == "stewardkit"
+}
+
 func isGitHookBypassCommand(sc parsedShellCmd) (bool, string) {
 	if sc.bin != "git" {
 		return false, ""
@@ -839,7 +843,7 @@ func isGitHookBypassCommand(sc parsedShellCmd) (bool, string) {
 	for _, pair := range sc.gitConfigPairs {
 		k, _, _ := strings.Cut(pair, "=")
 		if strings.EqualFold(strings.TrimSpace(k), "core.hooksPath") {
-			return true, "overriding core.hooksPath via 'git -c' is forbidden by StewardKit workflow rules (never bypass git hooks)"
+			return true, "overriding core.hooksPath via 'git -c' is forbidden by Maldrek workflow rules (never bypass git hooks)"
 		}
 	}
 	if sc.gitSub == "config" {
@@ -866,7 +870,7 @@ func isGitHookBypassCommand(sc parsedShellCmd) (bool, string) {
 		if !readOnly && (len(posArgs) >= 2 || mutatingFlag) {
 			for _, arg := range posArgs {
 				if strings.EqualFold(strings.TrimSpace(arg), "core.hooksPath") {
-					return true, "modifying core.hooksPath via 'git config' is forbidden by StewardKit workflow rules (never bypass git hooks)"
+					return true, "modifying core.hooksPath via 'git config' is forbidden by Maldrek workflow rules (never bypass git hooks)"
 				}
 			}
 		}
@@ -882,10 +886,10 @@ func isGitHookBypassCommand(sc parsedShellCmd) (bool, string) {
 				continue
 			}
 			if arg == "--no-verify" {
-				return true, fmt.Sprintf("skipping git hooks with --no-verify on 'git %s' is forbidden by StewardKit workflow rules", sc.gitSub)
+				return true, fmt.Sprintf("skipping git hooks with --no-verify on 'git %s' is forbidden by Maldrek workflow rules", sc.gitSub)
 			}
 			if (sc.gitSub == "commit" || sc.gitSub == "am") && arg == "-n" {
-				return true, fmt.Sprintf("skipping git hooks with -n on 'git %s' is forbidden by StewardKit workflow rules", sc.gitSub)
+				return true, fmt.Sprintf("skipping git hooks with -n on 'git %s' is forbidden by Maldrek workflow rules", sc.gitSub)
 			}
 		}
 	}
@@ -1149,7 +1153,7 @@ func isStewardkitUserConfigTamper(parsed parsedStewardkitCmd) (bool, string) {
 	}
 	switch strings.ToLower(parsed.positionals[1]) {
 	case "init", "backfill", "set-tier":
-		return true, fmt.Sprintf("modifying user config via 'stewardkit user-config %s' is forbidden for agent sessions (owner-terminal-only policy)", strings.ToLower(parsed.positionals[1]))
+		return true, fmt.Sprintf("modifying user config via 'maldrek user-config %s' is forbidden for agent sessions (owner-terminal-only policy)", strings.ToLower(parsed.positionals[1]))
 	}
 	return false, ""
 }
@@ -1167,10 +1171,10 @@ func isStewardkitGuardrailTamper(args []string) (bool, string) {
 	}
 	sub := strings.ToLower(parsed.positionals[0])
 	if sub == "hooks" && len(parsed.positionals) >= 2 && strings.EqualFold(parsed.positionals[1], "uninstall") {
-		return true, "uninstalling StewardKit hooks via 'stewardkit hooks uninstall' is forbidden for agent sessions (owner-terminal-only policy)"
+		return true, "uninstalling Maldrek hooks via 'maldrek hooks uninstall' is forbidden for agent sessions (owner-terminal-only policy)"
 	}
 	if sub == "install-global" && parsed.uninstall && !parsed.dryRun {
-		return true, "uninstalling global StewardKit assets via 'stewardkit install-global --uninstall' is forbidden for agent sessions (owner-terminal-only policy)"
+		return true, "uninstalling global Maldrek assets via 'maldrek install-global --uninstall' is forbidden for agent sessions (owner-terminal-only policy)"
 	}
 	return false, ""
 }
@@ -1302,7 +1306,7 @@ func isSubagentsActive(cfg *config.Config, opts GuardOptions) bool {
 	case "single-agent":
 		return false
 	default:
-		return opts.AssumeSubagents || strings.TrimSpace(lookupEnv(opts.Env, "STEWARDKIT_SUBAGENTS_ACTIVE")) == "1"
+		return opts.AssumeSubagents || strings.TrimSpace(lookupEnv(opts.Env, "MALDREK_SUBAGENTS_ACTIVE")) == "1"
 	}
 }
 
@@ -1312,7 +1316,7 @@ func extractRepoSpecialistDomain(relPath string, cfg *config.Config, caseInsensi
 	}
 	repoDir := normalizeConfigRelPath(cfg.Specialists.RepoDir, platform)
 	if repoDir == "" {
-		repoDir = ".stewardkit/specialists"
+		repoDir = ".maldrek/specialists"
 	}
 	cand := normalizeCandidateRelPath(relPath, caseInsensitive)
 	prefix := repoDir
@@ -1346,13 +1350,13 @@ func checkPreToolUseShellHardBans(
 				cfg.Mode,
 				event,
 				"force_push",
-				"force-push is forbidden by StewardKit workflow rules (never force-push)",
+				"force-push is forbidden by Maldrek workflow rules (never force-push)",
 			)
 		}
 		if bypass, reason := isGitHookBypassCommand(sc); bypass {
 			return denyGuardDecision(cfg.Mode, event, "git_hook_bypass", reason)
 		}
-		if sc.bin == "stewardkit" {
+		if isMaldrekBin(sc.bin) {
 			if tamper, reason := isStewardkitGuardrailTamper(sc.rawArgs); tamper {
 				return denyGuardDecision(cfg.Mode, event, "git_hook_bypass", reason)
 			}
@@ -1386,7 +1390,7 @@ func checkPreToolUseFreeze(
 			cfg.Mode,
 			event,
 			"active_freeze",
-			"repository is frozen for an active review sweep; edits and git mutations are blocked until you run 'stewardkit sweep-prep --unfreeze'",
+			"repository is frozen for an active review sweep; edits and git mutations are blocked until you run 'maldrek sweep-prep --unfreeze'",
 		), nil
 	}
 	return nil, nil
@@ -1602,7 +1606,7 @@ func evaluatePreToolUse(
 		)
 		targetLimitExceeded = resolveLim || (patchLim && !nonGitGlobal && resolvedRoot != "")
 		if !nonGitGlobal && dotGitHit {
-			return denyGuardDecision(cfg.Mode, event, "git_hook_bypass", "modifying .git/ files is forbidden by StewardKit workflow rules (never bypass git hooks)"), nil
+			return denyGuardDecision(cfg.Mode, event, "git_hook_bypass", "modifying .git/ files is forbidden by Maldrek workflow rules (never bypass git hooks)"), nil
 		}
 	}
 
@@ -1635,7 +1639,7 @@ func evaluatePreToolUse(
 		if sc.bin == "git" && isMutatingGitSubcommand(sc.gitSub, sc.gitArgs) {
 			hasMutatingGit = true
 		}
-		if sc.bin == "stewardkit" {
+		if isMaldrekBin(sc.bin) {
 			cls := classifyStewardkitCommand(sc, cfg, opts)
 			if cls.repoWriting {
 				hasRepoWriteCmd = true
@@ -1645,7 +1649,7 @@ func evaluatePreToolUse(
 					cls, resolvedRoot, effectiveCwd, tildeHome, opts.Platform, gitRoots, &resolvedCount, &resolvedBytes,
 				)
 				if dotGit {
-					return denyGuardDecision(cfg.Mode, event, "git_hook_bypass", "modifying .git/ files via stewardkit write command is forbidden"), nil
+					return denyGuardDecision(cfg.Mode, event, "git_hook_bypass", "modifying .git/ files via maldrek write command is forbidden"), nil
 				}
 				if swLim {
 					targetLimitExceeded = true
@@ -1687,13 +1691,13 @@ func evaluatePreToolUse(
 			cfg.Mode,
 			event,
 			"invalid_target_path",
-			fmt.Sprintf("file write path resolution exceeded StewardKit safety limit (%d distinct paths / %d bytes); split edits into smaller batches", maxGuardResolvedPaths, maxGuardResolvedPathBytes),
+			fmt.Sprintf("file write path resolution exceeded Maldrek safety limit (%d distinct paths / %d bytes); split edits into smaller batches", maxGuardResolvedPaths, maxGuardResolvedPathBytes),
 		), nil
 	}
 	if parsedShell.truncated {
-		reason := "shell command exceeded StewardKit parser safety limits; split the command into smaller invocations"
+		reason := "shell command exceeded Maldrek parser safety limits; split the command into smaller invocations"
 		if parsedShell.truncateReason != "" {
-			reason = fmt.Sprintf("shell command exceeded StewardKit parser safety limits (%s); split the command into smaller invocations", parsedShell.truncateReason)
+			reason = fmt.Sprintf("shell command exceeded Maldrek parser safety limits (%s); split the command into smaller invocations", parsedShell.truncateReason)
 		}
 		return denyGuardDecision(cfg.Mode, event, "shell_parse_limit", reason), nil
 	}

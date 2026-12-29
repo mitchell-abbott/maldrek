@@ -5,8 +5,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mitchell-abbott/stewardkit/internal/installer"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 type uninstallActionJSON struct {
@@ -31,7 +31,7 @@ func (a *App) newUninstallRepoCommand() *cobra.Command {
 
 	cmd := a.newRepoCommand(
 		"uninstall-repo [repo]",
-		"Remove stewardkit managed blocks from repo harness files (and optionally .stewardkit.toml).",
+		"Remove maldrek managed blocks from repo harness files (and optionally .maldrek.toml).",
 		"uninstall-repo",
 		&common.asJSON,
 		func(cmd *cobra.Command, repo string) error {
@@ -78,7 +78,7 @@ func (a *App) newUninstallRepoCommand() *cobra.Command {
 		},
 	)
 
-	cmd.Flags().BoolVar(&removeConfig, "remove-config", false, "Also delete .stewardkit.toml from the repository root.")
+	cmd.Flags().BoolVar(&removeConfig, "remove-config", false, "Also delete .maldrek.toml from the repository root.")
 	common.bind(cmd.Flags(), "", "Output uninstall-repo actions as JSON.")
 	return cmd
 }

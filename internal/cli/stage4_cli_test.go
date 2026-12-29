@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 )
 
 func runGitFixture(t *testing.T, cwd string, args ...string) {
@@ -76,7 +76,7 @@ func TestStage4CheckBarCLIBehaviorAndSanitization(t *testing.T) {
 	nonGit := filepath.Join(tmp, "nongit")
 	writeFixtureFile(t, nonGit, "docs/tests.md", "# Tests\n")
 	writeFixtureFile(t, nonGit, config.ConfigFilename,
-		"[stewardkit]\nprofile = \"standard\"\n\n[stewardkit.bar]\nprotected_files = [\"config/policy.toml\"]\n",
+		"[maldrek]\nprofile = \"standard\"\n\n[maldrek.bar]\nprotected_files = [\"config/policy.toml\"]\n",
 	)
 	code, out, errOut := runCLI(t, nil, "check-bar", nonGit, "--home", home, "--json")
 	if code != 0 {
@@ -102,7 +102,7 @@ func TestStage4CheckBarCLIBehaviorAndSanitization(t *testing.T) {
 			"- `test_x`: \x1b[31mRED\x1b[0m \u202ebidi\u202c $42.50\n",
 	)
 	writeFixtureFile(t, badRepo, config.ConfigFilename,
-		"[stewardkit]\nprofile = \"standard\"\n\n[stewardkit.bar]\nprotected_files = []\n",
+		"[maldrek]\nprofile = \"standard\"\n\n[maldrek.bar]\nprotected_files = []\n",
 	)
 
 	code, tableOut, _ := runCLI(t, nil, "check-bar", badRepo, "--home", home)
@@ -165,10 +165,10 @@ func TestStage4CheckBarCLIBehaviorAndSanitization(t *testing.T) {
 		pemBodySecret := "MIIEpAIBAAKCAQEA_CLI_PEM_BODY"
 
 		writeFixtureFile(t, secRepo, config.ConfigFilename,
-			"[stewardkit]\nprofile = \"standard\"\n\n"+
-				"[stewardkit.docs]\ntests = \"docs/tests\"\n\n"+
-				"[stewardkit.bar]\nprotected_files = []\nno_test_figures_in_docs = true\n\n"+
-				"[stewardkit.tests]\nroots = [\"tests\"]\ncheck_doc_readers = true\n",
+			"[maldrek]\nprofile = \"standard\"\n\n"+
+				"[maldrek.docs]\ntests = \"docs/tests\"\n\n"+
+				"[maldrek.bar]\nprotected_files = []\nno_test_figures_in_docs = true\n\n"+
+				"[maldrek.tests]\nroots = [\"tests\"]\ncheck_doc_readers = true\n",
 		)
 		writeFixtureFile(t, secRepo, "docs/tests/suite_"+filePAT+".md",
 			strings.Join([]string{
@@ -266,10 +266,10 @@ func TestStage4RichCheckBarGatesAndModes(t *testing.T) {
 		"# Tests\n\n### tests/test_app.py\n\n- `test_add`: Verifies `1 + 1 == 2` and `$99.00` inside inline code.\n",
 	)
 	writeFixtureFile(t, fixtureRepo, config.ConfigFilename,
-		"[stewardkit]\nprofile = \"strict\"\n\n"+
-			"[stewardkit.git]\ndefault_branch = \"main\"\n\n"+
-			"[stewardkit.bar]\nprotected_files = [\"config/policy.toml\"]\nno_test_figures_in_docs = true\nperformance_audit = true\n\n"+
-			"[stewardkit.tests]\nroots = [\"tests\"]\ncheck_doc_readers = true\n",
+		"[maldrek]\nprofile = \"strict\"\n\n"+
+			"[maldrek.git]\ndefault_branch = \"main\"\n\n"+
+			"[maldrek.bar]\nprotected_files = [\"config/policy.toml\"]\nno_test_figures_in_docs = true\nperformance_audit = true\n\n"+
+			"[maldrek.tests]\nroots = [\"tests\"]\ncheck_doc_readers = true\n",
 	)
 	runGitFixture(t, fixtureRepo, "add", ".")
 	runGitFixture(t, fixtureRepo, "commit", "-m", "initial commit")
@@ -398,7 +398,7 @@ func TestStage4RichCheckBarGatesAndModes(t *testing.T) {
 	}
 
 	// -------------------------------------------------------------------------
-	// 2. Global Mode (git repo without .stewardkit.toml), Non-Git Directory, and Excluded Mode
+	// 2. Global Mode (git repo without .maldrek.toml), Non-Git Directory, and Excluded Mode
 	// -------------------------------------------------------------------------
 	globalGitRepo := filepath.Join(t.TempDir(), "global_git")
 	initGitFixture(t, globalGitRepo, "main")

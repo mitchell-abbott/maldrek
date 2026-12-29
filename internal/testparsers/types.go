@@ -6,7 +6,7 @@ package testparsers
 import (
 	"strings"
 
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
 )
 
 // MaxParserReadBytes is the default upper bound (10 MiB) for reading test files

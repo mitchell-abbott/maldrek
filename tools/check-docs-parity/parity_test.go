@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
 )
 
 // syntheticRepoFiles generates a complete, valid synthetic repository layout
@@ -42,13 +42,13 @@ func buildSyntheticRepoFiles(t *testing.T) map[string]string {
 			bySection[""] = append(bySection[""], k)
 		}
 	}
-	cfgDoc.WriteString("#### `[stewardkit]`\n\n| Key | Type |\n| --- | --- |\n")
+	cfgDoc.WriteString("#### `[maldrek]`\n\n| Key | Type |\n| --- | --- |\n")
 	for _, leaf := range bySection[""] {
 		fmt.Fprintf(&cfgDoc, "| `%s` | `val` |\n", leaf)
 	}
 	cfgDoc.WriteString("\n")
 	for _, sec := range []string{"git", "hygiene", "bar", "docs", "tests", "workflow", "specialists", "simplify", "projectless"} {
-		fmt.Fprintf(&cfgDoc, "#### `[stewardkit.%s]`\n\n| Key | Type |\n| --- | --- |\n", sec)
+		fmt.Fprintf(&cfgDoc, "#### `[maldrek.%s]`\n\n| Key | Type |\n| --- | --- |\n", sec)
 		for _, leaf := range bySection[sec] {
 			fmt.Fprintf(&cfgDoc, "| `%s` | `val` |\n", leaf)
 		}
@@ -59,9 +59,9 @@ func buildSyntheticRepoFiles(t *testing.T) map[string]string {
 	cfgDoc.WriteString("### The Allowlisted Local Keys\n\n| Table | Allowed Key |\n| --- | --- |\n")
 	for _, lk := range localKeys {
 		if sec, leaf, hasDot := strings.Cut(lk, "."); hasDot {
-			fmt.Fprintf(&cfgDoc, "| `[stewardkit.%s]` | `%s` |\n", sec, leaf)
+			fmt.Fprintf(&cfgDoc, "| `[maldrek.%s]` | `%s` |\n", sec, leaf)
 		} else {
-			fmt.Fprintf(&cfgDoc, "| `[stewardkit]` | `%s` |\n", lk)
+			fmt.Fprintf(&cfgDoc, "| `[maldrek]` | `%s` |\n", lk)
 		}
 	}
 	cfgDoc.WriteString("\n## Canonical Blueprints\n\n")
@@ -77,20 +77,20 @@ func buildSyntheticRepoFiles(t *testing.T) map[string]string {
 		case "hooks harness install", "hooks harness check":
 			continue
 		default:
-			fmt.Fprintf(&cfgDoc, "### `stewardkit %s`\n\n", cmdPath)
+			fmt.Fprintf(&cfgDoc, "### `maldrek %s`\n\n", cmdPath)
 		}
 	}
-	cfgDoc.WriteString("#### `stewardkit skills cache [list | prune | clear]`\n\n")
-	cfgDoc.WriteString("#### `stewardkit hooks harness {install, check} [repo]`\n\n")
+	cfgDoc.WriteString("#### `maldrek skills cache [list | prune | clear]`\n\n")
+	cfgDoc.WriteString("#### `maldrek hooks harness {install, check} [repo]`\n\n")
 	cfgDoc.WriteString("## Supported Harnesses\n\n")
 	for _, spec := range specs {
 		fmt.Fprintf(&cfgDoc, "| `%s` | %s |\n", spec.ID, spec.DisplayName)
 	}
 	cfgDoc.WriteString("\n")
 
-	// 2. skills/steward-init/SKILL.md
+	// 2. skills/maldrek-init/SKILL.md
 	var initSkill strings.Builder
-	initSkill.WriteString("---\nname: steward-init\ndescription: Onboarding skill.\n---\n\n")
+	initSkill.WriteString("---\nname: maldrek-init\ndescription: Onboarding skill.\n---\n\n")
 	initSkill.WriteString("## Procedure\n\nCommands: ")
 	for i, grp := range topGroups {
 		if i > 0 {
@@ -109,7 +109,7 @@ func buildSyntheticRepoFiles(t *testing.T) map[string]string {
 
 	// 3. README.md
 	var readme strings.Builder
-	readme.WriteString("# Synthetic StewardKit\n\n## Supported Harnesses\n\n")
+	readme.WriteString("# Synthetic Maldrek\n\n## Supported Harnesses\n\n")
 	for _, spec := range specs {
 		fmt.Fprintf(&readme, "| `%s` | %s |\n", spec.ID, spec.DisplayName)
 	}
@@ -157,7 +157,7 @@ var (
 `
 
 	// 6. AGENTS.md
-	agentsMD := `# StewardKit
+	agentsMD := `# Maldrek
 
 ## Rolling Release Branch Rules
 
@@ -173,13 +173,13 @@ Notes here.
 
 	return map[string]string{
 		fileConfigDoc:                   cfgDoc.String(),
-		fileStewardInitSkill:            initSkill.String(),
-		"skills/steward-sweep/SKILL.md": "---\nname: steward-sweep\ndescription: Sweep skill.\n---\n\nClean skill.\n",
+		fileMaldrekInitSkill:            initSkill.String(),
+		"skills/maldrek-sweep/SKILL.md": "---\nname: maldrek-sweep\ndescription: Sweep skill.\n---\n\nClean skill.\n",
 		fileREADME:                      readme.String(),
 		fileHowItWorksDoc:               how.String(),
 		fileIntentDoc:                   "# Owner Intent\n\nSingle static Go binary.\n",
 		fileAgentsMD:                    agentsMD,
-		fileRulesAgentsMD:               "# Standing Rules\n\nUse stewardkit CLI.\n",
+		fileRulesAgentsMD:               "# Standing Rules\n\nUse maldrek CLI.\n",
 		fileCheckPRTargetGo:             prTargetGo,
 	}
 }
@@ -286,7 +286,7 @@ func TestCheckDocsParity_CLICommandsDrift(t *testing.T) {
 		{
 			name: "missing_leaf_command_in_configuration_md",
 			mutate: func(_ *testing.T, files map[string]string) {
-				files[fileConfigDoc] = strings.ReplaceAll(files[fileConfigDoc], "stewardkit findings record", "stewardkit findings omitted")
+				files[fileConfigDoc] = strings.ReplaceAll(files[fileConfigDoc], "maldrek findings record", "maldrek findings omitted")
 			},
 			wantFile:   fileConfigDoc,
 			wantSymbol: "findings record",
@@ -308,17 +308,17 @@ func TestCheckDocsParity_CLICommandsDrift(t *testing.T) {
 			wantSymbol: "hooks harness check",
 		},
 		{
-			name: "missing_top_level_group_in_steward_init_skill",
+			name: "missing_top_level_group_in_maldrek_init_skill",
 			mutate: func(_ *testing.T, files map[string]string) {
-				files[fileStewardInitSkill] = strings.ReplaceAll(files[fileStewardInitSkill], "`scaffold-ci`", "`other`")
+				files[fileMaldrekInitSkill] = strings.ReplaceAll(files[fileMaldrekInitSkill], "`scaffold-ci`", "`other`")
 			},
-			wantFile:   fileStewardInitSkill,
+			wantFile:   fileMaldrekInitSkill,
 			wantSymbol: "scaffold-ci",
 		},
 		{
 			name: "missing_skills_blueprints_in_configuration_md",
 			mutate: func(_ *testing.T, files map[string]string) {
-				files[fileConfigDoc] = strings.ReplaceAll(files[fileConfigDoc], "stewardkit skills blueprints", "stewardkit skills omitted")
+				files[fileConfigDoc] = strings.ReplaceAll(files[fileConfigDoc], "maldrek skills blueprints", "maldrek skills omitted")
 			},
 			wantFile:   fileConfigDoc,
 			wantSymbol: "skills blueprints",
@@ -326,7 +326,7 @@ func TestCheckDocsParity_CLICommandsDrift(t *testing.T) {
 		{
 			name: "missing_user_config_set_tier_in_configuration_md",
 			mutate: func(_ *testing.T, files map[string]string) {
-				files[fileConfigDoc] = strings.ReplaceAll(files[fileConfigDoc], "stewardkit user-config set-tier", "stewardkit user-config omitted")
+				files[fileConfigDoc] = strings.ReplaceAll(files[fileConfigDoc], "maldrek user-config set-tier", "maldrek user-config omitted")
 			},
 			wantFile:   fileConfigDoc,
 			wantSymbol: "user-config set-tier",
@@ -334,17 +334,17 @@ func TestCheckDocsParity_CLICommandsDrift(t *testing.T) {
 		{
 			name: "missing_spec_save_in_configuration_md",
 			mutate: func(_ *testing.T, files map[string]string) {
-				files[fileConfigDoc] = strings.ReplaceAll(files[fileConfigDoc], "stewardkit spec save", "stewardkit spec omitted")
+				files[fileConfigDoc] = strings.ReplaceAll(files[fileConfigDoc], "maldrek spec save", "maldrek spec omitted")
 			},
 			wantFile:   fileConfigDoc,
 			wantSymbol: "spec save",
 		},
 		{
-			name: "missing_spec_group_in_steward_init_skill",
+			name: "missing_spec_group_in_maldrek_init_skill",
 			mutate: func(_ *testing.T, files map[string]string) {
-				files[fileStewardInitSkill] = strings.ReplaceAll(files[fileStewardInitSkill], "`spec`", "`other`")
+				files[fileMaldrekInitSkill] = strings.ReplaceAll(files[fileMaldrekInitSkill], "`spec`", "`other`")
 			},
-			wantFile:   fileStewardInitSkill,
+			wantFile:   fileMaldrekInitSkill,
 			wantSymbol: "spec",
 		},
 	})
@@ -356,14 +356,14 @@ func TestCheckDocsParity_ConfigSchemaAndAllowlistDrift(t *testing.T) {
 		{
 			name: "missing_sectioned_key_even_when_duplicate_leaf_exists_in_other_section",
 			mutate: func(t *testing.T, files map[string]string) {
-				// Remove `ignore_globs` from `[stewardkit.simplify]` and its local allowlist row, leaving `tests.ignore_globs` intact.
-				idx := strings.Index(files[fileConfigDoc], "#### `[stewardkit.simplify]`")
+				// Remove `ignore_globs` from `[maldrek.simplify]` and its local allowlist row, leaving `tests.ignore_globs` intact.
+				idx := strings.Index(files[fileConfigDoc], "#### `[maldrek.simplify]`")
 				if idx < 0 {
 					t.Fatal("missing simplify section in fixture")
 				}
 				head := files[fileConfigDoc][:idx]
 				tail := strings.Replace(files[fileConfigDoc][idx:], "| `ignore_globs` | `val` |\n", "", 1)
-				tail = strings.Replace(tail, "| `[stewardkit.simplify]` | `ignore_globs` |\n", "", 1)
+				tail = strings.Replace(tail, "| `[maldrek.simplify]` | `ignore_globs` |\n", "", 1)
 				files[fileConfigDoc] = head + tail
 			},
 			wantFile:   fileConfigDoc,
@@ -372,44 +372,44 @@ func TestCheckDocsParity_ConfigSchemaAndAllowlistDrift(t *testing.T) {
 		{
 			name: "missing_local_allowlist_key_in_configuration_local_section",
 			mutate: func(_ *testing.T, files map[string]string) {
-				files[fileConfigDoc] = strings.Replace(files[fileConfigDoc], "| `[stewardkit.git]` | `push_policy` |\n", "", 1)
+				files[fileConfigDoc] = strings.Replace(files[fileConfigDoc], "| `[maldrek.git]` | `push_policy` |\n", "", 1)
 			},
 			wantFile:   fileConfigDoc,
 			wantSymbol: "git.push_policy",
 		},
 		{
-			name: "missing_local_allowlist_key_in_steward_init_skill",
+			name: "missing_local_allowlist_key_in_maldrek_init_skill",
 			mutate: func(_ *testing.T, files map[string]string) {
-				files[fileStewardInitSkill] = strings.ReplaceAll(files[fileStewardInitSkill], "docs.{timezone,clock_format}", "docs.{timezone}")
+				files[fileMaldrekInitSkill] = strings.ReplaceAll(files[fileMaldrekInitSkill], "docs.{timezone,clock_format}", "docs.{timezone}")
 			},
-			wantFile:   fileStewardInitSkill,
+			wantFile:   fileMaldrekInitSkill,
 			wantSymbol: "docs.clock_format",
 		},
 		{
 			name: "missing_specialists_tier_map_in_configuration_local_section",
 			mutate: func(_ *testing.T, files map[string]string) {
-				files[fileConfigDoc] = strings.Replace(files[fileConfigDoc], "| `[stewardkit.specialists]` | `tier_map` |\n", "", 1)
+				files[fileConfigDoc] = strings.Replace(files[fileConfigDoc], "| `[maldrek.specialists]` | `tier_map` |\n", "", 1)
 			},
 			wantFile:   fileConfigDoc,
 			wantSymbol: "specialists.tier_map",
 		},
 		{
-			name: "missing_specialists_model_routing_in_steward_init_skill",
+			name: "missing_specialists_model_routing_in_maldrek_init_skill",
 			mutate: func(_ *testing.T, files map[string]string) {
-				files[fileStewardInitSkill] = strings.ReplaceAll(
-					files[fileStewardInitSkill],
+				files[fileMaldrekInitSkill] = strings.ReplaceAll(
+					files[fileMaldrekInitSkill],
 					"model_routing,coordinator_model_routing,tier_map",
 					"coordinator_model_routing,tier_map",
 				)
 			},
-			wantFile:   fileStewardInitSkill,
+			wantFile:   fileMaldrekInitSkill,
 			wantSymbol: "specialists.model_routing",
 		},
 		{
 			name: "missing_bar_verifier_audit_mode_in_configuration_md",
 			mutate: func(_ *testing.T, files map[string]string) {
 				files[fileConfigDoc] = strings.Replace(files[fileConfigDoc], "| `verifier_audit_mode` | `val` |\n", "", 1)
-				files[fileConfigDoc] = strings.Replace(files[fileConfigDoc], "| `[stewardkit.bar]` | `verifier_audit_mode` |\n", "", 1)
+				files[fileConfigDoc] = strings.Replace(files[fileConfigDoc], "| `[maldrek.bar]` | `verifier_audit_mode` |\n", "", 1)
 			},
 			wantFile:   fileConfigDoc,
 			wantSymbol: "bar.verifier_audit_mode",
@@ -426,7 +426,7 @@ func TestCheckDocsParity_ConfigSchemaAndAllowlistDrift(t *testing.T) {
 			name: "missing_specialists_architect_handoff_in_configuration_md",
 			mutate: func(_ *testing.T, files map[string]string) {
 				files[fileConfigDoc] = strings.Replace(files[fileConfigDoc], "| `architect_handoff` | `val` |\n", "", 1)
-				files[fileConfigDoc] = strings.Replace(files[fileConfigDoc], "| `[stewardkit.specialists]` | `architect_handoff` |\n", "", 1)
+				files[fileConfigDoc] = strings.Replace(files[fileConfigDoc], "| `[maldrek.specialists]` | `architect_handoff` |\n", "", 1)
 			},
 			wantFile:   fileConfigDoc,
 			wantSymbol: "specialists.architect_handoff",
@@ -438,11 +438,11 @@ func TestExtractDocumentedConfigKeys_NestedTierMapSubtables(t *testing.T) {
 	t.Parallel()
 
 	doc := "# Config\n\n" +
-		"Configure `[stewardkit.specialists.tier_map.<harness>]` in user or local config.\n\n" +
+		"Configure `[maldrek.specialists.tier_map.<harness>]` in user or local config.\n\n" +
 		"```toml\n" +
-		"[stewardkit.specialists.tier_map.antigravity]\n" +
+		"[maldrek.specialists.tier_map.antigravity]\n" +
 		"lightweight = \"fast\"\n" +
-		"[stewardkit.specialists.tier_map.antigravity.domains]\n" +
+		"[maldrek.specialists.tier_map.antigravity.domains]\n" +
 		"security-audit = \"frontier\"\n" +
 		"```\n"
 
@@ -455,7 +455,7 @@ func TestExtractDocumentedConfigKeys_NestedTierMapSubtables(t *testing.T) {
 	}
 
 	// Verify TOML-only documentation also registers specialists.tier_map.
-	tomlOnly := "```toml\n[stewardkit.specialists.tier_map.claude]\nflagship = \"opus\"\n```\n"
+	tomlOnly := "```toml\n[maldrek.specialists.tier_map.claude]\nflagship = \"opus\"\n```\n"
 	tomlSecKeys, _ := extractDocumentedConfigKeys(tomlOnly)
 	if !tomlSecKeys["specialists.tier_map"] {
 		t.Fatalf("expected specialists.tier_map from fenced TOML subtable, got %v", tomlSecKeys)
@@ -649,7 +649,7 @@ func TestCheckDocsParity_PRTargetRulesDrift(t *testing.T) {
 		{
 			name: "missing_rolling_release_section_in_agents_md",
 			mutate: func(_ *testing.T, files map[string]string) {
-				files[fileAgentsMD] = "# StewardKit\n\n## Unrelated Rules\n\nNothing here.\n"
+				files[fileAgentsMD] = "# Maldrek\n\n## Unrelated Rules\n\nNothing here.\n"
 			},
 			wantFile:   fileAgentsMD,
 			wantSymbol: "Rolling Release Branch Rules",
@@ -705,7 +705,7 @@ func TestCheckDocsParity_LegacyPythonDriftAndChangelogExclusion(t *testing.T) {
 		{"uvx_in_readme", fileREADME, "\nInstall with uvx stewardkit today.\n", 0},
 		{"pipx_in_intent", fileIntentDoc, "Line 2\nRun pipx install stewardkit.\n", 0},
 		{"pip_in_rules", fileRulesAgentsMD, "\nTry pip install stewardkit.\n", 0},
-		{"src_path_in_skill", "skills/steward-sweep/SKILL.md", "\nEdit src/stewardkit/cli.py.\n", 0},
+		{"src_path_in_skill", "skills/maldrek-sweep/SKILL.md", "\nEdit src/stewardkit/cli.py.\n", 0},
 	}
 
 	for _, tc := range driftCases {

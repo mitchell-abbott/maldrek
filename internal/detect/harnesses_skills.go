@@ -8,11 +8,11 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/installer"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
 )
 
 var managedSkillNames = func() map[string]bool {
@@ -53,9 +53,9 @@ func dirExistsSafe(p string) bool {
 }
 
 // defaultCountSpecialistSkills mirrors `skills.discover_skills(include_managed=False)`.
-// When `.stewardkit.toml` does not exist in repoRoot, it skips `config.Load` completely
+// When `.maldrek.toml` (or legacy `.stewardkit.toml`) does not exist in repoRoot, it skips `config.Load` completely
 // (avoiding redundant git subprocess probes on uninitialized repos) and scans all canonical
-// harnesses. When `.stewardkit.toml` exists, it loads project config only (DisableLocal &
+// harnesses. When `.maldrek.toml` (or legacy `.stewardkit.toml`) exists, it loads project config only (DisableLocal &
 // DisableUser, bounded by GitDetectTimeout) and falls back to all harnesses on config error.
 func defaultCountSpecialistSkills(ctx context.Context, repoRoot string, opts config.ResolveOptions) (int, error) {
 	if ctx == nil {
@@ -66,7 +66,11 @@ func defaultCountSpecialistSkills(ctx context.Context, repoRoot string, opts con
 	var harnessesToScan []string
 
 	cfgPath := filepath.Join(repoRoot, config.ConfigFilename)
-	if _, lstatErr := os.Lstat(cfgPath); lstatErr == nil {
+	_, lstatErr := os.Lstat(cfgPath)
+	if lstatErr != nil {
+		_, lstatErr = os.Lstat(filepath.Join(repoRoot, config.LegacyConfigFilename))
+	}
+	if lstatErr == nil {
 		loadCtx, cancel := context.WithTimeout(ctx, GitDetectTimeout)
 		cfg, err := config.Load(loadCtx, repoRoot, config.LoadOptions{
 			DisableLocal: true,

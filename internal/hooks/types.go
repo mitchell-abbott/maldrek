@@ -9,15 +9,15 @@ import (
 	"slices"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
 )
 
 const (
-	// ManagedHookMarker identifies StewardKit-managed Git hook shims.
-	ManagedHookMarker = "# stewardkit-managed-hook:"
+	// ManagedHookMarker identifies Maldrek-managed Git hook shims.
+	ManagedHookMarker = "# maldrek-managed-hook:"
 
 	// Canonical HookStatusEntry.Status values.
 	HookStatusInstalled      = "installed"
@@ -72,7 +72,7 @@ const (
 	maxSettingsFileBytes int64 = MaxHookSettingsBytes
 )
 
-// ManagedGitHooks lists the canonical Git hooks managed by StewardKit.
+// ManagedGitHooks lists the canonical Git hooks managed by Maldrek.
 var ManagedGitHooks = []string{"pre-commit", "pre-push", "commit-msg"}
 
 // HooksError represents a validation, policy, containment, or I/O failure in internal/hooks.

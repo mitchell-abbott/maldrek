@@ -16,16 +16,16 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/findings"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/installer"
-	"github.com/mitchell-abbott/stewardkit/internal/mdutil"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/simplify"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
-	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/findings"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
+	"github.com/mitchell-abbott/maldrek/v3/internal/mdutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/simplify"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 )
 
 func ampleDisk(_ string) (float64, error) {
@@ -1057,7 +1057,7 @@ func TestPrepareBaselineSweepMultiChunkOutAndJSON(t *testing.T) {
 			if f == "src/core/big.py" && ch.Oversized && len(ch.Files) == 1 {
 				foundOversized = true
 			}
-			if f == ".stewardkit.toml" {
+			if f == ".maldrek.toml" {
 				foundPolicy = true
 			}
 			if f == "docs/findings.md" || f == "docs/nits/style.md" {
@@ -1069,7 +1069,7 @@ func TestPrepareBaselineSweepMultiChunkOutAndJSON(t *testing.T) {
 		t.Errorf("expected oversized single-file chunk for src/core/big.py")
 	}
 	if !foundPolicy {
-		t.Errorf("expected .stewardkit.toml to remain non-exempt in baseline chunks")
+		t.Errorf("expected .maldrek.toml to remain non-exempt in baseline chunks")
 	}
 	if !rep.SecurityAuditRequired {
 		t.Errorf("expected SecurityAuditRequired=true due to src/auth/token_store.py")
@@ -1228,7 +1228,7 @@ func TestPrepareSweepFoldedCheckBarProtectedFiles(t *testing.T) {
 		t.Parallel()
 		specHome, specRepo := initProjectRepo(t, t.TempDir(), func(cfg *config.Config) {
 			cfg.Specialists.Storage = "repo"
-			cfg.Specialists.RepoDir = ".stewardkit/specialists"
+			cfg.Specialists.RepoDir = ".maldrek/specialists"
 		})
 		baseGenAt := time.Now().UTC().Add(-24 * time.Hour).Format(time.RFC3339)
 		updatedGenAt := time.Now().UTC().Add(-1 * time.Hour).Format(time.RFC3339)
@@ -1256,14 +1256,14 @@ func TestPrepareSweepFoldedCheckBarProtectedFiles(t *testing.T) {
 			return s
 		}
 
-		writeFile(t, filepath.Join(specRepo, ".stewardkit/specialists/backend/SKILL.md"), makeSkill(fp.StewardKitVersion, baseGenAt, false))
+		writeFile(t, filepath.Join(specRepo, ".maldrek/specialists/backend/SKILL.md"), makeSkill(fp.MaldrekVersion, baseGenAt, false))
 		runGitTest(t, specRepo, "add", "-A")
 		runGitTest(t, specRepo, "commit", "-m", "add repo specialist on main")
 		runGitTest(t, specRepo, "checkout", "feat/work")
 		runGitTest(t, specRepo, "rebase", "main")
 
 		// 1. Uncommitted frontmatter-only generated_at bump -> --pre-commit FAILS (even with AllowProtected)
-		writeFile(t, filepath.Join(specRepo, ".stewardkit/specialists/backend/SKILL.md"), makeSkill(fp.StewardKitVersion, updatedGenAt, false))
+		writeFile(t, filepath.Join(specRepo, ".maldrek/specialists/backend/SKILL.md"), makeSkill(fp.MaldrekVersion, updatedGenAt, false))
 		preFail, err := PrepareSweep(context.Background(), specRepo, SweepOptions{
 			HomeDir:        specHome,
 			DiskUsageFn:    ampleDisk,
@@ -1283,7 +1283,7 @@ func TestPrepareSweepFoldedCheckBarProtectedFiles(t *testing.T) {
 		}
 
 		// 2. Commit violating frontmatter-only bump -> standard PrepareSweep FAILS
-		runGitTest(t, specRepo, "add", ".stewardkit/specialists/backend/SKILL.md")
+		runGitTest(t, specRepo, "add", ".maldrek/specialists/backend/SKILL.md")
 		runGitTest(t, specRepo, "commit", "-m", "violating generated_at bump")
 		stdFail, err := PrepareSweep(context.Background(), specRepo, SweepOptions{
 			HomeDir:        specHome,
@@ -1304,13 +1304,13 @@ func TestPrepareSweepFoldedCheckBarProtectedFiles(t *testing.T) {
 
 		// 3. Compliant frontmatter-only refresh (keep base generated_at) -> PASS
 		fmOnlyRefresh := strings.Replace(
-			makeSkill(fp.StewardKitVersion, baseGenAt, false),
+			makeSkill(fp.MaldrekVersion, baseGenAt, false),
 			"Repo-tailored backend specialist",
 			"Repo-tailored Go backend specialist",
 			1,
 		)
-		writeFile(t, filepath.Join(specRepo, ".stewardkit/specialists/backend/SKILL.md"), fmOnlyRefresh)
-		runGitTest(t, specRepo, "add", ".stewardkit/specialists/backend/SKILL.md")
+		writeFile(t, filepath.Join(specRepo, ".maldrek/specialists/backend/SKILL.md"), fmOnlyRefresh)
+		runGitTest(t, specRepo, "add", ".maldrek/specialists/backend/SKILL.md")
 		runGitTest(t, specRepo, "commit", "-m", "preserve generated_at on frontmatter-only refresh")
 		stdPassFM, err := PrepareSweep(context.Background(), specRepo, SweepOptions{
 			HomeDir:       specHome,
@@ -1326,7 +1326,7 @@ func TestPrepareSweepFoldedCheckBarProtectedFiles(t *testing.T) {
 		}
 
 		// 4. Compliant body edit + valid RFC3339 generated_at -> pre-commit and standard both PASS
-		writeFile(t, filepath.Join(specRepo, ".stewardkit/specialists/backend/SKILL.md"), makeSkill(fp.StewardKitVersion, updatedGenAt, true))
+		writeFile(t, filepath.Join(specRepo, ".maldrek/specialists/backend/SKILL.md"), makeSkill(fp.MaldrekVersion, updatedGenAt, true))
 		prePassBody, err := PrepareSweep(context.Background(), specRepo, SweepOptions{
 			HomeDir:       specHome,
 			DiskUsageFn:   ampleDisk,
@@ -1341,7 +1341,7 @@ func TestPrepareSweepFoldedCheckBarProtectedFiles(t *testing.T) {
 			t.Errorf("pre-commit compliant body edit expected PASS, got ok=%v check=%+v all=%+v", prePassBody.OK, scPrePass, prePassBody.Checks)
 		}
 
-		runGitTest(t, specRepo, "add", ".stewardkit/specialists/backend/SKILL.md")
+		runGitTest(t, specRepo, "add", ".maldrek/specialists/backend/SKILL.md")
 		runGitTest(t, specRepo, "commit", "-m", "compliant body edit with updated generated_at")
 		stdPassBody, err := PrepareSweep(context.Background(), specRepo, SweepOptions{
 			HomeDir:       specHome,
@@ -1359,7 +1359,7 @@ func TestPrepareSweepFoldedCheckBarProtectedFiles(t *testing.T) {
 		// 5. Combined protected_files + specialist_generated_at via shared CheckFoldedGitBarGates
 		//    in both standard and --pre-commit modes, including AllowProtected non-bypass.
 		writeFile(t, filepath.Join(specRepo, "docs/intent.md"), "# Intent\n\nModified protected file.\n")
-		writeFile(t, filepath.Join(specRepo, ".stewardkit/specialists/backend/SKILL.md"), makeSkill("1.2.3", updatedGenAt, false))
+		writeFile(t, filepath.Join(specRepo, ".maldrek/specialists/backend/SKILL.md"), makeSkill("1.2.3", updatedGenAt, false))
 		preBoth, err := PrepareSweep(context.Background(), specRepo, SweepOptions{
 			HomeDir:        specHome,
 			DiskUsageFn:    ampleDisk,
@@ -1398,7 +1398,7 @@ func TestPrepareSweepFoldedCheckBarProtectedFiles(t *testing.T) {
 		monoCfg.Bar.NoTestFiguresInDocs = false
 		monoCfg.Tests.CheckDocReaders = false
 		monoCfg.Specialists.Storage = "repo"
-		monoCfg.Specialists.RepoDir = ".stewardkit/specialists"
+		monoCfg.Specialists.RepoDir = ".maldrek/specialists"
 		if _, err := config.WriteConfig(monoSub, monoCfg, false); err != nil {
 			t.Fatal(err)
 		}
@@ -1406,12 +1406,12 @@ func TestPrepareSweepFoldedCheckBarProtectedFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 		writeFile(t, filepath.Join(monoSub, "docs/intent.md"), "# Intent\n")
-		writeFile(t, filepath.Join(monoSub, ".stewardkit/specialists/backend/SKILL.md"), makeSkill(fp.StewardKitVersion, baseGenAt, false))
+		writeFile(t, filepath.Join(monoSub, ".maldrek/specialists/backend/SKILL.md"), makeSkill(fp.MaldrekVersion, baseGenAt, false))
 		runGitTest(t, monoTop, "add", ".")
 		runGitTest(t, monoTop, "commit", "-m", "init mono svc")
 		runGitTest(t, monoTop, "checkout", "-b", "feat/mono-folded")
 
-		writeFile(t, filepath.Join(monoSub, ".stewardkit/specialists/backend/SKILL.md"), makeSkill(fp.StewardKitVersion, updatedGenAt, false))
+		writeFile(t, filepath.Join(monoSub, ".maldrek/specialists/backend/SKILL.md"), makeSkill(fp.MaldrekVersion, updatedGenAt, false))
 		monoPreFail, err := PrepareSweep(context.Background(), monoSub, SweepOptions{
 			HomeDir:       monoHome,
 			DiskUsageFn:   ampleDisk,
@@ -1431,7 +1431,7 @@ func TestPrepareSweepFoldedCheckBarProtectedFiles(t *testing.T) {
 		t.Parallel()
 		fHome, fRepo := initProjectRepo(t, t.TempDir(), func(cfg *config.Config) {
 			cfg.Specialists.Storage = "repo"
-			cfg.Specialists.RepoDir = ".stewardkit/specialists"
+			cfg.Specialists.RepoDir = ".maldrek/specialists"
 			cfg.Docs.Intent = "docs/intent.md"
 			cfg.Docs.HowItWorks = "docs/how-it-works.md"
 		})
@@ -1455,8 +1455,8 @@ func TestPrepareSweepFoldedCheckBarProtectedFiles(t *testing.T) {
 		staleTTLGenAt := time.Now().UTC().Add(-(45 * 24 * time.Hour)).Format(time.RFC3339)
 
 		// Commit stale_ttl (>30d) valid specialist on main -> must PASS (no time bomb!) across standard/pre-commit/baseline/simplify.
-		writeFile(t, filepath.Join(fRepo, ".stewardkit/specialists/backend/SKILL.md"),
-			makeValidSweepTailoredSkill("backend", fp.StewardKitVersion, fp.StackManifestHash, fp.RulesHash, staleTTLGenAt))
+		writeFile(t, filepath.Join(fRepo, ".maldrek/specialists/backend/SKILL.md"),
+			makeValidSweepTailoredSkill("backend", fp.MaldrekVersion, fp.StackManifestHash, fp.RulesHash, staleTTLGenAt))
 		runGitTest(t, fRepo, "add", "-A")
 		runGitTest(t, fRepo, "commit", "-m", "add valid stale_ttl repo specialist and docs")
 		runGitTest(t, fRepo, "checkout", "feat/work")
@@ -1505,22 +1505,22 @@ func TestPrepareSweepFoldedCheckBarProtectedFiles(t *testing.T) {
 		}
 
 		// Stale fingerprint -> FAIL across standard, --pre-commit, --baseline, and --simplify (even with AllowProtected=true).
-		writeFile(t, filepath.Join(fRepo, ".stewardkit/specialists/backend/SKILL.md"),
-			makeValidSweepTailoredSkill("backend", fp.StewardKitVersion, strings.Repeat("f", 64), fp.RulesHash, staleTTLGenAt))
+		writeFile(t, filepath.Join(fRepo, ".maldrek/specialists/backend/SKILL.md"),
+			makeValidSweepTailoredSkill("backend", fp.MaldrekVersion, strings.Repeat("f", 64), fp.RulesHash, staleTTLGenAt))
 		for _, mode := range []string{"precommit", "standard", "baseline", "simplify"} {
 			okRep, repChecks, err := runMode(mode, true)
 			if err != nil {
 				t.Fatalf("%s stale_fingerprint PrepareSweep: %v", mode, err)
 			}
 			cf, ok := findCheck(repChecks, "repo_specialists_fresh")
-			if okRep || !ok || cf.Status != checks.StatusFail || !strings.Contains(cf.Detail, "stewardkit skills sync-metadata") {
+			if okRep || !ok || cf.Status != checks.StatusFail || !strings.Contains(cf.Detail, "maldrek skills sync-metadata") {
 				t.Errorf("%s expected repo_specialists_fresh FAIL mentioning sync-metadata, got ok=%v check=%+v", mode, okRep, cf)
 			}
 		}
 
 		// Restore fresh specialist; test intent_propagation FAIL -> WARN -> PASS in pre-commit and standard.
-		writeFile(t, filepath.Join(fRepo, ".stewardkit/specialists/backend/SKILL.md"),
-			makeValidSweepTailoredSkill("backend", fp.StewardKitVersion, fp.StackManifestHash, fp.RulesHash, staleTTLGenAt))
+		writeFile(t, filepath.Join(fRepo, ".maldrek/specialists/backend/SKILL.md"),
+			makeValidSweepTailoredSkill("backend", fp.MaldrekVersion, fp.StackManifestHash, fp.RulesHash, staleTTLGenAt))
 		writeFile(t, filepath.Join(fRepo, "docs/intent.md"), "# Intent\nUpdated intent alone.\n")
 		preIntentFail, err := PrepareSweep(context.Background(), fRepo, SweepOptions{
 			HomeDir:        fHome,
@@ -1542,8 +1542,8 @@ func TestPrepareSweepFoldedCheckBarProtectedFiles(t *testing.T) {
 		if err != nil {
 			t.Fatalf("re-inspect repo context after docs/intent.md edit: %v", err)
 		}
-		writeFile(t, filepath.Join(fRepo, ".stewardkit/specialists/backend/SKILL.md"),
-			makeValidSweepTailoredSkill("backend", pktUpdated.Fingerprint.StewardKitVersion, pktUpdated.Fingerprint.StackManifestHash, pktUpdated.Fingerprint.RulesHash, staleTTLGenAt))
+		writeFile(t, filepath.Join(fRepo, ".maldrek/specialists/backend/SKILL.md"),
+			makeValidSweepTailoredSkill("backend", pktUpdated.Fingerprint.MaldrekVersion, pktUpdated.Fingerprint.StackManifestHash, pktUpdated.Fingerprint.RulesHash, staleTTLGenAt))
 		writeFile(t, filepath.Join(fRepo, "README.md"), "# Project\nUpdated readme.\n")
 		preIntentWarn, err := PrepareSweep(context.Background(), fRepo, SweepOptions{
 			HomeDir:        fHome,
@@ -1562,7 +1562,7 @@ func TestPrepareSweepFoldedCheckBarProtectedFiles(t *testing.T) {
 
 		// Update docs/how-it-works.md too -> PASS in standard sweep-prep.
 		writeFile(t, filepath.Join(fRepo, "docs/how-it-works.md"), "# How It Works\nUpdated architecture.\n")
-		runGitTest(t, fRepo, "add", ".stewardkit/specialists/backend/SKILL.md", "docs/intent.md", "README.md", "docs/how-it-works.md")
+		runGitTest(t, fRepo, "add", ".maldrek/specialists/backend/SKILL.md", "docs/intent.md", "README.md", "docs/how-it-works.md")
 		runGitTest(t, fRepo, "commit", "-m", "propagate intent to README and how-it-works")
 		stdIntentPass, err := PrepareSweep(context.Background(), fRepo, SweepOptions{
 			HomeDir:        fHome,
@@ -1859,7 +1859,7 @@ func TestBaselineCrossChunkSkillMatchCacheParity(t *testing.T) {
 		RepoRoot:        repo,
 		Config:          cfg,
 		StorageOverride: string(skills.TailoredStorageRepo),
-	}, "backend", makeValidSweepTailoredSkill("backend", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)); err != nil {
+	}, "backend", makeValidSweepTailoredSkill("backend", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)); err != nil {
 		t.Fatalf("WriteTailoredSkill: %v", err)
 	}
 
@@ -3359,11 +3359,11 @@ func TestCollectInteractionRefsDisablesCoreFSMonitor(t *testing.T) {
 func makeValidSweepTailoredSkill(domain, ver, stackHash, rulesHash, genAt string) string {
 	var b strings.Builder
 	b.WriteString("---\n")
-	b.WriteString("name: stewardkit-tailored-" + domain + "\n")
+	b.WriteString("name: maldrek-tailored-" + domain + "\n")
 	b.WriteString("description: \"Repo-tailored " + domain + " specialist grounded in Go 1.24 (go.mod), Cobra CLI, and StewardKit Hard Bans\"\n")
 	b.WriteString("tailored: true\n")
 	b.WriteString("domain: " + domain + "\n")
-	b.WriteString("stewardkit_version: \"" + ver + "\"\n")
+	b.WriteString("maldrek_version: \"" + ver + "\"\n")
 	b.WriteString("stack_manifest_hash: \"" + stackHash + "\"\n")
 	b.WriteString("rules_hash: \"" + rulesHash + "\"\n")
 	b.WriteString("generated_at: \"" + genAt + "\"\n")
@@ -3382,7 +3382,7 @@ func makeValidSweepTailoredSkill(domain, ver, stackHash, rulesHash, genAt string
 	b.WriteString("- Prevent ReDoS with linear-time RE2 patterns, bound all file reads, and reject symlinks, NTFS junctions, and FIFOs.\n\n")
 	b.WriteString("## Testing & Verification Idioms\n\n")
 	b.WriteString("- Write hermetic table-driven regression tests covering boundary conditions, `-race`, and negative security paths.\n")
-	b.WriteString("- Run `go vet ./...`, `go test -race ./...`, and `stewardkit check-tests` to confirm 1:1 `docs/tests.md` parity.\n\n")
+	b.WriteString("- Run `go vet ./...`, `go test -race ./...`, and `maldrek check-tests` to confirm 1:1 `docs/tests.md` parity.\n\n")
 	b.WriteString("## Workflow & Bar Guardrails\n\n")
 	b.WriteString("- NEVER bypass Hard Bans, never skip independent triage, never force-push, and never weaken safety guards.\n")
 	b.WriteString("- Never edit `bar.protected_files` (`docs/intent.md`) without explicit owner approval, and never merge PRs before required CI passes.\n")
@@ -3424,7 +3424,7 @@ func TestPrepareSweepTailoredSpecialistsLiveContextAndOverlay(t *testing.T) {
 	}
 
 	// Tier 1: valid fresh repo-stored specialist for systems-cli (committed on main so diff stays focused on cmd/app/main.go).
-	systemsSkill := makeValidSweepTailoredSkill("systems-cli", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)
+	systemsSkill := makeValidSweepTailoredSkill("systems-cli", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)
 	if _, err := skills.WriteTailoredSkill(skills.TailorStoreOptions{
 		RepoRoot:        repo,
 		Config:          cfg,
@@ -3441,7 +3441,7 @@ func TestPrepareSweepTailoredSpecialistsLiveContextAndOverlay(t *testing.T) {
 		"---\nname: agency-code-reviewer\ndescription: Code reviewer review correctness expert\n---\n# Code Reviewer\n")
 	// Tier 3: valid fresh cached specialists for git-workflow, coordinator, and verifier.
 	for _, cachedDomain := range []string{"git-workflow", "coordinator", "verifier"} {
-		cachedSkill := makeValidSweepTailoredSkill(cachedDomain, pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)
+		cachedSkill := makeValidSweepTailoredSkill(cachedDomain, pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)
 		if _, err := skills.WriteTailoredSkill(skills.TailorStoreOptions{
 			RepoRoot:         repo,
 			Config:           cfg,
@@ -3479,12 +3479,12 @@ func TestPrepareSweepTailoredSpecialistsLiveContextAndOverlay(t *testing.T) {
 		"## Coordinator Binding & Self-Recommendation",
 		"## Recommended Specialist Bindings",
 		"## Tailored Specialist Actions",
-		"| `systems-cli` | `stewardkit-tailored-systems-cli` | `repo` [tailored] |",
+		"| `systems-cli` | `maldrek-tailored-systems-cli` | `repo` [tailored] |",
 		"| `code-review` | `agency-code-reviewer` | `installed` |",
-		"| `git-workflow` | `stewardkit-tailored-git-workflow` | `cache` [tailored] |",
+		"| `git-workflow` | `maldrek-tailored-git-workflow` | `cache` [tailored] |",
 		"| `triage` | _tailor required_ | `tailor_required` (`unmatched`) |",
-		"stewardkit skills tailor-brief --domain triage --storage repo",
-		"stewardkit skills validate --domain triage -- ",
+		"maldrek skills tailor-brief --domain triage --storage repo",
+		"maldrek skills validate --domain triage -- ",
 	} {
 		if !strings.Contains(rep.BundleMarkdown, want) {
 			t.Errorf("bundle missing %q\n---\n%s", want, rep.BundleMarkdown)
@@ -3579,7 +3579,7 @@ func TestPrepareSweepTailoredSpecialistsLiveContextAndOverlay(t *testing.T) {
 				PushPolicy:        "every-commit",
 			},
 			Fingerprint: skills.TailorFingerprint{
-				StewardKitVersion: "1.1.0",
+				MaldrekVersion:    "1.1.0",
 				StackManifestHash: strings.Repeat("a", 64),
 				RulesHash:         strings.Repeat("b", 64),
 			},
@@ -3610,7 +3610,7 @@ func TestPrepareSweepTailoredSpecialistsLiveContextAndOverlay(t *testing.T) {
 				Reason:           "invalid_repo_skill",
 				Storage:          "repo",
 				TargetPath:       "/tmp/my repo/$(id)/SKILL.md",
-				BriefCommand:     "stewardkit skills tailor-brief --domain backend --storage repo",
+				BriefCommand:     "maldrek skills tailor-brief --domain backend --storage repo",
 				ValidationErrors: []string{"poisoned <!-- comment [evil](https://evil.example)"},
 			}},
 		}
@@ -3624,7 +3624,7 @@ func TestPrepareSweepTailoredSpecialistsLiveContextAndOverlay(t *testing.T) {
 			t.Errorf("invalid_repo_skill pause message misattributed domains or inaccurately cited require_specialist_skills:\n%s", bindText)
 		}
 		actText := strings.Join(renderTailoredSpecialistActionsLines(mixedSR), "\n")
-		if !strings.Contains(actText, "stewardkit skills validate --domain backend -- '/tmp/my repo/$(id)/SKILL.md'") {
+		if !strings.Contains(actText, "maldrek skills validate --domain backend -- '/tmp/my repo/$(id)/SKILL.md'") {
 			t.Errorf("validate command missing '--domain ... -- <quotedPath>':\n%s", actText)
 		}
 		if !strings.Contains(actText, "`poisoned <!-- comment [evil](https://evil.example)`") {
@@ -5384,11 +5384,11 @@ func TestSweepPrepRequiredReviewPassesAndPendingReceipt(t *testing.T) {
 	for _, needle := range []string{
 		rep1.NonExemptTreeHash,
 		"recorded in external sweep receipt store.",
-		"stewardkit sweep-stamp --pass code-review",
-		"stewardkit sweep-stamp --pass security-audit",
-		"stewardkit sweep-stamp --pass refactoring",
-		"stewardkit sweep-stamp --pass triage",
-		"stewardkit sweep-verify",
+		"maldrek sweep-stamp --pass code-review",
+		"maldrek sweep-stamp --pass security-audit",
+		"maldrek sweep-stamp --pass refactoring",
+		"maldrek sweep-stamp --pass triage",
+		"maldrek sweep-verify",
 	} {
 		if !strings.Contains(rep1.BundleMarkdown, needle) {
 			t.Errorf("Round 1 bundle missing %q", needle)
@@ -5424,8 +5424,8 @@ func TestSweepPrepRequiredReviewPassesAndPendingReceipt(t *testing.T) {
 	}
 	if !strings.Contains(rep2.BundleMarkdown, "## Required Review Passes") ||
 		!strings.Contains(rep2.BundleMarkdown, rep2.NonExemptTreeHash) ||
-		!strings.Contains(rep2.BundleMarkdown, "stewardkit sweep-stamp --pass refactoring") ||
-		!strings.Contains(rep2.BundleMarkdown, "stewardkit sweep-verify") {
+		!strings.Contains(rep2.BundleMarkdown, "maldrek sweep-stamp --pass refactoring") ||
+		!strings.Contains(rep2.BundleMarkdown, "maldrek sweep-verify") {
 		t.Fatalf("Round 2 (--prev-sha) bundle missing ## Required Review Passes content:\n%s", rep2.BundleMarkdown)
 	}
 	ver2, err := sweepreceipt.VerifyReceipt(ctx, repo, sweepreceipt.VerifyOptions{HomeDir: homeDir})
@@ -5878,7 +5878,7 @@ func TestSweepPrepRequiredReviewPassesAndPendingReceipt(t *testing.T) {
 		if err != nil {
 			t.Fatalf("json.Marshal(exclResolved): %v", err)
 		}
-		writeFile(t, ucPath, "[stewardkit]\nprofile = \"strict\"\norchestration_mode = \"subagents\"\n\n[stewardkit.projectless]\nexclude_paths = ["+string(exclJSON)+"]\n")
+		writeFile(t, ucPath, "[maldrek]\nprofile = \"strict\"\norchestration_mode = \"subagents\"\n\n[maldrek.projectless]\nexclude_paths = ["+string(exclJSON)+"]\n")
 
 		writeFile(t, filepath.Join(gRepo, "root.go"), "package root\n\nfunc RootVal() int { return 1 }\n")
 		writeFile(t, filepath.Join(subDir, "a.go"), "package sub\n\nfunc SubVal() int { return 1 }\n")
@@ -6659,7 +6659,7 @@ func TestPrepareSweepWave4AGates(t *testing.T) {
 		if err != nil {
 			t.Fatalf("UserConfigPath: %v", err)
 		}
-		writeFile(t, userCfgPath, "[stewardkit.projectless]\nstate_mode = \"external\"\n")
+		writeFile(t, userCfgPath, "[maldrek.projectless]\nstate_mode = \"external\"\n")
 
 		// Write a violating external findings ledger (Dropped row missing reason) under customHome.
 		extDir, err := config.ExternalStateDir(repo, config.ResolveOptions{HomeDir: customHome})
@@ -7032,7 +7032,7 @@ func TestPrepareSweepWave4AGates(t *testing.T) {
 		runGitTest(t, mono, "config", "user.name", "Test")
 		runGitTest(t, mono, "config", "core.ignorecase", "true")
 
-		tomlCfg := "[stewardkit]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"subagents\"\n\n[stewardkit.git]\ndefault_branch = \"main\"\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\nno_test_figures_in_docs = false\nsecurity_audit_mode = \"auto\"\n"
+		tomlCfg := "[maldrek]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"subagents\"\n\n[maldrek.git]\ndefault_branch = \"main\"\n\n[maldrek.bar]\nrequire_tests_doc_parity = false\nno_test_figures_in_docs = false\nsecurity_audit_mode = \"auto\"\n"
 		mainGo := "package api\n\nfunc Health() string { return \"ok\" }\n"
 		writeF := func(p, content string) {
 			t.Helper()
@@ -7241,36 +7241,36 @@ func TestPrepareSweepVerifierReleaseTierMapAndHarnessFilter(t *testing.T) {
 	runGitTest(t, repo, "config", "user.name", "Test User")
 	writeFile(t, filepath.Join(repo, "go.mod"), "module example.com/demo\n\ngo 1.24.0\n")
 	writeFile(t, filepath.Join(repo, "docs", "intent.md"), "# Intent\n")
-	writeFile(t, filepath.Join(repo, ".stewardkit.toml"), `[stewardkit]
+	writeFile(t, filepath.Join(repo, ".stewardkit.toml"), `[maldrek]
 schema_version = 1
 profile = "strict"
 orchestration_mode = "subagents"
 harnesses = ["claude", "antigravity"]
 
-[stewardkit.bar]
+[maldrek.bar]
 require_tests_doc_parity = false
 verifier_audit_mode = "auto"
 release_audit_mode = "auto"
 
-[stewardkit.hygiene]
+[maldrek.hygiene]
 min_free_disk_gb = 0
 
-[stewardkit.specialists]
+[maldrek.specialists]
 tailor_missing = "auto"
 storage = "cache"
 `)
 	// Personal tier_map in local config with two harnesses.
-	writeFile(t, filepath.Join(repo, ".stewardkit.local.toml"), `[stewardkit.specialists]
+	writeFile(t, filepath.Join(repo, ".stewardkit.local.toml"), `[maldrek.specialists]
 model_routing = "recommended"
 coordinator_model_routing = "advisory"
 
-[stewardkit.specialists.tier_map.antigravity]
+[maldrek.specialists.tier_map.antigravity]
 lightweight = "Gemini Hydrogen (Low)"
 standard = ["Gemini Helium (Medium)", "Claude Sonnet (Medium)"]
 flagship = "Gemini Neon (High)"
 frontier = "Gemini Carbon (High)"
 
-[stewardkit.specialists.tier_map.claude]
+[maldrek.specialists.tier_map.claude]
 lightweight = "haiku"
 standard = "sonnet"
 flagship = "opus"
@@ -7424,8 +7424,8 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 	runGitTest(t, repo, "config", "user.name", "Test User")
 	// Write a standard-profile project repo so routine Turn 0 wouldn't escalate without open findings or freeze.
 	writeFile(t, filepath.Join(repo, ".gitignore"), ".stewardkit.local.toml\n")
-	writeFile(t, filepath.Join(repo, ".stewardkit.toml"), "[stewardkit]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"auto\"\n\n[stewardkit.git]\ndefault_branch = \"main\"\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n")
-	writeFile(t, filepath.Join(repo, ".stewardkit.local.toml"), "[stewardkit.specialists.tier_map.claude]\nlightweight = [\"c-lite\"]\nstandard = [\"c-std\"]\nflagship = [\"c-flag\"]\nfrontier = [\"c-front\"]\n")
+	writeFile(t, filepath.Join(repo, ".stewardkit.toml"), "[maldrek]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"auto\"\n\n[maldrek.git]\ndefault_branch = \"main\"\n\n[maldrek.bar]\nrequire_tests_doc_parity = false\n\n[maldrek.hygiene]\nmin_free_disk_gb = 0.0\n")
+	writeFile(t, filepath.Join(repo, ".stewardkit.local.toml"), "[maldrek.specialists.tier_map.claude]\nlightweight = [\"c-lite\"]\nstandard = [\"c-std\"]\nflagship = [\"c-flag\"]\nfrontier = [\"c-front\"]\n")
 	writeFile(t, filepath.Join(repo, "src", "app.go"), "package app\n\nfunc Run() int { return 1 }\n")
 	if _, err := installer.SyncRepo(ctx, repo, installer.SyncOptions{}); err != nil {
 		t.Fatalf("SyncRepo: %v", err)
@@ -7516,7 +7516,7 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 	if !strings.Contains(strictDefaultText, "1-line self-recommendation") || !strings.Contains(strictDefaultText, "pause and verify with the user on phase escalation") {
 		t.Errorf("strict default (escalated) Coordinator Action mismatch:\n%s", strictDefaultText)
 	}
-	if !strings.Contains(strictDefaultText, "stewardkit user-config set-tier --harness <id> --tier <tier> --model <model>") || !strings.Contains(strictDefaultText, "stewardkit skills tailor-brief --domain coordinator") {
+	if !strings.Contains(strictDefaultText, "maldrek user-config set-tier --harness <id> --tier <tier> --model <model>") || !strings.Contains(strictDefaultText, "maldrek skills tailor-brief --domain coordinator") {
 		t.Errorf("expected optional tier_map (with valid flag syntax) and coordinator tailor hints when absent:\n%s", strictDefaultText)
 	}
 	alwaysSR := &skills.DiffSkillRouting{
@@ -7772,7 +7772,7 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 			for _, tc := range cases {
 				t.Run(tc.name, func(t *testing.T) {
 					fRepo := t.TempDir()
-					if err := os.WriteFile(filepath.Join(fRepo, config.ConfigFilename), []byte("[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n"), 0o644); err != nil {
+					if err := os.WriteFile(filepath.Join(fRepo, config.ConfigFilename), []byte("[maldrek]\nschema_version = 1\nprofile = \"strict\"\n"), 0o644); err != nil {
 						t.Fatalf("write config: %v", err)
 					}
 					if err := os.MkdirAll(filepath.Join(fRepo, "docs"), 0o755); err != nil {
@@ -7869,7 +7869,7 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 		}{
 			{
 				name:     "team_empty_findings",
-				tomlBody: "[stewardkit]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"subagents\"\n[stewardkit.docs]\nfindings = \"\"\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n",
+				tomlBody: "[maldrek]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"subagents\"\n[maldrek.docs]\nfindings = \"\"\n[maldrek.bar]\nrequire_tests_doc_parity = false\n[maldrek.hygiene]\nmin_free_disk_gb = 0.0\n",
 			},
 			{
 				name:     "global_chat",
@@ -8131,8 +8131,8 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 		runGitTest(t, offRepo, "init", "-b", "main")
 		runGitTest(t, offRepo, "config", "user.email", "test@example.com")
 		runGitTest(t, offRepo, "config", "user.name", "Test User")
-		writeFile(t, filepath.Join(offRepo, config.ConfigFilename), "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\n[stewardkit.git]\ndefault_branch = \"main\"\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n[stewardkit.specialists]\ncoordinator_model_routing = \"off\"\n")
-		writeFile(t, filepath.Join(offRepo, config.LocalConfigFilename), "[stewardkit.specialists.tier_map.claude]\nlightweight = [\"c-lite\"]\nstandard = [\"c-std\"]\nflagship = [\"c-flag\"]\nfrontier = [\"c-front\"]\n")
+		writeFile(t, filepath.Join(offRepo, config.ConfigFilename), "[maldrek]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\n[maldrek.git]\ndefault_branch = \"main\"\n[maldrek.bar]\nrequire_tests_doc_parity = false\n[maldrek.hygiene]\nmin_free_disk_gb = 0.0\n[maldrek.specialists]\ncoordinator_model_routing = \"off\"\n")
+		writeFile(t, filepath.Join(offRepo, config.LocalConfigFilename), "[maldrek.specialists.tier_map.claude]\nlightweight = [\"c-lite\"]\nstandard = [\"c-std\"]\nflagship = [\"c-flag\"]\nfrontier = [\"c-front\"]\n")
 		writeFile(t, filepath.Join(offRepo, "docs", "intent.md"), "# Intent\n")
 		writeFile(t, filepath.Join(offRepo, "app.go"), "package app\nfunc One() int { return 1 }\n")
 		runGitTest(t, offRepo, "add", "-A")
@@ -8405,7 +8405,7 @@ func TestPrepareBaselineSweepSingleVsMultiChunkEscalation(t *testing.T) {
 		runGitTest(t, repo, "config", "user.email", "test@example.com")
 		runGitTest(t, repo, "config", "user.name", "Test User")
 		writeFile(t, filepath.Join(repo, ".gitignore"), ".stewardkit.local.toml\n")
-		writeFile(t, filepath.Join(repo, ".stewardkit.toml"), "[stewardkit]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"auto\"\n\n[stewardkit.git]\ndefault_branch = \"main\"\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n")
+		writeFile(t, filepath.Join(repo, ".stewardkit.toml"), "[maldrek]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"auto\"\n\n[maldrek.git]\ndefault_branch = \"main\"\n\n[maldrek.bar]\nrequire_tests_doc_parity = false\n\n[maldrek.hygiene]\nmin_free_disk_gb = 0.0\n")
 		writeFile(t, filepath.Join(repo, "worker.go"), "package main\n\nfunc Work() int { return 1 }\n")
 		runGitTest(t, repo, "add", "-A")
 		runGitTest(t, repo, "commit", "-m", "init single chunk")
@@ -8444,7 +8444,7 @@ func TestPrepareBaselineSweepSingleVsMultiChunkEscalation(t *testing.T) {
 		runGitTest(t, repo, "config", "user.email", "test@example.com")
 		runGitTest(t, repo, "config", "user.name", "Test User")
 		writeFile(t, filepath.Join(repo, ".gitignore"), ".stewardkit.local.toml\n")
-		writeFile(t, filepath.Join(repo, ".stewardkit.toml"), "[stewardkit]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"auto\"\n\n[stewardkit.git]\ndefault_branch = \"main\"\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n")
+		writeFile(t, filepath.Join(repo, ".stewardkit.toml"), "[maldrek]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"auto\"\n\n[maldrek.git]\ndefault_branch = \"main\"\n\n[maldrek.bar]\nrequire_tests_doc_parity = false\n\n[maldrek.hygiene]\nmin_free_disk_gb = 0.0\n")
 		writeFile(t, filepath.Join(repo, "pkg", "alpha", "worker.go"), "package alpha\n\nfunc WorkA() int { return 1 }\n")
 		writeFile(t, filepath.Join(repo, "pkg", "beta", "worker.go"), "package beta\n\nfunc WorkB() int { return 2 }\n")
 		runGitTest(t, repo, "add", "-A")
@@ -8487,7 +8487,7 @@ func TestPrepareBaselineSweepSingleVsMultiChunkEscalation(t *testing.T) {
 			runGitTest(t, repo, "init", "-b", "main")
 			runGitTest(t, repo, "config", "user.email", "test@example.com")
 			runGitTest(t, repo, "config", "user.name", "Test User")
-			tomlBody := fmt.Sprintf("[stewardkit]\nschema_version = 1\nprofile = %q\norchestration_mode = \"auto\"\n\n[stewardkit.git]\ndefault_branch = \"main\"\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n", profile)
+			tomlBody := fmt.Sprintf("[maldrek]\nschema_version = 1\nprofile = %q\norchestration_mode = \"auto\"\n\n[maldrek.git]\ndefault_branch = \"main\"\n\n[maldrek.bar]\nrequire_tests_doc_parity = false\n\n[maldrek.hygiene]\nmin_free_disk_gb = 0.0\n", profile)
 			writeFile(t, filepath.Join(repo, ".stewardkit.toml"), tomlBody)
 			for rel, body := range files {
 				writeFile(t, filepath.Join(repo, rel), body)
@@ -9249,11 +9249,11 @@ func TestMultiLanePartitionContextWindowScalingAndPrecedence(t *testing.T) {
 	if err != nil || tok != 128_000 || src != "config" {
 		t.Fatalf("config = (%d, %q, %v), want (128000, config, nil)", tok, src, err)
 	}
-	tok, src, err = ResolveEffectiveContextTokens(cfg, SweepOptions{Env: map[string]string{"STEWARDKIT_CONTEXT_TOKENS": "64000"}})
+	tok, src, err = ResolveEffectiveContextTokens(cfg, SweepOptions{Env: map[string]string{"MALDREK_CONTEXT_TOKENS": "64000"}})
 	if err != nil || tok != 64_000 || src != "env" {
 		t.Fatalf("env = (%d, %q, %v), want (64000, env, nil)", tok, src, err)
 	}
-	tok, src, err = ResolveEffectiveContextTokens(cfg, SweepOptions{ContextTokens: Int(32_000), Env: map[string]string{"STEWARDKIT_CONTEXT_TOKENS": "64000"}})
+	tok, src, err = ResolveEffectiveContextTokens(cfg, SweepOptions{ContextTokens: Int(32_000), Env: map[string]string{"MALDREK_CONTEXT_TOKENS": "64000"}})
 	if err != nil || tok != 32_000 || src != "cli" {
 		t.Fatalf("cli = (%d, %q, %v), want (32000, cli, nil)", tok, src, err)
 	}

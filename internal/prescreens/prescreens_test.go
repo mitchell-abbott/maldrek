@@ -12,8 +12,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/testutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func buildAddedDiff(relPath, content string) string {
@@ -609,11 +609,22 @@ func TestSecretScanDetectsTokensRedactsSnippetsAndSkipsPlaceholders(t *testing.T
 		t.Fatalf("safe template URLs were over-redacted: %q", r2Redacted)
 	}
 
-	// Policy file `.stewardkit.toml` can NEVER be exempted from secret scanning.
-	policyDiff := buildAddedDiff(".stewardkit.toml", "[stewardkit]\n# token = "+pypiTok+"\n")
-	policyHits := ScanDiffSecrets(policyDiff, "", []string{".stewardkit.toml"})
-	if len(policyHits) != 1 || policyHits[0].RuleID != "pypi_token" || strings.Contains(policyHits[0].Snippet, pypiTok) {
-		t.Fatalf("policy file exemption bypass: %+v", policyHits)
+	// Policy files `.maldrek.toml`, `.maldrek.local.toml`, `.stewardkit.toml`, and `.stewardkit.local.toml`
+	// can NEVER be exempted from secret scanning.
+	for _, policyFile := range []struct {
+		name    string
+		section string
+	}{
+		{".maldrek.toml", "[maldrek]"},
+		{".maldrek.local.toml", "[maldrek]"},
+		{".stewardkit.toml", "[stewardkit]"},
+		{".stewardkit.local.toml", "[stewardkit]"},
+	} {
+		policyDiff := buildAddedDiff(policyFile.name, policyFile.section+"\n# token = "+pypiTok+"\n")
+		policyHits := ScanDiffSecrets(policyDiff, "", []string{policyFile.name})
+		if len(policyHits) != 1 || policyHits[0].RuleID != "pypi_token" || strings.Contains(policyHits[0].Snippet, pypiTok) {
+			t.Fatalf("policy file exemption bypass for %s: %+v", policyFile.name, policyHits)
+		}
 	}
 
 	// Regular exempt path IS skipped.
@@ -1795,7 +1806,7 @@ func TestPerfPrescreenAdvisoryWarnsWithoutFailingChecks(t *testing.T) {
 			{"r6_htm_plain_neg", "web/a.htm", `<!-- eval(x) -->`, true, ""},
 			{"r6_html_space_hash_neg", "web/a.html", `<!-- # benign space -->`, true, ""},
 			{"r6_html_script_neg", "web/a.html", `<!-- <script src="app.js"></script> -->`, true, ""},
-			{"r6_md_marker_neg", "docs/a.md", `<!-- stewardkit:start -->`, true, ""},
+			{"r6_md_marker_neg", "docs/a.md", `<!-- maldrek:start -->`, true, ""},
 			{"r6_vue_braces_neg", "src/A.vue", `<!-- {{ eval(x) }} -->`, true, ""},
 			{"r6_xml_pi_neg", "res/a.xml", `<!-- <?xml version="1.0"?> -->`, true, ""},
 		})
@@ -2157,6 +2168,15 @@ func TestRound2PrescreensRegressions(t *testing.T) {
 		if IsPathExempt("docs/nits/../secret.py", exempt) {
 			t.Fatalf("traversal docs/nits/../secret.py must NOT be exempt")
 		}
+		if IsPathExempt(`docs/nits/sub\.maldrek.toml`, exempt) {
+			t.Fatalf("policy file docs/nits/sub\\.maldrek.toml must NOT be exempt")
+		}
+		if IsPathExempt(`docs/nits/sub\.maldrek.local.toml`, exempt) {
+			t.Fatalf("policy file docs/nits/sub\\.maldrek.local.toml must NOT be exempt")
+		}
+		if IsPathExempt("docs/nits/.maldrek.toml/.", exempt) {
+			t.Fatalf("cleaned policy file docs/nits/.maldrek.toml/. must NOT be exempt")
+		}
 		if IsPathExempt(`docs/nits/sub\.stewardkit.toml`, exempt) {
 			t.Fatalf("policy file docs/nits/sub\\.stewardkit.toml must NOT be exempt")
 		}
@@ -2176,8 +2196,17 @@ func TestRound2PrescreensRegressions(t *testing.T) {
 		if !isPathExemptWithOS(`docs\nits\secret.py`, exempt, true) {
 			t.Fatalf("Windows should fold backslashes for docs\\nits\\secret.py")
 		}
+		if isPathExemptWithOS(`docs\nits\sub\.maldrek.toml`, exempt, true) {
+			t.Fatalf("Windows must NEVER exempt .maldrek.toml")
+		}
+		if isPathExemptWithOS(`docs\nits\sub\.maldrek.local.toml`, exempt, true) {
+			t.Fatalf("Windows must NEVER exempt .maldrek.local.toml")
+		}
 		if isPathExemptWithOS(`docs\nits\sub\.stewardkit.toml`, exempt, true) {
 			t.Fatalf("Windows must NEVER exempt .stewardkit.toml")
+		}
+		if isPathExemptWithOS(`docs\nits\sub\.stewardkit.local.toml`, exempt, true) {
+			t.Fatalf("Windows must NEVER exempt .stewardkit.local.toml")
 		}
 		if runtime.GOOS != "windows" && IsPathExempt(`docs\nits\secret.py`, exempt) {
 			t.Fatalf("IsPathExempt on POSIX must NOT exempt docs\\nits\\secret.py")

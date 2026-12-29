@@ -1,5 +1,5 @@
 // Package perfspecs implements the registry-enforced 27-language, 9-companion-format,
-// and 8-domain performance audit specifications ported 1:1 from `src/stewardkit/_perf_specs.py`.
+// and 8-domain performance audit specifications ported 1:1 from `src/maldrek/_perf_specs.py`.
 //
 // All regular expressions are compiled once using Go's linear-time RE2 engine
 // (zero catastrophic backtracking / ReDoS risk). The four Python regexes that relied

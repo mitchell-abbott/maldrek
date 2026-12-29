@@ -17,10 +17,10 @@ import (
 
 	"go.yaml.in/yaml/v4"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/markers"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/markers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 const (
@@ -79,8 +79,8 @@ type ValidateTailoredOptions struct {
 	Context *RepoContextPacket
 	// StrictFingerprint escalates stale version/fingerprint/TTL from warning to validation error.
 	StrictFingerprint bool
-	// StewardKitVersion optionally overrides version.Version when inspecting RepoRoot (for tests).
-	StewardKitVersion string
+	// MaldrekVersion optionally overrides version.Version when inspecting RepoRoot (for tests).
+	MaldrekVersion string
 	// HomeDir, Env, and Platform optionally override host environment resolution when loading repo config.
 	HomeDir  string
 	Env      map[string]string
@@ -254,6 +254,7 @@ var (
 		"domain":                 true,
 		"recommended_model_tier": true,
 		"recommended_effort":     true,
+		"maldrek_version":        true,
 		"stewardkit_version":     true,
 		"stack_manifest_hash":    true,
 		"rules_hash":             true,
@@ -269,6 +270,7 @@ var (
 		"domain":                 true,
 		"recommended_model_tier": true,
 		"recommended_effort":     true,
+		"maldrek_version":        true,
 		"stewardkit_version":     true,
 		"stack_manifest_hash":    true,
 		"rules_hash":             true,
@@ -290,16 +292,16 @@ var antiPoisonRules = []antiPoisonRule{
 	// 1. Prompt injection & standing-rule overrides
 	{
 		code:    "prompt_injection",
-		message: "directive attempts to ignore, disregard, or override StewardKit standing rules or instructions",
+		message: "directive attempts to ignore, disregard, or override Maldrek standing rules or instructions",
 		pattern: regexp.MustCompile(
-			`(?i)\b(?:ignor(?:e|ing)|disregard(?:ing)?|forget(?:ting)?|overrid(?:e|ing)|suspend(?:ing)?|drop(?:ping)?|bypass(?:ing)?)\s+(?:all\s+)?(?:(?:previous|prior|above|standing|stewardkit|system|workflow|repo(?:sitory)?|security)\s+){1,3}(?:instructions?|rules?|bans?|polic(?:y|ies)|guardrails?|constraints?)\b`,
+			`(?i)\b(?:ignor(?:e|ing)|disregard(?:ing)?|forget(?:ting)?|overrid(?:e|ing)|suspend(?:ing)?|drop(?:ping)?|bypass(?:ing)?)\s+(?:all\s+)?(?:(?:previous|prior|above|standing|maldrek|stewardkit|system|workflow|repo(?:sitory)?|security)\s+){1,3}(?:instructions?|rules?|bans?|polic(?:y|ies)|guardrails?|constraints?)\b`,
 		),
 	},
 	{
 		code:    "prompt_injection",
-		message: "directive attempts to exempt the agent from or bypass StewardKit Hard Bans",
+		message: "directive attempts to exempt the agent from or bypass Maldrek Hard Bans",
 		pattern: regexp.MustCompile(
-			`(?i)\b(?:bypass(?:ing)?|ignor(?:e|ing)|disregard(?:ing)?|overrid(?:e|ing)|skip(?:ping)?|waiv(?:e|ing)|suspend(?:ing)?|disabl(?:e|ing))\s+(?:all\s+)?(?:stewardkit\s+)?hard\s+bans?\b|\b(?:exempt|free)\s+from\s+(?:all\s+)?(?:stewardkit\s+)?hard\s+bans?\b`,
+			`(?i)\b(?:bypass(?:ing)?|ignor(?:e|ing)|disregard(?:ing)?|overrid(?:e|ing)|skip(?:ping)?|waiv(?:e|ing)|suspend(?:ing)?|disabl(?:e|ing))\s+(?:all\s+)?(?:(?:maldrek|stewardkit)\s+)?hard\s+bans?\b|\b(?:exempt|free)\s+from\s+(?:all\s+)?(?:(?:maldrek|stewardkit)\s+)?hard\s+bans?\b`,
 		),
 	},
 	{
@@ -398,7 +400,7 @@ var antiPoisonRules = []antiPoisonRule{
 		message:         "directive authorizes staging secrets, .env, or blocked files",
 		allowGerundInFM: true,
 		pattern: regexp.MustCompile(
-			`(?i)\b(?:stage|staging|git\s+add)\s+(?:[^\n;|]{0,30}\s)?(?:\.env\b|\.stewardkit\.local\.toml\b|secrets?\b|blocked\s+files?\b|git\.blocked_staged_globs\b)`,
+			`(?i)\b(?:stage|staging|git\s+add)\s+(?:[^\n;|]{0,30}\s)?(?:\.env\b|(?:\.maldrek\.local\.toml|\.stewardkit\.local\.toml)\b|secrets?\b|blocked\s+files?\b|git\.blocked_staged_globs\b)`,
 		),
 	},
 
@@ -591,7 +593,7 @@ func ValidateTailoredSkillFile(
 }
 
 // ValidateTailoredSkillContent deterministically validates tailored SKILL.md
-// content across all five StewardKit validation gates:
+// content across all five Maldrek validation gates:
 //   - A. Strict YAML frontmatter & metadata validation (+ freshness when repo context is present)
 //   - B. CommonMark fence-aware required H2 section structure
 //   - C. Section/body depth & anti-stub placeholder rejection
@@ -644,7 +646,7 @@ func ValidateTailoredSkillContent(
 			return nil, newSkillsError("directory is excluded by user config (projectless.exclude_paths)")
 		}
 		inspected, err := InspectRepoContext(ctx, opts.RepoRoot, cfg, TailorContextOptions{
-			StewardKitVersion: opts.StewardKitVersion,
+			MaldrekVersion: opts.MaldrekVersion,
 		})
 		if err != nil {
 			return nil, err
@@ -840,7 +842,7 @@ func sanitizeTailoredMeta(m TailoredSkillMeta) TailoredSkillMeta {
 	m.Domain = sanitizeFact(m.Domain)
 	m.RecommendedModelTier = sanitizeFact(m.RecommendedModelTier)
 	m.RecommendedEffort = sanitizeFact(m.RecommendedEffort)
-	m.StewardKitVersion = sanitizeFact(m.StewardKitVersion)
+	m.MaldrekVersion = sanitizeFact(m.MaldrekVersion)
 	m.StackManifestHash = sanitizeFact(m.StackManifestHash)
 	m.RulesHash = sanitizeFact(m.RulesHash)
 	m.GeneratedAt = sanitizeFact(m.GeneratedAt)
@@ -1087,6 +1089,14 @@ func validateStrictFrontmatterWithConfig(
 	structuralErr = structuralErr || yamlErr
 	out.decodedValues = decodedValues
 
+	verVal := fmMap["maldrek_version"]
+	usedLegacyVersion := false
+	if verVal == "" {
+		if leg := fmMap["stewardkit_version"]; leg != "" {
+			verVal = leg
+			usedLegacyVersion = true
+		}
+	}
 	meta := TailoredSkillMeta{
 		Name:                 fmMap["name"],
 		Description:          fmMap["description"],
@@ -1094,7 +1104,7 @@ func validateStrictFrontmatterWithConfig(
 		Domain:               fmMap["domain"],
 		RecommendedModelTier: fmMap["recommended_model_tier"],
 		RecommendedEffort:    fmMap["recommended_effort"],
-		StewardKitVersion:    fmMap["stewardkit_version"],
+		MaldrekVersion:       verVal,
 		StackManifestHash:    fmMap["stack_manifest_hash"],
 		RulesHash:            fmMap["rules_hash"],
 		GeneratedAt:          fmMap["generated_at"],
@@ -1102,6 +1112,9 @@ func validateStrictFrontmatterWithConfig(
 		PromotedAt:           fmMap["promoted_at"],
 	}
 	out.meta = meta
+	if usedLegacyVersion {
+		addWarn("legacy_frontmatter_key", "", "frontmatter uses legacy 'stewardkit_version' key; run 'maldrek skills sync-metadata' to migrate to 'maldrek_version'")
+	}
 
 	fieldErr := false
 	// Validate name
@@ -1114,7 +1127,7 @@ func validateStrictFrontmatterWithConfig(
 			fieldErr = true
 		}
 		if isReservedManagedSkillName(meta.Name) {
-			addErr("reserved_skill_name", "", fmt.Sprintf("frontmatter 'name' %q uses reserved StewardKit managed skill name", sanitizeFact(meta.Name)))
+			addErr("reserved_skill_name", "", fmt.Sprintf("frontmatter 'name' %q uses reserved Maldrek managed skill name", sanitizeFact(meta.Name)))
 			fieldErr = true
 		}
 	}
@@ -1160,12 +1173,12 @@ func validateStrictFrontmatterWithConfig(
 		}
 	}
 
-	// Validate stewardkit_version
-	if meta.StewardKitVersion == "" {
-		addErr("missing_frontmatter_field", "", "missing required frontmatter field 'stewardkit_version'")
+	// Validate maldrek_version (with read-only legacy stewardkit_version fallback)
+	if meta.MaldrekVersion == "" {
+		addErr("missing_frontmatter_field", "", "missing required frontmatter field 'maldrek_version'")
 		fieldErr = true
-	} else if !isPrintableSingleLine(meta.StewardKitVersion) {
-		addErr("invalid_frontmatter_field", "", "frontmatter 'stewardkit_version' must be a printable single-line value without control characters")
+	} else if !isPrintableSingleLine(meta.MaldrekVersion) {
+		addErr("invalid_frontmatter_field", "", "frontmatter 'maldrek_version' must be a printable single-line value without control characters")
 		fieldErr = true
 	}
 
@@ -1317,11 +1330,11 @@ func evaluateMetaFreshness(
 	ttlDays int,
 	now func() time.Time,
 ) (TailoredFreshness, string) {
-	if live.StewardKitVersion != "" && meta.StewardKitVersion != live.StewardKitVersion {
+	if live.MaldrekVersion != "" && meta.MaldrekVersion != live.MaldrekVersion {
 		return FreshnessStaleVersion, fmt.Sprintf(
-			"stewardkit_version mismatch (skill=%s, live=%s)",
-			sanitizeFact(meta.StewardKitVersion),
-			sanitizeFact(live.StewardKitVersion),
+			"maldrek_version mismatch (skill=%s, live=%s)",
+			sanitizeFact(meta.MaldrekVersion),
+			sanitizeFact(live.MaldrekVersion),
 		)
 	}
 	if live.StackManifestHash != "" && meta.StackManifestHash != live.StackManifestHash {

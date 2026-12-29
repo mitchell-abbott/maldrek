@@ -21,9 +21,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 func runGit(t *testing.T, dir string, args ...string) string {
@@ -144,7 +144,7 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 			BaseRef:     "main",
 			Pass:        PassCodeReview,
 			AgentID:     "reviewer-1",
-			LoadedSkill: "stewardkit-tailored-backend",
+			LoadedSkill: "maldrek-tailored-backend",
 			Findings:    0,
 			HomeDir:     home,
 			Config:      cfg,
@@ -1262,11 +1262,11 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 		if err != nil {
 			exclResolved = exclSub
 		}
-		ucBody := "[stewardkit]\nprofile = \"strict\"\norchestration_mode = \"subagents\"\n\n[stewardkit.projectless]\nexclude_paths = [" +
+		ucBody := "[maldrek]\nprofile = \"strict\"\norchestration_mode = \"subagents\"\n\n[maldrek.projectless]\nexclude_paths = [" +
 			jsonStringLiteral(t, exclResolved) + "]\n"
 		writeTestFile(t, ucPath, ucBody)
 
-		// Initialize Global Mode git repo (no .stewardkit.toml) with changes at BOTH root and pkg/sub.
+		// Initialize Global Mode git repo (no .maldrek.toml) with changes at BOTH root and pkg/sub.
 		writeTestFile(t, filepath.Join(gRepo, "root.go"), "package root\n\nfunc Root() int { return 1 }\n")
 		writeTestFile(t, filepath.Join(subDir, "a.go"), "package sub\n\nfunc A() int { return 1 }\n")
 		cmd := exec.Command("git", "init", "-b", "main", gRepo)
@@ -1424,7 +1424,7 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 		mono := filepath.Join(tmp, "mono")
 		svcA := filepath.Join(mono, "Packages", "ServiceA")
 		writeTestFile(t, filepath.Join(mono, "root_only.go"), "package mono\n\nfunc R() int { return 1 }\n")
-		writeTestFile(t, filepath.Join(svcA, ".stewardkit.toml"), "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"single-agent\"\n")
+		writeTestFile(t, filepath.Join(svcA, ".maldrek.toml"), "[maldrek]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"single-agent\"\n")
 		writeTestFile(t, filepath.Join(svcA, "svc.go"), "package svca\n\nfunc S() int { return 1 }\n")
 		cmdMono := exec.Command("git", "init", "-b", "main", mono)
 		if out, err := cmdMono.CombinedOutput(); err != nil {
@@ -2349,7 +2349,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		if _, err := StampPass(ctx, repo, StampOptions{BaseRef: "main", Pass: PassCodeReview, AgentID: "cr-1", LoadedSkill: "steward-sweep", HomeDir: home, Config: &cfgReq}); err == nil {
 			t.Error("standard(require_specialist_skills=true) expected error for bundled steward-sweep loaded_skill")
 		}
-		if _, err := StampPass(ctx, repo, StampOptions{BaseRef: "main", Pass: PassCodeReview, AgentID: "cr-1", LoadedSkill: "stewardkit-tailored-code-review", HomeDir: home, Config: &cfgReq}); err != nil {
+		if _, err := StampPass(ctx, repo, StampOptions{BaseRef: "main", Pass: PassCodeReview, AgentID: "cr-1", LoadedSkill: "maldrek-tailored-code-review", HomeDir: home, Config: &cfgReq}); err != nil {
 			t.Fatalf("standard(require_specialist_skills=true) tailored loaded_skill should pass: %v", err)
 		}
 	})
@@ -2380,20 +2380,20 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		}
 		// Reject fallback without fallback_reason when tier_map is configured.
 		if _, err := StampPass(ctx, repo, StampOptions{
-			BaseRef: "main", Pass: PassCodeReview, AgentID: "rev-cr", LoadedSkill: "stewardkit-tailored-code-review",
+			BaseRef: "main", Pass: PassCodeReview, AgentID: "rev-cr", LoadedSkill: "maldrek-tailored-code-review",
 			ModelTier: config.ModelTierFallback, Effort: config.EffortHigh, HomeDir: home, Config: cfg,
 		}); err == nil {
 			t.Error("strict(with tier_map) expected rejection of model_tier=fallback without fallback_reason")
 		}
 		// Stamp two reviewer passes: code-review (rev-cr) and security-audit (rev-sec).
 		if _, err := StampPass(ctx, repo, StampOptions{
-			BaseRef: "main", Pass: PassCodeReview, AgentID: "rev-cr", LoadedSkill: "stewardkit-tailored-code-review",
+			BaseRef: "main", Pass: PassCodeReview, AgentID: "rev-cr", LoadedSkill: "maldrek-tailored-code-review",
 			ModelTier: config.ModelTierFlagship, Effort: config.EffortHigh, HomeDir: home, Config: cfg,
 		}); err != nil {
 			t.Fatalf("StampPass(code-review): %v", err)
 		}
 		if _, err := StampPass(ctx, repo, StampOptions{
-			BaseRef: "main", Pass: PassSecurityAudit, AgentID: "rev-sec", LoadedSkill: "stewardkit-tailored-security-audit",
+			BaseRef: "main", Pass: PassSecurityAudit, AgentID: "rev-sec", LoadedSkill: "maldrek-tailored-security-audit",
 			ModelTier: config.ModelTierFrontier, Effort: config.EffortHigh, SeverityTally: "0/0/0/0", HomeDir: home, Config: cfg,
 		}); err != nil {
 			t.Fatalf("StampPass(security-audit): %v", err)
@@ -2404,7 +2404,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		runGit(t, repo, "add", "src/app.go")
 		hb3Sibs := 1
 		if _, err := StampPass(ctx, repo, StampOptions{
-			BaseRef: "main", Pass: PassFixVerify, PreCommit: true, AgentID: "rev-sec", LoadedSkill: "stewardkit-tailored-triage",
+			BaseRef: "main", Pass: PassFixVerify, PreCommit: true, AgentID: "rev-sec", LoadedSkill: "maldrek-tailored-triage",
 			ModelTier: config.ModelTierFlagship, Effort: config.EffortHigh, SiblingsChecked: &hb3Sibs, HomeDir: home, Config: cfg,
 		}); err != nil {
 			t.Fatalf("StampPass(fix-verify colliding): %v", err)
@@ -2416,7 +2416,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 
 		// Re-stamp with distinct triager agent_id -> PASS!
 		if _, err := StampPass(ctx, repo, StampOptions{
-			BaseRef: "main", Pass: PassFixVerify, PreCommit: true, AgentID: "tri-distinct", LoadedSkill: "stewardkit-tailored-triage",
+			BaseRef: "main", Pass: PassFixVerify, PreCommit: true, AgentID: "tri-distinct", LoadedSkill: "maldrek-tailored-triage",
 			ModelTier: config.ModelTierFlagship, Effort: config.EffortHigh, SiblingsChecked: &hb3Sibs, HomeDir: home, Config: cfg,
 		}); err != nil {
 			t.Fatalf("StampPass(fix-verify distinct): %v", err)
@@ -2737,7 +2737,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		if err := RecordObservedSpawn(repo, config.ModeProject, ObservedSpawnEntry{
 			TreeHash:       treeHash,
 			Domain:         PassSecurityAudit,
-			LoadedSkill:    "stewardkit-tailored-security-audit",
+			LoadedSkill:    "maldrek-tailored-security-audit",
 			Model:          "Gemini Neon (XHigh)",
 			ResolvedTier:   config.ModelTierFrontier,
 			ResolvedEffort: config.EffortXHigh,
@@ -2830,7 +2830,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 			if err := RecordObservedSpawn(sRepo, config.ModeProject, ObservedSpawnEntry{
 				TreeHash:       sTreeHash,
 				Domain:         PassTriage,
-				LoadedSkill:    "stewardkit-tailored-triage",
+				LoadedSkill:    "maldrek-tailored-triage",
 				Model:          "Gemini Neon (High)",
 				ResolvedTier:   config.ModelTierFrontier,
 				ResolvedEffort: config.EffortHigh,
@@ -2890,7 +2890,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 			if err := RecordObservedSpawn(sRepo, config.ModeProject, ObservedSpawnEntry{
 				TreeHash:       "",
 				Domain:         PassTriage,
-				LoadedSkill:    "stewardkit-tailored-triage",
+				LoadedSkill:    "maldrek-tailored-triage",
 				Model:          "Gemini Neon (High)",
 				ResolvedTier:   config.ModelTierFrontier,
 				ResolvedEffort: config.EffortHigh,
@@ -4323,14 +4323,14 @@ func TestMultiHarnessTierMapIsolationReceipts(t *testing.T) {
 	ctx := context.Background()
 
 	// (1) resolveActiveHarnessScope validates single canonical IDs and rejects lists/unknowns.
-	if got := resolveActiveHarnessScope("Claude", map[string]string{"STEWARDKIT_HARNESS": "antigravity"}); got != "claude" {
+	if got := resolveActiveHarnessScope("Claude", map[string]string{"MALDREK_HARNESS": "antigravity"}); got != "claude" {
 		t.Fatalf("observed harness should win, got %q", got)
 	}
-	if got := resolveActiveHarnessScope("", map[string]string{"STEWARDKIT_HARNESS": "CLAUDE"}); got != "claude" {
+	if got := resolveActiveHarnessScope("", map[string]string{"MALDREK_HARNESS": "CLAUDE"}); got != "claude" {
 		t.Fatalf("env single canonical harness failed, got %q", got)
 	}
 	for _, bad := range []string{"claude,antigravity", "not-a-real-harness", "", "  "} {
-		if got := resolveActiveHarnessScope("", map[string]string{"STEWARDKIT_HARNESS": bad}); got != "" {
+		if got := resolveActiveHarnessScope("", map[string]string{"MALDREK_HARNESS": bad}); got != "" {
 			t.Errorf("resolveActiveHarnessScope(%q) = %q, want empty", bad, got)
 		}
 	}
@@ -4424,7 +4424,7 @@ func TestMultiHarnessTierMapIsolationReceipts(t *testing.T) {
 		t.Fatalf("expected StampPass(claude, lightweight/low) rejected despite antigravity domain override")
 	}
 
-	// Legacy obs.Harness == "" with STEWARDKIT_HARNESS=claude must still enforce claude floor in evaluateObservedSpawnMatch.
+	// Legacy obs.Harness == "" with MALDREK_HARNESS=claude must still enforce claude floor in evaluateObservedSpawnMatch.
 	legacyEntries := []ObservedSpawnEntry{{
 		Timestamp:      now.Format(time.RFC3339Nano),
 		TreeHash:       treeHash,
@@ -4436,8 +4436,8 @@ func TestMultiHarnessTierMapIsolationReceipts(t *testing.T) {
 	}}
 	if issues := evaluateObservedSpawnMatch(PassCodeReview, PassStamp{
 		Pass: PassCodeReview, ModelTier: config.ModelTierFlagship, Effort: config.EffortHigh,
-	}, treeHash, now.Add(-time.Minute), now, false, legacyEntries, map[string]string{"STEWARDKIT_HARNESS": "claude"}, cfg); len(issues) == 0 {
-		t.Errorf("expected evaluateObservedSpawnMatch(legacy empty harness + STEWARDKIT_HARNESS=claude) to reject mismatch")
+	}, treeHash, now.Add(-time.Minute), now, false, legacyEntries, map[string]string{"MALDREK_HARNESS": "claude"}, cfg); len(issues) == 0 {
+		t.Errorf("expected evaluateObservedSpawnMatch(legacy empty harness + MALDREK_HARNESS=claude) to reject mismatch")
 	}
 
 	// Now verify antigravity observed spawns at lowered floors succeed in StampPass and VerifyReceipt.
@@ -4484,9 +4484,9 @@ func TestMultiHarnessTierMapIsolationReceipts(t *testing.T) {
 	}); err != nil || !vres.OK {
 		t.Fatalf("VerifyReceipt(observed antigravity, nil env) = (%+v, %v), want OK", vres, err)
 	}
-	// M6-3: explicit STEWARDKIT_HARNESS=claude takes precedence and ignores foreign antigravity spawns.
+	// M6-3: explicit MALDREK_HARNESS=claude takes precedence and ignores foreign antigravity spawns.
 	if vres, err := VerifyReceipt(ctx, repo, VerifyOptions{
-		BaseRef: "main", HomeDir: home, Config: cfg, Env: map[string]string{"STEWARDKIT_HARNESS": "claude"},
+		BaseRef: "main", HomeDir: home, Config: cfg, Env: map[string]string{"MALDREK_HARNESS": "claude"},
 	}); err != nil || vres.OK {
 		t.Fatalf("VerifyReceipt(explicit env claude ignores foreign antigravity) = (%+v, %v), want failure", vres, err)
 	}
@@ -4495,7 +4495,7 @@ func TestMultiHarnessTierMapIsolationReceipts(t *testing.T) {
 	writeTestFile(t, filepath.Join(repo, "fix.go"), "package app\nfunc Fix() int { return 2 }\n")
 	runGit(t, repo, "add", "fix.go")
 	sib := 1
-	claudeEnv := map[string]string{"STEWARDKIT_HARNESS": "claude"}
+	claudeEnv := map[string]string{"MALDREK_HARNESS": "claude"}
 	if err := RecordObservedSpawns(repo, config.ModeProject, []ObservedSpawnEntry{
 		{
 			Timestamp:      later.Add(2 * time.Millisecond).Format(time.RFC3339Nano),
@@ -4515,7 +4515,7 @@ func TestMultiHarnessTierMapIsolationReceipts(t *testing.T) {
 		Findings: 0, SeverityTally: "0/0/0/0", PreCommit: true, SiblingsChecked: &sib,
 		HomeDir: home, Config: cfg, Env: claudeEnv,
 	}); err == nil {
-		t.Fatalf("expected StampPass(fix-verify, STEWARDKIT_HARNESS=claude, standard/medium) rejected")
+		t.Fatalf("expected StampPass(fix-verify, MALDREK_HARNESS=claude, standard/medium) rejected")
 	}
 	// Tamper receipt directly with standard/medium fix-verify stamp and confirm VerifyPreCommitFixVerify rejects for claude.
 	loc, _, err := resolveStoreLocationForMode(repo, cfg.Mode, resolveOpts)
@@ -4548,7 +4548,7 @@ func TestMultiHarnessTierMapIsolationReceipts(t *testing.T) {
 	if ok, detail, verr := VerifyPreCommitFixVerify(ctx, repo, VerifyOptions{
 		BaseRef: "main", HomeDir: home, Config: cfg, Env: claudeEnv,
 	}); verr != nil || ok {
-		t.Fatalf("VerifyPreCommitFixVerify(STEWARDKIT_HARNESS=claude, standard/medium) = (ok=%v, detail=%q, err=%v), want fail", ok, detail, verr)
+		t.Fatalf("VerifyPreCommitFixVerify(MALDREK_HARNESS=claude, standard/medium) = (ok=%v, detail=%q, err=%v), want fail", ok, detail, verr)
 	}
 }
 
@@ -4578,7 +4578,7 @@ func TestObservedSpawnHarnessIsolationAndFallbackWindow(t *testing.T) {
 			Harness:        "antigravity",
 		},
 	}
-	if h := resolvePassHarness(PassCodeReview, "th1", recCreated, now, false, entries, map[string]string{"STEWARDKIT_HARNESS": "claude"}); h != "claude" {
+	if h := resolvePassHarness(PassCodeReview, "th1", recCreated, now, false, entries, map[string]string{"MALDREK_HARNESS": "claude"}); h != "claude" {
 		t.Fatalf("resolvePassHarness with explicit claude = %q, want claude", h)
 	}
 	obs, ok := findMatchingObservedSpawn(PassCodeReview, "th1", recCreated, now, false, "claude", entries)

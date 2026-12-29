@@ -11,12 +11,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/mdutil"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/testparsers"
-	"github.com/mitchell-abbott/stewardkit/internal/timeutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/mdutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testparsers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/timeutil"
 )
 
 // MaxNitFileBytes caps reads of individual nits Markdown files (10 MiB).
@@ -704,7 +704,7 @@ func resolveRepoAndNitsDir(ctx context.Context, repoRoot string, nitsDir *string
 		}
 		if cfg.Docs.NitsDir == "" {
 			return "", "", "", newConfigError(
-				"docs.nits_dir is disabled in .stewardkit.toml; pass --nits-dir to specify a directory",
+				"docs.nits_dir is disabled in .maldrek.toml; pass --nits-dir to specify a directory",
 			)
 		}
 		relDir, err = config.ValidateRelPath(cfg.Docs.NitsDir, "docs.nits_dir", false)
@@ -930,7 +930,7 @@ func resolveNitsTargetForCommand(ctx context.Context, repoRoot string, nitsDir *
 		if cfg.Projectless.StateMode == "chat" {
 			return nil, newNitsError(
 				"Global Mode state_mode = 'chat' keeps nits in chat only (zero-footprint); " +
-					"set projectless.state_mode = 'external' or initialize .stewardkit.toml to resolve or archive nits",
+					"set projectless.state_mode = 'external' or initialize .maldrek.toml to resolve or archive nits",
 			)
 		}
 		absDir, extRoot, stateBase, err := resolveExternalNitsDir(root, config.ResolveOptions{HomeDir: homeDir})
@@ -957,7 +957,7 @@ func resolveNitsTargetForCommand(ctx context.Context, repoRoot string, nitsDir *
 	} else {
 		if cfg.Docs.NitsDir == "" {
 			return nil, newConfigError(
-				"docs.nits_dir is disabled in .stewardkit.toml; pass --nits-dir to specify a directory",
+				"docs.nits_dir is disabled in .maldrek.toml; pass --nits-dir to specify a directory",
 			)
 		}
 		relDir, err = config.ValidateRelPath(cfg.Docs.NitsDir, "docs.nits_dir", false)
@@ -1401,7 +1401,7 @@ func AddNit(ctx context.Context, repoRoot string, opts AddNitOptions) (*AddNitRe
 	}
 	cfg := resolvedCfg.Config
 	if cfg.Mode == config.ModeExcluded {
-		return nil, newNitsError("repository is excluded from stewardkit (projectless.exclude_paths)")
+		return nil, newNitsError("repository is excluded from maldrek (projectless.exclude_paths)")
 	}
 
 	var rawBranch string
@@ -1494,7 +1494,7 @@ func AddNit(ctx context.Context, repoRoot string, opts AddNitOptions) (*AddNitRe
 		}
 		if effectiveNitsDir == "" {
 			return nil, newNitsError(
-				"docs.nits_dir is disabled in .stewardkit.toml; pass --nits-dir to specify a directory",
+				"docs.nits_dir is disabled in .maldrek.toml; pass --nits-dir to specify a directory",
 			)
 		}
 		relDir, err := config.ValidateRelPath(effectiveNitsDir, fieldName, false)

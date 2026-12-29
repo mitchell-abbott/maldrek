@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
 )
 
 // MaxGitPointerFileBytes caps reads of .git pointer, commondir, and HEAD files

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 )
 
 func setupStage4GoRepoFixture(t *testing.T, storage string) (string, *config.Config, *RepoContextPacket) {
@@ -132,7 +132,7 @@ func TestMatchSkillsFromPathsFourTierPrecedenceAndReasons(t *testing.T) {
 		repo, cfg, pkt := setupStage4GoRepoFixture(t, string(TailoredStorageRepo))
 		cacheDir := t.TempDir()
 
-		repoContent := makeRichDomainSkill("backend", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)
+		repoContent := makeRichDomainSkill("backend", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)
 		writeStage4TailoredSkill(t, repo, cfg, string(TailoredStorageRepo), "", "backend", repoContent)
 		writeStage4TailoredSkill(t, repo, cfg, string(TailoredStorageCache), cacheDir, "backend", repoContent)
 
@@ -162,7 +162,7 @@ func TestMatchSkillsFromPathsFourTierPrecedenceAndReasons(t *testing.T) {
 	t.Run("tier2_strong_installed_beats_cache_and_weak_falls_through", func(t *testing.T) {
 		repo, cfg, pkt := setupStage4GoRepoFixture(t, string(TailoredStorageCache))
 		cacheDir := t.TempDir()
-		cacheContent := makeRichDomainSkill("backend", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)
+		cacheContent := makeRichDomainSkill("backend", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)
 		writeStage4TailoredSkill(t, repo, cfg, string(TailoredStorageCache), cacheDir, "backend", cacheContent)
 
 		// Strong installed beats fresh cache.
@@ -250,17 +250,17 @@ func TestMatchSkillsFromPathsFourTierPrecedenceAndReasons(t *testing.T) {
 			},
 			{
 				name:       "stale_fingerprint",
-				content:    makeRichDomainSkill("backend", pkt.Fingerprint.StewardKitVersion, strings.Repeat("0", 64), pkt.Fingerprint.RulesHash, freshGenAt),
+				content:    makeRichDomainSkill("backend", pkt.Fingerprint.MaldrekVersion, strings.Repeat("0", 64), pkt.Fingerprint.RulesHash, freshGenAt),
 				wantReason: "stale_fingerprint",
 			},
 			{
 				name:       "stale_ttl",
-				content:    makeRichDomainSkill("backend", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, expiredGenAt),
+				content:    makeRichDomainSkill("backend", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, expiredGenAt),
 				wantReason: "stale_ttl",
 			},
 			{
 				name:       "invalid_cache",
-				content:    makePoisonedDomainSkill("backend", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt),
+				content:    makePoisonedDomainSkill("backend", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt),
 				wantReason: "invalid_cache",
 				wantErrs:   true,
 			},
@@ -307,7 +307,7 @@ func TestMatchSkillsFromPathsFourTierPrecedenceAndReasons(t *testing.T) {
 		cacheDir := t.TempDir()
 
 		// Poisoned repo skill + valid fresh cache + strong installed skill: MUST FAIL CLOSED!
-		poisoned := makePoisonedDomainSkill("backend", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)
+		poisoned := makePoisonedDomainSkill("backend", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)
 		if _, err := WriteTailoredSkill(TailorStoreOptions{
 			RepoRoot:        repo,
 			Config:          cfg,
@@ -315,7 +315,7 @@ func TestMatchSkillsFromPathsFourTierPrecedenceAndReasons(t *testing.T) {
 		}, "backend", poisoned); err != nil {
 			t.Fatalf("WriteTailoredSkill(repo poisoned): %v", err)
 		}
-		validCache := makeRichDomainSkill("backend", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)
+		validCache := makeRichDomainSkill("backend", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)
 		if _, err := WriteTailoredSkill(TailorStoreOptions{
 			RepoRoot:         repo,
 			Config:           cfg,
@@ -365,7 +365,7 @@ func TestMatchSkillsFromPathsFourTierPrecedenceAndReasons(t *testing.T) {
 			if err := os.WriteFile(outside, []byte(validCache), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			symDir := filepath.Join(symRepo, ".stewardkit", "specialists", "backend")
+			symDir := filepath.Join(symRepo, ".maldrek", "specialists", "backend")
 			if err := os.MkdirAll(symDir, 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -396,7 +396,7 @@ func TestMatchSkillsFromPathsFourTierPrecedenceAndReasons(t *testing.T) {
 
 	t.Run("tier1_stale_repo_skill_storage_repo_vs_cache", func(t *testing.T) {
 		repo, cfgRepo, pkt := setupStage4GoRepoFixture(t, string(TailoredStorageRepo))
-		staleContent := makeRichDomainSkill("backend", pkt.Fingerprint.StewardKitVersion, strings.Repeat("a", 64), pkt.Fingerprint.RulesHash, freshGenAt)
+		staleContent := makeRichDomainSkill("backend", pkt.Fingerprint.MaldrekVersion, strings.Repeat("a", 64), pkt.Fingerprint.RulesHash, freshGenAt)
 		writtenPath, err := WriteTailoredSkill(TailorStoreOptions{
 			RepoRoot:        repo,
 			Config:          cfgRepo,
@@ -459,7 +459,7 @@ func TestMatchSkillsFromPathsFourTierPrecedenceAndReasons(t *testing.T) {
 
 	t.Run("global_mode_zero_footprint_ignores_repo_dir", func(t *testing.T) {
 		repo, _, _ := setupStage4GoRepoFixture(t, string(TailoredStorageRepo))
-		// Remove .stewardkit.toml so repo is Global Mode, but leave a poisoned .stewardkit/specialists/backend/SKILL.md!
+		// Remove .stewardkit.toml so repo is Global Mode, but leave a poisoned .maldrek/specialists/backend/SKILL.md!
 		if err := os.Remove(filepath.Join(repo, config.ConfigFilename)); err != nil {
 			t.Fatal(err)
 		}
@@ -473,8 +473,8 @@ func TestMatchSkillsFromPathsFourTierPrecedenceAndReasons(t *testing.T) {
 		if err != nil {
 			t.Fatalf("InspectRepoContext(global): %v", err)
 		}
-		poisoned := makePoisonedDomainSkill("backend", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)
-		poisonPath := filepath.Join(repo, ".stewardkit", "specialists", "backend", "SKILL.md")
+		poisoned := makePoisonedDomainSkill("backend", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)
+		poisonPath := filepath.Join(repo, ".maldrek", "specialists", "backend", "SKILL.md")
 		if err := os.MkdirAll(filepath.Dir(poisonPath), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -591,7 +591,7 @@ func TestMatchSkillsFromPathsFourTierPrecedenceAndReasons(t *testing.T) {
 		cfgStd.OrchestrationMode = "subagents"
 		cfgStd.Specialists.TailorMissing = "auto"
 
-		poisoned := makePoisonedDomainSkill("backend", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)
+		poisoned := makePoisonedDomainSkill("backend", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)
 		if _, err := WriteTailoredSkill(TailorStoreOptions{
 			RepoRoot:        repo,
 			Config:          &cfgStd,
@@ -692,7 +692,7 @@ func TestMatchSkillsFromPathsFourTierPrecedenceAndReasons(t *testing.T) {
 				Storage:          "repo",
 				TargetPath:       "/tmp/" + secretTok + "/SKILL.md",
 				WeakMatchName:    "weak-" + secretTok,
-				BriefCommand:     "stewardkit skills tailor-brief --domain triage --base main",
+				BriefCommand:     "maldrek skills tailor-brief --domain triage --base main",
 				ValidationErrors: []string{"bad token " + secretTok + " at https://err_tok@example.com"},
 			}},
 		}
@@ -795,21 +795,21 @@ func TestValidateTailoredSkillInStoreAndBatchValidation(t *testing.T) {
 		RepoRoot:        repo,
 		Config:          cfg,
 		StorageOverride: string(TailoredStorageRepo),
-	}, "backend", makeRichDomainSkill("backend", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)); err != nil {
+	}, "backend", makeRichDomainSkill("backend", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := WriteTailoredSkill(TailorStoreOptions{
 		RepoRoot:        repo,
 		Config:          cfg,
 		StorageOverride: string(TailoredStorageRepo),
-	}, "code-review", makeRichDomainSkill("code-review", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, expiredGenAt)); err != nil {
+	}, "code-review", makeRichDomainSkill("code-review", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, expiredGenAt)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := WriteTailoredSkill(TailorStoreOptions{
 		RepoRoot:        repo,
 		Config:          cfg,
 		StorageOverride: string(TailoredStorageRepo),
-	}, "triage", makePoisonedDomainSkill("triage", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)); err != nil {
+	}, "triage", makePoisonedDomainSkill("triage", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -845,7 +845,7 @@ func TestValidateTailoredSkillInStoreAndBatchValidation(t *testing.T) {
 		Config:           cfg,
 		StorageOverride:  string(TailoredStorageCache),
 		CacheDirOverride: cacheDir,
-	}, "security-audit", makeRichDomainSkill("security-audit", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)); err != nil {
+	}, "security-audit", makeRichDomainSkill("security-audit", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)); err != nil {
 		t.Fatal(err)
 	}
 	cacheRecs, cacheWarns, err := ValidateAllTailoredSkillsInStore(context.Background(), TailorStoreOptions{
@@ -912,7 +912,7 @@ func TestValidateTailoredSkillInStoreAndBatchValidation(t *testing.T) {
 			Config:          cfg,
 			StorageOverride: string(TailoredStorageCache),
 			HomeDir:         sandboxHome,
-		}, "backend", makeRichDomainSkill("backend", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt))
+		}, "backend", makeRichDomainSkill("backend", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt))
 		if err != nil {
 			t.Fatalf("WriteTailoredSkill(custom home): %v", err)
 		}
@@ -975,7 +975,7 @@ func TestRefactoringBlueprintAndSimplifyRoutingFourTier(t *testing.T) {
 		"Refactoring & Lossless Simplification Specialist",
 		"domain: refactoring",
 		"Rule-of-Three",
-		"steward-sweep",
+		"maldrek-sweep",
 	} {
 		if !strings.Contains(brief, want) {
 			t.Errorf("refactoring tailor brief missing %q", want)
@@ -999,7 +999,7 @@ func TestRefactoringBlueprintAndSimplifyRoutingFourTier(t *testing.T) {
 	//    Tier 1 repo beats installed/cache; Tier 2 installed beats cache; Tier 3 cache beats tailor_required; Tier 4 tailor_required.
 	t.Run("tier1_repo_and_tier2_installed", func(t *testing.T) {
 		cacheDir := t.TempDir()
-		repoContent := makeRichDomainSkill("refactoring", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)
+		repoContent := makeRichDomainSkill("refactoring", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)
 		if _, err := WriteTailoredSkill(TailorStoreOptions{
 			RepoRoot:        repo,
 			Config:          cfg,
@@ -1043,7 +1043,7 @@ func TestRefactoringBlueprintAndSimplifyRoutingFourTier(t *testing.T) {
 	t.Run("tier3_cache_and_tier4_tailor_required", func(t *testing.T) {
 		repo2, cfg2, pkt2 := setupStage4GoRepoFixture(t, string(TailoredStorageCache))
 		cacheDir := t.TempDir()
-		cacheContent := makeRichDomainSkill("refactoring", pkt2.Fingerprint.StewardKitVersion, pkt2.Fingerprint.StackManifestHash, pkt2.Fingerprint.RulesHash, freshGenAt)
+		cacheContent := makeRichDomainSkill("refactoring", pkt2.Fingerprint.MaldrekVersion, pkt2.Fingerprint.StackManifestHash, pkt2.Fingerprint.RulesHash, freshGenAt)
 		if _, err := WriteTailoredSkill(TailorStoreOptions{
 			RepoRoot:         repo2,
 			Config:           cfg2,
@@ -1080,7 +1080,7 @@ func TestRefactoringBlueprintAndSimplifyRoutingFourTier(t *testing.T) {
 
 	t.Run("invalid_repo_skill_fails_closed_with_pause", func(t *testing.T) {
 		repo3, cfg3, pkt3 := setupStage4GoRepoFixture(t, string(TailoredStorageRepo))
-		poison := makePoisonedDomainSkill("refactoring", pkt3.Fingerprint.StewardKitVersion, pkt3.Fingerprint.StackManifestHash, pkt3.Fingerprint.RulesHash, freshGenAt)
+		poison := makePoisonedDomainSkill("refactoring", pkt3.Fingerprint.MaldrekVersion, pkt3.Fingerprint.StackManifestHash, pkt3.Fingerprint.RulesHash, freshGenAt)
 		if _, err := WriteTailoredSkill(TailorStoreOptions{
 			RepoRoot:        repo3,
 			Config:          cfg3,
@@ -1189,7 +1189,7 @@ func TestRefactoringBlueprintAndSimplifyRoutingFourTier(t *testing.T) {
 
 		// Tier 1 (repo) with explicit SimplifyFiles alongside full sweep domains, without duplication.
 		repoT1, cfgT1, pktT1 := setupStage4GoRepoFixture(t, string(TailoredStorageRepo))
-		repoContent := makeRichDomainSkill("refactoring", pktT1.Fingerprint.StewardKitVersion, pktT1.Fingerprint.StackManifestHash, pktT1.Fingerprint.RulesHash, freshGenAt)
+		repoContent := makeRichDomainSkill("refactoring", pktT1.Fingerprint.MaldrekVersion, pktT1.Fingerprint.StackManifestHash, pktT1.Fingerprint.RulesHash, freshGenAt)
 		if _, err := WriteTailoredSkill(TailorStoreOptions{
 			RepoRoot:        repoT1,
 			Config:          cfgT1,
@@ -1260,7 +1260,7 @@ func TestRefactoringBlueprintAndSimplifyRoutingFourTier(t *testing.T) {
 
 		// Tier 3 (cache) when no repo/installed refactoring specialist exists.
 		cacheDirT3 := t.TempDir()
-		cacheContent := makeRichDomainSkill("refactoring", pktOff.Fingerprint.StewardKitVersion, pktOff.Fingerprint.StackManifestHash, pktOff.Fingerprint.RulesHash, freshGenAt)
+		cacheContent := makeRichDomainSkill("refactoring", pktOff.Fingerprint.MaldrekVersion, pktOff.Fingerprint.StackManifestHash, pktOff.Fingerprint.RulesHash, freshGenAt)
 		if _, err := WriteTailoredSkill(TailorStoreOptions{
 			RepoRoot:         repoOff,
 			Config:           cfgOff,

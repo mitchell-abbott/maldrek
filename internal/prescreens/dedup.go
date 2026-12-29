@@ -14,9 +14,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/testparsers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testparsers"
 )
 
 // Canonical dedup rule IDs, clone types, partitions, and default thresholds.
@@ -112,7 +112,7 @@ const (
 )
 
 // DedupConfig configures Tier 1 Type-1/Type-2 structural duplication detection.
-// Zero threshold fields default to StewardKit's canonical defaults (8 / 15 / 50).
+// Zero threshold fields default to Maldrek's canonical defaults (8 / 15 / 50).
 type DedupConfig struct {
 	MinLines       int
 	TestMinLines   int

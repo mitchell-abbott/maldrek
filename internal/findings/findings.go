@@ -1,5 +1,5 @@
 // Package findings implements pure-stdlib deterministic findings ledger management
-// for `stewardkit findings {record,drop,complete,archive}` across single-file mode,
+// for `maldrek findings {record,drop,complete,archive}` across single-file mode,
 // per-branch directory mode, Project Mode, Global Mode (chat and external), and
 // Excluded Mode.
 package findings
@@ -16,14 +16,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/mdutil"
-	"github.com/mitchell-abbott/stewardkit/internal/nits"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/templates"
-	"github.com/mitchell-abbott/stewardkit/internal/testparsers"
-	"github.com/mitchell-abbott/stewardkit/internal/timeutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/mdutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/nits"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/templates"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testparsers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/timeutil"
 )
 
 // MaxFindingsFileBytes caps reads of individual findings Markdown files (10 MiB).
@@ -94,7 +94,7 @@ func buildArchiveGroupKeywords() []string {
 	return out
 }
 
-// FindingsError represents an operational error raised during `stewardkit findings` commands.
+// FindingsError represents an operational error raised during `maldrek findings` commands.
 type FindingsError struct {
 	Msg string
 	Err error
@@ -558,7 +558,7 @@ func resolveFindingsContext(
 	}
 	cfg := resolved.Config
 	if cfg.Mode == config.ModeExcluded {
-		return nil, newFindingsError("repository is excluded from stewardkit (projectless.exclude_paths)")
+		return nil, newFindingsError("repository is excluded from maldrek (projectless.exclude_paths)")
 	}
 
 	var rawBranch string
@@ -619,7 +619,7 @@ func resolveFindingsContext(
 
 	// Project Mode
 	if cfg.Docs.Findings == "" {
-		return nil, newFindingsError("docs.findings is disabled in .stewardkit.toml")
+		return nil, newFindingsError("docs.findings is disabled in .maldrek.toml")
 	}
 
 	relFindings, err := config.ValidateRelPath(cfg.Docs.Findings, "docs.findings", false)
@@ -1094,7 +1094,7 @@ func RecordFinding(ctx context.Context, repoRoot string, opts RecordOptions) (*F
 	normStatus := strings.ToLower(strings.TrimSpace(strings.Trim(cleanStatus, "`")))
 	if disallowedRecordStatuses[normStatus] {
 		return nil, newFindingsError(
-			"findings rows are never deleted; use `stewardkit findings drop --reason ...` to mark a finding Dropped",
+			"findings rows are never deleted; use `maldrek findings drop --reason ...` to mark a finding Dropped",
 		)
 	}
 	if err := sanitizeFindingsFields(

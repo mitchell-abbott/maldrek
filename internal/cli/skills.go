@@ -10,14 +10,14 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checkbar"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/findings"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/simplify"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checkbar"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/findings"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/simplify"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
 )
 
 func (a *App) newSkillsCommand() *cobra.Command {
@@ -255,14 +255,14 @@ func appendCoordinatorGuidanceRows(
 		rows = append(rows, [3]string{
 			"INFO",
 			"tier_map",
-			"optional: configure personal model mappings anytime via `stewardkit user-config set-tier --harness <id> --tier <tier> --model <model>`",
+			"optional: configure personal model mappings anytime via `maldrek user-config set-tier --harness <id> --tier <tier> --model <model>`",
 		})
 	}
 	if redRec.Binding == nil || (!redRec.Binding.Matched && redRec.Binding.Source != "tailor_required") {
 		rows = append(rows, [3]string{
 			"INFO",
 			"coordinator",
-			"optional: tailor a repo/cache coordinator skill anytime via `stewardkit skills tailor-brief --domain coordinator`",
+			"optional: tailor a repo/cache coordinator skill anytime via `maldrek skills tailor-brief --domain coordinator`",
 		})
 	}
 	return rows
@@ -456,7 +456,7 @@ func (a *App) newSkillsListCommand() *cobra.Command {
 	)
 
 	cmd.Flags().StringArrayVar(&harnessFlags, "harness", nil, fmt.Sprintf("Filter to specific harness ID(s) (%s; repeatable or comma-separated).", strings.Join(config.ValidHarnesses, ", ")))
-	cmd.Flags().BoolVar(&includeManaged, "include-managed", false, "Include stewardkit's managed workflow skills (steward-*).")
+	cmd.Flags().BoolVar(&includeManaged, "include-managed", false, "Include maldrek's managed workflow skills (maldrek-*).")
 	common.bind(cmd.Flags(), "Output discovered skills as JSON.")
 	return cmd
 }
@@ -813,7 +813,7 @@ func (a *App) newSkillsMatchCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&keptSecurityFindingsFlag, "kept-security-findings", false, "Signal kept security findings for --from-diff coordinator escalation.")
 	cmd.Flags().StringVar(&repoFlag, "repo", ".", "Target repository directory (default: .).")
 	cmd.Flags().IntVar(&limitFlag, "limit", 0, "Maximum number of ranked matches to return per query/domain (default: 5, or 3 with --from-diff/--preset/--domain).")
-	cmd.Flags().StringArrayVar(&harnessFlags, "harness", nil, fmt.Sprintf("Filter to specific harness ID(s) (%s; repeatable or comma-separated; falls back to STEWARDKIT_HARNESS).", strings.Join(config.ValidHarnesses, ", ")))
+	cmd.Flags().StringArrayVar(&harnessFlags, "harness", nil, fmt.Sprintf("Filter to specific harness ID(s) (%s; repeatable or comma-separated; falls back to MALDREK_HARNESS).", strings.Join(config.ValidHarnesses, ", ")))
 	cmd.Flags().StringArrayVar(&domainFlags, "domain", nil, "Explicit specialist domain slug(s) to resolve into a crew (repeatable or comma-separated; composable with --preset).")
 	cmd.Flags().StringVar(&presetFlag, "preset", "", fmt.Sprintf("Named /swarm SDLC playbook preset (%s; composable with --domain).", strings.Join(skills.CanonicalSwarmPresetNames(), ", ")))
 	cmd.Flags().StringVar(&cacheDirFlag, "cache-dir", "", "Override external tailored specialist cache directory.")
@@ -994,7 +994,7 @@ func (a *App) newSkillsSyncMetadataCommand() *cobra.Command {
 				"fingerprint",
 				fmt.Sprintf(
 					"version=%s stack=%s rules=%s",
-					sanitizeTerminalText(prescreens.RedactSecretsInText(res.Fingerprint.StewardKitVersion)),
+					sanitizeTerminalText(prescreens.RedactSecretsInText(res.Fingerprint.MaldrekVersion)),
 					shortHashDisplay(res.Fingerprint.StackManifestHash),
 					shortHashDisplay(res.Fingerprint.RulesHash),
 				),

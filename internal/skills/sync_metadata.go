@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 // SyncMetadataOptions configures SyncRepoSpecialistsMetadata.
@@ -23,10 +23,10 @@ type SyncMetadataOptions struct {
 	DryRun   bool
 
 	// Optional hermetic test/caller overrides.
-	Env               map[string]string
-	Platform          string
-	StewardKitVersion string
-	Now               func() time.Time
+	Env            map[string]string
+	Platform       string
+	MaldrekVersion string
+	Now            func() time.Time
 }
 
 // SyncMetadataResult reports the deterministic outcome of syncing repo-stored
@@ -166,7 +166,8 @@ func splitRawFrontmatterStrict(relPath, content string) (*splitFrontmatterRaw, e
 	}, nil
 }
 
-// planFrontmatterMetadataSyncWithConfig surgically updates stewardkit_version,
+// planFrontmatterMetadataSyncWithConfig surgically updates maldrek_version
+// (rewriting legacy stewardkit_version when present),
 // stack_manifest_hash, and rules_hash, inserts missing recommended_model_tier
 // and recommended_effort lines from the domain's canonical blueprint, and safely
 // auto-bumps any valid existing tier/effort value that is strictly below the
@@ -194,12 +195,12 @@ func planFrontmatterMetadataSyncWithConfig(relPath, rawContent string, live Tail
 	floorEnf := effFloor.EnforcementMode
 
 	targets := map[string]string{
-		"stewardkit_version":  live.StewardKitVersion,
+		"maldrek_version":     live.MaldrekVersion,
 		"stack_manifest_hash": live.StackManifestHash,
 		"rules_hash":          live.RulesHash,
 	}
 	counts := map[string]int{
-		"stewardkit_version":     0,
+		"maldrek_version":        0,
 		"stack_manifest_hash":    0,
 		"rules_hash":             0,
 		"recommended_model_tier": 0,
@@ -378,7 +379,11 @@ func planFrontmatterMetadataSyncWithConfig(relPath, rawContent string, live Tail
 			continue
 		}
 
-		targetVal, isTarget := targets[lowerKey]
+		targetKey := lowerKey
+		if lowerKey == "stewardkit_version" {
+			targetKey = "maldrek_version"
+		}
+		targetVal, isTarget := targets[targetKey]
 		if !isTarget {
 			rebuiltFM[idx] = ln
 			continue
@@ -393,12 +398,12 @@ func planFrontmatterMetadataSyncWithConfig(relPath, rawContent string, live Tail
 			)
 		}
 
-		counts[lowerKey]++
-		if counts[lowerKey] > 1 {
-			return "", false, nil, nil, newSkillsError("specialist %q has duplicate frontmatter key %q (line %d)", safeRel, prescreens.RedactSecretsInText(lowerKey), lineNo)
+		counts[targetKey]++
+		if counts[targetKey] > 1 {
+			return "", false, nil, nil, newSkillsError("specialist %q has duplicate frontmatter key %q (line %d)", safeRel, prescreens.RedactSecretsInText(targetKey), lineNo)
 		}
 
-		newLineText := lowerKey + ": " + quoteYAMLString(targetVal)
+		newLineText := targetKey + ": " + quoteYAMLString(targetVal)
 		if newLineText != raw {
 			changed = true
 		}
@@ -408,7 +413,7 @@ func planFrontmatterMetadataSyncWithConfig(relPath, rawContent string, live Tail
 		}
 	}
 
-	for _, reqKey := range []string{"stewardkit_version", "stack_manifest_hash", "rules_hash"} {
+	for _, reqKey := range []string{"maldrek_version", "stack_manifest_hash", "rules_hash"} {
 		switch counts[reqKey] {
 		case 0:
 			return "", false, nil, nil, newSkillsError("specialist %q is missing required frontmatter key %q", safeRel, prescreens.RedactSecretsInText(reqKey))
@@ -506,7 +511,7 @@ func planFrontmatterMetadataSyncWithConfig(relPath, rawContent string, live Tail
 	return newContent, changed, floorBumps, floorWarnings, nil
 }
 
-// SyncRepoSpecialistsMetadata deterministically updates stewardkit_version,
+// SyncRepoSpecialistsMetadata deterministically updates maldrek_version,
 // stack_manifest_hash, and rules_hash across all Project Mode repo-stored
 // tailored specialists (`<specialists.repo_dir>/<domain>/SKILL.md`), strictly
 // preserving generated_at, all other frontmatter keys/comments, original line
@@ -555,12 +560,12 @@ func SyncRepoSpecialistsMetadata(ctx context.Context, opts SyncMetadataOptions) 
 		return nil, newSkillsError("directory is excluded by user config (projectless.exclude_paths)")
 	}
 	if cfg.Mode != config.ModeProject {
-		return nil, newSkillsError("skills sync-metadata requires Project Mode (.stewardkit.toml)")
+		return nil, newSkillsError("skills sync-metadata requires Project Mode (.maldrek.toml)")
 	}
 	storage := strings.ToLower(strings.TrimSpace(cfg.Specialists.Storage))
 	if storage != string(TailoredStorageRepo) {
 		return nil, newSkillsError(
-			"skills sync-metadata requires [stewardkit.specialists].storage = \"repo\" (current storage: %q)",
+			"skills sync-metadata requires [maldrek.specialists].storage = \"repo\" (current storage: %q)",
 			prescreens.RedactSecretsInText(sanitizeFact(cfg.Specialists.Storage)),
 		)
 	}
@@ -575,7 +580,7 @@ func SyncRepoSpecialistsMetadata(ctx context.Context, opts SyncMetadataOptions) 
 	}
 
 	pkt, err := InspectRepoContext(ctx, resolvedRepo, cfg, TailorContextOptions{
-		StewardKitVersion: opts.StewardKitVersion,
+		MaldrekVersion: opts.MaldrekVersion,
 	})
 	if err != nil {
 		return nil, err

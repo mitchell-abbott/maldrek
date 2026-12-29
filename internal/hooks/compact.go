@@ -11,15 +11,15 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checkbar"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/findings"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/mdutil"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
-	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checkbar"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/findings"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/mdutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 )
 
 func resolveRequiredSkillReads(resolvedRepo string) []string {
@@ -27,8 +27,8 @@ func resolveRequiredSkillReads(resolvedRepo string) []string {
 		rel  string
 		name string
 	}{
-		{rel: "skills/steward-orchestrate/SKILL.md", name: "steward-orchestrate"},
-		{rel: "skills/steward-sweep/SKILL.md", name: "steward-sweep"},
+		{rel: "skills/maldrek-orchestrate/SKILL.md", name: "maldrek-orchestrate"},
+		{rel: "skills/maldrek-sweep/SKILL.md", name: "maldrek-sweep"},
 	}
 	out := make([]string, 0, len(candidates))
 	for _, c := range candidates {
@@ -70,10 +70,10 @@ func collectCompactUserConfigWarnings(cfg *config.Config, opts CompactReminderOp
 }
 
 func formatCompactReminderMarkdown(res *CompactReminderResult, userConfigWarnings []string) string {
-	return formatCompactReminderMarkdownWithSpecWarning(res, userConfigWarnings, "", nil, config.ProfileDefaultsFor(res.Profile).SpecialistsCoordinatorAckPause)
+	return formatCompactReminderMarkdownWithSpecWarning(res, userConfigWarnings, "", nil, config.ProfileDefaultsFor(res.Profile).SpecialistsCoordinatorAckPause, false)
 }
 
-func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, userConfigWarnings []string, archSpecWarning string, coordBinding *skills.DomainSkillMatch, ackPause string) string {
+func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, userConfigWarnings []string, archSpecWarning string, coordBinding *skills.DomainSkillMatch, ackPause string, legacyFallbackActive bool) string {
 	resAckPause := strings.ToLower(strings.TrimSpace(ackPause))
 	if resAckPause == "" {
 		resAckPause = config.ProfileDefaultsFor(res.Profile).SpecialistsCoordinatorAckPause
@@ -87,7 +87,10 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 	safeDelivery := skills.SanitizeTerminalText(res.DeliveryMode)
 	safeReceipt := skills.SanitizeTerminalText(res.ReceiptStatus)
 
-	fmt.Fprintf(&b, "## StewardKit Workflow Reminder (%s)\n\n", safeEvent)
+	fmt.Fprintf(&b, "## Maldrek Workflow Reminder (%s)\n\n", safeEvent)
+	if legacyFallbackActive {
+		b.WriteString("- **Migration Notice:** Repository is using legacy .stewardkit.toml fallback — run `maldrek sync` to migrate tracked files to `.maldrek.toml`.\n")
+	}
 	fmt.Fprintf(
 		&b,
 		"- **Mode:** %s | **Profile:** %s | **Orchestration:** %s\n",
@@ -114,7 +117,7 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 	}
 	freezeLabel := "inactive"
 	if res.FreezeActive {
-		freezeLabel = "ACTIVE (repo edits & git mutations blocked — run `stewardkit sweep-prep --unfreeze` after sweep completes)"
+		freezeLabel = "ACTIVE (repo edits & git mutations blocked — run `maldrek sweep-prep --unfreeze` after sweep completes)"
 	}
 	fmt.Fprintf(&b, "- **Sweep State:** freeze=%s | receipt=%s | open_findings=%d\n", freezeLabel, mdutil.FormatInlineCode(safeReceipt), res.OpenFindingsCount)
 
@@ -149,7 +152,7 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 		if res.ArchitectSpec != nil && !strings.EqualFold(safeArchHandoff, "off") {
 			fmt.Fprintf(
 				&b,
-				"- **Architect Handoff:** %s | **Architect Spec:** none (run `stewardkit spec save --file <scratchpad>` for multi-file/feature work)\n",
+				"- **Architect Handoff:** %s | **Architect Spec:** none (run `maldrek spec save --file <scratchpad>` for multi-file/feature work)\n",
 				mdutil.FormatInlineCode(safeArchHandoff),
 			)
 		} else {
@@ -184,12 +187,12 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 
 	b.WriteString("### Hard Bans (Always Active — Even After Context Compaction)\n")
 	b.WriteString("1. **Lead never edits or mutates git when subagents are active** (`subagents`, or `auto` with subagents): delegate repo edits and git/PR commands to matched specialists.\n")
-	b.WriteString("2. **No un-swept post-sweep pushes:** NEVER push any post-sweep code or test edit without a fresh re-sweep (`stewardkit sweep-prep` + clean review passes + `stewardkit sweep-stamp`).\n")
+	b.WriteString("2. **No un-swept post-sweep pushes:** NEVER push any post-sweep code or test edit without a fresh re-sweep (`maldrek sweep-prep` + clean review passes + `maldrek sweep-stamp`).\n")
 	b.WriteString("3. **Mandatory independent triage & fix verification:** ALWAYS run independent triage (distinct triager agent/hat; skipped when `workflow.independent_triage = false`, `light` profile default) and Round 2+ pre-commit fix-verification triage.\n")
-	b.WriteString("4. **Turn-0, new-branch, & post-compaction re-read:** Re-read `steward-orchestrate`, `steward-sweep`, and the active `coordinator` `SKILL.md` (repo or external cache, re-citing `Loaded skill: ...`) on session start (Turn 0, including existing branches), before starting a new branch, and after context compaction.\n")
+	b.WriteString("4. **Turn-0, new-branch, & post-compaction re-read:** Re-read `maldrek-orchestrate`, `maldrek-sweep`, and the active `coordinator` `SKILL.md` (repo or external cache, re-citing `Loaded skill: ...`) on session start (Turn 0, including existing branches), before starting a new branch, and after context compaction.\n")
 	b.WriteString("5. **Whole-class sibling sweep:** Never patch or report a single hunk site of a multi-site failure class; require a package/surface-wide Sibling-Class Coverage Table in fix briefs and fail closed in pre-commit fix-verify (`--siblings-checked <N>`).\n\n")
 	b.WriteString("### Standing Guardrails\n")
-	b.WriteString("- **Specialist binding (`require_specialist_skills = true`):** When enforced, every delegated subagent — including built-in read-only `research`/`Explore`/`Plan` subagents — MUST bind a matched specialist `SKILL.md` (via `stewardkit skills match` pre-diff) and cite `Loaded skill: <name> (<path>) [tailored]`.\n\n")
+	b.WriteString("- **Specialist binding (`require_specialist_skills = true`):** When enforced, every delegated subagent — including built-in read-only `research`/`Explore`/`Plan` subagents — MUST bind a matched specialist `SKILL.md` (via `maldrek skills match` pre-diff) and cite `Loaded skill: <name> (<path>) [tailored]`.\n\n")
 
 	if len(userConfigWarnings) > 0 || res.ModelRouting != "" || res.CoordinatorModelRouting != "" || res.CoordinatorRecommendation != nil || len(res.TierMap) > 0 {
 		b.WriteString("### Model Routing & Coordinator State\n")
@@ -287,12 +290,12 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 			}
 		}
 		if len(res.TierMap) == 0 && len(userConfigWarnings) == 0 {
-			b.WriteString("- **Optional Tier Map Hint:** No personal `specialists.tier_map` configured; run `stewardkit user-config set-tier --harness <id> --tier <tier> --model <model>` (run `stewardkit user-config init` in your terminal first if absent) to map concrete harness models (or rely on blueprint default tiers).\n")
+			b.WriteString("- **Optional Tier Map Hint:** No personal `specialists.tier_map` configured; run `maldrek user-config set-tier --harness <id> --tier <tier> --model <model>` (run `maldrek user-config init` in your terminal first if absent) to map concrete harness models (or rely on blueprint default tiers).\n")
 		}
 		if res.CoordinatorSkillPath == "" &&
 			(resAckPause != "off" || res.Workflow != nil) &&
 			!strings.EqualFold(strings.TrimSpace(res.OrchestrationMode), "single-agent") {
-			b.WriteString("- **Optional Coordinator Skill Hint:** No active `coordinator` `SKILL.md` found; run `stewardkit skills tailor-brief --domain coordinator` to tailor one.\n")
+			b.WriteString("- **Optional Coordinator Skill Hint:** No active `coordinator` `SKILL.md` found; run `maldrek skills tailor-brief --domain coordinator` to tailor one.\n")
 		}
 		if len(res.TierMap) > 0 {
 			for _, h := range harnesses.CanonicalIDs() {
@@ -718,7 +721,7 @@ func BuildCompactReminder(
 		OpenFindingsCount:         openFindingsCount,
 		RequiredReads:             requiredReads,
 	}
-	md := formatCompactReminderMarkdownWithSpecWarning(res, userConfigWarnings, archSpecWarning, coordBinding, cfg.EffectiveCoordinatorAckPause())
+	md := formatCompactReminderMarkdownWithSpecWarning(res, userConfigWarnings, archSpecWarning, coordBinding, cfg.EffectiveCoordinatorAckPause(), cfg.LegacyConfigActive || cfg.LegacySpecialistsActive)
 	res.ReminderMarkdown = md
 	res.AdditionalContext = md
 	if md != "" {

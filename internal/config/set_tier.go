@@ -10,8 +10,8 @@ import (
 
 	"github.com/pelletier/go-toml/v2/unstable"
 
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 // SetTierMapOptions configures SetUserConfigTierMap and SetUserConfigTierMapTOML.
@@ -91,9 +91,9 @@ func validateSetTierMapOptions(opts SetTierMapOptions) (validatedTierMapTarget, 
 			)
 		}
 		target.tier = tier
-		target.tablePath = []string{"stewardkit", "specialists", "tier_map", harness}
+		target.tablePath = []string{"maldrek", "specialists", "tier_map", harness}
 		target.keyName = tier
-		target.fullPath = []string{"stewardkit", "specialists", "tier_map", harness, tier}
+		target.fullPath = []string{"maldrek", "specialists", "tier_map", harness, tier}
 		target.targetName = fmt.Sprintf("tier_map.%s.%s", harness, tier)
 	} else {
 		slug, err := ValidateDomainSlugSyntax(opts.Domain)
@@ -101,9 +101,9 @@ func validateSetTierMapOptions(opts SetTierMapOptions) (validatedTierMapTarget, 
 			return validatedTierMapTarget{}, err
 		}
 		target.domain = slug
-		target.tablePath = []string{"stewardkit", "specialists", "tier_map", harness, "domains"}
+		target.tablePath = []string{"maldrek", "specialists", "tier_map", harness, "domains"}
 		target.keyName = slug
-		target.fullPath = []string{"stewardkit", "specialists", "tier_map", harness, "domains", slug}
+		target.fullPath = []string{"maldrek", "specialists", "tier_map", harness, "domains", slug}
 		target.targetName = fmt.Sprintf("tier_map.%s.domains.%s", harness, slug)
 	}
 
@@ -239,7 +239,7 @@ func scanTOMLForTierMap(text string, targetTablePath, targetFullPath []string) (
 
 			if expr.Value().Kind == unstable.InlineTable {
 				if isPathPrefix(fullPath, targetFullPath) ||
-					slices.Equal(fullPath, []string{"stewardkit", "specialists", "tier_map"}) {
+					slices.Equal(fullPath, []string{"maldrek", "specialists", "tier_map"}) {
 					res.inlineErr = strings.Join(fullPath, ".")
 				}
 			}
@@ -392,21 +392,21 @@ func verifyTierMapSemanticDiff(
 	label string,
 	target validatedTierMapTarget,
 ) error {
-	origOther := copyWithoutKeys(origParsed, "stewardkit")
-	newOther := copyWithoutKeys(newParsed, "stewardkit")
+	origOther := copyWithoutKeys(origParsed, "maldrek")
+	newOther := copyWithoutKeys(newParsed, "maldrek")
 	if !reflect.DeepEqual(origOther, newOther) {
-		return newConfigError("rewritten %s altered top-level settings outside [stewardkit]; aborting", label)
+		return newConfigError("rewritten %s altered top-level settings outside [maldrek]; aborting", label)
 	}
 
-	origWK, _ := origParsed["stewardkit"].(map[string]any)
-	newWK, ok := newParsed["stewardkit"].(map[string]any)
+	origWK, _ := origParsed["maldrek"].(map[string]any)
+	newWK, ok := newParsed["maldrek"].(map[string]any)
 	if !ok && len(origWK) > 0 {
-		return newConfigError("rewritten %s missing [stewardkit] table; aborting", label)
+		return newConfigError("rewritten %s missing [maldrek] table; aborting", label)
 	}
 	origWKRest := copyWithoutKeys(origWK, "specialists")
 	newWKRest := copyWithoutKeys(newWK, "specialists")
 	if !reflect.DeepEqual(origWKRest, newWKRest) {
-		return newConfigError("rewritten %s altered unrelated [stewardkit] settings; aborting", label)
+		return newConfigError("rewritten %s altered unrelated [maldrek] settings; aborting", label)
 	}
 
 	origSpec, _ := origWK["specialists"].(map[string]any)
@@ -414,7 +414,7 @@ func verifyTierMapSemanticDiff(
 	origSpecRest := copyWithoutKeys(origSpec, "tier_map")
 	newSpecRest := copyWithoutKeys(newSpec, "tier_map")
 	if !reflect.DeepEqual(origSpecRest, newSpecRest) {
-		return newConfigError("rewritten %s altered unrelated [stewardkit.specialists] settings; aborting", label)
+		return newConfigError("rewritten %s altered unrelated [maldrek.specialists] settings; aborting", label)
 	}
 
 	origTM, _ := origUC.Specialists["tier_map"].(map[string]HarnessTierMap)
@@ -502,16 +502,16 @@ func SetUserConfigTierMapTOML(text, label string, opts SetTierMapOptions) (*SetT
 		updated = text[:scan.kvMatch.lineStart] + text[scan.kvMatch.lineEnd:]
 		// Prune empty subtables from deepest to shallowest.
 		if target.domain != "" {
-			updated, err = pruneEmptyTierMapSubtable(updated, []string{"stewardkit", "specialists", "tier_map", target.harness, "domains"}, eol)
+			updated, err = pruneEmptyTierMapSubtable(updated, []string{"maldrek", "specialists", "tier_map", target.harness, "domains"}, eol)
 			if err != nil {
 				return nil, err
 			}
 		}
-		updated, err = pruneEmptyTierMapSubtable(updated, []string{"stewardkit", "specialists", "tier_map", target.harness}, eol)
+		updated, err = pruneEmptyTierMapSubtable(updated, []string{"maldrek", "specialists", "tier_map", target.harness}, eol)
 		if err != nil {
 			return nil, err
 		}
-		updated, err = pruneEmptyTierMapSubtable(updated, []string{"stewardkit", "specialists", "tier_map"}, eol)
+		updated, err = pruneEmptyTierMapSubtable(updated, []string{"maldrek", "specialists", "tier_map"}, eol)
 		if err != nil {
 			return nil, err
 		}
@@ -602,7 +602,7 @@ func SetUserConfigTierMap(opts ResolveOptions, setOpts SetTierMapOptions) (*SetT
 		return nil, err
 	}
 	if !exists {
-		return nil, newConfigError("user config not found at %s (run 'stewardkit user-config init' first)", prescreens.RedactSecretsInText(ucFile))
+		return nil, newConfigError("user config not found at %s (run 'maldrek user-config init' first)", prescreens.RedactSecretsInText(ucFile))
 	}
 
 	isLink, err := fsutil.IsSymlinkOrJunction(resolvedFile)
@@ -616,7 +616,7 @@ func SetUserConfigTierMap(opts ResolveOptions, setOpts SetTierMapOptions) (*SetT
 	rawText, err := fsutil.ReadRegularUTF8Bounded(resolvedFile, MaxConfigBytes)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, newConfigError("user config not found at %s (run 'stewardkit user-config init' first)", prescreens.RedactSecretsInText(ucFile))
+			return nil, newConfigError("user config not found at %s (run 'maldrek user-config init' first)", prescreens.RedactSecretsInText(ucFile))
 		}
 		if errors.Is(err, fsutil.ErrSymlinkOrJunction) {
 			return nil, newConfigError("refusing to overwrite symlinked user config: %s", prescreens.RedactSecretsInText(ucFile))

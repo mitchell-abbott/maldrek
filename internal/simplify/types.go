@@ -1,5 +1,5 @@
-// Package simplify implements StewardKit's Stage 3 Tier 2 deterministic
-// multi-language simplification & deduplication analyzer (`stewardkit sweep-prep --simplify`).
+// Package simplify implements Maldrek's Stage 3 Tier 2 deterministic
+// multi-language simplification & deduplication analyzer (`maldrek sweep-prep --simplify`).
 //
 // All 4 detectors operate in strictly linear O(N) time with zero external
 // dependencies, strict os.Root containment, hard file/byte/directory budgets,
@@ -7,7 +7,7 @@
 package simplify
 
 import (
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 // Supported --simplify analysis scope kinds.

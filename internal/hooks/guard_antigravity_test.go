@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 )
 
 func TestEvaluateStopHookActiveFreezeStateless(t *testing.T) {
@@ -196,8 +196,8 @@ func TestEvaluateStopHookSubagentEarlyAllowUnderActiveFreeze(t *testing.T) {
 	repo := initWorkflowGitRepo(t, "feat/r1-k21-subagent-stop")
 	home := t.TempDir()
 	env := map[string]string{
-		"HOME":                            home,
-		"STEWARDKIT_LEAD_CONVERSATION_ID": "lead-conv-1",
+		"HOME":                         home,
+		"MALDREK_LEAD_CONVERSATION_ID": "lead-conv-1",
 	}
 	now := time.Now().UTC()
 	cfg := makeWorkflowTestConfig("strict")
@@ -299,7 +299,7 @@ func TestEvaluateStopHookAntigravityUnsetLeadIDAllowsUnderFreeze(t *testing.T) {
 	repo := initWorkflowGitRepo(t, "feat/r2-k2-unset-lead")
 	home := t.TempDir()
 	envUnset := map[string]string{"HOME": home}
-	envLead := map[string]string{"HOME": home, "STEWARDKIT_LEAD_CONVERSATION_ID": "lead-conv-r2k2"}
+	envLead := map[string]string{"HOME": home, "MALDREK_LEAD_CONVERSATION_ID": "lead-conv-r2k2"}
 	now := time.Now().UTC()
 	cfg := makeWorkflowTestConfig("strict")
 

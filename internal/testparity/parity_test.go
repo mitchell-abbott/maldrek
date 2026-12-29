@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/testparity"
-	"github.com/mitchell-abbott/stewardkit/internal/testparsers"
-	"github.com/mitchell-abbott/stewardkit/internal/testutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testparity"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testparsers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func writeFile(t *testing.T, base, rel, content string) string {
@@ -291,7 +291,7 @@ func TestCheckTestsParityMissingDocsStillDiscoversTestsAndDocReaders(t *testing.
 				"\t_, _ = os.ReadFile(\"beta_test.go\")\n"+
 				"\t_, _ = os.ReadFile(filepath.Join(\"tests\", \"pkg_b\", \"alpha_test.go\"))\n"+
 				"\t// Flagged: skill, instruction, and governance Markdown files.\n"+
-				"\t_, _ = os.ReadFile(\"skills/steward-sweep/SKILL.md\")\n"+
+				"\t_, _ = os.ReadFile(\"skills/maldrek-sweep/SKILL.md\")\n"+
 				"\t_, _ = os.ReadFile(\".github/copilot-instructions.md\")\n"+
 				"\t_, _ = os.ReadFile(\".github/instructions/go.instructions.md\")\n"+
 				"\t_, _ = os.ReadFile(\".junie/guidelines.md\")\n"+
@@ -308,7 +308,7 @@ func TestCheckTestsParityMissingDocsStillDiscoversTestsAndDocReaders(t *testing.
 				"\t_, _ = os.ReadFile(filepath.Join(\"testdata\", \"beta_test.go\"))\n"+
 				"\ttmp := t.TempDir()\n"+
 				"\t_, _ = os.ReadFile(filepath.Join(tmp, \"beta_test.go\"))\n"+
-				"\t_, _ = KitAssets.ReadFile(\"skills/steward-sweep/SKILL.md\")\n"+
+				"\t_, _ = KitAssets.ReadFile(\"skills/maldrek-sweep/SKILL.md\")\n"+
 				"}\n",
 		)
 
@@ -317,7 +317,7 @@ func TestCheckTestsParityMissingDocsStillDiscoversTestsAndDocReaders(t *testing.
 			"from pathlib import Path\n\n"+
 				"def test_py_reads_sibling_and_skill():\n"+
 				"    _ = Path('tests/test_py_beta.py').read_text()\n"+
-				"    _ = (Path('skills') / 'steward-init' / 'SKILL.md').read_text()\n"+
+				"    _ = (Path('skills') / 'maldrek-init' / 'SKILL.md').read_text()\n"+
 				"    _ = Path('test_py_alpha.py').read_text()\n"+
 				"    _ = (Path('tests') / 'test_py_alpha.py').read_text()\n"+
 				"    _ = (Path('fixtures') / 'test_py_beta.py').read_text()\n"+
@@ -363,7 +363,7 @@ func TestCheckTestsParityMissingDocsStillDiscoversTestsAndDocReaders(t *testing.
 		wantFlagged := []string{
 			"tests/pkg_a/alpha_test.go::beta_test.go",
 			"tests/pkg_a/alpha_test.go::tests/pkg_b/alpha_test.go",
-			"tests/pkg_a/alpha_test.go::skills/steward-sweep/SKILL.md",
+			"tests/pkg_a/alpha_test.go::skills/maldrek-sweep/SKILL.md",
 			"tests/pkg_a/alpha_test.go::.github/copilot-instructions.md",
 			"tests/pkg_a/alpha_test.go::.github/instructions/go.instructions.md",
 			"tests/pkg_a/alpha_test.go::.junie/guidelines.md",
@@ -374,7 +374,7 @@ func TestCheckTestsParityMissingDocsStillDiscoversTestsAndDocReaders(t *testing.
 			"tests/pkg_a/alpha_test.go::CODE_OF_CONDUCT.md",
 			"tests/pkg_a/alpha_test.go::ACCESSIBILITY.md",
 			"tests/test_py_alpha.py::tests/test_py_beta.py",
-			"tests/test_py_alpha.py::skills/steward-init/SKILL.md",
+			"tests/test_py_alpha.py::skills/maldrek-init/SKILL.md",
 			"tests/alpha.spec.ts::src/foo.spec.ts",
 			"tests/self_check.rs::tests/other.rs",
 		}
@@ -1406,6 +1406,9 @@ func TestApplyScaffoldToTestsDoc(t *testing.T) {
 			".git/hooks/pre-commit",
 			".GIT/config",
 			"sub/.git/config",
+			".maldrek.toml",
+			".maldrek.local.toml",
+			"sub/.maldrek.toml",
 			".stewardkit.toml",
 			".stewardkit.local.toml",
 			"sub/.stewardkit.toml",
@@ -1542,15 +1545,15 @@ func TestApplyScaffoldToTestsDoc(t *testing.T) {
 
 		// 2. Policy-rejected secret-bearing path still returns a redacted error with zero raw secret.
 		fakeToken := "ghp_" + "Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4"
-		secretBadRel := fakeToken + "/.stewardkit.toml"
+		secretBadRel := fakeToken + "/.maldrek.toml"
 		_, badErr := testparity.ApplyScaffoldToTestsDoc(repo, secretBadRel, rep, testparity.ScaffoldWriteOptions{DryRun: true})
 		if badErr == nil {
-			t.Fatal("expected fail-closed error for secret-bearing .stewardkit.toml path")
+			t.Fatal("expected fail-closed error for secret-bearing .maldrek.toml path")
 		}
 		if strings.Contains(badErr.Error(), fakeToken) {
 			t.Errorf("error leaked raw secret token: %v", badErr)
 		}
-		if !strings.Contains(badErr.Error(), "StewardKit config file") {
+		if !strings.Contains(badErr.Error(), "Maldrek config file") {
 			t.Errorf("unexpected error message: %v", badErr)
 		}
 	})

@@ -15,12 +15,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/mdutil"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/mdutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
 )
 
 const (
@@ -993,7 +993,7 @@ func looksLikeRepoRelativePath(norm string) bool {
 	if knownRootFilenames[norm] {
 		return true
 	}
-	// Dotfiles at repo root (e.g. `.stewardkit.toml`, `.gitignore`), requiring at least one ASCII letter.
+	// Dotfiles at repo root (e.g. `.maldrek.toml`, `.gitignore`), requiring at least one ASCII letter.
 	if strings.HasPrefix(norm, ".") && len(norm) > 1 && !strings.HasPrefix(norm, "..") {
 		return hasASCIIAlpha(norm[1:])
 	}

@@ -1,6 +1,6 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
-  "name": "stewardkit",
+  "name": "maldrek",
   "owner": {
     "name": "Mitchell Abbott"
   },
@@ -10,15 +10,15 @@
   },
   "plugins": [
     {
-      "name": "stewardkit",
+      "name": "maldrek",
       "source": "./",
       "description": "Multi-harness specialist orchestration, intent-first quality bar, frozen read-only review sweeps, and findings tracking for software repositories.",
       "version": "2.0.0",
       "author": {
         "name": "Mitchell Abbott"
       },
-      "homepage": "https://github.com/mitchell-abbott/stewardkit",
-      "repository": "https://github.com/mitchell-abbott/stewardkit",
+      "homepage": "https://github.com/mitchell-abbott/maldrek",
+      "repository": "https://github.com/mitchell-abbott/maldrek",
       "license": "MIT",
       "keywords": [
         "workflow",

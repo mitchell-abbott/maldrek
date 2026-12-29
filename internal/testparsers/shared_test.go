@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/testutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func TestTypesAndReadTestFileUTF8(t *testing.T) {
@@ -395,8 +395,8 @@ func TestLooksLikeDocRef(t *testing.T) {
 		"docs/how-it-works.md",
 		"/repo/docs/tests.md",
 		"sub/docs/guide/setup.md",
-		"skills/steward-sweep/SKILL.md",
-		"../skills/steward-init/SKILL.md",
+		"skills/maldrek-sweep/SKILL.md",
+		"../skills/maldrek-init/SKILL.md",
 		".github/copilot-instructions.md",
 		".github/instructions/go.instructions.md",
 		".junie/guidelines.md",
@@ -439,7 +439,7 @@ func TestLooksLikeDocRef(t *testing.T) {
 		"internal/pkg/testdata/README.md",
 		"fixtures/test_sample.py",
 		"__fixtures__/foo.spec.ts",
-		".stewardkit/specialists/backend/SKILL.md",
+		".maldrek/specialists/backend/SKILL.md",
 		"error: foo_test.go",
 		"failed reading other_test.go",
 	}

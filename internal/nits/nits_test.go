@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/testutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func strPtr(s string) *string { return &s }
@@ -665,7 +665,7 @@ func TestAddNitProjectGlobalExcludedValidationAndSymlinks(t *testing.T) {
 		t.Fatalf("expected NitsError for excluded repo, got %v", err)
 	}
 
-	// 8. Symlinked intermediate ancestors in Global external state (<state_base>/stewardkit and .../repos) fail closed.
+	// 8. Symlinked intermediate ancestors in Global external state (<state_base>/maldrek and .../repos) fail closed.
 	outsideExt := filepath.Join(tmp, "outside_ext_nits")
 	if err := os.MkdirAll(outsideExt, 0o755); err != nil {
 		t.Fatal(err)
@@ -680,15 +680,15 @@ func TestAddNitProjectGlobalExcludedValidationAndSymlinks(t *testing.T) {
 	_, _ = config.WriteUserConfig(uc1, u1Opts)
 	base1, _ := config.ExternalStateBase(config.ResolveOptions{HomeDir: symHome1})
 	_ = os.MkdirAll(base1, 0o755)
-	createSymlinkOrSkip(t, outsideExt, filepath.Join(base1, "stewardkit"))
+	createSymlinkOrSkip(t, outsideExt, filepath.Join(base1, "maldrek"))
 	if _, err := AddNit(ctx, globalRepo, AddNitOptions{
 		Category: "style",
 		Location: "app.py:1",
-		Note:     "Must not escape via stewardkit symlink",
+		Note:     "Must not escape via maldrek symlink",
 		HomeDir:  symHome1,
 		Now:      &fixedNow,
 	}); !errors.As(err, &ne) || !strings.Contains(strings.ToLower(err.Error()), "symlink") {
-		t.Fatalf("expected NitsError symlink rejection for stewardkit, got %v", err)
+		t.Fatalf("expected NitsError symlink rejection for maldrek, got %v", err)
 	}
 	if outEntries, _ := os.ReadDir(outsideExt); len(outEntries) != 0 {
 		t.Fatalf("escaped write into outsideExt")
@@ -699,8 +699,8 @@ func TestAddNitProjectGlobalExcludedValidationAndSymlinks(t *testing.T) {
 	uc2, _ := config.UserConfigPath(config.ResolveOptions{HomeDir: symHome2})
 	_, _ = config.WriteUserConfig(uc2, u1Opts)
 	base2, _ := config.ExternalStateBase(config.ResolveOptions{HomeDir: symHome2})
-	_ = os.MkdirAll(filepath.Join(base2, "stewardkit"), 0o755)
-	createSymlinkOrSkip(t, outsideExt, filepath.Join(base2, "stewardkit", "repos"))
+	_ = os.MkdirAll(filepath.Join(base2, "maldrek"), 0o755)
+	createSymlinkOrSkip(t, outsideExt, filepath.Join(base2, "maldrek", "repos"))
 	if _, err := AddNit(ctx, globalRepo, AddNitOptions{
 		Category: "style",
 		Location: "app.py:2",
@@ -882,7 +882,7 @@ func TestArchiveNitsCountNitsAndSymlinkJunctionGuards(t *testing.T) {
 func TestContainmentHelpersAssertAndMkdirMaybeUncreated(t *testing.T) {
 	tmp := t.TempDir()
 	anchor := filepath.Join(tmp, "uncreated_anchor")
-	container := filepath.Join(anchor, "stewardkit", "repos", "demo-1234")
+	container := filepath.Join(anchor, "maldrek", "repos", "demo-1234")
 	target := filepath.Join(container, "nits", "style.md")
 
 	// Uncreated anchor/container/target validates cleanly.
@@ -890,7 +890,7 @@ func TestContainmentHelpersAssertAndMkdirMaybeUncreated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AssertContainedMaybeUncreated: %v", err)
 	}
-	if !strings.HasSuffix(filepath.ToSlash(resolved), "/stewardkit/repos/demo-1234/nits/style.md") {
+	if !strings.HasSuffix(filepath.ToSlash(resolved), "/maldrek/repos/demo-1234/nits/style.md") {
 		t.Fatalf("unexpected resolved path: %s", resolved)
 	}
 
@@ -916,7 +916,7 @@ func TestContainmentHelpersAssertAndMkdirMaybeUncreated(t *testing.T) {
 	}
 	// MkdirContainedNoSymlinksWithPerm creates uncreated anchor and nested dirs with 0o700 owner-only perms.
 	privAnchor := filepath.Join(tmp, "priv_anchor")
-	privContainer := filepath.Join(privAnchor, "stewardkit", "repos", "demo-priv")
+	privContainer := filepath.Join(privAnchor, "maldrek", "repos", "demo-priv")
 	privDir, err := MkdirContainedNoSymlinksWithPerm(filepath.Join(privContainer, "nits"), privAnchor, 0o700)
 	if err != nil {
 		t.Fatalf("MkdirContainedNoSymlinksWithPerm: %v", err)
@@ -924,8 +924,8 @@ func TestContainmentHelpersAssertAndMkdirMaybeUncreated(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		for _, d := range []string{
 			privAnchor,
-			filepath.Join(privAnchor, "stewardkit"),
-			filepath.Join(privAnchor, "stewardkit", "repos"),
+			filepath.Join(privAnchor, "maldrek"),
+			filepath.Join(privAnchor, "maldrek", "repos"),
 			privContainer,
 			privDir,
 		} {
@@ -1022,8 +1022,8 @@ func TestGlobalModesArchiveSyncParseFileAndTitleTruncation(t *testing.T) {
 		}
 		for _, dirPath := range []string{
 			stateBase,
-			filepath.Join(stateBase, "stewardkit"),
-			filepath.Join(stateBase, "stewardkit", "repos"),
+			filepath.Join(stateBase, "maldrek"),
+			filepath.Join(stateBase, "maldrek", "repos"),
 			extDir,
 			filepath.Join(extDir, "nits"),
 			filepath.Join(extDir, "nits", "archive"),
@@ -1645,7 +1645,7 @@ func TestListNitsGlobalModesExcludedOverrideAndSymlinkRefusal(t *testing.T) {
 	if err := os.MkdirAll(symBase, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	createSymlinkOrSkip(t, outsideDir, filepath.Join(symBase, "stewardkit"))
+	createSymlinkOrSkip(t, outsideDir, filepath.Join(symBase, "maldrek"))
 	if _, err := ListNits(ctx, extRepo, ListNitsOptions{HomeDir: symExtHome}); !errors.Is(err, fsutil.ErrSymlinkOrJunction) && !errors.Is(err, fsutil.ErrPathEscapesRoot) {
 		t.Fatalf("expected containment refusal for symlinked external state dir, got %v", err)
 	}

@@ -1,0 +1,72 @@
+# Managed by stewardkit. Edit settings here and run `stewardkit sync`.
+
+[maldrek]
+schema_version = 1
+profile = "strict"
+orchestration_mode = "auto"
+require_specialist_skills = true
+harnesses = "all"
+antigravity_file = "AGENTS.md"
+junie_legacy_guidelines = false
+copilot_apply_to = "**"
+skills_mode = "global"
+recommended_specialist_catalog = ""
+
+[maldrek.git]
+default_branch = "main"
+delivery_mode = "pull-request"
+merge_strategy = "squash"
+blocked_staged_globs = [".env", ".env.*", "!.env.example", ".maldrek.local.toml", "*.db", "*.sqlite", "*.sqlite3", "*.pem", "*.key"]
+
+[maldrek.hygiene]
+min_free_disk_gb = 5.0
+disk_check_path = ""
+max_followups_before_checkin = 2
+allow_overnight_loops = false
+
+[maldrek.bar]
+real_cases_only = false
+no_test_figures_in_docs = true
+require_tests_doc_parity = true
+protected_files = ["docs/intent.md"]
+exempt_review_files = ["docs/findings.md", "docs/nits"]
+blocked_new_globs = ["internal/*lex*/**", "internal/*parse*/**", "**/*_lexer.go", "**/*_parser.go", "**/*_tokenizer.go", "internal/testparsers/*.go", "!internal/testparsers/*_test.go"]
+security_audit_mode = "auto"
+security_audit_paths = []
+performance_audit_mode = "auto"
+performance_audit_paths = []
+verifier_audit_mode = "auto"
+verifier_audit_paths = []
+release_audit_mode = "auto"
+release_audit_paths = ["tools/bump-version/**", "tools/render-manifests/**", "internal/version/**"]
+
+[maldrek.docs]
+intent = "docs/intent.md"
+how_it_works = "docs/how-it-works.md"
+tests = "docs/tests.md"
+findings = "docs/findings.md"
+nits_dir = "docs/nits"
+timezone = "local"
+clock_format = "12h"
+
+[maldrek.tests]
+roots = ["."]
+check_doc_readers = true
+ignore_globs = []
+
+[maldrek.specialists]
+tailor_missing = "auto"
+storage = "repo"
+repo_dir = ".maldrek/specialists"
+min_match_score = 5.0
+ttl_days = 30
+installed_stale_days = 90
+architect_handoff = "auto"
+
+[maldrek.simplify]
+dedup_prescreen = true
+min_lines = 8
+test_min_lines = 15
+min_tokens = 50
+ignore_globs = []
+auto_sweep = true

@@ -15,20 +15,20 @@ import (
 
 	"go.yaml.in/yaml/v4"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 const (
-	stewardkitHookCmdPrefix       = "stewardkit hooks "
-	clineManagedHookSentinel      = "# stewardkit:managed-hook"
-	antigravityStewardkitHookName = "stewardkit-guard"
-	antigravityPreToolUseMatcher  = "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|run_command|invoke_subagent|swarm|send_message"
-	antigravityPreToolUseCommand  = "stewardkit hooks guard --event PreToolUse --format antigravity"
-	antigravitySessionStartCmd    = "stewardkit hooks compact-reminder --event SessionStart --format antigravity --harness antigravity"
-	antigravityStopCommand        = "stewardkit hooks guard --event Stop --format antigravity"
+	maldrekHookCmdPrefix         = "maldrek hooks "
+	clineManagedHookSentinel     = "# maldrek:managed-hook"
+	antigravityMaldrekHookName   = "maldrek-guard"
+	antigravityPreToolUseMatcher = "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|run_command|invoke_subagent|swarm|send_message"
+	antigravityPreToolUseCommand = "maldrek hooks guard --event PreToolUse --format antigravity"
+	antigravitySessionStartCmd   = "maldrek hooks compact-reminder --event SessionStart --format antigravity --harness antigravity"
+	antigravityStopCommand       = "maldrek hooks guard --event Stop --format antigravity"
 )
 
 type claudeCanonicalEventSpec struct {
@@ -73,25 +73,25 @@ var canonicalClaudeEvents = []claudeCanonicalEventSpec{
 	{
 		event:   GuardEventPreToolUse,
 		matcher: "Write|Edit|MultiEdit|NotebookEdit|Bash|Agent|Task|invoke_subagent|SendMessage|send_message",
-		command: "stewardkit hooks guard --event PreToolUse --format claude",
+		command: "maldrek hooks guard --event PreToolUse --format claude",
 		timeout: 10,
 	},
 	{
 		event:   GuardEventPostToolUse,
 		matcher: "Write|Edit|MultiEdit|NotebookEdit|Agent|Task|invoke_subagent",
-		command: "stewardkit hooks guard --event PostToolUse --format claude",
+		command: "maldrek hooks guard --event PostToolUse --format claude",
 		timeout: 15,
 	},
 	{
 		event:   GuardEventPreCompact,
 		matcher: "",
-		command: "stewardkit hooks compact-reminder --event PreCompact --format claude --harness claude",
+		command: "maldrek hooks compact-reminder --event PreCompact --format claude --harness claude",
 		timeout: 10,
 	},
 	{
 		event:   GuardEventSessionStart,
 		matcher: "",
-		command: "stewardkit hooks compact-reminder --event SessionStart --format claude --harness claude",
+		command: "maldrek hooks compact-reminder --event SessionStart --format claude --harness claude",
 		timeout: 10,
 	},
 }
@@ -102,25 +102,25 @@ var groupedJSONHarnessSpecs = map[string][]claudeCanonicalEventSpec{
 		{
 			event:   GuardEventPreToolUse,
 			matcher: "Write|Edit|MultiEdit|NotebookEdit|Bash|Agent|Task|invoke_subagent|shell|apply_patch|spawn_agent|SendMessage|send_message",
-			command: "stewardkit hooks guard --event PreToolUse --format codex",
+			command: "maldrek hooks guard --event PreToolUse --format codex",
 			timeout: 10,
 		},
 		{
 			event:   GuardEventPostToolUse,
 			matcher: "Write|Edit|MultiEdit|NotebookEdit|Agent|Task|invoke_subagent|apply_patch|spawn_agent",
-			command: "stewardkit hooks guard --event PostToolUse --format codex",
+			command: "maldrek hooks guard --event PostToolUse --format codex",
 			timeout: 15,
 		},
 		{
 			event:   GuardEventSessionStart,
 			matcher: "",
-			command: "stewardkit hooks compact-reminder --event SessionStart --format codex --harness codex",
+			command: "maldrek hooks compact-reminder --event SessionStart --format codex --harness codex",
 			timeout: 10,
 		},
 		{
 			event:   GuardEventStop,
 			matcher: "",
-			command: "stewardkit hooks guard --event Stop --format codex",
+			command: "maldrek hooks guard --event Stop --format codex",
 			timeout: 10,
 		},
 	},
@@ -128,19 +128,19 @@ var groupedJSONHarnessSpecs = map[string][]claudeCanonicalEventSpec{
 		{
 			event:   GuardEventPreToolUse,
 			matcher: "Write|Edit|Bash|execute|create_file|update_file|edit_file|Agent|Task|SendMessage|send_message",
-			command: "stewardkit hooks guard --event PreToolUse --format junie",
+			command: "maldrek hooks guard --event PreToolUse --format junie",
 			timeout: 10,
 		},
 		{
 			event:   GuardEventPostToolUse,
 			matcher: "Write|Edit|create_file|update_file|edit_file|Agent|Task",
-			command: "stewardkit hooks guard --event PostToolUse --format junie",
+			command: "maldrek hooks guard --event PostToolUse --format junie",
 			timeout: 15,
 		},
 		{
 			event:   GuardEventStop,
 			matcher: "",
-			command: "stewardkit hooks guard --event Stop --format junie",
+			command: "maldrek hooks guard --event Stop --format junie",
 			timeout: 10,
 		},
 	},
@@ -148,31 +148,31 @@ var groupedJSONHarnessSpecs = map[string][]claudeCanonicalEventSpec{
 		{
 			event:   GuardEventPreToolUse,
 			matcher: "write_file|edit_file|replace|run_shell_command|Bash|Agent|Task|SendMessage|send_message",
-			command: "stewardkit hooks guard --event PreToolUse --format qwen",
+			command: "maldrek hooks guard --event PreToolUse --format qwen",
 			timeout: 10,
 		},
 		{
 			event:   GuardEventPostToolUse,
 			matcher: "write_file|edit_file|replace|Agent|Task",
-			command: "stewardkit hooks guard --event PostToolUse --format qwen",
+			command: "maldrek hooks guard --event PostToolUse --format qwen",
 			timeout: 15,
 		},
 		{
 			event:   GuardEventPreCompact,
 			matcher: "",
-			command: "stewardkit hooks compact-reminder --event PreCompact --format qwen --harness qwen",
+			command: "maldrek hooks compact-reminder --event PreCompact --format qwen --harness qwen",
 			timeout: 10,
 		},
 		{
 			event:   GuardEventSessionStart,
 			matcher: "",
-			command: "stewardkit hooks compact-reminder --event SessionStart --format qwen --harness qwen",
+			command: "maldrek hooks compact-reminder --event SessionStart --format qwen --harness qwen",
 			timeout: 10,
 		},
 		{
 			event:   GuardEventStop,
 			matcher: "",
-			command: "stewardkit hooks guard --event Stop --format qwen",
+			command: "maldrek hooks guard --event Stop --format qwen",
 			timeout: 10,
 		},
 	},
@@ -180,25 +180,25 @@ var groupedJSONHarnessSpecs = map[string][]claudeCanonicalEventSpec{
 		{
 			event:   "BeforeTool",
 			matcher: "write_file|replace|run_shell_command|edit_file|Agent|Task|invoke_subagent|use_subagent|delegate_task|run_subagent|call_subagent|create_subagent|SendMessage|send_message",
-			command: "stewardkit hooks guard --event PreToolUse --format gemini",
+			command: "maldrek hooks guard --event PreToolUse --format gemini",
 			timeout: 10000,
 		},
 		{
 			event:   "AfterTool",
 			matcher: "write_file|replace|edit_file|Agent|Task|invoke_subagent|use_subagent|delegate_task|run_subagent|call_subagent|create_subagent",
-			command: "stewardkit hooks guard --event PostToolUse --format gemini",
+			command: "maldrek hooks guard --event PostToolUse --format gemini",
 			timeout: 15000,
 		},
 		{
 			event:   "PreCompress",
 			matcher: "",
-			command: "stewardkit hooks compact-reminder --event PreCompact --format gemini --harness gemini",
+			command: "maldrek hooks compact-reminder --event PreCompact --format gemini --harness gemini",
 			timeout: 10000,
 		},
 		{
 			event:   GuardEventSessionStart,
 			matcher: "",
-			command: "stewardkit hooks compact-reminder --event SessionStart --format gemini --harness gemini",
+			command: "maldrek hooks compact-reminder --event SessionStart --format gemini --harness gemini",
 			timeout: 10000,
 		},
 	},
@@ -206,13 +206,13 @@ var groupedJSONHarnessSpecs = map[string][]claudeCanonicalEventSpec{
 		{
 			event:   GuardEventPreToolUse,
 			matcher: "fs_write|execute_bash|Write|Edit|Bash|subagent|Agent|Task|invoke_subagent|use_subagent|delegate_task|run_subagent|call_subagent|create_subagent|SendMessage|send_message",
-			command: "stewardkit hooks guard --event PreToolUse --format kiro",
+			command: "maldrek hooks guard --event PreToolUse --format kiro",
 			timeout: 10,
 		},
 		{
 			event:   GuardEventPostToolUse,
 			matcher: "fs_write|Write|Edit|subagent|Agent|Task|invoke_subagent|use_subagent|delegate_task|run_subagent|call_subagent|create_subagent",
-			command: "stewardkit hooks guard --event PostToolUse --format kiro",
+			command: "maldrek hooks guard --event PostToolUse --format kiro",
 			timeout: 15,
 		},
 	},
@@ -220,31 +220,31 @@ var groupedJSONHarnessSpecs = map[string][]claudeCanonicalEventSpec{
 		{
 			event:   GuardEventPreToolUse,
 			matcher: "Write|Edit|MultiEdit|Create|Execute|Bash|Task|Agent|SendMessage|send_message",
-			command: "stewardkit hooks guard --event PreToolUse --format factory",
+			command: "maldrek hooks guard --event PreToolUse --format factory",
 			timeout: 10,
 		},
 		{
 			event:   GuardEventPostToolUse,
 			matcher: "Write|Edit|MultiEdit|Create|Task|Agent",
-			command: "stewardkit hooks guard --event PostToolUse --format factory",
+			command: "maldrek hooks guard --event PostToolUse --format factory",
 			timeout: 15,
 		},
 		{
 			event:   GuardEventPreCompact,
 			matcher: "",
-			command: "stewardkit hooks compact-reminder --event PreCompact --format factory --harness factory",
+			command: "maldrek hooks compact-reminder --event PreCompact --format factory --harness factory",
 			timeout: 10,
 		},
 		{
 			event:   GuardEventSessionStart,
 			matcher: "",
-			command: "stewardkit hooks compact-reminder --event SessionStart --format factory --harness factory",
+			command: "maldrek hooks compact-reminder --event SessionStart --format factory --harness factory",
 			timeout: 10,
 		},
 		{
 			event:   GuardEventStop,
 			matcher: "",
-			command: "stewardkit hooks guard --event Stop --format factory",
+			command: "maldrek hooks guard --event Stop --format factory",
 			timeout: 10,
 		},
 	},
@@ -254,29 +254,29 @@ var flatJSONHarnessProfiles = map[string]flatHarnessProfile{
 	"cursor": {
 		topVersion: 1,
 		events: []flatCanonicalEventSpec{
-			{event: "beforeShellExecution", command: "stewardkit hooks guard --event PreToolUse --format cursor", cmdField: "command"},
-			{event: "beforeMCPExecution", command: "stewardkit hooks guard --event PreToolUse --format cursor", cmdField: "command"},
-			{event: "afterFileEdit", command: "stewardkit hooks guard --event PostToolUse --format cursor", cmdField: "command"},
-			{event: "stop", command: "stewardkit hooks guard --event Stop --format cursor", cmdField: "command"},
+			{event: "beforeShellExecution", command: "maldrek hooks guard --event PreToolUse --format cursor", cmdField: "command"},
+			{event: "beforeMCPExecution", command: "maldrek hooks guard --event PreToolUse --format cursor", cmdField: "command"},
+			{event: "afterFileEdit", command: "maldrek hooks guard --event PostToolUse --format cursor", cmdField: "command"},
+			{event: "stop", command: "maldrek hooks guard --event Stop --format cursor", cmdField: "command"},
 		},
 	},
 	"windsurf": {
 		events: []flatCanonicalEventSpec{
-			{event: "pre_run_command", command: "stewardkit hooks guard --event PreToolUse --format windsurf", cmdField: "command", showOutput: true},
-			{event: "pre_write_code", command: "stewardkit hooks guard --event PreToolUse --format windsurf", cmdField: "command", showOutput: true},
-			{event: "post_write_code", command: "stewardkit hooks guard --event PostToolUse --format windsurf", cmdField: "command", showOutput: true},
-			{event: "pre_mcp_tool_use", command: "stewardkit hooks guard --event PreToolUse --format windsurf", cmdField: "command", showOutput: true},
-			{event: "post_cascade_response", command: "stewardkit hooks guard --event Stop --format windsurf", cmdField: "command", showOutput: true},
+			{event: "pre_run_command", command: "maldrek hooks guard --event PreToolUse --format windsurf", cmdField: "command", showOutput: true},
+			{event: "pre_write_code", command: "maldrek hooks guard --event PreToolUse --format windsurf", cmdField: "command", showOutput: true},
+			{event: "post_write_code", command: "maldrek hooks guard --event PostToolUse --format windsurf", cmdField: "command", showOutput: true},
+			{event: "pre_mcp_tool_use", command: "maldrek hooks guard --event PreToolUse --format windsurf", cmdField: "command", showOutput: true},
+			{event: "post_cascade_response", command: "maldrek hooks guard --event Stop --format windsurf", cmdField: "command", showOutput: true},
 		},
 	},
 	"copilot": {
 		topVersion: 1,
 		events: []flatCanonicalEventSpec{
-			{event: "preToolUse", command: "stewardkit hooks guard --event PreToolUse --format copilot", cmdField: "bash", hookType: "command", powershell: true, timeout: 10, timeoutKey: "timeoutSec"},
-			{event: "postToolUse", command: "stewardkit hooks guard --event PostToolUse --format copilot", cmdField: "bash", hookType: "command", powershell: true, timeout: 15, timeoutKey: "timeoutSec"},
-			{event: "sessionStart", command: "stewardkit hooks compact-reminder --event SessionStart --format copilot --harness copilot", cmdField: "bash", hookType: "command", powershell: true, timeout: 10, timeoutKey: "timeoutSec"},
-			{event: "agentStop", command: "stewardkit hooks guard --event Stop --format copilot", cmdField: "bash", hookType: "command", powershell: true, timeout: 10, timeoutKey: "timeoutSec"},
-			{event: "subagentStop", command: "stewardkit hooks guard --event subagentStop --format copilot", cmdField: "bash", hookType: "command", powershell: true, timeout: 10, timeoutKey: "timeoutSec"},
+			{event: "preToolUse", command: "maldrek hooks guard --event PreToolUse --format copilot", cmdField: "bash", hookType: "command", powershell: true, timeout: 10, timeoutKey: "timeoutSec"},
+			{event: "postToolUse", command: "maldrek hooks guard --event PostToolUse --format copilot", cmdField: "bash", hookType: "command", powershell: true, timeout: 15, timeoutKey: "timeoutSec"},
+			{event: "sessionStart", command: "maldrek hooks compact-reminder --event SessionStart --format copilot --harness copilot", cmdField: "bash", hookType: "command", powershell: true, timeout: 10, timeoutKey: "timeoutSec"},
+			{event: "agentStop", command: "maldrek hooks guard --event Stop --format copilot", cmdField: "bash", hookType: "command", powershell: true, timeout: 10, timeoutKey: "timeoutSec"},
+			{event: "subagentStop", command: "maldrek hooks guard --event subagentStop --format copilot", cmdField: "bash", hookType: "command", powershell: true, timeout: 10, timeoutKey: "timeoutSec"},
 		},
 	},
 }
@@ -284,25 +284,25 @@ var flatJSONHarnessProfiles = map[string]flatHarnessProfile{
 var canonicalHermesEvents = []hermesCanonicalEventSpec{
 	{
 		event:      "pre_tool_call",
-		command:    "stewardkit hooks guard --event PreToolUse --format hermes",
+		command:    "maldrek hooks guard --event PreToolUse --format hermes",
 		failClosed: true,
 		timeout:    10,
 	},
 	{
 		event:      "post_tool_call",
-		command:    "stewardkit hooks guard --event PostToolUse --format hermes",
+		command:    "maldrek hooks guard --event PostToolUse --format hermes",
 		failClosed: false,
 		timeout:    15,
 	},
 	{
 		event:      "on_session_start",
-		command:    "stewardkit hooks compact-reminder --event SessionStart --format hermes --harness hermes",
+		command:    "maldrek hooks compact-reminder --event SessionStart --format hermes --harness hermes",
 		failClosed: false,
 		timeout:    10,
 	},
 	{
 		event:      "subagent_stop",
-		command:    "stewardkit hooks guard --event subagent_stop --format hermes",
+		command:    "maldrek hooks guard --event subagent_stop --format hermes",
 		failClosed: false,
 		timeout:    10,
 	},
@@ -395,7 +395,7 @@ func canonicalAntigravityGuardEntry() map[string]any {
 // PreToolUse (grouped), SessionStart (flat), and Stop (flat).
 func CanonicalAntigravityHooksConfig() map[string]any {
 	return map[string]any{
-		antigravityStewardkitHookName: canonicalAntigravityGuardEntry(),
+		antigravityMaldrekHookName: canonicalAntigravityGuardEntry(),
 	}
 }
 
@@ -822,7 +822,8 @@ func writeHarnessTargetAtomic(target resolvedHarnessTarget, data []byte, dirLabe
 }
 
 func isStewardKitHookCommand(cmd string) bool {
-	return strings.HasPrefix(strings.TrimSpace(cmd), stewardkitHookCmdPrefix)
+	trimmed := strings.TrimSpace(cmd)
+	return strings.HasPrefix(trimmed, maldrekHookCmdPrefix) || strings.HasPrefix(trimmed, legacyHookCmdPrefix)
 }
 
 func stripStewardKitEntriesFromEventList(existing []any) []any {
@@ -988,7 +989,7 @@ func evaluateJSONHooksMapDrift(settings map[string]any, specs []jsonMapEventSpec
 	rawHooks, ok := settings["hooks"]
 	if !ok || rawHooks == nil {
 		for _, spec := range specs {
-			issues = append(issues, fmt.Sprintf("missing StewardKit hook for event %s", spec.event))
+			issues = append(issues, fmt.Sprintf("missing Maldrek hook for event %s", spec.event))
 		}
 		return presentEvents, issues
 	}
@@ -999,7 +1000,7 @@ func evaluateJSONHooksMapDrift(settings map[string]any, specs []jsonMapEventSpec
 	for _, spec := range specs {
 		rawList, exists := hooksMap[spec.event]
 		if !exists {
-			issues = append(issues, fmt.Sprintf("missing StewardKit hook for event %s", spec.event))
+			issues = append(issues, fmt.Sprintf("missing Maldrek hook for event %s", spec.event))
 			continue
 		}
 		list, ok := rawList.([]any)
@@ -1010,7 +1011,7 @@ func evaluateJSONHooksMapDrift(settings map[string]any, specs []jsonMapEventSpec
 		if spec.hasSpec(list) {
 			presentEvents = append(presentEvents, spec.event)
 		} else {
-			issues = append(issues, fmt.Sprintf("event %s is missing canonical StewardKit command (%s)", spec.event, spec.command))
+			issues = append(issues, fmt.Sprintf("event %s is missing canonical Maldrek command (%s)", spec.event, spec.command))
 		}
 	}
 	return presentEvents, issues
@@ -1368,16 +1369,16 @@ func flatEventHasCommand(list []any, wantCmd string) bool {
 func evaluateAntigravityHooksDrift(doc map[string]any) (presentEvents []string, issues []string) {
 	presentEvents = []string{}
 	issues = []string{}
-	rawEntry, exists := doc[antigravityStewardkitHookName]
+	rawEntry, exists := doc[antigravityMaldrekHookName]
 	if !exists || rawEntry == nil {
 		return presentEvents, []string{
-			fmt.Sprintf("missing %q hook group in Antigravity hooks.json", prescreens.RedactSecretsInText(antigravityStewardkitHookName)),
+			fmt.Sprintf("missing %q hook group in Antigravity hooks.json", prescreens.RedactSecretsInText(antigravityMaldrekHookName)),
 		}
 	}
 	guardMap, ok := rawEntry.(map[string]any)
 	if !ok {
 		return presentEvents, []string{
-			fmt.Sprintf("%q entry in Antigravity hooks.json must be a JSON object", prescreens.RedactSecretsInText(antigravityStewardkitHookName)),
+			fmt.Sprintf("%q entry in Antigravity hooks.json must be a JSON object", prescreens.RedactSecretsInText(antigravityMaldrekHookName)),
 		}
 	}
 
@@ -1390,7 +1391,7 @@ func evaluateAntigravityHooksDrift(doc map[string]any) (presentEvents []string, 
 	if preList, ok := guardMap[GuardEventPreToolUse].([]any); ok && eventHasCanonicalSpec(preList, preSpec) {
 		presentEvents = append(presentEvents, GuardEventPreToolUse)
 	} else {
-		issues = append(issues, fmt.Sprintf("event %s is missing canonical StewardKit command (%s)", GuardEventPreToolUse, antigravityPreToolUseCommand))
+		issues = append(issues, fmt.Sprintf("event %s is missing canonical Maldrek command (%s)", GuardEventPreToolUse, antigravityPreToolUseCommand))
 	}
 
 	flatChecks := []struct {
@@ -1404,7 +1405,7 @@ func evaluateAntigravityHooksDrift(doc map[string]any) (presentEvents []string, 
 		if list, ok := guardMap[fc.event].([]any); ok && flatEventHasCommand(list, fc.cmd) {
 			presentEvents = append(presentEvents, fc.event)
 		} else {
-			issues = append(issues, fmt.Sprintf("event %s is missing canonical StewardKit command (%s)", fc.event, fc.cmd))
+			issues = append(issues, fmt.Sprintf("event %s is missing canonical Maldrek command (%s)", fc.event, fc.cmd))
 		}
 	}
 	return presentEvents, issues
@@ -1436,7 +1437,8 @@ func installAntigravityHooks(mode string, target resolvedHarnessTarget, dryRun b
 	for k, v := range existing {
 		merged[k] = v
 	}
-	merged[antigravityStewardkitHookName] = canonicalAntigravityGuardEntry()
+	delete(merged, legacyAntigravityHookName)
+	merged[antigravityMaldrekHookName] = canonicalAntigravityGuardEntry()
 
 	encoded, err := marshalPrettyJSONNoEscape(merged)
 	if err != nil {
@@ -1571,7 +1573,7 @@ func evaluateHermesYAMLDrift(root *yaml.Node) (presentEvents []string, issues []
 	hooksNode, _ := findYAMLMapValue(root, "hooks")
 	if hooksNode == nil || (hooksNode.Kind == yaml.ScalarNode && hooksNode.Tag == "!!null") {
 		for _, spec := range canonicalHermesEvents {
-			issues = append(issues, fmt.Sprintf("missing StewardKit hook for event %s", spec.event))
+			issues = append(issues, fmt.Sprintf("missing Maldrek hook for event %s", spec.event))
 		}
 		return presentEvents, issues
 	}
@@ -1581,7 +1583,7 @@ func evaluateHermesYAMLDrift(root *yaml.Node) (presentEvents []string, issues []
 	for _, spec := range canonicalHermesEvents {
 		evNode, _ := findYAMLMapValue(hooksNode, spec.event)
 		if evNode == nil {
-			issues = append(issues, fmt.Sprintf("missing StewardKit hook for event %s", spec.event))
+			issues = append(issues, fmt.Sprintf("missing Maldrek hook for event %s", spec.event))
 			continue
 		}
 		if evNode.Kind != yaml.SequenceNode {
@@ -1592,9 +1594,9 @@ func evaluateHermesYAMLDrift(root *yaml.Node) (presentEvents []string, issues []
 			presentEvents = append(presentEvents, spec.event)
 		} else {
 			if spec.failClosed {
-				issues = append(issues, fmt.Sprintf("event %s is missing canonical StewardKit command (%s with fail_closed: true)", spec.event, spec.command))
+				issues = append(issues, fmt.Sprintf("event %s is missing canonical Maldrek command (%s with fail_closed: true)", spec.event, spec.command))
 			} else {
-				issues = append(issues, fmt.Sprintf("event %s is missing canonical StewardKit command (%s)", spec.event, spec.command))
+				issues = append(issues, fmt.Sprintf("event %s is missing canonical Maldrek command (%s)", spec.event, spec.command))
 			}
 		}
 	}
@@ -1805,7 +1807,7 @@ func checkHermesYAMLHooks(
 // --- Cline Executable Wrapper Script Engine ---
 
 func clineCanonicalScript(event string) string {
-	return fmt.Sprintf("#!/usr/bin/env bash\n%s\nexec stewardkit hooks guard --event %s --format cline\n", clineManagedHookSentinel, event)
+	return fmt.Sprintf("#!/usr/bin/env bash\n%s\nexec maldrek hooks guard --event %s --format cline\n", clineManagedHookSentinel, event)
 }
 
 func hasExactLine(content, want string) bool {
@@ -1855,7 +1857,7 @@ func installClineScriptHooks(
 			if rerr != nil {
 				return nil, wrapHooksError(rerr, "unable to read Cline hook script %q: %s", prescreens.RedactSecretsInText(scriptPath), prescreens.RedactSecretsInText(rerr.Error()))
 			}
-			if !hasExactLine(existing, clineManagedHookSentinel) {
+			if !hasExactLine(existing, clineManagedHookSentinel) && !hasExactLine(existing, legacyClineManagedHookSentinel) {
 				return nil, newHooksError(
 					"refusing to overwrite unmanaged Cline hook script %q (missing %q sentinel)",
 					prescreens.RedactSecretsInText(scriptPath),
@@ -1957,7 +1959,7 @@ func checkClineScriptHooks(
 		if rerr != nil {
 			return nil, wrapHooksError(rerr, "unable to read Cline hook script %q: %s", prescreens.RedactSecretsInText(scriptPath), prescreens.RedactSecretsInText(rerr.Error()))
 		}
-		wantCmd := fmt.Sprintf("exec stewardkit hooks guard --event %s --format cline", ev)
+		wantCmd := fmt.Sprintf("exec maldrek hooks guard --event %s --format cline", ev)
 		hasSentinel := hasExactLine(content, clineManagedHookSentinel)
 		hasCmd := hasExactLine(content, wantCmd)
 		evOK := true
@@ -1966,11 +1968,11 @@ func checkClineScriptHooks(
 			evOK = false
 		}
 		if !hasCmd {
-			issues = append(issues, fmt.Sprintf("Cline hook script %s is missing canonical StewardKit command (%s)", ev, wantCmd))
+			issues = append(issues, fmt.Sprintf("Cline hook script %s is missing canonical Maldrek command (%s)", ev, wantCmd))
 			evOK = false
 		}
 		if hasSentinel && hasCmd && content != clineCanonicalScript(ev) {
-			issues = append(issues, fmt.Sprintf("Cline hook script %s content drifted from canonical StewardKit wrapper (%s)", ev, prescreens.RedactSecretsInText(scriptPath)))
+			issues = append(issues, fmt.Sprintf("Cline hook script %s content drifted from canonical Maldrek wrapper (%s)", ev, prescreens.RedactSecretsInText(scriptPath)))
 			evOK = false
 		}
 		if runtime.GOOS != "windows" && info.Mode().Perm()&0o111 == 0 {
@@ -2010,7 +2012,8 @@ func checkClineScriptHooks(
 }
 
 func isStewardKitGuardHookCommand(cmd string) bool {
-	return strings.HasPrefix(strings.TrimSpace(cmd), "stewardkit hooks guard")
+	trimmed := strings.TrimSpace(cmd)
+	return strings.HasPrefix(trimmed, "maldrek hooks guard") || strings.HasPrefix(trimmed, "stewardkit hooks guard")
 }
 
 func groupedMatcherCoversSubagentSpawn(rawMatcher any) bool {
@@ -2084,7 +2087,10 @@ func targetHasStewardKitPreToolGuard(capEntry HarnessHookCapability, target reso
 			return false
 		}
 		if capEntry.ID == "antigravity" {
-			guardMap, ok := doc[antigravityStewardkitHookName].(map[string]any)
+			guardMap, ok := doc[antigravityMaldrekHookName].(map[string]any)
+			if !ok {
+				guardMap, ok = doc[legacyAntigravityHookName].(map[string]any)
+			}
 			if !ok {
 				return false
 			}
@@ -2129,7 +2135,7 @@ func targetHasStewardKitPreToolGuard(capEntry HarnessHookCapability, target reso
 		if rerr != nil {
 			return false
 		}
-		return strings.Contains(content, "stewardkit hooks guard")
+		return strings.Contains(content, "maldrek hooks guard") || strings.Contains(content, "stewardkit hooks guard")
 	default:
 		return false
 	}

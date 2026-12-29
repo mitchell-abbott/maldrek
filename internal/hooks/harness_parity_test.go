@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 func TestHarnessHookRegistryAndInstallCheckAll19Harnesses(t *testing.T) {
@@ -124,7 +124,7 @@ func TestHarnessHookRegistryAndInstallCheckAll19Harnesses(t *testing.T) {
 				case "yaml":
 					writeTestFile(t, inst1.SettingsPath, "hooks: {}\n", 0o644)
 				case "script":
-					writeTestFile(t, filepath.Join(inst1.SettingsPath, GuardEventPreToolUse), "#!/usr/bin/env bash\n# stewardkit:managed-hook\necho tampered\n", 0o755)
+					writeTestFile(t, filepath.Join(inst1.SettingsPath, GuardEventPreToolUse), "#!/usr/bin/env bash\n# maldrek:managed-hook\necho tampered\n", 0o755)
 				}
 				chkDrift, err := CheckHarnessHooks(ctx, repo, opts)
 				if err != nil || chkDrift.OK || chkDrift.Action != HarnessActionDrifted || len(chkDrift.Issues) == 0 {
@@ -210,7 +210,7 @@ hooks:
 			"# Existing user pre_tool_call hook",
 			"model: claude-sonnet-4",
 			"echo user-hermes-guard",
-			"stewardkit hooks guard --event PreToolUse --format hermes",
+			"maldrek hooks guard --event PreToolUse --format hermes",
 			"fail_closed: true",
 			"post_tool_call:",
 			"on_session_start:",
@@ -300,7 +300,7 @@ hooks:
 		}
 		freshPre := filepath.Join(inst.SettingsPath, "PreToolUse")
 		rawPre, err := os.ReadFile(freshPre)
-		if err != nil || !strings.Contains(string(rawPre), clineManagedHookSentinel) || !strings.Contains(string(rawPre), "exec stewardkit hooks guard --event PreToolUse --format cline") {
+		if err != nil || !strings.Contains(string(rawPre), clineManagedHookSentinel) || !strings.Contains(string(rawPre), "exec maldrek hooks guard --event PreToolUse --format cline") {
 			t.Fatalf("Cline PreToolUse script invalid: err=%v body=%q", err, string(rawPre))
 		}
 		if runtime.GOOS != "windows" {
@@ -328,7 +328,7 @@ hooks:
 
 		// W4C-R1-9: Injecting extra lines (e.g. `exit 0` before `exec stewardkit ...`)
 		// while retaining sentinel + canonical command MUST be caught as drifted and repaired.
-		injected := "#!/usr/bin/env bash\n" + clineManagedHookSentinel + "\nexit 0\nexec stewardkit hooks guard --event PreToolUse --format cline\n"
+		injected := "#!/usr/bin/env bash\n" + clineManagedHookSentinel + "\nexit 0\nexec maldrek hooks guard --event PreToolUse --format cline\n"
 		writeTestFile(t, freshPre, injected, 0o755)
 		chkInjected, err := CheckHarnessHooks(ctx, freshRepo, freshOpts)
 		if err != nil || chkInjected.OK || chkInjected.Action != HarnessActionDrifted {

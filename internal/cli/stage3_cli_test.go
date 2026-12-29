@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/testparsers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testparsers"
 )
 
 func writeFixtureFile(t *testing.T, root, rel, body string) {
@@ -87,7 +87,7 @@ func TestStage3CheckTestsCLIBehaviorAndEdgeCases(t *testing.T) {
 		t.Errorf("extra-only scaffold: code=%d out=%q err=%q", code, infoOut, extraErr)
 	}
 
-	// 4. --doc-readers-only in Global Mode (no .stewardkit.toml, no docs/tests.md)
+	// 4. --doc-readers-only in Global Mode (no .maldrek.toml, no docs/tests.md)
 	plain := t.TempDir()
 	writeFixtureFile(t, plain, "tests/test_clean.py", "def test_ok():\n    assert 1 + 1 == 2\n")
 	code, out, errOut = runCLI(t, nil, "check-tests", plain, "--doc-readers-only", "--json")
@@ -140,7 +140,7 @@ func TestStage3CheckTestsCLIBehaviorAndEdgeCases(t *testing.T) {
 
 	// 6. Explicit check-tests still runs when bar.require_tests_doc_parity = false
 	disRepo := t.TempDir()
-	writeFixtureFile(t, disRepo, config.ConfigFilename, "[stewardkit]\nprofile = \"standard\"\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n")
+	writeFixtureFile(t, disRepo, config.ConfigFilename, "[maldrek]\nprofile = \"standard\"\n\n[maldrek.bar]\nrequire_tests_doc_parity = false\n")
 	writeFixtureFile(t, disRepo, "tests/test_real.py", "def test_undocumented():\n    assert True\n")
 	writeFixtureFile(t, disRepo, "docs/tests.md", "# Tests\n")
 	code, out, _ = runCLI(t, nil, "check-tests", disRepo)
@@ -157,7 +157,7 @@ func TestStage3CheckTestsCLIBehaviorAndEdgeCases(t *testing.T) {
 		t.Errorf("unsupported_lang WARN check: code=%d out=%q", code, out)
 	}
 
-	// 8. Symlink rejection on .stewardkit.toml and docs/tests.md
+	// 8. Symlink rejection on .maldrek.toml and docs/tests.md
 	if runtime.GOOS != "windows" {
 		symRepo := t.TempDir()
 		outside := t.TempDir()
@@ -167,7 +167,7 @@ func TestStage3CheckTestsCLIBehaviorAndEdgeCases(t *testing.T) {
 		}
 		code, _, _ = runCLI(t, nil, "check-tests", symRepo)
 		if code != 1 {
-			t.Errorf("dangling .stewardkit.toml symlink expected exit 1, got %d", code)
+			t.Errorf("dangling .maldrek.toml symlink expected exit 1, got %d", code)
 		}
 	}
 
@@ -200,8 +200,8 @@ func populatePolyglot27FixtureRepo(t *testing.T, repo string, withConfig bool) {
 
 	if withConfig {
 		writeFixtureFile(t, repo, config.ConfigFilename,
-			"[stewardkit]\nprofile = \"strict\"\n\n"+
-				"[stewardkit.tests]\n"+
+			"[maldrek]\nprofile = \"strict\"\n\n"+
+				"[maldrek.tests]\n"+
 				"roots = [\"tests\", \"charts\"]\n"+
 				"ignore_globs = [\"tests/ignored/*\"]\n"+
 				"check_doc_readers = true\n",
@@ -370,7 +370,7 @@ func TestStage3Polyglot27AndDogfoodCheckTests(t *testing.T) {
 	t.Parallel()
 	repoRoot := findRepoRoot(t)
 
-	// 1. Real stewardkit repository: --doc-readers-only passes with 0 doc readers and 0 parse errors
+	// 1. Real maldrek repository: --doc-readers-only passes with 0 doc readers and 0 parse errors
 	dogPayload := runCLIJSONOK(t, "dogfood --doc-readers-only", "check-tests", repoRoot, "--doc-readers-only", "--json")
 	if got := len(dogPayload["doc_readers"].([]any)); got != 0 {
 		t.Errorf("dogfood doc_readers = %d, want 0 (%v)", got, dogPayload["doc_readers"])
@@ -446,7 +446,7 @@ func TestStage3Polyglot27AndDogfoodCheckTests(t *testing.T) {
 		t.Errorf("polyglot27 scaffold_markdown missing expected stubs: %q", md)
 	}
 
-	// 3. Global Mode (repo without .stewardkit.toml)
+	// 3. Global Mode (repo without .maldrek.toml)
 	globalRepo := t.TempDir()
 	populatePolyglot27FixtureRepo(t, globalRepo, false)
 
@@ -458,7 +458,7 @@ func TestStage3Polyglot27AndDogfoodCheckTests(t *testing.T) {
 	if err := json.Unmarshal([]byte(gDrOut), &gDrPayload); err != nil {
 		t.Fatal(err)
 	}
-	// Without ignore_globs from .stewardkit.toml, tests/ignored/test_skip.py is also scanned -> 5 doc readers.
+	// Without ignore_globs from .maldrek.toml, tests/ignored/test_skip.py is also scanned -> 5 doc readers.
 	if got := len(gDrPayload["doc_readers"].([]any)); got != 5 {
 		t.Errorf("global mode doc_readers len = %d, want 5 (%v)", got, gDrPayload["doc_readers"])
 	}

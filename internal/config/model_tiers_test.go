@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 )
 
 func TestModelTiersEffortsAndDomainSlugSyntax(t *testing.T) {
@@ -181,7 +181,7 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 	}
 
 	// Verify exact 47 local allowlisted keys.
-	localKeys := len(config.LocalAllowedStewardkitKeys) +
+	localKeys := len(config.LocalAllowedMaldrekKeys) +
 		len(config.LocalAllowedGitKeys) +
 		len(config.LocalAllowedDocsKeys) +
 		len(config.LocalAllowedHygieneKeys) +
@@ -216,7 +216,7 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 		"workflow": true, "specialists": true, "simplify": true, "projectless": true,
 	}
 	userTopScalar := 0
-	for k := range config.UserAllowedStewardkitKeys {
+	for k := range config.UserAllowedMaldrekKeys {
 		if !userTableNames[k] {
 			userTopScalar++
 		}
@@ -260,10 +260,10 @@ func TestTierMapPrecedenceValidationBoundsAndRedaction(t *testing.T) {
 		t.Errorf("ResolveModels(backend, standard) = (%v, %q), want empty", gotModels, gotSrc)
 	}
 
-	// 2. Shared .stewardkit.toml MUST fail closed on tier_map (both schema_version = 1 and schema_version = 99).
+	// 2. Shared .maldrek.toml MUST fail closed on tier_map (both schema_version = 1 and schema_version = 99).
 	for _, sv := range []int{1, 99} {
 		repo := t.TempDir()
-		tomlBody := fmt.Sprintf("[stewardkit]\nschema_version = %d\nprofile = \"strict\"\n\n[stewardkit.specialists.tier_map.antigravity]\nflagship = \"Gemini Neon (High)\"\n", sv)
+		tomlBody := fmt.Sprintf("[maldrek]\nschema_version = %d\nprofile = \"strict\"\n\n[maldrek.specialists.tier_map.antigravity]\nflagship = \"Gemini Neon (High)\"\n", sv)
 		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte(tomlBody), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -284,25 +284,25 @@ func TestTierMapPrecedenceValidationBoundsAndRedaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	userTOML := `
-[stewardkit]
+[maldrek]
 schema_version = 1
 profile = "standard"
 
-[stewardkit.specialists]
+[maldrek.specialists]
 tailor_missing = "off"
 model_routing = "inherit"
 coordinator_model_routing = "auto"
 
-[stewardkit.specialists.tier_map.antigravity]
+[maldrek.specialists.tier_map.antigravity]
 lightweight = "Gemini Hydrogen (Low)"
 standard = ["Gemini Helium (Medium)", "Claude Sonnet (Medium)", "Gemini Helium (Medium)"]
 flagship = "Gemini Neon (High)"
 
-[stewardkit.specialists.tier_map.antigravity.domains]
+[maldrek.specialists.tier_map.antigravity.domains]
 security-audit = ["Claude Opus (High)", "Gemini Carbon (High)"]
 triage = "Claude Opus (High)"
 
-[stewardkit.specialists.tier_map.claude]
+[maldrek.specialists.tier_map.claude]
 flagship = "opus"
 `
 	if err := os.WriteFile(ucPath, []byte(userTOML), 0o644); err != nil {
@@ -311,24 +311,24 @@ flagship = "opus"
 
 	repo := t.TempDir()
 	sharedTOML := `
-[stewardkit]
+[maldrek]
 schema_version = 1
 profile = "strict"
 
-[stewardkit.specialists]
+[maldrek.specialists]
 coordinator_model_routing = "off"
 `
 	if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte(sharedTOML), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	localTOML := `
-[stewardkit.specialists]
+[maldrek.specialists]
 model_routing = "recommended"
 
-[stewardkit.specialists.tier_map.antigravity]
+[maldrek.specialists.tier_map.antigravity]
 standard = ["Claude Sonnet (Medium)"]
 
-[stewardkit.specialists.tier_map.antigravity.domains]
+[maldrek.specialists.tier_map.antigravity.domains]
 security-audit = ["Gemini Carbon (High)"]
 `
 	if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte(localTOML), 0o644); err != nil {
@@ -340,7 +340,7 @@ security-audit = ["Gemini Carbon (High)"]
 		t.Fatalf("ResolveWithSources(project+user+local): %v", err)
 	}
 	spec := res.Config.Specialists
-	// OD-1: tailor_missing falls back to user in Project Mode when omitted in shared .stewardkit.toml.
+	// OD-1: tailor_missing falls back to user in Project Mode when omitted in shared .maldrek.toml.
 	if spec.TailorMissing != "off" || res.Sources["specialists.tailor_missing"] != "user" {
 		t.Errorf("user tailor_missing fallback mismatch: %q (%q)", spec.TailorMissing, res.Sources["specialists.tailor_missing"])
 	}
@@ -379,17 +379,17 @@ security-audit = ["Gemini Carbon (High)"]
 		t.Errorf("user tier_map fallback/dedupe mismatch: %+v (%q)", resNoLocal.Config.Specialists.TierMap, resNoLocal.Sources["specialists.tier_map"])
 	}
 
-	// 4. Shared-locked specialists keys (storage, repo_dir) stay locked out of .stewardkit.local.toml (OD-1),
+	// 4. Shared-locked specialists keys (storage, repo_dir) stay locked out of .maldrek.local.toml (OD-1),
 	//    while personal/tunable specialists keys (tailor_missing, min_match_score, ttl_days, installed_stale_days) are allowed.
 	for _, lockedLine := range []string{
 		`storage = "repo"`,
 		`repo_dir = ".custom"`,
 	} {
 		d := t.TempDir()
-		if err := os.WriteFile(filepath.Join(d, config.ConfigFilename), []byte("[stewardkit]\nprofile = \"strict\"\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(d, config.ConfigFilename), []byte("[maldrek]\nprofile = \"strict\"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(d, config.LocalConfigFilename), []byte("[stewardkit.specialists]\n"+lockedLine+"\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(d, config.LocalConfigFilename), []byte("[maldrek.specialists]\n"+lockedLine+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := config.Load(ctx, d, config.LoadOptions{DisableUser: true}); err == nil || !strings.Contains(err.Error(), "locked to shared") {
@@ -403,10 +403,10 @@ security-audit = ["Gemini Carbon (High)"]
 		`installed_stale_days = 10`,
 	} {
 		d := t.TempDir()
-		if err := os.WriteFile(filepath.Join(d, config.ConfigFilename), []byte("[stewardkit]\nprofile = \"strict\"\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(d, config.ConfigFilename), []byte("[maldrek]\nprofile = \"strict\"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(d, config.LocalConfigFilename), []byte("[stewardkit.specialists]\n"+allowedLine+"\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(d, config.LocalConfigFilename), []byte("[maldrek.specialists]\n"+allowedLine+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := config.Load(ctx, d, config.LoadOptions{DisableUser: true}); err != nil {
@@ -420,7 +420,7 @@ security-audit = ["Gemini Carbon (High)"]
 		nineModels[i] = fmt.Sprintf(`"m%d"`, i)
 	}
 	var tooManyDomains strings.Builder
-	tooManyDomains.WriteString("[stewardkit.specialists.tier_map.antigravity.domains]\n")
+	tooManyDomains.WriteString("[maldrek.specialists.tier_map.antigravity.domains]\n")
 	for i := 0; i < 65; i++ {
 		fmt.Fprintf(&tooManyDomains, "dom-%02d = \"m\"\n", i)
 	}
@@ -428,26 +428,26 @@ security-audit = ["Gemini Carbon (High)"]
 		name string
 		body string
 	}{
-		{"invalid_model_routing", "[stewardkit.specialists]\nmodel_routing = \"auto\"\n"},
-		{"empty_model_routing", "[stewardkit.specialists]\nmodel_routing = \"\"\n"},
-		{"invalid_coord_routing", "[stewardkit.specialists]\ncoordinator_model_routing = \"always\"\n"},
-		{"empty_coord_routing", "[stewardkit.specialists]\ncoordinator_model_routing = \"\"\n"},
-		{"unknown_harness", "[stewardkit.specialists.tier_map.notaharness]\nflagship = \"m\"\n"},
-		{"unknown_tier_subkey", "[stewardkit.specialists.tier_map.antigravity]\nultra = \"m\"\n"},
-		{"empty_list", "[stewardkit.specialists.tier_map.antigravity]\nflagship = []\n"},
-		{"empty_string", "[stewardkit.specialists.tier_map.antigravity]\nflagship = \"   \"\n"},
-		{"too_many_models", "[stewardkit.specialists.tier_map.antigravity]\nflagship = [" + strings.Join(nineModels, ", ") + "]\n"},
-		{"model_too_long", fmt.Sprintf("[stewardkit.specialists.tier_map.antigravity]\nflagship = %q\n", strings.Repeat("a", 129))},
-		{"model_newline", "[stewardkit.specialists.tier_map.antigravity]\nflagship = \"line1\\nline2\"\n"},
-		{"model_tab", "[stewardkit.specialists.tier_map.antigravity]\nflagship = \"a\\tb\"\n"},
-		{"model_nul", "[stewardkit.specialists.tier_map.antigravity]\nflagship = \"a\\u0000b\"\n"},
-		{"model_bidi_rlo", "[stewardkit.specialists.tier_map.antigravity]\nflagship = \"safe\\u202eevil\"\n"},
-		{"model_bidi_lri", "[stewardkit.specialists.tier_map.antigravity]\nflagship = \"safe\\u2066evil\"\n"},
-		{"model_line_sep", "[stewardkit.specialists.tier_map.antigravity]\nflagship = \"safe\\u2028evil\"\n"},
-		{"invalid_domain_upper", "[stewardkit.specialists.tier_map.antigravity.domains]\nBackend = \"m\"\n"},
-		{"invalid_domain_double_hyphen", "[stewardkit.specialists.tier_map.antigravity.domains]\n\"a--b\" = \"m\"\n"},
-		{"invalid_domain_reserved_steward", "[stewardkit.specialists.tier_map.antigravity.domains]\nsteward-sweep = \"m\"\n"},
-		{"invalid_domain_spaces", "[stewardkit.specialists.tier_map.antigravity.domains]\n\" backend \" = \"m\"\n"},
+		{"invalid_model_routing", "[maldrek.specialists]\nmodel_routing = \"auto\"\n"},
+		{"empty_model_routing", "[maldrek.specialists]\nmodel_routing = \"\"\n"},
+		{"invalid_coord_routing", "[maldrek.specialists]\ncoordinator_model_routing = \"always\"\n"},
+		{"empty_coord_routing", "[maldrek.specialists]\ncoordinator_model_routing = \"\"\n"},
+		{"unknown_harness", "[maldrek.specialists.tier_map.notaharness]\nflagship = \"m\"\n"},
+		{"unknown_tier_subkey", "[maldrek.specialists.tier_map.antigravity]\nultra = \"m\"\n"},
+		{"empty_list", "[maldrek.specialists.tier_map.antigravity]\nflagship = []\n"},
+		{"empty_string", "[maldrek.specialists.tier_map.antigravity]\nflagship = \"   \"\n"},
+		{"too_many_models", "[maldrek.specialists.tier_map.antigravity]\nflagship = [" + strings.Join(nineModels, ", ") + "]\n"},
+		{"model_too_long", fmt.Sprintf("[maldrek.specialists.tier_map.antigravity]\nflagship = %q\n", strings.Repeat("a", 129))},
+		{"model_newline", "[maldrek.specialists.tier_map.antigravity]\nflagship = \"line1\\nline2\"\n"},
+		{"model_tab", "[maldrek.specialists.tier_map.antigravity]\nflagship = \"a\\tb\"\n"},
+		{"model_nul", "[maldrek.specialists.tier_map.antigravity]\nflagship = \"a\\u0000b\"\n"},
+		{"model_bidi_rlo", "[maldrek.specialists.tier_map.antigravity]\nflagship = \"safe\\u202eevil\"\n"},
+		{"model_bidi_lri", "[maldrek.specialists.tier_map.antigravity]\nflagship = \"safe\\u2066evil\"\n"},
+		{"model_line_sep", "[maldrek.specialists.tier_map.antigravity]\nflagship = \"safe\\u2028evil\"\n"},
+		{"invalid_domain_upper", "[maldrek.specialists.tier_map.antigravity.domains]\nBackend = \"m\"\n"},
+		{"invalid_domain_double_hyphen", "[maldrek.specialists.tier_map.antigravity.domains]\n\"a--b\" = \"m\"\n"},
+		{"invalid_domain_reserved_steward", "[maldrek.specialists.tier_map.antigravity.domains]\nsteward-sweep = \"m\"\n"},
+		{"invalid_domain_spaces", "[maldrek.specialists.tier_map.antigravity.domains]\n\" backend \" = \"m\"\n"},
 		{"too_many_domains", tooManyDomains.String()},
 	}
 	for _, tc := range badUserCases {
@@ -460,7 +460,7 @@ security-audit = ["Gemini Carbon (High)"]
 			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(p, []byte("[stewardkit]\nschema_version = 1\n\n"+tc.body), 0o644); err != nil {
+			if err := os.WriteFile(p, []byte("[maldrek]\nschema_version = 1\n\n"+tc.body), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			_, err = config.LoadUserConfig(config.ResolveOptions{HomeDir: h})
@@ -563,7 +563,7 @@ func TestBarVerifierAndReleaseAuditConfigDefaultsPrecedenceAndSerialization(t *t
 		t.Errorf("DumpConfig(non-default routing) unexpected:\n%s", dumpedNonDef)
 	}
 
-	// 3. Locked out of .stewardkit.local.toml, allowed in user config for Global Mode only.
+	// 3. Locked out of .maldrek.local.toml, allowed in user config for Global Mode only.
 	home := t.TempDir()
 	ucPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home})
 	if err != nil {
@@ -572,7 +572,7 @@ func TestBarVerifierAndReleaseAuditConfigDefaultsPrecedenceAndSerialization(t *t
 	if err := os.MkdirAll(filepath.Dir(ucPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	ucBody := "[stewardkit]\nprofile = \"standard\"\n\n[stewardkit.bar]\nverifier_audit_mode = \"off\"\nverifier_audit_paths = [\"cmd/**\"]\nrelease_audit_mode = \"always\"\nrelease_audit_paths = [\"CHANGELOG.md\"]\n"
+	ucBody := "[maldrek]\nprofile = \"standard\"\n\n[maldrek.bar]\nverifier_audit_mode = \"off\"\nverifier_audit_paths = [\"cmd/**\"]\nrelease_audit_mode = \"always\"\nrelease_audit_paths = [\"CHANGELOG.md\"]\n"
 	if err := os.WriteFile(ucPath, []byte(ucBody), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -588,14 +588,14 @@ func TestBarVerifierAndReleaseAuditConfigDefaultsPrecedenceAndSerialization(t *t
 	}
 
 	pRepo := t.TempDir()
-	if err := os.WriteFile(filepath.Join(pRepo, config.ConfigFilename), []byte("[stewardkit]\nprofile = \"strict\"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(pRepo, config.ConfigFilename), []byte("[maldrek]\nprofile = \"strict\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	pRes, err := config.ResolveWithSources(ctx, pRepo, config.LoadOptions{HomeDir: home})
 	if err != nil {
 		t.Fatalf("Project load: %v", err)
 	}
-	// OD-1: verifier_audit_mode & release_audit_mode fall back to user when omitted in shared .stewardkit.toml,
+	// OD-1: verifier_audit_mode & release_audit_mode fall back to user when omitted in shared .maldrek.toml,
 	// while verifier_audit_paths & release_audit_paths remain locked to shared.
 	if pRes.Config.Bar.VerifierAuditMode != "off" || pRes.Config.Bar.ReleaseAuditMode != "always" ||
 		len(pRes.Config.Bar.VerifierAuditPaths) != 0 || len(pRes.Config.Bar.ReleaseAuditPaths) != 0 ||
@@ -604,14 +604,14 @@ func TestBarVerifierAndReleaseAuditConfigDefaultsPrecedenceAndSerialization(t *t
 	}
 
 	// Local override allows bar.verifier_audit_mode (OD-1) and locks out bar.verifier_audit_paths.
-	if err := os.WriteFile(filepath.Join(pRepo, config.LocalConfigFilename), []byte("[stewardkit.bar]\nverifier_audit_mode = \"off\"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(pRepo, config.LocalConfigFilename), []byte("[maldrek.bar]\nverifier_audit_mode = \"off\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	pLocal, err := config.Load(ctx, pRepo, config.LoadOptions{HomeDir: home})
 	if err != nil || pLocal.Bar.VerifierAuditMode != "off" {
 		t.Errorf("expected local bar.verifier_audit_mode override allowed, got cfg=%+v err=%v", pLocal, err)
 	}
-	if err := os.WriteFile(filepath.Join(pRepo, config.LocalConfigFilename), []byte("[stewardkit.bar]\nverifier_audit_paths = [\"cmd/**\"]\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(pRepo, config.LocalConfigFilename), []byte("[maldrek.bar]\nverifier_audit_paths = [\"cmd/**\"]\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := config.Load(ctx, pRepo, config.LoadOptions{HomeDir: home}); err == nil || !strings.Contains(err.Error(), "locked to shared") {
@@ -622,38 +622,38 @@ func TestBarVerifierAndReleaseAuditConfigDefaultsPrecedenceAndSerialization(t *t
 func TestBackfillUserConfigNestedTierMapSubtableLayouts(t *testing.T) {
 	t.Parallel()
 
-	// Layout (a): [stewardkit.specialists] followed by [stewardkit.specialists.tier_map.<harness>]
-	// Inserts missing specialists keys inside [stewardkit.specialists] ABOVE the tier_map subtable.
+	// Layout (a): [maldrek.specialists] followed by [maldrek.specialists.tier_map.<harness>]
+	// Inserts missing specialists keys inside [maldrek.specialists] ABOVE the tier_map subtable.
 	t.Run("layout_a_specialists_header_above_tier_map_subtable", func(t *testing.T) {
 		in := strings.Join([]string{
 			"# User defaults",
-			"[stewardkit]",
+			"[maldrek]",
 			"schema_version = 1",
 			`profile = "light"`,
 			"",
-			"[stewardkit.git]",
+			"[maldrek.git]",
 			`push_policy = "on-delivery"`,
 			"",
-			"[stewardkit.bar]",
+			"[maldrek.bar]",
 			`security_audit_mode = "auto"`,
 			`security_audit_paths = []`,
 			`performance_audit_mode = "auto"`,
 			`performance_audit_paths = []`,
 			"",
-			"[stewardkit.specialists]",
+			"[maldrek.specialists]",
 			"# Keep personal specialist defaults",
 			`tailor_missing = "auto"`,
 			"min_match_score = 5.0",
 			"ttl_days = 30",
 			"installed_stale_days = 90",
 			"",
-			"[stewardkit.specialists.tier_map.antigravity]",
+			"[maldrek.specialists.tier_map.antigravity]",
 			`flagship = ["Gemini Neon (High)", "Claude Sonnet (High)"]`,
 			"",
-			"[stewardkit.specialists.tier_map.antigravity.domains]",
+			"[maldrek.specialists.tier_map.antigravity.domains]",
 			`security-audit = "Claude Opus (High)"`,
 			"",
-			"[stewardkit.simplify]",
+			"[maldrek.simplify]",
 			"auto_sweep = false",
 			"dedup_prescreen = false",
 			"min_lines = 8",
@@ -672,7 +672,7 @@ func TestBackfillUserConfigNestedTierMapSubtableLayouts(t *testing.T) {
 		wantSpecInsert := "installed_stale_days = 90\r\n" +
 			"model_routing = \"recommended\"\r\n" +
 			"coordinator_model_routing = \"advisory\"\r\n\r\n" +
-			"[stewardkit.specialists.tier_map.antigravity]\r\n"
+			"[maldrek.specialists.tier_map.antigravity]\r\n"
 		if !strings.Contains(res.Content, wantSpecInsert) {
 			t.Errorf("layout a did not insert above tier_map subtable cleanly:\n%q", res.Content)
 		}
@@ -689,18 +689,18 @@ func TestBackfillUserConfigNestedTierMapSubtableLayouts(t *testing.T) {
 		}
 	})
 
-	// Layout (b): [stewardkit.specialists.tier_map.<harness>] with NO explicit [stewardkit.specialists] header above it.
+	// Layout (b): [maldrek.specialists.tier_map.<harness>] with NO explicit [maldrek.specialists] header above it.
 	t.Run("layout_b_tier_map_subtable_without_specialists_header", func(t *testing.T) {
 		in := strings.Join([]string{
 			"# User config with only tier_map subtable",
-			"[stewardkit]",
+			"[maldrek]",
 			"schema_version = 1",
 			`profile = "standard"`,
 			"",
-			"[stewardkit.git]",
+			"[maldrek.git]",
 			`push_policy = "on-delivery"`,
 			"",
-			"[stewardkit.bar]",
+			"[maldrek.bar]",
 			`security_audit_mode = "auto"`,
 			`security_audit_paths = []`,
 			`performance_audit_mode = "auto"`,
@@ -710,13 +710,13 @@ func TestBackfillUserConfigNestedTierMapSubtableLayouts(t *testing.T) {
 			`release_audit_mode = "auto"`,
 			`release_audit_paths = []`,
 			"",
-			"[stewardkit.specialists.tier_map.antigravity]",
+			"[maldrek.specialists.tier_map.antigravity]",
 			`flagship = "Gemini Neon (High)"`,
 			"",
-			"[stewardkit.specialists.tier_map.antigravity.domains]",
+			"[maldrek.specialists.tier_map.antigravity.domains]",
 			`security-audit = ["Claude Opus (High)", "Gemini Carbon (High)"]`,
 			"",
-			"[stewardkit.simplify]",
+			"[maldrek.simplify]",
 			"auto_sweep = true",
 			"dedup_prescreen = true",
 			"min_lines = 8",
@@ -732,10 +732,10 @@ func TestBackfillUserConfigNestedTierMapSubtableLayouts(t *testing.T) {
 		if res.Action != "updated" {
 			t.Fatalf("layout b action = %q, want updated", res.Action)
 		}
-		if !strings.Contains(res.Content, "[stewardkit.specialists]\n") ||
+		if !strings.Contains(res.Content, "[maldrek.specialists]\n") ||
 			!strings.Contains(res.Content, `model_routing = "recommended"`) ||
 			!strings.Contains(res.Content, `coordinator_model_routing = "advisory"`) ||
-			!strings.Contains(res.Content, "[stewardkit.specialists.tier_map.antigravity]\n") {
+			!strings.Contains(res.Content, "[maldrek.specialists.tier_map.antigravity]\n") {
 			t.Errorf("layout b unexpected output:\n%s", res.Content)
 		}
 		// Verify LoadUserConfig parses the backfilled file with tier_map intact.
@@ -765,14 +765,14 @@ func TestBackfillUserConfigNestedTierMapSubtableLayouts(t *testing.T) {
 		}
 	})
 
-	// Project backfill MUST NOT backfill model_routing or coordinator_model_routing into shared .stewardkit.toml.
+	// Project backfill MUST NOT backfill model_routing or coordinator_model_routing into shared .maldrek.toml.
 	t.Run("project_backfill_omits_model_routing_and_backfills_verifier_release", func(t *testing.T) {
-		in := "[stewardkit]\nschema_version = 1\nprofile = \"light\"\n"
+		in := "[maldrek]\nschema_version = 1\nprofile = \"light\"\n"
 		res, err := config.BackfillProjectConfigTOML(in, config.ConfigFilename)
 		if err != nil {
 			t.Fatalf("BackfillProjectConfigTOML: %v", err)
 		}
-		if strings.Contains(res.Content, "model_routing") || strings.Contains(res.Content, "coordinator_model_routing") || strings.Contains(res.Content, "tier_map") || strings.Contains(res.Content, "[stewardkit.workflow]") || strings.Contains(res.Content, "require_explicit_model") {
+		if strings.Contains(res.Content, "model_routing") || strings.Contains(res.Content, "coordinator_model_routing") || strings.Contains(res.Content, "tier_map") || strings.Contains(res.Content, "[maldrek.workflow]") || strings.Contains(res.Content, "require_explicit_model") {
 			t.Errorf("BackfillProjectConfigTOML must not emit model_routing/coordinator_model_routing/tier_map/workflow/profile-default policy keys:\n%s", res.Content)
 		}
 		if !strings.Contains(res.Content, "verifier_audit_mode = \"off\"") || !strings.Contains(res.Content, "release_audit_mode = \"off\"") {
@@ -785,8 +785,8 @@ func TestSetUserConfigTierMapTOMLAndDiskEdgeCases(t *testing.T) {
 	t.Parallel()
 
 	baseTOML := "# Keep header comment\r\n" +
-		"[stewardkit]\r\nschema_version = 1\r\nprofile = \"standard\"\r\n\r\n" +
-		"[stewardkit.specialists]\r\nmodel_routing = \"recommended\"\r\n"
+		"[maldrek]\r\nschema_version = 1\r\nprofile = \"standard\"\r\n\r\n" +
+		"[maldrek.specialists]\r\nmodel_routing = \"recommended\"\r\n"
 
 	// 1. Append new tier table (single string), then update in-place to multi-model failover list.
 	res1, err := config.SetUserConfigTierMapTOML(baseTOML, config.UserConfigFilename, config.SetTierMapOptions{
@@ -797,7 +797,7 @@ func TestSetUserConfigTierMapTOMLAndDiskEdgeCases(t *testing.T) {
 	if err != nil {
 		t.Fatalf("set initial tier: %v", err)
 	}
-	if res1.Action != "updated" || !strings.Contains(res1.Content, "[stewardkit.specialists.tier_map.antigravity]\r\nflagship = \"Gemini Neon (High)\"\r\n") {
+	if res1.Action != "updated" || !strings.Contains(res1.Content, "[maldrek.specialists.tier_map.antigravity]\r\nflagship = \"Gemini Neon (High)\"\r\n") {
 		t.Fatalf("set initial tier unexpected: action=%q\n%q", res1.Action, res1.Content)
 	}
 
@@ -834,11 +834,11 @@ func TestSetUserConfigTierMapTOMLAndDiskEdgeCases(t *testing.T) {
 	if err != nil {
 		t.Fatalf("set domain: %v", err)
 	}
-	if !strings.Contains(res3.Content, "[stewardkit.specialists.tier_map.antigravity.domains]\r\nsecurity-audit = [\"Claude Opus (High)\", \"Gemini Carbon (High)\"]\r\n") {
+	if !strings.Contains(res3.Content, "[maldrek.specialists.tier_map.antigravity.domains]\r\nsecurity-audit = [\"Claude Opus (High)\", \"Gemini Carbon (High)\"]\r\n") {
 		t.Errorf("set domain unexpected:\n%q", res3.Content)
 	}
 
-	// Remove domain -> prunes empty .domains table while keeping [stewardkit.specialists.tier_map.antigravity].
+	// Remove domain -> prunes empty .domains table while keeping [maldrek.specialists.tier_map.antigravity].
 	res4, err := config.SetUserConfigTierMapTOML(res3.Content, config.UserConfigFilename, config.SetTierMapOptions{
 		Harness: "antigravity",
 		Domain:  "security-audit",
@@ -849,7 +849,7 @@ func TestSetUserConfigTierMapTOMLAndDiskEdgeCases(t *testing.T) {
 	}
 	if res4.Action != "removed" ||
 		strings.Contains(res4.Content, ".domains]") ||
-		!strings.Contains(res4.Content, "[stewardkit.specialists.tier_map.antigravity]") {
+		!strings.Contains(res4.Content, "[maldrek.specialists.tier_map.antigravity]") {
 		t.Errorf("remove domain pruning unexpected: action=%q\n%q", res4.Action, res4.Content)
 	}
 
@@ -863,7 +863,7 @@ func TestSetUserConfigTierMapTOMLAndDiskEdgeCases(t *testing.T) {
 		t.Errorf("idempotent remove mismatch: res=%+v err=%v", res4Again, err)
 	}
 
-	// Remove last tier key -> prunes empty [stewardkit.specialists.tier_map.antigravity] header too.
+	// Remove last tier key -> prunes empty [maldrek.specialists.tier_map.antigravity] header too.
 	res5, err := config.SetUserConfigTierMapTOML(res4.Content, config.UserConfigFilename, config.SetTierMapOptions{
 		Harness: "antigravity",
 		Tier:    "flagship",
@@ -877,7 +877,7 @@ func TestSetUserConfigTierMapTOMLAndDiskEdgeCases(t *testing.T) {
 	}
 
 	// Multiline array replacement works cleanly.
-	multilineTOML := "[stewardkit]\nschema_version = 1\n\n[stewardkit.specialists.tier_map.claude]\nfrontier = [\n  \"fable\",\n  \"opus\",\n]\n"
+	multilineTOML := "[maldrek]\nschema_version = 1\n\n[maldrek.specialists.tier_map.claude]\nfrontier = [\n  \"fable\",\n  \"opus\",\n]\n"
 	resMulti, err := config.SetUserConfigTierMapTOML(multilineTOML, config.UserConfigFilename, config.SetTierMapOptions{
 		Harness: "claude",
 		Tier:    "frontier",
@@ -889,10 +889,10 @@ func TestSetUserConfigTierMapTOMLAndDiskEdgeCases(t *testing.T) {
 
 	// Inline tables fail closed.
 	inlineCases := []string{
-		"[stewardkit]\nspecialists = { tier_map = { antigravity = { flagship = \"m\" } } }\n",
-		"[stewardkit.specialists]\ntier_map = { antigravity = { flagship = \"m\" } }\n",
-		"[stewardkit.specialists.tier_map]\nantigravity = { flagship = \"m\" }\n",
-		"[stewardkit.specialists.tier_map.antigravity]\ndomains = { backend = \"m\" }\n",
+		"[maldrek]\nspecialists = { tier_map = { antigravity = { flagship = \"m\" } } }\n",
+		"[maldrek.specialists]\ntier_map = { antigravity = { flagship = \"m\" } }\n",
+		"[maldrek.specialists.tier_map]\nantigravity = { flagship = \"m\" }\n",
+		"[maldrek.specialists.tier_map.antigravity]\ndomains = { backend = \"m\" }\n",
 	}
 	for i, tc := range inlineCases {
 		_, err := config.SetUserConfigTierMapTOML(tc, config.UserConfigFilename, config.SetTierMapOptions{
@@ -913,7 +913,7 @@ func TestSetUserConfigTierMapTOMLAndDiskEdgeCases(t *testing.T) {
 		Tier:    "flagship",
 		Models:  []string{"opus"},
 	})
-	if err == nil || !strings.Contains(err.Error(), "stewardkit user-config init") {
+	if err == nil || !strings.Contains(err.Error(), "maldrek user-config init") {
 		t.Errorf("missing config expected actionable init error, got: %v", err)
 	}
 
@@ -989,7 +989,7 @@ func TestHygieneAllowAgentAllowOncePolicyAndPrecedence(t *testing.T) {
 		if cfg.Hygiene.AllowAgentAllowOnce != tc.want {
 			t.Errorf("profile=%s Hygiene.AllowAgentAllowOnce = %v, want %v", tc.profile, cfg.Hygiene.AllowAgentAllowOnce, tc.want)
 		}
-		// Never serialized in shared .stewardkit.toml even when full=true.
+		// Never serialized in shared .maldrek.toml even when full=true.
 		dumped, err := config.DumpConfig(cfg, true)
 		if err != nil {
 			t.Fatalf("DumpConfig(%s): %v", tc.profile, err)
@@ -999,10 +999,10 @@ func TestHygieneAllowAgentAllowOncePolicyAndPrecedence(t *testing.T) {
 		}
 	}
 
-	// 2. Shared .stewardkit.toml rejects hygiene.allow_agent_allow_once fail-closed (both schema_version 1 and 99).
+	// 2. Shared .maldrek.toml rejects hygiene.allow_agent_allow_once fail-closed (both schema_version 1 and 99).
 	for _, sv := range []int{1, 99} {
 		repo := t.TempDir()
-		tomlBody := fmt.Sprintf("[stewardkit]\nschema_version = %d\nprofile = \"strict\"\n\n[stewardkit.hygiene]\nallow_agent_allow_once = true\n", sv)
+		tomlBody := fmt.Sprintf("[maldrek]\nschema_version = %d\nprofile = \"strict\"\n\n[maldrek.hygiene]\nallow_agent_allow_once = true\n", sv)
 		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte(tomlBody), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -1028,7 +1028,7 @@ func TestHygieneAllowAgentAllowOncePolicyAndPrecedence(t *testing.T) {
 	}
 
 	projRepo := t.TempDir()
-	if err := os.WriteFile(filepath.Join(projRepo, config.ConfigFilename), []byte("[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(projRepo, config.ConfigFilename), []byte("[maldrek]\nschema_version = 1\nprofile = \"strict\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	resProjUser, err := config.ResolveWithSources(ctx, projRepo, config.LoadOptions{HomeDir: home, Env: env, Platform: "linux"})
@@ -1040,7 +1040,7 @@ func TestHygieneAllowAgentAllowOncePolicyAndPrecedence(t *testing.T) {
 	}
 
 	// Local override beats user config.
-	if err := os.WriteFile(filepath.Join(projRepo, config.LocalConfigFilename), []byte("[stewardkit.hygiene]\nallow_agent_allow_once = false\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(projRepo, config.LocalConfigFilename), []byte("[maldrek.hygiene]\nallow_agent_allow_once = false\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	resProjLocal, err := config.ResolveWithSources(ctx, projRepo, config.LoadOptions{HomeDir: home, Env: env, Platform: "linux"})
@@ -1060,7 +1060,7 @@ func TestHygieneAllowAgentAllowOncePolicyAndPrecedence(t *testing.T) {
 	if !resGlobUser.Config.Hygiene.AllowAgentAllowOnce || resGlobUser.Sources["hygiene.allow_agent_allow_once"] != "user" {
 		t.Errorf("Global Mode + user config: got (%v, src=%q), want (true, user)", resGlobUser.Config.Hygiene.AllowAgentAllowOnce, resGlobUser.Sources["hygiene.allow_agent_allow_once"])
 	}
-	if err := os.WriteFile(filepath.Join(globalRepo, config.LocalConfigFilename), []byte("[stewardkit.hygiene]\nallow_agent_allow_once = false\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(globalRepo, config.LocalConfigFilename), []byte("[maldrek.hygiene]\nallow_agent_allow_once = false\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	resGlobLocal, err := config.ResolveWithSources(ctx, globalRepo, config.LoadOptions{HomeDir: home, Env: env, Platform: "linux", SkipGitContext: true})
@@ -1149,7 +1149,7 @@ func TestHygieneAllowAgentAllowOncePolicyAndPrecedence(t *testing.T) {
 			t.Fatal(err)
 		}
 		repo := t.TempDir()
-		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[maldrek]\nschema_version = 1\nprofile = \"strict\"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		resProj, err := config.ResolveWithSources(ctx, repo, config.LoadOptions{
@@ -1355,14 +1355,14 @@ func TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill(t
 		}
 	})
 
-	// 3. OD-1: .stewardkit.local.toml allows specialists.architect_handoff (while storage/repo_dir stay locked).
+	// 3. OD-1: .maldrek.local.toml allows specialists.architect_handoff (while storage/repo_dir stay locked).
 	t.Run("local_override_allowed_for_architect_handoff", func(t *testing.T) {
 		repo := t.TempDir()
 		home := t.TempDir()
-		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[stewardkit]\nprofile = \"strict\"\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[maldrek]\nprofile = \"strict\"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte("[stewardkit.specialists]\narchitect_handoff = \"off\"\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte("[maldrek.specialists]\narchitect_handoff = \"off\"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		res, err := config.ResolveWithSources(ctx, repo, config.LoadOptions{HomeDir: home})
@@ -1374,7 +1374,7 @@ func TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill(t
 		}
 	})
 
-	// 4. OD-1 45-key Project Mode user config fallback: applies when omitted in shared .stewardkit.toml.
+	// 4. OD-1 45-key Project Mode user config fallback: applies when omitted in shared .maldrek.toml.
 	t.Run("user_config_project_mode_fallback_precedence", func(t *testing.T) {
 		home := t.TempDir()
 		ucOpts := config.DefaultUserConfigInitOptions()
@@ -1407,7 +1407,7 @@ func TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill(t
 
 		// Project Mode (strict, architect_handoff omitted) falls back to user's "off" under OD-1.
 		projRepo := t.TempDir()
-		if err := os.WriteFile(filepath.Join(projRepo, config.ConfigFilename), []byte("[stewardkit]\nprofile = \"strict\"\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(projRepo, config.ConfigFilename), []byte("[maldrek]\nprofile = \"strict\"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		pRes, err := config.ResolveWithSources(ctx, projRepo, config.LoadOptions{HomeDir: home})
@@ -1425,7 +1425,7 @@ func TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill(t
 		}
 
 		// Project Mode explicit shared value sets source = "shared".
-		if err := os.WriteFile(filepath.Join(projRepo, config.ConfigFilename), []byte("[stewardkit]\nprofile = \"light\"\n\n[stewardkit.specialists]\narchitect_handoff = \"always\"\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(projRepo, config.ConfigFilename), []byte("[maldrek]\nprofile = \"light\"\n\n[maldrek.specialists]\narchitect_handoff = \"always\"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		pExplicit, err := config.ResolveWithSources(ctx, projRepo, config.LoadOptions{HomeDir: home})
@@ -1509,11 +1509,11 @@ func TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill(t
 			eol := tc.eol
 			projIn := strings.Join([]string{
 				"# Project header",
-				"[stewardkit]",
+				"[maldrek]",
 				"schema_version = 1",
 				`profile = "` + tc.profile + `"`,
 				"",
-				"[stewardkit.bar]",
+				"[maldrek.bar]",
 				`security_audit_mode = "auto"`,
 				`security_audit_paths = []`,
 				`performance_audit_mode = "auto"`,
@@ -1523,16 +1523,16 @@ func TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill(t
 				`release_audit_mode = "auto"`,
 				`release_audit_paths = []`,
 				"",
-				"[stewardkit.specialists]",
+				"[maldrek.specialists]",
 				"# Preserve comment",
 				`tailor_missing = "auto"`,
 				`storage = "cache"`,
-				`repo_dir = ".stewardkit/specialists"`,
+				`repo_dir = ".maldrek/specialists"`,
 				"min_match_score = 5.0",
 				"ttl_days = 30",
 				"installed_stale_days = 90",
 				"",
-				"[stewardkit.simplify]",
+				"[maldrek.simplify]",
 				"auto_sweep = true",
 				"dedup_prescreen = true",
 				"min_lines = 8",
@@ -1554,7 +1554,7 @@ func TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill(t
 			wantBlock := "# Preserve comment" + eol +
 				`tailor_missing = "auto"` + eol +
 				`storage = "cache"` + eol +
-				`repo_dir = ".stewardkit/specialists"` + eol +
+				`repo_dir = ".maldrek/specialists"` + eol +
 				"min_match_score = 5.0" + eol +
 				"ttl_days = 30" + eol +
 				"installed_stale_days = 90" + eol +
@@ -1568,14 +1568,14 @@ func TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill(t
 
 			userIn := strings.Join([]string{
 				"# User header",
-				"[stewardkit]",
+				"[maldrek]",
 				"schema_version = 1",
 				`profile = "` + tc.profile + `"`,
 				"",
-				"[stewardkit.git]",
+				"[maldrek.git]",
 				`push_policy = "on-delivery"`,
 				"",
-				"[stewardkit.bar]",
+				"[maldrek.bar]",
 				`security_audit_mode = "auto"`,
 				`security_audit_paths = []`,
 				`performance_audit_mode = "auto"`,
@@ -1585,7 +1585,7 @@ func TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill(t
 				`release_audit_mode = "auto"`,
 				`release_audit_paths = []`,
 				"",
-				"[stewardkit.specialists]",
+				"[maldrek.specialists]",
 				"# Keep user specialists comment",
 				`tailor_missing = "auto"`,
 				"min_match_score = 5.0",
@@ -1594,10 +1594,10 @@ func TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill(t
 				`model_routing = "recommended"`,
 				`coordinator_model_routing = "advisory"`,
 				"",
-				"[stewardkit.specialists.tier_map.antigravity]",
+				"[maldrek.specialists.tier_map.antigravity]",
 				`flagship = "Gemini Neon (High)"`,
 				"",
-				"[stewardkit.workflow]",
+				"[maldrek.workflow]",
 				fmt.Sprintf("state_machine = %q", config.DefaultWorkflowConfigForProfile(tc.profile).StateMachine),
 				fmt.Sprintf("plan_confirmation = %q", config.DefaultWorkflowConfigForProfile(tc.profile).PlanConfirmation),
 				fmt.Sprintf("sweep_gate = %q", config.DefaultWorkflowConfigForProfile(tc.profile).SweepGate),
@@ -1608,7 +1608,7 @@ func TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill(t
 				fmt.Sprintf("non_convergence_mode = %q", config.DefaultWorkflowConfigForProfile(tc.profile).NonConvergenceMode),
 				fmt.Sprintf("triage_architect_trigger = %q", config.DefaultWorkflowConfigForProfile(tc.profile).TriageArchitectTrigger),
 				"",
-				"[stewardkit.simplify]",
+				"[maldrek.simplify]",
 				"auto_sweep = true",
 				"dedup_prescreen = true",
 				"min_lines = 8",
@@ -1675,7 +1675,7 @@ func TestUserConfigInitAndBackfillDoNotOverrideRepoProfiles(t *testing.T) {
 
 			for _, repoProfile := range []string{"light", "strict"} {
 				repo := t.TempDir()
-				if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[stewardkit]\nprofile = \""+repoProfile+"\"\n"), 0o644); err != nil {
+				if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[maldrek]\nprofile = \""+repoProfile+"\"\n"), 0o644); err != nil {
 					t.Fatal(err)
 				}
 				res, err := config.ResolveWithSources(ctx, repo, config.LoadOptions{HomeDir: home})

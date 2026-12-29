@@ -1,11 +1,11 @@
 {
-  "name": "stewardkit",
+  "name": "maldrek",
   "version": "2.0.0",
   "description": "Multi-harness specialist orchestration, intent-first quality bar, frozen read-only review sweeps, and findings tracking for software repositories.",
   "author": {
     "name": "Mitchell Abbott"
   },
-  "repository": "https://github.com/mitchell-abbott/stewardkit",
+  "repository": "https://github.com/mitchell-abbott/maldrek",
   "license": "MIT",
   "keywords": [
     "workflow",

@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 // tomlStr encodes s as a TOML basic string with safe escaping (preserving valid UTF-8
@@ -77,7 +77,7 @@ func normalizeLF(s string) string {
 	return strings.ReplaceAll(s, "\r", "\n")
 }
 
-// DumpConfig serializes a validated Config to canonical commented TOML under [stewardkit].
+// DumpConfig serializes a validated Config to canonical commented TOML under [maldrek].
 //
 // When full is false, profile-governed keys matching ProfileDefaults[cfg.Profile] are omitted
 // so editing profile switches them automatically. Pass full=true to emit every key explicitly.
@@ -93,9 +93,9 @@ func DumpConfig(cfg *Config, full bool) (string, error) {
 	pdef := ProfileDefaults[cfg.Profile]
 
 	lines := []string{
-		"# Managed by stewardkit. Edit settings here and run `stewardkit sync`.",
+		"# Managed by maldrek. Edit settings here and run `maldrek sync`.",
 		"",
-		"[stewardkit]",
+		"[maldrek]",
 		fmt.Sprintf("schema_version = %d", cfg.SchemaVersion),
 		fmt.Sprintf("profile = %s", tomlStr(cfg.Profile)),
 	}
@@ -121,7 +121,7 @@ func DumpConfig(cfg *Config, full bool) (string, error) {
 		fmt.Sprintf("skills_mode = %s", tomlStr(cfg.SkillsMode)),
 		fmt.Sprintf("recommended_specialist_catalog = %s", tomlStr(cfg.RecommendedSpecialistCatalog)),
 		"",
-		"[stewardkit.git]",
+		"[maldrek.git]",
 		fmt.Sprintf("default_branch = %s", tomlStr(cfg.Git.DefaultBranch)),
 	)
 	if full || cfg.Git.DeliveryMode != pdef.GitDeliveryMode {
@@ -136,7 +136,7 @@ func DumpConfig(cfg *Config, full bool) (string, error) {
 	lines = append(lines,
 		fmt.Sprintf("blocked_staged_globs = %s", tomlStrList(cfg.Git.BlockedStagedGlobs)),
 		"",
-		"[stewardkit.hygiene]",
+		"[maldrek.hygiene]",
 		fmt.Sprintf("min_free_disk_gb = %s", FormatFloat(cfg.Hygiene.MinFreeDiskGB)),
 		fmt.Sprintf("disk_check_path = %s", tomlStr(cfg.Hygiene.DiskCheckPath)),
 	)
@@ -147,7 +147,7 @@ func DumpConfig(cfg *Config, full bool) (string, error) {
 		lines = append(lines, fmt.Sprintf("allow_overnight_loops = %s", tomlBool(cfg.Hygiene.AllowOvernightLoops)))
 	}
 
-	lines = append(lines, "", "[stewardkit.bar]")
+	lines = append(lines, "", "[maldrek.bar]")
 	if full || cfg.Bar.RealCasesOnly != pdef.BarRealCasesOnly {
 		lines = append(lines, fmt.Sprintf("real_cases_only = %s", tomlBool(cfg.Bar.RealCasesOnly)))
 	}
@@ -184,7 +184,7 @@ func DumpConfig(cfg *Config, full bool) (string, error) {
 	}
 	lines = append(lines,
 		"",
-		"[stewardkit.docs]",
+		"[maldrek.docs]",
 		fmt.Sprintf("intent = %s", tomlStr(cfg.Docs.Intent)),
 		fmt.Sprintf("how_it_works = %s", tomlStr(cfg.Docs.HowItWorks)),
 		fmt.Sprintf("tests = %s", tomlStr(cfg.Docs.Tests)),
@@ -193,7 +193,7 @@ func DumpConfig(cfg *Config, full bool) (string, error) {
 		fmt.Sprintf("timezone = %s", tomlStr(cfg.Docs.Timezone)),
 		fmt.Sprintf("clock_format = %s", tomlStr(cfg.Docs.ClockFormat)),
 		"",
-		"[stewardkit.tests]",
+		"[maldrek.tests]",
 		fmt.Sprintf("roots = %s", tomlStrList(cfg.Tests.Roots)),
 		fmt.Sprintf("check_doc_readers = %s", tomlBool(cfg.Tests.CheckDocReaders)),
 		fmt.Sprintf("ignore_globs = %s", tomlStrList(cfg.Tests.IgnoreGlobs)),
@@ -236,12 +236,12 @@ func DumpConfig(cfg *Config, full bool) (string, error) {
 		wfLines = append(wfLines, fmt.Sprintf("context_window_tokens = %d", cfg.Workflow.ContextWindowTokens))
 	}
 	if len(wfLines) > 0 {
-		lines = append(lines, "", "[stewardkit.workflow]")
+		lines = append(lines, "", "[maldrek.workflow]")
 		lines = append(lines, wfLines...)
 	}
 	lines = append(lines,
 		"",
-		"[stewardkit.specialists]",
+		"[maldrek.specialists]",
 		fmt.Sprintf("tailor_missing = %s", tomlStr(cfg.Specialists.TailorMissing)),
 		fmt.Sprintf("storage = %s", tomlStr(cfg.Specialists.Storage)),
 		fmt.Sprintf("repo_dir = %s", tomlStr(cfg.Specialists.RepoDir)),
@@ -267,7 +267,7 @@ func DumpConfig(cfg *Config, full bool) (string, error) {
 	}
 	// Emit model_routing / coordinator_model_routing only when full or explicitly
 	// non-default (mirroring git.push_policy so shared defaults never shadow user
-	// preferences). Personal/local tier_map is NEVER emitted in shared .stewardkit.toml.
+	// preferences). Personal/local tier_map is NEVER emitted in shared .maldrek.toml.
 	if full || cfg.Specialists.ModelRouting != DefaultSpecialistsModelRouting {
 		lines = append(lines, fmt.Sprintf("model_routing = %s", tomlStr(cfg.Specialists.ModelRouting)))
 	}
@@ -276,7 +276,7 @@ func DumpConfig(cfg *Config, full bool) (string, error) {
 	}
 	lines = append(lines,
 		"",
-		"[stewardkit.simplify]",
+		"[maldrek.simplify]",
 		fmt.Sprintf("auto_sweep = %s", tomlBool(cfg.Simplify.AutoSweep)),
 		fmt.Sprintf("dedup_prescreen = %s", tomlBool(cfg.Simplify.DedupPrescreen)),
 		fmt.Sprintf("min_lines = %d", cfg.Simplify.MinLines),
@@ -288,7 +288,7 @@ func DumpConfig(cfg *Config, full bool) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
-// WriteConfig atomically writes .stewardkit.toml inside repoRoot (rejecting in-root symlinks/junctions)
+// WriteConfig atomically writes .maldrek.toml inside repoRoot (rejecting in-root symlinks/junctions)
 // and returns the written path.
 func WriteConfig(repoRoot string, cfg *Config, full bool) (string, error) {
 	content, err := DumpConfig(cfg, full)
@@ -396,7 +396,7 @@ type UserConfigInitOptions struct {
 	Force                                   bool
 }
 
-// DefaultUserConfigInitOptions returns UserConfigInitOptions with StewardKit's standard defaults.
+// DefaultUserConfigInitOptions returns UserConfigInitOptions with Maldrek's standard defaults.
 func DefaultUserConfigInitOptions() UserConfigInitOptions {
 	defaultCatalog := DefaultSpecialistCatalog
 	defaultPushPolicy := DefaultGitPushPolicy
@@ -430,8 +430,8 @@ func DefaultUserConfigInitOptions() UserConfigInitOptions {
 		HasBarAuditDefaults:          true,
 		Timezone:                     "local",
 		ClockFormat:                  "12h",
-		// Profile-varying [stewardkit.workflow] keys (10) and the 5 profile-varying
-		// [stewardkit.specialists] policy keys are intentionally omitted by default
+		// Profile-varying [maldrek.workflow] keys (10) and the 5 profile-varying
+		// [maldrek.specialists] policy keys are intentionally omitted by default
 		// because DumpConfig(cfg, false) omits them when matching ProfileDefaults;
 		// stamping standard defaults in user config would override strict/light repos
 		// under Project Mode local > shared > user > profile precedence.
@@ -691,11 +691,11 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 	}
 
 	lines := []string{
-		"# User-level defaults for stewardkit.",
-		"# Applies automatically in repos without .stewardkit.toml (Global Mode),",
-		"# and provides personal/machine fallbacks in repos with .stewardkit.toml.",
+		"# User-level defaults for maldrek.",
+		"# Applies automatically in repos without .maldrek.toml (Global Mode),",
+		"# and provides personal/machine fallbacks in repos with .maldrek.toml.",
 		"",
-		"[stewardkit]",
+		"[maldrek]",
 		fmt.Sprintf("schema_version = %d", sv),
 		fmt.Sprintf("profile = %s", tomlStr(profile)),
 	}
@@ -709,7 +709,7 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 		lines = append(lines, fmt.Sprintf("recommended_specialist_catalog = %s", tomlStr(catalog)))
 	}
 
-	lines = append(lines, "", "[stewardkit.git]")
+	lines = append(lines, "", "[maldrek.git]")
 	if opts.DeliveryMode != nil {
 		lines = append(lines, fmt.Sprintf("delivery_mode = %s", tomlStr(gitChecked.DeliveryMode)))
 	}
@@ -720,7 +720,7 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 
 	lines = append(lines,
 		"",
-		"[stewardkit.hygiene]",
+		"[maldrek.hygiene]",
 		fmt.Sprintf("min_free_disk_gb = %s", FormatFloat(hygChecked.MinFreeDiskGB)),
 	)
 	if hygChecked.DiskCheckPath != "" {
@@ -750,7 +750,7 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 		opts.HasVerifierAuditPaths ||
 		emitRelAuditMode ||
 		opts.HasReleaseAuditPaths {
-		lines = append(lines, "", "[stewardkit.bar]")
+		lines = append(lines, "", "[maldrek.bar]")
 		if opts.SecurityAudit != nil {
 			lines = append(lines, fmt.Sprintf("security_audit = %s", tomlBool(barChecked.SecurityAudit)))
 		}
@@ -785,7 +785,7 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 
 	lines = append(lines,
 		"",
-		"[stewardkit.docs]",
+		"[maldrek.docs]",
 		fmt.Sprintf("timezone = %s", tomlStr(docsChecked.Timezone)),
 		fmt.Sprintf("clock_format = %s", tomlStr(docsChecked.ClockFormat)),
 	)
@@ -803,7 +803,7 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 		opts.WorkflowMultiLanePartition != nil ||
 		opts.WorkflowContextWindowTokens != nil
 	if emitWF {
-		lines = append(lines, "", "[stewardkit.workflow]")
+		lines = append(lines, "", "[maldrek.workflow]")
 		if opts.HasWorkflowDefaults || opts.WorkflowStateMachine != nil {
 			lines = append(lines, fmt.Sprintf("state_machine = %s", tomlStr(wfChecked.StateMachine)))
 		}
@@ -857,7 +857,7 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 		emitArchProv ||
 		emitCoordPause ||
 		emitSubAuth {
-		lines = append(lines, "", "[stewardkit.specialists]")
+		lines = append(lines, "", "[maldrek.specialists]")
 		if opts.SpecialistsTailorMissing != nil {
 			lines = append(lines, fmt.Sprintf("tailor_missing = %s", tomlStr(specChecked.TailorMissing)))
 		}
@@ -909,7 +909,7 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 			}
 			hasTierKeys := len(hm.Lightweight) > 0 || len(hm.Standard) > 0 || len(hm.Flagship) > 0 || len(hm.Frontier) > 0
 			if hasTierKeys {
-				lines = append(lines, "", fmt.Sprintf("[stewardkit.specialists.tier_map.%s]", h))
+				lines = append(lines, "", fmt.Sprintf("[maldrek.specialists.tier_map.%s]", h))
 				for _, tier := range ValidModelTiers {
 					if models := hm.TierModels(tier); len(models) > 0 {
 						lines = append(lines, fmt.Sprintf("%s = %s", tier, formatTierMapTOMLValue(models)))
@@ -922,7 +922,7 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 					domKeys = append(domKeys, dk)
 				}
 				slices.Sort(domKeys)
-				lines = append(lines, "", fmt.Sprintf("[stewardkit.specialists.tier_map.%s.domains]", h))
+				lines = append(lines, "", fmt.Sprintf("[maldrek.specialists.tier_map.%s.domains]", h))
 				for _, dk := range domKeys {
 					lines = append(lines, fmt.Sprintf("%s = %s", dk, formatTierMapTOMLValue(hm.Domains[dk])))
 				}
@@ -938,7 +938,7 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 		opts.SimplifyTestMinLines != nil ||
 		opts.SimplifyMinTokens != nil ||
 		opts.HasSimplifyIgnoreGlobs {
-		lines = append(lines, "", "[stewardkit.simplify]")
+		lines = append(lines, "", "[maldrek.simplify]")
 		if emitSimplifyAutoSweep {
 			lines = append(lines, fmt.Sprintf("auto_sweep = %s", tomlBool(simpChecked.AutoSweep)))
 		}
@@ -961,7 +961,7 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 
 	lines = append(lines,
 		"",
-		"[stewardkit.projectless]",
+		"[maldrek.projectless]",
 		fmt.Sprintf("state_mode = %s", tomlStr(projChecked.StateMode)),
 		fmt.Sprintf("exclude_paths = %s", tomlStrList(projChecked.ExcludePaths)),
 		"",

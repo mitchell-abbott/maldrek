@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 )
 
 func initWorkflowGitRepo(t *testing.T, branch string) string {
@@ -111,13 +111,13 @@ func TestThreeTOMLAntiTamperAndCommandSplit(t *testing.T) {
 	env := map[string]string{"HOME": home}
 
 	// Write existing .stewardkit.toml so init-on-existing is tested.
-	writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[stewardkit]\nprofile = \"strict\"\n", 0o644)
-	writeTestFile(t, filepath.Join(repo, config.LocalConfigFilename), "[stewardkit]\norchestration_mode = \"auto\"\n", 0o644)
+	writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nprofile = \"strict\"\n", 0o644)
+	writeTestFile(t, filepath.Join(repo, config.LocalConfigFilename), "[maldrek]\norchestration_mode = \"auto\"\n", 0o644)
 	userCfgPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home, Env: env})
 	if err != nil {
 		t.Fatalf("UserConfigPath: %v", err)
 	}
-	writeTestFile(t, userCfgPath, "[stewardkit]\nprofile = \"strict\"\n", 0o600)
+	writeTestFile(t, userCfgPath, "[maldrek]\nprofile = \"strict\"\n", 0o600)
 
 	// Grant allow-once --action all to prove ZERO bypass under config anti-tamper policy.
 	cfg := makeWorkflowTestConfig("strict")
@@ -433,7 +433,7 @@ func TestUserDomainModelOverrideSovereignty(t *testing.T) {
 
 	bound := subagentBoundResolution{
 		boundDomain: "security-audit",
-		boundSkill:  ".stewardkit/specialists/security-audit/SKILL.md",
+		boundSkill:  ".maldrek/specialists/security-audit/SKILL.md",
 		boundTier:   "flagship",
 		boundEffort: "high",
 	}
@@ -814,7 +814,7 @@ func TestGuardWorkflowDomainsRepoWritesAndConfirmLatch(t *testing.T) {
 	env := map[string]string{"HOME": home}
 	cfg := makeWorkflowTestConfig("strict")
 	gOpts := GuardOptions{HomeDir: home, Config: cfg, Env: env}
-	writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[stewardkit]\nprofile = \"strict\"\n", 0o644)
+	writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nprofile = \"strict\"\n", 0o644)
 
 	// K7: domain classification.
 	for _, dom := range []string{"backend", "testing", "prompt-engineering", "debugger", "specialist-author"} {
@@ -913,7 +913,7 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 	cfg := makeWorkflowTestConfig("strict")
 	gOpts := GuardOptions{HomeDir: home, Config: cfg, Env: env}
 	hOpts := GitHookOptions{HomeDir: home, Config: cfg, Env: env}
-	writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[stewardkit]\nprofile = \"strict\"\n", 0o644)
+	writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nprofile = \"strict\"\n", 0o644)
 
 	shaOut, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
 	if err != nil {
@@ -1340,7 +1340,7 @@ func TestHooksWorkflowStateLocalDefaultBranchParityAndNegativeControls(t *testin
 				return strings.TrimSpace(string(out))
 			}
 
-			tomlCfg := "[stewardkit]\nprofile = \"strict\"\n[stewardkit.git]\ndefault_branch = \"" + defBranch + "\"\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n"
+			tomlCfg := "[maldrek]\nprofile = \"strict\"\n[maldrek.git]\ndefault_branch = \"" + defBranch + "\"\n[maldrek.bar]\nrequire_tests_doc_parity = false\n"
 			writeTestFile(t, filepath.Join(repo, config.ConfigFilename), tomlCfg, 0o644)
 			runGit("add", config.ConfigFilename)
 			runGit("commit", "-m", "chore: configure default_branch")
@@ -1619,7 +1619,7 @@ func TestWorkflowS10ExemptOnlyGitMutationsAndTreeMutatorBlocks(t *testing.T) {
 	home := t.TempDir()
 	env := map[string]string{"HOME": home}
 	runTestGit(t, repo, "checkout", "-b", "feat/s10-git")
-	writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n\n[stewardkit.bar]\nexempt_review_files = [\"docs/findings.md\"]\n", 0o644)
+	writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nschema_version = 1\nprofile = \"strict\"\n\n[maldrek.bar]\nexempt_review_files = [\"docs/findings.md\"]\n", 0o644)
 	runTestGit(t, repo, "add", config.ConfigFilename)
 	runTestGit(t, repo, "commit", "-m", "chore: config")
 
@@ -1752,7 +1752,7 @@ func TestWorkflowFailClosedS0UnknownPhasesLockedS4AndDeliveryPhase(t *testing.T)
 	home := t.TempDir()
 	env := map[string]string{"HOME": home}
 	runTestGit(t, repo, "checkout", "-b", "feat/fail-closed")
-	writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n", 0o644)
+	writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nschema_version = 1\nprofile = \"strict\"\n", 0o644)
 	runTestGit(t, repo, "add", config.ConfigFilename)
 	runTestGit(t, repo, "commit", "-m", "chore: config")
 
@@ -1875,7 +1875,7 @@ func TestUninstallRepoRemoveConfigAntiTamper(t *testing.T) {
 	repo := initWorkflowGitRepo(t, "feat/uninstall-tamper")
 	home := t.TempDir()
 	env := map[string]string{"HOME": home}
-	writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n\n[stewardkit.workflow]\nstate_machine = \"off\"\n", 0o644)
+	writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nschema_version = 1\nprofile = \"strict\"\n\n[maldrek.workflow]\nstate_machine = \"off\"\n", 0o644)
 
 	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
 	if err != nil {

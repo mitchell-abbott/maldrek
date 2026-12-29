@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
 )
 
 func TestSubagentStopCanonicalHookCommands(t *testing.T) {
@@ -17,7 +17,7 @@ func TestSubagentStopCanonicalHookCommands(t *testing.T) {
 	for _, ev := range cpProfile.events {
 		if ev.event == "subagentStop" {
 			foundCopilot = true
-			want := "stewardkit hooks guard --event subagentStop --format copilot"
+			want := "maldrek hooks guard --event subagentStop --format copilot"
 			if ev.command != want {
 				t.Fatalf("copilot subagentStop command = %q, want %q", ev.command, want)
 			}
@@ -31,7 +31,7 @@ func TestSubagentStopCanonicalHookCommands(t *testing.T) {
 	for _, ev := range canonicalHermesEvents {
 		if ev.event == "subagent_stop" {
 			foundHermes = true
-			want := "stewardkit hooks guard --event subagent_stop --format hermes"
+			want := "maldrek hooks guard --event subagent_stop --format hermes"
 			if ev.command != want {
 				t.Fatalf("hermes subagent_stop command = %q, want %q", ev.command, want)
 			}

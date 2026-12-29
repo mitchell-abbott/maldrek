@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/doctor"
-	"github.com/mitchell-abbott/stewardkit/internal/installer"
-	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/doctor"
+	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 )
 
 func runCLIForWorkflowTest(t *testing.T, args ...string) (code int, stdout, stderr string) {
@@ -100,7 +100,7 @@ func TestWorkflowCLI(t *testing.T) {
 		}
 		// Keep orchestration single-agent so domain task verification does not need a live spawn hook.
 		if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte(
-			"[stewardkit]\norchestration_mode = \"single-agent\"\n",
+			"[maldrek]\norchestration_mode = \"single-agent\"\n",
 		), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -334,7 +334,7 @@ func TestWorkflowCLI(t *testing.T) {
 			t.Fatalf("expected light workflow/specialist defaults, got workflow=%+v specialists=%+v", lightCfg.Workflow, lightCfg.Specialists)
 		}
 
-		// `stewardkit config --json` exposes workflow.* and new specialists.* keys.
+		// `maldrek config --json` exposes workflow.* and new specialists.* keys.
 		code, out, stderr := runCLIForWorkflowTest(t, "config", lightRepo, "--home", home, "--json")
 		if code != 0 {
 			t.Fatalf("config --json failed code=%d stderr=%s out=%s", code, stderr, out)
@@ -528,7 +528,7 @@ func TestWorkflowCLI(t *testing.T) {
 			t.Fatalf("expected DELIVERABLE + S10 after sweep-verify OK (no pending tasks), got err=%v state=%+v", err, st.State)
 		}
 
-		// Also verify `stewardkit doctor --json` reports workflow status PASS for active repo.
+		// Also verify `maldrek doctor --json` reports workflow status PASS for active repo.
 		_, docOut, _ := runCLIForWorkflowTest(t, "doctor", repo, "--home", home, "--allow-missing-specialists", "--json")
 		var docPayload doctorCLIJSONPayload
 		if err := json.Unmarshal([]byte(docOut), &docPayload); err != nil {
@@ -702,7 +702,7 @@ func TestWorkflowCLI(t *testing.T) {
 		gitCmd("add", ".")
 		gitCmd("commit", "-m", "chore: init stewardkit")
 		if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte(
-			"[stewardkit]\norchestration_mode = \"single-agent\"\n[stewardkit.workflow]\nstate_machine = \"enforce\"\ntriage_architect_trigger = \"auto\"\nindependent_triage = false\n[stewardkit.specialists]\narchitect_handoff = \"auto\"\n",
+			"[maldrek]\norchestration_mode = \"single-agent\"\n[maldrek.workflow]\nstate_machine = \"enforce\"\ntriage_architect_trigger = \"auto\"\nindependent_triage = false\n[maldrek.specialists]\narchitect_handoff = \"auto\"\n",
 		), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -780,8 +780,8 @@ func TestWorkflowCLI(t *testing.T) {
 			t.Fatalf("expected S7A with ArchitectRequired=true after triage --findings 5, got %+v", stS7A.State)
 		}
 
-		// Corrupt .stewardkit.toml fails closed on both sweep-stamp triage and sweep-verify (exit 1 JSON envelope).
-		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[stewardkit\nbroken = true\n"), 0o644); err != nil {
+		// Corrupt .maldrek.toml fails closed on both sweep-stamp triage and sweep-verify (exit 1 JSON envelope).
+		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[maldrek\nbroken = true\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		for _, args := range [][]string{
@@ -1016,7 +1016,7 @@ func TestSweepPrepZeroChangeSkipsFreezeAndSyncErrorReleasesFreezeCLI(t *testing.
 func TestSweepSyncOffMultiHarnessSpecAndS8BHelpCLI(t *testing.T) {
 	ctx := context.Background()
 
-	// 1. L2-F1: workflow.state_machine = "off" in .stewardkit.local.toml skips automatic workflow sync
+	// 1. L2-F1: workflow.state_machine = "off" in .maldrek.local.toml skips automatic workflow sync
 	//    on sweep-stamp, sweep-verify, and spec save without failing or mutating a stale base_ref workflow.
 	t.Run("StateMachineOffSkipsSweepAndSpecWorkflowSync", func(t *testing.T) {
 		tmp := t.TempDir()
@@ -1076,9 +1076,9 @@ func TestSweepSyncOffMultiHarnessSpecAndS8BHelpCLI(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		// Opt out via .stewardkit.local.toml.
+		// Opt out via .maldrek.local.toml.
 		if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte(
-			"[stewardkit.workflow]\nstate_machine = \"off\"\n[stewardkit.specialists]\narchitect_provenance = \"off\"\n",
+			"[maldrek.workflow]\nstate_machine = \"off\"\n[maldrek.specialists]\narchitect_provenance = \"off\"\n",
 		), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -1133,7 +1133,7 @@ func TestSweepSyncOffMultiHarnessSpecAndS8BHelpCLI(t *testing.T) {
 		}
 	})
 
-	// 2. L1-F2: STEWARDKIT_HARNESS=claude scopes architect floor checks to claude despite antigravity override.
+	// 2. L1-F2: MALDREK_HARNESS=claude scopes architect floor checks to claude despite antigravity override.
 	t.Run("MultiHarnessSpecFloorIsolation", func(t *testing.T) {
 		tmp := t.TempDir()
 		home := filepath.Join(tmp, "home")
@@ -1152,18 +1152,18 @@ func TestSweepSyncOffMultiHarnessSpecAndS8BHelpCLI(t *testing.T) {
 			t.Fatalf("InitRepo: %v", err)
 		}
 		localTOML := strings.Join([]string{
-			"[stewardkit.specialists]",
+			"[maldrek.specialists]",
 			`architect_provenance = "off"`,
 			`model_floor_enforcement = "enforce"`,
 			"",
-			"[stewardkit.specialists.tier_map.antigravity]",
+			"[maldrek.specialists.tier_map.antigravity]",
 			`standard = ["gemini-pro-override (Medium)"]`,
 			`flagship = ["gemini-ultra-default (High)"]`,
 			"",
-			"[stewardkit.specialists.tier_map.antigravity.domains]",
+			"[maldrek.specialists.tier_map.antigravity.domains]",
 			`architect = ["gemini-pro-override (Medium)"]`,
 			"",
-			"[stewardkit.specialists.tier_map.claude]",
+			"[maldrek.specialists.tier_map.claude]",
 			`standard = ["claude-sonnet-4"]`,
 			`flagship = ["claude-opus-4"]`,
 			"",
@@ -1178,14 +1178,14 @@ func TestSweepSyncOffMultiHarnessSpecAndS8BHelpCLI(t *testing.T) {
 		}
 
 		// Under antigravity, lowered domain floor allows standard/medium.
-		t.Setenv("STEWARDKIT_HARNESS", "antigravity")
+		t.Setenv("MALDREK_HARNESS", "antigravity")
 		code, out, errOut := runCLIForWorkflowTest(t, "spec", "save", repo, "--home", home, "--file", specFile, "--model-tier", "standard", "--effort", "medium", "--json")
 		if code != 0 {
 			t.Fatalf("antigravity spec save standard/medium failed (%d): out=%s err=%s", code, out, errOut)
 		}
 
 		// Seed a stale antigravity architect spawn newer than the saved spec so
-		// STEWARDKIT_HARNESS=claude must override spawn_log.json on both save and validate.
+		// MALDREK_HARNESS=claude must override spawn_log.json on both save and validate.
 		if err := sweepreceipt.RecordObservedSpawn(repo, config.ModeProject, sweepreceipt.ObservedSpawnEntry{
 			Timestamp:      time.Now().UTC().Add(time.Minute).Format(time.RFC3339Nano),
 			Domain:         "architect",
@@ -1199,7 +1199,7 @@ func TestSweepSyncOffMultiHarnessSpecAndS8BHelpCLI(t *testing.T) {
 
 		// Under claude, claude's flagship/high floor rejects standard/medium on both save and validate
 		// even with the stale antigravity entry in spawn_log.json.
-		t.Setenv("STEWARDKIT_HARNESS", "claude")
+		t.Setenv("MALDREK_HARNESS", "claude")
 		code, out, _ = runCLIForWorkflowTest(t, "spec", "save", repo, "--home", home, "--file", specFile, "--model-tier", "standard", "--effort", "medium", "--json")
 		if code == 0 || !strings.Contains(out, "standard") {
 			t.Fatalf("claude spec save standard/medium expected floor failure, got code=%d out=%s", code, out)
@@ -1274,16 +1274,16 @@ func TestWorkflowBlueprintsAndHooksCLIRegressions(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/bp\n\ngo 1.26.0\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[stewardkit]\nprofile = \"strict\"\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[maldrek]\nprofile = \"strict\"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		localCfg := `
-[stewardkit.specialists.tier_map.claude]
+[maldrek.specialists.tier_map.claude]
 standard = ["claude-sonnet-4-6 (medium)"]
 flagship = ["claude-opus-4-6 (high)"]
 domains = { security-audit = ["claude-sonnet-4-6 (medium)"] }
 
-[stewardkit.specialists.tier_map.antigravity]
+[maldrek.specialists.tier_map.antigravity]
 standard = ["Gemini Helium (Medium)"]
 flagship = ["Gemini Neon (High)"]
 `

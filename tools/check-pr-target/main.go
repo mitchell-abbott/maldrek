@@ -1,4 +1,4 @@
-// Command check-pr-target enforces StewardKit's rolling release PR target-branch policy.
+// Command check-pr-target enforces Maldrek's rolling release PR target-branch policy.
 package main
 
 import "os"

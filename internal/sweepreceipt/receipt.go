@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,11 +13,11 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
 )
 
 func normalizeRequiredPasses(passes []string, zeroChangeExit bool) ([]string, error) {
@@ -122,12 +121,7 @@ func resolveActiveHarnessScope(observedHarness string, env map[string]string) st
 	if h := strings.ToLower(strings.TrimSpace(observedHarness)); h != "" {
 		return h
 	}
-	var raw string
-	if env != nil {
-		raw = env["STEWARDKIT_HARNESS"]
-	} else {
-		raw = os.Getenv("STEWARDKIT_HARNESS")
-	}
+	raw, _ := config.LookupEnv("MALDREK_HARNESS", env)
 	trimmed := strings.ToLower(strings.TrimSpace(raw))
 	if trimmed == "" || strings.Contains(trimmed, ",") {
 		return ""
@@ -185,16 +179,26 @@ func requiresLoadedSkill(cfg *config.Config) bool {
 	return cfg.RequireSpecialistSkills
 }
 
-func isBundledStewardSkillRef(raw string) bool {
+func isBundledMaldrekSkillRef(raw string) bool {
 	norm := strings.ToLower(strings.TrimSpace(raw))
 	if norm == "" {
 		return false
 	}
-	if strings.HasPrefix(norm, "steward-") {
+	isBundledToken := func(tok string) bool {
+		switch tok {
+		case "maldrek-init", "maldrek-orchestrate", "maldrek-sweep", "maldrek-intent-bar", "maldrek-simplify":
+			return true
+		}
+		if strings.HasPrefix(tok, "steward-") {
+			return true
+		}
+		return strings.HasPrefix(tok, "maldrek-") && !strings.HasPrefix(tok, "maldrek-tailored-")
+	}
+	if isBundledToken(norm) {
 		return true
 	}
 	for _, seg := range strings.FieldsFunc(norm, func(r rune) bool { return r == '/' || r == '\\' }) {
-		if strings.HasPrefix(seg, "steward-") {
+		if isBundledToken(seg) {
 			return true
 		}
 	}
@@ -218,7 +222,7 @@ func evaluateStampLoadedSkill(pass string, st PassStamp, cfg *config.Config) str
 			cfg.OrchestrationMode,
 		)
 	}
-	if isBundledStewardSkillRef(loaded) {
+	if isBundledMaldrekSkillRef(loaded) {
 		return fmt.Sprintf(
 			"pass %s cannot cite bundled workflow skill %q as --loaded-skill; bind a matched specialist SKILL.md instead",
 			pass,
@@ -743,7 +747,7 @@ func StampPass(ctx context.Context, repoRoot string, opts StampOptions) (*StampR
 			}
 		} else {
 			return nil, newReceiptError(
-				"no pending sweep receipt found for current non-exempt diff (%s); run 'stewardkit sweep-prep' first",
+				"no pending sweep receipt found for current non-exempt diff (%s); run 'maldrek sweep-prep' first",
 				treeHash[:12],
 			)
 		}
@@ -757,7 +761,7 @@ func StampPass(ctx context.Context, repoRoot string, opts StampOptions) (*StampR
 		}
 		if zeroStaged || strings.TrimSpace(sh) == "" || sh == emptySHA256Hex {
 			return nil, newReceiptError(
-				"no non-exempt staged changes found for --pre-commit --pass fix-verify; stage explicit fix paths with 'git add -- <paths>' before running 'stewardkit sweep-stamp --pre-commit --pass fix-verify'",
+				"no non-exempt staged changes found for --pre-commit --pass fix-verify; stage explicit fix paths with 'git add -- <paths>' before running 'maldrek sweep-stamp --pre-commit --pass fix-verify'",
 			)
 		}
 		stagedTreeHash = sh
@@ -952,7 +956,7 @@ func VerifyReceipt(ctx context.Context, repoRoot string, opts VerifyOptions) (*V
 			FailedPasses:         []string{},
 			Issues: []string{
 				fmt.Sprintf(
-					"no sweep receipt found for current non-exempt diff (%s); run 'stewardkit sweep-prep' and stamp all required review passes via 'stewardkit sweep-stamp'",
+					"no sweep receipt found for current non-exempt diff (%s); run 'maldrek sweep-prep' and stamp all required review passes via 'maldrek sweep-stamp'",
 					treeHash[:12],
 				),
 			},
@@ -964,25 +968,25 @@ func VerifyReceipt(ctx context.Context, repoRoot string, opts VerifyOptions) (*V
 	warnings := []string{}
 	required := slices.Clone(rec.RequiredReviewPasses)
 	if len(required) == 0 {
-		issues = append(issues, "sweep receipt has no required review passes; run 'stewardkit sweep-prep' and stamp all required passes via 'stewardkit sweep-stamp'")
+		issues = append(issues, "sweep receipt has no required review passes; run 'maldrek sweep-prep' and stamp all required passes via 'maldrek sweep-stamp'")
 	} else {
 		if !slices.Contains(required, PassCodeReview) {
-			issues = append(issues, "sweep receipt is missing required 'code-review' pass; re-run 'stewardkit sweep-prep'")
+			issues = append(issues, "sweep receipt is missing required 'code-review' pass; re-run 'maldrek sweep-prep'")
 		}
 		if cfg.Workflow.IndependentTriage && !slices.Contains(required, PassTriage) {
-			issues = append(issues, "sweep receipt is missing required 'triage' pass for workflow.independent_triage=true; re-run 'stewardkit sweep-prep'")
+			issues = append(issues, "sweep receipt is missing required 'triage' pass for workflow.independent_triage=true; re-run 'maldrek sweep-prep'")
 		}
 		if cfg.Bar.EffectiveSecurityAuditMode() == "always" && !slices.Contains(required, PassSecurityAudit) {
-			issues = append(issues, "sweep receipt is missing required 'security-audit' pass for bar.security_audit_mode=always; re-run 'stewardkit sweep-prep'")
+			issues = append(issues, "sweep receipt is missing required 'security-audit' pass for bar.security_audit_mode=always; re-run 'maldrek sweep-prep'")
 		}
 		if cfg.Bar.EffectivePerformanceAuditMode() == "always" && !slices.Contains(required, PassPerformanceAudit) {
-			issues = append(issues, "sweep receipt is missing required 'performance-audit' pass for bar.performance_audit_mode=always; re-run 'stewardkit sweep-prep'")
+			issues = append(issues, "sweep receipt is missing required 'performance-audit' pass for bar.performance_audit_mode=always; re-run 'maldrek sweep-prep'")
 		}
 		if cfg.Bar.EffectiveVerifierAuditMode() == "always" && !slices.Contains(required, PassVerifier) {
-			issues = append(issues, "sweep receipt is missing required 'verifier' pass for bar.verifier_audit_mode=always; re-run 'stewardkit sweep-prep'")
+			issues = append(issues, "sweep receipt is missing required 'verifier' pass for bar.verifier_audit_mode=always; re-run 'maldrek sweep-prep'")
 		}
 		if cfg.Bar.EffectiveReleaseAuditMode() == "always" && !slices.Contains(required, PassReleaseManager) {
-			issues = append(issues, "sweep receipt is missing required 'release-manager' pass for bar.release_audit_mode=always; re-run 'stewardkit sweep-prep'")
+			issues = append(issues, "sweep receipt is missing required 'release-manager' pass for bar.release_audit_mode=always; re-run 'maldrek sweep-prep'")
 		}
 	}
 
@@ -1008,7 +1012,7 @@ func VerifyReceipt(ctx context.Context, repoRoot string, opts VerifyOptions) (*V
 		st, ok := stampsByPass[reqPass]
 		if !ok {
 			missingSet[reqPass] = true
-			issues = append(issues, fmt.Sprintf("missing required pass %q; complete it and run 'stewardkit sweep-stamp --pass %s'", prescreens.RedactSecretsInText(reqPass), reqPass))
+			issues = append(issues, fmt.Sprintf("missing required pass %q; complete it and run 'maldrek sweep-stamp --pass %s'", prescreens.RedactSecretsInText(reqPass), reqPass))
 			continue
 		}
 		if st.Findings != 0 {
@@ -1214,7 +1218,7 @@ func VerifyPreCommitFixVerify(ctx context.Context, repoRoot string, opts VerifyO
 	}
 	if !found {
 		return false, fmt.Sprintf(
-			"no --pre-commit fix-verify stamp found for current tree (%s); run 'stewardkit sweep-stamp --pass fix-verify --pre-commit'",
+			"no --pre-commit fix-verify stamp found for current tree (%s); run 'maldrek sweep-stamp --pass fix-verify --pre-commit'",
 			treeHash[:12],
 		), nil
 	}
@@ -1231,7 +1235,7 @@ func VerifyPreCommitFixVerify(ctx context.Context, repoRoot string, opts VerifyO
 	}
 	if !hasFixStamp || !latestStamp.PreCommit {
 		return false, fmt.Sprintf(
-			"sweep receipt (%s) is missing a --pre-commit fix-verify stamp; run 'stewardkit sweep-stamp --pass fix-verify --pre-commit'",
+			"sweep receipt (%s) is missing a --pre-commit fix-verify stamp; run 'maldrek sweep-stamp --pass fix-verify --pre-commit'",
 			treeHash[:12],
 		), nil
 	}
@@ -1338,7 +1342,7 @@ func VerifyPreCommitFixVerify(ctx context.Context, repoRoot string, opts VerifyO
 	stampedHash := strings.TrimSpace(latestStamp.StagedTreeHash)
 	if !sha256HexRE.MatchString(stampedHash) || stampedHash == emptySHA256Hex {
 		return false, fmt.Sprintf(
-			"pre-commit fix-verify stamp (%s) is missing, invalid, or bound to an empty staged diff; stage explicit fix paths with 'git add -- <paths>' and re-run 'stewardkit sweep-stamp --pass fix-verify --pre-commit'",
+			"pre-commit fix-verify stamp (%s) is missing, invalid, or bound to an empty staged diff; stage explicit fix paths with 'git add -- <paths>' and re-run 'maldrek sweep-stamp --pass fix-verify --pre-commit'",
 			treeHash[:12],
 		), nil
 	}
@@ -1350,7 +1354,7 @@ func VerifyPreCommitFixVerify(ctx context.Context, repoRoot string, opts VerifyO
 	}
 	if stampedHash != liveStagedHash {
 		return false, fmt.Sprintf(
-			"staged changes (%s) no longer match pre-commit fix-verify stamp (%s); re-verify fixes and re-run 'stewardkit sweep-stamp --pass fix-verify --pre-commit'",
+			"staged changes (%s) no longer match pre-commit fix-verify stamp (%s); re-verify fixes and re-run 'maldrek sweep-stamp --pass fix-verify --pre-commit'",
 			liveStagedHash[:12],
 			stampedHash[:12],
 		), nil

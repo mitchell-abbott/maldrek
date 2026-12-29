@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 func mustWorkflowErrorCode(t *testing.T, err error, wantCode string) {
@@ -742,7 +742,7 @@ func TestWorkflowTaskResetPlanConfirmLockingAndPreResolvedGit(t *testing.T) {
 	if err := ValidateWorkflowTransition(s3Pending, WorkflowPhaseS4, cfg, WorkflowTransitionContext{}); err == nil {
 		t.Fatalf("expected S3 -> S4 denied when PlanConfirmPending under plan_confirmation=always")
 	}
-	wantS3Prompt := "Present Architect spec v2 to owner and run 'stewardkit workflow confirm --owner-approved', then 'stewardkit workflow advance --to S4'."
+	wantS3Prompt := "Present Architect spec v2 to owner and run 'maldrek workflow confirm --owner-approved', then 'maldrek workflow advance --to S4'."
 	if got := nextRequiredStepForState(s3Pending, cfg); got != wantS3Prompt {
 		t.Fatalf("S3 nextRequiredStepForState = %q, want %q", got, wantS3Prompt)
 	}
@@ -756,14 +756,14 @@ func TestWorkflowTaskResetPlanConfirmLockingAndPreResolvedGit(t *testing.T) {
 	if err := ValidateWorkflowTransition(s7bPending, WorkflowPhaseS4, cfg, WorkflowTransitionContext{}); err == nil {
 		t.Fatalf("expected S7B -> S4 denied when PlanConfirmPending under plan_confirmation=always")
 	}
-	wantS7BPrompt := "Present Architect spec v3 to owner and run 'stewardkit workflow confirm --owner-approved', then 'stewardkit workflow advance --to S4'."
+	wantS7BPrompt := "Present Architect spec v3 to owner and run 'maldrek workflow confirm --owner-approved', then 'maldrek workflow advance --to S4'."
 	if got := nextRequiredStepForState(s7bPending, cfg); got != wantS7BPrompt {
 		t.Fatalf("S7B nextRequiredStepForState = %q, want %q", got, wantS7BPrompt)
 	}
 	if err := ValidateWorkflowTransition(s7bPending, WorkflowPhaseS4, &cfgPlanOff, WorkflowTransitionContext{}); err != nil {
 		t.Fatalf("expected S7B -> S4 allowed when plan_confirmation=off, got %v", err)
 	}
-	if got := nextRequiredStepForState(s7bPending, &cfgPlanOff); got != "Run 'stewardkit workflow advance --to S4' to resume implementation." {
+	if got := nextRequiredStepForState(s7bPending, &cfgPlanOff); got != "Run 'maldrek workflow advance --to S4' to resume implementation." {
 		t.Fatalf("S7B nextRequiredStepForState(off) = %q", got)
 	}
 
@@ -1066,7 +1066,7 @@ func TestWorkflowTriageArchitectTriggersAndTransitionGuards(t *testing.T) {
 		if planRes.State.PlanConfirmed || !planRes.State.PlanConfirmPending {
 			t.Fatalf("expected PlanConfirmed=false PlanConfirmPending=true, got %+v", planRes.State)
 		}
-		wantPrompt := "Present detailed plan to owner and run 'stewardkit workflow confirm --owner-approved'."
+		wantPrompt := "Present detailed plan to owner and run 'maldrek workflow confirm --owner-approved'."
 		if planRes.NextRequiredStep != wantPrompt {
 			t.Fatalf("S2 nextRequiredStepForState = %q, want %q", planRes.NextRequiredStep, wantPrompt)
 		}
@@ -2828,10 +2828,10 @@ func TestWorkflowAutomaticSyncNoOpWhenStateMachineOff(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Switch to workflow.state_machine = "off" via both explicit cfg and nil cfg loaded from .stewardkit.local.toml.
+	// Switch to workflow.state_machine = "off" via both explicit cfg and nil cfg loaded from .maldrek.local.toml.
 	offCfg := *cfg
 	offCfg.Workflow.StateMachine = "off"
-	writeTestFile(t, filepath.Join(repo, config.LocalConfigFilename), "[stewardkit.workflow]\nstate_machine = \"off\"\n")
+	writeTestFile(t, filepath.Join(repo, config.LocalConfigFilename), "[maldrek.workflow]\nstate_machine = \"off\"\n")
 	headSHA := runGit(t, repo, "rev-parse", "HEAD")
 
 	for _, tc := range []struct {
@@ -3503,7 +3503,7 @@ func TestWorkflowLifecycleDriftTaskAndHintRegressions(t *testing.T) {
 			LastSpecRevision:   2,
 			PlanConfirmPending: false,
 		}, cfgAuto)
-		wantSaved := "Architect spec v2 is saved; run 'stewardkit workflow advance --to S4' to begin implementation."
+		wantSaved := "Architect spec v2 is saved; run 'maldrek workflow advance --to S4' to begin implementation."
 		if gotSaved != wantSaved {
 			t.Fatalf("expected %q, got %q", wantSaved, gotSaved)
 		}
@@ -3517,7 +3517,7 @@ func TestWorkflowLifecycleDriftTaskAndHintRegressions(t *testing.T) {
 		if strings.Contains(gotAlways, "if exempt") {
 			t.Fatalf("expected exempt suffix omitted when architect_handoff=always, got %q", gotAlways)
 		}
-		if gotAlways != "Save Architect spec via 'stewardkit spec save'." {
+		if gotAlways != "Save Architect spec via 'maldrek spec save'." {
 			t.Fatalf("unexpected always S3 message: %q", gotAlways)
 		}
 	})

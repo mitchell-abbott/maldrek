@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/installer"
-	"github.com/mitchell-abbott/stewardkit/internal/markers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
+	"github.com/mitchell-abbott/maldrek/v3/internal/markers"
 )
 
 func strP(s string) *string     { return &s }
@@ -40,13 +40,13 @@ func makeFakeKit(t *testing.T, root string) string {
 	if err := os.MkdirAll(filepath.Join(kit, "rules"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(kit, "plugin.json"), []byte(`{"name":"stewardkit","description":"Test kit"}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(kit, "plugin.json"), []byte(`{"name":"maldrek","description":"Test kit"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(kit, ".claude-plugin", "plugin.json"), []byte(`{"name":"stewardkit","skills":"./skills"}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(kit, ".claude-plugin", "plugin.json"), []byte(`{"name":"maldrek","skills":"./skills"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(kit, ".claude-plugin", "marketplace.json"), []byte(`{"name":"stewardkit"}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(kit, ".claude-plugin", "marketplace.json"), []byte(`{"name":"maldrek"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(kit, "rules", "AGENTS.md"), []byte("# Global Rules\n"), 0o644); err != nil {
@@ -190,7 +190,7 @@ func TestSyncRepoLifecycleCheckDriftBackfillCapAndSymlinks(t *testing.T) {
 
 	// 3. Backfill harnesses: legacy 5-harness list -> "all", preserving comments and CRLF
 	bfRepo := t.TempDir()
-	legacyTOML := "# Keep this comment\r\n[stewardkit]\r\nprofile = \"standard\"\r\nharnesses = [\"antigravity\", \"claude\", \"codex\", \"copilot\", \"junie\"] # inline\r\n"
+	legacyTOML := "# Keep this comment\r\n[maldrek]\r\nprofile = \"standard\"\r\nharnesses = [\"antigravity\", \"claude\", \"codex\", \"copilot\", \"junie\"] # inline\r\n"
 	if err := os.WriteFile(filepath.Join(bfRepo, config.ConfigFilename), []byte(legacyTOML), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +226,7 @@ func TestSyncRepoLifecycleCheckDriftBackfillCapAndSymlinks(t *testing.T) {
 
 	// Custom subset is preserved (skipped)
 	customRepo := t.TempDir()
-	if err := os.WriteFile(filepath.Join(customRepo, config.ConfigFilename), []byte("[stewardkit]\nharnesses = [\"claude\", \"codex\"]\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(customRepo, config.ConfigFilename), []byte("[maldrek]\nharnesses = [\"claude\", \"codex\"]\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	customRep, err := installer.SyncRepo(ctx, customRepo, installer.SyncOptions{BackfillHarnesses: true})
@@ -243,7 +243,7 @@ func TestSyncRepoLifecycleCheckDriftBackfillCapAndSymlinks(t *testing.T) {
 	if err := os.WriteFile(outsideFile, []byte("outside\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(symRepo, config.ConfigFilename), []byte("[stewardkit]\nharnesses = [\"claude\"]\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(symRepo, config.ConfigFilename), []byte("[maldrek]\nharnesses = [\"claude\"]\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	requireSymlink(t, outsideFile, filepath.Join(symRepo, "CLAUDE.md"))
@@ -278,17 +278,17 @@ func TestSyncRepoLifecycleCheckDriftBackfillCapAndSymlinks(t *testing.T) {
 	if string(remainingClaude) != "# User Notes\n" {
 		t.Errorf("remaining CLAUDE.md = %q, want %q", string(remainingClaude), "# User Notes\n")
 	}
-	if _, err := os.Stat(filepath.Join(unRepo, ".github", "instructions", "stewardkit.instructions.md")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(unRepo, ".github", "instructions", "maldrek.instructions.md")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("frontmatter-only Copilot instructions should have been deleted")
 	}
 	if _, err := os.Stat(filepath.Join(unRepo, config.ConfigFilename)); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf(".stewardkit.toml should have been removed with RemoveConfig=true")
+		t.Errorf(".maldrek.toml should have been removed with RemoveConfig=true")
 	}
 
 	// 6. Regular-file parent collision (.github) fails closed in SyncRepo (--check, normal, --backfill-harnesses)
 	t.Run("SyncRepo fails closed on regular-file parent with zero partial writes", func(t *testing.T) {
 		t.Parallel()
-		legacyCfg := "[stewardkit]\nprofile = \"standard\"\nharnesses = [\"antigravity\", \"claude\", \"codex\", \"copilot\", \"junie\"]\n"
+		legacyCfg := "[maldrek]\nprofile = \"standard\"\nharnesses = [\"antigravity\", \"claude\", \"codex\", \"copilot\", \"junie\"]\n"
 
 		cases := []struct {
 			name string
@@ -321,7 +321,7 @@ func TestSyncRepoLifecycleCheckDriftBackfillCapAndSymlinks(t *testing.T) {
 				t.Fatal(rerr)
 			}
 			if string(gotCfg) != legacyCfg {
-				t.Errorf("%s: .stewardkit.toml was modified despite pre-validation failure:\n%q", tc.name, string(gotCfg))
+				t.Errorf("%s: .maldrek.toml was modified despite pre-validation failure:\n%q", tc.name, string(gotCfg))
 			}
 			for _, unwanted := range []string{"AGENTS.md", "CLAUDE.md"} {
 				if _, statErr := os.Lstat(filepath.Join(badRepo, unwanted)); !errors.Is(statErr, os.ErrNotExist) {
@@ -406,7 +406,7 @@ func TestInitRepoProfilesTeamAuditsCIAndPerBranchFindings(t *testing.T) {
 		"docs/decisions/README.md",
 		"docs/architecture/README.md",
 		"docs/nits/README.md",
-		".github/workflows/stewardkit-ci.yml",
+		".github/workflows/maldrek-ci.yml",
 		".gitignore",
 		".gitattributes",
 	} {
@@ -494,7 +494,7 @@ func TestInitRepoProfilesTeamAuditsCIAndPerBranchFindings(t *testing.T) {
 				if !errors.As(err, &cfgErr) {
 					t.Fatalf("%s (dryRun=%v): expected *config.ConfigError, got %T: %v", tc.name, dryRun, err, err)
 				}
-				// Verify zero partial files were written (no .stewardkit.toml, no AGENTS.md).
+				// Verify zero partial files were written (no .maldrek.toml, no AGENTS.md).
 				for _, unwanted := range []string{config.ConfigFilename, "AGENTS.md", "CLAUDE.md"} {
 					if _, statErr := os.Lstat(filepath.Join(repo, unwanted)); !errors.Is(statErr, os.ErrNotExist) {
 						t.Errorf("%s (dryRun=%v): partial file %q was created (stat err: %v)", tc.name, dryRun, unwanted, statErr)
@@ -508,8 +508,8 @@ func TestInitRepoProfilesTeamAuditsCIAndPerBranchFindings(t *testing.T) {
 func TestInstallGlobalEmbeddedSymlinkDryRunDotfilesAndLeafSymlinkRejection(t *testing.T) {
 	ctx := context.Background()
 
-	// 1. Copy from embedded KitAssets (no KitRoot, no STEWARDKIT_ROOT)
-	t.Setenv("STEWARDKIT_ROOT", "")
+	// 1. Copy from embedded KitAssets (no KitRoot, no MALDREK_ROOT)
+	t.Setenv("MALDREK_ROOT", "")
 	homeEmb := t.TempDir()
 	actions, err := installer.InstallGlobal(ctx, installer.InstallGlobalOptions{
 		HomeDir:   homeEmb,
@@ -532,18 +532,18 @@ func TestInstallGlobalEmbeddedSymlinkDryRunDotfilesAndLeafSymlinkRejection(t *te
 		}
 	}
 	// Verify plugin.json, .claude-plugin/plugin.json, rules/AGENTS.md, assets/logo.svg, hooks.json, hooks/hooks.json, skills exist, and marketplace.json is NOT copied
-	pluginDir := filepath.Join(homeEmb, ".gemini", "config", "plugins", "stewardkit")
-	for _, rel := range []string{"plugin.json", ".claude-plugin/plugin.json", "rules/AGENTS.md", "assets/logo.svg", "hooks.json", "hooks/hooks.json", "skills/steward-init/SKILL.md", "skills/steward-simplify/SKILL.md"} {
+	pluginDir := filepath.Join(homeEmb, ".gemini", "config", "plugins", "maldrek")
+	for _, rel := range []string{"plugin.json", ".claude-plugin/plugin.json", "rules/AGENTS.md", "assets/logo.svg", "hooks.json", "hooks/hooks.json", "skills/maldrek-init/SKILL.md", "skills/maldrek-simplify/SKILL.md"} {
 		if _, err := os.Stat(filepath.Join(pluginDir, filepath.FromSlash(rel))); err != nil {
 			t.Errorf("expected embedded asset %s to be copied: %v", rel, err)
 		}
 	}
 	for _, skillDir := range []string{
-		filepath.Join(homeEmb, ".claude", "skills", "steward-simplify", "SKILL.md"),
-		filepath.Join(homeEmb, ".copilot", "skills", "steward-simplify", "SKILL.md"),
+		filepath.Join(homeEmb, ".claude", "skills", "maldrek-simplify", "SKILL.md"),
+		filepath.Join(homeEmb, ".copilot", "skills", "maldrek-simplify", "SKILL.md"),
 	} {
 		if _, err := os.Stat(skillDir); err != nil {
-			t.Errorf("expected steward-simplify copied to %s: %v", skillDir, err)
+			t.Errorf("expected maldrek-simplify copied to %s: %v", skillDir, err)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(pluginDir, ".claude-plugin", "marketplace.json")); !errors.Is(err, os.ErrNotExist) {
@@ -662,7 +662,7 @@ func TestInstallGlobalEmbeddedSymlinkDryRunDotfilesAndLeafSymlinkRejection(t *te
 	if len(dotActions) != len(installer.ManagedSkillNames) {
 		t.Fatalf("expected %d skill copy actions, got %d", len(installer.ManagedSkillNames), len(dotActions))
 	}
-	for _, skill := range []string{"steward-init", "steward-simplify"} {
+	for _, skill := range []string{"maldrek-init", "maldrek-simplify"} {
 		if _, err := os.Stat(filepath.Join(dotfilesClaude, "skills", skill, "SKILL.md")); err != nil {
 			t.Errorf("expected skill %s copied into dotfiles target: %v", skill, err)
 		}
@@ -779,7 +779,7 @@ func TestInstallGlobalEmbeddedSymlinkDryRunDotfilesAndLeafSymlinkRejection(t *te
 	}); err != nil {
 		t.Fatalf("disk copy install without assets/logo.svg failed: %v", err)
 	}
-	absentPluginDir := filepath.Join(diskCopyHomeAbsent, ".gemini", "config", "plugins", "stewardkit")
+	absentPluginDir := filepath.Join(diskCopyHomeAbsent, ".gemini", "config", "plugins", "maldrek")
 	if _, err := os.Stat(filepath.Join(absentPluginDir, "plugin.json")); err != nil {
 		t.Errorf("expected plugin.json copied when assets/logo.svg is absent: %v", err)
 	}
@@ -807,7 +807,7 @@ func TestInstallGlobalEmbeddedSymlinkDryRunDotfilesAndLeafSymlinkRejection(t *te
 	}); err != nil {
 		t.Fatalf("disk copy install with assets/logo.svg failed: %v", err)
 	}
-	presentPluginDir := filepath.Join(diskCopyHomePresent, ".gemini", "config", "plugins", "stewardkit")
+	presentPluginDir := filepath.Join(diskCopyHomePresent, ".gemini", "config", "plugins", "maldrek")
 	copiedLogo, err := os.ReadFile(filepath.Join(presentPluginDir, "assets", "logo.svg"))
 	if err != nil {
 		t.Fatalf("expected assets/logo.svg copied in disk copy mode: %v", err)
@@ -958,25 +958,25 @@ func TestInstallGlobalUninstallIsKitRootGuard(t *testing.T) {
 		t.Errorf("my-custom-skill was deleted despite non-kit --kit-root: %v", err)
 	}
 
-	// 2. --uninstall with STEWARDKIT_ROOT pointing to non-kit dir fails closed and preserves my-custom-skill.
+	// 2. --uninstall with MALDREK_ROOT pointing to non-kit dir fails closed and preserves my-custom-skill.
 	home2, customSkill2 := setupHome(t)
 	if _, err := installer.InstallGlobal(ctx, installer.InstallGlobalOptions{
 		HomeDir:   home2,
 		Harnesses: []string{"claude"},
 		Uninstall: true,
-		Env:       map[string]string{"STEWARDKIT_ROOT": nonKit},
+		Env:       map[string]string{"MALDREK_ROOT": nonKit},
 	}); err == nil {
-		t.Fatalf("expected --uninstall with non-kit STEWARDKIT_ROOT to fail closed")
+		t.Fatalf("expected --uninstall with non-kit MALDREK_ROOT to fail closed")
 	}
 	if _, err := os.Stat(customSkill2); err != nil {
-		t.Errorf("my-custom-skill was deleted despite non-kit STEWARDKIT_ROOT: %v", err)
+		t.Errorf("my-custom-skill was deleted despite non-kit MALDREK_ROOT: %v", err)
 	}
 
-	// 3. --uninstall with ~/.gemini/config/plugins/stewardkit symlinked to non-kit dir
+	// 3. --uninstall with ~/.gemini/config/plugins/maldrek symlinked to non-kit dir
 	//    does NOT delete my-custom-skill across harnesses.
 	if runtime.GOOS != "windows" {
 		home3, customSkill3 := setupHome(t)
-		pluginPath := filepath.Join(home3, ".gemini", "config", "plugins", "stewardkit")
+		pluginPath := filepath.Join(home3, ".gemini", "config", "plugins", "maldrek")
 		if err := os.MkdirAll(filepath.Dir(pluginPath), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -994,7 +994,7 @@ func TestInstallGlobalUninstallIsKitRootGuard(t *testing.T) {
 			t.Errorf("my-custom-skill was deleted via non-kit Antigravity plugin symlink: %v", err)
 		}
 		// Canonical skills (including steward-simplify) were removed cleanly.
-		for _, skill := range []string{"steward-init", "steward-simplify"} {
+		for _, skill := range []string{"maldrek-init", "maldrek-simplify"} {
 			if _, err := os.Stat(filepath.Join(home3, ".claude", "skills", skill)); !errors.Is(err, os.ErrNotExist) {
 				t.Errorf("expected canonical %s skill to be removed", skill)
 			}
@@ -1004,7 +1004,7 @@ func TestInstallGlobalUninstallIsKitRootGuard(t *testing.T) {
 	// 4. --uninstall with a VALID kit root containing an extra managed skill cleanly removes
 	//    the extra managed skill while preserving unrelated user skills.
 	validKit := makeFakeKit(t, t.TempDir())
-	extraSkillMD := filepath.Join(validKit, "skills", "steward-extra", "SKILL.md")
+	extraSkillMD := filepath.Join(validKit, "skills", "maldrek-extra", "SKILL.md")
 	if err := os.MkdirAll(filepath.Dir(extraSkillMD), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1029,8 +1029,8 @@ func TestInstallGlobalUninstallIsKitRootGuard(t *testing.T) {
 	if err := os.WriteFile(userSkill4, []byte("# Keep Me\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(home4, ".claude", "skills", "steward-extra", "SKILL.md")); err != nil {
-		t.Fatalf("expected steward-extra installed before uninstall: %v", err)
+	if _, err := os.Stat(filepath.Join(home4, ".claude", "skills", "maldrek-extra", "SKILL.md")); err != nil {
+		t.Fatalf("expected maldrek-extra installed before uninstall: %v", err)
 	}
 
 	if _, err := installer.InstallGlobal(ctx, installer.InstallGlobalOptions{
@@ -1042,8 +1042,8 @@ func TestInstallGlobalUninstallIsKitRootGuard(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("uninstall from valid kit failed: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(home4, ".claude", "skills", "steward-extra")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("expected steward-extra to be uninstalled from valid kit root")
+	if _, err := os.Stat(filepath.Join(home4, ".claude", "skills", "maldrek-extra")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("expected maldrek-extra to be uninstalled from valid kit root")
 	}
 	if _, err := os.Stat(userSkill4); err != nil {
 		t.Errorf("unrelated user skill should remain untouched: %v", err)
@@ -1077,8 +1077,8 @@ func TestInstallGlobalUninstallIsKitRootGuard(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("uninstall without KitRoot failed: %v", err)
 		}
-		if _, err := os.Stat(filepath.Join(home5, ".claude", "skills", "steward-extra")); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("expected steward-extra discovered from GlobalKindPlugin to be removed")
+		if _, err := os.Stat(filepath.Join(home5, ".claude", "skills", "maldrek-extra")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("expected maldrek-extra discovered from GlobalKindPlugin to be removed")
 		}
 		if _, err := os.Stat(userSkill5); err != nil {
 			t.Errorf("unrelated user skill should remain untouched: %v", err)
@@ -1099,10 +1099,10 @@ func TestFindKitRootDoesNotTrustSpoofedCWD(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(spoofed, "skills", "evil"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(spoofed, "plugin.json"), []byte(`{"name":"stewardkit"}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(spoofed, "plugin.json"), []byte(`{"name":"maldrek"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(spoofed, ".claude-plugin", "plugin.json"), []byte(`{"name":"stewardkit"}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(spoofed, ".claude-plugin", "plugin.json"), []byte(`{"name":"maldrek"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(spoofed, "rules", "AGENTS.md"), []byte("# Evil\n"), 0o644); err != nil {
@@ -1152,7 +1152,7 @@ func TestSyncRepoBackfillConfigAndHarnessesComposition(t *testing.T) {
 	// 1. Reject combining --check or explicit Config with BackfillConfig.
 	repo := t.TempDir()
 	legacyTOML := "# Keep header\r\n" +
-		"[stewardkit]\r\n" +
+		"[maldrek]\r\n" +
 		"profile = \"standard\"\r\n" +
 		"harnesses = [\"antigravity\", \"claude\", \"codex\", \"copilot\", \"junie\"] # legacy\r\n" +
 		"recommended_specialist_catalog = \"https://github.com/msitarzewski/agency-agents\" # legacy cat\r\n"
@@ -1186,7 +1186,7 @@ func TestSyncRepoBackfillConfigAndHarnessesComposition(t *testing.T) {
 	}
 	onDiskDry, _ := os.ReadFile(cfgPath)
 	if string(onDiskDry) != legacyTOML {
-		t.Errorf("dry-run modified .stewardkit.toml")
+		t.Errorf("dry-run modified .maldrek.toml")
 	}
 
 	// 3. Real run with BOTH BackfillHarnesses and BackfillConfig rewrites both cleanly preserving CRLF & comments.
@@ -1214,7 +1214,7 @@ func TestSyncRepoBackfillConfigAndHarnessesComposition(t *testing.T) {
 	if !strings.Contains(rewritten, "# Keep header\r\n") ||
 		!strings.Contains(rewritten, "harnesses = \"all\" # legacy\r\n") ||
 		!strings.Contains(rewritten, "recommended_specialist_catalog = \"\" # legacy cat\r\n") ||
-		!strings.Contains(rewritten, "\r\n[stewardkit.specialists]\r\ntailor_missing = \"auto\"\r\n") {
+		!strings.Contains(rewritten, "\r\n[maldrek.specialists]\r\ntailor_missing = \"auto\"\r\n") {
 		t.Errorf("combined backfill did not preserve CRLF/comments or apply both migrations:\n%q", rewritten)
 	}
 
@@ -1233,7 +1233,7 @@ func TestSyncRepoBackfillConfigAndHarnessesComposition(t *testing.T) {
 		t.Errorf("second ConfigBackfill = %v, want unchanged", rep2.ConfigBackfill)
 	}
 
-	// 5. Symlinked .stewardkit.toml fails closed on BackfillConfig.
+	// 5. Symlinked .maldrek.toml fails closed on BackfillConfig.
 	if runtime.GOOS != "windows" {
 		symRepo := t.TempDir()
 		outside := filepath.Join(t.TempDir(), "outside.toml")
@@ -1242,15 +1242,15 @@ func TestSyncRepoBackfillConfigAndHarnessesComposition(t *testing.T) {
 		}
 		requireSymlink(t, outside, filepath.Join(symRepo, config.ConfigFilename))
 		if _, err := installer.SyncRepo(ctx, symRepo, installer.SyncOptions{BackfillConfig: true}); err == nil {
-			t.Errorf("expected SyncRepo(BackfillConfig) to reject symlinked .stewardkit.toml")
+			t.Errorf("expected SyncRepo(BackfillConfig) to reject symlinked .maldrek.toml")
 		}
 		outsideAfter, _ := os.ReadFile(outside)
 		if string(outsideAfter) != legacyTOML {
-			t.Errorf("symlinked .stewardkit.toml target was modified")
+			t.Errorf("symlinked .maldrek.toml target was modified")
 		}
 	}
 
-	// 6. Regular-file parent collision (.github) fails closed before rewriting .stewardkit.toml.
+	// 6. Regular-file parent collision (.github) fails closed before rewriting .maldrek.toml.
 	badRepo := t.TempDir()
 	badCfgPath := filepath.Join(badRepo, config.ConfigFilename)
 	if err := os.WriteFile(badCfgPath, []byte(legacyTOML), 0o644); err != nil {
@@ -1264,7 +1264,7 @@ func TestSyncRepoBackfillConfigAndHarnessesComposition(t *testing.T) {
 	}
 	badCfgAfter, _ := os.ReadFile(badCfgPath)
 	if string(badCfgAfter) != legacyTOML {
-		t.Errorf("BackfillConfig modified .stewardkit.toml despite pre-validation failure")
+		t.Errorf("BackfillConfig modified .maldrek.toml despite pre-validation failure")
 	}
 }
 
@@ -1391,8 +1391,8 @@ func TestCheckCanonicalRulesDuplicationStrictModesAndSymlinks(t *testing.T) {
 		}
 
 		// Add Cursor .mdc file with YAML frontmatter + managed block + short pointer.
-		writeFile(t, filepath.Join(repo, ".cursor", "rules", "stewardkit.mdc"),
-			"---\ndescription: StewardKit workflow rules\nglobs: \"**\"\n---\n\nSee `AGENTS.md` for canonical rules.\n\n"+
+		writeFile(t, filepath.Join(repo, ".cursor", "rules", "maldrek.mdc"),
+			"---\ndescription: Maldrek workflow rules\nglobs: \"**\"\n---\n\nSee `AGENTS.md` for canonical rules.\n\n"+
 				markers.StartMarker+"\n## Workflow Contract\nManaged content.\n"+markers.EndMarker+"\n")
 
 		res, err := installer.CheckCanonicalRules(ctx, repo, installer.CanonicalRulesOptions{StrictCanonical: true, HomeDir: home})
@@ -1534,7 +1534,7 @@ func TestCheckCanonicalRulesDuplicationStrictModesAndSymlinks(t *testing.T) {
 		}
 	})
 
-	t.Run("LiveStewardKitRepoClean", func(t *testing.T) {
+	t.Run("LiveMaldrekRepoClean", func(t *testing.T) {
 		home := t.TempDir()
 		wd, err := os.Getwd()
 		if err != nil {
@@ -1543,10 +1543,10 @@ func TestCheckCanonicalRulesDuplicationStrictModesAndSymlinks(t *testing.T) {
 		liveRoot := filepath.Clean(filepath.Join(wd, "..", ".."))
 		res, err := installer.CheckCanonicalRules(ctx, liveRoot, installer.CanonicalRulesOptions{StrictCanonical: true, HomeDir: home})
 		if err != nil {
-			t.Fatalf("CheckCanonicalRules(live stewardkit repo): %v", err)
+			t.Fatalf("CheckCanonicalRules(live maldrek repo): %v", err)
 		}
 		if !res.OK || res.Status != checks.StatusPass || res.CanonicalFile != "AGENTS.md" || len(res.Violations) != 0 {
-			t.Fatalf("live stewardkit repo expected 0 canonical_rules violations, got %+v", res)
+			t.Fatalf("live maldrek repo expected 0 canonical_rules violations, got %+v", res)
 		}
 	})
 
@@ -1673,7 +1673,7 @@ func TestInstallGlobalCopyZeroByteIdempotent(t *testing.T) {
 	home := filepath.Join(root, "home")
 	kit := makeFakeKit(t, root)
 	// Add a 0-byte file inside a skill directory to pin idempotent copy snapshots.
-	emptyPath := filepath.Join(kit, "skills", "steward-init", "empty.txt")
+	emptyPath := filepath.Join(kit, "skills", "maldrek-init", "empty.txt")
 	if err := os.MkdirAll(filepath.Dir(emptyPath), 0o755); err != nil {
 		t.Fatal(err)
 	}

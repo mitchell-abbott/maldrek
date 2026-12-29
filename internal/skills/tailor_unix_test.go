@@ -30,7 +30,7 @@ func TestTailorContextAndStoreRejectRealFIFOWithoutBlocking(t *testing.T) {
 	}
 
 	pkt, err := InspectRepoContext(context.Background(), repo, makeGlobalConfig(30), TailorContextOptions{
-		StewardKitVersion: "1.1.0",
+		MaldrekVersion: "1.1.0",
 	})
 	if err != nil {
 		t.Fatalf("InspectRepoContext blocked or failed on FIFO: %v", err)
@@ -95,7 +95,7 @@ func TestTailorContextAndStoreRejectRealFIFOWithoutBlocking(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(mRepo, malName), []byte(`<Project><PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup></Project>`), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		mPkt, err := InspectRepoContext(context.Background(), mRepo, makeGlobalConfig(30), TailorContextOptions{StewardKitVersion: "1.1.0"})
+		mPkt, err := InspectRepoContext(context.Background(), mRepo, makeGlobalConfig(30), TailorContextOptions{MaldrekVersion: "1.1.0"})
 		if err != nil {
 			t.Fatalf("InspectRepoContext failed: %v", err)
 		}

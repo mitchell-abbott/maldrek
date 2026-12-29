@@ -19,9 +19,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mitchell-abbott/stewardkit/internal/cli"
-	"github.com/mitchell-abbott/stewardkit/internal/scaffoldci"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/cli"
+	"github.com/mitchell-abbott/maldrek/v3/internal/scaffoldci"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
 )
 
 var (
@@ -373,7 +373,7 @@ func TestRepoGitHubWorkflowsSecurityContract(t *testing.T) {
 			"check-bar",
 			"skills validate --all-repo",
 			"/commits/${GITHUB_SHA}/status",
-			"stewardkit/pre-release-security-audit",
+			"maldrek/pre-release-security-audit",
 			"code-scanning/analyses",
 			"/language:go",
 			"/language:actions",
@@ -563,7 +563,7 @@ func TestGoModMinimalDependencyContract(t *testing.T) {
 //   - Operational errors under `--json` return exit code 1 with a single-line
 //     JSON object `{"ok":false,"error":"..."}` across every `--json` subcommand.
 func TestAllCLISubcommandsErrorEnvelopeAndExitCodes(t *testing.T) {
-	// Not parallel: isolates process home/XDG/STEWARDKIT_ROOT env vars so
+	// Not parallel: isolates process home/XDG/MALDREK_ROOT env vars so
 	// operational-error invocations never touch real host config or cache.
 	home := filepath.Join(t.TempDir(), "cli-contract-home-sentinel")
 	xdgCfg := filepath.Join(home, ".config")
@@ -582,7 +582,7 @@ func TestAllCLISubcommandsErrorEnvelopeAndExitCodes(t *testing.T) {
 	t.Setenv("LOCALAPPDATA", localData)
 	t.Setenv("XDG_CACHE_HOME", xdgCache)
 	t.Setenv("XDG_STATE_HOME", xdgState)
-	t.Setenv("STEWARDKIT_ROOT", "")
+	t.Setenv("MALDREK_ROOT", "")
 
 	// Fixture paths inside t.TempDir() for triggering deterministic operational
 	// errors without ever mutating the live repository.
@@ -595,13 +595,13 @@ func TestAllCLISubcommandsErrorEnvelopeAndExitCodes(t *testing.T) {
 	if err := os.MkdirAll(emptyNonGitDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// Broken .stewardkit.toml triggers deterministic config operational error on
+	// Broken .maldrek.toml triggers deterministic config operational error on
 	// every repo-scoped subcommand (including ones that default to Global Mode).
 	brokenRepo := filepath.Join(workTmp, "broken-toml-repo")
 	if err := os.MkdirAll(brokenRepo, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(brokenRepo, ".stewardkit.toml"), []byte("[stewardkit]\nprofile = \"not-a-real-profile\"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(brokenRepo, ".maldrek.toml"), []byte("[maldrek]\nprofile = \"not-a-real-profile\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	missingSkillFile := filepath.Join(workTmp, "missing-SKILL.md")
@@ -696,7 +696,7 @@ func TestAllCLISubcommandsErrorEnvelopeAndExitCodes(t *testing.T) {
 	checkedJSONErrors := 0
 
 	for _, cmd := range leafCmds {
-		fullPath := strings.TrimSpace(strings.TrimPrefix(cmd.CommandPath(), "stewardkit"))
+		fullPath := strings.TrimSpace(strings.TrimPrefix(cmd.CommandPath(), "maldrek"))
 		cmdTokens := strings.Fields(fullPath)
 		if len(cmdTokens) == 0 {
 			continue
@@ -798,7 +798,7 @@ func TestAllCLISubcommandsErrorEnvelopeAndExitCodes(t *testing.T) {
 }
 
 // TestLiveRepoSpecialistsValidAndFresh runs `skills.ValidateTailoredStoreBatch`
-// over the repository's committed `.stewardkit/specialists` store without any
+// over the repository's committed `.maldrek/specialists` store without any
 // direct Markdown doc reading in test code.
 func TestLiveRepoSpecialistsValidAndFresh(t *testing.T) {
 	t.Parallel()
@@ -822,7 +822,7 @@ func TestLiveRepoSpecialistsValidAndFresh(t *testing.T) {
 		t.Fatalf("ValidateTailoredStoreBatch(repo) returned error: %v", err)
 	}
 	if report.CheckedCount == 0 || len(report.Results) == 0 {
-		t.Fatalf("expected committed specialists under .stewardkit/specialists, got CheckedCount=%d len(Results)=%d", report.CheckedCount, len(report.Results))
+		t.Fatalf("expected committed specialists under .maldrek/specialists, got CheckedCount=%d len(Results)=%d", report.CheckedCount, len(report.Results))
 	}
 	if !report.OK {
 		raw, _ := report.MarshalJSON()
