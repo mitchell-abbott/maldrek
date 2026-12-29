@@ -24,8 +24,8 @@ body:
     id: scope
     attributes:
       label: Affected CLI commands, harnesses, or languages
-      description: List any specific `stewardkit` subcommands, AI harnesses, or programming languages affected (optional).
-      placeholder: "e.g., stewardkit check-tests, Cursor, Rust"
+      description: List any specific `maldrek` subcommands, AI harnesses, or programming languages affected (optional).
+      placeholder: "e.g., maldrek check-tests, Cursor, Rust"
     validations:
       required: false
 

@@ -36,7 +36,7 @@ This Code of Conduct applies within all community spaces, and also applies when 
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported privately to the repository maintainer (`@mitchell-abbott`) through [GitHub Security Advisories](https://github.com/mitchell-abbott/stewardkit/security/advisories/new). Prefix the advisory title with `[Code of Conduct]` so the report is routed cleanly and remains strictly private to the repository maintainer.
+Instances of abusive, harassing, or otherwise unacceptable behavior may be reported privately to the repository maintainer (`@mitchell-abbott`) through [GitHub Security Advisories](https://github.com/mitchell-abbott/maldrek/security/advisories/new). Prefix the advisory title with `[Code of Conduct]` so the report is routed cleanly and remains strictly private to the repository maintainer.
 
 All complaints will be reviewed and investigated promptly and fairly.
 

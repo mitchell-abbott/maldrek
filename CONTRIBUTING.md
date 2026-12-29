@@ -1,19 +1,19 @@
-# Contributing to StewardKit
+# Contributing to Maldrek
 
-Thank you for your interest in contributing to `stewardkit`. This repository dogfoods its own strict workflow rules defined in [`.stewardkit.toml`](.stewardkit.toml) and [`AGENTS.md`](AGENTS.md).
+Thank you for your interest in contributing to `maldrek`. This repository dogfoods its own strict workflow rules defined in [`.maldrek.toml`](.maldrek.toml) and [`AGENTS.md`](AGENTS.md).
 
 Participation in this project is governed by our [Code of Conduct](CODE_OF_CONDUCT.md). For details on CLI and documentation accessibility or reporting barriers, see our [Accessibility Statement](ACCESSIBILITY.md).
 
 ## Prerequisites
 
-- Go `>= 1.24`
+- Go `>= 1.26`
 - `git`
 
 ## Development Setup
 
 ```bash
-git clone https://github.com/mitchell-abbott/stewardkit.git
-cd stewardkit
+git clone https://github.com/mitchell-abbott/maldrek.git
+cd maldrek
 go mod verify
 go test -race ./...
 ```
@@ -21,7 +21,7 @@ go test -race ./...
 Optionally install the compiled CLI binary from your local checkout onto your `PATH`:
 
 ```bash
-go install ./cmd/stewardkit
+go install ./cmd/maldrek
 ```
 
 ## Workflow & Quality Rules
@@ -35,9 +35,9 @@ go install ./cmd/stewardkit
 
 ## Branch Targeting & Release Workflow
 
-`stewardkit` uses a **Rolling Release Branch** model so `main` always matches the latest published release while upcoming work accumulates cleanly on `release/next`:
+`maldrek` uses a **Rolling Release Branch** model so `main` always matches the latest published release while upcoming work accumulates cleanly on `release/next`:
 
-- **Target `release/next` for releasable PRs:** Product code (`cmd/`, `internal/`, `embed.go`, `embed_test.go`), bundled skills (`skills/`), bundled rules (`rules/`), plugin manifests (`plugin.json`, `.claude-plugin/*`), zero-tap installers (`install.sh`, `install.ps1`), `README.md`, user and technical docs (`docs/intent.md`, `docs/how-it-works.md`, `docs/configuration.md`, `docs/tests.md`, `docs/tests/**`), `CHANGELOG.md`, synced harness shims (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md`, `.github/instructions/**`), `.pre-commit-hooks.yaml`, `.stewardkit.toml`, `go.mod`, and `go.sum`.
+- **Target `release/next` for releasable PRs:** Product code (`cmd/`, `internal/`, `embed.go`, `embed_test.go`), bundled skills (`skills/`), bundled rules (`rules/`), plugin manifests (`plugin.json`, `.claude-plugin/*`), zero-tap installers (`install.sh`, `install.ps1`), `README.md`, user and technical docs (`docs/intent.md`, `docs/how-it-works.md`, `docs/configuration.md`, `docs/tests.md`, `docs/tests/**`), `CHANGELOG.md`, synced harness shims (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md`, `.github/instructions/**`), `.pre-commit-hooks.yaml`, `.maldrek.toml`, `go.mod`, and `go.sum`.
 - **Target `main` for non-releasable maintenance PRs:** All `.github/**` files **except** `.github/copilot-instructions.md` and `.github/instructions/**` (for example `.github/workflows/**`, `.github/dependabot.yml`, and issue/PR templates), plus `tools/**` (maintenance Go CLI utilities), `docs/nits/**`, `docs/findings.md`, `docs/findings/**`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `ACCESSIBILITY.md`, `SECURITY.md`, `LICENSE`, `.gitignore`, and `.gitattributes`. After merge, [`.github/workflows/sync-release.yml`](.github/workflows/sync-release.yml) automatically rebases `release/next` onto `main` (opening a `release-sync-conflict` issue with manual steps if a rebase conflict occurs).
 
 ### PR Target-Branch CI Guard (`check-target-branch`)
@@ -50,7 +50,7 @@ go install ./cmd/stewardkit
 
 ### Cutting a Release (Maintainers)
 
-Preview queued release changes at any time via GitHub's compare view ([`compare/main...release/next`](https://github.com/mitchell-abbott/stewardkit/compare/main...release/next)) rather than opening a permanent Draft preview PR. Any manually opened `release/next` → `main` pull request is unconditionally blocked by `check-target-branch` (even with override labels) so releases flow exclusively through the **Release** workflow ([`.github/workflows/release.yml`](.github/workflows/release.yml)), which promotes `main` directly via git push.
+Preview queued release changes at any time via GitHub's compare view ([`compare/main...release/next`](https://github.com/mitchell-abbott/maldrek/compare/main...release/next)) rather than opening a permanent Draft preview PR. Any manually opened `release/next` → `main` pull request is unconditionally blocked by `check-target-branch` (even with override labels) so releases flow exclusively through the **Release** workflow ([`.github/workflows/release.yml`](.github/workflows/release.yml)), which promotes `main` directly via git push.
 
 To cut a release:
 
@@ -61,7 +61,7 @@ To cut a release:
 
 Non-dry-run releases use two GitHub Environments and mint short-lived per-job GitHub App installation tokens via `actions/create-github-app-token` (using its `client-id:` input and deferring write-token minting on no-op/retry paths):
 
-- **`release` environment** (deployment branches: `main`, `release/next`) — holds `RELEASE_CLIENT_ID` and `RELEASE_APP_PRIVATE_KEY` for a private GitHub App installed on `mitchell-abbott/stewardkit` (`Contents: Read and write`), added as an `Integration` ruleset bypass actor on `Protect main` and `Enforce PRs on release/next` (never on branch-deletion or tag-immutability rulesets).
+- **`release` environment** (deployment branches: `main`, `release/next`) — holds `RELEASE_CLIENT_ID` and `RELEASE_APP_PRIVATE_KEY` for a private GitHub App installed on `mitchell-abbott/maldrek` (`Contents: Read and write`), added as an `Integration` ruleset bypass actor on `Protect main` and `Enforce PRs on release/next` (never on branch-deletion or tag-immutability rulesets).
 - **`homebrew-tap` environment** (deployment branch: `release/next` only) — holds `HOMEBREW_TAP_CLIENT_ID` and `HOMEBREW_TAP_APP_PRIVATE_KEY` for a private GitHub App installed on `mitchell-abbott/homebrew-tap` (`Contents: Read and write`, `Pull requests: Read and write`, `Actions: Read-only`, and `Commit statuses: Read-only`), added as an `Integration` ruleset bypass actor on `homebrew-tap` `Protect main` for automated optional tap PR merges.
 
 ## Verification Checklist
@@ -74,10 +74,10 @@ go vet ./...
 go test -race ./...
 
 # Verify 1:1 parity between Go tests and docs/tests.md (including doc-reader checks)
-go run ./cmd/stewardkit check-tests
+go run ./cmd/maldrek check-tests
 
 # Verify managed harness rule blocks have zero drift
-go run ./cmd/stewardkit sync --check
+go run ./cmd/maldrek sync --check
 
 # Verify version consistency across managed files
 go run ./tools/bump-version --check
@@ -87,13 +87,13 @@ go test -race ./tools/...
 
 # Run full environment, manifest, sync, git hygiene, and parity diagnostics
 # (install at least one user-level specialist skill, or pass --allow-missing-specialists in headless/CI environments)
-go run ./cmd/stewardkit doctor
+go run ./cmd/maldrek doctor
 ```
 
-You can also enable the bundled [`pre-commit`](https://pre-commit.com/) hooks from [`.pre-commit-hooks.yaml`](.pre-commit-hooks.yaml) (`language: system`, running the installed `stewardkit` binary on your `PATH`) to run `sync --check`, `check-tests`, and `doctor` automatically before commits.
+You can also enable the bundled [`pre-commit`](https://pre-commit.com/) hooks from [`.pre-commit-hooks.yaml`](.pre-commit-hooks.yaml) (`language: system`, running the installed `maldrek` binary on your `PATH`) to run `sync --check`, `check-tests`, and `doctor` automatically before commits.
 
 ## Pull Requests & Sweeps
 
 - Keep pull requests focused on a single feature, fix, or refactor.
 - Complete a diff-scoped read-only review sweep (fixing any kept findings by class with regression tests) before merging.
-- Never commit `.env`, `.stewardkit.local.toml`, local databases, or private keys.
+- Never commit `.env`, `.maldrek.local.toml`, local databases, or private keys.

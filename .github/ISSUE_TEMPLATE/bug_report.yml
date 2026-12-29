@@ -1,12 +1,12 @@
 name: Bug Report
-description: Report a bug, regression, or unexpected CLI/workflow behavior in StewardKit
+description: Report a bug, regression, or unexpected CLI/workflow behavior in Maldrek
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thank you for reporting a bug in StewardKit.
-        - **Security vulnerabilities:** Do **not** report security bugs publicly—submit them privately through [GitHub Security Advisories](https://github.com/mitchell-abbott/stewardkit/security/advisories/new).
+        Thank you for reporting a bug in Maldrek.
+        - **Security vulnerabilities:** Do **not** report security bugs publicly—submit them privately through [GitHub Security Advisories](https://github.com/mitchell-abbott/maldrek/security/advisories/new).
         - **Secrets & credentials:** Never paste real API keys, tokens, private keys, or sensitive local file contents into this form.
 
   - type: textarea
@@ -24,7 +24,7 @@ body:
       label: Steps to reproduce
       description: List the exact commands, config settings, or workflow steps needed to reproduce the issue.
       placeholder: |
-        1. Run `stewardkit ...`
+        1. Run `maldrek ...`
         2. Observe ...
     validations:
       required: true
@@ -43,9 +43,9 @@ body:
   - type: input
     id: version
     attributes:
-      label: stewardkit --version and OS / architecture
-      description: Include the output of `stewardkit --version` along with your OS and CPU architecture.
-      placeholder: "e.g., stewardkit 1.1.0, macOS arm64 / Linux amd64 / Windows amd64"
+      label: maldrek --version and OS / architecture
+      description: Include the output of `maldrek --version` along with your OS and CPU architecture.
+      placeholder: "e.g., maldrek 3.0.0, macOS arm64 / Linux amd64 / Windows amd64"
     validations:
       required: true
 
@@ -53,10 +53,10 @@ body:
     id: mode
     attributes:
       label: Operating mode
-      description: Select the StewardKit operating mode active when the bug occurred.
+      description: Select the Maldrek operating mode active when the bug occurred.
       options:
-        - "Project Mode (.stewardkit.toml)"
-        - "Global Mode (no .stewardkit.toml)"
+        - "Project Mode (.maldrek.toml)"
+        - "Global Mode (no .maldrek.toml)"
         - "Excluded directory"
         - "Unknown"
     validations:
@@ -75,7 +75,7 @@ body:
     id: logs
     attributes:
       label: Relevant command output
-      description: Paste `stewardkit doctor` or CLI output that illustrates the issue. Redact any secrets, tokens, or sensitive paths.
+      description: Paste `maldrek doctor` or CLI output that illustrates the issue. Redact any secrets, tokens, or sensitive paths.
       render: text
     validations:
       required: false
