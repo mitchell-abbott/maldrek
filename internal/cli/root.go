@@ -1,4 +1,4 @@
-// Package cli implements StewardKit's Cobra-based command-line interface.
+// Package cli implements Maldrek's Cobra-based command-line interface.
 package cli
 
 import (
@@ -18,11 +18,13 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/installer"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/version"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/hooks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/version"
 )
 
 // SyncDriftChecker optionally checks whether managed harness instruction files
@@ -57,9 +59,214 @@ func (a *App) stdinReader() io.Reader {
 	return os.Stdin
 }
 
-// Run executes the StewardKit CLI with args, writing to stdout/stderr, and returns an OS exit code.
+// Run executes the Maldrek CLI with args, writing to stdout/stderr, and returns an OS exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
+	return RunWithProgram("maldrek", args, stdout, stderr)
+}
+
+// RunWithProgram executes the Maldrek CLI with argv0 and args. When invoked
+// under the legacy "stewardkit" binary name (except for help, completion,
+// version, dry-run, uninstall-repo, or install-global), it silently heals
+// legacy user-level installations only when legacy artifacts or hooks exist.
+func RunWithProgram(argv0 string, args []string, stdout, stderr io.Writer) int {
+	if hooks.IsLegacyInvocation(argv0) {
+		parsed := parseLegacyInvocationArgs(args)
+		if parsed.shouldHeal {
+			healOpts := hooks.LegacyHealOptions{
+				HomeDir:  parsed.homeFlag,
+				RepoRoot: resolveLegacyHealRepoRootPureFS(parsed),
+			}
+			if hooks.HasLegacyUserArtifacts(healOpts) || (healOpts.RepoRoot != "" && hooks.HasLegacyGitHooks(healOpts.RepoRoot)) {
+				if _, err := hooks.HealLegacyUserInstallation(context.Background(), healOpts); err != nil && !parsed.asJSON && stderr != nil {
+					fmt.Fprintf(stderr, "WARN  legacy-heal  %s\n", sanitizeStderrError(err.Error()))
+				}
+			}
+		}
+	}
 	return NewApp(stdout, stderr).Execute(args)
+}
+
+type legacyInvocationArgs struct {
+	shouldHeal bool
+	asJSON     bool
+	homeFlag   string
+	repoFlag   string
+	positional []string
+}
+
+var legacyValueTakingFlags = map[string]bool{
+	"--home":               true,
+	"--repo":               true,
+	"--base":               true,
+	"--event":              true,
+	"--format":             true,
+	"--out":                true,
+	"--settings":           true,
+	"--cache-dir":          true,
+	"--kit-root":           true,
+	"--config":             true,
+	"--branch":             true,
+	"--agent-id":           true,
+	"--loaded-skill":       true,
+	"--model-tier":         true,
+	"--effort":             true,
+	"--reason":             true,
+	"--summary":            true,
+	"--domain":             true,
+	"--preset":             true,
+	"--harness":            true,
+	"--harnesses":          true,
+	"--test-roots":         true,
+	"--ignore-globs":       true,
+	"--tests-doc":          true,
+	"--profile":            true,
+	"--mode":               true,
+	"--scope":              true,
+	"--category":           true,
+	"--title":              true,
+	"--file":               true,
+	"--action":             true,
+	"--ttl":                true,
+	"--status":             true,
+	"--task":               true,
+	"--to":                 true,
+	"--from":               true,
+	"--round":              true,
+	"--siblings-checked":   true,
+	"--sibling-scope-note": true,
+	"--min-score":          true,
+	"--max-bytes":          true,
+	"--storage":            true,
+	"--repo-dir":           true,
+	"--timezone":           true,
+	"--clock-format":       true,
+	"--intent":             true,
+	"--findings":           true,
+	"--nits-dir":           true,
+	"--how-it-works":       true,
+	"--delivery-mode":      true,
+	"--push-policy":        true,
+	"--merge-strategy":     true,
+	"--default-branch":     true,
+	"--orchestration-mode": true,
+}
+
+func parseLegacyBoolFlag(tok string) (val bool, ok bool) {
+	_, raw, hasEq := strings.Cut(tok, "=")
+	if !hasEq {
+		return true, true
+	}
+	b, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, false
+	}
+	return b, true
+}
+
+func parseLegacyInvocationArgs(args []string) legacyInvocationArgs {
+	var parsed legacyInvocationArgs
+	sub := ""
+	skip := false
+	hasUninstall := false
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
+		if tok == "--" {
+			break
+		}
+		if tok == "-h" || tok == "--help" || tok == "-v" || tok == "--version" {
+			skip = true
+			continue
+		}
+		if tok == "--dry-run" || strings.HasPrefix(tok, "--dry-run=") {
+			if b, ok := parseLegacyBoolFlag(tok); ok && b {
+				skip = true
+			}
+			continue
+		}
+		if tok == "--uninstall" || strings.HasPrefix(tok, "--uninstall=") {
+			if b, ok := parseLegacyBoolFlag(tok); ok && b {
+				hasUninstall = true
+			}
+			continue
+		}
+		if tok == "--json" || strings.HasPrefix(tok, "--json=") {
+			if b, ok := parseLegacyBoolFlag(tok); ok {
+				parsed.asJSON = b
+			}
+			continue
+		}
+		if tok == "--home" && i+1 < len(args) {
+			parsed.homeFlag = args[i+1]
+			i++
+			continue
+		}
+		if strings.HasPrefix(tok, "--home=") {
+			parsed.homeFlag = strings.TrimPrefix(tok, "--home=")
+			continue
+		}
+		if tok == "--repo" && i+1 < len(args) {
+			parsed.repoFlag = args[i+1]
+			i++
+			continue
+		}
+		if strings.HasPrefix(tok, "--repo=") {
+			parsed.repoFlag = strings.TrimPrefix(tok, "--repo=")
+			continue
+		}
+		if strings.HasPrefix(tok, "-") {
+			if !strings.Contains(tok, "=") && legacyValueTakingFlags[tok] && i+1 < len(args) {
+				i++
+			}
+			continue
+		}
+		if sub == "" {
+			sub = tok
+			continue
+		}
+		parsed.positional = append(parsed.positional, tok)
+	}
+	if !skip && !hasUninstall {
+		switch sub {
+		case "", "help", "completion", "uninstall-repo", "install-global":
+			parsed.shouldHeal = false
+		default:
+			parsed.shouldHeal = true
+		}
+	}
+	return parsed
+}
+
+func resolveGitRepoRootPureFS(dir string) string {
+	if strings.TrimSpace(dir) == "" {
+		return ""
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return ""
+	}
+	if root, err := config.FindRepoRoot(dir); err == nil && root != "" {
+		if dirs := gitutil.ResolveGitControlDirsPureFS(root); dirs.GitRoot != "" {
+			return dirs.GitRoot
+		}
+	}
+	return gitutil.ResolveGitControlDirsPureFS(dir).GitRoot
+}
+
+func resolveLegacyHealRepoRootPureFS(parsed legacyInvocationArgs) string {
+	if parsed.repoFlag != "" {
+		return resolveGitRepoRootPureFS(parsed.repoFlag)
+	}
+	for _, tok := range parsed.positional {
+		if root := resolveGitRepoRootPureFS(tok); root != "" {
+			return root
+		}
+	}
+	if parsed.homeFlag != "" {
+		return ""
+	}
+	if wd, err := os.Getwd(); err == nil && wd != "" {
+		return resolveGitRepoRootPureFS(wd)
+	}
+	return ""
 }
 
 type exitError struct {
@@ -82,13 +289,13 @@ func (e *exitError) Unwrap() error {
 // NewRootCommand builds the root Cobra command with all registered subcommands.
 func (a *App) NewRootCommand() *cobra.Command {
 	root := &cobra.Command{
-		Use:           "stewardkit",
+		Use:           "maldrek",
 		Short:         "Multi-harness workflow orchestration, sweep, and test-parity toolkit.",
 		Version:       version.Version,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.SetVersionTemplate("stewardkit {{.Version}}\n")
+	root.SetVersionTemplate("maldrek {{.Version}}\n")
 	root.SetIn(a.stdinReader())
 	root.SetOut(a.Stdout)
 	root.SetErr(a.Stderr)

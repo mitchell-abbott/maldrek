@@ -15,7 +15,7 @@ package prescreens
 import (
 	"fmt"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
 )
 
 // Canonical prescreen finding categories.

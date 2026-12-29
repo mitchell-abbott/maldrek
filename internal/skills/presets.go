@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/perfspecs"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/perfspecs"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 // CoordinatorEscalationSignals captures deterministic complexity signals that
@@ -101,21 +101,16 @@ func ParseStrictHarnessFilter(rawValues []string) ([]string, error) {
 }
 
 // ResolveHarnessFilter resolves an optional harness filter from explicit CLI
-// flags (when explicitSet is true) or the STEWARDKIT_HARNESS environment
-// variable. Unset/empty STEWARDKIT_HARNESS returns (nil, nil) meaning all
+// flags (when explicitSet is true) or the MALDREK_HARNESS environment
+// variable (falling back to STEWARDKIT_HARNESS). Unset/empty returns (nil, nil) meaning all
 // configured non-empty harnesses are included; explicit blank/unknown tokens
-// or non-empty invalid STEWARDKIT_HARNESS values (e.g. ",,,", "unknown") fail
+// or non-empty invalid values (e.g. ",,,", "unknown") fail
 // closed against internal/harnesses.
 func ResolveHarnessFilter(explicit []string, explicitSet bool, env map[string]string) ([]string, error) {
 	if explicitSet || len(explicit) > 0 {
 		return ParseStrictHarnessFilter(explicit)
 	}
-	var envVal string
-	if env != nil {
-		envVal = env["STEWARDKIT_HARNESS"]
-	} else {
-		envVal = os.Getenv("STEWARDKIT_HARNESS")
-	}
+	envVal, _ := config.LookupEnv("MALDREK_HARNESS", env)
 	if envVal == "" {
 		return nil, nil
 	}
@@ -269,7 +264,7 @@ func buildValidatedCoordinatorMatch(
 	cleanMeta := sanitizeTailoredMeta(meta)
 	name := strings.TrimSpace(cleanMeta.Name)
 	if name == "" {
-		name = "stewardkit-tailored-coordinator"
+		name = "maldrek-tailored-coordinator"
 	}
 	dm := DomainSkillMatch{
 		Domain:  "coordinator",
@@ -869,7 +864,7 @@ var canonicalSwarmPresets = []SwarmPreset{
 		Domains: []string{"coordinator", "product-owner", "ux-designer", "architect", "accessibility", "testing", "verifier"},
 		ExecutionNotes: []string{
 			"Compose with `--domain <stack>` (e.g., `frontend`, `systems-cli`, `backend`) for target implementation stacks.",
-			"Auto-appends `git-workflow` when delegating (`orchestration_mode != \"single-agent\"`) and runs a frozen `steward-sweep` before delivery.",
+			"Auto-appends `git-workflow` when delegating (`orchestration_mode != \"single-agent\"`) and runs a frozen `maldrek-sweep` before delivery.",
 		},
 		SingleAgentNotes: "Omit `git-workflow` delegation under `single-agent`; execute design, implementation, testing, and isolated clean-diff verification sequentially.",
 	},
@@ -952,7 +947,7 @@ var canonicalSwarmPresets = []SwarmPreset{
 		ExecutionNotes: []string{
 			"Strictly opt-in (never auto-triggered on routine PRs). Spawn 2 competing implementers on separate `workspace: \"share\"` working copies (optionally pinned to different vendors/models from `tier_map` or 2 competing designs from `architect`).",
 			"`verifier` and `triage` evaluate both candidates strictly on objective proof (passing tests, invariants, diff clarity).",
-			"`git-workflow` (`workspace: \"inherit\"`) lands ONLY the winning candidate onto the feature branch, `kill`s both `share` workers (discarding the loser cleanly), and runs a full frozen `steward-sweep` before delivery.",
+			"`git-workflow` (`workspace: \"inherit\"`) lands ONLY the winning candidate onto the feature branch, `kill`s both `share` workers (discarding the loser cleanly), and runs a full frozen `maldrek-sweep` before delivery.",
 		},
 		SingleAgentNotes: "Degrades cleanly to sequential A/B design/prototype comparison under `single-agent`: evaluate Option A and Option B sequentially on objective proof without fabricating parallel workers, omit `git-workflow` delegation, and run an isolated clean-diff review before delivery.",
 	},
@@ -1274,7 +1269,7 @@ type ListBlueprintsOptions struct {
 // `role`|`stack`|`sdlc`) along with live 5-state repository resolution status
 // (`repo` | `installed` | `cache` | `invalid` | `blueprint_only`).
 // Fails closed on unknown kind, nonexistent repository directory, and ModeExcluded.
-// In Global Mode, strictly never reads `.stewardkit/specialists/`.
+// In Global Mode, strictly never reads `.maldrek/specialists/` or `.stewardkit/specialists/`.
 func ListBlueprints(ctx context.Context, opts ListBlueprintsOptions) (BlueprintsListResult, error) {
 	if ctx == nil {
 		ctx = context.Background()

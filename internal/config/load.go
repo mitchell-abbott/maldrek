@@ -13,12 +13,12 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 // LoadOptions configures how configuration layers are resolved.
-// Zero value enables both local (.stewardkit.local.toml) and user (~/.config/stewardkit/config.toml) layers.
+// Zero value enables both local (.maldrek.local.toml) and user (~/.config/maldrek/config.toml) layers.
 type LoadOptions struct {
 	DisableLocal bool
 	DisableUser  bool
@@ -89,20 +89,20 @@ func expectTable(
 	}
 	tbl, ok := raw.(map[string]any)
 	if !ok {
-		return nil, newConfigError("[stewardkit.%s] in %s must be a table", key, cfgFile)
+		return nil, newConfigError("[maldrek.%s] in %s must be a table", key, cfgFile)
 	}
 	unknown := sortedUnknownKeys(tbl, allowed)
 	if len(unknown) > 0 {
 		if allowUnknown {
 			if warnings != nil {
 				*warnings = append(*warnings, fmt.Sprintf(
-					"%s: ignoring unknown [stewardkit.%s] key(s) for schema_version %d: %s",
+					"%s: ignoring unknown [maldrek.%s] key(s) for schema_version %d: %s",
 					cfgFile, key, schemaVersion, strings.Join(unknown, ", "),
 				))
 			}
 		} else {
 			return nil, newConfigError(
-				"unknown [stewardkit.%s] key(s) in %s: %s",
+				"unknown [maldrek.%s] key(s) in %s: %s",
 				key, cfgFile, strings.Join(unknown, ", "),
 			)
 		}
@@ -436,7 +436,7 @@ func validateAndCollectUserSection(
 func parseSchemaHeaderAndRootKeys(data map[string]any, cfgFile string) (int, bool, []string, error) {
 	var err error
 	schemaVersion := CurrentSchemaVersion
-	if wkCand, ok := data["stewardkit"].(map[string]any); ok {
+	if wkCand, ok := data["maldrek"].(map[string]any); ok {
 		if rawSV, hasSV := wkCand["schema_version"]; hasSV {
 			schemaVersion, err = parseSchemaVersion(rawSV)
 			if err != nil {
@@ -448,7 +448,7 @@ func parseSchemaHeaderAndRootKeys(data map[string]any, cfgFile string) (int, boo
 	warnings := []string{}
 	if isNewerSchema {
 		warnings = append(warnings, fmt.Sprintf(
-			"%s: schema_version = %d is newer than supported version %d; unknown keys/tables will be ignored (upgrade stewardkit to use newer features)",
+			"%s: schema_version = %d is newer than supported version %d; unknown keys/tables will be ignored (upgrade maldrek to use newer features)",
 			cfgFile, schemaVersion, CurrentSchemaVersion,
 		))
 	}
@@ -462,7 +462,7 @@ func parseSchemaHeaderAndRootKeys(data map[string]any, cfgFile string) (int, boo
 			))
 		} else {
 			return 0, false, nil, newConfigError(
-				"unknown top-level key(s) in %s: %s (all settings live under [stewardkit])",
+				"unknown top-level key(s) in %s: %s (all settings live under [maldrek])",
 				cfgFile, strings.Join(unknownRoot, ", "),
 			)
 		}
@@ -485,10 +485,10 @@ func expectUserTable(
 	}
 	m, isMap := raw.(map[string]any)
 	if !isMap {
-		return nil, newConfigError("[stewardkit.%s] in %s must be a table", key, cfgFile)
+		return nil, newConfigError("[maldrek.%s] in %s must be a table", key, cfgFile)
 	}
 	if err := checkUserTableKeys(
-		m, fmt.Sprintf("[stewardkit.%s]", key), allowed, repoOnly,
+		m, fmt.Sprintf("[maldrek.%s]", key), allowed, repoOnly,
 		cfgFile, isNewerSchema, warnings, schemaVersion,
 	); err != nil {
 		return nil, err
@@ -509,7 +509,7 @@ func extractLocalTableOverrides(
 	}
 	m, isMap := raw.(map[string]any)
 	if !isMap {
-		return nil, newConfigError("[stewardkit.%s] in %s must be a table", tableName, localFile)
+		return nil, newConfigError("[maldrek.%s] in %s must be a table", tableName, localFile)
 	}
 	locked := sortedMatchingKeys(m, lockedKeys)
 	if len(locked) > 0 {
@@ -525,7 +525,7 @@ func extractLocalTableOverrides(
 	unknown := sortedUnknownKeys(m, allKeys)
 	if len(unknown) > 0 {
 		return nil, newConfigError(
-			"unknown [stewardkit.%s] key(s) in %s: %s",
+			"unknown [maldrek.%s] key(s) in %s: %s",
 			tableName, localFile, strings.Join(unknown, ", "),
 		)
 	}
@@ -699,7 +699,7 @@ func detectMaskedUserConfigWarning(opts ResolveOptions) string {
 		return ""
 	}
 	return fmt.Sprintf(
-		"user_config_masked: XDG_CONFIG_HOME (%s) points to a temporary directory containing no stewardkit/%s while HOME is set; personal settings such as specialists.tier_map may be hidden",
+		"user_config_masked: XDG_CONFIG_HOME (%s) points to a temporary directory containing no maldrek/%s while HOME is set; personal settings such as specialists.tier_map may be hidden",
 		prescreens.RedactSecretsInText(base),
 		UserConfigFilename,
 	)
@@ -1051,7 +1051,7 @@ func parseUserConfigTOMLMap(data map[string]any, ucFile string) (*UserConfig, er
 		return nil, err
 	}
 
-	rawWK, hasWK := data["stewardkit"]
+	rawWK, hasWK := data["maldrek"]
 	if !hasWK {
 		return &UserConfig{
 			Path:           ucFile,
@@ -1072,10 +1072,10 @@ func parseUserConfigTOMLMap(data map[string]any, ucFile string) (*UserConfig, er
 
 	wk, ok := rawWK.(map[string]any)
 	if !ok {
-		return nil, newConfigError("[stewardkit] in %s must be a table", ucFile)
+		return nil, newConfigError("[maldrek] in %s must be a table", ucFile)
 	}
 	if err := checkUserTableKeys(
-		wk, "[stewardkit]", UserAllowedStewardkitKeys, userRepoOnlyStewardkitKeys,
+		wk, "[maldrek]", UserAllowedMaldrekKeys, userRepoOnlyStewardkitKeys,
 		ucFile, isNewerSchema, &warnings, schemaVersion,
 	); err != nil {
 		return nil, err
@@ -1192,6 +1192,14 @@ func loadLocalOverrideTables(localFile string) (localOverrideTables, error) {
 		return localOverrideTables{}, wrapConfigError(err, "unable to read %s: %v", localFile, err)
 	}
 
+	if filepath.Base(rawLocal) == LegacyLocalConfigFilename {
+		var rErr error
+		rawText, _, rErr = RewriteLegacyTOMLHeaders(rawText, false)
+		if rErr != nil {
+			return localOverrideTables{}, rErr
+		}
+	}
+
 	data, err := decodeTOMLMap(rawText, localFile)
 	if err != nil {
 		return localOverrideTables{}, err
@@ -1200,24 +1208,24 @@ func loadLocalOverrideTables(localFile string) (localOverrideTables, error) {
 	unknownRoot := sortedUnknownKeys(data, rootKeys)
 	if len(unknownRoot) > 0 {
 		return localOverrideTables{}, newConfigError(
-			"unknown top-level key(s) in %s: %s (all settings live under [stewardkit])",
+			"unknown top-level key(s) in %s: %s (all settings live under [maldrek])",
 			localFile, strings.Join(unknownRoot, ", "),
 		)
 	}
-	rawWK, hasWK := data["stewardkit"]
+	rawWK, hasWK := data["maldrek"]
 	if !hasWK {
 		return emptyLocalOverrideTables(), nil
 	}
 	wk, ok := rawWK.(map[string]any)
 	if !ok {
-		return localOverrideTables{}, newConfigError("[stewardkit] in %s must be a table", localFile)
+		return localOverrideTables{}, newConfigError("[maldrek] in %s must be a table", localFile)
 	}
 
 	lockedTables := sortedMatchingKeys(wk, localLockedTables)
 	if len(lockedTables) > 0 {
 		labels := make([]string, len(lockedTables))
 		for i, t := range lockedTables {
-			labels[i] = fmt.Sprintf("[stewardkit.%s]", t)
+			labels[i] = fmt.Sprintf("[maldrek.%s]", t)
 		}
 		return localOverrideTables{}, newConfigError(
 			"%s in %s is locked to shared %s and cannot be overridden locally",
@@ -1228,7 +1236,7 @@ func loadLocalOverrideTables(localFile string) (localOverrideTables, error) {
 	lockedWK := sortedMatchingKeys(wk, localLockedStewardkitKeys)
 	if len(lockedWK) > 0 {
 		return localOverrideTables{}, newConfigError(
-			"[stewardkit] key(s) %s in %s are locked to shared %s and cannot be overridden locally",
+			"[maldrek] key(s) %s in %s are locked to shared %s and cannot be overridden locally",
 			strings.Join(lockedWK, ", "), localFile, ConfigFilename,
 		)
 	}
@@ -1236,7 +1244,7 @@ func loadLocalOverrideTables(localFile string) (localOverrideTables, error) {
 	unknownWK := sortedUnknownKeys(wk, stewardkitKeys)
 	if len(unknownWK) > 0 {
 		return localOverrideTables{}, newConfigError(
-			"unknown [stewardkit] key(s) in %s: %s",
+			"unknown [maldrek] key(s) in %s: %s",
 			localFile, strings.Join(unknownWK, ", "),
 		)
 	}
@@ -1265,7 +1273,7 @@ func loadLocalOverrideTables(localFile string) (localOverrideTables, error) {
 	}
 
 	for k, v := range wk {
-		if LocalAllowedStewardkitKeys[k] {
+		if LocalAllowedMaldrekKeys[k] {
 			out.wk[k] = v
 		}
 	}
@@ -1433,13 +1441,29 @@ func applyLocalOverrides(baseCfg *Config, localFile string) (*Config, error) {
 	return &merged, nil
 }
 
-// ValidateLocalConfig validates .stewardkit.local.toml (if present) and returns active override keys.
+func resolveLocalConfigPath(dir string) string {
+	localFile := filepath.Join(dir, LocalConfigFilename)
+	if _, err := os.Lstat(localFile); errors.Is(err, os.ErrNotExist) {
+		legacyLocal := filepath.Join(dir, LegacyLocalConfigFilename)
+		if _, legErr := os.Lstat(legacyLocal); legErr == nil {
+			return legacyLocal
+		}
+	}
+	return localFile
+}
+
+// ValidateLocalConfig validates .maldrek.local.toml (falling back to
+// .stewardkit.local.toml if present) and returns active override keys.
 func ValidateLocalConfig(pathOrRepo string) ([]string, error) {
 	base, err := DefaultConfigForProfile("standard")
 	if err != nil {
 		return nil, err
 	}
-	merged, err := applyLocalOverrides(base, LocalConfigPathFor(pathOrRepo))
+	localFile := LocalConfigPathFor(pathOrRepo)
+	if !isExplicitTOMLPath(pathOrRepo) {
+		localFile = resolveLocalConfigPath(pathOrRepo)
+	}
+	merged, err := applyLocalOverrides(base, localFile)
 	if err != nil {
 		return nil, err
 	}
@@ -1896,7 +1920,7 @@ func resolveGlobalConfig(ctx context.Context, repoDir string, opts LoadOptions) 
 		return &ResolvedConfig{Config: baseCfg, Sources: sources, GitContext: gitCtx}, nil
 	}
 
-	merged, err := applyLocalOverrides(baseCfg, filepath.Join(repoDir, LocalConfigFilename))
+	merged, err := applyLocalOverrides(baseCfg, resolveLocalConfigPath(repoDir))
 	if err != nil {
 		return nil, err
 	}
@@ -1916,6 +1940,8 @@ func ResolveWithSources(ctx context.Context, pathOrRepo string, opts LoadOptions
 
 	var cfgFile string
 	var rawText string
+	var legacyConfigActive bool
+	var legacyConfigPath string
 	if isExplicitTOMLPath(rawIn) {
 		rawCfg := ConfigPathFor(rawIn)
 		rawParent := filepath.Dir(rawCfg)
@@ -1945,6 +1971,15 @@ func ResolveWithSources(ctx context.Context, pathOrRepo string, opts LoadOptions
 			}
 			return nil, wrapConfigError(err, "unable to read %s: %v", cfgFile, err)
 		}
+		if relName == LegacyConfigFilename {
+			var rErr error
+			rawText, _, rErr = RewriteLegacyTOMLHeaders(rawText, false)
+			if rErr != nil {
+				return nil, rErr
+			}
+			legacyConfigActive = true
+			legacyConfigPath = LegacyConfigFilename
+		}
 	} else {
 		repoDir, resolveErr := fsutil.ResolveExistingPrefix(rawIn)
 		if resolveErr != nil {
@@ -1965,15 +2000,38 @@ func ResolveWithSources(ctx context.Context, pathOrRepo string, opts LoadOptions
 				if _, lerr := os.Lstat(cfgFile); lerr == nil {
 					return nil, wrapConfigError(err, "dangling symlink config: %s", cfgFile)
 				}
-				return resolveGlobalConfig(ctx, repoDir, opts)
-			}
-			if errors.Is(err, fsutil.ErrNotRegularFile) {
+				legacyFile := filepath.Join(repoDir, LegacyConfigFilename)
+				legacyRaw, legacyErr := fsutil.ReadRegularUTF8InRoot(repoDir, LegacyConfigFilename, MaxConfigBytes)
+				if legacyErr != nil {
+					if errors.Is(legacyErr, os.ErrNotExist) {
+						if _, lerr := os.Lstat(legacyFile); lerr == nil {
+							return nil, wrapConfigError(legacyErr, "dangling symlink config: %s", legacyFile)
+						}
+						return resolveGlobalConfig(ctx, repoDir, opts)
+					}
+					if errors.Is(legacyErr, fsutil.ErrNotRegularFile) {
+						return resolveGlobalConfig(ctx, repoDir, opts)
+					}
+					if errors.Is(legacyErr, fsutil.ErrSymlinkOrJunction) || errors.Is(legacyErr, fsutil.ErrPathEscapesRoot) {
+						return nil, wrapConfigError(legacyErr, "%v", legacyErr)
+					}
+					return nil, wrapConfigError(legacyErr, "unable to read %s: %v", legacyFile, legacyErr)
+				}
+				var rErr error
+				rawText, _, rErr = RewriteLegacyTOMLHeaders(legacyRaw, false)
+				if rErr != nil {
+					return nil, rErr
+				}
+				cfgFile = legacyFile
+				legacyConfigActive = true
+				legacyConfigPath = LegacyConfigFilename
+			} else if errors.Is(err, fsutil.ErrNotRegularFile) {
 				return nil, newConfigError("config file not found: %s", cfgFile)
-			}
-			if errors.Is(err, fsutil.ErrSymlinkOrJunction) || errors.Is(err, fsutil.ErrPathEscapesRoot) {
+			} else if errors.Is(err, fsutil.ErrSymlinkOrJunction) || errors.Is(err, fsutil.ErrPathEscapesRoot) {
 				return nil, wrapConfigError(err, "%v", err)
+			} else {
+				return nil, wrapConfigError(err, "unable to read %s: %v", cfgFile, err)
 			}
-			return nil, wrapConfigError(err, "unable to read %s: %v", cfgFile, err)
 		}
 	}
 	// Layer 2 (Project Mode): optional user-level fallbacks for ONLY the 47 personal/workflow/model allowlisted keys.
@@ -1990,25 +2048,65 @@ func ResolveWithSources(ctx context.Context, pathOrRepo string, opts LoadOptions
 	if err != nil {
 		return nil, err
 	}
+	if legacyConfigActive {
+		sharedCfg.LegacyConfigActive = true
+		sharedCfg.LegacyConfigPath = legacyConfigPath
+		sharedCfg.ConfigWarnings = append(sharedCfg.ConfigWarnings, fmt.Sprintf(
+			"legacy config %s loaded read-only; run `maldrek sync` to migrate to %s",
+			LegacyConfigFilename, ConfigFilename,
+		))
+	}
 	if len(userDiagWarnings) > 0 {
 		sharedCfg.ConfigWarnings = append(sharedCfg.ConfigWarnings, userDiagWarnings...)
 	}
+
+	configDir := filepath.Dir(cfgFile)
+	applyLegacySpecialistsFallback(sharedCfg, configDir)
 
 	if opts.DisableLocal {
 		return &ResolvedConfig{Config: sharedCfg, Sources: sources}, nil
 	}
 
-	merged, err := applyLocalOverrides(sharedCfg, filepath.Join(filepath.Dir(cfgFile), LocalConfigFilename))
+	localFile := resolveLocalConfigPath(configDir)
+	merged, err := applyLocalOverrides(sharedCfg, localFile)
 	if err != nil {
 		return nil, err
 	}
+	applyLegacySpecialistsFallback(merged, configDir)
 	for _, key := range merged.LocalOverrides {
 		sources[key] = "local"
 	}
 	return &ResolvedConfig{Config: merged, Sources: sources}, nil
 }
 
-// ParseProjectConfigTOML decodes and validates a Project Mode .stewardkit.toml
+func applyLegacySpecialistsFallback(cfg *Config, repoDir string) {
+	if cfg == nil || cfg.Specialists.Storage != "repo" {
+		return
+	}
+	cleanDir := filepath.ToSlash(filepath.Clean(cfg.Specialists.RepoDir))
+	legacyDir := filepath.Join(repoDir, filepath.FromSlash(LegacySpecialistsRepoDir))
+	if cleanDir == LegacySpecialistsRepoDir {
+		info, err := os.Lstat(legacyDir)
+		if err == nil && !fsutil.IsInfoSymlinkOrJunction(info) && info.IsDir() {
+			cfg.LegacySpecialistsActive = true
+		}
+		return
+	}
+	if cleanDir != DefaultSpecialistsRepoDir {
+		return
+	}
+	if _, err := os.Lstat(filepath.Join(repoDir, filepath.FromSlash(DefaultSpecialistsRepoDir))); err == nil {
+		return
+	}
+	info, err := os.Lstat(legacyDir)
+	if err != nil || fsutil.IsInfoSymlinkOrJunction(info) || !info.IsDir() {
+		return
+	}
+	cfg.Specialists.RepoDir = LegacySpecialistsRepoDir
+	cfg.LegacySpecialistsActive = true
+}
+
+// ParseProjectConfigTOML decodes and validates a Project Mode .maldrek.toml
 // string in memory without reading local or user override layers.
 func ParseProjectConfigTOML(rawText, cfgFile string) (*Config, error) {
 	if cfgFile == "" {
@@ -2159,24 +2257,24 @@ func extractProjectRawTables(
 	isNewerSchema bool,
 	warnings *[]string,
 ) (projectRawTables, string, error) {
-	rawWK, hasWK := data["stewardkit"]
+	rawWK, hasWK := data["maldrek"]
 	if !hasWK {
-		return projectRawTables{}, "", newConfigError("missing required [stewardkit] table in %s", cfgFile)
+		return projectRawTables{}, "", newConfigError("missing required [maldrek] table in %s", cfgFile)
 	}
 	wk, ok := rawWK.(map[string]any)
 	if !ok {
-		return projectRawTables{}, "", newConfigError("[stewardkit] in %s must be a table", cfgFile)
+		return projectRawTables{}, "", newConfigError("[maldrek] in %s must be a table", cfgFile)
 	}
 	unknownWK := sortedUnknownKeys(wk, stewardkitKeys)
 	if len(unknownWK) > 0 {
 		if isNewerSchema {
 			*warnings = append(*warnings, fmt.Sprintf(
-				"%s: ignoring unknown [stewardkit] key(s) for schema_version %d: %s",
+				"%s: ignoring unknown [maldrek] key(s) for schema_version %d: %s",
 				cfgFile, schemaVersion, strings.Join(unknownWK, ", "),
 			))
 		} else {
 			return projectRawTables{}, "", newConfigError(
-				"unknown [stewardkit] key(s) in %s: %s",
+				"unknown [maldrek] key(s) in %s: %s",
 				cfgFile, strings.Join(unknownWK, ", "),
 			)
 		}
@@ -2191,12 +2289,12 @@ func extractProjectRawTables(
 		}
 	}
 
-	// Fail closed unconditionally if personal/local-only tier_map or allow_agent_allow_once is placed in shared .stewardkit.toml.
+	// Fail closed unconditionally if personal/local-only tier_map or allow_agent_allow_once is placed in shared .maldrek.toml.
 	if rawSpec, hasSpec := wk["specialists"]; hasSpec {
 		if specTbl, ok := rawSpec.(map[string]any); ok {
 			if _, hasTierMap := specTbl["tier_map"]; hasTierMap {
 				return projectRawTables{}, "", newConfigError(
-					"specialists.tier_map in %s is personal/local-only and cannot be set in shared %s (configure it in ~/.config/stewardkit/config.toml or gitignored %s)",
+					"specialists.tier_map in %s is personal/local-only and cannot be set in shared %s (configure it in ~/.config/maldrek/config.toml or gitignored %s)",
 					cfgFile, ConfigFilename, LocalConfigFilename,
 				)
 			}
@@ -2206,7 +2304,7 @@ func extractProjectRawTables(
 		if hygTbl, ok := rawHyg.(map[string]any); ok {
 			if _, hasAllowOnce := hygTbl["allow_agent_allow_once"]; hasAllowOnce {
 				return projectRawTables{}, "", newConfigError(
-					"hygiene.allow_agent_allow_once in %s is personal/local-only and cannot be set in shared %s (configure it in ~/.config/stewardkit/config.toml or gitignored %s)",
+					"hygiene.allow_agent_allow_once in %s is personal/local-only and cannot be set in shared %s (configure it in ~/.config/maldrek/config.toml or gitignored %s)",
 					cfgFile, ConfigFilename, LocalConfigFilename,
 				)
 			}
@@ -2746,28 +2844,44 @@ func Load(ctx context.Context, pathOrRepo string, opts LoadOptions) (*Config, er
 }
 
 // CollectHarnessesBackfillWarning returns a deprecation/migration warning if a Project Mode
-// .stewardkit.toml specifies an explicit historical or full default harnesses list instead of "all".
+// .maldrek.toml (or legacy .stewardkit.toml) specifies an explicit historical or full default
+// harnesses list instead of "all".
 func CollectHarnessesBackfillWarning(repoRoot string, cfg *Config) []string {
 	if cfg == nil || cfg.Mode != ModeProject {
 		return nil
 	}
+	label := ConfigFilename
 	rawText, err := fsutil.ReadRegularUTF8InRoot(repoRoot, ConfigFilename, MaxConfigBytes)
 	if err != nil {
-		return nil
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		label = LegacyConfigFilename
+		rawText, err = fsutil.ReadRegularUTF8InRoot(repoRoot, LegacyConfigFilename, MaxConfigBytes)
+		if err != nil {
+			return nil
+		}
+		rawText, _, err = RewriteLegacyTOMLHeaders(rawText, false)
+		if err != nil {
+			return nil
+		}
 	}
-	data, err := decodeTOMLMap(rawText, ConfigFilename)
+	data, err := decodeTOMLMap(rawText, label)
 	if err != nil {
 		return nil
 	}
-	wk, ok := data["stewardkit"].(map[string]any)
+	wk, ok := data["maldrek"].(map[string]any)
 	if !ok {
 		return nil
 	}
 	if IsLegacyDefaultHarnesses(wk["harnesses"]) {
 		return []string{
-			"harnesses in .stewardkit.toml uses an explicit default list — run " +
-				"`stewardkit sync --backfill-harnesses` (or set `harnesses = \"all\"`) " +
-				"to pick up newly supported harnesses automatically",
+			fmt.Sprintf(
+				"harnesses in %s uses an explicit default list — run "+
+					"`maldrek sync --backfill-harnesses` (or set `harnesses = \"all\"`) "+
+					"to pick up newly supported harnesses automatically",
+				label,
+			),
 		}
 	}
 	return nil

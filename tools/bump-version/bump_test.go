@@ -14,8 +14,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
 )
 
 type fixtureOpts struct {
@@ -62,33 +62,33 @@ package version
 var Version = "%s"
 
 func Formatted() string {
-	return "stewardkit " + Version
+	return "maldrek " + Version
 }
 `, opts.version))
 
 	write(pluginRel, fmt.Sprintf(`{
-  "name": "stewardkit",
-  "displayName": "StewardKit",
+  "name": "maldrek",
+  "displayName": "Maldrek",
   "version": "%s"
 }
 `, opts.version))
 
 	write(claudePluginRel, fmt.Sprintf(`{
-  "name": "stewardkit",
+  "name": "maldrek",
   "version": "%s",
   "skills": "./skills"
 }
 `, opts.version))
 
 	pluginsBlock := fmt.Sprintf(`    {
-      "name": "stewardkit",
+      "name": "maldrek",
       "source": "./",
       "version": "%s"
     }`, opts.version)
 	if opts.extraMarketplacePlugin {
 		pluginsBlock += fmt.Sprintf(`,
     {
-      "name": "stewardkit-extra",
+      "name": "maldrek-extra",
       "source": "./extra",
       "version": "%s"
     }`, opts.version)
@@ -98,7 +98,7 @@ func Formatted() string {
 		topVerLine = fmt.Sprintf("  \"version\": \"%s\",\n", opts.version)
 	}
 	write(claudeMarketplaceRel, fmt.Sprintf(`{
-  "name": "stewardkit",
+  "name": "maldrek",
 %s  "metadata": {
     "description": "Synthetic",
     "version": "%s"
@@ -109,14 +109,14 @@ func Formatted() string {
 }
 `, topVerLine, opts.version, pluginsBlock))
 
-	write(readmeRel, fmt.Sprintf(`# StewardKit
+	write(readmeRel, fmt.Sprintf(`# Maldrek
 
 `+"```yaml"+`
 repos:
-  - repo: https://github.com/mitchell-abbott/stewardkit
+  - repo: https://github.com/mitchell-abbott/maldrek
     rev: v%s
     hooks:
-      - id: stewardkit-doctor
+      - id: maldrek-doctor
 `+"```"+`
 `, opts.version))
 
@@ -167,7 +167,7 @@ func readString(t *testing.T, repo, rel string) string {
 
 func writeFixtureSpecialist(t *testing.T, repo, domain, lfContent string, crlf bool) string {
 	t.Helper()
-	rel := fmt.Sprintf(".stewardkit/specialists/%s/SKILL.md", domain)
+	rel := fmt.Sprintf(".maldrek/specialists/%s/SKILL.md", domain)
 	target := filepath.Join(repo, filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		t.Fatal(err)
@@ -184,7 +184,7 @@ func writeFixtureSpecialist(t *testing.T, repo, domain, lfContent string, crlf b
 
 func makeSpecialistSkillContent(domain, versionLine string) string {
 	return fmt.Sprintf(`---
-name: stewardkit-tailored-%s
+name: maldrek-tailored-%s
 description: "Synthetic tailored specialist"
 tailored: true
 domain: %s
@@ -197,7 +197,7 @@ generated_at: "2026-12-18T02:43:00Z"
 # %s Specialist
 
 Example prose mentioning frontmatter syntax that must remain untouched:
-stewardkit_version: "1.2.3"
+maldrek_version: "1.2.3"
 `, domain, domain, versionLine, domain)
 }
 
@@ -328,9 +328,9 @@ func TestBumpPatchUpdatesFilesAndKeepsSecurityMinorValid(t *testing.T) {
 			unreleasedNotes: "### Added\n\n- Specialist sync test.\n",
 		})
 		backendRel := writeFixtureSpecialist(t, specRepo, "backend",
-			makeSpecialistSkillContent("backend", `stewardkit_version: "1.2.3" # pinned`), false)
+			makeSpecialistSkillContent("backend", `maldrek_version: "1.2.3" # pinned`), false)
 		secAuditRel := writeFixtureSpecialist(t, specRepo, "security-audit",
-			makeSpecialistSkillContent("security-audit", `stewardkit_version: '1.2.3'`), false)
+			makeSpecialistSkillContent("security-audit", `maldrek_version: '1.2.3'`), false)
 
 		// Dry-run first to confirm deterministic BumpManifestSHA256 matches actual bump.
 		var dryOut, dryErr bytes.Buffer
@@ -362,7 +362,7 @@ func TestBumpPatchUpdatesFilesAndKeepsSecurityMinorValid(t *testing.T) {
 		}
 
 		backendAfter := readString(t, specRepo, backendRel)
-		if !strings.Contains(backendAfter, "\nstewardkit_version: \"1.2.4\" # pinned\n") {
+		if !strings.Contains(backendAfter, "\nmaldrek_version: \"1.2.4\" # pinned\n") {
 			t.Errorf("backend specialist frontmatter version/comment not updated cleanly:\n%s", backendAfter)
 		}
 		if !strings.Contains(backendAfter, "\ngenerated_at: \"2026-12-18T02:43:00Z\"\n") ||
@@ -370,15 +370,15 @@ func TestBumpPatchUpdatesFilesAndKeepsSecurityMinorValid(t *testing.T) {
 			!strings.Contains(backendAfter, "\nrules_hash: \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"\n") {
 			t.Errorf("backend specialist metadata hashes/timestamp were altered:\n%s", backendAfter)
 		}
-		if !strings.Contains(backendAfter, "Example prose mentioning frontmatter syntax that must remain untouched:\nstewardkit_version: \"1.2.3\"\n") {
-			t.Errorf("backend specialist body prose mentioning stewardkit_version was modified:\n%s", backendAfter)
+		if !strings.Contains(backendAfter, "Example prose mentioning frontmatter syntax that must remain untouched:\nmaldrek_version: \"1.2.3\"\n") {
+			t.Errorf("backend specialist body prose mentioning maldrek_version was modified:\n%s", backendAfter)
 		}
 
 		secAuditAfter := readString(t, specRepo, secAuditRel)
-		if !strings.Contains(secAuditAfter, "\nstewardkit_version: \"1.2.4\"\n") {
+		if !strings.Contains(secAuditAfter, "\nmaldrek_version: \"1.2.4\"\n") {
 			t.Errorf("security-audit specialist single-quoted version not normalized to double-quoted 1.2.4:\n%s", secAuditAfter)
 		}
-		if !strings.Contains(secAuditAfter, "Example prose mentioning frontmatter syntax that must remain untouched:\nstewardkit_version: \"1.2.3\"\n") {
+		if !strings.Contains(secAuditAfter, "Example prose mentioning frontmatter syntax that must remain untouched:\nmaldrek_version: \"1.2.3\"\n") {
 			t.Errorf("security-audit specialist body prose was modified:\n%s", secAuditAfter)
 		}
 
@@ -393,8 +393,8 @@ func TestBumpPatchUpdatesFilesAndKeepsSecurityMinorValid(t *testing.T) {
 			version:         "1.2.3",
 			unreleasedNotes: "### Added\n\n- No specialists.\n",
 		})
-		// Create empty .stewardkit without specialists/ subdir to ensure graceful skip.
-		if err := os.MkdirAll(filepath.Join(noSpecRepo, ".stewardkit"), 0o755); err != nil {
+		// Create empty .maldrek without specialists/ subdir to ensure graceful skip.
+		if err := os.MkdirAll(filepath.Join(noSpecRepo, ".maldrek"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		var out, errBuf bytes.Buffer
@@ -406,7 +406,7 @@ func TestBumpPatchUpdatesFilesAndKeepsSecurityMinorValid(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, f := range res.UpdatedFiles {
-			if strings.HasPrefix(f, ".stewardkit/") {
+			if strings.HasPrefix(f, ".maldrek/") {
 				t.Errorf("unexpected specialist entry in UpdatedFiles: %v", res.UpdatedFiles)
 			}
 		}
@@ -661,9 +661,9 @@ func TestCheckPassesAndDetectsDriftAcrossAllManagedFiles(t *testing.T) {
 	t.Run("RepoSpecialistsCheckPassesAndDetectsDriftAndMalformedFrontmatter", func(t *testing.T) {
 		specRepo := makeFixtureRepo(t, fixtureOpts{version: "1.2.0"})
 		backendRel := writeFixtureSpecialist(t, specRepo, "backend",
-			makeSpecialistSkillContent("backend", `stewardkit_version: "1.2.0"`), false)
+			makeSpecialistSkillContent("backend", `maldrek_version: "1.2.0"`), false)
 		testingRel := writeFixtureSpecialist(t, specRepo, "testing",
-			makeSpecialistSkillContent("testing", `stewardkit_version: "1.2.0"`), false)
+			makeSpecialistSkillContent("testing", `maldrek_version: "1.2.0"`), false)
 
 		// 1. Passing --check --json reports all 9 files (7 static incl. CHANGELOG.md + 2 specialists).
 		var passOut, passErr bytes.Buffer
@@ -699,23 +699,23 @@ func TestCheckPassesAndDetectsDriftAcrossAllManagedFiles(t *testing.T) {
 		}{
 			{
 				name:    "version_drift",
-				content: makeSpecialistSkillContent("backend", `stewardkit_version: "1.1.0"`),
+				content: makeSpecialistSkillContent("backend", `maldrek_version: "1.1.0"`),
 			},
 			{
-				name:    "missing_stewardkit_version",
-				content: "---\nname: stewardkit-tailored-backend\ndomain: backend\n---\n\nstewardkit_version: \"1.2.0\"\n",
+				name:    "missing_maldrek_version",
+				content: "---\nname: maldrek-tailored-backend\ndomain: backend\n---\n\nmaldrek_version: \"1.2.0\"\n",
 			},
 			{
-				name:    "duplicate_stewardkit_version",
-				content: "---\nname: stewardkit-tailored-backend\nstewardkit_version: \"1.2.0\"\nstewardkit_version: \"1.2.0\"\n---\n\n# Body\n",
+				name:    "duplicate_maldrek_version",
+				content: "---\nname: maldrek-tailored-backend\nmaldrek_version: \"1.2.0\"\nmaldrek_version: \"1.2.0\"\n---\n\n# Body\n",
 			},
 			{
 				name:    "unterminated_frontmatter",
-				content: "---\nname: stewardkit-tailored-backend\nstewardkit_version: \"1.2.0\"\n# no closing delimiter\n",
+				content: "---\nname: maldrek-tailored-backend\nmaldrek_version: \"1.2.0\"\n# no closing delimiter\n",
 			},
 			{
 				name:    "missing_opening_frontmatter",
-				content: "# No frontmatter\nstewardkit_version: \"1.2.0\"\n",
+				content: "# No frontmatter\nmaldrek_version: \"1.2.0\"\n",
 			},
 		}
 
@@ -742,9 +742,9 @@ func TestCheckPassesAndDetectsDriftAcrossAllManagedFiles(t *testing.T) {
 			}
 		}
 
-		// 3. Structural errors in .stewardkit/specialists fail closed.
+		// 3. Structural errors in .maldrek/specialists fail closed.
 		// Missing SKILL.md under a domain directory.
-		emptyDomainDir := filepath.Join(specRepo, ".stewardkit", "specialists", "empty-domain")
+		emptyDomainDir := filepath.Join(specRepo, ".maldrek", "specialists", "empty-domain")
 		if err := os.MkdirAll(emptyDomainDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -755,20 +755,20 @@ func TestCheckPassesAndDetectsDriftAcrossAllManagedFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		// Unexpected non-directory file inside .stewardkit/specialists.
-		strayFile := filepath.Join(specRepo, ".stewardkit", "specialists", "stray.txt")
+		// Unexpected non-directory file inside .maldrek/specialists.
+		strayFile := filepath.Join(specRepo, ".maldrek", "specialists", "stray.txt")
 		if err := os.WriteFile(strayFile, []byte("oops"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if _, _, err := CheckVersions(specRepo); err == nil {
-			t.Errorf("expected CheckVersions to fail on stray non-directory file in .stewardkit/specialists")
+			t.Errorf("expected CheckVersions to fail on stray non-directory file in .maldrek/specialists")
 		}
 		if err := os.Remove(strayFile); err != nil {
 			t.Fatal(err)
 		}
 
-		// Invalid domain slug inside .stewardkit/specialists.
-		badSlugDir := filepath.Join(specRepo, ".stewardkit", "specialists", "Bad_Slug")
+		// Invalid domain slug inside .maldrek/specialists.
+		badSlugDir := filepath.Join(specRepo, ".maldrek", "specialists", "Bad_Slug")
 		if err := os.MkdirAll(badSlugDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -859,20 +859,20 @@ func TestCRLFLineEndingsPreservedAcrossAllFiles(t *testing.T) {
 			crlf:            true,
 		})
 		specRel := writeFixtureSpecialist(t, specRepo, "backend",
-			makeSpecialistSkillContent("backend", `stewardkit_version: "0.9.0"`), true)
+			makeSpecialistSkillContent("backend", `maldrek_version: "0.9.0"`), true)
 
 		var outSpec, errSpec bytes.Buffer
 		if rc := run([]string{"--repo", specRepo, "--bump", "minor", "--date", "2026-12-14"}, &outSpec, &errSpec); rc != 0 {
 			t.Fatalf("CRLF bump with specialist failed: %s", errSpec.String())
 		}
 		raw := readBytes(t, specRepo, specRel)
-		if !bytes.Contains(raw, []byte("\r\nstewardkit_version: \"0.10.0\"\r\n")) {
-			t.Errorf("%s did not preserve CRLF around updated stewardkit_version:\n%q", specRel, string(raw))
+		if !bytes.Contains(raw, []byte("\r\nmaldrek_version: \"0.10.0\"\r\n")) {
+			t.Errorf("%s did not preserve CRLF around updated maldrek_version:\n%q", specRel, string(raw))
 		}
 		if bytes.Contains(bytes.ReplaceAll(raw, []byte("\r\n"), nil), []byte("\n")) {
 			t.Errorf("%s contains bare LF after CRLF bump", specRel)
 		}
-		if !bytes.Contains(raw, []byte("stewardkit_version: \"1.2.3\"\r\n")) {
+		if !bytes.Contains(raw, []byte("maldrek_version: \"1.2.3\"\r\n")) {
 			t.Errorf("%s body prose altered or lost CRLF", specRel)
 		}
 	})
@@ -934,9 +934,9 @@ func TestAtomicPrevalidationAndRollbackOnMidWriteFailure(t *testing.T) {
 			unreleasedNotes: "### Added\n\n- Specialist rollback test.\n",
 		})
 		backendRel := writeFixtureSpecialist(t, repoC, "backend",
-			makeSpecialistSkillContent("backend", `stewardkit_version: "0.9.0"`), false)
+			makeSpecialistSkillContent("backend", `maldrek_version: "0.9.0"`), false)
 		testingRel := writeFixtureSpecialist(t, repoC, "testing",
-			makeSpecialistSkillContent("testing", `stewardkit_version: "0.9.0"`), false)
+			makeSpecialistSkillContent("testing", `maldrek_version: "0.9.0"`), false)
 
 		allPaths := append(append([]string(nil), AllManagedFiles...), backendRel, testingRel)
 		snaps := make(map[string][]byte, len(allPaths))
@@ -967,7 +967,7 @@ func TestAtomicPrevalidationAndRollbackOnMidWriteFailure(t *testing.T) {
 }
 
 func TestChangelogPreservesLeadingIndentationAndRejectsWhitespaceOnly(t *testing.T) {
-	indentedNotes := "    stewardkit doctor --json\n    stewardkit check-tests\n\n- Regular follow-up bullet.\n"
+	indentedNotes := "    maldrek doctor --json\n    maldrek check-tests\n\n- Regular follow-up bullet.\n"
 	repo := makeFixtureRepo(t, fixtureOpts{
 		version:         "0.9.0",
 		unreleasedNotes: indentedNotes,
@@ -983,7 +983,7 @@ func TestChangelogPreservesLeadingIndentationAndRejectsWhitespaceOnly(t *testing
 		t.Fatalf("bump failed: %s", errBuf.String())
 	}
 
-	wantBody := "    stewardkit doctor --json\n    stewardkit check-tests\n\n- Regular follow-up bullet."
+	wantBody := "    maldrek doctor --json\n    maldrek check-tests\n\n- Regular follow-up bullet."
 	gotNotes, err := ExtractReleaseNotes(repo, "0.9.1")
 	if err != nil {
 		t.Fatal(err)
@@ -1098,9 +1098,9 @@ func TestManifestHashMatchesBumpResultAndVerifyManifestHash(t *testing.T) {
 		unreleasedNotes: "### Added\n\n- Manifest hash parity test.\n",
 	})
 	backendRel := writeFixtureSpecialist(t, repo, "backend",
-		makeSpecialistSkillContent("backend", `stewardkit_version: "1.2.0"`), false)
+		makeSpecialistSkillContent("backend", `maldrek_version: "1.2.0"`), false)
 	secRel := writeFixtureSpecialist(t, repo, "security-audit",
-		makeSpecialistSkillContent("security-audit", `stewardkit_version: "1.2.0"`), false)
+		makeSpecialistSkillContent("security-audit", `maldrek_version: "1.2.0"`), false)
 
 	// Pre-bump --manifest-hash succeeds in both JSON and text modes.
 	var preJSONOut, preJSONErr bytes.Buffer
@@ -1294,7 +1294,7 @@ func TestVerifyOnlyManagedDirtyAndPorcelainParsing(t *testing.T) {
 		unreleasedNotes: "### Added\n\n- Dirty verification test.\n",
 	})
 	backendRel := writeFixtureSpecialist(t, repo, "backend",
-		makeSpecialistSkillContent("backend", `stewardkit_version: "1.2.0"`), false)
+		makeSpecialistSkillContent("backend", `maldrek_version: "1.2.0"`), false)
 	// Also commit an extra tracked non-managed file for rename/modification checks.
 	extraTracked := filepath.Join(repo, "notes.txt")
 	if err := os.WriteFile(extraTracked, []byte("tracked non-managed\n"), 0o644); err != nil {
@@ -1452,9 +1452,9 @@ func TestListManagedFilesSortedAndSymlinkChecked(t *testing.T) {
 
 	// With specialists added in unsorted order: deterministic sorted output in JSON and text.
 	repoSpec := makeFixtureRepo(t, fixtureOpts{version: "1.2.0"})
-	rTesting := writeFixtureSpecialist(t, repoSpec, "testing", makeSpecialistSkillContent("testing", `stewardkit_version: "1.2.0"`), false)
-	rBackend := writeFixtureSpecialist(t, repoSpec, "backend", makeSpecialistSkillContent("backend", `stewardkit_version: "1.2.0"`), false)
-	rSec := writeFixtureSpecialist(t, repoSpec, "security-audit", makeSpecialistSkillContent("security-audit", `stewardkit_version: "1.2.0"`), false)
+	rTesting := writeFixtureSpecialist(t, repoSpec, "testing", makeSpecialistSkillContent("testing", `maldrek_version: "1.2.0"`), false)
+	rBackend := writeFixtureSpecialist(t, repoSpec, "backend", makeSpecialistSkillContent("backend", `maldrek_version: "1.2.0"`), false)
+	rSec := writeFixtureSpecialist(t, repoSpec, "security-audit", makeSpecialistSkillContent("security-audit", `maldrek_version: "1.2.0"`), false)
 	wantWithSpec := append(append([]string(nil), AllManagedFiles...), rTesting, rBackend, rSec)
 	sort.Strings(wantWithSpec)
 

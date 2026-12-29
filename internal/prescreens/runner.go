@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/testparsers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testparsers"
 )
 
 const (
@@ -120,7 +120,7 @@ func RunStaticPrescreens(repoRoot string, opts Options) PrescreenReport {
 
 	normExempt := NormalizeExemptPatterns(opts.ExemptPatterns)
 
-	// Filter changed paths to non-exempt paths (never exempts .stewardkit*.toml).
+	// Filter changed paths to non-exempt paths (never exempts .maldrek*.toml or .stewardkit*.toml).
 	nonExemptPaths := make([]string, 0, len(opts.ChangedPaths))
 	seenPaths := make(map[string]bool, len(opts.ChangedPaths))
 	for _, p := range opts.ChangedPaths {

@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
 )
 
 // Strictly linear-time RE2 hunk header regex (zero backtracking).
@@ -245,14 +245,14 @@ func decodeGitCQuotedPath(raw string) (string, bool) {
 // ToRepoRel converts a git-toplevel-relative POSIX path to a repo_root-relative POSIX path.
 // When caseInsensitive is true, repoSubpath prefix matching uses Unicode case-folding
 // (strings.EqualFold) on full slash-delimited path segments (UTF-8 byte-length safe).
-// Mirrors Python `stewardkit._git_utils._to_repo_rel`.
+// Mirrors Python `maldrek._git_utils._to_repo_rel`.
 func ToRepoRel(gitPath, repoSubpath string, caseInsensitive bool) (string, bool) {
 	return gitutil.ToRepoRel(gitPath, repoSubpath, caseInsensitive)
 }
 
 // NormalizeExemptPatterns normalizes exempt file/directory prefixes to clean POSIX form,
 // dropping empty, dot, or parent-traversing patterns fail-closed.
-// Mirrors Python `stewardkit._git_utils._normalize_exempt_patterns`.
+// Mirrors Python `maldrek._git_utils._normalize_exempt_patterns`.
 func NormalizeExemptPatterns(patterns []string) []string {
 	if len(patterns) == 0 {
 		return nil
@@ -281,7 +281,8 @@ func NormalizeExemptPatterns(patterns []string) []string {
 // On Windows backslashes are folded to forward slashes before cleaning; on POSIX
 // literal backslashes are preserved for exempt prefix matching so `docs\nits\file`
 // is never falsely exempted. Paths that clean to empty, `.`, `..`, or `../...` fail
-// closed (return false), and policy files (`.stewardkit.toml`, `.stewardkit.local.toml`)
+// closed (return false), and policy files (`.maldrek.toml`, `.maldrek.local.toml`,
+// `.stewardkit.toml`, `.stewardkit.local.toml`)
 // are NEVER exempt regardless of directory separator (`/` or `\`).
 func IsPathExempt(relPath string, normExempt []string) bool {
 	return isPathExemptWithOS(relPath, normExempt, runtime.GOOS == "windows")
@@ -309,13 +310,13 @@ func isPathExemptWithOS(relPath string, normExempt []string, foldBackslash bool)
 	}
 
 	// Policy-file guard: extract basename across BOTH '/' and '\' on every OS so
-	// `docs/nits/sub\.stewardkit.toml` is never exempted anywhere.
+	// `docs/nits/sub\.maldrek.toml` or `docs/nits/sub\.stewardkit.toml` is never exempted anywhere.
 	base := norm
 	if idx := strings.LastIndexAny(norm, `/\`); idx >= 0 {
 		base = norm[idx+1:]
 	}
 	baseLower := strings.ToLower(base)
-	if baseLower == ".stewardkit.toml" || baseLower == ".stewardkit.local.toml" {
+	if baseLower == ".maldrek.toml" || baseLower == ".maldrek.local.toml" || baseLower == ".stewardkit.toml" || baseLower == ".stewardkit.local.toml" {
 		return false
 	}
 

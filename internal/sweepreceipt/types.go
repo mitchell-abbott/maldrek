@@ -1,4 +1,4 @@
-// Package sweepreceipt implements StewardKit's external, zero-footprint sweep
+// Package sweepreceipt implements Maldrek's external, zero-footprint sweep
 // receipt engine keyed by the SHA-256 hash of non-exempt changed files in a
 // branch diff, enforcing required review passes and Hard Ban #3 (distinct
 // independent triager) before delivery.
@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"regexp"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 const (
@@ -427,7 +427,7 @@ func ComputeRequiredReviewPassesForWorkflow(zeroChangeExit, securityReq, perfReq
 }
 
 // ObservedSpawnEntry records a single permitted subagent or swarm worker spawn
-// observed by `stewardkit hooks guard`, persisted in external `spawn_log.json`
+// observed by `maldrek hooks guard`, persisted in external `spawn_log.json`
 // for cross-verification inside StampPass and VerifyReceipt.
 type ObservedSpawnEntry struct {
 	Timestamp      string `json:"timestamp"`

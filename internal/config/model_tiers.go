@@ -7,7 +7,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 // ModelTier is a canonical abstract model capability tier name.
@@ -200,7 +200,8 @@ func EscalateEffort(baseline string) string {
 // ValidateDomainSlugSyntax validates a specialist domain slug without importing
 // internal/skills (zero import cycle). It enforces lowercase ASCII alphanumeric
 // and single internal hyphens (1..64 chars, no leading/trailing/consecutive hyphens),
-// rejects Windows reserved device names, and rejects reserved `steward-*` names.
+// rejects Windows reserved device names, and rejects reserved `maldrek-*` /
+// `steward-*` managed skill prefixes.
 func ValidateDomainSlugSyntax(domain string) (string, error) {
 	trimmed := strings.TrimSpace(domain)
 	safeDomain := prescreens.RedactSecretsInText(domain)
@@ -229,8 +230,8 @@ func ValidateDomainSlugSyntax(domain string) (string, error) {
 			)
 		}
 	}
-	if strings.HasPrefix(trimmed, "steward-") {
-		return "", newConfigError("invalid domain slug %q: reserved StewardKit managed skill prefix", safeDomain)
+	if strings.HasPrefix(trimmed, "maldrek-") || strings.HasPrefix(trimmed, "steward-") {
+		return "", newConfigError("invalid domain slug %q: reserved Maldrek managed skill prefix", safeDomain)
 	}
 	return trimmed, nil
 }

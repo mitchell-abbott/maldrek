@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 )
 
 func seedArchitectSpawn(t *testing.T, repo, mode, home string) {
@@ -797,14 +797,14 @@ func TestSpecCLIRound2Regressions(t *testing.T) {
 			t.Fatalf("hookless v2 with --agent-id and --reason expected exit 0, got code=%d out=%s err=%s", code, out, errOut)
 		}
 
-		// Active-hook mode: repo .claude/settings.json has stewardkit hooks guard -> enforces spawn_log.json.
+		// Active-hook mode: repo .claude/settings.json has maldrek hooks guard -> enforces spawn_log.json.
 		actHome := filepath.Join(tmp, "i7_5_act_home")
 		if err := os.MkdirAll(actHome, 0o700); err != nil {
 			t.Fatal(err)
 		}
 		actRepo := filepath.Join(tmp, "i7_5_act_repo")
 		setupSpecGitRepo(t, actRepo, "feat/i7-5-act", true)
-		writeFixtureFile(t, actRepo, ".claude/settings.json", `{"hooks":{"PreToolUse":[{"matcher":"Agent","hooks":[{"type":"command","command":"stewardkit hooks guard --event PreToolUse --format claude"}]}]}}`)
+		writeFixtureFile(t, actRepo, ".claude/settings.json", `{"hooks":{"PreToolUse":[{"matcher":"Agent","hooks":[{"type":"command","command":"maldrek hooks guard --event PreToolUse --format claude"}]}]}}`)
 
 		// Fails closed without spawn_log.json or allow-once.
 		code, out, _ = runCLI(t, nil, "spec", "save", actRepo, "--file", specPath, "--agent-id", "arch-1", "--home", actHome, "--json")

@@ -1,5 +1,5 @@
 // Package gitutil provides bounded-timeout, bounded-memory, shell-free git
-// execution helpers and segment-aware blocked-staged-glob matching for StewardKit.
+// execution helpers and segment-aware blocked-staged-glob matching for Maldrek.
 package gitutil
 
 import (
@@ -16,7 +16,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
 )
 
 const (
@@ -369,7 +369,7 @@ func CurrentBranch(ctx context.Context, dir string) (string, error) {
 }
 
 // InferDefaultBranch infers the default branch name for dir using the standard
-// StewardKit precedence: refs/remotes/origin/HEAD (validated via ValidateGitRef)
+// Maldrek precedence: refs/remotes/origin/HEAD (validated via ValidateGitRef)
 // -> local main -> local master -> "main".
 func InferDefaultBranch(ctx context.Context, dir string) (string, error) {
 	inside, err := RunGit(ctx, dir, "rev-parse", "--is-inside-work-tree")

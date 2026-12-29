@@ -92,19 +92,19 @@ func TestValidateTailoredStoreBatchSymlinkRejectionUnix(t *testing.T) {
 
 	t.Run("symlinked_repo_dir_fails_closed", func(t *testing.T) {
 		repo, home, _, _, _ := setupBatchValidationProjectRepo(t, "repo")
-		if err := os.MkdirAll(filepath.Join(repo, ".stewardkit"), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(repo, ".maldrek"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(outside, filepath.Join(repo, ".stewardkit", "specialists")); err != nil {
+		if err := os.Symlink(outside, filepath.Join(repo, ".maldrek", "specialists")); err != nil {
 			t.Fatal(err)
 		}
 		rep, err := ValidateTailoredStoreBatch(context.Background(), BatchValidationOptions{
-			RepoRoot:          repo,
-			Storage:           TailoredStorageRepo,
-			HomeDir:           home,
-			Env:               map[string]string{},
-			StewardKitVersion: "1.2.1",
-			Now:               func() time.Time { return now },
+			RepoRoot:       repo,
+			Storage:        TailoredStorageRepo,
+			HomeDir:        home,
+			Env:            map[string]string{},
+			MaldrekVersion: "1.2.1",
+			Now:            func() time.Time { return now },
 		})
 		if err != nil {
 			t.Fatalf("expected structured security failure, got error: %v", err)
@@ -116,7 +116,7 @@ func TestValidateTailoredStoreBatchSymlinkRejectionUnix(t *testing.T) {
 
 	t.Run("symlinked_domain_dir_and_skill_file_in_repo_fail_closed", func(t *testing.T) {
 		repo, home, _, pkt, _ := setupBatchValidationProjectRepo(t, "repo")
-		specDir := filepath.Join(repo, ".stewardkit", "specialists")
+		specDir := filepath.Join(repo, ".maldrek", "specialists")
 		if err := os.MkdirAll(filepath.Join(specDir, "backend"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -139,12 +139,12 @@ func TestValidateTailoredStoreBatchSymlinkRejectionUnix(t *testing.T) {
 		}
 
 		rep, err := ValidateTailoredStoreBatch(context.Background(), BatchValidationOptions{
-			RepoRoot:          repo,
-			Storage:           TailoredStorageRepo,
-			HomeDir:           home,
-			Env:               map[string]string{},
-			StewardKitVersion: "1.2.1",
-			Now:               func() time.Time { return now },
+			RepoRoot:       repo,
+			Storage:        TailoredStorageRepo,
+			HomeDir:        home,
+			Env:            map[string]string{},
+			MaldrekVersion: "1.2.1",
+			Now:            func() time.Time { return now },
 		})
 		if err != nil {
 			t.Fatalf("ValidateTailoredStoreBatch: %v", err)
@@ -188,13 +188,13 @@ func TestValidateTailoredStoreBatchSymlinkRejectionUnix(t *testing.T) {
 		}
 
 		rep, err := ValidateTailoredStoreBatch(context.Background(), BatchValidationOptions{
-			RepoRoot:          repo,
-			Storage:           TailoredStorageCache,
-			CacheDirOverride:  cacheBase,
-			HomeDir:           home,
-			Env:               map[string]string{},
-			StewardKitVersion: "1.2.1",
-			Now:               func() time.Time { return now },
+			RepoRoot:         repo,
+			Storage:          TailoredStorageCache,
+			CacheDirOverride: cacheBase,
+			HomeDir:          home,
+			Env:              map[string]string{},
+			MaldrekVersion:   "1.2.1",
+			Now:              func() time.Time { return now },
 		})
 		if err != nil {
 			t.Fatalf("ValidateTailoredStoreBatch(cache symlink): %v", err)

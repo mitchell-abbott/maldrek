@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/item8-2-anti-adversarial-and-bloat-removal` | Dec 28, 2026, 4:27 AM CST | Completed (Dec 28, 2026, 1:05 PM CST) | Completed anti-adversarial and real-scenario simplification overhaul: Anti-Adversarial, Zero-Self-Defense, and User Config Sovereignty Hard Blockers across intent, rules, skills, 38 blueprints, and 18 specialists; full repo-wide self-defense bloat removal; bar.ratchet_no_growth_globs hard removal; pure-FS gitignored local-file exemption; stateless Stop hook; Round 4 frozen sweep and S8 conformance audit clean (0/0/0/0). |
+| `feat/item8-2-5-maldrek-rebrand` | Dec 28, 2026, 6:57 PM CST | Completed (Dec 28, 2026, 7:41 PM CST) | Seamless stewardkit -> maldrek rebrand for v3.0.0: Round 1 (12 kept, 2 dropped), Round 2 (1 kept CR2-1), Round 3 clean 0/0/0/0 across all 7 passes, S8 conformance-audit passed (0 findings) |
 
 ## Active Branch Steps & Kept Findings
 
@@ -61,11 +61,14 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `R2-K1` | Dropped | — | Dropped | internal/hooks/guard.go & guard_subagent.go: specialist-author Project-Mode insideRepoPaths allowlist. — Dropped: Not a finding — out-of-bar self-defense code (never add or re-add self-defense code; superseded by Anti-Adversarial Hard Blocker). (Dec 28, 2026, 12:06 PM CST) |
 | `R3-SIMP-1` | Dropped | — | Dropped | internal/skills/tailor_store.go:802-804,1554-1557: finishTailoredCacheRoot dead nil error return. — Dropped: Out-of-bar minor internal refactor polish (3-line unexported helper finishTailoredCacheRoot dead nil error return at internal/skills/tailor_store.go:802-804,1554-1557); zero Bar #1-#7 defect; routed to docs/nits/refactor.md. (Dec 28, 2026, 12:45 PM CST) |
 | `R3-SIMP-2` | Dropped | — | Dropped | internal/hooks/guard_subagent.go:3150-3158: unused blanked parameters on checkSubagentExecutionWriteAuthority. — Dropped: Out-of-bar minor internal refactor polish (two unused blanked parameters on unexported checkSubagentExecutionWriteAuthority at internal/hooks/guard_subagent.go:3150-3158); zero Bar #1-#7 defect; routed to docs/nits/refactor.md. (Dec 28, 2026, 12:45 PM CST) |
+| `R1-D1` | Dropped | — | Dropped | Out-of-bar style polish (REF-02, internal/cli/root.go:171-174); naturally subsumed by R1-K6. (Dec 28, 2026, 6:57 PM CST) |
+| `R1-D2` | Dropped | — | Dropped | Out-of-bar style polish (REF-03, internal/hooks/guard_subagent.go:382-385); routed to docs/nits/refactor.md. (Dec 28, 2026, 6:57 PM CST) |
 
 ## Completed Branches
 
 | Branch | Started (CT) | Merged (CT) | Merge Commit | Summary |
 | --- | --- | --- | --- | --- |
+| `feat/item8-2-5-maldrek-rebrand` | Dec 28, 2026, 6:57 PM CST | Dec 28, 2026, 7:41 PM CST | — | Seamless stewardkit -> maldrek rebrand for v3.0.0: Round 1 (12 kept, 2 dropped), Round 2 (1 kept CR2-1), Round 3 clean 0/0/0/0 across all 7 passes, S8 conformance-audit passed (0 findings) |
 | `feat/item8-2-anti-adversarial-and-bloat-removal` | Dec 28, 2026, 4:27 AM CST | Dec 28, 2026, 1:05 PM CST | — | Completed anti-adversarial and real-scenario simplification overhaul: Anti-Adversarial, Zero-Self-Defense, and User Config Sovereignty Hard Blockers across intent, rules, skills, 38 blueprints, and 18 specialists; full repo-wide self-defense bloat removal; bar.ratchet_no_growth_globs hard removal; pure-FS gitignored local-file exemption; stateless Stop hook; Round 4 frozen sweep and S8 conformance audit clean (0/0/0/0). |
 | `feat/item8-workflow-state-machine` | Dec 26, 2026, 3:55 PM CST | Dec 27, 2026, 9:02 PM CST | — | PR #533 CI portability and cross-OS test alignment fixes (v32/v33) complete |
 | `fix/item7-spec-audit-closures` | — | Dec 25, 2026, 6:01 PM CST | — | Unified spec & hardening audit closures (Round 1 T1..T3, Round 2 S1) completed and verified with 0 remaining gaps |

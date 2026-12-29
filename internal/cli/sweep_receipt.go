@@ -6,8 +6,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 )
 
 func resolveOptionalRepoFlagOrArg(cmd *cobra.Command, args []string, repoFlag string) (string, error) {
@@ -152,7 +152,7 @@ func (a *App) newSweepStampCommand() *cobra.Command {
 	cmd.Flags().StringVar(&baseFlag, "base", "", "Base git ref to diff against (default: configured git.default_branch).")
 	cmd.Flags().StringVar(&passFlag, "pass", "", "Review or verification pass to stamp (required: code-review, security-audit, performance-audit, refactoring, verifier, release-manager, triage, fix-verify).")
 	cmd.Flags().StringVar(&agentIDFlag, "agent-id", "", "Identifier of the agent or hat that executed this pass.")
-	cmd.Flags().StringVar(&loadedSkillFlag, "loaded-skill", "", "Specialist skill cited during this pass (required non-steward-* strictly when require_specialist_skills = true and orchestration_mode != single-agent).")
+	cmd.Flags().StringVar(&loadedSkillFlag, "loaded-skill", "", "Specialist skill cited during this pass (required non-maldrek-* strictly when require_specialist_skills = true and orchestration_mode != single-agent).")
 	cmd.Flags().StringVar(&modelTierFlag, "model-tier", "", "Model capability tier used for this pass (lightweight, standard, flagship, frontier, fallback; governed by specialists.require_explicit_model and specialists.model_floor_enforcement).")
 	cmd.Flags().StringVar(&effortFlag, "effort", "", "Reasoning effort level used for this pass (low, medium, high, xhigh, fallback; governed by specialists.require_explicit_model and specialists.model_floor_enforcement).")
 	cmd.Flags().StringVar(&fallbackReasonFlag, "fallback-reason", "", "Reason for using --model-tier fallback or --effort fallback (required when specialists.model_floor_enforcement=enforce with configured tier_map, specialists.model_routing!=inherit, and specialists.require_explicit_model=always and min floor > lightweight/low).")

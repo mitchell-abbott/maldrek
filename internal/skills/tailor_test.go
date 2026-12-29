@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/installer"
-	"github.com/mitchell-abbott/stewardkit/internal/perfspecs"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
+	"github.com/mitchell-abbott/maldrek/v3/internal/perfspecs"
 )
 
 func makeTailoredSkillDoc(
@@ -28,7 +28,7 @@ func makeTailoredSkillDoc(
 	b.WriteString("description: \"Repo-tailored " + domain + " specialist grounded in Go 1.24, go.mod, and StewardKit workflow invariants\"\n")
 	b.WriteString("tailored: true\n")
 	b.WriteString("domain: " + domain + "\n")
-	b.WriteString("stewardkit_version: \"" + ver + "\"\n")
+	b.WriteString("maldrek_version: \"" + ver + "\"\n")
 	b.WriteString("stack_manifest_hash: \"" + stackHash + "\"\n")
 	b.WriteString("rules_hash: \"" + rulesHash + "\"\n")
 	b.WriteString("generated_at: \"" + generatedAt + "\"\n")
@@ -52,7 +52,7 @@ func makeTailoredSkillDoc(
 		},
 		"Testing & Verification Idioms": {
 			"- Add deterministic, table-driven regression tests under `tests.roots` covering happy paths, boundaries, and negative security cases.",
-			"- Run `go vet ./...`, `go test -race ./...`, and `stewardkit check-tests` to confirm parity without doc-reading tests.",
+			"- Run `go vet ./...`, `go test -race ./...`, and `maldrek check-tests` to confirm parity without doc-reading tests.",
 		},
 		"Workflow & Bar Guardrails": {
 			"- Honor all StewardKit Hard Bans: never weaken safety guards, never skip independent triage, and never push un-swept edits.",
@@ -185,7 +185,7 @@ func TestInspectRepoContextManifestsFingerprintsAndRender(t *testing.T) {
 	// Empty repo produces "none" hashes cleanly.
 	emptyRepo := t.TempDir()
 	emptyPkt, err := InspectRepoContext(context.Background(), emptyRepo, makeGlobalConfig(30), TailorContextOptions{
-		StewardKitVersion: "1.1.0",
+		MaldrekVersion: "1.1.0",
 	})
 	if err != nil {
 		t.Fatalf("InspectRepoContext(empty) failed: %v", err)
@@ -218,14 +218,14 @@ func TestInspectRepoContextManifestsFingerprintsAndRender(t *testing.T) {
 	mustWrite("Game.uproject", `{"EngineAssociation":"5.5","Plugins":[{"Name":"EnhancedInput","Enabled":true}]}`)
 	mustWrite("Makefile", "test:\n\tgo test ./...\nbuild:\n\tgo build ./...\n")
 	mustWrite("Dockerfile", "FROM golang:1.24-alpine AS build\nFROM scratch\n")
-	mustWrite("AGENTS.md", "# Repo Rules\nAlways fail closed on containment.\n<!-- stewardkit:start -->\nmanaged block\n<!-- stewardkit:end -->\n")
-	mustWrite(".stewardkit.toml", "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n")
+	mustWrite("AGENTS.md", "# Repo Rules\nAlways fail closed on containment.\n<!-- maldrek:start -->\nmanaged block\n<!-- maldrek:end -->\n")
+	mustWrite(".stewardkit.toml", "[maldrek]\nschema_version = 1\nprofile = \"strict\"\n")
 	mustWrite("docs/intent.md", "# Owner Intent\nSingle static binary with zero runtime dependencies.\n")
 
-	cfg := makeProjectConfig("cache", ".stewardkit/specialists", 30)
+	cfg := makeProjectConfig("cache", ".maldrek/specialists", 30)
 	cfg.Git.PushPolicy = "every-commit"
 	pkt1, err := InspectRepoContext(context.Background(), repo, cfg, TailorContextOptions{
-		StewardKitVersion: "1.1.0",
+		MaldrekVersion: "1.1.0",
 	})
 	if err != nil {
 		t.Fatalf("InspectRepoContext failed: %v", err)
@@ -233,8 +233,8 @@ func TestInspectRepoContextManifestsFingerprintsAndRender(t *testing.T) {
 	if pkt1.Policy.PushPolicy != "every-commit" {
 		t.Fatalf("expected PushPolicy=every-commit from cfg, got %q", pkt1.Policy.PushPolicy)
 	}
-	if pkt1.Fingerprint.StewardKitVersion != "1.1.0" {
-		t.Fatalf("unexpected version %q", pkt1.Fingerprint.StewardKitVersion)
+	if pkt1.Fingerprint.MaldrekVersion != "1.1.0" {
+		t.Fatalf("unexpected version %q", pkt1.Fingerprint.MaldrekVersion)
 	}
 	hex64 := regexp.MustCompile(`^[0-9a-f]{64}$`)
 	if !hex64.MatchString(pkt1.Fingerprint.StackManifestHash) {
@@ -259,7 +259,7 @@ func TestInspectRepoContextManifestsFingerprintsAndRender(t *testing.T) {
 	// Fingerprint must change when a manifest changes (and rules hash stays stable).
 	mustWrite("go.mod", "module example.com/app\n\ngo 1.24.1\n\nrequire (\n\tgithub.com/spf13/cobra v1.9.1\n)\n")
 	pkt2, err := InspectRepoContext(context.Background(), repo, cfg, TailorContextOptions{
-		StewardKitVersion: "1.1.0",
+		MaldrekVersion: "1.1.0",
 	})
 	if err != nil {
 		t.Fatalf("InspectRepoContext second run failed: %v", err)
@@ -274,7 +274,7 @@ func TestInspectRepoContextManifestsFingerprintsAndRender(t *testing.T) {
 	// Fingerprint must change when AGENTS.md changes (and stack hash stays stable).
 	mustWrite("AGENTS.md", "# Repo Rules\nUpdated invariant.\n")
 	pkt3, err := InspectRepoContext(context.Background(), repo, cfg, TailorContextOptions{
-		StewardKitVersion: "1.1.0",
+		MaldrekVersion: "1.1.0",
 	})
 	if err != nil {
 		t.Fatalf("InspectRepoContext third run failed: %v", err)
@@ -316,7 +316,7 @@ func TestInspectRepoContextManifestsFingerprintsAndRender(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(yRepo, "docker-compose.yml"), []byte(compose), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		yPkt, err := InspectRepoContext(context.Background(), yRepo, makeGlobalConfig(30), TailorContextOptions{StewardKitVersion: "1.1.0"})
+		yPkt, err := InspectRepoContext(context.Background(), yRepo, makeGlobalConfig(30), TailorContextOptions{MaldrekVersion: "1.1.0"})
 		if err != nil {
 			t.Fatalf("InspectRepoContext failed: %v", err)
 		}
@@ -378,7 +378,7 @@ func TestInspectRepoContextManifestsFingerprintsAndRender(t *testing.T) {
 				RuleFiles:         []string{"AGENTS.md [evil](https://evil.example)"},
 			},
 			Fingerprint: TailorFingerprint{
-				StewardKitVersion: "1.1.0",
+				MaldrekVersion:    "1.1.0",
 				StackManifestHash: strings.Repeat("a", 64),
 				RulesHash:         strings.Repeat("b", 64),
 			},
@@ -498,8 +498,8 @@ func TestInspectRepoContextManifestsFingerprintsAndRender(t *testing.T) {
 			strings.ReplaceAll(intentLF, "\n", "\r"),
 		)
 
-		testCfg := makeProjectConfig("repo", ".stewardkit/specialists", 30)
-		opts := TailorContextOptions{StewardKitVersion: "1.2.1"}
+		testCfg := makeProjectConfig("repo", ".maldrek/specialists", 30)
+		opts := TailorContextOptions{MaldrekVersion: "1.2.1"}
 
 		lfPkt, err := InspectRepoContext(context.Background(), lfRepo, testCfg, opts)
 		if err != nil {
@@ -599,8 +599,8 @@ func TestInspectRepoContextContainmentSizeCapAndSecretRedaction(t *testing.T) {
 		}
 	}
 
-	cfg := makeProjectConfig("cache", ".stewardkit/specialists", 30)
-	pkt, err := InspectRepoContext(context.Background(), repo, cfg, TailorContextOptions{StewardKitVersion: "1.1.0"})
+	cfg := makeProjectConfig("cache", ".maldrek/specialists", 30)
+	pkt, err := InspectRepoContext(context.Background(), repo, cfg, TailorContextOptions{MaldrekVersion: "1.1.0"})
 	if err != nil {
 		t.Fatalf("InspectRepoContext failed: %v", err)
 	}
@@ -862,13 +862,13 @@ func TestValidateDomainSlugBoundariesAndWindowsReserved(t *testing.T) {
 func TestResolveTailorCacheRootAndRepoSpecialistsDir(t *testing.T) {
 	tmp := t.TempDir()
 
-	// Explicit overrideCacheDir resolves to <override>/stewardkit/tailored.
+	// Explicit overrideCacheDir resolves to <override>/maldrek/tailored.
 	customBase := filepath.Join(tmp, "custom-cache")
 	got, err := ResolveTailorCacheRoot(customBase)
 	if err != nil {
 		t.Fatalf("ResolveTailorCacheRoot(override) failed: %v", err)
 	}
-	if filepath.Base(got) != "tailored" || filepath.Base(filepath.Dir(got)) != "stewardkit" {
+	if filepath.Base(got) != "tailored" || filepath.Base(filepath.Dir(got)) != "maldrek" {
 		t.Fatalf("unexpected cache root structure: %s", got)
 	}
 
@@ -887,7 +887,7 @@ func TestResolveTailorCacheRootAndRepoSpecialistsDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolveTailorCacheRootWithEnv(%s) failed: %v", cacheEnvKey, err)
 	}
-	if !strings.HasSuffix(filepath.ToSlash(gotXDG), "/xdg-cache/stewardkit/tailored") {
+	if !strings.HasSuffix(filepath.ToSlash(gotXDG), "/xdg-cache/maldrek/tailored") {
 		t.Fatalf("unexpected %s cache root: %s", cacheEnvKey, gotXDG)
 	}
 
@@ -917,12 +917,12 @@ func TestResolveTailorCacheRootAndRepoSpecialistsDir(t *testing.T) {
 		t.Fatal("expected nil config ResolveRepoSpecialistsDir to fail closed")
 	}
 
-	projCfg := makeProjectConfig("repo", ".stewardkit/specialists", 30)
+	projCfg := makeProjectConfig("repo", ".maldrek/specialists", 30)
 	repoDir, err := ResolveRepoSpecialistsDir(repo, projCfg)
 	if err != nil {
 		t.Fatalf("ResolveRepoSpecialistsDir(Project) failed: %v", err)
 	}
-	if !strings.HasSuffix(filepath.ToSlash(repoDir), "/.stewardkit/specialists") {
+	if !strings.HasSuffix(filepath.ToSlash(repoDir), "/.maldrek/specialists") {
 		t.Fatalf("unexpected repo specialists dir: %s", repoDir)
 	}
 
@@ -940,7 +940,7 @@ func TestResolveTailorCacheRootAndRepoSpecialistsDir(t *testing.T) {
 		if err := os.MkdirAll(outside, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(outside, filepath.Join(repo, ".stewardkit")); err != nil {
+		if err := os.Symlink(outside, filepath.Join(repo, ".maldrek")); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := ResolveRepoSpecialistsDir(repo, projCfg); err == nil {
@@ -989,7 +989,7 @@ func TestTailoredStoreWriteInspectListAndFreshnessStates(t *testing.T) {
 
 	fixedNow := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
 	live := TailorFingerprint{
-		StewardKitVersion: "1.1.0",
+		MaldrekVersion:    "1.1.0",
 		StackManifestHash: "aaa111",
 		RulesHash:         "bbb222",
 	}
@@ -1008,9 +1008,9 @@ func TestTailoredStoreWriteInspectListAndFreshnessStates(t *testing.T) {
 	}
 
 	freshContent := makeTailoredSkillDoc(
-		"stewardkit-tailored-backend",
+		"maldrek-tailored-backend",
 		"backend",
-		live.StewardKitVersion,
+		live.MaldrekVersion,
 		live.StackManifestHash,
 		live.RulesHash,
 		fixedNow.Add(-5*24*time.Hour).Format(time.RFC3339),
@@ -1047,34 +1047,34 @@ func TestTailoredStoreWriteInspectListAndFreshnessStates(t *testing.T) {
 
 	// Write stale_version, stale_fingerprint (stack & rules), stale_ttl, and invalid records.
 	if _, err := WriteTailoredSkill(globalOpts, "code-review", makeTailoredSkillDoc(
-		"stewardkit-tailored-code-review", "code-review", "1.0.0", live.StackManifestHash, live.RulesHash, fixedNow.Format(time.RFC3339),
+		"maldrek-tailored-code-review", "code-review", "1.0.0", live.StackManifestHash, live.RulesHash, fixedNow.Format(time.RFC3339),
 	)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := WriteTailoredSkill(globalOpts, "frontend", makeTailoredSkillDoc(
-		"stewardkit-tailored-frontend", "frontend", live.StewardKitVersion, "old-stack", live.RulesHash, fixedNow.Format(time.RFC3339),
+		"maldrek-tailored-frontend", "frontend", live.MaldrekVersion, "old-stack", live.RulesHash, fixedNow.Format(time.RFC3339),
 	)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := WriteTailoredSkill(globalOpts, "database", makeTailoredSkillDoc(
-		"stewardkit-tailored-database", "database", live.StewardKitVersion, live.StackManifestHash, "old-rules", fixedNow.Format(time.RFC3339),
+		"maldrek-tailored-database", "database", live.MaldrekVersion, live.StackManifestHash, "old-rules", fixedNow.Format(time.RFC3339),
 	)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := WriteTailoredSkill(globalOpts, "testing", makeTailoredSkillDoc(
-		"stewardkit-tailored-testing", "testing", live.StewardKitVersion, live.StackManifestHash, live.RulesHash, fixedNow.Add(-(30*24*time.Hour+time.Second)).Format(time.RFC3339),
+		"maldrek-tailored-testing", "testing", live.MaldrekVersion, live.StackManifestHash, live.RulesHash, fixedNow.Add(-(30*24*time.Hour+time.Second)).Format(time.RFC3339),
 	)); err != nil {
 		t.Fatal(err)
 	}
 	// Domain mismatch -> invalid.
 	if _, err := WriteTailoredSkill(globalOpts, "devops", makeTailoredSkillDoc(
-		"stewardkit-tailored-devops", "mobile", live.StewardKitVersion, live.StackManifestHash, live.RulesHash, fixedNow.Format(time.RFC3339),
+		"maldrek-tailored-devops", "mobile", live.MaldrekVersion, live.StackManifestHash, live.RulesHash, fixedNow.Format(time.RFC3339),
 	)); err != nil {
 		t.Fatal(err)
 	}
 	// Malformed timestamp -> invalid.
 	if _, err := WriteTailoredSkill(globalOpts, "mobile", makeTailoredSkillDoc(
-		"stewardkit-tailored-mobile", "mobile", live.StewardKitVersion, live.StackManifestHash, live.RulesHash, "not-a-timestamp",
+		"maldrek-tailored-mobile", "mobile", live.MaldrekVersion, live.StackManifestHash, live.RulesHash, "not-a-timestamp",
 	)); err != nil {
 		t.Fatal(err)
 	}
@@ -1120,7 +1120,7 @@ func TestTailoredStoreWriteInspectListAndFreshnessStates(t *testing.T) {
 	// Project Mode repo store write & inspect.
 	projOpts := TailorStoreOptions{
 		RepoRoot:         repo,
-		Config:           makeProjectConfig("repo", ".stewardkit/specialists", 30),
+		Config:           makeProjectConfig("repo", ".maldrek/specialists", 30),
 		CacheDirOverride: cacheBase,
 		Now:              func() time.Time { return fixedNow },
 	}
@@ -1128,7 +1128,7 @@ func TestTailoredStoreWriteInspectListAndFreshnessStates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("WriteTailoredSkill(repo) failed: %v", err)
 	}
-	if !strings.HasSuffix(filepath.ToSlash(repoPath), "/.stewardkit/specialists/backend/SKILL.md") {
+	if !strings.HasSuffix(filepath.ToSlash(repoPath), "/.maldrek/specialists/backend/SKILL.md") {
 		t.Fatalf("unexpected repo written path: %s", repoPath)
 	}
 	repoRec, exists, err := InspectTailoredSkillInStore(projOpts, "backend", live)
@@ -1150,9 +1150,9 @@ func TestTailoredStoreWriteInspectListAndFreshnessStates(t *testing.T) {
 
 	t.Run("ttl_days_large_value_no_duration_overflow", func(t *testing.T) {
 		docOneDayOld := makeTailoredSkillDoc(
-			"stewardkit-tailored-backend",
+			"maldrek-tailored-backend",
 			"backend",
-			live.StewardKitVersion,
+			live.MaldrekVersion,
 			live.StackManifestHash,
 			live.RulesHash,
 			fixedNow.Add(-24*time.Hour).Format(time.RFC3339),
@@ -1163,9 +1163,9 @@ func TestTailoredStoreWriteInspectListAndFreshnessStates(t *testing.T) {
 		}
 		// Exact 30d boundary is fresh; 30d + 1ns is stale_ttl.
 		exact30d := makeTailoredSkillDoc(
-			"stewardkit-tailored-backend",
+			"maldrek-tailored-backend",
 			"backend",
-			live.StewardKitVersion,
+			live.MaldrekVersion,
 			live.StackManifestHash,
 			live.RulesHash,
 			fixedNow.Add(-30*24*time.Hour).Format(time.RFC3339Nano),
@@ -1175,9 +1175,9 @@ func TestTailoredStoreWriteInspectListAndFreshnessStates(t *testing.T) {
 			t.Fatalf("expected exact 30d boundary to be fresh, got %q", sExact)
 		}
 		over30d := makeTailoredSkillDoc(
-			"stewardkit-tailored-backend",
+			"maldrek-tailored-backend",
 			"backend",
-			live.StewardKitVersion,
+			live.MaldrekVersion,
 			live.StackManifestHash,
 			live.RulesHash,
 			fixedNow.Add(-(30*24*time.Hour + time.Nanosecond)).Format(time.RFC3339Nano),
@@ -1211,11 +1211,11 @@ func TestTailoredStoreWriteInspectListAndFreshnessStates(t *testing.T) {
 		ghTok := "ghp_" + strings.Repeat("K4m5", 10)
 		secretDoc := strings.Join([]string{
 			"---",
-			"name: stewardkit-tailored-security-audit",
+			"name: maldrek-tailored-security-audit",
 			"description: \"Tailored skill carrying secret " + ghTok + "\"",
 			"tailored: true",
 			"domain: security-audit",
-			"stewardkit_version: " + ghTok,
+			"maldrek_version: " + ghTok,
 			"stack_manifest_hash: " + live.StackManifestHash,
 			"rules_hash: " + live.RulesHash,
 			"generated_at: " + fixedNow.Format(time.RFC3339),
@@ -1234,10 +1234,10 @@ func TestTailoredStoreWriteInspectListAndFreshnessStates(t *testing.T) {
 			t.Fatalf("expected FreshnessStaleVersion, got %q (%q)", inspected.Freshness, inspected.Reason)
 		}
 		for label, val := range map[string]string{
-			"Meta.Description":       inspected.Meta.Description,
-			"Meta.StewardKitVersion": inspected.Meta.StewardKitVersion,
-			"Meta.PromotedFrom":      inspected.Meta.PromotedFrom,
-			"Reason":                 inspected.Reason,
+			"Meta.Description":    inspected.Meta.Description,
+			"Meta.MaldrekVersion": inspected.Meta.MaldrekVersion,
+			"Meta.PromotedFrom":   inspected.Meta.PromotedFrom,
+			"Reason":              inspected.Reason,
 		} {
 			if strings.Contains(val, ghTok) {
 				t.Fatalf("InspectTailoredSkill %s leaked raw secret: %q", label, val)
@@ -1255,10 +1255,10 @@ func TestTailoredStoreWriteInspectListAndFreshnessStates(t *testing.T) {
 			}
 			foundSec = true
 			for label, val := range map[string]string{
-				"Meta.Description":       r.Meta.Description,
-				"Meta.StewardKitVersion": r.Meta.StewardKitVersion,
-				"Meta.PromotedFrom":      r.Meta.PromotedFrom,
-				"Reason":                 r.Reason,
+				"Meta.Description":    r.Meta.Description,
+				"Meta.MaldrekVersion": r.Meta.MaldrekVersion,
+				"Meta.PromotedFrom":   r.Meta.PromotedFrom,
+				"Reason":              r.Reason,
 			} {
 				if strings.Contains(val, ghTok) {
 					t.Fatalf("ListTailoredSkillsWithWarnings %s leaked raw secret: %q", label, val)
@@ -1284,14 +1284,14 @@ func TestTailoredStoreWriteInspectListAndFreshnessStates(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(padRepo, "AGENTS.md"), []byte("# Rules\nAlways validate.\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(padRepo, ".stewardkit.toml"), []byte("[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n\n[stewardkit.specialists]\nstorage = \"repo\"\nrepo_dir = \".stewardkit/specialists\"\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(padRepo, ".stewardkit.toml"), []byte("[maldrek]\nschema_version = 1\nprofile = \"strict\"\n\n[maldrek.specialists]\nstorage = \"repo\"\nrepo_dir = \".maldrek/specialists\"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		padCfg, err := config.Load(context.Background(), padRepo, config.LoadOptions{HomeDir: t.TempDir()})
 		if err != nil {
 			t.Fatal(err)
 		}
-		pkt, err := InspectRepoContext(context.Background(), padRepo, padCfg, TailorContextOptions{StewardKitVersion: "1.2.3"})
+		pkt, err := InspectRepoContext(context.Background(), padRepo, padCfg, TailorContextOptions{MaldrekVersion: "1.2.3"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1301,7 +1301,7 @@ func TestTailoredStoreWriteInspectListAndFreshnessStates(t *testing.T) {
 			Config:   padCfg,
 			Now:      func() time.Time { return fixedNow },
 		}
-		validDoc := makeSyncTestSkillDoc("backend", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, fixedNow.Format(time.RFC3339), "\n", "")
+		validDoc := makeSyncTestSkillDoc("backend", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, fixedNow.Format(time.RFC3339), "\n", "")
 		if _, err := WriteTailoredSkill(storeOpts, "backend", validDoc); err != nil {
 			t.Fatal(err)
 		}
@@ -1311,7 +1311,7 @@ func TestTailoredStoreWriteInspectListAndFreshnessStates(t *testing.T) {
 		if err := os.WriteFile(outsideFile, []byte("symlink target"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		paddedDir := filepath.Join(padRepo, ".stewardkit", "specialists", " backend ")
+		paddedDir := filepath.Join(padRepo, ".maldrek", "specialists", " backend ")
 		if err := os.MkdirAll(paddedDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -1347,9 +1347,9 @@ func TestTailoredStoreWriteInspectListAndFreshnessStates(t *testing.T) {
 		}
 		const slug = "backend"
 		payload := makeTailoredSkillDoc(
-			"stewardkit-tailored-backend",
+			"maldrek-tailored-backend",
 			slug,
-			live.StewardKitVersion,
+			live.MaldrekVersion,
 			live.StackManifestHash,
 			live.RulesHash,
 			fixedNow.Format(time.RFC3339),
@@ -1363,32 +1363,32 @@ func TestTailoredStoreWriteInspectListAndFreshnessStates(t *testing.T) {
 			expectedDest []string
 		}{
 			{
-				name:         "stewardkit_segment",
+				name:         "maldrek_segment",
 				realPrefix:   nil,
-				linkSegment:  "stewardkit",
+				linkSegment:  "maldrek",
 				expectedDest: []string{"tailored", cacheID, slug, "SKILL.md"},
 			},
 			{
 				name:         "tailored_segment",
-				realPrefix:   []string{"stewardkit"},
+				realPrefix:   []string{"maldrek"},
 				linkSegment:  "tailored",
 				expectedDest: []string{cacheID, slug, "SKILL.md"},
 			},
 			{
 				name:         "cache_id_segment",
-				realPrefix:   []string{"stewardkit", "tailored"},
+				realPrefix:   []string{"maldrek", "tailored"},
 				linkSegment:  cacheID,
 				expectedDest: []string{slug, "SKILL.md"},
 			},
 			{
 				name:         "slug_segment",
-				realPrefix:   []string{"stewardkit", "tailored", cacheID},
+				realPrefix:   []string{"maldrek", "tailored", cacheID},
 				linkSegment:  slug,
 				expectedDest: []string{"SKILL.md"},
 			},
 			{
 				name:        "skill_leaf_file",
-				realPrefix:  []string{"stewardkit", "tailored", cacheID, slug},
+				realPrefix:  []string{"maldrek", "tailored", cacheID, slug},
 				linkSegment: "SKILL.md",
 				linkToFile:  true,
 			},
@@ -1457,7 +1457,7 @@ func TestTailoredStoreWriteInspectListAndFreshnessStates(t *testing.T) {
 		t.Run("repo_storage_symlink_leaf_redacts_path_secret", func(t *testing.T) {
 			caseRoot := t.TempDir()
 			secretRepo := filepath.Join(caseRoot, "repo-"+syntheticTok)
-			specDir := filepath.Join(secretRepo, ".stewardkit", "specialists", slug)
+			specDir := filepath.Join(secretRepo, ".maldrek", "specialists", slug)
 			if err := os.MkdirAll(specDir, 0o755); err != nil {
 				t.Fatalf("MkdirAll failed: %v", err)
 			}
@@ -1470,7 +1470,7 @@ func TestTailoredStoreWriteInspectListAndFreshnessStates(t *testing.T) {
 				t.Fatalf("os.Symlink failed: %v", err)
 			}
 
-			repoCfg := makeProjectConfig("repo", ".stewardkit/specialists", 30)
+			repoCfg := makeProjectConfig("repo", ".maldrek/specialists", 30)
 			opts := TailorStoreOptions{
 				RepoRoot: secretRepo,
 				Config:   repoCfg,
@@ -1511,7 +1511,7 @@ func seedTailoredCacheDomain(
 		Now:              func() time.Time { return fixedNow },
 	}
 	if _, err := WriteTailoredSkill(opts, domain, makeTailoredSkillDoc(
-		"stewardkit-tailored-"+domain, domain, live.StewardKitVersion, live.StackManifestHash, live.RulesHash, fixedNow.Format(time.RFC3339),
+		"maldrek-tailored-"+domain, domain, live.MaldrekVersion, live.StackManifestHash, live.RulesHash, fixedNow.Format(time.RFC3339),
 	)); err != nil {
 		t.Fatalf("WriteTailoredSkill(%s) failed: %v", domain, err)
 	}
@@ -1539,7 +1539,7 @@ func TestPruneAndClearTailoredCacheSymlinkSafe(t *testing.T) {
 
 	fixedNow := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
 	live := TailorFingerprint{
-		StewardKitVersion: "1.1.0",
+		MaldrekVersion:    "1.1.0",
 		StackManifestHash: "aaa111",
 		RulesHash:         "bbb222",
 	}
@@ -1551,12 +1551,12 @@ func TestPruneAndClearTailoredCacheSymlinkSafe(t *testing.T) {
 	}
 
 	if _, err := WriteTailoredSkill(opts, "backend", makeTailoredSkillDoc(
-		"stewardkit-tailored-backend", "backend", live.StewardKitVersion, live.StackManifestHash, live.RulesHash, fixedNow.Format(time.RFC3339),
+		"maldrek-tailored-backend", "backend", live.MaldrekVersion, live.StackManifestHash, live.RulesHash, fixedNow.Format(time.RFC3339),
 	)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := WriteTailoredSkill(opts, "frontend", makeTailoredSkillDoc(
-		"stewardkit-tailored-frontend", "frontend", "0.9.0", live.StackManifestHash, live.RulesHash, fixedNow.Format(time.RFC3339),
+		"maldrek-tailored-frontend", "frontend", "0.9.0", live.StackManifestHash, live.RulesHash, fixedNow.Format(time.RFC3339),
 	)); err != nil {
 		t.Fatal(err)
 	}
@@ -1633,7 +1633,7 @@ func TestPruneAndClearTailoredCacheSymlinkSafe(t *testing.T) {
 		for i := 0; i < totalDomains; i++ {
 			dom := fmt.Sprintf("dom-%02d", i)
 			if _, err := WriteTailoredSkill(manyOpts, dom, makeTailoredSkillDoc(
-				"stewardkit-tailored-"+dom, dom, live.StewardKitVersion, live.StackManifestHash, live.RulesHash, fixedNow.Format(time.RFC3339),
+				"maldrek-tailored-"+dom, dom, live.MaldrekVersion, live.StackManifestHash, live.RulesHash, fixedNow.Format(time.RFC3339),
 			)); err != nil {
 				t.Fatalf("WriteTailoredSkill(%s) failed: %v", dom, err)
 			}
@@ -1722,7 +1722,7 @@ func TestPromoteTailoredSkillGlobalRepoDryRunForceAndSafety(t *testing.T) {
 
 	fixedNow := time.Date(2026, 7, 1, 15, 30, 0, 0, time.UTC)
 	live := TailorFingerprint{
-		StewardKitVersion: "1.1.0",
+		MaldrekVersion:    "1.1.0",
 		StackManifestHash: strings.Repeat("a", 64),
 		RulesHash:         strings.Repeat("b", 64),
 	}
@@ -1734,9 +1734,9 @@ func TestPromoteTailoredSkillGlobalRepoDryRunForceAndSafety(t *testing.T) {
 		Now:              func() time.Time { return fixedNow },
 	}
 	doc := makeTailoredSkillDoc(
-		"stewardkit-tailored-backend",
+		"maldrek-tailored-backend",
 		"backend",
-		live.StewardKitVersion,
+		live.MaldrekVersion,
 		live.StackManifestHash,
 		live.RulesHash,
 		fixedNow.Add(-time.Hour).Format(time.RFC3339),
@@ -1845,7 +1845,7 @@ func TestPromoteTailoredSkillGlobalRepoDryRunForceAndSafety(t *testing.T) {
 	// 5. Project Mode promote to repo (dry-run then real, then refuse overwrite without Force).
 	projStore := TailorStoreOptions{
 		RepoRoot:         repo,
-		Config:           makeProjectConfig("cache", ".stewardkit/specialists", 30),
+		Config:           makeProjectConfig("cache", ".maldrek/specialists", 30),
 		CacheDirOverride: cacheBase,
 		Now:              func() time.Time { return fixedNow },
 	}
@@ -1929,9 +1929,9 @@ func TestPromoteTailoredSkillGlobalRepoDryRunForceAndSafety(t *testing.T) {
 			Now:              func() time.Time { return fixedNow },
 		}
 		spoofDoc := makeTailoredSkillDoc(
-			"steward-sweep",
+			"maldrek-sweep",
 			"backend",
-			live.StewardKitVersion,
+			live.MaldrekVersion,
 			live.StackManifestHash,
 			live.RulesHash,
 			fixedNow.Format(time.RFC3339),
@@ -1996,12 +1996,12 @@ func TestPromoteTailoredSkillGlobalRepoDryRunForceAndSafety(t *testing.T) {
 
 	t.Run("repo_promote_preflight_rejects_symlink_and_nondir_slug_in_dry_run_and_live", func(t *testing.T) {
 		pRepo := filepath.Join(tmp, "preflight-repo")
-		if err := os.MkdirAll(filepath.Join(pRepo, ".stewardkit", "specialists"), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(pRepo, ".maldrek", "specialists"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		pStore := TailorStoreOptions{
 			RepoRoot:         pRepo,
-			Config:           makeProjectConfig("cache", ".stewardkit/specialists", 30),
+			Config:           makeProjectConfig("cache", ".maldrek/specialists", 30),
 			CacheDirOverride: cacheBase,
 			Now:              func() time.Time { return fixedNow },
 		}
@@ -2009,7 +2009,7 @@ func TestPromoteTailoredSkillGlobalRepoDryRunForceAndSafety(t *testing.T) {
 			t.Fatal(err)
 		}
 		// Non-directory file at <repo_dir>/backend rejected in BOTH DryRun and live.
-		nonDirDom := filepath.Join(pRepo, ".stewardkit", "specialists", "backend")
+		nonDirDom := filepath.Join(pRepo, ".maldrek", "specialists", "backend")
 		if err := os.WriteFile(nonDirDom, []byte("blocker"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -2218,8 +2218,8 @@ func TestDomainBlueprintsAllCanonicalAndCustom(t *testing.T) {
 	if refactorBP.Title != "Refactoring & Lossless Simplification Specialist" ||
 		refactorBP.Kind != DomainKindRole ||
 		!strings.Contains(strings.Join(refactorBP.CoreMethodology, "\n"), "Rule-of-Three") ||
-		!strings.Contains(strings.Join(refactorBP.WorkflowGuardrails, "\n"), "steward-sweep") {
-		t.Fatalf("refactoring blueprint missing lossless / Rule-of-Three / steward-sweep guardrails: %+v", refactorBP)
+		!strings.Contains(strings.Join(refactorBP.WorkflowGuardrails, "\n"), "maldrek-sweep") {
+		t.Fatalf("refactoring blueprint missing lossless / Rule-of-Three / maldrek-sweep guardrails: %+v", refactorBP)
 	}
 	auditorBP := BlueprintForDomain("auditor")
 	if auditorBP.Kind != DomainKindRole ||
@@ -2239,8 +2239,8 @@ func TestDomainBlueprintsAllCanonicalAndCustom(t *testing.T) {
 		!strings.Contains(strings.Join(gitBP.CoreMethodology, "\n"), "on-delivery") ||
 		!strings.Contains(strings.Join(gitBP.CoreMethodology, "\n"), "every-commit") ||
 		!strings.Contains(strings.Join(gitBP.FailureModes, "\n"), "git.push_policy") ||
-		!strings.Contains(strings.Join(gitBP.FailureModes, "\n"), "stewardkit nits add/resolve/archive") ||
-		!strings.Contains(strings.Join(gitBP.FailureModes, "\n"), "stewardkit uninstall-repo") ||
+		!strings.Contains(strings.Join(gitBP.FailureModes, "\n"), "maldrek nits add/resolve/archive") ||
+		!strings.Contains(strings.Join(gitBP.FailureModes, "\n"), "maldrek uninstall-repo") ||
 		!strings.Contains(strings.Join(gitBP.WorkflowGuardrails, "\n"), "git.push_policy") ||
 		!strings.Contains(strings.Join(gitBP.WorkflowGuardrails, "\n"), "uninstall-repo") ||
 		!strings.Contains(strings.Join(gitBP.WorkflowGuardrails, "\n"), "NEVER edit repository content or run content-mutating") {
@@ -2292,8 +2292,8 @@ func TestRenderTailorBriefContractAndGuardrails(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/svc\n\ngo 1.24\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cfg := makeProjectConfig("cache", ".stewardkit/specialists", 30)
-	pkt, err := InspectRepoContext(context.Background(), repo, cfg, TailorContextOptions{StewardKitVersion: "1.1.0"})
+	cfg := makeProjectConfig("cache", ".maldrek/specialists", 30)
+	pkt, err := InspectRepoContext(context.Background(), repo, cfg, TailorContextOptions{MaldrekVersion: "1.1.0"})
 	if err != nil {
 		t.Fatalf("InspectRepoContext failed: %v", err)
 	}
@@ -2303,7 +2303,7 @@ func TestRenderTailorBriefContractAndGuardrails(t *testing.T) {
 		Domain:       "security-audit",
 		Context:      pkt,
 		Storage:      TailoredStorageCache,
-		TargetPath:   "/tmp/cache/stewardkit/tailored/abc/security-audit/SKILL.md",
+		TargetPath:   "/tmp/cache/maldrek/tailored/abc/security-audit/SKILL.md",
 		TaskDesc:     "Audit new tailor store",
 		ChangedFiles: []string{"internal/skills/tailor_store.go"},
 		Now:          func() time.Time { return fixedNow },
@@ -2435,13 +2435,13 @@ func TestRenderTailorBriefContractAndGuardrails(t *testing.T) {
 			t.Fatal(err)
 		}
 		injPkt, err := InspectRepoContext(context.Background(), injRepo, cfg, TailorContextOptions{
-			StewardKitVersion: "1.1.0\x1b[31m`bad`",
+			MaldrekVersion: "1.1.0\x1b[31m`bad`",
 		})
 		if err != nil {
 			t.Fatalf("InspectRepoContext failed: %v", err)
 		}
-		if strings.Contains(injPkt.Fingerprint.StewardKitVersion, "\x1b") {
-			t.Fatalf("expected ANSI escape stripped from StewardKitVersion, got %q", injPkt.Fingerprint.StewardKitVersion)
+		if strings.Contains(injPkt.Fingerprint.MaldrekVersion, "\x1b") {
+			t.Fatalf("expected ANSI escape stripped from MaldrekVersion, got %q", injPkt.Fingerprint.MaldrekVersion)
 		}
 		injBrief, err := RenderTailorBrief(TailorBriefOptions{
 			Domain:     "backend",
@@ -2470,12 +2470,12 @@ func TestRenderTailorBriefContractAndGuardrails(t *testing.T) {
 			{
 				name:       "cache",
 				storage:    TailoredStorageCache,
-				targetPath: "/tmp/cache/stewardkit/tailored/abc/backend/SKILL.md",
+				targetPath: "/tmp/cache/maldrek/tailored/abc/backend/SKILL.md",
 			},
 			{
 				name:       "repo",
 				storage:    TailoredStorageRepo,
-				targetPath: ".stewardkit/specialists/backend/SKILL.md",
+				targetPath: ".maldrek/specialists/backend/SKILL.md",
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -2686,9 +2686,9 @@ func TestPruneTailoredCacheHonorsEffectiveDomainFloor(t *testing.T) {
 	}
 	// Write a security-audit skill with lightweight/low (below blueprint flagship/high floor).
 	lowSkill := makeTailoredSkillDoc(
-		"stewardkit-tailored-security-audit",
+		"maldrek-tailored-security-audit",
 		"security-audit",
-		pkt.Fingerprint.StewardKitVersion,
+		pkt.Fingerprint.MaldrekVersion,
 		pkt.Fingerprint.StackManifestHash,
 		pkt.Fingerprint.RulesHash,
 		fixedNow.Add(-time.Hour).Format(time.RFC3339),

@@ -1,5 +1,5 @@
 // Package detect implements purely read-only repository discovery for
-// `stewardkit init --detect`, providing 1:1 behavioral and JSON parity with v0.9.0.
+// `maldrek init --detect`, providing 1:1 behavioral and JSON parity with v0.9.0.
 package detect
 
 import (
@@ -15,12 +15,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/markers"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/markers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 const (
@@ -136,7 +136,7 @@ type Report struct {
 	HasWorkflows               bool               `json:"has_workflows"`
 	HasGitattributes           bool               `json:"has_gitattributes"`
 	TeamDetected               bool               `json:"team_detected"`
-	HasStewardkitConfig        bool               `json:"has_stewardkit_config"`
+	HasMaldrekConfig           bool               `json:"has_maldrek_config"`
 	HasLocalConfig             bool               `json:"has_local_config"`
 	ExistingRuleFiles          []ExistingRuleFile `json:"existing_rule_files"`
 	HasReadme                  bool               `json:"has_readme"`
@@ -159,7 +159,7 @@ type Report struct {
 	RecommendedCommand         string             `json:"recommended_command"`
 }
 
-// JSONPayload is the exact CLI JSON envelope emitted by `stewardkit init --detect --json`.
+// JSONPayload is the exact CLI JSON envelope emitted by `maldrek init --detect --json`.
 type JSONPayload struct {
 	OK     bool `json:"ok"`
 	Detect bool `json:"detect"`
@@ -207,7 +207,7 @@ func (r *Report) RedactedCopy() Report {
 		HasWorkflows:               r.HasWorkflows,
 		HasGitattributes:           r.HasGitattributes,
 		TeamDetected:               r.TeamDetected,
-		HasStewardkitConfig:        r.HasStewardkitConfig,
+		HasMaldrekConfig:           r.HasMaldrekConfig,
 		HasLocalConfig:             r.HasLocalConfig,
 		ExistingRuleFiles:          ruleFiles,
 		HasReadme:                  r.HasReadme,
@@ -256,7 +256,7 @@ func (p JSONPayload) MarshalJSON() ([]byte, error) {
 	})
 }
 
-// ToJSONPayload converts r into the exact `stewardkit init --detect --json` payload
+// ToJSONPayload converts r into the exact `maldrek init --detect --json` payload
 // with all slice/map fields guaranteed non-nil and defense-in-depth secret redaction.
 func (r *Report) ToJSONPayload() JSONPayload {
 	return JSONPayload{
@@ -353,7 +353,7 @@ func inspectRuleFiles(root string) []ExistingRuleFile {
 		}
 		hasMarkers := false
 		if text, readErr := fsutil.ReadRegularUTF8Bounded(p, MaxDetectReadBytes); readErr == nil {
-			hasMarkers = markers.HasMarkers(text)
+			hasMarkers = markers.HasMarkers(text) || markers.HasLegacyMarkers(text)
 		}
 		found = append(found, ExistingRuleFile{
 			Path:              rel,
@@ -675,7 +675,7 @@ func isAllASCIIDigits(s string) bool {
 }
 
 // DetectRepoOnboarding inspects repoRoot purely read-only and emits deterministic
-// `stewardkit init` recommendations with 100% v0.9.0 parity.
+// `maldrek init` recommendations with 100% v0.9.0 parity.
 func DetectRepoOnboarding(ctx context.Context, repoRoot string, opts Options) (*Report, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -785,8 +785,10 @@ func DetectRepoOnboarding(ctx context.Context, repoRoot string, opts Options) (*
 	teamDetected := authorCount >= 2 || hasCodeowners
 
 	// 2. Existing config & harness rule files (read-only)
-	hasStewardkitConfig := pathExists(filepath.Join(root, config.ConfigFilename))
-	hasLocalConfig := pathExists(filepath.Join(root, config.LocalConfigFilename))
+	hasMaldrekConfig := pathExists(filepath.Join(root, config.ConfigFilename)) ||
+		pathExists(filepath.Join(root, config.LegacyConfigFilename))
+	hasLocalConfig := pathExists(filepath.Join(root, config.LocalConfigFilename)) ||
+		pathExists(filepath.Join(root, config.LegacyLocalConfigFilename))
 	existingRuleFiles := inspectRuleFiles(root)
 
 	// 3. Existing docs & .gitignore
@@ -889,13 +891,13 @@ func DetectRepoOnboarding(ctx context.Context, repoRoot string, opts Options) (*
 		recommendedFlags = append(recommendedFlags, "--scaffold-docs")
 	}
 
-	recommendedCommand := "stewardkit init"
+	recommendedCommand := "maldrek init"
 	if len(recommendedFlags) > 0 {
 		quoted := make([]string, len(recommendedFlags))
 		for i, flag := range recommendedFlags {
 			quoted[i] = shlexQuote(flag)
 		}
-		recommendedCommand = "stewardkit init " + strings.Join(quoted, " ")
+		recommendedCommand = "maldrek init " + strings.Join(quoted, " ")
 	}
 
 	return &Report{
@@ -908,7 +910,7 @@ func DetectRepoOnboarding(ctx context.Context, repoRoot string, opts Options) (*
 		HasWorkflows:               hasWorkflows,
 		HasGitattributes:           hasGitattributes,
 		TeamDetected:               teamDetected,
-		HasStewardkitConfig:        hasStewardkitConfig,
+		HasMaldrekConfig:           hasMaldrekConfig,
 		HasLocalConfig:             hasLocalConfig,
 		ExistingRuleFiles:          existingRuleFiles,
 		HasReadme:                  hasReadmeFile,

@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mitchell-abbott/stewardkit/internal/cli"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/cli"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 )
 
 func TestUserConfigSetTierAndInitRoutingCLI(t *testing.T) {
@@ -204,7 +204,7 @@ func TestInitNoVerifierAndNoReleaseAuditAndConfigJSON(t *testing.T) {
 		}
 	}
 
-	// 2. init --no-verifier-audit --no-release-audit writes mode="off" into .stewardkit.toml.
+	// 2. init --no-verifier-audit --no-release-audit writes mode="off" into .maldrek.toml.
 	code, out, errOut := runCLI(t, nil,
 		"init",
 		"--profile", "strict",
@@ -219,7 +219,7 @@ func TestInitNoVerifierAndNoReleaseAuditAndConfigJSON(t *testing.T) {
 		t.Fatalf("init failed (%d): out=%s err=%s", code, out, errOut)
 	}
 
-	// Layer personal tier_map from user config + local override to verify `stewardkit config --json` attribution.
+	// Layer personal tier_map from user config + local override to verify `maldrek config --json` attribution.
 	code, _, errOut = runCLI(t, nil, "user-config", "init", "--home", home, "--model-routing", "inherit", "--json")
 	if code != 0 {
 		t.Fatalf("user-config init: %s", errOut)
@@ -228,7 +228,7 @@ func TestInitNoVerifierAndNoReleaseAuditAndConfigJSON(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("user-config set-tier: %s", errOut)
 	}
-	localTOML := "[stewardkit.specialists]\ncoordinator_model_routing = \"auto\"\n"
+	localTOML := "[maldrek.specialists]\ncoordinator_model_routing = \"auto\"\n"
 	if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte(localTOML), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -486,7 +486,7 @@ func TestSkillsBlueprintsPresetMatchSweepStampAndCompactReminderCLI(t *testing.T
 	if code != 0 {
 		t.Fatalf("init saRepo: %s", errOut)
 	}
-	if err := os.WriteFile(filepath.Join(saRepo, config.LocalConfigFilename), []byte("[stewardkit]\norchestration_mode = \"single-agent\"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(saRepo, config.LocalConfigFilename), []byte("[maldrek]\norchestration_mode = \"single-agent\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	code, saArenaJSON, errOut := runCLI(t, nil,
@@ -589,7 +589,7 @@ func TestCompactReminderFormatFallbackInlineTierMapSimplifyAndFallbackReasonCLI(
 	// Initialize a strict-profile git repo with two harnesses in user tier_map.
 	writeFixtureFile(t, repo, "go.mod", "module example.com/cli-hardening\n\ngo 1.24.0\n")
 	writeFixtureFile(t, repo, "docs/intent.md", "# Intent\n")
-	writeFixtureFile(t, repo, ".stewardkit.toml", "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\", \"antigravity\"]\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n")
+	writeFixtureFile(t, repo, ".maldrek.toml", "[maldrek]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\", \"antigravity\"]\n\n[maldrek.bar]\nrequire_tests_doc_parity = false\n\n[maldrek.hygiene]\nmin_free_disk_gb = 0.0\n")
 	if c, o, e := runCLI(t, nil, "sync", repo, "--json"); c != 0 {
 		t.Fatalf("sync fixture repo failed (%d): %s %s", c, o, e)
 	}
@@ -707,7 +707,7 @@ func TestCompactReminderFormatFallbackInlineTierMapSimplifyAndFallbackReasonCLI(
 	if code != 0 && code != cli.ExitCodePauseRequired {
 		t.Fatalf("skills match --preset arena without tier_map failed (%d): out=%s err=%s", code, hintOut, hintErr)
 	}
-	if !strings.Contains(hintOut, "stewardkit user-config set-tier --harness <id> --tier <tier> --model <model>") {
+	if !strings.Contains(hintOut, "maldrek user-config set-tier --harness <id> --tier <tier> --model <model>") {
 		t.Errorf("R4-F11: expected valid set-tier flag syntax in skills match hint:\n%s", hintOut)
 	}
 
@@ -774,7 +774,7 @@ func TestCompactReminderFormatFallbackInlineTierMapSimplifyAndFallbackReasonCLI(
 		runGit("init", "-b", "main")
 		runGit("config", "user.email", "test@example.com")
 		runGit("config", "user.name", "Test User")
-		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[stewardkit]\nschema_version = 1\nprofile = \"standard\"\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[maldrek]\nschema_version = 1\nprofile = \"standard\"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(repo, "app.go"), []byte("package app\n"), 0o644); err != nil {
@@ -783,9 +783,9 @@ func TestCompactReminderFormatFallbackInlineTierMapSimplifyAndFallbackReasonCLI(
 		runGit("add", ".")
 		runGit("commit", "-m", "initial")
 
-		// B8: Put a secret-shaped token in local .stewardkit.local.toml specialists.tier_map and verify both text and JSON `stewardkit config` redact it.
+		// B8: Put a secret-shaped token in local .maldrek.local.toml specialists.tier_map and verify both text and JSON `maldrek config` redact it.
 		secretToken := "ghp_" + "1234567890abcdefghijklmnopqrstuvwxyz"
-		localTOML := "[stewardkit.specialists.tier_map.claude]\nflagship = [\"" + secretToken + "\"]\n"
+		localTOML := "[maldrek.specialists.tier_map.claude]\nflagship = [\"" + secretToken + "\"]\n"
 		if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte(localTOML), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -794,14 +794,14 @@ func TestCompactReminderFormatFallbackInlineTierMapSimplifyAndFallbackReasonCLI(
 			t.Fatalf("config text failed (%d): out=%s err=%s", code, cfgText, cfgErr)
 		}
 		if strings.Contains(cfgText, secretToken) {
-			t.Errorf("B8: stewardkit config text leaked unredacted secret in specialists.tier_map:\n%s", cfgText)
+			t.Errorf("B8: maldrek config text leaked unredacted secret in specialists.tier_map:\n%s", cfgText)
 		}
 		code, cfgJSON, cfgErr := runCLI(t, nil, "config", repo, "--home", home, "--json")
 		if code != 0 {
 			t.Fatalf("config --json failed (%d): out=%s err=%s", code, cfgJSON, cfgErr)
 		}
 		if strings.Contains(cfgJSON, secretToken) {
-			t.Errorf("B8: stewardkit config --json leaked unredacted secret in specialists.tier_map:\n%s", cfgJSON)
+			t.Errorf("B8: maldrek config --json leaked unredacted secret in specialists.tier_map:\n%s", cfgJSON)
 		}
 
 		// B9: Mutate app.go and run `skills match --from-diff` with escalation flags.
@@ -872,7 +872,7 @@ func TestCompactReminderFormatFallbackInlineTierMapSimplifyAndFallbackReasonCLI(
 		agRepo := t.TempDir()
 		writeFixtureFile(t, agRepo, "go.mod", "module example.com/i7e4\n\ngo 1.24.0\n")
 		writeFixtureFile(t, agRepo, "docs/intent.md", "# Intent\n")
-		writeFixtureFile(t, agRepo, ".stewardkit.toml", "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\", \"antigravity\", \"gemini\"]\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n")
+		writeFixtureFile(t, agRepo, ".maldrek.toml", "[maldrek]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\", \"antigravity\", \"gemini\"]\n\n[maldrek.bar]\nrequire_tests_doc_parity = false\n\n[maldrek.hygiene]\nmin_free_disk_gb = 0.0\n")
 		initGitFixture(t, agRepo, "main")
 		runGitFixture(t, agRepo, "add", "-A")
 		runGitFixture(t, agRepo, "commit", "-m", "init")
@@ -953,7 +953,7 @@ func TestCompactReminderFormatFallbackInlineTierMapSimplifyAndFallbackReasonCLI(
 		if c != 0 {
 			t.Fatalf("compact-reminder --help failed (%d): out=%s err=%s", c, helpOut, helpErr)
 		}
-		for _, want := range []string{"STEWARDKIT_HARNESS", "explicit --format", "non-Claude stdin format"} {
+		for _, want := range []string{"MALDREK_HARNESS", "explicit --format", "non-Claude stdin format"} {
 			if !strings.Contains(helpOut, want) {
 				t.Errorf("compact-reminder --help missing %q in --harness usage text:\n%s", want, helpOut)
 			}
@@ -980,7 +980,7 @@ func TestSkillsMatchCoordinatorModelRoutingModesAndFindingsEscalationCLI(t *test
 
 				writeFixtureFile(t, repo, "go.mod", "module example.com/coordmode\n\ngo 1.24.0\n")
 				writeFixtureFile(t, repo, "docs/intent.md", "# Intent\n")
-				writeFixtureFile(t, repo, ".stewardkit.toml", "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\"]\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n\n[stewardkit.specialists]\ncoordinator_model_routing = \""+tc.mode+"\"\n")
+				writeFixtureFile(t, repo, ".maldrek.toml", "[maldrek]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\"]\n\n[maldrek.bar]\nrequire_tests_doc_parity = false\n\n[maldrek.hygiene]\nmin_free_disk_gb = 0.0\n\n[maldrek.specialists]\ncoordinator_model_routing = \""+tc.mode+"\"\n")
 				writeFixtureFile(t, repo, "app.go", "package app\n")
 				initGitFixture(t, repo, "main")
 				runGitFixture(t, repo, "add", "-A")
@@ -1080,7 +1080,7 @@ func TestSkillsMatchCoordinatorModelRoutingModesAndFindingsEscalationCLI(t *test
 
 		writeFixtureFile(t, repo, "go.mod", "module example.com/f5demo\n\ngo 1.24.0\n")
 		writeFixtureFile(t, repo, "docs/intent.md", "# Intent\n")
-		writeFixtureFile(t, repo, ".stewardkit.toml", "[stewardkit]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\"]\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n")
+		writeFixtureFile(t, repo, ".maldrek.toml", "[maldrek]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\"]\n\n[maldrek.bar]\nrequire_tests_doc_parity = false\n\n[maldrek.hygiene]\nmin_free_disk_gb = 0.0\n")
 		writeFixtureFile(t, repo, "app.go", "package app\n")
 		initGitFixture(t, repo, "main")
 		runGitFixture(t, repo, "add", "-A")
@@ -1176,7 +1176,7 @@ func TestSkillsMatchCoordinatorModelRoutingModesAndFindingsEscalationCLI(t *test
 			if err := os.MkdirAll(filepath.Dir(ucPath), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			userTOML := "[stewardkit.projectless]\nexclude_paths = [" + mustJSONString(t, repo) + "]\n"
+			userTOML := "[maldrek.projectless]\nexclude_paths = [" + mustJSONString(t, repo) + "]\n"
 			if err := os.WriteFile(ucPath, []byte(userTOML), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -1202,7 +1202,7 @@ func TestSkillsMatchCoordinatorModelRoutingModesAndFindingsEscalationCLI(t *test
 
 			writeFixtureFile(t, repo, "go.mod", "module example.com/cr2proj\n\ngo 1.24.0\n")
 			writeFixtureFile(t, repo, "docs/intent.md", "# Intent\n")
-			writeFixtureFile(t, repo, ".stewardkit.toml", "[stewardkit]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\"]\n\n[stewardkit.docs]\nfindings = \"\"\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n")
+			writeFixtureFile(t, repo, ".maldrek.toml", "[maldrek]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\"]\n\n[maldrek.docs]\nfindings = \"\"\n\n[maldrek.bar]\nrequire_tests_doc_parity = false\n\n[maldrek.hygiene]\nmin_free_disk_gb = 0.0\n")
 			writeFixtureFile(t, repo, "app.go", "package app\n")
 			initGitFixture(t, repo, "main")
 			runGitFixture(t, repo, "add", "-A")
@@ -1316,7 +1316,7 @@ func TestSkillsMatchCoordinatorModelRoutingModesAndFindingsEscalationCLI(t *test
 		cacheDir := t.TempDir()
 		writeFixtureFile(t, repo, "go.mod", "module example.com/i72demo\n\ngo 1.26.0\n")
 		writeFixtureFile(t, repo, "docs/intent.md", "# Intent\n")
-		writeFixtureFile(t, repo, ".stewardkit.toml", "[stewardkit]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\"]\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n")
+		writeFixtureFile(t, repo, ".maldrek.toml", "[maldrek]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\"]\n\n[maldrek.bar]\nrequire_tests_doc_parity = false\n\n[maldrek.hygiene]\nmin_free_disk_gb = 0.0\n")
 		writeFixtureFile(t, repo, "app.go", "package app\n")
 		initGitFixture(t, repo, "main")
 		runGitFixture(t, repo, "add", "-A")
@@ -1396,7 +1396,7 @@ func TestSkillsMatchCoordinatorModelRoutingModesAndFindingsEscalationCLI(t *test
 		}
 
 		// 5. doctor (broken shared config fallback)
-		writeFixtureFile(t, repo, ".stewardkit.toml", "[stewardkit\nbroken = true\n")
+		writeFixtureFile(t, repo, ".maldrek.toml", "[maldrek\nbroken = true\n")
 		code, out, errOut = runCLI(t, nil, "doctor", repo, "--home", home, "--allow-missing-specialists", "--json")
 		if !strings.Contains(out, "user_config_masked") {
 			t.Fatalf("doctor (broken config fallback) missing user_config_masked (%d): out=%s err=%s", code, out, errOut)
@@ -1409,8 +1409,8 @@ func TestSkillsMatchCoordinatorModelRoutingModesAndFindingsEscalationCLI(t *test
 		invHome := t.TempDir()
 		invCache := t.TempDir()
 		writeFixtureFile(t, invRepo, "docs/intent.md", "# Intent\n")
-		writeFixtureFile(t, invRepo, ".stewardkit.toml", "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\nrequire_specialist_skills = true\nrecommended_specialist_catalog = \"example-cat\"\nharnesses = [\"claude\"]\n\n[stewardkit.specialists]\ntailor_missing = \"prompt\"\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n")
-		writeFixtureFile(t, invRepo, ".stewardkit/specialists/backend/SKILL.md", "broken without frontmatter\n")
+		writeFixtureFile(t, invRepo, ".maldrek.toml", "[maldrek]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\nrequire_specialist_skills = true\nrecommended_specialist_catalog = \"example-cat\"\nharnesses = [\"claude\"]\n\n[maldrek.specialists]\ntailor_missing = \"prompt\"\n\n[maldrek.bar]\nrequire_tests_doc_parity = false\n\n[maldrek.hygiene]\nmin_free_disk_gb = 0.0\n")
+		writeFixtureFile(t, invRepo, ".maldrek/specialists/backend/SKILL.md", "broken without frontmatter\n")
 		code, invOut, invErr := runCLI(t, nil, "skills", "match", "--domain", "backend", "--domain", "frontend", "--repo", invRepo, "--cache-dir", invCache, "--home", invHome)
 		if code != cli.ExitCodePauseRequired {
 			t.Fatalf("expected pause exit code %d for invalid_repo_skill, got %d (out=%s err=%s)", cli.ExitCodePauseRequired, code, invOut, invErr)
@@ -1441,7 +1441,7 @@ func TestSkillsMatchCoordinatorModelRoutingModesAndFindingsEscalationCLI(t *test
 			h := t.TempDir()
 			ca := t.TempDir()
 			writeFixtureFile(t, r, "docs/intent.md", "# Intent\n")
-			writeFixtureFile(t, r, ".stewardkit.toml", "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \""+tc.orch+"\"\nrequire_specialist_skills = true\nrecommended_specialist_catalog = \"my-cat\"\nharnesses = [\"claude\"]\n\n[stewardkit.specialists]\ntailor_missing = \"off\"\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n")
+			writeFixtureFile(t, r, ".maldrek.toml", "[maldrek]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \""+tc.orch+"\"\nrequire_specialist_skills = true\nrecommended_specialist_catalog = \"my-cat\"\nharnesses = [\"claude\"]\n\n[maldrek.specialists]\ntailor_missing = \"off\"\n\n[maldrek.bar]\nrequire_tests_doc_parity = false\n\n[maldrek.hygiene]\nmin_free_disk_gb = 0.0\n")
 			c, out, e := runCLI(t, nil, "skills", "match", "--domain", "backend", "--repo", r, "--cache-dir", ca, "--home", h)
 			if c != cli.ExitCodePauseRequired {
 				t.Fatalf("tailor_missing=off (%s) expected exit %d, got %d (out=%s err=%s)", tc.orch, cli.ExitCodePauseRequired, c, out, e)
@@ -1458,8 +1458,8 @@ func TestSkillsMatchCoordinatorModelRoutingModesAndFindingsEscalationCLI(t *test
 		invOffHome := t.TempDir()
 		invOffCache := t.TempDir()
 		writeFixtureFile(t, invOffRepo, "docs/intent.md", "# Intent\n")
-		writeFixtureFile(t, invOffRepo, ".stewardkit.toml", "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\nrequire_specialist_skills = true\nharnesses = [\"claude\"]\n\n[stewardkit.specialists]\ntailor_missing = \"off\"\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n")
-		writeFixtureFile(t, invOffRepo, ".stewardkit/specialists/backend/SKILL.md", "broken without frontmatter\n")
+		writeFixtureFile(t, invOffRepo, ".maldrek.toml", "[maldrek]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\nrequire_specialist_skills = true\nharnesses = [\"claude\"]\n\n[maldrek.specialists]\ntailor_missing = \"off\"\n\n[maldrek.bar]\nrequire_tests_doc_parity = false\n\n[maldrek.hygiene]\nmin_free_disk_gb = 0.0\n")
+		writeFixtureFile(t, invOffRepo, ".maldrek/specialists/backend/SKILL.md", "broken without frontmatter\n")
 		code, invOffOut, invOffErr := runCLI(t, nil, "skills", "match", "--domain", "backend", "--repo", invOffRepo, "--cache-dir", invOffCache, "--home", invOffHome)
 		if code != cli.ExitCodePauseRequired {
 			t.Fatalf("tailor_missing=off invalid_repo_skill expected exit %d, got %d (out=%s err=%s)", cli.ExitCodePauseRequired, code, invOffOut, invOffErr)
@@ -1478,7 +1478,7 @@ func TestSkillsMatchCoordinatorModelRoutingModesAndFindingsEscalationCLI(t *test
 		promptHome := t.TempDir()
 		promptCache := t.TempDir()
 		writeFixtureFile(t, promptRepo, "docs/intent.md", "# Intent\n")
-		writeFixtureFile(t, promptRepo, ".stewardkit.toml", "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\"]\n\n[stewardkit.specialists]\ntailor_missing = \"prompt\"\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n")
+		writeFixtureFile(t, promptRepo, ".maldrek.toml", "[maldrek]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\"]\n\n[maldrek.specialists]\ntailor_missing = \"prompt\"\n\n[maldrek.bar]\nrequire_tests_doc_parity = false\n\n[maldrek.hygiene]\nmin_free_disk_gb = 0.0\n")
 		code, promptOut, promptErr := runCLI(t, nil, "skills", "match", "--domain", "backend", "--repo", promptRepo, "--cache-dir", promptCache, "--home", promptHome)
 		if code != cli.ExitCodePauseRequired {
 			t.Fatalf("pure tailor_missing=prompt expected exit %d, got %d (out=%s err=%s)", cli.ExitCodePauseRequired, code, promptOut, promptErr)
@@ -1492,7 +1492,7 @@ func TestSkillsMatchCoordinatorModelRoutingModesAndFindingsEscalationCLI(t *test
 		saHome := t.TempDir()
 		saCache := t.TempDir()
 		writeFixtureFile(t, saRepo, "docs/intent.md", "# Intent\n")
-		writeFixtureFile(t, saRepo, ".stewardkit.toml", "[stewardkit]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"single-agent\"\nharnesses = [\"claude\"]\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n")
+		writeFixtureFile(t, saRepo, ".maldrek.toml", "[maldrek]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"single-agent\"\nharnesses = [\"claude\"]\n\n[maldrek.bar]\nrequire_tests_doc_parity = false\n\n[maldrek.hygiene]\nmin_free_disk_gb = 0.0\n")
 		c, saOut, saErr := runCLI(t, nil, "skills", "match", "--domain", "backend", "--repo", saRepo, "--cache-dir", saCache, "--home", saHome)
 		if c != 0 {
 			t.Fatalf("single-agent --domain failed (%d): out=%s err=%s", c, saOut, saErr)
@@ -1543,7 +1543,7 @@ func TestSkillsMatchCoordinatorAckPauseOverridesProfileCLI(t *testing.T) {
 			cacheDir := t.TempDir()
 			writeFixtureFile(t, repo, "go.mod", "module example.com/ackoverride\n\ngo 1.24.0\n")
 			writeFixtureFile(t, repo, "docs/intent.md", "# Intent\n")
-			writeFixtureFile(t, repo, ".stewardkit.toml", "[stewardkit]\nschema_version = 1\nprofile = \""+tc.profile+"\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\"]\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n\n[stewardkit.specialists]\ncoordinator_model_routing = \"advisory\"\ncoordinator_ack_pause = \""+tc.ackPause+"\"\n")
+			writeFixtureFile(t, repo, ".maldrek.toml", "[maldrek]\nschema_version = 1\nprofile = \""+tc.profile+"\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\"]\n\n[maldrek.bar]\nrequire_tests_doc_parity = false\n\n[maldrek.hygiene]\nmin_free_disk_gb = 0.0\n\n[maldrek.specialists]\ncoordinator_model_routing = \"advisory\"\ncoordinator_ack_pause = \""+tc.ackPause+"\"\n")
 			writeFixtureFile(t, repo, "app.go", "package app\n")
 			initGitFixture(t, repo, "main")
 			runGitFixture(t, repo, "add", "-A")
@@ -1574,8 +1574,8 @@ func TestSkillsMatchDisplayUsesEffectiveDomainFloor(t *testing.T) {
 	cacheDir := t.TempDir()
 	writeFixtureFile(t, repo, "go.mod", "module example.com/efffloor\n\ngo 1.24.0\n")
 	writeFixtureFile(t, repo, "docs/intent.md", "# Intent\n")
-	writeFixtureFile(t, repo, ".stewardkit.toml", "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\"]\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n")
-	writeFixtureFile(t, repo, ".stewardkit.local.toml", "[stewardkit.specialists]\nmodel_floor_enforcement = \"enforce\"\n\n[stewardkit.specialists.tier_map.claude]\nlightweight = [\"claude-haiku-4\"]\nstandard = [\"claude-sonnet-4\"]\nflagship = [\"claude-opus-4\"]\n\n[stewardkit.specialists.tier_map.claude.domains]\nsecurity-audit = [\"claude-sonnet-4\"]\n")
+	writeFixtureFile(t, repo, ".maldrek.toml", "[maldrek]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\"]\n\n[maldrek.bar]\nrequire_tests_doc_parity = false\n\n[maldrek.hygiene]\nmin_free_disk_gb = 0.0\n")
+	writeFixtureFile(t, repo, ".maldrek.local.toml", "[maldrek.specialists]\nmodel_floor_enforcement = \"enforce\"\n\n[maldrek.specialists.tier_map.claude]\nlightweight = [\"claude-haiku-4\"]\nstandard = [\"claude-sonnet-4\"]\nflagship = [\"claude-opus-4\"]\n\n[maldrek.specialists.tier_map.claude.domains]\nsecurity-audit = [\"claude-sonnet-4\"]\n")
 	writeFixtureFile(t, repo, "auth.go", "package auth\n")
 	initGitFixture(t, repo, "main")
 	runGitFixture(t, repo, "add", "-A")
@@ -1608,8 +1608,8 @@ func TestSkillsBlueprintsUsesEffectiveDomainFloor(t *testing.T) {
 	home := t.TempDir()
 	writeFixtureFile(t, repo, "go.mod", "module example.com/bpfloor\n\ngo 1.24.0\n")
 	writeFixtureFile(t, repo, "docs/intent.md", "# Intent\n")
-	writeFixtureFile(t, repo, ".stewardkit.toml", "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\"]\n\n[stewardkit.bar]\nrequire_tests_doc_parity = false\n\n[stewardkit.hygiene]\nmin_free_disk_gb = 0.0\n")
-	writeFixtureFile(t, repo, ".stewardkit.local.toml", "[stewardkit.specialists]\nmodel_floor_enforcement = \"off\"\n\n[stewardkit.specialists.tier_map.claude]\nstandard = [\"claude-sonnet-4\"]\n\n[stewardkit.specialists.tier_map.claude.domains]\nsecurity-audit = [\"claude-sonnet-4\"]\n")
+	writeFixtureFile(t, repo, ".maldrek.toml", "[maldrek]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\"]\n\n[maldrek.bar]\nrequire_tests_doc_parity = false\n\n[maldrek.hygiene]\nmin_free_disk_gb = 0.0\n")
+	writeFixtureFile(t, repo, ".maldrek.local.toml", "[maldrek.specialists]\nmodel_floor_enforcement = \"off\"\n\n[maldrek.specialists.tier_map.claude]\nstandard = [\"claude-sonnet-4\"]\n\n[maldrek.specialists.tier_map.claude.domains]\nsecurity-audit = [\"claude-sonnet-4\"]\n")
 
 	code, out, errOut := runCLI(t, nil, "skills", "blueprints", "--repo", repo, "--home", home, "--json")
 	if code != 0 {

@@ -8,14 +8,14 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/scaffoldci"
-	"github.com/mitchell-abbott/stewardkit/internal/templates"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/scaffoldci"
+	"github.com/mitchell-abbott/maldrek/v3/internal/templates"
 )
 
-// InitOptions configures InitRepo with full parity across every `stewardkit init` flag.
+// InitOptions configures InitRepo with full parity across every `maldrek init` flag.
 // Pointer fields distinguish omitted (nil -> default/profile value) from explicit
 // empty/false/zero overrides.
 type InitOptions struct {
@@ -334,9 +334,23 @@ func prevalidateInitTargets(
 	if _, lerr := os.Lstat(cfgFile); lerr == nil && !opts.Force {
 		return &config.ConfigError{
 			Msg: fmt.Sprintf(
-				"%s already exists in %s; edit it and run `stewardkit sync`, or pass `--force` to overwrite.",
+				"%s already exists in %s; edit it and run `maldrek sync`, or pass `--force` to overwrite.",
 				config.ConfigFilename,
 				root,
+			),
+		}
+	}
+	legacyCfgFile, err := fsutil.EnsureContained(root, config.LegacyConfigFilename)
+	if err != nil {
+		return &config.ConfigError{Msg: err.Error(), Err: err}
+	}
+	if _, lerr := os.Lstat(legacyCfgFile); lerr == nil && !opts.Force {
+		return &config.ConfigError{
+			Msg: fmt.Sprintf(
+				"%s already exists in %s; run `maldrek sync` to migrate it to %s, or pass `--force` to overwrite.",
+				config.LegacyConfigFilename,
+				root,
+				config.ConfigFilename,
 			),
 		}
 	}
@@ -464,7 +478,7 @@ func applyInitGitFiles(root string, cfg *config.Config, opts InitOptions) (gitig
 	return gitignoreStatus, gitattributesStatus, nil
 }
 
-// InitRepo initializes `.stewardkit.toml`, optional starter docs, optional hardened
+// InitRepo initializes `.maldrek.toml`, optional starter docs, optional hardened
 // GitHub Actions CI workflows, optional `.gitignore` / `.gitattributes` entries, and
 // managed harness rule files inside repoRoot.
 func InitRepo(ctx context.Context, repoRoot string, opts InitOptions) (*SyncReport, error) {

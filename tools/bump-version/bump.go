@@ -19,9 +19,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/tools/internal/toolio"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/tools/internal/toolio"
 )
 
 const (
@@ -32,7 +32,7 @@ const (
 	readmeRel            = "README.md"
 	securityRel          = "SECURITY.md"
 	changelogRel         = "CHANGELOG.md"
-	specialistsDirRel    = ".stewardkit/specialists"
+	specialistsDirRel    = ".maldrek/specialists"
 	specialistSkillFile  = "SKILL.md"
 
 	maxManagedFileBytes = 16 * 1024 * 1024
@@ -73,8 +73,8 @@ var (
 	changelogReleaseHeadingRe = regexp.MustCompile(`(?m)^## \[([^\]\n]+)\][ \t]+-[ \t]+[^\n]*$`)
 	changelogStrictReleaseRe  = regexp.MustCompile(`^## \[([^\]\r\n]+)\] - (\d{4}-\d{2}-\d{2})[ \t]*$`)
 	specialistDomainRe        = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
-	specialistVersionKeyRe    = regexp.MustCompile(`(?m)^[ \t]*stewardkit_version:`)
-	specialistVersionRe       = regexp.MustCompile(`(?m)^([ \t]*stewardkit_version:[ \t]*)(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s#\r\n]+))([ \t]*(?:#[^\r\n]*)?)$`)
+	specialistVersionKeyRe    = regexp.MustCompile(`(?m)^[ \t]*maldrek_version:`)
+	specialistVersionRe       = regexp.MustCompile(`(?m)^([ \t]*maldrek_version:[ \t]*)(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s#\r\n]+))([ \t]*(?:#[^\r\n]*)?)$`)
 )
 
 // atomicWriteInRootFn is overridable in unit tests to exercise transactional rollback.
@@ -667,9 +667,9 @@ func planChangelogEdit(lfText string, newVer SemVer, releaseDate string, allowEm
 	return prefix + inserted + suffix, nil
 }
 
-// discoverSpecialistSkills inspects .stewardkit/specialists/ and returns the
+// discoverSpecialistSkills inspects .maldrek/specialists/ and returns the
 // sorted list of repo-relative SKILL.md paths. Returns (nil, nil) when
-// .stewardkit or .stewardkit/specialists does not exist.
+// .maldrek or .maldrek/specialists does not exist.
 func discoverSpecialistSkills(repoRoot string) ([]string, error) {
 	specDir := filepath.Join(repoRoot, filepath.FromSlash(specialistsDirRel))
 	entries, err := os.ReadDir(specDir)
@@ -740,9 +740,9 @@ func parseSpecialistVersionMatch(frontmatter, relPath string) (string, []int, er
 	locs := specialistVersionRe.FindAllStringSubmatchIndex(frontmatter, -1)
 	if len(keyLocs) != 1 || len(locs) != 1 {
 		if len(keyLocs) > len(locs) {
-			return "", nil, fmt.Errorf("%s: malformed or duplicate `stewardkit_version` field in YAML frontmatter (found %d key(s), %d valid)", relPath, len(keyLocs), len(locs))
+			return "", nil, fmt.Errorf("%s: malformed or duplicate `maldrek_version` field in YAML frontmatter (found %d key(s), %d valid)", relPath, len(keyLocs), len(locs))
 		}
-		return "", nil, fmt.Errorf("%s: expected exactly 1 `stewardkit_version` field in YAML frontmatter, found %d", relPath, len(locs))
+		return "", nil, fmt.Errorf("%s: expected exactly 1 `maldrek_version` field in YAML frontmatter, found %d", relPath, len(locs))
 	}
 	loc := locs[0]
 	var val string
@@ -754,7 +754,7 @@ func parseSpecialistVersionMatch(frontmatter, relPath string) (string, []int, er
 	case loc[8] >= 0:
 		val = frontmatter[loc[8]:loc[9]]
 	default:
-		return "", nil, fmt.Errorf("%s: empty `stewardkit_version` value in YAML frontmatter", relPath)
+		return "", nil, fmt.Errorf("%s: empty `maldrek_version` value in YAML frontmatter", relPath)
 	}
 	return val, loc, nil
 }
@@ -770,21 +770,21 @@ func planSpecialistSkillEdit(lfText, relPath string, oldVer, newVer SemVer) (str
 		return "", err
 	}
 	if foundVer != oldVer.String() {
-		return "", fmt.Errorf("%s: stewardkit_version is %q, expected %q", relPath, foundVer, oldVer.String())
+		return "", fmt.Errorf("%s: maldrek_version is %q, expected %q", relPath, foundVer, oldVer.String())
 	}
 	prefix := frontmatter[loc[2]:loc[3]]
 	suffix := frontmatter[loc[10]:loc[11]]
 	updatedFM := frontmatter[:loc[0]] + prefix + `"` + newVer.String() + `"` + suffix + frontmatter[loc[1]:]
 	updated := lfText[:fmStart] + updatedFM + lfText[fmEnd:]
 
-	// Re-verify updated frontmatter has exactly 1 stewardkit_version == newVer.String().
+	// Re-verify updated frontmatter has exactly 1 maldrek_version == newVer.String().
 	reStart, reEnd, err := extractSpecialistFrontmatterBounds(updated, relPath)
 	if err != nil {
 		return "", fmt.Errorf("planned edit corrupted YAML frontmatter in %s: %w", relPath, err)
 	}
 	reVer, _, err := parseSpecialistVersionMatch(updated[reStart:reEnd], relPath)
 	if err != nil || reVer != newVer.String() {
-		return "", fmt.Errorf("planned edit did not cleanly update stewardkit_version to %s in %s", newVer.String(), relPath)
+		return "", fmt.Errorf("planned edit did not cleanly update maldrek_version to %s in %s", newVer.String(), relPath)
 	}
 	return updated, nil
 }
@@ -931,7 +931,7 @@ func validateChangelog(lfText string, expected SemVer) []string {
 }
 
 // CheckVersions verifies all managed files (the 7 core managed files including
-// CHANGELOG.md plus any repo-stored specialist skills under .stewardkit/specialists/)
+// CHANGELOG.md plus any repo-stored specialist skills under .maldrek/specialists/)
 // agree with internal/version/version.go.
 // Fatal errors (unreadable source-of-truth or symlink/containment violation) return a non-nil error.
 // Content drift or missing secondary files are reported in mismatches.
@@ -1071,7 +1071,7 @@ func checkVersionsWithFiles(repoRoot string) (SemVer, []string, []string, error)
 		mismatches = append(mismatches, validateChangelog(changelogText, expected)...)
 	}
 
-	// 8+. Repo-stored specialist skills (.stewardkit/specialists/<domain>/SKILL.md)
+	// 8+. Repo-stored specialist skills (.maldrek/specialists/<domain>/SKILL.md)
 	specialistRels, err := discoverSpecialistSkills(resolvedRoot)
 	if err != nil {
 		return SemVer{}, nil, nil, err
@@ -1097,7 +1097,7 @@ func checkVersionsWithFiles(repoRoot string) (SemVer, []string, []string, error)
 			continue
 		}
 		if foundVer != expectedStr {
-			mismatches = append(mismatches, fmt.Sprintf("%s: stewardkit_version is %q, expected %q", rel, foundVer, expectedStr))
+			mismatches = append(mismatches, fmt.Sprintf("%s: maldrek_version is %q, expected %q", rel, foundVer, expectedStr))
 		}
 	}
 
@@ -1188,7 +1188,7 @@ func inspectManagedFiles(repoRoot string) ([]string, map[string]string, error) {
 }
 
 // ListManagedFiles verifies all 7 static managed files plus any repo-stored
-// specialist skills under .stewardkit/specialists/ via os.OpenRoot and returns
+// specialist skills under .maldrek/specialists/ via os.OpenRoot and returns
 // their repo-relative paths in deterministic sorted order.
 func ListManagedFiles(repoRoot string) ([]string, error) {
 	managedFiles, _, err := inspectManagedFiles(repoRoot)
@@ -1337,7 +1337,7 @@ func VerifyOnlyManagedDirty(ctx context.Context, repoRoot string) ([]string, []s
 }
 
 // BumpVersion validates and atomically applies a version bump across all 7 core
-// managed files plus any repo-stored specialist skills under .stewardkit/specialists/.
+// managed files plus any repo-stored specialist skills under .maldrek/specialists/.
 func BumpVersion(repoRoot string, opts BumpOptions) (BumpResult, error) {
 	hasBump := opts.BumpPart != ""
 	hasVer := opts.ExplicitVersion != ""
@@ -1813,7 +1813,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&repoPath, "repo", ".", "Path to the repository root (default: .).")
 	fs.StringVar(&bumpPart, "bump", "", "Increment the patch, minor, or major SemVer component.")
 	fs.StringVar(&explicitVersion, "version", "", "Explicit target SemVer X.Y.Z (must be strictly greater than current version).")
-	fs.BoolVar(&checkMode, "check", false, "Verify all 7 managed files (including CHANGELOG.md and repo-stored specialists under .stewardkit/specialists/) agree with internal/version/version.go.")
+	fs.BoolVar(&checkMode, "check", false, "Verify all 7 managed files (including CHANGELOG.md and repo-stored specialists under .maldrek/specialists/) agree with internal/version/version.go.")
 	fs.StringVar(&extractNotesVer, "extract-notes", "", "Print the trimmed Markdown release notes for X.Y.Z from CHANGELOG.md.")
 	fs.BoolVar(&manifestHashMode, "manifest-hash", false, "Compute the canonical deterministic SHA-256 digest across all verified managed files.")
 	fs.StringVar(&verifyManifestHash, "verify-manifest-hash", "", "Verify the current managed files match the expected 64-char lowercase hex SHA-256 manifest digest.")

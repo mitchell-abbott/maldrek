@@ -13,19 +13,20 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/mdutil"
-	"github.com/mitchell-abbott/stewardkit/internal/nits"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
-	"github.com/mitchell-abbott/stewardkit/internal/testparsers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/mdutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/nits"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testparsers"
 )
 
 const (
-	stewardkitStartMarker    = "<!-- stewardkit:start -->"
+	maldrekStartMarker       = "<!-- maldrek:start -->"
+	legacyStartMarker        = "<!-- stewardkit:start -->"
 	maxProvenanceBeforeLines = 6
 	maxProvenanceAfterLines  = 2
 	maxProvenanceWindowBytes = 8 * 1024
@@ -768,10 +769,10 @@ func isGlobalFootprintPath(rel string, caseInsensitive bool) bool {
 	if norm == "" {
 		return false
 	}
-	if matchRelPathExact(norm, config.ConfigFilename, caseInsensitive) {
+	if matchRelPathExact(norm, config.ConfigFilename, caseInsensitive) || matchRelPathExact(norm, config.LegacyConfigFilename, caseInsensitive) {
 		return true
 	}
-	if matchRelPathOrDescendant(norm, ".stewardkit/specialists", caseInsensitive) {
+	if matchRelPathOrDescendant(norm, config.DefaultSpecialistsRepoDir, caseInsensitive) || matchRelPathOrDescendant(norm, config.LegacySpecialistsRepoDir, caseInsensitive) {
 		return true
 	}
 	if matchRelPathExact(norm, "docs/findings.md", caseInsensitive) {
@@ -817,14 +818,20 @@ func checkGlobalZeroFootprintNonGit(root string) checks.CheckResult {
 	if statIntentTarget(root, config.ConfigFilename) != intentTargetMissing {
 		found = append(found, config.ConfigFilename)
 	}
-	if statIntentTarget(root, ".stewardkit/specialists") != intentTargetMissing {
-		found = append(found, ".stewardkit/specialists")
+	if statIntentTarget(root, config.LegacyConfigFilename) != intentTargetMissing {
+		found = append(found, config.LegacyConfigFilename)
+	}
+	if statIntentTarget(root, config.DefaultSpecialistsRepoDir) != intentTargetMissing {
+		found = append(found, config.DefaultSpecialistsRepoDir)
+	}
+	if statIntentTarget(root, config.LegacySpecialistsRepoDir) != intentTargetMissing {
+		found = append(found, config.LegacySpecialistsRepoDir)
 	}
 	if len(found) > 0 {
 		return checks.CheckResult{
 			Name:   "global_zero_footprint",
 			Status: checks.StatusFail,
-			Detail: fmt.Sprintf("global mode zero-footprint violation: StewardKit artifact(s) present (%s)", strings.Join(found, ", ")),
+			Detail: fmt.Sprintf("global mode zero-footprint violation: Maldrek artifact(s) present (%s)", strings.Join(found, ", ")),
 		}
 	}
 	return checks.CheckResult{
@@ -905,8 +912,12 @@ func collectGlobalFootprintMarkerViolations(
 	}
 	for _, rel := range parsed.files {
 		for _, added := range parsed.addedByFile[rel] {
-			if strings.Contains(added.text, stewardkitStartMarker) {
-				addViolation(fmt.Sprintf("%s:%d introduces %s", rel, added.lineNo, stewardkitStartMarker))
+			if strings.Contains(added.text, maldrekStartMarker) {
+				addViolation(fmt.Sprintf("%s:%d introduces %s", rel, added.lineNo, maldrekStartMarker))
+				break
+			}
+			if strings.Contains(added.text, legacyStartMarker) {
+				addViolation(fmt.Sprintf("%s:%d introduces %s", rel, added.lineNo, legacyStartMarker))
 				break
 			}
 		}
@@ -932,8 +943,12 @@ func collectGlobalFootprintMarkerViolations(
 			continue
 		}
 		for idx, line := range mdutil.SplitLFLines(content) {
-			if strings.Contains(line, stewardkitStartMarker) {
-				addViolation(fmt.Sprintf("%s:%d introduces %s", item.Rel, idx+1, stewardkitStartMarker))
+			if strings.Contains(line, maldrekStartMarker) {
+				addViolation(fmt.Sprintf("%s:%d introduces %s", item.Rel, idx+1, maldrekStartMarker))
+				break
+			}
+			if strings.Contains(line, legacyStartMarker) {
+				addViolation(fmt.Sprintf("%s:%d introduces %s", item.Rel, idx+1, legacyStartMarker))
 				break
 			}
 		}
@@ -1017,14 +1032,15 @@ func checkGlobalZeroFootprintWithCache(
 	return checks.CheckResult{
 		Name:   "global_zero_footprint",
 		Status: checks.StatusPass,
-		Detail: "global zero-footprint preserved (0 StewardKit artifacts introduced)",
+		Detail: "global zero-footprint preserved (0 Maldrek artifacts introduced)",
 	}
 }
 
 // CheckGlobalZeroFootprint verifies that Global Mode sessions have not
-// introduced StewardKit project artifacts (.stewardkit.toml,
-// .stewardkit/specialists/**, docs/findings.md, docs/nits/**) or managed
-// workflow markers (`<!-- stewardkit:start -->`) into the repository.
+// introduced Maldrek or legacy StewardKit project artifacts (.maldrek.toml,
+// .stewardkit.toml, .maldrek/specialists/**, .stewardkit/specialists/**,
+// docs/findings.md, docs/nits/**) or managed workflow markers
+// (`<!-- maldrek:start -->` / `<!-- stewardkit:start -->`) into the repository.
 func CheckGlobalZeroFootprint(
 	ctx context.Context,
 	repoRoot string,
@@ -2409,7 +2425,7 @@ func CheckNitsHygiene(ctx context.Context, root string, cfg *config.Config, opts
 	return res
 }
 
-// --- Architectural Guardrail Bar Gates: blocked_new_globs & ratchet_no_growth_globs ---
+// --- Architectural Guardrail Bar Gates: blocked_new_globs ---
 
 func normBarPathKey(rel string, caseInsensitive bool) string {
 	if caseInsensitive {

@@ -1,39 +1,39 @@
-- id: stewardkit-sync-check
-  name: stewardkit sync --check
+- id: maldrek-sync-check
+  name: maldrek sync --check
   description: Verify managed workflow blocks across configured harness rule files have zero drift.
-  entry: stewardkit sync --check
+  entry: maldrek sync --check
   language: system
   pass_filenames: false
   always_run: true
 
-- id: stewardkit-check-tests
-  name: stewardkit check-tests
+- id: maldrek-check-tests
+  name: maldrek check-tests
   description: Verify 1:1 parity between test files and the configured tests doc plus doc-reader checks.
-  entry: stewardkit check-tests
+  entry: maldrek check-tests
   language: system
   pass_filenames: false
   always_run: true
 
-- id: stewardkit-check-bar
-  name: stewardkit check-bar
+- id: maldrek-check-bar
+  name: maldrek check-bar
   description: Verify Bar gates (protected_files, doc_readers, no_test_figures_in_docs, specialist_generated_at, repo_specialists_fresh, intent_propagation) and static pre-screens.
-  entry: stewardkit check-bar
+  entry: maldrek check-bar
   language: system
   pass_filenames: false
   always_run: true
 
-- id: stewardkit-doctor
-  name: stewardkit doctor
-  description: Run stewardkit environment, manifest, sync, git hygiene, and test-parity diagnostics.
-  entry: stewardkit doctor
+- id: maldrek-doctor
+  name: maldrek doctor
+  description: Run maldrek environment, manifest, sync, git hygiene, and test-parity diagnostics.
+  entry: maldrek doctor
   language: system
   pass_filenames: false
   always_run: true
 
-- id: stewardkit-pre-push-guard
-  name: stewardkit hooks run pre-push
+- id: maldrek-pre-push-guard
+  name: maldrek hooks run pre-push
   description: Enforce Hard Ban #2 by requiring a fresh verified sweep receipt before pushing code or test changes.
-  entry: stewardkit hooks run pre-push
+  entry: maldrek hooks run pre-push
   language: system
   pass_filenames: false
   always_run: true

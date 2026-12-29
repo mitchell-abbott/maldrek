@@ -26,26 +26,26 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	stewardkit "github.com/mitchell-abbott/stewardkit"
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/findings"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/installer"
-	"github.com/mitchell-abbott/stewardkit/internal/nits"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/scaffoldci"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
-	"github.com/mitchell-abbott/stewardkit/internal/testparity"
-	"github.com/mitchell-abbott/stewardkit/internal/testparsers"
-	"github.com/mitchell-abbott/stewardkit/internal/version"
+	maldrek "github.com/mitchell-abbott/maldrek/v3"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/findings"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
+	"github.com/mitchell-abbott/maldrek/v3/internal/nits"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/scaffoldci"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testparity"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testparsers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/version"
 )
 
 const (
 	// NitsArchiveWarnThreshold is the resolved/closed nit count at which
-	// nits_hygiene emits an advisory WARN suggesting `stewardkit nits archive`.
+	// nits_hygiene emits an advisory WARN suggesting `maldrek nits archive`.
 	NitsArchiveWarnThreshold = 10
 
 	// maxManifestReadBytes bounds manifest, rules/AGENTS.md, and SKILL.md reads (4 MiB).
@@ -84,7 +84,7 @@ type DoctorReport struct {
 	Checks            []checks.CheckResult `json:"checks"`
 }
 
-// DoctorJSONPayload is the canonical JSON structure emitted by `stewardkit doctor --json`.
+// DoctorJSONPayload is the canonical JSON structure emitted by `maldrek doctor --json`.
 type DoctorJSONPayload struct {
 	OK                bool                 `json:"ok"`
 	Mode              string               `json:"mode"`
@@ -170,7 +170,7 @@ func checkRuntime() checks.CheckResult {
 	return checks.CheckResult{
 		Name:   "runtime",
 		Status: checks.StatusPass,
-		Detail: fmt.Sprintf("stewardkit %s (%s %s/%s)", version.Version, runtime.Version(), runtime.GOOS, runtime.GOARCH),
+		Detail: fmt.Sprintf("maldrek %s (%s %s/%s)", version.Version, runtime.Version(), runtime.GOOS, runtime.GOARCH),
 	}
 }
 
@@ -587,8 +587,8 @@ func validateHookCommandObj(label, entryPath string, cmdObj map[string]any, requ
 	if !ok || trimmedCmd == "" {
 		return append(errs, fmt.Sprintf("%s %s missing non-empty 'command'", label, entryPath))
 	}
-	if !strings.HasPrefix(trimmedCmd, "stewardkit hooks ") {
-		errs = append(errs, fmt.Sprintf("%s %s 'command' must start with 'stewardkit hooks '", label, entryPath))
+	if !strings.HasPrefix(trimmedCmd, "maldrek hooks ") {
+		errs = append(errs, fmt.Sprintf("%s %s 'command' must start with 'maldrek hooks '", label, entryPath))
 	}
 	if strings.ContainsAny(cmdStr, hookCommandForbiddenMetaChars) {
 		errs = append(errs, fmt.Sprintf(
@@ -605,30 +605,30 @@ func validateHookCommandObj(label, entryPath string, cmdObj map[string]any, requ
 func validateAntigravityGroupedEvent(label, eventName string, rawVal any) []string {
 	entries, ok := rawVal.([]any)
 	if !ok || len(entries) == 0 {
-		return []string{fmt.Sprintf("%s stewardkit-guard.%s must be a non-empty list", label, eventName)}
+		return []string{fmt.Sprintf("%s maldrek-guard.%s must be a non-empty list", label, eventName)}
 	}
 	var errs []string
 	for idx, rawEntry := range entries {
 		entryObj, ok := rawEntry.(map[string]any)
 		if !ok {
-			errs = append(errs, fmt.Sprintf("%s stewardkit-guard.%s[%d] must be a JSON object", label, eventName, idx))
+			errs = append(errs, fmt.Sprintf("%s maldrek-guard.%s[%d] must be a JSON object", label, eventName, idx))
 			continue
 		}
 		if _, ok := entryObj["matcher"].(string); !ok {
-			errs = append(errs, fmt.Sprintf("%s stewardkit-guard.%s[%d] missing string 'matcher'", label, eventName, idx))
+			errs = append(errs, fmt.Sprintf("%s maldrek-guard.%s[%d] missing string 'matcher'", label, eventName, idx))
 		}
 		cmds, ok := entryObj["hooks"].([]any)
 		if !ok || len(cmds) == 0 {
-			errs = append(errs, fmt.Sprintf("%s stewardkit-guard.%s[%d] missing non-empty 'hooks' list", label, eventName, idx))
+			errs = append(errs, fmt.Sprintf("%s maldrek-guard.%s[%d] missing non-empty 'hooks' list", label, eventName, idx))
 			continue
 		}
 		for cidx, rawCmd := range cmds {
 			cmdObj, ok := rawCmd.(map[string]any)
 			if !ok {
-				errs = append(errs, fmt.Sprintf("%s stewardkit-guard.%s[%d].hooks[%d] must be a JSON object", label, eventName, idx, cidx))
+				errs = append(errs, fmt.Sprintf("%s maldrek-guard.%s[%d].hooks[%d] must be a JSON object", label, eventName, idx, cidx))
 				continue
 			}
-			errs = append(errs, validateHookCommandObj(label, fmt.Sprintf("stewardkit-guard.%s[%d].hooks[%d]", eventName, idx, cidx), cmdObj, false)...)
+			errs = append(errs, validateHookCommandObj(label, fmt.Sprintf("maldrek-guard.%s[%d].hooks[%d]", eventName, idx, cidx), cmdObj, false)...)
 		}
 	}
 	return errs
@@ -637,16 +637,16 @@ func validateAntigravityGroupedEvent(label, eventName string, rawVal any) []stri
 func validateAntigravityFlatEvent(label, eventName string, rawVal any) []string {
 	handlers, ok := rawVal.([]any)
 	if !ok || len(handlers) == 0 {
-		return []string{fmt.Sprintf("%s stewardkit-guard.%s must be a non-empty list", label, eventName)}
+		return []string{fmt.Sprintf("%s maldrek-guard.%s must be a non-empty list", label, eventName)}
 	}
 	var errs []string
 	for idx, rawHandler := range handlers {
 		cmdObj, ok := rawHandler.(map[string]any)
 		if !ok {
-			errs = append(errs, fmt.Sprintf("%s stewardkit-guard.%s[%d] must be a JSON object", label, eventName, idx))
+			errs = append(errs, fmt.Sprintf("%s maldrek-guard.%s[%d] must be a JSON object", label, eventName, idx))
 			continue
 		}
-		errs = append(errs, validateHookCommandObj(label, fmt.Sprintf("stewardkit-guard.%s[%d]", eventName, idx), cmdObj, false)...)
+		errs = append(errs, validateHookCommandObj(label, fmt.Sprintf("maldrek-guard.%s[%d]", eventName, idx), cmdObj, false)...)
 	}
 	return errs
 }
@@ -665,18 +665,18 @@ func validateAntigravityHooksManifest(kitRoot, relPath string) []string {
 	}
 	sort.Strings(topKeys)
 	for _, k := range topKeys {
-		if k != "stewardkit-guard" {
+		if k != "maldrek-guard" {
 			errs = append(errs, fmt.Sprintf(
-				"%s contains unexpected top-level key %q (only 'stewardkit-guard' is allowed)",
+				"%s contains unexpected top-level key %q (only 'maldrek-guard' is allowed)",
 				label, prescreens.RedactSecretsInText(k),
 			))
 		}
 	}
 
-	rawGuard, hasGuard := data["stewardkit-guard"]
+	rawGuard, hasGuard := data["maldrek-guard"]
 	guardObj, ok := rawGuard.(map[string]any)
 	if !hasGuard || !ok || len(guardObj) == 0 {
-		return append(errs, fmt.Sprintf("%s missing non-empty 'stewardkit-guard' object", label))
+		return append(errs, fmt.Sprintf("%s missing non-empty 'maldrek-guard' object", label))
 	}
 
 	for _, reqEvent := range []string{"PreToolUse", "SessionStart", "Stop"} {
@@ -699,7 +699,7 @@ func validateAntigravityHooksManifest(kitRoot, relPath string) []string {
 			errs = append(errs, validateAntigravityFlatEvent(label, eventName, guardObj[eventName])...)
 		default:
 			errs = append(errs, fmt.Sprintf(
-				"%s stewardkit-guard contains unexpected hook event %q",
+				"%s maldrek-guard contains unexpected hook event %q",
 				label, prescreens.RedactSecretsInText(eventName),
 			))
 		}
@@ -1165,10 +1165,10 @@ func validateOdysseusHeadings(sname string, foundH2 []string) []string {
 // (resolvedKit) and the authoritative on-disk source kit root (sourceKitRoot)
 // for canonical global-install drift checks in a single pass:
 //  1. Explicit --kit-root -> (resolved, resolved, nil).
-//  2. Local stewardkit source checkout at repoRoot -> (repoRoot, repoRoot, nil).
-//  3. STEWARDKIT_ROOT / ancestor / executable lookup via installer.FindKitRoot
-//     -> sourceKitRoot (or "" when absent so checkGlobalInstall compares
-//     against embedded stewardkit.KitAssets).
+//  2. Local maldrek source checkout at repoRoot -> (repoRoot, repoRoot, nil).
+//  3. MALDREK_ROOT (with STEWARDKIT_ROOT fallback) / ancestor / executable lookup
+//     via installer.FindKitRoot -> sourceKitRoot (or "" when absent so
+//     checkGlobalInstall compares against embedded maldrek.KitAssets).
 //  4. Installed Antigravity plugin directory (agPaths.GlobalDir), when present,
 //     provides resolvedKit ONLY (never sourceKitRoot, so global-install drift
 //     detection never self-compares a stale installed copy against itself);
@@ -1192,9 +1192,22 @@ func resolveKitRootsForDoctor(
 	if installer.IsKitRoot(repoRoot) {
 		return repoRoot, repoRoot, nil
 	}
-	var lookupEnv func(string) string
+	lookupEnv := func(k string) string {
+		if k == "STEWARDKIT_ROOT" {
+			return config.GetEnv("MALDREK_ROOT")
+		}
+		v, _ := config.LookupEnv(k, resolveOpts.Env)
+		return v
+	}
 	if resolveOpts.Env != nil {
-		lookupEnv = func(k string) string { return resolveOpts.Env[k] }
+		lookupEnv = func(k string) string {
+			if k == "STEWARDKIT_ROOT" {
+				v, _ := config.LookupEnv("MALDREK_ROOT", resolveOpts.Env)
+				return v
+			}
+			v, _ := config.LookupEnv(k, resolveOpts.Env)
+			return v
+		}
 	}
 	if found, ferr := installer.FindKitRoot(repoRoot, lookupEnv); ferr == nil {
 		sourceKitRoot = found
@@ -1255,12 +1268,12 @@ func managedSkillNameSet(kitRoot string) map[string]bool {
 				}
 			}
 		}
-	} else if entries, err := stewardkit.KitAssets.ReadDir("skills"); err == nil {
+	} else if entries, err := maldrek.KitAssets.ReadDir("skills"); err == nil {
 		for _, ent := range entries {
 			if !ent.IsDir() {
 				continue
 			}
-			if info, serr := fs.Stat(stewardkit.KitAssets, path.Join("skills", ent.Name(), "SKILL.md")); serr == nil && info.Mode().IsRegular() {
+			if info, serr := fs.Stat(maldrek.KitAssets, path.Join("skills", ent.Name(), "SKILL.md")); serr == nil && info.Mode().IsRegular() {
 				names[ent.Name()] = true
 			}
 		}
@@ -1315,7 +1328,7 @@ func newKitContentDiffChecker(sourceKitRoot string) func(kitRelParts []string, i
 				kitPathParts = append(kitPathParts, kitRelParts...)
 				raw, kerr = readRegularBytesFollowingSymlinks(filepath.Join(kitPathParts...), maxManifestReadBytes, true)
 			} else {
-				raw, kerr = stewardkit.KitAssets.ReadFile(key)
+				raw, kerr = maldrek.KitAssets.ReadFile(key)
 			}
 			if kerr != nil {
 				kitUnavailable[key] = true
@@ -1506,7 +1519,7 @@ func checkGlobalInstall(resolveOpts config.ResolveOptions, sourceKitRoot string)
 		res := checks.CheckResult{
 			Name:   "global_install",
 			Status: checks.StatusWarn,
-			Detail: fmt.Sprintf("stale global install for %s; run 'stewardkit install-global' to refresh", strings.Join(summary.drifted, ", ")),
+			Detail: fmt.Sprintf("stale global install for %s; run 'maldrek install-global' to refresh", strings.Join(summary.drifted, ", ")),
 		}
 		return res
 	}
@@ -1514,7 +1527,7 @@ func checkGlobalInstall(resolveOpts config.ResolveOptions, sourceKitRoot string)
 		res := checks.CheckResult{
 			Name:   "global_install",
 			Status: checks.StatusWarn,
-			Detail: "not installed globally yet (run `stewardkit install-global`)",
+			Detail: "not installed globally yet (run `maldrek install-global`)",
 		}
 		return res
 	}
@@ -1571,12 +1584,21 @@ func checkRepoSyncInternal(
 		var details []string
 		var drifted []string
 		for _, r := range report.Results {
-			if r.Status == "drift" {
+			if r.Status == "drift" || r.Status == "error" {
 				drifted = append(drifted, r.RelPath)
 			}
 		}
 		if len(drifted) > 0 {
 			details = append(details, "drift in "+strings.Join(drifted, ", "))
+		}
+		var legacyDrift []string
+		for _, m := range report.LegacyMigrations {
+			if m.Action == "drift" {
+				legacyDrift = append(legacyDrift, m.Source+" -> "+m.Target)
+			}
+		}
+		if len(legacyDrift) > 0 {
+			details = append(details, "legacy migration pending: "+strings.Join(legacyDrift, ", "))
 		}
 		details = append(details, report.Errors...)
 		return checks.CheckResult{
@@ -1619,7 +1641,7 @@ func CheckRepoSync(ctx context.Context, repoRoot string, cfg *config.Config) che
 }
 
 // CheckGitHygiene verifies git repository cleanliness, blocked_staged_globs
-// (with '!' negations), untracked/ignored .stewardkit.local.toml hygiene, and
+// (with '!' negations), untracked/ignored .maldrek.local.toml hygiene, and
 // dirty-on-default-branch warnings.
 func CheckGitHygiene(ctx context.Context, repoRoot string, cfg *config.Config) checks.CheckResult {
 	if ctx == nil {
@@ -1675,16 +1697,17 @@ func CheckGitHygiene(ctx context.Context, repoRoot string, cfg *config.Config) c
 		ctx,
 		repoRoot,
 		"-c", "core.quotepath=false",
-		"ls-files", "--", config.LocalConfigFilename,
+		"ls-files", "--", config.LocalConfigFilename, config.LegacyLocalConfigFilename,
 	)
 	if trackedErr == nil && strings.TrimSpace(trackedRes.Stdout) != "" {
+		trackedNames := strings.Join(strings.Fields(strings.TrimSpace(trackedRes.Stdout)), ", ")
 		return checks.CheckResult{
 			Name:   "git_hygiene",
 			Status: checks.StatusFail,
 			Detail: fmt.Sprintf(
 				"%s is tracked in git — untrack it with `git rm --cached %s` and add it to .gitignore",
-				config.LocalConfigFilename,
-				config.LocalConfigFilename,
+				trackedNames,
+				trackedNames,
 			),
 		}
 	}
@@ -1696,15 +1719,17 @@ func CheckGitHygiene(ctx context.Context, repoRoot string, cfg *config.Config) c
 	}
 
 	var warnings []string
-	localFile := filepath.Join(repoRoot, config.LocalConfigFilename)
-	if pathExistsSafe(localFile) {
-		ignoreRes, _ := gitutil.RunGit(ctx, repoRoot, "check-ignore", "-q", config.LocalConfigFilename)
-		if ignoreRes.ExitCode == 1 {
-			warnings = append(warnings, fmt.Sprintf(
-				"%s is not gitignored — add %s to .gitignore",
-				config.LocalConfigFilename,
-				config.LocalConfigFilename,
-			))
+	for _, localName := range []string{config.LocalConfigFilename, config.LegacyLocalConfigFilename} {
+		localFile := filepath.Join(repoRoot, localName)
+		if pathExistsSafe(localFile) {
+			ignoreRes, _ := gitutil.RunGit(ctx, repoRoot, "check-ignore", "-q", localName)
+			if ignoreRes.ExitCode == 1 {
+				warnings = append(warnings, fmt.Sprintf(
+					"%s is not gitignored — add %s to .gitignore",
+					localName,
+					localName,
+				))
+			}
 		}
 	}
 	if branch == cfg.Git.DefaultBranch {
@@ -2052,7 +2077,7 @@ func discoverSpecialistSkillsWithAge(sdir string, managed map[string]bool, needA
 		var ts time.Time
 		fm := skills.ParseFrontmatter(string(raw))
 		if fm != nil {
-			if fmName := strings.TrimSpace(fm["name"]); fmName != "" && managed[fmName] {
+			if fmName := strings.TrimSpace(fm["name"]); fmName != "" && (managed[fmName] || skills.IsReservedManagedSkillName(fmName)) {
 				return true // valid SKILL.md, but managed — stop descending without counting
 			}
 			if needAge {
@@ -2072,7 +2097,7 @@ func discoverSpecialistSkillsWithAge(sdir string, managed map[string]bool, needA
 
 	for _, child := range entries {
 		cname := child.Name()
-		if managed[cname] || strings.HasPrefix(cname, ".") {
+		if managed[cname] || skills.IsReservedManagedSkillName(cname) || strings.HasPrefix(cname, ".") {
 			continue
 		}
 		childPath := filepath.Join(sdir, cname)
@@ -2089,7 +2114,7 @@ func discoverSpecialistSkillsWithAge(sdir string, managed map[string]bool, needA
 		sort.Slice(grandchildren, func(i, j int) bool { return grandchildren[i].Name() < grandchildren[j].Name() })
 		for _, gc := range grandchildren {
 			gname := gc.Name()
-			if managed[gname] || strings.HasPrefix(gname, ".") {
+			if managed[gname] || skills.IsReservedManagedSkillName(gname) || strings.HasPrefix(gname, ".") {
 				continue
 			}
 			gcPath := filepath.Join(childPath, gname)
@@ -2351,19 +2376,19 @@ func checkSpecialists(
 		problems = append(problems, fmt.Sprintf("unable to inspect live repo context for tailored freshness: %s", contextErr))
 	}
 	if repoSummary.invalid > 0 {
-		problems = append(problems, fmt.Sprintf("invalid repo specialist(s): %s (fix or refresh via `stewardkit skills tailor-brief`)", strings.Join(repoSummary.invalidDetails, "; ")))
+		problems = append(problems, fmt.Sprintf("invalid repo specialist(s): %s (fix or refresh via `maldrek skills tailor-brief`)", strings.Join(repoSummary.invalidDetails, "; ")))
 	}
 	if repoSummary.stale > 0 {
-		problems = append(problems, fmt.Sprintf("stale repo specialist(s): %s (refresh via `stewardkit skills tailor-brief` and commit via PR)", strings.Join(repoSummary.staleDomains, ", ")))
+		problems = append(problems, fmt.Sprintf("stale repo specialist(s): %s (refresh via `maldrek skills tailor-brief` and commit via PR)", strings.Join(repoSummary.staleDomains, ", ")))
 	}
 	if len(repoSummary.missingModelMetaDomains) > 0 {
-		problems = append(problems, fmt.Sprintf("repo specialist(s) missing recommended_model_tier/recommended_effort (%s) — backfill via `stewardkit skills sync-metadata`", strings.Join(repoSummary.missingModelMetaDomains, ", ")))
+		problems = append(problems, fmt.Sprintf("repo specialist(s) missing recommended_model_tier/recommended_effort (%s) — backfill via `maldrek skills sync-metadata`", strings.Join(repoSummary.missingModelMetaDomains, ", ")))
 	}
 	if cacheSummary.invalid > 0 {
-		problems = append(problems, fmt.Sprintf("invalid cached specialist(s): %s (run `stewardkit skills cache clear`)", strings.Join(cacheSummary.invalidDetails, "; ")))
+		problems = append(problems, fmt.Sprintf("invalid cached specialist(s): %s (run `maldrek skills cache clear`)", strings.Join(cacheSummary.invalidDetails, "; ")))
 	}
 	if cacheSummary.stale > 0 {
-		problems = append(problems, fmt.Sprintf("stale cached specialist(s): %s (auto-refreshes on next sweep or run `stewardkit skills cache prune`)", strings.Join(cacheSummary.staleDomains, ", ")))
+		problems = append(problems, fmt.Sprintf("stale cached specialist(s): %s (auto-refreshes on next sweep or run `maldrek skills cache prune`)", strings.Join(cacheSummary.staleDomains, ", ")))
 	}
 	if len(agedInstalled) > 0 {
 		problems = append(problems, fmt.Sprintf("aged global specialist(s) (>%dd): %s", cfg.Specialists.InstalledStaleDays, strings.Join(agedInstalled, ", ")))
@@ -2434,7 +2459,7 @@ func checkSpecialists(
 				Detail: skills.SanitizeTerminalText(fmt.Sprintf("%s [allowed via --allow-missing-specialists]", detail)),
 			}
 		}
-		detail += "; enable [stewardkit.specialists] tailor_missing = 'auto', set orchestration_mode = 'single-agent' in .stewardkit.local.toml " +
+		detail += "; enable [maldrek.specialists] tailor_missing = 'auto', set orchestration_mode = 'single-agent' in .maldrek.local.toml " +
 			"on non-subagent harnesses, or pass --allow-missing-specialists in headless CI"
 		return checks.CheckResult{
 			Name:   "specialists",
@@ -2526,15 +2551,15 @@ func summarizeMissingBackfillDefaults(changes []string) string {
 	var hasBar, hasGitPushPolicy, hasWorkflow, hasSpecialists, hasSimplify, hasLegacyCatalog bool
 	for _, c := range changes {
 		switch {
-		case strings.Contains(c, "[stewardkit.bar]") || strings.Contains(c, "bar."):
+		case strings.Contains(c, "[maldrek.bar]") || strings.Contains(c, "[stewardkit.bar]") || strings.Contains(c, "bar."):
 			hasBar = true
-		case strings.Contains(c, "[stewardkit.git]") || strings.Contains(c, "git.push_policy"):
+		case strings.Contains(c, "[maldrek.git]") || strings.Contains(c, "[stewardkit.git]") || strings.Contains(c, "git.push_policy"):
 			hasGitPushPolicy = true
-		case strings.Contains(c, "[stewardkit.workflow]") || strings.Contains(c, "workflow."):
+		case strings.Contains(c, "[maldrek.workflow]") || strings.Contains(c, "[stewardkit.workflow]") || strings.Contains(c, "workflow."):
 			hasWorkflow = true
-		case strings.Contains(c, "[stewardkit.specialists]") || strings.Contains(c, "specialists."):
+		case strings.Contains(c, "[maldrek.specialists]") || strings.Contains(c, "[stewardkit.specialists]") || strings.Contains(c, "specialists."):
 			hasSpecialists = true
-		case strings.Contains(c, "[stewardkit.simplify]") || strings.Contains(c, "simplify."):
+		case strings.Contains(c, "[maldrek.simplify]") || strings.Contains(c, "[stewardkit.simplify]") || strings.Contains(c, "simplify."):
 			hasSimplify = true
 		case strings.Contains(c, "recommended_specialist_catalog"):
 			hasLegacyCatalog = true
@@ -2542,19 +2567,19 @@ func summarizeMissingBackfillDefaults(changes []string) string {
 	}
 	var sections []string
 	if hasBar {
-		sections = append(sections, "[stewardkit.bar]")
+		sections = append(sections, "[maldrek.bar]")
 	}
 	if hasGitPushPolicy {
-		sections = append(sections, "[stewardkit.git].push_policy")
+		sections = append(sections, "[maldrek.git].push_policy")
 	}
 	if hasWorkflow {
-		sections = append(sections, "[stewardkit.workflow]")
+		sections = append(sections, "[maldrek.workflow]")
 	}
 	if hasSpecialists {
-		sections = append(sections, "[stewardkit.specialists]")
+		sections = append(sections, "[maldrek.specialists]")
 	}
 	if hasSimplify {
-		sections = append(sections, "[stewardkit.simplify]")
+		sections = append(sections, "[maldrek.simplify]")
 	}
 	switch {
 	case len(sections) > 0 && hasLegacyCatalog:
@@ -2583,13 +2608,13 @@ func checkConfigBackfill(
 	if cfg.Mode == config.ModeProject && sharedConfigError == "" {
 		if rawText, rerr := fsutil.ReadRegularUTF8InRoot(repoRoot, config.ConfigFilename, config.MaxConfigBytes); rerr == nil {
 			if res, berr := config.BackfillProjectConfigTOML(rawText, config.ConfigFilename); berr == nil && res != nil && res.Action == "updated" {
-				hints = append(hints, fmt.Sprintf("%s %s — run `stewardkit sync --backfill-config`", config.ConfigFilename, summarizeMissingBackfillDefaults(res.Changes)))
+				hints = append(hints, fmt.Sprintf("%s %s — run `maldrek sync --backfill-config`", config.ConfigFilename, summarizeMissingBackfillDefaults(res.Changes)))
 			}
 		}
 	}
 	if userConfigLoaded && userConfigError == "" {
 		if res, berr := config.BackfillUserConfig(resolveOpts, true); berr == nil && res != nil && res.Action == "would-update" {
-			hints = append(hints, fmt.Sprintf("user config %s — run `stewardkit user-config backfill`", summarizeMissingBackfillDefaults(res.Changes)))
+			hints = append(hints, fmt.Sprintf("user config %s — run `maldrek user-config backfill`", summarizeMissingBackfillDefaults(res.Changes)))
 		}
 	}
 	if len(hints) == 0 {
@@ -2684,7 +2709,7 @@ func checkNitsHygieneWithOptions(ctx context.Context, repoRoot string, cfg *conf
 	}
 	if resolvedCount >= NitsArchiveWarnThreshold {
 		warnParts = append(warnParts, fmt.Sprintf(
-			"%d resolved/closed nit(s) in %s (%d open); run `stewardkit nits archive` to move them to %s/archive/",
+			"%d resolved/closed nit(s) in %s (%d open); run `maldrek nits archive` to move them to %s/archive/",
 			resolvedCount,
 			nitsDir,
 			openCount,
@@ -2890,6 +2915,10 @@ func RunDoctor(ctx context.Context, repoRoot string, opts DoctorOptions) (*Docto
 	sharedPath := filepath.Join(root, config.ConfigFilename)
 	_, lerr := os.Lstat(sharedPath)
 	sharedPresent := lerr == nil
+	if !sharedPresent && errors.Is(lerr, os.ErrNotExist) {
+		_, legErr := os.Lstat(filepath.Join(root, config.LegacyConfigFilename))
+		sharedPresent = legErr == nil
+	}
 	if sharedPresent {
 		scfg, serr := config.Load(ctx, root, config.LoadOptions{
 			DisableLocal: true,
@@ -2907,6 +2936,10 @@ func RunDoctor(ctx context.Context, repoRoot string, opts DoctorOptions) (*Docto
 
 	_, localLerr := os.Lstat(filepath.Join(root, config.LocalConfigFilename))
 	localMissing := errors.Is(localLerr, os.ErrNotExist)
+	if localMissing {
+		_, legLocalErr := os.Lstat(filepath.Join(root, config.LegacyLocalConfigFilename))
+		localMissing = errors.Is(legLocalErr, os.ErrNotExist)
+	}
 
 	if sharedCfg != nil {
 		loadedCfg = sharedCfg
@@ -2942,7 +2975,7 @@ func RunDoctor(ctx context.Context, repoRoot string, opts DoctorOptions) (*Docto
 			}
 		}
 	} else if sharedConfigError == "" {
-		// Global / Excluded Mode: .stewardkit.toml is absent.
+		// Global / Excluded Mode: .maldrek.toml is absent.
 		merged, merr := config.Load(ctx, root, config.LoadOptions{
 			DisableLocal: localMissing,
 			DisableUser:  !userConfigLoaded,
@@ -2970,7 +3003,7 @@ func RunDoctor(ctx context.Context, repoRoot string, opts DoctorOptions) (*Docto
 			localOverrides = slices.Clone(merged.LocalOverrides)
 		}
 	} else {
-		// Broken .stewardkit.toml: validate local overrides without applying them.
+		// Broken .maldrek.toml: validate local overrides without applying them.
 		localOverridesActive = false
 		if ovs, verr := config.ValidateLocalConfig(root); verr != nil {
 			localConfigError = verr.Error()
@@ -2991,6 +3024,7 @@ func RunDoctor(ctx context.Context, repoRoot string, opts DoctorOptions) (*Docto
 		checkSpecialists(ctx, root, resolveOpts, effectiveCfg, resolvedKit, opts, sharedConfigError),
 		checkUserConfig(ucPath, userConfigLoaded, effectiveCfg.Mode, userConfigError),
 		checkLocalConfig(localOverrides, localConfigError, localOverridesActive),
+		checkLegacyMigration(root, effectiveCfg),
 	}
 	if len(effectiveCfg.ConfigWarnings) > 0 {
 		results = append(results, checks.CheckResult{
@@ -3136,7 +3170,7 @@ func checkScaffoldCIDrift(ctx context.Context, root string, cfg *config.Config, 
 		res := checks.CheckResult{
 			Name:   "scaffold_ci_drift",
 			Status: checks.StatusPass,
-			Detail: "scaffolded CI workflows match .stewardkit.toml",
+			Detail: "scaffolded CI workflows match .maldrek.toml",
 		}
 		return res, true
 	}
@@ -3151,6 +3185,30 @@ func checkScaffoldCIDrift(ctx context.Context, root string, cfg *config.Config, 
 		)),
 	}
 	return res, true
+}
+
+func checkLegacyMigration(repoRoot string, cfg *config.Config) checks.CheckResult {
+	var active []string
+	_, legacyCfgErr := os.Lstat(filepath.Join(repoRoot, config.LegacyConfigFilename))
+	if (cfg != nil && cfg.LegacyConfigActive) || legacyCfgErr == nil {
+		active = append(active, config.LegacyConfigFilename)
+	}
+	_, legacySpecErr := os.Lstat(filepath.Join(repoRoot, config.LegacySpecialistsRepoDir))
+	if (cfg != nil && cfg.LegacySpecialistsActive) || legacySpecErr == nil {
+		active = append(active, config.LegacySpecialistsRepoDir)
+	}
+	if len(active) > 0 {
+		return checks.CheckResult{
+			Name:   "legacy_migration",
+			Status: checks.StatusWarn,
+			Detail: fmt.Sprintf("legacy StewardKit layout active (%s) — run `maldrek sync` to migrate to Maldrek filenames and TOML headers", strings.Join(active, ", ")),
+		}
+	}
+	return checks.CheckResult{
+		Name:   "legacy_migration",
+		Status: checks.StatusPass,
+		Detail: "no legacy StewardKit config or specialists layout active",
+	}
 }
 
 func isDirSafe(p string) bool {

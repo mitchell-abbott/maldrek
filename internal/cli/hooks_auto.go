@@ -6,12 +6,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/hooks"
-	"github.com/mitchell-abbott/stewardkit/internal/installer"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/hooks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 type initHookActionJSON struct {
@@ -54,10 +54,10 @@ func applyHarnessHooks(
 	}
 
 	if userLevel && strings.TrimSpace(capEntry.UserPathRel) == "" {
-		return "skip", harnessID, "repo-level hooks only (configured by 'stewardkit init')", nil
+		return "skip", harnessID, "repo-level hooks only (configured by 'maldrek init')", nil
 	}
 	if !userLevel && strings.TrimSpace(capEntry.RepoPathRel) == "" {
-		return "skip", harnessID, "user-level hooks only (configured by 'stewardkit install-global')", nil
+		return "skip", harnessID, "user-level hooks only (configured by 'maldrek install-global')", nil
 	}
 
 	opts := hooks.HarnessHookOptions{
@@ -93,7 +93,7 @@ func applyHarnessHooks(
 }
 
 // installGlobalUserHooks installs (or previews under dryRun) user-level harness
-// lifecycle hooks for every unique harness targeted by `stewardkit install-global`.
+// lifecycle hooks for every unique harness targeted by `maldrek install-global`.
 func installGlobalUserHooks(
 	ctx context.Context,
 	actions []installer.InstallAction,
@@ -130,8 +130,8 @@ func installGlobalUserHooks(
 	return out, nil
 }
 
-// installInitGitHooks installs (or previews under dryRun) StewardKit's native
-// Git hooks during `stewardkit init`, preserving any custom owner-managed hooks.
+// installInitGitHooks installs (or previews under dryRun) Maldrek's native
+// Git hooks during `maldrek init`, preserving any custom owner-managed hooks.
 func installInitGitHooks(
 	ctx context.Context,
 	repo string,
@@ -154,7 +154,7 @@ func installInitGitHooks(
 	for _, entry := range st.Entries {
 		switch entry.Status {
 		case hooks.HookStatusCustomExisting:
-			detail := "custom hook exists (run 'stewardkit hooks install --force' to overwrite)"
+			detail := "custom hook exists (run 'maldrek hooks install --force' to overwrite)"
 			hookActions = append(hookActions, newInitHookAction("git", "", entry.Name, "skipped", detail))
 			warnings = append(warnings, prescreens.RedactSecretsInText(fmt.Sprintf("git hook %s: %s", entry.Name, detail)))
 		case hooks.HookStatusInstalled:
@@ -188,7 +188,7 @@ func installInitGitHooks(
 }
 
 // installInitRepoHooks installs (or previews under dryRun) native Git hooks and
-// repo-level harness lifecycle hooks during `stewardkit init`.
+// repo-level harness lifecycle hooks during `maldrek init`.
 func installInitRepoHooks(
 	ctx context.Context,
 	repo string,
@@ -196,7 +196,7 @@ func installInitRepoHooks(
 	hasExplicitHarnesses bool,
 	dryRun bool,
 ) (hookActions []initHookActionJSON, warnings []string, errs []string) {
-	// Load project config without ambient local/user config so `stewardkit init`
+	// Load project config without ambient local/user config so `maldrek init`
 	// stays deterministic and sandbox-safe (matching installer.InitRepo/SyncRepo).
 	var projCfg *config.Config
 	if loaded, lerr := config.Load(ctx, repo, config.LoadOptions{DisableLocal: true, DisableUser: true}); lerr == nil && loaded != nil {

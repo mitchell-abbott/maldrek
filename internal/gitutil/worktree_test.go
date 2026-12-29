@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
 )
 
 func canonicalTestDir(t *testing.T, p string) string {

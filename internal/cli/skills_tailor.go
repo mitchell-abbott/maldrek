@@ -12,10 +12,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
 )
 
 type blueprintsPresetsJSONPayload struct {
@@ -141,7 +141,7 @@ func (a *App) newSkillsBlueprintsCommand() *cobra.Command {
 	cmd.Flags().StringVar(&cacheDirFlag, "cache-dir", "", "Override external tailored specialist cache base directory.")
 	cmd.Flags().StringVar(&kindFlag, "kind", "", "Filter blueprints by kind (role, stack, sdlc; cannot combine with --presets).")
 	cmd.Flags().BoolVar(&presetsFlag, "presets", false, "List all 7 named /swarm SDLC playbook presets instead of individual blueprints.")
-	cmd.Flags().StringArrayVar(&harnessFlags, "harness", nil, fmt.Sprintf("Filter installed skills and model floors to specific harness ID(s) (%s; repeatable or comma-separated; falls back to STEWARDKIT_HARNESS).", strings.Join(config.ValidHarnesses, ", ")))
+	cmd.Flags().StringArrayVar(&harnessFlags, "harness", nil, fmt.Sprintf("Filter installed skills and model floors to specific harness ID(s) (%s; repeatable or comma-separated; falls back to MALDREK_HARNESS).", strings.Join(config.ValidHarnesses, ", ")))
 	common.bind(cmd.Flags(), "Output blueprints or presets as JSON.")
 	return cmd
 }
@@ -295,7 +295,7 @@ func (a *App) newSkillsTailorBriefCommand() *cobra.Command {
 					{"INFO", "target", sanitizeTerminalPath(targetPath)},
 					{"PASS", "written", sanitizeTerminalPath(writtenPath)},
 					{"INFO", "fingerprint", fmt.Sprintf("version=%s stack=%s rules=%s",
-						pkt.Fingerprint.StewardKitVersion,
+						pkt.Fingerprint.MaldrekVersion,
 						shortHashDisplay(pkt.Fingerprint.StackManifestHash),
 						shortHashDisplay(pkt.Fingerprint.RulesHash),
 					)},

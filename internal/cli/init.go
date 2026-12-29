@@ -8,11 +8,11 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/detect"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/installer"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/detect"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 type initJSONPayload struct {
@@ -143,7 +143,7 @@ func (a *App) newInitCommand() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "init [repo]",
-		Short: "Initialize .stewardkit.toml and managed harness rule files in a repository.",
+		Short: "Initialize .maldrek.toml and managed harness rule files in a repository.",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			flags := cmd.Flags()
@@ -234,8 +234,8 @@ func (a *App) newInitCommand() *cobra.Command {
 						"INFO",
 						"config",
 						fmt.Sprintf(
-							"stewardkit=%s, local=%s, gitignore_local=%s",
-							yesNo(redacted.HasStewardkitConfig),
+							"maldrek=%s, local=%s, gitignore_local=%s",
+							yesNo(redacted.HasMaldrekConfig),
 							yesNo(redacted.HasLocalConfig),
 							yesNo(redacted.GitignoreHasLocalConfig),
 						),
@@ -430,7 +430,7 @@ func (a *App) newInitCommand() *cobra.Command {
 	cmd.Flags().StringArrayVar(&harnessesFlag, "harnesses", nil, fmt.Sprintf("Enabled harnesses ('all' or any of: %s).", strings.Join(config.ValidHarnesses, ", ")))
 	cmd.Flags().StringVar(&antigravityFile, "antigravity-file", "AGENTS.md", "Antigravity repo rule file (default: AGENTS.md).")
 	cmd.Flags().BoolVar(&junieLegacyGuidelines, "junie-legacy-guidelines", false, "Also manage legacy .junie/guidelines.md.")
-	cmd.Flags().StringVar(&copilotApplyTo, "copilot-apply-to", "**", "applyTo glob for .github/instructions/stewardkit.instructions.md (default: **).")
+	cmd.Flags().StringVar(&copilotApplyTo, "copilot-apply-to", "**", "applyTo glob for .github/instructions/maldrek.instructions.md (default: **).")
 	cmd.Flags().StringVar(&profile, "profile", "standard", "Workflow profile preset (light, standard, strict; default: standard).")
 	cmd.Flags().BoolVar(&team, "team", false, `Use conflict-free multi-developer doc defaults (directory docs under docs/decisions, docs/architecture, docs/tests; PR-based findings = ""; pull-request delivery).`)
 	cmd.Flags().StringVar(&orchestrationMode, "orchestration-mode", "", "Orchestration mode override (auto, subagents, single-agent; default: from profile).")
@@ -440,12 +440,12 @@ func (a *App) newInitCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&requireTestsParity, "require-tests-doc-parity", false, "Enable 1:1 tests doc parity enforcement.")
 	cmd.Flags().BoolVar(&noRequireTestsParity, "no-require-tests-doc-parity", false, "Disable 1:1 tests doc parity enforcement.")
 	cmd.Flags().StringVar(&recommendedCatalog, "recommended-specialist-catalog", config.DefaultSpecialistCatalog, "Optional recommended specialist skills catalog URL (empty string disables).")
-	cmd.Flags().BoolVar(&realCasesOnly, "real-cases-only", false, "Enable the Real Cases Only gate in .stewardkit.toml (bar.real_cases_only).")
-	cmd.Flags().BoolVar(&noSecurityAudit, "no-security-audit", false, "Disable automatic security audit triggers in .stewardkit.toml (bar.security_audit = false).")
-	cmd.Flags().BoolVar(&noPerformanceAudit, "no-performance-audit", false, "Disable automatic performance audit triggers and perf_prescreen in .stewardkit.toml (bar.performance_audit = false).")
-	cmd.Flags().BoolVar(&noVerifierAudit, "no-verifier-audit", false, "Disable automatic verifier audit triggers in .stewardkit.toml (bar.verifier_audit_mode = \"off\").")
-	cmd.Flags().BoolVar(&noReleaseAudit, "no-release-audit", false, "Disable automatic release-manager audit triggers in .stewardkit.toml (bar.release_audit_mode = \"off\").")
-	cmd.Flags().BoolVar(&noArchitectHandoff, "no-architect-handoff", false, "Disable Architect-First Spec Handoff in .stewardkit.toml (specialists.architect_handoff = \"off\").")
+	cmd.Flags().BoolVar(&realCasesOnly, "real-cases-only", false, "Enable the Real Cases Only gate in .maldrek.toml (bar.real_cases_only).")
+	cmd.Flags().BoolVar(&noSecurityAudit, "no-security-audit", false, "Disable automatic security audit triggers in .maldrek.toml (bar.security_audit = false).")
+	cmd.Flags().BoolVar(&noPerformanceAudit, "no-performance-audit", false, "Disable automatic performance audit triggers and perf_prescreen in .maldrek.toml (bar.performance_audit = false).")
+	cmd.Flags().BoolVar(&noVerifierAudit, "no-verifier-audit", false, "Disable automatic verifier audit triggers in .maldrek.toml (bar.verifier_audit_mode = \"off\").")
+	cmd.Flags().BoolVar(&noReleaseAudit, "no-release-audit", false, "Disable automatic release-manager audit triggers in .maldrek.toml (bar.release_audit_mode = \"off\").")
+	cmd.Flags().BoolVar(&noArchitectHandoff, "no-architect-handoff", false, "Disable Architect-First Spec Handoff in .maldrek.toml (specialists.architect_handoff = \"off\").")
 	cmd.Flags().StringVar(&defaultBranch, "default-branch", "main", "Default repository branch name (default: main).")
 	cmd.Flags().StringVar(&mergeStrategy, "merge-strategy", "no-ff", "Preferred merge strategy after a clean sweep (default: no-ff).")
 	cmd.Flags().StringVar(&pushPolicy, "push-policy", config.DefaultGitPushPolicy, "Git push timing policy (on-delivery, every-commit; default: on-delivery).")
@@ -460,10 +460,10 @@ func (a *App) newInitCommand() *cobra.Command {
 	cmd.Flags().StringVar(&docsFindings, "docs-findings", "", `Relative path to findings log file or per-branch directory, or "" to disable (default: docs/findings.md, or "" with --team).`)
 	cmd.Flags().StringArrayVar(&testRootsFlag, "test-roots", nil, "Relative directories containing tests (default: tests).")
 	cmd.Flags().BoolVar(&scaffoldDocs, "scaffold-docs", false, "Create missing starter workflow docs.")
-	cmd.Flags().BoolVar(&scaffoldCI, "scaffold-ci", false, "Also generate hardened, SHA-pinned .github/workflows/stewardkit-ci.yml for this repository.")
-	cmd.Flags().BoolVar(&force, "force", false, "Overwrite an existing .stewardkit.toml instead of failing closed.")
-	cmd.Flags().BoolVar(&full, "full", false, "Emit all profile-governed keys explicitly in .stewardkit.toml.")
-	cmd.Flags().BoolVar(&updateGitignore, "update-gitignore", false, "Idempotently append .stewardkit.local.toml to .gitignore.")
+	cmd.Flags().BoolVar(&scaffoldCI, "scaffold-ci", false, "Also generate hardened, SHA-pinned .github/workflows/maldrek-ci.yml for this repository.")
+	cmd.Flags().BoolVar(&force, "force", false, "Overwrite an existing .maldrek.toml instead of failing closed.")
+	cmd.Flags().BoolVar(&full, "full", false, "Emit all profile-governed keys explicitly in .maldrek.toml.")
+	cmd.Flags().BoolVar(&updateGitignore, "update-gitignore", false, "Idempotently append .maldrek.local.toml to .gitignore.")
 	cmd.Flags().BoolVar(&updateGitattributes, "update-gitattributes", false, "Idempotently add '<nits_dir>/*.md merge=union' to .gitattributes (skipped when nits_dir is disabled).")
 	cmd.Flags().BoolVar(&noHooks, "no-hooks", false, "Skip installing native Git hooks and repo-level harness lifecycle hooks.")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Preview without writing.")

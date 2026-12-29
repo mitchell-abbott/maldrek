@@ -287,7 +287,7 @@ func init() {
 }
 
 // UnsupportedTestFileRe matches filenames of well-known test files in languages
-// not currently parsed by StewardKit (Haskell, Clojure, F#, Erlang, Julia,
+// not currently parsed by Maldrek (Haskell, Clojure, F#, Erlang, Julia,
 // Groovy, Solidity, GDScript).
 var UnsupportedTestFileRe = regexp.MustCompile(
 	`(?:` +

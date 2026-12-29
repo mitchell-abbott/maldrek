@@ -1,6 +1,6 @@
 // Package config implements loading, strict validation, provenance resolution,
-// and canonical TOML serialization for StewardKit's configuration files
-// (.stewardkit.toml, .stewardkit.local.toml, and user-level config.toml).
+// and canonical TOML serialization for Maldrek's configuration files
+// (.maldrek.toml, .maldrek.local.toml, and user-level config.toml).
 package config
 
 import (
@@ -13,17 +13,17 @@ import (
 
 	"github.com/bmatcuk/doublestar/v4"
 
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/timeutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/timeutil"
 )
 
 const (
 	// ConfigFilename is the shared per-repository configuration file.
-	ConfigFilename = ".stewardkit.toml"
+	ConfigFilename = ".maldrek.toml"
 	// LocalConfigFilename is the gitignored per-developer local override file.
-	LocalConfigFilename = ".stewardkit.local.toml"
+	LocalConfigFilename = ".maldrek.local.toml"
 	// UserConfigFilename is the user-level configuration filename.
 	UserConfigFilename = "config.toml"
 	// CurrentSchemaVersion is the current supported configuration schema version.
@@ -47,7 +47,7 @@ const (
 	// Default [stewardkit.specialists] settings.
 	DefaultSpecialistsTailorMissing      = "auto"
 	DefaultSpecialistsStorage            = "cache"
-	DefaultSpecialistsRepoDir            = ".stewardkit/specialists"
+	DefaultSpecialistsRepoDir            = ".maldrek/specialists"
 	DefaultSpecialistsMinMatchScore      = 5.0
 	DefaultSpecialistsTTLDays            = 30
 	DefaultSpecialistsInstalledStaleDays = 90
@@ -141,7 +141,7 @@ var (
 
 // Key schema and allowlist sets.
 var (
-	rootKeys = toSet("stewardkit")
+	rootKeys = toSet("maldrek")
 
 	stewardkitKeys = toSet(
 		"schema_version",
@@ -247,8 +247,8 @@ var (
 		"ignore_globs",
 	)
 
-	// Exact 47-key allowlist for .stewardkit.local.toml and Project Mode user fallbacks:
-	//   - stewardkit (3): orchestration_mode, require_specialist_skills, recommended_specialist_catalog
+	// Exact 47-key allowlist for .maldrek.local.toml and Project Mode user fallbacks:
+	//   - maldrek (3): orchestration_mode, require_specialist_skills, recommended_specialist_catalog
 	//   - git (1): push_policy
 	//   - docs (2): timezone, clock_format
 	//   - hygiene (5): min_free_disk_gb, disk_check_path, max_followups_before_checkin, allow_overnight_loops, allow_agent_allow_once
@@ -256,8 +256,8 @@ var (
 	//   - specialists (13): all specialists.* keys except storage, repo_dir (tier_map stays personal/local-only)
 	//   - simplify (6): all simplify.* keys
 	//   - bar (6): security_audit, security_audit_mode, performance_audit, performance_audit_mode, verifier_audit_mode, release_audit_mode
-	// All remaining 32 project keys are locked to shared .stewardkit.toml.
-	LocalAllowedStewardkitKeys = toSet(
+	// All remaining 32 project keys are locked to shared .maldrek.toml.
+	LocalAllowedMaldrekKeys = toSet(
 		"orchestration_mode",
 		"require_specialist_skills",
 		"recommended_specialist_catalog",
@@ -317,7 +317,7 @@ var (
 		"release_audit_mode",
 	)
 	localLockedTables          = toSet("tests")
-	localLockedStewardkitKeys  = setDiff(stewardkitKeys, LocalAllowedStewardkitKeys, LocalAllowedTables, localLockedTables)
+	localLockedStewardkitKeys  = setDiff(stewardkitKeys, LocalAllowedMaldrekKeys, LocalAllowedTables, localLockedTables)
 	localLockedGitKeys         = setDiff(gitKeys, LocalAllowedGitKeys)
 	localLockedDocsKeys        = setDiff(docsKeys, LocalAllowedDocsKeys)
 	localLockedHygieneKeys     = setDiff(hygieneKeys, LocalAllowedHygieneKeys)
@@ -328,8 +328,8 @@ var (
 	localLockedSimplifyKeys    = setDiff(simplifyKeys, LocalAllowedSimplifyKeys)
 	localLockedBarKeys         = setDiff(barKeys, LocalAllowedBarKeys)
 
-	// User config (~/.config/stewardkit/config.toml) allowed keys (57 leaf keys).
-	UserAllowedStewardkitKeys = toSet(
+	// User config (~/.config/maldrek/config.toml) allowed keys (57 leaf keys).
+	UserAllowedMaldrekKeys = toSet(
 		"schema_version",
 		"profile",
 		"orchestration_mode",
@@ -390,7 +390,7 @@ var (
 	UserAllowedSimplifyKeys    = toSet("auto_sweep", "dedup_prescreen", "min_lines", "test_min_lines", "min_tokens", "ignore_globs")
 	UserAllowedProjectlessKeys = toSet("state_mode", "exclude_paths")
 
-	userRepoOnlyStewardkitKeys  = setDiff(stewardkitKeys, UserAllowedStewardkitKeys)
+	userRepoOnlyStewardkitKeys  = setDiff(stewardkitKeys, UserAllowedMaldrekKeys)
 	userRepoOnlyGitKeys         = setDiff(gitKeys, UserAllowedGitKeys)
 	userRepoOnlyBarKeys         = setDiff(barKeys, UserAllowedBarKeys)
 	userRepoOnlyDocsKeys        = setDiff(docsKeys, UserAllowedDocsKeys)
@@ -398,7 +398,12 @@ var (
 	userRepoOnlySpecialistsKeys = setDiff(specialistsKeys, UserAllowedSpecialistsKeys)
 	userRepoOnlySimplifyKeys    = setDiff(simplifyKeys, UserAllowedSimplifyKeys)
 
-	nonExemptConfigNames = toSet(strings.ToLower(ConfigFilename), strings.ToLower(LocalConfigFilename))
+	nonExemptConfigNames = toSet(
+		strings.ToLower(ConfigFilename),
+		strings.ToLower(LocalConfigFilename),
+		strings.ToLower(LegacyConfigFilename),
+		strings.ToLower(LegacyLocalConfigFilename),
+	)
 )
 
 // ProfilePreset holds the profile-governed default values for light, standard, or strict.
@@ -1183,9 +1188,11 @@ func (b *BarConfig) Validate() error {
 		base := strings.ToLower(path.Base(norm))
 		if nonExemptConfigNames[base] {
 			return newConfigError(
-				"bar.exempt_review_files cannot exempt '%s' or '%s' (got %q)",
+				"bar.exempt_review_files cannot exempt '%s', '%s', '%s', or '%s' (got %q)",
 				ConfigFilename,
 				LocalConfigFilename,
+				LegacyConfigFilename,
+				LegacyLocalConfigFilename,
 				prescreens.RedactSecretsInText(entry),
 			)
 		}
@@ -1707,6 +1714,9 @@ type Config struct {
 	Projectless                  ProjectlessConfig
 	UserConfigPath               string
 	UserOverrides                []string
+	LegacyConfigActive           bool
+	LegacyConfigPath             string
+	LegacySpecialistsActive      bool
 }
 
 // ConfigDict is the JSON-serializable nested view of Config matching Python's config_to_dict.

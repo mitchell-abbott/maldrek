@@ -9,14 +9,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checkbar"
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/mdutil"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/simplify"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checkbar"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/mdutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/simplify"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
 )
 
 func runSimplifyAnalysis(
@@ -154,7 +154,7 @@ func routeSimplifySpecialists(
 	return &routing, nil
 }
 
-// prepareSimplifyScopeSweep executes `stewardkit sweep-prep --simplify --scope <paths>`.
+// prepareSimplifyScopeSweep executes `maldrek sweep-prep --simplify --scope <paths>`.
 // It enforces ModeExcluded before touching repo/git, validates every --scope path
 // fail-closed inside repoRoot, runs all 4 Tier 2 detectors, routes refactoring/triage
 // specialists, and marks OwnerCheckinRequired = true.
@@ -660,7 +660,7 @@ func renderLosslessGuardrailsSection(ownerCheckin bool) []string {
 		"- [ ] **Rule-of-Three Discipline:** Extract shared helpers only where genuine recurring duplication (3+ sites or clear drift risk) justifies abstraction; skip premature indirection.",
 		"- [ ] **Zero-Caller Verification:** Before deleting any flagged private helper candidate, verify no reflection, template, build-tag, linker/FFI/export directives, or dynamic caller references it.",
 		"- [ ] **Security & Guard Preservation:** Keep every containment check (path/root containment), symlink/junction guard, byte/walk bound, secret redactor, and `bar.protected_files` lock intact.",
-		"- [ ] **Pre/Post Test Proof & Frozen Sweep:** Capture green pre-refactor and post-refactor test proofs, then complete a full frozen `steward-sweep` (0 kept findings) before delivery.",
+		"- [ ] **Pre/Post Test Proof & Frozen Sweep:** Capture green pre-refactor and post-refactor test proofs, then complete a full frozen `maldrek-sweep` (0 kept findings) before delivery.",
 	)
 	return lines
 }

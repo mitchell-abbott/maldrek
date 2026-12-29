@@ -3,7 +3,7 @@ package skills
 import (
 	"strings"
 
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
 )
 
 // SanitizeTerminalText strips ANSI/C1 escape sequences, lone/invalid UTF-8 bytes,

@@ -11,14 +11,14 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 const (
 	// KitPluginName is the global plugin directory name used by Antigravity.
-	KitPluginName = "stewardkit"
+	KitPluginName = "maldrek"
 
 	// AntigravityMaxRuleBytes is Antigravity's maximum rule file size cap in bytes.
 	AntigravityMaxRuleBytes = 24_000
@@ -105,7 +105,7 @@ var canonicalSpecs = []Spec{
 		ID:                  "antigravity",
 		DisplayName:         "Antigravity",
 		GlobalKind:          GlobalKindPlugin,
-		GlobalDirRel:        ".gemini/config/plugins/stewardkit",
+		GlobalDirRel:        ".gemini/config/plugins/maldrek",
 		MaxRuleBytes:        AntigravityMaxRuleBytes,
 		SpecialistSkillsRel: ".gemini/config/skills",
 		RepoTargets: []RepoTargetSpec{
@@ -136,7 +136,7 @@ var canonicalSpecs = []Spec{
 		GlobalDirRel: ".copilot/skills",
 		RepoTargets: []RepoTargetSpec{
 			{RelPath: ".github/copilot-instructions.md", Kind: TargetKindRules},
-			{RelPath: ".github/instructions/stewardkit.instructions.md", Kind: TargetKindCopilotInstructions},
+			{RelPath: ".github/instructions/maldrek.instructions.md", Kind: TargetKindCopilotInstructions},
 		},
 	},
 	{
@@ -204,7 +204,7 @@ var canonicalSpecs = []Spec{
 		GlobalKind:        GlobalKindSkills,
 		GlobalDirRel:      ".cursor/skills",
 		RepoTargets:       []RepoTargetSpec{{RelPath: "AGENTS.md", Kind: TargetKindRules}},
-		ExtraRepoRuleRels: []string{".cursor/rules/stewardkit.mdc"},
+		ExtraRepoRuleRels: []string{".cursor/rules/maldrek.mdc"},
 	},
 	{
 		ID:              "windsurf",
@@ -235,7 +235,7 @@ var canonicalSpecs = []Spec{
 		DisplayName:    "Roo Code",
 		GlobalKind:     GlobalKindSkills,
 		GlobalDirRel:   ".roo/skills",
-		GlobalRulesRel: ".roo/rules/stewardkit.md",
+		GlobalRulesRel: ".roo/rules/maldrek.md",
 		RepoTargets:    []RepoTargetSpec{{RelPath: "AGENTS.md", Kind: TargetKindRules}},
 	},
 	{
@@ -251,7 +251,7 @@ var canonicalSpecs = []Spec{
 		DisplayName:    "Kiro",
 		GlobalKind:     GlobalKindSkills,
 		GlobalDirRel:   ".kiro/skills",
-		GlobalRulesRel: ".kiro/steering/stewardkit.md",
+		GlobalRulesRel: ".kiro/steering/maldrek.md",
 		RepoTargets:    []RepoTargetSpec{{RelPath: "AGENTS.md", Kind: TargetKindRules}},
 	},
 	{
@@ -578,7 +578,7 @@ func AllRepoRuleCandidates() []string {
 func harnessRootDirs(spec Spec, paths ResolvedPaths) []string {
 	switch spec.ID {
 	case "antigravity":
-		// GlobalDir is <home>/.gemini/config/plugins/stewardkit; require Antigravity-specific
+		// GlobalDir is <home>/.gemini/config/plugins/maldrek; require Antigravity-specific
 		// subdirs so bare ~/.gemini or Gemini-CLI-only files do not trigger Antigravity.
 		geminiRoot := filepath.Dir(filepath.Dir(filepath.Dir(paths.GlobalDir)))
 		return []string{

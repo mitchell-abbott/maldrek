@@ -1,4 +1,4 @@
-package stewardkit_test
+package maldrek_test
 
 import (
 	"encoding/json"
@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mitchell-abbott/stewardkit"
-	"github.com/mitchell-abbott/stewardkit/internal/doctor"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/installer"
+	"github.com/mitchell-abbott/maldrek/v3"
+	"github.com/mitchell-abbott/maldrek/v3/internal/doctor"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
 )
 
 func TestKitAssetsEmbedded(t *testing.T) {
@@ -27,18 +27,18 @@ func TestKitAssetsEmbedded(t *testing.T) {
 		"plugin.json",
 		".claude-plugin/plugin.json",
 		".claude-plugin/marketplace.json",
-		"skills/steward-init/SKILL.md",
-		"skills/steward-orchestrate/SKILL.md",
-		"skills/steward-sweep/SKILL.md",
-		"skills/steward-intent-bar/SKILL.md",
-		"skills/steward-simplify/SKILL.md",
+		"skills/maldrek-init/SKILL.md",
+		"skills/maldrek-orchestrate/SKILL.md",
+		"skills/maldrek-sweep/SKILL.md",
+		"skills/maldrek-intent-bar/SKILL.md",
+		"skills/maldrek-simplify/SKILL.md",
 	}
 
 	for _, rel := range requiredFiles {
 		t.Run(rel, func(t *testing.T) {
 			t.Parallel()
 
-			data, err := stewardkit.KitAssets.ReadFile(rel)
+			data, err := maldrek.KitAssets.ReadFile(rel)
 			if err != nil {
 				t.Fatalf("ReadFile(%q) failed: %v", rel, err)
 			}
@@ -77,7 +77,7 @@ func TestBundledKitAssetsAndOdysseusContract(t *testing.T) {
 
 	tempKit := t.TempDir()
 	var embeddedSkills []string
-	err := fs.WalkDir(stewardkit.KitAssets, ".", func(p string, d fs.DirEntry, walkErr error) error {
+	err := fs.WalkDir(maldrek.KitAssets, ".", func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -88,7 +88,7 @@ func TestBundledKitAssetsAndOdysseusContract(t *testing.T) {
 		if d.IsDir() {
 			return os.MkdirAll(dest, 0o755)
 		}
-		data, err := stewardkit.KitAssets.ReadFile(p)
+		data, err := maldrek.KitAssets.ReadFile(p)
 		if err != nil {
 			return err
 		}
@@ -105,11 +105,11 @@ func TestBundledKitAssetsAndOdysseusContract(t *testing.T) {
 		return nil
 	})
 	if err != nil {
-		t.Fatalf("extracting stewardkit.KitAssets failed: %v", err)
+		t.Fatalf("extracting maldrek.KitAssets failed: %v", err)
 	}
 
 	// Create embed.go sentinel so source-checkout rules (including marketplace.json) are enforced.
-	if err := os.WriteFile(filepath.Join(tempKit, "embed.go"), []byte("package stewardkit\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(tempKit, "embed.go"), []byte("package maldrek\n"), 0o644); err != nil {
 		t.Fatalf("writing embed.go sentinel failed: %v", err)
 	}
 
@@ -127,7 +127,7 @@ func TestBundledKitAssetsAndOdysseusContract(t *testing.T) {
 
 	// Assert rules/AGENTS.md in KitAssets respects Antigravity byte cap, lists all 5 Hard Bans,
 	// and mentions every skill in installer.ManagedSkillNames.
-	rulesBytes, err := stewardkit.KitAssets.ReadFile("rules/AGENTS.md")
+	rulesBytes, err := maldrek.KitAssets.ReadFile("rules/AGENTS.md")
 	if err != nil {
 		t.Fatalf("ReadFile(rules/AGENTS.md) failed: %v", err)
 	}
@@ -172,7 +172,7 @@ func TestNoMachineSpecificPathsInKitAssets(t *testing.T) {
 	}
 
 	filesChecked := 0
-	err := fs.WalkDir(stewardkit.KitAssets, ".", func(p string, d fs.DirEntry, walkErr error) error {
+	err := fs.WalkDir(maldrek.KitAssets, ".", func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -180,7 +180,7 @@ func TestNoMachineSpecificPathsInKitAssets(t *testing.T) {
 			return nil
 		}
 		filesChecked++
-		data, err := stewardkit.KitAssets.ReadFile(p)
+		data, err := maldrek.KitAssets.ReadFile(p)
 		if err != nil {
 			return err
 		}
@@ -198,10 +198,10 @@ func TestNoMachineSpecificPathsInKitAssets(t *testing.T) {
 		return nil
 	})
 	if err != nil {
-		t.Fatalf("walking stewardkit.KitAssets failed: %v", err)
+		t.Fatalf("walking maldrek.KitAssets failed: %v", err)
 	}
 	if filesChecked == 0 {
-		t.Fatal("expected stewardkit.KitAssets to contain at least one file")
+		t.Fatal("expected maldrek.KitAssets to contain at least one file")
 	}
 
 	t.Run("no_repo_only_dogfood_leaks_in_rules_and_skills", func(t *testing.T) {
@@ -216,7 +216,7 @@ func TestNoMachineSpecificPathsInKitAssets(t *testing.T) {
 		}
 		checked := 0
 		for _, rootDir := range []string{"rules", "skills"} {
-			walkErr := fs.WalkDir(stewardkit.KitAssets, rootDir, func(p string, d fs.DirEntry, err error) error {
+			walkErr := fs.WalkDir(maldrek.KitAssets, rootDir, func(p string, d fs.DirEntry, err error) error {
 				if err != nil {
 					return err
 				}
@@ -224,7 +224,7 @@ func TestNoMachineSpecificPathsInKitAssets(t *testing.T) {
 					return nil
 				}
 				checked++
-				data, rerr := stewardkit.KitAssets.ReadFile(p)
+				data, rerr := maldrek.KitAssets.ReadFile(p)
 				if rerr != nil {
 					return rerr
 				}
@@ -237,7 +237,7 @@ func TestNoMachineSpecificPathsInKitAssets(t *testing.T) {
 				return nil
 			})
 			if walkErr != nil {
-				t.Fatalf("walking stewardkit.KitAssets/%s failed: %v", rootDir, walkErr)
+				t.Fatalf("walking maldrek.KitAssets/%s failed: %v", rootDir, walkErr)
 			}
 		}
 		if checked == 0 {

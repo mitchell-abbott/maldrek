@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 )
 
 func TestAllowOnceOwnerOnlyIsolation(t *testing.T) {

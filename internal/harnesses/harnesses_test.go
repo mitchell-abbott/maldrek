@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
 )
 
 func TestCanonicalSpecsMatchConfigValidHarnessesAndMetadata(t *testing.T) {
@@ -37,7 +37,7 @@ func TestCanonicalSpecsMatchConfigValidHarnessesAndMetadata(t *testing.T) {
 		maxBytes   int
 		specSkills string
 	}{
-		"antigravity": {"plugin", ".gemini/config/plugins/stewardkit", "", "", harnesses.AntigravityMaxRuleBytes, ".gemini/config/skills"},
+		"antigravity": {"plugin", ".gemini/config/plugins/maldrek", "", "", harnesses.AntigravityMaxRuleBytes, ".gemini/config/skills"},
 		"claude":      {"skills", ".claude/skills", "", ".claude/CLAUDE.md", 0, ""},
 		"codex":       {"skills", ".agents/skills", ".codex/skills", ".codex/AGENTS.md", 0, ""},
 		"copilot":     {"skills", ".copilot/skills", "", "", 0, ""},
@@ -52,9 +52,9 @@ func TestCanonicalSpecsMatchConfigValidHarnessesAndMetadata(t *testing.T) {
 		"windsurf":    {"skills", ".codeium/windsurf/skills", ".windsurf/skills", ".codeium/windsurf/memories/global_rules.md", 0, ""},
 		"gemini":      {"skills", ".gemini/skills", "", ".gemini/GEMINI.md", 0, ""},
 		"cline":       {"skills", ".cline/skills", "", "", 0, ""},
-		"roo":         {"skills", ".roo/skills", "", ".roo/rules/stewardkit.md", 0, ""},
+		"roo":         {"skills", ".roo/skills", "", ".roo/rules/maldrek.md", 0, ""},
 		"amp":         {"skills", ".config/amp/skills", "", ".config/amp/AGENTS.md", 0, ""},
-		"kiro":        {"skills", ".kiro/skills", "", ".kiro/steering/stewardkit.md", 0, ""},
+		"kiro":        {"skills", ".kiro/skills", "", ".kiro/steering/maldrek.md", 0, ""},
 		"factory":     {"skills", ".factory/skills", "", ".factory/AGENTS.md", 0, ""},
 	}
 
@@ -89,8 +89,8 @@ func TestCanonicalSpecsMatchConfigValidHarnessesAndMetadata(t *testing.T) {
 	if harnesses.AntigravityMaxSuggestedPrompts != 3 {
 		t.Errorf("AntigravityMaxSuggestedPrompts = %d, want 3", harnesses.AntigravityMaxSuggestedPrompts)
 	}
-	if harnesses.KitPluginName != "stewardkit" {
-		t.Errorf("KitPluginName = %q, want stewardkit", harnesses.KitPluginName)
+	if harnesses.KitPluginName != "maldrek" {
+		t.Errorf("KitPluginName = %q, want maldrek", harnesses.KitPluginName)
 	}
 	if len(harnesses.AntigravityPluginAllowedKeys) != 10 || !harnesses.AntigravityPluginAllowedKeys["suggestedPrompts"] {
 		t.Errorf("unexpected AntigravityPluginAllowedKeys: %v", harnesses.AntigravityPluginAllowedKeys)
@@ -117,7 +117,7 @@ func TestRepoManagedTargetsDefaultAndDeduplication(t *testing.T) {
 		"AGENTS.md",
 		"CLAUDE.md",
 		".github/copilot-instructions.md",
-		".github/instructions/stewardkit.instructions.md",
+		".github/instructions/maldrek.instructions.md",
 		"GEMINI.md",
 	}
 	if !slices.Equal(gotPaths, wantPaths) {
@@ -180,7 +180,7 @@ func TestRepoManagedTargetsDefaultAndDeduplication(t *testing.T) {
 		if agFresh, ok := harnesses.Lookup("antigravity"); !ok || agFresh.RepoTargets[0].RelPath != "AGENTS.md" {
 			t.Errorf("mutating AllSpecs() leaked into package registry: %+v", agFresh)
 		}
-		if curFresh, ok := harnesses.Lookup("cursor"); !ok || !slices.Equal(curFresh.ExtraRepoRuleRels, []string{".cursor/rules/stewardkit.mdc"}) {
+		if curFresh, ok := harnesses.Lookup("cursor"); !ok || !slices.Equal(curFresh.ExtraRepoRuleRels, []string{".cursor/rules/maldrek.mdc"}) {
 			t.Errorf("mutating Lookup() leaked into package registry: %+v", curFresh)
 		}
 
@@ -188,10 +188,10 @@ func TestRepoManagedTargetsDefaultAndDeduplication(t *testing.T) {
 			"AGENTS.md",
 			"CLAUDE.md",
 			".github/copilot-instructions.md",
-			".github/instructions/stewardkit.instructions.md",
+			".github/instructions/maldrek.instructions.md",
 			".junie/guidelines.md",
 			"GEMINI.md",
-			".cursor/rules/stewardkit.mdc",
+			".cursor/rules/maldrek.mdc",
 		}
 		gotAll := harnesses.AllRepoRuleCandidates()
 		if !slices.Equal(gotAll, wantAll) {
@@ -417,7 +417,7 @@ func TestResolvePathsCrossOSAndHermesHome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ag.GlobalDir != filepath.Join(home, ".gemini", "config", "plugins", "stewardkit") ||
+	if ag.GlobalDir != filepath.Join(home, ".gemini", "config", "plugins", "maldrek") ||
 		!slices.Equal(ag.SpecialistSkillDirs, []string{filepath.Join(home, ".gemini", "config", "skills")}) {
 		t.Errorf("antigravity paths = %+v", ag)
 	}

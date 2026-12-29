@@ -10,13 +10,13 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
-	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 )
 
 const (
@@ -31,7 +31,7 @@ func isStewardkitWorkflowTamper(parsed parsedStewardkitCmd) (bool, string) {
 		return false, ""
 	}
 	if strings.EqualFold(parsed.positionals[0], "workflow") && strings.EqualFold(parsed.positionals[1], "reset") {
-		return true, "resetting branch workflow state via 'stewardkit workflow reset' is forbidden for agent sessions (owner-terminal-only policy)"
+		return true, "resetting branch workflow state via 'maldrek workflow reset' is forbidden for agent sessions (owner-terminal-only policy)"
 	}
 	return false, ""
 }
@@ -92,7 +92,7 @@ func checkStewardkitInitAntiTamper(
 		mode = cfg.Mode
 	}
 	for _, sc := range shellCmds {
-		if sc.bin != "stewardkit" {
+		if !isMaldrekBin(sc.bin) {
 			continue
 		}
 		parsed := parseStewardkitCommand(sc.rawArgs)
@@ -107,7 +107,7 @@ func checkStewardkitInitAntiTamper(
 					event,
 					"git_hook_bypass",
 					fmt.Sprintf(
-						"removing %q via 'stewardkit uninstall-repo --remove-config' is forbidden for agent sessions (owner-terminal-only policy; omit '--remove-config' or use read-only '--dry-run')",
+						"removing %q via 'maldrek uninstall-repo --remove-config' is forbidden for agent sessions (owner-terminal-only policy; omit '--remove-config' or use read-only '--dry-run')",
 						prescreens.RedactSecretsInText(config.ConfigFilename),
 					),
 				)
@@ -127,24 +127,26 @@ func checkStewardkitInitAntiTamper(
 				mode,
 				event,
 				"git_hook_bypass",
-				"cannot resolve target repository root before 'stewardkit init'; failing closed under config anti-tamper policy",
+				"cannot resolve target repository root before 'maldrek init'; failing closed under config anti-tamper policy",
 			)
 		}
-		cand := filepath.Join(targetRoot, config.ConfigFilename)
-		if _, err := os.Lstat(cand); err == nil {
-			return denyGuardDecision(
-				mode,
-				event,
-				"git_hook_bypass",
-				fmt.Sprintf("re-initializing existing %q via 'stewardkit init' is forbidden for agent sessions (owner-terminal-only policy; use additive 'stewardkit sync --backfill-config' or read-only '--detect'/'--dry-run')", prescreens.RedactSecretsInText(config.ConfigFilename)),
-			)
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return denyGuardDecision(
-				mode,
-				event,
-				"git_hook_bypass",
-				fmt.Sprintf("cannot verify absence of %q before 'stewardkit init' (%s); failing closed under config anti-tamper policy", prescreens.RedactSecretsInText(config.ConfigFilename), prescreens.RedactSecretsInText(err.Error())),
-			)
+		for _, cfgName := range []string{config.ConfigFilename, config.LegacyConfigFilename} {
+			cand := filepath.Join(targetRoot, cfgName)
+			if _, err := os.Lstat(cand); err == nil {
+				return denyGuardDecision(
+					mode,
+					event,
+					"git_hook_bypass",
+					fmt.Sprintf("re-initializing existing %q via 'maldrek init' is forbidden for agent sessions (owner-terminal-only policy; use additive 'maldrek sync --backfill-config' or read-only '--detect'/'--dry-run')", prescreens.RedactSecretsInText(cfgName)),
+				)
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return denyGuardDecision(
+					mode,
+					event,
+					"git_hook_bypass",
+					fmt.Sprintf("cannot verify absence of %q before 'maldrek init' (%s); failing closed under config anti-tamper policy", prescreens.RedactSecretsInText(cfgName), prescreens.RedactSecretsInText(err.Error())),
+				)
+			}
 		}
 	}
 	return nil
@@ -173,13 +175,13 @@ func resolveWorkflowStoreLocationPureFS(
 	if err != nil || strings.TrimSpace(repoDir) == "" {
 		return "", nil, "", false
 	}
-	// ExternalStateDir returns <stateBase>/stewardkit/repos/<repo-id>.
+	// ExternalStateDir returns <stateBase>/maldrek/repos/<repo-id>.
 	repoID := filepath.Base(repoDir)
 	if repoID == "" || repoID == "." || repoID == string(os.PathSeparator) {
 		return "", nil, "", false
 	}
 	stateBase = filepath.Dir(filepath.Dir(filepath.Dir(repoDir)))
-	segments = []string{"stewardkit", "repos", repoID, "workflow"}
+	segments = []string{"maldrek", "repos", repoID, "workflow"}
 	wfDir = filepath.Join(repoDir, "workflow")
 	return stateBase, segments, wfDir, true
 }
@@ -309,7 +311,8 @@ func normalizeNonConfigRepoRelPath(rel, platform string) (string, bool) {
 		return "", false
 	}
 	base := path.Base(cleaned)
-	if strings.EqualFold(base, config.ConfigFilename) || strings.EqualFold(base, config.LocalConfigFilename) {
+	if strings.EqualFold(base, config.ConfigFilename) || strings.EqualFold(base, config.LocalConfigFilename) ||
+		strings.EqualFold(base, config.LegacyConfigFilename) || strings.EqualFold(base, config.LegacyLocalConfigFilename) {
 		return "", false
 	}
 	return cleaned, true
@@ -659,7 +662,7 @@ func evaluateWorkflowStateWithLoaded(
 	if strings.TrimSpace(branch) == "" {
 		return blockOrWarn(
 			sweepreceipt.ErrCodeWorkflowDetachedHead,
-			"HEAD is detached; create a feature branch with 'git switch -c <branch>' and run 'stewardkit workflow init --mode detailed|discovery'",
+			"HEAD is detached; create a feature branch with 'git switch -c <branch>' and run 'maldrek workflow init --mode detailed|discovery'",
 		)
 	}
 	if err != nil {
@@ -672,7 +675,7 @@ func evaluateWorkflowStateWithLoaded(
 	if !found {
 		return blockOrWarn(
 			sweepreceipt.ErrCodeWorkflowPlanMissing,
-			fmt.Sprintf("no branch workflow state found for %q; run 'stewardkit workflow init --mode detailed|discovery' first", safeBranch),
+			fmt.Sprintf("no branch workflow state found for %q; run 'maldrek workflow init --mode detailed|discovery' first", safeBranch),
 		)
 	}
 
@@ -680,7 +683,7 @@ func evaluateWorkflowStateWithLoaded(
 	if state.PlanMode == sweepreceipt.PlanModeDiscovery && (isCodingAction || isCommitAction || isStageAction) {
 		return blockOrWarn(
 			sweepreceipt.ErrCodeWorkflowDiscoveryMode,
-			fmt.Sprintf("branch %q is in plan_mode=discovery; promote via 'stewardkit workflow plan --mode detailed' before editing or committing code", safeBranch),
+			fmt.Sprintf("branch %q is in plan_mode=discovery; promote via 'maldrek workflow plan --mode detailed' before editing or committing code", safeBranch),
 		)
 	}
 
@@ -689,13 +692,13 @@ func evaluateWorkflowStateWithLoaded(
 	case sweepreceipt.WorkflowPhaseS0:
 		return blockOrWarn(
 			sweepreceipt.ErrCodeWorkflowPlanMissing,
-			fmt.Sprintf("branch %q is in S0 (SESSION_INIT); run 'stewardkit workflow init --mode detailed|discovery' before coding or committing", safeBranch),
+			fmt.Sprintf("branch %q is in S0 (SESSION_INIT); run 'maldrek workflow init --mode detailed|discovery' before coding or committing", safeBranch),
 		)
 	case sweepreceipt.WorkflowPhaseS1:
 		if !state.PlanConfirmed && wf.PlanConfirmation != "off" {
 			return blockOrWarn(
 				sweepreceipt.ErrCodeWorkflowTransitionDenied,
-				fmt.Sprintf("branch %q is in S1 awaiting owner plan confirmation; run 'stewardkit workflow confirm --owner-approved' and advance to S3/S4 before coding", safeBranch),
+				fmt.Sprintf("branch %q is in S1 awaiting owner plan confirmation; run 'maldrek workflow confirm --owner-approved' and advance to S3/S4 before coding", safeBranch),
 			)
 		}
 		return blockOrWarn(
@@ -722,14 +725,14 @@ func evaluateWorkflowStateWithLoaded(
 		if isCommitAction && wf.FixVerifyMode == "enforce" && (state.Round >= 2 || hasFailedInLoopTaskHook(state.Tasks)) {
 			return blockOrWarn(
 				sweepreceipt.ErrCodeWorkflowTransitionDenied,
-				fmt.Sprintf("branch %q is in S4 (round=%d) under workflow.fix_verify_mode=enforce; stage explicit fix paths, advance to S5 ('stewardkit workflow advance --to S5'), complete pre-commit fix-verify, and advance S5 -> S6 before committing", safeBranch, state.Round),
+				fmt.Sprintf("branch %q is in S4 (round=%d) under workflow.fix_verify_mode=enforce; stage explicit fix paths, advance to S5 ('maldrek workflow advance --to S5'), complete pre-commit fix-verify, and advance S5 -> S6 before committing", safeBranch, state.Round),
 			)
 		}
 	case sweepreceipt.WorkflowPhaseS5:
 		if isCodingAction || isCommitAction {
 			return blockOrWarn(
 				sweepreceipt.ErrCodeWorkflowTransitionDenied,
-				fmt.Sprintf("branch %q is in S5 (FIX_VERIFY); code edits, coding spawns, and commits are forbidden in S5 (only 'git add'/'git stage' before 'stewardkit sweep-stamp --pre-commit --pass fix-verify' is permitted; return S5 -> S4 for further edits or advance S5 -> S6 after clean fix-verify)", safeBranch),
+				fmt.Sprintf("branch %q is in S5 (FIX_VERIFY); code edits, coding spawns, and commits are forbidden in S5 (only 'git add'/'git stage' before 'maldrek sweep-stamp --pre-commit --pass fix-verify' is permitted; return S5 -> S4 for further edits or advance S5 -> S6 after clean fix-verify)", safeBranch),
 			)
 		}
 	case sweepreceipt.WorkflowPhaseS6:
@@ -769,7 +772,7 @@ func evaluateWorkflowStateWithLoaded(
 	default:
 		return blockOrWarn(
 			sweepreceipt.ErrCodeWorkflowTransitionDenied,
-			fmt.Sprintf("branch %q is in unsupported workflow phase %q; inspect state via 'stewardkit workflow status'", safeBranch, prescreens.RedactSecretsInText(state.Phase)),
+			fmt.Sprintf("branch %q is in unsupported workflow phase %q; inspect state via 'maldrek workflow status'", safeBranch, prescreens.RedactSecretsInText(state.Phase)),
 		)
 	}
 
@@ -792,7 +795,7 @@ func hasNonExemptStewardkitRepoWriteCmdCached(
 	opts GuardOptions,
 ) (sawStewardkitRepoWrite bool, nonExempt bool) {
 	for _, sc := range shellCmds {
-		if sc.bin != "stewardkit" {
+		if !isMaldrekBin(sc.bin) {
 			continue
 		}
 		cls := classifyStewardkitCommand(sc, cfg, opts)
@@ -1064,14 +1067,14 @@ func checkWorkflowDeliveryGate(
 		branch = strings.TrimSpace(branch)
 	}
 	if branch == "" || strings.EqualFold(branch, "HEAD") {
-		return []string{fmt.Sprintf("%s: HEAD is detached or branch cannot be determined; check out a feature branch and run 'stewardkit workflow init'", sweepreceipt.ErrCodeWorkflowDetachedHead)}, nil
+		return []string{fmt.Sprintf("%s: HEAD is detached or branch cannot be determined; check out a feature branch and run 'maldrek workflow init'", sweepreceipt.ErrCodeWorkflowDetachedHead)}, nil
 	}
 	state, found, err := readWorkflowStatePureFS(resolvedRoot, branch, cfg, opts)
 	if err != nil {
 		return []string{fmt.Sprintf("unable to inspect workflow state for %q: %s", prescreens.RedactSecretsInText(branch), prescreens.RedactSecretsInText(err.Error()))}, nil
 	}
 	if !found {
-		return []string{fmt.Sprintf("%s: no branch workflow exists for %q; run 'stewardkit workflow init --mode detailed|discovery'", sweepreceipt.ErrCodeWorkflowPlanMissing, prescreens.RedactSecretsInText(branch))}, nil
+		return []string{fmt.Sprintf("%s: no branch workflow exists for %q; run 'maldrek workflow init --mode detailed|discovery'", sweepreceipt.ErrCodeWorkflowPlanMissing, prescreens.RedactSecretsInText(branch))}, nil
 	}
 	safeBranch := prescreens.RedactSecretsInText(branch)
 	// (a) state_machine-owned checks (never early-return before (b)).
@@ -1151,7 +1154,7 @@ func checkPreCommitWorkflowState(
 		return &checks.CheckResult{
 			Name:   "workflow_state",
 			Status: failStatus,
-			Detail: "workflow_detached_head: HEAD is detached; create a feature branch with 'git switch -c <branch>' and run 'stewardkit workflow init'",
+			Detail: "workflow_detached_head: HEAD is detached; create a feature branch with 'git switch -c <branch>' and run 'maldrek workflow init'",
 		}
 	}
 	normDefault := normalizeDefaultBranchName(defaultBranch, caseInsensitive)
@@ -1172,14 +1175,14 @@ func checkPreCommitWorkflowState(
 		return &checks.CheckResult{
 			Name:   "workflow_state",
 			Status: failStatus,
-			Detail: fmt.Sprintf("%s: no branch workflow exists for %q; run 'stewardkit workflow init --mode detailed|discovery'", sweepreceipt.ErrCodeWorkflowPlanMissing, prescreens.RedactSecretsInText(branch)),
+			Detail: fmt.Sprintf("%s: no branch workflow exists for %q; run 'maldrek workflow init --mode detailed|discovery'", sweepreceipt.ErrCodeWorkflowPlanMissing, prescreens.RedactSecretsInText(branch)),
 		}
 	}
 	if state.PlanMode == sweepreceipt.PlanModeDiscovery {
 		return &checks.CheckResult{
 			Name:   "workflow_state",
 			Status: failStatus,
-			Detail: fmt.Sprintf("%s: branch %q is in plan_mode=discovery; run 'stewardkit workflow plan --mode detailed' before committing code", sweepreceipt.ErrCodeWorkflowDiscoveryMode, prescreens.RedactSecretsInText(branch)),
+			Detail: fmt.Sprintf("%s: branch %q is in plan_mode=discovery; run 'maldrek workflow plan --mode detailed' before committing code", sweepreceipt.ErrCodeWorkflowDiscoveryMode, prescreens.RedactSecretsInText(branch)),
 		}
 	}
 	switch state.Phase {
@@ -1187,14 +1190,14 @@ func checkPreCommitWorkflowState(
 		return &checks.CheckResult{
 			Name:   "workflow_state",
 			Status: failStatus,
-			Detail: fmt.Sprintf("%s: branch %q is in phase S0 (SESSION_INIT); run 'stewardkit workflow init --mode detailed|discovery' before committing code", sweepreceipt.ErrCodeWorkflowPlanMissing, prescreens.RedactSecretsInText(branch)),
+			Detail: fmt.Sprintf("%s: branch %q is in phase S0 (SESSION_INIT); run 'maldrek workflow init --mode detailed|discovery' before committing code", sweepreceipt.ErrCodeWorkflowPlanMissing, prescreens.RedactSecretsInText(branch)),
 		}
 	case sweepreceipt.WorkflowPhaseS1:
 		if !state.PlanConfirmed && wf.PlanConfirmation != "off" {
 			return &checks.CheckResult{
 				Name:   "workflow_state",
 				Status: failStatus,
-				Detail: fmt.Sprintf("branch %q is in S1 awaiting plan confirmation; run 'stewardkit workflow confirm --owner-approved'", prescreens.RedactSecretsInText(branch)),
+				Detail: fmt.Sprintf("branch %q is in S1 awaiting plan confirmation; run 'maldrek workflow confirm --owner-approved'", prescreens.RedactSecretsInText(branch)),
 			}
 		}
 		return &checks.CheckResult{
@@ -1214,7 +1217,7 @@ func checkPreCommitWorkflowState(
 		return &checks.CheckResult{
 			Name:   "workflow_state",
 			Status: failStatus,
-			Detail: fmt.Sprintf("branch %q is in phase S5 (FIX_VERIFY); complete 'stewardkit sweep-stamp --pre-commit --pass fix-verify' and advance S5 -> S6 before committing", prescreens.RedactSecretsInText(branch)),
+			Detail: fmt.Sprintf("branch %q is in phase S5 (FIX_VERIFY); complete 'maldrek sweep-stamp --pre-commit --pass fix-verify' and advance S5 -> S6 before committing", prescreens.RedactSecretsInText(branch)),
 		}
 	case sweepreceipt.WorkflowPhaseS6:
 		// Checkpoint commit phase allowed.

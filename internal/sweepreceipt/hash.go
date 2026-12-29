@@ -11,10 +11,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checkbar"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checkbar"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 const emptyGitTreeOID = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -132,8 +132,8 @@ func computeStagedNonExemptTreeHashFromGit(
 // back to baseSHA when histories have no common ancestor) and headSHA using a
 // single `git diff --raw --no-abbrev --no-renames -z` invocation. Exempt files
 // matching cfg.Bar.ExemptReviewFiles are excluded while preserving POSIX
-// literal backslashes and never exempting .stewardkit.toml or
-// .stewardkit.local.toml.
+// literal backslashes and never exempting .maldrek.toml or
+// .maldrek.local.toml.
 //
 // When zero non-exempt files changed, returns the canonical empty SHA-256
 // digest and zeroChangeExit=true.

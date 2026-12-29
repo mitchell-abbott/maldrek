@@ -15,9 +15,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/markers"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/markers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
 )
 
 func mustWriteFile(t *testing.T, p, content string) {
@@ -101,7 +101,7 @@ func TestDetectRepoOnboardingFullPolyglot(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(home, ".claude", "skills"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// 1 specialist skill + managed skills (managed skills incl. steward-simplify must NOT be counted)
+	// 1 specialist skill + managed skills (managed skills incl. maldrek-simplify must NOT be counted)
 	mustWriteFile(
 		t,
 		filepath.Join(home, ".gemini", "config", "skills", "engineering-backend-architect", "SKILL.md"),
@@ -109,18 +109,18 @@ func TestDetectRepoOnboardingFullPolyglot(t *testing.T) {
 	)
 	mustWriteFile(
 		t,
-		filepath.Join(home, ".claude", "skills", "steward-sweep", "SKILL.md"),
-		"---\nname: steward-sweep\ndescription: Managed sweep\n---\n# Managed\n",
+		filepath.Join(home, ".claude", "skills", "maldrek-sweep", "SKILL.md"),
+		"---\nname: maldrek-sweep\ndescription: Managed sweep\n---\n# Managed\n",
 	)
 	mustWriteFile(
 		t,
-		filepath.Join(home, ".claude", "skills", "steward-simplify", "SKILL.md"),
-		"---\nname: steward-simplify\ndescription: Managed simplify\n---\n# Managed\n",
+		filepath.Join(home, ".claude", "skills", "maldrek-simplify", "SKILL.md"),
+		"---\nname: maldrek-simplify\ndescription: Managed simplify\n---\n# Managed\n",
 	)
 	mustWriteFile(
 		t,
 		filepath.Join(home, ".gemini", "config", "skills", "aliased-simplify", "SKILL.md"),
-		"---\nname: steward-simplify\ndescription: Managed simplify via frontmatter\n---\n# Managed\n",
+		"---\nname: maldrek-simplify\ndescription: Managed simplify via frontmatter\n---\n# Managed\n",
 	)
 
 	repo := filepath.Join(tmp, "polyglot_repo")
@@ -172,7 +172,7 @@ func TestDetectRepoOnboardingFullPolyglot(t *testing.T) {
 		t.Fatalf("DetectRepoOnboarding modified repository tree!\nbefore=%v\nafter=%v", beforeSnap, afterSnap)
 	}
 	if _, err := os.Lstat(filepath.Join(repo, config.ConfigFilename)); err == nil {
-		t.Fatal("DetectRepoOnboarding must not create .stewardkit.toml")
+		t.Fatal("DetectRepoOnboarding must not create .maldrek.toml")
 	}
 
 	if !report.IsGitRepo || report.DefaultBranch != "master" || report.CommitCount != 2 || report.AuthorCount != 2 {
@@ -181,7 +181,7 @@ func TestDetectRepoOnboardingFullPolyglot(t *testing.T) {
 	if !report.HasWorkflows || report.HasCodeowners || !report.TeamDetected || !report.HasReadme {
 		t.Fatalf("unexpected repo flags: %+v", report)
 	}
-	if report.HasStewardkitConfig || report.HasLocalConfig || report.GitignoreHasLocalConfig {
+	if report.HasMaldrekConfig || report.HasLocalConfig || report.GitignoreHasLocalConfig {
 		t.Fatalf("unexpected config/gitignore flags: %+v", report)
 	}
 	wantDocs := map[string]bool{
@@ -247,11 +247,11 @@ func TestDetectRepoOnboardingFullPolyglot(t *testing.T) {
 			t.Errorf("missing recommended flag %q in %v", wantFlag, report.RecommendedFlags)
 		}
 	}
-	if !strings.HasPrefix(report.RecommendedCommand, "stewardkit init ") {
+	if !strings.HasPrefix(report.RecommendedCommand, "maldrek init ") {
 		t.Fatalf("unexpected recommended command: %q", report.RecommendedCommand)
 	}
 
-	// Verify exact JSON schema parity with `stewardkit init --detect --json`
+	// Verify exact JSON schema parity with `maldrek init --detect --json`
 	rawJSON, err := json.Marshal(report.ToJSONPayload())
 	if err != nil {
 		t.Fatalf("json.Marshal failed: %v", err)
@@ -263,7 +263,7 @@ func TestDetectRepoOnboardingFullPolyglot(t *testing.T) {
 	requiredKeys := []string{
 		"ok", "detect", "repo", "is_git_repo", "default_branch", "commit_count",
 		"author_count", "has_codeowners", "has_workflows", "has_gitattributes",
-		"team_detected", "has_stewardkit_config", "has_local_config",
+		"team_detected", "has_maldrek_config", "has_local_config",
 		"existing_rule_files", "has_readme", "existing_docs",
 		"gitignore_has_local_config", "installed_harnesses", "specialist_skill_count",
 		"detected_test_roots", "detected_languages", "detected_companion_formats",
@@ -288,7 +288,7 @@ func TestDetectRepoOnboardingFullPolyglot(t *testing.T) {
 		t.Fatalf("expected ok=true, detect=true, got %v / %v", decoded["ok"], decoded["detect"])
 	}
 
-	// When .gitignore contains .stewardkit.local.toml, --update-gitignore is omitted
+	// When .gitignore contains .maldrek.local.toml, --update-gitignore is omitted
 	mustWriteFile(t, filepath.Join(repo, ".gitignore"), "__pycache__/\n"+config.LocalConfigFilename+"\n")
 	reportGI, err := DetectRepoOnboarding(context.Background(), repo, Options{HomeDir: home})
 	if err != nil {
@@ -676,7 +676,7 @@ func TestDetectCLIOptionInjectionAndEdgeCases(t *testing.T) {
 	t.Run("RecognizesCursorRuleFromHarnessRegistry", func(t *testing.T) {
 		cursorRepo := t.TempDir()
 		cursorRule := "---\nalwaysApply: true\n---\n" + markers.StartMarker + "\nmanaged\n" + markers.EndMarker + "\n"
-		mustWriteFile(t, filepath.Join(cursorRepo, ".cursor", "rules", "stewardkit.mdc"), cursorRule)
+		mustWriteFile(t, filepath.Join(cursorRepo, ".cursor", "rules", "maldrek.mdc"), cursorRule)
 		cursorRep, err := DetectRepoOnboarding(context.Background(), cursorRepo, Options{
 			HomeDir: t.TempDir(),
 			Env:     map[string]string{},
@@ -685,9 +685,9 @@ func TestDetectCLIOptionInjectionAndEdgeCases(t *testing.T) {
 			t.Fatalf("DetectRepoOnboarding(cursor rule): %v", err)
 		}
 		if len(cursorRep.ExistingRuleFiles) != 1 ||
-			cursorRep.ExistingRuleFiles[0].Path != ".cursor/rules/stewardkit.mdc" ||
+			cursorRep.ExistingRuleFiles[0].Path != ".cursor/rules/maldrek.mdc" ||
 			!cursorRep.ExistingRuleFiles[0].HasManagedMarkers {
-			t.Fatalf("expected .cursor/rules/stewardkit.mdc detected with markers, got %+v", cursorRep.ExistingRuleFiles)
+			t.Fatalf("expected .cursor/rules/maldrek.mdc detected with markers, got %+v", cursorRep.ExistingRuleFiles)
 		}
 	})
 }
@@ -927,7 +927,7 @@ func TestDefaultCountSpecialistSkillsConfigGate(t *testing.T) {
 
 	opts := config.ResolveOptions{HomeDir: home, Env: map[string]string{}, Platform: "linux"}
 
-	// 1. Uninitialized repo (no .stewardkit.toml): skips config.Load and scans all harnesses -> 2 skills.
+	// 1. Uninitialized repo (no .maldrek.toml): skips config.Load and scans all harnesses -> 2 skills.
 	uninitRepo := filepath.Join(tmp, "uninit_repo")
 	if err := os.MkdirAll(uninitRepo, 0o755); err != nil {
 		t.Fatal(err)
@@ -940,8 +940,8 @@ func TestDefaultCountSpecialistSkillsConfigGate(t *testing.T) {
 		t.Fatalf("uninit repo skill count = %d, want 2", cntUninit)
 	}
 
-	// 2. Initialized repo with .stewardkit.toml restricting harnesses = ["claude"] -> only 1 skill.
-	// Also write an invalid .stewardkit.local.toml to verify DisableLocal: true ignores local overrides.
+	// 2. Initialized repo with .maldrek.toml restricting harnesses = ["claude"] -> only 1 skill.
+	// Also write an invalid .maldrek.local.toml to verify DisableLocal: true ignores local overrides.
 	initRepo := filepath.Join(tmp, "init_repo")
 	cfg, err := config.DefaultConfigForProfile("standard")
 	if err != nil {
@@ -964,7 +964,7 @@ func TestDefaultCountSpecialistSkillsConfigGate(t *testing.T) {
 		t.Fatalf("restricted repo skill count = %d, want 1", cntRestricted)
 	}
 
-	// 3. Corrupt .stewardkit.toml safely falls back to scanning all harnesses -> 2 skills.
+	// 3. Corrupt .maldrek.toml safely falls back to scanning all harnesses -> 2 skills.
 	corruptRepo := filepath.Join(tmp, "corrupt_repo")
 	mustWriteFile(t, filepath.Join(corruptRepo, config.ConfigFilename), "not valid = [toml\n")
 	cntCorrupt, err := defaultCountSpecialistSkills(context.Background(), corruptRepo, opts)
@@ -1000,7 +1000,7 @@ func TestDetectMarshalJSONRedactsSecretsWithoutMutation(t *testing.T) {
 		RecommendedDefaultBranch:   "release-" + tok,
 		RecommendedTestRoots:       []string{"unit-" + tok},
 		RecommendedFlags:           []string{"--base-branch", "main-" + tok},
-		RecommendedCommand:         "stewardkit init --token " + tok + " " + htmlMarker,
+		RecommendedCommand:         "maldrek init --token " + tok + " " + htmlMarker,
 	}
 
 	// Verify nil receiver RedactedCopy returns non-nil slices and map.
@@ -1067,5 +1067,56 @@ func TestDetectMarshalJSONRedactsSecretsWithoutMutation(t *testing.T) {
 		!strings.Contains(orig.RecommendedFlags[1], tok) ||
 		!strings.Contains(orig.RecommendedCommand, tok) {
 		t.Fatalf("RedactedCopy / MarshalJSON mutated original Report: %+v", orig)
+	}
+}
+
+func TestDetectLegacyFallbackAndSkillFilter(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, config.LegacyConfigFilename), []byte("[stewardkit]\nprofile = \"standard\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, config.LegacyLocalConfigFilename), []byte("[stewardkit]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte("<!-- stewardkit:start -->\nold\n<!-- stewardkit:end -->\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := DetectRepoOnboarding(context.Background(), repo, Options{HomeDir: home})
+	if err != nil {
+		t.Fatalf("DetectRepo: %v", err)
+	}
+	if !rep.HasLocalConfig {
+		t.Errorf("expected HasLocalConfig=true for %s", config.LegacyLocalConfigFilename)
+	}
+	foundLegacyMarker := false
+	for _, rf := range rep.ExistingRuleFiles {
+		if rf.Path == "AGENTS.md" && rf.HasManagedMarkers {
+			foundLegacyMarker = true
+		}
+	}
+	if !foundLegacyMarker {
+		t.Errorf("expected AGENTS.md HasManagedMarkers=true for legacy markers, got %+v", rep.ExistingRuleFiles)
+	}
+
+	// defaultCountSpecialistSkills skips steward-* and maldrek-* while counting tailored specialists.
+	skillsRoot := filepath.Join(home, ".claude", "skills")
+	for _, name := range []string{"steward-init", "maldrek-init", "maldrek-tailored-go"} {
+		d := filepath.Join(skillsRoot, name)
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, "SKILL.md"), []byte("---\nname: "+name+"\n---\n# skill\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count, err := defaultCountSpecialistSkills(context.Background(), repo, config.ResolveOptions{HomeDir: home, Env: map[string]string{}})
+	if err != nil {
+		t.Fatalf("defaultCountSpecialistSkills: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("defaultCountSpecialistSkills = %d, want 1 (only maldrek-tailored-go)", count)
 	}
 }

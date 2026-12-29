@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
 )
 
 func strPtr(s string) *string { return &s }
@@ -94,24 +94,24 @@ func TestProjectModeExplicitFalsyAndDerivedDefaults(t *testing.T) {
 	home := t.TempDir()
 
 	tomlContent := `
-[stewardkit]
+[maldrek]
 profile = "strict"
 harnesses = ["claude", "codex"]
 
-[stewardkit.hygiene]
+[maldrek.hygiene]
 min_free_disk_gb = 0
 
-[stewardkit.bar]
+[maldrek.bar]
 security_audit = false
 performance_audit = false
 protected_files = []
 
-[stewardkit.docs]
+[maldrek.docs]
 intent = "docs/decisions"
 findings = ""
 nits_dir = ""
 
-[stewardkit.tests]
+[maldrek.tests]
 roots = ["."]
 check_doc_readers = false
 command = ["go", "test", "./..."]
@@ -173,22 +173,22 @@ func TestLocalOverrideAllowlistAndLockout(t *testing.T) {
 		repo := t.TempDir()
 		home := t.TempDir()
 
-		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[stewardkit]\nprofile = \"strict\"\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[maldrek]\nprofile = \"strict\"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		localTOML := `
-[stewardkit]
+[maldrek]
 orchestration_mode = "single-agent"
 recommended_specialist_catalog = ""
 
-[stewardkit.git]
+[maldrek.git]
 push_policy = "every-commit"
 
-[stewardkit.docs]
+[maldrek.docs]
 timezone = "UTC"
 clock_format = "24h"
 
-[stewardkit.hygiene]
+[maldrek.hygiene]
 min_free_disk_gb = 12
 disk_check_path = "/tmp"
 allow_overnight_loops = true
@@ -241,73 +241,73 @@ allow_overnight_loops = true
 	}{
 		{
 			name:      "rejects profile",
-			localTOML: "[stewardkit]\nprofile = \"light\"\n",
+			localTOML: "[maldrek]\nprofile = \"light\"\n",
 			wantErr:   "locked to shared",
 		},
 		{
 			name:      "rejects git.default_branch",
-			localTOML: "[stewardkit.git]\ndefault_branch = \"develop\"\n",
+			localTOML: "[maldrek.git]\ndefault_branch = \"develop\"\n",
 			wantErr:   "locked to shared",
 		},
 		{
 			name:      "rejects git.delivery_mode",
-			localTOML: "[stewardkit.git]\ndelivery_mode = \"direct-merge\"\n",
+			localTOML: "[maldrek.git]\ndelivery_mode = \"direct-merge\"\n",
 			wantErr:   "locked to shared",
 		},
 		{
 			name:      "rejects git.merge_strategy",
-			localTOML: "[stewardkit.git]\nmerge_strategy = \"squash\"\n",
+			localTOML: "[maldrek.git]\nmerge_strategy = \"squash\"\n",
 			wantErr:   "locked to shared",
 		},
 		{
 			name:      "rejects git.blocked_staged_globs",
-			localTOML: "[stewardkit.git]\nblocked_staged_globs = []\n",
+			localTOML: "[maldrek.git]\nblocked_staged_globs = []\n",
 			wantErr:   "locked to shared",
 		},
 		{
 			name:      "rejects unknown git key",
-			localTOML: "[stewardkit.git]\nbogus_git_key = true\n",
-			wantErr:   "unknown [stewardkit.git] key",
+			localTOML: "[maldrek.git]\nbogus_git_key = true\n",
+			wantErr:   "unknown [maldrek.git] key",
 		},
 		{
 			name:      "rejects invalid git.push_policy",
-			localTOML: "[stewardkit.git]\npush_policy = \"never\"\n",
+			localTOML: "[maldrek.git]\npush_policy = \"never\"\n",
 			wantErr:   "git.push_policy must be one of",
 		},
 		{
 			name:      "rejects tests table",
-			localTOML: "[stewardkit.tests]\ncheck_doc_readers = false\n",
+			localTOML: "[maldrek.tests]\ncheck_doc_readers = false\n",
 			wantErr:   "locked to shared",
 		},
 		{
 			name:      "rejects docs.intent",
-			localTOML: "[stewardkit.docs]\nintent = \"README.md\"\n",
+			localTOML: "[maldrek.docs]\nintent = \"README.md\"\n",
 			wantErr:   "locked to shared",
 		},
 		{
 			name:      "rejects bar.protected_files",
-			localTOML: "[stewardkit.bar]\nprotected_files = []\n",
+			localTOML: "[maldrek.bar]\nprotected_files = []\n",
 			wantErr:   "locked to shared",
 		},
 		{
 			name:      "rejects bar.security_audit_paths",
-			localTOML: "[stewardkit.bar]\nsecurity_audit_paths = [\"cmd/**\"]\n",
+			localTOML: "[maldrek.bar]\nsecurity_audit_paths = [\"cmd/**\"]\n",
 			wantErr:   "locked to shared",
 		},
 		{
 			name:      "rejects specialists.storage",
-			localTOML: "[stewardkit.specialists]\nstorage = \"repo\"\n",
+			localTOML: "[maldrek.specialists]\nstorage = \"repo\"\n",
 			wantErr:   "locked to shared",
 		},
 		{
 			name:      "rejects specialists.repo_dir",
-			localTOML: "[stewardkit.specialists]\nrepo_dir = \".custom\"\n",
+			localTOML: "[maldrek.specialists]\nrepo_dir = \".custom\"\n",
 			wantErr:   "locked to shared",
 		},
 		{
 			name:      "rejects unknown key",
-			localTOML: "[stewardkit]\nbogus_key = true\n",
-			wantErr:   "unknown [stewardkit] key",
+			localTOML: "[maldrek]\nbogus_key = true\n",
+			wantErr:   "unknown [maldrek] key",
 		},
 	}
 
@@ -317,7 +317,7 @@ allow_overnight_loops = true
 			t.Parallel()
 			repo := t.TempDir()
 			home := t.TempDir()
-			if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[stewardkit]\nprofile = \"strict\"\n"), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[maldrek]\nprofile = \"strict\"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte(tc.localTOML), 0o644); err != nil {
@@ -411,7 +411,7 @@ func TestGlobalAndExcludedModesAndUserConfigPrecedence(t *testing.T) {
 
 	t.Run("ModeExcluded ignores invalid, symlinked, and locked local config", func(t *testing.T) {
 		t.Parallel()
-		// 2a. Invalid TOML in .stewardkit.local.toml must never be parsed in Excluded Mode.
+		// 2a. Invalid TOML in .maldrek.local.toml must never be parsed in Excluded Mode.
 		invalidDir := filepath.Join(excludedDir, "invalid-local")
 		if err := os.MkdirAll(invalidDir, 0o755); err != nil {
 			t.Fatal(err)
@@ -428,13 +428,13 @@ func TestGlobalAndExcludedModesAndUserConfigPrecedence(t *testing.T) {
 				resInvalid.Config.Mode, resInvalid.Config.LocalOverrides)
 		}
 
-		// 2b. Symlinked .stewardkit.local.toml pointing outside must not trigger symlink error.
+		// 2b. Symlinked .maldrek.local.toml pointing outside must not trigger symlink error.
 		symDir := filepath.Join(excludedDir, "symlink-local")
 		if err := os.MkdirAll(symDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
 		outsideLocal := filepath.Join(t.TempDir(), "outside.toml")
-		if err := os.WriteFile(outsideLocal, []byte("[stewardkit]\norchestration_mode = \"subagents\"\n"), 0o644); err != nil {
+		if err := os.WriteFile(outsideLocal, []byte("[maldrek]\norchestration_mode = \"subagents\"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Symlink(outsideLocal, filepath.Join(symDir, config.LocalConfigFilename)); err == nil {
@@ -448,14 +448,14 @@ func TestGlobalAndExcludedModesAndUserConfigPrecedence(t *testing.T) {
 			}
 		}
 
-		// 2c. Unreadable (chmod 0000) .stewardkit.local.toml must not fail when excluded.
+		// 2c. Unreadable (chmod 0000) .maldrek.local.toml must not fail when excluded.
 		if runtime.GOOS != "windows" && os.Geteuid() != 0 {
 			lockedDir := filepath.Join(excludedDir, "locked-local")
 			if err := os.MkdirAll(lockedDir, 0o755); err != nil {
 				t.Fatal(err)
 			}
 			lockedFile := filepath.Join(lockedDir, config.LocalConfigFilename)
-			if err := os.WriteFile(lockedFile, []byte("[stewardkit]\norchestration_mode = \"subagents\"\n"), 0o644); err != nil {
+			if err := os.WriteFile(lockedFile, []byte("[maldrek]\norchestration_mode = \"subagents\"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.Chmod(lockedFile, 0o000); err != nil {
@@ -578,9 +578,9 @@ func TestGlobalAndExcludedModesAndUserConfigPrecedence(t *testing.T) {
 	})
 
 	// 3. Project Mode: user config NEVER weakens profile, require_specialist_skills, bar.security_audit, bar.performance_audit,
-	//    and only fills the 7 allowlisted keys where omitted in shared .stewardkit.toml.
+	//    and only fills the 7 allowlisted keys where omitted in shared .maldrek.toml.
 	projectTOML := `
-[stewardkit]
+[maldrek]
 profile = "strict"
 `
 	if err := os.WriteFile(filepath.Join(projectRepo, config.ConfigFilename), []byte(projectTOML), 0o644); err != nil {
@@ -619,7 +619,7 @@ profile = "strict"
 		t.Errorf("min_free_disk_gb = %v (%q), want 8.5 (user)", pCfg.Hygiene.MinFreeDiskGB, pRes.Sources["hygiene.min_free_disk_gb"])
 	}
 	// Local override supersedes user override and removes key from UserOverrides.
-	localTOML := "[stewardkit.docs]\ntimezone = \"UTC\"\n"
+	localTOML := "[maldrek.docs]\ntimezone = \"UTC\"\n"
 	if err := os.WriteFile(filepath.Join(projectRepo, config.LocalConfigFilename), []byte(localTOML), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -672,7 +672,7 @@ profile = "strict"
 
 		// Layer 2 (Project Mode): user git.push_policy applies as fallback when omitted in shared,
 		// while user git.delivery_mode and git.blocked_staged_globs remain ignored!
-		if err := os.WriteFile(filepath.Join(ppProj, config.ConfigFilename), []byte("[stewardkit]\nprofile = \"strict\"\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(ppProj, config.ConfigFilename), []byte("[maldrek]\nprofile = \"strict\"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		pLayer2, err := config.ResolveWithSources(ctx, ppProj, config.LoadOptions{HomeDir: ppHome})
@@ -694,8 +694,8 @@ profile = "strict"
 				pLayer2.Config.Git.BlockedStagedGlobs, pLayer2.Sources["git.blocked_staged_globs"])
 		}
 
-		// Layer 3 (Project Mode): shared .stewardkit.toml overrides user
-		sharedTOML := "[stewardkit]\nprofile = \"strict\"\n\n[stewardkit.git]\npush_policy = \"on-delivery\"\n"
+		// Layer 3 (Project Mode): shared .maldrek.toml overrides user
+		sharedTOML := "[maldrek]\nprofile = \"strict\"\n\n[maldrek.git]\npush_policy = \"on-delivery\"\n"
 		if err := os.WriteFile(filepath.Join(ppProj, config.ConfigFilename), []byte(sharedTOML), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -710,8 +710,8 @@ profile = "strict"
 			t.Errorf("Layer 3 UserOverrides should not contain git.push_policy when shared sets it: %v", pLayer3.Config.UserOverrides)
 		}
 
-		// Layer 4 (Project Mode): .stewardkit.local.toml overrides shared
-		if err := os.WriteFile(filepath.Join(ppProj, config.LocalConfigFilename), []byte("[stewardkit.git]\npush_policy = \"every-commit\"\n"), 0o644); err != nil {
+		// Layer 4 (Project Mode): .maldrek.local.toml overrides shared
+		if err := os.WriteFile(filepath.Join(ppProj, config.LocalConfigFilename), []byte("[maldrek.git]\npush_policy = \"every-commit\"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		pLayer4, err := config.ResolveWithSources(ctx, ppProj, config.LoadOptions{HomeDir: ppHome})
@@ -724,7 +724,7 @@ profile = "strict"
 
 		// Invalid git.push_policy fails closed with *ConfigError in shared and user configs
 		badSharedRepo := t.TempDir()
-		if err := os.WriteFile(filepath.Join(badSharedRepo, config.ConfigFilename), []byte("[stewardkit]\nprofile = \"standard\"\n\n[stewardkit.git]\npush_policy = \"bogus\"\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(badSharedRepo, config.ConfigFilename), []byte("[maldrek]\nprofile = \"standard\"\n\n[maldrek.git]\npush_policy = \"bogus\"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := config.Load(ctx, badSharedRepo, config.LoadOptions{HomeDir: t.TempDir()}); err == nil {
@@ -744,7 +744,7 @@ profile = "strict"
 		if err := os.MkdirAll(filepath.Dir(badUCPath), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(badUCPath, []byte("[stewardkit.git]\npush_policy = \"bogus\"\n"), 0o644); err != nil {
+		if err := os.WriteFile(badUCPath, []byte("[maldrek.git]\npush_policy = \"bogus\"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := config.LoadUserConfig(config.ResolveOptions{HomeDir: badUserHome}); err == nil {
@@ -794,7 +794,7 @@ profile = "strict"
 		if err := os.MkdirAll(filepath.Dir(badUCPath), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(badUCPath, []byte("[stewardkit\nbroken = true\n"), 0o644); err != nil {
+		if err := os.WriteFile(badUCPath, []byte("[maldrek\nbroken = true\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		_, err = config.LoadUserConfig(config.ResolveOptions{HomeDir: badUserHome})
@@ -805,7 +805,7 @@ profile = "strict"
 		if err := os.MkdirAll(badProj, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(badProj, config.ConfigFilename), []byte("[stewardkit\nbroken = true\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(badProj, config.ConfigFilename), []byte("[maldrek\nbroken = true\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		_, err = config.ResolveWithSources(ctx, badProj, config.LoadOptions{HomeDir: t.TempDir()})
@@ -869,21 +869,21 @@ func TestValidationRejectsBadTypesUnknownKeysAndSymlinks(t *testing.T) {
 	ctx := context.Background()
 
 	runParallelNamedCases(t, []namedStringCase{
-		{"unknown top-level key", "extra = 1\n[stewardkit]\nprofile = \"standard\"\n"},
-		{"unknown stewardkit key", "[stewardkit]\nunknown_key = true\n"},
-		{"unknown bar key", "[stewardkit]\n[stewardkit.bar]\nfoo = 1\n"},
-		{"min_free_disk_gb bool", "[stewardkit]\n[stewardkit.hygiene]\nmin_free_disk_gb = true\n"},
-		{"min_free_disk_gb string", "[stewardkit]\n[stewardkit.hygiene]\nmin_free_disk_gb = \"5\"\n"},
-		{"min_free_disk_gb negative", "[stewardkit]\n[stewardkit.hygiene]\nmin_free_disk_gb = -1\n"},
-		{"min_free_disk_gb nan", "[stewardkit]\n[stewardkit.hygiene]\nmin_free_disk_gb = nan\n"},
-		{"min_free_disk_gb inf", "[stewardkit]\n[stewardkit.hygiene]\nmin_free_disk_gb = inf\n"},
-		{"exempt config file", "[stewardkit]\n[stewardkit.bar]\nexempt_review_files = [\".stewardkit.toml\"]\n"},
-		{"exempt local config file", "[stewardkit]\n[stewardkit.bar]\nexempt_review_files = [\".stewardkit.local.toml\"]\n"},
-		{"docs path traversal", "[stewardkit]\n[stewardkit.docs]\nintent = \"../secret.md\"\n"},
-		{"docs absolute path", "[stewardkit]\n[stewardkit.docs]\nintent = \"/etc/passwd\"\n"},
-		{"invalid timezone", "[stewardkit]\n[stewardkit.docs]\ntimezone = \"Mars/Olympus\"\n"},
-		{"mixed all harnesses", "[stewardkit]\nharnesses = [\"all\", \"claude\"]\n"},
-		{"schema_version zero", "[stewardkit]\nschema_version = 0\n"},
+		{"unknown top-level key", "extra = 1\n[maldrek]\nprofile = \"standard\"\n"},
+		{"unknown stewardkit key", "[maldrek]\nunknown_key = true\n"},
+		{"unknown bar key", "[maldrek]\n[maldrek.bar]\nfoo = 1\n"},
+		{"min_free_disk_gb bool", "[maldrek]\n[maldrek.hygiene]\nmin_free_disk_gb = true\n"},
+		{"min_free_disk_gb string", "[maldrek]\n[maldrek.hygiene]\nmin_free_disk_gb = \"5\"\n"},
+		{"min_free_disk_gb negative", "[maldrek]\n[maldrek.hygiene]\nmin_free_disk_gb = -1\n"},
+		{"min_free_disk_gb nan", "[maldrek]\n[maldrek.hygiene]\nmin_free_disk_gb = nan\n"},
+		{"min_free_disk_gb inf", "[maldrek]\n[maldrek.hygiene]\nmin_free_disk_gb = inf\n"},
+		{"exempt config file", "[maldrek]\n[maldrek.bar]\nexempt_review_files = [\".maldrek.toml\"]\n"},
+		{"exempt local config file", "[maldrek]\n[maldrek.bar]\nexempt_review_files = [\".maldrek.local.toml\"]\n"},
+		{"docs path traversal", "[maldrek]\n[maldrek.docs]\nintent = \"../secret.md\"\n"},
+		{"docs absolute path", "[maldrek]\n[maldrek.docs]\nintent = \"/etc/passwd\"\n"},
+		{"invalid timezone", "[maldrek]\n[maldrek.docs]\ntimezone = \"Mars/Olympus\"\n"},
+		{"mixed all harnesses", "[maldrek]\nharnesses = [\"all\", \"claude\"]\n"},
+		{"schema_version zero", "[maldrek]\nschema_version = 0\n"},
 	}, func(t *testing.T, body string) {
 		assertConfigLoadFails(t, ctx, body)
 	})
@@ -892,7 +892,7 @@ func TestValidationRejectsBadTypesUnknownKeysAndSymlinks(t *testing.T) {
 		t.Parallel()
 		repo := t.TempDir()
 		home := t.TempDir()
-		body := "future_root = 1\n[stewardkit]\nschema_version = 2\nfuture_key = \"ok\"\n"
+		body := "future_root = 1\n[maldrek]\nschema_version = 2\nfuture_key = \"ok\"\n"
 		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -906,11 +906,11 @@ func TestValidationRejectsBadTypesUnknownKeysAndSymlinks(t *testing.T) {
 	})
 
 	if runtime.GOOS != "windows" {
-		t.Run("symlinked .stewardkit.toml and .stewardkit.local.toml rejected", func(t *testing.T) {
+		t.Run("symlinked .maldrek.toml and .maldrek.local.toml rejected", func(t *testing.T) {
 			t.Parallel()
 			outside := t.TempDir()
 			realCfg := filepath.Join(outside, "real.toml")
-			if err := os.WriteFile(realCfg, []byte("[stewardkit]\nprofile = \"standard\"\n"), 0o644); err != nil {
+			if err := os.WriteFile(realCfg, []byte("[maldrek]\nprofile = \"standard\"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 
@@ -920,22 +920,22 @@ func TestValidationRejectsBadTypesUnknownKeysAndSymlinks(t *testing.T) {
 				t.Fatal(err)
 			}
 			if _, err := config.Load(ctx, repo1, config.LoadOptions{HomeDir: home}); err == nil {
-				t.Fatal("expected symlinked .stewardkit.toml to be rejected")
+				t.Fatal("expected symlinked .maldrek.toml to be rejected")
 			}
 
 			repo2 := t.TempDir()
-			if err := os.WriteFile(filepath.Join(repo2, config.ConfigFilename), []byte("[stewardkit]\nprofile = \"standard\"\n"), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(repo2, config.ConfigFilename), []byte("[maldrek]\nprofile = \"standard\"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			realLocal := filepath.Join(outside, "local.toml")
-			if err := os.WriteFile(realLocal, []byte("[stewardkit]\norchestration_mode = \"single-agent\"\n"), 0o644); err != nil {
+			if err := os.WriteFile(realLocal, []byte("[maldrek]\norchestration_mode = \"single-agent\"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.Symlink(realLocal, filepath.Join(repo2, config.LocalConfigFilename)); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := config.Load(ctx, repo2, config.LoadOptions{HomeDir: home}); err == nil {
-				t.Fatal("expected symlinked .stewardkit.local.toml to be rejected")
+				t.Fatal("expected symlinked .maldrek.local.toml to be rejected")
 			}
 		})
 
@@ -944,7 +944,7 @@ func TestValidationRejectsBadTypesUnknownKeysAndSymlinks(t *testing.T) {
 			home := t.TempDir()
 			dotfiles := t.TempDir()
 			realUC := filepath.Join(dotfiles, "config.toml")
-			if err := os.WriteFile(realUC, []byte("[stewardkit]\nprofile = \"strict\"\n"), 0o644); err != nil {
+			if err := os.WriteFile(realUC, []byte("[maldrek]\nprofile = \"strict\"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			ucPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home})
@@ -983,7 +983,7 @@ func TestUserConfigRejectsRepoOnlyKeys(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(ucPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(ucPath, []byte("[stewardkit]\nharnesses = [\"claude\"]\n"), 0o644); err != nil {
+	if err := os.WriteFile(ucPath, []byte("[maldrek]\nharnesses = [\"claude\"]\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	_, err = config.LoadUserConfig(config.ResolveOptions{HomeDir: home})
@@ -1006,7 +1006,7 @@ func TestPathsCrossOSAndFindRepoRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join(xdgDir, "stewardkit", config.UserConfigFilename); p != want {
+	if want := filepath.Join(xdgDir, "maldrek", config.UserConfigFilename); p != want {
 		t.Errorf("POSIX XDG path = %q, want %q", p, want)
 	}
 
@@ -1019,7 +1019,7 @@ func TestPathsCrossOSAndFindRepoRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(filepath.ToSlash(wp), "stewardkit/config.toml") || !strings.Contains(wp, `C:\Users\dev`) {
+	if !strings.HasSuffix(filepath.ToSlash(wp), "maldrek/config.toml") || !strings.Contains(wp, `C:\Users\dev`) {
 		t.Errorf("unexpected Windows APPDATA path: %q", wp)
 	}
 
@@ -1031,13 +1031,13 @@ func TestPathsCrossOSAndFindRepoRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(filepath.ToSlash(wpRel), "AppData/Roaming/stewardkit/config.toml") {
+	if !strings.Contains(filepath.ToSlash(wpRel), "AppData/Roaming/maldrek/config.toml") {
 		t.Errorf("expected fallback when APPDATA is drive-relative, got %q", wpRel)
 	}
 
-	// FindRepoRoot stops at .git and finds ancestor .stewardkit.toml
+	// FindRepoRoot stops at .git and finds ancestor .maldrek.toml
 	outer := t.TempDir()
-	if err := os.WriteFile(filepath.Join(outer, config.ConfigFilename), []byte("[stewardkit]\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(outer, config.ConfigFilename), []byte("[maldrek]\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	nested := filepath.Join(outer, "a", "b")
@@ -1053,7 +1053,7 @@ func TestPathsCrossOSAndFindRepoRoot(t *testing.T) {
 		t.Errorf("FindRepoRoot(nested) = %q, want %q", found, outerReal)
 	}
 
-	// Inner git repo without .stewardkit.toml must NOT escape to outer .stewardkit.toml
+	// Inner git repo without .maldrek.toml must NOT escape to outer .maldrek.toml
 	innerGit := filepath.Join(outer, "inner-git")
 	if err := os.MkdirAll(filepath.Join(innerGit, ".git"), 0o755); err != nil {
 		t.Fatal(err)
@@ -1302,7 +1302,7 @@ func TestWriteUserConfigSymlinkedParentsAndLeafRejection(t *testing.T) {
 		if _, err := config.WriteUserConfig(ucPath, opts); err != nil {
 			t.Fatalf("WriteUserConfig with symlinked XDG parent failed: %v", err)
 		}
-		if _, err := os.Stat(filepath.Join(realParent, "new-xdg", "stewardkit", config.UserConfigFilename)); err != nil {
+		if _, err := os.Stat(filepath.Join(realParent, "new-xdg", "maldrek", config.UserConfigFilename)); err != nil {
 			t.Fatalf("expected config.toml under real XDG target: %v", err)
 		}
 	})
@@ -1323,7 +1323,7 @@ func TestWriteUserConfigSymlinkedParentsAndLeafRejection(t *testing.T) {
 		}
 
 		opts := config.DefaultUserConfigInitOptions()
-		cyclicTarget := filepath.Join(home, ".config", "stewardkit", config.UserConfigFilename)
+		cyclicTarget := filepath.Join(home, ".config", "maldrek", config.UserConfigFilename)
 		if _, err := config.WriteUserConfig(cyclicTarget, opts); err == nil {
 			t.Fatal("expected WriteUserConfig to fail on cyclic symlink parent")
 		}
@@ -1332,7 +1332,7 @@ func TestWriteUserConfigSymlinkedParentsAndLeafRejection(t *testing.T) {
 		if err := os.Symlink(filepath.Join(brokenHome, "does-not-exist"), filepath.Join(brokenHome, ".config")); err != nil {
 			t.Fatal(err)
 		}
-		brokenTarget := filepath.Join(brokenHome, ".config", "stewardkit", config.UserConfigFilename)
+		brokenTarget := filepath.Join(brokenHome, ".config", "maldrek", config.UserConfigFilename)
 		if _, err := config.WriteUserConfig(brokenTarget, opts); err == nil {
 			t.Fatal("expected WriteUserConfig to fail on broken symlink parent")
 		}
@@ -1354,7 +1354,7 @@ func TestWriteConfigRejectsSymlinksAndDirectories(t *testing.T) {
 		}
 		_, err = config.WriteConfig(repo, cfg, false)
 		if err == nil {
-			t.Fatal("expected WriteConfig to fail when .stewardkit.toml is a directory")
+			t.Fatal("expected WriteConfig to fail when .maldrek.toml is a directory")
 		}
 		var cfgErr *config.ConfigError
 		if !errors.As(err, &cfgErr) {
@@ -1363,7 +1363,7 @@ func TestWriteConfigRejectsSymlinksAndDirectories(t *testing.T) {
 	})
 
 	if runtime.GOOS != "windows" {
-		t.Run("rejects symlinked and dangling .stewardkit.toml", func(t *testing.T) {
+		t.Run("rejects symlinked and dangling .maldrek.toml", func(t *testing.T) {
 			t.Parallel()
 			cfg, err := config.DefaultConfigForProfile("standard")
 			if err != nil {
@@ -1378,7 +1378,7 @@ func TestWriteConfigRejectsSymlinksAndDirectories(t *testing.T) {
 				t.Fatal(err)
 			}
 			if _, err := config.WriteConfig(repo1, cfg, false); err == nil {
-				t.Fatal("expected WriteConfig to fail on symlinked .stewardkit.toml")
+				t.Fatal("expected WriteConfig to fail on symlinked .maldrek.toml")
 			}
 			got, _ := os.ReadFile(outside)
 			if string(got) != "original" {
@@ -1390,7 +1390,7 @@ func TestWriteConfigRejectsSymlinksAndDirectories(t *testing.T) {
 				t.Fatal(err)
 			}
 			if _, err := config.WriteConfig(repo2, cfg, false); err == nil {
-				t.Fatal("expected WriteConfig to fail on dangling symlink .stewardkit.toml")
+				t.Fatal("expected WriteConfig to fail on dangling symlink .maldrek.toml")
 			}
 		})
 	}
@@ -1404,7 +1404,7 @@ func TestAtomicInRootReadRejectsDanglingSymlinksAndDirectories(t *testing.T) {
 		t.Parallel()
 		repo := t.TempDir()
 		home := t.TempDir()
-		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[stewardkit]\nprofile = \"standard\"\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[maldrek]\nprofile = \"standard\"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.MkdirAll(filepath.Join(repo, config.LocalConfigFilename), 0o755); err != nil {
@@ -1412,7 +1412,7 @@ func TestAtomicInRootReadRejectsDanglingSymlinksAndDirectories(t *testing.T) {
 		}
 		_, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home})
 		if err == nil {
-			t.Fatal("expected directory .stewardkit.local.toml to fail closed")
+			t.Fatal("expected directory .maldrek.local.toml to fail closed")
 		}
 		var cfgErr *config.ConfigError
 		if !errors.As(err, &cfgErr) {
@@ -1430,7 +1430,7 @@ func TestAtomicInRootReadRejectsDanglingSymlinksAndDirectories(t *testing.T) {
 			}
 			_, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home})
 			if err == nil {
-				t.Fatal("expected dangling symlink .stewardkit.toml to fail closed instead of falling back to global mode")
+				t.Fatal("expected dangling symlink .maldrek.toml to fail closed instead of falling back to global mode")
 			}
 			var cfgErr *config.ConfigError
 			if !errors.As(err, &cfgErr) {
@@ -1442,7 +1442,7 @@ func TestAtomicInRootReadRejectsDanglingSymlinksAndDirectories(t *testing.T) {
 			t.Parallel()
 			repo := t.TempDir()
 			home := t.TempDir()
-			if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[stewardkit]\nprofile = \"standard\"\n"), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[maldrek]\nprofile = \"standard\"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.Symlink(filepath.Join(t.TempDir(), "missing.local.toml"), filepath.Join(repo, config.LocalConfigFilename)); err != nil {
@@ -1450,7 +1450,7 @@ func TestAtomicInRootReadRejectsDanglingSymlinksAndDirectories(t *testing.T) {
 			}
 			_, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home})
 			if err == nil {
-				t.Fatal("expected dangling symlink .stewardkit.local.toml to fail closed")
+				t.Fatal("expected dangling symlink .maldrek.local.toml to fail closed")
 			}
 			var cfgErr *config.ConfigError
 			if !errors.As(err, &cfgErr) {
@@ -1487,7 +1487,7 @@ func TestGitDefaultBranchRejectsOptionsWhitespaceAndControlChars(t *testing.T) {
 			t.Fatalf("GitConfig.Validate(%q): expected *ConfigError, got %T: %v", branch, err, err)
 		}
 
-		// Also verify loading via .stewardkit.toml fails closed with *ConfigError.
+		// Also verify loading via .maldrek.toml fails closed with *ConfigError.
 		escaped := strings.NewReplacer(
 			`\`, `\\`,
 			`"`, `\"`,
@@ -1497,7 +1497,7 @@ func TestGitDefaultBranchRejectsOptionsWhitespaceAndControlChars(t *testing.T) {
 			"\r", `\r`,
 			"\x7f", `\u007f`,
 		).Replace(branch)
-		body := "[stewardkit]\n[stewardkit.git]\ndefault_branch = \"" + escaped + "\"\n"
+		body := "[maldrek]\n[maldrek.git]\ndefault_branch = \"" + escaped + "\"\n"
 		loadErr := assertConfigLoadFails(t, ctx, body)
 		if !errors.As(loadErr, &cfgErr) {
 			t.Fatalf("config.Load(default_branch=%q): expected *ConfigError, got %T: %v", branch, loadErr, loadErr)
@@ -1509,7 +1509,7 @@ func TestSpecialistsConfigValidationPrecedenceAndUserConfig(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
-	// 1. Profile-aware [stewardkit.specialists] defaults and empty catalog across all profiles.
+	// 1. Profile-aware [maldrek.specialists] defaults and empty catalog across all profiles.
 	for _, prof := range config.ValidProfiles {
 		cfg, err := config.DefaultConfigForProfile(prof)
 		if err != nil {
@@ -1527,10 +1527,10 @@ func TestSpecialistsConfigValidationPrecedenceAndUserConfig(t *testing.T) {
 			t.Fatalf("DumpConfig(%q): %v", prof, err)
 		}
 		wantHandoffLine := fmt.Sprintf(`architect_handoff = %q`, wantSpec.ArchitectHandoff)
-		if !strings.Contains(dumped, "[stewardkit.specialists]\n") ||
+		if !strings.Contains(dumped, "[maldrek.specialists]\n") ||
 			!strings.Contains(dumped, `tailor_missing = "auto"`) ||
 			!strings.Contains(dumped, `storage = "cache"`) ||
-			!strings.Contains(dumped, `repo_dir = ".stewardkit/specialists"`) ||
+			!strings.Contains(dumped, `repo_dir = ".maldrek/specialists"`) ||
 			!strings.Contains(dumped, `min_match_score = 5.0`) ||
 			!strings.Contains(dumped, `ttl_days = 30`) ||
 			!strings.Contains(dumped, `installed_stale_days = 90`) ||
@@ -1543,13 +1543,13 @@ func TestSpecialistsConfigValidationPrecedenceAndUserConfig(t *testing.T) {
 	// 2. Valid Project Mode overrides including Windows backslash normalization and integer min_match_score.
 	validRepo := t.TempDir()
 	validTOML := `
-[stewardkit]
+[maldrek]
 profile = "standard"
 
-[stewardkit.specialists]
+[maldrek.specialists]
 tailor_missing = "prompt"
 storage = "repo"
-repo_dir = '  .stewardkit\team-specialists\  '
+repo_dir = '  .maldrek\team-specialists\  '
 min_match_score = 7
 ttl_days = 0
 installed_stale_days = 0
@@ -1564,7 +1564,7 @@ installed_stale_days = 0
 	gotSpec := resValid.Config.Specialists
 	if gotSpec.TailorMissing != "prompt" ||
 		gotSpec.Storage != "repo" ||
-		gotSpec.RepoDir != ".stewardkit/team-specialists" ||
+		gotSpec.RepoDir != ".maldrek/team-specialists" ||
 		gotSpec.MinMatchScore != 7.0 ||
 		gotSpec.TTLDays != 0 ||
 		gotSpec.InstalledStaleDays != 0 {
@@ -1583,43 +1583,43 @@ installed_stale_days = 0
 		}
 	}
 
-	// 3. Invalid Project Mode [stewardkit.specialists] values all fail closed with *ConfigError.
+	// 3. Invalid Project Mode [maldrek.specialists] values all fail closed with *ConfigError.
 	badCases := []struct {
 		name string
 		toml string
 	}{
-		{"unknown key", "[stewardkit]\n[stewardkit.specialists]\nunknown = true\n"},
-		{"non-table", "[stewardkit]\nspecialists = \"auto\"\n"},
-		{"tailor_missing invalid enum", "[stewardkit]\n[stewardkit.specialists]\ntailor_missing = \"always\"\n"},
-		{"tailor_missing non-string", "[stewardkit]\n[stewardkit.specialists]\ntailor_missing = true\n"},
-		{"storage invalid enum", "[stewardkit]\n[stewardkit.specialists]\nstorage = \"global\"\n"},
-		{"storage non-string", "[stewardkit]\n[stewardkit.specialists]\nstorage = 1\n"},
-		{"repo_dir empty", "[stewardkit]\n[stewardkit.specialists]\nrepo_dir = \"\"\n"},
-		{"repo_dir whitespace", "[stewardkit]\n[stewardkit.specialists]\nrepo_dir = \"   \"\n"},
-		{"repo_dir posix abs", "[stewardkit]\n[stewardkit.specialists]\nrepo_dir = \"/etc/specialists\"\n"},
-		{"repo_dir windows drive abs", "[stewardkit]\n[stewardkit.specialists]\nrepo_dir = 'C:\\specialists'\n"},
-		{"repo_dir windows drive rel", "[stewardkit]\n[stewardkit.specialists]\nrepo_dir = \"C:specialists\"\n"},
-		{"repo_dir unc", "[stewardkit]\n[stewardkit.specialists]\nrepo_dir = '\\\\server\\share\\spec'\n"},
-		{"repo_dir dotdot", "[stewardkit]\n[stewardkit.specialists]\nrepo_dir = \"../outside\"\n"},
-		{"repo_dir nested dotdot", "[stewardkit]\n[stewardkit.specialists]\nrepo_dir = \"a/../b\"\n"},
-		{"repo_dir dot", "[stewardkit]\n[stewardkit.specialists]\nrepo_dir = \".\"\n"},
-		{"repo_dir dot slash", "[stewardkit]\n[stewardkit.specialists]\nrepo_dir = \"./\"\n"},
-		{"repo_dir .git", "[stewardkit]\n[stewardkit.specialists]\nrepo_dir = \".git\"\n"},
-		{"repo_dir .git subdir", "[stewardkit]\n[stewardkit.specialists]\nrepo_dir = \".git/hooks\"\n"},
-		{"repo_dir .GIT case", "[stewardkit]\n[stewardkit.specialists]\nrepo_dir = \".GIT/specialists\"\n"},
-		{"repo_dir NUL", "[stewardkit]\n[stewardkit.specialists]\nrepo_dir = \"spec\\u0000dir\"\n"},
-		{"repo_dir non-string", "[stewardkit]\n[stewardkit.specialists]\nrepo_dir = 42\n"},
-		{"min_match_score negative", "[stewardkit]\n[stewardkit.specialists]\nmin_match_score = -0.5\n"},
-		{"min_match_score nan", "[stewardkit]\n[stewardkit.specialists]\nmin_match_score = nan\n"},
-		{"min_match_score inf", "[stewardkit]\n[stewardkit.specialists]\nmin_match_score = inf\n"},
-		{"min_match_score bool", "[stewardkit]\n[stewardkit.specialists]\nmin_match_score = true\n"},
-		{"min_match_score string", "[stewardkit]\n[stewardkit.specialists]\nmin_match_score = \"5.0\"\n"},
-		{"ttl_days negative", "[stewardkit]\n[stewardkit.specialists]\nttl_days = -1\n"},
-		{"ttl_days float", "[stewardkit]\n[stewardkit.specialists]\nttl_days = 1.5\n"},
-		{"ttl_days bool", "[stewardkit]\n[stewardkit.specialists]\nttl_days = false\n"},
-		{"installed_stale_days negative", "[stewardkit]\n[stewardkit.specialists]\ninstalled_stale_days = -1\n"},
-		{"installed_stale_days float", "[stewardkit]\n[stewardkit.specialists]\ninstalled_stale_days = 2.5\n"},
-		{"installed_stale_days string", "[stewardkit]\n[stewardkit.specialists]\ninstalled_stale_days = \"90\"\n"},
+		{"unknown key", "[maldrek]\n[maldrek.specialists]\nunknown = true\n"},
+		{"non-table", "[maldrek]\nspecialists = \"auto\"\n"},
+		{"tailor_missing invalid enum", "[maldrek]\n[maldrek.specialists]\ntailor_missing = \"always\"\n"},
+		{"tailor_missing non-string", "[maldrek]\n[maldrek.specialists]\ntailor_missing = true\n"},
+		{"storage invalid enum", "[maldrek]\n[maldrek.specialists]\nstorage = \"global\"\n"},
+		{"storage non-string", "[maldrek]\n[maldrek.specialists]\nstorage = 1\n"},
+		{"repo_dir empty", "[maldrek]\n[maldrek.specialists]\nrepo_dir = \"\"\n"},
+		{"repo_dir whitespace", "[maldrek]\n[maldrek.specialists]\nrepo_dir = \"   \"\n"},
+		{"repo_dir posix abs", "[maldrek]\n[maldrek.specialists]\nrepo_dir = \"/etc/specialists\"\n"},
+		{"repo_dir windows drive abs", "[maldrek]\n[maldrek.specialists]\nrepo_dir = 'C:\\specialists'\n"},
+		{"repo_dir windows drive rel", "[maldrek]\n[maldrek.specialists]\nrepo_dir = \"C:specialists\"\n"},
+		{"repo_dir unc", "[maldrek]\n[maldrek.specialists]\nrepo_dir = '\\\\server\\share\\spec'\n"},
+		{"repo_dir dotdot", "[maldrek]\n[maldrek.specialists]\nrepo_dir = \"../outside\"\n"},
+		{"repo_dir nested dotdot", "[maldrek]\n[maldrek.specialists]\nrepo_dir = \"a/../b\"\n"},
+		{"repo_dir dot", "[maldrek]\n[maldrek.specialists]\nrepo_dir = \".\"\n"},
+		{"repo_dir dot slash", "[maldrek]\n[maldrek.specialists]\nrepo_dir = \"./\"\n"},
+		{"repo_dir .git", "[maldrek]\n[maldrek.specialists]\nrepo_dir = \".git\"\n"},
+		{"repo_dir .git subdir", "[maldrek]\n[maldrek.specialists]\nrepo_dir = \".git/hooks\"\n"},
+		{"repo_dir .GIT case", "[maldrek]\n[maldrek.specialists]\nrepo_dir = \".GIT/specialists\"\n"},
+		{"repo_dir NUL", "[maldrek]\n[maldrek.specialists]\nrepo_dir = \"spec\\u0000dir\"\n"},
+		{"repo_dir non-string", "[maldrek]\n[maldrek.specialists]\nrepo_dir = 42\n"},
+		{"min_match_score negative", "[maldrek]\n[maldrek.specialists]\nmin_match_score = -0.5\n"},
+		{"min_match_score nan", "[maldrek]\n[maldrek.specialists]\nmin_match_score = nan\n"},
+		{"min_match_score inf", "[maldrek]\n[maldrek.specialists]\nmin_match_score = inf\n"},
+		{"min_match_score bool", "[maldrek]\n[maldrek.specialists]\nmin_match_score = true\n"},
+		{"min_match_score string", "[maldrek]\n[maldrek.specialists]\nmin_match_score = \"5.0\"\n"},
+		{"ttl_days negative", "[maldrek]\n[maldrek.specialists]\nttl_days = -1\n"},
+		{"ttl_days float", "[maldrek]\n[maldrek.specialists]\nttl_days = 1.5\n"},
+		{"ttl_days bool", "[maldrek]\n[maldrek.specialists]\nttl_days = false\n"},
+		{"installed_stale_days negative", "[maldrek]\n[maldrek.specialists]\ninstalled_stale_days = -1\n"},
+		{"installed_stale_days float", "[maldrek]\n[maldrek.specialists]\ninstalled_stale_days = 2.5\n"},
+		{"installed_stale_days string", "[maldrek]\n[maldrek.specialists]\ninstalled_stale_days = \"90\"\n"},
 	}
 	for _, tc := range badCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1638,18 +1638,18 @@ installed_stale_days = 0
 		})
 	}
 
-	// 4. OD-1: .stewardkit.local.toml locks out storage/repo_dir and allows tailor_missing.
+	// 4. OD-1: .maldrek.local.toml locks out storage/repo_dir and allows tailor_missing.
 	localLockRepo := t.TempDir()
-	if err := os.WriteFile(filepath.Join(localLockRepo, config.ConfigFilename), []byte("[stewardkit]\nprofile = \"strict\"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(localLockRepo, config.ConfigFilename), []byte("[maldrek]\nprofile = \"strict\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(localLockRepo, config.LocalConfigFilename), []byte("[stewardkit.specialists]\nstorage = \"repo\"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(localLockRepo, config.LocalConfigFilename), []byte("[maldrek.specialists]\nstorage = \"repo\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := config.Load(ctx, localLockRepo, config.LoadOptions{DisableUser: true}); err == nil || !strings.Contains(err.Error(), "locked to shared") {
-		t.Fatalf("expected [stewardkit.specialists].storage in local config to be locked out, got: %v", err)
+		t.Fatalf("expected [maldrek.specialists].storage in local config to be locked out, got: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(localLockRepo, config.LocalConfigFilename), []byte("[stewardkit.specialists]\ntailor_missing = \"off\"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(localLockRepo, config.LocalConfigFilename), []byte("[maldrek.specialists]\ntailor_missing = \"off\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := config.Load(ctx, localLockRepo, config.LoadOptions{DisableUser: true}); err != nil || got.Specialists.TailorMissing != "off" {
@@ -1657,7 +1657,7 @@ installed_stale_days = 0
 	}
 
 	// 5. User config rejects repo-only storage/repo_dir, applies 4 allowed keys in Global Mode,
-	//    and NEVER overrides or weakens Project Mode [stewardkit.specialists].
+	//    and NEVER overrides or weakens Project Mode [maldrek.specialists].
 	for _, repoOnlyKey := range []string{`storage = "repo"`, `repo_dir = ".custom/spec"`} {
 		badHome := t.TempDir()
 		ucPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: badHome})
@@ -1667,7 +1667,7 @@ installed_stale_days = 0
 		if err := os.MkdirAll(filepath.Dir(ucPath), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		body := "[stewardkit]\nprofile = \"standard\"\n\n[stewardkit.specialists]\n" + repoOnlyKey + "\n"
+		body := "[maldrek]\nprofile = \"standard\"\n\n[maldrek.specialists]\n" + repoOnlyKey + "\n"
 		if err := os.WriteFile(ucPath, []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -1697,14 +1697,14 @@ installed_stale_days = 0
 	if strings.Contains(ucTOML, "storage =") || strings.Contains(ucTOML, "repo_dir =") {
 		t.Errorf("DumpUserConfig must never emit repo-only storage/repo_dir:\n%s", ucTOML)
 	}
-	if !strings.Contains(ucTOML, "[stewardkit.specialists]\n") || !strings.Contains(ucTOML, `recommended_specialist_catalog = ""`) {
-		t.Errorf("DumpUserConfig missing [stewardkit.specialists] or empty catalog:\n%s", ucTOML)
+	if !strings.Contains(ucTOML, "[maldrek.specialists]\n") || !strings.Contains(ucTOML, `recommended_specialist_catalog = ""`) {
+		t.Errorf("DumpUserConfig missing [maldrek.specialists] or empty catalog:\n%s", ucTOML)
 	}
 	if _, err := config.WriteUserConfig(ucPath, ucOpts); err != nil {
 		t.Fatalf("WriteUserConfig: %v", err)
 	}
 
-	// Global Mode picks up the 4 user keys and forces storage="cache", repo_dir=".stewardkit/specialists".
+	// Global Mode picks up the 4 user keys and forces storage="cache", repo_dir=".maldrek/specialists".
 	globalRepo := t.TempDir()
 	gRes, err := config.ResolveWithSources(ctx, globalRepo, config.LoadOptions{HomeDir: userHome})
 	if err != nil {
@@ -1730,16 +1730,16 @@ installed_stale_days = 0
 		t.Errorf("Global Mode Specialists sources mismatch: %+v", gRes.Sources)
 	}
 
-	// Project Mode (with [stewardkit.specialists] omitted) MUST ignore user config's [stewardkit.specialists]!
+	// Project Mode (with [maldrek.specialists] omitted) MUST ignore user config's [maldrek.specialists]!
 	projRepo := t.TempDir()
-	if err := os.WriteFile(filepath.Join(projRepo, config.ConfigFilename), []byte("[stewardkit]\nprofile = \"strict\"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(projRepo, config.ConfigFilename), []byte("[maldrek]\nprofile = \"strict\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	pRes, err := config.ResolveWithSources(ctx, projRepo, config.LoadOptions{HomeDir: userHome})
 	if err != nil {
 		t.Fatalf("ResolveWithSources(project): %v", err)
 	}
-	// OD-1: Project Mode (with [stewardkit.specialists] omitted) falls back to user config's 12 allowlisted specialists keys.
+	// OD-1: Project Mode (with [maldrek.specialists] omitted) falls back to user config's 12 allowlisted specialists keys.
 	if pRes.Config.Specialists.TailorMissing != "off" ||
 		pRes.Config.Specialists.MinMatchScore != 8.5 ||
 		pRes.Config.Specialists.TTLDays != 14 ||
@@ -1776,7 +1776,7 @@ installed_stale_days = 0
 			raw  string
 			want string
 		}{
-			{".stewardkit/specialists", ".stewardkit/specialists"},
+			{".maldrek/specialists", ".maldrek/specialists"},
 			{"team_v1.2/skills", "team_v1.2/skills"},
 			{"console/auxiliary/community", "console/auxiliary/community"},
 		}
@@ -1800,13 +1800,13 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 
 	// 1. Project backfill: CRLF, comments, commented-out legacy catalog, active legacy catalog with inline comment, missing table.
 	legacyProj := "# Header comment\r\n" +
-		"[stewardkit]\r\n" +
+		"[maldrek]\r\n" +
 		"schema_version = 1\r\n" +
 		"profile = \"strict\"\r\n" +
 		"# recommended_specialist_catalog = \"https://github.com/msitarzewski/agency-agents\"\r\n" +
 		"recommended_specialist_catalog = \"https://github.com/msitarzewski/agency-agents\" # keep inline\r\n" +
 		"\r\n" +
-		"[stewardkit.docs]\r\n" +
+		"[maldrek.docs]\r\n" +
 		"intent = \"docs/intent.md\"\r\n"
 
 	res, err := config.BackfillProjectConfigTOML(legacyProj, config.ConfigFilename)
@@ -1819,10 +1819,10 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 	if !strings.Contains(res.Content, "# Header comment\r\n") ||
 		!strings.Contains(res.Content, "# recommended_specialist_catalog = \"https://github.com/msitarzewski/agency-agents\"\r\n") ||
 		!strings.Contains(res.Content, "recommended_specialist_catalog = \"\" # keep inline\r\n") ||
-		!strings.Contains(res.Content, "\r\n[stewardkit.bar]\r\nsecurity_audit_mode = \"auto\"\r\nsecurity_audit_paths = []\r\nperformance_audit_mode = \"auto\"\r\nperformance_audit_paths = []\r\n") ||
-		!strings.Contains(res.Content, "\r\n[stewardkit.specialists]\r\ntailor_missing = \"auto\"\r\nstorage = \"cache\"\r\nrepo_dir = \".stewardkit/specialists\"\r\nmin_match_score = 5.0\r\nttl_days = 30\r\ninstalled_stale_days = 90\r\narchitect_handoff = \"auto\"\r\n") ||
-		!strings.Contains(res.Content, "\r\n[stewardkit.simplify]\r\nauto_sweep = true\r\ndedup_prescreen = true\r\nmin_lines = 8\r\ntest_min_lines = 15\r\nmin_tokens = 50\r\nignore_globs = []\r\n") ||
-		strings.Contains(res.Content, "[stewardkit.workflow]") ||
+		!strings.Contains(res.Content, "\r\n[maldrek.bar]\r\nsecurity_audit_mode = \"auto\"\r\nsecurity_audit_paths = []\r\nperformance_audit_mode = \"auto\"\r\nperformance_audit_paths = []\r\n") ||
+		!strings.Contains(res.Content, "\r\n[maldrek.specialists]\r\ntailor_missing = \"auto\"\r\nstorage = \"cache\"\r\nrepo_dir = \".maldrek/specialists\"\r\nmin_match_score = 5.0\r\nttl_days = 30\r\ninstalled_stale_days = 90\r\narchitect_handoff = \"auto\"\r\n") ||
+		!strings.Contains(res.Content, "\r\n[maldrek.simplify]\r\nauto_sweep = true\r\ndedup_prescreen = true\r\nmin_lines = 8\r\ntest_min_lines = 15\r\nmin_tokens = 50\r\nignore_globs = []\r\n") ||
+		strings.Contains(res.Content, "[maldrek.workflow]") ||
 		strings.Contains(res.Content, "require_explicit_model") {
 		t.Errorf("CRLF/comments/bar/specialists/simplify backfill output unexpected:\n%q", res.Content)
 	}
@@ -1839,22 +1839,22 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 		t.Errorf("expected idempotent unchanged result, got action=%q changes=%v", res2.Action, res2.Changes)
 	}
 
-	// 2. Partial [stewardkit.specialists] table + custom catalog URL + comments + multiline string decoy.
-	partialProj := "[stewardkit]\n" +
+	// 2. Partial [maldrek.specialists] table + custom catalog URL + comments + multiline string decoy.
+	partialProj := "[maldrek]\n" +
 		"profile = \"standard\"\n" +
 		"recommended_specialist_catalog = \"https://example.com/custom-catalog\"\n" +
 		"copilot_apply_to = \"\"\"\n" +
-		"[stewardkit.specialists]\n" +
+		"[maldrek.specialists]\n" +
 		"recommended_specialist_catalog = \"https://github.com/msitarzewski/agency-agents\"\n" +
 		"\"\"\"\n" +
 		"\n" +
-		"[stewardkit.specialists]\n" +
+		"[maldrek.specialists]\n" +
 		"# Keep this comment\n" +
 		"tailor_missing = \"prompt\" # custom mode\n" +
 		"storage = \"repo\"\n" +
 		"\n" +
 		"# Next table comment\n" +
-		"[stewardkit.tests]\n" +
+		"[maldrek.tests]\n" +
 		"roots = [\"tests\"]\n"
 
 	resPartial, err := config.BackfillProjectConfigTOML(partialProj, config.ConfigFilename)
@@ -1867,7 +1867,7 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 	if !strings.Contains(resPartial.Content, `recommended_specialist_catalog = "https://example.com/custom-catalog"`) {
 		t.Errorf("custom catalog was modified:\n%s", resPartial.Content)
 	}
-	if !strings.Contains(resPartial.Content, "tailor_missing = \"prompt\" # custom mode\nstorage = \"repo\"\nrepo_dir = \".stewardkit/specialists\"\nmin_match_score = 5.0\nttl_days = 30\ninstalled_stale_days = 90\narchitect_handoff = \"auto\"\n\n# Next table comment\n[stewardkit.tests]\n") {
+	if !strings.Contains(resPartial.Content, "tailor_missing = \"prompt\" # custom mode\nstorage = \"repo\"\nrepo_dir = \".maldrek/specialists\"\nmin_match_score = 5.0\nttl_days = 30\ninstalled_stale_days = 90\narchitect_handoff = \"auto\"\n\n# Next table comment\n[maldrek.tests]\n") {
 		t.Errorf("partial table insertion did not preserve layout/comments:\n%s", resPartial.Content)
 	}
 	if !strings.Contains(resPartial.Content, "recommended_specialist_catalog = \"https://github.com/msitarzewski/agency-agents\"\n\"\"\"") {
@@ -1875,19 +1875,19 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 	}
 
 	// 3. Inline specialists table fails closed clearly.
-	inlineProj := "[stewardkit]\nprofile = \"standard\"\nspecialists = { tailor_missing = \"off\" }\n"
+	inlineProj := "[maldrek]\nprofile = \"standard\"\nspecialists = { tailor_missing = \"off\" }\n"
 	if _, err := config.BackfillProjectConfigTOML(inlineProj, config.ConfigFilename); err == nil || !strings.Contains(err.Error(), "inline") {
 		t.Errorf("expected inline table backfill error, got: %v", err)
 	}
 
 	// 4. User config backfill: never inserts repo-only storage/repo_dir, preserves custom catalog & comments & CRLF.
 	legacyUser := "# Personal config\r\n" +
-		"[stewardkit]\r\n" +
+		"[maldrek]\r\n" +
 		"schema_version = 1\r\n" +
 		"profile = \"standard\"\r\n" +
 		"recommended_specialist_catalog = \"https://github.com/msitarzewski/agency-agents\"\r\n" +
 		"\r\n" +
-		"[stewardkit.docs]\r\n" +
+		"[maldrek.docs]\r\n" +
 		"timezone = \"UTC\"\r\n"
 	uRes, err := config.BackfillUserConfigTOML(legacyUser, config.UserConfigFilename)
 	if err != nil {
@@ -1900,8 +1900,8 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 		t.Errorf("user config backfill inserted repo-only keys:\n%s", uRes.Content)
 	}
 	if !strings.Contains(uRes.Content, "recommended_specialist_catalog = \"\"\r\n") ||
-		!strings.Contains(uRes.Content, "\r\n[stewardkit.git]\r\npush_policy = \"on-delivery\"\r\n") ||
-		!strings.Contains(uRes.Content, "\r\n[stewardkit.specialists]\r\ntailor_missing = \"auto\"\r\nmin_match_score = 5.0\r\nttl_days = 30\r\ninstalled_stale_days = 90\r\n") {
+		!strings.Contains(uRes.Content, "\r\n[maldrek.git]\r\npush_policy = \"on-delivery\"\r\n") ||
+		!strings.Contains(uRes.Content, "\r\n[maldrek.specialists]\r\ntailor_missing = \"auto\"\r\nmin_match_score = 5.0\r\nttl_days = 30\r\ninstalled_stale_days = 90\r\n") {
 		t.Errorf("unexpected user backfill content:\n%q", uRes.Content)
 	}
 
@@ -1985,14 +1985,14 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 	}
 
 	t.Run("CODE-2 schema_version 2 subtables dotted and quoted keys", func(t *testing.T) {
-		// 1. schema_version = 2 with dotted key in [stewardkit] AND [stewardkit.specialists.extra] subtable.
-		dottedPlusSub := "[stewardkit]\n" +
+		// 1. schema_version = 2 with dotted key in [maldrek] AND [maldrek.specialists.extra] subtable.
+		dottedPlusSub := "[maldrek]\n" +
 			"schema_version = 2\n" +
 			"profile = \"standard\"\n" +
 			"recommended_specialist_catalog = \"https://github.com/msitarzewski/agency-agents\"\n" +
 			"specialists.tailor_missing = \"prompt\"\n" +
 			"\n" +
-			"[stewardkit.specialists.extra]\n" +
+			"[maldrek.specialists.extra]\n" +
 			"future_flag = true\n"
 		resSub1, err := config.BackfillProjectConfigTOML(dottedPlusSub, config.ConfigFilename)
 		if err != nil {
@@ -2000,34 +2000,34 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 		}
 		if resSub1.Action != "updated" ||
 			!strings.Contains(resSub1.Content, "specialists.tailor_missing = \"prompt\"\nspecialists.storage = \"cache\"\n") ||
-			!strings.Contains(resSub1.Content, "[stewardkit.specialists.extra]\nfuture_flag = true\n") ||
+			!strings.Contains(resSub1.Content, "[maldrek.specialists.extra]\nfuture_flag = true\n") ||
 			resSub1.Config.Specialists.TailorMissing != "prompt" {
 			t.Errorf("unexpected dotted+subtable output:\n%s", resSub1.Content)
 		}
 
-		// 2. schema_version = 2 with [stewardkit.specialists.extra] subtable alone (no [stewardkit.specialists] header).
-		subOnly := "[stewardkit]\n" +
+		// 2. schema_version = 2 with [maldrek.specialists.extra] subtable alone (no [maldrek.specialists] header).
+		subOnly := "[maldrek]\n" +
 			"schema_version = 2\n" +
 			"profile = \"standard\"\n" +
 			"\n" +
-			"[stewardkit.specialists.extra]\n" +
+			"[maldrek.specialists.extra]\n" +
 			"future_flag = true\n"
 		resSub2, err := config.BackfillProjectConfigTOML(subOnly, config.ConfigFilename)
 		if err != nil {
 			t.Fatalf("schema_version=2 subtable-only failed: %v", err)
 		}
 		if resSub2.Action != "updated" ||
-			!strings.Contains(resSub2.Content, "[stewardkit.specialists]\ntailor_missing = \"auto\"\n") ||
-			!strings.Contains(resSub2.Content, "[stewardkit.specialists.extra]\nfuture_flag = true\n") {
+			!strings.Contains(resSub2.Content, "[maldrek.specialists]\ntailor_missing = \"auto\"\n") ||
+			!strings.Contains(resSub2.Content, "[maldrek.specialists.extra]\nfuture_flag = true\n") {
 			t.Errorf("unexpected subtable-only output:\n%s", resSub2.Content)
 		}
 
-		// 3. Quoted keys (unescaped, escaped, literal) and quoted table header ["stewardkit"."specialists"].
-		quoted := "[stewardkit]\n" +
+		// 3. Quoted keys (unescaped, escaped, literal) and quoted table header ["maldrek"."specialists"].
+		quoted := "[maldrek]\n" +
 			"profile = \"standard\"\n" +
 			"\"recommended_specialist_\\u0063atalog\" = \"https://github.com/msitarzewski/agency-agents\"\n" +
 			"\n" +
-			"[\"stewardkit\".\"specialists\"]\n" +
+			"[\"maldrek\".\"specialists\"]\n" +
 			"'tailor_missing' = \"off\"\n"
 		resQuoted, err := config.BackfillProjectConfigTOML(quoted, config.ConfigFilename)
 		if err != nil {
@@ -2041,10 +2041,10 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 		}
 
 		// 4. Root dotted key + legacy catalog AFTER specialists table (single-scan offset check when specInsertPos < catalogValStart).
-		specBeforeCat := "[stewardkit.specialists]\n" +
+		specBeforeCat := "[maldrek.specialists]\n" +
 			"tailor_missing = \"prompt\"\n" +
 			"\n" +
-			"[stewardkit]\n" +
+			"[maldrek]\n" +
 			"profile = \"standard\"\n" +
 			"recommended_specialist_catalog = \"https://github.com/msitarzewski/agency-agents\"\n"
 		resBefore, err := config.BackfillProjectConfigTOML(specBeforeCat, config.ConfigFilename)
@@ -2058,15 +2058,15 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 			t.Errorf("unexpected specialists-before-catalog result: cfg=%+v\n%s", resBefore.Config, resBefore.Content)
 		}
 
-		// 5. Root-level dotted key stewardkit.specialists.tailor_missing.
-		rootDotted := "stewardkit.profile = \"standard\"\n" +
-			"stewardkit.specialists.tailor_missing = \"prompt\"\n"
+		// 5. Root-level dotted key maldrek.specialists.tailor_missing.
+		rootDotted := "maldrek.profile = \"standard\"\n" +
+			"maldrek.specialists.tailor_missing = \"prompt\"\n"
 		resRootDot, err := config.BackfillProjectConfigTOML(rootDotted, config.ConfigFilename)
 		if err != nil {
 			t.Fatalf("root dotted key backfill failed: %v", err)
 		}
 		if resRootDot.Action != "updated" ||
-			!strings.Contains(resRootDot.Content, "stewardkit.specialists.storage = \"cache\"\n") ||
+			!strings.Contains(resRootDot.Content, "maldrek.specialists.storage = \"cache\"\n") ||
 			resRootDot.Config.Specialists.TailorMissing != "prompt" {
 			t.Errorf("unexpected root dotted output:\n%s", resRootDot.Content)
 		}
@@ -2092,7 +2092,7 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 			t.Fatal(err)
 		}
 		realFile := filepath.Join(realDotDir, config.UserConfigFilename)
-		if err := os.WriteFile(realFile, []byte("[stewardkit]\nprofile = \"standard\"\n"), 0o600); err != nil {
+		if err := os.WriteFile(realFile, []byte("[maldrek]\nprofile = \"standard\"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 
@@ -2120,7 +2120,7 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 
 		// Leaf symlink refusal inside dotfiles dir.
 		outside := filepath.Join(t.TempDir(), "outside.toml")
-		if err := os.WriteFile(outside, []byte("[stewardkit]\nprofile = \"standard\"\n"), 0o644); err != nil {
+		if err := os.WriteFile(outside, []byte("[maldrek]\nprofile = \"standard\"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Remove(realFile); err != nil {
@@ -2136,7 +2136,7 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 
 	t.Run("PERF-1 PERF-2 deep headers and many quoted keys linear time", func(t *testing.T) {
 		var b strings.Builder
-		b.WriteString("[stewardkit]\nschema_version = 2\nprofile = \"standard\"\n")
+		b.WriteString("[maldrek]\nschema_version = 2\nprofile = \"standard\"\n")
 		b.WriteString("recommended_specialist_catalog = \"https://github.com/msitarzewski/agency-agents\"\n\n")
 		// Deep 50-segment foreign header with 1,000 unescaped quoted keys.
 		segs := make([]string, 50)
@@ -2160,20 +2160,20 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 	})
 
 	t.Run("user_git_push_policy_backfill_and_project_omission", func(t *testing.T) {
-		// 1. User config missing [stewardkit.git] appends [stewardkit.git] with push_policy = "on-delivery".
-		noGitUser := "[stewardkit]\nschema_version = 1\nprofile = \"standard\"\n\n" +
-			"[stewardkit.bar]\nsecurity_audit_mode = \"auto\"\nsecurity_audit_paths = []\nperformance_audit_mode = \"auto\"\nperformance_audit_paths = []\nverifier_audit_mode = \"auto\"\nverifier_audit_paths = []\nrelease_audit_mode = \"auto\"\nrelease_audit_paths = []\n\n" +
-			"[stewardkit.workflow]\nstate_machine = \"advisory\"\nplan_confirmation = \"auto\"\nsweep_gate = \"enforce\"\nindependent_triage = true\nfix_verify_mode = \"advisory\"\nsiblings_checked_mode = \"advisory\"\nfindings_hygiene_mode = \"enforce\"\nnon_convergence_mode = \"enforce\"\ntriage_architect_trigger = \"auto\"\n\n" +
-			"[stewardkit.specialists]\ntailor_missing = \"auto\"\nmin_match_score = 5.0\nttl_days = 30\ninstalled_stale_days = 90\nmodel_routing = \"recommended\"\ncoordinator_model_routing = \"advisory\"\narchitect_handoff = \"auto\"\nrequire_explicit_model = \"with_tier_map\"\nmodel_floor_enforcement = \"advisory\"\narchitect_provenance = \"advisory\"\ncoordinator_ack_pause = \"escalated\"\nsubagent_authority_enforcement = \"advisory\"\n\n" +
-			"[stewardkit.simplify]\nauto_sweep = true\ndedup_prescreen = true\nmin_lines = 8\ntest_min_lines = 15\nmin_tokens = 50\nignore_globs = []\n"
+		// 1. User config missing [maldrek.git] appends [maldrek.git] with push_policy = "on-delivery".
+		noGitUser := "[maldrek]\nschema_version = 1\nprofile = \"standard\"\n\n" +
+			"[maldrek.bar]\nsecurity_audit_mode = \"auto\"\nsecurity_audit_paths = []\nperformance_audit_mode = \"auto\"\nperformance_audit_paths = []\nverifier_audit_mode = \"auto\"\nverifier_audit_paths = []\nrelease_audit_mode = \"auto\"\nrelease_audit_paths = []\n\n" +
+			"[maldrek.workflow]\nstate_machine = \"advisory\"\nplan_confirmation = \"auto\"\nsweep_gate = \"enforce\"\nindependent_triage = true\nfix_verify_mode = \"advisory\"\nsiblings_checked_mode = \"advisory\"\nfindings_hygiene_mode = \"enforce\"\nnon_convergence_mode = \"enforce\"\ntriage_architect_trigger = \"auto\"\n\n" +
+			"[maldrek.specialists]\ntailor_missing = \"auto\"\nmin_match_score = 5.0\nttl_days = 30\ninstalled_stale_days = 90\nmodel_routing = \"recommended\"\ncoordinator_model_routing = \"advisory\"\narchitect_handoff = \"auto\"\nrequire_explicit_model = \"with_tier_map\"\nmodel_floor_enforcement = \"advisory\"\narchitect_provenance = \"advisory\"\ncoordinator_ack_pause = \"escalated\"\nsubagent_authority_enforcement = \"advisory\"\n\n" +
+			"[maldrek.simplify]\nauto_sweep = true\ndedup_prescreen = true\nmin_lines = 8\ntest_min_lines = 15\nmin_tokens = 50\nignore_globs = []\n"
 		resMissing, err := config.BackfillUserConfigTOML(noGitUser, config.UserConfigFilename)
 		if err != nil {
 			t.Fatalf("BackfillUserConfigTOML(missing git): %v", err)
 		}
-		if resMissing.Action != "updated" || len(resMissing.Changes) != 1 || resMissing.Changes[0] != "added [stewardkit.git] section with defaults" {
+		if resMissing.Action != "updated" || len(resMissing.Changes) != 1 || resMissing.Changes[0] != "added [maldrek.git] section with defaults" {
 			t.Fatalf("missing git unexpected result: action=%q changes=%v", resMissing.Action, resMissing.Changes)
 		}
-		if !strings.Contains(resMissing.Content, "\n[stewardkit.git]\npush_policy = \"on-delivery\"\n") {
+		if !strings.Contains(resMissing.Content, "\n[maldrek.git]\npush_policy = \"on-delivery\"\n") {
 			t.Errorf("missing git unexpected content:\n%s", resMissing.Content)
 		}
 		resMissing2, err := config.BackfillUserConfigTOML(resMissing.Content, config.UserConfigFilename)
@@ -2181,17 +2181,17 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 			t.Errorf("missing git second run not idempotent: res=%+v err=%v", resMissing2, err)
 		}
 
-		// 2. Existing [stewardkit.git] table preserves delivery_mode, blocked_staged_globs, comments, and CRLF.
+		// 2. Existing [maldrek.git] table preserves delivery_mode, blocked_staged_globs, comments, and CRLF.
 		existingGitUser := "# User git settings\r\n" +
-			"[stewardkit]\r\nschema_version = 1\r\nprofile = \"standard\"\r\n\r\n" +
-			"[stewardkit.git]\r\n" +
+			"[maldrek]\r\nschema_version = 1\r\nprofile = \"standard\"\r\n\r\n" +
+			"[maldrek.git]\r\n" +
 			"# Keep delivery preference\r\n" +
 			"delivery_mode = \"direct-merge\" # personal default\r\n" +
 			"blocked_staged_globs = [\".env\", \"*.key\"]\r\n\r\n" +
-			"[stewardkit.workflow]\r\nstate_machine = \"advisory\"\r\nplan_confirmation = \"auto\"\r\nsweep_gate = \"enforce\"\r\nindependent_triage = true\r\nfix_verify_mode = \"advisory\"\r\nsiblings_checked_mode = \"advisory\"\r\nfindings_hygiene_mode = \"enforce\"\r\nnon_convergence_mode = \"enforce\"\r\ntriage_architect_trigger = \"auto\"\r\n\r\n" +
-			"[stewardkit.specialists]\r\ntailor_missing = \"auto\"\r\nmin_match_score = 5.0\r\nttl_days = 30\r\ninstalled_stale_days = 90\r\nmodel_routing = \"recommended\"\r\ncoordinator_model_routing = \"advisory\"\r\narchitect_handoff = \"auto\"\r\nrequire_explicit_model = \"with_tier_map\"\r\nmodel_floor_enforcement = \"advisory\"\r\narchitect_provenance = \"advisory\"\r\ncoordinator_ack_pause = \"escalated\"\r\nsubagent_authority_enforcement = \"advisory\"\r\n\r\n" +
-			"[stewardkit.bar]\r\nsecurity_audit_mode = \"auto\"\r\nsecurity_audit_paths = []\r\nperformance_audit_mode = \"auto\"\r\nperformance_audit_paths = []\r\nverifier_audit_mode = \"auto\"\r\nverifier_audit_paths = []\r\nrelease_audit_mode = \"auto\"\r\nrelease_audit_paths = []\r\n\r\n" +
-			"[stewardkit.simplify]\r\nauto_sweep = true\r\ndedup_prescreen = true\r\nmin_lines = 8\r\ntest_min_lines = 15\r\nmin_tokens = 50\r\nignore_globs = []\r\n"
+			"[maldrek.workflow]\r\nstate_machine = \"advisory\"\r\nplan_confirmation = \"auto\"\r\nsweep_gate = \"enforce\"\r\nindependent_triage = true\r\nfix_verify_mode = \"advisory\"\r\nsiblings_checked_mode = \"advisory\"\r\nfindings_hygiene_mode = \"enforce\"\r\nnon_convergence_mode = \"enforce\"\r\ntriage_architect_trigger = \"auto\"\r\n\r\n" +
+			"[maldrek.specialists]\r\ntailor_missing = \"auto\"\r\nmin_match_score = 5.0\r\nttl_days = 30\r\ninstalled_stale_days = 90\r\nmodel_routing = \"recommended\"\r\ncoordinator_model_routing = \"advisory\"\r\narchitect_handoff = \"auto\"\r\nrequire_explicit_model = \"with_tier_map\"\r\nmodel_floor_enforcement = \"advisory\"\r\narchitect_provenance = \"advisory\"\r\ncoordinator_ack_pause = \"escalated\"\r\nsubagent_authority_enforcement = \"advisory\"\r\n\r\n" +
+			"[maldrek.bar]\r\nsecurity_audit_mode = \"auto\"\r\nsecurity_audit_paths = []\r\nperformance_audit_mode = \"auto\"\r\nperformance_audit_paths = []\r\nverifier_audit_mode = \"auto\"\r\nverifier_audit_paths = []\r\nrelease_audit_mode = \"auto\"\r\nrelease_audit_paths = []\r\n\r\n" +
+			"[maldrek.simplify]\r\nauto_sweep = true\r\ndedup_prescreen = true\r\nmin_lines = 8\r\ntest_min_lines = 15\r\nmin_tokens = 50\r\nignore_globs = []\r\n"
 		resExisting, err := config.BackfillUserConfigTOML(existingGitUser, config.UserConfigFilename)
 		if err != nil {
 			t.Fatalf("BackfillUserConfigTOML(existing git): %v", err)
@@ -2203,7 +2203,7 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 			"delivery_mode = \"direct-merge\" # personal default\r\n" +
 			"blocked_staged_globs = [\".env\", \"*.key\"]\r\n" +
 			"push_policy = \"on-delivery\"\r\n\r\n" +
-			"[stewardkit.workflow]\r\n"
+			"[maldrek.workflow]\r\n"
 		if !strings.Contains(resExisting.Content, wantExistingSlice) {
 			t.Errorf("existing git surgical insert did not preserve comments/keys/CRLF:\n%q", resExisting.Content)
 		}
@@ -2222,11 +2222,11 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 			t.Errorf("custom push_policy should remain untouched: action=%q changes=%v", resCustom.Action, resCustom.Changes)
 		}
 
-		// 4. Dotted key git.delivery_mode inside [stewardkit] inserts dotted git.push_policy; inline git table fails closed.
-		dottedGitUser := "[stewardkit]\nschema_version = 1\nprofile = \"standard\"\ngit.delivery_mode = \"direct-merge\"\n\n" +
-			"[stewardkit.bar]\nsecurity_audit_mode = \"auto\"\nsecurity_audit_paths = []\nperformance_audit_mode = \"auto\"\nperformance_audit_paths = []\nverifier_audit_mode = \"auto\"\nverifier_audit_paths = []\nrelease_audit_mode = \"auto\"\nrelease_audit_paths = []\n\n" +
-			"[stewardkit.specialists]\ntailor_missing = \"auto\"\nmin_match_score = 5.0\nttl_days = 30\ninstalled_stale_days = 90\nmodel_routing = \"recommended\"\ncoordinator_model_routing = \"advisory\"\narchitect_handoff = \"auto\"\n\n" +
-			"[stewardkit.simplify]\nauto_sweep = true\ndedup_prescreen = true\nmin_lines = 8\ntest_min_lines = 15\nmin_tokens = 50\nignore_globs = []\n"
+		// 4. Dotted key git.delivery_mode inside [maldrek] inserts dotted git.push_policy; inline git table fails closed.
+		dottedGitUser := "[maldrek]\nschema_version = 1\nprofile = \"standard\"\ngit.delivery_mode = \"direct-merge\"\n\n" +
+			"[maldrek.bar]\nsecurity_audit_mode = \"auto\"\nsecurity_audit_paths = []\nperformance_audit_mode = \"auto\"\nperformance_audit_paths = []\nverifier_audit_mode = \"auto\"\nverifier_audit_paths = []\nrelease_audit_mode = \"auto\"\nrelease_audit_paths = []\n\n" +
+			"[maldrek.specialists]\ntailor_missing = \"auto\"\nmin_match_score = 5.0\nttl_days = 30\ninstalled_stale_days = 90\nmodel_routing = \"recommended\"\ncoordinator_model_routing = \"advisory\"\narchitect_handoff = \"auto\"\n\n" +
+			"[maldrek.simplify]\nauto_sweep = true\ndedup_prescreen = true\nmin_lines = 8\ntest_min_lines = 15\nmin_tokens = 50\nignore_globs = []\n"
 		resDotted, err := config.BackfillUserConfigTOML(dottedGitUser, config.UserConfigFilename)
 		if err != nil {
 			t.Fatalf("BackfillUserConfigTOML(dotted git): %v", err)
@@ -2234,41 +2234,41 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 		if resDotted.Action != "updated" || !strings.Contains(resDotted.Content, "git.delivery_mode = \"direct-merge\"\ngit.push_policy = \"on-delivery\"\n") {
 			t.Errorf("dotted git unexpected output:\n%s", resDotted.Content)
 		}
-		inlineGitUser := "[stewardkit]\nschema_version = 1\nprofile = \"standard\"\ngit = { delivery_mode = \"direct-merge\" }\n"
+		inlineGitUser := "[maldrek]\nschema_version = 1\nprofile = \"standard\"\ngit = { delivery_mode = \"direct-merge\" }\n"
 		if _, err := config.BackfillUserConfigTOML(inlineGitUser, config.UserConfigFilename); err == nil || !strings.Contains(err.Error(), "inline") {
 			t.Errorf("expected inline git table backfill error, got: %v", err)
 		}
 
-		// 5. Fresh DumpUserConfig(DefaultUserConfigInitOptions()) emits [stewardkit.git] push_policy = "on-delivery"
+		// 5. Fresh DumpUserConfig(DefaultUserConfigInitOptions()) emits [maldrek.git] push_policy = "on-delivery"
 		//    and immediately returns unchanged on BackfillUserConfigTOML.
 		freshUser, err := config.DumpUserConfig(config.DefaultUserConfigInitOptions())
 		if err != nil {
 			t.Fatalf("DumpUserConfig(defaults): %v", err)
 		}
-		if !strings.Contains(freshUser, "[stewardkit.git]\npush_policy = \"on-delivery\"\n") {
-			t.Errorf("DumpUserConfig(defaults) missing [stewardkit.git] push_policy:\n%s", freshUser)
+		if !strings.Contains(freshUser, "[maldrek.git]\npush_policy = \"on-delivery\"\n") {
+			t.Errorf("DumpUserConfig(defaults) missing [maldrek.git] push_policy:\n%s", freshUser)
 		}
 		resFresh, err := config.BackfillUserConfigTOML(freshUser, config.UserConfigFilename)
 		if err != nil || resFresh.Action != "unchanged" || len(resFresh.Changes) != 0 {
 			t.Errorf("fresh DumpUserConfig should immediately pass backfill unchanged: res=%+v err=%v", resFresh, err)
 		}
 
-		// 6. BackfillProjectConfigTOML MUST NOT backfill git.push_policy into shared .stewardkit.toml
-		//    (writing it into shared config would shadow personal ~/.config/stewardkit/config.toml preferences).
-		projWithGit := "[stewardkit]\nschema_version = 1\nprofile = \"standard\"\n\n[stewardkit.git]\ndefault_branch = \"main\"\n"
+		// 6. BackfillProjectConfigTOML MUST NOT backfill git.push_policy into shared .maldrek.toml
+		//    (writing it into shared config would shadow personal ~/.config/maldrek/config.toml preferences).
+		projWithGit := "[maldrek]\nschema_version = 1\nprofile = \"standard\"\n\n[maldrek.git]\ndefault_branch = \"main\"\n"
 		resProj, err := config.BackfillProjectConfigTOML(projWithGit, config.ConfigFilename)
 		if err != nil {
 			t.Fatalf("BackfillProjectConfigTOML(with git): %v", err)
 		}
 		if strings.Contains(resProj.Content, "push_policy") {
-			t.Errorf("BackfillProjectConfigTOML must NOT write push_policy into shared .stewardkit.toml:\n%s", resProj.Content)
+			t.Errorf("BackfillProjectConfigTOML must NOT write push_policy into shared .maldrek.toml:\n%s", resProj.Content)
 		}
 	})
 
 	t.Run("unstable_ast_harnesses_arrays_and_catalog_string_variants", func(t *testing.T) {
 		// 1. Multiline harnesses array with '#' comments (including ']' in comments) preserves layout & trailing comment.
 		multilineHarnesses := "# Top comment\r\n" +
-			"[stewardkit]\r\n" +
+			"[maldrek]\r\n" +
 			"profile = \"standard\"\r\n" +
 			"harnesses = [\r\n" +
 			"  # comment with ] decoy\r\n" +
@@ -2276,7 +2276,7 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 			"  \"codex\",\r\n" +
 			"] # keep trailing\r\n" +
 			"\r\n" +
-			"[stewardkit.docs]\r\n" +
+			"[maldrek.docs]\r\n" +
 			"intent = \"docs/intent.md\"\r\n"
 		gotMulti, err := config.ReplaceTOMLHarnessesWithAll(multilineHarnesses)
 		if err != nil {
@@ -2286,13 +2286,13 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 			t.Errorf("multiline harnesses rewrite unexpected:\n%q", gotMulti)
 		}
 
-		// 2. Root-level dotted stewardkit.harnesses and quoted key.
-		rootHarnesses := "stewardkit.profile = \"standard\"\nstewardkit.\"harnesses\" = [\"claude\", \"codex\"] # keep\n"
+		// 2. Root-level dotted maldrek.harnesses and quoted key.
+		rootHarnesses := "maldrek.profile = \"standard\"\nmaldrek.\"harnesses\" = [\"claude\", \"codex\"] # keep\n"
 		gotRoot, err := config.ReplaceTOMLHarnessesWithAll(rootHarnesses)
 		if err != nil {
 			t.Fatalf("ReplaceTOMLHarnessesWithAll(root dotted): %v", err)
 		}
-		if !strings.Contains(gotRoot, "stewardkit.\"harnesses\" = \"all\" # keep\n") {
+		if !strings.Contains(gotRoot, "maldrek.\"harnesses\" = \"all\" # keep\n") {
 			t.Errorf("root dotted harnesses rewrite unexpected:\n%q", gotRoot)
 		}
 
@@ -2311,7 +2311,7 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 			{"multiline_literal", "'''\n" + config.LegacyDefaultSpecialistCatalog + "'''"},
 		}
 		for _, tc := range catalogVariants {
-			in := "[stewardkit]\nprofile = \"standard\"\nrecommended_specialist_catalog = " + tc.val + " # keep\n"
+			in := "[maldrek]\nprofile = \"standard\"\nrecommended_specialist_catalog = " + tc.val + " # keep\n"
 			res, err := config.BackfillProjectConfigTOML(in, config.ConfigFilename)
 			if err != nil {
 				t.Fatalf("BackfillProjectConfigTOML(%s): %v", tc.name, err)
@@ -2327,7 +2327,7 @@ func TestSimplifyConfigValidationPrecedenceAndUserConfig(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
-	// 1. Profile-aware [stewardkit.simplify] defaults across light, standard, and strict.
+	// 1. Profile-aware [maldrek.simplify] defaults across light, standard, and strict.
 	for _, prof := range config.ValidProfiles {
 		cfg, err := config.DefaultConfigForProfile(prof)
 		if err != nil {
@@ -2369,15 +2369,15 @@ func TestSimplifyConfigValidationPrecedenceAndUserConfig(t *testing.T) {
 		if err != nil {
 			t.Fatalf("DumpConfig(%q): %v", prof, err)
 		}
-		wantSimpTop := fmt.Sprintf("[stewardkit.simplify]\nauto_sweep = %t\ndedup_prescreen = %t\n", wantAutoSweep, wantDedup)
-		specIdx := strings.Index(dumped, "[stewardkit.specialists]\n")
+		wantSimpTop := fmt.Sprintf("[maldrek.simplify]\nauto_sweep = %t\ndedup_prescreen = %t\n", wantAutoSweep, wantDedup)
+		specIdx := strings.Index(dumped, "[maldrek.specialists]\n")
 		simpIdx := strings.Index(dumped, wantSimpTop)
 		if specIdx < 0 || simpIdx <= specIdx ||
 			!strings.Contains(dumped, "min_lines = 8\n") ||
 			!strings.Contains(dumped, "test_min_lines = 15\n") ||
 			!strings.Contains(dumped, "min_tokens = 50\n") ||
 			!strings.Contains(dumped, "ignore_globs = []\n") {
-			t.Errorf("DumpConfig(%q) missing or misordered [stewardkit.simplify]:\n%s", prof, dumped)
+			t.Errorf("DumpConfig(%q) missing or misordered [maldrek.simplify]:\n%s", prof, dumped)
 		}
 	}
 
@@ -2390,11 +2390,11 @@ func TestSimplifyConfigValidationPrecedenceAndUserConfig(t *testing.T) {
 		}
 	})
 
-	// 2. Profile inheritance: light omits [stewardkit.simplify] -> false (source=profile);
+	// 2. Profile inheritance: light omits [maldrek.simplify] -> false (source=profile);
 	//    light explicitly sets auto_sweep/dedup_prescreen = true -> true (source=shared);
 	//    strict explicitly sets auto_sweep = false -> false (source=shared).
 	lightOmitRepo := t.TempDir()
-	if err := os.WriteFile(filepath.Join(lightOmitRepo, config.ConfigFilename), []byte("[stewardkit]\nprofile = \"light\"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(lightOmitRepo, config.ConfigFilename), []byte("[maldrek]\nprofile = \"light\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	resLightOmit, err := config.ResolveWithSources(ctx, lightOmitRepo, config.LoadOptions{DisableLocal: true, DisableUser: true})
@@ -2409,7 +2409,7 @@ func TestSimplifyConfigValidationPrecedenceAndUserConfig(t *testing.T) {
 	}
 
 	lightExplicitRepo := t.TempDir()
-	if err := os.WriteFile(filepath.Join(lightExplicitRepo, config.ConfigFilename), []byte("[stewardkit]\nprofile = \"light\"\n\n[stewardkit.simplify]\nauto_sweep = true\ndedup_prescreen = true\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(lightExplicitRepo, config.ConfigFilename), []byte("[maldrek]\nprofile = \"light\"\n\n[maldrek.simplify]\nauto_sweep = true\ndedup_prescreen = true\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	resLightExplicit, err := config.ResolveWithSources(ctx, lightExplicitRepo, config.LoadOptions{DisableLocal: true, DisableUser: true})
@@ -2425,7 +2425,7 @@ func TestSimplifyConfigValidationPrecedenceAndUserConfig(t *testing.T) {
 
 	t.Run("strict_explicit_auto_sweep_false", func(t *testing.T) {
 		strictExplicitRepo := t.TempDir()
-		if err := os.WriteFile(filepath.Join(strictExplicitRepo, config.ConfigFilename), []byte("[stewardkit]\nprofile = \"strict\"\n\n[stewardkit.simplify]\nauto_sweep = false\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(strictExplicitRepo, config.ConfigFilename), []byte("[maldrek]\nprofile = \"strict\"\n\n[maldrek.simplify]\nauto_sweep = false\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		resStrict, err := config.ResolveWithSources(ctx, strictExplicitRepo, config.LoadOptions{DisableLocal: true, DisableUser: true})
@@ -2454,10 +2454,10 @@ func TestSimplifyConfigValidationPrecedenceAndUserConfig(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := t.TempDir()
-			body := fmt.Sprintf(`[stewardkit]
+			body := fmt.Sprintf(`[maldrek]
 profile = "standard"
 
-[stewardkit.simplify]
+[maldrek.simplify]
 auto_sweep = false
 dedup_prescreen = false
 min_lines = %d
@@ -2496,50 +2496,50 @@ ignore_globs = ["  *.pb.go  ", "vendor/**", "*.pb.go"]
 		})
 	}
 
-	// 4. Invalid Project Mode [stewardkit.simplify] values all fail closed with *ConfigError.
+	// 4. Invalid Project Mode [maldrek.simplify] values all fail closed with *ConfigError.
 	badCases := []struct {
 		name string
 		toml string
 	}{
-		{"unknown key", "[stewardkit]\n[stewardkit.simplify]\nunknown = true\n"},
-		{"non-table", "[stewardkit]\nsimplify = true\n"},
-		{"auto_sweep string", "[stewardkit]\n[stewardkit.simplify]\nauto_sweep = \"true\"\n"},
-		{"auto_sweep int", "[stewardkit]\n[stewardkit.simplify]\nauto_sweep = 1\n"},
-		{"dedup_prescreen string", "[stewardkit]\n[stewardkit.simplify]\ndedup_prescreen = \"true\"\n"},
-		{"dedup_prescreen int", "[stewardkit]\n[stewardkit.simplify]\ndedup_prescreen = 1\n"},
-		{"min_lines below min", "[stewardkit]\n[stewardkit.simplify]\nmin_lines = 2\n"},
-		{"min_lines zero", "[stewardkit]\n[stewardkit.simplify]\nmin_lines = 0\n"},
-		{"min_lines negative", "[stewardkit]\n[stewardkit.simplify]\nmin_lines = -1\n"},
-		{"min_lines above max", "[stewardkit]\n[stewardkit.simplify]\nmin_lines = 201\n"},
-		{"min_lines float", "[stewardkit]\n[stewardkit.simplify]\nmin_lines = 8.5\n"},
-		{"min_lines string", "[stewardkit]\n[stewardkit.simplify]\nmin_lines = \"8\"\n"},
-		{"min_lines bool", "[stewardkit]\n[stewardkit.simplify]\nmin_lines = true\n"},
-		{"test_min_lines below min", "[stewardkit]\n[stewardkit.simplify]\ntest_min_lines = 2\n"},
-		{"test_min_lines above max", "[stewardkit]\n[stewardkit.simplify]\ntest_min_lines = 201\n"},
-		{"test_min_lines float", "[stewardkit]\n[stewardkit.simplify]\ntest_min_lines = 15.5\n"},
-		{"test_min_lines string", "[stewardkit]\n[stewardkit.simplify]\ntest_min_lines = \"15\"\n"},
-		{"min_tokens below min", "[stewardkit]\n[stewardkit.simplify]\nmin_tokens = 9\n"},
-		{"min_tokens zero", "[stewardkit]\n[stewardkit.simplify]\nmin_tokens = 0\n"},
-		{"min_tokens above max", "[stewardkit]\n[stewardkit.simplify]\nmin_tokens = 2001\n"},
-		{"min_tokens float", "[stewardkit]\n[stewardkit.simplify]\nmin_tokens = 50.5\n"},
-		{"min_tokens string", "[stewardkit]\n[stewardkit.simplify]\nmin_tokens = \"50\"\n"},
-		{"ignore_globs non-list", "[stewardkit]\n[stewardkit.simplify]\nignore_globs = \"*.pb.go\"\n"},
-		{"ignore_globs non-string elem", "[stewardkit]\n[stewardkit.simplify]\nignore_globs = [42]\n"},
-		{"ignore_globs empty elem", "[stewardkit]\n[stewardkit.simplify]\nignore_globs = [\"\"]\n"},
-		{"ignore_globs whitespace elem", "[stewardkit]\n[stewardkit.simplify]\nignore_globs = [\"   \"]\n"},
-		{"ignore_globs NUL", "[stewardkit]\n[stewardkit.simplify]\nignore_globs = [\"gen\\u0000.go\"]\n"},
-		{"ignore_globs LF", "[stewardkit]\n[stewardkit.simplify]\nignore_globs = [\"gen\\n.go\"]\n"},
-		{"ignore_globs CR", "[stewardkit]\n[stewardkit.simplify]\nignore_globs = [\"gen\\r.go\"]\n"},
-		{"ignore_globs TAB", "[stewardkit]\n[stewardkit.simplify]\nignore_globs = [\"gen\\t.go\"]\n"},
-		{"ignore_globs ESC", "[stewardkit]\n[stewardkit.simplify]\nignore_globs = [\"gen\\u001b.go\"]\n"},
-		{"ignore_globs DEL", "[stewardkit]\n[stewardkit.simplify]\nignore_globs = [\"gen\\u007f.go\"]\n"},
-		{"ignore_globs posix abs", "[stewardkit]\n[stewardkit.simplify]\nignore_globs = [\"/etc/*\"]\n"},
-		{"ignore_globs windows drive abs", "[stewardkit]\n[stewardkit.simplify]\nignore_globs = ['C:\\gen\\*']\n"},
-		{"ignore_globs windows drive rel", "[stewardkit]\n[stewardkit.simplify]\nignore_globs = [\"C:gen/*\"]\n"},
-		{"ignore_globs unc", "[stewardkit]\n[stewardkit.simplify]\nignore_globs = ['\\\\server\\share\\*']\n"},
-		{"ignore_globs dotdot", "[stewardkit]\n[stewardkit.simplify]\nignore_globs = [\"../outside/*\"]\n"},
-		{"ignore_globs nested dotdot", "[stewardkit]\n[stewardkit.simplify]\nignore_globs = [\"a/../b/*\"]\n"},
-		{"ignore_globs backslash dotdot", "[stewardkit]\n[stewardkit.simplify]\nignore_globs = ['a\\..\\b\\*']\n"},
+		{"unknown key", "[maldrek]\n[maldrek.simplify]\nunknown = true\n"},
+		{"non-table", "[maldrek]\nsimplify = true\n"},
+		{"auto_sweep string", "[maldrek]\n[maldrek.simplify]\nauto_sweep = \"true\"\n"},
+		{"auto_sweep int", "[maldrek]\n[maldrek.simplify]\nauto_sweep = 1\n"},
+		{"dedup_prescreen string", "[maldrek]\n[maldrek.simplify]\ndedup_prescreen = \"true\"\n"},
+		{"dedup_prescreen int", "[maldrek]\n[maldrek.simplify]\ndedup_prescreen = 1\n"},
+		{"min_lines below min", "[maldrek]\n[maldrek.simplify]\nmin_lines = 2\n"},
+		{"min_lines zero", "[maldrek]\n[maldrek.simplify]\nmin_lines = 0\n"},
+		{"min_lines negative", "[maldrek]\n[maldrek.simplify]\nmin_lines = -1\n"},
+		{"min_lines above max", "[maldrek]\n[maldrek.simplify]\nmin_lines = 201\n"},
+		{"min_lines float", "[maldrek]\n[maldrek.simplify]\nmin_lines = 8.5\n"},
+		{"min_lines string", "[maldrek]\n[maldrek.simplify]\nmin_lines = \"8\"\n"},
+		{"min_lines bool", "[maldrek]\n[maldrek.simplify]\nmin_lines = true\n"},
+		{"test_min_lines below min", "[maldrek]\n[maldrek.simplify]\ntest_min_lines = 2\n"},
+		{"test_min_lines above max", "[maldrek]\n[maldrek.simplify]\ntest_min_lines = 201\n"},
+		{"test_min_lines float", "[maldrek]\n[maldrek.simplify]\ntest_min_lines = 15.5\n"},
+		{"test_min_lines string", "[maldrek]\n[maldrek.simplify]\ntest_min_lines = \"15\"\n"},
+		{"min_tokens below min", "[maldrek]\n[maldrek.simplify]\nmin_tokens = 9\n"},
+		{"min_tokens zero", "[maldrek]\n[maldrek.simplify]\nmin_tokens = 0\n"},
+		{"min_tokens above max", "[maldrek]\n[maldrek.simplify]\nmin_tokens = 2001\n"},
+		{"min_tokens float", "[maldrek]\n[maldrek.simplify]\nmin_tokens = 50.5\n"},
+		{"min_tokens string", "[maldrek]\n[maldrek.simplify]\nmin_tokens = \"50\"\n"},
+		{"ignore_globs non-list", "[maldrek]\n[maldrek.simplify]\nignore_globs = \"*.pb.go\"\n"},
+		{"ignore_globs non-string elem", "[maldrek]\n[maldrek.simplify]\nignore_globs = [42]\n"},
+		{"ignore_globs empty elem", "[maldrek]\n[maldrek.simplify]\nignore_globs = [\"\"]\n"},
+		{"ignore_globs whitespace elem", "[maldrek]\n[maldrek.simplify]\nignore_globs = [\"   \"]\n"},
+		{"ignore_globs NUL", "[maldrek]\n[maldrek.simplify]\nignore_globs = [\"gen\\u0000.go\"]\n"},
+		{"ignore_globs LF", "[maldrek]\n[maldrek.simplify]\nignore_globs = [\"gen\\n.go\"]\n"},
+		{"ignore_globs CR", "[maldrek]\n[maldrek.simplify]\nignore_globs = [\"gen\\r.go\"]\n"},
+		{"ignore_globs TAB", "[maldrek]\n[maldrek.simplify]\nignore_globs = [\"gen\\t.go\"]\n"},
+		{"ignore_globs ESC", "[maldrek]\n[maldrek.simplify]\nignore_globs = [\"gen\\u001b.go\"]\n"},
+		{"ignore_globs DEL", "[maldrek]\n[maldrek.simplify]\nignore_globs = [\"gen\\u007f.go\"]\n"},
+		{"ignore_globs posix abs", "[maldrek]\n[maldrek.simplify]\nignore_globs = [\"/etc/*\"]\n"},
+		{"ignore_globs windows drive abs", "[maldrek]\n[maldrek.simplify]\nignore_globs = ['C:\\gen\\*']\n"},
+		{"ignore_globs windows drive rel", "[maldrek]\n[maldrek.simplify]\nignore_globs = [\"C:gen/*\"]\n"},
+		{"ignore_globs unc", "[maldrek]\n[maldrek.simplify]\nignore_globs = ['\\\\server\\share\\*']\n"},
+		{"ignore_globs dotdot", "[maldrek]\n[maldrek.simplify]\nignore_globs = [\"../outside/*\"]\n"},
+		{"ignore_globs nested dotdot", "[maldrek]\n[maldrek.simplify]\nignore_globs = [\"a/../b/*\"]\n"},
+		{"ignore_globs backslash dotdot", "[maldrek]\n[maldrek.simplify]\nignore_globs = ['a\\..\\b\\*']\n"},
 	}
 	for _, tc := range badCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2558,14 +2558,14 @@ ignore_globs = ["  *.pb.go  ", "vendor/**", "*.pb.go"]
 		})
 	}
 
-	// 5. .stewardkit.local.toml MUST lock out [stewardkit.simplify] (including auto_sweep).
+	// 5. .maldrek.local.toml MUST lock out [maldrek.simplify] (including auto_sweep).
 	t.Run("local_config_locks_out_simplify_auto_sweep", func(t *testing.T) {
 		for _, localBody := range []string{
-			"[stewardkit.simplify]\ndedup_prescreen = false\n",
-			"[stewardkit.simplify]\nauto_sweep = false\n",
+			"[maldrek.simplify]\ndedup_prescreen = false\n",
+			"[maldrek.simplify]\nauto_sweep = false\n",
 		} {
 			localLockRepo := t.TempDir()
-			if err := os.WriteFile(filepath.Join(localLockRepo, config.ConfigFilename), []byte("[stewardkit]\nprofile = \"strict\"\n"), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(localLockRepo, config.ConfigFilename), []byte("[maldrek]\nprofile = \"strict\"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.WriteFile(filepath.Join(localLockRepo, config.LocalConfigFilename), []byte(localBody), 0o644); err != nil {
@@ -2573,7 +2573,7 @@ ignore_globs = ["  *.pb.go  ", "vendor/**", "*.pb.go"]
 			}
 			_, err := config.Load(ctx, localLockRepo, config.LoadOptions{DisableUser: true})
 			if err != nil {
-				t.Fatalf("expected OD-1 [stewardkit.simplify] in local config (%q) to be allowed, got: %v", localBody, err)
+				t.Fatalf("expected OD-1 [maldrek.simplify] in local config (%q) to be allowed, got: %v", localBody, err)
 			}
 		}
 	})
@@ -2585,7 +2585,7 @@ ignore_globs = ["  *.pb.go  ", "vendor/**", "*.pb.go"]
 	if err != nil {
 		t.Fatalf("DumpUserConfig(light): %v", err)
 	}
-	if !strings.Contains(lightUCTOML, "[stewardkit.simplify]\nmin_lines = 8\ntest_min_lines = 15\nmin_tokens = 50\nignore_globs = []\n") ||
+	if !strings.Contains(lightUCTOML, "[maldrek.simplify]\nmin_lines = 8\ntest_min_lines = 15\nmin_tokens = 50\nignore_globs = []\n") ||
 		strings.Contains(lightUCTOML, "auto_sweep") ||
 		strings.Contains(lightUCTOML, "dedup_prescreen") {
 		t.Errorf("DumpUserConfig(light) unexpected simplify section (profile-varying auto_sweep/dedup_prescreen must be omitted):\n%s", lightUCTOML)
@@ -2632,7 +2632,7 @@ ignore_globs = ["  *.pb.go  ", "vendor/**", "*.pb.go"]
 		t.Errorf("UserConfig.FlatItems() missing simplify keys: %+v", ucFlat)
 	}
 
-	// Global Mode inherits all 6 user [stewardkit.simplify] keys.
+	// Global Mode inherits all 6 user [maldrek.simplify] keys.
 	globalRepo := t.TempDir()
 	gRes, err := config.ResolveWithSources(ctx, globalRepo, config.LoadOptions{HomeDir: userHome})
 	if err != nil {
@@ -2663,9 +2663,9 @@ ignore_globs = ["  *.pb.go  ", "vendor/**", "*.pb.go"]
 		}
 	}
 
-	// OD-1: Project Mode (with [stewardkit.simplify] omitted) falls back to user config's [stewardkit.simplify] (exact 45-key mirror).
+	// OD-1: Project Mode (with [maldrek.simplify] omitted) falls back to user config's [maldrek.simplify] (exact 45-key mirror).
 	projRepo := t.TempDir()
-	if err := os.WriteFile(filepath.Join(projRepo, config.ConfigFilename), []byte("[stewardkit]\nprofile = \"strict\"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(projRepo, config.ConfigFilename), []byte("[maldrek]\nprofile = \"strict\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	pRes, err := config.ResolveWithSources(ctx, projRepo, config.LoadOptions{HomeDir: userHome})
@@ -2698,10 +2698,10 @@ ignore_globs = ["  *.pb.go  ", "vendor/**", "*.pb.go"]
 		t.Errorf("excluded Mode = %q, want %q", exclRes.Config.Mode, config.ModeExcluded)
 	}
 
-	// Invalid user config [stewardkit.simplify] fails closed with *ConfigError.
+	// Invalid user config [maldrek.simplify] fails closed with *ConfigError.
 	for _, badBody := range []string{
-		"[stewardkit]\nprofile = \"standard\"\n\n[stewardkit.simplify]\nmin_lines = 1\n",
-		"[stewardkit]\nprofile = \"standard\"\n\n[stewardkit.simplify]\nauto_sweep = \"yes\"\n",
+		"[maldrek]\nprofile = \"standard\"\n\n[maldrek.simplify]\nmin_lines = 1\n",
+		"[maldrek]\nprofile = \"standard\"\n\n[maldrek.simplify]\nauto_sweep = \"yes\"\n",
 	} {
 		badUserHome := t.TempDir()
 		badUCPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: badUserHome})
@@ -2717,7 +2717,7 @@ ignore_globs = ["  *.pb.go  ", "vendor/**", "*.pb.go"]
 		_, err = config.LoadUserConfig(config.ResolveOptions{HomeDir: badUserHome})
 		var badUCErr *config.ConfigError
 		if !errors.As(err, &badUCErr) {
-			t.Errorf("invalid user [stewardkit.simplify] (%q) expected *ConfigError, got: %v", badBody, err)
+			t.Errorf("invalid user [maldrek.simplify] (%q) expected *ConfigError, got: %v", badBody, err)
 		}
 	}
 }
@@ -2743,7 +2743,7 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 		}
 		wfDef := config.DefaultWorkflowConfigForProfile(profileName)
 		wfBlock := fmt.Sprintf(
-			"\n[stewardkit.workflow]\nstate_machine = %q\nplan_confirmation = %q\nsweep_gate = %q\nindependent_triage = %t\nfix_verify_mode = %q\nsiblings_checked_mode = %q\nfindings_hygiene_mode = %q\nnon_convergence_mode = %q\ntriage_architect_trigger = %q\n",
+			"\n[maldrek.workflow]\nstate_machine = %q\nplan_confirmation = %q\nsweep_gate = %q\nindependent_triage = %t\nfix_verify_mode = %q\nsiblings_checked_mode = %q\nfindings_hygiene_mode = %q\nnon_convergence_mode = %q\ntriage_architect_trigger = %q\n",
 			wfDef.StateMachine, wfDef.PlanConfirmation, wfDef.SweepGate, wfDef.IndependentTriage,
 			wfDef.FixVerifyMode, wfDef.SiblingsCheckedMode, wfDef.FindingsHygieneMode, wfDef.NonConvergenceMode, wfDef.TriageArchitectTrigger,
 		)
@@ -2753,18 +2753,18 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 			specDef.RequireExplicitModel, specDef.ModelFloorEnforcement, specDef.ArchitectProvenance, specDef.CoordinatorAckPause, specDef.SubagentAuthorityEnforcement,
 		)
 		t.Run("project_"+tc.name, func(t *testing.T) {
-			in := "[stewardkit]\nschema_version = 1\n" + tc.profileLn +
-				"\n[stewardkit.bar]\nsecurity_audit_mode = \"auto\"\nsecurity_audit_paths = []\nperformance_audit_mode = \"auto\"\nperformance_audit_paths = []\nverifier_audit_mode = \"auto\"\nverifier_audit_paths = []\nrelease_audit_mode = \"auto\"\nrelease_audit_paths = []\n" +
-				"\n[stewardkit.specialists]\ntailor_missing = \"auto\"\nstorage = \"cache\"\nrepo_dir = \".stewardkit/specialists\"\nmin_match_score = 5.0\nttl_days = 30\ninstalled_stale_days = 90\narchitect_handoff = \"auto\"\n"
+			in := "[maldrek]\nschema_version = 1\n" + tc.profileLn +
+				"\n[maldrek.bar]\nsecurity_audit_mode = \"auto\"\nsecurity_audit_paths = []\nperformance_audit_mode = \"auto\"\nperformance_audit_paths = []\nverifier_audit_mode = \"auto\"\nverifier_audit_paths = []\nrelease_audit_mode = \"auto\"\nrelease_audit_paths = []\n" +
+				"\n[maldrek.specialists]\ntailor_missing = \"auto\"\nstorage = \"cache\"\nrepo_dir = \".maldrek/specialists\"\nmin_match_score = 5.0\nttl_days = 30\ninstalled_stale_days = 90\narchitect_handoff = \"auto\"\n"
 			res, err := config.BackfillProjectConfigTOML(in, config.ConfigFilename)
 			if err != nil {
 				t.Fatalf("BackfillProjectConfigTOML(%s): %v", tc.name, err)
 			}
-			if res.Action != "updated" || len(res.Changes) != 1 || res.Changes[0] != "added [stewardkit.simplify] section with defaults" {
+			if res.Action != "updated" || len(res.Changes) != 1 || res.Changes[0] != "added [maldrek.simplify] section with defaults" {
 				t.Fatalf("unexpected changes for %s: action=%q changes=%v", tc.name, res.Action, res.Changes)
 			}
 			wantLines := fmt.Sprintf("auto_sweep = %t\ndedup_prescreen = %t\n", tc.wantDedup, tc.wantDedup)
-			if !strings.Contains(res.Content, "[stewardkit.simplify]\n"+wantLines+"min_lines = 8\ntest_min_lines = 15\nmin_tokens = 50\nignore_globs = []\n") {
+			if !strings.Contains(res.Content, "[maldrek.simplify]\n"+wantLines+"min_lines = 8\ntest_min_lines = 15\nmin_tokens = 50\nignore_globs = []\n") {
 				t.Errorf("%s: unexpected content:\n%s", tc.name, res.Content)
 			}
 			if res.Config == nil || res.Config.Simplify.AutoSweep != tc.wantDedup || res.Config.Simplify.DedupPrescreen != tc.wantDedup {
@@ -2778,11 +2778,11 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 		})
 
 		t.Run("user_"+tc.name, func(t *testing.T) {
-			in := "[stewardkit]\nschema_version = 1\n" + tc.profileLn +
-				"\n[stewardkit.git]\npush_policy = \"on-delivery\"\n" +
-				"\n[stewardkit.bar]\nsecurity_audit_mode = \"auto\"\nsecurity_audit_paths = []\nperformance_audit_mode = \"auto\"\nperformance_audit_paths = []\nverifier_audit_mode = \"auto\"\nverifier_audit_paths = []\nrelease_audit_mode = \"auto\"\nrelease_audit_paths = []\n" +
+			in := "[maldrek]\nschema_version = 1\n" + tc.profileLn +
+				"\n[maldrek.git]\npush_policy = \"on-delivery\"\n" +
+				"\n[maldrek.bar]\nsecurity_audit_mode = \"auto\"\nsecurity_audit_paths = []\nperformance_audit_mode = \"auto\"\nperformance_audit_paths = []\nverifier_audit_mode = \"auto\"\nverifier_audit_paths = []\nrelease_audit_mode = \"auto\"\nrelease_audit_paths = []\n" +
 				wfBlock +
-				"\n[stewardkit.specialists]\ntailor_missing = \"auto\"\nmin_match_score = 5.0\nttl_days = 30\ninstalled_stale_days = 90\nmodel_routing = \"recommended\"\ncoordinator_model_routing = \"advisory\"\narchitect_handoff = \"auto\"\n" + specExtra
+				"\n[maldrek.specialists]\ntailor_missing = \"auto\"\nmin_match_score = 5.0\nttl_days = 30\ninstalled_stale_days = 90\nmodel_routing = \"recommended\"\ncoordinator_model_routing = \"advisory\"\narchitect_handoff = \"auto\"\n" + specExtra
 			res, err := config.BackfillUserConfigTOML(in, config.UserConfigFilename)
 			if err != nil {
 				t.Fatalf("BackfillUserConfigTOML(%s): %v", tc.name, err)
@@ -2790,7 +2790,7 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 			if res.Action != "updated" || len(res.Changes) != 1 {
 				t.Fatalf("unexpected user changes for %s: action=%q changes=%v", tc.name, res.Action, res.Changes)
 			}
-			if !strings.Contains(res.Content, "[stewardkit.simplify]\nmin_lines = 8\ntest_min_lines = 15\nmin_tokens = 50\nignore_globs = []\n") ||
+			if !strings.Contains(res.Content, "[maldrek.simplify]\nmin_lines = 8\ntest_min_lines = 15\nmin_tokens = 50\nignore_globs = []\n") ||
 				strings.Contains(res.Content, "auto_sweep =") ||
 				strings.Contains(res.Content, "dedup_prescreen =") {
 				t.Errorf("%s: unexpected user content (profile-varying auto_sweep/dedup_prescreen must not be backfilled):\n%s", tc.name, res.Content)
@@ -2802,17 +2802,17 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 		})
 	}
 
-	// 2. Partial [stewardkit.simplify] table with comments, CRLF, and multiline string decoy.
+	// 2. Partial [maldrek.simplify] table with comments, CRLF, and multiline string decoy.
 	t.Run("partial_table_crlf_comments_and_decoy", func(t *testing.T) {
 		in := "# Top comment\r\n" +
-			"[stewardkit]\r\n" +
+			"[maldrek]\r\n" +
 			"profile = \"light\"\r\n" +
 			"copilot_apply_to = \"\"\"\r\n" +
-			"[stewardkit.simplify]\r\n" +
+			"[maldrek.simplify]\r\n" +
 			"min_lines = 99\r\n" +
 			"\"\"\"\r\n" +
 			"\r\n" +
-			"[stewardkit.bar]\r\n" +
+			"[maldrek.bar]\r\n" +
 			"security_audit_mode = \"auto\"\r\n" +
 			"security_audit_paths = []\r\n" +
 			"performance_audit_mode = \"auto\"\r\n" +
@@ -2822,15 +2822,15 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 			"release_audit_mode = \"off\"\r\n" +
 			"release_audit_paths = []\r\n" +
 			"\r\n" +
-			"[stewardkit.simplify]\r\n" +
+			"[maldrek.simplify]\r\n" +
 			"# Keep custom thresholds\r\n" +
 			"min_lines = 12 # custom\r\n" +
 			"ignore_globs = [\"vendor/**\"]\r\n" +
 			"\r\n" +
-			"[stewardkit.specialists]\r\n" +
+			"[maldrek.specialists]\r\n" +
 			"tailor_missing = \"auto\"\r\n" +
 			"storage = \"cache\"\r\n" +
-			"repo_dir = \".stewardkit/specialists\"\r\n" +
+			"repo_dir = \".maldrek/specialists\"\r\n" +
 			"min_match_score = 5.0\r\n" +
 			"ttl_days = 30\r\n" +
 			"installed_stale_days = 90\r\n" +
@@ -2843,7 +2843,7 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 		if res.Action != "updated" || len(res.Changes) != 4 {
 			t.Fatalf("unexpected partial changes: action=%q changes=%v", res.Action, res.Changes)
 		}
-		if !strings.Contains(res.Content, "min_lines = 12 # custom\r\nignore_globs = [\"vendor/**\"]\r\nauto_sweep = false\r\ndedup_prescreen = false\r\ntest_min_lines = 15\r\nmin_tokens = 50\r\n\r\n[stewardkit.specialists]\r\n") {
+		if !strings.Contains(res.Content, "min_lines = 12 # custom\r\nignore_globs = [\"vendor/**\"]\r\nauto_sweep = false\r\ndedup_prescreen = false\r\ntest_min_lines = 15\r\nmin_tokens = 50\r\n\r\n[maldrek.specialists]\r\n") {
 			t.Errorf("partial simplify insertion did not preserve CRLF/comments/layout:\n%q", res.Content)
 		}
 		if res.Config.Simplify.MinLines != 12 || res.Config.Simplify.AutoSweep || res.Config.Simplify.DedupPrescreen || !slices.Equal(res.Config.Simplify.IgnoreGlobs, []string{"vendor/**"}) {
@@ -2851,8 +2851,8 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 		}
 	})
 
-	// 2b. Surgical backfill of ONLY missing auto_sweep into an existing v1.2 [stewardkit.simplify]
-	//     table for BOTH project .stewardkit.toml and user config.toml across light/standard/strict.
+	// 2b. Surgical backfill of ONLY missing auto_sweep into an existing v1.2 [maldrek.simplify]
+	//     table for BOTH project .maldrek.toml and user config.toml across light/standard/strict.
 	t.Run("surgical_auto_sweep_into_existing_simplify_table", func(t *testing.T) {
 		assertSurgicalAutoSweep := func(
 			t *testing.T,
@@ -2897,11 +2897,11 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 				eol := tc.eol
 				in := strings.Join([]string{
 					"# Existing project config",
-					"[stewardkit]",
+					"[maldrek]",
 					"schema_version = 1",
 					`profile = "` + tc.profile + `"`,
 					"",
-					"[stewardkit.bar]",
+					"[maldrek.bar]",
 					`security_audit_mode = "auto"`,
 					`security_audit_paths = []`,
 					`performance_audit_mode = "auto"`,
@@ -2911,16 +2911,16 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 					`release_audit_mode = "auto"`,
 					`release_audit_paths = []`,
 					"",
-					"[stewardkit.specialists]",
+					"[maldrek.specialists]",
 					`tailor_missing = "auto"`,
 					`storage = "cache"`,
-					`repo_dir = ".stewardkit/specialists"`,
+					`repo_dir = ".maldrek/specialists"`,
 					"min_match_score = 5.0",
 					"ttl_days = 30",
 					"installed_stale_days = 90",
 					`architect_handoff = "auto"`,
 					"",
-					"[stewardkit.simplify]",
+					"[maldrek.simplify]",
 					"# Existing simplify comment",
 					"dedup_prescreen = true",
 					"min_lines = 10 # custom threshold",
@@ -2959,14 +2959,14 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 				specDef := config.DefaultSpecialistsConfigForProfile(tc.profile)
 				in := strings.Join([]string{
 					"# Existing user config",
-					"[stewardkit]",
+					"[maldrek]",
 					"schema_version = 1",
 					`profile = "` + tc.profile + `"`,
 					"",
-					"[stewardkit.git]",
+					"[maldrek.git]",
 					`push_policy = "on-delivery"`,
 					"",
-					"[stewardkit.bar]",
+					"[maldrek.bar]",
 					`security_audit_mode = "auto"`,
 					`security_audit_paths = []`,
 					`performance_audit_mode = "auto"`,
@@ -2974,7 +2974,7 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 					`verifier_audit_paths = []`,
 					`release_audit_paths = []`,
 					"",
-					"[stewardkit.workflow]",
+					"[maldrek.workflow]",
 					fmt.Sprintf("state_machine = %q", wfDef.StateMachine),
 					fmt.Sprintf("plan_confirmation = %q", wfDef.PlanConfirmation),
 					fmt.Sprintf("sweep_gate = %q", wfDef.SweepGate),
@@ -2985,7 +2985,7 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 					fmt.Sprintf("non_convergence_mode = %q", wfDef.NonConvergenceMode),
 					fmt.Sprintf("triage_architect_trigger = %q", wfDef.TriageArchitectTrigger),
 					"",
-					"[stewardkit.specialists]",
+					"[maldrek.specialists]",
 					`tailor_missing = "auto"`,
 					"min_match_score = 5.0",
 					"ttl_days = 30",
@@ -2998,7 +2998,7 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 					fmt.Sprintf("coordinator_ack_pause = %q", specDef.CoordinatorAckPause),
 					fmt.Sprintf("subagent_authority_enforcement = %q", specDef.SubagentAuthorityEnforcement),
 					"",
-					"[stewardkit.simplify]",
+					"[maldrek.simplify]",
 					"# Existing user simplify comment",
 					"dedup_prescreen = false",
 					"min_lines = 11",
@@ -3019,9 +3019,9 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 		}
 	})
 
-	// 3. Dotted keys in [stewardkit] and at root.
+	// 3. Dotted keys in [maldrek] and at root.
 	t.Run("dotted_keys_in_wk_and_root", func(t *testing.T) {
-		inWK := "[stewardkit]\nprofile = \"light\"\nsimplify.min_lines = 10\n"
+		inWK := "[maldrek]\nprofile = \"light\"\nsimplify.min_lines = 10\n"
 		resWK, err := config.BackfillProjectConfigTOML(inWK, config.ConfigFilename)
 		if err != nil {
 			t.Fatalf("BackfillProjectConfigTOML(dotted in wk): %v", err)
@@ -3030,20 +3030,20 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 			t.Errorf("unexpected dotted-in-wk output:\n%s", resWK.Content)
 		}
 
-		inRoot := "stewardkit.profile = \"standard\"\nstewardkit.simplify.min_lines = 11\n"
+		inRoot := "maldrek.profile = \"standard\"\nmaldrek.simplify.min_lines = 11\n"
 		resRoot, err := config.BackfillProjectConfigTOML(inRoot, config.ConfigFilename)
 		if err != nil {
 			t.Fatalf("BackfillProjectConfigTOML(root dotted): %v", err)
 		}
-		if !strings.Contains(resRoot.Content, "stewardkit.simplify.min_lines = 11\nstewardkit.simplify.auto_sweep = true\nstewardkit.simplify.dedup_prescreen = true\n") ||
+		if !strings.Contains(resRoot.Content, "maldrek.simplify.min_lines = 11\nmaldrek.simplify.auto_sweep = true\nmaldrek.simplify.dedup_prescreen = true\n") ||
 			resRoot.Config.Simplify.MinLines != 11 {
 			t.Errorf("unexpected root dotted output:\n%s", resRoot.Content)
 		}
 	})
 
-	// 4. Inline [stewardkit].simplify table fails closed with actionable *ConfigError.
+	// 4. Inline [maldrek].simplify table fails closed with actionable *ConfigError.
 	t.Run("inline_table_fails_closed", func(t *testing.T) {
-		in := "[stewardkit]\nprofile = \"standard\"\nsimplify = { min_lines = 10 }\n"
+		in := "[maldrek]\nprofile = \"standard\"\nsimplify = { min_lines = 10 }\n"
 		_, err := config.BackfillProjectConfigTOML(in, config.ConfigFilename)
 		var cfgErr *config.ConfigError
 		if !errors.As(err, &cfgErr) || !strings.Contains(err.Error(), "inline") || !strings.Contains(err.Error(), "simplify") {
@@ -3051,9 +3051,9 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 		}
 	})
 
-	// 5. Reversed ordering: [stewardkit.simplify] before [stewardkit.specialists] before [stewardkit] legacy catalog.
+	// 5. Reversed ordering: [maldrek.simplify] before [maldrek.specialists] before [maldrek] legacy catalog.
 	t.Run("simplify_before_specialists_before_catalog", func(t *testing.T) {
-		in := "[stewardkit.simplify]\nmin_lines = 9\n\n[stewardkit.specialists]\ntailor_missing = \"prompt\"\n\n[stewardkit]\nprofile = \"strict\"\nrecommended_specialist_catalog = \"https://github.com/msitarzewski/agency-agents\"\n"
+		in := "[maldrek.simplify]\nmin_lines = 9\n\n[maldrek.specialists]\ntailor_missing = \"prompt\"\n\n[maldrek]\nprofile = \"strict\"\nrecommended_specialist_catalog = \"https://github.com/msitarzewski/agency-agents\"\n"
 		res, err := config.BackfillProjectConfigTOML(in, config.ConfigFilename)
 		if err != nil {
 			t.Fatalf("reversed order backfill failed: %v", err)
@@ -3168,7 +3168,7 @@ func TestBarAuditModeAndPathsConfigValidationPrecedenceAndBackfill(t *testing.T)
 		legacyRepo := t.TempDir()
 		legacyHome := t.TempDir()
 		writeTestFile(t, filepath.Join(legacyRepo, config.ConfigFilename),
-			"[stewardkit]\nschema_version = 1\nprofile = \"standard\"\n\n[stewardkit.bar]\nsecurity_audit = false\nperformance_audit = false\n",
+			"[maldrek]\nschema_version = 1\nprofile = \"standard\"\n\n[maldrek.bar]\nsecurity_audit = false\nperformance_audit = false\n",
 		)
 		loadedLegacy, err := config.Load(ctx, legacyRepo, config.LoadOptions{HomeDir: legacyHome})
 		if err != nil {
@@ -3240,7 +3240,7 @@ func TestBarAuditModeAndPathsConfigValidationPrecedenceAndBackfill(t *testing.T)
 				repo := t.TempDir()
 				home := t.TempDir()
 				writeTestFile(t, filepath.Join(repo, config.ConfigFilename),
-					"[stewardkit]\nschema_version = 1\nprofile = \"standard\"\n\n[stewardkit.bar]\n"+tc.barTOML,
+					"[maldrek]\nschema_version = 1\nprofile = \"standard\"\n\n[maldrek.bar]\n"+tc.barTOML,
 				)
 				_, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home})
 				var cfgErr *config.ConfigError
@@ -3263,10 +3263,10 @@ func TestBarAuditModeAndPathsConfigValidationPrecedenceAndBackfill(t *testing.T)
 		} {
 			repo := t.TempDir()
 			home := t.TempDir()
-			writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n")
-			writeTestFile(t, filepath.Join(repo, config.LocalConfigFilename), "[stewardkit.bar]\n"+line+"\n")
+			writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nschema_version = 1\nprofile = \"strict\"\n")
+			writeTestFile(t, filepath.Join(repo, config.LocalConfigFilename), "[maldrek.bar]\n"+line+"\n")
 			if _, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home}); err != nil {
-				t.Errorf(".stewardkit.local.toml should allow [stewardkit.bar] %s (OD-1), got %v", line, err)
+				t.Errorf(".maldrek.local.toml should allow [maldrek.bar] %s (OD-1), got %v", line, err)
 			}
 		}
 		for _, line := range []string{
@@ -3275,21 +3275,21 @@ func TestBarAuditModeAndPathsConfigValidationPrecedenceAndBackfill(t *testing.T)
 		} {
 			repo := t.TempDir()
 			home := t.TempDir()
-			writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n")
-			writeTestFile(t, filepath.Join(repo, config.LocalConfigFilename), "[stewardkit.bar]\n"+line+"\n")
+			writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nschema_version = 1\nprofile = \"strict\"\n")
+			writeTestFile(t, filepath.Join(repo, config.LocalConfigFilename), "[maldrek.bar]\n"+line+"\n")
 			if _, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home}); err == nil {
-				t.Errorf(".stewardkit.local.toml should reject [stewardkit.bar] %s", line)
+				t.Errorf(".maldrek.local.toml should reject [maldrek.bar] %s", line)
 			}
 		}
 
 		// 2. User config applies in Global Mode, NEVER in Project Mode.
 		home := t.TempDir()
 		userTOML := strings.Join([]string{
-			"[stewardkit]",
+			"[maldrek]",
 			"schema_version = 1",
 			`profile = "standard"`,
 			"",
-			"[stewardkit.bar]",
+			"[maldrek.bar]",
 			`security_audit_mode = "always"`,
 			`security_audit_paths = ["internal/auth/**", "cmd/server.go"]`,
 			`performance_audit_mode = "off"`,
@@ -3320,7 +3320,7 @@ func TestBarAuditModeAndPathsConfigValidationPrecedenceAndBackfill(t *testing.T)
 		}
 
 		projectRepo := t.TempDir()
-		writeTestFile(t, filepath.Join(projectRepo, config.ConfigFilename), "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n")
+		writeTestFile(t, filepath.Join(projectRepo, config.ConfigFilename), "[maldrek]\nschema_version = 1\nprofile = \"strict\"\n")
 		pRes, err := config.ResolveWithSources(ctx, projectRepo, config.LoadOptions{HomeDir: home})
 		if err != nil {
 			t.Fatalf("Project Mode load failed: %v", err)
@@ -3347,11 +3347,11 @@ func TestBarAuditModeAndPathsConfigValidationPrecedenceAndBackfill(t *testing.T)
 		// Legacy project config with security_audit = false backfills security_audit_mode = "off"
 		// and performance_audit_mode = "auto", preserving existing keys and staying idempotent.
 		legacy := strings.Join([]string{
-			"[stewardkit]",
+			"[maldrek]",
 			"schema_version = 1",
 			`profile = "standard"`,
 			"",
-			"[stewardkit.bar]",
+			"[maldrek.bar]",
 			"security_audit = false",
 			`protected_files = ["docs/intent.md"]`,
 			"",
@@ -3393,11 +3393,11 @@ func TestBarAuditModeAndPathsConfigValidationPrecedenceAndBackfill(t *testing.T)
 
 		// User config backfill adds bar audit keys and respects legacy performance_audit = false.
 		legacyUser := strings.Join([]string{
-			"[stewardkit]",
+			"[maldrek]",
 			"schema_version = 1",
 			`profile = "standard"`,
 			"",
-			"[stewardkit.bar]",
+			"[maldrek.bar]",
 			"performance_audit = false",
 			"",
 		}, "\n")
@@ -3434,11 +3434,11 @@ func TestBarBlockedNewGlobs(t *testing.T) {
 		repo := t.TempDir()
 		home := t.TempDir()
 		tomlContent := strings.Join([]string{
-			"[stewardkit]",
+			"[maldrek]",
 			"schema_version = 1",
 			`profile = "strict"`,
 			"",
-			"[stewardkit.bar]",
+			"[maldrek.bar]",
 			`blocked_new_globs = [" legacy/** ", "!legacy/allowed.go", "docs/generated/", "src/[a-z]*.txt"]`,
 			"",
 		}, "\n")
@@ -3512,26 +3512,26 @@ func TestBarBlockedNewGlobs(t *testing.T) {
 
 	t.Run("removed_ratchet_no_growth_globs_rejected_as_unknown", func(t *testing.T) {
 		t.Parallel()
-		// 1. Shared .stewardkit.toml rejects removed key.
+		// 1. Shared .maldrek.toml rejects removed key.
 		repo := t.TempDir()
 		home := t.TempDir()
-		writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n\n[stewardkit.bar]\nratchet_no_growth_globs = [\"legacy/**\"]\n")
+		writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nschema_version = 1\nprofile = \"strict\"\n\n[maldrek.bar]\nratchet_no_growth_globs = [\"legacy/**\"]\n")
 		_, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home})
 		if err == nil {
-			t.Fatalf(".stewardkit.toml unexpectedly accepted removed bar.ratchet_no_growth_globs")
+			t.Fatalf(".maldrek.toml unexpectedly accepted removed bar.ratchet_no_growth_globs")
 		}
 		var cfgErr *config.ConfigError
 		if !errors.As(err, &cfgErr) {
 			t.Fatalf("shared config expected *ConfigError, got %T (%v)", err, err)
 		}
 
-		// 2. Local .stewardkit.local.toml rejects removed key.
+		// 2. Local .maldrek.local.toml rejects removed key.
 		repo2 := t.TempDir()
-		writeTestFile(t, filepath.Join(repo2, config.ConfigFilename), "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n")
-		writeTestFile(t, filepath.Join(repo2, config.LocalConfigFilename), "[stewardkit.bar]\nratchet_no_growth_globs = [\"legacy/**\"]\n")
+		writeTestFile(t, filepath.Join(repo2, config.ConfigFilename), "[maldrek]\nschema_version = 1\nprofile = \"strict\"\n")
+		writeTestFile(t, filepath.Join(repo2, config.LocalConfigFilename), "[maldrek.bar]\nratchet_no_growth_globs = [\"legacy/**\"]\n")
 		_, err = config.Load(ctx, repo2, config.LoadOptions{HomeDir: home})
 		if err == nil {
-			t.Fatalf(".stewardkit.local.toml unexpectedly accepted removed bar.ratchet_no_growth_globs")
+			t.Fatalf(".maldrek.local.toml unexpectedly accepted removed bar.ratchet_no_growth_globs")
 		}
 		if !errors.As(err, &cfgErr) {
 			t.Fatalf("local config expected *ConfigError, got %T (%v)", err, err)
@@ -3541,14 +3541,14 @@ func TestBarBlockedNewGlobs(t *testing.T) {
 	t.Run("local_config_lockout_and_user_config_rejection", func(t *testing.T) {
 		t.Parallel()
 		line := `blocked_new_globs = ["legacy/**"]`
-		// 1. .stewardkit.local.toml must reject [stewardkit.bar] overrides with *ConfigError.
+		// 1. .maldrek.local.toml must reject [maldrek.bar] overrides with *ConfigError.
 		repo := t.TempDir()
 		home := t.TempDir()
-		writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n")
-		writeTestFile(t, filepath.Join(repo, config.LocalConfigFilename), "[stewardkit.bar]\n"+line+"\n")
+		writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nschema_version = 1\nprofile = \"strict\"\n")
+		writeTestFile(t, filepath.Join(repo, config.LocalConfigFilename), "[maldrek.bar]\n"+line+"\n")
 		_, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home})
 		if err == nil {
-			t.Errorf(".stewardkit.local.toml unexpectedly accepted [stewardkit.bar] %s", line)
+			t.Errorf(".maldrek.local.toml unexpectedly accepted [maldrek.bar] %s", line)
 		} else {
 			var cfgErr *config.ConfigError
 			if !errors.As(err, &cfgErr) {
@@ -3556,16 +3556,16 @@ func TestBarBlockedNewGlobs(t *testing.T) {
 			}
 		}
 
-		// 2. User config (~/.config/stewardkit/config.toml) must reject it as a repo-only key.
+		// 2. User config (~/.config/maldrek/config.toml) must reject it as a repo-only key.
 		uHome := t.TempDir()
 		ucPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: uHome})
 		if err != nil {
 			t.Fatalf("UserConfigPath: %v", err)
 		}
-		writeTestFile(t, ucPath, "[stewardkit]\nschema_version = 1\n\n[stewardkit.bar]\n"+line+"\n")
+		writeTestFile(t, ucPath, "[maldrek]\nschema_version = 1\n\n[maldrek.bar]\n"+line+"\n")
 		_, err = config.LoadUserConfig(config.ResolveOptions{HomeDir: uHome})
 		if err == nil {
-			t.Errorf("LoadUserConfig unexpectedly accepted repo-only [stewardkit.bar] %s", line)
+			t.Errorf("LoadUserConfig unexpectedly accepted repo-only [maldrek.bar] %s", line)
 		} else {
 			var cfgErr *config.ConfigError
 			if !errors.As(err, &cfgErr) {
@@ -3595,15 +3595,15 @@ func TestBarBlockedNewGlobs(t *testing.T) {
 		// Project Mode with local override on allowed key preserves shared bar globs.
 		projRepo := t.TempDir()
 		writeTestFile(t, filepath.Join(projRepo, config.ConfigFilename), strings.Join([]string{
-			"[stewardkit]",
+			"[maldrek]",
 			"schema_version = 1",
 			`profile = "strict"`,
 			"",
-			"[stewardkit.bar]",
+			"[maldrek.bar]",
 			`blocked_new_globs = ["vendor/**"]`,
 			"",
 		}, "\n"))
-		writeTestFile(t, filepath.Join(projRepo, config.LocalConfigFilename), "[stewardkit]\norchestration_mode = \"single-agent\"\n")
+		writeTestFile(t, filepath.Join(projRepo, config.LocalConfigFilename), "[maldrek]\norchestration_mode = \"single-agent\"\n")
 		pCfg, err := config.Load(ctx, projRepo, config.LoadOptions{HomeDir: home})
 		if err != nil {
 			t.Fatalf("Project Mode with local override failed: %v", err)
@@ -3739,12 +3739,12 @@ func TestBarBlockedNewGlobs(t *testing.T) {
 			t.Fatalf("DetectMaskedUserConfigWarning = %q, want user_config_masked", got)
 		}
 
-		// I7D-2: temp XDG_CONFIG_HOME WITH an existing stewardkit/config.toml MUST return "".
-		cfgFile := filepath.Join(xdgTmp, "stewardkit", config.UserConfigFilename)
+		// I7D-2: temp XDG_CONFIG_HOME WITH an existing maldrek/config.toml MUST return "".
+		cfgFile := filepath.Join(xdgTmp, "maldrek", config.UserConfigFilename)
 		if err := os.MkdirAll(filepath.Dir(cfgFile), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(cfgFile, []byte("[stewardkit]\nschema_version = 1\n"), 0o600); err != nil {
+		if err := os.WriteFile(cfgFile, []byte("[maldrek]\nschema_version = 1\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if got := config.DetectMaskedUserConfigWarning(config.ResolveOptions{
@@ -3873,7 +3873,7 @@ func TestBarBlockedNewGlobs(t *testing.T) {
 				}
 			}
 		}
-		addSection("", config.UserAllowedStewardkitKeys)
+		addSection("", config.UserAllowedMaldrekKeys)
 		addSection("git", config.UserAllowedGitKeys)
 		addSection("hygiene", config.UserAllowedHygieneKeys)
 		addSection("bar", config.UserAllowedBarKeys)
@@ -4083,12 +4083,12 @@ func TestWorkflowAndSpecialistsProfileDefaultsAndDumpOmission(t *testing.T) {
 			cfg.Specialists.SubagentAuthorityEnforcement != tc.wantAut {
 			t.Errorf("%s Specialists = %+v", tc.profile, cfg.Specialists)
 		}
-		// full=false omits profile-default [stewardkit.workflow] and 5 new specialists keys.
+		// full=false omits profile-default [maldrek.workflow] and 5 new specialists keys.
 		compact, err := config.DumpConfig(cfg, false)
 		if err != nil {
 			t.Fatalf("DumpConfig(%s, false): %v", tc.profile, err)
 		}
-		if strings.Contains(compact, "[stewardkit.workflow]") || strings.Contains(compact, "require_explicit_model") {
+		if strings.Contains(compact, "[maldrek.workflow]") || strings.Contains(compact, "require_explicit_model") {
 			t.Errorf("%s DumpConfig(false) should omit profile-default workflow/new specialist keys:\n%s", tc.profile, compact)
 		}
 		// Compact DumpConfig(false) must pass BackfillProjectConfigTOML unchanged (no spurious doctor config_backfill WARN).
@@ -4100,7 +4100,7 @@ func TestWorkflowAndSpecialistsProfileDefaultsAndDumpOmission(t *testing.T) {
 		if err != nil {
 			t.Fatalf("DumpConfig(%s, true): %v", tc.profile, err)
 		}
-		for _, want := range []string{"[stewardkit.workflow]", "state_machine =", "triage_architect_trigger =", "multi_lane_partition =", "context_window_tokens =", "require_explicit_model =", "subagent_authority_enforcement ="} {
+		for _, want := range []string{"[maldrek.workflow]", "state_machine =", "triage_architect_trigger =", "multi_lane_partition =", "context_window_tokens =", "require_explicit_model =", "subagent_authority_enforcement ="} {
 			if !strings.Contains(full, want) {
 				t.Errorf("%s DumpConfig(true) missing %q", tc.profile, want)
 			}
@@ -4160,15 +4160,15 @@ func TestCrossLayerBarAuditConflictAndLocalOverridePrecedence(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(ucPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	userTOML := "[stewardkit.bar]\nsecurity_audit = false\n\n[stewardkit.workflow]\nstate_machine = \"off\"\nfix_verify_mode = \"off\"\n"
+	userTOML := "[maldrek.bar]\nsecurity_audit = false\n\n[maldrek.workflow]\nstate_machine = \"off\"\nfix_verify_mode = \"off\"\n"
 	if err := os.WriteFile(ucPath, []byte(userTOML), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	sharedTOML := "[stewardkit]\nprofile = \"strict\"\n\n[stewardkit.bar]\nsecurity_audit_mode = \"always\"\n\n[stewardkit.workflow]\nstate_machine = \"enforce\"\n"
+	sharedTOML := "[maldrek]\nprofile = \"strict\"\n\n[maldrek.bar]\nsecurity_audit_mode = \"always\"\n\n[maldrek.workflow]\nstate_machine = \"enforce\"\n"
 	if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte(sharedTOML), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	localTOML := "[stewardkit.workflow]\nstate_machine = \"advisory\"\n"
+	localTOML := "[maldrek.workflow]\nstate_machine = \"advisory\"\n"
 	if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte(localTOML), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -4207,8 +4207,8 @@ func TestCrossLayerBarAuditConflictAndLocalOverridePrecedence(t *testing.T) {
 			t.Parallel()
 			h := t.TempDir()
 			r := t.TempDir()
-			shared := "[stewardkit]\nprofile = \"strict\"\n\n[stewardkit.bar]\n" + tc.lowerTOML + "\n"
-			local := "[stewardkit.bar]\n" + tc.upperTOML + "\n"
+			shared := "[maldrek]\nprofile = \"strict\"\n\n[maldrek.bar]\n" + tc.lowerTOML + "\n"
+			local := "[maldrek.bar]\n" + tc.upperTOML + "\n"
 			if err := os.WriteFile(filepath.Join(r, config.ConfigFilename), []byte(shared), 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -4428,7 +4428,7 @@ func TestPathsRejectMalformedWindowsPrefixesAndPOSIXSlashOnWindows(t *testing.T)
 		if err != nil {
 			t.Fatalf("UserConfigPath(%q) unexpected error: %v", bad, err)
 		}
-		if !strings.Contains(filepath.ToSlash(uc), "AppData/Roaming/stewardkit/config.toml") {
+		if !strings.Contains(filepath.ToSlash(uc), "AppData/Roaming/maldrek/config.toml") {
 			t.Errorf("UserConfigPath(windows, APPDATA=%q) = %q, want fallback under AppData/Roaming", bad, uc)
 		}
 
@@ -4618,8 +4618,8 @@ func TestConfigPathsCrossOSPosixAbsOnSimulatedLinux(t *testing.T) {
 	}
 	if runtime.GOOS == "windows" {
 		// On Windows hosts, valid Windows-host absolute paths ARE accepted under Platform="linux".
-		if filepath.ToSlash(got) != "C:/NotPosixAbs/stewardkit/config.toml" {
-			t.Errorf("UserConfigPath(linux, windows host) = %q, want C:/NotPosixAbs/stewardkit/config.toml", got)
+		if filepath.ToSlash(got) != "C:/NotPosixAbs/maldrek/config.toml" {
+			t.Errorf("UserConfigPath(linux, windows host) = %q, want C:/NotPosixAbs/maldrek/config.toml", got)
 		}
 		for _, bad := range []string{"C:relative", `\rootrel`, `\\server`, "relative/dir"} {
 			gotBad, badErr := config.UserConfigPath(config.ResolveOptions{
@@ -4630,8 +4630,8 @@ func TestConfigPathsCrossOSPosixAbsOnSimulatedLinux(t *testing.T) {
 			if badErr != nil {
 				t.Fatalf("UserConfigPath(linux, bad=%q) error: %v", bad, badErr)
 			}
-			if strings.Contains(gotBad, bad) || !strings.HasSuffix(filepath.ToSlash(gotBad), "/.config/stewardkit/config.toml") {
-				t.Errorf("UserConfigPath(linux, bad=%q) = %q, want fallback under .config/stewardkit/config.toml", bad, gotBad)
+			if strings.Contains(gotBad, bad) || !strings.HasSuffix(filepath.ToSlash(gotBad), "/.config/maldrek/config.toml") {
+				t.Errorf("UserConfigPath(linux, bad=%q) = %q, want fallback under .config/maldrek/config.toml", bad, gotBad)
 			}
 		}
 	} else {
@@ -4639,8 +4639,8 @@ func TestConfigPathsCrossOSPosixAbsOnSimulatedLinux(t *testing.T) {
 		if strings.Contains(got, `C:\NotPosixAbs`) {
 			t.Errorf("UserConfigPath(linux) accepted Windows path as POSIX abs: %q", got)
 		}
-		if !strings.HasSuffix(filepath.ToSlash(got), "/.config/stewardkit/config.toml") {
-			t.Errorf("UserConfigPath(linux) = %q, want fallback under .config/stewardkit/config.toml", got)
+		if !strings.HasSuffix(filepath.ToSlash(got), "/.config/maldrek/config.toml") {
+			t.Errorf("UserConfigPath(linux) = %q, want fallback under .config/maldrek/config.toml", got)
 		}
 	}
 
@@ -4653,8 +4653,8 @@ func TestConfigPathsCrossOSPosixAbsOnSimulatedLinux(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UserConfigPath(linux, posix abs) error: %v", err)
 	}
-	if filepath.ToSlash(gotAbs) != "/opt/xdg-config/stewardkit/config.toml" {
-		t.Errorf("UserConfigPath(linux, posix abs) = %q, want /opt/xdg-config/stewardkit/config.toml", gotAbs)
+	if filepath.ToSlash(gotAbs) != "/opt/xdg-config/maldrek/config.toml" {
+		t.Errorf("UserConfigPath(linux, posix abs) = %q, want /opt/xdg-config/maldrek/config.toml", gotAbs)
 	}
 
 	// Simulated Windows still rejects POSIX paths on all hosts.
@@ -4667,8 +4667,8 @@ func TestConfigPathsCrossOSPosixAbsOnSimulatedLinux(t *testing.T) {
 		t.Fatalf("UserConfigPath(windows, posix path) error: %v", err)
 	}
 	if strings.Contains(filepath.ToSlash(gotWinReject), "/tmp/posix-appdata") ||
-		!strings.HasSuffix(filepath.ToSlash(gotWinReject), "/AppData/Roaming/stewardkit/config.toml") {
-		t.Errorf("UserConfigPath(windows, posix path) = %q, want fallback under AppData/Roaming/stewardkit/config.toml", gotWinReject)
+		!strings.HasSuffix(filepath.ToSlash(gotWinReject), "/AppData/Roaming/maldrek/config.toml") {
+		t.Errorf("UserConfigPath(windows, posix path) = %q, want fallback under AppData/Roaming/maldrek/config.toml", gotWinReject)
 	}
 }
 
@@ -4684,8 +4684,8 @@ func TestResolvePlatformBaseDirWindowsHostXDGFallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UserConfigPath(linux, posix) error: %v", err)
 	}
-	if filepath.ToSlash(gotPosix) != "/opt/xdg-linux/stewardkit/config.toml" {
-		t.Errorf("UserConfigPath(linux, posix) = %q, want /opt/xdg-linux/stewardkit/config.toml", gotPosix)
+	if filepath.ToSlash(gotPosix) != "/opt/xdg-linux/maldrek/config.toml" {
+		t.Errorf("UserConfigPath(linux, posix) = %q, want /opt/xdg-linux/maldrek/config.toml", gotPosix)
 	}
 	// Verify host-OS semantics for Windows-style XDG_CONFIG_HOME under Platform=linux:
 	// accepted on a Windows host, rejected on a POSIX host.
@@ -4702,8 +4702,8 @@ func TestResolvePlatformBaseDirWindowsHostXDGFallback(t *testing.T) {
 			t.Errorf("UserConfigPath(linux, win-style on windows host) = %q, want accepted C:\\xdg-host", gotWinStyle)
 		}
 	} else {
-		if strings.Contains(gotWinStyle, `C:\xdg-host`) || !strings.HasSuffix(filepath.ToSlash(gotWinStyle), "/.config/stewardkit/config.toml") {
-			t.Errorf("UserConfigPath(linux, win-style on posix host) = %q, want fallback under .config/stewardkit/config.toml", gotWinStyle)
+		if strings.Contains(gotWinStyle, `C:\xdg-host`) || !strings.HasSuffix(filepath.ToSlash(gotWinStyle), "/.config/maldrek/config.toml") {
+			t.Errorf("UserConfigPath(linux, win-style on posix host) = %q, want fallback under .config/maldrek/config.toml", gotWinStyle)
 		}
 	}
 }

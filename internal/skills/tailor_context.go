@@ -20,13 +20,13 @@ import (
 	"github.com/pelletier/go-toml/v2"
 	"go.yaml.in/yaml/v4"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/markers"
-	"github.com/mitchell-abbott/stewardkit/internal/mdutil"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/version"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/markers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/mdutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/version"
 )
 
 const (
@@ -237,8 +237,8 @@ func IsCanonicalStackManifestPath(relPath string, caseInsensitive bool) bool {
 
 // TailorContextOptions configures InspectRepoContext.
 type TailorContextOptions struct {
-	// StewardKitVersion overrides version.Version in TailorFingerprint when non-empty (useful in tests).
-	StewardKitVersion string
+	// MaldrekVersion overrides version.Version in TailorFingerprint when non-empty (useful in tests).
+	MaldrekVersion string
 	// AgentsMDOverride optionally supplies AGENTS.md content (for example, staged
 	// index bytes during `check-bar --staged`) instead of reading AGENTS.md from
 	// the working tree.
@@ -247,7 +247,7 @@ type TailorContextOptions struct {
 
 // TailorFingerprint captures the deterministic SHA-256 hashes governing cache freshness.
 type TailorFingerprint struct {
-	StewardKitVersion string `json:"stewardkit_version"`
+	MaldrekVersion    string `json:"maldrek_version"`
 	StackManifestHash string `json:"stack_manifest_hash"`
 	RulesHash         string `json:"rules_hash"`
 }
@@ -256,7 +256,7 @@ type TailorFingerprint struct {
 // redaction applied.
 func (f TailorFingerprint) RedactedCopy() TailorFingerprint {
 	return TailorFingerprint{
-		StewardKitVersion: prescreens.RedactSecretsInText(f.StewardKitVersion),
+		MaldrekVersion:    prescreens.RedactSecretsInText(f.MaldrekVersion),
 		StackManifestHash: prescreens.RedactSecretsInText(f.StackManifestHash),
 		RulesHash:         prescreens.RedactSecretsInText(f.RulesHash),
 	}
@@ -545,7 +545,7 @@ func isBenignBearerBasicToken(core string) bool {
 		return true
 	}
 	// Narrow natural CamelCase/PascalCase/acronym tech compounds (e.g. TypeScript, PostgreSQL,
-	// StewardKit, camelCase, GitHub, FastAPI, SQLite, GraphQL, macOS) while rejecting random
+	// Maldrek, camelCase, GitHub, FastAPI, SQLite, GraphQL, macOS) while rejecting random
 	// mixed-case or base64 tokens (e.g. dXNlcjpxYXNz, aBcDeFgHiJkLmNoP).
 	return naturalTechCompoundRE.MatchString(core)
 }
@@ -633,7 +633,7 @@ func redactInlineSecretAssignments(s string) string {
 }
 
 // InspectRepoContext inspects root-level stack manifests, harness rule files,
-// .stewardkit.toml, and docs.intent strictly confined inside repoRoot via Go 1.24 os.Root.
+// .maldrek.toml, and docs.intent strictly confined inside repoRoot via Go 1.24 os.Root.
 // All extracted snippets are secret-redacted and terminal-sanitized.
 func InspectRepoContext(
 	ctx context.Context,
@@ -772,7 +772,7 @@ func InspectRepoContext(
 		}
 	}
 
-	// Inspect repo rules, .stewardkit.toml, and docs.intent strictly inside os.Root.
+	// Inspect repo rules, .maldrek.toml, and docs.intent strictly inside os.Root.
 	policy := RepoPolicyCues{
 		Mode:              config.ModeGlobal,
 		Profile:           "standard",
@@ -813,8 +813,15 @@ func InspectRepoContext(
 	}
 
 	allRuleFiles := harnesses.AllRepoRuleCandidates()
-	ruleCandidates := make([]string, 0, len(allRuleFiles)+2)
+	ruleCandidates := make([]string, 0, len(allRuleFiles)+3)
 	ruleCandidates = append(ruleCandidates, config.ConfigFilename)
+	if cfg != nil && cfg.LegacyConfigActive {
+		ruleCandidates = append(ruleCandidates, config.LegacyConfigFilename)
+	} else if _, err := os.Lstat(filepath.Join(repoRoot, config.ConfigFilename)); errors.Is(err, os.ErrNotExist) {
+		if _, legErr := os.Lstat(filepath.Join(repoRoot, config.LegacyConfigFilename)); legErr == nil {
+			ruleCandidates = append(ruleCandidates, config.LegacyConfigFilename)
+		}
+	}
 	for _, rc := range allRuleFiles {
 		if !slices.Contains(ruleCandidates, rc) {
 			ruleCandidates = append(ruleCandidates, rc)
@@ -897,7 +904,7 @@ func InspectRepoContext(
 		}
 	}
 
-	ver := sanitizeFact(opts.StewardKitVersion)
+	ver := sanitizeFact(opts.MaldrekVersion)
 	if ver == "" {
 		ver = sanitizeFact(version.Version)
 	}
@@ -906,7 +913,7 @@ func InspectRepoContext(
 		RepoRoot:    resolvedRoot,
 		RepoCacheID: cacheID,
 		Fingerprint: TailorFingerprint{
-			StewardKitVersion: ver,
+			MaldrekVersion:    ver,
 			StackManifestHash: computeDeterministicHash(manifestHashEntries),
 			RulesHash:         computeDeterministicHash(rulesHashEntries),
 		},
@@ -975,7 +982,7 @@ func sanitizeFact(s string) string {
 	return redactTailorContextSecrets(SanitizeTerminalText(redactTailorContextSecrets(s)))
 }
 
-// stripManagedBlockFailClosed removes a valid standalone StewardKit managed
+// stripManagedBlockFailClosed removes a valid standalone Maldrek managed
 // block outside fenced code blocks via markers.RemoveManagedBlock. On any
 // malformed marker error (*markers.MarkerError), it fails closed by returning
 // content intact so no unmanaged rules or `(Hard Blocker)` headings can ever
@@ -2544,7 +2551,7 @@ func (p *RepoContextPacket) RenderPerTaskOverlay(domain, taskDesc string, change
 	if p != nil {
 		fmt.Fprintf(&b, "- **Repo Cache ID**: %s\n", markdownCodeSpan(sanitizeFact(p.RepoCacheID)))
 		fmt.Fprintf(&b, "- **Fingerprint**: version=%s stack=%s rules=%s\n",
-			markdownCodeSpan(sanitizeFact(p.Fingerprint.StewardKitVersion)),
+			markdownCodeSpan(sanitizeFact(p.Fingerprint.MaldrekVersion)),
 			markdownCodeSpan(shortHash(sanitizeFact(p.Fingerprint.StackManifestHash))),
 			markdownCodeSpan(shortHash(sanitizeFact(p.Fingerprint.RulesHash))),
 		)

@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mitchell-abbott/stewardkit/internal/cli"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/hooks"
-	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/cli"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/hooks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 )
 
 func runCLIWithStdin(t *testing.T, stdin string, args ...string) (int, string, string) {
@@ -27,27 +27,27 @@ func runCLIWithStdin(t *testing.T, stdin string, args ...string) (int, string, s
 }
 
 func makeHooksProjectTOML(profile, orchMode, pushPolicy string) string {
-	return fmt.Sprintf(`[stewardkit]
+	return fmt.Sprintf(`[maldrek]
 schema_version = 1
 profile = %q
 orchestration_mode = %q
 harnesses = ["claude"]
 
-[stewardkit.git]
+[maldrek.git]
 default_branch = "main"
 delivery_mode = "pull-request"
 push_policy = %q
 
-[stewardkit.bar]
+[maldrek.bar]
 require_tests_doc_parity = false
 no_test_figures_in_docs = true
 protected_files = ["docs/intent.md"]
 exempt_review_files = ["docs/findings.md", "docs/nits/**"]
 
-[stewardkit.tests]
+[maldrek.tests]
 check_doc_readers = false
 
-[stewardkit.hygiene]
+[maldrek.hygiene]
 min_free_disk_gb = 0.0
 `, profile, orchMode, pushPolicy)
 }
@@ -64,7 +64,7 @@ func initHooksCLIRepo(t *testing.T, tomlContent string) (repo, home string) {
 		t.Fatalf("mkdir repo: %v", err)
 	}
 	if tomlContent != "" {
-		writeFixtureFile(t, repo, ".stewardkit.toml", tomlContent)
+		writeFixtureFile(t, repo, ".maldrek.toml", tomlContent)
 		code, out, errOut := runCLI(t, nil, "sync", repo, "--json")
 		if code != 0 {
 			t.Fatalf("sync fixture repo failed (code=%d): out=%s err=%s", code, out, errOut)
@@ -290,8 +290,8 @@ func TestHooksGitInstallStatusRunAndUninstallCLI(t *testing.T) {
 		}
 
 		// 6. Switch to push_policy = every-commit on a new un-swept commit: pre-push passes!
-		writeFixtureFile(t, repo, ".stewardkit.toml", makeHooksProjectTOML("standard", "subagents", "every-commit"))
-		runGitFixture(t, repo, "add", ".stewardkit.toml")
+		writeFixtureFile(t, repo, ".maldrek.toml", makeHooksProjectTOML("standard", "subagents", "every-commit"))
+		runGitFixture(t, repo, "add", ".maldrek.toml")
 		runGitFixture(t, repo, "commit", "-m", "chore: switch push_policy to every-commit")
 		newHead := gitHeadSHAFixture(t, repo)
 		pushStdin2 := fmt.Sprintf("refs/heads/feat/hooks-run-cli %s refs/heads/feat/hooks-run-cli %s\n", newHead, headSHA)
@@ -477,7 +477,7 @@ func TestHooksGuardCompactReminderHarnessAndAllowOnceCLI(t *testing.T) {
 
 		// Human compact-reminder prints ReminderMarkdown.
 		code, crHuman, crHumanErr := runCLI(t, nil, "hooks", "compact-reminder", repo, "--event", "SessionStart", "--home", home)
-		if code != 0 || !strings.Contains(crHuman, "StewardKit Workflow Reminder (SessionStart)") {
+		if code != 0 || !strings.Contains(crHuman, "Maldrek Workflow Reminder (SessionStart)") {
 			t.Fatalf("human compact-reminder failed: code=%d out=%s err=%s", code, crHuman, crHumanErr)
 		}
 
@@ -497,7 +497,7 @@ func TestHooksGuardCompactReminderHarnessAndAllowOnceCLI(t *testing.T) {
 					t.Fatalf("compact-reminder --event %s --format claude missing hookSpecificOutput: %+v", ev, wire)
 				}
 				ac, _ := hso["additionalContext"].(string)
-				if !strings.Contains(ac, "StewardKit Workflow Reminder ("+ev+")") {
+				if !strings.Contains(ac, "Maldrek Workflow Reminder ("+ev+")") {
 					t.Fatalf("compact-reminder --event %s --format claude unexpected additionalContext: %q", ev, ac)
 				}
 			})
@@ -675,7 +675,7 @@ func TestHooksGuardCompactReminderHarnessAndAllowOnceCLI(t *testing.T) {
 			cr.HookSpecificOutput.HookEventName != hooks.GuardEventSessionStart ||
 			cr.HookSpecificOutput.AdditionalContext == "" ||
 			cr.HookSpecificOutput.AdditionalContext != cr.AdditionalContext ||
-			!strings.Contains(cr.HookSpecificOutput.AdditionalContext, "StewardKit Workflow Reminder (SessionStart)") {
+			!strings.Contains(cr.HookSpecificOutput.AdditionalContext, "Maldrek Workflow Reminder (SessionStart)") {
 			t.Fatalf("expected Claude hookSpecificOutput for SessionStart, got %+v", cr.HookSpecificOutput)
 		}
 
@@ -860,9 +860,9 @@ func TestHooksGuardCompactReminderHarnessAndAllowOnceCLI(t *testing.T) {
 			t.Fatalf("expected second Lead edit after single-use consumption to deny (exit 2), got code=%d out=%s", code, denyAgainOut)
 		}
 
-		// Zero-footprint invariant: .stewardkit.toml must not exist in Global Mode repo.
-		if _, err := os.Stat(filepath.Join(globalRepo, ".stewardkit.toml")); !os.IsNotExist(err) {
-			t.Errorf("Global Mode subdir workflow unexpectedly created .stewardkit.toml")
+		// Zero-footprint invariant: .maldrek.toml must not exist in Global Mode repo.
+		if _, err := os.Stat(filepath.Join(globalRepo, ".maldrek.toml")); !os.IsNotExist(err) {
+			t.Errorf("Global Mode subdir workflow unexpectedly created .maldrek.toml")
 		}
 	})
 
@@ -1003,7 +1003,7 @@ func TestHooksGuardCompactReminderHarnessAndAllowOnceCLI(t *testing.T) {
 			1,
 		)
 		projRepo, projHome := initHooksCLIRepo(t, projTOML)
-		writeFixtureFile(t, projRepo, ".stewardkit.local.toml", "[stewardkit.workflow]\nstate_machine = \"off\"\n")
+		writeFixtureFile(t, projRepo, ".maldrek.local.toml", "[maldrek.workflow]\nstate_machine = \"off\"\n")
 		projSub := filepath.Join(projRepo, "sub")
 		writeFixtureFile(t, projRepo, "sub/secret.txt", "classified\n")
 		writeFixtureFile(t, projRepo, "secret.txt", "not protected at root\n")
@@ -1057,7 +1057,7 @@ func TestHooksConfigMatrixAndOrchestrationModeContract(t *testing.T) {
 				t.Parallel()
 				repo, home := initHooksCLIRepo(t, makeHooksProjectTOML(tc.profile, tc.orchMode, "on-delivery"))
 				if tc.profile == "strict" {
-					writeFixtureFile(t, repo, ".stewardkit.local.toml", "[stewardkit.workflow]\nstate_machine = \"off\"\n")
+					writeFixtureFile(t, repo, ".maldrek.local.toml", "[maldrek.workflow]\nstate_machine = \"off\"\n")
 				}
 
 				// 1. Lead edit respects orchestration_mode & --assume-subagents across all profiles.
@@ -1097,7 +1097,7 @@ func TestHooksConfigMatrixAndOrchestrationModeContract(t *testing.T) {
 	t.Run("LocalOverridesAndGlobalAndExcludedModes", func(t *testing.T) {
 		t.Parallel()
 
-		// 1. .stewardkit.local.toml overrides orchestration_mode (subagents -> single-agent)
+		// 1. .maldrek.local.toml overrides orchestration_mode (subagents -> single-agent)
 		// and git.push_policy (on-delivery -> every-commit).
 		repo, home := initHooksCLIRepo(t, makeHooksProjectTOML("strict", "subagents", "on-delivery"))
 		runGitFixture(t, repo, "checkout", "-b", "feat/local-override")
@@ -1117,8 +1117,8 @@ func TestHooksConfigMatrixAndOrchestrationModeContract(t *testing.T) {
 			t.Fatalf("expected un-swept pre-push blocked before local override, got code=%d out=%s", code, out)
 		}
 
-		// Write gitignored .stewardkit.local.toml overriding the allowlisted keys.
-		writeFixtureFile(t, repo, ".stewardkit.local.toml", "[stewardkit]\norchestration_mode = \"single-agent\"\n\n[stewardkit.git]\npush_policy = \"every-commit\"\n\n[stewardkit.workflow]\nstate_machine = \"off\"\n")
+		// Write gitignored .maldrek.local.toml overriding the allowlisted keys.
+		writeFixtureFile(t, repo, ".maldrek.local.toml", "[maldrek]\norchestration_mode = \"single-agent\"\n\n[maldrek.git]\npush_policy = \"every-commit\"\n\n[maldrek.workflow]\nstate_machine = \"off\"\n")
 
 		// After local override: Lead edit allowed (exit 0), pre-push allowed (exit 0), compact-reminder reflects overrides.
 		if code, out, errOut := runCLIWithStdin(t, editStdin, "hooks", "guard", repo, "--event", "PreToolUse", "--home", home, "--json"); code != 0 {
@@ -1139,7 +1139,7 @@ func TestHooksConfigMatrixAndOrchestrationModeContract(t *testing.T) {
 			t.Errorf("expected local overrides reflected in compact-reminder, got orch=%q push_policy=%q", crLocal.OrchestrationMode, crLocal.PushPolicy)
 		}
 
-		// 2. ModeGlobal (no .stewardkit.toml): zero-footprint guard + compact-reminder.
+		// 2. ModeGlobal (no .maldrek.toml): zero-footprint guard + compact-reminder.
 		globalRepo, globalHome := initHooksCLIRepo(t, "")
 		code, crGlobalOut, crGlobalErr := runCLI(t, nil, "hooks", "compact-reminder", globalRepo, "--home", globalHome, "--json")
 		if code != 0 {
@@ -1152,9 +1152,9 @@ func TestHooksConfigMatrixAndOrchestrationModeContract(t *testing.T) {
 		if crGlobal.Mode != config.ModeGlobal {
 			t.Errorf("expected ModeGlobal, got %q", crGlobal.Mode)
 		}
-		// Ensure zero-footprint: .stewardkit.toml was NOT created in ModeGlobal.
-		if _, err := os.Stat(filepath.Join(globalRepo, ".stewardkit.toml")); !os.IsNotExist(err) {
-			t.Errorf("ModeGlobal created .stewardkit.toml unexpectedly")
+		// Ensure zero-footprint: .maldrek.toml was NOT created in ModeGlobal.
+		if _, err := os.Stat(filepath.Join(globalRepo, ".maldrek.toml")); !os.IsNotExist(err) {
+			t.Errorf("ModeGlobal created .maldrek.toml unexpectedly")
 		}
 
 		// 3. ModeExcluded: guard allows silently, compact-reminder returns empty reminder, harness check returns excluded, allow-once fails closed.
@@ -1183,7 +1183,7 @@ func TestHooksConfigMatrixAndOrchestrationModeContract(t *testing.T) {
 	t.Run("AntigravityProtojsonWireFormatAndExitZero", func(t *testing.T) {
 		t.Parallel()
 		repo, home := initHooksCLIRepo(t, makeHooksProjectTOML("strict", "subagents", "on-delivery"))
-		writeFixtureFile(t, repo, ".stewardkit/specialists/backend/SKILL.md", makeCLITailoredSkillDoc("backend", "1.0.0", strings.Repeat("a", 64), strings.Repeat("b", 64), "2026-01-01T00:00:00Z"))
+		writeFixtureFile(t, repo, ".maldrek/specialists/backend/SKILL.md", makeCLITailoredSkillDoc("backend", "1.0.0", strings.Repeat("a", 64), strings.Repeat("b", 64), "2026-01-01T00:00:00Z"))
 
 		// 1. PreToolUse deny in Antigravity format MUST exit 0 with strict {"decision":"deny","reason":"..."} and empty stderr.
 		unboundJSON := fmt.Sprintf(
@@ -1204,7 +1204,7 @@ func TestHooksConfigMatrixAndOrchestrationModeContract(t *testing.T) {
 
 		// 2. PreToolUse allow in Antigravity format exits 0 with {}.
 		boundJSON := fmt.Sprintf(
-			`{"hookEventName":"PreToolUse","workspacePaths":[%q],"toolCall":{"name":"invoke_subagent","args":{"TypeName":"research","Model":"pro","Prompt":"Read .stewardkit/specialists/backend/SKILL.md and cite Loaded skill: backend."}}}`,
+			`{"hookEventName":"PreToolUse","workspacePaths":[%q],"toolCall":{"name":"invoke_subagent","args":{"TypeName":"research","Model":"pro","Prompt":"Read .maldrek/specialists/backend/SKILL.md and cite Loaded skill: backend."}}}`,
 			repo,
 		)
 		code, out, errOut = runCLIWithStdin(t, boundJSON, "hooks", "guard", "--event", "PreToolUse", "--format", "antigravity", "--home", home)

@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/testutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 const sampleGoHelperA = `package calc
@@ -559,7 +559,7 @@ func TestDedupProdVsTestPartitionAndThresholds(t *testing.T) {
 	}{
 		{"internal/prescreens/dedup.go", PartitionProd},
 		{"internal/prescreens/dedup_test.go", PartitionTest},
-		{"cmd/stewardkit/main.go", PartitionProd},
+		{"cmd/maldrek/main.go", PartitionProd},
 		{"src/service.py", PartitionProd},
 		{"src/test_service.py", PartitionTest},
 		{"tests/helpers.py", PartitionTest},

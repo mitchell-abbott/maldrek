@@ -6,15 +6,15 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/mdutil"
-	"github.com/mitchell-abbott/stewardkit/internal/perfspecs"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/simplify"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
-	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/mdutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/perfspecs"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/simplify"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 )
 
 const (
@@ -80,8 +80,8 @@ func renderLiveRepoContextLines(pkt *skills.RepoContextPacket) []string {
 		out = append(out, fmt.Sprintf("- **Protected Files:** %s", renderInlineCodeList(pkt.Policy.ProtectedFiles)))
 	}
 	out = append(out, fmt.Sprintf(
-		"- **Fingerprint:** stewardkit_version=%s, stack_manifest_hash=%s, rules_hash=%s",
-		renderInlineCode(pkt.Fingerprint.StewardKitVersion),
+		"- **Fingerprint:** maldrek_version=%s, stack_manifest_hash=%s, rules_hash=%s",
+		renderInlineCode(pkt.Fingerprint.MaldrekVersion),
 		renderInlineCode(pkt.Fingerprint.StackManifestHash),
 		renderInlineCode(pkt.Fingerprint.RulesHash),
 	))
@@ -399,10 +399,10 @@ func renderCoordinatorRecommendationLines(sr *skills.DiffSkillRouting, profile s
 		out = append(out, fmt.Sprintf("- **Coordinator Action:** %s", actionGuidance))
 	}
 	if !suppressHint && len(rec.TierMapModels) == 0 && len(sr.TierMap) == 0 {
-		out = append(out, "- **Optional Model Mapping:** `specialists.tier_map` is not configured (optional); map abstract tiers to your preferred harness models anytime via `stewardkit user-config set-tier --harness <id> --tier <tier> --model <model>`.")
+		out = append(out, "- **Optional Model Mapping:** `specialists.tier_map` is not configured (optional); map abstract tiers to your preferred harness models anytime via `maldrek user-config set-tier --harness <id> --tier <tier> --model <model>`.")
 	}
 	if rec.Binding == nil || (!rec.Binding.Matched && rec.Binding.Source != "tailor_required") {
-		out = append(out, "- **Optional Coordinator Skill:** No repo/cache `coordinator` skill bound yet; tailor one anytime via `stewardkit skills tailor-brief --domain coordinator`.")
+		out = append(out, "- **Optional Coordinator Skill:** No repo/cache `coordinator` skill bound yet; tailor one anytime via `maldrek skills tailor-brief --domain coordinator`.")
 	}
 	return out
 }
@@ -620,7 +620,7 @@ func renderTailoredSpecialistActionsLines(sr *skills.DiffSkillRouting) []string 
 		if tr.TargetPath != "" {
 			validateTarget = skills.ShellQuotePOSIXArg(prescreens.SanitizeSubprocessErrorText(tr.TargetPath))
 		}
-		out = append(out, fmt.Sprintf("  - **2. Validate Authored SKILL.md:** %s", renderInlineCode(fmt.Sprintf("stewardkit skills validate --domain %s -- %s", tr.Domain, validateTarget))))
+		out = append(out, fmt.Sprintf("  - **2. Validate Authored SKILL.md:** %s", renderInlineCode(fmt.Sprintf("maldrek skills validate --domain %s -- %s", tr.Domain, validateTarget))))
 	}
 	return out
 }
@@ -942,7 +942,7 @@ func renderArchitectSpecSection(spec *ArchitectSpecSummary) []string {
 		}
 	}
 	out = append(out,
-		"- **Drift Verification Instruction:** Reviewers (`code-review`, `verifier`, and `triage`) MUST verify implementation against BOTH `docs.intent` and this `## Architect Spec Contract`. Flag any silent architectural, interface, schema, config, or trust-boundary drift as a Bar finding (or require an explicit `v2` spec revision via `stewardkit spec save --file <scratchpad> --reason \"<why>\"`).",
+		"- **Drift Verification Instruction:** Reviewers (`code-review`, `verifier`, and `triage`) MUST verify implementation against BOTH `docs.intent` and this `## Architect Spec Contract`. Flag any silent architectural, interface, schema, config, or trust-boundary drift as a Bar finding (or require an explicit `v2` spec revision via `maldrek spec save --file <scratchpad> --reason \"<why>\"`).",
 		"",
 	)
 	if strings.TrimSpace(inlineContent) != "" {
@@ -1207,15 +1207,15 @@ func renderRequiredReviewPassesLines(in HandoffRenderInput) []string {
 	if strings.TrimSpace(in.PendingReceiptError) != "" {
 		safeErr := prescreens.RedactSecretsInText(strings.TrimSpace(in.PendingReceiptError))
 		lines = append(lines, fmt.Sprintf(
-			"- **Pending Receipt Status:** WARNING — failed to record pending sweep receipt (%s); resolve the store error and re-run `stewardkit sweep-prep` before stamping passes.",
+			"- **Pending Receipt Status:** WARNING — failed to record pending sweep receipt (%s); resolve the store error and re-run `maldrek sweep-prep` before stamping passes.",
 			renderInlineCode(safeErr),
 		))
 	} else if in.Dirty {
-		lines = append(lines, "- **Pending Receipt Status:** not recorded while working tree is dirty — checkpoint-commit and re-run `stewardkit sweep-prep` before stamping passes.")
+		lines = append(lines, "- **Pending Receipt Status:** not recorded while working tree is dirty — checkpoint-commit and re-run `maldrek sweep-prep` before stamping passes.")
 	} else if in.PendingReceiptRecorded {
 		lines = append(lines, "- **Pending Receipt Status:** recorded in external sweep receipt store.")
 	} else if strings.TrimSpace(in.NonExemptTreeHash) != "" {
-		lines = append(lines, "- **Pending Receipt Status:** not recorded — re-run `stewardkit sweep-prep` before stamping passes.")
+		lines = append(lines, "- **Pending Receipt Status:** not recorded — re-run `maldrek sweep-prep` before stamping passes.")
 	}
 
 	passes := in.RequiredReviewPasses
@@ -1235,7 +1235,7 @@ func renderRequiredReviewPassesLines(in HandoffRenderInput) []string {
 	if strings.TrimSpace(in.BaseRef) != "" {
 		baseArg = " --base " + skills.ShellQuotePOSIXArg(prescreens.RedactSecretsInText(in.BaseRef))
 	}
-	verifyCmd := fmt.Sprintf("stewardkit sweep-verify%s --json", baseArg)
+	verifyCmd := fmt.Sprintf("maldrek sweep-verify%s --json", baseArg)
 
 	if in.ZeroChangeExit || len(passes) == 0 {
 		lines = append(lines,
@@ -1247,7 +1247,7 @@ func renderRequiredReviewPassesLines(in HandoffRenderInput) []string {
 
 	lines = append(lines,
 		"",
-		"All required passes below carry equal standing and MUST complete cleanly (0 findings, `0/0/0/0` tally for audits) and be stamped before `stewardkit sweep-verify` / `git push`:",
+		"All required passes below carry equal standing and MUST complete cleanly (0 findings, `0/0/0/0` tally for audits) and be stamped before `maldrek sweep-verify` / `git push`:",
 		"",
 		"| Order | Pass | Stamp Command |",
 		"| --- | --- | --- |",
@@ -1259,11 +1259,11 @@ func renderRequiredReviewPassesLines(in HandoffRenderInput) []string {
 		var stampCmd string
 		switch pass {
 		case sweepreceipt.PassSecurityAudit, sweepreceipt.PassPerformanceAudit:
-			stampCmd = fmt.Sprintf("stewardkit sweep-stamp --pass %s%s --agent-id <agent-id> --loaded-skill <skill>%s --findings 0 --severity-tally 0/0/0/0", safePass, baseArg, tierEffortArgs)
+			stampCmd = fmt.Sprintf("maldrek sweep-stamp --pass %s%s --agent-id <agent-id> --loaded-skill <skill>%s --findings 0 --severity-tally 0/0/0/0", safePass, baseArg, tierEffortArgs)
 		case sweepreceipt.PassTriage:
-			stampCmd = fmt.Sprintf("stewardkit sweep-stamp --pass %s%s --agent-id <distinct-triager-id> --loaded-skill <skill>%s --findings 0", safePass, baseArg, tierEffortArgs)
+			stampCmd = fmt.Sprintf("maldrek sweep-stamp --pass %s%s --agent-id <distinct-triager-id> --loaded-skill <skill>%s --findings 0", safePass, baseArg, tierEffortArgs)
 		default:
-			stampCmd = fmt.Sprintf("stewardkit sweep-stamp --pass %s%s --agent-id <agent-id> --loaded-skill <skill>%s --findings 0", safePass, baseArg, tierEffortArgs)
+			stampCmd = fmt.Sprintf("maldrek sweep-stamp --pass %s%s --agent-id <agent-id> --loaded-skill <skill>%s --findings 0", safePass, baseArg, tierEffortArgs)
 		}
 		lines = append(lines, fmt.Sprintf(
 			"| %d | %s | %s |",
@@ -1838,7 +1838,7 @@ func renderPriorFindingsSection(pf *PreCommitPriorFindings, errNote string, alre
 }
 
 // RenderPreCommitBundle renders the self-contained Pre-Commit Fix-Verification
-// Handoff Bundle Markdown document (`stewardkit sweep-prep --pre-commit`),
+// Handoff Bundle Markdown document (`maldrek sweep-prep --pre-commit`),
 // unconditionally redacting matched secrets across diffs, stats, grep hits,
 // prescreen snippets, prior findings summaries, and test output.
 func RenderPreCommitBundle(in PreCommitRenderInput) string {
@@ -1901,7 +1901,7 @@ func renderPreCommitSiblingGateSection(in PreCommitRenderInput) []string {
 		siblingsFlag = " --siblings-checked <N>"
 	}
 	fixStampCmd := fmt.Sprintf(
-		"stewardkit sweep-stamp --pre-commit --pass fix-verify%s --agent-id <distinct-triager-id> --loaded-skill <skill> --model-tier %s --effort %s%s --findings 0",
+		"maldrek sweep-stamp --pre-commit --pass fix-verify%s --agent-id <distinct-triager-id> --loaded-skill <skill> --model-tier %s --effort %s%s --findings 0",
 		baseArg,
 		fixTier,
 		fixEffort,

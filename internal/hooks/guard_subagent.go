@@ -15,14 +15,14 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/perfspecs"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
-	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
-	"github.com/mitchell-abbott/stewardkit/internal/testparsers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/perfspecs"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testparsers"
 )
 
 const (
@@ -31,7 +31,7 @@ const (
 	maxDiscoveredSpecialistDomains = 64
 	maxSubagentSkillPathChecks     = 64
 
-	missingSubagentCitationContext = "Specialist citation missing: subagent reply omitted 'Loaded skill: <name> (<path>)' (or '[tailored]'). Treat uncited replies as incomplete per steward-orchestrate and re-run bound to a matched specialist SKILL.md."
+	missingSubagentCitationContext = "Specialist citation missing: subagent reply omitted 'Loaded skill: <name> (<path>)' (or '[tailored]'). Treat uncited replies as incomplete per maldrek-orchestrate and re-run bound to a matched specialist SKILL.md."
 )
 
 var (
@@ -369,14 +369,18 @@ func isSwarmMonitorSkill(parentBase string, fm map[string]string) bool {
 	return name == "" || strings.EqualFold(name, "swarm_monitor")
 }
 
+func isReservedStewardSkillName(raw string) bool {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	return (strings.HasPrefix(lower, "maldrek-") && !strings.HasPrefix(lower, "maldrek-tailored-")) ||
+		strings.HasPrefix(lower, "steward-")
+}
+
 func isReservedStewardSkill(parentBase string, fm map[string]string) bool {
-	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(parentBase)), "steward-") {
+	if isReservedStewardSkillName(parentBase) {
 		return true
 	}
-	if fm != nil {
-		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(fm["name"])), "steward-") {
-			return true
-		}
+	if fm != nil && isReservedStewardSkillName(fm["name"]) {
+		return true
 	}
 	return false
 }
@@ -388,7 +392,7 @@ func isCacheTailoredSkillPath(raw, resolvedRoot string, cfg *config.Config, opts
 	}
 	cleaned := filepath.Clean(expanded)
 	rawSlashed := strings.ToLower(filepath.ToSlash(cleaned))
-	if strings.Contains(rawSlashed, "/stewardkit/tailored/") {
+	if strings.Contains(rawSlashed, "/maldrek/tailored/") || strings.Contains(rawSlashed, "/stewardkit/tailored/") {
 		return true
 	}
 	if resolvedRoot != "" {
@@ -974,7 +978,7 @@ func quoteShellPathArg(raw string) string {
 }
 
 func isAntigravityLeadSession(env map[string]string, conversationID string) bool {
-	leadConvID := strings.TrimSpace(lookupEnv(env, "STEWARDKIT_LEAD_CONVERSATION_ID"))
+	leadConvID := strings.TrimSpace(lookupEnv(env, "MALDREK_LEAD_CONVERSATION_ID"))
 	return leadConvID != "" && strings.TrimSpace(conversationID) == leadConvID
 }
 
@@ -999,7 +1003,7 @@ func formatAllowOnceCmd(resolvedRoot, action string) string {
 	if q := quoteShellPathArg(resolvedRoot); q != "" {
 		repoArg = " --repo " + q
 	}
-	return fmt.Sprintf("stewardkit hooks allow-once --action %s%s --reason \"...\"", safeAction, repoArg)
+	return fmt.Sprintf("maldrek hooks allow-once --action %s%s --reason \"...\"", safeAction, repoArg)
 }
 
 type resolvedWorkerModelTelemetry struct {
@@ -1303,7 +1307,7 @@ func evaluateSingleWorkerModels(
 		if !inTierMap || maxTier == "" {
 			if !domainOverride {
 				addAdvisory(fmt.Sprintf(
-					"Model routing advisory (%s): model %q is not mapped in specialists.tier_map for harness %q (recommended: %s/%s, minimum floor: %s/%s); verify it meets the domain floor or map it via 'stewardkit user-config set-tier'.",
+					"Model routing advisory (%s): model %q is not mapped in specialists.tier_map for harness %q (recommended: %s/%s, minimum floor: %s/%s); verify it meets the domain floor or map it via 'maldrek user-config set-tier'.",
 					safeDom,
 					prescreens.RedactSecretsInText(reqModel),
 					prescreens.RedactSecretsInText(effectiveFormat),
@@ -1549,9 +1553,9 @@ func formatUnboundSubagentReason(subagentType string, hasSkillRef, hasExistingSk
 		subject = fmt.Sprintf("delegated subagent spawn (type %q)", prescreens.RedactSecretsInText(subagentType))
 	}
 
-	guidance := "Run 'stewardkit skills match' to select a specialist"
+	guidance := "Run 'maldrek skills match' to select a specialist"
 	if len(repoDomains) > 0 {
-		guidance = fmt.Sprintf("Available repo specialists: %s (or run 'stewardkit skills match')", strings.Join(repoDomains, ", "))
+		guidance = fmt.Sprintf("Available repo specialists: %s (or run 'maldrek skills match')", strings.Join(repoDomains, ", "))
 	}
 
 	return fmt.Sprintf(
@@ -1574,7 +1578,7 @@ func validateSingleSubagentPrompt(
 	for _, p := range skillPaths {
 		slashed := filepath.ToSlash(p)
 		parent := path.Base(path.Dir(slashed))
-		if strings.HasPrefix(strings.ToLower(parent), "steward-") {
+		if isReservedStewardSkillName(parent) {
 			continue
 		}
 		filteredPaths = append(filteredPaths, p)
@@ -1732,7 +1736,7 @@ func resolveRequiredAllowOnce(
 			return nil, wrapHooksError(cerr, "unable to inspect allow-once token: %s", prescreens.RedactSecretsInText(cerr.Error()))
 		}
 		if res != nil && res.Consumed {
-			return allowGuardDecision(cfg.Mode, event, "allowed via single-use stewardkit hooks allow-once token", "", true), nil
+			return allowGuardDecision(cfg.Mode, event, "allowed via single-use maldrek hooks allow-once token", "", true), nil
 		}
 	}
 	if len(required) == 1 {
@@ -2062,7 +2066,7 @@ func checkPreToolUseSubagentSpawn(
 				}
 				reason := formatUnboundSubagentReason(subagentType, failHasSkillRef, failHasExisting, failHasCitation, repoDomains)
 				if bound.reservedStewardRef {
-					reason = "unbound delegated subagent spawn: bundled workflow skills (skills/steward-*/SKILL.md) cannot be used as specialist bindings; bind a matched specialist SKILL.md via 'stewardkit skills match'"
+					reason = "unbound delegated subagent spawn: bundled workflow skills (skills/maldrek-*/SKILL.md or skills/steward-*/SKILL.md) cannot be used as specialist bindings; bind a matched specialist SKILL.md via 'maldrek skills match'"
 				}
 				required = append(required, requiredAllowOnce{
 					action: sweepreceipt.AllowActionAll,
@@ -2073,7 +2077,7 @@ func checkPreToolUseSubagentSpawn(
 				required = append(required, requiredAllowOnce{
 					action: sweepreceipt.AllowActionAll,
 					rule:   "unbound_subagent_spawn",
-					reason: "unbound delegated subagent spawn: bundled workflow skills (skills/steward-*/SKILL.md) cannot be used as specialist bindings; bind a matched specialist SKILL.md via 'stewardkit skills match'",
+					reason: "unbound delegated subagent spawn: bundled workflow skills (skills/maldrek-*/SKILL.md or skills/steward-*/SKILL.md) cannot be used as specialist bindings; bind a matched specialist SKILL.md via 'maldrek skills match'",
 				})
 			} else if len(bound.loadedDomains) >= 2 {
 				required = append(required, requiredAllowOnce{
@@ -2088,7 +2092,7 @@ func checkPreToolUseSubagentSpawn(
 				required = append(required, requiredAllowOnce{
 					action: sweepreceipt.AllowActionAll,
 					rule:   "subagent_domain_mismatch",
-					reason: "subagent specialist binding resolved 0 valid specialist domains (reserved steward-* workflow skills or unresolved paths cannot satisfy specialist binding); bind a matched specialist SKILL.md",
+					reason: "subagent specialist binding resolved 0 valid specialist domains (reserved maldrek-*/steward-* workflow skills or unresolved paths cannot satisfy specialist binding); bind a matched specialist SKILL.md",
 				})
 			} else {
 				if typeMismatch, typeAdv := checkSubagentTypeCompatibility(u.types, bound.boundDomain, cfg); typeMismatch != nil {
@@ -2132,7 +2136,7 @@ func checkPreToolUseSubagentSpawn(
 			}
 			shortCircuit := false
 			if projectExplicitActive && bound.explicitReservedStewardRef {
-				recordProjectExplicit("subagent_domain_mismatch", "subagent domain mismatch blocked: bundled workflow skills (skills/steward-*/SKILL.md) cannot be used as specialist bindings; bind a matched specialist SKILL.md via 'stewardkit skills match'")
+				recordProjectExplicit("subagent_domain_mismatch", "subagent domain mismatch blocked: bundled workflow skills (skills/maldrek-*/SKILL.md or skills/steward-*/SKILL.md) cannot be used as specialist bindings; bind a matched specialist SKILL.md via 'maldrek skills match'")
 				shortCircuit = authMode == "enforce"
 			} else if projectExplicitActive && len(bound.loadedDomains) >= 2 {
 				recordProjectExplicit("subagent_domain_mismatch", fmt.Sprintf(
@@ -2419,7 +2423,7 @@ func checkStewardkitAgentAllowOnce(args []string, resolvedRoot string, cfg *conf
 					event,
 					"agent_allow_once_blocked",
 					fmt.Sprintf(
-						"running 'stewardkit hooks allow-once --action %s' inside an agent tool call is unconditionally forbidden (owner-terminal-only action); run '%s' directly in the owner's terminal",
+						"running 'maldrek hooks allow-once --action %s' inside an agent tool call is unconditionally forbidden (owner-terminal-only action); run '%s' directly in the owner's terminal",
 						prescreens.RedactSecretsInText(norm),
 						formatAllowOnceCmd(resolvedRoot, norm),
 					),
@@ -2433,7 +2437,7 @@ func checkStewardkitAgentAllowOnce(args []string, resolvedRoot string, cfg *conf
 		event,
 		"agent_allow_once_blocked",
 		fmt.Sprintf(
-			"running 'stewardkit hooks allow-once' inside an agent tool call is blocked by policy (hygiene.allow_agent_allow_once = false); run '%s' directly in the owner's terminal, or opt in via personal/local [stewardkit.hygiene].allow_agent_allow_once = true in ~/.config/stewardkit/config.toml or .stewardkit.local.toml",
+			"running 'maldrek hooks allow-once' inside an agent tool call is blocked by policy (hygiene.allow_agent_allow_once = false); run '%s' directly in the owner's terminal, or opt in via personal/local [maldrek.hygiene].allow_agent_allow_once = true in ~/.config/maldrek/config.toml or .maldrek.local.toml",
 			formatAllowOnceCmd(resolvedRoot, sweepreceipt.AllowActionAll),
 		),
 	)
@@ -2477,6 +2481,15 @@ func checkConfigAntiTamperTargets(
 	if strings.TrimSpace(userCfgRaw) != "" {
 		normUserCfg = canonForCompare(userCfgRaw)
 	}
+	legacyUserCfgRaw, _ := config.LegacyUserConfigPath(config.ResolveOptions{
+		HomeDir:  opts.HomeDir,
+		Env:      opts.Env,
+		Platform: opts.Platform,
+	})
+	normLegacyUserCfg := ""
+	if strings.TrimSpace(legacyUserCfgRaw) != "" {
+		normLegacyUserCfg = canonForCompare(legacyUserCfgRaw)
+	}
 
 	equalPath := func(a, b string) bool {
 		if a == "" || b == "" {
@@ -2517,30 +2530,33 @@ func checkConfigAntiTamperTargets(
 
 		if canonRoot != "" {
 			if rel, inside := containmentRelativePath(canonRoot, absTarget, opts.Platform); inside {
-				if pathMatchesProtectedEntry(rel, config.ConfigFilename, caseInsensitive, opts.Platform) {
+				if pathMatchesProtectedEntry(rel, config.ConfigFilename, caseInsensitive, opts.Platform) ||
+					pathMatchesProtectedEntry(rel, config.LegacyConfigFilename, caseInsensitive, opts.Platform) {
 					return denyGuardDecision(
 						mode,
 						event,
 						"git_hook_bypass",
-						`direct agent modification of shared repository config "`+config.ConfigFilename+`" is forbidden by StewardKit config anti-tamper policy`,
+						`direct agent modification of shared repository config "`+config.ConfigFilename+`" is forbidden by Maldrek config anti-tamper policy`,
 					)
 				}
-				if pathMatchesProtectedEntry(rel, config.LocalConfigFilename, caseInsensitive, opts.Platform) {
+				if pathMatchesProtectedEntry(rel, config.LocalConfigFilename, caseInsensitive, opts.Platform) ||
+					pathMatchesProtectedEntry(rel, config.LegacyLocalConfigFilename, caseInsensitive, opts.Platform) {
 					return denyGuardDecision(
 						mode,
 						event,
 						"git_hook_bypass",
-						`direct agent modification of personal/local config "`+config.LocalConfigFilename+`" is forbidden by StewardKit config anti-tamper policy`,
+						`direct agent modification of personal/local config "`+config.LocalConfigFilename+`" is forbidden by Maldrek config anti-tamper policy`,
 					)
 				}
 			}
 		}
-		if normUserCfg != "" && equalPath(absTarget, normUserCfg) {
+		if (normUserCfg != "" && equalPath(absTarget, normUserCfg)) ||
+			(normLegacyUserCfg != "" && equalPath(absTarget, normLegacyUserCfg)) {
 			return denyGuardDecision(
 				mode,
 				event,
 				"git_hook_bypass",
-				"direct agent modification of user-level StewardKit config.toml is forbidden by StewardKit anti-tamper policy",
+				"direct agent modification of user-level Maldrek config.toml is forbidden by Maldrek anti-tamper policy",
 			)
 		}
 	}
@@ -2629,12 +2645,7 @@ func checkEveryCommitPRReceiptWithAdvisory(
 	if !strings.EqualFold(strings.TrimSpace(cfg.Git.PushPolicy), "every-commit") {
 		return nil, ""
 	}
-	envBase := ""
-	if opts.Env != nil {
-		envBase = strings.TrimSpace(opts.Env["STEWARDKIT_BASE_REF"])
-	} else {
-		envBase = strings.TrimSpace(os.Getenv("STEWARDKIT_BASE_REF"))
-	}
+	envBase := strings.TrimSpace(lookupEnv(opts.Env, "MALDREK_BASE_REF"))
 	_, curBranch := resolveBranchPureFS(resolvedRoot)
 	wfBaseFallbackLoaded := false
 	wfBaseFallback := ""
@@ -2730,7 +2741,7 @@ func checkEveryCommitPRReceiptWithAdvisory(
 				action: sweepreceipt.AllowActionGitMutate,
 				rule:   "sweep_receipt_unverified",
 				reason: fmt.Sprintf(
-					"PR delivery blocked under git.push_policy=\"every-commit\": %s; complete a clean review sweep ('stewardkit sweep-prep' + 'stewardkit sweep-stamp') or grant a single-use exception via '%s'",
+					"PR delivery blocked under git.push_policy=\"every-commit\": %s; complete a clean review sweep ('maldrek sweep-prep' + 'maldrek sweep-stamp') or grant a single-use exception via '%s'",
 					sweepDetail,
 					formatAllowOnceCmd(resolvedRoot, sweepreceipt.AllowActionGitMutate),
 				),
@@ -3083,7 +3094,7 @@ func evaluateArchitectSpecBlockOrAdvisoryWithScope(
 				action: sweepreceipt.AllowActionArchitectSpec,
 				rule:   "architect_spec_missing",
 				reason: fmt.Sprintf(
-					"Architect Spec gate blocked on branch %q: unable to inspect external Architect Spec store (%s); repair the store, run 'stewardkit spec save --file <scratchpad>', or grant a single-use exception via '%s'",
+					"Architect Spec gate blocked on branch %q: unable to inspect external Architect Spec store (%s); repair the store, run 'maldrek spec save --file <scratchpad>', or grant a single-use exception via '%s'",
 					safeBranch,
 					safeErr,
 					formatAllowOnceCmd(resolvedRoot, sweepreceipt.AllowActionArchitectSpec),
@@ -3107,7 +3118,7 @@ func evaluateArchitectSpecBlockOrAdvisoryWithScope(
 			action: sweepreceipt.AllowActionArchitectSpec,
 			rule:   "architect_spec_missing",
 			reason: fmt.Sprintf(
-				"Architect Spec required on branch %q before delegating this change%s; engage architect and run 'stewardkit spec save --file <scratchpad>' first, or grant a single-use exception via '%s'",
+				"Architect Spec required on branch %q before delegating this change%s; engage architect and run 'maldrek spec save --file <scratchpad>' first, or grant a single-use exception via '%s'",
 				safeBranch,
 				triggerDetail,
 				formatAllowOnceCmd(resolvedRoot, sweepreceipt.AllowActionArchitectSpec),
@@ -3118,13 +3129,13 @@ func evaluateArchitectSpecBlockOrAdvisoryWithScope(
 		return nil, ""
 	}
 	return nil, fmt.Sprintf(
-		"Architect Spec advisory: no Architect Spec is registered on branch %q; for multi-file/feature work, run 'stewardkit spec save --file <scratchpad>' first (ignore for trivial 1-file fixes).",
+		"Architect Spec advisory: no Architect Spec is registered on branch %q; for multi-file/feature work, run 'maldrek spec save --file <scratchpad>' first (ignore for trivial 1-file fixes).",
 		safeBranch,
 	)
 }
 
 func isMutatingStewardkitUserConfigSetTier(sc parsedShellCmd) bool {
-	if sc.bin != "stewardkit" {
+	if !isMaldrekBin(sc.bin) {
 		return false
 	}
 	parsed := parseStewardkitCommand(sc.rawArgs)

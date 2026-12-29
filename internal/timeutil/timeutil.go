@@ -1,5 +1,5 @@
 // Package timeutil provides cross-platform IANA timezone validation and
-// configured timestamp formatting matching StewardKit's [stewardkit.docs] contract.
+// configured timestamp formatting matching Maldrek's [maldrek.docs] contract.
 package timeutil
 
 import (
@@ -12,10 +12,10 @@ import (
 	"time"
 	_ "time/tzdata" // Embed IANA timezone database for Windows and minimal containers.
 
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
-// ValidClockFormats lists the supported values for [stewardkit.docs].clock_format.
+// ValidClockFormats lists the supported values for [maldrek.docs].clock_format.
 var ValidClockFormats = []string{"12h", "24h"}
 
 var (
@@ -141,7 +141,7 @@ func ResolveTimezone(tzName string) (string, error) {
 	return resolved, err
 }
 
-// FormatTimestamp formats t per [stewardkit.docs].timezone and clock_format ("12h" or "24h").
+// FormatTimestamp formats t per [maldrek.docs].timezone and clock_format ("12h" or "24h").
 func FormatTimestamp(t time.Time, tzName, clockFormat string) (string, error) {
 	if clockFormat != "12h" && clockFormat != "24h" {
 		return "", fmt.Errorf("invalid clock_format %q: expected one of 12h, 24h", prescreens.RedactSecretsInText(clockFormat))

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"unicode/utf16"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/markers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/markers"
 )
 
 var (
@@ -19,12 +19,12 @@ var (
 	applyToLineRE      = regexp.MustCompile(`(?m)^(applyTo\s*:)[^\r\n]*(\r?)$`)
 )
 
-const rulesBlockTemplate = "## Workflow Contract (`stewardkit`)\n\n" +
-	"Read `.stewardkit.toml` (`profile`, keys below); `.stewardkit.local.toml` = local. Light preset trims review/findings/nits. Unmanaged -> `AGENTS.md`; link rest.\n\n" +
-	"- **Hard Bans (all turns, Turn 0 & post-compaction):** 1. With subagents, lead NEVER edits repo files (incl. `docs.findings`) or mutates git/PRs—delegate (state exceptions first). 2. NEVER push any post-sweep code/test edit without a fresh re-sweep. 3. ALWAYS run independent triage (distinct/hat; `workflow.independent_triage`) + pre-commit fix-verification triage (Round 2+). 4. Re-read `steward-orchestrate` + `steward-sweep` + active `coordinator` `SKILL.md` (repo/cache; re-cite `Loaded skill:`) + fresh `model_routing`/`tier_map` on Turn 0 (incl. existing branches), new branch, & compaction. 5. Whole-class sweep: enumerate all sibling sinks (`--siblings-checked`; fail-closed on partial fix).\n" +
-	"- **Specialists (`orchestration_mode`; `skills_mode` global, never copy):** Order: repo > installed (`>= specialists.min_match_score`) > cache > tailor (`specialists.tailor_missing`; `skills tailor-brief`->Author->`skills validate`->`[tailored]`; `specialists.storage`, Global=cache; no repo-skill edits in sweeps; `invalid_repo_skill` pauses). Off+unmatched: warn/pause (`require_specialist_skills`; `recommended_specialist_catalog`). Honor `specialists.model_routing`/`coordinator_model_routing` + `tier_map` floors; coordinator pause-and-verify (`specialists.coordinator_ack_pause`) & report launched worker model/effort in chat. Architect-first (`specialists.architect_handoff`, `stewardkit spec`). No subagents: hats + clean-diff review.\n" +
-	"- **Branches & sweep:** Feature branch only (not `git.default_branch`). Diff + surface; full-repo = baseline. Auto `steward-simplify` (`simplify.auto_sweep`; `--scope`/`--baseline` opt-in); `verifier` (`bar.verifier_audit_mode`, repo-read-only) & `release-manager` (`bar.release_audit_mode`). Clean sweep -> deliver (`git.delivery_mode`/`git.merge_strategy`); merge after CI.\n" +
-	"- **Intent & Bar:** `docs.intent` = truth (`steward-init`); gaps = findings; sync `docs.how_it_works`/README same turn. Time: `docs.timezone` + `docs.clock_format`. **Findings only:** bugs, bad alerts, safety bypasses, wrong docs, doc-reading tests (`tests.check_doc_readers`), `docs.tests` parity (`bar.require_tests_doc_parity`: 1:1 + `### <file>`, `stewardkit check-tests`), avoidable manual steps. Nits (`docs.nits_dir`) -> `<category>.md` (exempt). `bar.real_cases_only`: real case in `docs.tests`/comment; drop hypotheticals, never guards.\n" +
+const rulesBlockTemplate = "## Workflow Contract (`maldrek`)\n\n" +
+	"Read `.maldrek.toml` (`profile`, keys below); `.maldrek.local.toml` = local. Light preset trims review/findings/nits. Unmanaged -> `AGENTS.md`; link rest.\n\n" +
+	"- **Hard Bans (all turns, Turn 0 & post-compaction):** 1. With subagents, lead NEVER edits repo files (incl. `docs.findings`) or mutates git/PRs—delegate (state exceptions first). 2. NEVER push any post-sweep code/test edit without a fresh re-sweep. 3. ALWAYS run independent triage (distinct/hat; `workflow.independent_triage`) + pre-commit fix-verification triage (Round 2+). 4. Re-read `maldrek-orchestrate` + `maldrek-sweep` + active `coordinator` `SKILL.md` (repo/cache; re-cite `Loaded skill:`) + fresh `model_routing`/`tier_map` on Turn 0 (incl. existing branches), new branch, & compaction. 5. Whole-class sweep: enumerate all sibling sinks (`--siblings-checked`; fail-closed on partial fix).\n" +
+	"- **Specialists (`orchestration_mode`; `skills_mode` global, never copy):** Order: repo > installed (`>= specialists.min_match_score`) > cache > tailor (`specialists.tailor_missing`; `skills tailor-brief`->Author->`skills validate`->`[tailored]`; `specialists.storage`, Global=cache; no repo-skill edits in sweeps; `invalid_repo_skill` pauses). Off+unmatched: warn/pause (`require_specialist_skills`; `recommended_specialist_catalog`). Honor `specialists.model_routing`/`coordinator_model_routing` + `tier_map` floors; coordinator pause-and-verify (`specialists.coordinator_ack_pause`) & report launched worker model/effort in chat. Architect-first (`specialists.architect_handoff`, `maldrek spec`). No subagents: hats + clean-diff review.\n" +
+	"- **Branches & sweep:** Feature branch only (not `git.default_branch`). Diff + surface; full-repo = baseline. Auto `maldrek-simplify` (`simplify.auto_sweep`; `--scope`/`--baseline` opt-in); `verifier` (`bar.verifier_audit_mode`, repo-read-only) & `release-manager` (`bar.release_audit_mode`). Clean sweep -> deliver (`git.delivery_mode`/`git.merge_strategy`); merge after CI.\n" +
+	"- **Intent & Bar:** `docs.intent` = truth (`maldrek-init`); gaps = findings; sync `docs.how_it_works`/README same turn. Time: `docs.timezone` + `docs.clock_format`. **Findings only:** bugs, bad alerts, safety bypasses, wrong docs, doc-reading tests (`tests.check_doc_readers`), `docs.tests` parity (`bar.require_tests_doc_parity`: 1:1 + `### <file>`, `maldrek check-tests`), avoidable manual steps. Nits (`docs.nits_dir`) -> `<category>.md` (exempt). `bar.real_cases_only`: real case in `docs.tests`/comment; drop hypotheticals, never guards.\n" +
 	"- **Reviews & fixes:** Reviewers: read-only (no shell; `verifier` repo-read-only); freeze edits. Pass `git diff --stat` + `<default_branch>..HEAD` + greps; no `.git/`/git/grep. Pin failure classes in `tests.roots` (`tests.ignore_globs`). Re-reviews: fresh + prior report. Same-spot: both test sets, `docs.how_it_works`.\n" +
 	"- **Tests & hygiene:** `bar.no_test_figures_in_docs`: no figures in `.md`. `docs.findings` logs sweeps; `bar.exempt_review_files` exempt; keep `Dropped`+reason; zero-code/test skips re-sweep. Honor `hygiene.allow_overnight_loops`; pause on non-convergence or >`hygiene.max_followups_before_checkin`. Never narrow rules, edit `bar.protected_files` unapproved, or weaken guards. Disk: `hygiene.min_free_disk_gb` at `hygiene.disk_check_path`; `--basetemp`, clean temps. No force-push or staging `git.blocked_staged_globs`."
 
@@ -68,12 +68,12 @@ func jsonQuoteASCII(s string) string {
 }
 
 // RenderCopilotFrontmatter renders YAML frontmatter for
-// `.github/instructions/stewardkit.instructions.md`.
+// `.github/instructions/maldrek.instructions.md`.
 func RenderCopilotFrontmatter(applyTo string) string {
 	escaped := jsonQuoteASCII(applyTo)
 	return "---\n" +
 		"applyTo: " + escaped + "\n" +
-		"description: \"Project workflow rules managed by stewardkit (specialists, branch-and-sweep, intent-first bar, test parity).\"\n" +
+		"description: \"Project workflow rules managed by maldrek (specialists, branch-and-sweep, intent-first bar, test parity).\"\n" +
 		"---"
 }
 
@@ -134,7 +134,7 @@ func SyncCopilotFrontmatter(existing, applyTo string) string {
 
 // RenderRulesBlock renders the concise, harness-agnostic workflow contract (< 3.5 KB).
 //
-// All configurable settings point generically to `.stewardkit.toml` rather than
+// All configurable settings point generically to `.maldrek.toml` rather than
 // baking concrete configured values into synced rule files.
 func RenderRulesBlock(cfg *config.Config) string {
 	_ = cfg
@@ -161,7 +161,7 @@ func RenderTargetContent(target harnesses.RepoTarget, existing string, cfg *conf
 }
 
 // RenderIntentScaffold renders the starter scaffold for the configured intent doc
-// (`[stewardkit.docs].intent`).
+// (`[maldrek.docs].intent`).
 func RenderIntentScaffold() string {
 	return "# Project Intent\n\n" +
 		"Record owner-confirmed decisions about what this application must do and why.\n" +
@@ -173,11 +173,11 @@ func RenderIntentScaffold() string {
 }
 
 // RenderHowItWorksScaffold renders the starter scaffold for the configured
-// architecture/decisions doc (`[stewardkit.docs].how_it_works`).
+// architecture/decisions doc (`[maldrek.docs].how_it_works`).
 func RenderHowItWorksScaffold() string {
 	return "# How It Works\n\n" +
 		"Record architecture, runtime behavior, and consolidated design decisions here.\n" +
-		"Keep one current entry per decision aligned with `[stewardkit.docs].intent` in `.stewardkit.toml`.\n\n" +
+		"Keep one current entry per decision aligned with `[maldrek.docs].intent` in `.maldrek.toml`.\n\n" +
 		"## Architecture\n\n" +
 		"- Describe the core components and data flow.\n\n" +
 		"## Same-spot choices\n\n" +
@@ -185,31 +185,31 @@ func RenderHowItWorksScaffold() string {
 }
 
 // RenderTestsScaffold renders the starter scaffold for the configured tests doc
-// (`[stewardkit.docs].tests`).
+// (`[maldrek.docs].tests`).
 func RenderTestsScaffold(cfg *config.Config) string {
 	_ = cfg
 	return "# Tests\n\n" +
-		"Every test under `[stewardkit.tests].roots` (configured in `.stewardkit.toml`), " +
+		"Every test under `[maldrek.tests].roots` (configured in `.maldrek.toml`), " +
 		"with the application behavior it protects, grouped by category and `### <relative/path>` heading.\n" +
 		"Update this file in the same change whenever a test is added, renamed, or removed.\n" +
-		"When `[stewardkit.bar].no_test_figures_in_docs` is `true`, keep concrete test figures inside unit tests—never in Markdown.\n\n" +
+		"When `[maldrek.bar].no_test_figures_in_docs` is `true`, keep concrete test figures inside unit tests—never in Markdown.\n\n" +
 		"## 1 Core Behavior\n\n" +
 		"<!-- Add `### <test_root>/example_test.<ext>` sections and `- test_name: Behavior protected.` bullets here. -->\n"
 }
 
 // RenderFindingsScaffold renders the starter scaffold for the configured
-// findings doc (`[stewardkit.docs].findings`).
+// findings doc (`[maldrek.docs].findings`).
 func RenderFindingsScaffold(cfg *config.Config) string {
 	_ = cfg
 	return "# Findings & Sweep Log\n\n" +
 		"Tracks the active branch's review rounds, kept findings, and follow-ups.\n" +
-		"Exempt from reviewer findings per `[stewardkit.bar].exempt_review_files` in `.stewardkit.toml`. " +
+		"Exempt from reviewer findings per `[maldrek.bar].exempt_review_files` in `.maldrek.toml`. " +
 		"Never delete dropped findings—mark them `Dropped` with the reason.\n" +
-		"Format timestamps per `[stewardkit.docs].timezone` and `[stewardkit.docs].clock_format`.\n\n" +
+		"Format timestamps per `[maldrek.docs].timezone` and `[maldrek.docs].clock_format`.\n\n" +
 		"## Current Branch\n\n" +
 		"| Branch | Status | Notes |\n" +
 		"| --- | --- | --- |\n" +
-		"| `<active-branch>` | Clean | Initialized with `stewardkit` (default branch in `[stewardkit.git].default_branch`) |\n\n" +
+		"| `<active-branch>` | Clean | Initialized with `maldrek` (default branch in `[maldrek.git].default_branch`) |\n\n" +
 		"## Kept Findings\n\n" +
 		"| ID | Status | Summary |\n" +
 		"| --- | --- | --- |\n" +
@@ -217,25 +217,25 @@ func RenderFindingsScaffold(cfg *config.Config) string {
 }
 
 // RenderFindingsDirReadme renders the starter README scaffold for a per-branch
-// findings directory (`[stewardkit.docs].findings`).
+// findings directory (`[maldrek.docs].findings`).
 func RenderFindingsDirReadme(cfg *config.Config) string {
 	_ = cfg
 	return "# Per-Branch Findings & Sweep Logs\n\n" +
 		"To avoid merge conflicts across concurrent feature branches, keep one Markdown file per active branch " +
-		"in this directory (`[stewardkit.docs].findings` in `.stewardkit.toml`) named `<branch-slug>.md` " +
+		"in this directory (`[maldrek.docs].findings` in `.maldrek.toml`) named `<branch-slug>.md` " +
 		"(for example, `feat-billing-retries.md`).\n\n" +
-		"- Exempt from reviewer findings per `[stewardkit.bar].exempt_review_files` in `.stewardkit.toml`.\n" +
+		"- Exempt from reviewer findings per `[maldrek.bar].exempt_review_files` in `.maldrek.toml`.\n" +
 		"- Record each review round, kept findings, `Dropped` findings with reasons (never delete dropped items), " +
 		"and follow-ups in the active branch file.\n" +
-		"- Format timestamps per `[stewardkit.docs].timezone` and `[stewardkit.docs].clock_format`.\n" +
-		"- Delete or archive the branch file once the branch merges onto `[stewardkit.git].default_branch`.\n\n" +
+		"- Format timestamps per `[maldrek.docs].timezone` and `[maldrek.docs].clock_format`.\n" +
+		"- Delete or archive the branch file once the branch merges onto `[maldrek.git].default_branch`.\n\n" +
 		"## Per-Branch Template\n\n" +
 		"Copy into `<branch-slug>.md` when starting a sweep:\n\n" +
 		"```markdown\n" +
 		"# Sweep Log: `<branch-name>`\n\n" +
 		"| Branch | Status | Notes |\n" +
 		"| --- | --- | --- |\n" +
-		"| `<branch-name>` | In progress | Target: `[stewardkit.git].default_branch` |\n\n" +
+		"| `<branch-name>` | In progress | Target: `[maldrek.git].default_branch` |\n\n" +
 		"## Kept Findings\n\n" +
 		"| ID | Status | Summary |\n" +
 		"| --- | --- | --- |\n" +
@@ -250,13 +250,13 @@ func RenderFindingsDirReadme(cfg *config.Config) string {
 }
 
 // ScaffoldNitsReadme renders the starter README scaffold for
-// `[stewardkit.docs].nits_dir`/README.md.
+// `[maldrek.docs].nits_dir`/README.md.
 func ScaffoldNitsReadme(cfg *config.Config) string {
 	_ = cfg
 	return "# Categorized Nits\n\n" +
 		"Items outside **The Bar** are **not** findings and are never fixed or built for by default.\n" +
-		"This folder (`[stewardkit.docs].nits_dir` in `.stewardkit.toml`) is exempt from review sweeps " +
-		"via `[stewardkit.bar].exempt_review_files`, never blocks merges, and is cleaned up strictly on the owner's schedule.\n\n" +
+		"This folder (`[maldrek.docs].nits_dir` in `.maldrek.toml`) is exempt from review sweeps " +
+		"via `[maldrek.bar].exempt_review_files`, never blocks merges, and is cleaned up strictly on the owner's schedule.\n\n" +
 		"## Categories\n\n" +
 		"Keep one Markdown file per category in this folder (never one giant `nits.md`), for example:\n\n" +
 		"- `style.md` — formatting, naming, and stylistic nits\n" +
@@ -267,11 +267,11 @@ func ScaffoldNitsReadme(cfg *config.Config) string {
 		"## Entry Format\n\n" +
 		"| Status | Issue | Location | Note |\n" +
 		"| --- | --- | --- | --- |\n" +
-		"| `Open` | | `path/to/file` | Concise description (respect `[stewardkit.bar].no_test_figures_in_docs`) |\n\n" +
+		"| `Open` | | `path/to/file` | Concise description (respect `[maldrek.bar].no_test_figures_in_docs`) |\n\n" +
 		"The `Issue` column is optional (3-column `| Status | Location | Note |` tables are also supported and " +
 		"automatically upgraded when GitHub issue links are written back).\n\n" +
 		"Allowed statuses: `Open`, `Resolved` / `Done`, `Closed (by design)` / `Wontfix`.\n\n" +
 		"## Maintenance\n\n" +
-		"- **Archive resolved/closed nits:** Run `stewardkit nits archive` to move resolved and closed rows into " +
+		"- **Archive resolved/closed nits:** Run `maldrek nits archive` to move resolved and closed rows into " +
 		"`archive/<category>.md` while keeping active files compact.\n"
 }

@@ -8,13 +8,13 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/simplify"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
-	"github.com/mitchell-abbott/stewardkit/internal/sweepprep"
-	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/simplify"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepprep"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 )
 
 // ExitCodePauseRequired is returned by `skills match --from-diff` and
@@ -720,7 +720,7 @@ func (a *App) newSweepPrepCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&simplifyMode, "simplify", false, "Run Tier 2 deterministic simplification & deduplication analysis and route refactoring/triage specialists.")
 	cmd.Flags().StringArrayVar(&scopePaths, "scope", nil, "Repository-relative file or directory path to analyze for simplification (requires --simplify; repeatable; cannot combine with --baseline).")
 	cmd.Flags().IntVar(&maxBytesFlag, "max-bytes", 0, "Maximum byte budget per baseline chunk or diff review lane (default: 100000 for --baseline; derived from context window for diff sweeps).")
-	cmd.Flags().IntVar(&contextTokensFlag, "context-tokens", 0, "Context window token budget for diff-sweep multi-lane partitioning (overrides STEWARDKIT_CONTEXT_TOKENS and workflow.context_window_tokens).")
+	cmd.Flags().IntVar(&contextTokensFlag, "context-tokens", 0, "Context window token budget for diff-sweep multi-lane partitioning (overrides MALDREK_CONTEXT_TOKENS and workflow.context_window_tokens).")
 	cmd.Flags().StringVar(&prevSHAFlag, "prev-sha", "", "Previous checkpoint commit ref to compute an incremental fix diff (<prev-sha>..HEAD).")
 	cmd.Flags().BoolVar(&allowProtected, "allow-protected", false, "Downgrade modified bar.protected_files and bar.blocked_new_globs violations from FAIL to WARN after explicit owner approval.")
 	cmd.Flags().BoolVar(&allowDirty, "allow-dirty", false, "Downgrade dirty working_tree from FAIL to WARN for preview bundles (never bypasses --freeze).")
@@ -729,8 +729,8 @@ func (a *App) newSweepPrepCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&noAutoRefs, "no-auto-refs", false, "Disable automatic changed-symbol reference lookups in the handoff bundle.")
 	cmd.Flags().BoolVar(&noSkills, "no-skills", false, "Skip embedded specialist skill routing in the handoff bundle.")
 	cmd.Flags().BoolVar(&noPrescreens, "no-prescreens", false, "Skip static pre-screens (secret_scan, python_compat, perf_prescreen, dedup_prescreen).")
-	cmd.Flags().BoolVar(&runTests, "run-tests", false, "Opt-in execution of configured [stewardkit.tests].command (or --test-cmd) and capture output.")
-	cmd.Flags().StringVar(&testCmdFlag, "test-cmd", "", "Explicit test command to run when --run-tests is set (overrides [stewardkit.tests].command).")
+	cmd.Flags().BoolVar(&runTests, "run-tests", false, "Opt-in execution of configured [maldrek.tests].command (or --test-cmd) and capture output.")
+	cmd.Flags().StringVar(&testCmdFlag, "test-cmd", "", "Explicit test command to run when --run-tests is set (overrides [maldrek.tests].command).")
 	cmd.Flags().IntVar(&testTimeout, "test-timeout", 300, "Timeout in seconds for --run-tests execution (default: 300).")
 	cmd.Flags().StringVar(&outFlag, "out", "", "Write the frozen review handoff bundle Markdown to this file path.")
 	cmd.Flags().BoolVar(&skipChecks, "skip-checks", false, "Skip standard pre-sweep checks (disk space, repo sync, tests parity, git hygiene, Bar gates, working tree, branch target).")
@@ -743,7 +743,7 @@ func (a *App) newSweepPrepCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&sameSpotConflict, "same-spot-conflict", false, "Signal that multiple review passes or findings conflict on the same code spot, escalating coordinator model tier.")
 	cmd.Flags().StringVar(&archSpecFlag, "arch-spec", "", "Explicit Architect Spec Markdown path to attach to the review bundle (mutually exclusive with --no-arch-spec).")
 	cmd.Flags().BoolVar(&noArchSpec, "no-arch-spec", false, "Skip attaching the active branch's Architect Spec to the review bundle (mutually exclusive with --arch-spec).")
-	cmd.Flags().StringArrayVar(&harnessFlags, "harness", nil, fmt.Sprintf("Filter rendered tier_map and installed-skill discovery to specific harness ID(s) (%s; repeatable or comma-separated; falls back to STEWARDKIT_HARNESS).", strings.Join(config.ValidHarnesses, ", ")))
+	cmd.Flags().StringArrayVar(&harnessFlags, "harness", nil, fmt.Sprintf("Filter rendered tier_map and installed-skill discovery to specific harness ID(s) (%s; repeatable or comma-separated; falls back to MALDREK_HARNESS).", strings.Join(config.ValidHarnesses, ", ")))
 	cmd.Flags().StringVar(&cacheDirFlag, "cache-dir", "", "Override tailored-specialist cache root directory.")
 	common.bind(cmd.Flags(), "Output sweep-prep summary as JSON.")
 	return cmd

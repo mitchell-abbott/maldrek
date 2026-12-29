@@ -602,7 +602,7 @@ func ExtractInlineCodeSpans(markdown string) []string {
 // outside fenced code blocks, 4-space indented code blocks, and inline code
 // spans using goldmark's GFM block AST (*ast.HTMLBlock, AllCodeLineMask) and
 // inline AST (*ast.CodeSpan + *ast.RawHTML). Fenced/indented code blocks and
-// inline code spans (such as “ `<!-- stewardkit:start` “) are preserved
+// inline code spans (such as “ `<!-- maldrek:start` “) are preserved
 // verbatim.
 func StripHTMLCommentsOutsideCode(markdown string) string {
 	if markdown == "" || !strings.Contains(markdown, "<!--") {

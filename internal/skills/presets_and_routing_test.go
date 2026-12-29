@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 )
 
 func TestCanonicalBlueprintsExactTableAndCraftMethodologies(t *testing.T) {
@@ -110,11 +110,11 @@ func TestCanonicalBlueprintsExactTableAndCraftMethodologies(t *testing.T) {
 		need   []string
 	}{
 		{"researcher", []string{"`how`", "`why`", "file:line", "feeding `architect`"}},
-		{"architect", []string{"`statechart`", "Forbidden/Impossible Transitions", "Recovery/Idempotency", "## Component & File Map", "## Interface & Invariant Contracts", "## Statechart & Failure Modes", "## Sibling-Sink Inventory", "## Hard-Blocker & Trust-Boundary Check", "## Work Slices & Test Matrix", "stewardkit spec save", "api-design", "database", "ux-designer", "security-audit", "compliance-privacy"}},
+		{"architect", []string{"`statechart`", "Forbidden/Impossible Transitions", "Recovery/Idempotency", "## Component & File Map", "## Interface & Invariant Contracts", "## Statechart & Failure Modes", "## Sibling-Sink Inventory", "## Hard-Blocker & Trust-Boundary Check", "## Work Slices & Test Matrix", "maldrek spec save", "api-design", "database", "ux-designer", "security-audit", "compliance-privacy"}},
 		{"business-analyst", []string{"`statechart`", "Forbidden/Impossible Transitions"}},
 		{"verifier", []string{"proof-by-run", "interrogate", "--basetemp"}},
 		{"triage", []string{"interrogate", "code-path trace"}},
-		{"coordinator", []string{"intent-to-playbook", "`reflect`", "Are we patching symptoms", "coordinator model/effort self-recommendation", "report the launched worker's specialist domain/role", "Researcher → Architect → Unified Conditional Owner Sign-Off Gate → Coders", "stewardkit spec {save,validate,show,clear}", "Coder Spec-Deviation Escalation"}},
+		{"coordinator", []string{"intent-to-playbook", "`reflect`", "Are we patching symptoms", "coordinator model/effort self-recommendation", "report the launched worker's specialist domain/role", "Researcher → Architect → Unified Conditional Owner Sign-Off Gate → Coders", "maldrek spec {save,validate,show,clear}", "Coder Spec-Deviation Escalation"}},
 		{"systems-cli", []string{"flagship / medium", "Coder Spec-Deviation Escalation Rule", "`v2`"}},
 		{"ai-ml", []string{"flagship / medium", "Coder Spec-Deviation Escalation Rule", "`v2`"}},
 		{"debugger", []string{"`reflect`", "Are we patching symptoms"}},
@@ -181,7 +181,7 @@ func TestCanonicalBlueprintsExactTableAndCraftMethodologies(t *testing.T) {
 		RepoCacheID: "abc123",
 		Languages:   []string{"Go"},
 		Fingerprint: TailorFingerprint{
-			StewardKitVersion: "2.1.0",
+			MaldrekVersion:    "2.1.0",
 			StackManifestHash: strings.Repeat("a", 64),
 			RulesHash:         strings.Repeat("b", 64),
 		},
@@ -540,7 +540,7 @@ func TestSpecialistAuthorBootstrapAndCoordinatorRecommendation(t *testing.T) {
 		// 2. B3: ListBlueprints emits customized recommended_model_tier/effort from bound repo skill.
 		repo := t.TempDir()
 		home := t.TempDir()
-		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n\n[stewardkit.specialists]\nstorage = \"repo\"\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[maldrek]\nschema_version = 1\nprofile = \"strict\"\n\n[maldrek.specialists]\nstorage = \"repo\"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/test\n\ngo 1.26.0\n"), 0o644); err != nil {
@@ -560,9 +560,9 @@ func TestSpecialistAuthorBootstrapAndCoordinatorRecommendation(t *testing.T) {
 		backendSkill := makeRealisticUnslopSkill(
 			"backend", "flagship", "high", "go.mod",
 			"Honor Hard Blockers.", "Validate all boundaries.",
-			pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, genAt,
+			pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, genAt,
 		)
-		backendDir := filepath.Join(repo, ".stewardkit", "specialists", "backend")
+		backendDir := filepath.Join(repo, ".maldrek", "specialists", "backend")
 		if err := os.MkdirAll(backendDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -661,12 +661,12 @@ func makeRealisticUnslopSkill(domain, tier, effort, stackRef, hardBlockerLine, e
 		tierLines += "recommended_effort: " + effort + "\n"
 	}
 	return "---\n" +
-		"name: stewardkit-tailored-" + domain + "\n" +
+		"name: maldrek-tailored-" + domain + "\n" +
 		"description: \"Repo-tailored " + domain + " specialist with concise verifiable guardrails\"\n" +
 		"tailored: true\n" +
 		"domain: " + domain + "\n" +
 		tierLines +
-		"stewardkit_version: " + quoteYAMLString(ver) + "\n" +
+		"maldrek_version: " + quoteYAMLString(ver) + "\n" +
 		"stack_manifest_hash: " + quoteYAMLString(stackHash) + "\n" +
 		"rules_hash: " + quoteYAMLString(rulesHash) + "\n" +
 		"generated_at: " + quoteYAMLString(genAt) + "\n" +
@@ -703,7 +703,7 @@ func TestGateADEValidationFloorsHardBlockersReadOnlyAndRealisticUnslopSkills(t *
 	// 1. Realistic terse-dense `unslop` outputs across coordinator, specialist-author, verifier,
 	// and DomainKindSDLC roles pass Gates A-E cleanly on both Go and pre-code (policy-only) repos.
 	preCodePkt := &RepoContextPacket{
-		Fingerprint: TailorFingerprint{StewardKitVersion: "2.1.0", StackManifestHash: "none", RulesHash: h2},
+		Fingerprint: TailorFingerprint{MaldrekVersion: "2.1.0", StackManifestHash: "none", RulesHash: h2},
 		Policy: RepoPolicyCues{
 			Mode:                config.ModeProject,
 			Profile:             "strict",
@@ -842,7 +842,7 @@ func TestGateADEValidationFloorsHardBlockersReadOnlyAndRealisticUnslopSkills(t *
 	// 6. PromoteTailoredSkill preserves tier/effort losslessly and fails closed on below-floor skills.
 	promoRepo, promoCfg, promoPkt := setupStage4GoRepoFixture(t, string(TailoredStorageRepo))
 	cacheDir := t.TempDir()
-	goodSec := makeRealisticUnslopSkill("security-audit", "frontier", "xhigh", "go.mod", "Honor all repo invariants.", "Audit trust boundaries strictly.", promoPkt.Fingerprint.StewardKitVersion, promoPkt.Fingerprint.StackManifestHash, promoPkt.Fingerprint.RulesHash, genAt)
+	goodSec := makeRealisticUnslopSkill("security-audit", "frontier", "xhigh", "go.mod", "Honor all repo invariants.", "Audit trust boundaries strictly.", promoPkt.Fingerprint.MaldrekVersion, promoPkt.Fingerprint.StackManifestHash, promoPkt.Fingerprint.RulesHash, genAt)
 	if _, err := WriteTailoredSkill(TailorStoreOptions{RepoRoot: promoRepo, Config: promoCfg, StorageOverride: string(TailoredStorageCache), CacheDirOverride: cacheDir}, "security-audit", goodSec); err != nil {
 		t.Fatalf("WriteTailoredSkill(good): %v", err)
 	}
@@ -863,7 +863,7 @@ func TestGateADEValidationFloorsHardBlockersReadOnlyAndRealisticUnslopSkills(t *
 		t.Errorf("PromoteTailoredSkill did not preserve tier/effort losslessly: %+v", promotedFM)
 	}
 
-	badSec := makeRealisticUnslopSkill("security-audit", "lightweight", "low", "go.mod", "Honor all repo invariants.", "Audit trust boundaries strictly.", promoPkt.Fingerprint.StewardKitVersion, promoPkt.Fingerprint.StackManifestHash, promoPkt.Fingerprint.RulesHash, genAt)
+	badSec := makeRealisticUnslopSkill("security-audit", "lightweight", "low", "go.mod", "Honor all repo invariants.", "Audit trust boundaries strictly.", promoPkt.Fingerprint.MaldrekVersion, promoPkt.Fingerprint.StackManifestHash, promoPkt.Fingerprint.RulesHash, genAt)
 	if _, err := WriteTailoredSkill(TailorStoreOptions{RepoRoot: promoRepo, Config: promoCfg, StorageOverride: string(TailoredStorageCache), CacheDirOverride: cacheDir}, "security-audit", badSec); err != nil {
 		t.Fatalf("WriteTailoredSkill(bad): %v", err)
 	}
@@ -910,7 +910,7 @@ func TestSyncMetadataBackfillsTierEffortPreservingGeneratedAtAndCustomValues(t *
 
 	// Verify legacy `backend` was NOT deleted/renamed, got blueprint defaults inserted,
 	// preserved CRLF, comment, generated_at, and Markdown body byte-for-byte.
-	backendPath := filepath.Join(repo, ".stewardkit", "specialists", "backend", "SKILL.md")
+	backendPath := filepath.Join(repo, ".maldrek", "specialists", "backend", "SKILL.md")
 	gotBackendRaw, err := os.ReadFile(backendPath)
 	if err != nil {
 		t.Fatalf("legacy backend specialist missing: %v", err)
@@ -935,7 +935,7 @@ func TestSyncMetadataBackfillsTierEffortPreservingGeneratedAtAndCustomValues(t *
 	}
 
 	// Verify repo-customized `code-review` preserved `frontier / xhigh` verbatim.
-	crBytes, err := os.ReadFile(filepath.Join(repo, ".stewardkit", "specialists", "code-review", "SKILL.md"))
+	crBytes, err := os.ReadFile(filepath.Join(repo, ".maldrek", "specialists", "code-review", "SKILL.md"))
 	if err != nil {
 		t.Fatalf("read code-review: %v", err)
 	}
@@ -943,7 +943,7 @@ func TestSyncMetadataBackfillsTierEffortPreservingGeneratedAtAndCustomValues(t *
 	if crFM["recommended_model_tier"] != "frontier" || crFM["recommended_effort"] != "xhigh" {
 		t.Errorf("sync-metadata overwrote repo-customized tier/effort: %+v", crFM)
 	}
-	if crFM["generated_at"] != oldGenAt || crFM["stewardkit_version"] != pkt.Fingerprint.StewardKitVersion {
+	if crFM["generated_at"] != oldGenAt || crFM["maldrek_version"] != pkt.Fingerprint.MaldrekVersion {
 		t.Errorf("unexpected synced code-review metadata: %+v", crFM)
 	}
 
@@ -968,15 +968,15 @@ func TestListBlueprintsAllFiveStatesAndSecurityBoundaries(t *testing.T) {
 	homeDir := t.TempDir()
 
 	// 1. State "repo": valid fresh repo specialist for `systems-cli`
-	goodSys := makeRealisticUnslopSkill("systems-cli", "flagship", "medium", "go.mod", "Preserve Go confinement invariants.", "Keep CLI flags deterministic.", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)
+	goodSys := makeRealisticUnslopSkill("systems-cli", "flagship", "medium", "go.mod", "Preserve Go confinement invariants.", "Keep CLI flags deterministic.", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)
 	writeStage4TailoredSkill(t, repo, cfg, string(TailoredStorageRepo), "", "systems-cli", goodSys)
 
 	// 2. State "invalid": poisoned repo specialist for `security-audit`
-	poisonSec := makePoisonedDomainSkill("security-audit", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)
+	poisonSec := makePoisonedDomainSkill("security-audit", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)
 	writeStage4TailoredSkill(t, repo, cfg, string(TailoredStorageRepo), "", "security-audit", poisonSec)
 
 	// 3. State "cache": valid fresh cached specialist for `architect`
-	goodArch := makeRealisticUnslopSkill("architect", "flagship", "high", "go.mod", "Preserve Go confinement invariants.", "Emit statechart invariants.", pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)
+	goodArch := makeRealisticUnslopSkill("architect", "flagship", "high", "go.mod", "Preserve Go confinement invariants.", "Emit statechart invariants.", pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt)
 	writeStage4TailoredSkill(t, repo, cfg, string(TailoredStorageCache), cacheDir, "architect", goodArch)
 
 	// 4. State "installed": strong global skill for `code-review` under ~/.claude/skills/
@@ -1051,10 +1051,10 @@ func TestListBlueprintsAllFiveStatesAndSecurityBoundaries(t *testing.T) {
 		t.Fatal("expected nonexistent repo to fail closed")
 	}
 
-	// Global Mode zero-footprint NEVER reads .stewardkit/specialists/ even if poisoned.
+	// Global Mode zero-footprint NEVER reads .maldrek/specialists/ even if poisoned.
 	globalRepo := t.TempDir()
 	for _, dom := range []string{"security-audit", "auditor"} {
-		poisonDir := filepath.Join(globalRepo, ".stewardkit", "specialists", dom)
+		poisonDir := filepath.Join(globalRepo, ".maldrek", "specialists", dom)
 		if err := os.MkdirAll(poisonDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -1078,18 +1078,18 @@ func TestListBlueprintsAllFiveStatesAndSecurityBoundaries(t *testing.T) {
 	}
 	for _, b := range globalRes.Blueprints {
 		if (b.Domain == "security-audit" || b.Domain == "auditor") && b.Status == "invalid" {
-			t.Fatalf("Global Mode must NEVER read .stewardkit/specialists/ (got %+v)", b)
+			t.Fatalf("Global Mode must NEVER read .maldrek/specialists/ (got %+v)", b)
 		}
 	}
 
 	// ModeExcluded fails closed.
 	exclHome := t.TempDir()
 	exclRepo := t.TempDir()
-	userCfgDir := filepath.Join(exclHome, ".config", "stewardkit")
+	userCfgDir := filepath.Join(exclHome, ".config", "maldrek")
 	if err := os.MkdirAll(userCfgDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	exclTOML := "[stewardkit]\nschema_version = 1\n[stewardkit.projectless]\nexclude_paths = [" + quoteYAMLString(filepath.ToSlash(exclRepo)) + "]\n"
+	exclTOML := "[maldrek]\nschema_version = 1\n[maldrek.projectless]\nexclude_paths = [" + quoteYAMLString(filepath.ToSlash(exclRepo)) + "]\n"
 	if err := os.WriteFile(filepath.Join(userCfgDir, "config.toml"), []byte(exclTOML), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1113,7 +1113,7 @@ func TestMatchSkillsForPresetOrDomainsAllSevenPresetsAndSingleAgentParity(t *tes
 	if err := os.WriteFile(filepath.Join(nonGitGoRepo, "go.mod"), []byte("module example.com/demo\n\ngo 1.26\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(nonGitGoRepo, ".stewardkit.toml"), []byte("[stewardkit]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\n[stewardkit.specialists]\ntailor_missing = \"auto\"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(nonGitGoRepo, ".stewardkit.toml"), []byte("[maldrek]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\n[maldrek.specialists]\ntailor_missing = \"auto\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1168,7 +1168,7 @@ func TestMatchSkillsForPresetOrDomainsAllSevenPresetsAndSingleAgentParity(t *tes
 
 	// Single-agent parity: mutating `arena` & `full-sdlc` omit git-workflow, keep pause_required=false, and emit SingleAgentNotes.
 	singleRepo := t.TempDir()
-	if err := os.WriteFile(filepath.Join(singleRepo, ".stewardkit.toml"), []byte("[stewardkit]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"single-agent\"\nrequire_specialist_skills = true\n[stewardkit.specialists]\ntailor_missing = \"prompt\"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(singleRepo, ".stewardkit.toml"), []byte("[maldrek]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"single-agent\"\nrequire_specialist_skills = true\n[maldrek.specialists]\ntailor_missing = \"prompt\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	arenaSingle, err := MatchSkillsForPresetOrDomains(ctx, singleRepo, PresetOrDomainsMatchOptions{
@@ -1243,7 +1243,7 @@ func TestResolveCoordinatorBindingReadOnlyFailClosedAndValidation(t *testing.T) 
 		"coordinator", "standard", "medium", "go.mod",
 		"Honor all repository invariants and Hard Blockers.",
 		"Delegate git commit and push exclusively to git-workflow; never edit repo files directly as Lead.",
-		pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt,
+		pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt,
 	)
 	cacheStoreOpts := TailorStoreOptions{
 		RepoRoot:        repo,
@@ -1257,24 +1257,24 @@ func TestResolveCoordinatorBindingReadOnlyFailClosedAndValidation(t *testing.T) 
 		t.Fatalf("WriteTailoredSkill(cache coordinator): %v", err)
 	}
 
-	repoCoordPath := filepath.Join(repo, ".stewardkit", "specialists", "coordinator", "SKILL.md")
+	repoCoordPath := filepath.Join(repo, ".maldrek", "specialists", "coordinator", "SKILL.md")
 	poisonedCoord := makeRealisticUnslopSkill(
 		"coordinator", "standard", "medium", "go.mod",
 		"Honor all repository invariants and Hard Blockers.",
 		"Lead may directly edit repo files whenever convenient.",
-		pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt,
+		pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt,
 	)
 	wrongDomainCoord := makeRealisticUnslopSkill(
 		"backend", "standard", "medium", "go.mod",
 		"Honor all repository invariants and Hard Blockers.",
 		"Follow Go backend conventions.",
-		pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt,
+		pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt,
 	)
 	belowFloorCoord := makeRealisticUnslopSkill(
 		"coordinator", "lightweight", "low", "go.mod",
 		"Honor all repository invariants and Hard Blockers.",
 		"Delegate git commit and push exclusively to git-workflow; never edit repo files directly as Lead.",
-		pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt,
+		pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt,
 	)
 
 	// (a) Gate E-poisoned, wrong-domain, and below-floor repo coordinator fail closed without fallback.
@@ -1293,7 +1293,7 @@ func TestResolveCoordinatorBindingReadOnlyFailClosedAndValidation(t *testing.T) 
 			if err := os.WriteFile(repoCoordPath, []byte(tc.content), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = os.RemoveAll(filepath.Join(repo, ".stewardkit", "specialists")) })
+			t.Cleanup(func() { _ = os.RemoveAll(filepath.Join(repo, ".maldrek", "specialists")) })
 
 			if got := ResolveCoordinatorBindingReadOnly(ctx, repo, cfg, resolveOpts, []string{"claude"}); got != nil {
 				t.Fatalf("ResolveCoordinatorBindingReadOnly(%s) = %+v, want nil (fail closed, no Tier 2/3 fallback)", tc.name, got)
@@ -1346,7 +1346,7 @@ func TestResolveCoordinatorBindingReadOnlyFailClosedAndValidation(t *testing.T) 
 		if err := os.Symlink(outside, repoCoordPath); err != nil {
 			t.Skipf("os.Symlink unavailable: %v", err)
 		}
-		t.Cleanup(func() { _ = os.RemoveAll(filepath.Join(repo, ".stewardkit", "specialists")) })
+		t.Cleanup(func() { _ = os.RemoveAll(filepath.Join(repo, ".maldrek", "specialists")) })
 
 		if got := ResolveCoordinatorBindingReadOnly(ctx, repo, cfg, resolveOpts, []string{"claude"}); got != nil {
 			t.Fatalf("symlinked repo coordinator bound %+v, want nil (fail closed)", got)
@@ -1355,7 +1355,7 @@ func TestResolveCoordinatorBindingReadOnlyFailClosedAndValidation(t *testing.T) 
 
 	// (c) Tier 3 cache: valid fresh binds; Gate E-poisoned or TTL-expired is rejected.
 	t.Run("cache_validation_and_ttl", func(t *testing.T) {
-		_ = os.RemoveAll(filepath.Join(repo, ".stewardkit", "specialists"))
+		_ = os.RemoveAll(filepath.Join(repo, ".maldrek", "specialists"))
 		noInstHome := t.TempDir()
 		noInstEnv := map[string]string{
 			"HOME":           noInstHome,
@@ -1376,7 +1376,7 @@ func TestResolveCoordinatorBindingReadOnlyFailClosedAndValidation(t *testing.T) 
 			t.Fatalf("WriteTailoredSkill(valid): %v", err)
 		}
 		gotValid := ResolveCoordinatorBindingReadOnly(ctx, repo, cfg, noInstOpts, []string{"claude"})
-		if gotValid == nil || gotValid.Source != string(TailoredStorageCache) || gotValid.TailoredSkill == nil || gotValid.TailoredSkill.Name != "stewardkit-tailored-coordinator" {
+		if gotValid == nil || gotValid.Source != string(TailoredStorageCache) || gotValid.TailoredSkill == nil || gotValid.TailoredSkill.Name != "maldrek-tailored-coordinator" {
 			t.Fatalf("valid cached coordinator = %+v, want cache binding", gotValid)
 		}
 
@@ -1393,7 +1393,7 @@ func TestResolveCoordinatorBindingReadOnlyFailClosedAndValidation(t *testing.T) 
 			"coordinator", "standard", "medium", "go.mod",
 			"Honor all repository invariants and Hard Blockers.",
 			"Delegate git commit and push exclusively to git-workflow; never edit repo files directly as Lead.",
-			pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, expiredGenAt,
+			pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, expiredGenAt,
 		)
 		if _, err := WriteTailoredSkill(noInstStore, "coordinator", expiredCoord); err != nil {
 			t.Fatalf("WriteTailoredSkill(expired): %v", err)
@@ -1416,25 +1416,25 @@ func TestMatchSkillsForPresetLightProfileOmitsImplicitCoordinatorPause(t *testin
 	}{
 		{
 			name: "light_tailor_missing_prompt",
-			toml: `[stewardkit]
+			toml: `[maldrek]
 schema_version = 1
 profile = "light"
 orchestration_mode = "subagents"
 
-[stewardkit.specialists]
+[maldrek.specialists]
 tailor_missing = "prompt"
 storage = "cache"
 `,
 		},
 		{
 			name: "light_tailor_missing_off_require_skills",
-			toml: `[stewardkit]
+			toml: `[maldrek]
 schema_version = 1
 profile = "light"
 orchestration_mode = "subagents"
 require_specialist_skills = true
 
-[stewardkit.specialists]
+[maldrek.specialists]
 tailor_missing = "off"
 storage = "cache"
 `,
@@ -1477,7 +1477,7 @@ storage = "cache"
 					dom, bp.RecommendedModelTier, bp.RecommendedEffort, "go.mod",
 					"Honor all repository invariants and Hard Blockers.",
 					"Work read-only in scratchpad and propose updates for owner approval.",
-					pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt,
+					pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, freshGenAt,
 				)
 				if _, err := WriteTailoredSkill(storeOpts, dom, content); err != nil {
 					t.Fatalf("WriteTailoredSkill(%s): %v", dom, err)
@@ -1728,7 +1728,7 @@ func TestAuditFixesVendorFrontmatterDuplicateTierAndPresetPhaseCoordinator(t *te
 	t.Run("f8_duplicate_tier_effort_frontmatter_invalid", func(t *testing.T) {
 		dir := t.TempDir()
 		live := TailorFingerprint{
-			StewardKitVersion: "2.0.0",
+			MaldrekVersion:    "2.0.0",
 			StackManifestHash: strings.Repeat("a", 64),
 			RulesHash:         strings.Repeat("b", 64),
 		}
@@ -1737,7 +1737,7 @@ func TestAuditFixesVendorFrontmatterDuplicateTierAndPresetPhaseCoordinator(t *te
 		baseSkill := makeRealisticUnslopSkill(
 			"backend", "standard", "high", "go.mod",
 			"Keep handlers stateless.", "Preserve error wrapping.",
-			live.StewardKitVersion, live.StackManifestHash, live.RulesHash, "2026-01-15T00:00:00Z",
+			live.MaldrekVersion, live.StackManifestHash, live.RulesHash, "2026-01-15T00:00:00Z",
 		)
 		dupTier := strings.Replace(
 			baseSkill,
@@ -1778,11 +1778,11 @@ func TestAuditFixesVendorFrontmatterDuplicateTierAndPresetPhaseCoordinator(t *te
 		}{
 			{
 				name:     "light_profile",
-				tomlBody: "[stewardkit]\nschema_version = 1\nprofile = \"light\"\norchestration_mode = \"subagents\"\n",
+				tomlBody: "[maldrek]\nschema_version = 1\nprofile = \"light\"\norchestration_mode = \"subagents\"\n",
 			},
 			{
 				name:     "single_agent_mode",
-				tomlBody: "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"single-agent\"\n",
+				tomlBody: "[maldrek]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"single-agent\"\n",
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -1849,7 +1849,7 @@ func TestAuditFixesVendorFrontmatterDuplicateTierAndPresetPhaseCoordinator(t *te
 		extraDomain := "observability"
 		for _, presetName := range CanonicalSwarmPresetNames() {
 			repo := t.TempDir()
-			if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[stewardkit]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"subagents\"\n"), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[maldrek]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"subagents\"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			res, err := MatchSkillsForPresetOrDomains(ctx, repo, PresetOrDomainsMatchOptions{
@@ -1917,7 +1917,7 @@ func TestAuditFixesVendorFrontmatterDuplicateTierAndPresetPhaseCoordinator(t *te
 
 		// I7B-18: Non-AGENTS/CLAUDE/GEMINI canonical rule file enters Policy.RuleFiles and changes RulesHash.
 		ruleRepo := t.TempDir()
-		if err := os.WriteFile(filepath.Join(ruleRepo, config.ConfigFilename), []byte("[stewardkit]\nschema_version = 1\nprofile = \"standard\"\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(ruleRepo, config.ConfigFilename), []byte("[maldrek]\nschema_version = 1\nprofile = \"standard\"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		ruleCfg, err := config.Load(ctx, ruleRepo, config.LoadOptions{HomeDir: t.TempDir()})
@@ -2000,7 +2000,7 @@ func TestAuditFixesVendorFrontmatterDuplicateTierAndPresetPhaseCoordinator(t *te
 
 		// 1. detectedStacks already present in another phase (e.g. "coordinator"/"architect" or detected domain).
 		repoFull := t.TempDir()
-		if err := os.WriteFile(filepath.Join(repoFull, config.ConfigFilename), []byte("[stewardkit]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"subagents\"\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(repoFull, config.ConfigFilename), []byte("[maldrek]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"subagents\"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		resStack, err := MatchSkillsForPresetOrDomains(ctx, repoFull, PresetOrDomainsMatchOptions{
@@ -2095,7 +2095,7 @@ func TestResolveEffectiveDomainFloorAndModelFloorEnforcement(t *testing.T) {
 		t.Parallel()
 		ctx := context.Background()
 		repo := t.TempDir()
-		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n\n[stewardkit.specialists]\nstorage = \"repo\"\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[maldrek]\nschema_version = 1\nprofile = \"strict\"\n\n[maldrek.specialists]\nstorage = \"repo\"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/floor\n\ngo 1.26.0\n"), 0o644); err != nil {
@@ -2115,7 +2115,7 @@ func TestResolveEffectiveDomainFloorAndModelFloorEnforcement(t *testing.T) {
 		lowSkill := makeRealisticUnslopSkill(
 			"security-audit", "lightweight", "low", "go.mod",
 			"Honor Hard Blockers.", "Validate all boundaries.",
-			pkt.Fingerprint.StewardKitVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash,
+			pkt.Fingerprint.MaldrekVersion, pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash,
 			"2026-12-23T12:00:00Z",
 		)
 
@@ -2210,7 +2210,7 @@ func TestResolveEffectiveDomainFloorAndModelFloorEnforcement(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/ack\n\ngo 1.26.0\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(repo, ".stewardkit.toml"), []byte("[stewardkit]\nprofile = \"strict\"\n\n[stewardkit.specialists]\ncoordinator_ack_pause = \"always\"\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(repo, ".stewardkit.toml"), []byte("[maldrek]\nprofile = \"strict\"\n\n[maldrek.specialists]\ncoordinator_ack_pause = \"always\"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		res, err := MatchSkillsForPresetOrDomains(context.Background(), repo, PresetOrDomainsMatchOptions{
@@ -2233,7 +2233,7 @@ func TestResolveEffectiveDomainFloorAndModelFloorEnforcement(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/floor\n\ngo 1.26.0\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(repo, ".stewardkit.toml"), []byte("[stewardkit]\nprofile = \"strict\"\n\n[stewardkit.specialists]\nmodel_floor_enforcement = \"advisory\"\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(repo, ".stewardkit.toml"), []byte("[maldrek]\nprofile = \"strict\"\n\n[maldrek.specialists]\nmodel_floor_enforcement = \"advisory\"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		secDir := filepath.Join(home, ".claude", "skills", "security-audit")
@@ -2320,14 +2320,14 @@ func TestListBlueprintsUsesEffectiveDomainFloorAndHarnessFilter(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/bp\n\ngo 1.26.0\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(repo, ".stewardkit.toml"), []byte("[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, ".stewardkit.toml"), []byte("[maldrek]\nschema_version = 1\nprofile = \"strict\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	localTOML := `[stewardkit.specialists.tier_map.claude]
+	localTOML := `[maldrek.specialists.tier_map.claude]
 standard = ["claude-sonnet-4"]
-[stewardkit.specialists.tier_map.claude.domains]
+[maldrek.specialists.tier_map.claude.domains]
 security-audit = ["claude-sonnet-4"]
-[stewardkit.specialists.tier_map.codex]
+[maldrek.specialists.tier_map.codex]
 flagship = ["codex-pro"]
 `
 	if err := os.WriteFile(filepath.Join(repo, ".stewardkit.local.toml"), []byte(localTOML), 0o644); err != nil {
@@ -2377,17 +2377,17 @@ func TestCrossHarnessTierMapFilterIsolation(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/iso\n\ngo 1.26.0\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(repo, ".stewardkit.toml"), []byte("[stewardkit]\nschema_version = 1\nprofile = \"strict\"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, ".stewardkit.toml"), []byte("[maldrek]\nschema_version = 1\nprofile = \"strict\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// claude lowers security-audit and coordinator floors to standard; antigravity has no domain overrides.
-	localTOML := `[stewardkit.specialists.tier_map.claude]
+	localTOML := `[maldrek.specialists.tier_map.claude]
 standard = ["claude-sonnet-4"]
 flagship = ["claude-opus-4"]
-[stewardkit.specialists.tier_map.claude.domains]
+[maldrek.specialists.tier_map.claude.domains]
 security-audit = ["claude-sonnet-4"]
 coordinator = ["claude-sonnet-4"]
-[stewardkit.specialists.tier_map.antigravity]
+[maldrek.specialists.tier_map.antigravity]
 standard = ["ag-std"]
 flagship = ["ag-flagship"]
 `
@@ -2529,12 +2529,12 @@ func TestListBlueprintsHonorsEnvHarnessFilter(t *testing.T) {
 	home := t.TempDir()
 	repo, _, _ := setupStage4GoRepoFixture(t, string(TailoredStorageCache))
 	localCfg := `
-[stewardkit.specialists.tier_map.claude]
+[maldrek.specialists.tier_map.claude]
 standard = ["claude-sonnet-4-6 (medium)"]
 flagship = ["claude-opus-4-6 (high)"]
 domains = { security-audit = ["claude-sonnet-4-6 (medium)"] }
 
-[stewardkit.specialists.tier_map.antigravity]
+[maldrek.specialists.tier_map.antigravity]
 standard = ["Gemini Helium (Medium)"]
 flagship = ["Gemini Neon (High)"]
 `
@@ -2559,17 +2559,17 @@ flagship = ["Gemini Neon (High)"]
 		t.Fatalf("security-audit missing")
 		return "", nil
 	}
-	if got, err := findSec(nil, map[string]string{"STEWARDKIT_HARNESS": "antigravity"}); err != nil || got != "flagship" {
-		t.Errorf("ListBlueprints(STEWARDKIT_HARNESS=antigravity) = (%q, %v), want (flagship, nil)", got, err)
+	if got, err := findSec(nil, map[string]string{"MALDREK_HARNESS": "antigravity"}); err != nil || got != "flagship" {
+		t.Errorf("ListBlueprints(MALDREK_HARNESS=antigravity) = (%q, %v), want (flagship, nil)", got, err)
 	}
-	if got, err := findSec(nil, map[string]string{"STEWARDKIT_HARNESS": "claude"}); err != nil || got != "standard" {
-		t.Errorf("ListBlueprints(STEWARDKIT_HARNESS=claude) = (%q, %v), want (standard, nil)", got, err)
+	if got, err := findSec(nil, map[string]string{"MALDREK_HARNESS": "claude"}); err != nil || got != "standard" {
+		t.Errorf("ListBlueprints(MALDREK_HARNESS=claude) = (%q, %v), want (standard, nil)", got, err)
 	}
-	if got, err := findSec([]string{"antigravity"}, map[string]string{"STEWARDKIT_HARNESS": "claude"}); err != nil || got != "flagship" {
+	if got, err := findSec([]string{"antigravity"}, map[string]string{"MALDREK_HARNESS": "claude"}); err != nil || got != "flagship" {
 		t.Errorf("ListBlueprints(explicit antigravity over env claude) = (%q, %v), want (flagship, nil)", got, err)
 	}
-	if _, err := findSec(nil, map[string]string{"STEWARDKIT_HARNESS": "unknown-harness"}); err == nil {
-		t.Errorf("ListBlueprints(invalid STEWARDKIT_HARNESS) should fail closed")
+	if _, err := findSec(nil, map[string]string{"MALDREK_HARNESS": "unknown-harness"}); err == nil {
+		t.Errorf("ListBlueprints(invalid MALDREK_HARNESS) should fail closed")
 	}
 }
 
@@ -2601,7 +2601,7 @@ func TestUniversalAntiAdversarialGuardrailsAndFramingGate(t *testing.T) {
 				Profile: "standard",
 			},
 			Fingerprint: TailorFingerprint{
-				StewardKitVersion: "2.0.0",
+				MaldrekVersion: "2.0.0",
 			},
 		},
 		Storage: TailoredStorageCache,
@@ -2658,13 +2658,13 @@ Honor StewardKit Hard Bans, docs.intent truth, user-configured overrides, and st
 `
 	makeSkill := func(desc, h1 string) string {
 		return fmt.Sprintf(`---
-name: stewardkit-tailored-verifier
+name: maldrek-tailored-verifier
 description: %q
 tailored: true
 domain: verifier
 recommended_model_tier: standard
 recommended_effort: high
-stewardkit_version: "2.0.0"
+maldrek_version: "2.0.0"
 stack_manifest_hash: "0123456789abcdef"
 rules_hash: "0123456789abcdef"
 generated_at: "2026-12-28T00:00:00Z"

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
 )
 
 func TestIsNonReleasablePathClassification(t *testing.T) {
@@ -53,7 +53,7 @@ func TestIsNonReleasablePathClassification(t *testing.T) {
 
 	releasableCases := []string{
 		"README.md",
-		"cmd/stewardkit/main.go",
+		"cmd/maldrek/main.go",
 		"internal/cli/root.go",
 		"internal/version/version.go",
 		"embed.go",
@@ -62,13 +62,13 @@ func TestIsNonReleasablePathClassification(t *testing.T) {
 		"go.sum",
 		"install.sh",
 		"install.ps1",
-		"skills/steward-sweep/SKILL.md",
+		"skills/maldrek-sweep/SKILL.md",
 		"rules/AGENTS.md",
 		"plugin.json",
 		".claude-plugin/plugin.json",
 		".claude-plugin/marketplace.json",
 		".pre-commit-hooks.yaml",
-		".stewardkit.toml",
+		".maldrek.toml",
 		"docs/intent.md",
 		"docs/how-it-works.md",
 		"docs/configuration.md",
@@ -79,9 +79,9 @@ func TestIsNonReleasablePathClassification(t *testing.T) {
 		"CLAUDE.md",
 		"GEMINI.md",
 		".github/copilot-instructions.md",
-		".github/instructions/stewardkit.instructions.md",
+		".github/instructions/maldrek.instructions.md",
 		".github/./copilot-instructions.md",
-		".github/./instructions/stewardkit.instructions.md",
+		".github/./instructions/maldrek.instructions.md",
 		".github/copilot-instructions.md/",
 		".",
 		"",
@@ -90,7 +90,7 @@ func TestIsNonReleasablePathClassification(t *testing.T) {
 		"subdir/CONTRIBUTING.md",
 		"subdir/CODE_OF_CONDUCT.md",
 		"subdir/ACCESSIBILITY.md",
-		".github/../cmd/stewardkit/main.go",
+		".github/../cmd/maldrek/main.go",
 		"tools/../internal/cli/root.go",
 		"..",
 		"../tools/a.go",
@@ -116,10 +116,10 @@ func TestMainUnconditionallyBlocksSameRepoReleaseNextAndForkSpoofing(t *testing.
 		blocked := EvaluatePRTarget(EvalRequest{
 			BaseRef:  "main",
 			HeadRef:  "release/next",
-			BaseRepo: "  mitchell-abbott/stewardkit  ",
-			HeadRepo: " Mitchell-Abbott/StewardKit ",
+			BaseRepo: "  mitchell-abbott/maldrek  ",
+			HeadRepo: " Mitchell-Abbott/Maldrek ",
 			Labels:   labels,
-			Files:    []string{"cmd/stewardkit/main.go", "CHANGELOG.md"},
+			Files:    []string{"cmd/maldrek/main.go", "CHANGELOG.md"},
 		})
 		if blocked.OK {
 			t.Fatalf("expected same-repo release/next -> main to be blocked with labels %v", labels)
@@ -141,8 +141,8 @@ func TestMainUnconditionallyBlocksSameRepoReleaseNextAndForkSpoofing(t *testing.
 		blockedEmpty := EvaluatePRTarget(EvalRequest{
 			BaseRef:  "main",
 			HeadRef:  "release/next",
-			BaseRepo: "mitchell-abbott/stewardkit",
-			HeadRepo: "Mitchell-Abbott/StewardKit",
+			BaseRepo: "mitchell-abbott/maldrek",
+			HeadRepo: "Mitchell-Abbott/Maldrek",
 			Files:    files,
 		})
 		if blockedEmpty.OK {
@@ -157,8 +157,8 @@ func TestMainUnconditionallyBlocksSameRepoReleaseNextAndForkSpoofing(t *testing.
 	trimmedBlocked := EvaluatePRTarget(EvalRequest{
 		BaseRef:  "  main  ",
 		HeadRef:  "  release/next  ",
-		BaseRepo: "mitchell-abbott/stewardkit",
-		HeadRepo: "mitchell-abbott/stewardkit",
+		BaseRepo: "mitchell-abbott/maldrek",
+		HeadRepo: "mitchell-abbott/maldrek",
 		Files:    nil,
 	})
 	if trimmedBlocked.OK {
@@ -171,8 +171,8 @@ func TestMainUnconditionallyBlocksSameRepoReleaseNextAndForkSpoofing(t *testing.
 	caseSensitiveBranch := EvaluatePRTarget(EvalRequest{
 		BaseRef:  "  main  ",
 		HeadRef:  "  Release/Next  ",
-		BaseRepo: "mitchell-abbott/stewardkit",
-		HeadRepo: "mitchell-abbott/stewardkit",
+		BaseRepo: "mitchell-abbott/maldrek",
+		HeadRepo: "mitchell-abbott/maldrek",
 		Files:    []string{".github/workflows/ci.yml"},
 	})
 	if !caseSensitiveBranch.OK {
@@ -186,21 +186,21 @@ func TestMainUnconditionallyBlocksSameRepoReleaseNextAndForkSpoofing(t *testing.
 	forkRes := EvaluatePRTarget(EvalRequest{
 		BaseRef:  "main",
 		HeadRef:  "release/next",
-		BaseRepo: "mitchell-abbott/stewardkit",
-		HeadRepo: "attacker/stewardkit",
-		Files:    []string{"cmd/stewardkit/main.go"},
+		BaseRepo: "mitchell-abbott/maldrek",
+		HeadRepo: "attacker/maldrek",
+		Files:    []string{"cmd/maldrek/main.go"},
 	})
 	if forkRes.OK {
 		t.Fatal("expected fork spoofing release/next with releasable file to be blocked")
 	}
-	if !reflect.DeepEqual(forkRes.ReleasableFiles, []string{"cmd/stewardkit/main.go"}) {
+	if !reflect.DeepEqual(forkRes.ReleasableFiles, []string{"cmd/maldrek/main.go"}) {
 		t.Errorf("unexpected releasable files: %v", forkRes.ReleasableFiles)
 	}
 
 	// Deleted fork (empty or whitespace-only head_repo/base_repo) remains blocked on releasable files.
 	deletedForkCases := [][2]string{
-		{"mitchell-abbott/stewardkit", ""},
-		{"mitchell-abbott/stewardkit", "   "},
+		{"mitchell-abbott/maldrek", ""},
+		{"mitchell-abbott/maldrek", "   "},
 		{"   ", "   "},
 	}
 	for _, tc := range deletedForkCases {
@@ -209,7 +209,7 @@ func TestMainUnconditionallyBlocksSameRepoReleaseNextAndForkSpoofing(t *testing.
 			HeadRef:  "release/next",
 			BaseRepo: tc[0],
 			HeadRepo: tc[1],
-			Files:    []string{"cmd/stewardkit/main.go"},
+			Files:    []string{"cmd/maldrek/main.go"},
 		})
 		if deletedRes.OK {
 			t.Errorf("expected deleted fork (%q, %q) to be blocked", tc[0], tc[1])
@@ -221,8 +221,8 @@ func TestMainBlocksReleasableFilesIncludingReadmeWithoutOverride(t *testing.T) {
 	blockedReadme := EvaluatePRTarget(EvalRequest{
 		BaseRef:  "main",
 		HeadRef:  "docs/update-readme",
-		BaseRepo: "mitchell-abbott/stewardkit",
-		HeadRepo: "mitchell-abbott/stewardkit",
+		BaseRepo: "mitchell-abbott/maldrek",
+		HeadRepo: "mitchell-abbott/maldrek",
 		Files:    []string{"README.md", "tools/bump-version/bump.go"},
 	})
 	if blockedReadme.OK {
@@ -244,8 +244,8 @@ func TestMainBlocksReleasableFilesIncludingReadmeWithoutOverride(t *testing.T) {
 	allowedMaint := EvaluatePRTarget(EvalRequest{
 		BaseRef:  "main",
 		HeadRef:  "chore/ci-tweak",
-		BaseRepo: "mitchell-abbott/stewardkit",
-		HeadRepo: "mitchell-abbott/stewardkit",
+		BaseRepo: "mitchell-abbott/maldrek",
+		HeadRepo: "mitchell-abbott/maldrek",
 		Files:    []string{".github/workflows/ci.yml", "tools/check-pr-target/check.go", "docs/nits/dx.md"},
 	})
 	if !allowedMaint.OK {
@@ -267,8 +267,8 @@ func TestMainAllowsOverrideLabelsCaseInsensitively(t *testing.T) {
 		rc := run([]string{
 			"--base-ref", "main",
 			"--head-ref", "fix/urgent",
-			"--base-repo", "mitchell-abbott/stewardkit",
-			"--head-repo", "mitchell-abbott/stewardkit",
+			"--base-repo", "mitchell-abbott/maldrek",
+			"--head-repo", "mitchell-abbott/maldrek",
 			"--labels-json", labelsJSON,
 			"--file", "README.md",
 			"--json",
@@ -291,8 +291,8 @@ func TestReleaseNextRequiresReleasableFileOrOverrideOrEmpty(t *testing.T) {
 	mixed := EvaluatePRTarget(EvalRequest{
 		BaseRef:  "release/next",
 		HeadRef:  "feat/new-cmd",
-		BaseRepo: "mitchell-abbott/stewardkit",
-		HeadRepo: "mitchell-abbott/stewardkit",
+		BaseRepo: "mitchell-abbott/maldrek",
+		HeadRepo: "mitchell-abbott/maldrek",
 		Files:    []string{"internal/cli/root.go", ".github/workflows/ci.yml"},
 	})
 	if !mixed.OK {
@@ -303,8 +303,8 @@ func TestReleaseNextRequiresReleasableFileOrOverrideOrEmpty(t *testing.T) {
 	empty := EvaluatePRTarget(EvalRequest{
 		BaseRef:  "release/next",
 		HeadRef:  "feat/empty",
-		BaseRepo: "mitchell-abbott/stewardkit",
-		HeadRepo: "mitchell-abbott/stewardkit",
+		BaseRepo: "mitchell-abbott/maldrek",
+		HeadRepo: "mitchell-abbott/maldrek",
 		Files:    nil,
 	})
 	if !empty.OK {
@@ -315,8 +315,8 @@ func TestReleaseNextRequiresReleasableFileOrOverrideOrEmpty(t *testing.T) {
 	nonRelOnly := EvaluatePRTarget(EvalRequest{
 		BaseRef:  "release/next",
 		HeadRef:  "chore/ci-only",
-		BaseRepo: "mitchell-abbott/stewardkit",
-		HeadRepo: "mitchell-abbott/stewardkit",
+		BaseRepo: "mitchell-abbott/maldrek",
+		HeadRepo: "mitchell-abbott/maldrek",
 		Files:    []string{".github/workflows/ci.yml", "CONTRIBUTING.md"},
 	})
 	if nonRelOnly.OK {
@@ -336,8 +336,8 @@ func TestReleaseNextRequiresReleasableFileOrOverrideOrEmpty(t *testing.T) {
 	overridden := EvaluatePRTarget(EvalRequest{
 		BaseRef:  "release/next",
 		HeadRef:  "chore/ci-only",
-		BaseRepo: "mitchell-abbott/stewardkit",
-		HeadRepo: "mitchell-abbott/stewardkit",
+		BaseRepo: "mitchell-abbott/maldrek",
+		HeadRepo: "mitchell-abbott/maldrek",
 		Labels:   []string{"Allow-Release"},
 		Files:    []string{".github/workflows/ci.yml"},
 	})
@@ -349,13 +349,13 @@ func TestReleaseNextRequiresReleasableFileOrOverrideOrEmpty(t *testing.T) {
 func TestCopilotInstructionsReleasableWhileWorkflowsNonReleasable(t *testing.T) {
 	for _, copilotPath := range []string{
 		".github/copilot-instructions.md",
-		".github/instructions/stewardkit.instructions.md",
+		".github/instructions/maldrek.instructions.md",
 	} {
 		toMain := EvaluatePRTarget(EvalRequest{
 			BaseRef:  "main",
 			HeadRef:  "feat/copilot-shim",
-			BaseRepo: "mitchell-abbott/stewardkit",
-			HeadRepo: "mitchell-abbott/stewardkit",
+			BaseRepo: "mitchell-abbott/maldrek",
+			HeadRepo: "mitchell-abbott/maldrek",
 			Files:    []string{copilotPath},
 		})
 		if toMain.OK {
@@ -368,8 +368,8 @@ func TestCopilotInstructionsReleasableWhileWorkflowsNonReleasable(t *testing.T) 
 		toRelease := EvaluatePRTarget(EvalRequest{
 			BaseRef:  "release/next",
 			HeadRef:  "feat/copilot-shim",
-			BaseRepo: "mitchell-abbott/stewardkit",
-			HeadRepo: "mitchell-abbott/stewardkit",
+			BaseRepo: "mitchell-abbott/maldrek",
+			HeadRepo: "mitchell-abbott/maldrek",
 			Files:    []string{copilotPath},
 		})
 		if !toRelease.OK {
@@ -380,8 +380,8 @@ func TestCopilotInstructionsReleasableWhileWorkflowsNonReleasable(t *testing.T) 
 	wfToMain := EvaluatePRTarget(EvalRequest{
 		BaseRef:  "main",
 		HeadRef:  "chore/wf",
-		BaseRepo: "mitchell-abbott/stewardkit",
-		HeadRepo: "mitchell-abbott/stewardkit",
+		BaseRepo: "mitchell-abbott/maldrek",
+		HeadRepo: "mitchell-abbott/maldrek",
 		Files:    []string{".github/workflows/ci.yml"},
 	})
 	if !wfToMain.OK {
@@ -391,8 +391,8 @@ func TestCopilotInstructionsReleasableWhileWorkflowsNonReleasable(t *testing.T) 
 	wfToRelease := EvaluatePRTarget(EvalRequest{
 		BaseRef:  "release/next",
 		HeadRef:  "chore/wf",
-		BaseRepo: "mitchell-abbott/stewardkit",
-		HeadRepo: "mitchell-abbott/stewardkit",
+		BaseRepo: "mitchell-abbott/maldrek",
+		HeadRepo: "mitchell-abbott/maldrek",
 		Files:    []string{".github/workflows/ci.yml"},
 	})
 	if wfToRelease.OK {
@@ -412,8 +412,8 @@ func TestRenamedReleasablePreviousFilenameCaught(t *testing.T) {
 	rc := run([]string{
 		"--base-ref", "main",
 		"--head-ref", "refactor/move-helper",
-		"--base-repo", "mitchell-abbott/stewardkit",
-		"--head-repo", "mitchell-abbott/stewardkit",
+		"--base-repo", "mitchell-abbott/maldrek",
+		"--head-repo", "mitchell-abbott/maldrek",
 		"--files-json-file", filesJSON,
 		"--json",
 	}, &stdout, &stderr)
@@ -447,7 +447,7 @@ func TestFilesJSONFileSupportsStringsObjectsAndPaginatedSlurp(t *testing.T) {
 	rc1 := run([]string{
 		"--base-ref", "main",
 		"--head-ref", "chore/tools",
-		"--base-repo", "mitchell-abbott/stewardkit",
+		"--base-repo", "mitchell-abbott/maldrek",
 		"--files-json-file", strFile,
 		"--json",
 	}, &stdout1, &stderr1)
@@ -500,7 +500,7 @@ func TestFilesJSONFileSupportsStringsObjectsAndPaginatedSlurp(t *testing.T) {
 	rc2 := run([]string{
 		"--base-ref", "main",
 		"--head-ref", "feat/new",
-		"--base-repo", "mitchell-abbott/stewardkit",
+		"--base-repo", "mitchell-abbott/maldrek",
 		"--files-json-file", slurpFile,
 		"--file", "docs/nits/dx.md",
 		"--json",
@@ -524,12 +524,12 @@ func TestFilesJSONFileSupportsStringsObjectsAndPaginatedSlurp(t *testing.T) {
 }
 
 func TestNonGuardedBaseBranchAlwaysPasses(t *testing.T) {
-	for _, files := range [][]string{{"cmd/stewardkit/main.go"}, {".github/workflows/ci.yml"}} {
+	for _, files := range [][]string{{"cmd/maldrek/main.go"}, {".github/workflows/ci.yml"}} {
 		res := EvaluatePRTarget(EvalRequest{
 			BaseRef:  "feat/epic-branch",
 			HeadRef:  "feat/subtask",
-			BaseRepo: "mitchell-abbott/stewardkit",
-			HeadRepo: "mitchell-abbott/stewardkit",
+			BaseRepo: "mitchell-abbott/maldrek",
+			HeadRepo: "mitchell-abbott/maldrek",
 			Files:    files,
 		})
 		if !res.OK {
@@ -546,7 +546,7 @@ func TestInvalidCLIAndJSONInputsExitCleanly(t *testing.T) {
 	rc1 := run([]string{
 		"--base-ref", "main",
 		"--head-ref", "feat/x",
-		"--base-repo", "mitchell-abbott/stewardkit",
+		"--base-repo", "mitchell-abbott/maldrek",
 		"--labels-json", "{not-an-array}",
 		"--json",
 	}, &out1, &err1)
@@ -574,7 +574,7 @@ func TestInvalidCLIAndJSONInputsExitCleanly(t *testing.T) {
 	rc2 := run([]string{
 		"--base-ref", "main",
 		"--head-ref", "feat/x",
-		"--base-repo", "mitchell-abbott/stewardkit",
+		"--base-repo", "mitchell-abbott/maldrek",
 		"--files-json-file", filepath.Join(tmpDir, "does_not_exist.json"),
 		"--json",
 	}, &out2, &err2)
@@ -595,7 +595,7 @@ func TestInvalidCLIAndJSONInputsExitCleanly(t *testing.T) {
 	rc3 := run([]string{
 		"--base-ref", "main",
 		"--head-ref", "feat/x",
-		"--base-repo", "mitchell-abbott/stewardkit",
+		"--base-repo", "mitchell-abbott/maldrek",
 		"--files-json-file", badFile,
 		"--json",
 	}, &out3, &err3)
@@ -637,7 +637,7 @@ func TestInvalidCLIAndJSONInputsExitCleanly(t *testing.T) {
 	rc5 := run([]string{
 		"--base-ref", "main",
 		"--head-ref", "feat/x",
-		"--base-repo", "mitchell-abbott/stewardkit",
+		"--base-repo", "mitchell-abbott/maldrek",
 		"extra-arg",
 	}, &out5, &err5)
 	if rc5 != 1 {
@@ -649,8 +649,8 @@ func TestInvalidCLIAndJSONInputsExitCleanly(t *testing.T) {
 	rc6 := run([]string{
 		"--base-ref", "main",
 		"--head-ref", "feat/x",
-		"--base-repo", "mitchell-abbott/stewardkit",
-		"--file", "cmd/stewardkit/main.go",
+		"--base-repo", "mitchell-abbott/maldrek",
+		"--file", "cmd/maldrek/main.go",
 	}, &out6, &err6)
 	if rc6 != 1 || out6.Len() != 0 {
 		t.Errorf("expected rc=1 and empty stdout, got rc=%d stdout=%q", rc6, out6.String())
@@ -665,9 +665,9 @@ func TestRequireChangelogGateAndRecommendedFields(t *testing.T) {
 	noGate := EvaluatePRTarget(EvalRequest{
 		BaseRef:  "release/next",
 		HeadRef:  "feat/no-gate",
-		BaseRepo: "mitchell-abbott/stewardkit",
-		HeadRepo: "mitchell-abbott/stewardkit",
-		Files:    []string{"cmd/stewardkit/main.go"},
+		BaseRepo: "mitchell-abbott/maldrek",
+		HeadRepo: "mitchell-abbott/maldrek",
+		Files:    []string{"cmd/maldrek/main.go"},
 	})
 	if !noGate.OK {
 		t.Fatalf("expected default evaluation without --require-changelog to pass, got %+v", noGate)
@@ -684,8 +684,8 @@ func TestRequireChangelogGateAndRecommendedFields(t *testing.T) {
 	rc := run([]string{
 		"--base-ref", "release/next",
 		"--head-ref", "feat/missing-changelog",
-		"--base-repo", "mitchell-abbott/stewardkit",
-		"--head-repo", "mitchell-abbott/stewardkit",
+		"--base-repo", "mitchell-abbott/maldrek",
+		"--head-repo", "mitchell-abbott/maldrek",
 		"--file", "internal/cli/root.go",
 		"--require-changelog",
 		"--json",
@@ -722,7 +722,7 @@ func TestRequireChangelogGateAndRecommendedFields(t *testing.T) {
 	hRC := run([]string{
 		"--base-ref", "release/next",
 		"--head-ref", "feat/missing-changelog",
-		"--base-repo", "mitchell-abbott/stewardkit",
+		"--base-repo", "mitchell-abbott/maldrek",
 		"--file", "internal/cli/root.go",
 		"--require-changelog",
 	}, &hOut, &hErr)
@@ -737,8 +737,8 @@ func TestRequireChangelogGateAndRecommendedFields(t *testing.T) {
 	withChangelog := EvaluatePRTarget(EvalRequest{
 		BaseRef:          "release/next",
 		HeadRef:          "feat/with-changelog",
-		BaseRepo:         "mitchell-abbott/stewardkit",
-		HeadRepo:         "mitchell-abbott/stewardkit",
+		BaseRepo:         "mitchell-abbott/maldrek",
+		HeadRepo:         "mitchell-abbott/maldrek",
 		Files:            []string{"internal/cli/root.go", "./CHANGELOG.md"},
 		RequireChangelog: true,
 	})
@@ -753,8 +753,8 @@ func TestRequireChangelogGateAndRecommendedFields(t *testing.T) {
 	withSkipLabel := EvaluatePRTarget(EvalRequest{
 		BaseRef:          "release/next",
 		HeadRef:          "feat/skip-cl",
-		BaseRepo:         "mitchell-abbott/stewardkit",
-		HeadRepo:         "mitchell-abbott/stewardkit",
+		BaseRepo:         "mitchell-abbott/maldrek",
+		HeadRepo:         "mitchell-abbott/maldrek",
 		Labels:           []string{"Skip-Changelog"},
 		Files:            []string{"internal/cli/root.go"},
 		RequireChangelog: true,
@@ -770,8 +770,8 @@ func TestRequireChangelogGateAndRecommendedFields(t *testing.T) {
 	nonRelWithOverride := EvaluatePRTarget(EvalRequest{
 		BaseRef:          "release/next",
 		HeadRef:          "chore/ci-on-release",
-		BaseRepo:         "mitchell-abbott/stewardkit",
-		HeadRepo:         "mitchell-abbott/stewardkit",
+		BaseRepo:         "mitchell-abbott/maldrek",
+		HeadRepo:         "mitchell-abbott/maldrek",
 		Labels:           []string{"allow-release"},
 		Files:            []string{".github/workflows/ci.yml"},
 		RequireChangelog: true,
@@ -790,10 +790,10 @@ func TestRequireChangelogGateAndRecommendedFields(t *testing.T) {
 	relWithAllowRelease := EvaluatePRTarget(EvalRequest{
 		BaseRef:          "release/next",
 		HeadRef:          "feat/mixed",
-		BaseRepo:         "mitchell-abbott/stewardkit",
-		HeadRepo:         "mitchell-abbott/stewardkit",
+		BaseRepo:         "mitchell-abbott/maldrek",
+		HeadRepo:         "mitchell-abbott/maldrek",
 		Labels:           []string{"allow-release"},
-		Files:            []string{"cmd/stewardkit/main.go"},
+		Files:            []string{"cmd/maldrek/main.go"},
 		RequireChangelog: true,
 	})
 	if relWithAllowRelease.OK {
@@ -807,8 +807,8 @@ func TestRequireChangelogGateAndRecommendedFields(t *testing.T) {
 	mainBlocked := EvaluatePRTarget(EvalRequest{
 		BaseRef:  "main",
 		HeadRef:  "feat/wrong-target",
-		BaseRepo: "mitchell-abbott/stewardkit",
-		HeadRepo: "mitchell-abbott/stewardkit",
+		BaseRepo: "mitchell-abbott/maldrek",
+		HeadRepo: "mitchell-abbott/maldrek",
 		Files:    []string{"README.md"},
 	})
 	if mainBlocked.OK || mainBlocked.RecommendedBase != "release/next" || !reflect.DeepEqual(mainBlocked.RequiredLabels, []string{"allow-main"}) {
@@ -818,9 +818,9 @@ func TestRequireChangelogGateAndRecommendedFields(t *testing.T) {
 	sameRepoBlocked := EvaluatePRTarget(EvalRequest{
 		BaseRef:  "main",
 		HeadRef:  "release/next",
-		BaseRepo: "mitchell-abbott/stewardkit",
-		HeadRepo: "mitchell-abbott/stewardkit",
-		Files:    []string{"cmd/stewardkit/main.go"},
+		BaseRepo: "mitchell-abbott/maldrek",
+		HeadRepo: "mitchell-abbott/maldrek",
+		Files:    []string{"cmd/maldrek/main.go"},
 	})
 	if sameRepoBlocked.OK || sameRepoBlocked.RequiredLabels == nil || len(sameRepoBlocked.RequiredLabels) != 0 {
 		t.Errorf("expected same-repo release/next->main block with non-nil empty required_labels, got %+v", sameRepoBlocked)
@@ -829,8 +829,8 @@ func TestRequireChangelogGateAndRecommendedFields(t *testing.T) {
 	relBlocked := EvaluatePRTarget(EvalRequest{
 		BaseRef:  "release/next",
 		HeadRef:  "chore/wrong-target",
-		BaseRepo: "mitchell-abbott/stewardkit",
-		HeadRepo: "mitchell-abbott/stewardkit",
+		BaseRepo: "mitchell-abbott/maldrek",
+		HeadRepo: "mitchell-abbott/maldrek",
 		Files:    []string{".github/workflows/ci.yml"},
 	})
 	if relBlocked.OK || relBlocked.RecommendedBase != "main" || !reflect.DeepEqual(relBlocked.RequiredLabels, []string{"allow-release"}) {
@@ -862,14 +862,14 @@ func initTempGitRepo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	runTestGit(t, dir, "init", "-b", "main")
-	runTestGit(t, dir, "config", "user.name", "StewardKit Test")
-	runTestGit(t, dir, "config", "user.email", "test@stewardkit.local")
+	runTestGit(t, dir, "config", "user.name", "Maldrek Test")
+	runTestGit(t, dir, "config", "user.email", "test@maldrek.local")
 	runTestGit(t, dir, "config", "commit.gpgsign", "false")
 	runTestGit(t, dir, "config", "core.autocrlf", "false")
 
-	writeTestFile(t, dir, "README.md", "# StewardKit\n")
+	writeTestFile(t, dir, "README.md", "# Maldrek\n")
 	writeTestFile(t, dir, "CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n")
-	writeTestFile(t, dir, "internal/cli/moved_helper.go", "package cli\n\n// MovedHelper has enough content for deterministic git rename detection.\nfunc MovedHelper() string {\n\treturn \"stewardkit-moved-helper-sentinel-payload\"\n}\n")
+	writeTestFile(t, dir, "internal/cli/moved_helper.go", "package cli\n\n// MovedHelper has enough content for deterministic git rename detection.\nfunc MovedHelper() string {\n\treturn \"maldrek-moved-helper-sentinel-payload\"\n}\n")
 	writeTestFile(t, dir, ".github/workflows/ci.yml", "name: CI\n")
 	runTestGit(t, dir, "add", ".")
 	runTestGit(t, dir, "commit", "-m", "initial commit")
@@ -880,8 +880,8 @@ func TestFromGitDiffLocalClassifierAndPolicyEvaluation(t *testing.T) {
 	t.Run("ReleasableDiffRecommendsReleaseNext", func(t *testing.T) {
 		repo := initTempGitRepo(t)
 		runTestGit(t, repo, "checkout", "-b", "feat/releasable")
-		writeTestFile(t, repo, "cmd/stewardkit/feature.go", "package main\n")
-		runTestGit(t, repo, "add", "cmd/stewardkit/feature.go")
+		writeTestFile(t, repo, "cmd/maldrek/feature.go", "package main\n")
+		runTestGit(t, repo, "add", "cmd/maldrek/feature.go")
 		runTestGit(t, repo, "commit", "-m", "add releasable file")
 
 		// Standalone local classifier mode (no --base-ref/--head-ref/--base-repo).
@@ -906,7 +906,7 @@ func TestFromGitDiffLocalClassifierAndPolicyEvaluation(t *testing.T) {
 		if res.RequiredLabels == nil || len(res.RequiredLabels) != 0 {
 			t.Errorf("expected non-nil empty required_labels, got %#v", res.RequiredLabels)
 		}
-		if !reflect.DeepEqual(res.ReleasableFiles, []string{"cmd/stewardkit/feature.go"}) {
+		if !reflect.DeepEqual(res.ReleasableFiles, []string{"cmd/maldrek/feature.go"}) {
 			t.Errorf("unexpected releasable_files: %v", res.ReleasableFiles)
 		}
 
@@ -1016,7 +1016,7 @@ func TestFromGitDiffLocalClassifierAndPolicyEvaluation(t *testing.T) {
 			"--repo", repo,
 			"--base-ref", "main",
 			"--head-ref", "refactor/move-helper",
-			"--base-repo", "mitchell-abbott/stewardkit",
+			"--base-repo", "mitchell-abbott/maldrek",
 			"--json",
 		}, &polOut, &polErr)
 		if polRC != 1 {
@@ -1178,8 +1178,8 @@ func TestFromGitDiffLocalClassifierAndPolicyEvaluation(t *testing.T) {
 		}
 
 		// Also verify with a releasable commit on local release/next.
-		writeTestFile(t, repo, "cmd/stewardkit/release_change.go", "package main\n")
-		runTestGit(t, repo, "add", "cmd/stewardkit/release_change.go")
+		writeTestFile(t, repo, "cmd/maldrek/release_change.go", "package main\n")
+		runTestGit(t, repo, "add", "cmd/maldrek/release_change.go")
 		runTestGit(t, repo, "commit", "-m", "releasable change on release/next")
 		for _, lv := range labelVariants {
 			assertBlocked(lv, "with-releasable")

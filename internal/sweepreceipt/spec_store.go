@@ -13,11 +13,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
 )
 
 const (
@@ -80,8 +80,8 @@ func SpecBranchKey(branch string) (string, error) {
 }
 
 // ResolveSpecStoreDir computes the external, zero-footprint Architect Spec
-// directory for repoRoot (`$XDG_STATE_HOME/stewardkit/repos/<repo-id>/specs`
-// on POSIX, `%LOCALAPPDATA%\stewardkit\repos\<repo-id>\specs` on Windows),
+// directory for repoRoot (`$XDG_STATE_HOME/maldrek/repos/<repo-id>/specs`
+// on POSIX, `%LOCALAPPDATA%\maldrek\repos\<repo-id>\specs` on Windows),
 // strictly respecting resolveOpts.HomeDir without creating directories on disk.
 func ResolveSpecStoreDir(repoRoot string, resolveOpts config.ResolveOptions) (string, error) {
 	loc, err := resolveStoreLocation(repoRoot, resolveOpts)
@@ -280,7 +280,7 @@ func ResolveObservedArchitectHarness(repoRoot, mode string, resolveOpts config.R
 
 // ResolveSpecHarnessScope resolves the effective single-harness scope for
 // Architect Spec validation (read-only). Returns "" on ModeExcluded with zero
-// disk I/O; otherwise prefers explicit STEWARDKIT_HARNESS (validated via
+// disk I/O; otherwise prefers explicit MALDREK_HARNESS (validated via
 // harnesses.Lookup) and falls back to ResolveObservedArchitectHarness only
 // when no explicit single-harness override is active.
 func ResolveSpecHarnessScope(repoRoot, mode string, resolveOpts config.ResolveOptions) string {
@@ -332,22 +332,22 @@ func verifyArchitectSpawnProvenance(
 		if strings.TrimSpace(sanitizeSpecInline(opts.AgentID)) == "" {
 			if existing != nil {
 				return failOrWarn(newReceiptError(
-					"architect spec v%d requires --agent-id <id> and --reason <why> when spawn_log.json is unavailable (no subagent-spawn StewardKit hook installed)",
+					"architect spec v%d requires --agent-id <id> and --reason <why> when spawn_log.json is unavailable (no subagent-spawn Maldrek hook installed)",
 					existing.Revision+1,
 				))
 			}
 			return failOrWarn(newReceiptError(
-				"architect spec v1 requires --agent-id <id> when spawn_log.json is unavailable (no subagent-spawn StewardKit hook installed)",
+				"architect spec v1 requires --agent-id <id> when spawn_log.json is unavailable (no subagent-spawn Maldrek hook installed)",
 			))
 		}
 		if existing != nil && strings.TrimSpace(sanitizeSpecInline(opts.Reason)) == "" {
 			return failOrWarn(newReceiptError(
-				"architect spec v%d requires --reason <why> when spawn_log.json is unavailable (no subagent-spawn StewardKit hook installed)",
+				"architect spec v%d requires --reason <why> when spawn_log.json is unavailable (no subagent-spawn Maldrek hook installed)",
 				existing.Revision+1,
 			))
 		}
 		return []string{
-			"strict architect provenance: spawn_log.json unavailable (no subagent-spawn StewardKit hook installed); verified --agent-id only",
+			"strict architect provenance: spawn_log.json unavailable (no subagent-spawn Maldrek hook installed); verified --agent-id only",
 		}, nil
 	}
 
@@ -428,7 +428,7 @@ func verifyArchitectSpawnProvenance(
 	if advisoryOnly {
 		if existing != nil {
 			return failOrWarn(newReceiptError(
-				"architect spec v%d requires a fresh observed architect spawn (>= %s/%s) newer than %s before running 'stewardkit spec save'; invoke the architect specialist and retry",
+				"architect spec v%d requires a fresh observed architect spawn (>= %s/%s) newer than %s before running 'maldrek spec save'; invoke the architect specialist and retry",
 				existing.Revision+1,
 				minTier,
 				minEffort,
@@ -436,7 +436,7 @@ func verifyArchitectSpawnProvenance(
 			))
 		}
 		return failOrWarn(newReceiptError(
-			"architect spec v1 requires a qualifying observed architect spawn (>= %s/%s) in spawn_log.json before running 'stewardkit spec save'; invoke the architect specialist and retry",
+			"architect spec v1 requires a qualifying observed architect spawn (>= %s/%s) in spawn_log.json before running 'maldrek spec save'; invoke the architect specialist and retry",
 			minTier,
 			minEffort,
 		))
@@ -472,7 +472,7 @@ func verifyArchitectSpawnProvenance(
 
 	if existing != nil {
 		return nil, newReceiptError(
-			"architect spec v%d requires a fresh observed architect spawn (>= %s/%s) newer than %s before running 'stewardkit spec save'; invoke the architect specialist and retry",
+			"architect spec v%d requires a fresh observed architect spawn (>= %s/%s) newer than %s before running 'maldrek spec save'; invoke the architect specialist and retry",
 			existing.Revision+1,
 			minTier,
 			minEffort,
@@ -480,7 +480,7 @@ func verifyArchitectSpawnProvenance(
 		)
 	}
 	return nil, newReceiptError(
-		"architect spec v1 requires a qualifying observed architect spawn (>= %s/%s) in spawn_log.json before running 'stewardkit spec save'; invoke the architect specialist and retry",
+		"architect spec v1 requires a qualifying observed architect spawn (>= %s/%s) in spawn_log.json before running 'maldrek spec save'; invoke the architect specialist and retry",
 		minTier,
 		minEffort,
 	)

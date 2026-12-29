@@ -10,8 +10,8 @@ import (
 	"github.com/pelletier/go-toml/v2"
 	"github.com/pelletier/go-toml/v2/unstable"
 
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 // BackfillResult describes the outcome of a surgical TOML config backfill.
@@ -68,7 +68,7 @@ type tableBackfillTarget struct {
 }
 
 func resolveBackfillProfile(origParsed map[string]any) string {
-	if origWK, ok := origParsed["stewardkit"].(map[string]any); ok {
+	if origWK, ok := origParsed["maldrek"].(map[string]any); ok {
 		if rawProf, hasProf := origWK["profile"]; hasProf {
 			if s, isStr := rawProf.(string); isStr && s != "" {
 				return s
@@ -81,7 +81,7 @@ func resolveBackfillProfile(origParsed map[string]any) string {
 func barAuditBackfillSpecs(origParsed map[string]any) []backfillKeySpec {
 	secMode := DefaultAuditMode
 	perfMode := DefaultAuditMode
-	if origWK, ok := origParsed["stewardkit"].(map[string]any); ok {
+	if origWK, ok := origParsed["maldrek"].(map[string]any); ok {
 		if origBar, ok := origWK["bar"].(map[string]any); ok {
 			if v, isBool := origBar["security_audit"].(bool); isBool && !v {
 				secMode = "off"
@@ -110,7 +110,7 @@ func barAuditBackfillSpecs(origParsed map[string]any) []backfillKeySpec {
 func userBarAuditBackfillSpecs(origParsed map[string]any) []backfillKeySpec {
 	secMode := DefaultAuditMode
 	perfMode := DefaultAuditMode
-	if origWK, ok := origParsed["stewardkit"].(map[string]any); ok {
+	if origWK, ok := origParsed["maldrek"].(map[string]any); ok {
 		if origBar, ok := origWK["bar"].(map[string]any); ok {
 			if v, isBool := origBar["security_audit"].(bool); isBool && !v {
 				secMode = "off"
@@ -223,13 +223,13 @@ type tomlScanInfo struct {
 
 	hasTableHeader    bool
 	hasSubtableHeader bool
-	insertPos         int // end of last assignment inside [stewardkit.<tableName>], or end of its header line
+	insertPos         int // end of last assignment inside [maldrek.<tableName>], or end of its header line
 
 	hasInlineTable bool
 
 	hasDottedInWK   bool
 	dottedInsertPos int
-	dottedKeyPrefix string // "<tableName>." inside [stewardkit], or "stewardkit.<tableName>." at root
+	dottedKeyPrefix string // "<tableName>." inside [maldrek], or "maldrek.<tableName>." at root
 }
 
 func scanTOMLPositions(text, tableName string) (tomlScanInfo, error) {
@@ -254,7 +254,7 @@ func scanTOMLPositions(text, tableName string) (tomlScanInfo, error) {
 		case unstable.Table, unstable.ArrayTable:
 			var lastKeyEnd int
 			section, lastKeyEnd = collectTOMLKeys(expr, section)
-			if tableName != "" && len(section) >= 2 && section[0] == "stewardkit" && section[1] == tableName {
+			if tableName != "" && len(section) >= 2 && section[0] == "maldrek" && section[1] == tableName {
 				if expr.Kind == unstable.Table && len(section) == 2 {
 					info.hasTableHeader = true
 					info.insertPos = skipTOMLLine(text, lastKeyEnd)
@@ -264,7 +264,7 @@ func scanTOMLPositions(text, tableName string) (tomlScanInfo, error) {
 			}
 
 		case unstable.KeyValue:
-			if len(section) > 0 && section[0] != "stewardkit" {
+			if len(section) > 0 && section[0] != "maldrek" {
 				continue
 			}
 			var lastKeyEnd int
@@ -273,7 +273,7 @@ func scanTOMLPositions(text, tableName string) (tomlScanInfo, error) {
 			lineEnd := skipTOMLLine(text, kvEnd)
 
 			fullLen := len(section) + len(keyPath)
-			if fullLen == 2 && tomlPathAt(section, keyPath, 0) == "stewardkit" {
+			if fullLen == 2 && tomlPathAt(section, keyPath, 0) == "maldrek" {
 				switch tomlPathAt(section, keyPath, 1) {
 				case "harnesses":
 					if info.harnessesValStart < 0 {
@@ -289,18 +289,18 @@ func scanTOMLPositions(text, tableName string) (tomlScanInfo, error) {
 			}
 
 			if tableName != "" {
-				if len(section) == 2 && section[0] == "stewardkit" && section[1] == tableName {
+				if len(section) == 2 && section[0] == "maldrek" && section[1] == tableName {
 					info.insertPos = lineEnd
-				} else if (len(section) == 0 || (len(section) == 1 && section[0] == "stewardkit")) &&
+				} else if (len(section) == 0 || (len(section) == 1 && section[0] == "maldrek")) &&
 					fullLen >= 3 &&
-					tomlPathAt(section, keyPath, 0) == "stewardkit" &&
+					tomlPathAt(section, keyPath, 0) == "maldrek" &&
 					tomlPathAt(section, keyPath, 1) == tableName {
 					info.hasDottedInWK = true
 					info.dottedInsertPos = lineEnd
 					if len(section) == 1 {
 						info.dottedKeyPrefix = tableName + "."
 					} else {
-						info.dottedKeyPrefix = "stewardkit." + tableName + "."
+						info.dottedKeyPrefix = "maldrek." + tableName + "."
 					}
 				}
 			}
@@ -313,9 +313,9 @@ func scanTOMLPositions(text, tableName string) (tomlScanInfo, error) {
 	return info, nil
 }
 
-// ReplaceTOMLHarnessesWithAll surgically replaces `[stewardkit].harnesses` in TOML text
+// ReplaceTOMLHarnessesWithAll surgically replaces `[maldrek].harnesses` in TOML text
 // with `"all"`, preserving comments, layout, and LF/CRLF line endings, and verifying via
-// TOML round-trip that only `stewardkit.harnesses` changed semantically.
+// TOML round-trip that only `maldrek.harnesses` changed semantically.
 func ReplaceTOMLHarnessesWithAll(text string) (string, error) {
 	var origParsed map[string]any
 	if err := toml.Unmarshal([]byte(text), &origParsed); err != nil {
@@ -328,8 +328,8 @@ func ReplaceTOMLHarnessesWithAll(text string) (string, error) {
 	}
 	if scan.harnessesValStart < 0 {
 		return "", newConfigError(
-			`unable to safely locate [stewardkit].harnesses in .stewardkit.toml to rewrite to "all" ` +
-				`(inline tables such as ` + "`stewardkit = { harnesses = [...] }`" + ` must be updated manually)`,
+			`unable to safely locate [maldrek].harnesses in .maldrek.toml to rewrite to "all" ` +
+				`(inline tables such as ` + "`maldrek = { harnesses = [...] }`" + ` must be updated manually)`,
 		)
 	}
 
@@ -337,21 +337,21 @@ func ReplaceTOMLHarnessesWithAll(text string) (string, error) {
 
 	var newParsed map[string]any
 	if err := toml.Unmarshal([]byte(updated), &newParsed); err != nil {
-		return "", wrapConfigError(err, "rewritten .stewardkit.toml failed TOML validation: %v", err)
+		return "", wrapConfigError(err, "rewritten .maldrek.toml failed TOML validation: %v", err)
 	}
 
-	origWK, origOK := origParsed["stewardkit"].(map[string]any)
-	newWK, newOK := newParsed["stewardkit"].(map[string]any)
+	origWK, origOK := origParsed["maldrek"].(map[string]any)
+	newWK, newOK := newParsed["maldrek"].(map[string]any)
 	if !origOK || !newOK || newWK["harnesses"] != HarnessesAll {
-		return "", newConfigError(`rewritten .stewardkit.toml did not set stewardkit.harnesses = "all"`)
+		return "", newConfigError(`rewritten .maldrek.toml did not set maldrek.harnesses = "all"`)
 	}
 
-	origOther := copyWithoutKeys(origParsed, "stewardkit")
-	newOther := copyWithoutKeys(newParsed, "stewardkit")
+	origOther := copyWithoutKeys(origParsed, "maldrek")
+	newOther := copyWithoutKeys(newParsed, "maldrek")
 	origWKRest := copyWithoutKeys(origWK, "harnesses")
 	newWKRest := copyWithoutKeys(newWK, "harnesses")
 	if !reflect.DeepEqual(origOther, newOther) || !reflect.DeepEqual(origWKRest, newWKRest) {
-		return "", newConfigError("rewritten .stewardkit.toml altered settings outside stewardkit.harnesses; aborting")
+		return "", newConfigError("rewritten .maldrek.toml altered settings outside maldrek.harnesses; aborting")
 	}
 
 	return updated, nil
@@ -364,10 +364,10 @@ func backfillTOML(
 	targets []tableBackfillTarget,
 ) (string, map[string]any, []string, bool, error) {
 	var origWK map[string]any
-	if rawWK, ok := origParsed["stewardkit"]; ok {
+	if rawWK, ok := origParsed["maldrek"]; ok {
 		wkMap, isMap := rawWK.(map[string]any)
 		if !isMap {
-			return "", nil, nil, false, newConfigError("[stewardkit] in %s must be a table", label)
+			return "", nil, nil, false, newConfigError("[maldrek] in %s must be a table", label)
 		}
 		origWK = wkMap
 	}
@@ -395,7 +395,7 @@ func backfillTOML(
 			if rawTbl, ok := origWK[target.tableName]; ok {
 				tblMap, isMap := rawTbl.(map[string]any)
 				if !isMap {
-					return "", nil, nil, false, newConfigError("[stewardkit.%s] in %s must be a table", target.tableName, label)
+					return "", nil, nil, false, newConfigError("[maldrek.%s] in %s must be a table", target.tableName, label)
 				}
 				origTbl = tblMap
 			}
@@ -432,7 +432,7 @@ func backfillTOML(
 		}
 		if scan.catalogValStart < 0 {
 			return "", nil, nil, false, newConfigError(
-				"unable to safely locate [stewardkit].recommended_specialist_catalog in %s "+
+				"unable to safely locate [maldrek].recommended_specialist_catalog in %s "+
 					"(inline tables must be updated manually)",
 				label,
 			)
@@ -469,8 +469,8 @@ func backfillTOML(
 
 		case scan.hasInlineTable:
 			return "", nil, nil, false, newConfigError(
-				"unable to backfill missing keys into inline [stewardkit].%s table in %s "+
-					"(convert it to a [stewardkit.%s] table manually)",
+				"unable to backfill missing keys into inline [maldrek].%s table in %s "+
+					"(convert it to a [maldrek.%s] table manually)",
 				pt.tableName, label, pt.tableName,
 			)
 
@@ -491,7 +491,7 @@ func backfillTOML(
 
 		case pt.origTable != nil && !scan.hasSubtableHeader:
 			return "", nil, nil, false, newConfigError(
-				"unable to safely locate [stewardkit.%s] in %s "+
+				"unable to safely locate [maldrek.%s] in %s "+
 					"(inline tables must be updated manually)",
 				pt.tableName, label,
 			)
@@ -508,7 +508,7 @@ func backfillTOML(
 					block.WriteString(eol)
 				}
 			}
-			block.WriteString("[stewardkit.")
+			block.WriteString("[maldrek.")
 			block.WriteString(pt.tableName)
 			block.WriteString("]")
 			block.WriteString(eol)
@@ -519,7 +519,7 @@ func backfillTOML(
 				block.WriteString(eol)
 			}
 			updated += block.String()
-			changes = append(changes, fmt.Sprintf("added [stewardkit.%s] section with defaults", pt.tableName))
+			changes = append(changes, fmt.Sprintf("added [maldrek.%s] section with defaults", pt.tableName))
 		}
 	}
 
@@ -546,16 +546,16 @@ func verifyBackfillSemanticDiff(
 	tableNames []string,
 	addedByTable map[string][]backfillKeySpec,
 ) error {
-	origOther := copyWithoutKeys(origParsed, "stewardkit")
-	newOther := copyWithoutKeys(newParsed, "stewardkit")
+	origOther := copyWithoutKeys(origParsed, "maldrek")
+	newOther := copyWithoutKeys(newParsed, "maldrek")
 	if !reflect.DeepEqual(origOther, newOther) {
-		return newConfigError("rewritten %s altered top-level settings outside [stewardkit]; aborting", label)
+		return newConfigError("rewritten %s altered top-level settings outside [maldrek]; aborting", label)
 	}
 
-	origWK, _ := origParsed["stewardkit"].(map[string]any)
-	newWK, ok := newParsed["stewardkit"].(map[string]any)
+	origWK, _ := origParsed["maldrek"].(map[string]any)
+	newWK, ok := newParsed["maldrek"].(map[string]any)
 	if !ok {
-		return newConfigError("rewritten %s missing [stewardkit] table; aborting", label)
+		return newConfigError("rewritten %s missing [maldrek] table; aborting", label)
 	}
 
 	exemptWK := make([]string, 0, len(tableNames)+1)
@@ -564,7 +564,7 @@ func verifyBackfillSemanticDiff(
 	origWKRest := copyWithoutKeys(origWK, exemptWK...)
 	newWKRest := copyWithoutKeys(newWK, exemptWK...)
 	if !reflect.DeepEqual(origWKRest, newWKRest) {
-		return newConfigError("rewritten %s altered unrelated [stewardkit] settings; aborting", label)
+		return newConfigError("rewritten %s altered unrelated [maldrek] settings; aborting", label)
 	}
 
 	if clearedCatalog {
@@ -581,7 +581,7 @@ func verifyBackfillSemanticDiff(
 		addedSpecs := addedByTable[tableName]
 		if len(addedSpecs) == 0 {
 			if !reflect.DeepEqual(origWK[tableName], newWK[tableName]) {
-				return newConfigError("rewritten %s unexpectedly altered [stewardkit.%s]; aborting", label, tableName)
+				return newConfigError("rewritten %s unexpectedly altered [maldrek.%s]; aborting", label, tableName)
 			}
 			continue
 		}
@@ -589,7 +589,7 @@ func verifyBackfillSemanticDiff(
 		origTbl, _ := origWK[tableName].(map[string]any)
 		newTbl, ok := newWK[tableName].(map[string]any)
 		if !ok {
-			return newConfigError("rewritten %s missing [stewardkit.%s] table; aborting", label, tableName)
+			return newConfigError("rewritten %s missing [maldrek.%s] table; aborting", label, tableName)
 		}
 		expectedAdded := make(map[string]any, len(addedSpecs))
 		for _, spec := range addedSpecs {
@@ -632,20 +632,20 @@ func copyWithoutKeys(m map[string]any, excludes ...string) map[string]any {
 	return out
 }
 
-// BackfillProjectConfigTOML surgically backfills missing [stewardkit.bar] audit,
-// [stewardkit.specialists], and [stewardkit.simplify] defaults and migrates
-// LegacyDefaultSpecialistCatalog to "" in project .stewardkit.toml text,
+// BackfillProjectConfigTOML surgically backfills missing [maldrek.bar] audit,
+// [maldrek.specialists], and [maldrek.simplify] defaults and migrates
+// LegacyDefaultSpecialistCatalog to "" in project .maldrek.toml text,
 // validating the rewritten config in memory before returning.
 //
-// Note: [stewardkit.git].push_policy, [stewardkit.specialists].model_routing,
-// [stewardkit.specialists].coordinator_model_routing, [stewardkit.workflow], and
-// the 5 profile-governed [stewardkit.specialists] policy keys
+// Note: [maldrek.git].push_policy, [maldrek.specialists].model_routing,
+// [maldrek.specialists].coordinator_model_routing, [maldrek.workflow], and
+// the 5 profile-governed [maldrek.specialists] policy keys
 // (require_explicit_model, model_floor_enforcement, architect_provenance,
 // coordinator_ack_pause, subagent_authority_enforcement) are intentionally NOT
-// backfilled into shared .stewardkit.toml: DumpConfig(cfg, false) omits them when
+// backfilled into shared .maldrek.toml: DumpConfig(cfg, false) omits them when
 // matching ProfileDefaults[cfg.Profile] so editing profile switches them
 // automatically and writing them into shared config would shadow personal
-// ~/.config/stewardkit/config.toml (user) preferences under
+// ~/.config/maldrek/config.toml (user) preferences under
 // profile/default -> user -> shared -> local precedence.
 func BackfillProjectConfigTOML(text, label string) (*BackfillResult, error) {
 	if label == "" {
@@ -694,13 +694,13 @@ func BackfillProjectConfigTOML(text, label string) (*BackfillResult, error) {
 	}, nil
 }
 
-// BackfillUserConfigTOML surgically backfills missing [stewardkit.git].push_policy,
-// Global Mode [stewardkit.specialists] (never repo-only storage/repo_dir), and
-// [stewardkit.simplify] defaults and migrates LegacyDefaultSpecialistCatalog to ""
+// BackfillUserConfigTOML surgically backfills missing [maldrek.git].push_policy,
+// Global Mode [maldrek.specialists] (never repo-only storage/repo_dir), and
+// [maldrek.simplify] defaults and migrates LegacyDefaultSpecialistCatalog to ""
 // in user config.toml text, validating the rewritten user config in memory before returning.
 //
-// Note: the 10 profile-varying [stewardkit.workflow] keys, the 5 profile-varying
-// [stewardkit.specialists] policy keys (require_explicit_model, model_floor_enforcement,
+// Note: the 10 profile-varying [maldrek.workflow] keys, the 5 profile-varying
+// [maldrek.specialists] policy keys (require_explicit_model, model_floor_enforcement,
 // architect_provenance, coordinator_ack_pause, subagent_authority_enforcement), and the
 // 5 profile-varying audit/handoff/simplify keys (bar.verifier_audit_mode,
 // bar.release_audit_mode, specialists.architect_handoff, simplify.auto_sweep,
@@ -762,7 +762,7 @@ func BackfillUserConfig(opts ResolveOptions, dryRun bool) (*BackfillResult, erro
 		return nil, err
 	}
 	if !exists {
-		return nil, newConfigError("user config not found at %s (run `stewardkit user-config init` to create one)", prescreens.RedactSecretsInText(ucFile))
+		return nil, newConfigError("user config not found at %s (run `maldrek user-config init` to create one)", prescreens.RedactSecretsInText(ucFile))
 	}
 
 	isLink, err := fsutil.IsSymlinkOrJunction(resolvedFile)
@@ -776,7 +776,7 @@ func BackfillUserConfig(opts ResolveOptions, dryRun bool) (*BackfillResult, erro
 	rawText, err := fsutil.ReadRegularUTF8Bounded(resolvedFile, MaxConfigBytes)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, newConfigError("user config not found at %s (run `stewardkit user-config init` to create one)", prescreens.RedactSecretsInText(ucFile))
+			return nil, newConfigError("user config not found at %s (run `maldrek user-config init` to create one)", prescreens.RedactSecretsInText(ucFile))
 		}
 		if errors.Is(err, fsutil.ErrSymlinkOrJunction) {
 			return nil, newConfigError("refusing to overwrite symlinked user config: %s", prescreens.RedactSecretsInText(ucFile))

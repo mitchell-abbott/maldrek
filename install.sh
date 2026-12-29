@@ -1,31 +1,32 @@
 #!/bin/sh
-# StewardKit zero-tap POSIX installer (macOS arm64/amd64, Linux amd64/arm64).
+# Maldrek zero-tap POSIX installer (macOS arm64/amd64, Linux amd64/arm64).
 # Verifies SHA-256 checksums fail-closed before extracting or installing.
 set -eu
 
-DEFAULT_REPO="mitchell-abbott/stewardkit"
-VERSION="${STEWARDKIT_VERSION:-}"
-INSTALL_DIR="${STEWARDKIT_INSTALL_DIR:-}"
-REPO="${STEWARDKIT_REPO:-$DEFAULT_REPO}"
+DEFAULT_REPO="mitchell-abbott/maldrek"
+VERSION="${MALDREK_VERSION:-}"
+INSTALL_DIR="${MALDREK_INSTALL_DIR:-}"
+REPO="${MALDREK_REPO:-$DEFAULT_REPO}"
 DRY_RUN=0
 
 TMP_DIR=""
 STAGE_BIN=""
+LEGACY_STAGE_DIR=""
 
 usage() {
   cat <<'EOF'
 Usage: install.sh [OPTIONS]
 
-Install the stewardkit static binary from GitHub Releases with mandatory
+Install the maldrek static binary from GitHub Releases with mandatory
 SHA-256 checksum verification.
 
 Options:
   --version <vX.Y.Z|X.Y.Z>  Release version to install (default: latest;
-                            env: STEWARDKIT_VERSION)
+                            env: MALDREK_VERSION)
   --install-dir <dir>       Destination directory (default: $HOME/.local/bin;
-                            env: STEWARDKIT_INSTALL_DIR)
-  --repo <owner/name>       GitHub repository (default: mitchell-abbott/stewardkit;
-                            env: STEWARDKIT_REPO)
+                            env: MALDREK_INSTALL_DIR)
+  --repo <owner/name>       GitHub repository (default: mitchell-abbott/maldrek;
+                            env: MALDREK_REPO)
   --dry-run                 Resolve platform, version, and URLs without installing
   -h, --help                Show this help message and exit
 EOF
@@ -37,6 +38,10 @@ die() {
 }
 
 cleanup() {
+  if [ -n "${LEGACY_STAGE_DIR:-}" ] && [ -d "$LEGACY_STAGE_DIR" ]; then
+    rm -rf "$LEGACY_STAGE_DIR" || true
+  fi
+  LEGACY_STAGE_DIR=""
   if [ -n "${STAGE_BIN:-}" ] && [ -e "$STAGE_BIN" ]; then
     rm -f "$STAGE_BIN" || true
   fi
@@ -69,6 +74,15 @@ validate_repo() {
     .|..) return 1 ;;
   esac
   return 0
+}
+
+validate_install_dir() {
+  _dir="$1"
+  [ -n "$_dir" ] || die "install directory must not be empty"
+  _stripped="$(printf '%sX' "$_dir" | LC_ALL=C tr -d '[:cntrl:]')"
+  if [ "$_stripped" != "${_dir}X" ]; then
+    die "install directory must not contain control characters or newlines"
+  fi
 }
 
 validate_semver() {
@@ -146,7 +160,7 @@ detect_downloader() {
   elif command -v wget >/dev/null 2>&1; then
     DOWNLOADER="wget"
   else
-    die "neither curl nor wget is installed; cannot download stewardkit"
+    die "neither curl nor wget is installed; cannot download maldrek"
   fi
 }
 
@@ -156,13 +170,13 @@ http_get_text() {
     curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 \
       --connect-timeout 15 --max-time 30 --retry 3 --retry-delay 2 \
       -H "Accept: application/vnd.github+json" \
-      -H "User-Agent: stewardkit-installer" \
+      -H "User-Agent: maldrek-installer" \
       "$_url"
   else
     wget -qO- --https-only --secure-protocol=TLSv1_2 \
       --timeout=30 --tries=3 --waitretry=2 \
       --header="Accept: application/vnd.github+json" \
-      --header="User-Agent: stewardkit-installer" \
+      --header="User-Agent: maldrek-installer" \
       "$_url"
   fi
 }
@@ -174,12 +188,12 @@ http_download_file() {
   if [ "$DOWNLOADER" = "curl" ]; then
     curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 \
       --connect-timeout 15 --max-time "$_max_time" --retry 3 --retry-delay 2 \
-      -H "User-Agent: stewardkit-installer" \
+      -H "User-Agent: maldrek-installer" \
       -o "$_dest" "$_url"
   else
     wget -q --https-only --secure-protocol=TLSv1_2 \
       --timeout=30 --tries=3 --waitretry=2 \
-      --header="User-Agent: stewardkit-installer" \
+      --header="User-Agent: maldrek-installer" \
       -O "$_dest" "$_url"
   fi
 }
@@ -197,7 +211,7 @@ resolve_latest_tag() {
     _latest_url="https://github.com/${REPO}/releases/latest"
     _effective="$(curl -fsSLI --proto '=https' --proto-redir '=https' --tlsv1.2 \
       --connect-timeout 15 --max-time 30 --retry 3 --retry-delay 2 \
-      -H "User-Agent: stewardkit-installer" \
+      -H "User-Agent: maldrek-installer" \
       -o /dev/null -w '%{url_effective}' "$_latest_url" 2>/dev/null || true)"
     _prefix="https://github.com/${REPO}/releases/tag/"
     case "$_effective" in
@@ -277,6 +291,7 @@ main() {
     [ -n "${HOME:-}" ] || die "HOME is unset; pass --install-dir <dir>"
     INSTALL_DIR="${HOME}/.local/bin"
   fi
+  validate_install_dir "$INSTALL_DIR"
 
   detect_platform
   detect_downloader
@@ -291,20 +306,20 @@ main() {
 
   VER="${RAW_TAG#v}"
   TAG="v${VER}"
-  ARCHIVE="stewardkit_${VER}_${OS}_${OS_ARCH}.tar.gz"
+  ARCHIVE="maldrek_${VER}_${OS}_${OS_ARCH}.tar.gz"
   BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
   ARCHIVE_URL="${BASE_URL}/${ARCHIVE}"
   CHECKSUMS_URL="${BASE_URL}/checksums.txt"
 
   if [ "$DRY_RUN" -eq 1 ]; then
-    printf 'dry-run: stewardkit installer plan\n'
+    printf 'dry-run: maldrek installer plan\n'
     printf '  repo:        %s\n' "$REPO"
     printf '  platform:    %s/%s\n' "$OS" "$OS_ARCH"
     printf '  version:     %s\n' "$TAG"
     printf '  archive:     %s\n' "$ARCHIVE_URL"
     printf '  checksums:   %s\n' "$CHECKSUMS_URL"
     printf '  install_dir: %s\n' "$INSTALL_DIR"
-    printf '  target:      %s/stewardkit\n' "$INSTALL_DIR"
+    printf '  target:      %s/maldrek\n' "$INSTALL_DIR"
     exit 0
   fi
 
@@ -315,35 +330,37 @@ main() {
   command -v tar >/dev/null 2>&1 || die "tar is required to extract ${ARCHIVE}"
 
   _tmp_base="${TMPDIR:-/tmp}"
-  TMP_DIR="$(mktemp -d "${_tmp_base%/}/stewardkit-install.XXXXXX")"
+  TMP_DIR="$(mktemp -d "${_tmp_base%/}/maldrek-install.XXXXXX")"
 
-  printf 'Downloading stewardkit %s (%s/%s)...\n' "$TAG" "$OS" "$OS_ARCH"
+  printf 'Downloading maldrek %s (%s/%s)...\n' "$TAG" "$OS" "$OS_ARCH"
   http_download_file "$ARCHIVE_URL" "${TMP_DIR}/${ARCHIVE}" 120 || die "failed to download ${ARCHIVE_URL}"
   http_download_file "$CHECKSUMS_URL" "${TMP_DIR}/checksums.txt" 30 || die "failed to download ${CHECKSUMS_URL}"
 
   verify_checksum "${TMP_DIR}/${ARCHIVE}" "$ARCHIVE" "${TMP_DIR}/checksums.txt"
   printf 'SHA-256 verified: %s\n' "$ARCHIVE"
 
-  BIN_MEMBER="$(tar -tzf "${TMP_DIR}/${ARCHIVE}" | awk '$0 == "stewardkit" || $0 == "./stewardkit" { count++; match_path = $0 } END { if (count == 1) print match_path }')"
-  [ -n "$BIN_MEMBER" ] || die "archive ${ARCHIVE} must contain a unique top-level stewardkit binary"
+  BIN_MEMBER="$(tar -tzf "${TMP_DIR}/${ARCHIVE}" | awk '$0 == "maldrek" || $0 == "./maldrek" { count++; match_path = $0 } END { if (count == 1) print match_path }')"
+  [ -n "$BIN_MEMBER" ] || die "archive ${ARCHIVE} must contain a unique top-level maldrek binary"
 
   mkdir -p "${TMP_DIR}/extract"
   tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "${TMP_DIR}/extract" "$BIN_MEMBER"
 
-  EXTRACTED_BIN="${TMP_DIR}/extract/stewardkit"
+  EXTRACTED_BIN="${TMP_DIR}/extract/maldrek"
   if [ ! -f "$EXTRACTED_BIN" ] || [ -L "$EXTRACTED_BIN" ]; then
-    die "extracted stewardkit is missing or is not a regular non-symlink file"
+    die "extracted maldrek is missing or is not a regular non-symlink file"
   fi
 
   mkdir -p "$INSTALL_DIR"
   [ -d "$INSTALL_DIR" ] || die "install directory is not a directory: ${INSTALL_DIR}"
+  INSTALL_DIR="$(cd "$INSTALL_DIR" && pwd -P)"
+  validate_install_dir "$INSTALL_DIR"
 
-  DEST_BIN="${INSTALL_DIR}/stewardkit"
+  DEST_BIN="${INSTALL_DIR}/maldrek"
   if [ -d "$DEST_BIN" ]; then
     die "destination path is a directory: ${DEST_BIN}"
   fi
 
-  STAGE_BIN="$(mktemp "${INSTALL_DIR}/.stewardkit.tmp.XXXXXX")"
+  STAGE_BIN="$(mktemp "${INSTALL_DIR}/.maldrek.tmp.XXXXXX")"
   cp "$EXTRACTED_BIN" "$STAGE_BIN"
   chmod 0755 "$STAGE_BIN"
   mv -f "$STAGE_BIN" "$DEST_BIN"
@@ -351,6 +368,37 @@ main() {
 
   INSTALLED_VER="$("$DEST_BIN" --version)"
   printf 'Installed %s to %s\n' "$INSTALLED_VER" "$DEST_BIN"
+
+  # Existing legacy stewardkit install migration (never runs on fresh installs).
+  LEGACY_BIN=""
+  if [ -e "${INSTALL_DIR}/stewardkit" ] || [ -L "${INSTALL_DIR}/stewardkit" ]; then
+    LEGACY_BIN="${INSTALL_DIR}/stewardkit"
+  else
+    LEGACY_BIN="$(command -v stewardkit 2>/dev/null || true)"
+  fi
+  if [ -n "$LEGACY_BIN" ] && [ ! -d "$LEGACY_BIN" ]; then
+    _skip_legacy=0
+    if [ -L "$LEGACY_BIN" ]; then
+      _link_target="$(readlink "$LEGACY_BIN" 2>/dev/null || true)"
+      if [ "$_link_target" = "$DEST_BIN" ]; then
+        _skip_legacy=1
+      fi
+    fi
+    if [ "$_skip_legacy" -eq 0 ] && [ -f "$LEGACY_BIN" ] && [ -x "$LEGACY_BIN" ]; then
+      LEGACY_DIR="$(dirname "$LEGACY_BIN")"
+      if [ -w "$LEGACY_DIR" ]; then
+        LEGACY_STAGE_DIR="$(mktemp -d "${LEGACY_DIR}/.stewardkit-shim.tmp.XXXXXX")"
+        ln -s "$DEST_BIN" "${LEGACY_STAGE_DIR}/stewardkit"
+        mv -f "${LEGACY_STAGE_DIR}/stewardkit" "$LEGACY_BIN"
+        rmdir "$LEGACY_STAGE_DIR"
+        LEGACY_STAGE_DIR=""
+        printf 'Replaced legacy stewardkit binary at %s with symlink to %s\n' "$LEGACY_BIN" "$DEST_BIN"
+      else
+        printf 'Note: legacy stewardkit binary at %s is in an unwritable directory (%s); update or uninstall it manually (e.g. brew upgrade).\n' "$LEGACY_BIN" "$LEGACY_DIR"
+      fi
+      "$DEST_BIN" install-global --mode copy
+    fi
+  fi
 
   case ":${PATH:-}:" in
     *":${INSTALL_DIR}:"*) ;;

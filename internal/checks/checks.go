@@ -2,7 +2,7 @@
 // used across doctor, check-bar, prescreens, and delivery gates.
 package checks
 
-// Canonical diagnostic status values matching Python `stewardkit.doctor.CheckResult`.
+// Canonical diagnostic status values matching Python `maldrek.doctor.CheckResult`.
 const (
 	StatusPass = "PASS"
 	StatusWarn = "WARN"

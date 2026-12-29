@@ -14,11 +14,11 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/hooks"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/hooks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 )
 
 const maxGuardStdinBytes int64 = 1 << 20 // 1 MiB
@@ -33,7 +33,7 @@ func formatHookStringList(items []string) string {
 func (a *App) newHooksCommand() *cobra.Command {
 	return newParentCommand(
 		"hooks",
-		"Manage and run StewardKit native Git hooks, runtime tool guards, compaction reminders, and harness hooks.",
+		"Manage and run Maldrek native Git hooks, runtime tool guards, compaction reminders, and harness hooks.",
 		a.newHooksInstallCommand(),
 		a.newHooksUninstallCommand(),
 		a.newHooksStatusCommand(),
@@ -55,7 +55,7 @@ func (a *App) newHooksInstallCommand() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "install [repo]",
-		Short: "Install StewardKit-managed Git hooks (pre-commit, pre-push, commit-msg).",
+		Short: "Install Maldrek-managed Git hooks (pre-commit, pre-push, commit-msg).",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			homeDir, repo, err := a.resolveOptionalRepoAndHome(cmd, args, repoFlag, common, "hooks install")
@@ -95,7 +95,7 @@ func (a *App) newHooksInstallCommand() *cobra.Command {
 
 	cmd.Flags().StringVar(&repoFlag, "repo", ".", "Target repository directory (default: .).")
 	cmd.Flags().StringArrayVar(&hooksFlag, "hooks", nil, "Comma-separated or repeated subset of Git hooks to install (pre-commit, pre-push, commit-msg).")
-	cmd.Flags().BoolVar(&forceFlag, "force", false, "Overwrite existing custom non-StewardKit Git hooks.")
+	cmd.Flags().BoolVar(&forceFlag, "force", false, "Overwrite existing custom non-Maldrek Git hooks.")
 	common.bind(cmd.Flags(), "Output hooks install results as JSON.")
 	return cmd
 }
@@ -109,7 +109,7 @@ func (a *App) newHooksUninstallCommand() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "uninstall [repo]",
-		Short: "Remove StewardKit-managed Git hooks while preserving custom user hooks.",
+		Short: "Remove Maldrek-managed Git hooks while preserving custom user hooks.",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			homeDir, repo, err := a.resolveOptionalRepoAndHome(cmd, args, repoFlag, common, "hooks uninstall")
@@ -160,7 +160,7 @@ func (a *App) newHooksStatusCommand() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "status [repo]",
-		Short: "Inspect installation status of StewardKit-managed Git hooks.",
+		Short: "Inspect installation status of Maldrek-managed Git hooks.",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			homeDir, repo, err := a.resolveOptionalRepoAndHome(cmd, args, repoFlag, common, "hooks status")
@@ -222,7 +222,7 @@ func (a *App) newHooksRunCommand() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "run <pre-commit|pre-push|commit-msg> [hook-args...]",
-		Short: "Execute a StewardKit Git hook gate (pre-commit, pre-push, or commit-msg).",
+		Short: "Execute a Maldrek Git hook gate (pre-commit, pre-push, or commit-msg).",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			homeDir, repo, err := resolveHomeAndRepoFromArg(repoFlag, common.home)
@@ -261,7 +261,7 @@ func (a *App) newHooksRunCommand() *cobra.Command {
 	}
 
 	cmd.Flags().StringVar(&repoFlag, "repo", ".", "Target repository directory (default: .).")
-	cmd.Flags().StringVar(&baseFlag, "base", "", "Base git ref to diff against (default: STEWARDKIT_BASE_REF or configured git.default_branch).")
+	cmd.Flags().StringVar(&baseFlag, "base", "", "Base git ref to diff against (default: MALDREK_BASE_REF or configured git.default_branch).")
 	common.bind(cmd.Flags(), "Output hooks run results as JSON.")
 	return cmd
 }
@@ -617,7 +617,7 @@ func (a *App) newHooksCompactReminderCommand() *cobra.Command {
 	cmd.Flags().StringVar(&eventFlag, "event", "", "Hook event name (PreCompact or SessionStart).")
 	cmd.Flags().StringVar(&baseFlag, "base", "", "Base git ref to check sweep receipt against (default: configured git.default_branch).")
 	cmd.Flags().StringVar(&formatFlag, "format", "", fmt.Sprintf("Hook wire format (%s; default: auto-detect from stdin).", supportedFormats))
-	cmd.Flags().StringArrayVar(&harnessFlags, "harness", nil, fmt.Sprintf("Filter rendered tier_map entries to specific harness ID(s) (%s; repeatable or comma-separated; falls back to STEWARDKIT_HARNESS, explicit --format, or unambiguous auto-detected non-Claude stdin format).", strings.Join(config.ValidHarnesses, ", ")))
+	cmd.Flags().StringArrayVar(&harnessFlags, "harness", nil, fmt.Sprintf("Filter rendered tier_map entries to specific harness ID(s) (%s; repeatable or comma-separated; falls back to MALDREK_HARNESS, explicit --format, or unambiguous auto-detected non-Claude stdin format).", strings.Join(config.ValidHarnesses, ", ")))
 	common.bind(cmd.Flags(), "Output compact-reminder payload as JSON (including hookSpecificOutput, additionalContext, and reminder_markdown).")
 	return cmd
 }
@@ -741,7 +741,7 @@ func (a *App) newHooksHarnessInstallCommand() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "install [repo]",
-		Short: "Merge StewardKit runtime and compaction hooks into a harness settings file.",
+		Short: "Merge Maldrek runtime and compaction hooks into a harness settings file.",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			repo, opts, err := a.resolveHarnessHookOptions(cmd, args, flags, "hooks harness install")
@@ -782,7 +782,7 @@ func (a *App) newHooksHarnessCheckCommand() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "check [repo]",
-		Short: "Verify that StewardKit runtime and compaction hooks are configured and up-to-date.",
+		Short: "Verify that Maldrek runtime and compaction hooks are configured and up-to-date.",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			repo, opts, err := a.resolveHarnessHookOptions(cmd, args, flags, "hooks harness check")
@@ -879,10 +879,12 @@ func (a *App) newHooksAllowOnceCommand() *cobra.Command {
 			if projectRoot, rerr := config.FindRepoRoot(displayRepo); rerr == nil && projectRoot != "" {
 				if _, serr := os.Stat(filepath.Join(projectRoot, config.ConfigFilename)); serr == nil {
 					hasProjectConfig = true
+				} else if _, lerr := os.Stat(filepath.Join(projectRoot, config.LegacyConfigFilename)); lerr == nil {
+					hasProjectConfig = true
 				}
 			}
 			if !hasProjectConfig && gitutil.FindGitRootPureFS(displayRepo) == "" {
-				rows = append(rows, [3]string{"WARN", "repo_target", "target directory is not a git repo or StewardKit project; pass --repo <path> if you meant a specific repository"})
+				rows = append(rows, [3]string{"WARN", "repo_target", "target directory is not a git repo or Maldrek project; pass --repo <path> if you meant a specific repository"})
 			}
 			if redacted.TokenPath != "" {
 				rows = append(rows, [3]string{"INFO", "token_path", sanitizeTerminalPath(redacted.TokenPath)})

@@ -63,11 +63,11 @@ jobs:
             fi
             echo "Cross-checking ${goos}/${goarch}..."
             CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go vet ./...
-            out_bin="${RUNNER_TEMP}/stewardkit-${goos}-${goarch}${ext}"
-            CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build -trimpath -o "$out_bin" ./cmd/stewardkit
+            out_bin="${RUNNER_TEMP}/maldrek-${goos}-${goarch}${ext}"
+            CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build -trimpath -o "$out_bin" ./cmd/maldrek
             test -s "$out_bin"
             if [ "$goos" = "$host_goos" ] && [ "$goarch" = "$host_goarch" ]; then
-              mv -f "$out_bin" "${RUNNER_TEMP}/stewardkit"
+              mv -f "$out_bin" "${RUNNER_TEMP}/maldrek"
             else
               rm -f "$out_bin"
             fi
@@ -151,14 +151,14 @@ jobs:
           LABELS_JSON: ${{ toJSON(github.event.pull_request.labels) }}
         run: |
           set -euo pipefail
-          BIN="${RUNNER_TEMP}/stewardkit"
+          BIN="${RUNNER_TEMP}/maldrek"
           SMOKE_ROOT="${RUNNER_TEMP}/smoke"
           trap 'rm -rf "$SMOKE_ROOT" "$BIN"' EXIT
 
           if [ ! -L "$BIN" ] && [ -f "$BIN" ] && [ -x "$BIN" ] && [ -s "$BIN" ]; then
             echo "Reusing pre-built static binary at ${BIN}."
           else
-            CGO_ENABLED=0 go build -trimpath -o "$BIN" ./cmd/stewardkit
+            CGO_ENABLED=0 go build -trimpath -o "$BIN" ./cmd/maldrek
           fi
 
           "$BIN" check-tests --json
@@ -198,14 +198,14 @@ jobs:
           mkdir -p "${SMOKE_ROOT}/outside" "${SMOKE_ROOT}/home"
           (
             cd "${SMOKE_ROOT}/outside"
-            version_out="$(env -u STEWARDKIT_ROOT "$BIN" --version)"
+            version_out="$(env -u MALDREK_ROOT "$BIN" --version)"
             printf '%s\n' "$version_out"
-            printf '%s\n' "$version_out" | grep -Eq '^stewardkit [^[:space:]]+$'
+            printf '%s\n' "$version_out" | grep -Eq '^maldrek [^[:space:]]+$'
 
-            cfg_json="$(env -u STEWARDKIT_ROOT "$BIN" config --home "${SMOKE_ROOT}/home" --json)"
+            cfg_json="$(env -u MALDREK_ROOT "$BIN" config --home "${SMOKE_ROOT}/home" --json)"
             printf '%s\n' "$cfg_json" | jq -e '.mode == "global" and .profile == "standard"' >/dev/null
 
-            install_json="$(env -u STEWARDKIT_ROOT "$BIN" install-global --dry-run --home "${SMOKE_ROOT}/home" --json)"
+            install_json="$(env -u MALDREK_ROOT "$BIN" install-global --dry-run --home "${SMOKE_ROOT}/home" --json)"
             printf '%s\n' "$install_json" | jq -e '.ok == true and .dry_run == true' >/dev/null
           )
 
@@ -219,15 +219,15 @@ jobs:
           LABELS_JSON: ${{ toJSON(github.event.pull_request.labels) }}
         run: |
           $ErrorActionPreference = "Stop"
-          $bin = Join-Path $env:RUNNER_TEMP "stewardkit.exe"
+          $bin = Join-Path $env:RUNNER_TEMP "maldrek.exe"
           $smokeRoot = Join-Path $env:RUNNER_TEMP "smoke"
           $outsideDir = Join-Path $smokeRoot "outside"
           $homeDir = Join-Path $smokeRoot "home"
-          $origStewardkitRoot = $env:STEWARDKIT_ROOT
+          $origMaldrekRoot = $env:MALDREK_ROOT
 
           try {
             $env:CGO_ENABLED = "0"
-            go build -trimpath -o $bin ./cmd/stewardkit
+            go build -trimpath -o $bin ./cmd/maldrek
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
             & $bin check-tests --json
@@ -288,13 +288,13 @@ jobs:
             }
 
             New-Item -ItemType Directory -Force -Path $outsideDir, $homeDir | Out-Null
-            Remove-Item Env:STEWARDKIT_ROOT -ErrorAction SilentlyContinue
+            Remove-Item Env:MALDREK_ROOT -ErrorAction SilentlyContinue
             Push-Location $outsideDir
             try {
               $versionOut = (& $bin --version | Out-String).Trim()
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               Write-Output $versionOut
-              if ($versionOut -notmatch '^stewardkit \S+$') {
+              if ($versionOut -notmatch '^maldrek \S+$') {
                 Write-Error "Unexpected --version output: $versionOut"
                 exit 1
               }
@@ -318,8 +318,8 @@ jobs:
               Pop-Location
             }
           } finally {
-            if ($null -ne $origStewardkitRoot) {
-              $env:STEWARDKIT_ROOT = $origStewardkitRoot
+            if ($null -ne $origMaldrekRoot) {
+              $env:MALDREK_ROOT = $origMaldrekRoot
             }
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $smokeRoot, $bin
           }

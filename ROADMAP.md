@@ -1,6 +1,6 @@
-# StewardKit Roadmap
+# Maldrek Roadmap
 
-StewardKit follows a rolling release model:
+Maldrek follows a rolling release model:
 
 - **`main`** tracks the latest stable release (`v2.0.0`).
 - **`release/next`** queues reviewed changes for the next upcoming release.
@@ -19,7 +19,7 @@ Structured upfront design, invariant modeling, and architecture review before im
 
 ### Holistic Friction & Workflow-Profile Audit *(planned for `v2.1.0`)*
 
-A comprehensive review across StewardKit's guardrails, hooks, CLI ceremony, and `light` / `standard` / `strict` workflow profiles to remove unnecessary blocking and keep every profile faithful to its intended level of rigor.
+A comprehensive review across Maldrek's guardrails, hooks, CLI ceremony, and `light` / `standard` / `strict` workflow profiles to remove unnecessary blocking and keep every profile faithful to its intended level of rigor.
 
 ## Next — Documentation & Onboarding Experience
 

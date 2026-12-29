@@ -1,7 +1,7 @@
 // Package skills implements local specialist skill discovery across all
 // supported AI coding harnesses, YAML frontmatter parsing, deterministic
 // task-to-skill ranking, diff-scoped domain/audit-surface routing, and
-// linear-time terminal sanitization with 1:1 parity to StewardKit v0.9.0.
+// linear-time terminal sanitization with 1:1 parity to Maldrek v3.
 package skills
 
 import (
@@ -21,11 +21,11 @@ import (
 
 	"go.yaml.in/yaml/v4"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/installer"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 const (
@@ -148,7 +148,7 @@ type SkillsInventory struct {
 	Warnings                     []string
 	OrchestrationMode            string
 
-	// Effective [stewardkit.specialists] policy loaded from config (v1.1.0+).
+	// Effective [maldrek.specialists] policy loaded from config.
 	// HasSpecialistsConfig distinguishes an explicit 0.0 MinMatchScore from an
 	// unset zero-value struct constructed directly in unit tests.
 	HasSpecialistsConfig bool
@@ -237,7 +237,7 @@ type TailoredSkillBinding struct {
 	Freshness            string `json:"freshness"`
 	RecommendedModelTier string `json:"recommended_model_tier,omitempty"`
 	RecommendedEffort    string `json:"recommended_effort,omitempty"`
-	StewardKitVersion    string `json:"stewardkit_version,omitempty"`
+	MaldrekVersion       string `json:"maldrek_version,omitempty"`
 	StackManifestHash    string `json:"stack_manifest_hash,omitempty"`
 	RulesHash            string `json:"rules_hash,omitempty"`
 	GeneratedAt          string `json:"generated_at,omitempty"`
@@ -254,7 +254,7 @@ func (b TailoredSkillBinding) RedactedCopy() TailoredSkillBinding {
 		Freshness:            prescreens.RedactSecretsInText(b.Freshness),
 		RecommendedModelTier: prescreens.RedactSecretsInText(b.RecommendedModelTier),
 		RecommendedEffort:    prescreens.RedactSecretsInText(b.RecommendedEffort),
-		StewardKitVersion:    prescreens.RedactSecretsInText(b.StewardKitVersion),
+		MaldrekVersion:       prescreens.RedactSecretsInText(b.MaldrekVersion),
 		StackManifestHash:    prescreens.RedactSecretsInText(b.StackManifestHash),
 		RulesHash:            prescreens.RedactSecretsInText(b.RulesHash),
 		GeneratedAt:          prescreens.RedactSecretsInText(b.GeneratedAt),
@@ -500,7 +500,7 @@ func (r DiffSkillRoutingJSON) MarshalJSON() ([]byte, error) {
 	return prescreens.MarshalJSONNoEscape(diffSkillRoutingJSONAlias(r.RedactedCopy()))
 }
 
-// ListJSONPayload is the exact JSON payload for `stewardkit skills list --json`.
+// ListJSONPayload is the exact JSON payload for `maldrek skills list --json`.
 type ListJSONPayload struct {
 	OK                           bool              `json:"ok"`
 	Count                        int               `json:"count"`
@@ -532,7 +532,7 @@ func (p ListJSONPayload) MarshalJSON() ([]byte, error) {
 	})
 }
 
-// MatchJSONPayload is the exact JSON payload for `stewardkit skills match <query> --json`.
+// MatchJSONPayload is the exact JSON payload for `maldrek skills match <query> --json`.
 type MatchJSONPayload struct {
 	OK                           bool             `json:"ok"`
 	Query                        string           `json:"query"`
@@ -570,7 +570,7 @@ func (p MatchJSONPayload) MarshalJSON() ([]byte, error) {
 	})
 }
 
-// DiffMatchJSONPayload is the exact JSON payload for `stewardkit skills match --from-diff --json`.
+// DiffMatchJSONPayload is the exact JSON payload for `maldrek skills match --from-diff --json`.
 type DiffMatchJSONPayload struct {
 	OK                           bool                             `json:"ok"`
 	Mode                         string                           `json:"mode"`
@@ -691,7 +691,7 @@ func cloneStringPtr(p *string) *string {
 	return &v
 }
 
-// ToListJSONPayload builds the exact `stewardkit skills list --json` payload.
+// ToListJSONPayload builds the exact `maldrek skills list --json` payload.
 func (inv *SkillsInventory) ToListJSONPayload() ListJSONPayload {
 	skillsOut := make([]DiscoveredSkill, 0, len(inv.Skills))
 	for _, s := range inv.Skills {
@@ -723,7 +723,7 @@ func (inv *SkillsInventory) ToListJSONPayload() ListJSONPayload {
 	}
 }
 
-// ToMatchJSONPayload builds the exact `stewardkit skills match <query> --json` payload.
+// ToMatchJSONPayload builds the exact `maldrek skills match <query> --json` payload.
 func (inv *SkillsInventory) ToMatchJSONPayload(query string, limit int, matches []SkillMatch) MatchJSONPayload {
 	serialized := serializeMatches(matches)
 	mode := inv.OrchestrationMode
@@ -840,7 +840,7 @@ func domainSkillMatchToJSON(d DomainSkillMatch) DomainSkillMatchJSON {
 	}
 }
 
-// ToDiffMatchJSONPayload builds the exact `stewardkit skills match --from-diff --json` payload.
+// ToDiffMatchJSONPayload builds the exact `maldrek skills match --from-diff --json` payload.
 func ToDiffMatchJSONPayload(
 	limit int,
 	files []string,
@@ -1227,6 +1227,17 @@ func resolveSkillsRepoAndHomeDirs(repoRoot, homeDir string, defaultDot bool) (st
 	return root, resolvedHome, nil
 }
 
+// IsReservedManagedSkillName reports whether name matches a reserved Maldrek
+// or legacy StewardKit bundled workflow skill prefix ("maldrek-" or "steward-"),
+// excluding tailored specialist names ("maldrek-tailored-*").
+func IsReservedManagedSkillName(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if lower == "" || strings.HasPrefix(lower, "maldrek-tailored-") {
+		return false
+	}
+	return strings.HasPrefix(lower, "maldrek-") || strings.HasPrefix(lower, "steward-")
+}
+
 func discoverSkillsWithConfig(
 	ctx context.Context,
 	opts DiscoverOptions,
@@ -1450,7 +1461,11 @@ func discoverSkillsWithConfig(
 			description = strings.TrimSpace(fm["description"])
 			floorDomain := strings.TrimSpace(fm["domain"])
 			if floorDomain == "" {
-				cand := strings.TrimPrefix(strings.ToLower(name), "stewardkit-tailored-")
+				lowerName := strings.ToLower(name)
+				cand := strings.TrimPrefix(lowerName, "maldrek-tailored-")
+				if cand == lowerName {
+					cand = strings.TrimPrefix(lowerName, "stewardkit-tailored-")
+				}
 				if IsCanonicalDomain(cand) {
 					floorDomain = cand
 				} else if dirCand := strings.ToLower(strings.TrimSpace(dirName)); IsCanonicalDomain(dirCand) {
@@ -1468,7 +1483,7 @@ func discoverSkillsWithConfig(
 			}
 		}
 
-		isManaged := managedSet[dirName] || managedSet[name]
+		isManaged := managedSet[dirName] || managedSet[name] || IsReservedManagedSkillName(dirName) || IsReservedManagedSkillName(name)
 		if isManaged && !opts.IncludeManaged {
 			return
 		}
@@ -1546,7 +1561,7 @@ func discoverSkillsWithConfig(
 				if strings.HasPrefix(childName, ".") {
 					continue
 				}
-				if !opts.IncludeManaged && managedSet[childName] {
+				if !opts.IncludeManaged && (managedSet[childName] || IsReservedManagedSkillName(childName)) {
 					continue
 				}
 				childPath := filepath.Join(sdir, childName)
@@ -1570,7 +1585,7 @@ func discoverSkillsWithConfig(
 					if strings.HasPrefix(gcName, ".") {
 						continue
 					}
-					if !opts.IncludeManaged && managedSet[gcName] {
+					if !opts.IncludeManaged && (managedSet[gcName] || IsReservedManagedSkillName(gcName)) {
 						continue
 					}
 					gcPath := filepath.Join(childPath, gcName)

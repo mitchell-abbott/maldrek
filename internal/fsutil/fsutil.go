@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -266,7 +267,7 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	if err := os.MkdirAll(dir, dirPerm); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".stewardkit-tmp-*")
+	tmp, err := os.CreateTemp(dir, ".maldrek-tmp-*")
 	if err != nil {
 		return err
 	}
@@ -309,4 +310,91 @@ func WriteFileAtomicInRoot(root, relPath string, data []byte, perm os.FileMode) 
 		return err
 	}
 	return WriteFileAtomic(contained, data, perm)
+}
+
+// RemoveDirNoFollow removes root (a regular non-symlink directory) and all its
+// descendants without following symlinks or NTFS junctions. Nested symlinks or
+// junctions are unlinked via os.Remove without descending into their targets.
+// Returns nil if root does not exist; ErrSymlinkOrJunction if root is a symlink
+// or junction; ErrInvalidPath if root is empty, contains NUL, is a filesystem
+// root, or is not a directory.
+func RemoveDirNoFollow(root string) error {
+	if err := validateRawPath(root); err != nil {
+		return err
+	}
+	if IsFilesystemRoot(root) {
+		return fmt.Errorf("%w: refusing to remove filesystem root: %s", ErrInvalidPath, root)
+	}
+	info, err := os.Lstat(root)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	isLink, err := IsSymlinkOrJunction(root)
+	if err != nil {
+		return err
+	}
+	if isLink {
+		return fmt.Errorf("%w: %s", ErrSymlinkOrJunction, root)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%w: not a directory: %s", ErrInvalidPath, root)
+	}
+
+	var dirs []string
+	var firstErr error
+	walkErr := filepath.WalkDir(root, func(p string, d fs.DirEntry, wErr error) error {
+		if wErr != nil {
+			if errors.Is(wErr, os.ErrNotExist) {
+				return nil
+			}
+			if firstErr == nil {
+				firstErr = wErr
+			}
+			return nil
+		}
+		if p == root {
+			dirs = append(dirs, p)
+			return nil
+		}
+		entryIsLink := d.Type()&os.ModeSymlink != 0
+		if !entryIsLink {
+			if jLink, jErr := IsSymlinkOrJunction(p); jErr != nil {
+				if !errors.Is(jErr, os.ErrNotExist) && firstErr == nil {
+					firstErr = jErr
+				}
+				return nil
+			} else if jLink {
+				entryIsLink = true
+			}
+		}
+		if entryIsLink {
+			if remErr := os.Remove(p); remErr != nil && !errors.Is(remErr, os.ErrNotExist) && firstErr == nil {
+				firstErr = remErr
+			}
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			dirs = append(dirs, p)
+			return nil
+		}
+		if remErr := os.Remove(p); remErr != nil && !errors.Is(remErr, os.ErrNotExist) && firstErr == nil {
+			firstErr = remErr
+		}
+		return nil
+	})
+	if walkErr != nil && firstErr == nil {
+		firstErr = walkErr
+	}
+	for i := len(dirs) - 1; i >= 0; i-- {
+		if remErr := os.Remove(dirs[i]); remErr != nil && !errors.Is(remErr, os.ErrNotExist) && firstErr == nil {
+			firstErr = remErr
+		}
+	}
+	return firstErr
 }

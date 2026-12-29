@@ -6,7 +6,7 @@ import (
 	"testing"
 	"unicode"
 
-	"github.com/mitchell-abbott/stewardkit/internal/markers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/markers"
 )
 
 func TestUpsertCreatesNewBlockWhenExistingIsEmpty(t *testing.T) {
@@ -306,7 +306,7 @@ func TestMarkersIgnoreInlineProseAndFencedCodeBlocks(t *testing.T) {
 	t.Parallel()
 
 	proseAndFences := "# Repo Docs\n\n" +
-		"StewardKit wraps blocks between `" + markers.StartMarker + "` and `" + markers.EndMarker + "` inline.\n\n" +
+		"Maldrek wraps blocks between `" + markers.StartMarker + "` and `" + markers.EndMarker + "` inline.\n\n" +
 		"```markdown\n" +
 		markers.StartMarker + "\n" +
 		"example inside backtick fence\n" +
@@ -419,6 +419,78 @@ func TestMarkersIgnoreInlineProseAndFencedCodeBlocks(t *testing.T) {
 			if got := markers.IsCodeFenceClose(tc.line, tc.ch, tc.minLen); got != tc.want {
 				t.Errorf("IsCodeFenceClose(%q, %q, %d) = %v, want %v", tc.line, tc.ch, tc.minLen, got, tc.want)
 			}
+		}
+	})
+}
+
+func TestLegacyMarkerHelpers(t *testing.T) {
+	fencedExample := strings.Join([]string{
+		"```markdown",
+		markers.LegacyStartMarker,
+		"example",
+		markers.LegacyEndMarker,
+		"```",
+	}, "\n")
+
+	t.Run("ignores_fenced_legacy_markers", func(t *testing.T) {
+		doc := "# Docs\n" + fencedExample + "\n"
+		if markers.HasLegacyMarkers(doc) {
+			t.Fatalf("HasLegacyMarkers should ignore fenced legacy markers")
+		}
+		swapped, changed := markers.SwapLegacyMarkers(doc)
+		if changed || swapped != doc {
+			t.Fatalf("SwapLegacyMarkers modified fenced example: changed=%v", changed)
+		}
+		removed, didRemove, err := markers.RemoveLegacyManagedBlock(doc, "doc.md")
+		if err != nil || didRemove || removed != doc {
+			t.Fatalf("RemoveLegacyManagedBlock modified fenced example: didRemove=%v err=%v", didRemove, err)
+		}
+	})
+
+	t.Run("swaps_standalone_preserves_fenced_and_crlf", func(t *testing.T) {
+		doc := "# Header\r\n" +
+			strings.ReplaceAll(fencedExample, "\n", "\r\n") + "\r\n" +
+			markers.LegacyStartMarker + "\r\nbody\r\n" + markers.LegacyEndMarker + "\r\n"
+		if !markers.HasLegacyMarkers(doc) {
+			t.Fatalf("HasLegacyMarkers = false, want true")
+		}
+		swapped, changed := markers.SwapLegacyMarkers(doc)
+		if !changed {
+			t.Fatalf("SwapLegacyMarkers changed = false, want true")
+		}
+		if !strings.Contains(swapped, markers.StartMarker+"\r\nbody\r\n"+markers.EndMarker) {
+			t.Fatalf("expected swapped maldrek block with CRLF, got %q", swapped)
+		}
+		if !strings.Contains(swapped, strings.ReplaceAll(fencedExample, "\n", "\r\n")) {
+			t.Fatalf("fenced legacy example was mutated: %q", swapped)
+		}
+	})
+
+	t.Run("skips_swap_when_maldrek_markers_exist", func(t *testing.T) {
+		doc := markers.StartMarker + "\nm\n" + markers.EndMarker + "\n" + markers.LegacyStartMarker + "\ns\n" + markers.LegacyEndMarker + "\n"
+		swapped, changed := markers.SwapLegacyMarkers(doc)
+		if changed || swapped != doc {
+			t.Fatalf("SwapLegacyMarkers should skip when Maldrek markers already exist")
+		}
+	})
+
+	t.Run("remove_legacy_block_and_malformed_error", func(t *testing.T) {
+		doc := "before\r\n\r\n" + markers.LegacyStartMarker + "\r\nold\r\n" + markers.LegacyEndMarker + "\r\n\r\nafter\r\n"
+		got, removed, err := markers.RemoveLegacyManagedBlock(doc, "rule.md")
+		if err != nil || !removed {
+			t.Fatalf("RemoveLegacyManagedBlock: removed=%v err=%v", removed, err)
+		}
+		if got != "before\r\n\r\nafter\r\n" {
+			t.Fatalf("unexpected removed result: %q", got)
+		}
+		onlyBlock, removed, err := markers.RemoveLegacyManagedBlock(markers.LegacyStartMarker+"\nx\n"+markers.LegacyEndMarker+"\n", "rule.md")
+		if err != nil || !removed || onlyBlock != "" {
+			t.Fatalf("only-block removal: got=%q removed=%v err=%v", onlyBlock, removed, err)
+		}
+		if _, _, err := markers.RemoveLegacyManagedBlock(markers.LegacyStartMarker+"\nunclosed\n", "rule.md"); err == nil {
+			t.Fatalf("expected *MarkerError for unclosed legacy marker")
+		} else if !strings.Contains(err.Error(), markers.LegacyStartMarker) {
+			t.Fatalf("expected legacy marker in error message, got %v", err)
 		}
 	})
 }

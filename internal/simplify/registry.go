@@ -3,7 +3,7 @@ package simplify
 import (
 	"strings"
 
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 // SimplifyLanguageCapability declares per-detector Tier 2 simplification support

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/testutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func TestPyR2_R1_8_DiscoverAndScanPythonSource(t *testing.T) {

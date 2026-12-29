@@ -1,7 +1,7 @@
 // Package scaffoldci implements the hardened GitHub Actions CI workflow scaffolder
-// (`stewardkit scaffold-ci`), generating SHA-pinned, least-privilege,
+// (`maldrek scaffold-ci`), generating SHA-pinned, least-privilege,
 // `persist-credentials: false`, expression-injection-free workflow files that
-// install and execute the SHA-256-verified static StewardKit Go binary.
+// install and execute the SHA-256-verified static Maldrek Go binary.
 package scaffoldci
 
 import (
@@ -15,23 +15,23 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/version"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/version"
 )
 
 const (
 	// PinnedCheckoutAction is the SHA-pinned actions/checkout reference.
 	PinnedCheckoutAction = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1"
-	// StewardKitReleaseRepo is the GitHub repository hosting static StewardKit release binaries.
-	StewardKitReleaseRepo = "mitchell-abbott/stewardkit"
-	// StewardKitRunnerBin is the runner-temporary path where scaffolded workflows install stewardkit.
-	StewardKitRunnerBin = `"${RUNNER_TEMP}/stewardkit-bin/stewardkit"`
+	// MaldrekReleaseRepo is the GitHub repository hosting static Maldrek release binaries.
+	MaldrekReleaseRepo = "mitchell-abbott/maldrek"
+	// MaldrekRunnerBin is the runner-temporary path where scaffolded workflows install maldrek.
+	MaldrekRunnerBin = `"${RUNNER_TEMP}/maldrek-bin/maldrek"`
 
-	// CIWorkflowRel is the repo-relative path of the StewardKit CI checks workflow.
-	CIWorkflowRel = ".github/workflows/stewardkit-ci.yml"
+	// CIWorkflowRel is the repo-relative path of the Maldrek CI checks workflow.
+	CIWorkflowRel = ".github/workflows/maldrek-ci.yml"
 
 	// MaxWorkflowReadBytes bounds reads of existing workflow files (1 MiB).
 	MaxWorkflowReadBytes int64 = 1024 * 1024
@@ -40,7 +40,7 @@ const (
 var (
 	workflowBranchRE   = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 	pinVersionRE       = regexp.MustCompile(`^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
-	extractPinnedTagRE = regexp.MustCompile(`(?m)^[ \t]*TAG="\$\{STEWARDKIT_VERSION:-(v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))\}"[ \t]*\r?$`)
+	extractPinnedTagRE = regexp.MustCompile(`(?m)^[ \t]*TAG="\$\{MALDREK_VERSION:-(v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))\}"[ \t]*\r?$`)
 )
 
 // ScaffoldCIError is returned when workflow scaffolding inputs, mode, or containment checks fail.
@@ -85,7 +85,7 @@ func (a Action) MarshalJSON() ([]byte, error) {
 }
 
 // Report is the structured result returned by ScaffoldCI and serialized directly
-// for `stewardkit scaffold-ci --json`.
+// for `maldrek scaffold-ci --json`.
 type Report struct {
 	OK            bool     `json:"ok"`
 	RepoRoot      string   `json:"repo"`
@@ -142,7 +142,7 @@ type Options struct {
 	// BaseBranch overrides cfg.Git.DefaultBranch when non-nil.
 	// Passing a pointer to "" fails validation rather than falling back.
 	BaseBranch *string
-	// PinVersion optionally pins the installed stewardkit release tag in scaffolded
+	// PinVersion optionally pins the installed maldrek release tag in scaffolded
 	// workflows ("vX.Y.Z", "X.Y.Z", or "current"). Empty string keeps floating latest.
 	PinVersion string
 	// Check performs a strictly read-only drift verification against existing workflow
@@ -151,7 +151,7 @@ type Options struct {
 	Force  bool
 	DryRun bool
 	// Config supplies a pre-loaded or constructed Project Mode Config (e.g. from `init --scaffold-ci`).
-	// When nil, ScaffoldCI loads `.stewardkit.toml` from repoRoot without local or user layers.
+	// When nil, ScaffoldCI loads `.maldrek.toml` from repoRoot without local or user layers.
 	Config *config.Config
 }
 
@@ -164,7 +164,7 @@ func ValidatePinVersion(raw string) (string, error) {
 	if strings.EqualFold(raw, "current") {
 		cur := strings.TrimPrefix(strings.TrimSpace(version.Version), "v")
 		if !pinVersionRE.MatchString(cur) {
-			return "", newScaffoldError("current stewardkit version %q is not strict semver", prescreens.RedactSecretsInText(version.Version))
+			return "", newScaffoldError("current maldrek version %q is not strict semver", prescreens.RedactSecretsInText(version.Version))
 		}
 		return "v" + cur, nil
 	}
@@ -187,10 +187,10 @@ func ExtractPinnedVersionFromWorkflow(content string) string {
 	return ""
 }
 
-// FormatResyncCommand builds the exact `stewardkit scaffold-ci ... --force`
+// FormatResyncCommand builds the exact `maldrek scaffold-ci ... --force`
 // command preserving the active scaffold-ci flags for drift remediation messages.
 func FormatResyncCommand(withCheckBar bool, baseBranch, defaultBranch, pinVersion string) string {
-	parts := []string{"stewardkit scaffold-ci"}
+	parts := []string{"maldrek scaffold-ci"}
 	if withCheckBar {
 		parts = append(parts, "--with-check-bar")
 	}
@@ -251,14 +251,14 @@ func ValidateWorkflowBranch(branch string) (string, error) {
 	return branch, nil
 }
 
-func renderInstallStewardKitStep(pinVersion string) []string {
+func renderInstallMaldrekStep(pinVersion string) []string {
 	lines := []string{
-		"      - name: Install stewardkit binary",
+		"      - name: Install maldrek binary",
 		"        shell: bash",
 		"        run: |",
 		"          set -euo pipefail",
-		`          REPO="` + StewardKitReleaseRepo + `"`,
-		`          TAG="${STEWARDKIT_VERSION:-` + pinVersion + `}"`,
+		`          REPO="` + MaldrekReleaseRepo + `"`,
+		`          TAG="${MALDREK_VERSION:-` + pinVersion + `}"`,
 	}
 	if pinVersion == "" {
 		lines = append(lines,
@@ -266,7 +266,7 @@ func renderInstallStewardKitStep(pinVersion string) []string {
 			`            API_BODY="$(curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 \`,
 			`              --connect-timeout 15 --max-time 30 --retry 3 --retry-delay 2 \`,
 			`              -H "Accept: application/vnd.github+json" \`,
-			`              -H "User-Agent: stewardkit-ci" \`,
+			`              -H "User-Agent: maldrek-ci" \`,
 			`              "https://api.github.com/repos/${REPO}/releases/latest" || true)"`,
 			`            if [ -n "${API_BODY}" ]; then`,
 			`              TAG="$(printf '%s\n' "${API_BODY}" | jq -er '.tag_name // empty' 2>/dev/null || true)"`,
@@ -274,7 +274,7 @@ func renderInstallStewardKitStep(pinVersion string) []string {
 			`            if [ -z "${TAG}" ]; then`,
 			`              LATEST_URL="$(curl -fsSLI --proto '=https' --proto-redir '=https' --tlsv1.2 \`,
 			`                --connect-timeout 15 --max-time 30 --retry 3 --retry-delay 2 \`,
-			`                -H "User-Agent: stewardkit-ci" \`,
+			`                -H "User-Agent: maldrek-ci" \`,
 			`                -o /dev/null -w '%{url_effective}' \`,
 			`                "https://github.com/${REPO}/releases/latest" || true)"`,
 			`              TAG_PREFIX="https://github.com/${REPO}/releases/tag/"`,
@@ -287,22 +287,22 @@ func renderInstallStewardKitStep(pinVersion string) []string {
 	}
 	lines = append(lines,
 		`          if [[ ! "${TAG}" =~ ^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then`,
-		`            echo "Invalid stewardkit release tag: ${TAG}" >&2`,
+		`            echo "Invalid maldrek release tag: ${TAG}" >&2`,
 		"            exit 1",
 		"          fi",
 		`          VER="${TAG#v}"`,
 		`          TAG="v${VER}"`,
-		`          ARCHIVE="stewardkit_${VER}_linux_amd64.tar.gz"`,
+		`          ARCHIVE="maldrek_${VER}_linux_amd64.tar.gz"`,
 		`          BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"`,
-		`          STAGE_DIR="$(mktemp -d "${RUNNER_TEMP}/stewardkit-stage.XXXXXX")"`,
+		`          STAGE_DIR="$(mktemp -d "${RUNNER_TEMP}/maldrek-stage.XXXXXX")"`,
 		`          trap 'rm -rf "${STAGE_DIR}"' EXIT`,
 		`          curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 \`,
 		`            --connect-timeout 15 --max-time 120 --retry 3 --retry-delay 2 \`,
-		`            -H "User-Agent: stewardkit-ci" \`,
+		`            -H "User-Agent: maldrek-ci" \`,
 		`            -o "${STAGE_DIR}/${ARCHIVE}" "${BASE_URL}/${ARCHIVE}"`,
 		`          curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 \`,
 		`            --connect-timeout 15 --max-time 30 --retry 3 --retry-delay 2 \`,
-		`            -H "User-Agent: stewardkit-ci" \`,
+		`            -H "User-Agent: maldrek-ci" \`,
 		`            -o "${STAGE_DIR}/checksums.txt" "${BASE_URL}/checksums.txt"`,
 		`          EXPECTED_SHA="$(awk -v target="${ARCHIVE}" '{ gsub(/\r$/, "", $0); if (NF == 2) { f = $2; sub(/^\*/, "", f); if (f == target) { print tolower($1); found++ } } } END { if (found != 1) exit 1 }' "${STAGE_DIR}/checksums.txt")"`,
 		`          if [[ ! "${EXPECTED_SHA}" =~ ^[0-9a-f]{64}$ ]]; then`,
@@ -314,31 +314,31 @@ func renderInstallStewardKitStep(pinVersion string) []string {
 		`            echo "SHA-256 mismatch for ${ARCHIVE}: expected ${EXPECTED_SHA}, got ${ACTUAL_SHA}" >&2`,
 		"            exit 1",
 		"          fi",
-		`          BIN_MEMBER="$(tar -tzf "${STAGE_DIR}/${ARCHIVE}" | awk '$0 == "stewardkit" || $0 == "./stewardkit" { count++; match_path = $0 } END { if (count == 1) print match_path }')"`,
+		`          BIN_MEMBER="$(tar -tzf "${STAGE_DIR}/${ARCHIVE}" | awk '$0 == "maldrek" || $0 == "./maldrek" { count++; match_path = $0 } END { if (count == 1) print match_path }')"`,
 		`          if [ -z "${BIN_MEMBER}" ]; then`,
-		`            echo "Archive ${ARCHIVE} must contain a unique top-level stewardkit binary" >&2`,
+		`            echo "Archive ${ARCHIVE} must contain a unique top-level maldrek binary" >&2`,
 		"            exit 1",
 		"          fi",
-		`          mkdir -p "${STAGE_DIR}/extract" "${RUNNER_TEMP}/stewardkit-bin"`,
+		`          mkdir -p "${STAGE_DIR}/extract" "${RUNNER_TEMP}/maldrek-bin"`,
 		`          tar --no-same-owner --no-same-permissions -xzf "${STAGE_DIR}/${ARCHIVE}" -C "${STAGE_DIR}/extract" "${BIN_MEMBER}"`,
-		`          if [ ! -f "${STAGE_DIR}/extract/stewardkit" ] || [ -L "${STAGE_DIR}/extract/stewardkit" ]; then`,
-		`            echo "Extracted stewardkit is not a regular file" >&2`,
+		`          if [ ! -f "${STAGE_DIR}/extract/maldrek" ] || [ -L "${STAGE_DIR}/extract/maldrek" ]; then`,
+		`            echo "Extracted maldrek is not a regular file" >&2`,
 		"            exit 1",
 		"          fi",
-		`          chmod 0755 "${STAGE_DIR}/extract/stewardkit"`,
-		`          mv -f "${STAGE_DIR}/extract/stewardkit" `+StewardKitRunnerBin,
+		`          chmod 0755 "${STAGE_DIR}/extract/maldrek"`,
+		`          mv -f "${STAGE_DIR}/extract/maldrek" `+MaldrekRunnerBin,
 	)
 	return lines
 }
 
-// RenderCIWorkflow renders `.github/workflows/stewardkit-ci.yml` using the
-// SHA-256-verified static StewardKit Go binary.
+// RenderCIWorkflow renders `.github/workflows/maldrek-ci.yml` using the
+// SHA-256-verified static Maldrek Go binary.
 func RenderCIWorkflow(cfg *config.Config, baseBranch string, withCheckBar bool) (string, error) {
 	return RenderCIWorkflowWithPin(cfg, baseBranch, withCheckBar, "")
 }
 
-// RenderCIWorkflowWithPin renders `.github/workflows/stewardkit-ci.yml` with an
-// optional pinned StewardKit release version (`""`, `"vX.Y.Z"`, or `"current"`).
+// RenderCIWorkflowWithPin renders `.github/workflows/maldrek-ci.yml` with an
+// optional pinned Maldrek release version (`""`, `"vX.Y.Z"`, or `"current"`).
 func RenderCIWorkflowWithPin(cfg *config.Config, baseBranch string, withCheckBar bool, pinVersion string) (string, error) {
 	if cfg == nil {
 		return "", newScaffoldError("config must not be nil")
@@ -354,7 +354,7 @@ func RenderCIWorkflowWithPin(cfg *config.Config, baseBranch string, withCheckBar
 	branchJSON := jsonString(branch)
 
 	lines := []string{
-		"name: StewardKit Checks",
+		"name: Maldrek Checks",
 		"",
 		"on:",
 		"  push:",
@@ -367,11 +367,11 @@ func RenderCIWorkflowWithPin(cfg *config.Config, baseBranch string, withCheckBar
 		"  contents: read",
 		"",
 		"concurrency:",
-		"  group: stewardkit-ci-${{ github.event.pull_request.number || github.ref }}",
+		"  group: maldrek-ci-${{ github.event.pull_request.number || github.ref }}",
 		fmt.Sprintf("  cancel-in-progress: ${{ github.ref != 'refs/heads/%s' }}", branch),
 		"",
 		"jobs:",
-		"  stewardkit:",
+		"  maldrek:",
 		"    runs-on: ubuntu-latest",
 		"    timeout-minutes: 10",
 		"    steps:",
@@ -386,18 +386,18 @@ func RenderCIWorkflowWithPin(cfg *config.Config, baseBranch string, withCheckBar
 		"          persist-credentials: false",
 		"",
 	)
-	lines = append(lines, renderInstallStewardKitStep(normPin)...)
+	lines = append(lines, renderInstallMaldrekStep(normPin)...)
 	lines = append(lines,
 		"",
 		"      - name: Check managed harness sync",
 		"        shell: bash",
 		"        run: |",
-		"          "+StewardKitRunnerBin+" sync --check --json",
+		"          "+MaldrekRunnerBin+" sync --check --json",
 		"",
 		"      - name: Run doctor diagnostics",
 		"        shell: bash",
 		"        run: |",
-		"          "+StewardKitRunnerBin+" doctor --allow-missing-specialists --json",
+		"          "+MaldrekRunnerBin+" doctor --allow-missing-specialists --json",
 	)
 
 	if cfg.Bar.RequireTestsDocParity {
@@ -406,7 +406,7 @@ func RenderCIWorkflowWithPin(cfg *config.Config, baseBranch string, withCheckBar
 			"      - name: Check test-doc parity",
 			"        shell: bash",
 			"        run: |",
-			"          "+StewardKitRunnerBin+" check-tests --json",
+			"          "+MaldrekRunnerBin+" check-tests --json",
 		)
 	} else if cfg.Tests.CheckDocReaders && !withCheckBar {
 		lines = append(lines,
@@ -414,7 +414,7 @@ func RenderCIWorkflowWithPin(cfg *config.Config, baseBranch string, withCheckBar
 			"      - name: Check doc-reading tests",
 			"        shell: bash",
 			"        run: |",
-			"          "+StewardKitRunnerBin+" check-tests --doc-readers-only --json",
+			"          "+MaldrekRunnerBin+" check-tests --doc-readers-only --json",
 		)
 	}
 
@@ -429,7 +429,7 @@ func RenderCIWorkflowWithPin(cfg *config.Config, baseBranch string, withCheckBar
 			"        run: |",
 			"          set -euo pipefail",
 			`          BASE_BRANCH="${PR_BASE_REF:-$DEFAULT_BASE_REF}"`,
-			`          `+StewardKitRunnerBin+` check-bar --base "origin/${BASE_BRANCH}" --json`,
+			`          `+MaldrekRunnerBin+` check-bar --base "origin/${BASE_BRANCH}" --json`,
 		)
 	}
 
@@ -466,9 +466,12 @@ func resolveScaffoldRootAndConfig(ctx context.Context, repoRoot string, opts Opt
 	cfg := opts.Config
 	if cfg == nil {
 		cfgCandidate := filepath.Join(root, config.ConfigFilename)
-		if _, lErr := os.Lstat(cfgCandidate); errors.Is(lErr, os.ErrNotExist) {
+		legacyCandidate := filepath.Join(root, config.LegacyConfigFilename)
+		_, lErr := os.Lstat(cfgCandidate)
+		_, legErr := os.Lstat(legacyCandidate)
+		if errors.Is(lErr, os.ErrNotExist) && errors.Is(legErr, os.ErrNotExist) {
 			return "", false, nil, newScaffoldError(
-				"missing %s; scaffold-ci requires Project Mode — run `stewardkit init` first",
+				"missing %s; scaffold-ci requires Project Mode — run `maldrek init` first",
 				config.ConfigFilename,
 			)
 		}
@@ -484,7 +487,7 @@ func resolveScaffoldRootAndConfig(ctx context.Context, repoRoot string, opts Opt
 
 	if cfg.Mode != config.ModeProject {
 		return "", false, nil, newScaffoldError(
-			"scaffold-ci requires Project Mode (got mode=%q); run `stewardkit init` first",
+			"scaffold-ci requires Project Mode (got mode=%q); run `maldrek init` first",
 			prescreens.RedactSecretsInText(cfg.Mode),
 		)
 	}
@@ -513,7 +516,7 @@ func runScaffoldCheck(root, effectiveBranch, pinVer, resyncCmd string, planned [
 				RelPath:  item.relPath,
 				Status:   "up_to_date",
 				ByteSize: len(item.content),
-				Detail:   "matches .stewardkit.toml",
+				Detail:   "matches .maldrek.toml",
 			})
 			continue
 		}

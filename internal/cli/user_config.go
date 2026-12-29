@@ -8,15 +8,15 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 func (a *App) newUserConfigCommand() *cobra.Command {
 	return newParentCommand(
 		"user-config",
-		"Initialize, locate, inspect, configure tier maps, or backfill user-level stewardkit defaults.",
+		"Initialize, locate, inspect, configure tier maps, or backfill user-level maldrek defaults.",
 		a.newUserConfigInitCommand(),
 		a.newUserConfigPathCommand(),
 		a.newUserConfigShowCommand(),
@@ -255,7 +255,7 @@ func (a *App) newUserConfigShowCommand() *cobra.Command {
 					})
 				}
 				rows := [][3]string{
-					{"PASS", "user-config", fmt.Sprintf("no user config at %s (run `stewardkit user-config init`)", target)},
+					{"PASS", "user-config", fmt.Sprintf("no user config at %s (run `maldrek user-config init`)", target)},
 				}
 				for _, w := range warnings {
 					rows = append(rows, [3]string{"WARN", "warning", sanitizeTerminalText(w)})
@@ -297,7 +297,7 @@ func (a *App) newUserConfigBackfillCommand() *cobra.Command {
 	)
 	cmd := a.newUserConfigSubcommand(
 		"backfill",
-		"Surgically backfill missing [stewardkit.bar] audit defaults, [stewardkit.git].push_policy, [stewardkit.specialists], and [stewardkit.simplify] defaults and legacy catalog in user config.toml.",
+		"Surgically backfill missing [maldrek.bar] audit defaults, [maldrek.git].push_policy, [maldrek.specialists], and [maldrek.simplify] defaults and legacy catalog in user config.toml.",
 		"Output result as JSON.",
 		&common,
 		func(_ *cobra.Command, homeDir string) error {
@@ -346,7 +346,7 @@ func (a *App) newUserConfigSetTierCommand() *cobra.Command {
 	)
 	cmd := a.newUserConfigSubcommand(
 		"set-tier",
-		"Surgically set or remove a personal [stewardkit.specialists.tier_map.<harness>] tier or domain override in user config.toml.",
+		"Surgically set or remove a personal [maldrek.specialists.tier_map.<harness>] tier or domain override in user config.toml.",
 		"Output result as JSON.",
 		&common,
 		func(_ *cobra.Command, homeDir string) error {

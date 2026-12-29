@@ -12,17 +12,17 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checkbar"
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/doctor"
-	"github.com/mitchell-abbott/stewardkit/internal/findings"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
-	"github.com/mitchell-abbott/stewardkit/internal/testparsers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checkbar"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/doctor"
+	"github.com/mitchell-abbott/maldrek/v3/internal/findings"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testparsers"
 )
 
 const (
@@ -227,10 +227,10 @@ func (m specContractMatcher) matches(relPath string) bool {
 	if m.caseInsensitive {
 		p = strings.ToLower(p)
 	}
-	if p == ".stewardkit.toml" {
+	if p == config.ConfigFilename || p == config.LegacyConfigFilename {
 		return true
 	}
-	// Any SKILL.md file (covering cfg.Specialists.RepoDir, skills/*/SKILL.md, .stewardkit/specialists/*/SKILL.md).
+	// Any SKILL.md file (covering cfg.Specialists.RepoDir, skills/*/SKILL.md, .maldrek/specialists/*/SKILL.md, .stewardkit/specialists/*/SKILL.md).
 	if strings.EqualFold(path.Base(p), "SKILL.md") {
 		return true
 	}

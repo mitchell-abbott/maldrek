@@ -201,16 +201,16 @@ jobs:
           if ! STATUS_JSON="$(timeout 30 gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/status" 2>&1)"; then
             gate_fail "Failed to query combined commit status for ${GITHUB_SHA}: ${STATUS_JSON}"
           else
-            AUDIT_STATUS_JSON="$(printf '%s\n' "$STATUS_JSON" | jq -c 'if (type == "object" and (.statuses | type) == "array") then ([.statuses[] | select(.context == "stewardkit/pre-release-security-audit")] | first // null) else null end' 2>/dev/null || echo "null")"
+            AUDIT_STATUS_JSON="$(printf '%s\n' "$STATUS_JSON" | jq -c 'if (type == "object" and (.statuses | type) == "array") then ([.statuses[] | select(.context == "maldrek/pre-release-security-audit")] | first // null) else null end' 2>/dev/null || echo "null")"
             if [ "$AUDIT_STATUS_JSON" = "null" ] || [ -z "$AUDIT_STATUS_JSON" ]; then
-              gate_fail "Missing required commit status 'stewardkit/pre-release-security-audit' on ${GITHUB_SHA}. Complete a fresh all-0s security audit and record the status before releasing."
+              gate_fail "Missing required commit status 'maldrek/pre-release-security-audit' on ${GITHUB_SHA}. Complete a fresh all-0s security audit and record the status before releasing."
             else
               AUDIT_STATE="$(printf '%s\n' "$AUDIT_STATUS_JSON" | jq -r '.state // ""')"
               AUDIT_DESC="$(printf '%s\n' "$AUDIT_STATUS_JSON" | jq -r '.description // ""' | tr '\r\n' '  ')"
               if [ "$AUDIT_STATE" != "success" ] || [ -z "$(printf '%s' "$AUDIT_DESC" | tr -d '[:space:]')" ]; then
                 gate_fail "Pre-release security audit status on ${GITHUB_SHA} is not passing (state='${AUDIT_STATE}', description='${AUDIT_DESC}')."
               else
-                echo "Verified commit status 'stewardkit/pre-release-security-audit': state=${AUDIT_STATE} (${AUDIT_DESC})"
+                echo "Verified commit status 'maldrek/pre-release-security-audit': state=${AUDIT_STATE} (${AUDIT_DESC})"
               fi
             fi
           fi
@@ -306,11 +306,11 @@ jobs:
           set -euo pipefail
           host_goos="$(go env GOOS)"
           host_goarch="$(go env GOARCH)"
-          DOGFOOD_BIN="${RUNNER_TEMP}/stewardkit-${host_goos}-${host_goarch}"
+          DOGFOOD_BIN="${RUNNER_TEMP}/maldrek-${host_goos}-${host_goarch}"
 
           CGO_ENABLED=0 GOOS="$host_goos" GOARCH="$host_goarch" go build -trimpath \
-            -ldflags "-s -w -X github.com/mitchell-abbott/stewardkit/internal/version.Version=${NEW_VERSION}" \
-            -o "$DOGFOOD_BIN" ./cmd/stewardkit
+            -ldflags "-s -w -X github.com/mitchell-abbott/maldrek/v3/internal/version.Version=${NEW_VERSION}" \
+            -o "$DOGFOOD_BIN" ./cmd/maldrek
 
           "$DOGFOOD_BIN" check-tests --json
           "$DOGFOOD_BIN" sync --check --json
@@ -340,7 +340,7 @@ jobs:
           rm -rf dist
           mkdir -p dist
           DIST_ABS="$(pwd)/dist"
-          PREBUILT_HOST_BIN="${RUNNER_TEMP}/stewardkit-$(go env GOOS)-$(go env GOARCH)"
+          PREBUILT_HOST_BIN="${RUNNER_TEMP}/maldrek-$(go env GOOS)-$(go env GOARCH)"
           SMOKE_ROOT="${RUNNER_TEMP}/release-smoke"
           rm -rf "$SMOKE_ROOT"
           trap 'rm -rf "$SMOKE_ROOT" "$PREBUILT_HOST_BIN"' EXIT
@@ -358,32 +358,32 @@ jobs:
             rm -rf "$stage_dir"
             mkdir -p "$stage_dir"
 
-            bin_name="stewardkit"
+            bin_name="maldrek"
             if [ "$goos" = "windows" ]; then
-              bin_name="stewardkit.exe"
+              bin_name="maldrek.exe"
             fi
 
-            prebuilt_cand="${RUNNER_TEMP}/stewardkit-${goos}-${goarch}"
+            prebuilt_cand="${RUNNER_TEMP}/maldrek-${goos}-${goarch}"
             if [ "$prebuilt_cand" = "$PREBUILT_HOST_BIN" ] && [ ! -L "$PREBUILT_HOST_BIN" ] && [ -f "$PREBUILT_HOST_BIN" ] && [ -x "$PREBUILT_HOST_BIN" ] && [ -s "$PREBUILT_HOST_BIN" ]; then
               echo "Reusing pre-built static binary for ${goos}/${goarch}..."
               mv "$PREBUILT_HOST_BIN" "${stage_dir}/${bin_name}"
             else
               echo "Building static binary for ${goos}/${goarch}..."
               CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build -trimpath \
-                -ldflags "-s -w -X github.com/mitchell-abbott/stewardkit/internal/version.Version=${NEW_VERSION}" \
-                -o "${stage_dir}/${bin_name}" ./cmd/stewardkit
+                -ldflags "-s -w -X github.com/mitchell-abbott/maldrek/v3/internal/version.Version=${NEW_VERSION}" \
+                -o "${stage_dir}/${bin_name}" ./cmd/maldrek
             fi
 
             cp LICENSE README.md "$stage_dir/"
 
             if [ "$goos" = "windows" ]; then
-              archive_name="stewardkit_${NEW_VERSION}_${goos}_${goarch}.zip"
+              archive_name="maldrek_${NEW_VERSION}_${goos}_${goarch}.zip"
               (
                 cd "$stage_dir"
                 zip -q -X "${DIST_ABS}/${archive_name}" "${bin_name}" LICENSE README.md
               )
             else
-              archive_name="stewardkit_${NEW_VERSION}_${goos}_${goarch}.tar.gz"
+              archive_name="maldrek_${NEW_VERSION}_${goos}_${goarch}.tar.gz"
               tar -C "$stage_dir" -czf "${DIST_ABS}/${archive_name}" "${bin_name}" LICENSE README.md
             fi
 
@@ -392,8 +392,8 @@ jobs:
 
           mkdir -p "${SMOKE_ROOT}/extract" "${SMOKE_ROOT}/outside" "${SMOKE_ROOT}/home"
 
-          tar -C "${SMOKE_ROOT}/extract" -xzf "${DIST_ABS}/stewardkit_${NEW_VERSION}_linux_amd64.tar.gz"
-          for expected_entry in stewardkit LICENSE README.md; do
+          tar -C "${SMOKE_ROOT}/extract" -xzf "${DIST_ABS}/maldrek_${NEW_VERSION}_linux_amd64.tar.gz"
+          for expected_entry in maldrek LICENSE README.md; do
             if [ -L "${SMOKE_ROOT}/extract/${expected_entry}" ] || [ ! -f "${SMOKE_ROOT}/extract/${expected_entry}" ]; then
               echo "::error::Missing or invalid entry '${expected_entry}' in linux/amd64 release archive."
               exit 1
@@ -402,17 +402,17 @@ jobs:
 
           (
             cd "${SMOKE_ROOT}/outside"
-            actual_ver="$(env -u STEWARDKIT_ROOT "${SMOKE_ROOT}/extract/stewardkit" --version)"
-            expected_ver="stewardkit ${NEW_VERSION}"
+            actual_ver="$(env -u MALDREK_ROOT "${SMOKE_ROOT}/extract/maldrek" --version)"
+            expected_ver="maldrek ${NEW_VERSION}"
             if [ "$actual_ver" != "$expected_ver" ]; then
               echo "::error::Release archive binary version mismatch: expected '${expected_ver}', got '${actual_ver}'."
               exit 1
             fi
 
-            cfg_json="$(env -u STEWARDKIT_ROOT "${SMOKE_ROOT}/extract/stewardkit" config --home "${SMOKE_ROOT}/home" --json)"
+            cfg_json="$(env -u MALDREK_ROOT "${SMOKE_ROOT}/extract/maldrek" config --home "${SMOKE_ROOT}/home" --json)"
             printf '%s\n' "$cfg_json" | jq -e '.mode == "global" and .profile == "standard"' >/dev/null
 
-            install_json="$(env -u STEWARDKIT_ROOT "${SMOKE_ROOT}/extract/stewardkit" install-global --dry-run --home "${SMOKE_ROOT}/home" --json)"
+            install_json="$(env -u MALDREK_ROOT "${SMOKE_ROOT}/extract/maldrek" install-global --dry-run --home "${SMOKE_ROOT}/home" --json)"
             printf '%s\n' "$install_json" | jq -e '.ok == true and .dry_run == true' >/dev/null
           )
           echo "Verified all 6 static release archives and linux/amd64 outside-repo smoke test."
@@ -434,7 +434,8 @@ jobs:
             --repo="$GITHUB_REPOSITORY" \
             --dist-dir=dist \
             --checksums-out=dist/checksums.txt \
-            --homebrew-out="${MANIFESTS_ROOT}/Formula/stewardkit.rb" \
+            --homebrew-out="${MANIFESTS_ROOT}/Formula/maldrek.rb" \
+            --renames-out="${MANIFESTS_ROOT}/formula_renames.json" \
             --json
 
           (
@@ -442,18 +443,22 @@ jobs:
             sha256sum -c checksums.txt
           )
 
-          if [ ! -s "${MANIFESTS_ROOT}/Formula/stewardkit.rb" ]; then
+          if [ ! -s "${MANIFESTS_ROOT}/Formula/maldrek.rb" ]; then
             echo "::error::Rendered Homebrew formula is missing or empty."
+            exit 1
+          fi
+          if [ ! -s "${MANIFESTS_ROOT}/formula_renames.json" ]; then
+            echo "::error::Rendered Homebrew formula_renames.json is missing or empty."
             exit 1
           fi
 
           for archive in \
-            "stewardkit_${NEW_VERSION}_darwin_arm64.tar.gz" \
-            "stewardkit_${NEW_VERSION}_darwin_amd64.tar.gz" \
-            "stewardkit_${NEW_VERSION}_linux_amd64.tar.gz" \
-            "stewardkit_${NEW_VERSION}_linux_arm64.tar.gz" \
-            "stewardkit_${NEW_VERSION}_windows_amd64.zip" \
-            "stewardkit_${NEW_VERSION}_windows_arm64.zip"; do
+            "maldrek_${NEW_VERSION}_darwin_arm64.tar.gz" \
+            "maldrek_${NEW_VERSION}_darwin_amd64.tar.gz" \
+            "maldrek_${NEW_VERSION}_linux_amd64.tar.gz" \
+            "maldrek_${NEW_VERSION}_linux_arm64.tar.gz" \
+            "maldrek_${NEW_VERSION}_windows_amd64.zip" \
+            "maldrek_${NEW_VERSION}_windows_arm64.zip"; do
             cp "dist/${archive}" "${RELEASE_DIST_STAGE}/${archive}"
           done
           cp dist/checksums.txt "${RELEASE_DIST_STAGE}/checksums.txt"
@@ -724,7 +729,7 @@ jobs:
           fi
 
           RELEASE_SHA="$(git rev-parse HEAD)"
-          git tag -a "v${VERSION}" -m "stewardkit v${VERSION}"
+          git tag -a "v${VERSION}" -m "maldrek v${VERSION}"
 
           GIT_CONFIG_COUNT=1 \
           GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
@@ -821,12 +826,12 @@ jobs:
           fi
 
           expected_files=(
-            "stewardkit_${VERSION}_darwin_arm64.tar.gz"
-            "stewardkit_${VERSION}_darwin_amd64.tar.gz"
-            "stewardkit_${VERSION}_linux_amd64.tar.gz"
-            "stewardkit_${VERSION}_linux_arm64.tar.gz"
-            "stewardkit_${VERSION}_windows_amd64.zip"
-            "stewardkit_${VERSION}_windows_arm64.zip"
+            "maldrek_${VERSION}_darwin_arm64.tar.gz"
+            "maldrek_${VERSION}_darwin_amd64.tar.gz"
+            "maldrek_${VERSION}_linux_amd64.tar.gz"
+            "maldrek_${VERSION}_linux_arm64.tar.gz"
+            "maldrek_${VERSION}_windows_amd64.zip"
+            "maldrek_${VERSION}_windows_arm64.zip"
             "checksums.txt"
           )
 
@@ -880,12 +885,12 @@ jobs:
           mkdir -p "$ARCHIVES_DIR" "$RENDER_DIR"
 
           for archive in \
-            "stewardkit_${VERSION}_darwin_arm64.tar.gz" \
-            "stewardkit_${VERSION}_darwin_amd64.tar.gz" \
-            "stewardkit_${VERSION}_linux_amd64.tar.gz" \
-            "stewardkit_${VERSION}_linux_arm64.tar.gz" \
-            "stewardkit_${VERSION}_windows_amd64.zip" \
-            "stewardkit_${VERSION}_windows_arm64.zip"; do
+            "maldrek_${VERSION}_darwin_arm64.tar.gz" \
+            "maldrek_${VERSION}_darwin_amd64.tar.gz" \
+            "maldrek_${VERSION}_linux_amd64.tar.gz" \
+            "maldrek_${VERSION}_linux_arm64.tar.gz" \
+            "maldrek_${VERSION}_windows_amd64.zip" \
+            "maldrek_${VERSION}_windows_arm64.zip"; do
             cp -l "dist/${archive}" "${ARCHIVES_DIR}/${archive}" 2>/dev/null || cp "dist/${archive}" "${ARCHIVES_DIR}/${archive}"
           done
 
@@ -904,12 +909,12 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
-            dist/stewardkit_${{ needs.prepare-and-build.outputs.version }}_darwin_arm64.tar.gz
-            dist/stewardkit_${{ needs.prepare-and-build.outputs.version }}_darwin_amd64.tar.gz
-            dist/stewardkit_${{ needs.prepare-and-build.outputs.version }}_linux_amd64.tar.gz
-            dist/stewardkit_${{ needs.prepare-and-build.outputs.version }}_linux_arm64.tar.gz
-            dist/stewardkit_${{ needs.prepare-and-build.outputs.version }}_windows_amd64.zip
-            dist/stewardkit_${{ needs.prepare-and-build.outputs.version }}_windows_arm64.zip
+            dist/maldrek_${{ needs.prepare-and-build.outputs.version }}_darwin_arm64.tar.gz
+            dist/maldrek_${{ needs.prepare-and-build.outputs.version }}_darwin_amd64.tar.gz
+            dist/maldrek_${{ needs.prepare-and-build.outputs.version }}_linux_amd64.tar.gz
+            dist/maldrek_${{ needs.prepare-and-build.outputs.version }}_linux_arm64.tar.gz
+            dist/maldrek_${{ needs.prepare-and-build.outputs.version }}_windows_amd64.zip
+            dist/maldrek_${{ needs.prepare-and-build.outputs.version }}_windows_arm64.zip
             dist/checksums.txt
 
       - name: Create or update GitHub Release
@@ -920,12 +925,12 @@ jobs:
         run: |
           set -euo pipefail
           assets=(
-            "dist/stewardkit_${VERSION}_darwin_arm64.tar.gz"
-            "dist/stewardkit_${VERSION}_darwin_amd64.tar.gz"
-            "dist/stewardkit_${VERSION}_linux_amd64.tar.gz"
-            "dist/stewardkit_${VERSION}_linux_arm64.tar.gz"
-            "dist/stewardkit_${VERSION}_windows_amd64.zip"
-            "dist/stewardkit_${VERSION}_windows_arm64.zip"
+            "dist/maldrek_${VERSION}_darwin_arm64.tar.gz"
+            "dist/maldrek_${VERSION}_darwin_amd64.tar.gz"
+            "dist/maldrek_${VERSION}_linux_amd64.tar.gz"
+            "dist/maldrek_${VERSION}_linux_arm64.tar.gz"
+            "dist/maldrek_${VERSION}_windows_amd64.zip"
+            "dist/maldrek_${VERSION}_windows_arm64.zip"
             "dist/checksums.txt"
           )
 
@@ -935,7 +940,7 @@ jobs:
           else
             gh release create "v${VERSION}" "${assets[@]}" \
               --repo "$GITHUB_REPOSITORY" \
-              --title "stewardkit v${VERSION}" \
+              --title "maldrek v${VERSION}" \
               --notes-file "${RUNNER_TEMP}/release-notes.md"
           fi
 
@@ -948,11 +953,11 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Checkout tagged stewardkit release for trusted manifest renderer
+      - name: Checkout tagged maldrek release for trusted manifest renderer
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/v${{ needs.prepare-and-build.outputs.version }}
-          path: stewardkit-src
+          path: maldrek-src
           persist-credentials: false
 
       - name: Checkout mitchell-abbott/homebrew-tap
@@ -966,7 +971,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: stewardkit-src/go.mod
+          go-version-file: maldrek-src/go.mod
           cache: false
 
       - name: Download release-dist artifact
@@ -975,7 +980,7 @@ jobs:
           name: release-dist
           path: ${{ runner.temp }}/release-dist
 
-      - name: Verify release-dist, re-render Formula/stewardkit.rb, and prepare tap commit
+      - name: Verify release-dist, re-render Formula/maldrek.rb, and prepare tap commit
         id: prepare_formula
         shell: bash
         env:
@@ -984,9 +989,9 @@ jobs:
           EXPECTED_CHECKSUMS_SHA256: ${{ needs.prepare-and-build.outputs.checksums_sha256 }}
         run: |
           set -euo pipefail
-          ACTUAL_SRC_SHA="$(git -C stewardkit-src rev-parse HEAD)"
+          ACTUAL_SRC_SHA="$(git -C maldrek-src rev-parse HEAD)"
           if [ "$ACTUAL_SRC_SHA" != "$EXPECTED_RELEASE_SHA" ]; then
-            echo "::error::Checked-out stewardkit-src commit (${ACTUAL_SRC_SHA}) does not match release_sha (${EXPECTED_RELEASE_SHA})."
+            echo "::error::Checked-out maldrek-src commit (${ACTUAL_SRC_SHA}) does not match release_sha (${EXPECTED_RELEASE_SHA})."
             exit 1
           fi
 
@@ -1010,12 +1015,12 @@ jobs:
           fi
 
           expected_files=(
-            "stewardkit_${VERSION}_darwin_arm64.tar.gz"
-            "stewardkit_${VERSION}_darwin_amd64.tar.gz"
-            "stewardkit_${VERSION}_linux_amd64.tar.gz"
-            "stewardkit_${VERSION}_linux_arm64.tar.gz"
-            "stewardkit_${VERSION}_windows_amd64.zip"
-            "stewardkit_${VERSION}_windows_arm64.zip"
+            "maldrek_${VERSION}_darwin_arm64.tar.gz"
+            "maldrek_${VERSION}_darwin_amd64.tar.gz"
+            "maldrek_${VERSION}_linux_amd64.tar.gz"
+            "maldrek_${VERSION}_linux_arm64.tar.gz"
+            "maldrek_${VERSION}_windows_amd64.zip"
+            "maldrek_${VERSION}_windows_arm64.zip"
             "checksums.txt"
           )
 
@@ -1068,40 +1073,46 @@ jobs:
           mkdir -p "$ARCHIVES_DIR" "${RENDER_DIR}/Formula"
 
           for archive in \
-            "stewardkit_${VERSION}_darwin_arm64.tar.gz" \
-            "stewardkit_${VERSION}_darwin_amd64.tar.gz" \
-            "stewardkit_${VERSION}_linux_amd64.tar.gz" \
-            "stewardkit_${VERSION}_linux_arm64.tar.gz" \
-            "stewardkit_${VERSION}_windows_amd64.zip" \
-            "stewardkit_${VERSION}_windows_arm64.zip"; do
+            "maldrek_${VERSION}_darwin_arm64.tar.gz" \
+            "maldrek_${VERSION}_darwin_amd64.tar.gz" \
+            "maldrek_${VERSION}_linux_amd64.tar.gz" \
+            "maldrek_${VERSION}_linux_arm64.tar.gz" \
+            "maldrek_${VERSION}_windows_amd64.zip" \
+            "maldrek_${VERSION}_windows_arm64.zip"; do
             cp -l "${DIST_DIR}/${archive}" "${ARCHIVES_DIR}/${archive}" 2>/dev/null || cp "${DIST_DIR}/${archive}" "${ARCHIVES_DIR}/${archive}"
           done
 
           (
-            cd stewardkit-src
+            cd maldrek-src
             go run ./tools/render-manifests \
               --version="$VERSION" \
               --repo="$GITHUB_REPOSITORY" \
               --dist-dir="$ARCHIVES_DIR" \
               --checksums-out="${RENDER_DIR}/checksums.txt" \
-              --homebrew-out="${RENDER_DIR}/Formula/stewardkit.rb" \
+              --homebrew-out="${RENDER_DIR}/Formula/maldrek.rb" \
+              --renames-out="${RENDER_DIR}/formula_renames.json" \
               --json
           )
 
           diff -u "${DIST_DIR}/checksums.txt" "${RENDER_DIR}/checksums.txt"
 
-          RENDERED_FORMULA="${RENDER_DIR}/Formula/stewardkit.rb"
+          RENDERED_FORMULA="${RENDER_DIR}/Formula/maldrek.rb"
+          RENDERED_RENAMES="${RENDER_DIR}/formula_renames.json"
           if [ ! -s "$RENDERED_FORMULA" ]; then
-            echo "::error::Re-rendered Formula/stewardkit.rb is empty."
+            echo "::error::Re-rendered Formula/maldrek.rb is empty."
+            exit 1
+          fi
+          if [ ! -s "$RENDERED_RENAMES" ]; then
+            echo "::error::Re-rendered formula_renames.json is empty."
             exit 1
           fi
           if ! grep -Fq "https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/" "$RENDERED_FORMULA"; then
-            echo "::error::Re-rendered Formula/stewardkit.rb is missing expected GitHub Release v${VERSION} download URLs."
+            echo "::error::Re-rendered Formula/maldrek.rb is missing expected GitHub Release v${VERSION} download URLs."
             exit 1
           fi
 
           cd homebrew-tap
-          BRANCH="bump/stewardkit-v${VERSION}"
+          BRANCH="bump/maldrek-v${VERSION}"
           git fetch origin main
           git checkout -B "$BRANCH" origin/main
 
@@ -1110,42 +1121,56 @@ jobs:
             echo "::error::Invalid Formula/ directory in homebrew-tap (missing or symlinked)."
             exit 1
           fi
-          if [ -L Formula/stewardkit.rb ]; then
-            echo "::error::Refusing symlinked Formula/stewardkit.rb in homebrew-tap."
+          if [ -L Formula/maldrek.rb ]; then
+            echo "::error::Refusing symlinked Formula/maldrek.rb in homebrew-tap."
             exit 1
           fi
-          FORMULA_REAL="$(realpath -m Formula/stewardkit.rb)"
-          if [[ "$FORMULA_REAL" != "${TAP_ROOT}/Formula/stewardkit.rb" ]]; then
+          if [ -L formula_renames.json ]; then
+            echo "::error::Refusing symlinked formula_renames.json in homebrew-tap."
+            exit 1
+          fi
+          FORMULA_REAL="$(realpath -m Formula/maldrek.rb)"
+          if [[ "$FORMULA_REAL" != "${TAP_ROOT}/Formula/maldrek.rb" ]]; then
             echo "::error::Formula path escapes homebrew-tap/Formula/: ${FORMULA_REAL}"
             exit 1
           fi
+          RENAMES_REAL="$(realpath -m formula_renames.json)"
+          if [[ "$RENAMES_REAL" != "${TAP_ROOT}/formula_renames.json" ]]; then
+            echo "::error::formula_renames.json path escapes homebrew-tap/: ${RENAMES_REAL}"
+            exit 1
+          fi
 
-          if [ -f Formula/stewardkit.rb ] && cmp -s Formula/stewardkit.rb "$RENDERED_FORMULA"; then
-            echo "Formula/stewardkit.rb on origin/main already matches v${VERSION}; skipping token mint, commit, push, PR, and merge."
+          if [ -f Formula/maldrek.rb ] && cmp -s Formula/maldrek.rb "$RENDERED_FORMULA" \
+            && [ -f formula_renames.json ] && cmp -s formula_renames.json "$RENDERED_RENAMES" \
+            && [ ! -e Formula/stewardkit.rb ] && [ ! -L Formula/stewardkit.rb ]; then
+            echo "Formula/maldrek.rb and formula_renames.json on origin/main already match v${VERSION} (and Formula/stewardkit.rb is absent); skipping token mint, commit, push, PR, and merge."
             echo "already_updated=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          cp "$RENDERED_FORMULA" Formula/stewardkit.rb
+          cp "$RENDERED_FORMULA" Formula/maldrek.rb
+          cp "$RENDERED_RENAMES" formula_renames.json
+          git rm -f --ignore-unmatch Formula/stewardkit.rb
           echo "already_updated=false" >> "$GITHUB_OUTPUT"
-
-          if git diff --quiet Formula/stewardkit.rb && [ -n "$(git ls-files Formula/stewardkit.rb)" ]; then
-            echo "::error::Expected non-empty diff in Formula/stewardkit.rb."
-            exit 1
-          fi
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Formula/stewardkit.rb
+          git add Formula/maldrek.rb formula_renames.json
 
-          UNEXPECTED_TAP="$(git status --porcelain | grep -v -E '^[AM]  Formula/stewardkit\.rb$' || true)"
+          STAGED_CHANGES="$(git -c status.renames=false status --porcelain)"
+          if [ -z "$STAGED_CHANGES" ]; then
+            echo "::error::Expected non-empty diff in homebrew-tap (Formula/maldrek.rb, formula_renames.json, or Formula/stewardkit.rb)."
+            exit 1
+          fi
+
+          UNEXPECTED_TAP="$(printf '%s\n' "$STAGED_CHANGES" | grep -v -E '^([AM]  Formula/maldrek\.rb|[AM]  formula_renames\.json|D  Formula/stewardkit\.rb)$' || true)"
           if [ -n "$UNEXPECTED_TAP" ]; then
             echo "::error::Unexpected modifications in homebrew-tap:"
             printf '%s\n' "$UNEXPECTED_TAP"
             exit 1
           fi
 
-          git commit -m "stewardkit ${VERSION}"
+          git commit -m "maldrek ${VERSION}"
           echo "commit_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Mint Homebrew tap GitHub App token
@@ -1172,7 +1197,7 @@ jobs:
         run: |
           set -euo pipefail
           cd homebrew-tap
-          BRANCH="bump/stewardkit-v${VERSION}"
+          BRANCH="bump/maldrek-v${VERSION}"
 
           if [ -z "$EXPECTED_HEAD_SHA" ]; then
             echo "::error::Missing expected Homebrew tap commit SHA from prepare_formula step."
@@ -1216,7 +1241,7 @@ jobs:
           EXPECTED_HEAD_SHA: ${{ steps.prepare_formula.outputs.commit_sha }}
         run: |
           set -euo pipefail
-          BRANCH="bump/stewardkit-v${VERSION}"
+          BRANCH="bump/maldrek-v${VERSION}"
 
           if [ -z "$EXPECTED_HEAD_SHA" ]; then
             echo "::error::Missing expected Homebrew tap commit SHA from prepare_formula step."
@@ -1228,7 +1253,7 @@ jobs:
 
           if [ -z "$PR_NUMBER" ]; then
             PR_BODY=$(cat <<EOF
-          Automated Homebrew formula update for \`stewardkit\` v${VERSION}.
+          Automated Homebrew formula update for \`maldrek\` v${VERSION}.
 
           - Release: https://github.com/${GITHUB_REPOSITORY}/releases/tag/v${VERSION}
           - Checksums SHA-256: \`${CHECKSUMS_SHA256}\`
@@ -1238,7 +1263,7 @@ jobs:
               --repo "$TAP_REPO" \
               --base main \
               --head "$BRANCH" \
-              --title "stewardkit ${VERSION}" \
+              --title "maldrek ${VERSION}" \
               --body "$PR_BODY")"
             PR_NUMBER="$(timeout 30 gh pr view "$PR_URL" --repo "$TAP_REPO" --json number --jq '.number')"
           fi
@@ -1548,7 +1573,7 @@ jobs:
           timeout 180 gh api -X PUT "repos/${TAP_REPO}/pulls/${PR_NUMBER}/merge" \
             -f sha="$EXPECTED_HEAD_SHA" \
             -f merge_method="squash" \
-            -f commit_title="stewardkit ${VERSION}"
+            -f commit_title="maldrek ${VERSION}"
 
           MERGED="false"
           PR_STATE=""

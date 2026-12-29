@@ -9,10 +9,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/testparity"
-	"github.com/mitchell-abbott/stewardkit/internal/testparsers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testparity"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testparsers"
 )
 
 type checkTestsDocReadersJSONPayload struct {
@@ -75,7 +75,7 @@ func resolveCheckTestsWriteConfig(cmd *cobra.Command, repo, homeFlag string) (*c
 		return nil, errors.New("directory is excluded by user config (projectless.exclude_paths)")
 	}
 	if resolvedCfg.Config.Mode != config.ModeProject {
-		return nil, errors.New("check-tests --scaffold --write requires Project Mode (.stewardkit.toml); Global Mode is zero-footprint")
+		return nil, errors.New("check-tests --scaffold --write requires Project Mode (.maldrek.toml); Global Mode is zero-footprint")
 	}
 	return resolvedCfg.Config, nil
 }
@@ -255,7 +255,18 @@ func (a *App) newCheckTestsCommand() *cobra.Command {
 			}
 
 			cfgPath := filepath.Join(repo, config.ConfigFilename)
-			if _, lerr := os.Lstat(cfgPath); lerr == nil {
+			_, lerr := os.Lstat(cfgPath)
+			if errors.Is(lerr, os.ErrNotExist) {
+				legacyCfgPath := filepath.Join(repo, config.LegacyConfigFilename)
+				_, legacyErr := os.Lstat(legacyCfgPath)
+				if legacyErr == nil {
+					cfgPath = legacyCfgPath
+					lerr = nil
+				} else if !errors.Is(legacyErr, os.ErrNotExist) {
+					return a.emitError("check-tests", legacyErr, asJSON)
+				}
+			}
+			if lerr == nil {
 				cfg, cfgErr := config.Load(cmd.Context(), repo, config.LoadOptions{
 					DisableLocal: true,
 					DisableUser:  true,
@@ -497,7 +508,7 @@ func (a *App) newCheckTestsCommand() *cobra.Command {
 	cmd.Flags().StringArrayVar(&testRootsRaw, "test-roots", nil, "Relative test root directories (default: config or tests).")
 	cmd.Flags().StringArrayVar(&ignoreGlobsRaw, "ignore-globs", nil, "Glob patterns excluded from test discovery (overrides config).")
 	cmd.Flags().BoolVar(&noDocReaderCheck, "no-doc-reader-check", false, "Skip scanning tests across supported languages for repo Markdown doc file reads.")
-	cmd.Flags().BoolVar(&docReadersOnly, "doc-readers-only", false, "Run only the universal doc-reader check without requiring .stewardkit.toml or docs/tests.md.")
+	cmd.Flags().BoolVar(&docReadersOnly, "doc-readers-only", false, "Run only the universal doc-reader check without requiring .maldrek.toml or docs/tests.md.")
 	cmd.Flags().BoolVar(&scaffold, "scaffold", false, "Emit ready-to-paste docs/tests.md Markdown stubs for missing tests in source order.")
 	cmd.Flags().BoolVar(&writeFlag, "write", false, "Atomically splice missing test stubs into the configured tests doc (requires --scaffold; Project Mode only).")
 	cmd.Flags().BoolVar(&pruneExtra, "prune-extra", false, "Also remove stale extra test entries and empty pruned sections (requires --scaffold --write).")

@@ -36,15 +36,17 @@ func TestRenderChecksumsAndHomebrewFormula(t *testing.T) {
 	distDir, wantDigests := makeFixtureDist(t, ver)
 	outRoot := t.TempDir()
 	checksumsPath := filepath.Join(outRoot, "checksums.txt")
-	homebrewPath := filepath.Join(outRoot, "Formula", "stewardkit.rb")
+	homebrewPath := filepath.Join(outRoot, "Formula", "maldrek.rb")
+	renamesPath := filepath.Join(outRoot, "formula_renames.json")
 
 	var stdout, stderr bytes.Buffer
 	rc := run([]string{
 		"--version", ver,
-		"--repo", "mitchell-abbott/stewardkit",
+		"--repo", "mitchell-abbott/maldrek",
 		"--dist-dir", distDir,
 		"--checksums-out", checksumsPath,
 		"--homebrew-out", homebrewPath,
+		"--renames-out", renamesPath,
 		"--json",
 	}, &stdout, &stderr)
 	if rc != 0 {
@@ -58,7 +60,7 @@ func TestRenderChecksumsAndHomebrewFormula(t *testing.T) {
 	if !res.OK || res.Version != ver || res.Repo != defaultRepo {
 		t.Fatalf("unexpected JSON summary: %+v", res)
 	}
-	if res.Outputs.Checksums != checksumsPath || res.Outputs.Homebrew != homebrewPath {
+	if res.Outputs.Checksums != checksumsPath || res.Outputs.Homebrew != homebrewPath || res.Outputs.Renames != renamesPath {
 		t.Fatalf("unexpected JSON outputs: %+v", res.Outputs)
 	}
 	if len(res.Archives) != 6 {
@@ -87,15 +89,15 @@ func TestRenderChecksumsAndHomebrewFormula(t *testing.T) {
 		}
 	}
 	for _, winArchive := range []string{
-		"stewardkit_1.0.0_windows_amd64.zip",
-		"stewardkit_1.0.0_windows_arm64.zip",
+		"maldrek_1.0.0_windows_amd64.zip",
+		"maldrek_1.0.0_windows_arm64.zip",
 	} {
 		if !strings.Contains(string(csBytes), fmt.Sprintf("%s  %s", wantDigests[winArchive], winArchive)) {
 			t.Errorf("checksums.txt missing Windows archive %s", winArchive)
 		}
 	}
 
-	// 2. Verify Homebrew Ruby formula: on_macos/on_linux/on_arm/on_intel, all 4 Unix URLs & SHAs, zero Python.
+	// 2. Verify Homebrew Ruby formula: on_macos/on_linux/on_arm/on_intel, all 4 Unix URLs & SHAs, legacy symlink, zero Python.
 	hbBytes, err := os.ReadFile(homebrewPath)
 	if err != nil {
 		t.Fatal(err)
@@ -105,29 +107,47 @@ func TestRenderChecksumsAndHomebrewFormula(t *testing.T) {
 		t.Errorf("Homebrew formula must have zero Python dependency:\n%s", hb)
 	}
 	for _, needle := range []string{
-		"class Stewardkit < Formula",
+		"class Maldrek < Formula",
 		`version "1.0.0"`,
 		`license "MIT"`,
 		"on_macos do",
 		"on_linux do",
 		"on_arm do",
 		"on_intel do",
-		`bin.install "stewardkit"`,
-		"stewardkit_1.0.0_darwin_arm64.tar.gz",
-		"stewardkit_1.0.0_darwin_amd64.tar.gz",
-		"stewardkit_1.0.0_linux_arm64.tar.gz",
-		"stewardkit_1.0.0_linux_amd64.tar.gz",
-		wantDigests["stewardkit_1.0.0_darwin_arm64.tar.gz"],
-		wantDigests["stewardkit_1.0.0_darwin_amd64.tar.gz"],
-		wantDigests["stewardkit_1.0.0_linux_arm64.tar.gz"],
-		wantDigests["stewardkit_1.0.0_linux_amd64.tar.gz"],
+		`bin.install "maldrek"`,
+		`bin.install_symlink "maldrek" => "stewardkit"`,
+		"maldrek_1.0.0_darwin_arm64.tar.gz",
+		"maldrek_1.0.0_darwin_amd64.tar.gz",
+		"maldrek_1.0.0_linux_arm64.tar.gz",
+		"maldrek_1.0.0_linux_amd64.tar.gz",
+		wantDigests["maldrek_1.0.0_darwin_arm64.tar.gz"],
+		wantDigests["maldrek_1.0.0_darwin_amd64.tar.gz"],
+		wantDigests["maldrek_1.0.0_linux_arm64.tar.gz"],
+		wantDigests["maldrek_1.0.0_linux_amd64.tar.gz"],
 		`test do`,
-		`stewardkit --version`,
-		`stewardkit config --home \"#{home_dir}\" --json`,
+		`assert_equal "maldrek #{version}", shell_output("#{bin}/maldrek --version").strip`,
+		`assert_equal "maldrek #{version}", shell_output("#{bin}/stewardkit --version").strip`,
+		`maldrek config --home \"#{home_dir}\" --json`,
 	} {
 		if !strings.Contains(hb, needle) {
 			t.Errorf("Homebrew formula missing %q:\n%s", needle, hb)
 		}
+	}
+
+	// 3. Verify formula_renames.json maps stewardkit -> maldrek.
+	renBytes, err := os.ReadFile(renamesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(renBytes) != "{\"stewardkit\": \"maldrek\"}\n" {
+		t.Errorf("formula_renames.json = %q, want %q", string(renBytes), "{\"stewardkit\": \"maldrek\"}\n")
+	}
+	var renMap map[string]string
+	if err := json.Unmarshal(renBytes, &renMap); err != nil {
+		t.Fatalf("invalid formula_renames.json: %v", err)
+	}
+	if renMap["stewardkit"] != "maldrek" || len(renMap) != 1 {
+		t.Errorf("formula_renames map = %v, want map[stewardkit:maldrek]", renMap)
 	}
 }
 
@@ -136,7 +156,7 @@ func TestMissingExtraEmptyAndSymlinkArchivesRejected(t *testing.T) {
 
 	// Missing archive rejected.
 	distMissing, _ := makeFixtureDist(t, ver)
-	if err := os.Remove(filepath.Join(distMissing, "stewardkit_1.0.0_windows_arm64.zip")); err != nil {
+	if err := os.Remove(filepath.Join(distMissing, "maldrek_1.0.0_windows_arm64.zip")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := HashDistArchives(distMissing, ver); err == nil || !strings.Contains(err.Error(), "missing=") {
@@ -154,7 +174,7 @@ func TestMissingExtraEmptyAndSymlinkArchivesRejected(t *testing.T) {
 
 	// Empty (0-byte) archive rejected.
 	distEmpty, _ := makeFixtureDist(t, ver)
-	if err := os.WriteFile(filepath.Join(distEmpty, "stewardkit_1.0.0_linux_amd64.tar.gz"), nil, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(distEmpty, "maldrek_1.0.0_linux_amd64.tar.gz"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := HashDistArchives(distEmpty, ver); err == nil || !strings.Contains(err.Error(), "empty") {
@@ -168,7 +188,7 @@ func TestMissingExtraEmptyAndSymlinkArchivesRejected(t *testing.T) {
 		if err := os.WriteFile(outside, []byte("outside-bytes"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		targetArchive := filepath.Join(distLink, "stewardkit_1.0.0_darwin_arm64.tar.gz")
+		targetArchive := filepath.Join(distLink, "maldrek_1.0.0_darwin_arm64.tar.gz")
 		if err := os.Remove(targetArchive); err != nil {
 			t.Fatal(err)
 		}
@@ -207,7 +227,7 @@ func TestInvalidSemVerAndRepoInjectionRejected(t *testing.T) {
 	badRepos := []string{
 		"no-slash",
 		"owner/repo/extra",
-		"../stewardkit",
+		"../maldrek",
 		"owner/..",
 		"owner/repo\"injected",
 		"owner/repo\nEvil: true",
@@ -260,13 +280,22 @@ func TestInvalidSemVerAndRepoInjectionRejected(t *testing.T) {
 			t.Errorf("expected rc=1 for symlinked --checksums-out, got %d (%s)", rc, outCS.String())
 		}
 
-		hbLink := filepath.Join(t.TempDir(), "stewardkit-link.rb")
+		hbLink := filepath.Join(t.TempDir(), "maldrek-link.rb")
 		if err := os.Symlink(outside, hbLink); err != nil {
 			t.Fatal(err)
 		}
 		var outHB, errHB bytes.Buffer
 		if rc := run([]string{"--version", "1.0.0", "--dist-dir", distDir, "--homebrew-out", hbLink, "--json"}, &outHB, &errHB); rc != 1 {
 			t.Errorf("expected rc=1 for symlinked --homebrew-out, got %d (%s)", rc, outHB.String())
+		}
+
+		renLink := filepath.Join(t.TempDir(), "formula_renames-link.json")
+		if err := os.Symlink(outside, renLink); err != nil {
+			t.Fatal(err)
+		}
+		var outRen, errRen bytes.Buffer
+		if rc := run([]string{"--version", "1.0.0", "--dist-dir", distDir, "--renames-out", renLink, "--json"}, &outRen, &errRen); rc != 1 {
+			t.Errorf("expected rc=1 for symlinked --renames-out, got %d (%s)", rc, outRen.String())
 		}
 
 		gotOutside, err := os.ReadFile(outside)

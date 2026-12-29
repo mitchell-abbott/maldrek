@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 )
 
-const stopActiveFreezeReason = "Active StewardKit sweep freeze lockfile is still set; release it with 'stewardkit sweep-prep --unfreeze' once read-only reviews finish."
+const stopActiveFreezeReason = "Active Maldrek sweep freeze lockfile is still set; release it with 'maldrek sweep-prep --unfreeze' once read-only reviews finish."
 
 // Unexported strict protojson wire structs for Antigravity lifecycle hooks.
 // Kept unexported so unknown keys can never leak onto strict protojson stdout.
@@ -819,7 +819,7 @@ func parseGuardStdinPayload(rawStdin []byte, explicitFormat string) (GuardInput,
 }
 
 // NormalizeHarnessPayload translates any supported harness stdin hook payload
-// (across all 13 hook-capable wire formats) into StewardKit's canonical
+// (across all 13 hook-capable wire formats) into Maldrek's canonical
 // GuardInput JSON representation with defense-in-depth secret redaction.
 func NormalizeHarnessPayload(raw []byte, format string) ([]byte, error) {
 	input, _, err := parseGuardStdinPayload(raw, format)

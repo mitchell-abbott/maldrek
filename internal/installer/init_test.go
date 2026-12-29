@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/installer"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
 )
 
 func TestInitRepoArchitectHandoffProfilesAndNoArchitectHandoff(t *testing.T) {

@@ -19,22 +19,22 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checkbar"
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/detect"
-	"github.com/mitchell-abbott/stewardkit/internal/doctor"
-	"github.com/mitchell-abbott/stewardkit/internal/findings"
-	"github.com/mitchell-abbott/stewardkit/internal/hooks"
-	"github.com/mitchell-abbott/stewardkit/internal/installer"
-	"github.com/mitchell-abbott/stewardkit/internal/nits"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/scaffoldci"
-	"github.com/mitchell-abbott/stewardkit/internal/simplify"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
-	"github.com/mitchell-abbott/stewardkit/internal/sweepprep"
-	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
-	"github.com/mitchell-abbott/stewardkit/internal/testparity"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checkbar"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/detect"
+	"github.com/mitchell-abbott/maldrek/v3/internal/doctor"
+	"github.com/mitchell-abbott/maldrek/v3/internal/findings"
+	"github.com/mitchell-abbott/maldrek/v3/internal/hooks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
+	"github.com/mitchell-abbott/maldrek/v3/internal/nits"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/scaffoldci"
+	"github.com/mitchell-abbott/maldrek/v3/internal/simplify"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepprep"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testparity"
 )
 
 func repoRootForContractTest(t *testing.T) string {
@@ -1318,6 +1318,10 @@ func TestSecurityAndGitInvariantsContract(t *testing.T) {
 			{"skills.ValidationIssue", skills.ValidationIssue{}},
 			{"skills.TailoredValidationResult", skills.TailoredValidationResult{}},
 			// sweepprep
+			{"config.LegacyMigrationReport", config.LegacyMigrationReport{}},
+			{"hooks.LegacyHealReport", hooks.LegacyHealReport{}},
+			{"installer.SyncReport", installer.SyncReport{}},
+			{"installer.LegacyRepoMigrationAction", installer.LegacyRepoMigrationAction{}},
 			{"sweepprep.ArchitectSpecSummary", sweepprep.ArchitectSpecSummary{}},
 			{"sweepprep.TestRunResult", sweepprep.TestRunResult{}},
 			{"sweepprep.SweepPrepJSONPayload", sweepprep.SweepPrepJSONPayload{}},
@@ -2342,7 +2346,7 @@ func demo(ctx context.Context, gitBin, raw, safeVal string) {
 		synthSrc := `package synthetic
 import (
 	"strings"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 )
 func bad(cfg *config.Config) {
 	if cfg.Profile == "strict" {}

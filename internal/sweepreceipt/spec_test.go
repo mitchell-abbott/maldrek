@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
 )
 
 func validArchitectSpecMarkdown(componentBody, hardBlockerBody string) string {
@@ -75,7 +75,7 @@ func seedArchitectSpawn(t *testing.T, repoRoot, mode string, resolveOpts config.
 	if err := RecordObservedSpawn(repoRoot, mode, ObservedSpawnEntry{
 		Timestamp:      ts.UTC().Format(time.RFC3339Nano),
 		Domain:         "architect",
-		LoadedSkill:    ".stewardkit/specialists/architect/SKILL.md",
+		LoadedSkill:    ".maldrek/specialists/architect/SKILL.md",
 		Model:          model,
 		ResolvedTier:   tier,
 		ResolvedEffort: effort,
@@ -438,7 +438,7 @@ func TestValidateArchitectSpec(t *testing.T) {
 			}
 		}
 		genuinePaths := []string{
-			"docs/intent.md", "go.mod", ".stewardkit.toml",
+			"docs/intent.md", "go.mod", ".maldrek.toml",
 			"internal/foo/bar.go", "Makefile", "hooks.json",
 		}
 		for _, tok := range genuinePaths {
@@ -2093,7 +2093,7 @@ func TestMultiHarnessTierMapIsolationArchitectSpec(t *testing.T) {
 	specMD := validArchitectSpecMarkdown("", "")
 	resolveOpts := config.ResolveOptions{HomeDir: home}
 
-	// (1) ValidateArchitectSpec isolates harness overrides (explicit Harness & STEWARDKIT_HARNESS env).
+	// (1) ValidateArchitectSpec isolates harness overrides (explicit Harness & MALDREK_HARNESS env).
 	resAG, err := ValidateArchitectSpec(repo, cfg, specMD, ValidateSpecOptions{
 		ModelTier: config.ModelTierStandard, Effort: config.EffortMedium, Harness: "antigravity",
 	})
@@ -2102,7 +2102,7 @@ func TestMultiHarnessTierMapIsolationArchitectSpec(t *testing.T) {
 	}
 	for _, opts := range []ValidateSpecOptions{
 		{ModelTier: config.ModelTierStandard, Effort: config.EffortMedium, Harness: "claude"},
-		{ModelTier: config.ModelTierStandard, Effort: config.EffortMedium, Env: map[string]string{"STEWARDKIT_HARNESS": "claude"}},
+		{ModelTier: config.ModelTierStandard, Effort: config.EffortMedium, Env: map[string]string{"MALDREK_HARNESS": "claude"}},
 	} {
 		resCL, verr := ValidateArchitectSpec(repo, cfg, specMD, opts)
 		if verr != nil {
@@ -2154,7 +2154,7 @@ func TestMultiHarnessTierMapIsolationArchitectSpec(t *testing.T) {
 		t.Fatalf("SaveBranchSpec(claude below-floor provenance) err = %v, want flagship/high fallback error", err)
 	}
 
-	// (4) Legacy entry.Harness == "" falls back to STEWARDKIT_HARNESS in verifyArchitectSpawnProvenance.
+	// (4) Legacy entry.Harness == "" falls back to MALDREK_HARNESS in verifyArchitectSpawnProvenance.
 	if err := RecordObservedSpawns(repo, config.ModeProject, []ObservedSpawnEntry{
 		{
 			Timestamp:      now.Add(time.Second).Format(time.RFC3339Nano),
@@ -2167,13 +2167,13 @@ func TestMultiHarnessTierMapIsolationArchitectSpec(t *testing.T) {
 	}, resolveOpts); err != nil {
 		t.Fatal(err)
 	}
-	claudeResolve := config.ResolveOptions{HomeDir: home, Env: map[string]string{"STEWARDKIT_HARNESS": "claude"}}
+	claudeResolve := config.ResolveOptions{HomeDir: home, Env: map[string]string{"MALDREK_HARNESS": "claude"}}
 	if _, err := SaveBranchSpec(ctx, repo, cfg, "feat/mh-arch", specMD, SaveSpecOptions{
 		ModelTier:   config.ModelTierFlagship,
 		Effort:      config.EffortHigh,
 		ResolveOpts: claudeResolve,
 	}); err == nil || !strings.Contains(err.Error(), "flagship/high") {
-		t.Fatalf("SaveBranchSpec(legacy empty harness + STEWARDKIT_HARNESS=claude) err = %v, want flagship/high rejection", err)
+		t.Fatalf("SaveBranchSpec(legacy empty harness + MALDREK_HARNESS=claude) err = %v, want flagship/high rejection", err)
 	}
 }
 
@@ -2247,22 +2247,22 @@ func TestMultiHarnessSpecIsolationAndProvenanceHardening(t *testing.T) {
 		}
 
 		// ResolveSpecHarnessScope: ModeExcluded returns "" (zero I/O); valid single env wins; empty/list/unknown falls back to observed.
-		if got := ResolveSpecHarnessScope(repo, config.ModeExcluded, config.ResolveOptions{HomeDir: home, Env: map[string]string{"STEWARDKIT_HARNESS": "claude"}}); got != "" {
+		if got := ResolveSpecHarnessScope(repo, config.ModeExcluded, config.ResolveOptions{HomeDir: home, Env: map[string]string{"MALDREK_HARNESS": "claude"}}); got != "" {
 			t.Errorf("ResolveSpecHarnessScope(ModeExcluded) = %q, want empty", got)
 		}
-		if got := ResolveSpecHarnessScope(repo, config.ModeProject, config.ResolveOptions{HomeDir: home, Env: map[string]string{"STEWARDKIT_HARNESS": "claude"}}); got != "claude" {
+		if got := ResolveSpecHarnessScope(repo, config.ModeProject, config.ResolveOptions{HomeDir: home, Env: map[string]string{"MALDREK_HARNESS": "claude"}}); got != "claude" {
 			t.Errorf("ResolveSpecHarnessScope(env=claude) = %q, want claude", got)
 		}
 		for _, fallbackEnv := range []string{"", "claude,antigravity", "unknown-harness"} {
-			if got := ResolveSpecHarnessScope(repo, config.ModeProject, config.ResolveOptions{HomeDir: home, Env: map[string]string{"STEWARDKIT_HARNESS": fallbackEnv}}); got != "antigravity" {
+			if got := ResolveSpecHarnessScope(repo, config.ModeProject, config.ResolveOptions{HomeDir: home, Env: map[string]string{"MALDREK_HARNESS": fallbackEnv}}); got != "antigravity" {
 				t.Errorf("ResolveSpecHarnessScope(env=%q) = %q, want fallback antigravity", fallbackEnv, got)
 			}
 		}
 
-		// SaveBranchSpec rejects standard/medium under explicit opts.Harness="claude" and under STEWARDKIT_HARNESS="claude".
+		// SaveBranchSpec rejects standard/medium under explicit opts.Harness="claude" and under MALDREK_HARNESS="claude".
 		for _, opts := range []SaveSpecOptions{
 			{ModelTier: config.ModelTierStandard, Effort: config.EffortMedium, Harness: "claude", ResolveOpts: resolveOpts},
-			{ModelTier: config.ModelTierStandard, Effort: config.EffortMedium, ResolveOpts: config.ResolveOptions{HomeDir: home, Env: map[string]string{"STEWARDKIT_HARNESS": "claude"}}},
+			{ModelTier: config.ModelTierStandard, Effort: config.EffortMedium, ResolveOpts: config.ResolveOptions{HomeDir: home, Env: map[string]string{"MALDREK_HARNESS": "claude"}}},
 		} {
 			if _, err := SaveBranchSpec(ctx, repo, mhCfg, "feat/override-env", specMD, opts); err == nil || !strings.Contains(err.Error(), "below architect minimum floor") {
 				t.Errorf("SaveBranchSpec(%+v) err = %v, want below architect minimum floor", opts, err)
@@ -2315,7 +2315,7 @@ func TestMultiHarnessSpecIsolationAndProvenanceHardening(t *testing.T) {
 		for _, opts := range []SaveSpecOptions{
 			{ResolveOpts: resolveOpts},
 			{Harness: "claude", ResolveOpts: resolveOpts},
-			{ResolveOpts: config.ResolveOptions{HomeDir: home, Env: map[string]string{"STEWARDKIT_HARNESS": "claude"}}},
+			{ResolveOpts: config.ResolveOptions{HomeDir: home, Env: map[string]string{"MALDREK_HARNESS": "claude"}}},
 		} {
 			if _, err := verifyArchitectSpawnProvenance(ctx, repo, loc, mhCfg, nil, opts); err == nil || !strings.Contains(err.Error(), "flagship/high") {
 				t.Errorf("verifyArchitectSpawnProvenance(%+v) err = %v, want flagship/high rejection (no fallthrough to antigravity)", opts, err)

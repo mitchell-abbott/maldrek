@@ -11,12 +11,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/fsutil"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/perfspecs"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
-	"github.com/mitchell-abbott/stewardkit/internal/testparsers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/perfspecs"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testparsers"
 )
 
 var oidHexRE = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
@@ -92,14 +92,14 @@ func DomainQuery(domain string) string {
 }
 
 // BuildSimplifyDomains constructs the ordered specialist domains (`refactoring`,
-// and optionally `triage`) for `stewardkit sweep-prep --simplify`.
+// and optionally `triage`) for `maldrek sweep-prep --simplify`.
 func BuildSimplifyDomains(paths []string, includeTriage bool) []InferredDomain {
 	return BuildSimplifyDomainsWithCoordinator(paths, includeTriage, false)
 }
 
 // BuildSimplifyDomainsWithCoordinator constructs the ordered specialist domains
 // (`coordinator` when includeCoordinator is true and paths is non-empty,
-// `refactoring`, and optionally `triage`) for `stewardkit sweep-prep --simplify`.
+// `refactoring`, and optionally `triage`) for `maldrek sweep-prep --simplify`.
 func BuildSimplifyDomainsWithCoordinator(paths []string, includeTriage, includeCoordinator bool) []InferredDomain {
 	uniquePaths := dedupeNonEmptyStrings(paths)
 	domains := make([]InferredDomain, 0, 3)
@@ -207,6 +207,7 @@ var (
 	}
 
 	architectHubNames = map[string]bool{
+		".maldrek.toml":    true,
 		".stewardkit.toml": true,
 		"schema.prisma":    true,
 	}
@@ -929,7 +930,7 @@ func bindingFromValidationRecord(rec *TailoredSkillValidationRecord) *TailoredSk
 	}
 	name := rec.Meta.Name
 	if name == "" {
-		name = "stewardkit-tailored-" + rec.Domain
+		name = "maldrek-tailored-" + rec.Domain
 	}
 	return &TailoredSkillBinding{
 		Name:                 name,
@@ -939,7 +940,7 @@ func bindingFromValidationRecord(rec *TailoredSkillValidationRecord) *TailoredSk
 		Freshness:            string(rec.Freshness),
 		RecommendedModelTier: rec.Meta.RecommendedModelTier,
 		RecommendedEffort:    rec.Meta.RecommendedEffort,
-		StewardKitVersion:    rec.Meta.StewardKitVersion,
+		MaldrekVersion:       rec.Meta.MaldrekVersion,
 		StackManifestHash:    rec.Meta.StackManifestHash,
 		RulesHash:            rec.Meta.RulesHash,
 		GeneratedAt:          rec.Meta.GeneratedAt,
@@ -989,7 +990,7 @@ func ShellQuotePOSIXArg(s string) string {
 }
 
 func buildTailorBriefCommand(domain string, storage TailoredStorageKind, baseRef *string) string {
-	cmd := "stewardkit skills tailor-brief --domain " + domain
+	cmd := "maldrek skills tailor-brief --domain " + domain
 	if storage == TailoredStorageRepo {
 		cmd += " --storage repo"
 	}
@@ -1002,7 +1003,7 @@ func buildTailorBriefCommand(domain string, storage TailoredStorageKind, baseRef
 	return cmd
 }
 
-// MatchSkillsFromPaths routes inferred domains through StewardKit v1.1.0's
+// MatchSkillsFromPaths routes inferred domains through Maldrek's
 // 4-tier specialist precedence:
 //  1. Validated fresh repo-stored team specialist (Project Mode only)
 //  2. Strong user-installed global specialist (score >= min_match_score)
@@ -1042,7 +1043,7 @@ func MatchSkillsFromPaths(
 }
 
 // MatchSimplifySkills routes `refactoring` (and optionally `coordinator` / `triage`
-// via opts.IncludeCoordinator / opts.IncludeTriage) through StewardKit's full 4-tier
+// via opts.IncludeCoordinator / opts.IncludeTriage) through Maldrek's full 4-tier
 // specialist precedence (`repo` > `installed` > `cache` > `tailor_required`), honoring
 // orchestration_mode, tailor_missing, invalid_repo_skill, and require_specialist_skills.
 func MatchSimplifySkills(
@@ -1600,7 +1601,7 @@ func computeRoutingPauseRequired(
 	}
 }
 
-// MatchSkillsForDomains routes explicit InferredDomain specs through StewardKit's
+// MatchSkillsForDomains routes explicit InferredDomain specs through Maldrek's
 // 4-tier specialist precedence (`repo` > `installed` > `cache` > `tailor_required`).
 func MatchSkillsForDomains(
 	inferred []InferredDomain,
@@ -2225,7 +2226,7 @@ func MatchSkillsFromDiff(
 }
 
 // CollectTailorChangedFiles collects non-exempt changed file paths from git diff
-// (<baseRef>..HEAD) and the working tree for `stewardkit skills tailor-brief`.
+// (<baseRef>..HEAD) and the working tree for `maldrek skills tailor-brief`.
 // When explicitBase is true, returns an error if repoRoot is not a git repo,
 // HEAD has no commits, or baseRef is invalid/unresolvable. When explicitBase is
 // false, gracefully falls back to an empty list in non-git or unborn repos.

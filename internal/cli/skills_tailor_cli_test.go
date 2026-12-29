@@ -12,19 +12,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
-	"github.com/mitchell-abbott/stewardkit/internal/version"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/version"
 )
 
 func makeCLITailoredSkillDoc(domain, ver, stackHash, rulesHash, genAt string) string {
 	var b strings.Builder
 	b.WriteString("---\n")
-	b.WriteString("name: stewardkit-tailored-" + domain + "\n")
+	b.WriteString("name: maldrek-tailored-" + domain + "\n")
 	b.WriteString("description: \"Repo-tailored " + domain + " specialist grounded in Go 1.24 (go.mod) and StewardKit workflow invariants\"\n")
 	b.WriteString("tailored: true\n")
 	b.WriteString("domain: " + domain + "\n")
-	b.WriteString("stewardkit_version: \"" + ver + "\"\n")
+	b.WriteString("maldrek_version: \"" + ver + "\"\n")
 	b.WriteString("stack_manifest_hash: \"" + stackHash + "\"\n")
 	b.WriteString("rules_hash: \"" + rulesHash + "\"\n")
 	b.WriteString("generated_at: \"" + genAt + "\"\n")
@@ -43,7 +43,7 @@ func makeCLITailoredSkillDoc(domain, ver, stackHash, rulesHash, genAt string) st
 	b.WriteString("- Redact secrets before logging or writing cache artifacts; never embed real credentials.\n\n")
 	b.WriteString("## Testing & Verification Idioms\n\n")
 	b.WriteString("- Add deterministic table-driven regression tests under `tests.roots` covering happy, boundary, and negative security cases.\n")
-	b.WriteString("- Run `go vet ./...`, `go test -race ./...`, and `stewardkit check-tests` to confirm parity without doc-reading tests.\n\n")
+	b.WriteString("- Run `go vet ./...`, `go test -race ./...`, and `maldrek check-tests` to confirm parity without doc-reading tests.\n\n")
 	b.WriteString("## Workflow & Bar Guardrails\n\n")
 	b.WriteString("- NEVER bypass Hard Bans, do not skip independent triage, and never push post-sweep edits without a fresh re-sweep.\n")
 	b.WriteString("- Route non-Bar polish items to `docs/nits/<category>.md` and never edit `bar.protected_files` without explicit owner approval.\n")
@@ -63,7 +63,7 @@ func setupProjectGoRepo(t *testing.T, withGit bool) string {
 			t.Fatal(err)
 		}
 	}
-	mustWrite(".stewardkit.toml", "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\", \"codex\"]\n\n[stewardkit.tests]\ncommand = [\"go\", \"test\", \"-race\", \"./...\"]\n")
+	mustWrite(".maldrek.toml", "[maldrek]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\", \"codex\"]\n\n[maldrek.tests]\ncommand = [\"go\", \"test\", \"-race\", \"./...\"]\n")
 	mustWrite("go.mod", "module example.com/cli-test\n\ngo 1.24.0\n\nrequire github.com/spf13/cobra v1.9.1\n")
 	mustWrite("AGENTS.md", "# Repo Rules\nAlways fail closed on containment.\n")
 	mustWrite("docs/intent.md", "# Owner Intent\nSingle static Go CLI.\n")
@@ -729,7 +729,7 @@ func TestSkillsTailorRound2CLIRegressions(t *testing.T) {
 	}
 
 	// Bare invalid/reserved slugs route to ValidateDomainSlug (not file-not-found).
-	for _, badSlug := range []string{"steward-sweep", "Bad_Domain"} {
+	for _, badSlug := range []string{"maldrek-sweep", "Bad_Domain"} {
 		c, out, _ := runCLI(t, nil, "skills", "promote", badSlug, "--repo", projRepo, "--home", home, "--json")
 		if c == 0 || !strings.Contains(out, "invalid domain slug") {
 			t.Errorf("promote %q: expected invalid domain slug error, got code=%d out=%s", badSlug, c, out)
@@ -756,7 +756,7 @@ func TestSkillsTailorRound2CLIRegressions(t *testing.T) {
 		t.Setenv("XDG_CACHE_HOME", ambientCache)
 		t.Setenv("LOCALAPPDATA", ambientCache)
 
-		// Create a Global Mode temp repo (go.mod, NO .stewardkit.toml) so projectless.exclude_paths
+		// Create a Global Mode temp repo (go.mod, NO .maldrek.toml) so projectless.exclude_paths
 		// actually triggers without --home and is cleanly bypassed when --home points to sandboxHome.
 		globalRepo := t.TempDir()
 		if err := os.WriteFile(filepath.Join(globalRepo, "go.mod"), []byte("module example.com/globalrepo\n\ngo 1.24\n"), 0o644); err != nil {
@@ -850,15 +850,15 @@ func TestSkillsTailorRound2CLIRegressions(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		mustWrite(".stewardkit.toml", "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\n\n[stewardkit.specialists]\nstorage = \"repo\"\nrepo_dir = \".stewardkit/specialists\"\n")
+		mustWrite(".maldrek.toml", "[maldrek]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\n\n[maldrek.specialists]\nstorage = \"repo\"\nrepo_dir = \".maldrek/specialists\"\n")
 		mustWrite("go.mod", "module example.com/cli-sync-test\n\ngo 1.24.0\n\nrequire github.com/spf13/cobra v1.9.1\n")
 		mustWrite("AGENTS.md", "# Repo Rules\nKeep generated_at immutable on metadata sync.\n")
 		mustWrite("docs/intent.md", "# Owner Intent\nSingle static Go CLI.\n")
 
 		fixedGenAt := time.Now().UTC().Add(-24 * time.Hour).Format(time.RFC3339)
 		staleDoc := makeCLITailoredSkillDoc("backend", "0.9.0", strings.Repeat("1", 64), strings.Repeat("2", 64), fixedGenAt)
-		skillPath := filepath.Join(syncRepo, ".stewardkit", "specialists", "backend", "SKILL.md")
-		mustWrite(".stewardkit/specialists/backend/SKILL.md", staleDoc)
+		skillPath := filepath.Join(syncRepo, ".maldrek", "specialists", "backend", "SKILL.md")
+		mustWrite(".maldrek/specialists/backend/SKILL.md", staleDoc)
 
 		// 1. --dry-run --json plans updates without writing disk.
 		code, dryOut, dryErr := runCLI(t, nil, "skills", "sync-metadata", syncRepo, "--home", syncHome, "--dry-run", "--json")
@@ -896,7 +896,7 @@ func TestSkillsTailorRound2CLIRegressions(t *testing.T) {
 		if err := json.Unmarshal([]byte(liveOut), &livePayload); err != nil {
 			t.Fatalf("invalid live JSON: %v\n%s", err, liveOut)
 		}
-		if !livePayload.OK || livePayload.DryRun || !slices.Equal(livePayload.UpdatedFiles, []string{".stewardkit/specialists/backend/SKILL.md"}) {
+		if !livePayload.OK || livePayload.DryRun || !slices.Equal(livePayload.UpdatedFiles, []string{".maldrek/specialists/backend/SKILL.md"}) {
 			t.Fatalf("unexpected live sync payload: %+v", livePayload)
 		}
 		afterBytes, err := os.ReadFile(skillPath)
@@ -907,7 +907,7 @@ func TestSkillsTailorRound2CLIRegressions(t *testing.T) {
 		if !strings.Contains(after, "generated_at: \""+fixedGenAt+"\"") {
 			t.Errorf("generated_at was altered by CLI sync-metadata")
 		}
-		if !strings.Contains(after, "stewardkit_version: \""+version.Version+"\"") ||
+		if !strings.Contains(after, "maldrek_version: \""+version.Version+"\"") ||
 			!strings.Contains(after, "rules_hash: \""+livePayload.Fingerprint.RulesHash+"\"") {
 			t.Errorf("fingerprint fields were not updated on disk:\n%s", after)
 		}
@@ -942,7 +942,7 @@ func TestSkillsTailorRound2CLIRegressions(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		mustWrite(".stewardkit.toml", "[stewardkit]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\n\n[stewardkit.specialists]\nstorage = \"repo\"\nrepo_dir = \""+secretRepoDir+"\"\n")
+		mustWrite(".maldrek.toml", "[maldrek]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\n\n[maldrek.specialists]\nstorage = \"repo\"\nrepo_dir = \""+secretRepoDir+"\"\n")
 		mustWrite("go.mod", "module example.com/cli-sync-secret-test\n\ngo 1.24.0\n\nrequire github.com/spf13/cobra v1.9.1\n")
 		mustWrite("AGENTS.md", "# Repo Rules\nKeep generated_at immutable on metadata sync.\n")
 		mustWrite("docs/intent.md", "# Owner Intent\nSingle static Go CLI.\n")
@@ -1132,7 +1132,7 @@ func TestSkillsValidateBatchCLI(t *testing.T) {
 		// 2b. Write two valid repo specialists -> PASS (exit 0) in JSON and human output.
 		writeRepoSkill := func(domain, content string) {
 			t.Helper()
-			p := filepath.Join(repo, ".stewardkit", "specialists", domain, "SKILL.md")
+			p := filepath.Join(repo, ".maldrek", "specialists", domain, "SKILL.md")
 			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 				t.Fatal(err)
 			}

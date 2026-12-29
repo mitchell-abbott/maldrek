@@ -5,17 +5,17 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mitchell-abbott/stewardkit/internal/harnesses"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 // HarnessHookStatus indicates whether a canonical coding harness supports
-// declarative lifecycle hooks managed by StewardKit.
+// declarative lifecycle hooks managed by Maldrek.
 type HarnessHookStatus string
 
 const (
 	// HarnessHookSupported indicates the harness has a native declarative hook
-	// surface managed by `stewardkit hooks harness {install,check}`.
+	// surface managed by `maldrek hooks harness {install,check}`.
 	HarnessHookSupported HarnessHookStatus = "supported"
 
 	// HarnessHookNotApplicable indicates the harness has no standalone
@@ -135,7 +135,7 @@ var harnessHookCapabilitiesByID = map[string]HarnessHookCapability{
 		Status:      HarnessHookSupported,
 		WireFormat:  HookFormatCopilot,
 		ConfigKind:  "json",
-		RepoPathRel: ".github/hooks/stewardkit.json",
+		RepoPathRel: ".github/hooks/maldrek.json",
 		UserPathRel: "",
 		Events:      []string{"preToolUse", "postToolUse", "sessionStart", "agentStop", "subagentStop"},
 	},
@@ -243,8 +243,8 @@ var harnessHookCapabilitiesByID = map[string]HarnessHookCapability{
 		Status:      HarnessHookSupported,
 		WireFormat:  HookFormatKiro,
 		ConfigKind:  "json",
-		RepoPathRel: ".kiro/hooks/stewardkit.json",
-		UserPathRel: ".kiro/hooks/stewardkit.json",
+		RepoPathRel: ".kiro/hooks/maldrek.json",
+		UserPathRel: ".kiro/hooks/maldrek.json",
 		Events:      []string{"PreToolUse", "PostToolUse"},
 	},
 	"factory": {

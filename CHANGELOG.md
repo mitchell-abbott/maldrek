@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **BREAKING CHANGE (`v3.0.0`):** **Renamed `StewardKit` (`stewardkit`) to `Maldrek` (`maldrek`) (`cmd/maldrek`, `go.mod`, `internal/`, `skills/`, `rules/`, `docs/`):** Rebranded the CLI binary, Go module (`github.com/mitchell-abbott/maldrek/v3`), configuration filenames (`.maldrek.toml`, `.maldrek.local.toml`, `~/.config/maldrek/config.toml`), TOML root tables (`[maldrek*]`), environment variables (`MALDREK_*`), managed rule markers (`<!-- maldrek:start/end -->`), bundled workflow skills (`maldrek-init`, `maldrek-orchestrate`, `maldrek-sweep`, `maldrek-intent-bar`, `maldrek-simplify`), repo-stored specialist dir (`.maldrek/specialists/`), frontmatter metadata (`maldrek_version`), and hook/status identifiers (`maldrek/pre-release-security-audit`).
+  - **Seamless zero-command upgrade & legacy self-healing:** Added an isolated, time-based legacy self-healing layer (`internal/config/legacy_migrate.go`, `internal/hooks/legacy_heal.go`, `internal/installer/legacy_migrate.go`) featuring `install.sh` / `install.ps1` auto-redirect & self-healing, `MALDREK_*` -> `STEWARDKIT_*` environment fallback, read-only `.stewardkit.toml` config fallback, user-level config/state/hook/plugin migration (including legacy Antigravity plugin dir, 5 bundled `steward-*` skills, and untracked `.git/hooks` shims), `maldrek sync` tracked-file repository migration (preserving specialist bodies and `generated_at` timestamps byte-for-byte), and a `doctor` `legacy_migration` check.
+  - **Homebrew rename continuity:** Configured Homebrew tap `formula_renames.json` mapping `stewardkit` -> `maldrek` alongside a temporary compatibility symlink.
+
 ### Added
 
 - **Real-Scenario Product Scope, User-Config Sovereignty, & Pure-FS Gitignored Local-File Exemption (`internal/hooks`, `internal/skills`, `internal/cli`, `AGENTS.md`, `rules/AGENTS.md`, `docs/`):**

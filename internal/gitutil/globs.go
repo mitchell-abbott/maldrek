@@ -7,7 +7,7 @@ import (
 	"github.com/bmatcuk/doublestar/v4"
 )
 
-const blockedGlobDirProbeStem = "__stewardkit_probe__"
+const blockedGlobDirProbeStem = "__maldrek_probe__"
 
 func isASCIILiteralExt(ext string) bool {
 	if len(ext) < 2 || ext[0] != '.' {
@@ -51,7 +51,7 @@ func extractDirProbeExts(patterns []string) []string {
 }
 
 // NormalizeBlockedStagedGlobPattern parses a git.blocked_staged_globs entry into
-// (negated, anchored, dirOnly, segments), matching StewardKit v0.9.0 semantics:
+// (negated, anchored, dirOnly, segments), matching Maldrek semantics:
 //   - leading '!' negates the rule
 //   - backslashes normalize to '/'
 //   - any '/' other than trailing slashes anchors the rule to repo root

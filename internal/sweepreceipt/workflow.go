@@ -11,9 +11,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/gitutil"
-	"github.com/mitchell-abbott/stewardkit/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
 const (
@@ -1247,7 +1247,7 @@ func DescribeWorkflowPhase(state *BranchWorkflowState, cfg *config.Config) Workf
 			CommitStatus:     CommitStatusUncommitted,
 			AllowedActions:   []string{"inspect", "skills match", "git switch -c", "workflow init"},
 			ForbiddenActions: []string{"code edits", "coding spawns", "git commit"},
-			NextRequiredStep: "Run 'stewardkit workflow init --mode detailed|discovery' on a feature branch.",
+			NextRequiredStep: "Run 'maldrek workflow init --mode detailed|discovery' on a feature branch.",
 		}
 	}
 	var allowed, forbidden []string
@@ -1307,7 +1307,7 @@ func DescribeWorkflowPhase(state *BranchWorkflowState, cfg *config.Config) Workf
 
 func nextRequiredStepForState(state *BranchWorkflowState, cfg *config.Config) string {
 	if state == nil {
-		return "Run 'stewardkit workflow init --mode detailed|discovery' on a feature branch."
+		return "Run 'maldrek workflow init --mode detailed|discovery' on a feature branch."
 	}
 	wf := cfg.EffectiveWorkflow()
 	if wf.StateMachine == "off" {
@@ -1316,85 +1316,85 @@ func nextRequiredStepForState(state *BranchWorkflowState, cfg *config.Config) st
 	archHandoff := cfg.EffectiveArchitectHandoff()
 	switch state.Phase {
 	case WorkflowPhaseS0:
-		return "Run 'stewardkit workflow init --mode detailed|discovery'."
+		return "Run 'maldrek workflow init --mode detailed|discovery'."
 	case WorkflowPhaseS1:
 		if state.PlanMode == PlanModeDiscovery {
 			if hasPendingSlotTasks(state.Tasks, TaskSlotPreLoop) && (state.PlanConfirmed || wf.PlanConfirmation == "off") {
-				return "Run 'stewardkit workflow advance --to S2' to execute pre_loop tasks, then promote plan via 'stewardkit workflow plan --mode detailed'."
+				return "Run 'maldrek workflow advance --to S2' to execute pre_loop tasks, then promote plan via 'maldrek workflow plan --mode detailed'."
 			}
 			if !state.PlanConfirmed && wf.PlanConfirmation != "off" {
-				return "Present discovery plan to owner and run 'stewardkit workflow confirm --owner-approved'."
+				return "Present discovery plan to owner and run 'maldrek workflow confirm --owner-approved'."
 			}
-			return "Promote plan via 'stewardkit workflow plan --mode detailed' before entering implementation."
+			return "Promote plan via 'maldrek workflow plan --mode detailed' before entering implementation."
 		}
 		if !state.PlanConfirmed && wf.PlanConfirmation != "off" {
-			return "Present plan to owner and run 'stewardkit workflow confirm --owner-approved'."
+			return "Present plan to owner and run 'maldrek workflow confirm --owner-approved'."
 		}
 		if hasPendingSlotTasks(state.Tasks, TaskSlotPreLoop) {
-			return "Run 'stewardkit workflow advance --to S2' to execute pre_loop tasks."
+			return "Run 'maldrek workflow advance --to S2' to execute pre_loop tasks."
 		}
 		if archHandoff != "off" {
-			return "Run 'stewardkit workflow advance --to S3' for discovery and Architect spec."
+			return "Run 'maldrek workflow advance --to S3' for discovery and Architect spec."
 		}
-		return "Run 'stewardkit workflow advance --to S4' to begin implementation."
+		return "Run 'maldrek workflow advance --to S4' to begin implementation."
 	case WorkflowPhaseS2:
 		if hasPendingSlotTasks(state.Tasks, TaskSlotPreLoop) {
-			return "Complete and record all pending pre_loop tasks via 'stewardkit workflow task record'."
+			return "Complete and record all pending pre_loop tasks via 'maldrek workflow task record'."
 		}
 		if state.PlanMode == PlanModeDiscovery {
-			return "Return to S1 and promote plan via 'stewardkit workflow plan --mode detailed'."
+			return "Return to S1 and promote plan via 'maldrek workflow plan --mode detailed'."
 		}
 		if state.PlanMode == PlanModeDetailed && wf.PlanConfirmation != "off" && (!state.PlanConfirmed || state.PlanConfirmPending) {
-			return "Present detailed plan to owner and run 'stewardkit workflow confirm --owner-approved'."
+			return "Present detailed plan to owner and run 'maldrek workflow confirm --owner-approved'."
 		}
 		if archHandoff != "off" {
-			return "Run 'stewardkit workflow advance --to S3' for discovery and Architect spec."
+			return "Run 'maldrek workflow advance --to S3' for discovery and Architect spec."
 		}
-		return "Run 'stewardkit workflow advance --to S4' to begin implementation."
+		return "Run 'maldrek workflow advance --to S4' to begin implementation."
 	case WorkflowPhaseS3:
 		if state.LastSpecRevision > 0 {
 			if state.PlanConfirmPending && wf.PlanConfirmation != "off" {
-				return fmt.Sprintf("Present Architect spec v%d to owner and run 'stewardkit workflow confirm --owner-approved', then 'stewardkit workflow advance --to S4'.", state.LastSpecRevision)
+				return fmt.Sprintf("Present Architect spec v%d to owner and run 'maldrek workflow confirm --owner-approved', then 'maldrek workflow advance --to S4'.", state.LastSpecRevision)
 			}
-			return fmt.Sprintf("Architect spec v%d is saved; run 'stewardkit workflow advance --to S4' to begin implementation.", state.LastSpecRevision)
+			return fmt.Sprintf("Architect spec v%d is saved; run 'maldrek workflow advance --to S4' to begin implementation.", state.LastSpecRevision)
 		}
 		if archHandoff == "always" {
-			return "Save Architect spec via 'stewardkit spec save'."
+			return "Save Architect spec via 'maldrek spec save'."
 		}
-		return "Save Architect spec via 'stewardkit spec save' (or advance to S4 if exempt)."
+		return "Save Architect spec via 'maldrek spec save' (or advance to S4 if exempt)."
 	case WorkflowPhaseS4:
 		if state.ImplementationLocked {
 			return "Implementation is locked; complete S7A/S7B or S3 before editing."
 		}
 		if state.Round >= 2 && wf.FixVerifyMode != "off" {
-			return "Run 'stewardkit workflow advance --to S5' for pre-commit fix verification."
+			return "Run 'maldrek workflow advance --to S5' for pre-commit fix verification."
 		}
-		return "Complete changes and run 'stewardkit workflow advance --to S6' before checkpoint commit."
+		return "Complete changes and run 'maldrek workflow advance --to S6' before checkpoint commit."
 	case WorkflowPhaseS5:
-		return "Stage explicit fix paths ('git add -- <paths>'), run 'stewardkit sweep-prep --pre-commit', independent fix-verify triage, and 'stewardkit sweep-stamp --pass fix-verify --pre-commit', then advance to S6."
+		return "Stage explicit fix paths ('git add -- <paths>'), run 'maldrek sweep-prep --pre-commit', independent fix-verify triage, and 'maldrek sweep-stamp --pass fix-verify --pre-commit', then advance to S6."
 	case WorkflowPhaseS6:
 		if wf.SweepGate == "off" {
 			return "Commit checkpoint and advance to S8 (or S9/S10 if no pending tasks) (sweep_gate=off)."
 		}
 		if state.BoundZeroChangeExit {
-			return "Run 'stewardkit sweep-verify' (or advance S6 -> S8/S9/S10) to clear zero-change exit."
+			return "Run 'maldrek sweep-verify' (or advance S6 -> S8/S9/S10) to clear zero-change exit."
 		}
-		return "Commit checkpoint and run 'stewardkit workflow advance --to S7' for frozen sweep."
+		return "Commit checkpoint and run 'maldrek workflow advance --to S7' for frozen sweep."
 	case WorkflowPhaseS7:
-		return "Run 'stewardkit sweep-prep --freeze', read-only reviews, triage, 'sweep-stamp', and 'sweep-verify'."
+		return "Run 'maldrek sweep-prep --freeze', read-only reviews, triage, 'sweep-stamp', and 'sweep-verify'."
 	case WorkflowPhaseS7A:
 		if state.ArchitectRequired && archHandoff != "off" && wf.TriageArchitectTrigger == "auto" {
-			return "Run 'stewardkit workflow advance --to S7B' for Architect spec revision."
+			return "Run 'maldrek workflow advance --to S7B' for Architect spec revision."
 		}
-		return "Complete triage and run 'stewardkit workflow advance --to S4' (or --to S7B --architect-required)."
+		return "Complete triage and run 'maldrek workflow advance --to S4' (or --to S7B --architect-required)."
 	case WorkflowPhaseS7B:
 		if state.PlanConfirmPending && wf.PlanConfirmation != "off" && state.LastSpecRevision > 0 && state.LastSpecRevision >= state.RequiredSpecRevision {
-			return fmt.Sprintf("Present Architect spec v%d to owner and run 'stewardkit workflow confirm --owner-approved', then 'stewardkit workflow advance --to S4'.", state.LastSpecRevision)
+			return fmt.Sprintf("Present Architect spec v%d to owner and run 'maldrek workflow confirm --owner-approved', then 'maldrek workflow advance --to S4'.", state.LastSpecRevision)
 		}
 		if (!state.PlanConfirmPending || wf.PlanConfirmation == "off") && state.LastSpecRevision > 0 && state.LastSpecRevision >= state.RequiredSpecRevision {
-			return "Run 'stewardkit workflow advance --to S4' to resume implementation."
+			return "Run 'maldrek workflow advance --to S4' to resume implementation."
 		}
-		return fmt.Sprintf("Save Architect spec revision >= v%d via 'stewardkit spec save' (and confirm if owner check-in is required).", max(state.RequiredSpecRevision, state.LastSpecRevision+1))
+		return fmt.Sprintf("Save Architect spec revision >= v%d via 'maldrek spec save' (and confirm if owner check-in is required).", max(state.RequiredSpecRevision, state.LastSpecRevision+1))
 	case WorkflowPhaseS8:
 		if hasPendingSlotTasks(state.Tasks, TaskSlotInLoop) {
 			return "Run and record all pending in_loop tasks against the live SWEPT_CLEAN tree hash."
@@ -1402,24 +1402,24 @@ func nextRequiredStepForState(state *BranchWorkflowState, cfg *config.Config) st
 		return "Advance to S8B, S9 (if post_loop tasks exist), or S10 for delivery."
 	case WorkflowPhaseS8B:
 		if hasPendingSlotTasks(state.Tasks, TaskSlotInLoop) {
-			return "Run 'stewardkit workflow advance --to S8' for newly added in_loop tasks."
+			return "Run 'maldrek workflow advance --to S8' for newly added in_loop tasks."
 		}
 		if hasPendingSlotTasks(state.Tasks, TaskSlotPostLoop) {
-			return "Run 'stewardkit workflow advance --to S9' for post_loop tasks."
+			return "Run 'maldrek workflow advance --to S9' for post_loop tasks."
 		}
-		return "Run 'stewardkit workflow advance --to S10' to mark tree DELIVERABLE."
+		return "Run 'maldrek workflow advance --to S10' to mark tree DELIVERABLE."
 	case WorkflowPhaseS9:
 		if hasPendingSlotTasks(state.Tasks, TaskSlotPostLoop) {
 			return "Complete and record all pending post_loop tasks."
 		}
-		return "Run 'stewardkit workflow advance --to S10' to mark tree DELIVERABLE."
+		return "Run 'maldrek workflow advance --to S10' to mark tree DELIVERABLE."
 	case WorkflowPhaseS10:
 		if state.CommitStatus == CommitStatusDelivered {
 			return "Branch workflow is DELIVERED."
 		}
 		return "Push and deliver (PR or direct-merge) the DELIVERABLE tree and verify required CI checks."
 	default:
-		return "Inspect status via 'stewardkit workflow status'."
+		return "Inspect status via 'maldrek workflow status'."
 	}
 }
 
@@ -1533,7 +1533,7 @@ func ValidateWorkflowTransition(
 		return newReceiptError("workflow transitions are disabled in excluded repository (projectless.exclude_paths)")
 	}
 	if state == nil {
-		return newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists; run 'stewardkit workflow init'")
+		return newWorkflowError(ErrCodeWorkflowPlanMissing, "no branch workflow exists; run 'maldrek workflow init'")
 	}
 	to := strings.TrimSpace(toPhase)
 	if !validWorkflowPhaseSet[to] {
@@ -1553,17 +1553,17 @@ func ValidateWorkflowTransition(
 		// Idempotent stay in S1 (e.g., workflow plan update); never unlocks S4.
 	case WorkflowPhaseS1 + "->" + WorkflowPhaseS2:
 		if planConfirmNeeded && (!state.PlanConfirmed || state.PlanConfirmPending) {
-			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S1 -> S2 requires owner plan confirmation ('stewardkit workflow confirm --owner-approved')")
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S1 -> S2 requires owner plan confirmation ('maldrek workflow confirm --owner-approved')")
 		}
 		if !hasAnySlotTask(state.Tasks, TaskSlotPreLoop) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S1 -> S2 requires at least one pre_loop task")
 		}
 	case WorkflowPhaseS1 + "->" + WorkflowPhaseS3:
 		if state.PlanMode == PlanModeDiscovery {
-			return newWorkflowError(ErrCodeWorkflowDiscoveryMode, "cannot enter S3 from S1 while plan_mode=discovery; run 'stewardkit workflow plan --mode detailed'")
+			return newWorkflowError(ErrCodeWorkflowDiscoveryMode, "cannot enter S3 from S1 while plan_mode=discovery; run 'maldrek workflow plan --mode detailed'")
 		}
 		if planConfirmNeeded && (!state.PlanConfirmed || state.PlanConfirmPending) {
-			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S1 -> S3 requires owner plan confirmation ('stewardkit workflow confirm --owner-approved')")
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S1 -> S3 requires owner plan confirmation ('maldrek workflow confirm --owner-approved')")
 		}
 		if !allSlotTasksClean(state.Tasks, TaskSlotPreLoop) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S1 -> S3 requires all pre_loop tasks to be clean")
@@ -1573,16 +1573,16 @@ func ValidateWorkflowTransition(
 		}
 	case WorkflowPhaseS1 + "->" + WorkflowPhaseS4:
 		if state.PlanMode == PlanModeDiscovery {
-			return newWorkflowError(ErrCodeWorkflowDiscoveryMode, "cannot enter S4 while plan_mode=discovery; run 'stewardkit workflow plan --mode detailed'")
+			return newWorkflowError(ErrCodeWorkflowDiscoveryMode, "cannot enter S4 while plan_mode=discovery; run 'maldrek workflow plan --mode detailed'")
 		}
 		if planConfirmNeeded && (!state.PlanConfirmed || state.PlanConfirmPending) {
-			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S1 -> S4 requires owner plan confirmation ('stewardkit workflow confirm --owner-approved')")
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S1 -> S4 requires owner plan confirmation ('maldrek workflow confirm --owner-approved')")
 		}
 		if !allSlotTasksClean(state.Tasks, TaskSlotPreLoop) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S1 -> S4 requires all pre_loop tasks to be clean")
 		}
 		if archHandoff == "always" && state.LastSpecRevision < 1 {
-			return newWorkflowError(ErrCodeWorkflowArchitectRequired, "S1 -> S4 requires saved Architect spec (>= v1) when specialists.architect_handoff=always; transition S1 -> S3 and run 'stewardkit spec save'")
+			return newWorkflowError(ErrCodeWorkflowArchitectRequired, "S1 -> S4 requires saved Architect spec (>= v1) when specialists.architect_handoff=always; transition S1 -> S3 and run 'maldrek spec save'")
 		}
 	case WorkflowPhaseS2 + "->" + WorkflowPhaseS1:
 		// Allowed to return to S1 (e.g. discovery mode after pre_loop tasks).
@@ -1591,10 +1591,10 @@ func ValidateWorkflowTransition(
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S2 -> S3 requires all pre_loop tasks to be clean")
 		}
 		if state.PlanMode == PlanModeDiscovery {
-			return newWorkflowError(ErrCodeWorkflowDiscoveryMode, "cannot enter S3 while plan_mode=discovery; run 'stewardkit workflow plan --mode detailed'")
+			return newWorkflowError(ErrCodeWorkflowDiscoveryMode, "cannot enter S3 while plan_mode=discovery; run 'maldrek workflow plan --mode detailed'")
 		}
 		if planConfirmNeeded && (!state.PlanConfirmed || state.PlanConfirmPending) {
-			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S2 -> S3 requires owner plan confirmation ('stewardkit workflow confirm --owner-approved')")
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S2 -> S3 requires owner plan confirmation ('maldrek workflow confirm --owner-approved')")
 		}
 		if archHandoff == "off" {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S2 -> S3 unavailable when specialists.architect_handoff=off")
@@ -1604,23 +1604,23 @@ func ValidateWorkflowTransition(
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S2 -> S4 requires all pre_loop tasks to be clean")
 		}
 		if state.PlanMode == PlanModeDiscovery {
-			return newWorkflowError(ErrCodeWorkflowDiscoveryMode, "cannot enter S4 while plan_mode=discovery; run 'stewardkit workflow plan --mode detailed'")
+			return newWorkflowError(ErrCodeWorkflowDiscoveryMode, "cannot enter S4 while plan_mode=discovery; run 'maldrek workflow plan --mode detailed'")
 		}
 		if planConfirmNeeded && (!state.PlanConfirmed || state.PlanConfirmPending) {
-			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S2 -> S4 requires owner plan confirmation ('stewardkit workflow confirm --owner-approved')")
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S2 -> S4 requires owner plan confirmation ('maldrek workflow confirm --owner-approved')")
 		}
 		if archHandoff == "always" && state.LastSpecRevision < 1 {
-			return newWorkflowError(ErrCodeWorkflowArchitectRequired, "S2 -> S4 requires saved Architect spec (>= v1) when specialists.architect_handoff=always; transition S2 -> S3 and run 'stewardkit spec save'")
+			return newWorkflowError(ErrCodeWorkflowArchitectRequired, "S2 -> S4 requires saved Architect spec (>= v1) when specialists.architect_handoff=always; transition S2 -> S3 and run 'maldrek spec save'")
 		}
 	case WorkflowPhaseS3 + "->" + WorkflowPhaseS4:
 		if state.PlanMode == PlanModeDiscovery {
-			return newWorkflowError(ErrCodeWorkflowDiscoveryMode, "cannot enter S4 while plan_mode=discovery; run 'stewardkit workflow plan --mode detailed'")
+			return newWorkflowError(ErrCodeWorkflowDiscoveryMode, "cannot enter S4 while plan_mode=discovery; run 'maldrek workflow plan --mode detailed'")
 		}
 		if state.PlanConfirmPending && planConfirmNeeded {
-			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S3 -> S4 requires owner plan/spec confirmation ('stewardkit workflow confirm --owner-approved')")
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S3 -> S4 requires owner plan/spec confirmation ('maldrek workflow confirm --owner-approved')")
 		}
 		if archHandoff == "always" && state.LastSpecRevision < 1 {
-			return newWorkflowError(ErrCodeWorkflowArchitectRequired, "S3 -> S4 requires saved Architect spec (>= v1) when specialists.architect_handoff=always; run 'stewardkit spec save'")
+			return newWorkflowError(ErrCodeWorkflowArchitectRequired, "S3 -> S4 requires saved Architect spec (>= v1) when specialists.architect_handoff=always; run 'maldrek spec save'")
 		}
 	case WorkflowPhaseS4 + "->" + WorkflowPhaseS5:
 		if state.ImplementationLocked {
@@ -1730,7 +1730,7 @@ func ValidateWorkflowTransition(
 			if origin != WorkflowPhaseS8 && origin != WorkflowPhaseS9 && origin != WorkflowPhaseS10 && !tctx.ReceiptEvidence.HasTriageStamp {
 				return newWorkflowError(
 					ErrCodeWorkflowTransitionDenied,
-					"S7A -> S4 requires a recorded triage stamp on the active sweep receipt under workflow.independent_triage=true; run triage and 'stewardkit sweep-stamp --pass triage'",
+					"S7A -> S4 requires a recorded triage stamp on the active sweep receipt under workflow.independent_triage=true; run triage and 'maldrek sweep-stamp --pass triage'",
 				)
 			}
 		}
@@ -1740,12 +1740,12 @@ func ValidateWorkflowTransition(
 		}
 	case WorkflowPhaseS7B + "->" + WorkflowPhaseS4:
 		if state.PlanConfirmPending && planConfirmNeeded {
-			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S7B -> S4 requires owner plan/spec confirmation ('stewardkit workflow confirm --owner-approved')")
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S7B -> S4 requires owner plan/spec confirmation ('maldrek workflow confirm --owner-approved')")
 		}
 		if state.RequiredSpecRevision > 0 && state.LastSpecRevision < state.RequiredSpecRevision {
 			return newWorkflowError(
 				ErrCodeWorkflowArchitectRequired,
-				"S7B -> S4 requires Architect spec revision >= v%d (current: v%d); run 'stewardkit spec save'",
+				"S7B -> S4 requires Architect spec revision >= v%d (current: v%d); run 'maldrek spec save'",
 				state.RequiredSpecRevision,
 				state.LastSpecRevision,
 			)

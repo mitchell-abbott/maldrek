@@ -10,15 +10,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mitchell-abbott/stewardkit/internal/checks"
-	"github.com/mitchell-abbott/stewardkit/internal/cli"
-	"github.com/mitchell-abbott/stewardkit/internal/config"
-	"github.com/mitchell-abbott/stewardkit/internal/doctor"
-	"github.com/mitchell-abbott/stewardkit/internal/hooks"
-	"github.com/mitchell-abbott/stewardkit/internal/installer"
-	"github.com/mitchell-abbott/stewardkit/internal/skills"
-	"github.com/mitchell-abbott/stewardkit/internal/sweepprep"
-	"github.com/mitchell-abbott/stewardkit/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/cli"
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/doctor"
+	"github.com/mitchell-abbott/maldrek/v3/internal/hooks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepprep"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 )
 
 func omcAmpleDisk(_ string) (float64, error) {
@@ -33,14 +33,14 @@ func omcMakeKit(t *testing.T, root string) string {
 	t.Helper()
 	kit := filepath.Join(root, "kit")
 	writeFixtureFile(t, kit, "plugin.json", `{
-  "name": "stewardkit",
+  "name": "maldrek",
   "version": "1.0.0",
   "description": "Workflow kit plugin",
   "suggestedPrompts": ["Prompt 1", "Prompt 2", "Prompt 3"]
 }
 `)
 	writeFixtureFile(t, kit, ".claude-plugin/plugin.json", `{
-  "name": "stewardkit",
+  "name": "maldrek",
   "version": "1.0.0",
   "skills": "./skills"
 }
@@ -643,8 +643,8 @@ func TestOrchestrationModeLocalAndUserOverridesOnStrictRepo(t *testing.T) {
 	}
 	omcInitGitWithFeatureCommit(t, repo, "feat/local-single-agent")
 
-	// Developer on non-subagent harness adds gitignored .stewardkit.local.toml override
-	writeFixtureFile(t, repo, config.LocalConfigFilename, "[stewardkit]\norchestration_mode = \"single-agent\"\n")
+	// Developer on non-subagent harness adds gitignored .maldrek.local.toml override
+	writeFixtureFile(t, repo, config.LocalConfigFilename, "[maldrek]\norchestration_mode = \"single-agent\"\n")
 	writeFixtureFile(t, repo, ".git/info/exclude", config.LocalConfigFilename+"\n")
 
 	// 0. config resolves orchestration_mode from local override
@@ -657,8 +657,8 @@ func TestOrchestrationModeLocalAndUserOverridesOnStrictRepo(t *testing.T) {
 			resolved.Config.OrchestrationMode, resolved.Sources["orchestration_mode"])
 	}
 
-	// 1-3. Run doctor, skills match, sweep-prep, and baseline checks in parallel while .stewardkit.local.toml is in place.
-	// Outer subtest is non-parallel so all read-only checks finish before section 4 removes .stewardkit.local.toml.
+	// 1-3. Run doctor, skills match, sweep-prep, and baseline checks in parallel while .maldrek.local.toml is in place.
+	// Outer subtest is non-parallel so all read-only checks finish before section 4 removes .maldrek.local.toml.
 	t.Run("local_override_checks", func(t *testing.T) {
 		// 1. doctor exits 0 with specialists PASS (skipped) despite profile=strict + 0 skills
 		t.Run("doctor", func(t *testing.T) {
@@ -815,7 +815,7 @@ func TestOrchestrationModeLocalAndUserOverridesOnStrictRepo(t *testing.T) {
 			ciCfg.Profile, ciCfg.OrchestrationMode, ciCfg.RequireSpecialistSkills)
 	}
 
-	// Remove .stewardkit.local.toml (simulating clean CI checkout) and verify strict FAIL + --allow-missing-specialists WARN
+	// Remove .maldrek.local.toml (simulating clean CI checkout) and verify strict FAIL + --allow-missing-specialists WARN
 	if err := os.Remove(filepath.Join(repo, config.LocalConfigFilename)); err != nil {
 		t.Fatalf("remove local config: %v", err)
 	}
@@ -864,7 +864,7 @@ func TestOrchestrationModeLocalAndUserOverridesOnStrictRepo(t *testing.T) {
 
 		// 5a. Project repo omitting orchestration_mode inherits user-config single-agent
 		inheritRepo := filepath.Join(tmp, "inherit_repo")
-		writeFixtureFile(t, inheritRepo, config.ConfigFilename, "[stewardkit]\nprofile = \"strict\"\n")
+		writeFixtureFile(t, inheritRepo, config.ConfigFilename, "[maldrek]\nprofile = \"strict\"\n")
 		resInherit, err := config.ResolveWithSources(ctx, inheritRepo, config.LoadOptions{HomeDir: userHome})
 		if err != nil {
 			t.Fatalf("ResolveWithSources(inherit) failed: %v", err)
@@ -875,9 +875,9 @@ func TestOrchestrationModeLocalAndUserOverridesOnStrictRepo(t *testing.T) {
 		}
 
 		// 5b. Project repo explicitly setting orchestration_mode = "subagents" beats user config,
-		//     but .stewardkit.local.toml beats both.
+		//     but .maldrek.local.toml beats both.
 		explicitRepo := filepath.Join(tmp, "explicit_repo")
-		writeFixtureFile(t, explicitRepo, config.ConfigFilename, "[stewardkit]\nprofile = \"strict\"\norchestration_mode = \"subagents\"\n")
+		writeFixtureFile(t, explicitRepo, config.ConfigFilename, "[maldrek]\nprofile = \"strict\"\norchestration_mode = \"subagents\"\n")
 		resExplicit, err := config.ResolveWithSources(ctx, explicitRepo, config.LoadOptions{HomeDir: userHome})
 		if err != nil {
 			t.Fatalf("ResolveWithSources(explicit) failed: %v", err)
@@ -887,7 +887,7 @@ func TestOrchestrationModeLocalAndUserOverridesOnStrictRepo(t *testing.T) {
 				resExplicit.Config.OrchestrationMode, resExplicit.Sources["orchestration_mode"])
 		}
 
-		writeFixtureFile(t, explicitRepo, config.LocalConfigFilename, "[stewardkit]\norchestration_mode = \"single-agent\"\n")
+		writeFixtureFile(t, explicitRepo, config.LocalConfigFilename, "[maldrek]\norchestration_mode = \"single-agent\"\n")
 		resLocalWins, err := config.ResolveWithSources(ctx, explicitRepo, config.LoadOptions{HomeDir: userHome})
 		if err != nil {
 			t.Fatalf("ResolveWithSources(localWins) failed: %v", err)
@@ -897,7 +897,7 @@ func TestOrchestrationModeLocalAndUserOverridesOnStrictRepo(t *testing.T) {
 				resLocalWins.Config.OrchestrationMode, resLocalWins.Sources["orchestration_mode"])
 		}
 
-		// 5c. Global Mode repo (no .stewardkit.toml) honors user-config orchestration_mode across doctor & sweep-prep
+		// 5c. Global Mode repo (no .maldrek.toml) honors user-config orchestration_mode across doctor & sweep-prep
 		globalRepo := filepath.Join(tmp, "global_mode_repo")
 		omcInitGitWithFeatureCommit(t, globalRepo, "feat/global-single-agent")
 		gDoc, err := doctor.RunDoctor(ctx, globalRepo, doctor.DoctorOptions{
@@ -933,7 +933,7 @@ func TestOrchestrationModeSweepPrepPreCommitContract(t *testing.T) {
 	tmp := makeTempDirResolved(t)
 	kit := omcMakeKit(t, tmp)
 
-	// Home with 0 third-party specialist skills (only managed stewardkit skills).
+	// Home with 0 third-party specialist skills (only managed maldrek skills).
 	emptyHome := filepath.Join(tmp, "empty_home")
 	omcInstallGlobalAll(t, ctx, kit, emptyHome)
 
@@ -1107,7 +1107,7 @@ func TestOrchestrationModeMatrixSweepPrepSimplify(t *testing.T) {
 	tmp := makeTempDirResolved(t)
 
 	// Build one shared git repo + installed kit once; each orchestration mode only rewrites
-	// .stewardkit.toml (under --skip-checks) before running its 3 read-only scope subtests in parallel.
+	// .maldrek.toml (under --skip-checks) before running its 3 read-only scope subtests in parallel.
 	kit := omcMakeKit(t, tmp)
 	home := filepath.Join(tmp, "home")
 	repo := filepath.Join(tmp, "repo")
@@ -1119,8 +1119,8 @@ func TestOrchestrationModeMatrixSweepPrepSimplify(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("InstallGlobal failed: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(home, ".claude", "skills", "steward-simplify", "SKILL.md")); err != nil {
-		t.Fatalf("expected steward-simplify bundled by install-global: %v", err)
+	if _, err := os.Stat(filepath.Join(home, ".claude", "skills", "maldrek-simplify", "SKILL.md")); err != nil {
+		t.Fatalf("expected maldrek-simplify bundled by install-global: %v", err)
 	}
 
 	cfg, err := config.DefaultConfigForProfile("strict")
@@ -1148,7 +1148,7 @@ func TestOrchestrationModeMatrixSweepPrepSimplify(t *testing.T) {
 	runGitFixture(t, repo, "add", "-A")
 	runGitFixture(t, repo, "commit", "-m", "update svc")
 
-	// Verify doctor validates all 5 bundled skills (incl. steward-simplify) and skills list excludes it.
+	// Verify doctor validates all 5 bundled skills (incl. maldrek-simplify) and skills list excludes it.
 	docRep, err := doctor.RunDoctor(ctx, repo, doctor.DoctorOptions{
 		HomeDir:                 home,
 		KitRoot:                 kit,
@@ -1162,7 +1162,7 @@ func TestOrchestrationModeMatrixSweepPrepSimplify(t *testing.T) {
 		t.Errorf("expected kit_manifests PASS with 5 skill(s), got %+v", km)
 	}
 	if gi := omcFindCheck(t, docRep.Checks, "global_install"); gi.Status != checks.StatusPass || !strings.Contains(gi.Detail, "claude") {
-		t.Errorf("expected global_install PASS for claude with steward-simplify, got %+v", gi)
+		t.Errorf("expected global_install PASS for claude with maldrek-simplify, got %+v", gi)
 	}
 	code, listOut, listErr := runCLI(t, nil, "skills", "list", repo, "--home", home, "--json")
 	if code != 0 {
@@ -1175,7 +1175,7 @@ func TestOrchestrationModeMatrixSweepPrepSimplify(t *testing.T) {
 		t.Fatalf("invalid skills list JSON: %v", err)
 	}
 	if len(listPayload.Skills) != 0 {
-		t.Errorf("expected managed skills (incl. steward-simplify) excluded from skills list, got %+v", listPayload.Skills)
+		t.Errorf("expected managed skills (incl. maldrek-simplify) excluded from skills list, got %+v", listPayload.Skills)
 	}
 
 	for i, mode := range []string{"subagents", "auto", "single-agent"} {
@@ -1186,7 +1186,7 @@ func TestOrchestrationModeMatrixSweepPrepSimplify(t *testing.T) {
 			}
 		}
 
-		// Non-parallel outer subtest ensures all 3 parallel read-only scope checks finish before next mode rewrites .stewardkit.toml.
+		// Non-parallel outer subtest ensures all 3 parallel read-only scope checks finish before next mode rewrites .maldrek.toml.
 		t.Run("mode_"+mode, func(t *testing.T) {
 			diffBundle := filepath.Join(tmp, "simplify_"+strings.ReplaceAll(mode, "-", "_")+".md")
 			for _, scopeCase := range []struct {
