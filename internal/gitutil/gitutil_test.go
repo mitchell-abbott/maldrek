@@ -1628,6 +1628,31 @@ func TestRepoRootAndInferDefaultBranchPureFSFastPaths(t *testing.T) {
 		t.Fatalf("InferDefaultBranch(wtDir dangling origin/HEAD, 0-spawn) = (%q, %v), want (release/next, nil)", got, err)
 	}
 
+	// Symlinked directories resolve through the target path with 0 spawns.
+	t.Run("symlinks", func(t *testing.T) {
+		subLink := filepath.Join(nonGit, "link-to-sub")
+		if err := os.Symlink(sub, subLink); err != nil {
+			t.Skipf("os.Symlink(subLink) unavailable: %v", err)
+		}
+		if got, err := RepoRoot(ctx, subLink); err != nil || got != wantRepo {
+			t.Fatalf("RepoRoot(subLink, 0-spawn) = (%q, %v), want (%q, nil)", got, err, wantRepo)
+		}
+		if got, err := InferDefaultBranch(ctx, subLink); err != nil || got != "release/next" {
+			t.Fatalf("InferDefaultBranch(subLink, 0-spawn) = (%q, %v), want (release/next, nil)", got, err)
+		}
+
+		extLink := filepath.Join(repo, "link-to-ext")
+		if err := os.Symlink(nonGit, extLink); err != nil {
+			t.Skipf("os.Symlink(extLink) unavailable: %v", err)
+		}
+		if _, err := RepoRoot(ctx, extLink); !errors.Is(err, ErrNotGitRepo) {
+			t.Fatalf("RepoRoot(extLink, 0-spawn) err = %v, want ErrNotGitRepo", err)
+		}
+		if _, err := InferDefaultBranch(ctx, extLink); !errors.Is(err, ErrNotGitRepo) {
+			t.Fatalf("InferDefaultBranch(extLink, 0-spawn) err = %v, want ErrNotGitRepo", err)
+		}
+	})
+
 	// Cancelled ctx fails closed before pure-FS or spawn.
 	cancelledCtx, cancel := context.WithCancel(ctx)
 	cancel()

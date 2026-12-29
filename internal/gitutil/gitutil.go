@@ -387,9 +387,6 @@ func resolveWorktreePureFS(dir string) (ctrl GitControlDirs, isNonGit bool, isVa
 	if err != nil || !info.IsDir() {
 		return GitControlDirs{}, false, false
 	}
-	if FindGitRootPureFS(dir) == "" {
-		return GitControlDirs{}, true, false
-	}
 	absDir, absErr := filepath.Abs(dir)
 	if absErr != nil {
 		absDir = filepath.Clean(dir)
@@ -398,7 +395,10 @@ func resolveWorktreePureFS(dir string) (ctrl GitControlDirs, isNonGit bool, isVa
 	if resErr != nil {
 		resolvedDir = filepath.Clean(absDir)
 	}
-	ctrl = ResolveGitControlDirsPureFS(dir)
+	if FindGitRootPureFS(resolvedDir) == "" {
+		return GitControlDirs{}, true, false
+	}
+	ctrl = ResolveGitControlDirsPureFS(resolvedDir)
 	if ctrl.GitRoot != "" && ctrl.GitDir != "" &&
 		!fsutil.IsWithinRoot(ctrl.GitDir, resolvedDir) &&
 		!isBareRepoDirPureFS(resolvedDir) {
