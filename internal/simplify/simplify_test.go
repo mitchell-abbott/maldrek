@@ -263,7 +263,6 @@ func cleanWithStringsAndComments() string {
 import "testing"
 
 func TestCalledOnlyInTests(t *testing.T) {
-	t.Parallel()
 	if calledOnlyInTests(2) != 3 {
 		t.Fatal("mismatch")
 	}

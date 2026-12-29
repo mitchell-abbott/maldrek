@@ -1051,6 +1051,7 @@ func TestSweepReceiptVerifyEnforcesHardBan3DistinctTriager(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			repo, home, cfg := initTestRepo(t, tc.profile, tc.orchMode)
 			writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\n\nfunc Hello() string { return \""+tc.name+"\" }\n")
 			runGit(t, repo, "add", ".")
@@ -1104,6 +1105,7 @@ func TestSweepReceiptVerifyEnforcesHardBan3DistinctTriager(t *testing.T) {
 	}
 
 	t.Run("non_light_profile_missing_triage_in_required_passes_fails_closed", func(t *testing.T) {
+		t.Parallel()
 		repo, home, cfg := initTestRepo(t, "strict", "subagents")
 		writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\n\nfunc Hello() string { return \"no-triage\" }\n")
 		runGit(t, repo, "add", ".")
@@ -2350,6 +2352,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 	// 1. light profile: omitted model_tier/effort/loaded_skill/severity_tally & fallback are advisory only,
 	// while explicit below-floor concrete tier still fails closed in VerifyReceipt.
 	t.Run("light_profile_advisory_except_explicit_below_floor", func(t *testing.T) {
+		t.Parallel()
 		repo, home, cfg := initTestRepo(t, "light", "auto")
 		cfg.Specialists.TierMap = configuredTierMap
 		writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\nfunc L() int { return 1 }\n")
@@ -2389,6 +2392,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 	// 2. standard profile: severity_tally required on security/perf; model_tier/effort required ONLY when tier_map is configured;
 	// loaded_skill required ONLY when require_specialist_skills=true and delegating.
 	t.Run("standard_profile_tier_map_and_loaded_skill_scaling", func(t *testing.T) {
+		t.Parallel()
 		repo, home, cfg := initTestRepo(t, "standard", "auto")
 		writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\nfunc S() int { return 1 }\n")
 		runGit(t, repo, "add", ".")
@@ -2462,6 +2466,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 	// 3. strict profile: model_tier/effort required even without tier_map; fallback requires fallback_reason when tier_map set;
 	// bundled steward-* loaded_skill rejected; VerifyPreCommitFixVerify enforces Hard Ban #3 distinct triager across reviewerPasses.
 	t.Run("strict_profile_and_fix_verify_hard_ban_3_distinct_triager", func(t *testing.T) {
+		t.Parallel()
 		repo, home, cfg := initTestRepo(t, "strict", "subagents")
 		cfg.Specialists.TierMap = configuredTierMap
 		writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\nfunc X() int { return 1 }\n")
@@ -2533,6 +2538,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 	})
 
 	t.Run("sibling_attestation_and_redaction", func(t *testing.T) {
+		t.Parallel()
 		intPtr := func(v int) *int { return &v }
 
 		// Validation errors on StampPass: negative value, non-fix-verify pass, multiline/oversized/control note.
@@ -2584,6 +2590,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		// Profile-scaled enforcement across strict, standard, light.
 		for _, prof := range []string{"strict", "standard", "light"} {
 			t.Run(prof, func(t *testing.T) {
+				t.Parallel()
 				repoP, homeP, cfgP := initTestRepo(t, prof, "subagents")
 				writeTestFile(t, filepath.Join(repoP, "src", "p.go"), "package src\nfunc P() int { return 1 }\n")
 				runGit(t, repoP, "add", "src/p.go")
@@ -2681,6 +2688,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 	})
 
 	t.Run("B1_immediate_floor_and_B6_effort_fallback", func(t *testing.T) {
+		t.Parallel()
 		ctx := context.Background()
 
 		// B1: StampPass enforces explicit below-floor --model-tier and --effort according to
@@ -2688,6 +2696,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		// including mapping PassFixVerify to triage's standard/high floor.
 		for _, prof := range []string{"strict", "standard", "light"} {
 			t.Run("B1_immediate_floor_"+prof, func(t *testing.T) {
+				t.Parallel()
 				repo, home, cfg := initTestRepo(t, prof, "subagents")
 				writeTestFile(t, filepath.Join(repo, "src", "sec.go"), "package src\nfunc Sec() int { return 1 }\n")
 				runGit(t, repo, "add", "src/sec.go")
@@ -2737,6 +2746,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 
 		// B6: --effort fallback requires --fallback-reason under strict + configured tier_map when minEffort != low.
 		t.Run("B6_effort_fallback_symmetry", func(t *testing.T) {
+			t.Parallel()
 			repo, home, cfg := initTestRepo(t, "strict", "subagents")
 			cfg.Specialists.TierMap = map[string]config.HarnessTierMap{
 				"antigravity": {Flagship: []string{"Gemini Neon (High)"}},
@@ -2799,6 +2809,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 	})
 
 	t.Run("C5_observed_spawn_log_and_cross_verification", func(t *testing.T) {
+		t.Parallel()
 		ctx := context.Background()
 		repo, home, cfg := initTestRepo(t, "strict", "subagents")
 		resolveOpts := config.ResolveOptions{HomeDir: home}
@@ -2825,7 +2836,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		ringSeed := make([]ObservedSpawnEntry, 0, maxObservedSpawns-1)
 		for i := range maxObservedSpawns - 1 {
 			ringSeed = append(ringSeed, ObservedSpawnEntry{
-				Timestamp:      fmt.Sprintf("2026-12-25T00:00:%02dZ", i),
+				Timestamp:      fmt.Sprintf("2026-12-25T00:%02d:%02dZ", i/60, i%60),
 				TreeHash:       "0000000000000000000000000000000000000000000000000000000000000001",
 				Domain:         "backend",
 				Model:          fmt.Sprintf("Gemini Helium (%d)", i),
@@ -2860,6 +2871,11 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		}
 		if len(entries) != maxObservedSpawns {
 			t.Fatalf("LoadObservedSpawns len = %d, want %d", len(entries), maxObservedSpawns)
+		}
+		for i, e := range entries {
+			if _, err := time.Parse(time.RFC3339Nano, e.Timestamp); err != nil {
+				t.Errorf("entries[%d].Timestamp = %q is not valid RFC3339Nano: %v", i, e.Timestamp, err)
+			}
 		}
 		if entries[len(entries)-1].Model != "Gemini Helium (69)" {
 			t.Errorf("newest entry model = %q, want Gemini Helium (69)", entries[len(entries)-1].Model)
@@ -2935,6 +2951,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		}
 
 		t.Run("shared_model_across_adjacent_tiers_accepts_either_configured_tier", func(t *testing.T) {
+			t.Parallel()
 			sRepo, sHome, sCfg := initTestRepo(t, "strict", "subagents")
 			sCfg.Specialists.TierMap = map[string]config.HarnessTierMap{
 				"antigravity": {
@@ -3043,6 +3060,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		})
 
 		t.Run("concurrent_record_observed_spawn_lock_zero_lost_entries", func(t *testing.T) {
+			t.Parallel()
 			cRepo, cHome, _ := initTestRepo(t, "strict", "subagents")
 			cResolveOpts := config.ResolveOptions{HomeDir: cHome}
 			const workers = 16
@@ -3087,6 +3105,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		})
 
 		t.Run("mode_excluded_and_global_subdir_normalization", func(t *testing.T) {
+			t.Parallel()
 			exRepo, exHome, _ := initTestRepo(t, "strict", "subagents")
 			exOpts := config.ResolveOptions{HomeDir: exHome}
 
@@ -3125,6 +3144,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		})
 
 		t.Run("spawn_log_scoping_config_matrix_and_domains_override", func(t *testing.T) {
+			t.Parallel()
 			// 1. single-agent and model_routing="inherit" skip observed-spawn cross-verification.
 			for _, tc := range []struct {
 				name         string
@@ -3135,6 +3155,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 				{"model_routing_inherit", "subagents", "inherit"},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
+					t.Parallel()
 					mRepo, mHome, mCfg := initTestRepo(t, "strict", tc.orchMode)
 					mCfg.Specialists.ModelRouting = tc.modelRouting
 					mOpts := config.ResolveOptions{HomeDir: mHome}
@@ -3301,6 +3322,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		})
 
 		t.Run("below_floor_allow_once_fallback_stamp_and_mixed_spoof", func(t *testing.T) {
+			t.Parallel()
 			// (a) strict + tier_map + recorded below-floor spawn (e.g. allow-once):
 			// - concrete spoof fails closed with non-impossible remediation hint
 			// - fallback without --fallback-reason fails closed in evaluateStampModelFloor
@@ -3470,6 +3492,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		})
 
 		t.Run("R3_SEC_1_below_floor_and_upward_tier_spoof_fail_closed", func(t *testing.T) {
+			t.Parallel()
 			// 1. Below-floor .domains.security-audit & .domains.code-review (obsTier < minTier):
 			// concrete spoof (flagship/frontier) and mixed spoof (flagship + fallback effort)
 			// fail closed in StampPass, VerifyReceipt, and VerifyPreCommitFixVerify with the
@@ -3706,6 +3729,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 	})
 
 	t.Run("SEC2_store_write_size_cap_and_sibling_bounds", func(t *testing.T) {
+		t.Parallel()
 		// 1. Root-sink invariant: writeJSONToStore rejects > maxReceiptBytes without writing to disk.
 		repo, home, cfg := initTestRepo(t, "strict", "subagents")
 		resolveOpts := config.ResolveOptions{HomeDir: home}
@@ -3741,6 +3765,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		// Seed 50 front-small + 13 rear-large entries in spawn_log.json (<= maxReceiptBytes),
 		// then append 1 large incoming entry with HTML chars and a secret token.
 		t.Run("PERF1_single_pass_spawn_log_trimming_and_wire_parity", func(t *testing.T) {
+			t.Parallel()
 			perfRepo, perfHome, _ := initTestRepo(t, "strict", "subagents")
 			perfResolve := config.ResolveOptions{HomeDir: perfHome}
 			perfLoc, _, err := resolveStoreLocationForMode(perfRepo, config.ModeProject, perfResolve)
@@ -4050,6 +4075,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 	})
 
 	t.Run("I7B_3_observed_model_matches_active_harness_and_no_domains_wildcard", func(t *testing.T) {
+		t.Parallel()
 		cfg, err := config.DefaultConfigForProfile("strict")
 		if err != nil {
 			t.Fatalf("DefaultConfigForProfile: %v", err)
@@ -4119,6 +4145,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 	})
 
 	t.Run("record_observed_spawns_batch_and_empty_noop", func(t *testing.T) {
+		t.Parallel()
 		repo, home, _ := initTestRepo(t, "strict", "subagents")
 		resolveOpts := config.ResolveOptions{HomeDir: home}
 
@@ -4164,6 +4191,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 	})
 
 	t.Run("I7C_2_requires_loaded_skill_strictly_tracks_require_specialist_skills", func(t *testing.T) {
+		t.Parallel()
 		ctx := context.Background()
 		cases := []struct {
 			name        string
@@ -4179,6 +4207,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
 				repo, home, cfg := initTestRepo(t, tc.profile, "auto")
 				cfg.Mode = tc.mode
 				cfg.RequireSpecialistSkills = tc.requireBind
@@ -4807,6 +4836,7 @@ func TestComputeLiveGitHashBatchedAndPreResolvedTreeHash(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("normal_batched_and_pre_resolved_zero_spawn", func(t *testing.T) {
+		t.Parallel()
 		repo, home, cfg := initTestRepo(t, "strict", "subagents")
 		writeTestFile(t, filepath.Join(repo, "src", "batched.go"), "package src\nfunc Batched() int { return 42 }\n")
 		runGit(t, repo, "add", "src/batched.go")
@@ -4853,6 +4883,7 @@ func TestComputeLiveGitHashBatchedAndPreResolvedTreeHash(t *testing.T) {
 		}
 		for _, tc := range badCases {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
 				badPre := &PreResolvedGit{
 					GitToplevel:       live.gitToplevel,
 					BaseRef:           "main",
@@ -4884,6 +4915,7 @@ func TestComputeLiveGitHashBatchedAndPreResolvedTreeHash(t *testing.T) {
 	})
 
 	t.Run("orphan_no_merge_base_fallback", func(t *testing.T) {
+		t.Parallel()
 		repo, _, cfg := initTestRepo(t, "strict", "subagents")
 		runGit(t, repo, "checkout", "--orphan", "feat/orphan")
 		runGit(t, repo, "rm", "-rf", ".")
@@ -4916,6 +4948,7 @@ func TestComputeLiveGitHashBatchedAndPreResolvedTreeHash(t *testing.T) {
 	})
 
 	t.Run("remote_only_base_fallback", func(t *testing.T) {
+		t.Parallel()
 		repo, _, cfg := initTestRepo(t, "strict", "subagents")
 		mainSHA := runGit(t, repo, "rev-parse", "main")
 		runGit(t, repo, "update-ref", "refs/remotes/origin/remote-base", mainSHA)
@@ -4933,6 +4966,7 @@ func TestComputeLiveGitHashBatchedAndPreResolvedTreeHash(t *testing.T) {
 	})
 
 	t.Run("monorepo_ignorecase_and_staged_reuse", func(t *testing.T) {
+		t.Parallel()
 		repo, _, cfg := initTestRepo(t, "strict", "subagents")
 		runGit(t, repo, "config", "core.ignorecase", "true")
 		sub := filepath.Join(repo, "Apps", "Svc")

@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/item8-4a-prod-hotpath-speedups` | Dec 29, 2026, 2:26 PM CST | Completed (Dec 29, 2026, 4:09 PM CST) | Optimized production hot paths across gitutil, installer, skills, nits, config, findings, doctor, sweepreceipt, checkbar, sweepprep, and hooks; cleared frozen review sweep with zero open findings |
+| `feat/item8-4b-test-fixtures-parallel-lock` | Dec 29, 2026, 4:15 PM CST | In Progress (Round 2 fix) | Fresh Round 2 frozen sweep |
 
 ## Active Branch Steps & Kept Findings
 
@@ -66,6 +66,11 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `I83-VER-2` | Dropped | — | Dropped | VER-2 (verifier): Operational live binary rebuild after Round 2 fixes. — Dropped: Operational live binary rebuild step after Round 2 fixes (not a code defect). (Dec 28, 2026, 10:13 PM CST) |
 | `I83-Refactor-Nit-4` | Dropped | — | Dropped | Refactor-Nit-4 (refactoring): Pre-existing untouched isReservedStewardSkill in guard_subagent.go:378. — Dropped: Pre-existing untouched function out of branch scope. (Dec 28, 2026, 10:13 PM CST) |
 | `I84A-R1-D1` | Dropped | — | Dropped | internal/sweepprep/sweepprep.go:1834,2099 — grepArgs helper extraction — Dropped: Fails Rule-of-Three (only two sites) with intentional flag divergence because batched git grep must omit -m so hot symbols cannot starve other symbols. (Dec 29, 2026, 3:16 PM CST) |
+| `I84B-R1-K1` | Keep | Bar #1 (Bug) | Fixed | internal/testutil/gittemplate.go — hardened test git template hermeticity by setting GIT_CONFIG_GLOBAL to os.DevNull, stripping GIT_CONFIG_PARAMETERS and GIT_TEMPLATE_DIR, passing --template= to git init, and adding a pinning subtest in internal/testutil/gittemplate_test.go. |
+| `I84B-R1-K2` | Keep | Bar #1 (Bug) | Fixed | internal/sweepprep/sweepprep_test.go:4664 and internal/simplify/simplify_test.go:266 — removed accidental t.Parallel() lines injected inside embedded Go raw string fixtures. |
+| `I84B-R1-K3` | Keep | Bar #1 (Bug) | Fixed | internal/sweepreceipt/receipt_test.go:2828 — fixed invalid out-of-range RFC3339 seconds in ringSeed fixture timestamps. |
+| `I84B-R1-K4` | Keep | Bar #1 (Bug) | Fixed | internal/sweepreceipt/receipt_test.go — parallelized isolated non-t.Setenv t.Run subtests per Architect Spec. |
+| `I84B-R1-K5` | Keep | Bar #1 (Bug) | Fixed | internal/version/version_test.go — removed t.Parallel() from TestFormatted because it mutates package-level Version. |
 
 ## Completed Branches
 

@@ -1,6 +1,7 @@
 package testutil
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -275,6 +276,104 @@ func TestRunGitWithEnvAndStdin(t *testing.T) {
 	if gotOID != wantOID {
 		t.Fatalf("ComputeGitBlobOIDSHA1 = %q, git hash-object = %q", wantOID, gotOID)
 	}
+
+	t.Run("cleanGitEnv_isolation_and_poisoned_home_gitconfig", func(t *testing.T) {
+		t.Parallel()
+
+		for _, key := range []string{
+			"GIT_CONFIG_PARAMETERS",
+			"git_config_parameters",
+			"GIT_TEMPLATE_DIR",
+			"git_template_dir",
+		} {
+			if !isStrippedGitEnvKey(key) {
+				t.Errorf("isStrippedGitEnvKey(%q) = false, want true", key)
+			}
+		}
+
+		const overrideKV = "GIT_CONFIG_GLOBAL=/custom/override"
+		env := cleanGitEnv(overrideKV)
+		idxGlobal := -1
+		idxNoSys := -1
+		idxPrompt := -1
+		idxOverride := -1
+		for i, kv := range env {
+			switch kv {
+			case "GIT_CONFIG_GLOBAL=" + os.DevNull:
+				idxGlobal = i
+			case "GIT_CONFIG_NOSYSTEM=1":
+				idxNoSys = i
+			case "GIT_TERMINAL_PROMPT=0":
+				idxPrompt = i
+			case overrideKV:
+				idxOverride = i
+			}
+		}
+		if idxGlobal < 0 || idxNoSys < 0 || idxPrompt < 0 {
+			t.Fatalf("cleanGitEnv missing required isolation vars: global=%d nosystem=%d prompt=%d", idxGlobal, idxNoSys, idxPrompt)
+		}
+		if idxOverride <= idxGlobal {
+			t.Fatalf("extraEnv override (%d) must appear after default GIT_CONFIG_GLOBAL=%s (%d)", idxOverride, os.DevNull, idxGlobal)
+		}
+
+		poisonHome := t.TempDir()
+		poisonHooks := filepath.Join(poisonHome, "poison-hooks")
+		poisonTpl := filepath.Join(poisonHome, "poison-template")
+		poisonTplHooks := filepath.Join(poisonTpl, "hooks")
+		if err := os.MkdirAll(poisonHooks, 0o755); err != nil {
+			t.Fatalf("mkdir poisonHooks: %v", err)
+		}
+		if err := os.MkdirAll(poisonTplHooks, 0o755); err != nil {
+			t.Fatalf("mkdir poisonTplHooks: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(poisonTplHooks, "post-commit"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+			t.Fatalf("write poison template hook: %v", err)
+		}
+		poisonCfgPath := filepath.Join(poisonHome, ".gitconfig")
+		poisonCfg := fmt.Sprintf("[user]\n\tname = Poisoned Global\n[core]\n\thooksPath = %s\n[init]\n\ttemplateDir = %s\n", filepath.ToSlash(poisonHooks), filepath.ToSlash(poisonTpl))
+		if err := os.WriteFile(poisonCfgPath, []byte(poisonCfg), 0o644); err != nil {
+			t.Fatalf("write poison .gitconfig: %v", err)
+		}
+		xdgDir := filepath.Join(poisonHome, "xdg")
+		if err := os.MkdirAll(filepath.Join(xdgDir, "git"), 0o755); err != nil {
+			t.Fatalf("mkdir xdg git dir: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(xdgDir, "git", "config"), []byte(poisonCfg), 0o644); err != nil {
+			t.Fatalf("write poison xdg git config: %v", err)
+		}
+
+		poisonEnv := []string{
+			"HOME=" + poisonHome,
+			"USERPROFILE=" + poisonHome,
+			"XDG_CONFIG_HOME=" + xdgDir,
+			"GIT_CONFIG_PARAMETERS='core.hooksPath=" + filepath.ToSlash(poisonHooks) + "'",
+			"GIT_TEMPLATE_DIR=" + poisonTpl,
+		}
+		emptyDir := t.TempDir()
+		stdout, _, err := runGitExec(context.Background(), emptyDir, "", poisonEnv[:3], "config", "--global", "--get", "user.name")
+		if err == nil || strings.TrimSpace(stdout) != "" {
+			t.Fatalf("poisoned HOME global user.name leaked: stdout=%q err=%v", stdout, err)
+		}
+		stdout, _, err = runGitExec(context.Background(), emptyDir, "", poisonEnv[:3], "config", "--global", "--get-all", "core.hooksPath")
+		if err == nil || strings.TrimSpace(stdout) != "" {
+			t.Fatalf("poisoned HOME global core.hooksPath leaked: stdout=%q err=%v", stdout, err)
+		}
+
+		initDir := t.TempDir()
+		stdout, stderr, err := runGitExec(context.Background(), initDir, "", poisonEnv[:3], "init", "--template=", "-b", "main")
+		if err != nil {
+			t.Fatalf("git init --template= failed: %v\nstdout:\n%s\nstderr:\n%s", err, stdout, stderr)
+		}
+		if _, err := os.Stat(filepath.Join(initDir, ".git", "hooks", "post-commit")); err == nil {
+			t.Fatalf("poison template hook post-commit leaked into initialized repo")
+		}
+
+		// Verify explicit extraEnv GIT_CONFIG_GLOBAL override still takes precedence.
+		overrideEnv := []string{"GIT_CONFIG_GLOBAL=" + poisonCfgPath}
+		if got := RunGitWithEnv(t, initDir, overrideEnv, "config", "--global", "--get", "user.name"); got != "Poisoned Global" {
+			t.Fatalf("explicit GIT_CONFIG_GLOBAL override failed: got %q, want %q", got, "Poisoned Global")
+		}
+	})
 }
 
 func TestComputeGitBlobOIDSHA1(t *testing.T) {

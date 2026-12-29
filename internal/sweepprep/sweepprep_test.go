@@ -4661,7 +4661,6 @@ func OtherHelper(a, b int) int {
 import "testing"
 
 func TestUntouchedExisting(t *testing.T) {
-	t.Parallel()
 	if OtherHelper(5, 2) != 3 {
 		t.Fatal("unexpected")
 	}

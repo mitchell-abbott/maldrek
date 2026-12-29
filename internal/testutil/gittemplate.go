@@ -86,6 +86,8 @@ var strippedGitEnvExact = map[string]struct{}{
 	"GIT_CONFIG_SYSTEM":               {},
 	"GIT_CONFIG_NOSYSTEM":             {},
 	"GIT_CONFIG_COUNT":                {},
+	"GIT_CONFIG_PARAMETERS":           {},
+	"GIT_TEMPLATE_DIR":                {},
 	"GIT_EDITOR":                      {},
 	"GIT_SEQUENCE_EDITOR":             {},
 	"GIT_PAGER":                       {},
@@ -151,7 +153,7 @@ func cleanGitEnv(extraEnv ...string) []string {
 		}
 		out = append(out, kv)
 	}
-	out = append(out, "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1")
+	out = append(out, "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
 	out = append(out, extraEnv...)
 	return out
 }
@@ -292,7 +294,7 @@ func buildGitTemplate(t testing.TB, defaultBranch string, seedFn func(t testing.
 	}
 	defer cleanupTempTemplateDir(tmpDir)
 
-	stdout, stderr, err := runGitExec(context.Background(), tmpDir, "", nil, "init", "-b", defaultBranch)
+	stdout, stderr, err := runGitExec(context.Background(), tmpDir, "", nil, "init", "--template=", "-b", defaultBranch)
 	if err != nil {
 		t.Fatalf("git init -b %s in template dir failed: %v\nstdout:\n%s\nstderr:\n%s", defaultBranch, err, stdout, stderr)
 	}
