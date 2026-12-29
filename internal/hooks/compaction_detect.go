@@ -14,7 +14,6 @@ import (
 
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
-	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/mdutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
@@ -197,9 +196,8 @@ func parseSubagentSystemEnvelope(content string) (prompt, sender string, ok bool
 	return strings.TrimSpace(body), sender, true
 }
 
-func readTranscriptInitialPrompt(transcriptPath string) (transcriptInitialPrompt, bool) {
-	headPath := preferredTranscriptHeadPath(transcriptPath)
-	f, err := os.Open(headPath)
+func readTranscriptInitialPromptFromFile(path string) (transcriptInitialPrompt, bool) {
+	f, err := os.Open(path)
 	if err != nil {
 		return transcriptInitialPrompt{}, false
 	}
@@ -241,7 +239,7 @@ func readTranscriptInitialPrompt(transcriptPath string) (transcriptInitialPrompt
 					isSubagentEnvelope: true,
 				}, true
 			}
-			return transcriptInitialPrompt{isSubagentEnvelope: true}, true
+			continue
 		}
 		if typ == "USER_INPUT" {
 			return transcriptInitialPrompt{
@@ -250,7 +248,18 @@ func readTranscriptInitialPrompt(transcriptPath string) (transcriptInitialPrompt
 				isSubagentEnvelope: false,
 			}, true
 		}
-		return transcriptInitialPrompt{}, false
+		continue
+	}
+	return transcriptInitialPrompt{}, false
+}
+
+func readTranscriptInitialPrompt(transcriptPath string) (transcriptInitialPrompt, bool) {
+	headPath := preferredTranscriptHeadPath(transcriptPath)
+	if initPrompt, ok := readTranscriptInitialPromptFromFile(headPath); ok {
+		return initPrompt, true
+	}
+	if headPath != transcriptPath {
+		return readTranscriptInitialPromptFromFile(transcriptPath)
 	}
 	return transcriptInitialPrompt{}, false
 }
@@ -356,61 +365,90 @@ func matchSubagentLedgerByPrompt(dir string, initPrompt transcriptInitialPrompt)
 func correlateSubagentFromTranscript(
 	dir, transcriptPath, convID string,
 	cur *CompactionCursor,
-) (rec SubagentLedgerRecord, mdPath string, matched bool, isSubagentEnvelope bool) {
+) (rec SubagentLedgerRecord, mdPath string, matched bool, isSubagentEnvelope bool, initialUserPrompt string) {
 	if cur != nil && cur.CorrelatedRole == CompactionRoleSubagent && cur.CorrelatedLedgerID != "" {
 		if cached, _, cachedMD, ok := loadSubagentLedgerByID(dir, cur.CorrelatedLedgerID); ok {
-			return cached, cachedMD, true, true
+			return cached, cachedMD, true, true, ""
 		}
 	}
 	if strings.TrimSpace(transcriptPath) == "" {
-		return SubagentLedgerRecord{}, "", false, false
+		return SubagentLedgerRecord{}, "", false, false, ""
 	}
 	if _, reason := validateTranscriptRegularFile(transcriptPath); reason != "" {
-		return SubagentLedgerRecord{}, "", false, false
+		return SubagentLedgerRecord{}, "", false, false, ""
 	}
 	initPrompt, ok := readTranscriptInitialPrompt(transcriptPath)
 	if !ok {
-		return SubagentLedgerRecord{}, "", false, false
+		return SubagentLedgerRecord{}, "", false, false, ""
 	}
 	isSubagentEnvelope = initPrompt.isSubagentEnvelope
+	if !isSubagentEnvelope && strings.TrimSpace(initPrompt.prompt) != "" {
+		initialUserPrompt = strings.TrimSpace(initPrompt.prompt)
+	}
 	if initPrompt.prompt == "" {
-		return SubagentLedgerRecord{}, "", false, isSubagentEnvelope
+		return SubagentLedgerRecord{}, "", false, isSubagentEnvelope, initialUserPrompt
 	}
 	if cand, candMD, found := matchSubagentLedgerByPrompt(dir, initPrompt); found {
 		if cur != nil && strings.TrimSpace(convID) != "" {
 			cur.CorrelatedRole = CompactionRoleSubagent
 			cur.CorrelatedLedgerID = cand.LedgerID
 		}
-		return cand, candMD, true, true
+		return cand, candMD, true, true, initialUserPrompt
 	}
-	return SubagentLedgerRecord{}, "", false, isSubagentEnvelope
+	return SubagentLedgerRecord{}, "", false, isSubagentEnvelope, initialUserPrompt
 }
 
 func loadSubagentCompactLedgerSummary(
 	storeRepo, transcriptPath, convID string,
 	cfg *config.Config,
 	resolveOpts config.ResolveOptions,
-) *CompactLedgerSummary {
+) (summary *CompactLedgerSummary, isSubagentEnvelope bool) {
 	if cfg == nil || cfg.Mode == config.ModeExcluded || isCompactionHookDisabled(resolveOpts.Env) {
-		return nil
+		return nil, false
 	}
-	if strings.TrimSpace(transcriptPath) == "" {
-		return nil
+	resolvedStoreRepo, _, _, ok := resolveCompactionStoreRepo(storeRepo, cfg)
+	if !ok {
+		return nil, false
 	}
-	if cfg.Mode == config.ModeGlobal && gitutil.FindGitRootPureFS(storeRepo) == "" {
-		return nil
-	}
-	dir, err := resolveCompactionStoreDir(storeRepo, resolveOpts)
+	dir, err := resolveCompactionStoreDir(resolvedStoreRepo, resolveOpts)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	var cur CompactionCursor
 	if strings.TrimSpace(convID) != "" {
 		cur, _ = loadCompactionCursor(dir, convID)
 	}
-	rec, mdPath, matched, _ := correlateSubagentFromTranscript(dir, transcriptPath, convID, &cur)
+	followup, _, followupMD, hasFollowup := loadSubagentFollowupByConvID(dir, convID)
+	var followupPtr *SubagentFollowupRecord
+	if hasFollowup && len(followup.Entries) > 0 {
+		followupPtr = &followup
+	}
+	if strings.TrimSpace(transcriptPath) == "" {
+		if followupPtr != nil && cur.CorrelatedRole != CompactionRoleCoordinator {
+			return &CompactLedgerSummary{
+				Present:      true,
+				Role:         CompactionRoleSubagent,
+				LedgerID:     followup.LedgerID,
+				LedgerPath:   followupMD,
+				UpdatedAt:    followup.UpdatedAt,
+				InlineAnchor: renderSubagentFollowupBlock(followupPtr, followupMD, MaxCompactionInlineSubagentBytes),
+			}, true
+		}
+		return nil, cur.CorrelatedRole == CompactionRoleSubagent
+	}
+	rec, mdPath, matched, isSubEnv, _ := correlateSubagentFromTranscript(dir, transcriptPath, convID, &cur)
 	if !matched {
-		return nil
+		if followupPtr != nil && (isSubEnv || cur.CorrelatedRole != CompactionRoleCoordinator) {
+			return &CompactLedgerSummary{
+				Present:      true,
+				Role:         CompactionRoleSubagent,
+				LedgerID:     followup.LedgerID,
+				LedgerPath:   followupMD,
+				UpdatedAt:    followup.UpdatedAt,
+				InlineAnchor: renderSubagentFollowupBlock(followupPtr, followupMD, MaxCompactionInlineSubagentBytes),
+			}, true
+		}
+		return nil, isSubEnv || cur.CorrelatedRole == CompactionRoleSubagent
 	}
 	return &CompactLedgerSummary{
 		Present:      true,
@@ -419,16 +457,30 @@ func loadSubagentCompactLedgerSummary(
 		LedgerPath:   mdPath,
 		Domain:       rec.Domain,
 		UpdatedAt:    rec.UpdatedAt,
-		InlineAnchor: renderSubagentInlineAnchor(rec, mdPath),
-	}
+		InlineAnchor: renderSubagentInlineAnchor(rec, mdPath, followupPtr, followupMD),
+	}, true
 }
 
-func formatSubagentReanchorMarkdown(rec SubagentLedgerRecord, mdPath string, matched bool) string {
+func formatSubagentReanchorMarkdown(
+	rec SubagentLedgerRecord,
+	mdPath string,
+	matched bool,
+) string {
+	return formatSubagentReanchorMarkdownWithFollowup(rec, mdPath, matched, nil, "")
+}
+
+func formatSubagentReanchorMarkdownWithFollowup(
+	rec SubagentLedgerRecord,
+	mdPath string,
+	matched bool,
+	followup *SubagentFollowupRecord,
+	followupPath string,
+) string {
 	var b strings.Builder
 	b.WriteString("## Maldrek Subagent Compaction Re-Anchor\n\n")
 	if matched {
 		red := rec.RedactedCopy()
-		b.WriteString(renderSubagentInlineAnchor(red, mdPath))
+		b.WriteString(renderSubagentInlineAnchor(red, mdPath, followup, followupPath))
 		b.WriteString("\n\n")
 		b.WriteString("### Mandatory Recovery Steps\n")
 		if red.SpecialistSkill != "" {
@@ -443,8 +495,15 @@ func formatSubagentReanchorMarkdown(rec SubagentLedgerRecord, mdPath string, mat
 			fmt.Fprintf(&b, "- Full persisted task ledger: %s.\n", mdutil.FormatInlineCode(sanitizeCompactSpecInline(mdPath)))
 		}
 	} else {
-		b.WriteString("- Context compaction detected in a subagent conversation (no matching spawn ledger found).\n\n")
-		b.WriteString("### Mandatory Recovery Steps\n")
+		b.WriteString("- Context compaction detected in a subagent conversation (no matching spawn ledger found).\n")
+		if followup != nil && len(followup.Entries) > 0 {
+			if block := renderSubagentFollowupBlock(followup, followupPath, MaxCompactionInlineSubagentBytes); block != "" {
+				b.WriteByte('\n')
+				b.WriteString(block)
+				b.WriteByte('\n')
+			}
+		}
+		b.WriteString("\n### Mandatory Recovery Steps\n")
 		b.WriteString("- Re-read your assigned specialist `SKILL.md` and re-cite `Loaded skill:`.\n")
 	}
 	b.WriteString("- Stay strictly within your assigned slice/file ownership and obey all Hard Bans.\n")
@@ -500,19 +559,18 @@ func CheckCompaction(
 	convID := firstNonEmptyString(opts.ConversationID, parsedInput.ConversationID, parsedInput.SessionID)
 	transcriptPath := firstNonEmptyString(opts.TranscriptPath, parsedInput.TranscriptPath)
 
-	effectiveRepoRoot := firstNonEmptyString(repoRoot, parsedInput.Cwd, opts.FallbackRepoDir)
-	if opts.Config == nil && effectiveRepoRoot != "" {
-		if found, ferr := config.FindRepoRoot(effectiveRepoRoot); ferr == nil && found != "" {
-			effectiveRepoRoot = found
-		}
-	}
-
 	resolveOpts := config.ResolveOptions{
 		HomeDir:  opts.HomeDir,
 		Env:      opts.Env,
 		Platform: opts.Platform,
 	}
-	ctx, cfg, excluded, err := prepareHookConfig(ctx, effectiveRepoRoot, opts.Config, resolveOpts, false)
+	ctx, cfg, resolvedRepo, excluded, err := resolveActiveHookRepoConfig(
+		ctx,
+		firstNonEmptyString(repoRoot, parsedInput.Cwd, opts.FallbackRepoDir),
+		opts.Config,
+		resolveOpts,
+		true,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -527,12 +585,8 @@ func CheckCompaction(
 		}, nil
 	}
 
-	resolvedRepo, err := resolveHookRepoRoot(effectiveRepoRoot)
-	if err != nil {
-		return nil, err
-	}
-	gitRoot, branch := resolveBranchPureFS(resolvedRepo)
-	if cfg.Mode == config.ModeGlobal && gitRoot == "" {
+	storeRepo, _, branch, ok := resolveCompactionStoreRepo(resolvedRepo, cfg)
+	if !ok {
 		return &CompactionCheckResult{
 			OK:              true,
 			Mode:            config.ModeGlobal,
@@ -542,9 +596,54 @@ func CheckCompaction(
 			EffectiveFormat: effectiveFormat,
 		}, nil
 	}
-	storeRepo := resolvedRepo
-	if cfg.Mode == config.ModeGlobal && gitRoot != "" {
-		storeRepo = gitRoot
+
+	// Dynamic Coordinator turn evolution on PreInvocation (invocationNum == 0).
+	// Zero disk writes when invocationNum > 0 or lastUserInput SHA is unchanged.
+	invNum := opts.InvocationNum
+	if invNum == nil {
+		invNum = parsedInput.InvocationNum
+	}
+	lastUserInput := firstNonEmptyString(opts.LastUserInput, parsedInput.LastUserInput)
+	now := compactionNow(opts.Now)
+	if (invNum == nil || *invNum == 0) &&
+		strings.TrimSpace(lastUserInput) != "" &&
+		strings.TrimSpace(parsedInput.AgentType) == "" &&
+		!strings.HasPrefix(strings.TrimSpace(lastUserInput), "[Message]") {
+		if dir, derr := resolveCompactionStoreDir(storeRepo, resolveOpts); derr == nil {
+			skipTurnCapture := false
+			if convID != "" {
+				if cur, hasCur := loadCompactionCursor(dir, convID); hasCur && cur.CorrelatedRole == CompactionRoleSubagent {
+					skipTurnCapture = true
+				}
+			}
+			if !skipTurnCapture &&
+				strings.EqualFold(effectiveFormat, HookFormatAntigravity) &&
+				strings.TrimSpace(lookupEnv(opts.Env, "MALDREK_LEAD_CONVERSATION_ID")) != "" &&
+				!isAntigravityLeadSession(opts.Env, convID) {
+				skipTurnCapture = true
+			}
+			if !skipTurnCapture {
+				normInput, _, _ := normalizeCompactionPrompt(lastUserInput)
+				inputSHA := sha256Hex(normInput)
+				branchKey := compactionBranchKey(branch, convID)
+				existing, _, _, hasExisting := loadCoordinatorLedger(dir, branchKey)
+				if inputSHA != "" && (!hasExisting || existing.LastUserInputSHA256 != inputSHA) {
+					_, _ = syncCoordinatorLedgerAtDir(dir, storeRepo, branch, cfg, resolveOpts, CoordinatorSnapshotHints{
+						Branch:              branch,
+						BaseRef:             opts.BaseRef,
+						ConversationID:      convID,
+						LastUserInput:       lastUserInput,
+						RecordUserDirective: true,
+						Harnesses:           opts.Harnesses,
+						HomeDir:             opts.HomeDir,
+						Config:              cfg,
+						Env:                 opts.Env,
+						Platform:            opts.Platform,
+						Now:                 opts.Now,
+					}, now)
+				}
+			}
+		}
 	}
 
 	info, skipReason := validateTranscriptRegularFile(transcriptPath)
@@ -618,8 +717,19 @@ func CheckCompaction(
 		}, nil
 	}
 
-	subRec, subMDPath, subMatched, isSubagentEnvelope := correlateSubagentFromTranscript(dir, transcriptPath, convID, &cur)
-	now := compactionNow(opts.Now)
+	subRec, subMDPath, subMatched, isSubagentEnvelope, initialUserPrompt := correlateSubagentFromTranscript(dir, transcriptPath, convID, &cur)
+	followup, _, followupMD, hasFollowup := loadSubagentFollowupByConvID(dir, convID)
+	var followupPtr *SubagentFollowupRecord
+	if hasFollowup && len(followup.Entries) > 0 {
+		followupPtr = &followup
+	}
+	isSubagent := isSubagentEnvelope ||
+		strings.TrimSpace(parsedInput.AgentType) != "" ||
+		cur.CorrelatedRole == CompactionRoleSubagent ||
+		(followupPtr != nil && cur.CorrelatedRole != CompactionRoleCoordinator)
+	if !isSubagent && lastUserInput == "" && initialUserPrompt != "" {
+		lastUserInput = initialUserPrompt
+	}
 
 	var (
 		role     string
@@ -635,17 +745,31 @@ func CheckCompaction(
 			LedgerPath:   subMDPath,
 			Domain:       subRec.Domain,
 			UpdatedAt:    subRec.UpdatedAt,
-			InlineAnchor: renderSubagentInlineAnchor(subRec, subMDPath),
+			InlineAnchor: renderSubagentInlineAnchor(subRec, subMDPath, followupPtr, followupMD),
 		}
-		injected = formatSubagentReanchorMarkdown(subRec, subMDPath, true)
+		injected = formatSubagentReanchorMarkdownWithFollowup(subRec, subMDPath, true, followupPtr, followupMD)
 		cur.CorrelatedRole = CompactionRoleSubagent
 		cur.CorrelatedLedgerID = subRec.LedgerID
-	} else if isSubagentEnvelope {
+	} else if isSubagent {
 		role = CompactionRoleSubagent
-		injected = formatSubagentReanchorMarkdown(SubagentLedgerRecord{}, "", false)
+		if followupPtr != nil {
+			ledger = &CompactLedgerSummary{
+				Present:      true,
+				Role:         CompactionRoleSubagent,
+				LedgerID:     followup.LedgerID,
+				LedgerPath:   followupMD,
+				UpdatedAt:    followup.UpdatedAt,
+				InlineAnchor: renderSubagentFollowupBlock(followupPtr, followupMD, MaxCompactionInlineSubagentBytes),
+			}
+		}
+		injected = formatSubagentReanchorMarkdownWithFollowup(SubagentLedgerRecord{}, "", false, followupPtr, followupMD)
 		cur.CorrelatedRole = CompactionRoleSubagent
 	} else {
 		role = CompactionRoleCoordinator
+		remCfg := cfg
+		if opts.Config == nil && cfg.Mode == config.ModeGlobal {
+			remCfg = nil
+		}
 		rem, rerr := BuildCompactReminder(ctx, storeRepo, CompactReminderOptions{
 			Event:          GuardEventPreInvocation,
 			BaseRef:        opts.BaseRef,
@@ -653,7 +777,8 @@ func CheckCompaction(
 			Harnesses:      opts.Harnesses,
 			Format:         effectiveFormat,
 			ConversationID: convID,
-			Config:         cfg,
+			LastUserInput:  lastUserInput,
+			Config:         remCfg,
 			Env:            opts.Env,
 			Platform:       opts.Platform,
 		})

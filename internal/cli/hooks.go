@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -286,6 +287,8 @@ type hookStdinMeta struct {
 	CamelTrajectoryID   string         `json:"trajectoryId"`
 	AgentType           string         `json:"agent_type"`
 	CamelAgentType      string         `json:"agentType"`
+	LastUserInput       string         `json:"last_user_input"`
+	CamelLastUserInput  string         `json:"lastUserInput"`
 	WorkspacePaths      []string       `json:"workspacePaths"`
 	SnakeWorkspacePaths []string       `json:"workspace_paths"`
 	WorkspaceRoots      []string       `json:"workspace_roots"`
@@ -372,7 +375,23 @@ func extractHookStdinMeta(raw []byte) hookStdinMeta {
 	); at != "" {
 		probe.AgentType = at
 	}
+	if lui := firstNonEmptyTrimmedString(
+		probe.LastUserInput,
+		probe.CamelLastUserInput,
+	); lui != "" {
+		probe.LastUserInput = lui
+	}
 	return probe
+}
+
+func syncCoordinatorLedgerBestEffort(ctx context.Context, repo, homeDir string, hints hooks.CoordinatorSnapshotHints) {
+	if strings.TrimSpace(repo) == "" {
+		return
+	}
+	if hints.HomeDir == "" {
+		hints.HomeDir = homeDir
+	}
+	_, _ = hooks.SyncCoordinatorLedgerSnapshot(ctx, repo, hints)
 }
 
 func firstNonEmptyTrimmedString(cands ...string) string {
@@ -391,6 +410,21 @@ func isTerminalReader(r io.Reader) bool {
 		}
 	}
 	return false
+}
+
+func (a *App) readBoundedHookStdin(label string, skipIfTTY bool) ([]byte, error) {
+	r := a.stdinReader()
+	if skipIfTTY && isTerminalReader(r) {
+		return nil, nil
+	}
+	raw, err := io.ReadAll(io.LimitReader(r, maxGuardStdinBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("unable to read %s stdin: %w", label, err)
+	}
+	if int64(len(raw)) > maxGuardStdinBytes {
+		return nil, fmt.Errorf("%s stdin exceeds %d byte limit", label, maxGuardStdinBytes)
+	}
+	return raw, nil
 }
 
 func (a *App) newHooksGuardCommand() *cobra.Command {
@@ -434,12 +468,9 @@ func (a *App) newHooksGuardCommand() *cobra.Command {
 				return a.emitError("hooks guard", err, common.asJSON)
 			}
 
-			rawStdin, err := io.ReadAll(io.LimitReader(a.stdinReader(), maxGuardStdinBytes+1))
+			rawStdin, err := a.readBoundedHookStdin("guard hook", false)
 			if err != nil {
-				return a.emitError("hooks guard", fmt.Errorf("unable to read guard hook stdin: %w", err), common.asJSON)
-			}
-			if int64(len(rawStdin)) > maxGuardStdinBytes {
-				return a.emitError("hooks guard", fmt.Errorf("guard hook stdin exceeds %d byte limit", maxGuardStdinBytes), common.asJSON)
+				return a.emitError("hooks guard", err, common.asJSON)
 			}
 
 			explicitRepo := len(args) == 1 || cmd.Flags().Changed("repo")
@@ -534,17 +565,12 @@ func (a *App) newHooksCompactReminderCommand() *cobra.Command {
 
 			effectiveRepo := repoFlag
 			cleanEvent := strings.TrimSpace(eventFlag)
-			var rawStdin []byte
 			var meta hookStdinMeta
-			if r := a.stdinReader(); !isTerminalReader(r) {
-				var readErr error
-				rawStdin, readErr = io.ReadAll(io.LimitReader(r, maxGuardStdinBytes+1))
-				if readErr != nil {
-					return a.emitError("hooks compact-reminder", fmt.Errorf("unable to read compact-reminder stdin: %w", readErr), common.asJSON)
-				}
-				if int64(len(rawStdin)) > maxGuardStdinBytes {
-					return a.emitError("hooks compact-reminder", fmt.Errorf("compact-reminder stdin exceeds %d byte limit", maxGuardStdinBytes), common.asJSON)
-				}
+			rawStdin, err := a.readBoundedHookStdin("compact-reminder", true)
+			if err != nil {
+				return a.emitError("hooks compact-reminder", err, common.asJSON)
+			}
+			if len(rawStdin) > 0 {
 				meta = extractHookStdinMeta(rawStdin)
 				if len(args) == 0 && !cmd.Flags().Changed("repo") && meta.Cwd != "" {
 					effectiveRepo = meta.Cwd
@@ -596,6 +622,7 @@ func (a *App) newHooksCompactReminderCommand() *cobra.Command {
 				ConversationID: meta.ConversationID,
 				TranscriptPath: meta.TranscriptPath,
 				AgentType:      meta.AgentType,
+				LastUserInput:  meta.LastUserInput,
 			})
 			if err != nil {
 				return a.emitError("hooks compact-reminder", err, common.asJSON)
@@ -689,16 +716,9 @@ func (a *App) newHooksPersistTaskCommand() *cobra.Command {
 				}
 			}
 
-			var rawStdin []byte
-			if r := a.stdinReader(); !isTerminalReader(r) {
-				var readErr error
-				rawStdin, readErr = io.ReadAll(io.LimitReader(r, maxGuardStdinBytes+1))
-				if readErr != nil {
-					return a.emitError("hooks persist-task", fmt.Errorf("unable to read persist-task stdin: %w", readErr), common.asJSON)
-				}
-				if int64(len(rawStdin)) > maxGuardStdinBytes {
-					return a.emitError("hooks persist-task", fmt.Errorf("persist-task stdin exceeds %d byte limit", maxGuardStdinBytes), common.asJSON)
-				}
+			rawStdin, err := a.readBoundedHookStdin("persist-task", true)
+			if err != nil {
+				return a.emitError("hooks persist-task", err, common.asJSON)
 			}
 
 			role := strings.ToLower(strings.TrimSpace(roleFlag))
@@ -827,24 +847,13 @@ func (a *App) newHooksCheckCompactionCommand() *cobra.Command {
 				return a.emitError("hooks check-compaction", err, common.asJSON)
 			}
 
-			var rawStdin []byte
-			if r := a.stdinReader(); !isTerminalReader(r) {
-				var readErr error
-				rawStdin, readErr = io.ReadAll(io.LimitReader(r, maxGuardStdinBytes+1))
-				if readErr != nil {
-					if normFormat == hooks.HookFormatAntigravity {
-						_, _ = a.Stdout.Write([]byte("{}\n"))
-						return nil
-					}
-					return a.emitError("hooks check-compaction", fmt.Errorf("unable to read check-compaction stdin: %w", readErr), common.asJSON)
+			rawStdin, err := a.readBoundedHookStdin("check-compaction", true)
+			if err != nil {
+				if normFormat == hooks.HookFormatAntigravity {
+					_, _ = a.Stdout.Write([]byte("{}\n"))
+					return nil
 				}
-				if int64(len(rawStdin)) > maxGuardStdinBytes {
-					if normFormat == hooks.HookFormatAntigravity {
-						_, _ = a.Stdout.Write([]byte("{}\n"))
-						return nil
-					}
-					return a.emitError("hooks check-compaction", fmt.Errorf("check-compaction stdin exceeds %d byte limit", maxGuardStdinBytes), common.asJSON)
-				}
+				return a.emitError("hooks check-compaction", err, common.asJSON)
 			}
 
 			explicitRepo := len(args) == 1 || cmd.Flags().Changed("repo")

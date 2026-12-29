@@ -7,9 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -17,9 +17,11 @@ import (
 
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
-	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
 	"github.com/mitchell-abbott/maldrek/v3/internal/mdutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 )
 
 const (
@@ -33,6 +35,7 @@ type persistedSubagentUnit struct {
 	specialistSkill string
 	workerRoleLabel string
 	model           string
+	effort          string
 }
 
 func isCompactionHookDisabled(env map[string]string) bool {
@@ -47,13 +50,43 @@ func compactionNow(nowFn func() time.Time) time.Time {
 }
 
 func isSafeCompactionFilename(name string) bool {
-	if name == "" || name == "." || name == ".." {
-		return false
+	return name != "" && name != "." && !strings.ContainsAny(name, `/\`) && !strings.ContainsRune(name, 0) && !strings.Contains(name, "..")
+}
+
+func resolveActiveHookRepoConfig(
+	ctx context.Context,
+	rawRepoRoot string,
+	provided *config.Config,
+	resolveOpts config.ResolveOptions,
+	skipGitContext bool,
+) (outCtx context.Context, cfg *config.Config, resolvedRepo string, excluded bool, err error) {
+	effectiveRepoRoot := strings.TrimSpace(rawRepoRoot)
+	if provided == nil && effectiveRepoRoot != "" {
+		if found, ferr := config.FindRepoRoot(effectiveRepoRoot); ferr == nil && found != "" {
+			effectiveRepoRoot = found
+		}
 	}
-	if strings.ContainsAny(name, `/\`) || strings.ContainsRune(name, 0) || strings.Contains(name, "..") {
-		return false
+	outCtx, cfg, excluded, err = prepareHookConfig(ctx, effectiveRepoRoot, provided, resolveOpts, skipGitContext)
+	if err != nil || excluded {
+		return outCtx, cfg, effectiveRepoRoot, excluded, err
 	}
-	return true
+	resolvedRepo, err = resolveHookRepoRoot(effectiveRepoRoot)
+	if err != nil {
+		return outCtx, cfg, "", false, err
+	}
+	return outCtx, cfg, resolvedRepo, false, nil
+}
+
+func resolveCompactionStoreRepo(resolvedRepo string, cfg *config.Config) (storeRepo, gitRoot, branch string, ok bool) {
+	gitRoot, branch = resolveBranchPureFS(resolvedRepo)
+	if cfg != nil && cfg.Mode == config.ModeGlobal && gitRoot == "" {
+		return "", "", "", false
+	}
+	storeRepo = resolvedRepo
+	if cfg != nil && cfg.Mode == config.ModeGlobal && gitRoot != "" {
+		storeRepo = gitRoot
+	}
+	return storeRepo, gitRoot, branch, true
 }
 
 func resolveCompactionStoreDir(storeRepo string, resolveOpts config.ResolveOptions) (string, error) {
@@ -69,7 +102,7 @@ func ensureCompactionStoreDir(dir string) error {
 		return newHooksError("compaction store directory is empty")
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return wrapHooksError(err, "create compaction store directory %q: %v", prescreens.RedactSecretsInText(dir), err)
+		return wrapHooksError(err, "create compaction store directory %q: %s", prescreens.RedactSecretsInText(dir), prescreens.RedactSecretsInText(err.Error()))
 	}
 	return nil
 }
@@ -137,6 +170,12 @@ func subagentLedgerPaths(dir, ledgerID string) (jsonPath, mdPath string) {
 		filepath.Join(dir, "subagent-"+ledgerID+".md")
 }
 
+func subagentFollowupPaths(dir, convID string) (jsonPath, mdPath string) {
+	key := compactionCursorKey(convID)
+	return filepath.Join(dir, "followup-"+key+".json"),
+		filepath.Join(dir, "followup-"+key+".md")
+}
+
 // truncateUTF8Bytes returns a valid UTF-8 prefix of s of at most maxBytes bytes.
 func truncateUTF8Bytes(s string, maxBytes int) string {
 	if maxBytes <= 0 {
@@ -184,30 +223,46 @@ func hashCompactionPrompt(raw string) (fullSHA, prefixSHA string, prefixLen int,
 	return fullSHA, prefixSHA, prefixLen, truncated
 }
 
+func redactCompactionFileError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var tooLarge *fsutil.FileTooLargeError
+	if errors.As(err, &tooLarge) {
+		return &fsutil.FileTooLargeError{
+			Path:     prescreens.RedactSecretsInText(tooLarge.Path),
+			MaxBytes: tooLarge.MaxBytes,
+		}
+	}
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return &os.PathError{
+			Op:   pathErr.Op,
+			Path: prescreens.RedactSecretsInText(pathErr.Path),
+			Err:  pathErr.Err,
+		}
+	}
+	var linkErr *os.LinkError
+	if errors.As(err, &linkErr) {
+		return &os.LinkError{
+			Op:  linkErr.Op,
+			Old: prescreens.RedactSecretsInText(linkErr.Old),
+			New: prescreens.RedactSecretsInText(linkErr.New),
+			Err: linkErr.Err,
+		}
+	}
+	return wrapHooksError(err, "%s", prescreens.RedactSecretsInText(err.Error()))
+}
+
 func readRegularCompactionFile(path string, maxBytes int64) ([]byte, error) {
 	if isLink, err := fsutil.IsSymlinkOrJunction(path); err != nil {
-		return nil, err
+		return nil, redactCompactionFileError(err)
 	} else if isLink {
 		return nil, fsutil.ErrSymlinkOrJunction
 	}
-	f, err := os.Open(path)
+	b, err := fsutil.ReadBytesBounded(path, maxBytes)
 	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fsutil.ErrNotRegularFile
-	}
-	b, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(b)) > maxBytes {
-		return nil, &fsutil.FileTooLargeError{Path: path, MaxBytes: maxBytes}
+		return nil, redactCompactionFileError(err)
 	}
 	return b, nil
 }
@@ -216,12 +271,15 @@ func writeCompactionFileAtomic(path string, data []byte) error {
 	if isLink, err := fsutil.IsSymlinkOrJunction(path); err == nil && isLink {
 		return fsutil.ErrSymlinkOrJunction
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+		return redactCompactionFileError(err)
 	}
 	if int64(len(data)) > MaxCompactionLedgerBytes {
-		return &fsutil.FileTooLargeError{Path: path, MaxBytes: MaxCompactionLedgerBytes}
+		return &fsutil.FileTooLargeError{Path: prescreens.RedactSecretsInText(path), MaxBytes: MaxCompactionLedgerBytes}
 	}
-	return fsutil.WriteFileAtomic(path, data, 0o600)
+	if err := fsutil.WriteFileAtomic(path, data, 0o600); err != nil {
+		return redactCompactionFileError(err)
+	}
+	return nil
 }
 
 func loadCompactionCursor(dir, convID string) (CompactionCursor, bool) {
@@ -279,32 +337,71 @@ func formatSubagentLedgerMarkdown(rec SubagentLedgerRecord) string {
 		mdutil.FormatInlineCode(red.CreatedAt),
 		mdutil.FormatInlineCode(valueOrDash(red.PromptSHA256)))
 	b.WriteString("## Assigned Task Brief (Bounded Excerpt)\n\n")
-	excerpt := red.PromptExcerpt
-	fence := mdutil.SafeBacktickFence(excerpt)
-	b.WriteString(fence)
-	b.WriteString("text\n")
-	b.WriteString(excerpt)
-	if !strings.HasSuffix(excerpt, "\n") {
-		b.WriteByte('\n')
-	}
-	b.WriteString(fence)
+	b.WriteString(mdutil.RenderFencedBlock(red.PromptExcerpt, "text"))
 	b.WriteByte('\n')
 	return b.String()
+}
+
+func formatStandingCoordinatorInvariantsMarkdown() string {
+	return "## Standing Coordinator Invariants & Hard Blockers\n" +
+		"1. **Comprehensive, Complete, & Exhaustive Within Scope:** Zero sampling, zero early stopping; shard large audits/reviews/coding passes into disjoint zero-compaction lanes with slice-only contracts.\n" +
+		"2. **Exact `tier_map` Primary Model Adherence:** Read `SKILL.md` path, tier, effort, and configured `tier_map` strictly from fresh CLI output (honoring `.domains.<domain>` overrides first; never arbitrarily upgrade or downgrade below floor).\n" +
+		"3. **Full Audit/Review Pass & Distinct Triage Discipline:** Run EVERY required pass (check `Missing Passes` above) fresh on Round 1 and Round 2+ code/test fix rounds; independent distinct `triage`; Round 2+ pre-commit `fix-verify` with `--siblings-checked`.\n" +
+		"4. **Hard Ban #1 & #4:** Lead never edits repo files or mutates git when subagents are active; immediately re-read `maldrek-orchestrate`, `maldrek-sweep`, active `coordinator` `SKILL.md`, and this ledger, and run `maldrek hooks compact-reminder`.\n" +
+		"5. **Real-Scenario Scope & Whole-Class Sibling Sweep:** Zero hostile-repo red-hat theater or self-defense bloat; enumerate every sibling sink in fix briefs (`Sibling-Class Coverage Table`).\n"
+}
+
+func formatStandingCoordinatorInlineChecklist() string {
+	return "### Standing Coordinator Invariants & Hard Blockers\n" +
+		"- **Exhaustive Within Scope:** Zero sampling/early stopping; shard large work into disjoint lanes.\n" +
+		"- **Exact `tier_map` Primary Models:** Use fresh CLI output (honor `.domains.<domain>` first; never arbitrarily upgrade/downgrade).\n" +
+		"- **Full Passes & Distinct Triage:** Run every required/missing pass fresh on R1 & R2+; distinct `triage`; R2+ `fix-verify` with `--siblings-checked`.\n" +
+		"- **Hard Ban #1 & #4:** Lead never edits/mutates git with subagents; re-read `maldrek-orchestrate`, `maldrek-sweep`, active `coordinator` `SKILL.md`, and this ledger.\n" +
+		"- **Real-Scenario & Whole-Class Sweep:** No red-hat theater/self-defense bloat; include `Sibling-Class Coverage Table`."
 }
 
 func formatCoordinatorLedgerMarkdown(rec CoordinatorLedgerRecord) string {
 	red := rec.RedactedCopy()
 	var b strings.Builder
 	b.WriteString("# Maldrek Coordinator Task Ledger\n\n")
-	fmt.Fprintf(&b, "- **Branch:** %s | **Phase:** %s\n",
+	fmt.Fprintf(&b, "- **Branch:** %s | **Base Ref:** %s\n",
 		mdutil.FormatInlineCode(valueOrDash(red.Branch)),
-		mdutil.FormatInlineCode(valueOrDash(red.Phase)))
+		mdutil.FormatInlineCode(valueOrDash(red.BaseRef)))
+	fmt.Fprintf(&b, "- **Phase:** %s | **Round:** %d | **Plan Mode:** %s | **Commit Status:** %s\n",
+		mdutil.FormatInlineCode(valueOrDash(red.Phase)),
+		red.Round,
+		mdutil.FormatInlineCode(valueOrDash(red.PlanMode)),
+		mdutil.FormatInlineCode(valueOrDash(red.CommitStatus)))
 	fmt.Fprintf(&b, "- **Conversation ID:** %s | **Updated At:** %s\n",
 		mdutil.FormatInlineCode(valueOrDash(red.ConversationID)),
 		mdutil.FormatInlineCode(red.UpdatedAt))
 	if red.Goal != "" {
 		fmt.Fprintf(&b, "- **Goal:** %s\n", sanitizeCompactSpecInline(red.Goal))
 	}
+	if red.OriginalRequest != "" {
+		fmt.Fprintf(&b, "- **Original Request:** %s\n", sanitizeCompactSpecInline(red.OriginalRequest))
+	}
+	if red.NextRequiredStep != "" {
+		fmt.Fprintf(&b, "- **Next Required Step:** %s\n", sanitizeCompactSpecInline(red.NextRequiredStep))
+	}
+	if red.SpecRevision > 0 {
+		fmt.Fprintf(&b, "- **Architect Spec:** v%d | SHA-256 %s | %s\n",
+			red.SpecRevision,
+			mdutil.FormatInlineCode(valueOrDash(truncateUTF8Bytes(red.SpecSHA256, 12))),
+			mdutil.FormatInlineCode(valueOrDash(red.SpecPath)))
+	}
+	missingText := "none"
+	if len(red.MissingPasses) > 0 {
+		missingText = "MISSING: " + strings.Join(red.MissingPasses, ", ")
+	}
+	fmt.Fprintf(&b, "- **Sweep State:** freeze=%t | receipt=%s | open_findings=%d | required=%s | completed=%s | %s\n",
+		red.FreezeActive,
+		mdutil.FormatInlineCode(valueOrDash(red.ReceiptStatus)),
+		red.OpenFindingsCount,
+		mdutil.FormatInlineCode(joinOrDash(red.RequiredPasses)),
+		mdutil.FormatInlineCode(joinOrDash(red.CompletedPasses)),
+		mdutil.FormatInlineCode(missingText))
+
 	writeSection := func(heading string, items []string) {
 		if len(items) == 0 {
 			return
@@ -314,12 +411,26 @@ func formatCoordinatorLedgerMarkdown(rec CoordinatorLedgerRecord) string {
 			fmt.Fprintf(&b, "- %s\n", sanitizeCompactSpecInline(item))
 		}
 	}
+	writeSection("Tier Map (Exact Primary Models)", red.TierMapSummary)
+	writeSection("User Directives & Evolution", red.UserDirectives)
 	writeSection("Locked Owner Decisions", red.LockedDecisions)
 	writeSection("Negative Constraints (Do Not Do)", red.NegativeConstraints)
+	writeSection("Workflow Tasks", red.WorkflowTasks)
 	writeSection("Active Worker Lanes", red.ActiveLanes)
+	writeSection("Observed Worker Spawns (Recent)", red.ObservedLanes)
+	writeSection("Ad-Hoc Subagent Messages", red.AdhocMessages)
 	writeSection("Milestones & Progress", red.Milestones)
 	writeSection("Notes", red.Notes)
+	b.WriteByte('\n')
+	b.WriteString(formatStandingCoordinatorInvariantsMarkdown())
 	return b.String()
+}
+
+func joinOrDash(items []string) string {
+	if len(items) == 0 {
+		return "-"
+	}
+	return strings.Join(items, ", ")
 }
 
 func valueOrDash(s string) string {
@@ -331,43 +442,213 @@ func valueOrDash(s string) string {
 
 func renderCoordinatorInlineAnchor(rec CoordinatorLedgerRecord, ledgerPath string) string {
 	red := rec.RedactedCopy()
+	footer := formatStandingCoordinatorInlineChecklist()
+	bodyBudget := MaxCompactionInlineCoordinatorBytes - len(footer) - 2
+	if bodyBudget < 256 {
+		bodyBudget = MaxCompactionInlineCoordinatorBytes
+	}
+
 	var b strings.Builder
+	appendLine := func(line string) bool {
+		if b.Len()+len(line) > bodyBudget {
+			return false
+		}
+		b.WriteString(line)
+		return true
+	}
+
 	if ledgerPath != "" {
-		fmt.Fprintf(&b, "- **Ledger Path:** %s\n", mdutil.FormatInlineCode(sanitizeCompactSpecInline(ledgerPath)))
+		appendLine(fmt.Sprintf("- **Ledger Path:** %s\n", mdutil.FormatInlineCode(sanitizeCompactSpecInline(ledgerPath))))
 	}
 	if red.Goal != "" {
-		fmt.Fprintf(&b, "- **Goal:** %s\n", sanitizeCompactSpecInline(red.Goal))
+		appendLine(fmt.Sprintf("- **Goal:** %s\n", sanitizeCompactSpecInline(red.Goal)))
 	}
-	if red.Phase != "" {
-		fmt.Fprintf(&b, "- **Phase:** %s\n", mdutil.FormatInlineCode(red.Phase))
+	if red.Phase != "" || red.Round > 0 || red.CommitStatus != "" {
+		appendLine(fmt.Sprintf("- **Phase:** %s | **Round:** %d | **Commit:** %s\n",
+			mdutil.FormatInlineCode(valueOrDash(red.Phase)),
+			red.Round,
+			mdutil.FormatInlineCode(valueOrDash(red.CommitStatus))))
 	}
-	writeBullets := func(label string, items []string) {
-		if len(items) == 0 {
+	if red.NextRequiredStep != "" {
+		appendLine(fmt.Sprintf("- **Next:** %s\n", sanitizeCompactSpecInline(red.NextRequiredStep)))
+	}
+	if red.SpecRevision > 0 {
+		appendLine(fmt.Sprintf("- **Architect Spec:** v%d (%s)\n",
+			red.SpecRevision,
+			mdutil.FormatInlineCode(valueOrDash(red.SpecPath))))
+	}
+	if len(red.MissingPasses) > 0 {
+		appendLine(fmt.Sprintf("- **Sweep:** freeze=%t | receipt=%s | open_findings=%d | MISSING: %s\n",
+			red.FreezeActive,
+			mdutil.FormatInlineCode(valueOrDash(red.ReceiptStatus)),
+			red.OpenFindingsCount,
+			strings.Join(red.MissingPasses, ", ")))
+	} else if red.ReceiptStatus != "" || red.FreezeActive || red.OpenFindingsCount > 0 {
+		appendLine(fmt.Sprintf("- **Sweep:** freeze=%t | receipt=%s | open_findings=%d\n",
+			red.FreezeActive,
+			mdutil.FormatInlineCode(valueOrDash(red.ReceiptStatus)),
+			red.OpenFindingsCount))
+	}
+
+	truncated := false
+	writeBullets := func(label string, items []string, newestTail bool) {
+		if len(items) == 0 || truncated {
 			return
 		}
-		fmt.Fprintf(&b, "- **%s:**\n", label)
+		header := fmt.Sprintf("- **%s:**\n", label)
+		if !appendLine(header) {
+			truncated = true
+			return
+		}
+		if newestTail {
+			// Render newest items first while preserving chronological display.
+			maxItems := len(items)
+			start := 0
+			for start < maxItems {
+				size := 0
+				for i := start; i < maxItems; i++ {
+					size += len(fmt.Sprintf("  - %s\n", sanitizeCompactSpecInline(items[i])))
+				}
+				if b.Len()+size <= bodyBudget {
+					break
+				}
+				start++
+			}
+			if start > 0 {
+				truncated = true
+			}
+			for i := start; i < maxItems; i++ {
+				if !appendLine(fmt.Sprintf("  - %s\n", sanitizeCompactSpecInline(items[i]))) {
+					truncated = true
+					return
+				}
+			}
+			return
+		}
 		for _, item := range items {
 			line := fmt.Sprintf("  - %s\n", sanitizeCompactSpecInline(item))
-			if b.Len()+len(line) > MaxCompactionInlineCoordinatorBytes {
-				b.WriteString("  - ...(truncated; read ledger path for full details)\n")
+			if !appendLine(line) {
+				truncated = true
 				return
 			}
-			b.WriteString(line)
 		}
 	}
-	writeBullets("Locked Owner Decisions", red.LockedDecisions)
-	writeBullets("Negative Constraints", red.NegativeConstraints)
-	writeBullets("Active Worker Lanes", red.ActiveLanes)
-	writeBullets("Milestones", red.Milestones)
-	writeBullets("Notes", red.Notes)
-	out := strings.TrimRight(b.String(), "\n")
+
+	writeBullets("User Directives", red.UserDirectives, true)
+	writeBullets("Locked Owner Decisions", red.LockedDecisions, false)
+	writeBullets("Negative Constraints", red.NegativeConstraints, false)
+	writeBullets("Workflow Tasks", red.WorkflowTasks, false)
+	writeBullets("Active Worker Lanes", red.ActiveLanes, false)
+	writeBullets("Recent Observed Worker Spawns", red.ObservedLanes, true)
+	writeBullets("Ad-Hoc Subagent Messages", red.AdhocMessages, true)
+	writeBullets("Milestones", red.Milestones, false)
+	writeBullets("Notes", red.Notes, false)
+
+	if truncated {
+		marker := "  - ...(truncated; read ledger path for full details)\n"
+		if b.Len()+len(marker) <= bodyBudget {
+			b.WriteString(marker)
+		} else if bodyBudget > len(marker) {
+			head := truncateUTF8Bytes(b.String(), bodyBudget-len(marker))
+			b.Reset()
+			b.WriteString(head)
+			if !strings.HasSuffix(head, "\n") {
+				b.WriteByte('\n')
+			}
+			b.WriteString(marker)
+		}
+	}
+
+	body := strings.TrimRight(b.String(), "\n")
+	if body == "" {
+		return truncateUTF8Bytes(footer, MaxCompactionInlineCoordinatorBytes)
+	}
+	out := body + "\n\n" + footer
 	if len(out) > MaxCompactionInlineCoordinatorBytes {
-		out = truncateUTF8Bytes(out, MaxCompactionInlineCoordinatorBytes)
+		maxBody := MaxCompactionInlineCoordinatorBytes - len(footer) - 2
+		if maxBody <= 0 {
+			return truncateUTF8Bytes(footer, MaxCompactionInlineCoordinatorBytes)
+		}
+		body = truncateUTF8Bytes(body, maxBody)
+		out = strings.TrimRight(body, "\n") + "\n\n" + footer
 	}
 	return out
 }
 
-func renderSubagentInlineAnchor(rec SubagentLedgerRecord, ledgerPath string) string {
+func formatSubagentFollowupMarkdown(rec SubagentFollowupRecord) string {
+	red := rec.RedactedCopy()
+	var b strings.Builder
+	b.WriteString("# Maldrek Subagent Ad-Hoc Follow-Up Directives\n\n")
+	fmt.Fprintf(&b, "- **Recipient Conversation:** %s | **Branch:** %s\n",
+		mdutil.FormatInlineCode(valueOrDash(red.RecipientConversationID)),
+		mdutil.FormatInlineCode(valueOrDash(red.Branch)))
+	fmt.Fprintf(&b, "- **Updated At:** %s\n\n", mdutil.FormatInlineCode(red.UpdatedAt))
+	for _, entry := range red.Entries {
+		fmt.Fprintf(&b, "- [%s] (from %s): %s\n",
+			mdutil.FormatInlineCode(valueOrDash(entry.Timestamp)),
+			mdutil.FormatInlineCode(valueOrDash(entry.SenderConversationID)),
+			sanitizeCompactSpecInline(entry.MessageExcerpt))
+	}
+	return b.String()
+}
+
+func renderSubagentFollowupBlock(followup *SubagentFollowupRecord, followupPath string, maxBytes int) string {
+	if followup == nil || len(followup.Entries) == 0 || maxBytes <= 0 {
+		return ""
+	}
+	red := followup.RedactedCopy()
+	var b strings.Builder
+	b.WriteString("### Ad-Hoc Follow-Up Directives\n")
+	if followupPath != "" {
+		fmt.Fprintf(&b, "- **Follow-Up Path:** %s\n", mdutil.FormatInlineCode(sanitizeCompactSpecInline(followupPath)))
+	}
+	lines := make([]string, 0, len(red.Entries))
+	for _, entry := range red.Entries {
+		ts := entry.Timestamp
+		if len(ts) > 20 {
+			ts = truncateUTF8Bytes(ts, 19) + "Z"
+		}
+		lines = append(lines, fmt.Sprintf("- [%s] %s\n",
+			valueOrDash(ts),
+			sanitizeCompactSpecInline(entry.MessageExcerpt)))
+	}
+	start := 0
+	for start < len(lines) {
+		size := 0
+		for i := start; i < len(lines); i++ {
+			size += len(lines[i])
+		}
+		if b.Len()+size <= maxBytes {
+			break
+		}
+		start++
+	}
+	for i := start; i < len(lines); i++ {
+		if b.Len()+len(lines[i]) > maxBytes {
+			break
+		}
+		b.WriteString(lines[i])
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+func renderSubagentInlineAnchor(rec SubagentLedgerRecord, ledgerPath string, followups ...any) string {
+	var (
+		followup     *SubagentFollowupRecord
+		followupPath string
+	)
+	for _, arg := range followups {
+		switch v := arg.(type) {
+		case *SubagentFollowupRecord:
+			followup = v
+		case string:
+			followupPath = v
+		}
+	}
+	return renderSubagentInlineAnchorWithFollowup(rec, ledgerPath, followup, followupPath)
+}
+
+func renderSubagentInlineAnchorWithFollowup(rec SubagentLedgerRecord, ledgerPath string, followup *SubagentFollowupRecord, followupPath string) string {
 	red := rec.RedactedCopy()
 	var b strings.Builder
 	if ledgerPath != "" {
@@ -386,20 +667,46 @@ func renderSubagentInlineAnchor(rec SubagentLedgerRecord, ledgerPath string) str
 			mdutil.FormatInlineCode(valueOrDash(red.Branch)),
 			mdutil.FormatInlineCode(valueOrDash(red.Model)))
 	}
+	followupBlock := ""
+	if followup != nil && len(followup.Entries) > 0 {
+		followupBudget := 1200
+		if rem := MaxCompactionInlineSubagentBytes - b.Len() - 2; rem < followupBudget {
+			followupBudget = rem
+		}
+		followupBlock = renderSubagentFollowupBlock(followup, followupPath, followupBudget)
+	}
+	if followupBlock != "" {
+		b.WriteByte('\n')
+		b.WriteString(followupBlock)
+		b.WriteByte('\n')
+	}
 	if red.PromptExcerpt != "" {
-		b.WriteString("\n### Assigned Task Brief (Excerpt)\n")
-		headerLen := b.Len()
-		remaining := MaxCompactionInlineSubagentBytes - headerLen - 32
-		if remaining > 64 {
-			excerpt := truncateUTF8Bytes(red.PromptExcerpt, remaining)
-			fence := mdutil.SafeBacktickFence(excerpt)
-			b.WriteString(fence)
-			b.WriteString("text\n")
-			b.WriteString(excerpt)
-			if !strings.HasSuffix(excerpt, "\n") {
-				b.WriteByte('\n')
+		const sectionHeader = "\n### Assigned Task Brief (Excerpt)\n"
+		const lang = "text"
+		avail := MaxCompactionInlineSubagentBytes - b.Len() - len(sectionHeader)
+		if avail > 64 {
+			excerpt := truncateUTF8Bytes(red.PromptExcerpt, avail)
+			for {
+				fence := mdutil.SafeBacktickFence(excerpt)
+				trailingNL := 0
+				if !strings.HasSuffix(excerpt, "\n") {
+					trailingNL = 1
+				}
+				overhead := 2*len(fence) + len(lang) + 1 + trailingNL
+				maxExcerpt := avail - overhead
+				if maxExcerpt <= 0 {
+					excerpt = ""
+					break
+				}
+				if len(excerpt) <= maxExcerpt {
+					break
+				}
+				excerpt = truncateUTF8Bytes(excerpt, maxExcerpt)
 			}
-			b.WriteString(fence)
+			if excerpt != "" {
+				b.WriteString(sectionHeader)
+				b.WriteString(mdutil.RenderFencedBlock(excerpt, lang))
+			}
 		}
 	}
 	out := strings.TrimRight(b.String(), "\n")
@@ -462,6 +769,677 @@ func loadSubagentLedgerByID(dir, ledgerID string) (SubagentLedgerRecord, string,
 	return rec.RedactedCopy(), jsonPath, mdPath, true
 }
 
+func loadSubagentFollowupByConvID(dir, convID string) (SubagentFollowupRecord, string, string, bool) {
+	trimmed := strings.TrimSpace(convID)
+	if strings.TrimSpace(dir) == "" || trimmed == "" {
+		return SubagentFollowupRecord{}, "", "", false
+	}
+	jsonPath, mdPath := subagentFollowupPaths(dir, trimmed)
+	data, err := readRegularCompactionFile(jsonPath, MaxCompactionLedgerBytes)
+	if err != nil {
+		return SubagentFollowupRecord{}, jsonPath, mdPath, false
+	}
+	var rec SubagentFollowupRecord
+	if err := json.Unmarshal(data, &rec); err != nil {
+		return SubagentFollowupRecord{}, jsonPath, mdPath, false
+	}
+	return rec.RedactedCopy(), jsonPath, mdPath, true
+}
+
+func writeSubagentFollowupRecord(
+	dir string,
+	rec SubagentFollowupRecord,
+	now time.Time,
+) (jsonPath, mdPath string, saved SubagentFollowupRecord, err error) {
+	if err := ensureCompactionStoreDir(dir); err != nil {
+		return "", "", SubagentFollowupRecord{}, err
+	}
+	convID := strings.TrimSpace(rec.RecipientConversationID)
+	key := compactionCursorKey(convID)
+	jsonPath, mdPath = subagentFollowupPaths(dir, convID)
+	ts := now.UTC().Format(time.RFC3339Nano)
+	rec.SchemaVersion = CompactionLedgerSchemaVersion
+	rec.LedgerID = key
+	if rec.CreatedAt == "" {
+		rec.CreatedAt = ts
+	}
+	rec.UpdatedAt = ts
+	if len(rec.Entries) > MaxCompactionFollowupMessages {
+		rec.Entries = rec.Entries[len(rec.Entries)-MaxCompactionFollowupMessages:]
+	}
+	saved = rec.RedactedCopy()
+	jsonBytes, jerr := saved.MarshalJSON()
+	if jerr != nil {
+		return "", "", SubagentFollowupRecord{}, jerr
+	}
+	if err := writeCompactionFileAtomic(jsonPath, append(jsonBytes, '\n')); err != nil {
+		return "", "", SubagentFollowupRecord{}, err
+	}
+	if err := writeCompactionFileAtomic(mdPath, []byte(formatSubagentFollowupMarkdown(saved))); err != nil {
+		return "", "", SubagentFollowupRecord{}, err
+	}
+	pruneCompactionStore(dir, now)
+	return jsonPath, mdPath, saved, nil
+}
+
+func capNewestSlice(items []string, maxKeep int) []string {
+	if maxKeep <= 0 || len(items) <= maxKeep {
+		return items
+	}
+	return items[len(items)-maxKeep:]
+}
+
+func observedLaneDedupKey(line string) string {
+	// Expected prefix: "[YYYY-MM-DDTHH:MM:SSZ] domain=<d> model=<m> ..."
+	tsSec := ""
+	rest := line
+	if strings.HasPrefix(line, "[") {
+		if end := strings.IndexByte(line, ']'); end > 1 {
+			tsRaw := line[1:end]
+			if len(tsRaw) >= 19 {
+				tsSec = tsRaw[:19]
+			} else {
+				tsSec = tsRaw
+			}
+			rest = strings.TrimSpace(line[end+1:])
+		}
+	}
+	domain := ""
+	model := ""
+	for _, tok := range strings.Fields(rest) {
+		if k, v, ok := strings.Cut(tok, "="); ok {
+			switch k {
+			case "domain":
+				domain = v
+			case "model":
+				model = v
+			}
+		}
+	}
+	if domain == "" && model == "" {
+		return ""
+	}
+	return tsSec + "|" + domain + "|" + model
+}
+
+func formatObservedSpawnEntryLine(e sweepreceipt.ObservedSpawnEntry) string {
+	ts := strings.TrimSpace(e.Timestamp)
+	if len(ts) >= 19 {
+		ts = ts[:19] + "Z"
+	} else if ts == "" {
+		ts = "-"
+	}
+	return sanitizeCompactSpecInline(fmt.Sprintf("[%s] domain=%s model=%s effort=%s",
+		ts,
+		valueOrDash(strings.TrimSpace(e.Domain)),
+		valueOrDash(strings.TrimSpace(e.Model)),
+		valueOrDash(strings.TrimSpace(e.ResolvedEffort)),
+	))
+}
+
+func formatPersistedUnitLaneLine(u persistedSubagentUnit, ledgerID string, now time.Time) string {
+	ts := now.UTC().Format("2006-01-02T15:04:05Z")
+	line := fmt.Sprintf("[%s] domain=%s model=%s effort=%s role=%s",
+		ts,
+		valueOrDash(strings.TrimSpace(u.domain)),
+		valueOrDash(strings.TrimSpace(u.model)),
+		valueOrDash(strings.TrimSpace(u.effort)),
+		valueOrDash(strings.TrimSpace(u.workerRoleLabel)),
+	)
+	if strings.TrimSpace(ledgerID) != "" {
+		line += " ledger=" + strings.TrimSpace(ledgerID)
+	}
+	return sanitizeCompactSpecInline(line)
+}
+
+func parseObservedLaneTimestamp(line string) (time.Time, bool) {
+	if !strings.HasPrefix(line, "[") {
+		return time.Time{}, false
+	}
+	end := strings.IndexByte(line, ']')
+	if end <= 1 {
+		return time.Time{}, false
+	}
+	tsRaw := strings.TrimSpace(line[1:end])
+	if t, err := time.Parse(time.RFC3339Nano, tsRaw); err == nil {
+		return t.UTC(), true
+	}
+	if t, err := time.Parse(time.RFC3339, tsRaw); err == nil {
+		return t.UTC(), true
+	}
+	return time.Time{}, false
+}
+
+func mergeObservedLanes(existing, incoming []string, spawnEntries []sweepreceipt.ObservedSpawnEntry, maxKeep int) []string {
+	type laneItem struct {
+		line      string
+		hasLedger bool
+		ts        time.Time
+		hasTS     bool
+	}
+	indexByKey := make(map[string]int, len(existing)+len(incoming)+len(spawnEntries))
+	seenExact := make(map[string]bool, len(existing)+len(incoming)+len(spawnEntries))
+	out := make([]laneItem, 0, len(existing)+len(incoming)+len(spawnEntries))
+
+	add := func(raw string) {
+		trimmed := sanitizeCompactSpecInline(strings.TrimSpace(raw))
+		if trimmed == "" {
+			return
+		}
+		hasLedger := strings.Contains(trimmed, " ledger=")
+		key := observedLaneDedupKey(trimmed)
+		if key != "" {
+			if idx, ok := indexByKey[key]; ok {
+				if hasLedger && !out[idx].hasLedger {
+					ts, hasTS := parseObservedLaneTimestamp(trimmed)
+					out[idx] = laneItem{line: trimmed, hasLedger: true, ts: ts, hasTS: hasTS}
+				}
+				return
+			}
+			ts, hasTS := parseObservedLaneTimestamp(trimmed)
+			indexByKey[key] = len(out)
+			out = append(out, laneItem{line: trimmed, hasLedger: hasLedger, ts: ts, hasTS: hasTS})
+			return
+		}
+		if seenExact[trimmed] {
+			return
+		}
+		seenExact[trimmed] = true
+		ts, hasTS := parseObservedLaneTimestamp(trimmed)
+		out = append(out, laneItem{line: trimmed, hasLedger: hasLedger, ts: ts, hasTS: hasTS})
+	}
+	for _, s := range existing {
+		add(s)
+	}
+	for _, e := range spawnEntries {
+		if strings.TrimSpace(e.Domain) == "" {
+			continue
+		}
+		add(formatObservedSpawnEntryLine(e))
+	}
+	for _, s := range incoming {
+		add(s)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].hasTS != out[j].hasTS {
+			return !out[i].hasTS
+		}
+		if out[i].hasTS && out[j].hasTS {
+			return out[i].ts.Before(out[j].ts)
+		}
+		return false
+	})
+	res := make([]string, len(out))
+	for i, it := range out {
+		res[i] = it.line
+	}
+	return capNewestSlice(res, maxKeep)
+}
+
+func formatTierMapSummaryLines(cfg *config.Config, filterHarnesses []string) []string {
+	if cfg == nil || len(cfg.Specialists.TierMap) == 0 {
+		return []string{}
+	}
+	filtered := skills.FilterTierMapForHarnesses(cfg.Specialists.TierMap, filterHarnesses)
+	if len(filtered) == 0 {
+		return []string{}
+	}
+	out := make([]string, 0, len(filtered))
+	for _, h := range harnesses.CanonicalIDs() {
+		ht, ok := filtered[h]
+		if !ok {
+			continue
+		}
+		parts := make([]string, 0, len(config.ValidModelTiers)+len(ht.Domains))
+		for _, tier := range config.ValidModelTiers {
+			var models []string
+			switch tier {
+			case "lightweight":
+				models = ht.Lightweight
+			case "standard":
+				models = ht.Standard
+			case "flagship":
+				models = ht.Flagship
+			case "frontier":
+				models = ht.Frontier
+			}
+			if len(models) > 0 {
+				parts = append(parts, tier+"="+strings.Join(models, "->"))
+			}
+		}
+		if len(ht.Domains) > 0 {
+			doms := make([]string, 0, len(ht.Domains))
+			for dom := range ht.Domains {
+				doms = append(doms, dom)
+			}
+			sort.Strings(doms)
+			for _, dom := range doms {
+				if models := ht.Domains[dom]; len(models) > 0 {
+					parts = append(parts, "domain:"+dom+"="+strings.Join(models, "->"))
+				}
+			}
+		}
+		if len(parts) == 0 {
+			continue
+		}
+		out = append(out, sanitizeCompactSpecInline(h+": "+strings.Join(parts, ", ")))
+		if len(out) >= MaxCompactionTierMapSummaryEntries {
+			break
+		}
+	}
+	return out
+}
+
+func hydrateCoordinatorRecordPureFS(
+	storeRepo, branch string,
+	cfg *config.Config,
+	resolveOpts config.ResolveOptions,
+	hints CoordinatorSnapshotHints,
+	existing CoordinatorLedgerRecord,
+	hasExisting bool,
+	now time.Time,
+) CoordinatorLedgerRecord {
+	rec := existing.RedactedCopy()
+	ts := now.UTC().Format(time.RFC3339Nano)
+	if !hasExisting || rec.CreatedAt == "" {
+		rec.CreatedAt = ts
+	}
+	rec.UpdatedAt = ts
+	rec.SchemaVersion = CompactionLedgerSchemaVersion
+	rec.Role = CompactionRoleCoordinator
+	if strings.TrimSpace(branch) != "" {
+		rec.Branch = strings.TrimSpace(branch)
+	}
+	if rec.ConversationID == "" && strings.TrimSpace(hints.ConversationID) != "" {
+		rec.ConversationID = strings.TrimSpace(hints.ConversationID)
+	}
+
+	rawUserInput := strings.TrimSpace(hints.LastUserInput)
+	if rawUserInput != "" {
+		normInput, _, _ := normalizeCompactionPrompt(rawUserInput)
+		inputSHA := sha256Hex(normInput)
+		excerpt := truncateUTF8Bytes(sanitizeCompactSpecInline(rawUserInput), MaxCompactionOriginalRequestBytes)
+		if rec.OriginalRequest == "" && excerpt != "" {
+			rec.OriginalRequest = excerpt
+		}
+		if hints.RecordUserDirective && inputSHA != "" && rec.LastUserInputSHA256 != inputSHA {
+			rec.LastUserInputSHA256 = inputSHA
+			dirExcerpt := truncateUTF8Bytes(sanitizeCompactSpecInline(rawUserInput), MaxCompactionUserDirectiveBytes)
+			if dirExcerpt != "" {
+				entry := fmt.Sprintf("[%s] %s", now.UTC().Format("2006-01-02T15:04:05Z"), dirExcerpt)
+				rec.UserDirectives = capNewestSlice(mergeDedupSlice(rec.UserDirectives, []string{entry}, false), MaxCompactionUserDirectives)
+			}
+		}
+	}
+	if rec.Goal == "" && rec.OriginalRequest != "" {
+		rec.Goal = truncateUTF8Bytes(rec.OriginalRequest, 256)
+	}
+
+	// 1. Pure-FS Workflow State
+	wfBoundTreeHash := ""
+	guardOpts := GuardOptions{
+		HomeDir:  resolveOpts.HomeDir,
+		Config:   cfg,
+		Env:      resolveOpts.Env,
+		Platform: resolveOpts.Platform,
+		Now:      hints.Now,
+	}
+	if strings.TrimSpace(rec.Branch) != "" && !strings.EqualFold(rec.Branch, "HEAD") && cfg != nil && cfg.EffectiveWorkflow().StateMachine != "off" {
+		if wfState, wfFound, wfErr := readWorkflowStatePureFS(storeRepo, rec.Branch, cfg, guardOpts); wfErr == nil && wfFound && wfState != nil {
+			rec.Phase = wfState.Phase
+			rec.Round = wfState.Round
+			rec.PlanMode = wfState.PlanMode
+			rec.CommitStatus = wfState.CommitStatus
+			rec.BaseRef = firstNonEmptyString(hints.BaseRef, wfState.BaseRef, cfg.Git.DefaultBranch, rec.BaseRef)
+			rec.NextRequiredStep = sweepreceipt.DescribeWorkflowPhase(wfState, cfg).NextRequiredStep
+			wfBoundTreeHash = strings.TrimSpace(wfState.BoundNonExemptTreeHash)
+			tasks := make([]string, 0, len(wfState.Tasks))
+			for _, tk := range wfState.Tasks {
+				tasks = append(tasks, tk.ID+":"+tk.Status)
+				if len(tasks) >= MaxCompactionWorkflowTasks {
+					break
+				}
+			}
+			rec.WorkflowTasks = tasks
+		} else {
+			rec.Round = 0
+			rec.PlanMode = ""
+			rec.CommitStatus = ""
+			rec.NextRequiredStep = ""
+			rec.WorkflowTasks = []string{}
+			if rec.BaseRef == "" {
+				rec.BaseRef = firstNonEmptyString(hints.BaseRef, cfg.Git.DefaultBranch)
+			}
+		}
+	} else {
+		rec.Round = 0
+		rec.PlanMode = ""
+		rec.CommitStatus = ""
+		rec.NextRequiredStep = ""
+		rec.WorkflowTasks = []string{}
+		if cfg != nil && rec.BaseRef == "" {
+			rec.BaseRef = firstNonEmptyString(hints.BaseRef, cfg.Git.DefaultBranch)
+		}
+	}
+
+	// 2. Pure-FS Architect Spec metadata
+	if cfg != nil && strings.TrimSpace(rec.Branch) != "" && !strings.EqualFold(rec.Branch, "HEAD") {
+		if meta, found, serr := sweepreceipt.ReadBranchSpecMeta(storeRepo, cfg.Mode, rec.Branch, resolveOpts); serr == nil && found && meta != nil {
+			rec.SpecRevision = meta.Revision
+			rec.SpecSHA256 = meta.SpecSHA256
+			if specDir, derr := sweepreceipt.ResolveSpecStoreDir(storeRepo, resolveOpts); derr == nil {
+				if key, kerr := sweepreceipt.SpecBranchKey(rec.Branch); kerr == nil {
+					rec.SpecPath = filepath.Join(specDir, key+".md")
+				}
+			}
+		} else {
+			rec.SpecRevision = 0
+			rec.SpecSHA256 = ""
+			rec.SpecPath = ""
+		}
+	} else {
+		rec.SpecRevision = 0
+		rec.SpecSHA256 = ""
+		rec.SpecPath = ""
+	}
+
+	// 3. Pure-FS Freeze state
+	freezeTreeHash := ""
+	if hints.FreezeActive != nil {
+		rec.FreezeActive = *hints.FreezeActive
+	} else if cfg != nil {
+		if fRes, ferr := sweepreceipt.ReadFreezeState(context.Background(), storeRepo, sweepreceipt.FreezeOptions{
+			HomeDir:  resolveOpts.HomeDir,
+			Config:   cfg,
+			Env:      resolveOpts.Env,
+			Platform: resolveOpts.Platform,
+			Now:      hints.Now,
+		}); ferr == nil && fRes != nil {
+			rec.FreezeActive = fRes.Active
+			if fRes.State != nil {
+				freezeTreeHash = strings.TrimSpace(fRes.State.NonExemptTreeHash)
+			}
+		}
+	}
+
+	// 4. Pure-FS Sweep receipt & pass tracking
+	if hints.CompletedPasses != nil || hints.MissingPasses != nil {
+		if hints.RequiredPasses != nil {
+			rec.RequiredPasses = slices.Clone(hints.RequiredPasses)
+		}
+		if hints.CompletedPasses != nil {
+			rec.CompletedPasses = slices.Clone(hints.CompletedPasses)
+		}
+		if hints.MissingPasses != nil {
+			rec.MissingPasses = slices.Clone(hints.MissingPasses)
+		}
+		if strings.TrimSpace(hints.ReceiptStatus) != "" {
+			rec.ReceiptStatus = strings.TrimSpace(hints.ReceiptStatus)
+		}
+	} else {
+		candidateTreeHash := firstNonEmptyString(hints.NonExemptTreeHash, freezeTreeHash, wfBoundTreeHash)
+		if candidateTreeHash != "" && cfg != nil {
+			if sr, found, rerr := sweepreceipt.ReadReceipt(storeRepo, cfg.Mode, candidateTreeHash, resolveOpts); rerr == nil && found && sr != nil {
+				req := slices.Clone(sr.RequiredReviewPasses)
+				completedSet := make(map[string]bool, len(sr.Stamps))
+				for _, st := range sr.Stamps {
+					tally := strings.TrimSpace(st.SeverityTally)
+					if st.Findings == 0 && (tally == "" || tally == "0/0/0/0") {
+						completedSet[st.Pass] = true
+					}
+				}
+				completed := make([]string, 0, len(completedSet))
+				missing := make([]string, 0, len(req))
+				for _, p := range req {
+					if completedSet[p] {
+						completed = append(completed, p)
+					} else {
+						missing = append(missing, p)
+					}
+				}
+				rec.RequiredPasses = req
+				rec.CompletedPasses = completed
+				rec.MissingPasses = missing
+				if strings.TrimSpace(hints.ReceiptStatus) != "" {
+					rec.ReceiptStatus = strings.TrimSpace(hints.ReceiptStatus)
+				} else if len(req) == 0 {
+					rec.ReceiptStatus = ReceiptStatusZeroChange
+				} else if len(missing) == 0 {
+					rec.ReceiptStatus = ReceiptStatusVerified
+				} else {
+					rec.ReceiptStatus = ReceiptStatusPending
+				}
+			} else {
+				if hints.RequiredPasses != nil {
+					rec.RequiredPasses = slices.Clone(hints.RequiredPasses)
+				} else {
+					rec.RequiredPasses = []string{}
+				}
+				rec.CompletedPasses = []string{}
+				rec.MissingPasses = []string{}
+				if strings.TrimSpace(hints.ReceiptStatus) != "" {
+					rec.ReceiptStatus = strings.TrimSpace(hints.ReceiptStatus)
+				} else {
+					rec.ReceiptStatus = ReceiptStatusMissing
+				}
+			}
+		} else if strings.TrimSpace(hints.ReceiptStatus) != "" {
+			rec.ReceiptStatus = strings.TrimSpace(hints.ReceiptStatus)
+		} else if rec.ReceiptStatus == "" {
+			rec.ReceiptStatus = ReceiptStatusMissing
+		}
+	}
+
+	// 5. Open Findings Count (never call findings.ListFindings on hot paths)
+	if hints.OpenFindingsCount != nil {
+		rec.OpenFindingsCount = *hints.OpenFindingsCount
+	}
+
+	// 6. Observed Worker Lanes (pure-FS spawn_log.json + appended lanes)
+	var spawnEntries []sweepreceipt.ObservedSpawnEntry
+	if cfg != nil {
+		if loaded, serr := sweepreceipt.LoadObservedSpawns(storeRepo, cfg.Mode, resolveOpts); serr == nil {
+			spawnEntries = loaded
+		}
+	}
+	rec.ObservedLanes = mergeObservedLanes(rec.ObservedLanes, hints.AppendedLanes, spawnEntries, MaxCompactionObservedLanes)
+
+	// 7. Ad-hoc Coordinator -> Subagent messages
+	if len(hints.AppendedAdhocMessages) > 0 {
+		rec.AdhocMessages = capNewestSlice(mergeDedupSlice(rec.AdhocMessages, hints.AppendedAdhocMessages, false), MaxCompactionAdhocMessages)
+	}
+
+	// 8. Exact live tier_map summary
+	var filterHarnesses []string
+	if len(hints.Harnesses) > 0 {
+		if fh, herr := skills.ResolveHarnessFilter(hints.Harnesses, true, resolveOpts.Env); herr == nil {
+			filterHarnesses = fh
+		}
+	}
+	rec.TierMapSummary = formatTierMapSummaryLines(cfg, filterHarnesses)
+
+	return rec.RedactedCopy()
+}
+
+func syncCoordinatorLedgerAtDir(
+	dir, storeRepo, branch string,
+	cfg *config.Config,
+	resolveOpts config.ResolveOptions,
+	hints CoordinatorSnapshotHints,
+	now time.Time,
+) (*CompactLedgerSummary, error) {
+	if err := ensureCompactionStoreDir(dir); err != nil {
+		return nil, err
+	}
+	branchKey := compactionBranchKey(branch, hints.ConversationID)
+	jsonPath, mdPath := coordinatorLedgerPaths(dir, branchKey)
+	existing, _, _, hasExisting := loadCoordinatorLedger(dir, branchKey)
+	rec := hydrateCoordinatorRecordPureFS(storeRepo, branch, cfg, resolveOpts, hints, existing, hasExisting, now)
+	rec.LedgerID = branchKey
+	saved := rec.RedactedCopy()
+	jsonBytes, jerr := saved.MarshalJSON()
+	if jerr != nil {
+		return nil, jerr
+	}
+	if err := writeCompactionFileAtomic(jsonPath, append(jsonBytes, '\n')); err != nil {
+		return nil, err
+	}
+	if err := writeCompactionFileAtomic(mdPath, []byte(formatCoordinatorLedgerMarkdown(saved))); err != nil {
+		return nil, err
+	}
+	pruneCompactionStore(dir, now)
+	return &CompactLedgerSummary{
+		Present:      true,
+		Role:         CompactionRoleCoordinator,
+		LedgerID:     saved.LedgerID,
+		LedgerPath:   mdPath,
+		UpdatedAt:    saved.UpdatedAt,
+		InlineAnchor: renderCoordinatorInlineAnchor(saved, mdPath),
+	}, nil
+}
+
+// SyncCoordinatorLedgerSnapshot performs a pure-FS passive refresh of the
+// active branch's Coordinator compaction ledger without clobbering explicit
+// Coordinator fields and with zero git subprocesses on hot paths.
+func SyncCoordinatorLedgerSnapshot(
+	ctx context.Context,
+	repoRoot string,
+	hints CoordinatorSnapshotHints,
+) (*CompactLedgerSummary, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if isCompactionHookDisabled(hints.Env) {
+		return nil, nil
+	}
+	resolveOpts := config.ResolveOptions{
+		HomeDir:  hints.HomeDir,
+		Env:      hints.Env,
+		Platform: hints.Platform,
+	}
+	_, cfg, resolvedRepo, excluded, err := resolveActiveHookRepoConfig(ctx, repoRoot, hints.Config, resolveOpts, true)
+	if err != nil || excluded {
+		return nil, err
+	}
+	storeRepo, _, detectedBranch, ok := resolveCompactionStoreRepo(resolvedRepo, cfg)
+	if !ok {
+		return nil, nil
+	}
+	dir, err := resolveCompactionStoreDir(storeRepo, resolveOpts)
+	if err != nil {
+		return nil, err
+	}
+	branch := firstNonEmptyString(hints.Branch, detectedBranch)
+	return syncCoordinatorLedgerAtDir(dir, storeRepo, branch, cfg, resolveOpts, hints, compactionNow(hints.Now))
+}
+
+func persistAllowedSubagentMessage(
+	resolvedRoot string,
+	cfg *config.Config,
+	input GuardInput,
+	opts GuardOptions,
+	effectiveFormat string,
+	nonGitGlobal bool,
+) {
+	if nonGitGlobal || resolvedRoot == "" || cfg == nil || cfg.Mode == config.ModeExcluded {
+		return
+	}
+	if isCompactionHookDisabled(opts.Env) {
+		return
+	}
+	if strings.EqualFold(strings.TrimSpace(cfg.OrchestrationMode), "single-agent") {
+		return
+	}
+	recipient := ""
+	if lps := extractLabeledStringFields(input.ToolInput, subagentMessageRecipientKeys); len(lps) > 0 {
+		recipient = strings.TrimSpace(lps[0].text)
+	}
+	message := ""
+	if lps := extractLabeledStringFields(input.ToolInput, subagentMessageBodyKeys); len(lps) > 0 {
+		message = strings.TrimSpace(lps[0].text)
+	}
+	if message == "" {
+		return
+	}
+
+	storeRepo, _, branch, ok := resolveCompactionStoreRepo(resolvedRoot, cfg)
+	if !ok {
+		return
+	}
+	resolveOpts := config.ResolveOptions{
+		HomeDir:  opts.HomeDir,
+		Env:      opts.Env,
+		Platform: opts.Platform,
+	}
+	dir, err := resolveCompactionStoreDir(storeRepo, resolveOpts)
+	if err != nil {
+		return
+	}
+
+	senderConvID := strings.TrimSpace(firstNonEmptyString(input.ConversationID, input.SessionID))
+	// Directionality guard: skip subagent-to-Coordinator replies.
+	if strings.TrimSpace(input.AgentType) != "" {
+		return
+	}
+	if senderConvID != "" {
+		if senderCur, hasSender := loadCompactionCursor(dir, senderConvID); hasSender && senderCur.CorrelatedRole == CompactionRoleSubagent {
+			return
+		}
+	}
+	if strings.EqualFold(effectiveFormat, HookFormatAntigravity) &&
+		strings.TrimSpace(lookupEnv(opts.Env, "MALDREK_LEAD_CONVERSATION_ID")) != "" &&
+		!isAntigravityLeadSession(opts.Env, senderConvID) {
+		return
+	}
+	branchKey := compactionBranchKey(branch, senderConvID)
+	coordRec, _, _, hasCoord := loadCoordinatorLedger(dir, branchKey)
+	if hasCoord && coordRec.ConversationID != "" && recipient != "" && recipient == coordRec.ConversationID {
+		return
+	}
+
+	now := compactionNow(opts.Now)
+	ts := now.UTC().Format("2006-01-02T15:04:05Z")
+	safeRecipient := "-"
+	if recipient != "" {
+		safeRecipient = sanitizeCompactSpecInline(recipient)
+	}
+	coordExcerpt := truncateUTF8Bytes(sanitizeCompactSpecInline(message), MaxCompactionAdhocMessageBytes)
+	coordLine := fmt.Sprintf("[%s] -> recipient=%s: %s", ts, safeRecipient, coordExcerpt)
+	_, _ = syncCoordinatorLedgerAtDir(dir, storeRepo, branch, cfg, resolveOpts, CoordinatorSnapshotHints{
+		Branch:                branch,
+		ConversationID:        senderConvID,
+		AppendedAdhocMessages: []string{coordLine},
+		HomeDir:               opts.HomeDir,
+		Config:                cfg,
+		Env:                   opts.Env,
+		Platform:              opts.Platform,
+		Now:                   opts.Now,
+	}, now)
+
+	if recipient != "" {
+		existingFU, _, _, hasFU := loadSubagentFollowupByConvID(dir, recipient)
+		if !hasFU {
+			existingFU = SubagentFollowupRecord{
+				RecipientConversationID: recipient,
+				Branch:                  branch,
+				Entries:                 []SubagentFollowupEntry{},
+			}
+		}
+		if existingFU.Branch == "" {
+			existingFU.Branch = branch
+		}
+		existingFU.Entries = append(existingFU.Entries, SubagentFollowupEntry{
+			Timestamp:            now.UTC().Format(time.RFC3339Nano),
+			SenderConversationID: senderConvID,
+			MessageExcerpt:       truncateUTF8Bytes(prescreens.RedactSecretsInText(message), MaxCompactionFollowupMessageBytes),
+		})
+		_, _, _, _ = writeSubagentFollowupRecord(dir, existingFU, now)
+	}
+}
+
 func loadCoordinatorCompactLedgerSummary(
 	storeRepo, branch, convID string,
 	cfg *config.Config,
@@ -470,10 +1448,11 @@ func loadCoordinatorCompactLedgerSummary(
 	if cfg == nil || cfg.Mode == config.ModeExcluded || isCompactionHookDisabled(resolveOpts.Env) {
 		return nil
 	}
-	if cfg.Mode == config.ModeGlobal && gitutil.FindGitRootPureFS(storeRepo) == "" {
+	resolvedStoreRepo, _, _, ok := resolveCompactionStoreRepo(storeRepo, cfg)
+	if !ok {
 		return nil
 	}
-	dir, err := resolveCompactionStoreDir(storeRepo, resolveOpts)
+	dir, err := resolveCompactionStoreDir(resolvedStoreRepo, resolveOpts)
 	if err != nil {
 		return nil
 	}
@@ -492,14 +1471,11 @@ func loadCoordinatorCompactLedgerSummary(
 	}
 }
 
-func writeSubagentLedger(
+func writeSubagentLedgerFiles(
 	dir string,
 	rec SubagentLedgerRecord,
 	now time.Time,
 ) (jsonPath, mdPath string, saved SubagentLedgerRecord, err error) {
-	if err := ensureCompactionStoreDir(dir); err != nil {
-		return "", "", SubagentLedgerRecord{}, err
-	}
 	ts := now.UTC().Format(time.RFC3339Nano)
 	compactTS := now.UTC().Format("20060102T150405Z")
 	idSource := rec.PromptSHA256
@@ -530,6 +1506,21 @@ func writeSubagentLedger(
 	if err := writeCompactionFileAtomic(mdPath, mdBytes); err != nil {
 		return "", "", SubagentLedgerRecord{}, err
 	}
+	return jsonPath, mdPath, saved, nil
+}
+
+func writeSubagentLedger(
+	dir string,
+	rec SubagentLedgerRecord,
+	now time.Time,
+) (jsonPath, mdPath string, saved SubagentLedgerRecord, err error) {
+	if err := ensureCompactionStoreDir(dir); err != nil {
+		return "", "", SubagentLedgerRecord{}, err
+	}
+	jsonPath, mdPath, saved, err = writeSubagentLedgerFiles(dir, rec, now)
+	if err != nil {
+		return "", "", SubagentLedgerRecord{}, err
+	}
 	pruneCompactionStore(dir, now)
 	return jsonPath, mdPath, saved, nil
 }
@@ -539,6 +1530,7 @@ func persistAllowedSubagentLedgers(
 	cfg *config.Config,
 	input GuardInput,
 	opts GuardOptions,
+	effectiveFormat string,
 	units []persistedSubagentUnit,
 	nonGitGlobal bool,
 ) {
@@ -548,30 +1540,43 @@ func persistAllowedSubagentLedgers(
 	if isCompactionHookDisabled(opts.Env) {
 		return
 	}
-	gitRoot, branch := resolveBranchPureFS(resolvedRoot)
-	storeRepo := resolvedRoot
-	if cfg.Mode == config.ModeGlobal {
-		if gitRoot == "" {
-			return
+	hasPrompt := false
+	for _, u := range units {
+		if strings.TrimSpace(u.prompt) != "" {
+			hasPrompt = true
+			break
 		}
-		storeRepo = gitRoot
 	}
-	dir, err := resolveCompactionStoreDir(storeRepo, config.ResolveOptions{
+	if !hasPrompt {
+		return
+	}
+	storeRepo, _, branch, ok := resolveCompactionStoreRepo(resolvedRoot, cfg)
+	if !ok {
+		return
+	}
+	resolveOpts := config.ResolveOptions{
 		HomeDir:  opts.HomeDir,
 		Env:      opts.Env,
 		Platform: opts.Platform,
-	})
+	}
+	dir, err := resolveCompactionStoreDir(storeRepo, resolveOpts)
 	if err != nil {
 		return
 	}
+	if err := ensureCompactionStoreDir(dir); err != nil {
+		return
+	}
+	harness := firstNonEmptyString(effectiveFormat, opts.Format)
 	now := compactionNow(opts.Now)
+	wroteAny := false
+	var appendedLanes []string
 	for _, u := range units {
 		if strings.TrimSpace(u.prompt) == "" {
 			continue
 		}
 		fullSHA, prefixSHA, prefixLen, _ := hashCompactionPrompt(u.prompt)
 		rec := SubagentLedgerRecord{
-			Harness:              strings.TrimSpace(opts.Format),
+			Harness:              harness,
 			ToolName:             strings.TrimSpace(input.ToolName),
 			ToolCallID:           strings.TrimSpace(input.ToolCallID),
 			ParentConversationID: strings.TrimSpace(input.ConversationID),
@@ -585,11 +1590,26 @@ func persistAllowedSubagentLedgers(
 			PromptPrefixLen:      prefixLen,
 			PromptExcerpt:        u.prompt,
 		}
-		_, _, _, _ = writeSubagentLedger(dir, rec, now)
+		if _, _, saved, werr := writeSubagentLedgerFiles(dir, rec, now); werr == nil {
+			wroteAny = true
+			appendedLanes = append(appendedLanes, formatPersistedUnitLaneLine(u, saved.LedgerID, now))
+		}
+	}
+	if wroteAny {
+		_, _ = syncCoordinatorLedgerAtDir(dir, storeRepo, branch, cfg, resolveOpts, CoordinatorSnapshotHints{
+			Branch:         branch,
+			ConversationID: strings.TrimSpace(firstNonEmptyString(input.ConversationID, input.SessionID)),
+			AppendedLanes:  appendedLanes,
+			HomeDir:        opts.HomeDir,
+			Config:         cfg,
+			Env:            opts.Env,
+			Platform:       opts.Platform,
+			Now:            opts.Now,
+		}, now)
 	}
 }
 
-func parseEntryUpdatedTime(jsonPath string, info os.FileInfo) time.Time {
+func parseEntryUpdatedTime(jsonPath string, de os.DirEntry) time.Time {
 	if data, err := readRegularCompactionFile(jsonPath, MaxCompactionLedgerBytes); err == nil {
 		var meta struct {
 			UpdatedAt string `json:"updated_at"`
@@ -603,8 +1623,10 @@ func parseEntryUpdatedTime(jsonPath string, info os.FileInfo) time.Time {
 			}
 		}
 	}
-	if info != nil {
-		return info.ModTime().UTC()
+	if de != nil {
+		if info, ierr := de.Info(); ierr == nil && info != nil {
+			return info.ModTime().UTC()
+		}
 	}
 	return time.Time{}
 }
@@ -614,33 +1636,27 @@ func pruneCompactionStore(dir string, now time.Time) {
 	if err != nil {
 		return
 	}
-	var jsonEntries []os.DirEntry
+	type timedEntry struct {
+		base    string
+		updated time.Time
+	}
+	var subagents []timedEntry
+	var followups []timedEntry
+	var cursors []timedEntry
+	subagentCutoff := now.Add(-CompactionDefaultTTL)
+	coordCutoff := now.Add(-CompactionCoordinatorTTL)
+
 	for _, de := range entries {
 		name := de.Name()
 		if !isSafeCompactionFilename(name) || de.IsDir() || !strings.HasSuffix(name, ".json") {
 			continue
 		}
-		jsonEntries = append(jsonEntries, de)
-	}
-	if len(jsonEntries) > MaxCompactionStoreEntries {
-		jsonEntries = jsonEntries[:MaxCompactionStoreEntries]
-	}
-	type subagentEntry struct {
-		base    string
-		updated time.Time
-	}
-	var subagents []subagentEntry
-	subagentCutoff := now.Add(-CompactionDefaultTTL)
-	coordCutoff := now.Add(-CompactionCoordinatorTTL)
-
-	for _, de := range jsonEntries {
-		name := de.Name()
-		fullPath := filepath.Join(dir, name)
-		info, ierr := de.Info()
-		if ierr != nil {
+		dt := de.Type()
+		if dt&os.ModeSymlink != 0 || (dt != 0 && !dt.IsRegular()) {
 			continue
 		}
-		updated := parseEntryUpdatedTime(fullPath, info)
+		fullPath := filepath.Join(dir, name)
+		updated := parseEntryUpdatedTime(fullPath, de)
 		base := strings.TrimSuffix(name, ".json")
 		switch {
 		case strings.HasPrefix(name, "subagent-"):
@@ -648,11 +1664,20 @@ func pruneCompactionStore(dir string, now time.Time) {
 				_ = os.Remove(fullPath)
 				_ = os.Remove(filepath.Join(dir, base+".md"))
 			} else {
-				subagents = append(subagents, subagentEntry{base: base, updated: updated})
+				subagents = append(subagents, timedEntry{base: base, updated: updated})
+			}
+		case strings.HasPrefix(name, "followup-"):
+			if !updated.IsZero() && updated.Before(subagentCutoff) {
+				_ = os.Remove(fullPath)
+				_ = os.Remove(filepath.Join(dir, base+".md"))
+			} else {
+				followups = append(followups, timedEntry{base: base, updated: updated})
 			}
 		case strings.HasPrefix(name, "cursor-"):
 			if !updated.IsZero() && updated.Before(subagentCutoff) {
 				_ = os.Remove(fullPath)
+			} else {
+				cursors = append(cursors, timedEntry{base: base, updated: updated})
 			}
 		case strings.HasPrefix(name, "coordinator-"):
 			if !updated.IsZero() && updated.Before(coordCutoff) {
@@ -662,20 +1687,28 @@ func pruneCompactionStore(dir string, now time.Time) {
 		}
 	}
 
-	if len(subagents) > MaxCompactionSubagentEntries {
-		sort.Slice(subagents, func(i, j int) bool {
-			if subagents[i].updated.Equal(subagents[j].updated) {
-				return subagents[i].base < subagents[j].base
+	evictOldest := func(items []timedEntry, maxKeep int, removeMD bool) {
+		if len(items) <= maxKeep {
+			return
+		}
+		sort.Slice(items, func(i, j int) bool {
+			if items[i].updated.Equal(items[j].updated) {
+				return items[i].base < items[j].base
 			}
-			return subagents[i].updated.Before(subagents[j].updated)
+			return items[i].updated.Before(items[j].updated)
 		})
-		excess := len(subagents) - MaxCompactionSubagentEntries
+		excess := len(items) - maxKeep
 		for i := 0; i < excess; i++ {
-			base := subagents[i].base
+			base := items[i].base
 			_ = os.Remove(filepath.Join(dir, base+".json"))
-			_ = os.Remove(filepath.Join(dir, base+".md"))
+			if removeMD {
+				_ = os.Remove(filepath.Join(dir, base+".md"))
+			}
 		}
 	}
+	evictOldest(subagents, MaxCompactionSubagentEntries, true)
+	evictOldest(followups, MaxCompactionFollowupEntries, true)
+	evictOldest(cursors, MaxCompactionStoreEntries, false)
 }
 
 // PersistCompactionTask persists or updates a Coordinator task ledger (or
@@ -702,19 +1735,12 @@ func PersistCompactionTask(
 		}, nil
 	}
 
-	effectiveRepoRoot := strings.TrimSpace(repoRoot)
-	if opts.Config == nil && effectiveRepoRoot != "" {
-		if found, ferr := config.FindRepoRoot(effectiveRepoRoot); ferr == nil && found != "" {
-			effectiveRepoRoot = found
-		}
-	}
-
 	resolveOpts := config.ResolveOptions{
 		HomeDir:  opts.HomeDir,
 		Env:      opts.Env,
 		Platform: opts.Platform,
 	}
-	ctx, cfg, excluded, err := prepareHookConfig(ctx, effectiveRepoRoot, opts.Config, resolveOpts, false)
+	_, cfg, resolvedRepo, excluded, err := resolveActiveHookRepoConfig(ctx, repoRoot, opts.Config, resolveOpts, true)
 	if err != nil {
 		return nil, err
 	}
@@ -728,12 +1754,8 @@ func PersistCompactionTask(
 		}, nil
 	}
 
-	resolvedRepo, err := resolveHookRepoRoot(effectiveRepoRoot)
-	if err != nil {
-		return nil, err
-	}
-	gitRoot, detectedBranch := resolveBranchPureFS(resolvedRepo)
-	if cfg.Mode == config.ModeGlobal && gitRoot == "" {
+	storeRepo, _, detectedBranch, ok := resolveCompactionStoreRepo(resolvedRepo, cfg)
+	if !ok {
 		return &PersistTaskResult{
 			OK:         true,
 			Mode:       config.ModeGlobal,
@@ -741,10 +1763,6 @@ func PersistCompactionTask(
 			SkipReason: "non_git_global",
 			Action:     "skipped",
 		}, nil
-	}
-	storeRepo := resolvedRepo
-	if cfg.Mode == config.ModeGlobal && gitRoot != "" {
-		storeRepo = gitRoot
 	}
 	dir, err := resolveCompactionStoreDir(storeRepo, resolveOpts)
 	if err != nil {
@@ -765,80 +1783,98 @@ func PersistCompactionTask(
 			role = CompactionRoleCoordinator
 		}
 	}
-	if role != CompactionRoleCoordinator && role != CompactionRoleSubagent {
+	switch role {
+	case CompactionRoleSubagent:
+		return persistSubagentTask(dir, branch, cfg, opts, now)
+	case CompactionRoleCoordinator:
+		return persistCoordinatorTask(dir, storeRepo, branch, cfg, resolveOpts, opts, now)
+	default:
 		return nil, newHooksError("invalid compaction ledger role %q (expected %q or %q)", prescreens.RedactSecretsInText(role), prescreens.RedactSecretsInText(CompactionRoleCoordinator), prescreens.RedactSecretsInText(CompactionRoleSubagent))
 	}
+}
 
-	if role == CompactionRoleSubagent {
-		if opts.Clear {
-			return nil, newHooksError("--clear is only supported for role %q", prescreens.RedactSecretsInText(CompactionRoleCoordinator))
-		}
-		prompt := strings.TrimSpace(opts.Prompt)
-		toolName := strings.TrimSpace(opts.ToolName)
-		toolCallID := strings.TrimSpace(opts.ToolCallID)
-		convID := strings.TrimSpace(opts.ConversationID)
-		harness := strings.TrimSpace(opts.Format)
-		if opts.Harness != "" {
-			harness = strings.TrimSpace(opts.Harness)
-		}
-		if prompt == "" && len(opts.RawStdin) > 0 {
-			if input, effFmt, perr := parseGuardStdinPayload(opts.RawStdin, opts.Format); perr == nil {
-				if harness == "" {
-					harness = effFmt
+func persistSubagentTask(
+	dir, branch string,
+	cfg *config.Config,
+	opts PersistTaskOptions,
+	now time.Time,
+) (*PersistTaskResult, error) {
+	if opts.Clear {
+		return nil, newHooksError("--clear is only supported for role %q", prescreens.RedactSecretsInText(CompactionRoleCoordinator))
+	}
+	prompt := strings.TrimSpace(opts.Prompt)
+	toolName := strings.TrimSpace(opts.ToolName)
+	toolCallID := strings.TrimSpace(opts.ToolCallID)
+	convID := strings.TrimSpace(opts.ConversationID)
+	harness := strings.TrimSpace(opts.Format)
+	if opts.Harness != "" {
+		harness = strings.TrimSpace(opts.Harness)
+	}
+	if prompt == "" && len(opts.RawStdin) > 0 {
+		if input, effFmt, perr := parseGuardStdinPayload(opts.RawStdin, opts.Format); perr == nil {
+			if harness == "" {
+				harness = effFmt
+			}
+			if toolName == "" {
+				toolName = strings.TrimSpace(input.ToolName)
+			}
+			if toolCallID == "" {
+				toolCallID = strings.TrimSpace(input.ToolCallID)
+			}
+			if convID == "" {
+				convID = strings.TrimSpace(input.ConversationID)
+			}
+			if lps := extractLabeledStringFields(input.ToolInput, subagentPromptKeys); len(lps) > 0 {
+				parts := make([]string, 0, len(lps))
+				for _, lp := range lps {
+					parts = append(parts, lp.text)
 				}
-				if toolName == "" {
-					toolName = strings.TrimSpace(input.ToolName)
-				}
-				if toolCallID == "" {
-					toolCallID = strings.TrimSpace(input.ToolCallID)
-				}
-				if convID == "" {
-					convID = strings.TrimSpace(input.ConversationID)
-				}
-				if lps := extractLabeledStringFields(input.ToolInput, subagentPromptKeys); len(lps) > 0 {
-					parts := make([]string, 0, len(lps))
-					for _, lp := range lps {
-						parts = append(parts, lp.text)
-					}
-					prompt = strings.Join(parts, "\n\n")
-				}
+				prompt = strings.Join(parts, "\n\n")
 			}
 		}
-		if prompt == "" {
-			return nil, newHooksError("subagent compaction ledger requires non-empty --prompt (or subagent spawn stdin)")
-		}
-		fullSHA, prefixSHA, prefixLen, _ := hashCompactionPrompt(prompt)
-		jsonPath, mdPath, saved, werr := writeSubagentLedger(dir, SubagentLedgerRecord{
-			Harness:              harness,
-			ToolName:             toolName,
-			ToolCallID:           toolCallID,
-			ParentConversationID: convID,
-			Branch:               branch,
-			Domain:               strings.TrimSpace(opts.Domain),
-			SpecialistSkill:      strings.TrimSpace(opts.SpecialistSkill),
-			WorkerRoleLabel:      strings.TrimSpace(opts.WorkerRoleLabel),
-			Model:                strings.TrimSpace(opts.Model),
-			PromptSHA256:         fullSHA,
-			PromptPrefixSHA256:   prefixSHA,
-			PromptPrefixLen:      prefixLen,
-			PromptExcerpt:        prompt,
-		}, now)
-		if werr != nil {
-			return nil, werr
-		}
-		return &PersistTaskResult{
-			OK:           true,
-			Mode:         cfg.Mode,
-			Action:       "persisted",
-			Role:         CompactionRoleSubagent,
-			LedgerID:     saved.LedgerID,
-			LedgerPath:   mdPath,
-			MetadataPath: jsonPath,
-			Branch:       saved.Branch,
-			UpdatedAt:    saved.UpdatedAt,
-		}, nil
 	}
+	if prompt == "" {
+		return nil, newHooksError("subagent compaction ledger requires non-empty --prompt (or subagent spawn stdin)")
+	}
+	fullSHA, prefixSHA, prefixLen, _ := hashCompactionPrompt(prompt)
+	jsonPath, mdPath, saved, werr := writeSubagentLedger(dir, SubagentLedgerRecord{
+		Harness:              harness,
+		ToolName:             toolName,
+		ToolCallID:           toolCallID,
+		ParentConversationID: convID,
+		Branch:               branch,
+		Domain:               strings.TrimSpace(opts.Domain),
+		SpecialistSkill:      strings.TrimSpace(opts.SpecialistSkill),
+		WorkerRoleLabel:      strings.TrimSpace(opts.WorkerRoleLabel),
+		Model:                strings.TrimSpace(opts.Model),
+		PromptSHA256:         fullSHA,
+		PromptPrefixSHA256:   prefixSHA,
+		PromptPrefixLen:      prefixLen,
+		PromptExcerpt:        prompt,
+	}, now)
+	if werr != nil {
+		return nil, werr
+	}
+	return &PersistTaskResult{
+		OK:           true,
+		Mode:         cfg.Mode,
+		Action:       "persisted",
+		Role:         CompactionRoleSubagent,
+		LedgerID:     saved.LedgerID,
+		LedgerPath:   mdPath,
+		MetadataPath: jsonPath,
+		Branch:       saved.Branch,
+		UpdatedAt:    saved.UpdatedAt,
+	}, nil
+}
 
+func persistCoordinatorTask(
+	dir, storeRepo, branch string,
+	cfg *config.Config,
+	resolveOpts config.ResolveOptions,
+	opts PersistTaskOptions,
+	now time.Time,
+) (*PersistTaskResult, error) {
 	branchKey := compactionBranchKey(branch, opts.ConversationID)
 	jsonPath, mdPath := coordinatorLedgerPaths(dir, branchKey)
 	if opts.Clear {
@@ -863,48 +1899,50 @@ func PersistCompactionTask(
 	existing, _, _, hasExisting := loadCoordinatorLedger(dir, branchKey)
 	ts := now.Format(time.RFC3339Nano)
 	createdAt := ts
-	if hasExisting && !opts.Replace && existing.CreatedAt != "" {
+	if hasExisting && existing.CreatedAt != "" {
 		createdAt = existing.CreatedAt
 	}
 
 	goal := strings.TrimSpace(opts.Goal)
-	if goal == "" && hasExisting && !opts.Replace {
+	if goal == "" && hasExisting {
 		goal = existing.Goal
 	}
 	phase := strings.TrimSpace(opts.Phase)
-	if phase == "" && hasExisting && !opts.Replace {
+	if phase == "" && hasExisting {
 		phase = existing.Phase
 	}
 	convID := strings.TrimSpace(opts.ConversationID)
-	if convID == "" && hasExisting && !opts.Replace {
+	if convID == "" && hasExisting {
 		convID = existing.ConversationID
 	}
 
-	rec := CoordinatorLedgerRecord{
-		SchemaVersion:       CompactionLedgerSchemaVersion,
-		LedgerID:            branchKey,
-		Role:                CompactionRoleCoordinator,
-		Branch:              branch,
-		ConversationID:      convID,
-		Goal:                prescreens.RedactSecretsInText(goal),
-		Phase:               phase,
-		LockedDecisions:     mergeDedupSlice(existing.LockedDecisions, opts.LockedDecisions, opts.Replace && opts.LockedDecisions != nil),
-		NegativeConstraints: mergeDedupSlice(existing.NegativeConstraints, opts.NegativeConstraints, opts.Replace && opts.NegativeConstraints != nil),
-		ActiveLanes:         mergeDedupSlice(existing.ActiveLanes, opts.ActiveLanes, opts.Replace && opts.ActiveLanes != nil),
-		Milestones:          mergeDedupSlice(existing.Milestones, opts.Milestones, opts.Replace && opts.Milestones != nil),
-		Notes:               mergeDedupSlice(existing.Notes, opts.Notes, opts.Replace && opts.Notes != nil),
-		CreatedAt:           createdAt,
-		UpdatedAt:           ts,
-	}
-	if opts.Replace {
-		// On --replace, explicitly empty/omitted fields reset when caller did not provide them.
-		rec.LockedDecisions = mergeDedupSlice(nil, opts.LockedDecisions, true)
-		rec.NegativeConstraints = mergeDedupSlice(nil, opts.NegativeConstraints, true)
-		rec.ActiveLanes = mergeDedupSlice(nil, opts.ActiveLanes, true)
-		rec.Milestones = mergeDedupSlice(nil, opts.Milestones, true)
-		rec.Notes = mergeDedupSlice(nil, opts.Notes, true)
-	}
-	saved := rec.RedactedCopy()
+	rec := existing.RedactedCopy()
+	rec.SchemaVersion = CompactionLedgerSchemaVersion
+	rec.LedgerID = branchKey
+	rec.Role = CompactionRoleCoordinator
+	rec.Branch = branch
+	rec.ConversationID = convID
+	rec.Goal = prescreens.RedactSecretsInText(goal)
+	rec.Phase = phase
+	rec.LockedDecisions = mergeDedupSlice(existing.LockedDecisions, opts.LockedDecisions, opts.Replace && opts.LockedDecisions != nil)
+	rec.NegativeConstraints = mergeDedupSlice(existing.NegativeConstraints, opts.NegativeConstraints, opts.Replace && opts.NegativeConstraints != nil)
+	rec.ActiveLanes = mergeDedupSlice(existing.ActiveLanes, opts.ActiveLanes, opts.Replace && opts.ActiveLanes != nil)
+	rec.Milestones = mergeDedupSlice(existing.Milestones, opts.Milestones, opts.Replace && opts.Milestones != nil)
+	rec.Notes = mergeDedupSlice(existing.Notes, opts.Notes, opts.Replace && opts.Notes != nil)
+	rec.CreatedAt = createdAt
+	rec.UpdatedAt = ts
+
+	saved := hydrateCoordinatorRecordPureFS(storeRepo, branch, cfg, resolveOpts, CoordinatorSnapshotHints{
+		Branch:         branch,
+		ConversationID: convID,
+		HomeDir:        resolveOpts.HomeDir,
+		Config:         cfg,
+		Env:            resolveOpts.Env,
+		Platform:       resolveOpts.Platform,
+		Now:            opts.Now,
+	}, rec, true, now)
+	saved.LedgerID = branchKey
+	saved = saved.RedactedCopy()
 	jsonBytes, jerr := saved.MarshalJSON()
 	if jerr != nil {
 		return nil, jerr

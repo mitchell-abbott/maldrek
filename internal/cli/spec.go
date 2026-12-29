@@ -172,6 +172,12 @@ func (a *App) newSpecSaveCommand() *cobra.Command {
 			if err != nil {
 				return a.emitError("spec save", err, common.asJSON)
 			}
+			if !common.dryRun && res != nil && res.OK && cfg.Mode != config.ModeExcluded {
+				syncCoordinatorLedgerBestEffort(cmd.Context(), repo, homeDir, hooks.CoordinatorSnapshotHints{
+					Branch: res.Branch,
+					Config: cfg,
+				})
+			}
 
 			redacted := res.RedactedCopy()
 			if common.asJSON {
@@ -426,6 +432,12 @@ func (a *App) newSpecClearCommand() *cobra.Command {
 			})
 			if err != nil {
 				return a.emitError("spec clear", err, common.asJSON)
+			}
+			if !common.dryRun && !clearAll && res != nil && res.OK && cfg.Mode != config.ModeExcluded {
+				syncCoordinatorLedgerBestEffort(cmd.Context(), repo, homeDir, hooks.CoordinatorSnapshotHints{
+					Branch: branch,
+					Config: cfg,
+				})
 			}
 
 			redacted := res.RedactedCopy()

@@ -60,6 +60,10 @@ type antigravityStdinPayload struct {
 	TerminationReason   string               `json:"terminationReason"`
 	ContinuationActive  bool                 `json:"continuationActive"`
 	FullyIdle           *bool                `json:"fullyIdle"`
+	InvocationNum       *int                 `json:"invocationNum"`
+	SnakeInvocationNum  *int                 `json:"invocation_num"`
+	LastUserInput       string               `json:"lastUserInput"`
+	SnakeLastUserInput  string               `json:"last_user_input"`
 	SnakeEvent          string               `json:"hook_event_name"`
 	SnakeTool           string               `json:"tool_name"`
 	SnakeInput          map[string]any       `json:"tool_input"`
@@ -186,6 +190,8 @@ var (
 		"terminationReason",
 		"continuationActive",
 		"fullyIdle",
+		"invocationNum",
+		"lastUserInput",
 	}
 
 	antigravityToolCallKeys = []string{
@@ -766,6 +772,10 @@ func parseGuardStdinPayload(rawStdin []byte, explicitFormat string) (GuardInput,
 			}
 		}
 		rawEvent := firstNonEmptyString(agy.HookEventName, agy.SnakeEvent)
+		invNum := agy.InvocationNum
+		if invNum == nil {
+			invNum = agy.SnakeInvocationNum
+		}
 		return GuardInput{
 			HookEventName:      normalizeGuardEventName(rawEvent),
 			ToolName:           toolName,
@@ -779,6 +789,8 @@ func parseGuardStdinPayload(rawStdin []byte, explicitFormat string) (GuardInput,
 			TerminationReason:  strings.TrimSpace(agy.TerminationReason),
 			ContinuationActive: agy.ContinuationActive,
 			FullyIdle:          agy.FullyIdle,
+			InvocationNum:      invNum,
+			LastUserInput:      firstNonEmptyString(agy.LastUserInput, agy.SnakeLastUserInput),
 			Cwd:                cwd,
 			antigravityFormat:  true,
 			isSubagentStop:     isSubagentStopEvent(rawEvent),
@@ -812,6 +824,8 @@ func parseGuardStdinPayload(rawStdin []byte, explicitFormat string) (GuardInput,
 			CamelToolName       string         `json:"toolName,omitempty"`
 			CamelToolInput      map[string]any `json:"toolInput,omitempty"`
 			CamelTranscriptPath string         `json:"transcriptPath,omitempty"`
+			CamelInvocationNum  *int           `json:"invocationNum,omitempty"`
+			CamelLastUserInput  string         `json:"lastUserInput,omitempty"`
 		}
 		var compat claudeCompatStdin
 		if jerr := json.Unmarshal(trimmed, &compat); jerr != nil {
@@ -828,6 +842,12 @@ func parseGuardStdinPayload(rawStdin []byte, explicitFormat string) (GuardInput,
 		}
 		if strings.TrimSpace(input.TranscriptPath) == "" && strings.TrimSpace(compat.CamelTranscriptPath) != "" {
 			input.TranscriptPath = strings.TrimSpace(compat.CamelTranscriptPath)
+		}
+		if input.InvocationNum == nil && compat.CamelInvocationNum != nil {
+			input.InvocationNum = compat.CamelInvocationNum
+		}
+		if strings.TrimSpace(input.LastUserInput) == "" && strings.TrimSpace(compat.CamelLastUserInput) != "" {
+			input.LastUserInput = strings.TrimSpace(compat.CamelLastUserInput)
 		}
 		if compat.StopHookActive {
 			input.ContinuationActive = true

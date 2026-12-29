@@ -1560,6 +1560,10 @@ func evaluatePreToolUse(
 	if subagentSpawnTools[toolLower] {
 		return checkPreToolUseSubagentSpawn(ctx, resolvedRoot, effectiveCwd, cfg, event, effectiveFormat, input, opts, nonGitGlobal)
 	}
+	if subagentMessageTools[toolLower] {
+		persistAllowedSubagentMessage(resolvedRoot, cfg, input, opts, effectiveFormat, nonGitGlobal)
+		return allowGuardDecision(cfg.Mode, event, "", "", false), nil
+	}
 	isFileWrite := fileWriteTools[toolLower]
 	isShell := shellExecTools[toolLower]
 	if !isFileWrite && !isShell {

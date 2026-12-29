@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/item8-2-5-maldrek-rebrand` | Dec 28, 2026, 6:57 PM CST | Completed (Dec 28, 2026, 7:41 PM CST) | Seamless stewardkit -> maldrek rebrand for v3.0.0: Round 1 (12 kept, 2 dropped), Round 2 (1 kept CR2-1), Round 3 clean 0/0/0/0 across all 7 passes, S8 conformance-audit passed (0 findings) |
+| `feat/item8-3-antigravity-compaction-persistence` | Dec 28, 2026, 10:13 PM CST | Round 2 Fixes In Progress | Seamless stewardkit -> maldrek rebrand for v3.0.0: Round 1 (12 kept, 2 dropped), Round 2 (1 kept CR2-1), Round 3 clean 0/0/0/0 across all 7 passes, S8 conformance-audit passed (0 findings) |
 
 ## Active Branch Steps & Kept Findings
 
@@ -63,6 +63,20 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `R3-SIMP-2` | Dropped | — | Dropped | internal/hooks/guard_subagent.go:3150-3158: unused blanked parameters on checkSubagentExecutionWriteAuthority. — Dropped: Out-of-bar minor internal refactor polish (two unused blanked parameters on unexported checkSubagentExecutionWriteAuthority at internal/hooks/guard_subagent.go:3150-3158); zero Bar #1-#7 defect; routed to docs/nits/refactor.md. (Dec 28, 2026, 12:45 PM CST) |
 | `R1-D1` | Dropped | — | Dropped | Out-of-bar style polish (REF-02, internal/cli/root.go:171-174); naturally subsumed by R1-K6. (Dec 28, 2026, 6:57 PM CST) |
 | `R1-D2` | Dropped | — | Dropped | Out-of-bar style polish (REF-03, internal/hooks/guard_subagent.go:382-385); routed to docs/nits/refactor.md. (Dec 28, 2026, 6:57 PM CST) |
+| `I83-R1-K1` | Keep | Bar #1 (High) | Fixed | R1-K1 (CR-1, VER-1, R2): internal/hooks/compaction_store.go persistCoordinatorTask wipes omitted scalar and slice fields on opts.Replace == true; preserve existing.CreatedAt, omitted scalars, and nil slices. |
+| `I83-R1-K2` | Keep | Bar #1 (High) | Fixed | R1-K2 (CR-2): internal/hooks/compaction_detect.go readTranscriptInitialPrompt lacks transcript_full.jsonl -> transcript.jsonl fallback, sets false-positive isSubagentEnvelope on non-[Message] SYSTEM_MESSAGE, and aborts early on prelude lines. |
+| `I83-R1-K3` | Keep | Bar #1 (Medium) | Fixed | R1-K3 (CR-3): loadSubagentCompactLedgerSummary, BuildCompactReminder, and CheckCompaction must propagate isSubagentEnvelope and guard AgentType != "" so subagents never fall back to Coordinator ledger. |
+| `I83-R1-K4` | Keep | Bar #3 (Low) | Fixed | R1-K4 (SEC-1, R3): internal/hooks/compaction_store.go formatSubagentLedgerMarkdown and renderSubagentInlineAnchor reuse mdutil.RenderFencedBlock and compute monotonic dynamic fence overhead so closing fences are never sliced. |
+| `I83-R1-K5` | Keep | Bar #3 (Low) | Fixed | R1-K5 (SEC-2, R6): internal/hooks/compaction_store.go ensureCompactionStoreDir, readRegularCompactionFile, and writeCompactionFileAtomic redact secrets in I/O error strings/paths and reuse fsutil.ReadBytesBounded. |
+| `I83-R1-K6` | Keep | Bar #1 (High) | Fixed | R1-K6 (PERF-1, R4): Extract shared resolveActiveHookRepoConfig and resolveCompactionStoreRepo helpers with skipGitContext=true on CheckCompaction/PersistCompactionTask Global Mode hot paths. |
+| `I83-R1-K7` | Keep | Bar #1 (Medium) | Fixed | R1-K7 (PERF-2, CR-Nit-1): pruneCompactionStore partitions entries by prefix (subagent-, cursor-, coordinator-) before TTL and caps subagent-* at 64 and cursor-* at 128. |
+| `I83-R1-K8` | Keep | Bar #1 (Medium) | Fixed | R1-K8 (PERF-3): persistAllowedSubagentLedgers hoists ensureCompactionStoreDir and pruneCompactionStore outside the loop; pruneCompactionStore uses de.Type() and defers de.Info() fallback. |
+| `I83-R1-K9` | Keep | Bar #1 (Low) | Fixed | R1-K9 (CR-Nit-3): Pass effectiveFormat from guard_subagent.go into persistAllowedSubagentLedgers to populate SubagentLedgerRecord.Harness. |
+| `I83-R1-K10` | Keep | Bar #7 (Low) | Fixed | R1-K10 (R5): Extract (a *App) readBoundedHookStdin in internal/cli/hooks.go across all 4 stdin-reading hook subcommands. |
+| `I83-R1-K11` | Keep | Bar #7 (Low) | Fixed | R1-K11 (R1, R7): Simplify isSafeCompactionFilename to a single boolean expression and split PersistCompactionTask into persistSubagentTask and persistCoordinatorTask. |
+| `I83-R1-K12` | Keep | Bar #4 (Low) | Fixed | R1-K12 (CR-Nit-5): Add hooks check-compaction to MALDREK_HARNESS Applies To cell in docs/configuration.md. |
+| `I83-VER-2` | Dropped | — | Dropped | VER-2 (verifier): Operational live binary rebuild after Round 2 fixes. — Dropped: Operational live binary rebuild step after Round 2 fixes (not a code defect). (Dec 28, 2026, 10:13 PM CST) |
+| `I83-Refactor-Nit-4` | Dropped | — | Dropped | Refactor-Nit-4 (refactoring): Pre-existing untouched isReservedStewardSkill in guard_subagent.go:378. — Dropped: Pre-existing untouched function out of branch scope. (Dec 28, 2026, 10:13 PM CST) |
 
 ## Completed Branches
 

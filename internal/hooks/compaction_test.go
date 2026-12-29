@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 )
@@ -108,13 +110,15 @@ func TestCompactionCoordinatorLedgerCRUDMergeReplaceClearAndPerms(t *testing.T) 
 		t.Errorf("unexpected merged ActiveLanes: %v", merged.ActiveLanes)
 	}
 
-	// 3. --replace resets omitted slice fields and overwrites supplied ones.
+	// 3. Partial --replace preserves CreatedAt, omitted scalars, and nil slices,
+	// overwrites non-nil slices, and clears a slice on explicit empty []string{}.
 	res3, err := PersistCompactionTask(ctx, repo, PersistTaskOptions{
 		Role:            CompactionRoleCoordinator,
 		Replace:         true,
 		Goal:            "Replaced goal",
 		Phase:           "S6",
 		LockedDecisions: []string{"Only this decision"},
+		Notes:           []string{},
 		HomeDir:         home,
 		Env:             env,
 		Now:             func() time.Time { return fixedNow.Add(2 * time.Minute) },
@@ -130,10 +134,45 @@ func TestCompactionCoordinatorLedgerCRUDMergeReplaceClearAndPerms(t *testing.T) 
 	if err := json.Unmarshal(dataRep, &replaced); err != nil {
 		t.Fatalf("unmarshal replaced coordinator ledger: %v", err)
 	}
+	if replaced.CreatedAt != merged.CreatedAt {
+		t.Errorf("partial replace altered CreatedAt: got %q, want %q", replaced.CreatedAt, merged.CreatedAt)
+	}
+	if replaced.ConversationID != "conv-coord-1" {
+		t.Errorf("partial replace lost omitted ConversationID: got %q", replaced.ConversationID)
+	}
 	if replaced.Goal != "Replaced goal" || replaced.Phase != "S6" ||
 		!slices.Equal(replaced.LockedDecisions, []string{"Only this decision"}) ||
-		len(replaced.ActiveLanes) != 0 || len(replaced.Notes) != 0 {
-		t.Errorf("replace mismatch: %+v", replaced)
+		!slices.Equal(replaced.ActiveLanes, []string{"Slice D testing", "Slice E docs"}) ||
+		!slices.Equal(replaced.NegativeConstraints, []string{"No new internal packages"}) ||
+		!slices.Equal(replaced.Milestones, []string{"Spec v1 saved"}) ||
+		len(replaced.Notes) != 0 {
+		t.Errorf("partial replace mismatch: %+v", replaced)
+	}
+
+	// 3b. Partial --replace omitting Goal/Phase preserves existing Goal/Phase too.
+	res3b, err := PersistCompactionTask(ctx, repo, PersistTaskOptions{
+		Role:        CompactionRoleCoordinator,
+		Replace:     true,
+		ActiveLanes: []string{"Slice 4 testing"},
+		HomeDir:     home,
+		Env:         env,
+		Now:         func() time.Time { return fixedNow.Add(2*time.Minute + 30*time.Second) },
+	})
+	if err != nil || !res3b.OK {
+		t.Fatalf("PersistCompactionTask(replace lane only) = (%+v, %v)", res3b, err)
+	}
+	dataRepB, err := os.ReadFile(res3b.MetadataPath)
+	if err != nil {
+		t.Fatalf("read lane-replaced metadata: %v", err)
+	}
+	var replacedB CoordinatorLedgerRecord
+	if err := json.Unmarshal(dataRepB, &replacedB); err != nil {
+		t.Fatalf("unmarshal lane-replaced coordinator ledger: %v", err)
+	}
+	if replacedB.Goal != "Replaced goal" || replacedB.Phase != "S6" ||
+		!slices.Equal(replacedB.LockedDecisions, []string{"Only this decision"}) ||
+		!slices.Equal(replacedB.ActiveLanes, []string{"Slice 4 testing"}) {
+		t.Errorf("lane-only partial replace mismatch: %+v", replacedB)
 	}
 
 	// 4. --clear deletes both .json and .md and is idempotent.
@@ -914,4 +953,1691 @@ func TestCompactionNativePreCompactReminderAndD8PluginDedup(t *testing.T) {
 	if err != nil || !chkAfter.OK || chkAfter.Action != HarnessActionUpToDate {
 		t.Fatalf("CheckHarnessHooks(D8 after dedup) = (%+v, %v), want up_to_date", chkAfter, err)
 	}
+}
+
+func TestCompactionReadTranscriptInitialPromptFallbackAndPrelude(t *testing.T) {
+	t.Parallel()
+
+	// 1. > 256 KiB unparseable transcript_full.jsonl falls back to sibling transcript.jsonl.
+	fallbackDir := filepath.Join(t.TempDir(), "head-fallback")
+	compactPath := filepath.Join(fallbackDir, "transcript.jsonl")
+	fullPath := filepath.Join(fallbackDir, "transcript_full.jsonl")
+	oversizeGarbage := strings.Repeat("{", int(MaxCompactionHeadBytes)+4096) + "\n"
+	writeTestFile(t, fullPath, oversizeGarbage, 0o600)
+	writeJSONLLines(t, compactPath, []map[string]any{
+		{"step_index": 0, "source": "SYSTEM_SDK", "type": "SYSTEM_MESSAGE", "content": "hook prelude"},
+		{"step_index": 1, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "content": "[Message] sender=parent-fb content=Fallback subagent prompt.\n</SYSTEM_MESSAGE>"},
+	})
+	got, ok := readTranscriptInitialPrompt(compactPath)
+	if !ok || !got.isSubagentEnvelope || got.sender != "parent-fb" || got.prompt != "Fallback subagent prompt." {
+		t.Fatalf("fallback readTranscriptInitialPrompt = (%+v, %v)", got, ok)
+	}
+
+	// 2. Non-[Message] SYSTEM_MESSAGE and prelude lines skip cleanly before Coordinator USER_INPUT.
+	coordDir := filepath.Join(t.TempDir(), "head-coord-prelude")
+	coordPath := filepath.Join(coordDir, "transcript.jsonl")
+	writeJSONLLines(t, coordPath, []map[string]any{
+		{"step_index": 0, "source": "SYSTEM_SDK", "type": "SYSTEM_MESSAGE", "content": "SessionStart reminder"},
+		{"step_index": 1, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "content": "Workspace metadata notice without envelope marker"},
+		{"step_index": 2, "source": "MODEL", "type": "TOOL_OUTPUT", "content": "ignored prelude"},
+		{"step_index": 3, "source": "USER", "type": "USER_INPUT", "content": "Implement round 2 fixes"},
+	})
+	gotCoord, ok := readTranscriptInitialPrompt(coordPath)
+	if !ok || gotCoord.isSubagentEnvelope || gotCoord.prompt != "Implement round 2 fixes" {
+		t.Fatalf("coord prelude readTranscriptInitialPrompt = (%+v, %v)", gotCoord, ok)
+	}
+
+	// 3. Non-[Message] SYSTEM_MESSAGE and prelude lines skip cleanly before Subagent [Message].
+	subDir := filepath.Join(t.TempDir(), "head-sub-prelude")
+	subPath := filepath.Join(subDir, "transcript.jsonl")
+	writeJSONLLines(t, subPath, []map[string]any{
+		{"step_index": 0, "source": "SYSTEM_SDK", "type": "SYSTEM_MESSAGE", "content": "SessionStart reminder"},
+		{"step_index": 1, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "content": "Non-message system prelude"},
+		{"step_index": 2, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "content": "[Message] sender=lead-1 content=Run testing slice.\n</SYSTEM_MESSAGE>"},
+	})
+	gotSub, ok := readTranscriptInitialPrompt(subPath)
+	if !ok || !gotSub.isSubagentEnvelope || gotSub.sender != "lead-1" || gotSub.prompt != "Run testing slice." {
+		t.Fatalf("sub prelude readTranscriptInitialPrompt = (%+v, %v)", gotSub, ok)
+	}
+
+	// 4. Exhausting > MaxCompactionHeadLines prelude lines returns false.
+	exhaustDir := filepath.Join(t.TempDir(), "head-exhaust")
+	exhaustPath := filepath.Join(exhaustDir, "transcript.jsonl")
+	lines := make([]map[string]any, 0, MaxCompactionHeadLines+2)
+	for i := 0; i < MaxCompactionHeadLines+1; i++ {
+		lines = append(lines, map[string]any{"step_index": i, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "content": "prelude without message"})
+	}
+	lines = append(lines, map[string]any{"step_index": MaxCompactionHeadLines + 1, "source": "USER", "type": "USER_INPUT", "content": "Too late"})
+	writeJSONLLines(t, exhaustPath, lines)
+	if late, lateOK := readTranscriptInitialPrompt(exhaustPath); lateOK {
+		t.Fatalf("expected false after exhausting MaxCompactionHeadLines, got (%+v, true)", late)
+	}
+}
+
+func TestCompactionSubagentIsolationNoCoordinatorFallback(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+	now := time.Date(2026, 12, 29, 4, 30, 0, 0, time.UTC)
+
+	if _, err := PersistCompactionTask(ctx, repo, PersistTaskOptions{
+		Role:            CompactionRoleCoordinator,
+		ConversationID:  "coord-owner",
+		Goal:            "SECRET_COORDINATOR_GOAL_ONLY",
+		LockedDecisions: []string{"SECRET_COORDINATOR_DECISION"},
+		HomeDir:         home,
+		Env:             env,
+		Now:             func() time.Time { return now },
+	}); err != nil {
+		t.Fatalf("PersistCompactionTask: %v", err)
+	}
+
+	unregPath := filepath.Join(t.TempDir(), "unreg-sub.jsonl")
+	writeJSONLLines(t, unregPath, []map[string]any{
+		{"step_index": 0, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "content": "[Message] sender=coord-owner content=Unregistered subagent brief.\n</SYSTEM_MESSAGE>"},
+		{"step_index": 1, "source": "SYSTEM", "type": "CHECKPOINT", "content": "compacted"},
+	})
+
+	// 1. BuildCompactReminder with AgentType != "" must NOT fall back to Coordinator ledger.
+	remByAgent, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+		Event:          GuardEventPreCompact,
+		Format:         HookFormatClaude,
+		AgentType:      "testing",
+		ConversationID: "sub-agent-type",
+		HomeDir:        home,
+		Env:            env,
+	})
+	if err != nil {
+		t.Fatalf("BuildCompactReminder(AgentType): %v", err)
+	}
+	if remByAgent.CompactionLedger != nil || strings.Contains(remByAgent.ReminderMarkdown, "SECRET_COORDINATOR_GOAL_ONLY") {
+		t.Fatalf("BuildCompactReminder(AgentType) leaked Coordinator ledger: ledger=%+v\n%s", remByAgent.CompactionLedger, remByAgent.ReminderMarkdown)
+	}
+
+	// 2. BuildCompactReminder with unregistered subagent envelope transcript must NOT fall back to Coordinator ledger.
+	remByEnv, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+		Event:          GuardEventPreCompact,
+		Format:         HookFormatClaude,
+		TranscriptPath: unregPath,
+		ConversationID: "sub-unreg-env",
+		HomeDir:        home,
+		Env:            env,
+	})
+	if err != nil {
+		t.Fatalf("BuildCompactReminder(envelope): %v", err)
+	}
+	if remByEnv.CompactionLedger != nil || strings.Contains(remByEnv.ReminderMarkdown, "SECRET_COORDINATOR_GOAL_ONLY") {
+		t.Fatalf("BuildCompactReminder(envelope) leaked Coordinator ledger: ledger=%+v\n%s", remByEnv.CompactionLedger, remByEnv.ReminderMarkdown)
+	}
+
+	// 3. CheckCompaction with AgentType != "" (even on plain USER_INPUT transcript) must NOT fall back to Coordinator ledger.
+	plainPath := filepath.Join(t.TempDir(), "agent-type-plain.jsonl")
+	writeJSONLLines(t, plainPath, []map[string]any{
+		{"step_index": 0, "source": "USER", "type": "USER_INPUT", "content": "Subagent started via AgentType"},
+		{"step_index": 1, "source": "SYSTEM", "type": "CHECKPOINT", "content": "compacted"},
+	})
+	rawStdin, _ := json.Marshal(map[string]any{
+		"hook_event_name": "PreInvocation",
+		"conversation_id": "sub-agent-check",
+		"agent_type":      "backend",
+		"transcript_path": plainPath,
+		"cwd":             repo,
+	})
+	chk, err := CheckCompaction(ctx, repo, rawStdin, CompactionCheckOptions{
+		Format:         HookFormatClaude,
+		TranscriptPath: plainPath,
+		ConversationID: "sub-agent-check",
+		HomeDir:        home,
+		Env:            env,
+		Now:            func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("CheckCompaction(AgentType): %v", err)
+	}
+	if chk.Role != CompactionRoleSubagent || chk.Ledger != nil || strings.Contains(chk.InjectedMarkdown, "SECRET_COORDINATOR_GOAL_ONLY") {
+		t.Fatalf("CheckCompaction(AgentType) leaked Coordinator ledger: %+v", chk)
+	}
+	if !strings.Contains(chk.InjectedMarkdown, "Do not claim Coordinator authority") {
+		t.Errorf("expected non-coordinator guardrail in subagent re-anchor:\n%s", chk.InjectedMarkdown)
+	}
+
+	// 4. CheckCompaction with unregistered subagent envelope stays isolated.
+	chkEnv, err := CheckCompaction(ctx, repo, nil, CompactionCheckOptions{
+		Format:         HookFormatAntigravity,
+		TranscriptPath: unregPath,
+		ConversationID: "sub-unreg-check",
+		HomeDir:        home,
+		Env:            env,
+		Now:            func() time.Time { return now },
+	})
+	if err != nil || chkEnv.Role != CompactionRoleSubagent || chkEnv.Ledger != nil || strings.Contains(chkEnv.InjectedMarkdown, "SECRET_COORDINATOR_GOAL_ONLY") {
+		t.Fatalf("CheckCompaction(envelope) leaked Coordinator ledger: (%+v, %v)", chkEnv, err)
+	}
+
+	// 5. BuildCompactReminder with TranscriptPath == "", AgentType == "", ConversationID of a correlated subagent:
+	//    (a) WITH followup-* record surfaces the followup directive and never leaks Coordinator ledger.
+	storeDir, err := resolveCompactionStoreDir(repo, config.ResolveOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatalf("resolveCompactionStoreDir: %v", err)
+	}
+	subWithFU := "sub-cursor-with-followup"
+	if err := saveCompactionCursor(storeDir, CompactionCursor{
+		ConversationID: subWithFU,
+		CorrelatedRole: CompactionRoleSubagent,
+	}, now); err != nil {
+		t.Fatalf("saveCompactionCursor(with-followup): %v", err)
+	}
+	if _, _, _, err := writeSubagentFollowupRecord(storeDir, SubagentFollowupRecord{
+		RecipientConversationID: subWithFU,
+		Entries: []SubagentFollowupEntry{
+			{
+				Timestamp:            now.UTC().Format(time.RFC3339),
+				SenderConversationID: "coord-owner",
+				MessageExcerpt:       "SUBAGENT_FOLLOWUP_DIRECTIVE_ONLY",
+			},
+		},
+	}, now); err != nil {
+		t.Fatalf("writeSubagentFollowupRecord: %v", err)
+	}
+	remCursorFU, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+		Event:          GuardEventPreCompact,
+		Format:         HookFormatAntigravity,
+		ConversationID: subWithFU,
+		HomeDir:        home,
+		Env:            env,
+	})
+	if err != nil {
+		t.Fatalf("BuildCompactReminder(cursor+followup): %v", err)
+	}
+	if remCursorFU.CompactionLedger == nil || remCursorFU.CompactionLedger.Role != CompactionRoleSubagent {
+		t.Fatalf("BuildCompactReminder(cursor+followup) expected subagent ledger summary, got %+v", remCursorFU.CompactionLedger)
+	}
+	if !strings.Contains(remCursorFU.ReminderMarkdown, "SUBAGENT_FOLLOWUP_DIRECTIVE_ONLY") {
+		t.Fatalf("BuildCompactReminder(cursor+followup) missing followup directive:\n%s", remCursorFU.ReminderMarkdown)
+	}
+	if strings.Contains(remCursorFU.ReminderMarkdown, "SECRET_COORDINATOR_GOAL_ONLY") {
+		t.Fatalf("BuildCompactReminder(cursor+followup) leaked Coordinator ledger:\n%s", remCursorFU.ReminderMarkdown)
+	}
+
+	//    (b) WITHOUT followup-* record stays isolated and never leaks Coordinator ledger.
+	subNoFU := "sub-cursor-no-followup"
+	if err := saveCompactionCursor(storeDir, CompactionCursor{
+		ConversationID: subNoFU,
+		CorrelatedRole: CompactionRoleSubagent,
+	}, now); err != nil {
+		t.Fatalf("saveCompactionCursor(no-followup): %v", err)
+	}
+	remCursorNoFU, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+		Event:          GuardEventPreCompact,
+		Format:         HookFormatAntigravity,
+		ConversationID: subNoFU,
+		HomeDir:        home,
+		Env:            env,
+	})
+	if err != nil {
+		t.Fatalf("BuildCompactReminder(cursor no-followup): %v", err)
+	}
+	if remCursorNoFU.CompactionLedger != nil || strings.Contains(remCursorNoFU.ReminderMarkdown, "SECRET_COORDINATOR_GOAL_ONLY") {
+		t.Fatalf("BuildCompactReminder(cursor no-followup) leaked Coordinator ledger: ledger=%+v\n%s", remCursorNoFU.CompactionLedger, remCursorNoFU.ReminderMarkdown)
+	}
+
+	//    (c) NO cursor saved (matching native PreCompact harnesses), WITH followup-* record:
+	//        surfaces the followup directive as subagent and never leaks Coordinator ledger.
+	subNoCursorFU := "sub-no-cursor-with-followup"
+	if _, _, _, err := writeSubagentFollowupRecord(storeDir, SubagentFollowupRecord{
+		RecipientConversationID: subNoCursorFU,
+		Entries: []SubagentFollowupEntry{
+			{
+				Timestamp:            now.UTC().Format(time.RFC3339),
+				SenderConversationID: "coord-owner",
+				MessageExcerpt:       "NO_CURSOR_FOLLOWUP_DIRECTIVE",
+			},
+		},
+	}, now); err != nil {
+		t.Fatalf("writeSubagentFollowupRecord(no-cursor): %v", err)
+	}
+	remNoCursorFU, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+		Event:          GuardEventPreCompact,
+		Format:         HookFormatClaude,
+		ConversationID: subNoCursorFU,
+		HomeDir:        home,
+		Env:            env,
+	})
+	if err != nil {
+		t.Fatalf("BuildCompactReminder(no-cursor+followup): %v", err)
+	}
+	if remNoCursorFU.CompactionLedger == nil || remNoCursorFU.CompactionLedger.Role != CompactionRoleSubagent {
+		t.Fatalf("BuildCompactReminder(no-cursor+followup) expected subagent ledger summary, got %+v", remNoCursorFU.CompactionLedger)
+	}
+	if !strings.Contains(remNoCursorFU.ReminderMarkdown, "NO_CURSOR_FOLLOWUP_DIRECTIVE") {
+		t.Fatalf("BuildCompactReminder(no-cursor+followup) missing followup directive:\n%s", remNoCursorFU.ReminderMarkdown)
+	}
+	if strings.Contains(remNoCursorFU.ReminderMarkdown, "SECRET_COORDINATOR_GOAL_ONLY") {
+		t.Fatalf("BuildCompactReminder(no-cursor+followup) leaked Coordinator ledger:\n%s", remNoCursorFU.ReminderMarkdown)
+	}
+
+	// 6. CheckCompaction with previously correlated unregistered subagent (cursor role=subagent)
+	//    or followup-* record (no cursor) never falls back to Coordinator on compaction.
+	plainCompPath := filepath.Join(t.TempDir(), "sub-prev-correlated-plain.jsonl")
+	writeJSONLLines(t, plainCompPath, []map[string]any{
+		{"step_index": 0, "source": "USER", "type": "USER_INPUT", "content": "Plain transcript line"},
+		{"step_index": 1, "source": "SYSTEM", "type": "CHECKPOINT", "content": "compacted"},
+	})
+	chkCursorSub, err := CheckCompaction(ctx, repo, nil, CompactionCheckOptions{
+		Format:         HookFormatAntigravity,
+		TranscriptPath: plainCompPath,
+		ConversationID: subNoFU,
+		HomeDir:        home,
+		Env:            env,
+		Now:            func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("CheckCompaction(prev-correlated subagent): %v", err)
+	}
+	if chkCursorSub.Role != CompactionRoleSubagent || chkCursorSub.Ledger != nil || strings.Contains(chkCursorSub.InjectedMarkdown, "SECRET_COORDINATOR_GOAL_ONLY") {
+		t.Fatalf("CheckCompaction(prev-correlated subagent) leaked Coordinator ledger: %+v", chkCursorSub)
+	}
+	chkNoCursorFU, err := CheckCompaction(ctx, repo, nil, CompactionCheckOptions{
+		Format:         HookFormatAntigravity,
+		TranscriptPath: plainCompPath,
+		ConversationID: subNoCursorFU,
+		HomeDir:        home,
+		Env:            env,
+		Now:            func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("CheckCompaction(no-cursor followup subagent): %v", err)
+	}
+	if chkNoCursorFU.Role != CompactionRoleSubagent || chkNoCursorFU.Ledger == nil || chkNoCursorFU.Ledger.Role != CompactionRoleSubagent {
+		t.Fatalf("CheckCompaction(no-cursor followup subagent) expected subagent ledger, got %+v", chkNoCursorFU)
+	}
+	if !strings.Contains(chkNoCursorFU.InjectedMarkdown, "NO_CURSOR_FOLLOWUP_DIRECTIVE") || strings.Contains(chkNoCursorFU.InjectedMarkdown, "SECRET_COORDINATOR_GOAL_ONLY") {
+		t.Fatalf("CheckCompaction(no-cursor followup subagent) wrong markdown:\n%s", chkNoCursorFU.InjectedMarkdown)
+	}
+}
+
+func TestCompactionSubagentInlineAnchorLongBacktickFenceBudget(t *testing.T) {
+	t.Parallel()
+	fenceRun := strings.Repeat("`", 20)
+	prompt := "Header " + fenceRun + " nested block " + fenceRun + "\n" + strings.Repeat("detail line for compaction budget ", 160)
+	rec := SubagentLedgerRecord{
+		LedgerID:        "20261229T040000Z-fence0000000",
+		Role:            CompactionRoleSubagent,
+		Domain:          "testing",
+		WorkerRoleLabel: "Testing Specialist",
+		SpecialistSkill: ".maldrek/specialists/testing/SKILL.md",
+		Branch:          "feat/item8-3-antigravity-compaction-persistence",
+		Model:           "pro",
+		PromptExcerpt:   prompt,
+	}
+
+	anchor := renderSubagentInlineAnchor(rec, "/tmp/compaction/subagent-fence.md")
+	if len(anchor) > MaxCompactionInlineSubagentBytes {
+		t.Fatalf("inline anchor len = %d, exceeds MaxCompactionInlineSubagentBytes (%d)", len(anchor), MaxCompactionInlineSubagentBytes)
+	}
+	wantFence := strings.Repeat("`", 21)
+	if !strings.Contains(anchor, wantFence+"text\n") {
+		t.Fatalf("expected opening %d-backtick fence in anchor:\n%s", len(wantFence), anchor)
+	}
+	if !strings.HasSuffix(anchor, "\n"+wantFence) {
+		t.Fatalf("expected balanced closing %d-backtick fence at end of anchor:\n%s", len(wantFence), anchor)
+	}
+
+	reanchor := formatSubagentReanchorMarkdown(rec, "/tmp/compaction/subagent-fence.md", true)
+	closeIdx := strings.LastIndex(reanchor, "\n"+wantFence+"\n")
+	recoveryIdx := strings.Index(reanchor, "### Mandatory Recovery Steps")
+	if closeIdx < 0 || recoveryIdx < 0 || recoveryIdx <= closeIdx {
+		t.Fatalf("expected ### Mandatory Recovery Steps strictly outside balanced closing fence (closeIdx=%d, recoveryIdx=%d):\n%s", closeIdx, recoveryIdx, reanchor)
+	}
+}
+
+func TestCompactionStoreErrorsRedactSecrets(t *testing.T) {
+	t.Parallel()
+	secret := "ghp_" + "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
+	base := t.TempDir()
+
+	// 1. ensureCompactionStoreDir fails when parent path is a regular file.
+	blockerFile := filepath.Join(base, "blocker-"+secret)
+	writeTestFile(t, blockerFile, "x", 0o600)
+	errDir := ensureCompactionStoreDir(filepath.Join(blockerFile, "sub"))
+	if errDir == nil || strings.Contains(errDir.Error(), secret) || !strings.Contains(errDir.Error(), "REDACTED") {
+		t.Fatalf("ensureCompactionStoreDir error did not redact secret: %v", errDir)
+	}
+
+	// 2. readRegularCompactionFile redacts secret on missing file (preserving os.ErrNotExist) and oversize file (preserving fsutil.ErrFileTooLarge).
+	missingPath := filepath.Join(base, "missing-"+secret+".json")
+	_, errMiss := readRegularCompactionFile(missingPath, 1024)
+	if errMiss == nil || !errors.Is(errMiss, os.ErrNotExist) {
+		t.Fatalf("readRegularCompactionFile(missing) expected os.ErrNotExist, got %v", errMiss)
+	}
+	if strings.Contains(errMiss.Error(), secret) || !strings.Contains(errMiss.Error(), "REDACTED") {
+		t.Fatalf("readRegularCompactionFile(missing) error did not redact secret: %v", errMiss)
+	}
+
+	oversizePath := filepath.Join(base, "big-"+secret+".json")
+	writeTestFile(t, oversizePath, strings.Repeat("a", 64), 0o600)
+	_, errBig := readRegularCompactionFile(oversizePath, 16)
+	if errBig == nil || !errors.Is(errBig, fsutil.ErrFileTooLarge) {
+		t.Fatalf("readRegularCompactionFile(oversize) expected fsutil.ErrFileTooLarge, got %v", errBig)
+	}
+	if strings.Contains(errBig.Error(), secret) || !strings.Contains(errBig.Error(), "REDACTED") {
+		t.Fatalf("readRegularCompactionFile(oversize) error did not redact secret: %v", errBig)
+	}
+
+	// 3. writeCompactionFileAtomic redacts secret on oversize payload and missing parent dir.
+	errWriteBig := writeCompactionFileAtomic(missingPath, bytes.Repeat([]byte("b"), int(MaxCompactionLedgerBytes)+1))
+	if errWriteBig == nil || !errors.Is(errWriteBig, fsutil.ErrFileTooLarge) {
+		t.Fatalf("writeCompactionFileAtomic(oversize) expected fsutil.ErrFileTooLarge, got %v", errWriteBig)
+	}
+	if strings.Contains(errWriteBig.Error(), secret) || !strings.Contains(errWriteBig.Error(), "REDACTED") {
+		t.Fatalf("writeCompactionFileAtomic(oversize) error did not redact secret: %v", errWriteBig)
+	}
+
+	errWriteDir := writeCompactionFileAtomic(filepath.Join(blockerFile, "leaf-"+secret+".json"), []byte("{}"))
+	if errWriteDir == nil || strings.Contains(errWriteDir.Error(), secret) || !strings.Contains(errWriteDir.Error(), "REDACTED") {
+		t.Fatalf("writeCompactionFileAtomic(bad parent) error did not redact secret: %v", errWriteDir)
+	}
+}
+
+func TestCompactionGlobalModeHotPathZeroGitSubprocess(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo, home, env := initTestGitRepo(t, "")
+	now := time.Date(2026, 12, 29, 4, 45, 0, 0, time.UTC)
+
+	emptyPathEnv := make(map[string]string, len(env)+1)
+	for k, v := range env {
+		emptyPathEnv[k] = v
+	}
+	emptyPathEnv["PATH"] = ""
+
+	// 1. PersistCompactionTask in Global Mode succeeds with PATH="" (zero git subprocess).
+	pRes, err := PersistCompactionTask(ctx, repo, PersistTaskOptions{
+		Role:           CompactionRoleCoordinator,
+		ConversationID: "global-zero-git",
+		Goal:           "Global Mode hot path without git binary",
+		Phase:          "S4",
+		HomeDir:        home,
+		Env:            emptyPathEnv,
+		Now:            func() time.Time { return now },
+	})
+	if err != nil || !pRes.OK || pRes.Mode != config.ModeGlobal {
+		t.Fatalf("PersistCompactionTask(global, PATH='') = (%+v, %v)", pRes, err)
+	}
+
+	// 2. Non-compacted CheckCompaction in Global Mode succeeds with PATH="" (zero git subprocess).
+	nonCompactPath := filepath.Join(t.TempDir(), "global-non-compact.jsonl")
+	writeJSONLLines(t, nonCompactPath, []map[string]any{
+		{"step_index": 0, "source": "USER", "type": "USER_INPUT", "content": "Hello Global Mode"},
+	})
+	cNoComp, err := CheckCompaction(ctx, repo, nil, CompactionCheckOptions{
+		Format:         HookFormatAntigravity,
+		TranscriptPath: nonCompactPath,
+		ConversationID: "global-zero-git-check",
+		HomeDir:        home,
+		Env:            emptyPathEnv,
+		Now:            func() time.Time { return now },
+	})
+	if err != nil || !cNoComp.OK || cNoComp.Mode != config.ModeGlobal || cNoComp.Compacted {
+		t.Fatalf("CheckCompaction(global non-compacted, PATH='') = (%+v, %v)", cNoComp, err)
+	}
+
+	// 3. Compacted Coordinator in Global Mode hydrates BuildCompactReminder when git is available.
+	compactPath := filepath.Join(t.TempDir(), "global-compact.jsonl")
+	writeJSONLLines(t, compactPath, []map[string]any{
+		{"step_index": 0, "source": "USER", "type": "USER_INPUT", "content": "Coordinator Global Mode"},
+		{"step_index": 1, "source": "SYSTEM", "type": "CHECKPOINT", "content": "compacted"},
+	})
+	cComp, err := CheckCompaction(ctx, repo, nil, CompactionCheckOptions{
+		Format:         HookFormatAntigravity,
+		TranscriptPath: compactPath,
+		ConversationID: "global-compact-hydrated",
+		HomeDir:        home,
+		Env:            env,
+		Now:            func() time.Time { return now },
+	})
+	if err != nil || !cComp.OK || cComp.Mode != config.ModeGlobal || !cComp.Compacted {
+		t.Fatalf("CheckCompaction(global compacted) = (%+v, %v)", cComp, err)
+	}
+	if !strings.Contains(cComp.InjectedMarkdown, "Global Mode hot path without git binary") {
+		t.Errorf("compacted Global Mode reminder did not hydrate Coordinator ledger:\n%s", cComp.InjectedMarkdown)
+	}
+
+	// 4. SyncCoordinatorLedgerSnapshot succeeds in Global Mode with PATH="" (zero git subprocess).
+	inv0 := 0
+	snap, err := SyncCoordinatorLedgerSnapshot(ctx, repo, CoordinatorSnapshotHints{
+		ConversationID:      "global-zero-git",
+		LastUserInput:       "Sync global snapshot without git binary",
+		RecordUserDirective: true,
+		HomeDir:             home,
+		Env:                 emptyPathEnv,
+		Now:                 func() time.Time { return now.Add(time.Minute) },
+	})
+	if err != nil || snap == nil || !snap.Present {
+		t.Fatalf("SyncCoordinatorLedgerSnapshot(global, PATH='') = (%+v, %v)", snap, err)
+	}
+
+	// 5. PreInvocation invocationNum=0 dynamic turn evolution succeeds with PATH="".
+	turnPayload, _ := json.Marshal(map[string]any{
+		"hookEventName":  "PreInvocation",
+		"conversationId": "global-zero-git",
+		"workspacePaths": []string{repo},
+		"transcriptPath": nonCompactPath,
+		"invocationNum":  inv0,
+		"lastUserInput":  "Follow-up global turn directive without git binary",
+	})
+	cTurn, err := CheckCompaction(ctx, repo, turnPayload, CompactionCheckOptions{
+		Format:  HookFormatAntigravity,
+		HomeDir: home,
+		Env:     emptyPathEnv,
+		Now:     func() time.Time { return now.Add(2 * time.Minute) },
+	})
+	if err != nil || !cTurn.OK || cTurn.Mode != config.ModeGlobal {
+		t.Fatalf("CheckCompaction(global invocationNum=0, PATH='') = (%+v, %v)", cTurn, err)
+	}
+
+	// 6. EvaluateGuard invoke_subagent + send_message succeed in Global Mode with PATH="".
+	cfgGlobal, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatalf("load global config: %v", err)
+	}
+	cfgGlobal.RequireSpecialistSkills = false
+	cfgGlobal.OrchestrationMode = "auto"
+
+	spawnPayload, _ := json.Marshal(map[string]any{
+		"hookEventName":  "PreToolUse",
+		"conversationId": "global-zero-git",
+		"workspacePaths": []string{repo},
+		"toolCall": map[string]any{
+			"id":   "tc-global-spawn",
+			"name": "invoke_subagent",
+			"args": map[string]any{
+				"TypeName": "research",
+				"Prompt":   "Global mode spawn without git binary on PATH.",
+			},
+		},
+	})
+	decSpawn, err := EvaluateGuard(ctx, repo, spawnPayload, GuardOptions{
+		Event:   GuardEventPreToolUse,
+		Format:  HookFormatAntigravity,
+		Config:  cfgGlobal,
+		HomeDir: home,
+		Env:     emptyPathEnv,
+		Now:     func() time.Time { return now.Add(3 * time.Minute) },
+	})
+	if err != nil || decSpawn.Decision != GuardDecisionAllow {
+		t.Fatalf("EvaluateGuard(global invoke_subagent, PATH='') = (%+v, %v)", decSpawn, err)
+	}
+
+	msgPayload, _ := json.Marshal(map[string]any{
+		"hookEventName":  "PreToolUse",
+		"conversationId": "global-zero-git",
+		"workspacePaths": []string{repo},
+		"toolCall": map[string]any{
+			"id":   "tc-global-msg",
+			"name": "send_message",
+			"args": map[string]any{
+				"Recipient": "global-sub-conv",
+				"Message":   "Global mode ad-hoc directive without git binary on PATH.",
+			},
+		},
+	})
+	decMsg, err := EvaluateGuard(ctx, repo, msgPayload, GuardOptions{
+		Event:   GuardEventPreToolUse,
+		Format:  HookFormatAntigravity,
+		Config:  cfgGlobal,
+		HomeDir: home,
+		Env:     emptyPathEnv,
+		Now:     func() time.Time { return now.Add(4 * time.Minute) },
+	})
+	if err != nil || decMsg.Decision != GuardDecisionAllow {
+		t.Fatalf("EvaluateGuard(global send_message, PATH='') = (%+v, %v)", decMsg, err)
+	}
+}
+
+func TestCompactionPrunePrefixPartitionAndCursorCap(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "compaction-partition-prune")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 29, 4, 0, 0, 0, time.UTC)
+
+	// Seed 130 cursors (> MaxCompactionStoreEntries=128) + 70 subagents (> MaxCompactionSubagentEntries=64)
+	// + 1 fresh coordinator + 1 expired (31d) coordinator + 1 symlink.
+	for i := 0; i < 130; i++ {
+		name := fmt.Sprintf("cursor-%016x.json", i)
+		cur := CompactionCursor{
+			SchemaVersion:  CompactionCursorSchemaVersion,
+			ConversationID: fmt.Sprintf("cur-%d", i),
+			UpdatedAt:      now.Add(-time.Duration(130-i) * time.Minute).Format(time.RFC3339Nano),
+		}
+		b, _ := json.Marshal(cur)
+		writeTestFile(t, filepath.Join(dir, name), string(b), 0o600)
+	}
+	for i := 0; i < 70; i++ {
+		id := fmt.Sprintf("20261229T00%02d%02dZ-%012x", i/60, i%60, i)
+		rec := SubagentLedgerRecord{
+			SchemaVersion: CompactionLedgerSchemaVersion,
+			LedgerID:      id,
+			Role:          CompactionRoleSubagent,
+			UpdatedAt:     now.Add(-time.Duration(70-i) * time.Minute).Format(time.RFC3339Nano),
+		}
+		b, _ := json.Marshal(rec)
+		writeTestFile(t, filepath.Join(dir, "subagent-"+id+".json"), string(b), 0o600)
+		writeTestFile(t, filepath.Join(dir, "subagent-"+id+".md"), "# sub\n", 0o600)
+	}
+	freshCoord, _ := json.Marshal(CoordinatorLedgerRecord{
+		SchemaVersion: CompactionLedgerSchemaVersion,
+		LedgerID:      "fresh",
+		Role:          CompactionRoleCoordinator,
+		UpdatedAt:     now.Add(-24 * time.Hour).Format(time.RFC3339Nano),
+	})
+	oldCoord, _ := json.Marshal(CoordinatorLedgerRecord{
+		SchemaVersion: CompactionLedgerSchemaVersion,
+		LedgerID:      "old",
+		Role:          CompactionRoleCoordinator,
+		UpdatedAt:     now.Add(-31 * 24 * time.Hour).Format(time.RFC3339Nano),
+	})
+	writeTestFile(t, filepath.Join(dir, "coordinator-fresh.json"), string(freshCoord), 0o600)
+	writeTestFile(t, filepath.Join(dir, "coordinator-fresh.md"), "# fresh\n", 0o600)
+	writeTestFile(t, filepath.Join(dir, "coordinator-old.json"), string(oldCoord), 0o600)
+	writeTestFile(t, filepath.Join(dir, "coordinator-old.md"), "# old\n", 0o600)
+
+	if runtime.GOOS != "windows" {
+		target := filepath.Join(t.TempDir(), "outside.json")
+		writeTestFile(t, target, "{}", 0o600)
+		_ = os.Symlink(target, filepath.Join(dir, "cursor-symlink00000001.json"))
+	}
+
+	pruneCompactionStore(dir, now)
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var subJSON, curJSON, coordJSON int
+	for _, de := range entries {
+		name := de.Name()
+		if !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		if name == "cursor-symlink00000001.json" {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(name, "subagent-"):
+			subJSON++
+		case strings.HasPrefix(name, "cursor-"):
+			curJSON++
+		case strings.HasPrefix(name, "coordinator-"):
+			coordJSON++
+		}
+	}
+	if subJSON != MaxCompactionSubagentEntries {
+		t.Errorf("remaining subagent JSON = %d, want %d", subJSON, MaxCompactionSubagentEntries)
+	}
+	if curJSON != MaxCompactionStoreEntries {
+		t.Errorf("remaining cursor JSON = %d, want %d", curJSON, MaxCompactionStoreEntries)
+	}
+	if coordJSON != 1 {
+		t.Errorf("remaining coordinator JSON = %d, want 1", coordJSON)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "coordinator-old.json")); !os.IsNotExist(err) {
+		t.Errorf("expected expired coordinator-old.json pruned, err=%v", err)
+	}
+	if runtime.GOOS != "windows" {
+		if _, err := os.Lstat(filepath.Join(dir, "cursor-symlink00000001.json")); err != nil {
+			t.Errorf("expected symlink entry skipped by pruneCompactionStore, err=%v", err)
+		}
+	}
+}
+
+func TestCompactionSwarmBatchPersistence(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+	now := time.Date(2026, 12, 29, 4, 50, 0, 0, time.UTC)
+
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	cfg.RequireSpecialistSkills = false
+
+	swarmPayload, _ := json.Marshal(map[string]any{
+		"hookEventName":  "PreToolUse",
+		"conversationId": "swarm-parent-1",
+		"workspacePaths": []string{repo},
+		"toolCall": map[string]any{
+			"id":   "tc-swarm-1",
+			"name": "swarm",
+			"args": map[string]any{
+				"action": "add",
+				"workers": []map[string]any{
+					{"name": "worker-alpha", "brief": "Implement slice alpha with unit tests."},
+					{"name": "worker-beta", "brief": "Implement slice beta with integration tests."},
+					{"name": "worker-gamma", "brief": "Implement slice gamma with contract tests."},
+				},
+			},
+		},
+	})
+	dec, err := EvaluateGuard(ctx, repo, swarmPayload, GuardOptions{
+		Event:   GuardEventPreToolUse,
+		Config:  cfg,
+		HomeDir: home,
+		Env:     env,
+		Now:     func() time.Time { return now },
+	})
+	if err != nil || dec.Decision != GuardDecisionAllow {
+		t.Fatalf("EvaluateGuard(swarm batch) = (%+v, %v)", dec, err)
+	}
+
+	storeDir, err := resolveCompactionStoreDir(repo, config.ResolveOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(storeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	for _, de := range entries {
+		if !strings.HasPrefix(de.Name(), "subagent-") || !strings.HasSuffix(de.Name(), ".json") {
+			continue
+		}
+		count++
+		data, rerr := os.ReadFile(filepath.Join(storeDir, de.Name()))
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		var rec SubagentLedgerRecord
+		if uerr := json.Unmarshal(data, &rec); uerr != nil {
+			t.Fatal(uerr)
+		}
+		if rec.Harness != HookFormatAntigravity {
+			t.Errorf("ledger %s Harness = %q, want %q", de.Name(), rec.Harness, HookFormatAntigravity)
+		}
+	}
+	if count != 3 {
+		t.Fatalf("swarm batch persisted %d subagent ledger(s), want 3", count)
+	}
+}
+
+func TestCompactionSubagentAutoDetectedHarness(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+	now := time.Date(2026, 12, 29, 4, 55, 0, 0, time.UTC)
+
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	cfg.RequireSpecialistSkills = false
+
+	payload, _ := json.Marshal(map[string]any{
+		"hookEventName":  "PreToolUse",
+		"conversationId": "parent-autodetect",
+		"workspacePaths": []string{repo},
+		"toolCall": map[string]any{
+			"id":   "tc-auto-harness",
+			"name": "invoke_subagent",
+			"args": map[string]any{
+				"TypeName": "research",
+				"Prompt":   "Verify auto-detected harness metadata is saved in subagent ledger.",
+			},
+		},
+	})
+	// opts.Format intentionally empty so parseGuardStdinPayload auto-detects antigravity.
+	dec, err := EvaluateGuard(ctx, repo, payload, GuardOptions{
+		Event:   GuardEventPreToolUse,
+		Config:  cfg,
+		HomeDir: home,
+		Env:     env,
+		Now:     func() time.Time { return now },
+	})
+	if err != nil || dec.Decision != GuardDecisionAllow {
+		t.Fatalf("EvaluateGuard(auto format) = (%+v, %v)", dec, err)
+	}
+
+	storeDir, err := resolveCompactionStoreDir(repo, config.ResolveOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(storeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, de := range entries {
+		if !strings.HasPrefix(de.Name(), "subagent-") || !strings.HasSuffix(de.Name(), ".json") {
+			continue
+		}
+		data, rerr := os.ReadFile(filepath.Join(storeDir, de.Name()))
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		var rec SubagentLedgerRecord
+		if uerr := json.Unmarshal(data, &rec); uerr != nil {
+			t.Fatal(uerr)
+		}
+		found = true
+		if rec.Harness != HookFormatAntigravity {
+			t.Errorf("SubagentLedgerRecord.Harness = %q, want auto-detected %q", rec.Harness, HookFormatAntigravity)
+		}
+	}
+	if !found {
+		t.Fatal("expected persisted subagent ledger with auto-detected Harness")
+	}
+}
+
+func makeValidV3TestSpec() string {
+	return strings.Join([]string{
+		"# Architect Spec v1",
+		"",
+		"## Component & File Map",
+		"- `src/app.go` — main application entrypoint.",
+		"",
+		"## Interface & Invariant Contracts",
+		"- Preserve strict read-only guarantees, non-nil JSON slices, and `SyncCoordinatorLedgerSnapshot` invariants.",
+		"",
+		"## Statechart & Failure Modes",
+		"| State | Event | Next | Guard |",
+		"| --- | --- | --- | --- |",
+		"| `INIT` | valid input | `DONE` | fail closed on invalid state |",
+		"",
+		"## Sibling-Sink Inventory",
+		"- Primary sink `src/app.go` verified across callers.",
+		"",
+		"## Hard-Blocker & Trust-Boundary Check",
+		"- **Open Decisions / Unvetted Dependencies:** None",
+		"",
+		"## Work Slices & Test Matrix",
+		"| Slice | Files | Verification |",
+		"| --- | --- | --- |",
+		"| Slice 1 | `src/app.go` | unit and contract verification |",
+		"",
+	}, "\n")
+}
+
+func makeTailoredSkillFixture(domain string) string {
+	return strings.Join([]string{
+		"---",
+		"name: maldrek-tailored-" + domain,
+		"description: \"Tailored " + domain + " specialist for compaction v3 tests.\"",
+		"tailored: true",
+		"domain: " + domain,
+		"maldrek_version: \"2.0.0\"",
+		"stack_manifest_hash: \"0000000000000000000000000000000000000000000000000000000000000000\"",
+		"rules_hash: \"0000000000000000000000000000000000000000000000000000000000000000\"",
+		"generated_at: \"2026-12-29T00:00:00Z\"",
+		"---",
+		"",
+		"# " + domain + " Specialist",
+		"",
+		"## Scope & Stack Context",
+		"- Go static binary built with standard library idioms across supported operating systems.",
+		"- Covers CLI subcommands, repository configuration loading, and deterministic validation helpers.",
+		"",
+		"## Core Invariants & Architecture Rules",
+		"- Maintain explicit error propagation, deterministic output ordering, and root-contained filesystem operations.",
+		"- Keep configuration schemas synchronized across shared project settings and local override layers.",
+		"",
+		"## Domain Failure Modes & Anti-Patterns",
+		"- Reject unvalidated relative paths and partial multi-file state mutations on failure.",
+		"- Never silently ignore parse errors or rely on nondeterministic map iteration order in output.",
+		"",
+		"## Security & Performance Pitfalls",
+		"- Enforce strict byte caps and redact secrets before serializing structured JSON payloads.",
+		"- Compile regular expressions once at package initialization and avoid unbounded reader calls.",
+		"",
+		"## Testing & Verification Idioms",
+		"- Write table-driven unit tests using isolated temporary directories and deterministic clocks.",
+		"- Run race-enabled Go tests across all modified packages before delivering any changes.",
+		"",
+		"## Workflow & Bar Guardrails",
+		"- Honor repository intent documents, keep test inventories synchronized, and respect protected file locks.",
+		"- Never weaken safety checks or bypass verification gates prior to delivering repository changes.",
+		"",
+	}, "\n")
+}
+
+func TestCompactionCoordinatorAutoHydratePreservesExplicitFields(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
+		"\n[maldrek.specialists]\narchitect_handoff = \"auto\"\n"
+	repo, home, env := initTestGitRepo(t, strictTOML)
+	branch := "feat/v3-hydrate"
+	runTestGit(t, repo, "checkout", "-b", branch)
+
+	localTOML := strings.Join([]string{
+		"[maldrek.specialists.tier_map.antigravity]",
+		`lightweight = ["Gemini Helium (Low)"]`,
+		`standard = ["Gemini Helium (Medium)"]`,
+		`flagship = ["Gemini Neon (High)"]`,
+		`frontier = ["Gemini Neon (XHigh)"]`,
+		"",
+		"[maldrek.specialists.tier_map.antigravity.domains]",
+		`testing = ["Gemini Helium (High)"]`,
+		"",
+	}, "\n")
+	writeTestFile(t, filepath.Join(repo, ".maldrek.local.toml"), localTOML, 0o600)
+
+	now := time.Date(2026, 12, 29, 5, 0, 0, 0, time.UTC)
+	resolveOpts := config.ResolveOptions{HomeDir: home, Env: env}
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+
+	// 1. Seed explicit Coordinator fields (Goal must NOT be clobbered by OriginalRequest).
+	persisted, err := PersistCompactionTask(ctx, repo, PersistTaskOptions{
+		Role:                CompactionRoleCoordinator,
+		Branch:              branch,
+		ConversationID:      "coord-v3-hydrate",
+		Goal:                "Explicit owner goal wins",
+		Phase:               "S1",
+		LockedDecisions:     []string{"D1 zero footprint"},
+		NegativeConstraints: []string{"No new packages"},
+		ActiveLanes:         []string{"Slice V3-4"},
+		Milestones:          []string{"Spec approved"},
+		Notes:               []string{"Keep pure-FS hot path"},
+		HomeDir:             home,
+		Config:              cfg,
+		Env:                 env,
+		Now:                 func() time.Time { return now },
+	})
+	if err != nil || !persisted.OK {
+		t.Fatalf("PersistCompactionTask: (%+v, %v)", persisted, err)
+	}
+
+	// 2. Populate live workflow state, architect spec, freeze, pending sweep receipt, and spawn_log.json.
+	if _, err := sweepreceipt.InitBranchWorkflow(ctx, repo, sweepreceipt.InitWorkflowOptions{
+		WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: branch, HomeDir: home, Config: cfg, Env: env, Now: func() time.Time { return now }},
+		PlanMode:        sweepreceipt.PlanModeDetailed,
+		PlanSummary:     "v3 hydrate plan",
+	}); err != nil {
+		t.Fatalf("InitBranchWorkflow: %v", err)
+	}
+	if _, err := sweepreceipt.ConfirmBranchWorkflowPlan(ctx, repo, sweepreceipt.ConfirmPlanOptions{
+		WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: branch, HomeDir: home, Config: cfg, Env: env, Now: func() time.Time { return now }},
+		OwnerApproved:   true,
+	}); err != nil {
+		t.Fatalf("ConfirmBranchWorkflowPlan: %v", err)
+	}
+	if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{
+		WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: branch, HomeDir: home, Config: cfg, Env: env, Now: func() time.Time { return now }},
+		ToPhase:         sweepreceipt.WorkflowPhaseS3,
+		Event:           "confirm",
+	}); err != nil {
+		t.Fatalf("AdvanceBranchWorkflow(S3): %v", err)
+	}
+	if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{
+		WorkflowOptions: sweepreceipt.WorkflowOptions{Branch: branch, HomeDir: home, Config: cfg, Env: env, Now: func() time.Time { return now }},
+		ToPhase:         sweepreceipt.WorkflowPhaseS4,
+		Event:           "skip_spec",
+	}); err != nil {
+		t.Fatalf("AdvanceBranchWorkflow(S4): %v", err)
+	}
+
+	hooksOff := false
+	specRes, err := sweepreceipt.SaveBranchSpec(ctx, repo, cfg, branch, makeValidV3TestSpec(), sweepreceipt.SaveSpecOptions{
+		Reason:                   "initial v1 spec",
+		AgentID:                  "arch-1",
+		SubagentSpawnHooksActive: &hooksOff,
+		ResolveOpts:              resolveOpts,
+		Now:                      func() time.Time { return now },
+	})
+	if err != nil || !specRes.OK {
+		t.Fatalf("SaveBranchSpec: (%+v, %v)", specRes, err)
+	}
+
+	freezeRes, err := sweepreceipt.AcquireFreeze(ctx, repo, sweepreceipt.FreezeOptions{
+		HomeDir: home,
+		Config:  cfg,
+		Env:     env,
+		Now:     func() time.Time { return now },
+	})
+	if err != nil || !freezeRes.Active {
+		t.Fatalf("AcquireFreeze: (%+v, %v)", freezeRes, err)
+	}
+
+	if err := sweepreceipt.RecordObservedSpawn(repo, cfg.Mode, sweepreceipt.ObservedSpawnEntry{
+		Timestamp:      now.Format(time.RFC3339),
+		Domain:         "backend",
+		Model:          "Gemini Neon (High)",
+		ResolvedEffort: "high",
+	}, resolveOpts); err != nil {
+		t.Fatalf("RecordObservedSpawn: %v", err)
+	}
+
+	// 3. Call SyncCoordinatorLedgerSnapshot with PATH="" (zero git subprocesses) and explicit sweep pass hints.
+	emptyPathEnv := make(map[string]string, len(env)+1)
+	for k, v := range env {
+		emptyPathEnv[k] = v
+	}
+	emptyPathEnv["PATH"] = ""
+	openFindings := 2
+	summary, err := SyncCoordinatorLedgerSnapshot(ctx, repo, CoordinatorSnapshotHints{
+		Branch:            branch,
+		ConversationID:    "coord-v3-hydrate",
+		LastUserInput:     "Auto-captured original request excerpt for v3 hydration",
+		ReceiptStatus:     ReceiptStatusPending,
+		RequiredPasses:    []string{"code-review", "security-audit", "performance-audit"},
+		CompletedPasses:   []string{"code-review"},
+		MissingPasses:     []string{"security-audit", "performance-audit"},
+		OpenFindingsCount: &openFindings,
+		Harnesses:         []string{"antigravity"},
+		HomeDir:           home,
+		Config:            cfg,
+		Env:               emptyPathEnv,
+		Now:               func() time.Time { return now.Add(2 * time.Minute) },
+	})
+	if err != nil || summary == nil || !summary.Present {
+		t.Fatalf("SyncCoordinatorLedgerSnapshot(PATH='') = (%+v, %v)", summary, err)
+	}
+
+	storeDir, err := resolveCompactionStoreDir(repo, resolveOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, _, mdPath, ok := loadCoordinatorLedger(storeDir, compactionBranchKey(branch, "coord-v3-hydrate"))
+	if !ok {
+		t.Fatalf("loadCoordinatorLedger failed")
+	}
+
+	// Verify explicit fields preserved verbatim.
+	if rec.CreatedAt != now.Format(time.RFC3339Nano) {
+		t.Errorf("CreatedAt clobbered: got %q, want %q", rec.CreatedAt, now.Format(time.RFC3339Nano))
+	}
+	if rec.Goal != "Explicit owner goal wins" {
+		t.Errorf("explicit Goal clobbered: got %q", rec.Goal)
+	}
+	if !slices.Equal(rec.LockedDecisions, []string{"D1 zero footprint"}) ||
+		!slices.Equal(rec.NegativeConstraints, []string{"No new packages"}) ||
+		!slices.Equal(rec.ActiveLanes, []string{"Slice V3-4"}) ||
+		!slices.Equal(rec.Milestones, []string{"Spec approved"}) ||
+		!slices.Equal(rec.Notes, []string{"Keep pure-FS hot path"}) {
+		t.Errorf("explicit slices were not preserved verbatim: %+v", rec)
+	}
+
+	// Verify auto-hydrated live fields.
+	if rec.Phase != "S4" || rec.PlanMode != sweepreceipt.PlanModeDetailed || rec.NextRequiredStep == "" {
+		t.Errorf("workflow fields not hydrated: phase=%q plan=%q next=%q", rec.Phase, rec.PlanMode, rec.NextRequiredStep)
+	}
+	if rec.SpecRevision != specRes.Revision || rec.SpecSHA256 != specRes.Metadata.SpecSHA256 || rec.SpecPath == "" {
+		t.Errorf("spec fields not hydrated: rev=%d sha=%q path=%q", rec.SpecRevision, rec.SpecSHA256, rec.SpecPath)
+	}
+	if !rec.FreezeActive || rec.ReceiptStatus != ReceiptStatusPending || rec.OpenFindingsCount != 2 {
+		t.Errorf("sweep fields mismatch: freeze=%t receipt=%q open=%d", rec.FreezeActive, rec.ReceiptStatus, rec.OpenFindingsCount)
+	}
+	if !slices.Equal(rec.RequiredPasses, []string{"code-review", "security-audit", "performance-audit"}) ||
+		!slices.Equal(rec.CompletedPasses, []string{"code-review"}) ||
+		!slices.Equal(rec.MissingPasses, []string{"security-audit", "performance-audit"}) {
+		t.Errorf("pass slices mismatch: req=%v comp=%v miss=%v", rec.RequiredPasses, rec.CompletedPasses, rec.MissingPasses)
+	}
+	if rec.OriginalRequest != "Auto-captured original request excerpt for v3 hydration" {
+		t.Errorf("OriginalRequest not captured: %q", rec.OriginalRequest)
+	}
+	if len(rec.TierMapSummary) == 0 || !strings.Contains(strings.Join(rec.TierMapSummary, "\n"), "domain:testing=Gemini Helium (High)") {
+		t.Errorf("TierMapSummary missing domain override: %v", rec.TierMapSummary)
+	}
+	if len(rec.ObservedLanes) == 0 || !strings.Contains(rec.ObservedLanes[0], "domain=backend") {
+		t.Errorf("ObservedLanes missing spawn_log entry: %v", rec.ObservedLanes)
+	}
+
+	mdBytes, err := os.ReadFile(mdPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	md := string(mdBytes)
+	for _, want := range []string{
+		"## Tier Map (Exact Primary Models)",
+		"MISSING: security-audit, performance-audit",
+		"## Standing Coordinator Invariants & Hard Blockers",
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("coordinator ledger markdown missing %q:\n%s", want, md)
+		}
+	}
+}
+
+func TestCompactionCoordinatorInlineAnchorInvariantsSurviveTruncation(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+
+	decisions := make([]string, 0, 20)
+	lanes := make([]string, 0, 20)
+	directives := make([]string, 0, 16)
+	for i := 0; i < 20; i++ {
+		decisions = append(decisions, fmt.Sprintf("Locked decision %02d: %s", i, strings.Repeat("preserve invariant ", 12)))
+		lanes = append(lanes, fmt.Sprintf("Active lane %02d: %s", i, strings.Repeat("shard cleanly ", 12)))
+	}
+	for i := 0; i < 16; i++ {
+		directives = append(directives, fmt.Sprintf("[2026-12-29T05:00:%02dZ] User directive %s", i, strings.Repeat("stay exhaustive ", 12)))
+	}
+
+	rec := CoordinatorLedgerRecord{
+		SchemaVersion:   CompactionLedgerSchemaVersion,
+		LedgerID:        "feat-heavy",
+		Role:            CompactionRoleCoordinator,
+		Branch:          "feat/heavy-anchor",
+		Goal:            "Heavy ledger truncation stress test",
+		Phase:           "S6",
+		Round:           2,
+		CommitStatus:    "COMMITTED",
+		FreezeActive:    true,
+		ReceiptStatus:   ReceiptStatusPending,
+		MissingPasses:   []string{"security-audit", "performance-audit"},
+		LockedDecisions: decisions,
+		ActiveLanes:     lanes,
+		UserDirectives:  directives,
+	}
+
+	anchor := renderCoordinatorInlineAnchor(rec, "/tmp/compaction/coordinator-feat-heavy.md")
+	if len(anchor) > MaxCompactionInlineCoordinatorBytes {
+		t.Fatalf("inline anchor len = %d, exceeds MaxCompactionInlineCoordinatorBytes (%d)", len(anchor), MaxCompactionInlineCoordinatorBytes)
+	}
+	for _, want := range []string{
+		"truncated; read ledger path",
+		"MISSING: security-audit, performance-audit",
+		"### Standing Coordinator Invariants & Hard Blockers",
+		"Exhaustive Within Scope",
+		"Exact `tier_map` Primary Models",
+		"Full Passes & Distinct Triage",
+		"Hard Ban #1 & #4",
+		"Real-Scenario & Whole-Class Sweep",
+	} {
+		if !strings.Contains(anchor, want) {
+			t.Errorf("inline anchor missing %q:\n%s", want, anchor)
+		}
+	}
+
+	// Verify full markdown includes all 5 invariants verbatim.
+	md := formatCoordinatorLedgerMarkdown(rec)
+	if !strings.Contains(md, "## Standing Coordinator Invariants & Hard Blockers") ||
+		!strings.Contains(md, "Comprehensive, Complete, & Exhaustive Within Scope") ||
+		!strings.Contains(md, "Real-Scenario Scope & Whole-Class Sibling Sweep") {
+		t.Errorf("full coordinator markdown missing invariants:\n%s", md)
+	}
+
+	// Verify BuildCompactReminder emits Standing Coordinator Invariants even when MALDREK_DISABLE_COMPACTION_HOOK=1.
+	disabledEnv := make(map[string]string, len(env)+1)
+	for k, v := range env {
+		disabledEnv[k] = v
+	}
+	disabledEnv[EnvDisableCompactionHook] = "1"
+	rem, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+		Event:   GuardEventPreCompact,
+		Format:  HookFormatClaude,
+		HomeDir: home,
+		Env:     disabledEnv,
+	})
+	if err != nil {
+		t.Fatalf("BuildCompactReminder(disabled): %v", err)
+	}
+	if !strings.Contains(rem.ReminderMarkdown, "### Standing Coordinator Invariants & Hard Blockers") {
+		t.Errorf("disabled BuildCompactReminder missing Standing Coordinator Invariants:\n%s", rem.ReminderMarkdown)
+	}
+}
+
+func TestCompactionPreInvocationDynamicTurnEvolutionAndZeroWriteFastPath(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+	branch := "feat/v3-turn-evolution"
+	runTestGit(t, repo, "checkout", "-b", branch)
+	now := time.Date(2026, 12, 29, 5, 10, 0, 0, time.UTC)
+
+	nonCompactPath := filepath.Join(t.TempDir(), "turn-evo.jsonl")
+	writeJSONLLines(t, nonCompactPath, []map[string]any{
+		{"step_index": 0, "source": "USER", "type": "USER_INPUT", "content": "Initial turn"},
+	})
+	resolveOpts := config.ResolveOptions{HomeDir: home, Env: env}
+	storeDir, err := resolveCompactionStoreDir(repo, resolveOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jsonPath, _ := coordinatorLedgerPaths(storeDir, compactionBranchKey(branch, "coord-turn"))
+	secret := "ghp_" + "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
+
+	callPreInv := func(invNum int, input, convID, agentType string, ts time.Time) {
+		t.Helper()
+		var body map[string]any
+		fmtName := HookFormatAntigravity
+		if agentType != "" {
+			fmtName = HookFormatClaude
+			body = map[string]any{
+				"hook_event_name": "PreInvocation",
+				"session_id":      convID,
+				"cwd":             repo,
+				"transcript_path": nonCompactPath,
+				"invocation_num":  invNum,
+				"last_user_input": input,
+				"agent_type":      agentType,
+			}
+		} else {
+			body = map[string]any{
+				"hookEventName":  "PreInvocation",
+				"conversationId": convID,
+				"workspacePaths": []string{repo},
+				"transcriptPath": nonCompactPath,
+				"invocationNum":  invNum,
+				"lastUserInput":  input,
+			}
+		}
+		raw, _ := json.Marshal(body)
+		res, cerr := CheckCompaction(ctx, repo, raw, CompactionCheckOptions{
+			Format:  fmtName,
+			HomeDir: home,
+			Env:     env,
+			Now:     func() time.Time { return ts },
+		})
+		if cerr != nil || !res.OK {
+			t.Fatalf("CheckCompaction(inv=%d) = (%+v, %v)", invNum, res, cerr)
+		}
+	}
+
+	// 1. invocationNum=0 Turn 1 creates Coordinator ledger, appends UserDirectives, auto-seeds Goal.
+	callPreInv(0, "Implement slice V3 with token "+secret, "coord-turn", "", now)
+	rec1, _, _, ok := loadCoordinatorLedger(storeDir, compactionBranchKey(branch, "coord-turn"))
+	if !ok {
+		t.Fatalf("expected coordinator ledger created on invocationNum=0")
+	}
+	if !strings.Contains(rec1.Goal, "Implement slice V3") || strings.Contains(rec1.Goal, secret) {
+		t.Errorf("Goal auto-seed/redaction failed: %q", rec1.Goal)
+	}
+	if len(rec1.UserDirectives) != 1 || !strings.Contains(rec1.UserDirectives[0], "REDACTED") {
+		t.Errorf("UserDirectives Turn 1 mismatch: %v", rec1.UserDirectives)
+	}
+	stat1, err := os.Stat(jsonPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw1, err := os.ReadFile(jsonPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Repeat identical lastUserInput on invocationNum=0 -> ZERO disk writes (ModTime & bytes unchanged).
+	callPreInv(0, "Implement slice V3 with token "+secret, "coord-turn", "", now.Add(time.Minute))
+	stat2, err := os.Stat(jsonPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw2, err := os.ReadFile(jsonPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !stat2.ModTime().Equal(stat1.ModTime()) || !bytes.Equal(raw1, raw2) {
+		t.Fatalf("repeat unchanged lastUserInput wrote to disk")
+	}
+
+	// 3. invocationNum=1 with new lastUserInput -> ZERO disk writes.
+	callPreInv(1, "Mid-loop input must be ignored", "coord-turn", "", now.Add(2*time.Minute))
+	stat3, err := os.Stat(jsonPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw3, err := os.ReadFile(jsonPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !stat3.ModTime().Equal(stat1.ModTime()) || !bytes.Equal(raw1, raw3) {
+		t.Fatalf("invocationNum=1 unexpectedly wrote to disk")
+	}
+
+	// 4. Subagent turns (AgentType != "", [Message] prefix, CorrelatedRole == subagent) must NOT update Coordinator ledger.
+	callPreInv(0, "Subagent AgentType input", "coord-turn", "testing", now.Add(3*time.Minute))
+	callPreInv(0, "[Message] sender=coord content=Subagent envelope input", "coord-turn", "", now.Add(3*time.Minute))
+	if err := saveCompactionCursor(storeDir, CompactionCursor{
+		ConversationID: "sub-cursor-conv",
+		CorrelatedRole: CompactionRoleSubagent,
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	callPreInv(0, "Subagent cursor input", "sub-cursor-conv", "", now.Add(3*time.Minute))
+	rawAfterSub, err := os.ReadFile(jsonPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(raw1, rawAfterSub) {
+		t.Fatalf("subagent PreInvocation unexpectedly mutated Coordinator ledger")
+	}
+
+	// 5. Turn 2..18 on invocationNum=0 appends without clobbering Goal and caps at MaxCompactionUserDirectives (16).
+	for i := 2; i <= MaxCompactionUserDirectives+2; i++ {
+		callPreInv(0, fmt.Sprintf("Turn %02d new directive", i), "coord-turn", "", now.Add(time.Duration(i+3)*time.Minute))
+	}
+	recCap, _, _, ok := loadCoordinatorLedger(storeDir, compactionBranchKey(branch, "coord-turn"))
+	if !ok {
+		t.Fatal("expected coordinator ledger after multi-turn evolution")
+	}
+	if len(recCap.UserDirectives) != MaxCompactionUserDirectives {
+		t.Errorf("UserDirectives len = %d, want cap %d", len(recCap.UserDirectives), MaxCompactionUserDirectives)
+	}
+	if !strings.Contains(recCap.Goal, "Implement slice V3") {
+		t.Errorf("explicit/seeded Goal was clobbered by later turns: %q", recCap.Goal)
+	}
+}
+
+func TestCompactionAdhocSendMessageCoordinatorAndSubagentReanchor(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+	branch := "feat/v3-adhoc-msg"
+	runTestGit(t, repo, "checkout", "-b", branch)
+	now := time.Date(2026, 12, 29, 5, 20, 0, 0, time.UTC)
+
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.RequireSpecialistSkills = false
+	cfg.OrchestrationMode = "subagents"
+
+	resolveOpts := config.ResolveOptions{HomeDir: home, Env: env}
+	storeDir, err := resolveCompactionStoreDir(repo, resolveOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	secret := "ghp_" + "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
+	sendMsg := func(toolName, senderConv, agentType, recipient, body string, useCfg *config.Config, useEnv map[string]string, ts time.Time) {
+		t.Helper()
+		var raw []byte
+		fmtName := HookFormatAntigravity
+		if agentType != "" {
+			fmtName = HookFormatClaude
+			raw, _ = json.Marshal(map[string]any{
+				"hook_event_name": "PreToolUse",
+				"session_id":      senderConv,
+				"agent_type":      agentType,
+				"cwd":             repo,
+				"tool_name":       toolName,
+				"tool_input": map[string]any{
+					"Recipient": recipient,
+					"Message":   body,
+				},
+			})
+		} else {
+			raw, _ = json.Marshal(map[string]any{
+				"hookEventName":  "PreToolUse",
+				"conversationId": senderConv,
+				"workspacePaths": []string{repo},
+				"toolCall": map[string]any{
+					"id":   "tc-msg",
+					"name": toolName,
+					"args": map[string]any{
+						"Recipient": recipient,
+						"Message":   body,
+					},
+				},
+			})
+		}
+		dec, gerr := EvaluateGuard(ctx, repo, raw, GuardOptions{
+			Event:   GuardEventPreToolUse,
+			Format:  fmtName,
+			Config:  useCfg,
+			HomeDir: home,
+			Env:     useEnv,
+			Now:     func() time.Time { return ts },
+		})
+		if gerr != nil || dec.Decision != GuardDecisionAllow {
+			t.Fatalf("EvaluateGuard(%s) = (%+v, %v), want allow", toolName, dec, gerr)
+		}
+	}
+
+	// 1. Coordinator -> Subagent send_message & SendMessage persist Coordinator AdhocMessages + followup-<hash>.{json,md}.
+	sendMsg("send_message", "coord-lead-1", "", "sub-matched-1", "Follow-up directive one with "+secret, cfg, env, now)
+	sendMsg("SendMessage", "coord-lead-1", "", "sub-unreg-1", "Unregistered subagent directive two", cfg, env, now.Add(time.Minute))
+
+	coordRec, _, _, hasCoord := loadCoordinatorLedger(storeDir, compactionBranchKey(branch, "coord-lead-1"))
+	if !hasCoord || len(coordRec.AdhocMessages) != 2 {
+		t.Fatalf("expected 2 AdhocMessages on Coordinator ledger, got (%v, %+v)", hasCoord, coordRec.AdhocMessages)
+	}
+	if strings.Contains(coordRec.AdhocMessages[0], secret) || !strings.Contains(coordRec.AdhocMessages[0], "REDACTED") {
+		t.Errorf("Coordinator AdhocMessages failed redaction: %v", coordRec.AdhocMessages)
+	}
+
+	fuJSON, fuMD := subagentFollowupPaths(storeDir, "sub-matched-1")
+	fuRaw, err := os.ReadFile(fuJSON)
+	if err != nil {
+		t.Fatalf("read followup JSON: %v", err)
+	}
+	if strings.Contains(string(fuRaw), secret) || !strings.Contains(string(fuRaw), "REDACTED") {
+		t.Errorf("followup JSON leaked secret: %s", string(fuRaw))
+	}
+	if runtime.GOOS != "windows" {
+		for _, p := range []string{fuJSON, fuMD} {
+			info, serr := os.Stat(p)
+			if serr != nil {
+				t.Fatalf("stat %s: %v", p, serr)
+			}
+			if info.Mode().Perm() != 0o600 {
+				t.Errorf("%s perm = %o, want 0600", p, info.Mode().Perm())
+			}
+		}
+	}
+
+	// 2. Directionality guards ignore subagent -> Coordinator replies.
+	sendMsg("send_message", "sub-reply-agent", "testing", "coord-lead-1", "reply via agentType", cfg, env, now.Add(2*time.Minute))
+	if err := saveCompactionCursor(storeDir, CompactionCursor{
+		ConversationID: "sub-reply-cursor",
+		CorrelatedRole: CompactionRoleSubagent,
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	sendMsg("send_message", "sub-reply-cursor", "", "coord-lead-1", "reply via cursor", cfg, env, now.Add(2*time.Minute))
+	sendMsg("send_message", "other-unknown", "", "coord-lead-1", "reply targeting coord ConversationID", cfg, env, now.Add(2*time.Minute))
+
+	leadEnv := make(map[string]string, len(env)+1)
+	for k, v := range env {
+		leadEnv[k] = v
+	}
+	leadEnv["MALDREK_LEAD_CONVERSATION_ID"] = "coord-lead-1"
+	sendMsg("send_message", "impostor-conv", "", "sub-matched-1", "mismatch lead env", cfg, leadEnv, now.Add(2*time.Minute))
+
+	coordAfterReplies, _, _, _ := loadCoordinatorLedger(storeDir, compactionBranchKey(branch, "coord-lead-1"))
+	if len(coordAfterReplies.AdhocMessages) != 2 {
+		t.Fatalf("directionality guard failed: AdhocMessages grew to %d: %v", len(coordAfterReplies.AdhocMessages), coordAfterReplies.AdhocMessages)
+	}
+	if _, _, _, hasCoordFU := loadSubagentFollowupByConvID(storeDir, "coord-lead-1"); hasCoordFU {
+		t.Fatalf("subagent reply created followup ledger for Coordinator conversation ID")
+	}
+
+	// 3. single-agent and MALDREK_DISABLE_COMPACTION_HOOK=1 perform zero I/O.
+	singleCfg := *cfg
+	singleCfg.OrchestrationMode = "single-agent"
+	sendMsg("send_message", "coord-lead-1", "", "sub-single", "ignored single-agent", &singleCfg, env, now.Add(3*time.Minute))
+	if _, _, _, ok := loadSubagentFollowupByConvID(storeDir, "sub-single"); ok {
+		t.Fatalf("single-agent unexpectedly persisted followup ledger")
+	}
+	disabledEnv := make(map[string]string, len(env)+1)
+	for k, v := range env {
+		disabledEnv[k] = v
+	}
+	disabledEnv[EnvDisableCompactionHook] = "1"
+	sendMsg("send_message", "coord-lead-1", "", "sub-disabled", "ignored disabled env", cfg, disabledEnv, now.Add(3*time.Minute))
+	if _, _, _, ok := loadSubagentFollowupByConvID(storeDir, "sub-disabled"); ok {
+		t.Fatalf("MALDREK_DISABLE_COMPACTION_HOOK=1 unexpectedly persisted followup ledger")
+	}
+
+	// 4. Matched subagent with long initial prompt still receives Ad-Hoc Follow-Up Directives inside <= 4096 B.
+	longPrompt := "Long matched subagent brief " + strings.Repeat("context padding line for budget test ", 160)
+	if _, err := PersistCompactionTask(ctx, repo, PersistTaskOptions{
+		Role:            CompactionRoleSubagent,
+		ConversationID:  "coord-lead-1",
+		Domain:          "testing",
+		SpecialistSkill: ".maldrek/specialists/testing/SKILL.md",
+		WorkerRoleLabel: "Testing Specialist",
+		Model:           "pro",
+		Prompt:          longPrompt,
+		HomeDir:         home,
+		Config:          cfg,
+		Env:             env,
+		Now:             func() time.Time { return now },
+	}); err != nil {
+		t.Fatalf("PersistCompactionTask(subagent): %v", err)
+	}
+	matchedTx := filepath.Join(t.TempDir(), "matched-sub.jsonl")
+	writeJSONLLines(t, matchedTx, []map[string]any{
+		{"step_index": 0, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "content": "[Message] sender=coord-lead-1 content=" + longPrompt + "\n</SYSTEM_MESSAGE>"},
+		{"step_index": 1, "source": "SYSTEM", "type": "CHECKPOINT", "content": "compacted"},
+	})
+	chkMatched, err := CheckCompaction(ctx, repo, nil, CompactionCheckOptions{
+		Format:         HookFormatAntigravity,
+		TranscriptPath: matchedTx,
+		ConversationID: "sub-matched-1",
+		HomeDir:        home,
+		Config:         cfg,
+		Env:            env,
+		Now:            func() time.Time { return now.Add(4 * time.Minute) },
+	})
+	if err != nil || !chkMatched.Compacted || chkMatched.Role != CompactionRoleSubagent || chkMatched.Ledger == nil {
+		t.Fatalf("CheckCompaction(matched subagent) = (%+v, %v)", chkMatched, err)
+	}
+	if len(chkMatched.Ledger.InlineAnchor) > MaxCompactionInlineSubagentBytes {
+		t.Fatalf("matched subagent inline anchor len = %d, exceeds %d", len(chkMatched.Ledger.InlineAnchor), MaxCompactionInlineSubagentBytes)
+	}
+	if !strings.Contains(chkMatched.InjectedMarkdown, "### Ad-Hoc Follow-Up Directives") || !strings.Contains(chkMatched.InjectedMarkdown, "Follow-up directive one") {
+		t.Errorf("matched subagent CheckCompaction missing follow-up directive:\n%s", chkMatched.InjectedMarkdown)
+	}
+	remMatched, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+		Event:          GuardEventPreCompact,
+		Format:         HookFormatClaude,
+		TranscriptPath: matchedTx,
+		ConversationID: "sub-matched-1",
+		HomeDir:        home,
+		Config:         cfg,
+		Env:            env,
+	})
+	if err != nil || remMatched.CompactionLedger == nil || !strings.Contains(remMatched.CompactionLedger.InlineAnchor, "### Ad-Hoc Follow-Up Directives") {
+		t.Fatalf("BuildCompactReminder(matched subagent) missing follow-up directive: (%+v, %v)", remMatched, err)
+	}
+
+	// 5. Unregistered subagent receives Ad-Hoc Follow-Up Directives WITHOUT leaking Coordinator ledger (R1-K3).
+	unregTx := filepath.Join(t.TempDir(), "unreg-sub-fu.jsonl")
+	writeJSONLLines(t, unregTx, []map[string]any{
+		{"step_index": 0, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "content": "[Message] sender=coord-lead-1 content=Unregistered brief.\n</SYSTEM_MESSAGE>"},
+		{"step_index": 1, "source": "SYSTEM", "type": "CHECKPOINT", "content": "compacted"},
+	})
+	chkUnreg, err := CheckCompaction(ctx, repo, nil, CompactionCheckOptions{
+		Format:         HookFormatAntigravity,
+		TranscriptPath: unregTx,
+		ConversationID: "sub-unreg-1",
+		HomeDir:        home,
+		Config:         cfg,
+		Env:            env,
+		Now:            func() time.Time { return now.Add(4 * time.Minute) },
+	})
+	if err != nil || !chkUnreg.Compacted || chkUnreg.Role != CompactionRoleSubagent {
+		t.Fatalf("CheckCompaction(unregistered subagent) = (%+v, %v)", chkUnreg, err)
+	}
+	if !strings.Contains(chkUnreg.InjectedMarkdown, "### Ad-Hoc Follow-Up Directives") ||
+		!strings.Contains(chkUnreg.InjectedMarkdown, "Unregistered subagent directive two") ||
+		!strings.Contains(chkUnreg.InjectedMarkdown, "Do not claim Coordinator authority") {
+		t.Errorf("unregistered subagent CheckCompaction missing directives/guardrail:\n%s", chkUnreg.InjectedMarkdown)
+	}
+	remUnreg, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+		Event:          GuardEventPreCompact,
+		Format:         HookFormatClaude,
+		TranscriptPath: unregTx,
+		ConversationID: "sub-unreg-1",
+		HomeDir:        home,
+		Config:         cfg,
+		Env:            env,
+	})
+	if err != nil || remUnreg.CompactionLedger == nil || !strings.Contains(remUnreg.CompactionLedger.InlineAnchor, "Unregistered subagent directive two") {
+		t.Fatalf("BuildCompactReminder(unregistered subagent) missing follow-up directive: (%+v, %v)", remUnreg, err)
+	}
+
+	// 6. pruneCompactionStore enforces followup-* 7d TTL and 64 cap.
+	fuPruneDir := filepath.Join(t.TempDir(), "followup-prune-store")
+	if err := os.MkdirAll(fuPruneDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	expiredFU, _ := json.Marshal(SubagentFollowupRecord{
+		SchemaVersion:           CompactionLedgerSchemaVersion,
+		LedgerID:                "expired000000001",
+		RecipientConversationID: "expired-sub",
+		Entries:                 []SubagentFollowupEntry{},
+		UpdatedAt:               now.Add(-CompactionDefaultTTL - time.Hour).Format(time.RFC3339Nano),
+	})
+	writeTestFile(t, filepath.Join(fuPruneDir, "followup-expired000000001.json"), string(expiredFU), 0o600)
+	writeTestFile(t, filepath.Join(fuPruneDir, "followup-expired000000001.md"), "# expired\n", 0o600)
+	for i := 0; i < MaxCompactionFollowupEntries+6; i++ {
+		key := fmt.Sprintf("%016x", i)
+		b, _ := json.Marshal(SubagentFollowupRecord{
+			SchemaVersion:           CompactionLedgerSchemaVersion,
+			LedgerID:                key,
+			RecipientConversationID: fmt.Sprintf("sub-%d", i),
+			Entries:                 []SubagentFollowupEntry{},
+			UpdatedAt:               now.Add(-time.Duration(MaxCompactionFollowupEntries+6-i) * time.Minute).Format(time.RFC3339Nano),
+		})
+		writeTestFile(t, filepath.Join(fuPruneDir, "followup-"+key+".json"), string(b), 0o600)
+		writeTestFile(t, filepath.Join(fuPruneDir, "followup-"+key+".md"), "# cap\n", 0o600)
+	}
+	pruneCompactionStore(fuPruneDir, now)
+	if _, err := os.Stat(filepath.Join(fuPruneDir, "followup-expired000000001.json")); !os.IsNotExist(err) {
+		t.Errorf("expected expired followup JSON pruned, stat err=%v", err)
+	}
+	fuEntries, err := os.ReadDir(fuPruneDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fuCount := 0
+	for _, e := range fuEntries {
+		if strings.HasPrefix(e.Name(), "followup-") && strings.HasSuffix(e.Name(), ".json") {
+			fuCount++
+		}
+	}
+	if fuCount != MaxCompactionFollowupEntries {
+		t.Fatalf("after prune remaining followup JSON = %d, want %d", fuCount, MaxCompactionFollowupEntries)
+	}
+}
+
+func TestCompactionObservedLanesDedupEffortAndCap(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+	branch := "feat/v3-lanes"
+	runTestGit(t, repo, "checkout", "-b", branch)
+	now := time.Date(2026, 12, 29, 5, 30, 0, 0, time.UTC)
+
+	writeTestFile(t, filepath.Join(repo, ".maldrek", "specialists", "backend", "SKILL.md"), makeTailoredSkillFixture("backend"), 0o644)
+
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.RequireSpecialistSkills = false
+	resolveOpts := config.ResolveOptions{HomeDir: home, Env: env}
+
+	// Seed 30 bare spawn_log.json entries (> MaxCompactionObservedLanes=24).
+	for i := 0; i < 30; i++ {
+		if err := sweepreceipt.RecordObservedSpawn(repo, cfg.Mode, sweepreceipt.ObservedSpawnEntry{
+			Timestamp:      now.Add(time.Duration(i) * time.Second).Format(time.RFC3339),
+			Domain:         fmt.Sprintf("domain-%02d", i),
+			Model:          "Gemini Helium (Medium)",
+			ResolvedEffort: "medium",
+		}, resolveOpts); err != nil {
+			t.Fatalf("RecordObservedSpawn(%d): %v", i, err)
+		}
+	}
+
+	// Trigger EvaluateGuard spawn that shares timestamp/domain/model with a bare row -> upgrades with ledger=<id> without duplication.
+	spawnTS := now.Add(30 * time.Second)
+	if err := sweepreceipt.RecordObservedSpawn(repo, cfg.Mode, sweepreceipt.ObservedSpawnEntry{
+		Timestamp:      spawnTS.Format(time.RFC3339),
+		Domain:         "backend",
+		Model:          "pro",
+		ResolvedEffort: "high",
+	}, resolveOpts); err != nil {
+		t.Fatalf("RecordObservedSpawn(backend): %v", err)
+	}
+	spawnPayload, _ := json.Marshal(map[string]any{
+		"hookEventName":  "PreToolUse",
+		"conversationId": "coord-lanes-1",
+		"workspacePaths": []string{repo},
+		"toolCall": map[string]any{
+			"id":   "tc-lane-1",
+			"name": "invoke_subagent",
+			"args": map[string]any{
+				"TypeName": "self",
+				"Role":     "Backend Implementer",
+				"Model":    "pro",
+				"Prompt":   "Read .maldrek/specialists/backend/SKILL.md and cite Loaded skill: backend. Implement v3.",
+			},
+		},
+	})
+	dec, err := EvaluateGuard(ctx, repo, spawnPayload, GuardOptions{
+		Event:   GuardEventPreToolUse,
+		Format:  HookFormatAntigravity,
+		Config:  cfg,
+		HomeDir: home,
+		Env:     env,
+		Now:     func() time.Time { return spawnTS },
+	})
+	if err != nil || dec.Decision != GuardDecisionAllow {
+		t.Fatalf("EvaluateGuard(spawn) = (%+v, %v)", dec, err)
+	}
+
+	storeDir, err := resolveCompactionStoreDir(repo, resolveOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, _, _, ok := loadCoordinatorLedger(storeDir, compactionBranchKey(branch, "coord-lanes-1"))
+	if !ok {
+		t.Fatal("expected coordinator ledger created after spawn")
+	}
+	if len(rec.ObservedLanes) != MaxCompactionObservedLanes {
+		t.Fatalf("ObservedLanes len = %d, want cap %d", len(rec.ObservedLanes), MaxCompactionObservedLanes)
+	}
+	backendMatches := 0
+	for _, ln := range rec.ObservedLanes {
+		if strings.Contains(ln, "domain=backend") && strings.Contains(ln, "model=pro") {
+			backendMatches++
+			if !strings.Contains(ln, "ledger=") || !strings.Contains(ln, "effort=") || !strings.Contains(ln, "role=self") {
+				t.Errorf("upgraded backend lane missing ledger/effort/role: %q", ln)
+			}
+		}
+	}
+	if backendMatches != 1 {
+		t.Errorf("expected exactly 1 deduplicated upgraded backend lane, got %d in %v", backendMatches, rec.ObservedLanes)
+	}
+
+	t.Run("sorts_chronologically_and_retains_newest_over_older_spawn_log", func(t *testing.T) {
+		t.Parallel()
+		existing := []string{
+			"[2026-12-29T04:22:00Z] domain=backend model=Gemini Helium (Medium) effort=medium",
+			"[2026-12-29T04:30:00Z] domain=testing model=Gemini Helium (Medium) effort=medium",
+			"[2026-12-29T04:35:00Z] domain=documentation model=Gemini Helium (Medium) effort=medium",
+			"[2026-12-29T04:41:00Z] domain=backend model=Gemini Helium (Medium) effort=medium role=self ledger=20261229T044100Z-abc123",
+		}
+		olderBase := time.Date(2026, 12, 29, 1, 0, 0, 0, time.UTC)
+		spawnEntries := make([]sweepreceipt.ObservedSpawnEntry, 0, 34)
+		for i := 0; i < 30; i++ {
+			spawnEntries = append(spawnEntries, sweepreceipt.ObservedSpawnEntry{
+				Timestamp:      olderBase.Add(time.Duration(i*5) * time.Minute).Format(time.RFC3339),
+				Domain:         fmt.Sprintf("older-%02d", i),
+				Model:          "Gemini Helium (Low)",
+				ResolvedEffort: "low",
+			})
+		}
+		// Matching newer entries (must deduplicate and not push newest entries out).
+		spawnEntries = append(spawnEntries,
+			sweepreceipt.ObservedSpawnEntry{Timestamp: "2026-12-29T04:22:00Z", Domain: "backend", Model: "Gemini Helium (Medium)", ResolvedEffort: "medium"},
+			sweepreceipt.ObservedSpawnEntry{Timestamp: "2026-12-29T04:30:00Z", Domain: "testing", Model: "Gemini Helium (Medium)", ResolvedEffort: "medium"},
+			sweepreceipt.ObservedSpawnEntry{Timestamp: "2026-12-29T04:35:00Z", Domain: "documentation", Model: "Gemini Helium (Medium)", ResolvedEffort: "medium"},
+			sweepreceipt.ObservedSpawnEntry{Timestamp: "2026-12-29T04:41:00Z", Domain: "backend", Model: "Gemini Helium (Medium)", ResolvedEffort: "medium"},
+		)
+
+		got := mergeObservedLanes(existing, nil, spawnEntries, MaxCompactionObservedLanes)
+		if len(got) != MaxCompactionObservedLanes {
+			t.Fatalf("len(got) = %d, want %d", len(got), MaxCompactionObservedLanes)
+		}
+		// Assert strictly ascending chronological order.
+		var prev time.Time
+		for i, ln := range got {
+			ts, ok := parseObservedLaneTimestamp(ln)
+			if !ok {
+				t.Fatalf("entry %d missing parseable timestamp: %q", i, ln)
+			}
+			if i > 0 && !ts.After(prev) {
+				t.Fatalf("entries not strictly ascending at %d: prev=%s curr=%s line=%q", i, prev, ts, ln)
+			}
+			prev = ts
+		}
+		// Assert all 4 newest existing entries are retained at the tail (with ledger preserved).
+		tail := got[len(got)-len(existing):]
+		for i, want := range existing {
+			if tail[i] != want {
+				t.Errorf("tail[%d] = %q, want %q", i, tail[i], want)
+			}
+		}
+	})
 }

@@ -346,6 +346,10 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 		b.WriteString(prescreens.RedactSecretsInText(res.CompactionLedger.InlineAnchor))
 		b.WriteString("\n\n")
 	}
+	if res.CompactionLedger == nil || res.CompactionLedger.Role != CompactionRoleCoordinator {
+		b.WriteString(formatStandingCoordinatorInlineChecklist())
+		b.WriteString("\n\n")
+	}
 
 	if len(res.RequiredReads) > 0 {
 		b.WriteString("### Mandatory Re-Reads\n")
@@ -454,19 +458,12 @@ func BuildCompactReminder(
 		return nil, wrapHooksError(herr, "invalid harness filter: %s", prescreens.RedactSecretsInText(herr.Error()))
 	}
 
-	effectiveRepoRoot := repoRoot
-	if opts.Config == nil && strings.TrimSpace(repoRoot) != "" {
-		if found, ferr := config.FindRepoRoot(repoRoot); ferr == nil && found != "" {
-			effectiveRepoRoot = found
-		}
-	}
-
 	resolveOpts := config.ResolveOptions{
 		HomeDir:  opts.HomeDir,
 		Env:      opts.Env,
 		Platform: opts.Platform,
 	}
-	ctx, cfg, excluded, err := prepareHookConfig(ctx, effectiveRepoRoot, opts.Config, resolveOpts, false)
+	ctx, cfg, resolvedRepo, excluded, err := resolveActiveHookRepoConfig(ctx, repoRoot, opts.Config, resolveOpts, false)
 	if err != nil {
 		return nil, err
 	}
@@ -477,11 +474,6 @@ func BuildCompactReminder(
 			Event:         event,
 			RequiredReads: []string{},
 		}, nil
-	}
-
-	resolvedRepo, err := resolveHookRepoRoot(effectiveRepoRoot)
-	if err != nil {
-		return nil, err
 	}
 
 	gitTop := ""
@@ -530,6 +522,12 @@ func BuildCompactReminder(
 	receiptStatus := ReceiptStatusMissing
 	securitySensitive := cfg.Bar.EffectiveSecurityAuditMode() == "always"
 	keptSecurityFindings := false
+	var (
+		verifiedTreeHash        string
+		verifiedRequiredPasses  []string
+		verifiedCompletedPasses []string
+		verifiedMissingPasses   []string
+	)
 	var preResolvedWFGit *sweepreceipt.PreResolvedWorkflowGit
 	effectiveBaseRef := strings.TrimSpace(opts.BaseRef)
 	if effectiveBaseRef == "" && gitTop != "" && strings.TrimSpace(branch) != "" && !strings.EqualFold(branch, "HEAD") && cfg.EffectiveWorkflow().StateMachine != "off" {
@@ -561,6 +559,10 @@ func BuildCompactReminder(
 				ZeroChangeExit:    vRes.ZeroChangeExit,
 				BaseRef:           preGit.BaseRef,
 			}
+			verifiedTreeHash = strings.TrimSpace(vRes.NonExemptTreeHash)
+			verifiedRequiredPasses = slices.Clone(vRes.RequiredReviewPasses)
+			verifiedCompletedPasses = slices.Clone(vRes.CompletedPasses)
+			verifiedMissingPasses = slices.Clone(vRes.MissingPasses)
 			if slices.Contains(vRes.RequiredReviewPasses, sweepreceipt.PassSecurityAudit) {
 				securitySensitive = true
 			}
@@ -706,11 +708,50 @@ func BuildCompactReminder(
 
 	var compactionLedger *CompactLedgerSummary
 	if !isCompactionHookDisabled(opts.Env) {
-		if strings.TrimSpace(opts.TranscriptPath) != "" {
-			compactionLedger = loadSubagentCompactLedgerSummary(storeRepo, opts.TranscriptPath, opts.ConversationID, cfg, resolveOpts)
+		isSubagent := strings.TrimSpace(opts.AgentType) != ""
+		if strings.TrimSpace(opts.TranscriptPath) != "" || strings.TrimSpace(opts.ConversationID) != "" {
+			var isSubEnv bool
+			compactionLedger, isSubEnv = loadSubagentCompactLedgerSummary(storeRepo, opts.TranscriptPath, opts.ConversationID, cfg, resolveOpts)
+			if isSubEnv {
+				isSubagent = true
+			}
 		}
-		if compactionLedger == nil {
-			compactionLedger = loadCoordinatorCompactLedgerSummary(storeRepo, branch, opts.ConversationID, cfg, resolveOpts)
+		if compactionLedger == nil && !isSubagent {
+			hasUserConfigMasked := false
+			for _, w := range userConfigWarnings {
+				if strings.Contains(w, "user_config_masked") {
+					hasUserConfigMasked = true
+					break
+				}
+			}
+			if !hasUserConfigMasked {
+				fa := freezeActive
+				of := openFindingsCount
+				synced, serr := SyncCoordinatorLedgerSnapshot(ctx, storeRepo, CoordinatorSnapshotHints{
+					Branch:              branch,
+					BaseRef:             effectiveBaseRef,
+					ConversationID:      opts.ConversationID,
+					LastUserInput:       opts.LastUserInput,
+					RecordUserDirective: strings.TrimSpace(opts.LastUserInput) != "",
+					NonExemptTreeHash:   verifiedTreeHash,
+					FreezeActive:        &fa,
+					ReceiptStatus:       receiptStatus,
+					RequiredPasses:      verifiedRequiredPasses,
+					CompletedPasses:     verifiedCompletedPasses,
+					MissingPasses:       verifiedMissingPasses,
+					OpenFindingsCount:   &of,
+					Harnesses:           opts.Harnesses,
+					HomeDir:             opts.HomeDir,
+					Config:              cfg,
+					Env:                 opts.Env,
+					Platform:            opts.Platform,
+				})
+				if serr == nil && synced != nil {
+					compactionLedger = synced
+				} else {
+					compactionLedger = loadCoordinatorCompactLedgerSummary(storeRepo, branch, opts.ConversationID, cfg, resolveOpts)
+				}
+			}
 		}
 	}
 

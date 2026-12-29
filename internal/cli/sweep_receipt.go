@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/hooks"
 	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 )
 
@@ -128,6 +129,26 @@ func (a *App) newSweepStampCommand() *cobra.Command {
 				}
 			}
 
+			if res != nil && res.OK && res.Mode != config.ModeExcluded {
+				receiptStatus := hooks.ReceiptStatusPending
+				if !preCommitFlag && len(res.RequiredReviewPasses) > 0 && len(res.MissingPasses) == 0 {
+					receiptStatus = hooks.ReceiptStatusVerified
+				}
+				hints := hooks.CoordinatorSnapshotHints{
+					BaseRef:           baseFlag,
+					NonExemptTreeHash: res.NonExemptTreeHash,
+					ReceiptStatus:     receiptStatus,
+					RequiredPasses:    res.RequiredReviewPasses,
+					CompletedPasses:   res.CompletedPasses,
+					MissingPasses:     res.MissingPasses,
+				}
+				if strings.EqualFold(strings.TrimSpace(passFlag), sweepreceipt.PassTriage) {
+					ofc := findingsFlag
+					hints.OpenFindingsCount = &ofc
+				}
+				syncCoordinatorLedgerBestEffort(cmd.Context(), repo, homeDir, hints)
+			}
+
 			if common.asJSON {
 				return a.emitCommandJSONStatus("sweep-stamp", res, res.OK)
 			}
@@ -219,6 +240,18 @@ func (a *App) newSweepVerifyCommand() *cobra.Command {
 						return a.emitError("sweep-verify", syncErr, common.asJSON)
 					}
 				}
+				receiptStatus := hooks.ReceiptStatusVerified
+				if res.ZeroChangeExit {
+					receiptStatus = hooks.ReceiptStatusZeroChange
+				}
+				syncCoordinatorLedgerBestEffort(cmd.Context(), repo, homeDir, hooks.CoordinatorSnapshotHints{
+					BaseRef:           firstNonEmptyTrimmedString(baseFlag, res.BaseRef),
+					NonExemptTreeHash: res.NonExemptTreeHash,
+					ReceiptStatus:     receiptStatus,
+					RequiredPasses:    res.RequiredReviewPasses,
+					CompletedPasses:   res.CompletedPasses,
+					MissingPasses:     res.MissingPasses,
+				})
 			}
 
 			if common.asJSON {

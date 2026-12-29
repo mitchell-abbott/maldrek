@@ -52,10 +52,21 @@ const (
 	MaxCompactionTailLines              = 128
 	MaxCompactionHeadLines              = 16
 	MaxCompactionInlineSubagentBytes    = 4096
-	MaxCompactionInlineCoordinatorBytes = 2048
+	MaxCompactionInlineCoordinatorBytes = 4096
 	MaxCompactionStoreEntries           = 128
 	MaxCompactionSubagentEntries        = 64
+	MaxCompactionFollowupEntries        = 64
 	MaxCompactionPromptExcerptBytes     = 8 << 10 // 8 KiB
+	MaxCompactionOriginalRequestBytes   = 1024
+	MaxCompactionObservedLanes          = 24
+	MaxCompactionWorkflowTasks          = 32
+	MaxCompactionTierMapSummaryEntries  = 24
+	MaxCompactionUserDirectiveBytes     = 512
+	MaxCompactionUserDirectives         = 16
+	MaxCompactionAdhocMessageBytes      = 300
+	MaxCompactionAdhocMessages          = 16
+	MaxCompactionFollowupMessageBytes   = 1024
+	MaxCompactionFollowupMessages       = 16
 	CompactionPromptPrefixBytes         = 256
 	CompactionMinPrefixMatchBytes       = 32
 	CompactionTokenDropMinPrevTokens    = 100000
@@ -384,6 +395,8 @@ type GuardInput struct {
 	TerminationReason  string         `json:"termination_reason,omitempty"`
 	ContinuationActive bool           `json:"continuation_active,omitempty"`
 	FullyIdle          *bool          `json:"fully_idle,omitempty"`
+	InvocationNum      *int           `json:"invocation_num,omitempty"`
+	LastUserInput      string         `json:"last_user_input,omitempty"`
 	Cwd                string         `json:"cwd,omitempty"`
 	antigravityFormat  bool
 	isSubagentStop     bool
@@ -406,6 +419,11 @@ func (g *GuardInput) RedactedCopy() GuardInput {
 		v := *g.FullyIdle
 		fullyIdleCopy = &v
 	}
+	var invocationNumCopy *int
+	if g.InvocationNum != nil {
+		v := *g.InvocationNum
+		invocationNumCopy = &v
+	}
 	return GuardInput{
 		HookEventName:      prescreens.RedactSecretsInText(g.HookEventName),
 		ToolName:           prescreens.RedactSecretsInText(g.ToolName),
@@ -419,6 +437,8 @@ func (g *GuardInput) RedactedCopy() GuardInput {
 		TerminationReason:  prescreens.RedactSecretsInText(g.TerminationReason),
 		ContinuationActive: g.ContinuationActive,
 		FullyIdle:          fullyIdleCopy,
+		InvocationNum:      invocationNumCopy,
+		LastUserInput:      prescreens.RedactSecretsInText(g.LastUserInput),
 		Cwd:                prescreens.RedactSecretsInText(g.Cwd),
 		antigravityFormat:  g.antigravityFormat,
 		isSubagentStop:     g.isSubagentStop,
@@ -530,6 +550,7 @@ type CompactReminderOptions struct {
 	ConversationID string            `json:"conversation_id,omitempty"`
 	TranscriptPath string            `json:"transcript_path,omitempty"`
 	AgentType      string            `json:"agent_type,omitempty"`
+	LastUserInput  string            `json:"last_user_input,omitempty"`
 	Config         *config.Config    `json:"-"`
 	Env            map[string]string `json:"-"`
 	Platform       string            `json:"-"`
@@ -550,6 +571,7 @@ func (o *CompactReminderOptions) RedactedCopy() CompactReminderOptions {
 		ConversationID: prescreens.RedactSecretsInText(o.ConversationID),
 		TranscriptPath: prescreens.RedactSecretsInText(o.TranscriptPath),
 		AgentType:      prescreens.RedactSecretsInText(o.AgentType),
+		LastUserInput:  prescreens.RedactSecretsInText(o.LastUserInput),
 		Config:         o.Config,
 		Env:            o.Env,
 		Platform:       o.Platform,
@@ -896,16 +918,37 @@ func (r SubagentLedgerRecord) MarshalJSON() ([]byte, error) {
 	return prescreens.MarshalJSONNoEscape(subagentLedgerRecordAlias(r.RedactedCopy()))
 }
 
-// CoordinatorLedgerRecord persists an explicit Coordinator task ledger in
-// worktree-unified external per-repo state.
+// CoordinatorLedgerRecord persists an explicit and auto-hydrated Coordinator
+// task ledger in worktree-unified external per-repo state.
 type CoordinatorLedgerRecord struct {
 	SchemaVersion       int      `json:"schema_version"`
 	LedgerID            string   `json:"ledger_id"`
 	Role                string   `json:"role"`
 	Branch              string   `json:"branch,omitempty"`
+	BaseRef             string   `json:"base_ref,omitempty"`
 	ConversationID      string   `json:"conversation_id,omitempty"`
 	Goal                string   `json:"goal,omitempty"`
+	OriginalRequest     string   `json:"original_request,omitempty"`
+	LastUserInputSHA256 string   `json:"last_user_input_sha256,omitempty"`
 	Phase               string   `json:"phase,omitempty"`
+	Round               int      `json:"round,omitempty"`
+	PlanMode            string   `json:"plan_mode,omitempty"`
+	CommitStatus        string   `json:"commit_status,omitempty"`
+	NextRequiredStep    string   `json:"next_required_step,omitempty"`
+	WorkflowTasks       []string `json:"workflow_tasks"`
+	SpecRevision        int      `json:"spec_revision,omitempty"`
+	SpecSHA256          string   `json:"spec_sha256,omitempty"`
+	SpecPath            string   `json:"spec_path,omitempty"`
+	FreezeActive        bool     `json:"freeze_active"`
+	ReceiptStatus       string   `json:"receipt_status,omitempty"`
+	RequiredPasses      []string `json:"required_passes"`
+	CompletedPasses     []string `json:"completed_passes"`
+	MissingPasses       []string `json:"missing_passes"`
+	OpenFindingsCount   int      `json:"open_findings_count"`
+	TierMapSummary      []string `json:"tier_map_summary"`
+	ObservedLanes       []string `json:"observed_lanes"`
+	UserDirectives      []string `json:"user_directives"`
+	AdhocMessages       []string `json:"adhoc_messages"`
 	LockedDecisions     []string `json:"locked_decisions"`
 	NegativeConstraints []string `json:"negative_constraints"`
 	ActiveLanes         []string `json:"active_lanes"`
@@ -921,6 +964,14 @@ func (r *CoordinatorLedgerRecord) RedactedCopy() CoordinatorLedgerRecord {
 	if r == nil {
 		return CoordinatorLedgerRecord{
 			Role:                CompactionRoleCoordinator,
+			WorkflowTasks:       []string{},
+			RequiredPasses:      []string{},
+			CompletedPasses:     []string{},
+			MissingPasses:       []string{},
+			TierMapSummary:      []string{},
+			ObservedLanes:       []string{},
+			UserDirectives:      []string{},
+			AdhocMessages:       []string{},
 			LockedDecisions:     []string{},
 			NegativeConstraints: []string{},
 			ActiveLanes:         []string{},
@@ -933,9 +984,30 @@ func (r *CoordinatorLedgerRecord) RedactedCopy() CoordinatorLedgerRecord {
 		LedgerID:            sanitizeCompactSpecInline(r.LedgerID),
 		Role:                sanitizeCompactSpecInline(r.Role),
 		Branch:              sanitizeCompactSpecInline(r.Branch),
+		BaseRef:             sanitizeCompactSpecInline(r.BaseRef),
 		ConversationID:      sanitizeCompactSpecInline(r.ConversationID),
 		Goal:                prescreens.RedactSecretsInText(r.Goal),
+		OriginalRequest:     prescreens.RedactSecretsInText(r.OriginalRequest),
+		LastUserInputSHA256: sanitizeCompactSpecInline(r.LastUserInputSHA256),
 		Phase:               sanitizeCompactSpecInline(r.Phase),
+		Round:               r.Round,
+		PlanMode:            sanitizeCompactSpecInline(r.PlanMode),
+		CommitStatus:        sanitizeCompactSpecInline(r.CommitStatus),
+		NextRequiredStep:    sanitizeCompactSpecInline(r.NextRequiredStep),
+		WorkflowTasks:       prescreens.RedactStringSlice(r.WorkflowTasks),
+		SpecRevision:        r.SpecRevision,
+		SpecSHA256:          sanitizeCompactSpecInline(r.SpecSHA256),
+		SpecPath:            sanitizeCompactSpecInline(r.SpecPath),
+		FreezeActive:        r.FreezeActive,
+		ReceiptStatus:       sanitizeCompactSpecInline(r.ReceiptStatus),
+		RequiredPasses:      prescreens.RedactStringSlice(r.RequiredPasses),
+		CompletedPasses:     prescreens.RedactStringSlice(r.CompletedPasses),
+		MissingPasses:       prescreens.RedactStringSlice(r.MissingPasses),
+		OpenFindingsCount:   r.OpenFindingsCount,
+		TierMapSummary:      prescreens.RedactStringSlice(r.TierMapSummary),
+		ObservedLanes:       prescreens.RedactStringSlice(r.ObservedLanes),
+		UserDirectives:      prescreens.RedactStringSlice(r.UserDirectives),
+		AdhocMessages:       prescreens.RedactStringSlice(r.AdhocMessages),
 		LockedDecisions:     prescreens.RedactStringSlice(r.LockedDecisions),
 		NegativeConstraints: prescreens.RedactStringSlice(r.NegativeConstraints),
 		ActiveLanes:         prescreens.RedactStringSlice(r.ActiveLanes),
@@ -951,6 +1023,99 @@ func (r *CoordinatorLedgerRecord) RedactedCopy() CoordinatorLedgerRecord {
 func (r CoordinatorLedgerRecord) MarshalJSON() ([]byte, error) {
 	type coordinatorLedgerRecordAlias CoordinatorLedgerRecord
 	return prescreens.MarshalJSONNoEscape(coordinatorLedgerRecordAlias(r.RedactedCopy()))
+}
+
+// SubagentFollowupEntry records a single ad-hoc follow-up directive sent from
+// the Coordinator to a running subagent via send_message / SendMessage.
+type SubagentFollowupEntry struct {
+	Timestamp            string `json:"timestamp"`
+	SenderConversationID string `json:"sender_conversation_id,omitempty"`
+	MessageExcerpt       string `json:"message_excerpt"`
+}
+
+// RedactedCopy returns a non-mutating copy of SubagentFollowupEntry with secret redaction.
+func (e *SubagentFollowupEntry) RedactedCopy() SubagentFollowupEntry {
+	if e == nil {
+		return SubagentFollowupEntry{}
+	}
+	return SubagentFollowupEntry{
+		Timestamp:            sanitizeCompactSpecInline(e.Timestamp),
+		SenderConversationID: sanitizeCompactSpecInline(e.SenderConversationID),
+		MessageExcerpt:       prescreens.RedactSecretsInText(e.MessageExcerpt),
+	}
+}
+
+// MarshalJSON serializes SubagentFollowupEntry with SetEscapeHTML(false) and secret redaction.
+func (e SubagentFollowupEntry) MarshalJSON() ([]byte, error) {
+	type subagentFollowupEntryAlias SubagentFollowupEntry
+	return prescreens.MarshalJSONNoEscape(subagentFollowupEntryAlias(e.RedactedCopy()))
+}
+
+// SubagentFollowupRecord persists recent ad-hoc follow-up directives addressed
+// to a specific recipient subagent conversation ID.
+type SubagentFollowupRecord struct {
+	SchemaVersion           int                     `json:"schema_version"`
+	LedgerID                string                  `json:"ledger_id"`
+	RecipientConversationID string                  `json:"recipient_conversation_id"`
+	Branch                  string                  `json:"branch,omitempty"`
+	Entries                 []SubagentFollowupEntry `json:"entries"`
+	CreatedAt               string                  `json:"created_at"`
+	UpdatedAt               string                  `json:"updated_at"`
+}
+
+// RedactedCopy returns a deep, non-mutating copy of SubagentFollowupRecord with
+// guaranteed non-nil Entries slice and secret redaction.
+func (r *SubagentFollowupRecord) RedactedCopy() SubagentFollowupRecord {
+	if r == nil {
+		return SubagentFollowupRecord{
+			Entries: []SubagentFollowupEntry{},
+		}
+	}
+	entries := make([]SubagentFollowupEntry, len(r.Entries))
+	for i := range r.Entries {
+		entries[i] = r.Entries[i].RedactedCopy()
+	}
+	return SubagentFollowupRecord{
+		SchemaVersion:           r.SchemaVersion,
+		LedgerID:                sanitizeCompactSpecInline(r.LedgerID),
+		RecipientConversationID: sanitizeCompactSpecInline(r.RecipientConversationID),
+		Branch:                  sanitizeCompactSpecInline(r.Branch),
+		Entries:                 entries,
+		CreatedAt:               sanitizeCompactSpecInline(r.CreatedAt),
+		UpdatedAt:               sanitizeCompactSpecInline(r.UpdatedAt),
+	}
+}
+
+// MarshalJSON serializes SubagentFollowupRecord with SetEscapeHTML(false),
+// non-nil arrays, and secret redaction.
+func (r SubagentFollowupRecord) MarshalJSON() ([]byte, error) {
+	type subagentFollowupRecordAlias SubagentFollowupRecord
+	return prescreens.MarshalJSONNoEscape(subagentFollowupRecordAlias(r.RedactedCopy()))
+}
+
+// CoordinatorSnapshotHints supplies optional caller-verified live state hints
+// for pure-FS passive synchronization of the active Coordinator ledger.
+type CoordinatorSnapshotHints struct {
+	Branch                string
+	BaseRef               string
+	ConversationID        string
+	LastUserInput         string
+	RecordUserDirective   bool
+	NonExemptTreeHash     string
+	FreezeActive          *bool
+	ReceiptStatus         string
+	RequiredPasses        []string
+	CompletedPasses       []string
+	MissingPasses         []string
+	OpenFindingsCount     *int
+	AppendedLanes         []string
+	AppendedAdhocMessages []string
+	Harnesses             []string
+	HomeDir               string
+	Config                *config.Config
+	Env                   map[string]string
+	Platform              string
+	Now                   func() time.Time
 }
 
 // CompactionCursor tracks the last injected compaction step and correlated
@@ -1067,6 +1232,8 @@ type CompactionCheckOptions struct {
 	TranscriptPath  string
 	ConversationID  string
 	BaseRef         string
+	InvocationNum   *int
+	LastUserInput   string
 	Harnesses       []string
 	HomeDir         string
 	FallbackRepoDir string

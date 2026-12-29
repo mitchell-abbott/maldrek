@@ -1260,10 +1260,28 @@ func TestHooksConfigMatrixAndOrchestrationModeContract(t *testing.T) {
 
 		code, rOut, rErr := runCLI(t, nil, "hooks", "persist-task", repo,
 			"--replace",
-			"--goal", "CLI replaced goal",
+			"--lane", "Round 2 Slice 4",
 			"--home", home, "--json")
 		if code != 0 || !strings.Contains(rOut, `"action": "persisted"`) {
 			t.Fatalf("hooks persist-task --replace failed: code=%d out=%s err=%s", code, rOut, rErr)
+		}
+		var rRes hooks.PersistTaskResult
+		if err := json.Unmarshal([]byte(rOut), &rRes); err != nil {
+			t.Fatalf("unmarshal persist-task --replace result: %v", err)
+		}
+		metaBytes, err := os.ReadFile(rRes.MetadataPath)
+		if err != nil {
+			t.Fatalf("read persisted coordinator metadata: %v", err)
+		}
+		var meta hooks.CoordinatorLedgerRecord
+		if err := json.Unmarshal(metaBytes, &meta); err != nil {
+			t.Fatalf("unmarshal coordinator metadata: %v", err)
+		}
+		if meta.Goal != "CLI compaction test" || meta.Phase != "S4" || len(meta.LockedDecisions) != 2 {
+			t.Fatalf("partial --replace --lane wiped omitted fields: %+v", meta)
+		}
+		if len(meta.ActiveLanes) != 1 || meta.ActiveLanes[0] != "Round 2 Slice 4" {
+			t.Fatalf("partial --replace --lane did not update ActiveLanes: %+v", meta.ActiveLanes)
 		}
 
 		// 2. Mutual exclusion error (--clear + --goal) exits 1.
@@ -1341,4 +1359,217 @@ func TestHooksConfigMatrixAndOrchestrationModeContract(t *testing.T) {
 			t.Fatalf("D8 install-global dedup failed:\n%s", string(afterUserBytes))
 		}
 	})
+
+	t.Run("HooksCLIBoundedStdinHelperAllCommands", func(t *testing.T) {
+		t.Parallel()
+		repo, home := initHooksCLIRepo(t, makeHooksProjectTOML("strict", "subagents", "on-delivery"))
+		oversized := strings.Repeat("x", (1<<20)+16)
+
+		// guard, compact-reminder, persist-task, and non-antigravity check-compaction reject > 1 MiB stdin.
+		rejectCases := [][]string{
+			{"hooks", "guard", repo, "--event", "PreToolUse", "--home", home, "--json"},
+			{"hooks", "compact-reminder", repo, "--event", "PreCompact", "--home", home, "--json"},
+			{"hooks", "persist-task", repo, "--home", home, "--json"},
+			{"hooks", "check-compaction", repo, "--home", home, "--json"},
+		}
+		for _, args := range rejectCases {
+			code, out, errOut := runCLIWithStdin(t, oversized, args...)
+			if code == 0 || !strings.Contains(out+errOut, "byte limit") {
+				t.Errorf("%v expected oversize rejection (non-zero + byte limit), got code=%d out=%q err=%q", args, code, out, errOut)
+			}
+		}
+
+		// Antigravity check-compaction fails open with {} and exit 0 on oversized stdin.
+		code, agOut, agErr := runCLIWithStdin(t, oversized, "hooks", "check-compaction", "--format", "antigravity", "--home", home)
+		if code != 0 || agOut != "{}\n" || agErr != "" {
+			t.Fatalf("check-compaction --format antigravity oversize expected exit 0 and {}\\n, got code=%d out=%q err=%q", code, agOut, agErr)
+		}
+	})
+}
+
+func TestCoordinatorLedgerAutoSyncedAcrossCLILifecycle(t *testing.T) {
+	t.Parallel()
+	repo, home := initHooksCLIRepo(t, makeHooksProjectTOML("strict", "subagents", "on-delivery"))
+	branch := "feat/v3-cli-sync"
+	runGitFixture(t, repo, "checkout", "-b", branch)
+	writeFixtureFile(t, repo, "src/app.go", "package main\n\nfunc main() { println(\"v3\") }\n")
+	runGitFixture(t, repo, "add", "src/app.go")
+	runGitFixture(t, repo, "commit", "-m", "feat: v3 lifecycle change")
+
+	// Resolve compaction store dir via ExternalStateDir.
+	extDir, err := config.ExternalStateDir(repo, config.ResolveOptions{HomeDir: home})
+	if err != nil {
+		t.Fatalf("ExternalStateDir: %v", err)
+	}
+	compDir := filepath.Join(extDir, "compaction")
+	findCoordJSON := func() (hooks.CoordinatorLedgerRecord, string, bool) {
+		entries, rerr := os.ReadDir(compDir)
+		if rerr != nil {
+			return hooks.CoordinatorLedgerRecord{}, "", false
+		}
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), "coordinator-") && strings.HasSuffix(e.Name(), ".json") {
+				p := filepath.Join(compDir, e.Name())
+				b, berr := os.ReadFile(p)
+				if berr != nil {
+					t.Fatal(berr)
+				}
+				var rec hooks.CoordinatorLedgerRecord
+				if uerr := json.Unmarshal(b, &rec); uerr != nil {
+					t.Fatal(uerr)
+				}
+				return rec, strings.TrimSuffix(p, ".json") + ".md", true
+			}
+		}
+		return hooks.CoordinatorLedgerRecord{}, "", false
+	}
+
+	// 1. workflow init --dry-run must NOT create a coordinator ledger.
+	code, _, errOut := runCLI(t, nil, "workflow", "init", repo, "--home", home, "--mode", "detailed", "--plan", "dry run", "--dry-run", "--json")
+	if code != 0 {
+		t.Fatalf("workflow init --dry-run failed (code=%d): %s", code, errOut)
+	}
+	if _, _, found := findCoordJSON(); found {
+		t.Fatalf("workflow init --dry-run unexpectedly created coordinator ledger")
+	}
+
+	// 2. Real workflow init + confirm + advance updates Coordinator ledger phase.
+	if code, out, errOut := runCLI(t, nil, "workflow", "init", repo, "--home", home, "--mode", "detailed", "--plan", "v3 cli sync", "--json"); code != 0 {
+		t.Fatalf("workflow init failed (code=%d): out=%s err=%s", code, out, errOut)
+	}
+	rec, mdPath, found := findCoordJSON()
+	if !found || rec.Phase != sweepreceipt.WorkflowPhaseS1 {
+		t.Fatalf("expected coordinator ledger phase S1 after workflow init, got (%v, %+v)", found, rec)
+	}
+	if code, out, errOut := runCLI(t, nil, "workflow", "confirm", repo, "--home", home, "--owner-approved", "--json"); code != 0 {
+		t.Fatalf("workflow confirm failed (code=%d): out=%s err=%s", code, out, errOut)
+	}
+	if code, out, errOut := runCLI(t, nil, "workflow", "advance", repo, "--home", home, "--to", "S3", "--event", "confirm", "--json"); code != 0 {
+		t.Fatalf("workflow advance S3 failed (code=%d): out=%s err=%s", code, out, errOut)
+	}
+	rec, _, found = findCoordJSON()
+	if !found || rec.Phase != sweepreceipt.WorkflowPhaseS3 {
+		t.Fatalf("expected coordinator ledger phase S3 after advance, got (%v, %+v)", found, rec)
+	}
+
+	// 3. spec save updates SpecRevision / SpecSHA256 / SpecPath on Coordinator ledger.
+	specFile := filepath.Join(t.TempDir(), "v3-spec.md")
+	specContent := strings.Join([]string{
+		"# Architect Spec v1",
+		"",
+		"## Component & File Map",
+		"- `src/app.go` — CLI lifecycle sync.",
+		"",
+		"## Interface & Invariant Contracts",
+		"- Keep zero repo footprint and `SyncCoordinatorLedgerSnapshot` purity.",
+		"",
+		"## Statechart & Failure Modes",
+		"| State | Event | Next | Guard |",
+		"| --- | --- | --- | --- |",
+		"| `S1` | confirm | `S3` | skip on `--dry-run` |",
+		"",
+		"## Sibling-Sink Inventory",
+		"- `src/app.go` checked.",
+		"",
+		"## Hard-Blocker & Trust-Boundary Check",
+		"- **Open Decisions / Unvetted Dependencies:** None",
+		"",
+		"## Work Slices & Test Matrix",
+		"| Slice | Files | Verification |",
+		"| --- | --- | --- |",
+		"| Slice 1 | `src/app.go` | CLI sync test |",
+		"",
+	}, "\n")
+	if err := os.WriteFile(specFile, []byte(specContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := runCLI(t, nil, "spec", "save", repo, "--home", home, "--file", specFile, "--agent-id", "arch-cli", "--json"); code != 0 {
+		t.Fatalf("spec save failed (code=%d): out=%s err=%s", code, out, errOut)
+	}
+	rec, _, found = findCoordJSON()
+	if !found || rec.SpecRevision != 1 || rec.SpecSHA256 == "" || rec.SpecPath == "" {
+		t.Fatalf("expected spec v1 hydrated after spec save, got (%v, %+v)", found, rec)
+	}
+
+	// 4. sweep-prep --freeze + sweep-stamp refresh freeze and pass slices on Coordinator ledger.
+	code, spOut, spErr := runCLI(t, nil, "sweep-prep", repo, "--freeze", "--no-skills", "--home", home, "--json")
+	if code != 0 {
+		t.Fatalf("sweep-prep --freeze failed (code=%d): out=%s err=%s", code, spOut, spErr)
+	}
+	var spPayload struct {
+		RequiredReviewPasses []string `json:"required_review_passes"`
+	}
+	if err := json.Unmarshal([]byte(spOut), &spPayload); err != nil {
+		t.Fatalf("unmarshal sweep-prep JSON: %v", err)
+	}
+	rec, _, found = findCoordJSON()
+	if !found || !rec.FreezeActive {
+		t.Fatalf("expected FreezeActive=true after sweep-prep --freeze, got (%v, %+v)", found, rec)
+	}
+	for i, passName := range spPayload.RequiredReviewPasses {
+		args := []string{
+			"sweep-stamp", "--repo", repo, "--home", home,
+			"--pass", passName,
+			"--agent-id", fmt.Sprintf("cli-agent-%d-%s", i, passName),
+			"--loaded-skill", "tailored-" + passName,
+			"--model-tier", "flagship",
+			"--effort", "high",
+			"--findings", "0",
+			"--json",
+		}
+		if passName == "security-audit" || passName == "performance-audit" {
+			args = append(args, "--severity-tally", "0/0/0/0")
+		}
+		if code, stOut, stErr := runCLI(t, nil, args...); code != 0 {
+			t.Fatalf("sweep-stamp %s failed (code=%d): out=%s err=%s", passName, code, stOut, stErr)
+		}
+	}
+	rec, _, found = findCoordJSON()
+	if !found || rec.ReceiptStatus != hooks.ReceiptStatusVerified || len(rec.MissingPasses) != 0 {
+		t.Fatalf("expected verified receipt with 0 missing passes after sweep-stamp, got (%v, %+v)", found, rec)
+	}
+
+	// 4b. Pre-commit fix-verify stamp must keep ReceiptStatus pending (never verified) and preserve RequiredPasses.
+	writeFixtureFile(t, repo, "src/app.go", "package main\n\nfunc main() { println(\"v3-fix\") }\n")
+	runGitFixture(t, repo, "add", "src/app.go")
+	if code, fvOut, fvErr := runCLI(
+		t, nil,
+		"sweep-stamp", "--repo", repo, "--home", home,
+		"--pre-commit", "--pass", "fix-verify",
+		"--agent-id", "cli-fix-verify-1",
+		"--loaded-skill", "tailored-triage",
+		"--model-tier", "flagship",
+		"--effort", "high",
+		"--findings", "0",
+		"--siblings-checked", "1",
+		"--json",
+	); code != 0 {
+		t.Fatalf("sweep-stamp --pre-commit --pass fix-verify failed (code=%d): out=%s err=%s", code, fvOut, fvErr)
+	}
+	rec, _, found = findCoordJSON()
+	if !found || rec.ReceiptStatus != hooks.ReceiptStatusPending {
+		t.Fatalf("expected pending receipt status after sweep-stamp --pre-commit --pass fix-verify, got (%v, %+v)", found, rec)
+	}
+	if len(rec.RequiredPasses) != len(spPayload.RequiredReviewPasses) {
+		t.Fatalf("expected RequiredPasses len %d after pre-commit sweep-stamp, got %v (want %v)", len(spPayload.RequiredReviewPasses), rec.RequiredPasses, spPayload.RequiredReviewPasses)
+	}
+
+	// 5. compact-reminder forwards stdin lastUserInput into Coordinator ledger UserDirectives.
+	crStdin := fmt.Sprintf(`{"cwd":%q,"hook_event_name":"SessionStart","lastUserInput":"CLI forwarded lastUserInput directive"}`, repo)
+	if code, crOut, crErr := runCLIWithStdin(t, crStdin, "hooks", "compact-reminder", "--home", home, "--json"); code != 0 {
+		t.Fatalf("compact-reminder with lastUserInput failed (code=%d): out=%s err=%s", code, crOut, crErr)
+	}
+	rec, _, found = findCoordJSON()
+	if !found || !strings.Contains(strings.Join(rec.UserDirectives, "\n"), "CLI forwarded lastUserInput directive") {
+		t.Fatalf("expected compact-reminder stdin lastUserInput in UserDirectives, got %+v", rec.UserDirectives)
+	}
+
+	// 6. Confirm markdown ledger contains Standing Coordinator Invariants.
+	mdBytes, err := os.ReadFile(mdPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(mdBytes), "## Standing Coordinator Invariants & Hard Blockers") {
+		t.Fatalf("coordinator markdown missing invariants:\n%s", string(mdBytes))
+	}
 }

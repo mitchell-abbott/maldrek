@@ -53,6 +53,14 @@ var (
 		"create_subagent": true,
 	}
 
+	subagentMessageTools = map[string]bool{
+		"send_message": true,
+		"sendmessage":  true,
+	}
+
+	subagentMessageRecipientKeys = []string{"Recipient", "recipient", "to", "target_agent_id", "targetAgentId"}
+	subagentMessageBodyKeys      = []string{"Message", "message", "content", "prompt"}
+
 	modelCapableSpawnTools = map[string]bool{
 		"invoke_subagent": true,
 		"swarm":           true,
@@ -2129,6 +2137,12 @@ func checkPreToolUseSubagentSpawn(
 				floorAllow, floorAdvisory, tel := evaluateSubagentModelFloor(input, resolvedRoot, bound, u.models, effectiveFormat, cfg)
 				if tel != nil {
 					observedSpawns = append(observedSpawns, *tel)
+					if unitIdx := len(persistUnits) - 1; unitIdx >= 0 {
+						persistUnits[unitIdx].effort = tel.resolvedEffort
+						if persistUnits[unitIdx].model == "" && tel.model != "" {
+							persistUnits[unitIdx].model = tel.model
+						}
+					}
 				}
 				if floorAllow != nil {
 					required = append(required, *floorAllow)
@@ -2187,6 +2201,12 @@ func checkPreToolUseSubagentSpawn(
 				floorAllow, floorAdvisory, tel := evaluateSubagentModelFloor(input, resolvedRoot, bound, u.models, effectiveFormat, cfg)
 				if tel != nil {
 					observedSpawns = append(observedSpawns, *tel)
+					if unitIdx := len(persistUnits) - 1; unitIdx >= 0 {
+						persistUnits[unitIdx].effort = tel.resolvedEffort
+						if persistUnits[unitIdx].model == "" && tel.model != "" {
+							persistUnits[unitIdx].model = tel.model
+						}
+					}
 				}
 				if floorAllow != nil {
 					required = append(required, *floorAllow)
@@ -2248,7 +2268,7 @@ func checkPreToolUseSubagentSpawn(
 	required = append(required, archSpecReqs...)
 	if len(required) == 0 {
 		recordObservedSubagentSpawns(ctx, resolvedRoot, cfg, opts, observedSpawns)
-		persistAllowedSubagentLedgers(resolvedRoot, cfg, input, opts, persistUnits, nonGitGlobal)
+		persistAllowedSubagentLedgers(resolvedRoot, cfg, input, opts, effectiveFormat, persistUnits, nonGitGlobal)
 		if len(advisoryLines) > 0 {
 			return allowGuardDecision(cfg.Mode, event, "", strings.Join(advisoryLines, "\n"), false), nil
 		}
@@ -2257,7 +2277,7 @@ func checkPreToolUseSubagentSpawn(
 	dec, err := resolveRequiredAllowOnce(ctx, resolvedRoot, effectiveCwd, cfg, event, input, opts, required, "grant")
 	if err == nil && dec != nil && dec.Decision == GuardDecisionAllow {
 		recordObservedSubagentSpawns(ctx, resolvedRoot, cfg, opts, observedSpawns)
-		persistAllowedSubagentLedgers(resolvedRoot, cfg, input, opts, persistUnits, nonGitGlobal)
+		persistAllowedSubagentLedgers(resolvedRoot, cfg, input, opts, effectiveFormat, persistUnits, nonGitGlobal)
 		for _, tel := range observedSpawns {
 			bindingLine := formatVerifiedSpawnBinding(tel)
 			if bindingLine != "" && !slices.Contains(advisoryLines, bindingLine) {

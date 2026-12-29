@@ -1247,6 +1247,8 @@ func TestSecurityAndGitInvariantsContract(t *testing.T) {
 			{"hooks.CompactLedgerSummary", hooks.CompactLedgerSummary{}},
 			{"hooks.SubagentLedgerRecord", hooks.SubagentLedgerRecord{}},
 			{"hooks.CoordinatorLedgerRecord", hooks.CoordinatorLedgerRecord{}},
+			{"hooks.SubagentFollowupEntry", hooks.SubagentFollowupEntry{}},
+			{"hooks.SubagentFollowupRecord", hooks.SubagentFollowupRecord{}},
 			{"hooks.CompactionCursor", hooks.CompactionCursor{}},
 			{"hooks.PersistTaskResult", hooks.PersistTaskResult{}},
 			{"hooks.CompactionCheckResult", hooks.CompactionCheckResult{}},
