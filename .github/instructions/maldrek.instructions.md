@@ -1,6 +1,6 @@
 ---
 applyTo: "**"
-description: "Project workflow rules managed by stewardkit (specialists, branch-and-sweep, intent-first bar, test parity)."
+description: "Project workflow rules managed by maldrek (specialists, branch-and-sweep, intent-first bar, test parity)."
 ---
 
 <!-- maldrek:start -->

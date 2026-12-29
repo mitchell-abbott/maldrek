@@ -1911,10 +1911,16 @@ func TestLegacyInvocationAutoHealAndInstallGlobalAndSyncCLI(t *testing.T) {
 	t.Run("RunWithProgram_stewardkit_heals_silently_and_preserves_json_stdout", func(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
 		t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 		t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+		t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+		t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
 
-		legacyCfg := filepath.Join(home, ".config", "stewardkit", "config.toml")
+		legacyCfg, err := config.LegacyUserConfigPath(config.ResolveOptions{HomeDir: home})
+		if err != nil {
+			t.Fatal(err)
+		}
 		if err := os.MkdirAll(filepath.Dir(legacyCfg), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -1930,7 +1936,10 @@ func TestLegacyInvocationAutoHealAndInstallGlobalAndSyncCLI(t *testing.T) {
 		if !strings.HasPrefix(out.String(), "maldrek ") {
 			t.Fatalf("--version stdout = %q, want prefix 'maldrek '", out.String())
 		}
-		targetCfg := filepath.Join(home, ".config", "maldrek", "config.toml")
+		targetCfg, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home})
+		if err != nil {
+			t.Fatal(err)
+		}
 		if _, err := os.Stat(targetCfg); err == nil {
 			t.Fatalf("expected --version to skip legacy auto-heal, but %s was created", targetCfg)
 		}
@@ -1972,10 +1981,16 @@ func TestLegacyInvocationAutoHealAndInstallGlobalAndSyncCLI(t *testing.T) {
 	t.Run("install_global_heals_legacy_before_installing", func(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
 		t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 		t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+		t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+		t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
 
-		legacyCfg := filepath.Join(home, ".config", "stewardkit", "config.toml")
+		legacyCfg, err := config.LegacyUserConfigPath(config.ResolveOptions{HomeDir: home})
+		if err != nil {
+			t.Fatal(err)
+		}
 		if err := os.MkdirAll(filepath.Dir(legacyCfg), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -2049,8 +2064,11 @@ func TestLegacyInvocationAutoHealAndInstallGlobalAndSyncCLI(t *testing.T) {
 		home := t.TempDir()
 		repo := t.TempDir()
 		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
 		t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 		t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+		t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+		t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
 
 		hooksDir := filepath.Join(repo, ".git", "hooks")
 		if err := os.MkdirAll(hooksDir, 0o755); err != nil {
@@ -2081,11 +2099,20 @@ func TestLegacyInvocationAutoHealAndInstallGlobalAndSyncCLI(t *testing.T) {
 	t.Run("legacy_invocation_skips_heal_for_uninstall_and_dry_run_flags", func(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
 		t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 		t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+		t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+		t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
 
-		legacyCfg := filepath.Join(home, ".config", "stewardkit", "config.toml")
-		targetCfg := filepath.Join(home, ".config", "maldrek", "config.toml")
+		legacyCfg, err := config.LegacyUserConfigPath(config.ResolveOptions{HomeDir: home})
+		if err != nil {
+			t.Fatal(err)
+		}
+		targetCfg, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home})
+		if err != nil {
+			t.Fatal(err)
+		}
 		if err := os.MkdirAll(filepath.Dir(legacyCfg), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -2117,8 +2144,11 @@ func TestLegacyInvocationAutoHealAndInstallGlobalAndSyncCLI(t *testing.T) {
 		sandboxHome := t.TempDir()
 		ambientRepo := t.TempDir()
 		t.Setenv("HOME", sandboxHome)
+		t.Setenv("USERPROFILE", sandboxHome)
 		t.Setenv("XDG_CONFIG_HOME", filepath.Join(sandboxHome, ".config"))
 		t.Setenv("XDG_STATE_HOME", filepath.Join(sandboxHome, ".local", "state"))
+		t.Setenv("APPDATA", filepath.Join(sandboxHome, "AppData", "Roaming"))
+		t.Setenv("LOCALAPPDATA", filepath.Join(sandboxHome, "AppData", "Local"))
 
 		hooksDir := filepath.Join(ambientRepo, ".git", "hooks")
 		if err := os.MkdirAll(hooksDir, 0o755); err != nil {
@@ -2149,8 +2179,11 @@ func TestLegacyInvocationAutoHealAndInstallGlobalAndSyncCLI(t *testing.T) {
 		repo := t.TempDir()
 		home := t.TempDir()
 		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
 		t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 		t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+		t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+		t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
 
 		legacyCfg := "[stewardkit]\nprofile = \"light\"\n\n[stewardkit.docs]\ntests = \"docs/tests.md\"\n\n[stewardkit.tests]\nroots = [\"pkg\"]\n"
 		if err := os.WriteFile(filepath.Join(repo, ".stewardkit.toml"), []byte(legacyCfg), 0o644); err != nil {
