@@ -448,6 +448,132 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 		}
 	})
 
+	t.Run("triple_dot_localized_stderr_falls_back_to_two_dot", func(t *testing.T) {
+		repo, _, cfg := initTestRepo(t, "standard", "auto")
+		writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\n\nvar V = 1\n")
+		runGit(t, repo, "add", ".")
+		runGit(t, repo, "commit", "-m", "add non-exempt app")
+
+		baseSHA := runGit(t, repo, "rev-parse", "main")
+		headSHA := runGit(t, repo, "rev-parse", "HEAD")
+		resolvedRepo, err := filepath.EvalSymlinks(repo)
+		if err != nil {
+			resolvedRepo = repo
+		}
+
+		// Compute baseline hash using explicit two-dot baseSHA..HEAD before overriding PATH.
+		wantHash, wantZero, err := ComputeNonExemptTreeHashWithGit(ctx, repo, &PreResolvedGit{
+			GitToplevel: resolvedRepo,
+			BaseRef:     "main",
+			DiffBase:    baseSHA,
+			HeadSHA:     headSHA,
+		}, cfg)
+		if err != nil {
+			t.Fatalf("ComputeNonExemptTreeHashWithGit(baseline): %v", err)
+		}
+		if wantZero || !sha256HexRE.MatchString(wantHash) {
+			t.Fatalf("expected valid non-zero baseline hash, got hash=%q zero=%v", wantHash, wantZero)
+		}
+
+		realGit, err := exec.LookPath("git")
+		if err != nil {
+			t.Fatalf("exec.LookPath(git): %v", err)
+		}
+
+		fakeBinDir := t.TempDir()
+		markerFile := filepath.Join(t.TempDir(), "triple_dot_hit")
+		t.Setenv("MALDREK_TEST_REAL_GIT", realGit)
+		t.Setenv("MALDREK_TEST_MARKER", markerFile)
+
+		if runtime.GOOS == "windows" {
+			t.Setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD")
+			wrapper := "@echo off\r\n" +
+				"setlocal enabledelayedexpansion\r\n" +
+				"for %%A in (%*) do (\r\n" +
+				"  set \"arg=%%~A\"\r\n" +
+				"  if not \"!arg:...=!\"==\"!arg!\" (\r\n" +
+				"    echo hit>>\"%MALDREK_TEST_MARKER%\"\r\n" +
+				"    echo fatal: %%~A: pas de base de fusion 1>&2\r\n" +
+				"    exit /b 128\r\n" +
+				"  )\r\n" +
+				")\r\n" +
+				"\"%MALDREK_TEST_REAL_GIT%\" %*\r\n"
+			if err := os.WriteFile(filepath.Join(fakeBinDir, "git.cmd"), []byte(wrapper), 0o755); err != nil {
+				t.Fatalf("write fake git.cmd: %v", err)
+			}
+		} else {
+			wrapper := "#!/bin/sh\n" +
+				"for arg in \"$@\"; do\n" +
+				"  case \"$arg\" in\n" +
+				"    *...*)\n" +
+				"      printf 'hit\\n' >> \"$MALDREK_TEST_MARKER\"\n" +
+				"      printf 'fatal: %s: pas de base de fusion\\n' \"$arg\" >&2\n" +
+				"      exit 128\n" +
+				"      ;;\n" +
+				"  esac\n" +
+				"done\n" +
+				"exec \"$MALDREK_TEST_REAL_GIT\" \"$@\"\n"
+			if err := os.WriteFile(filepath.Join(fakeBinDir, "git"), []byte(wrapper), 0o755); err != nil {
+				t.Fatalf("write fake git: %v", err)
+			}
+		}
+
+		t.Setenv("PATH", fakeBinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+		// 1. Primary cross-OS localized stderr fallback assertion via
+		// computeNonExemptTreeHashFromGitWithRange directly (avoids cmd.exe
+		// stripping ^ from rev-parse HEAD^{commit} on Windows git.cmd shims).
+		_, _, gotHash, gotZero, err := computeNonExemptTreeHashFromGitWithRange(
+			ctx, resolvedRepo, "", "main", baseSHA, headSHA, "...", false, cfg,
+		)
+		if err != nil {
+			t.Fatalf("computeNonExemptTreeHashFromGitWithRange(localized stderr fallback): %v", err)
+		}
+		if gotZero != wantZero || gotHash != wantHash {
+			t.Fatalf("computeNonExemptTreeHashFromGitWithRange = (%q, %v), want (%q, %v)", gotHash, gotZero, wantHash, wantZero)
+		}
+		markerData, err := os.ReadFile(markerFile)
+		if err != nil || len(strings.TrimSpace(string(markerData))) == 0 {
+			t.Fatalf("expected triple-dot wrapper marker to be written, data=%q err=%v", string(markerData), err)
+		}
+
+		// 2. End-to-end ComputeNonExemptTreeHash check on POSIX (where /bin/sh
+		// preserves ^ in HEAD^{commit} / main^{commit} verbatim).
+		if runtime.GOOS != "windows" {
+			if err := os.Remove(markerFile); err != nil {
+				t.Fatalf("remove marker file: %v", err)
+			}
+			e2eHash, e2eZero, err := ComputeNonExemptTreeHash(ctx, repo, "main", "HEAD", cfg)
+			if err != nil {
+				t.Fatalf("ComputeNonExemptTreeHash(localized stderr fallback): %v", err)
+			}
+			if e2eZero != wantZero || e2eHash != wantHash {
+				t.Fatalf("ComputeNonExemptTreeHash = (%q, %v), want (%q, %v)", e2eHash, e2eZero, wantHash, wantZero)
+			}
+			e2eMarker, err := os.ReadFile(markerFile)
+			if err != nil || len(strings.TrimSpace(string(e2eMarker))) == 0 {
+				t.Fatalf("expected e2e triple-dot wrapper marker to be written, data=%q err=%v", string(e2eMarker), err)
+			}
+		}
+
+		// 3. Pre-canceled context must NOT be swallowed by the fallback.
+		canceledCtx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, _, _, _, err := computeNonExemptTreeHashFromGitWithRange(
+			canceledCtx, resolvedRepo, "", "main", baseSHA, headSHA, "...", false, cfg,
+		); !errors.Is(err, context.Canceled) {
+			t.Errorf("computeNonExemptTreeHashFromGitWithRange(canceled) err = %v, want context.Canceled", err)
+		}
+
+		// 4. Missing git executable (exec.ErrNotFound) must NOT be swallowed by the fallback.
+		t.Setenv("PATH", t.TempDir())
+		if _, _, _, _, err := computeNonExemptTreeHashFromGitWithRange(
+			ctx, resolvedRepo, "", "main", baseSHA, headSHA, "...", false, cfg,
+		); !errors.Is(err, exec.ErrNotFound) {
+			t.Errorf("computeNonExemptTreeHashFromGitWithRange(empty PATH) err = %v, want exec.ErrNotFound", err)
+		}
+	})
+
 	t.Run("pre_canceled_context_returns_context_canceled", func(t *testing.T) {
 		repo, home, cfg := initTestRepo(t, "standard", "auto")
 		canceledCtx, cancel := context.WithCancel(context.Background())

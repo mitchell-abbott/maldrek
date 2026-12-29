@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/item8-4a-prod-hotpath-speedups` | Dec 29, 2026, 2:26 PM CST | In Progress (Round 3 fix) | Fresh Round 3 frozen sweep |
+| `feat/item8-4a-prod-hotpath-speedups` | Dec 29, 2026, 2:26 PM CST | In Progress (Round 4 fix) | Fresh Round 4 frozen sweep |
 
 ## Active Branch Steps & Kept Findings
 
@@ -78,6 +78,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `I84A-R1-K11` | Keep | — | Fixed | internal/sweepprep/sweepprep.go:1744,1834 — extract shared grepLineFilter across parseGrepOutputStream and collectBatchedAutoSymbolRefs and drop unused int return. |
 | `I84A-R1-D1` | Dropped | — | Dropped | internal/sweepprep/sweepprep.go:1834,2099 — grepArgs helper extraction — Dropped: Fails Rule-of-Three (only two sites) with intentional flag divergence because batched git grep must omit -m so hot symbols cannot starve other symbols. (Dec 29, 2026, 3:16 PM CST) |
 | `I84A-R2-K1` | Keep | — | Fixed | internal/gitutil/gitutil.go:382-407 — resolveWorktreePureFS now resolves symlinks via filepath.Abs and fsutil.ResolveExistingPrefix before calling FindGitRootPureFS and ResolveGitControlDirsPureFS so symlinked repo subdirectories resolve cleanly without spawning git. |
+| `I84A-R3-K1` | Keep | Bar #1 (Bug) | Fixed | internal/sweepreceipt/hash.go:464 (computeNonExemptTreeHashFromGitWithRange) gated ... -> .. orphan/shallow fallback on English stderr substring "no merge base", breaking under non-English Git locales; replaced with locale-independent non-fatal exit check (diffRes.ExitCode > 0 && !errors.Is(diffErr, exec.ErrNotFound) && !errors.Is(diffErr, gitutil.ErrOutputTooLarge)) and pinned with localized fake-git wrapper subtest inside TestSweepReceiptHashExemptVsCodeChange. |
 
 ## Completed Branches
 

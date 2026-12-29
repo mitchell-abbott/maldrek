@@ -461,7 +461,8 @@ func computeNonExemptTreeHashFromGitWithRange(
 	}
 
 	diffRes, diffErr := runDiff(rangeOp)
-	if diffErr != nil && rangeOp == "..." && ctx.Err() == nil && strings.Contains(strings.ToLower(diffRes.Stderr), "no merge base") {
+	if diffErr != nil && rangeOp == "..." && ctx.Err() == nil &&
+		diffRes.ExitCode > 0 && !errors.Is(diffErr, exec.ErrNotFound) && !errors.Is(diffErr, gitutil.ErrOutputTooLarge) {
 		rangeOp = ".."
 		diffRes, diffErr = runDiff(rangeOp)
 	}
