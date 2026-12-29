@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -18,6 +17,7 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/markers"
 	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func mustWriteFile(t *testing.T, p, content string) {
@@ -32,14 +32,10 @@ func mustWriteFile(t *testing.T, p, content string) {
 
 func runGitCmd(t *testing.T, dir string, extraEnv []string, args ...string) string {
 	t.Helper()
-	cmdArgs := append([]string{"-C", dir}, args...)
-	cmd := exec.Command("git", cmdArgs...)
-	cmd.Env = append(os.Environ(), extraEnv...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+	if len(extraEnv) > 0 {
+		return testutil.RunGitWithEnv(t, dir, extraEnv, args...)
 	}
-	return strings.TrimSpace(string(out))
+	return testutil.RunGit(t, dir, args...)
 }
 
 func snapshotTree(t *testing.T, root string) map[string]struct {
@@ -93,6 +89,7 @@ func snapshotTree(t *testing.T, root string) map[string]struct {
 }
 
 func TestDetectRepoOnboardingFullPolyglot(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	home := filepath.Join(tmp, "home")
 	if err := os.MkdirAll(filepath.Join(home, ".gemini", "config"), 0o755); err != nil {
@@ -143,8 +140,7 @@ func TestDetectRepoOnboardingFullPolyglot(t *testing.T) {
 	mustWriteFile(t, filepath.Join(repo, "web", "src", "app.test.ts"), "test('renders', () => {});\n")
 
 	// Git repo with non-main default branch 'master' and 2 distinct authors
-	runGitCmd(t, repo, nil, "init", "-b", "master")
-	runGitCmd(t, repo, nil, "config", "commit.gpgsign", "false")
+	testutil.CloneGitRepo(t, repo, "master")
 	runGitCmd(t, repo, nil, "add", "-A")
 	runGitCmd(t, repo, []string{
 		"GIT_AUTHOR_NAME=Alice",
@@ -314,6 +310,7 @@ func TestDetectRepoOnboardingFullPolyglot(t *testing.T) {
 }
 
 func TestDetectAll27LanguagesAndUnsupported(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	repo := filepath.Join(tmp, "all_langs")
 	if err := os.MkdirAll(repo, 0o755); err != nil {
@@ -442,6 +439,7 @@ func TestDetectAll27LanguagesAndUnsupported(t *testing.T) {
 }
 
 func TestDetectAll9CompanionFormatsAndSymlinkSafety(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	home := filepath.Join(tmp, "home")
 	if err := os.MkdirAll(home, 0o755); err != nil {
@@ -526,6 +524,7 @@ func TestDetectAll9CompanionFormatsAndSymlinkSafety(t *testing.T) {
 }
 
 func TestDetectBoundedWalkAndSkipDirs(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 
 	// 1. Directory cap truncates cleanly on empty-dir flood
@@ -579,6 +578,7 @@ func TestDetectBoundedWalkAndSkipDirs(t *testing.T) {
 }
 
 func TestDetectCLIOptionInjectionAndEdgeCases(t *testing.T) {
+	t.Parallel()
 	if got := CollapseTestRoots([]string{".", "tests", "pkg/unit"}); !reflect.DeepEqual(got, []string{"."}) {
 		t.Fatalf("CollapseTestRoots('.') = %v, want ['.']", got)
 	}
@@ -613,10 +613,7 @@ func TestDetectCLIOptionInjectionAndEdgeCases(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	runGitCmd(t, injRepo, nil, "init", "-b", "main")
-	runGitCmd(t, injRepo, nil, "config", "user.email", "a@example.com")
-	runGitCmd(t, injRepo, nil, "config", "user.name", "A")
-	runGitCmd(t, injRepo, nil, "config", "commit.gpgsign", "false")
+	testutil.CloneGitRepo(t, injRepo, "main")
 	runGitCmd(t, injRepo, nil, "add", "-A")
 	runGitCmd(t, injRepo, nil, "commit", "-m", "seed injection repo")
 	// Option-like origin/HEAD ref `-evil` must fall back to "main"
@@ -693,6 +690,7 @@ func TestDetectCLIOptionInjectionAndEdgeCases(t *testing.T) {
 }
 
 func TestDetectHarnessesAndSkillsIsolation(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	home := filepath.Join(tmp, "sandbox_home")
 	repo := filepath.Join(tmp, "repo")
@@ -733,6 +731,7 @@ func TestDetectHarnessesAndSkillsIsolation(t *testing.T) {
 }
 
 func TestReadSkillTextBoundedUTF8AndTruncation(t *testing.T) {
+	t.Parallel()
 	// 1. Exhaustive RFC 3629 checks for isTruncatedUTF8Tail.
 	validTails := [][]byte{
 		{0xC2},             // 1/2 of 2-byte
@@ -868,6 +867,7 @@ func TestReadSkillTextBoundedUTF8AndTruncation(t *testing.T) {
 }
 
 func TestParseSkillFrontmatterLargeContinuations(t *testing.T) {
+	t.Parallel()
 	const numCont = 1500
 	var sb strings.Builder
 	sb.WriteString("---\n")
@@ -910,6 +910,7 @@ func TestParseSkillFrontmatterLargeContinuations(t *testing.T) {
 }
 
 func TestDefaultCountSpecialistSkillsConfigGate(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	home := filepath.Join(tmp, "home")
 
@@ -977,6 +978,7 @@ func TestDefaultCountSpecialistSkillsConfigGate(t *testing.T) {
 }
 
 func TestDetectMarshalJSONRedactsSecretsWithoutMutation(t *testing.T) {
+	t.Parallel()
 	const tok = "ghp_" + "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
 	const htmlMarker = "<script>&>"
 

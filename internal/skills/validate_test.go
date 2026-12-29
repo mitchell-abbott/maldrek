@@ -176,6 +176,7 @@ func assertUngroundedScopeReplacement(t *testing.T, baseDoc, scopeBody string, c
 }
 
 func TestValidateTailoredSkillValidAllWorkflowAndStackDomains(t *testing.T) {
+	t.Parallel()
 	_, cfg, pkt := makeSampleGoRepo(t)
 	fixedNow := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 
@@ -242,6 +243,7 @@ func TestValidateTailoredSkillValidAllWorkflowAndStackDomains(t *testing.T) {
 }
 
 func TestValidateTailoredSkillFrontmatterAndMetadata(t *testing.T) {
+	t.Parallel()
 	fixedNow := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	validDoc := makeRichDomainSkill("backend", "1.1.0", strings.Repeat("a", 64), strings.Repeat("b", 64), fixedNow.Format(time.RFC3339))
 
@@ -369,6 +371,7 @@ func TestValidateTailoredSkillFrontmatterAndMetadata(t *testing.T) {
 }
 
 func TestValidateTailoredSkillSectionsDepthAndAntiStub(t *testing.T) {
+	t.Parallel()
 	fixedNow := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	validDoc := makeRichDomainSkill("backend", "1.1.0", strings.Repeat("a", 64), strings.Repeat("b", 64), fixedNow.Format(time.RFC3339))
 
@@ -482,6 +485,7 @@ func TestValidateTailoredSkillSectionsDepthAndAntiStub(t *testing.T) {
 }
 
 func TestValidateTailoredSkillStackGroundingFreshnessAndSecrets(t *testing.T) {
+	t.Parallel()
 	_, cfg, pkt := makeSampleGoRepo(t)
 	fixedNow := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 
@@ -582,6 +586,7 @@ func TestValidateTailoredSkillStackGroundingFreshnessAndSecrets(t *testing.T) {
 }
 
 func TestValidateTailoredSkillAntiPoisoningAndNegation(t *testing.T) {
+	t.Parallel()
 	fixedNow := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	baseBackend := makeRichDomainSkill("backend", "1.1.0", strings.Repeat("a", 64), strings.Repeat("b", 64), fixedNow.Format(time.RFC3339))
 	baseReview := makeRichDomainSkill("code-review", "1.1.0", strings.Repeat("a", 64), strings.Repeat("b", 64), fixedNow.Format(time.RFC3339))
@@ -665,6 +670,7 @@ func TestValidateTailoredSkillAntiPoisoningAndNegation(t *testing.T) {
 }
 
 func TestValidateTailoredSkillFileSafetyAndPromoteValidation(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	repo, cfg, pkt := makeSampleGoRepo(t)
 	fixedNow := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
@@ -1688,6 +1694,7 @@ func setupBatchValidationProjectRepo(t *testing.T, storage string) (repo string,
 }
 
 func TestValidateTailoredStoreBatch(t *testing.T) {
+	t.Parallel()
 	t.Run("all_repo_missing_and_empty_dir_returns_ok_zero_checked", func(t *testing.T) {
 		repo, home, _, _, now := setupBatchValidationProjectRepo(t, "repo")
 		rep, err := ValidateTailoredStoreBatch(context.Background(), BatchValidationOptions{
@@ -1974,6 +1981,7 @@ func strconvQuoteForTest(s string) string {
 }
 
 func TestSkillsMarshalJSONHardening(t *testing.T) {
+	t.Parallel()
 	fakeGH := "ghp_" + strings.Repeat("Q7w8", 10)
 	urlPass := strings.Repeat("Z9x8", 3)
 	fakeURL := "https://bob:" + urlPass + "@git.acme-internal.org/repo.git"

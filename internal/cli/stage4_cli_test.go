@@ -3,54 +3,22 @@ package cli_test
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func runGitFixture(t *testing.T, cwd string, args ...string) {
 	t.Helper()
-	cmdArgs := append([]string{"-C", cwd}, args...)
-	cmd := exec.Command("git", cmdArgs...)
-	cmd.Env = append(os.Environ(),
-		"GIT_AUTHOR_NAME=Test User",
-		"GIT_AUTHOR_EMAIL=test@example.com",
-		"GIT_COMMITTER_NAME=Test User",
-		"GIT_COMMITTER_EMAIL=test@example.com",
-		"GIT_CONFIG_NOSYSTEM=1",
-		"GIT_CONFIG_GLOBAL="+os.DevNull,
-		"GIT_TERMINAL_PROMPT=0",
-	)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %v in %s failed: %v\n%s", args, cwd, err, string(out))
-	}
+	testutil.RunGit(t, cwd, args...)
 }
 
 func initGitFixture(t *testing.T, dir, defaultBranch string) {
 	t.Helper()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	runGitFixture(t, dir, "init", "--quiet", "-b", defaultBranch)
-	// Write test identity & disable commit signing directly in .git/config to avoid
-	// spawning 2-3 extra git.exe processes per repo init on Windows CI.
-	cfgPath := filepath.Join(dir, ".git", "config")
-	f, err := os.OpenFile(cfgPath, os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
-		t.Fatalf("open %s: %v", cfgPath, err)
-	}
-	_, writeErr := f.WriteString("\n[user]\n\tname = Test User\n\temail = test@example.com\n[commit]\n\tgpgsign = false\n")
-	closeErr := f.Close()
-	if writeErr != nil {
-		t.Fatalf("write %s: %v", cfgPath, writeErr)
-	}
-	if closeErr != nil {
-		t.Fatalf("close %s: %v", cfgPath, closeErr)
-	}
+	testutil.CloneGitRepo(t, dir, defaultBranch)
 }
 
 func TestStage4CheckBarCLIBehaviorAndSanitization(t *testing.T) {

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -28,24 +27,14 @@ func strPtr(s string) *string { return &s }
 
 func initGitRepo(t *testing.T, repo, branch string) {
 	t.Helper()
-	run := func(args ...string) {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = repo
-		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
-		}
-	}
-	run("init", "-b", "main")
-	run("config", "user.email", "test@example.com")
-	run("config", "user.name", "Test User")
+	testutil.CloneGitRepo(t, repo, "main")
 	if err := os.WriteFile(filepath.Join(repo, ".gitkeep"), []byte(""), 0o644); err != nil {
 		t.Fatalf("write .gitkeep: %v", err)
 	}
-	run("add", ".")
-	run("commit", "-m", "init")
+	testutil.RunGit(t, repo, "add", ".")
+	testutil.RunGit(t, repo, "commit", "-m", "init")
 	if branch != "" && branch != "main" {
-		run("checkout", "-b", branch)
+		testutil.SetBranchPureFS(t, repo, branch)
 	}
 }
 
@@ -170,6 +159,7 @@ func setupSymlinkedExternalStateAncestor(t *testing.T, tmp, repoName, outsideNam
 }
 
 func TestFindingsRecordAndDropSingleFilePreservesDroppedAndEscapesGFM(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixedNow := time.Date(2026, 12, 12, 5, 13, 0, 0, time.UTC)
 
@@ -409,6 +399,7 @@ func TestFindingsRecordAndDropSingleFilePreservesDroppedAndEscapesGFM(t *testing
 }
 
 func TestFindingsCompleteAndArchiveSingleFileWithKeepRecent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	home := filepath.Join(tmp, "home")
@@ -698,6 +689,7 @@ func TestFindingsCompleteAndArchiveSingleFileWithKeepRecent(t *testing.T) {
 }
 
 func TestFindingsPerBranchDirectoryLifecycleArchiveAndDelete(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixedNow := time.Date(2026, 12, 12, 5, 13, 0, 0, time.UTC)
 
@@ -1217,6 +1209,7 @@ func TestFindingsSymlinkAndJunctionGuards(t *testing.T) {
 }
 
 func TestFindingsFencedCodeTablesAndJSONContract(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixedNow := time.Date(2026, 12, 12, 5, 13, 0, 0, time.UTC)
 
@@ -1323,6 +1316,7 @@ func TestFindingsFencedCodeTablesAndJSONContract(t *testing.T) {
 }
 
 func TestFindingsNoOpAndMissingSectionEdgeCases(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixedNow := time.Date(2026, 12, 12, 5, 13, 0, 0, time.UTC)
 
@@ -1469,6 +1463,7 @@ func TestFindingsNoOpAndMissingSectionEdgeCases(t *testing.T) {
 }
 
 func TestFindingsPerBranchArchiveRefusesSymlinkArchiveDirAndSource(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixedNow := time.Date(2026, 12, 12, 5, 13, 0, 0, time.UTC)
 
@@ -1615,6 +1610,7 @@ func TestFindingsPerBranchArchiveRefusesSymlinkArchiveDirAndSource(t *testing.T)
 }
 
 func TestListFindingsSingleFileParsingAndStatusFilters(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	home := filepath.Join(tmp, "home")
@@ -1852,6 +1848,7 @@ func writeAndListFindingsWithCounts(
 }
 
 func TestListFindingsFollowupCheckinBoundary(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	home := filepath.Join(tmp, "home")
@@ -1936,6 +1933,7 @@ func TestListFindingsFollowupCheckinBoundary(t *testing.T) {
 }
 
 func TestListFindingsDirModeDisabledMissingAndConfigMatrixModes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixedNow := time.Date(2026, 12, 13, 18, 0, 0, 0, time.UTC)
 	tmp, home := newTempHome(t)
@@ -2177,6 +2175,7 @@ func TestListFindingsSymlinkAndJunctionRefusal(t *testing.T) {
 }
 
 func TestListFindingsStatusTaxonomy(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp, home := newTempHome(t)
 	repo := newFindingsTestRepo(t, ctx, tmp, "status_taxonomy_repo", installer.InitOptions{ScaffoldDocs: true})
@@ -2260,6 +2259,7 @@ func TestListFindingsStatusTaxonomy(t *testing.T) {
 }
 
 func TestCompleteBranchUpsertAndClearActive(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp, home := newTempHome(t)
 	t1 := time.Date(2026, 12, 18, 17, 0, 0, 0, time.UTC)
@@ -2563,6 +2563,7 @@ func TestCompleteBranchUpsertAndClearActive(t *testing.T) {
 }
 
 func TestFindingsJSONMarshalingNoEscapeAndNonNilSlices(t *testing.T) {
+	t.Parallel()
 	tok := "ghp_" + strings.Repeat("F1nd5eCr", 4) + "ABCD"
 
 	zeroList := FindingsListResult{}
@@ -2637,6 +2638,7 @@ func TestFindingsJSONMarshalingNoEscapeAndNonNilSlices(t *testing.T) {
 }
 
 func TestClearActiveBranchRowsLinearTimeManyTables(t *testing.T) {
+	t.Parallel()
 	const numTables = 2400
 
 	lines := make([]string, 0, numTables*7+32)
@@ -2851,20 +2853,17 @@ func TestClearActiveBranchRowsLinearTimeManyTables(t *testing.T) {
 
 func runGitCmdForFindingsTest(t *testing.T, repo string, args ...string) {
 	t.Helper()
-	cmd := exec.Command("git", args...)
-	cmd.Dir = repo
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
-	}
+	testutil.RunGit(t, repo, args...)
 }
 
 func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp, home := newTempHome(t)
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 
 	t.Run("StructuralIntegrityAndMalformedRowContinuation", func(t *testing.T) {
+		t.Parallel()
 		repo := newFindingsTestRepo(t, ctx, tmp, "hygiene_struct", installer.InitOptions{
 			Profile:      strPtr("standard"),
 			ScaffoldDocs: true,
@@ -2950,6 +2949,7 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 	})
 
 	t.Run("MixedActiveBranchesAndCleanRollover", func(t *testing.T) {
+		t.Parallel()
 		repo := newFindingsTestRepo(t, ctx, tmp, "hygiene_mixed", installer.InitOptions{
 			Profile:      strPtr("standard"),
 			ScaffoldDocs: true,
@@ -3002,6 +3002,7 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 	})
 
 	t.Run("DeletedCommittedDroppedVsArchivedAndCompletionStamp", func(t *testing.T) {
+		t.Parallel()
 		repo := newFindingsTestRepo(t, ctx, tmp, "hygiene_dropped_git", installer.InitOptions{
 			Profile:      strPtr("standard"),
 			ScaffoldDocs: true,
@@ -3097,6 +3098,7 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 	})
 
 	t.Run("Gate17NonConvergenceConsecutiveAndNegativeCases", func(t *testing.T) {
+		t.Parallel()
 		repo := newFindingsTestRepo(t, ctx, tmp, "hygiene_nonconv", installer.InitOptions{
 			Profile:      strPtr("standard"),
 			ScaffoldDocs: true,
@@ -3161,6 +3163,7 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 	})
 
 	t.Run("ConfigModesLightExcludedChatExternalAndJSONContracts", func(t *testing.T) {
+		t.Parallel()
 		// Light profile -> skipped PASS.
 		lightRepo := newFindingsTestRepo(t, ctx, tmp, "hygiene_light", installer.InitOptions{
 			Profile:      strPtr("light"),
@@ -3257,6 +3260,7 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 	})
 
 	t.Run("DivergedBaseBranchMergeBaseAndColonRefRejection", func(t *testing.T) {
+		t.Parallel()
 		repo := newFindingsTestRepo(t, ctx, tmp, "hygiene_merge_base", installer.InitOptions{
 			Profile:      strPtr("standard"),
 			ScaffoldDocs: true,
@@ -3326,6 +3330,7 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 	})
 
 	t.Run("CanceledContextAndOversizedBlobFailClosed", func(t *testing.T) {
+		t.Parallel()
 		repo := newFindingsTestRepo(t, ctx, tmp, "hygiene_failclosed", installer.InitOptions{
 			Profile:      strPtr("standard"),
 			ScaffoldDocs: true,
@@ -3364,6 +3369,7 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 	})
 
 	t.Run("ArchiveFastPathAndEarlyExit", func(t *testing.T) {
+		t.Parallel()
 		repo := newFindingsTestRepo(t, ctx, tmp, "hygiene_archive_fastpath", installer.InitOptions{
 			Profile:      strPtr("standard"),
 			ScaffoldDocs: true,
@@ -3430,6 +3436,7 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 	})
 
 	t.Run("IsKnownSummaryFileExtCanonicalLanguageParity", func(t *testing.T) {
+		t.Parallel()
 		// Every extension in all 27 canonical languages and 9 companion format families must be recognized.
 		for _, cap := range prescreens.CommentSyntaxLanguageRegistry {
 			for _, ext := range cap.AllExtensions() {
@@ -3462,6 +3469,7 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 	})
 
 	t.Run("RequireClearedActiveAndPostMergeRollover", func(t *testing.T) {
+		t.Parallel()
 		// 0. Zero-value and nil HygieneReport marshal non-nil UnclearedActiveIDs and redact secrets.
 		rawZero, err := json.Marshal(HygieneReport{})
 		if err != nil {
@@ -3760,6 +3768,7 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 	})
 
 	t.Run("DetachedHeadRequireCompletedFailClosed", func(t *testing.T) {
+		t.Parallel()
 		repo := newFindingsTestRepo(t, ctx, tmp, "hygiene_detached_head", installer.InitOptions{
 			Profile:      strPtr("strict"),
 			ScaffoldDocs: true,
@@ -3813,6 +3822,7 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 	})
 
 	t.Run("InjectedEnvAndPlatformGlobalExternal", func(t *testing.T) {
+		t.Parallel()
 		extRepo := filepath.Join(tmp, "hygiene_injected_env_repo")
 		if err := os.MkdirAll(extRepo, 0o755); err != nil {
 			t.Fatal(err)
@@ -3885,6 +3895,7 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 	})
 
 	t.Run("SingleParseCompletionStampLFAndCRLF", func(t *testing.T) {
+		t.Parallel()
 		for _, tc := range []struct {
 			name string
 			eol  string
@@ -4253,12 +4264,7 @@ func TestCommitModeFindingsMonorepoSubpathInvalidRefTreeAndOversize(t *testing.T
 
 	runGit := func(args ...string) {
 		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = repo
-		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
-		}
+		testutil.RunGit(t, repo, args...)
 	}
 	runGit("add", ".")
 	runGit("commit", "-m", "add monorepo findings ledger")
@@ -4365,12 +4371,7 @@ func TestCheckFindingsHygienePreResolvedGitFastPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	runGit := func(args ...string) {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = repo
-		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
-		}
+		testutil.RunGit(t, repo, args...)
 	}
 	runGit("add", "docs/findings.md")
 	runGit("commit", "-m", "drop row D-1")

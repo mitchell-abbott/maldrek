@@ -181,6 +181,10 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestStage7SweepPrepPreCommitCLI`: Verifies `sweep-prep --pre-commit` CLI help text, dirty working-tree bundling with prior-findings regression checklists, clean-tree zero-change exits, incompatible-flag rejection, and Excluded Mode fail-closed errors.
 - `TestStage7SweepPrepHumanCheckDetailAndQuerySecretRedaction`: Verifies that `sweep-prep --pre-commit` redacts secrets embedded in `--grep` queries and prior-findings drop IDs across CLI human output, JSON payloads, and written Markdown bundles.
 
+### internal/cli/test_git_fixture_contract_test.go
+
+- `TestTestGitFixtureASTContract`: Enforces via Go AST inspection across repository test files that raw `exec.Command` or `exec.CommandContext` git calls and direct `init` arguments on git-named helpers (excluding `-m` commit messages) stay restricted to a minimal stale-checked allowlist so tests reuse `internal/testutil` pure-Go git template helpers.
+
 ### internal/cli/wave1_contracts_test.go
 
 - `TestRepoGitHubWorkflowsSecurityContract`: Enforces supply-chain, expression-injection, and required CI/release gate-snippet hardening across all repository GitHub Actions workflows (`ci.yml`, `release.yml`, and `pr-target-branch.yml`—including least-privilege top-level permissions, full commit-SHA pinning with version comments matching `scaffoldci.PinnedCheckoutAction`, `persist-credentials: false`, explicit `base.sha` checkout on PR target-branch checks, `cache: false` on privileged release setup-go steps, per-job `timeout-minutes`, and forbidding direct event or input expression interpolation inside `run:` blocks).
@@ -1031,6 +1035,17 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 ### internal/testutil/budget_test.go
 
 - `TestLinearBudget`: Verifies `-race`-aware linear-time test budget scaling, minimum floor clamping for non-positive or sub-floor inputs, overflow protection, and `RaceEnabled` build-tag consistency.
+
+### internal/testutil/gittemplate_test.go
+
+- `TestCloneGitRepoAndCommitFile`: Verifies `CloneGitRepo` materializes a clean default-branch repository with deterministic local config and sample hooks removed, and `CommitFile` stages and commits nested files cleanly.
+- `TestCloneSeededGitRepoCachesAndIsolates`: Verifies `CloneSeededGitRepo` runs the seed callback once under concurrent callers, isolates materialized clones from subsequent mutations, and writes snapshotted git object files with owner-writable permissions.
+- `TestCloneSeededGitRepoDoesNotPoisonOnFailedSeed`: Verifies a failed or panicking seed callback leaves the template cache slot unpopulated so a later caller retries seeding and succeeds cleanly.
+- `TestCloneSeededGitRepoRejectsSymlink`: Verifies `snapshotTemplateDir` rejects symlinks encountered in a template directory to preserve cross-platform compatibility.
+- `TestSetBranchPureFS`: Verifies `SetBranchPureFS` switches branches without spawning git across unborn repositories, loose refs, packed refs, and detached `HEAD` states while preserving commit OIDs.
+- `TestWriteMinimalGitDirPureFS`: Verifies `WriteMinimalGitDirPureFS` creates minimal `.git/HEAD`, `refs/heads`, and `objects` layout for pure-FS detection tests without spawning git.
+- `TestRunGitWithEnvAndStdin`: Verifies `RunGitWithEnv` applies caller environment overrides and `RunGitWithStdin` pipes stdin to `git hash-object` with output matching `ComputeGitBlobOIDSHA1`.
+- `TestComputeGitBlobOIDSHA1`: Verifies `ComputeGitBlobOIDSHA1` computes canonical lowercase hex SHA-1 git blob object IDs for empty and text payloads.
 
 ### internal/timeutil/timeutil_test.go
 

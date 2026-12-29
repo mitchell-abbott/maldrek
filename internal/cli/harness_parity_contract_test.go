@@ -52,6 +52,7 @@ func TestUniversalHarnessParityContract(t *testing.T) {
 	}
 
 	t.Run("registry_parity", func(t *testing.T) {
+		t.Parallel()
 		assertExactOrder(t, "config.ValidHarnesses", config.ValidHarnesses, canonIDs)
 
 		candidates := harnesses.AllRepoRuleCandidates()
@@ -97,6 +98,7 @@ func TestUniversalHarnessParityContract(t *testing.T) {
 	})
 
 	t.Run("global_paths_and_detection", func(t *testing.T) {
+		t.Parallel()
 		ctx := context.Background()
 		pathHome := t.TempDir()
 		for _, plat := range []string{"darwin", "linux", "windows"} {
@@ -121,78 +123,83 @@ func TestUniversalHarnessParityContract(t *testing.T) {
 
 		// Verify live global & repo detection across every one of the 19 harnesses.
 		for _, spec := range specs {
-			home := t.TempDir()
-			repo := t.TempDir()
-			resolveOpts := config.ResolveOptions{
-				HomeDir:  home,
-				Platform: runtime.GOOS,
-				Env:      map[string]string{},
-			}
-			paths, err := harnesses.ResolveSpecPaths(spec, resolveOpts)
-			if err != nil {
-				t.Fatalf("ResolveSpecPaths(%q) failed: %v", spec.ID, err)
-			}
-			if err := os.MkdirAll(paths.GlobalDir, 0o755); err != nil {
-				t.Fatalf("mkdir %s for %q: %v", paths.GlobalDir, spec.ID, err)
-			}
+			spec := spec
+			t.Run(spec.ID, func(t *testing.T) {
+				t.Parallel()
+				home := t.TempDir()
+				repo := t.TempDir()
+				resolveOpts := config.ResolveOptions{
+					HomeDir:  home,
+					Platform: runtime.GOOS,
+					Env:      map[string]string{},
+				}
+				paths, err := harnesses.ResolveSpecPaths(spec, resolveOpts)
+				if err != nil {
+					t.Fatalf("ResolveSpecPaths(%q) failed: %v", spec.ID, err)
+				}
+				if err := os.MkdirAll(paths.GlobalDir, 0o755); err != nil {
+					t.Fatalf("mkdir %s for %q: %v", paths.GlobalDir, spec.ID, err)
+				}
 
-			detectedGlobal, err := harnesses.DetectGlobalHarnesses(resolveOpts)
-			if err != nil {
-				t.Fatalf("DetectGlobalHarnesses(%q) failed: %v", spec.ID, err)
-			}
-			if !slices.Contains(detectedGlobal, spec.ID) {
-				t.Errorf("DetectGlobalHarnesses did not detect %q (got %v)", spec.ID, detectedGlobal)
-			}
+				detectedGlobal, err := harnesses.DetectGlobalHarnesses(resolveOpts)
+				if err != nil {
+					t.Fatalf("DetectGlobalHarnesses(%q) failed: %v", spec.ID, err)
+				}
+				if !slices.Contains(detectedGlobal, spec.ID) {
+					t.Errorf("DetectGlobalHarnesses did not detect %q (got %v)", spec.ID, detectedGlobal)
+				}
 
-			// Seed repo rule files (primary + extra) and verify DetectRepoOnboarding sees both global & repo signals.
-			for _, rt := range spec.RepoTargets {
-				full := filepath.Join(repo, filepath.FromSlash(rt.RelPath))
-				if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-					t.Fatalf("mkdir repo target %q: %v", rt.RelPath, err)
+				// Seed repo rule files (primary + extra) and verify DetectRepoOnboarding sees both global & repo signals.
+				for _, rt := range spec.RepoTargets {
+					full := filepath.Join(repo, filepath.FromSlash(rt.RelPath))
+					if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+						t.Fatalf("mkdir repo target %q: %v", rt.RelPath, err)
+					}
+					if err := os.WriteFile(full, []byte("# rules\n"), 0o644); err != nil {
+						t.Fatalf("write repo target %q: %v", rt.RelPath, err)
+					}
 				}
-				if err := os.WriteFile(full, []byte("# rules\n"), 0o644); err != nil {
-					t.Fatalf("write repo target %q: %v", rt.RelPath, err)
+				for _, extra := range spec.ExtraRepoRuleRels {
+					full := filepath.Join(repo, filepath.FromSlash(extra))
+					if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+						t.Fatalf("mkdir extra rule %q: %v", extra, err)
+					}
+					if err := os.WriteFile(full, []byte("# extra rules\n"), 0o644); err != nil {
+						t.Fatalf("write extra rule %q: %v", extra, err)
+					}
 				}
-			}
-			for _, extra := range spec.ExtraRepoRuleRels {
-				full := filepath.Join(repo, filepath.FromSlash(extra))
-				if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-					t.Fatalf("mkdir extra rule %q: %v", extra, err)
-				}
-				if err := os.WriteFile(full, []byte("# extra rules\n"), 0o644); err != nil {
-					t.Fatalf("write extra rule %q: %v", extra, err)
-				}
-			}
 
-			rep, err := detect.DetectRepoOnboarding(ctx, repo, detect.Options{
-				HomeDir:  home,
-				Platform: runtime.GOOS,
-				Env:      map[string]string{},
+				rep, err := detect.DetectRepoOnboarding(ctx, repo, detect.Options{
+					HomeDir:  home,
+					Platform: runtime.GOOS,
+					Env:      map[string]string{},
+				})
+				if err != nil {
+					t.Fatalf("DetectRepoOnboarding(%q) failed: %v", spec.ID, err)
+				}
+				if !slices.Contains(rep.InstalledHarnesses, spec.ID) {
+					t.Errorf("DetectRepoOnboarding(%q) InstalledHarnesses = %v, missing %q", spec.ID, rep.InstalledHarnesses, spec.ID)
+				}
+				foundRulePaths := make(map[string]bool, len(rep.ExistingRuleFiles))
+				for _, rf := range rep.ExistingRuleFiles {
+					foundRulePaths[rf.Path] = true
+				}
+				for _, rt := range spec.RepoTargets {
+					if !foundRulePaths[rt.RelPath] {
+						t.Errorf("DetectRepoOnboarding(%q) missed repo rule %q", spec.ID, rt.RelPath)
+					}
+				}
+				for _, extra := range spec.ExtraRepoRuleRels {
+					if !foundRulePaths[extra] {
+						t.Errorf("DetectRepoOnboarding(%q) missed extra repo rule %q", spec.ID, extra)
+					}
+				}
 			})
-			if err != nil {
-				t.Fatalf("DetectRepoOnboarding(%q) failed: %v", spec.ID, err)
-			}
-			if !slices.Contains(rep.InstalledHarnesses, spec.ID) {
-				t.Errorf("DetectRepoOnboarding(%q) InstalledHarnesses = %v, missing %q", spec.ID, rep.InstalledHarnesses, spec.ID)
-			}
-			foundRulePaths := make(map[string]bool, len(rep.ExistingRuleFiles))
-			for _, rf := range rep.ExistingRuleFiles {
-				foundRulePaths[rf.Path] = true
-			}
-			for _, rt := range spec.RepoTargets {
-				if !foundRulePaths[rt.RelPath] {
-					t.Errorf("DetectRepoOnboarding(%q) missed repo rule %q", spec.ID, rt.RelPath)
-				}
-			}
-			for _, extra := range spec.ExtraRepoRuleRels {
-				if !foundRulePaths[extra] {
-					t.Errorf("DetectRepoOnboarding(%q) missed extra repo rule %q", spec.ID, extra)
-				}
-			}
 		}
 	})
 
 	t.Run("global_install_uninstall_and_doctor", func(t *testing.T) {
+		t.Parallel()
 		ctx := context.Background()
 		findGlobalInstallCheck := func(rep *doctor.DoctorReport) (checks.CheckResult, bool) {
 			for _, c := range rep.Checks {
@@ -204,190 +211,204 @@ func TestUniversalHarnessParityContract(t *testing.T) {
 		}
 
 		for _, spec := range specs {
-			home := t.TempDir()
-			repo := t.TempDir()
-			env := map[string]string{}
+			spec := spec
+			t.Run(spec.ID, func(t *testing.T) {
+				t.Parallel()
+				home := t.TempDir()
+				repo := t.TempDir()
+				env := map[string]string{}
 
-			actions, err := installer.InstallGlobal(ctx, installer.InstallGlobalOptions{
-				HomeDir:   home,
-				Harnesses: []string{spec.ID},
-				Mode:      "copy",
-				Env:       env,
-				Platform:  runtime.GOOS,
-			})
-			if err != nil {
-				t.Fatalf("InstallGlobal(%q) failed: %v", spec.ID, err)
-			}
-			if len(actions) == 0 {
-				t.Fatalf("InstallGlobal(%q) returned 0 actions", spec.ID)
-			}
+				actions, err := installer.InstallGlobal(ctx, installer.InstallGlobalOptions{
+					HomeDir:   home,
+					Harnesses: []string{spec.ID},
+					Mode:      "copy",
+					Env:       env,
+					Platform:  runtime.GOOS,
+				})
+				if err != nil {
+					t.Fatalf("InstallGlobal(%q) failed: %v", spec.ID, err)
+				}
+				if len(actions) == 0 {
+					t.Fatalf("InstallGlobal(%q) returned 0 actions", spec.ID)
+				}
 
-			docRep, err := doctor.RunDoctor(ctx, repo, doctor.DoctorOptions{
-				HomeDir:                 home,
-				AllowMissingSpecialists: true,
-				Env:                     env,
-				Platform:                runtime.GOOS,
-			})
-			if err != nil {
-				t.Fatalf("RunDoctor after InstallGlobal(%q) failed: %v", spec.ID, err)
-			}
-			giCheck, ok := findGlobalInstallCheck(docRep)
-			if !ok {
-				t.Fatalf("RunDoctor(%q) missing global_install check", spec.ID)
-			}
-			if giCheck.Status != checks.StatusPass {
-				t.Errorf("RunDoctor(%q) global_install after fresh install = %s (%s), want PASS", spec.ID, giCheck.Status, giCheck.Detail)
-			}
+				docRep, err := doctor.RunDoctor(ctx, repo, doctor.DoctorOptions{
+					HomeDir:                 home,
+					AllowMissingSpecialists: true,
+					Env:                     env,
+					Platform:                runtime.GOOS,
+				})
+				if err != nil {
+					t.Fatalf("RunDoctor after InstallGlobal(%q) failed: %v", spec.ID, err)
+				}
+				giCheck, ok := findGlobalInstallCheck(docRep)
+				if !ok {
+					t.Fatalf("RunDoctor(%q) missing global_install check", spec.ID)
+				}
+				if giCheck.Status != checks.StatusPass {
+					t.Errorf("RunDoctor(%q) global_install after fresh install = %s (%s), want PASS", spec.ID, giCheck.Status, giCheck.Detail)
+				}
 
-			// Mutate a managed file to verify doctor detects staleness for BOTH GlobalKindPlugin & GlobalKindSkills.
-			paths, err := harnesses.ResolveSpecPaths(spec, config.ResolveOptions{
-				HomeDir:  home,
-				Platform: runtime.GOOS,
-				Env:      env,
-			})
-			if err != nil {
-				t.Fatalf("ResolveSpecPaths(%q) failed: %v", spec.ID, err)
-			}
-			var mutatePath string
-			if spec.GlobalKind == harnesses.GlobalKindPlugin {
-				mutatePath = filepath.Join(paths.GlobalDir, "hooks.json")
-			} else {
-				mutatePath = filepath.Join(paths.GlobalDir, "maldrek-init", "SKILL.md")
-			}
-			if err := os.WriteFile(mutatePath, []byte("drifted content\n"), 0o644); err != nil {
-				t.Fatalf("mutate %s for %q: %v", mutatePath, spec.ID, err)
-			}
+				// Mutate a managed file to verify doctor detects staleness for BOTH GlobalKindPlugin & GlobalKindSkills.
+				paths, err := harnesses.ResolveSpecPaths(spec, config.ResolveOptions{
+					HomeDir:  home,
+					Platform: runtime.GOOS,
+					Env:      env,
+				})
+				if err != nil {
+					t.Fatalf("ResolveSpecPaths(%q) failed: %v", spec.ID, err)
+				}
+				var mutatePath string
+				if spec.GlobalKind == harnesses.GlobalKindPlugin {
+					mutatePath = filepath.Join(paths.GlobalDir, "hooks.json")
+				} else {
+					mutatePath = filepath.Join(paths.GlobalDir, "maldrek-init", "SKILL.md")
+				}
+				if err := os.WriteFile(mutatePath, []byte("drifted content\n"), 0o644); err != nil {
+					t.Fatalf("mutate %s for %q: %v", mutatePath, spec.ID, err)
+				}
 
-			staleRep, err := doctor.RunDoctor(ctx, repo, doctor.DoctorOptions{
-				HomeDir:                 home,
-				AllowMissingSpecialists: true,
-				Env:                     env,
-				Platform:                runtime.GOOS,
-			})
-			if err != nil {
-				t.Fatalf("RunDoctor after mutate(%q) failed: %v", spec.ID, err)
-			}
-			staleCheck, ok := findGlobalInstallCheck(staleRep)
-			if !ok {
-				t.Fatalf("RunDoctor(%q) missing global_install check after mutate", spec.ID)
-			}
-			if staleCheck.Status != checks.StatusWarn {
-				t.Errorf("RunDoctor(%q) global_install after mutate = %s (%s), want WARN", spec.ID, staleCheck.Status, staleCheck.Detail)
-			}
+				staleRep, err := doctor.RunDoctor(ctx, repo, doctor.DoctorOptions{
+					HomeDir:                 home,
+					AllowMissingSpecialists: true,
+					Env:                     env,
+					Platform:                runtime.GOOS,
+				})
+				if err != nil {
+					t.Fatalf("RunDoctor after mutate(%q) failed: %v", spec.ID, err)
+				}
+				staleCheck, ok := findGlobalInstallCheck(staleRep)
+				if !ok {
+					t.Fatalf("RunDoctor(%q) missing global_install check after mutate", spec.ID)
+				}
+				if staleCheck.Status != checks.StatusWarn {
+					t.Errorf("RunDoctor(%q) global_install after mutate = %s (%s), want WARN", spec.ID, staleCheck.Status, staleCheck.Detail)
+				}
 
-			// Uninstall and confirm managed target is cleaned up.
-			unActions, err := installer.InstallGlobal(ctx, installer.InstallGlobalOptions{
-				HomeDir:   home,
-				Harnesses: []string{spec.ID},
-				Uninstall: true,
-				Env:       env,
-				Platform:  runtime.GOOS,
+				// Uninstall and confirm managed target is cleaned up.
+				unActions, err := installer.InstallGlobal(ctx, installer.InstallGlobalOptions{
+					HomeDir:   home,
+					Harnesses: []string{spec.ID},
+					Uninstall: true,
+					Env:       env,
+					Platform:  runtime.GOOS,
+				})
+				if err != nil {
+					t.Fatalf("InstallGlobal uninstall(%q) failed: %v", spec.ID, err)
+				}
+				if len(unActions) == 0 {
+					t.Errorf("InstallGlobal uninstall(%q) returned 0 actions", spec.ID)
+				}
+				if _, statErr := os.Stat(mutatePath); !os.IsNotExist(statErr) {
+					t.Errorf("uninstall(%q) left managed file %s behind (err=%v)", spec.ID, mutatePath, statErr)
+				}
 			})
-			if err != nil {
-				t.Fatalf("InstallGlobal uninstall(%q) failed: %v", spec.ID, err)
-			}
-			if len(unActions) == 0 {
-				t.Errorf("InstallGlobal uninstall(%q) returned 0 actions", spec.ID)
-			}
-			if _, statErr := os.Stat(mutatePath); !os.IsNotExist(statErr) {
-				t.Errorf("uninstall(%q) left managed file %s behind (err=%v)", spec.ID, mutatePath, statErr)
-			}
 		}
 	})
 
 	t.Run("repo_sync_and_canonical_rules", func(t *testing.T) {
+		t.Parallel()
 		ctx := context.Background()
 		for _, spec := range specs {
-			repo := t.TempDir()
-			junieLegacy := ""
-			if spec.ID == "junie" {
-				junieLegacy = "junie_legacy_guidelines = true\n"
-			}
-			cfgTOML := fmt.Sprintf("[maldrek]\nschema_version = 1\nprofile = \"standard\"\nharnesses = [%q]\n%s", spec.ID, junieLegacy)
-			if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte(cfgTOML), 0o644); err != nil {
-				t.Fatalf("write .maldrek.toml for %q: %v", spec.ID, err)
-			}
-
-			syncRep, err := installer.SyncRepo(ctx, repo, installer.SyncOptions{})
-			if err != nil {
-				t.Fatalf("SyncRepo(%q) failed: %v", spec.ID, err)
-			}
-			if !syncRep.OK() {
-				t.Fatalf("SyncRepo(%q) not OK: errors=%v results=%+v", spec.ID, syncRep.Errors, syncRep.Results)
-			}
-			for _, rt := range spec.RepoTargets {
-				targetPath := filepath.Join(repo, filepath.FromSlash(rt.RelPath))
-				if _, statErr := os.Stat(targetPath); statErr != nil {
-					t.Errorf("SyncRepo(%q) did not create expected target %q: %v", spec.ID, rt.RelPath, statErr)
+			spec := spec
+			t.Run(spec.ID, func(t *testing.T) {
+				t.Parallel()
+				repo := t.TempDir()
+				junieLegacy := ""
+				if spec.ID == "junie" {
+					junieLegacy = "junie_legacy_guidelines = true\n"
 				}
-			}
+				cfgTOML := fmt.Sprintf("[maldrek]\nschema_version = 1\nprofile = \"standard\"\nharnesses = [%q]\n%s", spec.ID, junieLegacy)
+				if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte(cfgTOML), 0o644); err != nil {
+					t.Fatalf("write .maldrek.toml for %q: %v", spec.ID, err)
+				}
 
-			checkRep, err := installer.SyncRepo(ctx, repo, installer.SyncOptions{Check: true})
-			if err != nil {
-				t.Fatalf("SyncRepo --check(%q) failed: %v", spec.ID, err)
-			}
-			if !checkRep.OK() || checkRep.HasDrift() {
-				t.Errorf("SyncRepo --check(%q) unexpectedly drifted: %+v", spec.ID, checkRep.Results)
-			}
+				syncRep, err := installer.SyncRepo(ctx, repo, installer.SyncOptions{})
+				if err != nil {
+					t.Fatalf("SyncRepo(%q) failed: %v", spec.ID, err)
+				}
+				if !syncRep.OK() {
+					t.Fatalf("SyncRepo(%q) not OK: errors=%v results=%+v", spec.ID, syncRep.Errors, syncRep.Results)
+				}
+				for _, rt := range spec.RepoTargets {
+					targetPath := filepath.Join(repo, filepath.FromSlash(rt.RelPath))
+					if _, statErr := os.Stat(targetPath); statErr != nil {
+						t.Errorf("SyncRepo(%q) did not create expected target %q: %v", spec.ID, rt.RelPath, statErr)
+					}
+				}
 
-			cfg, err := config.Load(ctx, repo, config.LoadOptions{DisableLocal: true, DisableUser: true})
-			if err != nil {
-				t.Fatalf("config.Load(%q) failed: %v", spec.ID, err)
-			}
-			canonRes, err := installer.CheckCanonicalRules(ctx, repo, installer.CanonicalRulesOptions{Config: cfg})
-			if err != nil {
-				t.Fatalf("CheckCanonicalRules(%q) failed: %v", spec.ID, err)
-			}
-			if !canonRes.OK {
-				t.Errorf("CheckCanonicalRules(%q) not OK: %+v", spec.ID, canonRes)
-			}
+				checkRep, err := installer.SyncRepo(ctx, repo, installer.SyncOptions{Check: true})
+				if err != nil {
+					t.Fatalf("SyncRepo --check(%q) failed: %v", spec.ID, err)
+				}
+				if !checkRep.OK() || checkRep.HasDrift() {
+					t.Errorf("SyncRepo --check(%q) unexpectedly drifted: %+v", spec.ID, checkRep.Results)
+				}
+
+				cfg, err := config.Load(ctx, repo, config.LoadOptions{DisableLocal: true, DisableUser: true})
+				if err != nil {
+					t.Fatalf("config.Load(%q) failed: %v", spec.ID, err)
+				}
+				canonRes, err := installer.CheckCanonicalRules(ctx, repo, installer.CanonicalRulesOptions{Config: cfg})
+				if err != nil {
+					t.Fatalf("CheckCanonicalRules(%q) failed: %v", spec.ID, err)
+				}
+				if !canonRes.OK {
+					t.Errorf("CheckCanonicalRules(%q) not OK: %+v", spec.ID, canonRes)
+				}
+			})
 		}
 	})
 
 	t.Run("skills_discovery_and_promotion", func(t *testing.T) {
+		t.Parallel()
 		ctx := context.Background()
 		for _, spec := range specs {
-			home := t.TempDir()
-			env := map[string]string{}
-			paths, err := harnesses.ResolveSpecPaths(spec, config.ResolveOptions{
-				HomeDir:  home,
-				Platform: runtime.GOOS,
-				Env:      env,
-			})
-			if err != nil {
-				t.Fatalf("ResolveSpecPaths(%q) failed: %v", spec.ID, err)
-			}
-			skillDir := filepath.Join(paths.SpecialistSkillDirs[0], "harness-parity-specialist")
-			if err := os.MkdirAll(skillDir, 0o755); err != nil {
-				t.Fatalf("mkdir skill dir for %q: %v", spec.ID, err)
-			}
-			skillBody := "---\nname: harness-parity-specialist\ndescription: \"Backend specialist for harness parity verification.\"\n---\n\n# Specialist\n"
-			if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(skillBody), 0o644); err != nil {
-				t.Fatalf("write SKILL.md for %q: %v", spec.ID, err)
-			}
-
-			inv, err := skills.DiscoverSkills(ctx, skills.DiscoverOptions{
-				HomeDir:   home,
-				Harnesses: []string{spec.ID},
-				Env:       env,
-				Platform:  runtime.GOOS,
-			})
-			if err != nil {
-				t.Fatalf("DiscoverSkills(%q) failed: %v", spec.ID, err)
-			}
-			if !slices.Contains(inv.HarnessesScanned, spec.ID) {
-				t.Errorf("DiscoverSkills(%q) HarnessesScanned = %v, missing %q", spec.ID, inv.HarnessesScanned, spec.ID)
-			}
-			found := false
-			for _, sk := range inv.Skills {
-				if sk.Name == "harness-parity-specialist" && slices.Contains(sk.Harnesses, spec.ID) {
-					found = true
-					break
+			spec := spec
+			t.Run(spec.ID, func(t *testing.T) {
+				t.Parallel()
+				home := t.TempDir()
+				env := map[string]string{}
+				paths, err := harnesses.ResolveSpecPaths(spec, config.ResolveOptions{
+					HomeDir:  home,
+					Platform: runtime.GOOS,
+					Env:      env,
+				})
+				if err != nil {
+					t.Fatalf("ResolveSpecPaths(%q) failed: %v", spec.ID, err)
 				}
-			}
-			if !found {
-				t.Errorf("DiscoverSkills(%q) did not discover skill in %s (got %+v)", spec.ID, paths.SpecialistSkillDirs[0], inv.Skills)
-			}
+				skillDir := filepath.Join(paths.SpecialistSkillDirs[0], "harness-parity-specialist")
+				if err := os.MkdirAll(skillDir, 0o755); err != nil {
+					t.Fatalf("mkdir skill dir for %q: %v", spec.ID, err)
+				}
+				skillBody := "---\nname: harness-parity-specialist\ndescription: \"Backend specialist for harness parity verification.\"\n---\n\n# Specialist\n"
+				if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(skillBody), 0o644); err != nil {
+					t.Fatalf("write SKILL.md for %q: %v", spec.ID, err)
+				}
+
+				inv, err := skills.DiscoverSkills(ctx, skills.DiscoverOptions{
+					HomeDir:   home,
+					Harnesses: []string{spec.ID},
+					Env:       env,
+					Platform:  runtime.GOOS,
+				})
+				if err != nil {
+					t.Fatalf("DiscoverSkills(%q) failed: %v", spec.ID, err)
+				}
+				if !slices.Contains(inv.HarnessesScanned, spec.ID) {
+					t.Errorf("DiscoverSkills(%q) HarnessesScanned = %v, missing %q", spec.ID, inv.HarnessesScanned, spec.ID)
+				}
+				found := false
+				for _, sk := range inv.Skills {
+					if sk.Name == "harness-parity-specialist" && slices.Contains(sk.Harnesses, spec.ID) {
+						found = true
+						break
+					}
+				}
+				if !found {
+					t.Errorf("DiscoverSkills(%q) did not discover skill in %s (got %+v)", spec.ID, paths.SpecialistSkillDirs[0], inv.Skills)
+				}
+			})
 		}
 
 		// Verify nil Harnesses scans all 19 canonical harnesses in order.
@@ -474,6 +495,7 @@ func TestUniversalHarnessParityContract(t *testing.T) {
 	})
 
 	t.Run("hooks_parity", func(t *testing.T) {
+		t.Parallel()
 		ctx := context.Background()
 		reg := hooks.HarnessHookRegistry()
 		regIDs := make([]string, len(reg))
@@ -584,6 +606,7 @@ func TestUniversalHarnessParityContract(t *testing.T) {
 	})
 
 	t.Run("cli_flags_and_help_parity", func(t *testing.T) {
+		t.Parallel()
 		code, out, errOut := runCLI(t, nil, "hooks", "harness", "list", "--json")
 		if code != 0 {
 			t.Fatalf("hooks harness list --json failed (code=%d): %s %s", code, out, errOut)
@@ -677,6 +700,7 @@ func TestUniversalHarnessParityContract(t *testing.T) {
 	})
 
 	t.Run("no_unlinked_hardcoded_harness_lists_ast", func(t *testing.T) {
+		t.Parallel()
 		canonicalSet := make(map[string]bool, len(canonIDs))
 		for _, id := range canonIDs {
 			canonicalSet[id] = true

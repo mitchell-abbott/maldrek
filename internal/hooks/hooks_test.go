@@ -2,6 +2,8 @@ package hooks
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -15,11 +17,11 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/findings"
-	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
 	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
 	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func testEnv(homeDir string) map[string]string {
@@ -36,11 +38,7 @@ func testEnv(homeDir string) map[string]string {
 
 func runTestGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	res, err := gitutil.RunGit(context.Background(), dir, args...)
-	if err != nil {
-		t.Fatalf("git %v in %s failed: %v (stderr=%s)", args, dir, err, res.Stderr)
-	}
-	return strings.TrimSpace(res.Stdout)
+	return testutil.RunGit(t, dir, args...)
 }
 
 func writeTestFile(t *testing.T, path, content string, perm os.FileMode) {
@@ -59,20 +57,29 @@ func initTestGitRepo(t *testing.T, projectTOML string) (repoDir, homeDir string,
 	homeDir = t.TempDir()
 	env = testEnv(homeDir)
 
-	runTestGit(t, repoDir, "init", "-b", "main")
-	runTestGit(t, repoDir, "config", "user.name", "StewardKit Test")
-	runTestGit(t, repoDir, "config", "user.email", "test@example.com")
-	runTestGit(t, repoDir, "config", "commit.gpgsign", "false")
-
-	if projectTOML != "" {
-		writeTestFile(t, filepath.Join(repoDir, ".maldrek.toml"), projectTOML, 0o644)
-	}
-	writeTestFile(t, filepath.Join(repoDir, "README.md"), "# Demo\n", 0o644)
-	writeTestFile(t, filepath.Join(repoDir, "docs", "intent.md"), "# Intent\n", 0o644)
-	writeTestFile(t, filepath.Join(repoDir, "app.go"), "package main\n\nfunc main() {}\n", 0o644)
-
-	runTestGit(t, repoDir, "add", ".")
-	runTestGit(t, repoDir, "commit", "-m", "initial commit")
+	sum := sha256.Sum256([]byte(projectTOML))
+	cacheKey := "hooks-init-" + hex.EncodeToString(sum[:8])
+	testutil.CloneSeededGitRepo(t, repoDir, cacheKey, "main", func(tb testing.TB, repo string) {
+		tb.Helper()
+		write := func(rel, content string) {
+			tb.Helper()
+			full := filepath.Join(repo, rel)
+			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+				tb.Fatalf("mkdir %s: %v", filepath.Dir(full), err)
+			}
+			if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+				tb.Fatalf("write %s: %v", full, err)
+			}
+		}
+		if projectTOML != "" {
+			write(".maldrek.toml", projectTOML)
+		}
+		write("README.md", "# Demo\n")
+		write(filepath.Join("docs", "intent.md"), "# Intent\n")
+		write("app.go", "package main\n\nfunc main() {}\n")
+		testutil.RunGit(tb, repo, "add", ".")
+		testutil.RunGit(tb, repo, "commit", "-m", "initial commit")
+	})
 	return repoDir, homeDir, env
 }
 

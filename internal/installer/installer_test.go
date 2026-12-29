@@ -1269,6 +1269,7 @@ func TestSyncRepoBackfillConfigAndHarnessesComposition(t *testing.T) {
 }
 
 func TestInstallerActionTypesMarshalJSONRedactsSecretsWithoutMutation(t *testing.T) {
+	t.Parallel()
 	const tok = "ghp_" + "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
 	const htmlMarker = "<script>&>"
 

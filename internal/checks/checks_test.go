@@ -6,6 +6,7 @@ import (
 )
 
 func TestHasFailures(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		results []CheckResult
@@ -57,6 +58,7 @@ func TestHasFailures(t *testing.T) {
 }
 
 func TestCheckResultJSON(t *testing.T) {
+	t.Parallel()
 	r := CheckResult{
 		Name:   "secret_scan",
 		Status: StatusPass,

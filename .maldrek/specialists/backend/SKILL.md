@@ -8,7 +8,7 @@ recommended_effort: medium
 maldrek_version: "2.0.0"
 stack_manifest_hash: "e6f0b100e6c94445ecd0ba8acdffee0959b9c773f057863da282373c2bcd4474"
 rules_hash: "83187bd690abae576851bc79c0ef57583755a583a40a5074257669a9f961d9ef"
-generated_at: "2026-12-29T00:30:00Z"
+generated_at: "2026-12-29T22:35:00Z"
 ---
 
 # Backend Architecture & Systems Specialist (`maldrek`)
@@ -95,6 +95,7 @@ generated_at: "2026-12-29T00:30:00Z"
 - **Mandatory Contract & Cross-OS Test Coverage:**
   - Whenever adding or changing a CLI command, config key, check, or workflow gate, add coverage to `internal/cli/config_matrix_contract_test.go` and `internal/cli/orchestration_mode_contract_test.go` exercising `light`/`standard`/`strict`, `subagents`/`auto`/`single-agent`, `project`/`global`/`excluded`, local 47-key overrides (and 32 repo-locked key rejections, plus shared `specialists.tier_map` / `hygiene.allow_agent_allow_once` rejection), and user-config fallback layers. Maintain compile-time AST locks in `internal/cli/security_invariants_contract_test.go` (`TestSecurityAndGitInvariantsContract`: pre-`%q` secret redaction in diagnostics, fail-closed `config.ModeExcluded` guards on exported config gates, bounded I/O and subprocess hardening, `NoRuntimeRegexpCompileInFunctions`, `NoDeferCloseInsideLoops`, `ArchitecturalRatchetInvariants`, and `NoHardcodedProfileEnforcementSwitches`). Whenever adding or changing a language-aware subsystem, wire its explicit per-language capability registry into `internal/cli/language_parity_contract_test.go` (`TestUniversalLanguageParityContract`, alongside `internal/simplify`'s `SimplifyLanguageRegistry` and `SimplifyCompanionRegistry`) and verify 100% parity across all 27 canonical languages and 9 companion format families.
   - Update `embed_test.go` when changing embedded kit assets, and cover POSIX-only cases (permissions, root containment) in `*_unix_test.go` alongside Windows path handling in `internal/fsutil/fsutil_test.go`.
+  - Use `internal/testutil` pure-Go git template helpers (`CloneGitRepo`, `CloneSeededGitRepo`, `SetBranchPureFS`, `WriteMinimalGitDirPureFS`, `RunGit`, `CommitFile`, `ComputeGitBlobOIDSHA1`) for git test fixtures instead of raw `exec.Command("git", ...)` or per-test `git init` calls; enforced structurally by `TestTestGitFixtureASTContract` (`internal/cli/test_git_fixture_contract_test.go`).
   - Keep `docs/tests.md` in strict 1:1 parity (`### <file>` headings) per `bar.require_tests_doc_parity = true` (use `maldrek check-tests --scaffold` for new test files), never embed concrete test counts or figures in Markdown docs (`bar.no_test_figures_in_docs = true`), and avoid writing tests that parse `.md` docs to assert runtime behavior (`tests.check_doc_readers = true`).
 - **Required Local & CI Verification Commands (matching `.github/workflows/ci.yml`):**
   - Dependency & static analysis:

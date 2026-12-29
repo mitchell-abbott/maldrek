@@ -17,6 +17,7 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
 	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 	"github.com/mitchell-abbott/maldrek/v3/internal/testparsers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func flipASCIICase(s string) string {
@@ -856,9 +857,7 @@ func TestGuardSubagentSpawnBindingAndCitation(t *testing.T) {
 		cacheTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
 			"\n[maldrek.specialists]\nstorage = \"cache\"\ntailor_missing = \"auto\"\narchitect_handoff = \"off\"\n[maldrek.workflow]\nstate_machine = \"off\"\n"
 		writeTestFile(t, filepath.Join(r, ".maldrek.toml"), cacheTOML, 0o644)
-		runTestGit(t, r, "init", "-b", "main")
-		runTestGit(t, r, "config", "user.name", "Test")
-		runTestGit(t, r, "config", "user.email", "test@example.com")
+		testutil.CloneGitRepo(t, r, "main")
 		cacheID, err := skills.RepoCacheID(r)
 		if err != nil {
 			t.Fatalf("RepoCacheID: %v", err)
@@ -1003,9 +1002,7 @@ func TestGuardSubagentSpawnBindingAndCitation(t *testing.T) {
 		// 4c. Positive: uncreated self-repair target under storage="repo".
 		repoSelf := filepath.Join(base, "repo-self")
 		writeTestFile(t, filepath.Join(repoSelf, ".maldrek.toml"), strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)+"\n[maldrek.specialists]\nstorage = \"repo\"\ntailor_missing = \"auto\"\narchitect_handoff = \"off\"\n[maldrek.workflow]\nstate_machine = \"off\"\n", 0o644)
-		runTestGit(t, repoSelf, "init", "-b", "main")
-		runTestGit(t, repoSelf, "config", "user.name", "Test")
-		runTestGit(t, repoSelf, "config", "user.email", "test@example.com")
+		testutil.CloneGitRepo(t, repoSelf, "main")
 		selfRepairPayload := mustJSON(t, GuardInput{
 			ToolName: "Agent",
 			ToolInput: map[string]any{
@@ -3016,9 +3013,7 @@ func TestBatch2AConfigAntiTamperAndEveryCommitPRReceipt(t *testing.T) {
 		}
 		writeTestFile(t, filepath.Join(spacedParent, ".maldrek.toml"), minimalProjectTOML, 0o644)
 		writeTestFile(t, filepath.Join(spacedParent, "docs", "intent.md"), "# Intent\n", 0o644)
-		runTestGit(t, spacedParent, "init", "-b", "main")
-		runTestGit(t, spacedParent, "config", "user.name", "Test")
-		runTestGit(t, spacedParent, "config", "user.email", "test@example.com")
+		testutil.CloneGitRepo(t, spacedParent, "main")
 		runTestGit(t, spacedParent, "add", ".")
 		runTestGit(t, spacedParent, "commit", "-m", "init")
 
@@ -3213,9 +3208,7 @@ standard = "my-standard"
 		initGlobalRepoWithSkills := func(t *testing.T, userCfgTOML string, domains ...string) (string, GuardOptions, string) {
 			t.Helper()
 			gRepo := t.TempDir()
-			runTestGit(t, gRepo, "init", "-b", "main")
-			runTestGit(t, gRepo, "config", "user.name", "Test")
-			runTestGit(t, gRepo, "config", "user.email", "test@example.com")
+			testutil.CloneGitRepo(t, gRepo, "main")
 			writeTestFile(t, filepath.Join(gRepo, "README.md"), "# Global\n", 0o644)
 			runTestGit(t, gRepo, "add", ".")
 			runTestGit(t, gRepo, "commit", "-m", "init")
@@ -3818,6 +3811,7 @@ func TestBatch2ASpecialistIntegritySubagentTypeAndWriteAuthority(t *testing.T) {
 }
 
 func TestEvaluateGuard_ObservedSpawnTelemetryEndToEndC5(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	mustJSON := func(g GuardInput) []byte {
 		t.Helper()
@@ -4926,6 +4920,7 @@ architect_handoff = "auto"
 }
 
 func TestGuardObservedSpawnsAllDomainsAndChainedEveryCommitPR(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
 	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
@@ -5221,6 +5216,7 @@ func TestGuardEveryCommitLiveBaseRefSovereigntyAndWinHasChdir(t *testing.T) {
 }
 
 func TestGuardGHPRCreateHeadAndCrossOSHasChdir(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("R4_K1_gh_pr_create_detached_head", func(t *testing.T) {
@@ -5242,6 +5238,7 @@ func TestGuardGHPRCreateHeadAndCrossOSHasChdir(t *testing.T) {
 }
 
 func TestEvaluateSubagentModelFloorMultiDomainEffectiveFloorTieBreak(t *testing.T) {
+	t.Parallel()
 	cfg, err := config.DefaultConfigForProfile("strict")
 	if err != nil {
 		t.Fatal(err)
@@ -5286,6 +5283,7 @@ func TestEvaluateSubagentModelFloorMultiDomainEffectiveFloorTieBreak(t *testing.
 }
 
 func TestEvaluateSingleWorkerModelsEffectiveDomainFloorFrontmatter(t *testing.T) {
+	t.Parallel()
 	// (1) advisory with bound security-audit tier=standard and custom .domains.security-audit model -> recTier=standard.
 	advCfg, err := config.DefaultConfigForProfile("strict")
 	if err != nil {
@@ -5367,6 +5365,7 @@ func TestEvaluateSingleWorkerModelsEffectiveDomainFloorFrontmatter(t *testing.T)
 }
 
 func TestGuardShellRedirectReadAllowedAndWriteDenied(t *testing.T) {
+	t.Parallel()
 	readParsed := parseGuardShellCommandsWithPlatform("cat < .maldrek.toml", "linux")
 	if len(readParsed.configTamperTargets) != 0 {
 		t.Fatalf("read-only redirect collected config tamper targets: %v", readParsed.configTamperTargets)
@@ -5387,6 +5386,7 @@ func TestGuardShellRedirectReadAllowedAndWriteDenied(t *testing.T) {
 }
 
 func TestGuardDecisionWireSchemaPreToolPostToolAndDenyOK(t *testing.T) {
+	t.Parallel()
 	pre := allowGuardDecision(config.ModeProject, GuardEventPreToolUse, "ok", "", false)
 	if !pre.OK || pre.HookSpecificOutput == nil || pre.HookSpecificOutput.PermissionDecision != GuardDecisionAllow {
 		t.Fatalf("PreToolUse allow schema = %+v, want OK=true and HookSpecificOutput allow", pre)
@@ -5409,6 +5409,7 @@ func TestGuardDecisionWireSchemaPreToolPostToolAndDenyOK(t *testing.T) {
 }
 
 func TestGuardAutoModeSubagentsActiveEnv(t *testing.T) {
+	t.Parallel()
 	cfg, err := config.DefaultConfigForProfile("strict")
 	if err != nil {
 		t.Fatal(err)
@@ -5423,6 +5424,7 @@ func TestGuardAutoModeSubagentsActiveEnv(t *testing.T) {
 }
 
 func TestGuardClassifyStewardkitCommandFixes(t *testing.T) {
+	t.Parallel()
 	projCfg, _ := config.DefaultConfigForProfile("strict")
 	globalCfg := defaultGlobalConfig()
 	opts := GuardOptions{}
@@ -5457,6 +5459,7 @@ func TestGuardClassifyStewardkitCommandFixes(t *testing.T) {
 }
 
 func TestGuardGitForceMirrorShortFlagClusterAndConfigMutators(t *testing.T) {
+	t.Parallel()
 	if !isForcePushCommand("push", []string{"origin", "--mirror"}) {
 		t.Error("expected git push --mirror to be denied as force push")
 	}
@@ -5472,6 +5475,7 @@ func TestGuardGitForceMirrorShortFlagClusterAndConfigMutators(t *testing.T) {
 }
 
 func TestGuardCustomRepoSpecialistDomainSlug(t *testing.T) {
+	t.Parallel()
 	cfg, _ := config.DefaultConfigForProfile("strict")
 	dom, ok := extractRepoSpecialistDomain(".maldrek/specialists/custom-billing/SKILL.md", cfg, false, "linux")
 	if !ok || dom != "custom-billing" {
@@ -5483,6 +5487,7 @@ func TestGuardCustomRepoSpecialistDomainSlug(t *testing.T) {
 }
 
 func TestGuardCanonicalLanguageRegistryParity(t *testing.T) {
+	t.Parallel()
 	for _, adapter := range testparsers.AllLanguageAdapters {
 		for _, ext := range adapter.TestExtensions {
 			e := strings.ToLower(strings.TrimSpace(ext))

@@ -1337,6 +1337,7 @@ flagship = ["opus-max"]
 }
 
 func TestBuildCompactReminder_KeptSecurityFindingsEscalation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("standard_profile_failed_security_audit_receipt_escalates", func(t *testing.T) {
@@ -1888,6 +1889,7 @@ func TestBuildCompactReminder_ArchitectSpecReinjection(t *testing.T) {
 }
 
 func TestCompactReminderCoordinatorHintConfigDriven(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	// light profile with coordinator_ack_pause = "escalated" emits Optional Coordinator Skill Hint.
 	lightTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "light"`, 1) +
@@ -1962,6 +1964,7 @@ coordinator = "Custom Coordinator Model"
 }
 
 func TestCompactReminderLockedBaseRefAndUnresolvableFallback(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
 	runGit := func(args ...string) string {
@@ -2087,6 +2090,7 @@ func TestCompactReminderLockedBaseRefAndUnresolvableFallback(t *testing.T) {
 }
 
 func TestCompactReminderStateMachineOffAndCaseInsensitiveHEAD(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	toml := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
 		"\n[maldrek.workflow]\nstate_machine = \"off\"\n"

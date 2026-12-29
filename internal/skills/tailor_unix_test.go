@@ -13,6 +13,7 @@ import (
 )
 
 func TestTailorContextAndStoreRejectRealFIFOWithoutBlocking(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	repo := filepath.Join(tmp, "repo")
 	cacheBase := filepath.Join(tmp, "cache")

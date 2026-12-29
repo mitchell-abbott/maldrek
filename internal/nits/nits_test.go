@@ -1,12 +1,10 @@
 package nits
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -45,24 +43,14 @@ func writeProjectConfig(t *testing.T, repo string, timezone, clockFormat, nitsDi
 
 func initGitRepo(t *testing.T, repo, branch string) {
 	t.Helper()
-	run := func(args ...string) {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = repo
-		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
-		}
-	}
-	run("init", "-b", "main")
-	run("config", "user.email", "test@example.com")
-	run("config", "user.name", "Test User")
+	testutil.CloneGitRepo(t, repo, "main")
 	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("# Test\n"), 0o644); err != nil {
 		t.Fatalf("write README: %v", err)
 	}
-	run("add", ".")
-	run("commit", "-m", "init")
+	testutil.RunGit(t, repo, "add", ".")
+	testutil.RunGit(t, repo, "commit", "-m", "init")
 	if branch != "" && branch != "main" {
-		run("checkout", "-b", branch)
+		testutil.SetBranchPureFS(t, repo, branch)
 	}
 }
 
@@ -78,24 +66,10 @@ func createSymlinkOrSkip(t *testing.T, target, link string) {
 
 func runNitsTestGit(t *testing.T, repo, stdin string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
-	cmd.Env = append(os.Environ(),
-		"GIT_TERMINAL_PROMPT=0",
-		"GIT_AUTHOR_NAME=Test",
-		"GIT_AUTHOR_EMAIL=test@example.com",
-		"GIT_COMMITTER_NAME=Test",
-		"GIT_COMMITTER_EMAIL=test@example.com",
-	)
 	if stdin != "" {
-		cmd.Stdin = strings.NewReader(stdin)
+		return testutil.RunGitWithStdin(t, repo, stdin, args...)
 	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("git %v failed: %v\nstdout: %s\nstderr: %s", args, err, stdout.String(), stderr.String())
-	}
-	return strings.TrimSpace(stdout.String())
+	return testutil.RunGit(t, repo, args...)
 }
 
 func hashNitsTestBlob(t *testing.T, repo, tmpDir, name, content string) string {
@@ -108,6 +82,7 @@ func hashNitsTestBlob(t *testing.T, repo, tmpDir, name, content string) string {
 }
 
 func TestMarkdownTableParsingStatusesFingerprintsAndLinearPerformance(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 
 	// 1. Status classification across all documented variants + punctuation delimiters + unknown preservation.
@@ -716,6 +691,7 @@ func TestAddNitProjectGlobalExcludedValidationAndSymlinks(t *testing.T) {
 }
 
 func TestArchiveNitsCountNitsAndSymlinkJunctionGuards(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	home := filepath.Join(tmp, "home")
@@ -880,6 +856,7 @@ func TestArchiveNitsCountNitsAndSymlinkJunctionGuards(t *testing.T) {
 }
 
 func TestContainmentHelpersAssertAndMkdirMaybeUncreated(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	anchor := filepath.Join(tmp, "uncreated_anchor")
 	container := filepath.Join(anchor, "maldrek", "repos", "demo-1234")
@@ -942,6 +919,7 @@ func TestContainmentHelpersAssertAndMkdirMaybeUncreated(t *testing.T) {
 }
 
 func TestGlobalModesArchiveSyncParseFileAndTitleTruncation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	fixedNow := time.Date(2026, 12, 12, 5, 13, 0, 0, time.UTC)
@@ -1092,6 +1070,7 @@ func TestGlobalModesArchiveSyncParseFileAndTitleTruncation(t *testing.T) {
 }
 
 func TestStripTrailingLifecycleClausesLinearPerformanceAndCurlyApostrophe(t *testing.T) {
+	t.Parallel()
 	// 1. Curly apostrophe `won’t fix` strips identically to straight apostrophe `won't fix`.
 	fpBase := ComputeNitFingerprint("coverage", "src/a.py", "Skip legacy helper (logged Dec 5, 2026).")
 	for _, note := range []string{
@@ -1128,6 +1107,7 @@ func TestStripTrailingLifecycleClausesLinearPerformanceAndCurlyApostrophe(t *tes
 }
 
 func TestListNitsProjectModeFilteringCountsArchiveAndEdgeCases(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	home := filepath.Join(tmp, "home")
@@ -1409,6 +1389,7 @@ func writeExcludedUserHome(t *testing.T, baseDir string, excludePaths ...string)
 }
 
 func TestListNitsGlobalModesExcludedOverrideAndSymlinkRefusal(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	fixedNow := time.Date(2026, 12, 12, 5, 13, 0, 0, time.UTC)
@@ -1652,16 +1633,12 @@ func TestListNitsGlobalModesExcludedOverrideAndSymlinkRefusal(t *testing.T) {
 }
 
 func TestDetectCurrentGitBranchUnbornHead(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	// 1. Unborn HEAD (initialized repo with no commits yet) resolves via symbolic-ref fallback.
 	unbornDir := t.TempDir()
-	cmd := exec.Command("git", "init", "-b", "feat/unborn-branch")
-	cmd.Dir = unbornDir
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git init -b feat/unborn-branch failed: %v\n%s", err, string(out))
-	}
+	testutil.CloneGitRepo(t, unbornDir, "feat/unborn-branch")
 	if got := DetectCurrentGitBranch(ctx, unbornDir); got != "feat/unborn-branch" {
 		t.Fatalf("DetectCurrentGitBranch(unborn HEAD) = %q, want %q", got, "feat/unborn-branch")
 	}
@@ -1669,12 +1646,7 @@ func TestDetectCurrentGitBranchUnbornHead(t *testing.T) {
 	// 2. Detached HEAD still returns "".
 	detachedDir := t.TempDir()
 	initGitRepo(t, detachedDir, "main")
-	detachCmd := exec.Command("git", "checkout", "--detach", "HEAD")
-	detachCmd.Dir = detachedDir
-	detachCmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-	if out, err := detachCmd.CombinedOutput(); err != nil {
-		t.Fatalf("git checkout --detach HEAD failed: %v\n%s", err, string(out))
-	}
+	testutil.RunGit(t, detachedDir, "checkout", "--detach", "HEAD")
 	if got := DetectCurrentGitBranch(ctx, detachedDir); got != "" {
 		t.Fatalf("DetectCurrentGitBranch(detached HEAD) = %q, want empty string", got)
 	}
@@ -1687,6 +1659,7 @@ func TestDetectCurrentGitBranchUnbornHead(t *testing.T) {
 }
 
 func TestParseNitsTextMalformedRowsDetection(t *testing.T) {
+	t.Parallel()
 	t.Run("extra_unescaped_pipe_row_recorded_and_remaining_rows_parsed", func(t *testing.T) {
 		md := strings.Join([]string{
 			"# Style Nits",                          // line 1
@@ -1813,6 +1786,7 @@ func TestParseNitsTextMalformedRowsDetection(t *testing.T) {
 }
 
 func TestNitsJSONMarshalingNoEscapeAndNonNilSlices(t *testing.T) {
+	t.Parallel()
 	tok := "ghp_" + strings.Repeat("N1t5s3Cr", 4) + "WXYZ"
 
 	// Zero values must serialize slices as [] and maps as {} (never null).
@@ -1937,6 +1911,7 @@ func TestNitsJSONMarshalingNoEscapeAndNonNilSlices(t *testing.T) {
 }
 
 func TestMalformedNitsRowsPreservedLosslesslyAcrossMutations(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixedNow := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 
@@ -3163,6 +3138,7 @@ func TestNitsCMD07ResolveAddDedupArchiveCategoryAndListUnlinked(t *testing.T) {
 }
 
 func TestLintNitsFindingsHygieneModeSovereignty(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	setup := func(t *testing.T, profile, hygieneMode string) (string, *config.Config) {
 		t.Helper()
@@ -3318,15 +3294,7 @@ func TestDetectCurrentGitBranchPureFSFastPaths(t *testing.T) {
 	// With real PATH, GIT_DIR bypasses pure-FS and uses git.
 	t.Run("git_dir_env_fallback", func(t *testing.T) {
 		repo := t.TempDir()
-		run := func(args ...string) {
-			cmd := exec.Command("git", args...)
-			cmd.Dir = repo
-			cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
-			}
-		}
-		run("init", "-b", "env-branch")
+		testutil.CloneGitRepo(t, repo, "env-branch")
 		otherDir := t.TempDir()
 		t.Setenv("GIT_DIR", filepath.Join(repo, ".git"))
 		if got := DetectCurrentGitBranch(ctx, otherDir); got != "env-branch" {

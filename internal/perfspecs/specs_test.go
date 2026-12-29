@@ -12,6 +12,7 @@ import (
 )
 
 func TestPerfSpecsRegistryContractCoversAllSupportedLanguages(t *testing.T) {
+	t.Parallel()
 	adapterNames := testparsers.SupportedLanguageNames()
 
 	gotLangNames := make([]string, len(LanguagePerfSpecList))
@@ -146,6 +147,7 @@ func TestPerfSpecsRegistryContractCoversAllSupportedLanguages(t *testing.T) {
 }
 
 func TestSkillsDomainsAndCompanionFormatLookupParity(t *testing.T) {
+	t.Parallel()
 	expectedLangDomains := map[string]string{
 		"Python":             "backend",
 		"JS/TS/TSX":          "backend",
@@ -370,6 +372,7 @@ func assertAllPerfRuleFixtures[R interface{ Matches(string) bool }](
 }
 
 func TestAllHunkRulesPositiveAndNegativeFixtures(t *testing.T) {
+	t.Parallel()
 	// Keyed by "SpecName|Reason" so every single one of the 175 hunk rules MUST be covered.
 	fixtures := map[string]perfRuleFixture{
 		// Python (11)
@@ -631,6 +634,7 @@ func TestAllHunkRulesPositiveAndNegativeFixtures(t *testing.T) {
 }
 
 func TestAllPrescreenRulesPositiveAndNegativeFixtures(t *testing.T) {
+	t.Parallel()
 	// Keyed by "SpecName|RuleID|Summary" so every single one of the 55 prescreen rules MUST be covered.
 	fixtures := map[string]perfRuleFixture{
 		// Python (3)
@@ -770,6 +774,7 @@ func TestAllPrescreenRulesPositiveAndNegativeFixtures(t *testing.T) {
 }
 
 func TestLanguageIsolationAndLookaroundParityEdgeCases(t *testing.T) {
+	t.Parallel()
 	// 1. Extension/path isolation: foreign syntax in Python/plain YAML/plain Go triggers 0 rules.
 	isoLines := []string{
 		"x = 1",
@@ -879,6 +884,7 @@ func TestLanguageIsolationAndLookaroundParityEdgeCases(t *testing.T) {
 }
 
 func TestResolvePerfFocusDomainsOrderingAndRouting(t *testing.T) {
+	t.Parallel()
 	// Empty input -> nil/empty.
 	if got := ResolvePerfFocusDomains(nil); len(got) != 0 {
 		t.Fatalf("ResolvePerfFocusDomains(nil) = %v, want empty", got)
@@ -954,6 +960,7 @@ func TestResolvePerfFocusDomainsOrderingAndRouting(t *testing.T) {
 }
 
 func TestAdversarialWildcardsAndReDoSLinearTime(t *testing.T) {
+	t.Parallel()
 	// 1. ReDoS regression guards for web <script> and <img> prescreen rules (ported from Python tests).
 	var scriptRule PerfPrescreenRule
 	var imgRule PerfPrescreenRule

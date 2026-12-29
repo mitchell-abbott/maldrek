@@ -3,42 +3,25 @@ package gitutil
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func initTestGitRepoForEngines(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	run := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-		cmd.Env = CleanGitEnv()
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
-		}
-	}
-	run("init", "-b", "main")
-	run("config", "user.name", "StewardKit Test")
-	run("config", "user.email", "test@example.com")
-	run("config", "commit.gpgsign", "false")
+	testutil.CloneGitRepo(t, dir, "main")
 	return dir
 }
 
 func runGitForEnginesTest(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = CleanGitEnv()
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
-	}
-	return string(out)
+	return testutil.RunGit(t, dir, args...)
 }
 
 func writeFileForEnginesTest(t *testing.T, root, rel string, data []byte) {

@@ -20,27 +20,10 @@ import (
 
 func initTestRepo(t *testing.T, defaultBranch string) string {
 	t.Helper()
-	ctx := context.Background()
 	dir := t.TempDir()
-
-	run := func(args ...string) {
-		t.Helper()
-		res, err := RunGit(ctx, dir, args...)
-		if err != nil {
-			t.Fatalf("git %v failed: %v (stderr: %s)", args, err, res.Stderr)
-		}
-	}
-
-	run("init", "-b", defaultBranch)
-	run("config", "user.name", "StewardKit Test")
-	run("config", "user.email", "test@stewardkit.local")
-	run("config", "commit.gpgsign", "false")
-
-	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("# Test Repo\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	run("add", "README.md")
-	run("commit", "-m", "initial commit")
+	testutil.CloneSeededGitRepo(t, dir, "gitutil-test-repo", defaultBranch, func(t testing.TB, tpl string) {
+		testutil.CommitFile(t, tpl, "README.md", "# Test Repo\n", "initial commit")
+	})
 	return dir
 }
 

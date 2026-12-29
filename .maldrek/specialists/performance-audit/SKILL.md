@@ -8,7 +8,7 @@ recommended_effort: high
 maldrek_version: "2.0.0"
 stack_manifest_hash: "e6f0b100e6c94445ecd0ba8acdffee0959b9c773f057863da282373c2bcd4474"
 rules_hash: "83187bd690abae576851bc79c0ef57583755a583a40a5074257669a9f961d9ef"
-generated_at: "2026-12-29T00:30:00Z"
+generated_at: "2026-12-29T22:35:00Z"
 ---
 
 # Performance Audit Specialist (`maldrek` — Go `1.26`, Strict Profile)
@@ -121,6 +121,7 @@ Performance findings MUST be paired with concrete, deterministic verification ex
   - `internal/prescreens/prescreens_test.go`: `TestPerfPrescreenAdvisoryWarnsWithoutFailingChecks`, `TestBoundedDepthAndRegexExtraction` (deeply nested f-strings, deeply nested regex quantifiers, and C# regex extraction regressions).
   - `internal/skills/skills_test.go`: `TestParseFrontmatterLinearIndentedContinuations` (linear-time frontmatter parsing under pathological continuations).
   - `internal/cli/orchestration_mode_contract_test.go`, `internal/cli/config_matrix_contract_test.go`, and `internal/cli/language_parity_contract_test.go` (`TestUniversalLanguageParityContract`): confirm performance changes preserve config-matrix, orchestration-mode, and 27-language + 9-companion-format registry parity.
+  - `internal/cli/test_git_fixture_contract_test.go` (`TestTestGitFixtureASTContract`): verify new and modified `*_test.go` files reuse `internal/testutil` pure-Go git template caching (`CloneGitRepo`, `CloneSeededGitRepo`, `SetBranchPureFS`, `RunGit`) and maintain safe `t.Parallel()` hygiene so cross-OS CI test budgets stay well within limits.
 - **Pinning Failure Classes**: Every kept performance finding (quadratic loop, ReDoS/backtracking path, unbounded read/walk, FD leak, or data race) MUST be pinned with a deterministic failing regression test under `tests.roots` (e.g., a large-input linear-time complexity assertion, bounded-read limit test, `os.Root` handle cleanup test, or concurrent `-race` test) before fixing the whole class, followed by `maldrek check-tests --scaffold` and `maldrek check-tests` to keep `docs/tests.md` in 1:1 parity without concrete test figures.
 
 ## Workflow & Bar Guardrails

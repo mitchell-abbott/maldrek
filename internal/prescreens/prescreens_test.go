@@ -161,6 +161,7 @@ func assertStripLeadingCommentsLinear(
 }
 
 func TestDiffParserHandlesCQuotedPathsBinaryAndSpoofing(t *testing.T) {
+	t.Parallel()
 	diffText := strings.Join([]string{
 		`diff --git a/sub/dir/file.py b/sub/dir/file.py`,
 		`--- a/sub/dir/file.py`,
@@ -357,6 +358,7 @@ func TestDiffParserHandlesCQuotedPathsBinaryAndSpoofing(t *testing.T) {
 }
 
 func TestSecretScanDetectsTokensRedactsSnippetsAndSkipsPlaceholders(t *testing.T) {
+	t.Parallel()
 	// Construct synthetic tokens dynamically so no literal secret lives in test source.
 	ghClassic := "ghp_" + strings.Repeat("aB3d", 9)
 	ghPat := "github_pat_" + strings.Repeat("9zXyW8vU7tS6", 2)
@@ -773,6 +775,7 @@ func TestSecretScanDetectsTokensRedactsSnippetsAndSkipsPlaceholders(t *testing.T
 }
 
 func TestPythonCompatDetectsPEP701AndPEP695AgainstRequiresPython(t *testing.T) {
+	t.Parallel()
 	// 1. Unit-check PEP 440 specifier parsing variants.
 	specCases := []struct {
 		spec string
@@ -1090,6 +1093,7 @@ func TestPythonCompatDetectsPEP701AndPEP695AgainstRequiresPython(t *testing.T) {
 }
 
 func TestPerfPrescreenAdvisoryWarnsWithoutFailingChecks(t *testing.T) {
+	t.Parallel()
 	// 1. Direct unit checks on linear-time HasNestedQuantifier.
 	trueCases := []string{
 		`(a+)+`,
@@ -1832,6 +1836,7 @@ func TestPerfPrescreenAdvisoryWarnsWithoutFailingChecks(t *testing.T) {
 }
 
 func TestRunnerOptionsAndJSONContract(t *testing.T) {
+	t.Parallel()
 	repo := filepath.Join(t.TempDir(), "runner_repo")
 	writeTestFile(t, filepath.Join(repo, "pyproject.toml"), "[project]\nname = \"demo\"\nrequires-python = \">=3.11\"\n")
 	secretTok := "ghp_" + strings.Repeat("ToggleSecret", 3)
@@ -1946,6 +1951,7 @@ func TestRunnerOptionsAndJSONContract(t *testing.T) {
 }
 
 func TestBoundedDepthAndRegexExtraction(t *testing.T) {
+	t.Parallel()
 	// Nested f-strings, regex quantifiers, and C# regex extraction regressions.
 	const depth = 256
 	nestedFStr := "v = " + strings.Repeat(`f"{`, depth) + "x" + strings.Repeat(`}"`, depth) + "\n"
@@ -1981,6 +1987,7 @@ func TestBoundedDepthAndRegexExtraction(t *testing.T) {
 }
 
 func TestRound2PrescreensRegressions(t *testing.T) {
+	t.Parallel()
 	// R1-1: prescreens_test.go itself must produce ZERO secret_scan findings.
 	t.Run("R1-1_self_scan_zero_secrets", func(t *testing.T) {
 		raw, err := os.ReadFile("prescreens_test.go")
@@ -2376,6 +2383,7 @@ func TestRound2PrescreensRegressions(t *testing.T) {
 }
 
 func TestSanitizeSubprocessErrorText(t *testing.T) {
+	t.Parallel()
 	classicPAT := "ghp_" + strings.Repeat("A1b2C3d4E5", 4)
 	fgPAT := "github_pat_" + strings.Repeat("Xy98Zw76Vu", 3)
 	emailPass := "MySec" + "ret99"

@@ -9,9 +9,11 @@ import (
 	"testing"
 
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func TestIsLegacyInvocation(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		argv0 string
 		want  bool
@@ -34,6 +36,7 @@ func TestIsLegacyInvocation(t *testing.T) {
 }
 
 func TestHasLegacyUserArtifacts(t *testing.T) {
+	t.Parallel()
 	t.Run("clean home", func(t *testing.T) {
 		home := t.TempDir()
 		env := map[string]string{
@@ -258,6 +261,7 @@ func TestHasLegacyUserArtifacts(t *testing.T) {
 }
 
 func TestHealLegacyUserInstallation_DryRunAndFullHeal(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	env := map[string]string{
 		"XDG_CONFIG_HOME": filepath.Join(home, ".config"),
@@ -484,6 +488,7 @@ func TestHealLegacyUserInstallation_DryRunAndFullHeal(t *testing.T) {
 }
 
 func TestHealLegacyAntigravityPluginDir_DuplicateRemovalRequiresMatchingName(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	pluginsRoot := filepath.Join(home, ".gemini", "config", "plugins")
 	legacyDir := filepath.Join(pluginsRoot, config.LegacyDirName)
@@ -519,8 +524,9 @@ func TestHealLegacyAntigravityPluginDir_DuplicateRemovalRequiresMatchingName(t *
 }
 
 func TestHealLegacyGitHooks_RepoOnly(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
-	runTestGit(t, repo, "init", "-b", "main")
+	testutil.CloneGitRepo(t, repo, "main")
 	hooksDir := filepath.Join(repo, ".git", "hooks")
 	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -567,6 +573,7 @@ func TestHealLegacyGitHooks_RepoOnly(t *testing.T) {
 }
 
 func TestHealLegacyBundledSkills_SymlinkUnlink(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	outsideTarget := t.TempDir()
 	targetFile := filepath.Join(outsideTarget, "SKILL.md")
@@ -595,6 +602,7 @@ func TestHealLegacyBundledSkills_SymlinkUnlink(t *testing.T) {
 }
 
 func TestHealLegacyAntigravityPluginDir_Symlinks(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	pluginsRoot := filepath.Join(home, ".gemini", "config", "plugins")
 	if err := os.MkdirAll(pluginsRoot, 0o700); err != nil {
@@ -662,6 +670,7 @@ func TestHealLegacyAntigravityPluginDir_Symlinks(t *testing.T) {
 }
 
 func TestHealLegacyGlobalRules_PreservesFencedMarkers(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	rulePath := filepath.Join(home, ".kiro", "steering", "stewardkit.md")
 	if err := os.MkdirAll(filepath.Dir(rulePath), 0o700); err != nil {
@@ -690,10 +699,9 @@ func TestHealLegacyGlobalRules_PreservesFencedMarkers(t *testing.T) {
 }
 
 func TestHasLegacyGitHooks_PureFSAndWorktree(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
-	runTestGit(t, repo, "init", "-b", "main")
-	runTestGit(t, repo, "config", "user.email", "test@example.com")
-	runTestGit(t, repo, "config", "user.name", "Test")
+	testutil.CloneGitRepo(t, repo, "main")
 	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("hi\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -722,9 +730,10 @@ func TestHasLegacyGitHooks_PureFSAndWorktree(t *testing.T) {
 }
 
 func TestHealLegacyRepoGitHooks_ModeExcluded(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	repo := t.TempDir()
-	runTestGit(t, repo, "init", "-b", "main")
+	testutil.CloneGitRepo(t, repo, "main")
 	hooksDir := filepath.Join(repo, ".git", "hooks")
 	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
 		t.Fatal(err)

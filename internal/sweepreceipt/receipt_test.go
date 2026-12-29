@@ -24,17 +24,12 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func runGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	cmdArgs := append([]string{"-C", dir}, args...)
-	cmd := exec.Command("git", cmdArgs...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
-	}
-	return strings.TrimSpace(string(out))
+	return testutil.RunGit(t, dir, args...)
 }
 
 func writeTestFile(t *testing.T, p, content string) {
@@ -59,19 +54,23 @@ func initTestRepo(t *testing.T, profile, orchMode string) (repo, home string, cf
 		t.Fatal(err)
 	}
 
-	writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\n\nfunc Hello() string { return \"v1\" }\n")
-	writeTestFile(t, filepath.Join(repo, "docs", "findings.md"), "# Findings\n")
-	writeTestFile(t, filepath.Join(repo, "docs", "nits", "style.md"), "# Style Nits\n")
-
-	cmd := exec.Command("git", "init", "-b", "main", repo)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v\n%s", err, string(out))
-	}
-	runGit(t, repo, "config", "user.email", "test@example.com")
-	runGit(t, repo, "config", "user.name", "Test User")
-	runGit(t, repo, "add", ".")
-	runGit(t, repo, "commit", "-m", "initial")
-	runGit(t, repo, "checkout", "-b", "feat/demo")
+	testutil.CloneSeededGitRepo(t, repo, "sweepreceipt-init-repo", "main", func(t testing.TB, r string) {
+		writeSeed := func(rel, content string) {
+			p := filepath.Join(r, rel)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatalf("mkdir %s: %v", filepath.Dir(p), err)
+			}
+			if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+				t.Fatalf("write %s: %v", p, err)
+			}
+		}
+		writeSeed(filepath.Join("src", "app.go"), "package app\n\nfunc Hello() string { return \"v1\" }\n")
+		writeSeed(filepath.Join("docs", "findings.md"), "# Findings\n")
+		writeSeed(filepath.Join("docs", "nits", "style.md"), "# Style Nits\n")
+		testutil.RunGit(t, r, "add", ".")
+		testutil.RunGit(t, r, "commit", "-m", "initial")
+	})
+	testutil.SetBranchPureFS(t, repo, "feat/demo")
 
 	var err error
 	cfg, err = config.DefaultConfigForProfile(profile)
@@ -371,20 +370,14 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 		mono := filepath.Join(tmp, "mono")
 		svcDir := filepath.Join(mono, "Packages", "ServiceA")
 		otherDir := filepath.Join(mono, "Packages", "Other")
+		testutil.CloneGitRepo(t, mono, "main")
 		writeTestFile(t, filepath.Join(svcDir, "app.go"), "package svca\n\nvar V = 1\n")
 		writeTestFile(t, filepath.Join(svcDir, "docs", "findings.md"), "# Findings\n")
 		writeTestFile(t, filepath.Join(otherDir, "other.go"), "package other\n\nvar O = 1\n")
-
-		cmd := exec.Command("git", "init", "-b", "main", mono)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git init: %v\n%s", err, string(out))
-		}
-		runGit(t, mono, "config", "user.email", "test@example.com")
-		runGit(t, mono, "config", "user.name", "Test User")
 		runGit(t, mono, "config", "core.ignorecase", "true")
 		runGit(t, mono, "add", ".")
 		runGit(t, mono, "commit", "-m", "init mono")
-		runGit(t, mono, "checkout", "-b", "feat/svc-a")
+		testutil.SetBranchPureFS(t, mono, "feat/svc-a")
 
 		cfg, err := config.DefaultConfigForProfile("standard")
 		if err != nil {
@@ -686,20 +679,14 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 		mono := filepath.Join(monoTmp, "mono")
 		svcDir := filepath.Join(mono, "Packages", "ServiceA")
 		otherDir := filepath.Join(mono, "Packages", "Other")
+		testutil.CloneGitRepo(t, mono, "main")
 		writeTestFile(t, filepath.Join(svcDir, "app.go"), "package svca\n\nvar V = 1\n")
 		writeTestFile(t, filepath.Join(svcDir, "docs", "findings.md"), "# Findings\n")
 		writeTestFile(t, filepath.Join(otherDir, "other.go"), "package other\n\nvar O = 1\n")
-
-		initCmd := exec.Command("git", "init", "-b", "main", mono)
-		if out, initErr := initCmd.CombinedOutput(); initErr != nil {
-			t.Fatalf("git init mono: %v\n%s", initErr, string(out))
-		}
-		runGit(t, mono, "config", "user.email", "test@example.com")
-		runGit(t, mono, "config", "user.name", "Test User")
 		runGit(t, mono, "config", "core.ignorecase", "true")
 		runGit(t, mono, "add", ".")
 		runGit(t, mono, "commit", "-m", "init mono")
-		runGit(t, mono, "checkout", "-b", "feat/svc")
+		testutil.SetBranchPureFS(t, mono, "feat/svc")
 
 		writeTestFile(t, filepath.Join(svcDir, "app.go"), "package svca\n\nvar V = 2\n")
 		writeTestFile(t, filepath.Join(otherDir, "other.go"), "package other\n\nvar O = 2\n")
@@ -787,6 +774,7 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 }
 
 func TestSweepReceiptVerifyEnforcesAllRequiredPassesIncludingRefactoring(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	// Verify ComputeRequiredReviewPassesForWorkflow matrix first.
@@ -940,6 +928,7 @@ func TestSweepReceiptVerifyEnforcesAllRequiredPassesIncludingRefactoring(t *test
 }
 
 func TestSweepReceiptVerifyEnforcesHardBan3DistinctTriager(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	cases := []struct {
@@ -1393,17 +1382,12 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 		writeTestFile(t, ucPath, ucBody)
 
 		// Initialize Global Mode git repo (no .maldrek.toml) with changes at BOTH root and pkg/sub.
+		testutil.CloneGitRepo(t, gRepo, "main")
 		writeTestFile(t, filepath.Join(gRepo, "root.go"), "package root\n\nfunc Root() int { return 1 }\n")
 		writeTestFile(t, filepath.Join(subDir, "a.go"), "package sub\n\nfunc A() int { return 1 }\n")
-		cmd := exec.Command("git", "init", "-b", "main", gRepo)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git init: %v\n%s", err, string(out))
-		}
-		runGit(t, gRepo, "config", "user.email", "test@example.com")
-		runGit(t, gRepo, "config", "user.name", "Test User")
 		runGit(t, gRepo, "add", ".")
 		runGit(t, gRepo, "commit", "-m", "init global repo")
-		runGit(t, gRepo, "checkout", "-b", "feat/global-sub")
+		testutil.SetBranchPureFS(t, gRepo, "feat/global-sub")
 
 		writeTestFile(t, filepath.Join(gRepo, "root.go"), "package root\n\nfunc Root() int { return 2 }\n")
 		writeTestFile(t, filepath.Join(subDir, "a.go"), "package sub\n\nfunc A() int { return 2 }\n")
@@ -1549,18 +1533,13 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 		// 4. Project Mode monorepo sub-project isolation remains intact.
 		mono := filepath.Join(tmp, "mono")
 		svcA := filepath.Join(mono, "Packages", "ServiceA")
+		testutil.CloneGitRepo(t, mono, "main")
 		writeTestFile(t, filepath.Join(mono, "root_only.go"), "package mono\n\nfunc R() int { return 1 }\n")
 		writeTestFile(t, filepath.Join(svcA, ".maldrek.toml"), "[maldrek]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"single-agent\"\n")
 		writeTestFile(t, filepath.Join(svcA, "svc.go"), "package svca\n\nfunc S() int { return 1 }\n")
-		cmdMono := exec.Command("git", "init", "-b", "main", mono)
-		if out, err := cmdMono.CombinedOutput(); err != nil {
-			t.Fatalf("git init mono: %v\n%s", err, string(out))
-		}
-		runGit(t, mono, "config", "user.email", "test@example.com")
-		runGit(t, mono, "config", "user.name", "Test User")
 		runGit(t, mono, "add", ".")
 		runGit(t, mono, "commit", "-m", "init mono")
-		runGit(t, mono, "checkout", "-b", "feat/svca")
+		testutil.SetBranchPureFS(t, mono, "feat/svca")
 		writeTestFile(t, filepath.Join(mono, "root_only.go"), "package mono\n\nfunc R() int { return 2 }\n")
 		writeTestFile(t, filepath.Join(svcA, "svc.go"), "package svca\n\nfunc S() int { return 2 }\n")
 		runGit(t, mono, "add", ".")
@@ -1766,9 +1745,7 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 
 		// Unborn HEAD repo: ComputeStagedNonExemptTreeHash compares against git empty tree OID cleanly.
 		unbornRepo := t.TempDir()
-		runGit(t, unbornRepo, "init", "-b", "main")
-		runGit(t, unbornRepo, "config", "user.email", "test@example.com")
-		runGit(t, unbornRepo, "config", "user.name", "Test")
+		testutil.CloneGitRepo(t, unbornRepo, "main")
 		writeTestFile(t, filepath.Join(unbornRepo, "hello.go"), "package main\n")
 		runGit(t, unbornRepo, "add", "hello.go")
 		unbornHash, unbornZero, err := ComputeStagedNonExemptTreeHash(ctx, unbornRepo, cfg)
@@ -2317,6 +2294,7 @@ func TestSweepReceiptVerifierReleaseAndModelFloorEnforcement(t *testing.T) {
 }
 
 func TestAllowActionModelInheritAndFallbackReasonRedaction(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, home, cfg := initTestRepo(t, "strict", "subagents")
 
@@ -2359,6 +2337,7 @@ func TestAllowActionModelInheritAndFallbackReasonRedaction(t *testing.T) {
 }
 
 func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	configuredTierMap := map[string]config.HarnessTierMap{
@@ -2837,7 +2816,34 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		}
 
 		// 1. Bounded ring buffer <= 64 entries.
-		for i := 0; i < 70; i++ {
+		// Pre-seed entries 0..62 in one write, then append 63..69 via RecordObservedSpawn
+		// to exercise live ring-buffer eviction across the maxObservedSpawns boundary.
+		c5Loc, _, err := resolveStoreLocationForMode(repo, config.ModeProject, resolveOpts)
+		if err != nil {
+			t.Fatalf("resolveStoreLocationForMode(c5): %v", err)
+		}
+		ringSeed := make([]ObservedSpawnEntry, 0, maxObservedSpawns-1)
+		for i := range maxObservedSpawns - 1 {
+			ringSeed = append(ringSeed, ObservedSpawnEntry{
+				Timestamp:      fmt.Sprintf("2026-12-25T00:00:%02dZ", i),
+				TreeHash:       "0000000000000000000000000000000000000000000000000000000000000001",
+				Domain:         "backend",
+				Model:          fmt.Sprintf("Gemini Helium (%d)", i),
+				ResolvedTier:   config.ModelTierStandard,
+				ResolvedEffort: config.EffortMedium,
+			})
+		}
+		ringSeedJSON, err := (observedSpawnLog{
+			SchemaVersion: CurrentSchemaVersion,
+			Entries:       ringSeed,
+		}).MarshalJSON()
+		if err != nil {
+			t.Fatalf("marshal ringSeed: %v", err)
+		}
+		if _, err := writeRawJSONToStore(c5Loc, spawnLogFileName, "seed ring buffer", ringSeedJSON); err != nil {
+			t.Fatalf("writeRawJSONToStore(ringSeed): %v", err)
+		}
+		for i := maxObservedSpawns - 1; i < 70; i++ {
 			if err := RecordObservedSpawn(repo, config.ModeProject, ObservedSpawnEntry{
 				TreeHash:       "0000000000000000000000000000000000000000000000000000000000000001",
 				Domain:         "backend",
@@ -3897,11 +3903,47 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 			t.Fatalf("RecordObservedSpawn(hugeModel): %v", err)
 		}
 
-		// Write 64 large entries with JSON-escaped control chars (\u0001 -> 6 bytes per rune,
-		// 512 runes * 6 bytes * 4 fields > 12 KiB/entry, so 64 entries > 768 KiB > 256 KiB)
-		// to verify front-trimming keeps spawn_log.json <= maxReceiptBytes.
+		// Pre-seed 40 large entries with JSON-escaped control chars (\u0001 -> 6 bytes per rune,
+		// 512 runes * 6 bytes * 2 fields ~= 6 KiB/entry, so 40 entries ~= 248 KiB <= 256 KiB),
+		// then append 6 more denseChunk entries + 1 final entry via RecordObservedSpawn to push
+		// past maxReceiptBytes and verify live front-trimming keeps spawn_log.json <= maxReceiptBytes.
+		seedDenseChunk := strings.Repeat("\x01", maxTelemetryFieldRunes)
+		denseSeedEntries := make([]ObservedSpawnEntry, 0, 40)
+		for i := range 40 {
+			denseSeedEntries = append(denseSeedEntries, ObservedSpawnEntry{
+				Timestamp:      fmt.Sprintf("2026-12-25T01:00:%02dZ", i),
+				TreeHash:       treeHash,
+				Domain:         PassCodeReview,
+				LoadedSkill:    seedDenseChunk,
+				Model:          seedDenseChunk,
+				ResolvedTier:   config.ModelTierStandard,
+				ResolvedEffort: config.EffortMedium,
+			})
+		}
+		denseSeedJSON, err := json.Marshal(struct {
+			SchemaVersion int                       `json:"schema_version"`
+			Entries       []observedSpawnEntryAlias `json:"entries"`
+		}{
+			SchemaVersion: CurrentSchemaVersion,
+			Entries: func() []observedSpawnEntryAlias {
+				out := make([]observedSpawnEntryAlias, len(denseSeedEntries))
+				for i := range denseSeedEntries {
+					out[i] = observedSpawnEntryAlias(denseSeedEntries[i])
+				}
+				return out
+			}(),
+		})
+		if err != nil {
+			t.Fatalf("marshal denseSeedJSON: %v", err)
+		}
+		if int64(len(denseSeedJSON)+1) > maxReceiptBytes {
+			t.Fatalf("denseSeedJSON size %d exceeds maxReceiptBytes %d", len(denseSeedJSON)+1, maxReceiptBytes)
+		}
+		if _, err := writeRawJSONToStore(loc, spawnLogFileName, "seed dense observed spawn log", denseSeedJSON); err != nil {
+			t.Fatalf("writeRawJSONToStore(denseSeed): %v", err)
+		}
 		denseChunk := strings.Repeat("\x01", 600)
-		for i := range maxObservedSpawns {
+		for i := range 7 {
 			entry := ObservedSpawnEntry{
 				TreeHash:       treeHash,
 				Domain:         PassCodeReview,
@@ -3910,7 +3952,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 				ResolvedTier:   config.ModelTierStandard,
 				ResolvedEffort: config.EffortMedium,
 			}
-			if i == maxObservedSpawns-1 {
+			if i == 6 {
 				entry = ObservedSpawnEntry{
 					TreeHash:       treeHash,
 					Domain:         PassCodeReview,
@@ -4173,6 +4215,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 }
 
 func TestStampPassArchitectRequired(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, home, cfg := initTestRepo(t, "strict", "subagents")
 	cfg.Specialists.RequireExplicitModel = "off"
@@ -4396,6 +4439,7 @@ func TestVerifyReceiptCrossBranchHeadAndTargetBranch(t *testing.T) {
 }
 
 func TestSweepReceiptBuildExemptPatternsGlobalModeZeroExempt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	projCfg, err := config.DefaultConfigForProfile("strict")
 	if err != nil {
@@ -4422,13 +4466,11 @@ func TestSweepReceiptBuildExemptPatternsGlobalModeZeroExempt(t *testing.T) {
 	// Verify ComputeNonExemptTreeHash treats docs/nits/style.md as non-exempt in Global Mode
 	// and exempt (zeroChangeExit=true) in Project Mode.
 	repo := t.TempDir()
-	runGit(t, repo, "init", "-b", "main")
-	runGit(t, repo, "config", "user.email", "test@example.com")
-	runGit(t, repo, "config", "user.name", "Test")
+	testutil.CloneGitRepo(t, repo, "main")
 	writeTestFile(t, filepath.Join(repo, "app.go"), "package app\n")
 	runGit(t, repo, "add", "app.go")
 	runGit(t, repo, "commit", "-m", "base")
-	runGit(t, repo, "checkout", "-b", "feat/global-exempt")
+	testutil.SetBranchPureFS(t, repo, "feat/global-exempt")
 	writeTestFile(t, filepath.Join(repo, "docs", "nits", "style.md"), "# Style\n")
 	runGit(t, repo, "add", "docs/nits/style.md")
 	runGit(t, repo, "commit", "-m", "nit")
@@ -4761,6 +4803,7 @@ func TestRequiresModelFlagsSingleAgent(t *testing.T) {
 }
 
 func TestComputeLiveGitHashBatchedAndPreResolvedTreeHash(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("normal_batched_and_pre_resolved_zero_spawn", func(t *testing.T) {

@@ -31,6 +31,7 @@ func assertSafeRepoWrite(t *testing.T, label, outPath, repo, content string, wan
 }
 
 func TestWriteFileSafelyForRepo(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	repo := filepath.Join(tmp, "repo")
 	outside := filepath.Join(tmp, "outside")

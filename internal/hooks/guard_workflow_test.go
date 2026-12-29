@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -16,34 +15,18 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func initWorkflowGitRepo(t *testing.T, branch string) string {
 	t.Helper()
 	repo := t.TempDir()
-	runGit := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
-		cmd.Env = append(os.Environ(),
-			"GIT_AUTHOR_NAME=Test",
-			"GIT_AUTHOR_EMAIL=test@example.com",
-			"GIT_COMMITTER_NAME=Test",
-			"GIT_COMMITTER_EMAIL=test@example.com",
-		)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v failed: %v\n%s", args, err, out)
-		}
-	}
-	runGit("init", "-b", "main")
-	runGit("config", "user.name", "StewardKit Test")
-	runGit("config", "user.email", "test@example.com")
-	runGit("config", "commit.gpgsign", "false")
-	writeTestFile(t, filepath.Join(repo, "README.md"), "# Test Repo\n", 0o644)
-	runGit("add", "README.md")
-	runGit("commit", "-m", "initial")
+	testutil.CloneSeededGitRepo(t, repo, "hooks-workflow-base", "main", func(tb testing.TB, r string) {
+		tb.Helper()
+		testutil.CommitFile(tb, r, "README.md", "# Test Repo\n", "initial")
+	})
 	if branch != "" && branch != "main" {
-		runGit("checkout", "-b", branch)
+		testutil.SetBranchPureFS(t, repo, branch)
 	}
 	return repo
 }
@@ -106,6 +89,7 @@ func seedWorkflowState(t *testing.T, repo, home string, st *sweepreceipt.BranchW
 }
 
 func TestThreeTOMLAntiTamperAndCommandSplit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "feat/od2")
 	home := t.TempDir()
@@ -268,6 +252,7 @@ func TestThreeTOMLAntiTamperAndCommandSplit(t *testing.T) {
 }
 
 func TestWorkflowStateMachinePreToolUseDefenses(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "feat/wf-gates")
 	home := t.TempDir()
@@ -420,6 +405,7 @@ func TestWorkflowStateMachinePreToolUseDefenses(t *testing.T) {
 }
 
 func TestUserDomainModelOverrideSovereignty(t *testing.T) {
+	t.Parallel()
 	cfg := makeWorkflowTestConfig("strict")
 	cfg.Specialists.TierMap = map[string]config.HarnessTierMap{
 		"claude": {
@@ -467,6 +453,7 @@ func TestUserDomainModelOverrideSovereignty(t *testing.T) {
 }
 
 func TestConfigDrivenArchitectGateInLightProfile(t *testing.T) {
+	t.Parallel()
 	cfg := makeWorkflowTestConfig("light")
 	cfg.Specialists.ArchitectHandoff = "auto"
 	active, mode := isArchitectSpecGateActive("/repo", cfg, false)
@@ -476,6 +463,7 @@ func TestConfigDrivenArchitectGateInLightProfile(t *testing.T) {
 }
 
 func TestGitRunWorkflowStateDefense9(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "feat/hookless")
 	home := t.TempDir()
@@ -490,11 +478,7 @@ func TestGitRunWorkflowStateDefense9(t *testing.T) {
 	}
 
 	// Pre-push: stale/empty BoundTreeHash fails closed.
-	shaOut, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
-	if err != nil {
-		t.Fatalf("rev-parse HEAD: %v", err)
-	}
-	headSHA := strings.TrimSpace(string(shaOut))
+	headSHA := testutil.RunGit(t, repo, "rev-parse", "HEAD")
 	liveTree := "treehash-live-def9"
 	seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
 		Branch:        "feat/hookless",
@@ -526,6 +510,7 @@ func TestGitRunWorkflowStateDefense9(t *testing.T) {
 }
 
 func TestCompactReminderWorkflowStateAndJSON(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "feat/compact-wf")
 	home := t.TempDir()
@@ -578,6 +563,7 @@ func TestCompactReminderWorkflowStateAndJSON(t *testing.T) {
 }
 
 func TestGuardInitEmptyTargetRootAndShellConfigTamper(t *testing.T) {
+	t.Parallel()
 	cfg := makeWorkflowTestConfig("strict")
 	opts := GuardOptions{HomeDir: t.TempDir(), Config: cfg, Env: map[string]string{}}
 
@@ -592,6 +578,7 @@ func TestGuardInitEmptyTargetRootAndShellConfigTamper(t *testing.T) {
 }
 
 func TestGuardAllowAgentAllowOnceAndMixedActionResolution(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "feat/k2-catch-a")
 	home := t.TempDir()
@@ -680,6 +667,7 @@ func TestGuardAllowAgentAllowOnceAndMixedActionResolution(t *testing.T) {
 }
 
 func TestHooksPreCommitAndPrePushWorkflowHardening(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "feat/k3-local")
 	home := t.TempDir()
@@ -721,11 +709,7 @@ func TestHooksPreCommitAndPrePushWorkflowHardening(t *testing.T) {
 
 	// Pre-push resolves LocalRef before RemoteRef and fails closed on empty BoundTreeHash
 	// and empty BoundNonExemptTreeHash (tree-hash-only in_loop checks).
-	shaOut, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
-	if err != nil {
-		t.Fatalf("rev-parse HEAD: %v", err)
-	}
-	headSHA := strings.TrimSpace(string(shaOut))
+	headSHA := testutil.RunGit(t, repo, "rev-parse", "HEAD")
 	liveTree := "treehash-live-123"
 	seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
 		Branch:                 "feat/k3-local",
@@ -788,6 +772,7 @@ func TestHooksPreCommitAndPrePushWorkflowHardening(t *testing.T) {
 }
 
 func TestGuardWorkflowStoreSymlinkAndCorruptState(t *testing.T) {
+	t.Parallel()
 	t.Run("corrupt_workflow_state", func(t *testing.T) {
 		repo := initWorkflowGitRepo(t, "feat/k6-corrupt")
 		home := t.TempDir()
@@ -810,6 +795,7 @@ func TestGuardWorkflowStoreSymlinkAndCorruptState(t *testing.T) {
 }
 
 func TestGuardWorkflowDomainsRepoWritesAndConfirmLatch(t *testing.T) {
+	t.Parallel()
 	repo := initWorkflowGitRepo(t, "feat/k7-k8")
 	home := t.TempDir()
 	env := map[string]string{"HOME": home}
@@ -866,6 +852,7 @@ func TestGuardWorkflowDomainsRepoWritesAndConfirmLatch(t *testing.T) {
 }
 
 func TestHooksCommitMsgFixVerifyModeSovereignty(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "feat/fix-verify-sov")
 	home := t.TempDir()
@@ -908,6 +895,7 @@ func TestHooksCommitMsgFixVerifyModeSovereignty(t *testing.T) {
 }
 
 func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
+	t.Parallel()
 	repo := initWorkflowGitRepo(t, "feat/r3b-wf")
 	home := t.TempDir()
 	env := map[string]string{"HOME": home}
@@ -916,11 +904,7 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 	hOpts := GitHookOptions{HomeDir: home, Config: cfg, Env: env}
 	writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nprofile = \"strict\"\n", 0o644)
 
-	shaOut, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
-	if err != nil {
-		t.Fatalf("rev-parse HEAD: %v", err)
-	}
-	headSHA := strings.TrimSpace(string(shaOut))
+	headSHA := testutil.RunGit(t, repo, "rev-parse", "HEAD")
 	liveTree := strings.Repeat("a", 64)
 	staleTree := strings.Repeat("b", 64)
 	nowTS := time.Now().UTC().Format(time.RFC3339Nano)
@@ -1248,6 +1232,7 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 }
 
 func TestGuardDeliveryGateMissingWorkflowAndRunGitFailClosed(t *testing.T) {
+	t.Parallel()
 	repo := initWorkflowGitRepo(t, "feat/r5b")
 	home := t.TempDir()
 	env := map[string]string{"HOME": home}
@@ -1264,13 +1249,8 @@ func TestGuardDeliveryGateMissingWorkflowAndRunGitFailClosed(t *testing.T) {
 
 		// Real detached HEAD with empty branch arg.
 		detachedRepo := initWorkflowGitRepo(t, "main")
-		detSHAOut, derr := exec.Command("git", "-C", detachedRepo, "rev-parse", "HEAD").Output()
-		if derr != nil {
-			t.Fatalf("rev-parse detachedRepo HEAD: %v", derr)
-		}
-		if err := exec.Command("git", "-C", detachedRepo, "checkout", "--detach", strings.TrimSpace(string(detSHAOut))).Run(); err != nil {
-			t.Fatalf("checkout --detach: %v", err)
-		}
+		detSHA := testutil.RunGit(t, detachedRepo, "rev-parse", "HEAD")
+		testutil.RunGit(t, detachedRepo, "checkout", "--detach", detSHA)
 		if wfProbs, sweepProbs := checkWorkflowDeliveryGate(detachedRepo, "", "", false, cfg, gOpts); len(sweepProbs) != 0 || !strings.Contains(strings.Join(wfProbs, "; "), sweepreceipt.ErrCodeWorkflowDetachedHead) {
 			t.Fatalf("checkWorkflowDeliveryGate(detached repo) = (wf=%v, sweep=%v), want workflow_detached_head", wfProbs, sweepProbs)
 		}
@@ -1319,6 +1299,7 @@ func TestGuardWorkflowGlobalSubdirStoreNormalization(t *testing.T) {
 }
 
 func TestHooksWorkflowStateLocalDefaultBranchParityAndNegativeControls(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, defBranch := range []string{"main", "origin/main"} {
 		t.Run("default_"+strings.ReplaceAll(defBranch, "/", "_"), func(t *testing.T) {
@@ -1327,18 +1308,7 @@ func TestHooksWorkflowStateLocalDefaultBranchParityAndNegativeControls(t *testin
 			env := map[string]string{"HOME": home}
 			runGit := func(args ...string) string {
 				t.Helper()
-				cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
-				cmd.Env = append(os.Environ(),
-					"GIT_AUTHOR_NAME=Test",
-					"GIT_AUTHOR_EMAIL=test@example.com",
-					"GIT_COMMITTER_NAME=Test",
-					"GIT_COMMITTER_EMAIL=test@example.com",
-				)
-				out, err := cmd.CombinedOutput()
-				if err != nil {
-					t.Fatalf("git %v failed: %v\n%s", args, err, out)
-				}
-				return strings.TrimSpace(string(out))
+				return testutil.RunGit(t, repo, args...)
 			}
 
 			tomlCfg := "[maldrek]\nprofile = \"strict\"\n[maldrek.git]\ndefault_branch = \"" + defBranch + "\"\n[maldrek.bar]\nrequire_tests_doc_parity = false\n"
@@ -1457,6 +1427,7 @@ func TestHooksWorkflowStateLocalDefaultBranchParityAndNegativeControls(t *testin
 }
 
 func TestWorkflowS4Round2S5StageVsCommitAndStopLatchDecoupling(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "feat/ba1-ba4")
 	home := t.TempDir()
@@ -1568,6 +1539,7 @@ func TestWorkflowS4Round2S5StageVsCommitAndStopLatchDecoupling(t *testing.T) {
 }
 
 func TestWorkflowExemptPathIsolationPOSIXBackslashTraversalAndGlobalMode(t *testing.T) {
+	t.Parallel()
 	projCfg := makeWorkflowTestConfig("strict")
 	projCfg.Mode = config.ModeProject
 	projCfg.Bar.ExemptReviewFiles = []string{"docs/nits/"}
@@ -1612,6 +1584,7 @@ func TestWorkflowExemptPathIsolationPOSIXBackslashTraversalAndGlobalMode(t *test
 }
 
 func TestWorkflowS10ExemptOnlyGitMutationsAndTreeMutatorBlocks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "main")
 	if canon, cerr := filepath.EvalSymlinks(repo); cerr == nil {
@@ -1748,6 +1721,7 @@ func TestWorkflowS10ExemptOnlyGitMutationsAndTreeMutatorBlocks(t *testing.T) {
 }
 
 func TestWorkflowFailClosedS0UnknownPhasesLockedS4AndDeliveryPhase(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "main")
 	home := t.TempDir()
@@ -1872,6 +1846,7 @@ func TestWorkflowFailClosedS0UnknownPhasesLockedS4AndDeliveryPhase(t *testing.T)
 }
 
 func TestUninstallRepoRemoveConfigAntiTamper(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "feat/uninstall-tamper")
 	home := t.TempDir()
@@ -2118,6 +2093,7 @@ func TestGuardAdvisoryAndRedactedCopySync(t *testing.T) {
 }
 
 func TestSubagentMessageNonCodingDoesNotFallbackToBackend(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "feat/msg-noncode")
 	home := t.TempDir()
@@ -2203,6 +2179,7 @@ func TestSubagentAuthorityEnforcementTriState(t *testing.T) {
 }
 
 func TestWorkflowDeliveryGateSovereigntySplit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "feat/del-split")
 	home := t.TempDir()
@@ -2584,6 +2561,7 @@ func TestWorkflowDeliveryGateSovereigntySplit(t *testing.T) {
 }
 
 func TestGitignoredLocalFileExemptionAndCdGitAdd(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "feat/gitignored-local")
 	home := t.TempDir()
@@ -2683,6 +2661,7 @@ func TestGitignoredLocalFileExemptionAndCdGitAdd(t *testing.T) {
 }
 
 func TestIsGitignoredLocalRelPathRootAnchoredSlashlessDirAndWorktreeExclude(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	gitDir := filepath.Join(repo, ".git-worktree")
 	gitCommonDir := filepath.Join(repo, ".git-common")
@@ -2730,6 +2709,7 @@ func TestIsGitignoredLocalRelPathRootAnchoredSlashlessDirAndWorktreeExclude(t *t
 }
 
 func TestGitignoreEvalCacheMatchesUncachedAndReusesReads(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	subDir := filepath.Join(repo, "sub")
 	if err := os.MkdirAll(subDir, 0o755); err != nil {
@@ -2768,6 +2748,7 @@ func TestGitignoreEvalCacheMatchesUncachedAndReusesReads(t *testing.T) {
 }
 
 func TestCheckPreCommitWorkflowStatePreResolvedBranch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "feat/preresolved-wf")
 	home := t.TempDir()

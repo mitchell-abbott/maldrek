@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -54,28 +53,16 @@ func writeSkillFixture(t *testing.T, root, relDir, name, description, rawContent
 
 func runGitCmd(t *testing.T, dir string, args ...string) {
 	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %v in %s failed: %v\n%s", args, dir, err, string(out))
-	}
+	testutil.RunGit(t, dir, args...)
 }
 
 func initGitRepo(t *testing.T, dir string) {
 	t.Helper()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatalf("mkdir %s: %v", dir, err)
-	}
-	cmd := exec.Command("git", "init", "-b", "main", dir)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git init failed: %v\n%s", err, string(out))
-	}
-	runGitCmd(t, dir, "config", "user.email", "t@example.invalid")
-	runGitCmd(t, dir, "config", "user.name", "Test User")
-	runGitCmd(t, dir, "config", "commit.gpgsign", "false")
+	testutil.CloneGitRepo(t, dir, "main")
 }
 
 func TestParseFrontmatterVariantsAndEdgeCases(t *testing.T) {
+	t.Parallel()
 	// Folded with BOM + CRLF
 	folded := ParseFrontmatter("\ufeff---\r\nname: folded-skill\r\ndescription: >-\r\n  First folded line\r\n  second folded line.\r\n\r\n  Second paragraph.\r\ntags:\r\n  - security\r\n  - audit\r\n---\r\n# Body\r\n")
 	if folded == nil {
@@ -176,6 +163,7 @@ func assertWarningContainsAll(t *testing.T, warnings []string, label string, sub
 }
 
 func TestDiscoverSkillsFlatNestedHermesAltDirAndManagedFiltering(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	home := filepath.Join(tmp, "home")
 	agDir := filepath.Join(home, ".gemini", "config", "skills")
@@ -273,6 +261,7 @@ func TestDiscoverSkillsFlatNestedHermesAltDirAndManagedFiltering(t *testing.T) {
 }
 
 func TestDiscoverSkillsCanonicalSymlinkDedupAndResilience(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink creation requires elevated privileges on Windows")
 	}
@@ -382,6 +371,7 @@ func TestDiscoverSkillsCanonicalSymlinkDedupAndResilience(t *testing.T) {
 }
 
 func TestDiscoverSkills64KiBMultibyteUTF8TruncationSafety(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	home := filepath.Join(tmp, "home")
 	sdir := filepath.Join(home, ".claude", "skills")
@@ -441,6 +431,7 @@ func TestDiscoverSkills64KiBMultibyteUTF8TruncationSafety(t *testing.T) {
 }
 
 func TestMatchSkillsRankingPrefixBoundariesStopwordsAndDeterminism(t *testing.T) {
+	t.Parallel()
 	makeSkill := func(name, desc, category string) DiscoveredSkill {
 		var cat *string
 		if category != "" {
@@ -557,6 +548,7 @@ func TestMatchSkillsRankingPrefixBoundariesStopwordsAndDeterminism(t *testing.T)
 }
 
 func TestValidationErrors(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	emptyInv := &SkillsInventory{HarnessesScanned: []string{"claude"}}
 
@@ -673,6 +665,7 @@ func TestValidationErrors(t *testing.T) {
 }
 
 func TestInferDomainsAndOrchestrationModeMatrix(t *testing.T) {
+	t.Parallel()
 	paths := []string{
 		".github/workflows/ci.yml",
 		"scripts/release.py",
@@ -842,6 +835,7 @@ func TestInferDomainsAndOrchestrationModeMatrix(t *testing.T) {
 }
 
 func TestMatchSkillsFromDiffEndToEndAndAuditToggles(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	home := filepath.Join(tmp, "home")
 	sdir := filepath.Join(home, ".claude", "skills")
@@ -1125,9 +1119,7 @@ func TestMatchSkillsFromDiffEndToEndAndAuditToggles(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(mono, "Services", "Api"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		runGitCmd(t, mono, "init", "-b", "main")
-		runGitCmd(t, mono, "config", "user.email", "test@example.com")
-		runGitCmd(t, mono, "config", "user.name", "Test")
+		testutil.CloneGitRepo(t, mono, "main")
 		runGitCmd(t, mono, "config", "core.ignorecase", "true")
 
 		tomlCfg := "[maldrek]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"subagents\"\n\n[maldrek.git]\ndefault_branch = \"main\"\n\n[maldrek.bar]\nsecurity_audit_mode = \"auto\"\n"
@@ -1317,6 +1309,7 @@ func TestMatchSkillsFromDiffEndToEndAndAuditToggles(t *testing.T) {
 }
 
 func TestDetectAuditSurfacesPathAndHunkRules(t *testing.T) {
+	t.Parallel()
 	diff := strings.Join([]string{
 		"diff --git a/src/runner.py b/src/runner.py",
 		"--- a/src/runner.py",
@@ -2011,6 +2004,7 @@ func assertSecurityDiffSuppressed(t *testing.T, buildDiff func(string, ...string
 }
 
 func TestSanitizeTerminalTextAndReDoSHardening(t *testing.T) {
+	t.Parallel()
 	// OSC hyperlinks, clipboard OSC 52, newlines
 	dirty := "Click \x1b]8;;https://evil.invalid\x07Here\x1b]8;;\x07 \x1b]52;c;cHduZWQ=\x07\u2028\nFORGED"
 	cleaned := SanitizeTerminalText(dirty)
@@ -2051,6 +2045,7 @@ func TestSanitizeTerminalTextAndReDoSHardening(t *testing.T) {
 }
 
 func TestDiscoverSkillsProjectGlobalConfigAndHermesHome(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	home := filepath.Join(tmp, "home")
 	customHermes := filepath.Join(home, "custom-hermes")
@@ -2223,6 +2218,7 @@ func TestDiscoverSkillsProjectGlobalConfigAndHermesHome(t *testing.T) {
 }
 
 func TestExtractDiffAndPorcelainExemptRenameSemantics(t *testing.T) {
+	t.Parallel()
 	exempt := []string{"docs/findings.md", "docs/nits"}
 
 	// Rename from exempt -> non-exempt must NOT be exempted; exempt -> exempt IS exempted;
@@ -2275,6 +2271,7 @@ func TestExtractDiffAndPorcelainExemptRenameSemantics(t *testing.T) {
 }
 
 func TestParseFrontmatterLinearIndentedContinuations(t *testing.T) {
+	t.Parallel()
 	// Edge cases verifying identical whitespace/trimming semantics for plain
 	// indented continuations across key transitions, comments, and EOF.
 	edgeDoc := strings.Join([]string{
@@ -2355,6 +2352,7 @@ func TestParseFrontmatterLinearIndentedContinuations(t *testing.T) {
 }
 
 func TestMatchSkillsConcurrentSharedInventory(t *testing.T) {
+	t.Parallel()
 	makeSkill := func(name, dirName, desc, category string) DiscoveredSkill {
 		var cat *string
 		if category != "" {
@@ -2479,6 +2477,7 @@ func contains(items []string, target string) bool {
 }
 
 func TestSkillsGitErrDetailRedactsSecretsAndURLUserinfo(t *testing.T) {
+	t.Parallel()
 	pat := "ghp_" + strings.Repeat("Q1w2E3r4T5", 4)
 	emailPass := "MySec" + "ret99"
 	atPass := "p@ss" + "word123"
@@ -2508,6 +2507,7 @@ func TestSkillsGitErrDetailRedactsSecretsAndURLUserinfo(t *testing.T) {
 }
 
 func TestMatchSkillsFromDiffExcludedModeFailsClosed(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	home := filepath.Join(tmp, "home")
 	excludedRepo := filepath.Join(tmp, "excluded-repo")
@@ -2630,6 +2630,7 @@ func TestMatchSkillsFromDiffExcludedModeFailsClosed(t *testing.T) {
 }
 
 func TestIsReservedManagedSkillName(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		want bool

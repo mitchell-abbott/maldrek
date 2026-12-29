@@ -3,7 +3,6 @@ package cli_test
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/mitchell-abbott/maldrek/v3/internal/cli"
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func TestUserConfigSetTierAndInitRoutingCLI(t *testing.T) {
@@ -764,16 +764,11 @@ func TestCompactReminderFormatFallbackInlineTierMapSimplifyAndFallbackReasonCLI(
 		repo := t.TempDir()
 
 		// Seed a git repo with a changed Go file.
+		testutil.CloneGitRepo(t, repo, "main")
 		runGit := func(args ...string) {
 			t.Helper()
-			cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
-			}
+			testutil.RunGit(t, repo, args...)
 		}
-		runGit("init", "-b", "main")
-		runGit("config", "user.email", "test@example.com")
-		runGit("config", "user.name", "Test User")
 		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[maldrek]\nschema_version = 1\nprofile = \"standard\"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}

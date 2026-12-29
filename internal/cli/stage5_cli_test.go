@@ -1633,6 +1633,7 @@ func TestSweepStampAndVerifyCLI(t *testing.T) {
 }
 
 func TestSweepPrepFreezeDetachedHeadAndWorkflowOffSkipsWorkflowSync(t *testing.T) {
+	t.Parallel()
 	// 1. Detached HEAD with sweep-prep --freeze retains active_freeze.json cleanly.
 	home1 := makeTempDirResolved(t)
 	repo1 := makeTempDirResolved(t)

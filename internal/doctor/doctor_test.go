@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -21,6 +20,7 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/scaffoldci"
 	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
 	"github.com/mitchell-abbott/maldrek/v3/internal/testparsers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func ampleDisk(_ string) (float64, error) {
@@ -51,12 +51,7 @@ func mustWriteFile(t *testing.T, p, content string) {
 
 func runGitCmd(t *testing.T, dir string, args ...string) {
 	t.Helper()
-	cmdArgs := append([]string{"-C", dir}, args...)
-	cmd := exec.Command("git", cmdArgs...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
-	}
+	testutil.RunGit(t, dir, args...)
 }
 
 func initGitRepo(t *testing.T, repo, branch, defaultBranch string) {
@@ -67,16 +62,11 @@ func initGitRepo(t *testing.T, repo, branch, defaultBranch string) {
 	if branch == "" {
 		branch = "feat/demo"
 	}
-	cmd := exec.Command("git", "init", "-b", defaultBranch, repo)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git init failed: %v\n%s", err, string(out))
-	}
-	runGitCmd(t, repo, "config", "user.email", "test@example.com")
-	runGitCmd(t, repo, "config", "user.name", "Test User")
-	runGitCmd(t, repo, "add", ".")
-	runGitCmd(t, repo, "commit", "-m", "initial")
+	testutil.CloneGitRepo(t, repo, defaultBranch)
+	testutil.RunGit(t, repo, "add", ".")
+	testutil.RunGit(t, repo, "commit", "-m", "initial")
 	if branch != defaultBranch {
-		runGitCmd(t, repo, "checkout", "-b", branch)
+		testutil.SetBranchPureFS(t, repo, branch)
 	}
 }
 
@@ -4363,6 +4353,7 @@ func TestDoctorWorkflowAndFindingsHygieneFailClosedOnFatalGitError(t *testing.T)
 }
 
 func TestDoctorLegacyMigrationCheck(t *testing.T) {
+	t.Parallel()
 	cfgClean, err := config.DefaultConfigForProfile("standard")
 	if err != nil {
 		t.Fatal(err)
@@ -4407,6 +4398,7 @@ func TestDoctorLegacyMigrationCheck(t *testing.T) {
 }
 
 func TestDoctorLegacyFallbackParity(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	repo := t.TempDir()
 	if err := os.WriteFile(filepath.Join(repo, config.LegacyConfigFilename),
@@ -4486,20 +4478,9 @@ func TestCheckGitHygieneWithOptionsAndRunDoctorSingleRepoRoot(t *testing.T) {
 	// 2. Clean, dirty default branch, and blocked staged glob via PreResolved.
 	t.Run("clean_dirty_blocked_preresolved", func(t *testing.T) {
 		repo := t.TempDir()
-		run := func(args ...string) {
-			cmd := exec.Command("git", args...)
-			cmd.Dir = repo
-			cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
-			}
-		}
-		run("init", "-b", "main")
-		run("config", "user.email", "test@example.com")
-		run("config", "user.name", "Test User")
-		mustWriteFile(t, filepath.Join(repo, "README.md"), "# test\n")
-		run("add", ".")
-		run("commit", "-m", "init")
+		testutil.CloneSeededGitRepo(t, repo, "doctor-readme-main", "main", func(t testing.TB, r string) {
+			testutil.CommitFile(t, r, "README.md", "# test\n", "init")
+		})
 
 		cfg, _ := config.DefaultConfigForProfile("standard")
 		cfg.Mode = config.ModeProject

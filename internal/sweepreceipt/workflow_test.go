@@ -14,6 +14,7 @@ import (
 
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func mustWorkflowErrorCode(t *testing.T, err error, wantCode string) {
@@ -31,6 +32,7 @@ func mustWorkflowErrorCode(t *testing.T, err error, wantCode string) {
 }
 
 func TestAllowActionWorkflowOverrideRegistered(t *testing.T) {
+	t.Parallel()
 	if !slices.Contains(ValidAllowActions, AllowActionWorkflowOverride) {
 		t.Fatalf("ValidAllowActions missing %q: %v", AllowActionWorkflowOverride, ValidAllowActions)
 	}
@@ -43,6 +45,7 @@ func TestAllowActionWorkflowOverrideRegistered(t *testing.T) {
 }
 
 func TestComputeRequiredReviewPassesForWorkflow(t *testing.T) {
+	t.Parallel()
 	if got := ComputeRequiredReviewPassesForWorkflow(true, true, true, true, true, true, true); got == nil || len(got) != 0 {
 		t.Fatalf("zeroChangeExit=true got %#v, want non-nil empty slice", got)
 	}
@@ -57,6 +60,7 @@ func TestComputeRequiredReviewPassesForWorkflow(t *testing.T) {
 }
 
 func TestWorkflowFullLifecycleAndAllDefenses(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, home, cfg := initTestRepo(t, "strict", "subagents")
 	cfg.Specialists.ArchitectHandoff = "auto"
@@ -499,6 +503,7 @@ func TestWorkflowFullLifecycleAndAllDefenses(t *testing.T) {
 }
 
 func TestWorkflowEdgeCasesModeExcludedDetachedAndJSONRedaction(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, home, cfg := initTestRepo(t, "strict", "subagents")
 
@@ -551,6 +556,7 @@ func TestWorkflowEdgeCasesModeExcludedDetachedAndJSONRedaction(t *testing.T) {
 }
 
 func TestConfigDrivenModelOverrideSovereignty(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, home, cfg := initTestRepo(t, "strict", "subagents")
 	cfg.Specialists.ModelFloorEnforcement = "enforce"
@@ -640,6 +646,7 @@ func TestConfigDrivenModelOverrideSovereignty(t *testing.T) {
 }
 
 func TestWorkflowTaskResetPlanConfirmLockingAndPreResolvedGit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, home, cfg := initTestRepo(t, "strict", "subagents")
 	resolveOpts := config.ResolveOptions{HomeDir: home}
@@ -860,6 +867,7 @@ func TestWorkflowTaskResetPlanConfirmLockingAndPreResolvedGit(t *testing.T) {
 }
 
 func TestWorkflowTriageArchitectTriggersAndTransitionGuards(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	_, _, cfg := initTestRepo(t, "strict", "subagents")
 
@@ -1138,6 +1146,7 @@ func TestWorkflowTriageArchitectTriggersAndTransitionGuards(t *testing.T) {
 }
 
 func TestWorkflowSweepCleanTriageTriggersAndBaseRefValidation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("R2K1_MarkWorkflowSweptCleanStrictS7OnlyNoOp", func(t *testing.T) {
@@ -1588,7 +1597,7 @@ func TestWorkflowSweepCleanTriageTriggersAndBaseRefValidation(t *testing.T) {
 
 		// Unborn repo (0 commits) returns empty metadata cleanly.
 		unbornDir := t.TempDir()
-		runGit(t, unbornDir, "init", "-b", "main")
+		testutil.CloneGitRepo(t, unbornDir, "main")
 		if head, th, _, hasCommit, _, _, uerr := resolveWorkflowLiveGit(ctx, unbornDir, "main", "main", cfg, false); uerr != nil || hasCommit || head != "" || th != "" {
 			t.Fatalf("resolveWorkflowLiveGit(unborn) = (%q,%q,hasCommit=%v,err=%v), want empty/nil", head, th, hasCommit, uerr)
 		}
@@ -1684,7 +1693,7 @@ func TestWorkflowSweepCleanTriageTriggersAndBaseRefValidation(t *testing.T) {
 		// Confirm unborn repo (!hasCommit) still returns empty metadata cleanly with no error.
 		_, _, cfg := initTestRepo(t, "strict", "single-agent")
 		unbornDir := t.TempDir()
-		runGit(t, unbornDir, "init", "-b", "main")
+		testutil.CloneGitRepo(t, unbornDir, "main")
 		if head, th, _, hasCommit, _, _, uerr := resolveWorkflowLiveGit(ctx, unbornDir, "origin/main", "feat/unborn", cfg, false); uerr != nil || hasCommit || head != "" || th != "" {
 			t.Fatalf("resolveWorkflowLiveGit(unborn) = (%q,%q,hasCommit=%v,err=%v), want empty/nil", head, th, hasCommit, uerr)
 		}
@@ -1692,6 +1701,7 @@ func TestWorkflowSweepCleanTriageTriggersAndBaseRefValidation(t *testing.T) {
 }
 
 func TestWorkflowTargetBranchBaseRefTaskAndReceiptHardening(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("ValidateBranchName_rejects_non_branch_refs", func(t *testing.T) {
@@ -1831,6 +1841,7 @@ func TestWorkflowTargetBranchBaseRefTaskAndReceiptHardening(t *testing.T) {
 }
 
 func TestWorkflowCrossBranchBindingAndDeliveryHeadRef(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, home, cfg := initTestRepo(t, "strict", "subagents")
 	cfg.RequireSpecialistSkills = false
@@ -2082,6 +2093,7 @@ func TestWorkflowBaseRefAndSweepMarksFailClosedOnFatalGitError(t *testing.T) {
 }
 
 func TestInitBranchWorkflowNormalizedDefaultBranchAndCancelledCtx(t *testing.T) {
+	t.Parallel()
 	for _, defBranch := range []string{"origin/main", "refs/heads/main", "refs/remotes/origin/main"} {
 		t.Run(strings.NewReplacer("/", "_", "-", "_").Replace(defBranch), func(t *testing.T) {
 			repo, home, cfg := initTestRepo(t, "strict", "subagents")
@@ -2157,6 +2169,7 @@ func TestInitBranchWorkflowNormalizedDefaultBranchAndCancelledCtx(t *testing.T) 
 }
 
 func TestS7AToS4FromS9AndSweepGateOff(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
 	ts := now.Format(time.RFC3339Nano)
 
@@ -2208,6 +2221,7 @@ func TestS7AToS4FromS9AndSweepGateOff(t *testing.T) {
 }
 
 func TestReadBranchWorkflowRejectsMismatchedOrEmptyBasePreResolvedLiveGit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, home, cfg := initTestRepo(t, "strict", "single-agent")
 	now := time.Now().UTC().Add(time.Minute)
@@ -2291,6 +2305,7 @@ func TestReadBranchWorkflowRejectsMismatchedOrEmptyBasePreResolvedLiveGit(t *tes
 }
 
 func TestZeroChangeExitWorkflowProgressionAndMarkWorkflowSweptClean(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	resolveFor := func(home string) config.ResolveOptions { return config.ResolveOptions{HomeDir: home} }
 
@@ -2588,6 +2603,7 @@ func TestZeroChangeExitWorkflowProgressionAndMarkWorkflowSweptClean(t *testing.T
 }
 
 func TestWorkflowS6ToS8UnderSweepGateOffResetsStaleTasksAndBindsClean(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, home, cfg := initTestRepo(t, "strict", "single-agent")
 	cfg.Workflow.SweepGate = "off"
@@ -2654,6 +2670,7 @@ func TestWorkflowS6ToS8UnderSweepGateOffResetsStaleTasksAndBindsClean(t *testing
 }
 
 func TestWorkflowS8BToS6DriftReconciliationAndPersistence(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cfg, err := config.DefaultConfigForProfile("strict")
 	if err != nil {
@@ -2714,6 +2731,7 @@ func TestWorkflowS8BToS6DriftReconciliationAndPersistence(t *testing.T) {
 }
 
 func TestWorkflowS6ToS10UnderSweepGateOff(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	// (1) Live AdvanceBranchWorkflow S6 -> S10 succeeds when sweep_gate=off with non-empty diff and no pending tasks.
@@ -3625,6 +3643,7 @@ func TestReadBranchWorkflowPersistsExemptBoundHeadSHARefresh(t *testing.T) {
 }
 
 func TestAdvanceBranchWorkflowPreResolvedGitReuse(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, home, cfg := initTestRepo(t, "strict", "subagents")
 	cfg.RequireSpecialistSkills = false

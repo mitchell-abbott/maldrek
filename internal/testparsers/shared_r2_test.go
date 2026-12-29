@@ -11,6 +11,7 @@ import (
 )
 
 func TestSharedR2LanguageAdapterSourceHooks(t *testing.T) {
+	t.Parallel()
 	adapter := LanguageAdapter{
 		Name: "probe-lang",
 		MatchesFile: func(path, relPosix string) bool {
@@ -56,6 +57,7 @@ func TestSharedR2LanguageAdapterSourceHooks(t *testing.T) {
 }
 
 func TestSharedR2ScopeNode(t *testing.T) {
+	t.Parallel()
 	var nilScope *ScopeNode
 	if got := nilScope.Path(); got != nil {
 		t.Errorf("nil ScopeNode.Path() = %v, want nil", got)
@@ -106,6 +108,7 @@ func TestSharedR2ScopeNode(t *testing.T) {
 }
 
 func TestSharedR2ScopeNodeJoinedLenAndCache(t *testing.T) {
+	t.Parallel()
 	var nilScope *ScopeNode
 	if got := nilScope.JoinedLen(2); got != 0 {
 		t.Errorf("nil ScopeNode.JoinedLen(2) = %d, want 0", got)
@@ -186,6 +189,7 @@ func TestSharedR2ScopeNodeJoinedLenAndCache(t *testing.T) {
 }
 
 func TestSharedR2TestOutputBudget(t *testing.T) {
+	t.Parallel()
 	b := NewTestOutputBudget()
 	if b.Used != 0 || b.Limit != int(MaxDiscoveredTestBytes) {
 		t.Fatalf("NewTestOutputBudget() = %+v, want Used=0 Limit=%d", b, MaxDiscoveredTestBytes)
@@ -260,6 +264,7 @@ func TestSharedR2TestOutputBudget(t *testing.T) {
 }
 
 func TestSharedR2DelimTable(t *testing.T) {
+	t.Parallel()
 	// 1. Matched (), [], {}, and nested <...> generics with => / -> arrows.
 	src := `fn foo<Map<List<Fn(a) => b>, Vec<int -> str>>>(x[0]) { return bar(1); }`
 	tokens := TokenizeCFamily(src, nil)
@@ -373,6 +378,7 @@ func TestSharedR2DelimTable(t *testing.T) {
 }
 
 func TestSharedR2CFamilyNestedInterpolationCompact(t *testing.T) {
+	t.Parallel()
 	// Compact depth regression proving iterative nesting handles bounded depth without stack overflow.
 	const depth = 64
 	lexerCfg := func(set func(*LexerConfig)) LexerConfig {

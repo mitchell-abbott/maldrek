@@ -8,6 +8,7 @@ import (
 )
 
 func TestWalkRepoBounded(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for rel, content := range map[string]string{
 		"a.go":           "package a",
@@ -85,6 +86,7 @@ func TestWalkRepoBounded(t *testing.T) {
 }
 
 func TestReadBudgetedRegularUTF8(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	okFile := filepath.Join(root, "ok.txt")
 	bigFile := filepath.Join(root, "big.txt")
@@ -130,6 +132,7 @@ func TestReadBudgetedRegularUTF8(t *testing.T) {
 }
 
 func TestDefaultSkipDirsAndNormalizeLineEndings(t *testing.T) {
+	t.Parallel()
 	if !IsDefaultSkipDir("NODE_MODULES") || !IsDefaultSkipDirExact("node_modules") {
 		t.Fatalf("expected node_modules to be in defaultSkipDirs")
 	}
@@ -146,6 +149,7 @@ func TestDefaultSkipDirsAndNormalizeLineEndings(t *testing.T) {
 }
 
 func TestWalkRepoBoundedExactMaxDirDepthBoundary(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	files := map[string]string{
 		"root.go":              "package root",

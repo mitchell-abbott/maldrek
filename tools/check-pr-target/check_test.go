@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -10,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func TestIsNonReleasablePathClassification(t *testing.T) {
@@ -838,16 +837,12 @@ func TestRequireChangelogGateAndRecommendedFields(t *testing.T) {
 	}
 }
 
-func runTestGit(t *testing.T, dir string, args ...string) string {
+func runTestGit(t testing.TB, dir string, args ...string) string {
 	t.Helper()
-	res, err := gitutil.RunGit(context.Background(), dir, args...)
-	if err != nil {
-		t.Fatalf("git %v failed in %s: %v (stderr=%s)", args, dir, err, res.Stderr)
-	}
-	return res.Stdout
+	return testutil.RunGit(t, dir, args...)
 }
 
-func writeTestFile(t *testing.T, repoDir, relPath, content string) {
+func writeTestFile(t testing.TB, repoDir, relPath, content string) {
 	t.Helper()
 	full := filepath.Join(repoDir, filepath.FromSlash(relPath))
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
@@ -858,21 +853,17 @@ func writeTestFile(t *testing.T, repoDir, relPath, content string) {
 	}
 }
 
-func initTempGitRepo(t *testing.T) string {
+func initTempGitRepo(t testing.TB) string {
 	t.Helper()
 	dir := t.TempDir()
-	runTestGit(t, dir, "init", "-b", "main")
-	runTestGit(t, dir, "config", "user.name", "Maldrek Test")
-	runTestGit(t, dir, "config", "user.email", "test@maldrek.local")
-	runTestGit(t, dir, "config", "commit.gpgsign", "false")
-	runTestGit(t, dir, "config", "core.autocrlf", "false")
-
-	writeTestFile(t, dir, "README.md", "# Maldrek\n")
-	writeTestFile(t, dir, "CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n")
-	writeTestFile(t, dir, "internal/cli/moved_helper.go", "package cli\n\n// MovedHelper has enough content for deterministic git rename detection.\nfunc MovedHelper() string {\n\treturn \"maldrek-moved-helper-sentinel-payload\"\n}\n")
-	writeTestFile(t, dir, ".github/workflows/ci.yml", "name: CI\n")
-	runTestGit(t, dir, "add", ".")
-	runTestGit(t, dir, "commit", "-m", "initial commit")
+	testutil.CloneSeededGitRepo(t, dir, "check-pr-target-base", "main", func(t testing.TB, repo string) {
+		writeTestFile(t, repo, "README.md", "# Maldrek\n")
+		writeTestFile(t, repo, "CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n")
+		writeTestFile(t, repo, "internal/cli/moved_helper.go", "package cli\n\n// MovedHelper has enough content for deterministic git rename detection.\nfunc MovedHelper() string {\n\treturn \"maldrek-moved-helper-sentinel-payload\"\n}\n")
+		writeTestFile(t, repo, ".github/workflows/ci.yml", "name: CI\n")
+		runTestGit(t, repo, "add", ".")
+		runTestGit(t, repo, "commit", "-m", "initial commit")
+	})
 	return dir
 }
 

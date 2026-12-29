@@ -34,6 +34,7 @@ func cfAssertSliceEqual(t *testing.T, got, want []string) {
 }
 
 func TestCFamilyFileMatchers(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 
 	// Python
@@ -137,6 +138,7 @@ func TestCFamilyFileMatchers(t *testing.T) {
 }
 
 func TestPythonDiscoveryTopLevelAsyncClassesUnittestAndOptOut(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 
 	pyFile := cfWriteFile(t, tmp, "test_sample.py", ""+
@@ -275,6 +277,7 @@ def test_decorated(x):
 }
 
 func TestPythonDocReaderScanning(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 
 	behaviorFile := cfWriteFile(t, tmp, "tests/test_behavior.py", ""+
@@ -416,6 +419,7 @@ func TestPythonDocReaderScanning(t *testing.T) {
 }
 
 func TestPythonParserOnRealRepoTestsDir(t *testing.T) {
+	t.Parallel()
 	testsDir := filepath.Join("..", "..", "tests")
 	entries, err := os.ReadDir(testsDir)
 	if err != nil {
@@ -455,6 +459,7 @@ func TestPythonParserOnRealRepoTestsDir(t *testing.T) {
 }
 
 func TestJSTSDiscoveryLiteralsModifiersGenericsAndTemplates(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 
 	tsxFile := cfWriteFile(t, tmp, "widget.test.tsx", ""+
@@ -582,6 +587,7 @@ func TestJSTSDiscoveryLiteralsModifiersGenericsAndTemplates(t *testing.T) {
 }
 
 func TestGoDiscovery(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	goFile := cfWriteFile(t, tmp, "ledger_test.go", ""+
 		"package ledger\n\n"+
@@ -634,6 +640,7 @@ func TestGoDiscovery(t *testing.T) {
 }
 
 func TestRustDiscovery(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	rsFile := cfWriteFile(t, tmp, "engine.rs", ""+
 		"/* outer comment /* nested #[test] fn hidden_nested() {} */ still comment\n"+
@@ -700,6 +707,7 @@ func TestRustDiscovery(t *testing.T) {
 }
 
 func TestJavaDiscovery(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	javaFile := cfWriteFile(t, tmp, "OrderTest.java", ""+
 		"package com.example;\n\n"+
@@ -756,6 +764,7 @@ func TestJavaDiscovery(t *testing.T) {
 }
 
 func TestKotlinDiscovery(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	ktFile := cfWriteFile(t, tmp, "CalcSpec.kt", ""+
 		"package demo\n\n"+
@@ -805,6 +814,7 @@ func TestKotlinDiscovery(t *testing.T) {
 }
 
 func TestCSharpDiscovery(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	csFile := cfWriteFile(t, tmp, "BillingTests.cs", ""+
 		"namespace Demo.Tests;\n\n"+
@@ -908,6 +918,7 @@ func TestCSharpDiscovery(t *testing.T) {
 }
 
 func TestSwiftDiscoveryAndLinearPerformance(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	swiftFile := cfWriteFile(t, tmp, "AccountTests.swift", ""+
 		"import XCTest\n"+
@@ -1059,6 +1070,7 @@ func TestSwiftDiscoveryAndLinearPerformance(t *testing.T) {
 }
 
 func TestPHPDiscoveryPHPUnitAndPest(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	phpunitFile := cfWriteFile(t, tmp, "CartTest.php", ""+
 		"<?php\n"+
@@ -1144,6 +1156,7 @@ func TestPHPDiscoveryPHPUnitAndPest(t *testing.T) {
 }
 
 func TestCFamilyParsersRejectInvalidUTF8AndOversizedFiles(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 
 	// Invalid UTF-8 rejected across parsers

@@ -10,6 +10,7 @@ import (
 )
 
 func TestEvaluateStopHookActiveFreezeStateless(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "feat/m1-3-freeze-latch")
 	home := t.TempDir()
@@ -61,6 +62,7 @@ func TestEvaluateStopHookActiveFreezeStateless(t *testing.T) {
 }
 
 func TestFormatCursorGuardOutputPreToolUseAdditionalContext(t *testing.T) {
+	t.Parallel()
 	wire, stderr, code, err := formatCursorGuardOutput(GuardDecision{
 		Event:             GuardEventPreToolUse,
 		Decision:          GuardDecisionAllow,
@@ -76,6 +78,7 @@ func TestFormatCursorGuardOutputPreToolUseAdditionalContext(t *testing.T) {
 }
 
 func TestEvaluateWorkflowStateS6CodingBlockedAndS5StageAllowed(t *testing.T) {
+	t.Parallel()
 	repo := initWorkflowGitRepo(t, "feat/m1-5-s5-s6")
 	home := t.TempDir()
 	env := map[string]string{"HOME": home}
@@ -115,6 +118,7 @@ func TestEvaluateWorkflowStateS6CodingBlockedAndS5StageAllowed(t *testing.T) {
 }
 
 func TestCheckWorkflowDeliveryGateSweepGateModesAndHelpers(t *testing.T) {
+	t.Parallel()
 	repo := initWorkflowGitRepo(t, "feat/m1-7-delivery")
 	home := t.TempDir()
 	env := map[string]string{"HOME": home}
@@ -192,6 +196,7 @@ func TestCheckWorkflowDeliveryGateSweepGateModesAndHelpers(t *testing.T) {
 }
 
 func TestEvaluateStopHookSubagentEarlyAllowUnderActiveFreeze(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "feat/r1-k21-subagent-stop")
 	home := t.TempDir()
@@ -295,6 +300,7 @@ func TestEvaluateStopHookSubagentEarlyAllowUnderActiveFreeze(t *testing.T) {
 }
 
 func TestEvaluateStopHookAntigravityUnsetLeadIDAllowsUnderFreeze(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := initWorkflowGitRepo(t, "feat/r2-k2-unset-lead")
 	home := t.TempDir()

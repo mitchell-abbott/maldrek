@@ -3,6 +3,7 @@ package version
 import "testing"
 
 func TestFormatted(t *testing.T) {
+	t.Parallel()
 	orig := Version
 	t.Cleanup(func() { Version = orig })
 

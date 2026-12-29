@@ -769,6 +769,7 @@ func TestDetectGlobalHarnessesDisambiguatesGeminiAndWindsurfDualRoots(t *testing
 }
 
 func TestResolveSpecPathsPlatformNormalization(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	localAppData := filepath.Join(home, "AppData", "Roaming")
 	if runtime.GOOS == "windows" {
