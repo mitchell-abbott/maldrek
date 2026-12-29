@@ -552,7 +552,7 @@ func resolveFindingsContext(
 		return nil, err
 	}
 
-	resolved, err := config.ResolveWithSources(ctx, root, config.LoadOptions{HomeDir: homeDir})
+	resolved, err := config.ResolveWithSources(ctx, root, config.LoadOptions{HomeDir: homeDir, SkipGitContext: true})
 	if err != nil {
 		return nil, err
 	}

@@ -3209,3 +3209,190 @@ func TestLintNitsFindingsHygieneModeSovereignty(t *testing.T) {
 		t.Fatalf("light+enforce LintNits = (%+v, %v), want OK=false missing_table", resEnf, err)
 	}
 }
+
+func TestDetectCurrentGitBranchPureFSFastPaths(t *testing.T) {
+	ctx := context.Background()
+
+	// Cancelled ctx returns "" immediately.
+	cancelledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if got := DetectCurrentGitBranch(cancelledCtx, t.TempDir()); got != "" {
+		t.Fatalf("cancelled ctx DetectCurrentGitBranch = %q, want empty", got)
+	}
+
+	// Empty PATH proves pure-FS fast paths execute zero git subprocesses.
+	t.Run("normal_and_detached_and_unborn_and_nongit_empty_path", func(t *testing.T) {
+		t.Setenv("GIT_DIR", "")
+		t.Setenv("GIT_WORK_TREE", "")
+		t.Setenv("GIT_CEILING_DIRECTORIES", "")
+		t.Setenv("PATH", "")
+
+		// Non-git directory returns "".
+		nonGit := t.TempDir()
+		if got := DetectCurrentGitBranch(ctx, nonGit); got != "" {
+			t.Fatalf("non-git DetectCurrentGitBranch = %q, want empty", got)
+		}
+
+		// Normal branch HEAD.
+		repo := t.TempDir()
+		gitDir := filepath.Join(repo, ".git")
+		if err := os.MkdirAll(gitDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/feat/pure-fs\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := DetectCurrentGitBranch(ctx, repo); got != "feat/pure-fs" {
+			t.Fatalf("normal HEAD = %q, want feat/pure-fs", got)
+		}
+
+		// Unborn branch HEAD (no refs exist yet).
+		unborn := t.TempDir()
+		unbornGit := filepath.Join(unborn, ".git")
+		if err := os.MkdirAll(unbornGit, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(unbornGit, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := DetectCurrentGitBranch(ctx, unborn); got != "main" {
+			t.Fatalf("unborn HEAD = %q, want main", got)
+		}
+
+		// Linked worktree via .git file gitdir pointer.
+		wt := t.TempDir()
+		wtTarget := filepath.Join(t.TempDir(), "worktree-gitdir")
+		if err := os.MkdirAll(wtTarget, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(wtTarget, "HEAD"), []byte("ref: refs/heads/wt/branch\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+wtTarget+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := DetectCurrentGitBranch(ctx, wt); got != "wt/branch" {
+			t.Fatalf("worktree HEAD = %q, want wt/branch", got)
+		}
+
+		// Detached 40-hex OID returns "".
+		det40 := t.TempDir()
+		det40Git := filepath.Join(det40, ".git")
+		if err := os.MkdirAll(det40Git, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(det40Git, "HEAD"), []byte(strings.Repeat("a", 40)+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := DetectCurrentGitBranch(ctx, det40); got != "" {
+			t.Fatalf("detached 40-hex HEAD = %q, want empty", got)
+		}
+
+		// Detached 64-hex OID returns "".
+		det64 := t.TempDir()
+		det64Git := filepath.Join(det64, ".git")
+		if err := os.MkdirAll(det64Git, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(det64Git, "HEAD"), []byte(strings.Repeat("b", 64)+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := DetectCurrentGitBranch(ctx, det64); got != "" {
+			t.Fatalf("detached 64-hex HEAD = %q, want empty", got)
+		}
+
+		// Reftable stub refs/heads/.invalid falls back to git (which fails with empty PATH -> "").
+		invalid := t.TempDir()
+		invalidGit := filepath.Join(invalid, ".git")
+		if err := os.MkdirAll(invalidGit, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(invalidGit, "HEAD"), []byte("ref: refs/heads/.invalid\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := DetectCurrentGitBranch(ctx, invalid); got != "" {
+			t.Fatalf("reftable stub HEAD with empty PATH = %q, want empty", got)
+		}
+	})
+
+	// With real PATH, GIT_DIR bypasses pure-FS and uses git.
+	t.Run("git_dir_env_fallback", func(t *testing.T) {
+		repo := t.TempDir()
+		run := func(args ...string) {
+			cmd := exec.Command("git", args...)
+			cmd.Dir = repo
+			cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+			}
+		}
+		run("init", "-b", "env-branch")
+		otherDir := t.TempDir()
+		t.Setenv("GIT_DIR", filepath.Join(repo, ".git"))
+		if got := DetectCurrentGitBranch(ctx, otherDir); got != "env-branch" {
+			t.Fatalf("GIT_DIR fallback DetectCurrentGitBranch = %q, want env-branch", got)
+		}
+	})
+}
+
+func TestNitsGlobalModeSkipGitContextEmptyPATH(t *testing.T) {
+	ctx := context.Background()
+	home := t.TempDir()
+	repo := t.TempDir()
+	gitDir := filepath.Join(repo, ".git")
+	if err := os.MkdirAll(gitDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/feat/global\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("GIT_DIR", "")
+	t.Setenv("GIT_WORK_TREE", "")
+	t.Setenv("GIT_CEILING_DIRECTORIES", "")
+	t.Setenv("PATH", "")
+
+	// AddNit in Global chat mode succeeds with empty PATH (zero git spawns).
+	addRes, err := AddNit(ctx, repo, AddNitOptions{
+		Category: "style",
+		Location: "foo.go:1",
+		Note:     "test nit",
+		HomeDir:  home,
+	})
+	if err != nil {
+		t.Fatalf("AddNit global mode with empty PATH failed: %v", err)
+	}
+	if addRes.Mode != config.ModeGlobal || addRes.StateMode != "chat" {
+		t.Fatalf("AddNit got mode=%q state=%q, want global/chat", addRes.Mode, addRes.StateMode)
+	}
+
+	// ListNits in Global chat mode succeeds with empty PATH.
+	listRes, err := ListNits(ctx, repo, ListNitsOptions{HomeDir: home})
+	if err != nil {
+		t.Fatalf("ListNits global mode with empty PATH failed: %v", err)
+	}
+	if listRes.Mode != config.ModeGlobal {
+		t.Fatalf("ListNits got mode=%q, want global", listRes.Mode)
+	}
+
+	// LintNits in Global chat mode succeeds with empty PATH.
+	lintRes, err := LintNits(ctx, repo, LintOptions{HomeDir: home})
+	if err != nil {
+		t.Fatalf("LintNits global mode with empty PATH failed: %v", err)
+	}
+	if lintRes.Mode != config.ModeGlobal || !lintRes.Skipped {
+		t.Fatalf("LintNits got mode=%q skipped=%v, want global/true", lintRes.Mode, lintRes.Skipped)
+	}
+
+	// ResolveNit in Global chat mode returns the expected chat-mode error (not a git error).
+	_, resErr := ResolveNit(ctx, repo, ResolveOptions{ID: "abc123", HomeDir: home})
+	if resErr == nil || !strings.Contains(resErr.Error(), "state_mode = 'chat'") {
+		t.Fatalf("ResolveNit global chat error = %v, want state_mode = 'chat' message", resErr)
+	}
+
+	// ArchiveNits in Global chat mode returns the expected chat-mode error (not a git error).
+	_, archErr := ArchiveNits(ctx, repo, ArchiveOptions{HomeDir: home})
+	if archErr == nil || !strings.Contains(archErr.Error(), "state_mode = 'chat'") {
+		t.Fatalf("ArchiveNits global chat error = %v, want state_mode = 'chat' message", archErr)
+	}
+}

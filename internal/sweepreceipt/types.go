@@ -321,12 +321,14 @@ func (r StampResult) MarshalJSON() ([]byte, error) {
 // sweepprep and delivery so hash computation and receipt verification skip
 // redundant git rev-parse, merge-base, and core.ignorecase subprocesses.
 type PreResolvedGit struct {
-	GitToplevel     string
-	RepoSubpath     string
-	BaseRef         string
-	DiffBase        string
-	HeadSHA         string
-	CaseInsensitive bool
+	GitToplevel       string
+	RepoSubpath       string
+	BaseRef           string
+	DiffBase          string
+	HeadSHA           string
+	CaseInsensitive   bool
+	NonExemptTreeHash string `json:"-"`
+	ZeroChangeExit    bool   `json:"-"`
 }
 
 // VerifyOptions configures VerifyReceipt and VerifyPreCommitFixVerify.

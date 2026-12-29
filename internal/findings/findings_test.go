@@ -4317,3 +4317,153 @@ func TestCommitModeFindingsMonorepoSubpathInvalidRefTreeAndOversize(t *testing.T
 	}
 	_ = home
 }
+
+func TestCheckFindingsHygienePreResolvedGitFastPath(t *testing.T) {
+	ctx := context.Background()
+	home := t.TempDir()
+
+	// 1. Non-git directory returns clean with zero git spawns.
+	t.Run("nongit_empty_path", func(t *testing.T) {
+		t.Setenv("GIT_DIR", "")
+		t.Setenv("GIT_WORK_TREE", "")
+		t.Setenv("GIT_CEILING_DIRECTORIES", "")
+		t.Setenv("PATH", "")
+
+		repo := t.TempDir()
+		cfg, err := config.DefaultConfigForProfile("standard")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Mode = config.ModeProject
+		cfg.Docs.Findings = "docs/findings.md"
+		cfg.Git.DefaultBranch = "main"
+
+		rep, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{
+			BaseRef: "main",
+			Config:  cfg,
+			HomeDir: home,
+		})
+		if err != nil || !rep.OK {
+			t.Fatalf("non-git CheckFindingsHygiene = (%+v, %v), want OK=true", rep, err)
+		}
+	})
+
+	// 2. Clean untouched skip vs dirty/touched/unknown fallback.
+	repo := t.TempDir()
+	ledger := "# Findings\n\n## Active Branch\n\n| ID | Triage | Bar | Status | Summary |\n| --- | --- | --- | --- | --- |\n| — | — | — | — | — |\n\n## Dropped Findings\n\n| ID | Status | Reason |\n| --- | --- | --- |\n| D-1 | Dropped | out of bar |\n"
+	if err := os.MkdirAll(filepath.Join(repo, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "docs", "findings.md"), []byte(ledger), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	initGitRepo(t, repo, "feat/pre")
+
+	// Commit removal of D-1 on feat/pre so a real git check would flag D-1 as deleted.
+	removedLedger := "# Findings\n\n## Active Branch\n\n| ID | Triage | Bar | Status | Summary |\n| --- | --- | --- | --- | --- |\n| — | — | — | — | — |\n\n## Dropped Findings\n\n| ID | Status | Reason |\n| --- | --- | --- |\n| — | — | — |\n"
+	if err := os.WriteFile(filepath.Join(repo, "docs", "findings.md"), []byte(removedLedger), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit := func(args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+	runGit("add", "docs/findings.md")
+	runGit("commit", "-m", "drop row D-1")
+
+	cfg, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Mode = config.ModeProject
+	cfg.Docs.Findings = "docs/findings.md"
+	cfg.Git.DefaultBranch = "main"
+
+	// Invalid BaseRef still fails closed even when PreResolvedGit says clean+untouched.
+	_, err = CheckFindingsHygiene(ctx, repo, HygieneOptions{
+		BaseRef: "bad ref!",
+		Config:  cfg,
+		HomeDir: home,
+		PreResolvedGit: &PreResolvedGit{
+			GitToplevel:       repo,
+			Branch:            "feat/pre",
+			TreeClean:         true,
+			ChangedPathsKnown: true,
+			ChangedPaths:      []string{"other.go"},
+		},
+	})
+	if err == nil {
+		t.Fatalf("expected invalid BaseRef to fail closed before PreResolvedGit fast path")
+	}
+
+	// Clean + ChangedPathsKnown=true + ledger absent -> skips deleted-dropped check (OK=true).
+	repSkip, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{
+		BaseRef: "main",
+		Config:  cfg,
+		HomeDir: home,
+		PreResolvedGit: &PreResolvedGit{
+			GitToplevel:       repo,
+			Branch:            "feat/pre",
+			TreeClean:         true,
+			ChangedPathsKnown: true,
+			ChangedPaths:      []string{"other.go"},
+		},
+	})
+	if err != nil || !repSkip.OK {
+		t.Fatalf("clean untouched fast path = (%+v, %v), want OK=true", repSkip, err)
+	}
+
+	// Clean + ChangedPathsKnown=true + ledger present (case-insensitive) -> runs check and catches D-1.
+	repHit, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{
+		BaseRef: "main",
+		Config:  cfg,
+		HomeDir: home,
+		PreResolvedGit: &PreResolvedGit{
+			GitToplevel:       repo,
+			Branch:            "feat/pre",
+			TreeClean:         true,
+			ChangedPathsKnown: true,
+			ChangedPaths:      []string{"DOCS/FINDINGS.MD"},
+			CaseInsensitive:   true,
+		},
+	})
+	if err != nil || repHit.OK || len(repHit.DeletedDroppedIDs) != 1 || repHit.DeletedDroppedIDs[0] != "D-1" {
+		t.Fatalf("touched case-insensitive = (%+v, %v), want deleted D-1", repHit, err)
+	}
+
+	// Dirty tree or ChangedPathsKnown=false falls back to git and catches D-1.
+	repDirty, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{
+		BaseRef: "main",
+		Config:  cfg,
+		HomeDir: home,
+		PreResolvedGit: &PreResolvedGit{
+			GitToplevel:       repo,
+			Branch:            "feat/pre",
+			TreeClean:         false,
+			ChangedPathsKnown: true,
+			ChangedPaths:      []string{"other.go"},
+		},
+	})
+	if err != nil || repDirty.OK || len(repDirty.DeletedDroppedIDs) != 1 {
+		t.Fatalf("dirty fallback = (%+v, %v), want deleted D-1", repDirty, err)
+	}
+
+	repUnknown, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{
+		BaseRef: "main",
+		Config:  cfg,
+		HomeDir: home,
+		PreResolvedGit: &PreResolvedGit{
+			GitToplevel:       repo,
+			Branch:            "feat/pre",
+			TreeClean:         true,
+			ChangedPathsKnown: false,
+		},
+	})
+	if err != nil || repUnknown.OK || len(repUnknown.DeletedDroppedIDs) != 1 {
+		t.Fatalf("ChangedPathsKnown=false fallback = (%+v, %v), want deleted D-1", repUnknown, err)
+	}
+}

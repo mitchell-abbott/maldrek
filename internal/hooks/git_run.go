@@ -197,12 +197,29 @@ func bareBranchNameFromRef(ref string, caseInsensitive bool) string {
 }
 
 func validateExplicitBaseBranch(ctx context.Context, gitTop, explicitBase string, caseInsensitive bool) (string, error) {
+	return validateExplicitBaseBranchInternal(ctx, gitTop, explicitBase, caseInsensitive, "", nil, false)
+}
+
+func validateExplicitBaseBranchWithBranch(ctx context.Context, gitTop, explicitBase string, caseInsensitive bool, curBranch string, cbErr error) (string, error) {
+	return validateExplicitBaseBranchInternal(ctx, gitTop, explicitBase, caseInsensitive, curBranch, cbErr, true)
+}
+
+func validateExplicitBaseBranchInternal(ctx context.Context, gitTop, explicitBase string, caseInsensitive bool, curBranch string, cbErr error, branchResolved bool) (string, error) {
 	symRes, symErr := gitutil.RunGit(ctx, gitTop, "rev-parse", "--symbolic-full-name", "--verify", "--quiet", explicitBase)
 	symFull := strings.TrimSpace(symRes.Stdout)
 	if symErr != nil || symFull == "" {
 		return "", newHooksError("unable to resolve base ref %q to a branch ref", prescreens.RedactSecretsInText(explicitBase))
 	}
-	if !strings.HasPrefix(symFull, "refs/heads/") && !strings.HasPrefix(symFull, "refs/remotes/") {
+	var normBranch string
+	var isRemote bool
+	if b, ok := strings.CutPrefix(symFull, "refs/heads/"); ok {
+		normBranch = b
+	} else if rem, ok := strings.CutPrefix(symFull, "refs/remotes/"); ok {
+		isRemote = true
+		if _, b, hasSlash := strings.Cut(rem, "/"); hasSlash {
+			normBranch = b
+		}
+	} else {
 		return "", newHooksError(
 			"base ref %q resolved to non-branch ref %q (expected refs/heads/* or refs/remotes/*)",
 			prescreens.RedactSecretsInText(explicitBase),
@@ -217,11 +234,12 @@ func validateExplicitBaseBranch(ctx context.Context, gitTop, explicitBase string
 			gitutil.FormatGitErrDetail(commitErr, commitRes.Stderr),
 		)
 	}
-	normBranch, normErr := gitutil.NormalizeBaseBranchName(ctx, gitTop, explicitBase)
-	if normErr != nil || normBranch == "" || strings.EqualFold(normBranch, "HEAD") {
+	if normBranch == "" || strings.EqualFold(normBranch, "HEAD") || gitutil.ValidateGitRef(normBranch) != nil || (isRemote && strings.HasPrefix(normBranch, "-")) {
 		return "", newHooksError("unable to normalize base branch ref %q", prescreens.RedactSecretsInText(explicitBase))
 	}
-	curBranch, cbErr := currentBranchOrUnborn(ctx, gitTop)
+	if !branchResolved {
+		curBranch, cbErr = currentBranchOrUnborn(ctx, gitTop)
+	}
 	if cbErr != nil {
 		return "", wrapHooksError(cbErr, "unable to resolve current branch: %s", prescreens.SanitizeSubprocessErrorText(cbErr.Error()))
 	}
@@ -373,6 +391,11 @@ func runCheckBarHookCheck(
 	allowProtected bool,
 	stagedOnly bool,
 	skipFindingsHygiene bool,
+	skipSecretScan bool,
+	resolvedGit *checkbar.ResolvedGitInput,
+	stagedNameStatusZ *string,
+	stagedDiffText *string,
+	currentBranch string,
 	homeDir string,
 ) checks.CheckResult {
 	if !hasHead {
@@ -391,7 +414,12 @@ func runCheckBarHookCheck(
 	}
 
 	var basePtr *string
-	if diffBase != "" && gitutil.ValidateGitRef(diffBase) == nil {
+	if resolvedGit != nil {
+		b := diffBase
+		if b != "" {
+			basePtr = &b
+		}
+	} else if diffBase != "" && gitutil.ValidateGitRef(diffBase) == nil {
 		res, err := gitutil.RunGit(ctx, gitTop, "rev-parse", "--verify", "--quiet", diffBase+"^{commit}")
 		if err == nil {
 			b := diffBase
@@ -415,10 +443,15 @@ func runCheckBarHookCheck(
 		StagedOnly:             stagedOnly,
 		IncludePrescreens:      checkbar.Bool(true),
 		SkipAdvisoryPrescreens: true,
+		SkipSecretScan:         skipSecretScan,
 		SkipDocReaders:         true,
 		SkipFindingsHygiene:    skipFindingsHygiene,
 		HomeDir:                homeDir,
 		Config:                 cfg,
+		ResolvedGit:            resolvedGit,
+		StagedDiffText:         stagedDiffText,
+		StagedNameStatusZ:      stagedNameStatusZ,
+		CurrentBranch:          currentBranch,
 	})
 	if err != nil {
 		return checks.CheckResult{
@@ -535,7 +568,7 @@ func summarizeHookChecks(hookName string, list []checks.CheckResult) (blocked bo
 	return false, fmt.Sprintf("%s passed (%d checks)", hookName, len(list))
 }
 
-func checkPreCommitDefaultBranch(ctx context.Context, gitTop, effectiveBase string, caseInsensitive, allowDefaultBranch, isInitialRepoCommit bool) checks.CheckResult {
+func checkPreCommitDefaultBranch(effectiveBase string, caseInsensitive, allowDefaultBranch, isInitialRepoCommit bool, branch string, cbErr error) checks.CheckResult {
 	if isInitialRepoCommit {
 		return checks.CheckResult{
 			Name:   "default_branch",
@@ -543,7 +576,6 @@ func checkPreCommitDefaultBranch(ctx context.Context, gitTop, effectiveBase stri
 			Detail: "initial commit on unborn HEAD",
 		}
 	}
-	branch, cbErr := currentBranchOrUnborn(ctx, gitTop)
 	if cbErr != nil {
 		return checks.CheckResult{
 			Name:   "default_branch",
@@ -669,7 +701,7 @@ func checkPreCommitProtectedFiles(
 	}
 }
 
-func checkPreCommitSecretScan(ctx context.Context, gitTop, repoSubpath string, caseInsensitive bool) checks.CheckResult {
+func checkPreCommitSecretScan(ctx context.Context, gitTop, repoSubpath string, caseInsensitive bool) (checks.CheckResult, string, bool) {
 	diffRes, diffErr := gitutil.RunGit(
 		ctx, gitTop,
 		"-c", "core.quotepath=false",
@@ -681,7 +713,7 @@ func checkPreCommitSecretScan(ctx context.Context, gitTop, repoSubpath string, c
 			Name:   "secret_scan",
 			Status: checks.StatusFail,
 			Detail: fmt.Sprintf("unable to inspect staged diff for secrets: %s", gitutil.FormatGitErrDetail(diffErr, diffRes.Stderr)),
-		}
+		}, "", false
 	}
 	findings := prescreens.ScanDiffSecretsWithOptions(diffRes.Stdout, "", nil, false)
 	if len(findings) == 0 {
@@ -689,7 +721,7 @@ func checkPreCommitSecretScan(ctx context.Context, gitTop, repoSubpath string, c
 			Name:   "secret_scan",
 			Status: checks.StatusPass,
 			Detail: "no secrets detected in staged diff",
-		}
+		}, diffRes.Stdout, true
 	}
 	parts := make([]string, 0, len(findings))
 	for _, f := range findings {
@@ -709,7 +741,7 @@ func checkPreCommitSecretScan(ctx context.Context, gitTop, repoSubpath string, c
 		Name:   "secret_scan",
 		Status: checks.StatusFail,
 		Detail: fmt.Sprintf("secret(s) detected in staged diff: %s", strings.Join(parts, ", ")),
-	}
+	}, diffRes.Stdout, true
 }
 
 func checkPreCommitRepoSync(
@@ -836,40 +868,45 @@ func headReceiptHasFindingsOrTally(
 	preGit *sweepreceipt.PreResolvedGit,
 	cfg *config.Config,
 	opts GitHookOptions,
-) (bool, error) {
-	vRes, err := sweepreceipt.VerifyReceipt(ctx, resolvedRepo, sweepreceipt.VerifyOptions{
-		BaseRef:        diffBase,
-		TargetBranch:   targetBranch,
-		HomeDir:        opts.HomeDir,
-		Config:         cfg,
-		Env:            opts.Env,
-		Platform:       opts.Platform,
-		PreResolvedGit: preGit,
-	})
-	if err != nil {
-		return false, err
+) (hasFindings bool, treeHash string, zeroChange bool, err error) {
+	if strings.TrimSpace(diffBase) != "" {
+		if verr := sweepreceipt.ValidateWorkflowBaseRef(diffBase, targetBranch, opts.Platform); verr != nil {
+			return false, "", false, verr
+		}
 	}
-	if vRes == nil || vRes.ZeroChangeExit || strings.TrimSpace(vRes.NonExemptTreeHash) == "" {
-		return false, nil
+	var hashErr error
+	if preGit != nil {
+		treeHash, zeroChange, hashErr = sweepreceipt.ComputeNonExemptTreeHashWithGit(ctx, resolvedRepo, preGit, cfg)
+	} else {
+		treeHash, zeroChange, hashErr = sweepreceipt.ComputeNonExemptTreeHash(ctx, resolvedRepo, diffBase, "", cfg)
+	}
+	if hashErr != nil {
+		return false, "", false, hashErr
+	}
+	if zeroChange || strings.TrimSpace(treeHash) == "" {
+		return false, treeHash, zeroChange, nil
 	}
 	resolveOpts := config.ResolveOptions{
 		HomeDir:  opts.HomeDir,
 		Env:      opts.Env,
 		Platform: opts.Platform,
 	}
-	rec, found, rerr := sweepreceipt.ReadReceipt(resolvedRepo, cfg.Mode, vRes.NonExemptTreeHash, resolveOpts)
+	rec, found, rerr := sweepreceipt.ReadReceipt(resolvedRepo, cfg.Mode, treeHash, resolveOpts)
 	if rerr != nil {
-		return false, rerr
+		return false, treeHash, zeroChange, rerr
 	}
 	if !found || rec == nil {
-		return false, nil
+		return false, treeHash, zeroChange, nil
+	}
+	if _, spawnErr := sweepreceipt.LoadObservedSpawns(resolvedRepo, cfg.Mode, resolveOpts); spawnErr != nil {
+		return false, treeHash, zeroChange, spawnErr
 	}
 	for _, st := range rec.Stamps {
 		if st.Findings != 0 || hasNonZeroSeverityTallyForHook(st.SeverityTally) {
-			return true, nil
+			return true, treeHash, zeroChange, nil
 		}
 	}
-	return false, nil
+	return false, treeHash, zeroChange, nil
 }
 
 func checkPreCommitFixVerifyReceipt(
@@ -878,6 +915,28 @@ func checkPreCommitFixVerifyReceipt(
 	stagedAll []string,
 	stagedErr error,
 	explicitBaseSet, caseInsensitive, hasHead, isInitialRepoCommit bool,
+	cfg *config.Config,
+	opts GitHookOptions,
+) *checks.CheckResult {
+	return checkPreCommitFixVerifyReceiptWithPreResolved(
+		ctx, resolvedRepo, gitTop, repoSubpath, diffBase, headSHA,
+		stagedAll, stagedErr, explicitBaseSet, caseInsensitive, hasHead, isInitialRepoCommit,
+		nil, false, "", nil, false,
+		cfg, opts,
+	)
+}
+
+func checkPreCommitFixVerifyReceiptWithPreResolved(
+	ctx context.Context,
+	resolvedRepo, gitTop, repoSubpath, diffBase, headSHA string,
+	stagedAll []string,
+	stagedErr error,
+	explicitBaseSet, caseInsensitive, hasHead, isInitialRepoCommit bool,
+	preGit *sweepreceipt.PreResolvedGit,
+	preGitResolved bool,
+	curBranch string,
+	curErr error,
+	branchResolved bool,
 	cfg *config.Config,
 	opts GitHookOptions,
 ) *checks.CheckResult {
@@ -905,7 +964,9 @@ func checkPreCommitFixVerifyReceipt(
 		}
 		return &checks.CheckResult{Name: "fix_verify_receipt", Status: checks.StatusWarn, Detail: detail + " (advisory under workflow.fix_verify_mode=advisory; set MALDREK_REQUIRE_FIX_VERIFY=1 to fail closed)"}
 	}
-	curBranch, curErr := currentBranchOrUnborn(ctx, gitTop)
+	if !branchResolved {
+		curBranch, curErr = currentBranchOrUnborn(ctx, gitTop)
+	}
 	if curErr != nil && (ctx.Err() != nil || errors.Is(curErr, exec.ErrNotFound) || errors.Is(curErr, gitutil.ErrOutputTooLarge)) {
 		detail := fmt.Sprintf("unable to determine current branch for pre-commit fix-verify: %s", prescreens.RedactSecretsInText(curErr.Error()))
 		if ctx.Err() != nil {
@@ -921,8 +982,10 @@ func checkPreCommitFixVerifyReceipt(
 			return nil
 		}
 	}
-	preGit := buildPreCommitPreResolvedGit(ctx, gitTop, repoSubpath, diffBase, headSHA, caseInsensitive)
-	hasFindings, headErr := headReceiptHasFindingsOrTally(ctx, resolvedRepo, diffBase, curBranch, preGit, cfg, opts)
+	if !preGitResolved {
+		preGit = buildPreCommitPreResolvedGit(ctx, gitTop, repoSubpath, diffBase, headSHA, caseInsensitive)
+	}
+	hasFindings, treeHash, zeroChange, headErr := headReceiptHasFindingsOrTally(ctx, resolvedRepo, diffBase, curBranch, preGit, cfg, opts)
 	wfRequiresFixVerify := false
 	if headErr == nil && !hasFindings && cfg.EffectiveWorkflow().StateMachine != "off" && curBranch != "" {
 		wfState, wfFound, wfErr := readWorkflowStatePureFS(resolvedRepo, curBranch, cfg, GuardOptions{
@@ -955,6 +1018,12 @@ func checkPreCommitFixVerifyReceipt(
 			Status: checks.StatusWarn,
 			Detail: detail + " (advisory under workflow.fix_verify_mode=advisory; set MALDREK_REQUIRE_FIX_VERIFY=1 to fail closed)",
 		}
+	}
+	if preGit != nil && strings.TrimSpace(treeHash) != "" {
+		preCopy := *preGit
+		preCopy.NonExemptTreeHash = treeHash
+		preCopy.ZeroChangeExit = zeroChange
+		preGit = &preCopy
 	}
 	verified, detail, err := sweepreceipt.VerifyPreCommitFixVerify(ctx, resolvedRepo, sweepreceipt.VerifyOptions{
 		BaseRef:        diffBase,
@@ -995,6 +1064,8 @@ func runPreCommitHook(
 	defaultBranch, diffBase string,
 	explicitBaseSet, caseInsensitive, hasHead, isInitialRepoCommit bool,
 	headSHA string,
+	curBranch string,
+	curBranchErr error,
 	opts GitHookOptions,
 ) []checks.CheckResult {
 	allowDefaultBranch := lookupEnv(opts.Env, "MALDREK_ALLOW_DEFAULT_BRANCH") == "1"
@@ -1010,18 +1081,50 @@ func runPreCommitHook(
 	)
 	stagedACMR, stagedAll := parseStagedNameStatusZ(stagedRes.Stdout)
 
-	results := make([]checks.CheckResult, 0, 8)
-	results = append(results, checkPreCommitDefaultBranch(ctx, gitTop, defaultBranch, caseInsensitive, allowDefaultBranch, isInitialRepoCommit))
+	var preGit *sweepreceipt.PreResolvedGit
+	var barResolvedGit *checkbar.ResolvedGitInput
+	if hasHead && !isInitialRepoCommit {
+		preGit = buildPreCommitPreResolvedGit(ctx, gitTop, repoSubpath, diffBase, headSHA, caseInsensitive)
+		if preGit != nil {
+			barResolvedGit = &checkbar.ResolvedGitInput{
+				GitToplevel:        preGit.GitToplevel,
+				RepoSubpath:        preGit.RepoSubpath,
+				EffectiveBase:      preGit.BaseRef,
+				DiffBase:           preGit.DiffBase,
+				HeadSHA:            preGit.HeadSHA,
+				CaseInsensitive:    preGit.CaseInsensitive,
+				LazyCommittedDiff:  true,
+				HasWorktreeChanges: true,
+			}
+		}
+	}
+
+	var stagedNameStatusZPtr *string
+	if stagedErr == nil {
+		stagedNameStatusZPtr = &stagedRes.Stdout
+	}
+	secretRes, stagedDiffText, stagedDiffOK := checkPreCommitSecretScan(ctx, gitTop, repoSubpath, caseInsensitive)
+	var stagedDiffTextPtr *string
+	if stagedDiffOK {
+		stagedDiffTextPtr = &stagedDiffText
+	}
+	safeCurBranch := ""
+	if curBranchErr == nil && !strings.EqualFold(strings.TrimSpace(curBranch), "HEAD") {
+		safeCurBranch = curBranch
+	}
+
+	results := make([]checks.CheckResult, 0, 9)
+	results = append(results, checkPreCommitDefaultBranch(defaultBranch, caseInsensitive, allowDefaultBranch, isInitialRepoCommit, curBranch, curBranchErr))
 	results = append(results, checkPreCommitBlockedGlobs(stagedACMR, stagedErr, stagedRes.Stderr, repoSubpath, caseInsensitive, cfg))
 	results = append(results, checkPreCommitProtectedFiles(stagedAll, stagedErr, stagedRes.Stderr, repoSubpath, caseInsensitive, allowProtected, isInitialRepoCommit, opts.Platform, cfg))
-	results = append(results, checkPreCommitSecretScan(ctx, gitTop, repoSubpath, caseInsensitive))
+	results = append(results, secretRes)
 	results = append(results, checkPreCommitRepoSync(ctx, resolvedRepo, stagedAll, stagedErr, stagedRes.Stderr, repoSubpath, caseInsensitive, opts.Platform, cfg))
-	results = append(results, runCheckBarHookCheck(ctx, resolvedRepo, gitTop, cfg, diffBase, explicitBaseSet, hasHead, isInitialRepoCommit, allowProtected, true, false, opts.HomeDir))
+	results = append(results, runCheckBarHookCheck(ctx, resolvedRepo, gitTop, cfg, diffBase, explicitBaseSet, hasHead, isInitialRepoCommit, allowProtected, true, false, true, barResolvedGit, stagedNameStatusZPtr, stagedDiffTextPtr, safeCurBranch, opts.HomeDir))
 	results = append(results, runTestsParityHookCheck(resolvedRepo, cfg))
-	if fv := checkPreCommitFixVerifyReceipt(ctx, resolvedRepo, gitTop, repoSubpath, diffBase, headSHA, stagedAll, stagedErr, explicitBaseSet, caseInsensitive, hasHead, isInitialRepoCommit, cfg, opts); fv != nil {
+	if fv := checkPreCommitFixVerifyReceiptWithPreResolved(ctx, resolvedRepo, gitTop, repoSubpath, diffBase, headSHA, stagedAll, stagedErr, explicitBaseSet, caseInsensitive, hasHead, isInitialRepoCommit, preGit, hasHead && !isInitialRepoCommit, curBranch, curBranchErr, true, cfg, opts); fv != nil {
 		results = append(results, *fv)
 	}
-	if wf := checkPreCommitWorkflowState(ctx, resolvedRepo, gitTop, repoSubpath, defaultBranch, stagedAll, stagedErr, caseInsensitive, hasHead, isInitialRepoCommit, cfg, opts); wf != nil {
+	if wf := checkPreCommitWorkflowStateWithBranch(ctx, resolvedRepo, gitTop, repoSubpath, defaultBranch, stagedAll, stagedErr, caseInsensitive, hasHead, isInitialRepoCommit, curBranch, curBranchErr, true, cfg, opts); wf != nil {
 		results = append(results, *wf)
 	}
 	return results
@@ -1111,6 +1214,8 @@ func resolvePrePushUpdates(
 	gitTop string,
 	caseInsensitive, hasHead bool,
 	headSHA string,
+	curBranch string,
+	curBranchErr error,
 	stdin io.Reader,
 	opts GitHookOptions,
 ) ([]prePushUpdate, error) {
@@ -1153,12 +1258,11 @@ func resolvePrePushUpdates(
 			remoteRef = normalizePreCommitBranchRef(localBranch, caseInsensitive)
 		}
 		if remoteRef == "" {
-			branch, cbErr := currentBranchOrUnborn(ctx, gitTop)
-			if cbErr != nil {
-				return nil, wrapHooksError(cbErr, "unable to resolve current branch: %s", prescreens.SanitizeSubprocessErrorText(cbErr.Error()))
+			if curBranchErr != nil {
+				return nil, wrapHooksError(curBranchErr, "unable to resolve current branch: %s", prescreens.SanitizeSubprocessErrorText(curBranchErr.Error()))
 			}
-			if branch != "" {
-				remoteRef = "refs/heads/" + branch
+			if curBranch != "" {
+				remoteRef = "refs/heads/" + curBranch
 			} else {
 				remoteRef = "refs/heads/HEAD"
 			}
@@ -1180,13 +1284,12 @@ func resolvePrePushUpdates(
 	// Fail closed on empty stdin without PRE_COMMIT_* by synthesizing the
 	// current branch HEAD update so default_branch_push and sweep_receipt verify HEAD.
 	if hasHead {
-		branch, cbErr := currentBranchOrUnborn(ctx, gitTop)
-		if cbErr != nil {
-			return nil, wrapHooksError(cbErr, "unable to resolve current branch: %s", prescreens.SanitizeSubprocessErrorText(cbErr.Error()))
+		if curBranchErr != nil {
+			return nil, wrapHooksError(curBranchErr, "unable to resolve current branch: %s", prescreens.SanitizeSubprocessErrorText(curBranchErr.Error()))
 		}
 		ref := "refs/heads/HEAD"
-		if branch != "" && branch != "HEAD" {
-			ref = "refs/heads/" + branch
+		if curBranch != "" && curBranch != "HEAD" {
+			ref = "refs/heads/" + curBranch
 		}
 		return []prePushUpdate{{
 			LocalRef:  ref,
@@ -1835,10 +1938,12 @@ func runPrePushHook(
 	defaultBranch, diffBase, normalizedBase string,
 	explicitBaseSet, caseInsensitive, hasHead, isInitialRepoCommit bool,
 	headSHA string,
+	curBranch string,
+	curBranchErr error,
 	stdin io.Reader,
 	opts GitHookOptions,
 ) ([]checks.CheckResult, error) {
-	updates, err := resolvePrePushUpdates(ctx, gitTop, caseInsensitive, hasHead, headSHA, stdin, opts)
+	updates, err := resolvePrePushUpdates(ctx, gitTop, caseInsensitive, hasHead, headSHA, curBranch, curBranchErr, stdin, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -1860,6 +1965,11 @@ func runPrePushHook(
 	sweepCheck, metaBySHA := checkPrePushSweepReceipt(ctx, resolvedRepo, gitTop, repoSubpath, cfg, defaultBranch, diffBase, normalizedBase, explicitBaseSet, caseInsensitive, hasHead, updates, opts)
 	willRunFindingsHygiene := prePushFindingsHygieneActive(cfg, selfRefPush, caseInsensitive, updates)
 
+	safeCurBranch := ""
+	if curBranchErr == nil && !strings.EqualFold(strings.TrimSpace(curBranch), "HEAD") {
+		safeCurBranch = curBranch
+	}
+
 	var barCheck checks.CheckResult
 	if selfRefPush {
 		barCheck = checks.CheckResult{
@@ -1869,24 +1979,48 @@ func runPrePushHook(
 		}
 	} else {
 		barDiffBase := diffBase
-		if !explicitBaseSet && cfg.EffectiveWorkflow().StateMachine != "off" {
-			if curBranch, curErr := currentBranchOrUnborn(ctx, gitTop); curErr == nil && strings.TrimSpace(curBranch) != "" && !strings.EqualFold(strings.TrimSpace(curBranch), "HEAD") {
-				normDefault := normalizeDefaultBranchName(defaultBranch, caseInsensitive)
-				if normDefault == "" || !branchNamesEqual(curBranch, normDefault, caseInsensitive) {
-					if wfBase := resolveWorkflowBaseRefFallback(resolvedRepo, curBranch, cfg, GuardOptions{
-						HomeDir:  opts.HomeDir,
-						Config:   cfg,
-						Env:      opts.Env,
-						Platform: opts.Platform,
-					}); wfBase != "" {
-						if _, valErr := validateExplicitBaseBranch(ctx, gitTop, wfBase, caseInsensitive); valErr == nil {
-							barDiffBase = wfBase
-						}
+		if !explicitBaseSet && cfg.EffectiveWorkflow().StateMachine != "off" && strings.TrimSpace(safeCurBranch) != "" {
+			normDefault := normalizeDefaultBranchName(defaultBranch, caseInsensitive)
+			if normDefault == "" || !branchNamesEqual(safeCurBranch, normDefault, caseInsensitive) {
+				if wfBase := resolveWorkflowBaseRefFallback(resolvedRepo, safeCurBranch, cfg, GuardOptions{
+					HomeDir:  opts.HomeDir,
+					Config:   cfg,
+					Env:      opts.Env,
+					Platform: opts.Platform,
+				}); wfBase != "" {
+					if _, valErr := validateExplicitBaseBranchWithBranch(ctx, gitTop, wfBase, caseInsensitive, safeCurBranch, nil); valErr == nil {
+						barDiffBase = wfBase
 					}
 				}
 			}
 		}
-		barCheck = runCheckBarHookCheck(ctx, resolvedRepo, gitTop, cfg, barDiffBase, explicitBaseSet, hasHead, isInitialRepoCommit, allowProtected, false, willRunFindingsHygiene, opts.HomeDir)
+		var barResolvedGit *checkbar.ResolvedGitInput
+		if meta, ok := lookupPrePushBranchMeta(metaBySHA, headSHA, barDiffBase, caseInsensitive); ok && meta.resolvedDiffBase != "" && oidHexRE.MatchString(strings.TrimSpace(headSHA)) {
+			barResolvedGit = &checkbar.ResolvedGitInput{
+				GitToplevel:        gitTop,
+				RepoSubpath:        repoSubpath,
+				EffectiveBase:      barDiffBase,
+				DiffBase:           meta.resolvedDiffBase,
+				HeadSHA:            strings.TrimSpace(headSHA),
+				CaseInsensitive:    caseInsensitive,
+				LazyCommittedDiff:  true,
+				HasWorktreeChanges: true,
+			}
+		} else if hasHead && !isInitialRepoCommit {
+			if pre := buildPreCommitPreResolvedGit(ctx, gitTop, repoSubpath, barDiffBase, headSHA, caseInsensitive); pre != nil {
+				barResolvedGit = &checkbar.ResolvedGitInput{
+					GitToplevel:        pre.GitToplevel,
+					RepoSubpath:        pre.RepoSubpath,
+					EffectiveBase:      pre.BaseRef,
+					DiffBase:           pre.DiffBase,
+					HeadSHA:            pre.HeadSHA,
+					CaseInsensitive:    pre.CaseInsensitive,
+					LazyCommittedDiff:  true,
+					HasWorktreeChanges: true,
+				}
+			}
+		}
+		barCheck = runCheckBarHookCheck(ctx, resolvedRepo, gitTop, cfg, barDiffBase, explicitBaseSet, hasHead, isInitialRepoCommit, allowProtected, false, willRunFindingsHygiene, false, barResolvedGit, nil, nil, safeCurBranch, opts.HomeDir)
 	}
 
 	results := make([]checks.CheckResult, 0, 6)
@@ -2157,10 +2291,11 @@ func RunGitHook(
 
 		defaultBranch := resolveEffectiveDefaultBranch(ctx, resolvedTop, cfg)
 		caseInsensitive := checkbar.IsGitIgnorecase(ctx, resolvedTop)
+		curBranch, curBranchErr := currentBranchOrUnborn(ctx, resolvedTop)
 		diffBase := defaultBranch
 		normalizedBase := ""
 		if explicitBase != "" {
-			normBranch, valErr := validateExplicitBaseBranch(ctx, resolvedTop, explicitBase, caseInsensitive)
+			normBranch, valErr := validateExplicitBaseBranchWithBranch(ctx, resolvedTop, explicitBase, caseInsensitive, curBranch, curBranchErr)
 			if valErr != nil {
 				return nil, valErr
 			}
@@ -2177,26 +2312,24 @@ func RunGitHook(
 		switch cleanHook {
 		case "pre-commit":
 			pcDiffBase := diffBase
-			if explicitBase == "" && cfg.EffectiveWorkflow().StateMachine != "off" {
-				if curBranch, curErr := currentBranchOrUnborn(ctx, resolvedTop); curErr == nil && strings.TrimSpace(curBranch) != "" && !strings.EqualFold(strings.TrimSpace(curBranch), "HEAD") {
-					normDefault := normalizeDefaultBranchName(defaultBranch, caseInsensitive)
-					if normDefault == "" || !branchNamesEqual(curBranch, normDefault, caseInsensitive) {
-						if wfBase := resolveWorkflowBaseRefFallback(resolvedRepo, curBranch, cfg, GuardOptions{
-							HomeDir:  opts.HomeDir,
-							Config:   cfg,
-							Env:      opts.Env,
-							Platform: opts.Platform,
-						}); wfBase != "" {
-							if _, valErr := validateExplicitBaseBranch(ctx, resolvedTop, wfBase, caseInsensitive); valErr == nil {
-								pcDiffBase = wfBase
-							}
+			if explicitBase == "" && cfg.EffectiveWorkflow().StateMachine != "off" && curBranchErr == nil && strings.TrimSpace(curBranch) != "" && !strings.EqualFold(strings.TrimSpace(curBranch), "HEAD") {
+				normDefault := normalizeDefaultBranchName(defaultBranch, caseInsensitive)
+				if normDefault == "" || !branchNamesEqual(curBranch, normDefault, caseInsensitive) {
+					if wfBase := resolveWorkflowBaseRefFallback(resolvedRepo, curBranch, cfg, GuardOptions{
+						HomeDir:  opts.HomeDir,
+						Config:   cfg,
+						Env:      opts.Env,
+						Platform: opts.Platform,
+					}); wfBase != "" {
+						if _, valErr := validateExplicitBaseBranchWithBranch(ctx, resolvedTop, wfBase, caseInsensitive, curBranch, curBranchErr); valErr == nil {
+							pcDiffBase = wfBase
 						}
 					}
 				}
 			}
-			checkResults = runPreCommitHook(ctx, resolvedRepo, resolvedTop, repoSubpath, cfg, defaultBranch, pcDiffBase, explicitBase != "", caseInsensitive, hasHead, isInitialRepoCommit, headSHA, opts)
+			checkResults = runPreCommitHook(ctx, resolvedRepo, resolvedTop, repoSubpath, cfg, defaultBranch, pcDiffBase, explicitBase != "", caseInsensitive, hasHead, isInitialRepoCommit, headSHA, curBranch, curBranchErr, opts)
 		case "pre-push":
-			checkResults, err = runPrePushHook(ctx, resolvedRepo, resolvedTop, repoSubpath, cfg, defaultBranch, diffBase, normalizedBase, explicitBase != "", caseInsensitive, hasHead, isInitialRepoCommit, headSHA, stdin, opts)
+			checkResults, err = runPrePushHook(ctx, resolvedRepo, resolvedTop, repoSubpath, cfg, defaultBranch, diffBase, normalizedBase, explicitBase != "", caseInsensitive, hasHead, isInitialRepoCommit, headSHA, curBranch, curBranchErr, stdin, opts)
 			if err != nil {
 				return nil, err
 			}

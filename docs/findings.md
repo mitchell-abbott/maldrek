@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/item8-3-antigravity-compaction-persistence` | Dec 28, 2026, 10:13 PM CST | Completed (Dec 29, 2026, 9:29 AM CST) | All 6 sweep rounds cleared (0 kept findings across code-review, security-audit, performance-audit, refactoring, verifier, release-manager, and independent triage on HEAD 4c525bb; live Antigravity self-dogfooding verified) |
+| `feat/item8-4a-prod-hotpath-speedups` | Dec 29, 2026, 2:26 PM CST | Completed (Dec 29, 2026, 4:09 PM CST) | Optimized production hot paths across gitutil, installer, skills, nits, config, findings, doctor, sweepreceipt, checkbar, sweepprep, and hooks; cleared frozen review sweep with zero open findings |
 
 ## Active Branch Steps & Kept Findings
 
@@ -65,11 +65,13 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `R1-D2` | Dropped | — | Dropped | Out-of-bar style polish (REF-03, internal/hooks/guard_subagent.go:382-385); routed to docs/nits/refactor.md. (Dec 28, 2026, 6:57 PM CST) |
 | `I83-VER-2` | Dropped | — | Dropped | VER-2 (verifier): Operational live binary rebuild after Round 2 fixes. — Dropped: Operational live binary rebuild step after Round 2 fixes (not a code defect). (Dec 28, 2026, 10:13 PM CST) |
 | `I83-Refactor-Nit-4` | Dropped | — | Dropped | Refactor-Nit-4 (refactoring): Pre-existing untouched isReservedStewardSkill in guard_subagent.go:378. — Dropped: Pre-existing untouched function out of branch scope. (Dec 28, 2026, 10:13 PM CST) |
+| `I84A-R1-D1` | Dropped | — | Dropped | internal/sweepprep/sweepprep.go:1834,2099 — grepArgs helper extraction — Dropped: Fails Rule-of-Three (only two sites) with intentional flag divergence because batched git grep must omit -m so hot symbols cannot starve other symbols. (Dec 29, 2026, 3:16 PM CST) |
 
 ## Completed Branches
 
 | Branch | Started (CT) | Merged (CT) | Merge Commit | Summary |
 | --- | --- | --- | --- | --- |
+| `feat/item8-4a-prod-hotpath-speedups` | Dec 29, 2026, 2:26 PM CST | Dec 29, 2026, 4:09 PM CST | — | Optimized production hot paths across gitutil, installer, skills, nits, config, findings, doctor, sweepreceipt, checkbar, sweepprep, and hooks; cleared frozen review sweep with zero open findings |
 | `feat/item8-3-antigravity-compaction-persistence` | Dec 28, 2026, 10:13 PM CST | Dec 29, 2026, 9:29 AM CST | — | All 6 sweep rounds cleared (0 kept findings across code-review, security-audit, performance-audit, refactoring, verifier, release-manager, and independent triage on HEAD 4c525bb; live Antigravity self-dogfooding verified) |
 | `feat/item8-2-5-maldrek-rebrand` | Dec 28, 2026, 6:57 PM CST | Dec 28, 2026, 7:41 PM CST | — | Seamless stewardkit -> maldrek rebrand for v3.0.0: Round 1 (12 kept, 2 dropped), Round 2 (1 kept CR2-1), Round 3 clean 0/0/0/0 across all 7 passes, S8 conformance-audit passed (0 findings) |
 | `feat/item8-2-anti-adversarial-and-bloat-removal` | Dec 28, 2026, 4:27 AM CST | Dec 28, 2026, 1:05 PM CST | — | Completed anti-adversarial and real-scenario simplification overhaul: Anti-Adversarial, Zero-Self-Defense, and User Config Sovereignty Hard Blockers across intent, rules, skills, 38 blueprints, and 18 specialists; full repo-wide self-defense bloat removal; bar.ratchet_no_growth_globs hard removal; pure-FS gitignored local-file exemption; stateless Stop hook; Round 4 frozen sweep and S8 conformance audit clean (0/0/0/0). |

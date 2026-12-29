@@ -474,6 +474,9 @@ func LocalConfigPathFor(pathOrRepo string) string {
 
 // DetectGitContext checks whether repoRoot is inside a git work tree and infers its default branch.
 func DetectGitContext(ctx context.Context, repoRoot string) (bool, string) {
+	if ctx != nil && ctx.Err() != nil {
+		return false, "main"
+	}
 	expanded, err := ExpandUser(repoRoot)
 	if err != nil {
 		return false, "main"
@@ -484,6 +487,12 @@ func DetectGitContext(ctx context.Context, repoRoot string) (bool, string) {
 	}
 	info, err := os.Stat(resolved)
 	if err != nil || !info.IsDir() {
+		return false, "main"
+	}
+	if os.Getenv("GIT_DIR") == "" &&
+		os.Getenv("GIT_WORK_TREE") == "" &&
+		os.Getenv("GIT_CEILING_DIRECTORIES") == "" &&
+		gitutil.FindGitRootPureFS(resolved) == "" {
 		return false, "main"
 	}
 	branch, err := gitutil.InferDefaultBranch(ctx, resolved)

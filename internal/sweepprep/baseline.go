@@ -556,6 +556,60 @@ func resolveBaselineGitAndChecks(
 	dirtyFiles := gitutil.PorcelainDirtyFiles(gitutil.ParsePorcelainZ(statusOut), repoSubpath, caseInsensitive)
 	dirty := len(dirtyFiles) > 0
 
+	diffBase := ""
+	if !opts.SkipChecks || validatedBaseRef != nil {
+		baseSHA := ""
+		baseRes, baseErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", effectiveBase+"^{commit}")
+		if baseErr != nil && (ctx.Err() != nil || baseRes.ExitCode < 0 || errors.Is(baseErr, exec.ErrNotFound) || errors.Is(baseErr, gitutil.ErrOutputTooLarge)) {
+			return baselineGitAndChecks{}, &SweepPrepError{
+				Msg: fmt.Sprintf("unable to resolve base ref %s: %s", checkbar.PythonReprString(prescreens.RedactSecretsInText(effectiveBase)), gitutil.FormatGitErrDetail(baseErr, baseRes.Stderr)),
+				Err: baseErr,
+			}
+		}
+		if baseErr == nil {
+			if candidate := strings.TrimSpace(baseRes.Stdout); oidHexRE.MatchString(candidate) {
+				baseSHA = candidate
+			}
+		}
+		if baseSHA == "" && !strings.HasPrefix(effectiveBase, "origin/") {
+			origRes, origErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", "origin/"+effectiveBase+"^{commit}")
+			if origErr != nil && (ctx.Err() != nil || origRes.ExitCode < 0 || errors.Is(origErr, exec.ErrNotFound) || errors.Is(origErr, gitutil.ErrOutputTooLarge)) {
+				return baselineGitAndChecks{}, &SweepPrepError{
+					Msg: fmt.Sprintf("unable to resolve base ref %s: %s", checkbar.PythonReprString(prescreens.RedactSecretsInText("origin/"+effectiveBase)), gitutil.FormatGitErrDetail(origErr, origRes.Stderr)),
+					Err: origErr,
+				}
+			}
+			if origErr == nil {
+				if candidate := strings.TrimSpace(origRes.Stdout); oidHexRE.MatchString(candidate) {
+					baseSHA = candidate
+				}
+			}
+		}
+		if baseSHA == "" && validatedBaseRef != nil {
+			return baselineGitAndChecks{}, &SweepPrepError{
+				Msg: fmt.Sprintf("base ref %s could not be resolved; pass --base <ref>", checkbar.PythonReprString(prescreens.RedactSecretsInText(effectiveBase))),
+				Err: baseErr,
+			}
+		}
+		if baseSHA != "" {
+			mbRes, mbErr := gitutil.RunGit(ctx, gitToplevel, "merge-base", baseSHA, headSHA)
+			if mbErr != nil && (ctx.Err() != nil || mbRes.ExitCode < 0 || errors.Is(mbErr, exec.ErrNotFound) || errors.Is(mbErr, gitutil.ErrOutputTooLarge)) {
+				return baselineGitAndChecks{}, &SweepPrepError{
+					Msg: fmt.Sprintf("unable to compute merge-base for %s and %s: %s", prescreens.RedactSecretsInText(baseSHA), prescreens.RedactSecretsInText(headSHA), gitutil.FormatGitErrDetail(mbErr, mbRes.Stderr)),
+					Err: mbErr,
+				}
+			}
+			if mbErr == nil {
+				if mbText := strings.TrimSpace(mbRes.Stdout); oidHexRE.MatchString(mbText) {
+					diffBase = mbText
+				}
+			}
+			if diffBase == "" {
+				diffBase = baseSHA
+			}
+		}
+	}
+
 	var (
 		checkList []checks.CheckResult
 		err       error
@@ -563,7 +617,18 @@ func resolveBaselineGitAndChecks(
 	if opts.SkipChecks {
 		checkList = []checks.CheckResult{}
 	} else {
-		checkList, err = runPreSweepChecks(
+		resolvedGitIn := &checkbar.ResolvedGitInput{
+			GitToplevel:          gitToplevel,
+			RepoSubpath:          repoSubpath,
+			EffectiveBase:        effectiveBase,
+			DiffBase:             diffBase,
+			HeadSHA:              headSHA,
+			CaseInsensitive:      caseInsensitive,
+			LazyCommittedDiff:    true,
+			HasWorktreeChanges:   dirty,
+			WorktreeChangedPaths: nil,
+		}
+		checkList, _, err = runPreSweepChecksWithResolvedGit(
 			ctx,
 			root,
 			cfg,
@@ -572,11 +637,14 @@ func resolveBaselineGitAndChecks(
 			dirty,
 			dirtyFiles,
 			opts.AllowProtected,
+			false,
 			opts.AckNonConvergence,
 			resolvedHome,
+			diffBase,
 			opts.DiskUsageFn,
 			true,
 			validatedBaseRef,
+			resolvedGitIn,
 		)
 		if err != nil {
 			return baselineGitAndChecks{}, err

@@ -39,6 +39,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestCheckBarReportJSONNoEscapeAndRedaction`: Verifies that `CheckBarReport` and nested violation JSON marshaling disables HTML escaping, guarantees non-nil empty arrays, and unconditionally redacts embedded secrets across report fields without mutating the caller struct.
 - `TestCheckBarWave4AGates`: Verifies `check-bar` enforcement of `git_hygiene` and `--staged` index-only scoping, `global_zero_footprint` detection in Global Mode (including intent-to-add entries), `unconfirmed_intent` advisory warnings, diff-added non-exempt Markdown scanning in `no_test_figures_in_docs`, and `real_cases_only` provenance checks.
 - `TestCheckBarBlockedNewGlobs`: Verifies `blocked_new_globs` enforcement across clean repos, negated allowlist entries, modified existing files, untracked files, intent-to-add entries (failing in full mode while passing in staged-only mode), staged-only versus full diffs, committed additions, working-tree deletions (including `CheckCommittedHead` enforcement preventing working-tree deletion from masking committed additions), `--allow-protected` downgrades, `CheckArchGuardrailBarGatesWithResolvedGit`, Global Mode skips, and Excluded Mode fail-closed errors.
+- `TestRunFoldedBarGatesBatchAndRunCheckBarResolvedGit`: Verifies `RunFoldedBarGatesBatch` matches individual folded Bar gates across eager and lazy committed diffs, Project and Global Modes, empty `GitToplevel` and excluded-mode fail-closed behavior, `RunCheckBar` with `ResolvedGit` and `StagedOnly` scoping (ensuring committed protected or blocked paths do not trigger when only unrelated files are staged and `secret_scan` is skipped when requested), and `resolveGitCheckContext` skipping porcelain checks in staged-only mode.
 
 ### internal/checks/checks_test.go
 
@@ -229,6 +230,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestConfigPathsCrossOSPosixAbsOnSimulatedLinux`: Verifies `UserConfigPath` under simulated Linux rejects Windows drive paths on POSIX hosts, accepts valid Windows-host absolute `XDG_CONFIG_HOME` paths while rejecting malformed or non-absolute paths on Windows hosts, accepts POSIX absolute paths on all hosts, and rejects POSIX paths under simulated Windows on all hosts.
 - `TestBarBlockedNewGlobs`: Verifies validation and ordered `!` negation matching semantics for shared-only `bar.blocked_new_globs` in config loading.
 - `TestResolvePlatformBaseDirWindowsHostXDGFallback`: Verifies `resolvePlatformBaseDir` honors valid Windows-host XDG base directories on simulated POSIX targets while rejecting non-absolute values.
+- `TestDetectGitContextPureFSNonGitAndCancelledCtx`: Verifies `DetectGitContext` returns the non-git default fallback for non-git directories and cancelled contexts using pure-FS checks without falling back to git subprocesses.
 
 ### internal/config/legacy_migrate_test.go
 
@@ -288,6 +290,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestDoctorWorkflowAndFindingsHygieneFailClosedOnFatalGitError`: Verifies `doctor` fails closed on fatal git inspection errors in both `workflow` and `findings_hygiene` checks rather than skipping them silently.
 - `TestDoctorLegacyMigrationCheck`: Verifies `doctor`'s `legacy_migration` check passes on clean `maldrek` repositories and warns when legacy `.stewardkit.toml` config or `.stewardkit/specialists` directories remain.
 - `TestDoctorLegacyFallbackParity`: Runs `repo_sync` in Project Mode on legacy `.stewardkit.toml` repositories rather than skipping as global mode, honors `.stewardkit.local.toml`, and filters reserved legacy `steward-*` skills from specialist discovery.
+- `TestCheckGitHygieneWithOptionsAndRunDoctorSingleRepoRoot`: Verifies `CheckGitHygieneWithOptions` with pre-resolved git state across non-git Global/Project modes, clean repos, dirty default branches, and blocked staged globs, and confirms `RunDoctor` preserves fatal git failure statuses in `findings_hygiene` and `workflow` when `PATH` is empty.
 
 ### internal/findings/findings_test.go
 
@@ -311,6 +314,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestHasOpenSecurityFindingAndActiveLedger`: Verifies that `HasOpenSecurityFinding` matches only active open or follow-up security findings by Bar label, finding ID prefix or suffix, or summary wording while ignoring closed or dropped items and non-matching prefixes, and that `HasActiveLedger` returns true only for Project Mode with a non-empty findings path or Global Mode with external state storage while returning false for nil config, blank findings paths, chat-only Global Mode, and Excluded Mode.
 - `TestFindingsHygieneAndNonConvergenceConfigModes`: Verifies findings hygiene enforcement honors configured `workflow.findings_hygiene_mode` values across enforce, advisory, and off modes.
 - `TestCommitModeFindingsMonorepoSubpathInvalidRefTreeAndOversize`: Verifies commit-mode findings reads honor monorepo subpaths, fail closed on directory-tree objects via `cat-file blob`, and wrap oversize git output errors.
+- `TestCheckFindingsHygienePreResolvedGitFastPath`: Verifies `CheckFindingsHygiene` skips git subprocesses for non-git directories, honors pre-resolved clean untouched fast paths while falling back on dirty, touched, or unknown state, and still fails closed on invalid `BaseRef` values.
 
 ### internal/fsutil/fsutil_test.go
 
@@ -361,6 +365,8 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestSanitizeGitErrTextPlaceholderTokenParity`: Verifies parity between `gitutil` and `prescreens` placeholder-token filtering so high-entropy secrets containing placeholder substrings are still redacted while genuinely synthetic placeholders remain untouched.
 - `TestStripTerminalControlsSingleLineAndFastPath`: Verifies single-line versus multiline terminal-control stripping, ANSI/OSC/BiDi removal, invalid-UTF-8 replacement, and clean-input fast-path preservation.
 - `TestGitRepoHelpersFailClosedOnCancelledCtxAndMissingGit`: Verifies `gitutil.RepoRoot`, `InferDefaultBranch`, and `NormalizeBaseBranchName` fail closed on cancelled contexts and missing git executables rather than falling back.
+- `TestResolveGitExecutableCacheAndPathInvalidation`: Verifies `ResolveGitExecutable` caches lookups across repeated calls, invalidates on `PATH` and `PATHEXT` changes, avoids caching missing-executable errors, bounds cache growth, and remains race-free under concurrent access.
+- `TestRepoRootAndInferDefaultBranchPureFSFastPaths`: Verifies `RepoRoot` and `InferDefaultBranch` resolve standard repos, nested subdirectories, linked worktrees, bare repos, non-git directories, and valid dangling `origin/HEAD` symrefs without spawning git subprocesses, fail closed on cancelled contexts, and fall back to git for `.git` directories, invalid dot-prefixed `origin/HEAD` refs, and `GIT_DIR` or `GIT_WORK_TREE` overrides.
 
 ### internal/gitutil/worktree_test.go
 
@@ -452,6 +458,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestPrePushWorkflowLockedBaseRefFallback`: Verifies `pre-push` workflow checks fall back to the workflow's locked base ref when no explicit base override is provided.
 - `TestPrePushCheckBarUsesWorkflowBaseRefFallback`: Verifies `pre-push` `check_bar` falls back to the active branch workflow's validated base ref when no explicit base override is set so rolling-release branches with protected-file edits ahead of the default branch push cleanly while falling back to the default branch when workflow state is absent or disabled.
 - `TestPrePushWorkflowStateBaseRefAndCaseInsensitiveMetaKey`: Verifies `checkPrePushWorkflowState` honors explicit `diffBase` overrides with exact failure detail substrings, rejects corrupt stored `BaseRef` values in `readWorkflowStatePureFS`, falls back to `diffBase` when a valid persisted state's `BaseRef` matches the pushed branch (failing on stale hash and passing on matching live hash), and matches case-insensitive `metaBySHA` composite keys symmetrically.
+- `TestPreCommitAndPrePushDeduplicatedHotPaths`: Verifies `validateExplicitBaseBranchWithBranch` normalizes base branches and rejects self-referential branches using a pre-resolved branch name, `RunGitHook` in `pre-commit` executes `secret_scan` once while keeping `check_bar` green, `checkPreCommitFixVerifyReceiptWithPreResolved` skips initial-round checks and fails closed on later rounds without redundant verification, and `RunGitHook` in `pre-push` reuses pre-resolved branch and lazy committed-diff state.
 
 ### internal/hooks/guard_antigravity_test.go
 
@@ -521,6 +528,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestGitignoredLocalFileExemptionAndCdGitAdd`: Verifies pure-FS gitignored local-file exemption in `hooks guard` (while keeping config, `.git`, protected, and blocked-new paths guarded) and normal `cd subdir && git add` developer flows.
 - `TestIsGitignoredLocalRelPathRootAnchoredSlashlessDirAndWorktreeExclude`: Verifies gitignore exemption honors root-anchored patterns, slashless directory descendants, and shared common-dir exclude files in linked git worktrees.
 - `TestGitignoreEvalCacheMatchesUncachedAndReusesReads`: Verifies request-scoped `gitignoreEvalCache` matches uncached verdicts while reusing loaded ignore files across repeated checks.
+- `TestCheckPreCommitWorkflowStatePreResolvedBranch`: Verifies `checkPreCommitWorkflowState` propagates threaded branch-lookup errors, fails closed with `workflow_detached_head` on empty detached branches, skips default branches, and reads workflow state for the supplied feature branch.
 
 ### internal/hooks/harness_install_test.go
 
@@ -563,6 +571,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestTargetMatchesSnapshotStreamingFailFast`: Verifies streaming snapshot comparison fails fast on mismatched content or metadata without buffering whole trees unnecessarily.
 - `TestPathIsRegularOrSymlinkPropagatesErrors`: Verifies that filesystem errors other than missing-path errors are propagated rather than silently treated as absent targets.
 - `TestTargetMatchesSnapshotZeroByteFile`: Verifies `targetMatchesSnapshot` handles empty regular files idempotently without rejecting a zero-byte read bound.
+- `TestWriteSnapshotToDirContainmentAndNestedWrites`: Verifies `writeSnapshotToDir` writes nested files with expected content and permissions inside the staging directory and rejects escaping paths with `ErrPathEscapesRoot` without creating files outside the target root.
 
 ### internal/installer/installer_test.go
 
@@ -623,6 +632,8 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestLintNitsHygieneAndConfigMatrix`: Verifies `LintNits` detection of malformed rows, missing tables, unknown statuses, duplicate explicit IDs, duplicate open fingerprints, monolithic nits files, symlink fail-closed rejection (including staged-only inspection), `exempt_review_files` drift in default versus strict modes, profile and Global/Excluded mode handling, and non-nil, HTML-unescaped, secret-redacted JSON serialization.
 - `TestNitsCMD07ResolveAddDedupArchiveCategoryAndListUnlinked`: Verifies `ResolveNit` lookup by explicit ID, fingerprint, and fingerprint prefix with category scoping, ambiguity and input validation fail-closed behavior, surrounding Markdown preservation, `AddNit` open-row fingerprint deduplication with opt-in duplicate bypass, single-category `ArchiveNits` filtering, and unlinked open nit filtering in `ListNits`.
 - `TestLintNitsFindingsHygieneModeSovereignty`: Verifies `nits.LintNits` honors configured `workflow.findings_hygiene_mode` across off, advisory Warning downgrade (unless strict), and enforce modes independent of profile name.
+- `TestDetectCurrentGitBranchPureFSFastPaths`: Verifies `DetectCurrentGitBranch` returns empty immediately on cancelled contexts, resolves non-git directories, normal and unborn `HEAD` symrefs, linked worktrees, and detached OIDs without spawning git subprocesses, and falls back to git for reftable stubs and `GIT_DIR` overrides.
+- `TestNitsGlobalModeSkipGitContextEmptyPATH`: Verifies `AddNit`, `ListNits`, and `LintNits` succeed in Global chat mode with an empty `PATH` without spawning git, and `ResolveNit` and `ArchiveNits` return the expected chat-mode errors instead of git errors.
 
 ### internal/perfspecs/specs_test.go
 
@@ -759,6 +770,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestPruneTailoredCacheHonorsEffectiveDomainFloor`: Verifies `PruneTailoredCache` preserves valid cached specialists whose tier or effort satisfies the user's effective domain floor override.
 - `TestTailorContextTwoPassANSIBiDiSecretRedaction`: Verifies `extractPolicyText`, `sanitizeFact`, and `addWarning` perform two-pass secret redaction around terminal sanitization so ANSI or BiDi characters cannot expose split secrets.
 - `TestBlueprintsAndTailorBriefIncludeExhaustiveAndChunkedHardRules`: Verifies embedded blueprints and generated tailor briefs include exhaustive within-scope and chunked disjoint-lane hard rules.
+- `TestRedactTailorContextSecretsNeedlePrechecksAndSanitizeFact`: Verifies `redactTailorContextSecrets`, `sanitizeFact`, and `extractPolicyText` preserve clean inputs, redact embedded and ANSI-split secrets via literal needle prechecks, and avoid false positives.
 
 ### internal/skills/tailor_unix_test.go
 
@@ -779,6 +791,8 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestExtractHardBlockerHeadings`: Verifies `ExtractHardBlockerHeadings` extracts and normalizes `(Hard Blocker)` headings from repository `AGENTS.md`, deduplicating entries, redacting secrets on JSON marshaling, and ignoring real managed blocks and fenced code blocks while failing closed so inline, fenced, unclosed, or duplicate start markers never swallow real headings.
 - `TestValidateTailoredSkillHardBlockerCoverage`: Verifies Gate D `missing_hard_blocker` validation requires core specialist domains to cite every repository `(Hard Blocker)` heading in visible prose or fenced code blocks, prevents HTML comments before code-fence openers or inside fence info strings from spoofing coverage, and exempts non-core domains and repositories without hard-blocker headings.
 - `TestValidateTailoredSkillContentHonorsEffectiveDomainFloor`: Verifies tailored skill validation evaluates tier and effort floors through `ResolveEffectiveDomainFloor` honoring config enforcement modes and user domain overrides.
+- `TestAntiPoisonStubAndSecretNeedlePrechecks`: Verifies literal needle prechecks across `antiPoisonRules`, `stubMarkerRules`, and inline secret detection preserve positive and negative match parity and bypass prechecks when Unicode case-folding characters such as long-s or Kelvin sign appear.
+- `TestNormalizeAntiPoisonTextZeroAllocFastPath`: Verifies `normalizeAntiPoisonText` returns clean ASCII and empty inputs unchanged without allocating while normalizing non-ASCII inputs accurately.
 
 ### internal/skills/validate_unix_test.go
 
@@ -842,6 +856,8 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestMultiLanePartitionFileCountTriggerAndSingleLaneInactive`: Verifies multi-lane partition activation honors the file-count trigger alongside byte limits and stays inactive for non-oversized single-lane diffs.
 - `TestSweepPrepUntouchedPackagesFreezeAndDecoupledHygiene`: Verifies `sweep-prep` regressions across trigger detection, rendering, and bundle scoping invariants.
 - `TestCollectInteractionRefsDisablesCoreFSMonitor`: Verifies `CollectInteractionRefs` disables `core.fsmonitor` when invoking `git grep` for interaction-surface extraction.
+- `TestBatchedAutoSymbolInteractionRefsParityAndFallback`: Verifies batched auto-symbol `git grep` interaction reference lookup preserves original symbol order, per-symbol truncation caps, exempt and blocked file exclusions, secret redaction, colon-containing filenames, and fallback scanning for oversized raw lines.
+- `TestSweepPrepFoldedBatchUnfilteredDiffAndSiblingShare`: Verifies `sweep-prep` unfiltered-diff reuse rules across Project and Global modes, shared `ls-files` cache reuse across uncommitted and branch sibling surfaces, and `PrepareBaselineSweep` execution with pre-resolved git state.
 
 ### internal/sweepreceipt/allow_once_test.go
 
@@ -868,6 +884,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestMultiHarnessTierMapIsolationReceipts`: Verifies receipt stamping, receipt verification, pre-commit fix-verification, observed spawn matching, and `with_tier_map` requirements isolate per-domain `tier_map` overrides to the active observed or `MALDREK_HARNESS` harness while degrading multi-harness lists and unknown harness IDs safely.
 - `TestObservedSpawnHarnessIsolationAndFallbackWindow`: Verifies observed spawn lookup isolates entries per harness and applies the fallback eligibility window safely without cross-harness leakage.
 - `TestRequiresModelFlagsSingleAgent`: Verifies `requiresModelFlags` skips explicit model requirements cleanly under `single-agent` orchestration.
+- `TestComputeLiveGitHashBatchedAndPreResolvedTreeHash`: Verifies batched `computeLiveGitHashWithMeta` metadata parity, pure pre-resolved `computePreResolvedGitHash` reuse without spawning git, and fail-closed `ReceiptError` rejection of malformed tree hashes or mismatched `ZeroChangeExit` values.
 
 ### internal/sweepreceipt/spec_test.go
 
@@ -910,6 +927,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestDescribeWorkflowPhaseS8BAccuracy`: Verifies `DescribeWorkflowPhase` for `S8B` reports unconfirmed clean task removal as allowed and removing owner-confirmed or non-clean tasks without override as forbidden.
 - `TestRecordWorkflowTaskS8UnfrozenSpawnFreshness`: Verifies `RecordWorkflowTask` rejects stale pre-`S8` unfrozen spawns, accepts fresh post-`S8` unfrozen spawns even across sibling `S8` self-transitions, fails closed on missing or unparseable timestamps or absent non-self `S8` history entries, and preserves exact tree-hash matching for frozen spawns.
 - `TestWorkflowLifecycleDriftTaskAndHintRegressions`: Verifies workflow state machine regressions across transition guards, task recording, and clean-sweep binding invariants.
+- `TestAdvanceBranchWorkflowPreResolvedGitReuse`: Verifies `resolveWorkflowLiveGit` populates pre-resolved tree hash and `ZeroChangeExit` metadata, `AdvanceBranchWorkflow` reuses pre-resolved git state on implicit-branch transitions and delivery completion, and explicit branch-mismatch errors remain enforced.
 
 ### internal/templates/templates_test.go
 

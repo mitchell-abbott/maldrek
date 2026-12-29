@@ -698,7 +698,7 @@ func StampPass(ctx context.Context, repoRoot string, opts StampOptions) (*StampR
 		}
 	}
 
-	resolvedBase, resolvedHead, treeHash, _, err := computeLiveGitHash(ctx, storeRepo, opts.BaseRef, "", cfg)
+	resolvedBase, resolvedHead, treeHash, _, liveGit, err := computeLiveGitHashWithMeta(ctx, storeRepo, opts.BaseRef, "", cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -755,7 +755,16 @@ func StampPass(ctx context.Context, repoRoot string, opts StampOptions) (*StampR
 
 	var stagedTreeHash string
 	if opts.PreCommit && pass == PassFixVerify {
-		sh, zeroStaged, serr := ComputeStagedNonExemptTreeHash(ctx, storeRepo, cfg)
+		var (
+			sh         string
+			zeroStaged bool
+			serr       error
+		)
+		if liveGit != nil {
+			sh, zeroStaged, serr = computeStagedNonExemptTreeHashFromGit(ctx, liveGit.gitToplevel, liveGit.repoSubpath, liveGit.headSHA, liveGit.caseInsensitive, cfg)
+		} else {
+			sh, zeroStaged, serr = ComputeStagedNonExemptTreeHash(ctx, storeRepo, cfg)
+		}
 		if serr != nil {
 			return nil, serr
 		}
@@ -1202,11 +1211,14 @@ func VerifyPreCommitFixVerify(ctx context.Context, repoRoot string, opts VerifyO
 		}
 	}
 
-	var treeHash string
+	var (
+		treeHash string
+		liveGit  *resolvedLiveGit
+	)
 	if opts.PreResolvedGit != nil {
 		_, _, treeHash, _, err = computePreResolvedGitHash(ctx, opts.PreResolvedGit, opts.BaseRef, cfg)
 	} else {
-		_, _, treeHash, _, err = computeLiveGitHash(ctx, storeRepo, opts.BaseRef, opts.HeadRef, cfg)
+		_, _, treeHash, _, liveGit, err = computeLiveGitHashWithMeta(ctx, storeRepo, opts.BaseRef, opts.HeadRef, cfg)
 	}
 	if err != nil {
 		return false, "", err
@@ -1324,6 +1336,8 @@ func VerifyPreCommitFixVerify(ctx context.Context, repoRoot string, opts VerifyO
 
 	var liveStagedHash string
 	var liveZeroStaged bool
+	headRefTrim := strings.TrimSpace(opts.HeadRef)
+	isHeadRef := headRefTrim == "" || headRefTrim == "HEAD"
 	if opts.PreResolvedGit != nil {
 		gitToplevel, repoSubpath, _, _, _, caseInsensitive, verr := validatePreResolvedGit(opts.PreResolvedGit, opts.BaseRef)
 		if verr != nil {
@@ -1332,7 +1346,17 @@ func VerifyPreCommitFixVerify(ctx context.Context, repoRoot string, opts VerifyO
 		if cfg.Mode == config.ModeGlobal {
 			repoSubpath = ""
 		}
-		liveStagedHash, liveZeroStaged, err = computeStagedNonExemptTreeHashFromGit(ctx, gitToplevel, repoSubpath, caseInsensitive, cfg)
+		knownHead := ""
+		if isHeadRef {
+			knownHead = opts.PreResolvedGit.HeadSHA
+		}
+		liveStagedHash, liveZeroStaged, err = computeStagedNonExemptTreeHashFromGit(ctx, gitToplevel, repoSubpath, knownHead, caseInsensitive, cfg)
+	} else if liveGit != nil {
+		knownHead := ""
+		if isHeadRef {
+			knownHead = liveGit.headSHA
+		}
+		liveStagedHash, liveZeroStaged, err = computeStagedNonExemptTreeHashFromGit(ctx, liveGit.gitToplevel, liveGit.repoSubpath, knownHead, liveGit.caseInsensitive, cfg)
 	} else {
 		liveStagedHash, liveZeroStaged, err = ComputeStagedNonExemptTreeHash(ctx, storeRepo, cfg)
 	}

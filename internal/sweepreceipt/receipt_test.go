@@ -448,6 +448,132 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 		}
 	})
 
+	t.Run("triple_dot_localized_stderr_falls_back_to_two_dot", func(t *testing.T) {
+		repo, _, cfg := initTestRepo(t, "standard", "auto")
+		writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\n\nvar V = 1\n")
+		runGit(t, repo, "add", ".")
+		runGit(t, repo, "commit", "-m", "add non-exempt app")
+
+		baseSHA := runGit(t, repo, "rev-parse", "main")
+		headSHA := runGit(t, repo, "rev-parse", "HEAD")
+		resolvedRepo, err := filepath.EvalSymlinks(repo)
+		if err != nil {
+			resolvedRepo = repo
+		}
+
+		// Compute baseline hash using explicit two-dot baseSHA..HEAD before overriding PATH.
+		wantHash, wantZero, err := ComputeNonExemptTreeHashWithGit(ctx, repo, &PreResolvedGit{
+			GitToplevel: resolvedRepo,
+			BaseRef:     "main",
+			DiffBase:    baseSHA,
+			HeadSHA:     headSHA,
+		}, cfg)
+		if err != nil {
+			t.Fatalf("ComputeNonExemptTreeHashWithGit(baseline): %v", err)
+		}
+		if wantZero || !sha256HexRE.MatchString(wantHash) {
+			t.Fatalf("expected valid non-zero baseline hash, got hash=%q zero=%v", wantHash, wantZero)
+		}
+
+		realGit, err := exec.LookPath("git")
+		if err != nil {
+			t.Fatalf("exec.LookPath(git): %v", err)
+		}
+
+		fakeBinDir := t.TempDir()
+		markerFile := filepath.Join(t.TempDir(), "triple_dot_hit")
+		t.Setenv("MALDREK_TEST_REAL_GIT", realGit)
+		t.Setenv("MALDREK_TEST_MARKER", markerFile)
+
+		if runtime.GOOS == "windows" {
+			t.Setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD")
+			wrapper := "@echo off\r\n" +
+				"setlocal enabledelayedexpansion\r\n" +
+				"for %%A in (%*) do (\r\n" +
+				"  set \"arg=%%~A\"\r\n" +
+				"  if not \"!arg:...=!\"==\"!arg!\" (\r\n" +
+				"    echo hit>>\"%MALDREK_TEST_MARKER%\"\r\n" +
+				"    echo fatal: %%~A: pas de base de fusion 1>&2\r\n" +
+				"    exit /b 128\r\n" +
+				"  )\r\n" +
+				")\r\n" +
+				"\"%MALDREK_TEST_REAL_GIT%\" %*\r\n"
+			if err := os.WriteFile(filepath.Join(fakeBinDir, "git.cmd"), []byte(wrapper), 0o755); err != nil {
+				t.Fatalf("write fake git.cmd: %v", err)
+			}
+		} else {
+			wrapper := "#!/bin/sh\n" +
+				"for arg in \"$@\"; do\n" +
+				"  case \"$arg\" in\n" +
+				"    *...*)\n" +
+				"      printf 'hit\\n' >> \"$MALDREK_TEST_MARKER\"\n" +
+				"      printf 'fatal: %s: pas de base de fusion\\n' \"$arg\" >&2\n" +
+				"      exit 128\n" +
+				"      ;;\n" +
+				"  esac\n" +
+				"done\n" +
+				"exec \"$MALDREK_TEST_REAL_GIT\" \"$@\"\n"
+			if err := os.WriteFile(filepath.Join(fakeBinDir, "git"), []byte(wrapper), 0o755); err != nil {
+				t.Fatalf("write fake git: %v", err)
+			}
+		}
+
+		t.Setenv("PATH", fakeBinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+		// 1. Primary cross-OS localized stderr fallback assertion via
+		// computeNonExemptTreeHashFromGitWithRange directly (avoids cmd.exe
+		// stripping ^ from rev-parse HEAD^{commit} on Windows git.cmd shims).
+		_, _, gotHash, gotZero, err := computeNonExemptTreeHashFromGitWithRange(
+			ctx, resolvedRepo, "", "main", baseSHA, headSHA, "...", false, cfg,
+		)
+		if err != nil {
+			t.Fatalf("computeNonExemptTreeHashFromGitWithRange(localized stderr fallback): %v", err)
+		}
+		if gotZero != wantZero || gotHash != wantHash {
+			t.Fatalf("computeNonExemptTreeHashFromGitWithRange = (%q, %v), want (%q, %v)", gotHash, gotZero, wantHash, wantZero)
+		}
+		markerData, err := os.ReadFile(markerFile)
+		if err != nil || len(strings.TrimSpace(string(markerData))) == 0 {
+			t.Fatalf("expected triple-dot wrapper marker to be written, data=%q err=%v", string(markerData), err)
+		}
+
+		// 2. End-to-end ComputeNonExemptTreeHash check on POSIX (where /bin/sh
+		// preserves ^ in HEAD^{commit} / main^{commit} verbatim).
+		if runtime.GOOS != "windows" {
+			if err := os.Remove(markerFile); err != nil {
+				t.Fatalf("remove marker file: %v", err)
+			}
+			e2eHash, e2eZero, err := ComputeNonExemptTreeHash(ctx, repo, "main", "HEAD", cfg)
+			if err != nil {
+				t.Fatalf("ComputeNonExemptTreeHash(localized stderr fallback): %v", err)
+			}
+			if e2eZero != wantZero || e2eHash != wantHash {
+				t.Fatalf("ComputeNonExemptTreeHash = (%q, %v), want (%q, %v)", e2eHash, e2eZero, wantHash, wantZero)
+			}
+			e2eMarker, err := os.ReadFile(markerFile)
+			if err != nil || len(strings.TrimSpace(string(e2eMarker))) == 0 {
+				t.Fatalf("expected e2e triple-dot wrapper marker to be written, data=%q err=%v", string(e2eMarker), err)
+			}
+		}
+
+		// 3. Pre-canceled context must NOT be swallowed by the fallback.
+		canceledCtx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, _, _, _, err := computeNonExemptTreeHashFromGitWithRange(
+			canceledCtx, resolvedRepo, "", "main", baseSHA, headSHA, "...", false, cfg,
+		); !errors.Is(err, context.Canceled) {
+			t.Errorf("computeNonExemptTreeHashFromGitWithRange(canceled) err = %v, want context.Canceled", err)
+		}
+
+		// 4. Missing git executable (exec.ErrNotFound) must NOT be swallowed by the fallback.
+		t.Setenv("PATH", t.TempDir())
+		if _, _, _, _, err := computeNonExemptTreeHashFromGitWithRange(
+			ctx, resolvedRepo, "", "main", baseSHA, headSHA, "...", false, cfg,
+		); !errors.Is(err, exec.ErrNotFound) {
+			t.Errorf("computeNonExemptTreeHashFromGitWithRange(empty PATH) err = %v, want exec.ErrNotFound", err)
+		}
+	})
+
 	t.Run("pre_canceled_context_returns_context_canceled", func(t *testing.T) {
 		repo, home, cfg := initTestRepo(t, "standard", "auto")
 		canceledCtx, cancel := context.WithCancel(context.Background())
@@ -4632,4 +4758,168 @@ func TestRequiresModelFlagsSingleAgent(t *testing.T) {
 	if req || !has || mode != "always" {
 		t.Fatalf("requiresModelFlags(single-agent) = (req=%v, has=%v, mode=%q), want (false, true, \"always\")", req, has, mode)
 	}
+}
+
+func TestComputeLiveGitHashBatchedAndPreResolvedTreeHash(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("normal_batched_and_pre_resolved_zero_spawn", func(t *testing.T) {
+		repo, home, cfg := initTestRepo(t, "strict", "subagents")
+		writeTestFile(t, filepath.Join(repo, "src", "batched.go"), "package src\nfunc Batched() int { return 42 }\n")
+		runGit(t, repo, "add", "src/batched.go")
+		runGit(t, repo, "commit", "-m", "feat: batched")
+
+		baseRef, headSHA, treeHash, zero, live, err := computeLiveGitHashWithMeta(ctx, repo, "main", "", cfg)
+		if err != nil {
+			t.Fatalf("computeLiveGitHashWithMeta: %v", err)
+		}
+		if baseRef != "main" || zero || !sha256HexRE.MatchString(treeHash) || !oidHexRE.MatchString(headSHA) {
+			t.Fatalf("unexpected result: base=%q head=%q hash=%q zero=%v", baseRef, headSHA, treeHash, zero)
+		}
+		if live == nil || live.gitToplevel == "" || live.repoSubpath != "" || live.diffBase == "" || live.headSHA != headSHA {
+			t.Fatalf("unexpected live metadata: %+v", live)
+		}
+
+		// PreResolvedGit with populated NonExemptTreeHash succeeds even with a non-existent GitToplevel (0 git spawns).
+		pre := &PreResolvedGit{
+			GitToplevel:       filepath.Join(home, "does-not-exist-no-git-spawn"),
+			BaseRef:           "main",
+			DiffBase:          live.diffBase,
+			HeadSHA:           headSHA,
+			NonExemptTreeHash: treeHash,
+			ZeroChangeExit:    false,
+		}
+		gotBase, gotHead, gotHash, gotZero, err := computePreResolvedGitHash(ctx, pre, "", cfg)
+		if err != nil {
+			t.Fatalf("computePreResolvedGitHash(pre-resolved): %v", err)
+		}
+		if gotBase != "main" || gotHead != headSHA || gotHash != treeHash || gotZero {
+			t.Fatalf("got (%q,%q,%q,%v), want (%q,%q,%q,false)", gotBase, gotHead, gotHash, gotZero, "main", headSHA, treeHash)
+		}
+
+		// Invalid / malformed NonExemptTreeHash and mismatched ZeroChangeExit fail closed with *ReceiptError.
+		badCases := []struct {
+			name string
+			hash string
+			zero bool
+		}{
+			{"malformed_hash", "not-a-sha256", false},
+			{"uppercase_hash", strings.ToUpper(treeHash), false},
+			{"non_empty_with_zero_true", treeHash, true},
+			{"empty_hash_with_zero_false", emptySHA256Hex, false},
+		}
+		for _, tc := range badCases {
+			t.Run(tc.name, func(t *testing.T) {
+				badPre := &PreResolvedGit{
+					GitToplevel:       live.gitToplevel,
+					BaseRef:           "main",
+					DiffBase:          live.diffBase,
+					HeadSHA:           headSHA,
+					NonExemptTreeHash: tc.hash,
+					ZeroChangeExit:    tc.zero,
+				}
+				var rerr *ReceiptError
+				if _, _, _, _, err := computePreResolvedGitHash(ctx, badPre, "", cfg); !errors.As(err, &rerr) {
+					t.Fatalf("expected *ReceiptError for %s, got %v", tc.name, err)
+				}
+			})
+		}
+
+		// Empty hash with ZeroChangeExit=true succeeds with 0 git spawns.
+		zeroPre := &PreResolvedGit{
+			GitToplevel:       filepath.Join(home, "does-not-exist-zero"),
+			BaseRef:           "main",
+			DiffBase:          live.diffBase,
+			HeadSHA:           headSHA,
+			NonExemptTreeHash: emptySHA256Hex,
+			ZeroChangeExit:    true,
+		}
+		_, _, gotHash, gotZero, err = computePreResolvedGitHash(ctx, zeroPre, "", cfg)
+		if err != nil || gotHash != emptySHA256Hex || !gotZero {
+			t.Fatalf("zero pre-resolved = (%q,%v,%v), want (emptySHA256,true,nil)", gotHash, gotZero, err)
+		}
+	})
+
+	t.Run("orphan_no_merge_base_fallback", func(t *testing.T) {
+		repo, _, cfg := initTestRepo(t, "strict", "subagents")
+		runGit(t, repo, "checkout", "--orphan", "feat/orphan")
+		runGit(t, repo, "rm", "-rf", ".")
+		writeTestFile(t, filepath.Join(repo, "orphan.go"), "package orphan\n")
+		runGit(t, repo, "add", "orphan.go")
+		runGit(t, repo, "commit", "-m", "orphan root")
+
+		_, headSHA, treeHash, zero, live, err := computeLiveGitHashWithMeta(ctx, repo, "main", "", cfg)
+		if err != nil {
+			t.Fatalf("computeLiveGitHashWithMeta(orphan): %v", err)
+		}
+		if zero || !sha256HexRE.MatchString(treeHash) || !oidHexRE.MatchString(headSHA) || live == nil {
+			t.Fatalf("unexpected orphan result: head=%q hash=%q zero=%v live=%+v", headSHA, treeHash, zero, live)
+		}
+		// Should match two-dot PreResolvedGit hash computed from diffBase..headSHA.
+		_, _, twoDotHash, twoDotZero, err := computePreResolvedGitHash(ctx, &PreResolvedGit{
+			GitToplevel:     live.gitToplevel,
+			RepoSubpath:     live.repoSubpath,
+			BaseRef:         live.effectiveBase,
+			DiffBase:        live.diffBase,
+			HeadSHA:         headSHA,
+			CaseInsensitive: live.caseInsensitive,
+		}, "", cfg)
+		if err != nil {
+			t.Fatalf("computePreResolvedGitHash(orphan): %v", err)
+		}
+		if twoDotHash != treeHash || twoDotZero != zero {
+			t.Fatalf("orphan hash mismatch: triple-dot fallback=%q/%v vs two-dot=%q/%v", treeHash, zero, twoDotHash, twoDotZero)
+		}
+	})
+
+	t.Run("remote_only_base_fallback", func(t *testing.T) {
+		repo, _, cfg := initTestRepo(t, "strict", "subagents")
+		mainSHA := runGit(t, repo, "rev-parse", "main")
+		runGit(t, repo, "update-ref", "refs/remotes/origin/remote-base", mainSHA)
+		writeTestFile(t, filepath.Join(repo, "src", "remote.go"), "package src\nfunc R() {}\n")
+		runGit(t, repo, "add", "src/remote.go")
+		runGit(t, repo, "commit", "-m", "feat: remote base")
+
+		baseRef, _, treeHash, zero, live, err := computeLiveGitHashWithMeta(ctx, repo, "remote-base", "", cfg)
+		if err != nil {
+			t.Fatalf("computeLiveGitHashWithMeta(remote-base): %v", err)
+		}
+		if baseRef != "remote-base" || zero || !sha256HexRE.MatchString(treeHash) || live == nil || live.diffBase != mainSHA {
+			t.Fatalf("unexpected remote-base result: base=%q hash=%q zero=%v live=%+v", baseRef, treeHash, zero, live)
+		}
+	})
+
+	t.Run("monorepo_ignorecase_and_staged_reuse", func(t *testing.T) {
+		repo, _, cfg := initTestRepo(t, "strict", "subagents")
+		runGit(t, repo, "config", "core.ignorecase", "true")
+		sub := filepath.Join(repo, "Apps", "Svc")
+		writeTestFile(t, filepath.Join(sub, "svc.go"), "package svc\nfunc S() int { return 1 }\n")
+		writeTestFile(t, filepath.Join(repo, "other.go"), "package other\n")
+		runGit(t, repo, "add", ".")
+		runGit(t, repo, "commit", "-m", "feat: monorepo")
+
+		_, headSHA, treeHash, zero, live, err := computeLiveGitHashWithMeta(ctx, sub, "main", "", cfg)
+		if err != nil {
+			t.Fatalf("computeLiveGitHashWithMeta(monorepo): %v", err)
+		}
+		if zero || !sha256HexRE.MatchString(treeHash) || live == nil || live.repoSubpath != "Apps/Svc" || !live.caseInsensitive {
+			t.Fatalf("unexpected monorepo live metadata: hash=%q zero=%v live=%+v", treeHash, zero, live)
+		}
+
+		// Stage a change inside monorepo and verify computeStagedNonExemptTreeHashFromGit with knownHeadSHA matches public API.
+		writeTestFile(t, filepath.Join(sub, "svc.go"), "package svc\nfunc S() int { return 2 }\n")
+		runGit(t, repo, "add", "Apps/Svc/svc.go")
+
+		wantStaged, wantZero, err := ComputeStagedNonExemptTreeHash(ctx, sub, cfg)
+		if err != nil {
+			t.Fatalf("ComputeStagedNonExemptTreeHash: %v", err)
+		}
+		gotStaged, gotZero, err := computeStagedNonExemptTreeHashFromGit(ctx, live.gitToplevel, live.repoSubpath, headSHA, live.caseInsensitive, cfg)
+		if err != nil {
+			t.Fatalf("computeStagedNonExemptTreeHashFromGit(knownHeadSHA): %v", err)
+		}
+		if gotStaged != wantStaged || gotZero != wantZero || gotZero {
+			t.Fatalf("staged reuse mismatch: got (%q,%v), want (%q,%v)", gotStaged, gotZero, wantStaged, wantZero)
+		}
+	})
 }

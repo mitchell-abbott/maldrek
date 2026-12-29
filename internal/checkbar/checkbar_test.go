@@ -5590,7 +5590,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 		if resErr != nil {
 			t.Fatal(resErr)
 		}
-		_, refErr := resolveGitCheckContext(ctx, resolvedSecretRepo, projCfg, &secretRef)
+		_, refErr := resolveGitCheckContext(ctx, resolvedSecretRepo, projCfg, &secretRef, false)
 		if refErr == nil {
 			t.Fatalf("expected error for nonexistent secret-bearing base ref")
 		}
@@ -6072,4 +6072,377 @@ func TestCheckBarBlockedNewGlobs(t *testing.T) {
 	if _, err := CheckArchGuardrailBarGatesWithResolvedGit(ctx, repo, exclCfg, false, ResolvedGitInput{}); err == nil {
 		t.Error("CheckArchGuardrailBarGatesWithResolvedGit with ModeExcluded expected error")
 	}
+}
+
+func TestRunFoldedBarGatesBatchAndRunCheckBarResolvedGit(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	home := filepath.Join(tmp, "home")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Project Mode repo with a feature branch committing a protected-file change.
+	projRepo := filepath.Join(tmp, "proj_repo")
+	initGitRepoTest(t, projRepo, "main")
+	opts := defaultProjectConfigOpts()
+	opts.protectedFiles = []string{"docs/intent.md"}
+	opts.blockedNewGlobs = []string{"legacy/**"}
+	opts.realCasesOnly = true
+	opts.checkDocReaders = false
+	writeProjectConfigTest(t, projRepo, opts)
+	writeFileTest(t, projRepo, "docs/intent.md", "# Intent\n\nConfirmed goal.\n")
+	writeFileTest(t, projRepo, "docs/tests.md", "# Tests\n\n## Suite\n\n- `tests/sample.txt`: baseline case.\n")
+	writeFileTest(t, projRepo, "README.md", "# Demo\n")
+	writeFileTest(t, projRepo, "docs/how-it-works.md", "# How It Works\n")
+	writeFileTest(t, projRepo, "app.go", "package app\n")
+	runGitTest(t, projRepo, "add", ".")
+	runGitTest(t, projRepo, "commit", "-m", "init")
+	baseSHA := strings.TrimSpace(runGitTest(t, projRepo, "rev-parse", "HEAD"))
+
+	runGitTest(t, projRepo, "checkout", "-b", "feat/batch-test")
+	writeFileTest(t, projRepo, "docs/intent.md", "# Intent\n\nUpdated goal.\n")
+	writeFileTest(t, projRepo, "legacy/new_file.go", "package legacy\n")
+	runGitTest(t, projRepo, "add", ".")
+	runGitTest(t, projRepo, "commit", "-m", "modify protected and add blocked")
+	headSHA := strings.TrimSpace(runGitTest(t, projRepo, "rev-parse", "HEAD"))
+
+	resolvedProjRepo, err := resolveExistingDirPath(projRepo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projCfgRes, err := config.ResolveWithSources(ctx, resolvedProjRepo, config.LoadOptions{HomeDir: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	projCfg := projCfgRes.Config
+	projCfg.Specialists.Storage = "repo"
+	projCfg.Specialists.RepoDir = ".maldrek/specialists"
+
+	eagerIn := ResolvedGitInput{
+		GitToplevel:           resolvedProjRepo,
+		EffectiveBase:         "main",
+		DiffBase:              baseSHA,
+		HeadSHA:               headSHA,
+		CaseInsensitive:       IsGitIgnorecase(ctx, resolvedProjRepo),
+		CommittedChangedPaths: []string{"docs/intent.md", "legacy/new_file.go"},
+		HasWorktreeChanges:    false,
+	}
+
+	batch, err := RunFoldedBarGatesBatch(ctx, resolvedProjRepo, projCfg, FoldedBarGatesBatchOptions{
+		ResolvedGit:              &eagerIn,
+		IncludeGlobalZero:        true,
+		IncludeUnconfirmedIntent: true,
+		IncludeRealCases:         true,
+	})
+	if err != nil {
+		t.Fatalf("RunFoldedBarGatesBatch(project, eager) failed: %v", err)
+	}
+
+	wantProt, wantSpecGen, wantIntent, err := CheckFoldedGitBarGatesWithResolvedGit(ctx, resolvedProjRepo, projCfg, false, eagerIn)
+	if err != nil {
+		t.Fatalf("CheckFoldedGitBarGatesWithResolvedGit failed: %v", err)
+	}
+	wantBlocked, err := CheckArchGuardrailBarGatesWithResolvedGit(ctx, resolvedProjRepo, projCfg, false, eagerIn)
+	if err != nil {
+		t.Fatalf("CheckArchGuardrailBarGatesWithResolvedGit failed: %v", err)
+	}
+	wantFig := CheckNoTestFiguresGateWithResolvedGit(ctx, resolvedProjRepo, projCfg, eagerIn)
+	wantSpecFresh, err := CheckRepoSpecialistsFreshGate(ctx, resolvedProjRepo, projCfg)
+	if err != nil {
+		t.Fatalf("CheckRepoSpecialistsFreshGate failed: %v", err)
+	}
+	wantGlobalZero := CheckGlobalZeroFootprintWithResolvedGit(ctx, resolvedProjRepo, projCfg, eagerIn)
+	wantUnconf := CheckUnconfirmedIntent(resolvedProjRepo, projCfg, false)
+	wantReal := CheckRealCasesOnlyWithResolvedGit(ctx, resolvedProjRepo, projCfg, eagerIn)
+
+	checkParity := func(label string, got, want checks.CheckResult) {
+		t.Helper()
+		if got.Name != want.Name || got.Status != want.Status || got.Detail != want.Detail {
+			t.Errorf("%s mismatch:\n  got:  %+v\n  want: %+v", label, got, want)
+		}
+	}
+	checkParity("ProtectedFiles", batch.ProtectedFiles, wantProt)
+	checkParity("BlockedNewGlobs", batch.BlockedNewGlobs, wantBlocked)
+	checkParity("NoTestFigures", batch.NoTestFigures, wantFig)
+	checkParity("SpecialistGeneratedAt", batch.SpecialistGeneratedAt, wantSpecGen)
+	checkParity("RepoSpecialistsFresh", batch.RepoSpecialistsFresh, wantSpecFresh)
+	checkParity("IntentPropagation", batch.IntentPropagation, wantIntent)
+	checkParity("GlobalZeroFootprint", batch.GlobalZeroFootprint, wantGlobalZero)
+	checkParity("UnconfirmedIntent", batch.UnconfirmedIntent, wantUnconf)
+	checkParity("RealCasesOnly", batch.RealCasesOnly, wantReal)
+
+	// 2. LazyCommittedDiff populates committed paths lazily and preserves exact parity.
+	lazyIn := eagerIn
+	lazyIn.CommittedChangedPaths = nil
+	lazyIn.LazyCommittedDiff = true
+	lazyBatch, err := RunFoldedBarGatesBatch(ctx, resolvedProjRepo, projCfg, FoldedBarGatesBatchOptions{
+		ResolvedGit:              &lazyIn,
+		IncludeGlobalZero:        true,
+		IncludeUnconfirmedIntent: true,
+		IncludeRealCases:         true,
+	})
+	if err != nil {
+		t.Fatalf("RunFoldedBarGatesBatch(project, lazy) failed: %v", err)
+	}
+	checkParity("Lazy.ProtectedFiles", lazyBatch.ProtectedFiles, wantProt)
+	checkParity("Lazy.BlockedNewGlobs", lazyBatch.BlockedNewGlobs, wantBlocked)
+	checkParity("Lazy.IntentPropagation", lazyBatch.IntentPropagation, wantIntent)
+
+	// 3. Empty GitToplevel fails when specialist_generated_at is not skipped.
+	emptyTopIn := eagerIn
+	emptyTopIn.GitToplevel = ""
+	if _, err := RunFoldedBarGatesBatch(ctx, resolvedProjRepo, projCfg, FoldedBarGatesBatchOptions{
+		ResolvedGit: &emptyTopIn,
+	}); err == nil {
+		t.Errorf("expected error when GitToplevel is empty and specialist_generated_at is active")
+	}
+
+	// 4. ModeExcluded fails closed.
+	exclCfg := &config.Config{Mode: config.ModeExcluded}
+	if _, err := RunFoldedBarGatesBatch(ctx, resolvedProjRepo, exclCfg, FoldedBarGatesBatchOptions{}); err == nil {
+		t.Errorf("expected error for ModeExcluded")
+	}
+
+	// 5. Global Mode parity (including LazyCommittedDiff for global_zero_footprint).
+	globalRepo := filepath.Join(tmp, "global_repo")
+	initGitRepoTest(t, globalRepo, "main")
+	writeFileTest(t, globalRepo, "app.go", "package app\n")
+	runGitTest(t, globalRepo, "add", ".")
+	runGitTest(t, globalRepo, "commit", "-m", "init")
+	gBase := strings.TrimSpace(runGitTest(t, globalRepo, "rev-parse", "HEAD"))
+	runGitTest(t, globalRepo, "checkout", "-b", "feat/global-batch")
+	writeFileTest(t, globalRepo, "docs/findings.md", "# Findings\n")
+	runGitTest(t, globalRepo, "add", ".")
+	runGitTest(t, globalRepo, "commit", "-m", "add findings")
+	gHead := strings.TrimSpace(runGitTest(t, globalRepo, "rev-parse", "HEAD"))
+	resolvedGlobalRepo, err := resolveExistingDirPath(globalRepo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	globalCfgRes, err := config.ResolveWithSources(ctx, resolvedGlobalRepo, config.LoadOptions{HomeDir: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gLazyIn := ResolvedGitInput{
+		GitToplevel:        resolvedGlobalRepo,
+		EffectiveBase:      "main",
+		DiffBase:           gBase,
+		HeadSHA:            gHead,
+		CaseInsensitive:    IsGitIgnorecase(ctx, resolvedGlobalRepo),
+		LazyCommittedDiff:  true,
+		HasWorktreeChanges: false,
+	}
+	gBatch, err := RunFoldedBarGatesBatch(ctx, resolvedGlobalRepo, globalCfgRes.Config, FoldedBarGatesBatchOptions{
+		ResolvedGit:       &gLazyIn,
+		IncludeGlobalZero: true,
+	})
+	if err != nil {
+		t.Fatalf("RunFoldedBarGatesBatch(global, lazy) failed: %v", err)
+	}
+	if gBatch.GlobalZeroFootprint.Status != checks.StatusFail {
+		t.Errorf("global lazy global_zero_footprint expected FAIL, got %+v", gBatch.GlobalZeroFootprint)
+	}
+
+	// 6. RunCheckBar with ResolvedGit + StagedOnly + StagedDiffText + StagedNameStatusZ + SkipSecretScan + CurrentBranch.
+	// Ordering invariant: committed docs/intent.md in ResolvedGit MUST NOT trigger when StagedOnly=true and staged only touches app.go.
+	stagedNS := "M\x00app.go\x00"
+	stagedDiff := "diff --git a/app.go b/app.go\n--- a/app.go\n+++ b/app.go\n@@ -1 +1,2 @@\n package app\n+const tok = \"ghp_" + "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789\"\n"
+	rep, err := RunCheckBar(ctx, resolvedProjRepo, Options{
+		Config:            projCfg,
+		HomeDir:           home,
+		StagedOnly:        true,
+		SkipDocReaders:    true,
+		SkipSecretScan:    true,
+		ResolvedGit:       &eagerIn,
+		StagedNameStatusZ: &stagedNS,
+		StagedDiffText:    &stagedDiff,
+		CurrentBranch:     "feat/batch-test",
+	})
+	if err != nil {
+		t.Fatalf("RunCheckBar(ResolvedGit+StagedOnly) failed: %v", err)
+	}
+	if got := findCheck(t, rep.Checks, "protected_files"); got.Status != checks.StatusPass {
+		t.Errorf("expected protected_files PASS when StagedOnly overrides ResolvedGit, got %+v", got)
+	}
+	if got := findCheck(t, rep.Checks, "blocked_new_globs"); got.Status != checks.StatusPass {
+		t.Errorf("expected blocked_new_globs PASS when StagedOnly overrides ResolvedGit, got %+v", got)
+	}
+	for _, c := range rep.Checks {
+		if c.Name == "secret_scan" {
+			t.Errorf("expected secret_scan omitted when SkipSecretScan=true, got %+v", c)
+		}
+	}
+
+	// 7. Verify resolveGitCheckContext skips porcelain when stagedOnly=true (porcelainReady=false).
+	stagedCache := &gitContextCache{
+		ctx:        ctx,
+		root:       resolvedProjRepo,
+		cfg:        projCfg,
+		stagedOnly: true,
+	}
+	if _, err := stagedCache.get(); err != nil {
+		t.Fatalf("stagedCache.get() failed: %v", err)
+	}
+	if stagedCache.porcelainReady {
+		t.Errorf("expected porcelainReady=false when stagedOnly=true")
+	}
+
+	// 8. R1-K1: RunCheckBar with ResolvedGit{HasWorktreeChanges: true} must lazily load porcelain and catch untracked secret file.
+	t.Run("R1-K1_ResolvedGitUntrackedSecret", func(t *testing.T) {
+		r1k1Repo := filepath.Join(tmp, "r1k1_repo")
+		initGitRepoTest(t, r1k1Repo, "main")
+		writeProjectConfigTest(t, r1k1Repo, defaultProjectConfigOpts())
+		writeFileTest(t, r1k1Repo, "docs/intent.md", "# Intent\n\nConfirmed goal.\n")
+		writeFileTest(t, r1k1Repo, "docs/tests.md", "# Tests\n")
+		writeFileTest(t, r1k1Repo, "README.md", "# Demo\n")
+		writeFileTest(t, r1k1Repo, "docs/how-it-works.md", "# How It Works\n")
+		writeFileTest(t, r1k1Repo, "app.go", "package app\n")
+		runGitTest(t, r1k1Repo, "add", ".")
+		runGitTest(t, r1k1Repo, "commit", "-m", "init")
+		rBase := strings.TrimSpace(runGitTest(t, r1k1Repo, "rev-parse", "HEAD"))
+		runGitTest(t, r1k1Repo, "checkout", "-b", "feat/r1k1")
+		// Untracked file containing a fake GitHub token (split so secret_scan ignores test source).
+		fakeTok := "ghp_" + "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
+		writeFileTest(t, r1k1Repo, "leak.txt", "token="+fakeTok+"\n")
+		resolvedR1K1, err := resolveExistingDirPath(r1k1Repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfgRes, err := config.ResolveWithSources(ctx, resolvedR1K1, config.LoadOptions{HomeDir: home})
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := ResolvedGitInput{
+			GitToplevel:          resolvedR1K1,
+			EffectiveBase:        "main",
+			DiffBase:             rBase,
+			HeadSHA:              rBase,
+			CaseInsensitive:      IsGitIgnorecase(ctx, resolvedR1K1),
+			WorktreeChangedPaths: []string{"leak.txt"},
+			HasWorktreeChanges:   true,
+			LazyCommittedDiff:    true,
+		}
+		rep, err := RunCheckBar(ctx, resolvedR1K1, Options{
+			Config:         cfgRes.Config,
+			HomeDir:        home,
+			SkipDocReaders: true,
+			ResolvedGit:    &in,
+			CurrentBranch:  "feat/r1k1",
+		})
+		if err != nil {
+			t.Fatalf("RunCheckBar failed: %v", err)
+		}
+		if got := findCheck(t, rep.Checks, "secret_scan"); got.Status != checks.StatusFail {
+			t.Errorf("expected secret_scan FAIL for untracked secret with ResolvedGit{HasWorktreeChanges:true}, got %+v", got)
+		}
+	})
+
+	// 9. R1-K3: git rm --cached .env does not trigger false-positive git_hygiene failure;
+	// monorepo subpath clean + .env staged at root still fails git_hygiene.
+	t.Run("R1-K3_GitHygieneStagedFilterAndSubpath", func(t *testing.T) {
+		rmRepo := filepath.Join(tmp, "r1k3_rm_repo")
+		initGitRepoTest(t, rmRepo, "main")
+		rmOpts := defaultProjectConfigOpts()
+		writeProjectConfigTest(t, rmRepo, rmOpts)
+		writeFileTest(t, rmRepo, "docs/intent.md", "# Intent\n")
+		writeFileTest(t, rmRepo, "docs/tests.md", "# Tests\n")
+		writeFileTest(t, rmRepo, "README.md", "# Demo\n")
+		writeFileTest(t, rmRepo, "docs/how-it-works.md", "# How It Works\n")
+		writeFileTest(t, rmRepo, ".env", "PLACEHOLDER=1\n")
+		runGitTest(t, rmRepo, "add", "-f", ".")
+		runGitTest(t, rmRepo, "commit", "-m", "init with tracked .env")
+		runGitTest(t, rmRepo, "checkout", "-b", "feat/rm-env")
+		runGitTest(t, rmRepo, "rm", "--cached", ".env")
+		resolvedRM, err := resolveExistingDirPath(rmRepo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rmCfgRes, err := config.ResolveWithSources(ctx, resolvedRM, config.LoadOptions{HomeDir: home})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rmCfgRes.Config.Git.BlockedStagedGlobs = []string{".env"}
+		rmRep, err := RunCheckBar(ctx, resolvedRM, Options{
+			Config:         rmCfgRes.Config,
+			HomeDir:        home,
+			SkipDocReaders: true,
+			SkipSecretScan: true,
+			CurrentBranch:  "feat/rm-env",
+		})
+		if err != nil {
+			t.Fatalf("RunCheckBar(rm --cached .env) failed: %v", err)
+		}
+		if got := findCheck(t, rmRep.Checks, "git_hygiene"); got.Status != checks.StatusPass {
+			t.Errorf("expected git_hygiene PASS for git rm --cached .env, got %+v", got)
+		}
+
+		// Monorepo subpath clean + .env staged at root must still FAIL git_hygiene.
+		monoRepo := filepath.Join(tmp, "r1k3_mono_repo")
+		initGitRepoTest(t, monoRepo, "main")
+		subDir := filepath.Join(monoRepo, "sub")
+		if err := os.MkdirAll(subDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeProjectConfigTest(t, subDir, rmOpts)
+		writeFileTest(t, subDir, "docs/intent.md", "# Intent\n")
+		writeFileTest(t, subDir, "docs/tests.md", "# Tests\n")
+		writeFileTest(t, subDir, "README.md", "# Demo\n")
+		writeFileTest(t, subDir, "docs/how-it-works.md", "# How It Works\n")
+		runGitTest(t, monoRepo, "add", ".")
+		runGitTest(t, monoRepo, "commit", "-m", "init mono")
+		runGitTest(t, monoRepo, "checkout", "-b", "feat/mono-env")
+		writeFileTest(t, monoRepo, ".env", "PLACEHOLDER=1\n")
+		runGitTest(t, monoRepo, "add", "-f", ".env")
+		resolvedSub, err := resolveExistingDirPath(subDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		subCfgRes, err := config.ResolveWithSources(ctx, resolvedSub, config.LoadOptions{HomeDir: home})
+		if err != nil {
+			t.Fatal(err)
+		}
+		subCfgRes.Config.Git.BlockedStagedGlobs = []string{".env"}
+		subRep, err := RunCheckBar(ctx, resolvedSub, Options{
+			Config:         subCfgRes.Config,
+			HomeDir:        home,
+			SkipDocReaders: true,
+			SkipSecretScan: true,
+			CurrentBranch:  "feat/mono-env",
+		})
+		if err != nil {
+			t.Fatalf("RunCheckBar(mono subpath) failed: %v", err)
+		}
+		if got := findCheck(t, subRep.Checks, "git_hygiene"); got.Status != checks.StatusFail {
+			t.Errorf("expected git_hygiene FAIL when .env is staged at monorepo root, got %+v", got)
+		}
+	})
+
+	// 10. R1-K4: ensureResolvedCommittedPaths caches failure fail-closed on repeated calls.
+	t.Run("R1-K4_EnsureResolvedCommittedPathsCachesError", func(t *testing.T) {
+		failCache := &gitContextCache{
+			ctx:               ctx,
+			root:              resolvedProjRepo,
+			cfg:               projCfg,
+			fromResolvedGit:   true,
+			lazyCommittedDiff: true,
+		}
+		badGCtx := &gitCheckContext{
+			inGitRepo:   true,
+			gitToplevel: "",
+			headSHA:     headSHA,
+			diffBase:    baseSHA,
+		}
+		paths1, err1 := failCache.ensureResolvedCommittedPaths(badGCtx)
+		if err1 == nil || paths1 != nil {
+			t.Fatalf("first ensureResolvedCommittedPaths expected (nil, err), got (%v, %v)", paths1, err1)
+		}
+		paths2, err2 := failCache.ensureResolvedCommittedPaths(badGCtx)
+		if err2 == nil || paths2 != nil {
+			t.Fatalf("second ensureResolvedCommittedPaths expected cached (nil, err), got (%v, %v)", paths2, err2)
+		}
+		if !failCache.resolvedCommittedReady || failCache.resolvedCommittedErr == nil {
+			t.Errorf("expected resolvedCommittedReady=true and non-nil resolvedCommittedErr")
+		}
+	})
 }

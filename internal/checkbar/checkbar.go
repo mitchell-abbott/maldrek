@@ -347,10 +347,15 @@ type Options struct {
 	StagedOnly             bool
 	IncludePrescreens      *bool
 	SkipAdvisoryPrescreens bool
+	SkipSecretScan         bool
 	SkipDocReaders         bool
 	SkipFindingsHygiene    bool
 	HomeDir                string
 	Config                 *config.Config
+	ResolvedGit            *ResolvedGitInput
+	StagedDiffText         *string
+	StagedNameStatusZ      *string
+	CurrentBranch          string
 }
 
 // Bool returns a pointer to v for optional boolean Options fields.
@@ -784,7 +789,10 @@ type gitContextCache struct {
 	fromResolvedGit        bool
 	hasWorktreeChanges     bool
 	porcelainReady         bool
+	lazyCommittedDiff      bool
+	resolvedCommittedReady bool
 	resolvedCommittedPaths []string
+	resolvedCommittedErr   error
 	resolvedWorktreePaths  []string
 	diffLoaded             bool
 	diffRaw                string
@@ -804,9 +812,26 @@ func (c *gitContextCache) get() (*gitCheckContext, error) {
 		return c.gctx, c.err
 	}
 	c.resolved = true
-	c.gctx, c.err = resolveGitCheckContext(c.ctx, c.root, c.cfg, c.explicitBaseRef)
-	c.porcelainReady = true
+	c.gctx, c.err = resolveGitCheckContext(c.ctx, c.root, c.cfg, c.explicitBaseRef, c.stagedOnly)
+	c.porcelainReady = !c.stagedOnly
 	return c.gctx, c.err
+}
+
+func (c *gitContextCache) ensureResolvedCommittedPaths(gctx *gitCheckContext) ([]string, error) {
+	if !c.fromResolvedGit || !c.lazyCommittedDiff || c.resolvedCommittedReady {
+		return c.resolvedCommittedPaths, c.resolvedCommittedErr
+	}
+	c.resolvedCommittedReady = true
+	if gctx == nil || !gctx.inGitRepo || gctx.headSHA == "" || gctx.diffBase == "" {
+		return c.resolvedCommittedPaths, nil
+	}
+	raw, err := c.committedDiffNameStatusZ(gctx)
+	if err != nil {
+		c.resolvedCommittedErr = err
+		return nil, err
+	}
+	c.resolvedCommittedPaths = parseDiffChangedPathsZ(raw, gctx.repoSubpath, gctx.caseInsensitive)
+	return c.resolvedCommittedPaths, nil
 }
 
 func (c *gitContextCache) stagedDiffNameStatusZ(gctx *gitCheckContext) (string, error) {
@@ -888,6 +913,7 @@ func resolveGitCheckContext(
 	root string,
 	cfg *config.Config,
 	explicitBaseRef *string,
+	stagedOnly bool,
 ) (*gitCheckContext, error) {
 	topRes, topErr := gitutil.RunGit(ctx, root, "rev-parse", "--show-toplevel")
 	if topErr != nil {
@@ -969,7 +995,13 @@ func resolveGitCheckContext(
 		}
 	}
 
-	porcelainRaw, porcelainErr := RunPorcelainStatusZ(ctx, gitToplevel, scope, "all")
+	var (
+		porcelainRaw string
+		porcelainErr error
+	)
+	if !stagedOnly {
+		porcelainRaw, porcelainErr = RunPorcelainStatusZ(ctx, gitToplevel, scope, "all")
+	}
 
 	return &gitCheckContext{
 		inGitRepo:       true,
@@ -1116,7 +1148,11 @@ func walkResolvedGitChangedPaths(
 	addRel func(string),
 ) error {
 	if includeCommitted {
-		for _, rel := range gitCache.resolvedCommittedPaths {
+		committedPaths, err := gitCache.ensureResolvedCommittedPaths(gctx)
+		if err != nil {
+			return err
+		}
+		for _, rel := range committedPaths {
 			addRel(rel)
 		}
 	}
@@ -1149,12 +1185,6 @@ func collectGitCacheChangedPaths(
 			changedPaths[rel] = true
 		}
 	}
-	if gitCache.fromResolvedGit {
-		if err := walkResolvedGitChangedPaths(gitCache, gctx, includeCommitted, addRel); err != nil {
-			return nil, err
-		}
-		return changedPaths, nil
-	}
 	if gitCache.stagedOnly {
 		stagedStdout, stagedErr := gitCache.stagedDiffNameStatusZ(gctx)
 		if stagedErr != nil {
@@ -1162,6 +1192,12 @@ func collectGitCacheChangedPaths(
 		}
 		for _, rel := range parseDiffChangedPathsZ(stagedStdout, gctx.repoSubpath, gctx.caseInsensitive) {
 			changedPaths[rel] = true
+		}
+		return changedPaths, nil
+	}
+	if gitCache.fromResolvedGit {
+		if err := walkResolvedGitChangedPaths(gitCache, gctx, includeCommitted, addRel); err != nil {
+			return nil, err
 		}
 		return changedPaths, nil
 	}
@@ -2751,6 +2787,9 @@ func collectGitPrescreenInputs(
 	root string,
 	cfg *config.Config,
 	gitCache *gitContextCache,
+	stagedDiffText *string,
+	skipSecretScan bool,
+	skipAdvisoryPrescreens bool,
 ) (*gitPrescreenInputs, error) {
 	gctx, err := gitCache.get()
 	if err != nil {
@@ -2771,50 +2810,76 @@ func collectGitPrescreenInputs(
 		diffTargetArgs = []string{gctx.headSHA}
 	}
 
-	nsArgs := []string{
-		"-c", "core.quotepath=false",
-		"diff",
-		"--no-ext-diff",
-		"--no-textconv",
-		"--no-color",
-		"--name-status",
-		"-z",
-	}
-	nsArgs = append(nsArgs, diffTargetArgs...)
-	nsArgs = append(nsArgs, "--", gctx.scope)
-	nsRes, nsErr := gitutil.RunGit(ctx, gctx.gitToplevel, nsArgs...)
-	if nsErr != nil {
-		return nil, &CheckBarError{
-			Msg: fmt.Sprintf("unable to list git diff paths for prescreens: %s", prescreens.FormatGitErrDetail(nsErr, nsRes.Stderr)),
-			Err: nsErr,
+	var nsStdout string
+	switch {
+	case gitCache.stagedOnly:
+		var nsErr error
+		nsStdout, nsErr = gitCache.stagedDiffNameStatusZ(gctx)
+		if nsErr != nil {
+			return nil, nsErr
 		}
-	}
-	reviewableRel, exemptGit := partitionDiffPathsZ(nsRes.Stdout, gctx.repoSubpath, exemptPatterns, gctx.caseInsensitive)
-
-	cmdBudget := gitutil.GitCmdBudgetBytes()
-
-	var diffAcc gitutil.DiffChunkAccumulator
-	if len(reviewableRel) > 0 {
-		baseDiffArgs := []string{
+	case gctx.headSHA != "" && gctx.diffBase != "" &&
+		((gitCache.fromResolvedGit && !gitCache.hasWorktreeChanges) ||
+			(gitCache.porcelainReady && gctx.porcelainErr == nil && gctx.porcelainRaw == "")):
+		var nsErr error
+		nsStdout, nsErr = gitCache.committedDiffNameStatusZ(gctx)
+		if nsErr != nil {
+			return nil, nsErr
+		}
+	default:
+		nsArgs := []string{
 			"-c", "core.quotepath=false",
 			"diff",
 			"--no-ext-diff",
 			"--no-textconv",
 			"--no-color",
-			"--src-prefix=a/",
-			"--dst-prefix=b/",
+			"--name-status",
+			"-z",
 		}
-		baseDiffArgs = append(baseDiffArgs, diffTargetArgs...)
-		baseDiffArgs = append(baseDiffArgs, "--", gctx.scope)
-		diffArgs := gitutil.AppendBoundedExcludePathspecs(gctx.gitToplevel, baseDiffArgs, exemptGit, cmdBudget)
-		diffRes, diffErr := gitutil.RunGit(ctx, gctx.gitToplevel, diffArgs...)
-		if diffErr != nil {
+		nsArgs = append(nsArgs, diffTargetArgs...)
+		nsArgs = append(nsArgs, "--", gctx.scope)
+		nsRes, nsErr := gitutil.RunGit(ctx, gctx.gitToplevel, nsArgs...)
+		if nsErr != nil {
 			return nil, &CheckBarError{
-				Msg: fmt.Sprintf("unable to generate git diff for prescreens: %s", prescreens.FormatGitErrDetail(diffErr, diffRes.Stderr)),
-				Err: diffErr,
+				Msg: fmt.Sprintf("unable to list git diff paths for prescreens: %s", prescreens.FormatGitErrDetail(nsErr, nsRes.Stderr)),
+				Err: nsErr,
 			}
 		}
-		diffAcc.Append(diffRes.Stdout)
+		nsStdout = nsRes.Stdout
+	}
+	reviewableRel, exemptGit := partitionDiffPathsZ(nsStdout, gctx.repoSubpath, exemptPatterns, gctx.caseInsensitive)
+
+	cmdBudget := gitutil.GitCmdBudgetBytes()
+
+	var diffAcc gitutil.DiffChunkAccumulator
+	if len(reviewableRel) > 0 {
+		switch {
+		case gitCache.stagedOnly && stagedDiffText != nil:
+			diffAcc.Append(*stagedDiffText)
+		case gitCache.stagedOnly && skipSecretScan && skipAdvisoryPrescreens:
+			diffAcc.Append("")
+		default:
+			baseDiffArgs := []string{
+				"-c", "core.quotepath=false",
+				"diff",
+				"--no-ext-diff",
+				"--no-textconv",
+				"--no-color",
+				"--src-prefix=a/",
+				"--dst-prefix=b/",
+			}
+			baseDiffArgs = append(baseDiffArgs, diffTargetArgs...)
+			baseDiffArgs = append(baseDiffArgs, "--", gctx.scope)
+			diffArgs := gitutil.AppendBoundedExcludePathspecs(gctx.gitToplevel, baseDiffArgs, exemptGit, cmdBudget)
+			diffRes, diffErr := gitutil.RunGit(ctx, gctx.gitToplevel, diffArgs...)
+			if diffErr != nil {
+				return nil, &CheckBarError{
+					Msg: fmt.Sprintf("unable to generate git diff for prescreens: %s", prescreens.FormatGitErrDetail(diffErr, diffRes.Stderr)),
+					Err: diffErr,
+				}
+			}
+			diffAcc.Append(diffRes.Stdout)
+		}
 	}
 
 	if gitCache.stagedOnly {
@@ -2827,6 +2892,12 @@ func collectGitPrescreenInputs(
 		}, nil
 	}
 
+	if porErr := gitCache.ensurePorcelain(gctx); porErr != nil {
+		return nil, &CheckBarError{
+			Msg: fmt.Sprintf("unable to inspect working tree status for prescreens: %s", prescreens.RedactSecretsInText(porErr.Error())),
+			Err: porErr,
+		}
+	}
 	if gctx.porcelainErr != nil {
 		return nil, &CheckBarError{
 			Msg: fmt.Sprintf("unable to inspect working tree status for prescreens: %s", prescreens.RedactSecretsInText(gctx.porcelainErr.Error())),
@@ -3177,9 +3248,109 @@ type ResolvedGitInput struct {
 	HeadSHA               string
 	CaseInsensitive       bool
 	CommittedChangedPaths []string
+	LazyCommittedDiff     bool
 	HasWorktreeChanges    bool
 	WorktreeChangedPaths  []string
 	DiffText              string
+}
+
+// FoldedBarGatesBatchOptions configures RunFoldedBarGatesBatch.
+type FoldedBarGatesBatchOptions struct {
+	AllowProtected           bool
+	BaseRef                  *string
+	ResolvedGit              *ResolvedGitInput
+	IncludeGlobalZero        bool
+	IncludeUnconfirmedIntent bool
+	IncludeRealCases         bool
+}
+
+// FoldedBarGatesBatchResult contains the results of RunFoldedBarGatesBatch.
+type FoldedBarGatesBatchResult struct {
+	ProtectedFiles        checks.CheckResult
+	BlockedNewGlobs       checks.CheckResult
+	NoTestFigures         checks.CheckResult
+	SpecialistGeneratedAt checks.CheckResult
+	RepoSpecialistsFresh  checks.CheckResult
+	IntentPropagation     checks.CheckResult
+	GlobalZeroFootprint   checks.CheckResult
+	UnconfirmedIntent     checks.CheckResult
+	RealCasesOnly         checks.CheckResult
+}
+
+// RunFoldedBarGatesBatch evaluates protected_files, blocked_new_globs,
+// no_test_figures_in_docs, specialist_generated_at, repo_specialists_fresh,
+// intent_propagation, and optional global_zero_footprint, unconfirmed_intent,
+// and real_cases_only gates in a single pass sharing one gitContextCache.
+func RunFoldedBarGatesBatch(
+	ctx context.Context,
+	root string,
+	cfg *config.Config,
+	opts FoldedBarGatesBatchOptions,
+) (FoldedBarGatesBatchResult, error) {
+	var (
+		resolvedRoot string
+		gitCache     *gitContextCache
+		err          error
+	)
+	if opts.ResolvedGit != nil {
+		ctx, resolvedRoot, gitCache, err = prepareResolvedGitBarGate(ctx, root, cfg, *opts.ResolvedGit, false)
+	} else {
+		ctx, resolvedRoot, gitCache, err = prepareGitBarGate(ctx, root, cfg, opts.BaseRef)
+	}
+	if err != nil {
+		return FoldedBarGatesBatchResult{}, err
+	}
+
+	var out FoldedBarGatesBatchResult
+	out.ProtectedFiles, _, err = checkProtectedFiles(ctx, resolvedRoot, cfg, opts.AllowProtected, gitCache)
+	if err != nil {
+		return FoldedBarGatesBatchResult{}, err
+	}
+	out.BlockedNewGlobs, _, err = checkBlockedNewGlobs(ctx, resolvedRoot, cfg, opts.AllowProtected, gitCache)
+	if err != nil {
+		return FoldedBarGatesBatchResult{}, err
+	}
+	var parseErrors []string
+	var figCache *gitContextCache
+	if cfg.Mode == config.ModeProject && cfg.Bar.NoTestFiguresInDocs {
+		figCache = gitCache
+	}
+	out.NoTestFigures, _ = checkNoTestFiguresGate(ctx, resolvedRoot, cfg, figCache, &parseErrors)
+
+	_, _, specSkip, err := validateSpecialistGeneratedAtGate(ctx, cfg)
+	if err != nil {
+		return FoldedBarGatesBatchResult{}, err
+	}
+	if specSkip != nil {
+		out.SpecialistGeneratedAt = *specSkip
+	} else {
+		if opts.ResolvedGit != nil && strings.TrimSpace(opts.ResolvedGit.GitToplevel) == "" {
+			return FoldedBarGatesBatchResult{}, &CheckBarError{Msg: "resolved git toplevel must not be empty"}
+		}
+		out.SpecialistGeneratedAt, _, err = checkSpecialistGeneratedAt(ctx, resolvedRoot, cfg, gitCache)
+		if err != nil {
+			return FoldedBarGatesBatchResult{}, err
+		}
+	}
+
+	out.RepoSpecialistsFresh, _, err = checkRepoSpecialistsFresh(ctx, resolvedRoot, cfg, gitCache)
+	if err != nil {
+		return FoldedBarGatesBatchResult{}, err
+	}
+	out.IntentPropagation, err = checkIntentPropagation(ctx, resolvedRoot, cfg, gitCache)
+	if err != nil {
+		return FoldedBarGatesBatchResult{}, err
+	}
+	if opts.IncludeGlobalZero {
+		out.GlobalZeroFootprint = checkGlobalZeroFootprintWithCache(resolvedRoot, cfg, gitCache)
+	}
+	if opts.IncludeUnconfirmedIntent {
+		out.UnconfirmedIntent = checkUnconfirmedIntentWithCache(ctx, resolvedRoot, cfg, false, gitCache)
+	}
+	if opts.IncludeRealCases {
+		out.RealCasesOnly = checkRealCasesOnlyWithCache(ctx, resolvedRoot, cfg, gitCache)
+	}
+	return out, nil
 }
 
 func prepareResolvedGitBarGate(
@@ -3371,12 +3542,29 @@ func RunCheckBar(ctx context.Context, repoRoot string, opts Options) (*CheckBarR
 	}
 
 	parseErrors := []string{}
-	gitCache := &gitContextCache{
-		ctx:             ctx,
-		root:            root,
-		cfg:             cfg,
-		explicitBaseRef: validatedBase,
-		stagedOnly:      opts.StagedOnly,
+	var gitCache *gitContextCache
+	if opts.ResolvedGit != nil {
+		gitCache, err = newGitContextCacheFromResolvedGit(ctx, root, cfg, *opts.ResolvedGit)
+		if err != nil {
+			return nil, err
+		}
+		gitCache.stagedOnly = opts.StagedOnly
+	} else {
+		gitCache = &gitContextCache{
+			ctx:             ctx,
+			root:            root,
+			cfg:             cfg,
+			explicitBaseRef: validatedBase,
+			stagedOnly:      opts.StagedOnly,
+		}
+	}
+	if opts.StagedNameStatusZ != nil {
+		gitCache.stagedDiffLoaded = true
+		gitCache.stagedDiffRaw = *opts.StagedNameStatusZ
+	}
+	if opts.StagedOnly && opts.StagedDiffText != nil && !gitCache.gateDiffLoaded {
+		gitCache.gateDiffLoaded = true
+		gitCache.gateDiffRaw = *opts.StagedDiffText
 	}
 
 	protCheck, protectedViolations, err := checkProtectedFiles(ctx, root, cfg, opts.AllowProtected, gitCache)
@@ -3414,6 +3602,36 @@ func RunCheckBar(ctx context.Context, repoRoot string, opts Options) (*CheckBarR
 			Status: checks.StatusPass,
 			Detail: "skipped (not a git repository)",
 		}
+	} else if gerr == nil && gctx != nil && gctx.inGitRepo && gctx.toplevelResolveErr == nil {
+		pre := doctor.GitHygienePreResolved{
+			Known:       true,
+			InGitRepo:   true,
+			GitToplevel: gctx.gitToplevel,
+			Branch:      opts.CurrentBranch,
+		}
+		if gctx.repoSubpath == "" {
+			if opts.ResolvedGit != nil && !opts.ResolvedGit.HasWorktreeChanges {
+				pre.TreeCleanKnown = true
+				pre.TreeClean = true
+				pre.StagedKnown = true
+				pre.StagedFiles = []string{}
+			} else if !opts.StagedOnly && gitCache.porcelainReady && gctx.porcelainErr == nil {
+				entries := gitutil.ParsePorcelainZ(gctx.porcelainRaw)
+				pre.TreeCleanKnown = true
+				pre.TreeClean = len(entries) == 0
+				staged := make([]string, 0)
+				for _, e := range entries {
+					if e.X == 'A' || e.X == 'C' || e.X == 'M' || e.X == 'R' {
+						if rel, inside := prescreens.ToRepoRel(e.GitPath, gctx.repoSubpath, gctx.caseInsensitive); inside && rel != "" && rel != "." {
+							staged = append(staged, rel)
+						}
+					}
+				}
+				pre.StagedKnown = true
+				pre.StagedFiles = staged
+			}
+		}
+		gitHygieneCheck = doctor.CheckGitHygieneWithOptions(ctx, root, cfg, &pre)
 	} else {
 		gitHygieneCheck = doctor.CheckGitHygiene(ctx, root, cfg)
 	}
@@ -3428,9 +3646,30 @@ func RunCheckBar(ctx context.Context, repoRoot string, opts Options) (*CheckBarR
 	if !opts.SkipFindingsHygiene {
 		hygieneBaseRef := ""
 		hygieneDiffBase := ""
+		var preFindingsGit *findings.PreResolvedGit
 		if gctx, gerr := gitCache.get(); gerr == nil && gctx != nil && gctx.inGitRepo && gctx.toplevelResolveErr == nil {
 			hygieneBaseRef = gctx.effectiveBase
 			hygieneDiffBase = gctx.diffBase
+			pre := &findings.PreResolvedGit{
+				GitToplevel:     gctx.gitToplevel,
+				RepoSubpath:     gctx.repoSubpath,
+				Branch:          opts.CurrentBranch,
+				CaseInsensitive: gctx.caseInsensitive,
+			}
+			if opts.ResolvedGit != nil {
+				pre.TreeClean = !opts.ResolvedGit.HasWorktreeChanges
+				if gitCache.resolvedCommittedReady && gitCache.resolvedCommittedErr == nil && gctx.headSHA != "" && gctx.diffBase != "" {
+					pre.ChangedPathsKnown = true
+					pre.ChangedPaths = gitCache.resolvedCommittedPaths
+				}
+			} else if !opts.StagedOnly && gitCache.porcelainReady && gctx.porcelainErr == nil {
+				pre.TreeClean = len(gitutil.ParsePorcelainZ(gctx.porcelainRaw)) == 0
+				if gitCache.diffLoaded && gitCache.diffErr == nil && gctx.headSHA != "" && gctx.diffBase != "" {
+					pre.ChangedPathsKnown = true
+					pre.ChangedPaths = parseDiffChangedPathsZ(gitCache.diffRaw, gctx.repoSubpath, gctx.caseInsensitive)
+				}
+			}
+			preFindingsGit = pre
 		}
 		if hygieneBaseRef == "" && validatedBase != nil {
 			hygieneBaseRef = *validatedBase
@@ -3443,6 +3682,7 @@ func RunCheckBar(ctx context.Context, repoRoot string, opts Options) (*CheckBarR
 			RequireCompleted: false,
 			HomeDir:          opts.HomeDir,
 			Config:           cfg,
+			PreResolvedGit:   preFindingsGit,
 		})
 		if hygieneErr != nil {
 			findingsHygieneCheck = checks.CheckResult{
@@ -3486,19 +3726,21 @@ func RunCheckBar(ctx context.Context, repoRoot string, opts Options) (*CheckBarR
 
 	includePrescreens := opts.IncludePrescreens == nil || *opts.IncludePrescreens
 	if includePrescreens {
-		gitInputs, gerr := collectGitPrescreenInputs(ctx, root, cfg, gitCache)
+		gitInputs, gerr := collectGitPrescreenInputs(ctx, root, cfg, gitCache, opts.StagedDiffText, opts.SkipSecretScan, opts.SkipAdvisoryPrescreens)
 		if gerr != nil {
 			return nil, gerr
 		}
 		if gitInputs != nil {
 			enablePerf := cfg.Bar.EffectivePerformanceAuditEnabled() && !opts.SkipAdvisoryPrescreens
 			enableDedup := cfg.Simplify.DedupPrescreen && !opts.SkipAdvisoryPrescreens
+			enableSecret := !opts.SkipSecretScan
 			psReport := prescreens.RunStaticPrescreens(root, prescreens.Options{
 				DiffText:               gitInputs.diffText,
 				ChangedPaths:           gitInputs.changedPaths,
 				RepoSubpath:            gitInputs.repoSubpath,
 				CaseInsensitiveSubpath: gitInputs.caseInsensitive,
 				ExemptPatterns:         gitInputs.exemptPatterns,
+				EnableSecretScan:       prescreens.Bool(enableSecret),
 				EnablePerfPrescreen:    prescreens.Bool(enablePerf),
 				EnableDedupPrescreen:   prescreens.Bool(enableDedup),
 				DedupMinLines:          cfg.Simplify.MinLines,
@@ -3506,9 +3748,12 @@ func RunCheckBar(ctx context.Context, repoRoot string, opts Options) (*CheckBarR
 				DedupMinTokens:         cfg.Simplify.MinTokens,
 				DedupIgnoreGlobs:       cfg.Simplify.IgnoreGlobs,
 			})
-			if opts.SkipAdvisoryPrescreens {
+			if opts.SkipAdvisoryPrescreens || opts.SkipSecretScan {
 				for _, c := range psReport.Checks {
-					if c.Name == "perf_prescreen" || c.Name == "dedup_prescreen" {
+					if opts.SkipSecretScan && c.Name == "secret_scan" {
+						continue
+					}
+					if opts.SkipAdvisoryPrescreens && (c.Name == "perf_prescreen" || c.Name == "dedup_prescreen") {
 						continue
 					}
 					checkList = append(checkList, c)

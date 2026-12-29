@@ -1640,10 +1640,30 @@ func CheckRepoSync(ctx context.Context, repoRoot string, cfg *config.Config) che
 	return checkRepoSyncInternal(ctx, repoRoot, cfg, "", mode)
 }
 
+// GitHygienePreResolved carries pre-resolved git state into
+// CheckGitHygieneWithOptions so callers that already inspected the repository
+// can skip redundant git subprocesses.
+type GitHygienePreResolved struct {
+	Known          bool
+	InGitRepo      bool
+	GitToplevel    string
+	Branch         string
+	StagedKnown    bool
+	StagedFiles    []string
+	TreeCleanKnown bool
+	TreeClean      bool
+}
+
 // CheckGitHygiene verifies git repository cleanliness, blocked_staged_globs
 // (with '!' negations), untracked/ignored .maldrek.local.toml hygiene, and
 // dirty-on-default-branch warnings.
 func CheckGitHygiene(ctx context.Context, repoRoot string, cfg *config.Config) checks.CheckResult {
+	return CheckGitHygieneWithOptions(ctx, repoRoot, cfg, nil)
+}
+
+// CheckGitHygieneWithOptions behaves like CheckGitHygiene while reusing any
+// caller-supplied pre-resolved git metadata.
+func CheckGitHygieneWithOptions(ctx context.Context, repoRoot string, cfg *config.Config, pre *GitHygienePreResolved) checks.CheckResult {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -1659,8 +1679,14 @@ func CheckGitHygiene(ctx context.Context, repoRoot string, cfg *config.Config) c
 		}
 	}
 
-	topRes, topErr := gitutil.RunGit(ctx, repoRoot, "rev-parse", "--show-toplevel")
-	if topErr != nil || strings.TrimSpace(topRes.Stdout) == "" {
+	inGitRepo := false
+	if pre != nil && pre.Known {
+		inGitRepo = pre.InGitRepo
+	} else {
+		topRes, topErr := gitutil.RunGit(ctx, repoRoot, "rev-parse", "--show-toplevel")
+		inGitRepo = topErr == nil && strings.TrimSpace(topRes.Stdout) != ""
+	}
+	if !inGitRepo {
 		if cfg.Mode == config.ModeGlobal {
 			return checks.CheckResult{
 				Name:   "git_hygiene",
@@ -1675,7 +1701,18 @@ func CheckGitHygiene(ctx context.Context, repoRoot string, cfg *config.Config) c
 		}
 	}
 
-	stagedFiles, stagedErr := gitutil.StagedFiles(ctx, repoRoot)
+	var (
+		stagedFiles []string
+		stagedErr   error
+	)
+	switch {
+	case pre != nil && pre.StagedKnown:
+		stagedFiles = pre.StagedFiles
+	case pre != nil && pre.TreeCleanKnown && pre.TreeClean:
+		stagedFiles = nil
+	default:
+		stagedFiles, stagedErr = gitutil.StagedFiles(ctx, repoRoot)
+	}
 	if stagedErr != nil {
 		return checks.CheckResult{
 			Name:   "git_hygiene",
@@ -1712,10 +1749,14 @@ func CheckGitHygiene(ctx context.Context, repoRoot string, cfg *config.Config) c
 		}
 	}
 
-	branchRes, branchErr := gitutil.RunGit(ctx, repoRoot, "rev-parse", "--abbrev-ref", "HEAD")
 	branch := ""
-	if branchErr == nil {
-		branch = strings.TrimSpace(branchRes.Stdout)
+	if pre != nil && pre.Branch != "" {
+		branch = pre.Branch
+	} else {
+		branchRes, branchErr := gitutil.RunGit(ctx, repoRoot, "rev-parse", "--abbrev-ref", "HEAD")
+		if branchErr == nil {
+			branch = strings.TrimSpace(branchRes.Stdout)
+		}
 	}
 
 	var warnings []string
@@ -1733,12 +1774,21 @@ func CheckGitHygiene(ctx context.Context, repoRoot string, cfg *config.Config) c
 		}
 	}
 	if branch == cfg.Git.DefaultBranch {
-		statusRes, statusErr := gitutil.RunGit(ctx, repoRoot, "status", "--porcelain")
-		if statusErr == nil && strings.TrimSpace(statusRes.Stdout) != "" {
-			warnings = append(warnings, fmt.Sprintf(
-				"working tree is dirty on '%s' — create a feature branch before coding",
-				branch,
-			))
+		if pre != nil && pre.TreeCleanKnown {
+			if !pre.TreeClean {
+				warnings = append(warnings, fmt.Sprintf(
+					"working tree is dirty on '%s' — create a feature branch before coding",
+					branch,
+				))
+			}
+		} else {
+			statusRes, statusErr := gitutil.RunGit(ctx, repoRoot, "status", "--porcelain")
+			if statusErr == nil && strings.TrimSpace(statusRes.Stdout) != "" {
+				warnings = append(warnings, fmt.Sprintf(
+					"working tree is dirty on '%s' — create a feature branch before coding",
+					branch,
+				))
+			}
 		}
 	}
 	if len(warnings) > 0 {
@@ -3036,20 +3086,33 @@ func RunDoctor(ctx context.Context, repoRoot string, opts DoctorOptions) (*Docto
 	if backfillChk, needed := checkConfigBackfill(root, resolveOpts, effectiveCfg, sharedConfigError, userConfigLoaded, userConfigError); needed {
 		results = append(results, backfillChk)
 	}
+	var (
+		gitToplevel string
+		repoRootErr error
+	)
+	if effectiveCfg.Mode != config.ModeExcluded {
+		gitToplevel, repoRootErr = gitutil.RepoRoot(ctx, root)
+	}
+	gitHygienePre := GitHygienePreResolved{
+		Known:       true,
+		InGitRepo:   repoRootErr == nil && gitToplevel != "",
+		GitToplevel: gitToplevel,
+	}
+
 	results = append(results,
 		checkRepoSyncInternal(ctx, root, loadedCfg, sharedConfigError, effectiveCfg.Mode),
 		checkCanonicalRules(ctx, root, effectiveCfg, sharedConfigError, opts),
-		CheckGitHygiene(ctx, root, effectiveCfg),
+		CheckGitHygieneWithOptions(ctx, root, effectiveCfg, &gitHygienePre),
 		CheckTestsParity(ctx, root, effectiveCfg),
 	)
 	if effectiveCfg.Mode == config.ModeProject && sharedConfigError == "" && effectiveCfg.Docs.NitsDir != "" {
 		results = append(results, checkNitsHygieneWithOptions(ctx, root, effectiveCfg, opts))
 	}
 	if sharedConfigError == "" {
-		results = append(results, checkFindingsHygiene(ctx, root, effectiveCfg, opts)...)
+		results = append(results, checkFindingsHygieneWithGit(ctx, root, effectiveCfg, opts, gitToplevel, repoRootErr)...)
 	}
 	if sharedConfigError == "" && effectiveCfg.Mode != config.ModeExcluded {
-		if chk, ok := checkWorkflow(ctx, root, effectiveCfg, opts); ok {
+		if chk, ok := checkWorkflowWithGit(ctx, root, effectiveCfg, opts, repoRootErr); ok {
 			results = append(results, chk)
 		}
 	}
@@ -3071,14 +3134,22 @@ func RunDoctor(ctx context.Context, repoRoot string, opts DoctorOptions) (*Docto
 
 func checkWorkflow(ctx context.Context, root string, cfg *config.Config, opts DoctorOptions) (checks.CheckResult, bool) {
 	if cfg != nil && strings.EqualFold(strings.TrimSpace(cfg.Workflow.StateMachine), "off") {
+		return checkWorkflowWithGit(ctx, root, cfg, opts, nil)
+	}
+	_, gerr := gitutil.RepoRoot(ctx, root)
+	return checkWorkflowWithGit(ctx, root, cfg, opts, gerr)
+}
+
+func checkWorkflowWithGit(ctx context.Context, root string, cfg *config.Config, opts DoctorOptions, repoRootErr error) (checks.CheckResult, bool) {
+	if cfg != nil && strings.EqualFold(strings.TrimSpace(cfg.Workflow.StateMachine), "off") {
 		return checks.CheckResult{
 			Name:   "workflow",
 			Status: checks.StatusPass,
 			Detail: "skipped (workflow.state_machine = off)",
 		}, true
 	}
-	if _, gerr := gitutil.RepoRoot(ctx, root); gerr != nil {
-		if errors.Is(gerr, gitutil.ErrNotGitRepo) {
+	if repoRootErr != nil {
+		if errors.Is(repoRootErr, gitutil.ErrNotGitRepo) {
 			return checks.CheckResult{
 				Name:   "workflow",
 				Status: checks.StatusPass,
@@ -3088,7 +3159,7 @@ func checkWorkflow(ctx context.Context, root string, cfg *config.Config, opts Do
 		return checks.CheckResult{
 			Name:   "workflow",
 			Status: checks.StatusFail,
-			Detail: fmt.Sprintf("unable to inspect git repository for workflow check: %s", prescreens.RedactSecretsInText(gerr.Error())),
+			Detail: fmt.Sprintf("unable to inspect git repository for workflow check: %s", prescreens.RedactSecretsInText(repoRootErr.Error())),
 		}, true
 	}
 	if opts.WorkflowChecker == nil {
@@ -3098,15 +3169,33 @@ func checkWorkflow(ctx context.Context, root string, cfg *config.Config, opts Do
 }
 
 func checkFindingsHygiene(ctx context.Context, root string, cfg *config.Config, opts DoctorOptions) []checks.CheckResult {
-	baseRef := ""
+	var (
+		gitToplevel string
+		repoRootErr error
+	)
 	if cfg != nil && cfg.Mode == config.ModeProject {
-		if _, err := gitutil.RepoRoot(ctx, root); err == nil {
+		gitToplevel, repoRootErr = gitutil.RepoRoot(ctx, root)
+	}
+	return checkFindingsHygieneWithGit(ctx, root, cfg, opts, gitToplevel, repoRootErr)
+}
+
+func checkFindingsHygieneWithGit(ctx context.Context, root string, cfg *config.Config, opts DoctorOptions, gitToplevel string, repoRootErr error) []checks.CheckResult {
+	baseRef := ""
+	var preGit *findings.PreResolvedGit
+	if cfg != nil && cfg.Mode == config.ModeProject {
+		if repoRootErr == nil && gitToplevel != "" {
 			baseRef = strings.TrimSpace(cfg.Git.DefaultBranch)
-		} else if !errors.Is(err, gitutil.ErrNotGitRepo) {
+			_, subpath := gitutil.ResolveRepoSubpath(gitToplevel, root)
+			preGit = &findings.PreResolvedGit{
+				GitToplevel:       gitToplevel,
+				RepoSubpath:       subpath,
+				ChangedPathsKnown: false,
+			}
+		} else if repoRootErr != nil && !errors.Is(repoRootErr, gitutil.ErrNotGitRepo) {
 			return []checks.CheckResult{{
 				Name:   "findings_hygiene",
 				Status: checks.StatusFail,
-				Detail: fmt.Sprintf("unable to inspect git repository for findings hygiene: %s", prescreens.RedactSecretsInText(err.Error())),
+				Detail: fmt.Sprintf("unable to inspect git repository for findings hygiene: %s", prescreens.RedactSecretsInText(repoRootErr.Error())),
 			}}
 		}
 	}
@@ -3118,6 +3207,7 @@ func checkFindingsHygiene(ctx context.Context, root string, cfg *config.Config, 
 		Config:           cfg,
 		Env:              opts.Env,
 		Platform:         opts.Platform,
+		PreResolvedGit:   preGit,
 	})
 	if err != nil {
 		return []checks.CheckResult{{

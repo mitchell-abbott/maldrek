@@ -4461,3 +4461,127 @@ func TestDoctorLegacyFallbackParity(t *testing.T) {
 		t.Errorf("expected maldrek-tailored-go to be kept, got %+v", found)
 	}
 }
+
+func TestCheckGitHygieneWithOptionsAndRunDoctorSingleRepoRoot(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Non-git via PreResolved returns StatusPass (global) / StatusWarn (project).
+	t.Run("nongit_preresolved", func(t *testing.T) {
+		nonGit := t.TempDir()
+		cfgGlobal, _ := config.DefaultConfigForProfile("standard")
+		cfgGlobal.Mode = config.ModeGlobal
+		resG := CheckGitHygieneWithOptions(ctx, nonGit, cfgGlobal, &GitHygienePreResolved{Known: true, InGitRepo: false})
+		if resG.Status != checks.StatusPass {
+			t.Fatalf("global non-git status = %s (%s), want PASS", resG.Status, resG.Detail)
+		}
+
+		cfgProj, _ := config.DefaultConfigForProfile("standard")
+		cfgProj.Mode = config.ModeProject
+		resP := CheckGitHygieneWithOptions(ctx, nonGit, cfgProj, &GitHygienePreResolved{Known: true, InGitRepo: false})
+		if resP.Status != checks.StatusWarn {
+			t.Fatalf("project non-git status = %s (%s), want WARN", resP.Status, resP.Detail)
+		}
+	})
+
+	// 2. Clean, dirty default branch, and blocked staged glob via PreResolved.
+	t.Run("clean_dirty_blocked_preresolved", func(t *testing.T) {
+		repo := t.TempDir()
+		run := func(args ...string) {
+			cmd := exec.Command("git", args...)
+			cmd.Dir = repo
+			cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+			}
+		}
+		run("init", "-b", "main")
+		run("config", "user.email", "test@example.com")
+		run("config", "user.name", "Test User")
+		mustWriteFile(t, filepath.Join(repo, "README.md"), "# test\n")
+		run("add", ".")
+		run("commit", "-m", "init")
+
+		cfg, _ := config.DefaultConfigForProfile("standard")
+		cfg.Mode = config.ModeProject
+		cfg.Git.DefaultBranch = "main"
+		cfg.Git.BlockedStagedGlobs = []string{".env"}
+
+		resClean := CheckGitHygieneWithOptions(ctx, repo, cfg, &GitHygienePreResolved{
+			Known:          true,
+			InGitRepo:      true,
+			GitToplevel:    repo,
+			Branch:         "main",
+			TreeCleanKnown: true,
+			TreeClean:      true,
+		})
+		if resClean.Status != checks.StatusPass {
+			t.Fatalf("clean preresolved status = %s (%s), want PASS", resClean.Status, resClean.Detail)
+		}
+
+		resDirty := CheckGitHygieneWithOptions(ctx, repo, cfg, &GitHygienePreResolved{
+			Known:          true,
+			InGitRepo:      true,
+			GitToplevel:    repo,
+			Branch:         "main",
+			StagedKnown:    true,
+			StagedFiles:    nil,
+			TreeCleanKnown: true,
+			TreeClean:      false,
+		})
+		if resDirty.Status != checks.StatusWarn || !strings.Contains(resDirty.Detail, "dirty") {
+			t.Fatalf("dirty default branch preresolved = %+v, want WARN dirty", resDirty)
+		}
+
+		resBlocked := CheckGitHygieneWithOptions(ctx, repo, cfg, &GitHygienePreResolved{
+			Known:       true,
+			InGitRepo:   true,
+			GitToplevel: repo,
+			Branch:      "feat/x",
+			StagedKnown: true,
+			StagedFiles: []string{".env"},
+		})
+		if resBlocked.Status != checks.StatusFail || !strings.Contains(resBlocked.Detail, ".env") {
+			t.Fatalf("blocked staged glob preresolved = %+v, want FAIL .env", resBlocked)
+		}
+	})
+
+	// 3. RunDoctor with PATH="" preserves fatal git error StatusFail in findings_hygiene and workflow.
+	t.Run("run_doctor_empty_path_preserves_fatal_git_errors", func(t *testing.T) {
+		repo := t.TempDir()
+		home := t.TempDir()
+		cfg, _ := config.DefaultConfigForProfile("standard")
+		cfg.Mode = config.ModeProject
+		cfg.Workflow.StateMachine = "enforce"
+		if _, err := config.WriteConfig(repo, cfg, false); err != nil {
+			t.Fatal(err)
+		}
+
+		t.Setenv("PATH", "")
+		rep, err := RunDoctor(ctx, repo, DoctorOptions{
+			HomeDir:                 home,
+			DiskUsageFn:             ampleDisk,
+			AllowMissingSpecialists: true,
+			WorkflowChecker: func(context.Context, string, *config.Config, DoctorOptions) checks.CheckResult {
+				return checks.CheckResult{Name: "workflow", Status: checks.StatusPass, Detail: "ok"}
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunDoctor returned unexpected error: %v", err)
+		}
+		var findingsChk, workflowChk *checks.CheckResult
+		for i := range rep.Checks {
+			switch rep.Checks[i].Name {
+			case "findings_hygiene":
+				findingsChk = &rep.Checks[i]
+			case "workflow":
+				workflowChk = &rep.Checks[i]
+			}
+		}
+		if findingsChk == nil || findingsChk.Status != checks.StatusFail {
+			t.Fatalf("findings_hygiene = %+v, want StatusFail on fatal git error", findingsChk)
+		}
+		if workflowChk == nil || workflowChk.Status != checks.StatusFail {
+			t.Fatalf("workflow = %+v, want StatusFail on fatal git error", workflowChk)
+		}
+	})
+}

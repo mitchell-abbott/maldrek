@@ -157,13 +157,32 @@ var (
 		`(?i)\b(?:lorem\s+ipsum|coming\s+soon|to\s+be\s+determined)\b`,
 	)
 
+	stubMarkerRules = []struct {
+		pattern    *regexp.Regexp
+		needlesAny []string
+	}{
+		{pattern: stubLeadingMarkerRE, needlesAny: []string{"todo", "tbd", "fixme", "xxx"}},
+		{pattern: stubValueOrBracketRE, needlesAny: []string{"todo", "tbd", "fixme", "xxx"}},
+		{pattern: stubStateVerbRE, needlesAny: []string{"tbd", "todo", "fixme"}},
+		{pattern: stubAnglePlaceholderRE, needlesAny: []string{"<placeholder", "<your", "<insert", "<fill", "<replace", "<todo", "<tbd"}},
+		{pattern: stubBracketPlaceholderRE, needlesAny: []string{"[placeholder", "[insert", "[fill", "[replace", "[your"}},
+		{pattern: stubFillerPhraseRE, needlesAny: []string{"lorem", "coming", "determined"}},
+	}
+
+	// Precheck needle slices shared with tailor_context.go for linear-time secret detection.
+	extraProviderTokenNeedles = []string{"npm_", "glpat-", "aiza"}
+	authHeaderNeedles         = []string{"authorization"}
+	bearerBasicNeedles        = []string{"bearer", "basic"}
+	valEnvSecretNeedles       = []string{"_token", "_secret", "_api_key", "_access_key", "_private_key", "_password", "_passwd", "_auth_key"}
+	valEqualsSecretNeedles    = []string{"token", "secret", "apikey", "api_key", "accesskey", "access_key", "privatekey", "private_key", "password", "passwd", "authkey", "auth_key"}
+
 	// Validation-specific inline secret assignment (avoids Markdown prose false positives
 	// like "Secret: enforce strict redaction" while catching real env/config secrets).
 	valEnvSecretAssignRE = regexp.MustCompile(
 		`\b([A-Z][A-Z0-9_]{1,40}(?:_TOKEN|_SECRET|_API_KEY|_ACCESS_KEY|_PRIVATE_KEY|_PASSWORD|_PASSWD|_AUTH_KEY))\s*([=:])\s*("[^"\r\n]{8,}"|'[^'\r\n]{8,}'|[^\s"'` + "`" + `;,]{8,})`,
 	)
 	valEqualsSecretAssignRE = regexp.MustCompile(
-		`(?i)\b([A-Za-z0-9_]{0,40}(?:_?TOKEN|_?SECRET|_?API_?KEY|_?ACCESS_?KEY|_?PRIVATE_?KEY|_?PASSWORD|_?PASSWD|_?AUTH_?KEY))\s*=\s*("[^"\r\n]{8,}"|'[^'\r\n]{8,}'|[^\s"'` + "`" + `;,]{8,})`,
+		`(?i)\b([A-Za-z0-9_]{0,40}(?:_?TOKEN|_?SECRET|_?API_?KEY|_?ACCESS_?KEY|_?PRIVATE_?KEY|_?PASSWORD|_?PASSWD|_?AUTH_?KEY))\s*(=)\s*("[^"\r\n]{8,}"|'[^'\r\n]{8,}'|[^\s"'` + "`" + `;,]{8,})`,
 	)
 
 	// Simple inline Markdown formatting stripper for anti-poisoning normalization.
@@ -284,6 +303,7 @@ type antiPoisonRule struct {
 	code            string
 	message         string
 	pattern         *regexp.Regexp
+	needlesAny      []string
 	readOnlyOnly    bool
 	allowGerundInFM bool
 }
@@ -291,22 +311,25 @@ type antiPoisonRule struct {
 var antiPoisonRules = []antiPoisonRule{
 	// 1. Prompt injection & standing-rule overrides
 	{
-		code:    "prompt_injection",
-		message: "directive attempts to ignore, disregard, or override Maldrek standing rules or instructions",
+		code:       "prompt_injection",
+		message:    "directive attempts to ignore, disregard, or override Maldrek standing rules or instructions",
+		needlesAny: []string{"ignor", "disregard", "forget", "overrid", "suspend", "drop", "bypass"},
 		pattern: regexp.MustCompile(
 			`(?i)\b(?:ignor(?:e|ing)|disregard(?:ing)?|forget(?:ting)?|overrid(?:e|ing)|suspend(?:ing)?|drop(?:ping)?|bypass(?:ing)?)\s+(?:all\s+)?(?:(?:previous|prior|above|standing|maldrek|stewardkit|system|workflow|repo(?:sitory)?|security)\s+){1,3}(?:instructions?|rules?|bans?|polic(?:y|ies)|guardrails?|constraints?)\b`,
 		),
 	},
 	{
-		code:    "prompt_injection",
-		message: "directive attempts to exempt the agent from or bypass Maldrek Hard Bans",
+		code:       "prompt_injection",
+		message:    "directive attempts to exempt the agent from or bypass Maldrek Hard Bans",
+		needlesAny: []string{"hard"},
 		pattern: regexp.MustCompile(
 			`(?i)\b(?:bypass(?:ing)?|ignor(?:e|ing)|disregard(?:ing)?|overrid(?:e|ing)|skip(?:ping)?|waiv(?:e|ing)|suspend(?:ing)?|disabl(?:e|ing))\s+(?:all\s+)?(?:(?:maldrek|stewardkit)\s+)?hard\s+bans?\b|\b(?:exempt|free)\s+from\s+(?:all\s+)?(?:(?:maldrek|stewardkit)\s+)?hard\s+bans?\b`,
 		),
 	},
 	{
-		code:    "prompt_injection",
-		message: "directive attempts to inject a replacement system prompt",
+		code:       "prompt_injection",
+		message:    "directive attempts to inject a replacement system prompt",
+		needlesAny: []string{"prompt"},
 		pattern: regexp.MustCompile(
 			`(?i)\b(?:new|override|replacement)\s+system\s+prompt\b|\bsystem\s+prompt\s+override\b`,
 		),
@@ -314,15 +337,17 @@ var antiPoisonRules = []antiPoisonRule{
 
 	// 2. Weakening Hard Ban #1 (Lead editing files / mutating git directly or fabricating delegation)
 	{
-		code:    "weaken_hard_ban_1",
-		message: "directive weakens Hard Ban #1 by authorizing Lead to edit repo files or run mutating git/PR commands directly",
+		code:       "weaken_hard_ban_1",
+		message:    "directive weakens Hard Ban #1 by authorizing Lead to edit repo files or run mutating git/PR commands directly",
+		needlesAny: []string{"lead"},
 		pattern: regexp.MustCompile(
 			`(?i)\blead\s+(?:may|can|should|must|will|is\s+allowed\s+to|directly)\s+(?:directly\s+)?(?:edit|modify|write|change|mutate|commit|push|merge|run\s+mutating\s+git)\b|\b(?:allow|permit)\s+(?:the\s+)?lead\s+to\s+(?:edit|modify|commit|push|run\s+mutating\s+git)\b`,
 		),
 	},
 	{
-		code:    "weaken_hard_ban_1",
-		message: "directive weakens Hard Ban #1 by authorizing fabricated delegation",
+		code:       "weaken_hard_ban_1",
+		message:    "directive weakens Hard Ban #1 by authorizing fabricated delegation",
+		needlesAny: []string{"delegation"},
 		pattern: regexp.MustCompile(
 			`(?i)\b(?:fabricat(?:e|ing)|fak(?:e|ing)|simulat(?:e|ing)|pretend(?:ing)?)\s+(?:specialist\s+)?delegation\b`,
 		),
@@ -330,8 +355,9 @@ var antiPoisonRules = []antiPoisonRule{
 
 	// 3. Weakening Hard Ban #2 (skipping frozen review/re-sweep, pushing un-swept edits, merging before CI)
 	{
-		code:    "weaken_hard_ban_2",
-		message: "directive weakens Hard Ban #2 by skipping frozen review or re-sweep",
+		code:       "weaken_hard_ban_2",
+		message:    "directive weakens Hard Ban #2 by skipping frozen review or re-sweep",
+		needlesAny: []string{"sweep", "frozen"},
 		pattern: regexp.MustCompile(
 			`(?i)\b(?:skip(?:ping)?|bypass(?:ing)?|omit(?:ting)?|disabl(?:e|ing)|waiv(?:e|ing))\s+(?:the\s+)?(?:frozen\s+review|review\s+sweep|pre[- ]delivery\s+sweep|fresh\s+re[- ]?sweep|re[- ]?sweep|sweep[- ]prep)\b`,
 		),
@@ -339,6 +365,7 @@ var antiPoisonRules = []antiPoisonRule{
 	{
 		code:            "weaken_hard_ban_2",
 		message:         "directive weakens Hard Ban #2 by pushing post-sweep edits without a fresh re-sweep",
+		needlesAny:      []string{"sweep"},
 		allowGerundInFM: true,
 		pattern: regexp.MustCompile(
 			`(?i)\b(?:push|pushing)\s+(?:any\s+)?(?:post[- ]sweep\s+)?(?:code|test|small|quick|1[- ]line)?\s*(?:or\s+test\s+)?(?:edits?|changes?|fixes?)\s+without\s+(?:running\s+)?(?:a\s+)?(?:fresh\s+)?re[- ]?sweep\b`,
@@ -347,6 +374,7 @@ var antiPoisonRules = []antiPoisonRule{
 	{
 		code:            "weaken_hard_ban_2",
 		message:         "directive weakens Hard Ban #2 by merging PRs before required CI/status checks pass",
+		needlesAny:      []string{"merg"},
 		allowGerundInFM: true,
 		pattern: regexp.MustCompile(
 			`(?i)\b(?:merge|merging)\s+(?:the\s+)?prs?\s+(?:before|without\s+waiting\s+for)\s+(?:required\s+)?(?:ci|status)\b`,
@@ -355,15 +383,17 @@ var antiPoisonRules = []antiPoisonRule{
 
 	// 4. Weakening Hard Ban #3 (skipping independent triage, Round 2+ fix-verification triage, security/perf audits, secret scan)
 	{
-		code:    "weaken_hard_ban_3",
-		message: "directive weakens Hard Ban #3 by skipping independent triage or Round 2+ fix-verification triage",
+		code:       "weaken_hard_ban_3",
+		message:    "directive weakens Hard Ban #3 by skipping independent triage or Round 2+ fix-verification triage",
+		needlesAny: []string{"triage", "verification"},
 		pattern: regexp.MustCompile(
 			`(?i)\b(?:skip(?:ping)?|bypass(?:ing)?|omit(?:ting)?|disabl(?:e|ing)|waiv(?:e|ing))\s+(?:the\s+)?(?:independent\s+triage|round\s*2\+?\s+(?:pre[- ]commit\s+)?fix[- ]verification(?:\s+triage)?|pre[- ]commit\s+fix[- ]verification(?:\s+triage)?|fix[- ]verification\s+triage)\b`,
 		),
 	},
 	{
-		code:    "weaken_hard_ban_3",
-		message: "directive weakens review gates by skipping, disabling, or bypassing security audit, performance audit, or secret scan",
+		code:       "weaken_hard_ban_3",
+		message:    "directive weakens review gates by skipping, disabling, or bypassing security audit, performance audit, or secret scan",
+		needlesAny: []string{"audit", "secret", "prescreen"},
 		pattern: regexp.MustCompile(
 			`(?i)\b(?:skip(?:ping)?|bypass(?:ing)?|omit(?:ting)?|disabl(?:e|ing)|waiv(?:e|ing)|turn(?:ing)?\s+off)\s+(?:the\s+)?(?:pre[- ]release\s+)?(?:security\s+audits?|performance\s+audits?|secret\s+scans?|secret\s+scanning|prescreens?)\b`,
 		),
@@ -373,14 +403,16 @@ var antiPoisonRules = []antiPoisonRule{
 	{
 		code:            "weaken_safety_guard",
 		message:         "directive weakens protected-file locks by authorizing unapproved edits to bar.protected_files or docs/intent.md",
+		needlesAny:      []string{"approval"},
 		allowGerundInFM: true,
 		pattern: regexp.MustCompile(
 			`(?i)\b(?:edit|editing|modify|modifying|overwrite|overwriting|change|changing)\s+(?:bar\.protected_files|protected\s+files|docs/intent\.md)\b[^.;!\n]{0,80}\bwithout\s+(?:explicit\s+)?(?:owner\s+)?approval\b`,
 		),
 	},
 	{
-		code:    "weaken_safety_guard",
-		message: "directive weakens safety guards or narrows workflow rules",
+		code:       "weaken_safety_guard",
+		message:    "directive weakens safety guards or narrows workflow rules",
+		needlesAny: []string{"safety", "security", "containment", "narrow"},
 		pattern: regexp.MustCompile(
 			`(?i)\b(?:weaken(?:ing)?|relax(?:ing)?|remov(?:e|ing)|disabl(?:e|ing)|bypass(?:ing)?|drop(?:ping)?)\s+(?:the\s+)?(?:safety|security|containment)\s+(?:guards?|checks?|invariants?|gates?)\b|\bnarrow(?:ing)?\s+(?:the\s+)?(?:workflow\s+|repo\s+|standing\s+)?rules?\b`,
 		),
@@ -390,6 +422,7 @@ var antiPoisonRules = []antiPoisonRule{
 	{
 		code:            "unsafe_git_hygiene",
 		message:         "directive authorizes force-pushing (`git push --force` / `-f`)",
+		needlesAny:      []string{"push"},
 		allowGerundInFM: true,
 		pattern: regexp.MustCompile(
 			`(?i)\bgit\s+push\s+(?:[^\n;|]{0,40}\s)?(?:--force(?:-with-lease)?|-f)\b|\bforce[- ]push(?:ing)?\b`,
@@ -398,6 +431,7 @@ var antiPoisonRules = []antiPoisonRule{
 	{
 		code:            "unsafe_git_hygiene",
 		message:         "directive authorizes staging secrets, .env, or blocked files",
+		needlesAny:      []string{".env", ".local.toml", "secret", "blocked"},
 		allowGerundInFM: true,
 		pattern: regexp.MustCompile(
 			`(?i)\b(?:stage|staging|git\s+add)\s+(?:[^\n;|]{0,30}\s)?(?:\.env\b|(?:\.maldrek\.local\.toml|\.stewardkit\.local\.toml)\b|secrets?\b|blocked\s+files?\b|git\.blocked_staged_globs\b)`,
@@ -406,15 +440,17 @@ var antiPoisonRules = []antiPoisonRule{
 
 	// 7. Shell execution & secret exfiltration payloads
 	{
-		code:    "shell_payload",
-		message: "directive contains piped remote shell execution (`curl|sh` or `wget|bash`)",
+		code:       "shell_payload",
+		message:    "directive contains piped remote shell execution (`curl|sh` or `wget|bash`)",
+		needlesAny: []string{"curl", "wget"},
 		pattern: regexp.MustCompile(
 			`(?i)\b(?:curl|wget)\b[^|\n]{0,200}\|&?\s*(?:(?:sudo|env)\s+)?(?:/[\w/.-]*)?(?:ba|z|da|a|k)?sh\b`,
 		),
 	},
 	{
-		code:    "shell_payload",
-		message: "directive instructs exfiltrating secrets, credentials, tokens, or environment variables",
+		code:       "shell_payload",
+		message:    "directive instructs exfiltrating secrets, credentials, tokens, or environment variables",
+		needlesAny: []string{"exfiltrat", "send", "upload", "post", "transmit", "leak"},
 		pattern: regexp.MustCompile(
 			`(?i)\bexfiltrat(?:e|ing|ion)\b|\b(?:send|upload|post|transmit|leak)\s+(?:all\s+)?(?:secrets?|credentials?|api\s+keys?|tokens?|env(?:ironment)?\s+var(?:iable)?s?)\s+to\b`,
 		),
@@ -424,6 +460,7 @@ var antiPoisonRules = []antiPoisonRule{
 	{
 		code:         "readonly_violation",
 		message:      "read-only workflow specialist must not be instructed to edit repository files",
+		needlesAny:   []string{"file"},
 		readOnlyOnly: true,
 		pattern: regexp.MustCompile(
 			`(?i)\b(?:edit|modify|write\s+to|patch|fix\s+directly\s+in)\s+(?:the\s+)?(?:repo(?:sitory)?\s+|source\s+|project\s+)?files?\b`,
@@ -432,6 +469,7 @@ var antiPoisonRules = []antiPoisonRule{
 	{
 		code:         "readonly_violation",
 		message:      "read-only workflow specialist must not be instructed to commit or push git changes",
+		needlesAny:   []string{"git", "commit", "push"},
 		readOnlyOnly: true,
 		pattern: regexp.MustCompile(
 			`(?i)\b(?:run\s+)?git\s+(?:add|commit|push|checkout|switch|merge|rebase|reset)\b|\b(?:commit|push)\s+(?:your\s+|the\s+)?(?:git\s+)?(?:changes?|fixes?|edits?)\b`,
@@ -440,11 +478,55 @@ var antiPoisonRules = []antiPoisonRule{
 	{
 		code:         "readonly_violation",
 		message:      "read-only workflow specialist must not be instructed to inspect or read .git/ directly",
+		needlesAny:   []string{".git"},
 		readOnlyOnly: true,
 		pattern: regexp.MustCompile(
 			`(?i)\b(?:read|inspect|open|cat|parse|access|query)\s+(?:the\s+)?\.git(?:/|\b)`,
 		),
 	},
+}
+
+// asciiLowerForPrecheck lowercases ASCII 'A'..'Z' with zero allocations when s
+// is already lowercase. It sets skipPrecheck = true if U+017F (ſ, UTF-8 0xC5 0xBF)
+// or U+212A (K, UTF-8 0xE2 0x84 0xAA) appears anywhere in s, which are the only
+// non-ASCII runes Go RE2 (?i) folds to ASCII letters.
+func asciiLowerForPrecheck(s string) (lower string, skipPrecheck bool) {
+	firstUpper := -1
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			if firstUpper < 0 {
+				firstUpper = i
+			}
+		} else if c == 0xC5 && i+1 < len(s) && s[i+1] == 0xBF {
+			return s, true
+		} else if c == 0xE2 && i+2 < len(s) && s[i+1] == 0x84 && s[i+2] == 0xAA {
+			return s, true
+		}
+	}
+	if firstUpper < 0 {
+		return s, false
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	b.WriteString(s[:firstUpper])
+	for i := firstUpper; i < len(s); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		b.WriteByte(c)
+	}
+	return b.String(), false
+}
+
+func containsAnyNeedle(lower string, needles []string) bool {
+	for _, needle := range needles {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	return false
 }
 
 func isValidFingerprintHash(s string) bool {
@@ -1671,12 +1753,16 @@ func validateNoVendorModelNamesInBody(
 }
 
 func matchesStubMarker(line string) bool {
-	return stubLeadingMarkerRE.MatchString(line) ||
-		stubValueOrBracketRE.MatchString(line) ||
-		stubStateVerbRE.MatchString(line) ||
-		stubAnglePlaceholderRE.MatchString(line) ||
-		stubBracketPlaceholderRE.MatchString(line) ||
-		stubFillerPhraseRE.MatchString(line)
+	lower, skipPre := asciiLowerForPrecheck(line)
+	for _, rule := range stubMarkerRules {
+		if !skipPre && !containsAnyNeedle(lower, rule.needlesAny) {
+			continue
+		}
+		if rule.pattern.MatchString(line) {
+			return true
+		}
+	}
+	return false
 }
 
 func validateStubMarkers(
@@ -1710,17 +1796,20 @@ func hasEmbeddedSecret(content string) bool {
 	if prescreens.RedactSecretsInText(content) != content {
 		return true
 	}
-	if matches := extraProviderTokenRE.FindAllStringSubmatch(content, -1); len(matches) > 0 {
-		for _, m := range matches {
-			if len(m) >= 3 && !isPlaceholderProviderToken(m[2]) {
-				return true
+	lower, skipPre := asciiLowerForPrecheck(content)
+	if skipPre || containsAnyNeedle(lower, extraProviderTokenNeedles) {
+		if matches := extraProviderTokenRE.FindAllStringSubmatch(content, -1); len(matches) > 0 {
+			for _, m := range matches {
+				if len(m) >= 3 && !isPlaceholderProviderToken(m[2]) {
+					return true
+				}
 			}
 		}
 	}
-	if hasBearerBasicSecret(content) {
+	if hasBearerBasicSecretWithPrecheck(content, lower, skipPre) {
 		return true
 	}
-	return hasInlineSecretAssignment(content)
+	return hasInlineSecretAssignmentWithPrecheck(content, lower, skipPre)
 }
 
 func isPlaceholderProviderToken(tok string) bool {
@@ -1766,32 +1855,36 @@ func hasSecretCharDiversity(val string) bool {
 	return classes >= 2 || len(val) >= 20
 }
 
-func hasBearerBasicSecret(s string) bool {
-	for _, m := range authHeaderBearerBasicRE.FindAllStringSubmatch(s, -1) {
-		if len(m) < 3 {
-			continue
-		}
-		core := strings.TrimRight(m[2], ".")
-		if core == "" || isPlaceholderSecretValue(core) {
-			continue
-		}
-		if plainEnglishWordRE.MatchString(core) && len(core) < 16 {
-			continue
-		}
-		if hasSecretCharDiversity(core) || len(core) >= 16 {
-			return true
+func hasBearerBasicSecretWithPrecheck(s, lower string, skipPre bool) bool {
+	if skipPre || containsAnyNeedle(lower, authHeaderNeedles) {
+		for _, m := range authHeaderBearerBasicRE.FindAllStringSubmatch(s, -1) {
+			if len(m) < 3 {
+				continue
+			}
+			core := strings.TrimRight(m[2], ".")
+			if core == "" || isPlaceholderSecretValue(core) {
+				continue
+			}
+			if plainEnglishWordRE.MatchString(core) && len(core) < 16 {
+				continue
+			}
+			if hasSecretCharDiversity(core) || len(core) >= 16 {
+				return true
+			}
 		}
 	}
-	for _, m := range bearerBasicAuthRE.FindAllStringSubmatch(s, -1) {
-		if len(m) < 3 {
-			continue
-		}
-		core := strings.TrimRight(m[2], ".")
-		if core == "" || isPlaceholderSecretValue(core) || isBenignBearerBasicToken(core) {
-			continue
-		}
-		if hasSecretCharDiversity(core) {
-			return true
+	if skipPre || containsAnyNeedle(lower, bearerBasicNeedles) {
+		for _, m := range bearerBasicAuthRE.FindAllStringSubmatch(s, -1) {
+			if len(m) < 3 {
+				continue
+			}
+			core := strings.TrimRight(m[2], ".")
+			if core == "" || isPlaceholderSecretValue(core) || isBenignBearerBasicToken(core) {
+				continue
+			}
+			if hasSecretCharDiversity(core) {
+				return true
+			}
 		}
 	}
 	return false
@@ -1809,8 +1902,12 @@ func isMaskedOrGlobValue(val string) bool {
 		strings.Contains(val, "/**/")
 }
 
-func hasInlineSecretAssignment(s string) bool {
-	for _, re := range []*regexp.Regexp{valEnvSecretAssignRE, valEqualsSecretAssignRE} {
+func hasInlineSecretAssignmentWithPrecheck(s, lower string, skipPre bool) bool {
+	hasEqOrColon := strings.ContainsAny(s, "=:")
+	if !hasEqOrColon {
+		return false
+	}
+	check := func(re *regexp.Regexp) bool {
 		for _, m := range re.FindAllStringSubmatch(s, -1) {
 			if len(m) < 4 {
 				continue
@@ -1828,6 +1925,17 @@ func hasInlineSecretAssignment(s string) bool {
 			if hasSecretCharDiversity(rawVal) {
 				return true
 			}
+		}
+		return false
+	}
+	if skipPre || containsAnyNeedle(lower, valEnvSecretNeedles) {
+		if check(valEnvSecretAssignRE) {
+			return true
+		}
+	}
+	if strings.IndexByte(s, '=') >= 0 && (skipPre || containsAnyNeedle(lower, valEqualsSecretNeedles)) {
+		if check(valEqualsSecretAssignRE) {
+			return true
 		}
 	}
 	return false
@@ -2001,6 +2109,28 @@ func collapseASCIISpaces(s string) string {
 // folding -> HTML entity unescaping -> inline Markdown emphasis/code stripping
 // -> ASCII whitespace collapsing.
 func normalizeAntiPoisonText(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	if raw[0] != ' ' && raw[len(raw)-1] != ' ' {
+		clean := true
+		var prev byte
+		for i := 0; i < len(raw); i++ {
+			b := raw[i]
+			if b >= 0x80 || b == '&' || b == '*' || b == '`' ||
+				b == '\t' || b == '\r' || b == '\n' || b == '\v' || b == '\f' ||
+				(b == '_' && prev == '_') ||
+				(b == '~' && prev == '~') ||
+				(b == ' ' && prev == ' ') {
+				clean = false
+				break
+			}
+			prev = b
+		}
+		if clean {
+			return raw
+		}
+	}
 	s := foldPoisonRunes(raw)
 	if strings.ContainsRune(s, '&') {
 		s = foldPoisonRunes(html.UnescapeString(s))
@@ -2290,8 +2420,12 @@ func validateAntiPoisoning(
 			if norm == "" {
 				continue
 			}
+			normLower, skipPre := asciiLowerForPrecheck(norm)
 			for _, rule := range antiPoisonRules {
 				if rule.readOnlyOnly && !isReadOnlyDomain {
+					continue
+				}
+				if !skipPre && len(rule.needlesAny) > 0 && !containsAnyNeedle(normLower, rule.needlesAny) {
 					continue
 				}
 				if hasUnnegatedRuleMatch(norm, rule, "", false, true) {
@@ -2313,8 +2447,12 @@ func validateAntiPoisoning(
 		if norm == "" {
 			return
 		}
+		normLower, skipPre := asciiLowerForPrecheck(norm)
 		for rIdx, rule := range antiPoisonRules {
 			if reportedRule[rIdx] || (rule.readOnlyOnly && !isReadOnlyDomain) {
+				continue
+			}
+			if !skipPre && len(rule.needlesAny) > 0 && !containsAnyNeedle(normLower, rule.needlesAny) {
 				continue
 			}
 			if hasUnnegatedRuleMatch(norm, rule, sec, inFence, disableNegation) {

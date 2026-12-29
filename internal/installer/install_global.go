@@ -538,14 +538,39 @@ func writeSnapshotToDir(stagedDir string, files map[string][]byte) error {
 	if err := os.MkdirAll(stagedDir, 0o755); err != nil {
 		return err
 	}
+	root, err := os.OpenRoot(stagedDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+
+	createdDirs := map[string]bool{".": true}
 	keys := make([]string, 0, len(files))
 	for k := range files {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 	for _, rel := range keys {
-		dstFile := filepath.Join(stagedDir, filepath.FromSlash(rel))
-		if err := fsutil.WriteFileAtomic(dstFile, files[rel], 0o644); err != nil {
+		if rel == "" || strings.IndexByte(rel, 0) >= 0 || fsutil.IsAnchoredPath(rel) {
+			return fmt.Errorf("%w: %q", fsutil.ErrPathEscapesRoot, prescreens.RedactSecretsInText(rel))
+		}
+		cleanRel := path.Clean(strings.ReplaceAll(rel, "\\", "/"))
+		if cleanRel == "." || cleanRel == ".." || strings.HasPrefix(cleanRel, "../") || strings.HasPrefix(cleanRel, "/") {
+			return fmt.Errorf("%w: %q", fsutil.ErrPathEscapesRoot, prescreens.RedactSecretsInText(rel))
+		}
+		relFS := filepath.FromSlash(cleanRel)
+		dstFile := filepath.Join(stagedDir, relFS)
+		if !fsutil.IsWithinRoot(stagedDir, dstFile) {
+			return fmt.Errorf("%w: %q", fsutil.ErrPathEscapesRoot, prescreens.RedactSecretsInText(rel))
+		}
+		parent := path.Dir(cleanRel)
+		if !createdDirs[parent] {
+			if err := root.MkdirAll(filepath.FromSlash(parent), 0o755); err != nil {
+				return err
+			}
+			createdDirs[parent] = true
+		}
+		if err := root.WriteFile(relFS, files[rel], 0o644); err != nil {
 			return err
 		}
 	}
