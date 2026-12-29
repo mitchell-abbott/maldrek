@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/item8-4a-prod-hotpath-speedups` | Dec 29, 2026, 2:26 PM CST | In Progress (Round 4 fix) | Fresh Round 4 frozen sweep |
+| `feat/item8-4a-prod-hotpath-speedups` | Dec 29, 2026, 2:26 PM CST | Completed (Dec 29, 2026, 4:09 PM CST) | Optimized production hot paths across gitutil, installer, skills, nits, config, findings, doctor, sweepreceipt, checkbar, sweepprep, and hooks; cleared frozen review sweep with zero open findings |
 
 ## Active Branch Steps & Kept Findings
 
@@ -65,25 +65,13 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `R1-D2` | Dropped | — | Dropped | Out-of-bar style polish (REF-03, internal/hooks/guard_subagent.go:382-385); routed to docs/nits/refactor.md. (Dec 28, 2026, 6:57 PM CST) |
 | `I83-VER-2` | Dropped | — | Dropped | VER-2 (verifier): Operational live binary rebuild after Round 2 fixes. — Dropped: Operational live binary rebuild step after Round 2 fixes (not a code defect). (Dec 28, 2026, 10:13 PM CST) |
 | `I83-Refactor-Nit-4` | Dropped | — | Dropped | Refactor-Nit-4 (refactoring): Pre-existing untouched isReservedStewardSkill in guard_subagent.go:378. — Dropped: Pre-existing untouched function out of branch scope. (Dec 28, 2026, 10:13 PM CST) |
-| `I84A-R1-K1` | Keep | — | Fixed | internal/checkbar/checkbar.go:2898 — collectGitPrescreenInputs now calls gitCache.ensurePorcelain(gctx) before reading porcelainRaw when ResolvedGit has worktree changes. |
-| `I84A-R1-K2` | Keep | — | Fixed | internal/gitutil/gitutil_test.go:1532 — TestResolveGitExecutableCacheAndPathInvalidation retains .CMD in PATHEXT for Windows git.cmd resolution. |
-| `I84A-R1-K3` | Keep | — | Fixed | internal/checkbar/checkbar.go:3604, internal/sweepprep/sweepprep.go:1285, internal/sweepprep/precommit.go:1114 — restrict porcelain staged filter to ACMR and guard TreeCleanKnown/StagedKnown on repoSubpath == ''. |
-| `I84A-R1-K4` | Keep | — | Fixed | internal/checkbar/checkbar.go:819,3651 — cache resolvedCommittedErr fail-closed in ensureResolvedCommittedPaths and guard ChangedPathsKnown on resolvedCommittedErr == nil. |
-| `I84A-R1-K5` | Keep | — | Fixed | internal/sweepprep/baseline.go:559 — resolve baseSHA/merge-base and fail closed on invalid explicit --base in resolveBaselineGitAndChecks. |
-| `I84A-R1-K6` | Keep | — | Fixed | internal/hooks/git_run.go:878 — preserve non-default/invalid diffBase in headReceiptHasFindingsOrTally when preGit == nil. |
-| `I84A-R1-K7` | Keep | — | Fixed | internal/skills/validate.go:184 — capture (=) in valEqualsSecretAssignRE so Gate D hasInlineSecretAssignmentWithPrecheck catches lowercase/mixed-case key=secret assignments. |
-| `I84A-R1-K8` | Keep | — | Fixed | internal/sweepprep/sweepprep.go:1874 — add saturatedCount/stoppedEarly early-exit in collectBatchedAutoSymbolRefs once all batched symbols reach per-symbol cap. |
-| `I84A-R1-K9` | Keep | — | Fixed | internal/sweepprep/sweepprep.go:1924 — trigger overflowFallback on lineExceeded whenever unsaturated symbols remain unmatched in prefix. |
-| `I84A-R1-K10` | Keep | — | Fixed | internal/skills/validate.go:1858,1910, internal/sweepprep/sweepprep.go:1132 — delete orphaned zero-caller wrappers hasBearerBasicSecret, hasInlineSecretAssignment, and runFoldedBarGateChecks. |
-| `I84A-R1-K11` | Keep | — | Fixed | internal/sweepprep/sweepprep.go:1744,1834 — extract shared grepLineFilter across parseGrepOutputStream and collectBatchedAutoSymbolRefs and drop unused int return. |
 | `I84A-R1-D1` | Dropped | — | Dropped | internal/sweepprep/sweepprep.go:1834,2099 — grepArgs helper extraction — Dropped: Fails Rule-of-Three (only two sites) with intentional flag divergence because batched git grep must omit -m so hot symbols cannot starve other symbols. (Dec 29, 2026, 3:16 PM CST) |
-| `I84A-R2-K1` | Keep | — | Fixed | internal/gitutil/gitutil.go:382-407 — resolveWorktreePureFS now resolves symlinks via filepath.Abs and fsutil.ResolveExistingPrefix before calling FindGitRootPureFS and ResolveGitControlDirsPureFS so symlinked repo subdirectories resolve cleanly without spawning git. |
-| `I84A-R3-K1` | Keep | Bar #1 (Bug) | Fixed | internal/sweepreceipt/hash.go:464 (computeNonExemptTreeHashFromGitWithRange) gated ... -> .. orphan/shallow fallback on English stderr substring "no merge base", breaking under non-English Git locales; replaced with locale-independent non-fatal exit check (diffRes.ExitCode > 0 && !errors.Is(diffErr, exec.ErrNotFound) && !errors.Is(diffErr, gitutil.ErrOutputTooLarge)) and pinned with localized fake-git wrapper subtest inside TestSweepReceiptHashExemptVsCodeChange. |
 
 ## Completed Branches
 
 | Branch | Started (CT) | Merged (CT) | Merge Commit | Summary |
 | --- | --- | --- | --- | --- |
+| `feat/item8-4a-prod-hotpath-speedups` | Dec 29, 2026, 2:26 PM CST | Dec 29, 2026, 4:09 PM CST | — | Optimized production hot paths across gitutil, installer, skills, nits, config, findings, doctor, sweepreceipt, checkbar, sweepprep, and hooks; cleared frozen review sweep with zero open findings |
 | `feat/item8-3-antigravity-compaction-persistence` | Dec 28, 2026, 10:13 PM CST | Dec 29, 2026, 9:29 AM CST | — | All 6 sweep rounds cleared (0 kept findings across code-review, security-audit, performance-audit, refactoring, verifier, release-manager, and independent triage on HEAD 4c525bb; live Antigravity self-dogfooding verified) |
 | `feat/item8-2-5-maldrek-rebrand` | Dec 28, 2026, 6:57 PM CST | Dec 28, 2026, 7:41 PM CST | — | Seamless stewardkit -> maldrek rebrand for v3.0.0: Round 1 (12 kept, 2 dropped), Round 2 (1 kept CR2-1), Round 3 clean 0/0/0/0 across all 7 passes, S8 conformance-audit passed (0 findings) |
 | `feat/item8-2-anti-adversarial-and-bloat-removal` | Dec 28, 2026, 4:27 AM CST | Dec 28, 2026, 1:05 PM CST | — | Completed anti-adversarial and real-scenario simplification overhaul: Anti-Adversarial, Zero-Self-Defense, and User Config Sovereignty Hard Blockers across intent, rules, skills, 38 blueprints, and 18 specialists; full repo-wide self-defense bloat removal; bar.ratchet_no_growth_globs hard removal; pure-FS gitignored local-file exemption; stateless Stop hook; Round 4 frozen sweep and S8 conformance audit clean (0/0/0/0). |
