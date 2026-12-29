@@ -25,8 +25,9 @@ import (
 )
 
 const (
-	compactionStoreSubdir    = "compaction"
-	compactionTruncateMarker = "\n<truncated "
+	compactionStoreSubdir             = "compaction"
+	compactionTruncateMarker          = "\n<truncated "
+	maxCoordinatorInlineObservedLanes = 8 // newest 8 spawns inline; full 24 preserved in .md/.json ledger
 )
 
 type persistedSubagentUnit struct {
@@ -282,19 +283,69 @@ func writeCompactionFileAtomic(path string, data []byte) error {
 	return nil
 }
 
+func readRegularCompactionDirEntry(path string, de os.DirEntry, maxBytes int64) ([]byte, error) {
+	if de != nil {
+		dt := de.Type()
+		if dt&os.ModeSymlink != 0 {
+			return nil, fsutil.ErrSymlinkOrJunction
+		}
+		if dt.IsRegular() {
+			b, err := fsutil.ReadBytesBounded(path, maxBytes)
+			if err != nil {
+				return nil, redactCompactionFileError(err)
+			}
+			return b, nil
+		}
+		if dt != 0 {
+			return nil, newHooksError("compaction entry %q is not a regular file", prescreens.RedactSecretsInText(path))
+		}
+	}
+	return readRegularCompactionFile(path, maxBytes)
+}
+
+func readCompactionJSON[T any](path string) (T, bool) {
+	var zero T
+	data, err := readRegularCompactionFile(path, MaxCompactionLedgerBytes)
+	if err != nil {
+		return zero, false
+	}
+	var v T
+	if err := json.Unmarshal(data, &v); err != nil {
+		return zero, false
+	}
+	return v, true
+}
+
+func writeCompactionLedgerPair(jsonPath, mdPath string, marshaler json.Marshaler, md string) error {
+	jsonBytes, err := marshaler.MarshalJSON()
+	if err != nil {
+		return err
+	}
+	if err := writeCompactionFileAtomic(jsonPath, append(jsonBytes, '\n')); err != nil {
+		return err
+	}
+	return writeCompactionFileAtomic(mdPath, []byte(md))
+}
+
+func parseCompactionTimestamp(raw string) (time.Time, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return time.Time{}, false
+	}
+	if t, err := time.Parse(time.RFC3339Nano, trimmed); err == nil {
+		return t.UTC(), true
+	}
+	if t, err := time.Parse(time.RFC3339, trimmed); err == nil {
+		return t.UTC(), true
+	}
+	return time.Time{}, false
+}
+
 func loadCompactionCursor(dir, convID string) (CompactionCursor, bool) {
 	if strings.TrimSpace(dir) == "" || strings.TrimSpace(convID) == "" {
 		return CompactionCursor{}, false
 	}
-	data, err := readRegularCompactionFile(compactionCursorPath(dir, convID), MaxCompactionLedgerBytes)
-	if err != nil {
-		return CompactionCursor{}, false
-	}
-	var cur CompactionCursor
-	if err := json.Unmarshal(data, &cur); err != nil {
-		return CompactionCursor{}, false
-	}
-	return cur, true
+	return readCompactionJSON[CompactionCursor](compactionCursorPath(dir, convID))
 }
 
 func saveCompactionCursor(dir string, cur CompactionCursor, now time.Time) error {
@@ -496,36 +547,60 @@ func renderCoordinatorInlineAnchor(rec CoordinatorLedgerRecord, ledgerPath strin
 			return
 		}
 		header := fmt.Sprintf("- **%s:**\n", label)
-		if !appendLine(header) {
+		rem := bodyBudget - b.Len() - len(header)
+		if rem <= 0 {
 			truncated = true
 			return
 		}
 		if newestTail {
-			// Render newest items first while preserving chronological display.
-			maxItems := len(items)
-			start := 0
-			for start < maxItems {
-				size := 0
-				for i := start; i < maxItems; i++ {
-					size += len(fmt.Sprintf("  - %s\n", sanitizeCompactSpecInline(items[i])))
-				}
-				if b.Len()+size <= bodyBudget {
+			// Single O(K) backwards linear scan preserving chronological display.
+			chosen := make([]string, 0, len(items))
+			used := 0
+			for i := len(items) - 1; i >= 0; i-- {
+				line := fmt.Sprintf("  - %s\n", sanitizeCompactSpecInline(items[i]))
+				if used+len(line) > rem {
 					break
 				}
-				start++
+				chosen = append(chosen, line)
+				used += len(line)
 			}
-			if start > 0 {
-				truncated = true
-			}
-			for i := start; i < maxItems; i++ {
-				if !appendLine(fmt.Sprintf("  - %s\n", sanitizeCompactSpecInline(items[i]))) {
+			if len(chosen) == 0 {
+				const prefix = "  - "
+				const suffix = "...\n"
+				avail := rem - len(prefix) - len(suffix)
+				if avail <= 0 {
 					truncated = true
 					return
 				}
+				trunc := truncateUTF8Bytes(sanitizeCompactSpecInline(items[len(items)-1]), avail)
+				if trunc == "" {
+					truncated = true
+					return
+				}
+				b.WriteString(header)
+				b.WriteString(prefix)
+				b.WriteString(trunc)
+				b.WriteString(suffix)
+				truncated = true
+				return
+			}
+			if len(chosen) < len(items) {
+				truncated = true
+			}
+			b.WriteString(header)
+			for i := len(chosen) - 1; i >= 0; i-- {
+				b.WriteString(chosen[i])
 			}
 			return
 		}
-		for _, item := range items {
+		firstLine := fmt.Sprintf("  - %s\n", sanitizeCompactSpecInline(items[0]))
+		if len(firstLine) > rem {
+			truncated = true
+			return
+		}
+		b.WriteString(header)
+		b.WriteString(firstLine)
+		for _, item := range items[1:] {
 			line := fmt.Sprintf("  - %s\n", sanitizeCompactSpecInline(item))
 			if !appendLine(line) {
 				truncated = true
@@ -534,17 +609,20 @@ func renderCoordinatorInlineAnchor(rec CoordinatorLedgerRecord, ledgerPath strin
 		}
 	}
 
+	omittedOlderSpawns := len(red.ObservedLanes) > maxCoordinatorInlineObservedLanes
+	inlineObservedLanes := capNewestSlice(red.ObservedLanes, maxCoordinatorInlineObservedLanes)
+
 	writeBullets("User Directives", red.UserDirectives, true)
 	writeBullets("Locked Owner Decisions", red.LockedDecisions, false)
 	writeBullets("Negative Constraints", red.NegativeConstraints, false)
 	writeBullets("Workflow Tasks", red.WorkflowTasks, false)
 	writeBullets("Active Worker Lanes", red.ActiveLanes, false)
-	writeBullets("Recent Observed Worker Spawns", red.ObservedLanes, true)
 	writeBullets("Ad-Hoc Subagent Messages", red.AdhocMessages, true)
 	writeBullets("Milestones", red.Milestones, false)
+	writeBullets("Recent Observed Worker Spawns", inlineObservedLanes, true)
 	writeBullets("Notes", red.Notes, false)
 
-	if truncated {
+	if truncated || omittedOlderSpawns {
 		marker := "  - ...(truncated; read ledger path for full details)\n"
 		if b.Len()+len(marker) <= bodyBudget {
 			b.WriteString(marker)
@@ -597,58 +675,58 @@ func renderSubagentFollowupBlock(followup *SubagentFollowupRecord, followupPath 
 		return ""
 	}
 	red := followup.RedactedCopy()
-	var b strings.Builder
-	b.WriteString("### Ad-Hoc Follow-Up Directives\n")
+	var hb strings.Builder
+	hb.WriteString("### Ad-Hoc Follow-Up Directives\n")
 	if followupPath != "" {
-		fmt.Fprintf(&b, "- **Follow-Up Path:** %s\n", mdutil.FormatInlineCode(sanitizeCompactSpecInline(followupPath)))
+		fmt.Fprintf(&hb, "- **Follow-Up Path:** %s\n", mdutil.FormatInlineCode(sanitizeCompactSpecInline(followupPath)))
 	}
-	lines := make([]string, 0, len(red.Entries))
-	for _, entry := range red.Entries {
-		ts := entry.Timestamp
-		if len(ts) > 20 {
-			ts = truncateUTF8Bytes(ts, 19) + "Z"
-		}
-		lines = append(lines, fmt.Sprintf("- [%s] %s\n",
-			valueOrDash(ts),
-			sanitizeCompactSpecInline(entry.MessageExcerpt)))
+	header := hb.String()
+	rem := maxBytes - len(header)
+	if rem <= 0 {
+		return ""
 	}
-	start := 0
-	for start < len(lines) {
-		size := 0
-		for i := start; i < len(lines); i++ {
-			size += len(lines[i])
+	formatTS := func(raw string) string {
+		if len(raw) > 20 {
+			return truncateUTF8Bytes(raw, 19) + "Z"
 		}
-		if b.Len()+size <= maxBytes {
+		return valueOrDash(raw)
+	}
+	chosen := make([]string, 0, len(red.Entries))
+	used := 0
+	for i := len(red.Entries) - 1; i >= 0; i-- {
+		entry := red.Entries[i]
+		line := fmt.Sprintf("- [%s] %s\n",
+			formatTS(entry.Timestamp),
+			sanitizeCompactSpecInline(entry.MessageExcerpt))
+		if used+len(line) > rem {
 			break
 		}
-		start++
+		chosen = append(chosen, line)
+		used += len(line)
 	}
-	for i := start; i < len(lines); i++ {
-		if b.Len()+len(lines[i]) > maxBytes {
-			break
+	if len(chosen) == 0 {
+		newest := red.Entries[len(red.Entries)-1]
+		prefix := fmt.Sprintf("- [%s] ", formatTS(newest.Timestamp))
+		const suffix = "...\n"
+		avail := rem - len(prefix) - len(suffix)
+		if avail <= 0 {
+			return ""
 		}
-		b.WriteString(lines[i])
+		trunc := truncateUTF8Bytes(sanitizeCompactSpecInline(newest.MessageExcerpt), avail)
+		if trunc == "" {
+			return ""
+		}
+		return strings.TrimRight(header+prefix+trunc+suffix, "\n")
+	}
+	var b strings.Builder
+	b.WriteString(header)
+	for i := len(chosen) - 1; i >= 0; i-- {
+		b.WriteString(chosen[i])
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func renderSubagentInlineAnchor(rec SubagentLedgerRecord, ledgerPath string, followups ...any) string {
-	var (
-		followup     *SubagentFollowupRecord
-		followupPath string
-	)
-	for _, arg := range followups {
-		switch v := arg.(type) {
-		case *SubagentFollowupRecord:
-			followup = v
-		case string:
-			followupPath = v
-		}
-	}
-	return renderSubagentInlineAnchorWithFollowup(rec, ledgerPath, followup, followupPath)
-}
-
-func renderSubagentInlineAnchorWithFollowup(rec SubagentLedgerRecord, ledgerPath string, followup *SubagentFollowupRecord, followupPath string) string {
+func renderSubagentInlineAnchor(rec SubagentLedgerRecord, ledgerPath string, followup *SubagentFollowupRecord, followupPath string) string {
 	red := rec.RedactedCopy()
 	var b strings.Builder
 	if ledgerPath != "" {
@@ -742,12 +820,8 @@ func mergeDedupSlice(existing, incoming []string, replace bool) []string {
 
 func loadCoordinatorLedger(dir, branchKey string) (CoordinatorLedgerRecord, string, string, bool) {
 	jsonPath, mdPath := coordinatorLedgerPaths(dir, branchKey)
-	data, err := readRegularCompactionFile(jsonPath, MaxCompactionLedgerBytes)
-	if err != nil {
-		return CoordinatorLedgerRecord{}, jsonPath, mdPath, false
-	}
-	var rec CoordinatorLedgerRecord
-	if err := json.Unmarshal(data, &rec); err != nil {
+	rec, ok := readCompactionJSON[CoordinatorLedgerRecord](jsonPath)
+	if !ok {
 		return CoordinatorLedgerRecord{}, jsonPath, mdPath, false
 	}
 	return rec.RedactedCopy(), jsonPath, mdPath, true
@@ -758,12 +832,8 @@ func loadSubagentLedgerByID(dir, ledgerID string) (SubagentLedgerRecord, string,
 		return SubagentLedgerRecord{}, "", "", false
 	}
 	jsonPath, mdPath := subagentLedgerPaths(dir, ledgerID)
-	data, err := readRegularCompactionFile(jsonPath, MaxCompactionLedgerBytes)
-	if err != nil {
-		return SubagentLedgerRecord{}, jsonPath, mdPath, false
-	}
-	var rec SubagentLedgerRecord
-	if err := json.Unmarshal(data, &rec); err != nil {
+	rec, ok := readCompactionJSON[SubagentLedgerRecord](jsonPath)
+	if !ok {
 		return SubagentLedgerRecord{}, jsonPath, mdPath, false
 	}
 	return rec.RedactedCopy(), jsonPath, mdPath, true
@@ -775,25 +845,18 @@ func loadSubagentFollowupByConvID(dir, convID string) (SubagentFollowupRecord, s
 		return SubagentFollowupRecord{}, "", "", false
 	}
 	jsonPath, mdPath := subagentFollowupPaths(dir, trimmed)
-	data, err := readRegularCompactionFile(jsonPath, MaxCompactionLedgerBytes)
-	if err != nil {
-		return SubagentFollowupRecord{}, jsonPath, mdPath, false
-	}
-	var rec SubagentFollowupRecord
-	if err := json.Unmarshal(data, &rec); err != nil {
+	rec, ok := readCompactionJSON[SubagentFollowupRecord](jsonPath)
+	if !ok {
 		return SubagentFollowupRecord{}, jsonPath, mdPath, false
 	}
 	return rec.RedactedCopy(), jsonPath, mdPath, true
 }
 
-func writeSubagentFollowupRecord(
+func writeSubagentFollowupFiles(
 	dir string,
 	rec SubagentFollowupRecord,
 	now time.Time,
 ) (jsonPath, mdPath string, saved SubagentFollowupRecord, err error) {
-	if err := ensureCompactionStoreDir(dir); err != nil {
-		return "", "", SubagentFollowupRecord{}, err
-	}
 	convID := strings.TrimSpace(rec.RecipientConversationID)
 	key := compactionCursorKey(convID)
 	jsonPath, mdPath = subagentFollowupPaths(dir, convID)
@@ -808,14 +871,22 @@ func writeSubagentFollowupRecord(
 		rec.Entries = rec.Entries[len(rec.Entries)-MaxCompactionFollowupMessages:]
 	}
 	saved = rec.RedactedCopy()
-	jsonBytes, jerr := saved.MarshalJSON()
-	if jerr != nil {
-		return "", "", SubagentFollowupRecord{}, jerr
-	}
-	if err := writeCompactionFileAtomic(jsonPath, append(jsonBytes, '\n')); err != nil {
+	if err := writeCompactionLedgerPair(jsonPath, mdPath, &saved, formatSubagentFollowupMarkdown(saved)); err != nil {
 		return "", "", SubagentFollowupRecord{}, err
 	}
-	if err := writeCompactionFileAtomic(mdPath, []byte(formatSubagentFollowupMarkdown(saved))); err != nil {
+	return jsonPath, mdPath, saved, nil
+}
+
+func writeSubagentFollowupRecord(
+	dir string,
+	rec SubagentFollowupRecord,
+	now time.Time,
+) (jsonPath, mdPath string, saved SubagentFollowupRecord, err error) {
+	if err := ensureCompactionStoreDir(dir); err != nil {
+		return "", "", SubagentFollowupRecord{}, err
+	}
+	jsonPath, mdPath, saved, err = writeSubagentFollowupFiles(dir, rec, now)
+	if err != nil {
 		return "", "", SubagentFollowupRecord{}, err
 	}
 	pruneCompactionStore(dir, now)
@@ -829,7 +900,7 @@ func capNewestSlice(items []string, maxKeep int) []string {
 	return items[len(items)-maxKeep:]
 }
 
-func observedLaneDedupKey(line string) string {
+func observedLaneDedupKey(line string) (baseKey, ledgerID string) {
 	// Expected prefix: "[YYYY-MM-DDTHH:MM:SSZ] domain=<d> model=<m> ..."
 	tsSec := ""
 	rest := line
@@ -844,22 +915,40 @@ func observedLaneDedupKey(line string) string {
 			rest = strings.TrimSpace(line[end+1:])
 		}
 	}
-	domain := ""
-	model := ""
+	var domain, model, currentKey string
 	for _, tok := range strings.Fields(rest) {
 		if k, v, ok := strings.Cut(tok, "="); ok {
 			switch k {
 			case "domain":
+				currentKey = k
 				domain = v
+				continue
 			case "model":
+				currentKey = k
 				model = v
+				continue
+			case "effort", "role":
+				currentKey = k
+				continue
+			case "ledger":
+				currentKey = k
+				ledgerID = v
+				continue
 			}
 		}
+		switch currentKey {
+		case "domain":
+			domain += " " + tok
+		case "model":
+			model += " " + tok
+		case "ledger":
+			ledgerID += " " + tok
+		}
 	}
-	if domain == "" && model == "" {
-		return ""
+	if domain != "" || model != "" {
+		baseKey = tsSec + "|" + domain + "|" + model
 	}
-	return tsSec + "|" + domain + "|" + model
+	return baseKey, ledgerID
 }
 
 func formatObservedSpawnEntryLine(e sweepreceipt.ObservedSpawnEntry) string {
@@ -900,45 +989,53 @@ func parseObservedLaneTimestamp(line string) (time.Time, bool) {
 	if end <= 1 {
 		return time.Time{}, false
 	}
-	tsRaw := strings.TrimSpace(line[1:end])
-	if t, err := time.Parse(time.RFC3339Nano, tsRaw); err == nil {
-		return t.UTC(), true
-	}
-	if t, err := time.Parse(time.RFC3339, tsRaw); err == nil {
-		return t.UTC(), true
-	}
-	return time.Time{}, false
+	return parseCompactionTimestamp(line[1:end])
 }
 
 func mergeObservedLanes(existing, incoming []string, spawnEntries []sweepreceipt.ObservedSpawnEntry, maxKeep int) []string {
 	type laneItem struct {
-		line      string
-		hasLedger bool
-		ts        time.Time
-		hasTS     bool
+		line  string
+		ts    time.Time
+		hasTS bool
 	}
-	indexByKey := make(map[string]int, len(existing)+len(incoming)+len(spawnEntries))
-	seenExact := make(map[string]bool, len(existing)+len(incoming)+len(spawnEntries))
-	out := make([]laneItem, 0, len(existing)+len(incoming)+len(spawnEntries))
+	capHint := len(existing) + len(incoming) + len(spawnEntries)
+	seenLedger := make(map[string]bool, capHint)
+	bareIndexByBase := make(map[string]int, capHint)
+	hasBase := make(map[string]bool, capHint)
+	seenExact := make(map[string]bool, capHint)
+	out := make([]laneItem, 0, capHint)
 
 	add := func(raw string) {
 		trimmed := sanitizeCompactSpecInline(strings.TrimSpace(raw))
 		if trimmed == "" {
 			return
 		}
-		hasLedger := strings.Contains(trimmed, " ledger=")
-		key := observedLaneDedupKey(trimmed)
-		if key != "" {
-			if idx, ok := indexByKey[key]; ok {
-				if hasLedger && !out[idx].hasLedger {
-					ts, hasTS := parseObservedLaneTimestamp(trimmed)
-					out[idx] = laneItem{line: trimmed, hasLedger: true, ts: ts, hasTS: hasTS}
-				}
+		baseKey, ledgerID := observedLaneDedupKey(trimmed)
+		if ledgerID != "" {
+			if seenLedger[ledgerID] {
 				return
 			}
+			seenLedger[ledgerID] = true
 			ts, hasTS := parseObservedLaneTimestamp(trimmed)
-			indexByKey[key] = len(out)
-			out = append(out, laneItem{line: trimmed, hasLedger: hasLedger, ts: ts, hasTS: hasTS})
+			if baseKey != "" {
+				hasBase[baseKey] = true
+				if idx, hasBare := bareIndexByBase[baseKey]; hasBare {
+					out[idx] = laneItem{line: trimmed, ts: ts, hasTS: hasTS}
+					delete(bareIndexByBase, baseKey)
+					return
+				}
+			}
+			out = append(out, laneItem{line: trimmed, ts: ts, hasTS: hasTS})
+			return
+		}
+		if baseKey != "" {
+			if hasBase[baseKey] {
+				return
+			}
+			hasBase[baseKey] = true
+			ts, hasTS := parseObservedLaneTimestamp(trimmed)
+			bareIndexByBase[baseKey] = len(out)
+			out = append(out, laneItem{line: trimmed, ts: ts, hasTS: hasTS})
 			return
 		}
 		if seenExact[trimmed] {
@@ -946,7 +1043,7 @@ func mergeObservedLanes(existing, incoming []string, spawnEntries []sweepreceipt
 		}
 		seenExact[trimmed] = true
 		ts, hasTS := parseObservedLaneTimestamp(trimmed)
-		out = append(out, laneItem{line: trimmed, hasLedger: hasLedger, ts: ts, hasTS: hasTS})
+		out = append(out, laneItem{line: trimmed, ts: ts, hasTS: hasTS})
 	}
 	for _, s := range existing {
 		add(s)
@@ -992,18 +1089,7 @@ func formatTierMapSummaryLines(cfg *config.Config, filterHarnesses []string) []s
 		}
 		parts := make([]string, 0, len(config.ValidModelTiers)+len(ht.Domains))
 		for _, tier := range config.ValidModelTiers {
-			var models []string
-			switch tier {
-			case "lightweight":
-				models = ht.Lightweight
-			case "standard":
-				models = ht.Standard
-			case "flagship":
-				models = ht.Flagship
-			case "frontier":
-				models = ht.Frontier
-			}
-			if len(models) > 0 {
+			if models := ht.TierModels(tier); len(models) > 0 {
 				parts = append(parts, tier+"="+strings.Join(models, "->"))
 			}
 		}
@@ -1050,8 +1136,8 @@ func hydrateCoordinatorRecordPureFS(
 	if strings.TrimSpace(branch) != "" {
 		rec.Branch = strings.TrimSpace(branch)
 	}
-	if rec.ConversationID == "" && strings.TrimSpace(hints.ConversationID) != "" {
-		rec.ConversationID = strings.TrimSpace(hints.ConversationID)
+	if cid := strings.TrimSpace(hints.ConversationID); cid != "" && (rec.ConversationID == "" || hints.RefreshConversationID) {
+		rec.ConversationID = cid
 	}
 
 	rawUserInput := strings.TrimSpace(hints.LastUserInput)
@@ -1267,6 +1353,7 @@ func syncCoordinatorLedgerAtDir(
 	resolveOpts config.ResolveOptions,
 	hints CoordinatorSnapshotHints,
 	now time.Time,
+	prune bool,
 ) (*CompactLedgerSummary, error) {
 	if err := ensureCompactionStoreDir(dir); err != nil {
 		return nil, err
@@ -1277,17 +1364,12 @@ func syncCoordinatorLedgerAtDir(
 	rec := hydrateCoordinatorRecordPureFS(storeRepo, branch, cfg, resolveOpts, hints, existing, hasExisting, now)
 	rec.LedgerID = branchKey
 	saved := rec.RedactedCopy()
-	jsonBytes, jerr := saved.MarshalJSON()
-	if jerr != nil {
-		return nil, jerr
-	}
-	if err := writeCompactionFileAtomic(jsonPath, append(jsonBytes, '\n')); err != nil {
+	if err := writeCompactionLedgerPair(jsonPath, mdPath, &saved, formatCoordinatorLedgerMarkdown(saved)); err != nil {
 		return nil, err
 	}
-	if err := writeCompactionFileAtomic(mdPath, []byte(formatCoordinatorLedgerMarkdown(saved))); err != nil {
-		return nil, err
+	if prune {
+		pruneCompactionStore(dir, now)
 	}
-	pruneCompactionStore(dir, now)
 	return &CompactLedgerSummary{
 		Present:      true,
 		Role:         CompactionRoleCoordinator,
@@ -1333,7 +1415,7 @@ func SyncCoordinatorLedgerSnapshot(
 		return nil, err
 	}
 	branch := firstNonEmptyString(hints.Branch, detectedBranch)
-	return syncCoordinatorLedgerAtDir(dir, storeRepo, branch, cfg, resolveOpts, hints, compactionNow(hints.Now))
+	return syncCoordinatorLedgerAtDir(dir, storeRepo, branch, cfg, resolveOpts, hints, compactionNow(hints.Now), true)
 }
 
 func persistAllowedSubagentMessage(
@@ -1396,7 +1478,9 @@ func persistAllowedSubagentMessage(
 	}
 	branchKey := compactionBranchKey(branch, senderConvID)
 	coordRec, _, _, hasCoord := loadCoordinatorLedger(dir, branchKey)
-	if hasCoord && coordRec.ConversationID != "" && recipient != "" && recipient == coordRec.ConversationID {
+	if hasCoord && coordRec.ConversationID != "" &&
+		((recipient != "" && recipient == coordRec.ConversationID) ||
+			(senderConvID != "" && senderConvID != coordRec.ConversationID)) {
 		return
 	}
 
@@ -1417,7 +1501,7 @@ func persistAllowedSubagentMessage(
 		Env:                   opts.Env,
 		Platform:              opts.Platform,
 		Now:                   opts.Now,
-	}, now)
+	}, now, false)
 
 	if recipient != "" {
 		existingFU, _, _, hasFU := loadSubagentFollowupByConvID(dir, recipient)
@@ -1436,8 +1520,11 @@ func persistAllowedSubagentMessage(
 			SenderConversationID: senderConvID,
 			MessageExcerpt:       truncateUTF8Bytes(prescreens.RedactSecretsInText(message), MaxCompactionFollowupMessageBytes),
 		})
-		_, _, _, _ = writeSubagentFollowupRecord(dir, existingFU, now)
+		if ensureCompactionStoreDir(dir) == nil {
+			_, _, _, _ = writeSubagentFollowupFiles(dir, existingFU, now)
+		}
 	}
+	pruneCompactionStore(dir, now)
 }
 
 func loadCoordinatorCompactLedgerSummary(
@@ -1495,15 +1582,7 @@ func writeSubagentLedgerFiles(
 	saved = rec.RedactedCopy()
 
 	jsonPath, mdPath = subagentLedgerPaths(dir, ledgerID)
-	jsonBytes, jerr := saved.MarshalJSON()
-	if jerr != nil {
-		return "", "", SubagentLedgerRecord{}, jerr
-	}
-	if err := writeCompactionFileAtomic(jsonPath, append(jsonBytes, '\n')); err != nil {
-		return "", "", SubagentLedgerRecord{}, err
-	}
-	mdBytes := []byte(formatSubagentLedgerMarkdown(saved))
-	if err := writeCompactionFileAtomic(mdPath, mdBytes); err != nil {
+	if err := writeCompactionLedgerPair(jsonPath, mdPath, &saved, formatSubagentLedgerMarkdown(saved)); err != nil {
 		return "", "", SubagentLedgerRecord{}, err
 	}
 	return jsonPath, mdPath, saved, nil
@@ -1596,30 +1675,41 @@ func persistAllowedSubagentLedgers(
 		}
 	}
 	if wroteAny {
+		senderConvID := strings.TrimSpace(firstNonEmptyString(input.ConversationID, input.SessionID))
+		refreshConvID := strings.TrimSpace(input.AgentType) == "" && senderConvID != ""
+		if refreshConvID {
+			if senderCur, hasSender := loadCompactionCursor(dir, senderConvID); hasSender && senderCur.CorrelatedRole == CompactionRoleSubagent {
+				refreshConvID = false
+			}
+		}
+		if refreshConvID &&
+			strings.EqualFold(effectiveFormat, HookFormatAntigravity) &&
+			strings.TrimSpace(lookupEnv(opts.Env, "MALDREK_LEAD_CONVERSATION_ID")) != "" &&
+			!isAntigravityLeadSession(opts.Env, senderConvID) {
+			refreshConvID = false
+		}
 		_, _ = syncCoordinatorLedgerAtDir(dir, storeRepo, branch, cfg, resolveOpts, CoordinatorSnapshotHints{
-			Branch:         branch,
-			ConversationID: strings.TrimSpace(firstNonEmptyString(input.ConversationID, input.SessionID)),
-			AppendedLanes:  appendedLanes,
-			HomeDir:        opts.HomeDir,
-			Config:         cfg,
-			Env:            opts.Env,
-			Platform:       opts.Platform,
-			Now:            opts.Now,
-		}, now)
+			Branch:                branch,
+			ConversationID:        senderConvID,
+			RefreshConversationID: refreshConvID,
+			AppendedLanes:         appendedLanes,
+			HomeDir:               opts.HomeDir,
+			Config:                cfg,
+			Env:                   opts.Env,
+			Platform:              opts.Platform,
+			Now:                   opts.Now,
+		}, now, true)
 	}
 }
 
 func parseEntryUpdatedTime(jsonPath string, de os.DirEntry) time.Time {
-	if data, err := readRegularCompactionFile(jsonPath, MaxCompactionLedgerBytes); err == nil {
+	if data, err := readRegularCompactionDirEntry(jsonPath, de, MaxCompactionLedgerBytes); err == nil {
 		var meta struct {
 			UpdatedAt string `json:"updated_at"`
 		}
 		if json.Unmarshal(data, &meta) == nil && meta.UpdatedAt != "" {
-			if t, terr := time.Parse(time.RFC3339Nano, meta.UpdatedAt); terr == nil {
-				return t.UTC()
-			}
-			if t, terr := time.Parse(time.RFC3339, meta.UpdatedAt); terr == nil {
-				return t.UTC()
+			if t, ok := parseCompactionTimestamp(meta.UpdatedAt); ok {
+				return t
 			}
 		}
 	}
@@ -1933,24 +2023,18 @@ func persistCoordinatorTask(
 	rec.UpdatedAt = ts
 
 	saved := hydrateCoordinatorRecordPureFS(storeRepo, branch, cfg, resolveOpts, CoordinatorSnapshotHints{
-		Branch:         branch,
-		ConversationID: convID,
-		HomeDir:        resolveOpts.HomeDir,
-		Config:         cfg,
-		Env:            resolveOpts.Env,
-		Platform:       resolveOpts.Platform,
-		Now:            opts.Now,
+		Branch:                branch,
+		ConversationID:        convID,
+		RefreshConversationID: strings.TrimSpace(opts.ConversationID) != "",
+		HomeDir:               resolveOpts.HomeDir,
+		Config:                cfg,
+		Env:                   resolveOpts.Env,
+		Platform:              resolveOpts.Platform,
+		Now:                   opts.Now,
 	}, rec, true, now)
 	saved.LedgerID = branchKey
 	saved = saved.RedactedCopy()
-	jsonBytes, jerr := saved.MarshalJSON()
-	if jerr != nil {
-		return nil, jerr
-	}
-	if err := writeCompactionFileAtomic(jsonPath, append(jsonBytes, '\n')); err != nil {
-		return nil, err
-	}
-	if err := writeCompactionFileAtomic(mdPath, []byte(formatCoordinatorLedgerMarkdown(saved))); err != nil {
+	if err := writeCompactionLedgerPair(jsonPath, mdPath, &saved, formatCoordinatorLedgerMarkdown(saved)); err != nil {
 		return nil, err
 	}
 	pruneCompactionStore(dir, now)

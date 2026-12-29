@@ -709,9 +709,10 @@ func BuildCompactReminder(
 	var compactionLedger *CompactLedgerSummary
 	if !isCompactionHookDisabled(opts.Env) {
 		isSubagent := strings.TrimSpace(opts.AgentType) != ""
-		if strings.TrimSpace(opts.TranscriptPath) != "" || strings.TrimSpace(opts.ConversationID) != "" {
+		effectiveConvID := firstNonEmptyString(opts.ConversationID, opts.SessionID)
+		if strings.TrimSpace(opts.TranscriptPath) != "" || effectiveConvID != "" {
 			var isSubEnv bool
-			compactionLedger, isSubEnv = loadSubagentCompactLedgerSummary(storeRepo, opts.TranscriptPath, opts.ConversationID, cfg, resolveOpts)
+			compactionLedger, isSubEnv = loadSubagentCompactLedgerSummary(storeRepo, opts.TranscriptPath, effectiveConvID, cfg, resolveOpts)
 			if isSubEnv {
 				isSubagent = true
 			}
@@ -728,28 +729,29 @@ func BuildCompactReminder(
 				fa := freezeActive
 				of := openFindingsCount
 				synced, serr := SyncCoordinatorLedgerSnapshot(ctx, storeRepo, CoordinatorSnapshotHints{
-					Branch:              branch,
-					BaseRef:             effectiveBaseRef,
-					ConversationID:      opts.ConversationID,
-					LastUserInput:       opts.LastUserInput,
-					RecordUserDirective: strings.TrimSpace(opts.LastUserInput) != "",
-					NonExemptTreeHash:   verifiedTreeHash,
-					FreezeActive:        &fa,
-					ReceiptStatus:       receiptStatus,
-					RequiredPasses:      verifiedRequiredPasses,
-					CompletedPasses:     verifiedCompletedPasses,
-					MissingPasses:       verifiedMissingPasses,
-					OpenFindingsCount:   &of,
-					Harnesses:           opts.Harnesses,
-					HomeDir:             opts.HomeDir,
-					Config:              cfg,
-					Env:                 opts.Env,
-					Platform:            opts.Platform,
+					Branch:                branch,
+					BaseRef:               effectiveBaseRef,
+					ConversationID:        effectiveConvID,
+					RefreshConversationID: effectiveConvID != "",
+					LastUserInput:         opts.LastUserInput,
+					RecordUserDirective:   strings.TrimSpace(opts.LastUserInput) != "",
+					NonExemptTreeHash:     verifiedTreeHash,
+					FreezeActive:          &fa,
+					ReceiptStatus:         receiptStatus,
+					RequiredPasses:        verifiedRequiredPasses,
+					CompletedPasses:       verifiedCompletedPasses,
+					MissingPasses:         verifiedMissingPasses,
+					OpenFindingsCount:     &of,
+					Harnesses:             opts.Harnesses,
+					HomeDir:               opts.HomeDir,
+					Config:                cfg,
+					Env:                   opts.Env,
+					Platform:              opts.Platform,
 				})
 				if serr == nil && synced != nil {
 					compactionLedger = synced
 				} else {
-					compactionLedger = loadCoordinatorCompactLedgerSummary(storeRepo, branch, opts.ConversationID, cfg, resolveOpts)
+					compactionLedger = loadCoordinatorCompactLedgerSummary(storeRepo, branch, effectiveConvID, cfg, resolveOpts)
 				}
 			}
 		}

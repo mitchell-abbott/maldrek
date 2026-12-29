@@ -265,13 +265,8 @@ func readTranscriptInitialPrompt(transcriptPath string) (transcriptInitialPrompt
 }
 
 func parseSubagentCreatedTime(rec SubagentLedgerRecord) time.Time {
-	if t, err := time.Parse(time.RFC3339Nano, rec.CreatedAt); err == nil {
-		return t.UTC()
-	}
-	if t, err := time.Parse(time.RFC3339, rec.CreatedAt); err == nil {
-		return t.UTC()
-	}
-	return time.Time{}
+	t, _ := parseCompactionTimestamp(rec.CreatedAt)
+	return t
 }
 
 func isBetterSubagentCandidate(cand, best SubagentLedgerRecord, sender string) bool {
@@ -309,6 +304,10 @@ func matchSubagentLedgerByPrompt(dir string, initPrompt transcriptInitialPrompt)
 		if !isSafeCompactionFilename(name) || de.IsDir() || !strings.HasPrefix(name, "subagent-") || !strings.HasSuffix(name, ".json") {
 			continue
 		}
+		dt := de.Type()
+		if dt&os.ModeSymlink != 0 || (dt != 0 && !dt.IsRegular()) {
+			continue
+		}
 		subagentEntries = append(subagentEntries, de)
 	}
 	if len(subagentEntries) > MaxCompactionStoreEntries {
@@ -324,7 +323,7 @@ func matchSubagentLedgerByPrompt(dir string, initPrompt transcriptInitialPrompt)
 	for _, de := range subagentEntries {
 		name := de.Name()
 		jsonPath := filepath.Join(dir, name)
-		data, rerr := readRegularCompactionFile(jsonPath, MaxCompactionLedgerBytes)
+		data, rerr := readRegularCompactionDirEntry(jsonPath, de, MaxCompactionLedgerBytes)
 		if rerr != nil {
 			continue
 		}
@@ -398,6 +397,17 @@ func correlateSubagentFromTranscript(
 	return SubagentLedgerRecord{}, "", false, isSubagentEnvelope, initialUserPrompt
 }
 
+func newSubagentFollowupLedgerSummary(followup *SubagentFollowupRecord, followupMD string) *CompactLedgerSummary {
+	return &CompactLedgerSummary{
+		Present:      true,
+		Role:         CompactionRoleSubagent,
+		LedgerID:     followup.LedgerID,
+		LedgerPath:   followupMD,
+		UpdatedAt:    followup.UpdatedAt,
+		InlineAnchor: renderSubagentFollowupBlock(followup, followupMD, MaxCompactionInlineSubagentBytes),
+	}
+}
+
 func loadSubagentCompactLedgerSummary(
 	storeRepo, transcriptPath, convID string,
 	cfg *config.Config,
@@ -406,7 +416,7 @@ func loadSubagentCompactLedgerSummary(
 	if cfg == nil || cfg.Mode == config.ModeExcluded || isCompactionHookDisabled(resolveOpts.Env) {
 		return nil, false
 	}
-	resolvedStoreRepo, _, _, ok := resolveCompactionStoreRepo(storeRepo, cfg)
+	resolvedStoreRepo, _, branch, ok := resolveCompactionStoreRepo(storeRepo, cfg)
 	if !ok {
 		return nil, false
 	}
@@ -415,38 +425,28 @@ func loadSubagentCompactLedgerSummary(
 		return nil, false
 	}
 	var cur CompactionCursor
-	if strings.TrimSpace(convID) != "" {
-		cur, _ = loadCompactionCursor(dir, convID)
+	trimmedConvID := strings.TrimSpace(convID)
+	if trimmedConvID != "" {
+		cur, _ = loadCompactionCursor(dir, trimmedConvID)
 	}
-	followup, _, followupMD, hasFollowup := loadSubagentFollowupByConvID(dir, convID)
+	coordRec, _, _, hasCoord := loadCoordinatorLedger(dir, compactionBranchKey(branch, trimmedConvID))
+	isKnownCoord := cur.CorrelatedRole == CompactionRoleCoordinator ||
+		(hasCoord && coordRec.ConversationID != "" && trimmedConvID != "" && trimmedConvID == coordRec.ConversationID)
+	followup, _, followupMD, hasFollowup := loadSubagentFollowupByConvID(dir, trimmedConvID)
 	var followupPtr *SubagentFollowupRecord
 	if hasFollowup && len(followup.Entries) > 0 {
 		followupPtr = &followup
 	}
 	if strings.TrimSpace(transcriptPath) == "" {
-		if followupPtr != nil && cur.CorrelatedRole != CompactionRoleCoordinator {
-			return &CompactLedgerSummary{
-				Present:      true,
-				Role:         CompactionRoleSubagent,
-				LedgerID:     followup.LedgerID,
-				LedgerPath:   followupMD,
-				UpdatedAt:    followup.UpdatedAt,
-				InlineAnchor: renderSubagentFollowupBlock(followupPtr, followupMD, MaxCompactionInlineSubagentBytes),
-			}, true
+		if followupPtr != nil && !isKnownCoord {
+			return newSubagentFollowupLedgerSummary(followupPtr, followupMD), true
 		}
 		return nil, cur.CorrelatedRole == CompactionRoleSubagent
 	}
-	rec, mdPath, matched, isSubEnv, _ := correlateSubagentFromTranscript(dir, transcriptPath, convID, &cur)
+	rec, mdPath, matched, isSubEnv, _ := correlateSubagentFromTranscript(dir, transcriptPath, trimmedConvID, &cur)
 	if !matched {
-		if followupPtr != nil && (isSubEnv || cur.CorrelatedRole != CompactionRoleCoordinator) {
-			return &CompactLedgerSummary{
-				Present:      true,
-				Role:         CompactionRoleSubagent,
-				LedgerID:     followup.LedgerID,
-				LedgerPath:   followupMD,
-				UpdatedAt:    followup.UpdatedAt,
-				InlineAnchor: renderSubagentFollowupBlock(followupPtr, followupMD, MaxCompactionInlineSubagentBytes),
-			}, true
+		if followupPtr != nil && (isSubEnv || !isKnownCoord) {
+			return newSubagentFollowupLedgerSummary(followupPtr, followupMD), true
 		}
 		return nil, isSubEnv || cur.CorrelatedRole == CompactionRoleSubagent
 	}
@@ -462,14 +462,6 @@ func loadSubagentCompactLedgerSummary(
 }
 
 func formatSubagentReanchorMarkdown(
-	rec SubagentLedgerRecord,
-	mdPath string,
-	matched bool,
-) string {
-	return formatSubagentReanchorMarkdownWithFollowup(rec, mdPath, matched, nil, "")
-}
-
-func formatSubagentReanchorMarkdownWithFollowup(
 	rec SubagentLedgerRecord,
 	mdPath string,
 	matched bool,
@@ -623,24 +615,32 @@ func CheckCompaction(
 				skipTurnCapture = true
 			}
 			if !skipTurnCapture {
-				normInput, _, _ := normalizeCompactionPrompt(lastUserInput)
-				inputSHA := sha256Hex(normInput)
 				branchKey := compactionBranchKey(branch, convID)
 				existing, _, _, hasExisting := loadCoordinatorLedger(dir, branchKey)
-				if inputSHA != "" && (!hasExisting || existing.LastUserInputSHA256 != inputSHA) {
-					_, _ = syncCoordinatorLedgerAtDir(dir, storeRepo, branch, cfg, resolveOpts, CoordinatorSnapshotHints{
-						Branch:              branch,
-						BaseRef:             opts.BaseRef,
-						ConversationID:      convID,
-						LastUserInput:       lastUserInput,
-						RecordUserDirective: true,
-						Harnesses:           opts.Harnesses,
-						HomeDir:             opts.HomeDir,
-						Config:              cfg,
-						Env:                 opts.Env,
-						Platform:            opts.Platform,
-						Now:                 opts.Now,
-					}, now)
+				if convID != "" {
+					if fu, _, _, hasFU := loadSubagentFollowupByConvID(dir, convID); hasFU && len(fu.Entries) > 0 && (!hasExisting || existing.ConversationID != convID) {
+						skipTurnCapture = true
+					}
+				}
+				if !skipTurnCapture {
+					normInput, _, _ := normalizeCompactionPrompt(lastUserInput)
+					inputSHA := sha256Hex(normInput)
+					if !hasExisting || (inputSHA != "" && existing.LastUserInputSHA256 != inputSHA) || (convID != "" && existing.ConversationID != convID) {
+						_, _ = syncCoordinatorLedgerAtDir(dir, storeRepo, branch, cfg, resolveOpts, CoordinatorSnapshotHints{
+							Branch:                branch,
+							BaseRef:               opts.BaseRef,
+							ConversationID:        convID,
+							RefreshConversationID: convID != "",
+							LastUserInput:         lastUserInput,
+							RecordUserDirective:   inputSHA != "" && (!hasExisting || existing.LastUserInputSHA256 != inputSHA),
+							Harnesses:             opts.Harnesses,
+							HomeDir:               opts.HomeDir,
+							Config:                cfg,
+							Env:                   opts.Env,
+							Platform:              opts.Platform,
+							Now:                   opts.Now,
+						}, now, true)
+					}
 				}
 			}
 		}
@@ -723,10 +723,14 @@ func CheckCompaction(
 	if hasFollowup && len(followup.Entries) > 0 {
 		followupPtr = &followup
 	}
+	coordRec, _, _, hasCoord := loadCoordinatorLedger(dir, compactionBranchKey(branch, convID))
+	trimmedConvID := strings.TrimSpace(convID)
+	isKnownCoord := cur.CorrelatedRole == CompactionRoleCoordinator ||
+		(hasCoord && coordRec.ConversationID != "" && trimmedConvID != "" && trimmedConvID == coordRec.ConversationID)
 	isSubagent := isSubagentEnvelope ||
 		strings.TrimSpace(parsedInput.AgentType) != "" ||
 		cur.CorrelatedRole == CompactionRoleSubagent ||
-		(followupPtr != nil && cur.CorrelatedRole != CompactionRoleCoordinator)
+		(followupPtr != nil && !isKnownCoord)
 	if !isSubagent && lastUserInput == "" && initialUserPrompt != "" {
 		lastUserInput = initialUserPrompt
 	}
@@ -747,22 +751,15 @@ func CheckCompaction(
 			UpdatedAt:    subRec.UpdatedAt,
 			InlineAnchor: renderSubagentInlineAnchor(subRec, subMDPath, followupPtr, followupMD),
 		}
-		injected = formatSubagentReanchorMarkdownWithFollowup(subRec, subMDPath, true, followupPtr, followupMD)
+		injected = formatSubagentReanchorMarkdown(subRec, subMDPath, true, followupPtr, followupMD)
 		cur.CorrelatedRole = CompactionRoleSubagent
 		cur.CorrelatedLedgerID = subRec.LedgerID
 	} else if isSubagent {
 		role = CompactionRoleSubagent
 		if followupPtr != nil {
-			ledger = &CompactLedgerSummary{
-				Present:      true,
-				Role:         CompactionRoleSubagent,
-				LedgerID:     followup.LedgerID,
-				LedgerPath:   followupMD,
-				UpdatedAt:    followup.UpdatedAt,
-				InlineAnchor: renderSubagentFollowupBlock(followupPtr, followupMD, MaxCompactionInlineSubagentBytes),
-			}
+			ledger = newSubagentFollowupLedgerSummary(followupPtr, followupMD)
 		}
-		injected = formatSubagentReanchorMarkdownWithFollowup(SubagentLedgerRecord{}, "", false, followupPtr, followupMD)
+		injected = formatSubagentReanchorMarkdown(SubagentLedgerRecord{}, "", false, followupPtr, followupMD)
 		cur.CorrelatedRole = CompactionRoleSubagent
 	} else {
 		role = CompactionRoleCoordinator

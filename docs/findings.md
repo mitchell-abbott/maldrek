@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/item8-3-antigravity-compaction-persistence` | Dec 28, 2026, 10:13 PM CST | Round 2 Fixes In Progress | Seamless stewardkit -> maldrek rebrand for v3.0.0: Round 1 (12 kept, 2 dropped), Round 2 (1 kept CR2-1), Round 3 clean 0/0/0/0 across all 7 passes, S8 conformance-audit passed (0 findings) |
+| `feat/item8-3-antigravity-compaction-persistence` | Dec 28, 2026, 10:13 PM CST | Round 2 Fixes Applied (Pending R3 Pre-Commit Fix-Verify) | Round 1 (12 kept, 2 dropped), Round 2 (9 kept I83-R2-K1..K9, 0 dropped, 8 nits) — run Round 3 pre-commit fix verification and frozen re-sweep |
 
 ## Active Branch Steps & Kept Findings
 
@@ -77,6 +77,15 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `I83-R1-K12` | Keep | Bar #4 (Low) | Fixed | R1-K12 (CR-Nit-5): Add hooks check-compaction to MALDREK_HARNESS Applies To cell in docs/configuration.md. |
 | `I83-VER-2` | Dropped | — | Dropped | VER-2 (verifier): Operational live binary rebuild after Round 2 fixes. — Dropped: Operational live binary rebuild step after Round 2 fixes (not a code defect). (Dec 28, 2026, 10:13 PM CST) |
 | `I83-Refactor-Nit-4` | Dropped | — | Dropped | Refactor-Nit-4 (refactoring): Pre-existing untouched isReservedStewardSkill in guard_subagent.go:378. — Dropped: Pre-existing untouched function out of branch scope. (Dec 28, 2026, 10:13 PM CST) |
+| `I83-R2-K1` | Keep | Bar #1 (High) | Fixed | Multi-session Coordinator ConversationID handoff refresh (RefreshConversationID), SessionID fallback in BuildCompactReminder, senderConvID directionality filter in persistAllowedSubagentMessage, and unified isKnownCoord guard across loadSubagentCompactLedgerSummary and CheckCompaction. |
+| `I83-R2-K2` | Keep | Bar #1 (High) | Fixed | Replace observedLaneDedupKey with fixed-key token scanner preserving multi-word models/roles and upgrade mergeObservedLanes with seenLedger to preserve distinct same-second parallel spawns while upgrading bare rows in place. |
+| `I83-R2-K3` | Keep | Bar #1 (Medium) | Fixed | Rewrite renderSubagentFollowupBlock and renderCoordinatorInlineAnchor writeBullets to O(K) backwards scans with UTF-8 truncation fallback, zero dangling headers, and inline priority (Ad-Hoc Subagent Messages and Milestones ahead of newest-8 inline ObservedLanes). |
+| `I83-R2-K4` | Keep | Bar #1 (Medium) | Fixed | Split writeSubagentFollowupFiles and syncCoordinatorLedgerAtDir(..., prune bool) for single pruneCompactionStore per persistAllowedSubagentMessage and add readRegularCompactionDirEntry fast path across parseEntryUpdatedTime and matchSubagentLedgerByPrompt. |
+| `I83-R2-K5` | Keep | Lossless Simplification (Low) | Fixed | Collapse untyped ...any shim and dead wrapper into strongly-typed renderSubagentInlineAnchor (4-arg) and formatSubagentReanchorMarkdown (5-arg). |
+| `I83-R2-K6` | Keep | Lossless Simplification (Low) | Fixed | Extract newSubagentFollowupLedgerSummary helper in internal/hooks/compaction_detect.go across 3 sites. |
+| `I83-R2-K7` | Keep | Lossless Simplification (Low) | Fixed | Extract readCompactionJSON[T] and writeCompactionLedgerPair helpers in internal/hooks/compaction_store.go across 4 read and 4 write-pair sites. |
+| `I83-R2-K8` | Keep | Lossless Simplification (Low) | Fixed | Extract parseCompactionTimestamp helper reused across parseObservedLaneTimestamp, parseEntryUpdatedTime, and parseSubagentCreatedTime. |
+| `I83-R2-K9` | Keep | Lossless Simplification (Low) | Fixed | Reuse ht.TierModels(tier) in formatTierMapSummaryLines instead of manual tier switch. |
 
 ## Completed Branches
 

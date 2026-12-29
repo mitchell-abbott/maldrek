@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
@@ -1271,7 +1272,7 @@ func TestCompactionSubagentInlineAnchorLongBacktickFenceBudget(t *testing.T) {
 		PromptExcerpt:   prompt,
 	}
 
-	anchor := renderSubagentInlineAnchor(rec, "/tmp/compaction/subagent-fence.md")
+	anchor := renderSubagentInlineAnchor(rec, "/tmp/compaction/subagent-fence.md", nil, "")
 	if len(anchor) > MaxCompactionInlineSubagentBytes {
 		t.Fatalf("inline anchor len = %d, exceeds MaxCompactionInlineSubagentBytes (%d)", len(anchor), MaxCompactionInlineSubagentBytes)
 	}
@@ -1283,7 +1284,7 @@ func TestCompactionSubagentInlineAnchorLongBacktickFenceBudget(t *testing.T) {
 		t.Fatalf("expected balanced closing %d-backtick fence at end of anchor:\n%s", len(wantFence), anchor)
 	}
 
-	reanchor := formatSubagentReanchorMarkdown(rec, "/tmp/compaction/subagent-fence.md", true)
+	reanchor := formatSubagentReanchorMarkdown(rec, "/tmp/compaction/subagent-fence.md", true, nil, "")
 	closeIdx := strings.LastIndex(reanchor, "\n"+wantFence+"\n")
 	recoveryIdx := strings.Index(reanchor, "### Mandatory Recovery Steps")
 	if closeIdx < 0 || recoveryIdx < 0 || recoveryIdx <= closeIdx {
@@ -2640,4 +2641,530 @@ func TestCompactionObservedLanesDedupEffortAndCap(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestCompactionCoordinatorMultiSessionHandoffAndSessionIDFallback(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	branch := "feat/i83-r2-k1-handoff"
+	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+	runTestGit(t, repo, "checkout", "-b", branch)
+	now := time.Date(2026, 12, 29, 5, 30, 0, 0, time.UTC)
+
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	cfg.RequireSpecialistSkills = false
+	resolveOpts := config.ResolveOptions{HomeDir: home, Env: env}
+	storeDir, err := resolveCompactionStoreDir(repo, resolveOpts)
+	if err != nil {
+		t.Fatalf("resolveCompactionStoreDir: %v", err)
+	}
+	branchKey := compactionBranchKey(branch, "coord-1")
+
+	// 1. Seed Coordinator ledger under coord-1 with explicit Goal/LockedDecisions/CreatedAt.
+	if _, err := PersistCompactionTask(ctx, repo, PersistTaskOptions{
+		Role:            CompactionRoleCoordinator,
+		ConversationID:  "coord-1",
+		Goal:            "PRESERVED_GOAL_I83_R2_K1",
+		LockedDecisions: []string{"D1 locked"},
+		HomeDir:         home,
+		Config:          cfg,
+		Env:             env,
+		Now:             func() time.Time { return now },
+	}); err != nil {
+		t.Fatalf("PersistCompactionTask(coord-1): %v", err)
+	}
+	if _, err := SyncCoordinatorLedgerSnapshot(ctx, repo, CoordinatorSnapshotHints{
+		Branch:                branch,
+		ConversationID:        "coord-1",
+		RefreshConversationID: true,
+		LastUserInput:         "initial directive",
+		RecordUserDirective:   true,
+		HomeDir:               home,
+		Config:                cfg,
+		Env:                   env,
+		Now:                   func() time.Time { return now },
+	}); err != nil {
+		t.Fatalf("SyncCoordinatorLedgerSnapshot(coord-1): %v", err)
+	}
+	rec1, _, _, ok := loadCoordinatorLedger(storeDir, branchKey)
+	if !ok || rec1.ConversationID != "coord-1" {
+		t.Fatalf("expected coord-1 ledger, got ok=%t rec=%+v", ok, rec1)
+	}
+	origCreatedAt := rec1.CreatedAt
+
+	// (a) coord-2 resumes via BuildCompactReminder using ConversationID.
+	if _, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+		Event:          GuardEventSessionStart,
+		Format:         HookFormatAntigravity,
+		ConversationID: "coord-2",
+		HomeDir:        home,
+		Env:            env,
+	}); err != nil {
+		t.Fatalf("BuildCompactReminder(coord-2): %v", err)
+	}
+	rec2, _, _, ok := loadCoordinatorLedger(storeDir, branchKey)
+	if !ok || rec2.ConversationID != "coord-2" || rec2.Goal != "PRESERVED_GOAL_I83_R2_K1" || len(rec2.LockedDecisions) != 1 || rec2.CreatedAt != origCreatedAt {
+		t.Fatalf("BuildCompactReminder handoff failed: ok=%t rec=%+v", ok, rec2)
+	}
+
+	// (b) coord-3 resumes via BuildCompactReminder using SessionID-only fallback.
+	if _, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+		Event:     GuardEventPreCompact,
+		Format:    HookFormatClaude,
+		SessionID: "coord-3",
+		HomeDir:   home,
+		Env:       env,
+	}); err != nil {
+		t.Fatalf("BuildCompactReminder(SessionID coord-3): %v", err)
+	}
+	rec3, _, _, ok := loadCoordinatorLedger(storeDir, branchKey)
+	if !ok || rec3.ConversationID != "coord-3" || rec3.Goal != "PRESERVED_GOAL_I83_R2_K1" || rec3.CreatedAt != origCreatedAt {
+		t.Fatalf("BuildCompactReminder SessionID fallback handoff failed: ok=%t rec=%+v", ok, rec3)
+	}
+
+	// (c) coord-4 resumes via PreInvocation invocationNum=0 even with unchanged LastUserInput.
+	t4 := now.Add(time.Minute)
+	invZero := 0
+	if _, err := CheckCompaction(ctx, repo, nil, CompactionCheckOptions{
+		Format:         HookFormatAntigravity,
+		ConversationID: "coord-4",
+		InvocationNum:  &invZero,
+		LastUserInput:  "initial directive",
+		HomeDir:        home,
+		Env:            env,
+		Now:            func() time.Time { return t4 },
+	}); err != nil {
+		t.Fatalf("CheckCompaction(PreInvocation coord-4): %v", err)
+	}
+	rec4, _, _, ok := loadCoordinatorLedger(storeDir, branchKey)
+	if !ok || rec4.ConversationID != "coord-4" || rec4.Goal != "PRESERVED_GOAL_I83_R2_K1" || rec4.CreatedAt != origCreatedAt {
+		t.Fatalf("PreInvocation handoff failed: ok=%t rec=%+v", ok, rec4)
+	}
+
+	// (d) coord-2 resumes via Coordinator invoke_subagent.
+	t5 := now.Add(2 * time.Minute)
+	spawnPayload, _ := json.Marshal(map[string]any{
+		"hookEventName":  "PreToolUse",
+		"conversationId": "coord-2",
+		"workspacePaths": []string{repo},
+		"toolCall": map[string]any{
+			"id":   "tc-handoff-spawn",
+			"name": "invoke_subagent",
+			"args": map[string]any{
+				"TypeName": "self",
+				"Role":     "Backend Implementer",
+				"Model":    "pro",
+				"Prompt":   "Read .maldrek/specialists/backend/SKILL.md and cite Loaded skill: backend.",
+			},
+		},
+	})
+	decSpawn, err := EvaluateGuard(ctx, repo, spawnPayload, GuardOptions{
+		Event:   GuardEventPreToolUse,
+		Format:  HookFormatAntigravity,
+		Config:  cfg,
+		HomeDir: home,
+		Env:     env,
+		Now:     func() time.Time { return t5 },
+	})
+	if err != nil || decSpawn.Decision != GuardDecisionAllow {
+		t.Fatalf("EvaluateGuard(invoke_subagent coord-2) = (%+v, %v)", decSpawn, err)
+	}
+	rec5, _, _, ok := loadCoordinatorLedger(storeDir, branchKey)
+	if !ok || rec5.ConversationID != "coord-2" || rec5.Goal != "PRESERVED_GOAL_I83_R2_K1" || rec5.CreatedAt != origCreatedAt {
+		t.Fatalf("invoke_subagent handoff failed: ok=%t rec=%+v", ok, rec5)
+	}
+
+	// 2. Subagent reply targeting coord-2 AND peer subagent send_message are both skipped.
+	replyPayload, _ := json.Marshal(map[string]any{
+		"hookEventName":  "PreToolUse",
+		"conversationId": "sub-peer-a",
+		"workspacePaths": []string{repo},
+		"toolCall": map[string]any{
+			"id":   "tc-reply-skip",
+			"name": "send_message",
+			"args": map[string]any{
+				"Recipient": "coord-2",
+				"Message":   "SUBAGENT_REPLY_MUST_SKIP",
+			},
+		},
+	})
+	peerPayload, _ := json.Marshal(map[string]any{
+		"hookEventName":  "PreToolUse",
+		"conversationId": "sub-peer-a",
+		"workspacePaths": []string{repo},
+		"toolCall": map[string]any{
+			"id":   "tc-peer-skip",
+			"name": "send_message",
+			"args": map[string]any{
+				"Recipient": "sub-peer-b",
+				"Message":   "PEER_MSG_MUST_SKIP",
+			},
+		},
+	})
+	for _, p := range [][]byte{replyPayload, peerPayload} {
+		dec, err := EvaluateGuard(ctx, repo, p, GuardOptions{
+			Event:   GuardEventPreToolUse,
+			Format:  HookFormatAntigravity,
+			Config:  cfg,
+			HomeDir: home,
+			Env:     env,
+			Now:     func() time.Time { return t5.Add(time.Second) },
+		})
+		if err != nil || dec.Decision != GuardDecisionAllow {
+			t.Fatalf("EvaluateGuard(send_message skip) = (%+v, %v)", dec, err)
+		}
+	}
+	recAfterSkip, _, _, _ := loadCoordinatorLedger(storeDir, branchKey)
+	if len(recAfterSkip.AdhocMessages) != 0 {
+		t.Fatalf("expected 0 AdhocMessages from subagent/peer messages, got %v", recAfterSkip.AdhocMessages)
+	}
+	if _, _, _, hasCoordFU := loadSubagentFollowupByConvID(storeDir, "coord-2"); hasCoordFU {
+		t.Fatalf("expected no followup-<hash(coord-2)> created by subagent reply")
+	}
+
+	// 3. Pre-existing stray followup-<hash(coord-2)> must NOT hijack coord-2 via isKnownCoord.
+	if _, _, _, err := writeSubagentFollowupRecord(storeDir, SubagentFollowupRecord{
+		RecipientConversationID: "coord-2",
+		Branch:                  branch,
+		Entries: []SubagentFollowupEntry{
+			{
+				Timestamp:            t5.UTC().Format(time.RFC3339),
+				SenderConversationID: "someone-else",
+				MessageExcerpt:       "STRAY_FOLLOWUP_ON_COORD",
+			},
+		},
+	}, t5); err != nil {
+		t.Fatalf("writeSubagentFollowupRecord(stray coord-2): %v", err)
+	}
+	if sum, isSub := loadSubagentCompactLedgerSummary(repo, "", "coord-2", cfg, resolveOpts); isSub || sum != nil {
+		t.Fatalf("loadSubagentCompactLedgerSummary misclassified coord-2 as subagent: sum=%+v isSub=%t", sum, isSub)
+	}
+	plainCompPath := filepath.Join(t.TempDir(), "coord-stray-followup.jsonl")
+	writeJSONLLines(t, plainCompPath, []map[string]any{
+		{"step_index": 0, "source": "USER", "type": "USER_INPUT", "content": "Coordinator resume line"},
+		{"step_index": 1, "source": "SYSTEM", "type": "CHECKPOINT", "content": "compacted"},
+	})
+	chkCoord, err := CheckCompaction(ctx, repo, nil, CompactionCheckOptions{
+		Format:         HookFormatAntigravity,
+		TranscriptPath: plainCompPath,
+		ConversationID: "coord-2",
+		HomeDir:        home,
+		Env:            env,
+		Now:            func() time.Time { return t5.Add(2 * time.Second) },
+	})
+	if err != nil {
+		t.Fatalf("CheckCompaction(coord-2 with stray followup): %v", err)
+	}
+	if chkCoord.Role != CompactionRoleCoordinator {
+		t.Fatalf("CheckCompaction misclassified coord-2: role=%s", chkCoord.Role)
+	}
+
+	// 4. Unregistered subagent carrying followup-* skips PreInvocation turn capture and never overwrites coord-2.
+	subFU := "unregistered-sub-fu"
+	if _, _, _, err := writeSubagentFollowupRecord(storeDir, SubagentFollowupRecord{
+		RecipientConversationID: subFU,
+		Branch:                  branch,
+		Entries: []SubagentFollowupEntry{
+			{
+				Timestamp:            t5.UTC().Format(time.RFC3339),
+				SenderConversationID: "coord-2",
+				MessageExcerpt:       "ASSIGNED_TO_UNREGISTERED_SUB",
+			},
+		},
+	}, t5); err != nil {
+		t.Fatalf("writeSubagentFollowupRecord(unregistered sub): %v", err)
+	}
+	if _, err := CheckCompaction(ctx, repo, nil, CompactionCheckOptions{
+		Format:         HookFormatAntigravity,
+		ConversationID: subFU,
+		InvocationNum:  &invZero,
+		LastUserInput:  "SUBAGENT_TURN_MUST_NOT_CAPTURE",
+		HomeDir:        home,
+		Env:            env,
+		Now:            func() time.Time { return t5.Add(3 * time.Second) },
+	}); err != nil {
+		t.Fatalf("CheckCompaction(unregistered sub PreInvocation): %v", err)
+	}
+	recFinal, _, _, _ := loadCoordinatorLedger(storeDir, branchKey)
+	if recFinal.ConversationID != "coord-2" {
+		t.Fatalf("unregistered subagent overwrote Coordinator ConversationID: got %q, want coord-2", recFinal.ConversationID)
+	}
+	for _, d := range recFinal.UserDirectives {
+		if strings.Contains(d, "SUBAGENT_TURN_MUST_NOT_CAPTURE") {
+			t.Fatalf("unregistered subagent captured into Coordinator UserDirectives: %q", d)
+		}
+	}
+}
+
+func TestCompactionObservedLanesMultiWordModelAndParallelSameSecond(t *testing.T) {
+	t.Parallel()
+
+	// 1. Multi-word models in the same second produce distinct baseKeys.
+	lineMed := "[2026-12-29T05:30:00Z] domain=backend model=Gemini Helium (Medium) effort=medium role=Codebase Researcher"
+	lineHigh := "[2026-12-29T05:30:00Z] domain=backend model=Gemini Helium (High) effort=high role=Codebase Researcher"
+	baseMed, ledMed := observedLaneDedupKey(lineMed)
+	baseHigh, ledHigh := observedLaneDedupKey(lineHigh)
+	if baseMed == "" || baseHigh == "" || baseMed == baseHigh {
+		t.Fatalf("expected distinct non-empty baseKeys, got med=%q high=%q", baseMed, baseHigh)
+	}
+	if ledMed != "" || ledHigh != "" {
+		t.Fatalf("expected empty ledgerIDs on bare lines, got med=%q high=%q", ledMed, ledHigh)
+	}
+
+	// 2. Parallel same-second workers with identical model and distinct ledger IDs are both preserved.
+	// 3. Bare spawn_log.json row upgrades in place to ledger=<id1> without duplication.
+	bareSpawn := []sweepreceipt.ObservedSpawnEntry{
+		{
+			Timestamp:      "2026-12-29T05:30:00Z",
+			Domain:         "backend",
+			Model:          "Gemini Helium (Medium)",
+			ResolvedEffort: "medium",
+		},
+		{
+			Timestamp:      "2026-12-29T05:30:00Z",
+			Domain:         "backend",
+			Model:          "Gemini Helium (High)",
+			ResolvedEffort: "high",
+		},
+	}
+	incoming := []string{
+		"[2026-12-29T05:30:00Z] domain=backend model=Gemini Helium (Medium) effort=medium role=self ledger=20261229T053000Z-aaaa11111111",
+		"[2026-12-29T05:30:00Z] domain=backend model=Gemini Helium (Medium) effort=medium role=self ledger=20261229T053000Z-bbbb22222222",
+	}
+	merged := mergeObservedLanes(nil, incoming, bareSpawn, MaxCompactionObservedLanes)
+	if len(merged) != 3 {
+		t.Fatalf("expected 3 merged lanes (id1 upgraded + id2 parallel + High distinct), got %d: %v", len(merged), merged)
+	}
+	var gotID1, gotID2, gotHigh, gotBareMed int
+	for _, ln := range merged {
+		switch {
+		case strings.Contains(ln, "ledger=20261229T053000Z-aaaa11111111"):
+			gotID1++
+		case strings.Contains(ln, "ledger=20261229T053000Z-bbbb22222222"):
+			gotID2++
+		case strings.Contains(ln, "model=Gemini Helium (High)"):
+			gotHigh++
+		case strings.Contains(ln, "model=Gemini Helium (Medium)") && !strings.Contains(ln, "ledger="):
+			gotBareMed++
+		}
+	}
+	if gotID1 != 1 || gotID2 != 1 || gotHigh != 1 || gotBareMed != 0 {
+		t.Fatalf("unexpected lane counts: id1=%d id2=%d high=%d bareMed=%d in %v", gotID1, gotID2, gotHigh, gotBareMed, merged)
+	}
+}
+
+func TestCompactionInlineTailBudgetPriorityTruncationAndNoDanglingHeaders(t *testing.T) {
+	t.Parallel()
+
+	// 1. renderSubagentFollowupBlock UTF-8 truncation fallback and zero dangling header.
+	bigMsg := "Directive-" + strings.Repeat("é", 400) + "-END"
+	fu := &SubagentFollowupRecord{
+		RecipientConversationID: "sub-budget",
+		Branch:                  "feat/i83-r2-k3",
+		Entries: []SubagentFollowupEntry{
+			{
+				Timestamp:            "2026-12-29T05:30:00Z",
+				SenderConversationID: "coord-1",
+				MessageExcerpt:       bigMsg,
+			},
+		},
+	}
+	truncatedBlock := renderSubagentFollowupBlock(fu, "/tmp/compaction/followup.md", 300)
+	if truncatedBlock == "" || len(truncatedBlock) > 300 || !utf8.ValidString(truncatedBlock) || !strings.HasSuffix(truncatedBlock, "...") {
+		t.Fatalf("expected valid UTF-8 truncated followup block <= 300B ending in '...', got len=%d valid=%t:\n%q",
+			len(truncatedBlock), utf8.ValidString(truncatedBlock), truncatedBlock)
+	}
+	if tiny := renderSubagentFollowupBlock(fu, "/tmp/compaction/followup.md", 20); tiny != "" {
+		t.Fatalf("expected empty string when budget cannot fit header + excerpt, got %q", tiny)
+	}
+
+	// 2. renderCoordinatorInlineAnchor priority ordering, newest-8 inline cap vs 24 in full .md, and <= 4096B invariants.
+	lanes := make([]string, 0, MaxCompactionObservedLanes)
+	for i := 0; i < MaxCompactionObservedLanes; i++ {
+		lanes = append(lanes, fmt.Sprintf("[2026-12-29T05:%02d:00Z] domain=lane-%02d model=Gemini Helium (Medium) effort=medium", i, i))
+	}
+	rec := CoordinatorLedgerRecord{
+		Goal:          "Inline Priority Check",
+		Phase:         "S4",
+		Round:         3,
+		ObservedLanes: lanes,
+		AdhocMessages: []string{"[2026-12-29T05:31:00Z] -> recipient=sub-1: IMPORTANT_ADHOC_MSG"},
+		Milestones:    []string{"MILESTONE_CHECKPOINT_ALPHA"},
+	}
+	anchor := renderCoordinatorInlineAnchor(rec, "/tmp/compaction/coord.md")
+	if len(anchor) > MaxCompactionInlineCoordinatorBytes {
+		t.Fatalf("anchor len=%d exceeds MaxCompactionInlineCoordinatorBytes (%d)", len(anchor), MaxCompactionInlineCoordinatorBytes)
+	}
+	idxAdhoc := strings.Index(anchor, "- **Ad-Hoc Subagent Messages:**")
+	idxMile := strings.Index(anchor, "- **Milestones:**")
+	idxSpawns := strings.Index(anchor, "- **Recent Observed Worker Spawns:**")
+	if idxAdhoc < 0 || idxMile < 0 || idxSpawns < 0 || !(idxAdhoc < idxMile && idxMile < idxSpawns) {
+		t.Fatalf("expected Ad-Hoc < Milestones < Recent Observed Worker Spawns, got adhoc=%d mile=%d spawns=%d:\n%s",
+			idxAdhoc, idxMile, idxSpawns, anchor)
+	}
+	if strings.Contains(anchor, "domain=lane-00") || !strings.Contains(anchor, fmt.Sprintf("domain=lane-%02d", MaxCompactionObservedLanes-1)) {
+		t.Fatalf("expected inline anchor to cap spawns to newest %d:\n%s", maxCoordinatorInlineObservedLanes, anchor)
+	}
+	if !strings.Contains(anchor, "truncated; read ledger path for full details") {
+		t.Fatalf("expected truncation pointer when older spawns are omitted inline:\n%s", anchor)
+	}
+	for _, want := range []string{
+		"Exhaustive Within Scope",
+		"Exact `tier_map` Primary Models",
+		"Full Passes & Distinct Triage",
+		"Hard Ban #1 & #4",
+		"Real-Scenario & Whole-Class Sweep",
+	} {
+		if !strings.Contains(anchor, want) {
+			t.Fatalf("anchor missing standing invariant %q:\n%s", want, anchor)
+		}
+	}
+
+	fullMD := formatCoordinatorLedgerMarkdown(rec)
+	if !strings.Contains(fullMD, "domain=lane-00") || !strings.Contains(fullMD, fmt.Sprintf("domain=lane-%02d", MaxCompactionObservedLanes-1)) {
+		t.Fatalf("expected full coordinator markdown to retain all %d observed lanes", MaxCompactionObservedLanes)
+	}
+
+	// 3. Tight budget must never emit dangling empty "- **<Label>:**" headers.
+	tightRec := CoordinatorLedgerRecord{
+		Goal:            strings.Repeat("G", 200),
+		UserDirectives:  []string{strings.Repeat("D", 1500)},
+		LockedDecisions: []string{strings.Repeat("L", 1500)},
+		Milestones:      []string{strings.Repeat("M", 1500)},
+		Notes:           []string{strings.Repeat("N", 1500)},
+	}
+	tightAnchor := renderCoordinatorInlineAnchor(tightRec, "/tmp/compaction/tight.md")
+	lines := strings.Split(tightAnchor, "\n")
+	for i, ln := range lines {
+		if strings.HasPrefix(ln, "- **") && strings.HasSuffix(ln, ":**") {
+			if i+1 >= len(lines) || !strings.HasPrefix(lines[i+1], "  - ") {
+				t.Fatalf("dangling empty section header %q in tight anchor:\n%s", ln, tightAnchor)
+			}
+		}
+	}
+}
+
+func TestCompactionReadRegularDirEntryAndSinglePrune(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	base := t.TempDir()
+
+	// 1. readRegularCompactionDirEntry: regular file, symlink rejection, and oversize redaction.
+	secret := "ghp_" + "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
+	regPath := filepath.Join(base, "regular.json")
+	writeTestFile(t, regPath, `{"ok":true}`, 0o600)
+	bigPath := filepath.Join(base, "big-"+secret+".json")
+	writeTestFile(t, bigPath, strings.Repeat("x", 64), 0o600)
+	linkPath := filepath.Join(base, "link.json")
+	createdLink := false
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(regPath, linkPath); err == nil {
+			createdLink = true
+		}
+	}
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		t.Fatalf("os.ReadDir: %v", err)
+	}
+	byName := make(map[string]os.DirEntry, len(entries))
+	for _, de := range entries {
+		byName[de.Name()] = de
+	}
+	gotBytes, err := readRegularCompactionDirEntry(regPath, byName["regular.json"], 1024)
+	if err != nil || string(gotBytes) != `{"ok":true}` {
+		t.Fatalf("readRegularCompactionDirEntry(regular) = (%q, %v)", gotBytes, err)
+	}
+	_, errBig := readRegularCompactionDirEntry(bigPath, byName["big-"+secret+".json"], 16)
+	var tooLarge *fsutil.FileTooLargeError
+	if !errors.As(errBig, &tooLarge) || strings.Contains(errBig.Error(), secret) || !strings.Contains(errBig.Error(), "REDACTED") {
+		t.Fatalf("readRegularCompactionDirEntry(oversize) expected redacted FileTooLargeError, got %v", errBig)
+	}
+	if createdLink {
+		if _, errLink := readRegularCompactionDirEntry(linkPath, byName["link.json"], 1024); !errors.Is(errLink, fsutil.ErrSymlinkOrJunction) {
+			t.Fatalf("readRegularCompactionDirEntry(symlink) expected ErrSymlinkOrJunction, got %v", errLink)
+		}
+	}
+
+	// 2. matchSubagentLedgerByPrompt skips symlinked subagent-*.json and matches regular sibling.
+	branch := "feat/i83-r2-k4-prune"
+	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+	runTestGit(t, repo, "checkout", "-b", branch)
+	now := time.Date(2026, 12, 29, 5, 45, 0, 0, time.UTC)
+	storeDir, err := resolveCompactionStoreDir(repo, config.ResolveOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatalf("resolveCompactionStoreDir: %v", err)
+	}
+	prompt := "Match this exact prompt for symlink skip verification in K4."
+	fullSHA, prefixSHA, prefixLen, _ := hashCompactionPrompt(prompt)
+	_, _, savedSub, err := writeSubagentLedger(storeDir, SubagentLedgerRecord{
+		Harness:            HookFormatAntigravity,
+		Branch:             branch,
+		Domain:             "testing",
+		PromptSHA256:       fullSHA,
+		PromptPrefixSHA256: prefixSHA,
+		PromptPrefixLen:    prefixLen,
+		PromptExcerpt:      prompt,
+	}, now)
+	if err != nil {
+		t.Fatalf("writeSubagentLedger: %v", err)
+	}
+	if runtime.GOOS != "windows" {
+		subJSON, _ := subagentLedgerPaths(storeDir, savedSub.LedgerID)
+		_ = os.Symlink(subJSON, filepath.Join(storeDir, "subagent-99999999T000000Z-symlink00000.json"))
+	}
+	matchedRec, _, matched := matchSubagentLedgerByPrompt(storeDir, transcriptInitialPrompt{prompt: prompt})
+	if !matched || matchedRec.LedgerID != savedSub.LedgerID {
+		t.Fatalf("matchSubagentLedgerByPrompt = (%q, %t), want (%q, true)", matchedRec.LedgerID, matched, savedSub.LedgerID)
+	}
+
+	// 3. persistAllowedSubagentMessage updates Coordinator AdhocMessages + recipient followup-* and prunes expired entries.
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	expiredTime := now.Add(-14 * 24 * time.Hour)
+	expiredJSON, expiredMD, _, err := writeSubagentLedger(storeDir, SubagentLedgerRecord{
+		Harness:       HookFormatAntigravity,
+		Branch:        "feat/i83-r2-k4-prune",
+		Domain:        "backend",
+		PromptExcerpt: "expired ledger for prune verification",
+	}, expiredTime)
+	if err != nil {
+		t.Fatalf("writeSubagentLedger(expired): %v", err)
+	}
+	msgPayload := GuardInput{
+		ToolName:       "send_message",
+		ConversationID: "coord-k4",
+		ToolInput: map[string]any{
+			"Recipient": "sub-k4",
+			"Message":   "SINGLE_PRUNE_FOLLOWUP_K4",
+		},
+	}
+	persistAllowedSubagentMessage(repo, cfg, msgPayload, GuardOptions{
+		Event:   GuardEventPreToolUse,
+		Format:  HookFormatAntigravity,
+		Config:  cfg,
+		HomeDir: home,
+		Env:     env,
+		Now:     func() time.Time { return now },
+	}, HookFormatAntigravity, false)
+
+	coordRec, _, _, ok := loadCoordinatorLedger(storeDir, compactionBranchKey("feat/i83-r2-k4-prune", "coord-k4"))
+	if !ok || len(coordRec.AdhocMessages) != 1 || !strings.Contains(coordRec.AdhocMessages[0], "SINGLE_PRUNE_FOLLOWUP_K4") {
+		t.Fatalf("expected AdhocMessages updated with K4 message, got ok=%t rec=%+v", ok, coordRec.AdhocMessages)
+	}
+	fuRec, _, _, ok := loadSubagentFollowupByConvID(storeDir, "sub-k4")
+	if !ok || len(fuRec.Entries) != 1 || !strings.Contains(fuRec.Entries[0].MessageExcerpt, "SINGLE_PRUNE_FOLLOWUP_K4") {
+		t.Fatalf("expected sub-k4 followup updated with K4 message, got ok=%t entries=%+v", ok, fuRec.Entries)
+	}
+	if _, err := os.Stat(expiredJSON); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected expired json %s pruned, stat err=%v", expiredJSON, err)
+	}
+	if _, err := os.Stat(expiredMD); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected expired md %s pruned, stat err=%v", expiredMD, err)
+	}
+	_ = ctx
 }

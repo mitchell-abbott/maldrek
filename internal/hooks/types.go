@@ -1099,6 +1099,7 @@ type CoordinatorSnapshotHints struct {
 	Branch                string
 	BaseRef               string
 	ConversationID        string
+	RefreshConversationID bool
 	LastUserInput         string
 	RecordUserDirective   bool
 	NonExemptTreeHash     string
