@@ -6287,4 +6287,162 @@ func TestRunFoldedBarGatesBatchAndRunCheckBarResolvedGit(t *testing.T) {
 	if stagedCache.porcelainReady {
 		t.Errorf("expected porcelainReady=false when stagedOnly=true")
 	}
+
+	// 8. R1-K1: RunCheckBar with ResolvedGit{HasWorktreeChanges: true} must lazily load porcelain and catch untracked secret file.
+	t.Run("R1-K1_ResolvedGitUntrackedSecret", func(t *testing.T) {
+		r1k1Repo := filepath.Join(tmp, "r1k1_repo")
+		initGitRepoTest(t, r1k1Repo, "main")
+		writeProjectConfigTest(t, r1k1Repo, defaultProjectConfigOpts())
+		writeFileTest(t, r1k1Repo, "docs/intent.md", "# Intent\n\nConfirmed goal.\n")
+		writeFileTest(t, r1k1Repo, "docs/tests.md", "# Tests\n")
+		writeFileTest(t, r1k1Repo, "README.md", "# Demo\n")
+		writeFileTest(t, r1k1Repo, "docs/how-it-works.md", "# How It Works\n")
+		writeFileTest(t, r1k1Repo, "app.go", "package app\n")
+		runGitTest(t, r1k1Repo, "add", ".")
+		runGitTest(t, r1k1Repo, "commit", "-m", "init")
+		rBase := strings.TrimSpace(runGitTest(t, r1k1Repo, "rev-parse", "HEAD"))
+		runGitTest(t, r1k1Repo, "checkout", "-b", "feat/r1k1")
+		// Untracked file containing a fake GitHub token (split so secret_scan ignores test source).
+		fakeTok := "ghp_" + "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
+		writeFileTest(t, r1k1Repo, "leak.txt", "token="+fakeTok+"\n")
+		resolvedR1K1, err := resolveExistingDirPath(r1k1Repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfgRes, err := config.ResolveWithSources(ctx, resolvedR1K1, config.LoadOptions{HomeDir: home})
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := ResolvedGitInput{
+			GitToplevel:          resolvedR1K1,
+			EffectiveBase:        "main",
+			DiffBase:             rBase,
+			HeadSHA:              rBase,
+			CaseInsensitive:      IsGitIgnorecase(ctx, resolvedR1K1),
+			WorktreeChangedPaths: []string{"leak.txt"},
+			HasWorktreeChanges:   true,
+			LazyCommittedDiff:    true,
+		}
+		rep, err := RunCheckBar(ctx, resolvedR1K1, Options{
+			Config:         cfgRes.Config,
+			HomeDir:        home,
+			SkipDocReaders: true,
+			ResolvedGit:    &in,
+			CurrentBranch:  "feat/r1k1",
+		})
+		if err != nil {
+			t.Fatalf("RunCheckBar failed: %v", err)
+		}
+		if got := findCheck(t, rep.Checks, "secret_scan"); got.Status != checks.StatusFail {
+			t.Errorf("expected secret_scan FAIL for untracked secret with ResolvedGit{HasWorktreeChanges:true}, got %+v", got)
+		}
+	})
+
+	// 9. R1-K3: git rm --cached .env does not trigger false-positive git_hygiene failure;
+	// monorepo subpath clean + .env staged at root still fails git_hygiene.
+	t.Run("R1-K3_GitHygieneStagedFilterAndSubpath", func(t *testing.T) {
+		rmRepo := filepath.Join(tmp, "r1k3_rm_repo")
+		initGitRepoTest(t, rmRepo, "main")
+		rmOpts := defaultProjectConfigOpts()
+		writeProjectConfigTest(t, rmRepo, rmOpts)
+		writeFileTest(t, rmRepo, "docs/intent.md", "# Intent\n")
+		writeFileTest(t, rmRepo, "docs/tests.md", "# Tests\n")
+		writeFileTest(t, rmRepo, "README.md", "# Demo\n")
+		writeFileTest(t, rmRepo, "docs/how-it-works.md", "# How It Works\n")
+		writeFileTest(t, rmRepo, ".env", "PLACEHOLDER=1\n")
+		runGitTest(t, rmRepo, "add", "-f", ".")
+		runGitTest(t, rmRepo, "commit", "-m", "init with tracked .env")
+		runGitTest(t, rmRepo, "checkout", "-b", "feat/rm-env")
+		runGitTest(t, rmRepo, "rm", "--cached", ".env")
+		resolvedRM, err := resolveExistingDirPath(rmRepo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rmCfgRes, err := config.ResolveWithSources(ctx, resolvedRM, config.LoadOptions{HomeDir: home})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rmCfgRes.Config.Git.BlockedStagedGlobs = []string{".env"}
+		rmRep, err := RunCheckBar(ctx, resolvedRM, Options{
+			Config:         rmCfgRes.Config,
+			HomeDir:        home,
+			SkipDocReaders: true,
+			SkipSecretScan: true,
+			CurrentBranch:  "feat/rm-env",
+		})
+		if err != nil {
+			t.Fatalf("RunCheckBar(rm --cached .env) failed: %v", err)
+		}
+		if got := findCheck(t, rmRep.Checks, "git_hygiene"); got.Status != checks.StatusPass {
+			t.Errorf("expected git_hygiene PASS for git rm --cached .env, got %+v", got)
+		}
+
+		// Monorepo subpath clean + .env staged at root must still FAIL git_hygiene.
+		monoRepo := filepath.Join(tmp, "r1k3_mono_repo")
+		initGitRepoTest(t, monoRepo, "main")
+		subDir := filepath.Join(monoRepo, "sub")
+		if err := os.MkdirAll(subDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeProjectConfigTest(t, subDir, rmOpts)
+		writeFileTest(t, subDir, "docs/intent.md", "# Intent\n")
+		writeFileTest(t, subDir, "docs/tests.md", "# Tests\n")
+		writeFileTest(t, subDir, "README.md", "# Demo\n")
+		writeFileTest(t, subDir, "docs/how-it-works.md", "# How It Works\n")
+		runGitTest(t, monoRepo, "add", ".")
+		runGitTest(t, monoRepo, "commit", "-m", "init mono")
+		runGitTest(t, monoRepo, "checkout", "-b", "feat/mono-env")
+		writeFileTest(t, monoRepo, ".env", "PLACEHOLDER=1\n")
+		runGitTest(t, monoRepo, "add", "-f", ".env")
+		resolvedSub, err := resolveExistingDirPath(subDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		subCfgRes, err := config.ResolveWithSources(ctx, resolvedSub, config.LoadOptions{HomeDir: home})
+		if err != nil {
+			t.Fatal(err)
+		}
+		subCfgRes.Config.Git.BlockedStagedGlobs = []string{".env"}
+		subRep, err := RunCheckBar(ctx, resolvedSub, Options{
+			Config:         subCfgRes.Config,
+			HomeDir:        home,
+			SkipDocReaders: true,
+			SkipSecretScan: true,
+			CurrentBranch:  "feat/mono-env",
+		})
+		if err != nil {
+			t.Fatalf("RunCheckBar(mono subpath) failed: %v", err)
+		}
+		if got := findCheck(t, subRep.Checks, "git_hygiene"); got.Status != checks.StatusFail {
+			t.Errorf("expected git_hygiene FAIL when .env is staged at monorepo root, got %+v", got)
+		}
+	})
+
+	// 10. R1-K4: ensureResolvedCommittedPaths caches failure fail-closed on repeated calls.
+	t.Run("R1-K4_EnsureResolvedCommittedPathsCachesError", func(t *testing.T) {
+		failCache := &gitContextCache{
+			ctx:               ctx,
+			root:              resolvedProjRepo,
+			cfg:               projCfg,
+			fromResolvedGit:   true,
+			lazyCommittedDiff: true,
+		}
+		badGCtx := &gitCheckContext{
+			inGitRepo:   true,
+			gitToplevel: "",
+			headSHA:     headSHA,
+			diffBase:    baseSHA,
+		}
+		paths1, err1 := failCache.ensureResolvedCommittedPaths(badGCtx)
+		if err1 == nil || paths1 != nil {
+			t.Fatalf("first ensureResolvedCommittedPaths expected (nil, err), got (%v, %v)", paths1, err1)
+		}
+		paths2, err2 := failCache.ensureResolvedCommittedPaths(badGCtx)
+		if err2 == nil || paths2 != nil {
+			t.Fatalf("second ensureResolvedCommittedPaths expected cached (nil, err), got (%v, %v)", paths2, err2)
+		}
+		if !failCache.resolvedCommittedReady || failCache.resolvedCommittedErr == nil {
+			t.Errorf("expected resolvedCommittedReady=true and non-nil resolvedCommittedErr")
+		}
+	})
 }

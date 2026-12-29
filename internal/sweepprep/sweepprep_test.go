@@ -10156,6 +10156,88 @@ func TestBatchedAutoSymbolInteractionRefsParityAndFallback(t *testing.T) {
 	if !foundLong {
 		t.Fatalf("expected pkg/long.go match via fallback, got %+v", refsFallback[0].Matches)
 	}
+
+	// R1-K8: All symbols saturated triggers early exit with err == nil even when a
+	// trailing file contains a >4KiB line.
+	t.Run("AllSaturatedEarlyExitIgnoresTrailingLongLine", func(t *testing.T) {
+		satDir := t.TempDir()
+		runGitTest(t, satDir, "init", "-b", "main")
+		runGitTest(t, satDir, "config", "user.email", "test@example.com")
+		runGitTest(t, satDir, "config", "user.name", "Test")
+		var buf strings.Builder
+		for i := 0; i < maxGrepLinesPerQuery+5; i++ {
+			fmt.Fprintf(&buf, "func sat_%d() { symAlpha(); symBeta() }\n", i)
+		}
+		writeFile(t, filepath.Join(satDir, "a_sat.go"), buf.String())
+		// Trailing file (sorted after a_sat.go) has a >4KiB line.
+		writeFile(t, filepath.Join(satDir, "z_long.go"), "func z() { // "+strings.Repeat("y", maxGrepRawLineBytes+256)+" symBeta() }\n")
+		runGitTest(t, satDir, "add", ".")
+		runGitTest(t, satDir, "commit", "-m", "init sat")
+		satHead := strings.TrimSpace(runGitTest(t, satDir, "rev-parse", "HEAD"))
+
+		gitExe, err := gitutil.ResolveGitExecutable()
+		if err != nil {
+			t.Fatalf("ResolveGitExecutable: %v", err)
+		}
+		autoQs := []interactionQuerySpec{
+			{pattern: "symAlpha", source: "auto-symbol"},
+			{pattern: "symBeta", source: "auto-symbol"},
+		}
+		got, err := collectBatchedAutoSymbolRefs(
+			context.Background(), gitExe, cleanGitEnv(), satDir, satHead, ".",
+			satHead+":", "", false, blocked, exempt, autoQs, maxInteractionRefBytes,
+		)
+		if err != nil {
+			t.Fatalf("expected early exit err == nil when all symbols saturated before trailing >4KiB line, got %v", err)
+		}
+		if len(got) != 2 || len(got[0].Matches) != maxGrepLinesPerQuery || !got[0].Truncated || len(got[1].Matches) != maxGrepLinesPerQuery || !got[1].Truncated {
+			t.Fatalf("unexpected saturated early-exit refs: %+v", got)
+		}
+	})
+
+	// R1-K9: A >4KiB line with symAlpha in bytes 0..4096 and symBeta past byte 4096
+	// must trigger fallback and preserve BOTH matches.
+	t.Run("LongLineWithPartialPrefixMatchTriggersFallback", func(t *testing.T) {
+		longDir := t.TempDir()
+		runGitTest(t, longDir, "init", "-b", "main")
+		runGitTest(t, longDir, "config", "user.email", "test@example.com")
+		runGitTest(t, longDir, "config", "user.name", "Test")
+		pad := strings.Repeat("p", maxGrepRawLineBytes+128)
+		writeFile(t, filepath.Join(longDir, "split.go"), "func f() { symAlpha(); // "+pad+" symBeta() }\n")
+		runGitTest(t, longDir, "add", ".")
+		runGitTest(t, longDir, "commit", "-m", "init split")
+		splitHead := strings.TrimSpace(runGitTest(t, longDir, "rev-parse", "HEAD"))
+
+		gitExe, err := gitutil.ResolveGitExecutable()
+		if err != nil {
+			t.Fatalf("ResolveGitExecutable: %v", err)
+		}
+		autoQs := []interactionQuerySpec{
+			{pattern: "symAlpha", source: "auto-symbol"},
+			{pattern: "symBeta", source: "auto-symbol"},
+		}
+		if _, err := collectBatchedAutoSymbolRefs(
+			context.Background(), gitExe, cleanGitEnv(), longDir, splitHead, ".",
+			splitHead+":", "", false, blocked, exempt, autoQs, maxInteractionRefBytes,
+		); err == nil {
+			t.Fatalf("expected overflow fallback error when >4KiB line matched only symAlpha in prefix")
+		}
+
+		gotFallback, err := collectInteractionRefsWithFilter(
+			context.Background(), longDir, splitHead, ".", "", exempt, blocked, false, diffText, nil, true,
+		)
+		if err != nil {
+			t.Fatalf("collectInteractionRefsWithFilter: %v", err)
+		}
+		if len(gotFallback) != 2 {
+			t.Fatalf("expected both symBeta and symAlpha preserved after fallback, got %+v", gotFallback)
+		}
+		for _, r := range gotFallback {
+			if len(r.Matches) != 1 || !strings.HasPrefix(r.Matches[0], "split.go:1:") {
+				t.Fatalf("expected split.go:1 match for %s, got %+v", r.Query, r.Matches)
+			}
+		}
+	})
 }
 
 func TestSweepPrepFoldedBatchUnfilteredDiffAndSiblingShare(t *testing.T) {
@@ -10250,4 +10332,130 @@ func TestSweepPrepFoldedBatchUnfilteredDiffAndSiblingShare(t *testing.T) {
 	if _, ok := findCheck(rep.Checks, "findings_hygiene"); !ok {
 		t.Fatalf("expected findings_hygiene check, got %+v", rep.Checks)
 	}
+
+	// 4. R1-K5: PrepareBaselineSweep resolves DiffBase -> protected_files PASS on clean branch,
+	// FAIL on committed docs/intent.md edit, and fails closed on nonexistent explicit --base.
+	t.Run("BaselineResolvesDiffBaseForProtectedFilesAndExplicitBase", func(t *testing.T) {
+		pf, ok := findCheck(rep.Checks, "protected_files")
+		if !ok || pf.Status != checks.StatusPass {
+			t.Fatalf("expected protected_files PASS on clean baseline, got (%+v, ok=%v)", pf, ok)
+		}
+		if strings.Contains(pf.Detail, "base ref not found") {
+			t.Fatalf("unexpected false base ref not found warning/detail: %q", pf.Detail)
+		}
+
+		nonexistent := "refs/heads/does-not-exist-baseline"
+		if _, err := PrepareBaselineSweep(context.Background(), repo, BaselineOptions{
+			HomeDir:       home,
+			SkillsHome:    home,
+			BaseRef:       &nonexistent,
+			DiskUsageFn:   ampleDisk,
+			IncludeSkills: boolPtr(false),
+		}); err == nil {
+			t.Fatal("expected PrepareBaselineSweep to fail closed on nonexistent explicit --base")
+		}
+
+		// Verify secret-like nonexistent explicit --base is redacted in error output.
+		fakeBaseToken := "ghp_" + "123456789012345678901234567890123456"
+		_, err := PrepareBaselineSweep(context.Background(), repo, BaselineOptions{
+			HomeDir:       home,
+			SkillsHome:    home,
+			BaseRef:       &fakeBaseToken,
+			DiskUsageFn:   ampleDisk,
+			IncludeSkills: boolPtr(false),
+		})
+		if err == nil {
+			t.Fatal("expected PrepareBaselineSweep to fail closed on secret-like nonexistent explicit --base")
+		}
+		if strings.Contains(err.Error(), fakeBaseToken) {
+			t.Fatalf("expected secret-like --base redacted in error, got %q", err.Error())
+		}
+
+		// Commit edit to protected docs/intent.md on feature branch.
+		intentPath := filepath.Join(repo, "docs", "intent.md")
+		existing, _ := os.ReadFile(intentPath)
+		writeFile(t, intentPath, string(existing)+"\n- unauthorized change\n")
+		runGitTest(t, repo, "add", "docs/intent.md")
+		runGitTest(t, repo, "commit", "-m", "edit protected intent")
+
+		repFail, err := PrepareBaselineSweep(context.Background(), repo, BaselineOptions{
+			HomeDir:       home,
+			SkillsHome:    home,
+			DiskUsageFn:   ampleDisk,
+			IncludeSkills: boolPtr(false),
+		})
+		if err != nil {
+			t.Fatalf("PrepareBaselineSweep (protected edit): %v", err)
+		}
+		pfFail, ok := findCheck(repFail.Checks, "protected_files")
+		if !ok || pfFail.Status != checks.StatusFail {
+			t.Fatalf("expected protected_files FAIL on committed docs/intent.md edit, got (%+v, ok=%v)", pfFail, ok)
+		}
+	})
+
+	// 5. R1-K3: Monorepo subpath clean + .env staged at monorepo root still fails git_hygiene
+	// across PrepareSweep, preparePreCommitSweep, and PrepareBaselineSweep.
+	t.Run("MonorepoSubpathCleanDetectsRootStagedBlockedGlob", func(t *testing.T) {
+		monoHome := t.TempDir()
+		monoRoot := t.TempDir()
+		runGitTest(t, monoRoot, "init", "-b", "main")
+		runGitTest(t, monoRoot, "config", "user.email", "test@example.com")
+		runGitTest(t, monoRoot, "config", "user.name", "Test")
+
+		subDir := filepath.Join(monoRoot, "apps", "web")
+		writeFile(t, filepath.Join(monoRoot, "root.txt"), "root\n")
+		writeFile(t, filepath.Join(subDir, ".maldrek.toml"), "[maldrek]\nprofile = \"light\"\n\n[maldrek.git]\ndefault_branch = \"main\"\nblocked_staged_globs = [\".env\"]\n\n[maldrek.docs]\nintent = \"docs/intent.md\"\n")
+		writeFile(t, filepath.Join(subDir, "docs", "intent.md"), "# Intent\n")
+		writeFile(t, filepath.Join(subDir, "app.go"), "package web\n")
+		runGitTest(t, monoRoot, "add", ".")
+		runGitTest(t, monoRoot, "commit", "-m", "init monorepo")
+		runGitTest(t, monoRoot, "checkout", "-B", "feat/mono-sub")
+		writeFile(t, filepath.Join(subDir, "app.go"), "package web\n// edit\n")
+		runGitTest(t, monoRoot, "add", "apps/web/app.go")
+		runGitTest(t, monoRoot, "commit", "-m", "sub edit")
+
+		// Stage blocked .env at monorepo root while apps/web/ stays clean.
+		writeFile(t, filepath.Join(monoRoot, ".env"), "LOCAL=1\n")
+		runGitTest(t, monoRoot, "add", ".env")
+
+		sweepRep, err := PrepareSweep(context.Background(), subDir, SweepOptions{
+			HomeDir:       monoHome,
+			SkillsHome:    monoHome,
+			AllowDirty:    true,
+			DiskUsageFn:   ampleDisk,
+			IncludeSkills: boolPtr(false),
+		})
+		if err != nil {
+			t.Fatalf("PrepareSweep (monorepo subpath): %v", err)
+		}
+		if gh, ok := findCheck(sweepRep.Checks, "git_hygiene"); !ok || gh.Status != checks.StatusFail {
+			t.Fatalf("PrepareSweep: expected git_hygiene FAIL for root-staged .env, got (%+v, ok=%v)", gh, ok)
+		}
+
+		preRep, err := preparePreCommitSweep(context.Background(), subDir, SweepOptions{
+			HomeDir:       monoHome,
+			SkillsHome:    monoHome,
+			DiskUsageFn:   ampleDisk,
+			IncludeSkills: boolPtr(false),
+		})
+		if err != nil {
+			t.Fatalf("preparePreCommitSweep (monorepo subpath): %v", err)
+		}
+		if gh, ok := findCheck(preRep.Checks, "git_hygiene"); !ok || gh.Status != checks.StatusFail {
+			t.Fatalf("preparePreCommitSweep: expected git_hygiene FAIL for root-staged .env, got (%+v, ok=%v)", gh, ok)
+		}
+
+		baseRep, err := PrepareBaselineSweep(context.Background(), subDir, BaselineOptions{
+			HomeDir:       monoHome,
+			SkillsHome:    monoHome,
+			DiskUsageFn:   ampleDisk,
+			IncludeSkills: boolPtr(false),
+		})
+		if err != nil {
+			t.Fatalf("PrepareBaselineSweep (monorepo subpath): %v", err)
+		}
+		if gh, ok := findCheck(baseRep.Checks, "git_hygiene"); !ok || gh.Status != checks.StatusFail {
+			t.Fatalf("PrepareBaselineSweep: expected git_hygiene FAIL for root-staged .env, got (%+v, ok=%v)", gh, ok)
+		}
+	})
 }

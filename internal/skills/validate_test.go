@@ -2973,22 +2973,13 @@ func TestAntiPoisonStubAndSecretNeedlePrechecks(t *testing.T) {
 			"Authorization: Bearer abcdef1234567890",
 			"Bearer abc123DEF456ghi789",
 			"MY_APP_TOKEN: AbCdEf12345678",
+			"app_password=SuperSecret99",
+			"api_key=MyProdSecret1234",
+			"api_\u212aey=SuperSecret99",
 		}
 		for _, pos := range positives {
 			if !hasEmbeddedSecret(pos) {
 				t.Errorf("hasEmbeddedSecret failed to detect %q", pos)
-			}
-		}
-		// Verify valEqualsSecretAssignRE needle precheck & U+212A Kelvin fold parity directly
-		// (hasInlineSecretAssignment currently skips valEqualsSecretAssignRE matches due to
-		// pre-existing missing capture group around '=' yielding len(m) == 3 < 4).
-		for _, pos := range []string{"app_password=SuperSecret99", "api_\u212aey=SuperSecret99"} {
-			if !valEqualsSecretAssignRE.MatchString(pos) {
-				t.Errorf("valEqualsSecretAssignRE did not match %q", pos)
-			}
-			lower, skipPre := asciiLowerForPrecheck(pos)
-			if strings.IndexByte(pos, '=') < 0 || (!skipPre && !containsAnyNeedle(lower, valEqualsSecretNeedles)) {
-				t.Errorf("valEqualsSecretAssignRE precheck falsely skipped %q", pos)
 			}
 		}
 		negatives := []string{

@@ -1500,7 +1500,7 @@ func TestResolveGitExecutableCacheAndPathInvalidation(t *testing.T) {
 	}
 
 	// PATHEXT invalidation uses a distinct cache key.
-	t.Setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD")
+	t.Setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD;.MALDREKTEST")
 	gitExeCacheMu.RLock()
 	beforeKeyCount := len(gitExeCache)
 	gitExeCacheMu.RUnlock()
@@ -1529,7 +1529,7 @@ func TestResolveGitExecutableCacheAndPathInvalidation(t *testing.T) {
 	dirB := t.TempDir()
 	fakeB := writeFakeGit(t, dirB)
 	for i := range maxGitExeCacheEntries + 5 {
-		t.Setenv("PATHEXT", fmt.Sprintf(".EXE;.C%d", i))
+		t.Setenv("PATHEXT", fmt.Sprintf(".COM;.EXE;.BAT;.CMD;.C%d", i))
 		t.Setenv("PATH", dirB)
 		if got, err := ResolveGitExecutable(); err != nil || filepath.Clean(got) != filepath.Clean(fakeB) {
 			t.Fatalf("ResolveGitExecutable(bound iter %d) = (%q, %v), want (%q, nil)", i, got, err, fakeB)

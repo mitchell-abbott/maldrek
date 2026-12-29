@@ -2719,4 +2719,76 @@ func TestPreCommitAndPrePushDeduplicatedHotPaths(t *testing.T) {
 	if nfp := findHookCheck(t, ppRes.Checks, "no_force_push"); nfp.Status != checks.StatusPass {
 		t.Fatalf("pre-push no_force_push = %+v, want PASS", nfp)
 	}
+
+	// 5. headReceiptHasFindingsOrTally with preGit == nil must honor non-default diffBase
+	// and fail closed when diffBase is unresolvable even while main exists.
+	t.Run("headReceiptHasFindingsOrTally_nil_preGit", func(t *testing.T) {
+		runTestGit(t, repo, "checkout", "main")
+		runTestGit(t, repo, "checkout", "-b", "release/next")
+		writeTestFile(t, filepath.Join(repo, "rel.go"), "package app\nfunc Rel() int { return 1 }\n", 0o644)
+		runTestGit(t, repo, "add", "rel.go")
+		runTestGit(t, repo, "commit", "-m", "chore: release/next base")
+		runTestGit(t, repo, "checkout", "-b", "feat/rn-nil-pregit")
+		writeTestFile(t, filepath.Join(repo, "feat.go"), "package app\nfunc Feat() int { return 1 }\n", 0o644)
+		runTestGit(t, repo, "add", "feat.go")
+		runTestGit(t, repo, "commit", "-m", "feat: branch off release/next")
+		rnHead := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+
+		rnHash, rnZero, err := sweepreceipt.ComputeNonExemptTreeHash(ctx, repo, "release/next", rnHead, cfg)
+		if err != nil || rnZero || rnHash == "" {
+			t.Fatalf("ComputeNonExemptTreeHash(release/next) = (%q, %v, %v)", rnHash, rnZero, err)
+		}
+		mainHash, mainZero, err := sweepreceipt.ComputeNonExemptTreeHash(ctx, repo, "main", rnHead, cfg)
+		if err != nil || mainZero || mainHash == "" {
+			t.Fatalf("ComputeNonExemptTreeHash(main) = (%q, %v, %v)", mainHash, mainZero, err)
+		}
+		if rnHash == mainHash {
+			t.Fatalf("expected distinct tree hashes for release/next vs main, both %q", rnHash)
+		}
+
+		resolveOpts := config.ResolveOptions{HomeDir: home, Env: env}
+		if _, err := sweepreceipt.RecordPendingReceipt(
+			repo, "release/next", rnHead, rnHash, false,
+			[]string{sweepreceipt.PassCodeReview, sweepreceipt.PassTriage},
+			cfg, resolveOpts,
+		); err != nil {
+			t.Fatalf("RecordPendingReceipt(release/next): %v", err)
+		}
+		if _, err := sweepreceipt.StampPass(ctx, repo, sweepreceipt.StampOptions{
+			BaseRef: "release/next", Pass: sweepreceipt.PassCodeReview, AgentID: "rev-rn-1",
+			LoadedSkill: "systems-cli", ModelTier: "flagship", Effort: "high",
+			Findings: 1, SeverityTally: "0/0/1/0", HomeDir: home, Config: cfg, Env: env,
+		}); err != nil {
+			t.Fatalf("StampPass(release/next): %v", err)
+		}
+
+		t.Run("non_default_diffBase", func(t *testing.T) {
+			hasFindings, gotHash, gotZero, err := headReceiptHasFindingsOrTally(
+				ctx, repo, "release/next", "feat/rn-nil-pregit", nil, cfg,
+				GitHookOptions{HomeDir: home, Config: cfg, Env: env},
+			)
+			if err != nil {
+				t.Fatalf("headReceiptHasFindingsOrTally(release/next, nil) unexpected error: %v", err)
+			}
+			if gotZero {
+				t.Fatalf("got zeroChange=true, want false")
+			}
+			if gotHash != rnHash {
+				t.Fatalf("got treeHash=%q, want release/next hash %q (main=%q)", gotHash, rnHash, mainHash)
+			}
+			if !hasFindings {
+				t.Fatalf("got hasFindings=false, want true for stamped release/next receipt")
+			}
+		})
+
+		t.Run("unresolvable_diffBase_fails_closed", func(t *testing.T) {
+			_, _, _, err := headReceiptHasFindingsOrTally(
+				ctx, repo, "nonexistent/base-branch", "feat/rn-nil-pregit", nil, cfg,
+				GitHookOptions{HomeDir: home, Config: cfg, Env: env},
+			)
+			if err == nil {
+				t.Fatalf("headReceiptHasFindingsOrTally(nonexistent/base-branch, nil) succeeded, want error")
+			}
+		})
+	})
 }

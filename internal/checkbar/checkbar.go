@@ -792,6 +792,7 @@ type gitContextCache struct {
 	lazyCommittedDiff      bool
 	resolvedCommittedReady bool
 	resolvedCommittedPaths []string
+	resolvedCommittedErr   error
 	resolvedWorktreePaths  []string
 	diffLoaded             bool
 	diffRaw                string
@@ -818,7 +819,7 @@ func (c *gitContextCache) get() (*gitCheckContext, error) {
 
 func (c *gitContextCache) ensureResolvedCommittedPaths(gctx *gitCheckContext) ([]string, error) {
 	if !c.fromResolvedGit || !c.lazyCommittedDiff || c.resolvedCommittedReady {
-		return c.resolvedCommittedPaths, nil
+		return c.resolvedCommittedPaths, c.resolvedCommittedErr
 	}
 	c.resolvedCommittedReady = true
 	if gctx == nil || !gctx.inGitRepo || gctx.headSHA == "" || gctx.diffBase == "" {
@@ -826,6 +827,7 @@ func (c *gitContextCache) ensureResolvedCommittedPaths(gctx *gitCheckContext) ([
 	}
 	raw, err := c.committedDiffNameStatusZ(gctx)
 	if err != nil {
+		c.resolvedCommittedErr = err
 		return nil, err
 	}
 	c.resolvedCommittedPaths = parseDiffChangedPathsZ(raw, gctx.repoSubpath, gctx.caseInsensitive)
@@ -2890,6 +2892,12 @@ func collectGitPrescreenInputs(
 		}, nil
 	}
 
+	if porErr := gitCache.ensurePorcelain(gctx); porErr != nil {
+		return nil, &CheckBarError{
+			Msg: fmt.Sprintf("unable to inspect working tree status for prescreens: %s", prescreens.RedactSecretsInText(porErr.Error())),
+			Err: porErr,
+		}
+	}
 	if gctx.porcelainErr != nil {
 		return nil, &CheckBarError{
 			Msg: fmt.Sprintf("unable to inspect working tree status for prescreens: %s", prescreens.RedactSecretsInText(gctx.porcelainErr.Error())),
@@ -3601,25 +3609,27 @@ func RunCheckBar(ctx context.Context, repoRoot string, opts Options) (*CheckBarR
 			GitToplevel: gctx.gitToplevel,
 			Branch:      opts.CurrentBranch,
 		}
-		if opts.ResolvedGit != nil && !opts.ResolvedGit.HasWorktreeChanges {
-			pre.TreeCleanKnown = true
-			pre.TreeClean = true
-			pre.StagedKnown = true
-			pre.StagedFiles = []string{}
-		} else if !opts.StagedOnly && gitCache.porcelainReady && gctx.porcelainErr == nil {
-			entries := gitutil.ParsePorcelainZ(gctx.porcelainRaw)
-			pre.TreeCleanKnown = true
-			pre.TreeClean = len(entries) == 0
-			staged := make([]string, 0)
-			for _, e := range entries {
-				if e.XY != "??" && e.XY != "!!" && e.X != ' ' && e.X != 0 {
-					if rel, inside := prescreens.ToRepoRel(e.GitPath, gctx.repoSubpath, gctx.caseInsensitive); inside && rel != "" && rel != "." {
-						staged = append(staged, rel)
+		if gctx.repoSubpath == "" {
+			if opts.ResolvedGit != nil && !opts.ResolvedGit.HasWorktreeChanges {
+				pre.TreeCleanKnown = true
+				pre.TreeClean = true
+				pre.StagedKnown = true
+				pre.StagedFiles = []string{}
+			} else if !opts.StagedOnly && gitCache.porcelainReady && gctx.porcelainErr == nil {
+				entries := gitutil.ParsePorcelainZ(gctx.porcelainRaw)
+				pre.TreeCleanKnown = true
+				pre.TreeClean = len(entries) == 0
+				staged := make([]string, 0)
+				for _, e := range entries {
+					if e.X == 'A' || e.X == 'C' || e.X == 'M' || e.X == 'R' {
+						if rel, inside := prescreens.ToRepoRel(e.GitPath, gctx.repoSubpath, gctx.caseInsensitive); inside && rel != "" && rel != "." {
+							staged = append(staged, rel)
+						}
 					}
 				}
+				pre.StagedKnown = true
+				pre.StagedFiles = staged
 			}
-			pre.StagedKnown = true
-			pre.StagedFiles = staged
 		}
 		gitHygieneCheck = doctor.CheckGitHygieneWithOptions(ctx, root, cfg, &pre)
 	} else {
@@ -3648,7 +3658,7 @@ func RunCheckBar(ctx context.Context, repoRoot string, opts Options) (*CheckBarR
 			}
 			if opts.ResolvedGit != nil {
 				pre.TreeClean = !opts.ResolvedGit.HasWorktreeChanges
-				if gitCache.resolvedCommittedReady && gctx.headSHA != "" && gctx.diffBase != "" {
+				if gitCache.resolvedCommittedReady && gitCache.resolvedCommittedErr == nil && gctx.headSHA != "" && gctx.diffBase != "" {
 					pre.ChangedPathsKnown = true
 					pre.ChangedPaths = gitCache.resolvedCommittedPaths
 				}

@@ -182,7 +182,7 @@ var (
 		`\b([A-Z][A-Z0-9_]{1,40}(?:_TOKEN|_SECRET|_API_KEY|_ACCESS_KEY|_PRIVATE_KEY|_PASSWORD|_PASSWD|_AUTH_KEY))\s*([=:])\s*("[^"\r\n]{8,}"|'[^'\r\n]{8,}'|[^\s"'` + "`" + `;,]{8,})`,
 	)
 	valEqualsSecretAssignRE = regexp.MustCompile(
-		`(?i)\b([A-Za-z0-9_]{0,40}(?:_?TOKEN|_?SECRET|_?API_?KEY|_?ACCESS_?KEY|_?PRIVATE_?KEY|_?PASSWORD|_?PASSWD|_?AUTH_?KEY))\s*=\s*("[^"\r\n]{8,}"|'[^'\r\n]{8,}'|[^\s"'` + "`" + `;,]{8,})`,
+		`(?i)\b([A-Za-z0-9_]{0,40}(?:_?TOKEN|_?SECRET|_?API_?KEY|_?ACCESS_?KEY|_?PRIVATE_?KEY|_?PASSWORD|_?PASSWD|_?AUTH_?KEY))\s*(=)\s*("[^"\r\n]{8,}"|'[^'\r\n]{8,}'|[^\s"'` + "`" + `;,]{8,})`,
 	)
 
 	// Simple inline Markdown formatting stripper for anti-poisoning normalization.
@@ -1855,11 +1855,6 @@ func hasSecretCharDiversity(val string) bool {
 	return classes >= 2 || len(val) >= 20
 }
 
-func hasBearerBasicSecret(s string) bool {
-	lower, skipPre := asciiLowerForPrecheck(s)
-	return hasBearerBasicSecretWithPrecheck(s, lower, skipPre)
-}
-
 func hasBearerBasicSecretWithPrecheck(s, lower string, skipPre bool) bool {
 	if skipPre || containsAnyNeedle(lower, authHeaderNeedles) {
 		for _, m := range authHeaderBearerBasicRE.FindAllStringSubmatch(s, -1) {
@@ -1905,11 +1900,6 @@ func isMaskedOrGlobValue(val string) bool {
 		strings.HasSuffix(val, "/**") ||
 		strings.Contains(val, "/*/") ||
 		strings.Contains(val, "/**/")
-}
-
-func hasInlineSecretAssignment(s string) bool {
-	lower, skipPre := asciiLowerForPrecheck(s)
-	return hasInlineSecretAssignmentWithPrecheck(s, lower, skipPre)
 }
 
 func hasInlineSecretAssignmentWithPrecheck(s, lower string, skipPre bool) bool {

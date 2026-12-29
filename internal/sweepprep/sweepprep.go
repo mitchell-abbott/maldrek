@@ -1129,16 +1129,6 @@ func wrapCheckBarError(err error) error {
 	return &SweepPrepError{Msg: err.Error(), Err: err}
 }
 
-func runFoldedBarGateChecks(
-	ctx context.Context,
-	repoRoot string,
-	cfg *config.Config,
-	allowProtected bool,
-	protBaseRef *string,
-) ([]checks.CheckResult, error) {
-	return runFoldedBarGateChecksWithResolvedGit(ctx, repoRoot, cfg, allowProtected, protBaseRef, nil)
-}
-
 func runFoldedBarGateChecksWithResolvedGit(
 	ctx context.Context,
 	repoRoot string,
@@ -1282,13 +1272,14 @@ func runPreSweepChecksWithResolvedGit(
 
 	var doctorPre *doctor.GitHygienePreResolved
 	if resolvedGitIn != nil && strings.TrimSpace(resolvedGitIn.GitToplevel) != "" {
+		treeCleanKnown := resolvedGitIn.RepoSubpath == ""
 		doctorPre = &doctor.GitHygienePreResolved{
 			Known:          true,
 			InGitRepo:      true,
 			GitToplevel:    resolvedGitIn.GitToplevel,
 			Branch:         branch,
-			TreeCleanKnown: true,
-			TreeClean:      !resolvedGitIn.HasWorktreeChanges,
+			TreeCleanKnown: treeCleanKnown,
+			TreeClean:      treeCleanKnown && !resolvedGitIn.HasWorktreeChanges,
 		}
 	}
 	results = append(results, doctor.CheckGitHygieneWithOptions(ctx, repoRoot, cfg, doctorPre))
@@ -1697,6 +1688,57 @@ func collectInteractionRefs(
 	)
 }
 
+type grepLineFilter struct {
+	headPrefix      string
+	repoSubpath     string
+	caseInsensitive bool
+	blockedMatcher  *gitutil.BlockedGlobMatcher
+	exemptPatterns  []string
+	skipExempt      bool
+	lastGitPath     string
+	lastRel         string
+	lastAllowed     bool
+	lastHasCache    bool
+}
+
+func (f *grepLineFilter) parseLine(rawLineBytes []byte) (rel, lineNum, text string, ok bool) {
+	cleaned := decodeUTF8Replace(bytes.TrimRight(rawLineBytes, "\r\n"))
+	if f.headPrefix != "" {
+		if !strings.HasPrefix(cleaned, f.headPrefix) {
+			return "", "", "", false
+		}
+		cleaned = cleaned[len(f.headPrefix):]
+	}
+
+	gitPath, rest, ok := strings.Cut(cleaned, "\x00")
+	if !ok || gitPath == "" {
+		return "", "", "", false
+	}
+	lineNum, text, ok = strings.Cut(rest, "\x00")
+	if !ok || lineNum == "" {
+		return "", "", "", false
+	}
+
+	if !f.lastHasCache || gitPath != f.lastGitPath {
+		rel, inside := prescreens.ToRepoRel(gitPath, f.repoSubpath, f.caseInsensitive)
+		relArg := ""
+		if inside {
+			relArg = rel
+		}
+		allowed := inside &&
+			!isPathBlocked(relArg, gitPath, f.blockedMatcher) &&
+			!(f.skipExempt && prescreens.IsPathExempt(rel, f.exemptPatterns))
+		f.lastGitPath = gitPath
+		f.lastRel = rel
+		f.lastAllowed = allowed
+		f.lastHasCache = true
+	}
+	if !f.lastAllowed {
+		return "", "", "", false
+	}
+	return f.lastRel, lineNum, text, true
+}
+
 func parseGrepOutputStream(
 	r io.Reader,
 	headPrefix string,
@@ -1711,12 +1753,14 @@ func parseGrepOutputStream(
 	matchedLines := make([]string, 0)
 	truncated := false
 	stoppedEarly := false
-	var (
-		lastGitPath  string
-		lastRel      string
-		lastAllowed  bool
-		lastHasCache bool
-	)
+	filter := grepLineFilter{
+		headPrefix:      headPrefix,
+		repoSubpath:     repoSubpath,
+		caseInsensitive: caseInsensitive,
+		blockedMatcher:  blockedMatcher,
+		exemptPatterns:  exemptPatterns,
+		skipExempt:      querySource == "auto-symbol",
+	}
 
 	reader := bufio.NewReaderSize(r, maxGrepRawLineBytes)
 	for {
@@ -1725,41 +1769,11 @@ func parseGrepOutputStream(
 			break
 		}
 
-		cleaned := decodeUTF8Replace(bytes.TrimRight(rawLineBytes, "\r\n"))
-		if headPrefix != "" {
-			if !strings.HasPrefix(cleaned, headPrefix) {
-				continue
-			}
-			cleaned = cleaned[len(headPrefix):]
-		}
-
-		gitPath, rest, ok := strings.Cut(cleaned, "\x00")
-		if !ok || gitPath == "" {
+		rel, lineNum, text, ok := filter.parseLine(rawLineBytes)
+		if !ok {
 			continue
 		}
-		lineNum, text, ok := strings.Cut(rest, "\x00")
-		if !ok || lineNum == "" {
-			continue
-		}
-
-		if !lastHasCache || gitPath != lastGitPath {
-			rel, inside := prescreens.ToRepoRel(gitPath, repoSubpath, caseInsensitive)
-			relArg := ""
-			if inside {
-				relArg = rel
-			}
-			allowed := inside &&
-				!isPathBlocked(relArg, gitPath, blockedMatcher) &&
-				!(querySource == "auto-symbol" && prescreens.IsPathExempt(rel, exemptPatterns))
-			lastGitPath = gitPath
-			lastRel = rel
-			lastAllowed = allowed
-			lastHasCache = true
-		}
-		if !lastAllowed {
-			continue
-		}
-		displayLine := lastRel + ":" + lineNum + ":" + text
+		displayLine := rel + ":" + lineNum + ":" + text
 
 		displayLine = prescreens.RedactSecretsInText(displayLine)
 		truncStr, wasOver := truncateRunes(displayLine, maxGrepLineChars)
@@ -1826,7 +1840,7 @@ func collectBatchedAutoSymbolRefs(
 	exemptPatterns []string,
 	autoQueries []interactionQuerySpec,
 	remainingBytes int,
-) ([]InteractionRef, int, error) {
+) ([]InteractionRef, error) {
 	qCtx, cancel := context.WithTimeout(ctx, grepQueryTimeout)
 	defer cancel()
 
@@ -1859,10 +1873,10 @@ func collectBatchedAutoSymbolRefs(
 
 	stdout, pipeErr := cmd.StdoutPipe()
 	if pipeErr != nil {
-		return nil, remainingBytes, pipeErr
+		return nil, pipeErr
 	}
 	if startErr := cmd.Start(); startErr != nil {
-		return nil, remainingBytes, startErr
+		return nil, startErr
 	}
 	pt, _ := fsutil.AttachProcessTree(cmd)
 	stopKill := context.AfterFunc(qCtx, pt.Kill)
@@ -1871,13 +1885,18 @@ func collectBatchedAutoSymbolRefs(
 	reader := bufio.NewReaderSize(br, maxGrepRawLineBytes)
 
 	matchesBySym := make([][]string, len(autoQueries))
+	matchedIdxs := make([]int, 0, len(autoQueries))
+	saturatedCount := 0
+	stoppedEarly := false
 	overflowFallback := false
-	var (
-		lastGitPath  string
-		lastRel      string
-		lastAllowed  bool
-		lastHasCache bool
-	)
+	filter := grepLineFilter{
+		headPrefix:      headPrefix,
+		repoSubpath:     repoSubpath,
+		caseInsensitive: caseInsensitive,
+		blockedMatcher:  blockedMatcher,
+		exemptPatterns:  exemptPatterns,
+		skipExempt:      true,
+	}
 
 	for {
 		rawLineBytes, lineExceeded, rerr := readBoundedLine(reader, maxGrepRawLineBytes)
@@ -1889,42 +1908,12 @@ func collectBatchedAutoSymbolRefs(
 			break
 		}
 
-		cleaned := decodeUTF8Replace(bytes.TrimRight(rawLineBytes, "\r\n"))
-		if headPrefix != "" {
-			if !strings.HasPrefix(cleaned, headPrefix) {
-				continue
-			}
-			cleaned = cleaned[len(headPrefix):]
-		}
-
-		gitPath, rest, ok := strings.Cut(cleaned, "\x00")
-		if !ok || gitPath == "" {
-			continue
-		}
-		lineNum, text, ok := strings.Cut(rest, "\x00")
-		if !ok || lineNum == "" {
+		rel, lineNum, text, ok := filter.parseLine(rawLineBytes)
+		if !ok {
 			continue
 		}
 
-		if !lastHasCache || gitPath != lastGitPath {
-			rel, inside := prescreens.ToRepoRel(gitPath, repoSubpath, caseInsensitive)
-			relArg := ""
-			if inside {
-				relArg = rel
-			}
-			allowed := inside &&
-				!isPathBlocked(relArg, gitPath, blockedMatcher) &&
-				!prescreens.IsPathExempt(rel, exemptPatterns)
-			lastGitPath = gitPath
-			lastRel = rel
-			lastAllowed = allowed
-			lastHasCache = true
-		}
-		if !lastAllowed {
-			continue
-		}
-
-		var matchedIdxs []int
+		matchedIdxs = matchedIdxs[:0]
 		for i, q := range autoQueries {
 			if len(matchesBySym[i]) >= maxGrepLinesPerQuery+1 {
 				continue
@@ -1933,15 +1922,17 @@ func collectBatchedAutoSymbolRefs(
 				matchedIdxs = append(matchedIdxs, i)
 			}
 		}
+		// If the raw line exceeded maxGrepRawLineBytes, any unsaturated symbol
+		// that did not match within the prefix may match past byte 4096.
+		if lineExceeded && len(matchedIdxs) < len(autoQueries)-saturatedCount {
+			overflowFallback = true
+			break
+		}
 		if len(matchedIdxs) == 0 {
-			if lineExceeded {
-				overflowFallback = true
-				break
-			}
 			continue
 		}
 
-		displayLine := lastRel + ":" + lineNum + ":" + text
+		displayLine := rel + ":" + lineNum + ":" + text
 		displayLine = prescreens.RedactSecretsInText(displayLine)
 		truncStr, wasOver := truncateRunes(displayLine, maxGrepLineChars)
 		if lineExceeded || wasOver {
@@ -1949,35 +1940,42 @@ func collectBatchedAutoSymbolRefs(
 		}
 		for _, idx := range matchedIdxs {
 			matchesBySym[idx] = append(matchesBySym[idx], displayLine)
+			if len(matchesBySym[idx]) == maxGrepLinesPerQuery+1 {
+				saturatedCount++
+			}
+		}
+		if saturatedCount == len(autoQueries) {
+			stoppedEarly = true
+			break
 		}
 	}
 
-	if overflowFallback {
+	if overflowFallback || stoppedEarly {
 		cancel()
 	}
 	_ = stdout.Close()
 	waitErr := cmd.Wait()
 	stopKill()
 	pt.Close()
-	timedOut := !overflowFallback && errors.Is(qCtx.Err(), context.DeadlineExceeded)
+	timedOut := !overflowFallback && !stoppedEarly && errors.Is(qCtx.Err(), context.DeadlineExceeded)
 
-	if br.exceeded {
-		return nil, remainingBytes, gitutil.ErrOutputTooLarge
+	if !stoppedEarly && br.exceeded {
+		return nil, gitutil.ErrOutputTooLarge
 	}
 	if overflowFallback {
-		return nil, remainingBytes, errors.New("batched auto-symbol grep line overflow")
+		return nil, errors.New("batched auto-symbol grep line overflow")
 	}
 	if timedOut {
-		return nil, remainingBytes, context.DeadlineExceeded
+		return nil, context.DeadlineExceeded
 	}
-	if waitErr != nil {
+	if !stoppedEarly && waitErr != nil {
 		exitCode := -1
 		var exitErr *exec.ExitError
 		if errors.As(waitErr, &exitErr) {
 			exitCode = exitErr.ExitCode()
 		}
 		if exitCode != 0 && exitCode != 1 {
-			return nil, remainingBytes, waitErr
+			return nil, waitErr
 		}
 	}
 
@@ -2015,7 +2013,7 @@ func collectBatchedAutoSymbolRefs(
 			})
 		}
 	}
-	return emitted, remainingBytes, nil
+	return emitted, nil
 }
 
 func collectInteractionRefsWithFilter(
@@ -2198,18 +2196,15 @@ func collectInteractionRefsWithFilter(
 	runPerQuery(explicitQueries)
 
 	if len(autoQueries) >= 2 && remainingBytes > 0 {
-		origRemaining := remainingBytes
-		batchedRefs, nextRemaining, batchErr := collectBatchedAutoSymbolRefs(
+		batchedRefs, batchErr := collectBatchedAutoSymbolRefs(
 			ctx, gitExe, gitEnv, gitToplevel, treeRef, scope, headPrefix,
 			repoSubpath, caseInsensitive, blockedMatcher, exemptPatterns,
-			autoQueries, origRemaining,
+			autoQueries, remainingBytes,
 		)
 		if batchErr == nil {
 			refs = append(refs, batchedRefs...)
 			return refs, nil
 		}
-		remainingBytes = origRemaining
-		_ = nextRemaining
 	}
 
 	if len(autoQueries) > 0 && remainingBytes > 0 {

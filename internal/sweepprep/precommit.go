@@ -990,7 +990,7 @@ func resolvePreCommitGitState(
 	baseRes, baseErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", effectiveBase+"^{commit}")
 	if baseErr != nil && (ctx.Err() != nil || baseRes.ExitCode < 0 || errors.Is(baseErr, exec.ErrNotFound) || errors.Is(baseErr, gitutil.ErrOutputTooLarge)) {
 		return preCommitGitState{}, &SweepPrepError{
-			Msg: fmt.Sprintf("unable to resolve base ref %s: %s", checkbar.PythonReprString(effectiveBase), gitutil.FormatGitErrDetail(baseErr, baseRes.Stderr)),
+			Msg: fmt.Sprintf("unable to resolve base ref %s: %s", checkbar.PythonReprString(prescreens.RedactSecretsInText(effectiveBase)), gitutil.FormatGitErrDetail(baseErr, baseRes.Stderr)),
 			Err: baseErr,
 		}
 	}
@@ -1002,7 +1002,7 @@ func resolvePreCommitGitState(
 	}
 	if baseSHA == "" && explicitBaseRef {
 		return preCommitGitState{}, &SweepPrepError{
-			Msg: fmt.Sprintf("base ref %s could not be resolved; pass --base <ref>", checkbar.PythonReprString(effectiveBase)),
+			Msg: fmt.Sprintf("base ref %s could not be resolved; pass --base <ref>", checkbar.PythonReprString(prescreens.RedactSecretsInText(effectiveBase))),
 			Err: baseErr,
 		}
 	}
@@ -1111,13 +1111,14 @@ func runPreCommitChecksPhase(
 			HasWorktreeChanges:   len(gitState.porcelainEntries) > 0,
 			WorktreeChangedPaths: worktreeChanged,
 		}
+		treeCleanKnown := repoSubpath == ""
 		doctorPre := &doctor.GitHygienePreResolved{
 			Known:          true,
 			InGitRepo:      true,
 			GitToplevel:    gitToplevel,
 			Branch:         gitState.branch,
-			TreeCleanKnown: true,
-			TreeClean:      len(gitState.porcelainEntries) == 0,
+			TreeCleanKnown: treeCleanKnown,
+			TreeClean:      treeCleanKnown && len(gitState.porcelainEntries) == 0,
 		}
 		checkList, err = runPreCommitChecks(
 			ctx,

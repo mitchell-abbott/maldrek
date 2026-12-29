@@ -875,7 +875,11 @@ func headReceiptHasFindingsOrTally(
 		}
 	}
 	var hashErr error
-	treeHash, zeroChange, hashErr = sweepreceipt.ComputeNonExemptTreeHashWithGit(ctx, resolvedRepo, preGit, cfg)
+	if preGit != nil {
+		treeHash, zeroChange, hashErr = sweepreceipt.ComputeNonExemptTreeHashWithGit(ctx, resolvedRepo, preGit, cfg)
+	} else {
+		treeHash, zeroChange, hashErr = sweepreceipt.ComputeNonExemptTreeHash(ctx, resolvedRepo, diffBase, "", cfg)
+	}
 	if hashErr != nil {
 		return false, "", false, hashErr
 	}
