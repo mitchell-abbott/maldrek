@@ -708,11 +708,11 @@ func BuildCompactReminder(
 
 	var compactionLedger *CompactLedgerSummary
 	if !isCompactionHookDisabled(opts.Env) {
-		isSubagent := strings.TrimSpace(opts.AgentType) != ""
 		effectiveConvID := firstNonEmptyString(opts.ConversationID, opts.SessionID)
+		isSubagent := strings.TrimSpace(opts.AgentType) != "" || isNonLeadAntigravitySession(opts.Format, opts.Env, effectiveConvID)
 		if strings.TrimSpace(opts.TranscriptPath) != "" || effectiveConvID != "" {
 			var isSubEnv bool
-			compactionLedger, isSubEnv = loadSubagentCompactLedgerSummary(storeRepo, opts.TranscriptPath, effectiveConvID, cfg, resolveOpts)
+			compactionLedger, isSubEnv = loadSubagentCompactLedgerSummary(storeRepo, opts.TranscriptPath, effectiveConvID, opts.Format, cfg, resolveOpts)
 			if isSubEnv {
 				isSubagent = true
 			}

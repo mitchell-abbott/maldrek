@@ -1418,6 +1418,36 @@ func SyncCoordinatorLedgerSnapshot(
 	return syncCoordinatorLedgerAtDir(dir, storeRepo, branch, cfg, resolveOpts, hints, compactionNow(hints.Now), true)
 }
 
+// isNonLeadAntigravitySession reports whether the caller is a non-lead
+// Antigravity session when MALDREK_LEAD_CONVERSATION_ID (or legacy
+// STEWARDKIT_LEAD_CONVERSATION_ID via lookupEnv) is configured. When the env
+// var is unset/empty or format is not Antigravity, it returns false so
+// single-session and non-Antigravity workflows remain zero-friction.
+func isNonLeadAntigravitySession(format string, env map[string]string, convID string) bool {
+	return strings.EqualFold(strings.TrimSpace(format), HookFormatAntigravity) &&
+		strings.TrimSpace(lookupEnv(env, "MALDREK_LEAD_CONVERSATION_ID")) != "" &&
+		!isAntigravityLeadSession(env, convID)
+}
+
+// isVerifiedCoordinatorCaller reports whether a hook caller is eligible to act
+// as the Coordinator for dynamic ledger mutations (turn capture, ad-hoc
+// send_message recording, and ConversationID handoff refresh).
+func isVerifiedCoordinatorCaller(dir, convID, agentType, effectiveFormat string, env map[string]string) bool {
+	if strings.TrimSpace(agentType) != "" {
+		return false
+	}
+	trimmedConvID := strings.TrimSpace(convID)
+	if trimmedConvID != "" {
+		if cur, hasCur := loadCompactionCursor(dir, trimmedConvID); hasCur && cur.CorrelatedRole == CompactionRoleSubagent {
+			return false
+		}
+	}
+	if isNonLeadAntigravitySession(effectiveFormat, env, trimmedConvID) {
+		return false
+	}
+	return true
+}
+
 func persistAllowedSubagentMessage(
 	resolvedRoot string,
 	cfg *config.Config,
@@ -1463,17 +1493,7 @@ func persistAllowedSubagentMessage(
 
 	senderConvID := strings.TrimSpace(firstNonEmptyString(input.ConversationID, input.SessionID))
 	// Directionality guard: skip subagent-to-Coordinator replies.
-	if strings.TrimSpace(input.AgentType) != "" {
-		return
-	}
-	if senderConvID != "" {
-		if senderCur, hasSender := loadCompactionCursor(dir, senderConvID); hasSender && senderCur.CorrelatedRole == CompactionRoleSubagent {
-			return
-		}
-	}
-	if strings.EqualFold(effectiveFormat, HookFormatAntigravity) &&
-		strings.TrimSpace(lookupEnv(opts.Env, "MALDREK_LEAD_CONVERSATION_ID")) != "" &&
-		!isAntigravityLeadSession(opts.Env, senderConvID) {
+	if !isVerifiedCoordinatorCaller(dir, senderConvID, input.AgentType, effectiveFormat, opts.Env) {
 		return
 	}
 	branchKey := compactionBranchKey(branch, senderConvID)
@@ -1676,18 +1696,7 @@ func persistAllowedSubagentLedgers(
 	}
 	if wroteAny {
 		senderConvID := strings.TrimSpace(firstNonEmptyString(input.ConversationID, input.SessionID))
-		refreshConvID := strings.TrimSpace(input.AgentType) == "" && senderConvID != ""
-		if refreshConvID {
-			if senderCur, hasSender := loadCompactionCursor(dir, senderConvID); hasSender && senderCur.CorrelatedRole == CompactionRoleSubagent {
-				refreshConvID = false
-			}
-		}
-		if refreshConvID &&
-			strings.EqualFold(effectiveFormat, HookFormatAntigravity) &&
-			strings.TrimSpace(lookupEnv(opts.Env, "MALDREK_LEAD_CONVERSATION_ID")) != "" &&
-			!isAntigravityLeadSession(opts.Env, senderConvID) {
-			refreshConvID = false
-		}
+		refreshConvID := senderConvID != "" && isVerifiedCoordinatorCaller(dir, senderConvID, input.AgentType, effectiveFormat, opts.Env)
 		_, _ = syncCoordinatorLedgerAtDir(dir, storeRepo, branch, cfg, resolveOpts, CoordinatorSnapshotHints{
 			Branch:                branch,
 			ConversationID:        senderConvID,

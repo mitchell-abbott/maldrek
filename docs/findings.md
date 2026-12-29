@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/item8-3-antigravity-compaction-persistence` | Dec 28, 2026, 10:13 PM CST | Round 2 Fixes Applied (Pending R3 Pre-Commit Fix-Verify) | Round 1 (12 kept, 2 dropped), Round 2 (9 kept I83-R2-K1..K9, 0 dropped, 8 nits) — run Round 3 pre-commit fix verification and frozen re-sweep |
+| `feat/item8-3-antigravity-compaction-persistence` | Dec 28, 2026, 10:13 PM CST | Round 3 Fix Applied (Pending R4 Pre-Commit Fix-Verify) | Round 1 (12 kept, 2 dropped), Round 2 (9 kept I83-R2-K1..K9, 0 dropped, 8 nits), Round 3 (1 kept I83-R3-K1 fixed, 0 dropped, 2 refactor nits logged) — run Round 4 pre-commit fix verification and frozen re-sweep |
 
 ## Active Branch Steps & Kept Findings
 
@@ -86,6 +86,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `I83-R2-K7` | Keep | Lossless Simplification (Low) | Fixed | Extract readCompactionJSON[T] and writeCompactionLedgerPair helpers in internal/hooks/compaction_store.go across 4 read and 4 write-pair sites. |
 | `I83-R2-K8` | Keep | Lossless Simplification (Low) | Fixed | Extract parseCompactionTimestamp helper reused across parseObservedLaneTimestamp, parseEntryUpdatedTime, and parseSubagentCreatedTime. |
 | `I83-R2-K9` | Keep | Lossless Simplification (Low) | Fixed | Reuse ht.TierModels(tier) in formatTierMapSummaryLines instead of manual tier switch. |
+| `I83-R3-K1` | Keep | Bar #1/#3 (Medium) | Fixed | Unify non-lead Antigravity isolation via isNonLeadAntigravitySession and isVerifiedCoordinatorCaller across BuildCompactReminder, loadSubagentCompactLedgerSummary, CheckCompaction (re-anchor & turn capture), persistAllowedSubagentMessage, and persistAllowedSubagentLedgers (merging SEC-R3-1 + REF-R3-1). |
 
 ## Completed Branches
 

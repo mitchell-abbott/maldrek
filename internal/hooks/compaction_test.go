@@ -2839,7 +2839,7 @@ func TestCompactionCoordinatorMultiSessionHandoffAndSessionIDFallback(t *testing
 	}, t5); err != nil {
 		t.Fatalf("writeSubagentFollowupRecord(stray coord-2): %v", err)
 	}
-	if sum, isSub := loadSubagentCompactLedgerSummary(repo, "", "coord-2", cfg, resolveOpts); isSub || sum != nil {
+	if sum, isSub := loadSubagentCompactLedgerSummary(repo, "", "coord-2", HookFormatAntigravity, cfg, resolveOpts); isSub || sum != nil {
 		t.Fatalf("loadSubagentCompactLedgerSummary misclassified coord-2 as subagent: sum=%+v isSub=%t", sum, isSub)
 	}
 	plainCompPath := filepath.Join(t.TempDir(), "coord-stray-followup.jsonl")
@@ -3166,5 +3166,198 @@ func TestCompactionReadRegularDirEntryAndSinglePrune(t *testing.T) {
 	if _, err := os.Stat(expiredMD); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected expired md %s pruned, stat err=%v", expiredMD, err)
 	}
-	_ = ctx
+}
+
+func TestCompactionNonLeadAntigravityLeadIsolationAndSessionStart(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	branch := "feat/i83-r3-k1-nonlead-isolation"
+	repo, home, baseEnv := initTestGitRepo(t, minimalProjectTOML)
+	runTestGit(t, repo, "checkout", "-b", branch)
+	now := time.Date(2026, 12, 29, 7, 20, 0, 0, time.UTC)
+
+	cloneEnv := func(extra map[string]string) map[string]string {
+		out := make(map[string]string, len(baseEnv)+len(extra))
+		for k, v := range baseEnv {
+			out[k] = v
+		}
+		for k, v := range extra {
+			out[k] = v
+		}
+		return out
+	}
+
+	leadEnv := cloneEnv(map[string]string{"MALDREK_LEAD_CONVERSATION_ID": "coord-lead"})
+	legacyEnv := cloneEnv(map[string]string{"STEWARDKIT_LEAD_CONVERSATION_ID": "coord-lead"})
+
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: leadEnv})
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	resolveOpts := config.ResolveOptions{HomeDir: home, Env: leadEnv}
+	storeDir, err := resolveCompactionStoreDir(repo, resolveOpts)
+	if err != nil {
+		t.Fatalf("resolveCompactionStoreDir: %v", err)
+	}
+	branchKey := compactionBranchKey(branch, "coord-lead")
+
+	// Seed Coordinator ledger pinned to coord-lead.
+	if _, err := PersistCompactionTask(ctx, repo, PersistTaskOptions{
+		Role:           CompactionRoleCoordinator,
+		ConversationID: "coord-lead",
+		Goal:           "COORD_LEAD_ISOLATED_GOAL_I83_R3_K1",
+		HomeDir:        home,
+		Config:         cfg,
+		Env:            leadEnv,
+		Now:            func() time.Time { return now },
+	}); err != nil {
+		t.Fatalf("PersistCompactionTask(coord-lead): %v", err)
+	}
+
+	// (a) Non-lead Antigravity SessionStart under MALDREK_LEAD_CONVERSATION_ID and legacy STEWARDKIT_LEAD_CONVERSATION_ID.
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+	}{
+		{name: "MALDREK_LEAD_CONVERSATION_ID", env: leadEnv},
+		{name: "STEWARDKIT_LEAD_CONVERSATION_ID", env: legacyEnv},
+	} {
+		res, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+			Event:          GuardEventSessionStart,
+			Format:         HookFormatAntigravity,
+			ConversationID: "sub-nonlead",
+			HomeDir:        home,
+			Env:            tc.env,
+		})
+		if err != nil {
+			t.Fatalf("BuildCompactReminder(%s, sub-nonlead): %v", tc.name, err)
+		}
+		if res.CompactionLedger != nil {
+			t.Fatalf("%s: expected nil CompactionLedger for non-lead Antigravity SessionStart, got %+v", tc.name, res.CompactionLedger)
+		}
+		rec, _, _, ok := loadCoordinatorLedger(storeDir, branchKey)
+		if !ok || rec.ConversationID != "coord-lead" {
+			t.Fatalf("%s: expected CoordinatorLedgerRecord.ConversationID == coord-lead, got ok=%t rec=%+v", tc.name, ok, rec)
+		}
+	}
+
+	// Preserve Lead send_message delivery -> AdhocMessages + followup-* for sub-nonlead.
+	persistAllowedSubagentMessage(repo, cfg, GuardInput{
+		ToolName:       "send_message",
+		ConversationID: "coord-lead",
+		ToolInput: map[string]any{
+			"Recipient": "sub-nonlead",
+			"Message":   "LEAD_FOLLOWUP_DIRECTIVE_I83_R3_K1",
+		},
+	}, GuardOptions{
+		Event:   GuardEventPreToolUse,
+		Format:  HookFormatAntigravity,
+		Config:  cfg,
+		HomeDir: home,
+		Env:     leadEnv,
+		Now:     func() time.Time { return now.Add(5 * time.Second) },
+	}, HookFormatAntigravity, false)
+
+	recAfterMsg, _, _, ok := loadCoordinatorLedger(storeDir, branchKey)
+	if !ok || len(recAfterMsg.AdhocMessages) != 1 || !strings.Contains(recAfterMsg.AdhocMessages[0], "LEAD_FOLLOWUP_DIRECTIVE_I83_R3_K1") {
+		t.Fatalf("expected AdhocMessages to record Lead send_message, got ok=%t msgs=%v", ok, recAfterMsg.AdhocMessages)
+	}
+	fuRec, _, _, hasFU := loadSubagentFollowupByConvID(storeDir, "sub-nonlead")
+	if !hasFU || len(fuRec.Entries) != 1 || !strings.Contains(fuRec.Entries[0].MessageExcerpt, "LEAD_FOLLOWUP_DIRECTIVE_I83_R3_K1") {
+		t.Fatalf("expected followup-* recorded for sub-nonlead, got hasFU=%t entries=%+v", hasFU, fuRec.Entries)
+	}
+
+	// Once followup-* exists, BuildCompactReminder surfaces it without touching CoordinatorLedgerRecord.
+	resWithFU, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+		Event:          GuardEventSessionStart,
+		Format:         HookFormatAntigravity,
+		ConversationID: "sub-nonlead",
+		HomeDir:        home,
+		Env:            leadEnv,
+	})
+	if err != nil {
+		t.Fatalf("BuildCompactReminder(sub-nonlead with followup): %v", err)
+	}
+	if resWithFU.CompactionLedger == nil || resWithFU.CompactionLedger.Role != CompactionRoleSubagent ||
+		!strings.Contains(resWithFU.CompactionLedger.InlineAnchor, "LEAD_FOLLOWUP_DIRECTIVE_I83_R3_K1") {
+		t.Fatalf("expected subagent followup summary in BuildCompactReminder, got %+v", resWithFU.CompactionLedger)
+	}
+	if strings.Contains(resWithFU.CompactionLedger.InlineAnchor, "COORD_LEAD_ISOLATED_GOAL_I83_R3_K1") {
+		t.Fatalf("non-lead SessionStart leaked Coordinator goal: %q", resWithFU.CompactionLedger.InlineAnchor)
+	}
+	recAfterFU, _, _, ok := loadCoordinatorLedger(storeDir, branchKey)
+	if !ok || recAfterFU.ConversationID != "coord-lead" {
+		t.Fatalf("expected CoordinatorLedgerRecord.ConversationID unchanged after subagent followup reminder, got ok=%t conv=%q", ok, recAfterFU.ConversationID)
+	}
+
+	// (b) CheckCompaction on compacted plain-user transcript classifies a fresh non-lead Antigravity caller (zero followup-*, zero subagent-*, zero prior cursor) as subagent.
+	plainTranscript := filepath.Join(t.TempDir(), "sub-nonlead-2-plain.jsonl")
+	writeJSONLLines(t, plainTranscript, []map[string]any{
+		{"step_index": 0, "source": "USER", "type": "USER_INPUT", "content": "plain user prompt without message envelope"},
+		{"step_index": 1, "source": "SYSTEM", "type": "CHECKPOINT", "content": "compacted"},
+	})
+	chkSub, err := CheckCompaction(ctx, repo, nil, CompactionCheckOptions{
+		Format:         HookFormatAntigravity,
+		TranscriptPath: plainTranscript,
+		ConversationID: "sub-nonlead-2",
+		HomeDir:        home,
+		Env:            leadEnv,
+		Now:            func() time.Time { return now.Add(10 * time.Second) },
+	})
+	if err != nil {
+		t.Fatalf("CheckCompaction(sub-nonlead-2 plain): %v", err)
+	}
+	if chkSub.Role != CompactionRoleSubagent {
+		t.Fatalf("expected CheckCompaction role=%s for fresh non-lead Antigravity caller, got %s", CompactionRoleSubagent, chkSub.Role)
+	}
+	if strings.Contains(chkSub.InjectedMarkdown, "COORD_LEAD_ISOLATED_GOAL_I83_R3_K1") {
+		t.Fatalf("CheckCompaction leaked Coordinator ledger into non-lead subagent: %q", chkSub.InjectedMarkdown)
+	}
+	recAfterChk, _, _, ok := loadCoordinatorLedger(storeDir, branchKey)
+	if !ok || recAfterChk.ConversationID != "coord-lead" {
+		t.Fatalf("expected CoordinatorLedgerRecord.ConversationID unchanged after CheckCompaction, got ok=%t conv=%q", ok, recAfterChk.ConversationID)
+	}
+	if cur, hasCur := loadCompactionCursor(storeDir, "sub-nonlead-2"); !hasCur || cur.CorrelatedRole != CompactionRoleSubagent {
+		t.Fatalf("expected cursor CorrelatedRole=%s for sub-nonlead-2, got hasCur=%t cur=%+v", CompactionRoleSubagent, hasCur, cur)
+	}
+
+	// (c) When MALDREK_LEAD_CONVERSATION_ID and STEWARDKIT_LEAD_CONVERSATION_ID are unset, single-session Antigravity Coordinator works seamlessly.
+	unsetEnv := cloneEnv(nil)
+	resSolo, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+		Event:          GuardEventSessionStart,
+		Format:         HookFormatAntigravity,
+		ConversationID: "solo-coord",
+		HomeDir:        home,
+		Env:            unsetEnv,
+	})
+	if err != nil {
+		t.Fatalf("BuildCompactReminder(solo-coord unset env): %v", err)
+	}
+	if resSolo.CompactionLedger == nil || resSolo.CompactionLedger.Role != CompactionRoleCoordinator {
+		t.Fatalf("expected Coordinator CompactionLedger when lead env unset, got %+v", resSolo.CompactionLedger)
+	}
+	recSolo, _, _, ok := loadCoordinatorLedger(storeDir, branchKey)
+	if !ok || recSolo.ConversationID != "solo-coord" {
+		t.Fatalf("expected Coordinator handoff to solo-coord when lead env unset, got ok=%t conv=%q", ok, recSolo.ConversationID)
+	}
+
+	soloTranscript := filepath.Join(t.TempDir(), "solo-coord-plain.jsonl")
+	writeJSONLLines(t, soloTranscript, []map[string]any{
+		{"step_index": 0, "source": "USER", "type": "USER_INPUT", "content": "solo coordinator resume"},
+		{"step_index": 1, "source": "SYSTEM", "type": "CHECKPOINT", "content": "compacted"},
+	})
+	chkSolo, err := CheckCompaction(ctx, repo, nil, CompactionCheckOptions{
+		Format:         HookFormatAntigravity,
+		TranscriptPath: soloTranscript,
+		ConversationID: "solo-coord",
+		HomeDir:        home,
+		Env:            unsetEnv,
+		Now:            func() time.Time { return now.Add(20 * time.Second) },
+	})
+	if err != nil {
+		t.Fatalf("CheckCompaction(solo-coord unset env): %v", err)
+	}
+	if chkSolo.Role != CompactionRoleCoordinator {
+		t.Fatalf("expected CheckCompaction role=%s when lead env unset, got %s", CompactionRoleCoordinator, chkSolo.Role)
+	}
 }

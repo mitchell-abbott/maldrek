@@ -409,7 +409,7 @@ func newSubagentFollowupLedgerSummary(followup *SubagentFollowupRecord, followup
 }
 
 func loadSubagentCompactLedgerSummary(
-	storeRepo, transcriptPath, convID string,
+	storeRepo, transcriptPath, convID, effectiveFormat string,
 	cfg *config.Config,
 	resolveOpts config.ResolveOptions,
 ) (summary *CompactLedgerSummary, isSubagentEnvelope bool) {
@@ -429,9 +429,10 @@ func loadSubagentCompactLedgerSummary(
 	if trimmedConvID != "" {
 		cur, _ = loadCompactionCursor(dir, trimmedConvID)
 	}
+	nonLeadAG := isNonLeadAntigravitySession(effectiveFormat, resolveOpts.Env, trimmedConvID)
 	coordRec, _, _, hasCoord := loadCoordinatorLedger(dir, compactionBranchKey(branch, trimmedConvID))
-	isKnownCoord := cur.CorrelatedRole == CompactionRoleCoordinator ||
-		(hasCoord && coordRec.ConversationID != "" && trimmedConvID != "" && trimmedConvID == coordRec.ConversationID)
+	isKnownCoord := !nonLeadAG && (cur.CorrelatedRole == CompactionRoleCoordinator ||
+		(hasCoord && coordRec.ConversationID != "" && trimmedConvID != "" && trimmedConvID == coordRec.ConversationID))
 	followup, _, followupMD, hasFollowup := loadSubagentFollowupByConvID(dir, trimmedConvID)
 	var followupPtr *SubagentFollowupRecord
 	if hasFollowup && len(followup.Entries) > 0 {
@@ -441,14 +442,14 @@ func loadSubagentCompactLedgerSummary(
 		if followupPtr != nil && !isKnownCoord {
 			return newSubagentFollowupLedgerSummary(followupPtr, followupMD), true
 		}
-		return nil, cur.CorrelatedRole == CompactionRoleSubagent
+		return nil, nonLeadAG || cur.CorrelatedRole == CompactionRoleSubagent
 	}
 	rec, mdPath, matched, isSubEnv, _ := correlateSubagentFromTranscript(dir, transcriptPath, trimmedConvID, &cur)
 	if !matched {
 		if followupPtr != nil && (isSubEnv || !isKnownCoord) {
 			return newSubagentFollowupLedgerSummary(followupPtr, followupMD), true
 		}
-		return nil, isSubEnv || cur.CorrelatedRole == CompactionRoleSubagent
+		return nil, nonLeadAG || isSubEnv || cur.CorrelatedRole == CompactionRoleSubagent
 	}
 	return &CompactLedgerSummary{
 		Present:      true,
@@ -602,18 +603,7 @@ func CheckCompaction(
 		strings.TrimSpace(parsedInput.AgentType) == "" &&
 		!strings.HasPrefix(strings.TrimSpace(lastUserInput), "[Message]") {
 		if dir, derr := resolveCompactionStoreDir(storeRepo, resolveOpts); derr == nil {
-			skipTurnCapture := false
-			if convID != "" {
-				if cur, hasCur := loadCompactionCursor(dir, convID); hasCur && cur.CorrelatedRole == CompactionRoleSubagent {
-					skipTurnCapture = true
-				}
-			}
-			if !skipTurnCapture &&
-				strings.EqualFold(effectiveFormat, HookFormatAntigravity) &&
-				strings.TrimSpace(lookupEnv(opts.Env, "MALDREK_LEAD_CONVERSATION_ID")) != "" &&
-				!isAntigravityLeadSession(opts.Env, convID) {
-				skipTurnCapture = true
-			}
+			skipTurnCapture := !isVerifiedCoordinatorCaller(dir, convID, parsedInput.AgentType, effectiveFormat, opts.Env)
 			if !skipTurnCapture {
 				branchKey := compactionBranchKey(branch, convID)
 				existing, _, _, hasExisting := loadCoordinatorLedger(dir, branchKey)
@@ -725,9 +715,11 @@ func CheckCompaction(
 	}
 	coordRec, _, _, hasCoord := loadCoordinatorLedger(dir, compactionBranchKey(branch, convID))
 	trimmedConvID := strings.TrimSpace(convID)
-	isKnownCoord := cur.CorrelatedRole == CompactionRoleCoordinator ||
-		(hasCoord && coordRec.ConversationID != "" && trimmedConvID != "" && trimmedConvID == coordRec.ConversationID)
-	isSubagent := isSubagentEnvelope ||
+	nonLeadAG := isNonLeadAntigravitySession(effectiveFormat, opts.Env, trimmedConvID)
+	isKnownCoord := !nonLeadAG && (cur.CorrelatedRole == CompactionRoleCoordinator ||
+		(hasCoord && coordRec.ConversationID != "" && trimmedConvID != "" && trimmedConvID == coordRec.ConversationID))
+	isSubagent := nonLeadAG ||
+		isSubagentEnvelope ||
 		strings.TrimSpace(parsedInput.AgentType) != "" ||
 		cur.CorrelatedRole == CompactionRoleSubagent ||
 		(followupPtr != nil && !isKnownCoord)
