@@ -477,18 +477,33 @@ func redactTailorContextSecrets(s string) string {
 		return ""
 	}
 	out := prescreens.SanitizeSubprocessErrorText(s)
-	out = redactBearerBasicAuth(out)
-	out = extraProviderTokenRE.ReplaceAllString(out, "$1[REDACTED]")
-	out = redactInlineSecretAssignments(out)
+	lower, skipPre := asciiLowerForPrecheck(out)
+	out = redactBearerBasicAuthWithPrecheck(out, lower, skipPre)
+	if skipPre || containsAnyNeedle(lower, extraProviderTokenNeedles) {
+		out = extraProviderTokenRE.ReplaceAllString(out, "$1[REDACTED]")
+	}
+	if strings.ContainsAny(out, "=:") && (skipPre || containsAnyNeedle(lower, valEqualsSecretNeedles)) {
+		out = redactInlineSecretAssignments(out)
+	}
 	return out
 }
 
 func redactBearerBasicAuth(s string) string {
+	lower, skipPre := asciiLowerForPrecheck(s)
+	return redactBearerBasicAuthWithPrecheck(s, lower, skipPre)
+}
+
+func redactBearerBasicAuthWithPrecheck(s, lower string, skipPre bool) string {
+	out := s
 	// Pass 1: header-anchored Authorization / Proxy-Authorization (unconditional
 	// except placeholders, even for all-lowercase tokens).
-	out := redactAuthPattern(s, authHeaderBearerBasicRE, false)
+	if skipPre || containsAnyNeedle(lower, authHeaderNeedles) {
+		out = redactAuthPattern(out, authHeaderBearerBasicRE, false)
+	}
 	// Pass 2: standalone Bearer/Basic tokens (skip plain English prose words).
-	out = redactAuthPattern(out, bearerBasicAuthRE, true)
+	if skipPre || containsAnyNeedle(lower, bearerBasicNeedles) {
+		out = redactAuthPattern(out, bearerBasicAuthRE, true)
+	}
 	return out
 }
 
@@ -687,7 +702,7 @@ func InspectRepoContext(
 
 	warnings := make([]string, 0)
 	addWarning := func(msg string) {
-		safe := redactTailorContextSecrets(SanitizeTerminalText(redactTailorContextSecrets(msg)))
+		safe := sanitizeFact(msg)
 		if safe != "" && !slices.Contains(warnings, safe) {
 			warnings = append(warnings, safe)
 		}
@@ -979,7 +994,12 @@ func readConfinedRepoFile(rootHandle *os.Root, relPath string, maxBytes int64) (
 }
 
 func sanitizeFact(s string) string {
-	return redactTailorContextSecrets(SanitizeTerminalText(redactTailorContextSecrets(s)))
+	pass1 := redactTailorContextSecrets(s)
+	cleaned := SanitizeTerminalText(pass1)
+	if cleaned == pass1 {
+		return cleaned
+	}
+	return redactTailorContextSecrets(cleaned)
 }
 
 // stripManagedBlockFailClosed removes a valid standalone Maldrek managed
@@ -1052,7 +1072,9 @@ func extractPolicyText(raw string) string {
 	normalized = strings.ReplaceAll(normalized, "\r", "\n")
 	redacted := redactTailorContextSecrets(normalized)
 	cleaned := SanitizeMultilineTerminalText(redacted)
-	cleaned = redactTailorContextSecrets(cleaned)
+	if cleaned != redacted {
+		cleaned = redactTailorContextSecrets(cleaned)
+	}
 	return strings.Trim(cleaned, "\n")
 }
 

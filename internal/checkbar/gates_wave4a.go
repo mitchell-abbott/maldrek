@@ -370,7 +370,7 @@ func newGitContextCacheFromResolvedGit(ctx context.Context, resolvedRoot string,
 	if strings.TrimSpace(gitIn.GitToplevel) == "" {
 		hasResolvedRefs := gitIn.HeadSHA != "" || gitIn.DiffBase != "" ||
 			len(gitIn.CommittedChangedPaths) > 0 || gitIn.WorktreeChangedPaths != nil ||
-			gitIn.DiffText != "" || gitIn.HasWorktreeChanges
+			gitIn.DiffText != "" || gitIn.HasWorktreeChanges || gitIn.LazyCommittedDiff
 		if !hasResolvedRefs {
 			return &gitContextCache{
 				ctx:             ctx,
@@ -431,6 +431,8 @@ func newGitContextCacheFromResolvedGit(ctx context.Context, resolvedRoot string,
 		fromResolvedGit:        true,
 		hasWorktreeChanges:     gitIn.HasWorktreeChanges,
 		porcelainReady:         !gitIn.HasWorktreeChanges,
+		lazyCommittedDiff:      gitIn.LazyCommittedDiff,
+		resolvedCommittedReady: !gitIn.LazyCommittedDiff || gitIn.CommittedChangedPaths != nil,
 		resolvedCommittedPaths: gitIn.CommittedChangedPaths,
 		resolvedWorktreePaths:  gitIn.WorktreeChangedPaths,
 	}
@@ -862,8 +864,12 @@ func collectGlobalFootprintPathViolations(
 	if gctx.headSHA != "" && gctx.diffBase != "" {
 		needCommittedNS := true
 		if gitCache.fromResolvedGit {
+			committedPaths, err := gitCache.ensureResolvedCommittedPaths(gctx)
+			if err != nil {
+				return err
+			}
 			needCommittedNS = false
-			for _, rel := range gitCache.resolvedCommittedPaths {
+			for _, rel := range committedPaths {
 				if isGlobalFootprintPath(rel, gctx.caseInsensitive) {
 					needCommittedNS = true
 					break
@@ -2555,7 +2561,14 @@ func collectBlockedNewFullCandidates(
 	candidateSet := make(map[string]bool)
 
 	if gctx.headSHA != "" && gctx.diffBase != "" {
-		needCommittedNS := !gitCache.fromResolvedGit || anyPathMatches(gitCache.resolvedCommittedPaths, matcher)
+		needCommittedNS := !gitCache.fromResolvedGit
+		if gitCache.fromResolvedGit {
+			committedPaths, err := gitCache.ensureResolvedCommittedPaths(gctx)
+			if err != nil {
+				return nil, err
+			}
+			needCommittedNS = anyPathMatches(committedPaths, matcher)
+		}
 		if needCommittedNS {
 			committedNS, committedErr := gitCache.committedDiffNameStatusZ(gctx)
 			if committedErr != nil {

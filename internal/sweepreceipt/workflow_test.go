@@ -1589,7 +1589,7 @@ func TestWorkflowSweepCleanTriageTriggersAndBaseRefValidation(t *testing.T) {
 		// Unborn repo (0 commits) returns empty metadata cleanly.
 		unbornDir := t.TempDir()
 		runGit(t, unbornDir, "init", "-b", "main")
-		if head, th, _, hasCommit, _, uerr := resolveWorkflowLiveGit(ctx, unbornDir, "main", "main", cfg, false); uerr != nil || hasCommit || head != "" || th != "" {
+		if head, th, _, hasCommit, _, _, uerr := resolveWorkflowLiveGit(ctx, unbornDir, "main", "main", cfg, false); uerr != nil || hasCommit || head != "" || th != "" {
 			t.Fatalf("resolveWorkflowLiveGit(unborn) = (%q,%q,hasCommit=%v,err=%v), want empty/nil", head, th, hasCommit, uerr)
 		}
 
@@ -1685,7 +1685,7 @@ func TestWorkflowSweepCleanTriageTriggersAndBaseRefValidation(t *testing.T) {
 		_, _, cfg := initTestRepo(t, "strict", "single-agent")
 		unbornDir := t.TempDir()
 		runGit(t, unbornDir, "init", "-b", "main")
-		if head, th, _, hasCommit, _, uerr := resolveWorkflowLiveGit(ctx, unbornDir, "origin/main", "feat/unborn", cfg, false); uerr != nil || hasCommit || head != "" || th != "" {
+		if head, th, _, hasCommit, _, _, uerr := resolveWorkflowLiveGit(ctx, unbornDir, "origin/main", "feat/unborn", cfg, false); uerr != nil || hasCommit || head != "" || th != "" {
 			t.Fatalf("resolveWorkflowLiveGit(unborn) = (%q,%q,hasCommit=%v,err=%v), want empty/nil", head, th, hasCommit, uerr)
 		}
 	})
@@ -3621,5 +3621,115 @@ func TestReadBranchWorkflowPersistsExemptBoundHeadSHARefresh(t *testing.T) {
 	}
 	if got := readDiskBoundHead(t); got != exemptHEAD {
 		t.Fatalf("expected persisted BoundHeadSHA=%s on disk, got %s", exemptHEAD, got)
+	}
+}
+
+func TestAdvanceBranchWorkflowPreResolvedGitReuse(t *testing.T) {
+	ctx := context.Background()
+	repo, home, cfg := initTestRepo(t, "strict", "subagents")
+	cfg.RequireSpecialistSkills = false
+	cfg.Specialists.RequireExplicitModel = "off"
+	cfg.Specialists.ArchitectHandoff = "off"
+	cfg.Workflow.PlanConfirmation = "off"
+	cfg.Workflow.FixVerifyMode = "enforce"
+	cfg.Workflow.SweepGate = "enforce"
+	cfg.Workflow.IndependentTriage = false
+
+	runGit(t, repo, "switch", "-c", "feat/preresolved-reuse")
+	writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc V() int { return 1 }\n")
+	runGit(t, repo, "add", "app.go")
+	runGit(t, repo, "commit", "-m", "feat: initial")
+
+	// Resolve live git once and confirm preGit carries NonExemptTreeHash and ZeroChangeExit.
+	headSHA, treeHash, zce, hasCommit, missing, preGit, err := resolveWorkflowLiveGit(ctx, repo, "main", "feat/preresolved-reuse", cfg, false)
+	if err != nil {
+		t.Fatalf("resolveWorkflowLiveGit: %v", err)
+	}
+	if !hasCommit || missing || preGit == nil || preGit.HeadSHA != headSHA || preGit.NonExemptTreeHash != treeHash || preGit.ZeroChangeExit != zce {
+		t.Fatalf("unexpected resolveWorkflowLiveGit preGit: head=%q hash=%q zce=%v preGit=%+v", headSHA, treeHash, zce, preGit)
+	}
+
+	// Stage a fix and stamp pre-commit fix-verify against HEAD.
+	writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc V() int { return 2 }\n")
+	runGit(t, repo, "add", "app.go")
+	siblings := 1
+	if _, err := StampPass(ctx, repo, StampOptions{
+		BaseRef: "main", Pass: PassFixVerify, AgentID: "fv-1", Findings: 0,
+		PreCommit: true, SiblingsChecked: &siblings, HomeDir: home, Config: cfg,
+	}); err != nil {
+		t.Fatalf("StampPass(fix-verify): %v", err)
+	}
+
+	// Init with explicit Branch omitted -> S5->S6 skips CurrentBranch and reuses preGit.
+	optsImplicit := WorkflowOptions{BaseRef: "main", HomeDir: home, Config: cfg}
+	if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{
+		WorkflowOptions: optsImplicit,
+		PlanMode:        PlanModeDetailed,
+		PlanSummary:     "reuse test",
+	}); err != nil {
+		t.Fatalf("InitBranchWorkflow: %v", err)
+	}
+	if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: optsImplicit, ToPhase: WorkflowPhaseS4}); err != nil {
+		t.Fatalf("S1->S4: %v", err)
+	}
+	if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: optsImplicit, ToPhase: WorkflowPhaseS5}); err != nil {
+		t.Fatalf("S4->S5: %v", err)
+	}
+	s6Res, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: optsImplicit, ToPhase: WorkflowPhaseS6})
+	if err != nil || s6Res.State.Phase != WorkflowPhaseS6 {
+		t.Fatalf("S5->S6 (implicit branch) = (%+v, %v), want S6", s6Res, err)
+	}
+
+	// Explicit --branch mismatch check is preserved when opts.Branch != "".
+	runGit(t, repo, "reset", "--hard", headSHA)
+	runGit(t, repo, "switch", "-c", "feat/other-branch", "main")
+	optsExplicitMismatch := WorkflowOptions{Branch: "feat/preresolved-reuse", BaseRef: "main", HomeDir: home, Config: cfg}
+	loc, _, err := resolveStoreLocationForMode(repo, cfg.Mode, config.ResolveOptions{HomeDir: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := ReadBranchWorkflow(ctx, repo, optsExplicitMismatch, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.State.Phase = WorkflowPhaseS5
+	st.State.CommitStatus = CommitStatusUncommitted
+	if err := writeWorkflowFile(workflowStoreDir(loc), st.BranchKey+".json", st.State); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{WorkflowOptions: optsExplicitMismatch, ToPhase: WorkflowPhaseS6}); err == nil || !strings.Contains(err.Error(), "does not match target workflow branch") {
+		t.Fatalf("expected explicit branch mismatch error on S5->S6, got %v", err)
+	}
+
+	// S10 delivered reuses preGit cleanly.
+	if _, err := RecordPendingReceipt(repo, "main", headSHA, treeHash, false, []string{PassCodeReview}, cfg, config.ResolveOptions{HomeDir: home}); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "switch", "feat/preresolved-reuse")
+	runGit(t, repo, "reset", "--hard", headSHA)
+	if _, err := StampPass(ctx, repo, StampOptions{
+		BaseRef: "main", Pass: PassCodeReview, AgentID: "rev-1", Findings: 0, HomeDir: home, Config: cfg,
+	}); err != nil {
+		t.Fatalf("StampPass(code-review): %v", err)
+	}
+	st, err = ReadBranchWorkflow(ctx, repo, optsExplicitMismatch, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.State.Phase = WorkflowPhaseS10
+	st.State.CommitStatus = CommitStatusDeliverable
+	st.State.ImplementationLocked = true
+	st.State.BoundHeadSHA = headSHA
+	st.State.BoundNonExemptTreeHash = treeHash
+	if err := writeWorkflowFile(workflowStoreDir(loc), st.BranchKey+".json", st.State); err != nil {
+		t.Fatal(err)
+	}
+	delivRes, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{
+		WorkflowOptions: optsExplicitMismatch,
+		ToPhase:         WorkflowPhaseS10,
+		Event:           "delivered",
+	})
+	if err != nil || delivRes.State.CommitStatus != CommitStatusDelivered {
+		t.Fatalf("S10 delivered = (%+v, %v), want DELIVERED", delivRes, err)
 	}
 }

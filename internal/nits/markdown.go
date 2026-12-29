@@ -219,6 +219,31 @@ func DetectCurrentGitBranch(ctx context.Context, repoRoot string) string {
 	if detectGitBranchHook != nil {
 		return detectGitBranchHook(ctx, repoRoot)
 	}
+	if ctx != nil && ctx.Err() != nil {
+		return ""
+	}
+	if os.Getenv("GIT_DIR") == "" &&
+		os.Getenv("GIT_WORK_TREE") == "" &&
+		os.Getenv("GIT_CEILING_DIRECTORIES") == "" {
+		ctrl := gitutil.ResolveGitControlDirsPureFS(repoRoot)
+		if ctrl.GitRoot == "" {
+			return ""
+		}
+		if ctrl.GitDir != "" {
+			if headLine, ok := gitutil.ReadBoundedGitPointerLine(ctrl.GitDir, "HEAD"); ok {
+				if len(headLine) >= 4 && strings.EqualFold(headLine[:4], "ref:") {
+					target := strings.TrimSpace(headLine[4:])
+					if target == "refs/heads/.invalid" {
+						// Reftable stub: fall back to git.
+					} else if branch, hasPrefix := strings.CutPrefix(target, "refs/heads/"); hasPrefix && branch != "" && branch != "HEAD" && gitutil.ValidateGitRef(branch) == nil {
+						return branch
+					}
+				} else if isHexOID(headLine) {
+					return ""
+				}
+			}
+		}
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -237,6 +262,20 @@ func DetectCurrentGitBranch(ctx context.Context, repoRoot string) string {
 		return ""
 	}
 	return branch
+}
+
+func isHexOID(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isHex := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+		if !isHex {
+			return false
+		}
+	}
+	return true
 }
 
 // ClassifyNitStatus normalizes a nit status cell into "open", "resolved", "closed", or "unknown".

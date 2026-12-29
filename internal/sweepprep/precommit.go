@@ -268,6 +268,49 @@ func collectSpecContractDriftPaths(files []ChangedFile, cfg *config.Config, case
 	return out
 }
 
+type trackedFilesStageZCache struct {
+	loaded  bool
+	entries []lsFileEntry
+}
+
+func (c *trackedFilesStageZCache) get(ctx context.Context, gitToplevel, scope, repoSubpath string, caseInsensitive bool) ([]lsFileEntry, error) {
+	if c != nil && c.loaded {
+		return c.entries, nil
+	}
+	entries, err := listTrackedFilesStageZ(ctx, gitToplevel, scope, repoSubpath, caseInsensitive)
+	if err != nil {
+		return nil, err
+	}
+	if c != nil {
+		c.entries = entries
+		c.loaded = true
+	}
+	return entries, nil
+}
+
+func listTrackedFilesStageZ(ctx context.Context, gitToplevel, scope, repoSubpath string, caseInsensitive bool) ([]lsFileEntry, error) {
+	lsRes, lsErr := gitutil.RunGit(
+		ctx,
+		gitToplevel,
+		"-c", "core.quotepath=false",
+		"ls-files",
+		"--stage",
+		"-z",
+		"--",
+		scope,
+	)
+	if lsErr != nil {
+		return nil, &SweepPrepError{
+			Msg: fmt.Sprintf("unable to enumerate sibling files: %s", gitutil.FormatGitErrDetail(lsErr, lsRes.Stderr)),
+			Err: lsErr,
+		}
+	}
+	if lsRes.Stdout == "" {
+		return nil, nil
+	}
+	return parseLsFilesStageZ(lsRes.Stdout, repoSubpath, caseInsensitive), nil
+}
+
 func collectPreCommitSiblingSurface(
 	ctx context.Context,
 	repoRoot, gitToplevel, scope, repoSubpath string,
@@ -275,6 +318,7 @@ func collectPreCommitSiblingSurface(
 	exemptPatterns []string,
 	blockedMatcher *gitutil.BlockedGlobMatcher,
 	caseInsensitive bool,
+	cache *trackedFilesStageZCache,
 ) ([]SiblingSurfaceDir, error) {
 	if len(reviewableFiles) == 0 {
 		return []SiblingSurfaceDir{}, nil
@@ -308,30 +352,17 @@ func collectPreCommitSiblingSurface(
 	sort.Strings(dirs)
 
 	siblingsByDir := make(map[string][]string, len(dirs))
-	lsRes, lsErr := gitutil.RunGit(
-		ctx,
-		gitToplevel,
-		"-c", "core.quotepath=false",
-		"ls-files",
-		"--stage",
-		"-z",
-		"--",
-		scope,
-	)
+	tracked, lsErr := cache.get(ctx, gitToplevel, scope, repoSubpath, caseInsensitive)
 	if lsErr != nil {
-		return nil, &SweepPrepError{
-			Msg: fmt.Sprintf("unable to enumerate sibling files: %s", gitutil.FormatGitErrDetail(lsErr, lsRes.Stderr)),
-			Err: lsErr,
-		}
+		return nil, lsErr
 	}
-	if lsRes.Stdout != "" {
+	if len(tracked) > 0 {
 		if _, statErr := os.Stat(repoRoot); statErr != nil {
 			return nil, &SweepPrepError{
 				Msg: fmt.Sprintf("unable to access repository root %s for sibling enumeration: %v", prescreens.RedactSecretsInText(repoRoot), statErr),
 				Err: statErr,
 			}
 		}
-		tracked := parseLsFilesStageZ(lsRes.Stdout, repoSubpath, caseInsensitive)
 		for _, item := range tracked {
 			if item.gitMode == "160000" || item.gitMode == "120000" {
 				continue
@@ -396,6 +427,7 @@ func collectBranchSiblingSurface(
 	exemptPatterns []string,
 	blockedMatcher *gitutil.BlockedGlobMatcher,
 	caseInsensitive bool,
+	cache *trackedFilesStageZCache,
 ) ([]SiblingSurfaceDir, error) {
 	if mergeBase == nil || strings.TrimSpace(*mergeBase) == "" {
 		return nil, nil
@@ -483,6 +515,7 @@ func collectBranchSiblingSurface(
 		exemptPatterns,
 		blockedMatcher,
 		caseInsensitive,
+		cache,
 	)
 }
 
@@ -658,6 +691,8 @@ func runPreCommitChecks(
 	dirtyFiles []string,
 	allowProtected bool,
 	diskUsageFn doctor.DiskUsageFunc,
+	resolvedGitIn *checkbar.ResolvedGitInput,
+	doctorPre *doctor.GitHygienePreResolved,
 ) ([]checks.CheckResult, error) {
 	results := make([]checks.CheckResult, 0, 12)
 	results = append(results, doctor.CheckDiskSpaceWithOptions(repoRoot, cfg, nil, diskUsageFn))
@@ -668,14 +703,14 @@ func runPreCommitChecks(
 	}
 	results = append(results, syncDocChecks...)
 
-	results = append(results, doctor.CheckGitHygiene(ctx, repoRoot, cfg))
+	results = append(results, doctor.CheckGitHygieneWithOptions(ctx, repoRoot, cfg, doctorPre))
 
 	var protBaseRef *string
 	if baseResolved {
 		b := effectiveBase
 		protBaseRef = &b
 	}
-	barChecks, err := runFoldedBarGateChecks(ctx, repoRoot, cfg, allowProtected, protBaseRef)
+	barChecks, err := runFoldedBarGateChecksWithResolvedGit(ctx, repoRoot, cfg, allowProtected, protBaseRef, resolvedGitIn)
 	if err != nil {
 		return nil, err
 	}
@@ -1038,6 +1073,9 @@ func resolvePreCommitGitState(
 func runPreCommitChecksPhase(
 	ctx context.Context,
 	root string,
+	gitToplevel string,
+	repoSubpath string,
+	caseInsensitive bool,
 	cfg *config.Config,
 	resolvedHome string,
 	gitState preCommitGitState,
@@ -1052,6 +1090,35 @@ func runPreCommitChecksPhase(
 	if opts.SkipChecks {
 		checkList = []checks.CheckResult{}
 	} else {
+		diffBase := ""
+		if gitState.mergeBase != nil && strings.TrimSpace(*gitState.mergeBase) != "" {
+			diffBase = strings.TrimSpace(*gitState.mergeBase)
+		} else if gitState.baseSHA != "" {
+			diffBase = gitState.baseSHA
+		}
+		worktreeChanged := gitutil.PorcelainChangedPaths(gitState.porcelainEntries, repoSubpath, caseInsensitive)
+		if worktreeChanged == nil {
+			worktreeChanged = []string{}
+		}
+		resolvedGitIn := &checkbar.ResolvedGitInput{
+			GitToplevel:          gitToplevel,
+			RepoSubpath:          repoSubpath,
+			EffectiveBase:        effectiveBase,
+			DiffBase:             diffBase,
+			HeadSHA:              gitState.headSHA,
+			CaseInsensitive:      caseInsensitive,
+			LazyCommittedDiff:    true,
+			HasWorktreeChanges:   len(gitState.porcelainEntries) > 0,
+			WorktreeChangedPaths: worktreeChanged,
+		}
+		doctorPre := &doctor.GitHygienePreResolved{
+			Known:          true,
+			InGitRepo:      true,
+			GitToplevel:    gitToplevel,
+			Branch:         gitState.branch,
+			TreeCleanKnown: true,
+			TreeClean:      len(gitState.porcelainEntries) == 0,
+		}
 		checkList, err = runPreCommitChecks(
 			ctx,
 			root,
@@ -1063,6 +1130,8 @@ func runPreCommitChecksPhase(
 			gitState.dirtyFiles,
 			opts.AllowProtected,
 			opts.DiskUsageFn,
+			resolvedGitIn,
+			doctorPre,
 		)
 		if err != nil {
 			return nil, nil, "", nil, err
@@ -1726,6 +1795,9 @@ func preparePreCommitSweep(ctx context.Context, repoRoot string, opts SweepOptio
 	checkList, priorFindings, priorFindingsErrNote, testResult, err := runPreCommitChecksPhase(
 		ctx,
 		root,
+		gitToplevel,
+		repoSubpath,
+		caseInsensitive,
 		cfg,
 		resolvedHome,
 		gitState,
@@ -1787,6 +1859,7 @@ func preparePreCommitSweep(ctx context.Context, repoRoot string, opts SweepOptio
 		}
 	}
 
+	trackedCache := &trackedFilesStageZCache{}
 	siblingSurface, err := collectPreCommitSiblingSurface(
 		ctx,
 		root,
@@ -1797,6 +1870,7 @@ func preparePreCommitSweep(ctx context.Context, repoRoot string, opts SweepOptio
 		exemptPatterns,
 		blockedMatcher,
 		caseInsensitive,
+		trackedCache,
 	)
 	if err != nil {
 		return nil, err
@@ -1813,6 +1887,7 @@ func preparePreCommitSweep(ctx context.Context, repoRoot string, opts SweepOptio
 		exemptPatterns,
 		blockedMatcher,
 		caseInsensitive,
+		trackedCache,
 	)
 	if err != nil {
 		return nil, err

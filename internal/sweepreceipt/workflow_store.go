@@ -212,15 +212,15 @@ func resolveWorkflowLiveGit(
 	storeRepo, baseRef, targetBranch string,
 	cfg *config.Config,
 	allowMissingBranch bool,
-) (headSHA, treeHash string, zeroChangeExit bool, hasCommit bool, branchMissing bool, err error) {
+) (headSHA, treeHash string, zeroChangeExit bool, hasCommit bool, branchMissing bool, preGit *PreResolvedGit, err error) {
 	branchRef := "refs/heads/" + strings.TrimSpace(targetBranch) + "^{commit}"
 	headRes, headErr := gitutil.RunGit(ctx, storeRepo, "rev-parse", "--verify", "--quiet", branchRef)
 	if headErr != nil || !oidHexRE.MatchString(strings.TrimSpace(headRes.Stdout)) {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return "", "", false, false, false, ctxErr
+			return "", "", false, false, false, nil, ctxErr
 		}
 		if headRes.ExitCode < 0 || errors.Is(headErr, exec.ErrNotFound) || errors.Is(headErr, gitutil.ErrOutputTooLarge) {
-			return "", "", false, false, false, wrapReceiptError(
+			return "", "", false, false, false, nil, wrapReceiptError(
 				headErr,
 				"unable to resolve target branch %q: %s",
 				sanitizeSpecInline(targetBranch),
@@ -228,24 +228,24 @@ func resolveWorkflowLiveGit(
 			)
 		}
 		if allowMissingBranch {
-			return "", "", false, false, true, nil
+			return "", "", false, false, true, nil, nil
 		}
 		// Allow unborn repos (no HEAD^{commit}); otherwise fail closed when target branch ref is missing.
 		probeRes, probeErr := gitutil.RunGit(ctx, storeRepo, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return "", "", false, false, false, ctxErr
+			return "", "", false, false, false, nil, ctxErr
 		}
 		if probeRes.ExitCode < 0 || errors.Is(probeErr, exec.ErrNotFound) || errors.Is(probeErr, gitutil.ErrOutputTooLarge) {
-			return "", "", false, false, false, wrapReceiptError(
+			return "", "", false, false, false, nil, wrapReceiptError(
 				probeErr,
 				"unable to probe HEAD commit: %s",
 				gitutil.FormatGitErrDetail(probeErr, probeRes.Stderr),
 			)
 		}
 		if probeErr != nil || !oidHexRE.MatchString(strings.TrimSpace(probeRes.Stdout)) {
-			return "", "", false, false, true, nil
+			return "", "", false, false, true, nil, nil
 		}
-		return "", "", false, false, true, newWorkflowError(
+		return "", "", false, false, true, nil, newWorkflowError(
 			ErrCodeWorkflowTransitionDenied,
 			"target branch %q does not exist in refs/heads/",
 			sanitizeSpecInline(targetBranch),
@@ -254,14 +254,26 @@ func resolveWorkflowLiveGit(
 	hasCommit = true
 	headSHA = strings.TrimSpace(headRes.Stdout)
 
-	_, resolvedHead, th, zce, hashErr := computeLiveGitHash(ctx, storeRepo, baseRef, headSHA, cfg)
+	_, resolvedHead, th, zce, liveGit, hashErr := computeLiveGitHashWithMeta(ctx, storeRepo, baseRef, headSHA, cfg)
 	if hashErr != nil {
 		if errors.Is(hashErr, gitutil.ErrNotGitRepo) {
-			return headSHA, "", false, hasCommit, false, nil
+			return headSHA, "", false, hasCommit, false, nil, nil
 		}
-		return headSHA, "", false, hasCommit, false, hashErr
+		return headSHA, "", false, hasCommit, false, nil, hashErr
 	}
-	return resolvedHead, th, zce, hasCommit, false, nil
+	if liveGit != nil {
+		preGit = &PreResolvedGit{
+			GitToplevel:       liveGit.gitToplevel,
+			RepoSubpath:       liveGit.repoSubpath,
+			BaseRef:           liveGit.effectiveBase,
+			DiffBase:          liveGit.diffBase,
+			HeadSHA:           resolvedHead,
+			CaseInsensitive:   liveGit.caseInsensitive,
+			NonExemptTreeHash: th,
+			ZeroChangeExit:    zce,
+		}
+	}
+	return resolvedHead, th, zce, hasCommit, false, preGit, nil
 }
 
 func workflowStorePeekState(loc storeLocation, fileName string) (*BranchWorkflowState, string, bool, error) {
@@ -385,7 +397,7 @@ func InitBranchWorkflow(ctx context.Context, repoRoot string, opts InitWorkflowO
 			return nil, verr
 		}
 	}
-	headSHA, treeHash, zeroChangeExit, _, branchMissing, err := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, branch, cfg, true)
+	headSHA, treeHash, zeroChangeExit, _, branchMissing, _, err := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, branch, cfg, true)
 	if err != nil {
 		return nil, err
 	}
@@ -525,7 +537,7 @@ func SetBranchWorkflowPlan(ctx context.Context, repoRoot string, opts SetPlanOpt
 			return nil, verr
 		}
 		var gitErr error
-		retargetHeadSHA, retargetTree, retargetZero, _, _, gitErr = resolveWorkflowLiveGit(ctx, storeRepo, retargetBase, branch, cfg, true)
+		retargetHeadSHA, retargetTree, retargetZero, _, _, _, gitErr = resolveWorkflowLiveGit(ctx, storeRepo, retargetBase, branch, cfg, true)
 		if gitErr != nil {
 			return nil, gitErr
 		}
@@ -845,7 +857,7 @@ func ReadBranchWorkflow(ctx context.Context, repoRoot string, opts WorkflowOptio
 		zeroChangeExit = opts.PreResolvedLiveGit.ZeroChangeExit
 	} else {
 		var gitErr error
-		headSHA, treeHash, zeroChangeExit, _, branchMissing, gitErr = resolveWorkflowLiveGit(ctx, storeRepo, baseRef, branch, cfg, true)
+		headSHA, treeHash, zeroChangeExit, _, branchMissing, _, gitErr = resolveWorkflowLiveGit(ctx, storeRepo, baseRef, branch, cfg, true)
 		if gitErr != nil {
 			return nil, gitErr
 		}
@@ -945,7 +957,7 @@ func AdvanceBranchWorkflow(ctx context.Context, repoRoot string, opts AdvanceWor
 			return nil, verr
 		}
 	}
-	headSHA, treeHash, zeroChangeExit, hasCommit, _, gitErr := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, branch, cfg, false)
+	headSHA, treeHash, zeroChangeExit, hasCommit, _, preGit, gitErr := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, branch, cfg, false)
 	if gitErr != nil {
 		return nil, gitErr
 	}
@@ -964,19 +976,24 @@ func AdvanceBranchWorkflow(ctx context.Context, repoRoot string, opts AdvanceWor
 		fixVerifyDetail  string
 	)
 	if toPhase == WorkflowPhaseS6 && peekState.Phase == WorkflowPhaseS5 && wf.FixVerifyMode == "enforce" {
-		curBranch, curErr := gitutil.CurrentBranch(ctx, storeRepo)
+		var curErr error
+		curBranch := branch
+		if strings.TrimSpace(opts.Branch) != "" {
+			curBranch, curErr = gitutil.CurrentBranch(ctx, storeRepo)
+		}
 		if curErr != nil || !isDefaultBranchName(curBranch, branch, opts.Platform) {
 			fixVerifyChecked = true
 			fixVerifyOK = false
 			fixVerifyDetail = fmt.Sprintf("checked-out branch %q does not match target workflow branch %q", sanitizeSpecInline(curBranch), sanitizeSpecInline(branch))
 		} else {
 			ok, detail, verr := VerifyPreCommitFixVerify(ctx, repoRoot, VerifyOptions{
-				BaseRef:      baseRef,
-				TargetBranch: branch,
-				HomeDir:      opts.HomeDir,
-				Config:       cfg,
-				Env:          opts.Env,
-				Platform:     opts.Platform,
+				BaseRef:        baseRef,
+				TargetBranch:   branch,
+				HomeDir:        opts.HomeDir,
+				Config:         cfg,
+				Env:            opts.Env,
+				Platform:       opts.Platform,
+				PreResolvedGit: preGit,
 			})
 			fixVerifyChecked = true
 			if verr != nil {
@@ -996,13 +1013,14 @@ func AdvanceBranchWorkflow(ctx context.Context, repoRoot string, opts AdvanceWor
 	)
 	if toPhase == WorkflowPhaseS10 && strings.EqualFold(strings.TrimSpace(opts.Event), "delivered") && wf.SweepGate == "enforce" && !zeroChangeExit {
 		vres, verr := VerifyReceipt(ctx, repoRoot, VerifyOptions{
-			BaseRef:      baseRef,
-			HeadRef:      "refs/heads/" + branch,
-			TargetBranch: branch,
-			HomeDir:      opts.HomeDir,
-			Config:       cfg,
-			Env:          opts.Env,
-			Platform:     opts.Platform,
+			BaseRef:        baseRef,
+			HeadRef:        "refs/heads/" + branch,
+			TargetBranch:   branch,
+			HomeDir:        opts.HomeDir,
+			Config:         cfg,
+			Env:            opts.Env,
+			Platform:       opts.Platform,
+			PreResolvedGit: preGit,
 		})
 		deliveryReceiptChecked = true
 		if verr != nil {
@@ -1315,7 +1333,7 @@ func RecordWorkflowTask(ctx context.Context, repoRoot string, opts RecordTaskOpt
 			return nil, verr
 		}
 	}
-	headSHA, treeHash, zeroChangeExit, hasCommit, _, gitErr := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, branch, cfg, false)
+	headSHA, treeHash, zeroChangeExit, hasCommit, _, _, gitErr := resolveWorkflowLiveGit(ctx, storeRepo, baseRef, branch, cfg, false)
 	if gitErr != nil {
 		return nil, gitErr
 	}

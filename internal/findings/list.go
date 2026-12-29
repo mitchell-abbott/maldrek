@@ -291,9 +291,10 @@ func ListFindings(ctx context.Context, repo string, opts ListOptions) (*Findings
 	}
 
 	resolved, err := config.ResolveWithSources(ctx, root, config.LoadOptions{
-		HomeDir:  opts.HomeDir,
-		Env:      opts.Env,
-		Platform: opts.Platform,
+		SkipGitContext: true,
+		HomeDir:        opts.HomeDir,
+		Env:            opts.Env,
+		Platform:       opts.Platform,
 	})
 	if err != nil {
 		return nil, err

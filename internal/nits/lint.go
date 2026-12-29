@@ -568,9 +568,10 @@ func LintNits(ctx context.Context, repoRoot string, opts LintOptions) (*LintResu
 	cfg := opts.Config
 	if cfg == nil {
 		resolved, loadErr := config.ResolveWithSources(ctx, root, config.LoadOptions{
-			HomeDir:  opts.HomeDir,
-			Env:      opts.Env,
-			Platform: opts.Platform,
+			SkipGitContext: true,
+			HomeDir:        opts.HomeDir,
+			Env:            opts.Env,
+			Platform:       opts.Platform,
 		})
 		if loadErr != nil {
 			return nil, loadErr
@@ -880,9 +881,10 @@ func ResolveNit(ctx context.Context, repoRoot string, opts ResolveOptions) (*Res
 	cfg := opts.Config
 	if cfg == nil {
 		resolved, loadErr := config.ResolveWithSources(ctx, root, config.LoadOptions{
-			HomeDir:  opts.HomeDir,
-			Env:      opts.Env,
-			Platform: opts.Platform,
+			SkipGitContext: true,
+			HomeDir:        opts.HomeDir,
+			Env:            opts.Env,
+			Platform:       opts.Platform,
 		})
 		if loadErr != nil {
 			return nil, loadErr

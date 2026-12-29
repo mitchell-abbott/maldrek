@@ -563,7 +563,18 @@ func resolveBaselineGitAndChecks(
 	if opts.SkipChecks {
 		checkList = []checks.CheckResult{}
 	} else {
-		checkList, err = runPreSweepChecks(
+		resolvedGitIn := &checkbar.ResolvedGitInput{
+			GitToplevel:          gitToplevel,
+			RepoSubpath:          repoSubpath,
+			EffectiveBase:        effectiveBase,
+			DiffBase:             "",
+			HeadSHA:              headSHA,
+			CaseInsensitive:      caseInsensitive,
+			LazyCommittedDiff:    true,
+			HasWorktreeChanges:   dirty,
+			WorktreeChangedPaths: nil,
+		}
+		checkList, _, err = runPreSweepChecksWithResolvedGit(
 			ctx,
 			root,
 			cfg,
@@ -572,11 +583,14 @@ func resolveBaselineGitAndChecks(
 			dirty,
 			dirtyFiles,
 			opts.AllowProtected,
+			false,
 			opts.AckNonConvergence,
 			resolvedHome,
+			"",
 			opts.DiskUsageFn,
 			true,
 			validatedBaseRef,
+			resolvedGitIn,
 		)
 		if err != nil {
 			return baselineGitAndChecks{}, err

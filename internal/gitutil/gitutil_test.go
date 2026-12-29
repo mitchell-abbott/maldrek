@@ -3,7 +3,9 @@ package gitutil
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -1452,5 +1454,224 @@ func TestGitRepoHelpersFailClosedOnCancelledCtxAndMissingGit(t *testing.T) {
 	}
 	if _, err := NormalizeBaseBranchName(ctx, dir, "main"); err == nil {
 		t.Errorf("NormalizeBaseBranchName(PATH=\"\") expected fail-closed error, got nil")
+	}
+}
+
+func writeFakeGit(t *testing.T, dir string) string {
+	t.Helper()
+	name := "git"
+	content := "#!/bin/sh\necho fake-git-invoked >&2\nexit 99\n"
+	mode := os.FileMode(0o755)
+	if runtime.GOOS == "windows" {
+		name = "git.cmd"
+		content = "@echo fake-git-invoked 1>&2\r\n@exit /b 99\r\n"
+	}
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, []byte(content), mode); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestResolveGitExecutableCacheAndPathInvalidation(t *testing.T) {
+	// Uses t.Setenv; intentionally NOT parallel.
+	realGit, err := ResolveGitExecutable()
+	if err != nil {
+		t.Fatalf("ResolveGitExecutable(real PATH) failed: %v", err)
+	}
+	if realGit == "" {
+		t.Fatal("ResolveGitExecutable(real PATH) returned empty path")
+	}
+	// Second call hits cache and returns identical path.
+	if again, err := ResolveGitExecutable(); err != nil || again != realGit {
+		t.Fatalf("ResolveGitExecutable(cache hit) = (%q, %v), want (%q, nil)", again, err, realGit)
+	}
+
+	// PATH invalidation resolves a new executable when PATH changes.
+	dirA := t.TempDir()
+	fakeA := writeFakeGit(t, dirA)
+	t.Setenv("PATH", dirA)
+	gotA, err := ResolveGitExecutable()
+	if err != nil {
+		t.Fatalf("ResolveGitExecutable(dirA) failed: %v", err)
+	}
+	if filepath.Clean(gotA) != filepath.Clean(fakeA) {
+		t.Fatalf("ResolveGitExecutable(dirA) = %q, want %q", gotA, fakeA)
+	}
+
+	// PATHEXT invalidation uses a distinct cache key.
+	t.Setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD")
+	gitExeCacheMu.RLock()
+	beforeKeyCount := len(gitExeCache)
+	gitExeCacheMu.RUnlock()
+	gotAExt, err := ResolveGitExecutable()
+	if err != nil || filepath.Clean(gotAExt) != filepath.Clean(fakeA) {
+		t.Fatalf("ResolveGitExecutable(dirA+PATHEXT) = (%q, %v), want (%q, nil)", gotAExt, err, fakeA)
+	}
+	gitExeCacheMu.RLock()
+	afterKeyCount := len(gitExeCache)
+	gitExeCacheMu.RUnlock()
+	if afterKeyCount < beforeKeyCount {
+		t.Fatalf("cache shrank unexpectedly from %d to %d on single PATHEXT change", beforeKeyCount, afterKeyCount)
+	}
+
+	// PATH="" returns exec.ErrNotFound and is never cached.
+	t.Setenv("PATH", "")
+	if got, err := ResolveGitExecutable(); !errors.Is(err, exec.ErrNotFound) || got != "" {
+		t.Fatalf("ResolveGitExecutable(PATH=\"\") = (%q, %v), want (\"\", exec.ErrNotFound)", got, err)
+	}
+	t.Setenv("PATH", dirA)
+	if got, err := ResolveGitExecutable(); err != nil || filepath.Clean(got) != filepath.Clean(fakeA) {
+		t.Fatalf("ResolveGitExecutable(restored dirA) = (%q, %v), want (%q, nil)", got, err, fakeA)
+	}
+
+	// Cache bounding clears map when reaching maxGitExeCacheEntries.
+	dirB := t.TempDir()
+	fakeB := writeFakeGit(t, dirB)
+	for i := range maxGitExeCacheEntries + 5 {
+		t.Setenv("PATHEXT", fmt.Sprintf(".EXE;.C%d", i))
+		t.Setenv("PATH", dirB)
+		if got, err := ResolveGitExecutable(); err != nil || filepath.Clean(got) != filepath.Clean(fakeB) {
+			t.Fatalf("ResolveGitExecutable(bound iter %d) = (%q, %v), want (%q, nil)", i, got, err, fakeB)
+		}
+	}
+	gitExeCacheMu.RLock()
+	boundedSize := len(gitExeCache)
+	gitExeCacheMu.RUnlock()
+	if boundedSize > maxGitExeCacheEntries {
+		t.Fatalf("gitExeCache size = %d, exceeds maxGitExeCacheEntries (%d)", boundedSize, maxGitExeCacheEntries)
+	}
+
+	// Concurrent reads/writes are race-free.
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 20 {
+				if got, err := ResolveGitExecutable(); err != nil || got == "" {
+					t.Errorf("concurrent ResolveGitExecutable() = (%q, %v)", got, err)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+func TestRepoRootAndInferDefaultBranchPureFSFastPaths(t *testing.T) {
+	// Uses t.Setenv for 0-spawn verification and env override tests; intentionally NOT parallel.
+	ctx := context.Background()
+
+	// 1. Standard repo + nested subdir + linked worktree.
+	repo := initTestRepo(t, "main")
+	sub := filepath.Join(repo, "pkg", "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wtDir := filepath.Join(t.TempDir(), "wt")
+	if res, err := RunGit(ctx, repo, "worktree", "add", "-b", "feat/wt", wtDir); err != nil {
+		t.Fatalf("git worktree add failed: %v (%s)", err, res.Stderr)
+	}
+	bareDir := filepath.Join(t.TempDir(), "bare.git")
+	if res, err := RunGit(ctx, t.TempDir(), "init", "--bare", bareDir); err != nil {
+		t.Fatalf("git init --bare failed: %v (%s)", err, res.Stderr)
+	}
+	nonGit := t.TempDir()
+
+	// Write a valid dangling origin/HEAD symref (case-insensitive REF: prefix) in repo.
+	originDir := filepath.Join(repo, ".git", "refs", "remotes", "origin")
+	if err := os.MkdirAll(originDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(originDir, "HEAD"), []byte("REF: refs/remotes/origin/release/next\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	wantRepo, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantWT, err := filepath.EvalSymlinks(wtDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify 0-spawn pure-FS fast paths using a fake git binary that fails with exit 99 if invoked.
+	origPATH := os.Getenv("PATH")
+	fakeBinDir := t.TempDir()
+	writeFakeGit(t, fakeBinDir)
+	t.Setenv("PATH", fakeBinDir)
+
+	if _, err := RepoRoot(ctx, nonGit); !errors.Is(err, ErrNotGitRepo) {
+		t.Fatalf("RepoRoot(nonGit, 0-spawn) err = %v, want ErrNotGitRepo", err)
+	}
+	if _, err := InferDefaultBranch(ctx, nonGit); !errors.Is(err, ErrNotGitRepo) {
+		t.Fatalf("InferDefaultBranch(nonGit, 0-spawn) err = %v, want ErrNotGitRepo", err)
+	}
+	if _, err := RepoRoot(ctx, bareDir); !errors.Is(err, ErrNotGitRepo) {
+		t.Fatalf("RepoRoot(bare, 0-spawn) err = %v, want ErrNotGitRepo", err)
+	}
+	if _, err := InferDefaultBranch(ctx, bareDir); !errors.Is(err, ErrNotGitRepo) {
+		t.Fatalf("InferDefaultBranch(bare, 0-spawn) err = %v, want ErrNotGitRepo", err)
+	}
+	if got, err := RepoRoot(ctx, sub); err != nil || got != wantRepo {
+		t.Fatalf("RepoRoot(sub, 0-spawn) = (%q, %v), want (%q, nil)", got, err, wantRepo)
+	}
+	if got, err := RepoRoot(ctx, wtDir); err != nil || got != wantWT {
+		t.Fatalf("RepoRoot(wtDir, 0-spawn) = (%q, %v), want (%q, nil)", got, err, wantWT)
+	}
+	// Dangling valid origin/HEAD symref resolves with 0 spawns for both repo and linked worktree.
+	if got, err := InferDefaultBranch(ctx, repo); err != nil || got != "release/next" {
+		t.Fatalf("InferDefaultBranch(repo dangling origin/HEAD, 0-spawn) = (%q, %v), want (release/next, nil)", got, err)
+	}
+	if got, err := InferDefaultBranch(ctx, wtDir); err != nil || got != "release/next" {
+		t.Fatalf("InferDefaultBranch(wtDir dangling origin/HEAD, 0-spawn) = (%q, %v), want (release/next, nil)", got, err)
+	}
+
+	// Cancelled ctx fails closed before pure-FS or spawn.
+	cancelledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := RepoRoot(cancelledCtx, repo); !errors.Is(err, context.Canceled) {
+		t.Fatalf("RepoRoot(cancelled) err = %v, want context.Canceled", err)
+	}
+	if _, err := InferDefaultBranch(cancelledCtx, repo); !errors.Is(err, context.Canceled) {
+		t.Fatalf("InferDefaultBranch(cancelled) err = %v, want context.Canceled", err)
+	}
+
+	// Restore real PATH for fallback tests (inside .git/, invalid origin/HEAD, GIT_DIR override).
+	t.Setenv("PATH", origPATH)
+
+	// Inside .git/ falls back to git and returns ErrNotGitRepo.
+	dotGitDir := filepath.Join(repo, ".git")
+	if _, err := RepoRoot(ctx, dotGitDir); !errors.Is(err, ErrNotGitRepo) {
+		t.Fatalf("RepoRoot(.git) err = %v, want ErrNotGitRepo", err)
+	}
+	if _, err := InferDefaultBranch(ctx, dotGitDir); !errors.Is(err, ErrNotGitRepo) {
+		t.Fatalf("InferDefaultBranch(.git) err = %v, want ErrNotGitRepo", err)
+	}
+
+	// Invalid dot-prefixed origin/HEAD falls back to 1-spawn for-each-ref -> local "main".
+	if err := os.WriteFile(filepath.Join(originDir, "HEAD"), []byte("ref: refs/remotes/origin/.hidden\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := InferDefaultBranch(ctx, repo); err != nil || got != "main" {
+		t.Fatalf("InferDefaultBranch(.hidden origin/HEAD) = (%q, %v), want (main, nil)", got, err)
+	}
+
+	// Env override (GIT_DIR/GIT_WORK_TREE) bypasses pure-FS fast path.
+	otherRepo := initTestRepo(t, "master")
+	t.Setenv("GIT_DIR", filepath.Join(otherRepo, ".git"))
+	t.Setenv("GIT_WORK_TREE", nonGit)
+	wantNonGit, err := filepath.EvalSymlinks(nonGit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := RepoRoot(ctx, nonGit); err != nil {
+		t.Fatalf("RepoRoot(nonGit with GIT_DIR override) failed: %v", err)
+	} else if gotResolved, _ := filepath.EvalSymlinks(got); gotResolved != wantNonGit {
+		t.Fatalf("RepoRoot(nonGit with GIT_DIR override) = %q, want %q", gotResolved, wantNonGit)
+	}
+	if got, err := InferDefaultBranch(ctx, nonGit); err != nil || got != "master" {
+		t.Fatalf("InferDefaultBranch(nonGit with GIT_DIR override) = (%q, %v), want (master, nil)", got, err)
 	}
 }

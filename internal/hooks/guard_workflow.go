@@ -1127,6 +1127,26 @@ func checkPreCommitWorkflowState(
 	cfg *config.Config,
 	opts GitHookOptions,
 ) *checks.CheckResult {
+	return checkPreCommitWorkflowStateWithBranch(
+		ctx, resolvedRepo, gitTop, repoSubpath, defaultBranch,
+		stagedAll, stagedErr, caseInsensitive, hasHead, isInitialRepoCommit,
+		"", nil, false,
+		cfg, opts,
+	)
+}
+
+func checkPreCommitWorkflowStateWithBranch(
+	ctx context.Context,
+	resolvedRepo, gitTop, repoSubpath, defaultBranch string,
+	stagedAll []string,
+	stagedErr error,
+	caseInsensitive, hasHead, isInitialRepoCommit bool,
+	preBranch string,
+	preBranchErr error,
+	branchResolved bool,
+	cfg *config.Config,
+	opts GitHookOptions,
+) *checks.CheckResult {
 	if isInitialRepoCommit || stagedErr != nil || cfg == nil || cfg.Mode == config.ModeExcluded {
 		return nil
 	}
@@ -1142,7 +1162,15 @@ func checkPreCommitWorkflowState(
 		failStatus = checks.StatusWarn
 	}
 
-	branch, cbErr := currentBranchOrUnborn(ctx, gitTop)
+	var (
+		branch string
+		cbErr  error
+	)
+	if branchResolved {
+		branch, cbErr = preBranch, preBranchErr
+	} else {
+		branch, cbErr = currentBranchOrUnborn(ctx, gitTop)
+	}
 	if cbErr != nil {
 		return &checks.CheckResult{
 			Name:   "workflow_state",

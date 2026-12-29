@@ -1,12 +1,16 @@
 package installer
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
 )
 
 func TestSnapshotDiskSubtreeBounds(t *testing.T) {
@@ -229,5 +233,71 @@ func TestTargetMatchesSnapshotZeroByteFile(t *testing.T) {
 	}
 	if targetMatchesSnapshot(dir, expected) {
 		t.Fatalf("expected non-empty file to fail 0-byte snapshot match")
+	}
+}
+
+func TestWriteSnapshotToDirContainmentAndNestedWrites(t *testing.T) {
+	t.Parallel()
+
+	t.Run("writes nested dirs with exact bytes and mode", func(t *testing.T) {
+		t.Parallel()
+		staged := filepath.Join(t.TempDir(), "staged")
+		files := map[string][]byte{
+			"SKILL.md":              []byte("# Root Skill\n"),
+			"a/b/c/deep.txt":        []byte("deep content\n"),
+			"a/b/sibling.txt":       []byte("sibling content\n"),
+			"empty/nested/zero.txt": {},
+		}
+		if err := writeSnapshotToDir(staged, files); err != nil {
+			t.Fatalf("writeSnapshotToDir failed: %v", err)
+		}
+		for rel, want := range files {
+			full := filepath.Join(staged, filepath.FromSlash(rel))
+			got, err := os.ReadFile(full)
+			if err != nil {
+				t.Fatalf("read %s failed: %v", rel, err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Fatalf("%s content mismatch: got %q, want %q", rel, got, want)
+			}
+			if runtime.GOOS != "windows" {
+				info, err := os.Stat(full)
+				if err != nil {
+					t.Fatalf("stat %s failed: %v", rel, err)
+				}
+				if info.Mode().Perm() != 0o644 {
+					t.Fatalf("%s perm = %#o, want 0o644", rel, info.Mode().Perm())
+				}
+			}
+		}
+	})
+
+	badPaths := []struct {
+		name string
+		rel  string
+	}{
+		{name: "parent escape", rel: "../escape.txt"},
+		{name: "nested parent escape", rel: "a/../../escape.txt"},
+		{name: "posix absolute", rel: "/abs/escape.txt"},
+		{name: "windows drive absolute", rel: `C:\abs\escape.txt`},
+		{name: "empty path", rel: ""},
+		{name: "nul byte", rel: "sub/bad\x00name.txt"},
+	}
+
+	for _, tc := range badPaths {
+		t.Run("rejects "+tc.name, func(t *testing.T) {
+			t.Parallel()
+			outer := t.TempDir()
+			staged := filepath.Join(outer, "staged")
+			err := writeSnapshotToDir(staged, map[string][]byte{
+				tc.rel: []byte("should not be written"),
+			})
+			if !errors.Is(err, fsutil.ErrPathEscapesRoot) {
+				t.Fatalf("writeSnapshotToDir(%q) err = %v, want ErrPathEscapesRoot", tc.rel, err)
+			}
+			if _, statErr := os.Stat(filepath.Join(outer, "escape.txt")); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("unexpected file created outside staged dir: stat err = %v", statErr)
+			}
+		})
 	}
 }

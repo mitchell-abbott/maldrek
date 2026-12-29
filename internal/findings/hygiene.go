@@ -21,6 +21,18 @@ import (
 
 const maxFindingsArchiveFiles = 512
 
+// PreResolvedGit carries pre-resolved git metadata into CheckFindingsHygiene
+// so callers that already inspected the repo can skip redundant git spawns.
+type PreResolvedGit struct {
+	GitToplevel       string
+	RepoSubpath       string
+	Branch            string
+	TreeClean         bool
+	ChangedPathsKnown bool
+	ChangedPaths      []string // committed changed paths for diffBase..HEAD
+	CaseInsensitive   bool
+}
+
 // HygieneOptions configures CheckFindingsHygiene.
 type HygieneOptions struct {
 	BaseRef              string
@@ -35,6 +47,7 @@ type HygieneOptions struct {
 	Config               *config.Config
 	Env                  map[string]string
 	Platform             string
+	PreResolvedGit       *PreResolvedGit
 }
 
 // HygieneReport is the structured result returned by CheckFindingsHygiene.
@@ -178,6 +191,14 @@ func CheckFindingsHygiene(ctx context.Context, repoRoot string, opts HygieneOpti
 			listOpts.Branch = &empty
 		} else {
 			listOpts.Branch = &trimmedBranch
+		}
+	} else if opts.PreResolvedGit != nil && strings.TrimSpace(opts.PreResolvedGit.Branch) != "" {
+		preBranch := strings.TrimSpace(opts.PreResolvedGit.Branch)
+		if strings.EqualFold(preBranch, "HEAD") {
+			empty := ""
+			listOpts.Branch = &empty
+		} else {
+			listOpts.Branch = &preBranch
 		}
 	}
 
@@ -604,6 +625,21 @@ func findDeletedCommittedDroppedIDsInternal(
 		return []string{}, 0, nil
 	}
 
+	if opts.PreResolvedGit == nil &&
+		os.Getenv("GIT_DIR") == "" &&
+		os.Getenv("GIT_WORK_TREE") == "" &&
+		os.Getenv("GIT_CEILING_DIRECTORIES") == "" &&
+		gitutil.FindGitRootPureFS(repoRoot) == "" {
+		return []string{}, 0, nil
+	}
+	if opts.PreResolvedGit != nil &&
+		opts.PreResolvedGit.TreeClean &&
+		opts.PreResolvedGit.ChangedPathsKnown &&
+		strings.TrimSpace(opts.CommitRef) == "" &&
+		!changedPathsContainLedger(opts.PreResolvedGit.ChangedPaths, opts.PreResolvedGit.RepoSubpath, ledgerRelPosix, opts.PreResolvedGit.CaseInsensitive) {
+		return []string{}, 0, nil
+	}
+
 	compareRef := diffBase
 	if compareRef == "" {
 		targetRef := "HEAD"
@@ -624,7 +660,12 @@ func findDeletedCommittedDroppedIDsInternal(
 		}
 	}
 
-	repoSubpath := resolveFindingsGitSubpath(ctx, repoRoot)
+	var repoSubpath string
+	if opts.PreResolvedGit != nil && opts.PreResolvedGit.GitToplevel != "" {
+		repoSubpath = opts.PreResolvedGit.RepoSubpath
+	} else {
+		repoSubpath = resolveFindingsGitSubpath(ctx, repoRoot)
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err
 	}
@@ -692,6 +733,28 @@ func findDeletedCommittedDroppedIDsInternal(
 		}
 	}
 	return deleted, archiveFilesRead, nil
+}
+
+func changedPathsContainLedger(changedPaths []string, repoSubpath, ledgerRelPosix string, caseInsensitive bool) bool {
+	norm := func(p string) string {
+		clean := strings.Trim(path.Clean(strings.ReplaceAll(p, "\\", "/")), "/")
+		if caseInsensitive {
+			clean = strings.ToLower(clean)
+		}
+		return clean
+	}
+	targetRel := norm(ledgerRelPosix)
+	targetWithSub := ""
+	if strings.TrimSpace(repoSubpath) != "" {
+		targetWithSub = norm(path.Join(repoSubpath, ledgerRelPosix))
+	}
+	for _, cp := range changedPaths {
+		ncp := norm(cp)
+		if ncp == targetRel || (targetWithSub != "" && ncp == targetWithSub) {
+			return true
+		}
+	}
+	return false
 }
 
 func resolveMissingFindingIDsFromMarkdown(text string, missing map[string]bool) {

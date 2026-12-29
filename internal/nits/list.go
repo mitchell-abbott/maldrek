@@ -194,7 +194,7 @@ func ListNits(ctx context.Context, repo string, opts ListNitsOptions) (*NitsList
 		return nil, err
 	}
 
-	resolvedCfg, err := config.ResolveWithSources(ctx, root, config.LoadOptions{HomeDir: opts.HomeDir})
+	resolvedCfg, err := config.ResolveWithSources(ctx, root, config.LoadOptions{HomeDir: opts.HomeDir, SkipGitContext: true})
 	if err != nil {
 		return nil, err
 	}

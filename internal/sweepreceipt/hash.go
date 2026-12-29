@@ -66,31 +66,36 @@ func ComputeStagedNonExemptTreeHash(
 	if cfg != nil && cfg.Mode == config.ModeGlobal {
 		repoSubpath = ""
 	}
-	caseInsensitive := checkbar.IsGitIgnorecase(ctx, gitToplevel)
+	caseInsensitive := false
+	if repoSubpath != "" {
+		caseInsensitive = checkbar.IsGitIgnorecase(ctx, gitToplevel)
+	}
 
-	return computeStagedNonExemptTreeHashFromGit(ctx, gitToplevel, repoSubpath, caseInsensitive, cfg)
+	return computeStagedNonExemptTreeHashFromGit(ctx, gitToplevel, repoSubpath, "", caseInsensitive, cfg)
 }
 
 func computeStagedNonExemptTreeHashFromGit(
 	ctx context.Context,
-	gitToplevel, repoSubpath string,
+	gitToplevel, repoSubpath, knownHeadSHA string,
 	caseInsensitive bool,
 	cfg *config.Config,
 ) (treeHash string, zeroChangeExit bool, err error) {
 	baseTarget := "HEAD"
-	headRes, headErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
-	if headErr != nil || !oidHexRE.MatchString(strings.TrimSpace(headRes.Stdout)) {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return "", false, ctxErr
+	if !oidHexRE.MatchString(strings.TrimSpace(knownHeadSHA)) {
+		headRes, headErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+		if headErr != nil || !oidHexRE.MatchString(strings.TrimSpace(headRes.Stdout)) {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return "", false, ctxErr
+			}
+			if headRes.ExitCode < 0 || errors.Is(headErr, exec.ErrNotFound) || errors.Is(headErr, gitutil.ErrOutputTooLarge) {
+				return "", false, wrapReceiptError(
+					headErr,
+					"unable to probe HEAD commit: %s",
+					gitutil.FormatGitErrDetail(headErr, headRes.Stderr),
+				)
+			}
+			baseTarget = emptyGitTreeOID
 		}
-		if headRes.ExitCode < 0 || errors.Is(headErr, exec.ErrNotFound) || errors.Is(headErr, gitutil.ErrOutputTooLarge) {
-			return "", false, wrapReceiptError(
-				headErr,
-				"unable to probe HEAD commit: %s",
-				gitutil.FormatGitErrDetail(headErr, headRes.Stderr),
-			)
-		}
-		baseTarget = emptyGitTreeOID
 	}
 
 	diffArgs := []string{
@@ -240,8 +245,43 @@ func computePreResolvedGitHash(
 	if cfg != nil && cfg.Mode == config.ModeGlobal {
 		repoSubpath = ""
 	}
+	if strings.TrimSpace(pre.NonExemptTreeHash) != "" {
+		preHash := pre.NonExemptTreeHash
+		if err := validateTreeHash(preHash); err != nil {
+			return "", "", "", false, err
+		}
+		wantZero := preHash == emptySHA256Hex
+		if pre.ZeroChangeExit != wantZero {
+			return "", "", "", false, newReceiptError(
+				"pre-resolved zero_change_exit (%v) does not match non_exempt_tree_hash (%s)",
+				pre.ZeroChangeExit,
+				preHash,
+			)
+		}
+		return effectiveBase, headSHA, preHash, pre.ZeroChangeExit, nil
+	}
 
 	return computeNonExemptTreeHashFromGit(ctx, gitToplevel, repoSubpath, effectiveBase, diffBase, headSHA, caseInsensitive, cfg)
+}
+
+type resolvedLiveGit struct {
+	gitToplevel     string
+	repoSubpath     string
+	effectiveBase   string
+	diffBase        string
+	headSHA         string
+	caseInsensitive bool
+}
+
+func nonEmptyTrimmedLines(s string) []string {
+	raw := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
+	out := make([]string, 0, len(raw))
+	for _, line := range raw {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 func computeLiveGitHash(
@@ -249,103 +289,135 @@ func computeLiveGitHash(
 	repoRoot, baseRef, headSHA string,
 	cfg *config.Config,
 ) (resolvedBaseRef, resolvedHeadSHA, treeHash string, zeroChangeExit bool, err error) {
+	resolvedBaseRef, resolvedHeadSHA, treeHash, zeroChangeExit, _, err = computeLiveGitHashWithMeta(ctx, repoRoot, baseRef, headSHA, cfg)
+	return resolvedBaseRef, resolvedHeadSHA, treeHash, zeroChangeExit, err
+}
+
+func computeLiveGitHashWithMeta(
+	ctx context.Context,
+	repoRoot, baseRef, headSHA string,
+	cfg *config.Config,
+) (resolvedBaseRef, resolvedHeadSHA, treeHash string, zeroChangeExit bool, live *resolvedLiveGit, err error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if cfg != nil && cfg.Mode == config.ModeExcluded {
-		return "", "", "", false, newReceiptError("directory is excluded by user config (projectless.exclude_paths)")
+		return "", "", "", false, nil, newReceiptError("directory is excluded by user config (projectless.exclude_paths)")
 	}
 	if err := ctx.Err(); err != nil {
-		return "", "", "", false, err
+		return "", "", "", false, nil, err
 	}
 
 	expandedRepo, err := config.ExpandUser(repoRoot)
 	if err != nil {
-		return "", "", "", false, wrapReceiptError(err, "unable to expand repository root: %s", prescreens.RedactSecretsInText(err.Error()))
+		return "", "", "", false, nil, wrapReceiptError(err, "unable to expand repository root: %s", prescreens.RedactSecretsInText(err.Error()))
 	}
 	absRepo, err := filepath.Abs(expandedRepo)
 	if err != nil {
-		return "", "", "", false, wrapReceiptError(err, "unable to resolve repository root: %s", prescreens.RedactSecretsInText(err.Error()))
+		return "", "", "", false, nil, wrapReceiptError(err, "unable to resolve repository root: %s", prescreens.RedactSecretsInText(err.Error()))
 	}
 	resolvedRepo := absRepo
 	if realRepo, rerr := filepath.EvalSymlinks(absRepo); rerr == nil {
 		resolvedRepo = realRepo
 	}
 
-	gitToplevel, err := gitutil.RepoRoot(ctx, resolvedRepo)
-	if err != nil {
-		return "", "", "", false, err
-	}
-	_, repoSubpath := gitutil.ResolveRepoSubpath(gitToplevel, resolvedRepo)
-	if cfg != nil && cfg.Mode == config.ModeGlobal {
-		repoSubpath = ""
-	}
-	caseInsensitive := checkbar.IsGitIgnorecase(ctx, gitToplevel)
-
 	effectiveBase := strings.TrimSpace(baseRef)
 	if effectiveBase == "" && cfg != nil {
 		effectiveBase = strings.TrimSpace(cfg.Git.DefaultBranch)
 	}
-	if effectiveBase == "" {
-		inferred, inferErr := gitutil.InferDefaultBranch(ctx, gitToplevel)
-		if inferErr != nil {
-			return "", "", "", false, wrapReceiptError(inferErr, "unable to infer default branch: %s", prescreens.RedactSecretsInText(inferErr.Error()))
+	if effectiveBase != "" {
+		if err := gitutil.ValidateGitRef(effectiveBase); err != nil {
+			return "", "", "", false, nil, wrapReceiptError(err, "invalid base ref: %s", prescreens.RedactSecretsInText(err.Error()))
 		}
-		effectiveBase = inferred
-	}
-	if err := gitutil.ValidateGitRef(effectiveBase); err != nil {
-		return "", "", "", false, wrapReceiptError(err, "invalid base ref: %s", prescreens.RedactSecretsInText(err.Error()))
 	}
 
 	headRef := strings.TrimSpace(headSHA)
 	if headRef == "" {
 		headRef = "HEAD"
 	} else if err := gitutil.ValidateGitRef(headRef); err != nil {
-		return "", "", "", false, wrapReceiptError(err, "invalid head ref: %s", prescreens.RedactSecretsInText(err.Error()))
+		return "", "", "", false, nil, wrapReceiptError(err, "invalid head ref: %s", prescreens.RedactSecretsInText(err.Error()))
 	}
 
-	headRes, headErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", headRef+"^{commit}")
-	if headErr != nil {
-		return "", "", "", false, wrapReceiptError(
-			headErr,
-			"unable to resolve head commit %q: %s",
-			prescreens.RedactSecretsInText(headRef),
-			gitutil.FormatGitErrDetail(headErr, headRes.Stderr),
-		)
-	}
-	resolvedHeadSHA = strings.TrimSpace(headRes.Stdout)
-	if !oidHexRE.MatchString(resolvedHeadSHA) {
-		return "", "", "", false, newReceiptError("unexpected head commit OID for %q", prescreens.RedactSecretsInText(headRef))
-	}
-
-	baseSHA, err := resolveCommitRef(ctx, gitToplevel, effectiveBase)
-	if err != nil {
-		return "", "", "", false, err
-	}
-
-	diffBase := baseSHA
-	mbRes, mbErr := gitutil.RunGit(ctx, gitToplevel, "merge-base", baseSHA, resolvedHeadSHA)
-	if mbErr != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return "", "", "", false, ctxErr
+	var (
+		gitToplevel string
+		baseSHA     string
+		batchedOK   bool
+	)
+	if effectiveBase != "" {
+		batchRes, batchErr := gitutil.RunGit(ctx, resolvedRepo, "rev-parse", "--show-toplevel", headRef+"^{commit}", effectiveBase+"^{commit}")
+		if batchErr == nil {
+			lines := nonEmptyTrimmedLines(batchRes.Stdout)
+			if len(lines) == 3 && oidHexRE.MatchString(lines[1]) && oidHexRE.MatchString(lines[2]) {
+				gitToplevel = lines[0]
+				resolvedHeadSHA = lines[1]
+				baseSHA = lines[2]
+				batchedOK = true
+			}
+		} else if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", "", "", false, nil, ctxErr
 		}
-		if mbRes.ExitCode < 0 || errors.Is(mbErr, exec.ErrNotFound) || errors.Is(mbErr, gitutil.ErrOutputTooLarge) {
-			return "", "", "", false, wrapReceiptError(
-				mbErr,
-				"unable to compute merge-base between %q and %q: %s",
-				prescreens.RedactSecretsInText(baseSHA),
-				prescreens.RedactSecretsInText(resolvedHeadSHA),
-				gitutil.FormatGitErrDetail(mbErr, mbRes.Stderr),
+	}
+
+	if !batchedOK {
+		gitToplevel, err = gitutil.RepoRoot(ctx, resolvedRepo)
+		if err != nil {
+			return "", "", "", false, nil, err
+		}
+		if effectiveBase == "" {
+			inferred, inferErr := gitutil.InferDefaultBranch(ctx, gitToplevel)
+			if inferErr != nil {
+				return "", "", "", false, nil, wrapReceiptError(inferErr, "unable to infer default branch: %s", prescreens.RedactSecretsInText(inferErr.Error()))
+			}
+			effectiveBase = inferred
+			if err := gitutil.ValidateGitRef(effectiveBase); err != nil {
+				return "", "", "", false, nil, wrapReceiptError(err, "invalid base ref: %s", prescreens.RedactSecretsInText(err.Error()))
+			}
+		}
+
+		headRes, headErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", headRef+"^{commit}")
+		if headErr != nil {
+			return "", "", "", false, nil, wrapReceiptError(
+				headErr,
+				"unable to resolve head commit %q: %s",
+				prescreens.RedactSecretsInText(headRef),
+				gitutil.FormatGitErrDetail(headErr, headRes.Stderr),
 			)
 		}
-		// If base and HEAD share no common ancestor (e.g. orphan branch or
-		// unrelated histories), fall back to baseSHA identically to checkbar,
-		// delivery, and sweepprep.
-	} else if mbSHA := strings.TrimSpace(mbRes.Stdout); oidHexRE.MatchString(mbSHA) {
-		diffBase = mbSHA
+		resolvedHeadSHA = strings.TrimSpace(headRes.Stdout)
+		if !oidHexRE.MatchString(resolvedHeadSHA) {
+			return "", "", "", false, nil, newReceiptError("unexpected head commit OID for %q", prescreens.RedactSecretsInText(headRef))
+		}
+
+		baseSHA, err = resolveCommitRef(ctx, gitToplevel, effectiveBase)
+		if err != nil {
+			return "", "", "", false, nil, err
+		}
 	}
 
-	return computeNonExemptTreeHashFromGit(ctx, gitToplevel, repoSubpath, effectiveBase, diffBase, resolvedHeadSHA, caseInsensitive, cfg)
+	_, repoSubpath := gitutil.ResolveRepoSubpath(gitToplevel, resolvedRepo)
+	if cfg != nil && cfg.Mode == config.ModeGlobal {
+		repoSubpath = ""
+	}
+	caseInsensitive := false
+	if repoSubpath != "" {
+		caseInsensitive = checkbar.IsGitIgnorecase(ctx, gitToplevel)
+	}
+
+	resolvedBaseRef, resolvedHeadSHA, treeHash, zeroChangeExit, err = computeNonExemptTreeHashFromGitWithRange(
+		ctx, gitToplevel, repoSubpath, effectiveBase, baseSHA, resolvedHeadSHA, "...", caseInsensitive, cfg,
+	)
+	if err != nil {
+		return "", "", "", false, nil, err
+	}
+	live = &resolvedLiveGit{
+		gitToplevel:     gitToplevel,
+		repoSubpath:     repoSubpath,
+		effectiveBase:   effectiveBase,
+		diffBase:        baseSHA,
+		headSHA:         resolvedHeadSHA,
+		caseInsensitive: caseInsensitive,
+	}
+	return resolvedBaseRef, resolvedHeadSHA, treeHash, zeroChangeExit, live, nil
 }
 
 func computeNonExemptTreeHashFromGit(
@@ -354,31 +426,51 @@ func computeNonExemptTreeHashFromGit(
 	caseInsensitive bool,
 	cfg *config.Config,
 ) (resolvedBaseRef, headSHAOut, treeHash string, zeroChangeExit bool, err error) {
-	diffArgs := []string{
-		"-c", "core.quotepath=false",
-		"diff",
-		"--no-ext-diff",
-		"--no-textconv",
-		"--no-color",
-		"--raw",
-		"--no-abbrev",
-		"--no-renames",
-		"-z",
-		diffBase + ".." + resolvedHeadSHA,
-	}
-	if repoSubpath != "" {
-		if caseInsensitive {
-			diffArgs = append(diffArgs, "--", ":(icase,literal)"+repoSubpath)
-		} else {
-			diffArgs = append(diffArgs, "--", ":(literal)"+repoSubpath)
+	return computeNonExemptTreeHashFromGitWithRange(
+		ctx, gitToplevel, repoSubpath, effectiveBase, diffBase, resolvedHeadSHA, "..", caseInsensitive, cfg,
+	)
+}
+
+func computeNonExemptTreeHashFromGitWithRange(
+	ctx context.Context,
+	gitToplevel, repoSubpath, effectiveBase, diffBase, resolvedHeadSHA, rangeOp string,
+	caseInsensitive bool,
+	cfg *config.Config,
+) (resolvedBaseRef, headSHAOut, treeHash string, zeroChangeExit bool, err error) {
+	runDiff := func(op string) (gitutil.RunResult, error) {
+		diffArgs := []string{
+			"-c", "core.quotepath=false",
+			"diff",
+			"--no-ext-diff",
+			"--no-textconv",
+			"--no-color",
+			"--raw",
+			"--no-abbrev",
+			"--no-renames",
+			"-z",
+			diffBase + op + resolvedHeadSHA,
 		}
+		if repoSubpath != "" {
+			if caseInsensitive {
+				diffArgs = append(diffArgs, "--", ":(icase,literal)"+repoSubpath)
+			} else {
+				diffArgs = append(diffArgs, "--", ":(literal)"+repoSubpath)
+			}
+		}
+		return gitutil.RunGit(ctx, gitToplevel, diffArgs...)
 	}
-	diffRes, diffErr := gitutil.RunGit(ctx, gitToplevel, diffArgs...)
+
+	diffRes, diffErr := runDiff(rangeOp)
+	if diffErr != nil && rangeOp == "..." && ctx.Err() == nil && strings.Contains(strings.ToLower(diffRes.Stderr), "no merge base") {
+		rangeOp = ".."
+		diffRes, diffErr = runDiff(rangeOp)
+	}
 	if diffErr != nil {
 		return "", "", "", false, wrapReceiptError(
 			diffErr,
-			"unable to list changed files for %q..%q: %s",
+			"unable to list changed files for %q%s%q: %s",
 			prescreens.RedactSecretsInText(diffBase),
+			rangeOp,
 			prescreens.RedactSecretsInText(resolvedHeadSHA),
 			gitutil.FormatGitErrDetail(diffErr, diffRes.Stderr),
 		)

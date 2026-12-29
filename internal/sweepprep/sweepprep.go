@@ -39,6 +39,7 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/simplify"
 	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
 	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testparsers"
 )
 
 const (
@@ -46,6 +47,7 @@ const (
 	maxGrepLinesPerQuery   = 25
 	maxGrepLineChars       = 512
 	maxGrepRawLineBytes    = 4096
+	maxBatchedGrepBytes    = 8 * 1024 * 1024
 	grepQueryTimeout       = 15 * time.Second
 	maxInteractionRefBytes = 32_768
 	maxTestOutputBytes     = 16_384
@@ -1145,52 +1147,22 @@ func runFoldedBarGateChecksWithResolvedGit(
 	protBaseRef *string,
 	resolvedGitIn *checkbar.ResolvedGitInput,
 ) ([]checks.CheckResult, error) {
-	var (
-		protCheck       checks.CheckResult
-		specGenCheck    checks.CheckResult
-		intentPropCheck checks.CheckResult
-		blockedNewCheck checks.CheckResult
-		err             error
-	)
-	if resolvedGitIn != nil {
-		protCheck, specGenCheck, intentPropCheck, err = checkbar.CheckFoldedGitBarGatesWithResolvedGit(
-			ctx, repoRoot, cfg, allowProtected, *resolvedGitIn,
-		)
-	} else {
-		protCheck, specGenCheck, intentPropCheck, err = checkbar.CheckFoldedGitBarGates(
-			ctx, repoRoot, cfg, allowProtected, protBaseRef,
-		)
-	}
+	batchRes, err := checkbar.RunFoldedBarGatesBatch(ctx, repoRoot, cfg, checkbar.FoldedBarGatesBatchOptions{
+		AllowProtected: allowProtected,
+		BaseRef:        protBaseRef,
+		ResolvedGit:    resolvedGitIn,
+	})
 	if err != nil {
 		return nil, wrapCheckBarError(err)
 	}
-	if resolvedGitIn != nil {
-		blockedNewCheck, err = checkbar.CheckArchGuardrailBarGatesWithResolvedGit(
-			ctx, repoRoot, cfg, allowProtected, *resolvedGitIn,
-		)
-	} else {
-		blockedNewCheck, err = checkbar.CheckArchGuardrailBarGates(
-			ctx, repoRoot, cfg, allowProtected, protBaseRef,
-		)
-	}
-	if err != nil {
-		return nil, wrapCheckBarError(err)
-	}
-	specFreshCheck, err := checkbar.CheckRepoSpecialistsFreshGate(ctx, repoRoot, cfg)
-	if err != nil {
-		return nil, wrapCheckBarError(err)
-	}
-	var figCheck checks.CheckResult
-	if resolvedGitIn != nil {
-		figCheck = checkbar.CheckNoTestFiguresGateWithResolvedGit(ctx, repoRoot, cfg, *resolvedGitIn)
-	} else {
-		figBase := ""
-		if protBaseRef != nil {
-			figBase = *protBaseRef
-		}
-		figCheck = checkbar.CheckNoTestFiguresGateForBase(ctx, repoRoot, cfg, figBase)
-	}
-	return []checks.CheckResult{protCheck, blockedNewCheck, figCheck, specGenCheck, specFreshCheck, intentPropCheck}, nil
+	return []checks.CheckResult{
+		batchRes.ProtectedFiles,
+		batchRes.BlockedNewGlobs,
+		batchRes.NoTestFigures,
+		batchRes.SpecialistGeneratedAt,
+		batchRes.RepoSpecialistsFresh,
+		batchRes.IntentPropagation,
+	}, nil
 }
 
 func boolPtr(b bool) *bool { return &b }
@@ -1308,7 +1280,18 @@ func runPreSweepChecksWithResolvedGit(
 	}
 	results = append(results, syncDocChecks...)
 
-	results = append(results, doctor.CheckGitHygiene(ctx, repoRoot, cfg))
+	var doctorPre *doctor.GitHygienePreResolved
+	if resolvedGitIn != nil && strings.TrimSpace(resolvedGitIn.GitToplevel) != "" {
+		doctorPre = &doctor.GitHygienePreResolved{
+			Known:          true,
+			InGitRepo:      true,
+			GitToplevel:    resolvedGitIn.GitToplevel,
+			Branch:         branch,
+			TreeCleanKnown: true,
+			TreeClean:      !resolvedGitIn.HasWorktreeChanges,
+		}
+	}
+	results = append(results, doctor.CheckGitHygieneWithOptions(ctx, repoRoot, cfg, doctorPre))
 
 	var protBaseRef *string
 	gateBaseRef := effectiveBase
@@ -1323,27 +1306,44 @@ func runPreSweepChecksWithResolvedGit(
 		b := effectiveBase
 		protBaseRef = &b
 	}
-	barChecks, err := runFoldedBarGateChecksWithResolvedGit(ctx, repoRoot, cfg, allowProtected, protBaseRef, resolvedGitIn)
+	batchRes, err := checkbar.RunFoldedBarGatesBatch(ctx, repoRoot, cfg, checkbar.FoldedBarGatesBatchOptions{
+		AllowProtected:           allowProtected,
+		BaseRef:                  protBaseRef,
+		ResolvedGit:              resolvedGitIn,
+		IncludeGlobalZero:        true,
+		IncludeUnconfirmedIntent: true,
+		IncludeRealCases:         true,
+	})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, wrapCheckBarError(err)
 	}
-	results = append(results, barChecks...)
-
-	if resolvedGitIn != nil {
-		results = append(results, checkbar.CheckGlobalZeroFootprintWithResolvedGit(ctx, repoRoot, cfg, *resolvedGitIn))
-	} else {
-		results = append(results, checkbar.CheckGlobalZeroFootprint(ctx, repoRoot, cfg, gateBaseRef, false))
-	}
-	results = append(results, checkbar.CheckUnconfirmedIntent(repoRoot, cfg, false))
-	if resolvedGitIn != nil {
-		results = append(results, checkbar.CheckRealCasesOnlyWithResolvedGit(ctx, repoRoot, cfg, *resolvedGitIn))
-	} else {
-		results = append(results, checkbar.CheckRealCasesOnlyProvenance(ctx, repoRoot, cfg, gateBaseRef, false))
-	}
+	results = append(results,
+		batchRes.ProtectedFiles,
+		batchRes.BlockedNewGlobs,
+		batchRes.NoTestFigures,
+		batchRes.SpecialistGeneratedAt,
+		batchRes.RepoSpecialistsFresh,
+		batchRes.IntentPropagation,
+		batchRes.GlobalZeroFootprint,
+		batchRes.UnconfirmedIntent,
+		batchRes.RealCasesOnly,
+	)
 
 	hygDiffBase := strings.TrimSpace(resolvedDiffBase)
 	if hygDiffBase == "" && resolvedGitIn != nil {
 		hygDiffBase = strings.TrimSpace(resolvedGitIn.DiffBase)
+	}
+	var hygPre *findings.PreResolvedGit
+	if resolvedGitIn != nil && strings.TrimSpace(resolvedGitIn.GitToplevel) != "" {
+		hygPre = &findings.PreResolvedGit{
+			GitToplevel:       resolvedGitIn.GitToplevel,
+			RepoSubpath:       resolvedGitIn.RepoSubpath,
+			Branch:            branch,
+			TreeClean:         !resolvedGitIn.HasWorktreeChanges,
+			ChangedPathsKnown: !baselineMode,
+			ChangedPaths:      resolvedGitIn.CommittedChangedPaths,
+			CaseInsensitive:   resolvedGitIn.CaseInsensitive,
+		}
 	}
 	var nonConvWarnings []findings.NonConvergenceWarning
 	hygRep, hygErr := findings.CheckFindingsHygiene(ctx, repoRoot, findings.HygieneOptions{
@@ -1354,6 +1354,7 @@ func runPreSweepChecksWithResolvedGit(
 		RequireCompleted: false,
 		HomeDir:          homeDir,
 		Config:           cfg,
+		PreResolvedGit:   hygPre,
 	})
 	if hygErr != nil {
 		results = append(results, checks.CheckResult{
@@ -1787,6 +1788,236 @@ func parseGrepOutputStream(
 	return matchedLines, remainingBytes, truncated, stoppedEarly
 }
 
+type interactionQuerySpec struct {
+	pattern string
+	source  string
+}
+
+type boundedStreamReader struct {
+	r        io.Reader
+	read     int64
+	limit    int64
+	exceeded bool
+}
+
+func (b *boundedStreamReader) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	if n > 0 {
+		b.read += int64(n)
+		if b.read > b.limit {
+			b.exceeded = true
+			return 0, gitutil.ErrOutputTooLarge
+		}
+	}
+	return n, err
+}
+
+func collectBatchedAutoSymbolRefs(
+	ctx context.Context,
+	gitExe string,
+	gitEnv []string,
+	gitToplevel string,
+	treeRef string,
+	scope string,
+	headPrefix string,
+	repoSubpath string,
+	caseInsensitive bool,
+	blockedMatcher *gitutil.BlockedGlobMatcher,
+	exemptPatterns []string,
+	autoQueries []interactionQuerySpec,
+	remainingBytes int,
+) ([]InteractionRef, int, error) {
+	qCtx, cancel := context.WithTimeout(ctx, grepQueryTimeout)
+	defer cancel()
+
+	grepArgs := make([]string, 0, 16+2*len(autoQueries))
+	grepArgs = append(grepArgs,
+		"-C", gitToplevel,
+		"-c", "core.fsmonitor=false",
+		"-c", "core.quotepath=false",
+		"grep",
+		"--no-textconv",
+		"-n",
+		"-I",
+		"-F",
+		"-z",
+		"--no-color",
+	)
+	for _, q := range autoQueries {
+		grepArgs = append(grepArgs, "-e", q.pattern)
+	}
+	if treeRef != "" {
+		grepArgs = append(grepArgs, treeRef)
+	}
+	grepArgs = append(grepArgs, "--", scope)
+
+	cmd := exec.CommandContext(qCtx, gitExe, grepArgs...)
+	cmd.Env = gitEnv
+	cmd.WaitDelay = gitutil.DefaultWaitDelay
+	cmd.Stderr = io.Discard
+	fsutil.ConfigureProcessGroup(cmd)
+
+	stdout, pipeErr := cmd.StdoutPipe()
+	if pipeErr != nil {
+		return nil, remainingBytes, pipeErr
+	}
+	if startErr := cmd.Start(); startErr != nil {
+		return nil, remainingBytes, startErr
+	}
+	pt, _ := fsutil.AttachProcessTree(cmd)
+	stopKill := context.AfterFunc(qCtx, pt.Kill)
+
+	br := &boundedStreamReader{r: stdout, limit: maxBatchedGrepBytes}
+	reader := bufio.NewReaderSize(br, maxGrepRawLineBytes)
+
+	matchesBySym := make([][]string, len(autoQueries))
+	overflowFallback := false
+	var (
+		lastGitPath  string
+		lastRel      string
+		lastAllowed  bool
+		lastHasCache bool
+	)
+
+	for {
+		rawLineBytes, lineExceeded, rerr := readBoundedLine(reader, maxGrepRawLineBytes)
+		if br.exceeded {
+			overflowFallback = true
+			break
+		}
+		if rerr != nil {
+			break
+		}
+
+		cleaned := decodeUTF8Replace(bytes.TrimRight(rawLineBytes, "\r\n"))
+		if headPrefix != "" {
+			if !strings.HasPrefix(cleaned, headPrefix) {
+				continue
+			}
+			cleaned = cleaned[len(headPrefix):]
+		}
+
+		gitPath, rest, ok := strings.Cut(cleaned, "\x00")
+		if !ok || gitPath == "" {
+			continue
+		}
+		lineNum, text, ok := strings.Cut(rest, "\x00")
+		if !ok || lineNum == "" {
+			continue
+		}
+
+		if !lastHasCache || gitPath != lastGitPath {
+			rel, inside := prescreens.ToRepoRel(gitPath, repoSubpath, caseInsensitive)
+			relArg := ""
+			if inside {
+				relArg = rel
+			}
+			allowed := inside &&
+				!isPathBlocked(relArg, gitPath, blockedMatcher) &&
+				!prescreens.IsPathExempt(rel, exemptPatterns)
+			lastGitPath = gitPath
+			lastRel = rel
+			lastAllowed = allowed
+			lastHasCache = true
+		}
+		if !lastAllowed {
+			continue
+		}
+
+		var matchedIdxs []int
+		for i, q := range autoQueries {
+			if len(matchesBySym[i]) >= maxGrepLinesPerQuery+1 {
+				continue
+			}
+			if strings.Contains(text, q.pattern) {
+				matchedIdxs = append(matchedIdxs, i)
+			}
+		}
+		if len(matchedIdxs) == 0 {
+			if lineExceeded {
+				overflowFallback = true
+				break
+			}
+			continue
+		}
+
+		displayLine := lastRel + ":" + lineNum + ":" + text
+		displayLine = prescreens.RedactSecretsInText(displayLine)
+		truncStr, wasOver := truncateRunes(displayLine, maxGrepLineChars)
+		if lineExceeded || wasOver {
+			displayLine = truncStr + "..."
+		}
+		for _, idx := range matchedIdxs {
+			matchesBySym[idx] = append(matchesBySym[idx], displayLine)
+		}
+	}
+
+	if overflowFallback {
+		cancel()
+	}
+	_ = stdout.Close()
+	waitErr := cmd.Wait()
+	stopKill()
+	pt.Close()
+	timedOut := !overflowFallback && errors.Is(qCtx.Err(), context.DeadlineExceeded)
+
+	if br.exceeded {
+		return nil, remainingBytes, gitutil.ErrOutputTooLarge
+	}
+	if overflowFallback {
+		return nil, remainingBytes, errors.New("batched auto-symbol grep line overflow")
+	}
+	if timedOut {
+		return nil, remainingBytes, context.DeadlineExceeded
+	}
+	if waitErr != nil {
+		exitCode := -1
+		var exitErr *exec.ExitError
+		if errors.As(waitErr, &exitErr) {
+			exitCode = exitErr.ExitCode()
+		}
+		if exitCode != 0 && exitCode != 1 {
+			return nil, remainingBytes, waitErr
+		}
+	}
+
+	emitted := make([]InteractionRef, 0, len(autoQueries))
+	for i, q := range autoQueries {
+		if remainingBytes <= 0 {
+			break
+		}
+		cand := matchesBySym[i]
+		if len(cand) == 0 {
+			continue
+		}
+		symTrunc := len(cand) > maxGrepLinesPerQuery
+		if symTrunc {
+			cand = cand[:maxGrepLinesPerQuery]
+		}
+		outLines := make([]string, 0, len(cand))
+		for _, line := range cand {
+			lineBytes := len(line) + 1
+			if lineBytes > remainingBytes {
+				remainingBytes = 0
+				symTrunc = true
+				break
+			}
+			outLines = append(outLines, line)
+			remainingBytes -= lineBytes
+		}
+		if len(outLines) > 0 {
+			emitted = append(emitted, InteractionRef{
+				Query:     prescreens.RedactSecretsInText(q.pattern),
+				Source:    q.source,
+				Matches:   outLines,
+				Truncated: symTrunc,
+				TimedOut:  false,
+			})
+		}
+	}
+	return emitted, remainingBytes, nil
+}
+
 func collectInteractionRefsWithFilter(
 	ctx context.Context,
 	gitToplevel string,
@@ -1800,11 +2031,8 @@ func collectInteractionRefsWithFilter(
 	grepPatterns []string,
 	autoRefs bool,
 ) ([]InteractionRef, error) {
-	type querySpec struct {
-		pattern string
-		source  string
-	}
-	var queries []querySpec
+	var explicitQueries []interactionQuerySpec
+	var autoQueries []interactionQuerySpec
 	seenQueries := make(map[string]bool)
 
 	for _, rawPat := range grepPatterns {
@@ -1819,7 +2047,7 @@ func collectInteractionRefsWithFilter(
 		}
 		if !seenQueries[rawPat] {
 			seenQueries[rawPat] = true
-			queries = append(queries, querySpec{pattern: rawPat, source: "grep"})
+			explicitQueries = append(explicitQueries, interactionQuerySpec{pattern: rawPat, source: "grep"})
 		}
 	}
 
@@ -1827,12 +2055,12 @@ func collectInteractionRefsWithFilter(
 		for _, sym := range extractChangedSymbols(diffText, maxAutoSymbols) {
 			if !seenQueries[sym] {
 				seenQueries[sym] = true
-				queries = append(queries, querySpec{pattern: sym, source: "auto-symbol"})
+				autoQueries = append(autoQueries, interactionQuerySpec{pattern: sym, source: "auto-symbol"})
 			}
 		}
 	}
 
-	if len(queries) == 0 {
+	if len(explicitQueries) == 0 && len(autoQueries) == 0 {
 		return []InteractionRef{}, nil
 	}
 
@@ -1845,124 +2073,147 @@ func collectInteractionRefsWithFilter(
 	perFileCap := fmt.Sprintf("%d", maxGrepLinesPerQuery+1)
 	gitEnv := cleanGitEnv()
 
-	gitExe, lookErr := exec.LookPath("git")
+	gitExe, lookErr := gitutil.ResolveGitExecutable()
 	if lookErr != nil {
 		return nil, &SweepPrepError{Msg: "unable to locate git executable on PATH", Err: lookErr}
 	}
 
-	for _, q := range queries {
-		safeQuery := prescreens.RedactSecretsInText(q.pattern)
-		if remainingBytes <= 0 {
-			if q.source == "auto-symbol" {
-				break
+	runPerQuery := func(qs []interactionQuerySpec) {
+		for _, q := range qs {
+			safeQuery := prescreens.RedactSecretsInText(q.pattern)
+			if remainingBytes <= 0 {
+				if q.source == "auto-symbol" {
+					break
+				}
+				refs = append(refs, InteractionRef{
+					Query:     safeQuery,
+					Source:    q.source,
+					Matches:   []string{},
+					Truncated: true,
+					TimedOut:  false,
+				})
+				continue
 			}
-			refs = append(refs, InteractionRef{
-				Query:     safeQuery,
-				Source:    q.source,
-				Matches:   []string{},
-				Truncated: true,
-				TimedOut:  false,
-			})
-			continue
-		}
 
-		qCtx, cancel := context.WithTimeout(ctx, grepQueryTimeout)
-		grepArgs := []string{
-			"-C", gitToplevel,
-			"-c", "core.fsmonitor=false",
-			"-c", "core.quotepath=false",
-			"grep",
-			"--no-textconv",
-			"-n",
-			"-I",
-			"-F",
-			"-z",
-			"--no-color",
-			"-m", perFileCap,
-			"-e", q.pattern,
-		}
-		if treeRef != "" {
-			grepArgs = append(grepArgs, treeRef)
-		}
-		grepArgs = append(grepArgs, "--", scope)
-		cmd := exec.CommandContext(qCtx, gitExe, grepArgs...)
-		cmd.Env = gitEnv
-		cmd.WaitDelay = gitutil.DefaultWaitDelay
-		cmd.Stderr = io.Discard
-		fsutil.ConfigureProcessGroup(cmd)
-
-		stdout, pipeErr := cmd.StdoutPipe()
-		if pipeErr != nil {
-			cancel()
-			if q.source == "grep" {
-				refs = append(refs, InteractionRef{Query: safeQuery, Source: q.source, Matches: []string{}})
+			qCtx, cancel := context.WithTimeout(ctx, grepQueryTimeout)
+			grepArgs := []string{
+				"-C", gitToplevel,
+				"-c", "core.fsmonitor=false",
+				"-c", "core.quotepath=false",
+				"grep",
+				"--no-textconv",
+				"-n",
+				"-I",
+				"-F",
+				"-z",
+				"--no-color",
+				"-m", perFileCap,
+				"-e", q.pattern,
 			}
-			continue
-		}
-		if startErr := cmd.Start(); startErr != nil {
-			cancel()
-			if q.source == "grep" {
-				refs = append(refs, InteractionRef{Query: safeQuery, Source: q.source, Matches: []string{}})
+			if treeRef != "" {
+				grepArgs = append(grepArgs, treeRef)
 			}
-			continue
-		}
-		pt, _ := fsutil.AttachProcessTree(cmd)
-		stopKill := context.AfterFunc(qCtx, pt.Kill)
+			grepArgs = append(grepArgs, "--", scope)
+			cmd := exec.CommandContext(qCtx, gitExe, grepArgs...)
+			cmd.Env = gitEnv
+			cmd.WaitDelay = gitutil.DefaultWaitDelay
+			cmd.Stderr = io.Discard
+			fsutil.ConfigureProcessGroup(cmd)
 
-		matchedLines, nextRemaining, truncated, stoppedEarly := parseGrepOutputStream(
-			stdout,
-			headPrefix,
-			repoSubpath,
-			caseInsensitive,
-			blockedMatcher,
-			exemptPatterns,
-			q.source,
-			maxGrepLinesPerQuery,
-			remainingBytes,
-		)
-		remainingBytes = nextRemaining
-
-		if stoppedEarly {
-			cancel()
-		}
-		_ = stdout.Close()
-		waitErr := cmd.Wait()
-		stopKill()
-		pt.Close()
-		timedOut := !stoppedEarly && errors.Is(qCtx.Err(), context.DeadlineExceeded)
-		cancel()
-
-		if timedOut {
-			truncated = true
-		} else if !stoppedEarly && waitErr != nil {
-			exitCode := -1
-			var exitErr *exec.ExitError
-			if errors.As(waitErr, &exitErr) {
-				exitCode = exitErr.ExitCode()
-			}
-			if exitCode != 0 && exitCode != 1 {
+			stdout, pipeErr := cmd.StdoutPipe()
+			if pipeErr != nil {
+				cancel()
 				if q.source == "grep" {
-					refs = append(refs, InteractionRef{
-						Query:     safeQuery,
-						Source:    q.source,
-						Matches:   []string{},
-						Truncated: false,
-						TimedOut:  false,
-					})
+					refs = append(refs, InteractionRef{Query: safeQuery, Source: q.source, Matches: []string{}})
 				}
 				continue
 			}
-		}
+			if startErr := cmd.Start(); startErr != nil {
+				cancel()
+				if q.source == "grep" {
+					refs = append(refs, InteractionRef{Query: safeQuery, Source: q.source, Matches: []string{}})
+				}
+				continue
+			}
+			pt, _ := fsutil.AttachProcessTree(cmd)
+			stopKill := context.AfterFunc(qCtx, pt.Kill)
 
-		if q.source == "grep" || len(matchedLines) > 0 || timedOut {
-			refs = append(refs, InteractionRef{
-				Query:     safeQuery,
-				Source:    q.source,
-				Matches:   matchedLines,
-				Truncated: truncated,
-				TimedOut:  timedOut,
-			})
+			matchedLines, nextRemaining, truncated, stoppedEarly := parseGrepOutputStream(
+				stdout,
+				headPrefix,
+				repoSubpath,
+				caseInsensitive,
+				blockedMatcher,
+				exemptPatterns,
+				q.source,
+				maxGrepLinesPerQuery,
+				remainingBytes,
+			)
+			remainingBytes = nextRemaining
+
+			if stoppedEarly {
+				cancel()
+			}
+			_ = stdout.Close()
+			waitErr := cmd.Wait()
+			stopKill()
+			pt.Close()
+			timedOut := !stoppedEarly && errors.Is(qCtx.Err(), context.DeadlineExceeded)
+			cancel()
+
+			if timedOut {
+				truncated = true
+			} else if !stoppedEarly && waitErr != nil {
+				exitCode := -1
+				var exitErr *exec.ExitError
+				if errors.As(waitErr, &exitErr) {
+					exitCode = exitErr.ExitCode()
+				}
+				if exitCode != 0 && exitCode != 1 {
+					if q.source == "grep" {
+						refs = append(refs, InteractionRef{
+							Query:     safeQuery,
+							Source:    q.source,
+							Matches:   []string{},
+							Truncated: false,
+							TimedOut:  false,
+						})
+					}
+					continue
+				}
+			}
+
+			if q.source == "grep" || len(matchedLines) > 0 || timedOut {
+				refs = append(refs, InteractionRef{
+					Query:     safeQuery,
+					Source:    q.source,
+					Matches:   matchedLines,
+					Truncated: truncated,
+					TimedOut:  timedOut,
+				})
+			}
 		}
+	}
+
+	runPerQuery(explicitQueries)
+
+	if len(autoQueries) >= 2 && remainingBytes > 0 {
+		origRemaining := remainingBytes
+		batchedRefs, nextRemaining, batchErr := collectBatchedAutoSymbolRefs(
+			ctx, gitExe, gitEnv, gitToplevel, treeRef, scope, headPrefix,
+			repoSubpath, caseInsensitive, blockedMatcher, exemptPatterns,
+			autoQueries, origRemaining,
+		)
+		if batchErr == nil {
+			refs = append(refs, batchedRefs...)
+			return refs, nil
+		}
+		remainingBytes = origRemaining
+		_ = nextRemaining
+	}
+
+	if len(autoQueries) > 0 && remainingBytes > 0 {
+		runPerQuery(autoQueries)
 	}
 
 	return refs, nil
@@ -3694,6 +3945,51 @@ func resolveArchitectSpecForSweep(
 // security/performance audit surface detection, bounded interaction-surface grep,
 // specialist skill routing, optional test execution, and renders (and optionally
 // writes) the Frozen Review Handoff Bundle.
+func pathMatchesOrUnderDir(relPath, target string, caseInsensitive bool, matchDotAll bool) bool {
+	p := strings.TrimPrefix(path.Clean(filepath.ToSlash(strings.TrimSpace(relPath))), "./")
+	d := strings.TrimSuffix(strings.TrimPrefix(path.Clean(filepath.ToSlash(strings.TrimSpace(target))), "./"), "/")
+	if p == "" || p == "." || d == "" {
+		return false
+	}
+	if d == "." {
+		return matchDotAll
+	}
+	if caseInsensitive {
+		p = strings.ToLower(p)
+		d = strings.ToLower(d)
+	}
+	return p == d || strings.HasPrefix(p, d+"/")
+}
+
+func canReuseCommittedDiffWithExempt(cfg *config.Config, exemptFiles []ChangedFile, caseInsensitive bool) bool {
+	if len(exemptFiles) == 0 {
+		return true
+	}
+	if cfg == nil || cfg.Mode != config.ModeProject {
+		return false
+	}
+	checkTests := cfg.Bar.RealCasesOnly && !cfg.Bar.RequireTestsDocParity
+	for _, ef := range exemptFiles {
+		paths := []string{ef.Path}
+		if ef.OldPath != nil && *ef.OldPath != "" {
+			paths = append(paths, *ef.OldPath)
+		}
+		for _, p := range paths {
+			if cfg.Docs.Tests != "" && pathMatchesOrUnderDir(p, cfg.Docs.Tests, caseInsensitive, false) {
+				return false
+			}
+			if checkTests && testparsers.MatchesTestPath(p) {
+				for _, root := range cfg.Tests.Roots {
+					if pathMatchesOrUnderDir(p, root, caseInsensitive, true) {
+						return false
+					}
+				}
+			}
+		}
+	}
+	return true
+}
+
 func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*SweepPrepReport, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -3812,11 +4108,12 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 		// and :(icase,literal)/:(literal) scope as checkbar.CheckFoldedGitBarGates
 		// (0 extra git spawns on clean trees; at most 1 porcelain -z
 		// --untracked-files=all on dirty trees).
-		// Pass pre-computed DiffText only when the working tree is clean and
-		// zero exempt files were excluded from diffs.diffText, ensuring
-		// checkbar sees an unfiltered diff identical to diffBase..headSHA.
+		// Pass pre-computed DiffText when the working tree is clean and either
+		// zero exempt files were excluded OR Project Mode has no exempt file
+		// matching docs.tests (or test files under tests.roots when
+		// real_cases_only is enabled without require_tests_doc_parity).
 		unfilteredDiff := ""
-		if !gitState.hasWorktreeChanges && len(diffs.exemptFiles) == 0 {
+		if !gitState.hasWorktreeChanges && canReuseCommittedDiffWithExempt(cfg, diffs.exemptFiles, caseInsensitive) {
 			unfilteredDiff = diffs.diffText
 		}
 		resolvedGitIn = &checkbar.ResolvedGitInput{

@@ -4707,3 +4707,23 @@ func TestResolvePlatformBaseDirWindowsHostXDGFallback(t *testing.T) {
 		}
 	}
 }
+
+func TestDetectGitContextPureFSNonGitAndCancelledCtx(t *testing.T) {
+	t.Setenv("GIT_DIR", "")
+	t.Setenv("GIT_WORK_TREE", "")
+	t.Setenv("GIT_CEILING_DIRECTORIES", "")
+	t.Setenv("PATH", "")
+
+	nonGit := t.TempDir()
+	inGit, branch := config.DetectGitContext(context.Background(), nonGit)
+	if inGit || branch != "main" {
+		t.Fatalf("non-git DetectGitContext = (%v, %q), want (false, \"main\")", inGit, branch)
+	}
+
+	cancelledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	inGit, branch = config.DetectGitContext(cancelledCtx, nonGit)
+	if inGit || branch != "main" {
+		t.Fatalf("cancelled ctx DetectGitContext = (%v, %q), want (false, \"main\")", inGit, branch)
+	}
+}

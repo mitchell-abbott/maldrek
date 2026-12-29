@@ -9162,7 +9162,7 @@ func TestPreCommitSiblingsAndBoundaryDriftNoTruncation(t *testing.T) {
 		touched = append(touched, ChangedFile{Status: "M", Path: fmt.Sprintf("d%d/f_00.go", d)})
 	}
 
-	sibs, err := collectPreCommitSiblingSurface(context.Background(), repo, repo, ".", "", touched, nil, nil, false)
+	sibs, err := collectPreCommitSiblingSurface(context.Background(), repo, repo, ".", "", touched, nil, nil, false, nil)
 	if err != nil {
 		t.Fatalf("collectPreCommitSiblingSurface: %v", err)
 	}
@@ -9352,7 +9352,7 @@ func TestUntouchedBranchPackagesAndBranchSiblingSurface(t *testing.T) {
 	runGitTest(t, repo, "commit", "-m", "modify pkg2")
 
 	uncommitted := []SiblingSurfaceDir{{Directory: "pkg1", TouchedFiles: []string{"pkg1/a.go"}, SiblingFiles: []string{"pkg1/a_sib.go"}}}
-	branchSibs, err := collectBranchSiblingSurface(context.Background(), repo, repo, ".", "", &mb, uncommitted, nil, nil, false)
+	branchSibs, err := collectBranchSiblingSurface(context.Background(), repo, repo, ".", "", &mb, uncommitted, nil, nil, false, nil)
 	if err != nil {
 		t.Fatalf("collectBranchSiblingSurface: %v", err)
 	}
@@ -9489,7 +9489,7 @@ func TestMultiLanePartitionLiveDiffSplittingSubpathSpacesAndTableEscape(t *testi
 	runGitTest(t, mRoot, "add", ".")
 	runGitTest(t, mRoot, "commit", "-m", "mono change")
 	blockedMatcher := gitutil.CompileBlockedStagedGlobs([]string{"secret/**"})
-	subSibs, err := collectBranchSiblingSurface(context.Background(), filepath.Join(mRoot, "sub"), mRoot, ".", "sub", &mb, nil, nil, blockedMatcher, false)
+	subSibs, err := collectBranchSiblingSurface(context.Background(), filepath.Join(mRoot, "sub"), mRoot, ".", "sub", &mb, nil, nil, blockedMatcher, false, nil)
 	if err != nil {
 		t.Fatalf("collectBranchSiblingSurface(sub): %v", err)
 	}
@@ -9534,14 +9534,14 @@ func TestSweepPrepSiblingAndGitHelpersFailClosedOnFatalGitError(t *testing.T) {
 	cancelCtx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	if _, err := collectPreCommitSiblingSurface(cancelCtx, repo, repo, ".", "", []ChangedFile{{Status: "M", Path: "pkg/a.go"}}, nil, nil, false); err == nil {
+	if _, err := collectPreCommitSiblingSurface(cancelCtx, repo, repo, ".", "", []ChangedFile{{Status: "M", Path: "pkg/a.go"}}, nil, nil, false, nil); err == nil {
 		t.Errorf("collectPreCommitSiblingSurface expected error on cancelled context")
 	}
 	if _, err := resolvePreCommitGitState(cancelCtx, repo, ".", "", false, "main", false); err == nil {
 		t.Errorf("resolvePreCommitGitState expected error on cancelled context")
 	}
 	missingRoot := filepath.Join(t.TempDir(), "does-not-exist")
-	if _, err := collectPreCommitSiblingSurface(context.Background(), missingRoot, repo, ".", "", []ChangedFile{{Status: "M", Path: "pkg/a.go"}}, nil, nil, false); err == nil {
+	if _, err := collectPreCommitSiblingSurface(context.Background(), missingRoot, repo, ".", "", []ChangedFile{{Status: "M", Path: "pkg/a.go"}}, nil, nil, false, nil); err == nil {
 		t.Errorf("collectPreCommitSiblingSurface expected error on unreadable root")
 	}
 }
@@ -10029,5 +10029,225 @@ func TestPreCommitSkipsPriorFindingsWhenBothModesOff(t *testing.T) {
 	}
 	if ncCheck2 == nil || ncCheck2.Status != checks.StatusFail {
 		t.Fatalf("expected non_convergence FAIL when non_convergence_mode=enforce, got %+v", ncCheck2)
+	}
+}
+
+func TestBatchedAutoSymbolInteractionRefsParityAndFallback(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	runGitTest(t, dir, "init", "-b", "main")
+	runGitTest(t, dir, "config", "user.email", "test@example.com")
+	runGitTest(t, dir, "config", "user.name", "Test")
+
+	// Regular source file with multiple symbols, >25 lines for symAlpha to test per-symbol cap,
+	// and a secret value to verify redaction.
+	var alphaLines strings.Builder
+	for i := 0; i < 30; i++ {
+		fmt.Fprintf(&alphaLines, "func useAlpha_%d() { symAlpha() }\n", i)
+	}
+	fakeToken := "ghp_" + "123456789012345678901234567890123456"
+	alphaLines.WriteString("func useBoth() { symAlpha(); symBeta(); apiKey := \"" + fakeToken + "\" }\n")
+	writeFile(t, filepath.Join(dir, "pkg", "a.go"), alphaLines.String())
+
+	// Exempt file and blocked file (must be excluded for auto-symbol).
+	writeFile(t, filepath.Join(dir, "docs", "nits", "note.md"), "symAlpha symBeta\n")
+	writeFile(t, filepath.Join(dir, ".env"), "SECRET=symAlpha symBeta\n")
+
+	// Colon-containing filename (non-Windows).
+	colonFile := ""
+	if runtime.GOOS != "windows" {
+		colonFile = "pkg/a:b.go"
+		writeFile(t, filepath.Join(dir, colonFile), "func useColon() { symBeta() }\n")
+	}
+
+	runGitTest(t, dir, "add", ".")
+	runGitTest(t, dir, "commit", "-m", "init")
+	headSHA := strings.TrimSpace(runGitTest(t, dir, "rev-parse", "HEAD"))
+
+	diffText := strings.Join([]string{
+		"diff --git a/pkg/a.go b/pkg/a.go",
+		"+++ b/pkg/a.go",
+		"@@ -1,1 +1,2 @@",
+		"+func symBeta() {}",
+		"+func symAlpha() {}",
+	}, "\n")
+	exempt := prescreens.NormalizeExemptPatterns([]string{"docs/nits"})
+	blocked := gitutil.CompileBlockedStagedGlobs([]string{".env"})
+
+	refs, err := collectInteractionRefsWithFilter(
+		context.Background(),
+		dir,
+		headSHA,
+		".",
+		"",
+		exempt,
+		blocked,
+		false,
+		diffText,
+		nil,
+		true,
+	)
+	if err != nil {
+		t.Fatalf("collectInteractionRefsWithFilter: %v", err)
+	}
+	if len(refs) != 2 {
+		t.Fatalf("expected 2 auto-symbol refs, got %d: %+v", len(refs), refs)
+	}
+	if refs[0].Query != "symBeta" || refs[1].Query != "symAlpha" {
+		t.Fatalf("expected original symbol order [symBeta, symAlpha], got [%s, %s]", refs[0].Query, refs[1].Query)
+	}
+	if len(refs[1].Matches) != maxGrepLinesPerQuery || !refs[1].Truncated {
+		t.Fatalf("expected symAlpha capped at %d with Truncated=true, got len=%d truncated=%v", maxGrepLinesPerQuery, len(refs[1].Matches), refs[1].Truncated)
+	}
+	for _, r := range refs {
+		for _, m := range r.Matches {
+			if strings.Contains(m, "docs/nits/note.md") || strings.Contains(m, ".env:") {
+				t.Fatalf("expected exempt/blocked file excluded, got match %q", m)
+			}
+			if strings.Contains(m, fakeToken) {
+				t.Fatalf("expected secret redacted in match %q", m)
+			}
+		}
+	}
+	if colonFile != "" {
+		foundColon := false
+		for _, m := range refs[0].Matches {
+			if strings.HasPrefix(m, colonFile+":1:") {
+				foundColon = true
+			}
+		}
+		if !foundColon {
+			t.Fatalf("expected colon filename match in symBeta refs, got %+v", refs[0].Matches)
+		}
+	}
+
+	// Verify >4 KiB raw line fallback still finds symbol placed past byte 4096.
+	longPrefix := strings.Repeat("x", maxGrepRawLineBytes+128)
+	writeFile(t, filepath.Join(dir, "pkg", "long.go"), "func f() { // "+longPrefix+" symBeta() }\n")
+	runGitTest(t, dir, "add", "pkg/long.go")
+	runGitTest(t, dir, "commit", "-m", "add long line")
+	headSHA2 := strings.TrimSpace(runGitTest(t, dir, "rev-parse", "HEAD"))
+
+	refsFallback, err := collectInteractionRefsWithFilter(
+		context.Background(),
+		dir,
+		headSHA2,
+		".",
+		"",
+		exempt,
+		blocked,
+		false,
+		diffText,
+		nil,
+		true,
+	)
+	if err != nil {
+		t.Fatalf("collectInteractionRefsWithFilter (fallback): %v", err)
+	}
+	if len(refsFallback) != 2 {
+		t.Fatalf("expected 2 refs after >4KiB fallback, got %d: %+v", len(refsFallback), refsFallback)
+	}
+	foundLong := false
+	for _, m := range refsFallback[0].Matches {
+		if strings.HasPrefix(m, "pkg/long.go:1:") {
+			foundLong = true
+		}
+	}
+	if !foundLong {
+		t.Fatalf("expected pkg/long.go match via fallback, got %+v", refsFallback[0].Matches)
+	}
+}
+
+func TestSweepPrepFoldedBatchUnfilteredDiffAndSiblingShare(t *testing.T) {
+	t.Parallel()
+	// 1. Project Mode unfilteredDiff reuse helper.
+	cfgProject, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatalf("DefaultConfigForProfile: %v", err)
+	}
+	cfgProject.Mode = config.ModeProject
+	cfgProject.Docs.Tests = "docs/tests.md"
+	cfgProject.Bar.RealCasesOnly = true
+	cfgProject.Bar.RequireTestsDocParity = false
+	cfgProject.Tests.Roots = []string{"internal"}
+
+	if !canReuseCommittedDiffWithExempt(cfgProject, []ChangedFile{{Path: "docs/nits/perf.md"}}, false) {
+		t.Fatal("expected unrelated exempt file in Project Mode to allow unfilteredDiff reuse")
+	}
+	if canReuseCommittedDiffWithExempt(cfgProject, []ChangedFile{{Path: "docs/tests.md"}}, false) {
+		t.Fatal("expected exempt docs.tests file to disable unfilteredDiff reuse")
+	}
+	if canReuseCommittedDiffWithExempt(cfgProject, []ChangedFile{{Path: "internal/foo_test.go"}}, false) {
+		t.Fatal("expected exempt test file under tests.roots to disable unfilteredDiff reuse when real_cases_only && !require_tests_doc_parity")
+	}
+	cfgProject.Bar.RequireTestsDocParity = true
+	if !canReuseCommittedDiffWithExempt(cfgProject, []ChangedFile{{Path: "internal/foo_test.go"}}, false) {
+		t.Fatal("expected exempt test file to allow unfilteredDiff reuse when require_tests_doc_parity is true")
+	}
+	cfgGlobal := *cfgProject
+	cfgGlobal.Mode = config.ModeGlobal
+	if canReuseCommittedDiffWithExempt(&cfgGlobal, []ChangedFile{{Path: "docs/nits/perf.md"}}, false) {
+		t.Fatal("expected Global Mode with exempt files to disable unfilteredDiff reuse")
+	}
+
+	// 2. Shared ls-files --stage -z cache across uncommitted and branch sibling surfaces.
+	home, repo := initProjectRepo(t, t.TempDir(), nil)
+	writeFile(t, filepath.Join(repo, "pkg1", "a.go"), "package pkg1\n")
+	writeFile(t, filepath.Join(repo, "pkg1", "b.go"), "package pkg1\n")
+	writeFile(t, filepath.Join(repo, "pkg2", "c.go"), "package pkg2\n")
+	writeFile(t, filepath.Join(repo, "pkg2", "d.go"), "package pkg2\n")
+	runGitTest(t, repo, "add", ".")
+	runGitTest(t, repo, "commit", "-m", "add pkgs")
+	runGitTest(t, repo, "branch", "-f", "main", "HEAD")
+	runGitTest(t, repo, "checkout", "-B", "feat/batch-share")
+	writeFile(t, filepath.Join(repo, "pkg1", "a.go"), "package pkg1\n// branch edit\n")
+	runGitTest(t, repo, "add", "pkg1/a.go")
+	runGitTest(t, repo, "commit", "-m", "branch edit pkg1")
+	mb := strings.TrimSpace(runGitTest(t, repo, "merge-base", "main", "HEAD"))
+
+	cache := &trackedFilesStageZCache{}
+	uncommitted, err := collectPreCommitSiblingSurface(
+		context.Background(), repo, repo, ".", "",
+		[]ChangedFile{{Status: "M", Path: "pkg2/c.go"}},
+		nil, nil, false, cache,
+	)
+	if err != nil {
+		t.Fatalf("collectPreCommitSiblingSurface: %v", err)
+	}
+	if !cache.loaded || len(uncommitted) != 1 || len(uncommitted[0].SiblingFiles) != 1 || uncommitted[0].SiblingFiles[0] != "pkg2/d.go" {
+		t.Fatalf("unexpected uncommitted sibling surface: loaded=%v %+v", cache.loaded, uncommitted)
+	}
+	branchSibs, err := collectBranchSiblingSurface(
+		context.Background(), repo, repo, ".", "",
+		&mb, uncommitted, nil, nil, false, cache,
+	)
+	if err != nil {
+		t.Fatalf("collectBranchSiblingSurface: %v", err)
+	}
+	if len(branchSibs) != 1 || len(branchSibs[0].SiblingFiles) != 1 || branchSibs[0].SiblingFiles[0] != "pkg1/b.go" {
+		t.Fatalf("unexpected branch sibling surface: %+v", branchSibs)
+	}
+
+	// 3. PrepareBaselineSweep runs cleanly with ResolvedGitInput + PreResolvedGit.
+	rep, err := PrepareBaselineSweep(context.Background(), repo, BaselineOptions{
+		HomeDir:       home,
+		SkillsHome:    home,
+		DiskUsageFn:   ampleDisk,
+		IncludeSkills: boolPtr(false),
+	})
+	if err != nil {
+		t.Fatalf("PrepareBaselineSweep: %v", err)
+	}
+	if rep == nil || len(rep.Checks) == 0 {
+		t.Fatalf("expected non-empty baseline checks, got %+v", rep)
+	}
+	if _, ok := findCheck(rep.Checks, "protected_files"); !ok {
+		t.Fatalf("expected protected_files check from folded batch, got %+v", rep.Checks)
+	}
+	if _, ok := findCheck(rep.Checks, "git_hygiene"); !ok {
+		t.Fatalf("expected git_hygiene check, got %+v", rep.Checks)
+	}
+	if _, ok := findCheck(rep.Checks, "findings_hygiene"); !ok {
+		t.Fatalf("expected findings_hygiene check, got %+v", rep.Checks)
 	}
 }

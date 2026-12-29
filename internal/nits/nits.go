@@ -696,8 +696,9 @@ func resolveRepoAndNitsDir(ctx context.Context, repoRoot string, nitsDir *string
 		}
 	} else {
 		cfg, loadErr := config.Load(ctx, root, config.LoadOptions{
-			DisableLocal: true,
-			DisableUser:  true,
+			DisableLocal:   true,
+			DisableUser:    true,
+			SkipGitContext: true,
 		})
 		if loadErr != nil {
 			return "", "", "", loadErr
@@ -913,7 +914,7 @@ func resolveNitsTargetForCommand(ctx context.Context, repoRoot string, nitsDir *
 		return nil, err
 	}
 
-	resolved, err := config.ResolveWithSources(ctx, root, config.LoadOptions{HomeDir: homeDir})
+	resolved, err := config.ResolveWithSources(ctx, root, config.LoadOptions{HomeDir: homeDir, SkipGitContext: true})
 	if err != nil {
 		return nil, err
 	}
@@ -1395,7 +1396,7 @@ func AddNit(ctx context.Context, repoRoot string, opts AddNitOptions) (*AddNitRe
 		return nil, err
 	}
 
-	resolvedCfg, err := config.ResolveWithSources(ctx, root, config.LoadOptions{HomeDir: opts.HomeDir})
+	resolvedCfg, err := config.ResolveWithSources(ctx, root, config.LoadOptions{HomeDir: opts.HomeDir, SkipGitContext: true})
 	if err != nil {
 		return nil, err
 	}

@@ -44,7 +44,49 @@ var (
 	ErrOutputTooLarge = errors.New("git command output exceeds maximum allowed size")
 
 	commitOIDHexRE = regexp.MustCompile(`^[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?$`)
+
+	gitExeCacheMu sync.RWMutex
+	gitExeCache   = make(map[gitExeCacheKey]string)
 )
+
+const maxGitExeCacheEntries = 64
+
+type gitExeCacheKey struct {
+	pathEnv    string
+	pathextEnv string
+}
+
+// ResolveGitExecutable resolves the git executable path using a bounded,
+// concurrency-safe cache keyed by PATH and PATHEXT. Errors and empty paths
+// are never cached so missing-executable failures remain fail-closed.
+func ResolveGitExecutable() (string, error) {
+	key := gitExeCacheKey{
+		pathEnv:    os.Getenv("PATH"),
+		pathextEnv: os.Getenv("PATHEXT"),
+	}
+	gitExeCacheMu.RLock()
+	if exe, ok := gitExeCache[key]; ok && exe != "" {
+		gitExeCacheMu.RUnlock()
+		return exe, nil
+	}
+	gitExeCacheMu.RUnlock()
+
+	exe, err := exec.LookPath("git")
+	if err != nil {
+		return "", err
+	}
+	if exe == "" {
+		return "", exec.ErrNotFound
+	}
+
+	gitExeCacheMu.Lock()
+	if len(gitExeCache) >= maxGitExeCacheEntries {
+		clear(gitExeCache)
+	}
+	gitExeCache[key] = exe
+	gitExeCacheMu.Unlock()
+	return exe, nil
+}
 
 // RunResult captures the raw output and exit status of a git command.
 type RunResult struct {
@@ -184,7 +226,7 @@ func runGitWithOptions(ctx context.Context, dir string, maxStdout, maxStderr int
 	if maxStderr < 0 {
 		return RunResult{ExitCode: -1}, fmt.Errorf("maxStderr must be non-negative (got %d)", maxStderr)
 	}
-	gitExe, err := exec.LookPath("git")
+	gitExe, err := ResolveGitExecutable()
 	if err != nil {
 		return RunResult{ExitCode: -1}, fmt.Errorf("resolve git executable: %w", err)
 	}
@@ -315,8 +357,70 @@ func fatalGitExecErr(ctx context.Context, op string, res RunResult, err error) e
 	return wrapGitErr(op, err, res.Stderr)
 }
 
+func hasGitDirEnvOverride() bool {
+	return os.Getenv("GIT_DIR") != "" ||
+		os.Getenv("GIT_WORK_TREE") != "" ||
+		os.Getenv("GIT_CEILING_DIRECTORIES") != ""
+}
+
+func isBareRepoDirPureFS(dir string) bool {
+	if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+		return false
+	}
+	headInfo, err := os.Stat(filepath.Join(dir, "HEAD"))
+	if err != nil || !headInfo.Mode().IsRegular() {
+		return false
+	}
+	cfgInfo, err := os.Stat(filepath.Join(dir, "config"))
+	if err != nil || !cfgInfo.Mode().IsRegular() {
+		return false
+	}
+	objInfo, err := os.Stat(filepath.Join(dir, "objects"))
+	return err == nil && objInfo.IsDir()
+}
+
+func resolveWorktreePureFS(dir string) (ctrl GitControlDirs, isNonGit bool, isValidWorktree bool) {
+	if hasGitDirEnvOverride() || strings.TrimSpace(dir) == "" {
+		return GitControlDirs{}, false, false
+	}
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return GitControlDirs{}, false, false
+	}
+	if FindGitRootPureFS(dir) == "" {
+		return GitControlDirs{}, true, false
+	}
+	absDir, absErr := filepath.Abs(dir)
+	if absErr != nil {
+		absDir = filepath.Clean(dir)
+	}
+	resolvedDir, resErr := fsutil.ResolveExistingPrefix(absDir)
+	if resErr != nil {
+		resolvedDir = filepath.Clean(absDir)
+	}
+	ctrl = ResolveGitControlDirsPureFS(dir)
+	if ctrl.GitRoot != "" && ctrl.GitDir != "" &&
+		!fsutil.IsWithinRoot(ctrl.GitDir, resolvedDir) &&
+		!isBareRepoDirPureFS(resolvedDir) {
+		return ctrl, false, true
+	}
+	return GitControlDirs{}, false, false
+}
+
 // RepoRoot returns the git work-tree top-level directory for dir.
 func RepoRoot(ctx context.Context, dir string) (string, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if _, err := ResolveGitExecutable(); err != nil {
+		return "", fmt.Errorf("determine git repository root: %w", fmt.Errorf("resolve git executable: %w", err))
+	}
+	if ctrl, isNonGit, isValid := resolveWorktreePureFS(dir); isNonGit {
+		return "", fmt.Errorf("%w (%s): not a git repository", ErrNotGitRepo, SanitizeGitErrText(dir))
+	} else if isValid {
+		return ctrl.GitRoot, nil
+	}
+
 	res, err := RunGit(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		if isFatalGitExecErr(ctx, res, err) {
@@ -368,10 +472,87 @@ func CurrentBranch(ctx context.Context, dir string) (string, error) {
 	return branch, nil
 }
 
+func parseOriginHeadBranch(raw string) string {
+	branch := strings.TrimSpace(raw)
+	if trimmed, ok := strings.CutPrefix(branch, "refs/remotes/origin/"); ok {
+		branch = trimmed
+	} else if trimmed, ok := strings.CutPrefix(branch, "origin/"); ok {
+		branch = trimmed
+	}
+	if branch == "" || strings.HasPrefix(branch, ".") || ValidateGitRef(branch) != nil {
+		return ""
+	}
+	return branch
+}
+
 // InferDefaultBranch infers the default branch name for dir using the standard
 // Maldrek precedence: refs/remotes/origin/HEAD (validated via ValidateGitRef)
 // -> local main -> local master -> "main".
 func InferDefaultBranch(ctx context.Context, dir string) (string, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if _, err := ResolveGitExecutable(); err != nil {
+		return "", fmt.Errorf("check git work tree: %w", fmt.Errorf("resolve git executable: %w", err))
+	}
+	if ctrl, isNonGit, isValid := resolveWorktreePureFS(dir); isNonGit {
+		return "", fmt.Errorf("%w: %s", ErrNotGitRepo, SanitizeGitErrText(dir))
+	} else if isValid {
+		refBase := ctrl.GitCommonDir
+		if refBase == "" {
+			refBase = ctrl.GitDir
+		}
+		if _, statErr := os.Stat(filepath.Join(refBase, "reftable")); errors.Is(statErr, os.ErrNotExist) {
+			originDir := filepath.Join(refBase, "refs", "remotes", "origin")
+			if line, ok := ReadBoundedGitPointerLine(originDir, "HEAD"); ok &&
+				len(line) >= 4 && strings.EqualFold(line[:4], "ref:") {
+				target := strings.TrimSpace(line[4:])
+				if branch, hasPrefix := strings.CutPrefix(target, "refs/remotes/origin/"); hasPrefix &&
+					branch != "" && !strings.HasPrefix(branch, ".") && ValidateGitRef(branch) == nil {
+					return branch, nil
+				}
+			}
+		}
+
+		refsRes, err := RunGit(
+			ctx, dir,
+			"for-each-ref", "--format=%(refname)\t%(symref)",
+			"refs/remotes/origin/HEAD", "refs/heads/main", "refs/heads/master",
+		)
+		if err != nil {
+			if isFatalGitExecErr(ctx, refsRes, err) {
+				return "", fatalGitExecErr(ctx, "inspect default branch refs", refsRes, err)
+			}
+			return "", fmt.Errorf("%w: %s", ErrNotGitRepo, SanitizeGitErrText(dir))
+		}
+		var originBranch string
+		hasMain := false
+		hasMaster := false
+		for _, line := range strings.Split(refsRes.Stdout, "\n") {
+			refName, symref, _ := strings.Cut(strings.TrimSuffix(line, "\r"), "\t")
+			switch strings.TrimSpace(refName) {
+			case "refs/remotes/origin/HEAD":
+				if originBranch == "" {
+					originBranch = parseOriginHeadBranch(symref)
+				}
+			case "refs/heads/main":
+				hasMain = true
+			case "refs/heads/master":
+				hasMaster = true
+			}
+		}
+		if originBranch != "" {
+			return originBranch, nil
+		}
+		if hasMain {
+			return "main", nil
+		}
+		if hasMaster {
+			return "master", nil
+		}
+		return "main", nil
+	}
+
 	inside, err := RunGit(ctx, dir, "rev-parse", "--is-inside-work-tree")
 	if err != nil && isFatalGitExecErr(ctx, inside, err) {
 		return "", fatalGitExecErr(ctx, "check git work tree", inside, err)

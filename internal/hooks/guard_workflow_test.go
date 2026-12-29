@@ -3,6 +3,7 @@ package hooks
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -2763,5 +2764,71 @@ func TestGitignoreEvalCacheMatchesUncachedAndReusesReads(t *testing.T) {
 	}
 	if len(cache.pathVerdicts) != 3 {
 		t.Errorf("len(cache.pathVerdicts) = %d, want 3", len(cache.pathVerdicts))
+	}
+}
+
+func TestCheckPreCommitWorkflowStatePreResolvedBranch(t *testing.T) {
+	ctx := context.Background()
+	repo := initWorkflowGitRepo(t, "feat/preresolved-wf")
+	home := t.TempDir()
+	env := map[string]string{"HOME": home}
+	cfg := makeWorkflowTestConfig("strict")
+	cfg.Mode = config.ModeProject
+	cfg.Workflow.StateMachine = "enforce"
+	hOpts := GitHookOptions{HomeDir: home, Config: cfg, Env: env}
+
+	// (1) Threaded error fails closed even when ctx is live.
+	sentinelErr := errors.New("branch lookup failed")
+	if res := checkPreCommitWorkflowStateWithBranch(
+		ctx, repo, repo, "", "main",
+		[]string{"internal/a.go"}, nil,
+		false, true, false,
+		"", sentinelErr, true,
+		cfg, hOpts,
+	); res == nil || res.Status != checks.StatusFail || !strings.Contains(res.Detail, "branch lookup failed") {
+		t.Fatalf("threaded error = %+v, want FAIL with branch lookup failed", res)
+	}
+
+	// (2) Threaded detached/empty branch fails closed with workflow_detached_head.
+	if res := checkPreCommitWorkflowStateWithBranch(
+		ctx, repo, repo, "", "main",
+		[]string{"internal/a.go"}, nil,
+		false, true, false,
+		"", nil, true,
+		cfg, hOpts,
+	); res == nil || res.Status != checks.StatusFail || !strings.Contains(res.Detail, sweepreceipt.ErrCodeWorkflowDetachedHead) {
+		t.Fatalf("threaded empty branch = %+v, want FAIL with %s", res, sweepreceipt.ErrCodeWorkflowDetachedHead)
+	}
+
+	// (3) Threaded default branch skips workflow state check.
+	if res := checkPreCommitWorkflowStateWithBranch(
+		ctx, repo, repo, "", "main",
+		[]string{"internal/a.go"}, nil,
+		false, true, false,
+		"main", nil, true,
+		cfg, hOpts,
+	); res != nil {
+		t.Fatalf("threaded default branch = %+v, want nil", res)
+	}
+
+	// (4) Threaded feature branch reads workflow state for the supplied branch name.
+	nowTS := time.Now().UTC().Format(time.RFC3339)
+	seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
+		Branch:        "feat/other-threaded",
+		BaseRef:       "main",
+		Phase:         sweepreceipt.WorkflowPhaseS6,
+		CommitStatus:  sweepreceipt.CommitStatusUncommitted,
+		PlanMode:      sweepreceipt.PlanModeDetailed,
+		PlanConfirmed: true,
+		History:       []sweepreceipt.WorkflowTransitionEntry{{From: sweepreceipt.WorkflowPhaseS0, To: sweepreceipt.WorkflowPhaseS6, Event: "seed", Timestamp: nowTS}},
+	})
+	if res := checkPreCommitWorkflowStateWithBranch(
+		ctx, repo, repo, "", "main",
+		[]string{"internal/a.go"}, nil,
+		false, true, false,
+		"feat/other-threaded", nil, true,
+		cfg, hOpts,
+	); res == nil || res.Status != checks.StatusPass {
+		t.Fatalf("threaded feature branch S6 = %+v, want PASS", res)
 	}
 }

@@ -2861,3 +2861,91 @@ func TestBlueprintsAndTailorBriefIncludeExhaustiveAndChunkedHardRules(t *testing
 		t.Errorf("RenderTailorBrief missing %q", chunkedPhrase)
 	}
 }
+
+func TestRedactTailorContextSecretsNeedlePrechecksAndSanitizeFact(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name     string
+		in       string
+		mustHide string
+		want     string
+	}{
+		{
+			name:     "authHeaderBearerBasicRE_positive",
+			in:       "Authorization: Bearer abcdef1234567890",
+			mustHide: "abcdef1234567890",
+		},
+		{
+			name:     "bearerBasicAuthRE_positive",
+			in:       "header uses Bearer AbCdEf1234567890",
+			mustHide: "AbCdEf1234567890",
+		},
+		{
+			name: "bearerBasicAuthRE_prose_negative",
+			in:   "Bearer authentication tokens are rotated daily.",
+			want: "Bearer authentication tokens are rotated daily.",
+		},
+		{
+			name:     "extraProviderTokenRE_positive",
+			in:       "NPM=npm_1234567890abcdefghij1234",
+			mustHide: "npm_1234567890abcdefghij1234",
+		},
+		{
+			name:     "inlineSecretAssignRE_positive",
+			in:       "api_token=SuperSecretValue99",
+			mustHide: "SuperSecretValue99",
+		},
+		{
+			name:     "inlineSecretAssignRE_kelvin_fold_parity",
+			in:       "api_\u212aey=SuperSecretValue99",
+			mustHide: "SuperSecretValue99",
+		},
+		{
+			name: "clean_input_unchanged",
+			in:   "go 1.26.0 module github.com/example/app",
+			want: "go 1.26.0 module github.com/example/app",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := redactTailorContextSecrets(tc.in)
+			if tc.mustHide != "" {
+				if strings.Contains(got, tc.mustHide) {
+					t.Errorf("redactTailorContextSecrets(%q) leaked %q in %q", tc.in, tc.mustHide, got)
+				}
+				if !strings.Contains(got, "[REDACTED]") {
+					t.Errorf("redactTailorContextSecrets(%q) missing [REDACTED]: %q", tc.in, got)
+				}
+			}
+			if tc.want != "" && got != tc.want {
+				t.Errorf("redactTailorContextSecrets(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+
+	t.Run("sanitizeFact_single_and_ansi_split_second_pass", func(t *testing.T) {
+		clean := "github.com/example/service"
+		if got := sanitizeFact(clean); got != clean {
+			t.Errorf("sanitizeFact clean = %q, want %q", got, clean)
+		}
+		ansiSplit := "api_to\x1b[31mken=SuperSecret99"
+		got := sanitizeFact(ansiSplit)
+		if strings.Contains(got, "SuperSecret99") || !strings.Contains(got, "[REDACTED]") {
+			t.Errorf("sanitizeFact failed to redact ANSI-split secret: %q", got)
+		}
+	})
+
+	t.Run("extractPolicyText_crlf_and_ansi_split", func(t *testing.T) {
+		plain := "line one\r\nline two\r\n"
+		if got := extractPolicyText(plain); got != "line one\nline two" {
+			t.Errorf("extractPolicyText plain = %q, want %q", got, "line one\nline two")
+		}
+		ansiSplit := "first\r\napi_to\x1b[31mken=SuperSecret99\r\n"
+		got := extractPolicyText(ansiSplit)
+		if strings.Contains(got, "SuperSecret99") || !strings.Contains(got, "[REDACTED]") {
+			t.Errorf("extractPolicyText failed to redact ANSI-split secret: %q", got)
+		}
+	})
+}
