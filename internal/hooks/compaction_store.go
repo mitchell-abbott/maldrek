@@ -25,9 +25,12 @@ import (
 )
 
 const (
-	compactionStoreSubdir             = "compaction"
-	compactionTruncateMarker          = "\n<truncated "
-	maxCoordinatorInlineObservedLanes = 8 // newest 8 spawns inline; full 24 preserved in .md/.json ledger
+	compactionStoreSubdir              = "compaction"
+	compactionTruncateMarker           = "\n<truncated "
+	maxCoordinatorInlineUserDirectives = 4   // newest 4 directives inline; full 16 preserved in .md/.json ledger
+	maxCoordinatorInlineAdhocMessages  = 4   // newest 4 ad-hoc messages inline; full 16 preserved in .md/.json ledger
+	maxCoordinatorInlineObservedLanes  = 8   // newest 8 spawns inline; full 24 preserved in .md/.json ledger
+	maxCoordinatorInlineItemBytes      = 180 // bounded inline bullet excerpt for directives/ad-hoc; full 512B/300B preserved in .md/.json
 )
 
 type persistedSubagentUnit struct {
@@ -542,7 +545,16 @@ func renderCoordinatorInlineAnchor(rec CoordinatorLedgerRecord, ledgerPath strin
 	}
 
 	truncated := false
-	writeBullets := func(label string, items []string, newestTail bool) {
+	omittedInlineExcerpt := false
+	formatBulletText := func(raw string, maxItemBytes int) string {
+		s := sanitizeCompactSpecInline(raw)
+		if maxItemBytes > 3 && len(s) > maxItemBytes {
+			omittedInlineExcerpt = true
+			return truncateUTF8Bytes(s, maxItemBytes-3) + "..."
+		}
+		return s
+	}
+	writeBullets := func(label string, items []string, newestTail bool, maxItemBytes int) {
 		if len(items) == 0 || truncated {
 			return
 		}
@@ -557,7 +569,7 @@ func renderCoordinatorInlineAnchor(rec CoordinatorLedgerRecord, ledgerPath strin
 			chosen := make([]string, 0, len(items))
 			used := 0
 			for i := len(items) - 1; i >= 0; i-- {
-				line := fmt.Sprintf("  - %s\n", sanitizeCompactSpecInline(items[i]))
+				line := fmt.Sprintf("  - %s\n", formatBulletText(items[i], maxItemBytes))
 				if used+len(line) > rem {
 					break
 				}
@@ -593,7 +605,7 @@ func renderCoordinatorInlineAnchor(rec CoordinatorLedgerRecord, ledgerPath strin
 			}
 			return
 		}
-		firstLine := fmt.Sprintf("  - %s\n", sanitizeCompactSpecInline(items[0]))
+		firstLine := fmt.Sprintf("  - %s\n", formatBulletText(items[0], maxItemBytes))
 		if len(firstLine) > rem {
 			truncated = true
 			return
@@ -601,7 +613,7 @@ func renderCoordinatorInlineAnchor(rec CoordinatorLedgerRecord, ledgerPath strin
 		b.WriteString(header)
 		b.WriteString(firstLine)
 		for _, item := range items[1:] {
-			line := fmt.Sprintf("  - %s\n", sanitizeCompactSpecInline(item))
+			line := fmt.Sprintf("  - %s\n", formatBulletText(item, maxItemBytes))
 			if !appendLine(line) {
 				truncated = true
 				return
@@ -609,20 +621,24 @@ func renderCoordinatorInlineAnchor(rec CoordinatorLedgerRecord, ledgerPath strin
 		}
 	}
 
+	omittedOlderDirectives := len(red.UserDirectives) > maxCoordinatorInlineUserDirectives
+	inlineUserDirectives := capNewestSlice(red.UserDirectives, maxCoordinatorInlineUserDirectives)
+	omittedOlderAdhoc := len(red.AdhocMessages) > maxCoordinatorInlineAdhocMessages
+	inlineAdhocMessages := capNewestSlice(red.AdhocMessages, maxCoordinatorInlineAdhocMessages)
 	omittedOlderSpawns := len(red.ObservedLanes) > maxCoordinatorInlineObservedLanes
 	inlineObservedLanes := capNewestSlice(red.ObservedLanes, maxCoordinatorInlineObservedLanes)
 
-	writeBullets("User Directives", red.UserDirectives, true)
-	writeBullets("Locked Owner Decisions", red.LockedDecisions, false)
-	writeBullets("Negative Constraints", red.NegativeConstraints, false)
-	writeBullets("Workflow Tasks", red.WorkflowTasks, false)
-	writeBullets("Active Worker Lanes", red.ActiveLanes, false)
-	writeBullets("Ad-Hoc Subagent Messages", red.AdhocMessages, true)
-	writeBullets("Milestones", red.Milestones, false)
-	writeBullets("Recent Observed Worker Spawns", inlineObservedLanes, true)
-	writeBullets("Notes", red.Notes, false)
+	writeBullets("User Directives", inlineUserDirectives, true, maxCoordinatorInlineItemBytes)
+	writeBullets("Locked Owner Decisions", red.LockedDecisions, false, 0)
+	writeBullets("Negative Constraints", red.NegativeConstraints, false, 0)
+	writeBullets("Workflow Tasks", red.WorkflowTasks, false, 0)
+	writeBullets("Active Worker Lanes", red.ActiveLanes, false, 0)
+	writeBullets("Milestones", red.Milestones, false, 0)
+	writeBullets("Ad-Hoc Subagent Messages", inlineAdhocMessages, true, maxCoordinatorInlineItemBytes)
+	writeBullets("Recent Observed Worker Spawns", inlineObservedLanes, true, 0)
+	writeBullets("Notes", red.Notes, false, 0)
 
-	if truncated || omittedOlderSpawns {
+	if truncated || omittedOlderDirectives || omittedOlderAdhoc || omittedOlderSpawns || omittedInlineExcerpt {
 		marker := "  - ...(truncated; read ledger path for full details)\n"
 		if b.Len()+len(marker) <= bodyBudget {
 			b.WriteString(marker)
@@ -1437,15 +1453,14 @@ func isVerifiedCoordinatorCaller(dir, convID, agentType, effectiveFormat string,
 		return false
 	}
 	trimmedConvID := strings.TrimSpace(convID)
-	if trimmedConvID != "" {
-		if cur, hasCur := loadCompactionCursor(dir, trimmedConvID); hasCur && cur.CorrelatedRole == CompactionRoleSubagent {
-			return false
-		}
-	}
 	if isNonLeadAntigravitySession(effectiveFormat, env, trimmedConvID) {
 		return false
 	}
-	return true
+	if trimmedConvID == "" {
+		return true
+	}
+	cur, hasCur := loadCompactionCursor(dir, trimmedConvID)
+	return !hasCur || cur.CorrelatedRole != CompactionRoleSubagent
 }
 
 func persistAllowedSubagentMessage(
@@ -1495,6 +1510,11 @@ func persistAllowedSubagentMessage(
 	// Directionality guard: skip subagent-to-Coordinator replies.
 	if !isVerifiedCoordinatorCaller(dir, senderConvID, input.AgentType, effectiveFormat, opts.Env) {
 		return
+	}
+	if recipient != "" {
+		if recipCur, hasRecipCur := loadCompactionCursor(dir, recipient); hasRecipCur && recipCur.CorrelatedRole == CompactionRoleCoordinator {
+			return
+		}
 	}
 	branchKey := compactionBranchKey(branch, senderConvID)
 	coordRec, _, _, hasCoord := loadCoordinatorLedger(dir, branchKey)
@@ -1697,9 +1717,13 @@ func persistAllowedSubagentLedgers(
 	if wroteAny {
 		senderConvID := strings.TrimSpace(firstNonEmptyString(input.ConversationID, input.SessionID))
 		refreshConvID := senderConvID != "" && isVerifiedCoordinatorCaller(dir, senderConvID, input.AgentType, effectiveFormat, opts.Env)
+		coordConvID := ""
+		if refreshConvID {
+			coordConvID = senderConvID
+		}
 		_, _ = syncCoordinatorLedgerAtDir(dir, storeRepo, branch, cfg, resolveOpts, CoordinatorSnapshotHints{
 			Branch:                branch,
-			ConversationID:        senderConvID,
+			ConversationID:        coordConvID,
 			RefreshConversationID: refreshConvID,
 			AppendedLanes:         appendedLanes,
 			HomeDir:               opts.HomeDir,

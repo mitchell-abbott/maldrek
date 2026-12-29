@@ -726,13 +726,21 @@ func BuildCompactReminder(
 				}
 			}
 			if !hasUserConfigMasked {
+				allowCoordConvID := effectiveConvID != "" &&
+					!(strings.EqualFold(strings.TrimSpace(opts.Format), HookFormatAntigravity) &&
+						strings.EqualFold(event, GuardEventSessionStart) &&
+						!isAntigravityLeadSession(opts.Env, effectiveConvID))
+				coordConvID := ""
+				if allowCoordConvID {
+					coordConvID = effectiveConvID
+				}
 				fa := freezeActive
 				of := openFindingsCount
 				synced, serr := SyncCoordinatorLedgerSnapshot(ctx, storeRepo, CoordinatorSnapshotHints{
 					Branch:                branch,
 					BaseRef:               effectiveBaseRef,
-					ConversationID:        effectiveConvID,
-					RefreshConversationID: effectiveConvID != "",
+					ConversationID:        coordConvID,
+					RefreshConversationID: allowCoordConvID,
 					LastUserInput:         opts.LastUserInput,
 					RecordUserDirective:   strings.TrimSpace(opts.LastUserInput) != "",
 					NonExemptTreeHash:     verifiedTreeHash,
@@ -751,7 +759,7 @@ func BuildCompactReminder(
 				if serr == nil && synced != nil {
 					compactionLedger = synced
 				} else {
-					compactionLedger = loadCoordinatorCompactLedgerSummary(storeRepo, branch, effectiveConvID, cfg, resolveOpts)
+					compactionLedger = loadCoordinatorCompactLedgerSummary(storeRepo, branch, coordConvID, cfg, resolveOpts)
 				}
 			}
 		}

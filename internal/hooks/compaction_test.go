@@ -2695,15 +2695,35 @@ func TestCompactionCoordinatorMultiSessionHandoffAndSessionIDFallback(t *testing
 	}
 	origCreatedAt := rec1.CreatedAt
 
-	// (a) coord-2 resumes via BuildCompactReminder using ConversationID.
+	// (a) Unset-env Antigravity SessionStart preserves coord-1 without overwriting ConversationID,
+	// while explicit Lead Antigravity SessionStart (MALDREK_LEAD_CONVERSATION_ID=coord-2) refreshes it.
+	if _, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+		Event:          GuardEventSessionStart,
+		Format:         HookFormatAntigravity,
+		ConversationID: "sub-unset",
+		HomeDir:        home,
+		Env:            env,
+	}); err != nil {
+		t.Fatalf("BuildCompactReminder(sub-unset unset env): %v", err)
+	}
+	recUnset, _, _, ok := loadCoordinatorLedger(storeDir, branchKey)
+	if !ok || recUnset.ConversationID != "coord-1" || recUnset.Goal != "PRESERVED_GOAL_I83_R2_K1" || len(recUnset.LockedDecisions) != 1 || recUnset.CreatedAt != origCreatedAt {
+		t.Fatalf("unset-env Antigravity SessionStart should preserve coord-1: ok=%t rec=%+v", ok, recUnset)
+	}
+
+	leadEnv := make(map[string]string, len(env)+1)
+	for k, v := range env {
+		leadEnv[k] = v
+	}
+	leadEnv["MALDREK_LEAD_CONVERSATION_ID"] = "coord-2"
 	if _, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
 		Event:          GuardEventSessionStart,
 		Format:         HookFormatAntigravity,
 		ConversationID: "coord-2",
 		HomeDir:        home,
-		Env:            env,
+		Env:            leadEnv,
 	}); err != nil {
-		t.Fatalf("BuildCompactReminder(coord-2): %v", err)
+		t.Fatalf("BuildCompactReminder(coord-2 lead env): %v", err)
 	}
 	rec2, _, _, ok := loadCoordinatorLedger(storeDir, branchKey)
 	if !ok || rec2.ConversationID != "coord-2" || rec2.Goal != "PRESERVED_GOAL_I83_R2_K1" || len(rec2.LockedDecisions) != 1 || rec2.CreatedAt != origCreatedAt {
@@ -2998,12 +3018,12 @@ func TestCompactionInlineTailBudgetPriorityTruncationAndNoDanglingHeaders(t *tes
 	if len(anchor) > MaxCompactionInlineCoordinatorBytes {
 		t.Fatalf("anchor len=%d exceeds MaxCompactionInlineCoordinatorBytes (%d)", len(anchor), MaxCompactionInlineCoordinatorBytes)
 	}
-	idxAdhoc := strings.Index(anchor, "- **Ad-Hoc Subagent Messages:**")
 	idxMile := strings.Index(anchor, "- **Milestones:**")
+	idxAdhoc := strings.Index(anchor, "- **Ad-Hoc Subagent Messages:**")
 	idxSpawns := strings.Index(anchor, "- **Recent Observed Worker Spawns:**")
-	if idxAdhoc < 0 || idxMile < 0 || idxSpawns < 0 || !(idxAdhoc < idxMile && idxMile < idxSpawns) {
-		t.Fatalf("expected Ad-Hoc < Milestones < Recent Observed Worker Spawns, got adhoc=%d mile=%d spawns=%d:\n%s",
-			idxAdhoc, idxMile, idxSpawns, anchor)
+	if idxMile < 0 || idxAdhoc < 0 || idxSpawns < 0 || !(idxMile < idxAdhoc && idxAdhoc < idxSpawns) {
+		t.Fatalf("expected Milestones < Ad-Hoc < Recent Observed Worker Spawns, got mile=%d adhoc=%d spawns=%d:\n%s",
+			idxMile, idxAdhoc, idxSpawns, anchor)
 	}
 	if strings.Contains(anchor, "domain=lane-00") || !strings.Contains(anchor, fmt.Sprintf("domain=lane-%02d", MaxCompactionObservedLanes-1)) {
 		t.Fatalf("expected inline anchor to cap spawns to newest %d:\n%s", maxCoordinatorInlineObservedLanes, anchor)
@@ -3321,7 +3341,9 @@ func TestCompactionNonLeadAntigravityLeadIsolationAndSessionStart(t *testing.T) 
 		t.Fatalf("expected cursor CorrelatedRole=%s for sub-nonlead-2, got hasCur=%t cur=%+v", CompactionRoleSubagent, hasCur, cur)
 	}
 
-	// (c) When MALDREK_LEAD_CONVERSATION_ID and STEWARDKIT_LEAD_CONVERSATION_ID are unset, single-session Antigravity Coordinator works seamlessly.
+	// (c) When MALDREK_LEAD_CONVERSATION_ID and STEWARDKIT_LEAD_CONVERSATION_ID are unset,
+	// Antigravity SessionStart renders the Coordinator inline anchor without overwriting ConversationID,
+	// and CheckCompaction (compaction / PreInvocation) hands off cleanly to solo-coord.
 	unsetEnv := cloneEnv(nil)
 	resSolo, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
 		Event:          GuardEventSessionStart,
@@ -3336,9 +3358,9 @@ func TestCompactionNonLeadAntigravityLeadIsolationAndSessionStart(t *testing.T) 
 	if resSolo.CompactionLedger == nil || resSolo.CompactionLedger.Role != CompactionRoleCoordinator {
 		t.Fatalf("expected Coordinator CompactionLedger when lead env unset, got %+v", resSolo.CompactionLedger)
 	}
-	recSolo, _, _, ok := loadCoordinatorLedger(storeDir, branchKey)
-	if !ok || recSolo.ConversationID != "solo-coord" {
-		t.Fatalf("expected Coordinator handoff to solo-coord when lead env unset, got ok=%t conv=%q", ok, recSolo.ConversationID)
+	recSoloBefore, _, _, ok := loadCoordinatorLedger(storeDir, branchKey)
+	if !ok || recSoloBefore.ConversationID != "coord-lead" {
+		t.Fatalf("expected unset-env Antigravity SessionStart to preserve coord-lead, got ok=%t conv=%q", ok, recSoloBefore.ConversationID)
 	}
 
 	soloTranscript := filepath.Join(t.TempDir(), "solo-coord-plain.jsonl")
@@ -3359,5 +3381,393 @@ func TestCompactionNonLeadAntigravityLeadIsolationAndSessionStart(t *testing.T) 
 	}
 	if chkSolo.Role != CompactionRoleCoordinator {
 		t.Fatalf("expected CheckCompaction role=%s when lead env unset, got %s", CompactionRoleCoordinator, chkSolo.Role)
+	}
+	invZero := 0
+	if _, err := CheckCompaction(ctx, repo, nil, CompactionCheckOptions{
+		Format:         HookFormatAntigravity,
+		ConversationID: "solo-coord",
+		InvocationNum:  &invZero,
+		LastUserInput:  "solo coordinator handoff",
+		HomeDir:        home,
+		Env:            unsetEnv,
+		Now:            func() time.Time { return now.Add(25 * time.Second) },
+	}); err != nil {
+		t.Fatalf("CheckCompaction(PreInvocation solo-coord unset env): %v", err)
+	}
+	recSoloAfter, _, _, ok := loadCoordinatorLedger(storeDir, branchKey)
+	if !ok || recSoloAfter.ConversationID != "solo-coord" {
+		t.Fatalf("expected PreInvocation handoff to solo-coord when lead env unset, got ok=%t conv=%q", ok, recSoloAfter.ConversationID)
+	}
+}
+
+func TestAntigravityUnsetEnvSessionStartPreservesConversationID(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	branch := "feat/i83-r4-k1-unset-sessionstart"
+	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+	runTestGit(t, repo, "checkout", "-b", branch)
+	now := time.Date(2026, 12, 29, 15, 0, 0, 0, time.UTC)
+
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	cfg.RequireSpecialistSkills = false
+	resolveOpts := config.ResolveOptions{HomeDir: home, Env: env}
+	storeDir, err := resolveCompactionStoreDir(repo, resolveOpts)
+	if err != nil {
+		t.Fatalf("resolveCompactionStoreDir: %v", err)
+	}
+	branchKey := compactionBranchKey(branch, "coord-seed")
+
+	// Seed Coordinator ledger with EMPTY ConversationID.
+	if _, err := PersistCompactionTask(ctx, repo, PersistTaskOptions{
+		Role:    CompactionRoleCoordinator,
+		Goal:    "EMPTY_CONV_PRESERVED_I83_R4_K1",
+		HomeDir: home,
+		Config:  cfg,
+		Env:     env,
+		Now:     func() time.Time { return now },
+	}); err != nil {
+		t.Fatalf("PersistCompactionTask(empty conv): %v", err)
+	}
+	recEmpty, _, _, ok := loadCoordinatorLedger(storeDir, branchKey)
+	if !ok || recEmpty.ConversationID != "" {
+		t.Fatalf("expected empty initial ConversationID, got ok=%t conv=%q", ok, recEmpty.ConversationID)
+	}
+
+	// Unset-env Antigravity SessionStart must preserve empty ConversationID while still rendering inline.
+	unsetEnv := make(map[string]string, len(env))
+	for k, v := range env {
+		unsetEnv[k] = v
+	}
+	resEmpty, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+		Event:          GuardEventSessionStart,
+		Format:         HookFormatAntigravity,
+		ConversationID: "sub-unset-empty",
+		HomeDir:        home,
+		Env:            unsetEnv,
+	})
+	if err != nil {
+		t.Fatalf("BuildCompactReminder(sub-unset-empty): %v", err)
+	}
+	if resEmpty.CompactionLedger == nil || resEmpty.CompactionLedger.Role != CompactionRoleCoordinator {
+		t.Fatalf("expected Coordinator inline anchor on unset-env SessionStart, got %+v", resEmpty.CompactionLedger)
+	}
+	recStillEmpty, _, _, ok := loadCoordinatorLedger(storeDir, branchKey)
+	if !ok || recStillEmpty.ConversationID != "" {
+		t.Fatalf("expected unset-env SessionStart to keep ConversationID empty, got ok=%t conv=%q", ok, recStillEmpty.ConversationID)
+	}
+
+	// PreCompact non-Antigravity SessionID seeds empty ConversationID.
+	if _, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+		Event:     GuardEventPreCompact,
+		Format:    HookFormatClaude,
+		SessionID: "coord-seeded-precompact",
+		HomeDir:   home,
+		Env:       unsetEnv,
+	}); err != nil {
+		t.Fatalf("BuildCompactReminder(PreCompact): %v", err)
+	}
+	recSeeded, _, _, ok := loadCoordinatorLedger(storeDir, branchKey)
+	if !ok || recSeeded.ConversationID != "coord-seeded-precompact" {
+		t.Fatalf("expected PreCompact to seed ConversationID, got ok=%t conv=%q", ok, recSeeded.ConversationID)
+	}
+
+	// Unset-env Antigravity SessionStart must preserve already-populated ConversationID.
+	if _, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+		Event:          GuardEventSessionStart,
+		Format:         HookFormatAntigravity,
+		ConversationID: "sub-unset-populated",
+		HomeDir:        home,
+		Env:            unsetEnv,
+	}); err != nil {
+		t.Fatalf("BuildCompactReminder(sub-unset-populated): %v", err)
+	}
+	recPop, _, _, ok := loadCoordinatorLedger(storeDir, branchKey)
+	if !ok || recPop.ConversationID != "coord-seeded-precompact" {
+		t.Fatalf("expected unset-env SessionStart to preserve populated ConversationID, got ok=%t conv=%q", ok, recPop.ConversationID)
+	}
+
+	// PreInvocation invocationNum=0 refreshes ConversationID.
+	invZero := 0
+	if _, err := CheckCompaction(ctx, repo, nil, CompactionCheckOptions{
+		Format:         HookFormatAntigravity,
+		ConversationID: "coord-preinv",
+		InvocationNum:  &invZero,
+		LastUserInput:  "resume coordinator",
+		HomeDir:        home,
+		Env:            unsetEnv,
+		Now:            func() time.Time { return now.Add(time.Minute) },
+	}); err != nil {
+		t.Fatalf("CheckCompaction(PreInvocation): %v", err)
+	}
+	recPreInv, _, _, ok := loadCoordinatorLedger(storeDir, branchKey)
+	if !ok || recPreInv.ConversationID != "coord-preinv" {
+		t.Fatalf("expected PreInvocation to refresh ConversationID, got ok=%t conv=%q", ok, recPreInv.ConversationID)
+	}
+
+	// Verified invoke_subagent refreshes ConversationID.
+	persistAllowedSubagentLedgers(repo, cfg, GuardInput{
+		ToolName:       "invoke_subagent",
+		ConversationID: "coord-spawn",
+		ToolInput:      map[string]any{"Prompt": "run check"},
+	}, GuardOptions{
+		Event:   GuardEventPreToolUse,
+		Format:  HookFormatAntigravity,
+		Config:  cfg,
+		HomeDir: home,
+		Env:     unsetEnv,
+		Now:     func() time.Time { return now.Add(2 * time.Minute) },
+	}, HookFormatAntigravity, []persistedSubagentUnit{{prompt: "run check", domain: "testing"}}, false)
+	recSpawn, _, _, ok := loadCoordinatorLedger(storeDir, branchKey)
+	if !ok || recSpawn.ConversationID != "coord-spawn" {
+		t.Fatalf("expected verified invoke_subagent to refresh ConversationID, got ok=%t conv=%q", ok, recSpawn.ConversationID)
+	}
+}
+
+func TestPersistAllowedSubagentLedgersUnverifiedCallerKeepsEmptyConversationID(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	branch := "feat/i83-r4-k1-unverified-spawn"
+	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+	runTestGit(t, repo, "checkout", "-b", branch)
+	now := time.Date(2026, 12, 29, 15, 5, 0, 0, time.UTC)
+
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	resolveOpts := config.ResolveOptions{HomeDir: home, Env: env}
+	storeDir, err := resolveCompactionStoreDir(repo, resolveOpts)
+	if err != nil {
+		t.Fatalf("resolveCompactionStoreDir: %v", err)
+	}
+	branchKey := compactionBranchKey(branch, "")
+
+	if _, err := PersistCompactionTask(ctx, repo, PersistTaskOptions{
+		Role:    CompactionRoleCoordinator,
+		Goal:    "UNVERIFIED_SPAWN_EMPTY_CONV",
+		HomeDir: home,
+		Config:  cfg,
+		Env:     env,
+		Now:     func() time.Time { return now },
+	}); err != nil {
+		t.Fatalf("PersistCompactionTask: %v", err)
+	}
+	// Mark sub-cursor as known subagent.
+	if err := saveCompactionCursor(storeDir, CompactionCursor{
+		ConversationID: "sub-cursor",
+		CorrelatedRole: CompactionRoleSubagent,
+		UpdatedAt:      now.UTC().Format(time.RFC3339Nano),
+	}, now); err != nil {
+		t.Fatalf("saveCompactionCursor(sub-cursor): %v", err)
+	}
+
+	leadEnv := make(map[string]string, len(env)+1)
+	for k, v := range env {
+		leadEnv[k] = v
+	}
+	leadEnv["MALDREK_LEAD_CONVERSATION_ID"] = "coord-lead-only"
+
+	cases := []struct {
+		name   string
+		convID string
+		agent  string
+		env    map[string]string
+		prompt string
+	}{
+		{name: "non-empty agentType", convID: "sub-agent-type", agent: "research", env: env, prompt: "PROMPT_AGENT_TYPE_CASE"},
+		{name: "subagent cursor", convID: "sub-cursor", agent: "", env: env, prompt: "PROMPT_SUB_CURSOR_CASE"},
+		{name: "non-lead antigravity", convID: "sub-nonlead-ag", agent: "", env: leadEnv, prompt: "PROMPT_NONLEAD_AG_CASE"},
+	}
+	for i, tc := range cases {
+		persistAllowedSubagentLedgers(repo, cfg, GuardInput{
+			ToolName:       "invoke_subagent",
+			ConversationID: tc.convID,
+			AgentType:      tc.agent,
+		}, GuardOptions{
+			Event:   GuardEventPreToolUse,
+			Format:  HookFormatAntigravity,
+			Config:  cfg,
+			HomeDir: home,
+			Env:     tc.env,
+			Now:     func() time.Time { return now.Add(time.Duration(i+1) * time.Second) },
+		}, HookFormatAntigravity, []persistedSubagentUnit{{prompt: tc.prompt, domain: "backend"}}, false)
+
+		rec, _, _, ok := loadCoordinatorLedger(storeDir, branchKey)
+		if !ok || rec.ConversationID != "" {
+			t.Fatalf("%s: expected empty ConversationID preserved, got ok=%t conv=%q", tc.name, ok, rec.ConversationID)
+		}
+		if len(rec.ObservedLanes) != i+1 {
+			t.Fatalf("%s: expected ObservedLanes len=%d, got %d (%v)", tc.name, i+1, len(rec.ObservedLanes), rec.ObservedLanes)
+		}
+		if _, _, matched := matchSubagentLedgerByPrompt(storeDir, transcriptInitialPrompt{prompt: tc.prompt}); !matched {
+			t.Fatalf("%s: expected subagent ledger persisted for prompt %q", tc.name, tc.prompt)
+		}
+	}
+}
+
+func TestPersistAllowedSubagentMessageSkipsCoordinatorRecipientCursor(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	branch := "feat/i83-r4-k1-recipient-cursor"
+	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+	runTestGit(t, repo, "checkout", "-b", branch)
+	now := time.Date(2026, 12, 29, 15, 10, 0, 0, time.UTC)
+
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	resolveOpts := config.ResolveOptions{HomeDir: home, Env: env}
+	storeDir, err := resolveCompactionStoreDir(repo, resolveOpts)
+	if err != nil {
+		t.Fatalf("resolveCompactionStoreDir: %v", err)
+	}
+	branchKey := compactionBranchKey(branch, "")
+
+	if _, err := PersistCompactionTask(ctx, repo, PersistTaskOptions{
+		Role:    CompactionRoleCoordinator,
+		Goal:    "RECIPIENT_CURSOR_SKIP_TEST",
+		HomeDir: home,
+		Config:  cfg,
+		Env:     env,
+		Now:     func() time.Time { return now },
+	}); err != nil {
+		t.Fatalf("PersistCompactionTask: %v", err)
+	}
+	if err := saveCompactionCursor(storeDir, CompactionCursor{
+		ConversationID: "coord-recipient",
+		CorrelatedRole: CompactionRoleCoordinator,
+		UpdatedAt:      now.UTC().Format(time.RFC3339Nano),
+	}, now); err != nil {
+		t.Fatalf("saveCompactionCursor(coord-recipient): %v", err)
+	}
+
+	// Sender has no subagent cursor and empty coordRec.ConversationID, but recipient cursor is Coordinator.
+	persistAllowedSubagentMessage(repo, cfg, GuardInput{
+		ToolName:       "send_message",
+		ConversationID: "unknown-sender-reply",
+		ToolInput: map[string]any{
+			"Recipient": "coord-recipient",
+			"Message":   "SUBAGENT_REPLY_SHOULD_SKIP",
+		},
+	}, GuardOptions{
+		Event:   GuardEventPreToolUse,
+		Format:  HookFormatAntigravity,
+		Config:  cfg,
+		HomeDir: home,
+		Env:     env,
+		Now:     func() time.Time { return now.Add(time.Second) },
+	}, HookFormatAntigravity, false)
+
+	rec, _, _, ok := loadCoordinatorLedger(storeDir, branchKey)
+	if !ok || len(rec.AdhocMessages) != 0 {
+		t.Fatalf("expected zero AdhocMessages appended when recipient cursor is Coordinator, got ok=%t msgs=%v", ok, rec.AdhocMessages)
+	}
+	fuJSON, _ := subagentFollowupPaths(storeDir, "coord-recipient")
+	if _, statErr := os.Stat(fuJSON); !os.IsNotExist(statErr) {
+		t.Fatalf("expected no followup JSON written for Coordinator recipient %s, statErr=%v", fuJSON, statErr)
+	}
+}
+
+func TestCoordinatorInlineAnchorFullBudgetNoStarvation(t *testing.T) {
+	t.Parallel()
+
+	directives := make([]string, 0, MaxCompactionUserDirectives)
+	for i := 0; i < MaxCompactionUserDirectives; i++ {
+		prefix := fmt.Sprintf("[2026-12-29T15:%02d:00Z] DIR-%02d ", i, i)
+		directives = append(directives, prefix+strings.Repeat("D", MaxCompactionUserDirectiveBytes-len(prefix)))
+	}
+	adhoc := make([]string, 0, MaxCompactionAdhocMessages)
+	for i := 0; i < MaxCompactionAdhocMessages; i++ {
+		prefix := fmt.Sprintf("[2026-12-29T15:%02d:00Z] -> recipient=sub-%02d: ADHOC-%02d ", i, i, i)
+		adhoc = append(adhoc, prefix+strings.Repeat("A", MaxCompactionAdhocMessageBytes-len(prefix)))
+	}
+	lanes := make([]string, 0, MaxCompactionObservedLanes)
+	for i := 0; i < MaxCompactionObservedLanes; i++ {
+		lanes = append(lanes, fmt.Sprintf("[2026-12-29T15:%02d:00Z] domain=lane-%02d model=Gemini Helium (Medium) effort=medium", i, i))
+	}
+
+	rec := CoordinatorLedgerRecord{
+		Goal:           "Full Budget Anti-Starvation",
+		Phase:          "S4",
+		Round:          5,
+		UserDirectives: directives,
+		Milestones:     []string{"MILESTONE_SURVIVES_FULL_BUDGET"},
+		AdhocMessages:  adhoc,
+		ObservedLanes:  lanes,
+	}
+
+	anchor := renderCoordinatorInlineAnchor(rec, "/tmp/compaction/full-budget.md")
+	if len(anchor) > MaxCompactionInlineCoordinatorBytes {
+		t.Fatalf("anchor len=%d exceeds MaxCompactionInlineCoordinatorBytes (%d)", len(anchor), MaxCompactionInlineCoordinatorBytes)
+	}
+	for _, inv := range []string{
+		"Exhaustive Within Scope",
+		"Exact `tier_map` Primary Models",
+		"Full Passes & Distinct Triage",
+		"Hard Ban #1 & #4",
+		"Real-Scenario & Whole-Class Sweep",
+	} {
+		if !strings.Contains(anchor, inv) {
+			t.Fatalf("anchor missing standing invariant %q:\n%s", inv, anchor)
+		}
+	}
+
+	idxDir := strings.Index(anchor, "- **User Directives:**")
+	idxMile := strings.Index(anchor, "- **Milestones:**")
+	idxAdhoc := strings.Index(anchor, "- **Ad-Hoc Subagent Messages:**")
+	idxSpawns := strings.Index(anchor, "- **Recent Observed Worker Spawns:**")
+	if idxDir < 0 || idxMile < 0 || idxAdhoc < 0 || idxSpawns < 0 || !(idxDir < idxMile && idxMile < idxAdhoc && idxAdhoc < idxSpawns) {
+		t.Fatalf("expected Directives < Milestones < Ad-Hoc < Spawns, got dir=%d mile=%d adhoc=%d spawns=%d:\n%s",
+			idxDir, idxMile, idxAdhoc, idxSpawns, anchor)
+	}
+	if !strings.Contains(anchor, "MILESTONE_SURVIVES_FULL_BUDGET") {
+		t.Fatalf("Milestones starved in full-budget anchor:\n%s", anchor)
+	}
+	for i := 0; i < MaxCompactionUserDirectives; i++ {
+		tok := fmt.Sprintf("DIR-%02d ", i)
+		if i < MaxCompactionUserDirectives-maxCoordinatorInlineUserDirectives {
+			if strings.Contains(anchor, tok) {
+				t.Fatalf("expected older directive %q omitted inline:\n%s", tok, anchor)
+			}
+		} else if !strings.Contains(anchor, tok) {
+			t.Fatalf("expected newest directive %q retained inline:\n%s", tok, anchor)
+		}
+	}
+	for i := 0; i < MaxCompactionAdhocMessages; i++ {
+		tok := fmt.Sprintf("ADHOC-%02d ", i)
+		if i < MaxCompactionAdhocMessages-maxCoordinatorInlineAdhocMessages {
+			if strings.Contains(anchor, tok) {
+				t.Fatalf("expected older ad-hoc message %q omitted inline:\n%s", tok, anchor)
+			}
+		} else if !strings.Contains(anchor, tok) {
+			t.Fatalf("expected newest ad-hoc message %q retained inline:\n%s", tok, anchor)
+		}
+	}
+	if !strings.Contains(anchor, fmt.Sprintf("domain=lane-%02d", MaxCompactionObservedLanes-1)) {
+		t.Fatalf("expected newest spawn lane-%02d present inline:\n%s", MaxCompactionObservedLanes-1, anchor)
+	}
+	if !strings.Contains(anchor, "truncated; read ledger path for full details") {
+		t.Fatalf("expected truncation pointer in full-budget anchor:\n%s", anchor)
+	}
+
+	fullMD := formatCoordinatorLedgerMarkdown(rec)
+	for i := 0; i < MaxCompactionUserDirectives; i++ {
+		if !strings.Contains(fullMD, fmt.Sprintf("DIR-%02d ", i)) {
+			t.Fatalf("expected full markdown to retain directive DIR-%02d", i)
+		}
+	}
+	for i := 0; i < MaxCompactionAdhocMessages; i++ {
+		if !strings.Contains(fullMD, fmt.Sprintf("ADHOC-%02d ", i)) {
+			t.Fatalf("expected full markdown to retain ad-hoc message ADHOC-%02d", i)
+		}
+	}
+	for i := 0; i < MaxCompactionObservedLanes; i++ {
+		if !strings.Contains(fullMD, fmt.Sprintf("domain=lane-%02d", i)) {
+			t.Fatalf("expected full markdown to retain spawn lane-%02d", i)
+		}
 	}
 }
