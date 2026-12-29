@@ -1896,9 +1896,15 @@ func evaluatePostToolUse(
 			notes = append(notes, note)
 		}
 
-		// 3. .stewardkit.toml validation + sync drift check
-		if !checkedConfigSync && ((caseInsensitive && strings.EqualFold(relPath, config.ConfigFilename)) || relPath == config.ConfigFilename) {
+		// 3. .maldrek.toml / .stewardkit.toml validation + sync drift check
+		isConfigFile := (caseInsensitive && (strings.EqualFold(relPath, config.ConfigFilename) || strings.EqualFold(relPath, config.LegacyConfigFilename))) ||
+			relPath == config.ConfigFilename || relPath == config.LegacyConfigFilename
+		if !checkedConfigSync && isConfigFile {
 			checkedConfigSync = true
+			matchedCfg := config.ConfigFilename
+			if (caseInsensitive && strings.EqualFold(relPath, config.LegacyConfigFilename)) || relPath == config.LegacyConfigFilename {
+				matchedCfg = config.LegacyConfigFilename
+			}
 			loaded, loadErr := config.Load(ctx, resolvedRoot, config.LoadOptions{
 				HomeDir:  opts.HomeDir,
 				Env:      opts.Env,
@@ -1907,7 +1913,7 @@ func evaluatePostToolUse(
 			if loadErr != nil {
 				notes = append(notes, fmt.Sprintf(
 					"Config validation failed (%s): %s",
-					config.ConfigFilename,
+					matchedCfg,
 					prescreens.RedactSecretsInText(loadErr.Error()),
 				))
 			} else {
@@ -1915,9 +1921,9 @@ func evaluatePostToolUse(
 				if len(drifted) > 0 || len(warnings) > 0 {
 					detail := strings.Join(prescreens.RedactStringSlice(warnings), "; ")
 					if detail == "" {
-						detail = fmt.Sprintf("managed files out of sync: %s — run 'stewardkit sync'", strings.Join(prescreens.RedactStringSlice(drifted), ", "))
+						detail = fmt.Sprintf("managed files out of sync: %s — run 'maldrek sync'", strings.Join(prescreens.RedactStringSlice(drifted), ", "))
 					}
-					notes = append(notes, fmt.Sprintf("Config sync drift after editing %s: %s", config.ConfigFilename, detail))
+					notes = append(notes, fmt.Sprintf("Config sync drift after editing %s: %s", matchedCfg, detail))
 				}
 			}
 		}

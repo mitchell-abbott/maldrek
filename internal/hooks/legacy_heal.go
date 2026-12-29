@@ -14,7 +14,9 @@ import (
 
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/markers"
 	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
@@ -26,9 +28,18 @@ const (
 	legacyClineManagedHookSentinel = "# stewardkit:managed-hook"
 	legacyAntigravityHookName      = "stewardkit-guard"
 	legacyKiroUserHooksRel         = ".kiro/hooks/stewardkit.json"
-	legacyRulesStartMarker         = "<!-- stewardkit:start -->"
-	legacyRulesEndMarker           = "<!-- stewardkit:end -->"
+	legacyHealedSentinelRel        = "legacy-healed.json"
+	maxLegacySentinelBytes         = 64 * 1024
 )
+
+type legacyFileFingerprint struct {
+	Size    int64 `json:"size"`
+	MtimeNs int64 `json:"mtime_ns"`
+}
+
+type legacyHealedSentinel struct {
+	Files map[string]legacyFileFingerprint `json:"files"`
+}
 
 var legacyBundledSkillNames = []string{
 	"steward-init",
@@ -147,19 +158,173 @@ func pathExistsNoFollow(p string) bool {
 	return err == nil
 }
 
-// HasLegacyUserArtifacts performs a fast (<1ms) stat-only check for legacy
+func resolveHermesUserConfigPath(home string, opts LegacyHealOptions, defaultRel string) string {
+	hhOpts := HarnessHookOptions{
+		HomeDir:  opts.HomeDir,
+		Env:      opts.Env,
+		Platform: opts.Platform,
+	}
+	if hermesHome := resolveHermesHomeOverride(hhOpts, home); hermesHome != "" {
+		return filepath.Join(hermesHome, "config.yaml")
+	}
+	if strings.TrimSpace(defaultRel) != "" {
+		return filepath.Join(home, filepath.FromSlash(defaultRel))
+	}
+	return filepath.Join(home, ".hermes", "config.yaml")
+}
+
+type skillBaseDirEntry struct {
+	dir     string
+	harness string
+}
+
+func collectGlobalSkillBaseDirs(resolveOpts config.ResolveOptions) []skillBaseDirEntry {
+	seen := make(map[string]bool)
+	var out []skillBaseDirEntry
+	for _, spec := range harnesses.AllSpecs() {
+		paths, err := harnesses.ResolveSpecPaths(spec, resolveOpts)
+		if err != nil {
+			continue
+		}
+		for _, base := range []string{paths.GlobalDir, paths.GlobalAltDir} {
+			cleaned := strings.TrimSpace(base)
+			if cleaned == "" {
+				continue
+			}
+			cleaned = filepath.Clean(cleaned)
+			if seen[cleaned] {
+				continue
+			}
+			seen[cleaned] = true
+			out = append(out, skillBaseDirEntry{dir: cleaned, harness: spec.ID})
+		}
+	}
+	return out
+}
+
+func resolveLegacySentinelPath(resolveOpts config.ResolveOptions) (stateRoot, sentinelPath string) {
+	root, err := config.ExternalStateRoot(resolveOpts)
+	if err != nil || strings.TrimSpace(root) == "" {
+		return "", ""
+	}
+	return root, filepath.Join(root, legacyHealedSentinelRel)
+}
+
+func loadLegacyHealedSentinel(resolveOpts config.ResolveOptions) map[string]legacyFileFingerprint {
+	_, sentinelPath := resolveLegacySentinelPath(resolveOpts)
+	if sentinelPath == "" {
+		return nil
+	}
+	raw, err := fsutil.ReadRegularUTF8Bounded(sentinelPath, maxLegacySentinelBytes)
+	if err != nil {
+		return nil
+	}
+	var s legacyHealedSentinel
+	if err := json.Unmarshal([]byte(raw), &s); err != nil || len(s.Files) == 0 {
+		return nil
+	}
+	return s.Files
+}
+
+func matchesSentinelFingerprint(path string, sentinel map[string]legacyFileFingerprint) bool {
+	if len(sentinel) == 0 {
+		return false
+	}
+	fp, ok := sentinel[path]
+	if !ok {
+		return false
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || fsutil.IsInfoSymlinkOrJunction(info) {
+		return false
+	}
+	return info.Size() == fp.Size && info.ModTime().UnixNano() == fp.MtimeNs
+}
+
+func collectProbedLegacyFiles(home string, opts LegacyHealOptions) []string {
+	var files []string
+	for _, rel := range legacyGlobalRuleFiles {
+		files = append(files, filepath.Join(home, filepath.FromSlash(rel)))
+	}
+	for _, capEntry := range HarnessHookRegistry() {
+		if capEntry.Status != HarnessHookSupported || capEntry.UserPathRel == "" {
+			continue
+		}
+		p := filepath.Join(home, filepath.FromSlash(capEntry.UserPathRel))
+		if capEntry.ID == "hermes" {
+			p = resolveHermesUserConfigPath(home, opts, capEntry.UserPathRel)
+		}
+		if capEntry.ID == "cline" {
+			for _, ev := range canonicalClineEvents {
+				files = append(files, filepath.Join(p, ev))
+			}
+			continue
+		}
+		files = append(files, p)
+	}
+	return files
+}
+
+func recordLegacyHealedSentinel(resolveOpts config.ResolveOptions, home string, opts LegacyHealOptions, report *LegacyHealReport) {
+	if opts.DryRun || len(report.Warnings) > 0 || home == "" {
+		return
+	}
+	stateRoot, sentinelPath := resolveLegacySentinelPath(resolveOpts)
+	if sentinelPath == "" {
+		return
+	}
+	if !report.Triggered && !pathExistsNoFollow(stateRoot) {
+		return
+	}
+	files := make(map[string]legacyFileFingerprint)
+	for _, p := range collectProbedLegacyFiles(home, opts) {
+		info, err := os.Lstat(p)
+		if err != nil || !info.Mode().IsRegular() || fsutil.IsInfoSymlinkOrJunction(info) {
+			continue
+		}
+		files[p] = legacyFileFingerprint{
+			Size:    info.Size(),
+			MtimeNs: info.ModTime().UnixNano(),
+		}
+	}
+	encoded, err := prescreens.MarshalJSONNoEscape(legacyHealedSentinel{Files: files})
+	if err != nil {
+		return
+	}
+	_ = fsutil.WriteFileAtomic(sentinelPath, encoded, 0o600)
+}
+
+func isLegacyAntigravityPluginArtifact(legacyDir string) bool {
+	info, err := os.Lstat(legacyDir)
+	if err != nil {
+		return false
+	}
+	if fsutil.IsInfoSymlinkOrJunction(info) {
+		if _, statErr := os.Stat(legacyDir); errors.Is(statErr, os.ErrNotExist) {
+			return true
+		}
+		return pluginJSONHasNameFollowingRoot(legacyDir, config.LegacyDirName)
+	}
+	return info.IsDir() && pluginJSONHasName(legacyDir, config.LegacyDirName)
+}
+
+// HasLegacyUserArtifacts performs a fast (<1ms) stat-first check for legacy
 // pre-v3 StewardKit user-level artifacts (config, state dir, Antigravity plugin
-// dir, or user-level hook files).
+// dir, legacy skills, rules, or user-level hook files).
 func HasLegacyUserArtifacts(opts LegacyHealOptions) bool {
 	resolveOpts := config.ResolveOptions{
 		HomeDir:  opts.HomeDir,
 		Env:      opts.Env,
 		Platform: opts.Platform,
 	}
-	if p, err := config.LegacyUserConfigPath(resolveOpts); err == nil && pathExistsNoFollow(p) {
+	legacyCfg, lErr := config.LegacyUserConfigPath(resolveOpts)
+	targetCfg, tErr := config.UserConfigPath(resolveOpts)
+	if lErr == nil && pathExistsNoFollow(legacyCfg) && (tErr != nil || !pathExistsNoFollow(targetCfg)) {
 		return true
 	}
-	if p, err := config.LegacyExternalStateRoot(resolveOpts); err == nil && pathExistsNoFollow(p) {
+	legacyState, lsErr := config.LegacyExternalStateRoot(resolveOpts)
+	targetState, tsErr := config.ExternalStateRoot(resolveOpts)
+	if lsErr == nil && pathExistsNoFollow(legacyState) && (tsErr != nil || !pathExistsNoFollow(targetState)) {
 		return true
 	}
 
@@ -167,31 +332,73 @@ func HasLegacyUserArtifacts(opts LegacyHealOptions) bool {
 	if home == "" {
 		return false
 	}
-	if pathExistsNoFollow(filepath.Join(home, ".gemini", "config", "plugins", config.LegacyDirName)) {
+	if isLegacyAntigravityPluginArtifact(filepath.Join(home, ".gemini", "config", "plugins", config.LegacyDirName)) {
 		return true
 	}
 	if pathExistsNoFollow(filepath.Join(home, filepath.FromSlash(legacyKiroUserHooksRel))) {
 		return true
 	}
+	for _, base := range collectGlobalSkillBaseDirs(resolveOpts) {
+		for _, skillName := range legacyBundledSkillNames {
+			if pathExistsNoFollow(filepath.Join(base.dir, skillName)) {
+				return true
+			}
+		}
+	}
+
+	sentinel := loadLegacyHealedSentinel(resolveOpts)
+
 	for _, rel := range legacyGlobalRuleFiles {
-		if pathExistsNoFollow(filepath.Join(home, filepath.FromSlash(rel))) {
+		rulePath := filepath.Join(home, filepath.FromSlash(rel))
+		info, err := os.Lstat(rulePath)
+		if err != nil || !info.Mode().IsRegular() || fsutil.IsInfoSymlinkOrJunction(info) {
+			continue
+		}
+		if matchesSentinelFingerprint(rulePath, sentinel) {
+			continue
+		}
+		raw, err := fsutil.ReadRegularUTF8Bounded(rulePath, maxLegacySentinelBytes)
+		if err != nil {
+			continue
+		}
+		if markers.HasLegacyMarkers(raw) {
 			return true
 		}
 	}
+
 	for _, capEntry := range HarnessHookRegistry() {
 		if capEntry.Status != HarnessHookSupported || capEntry.UserPathRel == "" {
 			continue
 		}
 		p := filepath.Join(home, filepath.FromSlash(capEntry.UserPathRel))
-		if !pathExistsNoFollow(p) {
+		if capEntry.ID == "hermes" {
+			p = resolveHermesUserConfigPath(home, opts, capEntry.UserPathRel)
+		}
+		if capEntry.ID == "cline" {
+			for _, ev := range canonicalClineEvents {
+				scriptPath := filepath.Join(p, ev)
+				info, err := os.Lstat(scriptPath)
+				if err != nil || !info.Mode().IsRegular() || fsutil.IsInfoSymlinkOrJunction(info) {
+					continue
+				}
+				if matchesSentinelFingerprint(scriptPath, sentinel) {
+					continue
+				}
+				raw, err := fsutil.ReadRegularUTF8Bounded(scriptPath, maxLegacySentinelBytes)
+				if err != nil {
+					continue
+				}
+				if hasExactLine(raw, legacyClineManagedHookSentinel) || strings.Contains(raw, legacyHookCmdPrefix) {
+					return true
+				}
+			}
 			continue
 		}
-		// Avoid scanning large files on fast-path: only check if file exists
-		// for dedicated legacy paths; for shared settings files do a quick check.
-		if capEntry.ID == "cline" {
-			if pathExistsNoFollow(filepath.Join(p, "PreToolUse")) || pathExistsNoFollow(filepath.Join(p, "PostToolUse")) {
-				return true
-			}
+		info, err := os.Lstat(p)
+		if err != nil || !info.Mode().IsRegular() || fsutil.IsInfoSymlinkOrJunction(info) {
+			continue
+		}
+		if matchesSentinelFingerprint(p, sentinel) {
 			continue
 		}
 		raw, err := fsutil.ReadRegularUTF8Bounded(p, MaxHookSettingsBytes)
@@ -267,8 +474,11 @@ func HealLegacyUserInstallation(ctx context.Context, opts LegacyHealOptions) (*L
 
 	// 6. Rewrite untracked .git/hooks/{pre-commit,pre-push,commit-msg} if RepoRoot provided.
 	if strings.TrimSpace(opts.RepoRoot) != "" {
-		healLegacyRepoGitHooks(ctx, opts.RepoRoot, opts.DryRun, report)
+		healLegacyRepoGitHooks(ctx, opts.RepoRoot, opts, report)
 	}
+
+	// 7. Record stat-fingerprint sentinel so subsequent invocations stay <1ms.
+	recordLegacyHealedSentinel(resolveOpts, home, opts, report)
 
 	return report, nil
 }
@@ -327,6 +537,9 @@ afterLegacyKiro:
 			continue
 		}
 		targetPath := filepath.Join(home, filepath.FromSlash(capEntry.UserPathRel))
+		if capEntry.ID == "hermes" {
+			targetPath = resolveHermesUserConfigPath(home, opts, capEntry.UserPathRel)
+		}
 		switch capEntry.ConfigKind {
 		case "json":
 			info, err := os.Lstat(targetPath)
@@ -598,47 +811,23 @@ func pluginJSONHasName(dir, wantName string) bool {
 	return strings.EqualFold(strings.TrimSpace(m.Name), wantName)
 }
 
-func removeDirNoFollow(root string) error {
-	info, err := os.Lstat(root)
+func pluginJSONHasNameFollowingRoot(dir, wantName string) bool {
+	pj := filepath.Join(dir, "plugin.json")
+	info, err := os.Stat(pj)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	raw, err := fsutil.ReadRegularUTF8Bounded(pj, MaxHookSettingsBytes)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return err
+		return false
 	}
-	if fsutil.IsInfoSymlinkOrJunction(info) || !info.IsDir() {
-		return fmt.Errorf("refusing to remove non-directory or symlink path %s", root)
+	var m struct {
+		Name string `json:"name"`
 	}
-	var dirs []string
-	walkErr := filepath.WalkDir(root, func(p string, d os.DirEntry, werr error) error {
-		if werr != nil {
-			return werr
-		}
-		linfo, lerr := os.Lstat(p)
-		if lerr != nil {
-			return lerr
-		}
-		if fsutil.IsInfoSymlinkOrJunction(linfo) {
-			if p == root {
-				return fmt.Errorf("refusing to remove symlink root %s", root)
-			}
-			return os.Remove(p)
-		}
-		if d.IsDir() {
-			dirs = append(dirs, p)
-			return nil
-		}
-		return os.Remove(p)
-	})
-	if walkErr != nil {
-		return walkErr
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		return false
 	}
-	for i := len(dirs) - 1; i >= 0; i-- {
-		if err := os.Remove(dirs[i]); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	}
-	return nil
+	return strings.EqualFold(strings.TrimSpace(m.Name), wantName)
 }
 
 func healLegacyAntigravityPluginDir(home string, dryRun bool, report *LegacyHealReport) {
@@ -650,8 +839,32 @@ func healLegacyAntigravityPluginDir(home string, dryRun bool, report *LegacyHeal
 	if err != nil {
 		return
 	}
-	if fsutil.IsInfoSymlinkOrJunction(info) || !info.IsDir() {
-		report.Warnings = append(report.Warnings, fmt.Sprintf("refusing to migrate non-directory/symlinked legacy plugin path %s", prescreens.RedactSecretsInText(legacyDir)))
+	if fsutil.IsInfoSymlinkOrJunction(info) {
+		_, statErr := os.Stat(legacyDir)
+		isBroken := errors.Is(statErr, os.ErrNotExist)
+		if !isBroken && !pluginJSONHasNameFollowingRoot(legacyDir, config.LegacyDirName) {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("refusing to unlink symlinked legacy plugin path %s pointing to non-stewardkit target", prescreens.RedactSecretsInText(legacyDir)))
+			return
+		}
+		report.Triggered = true
+		if !dryRun {
+			if err := os.Remove(legacyDir); err != nil && !errors.Is(err, os.ErrNotExist) {
+				report.Warnings = append(report.Warnings, fmt.Sprintf("unable to unlink legacy Antigravity plugin symlink %s: %s", prescreens.RedactSecretsInText(legacyDir), prescreens.RedactSecretsInText(err.Error())))
+				return
+			}
+		}
+		report.Actions = append(report.Actions, LegacyHealAction{
+			Category: "antigravity_plugin",
+			Harness:  "antigravity",
+			Source:   legacyDir,
+			Target:   targetDir,
+			Action:   healActionName("unlinked", dryRun),
+			Detail:   "unlinked legacy symlink",
+		})
+		return
+	}
+	if !info.IsDir() {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("refusing to migrate non-directory legacy plugin path %s", prescreens.RedactSecretsInText(legacyDir)))
 		return
 	}
 	if !pluginJSONHasName(legacyDir, config.LegacyDirName) {
@@ -662,7 +875,7 @@ func healLegacyAntigravityPluginDir(home string, dryRun bool, report *LegacyHeal
 	report.Triggered = true
 	if targetExists {
 		if !dryRun {
-			if err := removeDirNoFollow(legacyDir); err != nil {
+			if err := fsutil.RemoveDirNoFollow(legacyDir); err != nil {
 				report.Warnings = append(report.Warnings, fmt.Sprintf("unable to remove legacy Antigravity plugin dir %s: %s", prescreens.RedactSecretsInText(legacyDir), prescreens.RedactSecretsInText(err.Error())))
 				return
 			}
@@ -697,64 +910,48 @@ func healLegacyAntigravityPluginDir(home string, dryRun bool, report *LegacyHeal
 }
 
 func healLegacyBundledSkills(resolveOpts config.ResolveOptions, dryRun bool, report *LegacyHealReport) {
-	seen := make(map[string]bool)
-	for _, spec := range harnesses.AllSpecs() {
-		paths, err := harnesses.ResolveSpecPaths(spec, resolveOpts)
-		if err != nil {
-			continue
-		}
-		dirs := []string{}
-		if strings.TrimSpace(paths.GlobalDir) != "" {
-			dirs = append(dirs, paths.GlobalDir)
-		}
-		if strings.TrimSpace(paths.GlobalAltDir) != "" {
-			dirs = append(dirs, paths.GlobalAltDir)
-		}
-		for _, base := range dirs {
-			for _, skillName := range legacyBundledSkillNames {
-				skillDir := filepath.Clean(filepath.Join(base, skillName))
-				if seen[skillDir] {
-					continue
-				}
-				seen[skillDir] = true
-				info, lerr := os.Lstat(skillDir)
-				if lerr != nil || !info.IsDir() || fsutil.IsInfoSymlinkOrJunction(info) {
-					continue
-				}
+	for _, base := range collectGlobalSkillBaseDirs(resolveOpts) {
+		for _, skillName := range legacyBundledSkillNames {
+			skillDir := filepath.Join(base.dir, skillName)
+			info, lerr := os.Lstat(skillDir)
+			if lerr != nil {
+				continue
+			}
+			if fsutil.IsInfoSymlinkOrJunction(info) {
 				report.Triggered = true
 				if !dryRun {
-					if err := removeDirNoFollow(skillDir); err != nil {
-						report.Warnings = append(report.Warnings, fmt.Sprintf("unable to remove legacy skill dir %s: %s", prescreens.RedactSecretsInText(skillDir), prescreens.RedactSecretsInText(err.Error())))
+					if err := os.Remove(skillDir); err != nil && !errors.Is(err, os.ErrNotExist) {
+						report.Warnings = append(report.Warnings, fmt.Sprintf("unable to unlink legacy skill symlink %s: %s", prescreens.RedactSecretsInText(skillDir), prescreens.RedactSecretsInText(err.Error())))
 						continue
 					}
 				}
 				report.Actions = append(report.Actions, LegacyHealAction{
 					Category: "legacy_skill",
-					Harness:  spec.ID,
+					Harness:  base.harness,
 					Source:   skillDir,
 					Action:   healActionName("removed", dryRun),
+					Detail:   "unlinked legacy symlink",
 				})
+				continue
 			}
+			if !info.IsDir() {
+				continue
+			}
+			report.Triggered = true
+			if !dryRun {
+				if err := fsutil.RemoveDirNoFollow(skillDir); err != nil {
+					report.Warnings = append(report.Warnings, fmt.Sprintf("unable to remove legacy skill dir %s: %s", prescreens.RedactSecretsInText(skillDir), prescreens.RedactSecretsInText(err.Error())))
+					continue
+				}
+			}
+			report.Actions = append(report.Actions, LegacyHealAction{
+				Category: "legacy_skill",
+				Harness:  base.harness,
+				Source:   skillDir,
+				Action:   healActionName("removed", dryRun),
+			})
 		}
 	}
-}
-
-func stripLegacyMarkerBlock(raw string) (string, bool) {
-	startIdx := strings.Index(raw, legacyRulesStartMarker)
-	if startIdx < 0 {
-		return raw, false
-	}
-	endIdx := strings.Index(raw[startIdx:], legacyRulesEndMarker)
-	if endIdx < 0 {
-		return raw, false
-	}
-	afterEnd := startIdx + endIdx + len(legacyRulesEndMarker)
-	for afterEnd < len(raw) && (raw[afterEnd] == '\r' || raw[afterEnd] == '\n') {
-		afterEnd++
-	}
-	before := raw[:startIdx]
-	after := raw[afterEnd:]
-	return strings.TrimSpace(before + after), true
 }
 
 func healLegacyGlobalRules(home string, dryRun bool, report *LegacyHealReport) {
@@ -769,12 +966,16 @@ func healLegacyGlobalRules(home string, dryRun bool, report *LegacyHealReport) {
 			report.Warnings = append(report.Warnings, fmt.Sprintf("unable to read legacy global rule %s: %s", prescreens.RedactSecretsInText(rulePath), prescreens.RedactSecretsInText(rerr.Error())))
 			continue
 		}
-		cleaned, found := stripLegacyMarkerBlock(raw)
-		if !found {
+		cleaned, removed, merr := markers.RemoveLegacyManagedBlock(raw, rulePath)
+		if merr != nil {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("malformed legacy markers in global rule %s: %s", prescreens.RedactSecretsInText(rulePath), prescreens.RedactSecretsInText(merr.Error())))
+			continue
+		}
+		if !removed {
 			continue
 		}
 		report.Triggered = true
-		if cleaned == "" {
+		if strings.TrimSpace(cleaned) == "" {
 			if !dryRun {
 				if err := os.Remove(rulePath); err != nil && !errors.Is(err, os.ErrNotExist) {
 					report.Warnings = append(report.Warnings, fmt.Sprintf("unable to remove legacy global rule %s: %s", prescreens.RedactSecretsInText(rulePath), prescreens.RedactSecretsInText(err.Error())))
@@ -787,9 +988,8 @@ func healLegacyGlobalRules(home string, dryRun bool, report *LegacyHealReport) {
 				Action:   healActionName("removed", dryRun),
 			})
 		} else {
-			out := cleaned + "\n"
 			if !dryRun {
-				if err := fsutil.WriteFileAtomic(rulePath, []byte(out), info.Mode().Perm()); err != nil {
+				if err := fsutil.WriteFileAtomic(rulePath, []byte(cleaned), info.Mode().Perm()); err != nil {
 					report.Warnings = append(report.Warnings, fmt.Sprintf("unable to update legacy global rule %s: %s", prescreens.RedactSecretsInText(rulePath), prescreens.RedactSecretsInText(err.Error())))
 					continue
 				}
@@ -802,6 +1002,43 @@ func healLegacyGlobalRules(home string, dryRun bool, report *LegacyHealReport) {
 			})
 		}
 	}
+}
+
+func resolveGitHooksDirPureFS(repoRoot string) string {
+	dirs := gitutil.ResolveGitControlDirsPureFS(repoRoot)
+	if dirs.GitCommonDir != "" {
+		return filepath.Join(dirs.GitCommonDir, "hooks")
+	}
+	if dirs.GitDir != "" {
+		return filepath.Join(dirs.GitDir, "hooks")
+	}
+	return ""
+}
+
+// HasLegacyGitHooks performs a pure-FS (zero subprocess) check for legacy
+// StewardKit-managed hooks (.git/hooks/{pre-commit,pre-push,commit-msg}) in
+// repoRoot, supporting standard repos, linked worktrees, and submodules via
+// gitutil.ResolveGitControlDirsPureFS.
+func HasLegacyGitHooks(repoRoot string) bool {
+	if strings.TrimSpace(repoRoot) == "" {
+		return false
+	}
+	hooksDir := resolveGitHooksDirPureFS(repoRoot)
+	if hooksDir == "" {
+		return false
+	}
+	for _, hookName := range ManagedGitHooks {
+		fullPath := filepath.Join(hooksDir, hookName)
+		info, statErr := os.Lstat(fullPath)
+		if statErr != nil || !info.Mode().IsRegular() || fsutil.IsInfoSymlinkOrJunction(info) {
+			continue
+		}
+		raw, readErr := fsutil.ReadRegularUTF8Bounded(fullPath, maxHookFileBytes)
+		if readErr == nil && strings.Contains(raw, LegacyManagedHookMarker) {
+			return true
+		}
+	}
+	return false
 }
 
 // HealLegacyGitHooks rewrites only untracked legacy .git/hooks/{pre-commit,pre-push,commit-msg}
@@ -818,14 +1055,26 @@ func HealLegacyGitHooks(ctx context.Context, repoRoot string, dryRun bool) ([]Le
 	if strings.TrimSpace(repoRoot) == "" {
 		return report.Actions, report.Warnings
 	}
-	healLegacyRepoGitHooks(ctx, repoRoot, dryRun, report)
+	healLegacyRepoGitHooks(ctx, repoRoot, LegacyHealOptions{RepoRoot: repoRoot, DryRun: dryRun}, report)
 	return report.Actions, report.Warnings
 }
 
-func healLegacyRepoGitHooks(ctx context.Context, repoRoot string, dryRun bool, report *LegacyHealReport) {
-	_, hooksDir, err := resolveGitHooksDir(ctx, repoRoot)
-	if err != nil {
+func healLegacyRepoGitHooks(ctx context.Context, repoRoot string, opts LegacyHealOptions, report *LegacyHealReport) {
+	if cfg, err := config.Load(ctx, repoRoot, config.LoadOptions{
+		SkipGitContext: true,
+		HomeDir:        opts.HomeDir,
+		Env:            opts.Env,
+		Platform:       opts.Platform,
+	}); err == nil && cfg != nil && cfg.Mode == config.ModeExcluded {
 		return
+	}
+	hooksDir := resolveGitHooksDirPureFS(repoRoot)
+	if hooksDir == "" {
+		_, resolved, err := resolveGitHooksDir(ctx, repoRoot)
+		if err != nil {
+			return
+		}
+		hooksDir = resolved
 	}
 	for _, hookName := range ManagedGitHooks {
 		fullPath := filepath.Join(hooksDir, hookName)
@@ -838,7 +1087,7 @@ func healLegacyRepoGitHooks(ctx context.Context, repoRoot string, dryRun bool, r
 			continue
 		}
 		report.Triggered = true
-		if !dryRun {
+		if !opts.DryRun {
 			script := renderManagedHookScript(hookName)
 			if werr := fsutil.WriteFileAtomic(fullPath, []byte(script), info.Mode().Perm()); werr != nil {
 				report.Warnings = append(report.Warnings, fmt.Sprintf("unable to rewrite legacy git hook %s: %s", prescreens.RedactSecretsInText(fullPath), prescreens.RedactSecretsInText(werr.Error())))
@@ -849,7 +1098,7 @@ func healLegacyRepoGitHooks(ctx context.Context, repoRoot string, dryRun bool, r
 			Category: "git_hook",
 			Source:   fullPath,
 			Target:   fullPath,
-			Action:   healActionName("rewritten", dryRun),
+			Action:   healActionName("rewritten", opts.DryRun),
 		})
 	}
 }

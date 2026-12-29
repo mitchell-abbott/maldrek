@@ -44,7 +44,7 @@ type LegacyMigrationReport struct {
 	StateDirMigrated   bool     `json:"state_dir_migrated"`
 	StateDirSource     string   `json:"state_dir_source,omitempty"`
 	StateDirTarget     string   `json:"state_dir_target,omitempty"`
-	Warnings           []string `json:"warnings,omitempty"`
+	Warnings           []string `json:"warnings"`
 }
 
 // MarshalJSON serializes LegacyMigrationReport with SetEscapeHTML(false), a
@@ -411,14 +411,27 @@ func migrateLegacyStateDir(opts ResolveOptions, dryRun bool, report *LegacyMigra
 			if !errors.Is(err, syscall.EXDEV) {
 				return wrapConfigError(err, "unable to migrate external state %s -> %s: %v", legacyRoot, targetRoot, err)
 			}
-			skipped, copyErr := copyDirBounded(legacyRoot, targetRoot, maxLegacyStateCopyBytes, maxLegacyStateCopyFiles)
+			targetParent := filepath.Dir(targetRoot)
+			if mkErr := os.MkdirAll(targetParent, 0o700); mkErr != nil {
+				return wrapConfigError(mkErr, "unable to create external state parent %s: %v", targetParent, mkErr)
+			}
+			stageDir, stageErr := os.MkdirTemp(targetParent, ".maldrek-state-stage-*")
+			if stageErr != nil {
+				return wrapConfigError(stageErr, "unable to create external state staging directory in %s: %v", targetParent, stageErr)
+			}
+			skipped, copyErr := copyDirBounded(legacyRoot, stageDir, maxLegacyStateCopyBytes, maxLegacyStateCopyFiles)
 			if copyErr != nil {
+				_ = fsutil.RemoveDirNoFollow(stageDir)
 				return copyErr
+			}
+			if renErr := os.Rename(stageDir, targetRoot); renErr != nil {
+				_ = fsutil.RemoveDirNoFollow(stageDir)
+				return wrapConfigError(renErr, "unable to finalize migrated external state %s -> %s: %v", stageDir, targetRoot, renErr)
 			}
 			if skipped > 0 {
 				report.Warnings = append(report.Warnings, fmt.Sprintf("skipped %d symlink(s) while copying legacy state directory %s", skipped, legacyRoot))
 			}
-			if remErr := removeDirNoFollow(legacyRoot); remErr != nil {
+			if remErr := fsutil.RemoveDirNoFollow(legacyRoot); remErr != nil {
 				report.Warnings = append(report.Warnings, fmt.Sprintf("copied legacy state to %s but failed to remove %s: %v", targetRoot, legacyRoot, remErr))
 			}
 		}
@@ -468,50 +481,10 @@ func copyDirBounded(srcDir, dstDir string, maxBytes int64, maxFiles int) (skippe
 		return copyRegularFile(path, target, info.Mode().Perm())
 	})
 	if err != nil {
-		_ = removeDirNoFollow(dstDir)
+		_ = fsutil.RemoveDirNoFollow(dstDir)
 		return skippedSymlinks, err
 	}
 	return skippedSymlinks, nil
-}
-
-func removeDirNoFollow(root string) error {
-	info, err := os.Lstat(root)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return err
-	}
-	isLink, err := fsutil.IsSymlinkOrJunction(root)
-	if err != nil {
-		return err
-	}
-	if isLink {
-		return fmt.Errorf("%w: %s", fsutil.ErrSymlinkOrJunction, root)
-	}
-	if !info.IsDir() {
-		return os.Remove(root)
-	}
-	var entries []string
-	if err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		entries = append(entries, path)
-		if d.Type()&os.ModeSymlink != 0 && d.IsDir() {
-			return filepath.SkipDir
-		}
-		return nil
-	}); err != nil {
-		return err
-	}
-	var firstErr error
-	for i := len(entries) - 1; i >= 0; i-- {
-		if err := os.Remove(entries[i]); err != nil && !errors.Is(err, os.ErrNotExist) && firstErr == nil {
-			firstErr = err
-		}
-	}
-	return firstErr
 }
 
 func copyRegularFile(src, dst string, perm os.FileMode) error {

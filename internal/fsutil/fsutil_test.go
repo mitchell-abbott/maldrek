@@ -335,3 +335,83 @@ func TestSplitCommandLineAndProcessGroup(t *testing.T) {
 		t.Fatalf("AttachProcessTree(nil) err = %v, want nil", err)
 	}
 }
+
+func TestRemoveDirNoFollow(t *testing.T) {
+	t.Run("missing_returns_nil", func(t *testing.T) {
+		if err := RemoveDirNoFollow(filepath.Join(t.TempDir(), "does-not-exist")); err != nil {
+			t.Fatalf("RemoveDirNoFollow(missing) = %v, want nil", err)
+		}
+	})
+
+	t.Run("invalid_paths_rejected", func(t *testing.T) {
+		if err := RemoveDirNoFollow(""); !errors.Is(err, ErrInvalidPath) {
+			t.Fatalf("empty path err = %v, want ErrInvalidPath", err)
+		}
+		if err := RemoveDirNoFollow("bad\x00path"); !errors.Is(err, ErrInvalidPath) {
+			t.Fatalf("NUL path err = %v, want ErrInvalidPath", err)
+		}
+		rootPath := "/"
+		if runtime.GOOS == "windows" {
+			rootPath = `C:\`
+		}
+		if err := RemoveDirNoFollow(rootPath); !errors.Is(err, ErrInvalidPath) {
+			t.Fatalf("fs root err = %v, want ErrInvalidPath", err)
+		}
+		regFile := filepath.Join(t.TempDir(), "file.txt")
+		if err := os.WriteFile(regFile, []byte("hello"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := RemoveDirNoFollow(regFile); !errors.Is(err, ErrInvalidPath) {
+			t.Fatalf("non-dir err = %v, want ErrInvalidPath", err)
+		}
+	})
+
+	t.Run("nested_dirs_and_symlinks", func(t *testing.T) {
+		base := t.TempDir()
+		outside := filepath.Join(base, "outside")
+		if err := os.MkdirAll(outside, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		outsideFile := filepath.Join(outside, "keep.txt")
+		if err := os.WriteFile(outsideFile, []byte("keep"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		target := filepath.Join(base, "target")
+		if err := os.MkdirAll(filepath.Join(target, "a", "b"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(target, "a", "b", "c.txt"), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		symDir := filepath.Join(target, "symdir")
+		brokenSym := filepath.Join(target, "broken")
+		symRoot := filepath.Join(base, "symroot")
+		if err := os.Symlink(outside, symDir); err != nil {
+			if runtime.GOOS == "windows" {
+				t.Skipf("symlinks require elevated privileges on Windows: %v", err)
+			}
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(base, "nonexistent"), brokenSym); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, symRoot); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := RemoveDirNoFollow(symRoot); !errors.Is(err, ErrSymlinkOrJunction) {
+			t.Fatalf("symlink root err = %v, want ErrSymlinkOrJunction", err)
+		}
+		if err := RemoveDirNoFollow(target); err != nil {
+			t.Fatalf("RemoveDirNoFollow(target) = %v, want nil", err)
+		}
+		if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected target removed, lstat err = %v", err)
+		}
+		if data, err := os.ReadFile(outsideFile); err != nil || string(data) != "keep" {
+			t.Fatalf("outside target modified: data=%q err=%v", string(data), err)
+		}
+	})
+}

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/perfspecs"
 	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
@@ -5512,4 +5513,51 @@ func TestGuardCanonicalLanguageRegistryParity(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestLegacyConfigAntiTamperAndDiagnostics(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("maldrek init denied on .stewardkit.toml", func(t *testing.T) {
+		repo := t.TempDir()
+		home := t.TempDir()
+		env := map[string]string{
+			"XDG_CONFIG_HOME": filepath.Join(home, ".config"),
+			"XDG_STATE_HOME":  filepath.Join(home, ".local", "state"),
+		}
+		writeTestFile(t, filepath.Join(repo, config.LegacyConfigFilename), "[stewardkit]\nprofile = \"strict\"\n", 0o644)
+		payload := []byte(`{"tool_name":"Bash","tool_input":{"command":"maldrek init --profile light"}}`)
+		dec, err := EvaluateGuard(ctx, repo, payload, GuardOptions{HomeDir: home, Env: env, Platform: "linux"})
+		if err != nil {
+			t.Fatalf("EvaluateGuard error: %v", err)
+		}
+		if dec.Decision != GuardDecisionDeny || !strings.Contains(dec.Reason, config.LegacyConfigFilename) {
+			t.Fatalf("expected deny naming %s, got %+v", config.LegacyConfigFilename, dec)
+		}
+	})
+
+	t.Run("checkPreCommitRepoSync includes .stewardkit.toml", func(t *testing.T) {
+		repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+		cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+		if err != nil {
+			t.Fatalf("config.Load: %v", err)
+		}
+		// Corrupt AGENTS.md to ensure drift is detected when .stewardkit.toml is staged.
+		writeTestFile(t, filepath.Join(repo, "AGENTS.md"), "drifted\n", 0o644)
+		res := checkPreCommitRepoSync(ctx, repo, []string{config.LegacyConfigFilename}, nil, "", "", false, "linux", cfg)
+		if res.Status == checks.StatusPass {
+			t.Fatalf("expected repo_sync to flag drift when %s is staged, got %+v", config.LegacyConfigFilename, res)
+		}
+	})
+
+	t.Run("validateHarnessCapability uses Maldrek branding", func(t *testing.T) {
+		_, err := validateHarnessCapability("opencode")
+		if err == nil {
+			t.Fatal("expected error for unsupported harness opencode")
+		}
+		if strings.Contains(err.Error(), "StewardKit") || !strings.Contains(err.Error(), "Maldrek lifecycle hooks") {
+			t.Fatalf("unexpected diagnostic: %v", err)
+		}
+	})
 }

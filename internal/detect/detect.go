@@ -353,7 +353,7 @@ func inspectRuleFiles(root string) []ExistingRuleFile {
 		}
 		hasMarkers := false
 		if text, readErr := fsutil.ReadRegularUTF8Bounded(p, MaxDetectReadBytes); readErr == nil {
-			hasMarkers = markers.HasMarkers(text)
+			hasMarkers = markers.HasMarkers(text) || markers.HasLegacyMarkers(text)
 		}
 		found = append(found, ExistingRuleFile{
 			Path:              rel,
@@ -787,7 +787,8 @@ func DetectRepoOnboarding(ctx context.Context, repoRoot string, opts Options) (*
 	// 2. Existing config & harness rule files (read-only)
 	hasMaldrekConfig := pathExists(filepath.Join(root, config.ConfigFilename)) ||
 		pathExists(filepath.Join(root, config.LegacyConfigFilename))
-	hasLocalConfig := pathExists(filepath.Join(root, config.LocalConfigFilename))
+	hasLocalConfig := pathExists(filepath.Join(root, config.LocalConfigFilename)) ||
+		pathExists(filepath.Join(root, config.LegacyLocalConfigFilename))
 	existingRuleFiles := inspectRuleFiles(root)
 
 	// 3. Existing docs & .gitignore

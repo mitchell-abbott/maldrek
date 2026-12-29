@@ -11,7 +11,7 @@ DRY_RUN=0
 
 TMP_DIR=""
 STAGE_BIN=""
-LEGACY_STAGE_BIN=""
+LEGACY_STAGE_DIR=""
 
 usage() {
   cat <<'EOF'
@@ -38,10 +38,10 @@ die() {
 }
 
 cleanup() {
-  if [ -n "${LEGACY_STAGE_BIN:-}" ] && [ -e "$LEGACY_STAGE_BIN" ]; then
-    rm -f "$LEGACY_STAGE_BIN" || true
+  if [ -n "${LEGACY_STAGE_DIR:-}" ] && [ -d "$LEGACY_STAGE_DIR" ]; then
+    rm -rf "$LEGACY_STAGE_DIR" || true
   fi
-  LEGACY_STAGE_BIN=""
+  LEGACY_STAGE_DIR=""
   if [ -n "${STAGE_BIN:-}" ] && [ -e "$STAGE_BIN" ]; then
     rm -f "$STAGE_BIN" || true
   fi
@@ -74,6 +74,15 @@ validate_repo() {
     .|..) return 1 ;;
   esac
   return 0
+}
+
+validate_install_dir() {
+  _dir="$1"
+  [ -n "$_dir" ] || die "install directory must not be empty"
+  _stripped="$(printf '%sX' "$_dir" | LC_ALL=C tr -d '[:cntrl:]')"
+  if [ "$_stripped" != "${_dir}X" ]; then
+    die "install directory must not contain control characters or newlines"
+  fi
 }
 
 validate_semver() {
@@ -282,6 +291,7 @@ main() {
     [ -n "${HOME:-}" ] || die "HOME is unset; pass --install-dir <dir>"
     INSTALL_DIR="${HOME}/.local/bin"
   fi
+  validate_install_dir "$INSTALL_DIR"
 
   detect_platform
   detect_downloader
@@ -342,6 +352,8 @@ main() {
 
   mkdir -p "$INSTALL_DIR"
   [ -d "$INSTALL_DIR" ] || die "install directory is not a directory: ${INSTALL_DIR}"
+  INSTALL_DIR="$(cd "$INSTALL_DIR" && pwd -P)"
+  validate_install_dir "$INSTALL_DIR"
 
   DEST_BIN="${INSTALL_DIR}/maldrek"
   if [ -d "$DEST_BIN" ]; then
@@ -375,12 +387,12 @@ main() {
     if [ "$_skip_legacy" -eq 0 ] && [ -f "$LEGACY_BIN" ] && [ -x "$LEGACY_BIN" ]; then
       LEGACY_DIR="$(dirname "$LEGACY_BIN")"
       if [ -w "$LEGACY_DIR" ]; then
-        LEGACY_STAGE_BIN="$(mktemp "${LEGACY_DIR}/.stewardkit-shim.tmp.XXXXXX")"
-        printf '#!/bin/sh\nexec "%s" "$@"\n' "$DEST_BIN" > "$LEGACY_STAGE_BIN"
-        chmod 0755 "$LEGACY_STAGE_BIN"
-        mv -f "$LEGACY_STAGE_BIN" "$LEGACY_BIN"
-        LEGACY_STAGE_BIN=""
-        printf 'Replaced legacy stewardkit binary at %s with forwarding wrapper to %s\n' "$LEGACY_BIN" "$DEST_BIN"
+        LEGACY_STAGE_DIR="$(mktemp -d "${LEGACY_DIR}/.stewardkit-shim.tmp.XXXXXX")"
+        ln -s "$DEST_BIN" "${LEGACY_STAGE_DIR}/stewardkit"
+        mv -f "${LEGACY_STAGE_DIR}/stewardkit" "$LEGACY_BIN"
+        rmdir "$LEGACY_STAGE_DIR"
+        LEGACY_STAGE_DIR=""
+        printf 'Replaced legacy stewardkit binary at %s with symlink to %s\n' "$LEGACY_BIN" "$DEST_BIN"
       else
         printf 'Note: legacy stewardkit binary at %s is in an unwritable directory (%s); update or uninstall it manually (e.g. brew upgrade).\n' "$LEGACY_BIN" "$LEGACY_DIR"
       fi

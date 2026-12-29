@@ -67,45 +67,52 @@ var legacyRenamedArtifacts = []struct {
 // generated_at frontmatter timestamps byte-for-byte. All paths are checked with
 // fsutil.EnsureContained, reject symlinks, and write atomically.
 func MigrateLegacyRepo(ctx context.Context, repoRoot string, check, dryRun bool) ([]LegacyRepoMigrationAction, *config.Config, error) {
+	actions, cfg, _, err := migrateLegacyRepoInternal(ctx, repoRoot, check, dryRun, nil)
+	return actions, cfg, err
+}
+
+func migrateLegacyRepoInternal(ctx context.Context, repoRoot string, check, dryRun bool, existingCfg *config.Config) ([]LegacyRepoMigrationAction, *config.Config, string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	root, err := resolveRepoRoot(repoRoot)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	exists, err := dirExists(root)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	if !exists {
-		return nil, nil, nil
+		return nil, nil, "", nil
 	}
 
 	var actions []LegacyRepoMigrationAction
 	var migratedCfg *config.Config
+	var migratedTOML string
 
 	// 1. .stewardkit.toml -> .maldrek.toml
-	cfgAction, cfg, err := migrateLegacyProjectConfig(root, check, dryRun)
+	cfgAction, cfg, rewrittenTOML, err := migrateLegacyProjectConfig(root, check, dryRun)
 	if err != nil {
-		return actions, nil, err
+		return actions, nil, "", err
 	}
 	if cfgAction != nil {
 		actions = append(actions, *cfgAction)
 		migratedCfg = cfg
+		migratedTOML = rewrittenTOML
 	}
 
 	// 2. .stewardkit/specialists/<domain>/SKILL.md -> .maldrek/specialists/<domain>/SKILL.md
 	specActions, err := migrateLegacyRepoSpecialists(root, check, dryRun)
 	if err != nil {
-		return actions, migratedCfg, err
+		return actions, migratedCfg, migratedTOML, err
 	}
 	actions = append(actions, specActions...)
 
 	// 3. .gitignore: append .maldrek.local.toml if .stewardkit.local.toml is present without it.
 	giAction, err := migrateLegacyGitignore(root, check, dryRun)
 	if err != nil {
-		return actions, migratedCfg, err
+		return actions, migratedCfg, migratedTOML, err
 	}
 	if giAction != nil {
 		actions = append(actions, *giAction)
@@ -114,17 +121,26 @@ func MigrateLegacyRepo(ctx context.Context, repoRoot string, check, dryRun bool)
 	// 4. Legacy renamed instructions/rules/hooks artifacts + rule marker swaps.
 	artActions, err := migrateLegacyArtifacts(root, check, dryRun)
 	if err != nil {
-		return actions, migratedCfg, err
+		return actions, migratedCfg, migratedTOML, err
 	}
 	actions = append(actions, artActions...)
 
-	markerActions, err := migrateLegacyRuleMarkers(root, check, dryRun)
+	cfgForMarkers := existingCfg
+	if migratedCfg != nil {
+		cfgForMarkers = migratedCfg
+	} else if cfgForMarkers == nil {
+		if loaded, lerr := config.Load(ctx, root, config.LoadOptions{DisableLocal: true, DisableUser: true}); lerr == nil {
+			cfgForMarkers = loaded
+		}
+	}
+
+	markerActions, err := migrateLegacyRuleMarkers(root, check, dryRun, cfgForMarkers)
 	if err != nil {
-		return actions, migratedCfg, err
+		return actions, migratedCfg, migratedTOML, err
 	}
 	actions = append(actions, markerActions...)
 
-	return actions, migratedCfg, nil
+	return actions, migratedCfg, migratedTOML, nil
 }
 
 func plannedAction(check, dryRun bool, mutAction string) string {
@@ -162,46 +178,46 @@ func checkRegularNoSymlink(root, relPath string) (absPath string, exists bool, e
 	return absPath, true, nil
 }
 
-func migrateLegacyProjectConfig(root string, check, dryRun bool) (*LegacyRepoMigrationAction, *config.Config, error) {
+func migrateLegacyProjectConfig(root string, check, dryRun bool) (*LegacyRepoMigrationAction, *config.Config, string, error) {
 	_, targetExists, err := checkRegularNoSymlink(root, config.ConfigFilename)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	if targetExists {
-		return nil, nil, nil
+		return nil, nil, "", nil
 	}
 
 	legacyAbs, legacyExists, err := checkRegularNoSymlink(root, config.LegacyConfigFilename)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	if !legacyExists {
-		return nil, nil, nil
+		return nil, nil, "", nil
 	}
 
 	raw, err := fsutil.ReadRegularUTF8InRoot(root, config.LegacyConfigFilename, config.MaxConfigBytes)
 	if err != nil {
-		return nil, nil, &config.ConfigError{Msg: err.Error(), Err: err}
+		return nil, nil, "", &config.ConfigError{Msg: err.Error(), Err: err}
 	}
 	rewritten, _, err := config.RewriteLegacyTOMLHeaders(raw, true)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	targetAbs, err := fsutil.EnsureContained(root, config.ConfigFilename)
 	if err != nil {
-		return nil, nil, &config.ConfigError{Msg: err.Error(), Err: err}
+		return nil, nil, "", &config.ConfigError{Msg: err.Error(), Err: err}
 	}
 	parsedCfg, err := config.ParseProjectConfigTOML(rewritten, targetAbs)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 
 	if !check && !dryRun {
 		if err := fsutil.WriteFileAtomicInRoot(root, config.ConfigFilename, []byte(rewritten), 0); err != nil {
-			return nil, nil, &config.ConfigError{Msg: err.Error(), Err: err}
+			return nil, nil, "", &config.ConfigError{Msg: err.Error(), Err: err}
 		}
 		if err := os.Remove(legacyAbs); err != nil {
-			return nil, nil, &config.ConfigError{Msg: err.Error(), Err: err}
+			return nil, nil, "", &config.ConfigError{Msg: err.Error(), Err: err}
 		}
 	}
 
@@ -210,7 +226,7 @@ func migrateLegacyProjectConfig(root string, check, dryRun bool) (*LegacyRepoMig
 		Target: config.ConfigFilename,
 		Action: plannedAction(check, dryRun, "migrated"),
 		Detail: "migrated legacy .stewardkit.toml to .maldrek.toml",
-	}, parsedCfg, nil
+	}, parsedCfg, rewritten, nil
 }
 
 func migrateLegacyRepoSpecialists(root string, check, dryRun bool) ([]LegacyRepoMigrationAction, error) {
@@ -463,7 +479,7 @@ func migrateLegacyArtifacts(root string, check, dryRun bool) ([]LegacyRepoMigrat
 		if spec.rewriteHooks {
 			out = strings.ReplaceAll(out, "stewardkit hooks ", "maldrek hooks ")
 		} else {
-			out = swapLegacyMarkers(out)
+			out, _ = markers.SwapLegacyMarkers(out)
 		}
 
 		if !check && !dryRun {
@@ -485,10 +501,16 @@ func migrateLegacyArtifacts(root string, check, dryRun bool) ([]LegacyRepoMigrat
 	return actions, nil
 }
 
-func migrateLegacyRuleMarkers(root string, check, dryRun bool) ([]LegacyRepoMigrationAction, error) {
+func migrateLegacyRuleMarkers(root string, check, dryRun bool, cfg *config.Config) ([]LegacyRepoMigrationAction, error) {
 	var actions []LegacyRepoMigrationAction
 	seen := make(map[string]bool)
-	for _, rel := range harnesses.AllRepoRuleCandidates() {
+	candidates := slices.Clone(harnesses.AllRepoRuleCandidates())
+	if cfg != nil {
+		for _, target := range harnesses.RepoManagedTargets(cfg) {
+			candidates = append(candidates, target.RelPath)
+		}
+	}
+	for _, rel := range candidates {
 		if seen[rel] {
 			continue
 		}
@@ -504,14 +526,11 @@ func migrateLegacyRuleMarkers(root string, check, dryRun bool) ([]LegacyRepoMigr
 		if err != nil {
 			return actions, &config.ConfigError{Msg: err.Error(), Err: err}
 		}
-		if strings.Contains(raw, markers.StartMarker) {
+		if markers.HasMarkers(raw) || !markers.HasLegacyMarkers(raw) {
 			continue
 		}
-		if !strings.Contains(raw, markers.LegacyStartMarker) && !strings.Contains(raw, markers.LegacyEndMarker) {
-			continue
-		}
-		updated := swapLegacyMarkers(raw)
-		if updated == raw {
+		updated, changed := markers.SwapLegacyMarkers(raw)
+		if !changed || updated == raw {
 			continue
 		}
 		if !check && !dryRun {
@@ -527,10 +546,4 @@ func migrateLegacyRuleMarkers(root string, check, dryRun bool) ([]LegacyRepoMigr
 		})
 	}
 	return actions, nil
-}
-
-func swapLegacyMarkers(raw string) string {
-	out := strings.ReplaceAll(raw, markers.LegacyStartMarker, markers.StartMarker)
-	out = strings.ReplaceAll(out, markers.LegacyEndMarker, markers.EndMarker)
-	return out
 }

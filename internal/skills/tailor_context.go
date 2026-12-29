@@ -813,8 +813,15 @@ func InspectRepoContext(
 	}
 
 	allRuleFiles := harnesses.AllRepoRuleCandidates()
-	ruleCandidates := make([]string, 0, len(allRuleFiles)+2)
+	ruleCandidates := make([]string, 0, len(allRuleFiles)+3)
 	ruleCandidates = append(ruleCandidates, config.ConfigFilename)
+	if cfg != nil && cfg.LegacyConfigActive {
+		ruleCandidates = append(ruleCandidates, config.LegacyConfigFilename)
+	} else if _, err := os.Lstat(filepath.Join(repoRoot, config.ConfigFilename)); errors.Is(err, os.ErrNotExist) {
+		if _, legErr := os.Lstat(filepath.Join(repoRoot, config.LegacyConfigFilename)); legErr == nil {
+			ruleCandidates = append(ruleCandidates, config.LegacyConfigFilename)
+		}
+	}
 	for _, rc := range allRuleFiles {
 		if !slices.Contains(ruleCandidates, rc) {
 			ruleCandidates = append(ruleCandidates, rc)

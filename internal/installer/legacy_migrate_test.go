@@ -206,3 +206,127 @@ func TestSyncReportHasDriftIncludesLegacyMigrationDrift(t *testing.T) {
 		t.Error("expected HasDrift() == true for legacy migration drift")
 	}
 }
+
+func TestSyncRepoPreMigrationCheckDryRunAndGuards(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	// 1. ModeExcluded fails closed BEFORE MigrateLegacyRepo.
+	exclRepo := t.TempDir()
+	writeMigrateFile(t, filepath.Join(exclRepo, config.LegacyConfigFilename), "[stewardkit]\nprofile = \"standard\"\n")
+	exclCfg, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exclCfg.Mode = config.ModeExcluded
+	if _, err := installer.SyncRepo(ctx, exclRepo, installer.SyncOptions{Config: exclCfg}); err == nil {
+		t.Fatal("expected SyncRepo to fail closed on ModeExcluded")
+	}
+	if _, err := os.Stat(filepath.Join(exclRepo, config.LegacyConfigFilename)); err != nil {
+		t.Fatalf("ModeExcluded unexpectedly mutated .stewardkit.toml: %v", err)
+	}
+
+	// 2. Global Mode (neither config exists) fails closed before MigrateLegacyRepo.
+	globalRepo := t.TempDir()
+	writeMigrateFile(t, filepath.Join(globalRepo, "AGENTS.md"), markers.LegacyStartMarker+"\nlegacy\n"+markers.LegacyEndMarker+"\n")
+	if _, err := installer.SyncRepo(ctx, globalRepo, installer.SyncOptions{}); err == nil {
+		t.Fatal("expected SyncRepo to fail closed in Global Mode")
+	}
+	if raw, err := os.ReadFile(filepath.Join(globalRepo, "AGENTS.md")); err != nil || !strings.Contains(string(raw), markers.LegacyStartMarker) {
+		t.Fatalf("Global Mode unexpectedly mutated AGENTS.md: err=%v raw=%q", err, raw)
+	}
+
+	// 3. Pre-migration repo: --dry-run --backfill-config --backfill-harnesses, --check,
+	//    fenced legacy marker preservation, custom antigravity_file = "GEMINI.md",
+	//    and passing canonical_rules on secondary CLAUDE.md.
+	repo := t.TempDir()
+	legacyTOML := "[stewardkit]\n" +
+		"schema_version = 1\n" +
+		"profile = \"standard\"\n" +
+		"antigravity_file = \"GEMINI.md\"\n" +
+		"harnesses = [\"antigravity\", \"claude\", \"copilot\"]\n"
+	writeMigrateFile(t, filepath.Join(repo, config.LegacyConfigFilename), legacyTOML)
+	fencedExample := "```markdown\n" + markers.LegacyStartMarker + "\nexample\n" + markers.LegacyEndMarker + "\n```\n"
+	geminiLegacy := "# Canonical\n\n" + fencedExample + "\n" + markers.LegacyStartMarker + "\nold block\n" + markers.LegacyEndMarker + "\n"
+	writeMigrateFile(t, filepath.Join(repo, "GEMINI.md"), geminiLegacy)
+	writeMigrateFile(t, filepath.Join(repo, "CLAUDE.md"), markers.LegacyStartMarker+"\nold block\n"+markers.LegacyEndMarker+"\n")
+	writeMigrateFile(t, filepath.Join(repo, ".github", "instructions", "stewardkit.instructions.md"),
+		"---\napplyTo: \"**\"\n---\n"+markers.LegacyStartMarker+"\nold block\n"+markers.LegacyEndMarker+"\n")
+
+	dryRep, err := installer.SyncRepo(ctx, repo, installer.SyncOptions{
+		DryRun:            true,
+		BackfillConfig:    true,
+		BackfillHarnesses: true,
+	})
+	if err != nil {
+		t.Fatalf("SyncRepo(--dry-run --backfill-config --backfill-harnesses) on legacy repo: %v", err)
+	}
+	if len(dryRep.Errors) > 0 {
+		t.Fatalf("unexpected dry-run errors: %v", dryRep.Errors)
+	}
+	if dryRep.CanonicalRules != nil && !dryRep.CanonicalRules.OK {
+		t.Fatalf("expected canonical_rules OK under dry-run on legacy repo, got %+v", dryRep.CanonicalRules)
+	}
+	if _, err := os.Stat(filepath.Join(repo, config.ConfigFilename)); err == nil {
+		t.Fatal("dry-run unexpectedly created .maldrek.toml")
+	}
+
+	checkRep, err := installer.SyncRepo(ctx, repo, installer.SyncOptions{Check: true})
+	if err != nil {
+		t.Fatalf("SyncRepo(--check) on legacy repo: %v", err)
+	}
+	if len(checkRep.Errors) > 0 {
+		t.Fatalf("unexpected --check errors on legacy repo: %v", checkRep.Errors)
+	}
+	if checkRep.CanonicalRules != nil && !checkRep.CanonicalRules.OK {
+		t.Fatalf("expected canonical_rules OK under --check on legacy repo, got %+v", checkRep.CanonicalRules)
+	}
+
+	// Live sync migrates custom GEMINI.md while keeping fenced legacy marker example intact.
+	liveRep, err := installer.SyncRepo(ctx, repo, installer.SyncOptions{})
+	if err != nil {
+		t.Fatalf("SyncRepo(live) on legacy repo: %v", err)
+	}
+	if len(liveRep.Errors) > 0 {
+		t.Fatalf("unexpected live sync errors: %v", liveRep.Errors)
+	}
+	gotGemini, err := os.ReadFile(filepath.Join(repo, "GEMINI.md"))
+	if err != nil {
+		t.Fatalf("read GEMINI.md: %v", err)
+	}
+	if !strings.Contains(string(gotGemini), fencedExample) {
+		t.Errorf("GEMINI.md fenced legacy marker example was corrupted:\n%s", gotGemini)
+	}
+	if !strings.Contains(string(gotGemini), markers.StartMarker) {
+		t.Errorf("GEMINI.md missing maldrek start marker:\n%s", gotGemini)
+	}
+	if strings.Count(string(gotGemini), markers.StartMarker) != 1 {
+		t.Errorf("GEMINI.md has duplicate maldrek start markers:\n%s", gotGemini)
+	}
+}
+
+func TestUninstallRepoLegacyFallback(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo := t.TempDir()
+	writeMigrateFile(t, filepath.Join(repo, config.LegacyConfigFilename), "[stewardkit]\nprofile = \"standard\"\nharnesses = [\"codex\"]\n")
+	writeMigrateFile(t, filepath.Join(repo, "AGENTS.md"), "# Keep me\n\n"+markers.LegacyStartMarker+"\nlegacy\n"+markers.LegacyEndMarker+"\n")
+
+	actions, err := installer.UninstallRepo(ctx, repo, installer.UninstallRepoOptions{RemoveConfig: true})
+	if err != nil {
+		t.Fatalf("UninstallRepo(legacy): %v", err)
+	}
+	if len(actions) == 0 {
+		t.Fatal("expected uninstall actions")
+	}
+	gotAgents, err := os.ReadFile(filepath.Join(repo, "AGENTS.md"))
+	if err != nil {
+		t.Fatalf("read AGENTS.md: %v", err)
+	}
+	if strings.Contains(string(gotAgents), markers.LegacyStartMarker) || !strings.Contains(string(gotAgents), "# Keep me") {
+		t.Errorf("unexpected AGENTS.md after legacy uninstall:\n%s", gotAgents)
+	}
+	if _, err := os.Stat(filepath.Join(repo, config.LegacyConfigFilename)); !os.IsNotExist(err) {
+		t.Errorf("expected .stewardkit.toml removed, stat err = %v", err)
+	}
+}

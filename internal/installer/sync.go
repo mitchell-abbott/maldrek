@@ -206,7 +206,20 @@ func SyncRepo(ctx context.Context, repoRoot string, opts SyncOptions) (*SyncRepo
 		return nil, err
 	}
 
-	legacyActions, migratedCfg, err := MigrateLegacyRepo(ctx, root, opts.Check, opts.DryRun)
+	if opts.Config != nil && opts.Config.Mode == config.ModeExcluded {
+		return nil, &config.ConfigError{Msg: "directory is excluded by user config (projectless.exclude_paths)"}
+	}
+	if opts.Config == nil {
+		cfgCandidate := filepath.Join(root, config.ConfigFilename)
+		legacyCandidate := filepath.Join(root, config.LegacyConfigFilename)
+		_, cfgErr := os.Lstat(cfgCandidate)
+		_, legacyErr := os.Lstat(legacyCandidate)
+		if errors.Is(cfgErr, os.ErrNotExist) && errors.Is(legacyErr, os.ErrNotExist) {
+			return nil, &config.ConfigError{Msg: fmt.Sprintf("config file not found: %s", cfgCandidate)}
+		}
+	}
+
+	legacyActions, migratedCfg, migratedTOML, err := migrateLegacyRepoInternal(ctx, root, opts.Check, opts.DryRun, opts.Config)
 	if err != nil {
 		return nil, err
 	}
@@ -222,9 +235,19 @@ func SyncRepo(ctx context.Context, repoRoot string, opts SyncOptions) (*SyncRepo
 	)
 
 	if opts.BackfillHarnesses || opts.BackfillConfig {
-		rawText, loadedCfg, err := readProjectConfigForBackfill(root)
-		if err != nil {
-			return nil, err
+		var (
+			rawText   string
+			loadedCfg *config.Config
+		)
+		if migratedTOML != "" && migratedCfg != nil {
+			rawText = migratedTOML
+			loadedCfg = migratedCfg
+		} else {
+			var rerr error
+			rawText, loadedCfg, rerr = readProjectConfigForBackfill(root)
+			if rerr != nil {
+				return nil, rerr
+			}
 		}
 		currentText := rawText
 		modified := false
@@ -346,7 +369,27 @@ func SyncRepo(ctx context.Context, repoRoot string, opts SyncOptions) (*SyncRepo
 
 	for _, target := range targets {
 		pre := preExisting[target.RelPath]
-		desired, err := templates.RenderTargetContent(target, pre.content, cfg)
+		renderInput := pre.content
+		if opts.Check || opts.DryRun {
+			if pre.existed {
+				if !markers.HasMarkers(pre.content) && markers.HasLegacyMarkers(pre.content) {
+					if swapped, ok := markers.SwapLegacyMarkers(pre.content); ok {
+						renderInput = swapped
+					}
+				}
+			} else if target.Kind == harnesses.TargetKindCopilotInstructions && rootExists {
+				const legacyCopilotRel = ".github/instructions/stewardkit.instructions.md"
+				if legAbs, lerr := fsutil.EnsureContained(root, legacyCopilotRel); lerr == nil {
+					if legInfo, serr := os.Lstat(legAbs); serr == nil && legInfo.Mode().IsRegular() {
+						if legRaw, rerr := fsutil.ReadRegularUTF8Bounded(legAbs, MaxManagedFileBytes); rerr == nil {
+							swapped, _ := markers.SwapLegacyMarkers(legRaw)
+							renderInput = swapped
+						}
+					}
+				}
+			}
+		}
+		desired, err := templates.RenderTargetContent(target, renderInput, cfg)
 		if err != nil {
 			var markerErr *markers.MarkerError
 			if errors.As(err, &markerErr) {
@@ -504,7 +547,10 @@ func UninstallRepo(ctx context.Context, repoRoot string, opts UninstallRepoOptio
 
 	var cfg *config.Config
 	cfgCandidate := filepath.Join(root, config.ConfigFilename)
-	if _, lerr := os.Lstat(cfgCandidate); lerr == nil {
+	legacyCfgCandidate := filepath.Join(root, config.LegacyConfigFilename)
+	_, cfgLerr := os.Lstat(cfgCandidate)
+	_, legLerr := os.Lstat(legacyCfgCandidate)
+	if cfgLerr == nil || legLerr == nil {
 		loaded, err := config.Load(ctx, root, config.LoadOptions{
 			DisableLocal: true,
 			DisableUser:  true,
@@ -573,6 +619,12 @@ func UninstallRepo(ctx context.Context, repoRoot string, opts UninstallRepoOptio
 			return nil, err
 		}
 		if !removed {
+			remaining, removed, err = markers.RemoveLegacyManagedBlock(existing, target.RelPath)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if !removed {
 			planned = append(planned, plannedOp{
 				action: SyncAction{RelPath: target.RelPath, Action: "skip", ByteSize: len(existing)},
 				op:     "skip",
@@ -604,20 +656,33 @@ func UninstallRepo(ctx context.Context, repoRoot string, opts UninstallRepoOptio
 	}
 
 	if opts.RemoveConfig {
-		cfgAbs, err := fsutil.EnsureContained(root, config.ConfigFilename)
+		cfgRel := config.ConfigFilename
+		cfgAbs, err := fsutil.EnsureContained(root, cfgRel)
 		if err != nil {
 			return nil, &config.ConfigError{Msg: err.Error(), Err: err}
 		}
 		info, lerr := os.Lstat(cfgAbs)
+		if errors.Is(lerr, os.ErrNotExist) {
+			legacyAbs, legErr := fsutil.EnsureContained(root, config.LegacyConfigFilename)
+			if legErr != nil {
+				return nil, &config.ConfigError{Msg: legErr.Error(), Err: legErr}
+			}
+			if legInfo, legStatErr := os.Lstat(legacyAbs); legStatErr == nil {
+				cfgRel = config.LegacyConfigFilename
+				cfgAbs = legacyAbs
+				info = legInfo
+				lerr = nil
+			}
+		}
 		if lerr == nil {
 			if !info.Mode().IsRegular() {
 				return nil, &config.ConfigError{Msg: fmt.Sprintf("config path is not a regular file: %s", cfgAbs)}
 			}
 			planned = append(planned, plannedOp{
-				action:  SyncAction{RelPath: config.ConfigFilename, Action: "removed", ByteSize: 0},
+				action:  SyncAction{RelPath: cfgRel, Action: "removed", ByteSize: 0},
 				op:      "delete",
 				absPath: cfgAbs,
-				relPath: config.ConfigFilename,
+				relPath: cfgRel,
 			})
 		} else if errors.Is(lerr, os.ErrNotExist) {
 			planned = append(planned, plannedOp{

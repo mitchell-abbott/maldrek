@@ -164,7 +164,7 @@ Run an opt-in Baseline Sweep on this repository using `maldrek-sweep` and `docs.
 
 ### Upgrade Maldrek Globally (Once per Machine)
 
-> **Upgrading from `stewardkit` (`v2.x`)?** `maldrek` handles the rename seamlessly: `install.sh` / `install.ps1` auto-redirect and self-heal existing `stewardkit` user installations (migrating config, state, hooks, Antigravity plugin dir, bundled `steward-*` skills, and untracked `.git/hooks` shims without clobbering user content), `MALDREK_*` falls back to non-empty `STEWARDKIT_*` environment variables, and `maldrek sync` migrates tracked repository files in-place while preserving specialist bodies and `generated_at` timestamps byte-for-byte.
+> **Upgrading from `stewardkit` (`v2.x`)?** `maldrek` handles the rename seamlessly: `install.sh` creates an atomic symlink redirecting `stewardkit` to `maldrek` (and `install.ps1` installs the redirect shim on Windows), both self-heal existing `stewardkit` user installations (migrating config, state, hooks, Antigravity plugin dir, bundled `steward-*` skills, and untracked `.git/hooks` shims without clobbering user content), `MALDREK_*` falls back to non-empty `STEWARDKIT_*` environment variables, and `maldrek sync` migrates tracked repository files in-place while preserving specialist bodies and `generated_at` timestamps byte-for-byte.
 
 ```text
 Upgrade my local `maldrek` installation to the latest version and refresh global harness assets:

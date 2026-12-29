@@ -398,7 +398,12 @@ var (
 	userRepoOnlySpecialistsKeys = setDiff(specialistsKeys, UserAllowedSpecialistsKeys)
 	userRepoOnlySimplifyKeys    = setDiff(simplifyKeys, UserAllowedSimplifyKeys)
 
-	nonExemptConfigNames = toSet(strings.ToLower(ConfigFilename), strings.ToLower(LocalConfigFilename))
+	nonExemptConfigNames = toSet(
+		strings.ToLower(ConfigFilename),
+		strings.ToLower(LocalConfigFilename),
+		strings.ToLower(LegacyConfigFilename),
+		strings.ToLower(LegacyLocalConfigFilename),
+	)
 )
 
 // ProfilePreset holds the profile-governed default values for light, standard, or strict.
@@ -1183,9 +1188,11 @@ func (b *BarConfig) Validate() error {
 		base := strings.ToLower(path.Base(norm))
 		if nonExemptConfigNames[base] {
 			return newConfigError(
-				"bar.exempt_review_files cannot exempt '%s' or '%s' (got %q)",
+				"bar.exempt_review_files cannot exempt '%s', '%s', '%s', or '%s' (got %q)",
 				ConfigFilename,
 				LocalConfigFilename,
+				LegacyConfigFilename,
+				LegacyLocalConfigFilename,
 				prescreens.RedactSecretsInText(entry),
 			)
 		}

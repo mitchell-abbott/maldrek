@@ -255,7 +255,18 @@ func (a *App) newCheckTestsCommand() *cobra.Command {
 			}
 
 			cfgPath := filepath.Join(repo, config.ConfigFilename)
-			if _, lerr := os.Lstat(cfgPath); lerr == nil {
+			_, lerr := os.Lstat(cfgPath)
+			if errors.Is(lerr, os.ErrNotExist) {
+				legacyCfgPath := filepath.Join(repo, config.LegacyConfigFilename)
+				_, legacyErr := os.Lstat(legacyCfgPath)
+				if legacyErr == nil {
+					cfgPath = legacyCfgPath
+					lerr = nil
+				} else if !errors.Is(legacyErr, os.ErrNotExist) {
+					return a.emitError("check-tests", legacyErr, asJSON)
+				}
+			}
+			if lerr == nil {
 				cfg, cfgErr := config.Load(cmd.Context(), repo, config.LoadOptions{
 					DisableLocal: true,
 					DisableUser:  true,

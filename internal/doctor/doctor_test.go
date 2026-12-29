@@ -4331,4 +4331,75 @@ func TestDoctorLegacyMigrationCheck(t *testing.T) {
 		!strings.Contains(resWarnSpec.Detail, "maldrek sync") {
 		t.Fatalf("expected legacy_migration WARN for legacy specialists, got %+v", resWarnSpec)
 	}
+
+	// Coexisting legacy files alongside .maldrek.toml must still WARN even if flags are false.
+	coexistRepo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(coexistRepo, config.LegacyConfigFilename), []byte("[stewardkit]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(coexistRepo, config.LegacySpecialistsRepoDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	resCoexist := checkLegacyMigration(coexistRepo, cfgClean)
+	if resCoexist.Status != checks.StatusWarn ||
+		!strings.Contains(resCoexist.Detail, config.LegacyConfigFilename) ||
+		!strings.Contains(resCoexist.Detail, config.LegacySpecialistsRepoDir) {
+		t.Fatalf("expected legacy_migration WARN for coexisting legacy files, got %+v", resCoexist)
+	}
+}
+
+func TestDoctorLegacyFallbackParity(t *testing.T) {
+	home := t.TempDir()
+	repo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, config.LegacyConfigFilename),
+		[]byte("[stewardkit]\nprofile = \"standard\"\nharnesses = [\"codex\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, config.LegacyLocalConfigFilename),
+		[]byte("[stewardkit]\norchestration_mode = \"single-agent\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := RunDoctor(context.Background(), repo, DoctorOptions{
+		HomeDir:                 home,
+		AllowMissingSpecialists: true,
+	})
+	if err != nil {
+		t.Fatalf("RunDoctor on legacy repo: %v", err)
+	}
+	if rep.Mode != config.ModeProject {
+		t.Fatalf("RunDoctor mode = %q, want %q", rep.Mode, config.ModeProject)
+	}
+	var syncChk *checks.CheckResult
+	for i := range rep.Checks {
+		if rep.Checks[i].Name == "repo_sync" {
+			syncChk = &rep.Checks[i]
+			break
+		}
+	}
+	if syncChk == nil || strings.Contains(syncChk.Detail, "global mode") {
+		t.Fatalf("expected repo_sync to run on legacy repo instead of global mode skip, got %+v", syncChk)
+	}
+
+	// discoverSpecialistSkillsWithAge skips legacy steward-* skills while keeping tailored specialists.
+	skillsDir := t.TempDir()
+	for _, name := range []string{"steward-init", "maldrek-init", "maldrek-tailored-go"} {
+		dir := filepath.Join(skillsDir, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\nname: "+name+"\n---\n# skill\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	found := discoverSpecialistSkillsWithAge(skillsDir, map[string]bool{}, false)
+	if _, ok := found["steward-init"]; ok {
+		t.Errorf("expected steward-init to be filtered out, got %+v", found)
+	}
+	if _, ok := found["maldrek-init"]; ok {
+		t.Errorf("expected maldrek-init to be filtered out, got %+v", found)
+	}
+	if _, ok := found["maldrek-tailored-go"]; !ok {
+		t.Errorf("expected maldrek-tailored-go to be kept, got %+v", found)
+	}
 }

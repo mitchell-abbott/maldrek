@@ -3094,7 +3094,7 @@ func evaluateArchitectSpecBlockOrAdvisoryWithScope(
 				action: sweepreceipt.AllowActionArchitectSpec,
 				rule:   "architect_spec_missing",
 				reason: fmt.Sprintf(
-					"Architect Spec gate blocked on branch %q: unable to inspect external Architect Spec store (%s); repair the store, run 'stewardkit spec save --file <scratchpad>', or grant a single-use exception via '%s'",
+					"Architect Spec gate blocked on branch %q: unable to inspect external Architect Spec store (%s); repair the store, run 'maldrek spec save --file <scratchpad>', or grant a single-use exception via '%s'",
 					safeBranch,
 					safeErr,
 					formatAllowOnceCmd(resolvedRoot, sweepreceipt.AllowActionArchitectSpec),
@@ -3118,7 +3118,7 @@ func evaluateArchitectSpecBlockOrAdvisoryWithScope(
 			action: sweepreceipt.AllowActionArchitectSpec,
 			rule:   "architect_spec_missing",
 			reason: fmt.Sprintf(
-				"Architect Spec required on branch %q before delegating this change%s; engage architect and run 'stewardkit spec save --file <scratchpad>' first, or grant a single-use exception via '%s'",
+				"Architect Spec required on branch %q before delegating this change%s; engage architect and run 'maldrek spec save --file <scratchpad>' first, or grant a single-use exception via '%s'",
 				safeBranch,
 				triggerDetail,
 				formatAllowOnceCmd(resolvedRoot, sweepreceipt.AllowActionArchitectSpec),

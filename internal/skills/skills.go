@@ -1227,6 +1227,17 @@ func resolveSkillsRepoAndHomeDirs(repoRoot, homeDir string, defaultDot bool) (st
 	return root, resolvedHome, nil
 }
 
+// IsReservedManagedSkillName reports whether name matches a reserved Maldrek
+// or legacy StewardKit bundled workflow skill prefix ("maldrek-" or "steward-"),
+// excluding tailored specialist names ("maldrek-tailored-*").
+func IsReservedManagedSkillName(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if lower == "" || strings.HasPrefix(lower, "maldrek-tailored-") {
+		return false
+	}
+	return strings.HasPrefix(lower, "maldrek-") || strings.HasPrefix(lower, "steward-")
+}
+
 func discoverSkillsWithConfig(
 	ctx context.Context,
 	opts DiscoverOptions,
@@ -1472,7 +1483,7 @@ func discoverSkillsWithConfig(
 			}
 		}
 
-		isManaged := managedSet[dirName] || managedSet[name]
+		isManaged := managedSet[dirName] || managedSet[name] || IsReservedManagedSkillName(dirName) || IsReservedManagedSkillName(name)
 		if isManaged && !opts.IncludeManaged {
 			return
 		}
@@ -1550,7 +1561,7 @@ func discoverSkillsWithConfig(
 				if strings.HasPrefix(childName, ".") {
 					continue
 				}
-				if !opts.IncludeManaged && managedSet[childName] {
+				if !opts.IncludeManaged && (managedSet[childName] || IsReservedManagedSkillName(childName)) {
 					continue
 				}
 				childPath := filepath.Join(sdir, childName)
@@ -1574,7 +1585,7 @@ func discoverSkillsWithConfig(
 					if strings.HasPrefix(gcName, ".") {
 						continue
 					}
-					if !opts.IncludeManaged && managedSet[gcName] {
+					if !opts.IncludeManaged && (managedSet[gcName] || IsReservedManagedSkillName(gcName)) {
 						continue
 					}
 					gcPath := filepath.Join(childPath, gcName)

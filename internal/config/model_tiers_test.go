@@ -447,6 +447,7 @@ security-audit = ["Gemini Carbon (High)"]
 		{"invalid_domain_upper", "[maldrek.specialists.tier_map.antigravity.domains]\nBackend = \"m\"\n"},
 		{"invalid_domain_double_hyphen", "[maldrek.specialists.tier_map.antigravity.domains]\n\"a--b\" = \"m\"\n"},
 		{"invalid_domain_reserved_steward", "[maldrek.specialists.tier_map.antigravity.domains]\nsteward-sweep = \"m\"\n"},
+		{"invalid_domain_reserved_maldrek", "[maldrek.specialists.tier_map.antigravity.domains]\nmaldrek-sweep = \"m\"\n"},
 		{"invalid_domain_spaces", "[maldrek.specialists.tier_map.antigravity.domains]\n\" backend \" = \"m\"\n"},
 		{"too_many_domains", tooManyDomains.String()},
 	}

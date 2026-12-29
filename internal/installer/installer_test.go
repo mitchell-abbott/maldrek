@@ -1706,3 +1706,18 @@ func TestInstallGlobalCopyZeroByteIdempotent(t *testing.T) {
 		}
 	}
 }
+
+func TestInitRepoRefusesExistingLegacyConfigWithoutForce(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, config.LegacyConfigFilename), []byte("[stewardkit]\nprofile = \"standard\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := installer.InitRepo(ctx, repo, installer.InitOptions{}); err == nil {
+		t.Fatal("expected InitRepo to refuse creating .maldrek.toml when .stewardkit.toml exists without Force")
+	} else if !strings.Contains(err.Error(), config.LegacyConfigFilename) || !strings.Contains(err.Error(), "maldrek sync") {
+		t.Errorf("unexpected error message: %v", err)
+	}
+}

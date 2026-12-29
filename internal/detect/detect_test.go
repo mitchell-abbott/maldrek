@@ -1069,3 +1069,54 @@ func TestDetectMarshalJSONRedactsSecretsWithoutMutation(t *testing.T) {
 		t.Fatalf("RedactedCopy / MarshalJSON mutated original Report: %+v", orig)
 	}
 }
+
+func TestDetectLegacyFallbackAndSkillFilter(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, config.LegacyConfigFilename), []byte("[stewardkit]\nprofile = \"standard\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, config.LegacyLocalConfigFilename), []byte("[stewardkit]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte("<!-- stewardkit:start -->\nold\n<!-- stewardkit:end -->\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := DetectRepoOnboarding(context.Background(), repo, Options{HomeDir: home})
+	if err != nil {
+		t.Fatalf("DetectRepo: %v", err)
+	}
+	if !rep.HasLocalConfig {
+		t.Errorf("expected HasLocalConfig=true for %s", config.LegacyLocalConfigFilename)
+	}
+	foundLegacyMarker := false
+	for _, rf := range rep.ExistingRuleFiles {
+		if rf.Path == "AGENTS.md" && rf.HasManagedMarkers {
+			foundLegacyMarker = true
+		}
+	}
+	if !foundLegacyMarker {
+		t.Errorf("expected AGENTS.md HasManagedMarkers=true for legacy markers, got %+v", rep.ExistingRuleFiles)
+	}
+
+	// defaultCountSpecialistSkills skips steward-* and maldrek-* while counting tailored specialists.
+	skillsRoot := filepath.Join(home, ".claude", "skills")
+	for _, name := range []string{"steward-init", "maldrek-init", "maldrek-tailored-go"} {
+		d := filepath.Join(skillsRoot, name)
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, "SKILL.md"), []byte("---\nname: "+name+"\n---\n# skill\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count, err := defaultCountSpecialistSkills(context.Background(), repo, config.ResolveOptions{HomeDir: home, Env: map[string]string{}})
+	if err != nil {
+		t.Fatalf("defaultCountSpecialistSkills: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("defaultCountSpecialistSkills = %d, want 1 (only maldrek-tailored-go)", count)
+	}
+}

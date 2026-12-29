@@ -1441,13 +1441,29 @@ func applyLocalOverrides(baseCfg *Config, localFile string) (*Config, error) {
 	return &merged, nil
 }
 
-// ValidateLocalConfig validates .maldrek.local.toml (if present) and returns active override keys.
+func resolveLocalConfigPath(dir string) string {
+	localFile := filepath.Join(dir, LocalConfigFilename)
+	if _, err := os.Lstat(localFile); errors.Is(err, os.ErrNotExist) {
+		legacyLocal := filepath.Join(dir, LegacyLocalConfigFilename)
+		if _, legErr := os.Lstat(legacyLocal); legErr == nil {
+			return legacyLocal
+		}
+	}
+	return localFile
+}
+
+// ValidateLocalConfig validates .maldrek.local.toml (falling back to
+// .stewardkit.local.toml if present) and returns active override keys.
 func ValidateLocalConfig(pathOrRepo string) ([]string, error) {
 	base, err := DefaultConfigForProfile("standard")
 	if err != nil {
 		return nil, err
 	}
-	merged, err := applyLocalOverrides(base, LocalConfigPathFor(pathOrRepo))
+	localFile := LocalConfigPathFor(pathOrRepo)
+	if !isExplicitTOMLPath(pathOrRepo) {
+		localFile = resolveLocalConfigPath(pathOrRepo)
+	}
+	merged, err := applyLocalOverrides(base, localFile)
 	if err != nil {
 		return nil, err
 	}
@@ -1904,7 +1920,7 @@ func resolveGlobalConfig(ctx context.Context, repoDir string, opts LoadOptions) 
 		return &ResolvedConfig{Config: baseCfg, Sources: sources, GitContext: gitCtx}, nil
 	}
 
-	merged, err := applyLocalOverrides(baseCfg, filepath.Join(repoDir, LocalConfigFilename))
+	merged, err := applyLocalOverrides(baseCfg, resolveLocalConfigPath(repoDir))
 	if err != nil {
 		return nil, err
 	}
@@ -2051,13 +2067,7 @@ func ResolveWithSources(ctx context.Context, pathOrRepo string, opts LoadOptions
 		return &ResolvedConfig{Config: sharedCfg, Sources: sources}, nil
 	}
 
-	localFile := filepath.Join(configDir, LocalConfigFilename)
-	if _, lerr := os.Lstat(localFile); errors.Is(lerr, os.ErrNotExist) {
-		legacyLocal := filepath.Join(configDir, LegacyLocalConfigFilename)
-		if _, legErr := os.Lstat(legacyLocal); legErr == nil {
-			localFile = legacyLocal
-		}
-	}
+	localFile := resolveLocalConfigPath(configDir)
 	merged, err := applyLocalOverrides(sharedCfg, localFile)
 	if err != nil {
 		return nil, err
@@ -2070,15 +2080,26 @@ func ResolveWithSources(ctx context.Context, pathOrRepo string, opts LoadOptions
 }
 
 func applyLegacySpecialistsFallback(cfg *Config, repoDir string) {
-	if cfg == nil || cfg.Specialists.Storage != "repo" || cfg.Specialists.RepoDir != DefaultSpecialistsRepoDir {
+	if cfg == nil || cfg.Specialists.Storage != "repo" {
+		return
+	}
+	cleanDir := filepath.ToSlash(filepath.Clean(cfg.Specialists.RepoDir))
+	legacyDir := filepath.Join(repoDir, filepath.FromSlash(LegacySpecialistsRepoDir))
+	if cleanDir == LegacySpecialistsRepoDir {
+		info, err := os.Lstat(legacyDir)
+		if err == nil && !fsutil.IsInfoSymlinkOrJunction(info) && info.IsDir() {
+			cfg.LegacySpecialistsActive = true
+		}
+		return
+	}
+	if cleanDir != DefaultSpecialistsRepoDir {
 		return
 	}
 	if _, err := os.Lstat(filepath.Join(repoDir, filepath.FromSlash(DefaultSpecialistsRepoDir))); err == nil {
 		return
 	}
-	legacyDir := filepath.Join(repoDir, filepath.FromSlash(LegacySpecialistsRepoDir))
 	info, err := os.Lstat(legacyDir)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+	if err != nil || fsutil.IsInfoSymlinkOrJunction(info) || !info.IsDir() {
 		return
 	}
 	cfg.Specialists.RepoDir = LegacySpecialistsRepoDir
@@ -2823,16 +2844,29 @@ func Load(ctx context.Context, pathOrRepo string, opts LoadOptions) (*Config, er
 }
 
 // CollectHarnessesBackfillWarning returns a deprecation/migration warning if a Project Mode
-// .maldrek.toml specifies an explicit historical or full default harnesses list instead of "all".
+// .maldrek.toml (or legacy .stewardkit.toml) specifies an explicit historical or full default
+// harnesses list instead of "all".
 func CollectHarnessesBackfillWarning(repoRoot string, cfg *Config) []string {
 	if cfg == nil || cfg.Mode != ModeProject {
 		return nil
 	}
+	label := ConfigFilename
 	rawText, err := fsutil.ReadRegularUTF8InRoot(repoRoot, ConfigFilename, MaxConfigBytes)
 	if err != nil {
-		return nil
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		label = LegacyConfigFilename
+		rawText, err = fsutil.ReadRegularUTF8InRoot(repoRoot, LegacyConfigFilename, MaxConfigBytes)
+		if err != nil {
+			return nil
+		}
+		rawText, _, err = RewriteLegacyTOMLHeaders(rawText, false)
+		if err != nil {
+			return nil
+		}
 	}
-	data, err := decodeTOMLMap(rawText, ConfigFilename)
+	data, err := decodeTOMLMap(rawText, label)
 	if err != nil {
 		return nil
 	}
@@ -2842,9 +2876,12 @@ func CollectHarnessesBackfillWarning(repoRoot string, cfg *Config) []string {
 	}
 	if IsLegacyDefaultHarnesses(wk["harnesses"]) {
 		return []string{
-			"harnesses in .maldrek.toml uses an explicit default list — run " +
-				"`maldrek sync --backfill-harnesses` (or set `harnesses = \"all\"`) " +
-				"to pick up newly supported harnesses automatically",
+			fmt.Sprintf(
+				"harnesses in %s uses an explicit default list — run "+
+					"`maldrek sync --backfill-harnesses` (or set `harnesses = \"all\"`) "+
+					"to pick up newly supported harnesses automatically",
+				label,
+			),
 		}
 	}
 	return nil

@@ -1009,3 +1009,19 @@ func TestScaffoldCIMarshalJSONRedactsSecretsWithoutMutation(t *testing.T) {
 		t.Fatalf("RedactedCopy / MarshalJSON mutated original Report or Action: %+v", orig)
 	}
 }
+
+func TestScaffoldCILegacyConfigFallback(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, config.LegacyConfigFilename),
+		[]byte("[stewardkit]\nprofile = \"standard\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := ScaffoldCI(context.Background(), repo, Options{DryRun: true})
+	if err != nil {
+		t.Fatalf("ScaffoldCI on legacy .stewardkit.toml repo failed: %v", err)
+	}
+	if rep == nil || len(rep.Actions) == 0 {
+		t.Fatalf("expected planned actions from ScaffoldCI on legacy repo, got %+v", rep)
+	}
+}

@@ -2,11 +2,13 @@ package cli
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/hooks"
 	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
 	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
@@ -54,9 +56,15 @@ func (a *App) newInstallGlobalCommand() *cobra.Command {
 
 			var healActions []installer.InstallAction
 			if !uninstall {
+				repoRoot := ""
+				if !flags.Changed("home") && strings.TrimSpace(homeFlag) == "" {
+					if wd, wdErr := os.Getwd(); wdErr == nil && wd != "" {
+						repoRoot = gitutil.ResolveGitControlDirsPureFS(wd).GitRoot
+					}
+				}
 				healReport, herr := hooks.HealLegacyUserInstallation(cmd.Context(), hooks.LegacyHealOptions{
 					HomeDir:  homeFlag,
-					RepoRoot: resolveLegacyHealRepoRoot(nil),
+					RepoRoot: repoRoot,
 					DryRun:   dryRun,
 				})
 				if herr != nil {

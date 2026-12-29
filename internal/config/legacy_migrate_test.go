@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -312,4 +313,93 @@ func TestResolveWithSourcesLegacyRepoFallback(t *testing.T) {
 	if resPrimary.Config.LegacyConfigActive || resPrimary.Config.Profile != "light" {
 		t.Errorf("expected primary .maldrek.toml to win, got active=%v profile=%q", resPrimary.Config.LegacyConfigActive, resPrimary.Config.Profile)
 	}
+}
+
+func TestLegacyF1Fixes(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("exempt_review_files_rejects_legacy_configs", func(t *testing.T) {
+		for _, bad := range []string{config.LegacyConfigFilename, config.LegacyLocalConfigFilename} {
+			cfg, err := config.DefaultConfigForProfile("standard")
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.Bar.ExemptReviewFiles = []string{bad}
+			if err := cfg.Bar.Validate(); err == nil {
+				t.Errorf("expected BarConfig.Validate to reject %q", bad)
+			} else if !strings.Contains(err.Error(), bad) {
+				t.Errorf("expected error naming %q, got %v", bad, err)
+			}
+		}
+	})
+
+	t.Run("explicit_legacy_specialists_repo_dir_sets_active", func(t *testing.T) {
+		repo := t.TempDir()
+		home := t.TempDir()
+		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[maldrek]\nschema_version = 1\n[maldrek.specialists]\nstorage = \"repo\"\nrepo_dir = \".stewardkit/specialists\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(repo, ".stewardkit", "specialists"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		res, err := config.ResolveWithSources(ctx, repo, config.LoadOptions{HomeDir: home, DisableLocal: true})
+		if err != nil {
+			t.Fatalf("ResolveWithSources: %v", err)
+		}
+		if !res.Config.LegacySpecialistsActive {
+			t.Errorf("expected LegacySpecialistsActive=true for explicit .stewardkit/specialists")
+		}
+	})
+
+	t.Run("validate_local_and_global_and_backfill_legacy_fallback", func(t *testing.T) {
+		repo := t.TempDir()
+		home := t.TempDir()
+		if err := os.WriteFile(filepath.Join(repo, config.LegacyLocalConfigFilename), []byte("[stewardkit]\norchestration_mode = \"single-agent\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		overrides, err := config.ValidateLocalConfig(repo)
+		if err != nil {
+			t.Fatalf("ValidateLocalConfig legacy: %v", err)
+		}
+		if !slices.Contains(overrides, "orchestration_mode") {
+			t.Errorf("expected orchestration_mode override, got %v", overrides)
+		}
+
+		resGlobal, err := config.ResolveWithSources(ctx, repo, config.LoadOptions{HomeDir: home})
+		if err != nil {
+			t.Fatalf("ResolveWithSources global with legacy local: %v", err)
+		}
+		if resGlobal.Config.OrchestrationMode != "single-agent" || resGlobal.Sources["orchestration_mode"] != "local" {
+			t.Errorf("expected global mode to apply legacy local override, got mode=%q src=%q", resGlobal.Config.OrchestrationMode, resGlobal.Sources["orchestration_mode"])
+		}
+
+		legacyRepo := t.TempDir()
+		quoted := make([]string, 0, len(config.HistoricalDefaultHarnessSets[0]))
+		for _, h := range config.HistoricalDefaultHarnessSets[0] {
+			quoted = append(quoted, `"`+h+`"`)
+		}
+		legacyTOML := "[stewardkit]\nschema_version = 1\nharnesses = [" + strings.Join(quoted, ", ") + "]\n"
+		if err := os.WriteFile(filepath.Join(legacyRepo, config.LegacyConfigFilename), []byte(legacyTOML), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		legacyCfg, err := config.Load(ctx, legacyRepo, config.LoadOptions{HomeDir: home, DisableLocal: true})
+		if err != nil {
+			t.Fatalf("Load legacy repo: %v", err)
+		}
+		warns := config.CollectHarnessesBackfillWarning(legacyRepo, legacyCfg)
+		if len(warns) == 0 || !strings.Contains(warns[0], config.LegacyConfigFilename) {
+			t.Errorf("expected backfill warning for legacy config, got %v", warns)
+		}
+	})
+
+	t.Run("legacy_migration_report_json_emits_empty_warnings_array", func(t *testing.T) {
+		var rep config.LegacyMigrationReport
+		data, err := json.Marshal(rep)
+		if err != nil {
+			t.Fatalf("Marshal: %v", err)
+		}
+		if !strings.Contains(string(data), `"warnings":[]`) {
+			t.Errorf("expected non-omitted empty warnings array, got %s", string(data))
+		}
+	})
 }

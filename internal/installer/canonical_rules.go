@@ -219,9 +219,15 @@ func analyzeUnmanagedRules(rawText, relPath string) (unmanagedRuleAnalysis, erro
 	normalized = strings.ReplaceAll(normalized, "\r", "\n")
 	normalized = stripLeadingFrontmatter(normalized)
 
-	stripped, _, err := markers.RemoveManagedBlock(normalized, relPath)
+	stripped, removed, err := markers.RemoveManagedBlock(normalized, relPath)
 	if err != nil {
 		return unmanagedRuleAnalysis{}, err
+	}
+	if !removed {
+		stripped, _, err = markers.RemoveLegacyManagedBlock(normalized, relPath)
+		if err != nil {
+			return unmanagedRuleAnalysis{}, err
+		}
 	}
 
 	out := unmanagedRuleAnalysis{

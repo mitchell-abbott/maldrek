@@ -1157,7 +1157,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Formula/maldrek.rb formula_renames.json
 
-          STAGED_CHANGES="$(git status --porcelain)"
+          STAGED_CHANGES="$(git -c status.renames=false status --porcelain)"
           if [ -z "$STAGED_CHANGES" ]; then
             echo "::error::Expected non-empty diff in homebrew-tap (Formula/maldrek.rb, formula_renames.json, or Formula/stewardkit.rb)."
             exit 1

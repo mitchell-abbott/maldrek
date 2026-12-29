@@ -20,6 +20,7 @@ import (
 
 	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/hooks"
 	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
 	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
@@ -64,114 +65,208 @@ func Run(args []string, stdout, stderr io.Writer) int {
 }
 
 // RunWithProgram executes the Maldrek CLI with argv0 and args. When invoked
-// under the legacy "stewardkit" binary name (except for help, version,
-// dry-run, uninstall-repo, or install-global --uninstall), it silently heals
-// legacy user-level installations before running the requested command.
+// under the legacy "stewardkit" binary name (except for help, completion,
+// version, dry-run, uninstall-repo, or install-global), it silently heals
+// legacy user-level installations only when legacy artifacts or hooks exist.
 func RunWithProgram(argv0 string, args []string, stdout, stderr io.Writer) int {
-	if hooks.IsLegacyInvocation(argv0) && shouldAutoHealLegacyInvocation(args) {
-		homeFlag := extractFlagValue(args, "--home")
-		repoRoot := resolveLegacyHealRepoRoot(args)
-		_, err := hooks.HealLegacyUserInstallation(context.Background(), hooks.LegacyHealOptions{
-			HomeDir:  homeFlag,
-			RepoRoot: repoRoot,
-		})
-		if err != nil && !hasJSONFlag(args) && stderr != nil {
-			fmt.Fprintf(stderr, "WARN  legacy-heal  %s\n", sanitizeStderrError(err.Error()))
+	if hooks.IsLegacyInvocation(argv0) {
+		parsed := parseLegacyInvocationArgs(args)
+		if parsed.shouldHeal {
+			healOpts := hooks.LegacyHealOptions{
+				HomeDir:  parsed.homeFlag,
+				RepoRoot: resolveLegacyHealRepoRootPureFS(parsed),
+			}
+			if hooks.HasLegacyUserArtifacts(healOpts) || (healOpts.RepoRoot != "" && hooks.HasLegacyGitHooks(healOpts.RepoRoot)) {
+				if _, err := hooks.HealLegacyUserInstallation(context.Background(), healOpts); err != nil && !parsed.asJSON && stderr != nil {
+					fmt.Fprintf(stderr, "WARN  legacy-heal  %s\n", sanitizeStderrError(err.Error()))
+				}
+			}
 		}
 	}
 	return NewApp(stdout, stderr).Execute(args)
 }
 
-func resolveLegacyHealRepoRoot(args []string) string {
-	// Skip leading subcommand token and check positional path arguments that exist on disk.
-	seenSub := false
-	for _, tok := range args {
-		if tok == "--" {
-			break
-		}
-		if strings.HasPrefix(tok, "-") {
-			continue
-		}
-		if !seenSub {
-			seenSub = true
-			continue
-		}
-		if info, err := os.Stat(tok); err == nil && info.IsDir() {
-			if root, rerr := config.FindRepoRoot(tok); rerr == nil && root != "" {
-				if _, gerr := os.Stat(root + string(os.PathSeparator) + ".git"); gerr == nil {
-					return root
-				}
-			}
-		}
-	}
-	if wd, err := os.Getwd(); err == nil && wd != "" {
-		if root, rerr := config.FindRepoRoot(wd); rerr == nil && root != "" {
-			if _, gerr := os.Stat(root + string(os.PathSeparator) + ".git"); gerr == nil {
-				return root
-			}
-		}
-	}
-	return ""
+type legacyInvocationArgs struct {
+	shouldHeal bool
+	asJSON     bool
+	homeFlag   string
+	repoFlag   string
+	positional []string
 }
 
-func hasJSONFlag(args []string) bool {
-	for _, tok := range args {
-		if tok == "--" {
-			break
-		}
-		if tok == "--json" || strings.HasPrefix(tok, "--json=") {
-			if tok == "--json" {
-				return true
-			}
-			_, v, _ := strings.Cut(tok, "=")
-			if b, err := strconv.ParseBool(v); err == nil && b {
-				return true
-			}
-		}
-	}
-	return false
+var legacyValueTakingFlags = map[string]bool{
+	"--home":               true,
+	"--repo":               true,
+	"--base":               true,
+	"--event":              true,
+	"--format":             true,
+	"--out":                true,
+	"--settings":           true,
+	"--cache-dir":          true,
+	"--kit-root":           true,
+	"--config":             true,
+	"--branch":             true,
+	"--agent-id":           true,
+	"--loaded-skill":       true,
+	"--model-tier":         true,
+	"--effort":             true,
+	"--reason":             true,
+	"--summary":            true,
+	"--domain":             true,
+	"--preset":             true,
+	"--harness":            true,
+	"--harnesses":          true,
+	"--test-roots":         true,
+	"--ignore-globs":       true,
+	"--tests-doc":          true,
+	"--profile":            true,
+	"--mode":               true,
+	"--scope":              true,
+	"--category":           true,
+	"--title":              true,
+	"--file":               true,
+	"--action":             true,
+	"--ttl":                true,
+	"--status":             true,
+	"--task":               true,
+	"--to":                 true,
+	"--from":               true,
+	"--round":              true,
+	"--siblings-checked":   true,
+	"--sibling-scope-note": true,
+	"--min-score":          true,
+	"--max-bytes":          true,
+	"--storage":            true,
+	"--repo-dir":           true,
+	"--timezone":           true,
+	"--clock-format":       true,
+	"--intent":             true,
+	"--findings":           true,
+	"--nits-dir":           true,
+	"--how-it-works":       true,
+	"--delivery-mode":      true,
+	"--push-policy":        true,
+	"--merge-strategy":     true,
+	"--default-branch":     true,
+	"--orchestration-mode": true,
 }
 
-func extractFlagValue(args []string, name string) string {
+func parseLegacyBoolFlag(tok string) (val bool, ok bool) {
+	_, raw, hasEq := strings.Cut(tok, "=")
+	if !hasEq {
+		return true, true
+	}
+	b, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, false
+	}
+	return b, true
+}
+
+func parseLegacyInvocationArgs(args []string) legacyInvocationArgs {
+	var parsed legacyInvocationArgs
+	sub := ""
+	skip := false
+	hasUninstall := false
 	for i := 0; i < len(args); i++ {
 		tok := args[i]
 		if tok == "--" {
 			break
 		}
-		if tok == name && i+1 < len(args) {
-			return args[i+1]
+		if tok == "-h" || tok == "--help" || tok == "-v" || tok == "--version" {
+			skip = true
+			continue
 		}
-		if strings.HasPrefix(tok, name+"=") {
-			return strings.TrimPrefix(tok, name+"=")
+		if tok == "--dry-run" || strings.HasPrefix(tok, "--dry-run=") {
+			if b, ok := parseLegacyBoolFlag(tok); ok && b {
+				skip = true
+			}
+			continue
+		}
+		if tok == "--uninstall" || strings.HasPrefix(tok, "--uninstall=") {
+			if b, ok := parseLegacyBoolFlag(tok); ok && b {
+				hasUninstall = true
+			}
+			continue
+		}
+		if tok == "--json" || strings.HasPrefix(tok, "--json=") {
+			if b, ok := parseLegacyBoolFlag(tok); ok {
+				parsed.asJSON = b
+			}
+			continue
+		}
+		if tok == "--home" && i+1 < len(args) {
+			parsed.homeFlag = args[i+1]
+			i++
+			continue
+		}
+		if strings.HasPrefix(tok, "--home=") {
+			parsed.homeFlag = strings.TrimPrefix(tok, "--home=")
+			continue
+		}
+		if tok == "--repo" && i+1 < len(args) {
+			parsed.repoFlag = args[i+1]
+			i++
+			continue
+		}
+		if strings.HasPrefix(tok, "--repo=") {
+			parsed.repoFlag = strings.TrimPrefix(tok, "--repo=")
+			continue
+		}
+		if strings.HasPrefix(tok, "-") {
+			if !strings.Contains(tok, "=") && legacyValueTakingFlags[tok] && i+1 < len(args) {
+				i++
+			}
+			continue
+		}
+		if sub == "" {
+			sub = tok
+			continue
+		}
+		parsed.positional = append(parsed.positional, tok)
+	}
+	if !skip && !hasUninstall {
+		switch sub {
+		case "", "help", "completion", "uninstall-repo", "install-global":
+			parsed.shouldHeal = false
+		default:
+			parsed.shouldHeal = true
 		}
 	}
-	return ""
+	return parsed
 }
 
-func shouldAutoHealLegacyInvocation(args []string) bool {
-	sub := ""
-	hasUninstall := false
-	for _, tok := range args {
-		if tok == "--" {
-			break
-		}
-		switch tok {
-		case "-h", "--help", "--version", "-v", "--dry-run":
-			return false
-		case "--uninstall":
-			hasUninstall = true
-		}
-		if sub == "" && !strings.HasPrefix(tok, "-") {
-			sub = tok
+func resolveGitRepoRootPureFS(dir string) string {
+	if strings.TrimSpace(dir) == "" {
+		return ""
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return ""
+	}
+	if root, err := config.FindRepoRoot(dir); err == nil && root != "" {
+		if dirs := gitutil.ResolveGitControlDirsPureFS(root); dirs.GitRoot != "" {
+			return dirs.GitRoot
 		}
 	}
-	if sub == "uninstall-repo" {
-		return false
+	return gitutil.ResolveGitControlDirsPureFS(dir).GitRoot
+}
+
+func resolveLegacyHealRepoRootPureFS(parsed legacyInvocationArgs) string {
+	if parsed.repoFlag != "" {
+		return resolveGitRepoRootPureFS(parsed.repoFlag)
 	}
-	if sub == "install-global" && hasUninstall {
-		return false
+	for _, tok := range parsed.positional {
+		if root := resolveGitRepoRootPureFS(tok); root != "" {
+			return root
+		}
 	}
-	return true
+	if parsed.homeFlag != "" {
+		return ""
+	}
+	if wd, err := os.Getwd(); err == nil && wd != "" {
+		return resolveGitRepoRootPureFS(wd)
+	}
+	return ""
 }
 
 type exitError struct {

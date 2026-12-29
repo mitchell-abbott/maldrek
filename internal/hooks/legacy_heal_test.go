@@ -73,8 +73,113 @@ func TestHasLegacyUserArtifacts(t *testing.T) {
 			"XDG_CONFIG_HOME": filepath.Join(home, ".config"),
 			"XDG_STATE_HOME":  filepath.Join(home, ".local", "state"),
 		}
+		// Without plugin.json matching stewardkit -> false.
+		if HasLegacyUserArtifacts(LegacyHealOptions{HomeDir: home, Env: env, Platform: "linux"}) {
+			t.Fatal("expected false when plugin dir has no stewardkit plugin.json")
+		}
+		if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(`{"name":"stewardkit"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		if !HasLegacyUserArtifacts(LegacyHealOptions{HomeDir: home, Env: env, Platform: "linux"}) {
-			t.Fatal("expected true when legacy plugin dir exists")
+			t.Fatal("expected true when legacy plugin dir has stewardkit plugin.json")
+		}
+	})
+
+	t.Run("already healed home with cline maldrek managed hook returns false", func(t *testing.T) {
+		home := t.TempDir()
+		env := map[string]string{
+			"XDG_CONFIG_HOME": filepath.Join(home, ".config"),
+			"XDG_STATE_HOME":  filepath.Join(home, ".local", "state"),
+		}
+		// Existing maldrek config & state alongside leftover legacy ones -> false.
+		for _, rel := range []string{
+			".config/stewardkit/config.toml",
+			".config/maldrek/config.toml",
+			".local/state/stewardkit/old.json",
+			".local/state/maldrek/new.json",
+		} {
+			p := filepath.Join(home, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte("{}"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Healed Cline script with # maldrek:managed-hook.
+		clinePre := filepath.Join(home, "Documents", "Cline", "Hooks", "PreToolUse")
+		if err := os.MkdirAll(filepath.Dir(clinePre), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(clinePre, []byte("#!/usr/bin/env bash\n# maldrek:managed-hook\nexec maldrek hooks guard --event PreToolUse --format cline\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		// Preserved .kiro/steering/stewardkit.md without legacy markers.
+		kiroRule := filepath.Join(home, ".kiro", "steering", "stewardkit.md")
+		if err := os.MkdirAll(filepath.Dir(kiroRule), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(kiroRule, []byte("# Custom User Rules\nKeep me\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if HasLegacyUserArtifacts(LegacyHealOptions{HomeDir: home, Env: env, Platform: "linux"}) {
+			t.Fatal("expected false on already-healed home")
+		}
+	})
+
+	t.Run("legacy steward skill dir detected", func(t *testing.T) {
+		home := t.TempDir()
+		env := map[string]string{
+			"XDG_CONFIG_HOME": filepath.Join(home, ".config"),
+			"XDG_STATE_HOME":  filepath.Join(home, ".local", "state"),
+		}
+		skillDir := filepath.Join(home, ".claude", "skills", "steward-sweep")
+		if err := os.MkdirAll(skillDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if !HasLegacyUserArtifacts(LegacyHealOptions{HomeDir: home, Env: env, Platform: "linux"}) {
+			t.Fatal("expected true when legacy steward-sweep skill dir exists")
+		}
+	})
+
+	t.Run("hermes home override detected and sentinel invalidated on edit", func(t *testing.T) {
+		home := t.TempDir()
+		hermesHome := t.TempDir()
+		env := map[string]string{
+			"XDG_CONFIG_HOME": filepath.Join(home, ".config"),
+			"XDG_STATE_HOME":  filepath.Join(home, ".local", "state"),
+			"HERMES_HOME":     hermesHome,
+		}
+		opts := LegacyHealOptions{HomeDir: home, Env: env, Platform: "linux"}
+		cfgPath := filepath.Join(hermesHome, "config.yaml")
+		if err := os.WriteFile(cfgPath, []byte("hooks:\n  pre_tool_call:\n    - command: stewardkit hooks guard --event PreToolUse --format hermes\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if !HasLegacyUserArtifacts(opts) {
+			t.Fatal("expected true for legacy hook in $HERMES_HOME/config.yaml")
+		}
+		rep, err := HealLegacyUserInstallation(context.Background(), opts)
+		if err != nil || !rep.Triggered || len(rep.Warnings) != 0 {
+			t.Fatalf("HealLegacyUserInstallation = (%+v, %v), want triggered with 0 warnings", rep, err)
+		}
+		raw, _ := os.ReadFile(cfgPath)
+		if !strings.Contains(string(raw), "maldrek hooks guard") || strings.Contains(string(raw), "stewardkit hooks ") {
+			t.Fatalf("unexpected healed $HERMES_HOME/config.yaml: %s", string(raw))
+		}
+		// Sentinel should exist and make subsequent check return false.
+		sentinelPath := filepath.Join(home, ".local", "state", "maldrek", legacyHealedSentinelRel)
+		if _, err := os.Stat(sentinelPath); err != nil {
+			t.Fatalf("expected sentinel at %s: %v", sentinelPath, err)
+		}
+		if HasLegacyUserArtifacts(opts) {
+			t.Fatal("expected false after heal + sentinel recorded")
+		}
+		// Editing the file re-adding legacy hook invalidates sentinel.
+		if err := os.WriteFile(cfgPath, []byte("hooks:\n  pre_tool_call:\n    - command: stewardkit hooks guard --event PreToolUse --format hermes\n  extra: true\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if !HasLegacyUserArtifacts(opts) {
+			t.Fatal("expected true after file modified to re-add legacy hook")
 		}
 	})
 
@@ -403,5 +508,200 @@ func TestHealLegacyGitHooks_RepoOnly(t *testing.T) {
 	rawPush, _ := os.ReadFile(prePush)
 	if string(rawPush) != customPrePush {
 		t.Fatalf("custom pre-push modified: %q", string(rawPush))
+	}
+}
+
+func TestHealLegacyBundledSkills_SymlinkUnlink(t *testing.T) {
+	home := t.TempDir()
+	outsideTarget := t.TempDir()
+	targetFile := filepath.Join(outsideTarget, "SKILL.md")
+	if err := os.WriteFile(targetFile, []byte("do not delete"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	skillLink := filepath.Join(home, ".claude", "skills", "steward-init")
+	if err := os.MkdirAll(filepath.Dir(skillLink), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideTarget, skillLink); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	report := &LegacyHealReport{Actions: []LegacyHealAction{}, Warnings: []string{}}
+	resolveOpts := config.ResolveOptions{HomeDir: home, Platform: "linux"}
+	healLegacyBundledSkills(resolveOpts, false, report)
+	if !report.Triggered || len(report.Actions) != 1 || report.Actions[0].Detail != "unlinked legacy symlink" {
+		t.Fatalf("unexpected report: %+v", report)
+	}
+	if _, err := os.Lstat(skillLink); !os.IsNotExist(err) {
+		t.Fatal("expected legacy skill symlink unlinked")
+	}
+	if _, err := os.Stat(targetFile); err != nil {
+		t.Fatalf("symlink target was unexpectedly deleted: %v", err)
+	}
+}
+
+func TestHealLegacyAntigravityPluginDir_Symlinks(t *testing.T) {
+	home := t.TempDir()
+	pluginsRoot := filepath.Join(home, ".gemini", "config", "plugins")
+	if err := os.MkdirAll(pluginsRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	legacyLink := filepath.Join(pluginsRoot, config.LegacyDirName)
+
+	// 1. Broken symlink -> unlinked.
+	if err := os.Symlink(filepath.Join(t.TempDir(), "does-not-exist"), legacyLink); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if !isLegacyAntigravityPluginArtifact(legacyLink) {
+		t.Fatal("expected broken legacy plugin symlink detected")
+	}
+	report := &LegacyHealReport{Actions: []LegacyHealAction{}, Warnings: []string{}}
+	healLegacyAntigravityPluginDir(home, false, report)
+	if !report.Triggered || len(report.Actions) != 1 || report.Actions[0].Action != "unlinked" {
+		t.Fatalf("broken symlink report = %+v", report)
+	}
+	if _, err := os.Lstat(legacyLink); !os.IsNotExist(err) {
+		t.Fatal("expected broken symlink removed")
+	}
+
+	// 2. Live symlink to non-stewardkit target -> preserved with warning.
+	otherDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(otherDir, "plugin.json"), []byte(`{"name":"other-plugin"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(otherDir, legacyLink); err != nil {
+		t.Fatal(err)
+	}
+	if isLegacyAntigravityPluginArtifact(legacyLink) {
+		t.Fatal("expected non-stewardkit symlink not detected as legacy artifact")
+	}
+	report2 := &LegacyHealReport{Actions: []LegacyHealAction{}, Warnings: []string{}}
+	healLegacyAntigravityPluginDir(home, false, report2)
+	if report2.Triggered || len(report2.Warnings) == 0 {
+		t.Fatalf("expected warning and no trigger for non-stewardkit symlink, got %+v", report2)
+	}
+	if _, err := os.Lstat(legacyLink); err != nil {
+		t.Fatal("expected non-stewardkit symlink preserved")
+	}
+	_ = os.Remove(legacyLink)
+
+	// 3. Live symlink to stewardkit target -> unlinked without deleting target.
+	skDir := t.TempDir()
+	skPJ := filepath.Join(skDir, "plugin.json")
+	if err := os.WriteFile(skPJ, []byte(`{"name":"stewardkit"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(skDir, legacyLink); err != nil {
+		t.Fatal(err)
+	}
+	report3 := &LegacyHealReport{Actions: []LegacyHealAction{}, Warnings: []string{}}
+	healLegacyAntigravityPluginDir(home, false, report3)
+	if !report3.Triggered || len(report3.Actions) != 1 || report3.Actions[0].Action != "unlinked" {
+		t.Fatalf("matching symlink report = %+v", report3)
+	}
+	if _, err := os.Lstat(legacyLink); !os.IsNotExist(err) {
+		t.Fatal("expected matching stewardkit symlink unlinked")
+	}
+	if _, err := os.Stat(skPJ); err != nil {
+		t.Fatalf("expected symlink target preserved: %v", err)
+	}
+}
+
+func TestHealLegacyGlobalRules_PreservesFencedMarkers(t *testing.T) {
+	home := t.TempDir()
+	rulePath := filepath.Join(home, ".kiro", "steering", "stewardkit.md")
+	if err := os.MkdirAll(filepath.Dir(rulePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	content := "# Header\n\n```markdown\n<!-- stewardkit:start -->\nexample\n<!-- stewardkit:end -->\n```\n\n<!-- stewardkit:start -->\nreal legacy\n<!-- stewardkit:end -->\n"
+	if err := os.WriteFile(rulePath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report := &LegacyHealReport{Actions: []LegacyHealAction{}, Warnings: []string{}}
+	healLegacyGlobalRules(home, false, report)
+	if !report.Triggered || len(report.Warnings) != 0 {
+		t.Fatalf("unexpected report: %+v", report)
+	}
+	gotBytes, err := os.ReadFile(rulePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(gotBytes)
+	if !strings.Contains(got, "```markdown\n<!-- stewardkit:start -->\nexample\n<!-- stewardkit:end -->\n```") {
+		t.Fatalf("fenced example markers were clobbered: %q", got)
+	}
+	if strings.Contains(got, "real legacy") {
+		t.Fatalf("real legacy managed block was not stripped: %q", got)
+	}
+}
+
+func TestHasLegacyGitHooks_PureFSAndWorktree(t *testing.T) {
+	repo := t.TempDir()
+	runTestGit(t, repo, "init", "-b", "main")
+	runTestGit(t, repo, "config", "user.email", "test@example.com")
+	runTestGit(t, repo, "config", "user.name", "Test")
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("hi\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, repo, "add", "README.md")
+	runTestGit(t, repo, "commit", "-m", "init")
+
+	if HasLegacyGitHooks(repo) {
+		t.Fatal("expected false before legacy hook exists")
+	}
+	wt := filepath.Join(t.TempDir(), "wt")
+	runTestGit(t, repo, "worktree", "add", "-b", "wt-branch", wt, "main")
+
+	hooksDir := filepath.Join(repo, ".git", "hooks")
+	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hooksDir, "pre-commit"), []byte("#!/bin/sh\n# stewardkit-managed-hook: v1 (pre-commit)\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !HasLegacyGitHooks(repo) {
+		t.Fatal("expected true on standard repo")
+	}
+	if !HasLegacyGitHooks(wt) {
+		t.Fatal("expected true on linked worktree")
+	}
+}
+
+func TestHealLegacyRepoGitHooks_ModeExcluded(t *testing.T) {
+	home := t.TempDir()
+	repo := t.TempDir()
+	runTestGit(t, repo, "init", "-b", "main")
+	hooksDir := filepath.Join(repo, ".git", "hooks")
+	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	preCommit := filepath.Join(hooksDir, "pre-commit")
+	orig := "#!/bin/sh\n# stewardkit-managed-hook: v1 (pre-commit)\nexec stewardkit hooks run pre-commit -- \"$@\"\n"
+	if err := os.WriteFile(preCommit, []byte(orig), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{
+		"XDG_CONFIG_HOME": filepath.Join(home, ".config"),
+		"XDG_STATE_HOME":  filepath.Join(home, ".local", "state"),
+	}
+	userCfg := filepath.Join(home, ".config", "maldrek", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(userCfg), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(userCfg, []byte("[maldrek.projectless]\nexclude_paths = [\""+filepath.ToSlash(repo)+"\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report := &LegacyHealReport{Actions: []LegacyHealAction{}, Warnings: []string{}}
+	healLegacyRepoGitHooks(context.Background(), repo, LegacyHealOptions{
+		HomeDir:  home,
+		RepoRoot: repo,
+		Env:      env,
+		Platform: "linux",
+	}, report)
+	if report.Triggered || len(report.Actions) != 0 {
+		t.Fatalf("expected ModeExcluded repo to be skipped, got %+v", report)
+	}
+	raw, _ := os.ReadFile(preCommit)
+	if string(raw) != orig {
+		t.Fatalf("ModeExcluded repo hook was modified: %q", string(raw))
 	}
 }

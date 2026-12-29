@@ -1697,16 +1697,17 @@ func CheckGitHygiene(ctx context.Context, repoRoot string, cfg *config.Config) c
 		ctx,
 		repoRoot,
 		"-c", "core.quotepath=false",
-		"ls-files", "--", config.LocalConfigFilename,
+		"ls-files", "--", config.LocalConfigFilename, config.LegacyLocalConfigFilename,
 	)
 	if trackedErr == nil && strings.TrimSpace(trackedRes.Stdout) != "" {
+		trackedNames := strings.Join(strings.Fields(strings.TrimSpace(trackedRes.Stdout)), ", ")
 		return checks.CheckResult{
 			Name:   "git_hygiene",
 			Status: checks.StatusFail,
 			Detail: fmt.Sprintf(
 				"%s is tracked in git — untrack it with `git rm --cached %s` and add it to .gitignore",
-				config.LocalConfigFilename,
-				config.LocalConfigFilename,
+				trackedNames,
+				trackedNames,
 			),
 		}
 	}
@@ -1718,15 +1719,17 @@ func CheckGitHygiene(ctx context.Context, repoRoot string, cfg *config.Config) c
 	}
 
 	var warnings []string
-	localFile := filepath.Join(repoRoot, config.LocalConfigFilename)
-	if pathExistsSafe(localFile) {
-		ignoreRes, _ := gitutil.RunGit(ctx, repoRoot, "check-ignore", "-q", config.LocalConfigFilename)
-		if ignoreRes.ExitCode == 1 {
-			warnings = append(warnings, fmt.Sprintf(
-				"%s is not gitignored — add %s to .gitignore",
-				config.LocalConfigFilename,
-				config.LocalConfigFilename,
-			))
+	for _, localName := range []string{config.LocalConfigFilename, config.LegacyLocalConfigFilename} {
+		localFile := filepath.Join(repoRoot, localName)
+		if pathExistsSafe(localFile) {
+			ignoreRes, _ := gitutil.RunGit(ctx, repoRoot, "check-ignore", "-q", localName)
+			if ignoreRes.ExitCode == 1 {
+				warnings = append(warnings, fmt.Sprintf(
+					"%s is not gitignored — add %s to .gitignore",
+					localName,
+					localName,
+				))
+			}
 		}
 	}
 	if branch == cfg.Git.DefaultBranch {
@@ -2074,7 +2077,7 @@ func discoverSpecialistSkillsWithAge(sdir string, managed map[string]bool, needA
 		var ts time.Time
 		fm := skills.ParseFrontmatter(string(raw))
 		if fm != nil {
-			if fmName := strings.TrimSpace(fm["name"]); fmName != "" && managed[fmName] {
+			if fmName := strings.TrimSpace(fm["name"]); fmName != "" && (managed[fmName] || skills.IsReservedManagedSkillName(fmName)) {
 				return true // valid SKILL.md, but managed — stop descending without counting
 			}
 			if needAge {
@@ -2094,7 +2097,7 @@ func discoverSpecialistSkillsWithAge(sdir string, managed map[string]bool, needA
 
 	for _, child := range entries {
 		cname := child.Name()
-		if managed[cname] || strings.HasPrefix(cname, ".") {
+		if managed[cname] || skills.IsReservedManagedSkillName(cname) || strings.HasPrefix(cname, ".") {
 			continue
 		}
 		childPath := filepath.Join(sdir, cname)
@@ -2111,7 +2114,7 @@ func discoverSpecialistSkillsWithAge(sdir string, managed map[string]bool, needA
 		sort.Slice(grandchildren, func(i, j int) bool { return grandchildren[i].Name() < grandchildren[j].Name() })
 		for _, gc := range grandchildren {
 			gname := gc.Name()
-			if managed[gname] || strings.HasPrefix(gname, ".") {
+			if managed[gname] || skills.IsReservedManagedSkillName(gname) || strings.HasPrefix(gname, ".") {
 				continue
 			}
 			gcPath := filepath.Join(childPath, gname)
@@ -2912,6 +2915,10 @@ func RunDoctor(ctx context.Context, repoRoot string, opts DoctorOptions) (*Docto
 	sharedPath := filepath.Join(root, config.ConfigFilename)
 	_, lerr := os.Lstat(sharedPath)
 	sharedPresent := lerr == nil
+	if !sharedPresent && errors.Is(lerr, os.ErrNotExist) {
+		_, legErr := os.Lstat(filepath.Join(root, config.LegacyConfigFilename))
+		sharedPresent = legErr == nil
+	}
 	if sharedPresent {
 		scfg, serr := config.Load(ctx, root, config.LoadOptions{
 			DisableLocal: true,
@@ -2929,6 +2936,10 @@ func RunDoctor(ctx context.Context, repoRoot string, opts DoctorOptions) (*Docto
 
 	_, localLerr := os.Lstat(filepath.Join(root, config.LocalConfigFilename))
 	localMissing := errors.Is(localLerr, os.ErrNotExist)
+	if localMissing {
+		_, legLocalErr := os.Lstat(filepath.Join(root, config.LegacyLocalConfigFilename))
+		localMissing = errors.Is(legLocalErr, os.ErrNotExist)
+	}
 
 	if sharedCfg != nil {
 		loadedCfg = sharedCfg
@@ -3177,12 +3188,13 @@ func checkScaffoldCIDrift(ctx context.Context, root string, cfg *config.Config, 
 }
 
 func checkLegacyMigration(repoRoot string, cfg *config.Config) checks.CheckResult {
-	_ = repoRoot
 	var active []string
-	if cfg != nil && cfg.LegacyConfigActive {
+	_, legacyCfgErr := os.Lstat(filepath.Join(repoRoot, config.LegacyConfigFilename))
+	if (cfg != nil && cfg.LegacyConfigActive) || legacyCfgErr == nil {
 		active = append(active, config.LegacyConfigFilename)
 	}
-	if cfg != nil && cfg.LegacySpecialistsActive {
+	_, legacySpecErr := os.Lstat(filepath.Join(repoRoot, config.LegacySpecialistsRepoDir))
+	if (cfg != nil && cfg.LegacySpecialistsActive) || legacySpecErr == nil {
 		active = append(active, config.LegacySpecialistsRepoDir)
 	}
 	if len(active) > 0 {

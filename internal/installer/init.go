@@ -340,6 +340,20 @@ func prevalidateInitTargets(
 			),
 		}
 	}
+	legacyCfgFile, err := fsutil.EnsureContained(root, config.LegacyConfigFilename)
+	if err != nil {
+		return &config.ConfigError{Msg: err.Error(), Err: err}
+	}
+	if _, lerr := os.Lstat(legacyCfgFile); lerr == nil && !opts.Force {
+		return &config.ConfigError{
+			Msg: fmt.Sprintf(
+				"%s already exists in %s; run `maldrek sync` to migrate it to %s, or pass `--force` to overwrite.",
+				config.LegacyConfigFilename,
+				root,
+				config.ConfigFilename,
+			),
+		}
+	}
 	for _, sc := range scaffolds {
 		if _, err := fsutil.EnsureContained(root, sc.relPath); err != nil {
 			return &config.ConfigError{Msg: err.Error(), Err: err}

@@ -466,7 +466,10 @@ func resolveScaffoldRootAndConfig(ctx context.Context, repoRoot string, opts Opt
 	cfg := opts.Config
 	if cfg == nil {
 		cfgCandidate := filepath.Join(root, config.ConfigFilename)
-		if _, lErr := os.Lstat(cfgCandidate); errors.Is(lErr, os.ErrNotExist) {
+		legacyCandidate := filepath.Join(root, config.LegacyConfigFilename)
+		_, lErr := os.Lstat(cfgCandidate)
+		_, legErr := os.Lstat(legacyCandidate)
+		if errors.Is(lErr, os.ErrNotExist) && errors.Is(legErr, os.ErrNotExist) {
 			return "", false, nil, newScaffoldError(
 				"missing %s; scaffold-ci requires Project Mode — run `maldrek init` first",
 				config.ConfigFilename,

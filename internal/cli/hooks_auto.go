@@ -57,7 +57,7 @@ func applyHarnessHooks(
 		return "skip", harnessID, "repo-level hooks only (configured by 'maldrek init')", nil
 	}
 	if !userLevel && strings.TrimSpace(capEntry.RepoPathRel) == "" {
-		return "skip", harnessID, "user-level hooks only (configured by 'stewardkit install-global')", nil
+		return "skip", harnessID, "user-level hooks only (configured by 'maldrek install-global')", nil
 	}
 
 	opts := hooks.HarnessHookOptions{

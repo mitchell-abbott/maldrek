@@ -130,21 +130,23 @@ func checkStewardkitInitAntiTamper(
 				"cannot resolve target repository root before 'maldrek init'; failing closed under config anti-tamper policy",
 			)
 		}
-		cand := filepath.Join(targetRoot, config.ConfigFilename)
-		if _, err := os.Lstat(cand); err == nil {
-			return denyGuardDecision(
-				mode,
-				event,
-				"git_hook_bypass",
-				fmt.Sprintf("re-initializing existing %q via 'maldrek init' is forbidden for agent sessions (owner-terminal-only policy; use additive 'maldrek sync --backfill-config' or read-only '--detect'/'--dry-run')", prescreens.RedactSecretsInText(config.ConfigFilename)),
-			)
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return denyGuardDecision(
-				mode,
-				event,
-				"git_hook_bypass",
-				fmt.Sprintf("cannot verify absence of %q before 'maldrek init' (%s); failing closed under config anti-tamper policy", prescreens.RedactSecretsInText(config.ConfigFilename), prescreens.RedactSecretsInText(err.Error())),
-			)
+		for _, cfgName := range []string{config.ConfigFilename, config.LegacyConfigFilename} {
+			cand := filepath.Join(targetRoot, cfgName)
+			if _, err := os.Lstat(cand); err == nil {
+				return denyGuardDecision(
+					mode,
+					event,
+					"git_hook_bypass",
+					fmt.Sprintf("re-initializing existing %q via 'maldrek init' is forbidden for agent sessions (owner-terminal-only policy; use additive 'maldrek sync --backfill-config' or read-only '--detect'/'--dry-run')", prescreens.RedactSecretsInText(cfgName)),
+				)
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return denyGuardDecision(
+					mode,
+					event,
+					"git_hook_bypass",
+					fmt.Sprintf("cannot verify absence of %q before 'maldrek init' (%s); failing closed under config anti-tamper policy", prescreens.RedactSecretsInText(cfgName), prescreens.RedactSecretsInText(err.Error())),
+				)
+			}
 		}
 	}
 	return nil

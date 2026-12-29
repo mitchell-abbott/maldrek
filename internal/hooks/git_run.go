@@ -739,6 +739,7 @@ func checkPreCommitRepoSync(
 	}
 	managedSet := make(map[string]bool)
 	managedSet[strings.ToLower(config.ConfigFilename)] = true
+	managedSet[strings.ToLower(config.LegacyConfigFilename)] = true
 	for _, t := range harnesses.RepoManagedTargets(cfg) {
 		managedSet[strings.ToLower(normalizeConfigRelPath(t.RelPath, platform))] = true
 	}

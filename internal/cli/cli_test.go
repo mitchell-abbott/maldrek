@@ -2044,4 +2044,142 @@ func TestLegacyInvocationAutoHealAndInstallGlobalAndSyncCLI(t *testing.T) {
 			t.Fatalf("expected legacy .stewardkit.toml to be removed after sync migration, err=%v", err)
 		}
 	})
+
+	t.Run("legacy_invocation_fast_path_skips_git_subprocess_when_already_healed", func(t *testing.T) {
+		home := t.TempDir()
+		repo := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+		t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+
+		hooksDir := filepath.Join(repo, ".git", "hooks")
+		if err := os.MkdirAll(hooksDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		preCommit := filepath.Join(hooksDir, "pre-commit")
+		if err := os.WriteFile(preCommit, []byte("#!/bin/sh\n# maldrek-managed-hook: pre-commit\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, ".maldrek.toml"), []byte("[maldrek]\nprofile = \"light\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		// Force PATH empty so any git subprocess spawn would fail.
+		t.Setenv("PATH", "")
+		t.Chdir(repo)
+
+		var stdout, stderr bytes.Buffer
+		code := cli.RunWithProgram("stewardkit", []string{"hooks", "guard", "--event", "PreToolUse"}, &stdout, &stderr)
+		if code != 0 {
+			t.Fatalf("expected exit 0 on already-healed legacy invocation with empty PATH, got %d (out=%s err=%s)", code, stdout.String(), stderr.String())
+		}
+		if strings.Contains(stderr.String(), "legacy-heal") {
+			t.Fatalf("unexpected legacy-heal warning on already-healed machine: %s", stderr.String())
+		}
+	})
+
+	t.Run("legacy_invocation_skips_heal_for_uninstall_and_dry_run_flags", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+		t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+
+		legacyCfg := filepath.Join(home, ".config", "stewardkit", "config.toml")
+		targetCfg := filepath.Join(home, ".config", "maldrek", "config.toml")
+		if err := os.MkdirAll(filepath.Dir(legacyCfg), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(legacyCfg, []byte("[stewardkit.hygiene]\nmin_free_disk_gb = 4.0\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		cases := [][]string{
+			{"--home", home, "install-global", "--uninstall"},
+			{"--home", home, "install-global", "--uninstall=true"},
+			{"--home", home, "config", "show", "--dry-run=true"},
+			{"--home", home, "uninstall-repo"},
+			{"--home", home, "help"},
+			{"--home", home, "completion", "bash"},
+		}
+		for _, args := range cases {
+			var stdout, stderr bytes.Buffer
+			_ = cli.RunWithProgram("stewardkit", args, &stdout, &stderr)
+			if _, err := os.Stat(targetCfg); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("args %v unexpectedly triggered legacy auto-heal creating %s (err=%v)", args, targetCfg, err)
+			}
+			if _, err := os.Stat(legacyCfg); err != nil {
+				t.Fatalf("args %v unexpectedly removed %s (err=%v)", args, legacyCfg, err)
+			}
+		}
+	})
+
+	t.Run("install_global_home_flag_does_not_touch_ambient_cwd_git_hooks", func(t *testing.T) {
+		sandboxHome := t.TempDir()
+		ambientRepo := t.TempDir()
+		t.Setenv("HOME", sandboxHome)
+		t.Setenv("XDG_CONFIG_HOME", filepath.Join(sandboxHome, ".config"))
+		t.Setenv("XDG_STATE_HOME", filepath.Join(sandboxHome, ".local", "state"))
+
+		hooksDir := filepath.Join(ambientRepo, ".git", "hooks")
+		if err := os.MkdirAll(hooksDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		preCommit := filepath.Join(hooksDir, "pre-commit")
+		legacyHook := "#!/bin/sh\n# stewardkit-managed-hook: pre-commit\nexit 0\n"
+		if err := os.WriteFile(preCommit, []byte(legacyHook), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		t.Chdir(ambientRepo)
+		code, out, errOut := runCLI(t, nil, "install-global", "--home", sandboxHome, "--harnesses", "claude", "--json")
+		if code != 0 {
+			t.Fatalf("install-global exit = %d, out=%s, err=%s", code, out, errOut)
+		}
+
+		gotHook, err := os.ReadFile(preCommit)
+		if err != nil {
+			t.Fatalf("read ambient pre-commit hook: %v", err)
+		}
+		if string(gotHook) != legacyHook {
+			t.Fatalf("install-global --home modified ambient CWD .git/hooks/pre-commit:\ngot:  %q\nwant: %q", string(gotHook), legacyHook)
+		}
+	})
+
+	t.Run("check_tests_and_hooks_allow_once_recognize_legacy_stewardkit_toml", func(t *testing.T) {
+		repo := t.TempDir()
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+		t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+
+		legacyCfg := "[stewardkit]\nprofile = \"light\"\n\n[stewardkit.docs]\ntests = \"docs/tests.md\"\n\n[stewardkit.tests]\nroots = [\"pkg\"]\n"
+		if err := os.WriteFile(filepath.Join(repo, ".stewardkit.toml"), []byte(legacyCfg), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(repo, "pkg"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, "pkg", "foo_test.go"), []byte("package pkg\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(repo, "docs"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, "docs", "tests.md"), []byte("# Tests\n\n### pkg/foo_test.go\n\nTest coverage.\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		code, out, errOut := runCLI(t, nil, "check-tests", repo, "--json")
+		if code != 0 {
+			t.Fatalf("check-tests on .stewardkit.toml repo exit = %d, out=%s, err=%s", code, out, errOut)
+		}
+
+		code, out, errOut = runCLI(t, nil, "hooks", "allow-once", "--repo", repo, "--action", "lead-edit", "--reason", "legacy config test")
+		if code != 0 {
+			t.Fatalf("hooks allow-once on .stewardkit.toml repo exit = %d, out=%s, err=%s", code, out, errOut)
+		}
+		if strings.Contains(out, "repo_target") {
+			t.Fatalf("hooks allow-once failed to recognize .stewardkit.toml as a Maldrek project:\n%s", out)
+		}
+	})
 }

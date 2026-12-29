@@ -99,6 +99,16 @@ func IsCodeFenceClose(line string, fenceChar byte, fenceLen int) bool {
 // ScanMarkers scans text line-by-line for standalone start/end markers outside
 // CommonMark fenced code blocks.
 func ScanMarkers(text string) (starts, ends []MarkerMatch) {
+	return scanMarkers(text, StartMarker, EndMarker)
+}
+
+// ScanLegacyMarkers scans text line-by-line for standalone legacy stewardkit
+// start/end markers outside CommonMark fenced code blocks.
+func ScanLegacyMarkers(text string) (starts, ends []MarkerMatch) {
+	return scanMarkers(text, LegacyStartMarker, LegacyEndMarker)
+}
+
+func scanMarkers(text, startMarker, endMarker string) (starts, ends []MarkerMatch) {
 	var inFence bool
 	var fenceChar byte
 	var fenceLen int
@@ -143,23 +153,23 @@ func ScanMarkers(text string) (starts, ends []MarkerMatch) {
 			fenceLen = run
 		} else {
 			trimmed := strings.Trim(lineBody, " \t")
-			if trimmed == StartMarker {
-				mStart := lineStart + strings.Index(lineBody, StartMarker)
+			if trimmed == startMarker {
+				mStart := lineStart + strings.Index(lineBody, startMarker)
 				starts = append(starts, MarkerMatch{
 					LineNo:      lineNo,
 					LineStart:   lineStart,
 					MarkerStart: mStart,
-					MarkerEnd:   mStart + len(StartMarker),
+					MarkerEnd:   mStart + len(startMarker),
 					LineEnd:     lineEnd,
 					EOLLen:      eolLen,
 				})
-			} else if trimmed == EndMarker {
-				mStart := lineStart + strings.Index(lineBody, EndMarker)
+			} else if trimmed == endMarker {
+				mStart := lineStart + strings.Index(lineBody, endMarker)
 				ends = append(ends, MarkerMatch{
 					LineNo:      lineNo,
 					LineStart:   lineStart,
 					MarkerStart: mStart,
-					MarkerEnd:   mStart + len(EndMarker),
+					MarkerEnd:   mStart + len(endMarker),
 					LineEnd:     lineEnd,
 					EOLLen:      eolLen,
 				})
@@ -178,6 +188,30 @@ func HasMarkers(text string) bool {
 	return len(starts) > 0 && len(ends) > 0
 }
 
+// HasLegacyMarkers reports whether text contains at least one standalone legacy
+// start and end marker outside fenced code blocks.
+func HasLegacyMarkers(text string) bool {
+	starts, ends := ScanLegacyMarkers(text)
+	return len(starts) > 0 && len(ends) > 0
+}
+
+// SwapLegacyMarkers replaces a valid standalone legacy stewardkit marker pair
+// outside fenced code blocks with StartMarker/EndMarker, preserving all other
+// bytes (including fenced code examples and EOLs). Returns (text, false) if
+// Maldrek markers already exist outside fences or no valid legacy pair exists.
+func SwapLegacyMarkers(text string) (swapped string, changed bool) {
+	if HasMarkers(text) {
+		return text, false
+	}
+	starts, ends := ScanLegacyMarkers(text)
+	if len(starts) != 1 || len(ends) != 1 || ends[0].MarkerStart < starts[0].MarkerStart {
+		return text, false
+	}
+	s := starts[0]
+	e := ends[0]
+	return text[:s.MarkerStart] + StartMarker + text[s.MarkerEnd:e.MarkerStart] + EndMarker + text[e.MarkerEnd:], true
+}
+
 func joinLineNumbers(matches []MarkerMatch) string {
 	parts := make([]string, len(matches))
 	for i, m := range matches {
@@ -187,27 +221,31 @@ func joinLineNumbers(matches []MarkerMatch) string {
 }
 
 func locateMarkers(text, pathLabel string) (startM, endM MarkerMatch, found bool, err error) {
+	return locateMarkersFor(text, pathLabel, StartMarker, EndMarker)
+}
+
+func locateMarkersFor(text, pathLabel, startMarker, endMarker string) (startM, endM MarkerMatch, found bool, err error) {
 	label := normalizePathLabel(pathLabel)
-	starts, ends := ScanMarkers(text)
+	starts, ends := scanMarkers(text, startMarker, endMarker)
 
 	if len(starts) > 1 {
 		return MarkerMatch{}, MarkerMatch{}, false, &MarkerError{
-			Msg: fmt.Sprintf("%s: duplicate start marker (%s) on lines %s", label, StartMarker, joinLineNumbers(starts)),
+			Msg: fmt.Sprintf("%s: duplicate start marker (%s) on lines %s", label, startMarker, joinLineNumbers(starts)),
 		}
 	}
 	if len(ends) > 1 {
 		return MarkerMatch{}, MarkerMatch{}, false, &MarkerError{
-			Msg: fmt.Sprintf("%s: duplicate end marker (%s) on lines %s", label, EndMarker, joinLineNumbers(ends)),
+			Msg: fmt.Sprintf("%s: duplicate end marker (%s) on lines %s", label, endMarker, joinLineNumbers(ends)),
 		}
 	}
 	if len(starts) == 1 && len(ends) == 0 {
 		return MarkerMatch{}, MarkerMatch{}, false, &MarkerError{
-			Msg: fmt.Sprintf("%s: unclosed start marker (%s) on line %d", label, StartMarker, starts[0].LineNo),
+			Msg: fmt.Sprintf("%s: unclosed start marker (%s) on line %d", label, startMarker, starts[0].LineNo),
 		}
 	}
 	if len(starts) == 0 && len(ends) == 1 {
 		return MarkerMatch{}, MarkerMatch{}, false, &MarkerError{
-			Msg: fmt.Sprintf("%s: stray end marker (%s) on line %d", label, EndMarker, ends[0].LineNo),
+			Msg: fmt.Sprintf("%s: stray end marker (%s) on line %d", label, endMarker, ends[0].LineNo),
 		}
 	}
 	if len(starts) == 0 && len(ends) == 0 {
@@ -348,7 +386,19 @@ func UpsertManagedBlock(existing, blockBody, pathLabel string) (string, error) {
 //   - Returns ("", true, nil) if removing the block leaves the file empty or whitespace-only.
 //   - Returns a *MarkerError if markers are malformed.
 func RemoveManagedBlock(existing, pathLabel string) (string, bool, error) {
-	startM, endM, found, err := locateMarkers(existing, pathLabel)
+	return removeManagedBlockFor(existing, pathLabel, StartMarker, EndMarker)
+}
+
+// RemoveLegacyManagedBlock strips a standalone legacy stewardkit managed block
+// outside fenced code blocks, preserving surrounding user content and dominant
+// EOL. Returns (existing, false, nil) if absent, ("", true, nil) if only the
+// block existed, or *MarkerError if legacy markers are malformed.
+func RemoveLegacyManagedBlock(existing, pathLabel string) (string, bool, error) {
+	return removeManagedBlockFor(existing, pathLabel, LegacyStartMarker, LegacyEndMarker)
+}
+
+func removeManagedBlockFor(existing, pathLabel, startMarker, endMarker string) (string, bool, error) {
+	startM, endM, found, err := locateMarkersFor(existing, pathLabel, startMarker, endMarker)
 	if err != nil || !found {
 		return existing, false, err
 	}

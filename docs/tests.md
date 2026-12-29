@@ -235,6 +235,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestLookupEnvFallback`: Verifies `LookupEnv` and `GetEnv` prefer non-empty `MALDREK_*` values and fall back to matching `STEWARDKIT_*` environment variables when primary values are unset or empty.
 - `TestMigrateLegacyUserState`: Verifies `MigrateLegacyUserState` creates nothing when no legacy sources exist, honors dry-run without writing, migrates `~/.config/stewardkit/config.toml` and external state directories without clobbering existing `maldrek` targets, and rejects symlinked sources.
 - `TestResolveWithSourcesLegacyRepoFallback`: Verifies read-only fallback loading of legacy `.stewardkit.toml`, `.stewardkit.local.toml`, and `.stewardkit/specialists`, migration warnings, upward `FindRepoRoot` discovery, and precedence when `.maldrek.toml` is present.
+- `TestLegacyF1Fixes`: Rejects legacy `.stewardkit.toml` and `.stewardkit.local.toml` entries in `bar.exempt_review_files`, marks `LegacySpecialistsActive` when `repo_dir` explicitly points to `.stewardkit/specialists`, and verifies legacy fallback across `ValidateLocalConfig`, global config resolution, and harness backfill warnings.
 
 ### internal/config/model_tiers_test.go
 
@@ -260,6 +261,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestParseSkillFrontmatterLargeContinuations`: Verifies linear-time YAML frontmatter parsing on large indented continuations.
 - `TestDefaultCountSpecialistSkillsConfigGate`: Verifies that default specialist skill counting respects active configuration gates and harness paths.
 - `TestDetectMarshalJSONRedactsSecretsWithoutMutation`: Verifies that `detect` report and rule-file JSON marshalers disable HTML escaping, emit non-nil empty arrays, and redact embedded secrets without mutating caller structs.
+- `TestDetectLegacyFallbackAndSkillFilter`: Detects `.stewardkit.local.toml` and legacy managed markers during repo onboarding while skipping reserved `steward-*` and `maldrek-*` bundled skills when counting tailored specialists.
 
 ### internal/doctor/doctor_test.go
 
@@ -284,6 +286,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestDoctorArchitectHandoffVisibilityAndBackfill`: Verifies `maldrek doctor` surfaces `architect_handoff` in Check `specialists` and emits/clears `config_backfill` advisories when project or user config omits it.
 - `TestDoctorWorkflowAndFindingsHygieneFailClosedOnFatalGitError`: Verifies `doctor` fails closed on fatal git inspection errors in both `workflow` and `findings_hygiene` checks rather than skipping them silently.
 - `TestDoctorLegacyMigrationCheck`: Verifies `doctor`'s `legacy_migration` check passes on clean `maldrek` repositories and warns when legacy `.stewardkit.toml` config or `.stewardkit/specialists` directories remain.
+- `TestDoctorLegacyFallbackParity`: Runs `repo_sync` in Project Mode on legacy `.stewardkit.toml` repositories rather than skipping as global mode, honors `.stewardkit.local.toml`, and filters reserved legacy `steward-*` skills from specialist discovery.
 
 ### internal/findings/findings_test.go
 
@@ -317,6 +320,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestReadBytesAndUTF8BoundedAndInRoot`: Verifies bounded regular-file byte and UTF-8 reads via `ReadRegularUTF8Bounded` paired with `EnsureContained` root-containment checks.
 - `TestWriteFileAtomicAndInRoot`: Verifies atomic file replacement and root-contained atomic writes with permissions preserved.
 - `TestSplitCommandLineAndProcessGroup`: Verifies command-line splitting and subprocess process-group cleanup helpers.
+- `TestRemoveDirNoFollow`: Returns nil for missing paths, unlinks symlinks without deleting target contents, and recursively removes regular directory trees.
 
 ### internal/fsutil/safe_out_test.go
 
@@ -450,6 +454,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestGuardGitForceMirrorShortFlagClusterAndConfigMutators`: Verifies git safety guards catch `--mirror` force-pushes and mutating `git config` invocations.
 - `TestGuardCustomRepoSpecialistDomainSlug`: Verifies `extractRepoSpecialistDomain` accepts valid custom repo specialist domain slugs rather than restricting to canonical domains only.
 - `TestGuardCanonicalLanguageRegistryParity`: Verifies `hooks guard` code-extension classification derives from the canonical language and companion-format registries with full parity.
+- `TestLegacyConfigAntiTamperAndDiagnostics`: Denies `maldrek init` against pre-migration `.stewardkit.toml` repos with a diagnostic naming the legacy config file and includes `.stewardkit.toml` in pre-commit repo-sync enforcement.
 
 ### internal/hooks/guard_workflow_test.go
 
@@ -507,6 +512,11 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestHealLegacyUserInstallation_DryRunAndFullHeal`: Verifies `HealLegacyUserInstallation` honors dry-run without modifying disk and performs full self-healing across legacy user config, state directory, JSON/YAML/script user-level hooks (preserving custom hooks), Antigravity plugin directory, legacy bundled `steward-*` skills (preserving custom user skills), and legacy global rule files.
 - `TestHealLegacyAntigravityPluginDir_DuplicateRemovalRequiresMatchingName`: Verifies duplicate legacy Antigravity plugin directory removal only proceeds when `plugin.json` matches the legacy `stewardkit` plugin name, preserving unrelated custom directories.
 - `TestHealLegacyGitHooks_RepoOnly`: Verifies `HealLegacyGitHooks` handles empty repository roots cleanly, honors dry-run without mutating disk, rewrites legacy managed `pre-commit` hook shims, and preserves custom user Git hooks.
+- `TestHealLegacyBundledSkills_SymlinkUnlink`: Unlinks symlinked legacy bundled `steward-*` skill directories without following links to delete their targets.
+- `TestHealLegacyAntigravityPluginDir_Symlinks`: Unlinks broken legacy Antigravity plugin symlinks, preserves live symlinks pointing to unrelated targets with a warning, and unlinks live symlinks to `stewardkit` targets without deleting target contents.
+- `TestHealLegacyGlobalRules_PreservesFencedMarkers`: Preserves fenced legacy marker examples in global rules files while stripping standalone managed legacy marker blocks.
+- `TestHasLegacyGitHooks_PureFSAndWorktree`: Detects legacy git hooks purely via filesystem resolution across standard repositories and linked worktrees without spawning git subprocesses.
+- `TestHealLegacyRepoGitHooks_ModeExcluded`: Leaves git hooks untouched when the repository is excluded via `ModeExcluded`.
 
 ### internal/installer/init_test.go
 
@@ -532,11 +542,14 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestInstallerActionTypesMarshalJSONRedactsSecretsWithoutMutation`: Verifies that `installer` action and report JSON marshalers disable HTML escaping, emit non-nil empty arrays, and redact embedded secrets without mutating caller structs.
 - `TestCheckCanonicalRulesDuplicationStrictModesAndSymlinks`: Verifies `CheckCanonicalRules` across clean canonical-and-pointer layouts, duplicate heading detection with default advisory warnings versus strict failure modes, secondary non-pointer prose line and byte threshold enforcement, Antigravity-only `GEMINI.md` canonical resolution, missing canonical file and Global Mode skips, `ModeExcluded` and symlink fail-closed rejection, and live repository cleanliness.
 - `TestInstallGlobalCopyZeroByteIdempotent`: Verifies `install-global --mode copy` treats unchanged empty files as up to date across repeated runs.
+- `TestInitRepoRefusesExistingLegacyConfigWithoutForce`: Refuses to create `.maldrek.toml` in a repository with an existing `.stewardkit.toml` unless forced, directing users to `maldrek sync`.
 
 ### internal/installer/legacy_migrate_test.go
 
 - `TestMigrateLegacyRepoFullRoundTrip`: Verifies `MigrateLegacyRepo` and `SyncRepo` across check, dry-run, apply, and idempotent re-run phases for `.stewardkit.toml`, `.stewardkit/specialists/<domain>/SKILL.md` (preserving `generated_at` and Markdown bodies byte-for-byte while pruning empty directories), `.gitignore` updates, renamed instructions/rules/hooks artifacts, and marker swaps preserving unmanaged rules.
 - `TestSyncReportHasDriftIncludesLegacyMigrationDrift`: Verifies `SyncReport.HasDrift` reports drift when pending legacy migration actions are present.
+- `TestSyncRepoPreMigrationCheckDryRunAndGuards`: Fails closed before migration in `ModeExcluded` and Global Mode, and supports pre-migration `--dry-run` backfill, `--check`, fence-aware legacy marker preservation, custom `antigravity_file`, and secondary `canonical_rules` verification.
+- `TestUninstallRepoLegacyFallback`: Uninstalls managed legacy marker blocks and removes `.stewardkit.toml` cleanly while preserving surrounding user content on pre-migration repositories.
 
 ### internal/markers/markers_test.go
 
@@ -549,6 +562,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestMalformedMarkersReturnMarkerErrorWithFilenameAndLineNumbers`: Verifies that unclosed, stray, reversed, duplicate, and nested markers return `MarkerError` with filename and offending line numbers.
 - `TestRemoveManagedBlockPreservesEOLAndHandlesAllPositions`: Verifies managed-block removal across standalone, leading, middle, trailing, and absent positions while preserving surrounding line endings.
 - `TestMarkersIgnoreInlineProseAndFencedCodeBlocks`: Verifies that marker scanning, extraction, upsert, and removal ignore inline prose mentions and backtick/tilde fenced code blocks.
+- `TestLegacyMarkerHelpers`: Ignores fenced legacy markers across detection, swapping, and removal while swapping standalone legacy markers and preserving surrounding fenced examples and CRLF line endings.
 
 ### internal/mdutil/mdutil_test.go
 
@@ -619,6 +633,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestRenderWorkflowsDeterministicGoBinaryContract`: Verifies that rendered CI workflows invoke the standalone Go `maldrek` binary deterministically with no legacy runtime references.
 - `TestInstallStepTarMemberCheckNoSigpipeAndRejectsDuplicates`: Verifies that the rendered workflow install step enforces HTTPS redirects and timeouts, avoids SIGPIPE-prone early-exit pipes on multi-member archives under `bash -euo pipefail`, accepts single `maldrek` or `./maldrek` members, and fails closed on duplicate or missing binary entries.
 - `TestScaffoldCIMarshalJSONRedactsSecretsWithoutMutation`: Verifies that `scaffoldci` action and report JSON marshalers disable HTML escaping, emit non-nil empty arrays, and redact embedded secrets without mutating caller structs.
+- `TestScaffoldCILegacyConfigFallback`: Generates CI scaffolding dry-run actions for pre-migration repositories configured with `.stewardkit.toml`.
 
 ### internal/simplify/go_ast_test.go
 
@@ -674,6 +689,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestMatchSkillsConcurrentSharedInventory`: Verifies race-free concurrent skill matching against a shared skill inventory.
 - `TestSkillsGitErrDetailRedactsSecretsAndURLUserinfo`: Verifies that git error details returned by skill diff helpers redact secrets and remote URL credentials.
 - `TestMatchSkillsFromDiffExcludedModeFailsClosed`: Verifies that `MatchSkillsFromDiff` fails closed with a `*SkillsError` and empty routing results when the target repository is excluded by `projectless.exclude_paths`.
+- `TestIsReservedManagedSkillName`: Matches case-insensitive `maldrek-*` and `steward-*` bundled skill names as reserved while allowing tailored specialist and custom domain names.
 
 ### internal/skills/skills_unix_test.go
 

@@ -414,7 +414,7 @@ func validateHarnessCapability(raw string) (HarnessHookCapability, error) {
 	}
 	if capEntry.Status != HarnessHookSupported {
 		return HarnessHookCapability{}, newHooksError(
-			"harness %q (%s) does not support declarative StewardKit lifecycle hooks (%s): %s",
+			"harness %q (%s) does not support declarative Maldrek lifecycle hooks (%s): %s",
 			prescreens.RedactSecretsInText(capEntry.ID),
 			capEntry.DisplayName,
 			capEntry.Status,

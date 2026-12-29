@@ -11,17 +11,8 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
-	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
 	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
 )
-
-var managedSkillNames = func() map[string]bool {
-	m := make(map[string]bool, len(installer.ManagedSkillNames))
-	for _, n := range installer.ManagedSkillNames {
-		m[strings.ToLower(strings.TrimSpace(n))] = true
-	}
-	return m
-}()
 
 func splitLinesNoEOL(s string) []string {
 	if s == "" {
@@ -131,7 +122,7 @@ func defaultCountSpecialistSkills(ctx context.Context, repoRoot string, opts con
 				name = rawName
 			}
 		}
-		if managedSkillNames[dirName] || managedSkillNames[name] {
+		if skills.IsReservedManagedSkillName(dirName) || skills.IsReservedManagedSkillName(name) {
 			return
 		}
 		seenCanonical[key] = true
@@ -154,7 +145,7 @@ func defaultCountSpecialistSkills(ctx context.Context, repoRoot string, opts con
 		sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 		for _, entry := range entries {
 			name := entry.Name()
-			if strings.HasPrefix(name, ".") || managedSkillNames[name] {
+			if strings.HasPrefix(name, ".") || skills.IsReservedManagedSkillName(name) {
 				continue
 			}
 			entryPath := filepath.Join(dir, name)

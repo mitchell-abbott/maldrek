@@ -2628,3 +2628,25 @@ func TestMatchSkillsFromDiffExcludedModeFailsClosed(t *testing.T) {
 		assertMaskedOnce("MatchSkillsForPresetOrDomains", pRes.Warnings)
 	})
 }
+
+func TestIsReservedManagedSkillName(t *testing.T) {
+	cases := []struct {
+		name string
+		want bool
+	}{
+		{"maldrek-init", true},
+		{"maldrek-sweep", true},
+		{"MALDREK-ORCHESTRATE", true},
+		{"steward-init", true},
+		{"steward-sweep", true},
+		{"maldrek-tailored-go", false},
+		{"maldrek-tailored-systems-cli", false},
+		{"systems-cli", false},
+		{"", false},
+	}
+	for _, tc := range cases {
+		if got := IsReservedManagedSkillName(tc.name); got != tc.want {
+			t.Errorf("IsReservedManagedSkillName(%q) = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

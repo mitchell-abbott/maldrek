@@ -879,6 +879,8 @@ func (a *App) newHooksAllowOnceCommand() *cobra.Command {
 			if projectRoot, rerr := config.FindRepoRoot(displayRepo); rerr == nil && projectRoot != "" {
 				if _, serr := os.Stat(filepath.Join(projectRoot, config.ConfigFilename)); serr == nil {
 					hasProjectConfig = true
+				} else if _, lerr := os.Stat(filepath.Join(projectRoot, config.LegacyConfigFilename)); lerr == nil {
+					hasProjectConfig = true
 				}
 			}
 			if !hasProjectConfig && gitutil.FindGitRootPureFS(displayRepo) == "" {
