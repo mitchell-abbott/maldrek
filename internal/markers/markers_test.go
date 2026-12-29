@@ -424,6 +424,7 @@ func TestMarkersIgnoreInlineProseAndFencedCodeBlocks(t *testing.T) {
 }
 
 func TestLegacyMarkerHelpers(t *testing.T) {
+	t.Parallel()
 	fencedExample := strings.Join([]string{
 		"```markdown",
 		markers.LegacyStartMarker,

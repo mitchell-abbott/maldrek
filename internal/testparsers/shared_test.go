@@ -14,6 +14,7 @@ import (
 )
 
 func TestTypesAndReadTestFileUTF8(t *testing.T) {
+	t.Parallel()
 	if MaxParserReadBytes != 10*1024*1024 {
 		t.Fatalf("MaxParserReadBytes = %d, want %d", MaxParserReadBytes, 10*1024*1024)
 	}
@@ -88,6 +89,7 @@ func TestTypesAndReadTestFileUTF8(t *testing.T) {
 }
 
 func TestDecodeCStringAndRustCharLiteral(t *testing.T) {
+	t.Parallel()
 	if got, want := DecodeCString(`a\nb\tc\"d\'e\\f\0\q`), "a\nb\tc\"d'e\\f\x00q"; got != want {
 		t.Errorf("DecodeCString = %q, want %q", got, want)
 	}
@@ -122,6 +124,7 @@ func TestDecodeCStringAndRustCharLiteral(t *testing.T) {
 }
 
 func TestTokenizeCFamilyCommentsStringsAndSkipHelpers(t *testing.T) {
+	t.Parallel()
 	// 1. Go comments + raw backtick strings + line tracking.
 	goCfg := DefaultLexerConfig()
 	goCfg.BacktickRawStrings = true
@@ -380,6 +383,7 @@ func TestTokenizeCFamilyCommentsStringsAndSkipHelpers(t *testing.T) {
 }
 
 func TestLooksLikeDocRef(t *testing.T) {
+	t.Parallel()
 	positives := []string{
 		"README.md",
 		"GEMINI.md",
@@ -545,6 +549,7 @@ func TestLooksLikeDocRef(t *testing.T) {
 }
 
 func TestStripCommentsPreservingLines(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		style    string
@@ -636,6 +641,7 @@ func TestStripCommentsPreservingLines(t *testing.T) {
 }
 
 func TestDocReadersAcrossAllLanguagesAndEdgeCases(t *testing.T) {
+	t.Parallel()
 	if len(DocReaderSpecs) != 25 {
 		t.Fatalf("DocReaderSpecs has %d languages, want 25", len(DocReaderSpecs))
 	}
@@ -943,6 +949,7 @@ func assertDocReaderScanCases(t *testing.T, cases []docReaderScanCase) {
 }
 
 func TestDocReadersVariableTrackingShadowingAndRebinding(t *testing.T) {
+	t.Parallel()
 	assertDocReaderScanCases(t, []docReaderScanCase{
 		{
 			// 1. Go: `_, err := os.ReadFile(tmp)` must not taint `err` or `_`; subsequent repo read is caught.
@@ -1215,6 +1222,7 @@ func TestDocReadersVariableTrackingShadowingAndRebinding(t *testing.T) {
 }
 
 func TestDocReadersLinearTimeOnPathologicalInputs(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		lang      string
@@ -1428,6 +1436,7 @@ func TestDocReadersLinearTimeOnPathologicalInputs(t *testing.T) {
 }
 
 func TestCheckFileForDocReadersAndMakeChecker(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	goFile := filepath.Join(tmp, "sample_test.go")
 	if err := os.WriteFile(goFile, []byte("package s\nfunc TestDoc(t *testing.T) { _, _ = os.ReadFile(\"README.md\") }\n"), 0o644); err != nil {

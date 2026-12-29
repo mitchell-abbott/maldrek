@@ -82,6 +82,7 @@ func tpCreateOversizedFile(t *testing.T, path string) {
 }
 
 func TestBatsDiscoveryHandlesQuotedTagsHeredocsCommentsAndDynamicTitles(t *testing.T) {
+	t.Parallel()
 	seiAssertMatcher(t, IsBatsTestFile,
 		[][2]string{{"tests/cli.bats", "tests/cli.bats"}},
 		[][2]string{{"tests/cli.sh", "tests/cli.sh"}, {"tests/cli.BATS", "tests/cli.BATS"}},
@@ -186,6 +187,7 @@ func TestBatsDiscoveryHandlesQuotedTagsHeredocsCommentsAndDynamicTitles(t *testi
 }
 
 func TestPowerShellDiscoveryHandlesPesterDescribeContextItHereStringsAndSubexpressions(t *testing.T) {
+	t.Parallel()
 	seiAssertMatcher(t, IsPowerShellTestFile,
 		[][2]string{
 			{"tests/Storage.Tests.ps1", "tests/Storage.Tests.ps1"},
@@ -260,6 +262,7 @@ func TestPowerShellDiscoveryHandlesPesterDescribeContextItHereStringsAndSubexpre
 }
 
 func TestRDiscoveryHandlesTestthatDescribeItRawStringsAndKeywordArgs(t *testing.T) {
+	t.Parallel()
 	seiAssertMatcher(t, IsRTestFile,
 		[][2]string{
 			{"tests/test-stats.R", "tests/test-stats.R"},
@@ -309,6 +312,7 @@ func TestRDiscoveryHandlesTestthatDescribeItRawStringsAndKeywordArgs(t *testing.
 }
 
 func TestVBNetDiscoveryHandlesXUnitNUnitMSTestInterpolatedStringsREMAndBrackets(t *testing.T) {
+	t.Parallel()
 	seiAssertMatcher(t, IsVBNetTestFile,
 		[][2]string{
 			{"OrderTests.vb", "tests/OrderTests.vb"},
@@ -497,6 +501,7 @@ End Structure
 }
 
 func TestSQLDiscoveryHandlesPgTAPtSQLtDollarQuotesBracketIdentsAndComments(t *testing.T) {
+	t.Parallel()
 	seiAssertMatcher(t, IsSQLTestFile,
 		[][2]string{
 			{"users_test.sql", "tests/users_test.sql"},
@@ -641,6 +646,7 @@ DROP PROCEDURE [OrderTests].[test calculates total];
 }
 
 func TestCOBOLDiscoveryHandlesCobolcheckTestsuitesTestcasesFixedAndFreeComments(t *testing.T) {
+	t.Parallel()
 	seiAssertMatcher(t, IsCOBOLTestFile,
 		[][2]string{
 			{"payroll_test.cbl", "tests/payroll_test.cbl"},
@@ -722,6 +728,7 @@ func TestCOBOLDiscoveryHandlesCobolcheckTestsuitesTestcasesFixedAndFreeComments(
 }
 
 func TestTerraformDiscoveryHandlesHCLJSONTofutestHeredocsAndInterpolations(t *testing.T) {
+	t.Parallel()
 	seiAssertMatcher(t, IsTerraformTestFile,
 		[][2]string{
 			{"network.tftest.hcl", "tests/network.tftest.hcl"},
@@ -867,6 +874,7 @@ run "handles \"quoted\" \u0041 label" {} run "inline_second" {}
 }
 
 func TestRegoDiscoveryHandlesV0V1RulesHelpersRawAndTemplateStrings(t *testing.T) {
+	t.Parallel()
 	seiAssertMatcher(t, IsRegoTestFile,
 		[][2]string{
 			{"authz_test.rego", "policy/authz_test.rego"},
@@ -981,6 +989,7 @@ func TestRegoDiscoveryHandlesV0V1RulesHelpersRawAndTemplateStrings(t *testing.T)
 }
 
 func TestHelmDiscoveryHandlesUnittestSuitesMultidocBlockScalarsAndNestedKeys(t *testing.T) {
+	t.Parallel()
 	seiAssertMatcher(t, IsHelmTestFile,
 		[][2]string{
 			{"deployment_test.yaml", "tests/deployment_test.yaml"},
@@ -1150,6 +1159,7 @@ tests: []
 }
 
 func TestScriptingEnterpriseIaCRejectsOversizedFiles(t *testing.T) {
+	t.Parallel()
 	type parserCase struct {
 		name     string
 		filename string

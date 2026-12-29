@@ -168,6 +168,7 @@ func makeCloneBlockGo(fnName string) string {
 }
 
 func TestSimplifyAllFourDetectorsMultiLanguage(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 
 	// 1. Go production file exercising all 4 detectors + exclusions.
@@ -780,6 +781,7 @@ func checkChain(a, b bool) bool {
 }
 
 func TestSimplifyValidateScopePathsFailClosed(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	outside := t.TempDir()
 	writeTestFile(t, repo, "src/ok.go", "package src\n")
@@ -882,6 +884,7 @@ func TestSimplifyValidateScopePathsFailClosed(t *testing.T) {
 }
 
 func TestSimplifySecretRedactionAndNonNilJSON(t *testing.T) {
+	t.Parallel()
 	secret := "ghp_" + strings.Repeat("A1b2C3d4E5", 4)
 
 	// 1. Empty report emits `[]` for all slices, never `null`.
@@ -1010,6 +1013,7 @@ func assertSimplifyReportJSONRedactsSecret(t *testing.T, rep SimplifyReport, sec
 }
 
 func TestSimplifyBudgetsIgnoreGlobsAndExemptFiles(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	writeTestFile(t, repo, "vendor/lib/bad.go", "package lib\n"+makeDeepGoFunc("vendorDeep", 6))
 	writeTestFile(t, repo, "node_modules/pkg/bad.js", "function nmDeep(x) { if(x){if(x){if(x){if(x){if(x){return 1;}}}}} }\n")
@@ -1033,6 +1037,7 @@ func TestSimplifyBudgetsIgnoreGlobsAndExemptFiles(t *testing.T) {
 }
 
 func TestSimplifyAdversarialLinearTimeStress(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 
 	// Construct pathological deeply nested braces, long comment/string runs, and 120 files.

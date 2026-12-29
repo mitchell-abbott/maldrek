@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -37,34 +36,12 @@ var (
 
 func runGitTest(t *testing.T, cwd string, args ...string) string {
 	t.Helper()
-	cmdArgs := append([]string{"-C", cwd}, args...)
-	cmd := exec.Command("git", cmdArgs...)
-	cmd.Env = append(os.Environ(),
-		"GIT_AUTHOR_NAME=Test User",
-		"GIT_AUTHOR_EMAIL=test@example.com",
-		"GIT_COMMITTER_NAME=Test User",
-		"GIT_COMMITTER_EMAIL=test@example.com",
-		"GIT_CONFIG_NOSYSTEM=1",
-		"GIT_CONFIG_GLOBAL="+os.DevNull,
-		"GIT_TERMINAL_PROMPT=0",
-	)
-	var stdout, stderr strings.Builder
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("git %v in %s failed: %v\nstdout=%s\nstderr=%s", args, cwd, err, stdout.String(), stderr.String())
-	}
-	return stdout.String()
+	return testutil.RunGit(t, cwd, args...) + "\n"
 }
 
 func initGitRepoTest(t *testing.T, dir, defaultBranch string) {
 	t.Helper()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	runGitTest(t, dir, "init", "-b", defaultBranch)
-	runGitTest(t, dir, "config", "user.name", "Test User")
-	runGitTest(t, dir, "config", "user.email", "test@example.com")
+	testutil.CloneGitRepo(t, dir, defaultBranch)
 }
 
 func writeFileTest(t *testing.T, root, rel, body string) {
@@ -2131,6 +2108,7 @@ func TestCheckBarSafeTechAndAssertionScannerParity(t *testing.T) {
 }
 
 func TestCheckProtectedFilesGate(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := filepath.Join(t.TempDir(), "repo")
 	initGitRepoTest(t, repo, "main")
@@ -2769,15 +2747,7 @@ func TestCheckProtectedFilesGate(t *testing.T) {
 			// Store valid specialist frontmatter as a 120000 symlink blob in git index so if 120000
 			// were not filtered out by ls-tree mode check, the frontmatter-only bump below would FAIL.
 			rawBase := renderValidSkill("symlinked", fp.MaldrekVersion, fp.StackManifestHash, fp.RulesHash, `generated_at: "`+baseGenAt+`"`, "")
-			cmd := exec.Command("git", "-C", r, "-c", "core.autocrlf=false", "hash-object", "--no-filters", "-w", "--stdin")
-			cmd.Stdin = strings.NewReader(rawBase)
-			var stdout, stderr strings.Builder
-			cmd.Stdout = &stdout
-			cmd.Stderr = &stderr
-			if err := cmd.Run(); err != nil {
-				t.Fatalf("git hash-object: %v (stdout=%s stderr=%s)", err, stdout.String(), stderr.String())
-			}
-			blobOID := strings.TrimSpace(stdout.String())
+			blobOID := testutil.RunGitWithStdin(t, r, rawBase, "hash-object", "--no-filters", "-w", "--stdin")
 			runGitTest(t, r, "update-index", "--add", "--cacheinfo", "120000,"+blobOID+",.stewardkit/specialists/symlinked/SKILL.md")
 			runGitTest(t, r, "commit", "-m", "add 120000 symlink entry at base")
 
@@ -3610,6 +3580,7 @@ func TestCheckProtectedFilesGate(t *testing.T) {
 }
 
 func TestCheckNoTestFiguresGate(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	cfg, err := config.DefaultConfigForProfile("standard")
 	if err != nil {
@@ -3670,6 +3641,7 @@ func TestCheckNoTestFiguresGate(t *testing.T) {
 }
 
 func TestRunCheckBar_DanglingAndCyclicHomeDir(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	repo := filepath.Join(tmp, "repo")
@@ -3740,6 +3712,7 @@ func TestRunCheckBar_DanglingAndCyclicHomeDir(t *testing.T) {
 }
 
 func TestCheckBarGitErrDetailRedactsSecretsAndURLUserinfo(t *testing.T) {
+	t.Parallel()
 	pat := "ghp_" + strings.Repeat("M9n8B7v6C5", 4)
 	emailPass := "MySec" + "ret99"
 	atPass := "p@ss" + "word123"
@@ -4165,9 +4138,11 @@ func TestCheckBarReportJSONNoEscapeAndRedaction(t *testing.T) {
 }
 
 func TestCheckBarWave4AGates(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("GATE06_GitHygieneAndStagedOnly", func(t *testing.T) {
+		t.Parallel()
 		tmp := t.TempDir()
 		home := filepath.Join(tmp, "home")
 		if err := os.MkdirAll(home, 0o755); err != nil {
@@ -4243,6 +4218,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 	})
 
 	t.Run("GATE07_GlobalZeroFootprint", func(t *testing.T) {
+		t.Parallel()
 		tmp := t.TempDir()
 		home := filepath.Join(tmp, "home")
 		if err := os.MkdirAll(home, 0o755); err != nil {
@@ -4332,6 +4308,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 	})
 
 	t.Run("GATE08_UnconfirmedIntent", func(t *testing.T) {
+		t.Parallel()
 		tmp := t.TempDir()
 		repo := filepath.Join(tmp, "repo")
 		cfg, _ := config.DefaultConfigForProfile("standard")
@@ -4376,6 +4353,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 	})
 
 	t.Run("GATE10_DiffAddedNonExemptMarkdownFigures", func(t *testing.T) {
+		t.Parallel()
 		tmp := t.TempDir()
 		home := filepath.Join(tmp, "home")
 		if err := os.MkdirAll(home, 0o755); err != nil {
@@ -4436,6 +4414,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 	})
 
 	t.Run("GATE10_CheckNoTestFiguresGateForBaseHonorsExplicitBaseRef", func(t *testing.T) {
+		t.Parallel()
 		tmp := t.TempDir()
 		home := filepath.Join(tmp, "home")
 		if err := os.MkdirAll(home, 0o755); err != nil {
@@ -4492,6 +4471,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 	})
 
 	t.Run("GATE14_RealCasesOnlyProvenance", func(t *testing.T) {
+		t.Parallel()
 		tmp := t.TempDir()
 		home := filepath.Join(tmp, "home")
 		if err := os.MkdirAll(home, 0o755); err != nil {
@@ -4577,6 +4557,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 	})
 
 	t.Run("GATE01_FindingsHygiene", func(t *testing.T) {
+		t.Parallel()
 		tmp := t.TempDir()
 		home := filepath.Join(tmp, "home")
 		if err := os.MkdirAll(home, 0o755); err != nil {
@@ -4680,6 +4661,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 	})
 
 	t.Run("Round2_SEC4_InHunkSpoofing", func(t *testing.T) {
+		t.Parallel()
 		tmp := t.TempDir()
 		home := filepath.Join(tmp, "home")
 		if err := os.MkdirAll(home, 0o755); err != nil {
@@ -4836,6 +4818,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 	})
 
 	t.Run("Round2_C3SEC7_FailClosedReadAndRootErrors", func(t *testing.T) {
+		t.Parallel()
 		tmp := t.TempDir()
 		repo := filepath.Join(tmp, "repo")
 		initGitRepoTest(t, repo, "main")
@@ -4897,6 +4880,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 	})
 
 	t.Run("Round2_P2_ResolvedGitEntrypoints", func(t *testing.T) {
+		t.Parallel()
 		tmp := t.TempDir()
 
 		// 1. Project repo testing CheckNoTestFiguresGateWithResolvedGit & CheckRealCasesOnlyWithResolvedGit.
@@ -4992,6 +4976,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 	})
 
 	t.Run("Round3_FR2_1_BatchOversizeDoesNotSkipLaterOIDs", func(t *testing.T) {
+		t.Parallel()
 		tmp := t.TempDir()
 		home := filepath.Join(tmp, "home")
 		if err := os.MkdirAll(home, 0o755); err != nil {
@@ -5034,20 +5019,19 @@ func TestCheckBarWave4AGates(t *testing.T) {
 		betaOID := strings.TrimSpace(runGitTest(t, repo, "rev-parse", ":.stewardkit/specialists/beta/SKILL.md"))
 
 		// Craft a newly added oversize alpha specialist (>1 MiB) whose git blob OID sorts strictly BEFORE betaOID.
-		// Using git hash-object --stdin works natively for both SHA-1 and SHA-256 repositories.
+		// Use pure-Go SHA-1 blob OID hashing for SHA-1 repos, falling back to git hash-object --stdin for SHA-256 repos.
+		computeBlobOID := func(targetOID, content string) string {
+			if len(targetOID) == 40 {
+				return testutil.ComputeGitBlobOIDSHA1([]byte(content))
+			}
+			return testutil.RunGitWithStdin(t, repo, content, "hash-object", "--no-filters", "--stdin")
+		}
 		oversizePrefix := strings.Repeat("x", maxSpecialistSkillBytes+128)
 		var alphaContent string
 		var alphaOID string
 		for nonce := 0; nonce < 512; nonce++ {
 			cand := oversizePrefix + "\nnonce=" + strconv.Itoa(nonce) + "\n"
-			cmd := exec.Command("git", "-c", "core.autocrlf=false", "hash-object", "--no-filters", "--stdin")
-			cmd.Dir = repo
-			cmd.Stdin = strings.NewReader(cand)
-			out, err := cmd.Output()
-			if err != nil {
-				t.Fatalf("git hash-object: %v", err)
-			}
-			oid := strings.TrimSpace(string(out))
+			oid := computeBlobOID(betaOID, cand)
 			if oid < betaOID {
 				alphaContent = cand
 				alphaOID = oid
@@ -5085,14 +5069,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 		var hugeOID string
 		for nonce := 0; nonce < 512; nonce++ {
 			cand := hugePrefix + "\nnonce=" + strconv.Itoa(nonce) + "\n"
-			cmd := exec.Command("git", "-c", "core.autocrlf=false", "hash-object", "--no-filters", "--stdin")
-			cmd.Dir = repo
-			cmd.Stdin = strings.NewReader(cand)
-			out, err := cmd.Output()
-			if err != nil {
-				t.Fatalf("git hash-object huge md: %v", err)
-			}
-			oid := strings.TrimSpace(string(out))
+			oid := computeBlobOID(figOID, cand)
 			if oid < figOID {
 				hugeContent = cand
 				hugeOID = oid
@@ -5378,6 +5355,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 	})
 
 	t.Run("C1_P2_PerformanceAuditModeOffSkipsPerfPrescreen", func(t *testing.T) {
+		t.Parallel()
 		tmp := t.TempDir()
 		home := filepath.Join(tmp, "home")
 		if err := os.MkdirAll(home, 0o755); err != nil {
@@ -5688,6 +5666,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 	})
 
 	t.Run("W3A_R1_CR1_LeadingThematicBreakKeepsFenceMasked", func(t *testing.T) {
+		t.Parallel()
 		tmp := t.TempDir()
 
 		// 1. ScanTestsDocForFigures (skipFrontmatter=false): fenced code block
@@ -5758,6 +5737,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 	})
 
 	t.Run("W3A_R1_CR2_SEC1_HeadingLineSetTopLevelATXOnly", func(t *testing.T) {
+		t.Parallel()
 		tmp := t.TempDir()
 
 		// 1. docs/tests.md (ScanTestsDocForFigures): Setext headings and blockquote/list
@@ -6075,6 +6055,7 @@ func TestCheckBarBlockedNewGlobs(t *testing.T) {
 }
 
 func TestRunFoldedBarGatesBatchAndRunCheckBarResolvedGit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	home := filepath.Join(tmp, "home")

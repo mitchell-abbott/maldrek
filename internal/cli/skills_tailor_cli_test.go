@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/version"
 )
 
@@ -53,45 +53,35 @@ func makeCLITailoredSkillDoc(domain, ver, stackHash, rulesHash, genAt string) st
 func setupProjectGoRepo(t *testing.T, withGit bool) string {
 	t.Helper()
 	repo := t.TempDir()
-	mustWrite := func(rel, body string) {
-		t.Helper()
-		full := filepath.Join(repo, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	mustWrite(".maldrek.toml", "[maldrek]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\", \"codex\"]\n\n[maldrek.tests]\ncommand = [\"go\", \"test\", \"-race\", \"./...\"]\n")
-	mustWrite("go.mod", "module example.com/cli-test\n\ngo 1.24.0\n\nrequire github.com/spf13/cobra v1.9.1\n")
-	mustWrite("AGENTS.md", "# Repo Rules\nAlways fail closed on containment.\n")
-	mustWrite("docs/intent.md", "# Owner Intent\nSingle static Go CLI.\n")
-	mustWrite("main.go", "package main\n\nfunc main() {}\n")
-
-	if withGit {
-		runGit := func(args ...string) {
+	writeRepoFiles := func(dst string) {
+		mustWrite := func(rel, body string) {
 			t.Helper()
-			cmd := exec.Command("git", args...)
-			cmd.Dir = repo
-			cmd.Env = append(os.Environ(),
-				"GIT_AUTHOR_NAME=Test",
-				"GIT_AUTHOR_EMAIL=test@example.com",
-				"GIT_COMMITTER_NAME=Test",
-				"GIT_COMMITTER_EMAIL=test@example.com",
-			)
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+			full := filepath.Join(dst, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
 			}
 		}
-		runGit("init", "-b", "main")
-		runGit("add", ".")
-		runGit("commit", "-m", "init")
-		runGit("checkout", "-b", "feat/demo")
-		mustWrite("handler.go", "package main\n\nfunc handle() {}\n")
-		runGit("add", "handler.go")
-		runGit("commit", "-m", "add handler")
+		mustWrite(".maldrek.toml", "[maldrek]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\", \"codex\"]\n\n[maldrek.tests]\ncommand = [\"go\", \"test\", \"-race\", \"./...\"]\n")
+		mustWrite("go.mod", "module example.com/cli-test\n\ngo 1.24.0\n\nrequire github.com/spf13/cobra v1.9.1\n")
+		mustWrite("AGENTS.md", "# Repo Rules\nAlways fail closed on containment.\n")
+		mustWrite("docs/intent.md", "# Owner Intent\nSingle static Go CLI.\n")
+		mustWrite("main.go", "package main\n\nfunc main() {}\n")
 	}
+
+	if withGit {
+		testutil.CloneSeededGitRepo(t, repo, "cli-skills-tailor-go-repo", "main", func(t testing.TB, tpl string) {
+			writeRepoFiles(tpl)
+			testutil.RunGit(t, tpl, "add", ".")
+			testutil.RunGit(t, tpl, "commit", "-m", "init")
+			testutil.SetBranchPureFS(t, tpl, "feat/demo")
+			testutil.CommitFile(t, tpl, "handler.go", "package main\n\nfunc handle() {}\n", "add handler")
+		})
+		return repo
+	}
+	writeRepoFiles(repo)
 	return repo
 }
 

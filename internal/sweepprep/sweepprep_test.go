@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -26,6 +25,7 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/simplify"
 	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
 	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func ampleDisk(_ string) (float64, error) {
@@ -34,19 +34,12 @@ func ampleDisk(_ string) (float64, error) {
 
 func runGitTest(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(),
-		"GIT_TERMINAL_PROMPT=0",
+	return testutil.RunGitWithEnv(t, dir, []string{
 		"GIT_AUTHOR_NAME=Test Author",
 		"GIT_AUTHOR_EMAIL=test@example.com",
 		"GIT_COMMITTER_NAME=Test Author",
 		"GIT_COMMITTER_EMAIL=test@example.com",
-	)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %v in %s failed: %v\n%s", args, dir, err, string(out))
-	}
-	return strings.TrimSpace(string(out))
+	}, args...)
 }
 
 func writeFile(t *testing.T, p, content string) {
@@ -61,12 +54,10 @@ func writeFile(t *testing.T, p, content string) {
 
 func initGitMainAndBranch(t *testing.T, repo, commitMsg, branch string) {
 	t.Helper()
-	runGitTest(t, repo, "init", "-b", "main")
-	runGitTest(t, repo, "config", "user.email", "test@example.com")
-	runGitTest(t, repo, "config", "user.name", "Test Author")
+	testutil.CloneGitRepo(t, repo, "main")
 	runGitTest(t, repo, "add", "-A")
 	runGitTest(t, repo, "commit", "-m", commitMsg)
-	runGitTest(t, repo, "checkout", "-b", branch)
+	testutil.SetBranchPureFS(t, repo, branch)
 }
 
 func runPreCommitSweep(t *testing.T, repo, home, label string) *SweepPrepReport {
@@ -874,13 +865,11 @@ func TestPrepareSweepGlobalAndExcludedModes(t *testing.T) {
 	_ = os.MkdirAll(home, 0o755)
 	_ = os.MkdirAll(repo, 0o755)
 
+	testutil.CloneGitRepo(t, repo, "main")
 	writeFile(t, filepath.Join(repo, "app.py"), "x = 1\n")
-	runGitTest(t, repo, "init", "-b", "main")
-	runGitTest(t, repo, "config", "user.email", "test@example.com")
-	runGitTest(t, repo, "config", "user.name", "Test Author")
 	runGitTest(t, repo, "add", "-A")
 	runGitTest(t, repo, "commit", "-m", "init")
-	runGitTest(t, repo, "checkout", "-b", "feat/global")
+	testutil.SetBranchPureFS(t, repo, "feat/global")
 	writeFile(t, filepath.Join(repo, "app.py"), "def compute_sum(a, b):\n    return a + b\n")
 	runGitTest(t, repo, "add", "-A")
 	runGitTest(t, repo, "commit", "-m", "update app")
@@ -1386,9 +1375,7 @@ func TestPrepareSweepFoldedCheckBarProtectedFiles(t *testing.T) {
 		if err := os.MkdirAll(monoTop, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		runGitTest(t, monoTop, "init", "-b", "main")
-		runGitTest(t, monoTop, "config", "user.email", "test@example.com")
-		runGitTest(t, monoTop, "config", "user.name", "Test User")
+		testutil.CloneGitRepo(t, monoTop, "main")
 		monoSub := filepath.Join(monoTop, "packages", "svc")
 		monoCfg, err := config.DefaultConfigForProfile("strict")
 		if err != nil {
@@ -1590,9 +1577,7 @@ func TestPrepareSweepFoldedCheckBarProtectedFiles(t *testing.T) {
 		if err := os.MkdirAll(monoTop, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		runGitTest(t, monoTop, "init", "-b", "main")
-		runGitTest(t, monoTop, "config", "user.email", "test@example.com")
-		runGitTest(t, monoTop, "config", "user.name", "Test User")
+		testutil.CloneGitRepo(t, monoTop, "main")
 		// Force core.ignorecase=false so PrepareSweep exercises the ResolvedGitInput fast path
 		// with repoSubpath="sub" even on macOS/Windows, where `--untracked-files=normal` collapses
 		// the completely untracked subdir as "?? sub/\x00" (dirtyFiles=[], statusOut!="").
@@ -1600,7 +1585,7 @@ func TestPrepareSweepFoldedCheckBarProtectedFiles(t *testing.T) {
 		writeFile(t, filepath.Join(monoTop, "README.md"), "# Mono Root\n")
 		runGitTest(t, monoTop, "add", "README.md")
 		runGitTest(t, monoTop, "commit", "-m", "initial mono root")
-		runGitTest(t, monoTop, "checkout", "-b", "feat/untracked-sub")
+		testutil.SetBranchPureFS(t, monoTop, "feat/untracked-sub")
 
 		subDir := filepath.Join(monoTop, "sub")
 		subCfg, err := config.DefaultConfigForProfile("strict")
@@ -1677,12 +1662,10 @@ func TestPrepareSweepMonorepoBracketedSubdir(t *testing.T) {
 	writeFile(t, filepath.Join(pkgTenant, "service.py"), "TENANT = 1\n")
 	writeFile(t, filepath.Join(pkgSibling, "unrelated.py"), "OTHER = 1\n")
 
-	runGitTest(t, mono, "init", "-b", "main")
-	runGitTest(t, mono, "config", "user.email", "test@example.com")
-	runGitTest(t, mono, "config", "user.name", "Test Author")
+	testutil.CloneGitRepo(t, mono, "main")
 	runGitTest(t, mono, "add", "-A")
 	runGitTest(t, mono, "commit", "-m", "init mono")
-	runGitTest(t, mono, "checkout", "-b", "feat/bracket")
+	testutil.SetBranchPureFS(t, mono, "feat/bracket")
 
 	writeFile(t, filepath.Join(pkgTenant, "service.py"), "TENANT = 2\n")
 	writeFile(t, filepath.Join(pkgSibling, "unrelated.py"), "OTHER = 2\n")
@@ -1928,6 +1911,7 @@ func TestBaselineCrossChunkSkillMatchCacheParity(t *testing.T) {
 // TestRunOptInTestsRedactsSecretsAcross16KiBTailBoundary via os.Args[0] to emit
 // deterministic >16 KiB output with secrets straddling the 16 KiB tail boundary.
 func TestSweepPrepHelperEmitBoundarySecrets(t *testing.T) {
+	t.Parallel()
 	mode := os.Getenv("STEWARDKIT_TEST_EMIT_BOUNDARY_MODE")
 	if mode == "" {
 		return
@@ -2536,7 +2520,7 @@ func TestPrepareSweepPreCommitBlockedStagedSymlinkLedgerAndUnbornHead(t *testing
 		if err := os.MkdirAll(repo, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		runGitTest(t, repo, "init", "-b", "main")
+		testutil.CloneGitRepo(t, repo, "main")
 		writeFile(t, filepath.Join(repo, "staged.go"), "package main\n\nfunc HelloStaged() {}\n")
 		runGitTest(t, repo, "add", "staged.go")
 		// Add divergent unstaged edit on top of staged file (AM on unborn HEAD).
@@ -2767,13 +2751,11 @@ func TestPrepareSweepPreCommitModesOrchestrationAndLightProfile(t *testing.T) {
 			t.Fatalf("WriteUserConfig: %v", err)
 		}
 
+		testutil.CloneGitRepo(t, repo, "main")
 		writeFile(t, filepath.Join(repo, "docs", "findings.md"), "# Local doc\n")
-		runGitTest(t, repo, "init", "-b", "main")
-		runGitTest(t, repo, "config", "user.email", "test@example.com")
-		runGitTest(t, repo, "config", "user.name", "Test Author")
 		runGitTest(t, repo, "add", "-A")
 		runGitTest(t, repo, "commit", "-m", "init")
-		runGitTest(t, repo, "checkout", "-b", "feat/ext")
+		testutil.SetBranchPureFS(t, repo, "feat/ext")
 		writeFile(t, filepath.Join(repo, "docs", "findings.md"), "# Local doc\n\nupdated\n")
 
 		extDir, err := config.ExternalStateDir(repo, config.ResolveOptions{HomeDir: home})
@@ -3021,7 +3003,7 @@ func TestPrepareSweepPreCommitFailClosedSecondaryGitErrorsAndUnbornPerBranch(t *
 		if _, err := installer.SyncRepo(context.Background(), repo, installer.SyncOptions{Config: cfg}); err != nil {
 			t.Fatal(err)
 		}
-		runGitTest(t, repo, "init", "-b", "feat/unborn-ledger")
+		testutil.CloneGitRepo(t, repo, "feat/unborn-ledger")
 		writeFile(t, filepath.Join(repo, "src", "init.go"), "package main\n\nfunc Init() {}\n")
 		runGitTest(t, repo, "add", "src/init.go")
 
@@ -3305,6 +3287,7 @@ func TestPrepareSweepPreCommitRenderConfigMatrixAndColonGrepRedaction(t *testing
 }
 
 func TestCollectInteractionRefsDisablesCoreFSMonitor(t *testing.T) {
+	t.Parallel()
 	t.Run("disables_repo_local_core_fsmonitor_on_working_tree_grep", func(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("POSIX shell fsmonitor hook test skipped on Windows")
@@ -5880,14 +5863,12 @@ func TestSweepPrepRequiredReviewPassesAndPendingReceipt(t *testing.T) {
 		}
 		writeFile(t, ucPath, "[maldrek]\nprofile = \"strict\"\norchestration_mode = \"subagents\"\n\n[maldrek.projectless]\nexclude_paths = ["+string(exclJSON)+"]\n")
 
+		testutil.CloneGitRepo(t, gRepo, "main")
 		writeFile(t, filepath.Join(gRepo, "root.go"), "package root\n\nfunc RootVal() int { return 1 }\n")
 		writeFile(t, filepath.Join(subDir, "a.go"), "package sub\n\nfunc SubVal() int { return 1 }\n")
-		runGitTest(t, gRepo, "init", "-b", "main")
-		runGitTest(t, gRepo, "config", "user.email", "test@example.com")
-		runGitTest(t, gRepo, "config", "user.name", "Test User")
 		runGitTest(t, gRepo, "add", "-A")
 		runGitTest(t, gRepo, "commit", "-m", "init global repo")
-		runGitTest(t, gRepo, "checkout", "-b", "feat/global-sub")
+		testutil.SetBranchPureFS(t, gRepo, "feat/global-sub")
 
 		writeFile(t, filepath.Join(gRepo, "root.go"), "package root\n\nfunc RootVal() int { return 42 }\n")
 		writeFile(t, filepath.Join(subDir, "a.go"), "package sub\n\nfunc SubVal() int { return 99 }\n")
@@ -6988,11 +6969,9 @@ func TestPrepareSweepWave4AGates(t *testing.T) {
 		if err := os.MkdirAll(bRepo, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		runGitTest(t, bRepo, "init", "-b", "main")
-		runGitTest(t, bRepo, "config", "user.email", "test@example.com")
-		runGitTest(t, bRepo, "config", "user.name", "Test")
+		testutil.CloneGitRepo(t, bRepo, "main")
 		runGitTest(t, bRepo, "commit", "--allow-empty", "-m", "empty baseline")
-		runGitTest(t, bRepo, "checkout", "-b", "feat/empty-baseline")
+		testutil.SetBranchPureFS(t, bRepo, "feat/empty-baseline")
 
 		bRep, err := PrepareBaselineSweep(ctx, bRepo, BaselineOptions{
 			HomeDir:               bHome,
@@ -7027,9 +7006,7 @@ func TestPrepareSweepWave4AGates(t *testing.T) {
 		if err := os.MkdirAll(trackedSub, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		runGitTest(t, mono, "init", "-b", "main")
-		runGitTest(t, mono, "config", "user.email", "test@example.com")
-		runGitTest(t, mono, "config", "user.name", "Test")
+		testutil.CloneGitRepo(t, mono, "main")
 		runGitTest(t, mono, "config", "core.ignorecase", "true")
 
 		tomlCfg := "[maldrek]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"subagents\"\n\n[maldrek.git]\ndefault_branch = \"main\"\n\n[maldrek.bar]\nrequire_tests_doc_parity = false\nno_test_figures_in_docs = false\nsecurity_audit_mode = \"auto\"\n"
@@ -7236,9 +7213,7 @@ func TestPrepareSweepVerifierReleaseTierMapAndHarnessFilter(t *testing.T) {
 	home := t.TempDir()
 	cacheDir := t.TempDir()
 
-	runGitTest(t, repo, "init", "-b", "main")
-	runGitTest(t, repo, "config", "user.email", "test@example.com")
-	runGitTest(t, repo, "config", "user.name", "Test User")
+	testutil.CloneGitRepo(t, repo, "main")
 	writeFile(t, filepath.Join(repo, "go.mod"), "module example.com/demo\n\ngo 1.24.0\n")
 	writeFile(t, filepath.Join(repo, "docs", "intent.md"), "# Intent\n")
 	writeFile(t, filepath.Join(repo, ".stewardkit.toml"), `[maldrek]
@@ -7419,9 +7394,7 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 	repo := t.TempDir()
 	cacheDir := t.TempDir()
 
-	runGitTest(t, repo, "init", "-b", "main")
-	runGitTest(t, repo, "config", "user.email", "test@example.com")
-	runGitTest(t, repo, "config", "user.name", "Test User")
+	testutil.CloneGitRepo(t, repo, "main")
 	// Write a standard-profile project repo so routine Turn 0 wouldn't escalate without open findings or freeze.
 	writeFile(t, filepath.Join(repo, ".gitignore"), ".stewardkit.local.toml\n")
 	writeFile(t, filepath.Join(repo, ".stewardkit.toml"), "[maldrek]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"auto\"\n\n[maldrek.git]\ndefault_branch = \"main\"\n\n[maldrek.bar]\nrequire_tests_doc_parity = false\n\n[maldrek.hygiene]\nmin_free_disk_gb = 0.0\n")
@@ -7838,9 +7811,7 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 			r := t.TempDir()
 			h := t.TempDir()
 			c := t.TempDir()
-			runGitTest(t, r, "init", "-b", "main")
-			runGitTest(t, r, "config", "user.email", "test@example.com")
-			runGitTest(t, r, "config", "user.name", "Test User")
+			testutil.CloneGitRepo(t, r, "main")
 			if tomlBody != "" {
 				writeFile(t, filepath.Join(r, config.ConfigFilename), tomlBody)
 			}
@@ -8128,9 +8099,7 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 		offRepo := t.TempDir()
 		offHome := t.TempDir()
 		offCache := t.TempDir()
-		runGitTest(t, offRepo, "init", "-b", "main")
-		runGitTest(t, offRepo, "config", "user.email", "test@example.com")
-		runGitTest(t, offRepo, "config", "user.name", "Test User")
+		testutil.CloneGitRepo(t, offRepo, "main")
 		writeFile(t, filepath.Join(offRepo, config.ConfigFilename), "[maldrek]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\n[maldrek.git]\ndefault_branch = \"main\"\n[maldrek.bar]\nrequire_tests_doc_parity = false\n[maldrek.hygiene]\nmin_free_disk_gb = 0.0\n[maldrek.specialists]\ncoordinator_model_routing = \"off\"\n")
 		writeFile(t, filepath.Join(offRepo, config.LocalConfigFilename), "[maldrek.specialists.tier_map.claude]\nlightweight = [\"c-lite\"]\nstandard = [\"c-std\"]\nflagship = [\"c-flag\"]\nfrontier = [\"c-front\"]\n")
 		writeFile(t, filepath.Join(offRepo, "docs", "intent.md"), "# Intent\n")
@@ -8394,6 +8363,7 @@ func TestRenderCoordinatorModelRoutingActionMatrix(t *testing.T) {
 }
 
 func TestPrepareBaselineSweepSingleVsMultiChunkEscalation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("single_chunk_without_security_trigger_stays_routine", func(t *testing.T) {
@@ -8401,9 +8371,7 @@ func TestPrepareBaselineSweepSingleVsMultiChunkEscalation(t *testing.T) {
 		repo := t.TempDir()
 		cacheDir := t.TempDir()
 
-		runGitTest(t, repo, "init", "-b", "main")
-		runGitTest(t, repo, "config", "user.email", "test@example.com")
-		runGitTest(t, repo, "config", "user.name", "Test User")
+		testutil.CloneGitRepo(t, repo, "main")
 		writeFile(t, filepath.Join(repo, ".gitignore"), ".stewardkit.local.toml\n")
 		writeFile(t, filepath.Join(repo, ".stewardkit.toml"), "[maldrek]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"auto\"\n\n[maldrek.git]\ndefault_branch = \"main\"\n\n[maldrek.bar]\nrequire_tests_doc_parity = false\n\n[maldrek.hygiene]\nmin_free_disk_gb = 0.0\n")
 		writeFile(t, filepath.Join(repo, "worker.go"), "package main\n\nfunc Work() int { return 1 }\n")
@@ -8440,9 +8408,7 @@ func TestPrepareBaselineSweepSingleVsMultiChunkEscalation(t *testing.T) {
 		repo := t.TempDir()
 		cacheDir := t.TempDir()
 
-		runGitTest(t, repo, "init", "-b", "main")
-		runGitTest(t, repo, "config", "user.email", "test@example.com")
-		runGitTest(t, repo, "config", "user.name", "Test User")
+		testutil.CloneGitRepo(t, repo, "main")
 		writeFile(t, filepath.Join(repo, ".gitignore"), ".stewardkit.local.toml\n")
 		writeFile(t, filepath.Join(repo, ".stewardkit.toml"), "[maldrek]\nschema_version = 1\nprofile = \"standard\"\norchestration_mode = \"auto\"\n\n[maldrek.git]\ndefault_branch = \"main\"\n\n[maldrek.bar]\nrequire_tests_doc_parity = false\n\n[maldrek.hygiene]\nmin_free_disk_gb = 0.0\n")
 		writeFile(t, filepath.Join(repo, "pkg", "alpha", "worker.go"), "package alpha\n\nfunc WorkA() int { return 1 }\n")
@@ -8484,9 +8450,7 @@ func TestPrepareBaselineSweepSingleVsMultiChunkEscalation(t *testing.T) {
 			home := t.TempDir()
 			repo := t.TempDir()
 			cacheDir := t.TempDir()
-			runGitTest(t, repo, "init", "-b", "main")
-			runGitTest(t, repo, "config", "user.email", "test@example.com")
-			runGitTest(t, repo, "config", "user.name", "Test User")
+			testutil.CloneGitRepo(t, repo, "main")
 			tomlBody := fmt.Sprintf("[maldrek]\nschema_version = 1\nprofile = %q\norchestration_mode = \"auto\"\n\n[maldrek.git]\ndefault_branch = \"main\"\n\n[maldrek.bar]\nrequire_tests_doc_parity = false\n\n[maldrek.hygiene]\nmin_free_disk_gb = 0.0\n", profile)
 			writeFile(t, filepath.Join(repo, ".stewardkit.toml"), tomlBody)
 			for rel, body := range files {
@@ -8608,6 +8572,7 @@ func makeValidArchitectSpecMarkdown(extraBody string) string {
 }
 
 func TestSweepPrepArchitectSpecAttachment(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("diff_and_precommit_auto_attach_and_json_payload", func(t *testing.T) {
@@ -9109,6 +9074,7 @@ func TestSlice3WorkflowConfigModesAndSpecBoundaryDrift(t *testing.T) {
 }
 
 func TestSpecBoundaryDriftUsesCanonicalTestAndManifestRegistries(t *testing.T) {
+	t.Parallel()
 	cfg, err := config.DefaultConfigForProfile("standard")
 	if err != nil {
 		t.Fatalf("DefaultConfigForProfile: %v", err)
@@ -9142,6 +9108,7 @@ func TestSpecBoundaryDriftUsesCanonicalTestAndManifestRegistries(t *testing.T) {
 }
 
 func TestPreCommitSiblingsAndBoundaryDriftNoTruncation(t *testing.T) {
+	t.Parallel()
 	home, repo := initProjectRepo(t, t.TempDir(), nil)
 	_ = home
 	// Create 40 sibling files in one dir and 100 across other dirs (>32 per dir and >128 total).
@@ -9203,6 +9170,7 @@ func TestPreCommitSiblingsAndBoundaryDriftNoTruncation(t *testing.T) {
 }
 
 func TestZeroChangeFreezeSkipped(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	home, repo := initProjectRepo(t, t.TempDir(), nil)
 	runGitTest(t, repo, "checkout", "-b", "feat/zero-change-no-freeze")
@@ -9229,6 +9197,7 @@ func TestZeroChangeFreezeSkipped(t *testing.T) {
 }
 
 func TestMultiLanePartitionContextWindowScalingAndPrecedence(t *testing.T) {
+	t.Parallel()
 	cfg, err := config.DefaultConfigForProfile("standard")
 	if err != nil {
 		t.Fatalf("DefaultConfigForProfile: %v", err)
@@ -9307,6 +9276,7 @@ func TestMultiLanePartitionContextWindowScalingAndPrecedence(t *testing.T) {
 }
 
 func TestUntouchedBranchPackagesAndBranchSiblingSurface(t *testing.T) {
+	t.Parallel()
 	cfg, err := config.DefaultConfigForProfile("standard")
 	if err != nil {
 		t.Fatalf("DefaultConfigForProfile: %v", err)
@@ -9362,6 +9332,7 @@ func TestUntouchedBranchPackagesAndBranchSiblingSurface(t *testing.T) {
 }
 
 func TestMultiLanePartitionLiveDiffSplittingSubpathSpacesAndTableEscape(t *testing.T) {
+	t.Parallel()
 	cfg, err := config.DefaultConfigForProfile("standard")
 	if err != nil {
 		t.Fatalf("DefaultConfigForProfile: %v", err)
@@ -9526,6 +9497,7 @@ func TestMultiLanePartitionLiveDiffSplittingSubpathSpacesAndTableEscape(t *testi
 }
 
 func TestSweepPrepSiblingAndGitHelpersFailClosedOnFatalGitError(t *testing.T) {
+	t.Parallel()
 	_, repo := initProjectRepo(t, t.TempDir(), nil)
 	writeFile(t, filepath.Join(repo, "pkg", "a.go"), "package pkg\n")
 	runGitTest(t, repo, "add", ".")
@@ -9547,6 +9519,7 @@ func TestSweepPrepSiblingAndGitHelpersFailClosedOnFatalGitError(t *testing.T) {
 }
 
 func TestRenderSpecialistBindingsUsesEffectiveDomainFloor(t *testing.T) {
+	t.Parallel()
 	sr := &skills.DiffSkillRouting{
 		OrchestrationMode:     "subagents",
 		ModelFloorEnforcement: "enforce",
@@ -9577,6 +9550,7 @@ func TestRenderSpecialistBindingsUsesEffectiveDomainFloor(t *testing.T) {
 }
 
 func TestPreCommitSpecBoundaryDriftJSONUntruncatedAndRedacted(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	home := t.TempDir()
 	_, repo := initProjectRepo(t, home, nil)
@@ -9835,6 +9809,7 @@ func TestMultiLanePartitionFileCountTriggerAndSingleLaneInactive(t *testing.T) {
 }
 
 func TestSweepPrepUntouchedPackagesFreezeAndDecoupledHygiene(t *testing.T) {
+	t.Parallel()
 	t.Run("M7_2_case_insensitive_dir_folding", func(t *testing.T) {
 		cfg, err := config.DefaultConfigForProfile("standard")
 		if err != nil {
@@ -10035,9 +10010,7 @@ func TestPreCommitSkipsPriorFindingsWhenBothModesOff(t *testing.T) {
 func TestBatchedAutoSymbolInteractionRefsParityAndFallback(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	runGitTest(t, dir, "init", "-b", "main")
-	runGitTest(t, dir, "config", "user.email", "test@example.com")
-	runGitTest(t, dir, "config", "user.name", "Test")
+	testutil.CloneGitRepo(t, dir, "main")
 
 	// Regular source file with multiple symbols, >25 lines for symAlpha to test per-symbol cap,
 	// and a secret value to verify redaction.
@@ -10161,9 +10134,7 @@ func TestBatchedAutoSymbolInteractionRefsParityAndFallback(t *testing.T) {
 	// trailing file contains a >4KiB line.
 	t.Run("AllSaturatedEarlyExitIgnoresTrailingLongLine", func(t *testing.T) {
 		satDir := t.TempDir()
-		runGitTest(t, satDir, "init", "-b", "main")
-		runGitTest(t, satDir, "config", "user.email", "test@example.com")
-		runGitTest(t, satDir, "config", "user.name", "Test")
+		testutil.CloneGitRepo(t, satDir, "main")
 		var buf strings.Builder
 		for i := 0; i < maxGrepLinesPerQuery+5; i++ {
 			fmt.Fprintf(&buf, "func sat_%d() { symAlpha(); symBeta() }\n", i)
@@ -10199,9 +10170,7 @@ func TestBatchedAutoSymbolInteractionRefsParityAndFallback(t *testing.T) {
 	// must trigger fallback and preserve BOTH matches.
 	t.Run("LongLineWithPartialPrefixMatchTriggersFallback", func(t *testing.T) {
 		longDir := t.TempDir()
-		runGitTest(t, longDir, "init", "-b", "main")
-		runGitTest(t, longDir, "config", "user.email", "test@example.com")
-		runGitTest(t, longDir, "config", "user.name", "Test")
+		testutil.CloneGitRepo(t, longDir, "main")
 		pad := strings.Repeat("p", maxGrepRawLineBytes+128)
 		writeFile(t, filepath.Join(longDir, "split.go"), "func f() { symAlpha(); // "+pad+" symBeta() }\n")
 		runGitTest(t, longDir, "add", ".")
@@ -10398,9 +10367,7 @@ func TestSweepPrepFoldedBatchUnfilteredDiffAndSiblingShare(t *testing.T) {
 	t.Run("MonorepoSubpathCleanDetectsRootStagedBlockedGlob", func(t *testing.T) {
 		monoHome := t.TempDir()
 		monoRoot := t.TempDir()
-		runGitTest(t, monoRoot, "init", "-b", "main")
-		runGitTest(t, monoRoot, "config", "user.email", "test@example.com")
-		runGitTest(t, monoRoot, "config", "user.name", "Test")
+		testutil.CloneGitRepo(t, monoRoot, "main")
 
 		subDir := filepath.Join(monoRoot, "apps", "web")
 		writeFile(t, filepath.Join(monoRoot, "root.txt"), "root\n")

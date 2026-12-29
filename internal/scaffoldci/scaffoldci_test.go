@@ -185,6 +185,7 @@ func assertWorkflowHardened(t *testing.T, wf string) {
 func strPtr(s string) *string { return &s }
 
 func TestScaffoldCIDefaultWorkflowSecurityAndExactStructure(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 
 	// 1. Strict profile with custom default_branch "release/next"
@@ -289,6 +290,7 @@ func TestScaffoldCIDefaultWorkflowSecurityAndExactStructure(t *testing.T) {
 }
 
 func TestScaffoldCIWithCheckBarAndSyncNits(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	cfg := mustDefaultConfigForProfile(t, "standard")
 	cfg.Harnesses = []string{"claude"}
@@ -333,6 +335,7 @@ func TestScaffoldCIWithCheckBarAndSyncNits(t *testing.T) {
 }
 
 func TestScaffoldCIIdempotencyDryRunForceAndJSONSchema(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	cfg, err := config.DefaultConfigForProfile("standard")
 	if err != nil {
@@ -627,6 +630,7 @@ func TestScaffoldCIIdempotencyDryRunForceAndJSONSchema(t *testing.T) {
 }
 
 func TestValidateWorkflowBranchAndNitsDir(t *testing.T) {
+	t.Parallel()
 	badBranches := []string{
 		"",
 		"   ",
@@ -662,6 +666,7 @@ func TestValidateWorkflowBranchAndNitsDir(t *testing.T) {
 }
 
 func TestScaffoldCIProjectModeSymlinksNonRegularAndOversized(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	var scErr *ScaffoldCIError
 
@@ -720,6 +725,7 @@ func TestScaffoldCIProjectModeSymlinksNonRegularAndOversized(t *testing.T) {
 }
 
 func TestRenderWorkflowsDeterministicGoBinaryContract(t *testing.T) {
+	t.Parallel()
 	ciCases := []struct {
 		profile         string
 		parity          bool
@@ -815,6 +821,7 @@ func writeTestTarGz(t *testing.T, archivePath string, members []string) {
 }
 
 func TestInstallStepTarMemberCheckNoSigpipeAndRejectsDuplicates(t *testing.T) {
+	t.Parallel()
 	stepLines := renderInstallMaldrekStep("")
 	stepText := strings.Join(stepLines, "\n")
 
@@ -934,6 +941,7 @@ func TestInstallStepTarMemberCheckNoSigpipeAndRejectsDuplicates(t *testing.T) {
 }
 
 func TestScaffoldCIMarshalJSONRedactsSecretsWithoutMutation(t *testing.T) {
+	t.Parallel()
 	const tok = "ghp_" + "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
 	const htmlMarker = "<script>&>"
 

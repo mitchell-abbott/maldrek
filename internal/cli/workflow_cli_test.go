@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,6 +15,7 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/doctor"
 	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
 	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func runCLIForWorkflowTest(t *testing.T, args ...string) (code int, stdout, stderr string) {
@@ -27,64 +27,27 @@ func runCLIForWorkflowTest(t *testing.T, args ...string) (code int, stdout, stde
 
 func initWorkflowGitRepo(t *testing.T, dir, branch string) {
 	t.Helper()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	git := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-		cmd.Env = append(os.Environ(),
-			"GIT_AUTHOR_NAME=Test",
-			"GIT_AUTHOR_EMAIL=test@example.com",
-			"GIT_COMMITTER_NAME=Test",
-			"GIT_COMMITTER_EMAIL=test@example.com",
-		)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
-		}
-	}
-	git("init", "-b", "main")
-	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("# demo\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	git("add", "README.md")
-	git("commit", "-m", "initial")
+	testutil.CloneSeededGitRepo(t, dir, "cli-workflow-initial", "main", func(t testing.TB, tpl string) {
+		testutil.CommitFile(t, tpl, "README.md", "# demo\n", "initial")
+	})
 	if branch != "" && branch != "main" {
-		git("switch", "-c", branch)
+		testutil.SetBranchPureFS(t, dir, branch)
 	}
 }
 
 func commitWorkflowFile(t *testing.T, dir, relPath, content, msg string) {
 	t.Helper()
-	full := filepath.Join(dir, filepath.FromSlash(relPath))
-	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command("git", "-C", dir, "add", relPath)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git add failed: %v\n%s", err, string(out))
-	}
-	c := exec.Command("git", "-C", dir, "commit", "-m", msg)
-	c.Env = append(os.Environ(),
-		"GIT_AUTHOR_NAME=Test",
-		"GIT_AUTHOR_EMAIL=test@example.com",
-		"GIT_COMMITTER_NAME=Test",
-		"GIT_COMMITTER_EMAIL=test@example.com",
-	)
-	if out, err := c.CombinedOutput(); err != nil {
-		t.Fatalf("git commit failed: %v\n%s", err, string(out))
-	}
+	testutil.CommitFile(t, dir, relPath, content, msg)
 }
 
 func workflowTestStrPtr(s string) *string { return &s }
 
 func TestWorkflowCLI(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("FullLifecycleJSONNoEscapeAndAllowOnceOverride", func(t *testing.T) {
+		t.Parallel()
 		tmp := t.TempDir()
 		home := filepath.Join(tmp, "home")
 		repo := filepath.Join(tmp, "repo")
@@ -240,6 +203,7 @@ func TestWorkflowCLI(t *testing.T) {
 	})
 
 	t.Run("UsageErrorsAndEdgeCases", func(t *testing.T) {
+		t.Parallel()
 		tmp := t.TempDir()
 		home := filepath.Join(tmp, "home")
 		repo := filepath.Join(tmp, "repo")
@@ -280,10 +244,7 @@ func TestWorkflowCLI(t *testing.T) {
 		}
 
 		// Detached HEAD fails closed with workflow_detached_head.
-		det := exec.Command("git", "-C", repo, "checkout", "--detach", "HEAD")
-		if out, err := det.CombinedOutput(); err != nil {
-			t.Fatalf("git checkout --detach failed: %v\n%s", err, string(out))
-		}
+		testutil.RunGit(t, repo, "checkout", "--detach", "HEAD")
 		code, out, _ := runCLIForWorkflowTest(t, "workflow", "init", repo, "--home", home, "--mode", "detailed", "--json")
 		if code != 1 || !strings.Contains(out, sweepreceipt.ErrCodeWorkflowDetachedHead) {
 			t.Fatalf("expected workflow_detached_head on detached HEAD, got code=%d out=%s", code, out)
@@ -291,13 +252,7 @@ func TestWorkflowCLI(t *testing.T) {
 
 		// Unborn branch works cleanly with explicit branch or unborn HEAD.
 		unborn := filepath.Join(tmp, "unborn")
-		if err := os.MkdirAll(unborn, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		uinit := exec.Command("git", "-C", unborn, "init", "-b", "feat/unborn")
-		if out, err := uinit.CombinedOutput(); err != nil {
-			t.Fatalf("git init unborn failed: %v\n%s", err, string(out))
-		}
+		testutil.CloneGitRepo(t, unborn, "feat/unborn")
 		code, out, stderr := runCLIForWorkflowTest(t, "workflow", "init", unborn, "--home", home, "--mode", "detailed", "--json")
 		if code != 0 {
 			t.Fatalf("expected unborn branch workflow init success, got code=%d stderr=%s out=%s", code, stderr, out)
@@ -311,6 +266,7 @@ func TestWorkflowCLI(t *testing.T) {
 	})
 
 	t.Run("ConfigMatrixLightStandardStrictAndModes", func(t *testing.T) {
+		t.Parallel()
 		tmp := t.TempDir()
 		home := filepath.Join(tmp, "home")
 		if err := os.MkdirAll(home, 0o755); err != nil {
@@ -409,6 +365,7 @@ func TestWorkflowCLI(t *testing.T) {
 	})
 
 	t.Run("AutoPhaseWiringFreezeTriageAndVerify", func(t *testing.T) {
+		t.Parallel()
 		tmp := t.TempDir()
 		home := filepath.Join(tmp, "home")
 		repo := filepath.Join(tmp, "repo")
@@ -430,16 +387,9 @@ func TestWorkflowCLI(t *testing.T) {
 			t.Fatalf("InitRepo: %v", err)
 		}
 		// Commit InitRepo files on main, then branch feat/auto-wire with app.go.
-		for _, args := range [][]string{
-			{"-C", repo, "add", "-A"},
-			{"-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "chore: init stewardkit"},
-			{"-C", repo, "switch", "-c", "feat/auto-wire"},
-		} {
-			c := exec.Command("git", args...)
-			if out, err := c.CombinedOutput(); err != nil {
-				t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
-			}
-		}
+		testutil.RunGit(t, repo, "add", "-A")
+		testutil.RunGit(t, repo, "commit", "-m", "chore: init stewardkit")
+		testutil.SetBranchPureFS(t, repo, "feat/auto-wire")
 		commitWorkflowFile(t, repo, "app.go", "package main\nfunc App() {}\n", "feat: add app")
 
 		// Seed workflow at S6.
@@ -549,6 +499,7 @@ func TestWorkflowCLI(t *testing.T) {
 	})
 
 	t.Run("SweepStampArchitectRequiredAndDryRunZeroDiskMutation", func(t *testing.T) {
+		t.Parallel()
 		tmp := t.TempDir()
 		home := filepath.Join(tmp, "home")
 		repo := filepath.Join(tmp, "repo")
@@ -569,16 +520,9 @@ func TestWorkflowCLI(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("InitRepo: %v", err)
 		}
-		for _, args := range [][]string{
-			{"-C", repo, "add", "-A"},
-			{"-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "chore: init stewardkit"},
-			{"-C", repo, "switch", "-c", "feat/d2-dryrun"},
-		} {
-			c := exec.Command("git", args...)
-			if out, err := c.CombinedOutput(); err != nil {
-				t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
-			}
-		}
+		testutil.RunGit(t, repo, "add", "-A")
+		testutil.RunGit(t, repo, "commit", "-m", "chore: init stewardkit")
+		testutil.SetBranchPureFS(t, repo, "feat/d2-dryrun")
 		commitWorkflowFile(t, repo, "app.go", "package main\nfunc App() {}\n", "feat: add app")
 
 		// K9: workflow init --dry-run must NOT create workflow/ dir or workflow.lock.
@@ -670,6 +614,7 @@ func TestWorkflowCLI(t *testing.T) {
 	})
 
 	t.Run("R2K1_SweepVerifyHeadFlagNoMutationAndS7ATriageAndCorruptConfig", func(t *testing.T) {
+		t.Parallel()
 		tmp := t.TempDir()
 		home := filepath.Join(tmp, "home")
 		repo := filepath.Join(tmp, "repo")
@@ -685,16 +630,7 @@ func TestWorkflowCLI(t *testing.T) {
 		}
 		gitCmd := func(args ...string) {
 			t.Helper()
-			c := exec.Command("git", append([]string{"-C", repo}, args...)...)
-			c.Env = append(os.Environ(),
-				"GIT_AUTHOR_NAME=Test",
-				"GIT_AUTHOR_EMAIL=test@example.com",
-				"GIT_COMMITTER_NAME=Test",
-				"GIT_COMMITTER_EMAIL=test@example.com",
-			)
-			if out, err := c.CombinedOutput(); err != nil {
-				t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
-			}
+			testutil.RunGit(t, repo, args...)
 		}
 		if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte(config.LocalConfigFilename+"\n"), 0o644); err != nil {
 			t.Fatal(err)
@@ -706,7 +642,7 @@ func TestWorkflowCLI(t *testing.T) {
 		), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		gitCmd("switch", "-c", "feat/r2k1-cli")
+		testutil.SetBranchPureFS(t, repo, "feat/r2k1-cli")
 		commitWorkflowFile(t, repo, "app.go", "package main\nfunc App() int { return 1 }\n", "feat: app")
 
 		// Initialize and advance active branch to S7.
@@ -807,12 +743,8 @@ func TestWorkflowPlanBaseRetargetCLI(t *testing.T) {
 	initWorkflowGitRepo(t, repo, "main")
 	commitWorkflowFile(t, repo, "base.txt", "base\n", "base commit")
 	// Create a second valid base branch.
-	if out, err := exec.Command("git", "-C", repo, "branch", "release/next").CombinedOutput(); err != nil {
-		t.Fatalf("create release/next: %v\n%s", err, string(out))
-	}
-	if out, err := exec.Command("git", "-C", repo, "switch", "-c", "feat/retarget").CombinedOutput(); err != nil {
-		t.Fatalf("switch feat/retarget: %v\n%s", err, string(out))
-	}
+	testutil.RunGit(t, repo, "branch", "release/next")
+	testutil.SetBranchPureFS(t, repo, "feat/retarget")
 	commitWorkflowFile(t, repo, "feat.txt", "feat\n", "feat commit")
 
 	code, out, errOut := runCLIForWorkflowTest(t, "workflow", "init", repo, "--home", home, "--mode", "detailed", "--base", "main", "--json")
@@ -861,16 +793,10 @@ func TestSweepVerifyOmittedBaseRefRejectsLockedMismatchCLI(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("InitRepo: %v", err)
 	}
-	for _, args := range [][]string{
-		{"-C", repo, "add", "-A"},
-		{"-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "chore: init stewardkit"},
-		{"-C", repo, "branch", "release/next"},
-		{"-C", repo, "switch", "-c", "feat/base-lock-verify"},
-	} {
-		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
-			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
-		}
-	}
+	testutil.RunGit(t, repo, "add", "-A")
+	testutil.RunGit(t, repo, "commit", "-m", "chore: init stewardkit")
+	testutil.RunGit(t, repo, "branch", "release/next")
+	testutil.SetBranchPureFS(t, repo, "feat/base-lock-verify")
 	commitWorkflowFile(t, repo, "app.go", "package main\nfunc App() {}\n", "feat: add app")
 
 	// Lock workflow to release/next and advance to S6.
@@ -946,15 +872,9 @@ func TestSweepPrepZeroChangeSkipsFreezeAndSyncErrorReleasesFreezeCLI(t *testing.
 	}); err != nil {
 		t.Fatalf("InitRepo: %v", err)
 	}
-	for _, args := range [][]string{
-		{"-C", repo, "add", "-A"},
-		{"-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "chore: init stewardkit"},
-		{"-C", repo, "switch", "-c", "feat/zero-change-freeze"},
-	} {
-		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
-			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
-		}
-	}
+	testutil.RunGit(t, repo, "add", "-A")
+	testutil.RunGit(t, repo, "commit", "-m", "chore: init stewardkit")
+	testutil.SetBranchPureFS(t, repo, "feat/zero-change-freeze")
 
 	// Lock workflow at S6 with zero non-exempt changes on branch.
 	code, out, errOut := runCLIForWorkflowTest(t, "workflow", "init", repo, "--home", home, "--mode", "detailed", "--base", "main", "--json")
@@ -1042,16 +962,10 @@ func TestSweepSyncOffMultiHarnessSpecAndS8BHelpCLI(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte(config.LocalConfigFilename+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		for _, args := range [][]string{
-			{"-C", repo, "add", "-A"},
-			{"-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "chore: init stewardkit"},
-			{"-C", repo, "branch", "release/next"},
-			{"-C", repo, "switch", "-c", "feat/sync-off-cli"},
-		} {
-			if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
-				t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
-			}
-		}
+		testutil.RunGit(t, repo, "add", "-A")
+		testutil.RunGit(t, repo, "commit", "-m", "chore: init stewardkit")
+		testutil.RunGit(t, repo, "branch", "release/next")
+		testutil.SetBranchPureFS(t, repo, "feat/sync-off-cli")
 		commitWorkflowFile(t, repo, "app.go", "package main\nfunc App() int { return 1 }\n", "feat: add app")
 
 		// Seed a stale branch workflow locked to base_ref="main" in S7.
@@ -1234,6 +1148,7 @@ func TestSweepSyncOffMultiHarnessSpecAndS8BHelpCLI(t *testing.T) {
 }
 
 func TestWorkflowBlueprintsAndHooksCLIRegressions(t *testing.T) {
+	t.Parallel()
 	t.Run("FreezeConflictsWithSkipChecksAndNoPrescreens", func(t *testing.T) {
 		repo := t.TempDir()
 		home := t.TempDir()
@@ -1318,6 +1233,7 @@ flagship = ["Gemini Neon (High)"]
 	})
 
 	t.Run("WorkflowTaskRecordHelpAndGlobalGitRoot", func(t *testing.T) {
+		t.Parallel()
 		code, out, errOut := runCLIForWorkflowTest(t, "workflow", "task", "record", "--help")
 		if code != 0 {
 			t.Fatalf("workflow task record --help failed code=%d out=%s err=%s", code, out, errOut)
@@ -1342,9 +1258,7 @@ flagship = ["Gemini Neon (High)"]
 		}
 		initWorkflowGitRepo(t, repo, "main")
 		commitWorkflowFile(t, repo, "subpkg/a.go", "package subpkg\n", "init")
-		if out, err := exec.Command("git", "-C", repo, "switch", "-c", "feat/global-sub").CombinedOutput(); err != nil {
-			t.Fatalf("git switch: %v\n%s", err, string(out))
-		}
+		testutil.SetBranchPureFS(t, repo, "feat/global-sub")
 		code, out, errOut = runCLIForWorkflowTest(t, "workflow", "init", repo, "--home", home, "--mode", "detailed", "--json")
 		if code != 0 {
 			t.Fatalf("workflow init failed code=%d out=%s err=%s", code, out, errOut)
@@ -1377,6 +1291,7 @@ flagship = ["Gemini Neon (High)"]
 	})
 
 	t.Run("SweepStampFlagHelpAligned", func(t *testing.T) {
+		t.Parallel()
 		code, out, errOut := runCLIForWorkflowTest(t, "sweep-stamp", "--help")
 		if code != 0 {
 			t.Fatalf("sweep-stamp --help failed code=%d out=%s err=%s", code, out, errOut)
@@ -1390,6 +1305,7 @@ flagship = ["Gemini Neon (High)"]
 	})
 
 	t.Run("HooksGuardAndSpecSaveFlagHelpAligned", func(t *testing.T) {
+		t.Parallel()
 		code, out, errOut := runCLIForWorkflowTest(t, "hooks", "guard", "--help")
 		if code != 0 {
 			t.Fatalf("hooks guard --help failed code=%d out=%s err=%s", code, out, errOut)

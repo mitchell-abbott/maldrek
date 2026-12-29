@@ -16,6 +16,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Batched `checkbar` folded Bar gates, threaded pre-resolved git context across `hooks`, `sweepreceipt`, `sweepprep`, `checkbar`, `doctor`, and `findings`, deduplicated pre-commit `secret_scan` and fix-verify receipt verification into single-pass paths, and batched auto-symbol `git grep` interaction reference lookup with oversized-line fallback.
   - Switched `installer` global copy mode to direct staging writes before atomic directory swap with containment checks.
   - Added Unicode-safe literal needle prechecks and zero-allocation ASCII normalization fast paths in `skills` validation and tailor-context redaction.
+- **Cross-OS test-suite speed architecture (`internal/testutil`, `internal/cli`, `internal/*_test.go`):**
+  - Added a concurrency-safe pure-Go in-memory git template fixture cache and helpers in `internal/testutil` (`CloneGitRepo`, `CloneSeededGitRepo`, `SetBranchPureFS`, `WriteMinimalGitDirPureFS`, `RunGit`, `RunGitWithEnv`, `RunGitWithStdin`, `CommitFile`, `ComputeGitBlobOIDSHA1`) with cross-OS writable mode normalization and zero symlinks.
+  - Migrated git test fixtures across repository test suites onto `internal/testutil` and enabled safe `t.Parallel()` execution across independent unit and contract tests.
+  - Optimized non-git test hotspots using pure-Go SHA-1 blob OID computation for SHA-256-fallback fixtures in `internal/checkbar` and direct ring-buffer/size-cap fixture pre-seeding prior to live boundary calls in `internal/sweepreceipt`.
+  - Added structural Go AST regression lock `TestTestGitFixtureASTContract` (`internal/cli/test_git_fixture_contract_test.go`) blocking raw `exec.Command("git", ...)` and per-test `git init` calls outside a minimal stale-checked allowlist.
 
 ### Added
 

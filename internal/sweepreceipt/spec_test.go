@@ -1898,6 +1898,7 @@ func TestArchitectSpecRound2Regressions(t *testing.T) {
 }
 
 func TestReadBranchSpecMetaPureFS(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, home, cfg := initTestRepo(t, "strict", "subagents")
 	cfg.Specialists.ArchitectProvenance = "off"

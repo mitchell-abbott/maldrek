@@ -113,6 +113,7 @@ func makeGlobalConfig(ttlDays int) *config.Config {
 }
 
 func TestRepoCacheIDDeterminismAndCrossOSNormalization(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	repoDir := filepath.Join(tmp, "MyRepo")
 	if err := os.MkdirAll(repoDir, 0o755); err != nil {
@@ -182,6 +183,7 @@ func TestRepoCacheIDDeterminismAndCrossOSNormalization(t *testing.T) {
 }
 
 func TestInspectRepoContextManifestsFingerprintsAndRender(t *testing.T) {
+	t.Parallel()
 	// Empty repo produces "none" hashes cleanly.
 	emptyRepo := t.TempDir()
 	emptyPkt, err := InspectRepoContext(context.Background(), emptyRepo, makeGlobalConfig(30), TailorContextOptions{
@@ -548,6 +550,7 @@ func TestInspectRepoContextManifestsFingerprintsAndRender(t *testing.T) {
 }
 
 func TestInspectRepoContextContainmentSizeCapAndSecretRedaction(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	repo := filepath.Join(tmp, "repo")
 	outside := filepath.Join(tmp, "outside")
@@ -815,6 +818,7 @@ func TestInspectRepoContextContainmentSizeCapAndSecretRedaction(t *testing.T) {
 }
 
 func TestValidateDomainSlugBoundariesAndWindowsReserved(t *testing.T) {
+	t.Parallel()
 	valid := []string{"backend", "code-review", "a", "x1-y2-z3", "  prompt-engineering  ", strings.Repeat("a", 64)}
 	for _, tc := range valid {
 		got, err := ValidateDomainSlug(tc)
@@ -860,6 +864,7 @@ func TestValidateDomainSlugBoundariesAndWindowsReserved(t *testing.T) {
 }
 
 func TestResolveTailorCacheRootAndRepoSpecialistsDir(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 
 	// Explicit overrideCacheDir resolves to <override>/maldrek/tailored.
@@ -980,6 +985,7 @@ func TestResolveTailorCacheRootAndRepoSpecialistsDir(t *testing.T) {
 }
 
 func TestTailoredStoreWriteInspectListAndFreshnessStates(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	repo := filepath.Join(tmp, "repo")
 	cacheBase := filepath.Join(tmp, "cache")
@@ -1523,6 +1529,7 @@ func seedTailoredCacheDomain(
 }
 
 func TestPruneAndClearTailoredCacheSymlinkSafe(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	repo := filepath.Join(tmp, "repo")
 	cacheBase := filepath.Join(tmp, "cache")
@@ -2140,6 +2147,7 @@ func TestPromoteTailoredSkillGlobalRepoDryRunForceAndSafety(t *testing.T) {
 }
 
 func TestDomainBlueprintsAllCanonicalAndCustom(t *testing.T) {
+	t.Parallel()
 	if len(CanonicalDomains) != 38 {
 		t.Fatalf("expected 38 canonical domains, got %d", len(CanonicalDomains))
 	}
@@ -2288,6 +2296,7 @@ func TestDomainBlueprintsAllCanonicalAndCustom(t *testing.T) {
 }
 
 func TestRenderTailorBriefContractAndGuardrails(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/svc\n\ngo 1.24\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -2600,6 +2609,7 @@ func TestResolveTailorCacheBaseForStoreWindowsPrefixes(t *testing.T) {
 }
 
 func TestIsCanonicalStackManifestPath(t *testing.T) {
+	t.Parallel()
 	pos := []struct {
 		path string
 		ci   bool
@@ -2645,6 +2655,7 @@ func TestIsCanonicalStackManifestPath(t *testing.T) {
 }
 
 func TestRenderPerTaskOverlayZeroTruncation(t *testing.T) {
+	t.Parallel()
 	files := make([]string, 60)
 	for i := 0; i < 60; i++ {
 		files[i] = fmt.Sprintf("pkg/file_%02d.go", 59-i)
@@ -2669,6 +2680,7 @@ func TestRenderPerTaskOverlayZeroTruncation(t *testing.T) {
 }
 
 func TestPruneTailoredCacheHonorsEffectiveDomainFloor(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	cacheDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/prune\n\ngo 1.26.0\n"), 0o644); err != nil {

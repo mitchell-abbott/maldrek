@@ -10,6 +10,7 @@ import (
 )
 
 func TestIsSymlinkOrJunction(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	regFile := filepath.Join(tmp, "file.txt")
 	if err := os.WriteFile(regFile, []byte("ok"), 0o644); err != nil {
@@ -52,6 +53,7 @@ func TestIsSymlinkOrJunction(t *testing.T) {
 }
 
 func TestIsFilesystemRootAndAnchoredAndWindowsPlatform(t *testing.T) {
+	t.Parallel()
 	if IsFilesystemRoot("") || IsFilesystemRoot("   ") {
 		t.Errorf("empty/blank path should not be filesystem root")
 	}
@@ -92,6 +94,7 @@ func TestIsFilesystemRootAndAnchoredAndWindowsPlatform(t *testing.T) {
 }
 
 func TestIsWithinRootAndEnsureContained(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	root := filepath.Join(tmp, "root")
 	sub := filepath.Join(root, "sub")
@@ -248,6 +251,7 @@ func TestReadBytesAndUTF8BoundedAndInRoot(t *testing.T) {
 }
 
 func TestWriteFileAtomicAndInRoot(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	target := filepath.Join(tmp, "nested", "out.txt")
 	if err := WriteFileAtomic(target, []byte("first"), 0o600); err != nil {
@@ -299,6 +303,7 @@ func TestWriteFileAtomicAndInRoot(t *testing.T) {
 }
 
 func TestFreeDiskGB(t *testing.T) {
+	t.Parallel()
 	gb, err := FreeDiskGB(t.TempDir())
 	if err != nil {
 		t.Fatalf("FreeDiskGB failed: %v", err)
@@ -312,6 +317,7 @@ func TestFreeDiskGB(t *testing.T) {
 }
 
 func TestSplitCommandLineAndProcessGroup(t *testing.T) {
+	t.Parallel()
 	argv, err := SplitCommandLine(`git commit -m "hello world"`, true)
 	if err != nil {
 		t.Fatalf("SplitCommandLine failed: %v", err)
@@ -337,6 +343,7 @@ func TestSplitCommandLineAndProcessGroup(t *testing.T) {
 }
 
 func TestRemoveDirNoFollow(t *testing.T) {
+	t.Parallel()
 	t.Run("missing_returns_nil", func(t *testing.T) {
 		if err := RemoveDirNoFollow(filepath.Join(t.TempDir(), "does-not-exist")); err != nil {
 			t.Fatalf("RemoveDirNoFollow(missing) = %v, want nil", err)

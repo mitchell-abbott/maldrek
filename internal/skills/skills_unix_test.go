@@ -11,6 +11,7 @@ import (
 )
 
 func TestDiscoverSkillsSkipsRealFIFOWithoutBlocking(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	home := filepath.Join(tmp, "home")
 	sdir := filepath.Join(home, ".claude", "skills")

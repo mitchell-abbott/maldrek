@@ -105,6 +105,7 @@ func matchStage4CmdApp(t *testing.T, repo string, cfg *config.Config, pkt *RepoC
 }
 
 func TestMatchSkillsFromPathsFourTierPrecedenceAndReasons(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
 	freshGenAt := now.Add(-24 * time.Hour).Format(time.RFC3339)
 	expiredGenAt := now.Add(-45 * 24 * time.Hour).Format(time.RFC3339)
@@ -951,6 +952,7 @@ func TestValidateTailoredSkillInStoreAndBatchValidation(t *testing.T) {
 }
 
 func TestRefactoringBlueprintAndSimplifyRoutingFourTier(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
 	freshGenAt := now.Add(-24 * time.Hour).Format(time.RFC3339)
 

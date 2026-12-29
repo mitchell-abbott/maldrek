@@ -13,6 +13,7 @@ import (
 )
 
 func TestPyR2_R1_8_DiscoverAndScanPythonSource(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name           string
 		path           string
@@ -167,6 +168,7 @@ func TestPyR2_R1_8_DiscoverAndScanPythonSource(t *testing.T) {
 }
 
 func TestPyR3_DocReaderBudgetOverflowFailsClosed(t *testing.T) {
+	t.Parallel()
 	hugeName := strings.Repeat("A", 1<<20) // 1 MiB class name
 	const testCount = 50                   // ~50 MiB > 40 MiB MaxDiscoveredTestBytes
 

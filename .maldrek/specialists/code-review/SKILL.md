@@ -8,7 +8,7 @@ recommended_effort: high
 maldrek_version: "2.0.0"
 stack_manifest_hash: "e6f0b100e6c94445ecd0ba8acdffee0959b9c773f057863da282373c2bcd4474"
 rules_hash: "83187bd690abae576851bc79c0ef57583755a583a40a5074257669a9f961d9ef"
-generated_at: "2026-12-29T00:30:00Z"
+generated_at: "2026-12-29T22:35:00Z"
 ---
 
 # Code Review Specialist (`maldrek`)
@@ -72,6 +72,7 @@ Treat real-scenario safety, containment, secret-handling, and algorithmic-comple
 During read-only review, verify that the diff and test evidence satisfy Maldrek's deterministic verification bar (all commands below are run by the implementer/CI or captured in `--run-tests`, never executed by the read-only reviewer):
 
 - **Pin failure classes with deterministic Go tests first:** Every bug fix or behavioral change must include a focused `*_test.go` regression test (using `t.Parallel()` where safe, `t.TempDir()`, and platform-specific `*_unix_test.go` / `*_windows_test.go` splits where needed) that would fail before the fix and passes under `go test -race -count=1 ./...` on Unix and `go test -count=1 ./...` on Windows.
+- **No raw `exec.Command("git", ...)` / per-test `git init` regressions in tests:** Flag raw `exec.Command("git", ...)` / `exec.CommandContext(..., "git", ...)` or per-test `git init` calls in new or modified `*_test.go` files outside `TestTestGitFixtureASTContract`'s minimal stale-checked allowlist; require `internal/testutil` pure-Go git template helpers instead.
 - **No doc-reading tests (`tests.check_doc_readers = true`):** Reject any test under `tests.roots` (`["."]`) that reads `README.md`, `AGENTS.md`, `docs/*`, or another test file to assert prose wording. Tests must exercise real Go functions, CLI commands, embedded assets, or runtime output.
 - **1:1 `docs/tests.md` parity & figure-free docs (`bar.require_tests_doc_parity = true`, `bar.no_test_figures_in_docs = true`):** Every added, renamed, or removed `Test*` function across `*_test.go` must match its exact `### <relative/path>` section in `docs/tests.md` (stubbed via `maldrek check-tests --scaffold` and verified via `maldrek check-tests --json`). Confirm zero concrete test figures (test inputs, expected counts, amounts, computed comparisons) appear in `docs/tests.md` or other Markdown files.
 - **Contract & cross-target verification evidence:** Verify changes touching CLI flags, config keys, orchestration modes, or profiles update `internal/cli/orchestration_mode_contract_test.go` and `internal/cli/config_matrix_contract_test.go`, changes touching diagnostics, config gates, filesystem/subprocess I/O, regexes, loops, or profile handling preserve AST invariants in `internal/cli/security_invariants_contract_test.go` (`TestSecurityAndGitInvariantsContract`), and changes touching language-aware subsystems maintain coverage in `internal/cli/language_parity_contract_test.go` (`TestUniversalLanguageParityContract`, including `SimplifyLanguageRegistry` and `SimplifyCompanionRegistry`). Confirm CI-equivalent static checks remain green: `go mod verify`, `go vet ./...`, 6-target `CGO_ENABLED=0` cross-build, `go run ./tools/bump-version --check`, `maldrek check-bar --json` (including `specialist_generated_at`, `repo_specialists_fresh`, and `intent_propagation`), `maldrek check-tests --json`, `maldrek sync --check --json`, and `maldrek doctor --allow-missing-specialists --json`.

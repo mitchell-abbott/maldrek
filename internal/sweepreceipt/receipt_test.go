@@ -24,17 +24,12 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func runGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	cmdArgs := append([]string{"-C", dir}, args...)
-	cmd := exec.Command("git", cmdArgs...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
-	}
-	return strings.TrimSpace(string(out))
+	return testutil.RunGit(t, dir, args...)
 }
 
 func writeTestFile(t *testing.T, p, content string) {
@@ -59,19 +54,23 @@ func initTestRepo(t *testing.T, profile, orchMode string) (repo, home string, cf
 		t.Fatal(err)
 	}
 
-	writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\n\nfunc Hello() string { return \"v1\" }\n")
-	writeTestFile(t, filepath.Join(repo, "docs", "findings.md"), "# Findings\n")
-	writeTestFile(t, filepath.Join(repo, "docs", "nits", "style.md"), "# Style Nits\n")
-
-	cmd := exec.Command("git", "init", "-b", "main", repo)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v\n%s", err, string(out))
-	}
-	runGit(t, repo, "config", "user.email", "test@example.com")
-	runGit(t, repo, "config", "user.name", "Test User")
-	runGit(t, repo, "add", ".")
-	runGit(t, repo, "commit", "-m", "initial")
-	runGit(t, repo, "checkout", "-b", "feat/demo")
+	testutil.CloneSeededGitRepo(t, repo, "sweepreceipt-init-repo", "main", func(t testing.TB, r string) {
+		writeSeed := func(rel, content string) {
+			p := filepath.Join(r, rel)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatalf("mkdir %s: %v", filepath.Dir(p), err)
+			}
+			if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+				t.Fatalf("write %s: %v", p, err)
+			}
+		}
+		writeSeed(filepath.Join("src", "app.go"), "package app\n\nfunc Hello() string { return \"v1\" }\n")
+		writeSeed(filepath.Join("docs", "findings.md"), "# Findings\n")
+		writeSeed(filepath.Join("docs", "nits", "style.md"), "# Style Nits\n")
+		testutil.RunGit(t, r, "add", ".")
+		testutil.RunGit(t, r, "commit", "-m", "initial")
+	})
+	testutil.SetBranchPureFS(t, repo, "feat/demo")
 
 	var err error
 	cfg, err = config.DefaultConfigForProfile(profile)
@@ -371,20 +370,14 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 		mono := filepath.Join(tmp, "mono")
 		svcDir := filepath.Join(mono, "Packages", "ServiceA")
 		otherDir := filepath.Join(mono, "Packages", "Other")
+		testutil.CloneGitRepo(t, mono, "main")
 		writeTestFile(t, filepath.Join(svcDir, "app.go"), "package svca\n\nvar V = 1\n")
 		writeTestFile(t, filepath.Join(svcDir, "docs", "findings.md"), "# Findings\n")
 		writeTestFile(t, filepath.Join(otherDir, "other.go"), "package other\n\nvar O = 1\n")
-
-		cmd := exec.Command("git", "init", "-b", "main", mono)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git init: %v\n%s", err, string(out))
-		}
-		runGit(t, mono, "config", "user.email", "test@example.com")
-		runGit(t, mono, "config", "user.name", "Test User")
 		runGit(t, mono, "config", "core.ignorecase", "true")
 		runGit(t, mono, "add", ".")
 		runGit(t, mono, "commit", "-m", "init mono")
-		runGit(t, mono, "checkout", "-b", "feat/svc-a")
+		testutil.SetBranchPureFS(t, mono, "feat/svc-a")
 
 		cfg, err := config.DefaultConfigForProfile("standard")
 		if err != nil {
@@ -686,20 +679,14 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 		mono := filepath.Join(monoTmp, "mono")
 		svcDir := filepath.Join(mono, "Packages", "ServiceA")
 		otherDir := filepath.Join(mono, "Packages", "Other")
+		testutil.CloneGitRepo(t, mono, "main")
 		writeTestFile(t, filepath.Join(svcDir, "app.go"), "package svca\n\nvar V = 1\n")
 		writeTestFile(t, filepath.Join(svcDir, "docs", "findings.md"), "# Findings\n")
 		writeTestFile(t, filepath.Join(otherDir, "other.go"), "package other\n\nvar O = 1\n")
-
-		initCmd := exec.Command("git", "init", "-b", "main", mono)
-		if out, initErr := initCmd.CombinedOutput(); initErr != nil {
-			t.Fatalf("git init mono: %v\n%s", initErr, string(out))
-		}
-		runGit(t, mono, "config", "user.email", "test@example.com")
-		runGit(t, mono, "config", "user.name", "Test User")
 		runGit(t, mono, "config", "core.ignorecase", "true")
 		runGit(t, mono, "add", ".")
 		runGit(t, mono, "commit", "-m", "init mono")
-		runGit(t, mono, "checkout", "-b", "feat/svc")
+		testutil.SetBranchPureFS(t, mono, "feat/svc")
 
 		writeTestFile(t, filepath.Join(svcDir, "app.go"), "package svca\n\nvar V = 2\n")
 		writeTestFile(t, filepath.Join(otherDir, "other.go"), "package other\n\nvar O = 2\n")
@@ -787,6 +774,7 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 }
 
 func TestSweepReceiptVerifyEnforcesAllRequiredPassesIncludingRefactoring(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	// Verify ComputeRequiredReviewPassesForWorkflow matrix first.
@@ -940,6 +928,7 @@ func TestSweepReceiptVerifyEnforcesAllRequiredPassesIncludingRefactoring(t *test
 }
 
 func TestSweepReceiptVerifyEnforcesHardBan3DistinctTriager(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	cases := []struct {
@@ -1062,6 +1051,7 @@ func TestSweepReceiptVerifyEnforcesHardBan3DistinctTriager(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			repo, home, cfg := initTestRepo(t, tc.profile, tc.orchMode)
 			writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\n\nfunc Hello() string { return \""+tc.name+"\" }\n")
 			runGit(t, repo, "add", ".")
@@ -1115,6 +1105,7 @@ func TestSweepReceiptVerifyEnforcesHardBan3DistinctTriager(t *testing.T) {
 	}
 
 	t.Run("non_light_profile_missing_triage_in_required_passes_fails_closed", func(t *testing.T) {
+		t.Parallel()
 		repo, home, cfg := initTestRepo(t, "strict", "subagents")
 		writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\n\nfunc Hello() string { return \"no-triage\" }\n")
 		runGit(t, repo, "add", ".")
@@ -1393,17 +1384,12 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 		writeTestFile(t, ucPath, ucBody)
 
 		// Initialize Global Mode git repo (no .maldrek.toml) with changes at BOTH root and pkg/sub.
+		testutil.CloneGitRepo(t, gRepo, "main")
 		writeTestFile(t, filepath.Join(gRepo, "root.go"), "package root\n\nfunc Root() int { return 1 }\n")
 		writeTestFile(t, filepath.Join(subDir, "a.go"), "package sub\n\nfunc A() int { return 1 }\n")
-		cmd := exec.Command("git", "init", "-b", "main", gRepo)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git init: %v\n%s", err, string(out))
-		}
-		runGit(t, gRepo, "config", "user.email", "test@example.com")
-		runGit(t, gRepo, "config", "user.name", "Test User")
 		runGit(t, gRepo, "add", ".")
 		runGit(t, gRepo, "commit", "-m", "init global repo")
-		runGit(t, gRepo, "checkout", "-b", "feat/global-sub")
+		testutil.SetBranchPureFS(t, gRepo, "feat/global-sub")
 
 		writeTestFile(t, filepath.Join(gRepo, "root.go"), "package root\n\nfunc Root() int { return 2 }\n")
 		writeTestFile(t, filepath.Join(subDir, "a.go"), "package sub\n\nfunc A() int { return 2 }\n")
@@ -1549,18 +1535,13 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 		// 4. Project Mode monorepo sub-project isolation remains intact.
 		mono := filepath.Join(tmp, "mono")
 		svcA := filepath.Join(mono, "Packages", "ServiceA")
+		testutil.CloneGitRepo(t, mono, "main")
 		writeTestFile(t, filepath.Join(mono, "root_only.go"), "package mono\n\nfunc R() int { return 1 }\n")
 		writeTestFile(t, filepath.Join(svcA, ".maldrek.toml"), "[maldrek]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"single-agent\"\n")
 		writeTestFile(t, filepath.Join(svcA, "svc.go"), "package svca\n\nfunc S() int { return 1 }\n")
-		cmdMono := exec.Command("git", "init", "-b", "main", mono)
-		if out, err := cmdMono.CombinedOutput(); err != nil {
-			t.Fatalf("git init mono: %v\n%s", err, string(out))
-		}
-		runGit(t, mono, "config", "user.email", "test@example.com")
-		runGit(t, mono, "config", "user.name", "Test User")
 		runGit(t, mono, "add", ".")
 		runGit(t, mono, "commit", "-m", "init mono")
-		runGit(t, mono, "checkout", "-b", "feat/svca")
+		testutil.SetBranchPureFS(t, mono, "feat/svca")
 		writeTestFile(t, filepath.Join(mono, "root_only.go"), "package mono\n\nfunc R() int { return 2 }\n")
 		writeTestFile(t, filepath.Join(svcA, "svc.go"), "package svca\n\nfunc S() int { return 2 }\n")
 		runGit(t, mono, "add", ".")
@@ -1766,9 +1747,7 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 
 		// Unborn HEAD repo: ComputeStagedNonExemptTreeHash compares against git empty tree OID cleanly.
 		unbornRepo := t.TempDir()
-		runGit(t, unbornRepo, "init", "-b", "main")
-		runGit(t, unbornRepo, "config", "user.email", "test@example.com")
-		runGit(t, unbornRepo, "config", "user.name", "Test")
+		testutil.CloneGitRepo(t, unbornRepo, "main")
 		writeTestFile(t, filepath.Join(unbornRepo, "hello.go"), "package main\n")
 		runGit(t, unbornRepo, "add", "hello.go")
 		unbornHash, unbornZero, err := ComputeStagedNonExemptTreeHash(ctx, unbornRepo, cfg)
@@ -2317,6 +2296,7 @@ func TestSweepReceiptVerifierReleaseAndModelFloorEnforcement(t *testing.T) {
 }
 
 func TestAllowActionModelInheritAndFallbackReasonRedaction(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, home, cfg := initTestRepo(t, "strict", "subagents")
 
@@ -2359,6 +2339,7 @@ func TestAllowActionModelInheritAndFallbackReasonRedaction(t *testing.T) {
 }
 
 func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	configuredTierMap := map[string]config.HarnessTierMap{
@@ -2371,6 +2352,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 	// 1. light profile: omitted model_tier/effort/loaded_skill/severity_tally & fallback are advisory only,
 	// while explicit below-floor concrete tier still fails closed in VerifyReceipt.
 	t.Run("light_profile_advisory_except_explicit_below_floor", func(t *testing.T) {
+		t.Parallel()
 		repo, home, cfg := initTestRepo(t, "light", "auto")
 		cfg.Specialists.TierMap = configuredTierMap
 		writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\nfunc L() int { return 1 }\n")
@@ -2410,6 +2392,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 	// 2. standard profile: severity_tally required on security/perf; model_tier/effort required ONLY when tier_map is configured;
 	// loaded_skill required ONLY when require_specialist_skills=true and delegating.
 	t.Run("standard_profile_tier_map_and_loaded_skill_scaling", func(t *testing.T) {
+		t.Parallel()
 		repo, home, cfg := initTestRepo(t, "standard", "auto")
 		writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\nfunc S() int { return 1 }\n")
 		runGit(t, repo, "add", ".")
@@ -2483,6 +2466,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 	// 3. strict profile: model_tier/effort required even without tier_map; fallback requires fallback_reason when tier_map set;
 	// bundled steward-* loaded_skill rejected; VerifyPreCommitFixVerify enforces Hard Ban #3 distinct triager across reviewerPasses.
 	t.Run("strict_profile_and_fix_verify_hard_ban_3_distinct_triager", func(t *testing.T) {
+		t.Parallel()
 		repo, home, cfg := initTestRepo(t, "strict", "subagents")
 		cfg.Specialists.TierMap = configuredTierMap
 		writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\nfunc X() int { return 1 }\n")
@@ -2554,6 +2538,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 	})
 
 	t.Run("sibling_attestation_and_redaction", func(t *testing.T) {
+		t.Parallel()
 		intPtr := func(v int) *int { return &v }
 
 		// Validation errors on StampPass: negative value, non-fix-verify pass, multiline/oversized/control note.
@@ -2605,6 +2590,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		// Profile-scaled enforcement across strict, standard, light.
 		for _, prof := range []string{"strict", "standard", "light"} {
 			t.Run(prof, func(t *testing.T) {
+				t.Parallel()
 				repoP, homeP, cfgP := initTestRepo(t, prof, "subagents")
 				writeTestFile(t, filepath.Join(repoP, "src", "p.go"), "package src\nfunc P() int { return 1 }\n")
 				runGit(t, repoP, "add", "src/p.go")
@@ -2702,6 +2688,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 	})
 
 	t.Run("B1_immediate_floor_and_B6_effort_fallback", func(t *testing.T) {
+		t.Parallel()
 		ctx := context.Background()
 
 		// B1: StampPass enforces explicit below-floor --model-tier and --effort according to
@@ -2709,6 +2696,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		// including mapping PassFixVerify to triage's standard/high floor.
 		for _, prof := range []string{"strict", "standard", "light"} {
 			t.Run("B1_immediate_floor_"+prof, func(t *testing.T) {
+				t.Parallel()
 				repo, home, cfg := initTestRepo(t, prof, "subagents")
 				writeTestFile(t, filepath.Join(repo, "src", "sec.go"), "package src\nfunc Sec() int { return 1 }\n")
 				runGit(t, repo, "add", "src/sec.go")
@@ -2758,6 +2746,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 
 		// B6: --effort fallback requires --fallback-reason under strict + configured tier_map when minEffort != low.
 		t.Run("B6_effort_fallback_symmetry", func(t *testing.T) {
+			t.Parallel()
 			repo, home, cfg := initTestRepo(t, "strict", "subagents")
 			cfg.Specialists.TierMap = map[string]config.HarnessTierMap{
 				"antigravity": {Flagship: []string{"Gemini Neon (High)"}},
@@ -2820,6 +2809,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 	})
 
 	t.Run("C5_observed_spawn_log_and_cross_verification", func(t *testing.T) {
+		t.Parallel()
 		ctx := context.Background()
 		repo, home, cfg := initTestRepo(t, "strict", "subagents")
 		resolveOpts := config.ResolveOptions{HomeDir: home}
@@ -2837,7 +2827,34 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		}
 
 		// 1. Bounded ring buffer <= 64 entries.
-		for i := 0; i < 70; i++ {
+		// Pre-seed entries 0..62 in one write, then append 63..69 via RecordObservedSpawn
+		// to exercise live ring-buffer eviction across the maxObservedSpawns boundary.
+		c5Loc, _, err := resolveStoreLocationForMode(repo, config.ModeProject, resolveOpts)
+		if err != nil {
+			t.Fatalf("resolveStoreLocationForMode(c5): %v", err)
+		}
+		ringSeed := make([]ObservedSpawnEntry, 0, maxObservedSpawns-1)
+		for i := range maxObservedSpawns - 1 {
+			ringSeed = append(ringSeed, ObservedSpawnEntry{
+				Timestamp:      fmt.Sprintf("2026-12-25T00:%02d:%02dZ", i/60, i%60),
+				TreeHash:       "0000000000000000000000000000000000000000000000000000000000000001",
+				Domain:         "backend",
+				Model:          fmt.Sprintf("Gemini Helium (%d)", i),
+				ResolvedTier:   config.ModelTierStandard,
+				ResolvedEffort: config.EffortMedium,
+			})
+		}
+		ringSeedJSON, err := (observedSpawnLog{
+			SchemaVersion: CurrentSchemaVersion,
+			Entries:       ringSeed,
+		}).MarshalJSON()
+		if err != nil {
+			t.Fatalf("marshal ringSeed: %v", err)
+		}
+		if _, err := writeRawJSONToStore(c5Loc, spawnLogFileName, "seed ring buffer", ringSeedJSON); err != nil {
+			t.Fatalf("writeRawJSONToStore(ringSeed): %v", err)
+		}
+		for i := maxObservedSpawns - 1; i < 70; i++ {
 			if err := RecordObservedSpawn(repo, config.ModeProject, ObservedSpawnEntry{
 				TreeHash:       "0000000000000000000000000000000000000000000000000000000000000001",
 				Domain:         "backend",
@@ -2854,6 +2871,11 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		}
 		if len(entries) != maxObservedSpawns {
 			t.Fatalf("LoadObservedSpawns len = %d, want %d", len(entries), maxObservedSpawns)
+		}
+		for i, e := range entries {
+			if _, err := time.Parse(time.RFC3339Nano, e.Timestamp); err != nil {
+				t.Errorf("entries[%d].Timestamp = %q is not valid RFC3339Nano: %v", i, e.Timestamp, err)
+			}
 		}
 		if entries[len(entries)-1].Model != "Gemini Helium (69)" {
 			t.Errorf("newest entry model = %q, want Gemini Helium (69)", entries[len(entries)-1].Model)
@@ -2929,6 +2951,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		}
 
 		t.Run("shared_model_across_adjacent_tiers_accepts_either_configured_tier", func(t *testing.T) {
+			t.Parallel()
 			sRepo, sHome, sCfg := initTestRepo(t, "strict", "subagents")
 			sCfg.Specialists.TierMap = map[string]config.HarnessTierMap{
 				"antigravity": {
@@ -3037,6 +3060,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		})
 
 		t.Run("concurrent_record_observed_spawn_lock_zero_lost_entries", func(t *testing.T) {
+			t.Parallel()
 			cRepo, cHome, _ := initTestRepo(t, "strict", "subagents")
 			cResolveOpts := config.ResolveOptions{HomeDir: cHome}
 			const workers = 16
@@ -3081,6 +3105,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		})
 
 		t.Run("mode_excluded_and_global_subdir_normalization", func(t *testing.T) {
+			t.Parallel()
 			exRepo, exHome, _ := initTestRepo(t, "strict", "subagents")
 			exOpts := config.ResolveOptions{HomeDir: exHome}
 
@@ -3119,6 +3144,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		})
 
 		t.Run("spawn_log_scoping_config_matrix_and_domains_override", func(t *testing.T) {
+			t.Parallel()
 			// 1. single-agent and model_routing="inherit" skip observed-spawn cross-verification.
 			for _, tc := range []struct {
 				name         string
@@ -3129,6 +3155,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 				{"model_routing_inherit", "subagents", "inherit"},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
+					t.Parallel()
 					mRepo, mHome, mCfg := initTestRepo(t, "strict", tc.orchMode)
 					mCfg.Specialists.ModelRouting = tc.modelRouting
 					mOpts := config.ResolveOptions{HomeDir: mHome}
@@ -3295,6 +3322,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		})
 
 		t.Run("below_floor_allow_once_fallback_stamp_and_mixed_spoof", func(t *testing.T) {
+			t.Parallel()
 			// (a) strict + tier_map + recorded below-floor spawn (e.g. allow-once):
 			// - concrete spoof fails closed with non-impossible remediation hint
 			// - fallback without --fallback-reason fails closed in evaluateStampModelFloor
@@ -3464,6 +3492,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		})
 
 		t.Run("R3_SEC_1_below_floor_and_upward_tier_spoof_fail_closed", func(t *testing.T) {
+			t.Parallel()
 			// 1. Below-floor .domains.security-audit & .domains.code-review (obsTier < minTier):
 			// concrete spoof (flagship/frontier) and mixed spoof (flagship + fallback effort)
 			// fail closed in StampPass, VerifyReceipt, and VerifyPreCommitFixVerify with the
@@ -3700,6 +3729,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 	})
 
 	t.Run("SEC2_store_write_size_cap_and_sibling_bounds", func(t *testing.T) {
+		t.Parallel()
 		// 1. Root-sink invariant: writeJSONToStore rejects > maxReceiptBytes without writing to disk.
 		repo, home, cfg := initTestRepo(t, "strict", "subagents")
 		resolveOpts := config.ResolveOptions{HomeDir: home}
@@ -3735,6 +3765,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		// Seed 50 front-small + 13 rear-large entries in spawn_log.json (<= maxReceiptBytes),
 		// then append 1 large incoming entry with HTML chars and a secret token.
 		t.Run("PERF1_single_pass_spawn_log_trimming_and_wire_parity", func(t *testing.T) {
+			t.Parallel()
 			perfRepo, perfHome, _ := initTestRepo(t, "strict", "subagents")
 			perfResolve := config.ResolveOptions{HomeDir: perfHome}
 			perfLoc, _, err := resolveStoreLocationForMode(perfRepo, config.ModeProject, perfResolve)
@@ -3897,11 +3928,47 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 			t.Fatalf("RecordObservedSpawn(hugeModel): %v", err)
 		}
 
-		// Write 64 large entries with JSON-escaped control chars (\u0001 -> 6 bytes per rune,
-		// 512 runes * 6 bytes * 4 fields > 12 KiB/entry, so 64 entries > 768 KiB > 256 KiB)
-		// to verify front-trimming keeps spawn_log.json <= maxReceiptBytes.
+		// Pre-seed 40 large entries with JSON-escaped control chars (\u0001 -> 6 bytes per rune,
+		// 512 runes * 6 bytes * 2 fields ~= 6 KiB/entry, so 40 entries ~= 248 KiB <= 256 KiB),
+		// then append 6 more denseChunk entries + 1 final entry via RecordObservedSpawn to push
+		// past maxReceiptBytes and verify live front-trimming keeps spawn_log.json <= maxReceiptBytes.
+		seedDenseChunk := strings.Repeat("\x01", maxTelemetryFieldRunes)
+		denseSeedEntries := make([]ObservedSpawnEntry, 0, 40)
+		for i := range 40 {
+			denseSeedEntries = append(denseSeedEntries, ObservedSpawnEntry{
+				Timestamp:      fmt.Sprintf("2026-12-25T01:00:%02dZ", i),
+				TreeHash:       treeHash,
+				Domain:         PassCodeReview,
+				LoadedSkill:    seedDenseChunk,
+				Model:          seedDenseChunk,
+				ResolvedTier:   config.ModelTierStandard,
+				ResolvedEffort: config.EffortMedium,
+			})
+		}
+		denseSeedJSON, err := json.Marshal(struct {
+			SchemaVersion int                       `json:"schema_version"`
+			Entries       []observedSpawnEntryAlias `json:"entries"`
+		}{
+			SchemaVersion: CurrentSchemaVersion,
+			Entries: func() []observedSpawnEntryAlias {
+				out := make([]observedSpawnEntryAlias, len(denseSeedEntries))
+				for i := range denseSeedEntries {
+					out[i] = observedSpawnEntryAlias(denseSeedEntries[i])
+				}
+				return out
+			}(),
+		})
+		if err != nil {
+			t.Fatalf("marshal denseSeedJSON: %v", err)
+		}
+		if int64(len(denseSeedJSON)+1) > maxReceiptBytes {
+			t.Fatalf("denseSeedJSON size %d exceeds maxReceiptBytes %d", len(denseSeedJSON)+1, maxReceiptBytes)
+		}
+		if _, err := writeRawJSONToStore(loc, spawnLogFileName, "seed dense observed spawn log", denseSeedJSON); err != nil {
+			t.Fatalf("writeRawJSONToStore(denseSeed): %v", err)
+		}
 		denseChunk := strings.Repeat("\x01", 600)
-		for i := range maxObservedSpawns {
+		for i := range 7 {
 			entry := ObservedSpawnEntry{
 				TreeHash:       treeHash,
 				Domain:         PassCodeReview,
@@ -3910,7 +3977,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 				ResolvedTier:   config.ModelTierStandard,
 				ResolvedEffort: config.EffortMedium,
 			}
-			if i == maxObservedSpawns-1 {
+			if i == 6 {
 				entry = ObservedSpawnEntry{
 					TreeHash:       treeHash,
 					Domain:         PassCodeReview,
@@ -4008,6 +4075,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 	})
 
 	t.Run("I7B_3_observed_model_matches_active_harness_and_no_domains_wildcard", func(t *testing.T) {
+		t.Parallel()
 		cfg, err := config.DefaultConfigForProfile("strict")
 		if err != nil {
 			t.Fatalf("DefaultConfigForProfile: %v", err)
@@ -4077,6 +4145,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 	})
 
 	t.Run("record_observed_spawns_batch_and_empty_noop", func(t *testing.T) {
+		t.Parallel()
 		repo, home, _ := initTestRepo(t, "strict", "subagents")
 		resolveOpts := config.ResolveOptions{HomeDir: home}
 
@@ -4122,6 +4191,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 	})
 
 	t.Run("I7C_2_requires_loaded_skill_strictly_tracks_require_specialist_skills", func(t *testing.T) {
+		t.Parallel()
 		ctx := context.Background()
 		cases := []struct {
 			name        string
@@ -4137,6 +4207,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
 				repo, home, cfg := initTestRepo(t, tc.profile, "auto")
 				cfg.Mode = tc.mode
 				cfg.RequireSpecialistSkills = tc.requireBind
@@ -4173,6 +4244,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 }
 
 func TestStampPassArchitectRequired(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, home, cfg := initTestRepo(t, "strict", "subagents")
 	cfg.Specialists.RequireExplicitModel = "off"
@@ -4396,6 +4468,7 @@ func TestVerifyReceiptCrossBranchHeadAndTargetBranch(t *testing.T) {
 }
 
 func TestSweepReceiptBuildExemptPatternsGlobalModeZeroExempt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	projCfg, err := config.DefaultConfigForProfile("strict")
 	if err != nil {
@@ -4422,13 +4495,11 @@ func TestSweepReceiptBuildExemptPatternsGlobalModeZeroExempt(t *testing.T) {
 	// Verify ComputeNonExemptTreeHash treats docs/nits/style.md as non-exempt in Global Mode
 	// and exempt (zeroChangeExit=true) in Project Mode.
 	repo := t.TempDir()
-	runGit(t, repo, "init", "-b", "main")
-	runGit(t, repo, "config", "user.email", "test@example.com")
-	runGit(t, repo, "config", "user.name", "Test")
+	testutil.CloneGitRepo(t, repo, "main")
 	writeTestFile(t, filepath.Join(repo, "app.go"), "package app\n")
 	runGit(t, repo, "add", "app.go")
 	runGit(t, repo, "commit", "-m", "base")
-	runGit(t, repo, "checkout", "-b", "feat/global-exempt")
+	testutil.SetBranchPureFS(t, repo, "feat/global-exempt")
 	writeTestFile(t, filepath.Join(repo, "docs", "nits", "style.md"), "# Style\n")
 	runGit(t, repo, "add", "docs/nits/style.md")
 	runGit(t, repo, "commit", "-m", "nit")
@@ -4761,9 +4832,11 @@ func TestRequiresModelFlagsSingleAgent(t *testing.T) {
 }
 
 func TestComputeLiveGitHashBatchedAndPreResolvedTreeHash(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("normal_batched_and_pre_resolved_zero_spawn", func(t *testing.T) {
+		t.Parallel()
 		repo, home, cfg := initTestRepo(t, "strict", "subagents")
 		writeTestFile(t, filepath.Join(repo, "src", "batched.go"), "package src\nfunc Batched() int { return 42 }\n")
 		runGit(t, repo, "add", "src/batched.go")
@@ -4810,6 +4883,7 @@ func TestComputeLiveGitHashBatchedAndPreResolvedTreeHash(t *testing.T) {
 		}
 		for _, tc := range badCases {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
 				badPre := &PreResolvedGit{
 					GitToplevel:       live.gitToplevel,
 					BaseRef:           "main",
@@ -4841,6 +4915,7 @@ func TestComputeLiveGitHashBatchedAndPreResolvedTreeHash(t *testing.T) {
 	})
 
 	t.Run("orphan_no_merge_base_fallback", func(t *testing.T) {
+		t.Parallel()
 		repo, _, cfg := initTestRepo(t, "strict", "subagents")
 		runGit(t, repo, "checkout", "--orphan", "feat/orphan")
 		runGit(t, repo, "rm", "-rf", ".")
@@ -4873,6 +4948,7 @@ func TestComputeLiveGitHashBatchedAndPreResolvedTreeHash(t *testing.T) {
 	})
 
 	t.Run("remote_only_base_fallback", func(t *testing.T) {
+		t.Parallel()
 		repo, _, cfg := initTestRepo(t, "strict", "subagents")
 		mainSHA := runGit(t, repo, "rev-parse", "main")
 		runGit(t, repo, "update-ref", "refs/remotes/origin/remote-base", mainSHA)
@@ -4890,6 +4966,7 @@ func TestComputeLiveGitHashBatchedAndPreResolvedTreeHash(t *testing.T) {
 	})
 
 	t.Run("monorepo_ignorecase_and_staged_reuse", func(t *testing.T) {
+		t.Parallel()
 		repo, _, cfg := initTestRepo(t, "strict", "subagents")
 		runGit(t, repo, "config", "core.ignorecase", "true")
 		sub := filepath.Join(repo, "Apps", "Svc")

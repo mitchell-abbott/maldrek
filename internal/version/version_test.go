@@ -3,6 +3,7 @@ package version
 import "testing"
 
 func TestFormatted(t *testing.T) {
+	// Sequential: mutates package-level Version.
 	orig := Version
 	t.Cleanup(func() { Version = orig })
 

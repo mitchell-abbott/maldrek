@@ -316,6 +316,7 @@ func TestResolveWithSourcesLegacyRepoFallback(t *testing.T) {
 }
 
 func TestLegacyF1Fixes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("exempt_review_files_rejects_legacy_configs", func(t *testing.T) {

@@ -4554,6 +4554,7 @@ func TestCrossOSEqualResolvedPathViaUserConfigPath(t *testing.T) {
 }
 
 func TestExternalStateDirWorktreeCaseAwareDotGitAndSpoofIsolation(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	base := t.TempDir()
 
@@ -4607,6 +4608,7 @@ func TestExternalStateDirWorktreeCaseAwareDotGitAndSpoofIsolation(t *testing.T) 
 }
 
 func TestConfigPathsCrossOSPosixAbsOnSimulatedLinux(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	got, err := config.UserConfigPath(config.ResolveOptions{
 		HomeDir:  home,

@@ -13,6 +13,7 @@ import (
 )
 
 func TestValidateAndPromoteRejectSymlinkFIFOAndDotDotHopUnix(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	fixedNow := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	validDoc := makeRichDomainSkill("backend", "1.1.0", strings.Repeat("a", 64), strings.Repeat("b", 64), fixedNow.Format(time.RFC3339))
@@ -87,6 +88,7 @@ func TestValidateAndPromoteRejectSymlinkFIFOAndDotDotHopUnix(t *testing.T) {
 }
 
 func TestValidateTailoredStoreBatchSymlinkRejectionUnix(t *testing.T) {
+	t.Parallel()
 	outside := t.TempDir()
 	now := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 

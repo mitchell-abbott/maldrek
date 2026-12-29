@@ -9,6 +9,7 @@ import (
 )
 
 func TestSubagentStopCanonicalHookCommands(t *testing.T) {
+	t.Parallel()
 	cpProfile, ok := flatJSONHarnessProfiles["copilot"]
 	if !ok {
 		t.Fatal("missing copilot flat harness profile")

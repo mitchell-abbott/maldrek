@@ -11,6 +11,7 @@ import (
 )
 
 func TestGoASTComplexityAndUnusedHelpers(t *testing.T) {
+	t.Parallel()
 	t.Run("composite_literals_and_else_if_vs_else_block", func(t *testing.T) {
 		src := `package sample
 
@@ -276,6 +277,7 @@ func ExportedFunc() { _ = bodylessUsed(1) }
 }
 
 func TestGoASTRedundancyAndMalformedInput(t *testing.T) {
+	t.Parallel()
 	t.Run("bool_return_forms_and_else_if_chain", func(t *testing.T) {
 		src := `package redbool
 

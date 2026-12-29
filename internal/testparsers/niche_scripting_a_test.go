@@ -37,6 +37,7 @@ func nsaAssertDiscovered(t *testing.T, got DiscoveredFileTests, wantLiterals []s
 }
 
 func TestNSACppDiscoveryAndMatcher(t *testing.T) {
+	t.Parallel()
 	// File matcher positive and negative checks
 	for _, name := range []string{
 		"test_math.c",
@@ -111,6 +112,7 @@ func TestNSACppDiscoveryAndMatcher(t *testing.T) {
 }
 
 func TestNSAZigDiscoveryAndMatcher(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 
 	// Co-located Zig test in src/ with escaped quotes, non-test Zig file, and tests/ subdir
@@ -183,6 +185,7 @@ func TestNSAZigDiscoveryAndMatcher(t *testing.T) {
 }
 
 func TestNSADartDiscoveryAndMatcher(t *testing.T) {
+	t.Parallel()
 	if !IsDartTestFile("test/widget_test.dart", "test/widget_test.dart") {
 		t.Errorf("IsDartTestFile(widget_test.dart) = false, want true")
 	}
@@ -242,6 +245,7 @@ func TestNSADartDiscoveryAndMatcher(t *testing.T) {
 }
 
 func TestNSAGleamDiscoveryAndMatcher(t *testing.T) {
+	t.Parallel()
 	if !IsGleamTestFile("test/ledger_test.gleam", "test/ledger_test.gleam") {
 		t.Errorf("IsGleamTestFile(ledger_test.gleam) = false, want true")
 	}
@@ -285,6 +289,7 @@ func TestNSAGleamDiscoveryAndMatcher(t *testing.T) {
 }
 
 func TestNSAScalaDiscoveryAndMatcher(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"OrderSpec.scala", "OrderTest.scala", "OrderTests.scala", "OrderSuite.scala"} {
 		if !IsScalaTestFile(filepath.Join("src/test/scala", name), "src/test/scala/"+name) {
 			t.Errorf("IsScalaTestFile(%q) = false, want true", name)
@@ -371,6 +376,7 @@ func TestNSAScalaDiscoveryAndMatcher(t *testing.T) {
 }
 
 func TestNSAElixirDiscoveryAndMatcher(t *testing.T) {
+	t.Parallel()
 	if !IsElixirTestFile("test/billing_test.exs", "test/billing_test.exs") {
 		t.Errorf("IsElixirTestFile(billing_test.exs) = false, want true")
 	}
@@ -457,6 +463,7 @@ func TestNSAElixirDiscoveryAndMatcher(t *testing.T) {
 }
 
 func TestNSARubyDiscoveryMatcherAndLinearPerformance(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"order_spec.rb", "billing_test.rb", "test_cart.rb"} {
 		if !IsRubyTestFile(filepath.Join("spec", name), "spec/"+name) {
 			t.Errorf("IsRubyTestFile(%q) = false, want true", name)
@@ -669,6 +676,7 @@ func TestNSARubyDiscoveryMatcherAndLinearPerformance(t *testing.T) {
 }
 
 func TestNSALuaDiscoveryAndMatcher(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"engine_spec.lua", "math_test.lua", "test_parser.lua"} {
 		if !IsLuaTestFile(filepath.Join("spec", name), "spec/"+name) {
 			t.Errorf("IsLuaTestFile(%q) = false, want true", name)
@@ -743,6 +751,7 @@ func TestNSALuaDiscoveryAndMatcher(t *testing.T) {
 }
 
 func TestNSAPerlDiscoveryAndMatcher(t *testing.T) {
+	t.Parallel()
 	if !IsPerlTestFile("t/router.t", "t/router.t") {
 		t.Errorf("IsPerlTestFile(router.t) = false, want true")
 	}
@@ -844,6 +853,7 @@ func TestNSAPerlDiscoveryAndMatcher(t *testing.T) {
 }
 
 func TestNSAOversizedAndUTF8FileGuards(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 
 	type parserCase struct {

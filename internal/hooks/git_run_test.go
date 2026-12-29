@@ -16,6 +16,7 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
 	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func findHookCheck(t *testing.T, list []checks.CheckResult, name string) checks.CheckResult {
@@ -923,9 +924,7 @@ func TestGitHooksRunRollingReleaseBaseRefOverride(t *testing.T) {
 		unbornHome := t.TempDir()
 		unbornEnv := map[string]string{"HOME": unbornHome, "USERPROFILE": unbornHome}
 
-		runTestGit(t, unbornRepo, "init", "-b", "main")
-		runTestGit(t, unbornRepo, "config", "user.email", "test@example.com")
-		runTestGit(t, unbornRepo, "config", "user.name", "Test User")
+		testutil.CloneGitRepo(t, unbornRepo, "main")
 		writeTestFile(t, filepath.Join(unbornRepo, ".maldrek.toml"), minimalProjectTOML, 0o644)
 		writeTestFile(t, filepath.Join(unbornRepo, "docs", "intent.md"), "# Intent\nInitial repo intent.\n", 0o644)
 		if _, err := installer.SyncRepo(ctx, unbornRepo, installer.SyncOptions{}); err != nil {
@@ -1167,6 +1166,7 @@ func TestPreCommitAutoFixVerifyReceiptProfiles(t *testing.T) {
 }
 
 func TestRunGitHook_PreCommitFixVerifyFailClosedSEC1(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	setupRepo := func(t *testing.T, profile string) (repo, home string, env map[string]string, cfg *config.Config, headSHA, treeHash, receiptPath string) {
@@ -1362,6 +1362,7 @@ func TestRunGitHook_PreCommitFixVerifyFailClosedSEC1(t *testing.T) {
 }
 
 func TestMergeBaseExecFailureFailsClosedAndUnrelatedHistoryFallsBack(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
 	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
@@ -1399,6 +1400,7 @@ func TestMergeBaseExecFailureFailsClosedAndUnrelatedHistoryFallsBack(t *testing.
 }
 
 func TestPreCommitFixVerifySkipsDirectMergeOnDefaultBranch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
 	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
@@ -1434,6 +1436,7 @@ func TestPreCommitFixVerifySkipsDirectMergeOnDefaultBranch(t *testing.T) {
 }
 
 func TestPrePushSweepReceiptAllowsPushingFeatureBranchFromMain(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
 	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
@@ -1477,6 +1480,7 @@ func TestPrePushSweepReceiptAllowsPushingFeatureBranchFromMain(t *testing.T) {
 }
 
 func TestPrePushLocalDefaultBranchSweepAndFindingsParity(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	setupRepo := func(t *testing.T, defaultBranch, deliveryMode string, ignoreCase bool) (repo, home string, env map[string]string, baseSHA, tipSHA string, cfg *config.Config) {
@@ -1727,6 +1731,7 @@ func TestPrePushLocalDefaultBranchSweepAndFindingsParity(t *testing.T) {
 }
 
 func TestPrePushDefaultToFeatureBypassAndMultiRefKeyIsolation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	setup := func(t *testing.T, defaultBranch string, ignoreCase bool) (repo, home string, env map[string]string, baseSHA, tipSHA string, cfg *config.Config) {
@@ -1855,6 +1860,7 @@ func TestPrePushDefaultToFeatureBypassAndMultiRefKeyIsolation(t *testing.T) {
 }
 
 func TestPrePushPreCommitEnvUnsetLocalBranchFailClosed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tomlText := "[maldrek]\nprofile = \"strict\"\n[maldrek.git]\ndefault_branch = \"origin/main\"\ndelivery_mode = \"direct-merge\"\n[maldrek.docs]\nfindings = \"docs/findings.md\"\n"
 	repo, home, env := initTestGitRepo(t, tomlText)
@@ -1916,6 +1922,7 @@ func TestPrePushPreCommitEnvUnsetLocalBranchFailClosed(t *testing.T) {
 }
 
 func TestPreCommitFixVerifyTriggeredByWorkflowRoundOrS5(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tomlText := "[maldrek]\nprofile = \"strict\"\n[maldrek.workflow]\nstate_machine = \"enforce\"\nfix_verify_mode = \"enforce\"\n[maldrek.bar]\nrequire_tests_doc_parity = false\n"
 	repo, home, env := initTestGitRepo(t, tomlText)
@@ -2034,6 +2041,7 @@ func TestPreCommitFixVerifyTriggeredByWorkflowRoundOrS5(t *testing.T) {
 }
 
 func TestHasNonExemptStagedFilesGlobalModeZeroExempt(t *testing.T) {
+	t.Parallel()
 	projCfg, err := config.DefaultConfigForProfile("strict")
 	if err != nil {
 		t.Fatal(err)
@@ -2054,6 +2062,7 @@ func TestHasNonExemptStagedFilesGlobalModeZeroExempt(t *testing.T) {
 }
 
 func TestCheckPreCommitFixVerifyReceiptSkipShortCircuitsEarly(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
 	runTestGit(t, repo, "checkout", "-b", "feat/skip-fv-early")
@@ -2099,6 +2108,7 @@ func TestCheckPreCommitFixVerifyReceiptSkipShortCircuitsEarly(t *testing.T) {
 }
 
 func TestCheckPrePushSweepReceiptAdvisoryAllFailureReturns(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
 	headSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
@@ -2148,6 +2158,7 @@ func TestCheckPrePushSweepReceiptAdvisoryAllFailureReturns(t *testing.T) {
 }
 
 func TestCheckPrePushFindingsHygieneLazyMetaWhenSweepGateOff(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	toml := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
 		"\n[maldrek.workflow]\nsweep_gate = \"off\"\nfindings_hygiene_mode = \"enforce\"\n"
@@ -2191,6 +2202,7 @@ func TestCheckPrePushFindingsHygieneLazyMetaWhenSweepGateOff(t *testing.T) {
 }
 
 func TestPrePushWorkflowLockedBaseRefFallback(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
 	runTestGit(t, repo, "checkout", "-b", "release/next")
@@ -2292,6 +2304,7 @@ func TestPrePushWorkflowLockedBaseRefFallback(t *testing.T) {
 }
 
 func TestPrePushWorkflowStateBaseRefAndCaseInsensitiveMetaKey(t *testing.T) {
+	t.Parallel()
 	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
 	sha := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
 	cfg, err := config.DefaultConfigForProfile("strict")
@@ -2483,6 +2496,7 @@ func TestPrePushWorkflowStateBaseRefAndCaseInsensitiveMetaKey(t *testing.T) {
 }
 
 func TestPrePushCheckBarUsesWorkflowBaseRefFallback(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tomlText := "[maldrek]\nprofile = \"strict\"\n[maldrek.git]\ndefault_branch = \"main\"\npush_policy = \"on-delivery\"\n[maldrek.bar]\nprotected_files = [\"docs/intent.md\"]\nrequire_tests_doc_parity = false\n[maldrek.workflow]\nstate_machine = \"enforce\"\nsweep_gate = \"off\"\nfindings_hygiene_mode = \"off\"\n"
 	repo, home, env := initTestGitRepo(t, tomlText)
@@ -2576,6 +2590,7 @@ func TestPrePushCheckBarUsesWorkflowBaseRefFallback(t *testing.T) {
 }
 
 func TestPreCommitAndPrePushDeduplicatedHotPaths(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
 	runTestGit(t, repo, "checkout", "-b", "feat/hotpath-dedup")
