@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/item8-3-antigravity-compaction-persistence` | Dec 28, 2026, 10:13 PM CST | Round 4 Fixes Applied (Pending R5 Pre-Commit Fix-Verify) | Round 1 (12 kept, 2 dropped), Round 2 (9 kept I83-R2-K1..K9, 0 dropped, 8 nits), Round 3 (1 kept I83-R3-K1 fixed, 0 dropped, 2 refactor nits logged), Round 4 (2 kept I83-R4-K1..K2 fixed, 0 dropped, 1 perf nit logged) — run Round 5 pre-commit fix verification and frozen re-sweep |
+| `feat/item8-3-antigravity-compaction-persistence` | Dec 28, 2026, 10:13 PM CST | Round 5 Docs-Only Fix Applied (`I83-R5-K1`) | Round 1 (12 kept, 2 dropped), Round 2 (9 kept I83-R2-K1..K9, 0 dropped, 8 nits), Round 3 (1 kept I83-R3-K1 fixed, 0 dropped, 2 refactor nits logged), Round 4 (2 kept I83-R4-K1..K2 fixed, 0 dropped, 1 perf nit logged), Round 5 (1 kept I83-R5-K1 fixed, 0 dropped, 1 wording nit fixed in docs/tests.md, 1 coverage nit logged) — run Round 6 pre-commit fix verification and frozen re-sweep |
 
 ## Active Branch Steps & Kept Findings
 
@@ -89,6 +89,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `I83-R3-K1` | Keep | Bar #1/#3 (Medium) | Fixed | Unify non-lead Antigravity isolation via isNonLeadAntigravitySession and isVerifiedCoordinatorCaller across BuildCompactReminder, loadSubagentCompactLedgerSummary, CheckCompaction (re-anchor & turn capture), persistAllowedSubagentMessage, and persistAllowedSubagentLedgers (merging SEC-R3-1 + REF-R3-1). |
 | `I83-R4-K1` | Keep | Bar #1/#3 (Medium) | Fixed | Gate Coordinator ConversationID on allowCoordConvID in BuildCompactReminder (Antigravity SessionStart unset-env read-only), refreshConvID in persistAllowedSubagentLedgers, and skip recipient Coordinator-cursor in persistAllowedSubagentMessage (merging VER-R4-2 + CR-R4-1). |
 | `I83-R4-K2` | Keep | Bar #1 (Medium) | Fixed | Cap inline Coordinator anchor tails (4 directives / 4 ad-hoc / 8 spawns, 180 B excerpt cap), order Milestones ahead of Ad-Hoc Subagent Messages, and track independent omission flags in renderCoordinatorInlineAnchor (VER-R4-1). |
+| `I83-R5-K1` | Keep | Bar #4 (Low) | Fixed | Distinguish set-and-non-matching `MALDREK_LEAD_CONVERSATION_ID` (`isNonLeadAntigravitySession` non-lead worker isolation suppressing Coordinator inline anchor and skipping `SyncCoordinatorLedgerSnapshot`/`loadCoordinatorCompactLedgerSummary`) from unset `MALDREK_LEAD_CONVERSATION_ID` (read-only Coordinator inline anchor with empty `ConversationID`/`RefreshConversationID: false`) on Antigravity `SessionStart` across `docs/configuration.md:1573`, `docs/how-it-works.md:478`, and `docs/how-it-works.md:535`, plus align `docs/tests.md:427` section-order wording. |
 
 ## Completed Branches
 
