@@ -2019,9 +2019,35 @@ func checkPreToolUseSubagentSpawn(
 
 	resolver := newSubagentSkillResolver(resolvedRoot, cfg, opts)
 	wfSpawnCache := newWorkflowSpawnGateCache(resolvedRoot, cfg, opts, nonGitGlobal)
+	persistUnits := make([]persistedSubagentUnit, 0, len(units))
 
 	for _, u := range units {
 		bound := resolver.resolveBoundInfo(ctx, u.prompts, u.taskTexts)
+		workerLabel := ""
+		if len(u.types) > 0 {
+			workerLabel = u.types[0]
+		} else if len(u.runtimeTypes) > 0 {
+			workerLabel = u.runtimeTypes[0]
+		}
+		workerModel := ""
+		if len(u.models) > 0 {
+			workerModel = u.models[0]
+		}
+		unitPrompt := strings.Join(u.prompts, "\n\n")
+		if strings.TrimSpace(unitPrompt) == "" && len(u.taskTexts) > 0 {
+			unitPrompt = strings.Join(u.taskTexts, "\n\n")
+		}
+		unitDomain := bound.boundDomain
+		if unitDomain == "" && len(bound.loadedDomains) == 1 {
+			unitDomain = bound.loadedDomains[0]
+		}
+		persistUnits = append(persistUnits, persistedSubagentUnit{
+			prompt:          unitPrompt,
+			domain:          unitDomain,
+			specialistSkill: bound.boundSkill,
+			workerRoleLabel: workerLabel,
+			model:           workerModel,
+		})
 		if bound.invalidSkillReason != "" {
 			return denyGuardDecision(cfg.Mode, event, "invalid_specialist_skill", bound.invalidSkillReason), nil
 		}
@@ -2222,6 +2248,7 @@ func checkPreToolUseSubagentSpawn(
 	required = append(required, archSpecReqs...)
 	if len(required) == 0 {
 		recordObservedSubagentSpawns(ctx, resolvedRoot, cfg, opts, observedSpawns)
+		persistAllowedSubagentLedgers(resolvedRoot, cfg, input, opts, persistUnits, nonGitGlobal)
 		if len(advisoryLines) > 0 {
 			return allowGuardDecision(cfg.Mode, event, "", strings.Join(advisoryLines, "\n"), false), nil
 		}
@@ -2230,6 +2257,7 @@ func checkPreToolUseSubagentSpawn(
 	dec, err := resolveRequiredAllowOnce(ctx, resolvedRoot, effectiveCwd, cfg, event, input, opts, required, "grant")
 	if err == nil && dec != nil && dec.Decision == GuardDecisionAllow {
 		recordObservedSubagentSpawns(ctx, resolvedRoot, cfg, opts, observedSpawns)
+		persistAllowedSubagentLedgers(resolvedRoot, cfg, input, opts, persistUnits, nonGitGlobal)
 		for _, tel := range observedSpawns {
 			bindingLine := formatVerifiedSpawnBinding(tel)
 			if bindingLine != "" && !slices.Contains(advisoryLines, bindingLine) {

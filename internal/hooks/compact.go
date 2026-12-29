@@ -341,6 +341,12 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 		b.WriteString("- **Zero-Memory Delegation & Chat Reporting:** Always read worker `Model Tier`, `Effort`, and `SKILL.md` paths from the latest `sweep-prep` or `skills match` output rather than memory; when `coordinator_model_routing != \"off\"`, state a concise 1-line coordinator model/effort self-recommendation before starting tasks/phase shifts (pausing and verifying when `Coordinator Action` above requires it), and report each launched subagent/`/swarm` worker's domain and model/effort/tier (or `inherit`/`fallback`) in chat.\n\n")
 	}
 
+	if res.CompactionLedger != nil && res.CompactionLedger.Present && strings.TrimSpace(res.CompactionLedger.InlineAnchor) != "" {
+		b.WriteString("### Active Compaction Ledger\n")
+		b.WriteString(prescreens.RedactSecretsInText(res.CompactionLedger.InlineAnchor))
+		b.WriteString("\n\n")
+	}
+
 	if len(res.RequiredReads) > 0 {
 		b.WriteString("### Mandatory Re-Reads\n")
 		for _, r := range res.RequiredReads {
@@ -698,6 +704,16 @@ func BuildCompactReminder(
 		}
 	}
 
+	var compactionLedger *CompactLedgerSummary
+	if !isCompactionHookDisabled(opts.Env) {
+		if strings.TrimSpace(opts.TranscriptPath) != "" {
+			compactionLedger = loadSubagentCompactLedgerSummary(storeRepo, opts.TranscriptPath, opts.ConversationID, cfg, resolveOpts)
+		}
+		if compactionLedger == nil {
+			compactionLedger = loadCoordinatorCompactLedgerSummary(storeRepo, branch, opts.ConversationID, cfg, resolveOpts)
+		}
+	}
+
 	res := &CompactReminderResult{
 		OK:                        true,
 		Mode:                      cfg.Mode,
@@ -714,6 +730,7 @@ func BuildCompactReminder(
 		ArchitectHandoff:          archHandoff,
 		ArchitectSpec:             archSpec,
 		Workflow:                  compactWF,
+		CompactionLedger:          compactionLedger,
 		Branch:                    branch,
 		HeadSHA:                   headSHA,
 		FreezeActive:              freezeActive,

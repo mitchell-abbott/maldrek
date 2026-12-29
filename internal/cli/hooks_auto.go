@@ -116,6 +116,29 @@ func installGlobalUserHooks(
 
 	out := make([]installer.InstallAction, 0, len(ordered))
 	for _, h := range ordered {
+		if h == hooks.HookFormatAntigravity {
+			deduplicated, userHooksPath, err := hooks.DeduplicateAntigravityUserHooks(homeDir, nil, "", dryRun)
+			if err != nil {
+				return nil, err
+			}
+			actName := "hooks:up_to_date"
+			detail := "provided by Antigravity plugin hooks.json"
+			if deduplicated {
+				actName = "hooks:deduplicated"
+				if dryRun {
+					detail = "would remove duplicate maldrek-guard from user hooks.json (provided by Antigravity plugin hooks.json)"
+				} else {
+					detail = "removed duplicate maldrek-guard from user hooks.json (provided by Antigravity plugin hooks.json)"
+				}
+			}
+			out = append(out, installer.InstallAction{
+				Harness: prescreens.RedactSecretsInText(h),
+				Action:  actName,
+				Target:  prescreens.RedactSecretsInText(userHooksPath),
+				Detail:  prescreens.RedactSecretsInText(detail),
+			})
+			continue
+		}
 		act, target, detail, err := applyHarnessHooks(ctx, h, true, "", homeDir, nil, dryRun)
 		if err != nil {
 			return nil, err

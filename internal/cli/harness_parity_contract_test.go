@@ -560,6 +560,27 @@ func TestUniversalHarnessParityContract(t *testing.T) {
 			t.Errorf("supported hooked harness count = %d, want 13", len(wantSupportedHarnesses))
 		}
 		assertExactOrder(t, "hookless_harnesses_defense9", gotHookless, wantHookless)
+
+		// Item 8.3: verify exact 19-harness CompactionStrategy & SubagentLedgerPersist parity.
+		compCounts := make(map[hooks.CompactionStrategy]int)
+		subagentPersist := 0
+		for _, capEntry := range reg {
+			compCounts[capEntry.CompactionStrategy]++
+			if capEntry.SubagentLedgerPersist {
+				subagentPersist++
+			}
+		}
+		if compCounts[hooks.CompactionPreInvocationDetector] != 1 ||
+			compCounts[hooks.CompactionNativePreCompact] != 4 ||
+			compCounts[hooks.CompactionSubagentLedgerOnly] != 6 ||
+			compCounts[hooks.CompactionRuleOnly] != 2 ||
+			compCounts[hooks.CompactionNotApplicable] != 6 {
+			t.Errorf("compaction strategy counts = %+v, want 1/4/6/2/6", compCounts)
+		}
+		if subagentPersist != 11 || len(hooks.SubagentLedgerHarnesses()) != 11 || len(hooks.NativeCompactionHarnesses()) != 4 {
+			t.Errorf("subagentPersist=%d SubagentLedgerHarnesses=%d NativeCompactionHarnesses=%d, want 11/11/4",
+				subagentPersist, len(hooks.SubagentLedgerHarnesses()), len(hooks.NativeCompactionHarnesses()))
+		}
 	})
 
 	t.Run("cli_flags_and_help_parity", func(t *testing.T) {
@@ -590,6 +611,8 @@ func TestUniversalHarnessParityContract(t *testing.T) {
 		for _, subArgs := range [][]string{
 			{"hooks", "guard", "--help"},
 			{"hooks", "compact-reminder", "--help"},
+			{"hooks", "persist-task", "--help"},
+			{"hooks", "check-compaction", "--help"},
 		} {
 			c, hOut, hErr := runCLI(t, nil, subArgs...)
 			if c != 0 {
@@ -598,9 +621,11 @@ func TestUniversalHarnessParityContract(t *testing.T) {
 			if strings.Contains(hOut, "claude or antigravity") {
 				t.Errorf("%v help still contains stale 2-harness text:\n%s", subArgs, hOut)
 			}
-			for _, f := range hooks.SupportedHookFormats() {
-				if !strings.Contains(hOut, f) {
-					t.Errorf("%v help missing supported format %q", subArgs, f)
+			if subArgs[1] == "guard" || subArgs[1] == "compact-reminder" {
+				for _, f := range hooks.SupportedHookFormats() {
+					if !strings.Contains(hOut, f) {
+						t.Errorf("%v help missing supported format %q", subArgs, f)
+					}
 				}
 			}
 		}

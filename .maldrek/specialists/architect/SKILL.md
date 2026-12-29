@@ -7,7 +7,7 @@ recommended_model_tier: frontier
 recommended_effort: high
 maldrek_version: "2.0.0"
 stack_manifest_hash: "e6f0b100e6c94445ecd0ba8acdffee0959b9c773f057863da282373c2bcd4474"
-rules_hash: "26ec59711cd4139f4e1301f8907600ae8d5e17d4d9418f13faf3e2076650e28e"
+rules_hash: "83187bd690abae576851bc79c0ef57583755a583a40a5074257669a9f961d9ef"
 generated_at: "2026-12-29T00:30:00Z"
 ---
 

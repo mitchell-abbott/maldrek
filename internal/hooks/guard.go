@@ -1277,6 +1277,8 @@ func classifyStewardkitCommand(sc parsedShellCmd, cfg *config.Config, opts Guard
 		if len(parsed.positionals) >= 2 && strings.EqualFold(parsed.positionals[1], "install") {
 			cls.repoWriting = true
 			cls.repoArg = stewardkitPositionalRepo(parsed, 2)
+		} else if len(parsed.positionals) >= 2 && (strings.EqualFold(parsed.positionals[1], "persist-task") || strings.EqualFold(parsed.positionals[1], "check-compaction")) {
+			cls.addConditionalTarget(parsed.homeFlag)
 		} else if len(parsed.positionals) >= 3 && strings.EqualFold(parsed.positionals[1], "harness") && strings.EqualFold(parsed.positionals[2], "install") {
 			if !parsed.user {
 				cls.repoWriting = true

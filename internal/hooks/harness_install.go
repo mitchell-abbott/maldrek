@@ -27,6 +27,7 @@ const (
 	antigravityMaldrekHookName   = "maldrek-guard"
 	antigravityPreToolUseMatcher = "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|run_command|invoke_subagent|swarm|send_message"
 	antigravityPreToolUseCommand = "maldrek hooks guard --event PreToolUse --format antigravity"
+	antigravityPreInvocationCmd  = "maldrek hooks check-compaction --format antigravity"
 	antigravitySessionStartCmd   = "maldrek hooks compact-reminder --event SessionStart --format antigravity --harness antigravity"
 	antigravityStopCommand       = "maldrek hooks guard --event Stop --format antigravity"
 )
@@ -371,6 +372,13 @@ func canonicalAntigravityGuardEntry() map[string]any {
 						"timeout": 10,
 					},
 				},
+			},
+		},
+		GuardEventPreInvocation: []any{
+			map[string]any{
+				"type":    "command",
+				"command": antigravityPreInvocationCmd,
+				"timeout": 10,
 			},
 		},
 		GuardEventSessionStart: []any{
@@ -1224,6 +1232,22 @@ func InstallHarnessHooks(
 
 	switch {
 	case capEntry.ID == "antigravity":
+		if opts.UserLevel && strings.TrimSpace(opts.SettingsPath) == "" {
+			if pluginHooksPath, upToDate := antigravityPluginHooksUpToDate(opts); upToDate {
+				if _, _, derr := DeduplicateAntigravityUserHooks(opts.HomeDir, opts.Env, opts.Platform, opts.DryRun); derr != nil {
+					return nil, derr
+				}
+				return &HarnessHookResult{
+					OK:           true,
+					Mode:         cfg.Mode,
+					Harness:      "antigravity",
+					SettingsPath: pluginHooksPath,
+					Action:       HarnessActionUpToDate,
+					Events:       allAntigravityEvents(),
+					Issues:       []string{},
+				}, nil
+			}
+		}
 		return installAntigravityHooks(cfg.Mode, target, opts.DryRun)
 	case capEntry.ID == "hermes":
 		return installHermesYAMLHooks(capEntry, cfg.Mode, target, opts.DryRun)
@@ -1302,6 +1326,41 @@ func CheckHarnessHooks(
 
 	switch {
 	case capEntry.ID == "antigravity":
+		if opts.UserLevel && strings.TrimSpace(opts.SettingsPath) == "" {
+			if pluginHooksPath, upToDate := antigravityPluginHooksUpToDate(opts); upToDate {
+				hasDup, userHooksPath, derr := DeduplicateAntigravityUserHooks(opts.HomeDir, opts.Env, opts.Platform, true)
+				if derr != nil {
+					return nil, derr
+				}
+				if hasDup {
+					return &HarnessHookResult{
+						OK:           false,
+						Mode:         cfg.Mode,
+						Harness:      "antigravity",
+						SettingsPath: userHooksPath,
+						Action:       HarnessActionDrifted,
+						Events:       allAntigravityEvents(),
+						Issues: []string{
+							fmt.Sprintf(
+								"duplicate %q hook group present in %s alongside managed plugin hooks %s (run 'maldrek hooks harness install --harness antigravity --user' to deduplicate)",
+								prescreens.RedactSecretsInText(antigravityMaldrekHookName),
+								prescreens.RedactSecretsInText(userHooksPath),
+								prescreens.RedactSecretsInText(pluginHooksPath),
+							),
+						},
+					}, nil
+				}
+				return &HarnessHookResult{
+					OK:           true,
+					Mode:         cfg.Mode,
+					Harness:      "antigravity",
+					SettingsPath: pluginHooksPath,
+					Action:       HarnessActionUpToDate,
+					Events:       allAntigravityEvents(),
+					Issues:       []string{},
+				}, nil
+			}
+		}
 		return checkJSONHarnessHooks(
 			"antigravity",
 			cfg.Mode,
@@ -1366,6 +1425,97 @@ func flatEventHasCommand(list []any, wantCmd string) bool {
 	return false
 }
 
+func allAntigravityEvents() []string {
+	return []string{GuardEventPreToolUse, GuardEventPreInvocation, GuardEventSessionStart, GuardEventStop}
+}
+
+func antigravityPluginHooksUpToDate(opts HarnessHookOptions) (string, bool) {
+	spec, ok := harnesses.Lookup("antigravity")
+	if !ok {
+		return "", false
+	}
+	paths, err := harnesses.ResolveSpecPaths(spec, config.ResolveOptions{
+		HomeDir:  opts.HomeDir,
+		Env:      opts.Env,
+		Platform: opts.Platform,
+	})
+	if err != nil || strings.TrimSpace(paths.GlobalDir) == "" {
+		return "", false
+	}
+	pluginTarget := resolvedHarnessTarget{
+		baseDir:  filepath.Clean(paths.GlobalDir),
+		fileName: "hooks.json",
+		dirPerm:  0o700,
+		filePerm: 0o600,
+	}
+	doc, fullPath, exists, rerr := readExistingHarnessJSON(pluginTarget, "Antigravity plugin directory", "Antigravity plugin hooks")
+	if rerr != nil || !exists || doc == nil {
+		return "", false
+	}
+	present, issues := evaluateAntigravityHooksDrift(doc)
+	if len(issues) > 0 || len(present) != len(allAntigravityEvents()) {
+		return "", false
+	}
+	return fullPath, true
+}
+
+// DeduplicateAntigravityUserHooks removes only Maldrek-owned hook groups
+// (`maldrek-guard` and legacy `stewardkit-guard`) from the user-level
+// Antigravity hooks.json when the plugin hooks.json is canonical, preserving
+// all custom user hook groups verbatim.
+func DeduplicateAntigravityUserHooks(
+	homeDir string,
+	env map[string]string,
+	platform string,
+	dryRun bool,
+) (deduplicated bool, userHooksPath string, err error) {
+	capEntry, ok := LookupHarnessHookCapability("antigravity")
+	if !ok {
+		return false, "", newHooksError("antigravity harness capability not registered")
+	}
+	target, err := resolveHarnessTarget(capEntry, "", HarnessHookOptions{
+		Harness:   "antigravity",
+		UserLevel: true,
+		HomeDir:   homeDir,
+		Env:       env,
+		Platform:  platform,
+	})
+	if err != nil {
+		return false, "", err
+	}
+	existing, settingsPath, exists, err := readExistingHarnessJSON(target, "Antigravity hooks directory", "Antigravity hooks")
+	if err != nil {
+		return false, settingsPath, err
+	}
+	if !exists || existing == nil {
+		return false, settingsPath, nil
+	}
+	_, hasCurrent := existing[antigravityMaldrekHookName]
+	_, hasLegacy := existing[legacyAntigravityHookName]
+	if !hasCurrent && !hasLegacy {
+		return false, settingsPath, nil
+	}
+	if dryRun {
+		return true, settingsPath, nil
+	}
+	cleaned := make(map[string]any, len(existing))
+	for k, v := range existing {
+		if k == antigravityMaldrekHookName || k == legacyAntigravityHookName {
+			continue
+		}
+		cleaned[k] = v
+	}
+	encoded, err := marshalPrettyJSONNoEscape(cleaned)
+	if err != nil {
+		return false, settingsPath, wrapHooksError(err, "unable to encode Antigravity hooks JSON: %s", prescreens.RedactSecretsInText(err.Error()))
+	}
+	fullPath, werr := writeHarnessTargetAtomic(target, encoded, "Antigravity hooks directory", "Antigravity hooks")
+	if werr != nil {
+		return false, settingsPath, werr
+	}
+	return true, fullPath, nil
+}
+
 func evaluateAntigravityHooksDrift(doc map[string]any) (presentEvents []string, issues []string) {
 	presentEvents = []string{}
 	issues = []string{}
@@ -1398,6 +1548,7 @@ func evaluateAntigravityHooksDrift(doc map[string]any) (presentEvents []string, 
 		event string
 		cmd   string
 	}{
+		{GuardEventPreInvocation, antigravityPreInvocationCmd},
 		{GuardEventSessionStart, antigravitySessionStartCmd},
 		{GuardEventStop, antigravityStopCommand},
 	}
@@ -1417,7 +1568,7 @@ func installAntigravityHooks(mode string, target resolvedHarnessTarget, dryRun b
 		return nil, err
 	}
 
-	allEvents := []string{GuardEventPreToolUse, GuardEventSessionStart, GuardEventStop}
+	allEvents := allAntigravityEvents()
 	if exists {
 		present, issues := evaluateAntigravityHooksDrift(existing)
 		if len(issues) == 0 && len(present) == len(allEvents) {

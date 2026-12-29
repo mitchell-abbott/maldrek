@@ -1464,7 +1464,50 @@ Build a concise Hard Ban #4 workflow reminder for `PreCompact` or `SessionStart`
 | `--harness <id>` | `MALDREK_HARNESS`, `--format`, auto-detected non-Claude stdin format, or all configured | Filter rendered `tier_map` entries in the compaction reminder to specific canonical harness ID(s) (repeatable or comma-separated; fails closed on blank/unknown tokens). Fallback order when omitted: `MALDREK_HARNESS` -> explicit `--format` -> unambiguous auto-detected non-Claude stdin format (`antigravity`, `cursor`, `copilot`, `windsurf`, `gemini`, `hermes`, `cline`) -> all configured harnesses. |
 | `--base <ref>` | configured `git.default_branch` | Base git ref used to check sweep receipt status. |
 | `--home <dir>` | current home | Override user home directory for user-config and external state resolution. |
-| `--json` | `false` | Emit structured JSON (`ok`, `mode`, `event`, `profile`, `orchestration_mode`, `push_policy`, `delivery_mode`, `model_routing?`, `coordinator_model_routing?`, `coordinator_skill_path?`, `coordinator_recommendation?`, `tier_map?`, `architect_handoff?`, `architect_spec?`, `workflow?`, `branch`, `head_sha`, `freeze_active`, `receipt_status`, `open_findings_count`, `required_reads`, `reminder_markdown`, `additionalContext`, and `hookSpecificOutput` `{hookEventName, additionalContext}`). |
+| `--json` | `false` | Emit structured JSON (`ok`, `mode`, `event`, `profile`, `orchestration_mode`, `push_policy`, `delivery_mode`, `model_routing?`, `coordinator_model_routing?`, `coordinator_skill_path?`, `coordinator_recommendation?`, `tier_map?`, `architect_handoff?`, `architect_spec?`, `workflow?`, `compaction_ledger?`, `branch`, `head_sha`, `freeze_active`, `receipt_status`, `open_findings_count`, `required_reads`, `reminder_markdown`, `additionalContext`, and `hookSpecificOutput` `{hookEventName, additionalContext}`). |
+
+#### `maldrek hooks persist-task [repo]`
+
+Persist, update, or clear a Coordinator task ledger (Lead-allowed external state under Hard Ban #1 and `active_freeze`, written atomically at `0o600` under worktree-unified `<ExternalStateDir>/compaction/` with zero repository footprint), or persist a Subagent task ledger directly via CLI flags or piped hook stdin JSON. All fields are secret-redacted before persistence; TTL pruning cleans expired subagent/cursor records (`7d`) and coordinator records (`30d`). Exits `0` on success (including clean skip in `excluded` mode, non-git Global Mode, or when `MALDREK_DISABLE_COMPACTION_HOOK=1`), `1` on operational/validation error, and `2` on invalid CLI flag usage.
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `repo` / `--repo <dir>` | `.` | Target repository directory (walks upward; positional `[repo]` and `--repo` are mutually exclusive). |
+| `--role <coordinator\|subagent>` | `coordinator` | Ledger role (auto-switches to `subagent` when `--prompt` is set or stdin carries a subagent spawn payload). |
+| `--branch <name>` | current git branch | Target git branch for Coordinator ledger keying. |
+| `--conversation-id <id>` | `""` | Optional conversation identifier recorded on the ledger (used as fallback key when detached/unborn). |
+| `--goal <text>` | `""` | High-level branch/task goal (Coordinator ledger). |
+| `--phase <S0..S10>` | `""` | Active workflow phase label (Coordinator ledger). |
+| `--decision <text>` | `[]` | Repeatable locked owner decision (merged deduplicated unless `--replace`). |
+| `--constraint <text>` | `[]` | Repeatable negative constraint / do-not-do rule (merged deduplicated unless `--replace`). |
+| `--lane <text>` | `[]` | Repeatable active worker lane summary (merged deduplicated unless `--replace`). |
+| `--milestone <text>` | `[]` | Repeatable completed or pending milestone entry (merged deduplicated unless `--replace`). |
+| `--note <text>` | `[]` | Repeatable supplemental note (merged deduplicated unless `--replace`). |
+| `--replace` | `false` | Replace provided slice fields instead of merging/appending deduplicated entries. |
+| `--clear` | `false` | Remove the active Coordinator ledger for the branch (mutually exclusive with `--goal`, `--decision`, `--constraint`, `--lane`, `--milestone`, `--note`, and `--prompt`). |
+| `--domain <slug>` | `""` | Specialist domain slug (standalone subagent ledger mode). |
+| `--skill <path>` | `""` | Specialist `SKILL.md` path (standalone subagent ledger mode). |
+| `--worker-role <label>` | `""` | Human-readable worker role label (standalone subagent ledger mode). |
+| `--model <id>` | `""` | Model identifier (standalone subagent ledger mode). |
+| `--prompt <text>` | `""` | Assigned subagent task prompt (hashed and redacted; triggers `subagent` role). |
+| `--format <harness>` | auto-detected | Optional hook stdin wire format when reading a spawn payload from stdin. |
+| `--home <dir>` | current home | Override user home directory for user-config and external compaction store resolution. |
+| `--json` | `false` | Emit structured JSON (`ok`, `mode`, `skipped?`, `skip_reason?`, `action`, `role?`, `ledger_id?`, `ledger_path?`, `metadata_path?`, `branch?`, `updated_at?`). |
+
+#### `maldrek hooks check-compaction [repo]`
+
+Detect post-compaction state in Antigravity `PreInvocation` (or inspect manually via `--json`) using bounded tail reads (`<= 256 KiB` / `128` lines) of `transcriptPath` (`CHECKPOINT` and `PLANNER_RESPONSE` token-drop signals coalesced cleanly), passively correlate active Coordinator or Subagent ledgers via bounded head reads (`transcript_full.jsonl` fallback with normalized dual SHA-256 prompt hashing), persist an idempotency cursor so each compaction injects once, and emit strict Antigravity protojson `{"injectSteps":[{"systemMessage":{"systemMessage":"..."}}]}` (or `{}` when uncompacted, already injected, excluded, non-git Global, disabled via `MALDREK_DISABLE_COMPACTION_HOOK=1`, or transcript unavailable). Always exits `0` in `--format antigravity` mode (fail-open on missing/corrupt transcripts; invalid CLI flags still exit `2`).
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `repo` / `--repo <dir>` | stdin `cwd` or `.` | Target repository directory (walks upward; positional `[repo]` and `--repo` are mutually exclusive). |
+| `--format <harness>` | auto-detected | Wire format; `--format antigravity` emits strict protojson on stdout and always exits `0` (zero unknown keys). |
+| `--transcript <path>` | stdin `transcriptPath` | Explicit transcript JSONL path override for compaction detection and passive correlation. |
+| `--conversation-id <id>` | stdin `conversationId` | Explicit conversation ID override for idempotency cursor keying. |
+| `--base <ref>` | configured `git.default_branch` | Base git ref passed to `BuildCompactReminder` when rendering Coordinator re-anchors. |
+| `--harness <id>` | `MALDREK_HARNESS` or configured | Repeatable/comma-separated canonical harness ID filter for `tier_map` entries inside Coordinator re-anchors. |
+| `--home <dir>` | current home | Override user home directory for user-config and external compaction store resolution. |
+| `--json` | `false` | Emit structured diagnostic JSON (`ok`, `mode`, `compacted`, `already_injected?`, `skipped?`, `skip_reason?`, `detection_signal?`, `detected_step_index?`, `prev_total_tokens?`, `curr_total_tokens?`, `role?`, `ledger?`, `effective_format?`, `injected_markdown?`). |
 
 #### `maldrek hooks harness {install, check, list} [repo]`
 
@@ -1481,29 +1524,29 @@ Inspect all 19 canonical harnesses' lifecycle-hook capabilities (`list`), or ide
 | `--home <dir>` | current home | Override user home directory for `--user` settings (including `$HERMES_HOME` containment) and user-config resolution. |
 | `--json` | `false` | Emit structured JSON (`ok`, `mode`, `harness`, `settings_path`, `action` in `installed\|up_to_date\|drifted\|missing\|excluded`, `events`, `issues`). |
 
-##### 19-Harness Lifecycle Hook Capability Matrix (`hooks.HarnessHookRegistry`)
+##### 19-Harness Lifecycle Hook & Compaction Capability Matrix (`hooks.HarnessHookRegistry`)
 
-| Harness ID | Status | Wire Format / Kind | Repo Path | User Path (`--user`) | Events / Upstream Rationale |
-| --- | --- | --- | --- | --- | --- |
-| `antigravity` | `supported` | `antigravity` (`json`) | `.agents/hooks.json` | `~/.gemini/config/hooks.json` | `PreToolUse`, `SessionStart`, `Stop` *(matches bundled root `hooks.json`)* |
-| `claude` | `supported` | `claude` (`json`) | `.claude/settings.json` | `~/.claude/settings.json` | `PreToolUse`, `PostToolUse`, `PreCompact`, `SessionStart` *(matches bundled `hooks/hooks.json`)* |
-| `codex` | `supported` | `codex` (`json`) | `.codex/hooks.json` | `~/.codex/hooks.json` | `PreToolUse`, `PostToolUse`, `SessionStart`, `Stop` |
-| `copilot` | `supported` | `copilot` (`json`) | `.github/hooks/maldrek.json` | — *(repo-only)* | `preToolUse`, `postToolUse`, `sessionStart`, `agentStop`, `subagentStop` |
-| `junie` | `supported` | `junie` (`json`) | `.junie/config.json` | `~/.junie/config.json` | `PreToolUse`, `PostToolUse`, `Stop` |
-| `opencode` | `not_applicable` | — | — | — | TypeScript/JS plugin API only (`.opencode/plugin/*.ts`); no declarative shell-command hook config. |
-| `pi` | `not_applicable` | — | — | — | TypeScript extension API only (`.pi/extensions/*.ts` / `~/.pi/agent/extensions/`); no declarative shell-command hook config. |
-| `qwen` | `supported` | `qwen` (`json`) | `.qwen/settings.json` | `~/.qwen/settings.json` | `PreToolUse`, `PostToolUse`, `PreCompact`, `SessionStart`, `Stop` |
-| `deepseek` | `not_applicable` | — | — | — | Requires `@deepseek-ai/dsh-hooks-claude-code` compatibility bridge (install `--harness claude`) or native Cordis TS plugins. |
-| `goose` | `not_applicable` | — | — | — | Hooks live inside extension manifests (`hooks/hooks.json`), not a standalone repo/user settings file. |
-| `hermes` | `supported` | `hermes` (`yaml`) | `.hermes/config.yaml` | `~/.hermes/config.yaml` *(`$HERMES_HOME`)* | `pre_tool_call`, `post_tool_call`, `on_session_start`, `subagent_stop` *(surgical `go.yaml.in/yaml/v4` merge)* |
-| `cursor` | `supported` | `cursor` (`json`) | `.cursor/hooks.json` | `~/.cursor/hooks.json` | `beforeShellExecution`, `beforeMCPExecution`, `afterFileEdit`, `stop` |
-| `windsurf` | `supported` | `windsurf` (`json`) | `.windsurf/hooks.json` | `~/.codeium/windsurf/hooks.json` | `pre_run_command`, `pre_write_code`, `post_write_code`, `pre_mcp_tool_use`, `post_cascade_response` |
-| `gemini` | `supported` | `gemini` (`json`) | `.gemini/settings.json` | `~/.gemini/settings.json` | `BeforeTool`, `AfterTool`, `PreCompress`, `SessionStart` |
-| `cline` | `supported` | `cline` (`script`) | `.clinerules/hooks` | `~/Documents/Cline/Hooks` | `PreToolUse`, `PostToolUse` *(`# maldrek:managed-hook` executable scripts)* |
-| `roo` | `not_applicable` | — | — | — | No native upstream `PreToolUse`/`PostToolUse` lifecycle hook system yet (static auto-approval and denied commands only). |
-| `amp` | `not_applicable` | — | — | — | Static `amp.permissions` glob rules and TypeScript plugins (`.amp/plugins/*.ts`); no declarative shell-command hook config. |
-| `kiro` | `supported` | `kiro` (`json`) | `.kiro/hooks/maldrek.json` | `~/.kiro/hooks/maldrek.json` | `PreToolUse`, `PostToolUse` |
-| `factory` | `supported` | `factory` (`json`) | `.factory/settings.json` | `~/.factory/settings.json` | `PreToolUse`, `PostToolUse`, `PreCompact`, `SessionStart`, `Stop` |
+| Harness ID | Status | Wire Format / Kind | Repo Path | User Path (`--user`) | Compaction Strategy | Subagent Ledger | Events / Upstream Rationale |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `antigravity` | `supported` | `antigravity` (`json`) | `.agents/hooks.json` | `~/.gemini/config/hooks.json` *(deduped when plugin `hooks.json` is installed)* | `pre_invocation_detector` | `true` | `PreToolUse`, `PreInvocation`, `SessionStart`, `Stop` *(matches bundled root `hooks.json`)* |
+| `claude` | `supported` | `claude` (`json`) | `.claude/settings.json` | `~/.claude/settings.json` | `native_pre_compact` | `true` | `PreToolUse`, `PostToolUse`, `PreCompact`, `SessionStart` *(matches bundled `hooks/hooks.json`)* |
+| `codex` | `supported` | `codex` (`json`) | `.codex/hooks.json` | `~/.codex/hooks.json` | `subagent_ledger_only` | `true` | `PreToolUse`, `PostToolUse`, `SessionStart`, `Stop` |
+| `copilot` | `supported` | `copilot` (`json`) | `.github/hooks/maldrek.json` | — *(repo-only)* | `subagent_ledger_only` | `true` | `preToolUse`, `postToolUse`, `sessionStart`, `agentStop`, `subagentStop` |
+| `junie` | `supported` | `junie` (`json`) | `.junie/config.json` | `~/.junie/config.json` | `subagent_ledger_only` | `true` | `PreToolUse`, `PostToolUse`, `Stop` |
+| `opencode` | `not_applicable` | — | — | — | `not_applicable` | `false` | TypeScript/JS plugin API only (`.opencode/plugin/*.ts`); no declarative shell-command hook config. |
+| `pi` | `not_applicable` | — | — | — | `not_applicable` | `false` | TypeScript extension API only (`.pi/extensions/*.ts` / `~/.pi/agent/extensions/`); no declarative shell-command hook config. |
+| `qwen` | `supported` | `qwen` (`json`) | `.qwen/settings.json` | `~/.qwen/settings.json` | `native_pre_compact` | `true` | `PreToolUse`, `PostToolUse`, `PreCompact`, `SessionStart`, `Stop` |
+| `deepseek` | `not_applicable` | — | — | — | `not_applicable` | `false` | Requires `@deepseek-ai/dsh-hooks-claude-code` compatibility bridge (install `--harness claude`) or native Cordis TS plugins. |
+| `goose` | `not_applicable` | — | — | — | `not_applicable` | `false` | Hooks live inside extension manifests (`hooks/hooks.json`), not a standalone repo/user settings file. |
+| `hermes` | `supported` | `hermes` (`yaml`) | `.hermes/config.yaml` | `~/.hermes/config.yaml` *(`$HERMES_HOME`)* | `subagent_ledger_only` | `true` | `pre_tool_call`, `post_tool_call`, `on_session_start`, `subagent_stop` *(surgical `go.yaml.in/yaml/v4` merge)* |
+| `cursor` | `supported` | `cursor` (`json`) | `.cursor/hooks.json` | `~/.cursor/hooks.json` | `rule_only` | `false` | `beforeShellExecution`, `beforeMCPExecution`, `afterFileEdit`, `stop` |
+| `windsurf` | `supported` | `windsurf` (`json`) | `.windsurf/hooks.json` | `~/.codeium/windsurf/hooks.json` | `rule_only` | `false` | `pre_run_command`, `pre_write_code`, `post_write_code`, `pre_mcp_tool_use`, `post_cascade_response` |
+| `gemini` | `supported` | `gemini` (`json`) | `.gemini/settings.json` | `~/.gemini/settings.json` | `native_pre_compact` | `true` | `BeforeTool`, `AfterTool`, `PreCompress`, `SessionStart` |
+| `cline` | `supported` | `cline` (`script`) | `.clinerules/hooks` | `~/Documents/Cline/Hooks` | `subagent_ledger_only` | `true` | `PreToolUse`, `PostToolUse` *(`# maldrek:managed-hook` executable scripts)* |
+| `roo` | `not_applicable` | — | — | — | `not_applicable` | `false` | No native upstream `PreToolUse`/`PostToolUse` lifecycle hook system yet (static auto-approval and denied commands only). |
+| `amp` | `not_applicable` | — | — | — | `not_applicable` | `false` | Static `amp.permissions` glob rules and TypeScript plugins (`.amp/plugins/*.ts`); no declarative shell-command hook config. |
+| `kiro` | `supported` | `kiro` (`json`) | `.kiro/hooks/maldrek.json` | `~/.kiro/hooks/maldrek.json` | `subagent_ledger_only` | `true` | `PreToolUse`, `PostToolUse` |
+| `factory` | `supported` | `factory` (`json`) | `.factory/settings.json` | `~/.factory/settings.json` | `native_pre_compact` | `true` | `PreToolUse`, `PostToolUse`, `PreCompact`, `SessionStart`, `Stop` |
 
 #### `maldrek hooks allow-once [repo]`
 
@@ -1530,6 +1573,7 @@ Grant a single-use, time-bounded escape-hatch token (`allow_once.json`, `0600`) 
 | `MALDREK_LEAD_CONVERSATION_ID` | `hooks guard` | Optional Lead conversation ID used to identify the Lead session for Hard Ban #1 and Antigravity non-lead worker identification in Antigravity `PreToolUse` hooks. |
 | `MALDREK_HARNESS` | `hooks compact-reminder`, `sweep-prep`, `skills blueprints`, `skills match`, `sweep-stamp`, `sweep-verify`, `spec save`, `spec validate` | Optional canonical harness ID override filtering rendered `tier_map` entries when `--harness` is omitted, overriding repo-wide `spawn_log.json` harness resolution on `spec save` and `spec validate`, and scoping single-harness `tier_map` model-floor resolution on `sweep-stamp` and `sweep-verify` when no observed spawn harness is recorded. |
 | `MALDREK_SKIP_FIX_VERIFY` | `hooks run pre-commit` | When set to `1`, overrides `workflow.fix_verify_mode = "enforce"` automatic `fix_verify_receipt` enforcement on `pre-commit` after explicit owner approval. |
+| `MALDREK_DISABLE_COMPACTION_HOOK` | `hooks guard`, `hooks compact-reminder`, `hooks persist-task`, `hooks check-compaction` | When set to `1`, disables compaction ledger persistence, `compact-reminder` ledger hydration, and Antigravity `PreInvocation` compaction detection with zero disk I/O. |
 
 #### Profile-Calibrated Enforcement Matrix (`light` vs. `standard` vs. `strict`)
 

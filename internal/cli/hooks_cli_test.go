@@ -1242,4 +1242,103 @@ func TestHooksConfigMatrixAndOrchestrationModeContract(t *testing.T) {
 			t.Fatalf("hooks harness check --harness antigravity failed: code=%d out=%s err=%s", code, chkOut, chkErr)
 		}
 	})
+
+	t.Run("CompactionPersistTaskCheckCompactionAndD8InstallGlobalDedup", func(t *testing.T) {
+		t.Parallel()
+		repo, home := initHooksCLIRepo(t, makeHooksProjectTOML("strict", "subagents", "on-delivery"))
+
+		// 1. Coordinator persist-task merge, replace, and clear via CLI.
+		code, pOut, pErr := runCLI(t, nil, "hooks", "persist-task", repo,
+			"--goal", "CLI compaction test",
+			"--phase", "S4",
+			"--decision", "D1 zero footprint",
+			"--decision", "D2 strict protojson",
+			"--home", home, "--json")
+		if code != 0 || !strings.Contains(pOut, `"action": "persisted"`) {
+			t.Fatalf("hooks persist-task failed: code=%d out=%s err=%s", code, pOut, pErr)
+		}
+
+		code, rOut, rErr := runCLI(t, nil, "hooks", "persist-task", repo,
+			"--replace",
+			"--goal", "CLI replaced goal",
+			"--home", home, "--json")
+		if code != 0 || !strings.Contains(rOut, `"action": "persisted"`) {
+			t.Fatalf("hooks persist-task --replace failed: code=%d out=%s err=%s", code, rOut, rErr)
+		}
+
+		// 2. Mutual exclusion error (--clear + --goal) exits 1.
+		code, mxOut, mxErr := runCLI(t, nil, "hooks", "persist-task", repo, "--clear", "--goal", "bad", "--home", home, "--json")
+		if code != 1 {
+			t.Fatalf("hooks persist-task --clear --goal expected exit 1, got code=%d out=%s err=%s", code, mxOut, mxErr)
+		}
+
+		// 3. Stdin subagent payload persist-task.
+		subStdin := fmt.Sprintf(`{"hookEventName":"PreToolUse","conversationId":"cli-parent","workspacePaths":[%q],"toolCall":{"id":"tc-cli","name":"invoke_subagent","args":{"TypeName":"self","Prompt":"CLI subagent prompt for compaction persistence verification."}}}`, repo)
+		code, sOut, sErr := runCLIWithStdin(t, subStdin, "hooks", "persist-task", repo, "--role", "subagent", "--format", "antigravity", "--home", home, "--json")
+		if code != 0 || !strings.Contains(sOut, `"role": "subagent"`) {
+			t.Fatalf("hooks persist-task stdin subagent failed: code=%d out=%s err=%s", code, sOut, sErr)
+		}
+
+		// 4. check-compaction --format antigravity emits strict protojson + exit 0 on first call, {} on repeat.
+		transcriptPath := filepath.Join(t.TempDir(), "cli-transcript.jsonl")
+		txContent := `{"step_index":1,"source":"USER","type":"USER_INPUT","content":"Coordinator start"}` + "\n" +
+			`{"step_index":2,"source":"SYSTEM","type":"CHECKPOINT","content":"compacted"}` + "\n"
+		if err := os.WriteFile(transcriptPath, []byte(txContent), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ciStdin := fmt.Sprintf(`{"hookEventName":"PreInvocation","conversationId":"cli-conv-1","workspacePaths":[%q],"transcriptPath":%q}`, repo, transcriptPath)
+		code, c1Out, c1Err := runCLIWithStdin(t, ciStdin, "hooks", "check-compaction", "--format", "antigravity", "--home", home)
+		if code != 0 || c1Err != "" {
+			t.Fatalf("check-compaction first call failed: code=%d out=%q err=%q", code, c1Out, c1Err)
+		}
+		var wire1 map[string]any
+		if err := json.Unmarshal([]byte(c1Out), &wire1); err != nil || len(wire1) != 1 || wire1["injectSteps"] == nil {
+			t.Fatalf("check-compaction expected strict {injectSteps:[...]}, got %q (err=%v)", c1Out, err)
+		}
+		code, c2Out, c2Err := runCLIWithStdin(t, ciStdin, "hooks", "check-compaction", "--format", "antigravity", "--home", home)
+		if code != 0 || strings.TrimSpace(c2Out) != "{}" || c2Err != "" {
+			t.Fatalf("check-compaction repeat expected {} exit 0, got code=%d out=%q err=%q", code, c2Out, c2Err)
+		}
+
+		// 5. check-compaction diagnostic --json mode returns full CompactionCheckResult.
+		code, diagOut, diagErr := runCLIWithStdin(t, ciStdin, "hooks", "check-compaction", "--home", home, "--json")
+		if code != 0 || !strings.Contains(diagOut, `"already_injected": true`) {
+			t.Fatalf("check-compaction --json expected already_injected=true, got code=%d out=%s err=%s", code, diagOut, diagErr)
+		}
+
+		// 6. check-compaction --format antigravity fails open exit 0 with {} on missing transcript.
+		missStdin := fmt.Sprintf(`{"hookEventName":"PreInvocation","conversationId":"cli-miss","workspacePaths":[%q],"transcriptPath":%q}`, repo, filepath.Join(t.TempDir(), "missing.jsonl"))
+		code, mOut, mErr := runCLIWithStdin(t, missStdin, "hooks", "check-compaction", "--format", "antigravity", "--home", home)
+		if code != 0 || strings.TrimSpace(mOut) != "{}" || mErr != "" {
+			t.Fatalf("check-compaction missing transcript expected {} exit 0, got code=%d out=%q err=%q", code, mOut, mErr)
+		}
+
+		// 7. Clear coordinator ledger.
+		code, clrOut, clrErr := runCLI(t, nil, "hooks", "persist-task", repo, "--clear", "--home", home, "--json")
+		if code != 0 || !strings.Contains(clrOut, `"action": "cleared"`) {
+			t.Fatalf("hooks persist-task --clear failed: code=%d out=%s err=%s", code, clrOut, clrErr)
+		}
+
+		// 8. D8: install-global --harnesses antigravity strips duplicate maldrek-guard while preserving custom user hooks.
+		igHome := filepath.Join(t.TempDir(), "d8-install-global-home")
+		userHooksPath := filepath.Join(igHome, ".gemini", "config", "hooks.json")
+		if err := os.MkdirAll(filepath.Dir(userHooksPath), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		preUser := `{"maldrek-guard":{"Stop":[{"command":"echo old"}]},"custom-user-hook":{"Stop":[{"command":"echo keep-me"}]}}` + "\n"
+		if err := os.WriteFile(userHooksPath, []byte(preUser), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		code, igOut, igErr := runCLI(t, nil, "install-global", "--home", igHome, "--mode", "copy", "--harnesses", "antigravity", "--json")
+		if code != 0 {
+			t.Fatalf("install-global --harnesses antigravity failed: code=%d out=%s err=%s", code, igOut, igErr)
+		}
+		afterUserBytes, err := os.ReadFile(userHooksPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(afterUserBytes), "maldrek-guard") || !strings.Contains(string(afterUserBytes), "custom-user-hook") {
+			t.Fatalf("D8 install-global dedup failed:\n%s", string(afterUserBytes))
+		}
+	})
 }

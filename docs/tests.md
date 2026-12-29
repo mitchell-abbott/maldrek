@@ -398,6 +398,17 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestCompactReminderLockedBaseRefAndUnresolvableFallback`: Verifies compaction reminders consult the locked branch workflow base ref when no explicit base override is supplied and fall back cleanly to the configured default branch when the locked base ref is unresolvable.
 - `TestCompactReminderStateMachineOffAndCaseInsensitiveHEAD`: Verifies `compact-reminder` omits workflow state directives when `workflow.state_machine` is off and handles case-insensitive `HEAD` detection cleanly.
 
+### internal/hooks/compaction_test.go
+
+- `TestCompactionCoordinatorLedgerCRUDMergeReplaceClearAndPerms`: Verifies Coordinator compaction ledger creation outside the repository with private file permissions, deduplicating merge updates, field replacement, and idempotent clear removal.
+- `TestCompactionSubagentPassivePersistenceAllowDenyAndRequireSkillsFalse`: Verifies that passive subagent compaction ledgers persist on allowed spawns (including allow-once grants and configurations with specialist binding disabled) and never persist on denied spawns.
+- `TestCompactionTTLPruningAndSubagentCap`: Verifies lazy TTL expiration of stale subagent ledgers, idempotency cursors, and expired coordinator ledgers, plus active subagent entry count capping while preserving fresh records.
+- `TestCompactionSecretRedactionAcrossAllSurfaces`: Verifies defense-in-depth secret redaction across stored ledger JSON and Markdown files, `MarshalJSON`, Antigravity `PreInvocation` wire output, and `BuildCompactReminder` output.
+- `TestCompactionBoundedTailDetectionCoalescingAndIdempotency`: Verifies bounded tail reading on oversized transcripts with malformed lines, `CHECKPOINT` and `PLANNER_RESPONSE` token-drop compaction detection, checkpoint/token-drop coalescing, strict Antigravity protojson output keys, and cursor-backed idempotency.
+- `TestCompactionSubagentCorrelationTruncationAndUnregisteredEnvelope`: Verifies subagent transcript correlation via sibling full transcripts and truncated prefix plus sender fallback, cursor fast-path caching, and ensuring unregistered subagent envelopes never claim Coordinator authority.
+- `TestCompactionSilentSkipsExcludedNonGitGlobalCorruptSymlinkAndEnvDisable`: Verifies silent pass-through and fail-open behavior under the compaction disable environment variable, Excluded Mode, non-git Global Mode, and missing, corrupt, or symlinked transcript paths.
+- `TestCompactionNativePreCompactReminderAndD8PluginDedup`: Verifies that native compaction reminder harnesses surface persisted Coordinator ledgers and that plugin-aware Antigravity deduplication strips duplicate managed hook groups from user hooks config while preserving custom user hooks.
+
 ### internal/hooks/git_run_test.go
 
 - `TestHooksGitRunHardeningRegressions`: Verifies fail-closed `pre-push` handling on empty or nil stdin, `PRE_COMMIT_*` environment fallback, genuine delete/tag-only pass-through, multi-ref duplicate-SHA reporting, `pre-push` committed-HEAD enforcement for `blocked_new_globs` when masked by uncommitted working-tree reverts or deletions, single-pass `--no-renames` `pre-commit` move detection for `repo_sync`, `protected_files`, and `blocked_staged_globs`, zero-git-spawn `commit-msg` fast paths, and delegated `fix_verify_receipt` integrity enforcement (schema version, tree hash, Hard Ban attribution, and last-write-wins semantics).
@@ -455,6 +466,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestGuardCustomRepoSpecialistDomainSlug`: Verifies `extractRepoSpecialistDomain` accepts valid custom repo specialist domain slugs rather than restricting to canonical domains only.
 - `TestGuardCanonicalLanguageRegistryParity`: Verifies `hooks guard` code-extension classification derives from the canonical language and companion-format registries with full parity.
 - `TestLegacyConfigAntiTamperAndDiagnostics`: Denies `maldrek init` against pre-migration `.stewardkit.toml` repos with a diagnostic naming the legacy config file and includes `.stewardkit.toml` in pre-commit repo-sync enforcement.
+- `TestGuardAllowsLeadCompactionCommandsAndBlocksInRepoHome`: Verifies that the Lead is permitted to run `maldrek hooks persist-task` and `maldrek hooks check-compaction` under Hard Ban and active freeze while denying invocations that point `--home` inside the repository.
 
 ### internal/hooks/guard_workflow_test.go
 

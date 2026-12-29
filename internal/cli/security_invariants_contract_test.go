@@ -1244,6 +1244,12 @@ func TestSecurityAndGitInvariantsContract(t *testing.T) {
 			{"hooks.HarnessHookResult", hooks.HarnessHookResult{}},
 			{"hooks.HarnessHookCapability", hooks.HarnessHookCapability{}},
 			{"hooks.HarnessHookListResult", hooks.HarnessHookListResult{}},
+			{"hooks.CompactLedgerSummary", hooks.CompactLedgerSummary{}},
+			{"hooks.SubagentLedgerRecord", hooks.SubagentLedgerRecord{}},
+			{"hooks.CoordinatorLedgerRecord", hooks.CoordinatorLedgerRecord{}},
+			{"hooks.CompactionCursor", hooks.CompactionCursor{}},
+			{"hooks.PersistTaskResult", hooks.PersistTaskResult{}},
+			{"hooks.CompactionCheckResult", hooks.CompactionCheckResult{}},
 			// installer
 			{"installer.InstallAction", installer.InstallAction{}},
 			{"installer.SyncAction", installer.SyncAction{}},
