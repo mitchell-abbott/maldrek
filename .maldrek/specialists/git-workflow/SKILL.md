@@ -7,8 +7,8 @@ recommended_model_tier: lightweight
 recommended_effort: low
 maldrek_version: "2.0.0"
 stack_manifest_hash: "e6f0b100e6c94445ecd0ba8acdffee0959b9c773f057863da282373c2bcd4474"
-rules_hash: "e978c8abb4d4a400e0b2f867c92643f49d9a0a2b4947558d0054709a6536b8bf"
-generated_at: "2026-12-30T01:50:00Z"
+rules_hash: "521d4810d088744fa2aad7330ddf2a898055ca3358b7451befa4abef4b0aebec"
+generated_at: "2026-12-30T17:00:00Z"
 promoted_from: "cache:6b6f47094b338803/git-workflow"
 promoted_at: "2026-12-16T01:46:39Z"
 ---
@@ -21,7 +21,7 @@ This specialist executes all git branching, staging, committing, pushing, pull r
 
 - **Repository Stack & Packaging:** Go `>= 1.26` (`go.mod` declares `go 1.26.0`; vetted pure-Go direct dependencies: `github.com/spf13/cobra`, `github.com/spf13/pflag`, `github.com/pelletier/go-toml/v2`, `mvdan.cc/sh/v3`, `go.yaml.in/yaml/v4`, `github.com/yuin/goldmark`, `github.com/bmatcuk/doublestar/v4`) built as a single static binary (`CGO_ENABLED=0`, `embed.go`, `cmd/maldrek/`, `internal/`, `tools/`) alongside a dual-native Antigravity (`plugin.json`) and Claude Code (`.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`) plugin root and synced multi-harness instruction shims (`AGENTS.md`, `GEMINI.md`, `CLAUDE.md`, `.github/copilot-instructions.md`).
 - **Active Maldrek Policy (`.maldrek.toml`):** Project Mode with `profile = "strict"`, `orchestration_mode = "auto"`, `require_specialist_skills = true`, and `skills_mode = "global"`.
-  - `[maldrek.git]`: `default_branch = "main"`, `delivery_mode = "pull-request"`, `merge_strategy = "squash"`, `push_policy = "on-delivery"` (default; overridable personally via the exact **49-key** `.maldrek.local.toml` / Project-Mode user allowlist — including `hygiene.allow_agent_allow_once` and `[maldrek.workflow]` — whereas the **32** repo-locked keys including `git.{default_branch,delivery_mode,merge_strategy,blocked_staged_globs}` remain strictly locked out of `.maldrek.local.toml` and ignored from user `config.toml` in Project Mode, personal/local-only `specialists.tier_map` and `hygiene.allow_agent_allow_once` are forbidden in shared `.maldrek.toml`, and `maldrek workflow` gates `S6`/`S10` including `every-commit` PR sweep-receipt checks), `blocked_staged_globs = [".env", ".env.*", "!.env.example", ".maldrek.local.toml", "*.db", "*.sqlite", "*.sqlite3", "*.pem", "*.key"]`.
+  - `[maldrek.git]`: `default_branch = "main"`, `delivery_mode = "pull-request"`, `merge_strategy = "squash"`, `push_policy = "on-delivery"` (default; overridable personally via the exact **51-key** `.maldrek.local.toml` / Project-Mode user allowlist — including `hygiene.allow_agent_allow_once` and `[maldrek.workflow]` — whereas the **32** repo-locked keys including `git.{default_branch,delivery_mode,merge_strategy,blocked_staged_globs}` remain strictly locked out of `.maldrek.local.toml` and ignored from user `config.toml` in Project Mode, personal/local-only `specialists.tier_map` and `hygiene.allow_agent_allow_once` are forbidden in shared `.maldrek.toml`, and `maldrek workflow` gates `S6`/`S10` including `every-commit` PR sweep-receipt checks), `blocked_staged_globs = [".env", ".env.*", "!.env.example", ".maldrek.local.toml", "*.db", "*.sqlite", "*.sqlite3", "*.pem", "*.key"]`.
   - `[maldrek.bar]`: `protected_files = ["docs/intent.md"]`, `exempt_review_files = ["docs/findings.md", "docs/nits"]`, `no_test_figures_in_docs = true`, `require_tests_doc_parity = true`.
   - `[maldrek.hygiene]`: `min_free_disk_gb = 5.0`, `max_followups_before_checkin = 2`, `allow_overnight_loops = false`.
   - `[maldrek.specialists]`: supports both external cache (`storage = "cache"`) and version-controlled team specialists (`storage = "repo"`, `repo_dir = ".maldrek/specialists"`). Changes to `.maldrek.toml` and `.maldrek/specialists/` are releasable product/workflow configuration changes and target `release/next`.

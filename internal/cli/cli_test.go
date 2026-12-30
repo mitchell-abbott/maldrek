@@ -5,19 +5,26 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
 
+	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
 	"github.com/mitchell-abbott/maldrek/v3/internal/cli"
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/doctor"
 	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
 	"github.com/mitchell-abbott/maldrek/v3/internal/hooks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/hygiene"
+	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
 	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 	"github.com/mitchell-abbott/maldrek/v3/internal/version"
 )
@@ -27,6 +34,9 @@ func runCLI(t *testing.T, app *cli.App, args ...string) (int, string, string) {
 	var stdout, stderr bytes.Buffer
 	if app == nil {
 		app = cli.NewApp(&stdout, &stderr)
+		app.UpdateChecker = func(context.Context, *config.Config, doctor.DoctorOptions) (checks.CheckResult, bool) {
+			return checks.CheckResult{}, false
+		}
 	} else {
 		app.Stdout = &stdout
 		app.Stderr = &stderr
@@ -2213,6 +2223,230 @@ func TestLegacyInvocationAutoHealAndInstallGlobalAndSyncCLI(t *testing.T) {
 		}
 		if strings.Contains(out, "repo_target") {
 			t.Fatalf("hooks allow-once failed to recognize .stewardkit.toml as a Maldrek project:\n%s", out)
+		}
+	})
+}
+
+func writeSeededUpdateCache(t *testing.T, home string, rec hygiene.UpdateCacheRecord) string {
+	t.Helper()
+	cachePath, err := hygiene.UpdateCheckCachePath(config.ResolveOptions{HomeDir: home})
+	if err != nil {
+		t.Fatalf("UpdateCheckCachePath: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(cachePath), 0o700); err != nil {
+		t.Fatalf("MkdirAll cache dir: %v", err)
+	}
+	data, err := json.MarshalIndent(rec, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal cache record: %v", err)
+	}
+	if err := os.WriteFile(cachePath, data, 0o600); err != nil {
+		t.Fatalf("write cache file: %v", err)
+	}
+	return cachePath
+}
+
+func runCompactReminderUpdateJSON(t *testing.T, repo, home, event string) (*hooks.CompactUpdateNotice, string) {
+	t.Helper()
+	var out, errBuf bytes.Buffer
+	app := cli.NewApp(&out, &errBuf)
+	app.Stdin = strings.NewReader(`{}`)
+	code := app.Execute([]string{"hooks", "compact-reminder", repo, "--home", home, "--event", event, "--json"})
+	if code != 0 {
+		t.Fatalf("compact-reminder %s --json exit=%d out=%s err=%s", event, code, out.String(), errBuf.String())
+	}
+	var payload struct {
+		OK           bool                       `json:"ok"`
+		UpdateNotice *hooks.CompactUpdateNotice `json:"update_notice"`
+		Markdown     string                     `json:"reminder_markdown"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+		t.Fatalf("invalid compact-reminder %s JSON: %v\n%s", event, err, out.String())
+	}
+	return payload.UpdateNotice, payload.Markdown
+}
+
+func TestCLIDoctorAndCompactReminderUpdateChecks(t *testing.T) {
+	t.Setenv("MALDREK_NO_UPDATE_CHECK", "")
+	t.Setenv("CI", "")
+
+	ctx := context.Background()
+	tmp := makeTempDirResolved(t)
+	kit := omcMakeKit(t, tmp)
+	home := filepath.Join(tmp, "home")
+	omcInstallGlobalAll(t, ctx, kit, home)
+	repo := filepath.Join(tmp, "repo")
+	if _, err := installer.InitRepo(ctx, repo, installer.InitOptions{
+		Profile:                 omcStrPtr("light"),
+		Harnesses:               []string{"claude"},
+		RequireSpecialistSkills: omcBoolPtr(false),
+		RequireTestsDocParity:   omcBoolPtr(false),
+		MinFreeDiskGB:           omcFloatPtr(0.0),
+	}); err != nil {
+		t.Fatalf("InitRepo: %v", err)
+	}
+	omcInitGitWithFeatureCommit(t, repo, "feat/update-check")
+
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+
+	var cachePath string
+
+	t.Run("doctor omits update_available when up-to-date or skipped", func(t *testing.T) {
+		cachePath = writeSeededUpdateCache(t, home, hygiene.UpdateCacheRecord{
+			CheckedAt:     time.Now().UTC().Format(time.RFC3339),
+			LatestVersion: version.Version,
+			ReleaseURL:    "https://github.com/mitchell-abbott/maldrek/releases/tag/v" + version.Version,
+		})
+		var stdout, stderr bytes.Buffer
+		app := cli.NewApp(&stdout, &stderr)
+		code := app.Execute([]string{"doctor", repo, "--home", home, "--kit-root", kit, "--min-free-disk-gb", "0", "--json"})
+		var payload struct {
+			OK     bool                 `json:"ok"`
+			Checks []checks.CheckResult `json:"checks"`
+		}
+		if err := json.Unmarshal(stdout.Bytes(), &payload); err != nil {
+			t.Fatalf("invalid doctor JSON (code=%d): %v\nstdout=%s\nstderr=%s", code, err, stdout.String(), stderr.String())
+		}
+		if code != 0 || !payload.OK {
+			t.Fatalf("expected doctor exit 0 and ok=true, got code=%d ok=%v checks=%+v stderr=%s", code, payload.OK, payload.Checks, stderr.String())
+		}
+		for _, chk := range payload.Checks {
+			if chk.Name == "update_available" {
+				t.Fatalf("expected update_available omitted when up-to-date, got %+v", chk)
+			}
+		}
+	})
+
+	t.Run("doctor emits WARN update_available with exit 0 when newer release available", func(t *testing.T) {
+		var hits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			hits.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"tag_name":"v99.1.0","html_url":"https://github.com/mitchell-abbott/maldrek/releases/tag/v99.1.0","draft":false,"prerelease":false}`))
+		}))
+		defer srv.Close()
+
+		if cachePath != "" {
+			_ = os.Remove(cachePath)
+		}
+
+		var stdout, stderr bytes.Buffer
+		app := cli.NewApp(&stdout, &stderr)
+		app.UpdateChecker = func(ctx context.Context, cfg *config.Config, opts doctor.DoctorOptions) (checks.CheckResult, bool) {
+			res := hygiene.CheckUpdate(ctx, hygiene.UpdateCheckOptions{
+				Config:         cfg,
+				HomeDir:        opts.HomeDir,
+				Env:            opts.Env,
+				Platform:       opts.Platform,
+				Endpoint:       srv.URL,
+				HTTPClient:     srv.Client(),
+				CurrentVersion: "3.0.0",
+			})
+			if !res.UpdateAvailable {
+				return checks.CheckResult{}, false
+			}
+			cur := strings.TrimPrefix(strings.TrimSpace(res.CurrentVersion), "v")
+			latest := strings.TrimPrefix(strings.TrimSpace(res.LatestVersion), "v")
+			return checks.CheckResult{
+				Name:   "update_available",
+				Status: checks.StatusWarn,
+				Detail: "v" + cur + " -> v" + latest + " available (" + res.ReleaseURL + ")",
+			}, true
+		}
+
+		code := app.Execute([]string{"doctor", repo, "--home", home, "--kit-root", kit, "--min-free-disk-gb", "0", "--json"})
+		var payload struct {
+			OK     bool                 `json:"ok"`
+			Checks []checks.CheckResult `json:"checks"`
+		}
+		if err := json.Unmarshal(stdout.Bytes(), &payload); err != nil {
+			t.Fatalf("invalid doctor JSON (code=%d): %v\nstdout=%s\nstderr=%s", code, err, stdout.String(), stderr.String())
+		}
+		if code != 0 || !payload.OK {
+			t.Fatalf("expected doctor exit 0 and ok=true, got code=%d ok=%v checks=%+v stderr=%s", code, payload.OK, payload.Checks, stderr.String())
+		}
+		if hits.Load() != 1 {
+			t.Errorf("expected httptest server to be hit exactly once, got %d", hits.Load())
+		}
+		if stderr.String() != "" {
+			t.Errorf("expected clean stderr for --json, got %q", stderr.String())
+		}
+		found := false
+		for _, chk := range payload.Checks {
+			if chk.Name == "update_available" {
+				found = true
+				if chk.Status != checks.StatusWarn {
+					t.Errorf("update_available status = %q, want WARN", chk.Status)
+				}
+				if !strings.Contains(chk.Detail, "v99.1.0") || strings.Contains(chk.Detail, "vv") {
+					t.Errorf("unexpected update_available detail: %q", chk.Detail)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("expected update_available check in doctor JSON: %+v", payload.Checks)
+		}
+	})
+
+	t.Run("compact-reminder emits update_notice on SessionStart only and honors opt-outs", func(t *testing.T) {
+		writeSeededUpdateCache(t, home, hygiene.UpdateCacheRecord{
+			CheckedAt:     time.Now().UTC().Format(time.RFC3339),
+			LatestVersion: "99.2.0",
+			ReleaseURL:    "https://github.com/mitchell-abbott/maldrek/releases/tag/v99.2.0",
+		})
+
+		// SessionStart JSON
+		ssNotice, ssMarkdown := runCompactReminderUpdateJSON(t, repo, home, "SessionStart")
+		if ssNotice == nil || ssNotice.LatestVersion != "99.2.0" {
+			t.Fatalf("expected SessionStart update_notice 99.2.0, got %+v", ssNotice)
+		}
+		if !strings.Contains(ssMarkdown, "99.2.0") {
+			t.Errorf("expected markdown to mention 99.2.0, got %s", ssMarkdown)
+		}
+
+		// SessionStart markdown
+		var out, errBuf bytes.Buffer
+		app := cli.NewApp(&out, &errBuf)
+		app.Stdin = strings.NewReader(`{}`)
+		code := app.Execute([]string{"hooks", "compact-reminder", repo, "--home", home, "--event", "SessionStart"})
+		if code != 0 || !strings.Contains(out.String(), "99.2.0") {
+			t.Fatalf("SessionStart markdown exit=%d out=%s err=%s", code, out.String(), errBuf.String())
+		}
+
+		// PreCompact omits update_notice
+		pcNotice, pcMarkdown := runCompactReminderUpdateJSON(t, repo, home, "PreCompact")
+		if pcNotice != nil || strings.Contains(pcMarkdown, "99.2.0") {
+			t.Fatalf("expected PreCompact to omit update_notice, got %+v md=%s", pcNotice, pcMarkdown)
+		}
+
+		// MALDREK_NO_UPDATE_CHECK=1 suppresses notice
+		t.Run("env_opt_out", func(t *testing.T) {
+			t.Setenv("MALDREK_NO_UPDATE_CHECK", "1")
+			notice, _ := runCompactReminderUpdateJSON(t, repo, home, "SessionStart")
+			if notice != nil {
+				t.Fatalf("expected nil update_notice under MALDREK_NO_UPDATE_CHECK=1, got %+v", notice)
+			}
+		})
+
+		// CI=true suppresses notice
+		t.Run("ci_opt_out", func(t *testing.T) {
+			t.Setenv("CI", "true")
+			notice, _ := runCompactReminderUpdateJSON(t, repo, home, "SessionStart")
+			if notice != nil {
+				t.Fatalf("expected nil update_notice under CI=true, got %+v", notice)
+			}
+		})
+
+		// hygiene.update_check = false in .maldrek.local.toml suppresses notice
+		localCfgPath := filepath.Join(repo, config.LocalConfigFilename)
+		if err := os.WriteFile(localCfgPath, []byte("[maldrek.hygiene]\nupdate_check = false\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		notice, _ := runCompactReminderUpdateJSON(t, repo, home, "SessionStart")
+		if notice != nil {
+			t.Fatalf("expected nil update_notice when hygiene.update_check=false, got %+v", notice)
 		}
 	})
 }

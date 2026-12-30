@@ -149,6 +149,8 @@ func DumpConfig(cfg *Config, full bool) (string, error) {
 	lines = append(lines,
 		fmt.Sprintf("auto_clean_on_delivery = %s", tomlBool(cfg.Hygiene.AutoCleanOnDelivery)),
 		fmt.Sprintf("receipt_ttl_days = %d", cfg.Hygiene.ReceiptTTLDays),
+		fmt.Sprintf("update_check = %s", tomlBool(cfg.Hygiene.UpdateCheck)),
+		fmt.Sprintf("update_check_ttl_hours = %d", cfg.Hygiene.UpdateCheckTTLHours),
 	)
 
 	lines = append(lines, "", "[maldrek.bar]")
@@ -345,6 +347,8 @@ type UserConfigInitOptions struct {
 	AllowAgentAllowOnce                     *bool
 	AutoCleanOnDelivery                     *bool
 	ReceiptTTLDays                          *int
+	UpdateCheck                             *bool
+	UpdateCheckTTLHours                     *int
 	SecurityAudit                           *bool
 	SecurityAuditMode                       *string
 	SecurityAuditPaths                      []string
@@ -418,6 +422,8 @@ func DefaultUserConfigInitOptions() UserConfigInitOptions {
 	defaultCoordinatorRouting := DefaultSpecialistsCoordinatorModelRouting
 	defaultAutoCleanOnDelivery := DefaultHygieneAutoCleanOnDelivery
 	defaultReceiptTTLDays := DefaultHygieneReceiptTTLDays
+	defaultUpdateCheck := DefaultHygieneUpdateCheck
+	defaultUpdateCheckTTLHours := DefaultHygieneUpdateCheckTTLHours
 	return UserConfigInitOptions{
 		Profile:                      "standard",
 		RecommendedSpecialistCatalog: &defaultCatalog,
@@ -427,6 +433,8 @@ func DefaultUserConfigInitOptions() UserConfigInitOptions {
 		DiskCheckPath:                "",
 		AutoCleanOnDelivery:          &defaultAutoCleanOnDelivery,
 		ReceiptTTLDays:               &defaultReceiptTTLDays,
+		UpdateCheck:                  &defaultUpdateCheck,
+		UpdateCheckTTLHours:          &defaultUpdateCheckTTLHours,
 		SecurityAuditMode:            &defaultAuditMode,
 		SecurityAuditPaths:           []string{},
 		HasSecurityAuditPaths:        true,
@@ -524,6 +532,12 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 	}
 	if opts.ReceiptTTLDays != nil {
 		hygChecked.ReceiptTTLDays = *opts.ReceiptTTLDays
+	}
+	if opts.UpdateCheck != nil {
+		hygChecked.UpdateCheck = *opts.UpdateCheck
+	}
+	if opts.UpdateCheckTTLHours != nil {
+		hygChecked.UpdateCheckTTLHours = *opts.UpdateCheckTTLHours
 	}
 	if err := hygChecked.Validate(); err != nil {
 		return "", err
@@ -756,6 +770,12 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 	}
 	if opts.ReceiptTTLDays != nil {
 		lines = append(lines, fmt.Sprintf("receipt_ttl_days = %d", hygChecked.ReceiptTTLDays))
+	}
+	if opts.UpdateCheck != nil {
+		lines = append(lines, fmt.Sprintf("update_check = %s", tomlBool(hygChecked.UpdateCheck)))
+	}
+	if opts.UpdateCheckTTLHours != nil {
+		lines = append(lines, fmt.Sprintf("update_check_ttl_hours = %d", hygChecked.UpdateCheckTTLHours))
 	}
 
 	emitSecAuditMode := opts.SecurityAuditMode != nil || opts.HasBarAuditDefaults

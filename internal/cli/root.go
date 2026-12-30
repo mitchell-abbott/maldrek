@@ -20,6 +20,7 @@ import (
 
 	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/doctor"
 	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/hooks"
 	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
@@ -34,10 +35,12 @@ type SyncDriftChecker func(repoRoot string, cfg *config.Config) ([]string, []str
 // App holds injectable I/O streams and optional command hooks for deterministic,
 // in-process CLI execution and testing.
 type App struct {
-	Stdin            io.Reader
-	Stdout           io.Writer
-	Stderr           io.Writer
-	SyncDriftChecker SyncDriftChecker
+	Stdin                      io.Reader
+	Stdout                     io.Writer
+	Stderr                     io.Writer
+	SyncDriftChecker           SyncDriftChecker
+	UpdateChecker              doctor.UpdateCheckFunc
+	CompactUpdateNoticeChecker hooks.UpdateNoticeFunc
 }
 
 // NewApp constructs an App bound to stdout and stderr with live sync-drift checking enabled.

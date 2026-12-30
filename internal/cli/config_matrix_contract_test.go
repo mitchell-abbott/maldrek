@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -4574,8 +4575,8 @@ func TestConfigMatrixHygieneAllowAgentAllowOnce(t *testing.T) {
 		len(config.LocalAllowedSpecialistsKeys) +
 		len(config.LocalAllowedSimplifyKeys) +
 		len(config.LocalAllowedBarKeys)
-	if localCount != 49 {
-		t.Errorf("local allowlist key count = %d, want 49", localCount)
+	if localCount != 51 {
+		t.Errorf("local allowlist key count = %d, want 51", localCount)
 	}
 	if !config.LocalAllowedHygieneKeys["allow_agent_allow_once"] {
 		t.Errorf("LocalAllowedHygieneKeys missing allow_agent_allow_once")
@@ -4589,8 +4590,8 @@ func TestConfigMatrixHygieneAllowAgentAllowOnce(t *testing.T) {
 		len(config.UserAllowedSpecialistsKeys) +
 		len(config.UserAllowedSimplifyKeys) +
 		len(config.UserAllowedProjectlessKeys)
-	if userLeafCount != 59 {
-		t.Errorf("user allowlist leaf key count = %d, want 59", userLeafCount)
+	if userLeafCount != 61 {
+		t.Errorf("user allowlist leaf key count = %d, want 61", userLeafCount)
 	}
 
 	// 2. Verify profile-aware defaults (OD-3) across light, standard, strict via CLI config --json.
@@ -6233,6 +6234,113 @@ func TestConfigMatrixHygieneAutoCleanAndReceiptTTL(t *testing.T) {
 	}
 	if uRes.Config.Hygiene.ReceiptTTLDays != 7 {
 		t.Errorf("user override receipt_ttl_days = %v, want 7", uRes.Config.Hygiene.ReceiptTTLDays)
+	}
+}
+
+func TestConfigMatrixHygieneUpdateCheck(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tmp := makeTempDirResolved(t)
+	home := filepath.Join(tmp, "home")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Defaults across all profiles.
+	for _, prof := range []string{"light", "standard", "strict"} {
+		repo := filepath.Join(tmp, "upd_"+prof)
+		writeFixtureFile(t, repo, config.ConfigFilename, "[maldrek]\nprofile = \""+prof+"\"\n")
+		cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home})
+		if err != nil {
+			t.Fatalf("Load(%s): %v", prof, err)
+		}
+		if !cfg.Hygiene.UpdateCheck {
+			t.Errorf("[%s] expected hygiene.update_check default true, got %v", prof, cfg.Hygiene.UpdateCheck)
+		}
+		if cfg.Hygiene.UpdateCheckTTLHours != config.DefaultHygieneUpdateCheckTTLHours {
+			t.Errorf("[%s] expected hygiene.update_check_ttl_hours default %d, got %d", prof, config.DefaultHygieneUpdateCheckTTLHours, cfg.Hygiene.UpdateCheckTTLHours)
+		}
+	}
+
+	// 2. Local override accepted for both keys (including update_check_ttl_hours = 0).
+	localRepo := filepath.Join(tmp, "upd_local")
+	writeFixtureFile(t, localRepo, config.ConfigFilename, "[maldrek]\nprofile = \"strict\"\n")
+	writeFixtureFile(t, localRepo, config.LocalConfigFilename, "[maldrek.hygiene]\nupdate_check = false\nupdate_check_ttl_hours = 0\n")
+	resolved, err := config.ResolveWithSources(ctx, localRepo, config.LoadOptions{HomeDir: home})
+	if err != nil {
+		t.Fatalf("ResolveWithSources(local): %v", err)
+	}
+	if resolved.Config.Hygiene.UpdateCheck {
+		t.Errorf("local override update_check = %v, want false", resolved.Config.Hygiene.UpdateCheck)
+	}
+	if resolved.Config.Hygiene.UpdateCheckTTLHours != 0 {
+		t.Errorf("local override update_check_ttl_hours = %v, want 0", resolved.Config.Hygiene.UpdateCheckTTLHours)
+	}
+	if resolved.Sources["hygiene.update_check"] != "local" || resolved.Sources["hygiene.update_check_ttl_hours"] != "local" {
+		t.Errorf("unexpected sources: %v", resolved.Sources)
+	}
+
+	// 3. Negative update_check_ttl_hours rejected fail-closed.
+	badRepo := filepath.Join(tmp, "upd_bad")
+	writeFixtureFile(t, badRepo, config.ConfigFilename, "[maldrek.hygiene]\nupdate_check_ttl_hours = -1\n")
+	if _, err := config.Load(ctx, badRepo, config.LoadOptions{HomeDir: home}); err == nil {
+		t.Fatalf("expected negative hygiene.update_check_ttl_hours to be rejected")
+	}
+
+	// 4. User config fallback honored in Project, Global, and Excluded modes.
+	userHome := filepath.Join(tmp, "upd_user_home")
+	if err := os.MkdirAll(userHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ucPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: userHome})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ucOpts := config.DefaultUserConfigInitOptions()
+	ucOpts.Force = true
+	if _, err := config.WriteUserConfig(ucPath, ucOpts); err != nil {
+		t.Fatal(err)
+	}
+	exclDir := filepath.Join(tmp, "upd_excluded")
+	if err := os.MkdirAll(exclDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ucUpdated := "[maldrek]\nschema_version = 1\n\n[maldrek.hygiene]\nupdate_check = false\nupdate_check_ttl_hours = 12\n\n[maldrek.projectless]\nexclude_paths = [" + strconv.Quote(exclDir) + "]\n"
+	if err := os.WriteFile(ucPath, []byte(ucUpdated), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	projectRepo := filepath.Join(tmp, "upd_user_project")
+	writeFixtureFile(t, projectRepo, config.ConfigFilename, "[maldrek]\nprofile = \"strict\"\n")
+	pRes, err := config.ResolveWithSources(ctx, projectRepo, config.LoadOptions{HomeDir: userHome})
+	if err != nil {
+		t.Fatalf("ResolveWithSources(project/user): %v", err)
+	}
+	if pRes.Config.Hygiene.UpdateCheck || pRes.Config.Hygiene.UpdateCheckTTLHours != 12 {
+		t.Errorf("project user fallback got update_check=%v ttl=%d, want false/12", pRes.Config.Hygiene.UpdateCheck, pRes.Config.Hygiene.UpdateCheckTTLHours)
+	}
+
+	globalDir := filepath.Join(tmp, "upd_global")
+	if err := os.MkdirAll(globalDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gRes, err := config.ResolveWithSources(ctx, globalDir, config.LoadOptions{HomeDir: userHome})
+	if err != nil {
+		t.Fatalf("ResolveWithSources(global/user): %v", err)
+	}
+	if gRes.Config.Mode != config.ModeGlobal {
+		t.Fatalf("expected ModeGlobal, got %s", gRes.Config.Mode)
+	}
+	if gRes.Config.Hygiene.UpdateCheck || gRes.Config.Hygiene.UpdateCheckTTLHours != 12 {
+		t.Errorf("global user fallback got update_check=%v ttl=%d, want false/12", gRes.Config.Hygiene.UpdateCheck, gRes.Config.Hygiene.UpdateCheckTTLHours)
+	}
+
+	eRes, err := config.ResolveWithSources(ctx, exclDir, config.LoadOptions{HomeDir: userHome})
+	if err != nil {
+		t.Fatalf("ResolveWithSources(excluded/user): %v", err)
+	}
+	if eRes.Config.Mode != config.ModeExcluded {
+		t.Fatalf("expected ModeExcluded, got %s", eRes.Config.Mode)
 	}
 }
 

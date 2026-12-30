@@ -2156,3 +2156,134 @@ func TestCompactReminderStateMachineOffAndCaseInsensitiveHEAD(t *testing.T) {
 		t.Fatalf("expected lowercase branch %q to render as (detached), got:\n%s", "head", md)
 	}
 }
+
+func TestHooksCompactReminderUpdateNotice(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+
+	sampleNotice := &CompactUpdateNotice{
+		CurrentVersion: "3.0.0",
+		LatestVersion:  "3.1.0",
+		ReleaseURL:     "https://github.com/mitchell-abbott/maldrek/releases/tag/v3.1.0",
+		InstallMethod:  "homebrew",
+		UpgradeCommand: "brew upgrade mitchell-abbott/tap/maldrek",
+	}
+
+	t.Run("session_start_emits_single_bullet_and_json", func(t *testing.T) {
+		res, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+			Event:   GuardEventSessionStart,
+			BaseRef: "main",
+			HomeDir: home,
+			Env:     env,
+			UpdateNoticeChecker: func(_ *config.Config, _ CompactReminderOptions) *CompactUpdateNotice {
+				return sampleNotice
+			},
+		})
+		if err != nil {
+			t.Fatalf("BuildCompactReminder(SessionStart): %v", err)
+		}
+		if res.UpdateNotice == nil || res.UpdateNotice.LatestVersion != "3.1.0" {
+			t.Fatalf("expected UpdateNotice in result, got %+v", res.UpdateNotice)
+		}
+		wantBullet := "- **Update Available:** maldrek `v3.0.0` -> `v3.1.0` (https://github.com/mitchell-abbott/maldrek/releases/tag/v3.1.0) — upgrade via `brew upgrade mitchell-abbott/tap/maldrek`"
+		if strings.Count(res.ReminderMarkdown, "- **Update Available:**") != 1 || !strings.Contains(res.ReminderMarkdown, wantBullet) {
+			t.Fatalf("expected exact single Update Available bullet:\n%s\ngot:\n%s", wantBullet, res.ReminderMarkdown)
+		}
+		raw, err := res.MarshalJSON()
+		if err != nil {
+			t.Fatalf("MarshalJSON: %v", err)
+		}
+		if !strings.Contains(string(raw), `"update_notice"`) {
+			t.Fatalf("expected update_notice in JSON output, got: %s", string(raw))
+		}
+	})
+
+	t.Run("session_start_omits_when_nil_or_empty_latest", func(t *testing.T) {
+		for _, n := range []*CompactUpdateNotice{nil, {CurrentVersion: "3.0.0", LatestVersion: "  "}} {
+			res, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+				Event:   GuardEventSessionStart,
+				BaseRef: "main",
+				HomeDir: home,
+				Env:     env,
+				UpdateNoticeChecker: func(_ *config.Config, _ CompactReminderOptions) *CompactUpdateNotice {
+					return n
+				},
+			})
+			if err != nil {
+				t.Fatalf("BuildCompactReminder(SessionStart): %v", err)
+			}
+			if res.UpdateNotice != nil || strings.Contains(res.ReminderMarkdown, "Update Available") {
+				t.Fatalf("expected UpdateNotice omitted for %+v, got notice=%+v md=%s", n, res.UpdateNotice, res.ReminderMarkdown)
+			}
+		}
+	})
+
+	t.Run("session_start_handles_missing_url_and_command", func(t *testing.T) {
+		res, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+			Event:   GuardEventSessionStart,
+			BaseRef: "main",
+			HomeDir: home,
+			Env:     env,
+			UpdateNoticeChecker: func(_ *config.Config, _ CompactReminderOptions) *CompactUpdateNotice {
+				return &CompactUpdateNotice{CurrentVersion: "v3.0.0", LatestVersion: "v3.2.0"}
+			},
+		})
+		if err != nil {
+			t.Fatalf("BuildCompactReminder(SessionStart): %v", err)
+		}
+		want := "- **Update Available:** maldrek `v3.0.0` -> `v3.2.0`\n"
+		if !strings.Contains(res.ReminderMarkdown, want) {
+			t.Fatalf("expected minimal bullet %q, got:\n%s", want, res.ReminderMarkdown)
+		}
+	})
+
+	t.Run("pre_compact_and_pre_invocation_never_invoke_callback", func(t *testing.T) {
+		for _, ev := range []string{GuardEventPreCompact, GuardEventPreInvocation} {
+			called := false
+			res, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+				Event:   ev,
+				BaseRef: "main",
+				HomeDir: home,
+				Env:     env,
+				UpdateNoticeChecker: func(_ *config.Config, _ CompactReminderOptions) *CompactUpdateNotice {
+					called = true
+					return sampleNotice
+				},
+			})
+			if err != nil {
+				t.Fatalf("BuildCompactReminder(%s): %v", ev, err)
+			}
+			if called {
+				t.Fatalf("expected UpdateNoticeChecker NOT to be called on %s", ev)
+			}
+			if res.UpdateNotice != nil || strings.Contains(res.ReminderMarkdown, "Update Available") {
+				t.Fatalf("expected UpdateNotice omitted on %s, got notice=%+v", ev, res.UpdateNotice)
+			}
+		}
+	})
+
+	t.Run("redacted_copy_and_marshal_json_no_escape", func(t *testing.T) {
+		fakeToken := "ghp" + "_" + "1234567890" + "1234567890" + "1234567890" + "123456"
+		n := CompactUpdateNotice{
+			CurrentVersion: "3.0.0",
+			LatestVersion:  "3.1.0\nINJECTED",
+			ReleaseURL:     "https://example.com/r?a=1&b=2&token=" + fakeToken,
+			UpgradeCommand: "echo a->b",
+		}
+		raw, err := n.MarshalJSON()
+		if err != nil {
+			t.Fatalf("MarshalJSON: %v", err)
+		}
+		s := string(raw)
+		if strings.Contains(s, fakeToken) {
+			t.Fatalf("expected secret redacted from CompactUpdateNotice JSON, got %s", s)
+		}
+		if strings.Contains(s, `\n`) {
+			t.Fatalf("expected newline stripped by inline sanitizer, got %s", s)
+		}
+		if !strings.Contains(s, "a=1&b=2") || !strings.Contains(s, "a->b") {
+			t.Fatalf("expected SetEscapeHTML(false) in CompactUpdateNotice JSON, got %s", s)
+		}
+	})
+}

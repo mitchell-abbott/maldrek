@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/item8-6-real-cases-only-findings` | Dec 29, 2026, 11:36 PM CST | Completed (Dec 29, 2026, 11:54 PM CST) | Implemented deterministic bar.real_cases_only enforcement on findings record/list/complete/findings_hygiene/sweep-prep --pre-commit, fixed hooks guard findings value-flag parsing, and passed Round 3 frozen 7-pass sweep with 0 findings |
+| `feat/item8-8-update-check` | Dec 30, 2026, 10:41 AM CST | Completed (Dec 30, 2026, 1:51 PM CST) | Added pure-stdlib SemVer 2.0.0 comparison, cached bounded GitHub Releases update detection (hygiene.update_check & hygiene.update_check_ttl_hours), conditional non-blocking doctor WARN and Turn-0 SessionStart cache-read-only compact-reminder advisories, and install-method-aware upgrade hints; cleared Round 2 frozen 7-pass sweep with 0 findings. |
 
 ## Active Branch Steps & Kept Findings
 
@@ -66,11 +66,13 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `I83-VER-2` | Dropped | — | Dropped | VER-2 (verifier): Operational live binary rebuild after Round 2 fixes. — Dropped: Operational live binary rebuild step after Round 2 fixes (not a code defect). (Dec 28, 2026, 10:13 PM CST) |
 | `I83-Refactor-Nit-4` | Dropped | — | Dropped | Refactor-Nit-4 (refactoring): Pre-existing untouched isReservedStewardSkill in guard_subagent.go:378. — Dropped: Pre-existing untouched function out of branch scope. (Dec 28, 2026, 10:13 PM CST) |
 | `I84A-R1-D1` | Dropped | — | Dropped | internal/sweepprep/sweepprep.go:1834,2099 — grepArgs helper extraction — Dropped: Fails Rule-of-Three (only two sites) with intentional flag divergence because batched git grep must omit -m so hot symbols cannot starve other symbols. (Dec 29, 2026, 3:16 PM CST) |
+| `N4` | Dropped | — | Dropped | Not applicable: config.LookupEnv only provides pre-v3 STEWARDKIT_* fallback; MALDREK_NO_UPDATE_CHECK is new in v3.0.0 and CI/GOPATH/HOME/USERPROFILE are standard OS/Go vars (matches internal/config/paths.go:128-132). (Dec 30, 2026, 1:36 PM CST) |
 
 ## Completed Branches
 
 | Branch | Started (CT) | Merged (CT) | Merge Commit | Summary |
 | --- | --- | --- | --- | --- |
+| `feat/item8-8-update-check` | Dec 30, 2026, 10:41 AM CST | Dec 30, 2026, 1:51 PM CST | — | Added pure-stdlib SemVer 2.0.0 comparison, cached bounded GitHub Releases update detection (hygiene.update_check & hygiene.update_check_ttl_hours), conditional non-blocking doctor WARN and Turn-0 SessionStart cache-read-only compact-reminder advisories, and install-method-aware upgrade hints; cleared Round 2 frozen 7-pass sweep with 0 findings. |
 | `feat/item8-6-real-cases-only-findings` | Dec 29, 2026, 11:36 PM CST | Dec 29, 2026, 11:54 PM CST | — | Implemented deterministic bar.real_cases_only enforcement on findings record/list/complete/findings_hygiene/sweep-prep --pre-commit, fixed hooks guard findings value-flag parsing, and passed Round 3 frozen 7-pass sweep with 0 findings |
 | `feat/item8-5-post-task-hygiene` | Dec 29, 2026, 7:50 PM CST | Dec 29, 2026, 9:01 PM CST | — | Deterministic post-task hygiene (maldrek clean, [maldrek.hygiene] auto_clean_on_delivery & receipt_ttl_days, S10 auto-clean, and advisory doctor state_disk_usage/git_worktrees diagnostics) swept clean with 0 open findings. |
 | `feat/item8-4b-test-fixtures-parallel-lock` | Dec 29, 2026, 4:15 PM CST | Dec 29, 2026, 5:13 PM CST | — | Added pure-Go in-memory git template fixture cache, migrated test suites, parallelized safe unit tests and subtests, optimized non-git test hotspots, added structural AST git-fixture contract lock, and updated specialist docs; cleared frozen review sweep with zero open findings |

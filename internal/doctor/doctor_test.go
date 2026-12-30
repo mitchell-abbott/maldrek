@@ -2204,6 +2204,10 @@ release_audit_paths = []
 
 [maldrek.hygiene]
 min_free_disk_gb = 0
+auto_clean_on_delivery = true
+receipt_ttl_days = 14
+update_check = true
+update_check_ttl_hours = 24
 
 [maldrek.specialists]
 tailor_missing = "auto"
@@ -2248,6 +2252,10 @@ release_audit_paths = []
 
 [maldrek.hygiene]
 min_free_disk_gb = 0
+auto_clean_on_delivery = true
+receipt_ttl_days = 14
+update_check = true
+update_check_ttl_hours = 24
 
 [maldrek.simplify]
 auto_sweep = true
@@ -2283,6 +2291,10 @@ require_tests_doc_parity = false
 
 [maldrek.hygiene]
 min_free_disk_gb = 0
+auto_clean_on_delivery = true
+receipt_ttl_days = 14
+update_check = true
+update_check_ttl_hours = 24
 
 [maldrek.specialists]
 tailor_missing = "auto"
@@ -2312,6 +2324,57 @@ ignore_globs = []
 		}
 	})
 
+	// 2c. Missing only [maldrek.hygiene] update check defaults.
+	t.Run("missing_only_hygiene", func(t *testing.T) {
+		t.Parallel()
+		tmp, kit, home, env := setupDoctorClaudeHomeWithXDG(t)
+		onlyHygieneMissing := `[maldrek]
+schema_version = 1
+profile = "standard"
+harnesses = ["claude"]
+
+[maldrek.bar]
+require_tests_doc_parity = false
+security_audit_mode = "auto"
+security_audit_paths = []
+performance_audit_mode = "auto"
+performance_audit_paths = []
+verifier_audit_mode = "auto"
+verifier_audit_paths = []
+release_audit_mode = "auto"
+release_audit_paths = []
+
+[maldrek.hygiene]
+min_free_disk_gb = 0
+
+[maldrek.specialists]
+tailor_missing = "auto"
+architect_handoff = "auto"
+storage = "cache"
+repo_dir = ".maldrek/specialists"
+min_match_score = 5.0
+ttl_days = 30
+installed_stale_days = 90
+
+[maldrek.simplify]
+auto_sweep = true
+dedup_prescreen = true
+min_lines = 8
+test_min_lines = 15
+min_tokens = 50
+ignore_globs = []
+`
+		repoHyg := makeRepo(t, tmp, "missing_hygiene", onlyHygieneMissing)
+		repHyg := runDoctor(t, tmp, kit, home, env, "missing hygiene", repoHyg, "cache_hyg")
+		bfHyg := findCheck(t, repHyg.Checks, "config_backfill")
+		if !repHyg.OK || bfHyg.Status != checks.StatusWarn ||
+			!strings.Contains(bfHyg.Detail, ".maldrek.toml missing [maldrek.hygiene] defaults") ||
+			strings.Contains(bfHyg.Detail, "[maldrek.specialists]") ||
+			strings.Contains(bfHyg.Detail, "[maldrek.simplify]") {
+			t.Errorf("missing only hygiene: got OK=%v bf=%+v", repHyg.OK, bfHyg)
+		}
+	})
+
 	// 3-6. Repo missing BOTH [maldrek.specialists] & [maldrek.simplify], and user config variants.
 	t.Run("missing_both_and_user_config_variants", func(t *testing.T) {
 		t.Parallel()
@@ -2334,6 +2397,10 @@ release_audit_paths = []
 
 [maldrek.hygiene]
 min_free_disk_gb = 0
+auto_clean_on_delivery = true
+receipt_ttl_days = 14
+update_check = true
+update_check_ttl_hours = 24
 `
 		repoBoth := makeRepo(t, tmp, "missing_both", bothMissing)
 		ucPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home, Env: env})
@@ -2384,7 +2451,7 @@ subagent_authority_enforcement = "advisory"
 		bfBoth := findCheck(t, repBoth.Checks, "config_backfill")
 		if !repBoth.OK || bfBoth.Status != checks.StatusWarn ||
 			!strings.Contains(bfBoth.Detail, "[maldrek.specialists] and [maldrek.simplify]") ||
-			!strings.Contains(bfBoth.Detail, "user config missing [maldrek.git].push_policy and [maldrek.simplify] defaults") ||
+			!strings.Contains(bfBoth.Detail, "user config missing [maldrek.git].push_policy, [maldrek.hygiene], and [maldrek.simplify] defaults") ||
 			!strings.Contains(bfBoth.Detail, "maldrek sync --backfill-config") ||
 			!strings.Contains(bfBoth.Detail, "maldrek user-config backfill") {
 			t.Errorf("missing both + user git.push_policy/simplify: got OK=%v bf=%+v", repBoth.OK, bfBoth)
@@ -2422,6 +2489,12 @@ release_audit_paths = []
 
 [maldrek.git]
 delivery_mode = "direct-merge"
+
+[maldrek.hygiene]
+auto_clean_on_delivery = true
+receipt_ttl_days = 14
+update_check = true
+update_check_ttl_hours = 24
 
 [maldrek.workflow]
 state_machine = "advisory"
@@ -2477,7 +2550,7 @@ ignore_globs = []
 		repAllFour := runDoctor(t, tmp, kit, home, env, "user missing all four", repoBoth, "cache3")
 		bfAllFour := findCheck(t, repAllFour.Checks, "config_backfill")
 		if !repAllFour.OK || bfAllFour.Status != checks.StatusWarn ||
-			!strings.Contains(bfAllFour.Detail, "user config missing [maldrek.bar], [maldrek.git].push_policy, [maldrek.specialists], and [maldrek.simplify] defaults (and uses legacy recommended_specialist_catalog default)") {
+			!strings.Contains(bfAllFour.Detail, "user config missing [maldrek.bar], [maldrek.git].push_policy, [maldrek.hygiene], [maldrek.specialists], and [maldrek.simplify] defaults (and uses legacy recommended_specialist_catalog default)") {
 			t.Errorf("user missing all four Oxford wording mismatch: got OK=%v bf=%+v", repAllFour.OK, bfAllFour)
 		}
 
@@ -2528,6 +2601,10 @@ release_audit_paths = []
 
 [maldrek.hygiene]
 min_free_disk_gb = 0
+auto_clean_on_delivery = true
+receipt_ttl_days = 14
+update_check = true
+update_check_ttl_hours = 24
 
 [maldrek.specialists]
 tailor_missing = "auto"
@@ -2564,6 +2641,12 @@ release_audit_paths = []
 
 [maldrek.git]
 push_policy = "on-delivery"
+
+[maldrek.hygiene]
+auto_clean_on_delivery = true
+receipt_ttl_days = 14
+update_check = true
+update_check_ttl_hours = 24
 
 [maldrek.workflow]
 state_machine = %q
@@ -3954,6 +4037,10 @@ require_tests_doc_parity = false
 
 [maldrek.hygiene]
 min_free_disk_gb = 0
+auto_clean_on_delivery = true
+receipt_ttl_days = 14
+update_check = true
+update_check_ttl_hours = 24
 
 [maldrek.specialists]
 tailor_missing = "auto"
@@ -4096,6 +4183,10 @@ require_tests_doc_parity = false
 
 [maldrek.hygiene]
 min_free_disk_gb = 0
+auto_clean_on_delivery = true
+receipt_ttl_days = 14
+update_check = true
+update_check_ttl_hours = 24
 
 [maldrek.specialists]
 tailor_missing = "off"
@@ -4182,6 +4273,10 @@ release_audit_paths = []
 
 [maldrek.hygiene]
 min_free_disk_gb = 0
+auto_clean_on_delivery = true
+receipt_ttl_days = 14
+update_check = true
+update_check_ttl_hours = 24
 
 [maldrek.specialists]
 tailor_missing = "auto"
@@ -4226,6 +4321,12 @@ release_audit_paths = []
 
 [maldrek.git]
 push_policy = "on-delivery"
+
+[maldrek.hygiene]
+auto_clean_on_delivery = true
+receipt_ttl_days = 14
+update_check = true
+update_check_ttl_hours = 24
 
 [maldrek.workflow]
 state_machine = %q
@@ -4716,6 +4817,110 @@ func TestCheckStateDiskUsageAndGitWorktrees(t *testing.T) {
 		resWarn := CheckGitWorktrees(repo, cfg)
 		if resWarn.Status != checks.StatusWarn || !strings.Contains(resWarn.Detail, "wt-malformed") || !strings.Contains(resWarn.Detail, "wt-missing") || !strings.Contains(resWarn.Detail, "git worktree prune") {
 			t.Fatalf("stale git_worktrees = %+v, want WARN listing wt-malformed and wt-missing", resWarn)
+		}
+	})
+}
+
+func TestDoctorUpdateAvailableCallback(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tmp, kit, home, env := setupDoctorClaudeHomeWithXDG(t)
+	repo := filepath.Join(tmp, "repo")
+	testutil.CloneGitRepo(t, repo, "main")
+	mustWriteFile(t, filepath.Join(repo, ".maldrek.toml"), "[maldrek]\nschema_version = 1\nprofile = \"light\"\n\n[maldrek.hygiene]\nmin_free_disk_gb = 0\nauto_clean_on_delivery = true\nreceipt_ttl_days = 14\nupdate_check = true\nupdate_check_ttl_hours = 24\n")
+	if _, err := installer.SyncRepo(ctx, repo, installer.SyncOptions{}); err != nil {
+		t.Fatalf("SyncRepo: %v", err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+
+	t.Run("omitted_when_ok_false", func(t *testing.T) {
+		called := false
+		rep, err := RunDoctor(ctx, repo, DoctorOptions{
+			HomeDir:          home,
+			KitRoot:          kit,
+			DiskUsageFn:      ampleDisk,
+			CacheDirOverride: filepath.Join(tmp, "cache_false"),
+			Now:              &now,
+			Env:              env,
+			UpdateChecker: func(context.Context, *config.Config, DoctorOptions) (checks.CheckResult, bool) {
+				called = true
+				return checks.CheckResult{Name: "update_available", Status: checks.StatusPass}, false
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunDoctor: %v", err)
+		}
+		if !called {
+			t.Fatal("expected UpdateChecker to be called")
+		}
+		for _, c := range rep.Checks {
+			if c.Name == "update_available" {
+				t.Fatalf("expected update_available omitted when ok=false, got %+v", c)
+			}
+		}
+	})
+
+	t.Run("appended_warn_when_ok_true", func(t *testing.T) {
+		rep, err := RunDoctor(ctx, repo, DoctorOptions{
+			HomeDir:          home,
+			KitRoot:          kit,
+			DiskUsageFn:      ampleDisk,
+			CacheDirOverride: filepath.Join(tmp, "cache_true"),
+			Now:              &now,
+			Env:              env,
+			UpdateChecker: func(context.Context, *config.Config, DoctorOptions) (checks.CheckResult, bool) {
+				return checks.CheckResult{
+					Name:   "update_available",
+					Status: checks.StatusWarn,
+					Detail: "maldrek v3.0.0 -> v3.1.0 available",
+				}, true
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunDoctor: %v", err)
+		}
+		if !rep.OK {
+			t.Fatalf("expected advisory WARN update_available to keep rep.OK=true, got %+v", rep)
+		}
+		chk := findCheck(t, rep.Checks, "update_available")
+		if chk.Status != checks.StatusWarn || !strings.Contains(chk.Detail, "v3.1.0") {
+			t.Fatalf("unexpected update_available check: %+v", chk)
+		}
+	})
+
+	t.Run("skipped_when_mode_excluded", func(t *testing.T) {
+		exclHome := filepath.Join(tmp, "excl_home")
+		exclEnv := map[string]string{"XDG_CONFIG_HOME": filepath.Join(exclHome, ".config")}
+		exclRepo := filepath.Join(tmp, "excl_repo")
+		testutil.CloneGitRepo(t, exclRepo, "main")
+		ucPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: exclHome, Env: exclEnv})
+		if err != nil {
+			t.Fatalf("UserConfigPath: %v", err)
+		}
+		mustWriteFile(t, ucPath, "[maldrek]\nschema_version = 1\n\n[maldrek.projectless]\nexclude_paths = ["+`"`+filepath.ToSlash(exclRepo)+`"`+"]\n")
+		called := false
+		rep, err := RunDoctor(ctx, exclRepo, DoctorOptions{
+			HomeDir:          exclHome,
+			KitRoot:          kit,
+			DiskUsageFn:      ampleDisk,
+			CacheDirOverride: filepath.Join(tmp, "cache_excl"),
+			Now:              &now,
+			Env:              exclEnv,
+			UpdateChecker: func(context.Context, *config.Config, DoctorOptions) (checks.CheckResult, bool) {
+				called = true
+				return checks.CheckResult{Name: "update_available", Status: checks.StatusWarn}, true
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunDoctor(excluded): %v", err)
+		}
+		if called {
+			t.Fatal("expected UpdateChecker NOT to be called when Mode == excluded")
+		}
+		for _, c := range rep.Checks {
+			if c.Name == "update_available" {
+				t.Fatalf("expected update_available omitted when Mode == excluded, got %+v", c)
+			}
 		}
 	})
 }

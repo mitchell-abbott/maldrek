@@ -44,6 +44,8 @@ const (
 	// Default [maldrek.hygiene] settings.
 	DefaultHygieneAutoCleanOnDelivery = true
 	DefaultHygieneReceiptTTLDays      = 14
+	DefaultHygieneUpdateCheck         = true
+	DefaultHygieneUpdateCheckTTLHours = 24
 
 	// Default [stewardkit.bar] audit mode settings.
 	DefaultAuditMode = "auto"
@@ -181,6 +183,8 @@ var (
 		"allow_overnight_loops",
 		"auto_clean_on_delivery",
 		"receipt_ttl_days",
+		"update_check",
+		"update_check_ttl_hours",
 	)
 	workflowKeys = toSet(
 		"state_machine",
@@ -253,11 +257,11 @@ var (
 		"ignore_globs",
 	)
 
-	// Exact 49-key allowlist for .maldrek.local.toml and Project Mode user fallbacks:
+	// Exact 51-key allowlist for .maldrek.local.toml and Project Mode user fallbacks:
 	//   - maldrek (3): orchestration_mode, require_specialist_skills, recommended_specialist_catalog
 	//   - git (1): push_policy
 	//   - docs (2): timezone, clock_format
-	//   - hygiene (7): min_free_disk_gb, disk_check_path, max_followups_before_checkin, allow_overnight_loops, allow_agent_allow_once, auto_clean_on_delivery, receipt_ttl_days
+	//   - hygiene (9): min_free_disk_gb, disk_check_path, max_followups_before_checkin, allow_overnight_loops, allow_agent_allow_once, auto_clean_on_delivery, receipt_ttl_days, update_check, update_check_ttl_hours
 	//   - workflow (11): all workflow.* keys
 	//   - specialists (13): all specialists.* keys except storage, repo_dir (tier_map stays personal/local-only)
 	//   - simplify (6): all simplify.* keys
@@ -279,6 +283,8 @@ var (
 		"allow_agent_allow_once",
 		"auto_clean_on_delivery",
 		"receipt_ttl_days",
+		"update_check",
+		"update_check_ttl_hours",
 	)
 	LocalAllowedWorkflowKeys = toSet(
 		"state_machine",
@@ -336,7 +342,7 @@ var (
 	localLockedSimplifyKeys    = setDiff(simplifyKeys, LocalAllowedSimplifyKeys)
 	localLockedBarKeys         = setDiff(barKeys, LocalAllowedBarKeys)
 
-	// User config (~/.config/maldrek/config.toml) allowed keys (59 leaf keys).
+	// User config (~/.config/maldrek/config.toml) allowed keys (61 leaf keys).
 	UserAllowedMaldrekKeys = toSet(
 		"schema_version",
 		"profile",
@@ -353,7 +359,7 @@ var (
 		"projectless",
 	)
 	UserAllowedGitKeys     = toSet("delivery_mode", "push_policy", "blocked_staged_globs")
-	UserAllowedHygieneKeys = toSet("min_free_disk_gb", "disk_check_path", "max_followups_before_checkin", "allow_overnight_loops", "allow_agent_allow_once", "auto_clean_on_delivery", "receipt_ttl_days")
+	UserAllowedHygieneKeys = toSet("min_free_disk_gb", "disk_check_path", "max_followups_before_checkin", "allow_overnight_loops", "allow_agent_allow_once", "auto_clean_on_delivery", "receipt_ttl_days", "update_check", "update_check_ttl_hours")
 	UserAllowedBarKeys     = toSet(
 		"security_audit",
 		"security_audit_mode",
@@ -861,6 +867,8 @@ type HygieneConfig struct {
 	AllowAgentAllowOnce       bool    `toml:"allow_agent_allow_once" json:"allow_agent_allow_once"`
 	AutoCleanOnDelivery       bool    `toml:"auto_clean_on_delivery" json:"auto_clean_on_delivery"`
 	ReceiptTTLDays            int     `toml:"receipt_ttl_days" json:"receipt_ttl_days"`
+	UpdateCheck               bool    `toml:"update_check" json:"update_check"`
+	UpdateCheckTTLHours       int     `toml:"update_check_ttl_hours" json:"update_check_ttl_hours"`
 }
 
 // DefaultHygieneConfig returns a HygieneConfig with standard defaults.
@@ -873,6 +881,8 @@ func DefaultHygieneConfig() HygieneConfig {
 		AllowAgentAllowOnce:       false,
 		AutoCleanOnDelivery:       DefaultHygieneAutoCleanOnDelivery,
 		ReceiptTTLDays:            DefaultHygieneReceiptTTLDays,
+		UpdateCheck:               DefaultHygieneUpdateCheck,
+		UpdateCheckTTLHours:       DefaultHygieneUpdateCheckTTLHours,
 	}
 }
 
@@ -887,6 +897,9 @@ func (h *HygieneConfig) Validate() error {
 	}
 	if h.ReceiptTTLDays < 0 {
 		return newConfigError("hygiene.receipt_ttl_days must be >= 0 (got %d)", h.ReceiptTTLDays)
+	}
+	if h.UpdateCheckTTLHours < 0 {
+		return newConfigError("hygiene.update_check_ttl_hours must be >= 0 (got %d)", h.UpdateCheckTTLHours)
 	}
 	return nil
 }
@@ -1811,6 +1824,8 @@ func (d *ConfigDict) RedactedCopy() ConfigDict {
 			AllowAgentAllowOnce:       d.Hygiene.AllowAgentAllowOnce,
 			AutoCleanOnDelivery:       d.Hygiene.AutoCleanOnDelivery,
 			ReceiptTTLDays:            d.Hygiene.ReceiptTTLDays,
+			UpdateCheck:               d.Hygiene.UpdateCheck,
+			UpdateCheckTTLHours:       d.Hygiene.UpdateCheckTTLHours,
 		},
 		Bar: BarConfig{
 			RealCasesOnly:         d.Bar.RealCasesOnly,
@@ -1956,6 +1971,8 @@ func (d ConfigDict) FlatItems() []KeyValue {
 		{"hygiene.allow_agent_allow_once", d.Hygiene.AllowAgentAllowOnce},
 		{"hygiene.auto_clean_on_delivery", d.Hygiene.AutoCleanOnDelivery},
 		{"hygiene.receipt_ttl_days", d.Hygiene.ReceiptTTLDays},
+		{"hygiene.update_check", d.Hygiene.UpdateCheck},
+		{"hygiene.update_check_ttl_hours", d.Hygiene.UpdateCheckTTLHours},
 		{"bar.real_cases_only", d.Bar.RealCasesOnly},
 		{"bar.no_test_figures_in_docs", d.Bar.NoTestFiguresInDocs},
 		{"bar.require_tests_doc_parity", d.Bar.RequireTestsDocParity},
@@ -2326,6 +2343,8 @@ func (u *UserConfig) FlatItems() []KeyValue {
 		"allow_agent_allow_once",
 		"auto_clean_on_delivery",
 		"receipt_ttl_days",
+		"update_check",
+		"update_check_ttl_hours",
 	} {
 		if v, ok := u.Hygiene[key]; ok {
 			items = append(items, KeyValue{Key: "hygiene." + key, Value: v})

@@ -1722,3 +1722,24 @@ func TestInitRepoRefusesExistingLegacyConfigWithoutForce(t *testing.T) {
 		t.Errorf("unexpected error message: %v", err)
 	}
 }
+
+func TestInitRepoWritesUpdateCheckDefaults(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo := t.TempDir()
+
+	if _, err := installer.InitRepo(ctx, repo, installer.InitOptions{Harnesses: []string{"claude"}}); err != nil {
+		t.Fatalf("InitRepo: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(repo, config.ConfigFilename))
+	if err != nil {
+		t.Fatalf("read %s: %v", config.ConfigFilename, err)
+	}
+	content := string(raw)
+	if !strings.Contains(content, "update_check = true") {
+		t.Errorf("expected generated %s to contain update_check = true, got:\n%s", config.ConfigFilename, content)
+	}
+	if !strings.Contains(content, "update_check_ttl_hours = 24") {
+		t.Errorf("expected generated %s to contain update_check_ttl_hours = 24, got:\n%s", config.ConfigFilename, content)
+	}
+}

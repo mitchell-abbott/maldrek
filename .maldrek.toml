@@ -25,6 +25,8 @@ max_followups_before_checkin = 2
 allow_overnight_loops = false
 auto_clean_on_delivery = true
 receipt_ttl_days = 14
+update_check = true
+update_check_ttl_hours = 24
 
 [maldrek.bar]
 real_cases_only = false

@@ -38,6 +38,8 @@ var (
 	hygieneBackfillSpecs = []backfillKeySpec{
 		{key: "auto_clean_on_delivery", tomlVal: tomlBool(DefaultHygieneAutoCleanOnDelivery), expected: DefaultHygieneAutoCleanOnDelivery},
 		{key: "receipt_ttl_days", tomlVal: fmt.Sprintf("%d", DefaultHygieneReceiptTTLDays), expected: int64(DefaultHygieneReceiptTTLDays)},
+		{key: "update_check", tomlVal: tomlBool(DefaultHygieneUpdateCheck), expected: DefaultHygieneUpdateCheck},
+		{key: "update_check_ttl_hours", tomlVal: fmt.Sprintf("%d", DefaultHygieneUpdateCheckTTLHours), expected: int64(DefaultHygieneUpdateCheckTTLHours)},
 	}
 )
 

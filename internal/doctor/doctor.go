@@ -64,6 +64,10 @@ type WorkflowCheckFunc func(ctx context.Context, repoRoot string, cfg *config.Co
 // and cache disk usage (injected from internal/cli to avoid importing internal/hygiene).
 type StateDiskUsageCheckFunc func(ctx context.Context, repoRoot string, cfg *config.Config, opts DoctorOptions) checks.CheckResult
 
+// UpdateCheckFunc optionally checks whether a newer stable Maldrek release is
+// available (injected from internal/cli to avoid importing internal/hygiene).
+type UpdateCheckFunc func(ctx context.Context, cfg *config.Config, opts DoctorOptions) (checks.CheckResult, bool)
+
 // DoctorOptions configures RunDoctor execution.
 type DoctorOptions struct {
 	HomeDir                 string
@@ -72,6 +76,7 @@ type DoctorOptions struct {
 	DiskUsageFn             DiskUsageFunc
 	WorkflowChecker         WorkflowCheckFunc
 	StateDiskUsageChecker   StateDiskUsageCheckFunc
+	UpdateChecker           UpdateCheckFunc
 	AllowMissingSpecialists bool
 	CacheDirOverride        string
 	Now                     *time.Time
@@ -2603,13 +2608,15 @@ func formatOxfordList(items []string) string {
 }
 
 func summarizeMissingBackfillDefaults(changes []string) string {
-	var hasBar, hasGitPushPolicy, hasWorkflow, hasSpecialists, hasSimplify, hasLegacyCatalog bool
+	var hasBar, hasGitPushPolicy, hasHygiene, hasWorkflow, hasSpecialists, hasSimplify, hasLegacyCatalog bool
 	for _, c := range changes {
 		switch {
 		case strings.Contains(c, "[maldrek.bar]") || strings.Contains(c, "[stewardkit.bar]") || strings.Contains(c, "bar."):
 			hasBar = true
 		case strings.Contains(c, "[maldrek.git]") || strings.Contains(c, "[stewardkit.git]") || strings.Contains(c, "git.push_policy"):
 			hasGitPushPolicy = true
+		case strings.Contains(c, "[maldrek.hygiene]") || strings.Contains(c, "[stewardkit.hygiene]") || strings.Contains(c, "hygiene."):
+			hasHygiene = true
 		case strings.Contains(c, "[maldrek.workflow]") || strings.Contains(c, "[stewardkit.workflow]") || strings.Contains(c, "workflow."):
 			hasWorkflow = true
 		case strings.Contains(c, "[maldrek.specialists]") || strings.Contains(c, "[stewardkit.specialists]") || strings.Contains(c, "specialists."):
@@ -2626,6 +2633,9 @@ func summarizeMissingBackfillDefaults(changes []string) string {
 	}
 	if hasGitPushPolicy {
 		sections = append(sections, "[maldrek.git].push_policy")
+	}
+	if hasHygiene {
+		sections = append(sections, "[maldrek.hygiene]")
 	}
 	if hasWorkflow {
 		sections = append(sections, "[maldrek.workflow]")
@@ -3128,6 +3138,11 @@ func RunDoctor(ctx context.Context, repoRoot string, opts DoctorOptions) (*Docto
 		checkStateDiskUsageWithContext(ctx, root, effectiveCfg, opts),
 		CheckGitWorktrees(root, effectiveCfg),
 	)
+	if effectiveCfg.Mode != config.ModeExcluded && opts.UpdateChecker != nil {
+		if chk, ok := opts.UpdateChecker(ctx, effectiveCfg, opts); ok {
+			results = append(results, chk)
+		}
+	}
 
 	return &DoctorReport{
 		OK:                !checks.HasFailures(results),

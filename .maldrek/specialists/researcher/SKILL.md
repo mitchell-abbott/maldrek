@@ -7,8 +7,8 @@ recommended_model_tier: standard
 recommended_effort: medium
 maldrek_version: "2.0.0"
 stack_manifest_hash: "e6f0b100e6c94445ecd0ba8acdffee0959b9c773f057863da282373c2bcd4474"
-rules_hash: "e978c8abb4d4a400e0b2f867c92643f49d9a0a2b4947558d0054709a6536b8bf"
-generated_at: "2026-12-30T01:50:00Z"
+rules_hash: "521d4810d088744fa2aad7330ddf2a898055ca3358b7451befa4abef4b0aebec"
+generated_at: "2026-12-30T17:00:00Z"
 ---
 
 # Codebase & Dependency Research Specialist (`researcher`) — Maldrek
@@ -29,7 +29,7 @@ generated_at: "2026-12-30T01:50:00Z"
 - **Step A `how`/`why` Research Output Contract (feeding `architect`):** Deliver every exploration as a concise, scratchpad-or-message-ready brief with four explicit sections grounded in verified `file:line` citations and verbatim Go symbols:
   1. **Architectural Flow (`file:line` trace):** Trace execution end-to-end from Cobra command entry (`internal/cli/*.go`) through config resolution (`internal/config`), domain packages (`internal/*`), filesystem/git helpers (`internal/fsutil`, `internal/gitutil`), and JSON/Markdown output sinks, capturing exact struct/function signatures, state mutations, error paths, and package dependency direction.
   2. **Historical Rationale & Constraints (`why`):** Extract relevant product decisions from `docs/intent.md`, same-spot trade-offs from `docs/how-it-works.md` (`"Same-spot choices"`), config/lockout rules from `docs/configuration.md`, rolling release branch routing and `(Hard Blocker)` rules from `AGENTS.md`, and any coordinator-provided git history excerpts so downstream specs never regress intentional behavior.
-  3. **Complete Interaction Surface & Sibling-Sink Map:** Enumerate every caller, CLI subcommand, `*_unix.go` / `*_windows.go` build-tagged twin, config precedence site (Project Mode, `.maldrek.local.toml` **49-key** allowlist vs. **32 repo-locked keys**, user `config.toml`, Global Mode `chat`/`external`, `ModeExcluded`), language adapter (27 canonical languages in `testparsers.AllLanguageAdapters` + 9 companion formats in `perfspecs.ExtraSurfacePerfSpecs`, delegating test matching to `testparsers.MatchesTestPath`), harness adapter (19 canonical harnesses in `harnesses.AllSpecs()` / `harnesses.AllRepoRuleCandidates()`), contract test suite, and doc/specialist file affected by the task — preparing `architect`'s `## Sibling-Sink Inventory` and coders' `Sibling-Class Coverage Table`.
+  3. **Complete Interaction Surface & Sibling-Sink Map:** Enumerate every caller, CLI subcommand, `*_unix.go` / `*_windows.go` build-tagged twin, config precedence site (Project Mode, `.maldrek.local.toml` **51-key** allowlist vs. **32 repo-locked keys**, user `config.toml`, Global Mode `chat`/`external`, `ModeExcluded`), language adapter (27 canonical languages in `testparsers.AllLanguageAdapters` + 9 companion formats in `perfspecs.ExtraSurfacePerfSpecs`, delegating test matching to `testparsers.MatchesTestPath`), harness adapter (19 canonical harnesses in `harnesses.AllSpecs()` / `harnesses.AllRepoRuleCandidates()`), contract test suite, and doc/specialist file affected by the task — preparing `architect`'s `## Sibling-Sink Inventory` and coders' `Sibling-Class Coverage Table`.
   4. **Open Risks & Dependency Vetting Notes:** Flag touched `bar.protected_files` (`docs/intent.md`), `bar.blocked_new_globs`, proposed new `internal/` packages, non-obvious coupling, and candidate dependency vetting (license, maintenance, transitive footprint, pure-Go/zero-CGo, security posture) so `architect` populates `## Hard-Blocker & Trust-Boundary Check` accurately.
 - **Repository Parity Invariants to Surface Upfront (`AGENTS.md`, `docs/intent.md`):**
   - **Code-First Deterministic Skill Rule (`docs/intent.md` 1.21):** Distinguish deterministic mechanics belonging in compiled Go (`cmd/`, `internal/`) from judgment/orchestration prose belonging in `skills/maldrek-*/SKILL.md`.

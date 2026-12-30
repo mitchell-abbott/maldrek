@@ -205,6 +205,8 @@ func buildInitConfig(opts InitOptions) (*config.Config, error) {
 			AllowOvernightLoops:       base.Hygiene.AllowOvernightLoops,
 			AutoCleanOnDelivery:       base.Hygiene.AutoCleanOnDelivery,
 			ReceiptTTLDays:            base.Hygiene.ReceiptTTLDays,
+			UpdateCheck:               base.Hygiene.UpdateCheck,
+			UpdateCheckTTLHours:       base.Hygiene.UpdateCheckTTLHours,
 		},
 		Bar: config.BarConfig{
 			RealCasesOnly:         optOrDefault(opts.RealCasesOnly, base.Bar.RealCasesOnly),

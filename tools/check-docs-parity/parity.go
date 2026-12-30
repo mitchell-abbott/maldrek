@@ -377,7 +377,7 @@ func runCLICommandsCheck(reader *repoReader) CheckSummary {
 }
 
 // ============================================================================
-// Check 2 — Config Schema Keys & 49-Key Personal/Workflow/Model Allowlist
+// Check 2 — Config Schema Keys & 51-Key Personal/Workflow/Model Allowlist
 // ============================================================================
 
 func collectStructSchemaKeys(t reflect.Type, prefix string) []string {
@@ -626,7 +626,7 @@ func runConfigSchemaCheck(reader *repoReader) CheckSummary {
 			}
 		}
 
-		// Scope the 49-key local-override check to the Allowlisted Local Keys (or
+		// Scope the 51-key local-override check to the Allowlisted Local Keys (or
 		// enclosing Local Repo Overrides) section when present, excluding individual
 		// `[maldrek.*]` table reference headings.
 		localScope := cfgDoc
