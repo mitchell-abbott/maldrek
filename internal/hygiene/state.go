@@ -40,6 +40,64 @@ func (bp *branchProtection) norm(branch string) string {
 	return b
 }
 
+func (bp *branchProtection) addProtected(name string) {
+	n := bp.norm(name)
+	if n == "" || strings.EqualFold(n, "HEAD") {
+		return
+	}
+	bp.protected[n] = true
+}
+
+// stripRefPrefixStatic strips standard git ref prefixes (refs/heads/,
+// refs/remotes/<remote>/, or origin/) with case-awareness on darwin/windows,
+// matching sweepreceipt.normalizeWorkflowDefaultBranch for offline fallback.
+func (bp *branchProtection) stripRefPrefixStatic(ref string) string {
+	trimmed := strings.TrimSpace(ref)
+	if trimmed == "" {
+		return ""
+	}
+	cut := func(s, prefix string) (string, bool) {
+		if len(s) < len(prefix) {
+			return s, false
+		}
+		if (bp.caseInsensitive && strings.EqualFold(s[:len(prefix)], prefix)) || s[:len(prefix)] == prefix {
+			return s[len(prefix):], true
+		}
+		return s, false
+	}
+	if b, ok := cut(trimmed, "refs/heads/"); ok && b != "" {
+		return b
+	}
+	if rem, ok := cut(trimmed, "refs/remotes/"); ok {
+		if _, b, hasSlash := strings.Cut(rem, "/"); hasSlash && b != "" {
+			return b
+		}
+	}
+	if b, ok := cut(trimmed, "origin/"); ok && b != "" {
+		return b
+	}
+	return trimmed
+}
+
+func (bp *branchProtection) protectRef(ctx context.Context, gitRoot, ref string) {
+	trimmed := strings.TrimSpace(ref)
+	if trimmed == "" {
+		return
+	}
+	bp.addProtected(trimmed)
+	if stripped := bp.stripRefPrefixStatic(trimmed); stripped != "" {
+		bp.addProtected(stripped)
+	}
+	if gitRoot != "" {
+		if normalized, err := gitutil.NormalizeBaseBranchName(ctx, gitRoot, trimmed); err == nil {
+			bp.addProtected(normalized)
+			if stripped := bp.stripRefPrefixStatic(normalized); stripped != "" {
+				bp.addProtected(stripped)
+			}
+		}
+	}
+}
+
 func (bp *branchProtection) isPrunable(branch string) bool {
 	if !bp.inGitRepo || !bp.branchProtectionOK {
 		return false
@@ -163,7 +221,7 @@ func buildBranchProtection(
 		}
 	}
 	if defaultBranch != "" {
-		bp.protected[bp.norm(defaultBranch)] = true
+		bp.protectRef(ctx, gitRoot, defaultBranch)
 	}
 
 	// Protect every linked worktree's checked-out branch.
@@ -203,6 +261,9 @@ func buildBranchProtection(
 			} else {
 				bp.hasMergedBase = true
 				bp.resolvedBase = baseCandidate
+				if baseCandidate != defaultBranch {
+					bp.protectRef(ctx, gitRoot, baseCandidate)
+				}
 				mergedRes, mErr := gitutil.RunGit(ctx, gitRoot, "branch", "--format=%(refname:short)", "--merged", baseCandidate)
 				if mErr == nil && mergedRes.ExitCode == 0 {
 					for _, line := range strings.Split(mergedRes.Stdout, "\n") {

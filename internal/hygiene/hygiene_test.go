@@ -182,6 +182,222 @@ func TestCleanStateBranchAndWorktreeProtection(t *testing.T) {
 	if len(res.State.Skipped) == 0 || len(res.Warnings) == 0 {
 		t.Errorf("expected corrupt JSON warning/skip, got skipped=%v warnings=%v", res.State.Skipped, res.Warnings)
 	}
+
+	t.Run("rolling_release_explicit_base_protected", func(t *testing.T) {
+		r, _, sd, _, _, baseOpts := newTestRepo(t)
+		ts := baseOpts.Now()
+
+		testutil.RunGit(t, r, "checkout", "-b", "release/next")
+		testutil.CommitFile(t, r, "release.txt", "release\n", "release base commit")
+		testutil.RunGit(t, r, "checkout", "-b", "feat/merged-into-release")
+		testutil.CommitFile(t, r, "mr.txt", "merged\n", "merged into release")
+		testutil.RunGit(t, r, "checkout", "release/next")
+		testutil.RunGit(t, r, "merge", "--no-ff", "feat/merged-into-release", "-m", "merge into release/next")
+		testutil.RunGit(t, r, "checkout", "-b", "feat/current")
+		testutil.CommitFile(t, r, "wip.txt", "wip\n", "wip on current")
+
+		sdSpecs := filepath.Join(sd, "specs")
+		sdWf := filepath.Join(sd, "workflow")
+		sdComp := filepath.Join(sd, "compaction")
+		tsStr := ts.Format(time.RFC3339)
+
+		releaseFiles := []string{
+			filepath.Join(sdSpecs, "release-next.json"),
+			filepath.Join(sdSpecs, "release-next.md"),
+			filepath.Join(sdWf, "release-next.json"),
+			filepath.Join(sdComp, "coordinator-release-next.json"),
+			filepath.Join(sdComp, "coordinator-release-next.md"),
+		}
+		mustWriteFile(t, releaseFiles[0], []byte(`{"branch":"release/next"}`), ts)
+		mustWriteFile(t, releaseFiles[1], []byte("# release spec\n"), ts)
+		mustWriteFile(t, releaseFiles[2], []byte(`{"branch":"release/next"}`), ts)
+		mustWriteFile(t, releaseFiles[3], []byte(fmt.Sprintf(`{"branch":"release/next","updated_at":"%s"}`, tsStr)), ts)
+		mustWriteFile(t, releaseFiles[4], []byte("md"), ts)
+
+		mergedFiles := []string{
+			filepath.Join(sdSpecs, "merged.json"),
+			filepath.Join(sdSpecs, "merged.md"),
+			filepath.Join(sdWf, "merged.json"),
+			filepath.Join(sdComp, "coordinator-merged.json"),
+			filepath.Join(sdComp, "coordinator-merged.md"),
+		}
+		mustWriteFile(t, mergedFiles[0], []byte(`{"branch":"feat/merged-into-release"}`), ts)
+		mustWriteFile(t, mergedFiles[1], []byte("# merged spec\n"), ts)
+		mustWriteFile(t, mergedFiles[2], []byte(`{"branch":"feat/merged-into-release"}`), ts)
+		mustWriteFile(t, mergedFiles[3], []byte(fmt.Sprintf(`{"branch":"feat/merged-into-release","updated_at":"%s"}`, tsStr)), ts)
+		mustWriteFile(t, mergedFiles[4], []byte("md"), ts)
+
+		mustWriteFile(t, filepath.Join(sdSpecs, "current.json"), []byte(`{"branch":"feat/current"}`), ts)
+		mustWriteFile(t, filepath.Join(sdSpecs, "main.json"), []byte(`{"branch":"main"}`), ts)
+
+		baseOpts.State = true
+		baseOpts.BaseRef = "release/next"
+		usage, err := InspectStateDiskUsage(context.Background(), r, baseOpts)
+		if err != nil {
+			t.Fatalf("InspectStateDiskUsage: %v", err)
+		}
+		if usage.PrunableCount != 5 {
+			t.Fatalf("InspectStateDiskUsage PrunableCount = %d, want 5 (warnings=%v)", usage.PrunableCount, usage.Warnings)
+		}
+
+		cleanRes, err := Clean(context.Background(), r, baseOpts)
+		if err != nil {
+			t.Fatalf("Clean: %v", err)
+		}
+		if !cleanRes.OK || cleanRes.State.Pruned != 5 {
+			t.Fatalf("unexpected Clean result: OK=%v Pruned=%d removed=%v warnings=%v", cleanRes.OK, cleanRes.State.Pruned, cleanRes.State.Removed, cleanRes.Warnings)
+		}
+		for _, f := range releaseFiles {
+			assertExists(t, f, true)
+		}
+		assertExists(t, filepath.Join(sdSpecs, "main.json"), true)
+		assertExists(t, filepath.Join(sdSpecs, "current.json"), true)
+		for _, f := range mergedFiles {
+			assertExists(t, f, false)
+		}
+	})
+
+	t.Run("stacked_explicit_base_protected", func(t *testing.T) {
+		r, _, sd, _, _, baseOpts := newTestRepo(t)
+		ts := baseOpts.Now()
+
+		testutil.RunGit(t, r, "checkout", "-b", "feat/part-1")
+		testutil.CommitFile(t, r, "p1.txt", "part1\n", "part 1 commit")
+		testutil.RunGit(t, r, "checkout", "-b", "feat/merged-into-part1")
+		testutil.CommitFile(t, r, "mp1.txt", "merged\n", "merged into part 1")
+		testutil.RunGit(t, r, "checkout", "feat/part-1")
+		testutil.RunGit(t, r, "merge", "--no-ff", "feat/merged-into-part1", "-m", "merge into feat/part-1")
+		testutil.RunGit(t, r, "checkout", "-b", "feat/part-2")
+		testutil.CommitFile(t, r, "p2.txt", "part2\n", "part 2 commit")
+
+		sdSpecs := filepath.Join(sd, "specs")
+		sdWf := filepath.Join(sd, "workflow")
+		sdComp := filepath.Join(sd, "compaction")
+		tsStr := ts.Format(time.RFC3339)
+
+		part1Files := []string{
+			filepath.Join(sdSpecs, "part1.json"),
+			filepath.Join(sdWf, "part1.json"),
+			filepath.Join(sdComp, "coordinator-part1.json"),
+		}
+		mustWriteFile(t, part1Files[0], []byte(`{"branch":"feat/part-1"}`), ts)
+		mustWriteFile(t, part1Files[1], []byte(`{"branch":"feat/part-1"}`), ts)
+		mustWriteFile(t, part1Files[2], []byte(fmt.Sprintf(`{"branch":"feat/part-1","updated_at":"%s"}`, tsStr)), ts)
+
+		mergedFiles := []string{
+			filepath.Join(sdSpecs, "merged.json"),
+			filepath.Join(sdWf, "merged.json"),
+			filepath.Join(sdComp, "coordinator-merged.json"),
+		}
+		mustWriteFile(t, mergedFiles[0], []byte(`{"branch":"feat/merged-into-part1"}`), ts)
+		mustWriteFile(t, mergedFiles[1], []byte(`{"branch":"feat/merged-into-part1"}`), ts)
+		mustWriteFile(t, mergedFiles[2], []byte(fmt.Sprintf(`{"branch":"feat/merged-into-part1","updated_at":"%s"}`, tsStr)), ts)
+
+		baseOpts.State = true
+		baseOpts.BaseRef = "feat/part-1"
+		cleanRes, err := Clean(context.Background(), r, baseOpts)
+		if err != nil {
+			t.Fatalf("Clean: %v", err)
+		}
+		if !cleanRes.OK {
+			t.Fatalf("expected OK, got warnings=%v", cleanRes.Warnings)
+		}
+		for _, f := range part1Files {
+			assertExists(t, f, true)
+		}
+		for _, f := range mergedFiles {
+			assertExists(t, f, false)
+		}
+	})
+
+	t.Run("qualified_and_remote_tracking_base_and_default_branch_protected", func(t *testing.T) {
+		r, _, sd, _, baseCfg, baseOpts := newTestRepo(t)
+		ts := baseOpts.Now()
+		tsStr := ts.Format(time.RFC3339)
+
+		testutil.RunGit(t, r, "checkout", "-b", "release/next")
+		testutil.CommitFile(t, r, "release.txt", "release\n", "release commit")
+		testutil.RunGit(t, r, "update-ref", "refs/remotes/origin/release/next", "refs/heads/release/next")
+		testutil.RunGit(t, r, "update-ref", "refs/remotes/upstream/release/next", "refs/heads/release/next")
+		testutil.RunGit(t, r, "checkout", "-b", "feat/current")
+		testutil.CommitFile(t, r, "wip.txt", "wip\n", "wip commit")
+
+		sdSpecs := filepath.Join(sd, "specs")
+		sdWf := filepath.Join(sd, "workflow")
+		sdComp := filepath.Join(sd, "compaction")
+
+		for _, baseRef := range []string{
+			"refs/heads/release/next",
+			"origin/release/next",
+			"refs/remotes/origin/release/next",
+			"refs/remotes/upstream/release/next",
+			"upstream/release/next",
+		} {
+			relFiles := []string{
+				filepath.Join(sdSpecs, "release-next.json"),
+				filepath.Join(sdWf, "release-next.json"),
+				filepath.Join(sdComp, "coordinator-release-next.json"),
+			}
+			mustWriteFile(t, relFiles[0], []byte(`{"branch":"release/next"}`), ts)
+			mustWriteFile(t, relFiles[1], []byte(`{"branch":"release/next"}`), ts)
+			mustWriteFile(t, relFiles[2], []byte(fmt.Sprintf(`{"branch":"release/next","updated_at":"%s"}`, tsStr)), ts)
+
+			curOpts := baseOpts
+			curOpts.State = true
+			curOpts.BaseRef = baseRef
+			cleanRes, err := Clean(context.Background(), r, curOpts)
+			if err != nil {
+				t.Fatalf("Clean(base=%s): %v", baseRef, err)
+			}
+			if !cleanRes.OK {
+				t.Fatalf("Clean(base=%s) not OK: warnings=%v", baseRef, cleanRes.Warnings)
+			}
+			for _, f := range relFiles {
+				assertExists(t, f, true)
+			}
+		}
+
+		for _, tc := range []struct {
+			defaultBranch string
+			platform      string
+		}{
+			{defaultBranch: "refs/heads/main", platform: "linux"},
+			{defaultBranch: "origin/main", platform: "linux"},
+			{defaultBranch: "REFS/HEADS/main", platform: "darwin"},
+			{defaultBranch: "ORIGIN/main", platform: "darwin"},
+		} {
+			mainFiles := []string{
+				filepath.Join(sdSpecs, "main.json"),
+				filepath.Join(sdWf, "main.json"),
+				filepath.Join(sdComp, "coordinator-main.json"),
+			}
+			mustWriteFile(t, mainFiles[0], []byte(`{"branch":"main"}`), ts)
+			mustWriteFile(t, mainFiles[1], []byte(`{"branch":"main"}`), ts)
+			mustWriteFile(t, mainFiles[2], []byte(fmt.Sprintf(`{"branch":"main","updated_at":"%s"}`, tsStr)), ts)
+			deletedSpec := filepath.Join(sdSpecs, "deleted.json")
+			mustWriteFile(t, deletedSpec, []byte(`{"branch":"feat/deleted"}`), ts)
+
+			cfgCopy := *baseCfg
+			cfgCopy.Git.DefaultBranch = tc.defaultBranch
+			curOpts := baseOpts
+			curOpts.Config = &cfgCopy
+			curOpts.State = true
+			curOpts.BaseRef = "release/next"
+			curOpts.Platform = tc.platform
+
+			cleanRes, err := Clean(context.Background(), r, curOpts)
+			if err != nil {
+				t.Fatalf("Clean(default=%s, platform=%s): %v", tc.defaultBranch, tc.platform, err)
+			}
+			if !cleanRes.OK {
+				t.Fatalf("Clean(default=%s, platform=%s) not OK: warnings=%v", tc.defaultBranch, tc.platform, cleanRes.Warnings)
+			}
+			for _, f := range mainFiles {
+				assertExists(t, f, true)
+			}
+			assertExists(t, deletedSpec, false)
+		}
+	})
 }
 
 func TestCleanCompactionTTLAndCaps(t *testing.T) {

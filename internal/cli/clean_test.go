@@ -324,7 +324,7 @@ func TestWorkflowAdvanceS10_DeliveryCleanupFlagsAndConfig(t *testing.T) {
 		stale := seedStaleSweepReceipt(t, stateDir, "f", 30*24*time.Hour)
 		seedDeliverableS10(t, repo, home, stateDir)
 
-		// Seed a stale tailored cache entry that must NOT be deleted while frozen.
+		// Acquire an active sweep freeze and seed an aged managed temp orphan that must NOT be deleted while frozen.
 		cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home})
 		if err != nil {
 			t.Fatalf("config.Load: %v", err)
@@ -337,11 +337,7 @@ func TestWorkflowAdvanceS10_DeliveryCleanupFlagsAndConfig(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("AcquireFreeze: %v", err)
 		}
-		managedTmpDir := filepath.Join(stateDir, "tmp")
-		if err := os.MkdirAll(managedTmpDir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		managedTmpFile := filepath.Join(managedTmpDir, "orphan.tmp")
+		managedTmpFile := filepath.Join(stateDir, ".maldrek-tmp-orphan")
 		if err := os.WriteFile(managedTmpFile, []byte("keep-while-frozen"), 0o600); err != nil {
 			t.Fatal(err)
 		}
