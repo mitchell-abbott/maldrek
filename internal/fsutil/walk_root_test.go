@@ -199,3 +199,44 @@ func TestWalkRepoBoundedExactMaxDirDepthBoundary(t *testing.T) {
 		t.Errorf("VisitedDirs = %d, want 2 (root and d1 only)", state.VisitedDirs)
 	}
 }
+
+func TestWalkRepoBoundedSkipsSymlinkDirsAndFiles(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	root := filepath.Join(base, "repo")
+	outside := filepath.Join(base, "outside")
+	for _, d := range []string{root, outside} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "real.go"), []byte("package real"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "secret.go"), []byte("package secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "symdir")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	_ = os.Symlink(filepath.Join(outside, "secret.go"), filepath.Join(root, "symfile.go"))
+
+	state := NewRootWalkState(RootWalkBudget{
+		MaxFiles:      10,
+		MaxDirs:       10,
+		MaxEntries:    50,
+		MaxDirDepth:   4,
+		MaxFileBytes:  1024,
+		MaxTotalBytes: 4096,
+	}, false)
+	var seen []string
+	WalkRepoBounded(root, BoundedWalkOptions{
+		State: state,
+		VisitFile: func(_, _, relPath string, _ os.FileInfo) {
+			seen = append(seen, relPath)
+		},
+	})
+	if !slices.Equal(seen, []string{"real.go"}) {
+		t.Fatalf("seen = %v, want [real.go] (symlink dir/file must be skipped)", seen)
+	}
+}

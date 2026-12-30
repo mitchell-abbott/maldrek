@@ -451,8 +451,11 @@ func copyDirBounded(srcDir, dstDir string, maxBytes int64, maxFiles int) (skippe
 		if walkErr != nil {
 			return walkErr
 		}
-		if d.Type()&os.ModeSymlink != 0 {
+		if fsutil.IsDirEntrySymlinkOrJunction(d) {
 			skippedSymlinks++
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		rel, relErr := filepath.Rel(srcDir, path)

@@ -102,7 +102,10 @@ type DetectError struct {
 }
 
 func (e *DetectError) Error() string {
-	return e.Msg
+	if e == nil {
+		return ""
+	}
+	return prescreens.RedactSecretsInText(e.Msg)
 }
 
 func (e *DetectError) Unwrap() error {
@@ -572,7 +575,7 @@ func DiscoverTestsUniversal(root string, limits WalkLimits) WalkResult {
 			}
 
 			name := entry.Name()
-			if entry.Type()&os.ModeSymlink != 0 {
+			if fsutil.IsDirEntrySymlinkOrJunction(entry) {
 				continue
 			}
 			entryPath := filepath.Join(cur.absDir, name)

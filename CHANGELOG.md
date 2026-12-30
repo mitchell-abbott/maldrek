@@ -28,6 +28,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **BREAKING CHANGE (`v3.0.0`): Removed `[maldrek.bar].ratchet_no_growth_globs`** — Remove any `ratchet_no_growth_globs` entry from `.maldrek.toml` or `.maldrek.local.toml` before upgrading (unknown TOML keys fail closed).
 - **Reduced guardrail friction** — Removed blocking stop latches and overly restrictive workflow heuristics in favor of real-scenario developer-workflow checks.
 
+### Security
+
+- **Pre-release `v3.0.0` security hardening** — Tightened concrete `Loaded skill:` path resolution in subagent guards, extended Maldrek CLI target config anti-tamper checks to write and conditional flags, fell back blank `--repo` arguments to `.` in `hooks guard` and `hooks check-compaction`, rejected in-root and dangling leaf symlinks in `fsutil.WriteFileAtomicInRoot`, created missing user-config parent directories with `0o700` permissions, protected `bar.protected_files` from `clean --temp-path`, added cross-platform `fsutil.IsDirEntrySymlinkOrJunction` directory-walk skipping, excluded both rename and copy endpoints for blocked globs in `sweep-prep --pre-commit`, added `ValidateAntiForgeryToken` detection to `removed_safety_guard`, preserved malformed rows during `findings` table mutations, gated `doctor` update-checker execution away from config errors and excluded mode, and hardened secret redaction across error paths and architect-spec sanitization.
+
 ## [2.0.0] - 2026-12-24
 
 ### Added

@@ -5285,3 +5285,132 @@ func TestFindingsHygieneRealCasesOnly(t *testing.T) {
 		t.Fatalf("CompleteBranch --force failed: %v", err)
 	}
 }
+
+func TestFindingsMutationsPreserveMalformedTableRows(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tmp, home := newTempHome(t)
+	repo := newFindingsTestRepo(t, ctx, tmp, "malformed_preserve", installer.InitOptions{
+		Timezone:     strPtr("UTC"),
+		ClockFormat:  strPtr("24h"),
+		ScaffoldDocs: false,
+	})
+	initGitRepo(t, repo, "feat/malformed")
+	fixedNow := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+
+	const (
+		malOverviewTop   = "| broken overview unclosed row"
+		malActiveBefore  = "| malformed before all rows"
+		malActiveMiddle  = "| only | two | cols |"
+		malActiveAfter   = "| malformed after all rows"
+		malCompletedLine = "| broken completed unclosed row"
+	)
+
+	ledger := "# Findings & Sweep Log\n\n" +
+		"## Current Branch Overview\n\n" +
+		"| Branch | Started (UTC) | Status | Next Gate |\n" +
+		"| --- | --- | --- | --- |\n" +
+		malOverviewTop + "\n" +
+		"| `feat/malformed` | Dec 30, 2026, 09:00 UTC | Active | Review |\n\n" +
+		"## Active Branch Steps & Kept Findings\n\n" +
+		"| ID | Triage | Bar | Status | Summary |\n" +
+		"| --- | --- | --- | --- | --- |\n" +
+		malActiveBefore + "\n" +
+		"| `F-1` | Keep | Bug | Open | First finding |\n" +
+		malActiveMiddle + "\n" +
+		"| `F-2` | Keep | Bug | Open | Second finding |\n" +
+		malActiveAfter + "\n\n" +
+		"## Completed Branches\n\n" +
+		"| Branch | Started | Completed | Merge Commit | Summary |\n" +
+		"| --- | --- | --- | --- | --- |\n" +
+		malCompletedLine + "\n" +
+		"| `feat/old-1` | \u2014 | Dec 1, 2026, 00:00 UTC | `1111111` | Old branch one |\n" +
+		"| `feat/old-2` | \u2014 | Dec 2, 2026, 00:00 UTC | `2222222` | Old branch two |\n"
+
+	findingsPath := filepath.Join(repo, "docs", "findings.md")
+	if err := os.MkdirAll(filepath.Dir(findingsPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(findingsPath, []byte(ledger), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	assertPreserved := func(step string, linesToCheck []string) {
+		t.Helper()
+		raw, err := os.ReadFile(findingsPath)
+		if err != nil {
+			t.Fatalf("%s: read findings.md: %v", step, err)
+		}
+		text := string(raw)
+		for _, want := range linesToCheck {
+			if !strings.Contains(text, want) {
+				t.Fatalf("%s: malformed line %q was lost:\n%s", step, want, text)
+			}
+		}
+	}
+
+	allMalformed := []string{malOverviewTop, malActiveBefore, malActiveMiddle, malActiveAfter, malCompletedLine}
+
+	// 1. RecordFinding (updates both overview and active tables).
+	if _, err := RecordFinding(ctx, repo, RecordOptions{
+		FindingID:    "F-3",
+		Triage:       "Keep",
+		Bar:          "Bug",
+		Status:       "Open",
+		Summary:      "Third finding",
+		Branch:       strPtr("feat/malformed"),
+		BranchStatus: "Fixing",
+		HomeDir:      home,
+		Now:          &fixedNow,
+	}); err != nil {
+		t.Fatalf("RecordFinding: %v", err)
+	}
+	assertPreserved("RecordFinding", allMalformed)
+
+	// 2. DropFinding (updates existing row in place and appends a new dropped row).
+	if _, err := DropFinding(ctx, repo, DropOptions{
+		FindingID: "F-1",
+		Reason:    "out of scope",
+		Branch:    strPtr("feat/malformed"),
+		HomeDir:   home,
+		Now:       &fixedNow,
+	}); err != nil {
+		t.Fatalf("DropFinding(in-place): %v", err)
+	}
+	assertPreserved("DropFinding(in-place)", allMalformed)
+
+	if _, err := DropFinding(ctx, repo, DropOptions{
+		FindingID: "F-NEW-DROP",
+		Reason:    "hypothetical",
+		Summary:   "Appended drop",
+		Branch:    strPtr("feat/malformed"),
+		HomeDir:   home,
+		Now:       &fixedNow,
+	}); err != nil {
+		t.Fatalf("DropFinding(append): %v", err)
+	}
+	assertPreserved("DropFinding(append)", allMalformed)
+
+	// 3. CompleteBranch with ClearActive=true (rebuilds active table with remapped raw lines and updates completed table).
+	if _, err := CompleteBranch(ctx, repo, CompleteOptions{
+		Branch:      strPtr("feat/malformed"),
+		Summary:     "Completed branch",
+		ClearActive: true,
+		Force:       true,
+		HomeDir:     home,
+		Now:         &fixedNow,
+	}); err != nil {
+		t.Fatalf("CompleteBranch(--clear-active): %v", err)
+	}
+	assertPreserved("CompleteBranch(--clear-active)", allMalformed)
+
+	// 4. ArchiveFindings (moves older completed rows to archive and rewrites source completed table).
+	if _, err := ArchiveFindings(ctx, repo, ArchiveOptions{
+		KeepRecent: 1,
+		HomeDir:    home,
+		Now:        &fixedNow,
+	}); err != nil {
+		t.Fatalf("ArchiveFindings: %v", err)
+	}
+	assertPreserved("ArchiveFindings", allMalformed)
+}

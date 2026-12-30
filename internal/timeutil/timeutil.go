@@ -50,7 +50,7 @@ func loadStrictIANA(name string) (*time.Location, error) {
 	}
 	loc, err := time.LoadLocation(name)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("invalid IANA timezone %q: %s", prescreens.RedactSecretsInText(name), prescreens.RedactSecretsInText(err.Error()))
 	}
 	actual, _ := locationCache.LoadOrStore(name, loc)
 	return actual.(*time.Location), nil

@@ -1050,7 +1050,7 @@ func WriteUserConfig(path string, opts UserConfigInitOptions) (string, error) {
 		return "", wrapConfigError(statErr, "unable to inspect user config path %s: %v", target, statErr)
 	}
 
-	if err := os.MkdirAll(resolvedParent, 0o755); err != nil {
+	if err := os.MkdirAll(resolvedParent, 0o700); err != nil {
 		return "", wrapConfigError(err, "unable to write user config %s: %v", target, err)
 	}
 

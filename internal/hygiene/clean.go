@@ -161,7 +161,7 @@ func Clean(ctx context.Context, repoRoot string, opts CleanOptions) (*CleanResul
 
 	// Fail closed: validate ALL explicit temp paths before mutating any state,
 	// cache, or temp file.
-	validatedTempTargets, err := validateExplicitTempPaths(ctx, resolvedRepo, storeRepo, gitRoot, stateDir, opts)
+	validatedTempTargets, err := validateExplicitTempPaths(ctx, resolvedRepo, storeRepo, gitRoot, stateDir, cfg, opts)
 	if err != nil {
 		return nil, err
 	}

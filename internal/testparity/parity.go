@@ -184,20 +184,22 @@ func relPosixPath(root, target string) (string, error) {
 }
 
 func resolveContainedTestRoot(repoRoot, testRoot string) (string, string) {
+	safeTestRoot := prescreens.RedactSecretsInText(testRoot)
+	safeRepoRoot := prescreens.RedactSecretsInText(repoRoot)
 	raw := strings.TrimSpace(testRoot)
 	if raw == "" {
-		return "", fmt.Sprintf("invalid test root '%s': must be a non-empty relative path inside %s", testRoot, repoRoot)
+		return "", fmt.Sprintf("invalid test root '%s': must be a non-empty relative path inside %s", safeTestRoot, safeRepoRoot)
 	}
 	if fsutil.IsAnchoredPath(raw) {
-		return "", fmt.Sprintf("test root '%s' must be a relative path inside %s", testRoot, repoRoot)
+		return "", fmt.Sprintf("test root '%s' must be a relative path inside %s", safeTestRoot, safeRepoRoot)
 	}
 	candidate := filepath.Join(repoRoot, filepath.FromSlash(raw))
 	resolved, err := fsutil.ResolveExistingPrefix(candidate)
 	if err != nil {
-		return "", fmt.Sprintf("test root '%s' cannot be resolved: %v", testRoot, err)
+		return "", fmt.Sprintf("test root '%s' cannot be resolved: %s", safeTestRoot, prescreens.RedactSecretsInText(err.Error()))
 	}
 	if !fsutil.IsWithinRoot(repoRoot, resolved) {
-		return "", fmt.Sprintf("test root '%s' resolves outside repository root %s", testRoot, repoRoot)
+		return "", fmt.Sprintf("test root '%s' resolves outside repository root %s", safeTestRoot, safeRepoRoot)
 	}
 	return resolved, ""
 }
@@ -217,7 +219,7 @@ func walkDirPreOrder(
 		if err != nil {
 			return nil
 		}
-		if d.Type()&os.ModeSymlink != 0 {
+		if fsutil.IsDirEntrySymlinkOrJunction(d) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -447,14 +449,16 @@ func FindDocReaderTests(repoRoot string, opts FindDocReadersOptions) ([]testpars
 }
 
 func formatParserError(relFile, langName string, err error) string {
+	safeFile := prescreens.RedactSecretsInText(relFile)
+	safeMsg := prescreens.RedactSecretsInText(err.Error())
 	if errors.Is(err, fsutil.ErrInvalidUTF8) {
-		return fmt.Sprintf("%s: unable to decode UTF-8: %v", relFile, err)
+		return fmt.Sprintf("%s: unable to decode UTF-8: %s", safeFile, safeMsg)
 	}
 	msg := err.Error()
 	if msg == testparsers.DiscoveredOutputBudgetError || strings.HasPrefix(msg, langName+" syntax error:") {
-		return fmt.Sprintf("%s: %s", relFile, msg)
+		return fmt.Sprintf("%s: %s", safeFile, safeMsg)
 	}
-	return fmt.Sprintf("%s: unable to read file: %v", relFile, err)
+	return fmt.Sprintf("%s: unable to read file: %s", safeFile, safeMsg)
 }
 
 // FindUnsupportedLanguageTestFiles returns sorted repo-relative paths of

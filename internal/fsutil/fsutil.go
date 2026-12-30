@@ -300,16 +300,25 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
-// WriteFileAtomicInRoot verifies relPath stays within root and atomically writes data.
+// WriteFileAtomicInRoot verifies relPath's parent directory stays within root
+// and atomically writes data without following a leaf symlink or junction.
 func WriteFileAtomicInRoot(root, relPath string, data []byte, perm os.FileMode) error {
 	if err := validateRawPath(relPath); err != nil {
 		return err
 	}
-	contained, err := EnsureContained(root, relPath)
+	if strings.HasSuffix(relPath, "/") || (runtime.GOOS == "windows" && strings.HasSuffix(relPath, `\`)) {
+		return fmt.Errorf("%w: target path must not end with path separator: %s", ErrInvalidPath, relPath)
+	}
+	cleanRel := filepath.Clean(relPath)
+	base := filepath.Base(cleanRel)
+	if cleanRel == "." || cleanRel == ".." || base == "" || base == "." || base == ".." || base == string(os.PathSeparator) || IsFilesystemRoot(cleanRel) {
+		return fmt.Errorf("%w: invalid target file path: %s", ErrInvalidPath, relPath)
+	}
+	containedDir, err := EnsureContained(root, filepath.Dir(cleanRel))
 	if err != nil {
 		return err
 	}
-	return WriteFileAtomic(contained, data, perm)
+	return WriteFileAtomic(filepath.Join(containedDir, base), data, perm)
 }
 
 // RemoveDirNoFollow removes root (a regular non-symlink directory) and all its

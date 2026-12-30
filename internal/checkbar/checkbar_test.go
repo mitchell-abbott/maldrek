@@ -6427,3 +6427,35 @@ func TestRunFoldedBarGatesBatchAndRunCheckBarResolvedGit(t *testing.T) {
 		}
 	})
 }
+
+func TestCollectTestsDocTargetsSkipsSymlinkSubdirs(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	repo := filepath.Join(base, "repo")
+	outside := filepath.Join(base, "outside")
+	for _, d := range []string{filepath.Join(repo, "docs"), outside} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(repo, "docs", "tests.md"), []byte("# Tests\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "leak.md"), []byte("# Leak\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(repo, "docs", "symdir")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlinks require elevated privileges on Windows: %v", err)
+		}
+		t.Fatal(err)
+	}
+
+	got, err := collectContainedMarkdownRelFiles(filepath.Join(repo, "docs"), repo, isMarkdownFileExt)
+	if err != nil {
+		t.Fatalf("collectContainedMarkdownRelFiles err = %v", err)
+	}
+	if !slices.Equal(got, []string{"docs/tests.md"}) {
+		t.Fatalf("got = %v, want [docs/tests.md] (symlink subdir must be skipped)", got)
+	}
+}

@@ -28,7 +28,13 @@ const (
 
 // renderInlineCode renders value as a safe CommonMark §6.1 inline code span.
 func renderInlineCode(value string) string {
-	return mdutil.FormatInlineCode(mdutil.SanitizeInlineControlChars(value))
+	return mdutil.FormatInlineCode(
+		prescreens.RedactSecretsInText(
+			mdutil.SanitizeInlineControlChars(
+				prescreens.RedactSecretsInText(value),
+			),
+		),
+	)
 }
 
 func formatChangedFileBullet(cf ChangedFile) string {

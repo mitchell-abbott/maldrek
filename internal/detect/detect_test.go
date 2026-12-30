@@ -1122,3 +1122,42 @@ func TestDetectLegacyFallbackAndSkillFilter(t *testing.T) {
 		t.Errorf("defaultCountSpecialistSkills = %d, want 1 (only maldrek-tailored-go)", count)
 	}
 }
+
+func TestDetectErrorRedactsSecretsAndWalkSkipsSymlinkDirs(t *testing.T) {
+	t.Parallel()
+
+	fakeToken := "ghp_" + "Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4"
+	var nilErr *DetectError
+	if got := nilErr.Error(); got != "" {
+		t.Fatalf("(*DetectError)(nil).Error() = %q, want empty string", got)
+	}
+	dErr := &DetectError{Msg: "unable to inspect " + fakeToken}
+	if strings.Contains(dErr.Error(), fakeToken) {
+		t.Fatalf("DetectError.Error() leaked raw secret: %q", dErr.Error())
+	}
+	if !strings.Contains(dErr.Error(), "***REDACTED***") {
+		t.Fatalf("DetectError.Error() missing redaction marker: %q", dErr.Error())
+	}
+
+	base := t.TempDir()
+	repo := filepath.Join(base, "repo")
+	outside := filepath.Join(base, "outside")
+	mustWriteFile(t, filepath.Join(repo, "tests", "test_local.py"), "def test_local():\n    assert True\n")
+	mustWriteFile(t, filepath.Join(outside, "test_external.go"), "package ext\nfunc TestExt(t *testing.T) {}\n")
+
+	linkDir := filepath.Join(repo, "linked_ext")
+	if err := os.Symlink(outside, linkDir); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("skipping symlink test on Windows without symlink privilege: %v", err)
+		}
+		t.Fatalf("os.Symlink(%q, %q): %v", outside, linkDir, err)
+	}
+
+	res := DiscoverTestsUniversal(repo, WalkLimits{})
+	if res.DetectedTestFiles != 1 {
+		t.Fatalf("DetectedTestFiles = %d, want 1 (symlink dir must be skipped); langs=%v roots=%v", res.DetectedTestFiles, res.DetectedLanguages, res.DetectedTestRoots)
+	}
+	if slices.Contains(res.DetectedLanguages, "Go") {
+		t.Fatalf("DiscoverTestsUniversal followed symlink dir into external Go test: %+v", res)
+	}
+}

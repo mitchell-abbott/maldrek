@@ -2651,3 +2651,45 @@ func TestIsReservedManagedSkillName(t *testing.T) {
 		}
 	}
 }
+
+func TestRemovedSafetyGuardDetectsValidateAntiForgeryToken(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		deleted string
+	}{
+		{"attribute_bracket", "-    [ValidateAntiForgeryToken]"},
+		{"bare_identifier", "-    ValidateAntiForgeryToken"},
+		{"lowercase_variant", "-    validateantiforgerytoken"},
+		{"csrf_protect_existing", "-    csrf_protect(req)"},
+		{"csrf_token_existing", "-    csrf_token = req.headers.get('X-CSRF-Token')"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			diff := "diff --git a/Controllers/HomeController.cs b/Controllers/HomeController.cs\n" +
+				"index 1111111..2222222 100644\n" +
+				"--- a/Controllers/HomeController.cs\n" +
+				"+++ b/Controllers/HomeController.cs\n" +
+				"@@ -10,3 +10,2 @@\n" +
+				" public ActionResult Save() {\n" +
+				tc.deleted + "\n" +
+				"     return Ok();\n"
+			triggers := DetectSecuritySurfaces([]string{"Controllers/HomeController.cs"}, diff, "")
+			found := false
+			for _, tr := range triggers {
+				if tr.Category == "removed_safety_guard" {
+					for _, r := range tr.Reasons {
+						if strings.Contains(r, "CSRF") {
+							found = true
+							break
+						}
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("expected removed_safety_guard CSRF trigger for %q, got %+v", tc.deleted, triggers)
+			}
+		})
+	}
+}

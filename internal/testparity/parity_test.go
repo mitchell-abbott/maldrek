@@ -1558,3 +1558,74 @@ func TestApplyScaffoldToTestsDoc(t *testing.T) {
 		}
 	})
 }
+
+func TestTestParityErrorRedactionAndWalkSkipsSymlinkDirs(t *testing.T) {
+	t.Parallel()
+
+	fakeToken := "ghp_" + "Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4"
+	base := t.TempDir()
+	repo := filepath.Join(base, "repo")
+	outside := filepath.Join(base, "outside")
+
+	writeFile(t, repo, "tests/test_local.py", "def test_local():\n    assert True\n")
+	writeFile(t, repo, "docs/tests.md", "# Tests\n\n### tests/test_local.py\n\n- test_local: Local test.\n")
+	writeFile(t, outside, "test_external.py", "def test_external():\n    assert True\n")
+	requireSymlink(t, outside, filepath.Join(repo, "tests", "linked_ext"))
+
+	// 1. Symlinked subdirectory under tests/ must be skipped without descending.
+	rep, err := testparity.CheckTestsParity(repo, testparity.CheckOptions{
+		DocsTestsPath: "docs/tests.md",
+		TestRoots:     []string{"tests"},
+	})
+	if err != nil {
+		t.Fatalf("CheckTestsParity failed: %v", err)
+	}
+	if !rep.OK() || rep.DiscoveredCount != 1 {
+		t.Fatalf("expected symlink dir skipped with 1 discovered test, got ok=%v disc=%d missing=%v errs=%v",
+			rep.OK(), rep.DiscoveredCount, rep.Missing, rep.ParseErrors)
+	}
+
+	// 2. resolveContainedTestRoot redacts secrets in testRoot and repoRoot paths.
+	_, _, rootErr := testparity.FindDocReaderTests(repo, testparity.FindDocReadersOptions{
+		TestRoots: []string{"../" + fakeToken},
+	})
+	if rootErr == nil {
+		t.Fatal("expected error for outside secret test root")
+	}
+	if strings.Contains(rootErr.Error(), fakeToken) {
+		t.Errorf("FindDocReaderTests error leaked raw secret: %s", rootErr.Error())
+	}
+	secretRep, err := testparity.CheckTestsParity(repo, testparity.CheckOptions{
+		DocsTestsPath: "docs/tests.md",
+		TestRoots:     []string{"../" + fakeToken},
+	})
+	if err != nil {
+		t.Fatalf("CheckTestsParity secret test root failed: %v", err)
+	}
+	if len(secretRep.ParseErrors) == 0 {
+		t.Fatal("expected parse error for outside secret test root")
+	}
+	for _, msg := range secretRep.ParseErrors {
+		if strings.Contains(msg, fakeToken) {
+			t.Errorf("resolveContainedTestRoot leaked raw secret: %s", msg)
+		}
+	}
+
+	// 3. formatParserError redacts secrets in relFile and error message.
+	writeBytes(t, repo, "tests/test_"+fakeToken+".py", []byte{0xff, 0xfe, 0xfd})
+	utf8Rep, err := testparity.CheckTestsParity(repo, testparity.CheckOptions{
+		DocsTestsPath: "docs/tests.md",
+		TestRoots:     []string{"tests"},
+	})
+	if err != nil {
+		t.Fatalf("CheckTestsParity invalid UTF-8 secret file failed: %v", err)
+	}
+	if len(utf8Rep.ParseErrors) == 0 {
+		t.Fatal("expected parse error for invalid UTF-8 test file")
+	}
+	for _, msg := range utf8Rep.ParseErrors {
+		if strings.Contains(msg, fakeToken) {
+			t.Errorf("formatParserError leaked raw secret: %s", msg)
+		}
+	}
+}
