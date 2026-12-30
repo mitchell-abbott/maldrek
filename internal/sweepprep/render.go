@@ -1797,6 +1797,19 @@ func renderPriorFindingsSection(pf *PreCommitPriorFindings, errNote string, alre
 			strings.Join(idParts, ", "),
 		))
 	}
+	if len(pf.MissingRealCaseProvenance) > 0 {
+		entryParts := make([]string, len(pf.MissingRealCaseProvenance))
+		for i, entry := range pf.MissingRealCaseProvenance {
+			if !alreadyRedacted {
+				entry = prescreens.RedactSecretsInText(entry)
+			}
+			entryParts[i] = renderInlineCode(entry)
+		}
+		out = append(out, fmt.Sprintf(
+			"- **Missing Real-Case Provenance:** Active finding(s) missing real_cases_only provenance: %s",
+			strings.Join(entryParts, ", "),
+		))
+	}
 
 	out = append(out, "")
 	if len(pf.Items) == 0 {

@@ -7,8 +7,8 @@ recommended_model_tier: flagship
 recommended_effort: high
 maldrek_version: "2.0.0"
 stack_manifest_hash: "e6f0b100e6c94445ecd0ba8acdffee0959b9c773f057863da282373c2bcd4474"
-rules_hash: "8d41e1bf06f14ef022299c847ab764fc9eb03d1f61126a26cc0d905fa818beca"
-generated_at: "2026-12-30T01:50:00Z"
+rules_hash: "e978c8abb4d4a400e0b2f867c92643f49d9a0a2b4947558d0054709a6536b8bf"
+generated_at: "2026-12-30T05:10:00Z"
 ---
 
 # Independent Triage & Fix-Verification Specialist (`triage`) — Maldrek
@@ -120,7 +120,7 @@ Every triage disposition (`Keep`, `Open Follow-Up`, `Nit`, `Drop`) and every Rou
   - Config-matrix, orchestration-mode, security-invariants, & language-parity contracts: `go test -race -count=1 -run 'TestOrchestrationModeMatrix|TestConfigMatrix|TestSecurityAndGitInvariantsContract|TestUniversalLanguageParityContract' ./internal/cli`
   - Static Bar & pre-screens gate: `maldrek check-bar --json`
   - Universal 1:1 `docs/tests.md` parity & doc-readers gate: `maldrek check-tests --json` (and verify `--scaffold` was used cleanly with zero concrete test figures under `bar.no_test_figures_in_docs = true`)
-  - Findings ledger integrity & follow-up threshold check: `maldrek findings list --json` (confirm `missing_drop_reasons` is empty and inspect `open_followup_count` vs. `max_followups_before_checkin` / `followup_checkin_required`)
+  - Findings ledger integrity & follow-up threshold check: `maldrek findings list --json` (confirm `missing_drop_reasons` and `missing_real_case_provenance` are empty when `bar.real_cases_only = true`, and inspect `open_followup_count` vs. `max_followups_before_checkin` / `followup_checkin_required`)
   - Nits inventory check: `maldrek nits list --json`
   - Round 2+ pre-commit verification bundle generation (run by coordinator before invoking pre-commit triage): `maldrek sweep-prep --pre-commit --out <scratchpad>`
   - Delivery preflight (Step 6): `maldrek check-bar --json` and `maldrek sweep-verify --json` (paired with native `pre-push` hook enforcement via `maldrek hooks run pre-push`)
@@ -148,7 +148,7 @@ For every kept finding from Round N before Round N+1 commit, confirm all five ch
 3. **Verify Every Remaining Claim Line-by-Line:** Open the referenced Go files and tests directly; trace callers, config precedence, and error handling; confirm whether the defect actually exists, whether it maps cleanly to one of the 7 Bar items (including silent implementation-vs-`## Architect Spec Contract` drift when no explicit `v2` spec revision justifies the deviation), and whether it belongs to the current diff (`Keep`) or is genuinely out of scope (`Open Follow-Up`).
 4. **Consolidate Into Failure Classes:** Merge duplicate or related findings across Code, Security, and Performance reports into a single named failure class with an explicit list of all affected sibling locations so the implementer fixes the entire class in one round.
 5. **Check Follow-Up & Hygiene Thresholds:** Inspect open follow-up counts (`maldrek findings list --json`) against `hygiene.max_followups_before_checkin` (`2`) and check for non-convergence or repeated failure classes (`hygiene.allow_overnight_loops = false`). Flag owner check-in whenever the threshold is exceeded.
-6. **Emit the Structured Triage Ledger:** Do not edit `docs/findings.md` or `docs/nits/` directly during the freeze. Hand back the ledger below so the coordinator/writer records kept and follow-up items (`maldrek findings record`), preserves every dropped item with reason (`maldrek findings drop --id <id> --reason "<reason>"`), and routes nits (`maldrek nits add --category <cat> --location <loc> --note "<note>"`):
+6. **Emit the Structured Triage Ledger:** Do not edit `docs/findings.md` or `docs/nits/` directly during the freeze. Hand back the ledger below so the coordinator/writer records kept and follow-up items (`maldrek findings record` — when `bar.real_cases_only = true` in Project Mode, include `--real-case "<entity> <YYYY-MM-DD> <source>"` for non-exempt active findings or `--guard-invariant "<ref>"` / `--bar "Bar #3"` for safety/intent guards), preserves every dropped item with reason (`maldrek findings drop --id <id> --reason "<reason>"`), and routes nits (`maldrek nits add --category <cat> --location <loc> --note "<note>"`):
 
 | ID | Source | Disposition | Bar Category | Evidence & Code/Intent Verification | Required Class-Fix / Test / Routing Action |
 | --- | --- | --- | --- | --- | --- |

@@ -786,11 +786,12 @@ func loadPriorFindingsForPreCommit(
 ) (*PreCommitPriorFindings, string, checks.CheckResult, *checks.CheckResult) {
 	if cfg.EffectiveFindingsHygieneMode() == "off" && cfg.EffectiveNonConvergenceMode() == "off" {
 		pf := &PreCommitPriorFindings{
-			Exists:                  false,
-			StorageMode:             "disabled",
-			FollowupCheckinRequired: false,
-			MissingDropReasons:      []string{},
-			Items:                   []findings.FindingItem{},
+			Exists:                    false,
+			StorageMode:               "disabled",
+			FollowupCheckinRequired:   false,
+			MissingDropReasons:        []string{},
+			MissingRealCaseProvenance: []string{},
+			Items:                     []findings.FindingItem{},
 		}
 		chk := checks.CheckResult{
 			Name:   "prior_findings",
@@ -812,11 +813,12 @@ func loadPriorFindingsForPreCommit(
 	if err != nil {
 		safeErr := prescreens.SanitizeSubprocessErrorText(err.Error())
 		prior := &PreCommitPriorFindings{
-			Exists:                  false,
-			StorageMode:             "error",
-			FollowupCheckinRequired: false,
-			MissingDropReasons:      []string{},
-			Items:                   []findings.FindingItem{},
+			Exists:                    false,
+			StorageMode:               "error",
+			FollowupCheckinRequired:   false,
+			MissingDropReasons:        []string{},
+			MissingRealCaseProvenance: []string{},
+			Items:                     []findings.FindingItem{},
 		}
 		check := checks.CheckResult{
 			Name:   "prior_findings",
@@ -831,16 +833,17 @@ func loadPriorFindingsForPreCommit(
 		items[i] = redactFindingItem(item)
 	}
 	pf := &PreCommitPriorFindings{
-		Exists:                  listRes.Exists,
-		StorageMode:             listRes.StorageMode,
-		File:                    listRes.File,
-		OpenCount:               listRes.OpenCount,
-		ClosedCount:             listRes.ClosedCount,
-		OpenFollowupCount:       listRes.OpenFollowupCount,
-		DroppedCount:            listRes.DroppedCount,
-		FollowupCheckinRequired: listRes.FollowupCheckinRequired,
-		MissingDropReasons:      prescreens.RedactStringSlice(listRes.MissingDropReasons),
-		Items:                   items,
+		Exists:                    listRes.Exists,
+		StorageMode:               listRes.StorageMode,
+		File:                      listRes.File,
+		OpenCount:                 listRes.OpenCount,
+		ClosedCount:               listRes.ClosedCount,
+		OpenFollowupCount:         listRes.OpenFollowupCount,
+		DroppedCount:              listRes.DroppedCount,
+		FollowupCheckinRequired:   listRes.FollowupCheckinRequired,
+		MissingDropReasons:        prescreens.RedactStringSlice(listRes.MissingDropReasons),
+		MissingRealCaseProvenance: prescreens.RedactStringSlice(listRes.MissingRealCaseProvenance),
+		Items:                     items,
 	}
 
 	var nonConvCheck *checks.CheckResult
@@ -857,13 +860,16 @@ func loadPriorFindingsForPreCommit(
 		}, nonConvCheck
 	}
 
-	if pf.FollowupCheckinRequired || len(pf.MissingDropReasons) > 0 {
+	if pf.FollowupCheckinRequired || len(pf.MissingDropReasons) > 0 || len(pf.MissingRealCaseProvenance) > 0 {
 		var alerts []string
 		if pf.FollowupCheckinRequired {
 			alerts = append(alerts, fmt.Sprintf("%d open follow-up(s) exceed check-in limit", pf.OpenFollowupCount))
 		}
 		if len(pf.MissingDropReasons) > 0 {
 			alerts = append(alerts, fmt.Sprintf("missing drop reason(s): %s", strings.Join(pf.MissingDropReasons, ", ")))
+		}
+		if len(pf.MissingRealCaseProvenance) > 0 {
+			alerts = append(alerts, fmt.Sprintf("missing real_cases_only provenance: %s", strings.Join(pf.MissingRealCaseProvenance, ", ")))
 		}
 		return pf, "", checks.CheckResult{
 			Name:   "prior_findings",

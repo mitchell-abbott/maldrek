@@ -1079,7 +1079,8 @@ func parseStewardkitCommand(args []string) parsedStewardkitCmd {
 				"--temp-path",
 				"--profile", "--reason", "--branch", "--tier", "--model", "--format", "--mode", "--base", "--base-branch",
 				"--event", "--action", "--scope", "--domain", "--category", "--note", "--summary", "--title", "--status",
-				"--step", "--slot", "--id", "--round", "--pass", "--triage", "--file", "--plan", "--plan-file", "--ttl":
+				"--step", "--slot", "--id", "--round", "--pass", "--triage", "--bar", "--branch-status", "--real-case",
+				"--guard-invariant", "--merge-commit", "--keep-recent", "--file", "--plan", "--plan-file", "--ttl":
 				v := val
 				if !hasEq && i+1 < len(args) {
 					i++

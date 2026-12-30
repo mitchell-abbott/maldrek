@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/item8-5-post-task-hygiene` | Dec 29, 2026, 7:50 PM CST | Completed (Dec 29, 2026, 9:01 PM CST) | Deterministic post-task hygiene (maldrek clean, [maldrek.hygiene] auto_clean_on_delivery & receipt_ttl_days, S10 auto-clean, and advisory doctor state_disk_usage/git_worktrees diagnostics) swept clean with 0 open findings. |
+| `feat/item8-6-real-cases-only-findings` | Dec 29, 2026, 11:36 PM CST | Completed (Dec 29, 2026, 11:54 PM CST) | Implemented deterministic bar.real_cases_only enforcement on findings record/list/complete/findings_hygiene/sweep-prep --pre-commit, fixed hooks guard findings value-flag parsing, and passed Round 3 frozen 7-pass sweep with 0 findings |
 
 ## Active Branch Steps & Kept Findings
 
@@ -71,6 +71,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Merged (CT) | Merge Commit | Summary |
 | --- | --- | --- | --- | --- |
+| `feat/item8-6-real-cases-only-findings` | Dec 29, 2026, 11:36 PM CST | Dec 29, 2026, 11:54 PM CST | — | Implemented deterministic bar.real_cases_only enforcement on findings record/list/complete/findings_hygiene/sweep-prep --pre-commit, fixed hooks guard findings value-flag parsing, and passed Round 3 frozen 7-pass sweep with 0 findings |
 | `feat/item8-5-post-task-hygiene` | Dec 29, 2026, 7:50 PM CST | Dec 29, 2026, 9:01 PM CST | — | Deterministic post-task hygiene (maldrek clean, [maldrek.hygiene] auto_clean_on_delivery & receipt_ttl_days, S10 auto-clean, and advisory doctor state_disk_usage/git_worktrees diagnostics) swept clean with 0 open findings. |
 | `feat/item8-4b-test-fixtures-parallel-lock` | Dec 29, 2026, 4:15 PM CST | Dec 29, 2026, 5:13 PM CST | — | Added pure-Go in-memory git template fixture cache, migrated test suites, parallelized safe unit tests and subtests, optimized non-git test hotspots, added structural AST git-fixture contract lock, and updated specialist docs; cleared frozen review sweep with zero open findings |
 | `feat/item8-4a-prod-hotpath-speedups` | Dec 29, 2026, 2:26 PM CST | Dec 29, 2026, 4:09 PM CST | — | Optimized production hot paths across gitutil, installer, skills, nits, config, findings, doctor, sweepreceipt, checkbar, sweepprep, and hooks; cleared frozen review sweep with zero open findings |

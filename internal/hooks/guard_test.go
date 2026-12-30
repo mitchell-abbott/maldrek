@@ -5861,3 +5861,37 @@ func TestHooksGuardCleanTempPathConfigAntiTamper(t *testing.T) {
 		}
 	}
 }
+
+func TestParseStewardkitCommandFindingsFlags(t *testing.T) {
+	t.Parallel()
+
+	valueFlags := []struct {
+		flag string
+		val  string
+	}{
+		{"--bar", "Bar #3"},
+		{"--branch-status", "In Review"},
+		{"--real-case", "Acme 2026-03-14 https://example.com/1"},
+		{"--guard-invariant", "docs/intent.md 1.28"},
+		{"--merge-commit", "abcdef123456"},
+		{"--keep-recent", "5"},
+	}
+
+	for _, vf := range valueFlags {
+		t.Run("space_"+strings.TrimPrefix(vf.flag, "--"), func(t *testing.T) {
+			args := []string{"findings", "record", "/repo/path", vf.flag, vf.val}
+			parsed := parseStewardkitCommand(args)
+			if len(parsed.positionals) != 3 || parsed.positionals[0] != "findings" || parsed.positionals[1] != "record" || parsed.positionals[2] != "/repo/path" {
+				t.Fatalf("flag %s corrupted positionals: %v", vf.flag, parsed.positionals)
+			}
+		})
+
+		t.Run("eq_"+strings.TrimPrefix(vf.flag, "--"), func(t *testing.T) {
+			args := []string{"findings", "record", vf.flag + "=" + vf.val, "/repo/path"}
+			parsed := parseStewardkitCommand(args)
+			if len(parsed.positionals) != 3 || parsed.positionals[0] != "findings" || parsed.positionals[1] != "record" || parsed.positionals[2] != "/repo/path" {
+				t.Fatalf("flag %s=val corrupted positionals: %v", vf.flag, parsed.positionals)
+			}
+		})
+	}
+}

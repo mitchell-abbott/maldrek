@@ -88,6 +88,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestConfigSovereigntyStrictProfileRelaxationContract`: Verifies that starting from the strict profile, relaxing each workflow gate key, specialist enforcement key, agent allow-once toggle, skill binding requirement, architect handoff, model routing, coordinator routing, tier-map domain override, automatic simplification toggle, and bar audit mode cleanly relaxes or bypasses its live runtime gate across hooks, native Git hooks, workflow transitions, sweep preparation, stamping, verification, and spec persistence.
 - `TestConfigMatrixBlockedNewGlobs`: Verifies config-matrix enforcement of shared-only `bar.blocked_new_globs` across operating modes, override layers, and rejection of local or user-config overrides.
 - `TestConfigMatrixHygieneAutoCleanAndReceiptTTL`: Verifies `hygiene.auto_clean_on_delivery` and `hygiene.receipt_ttl_days` defaults across all profiles, `.maldrek.local.toml` overrides (including disabling receipt TTL expiry), fail-closed rejection of negative TTL values, and Project-Mode user-config fallback resolution.
+- `TestConfigMatrixRealCasesOnlyFindings`: Verifies `bar.real_cases_only` findings provenance enforcement across Project Mode `workflow.findings_hygiene_mode` settings (`enforce`, `advisory`, and `off`), Global Mode (`chat` and `external`), and `excluded` mode.
 
 ### internal/cli/harness_parity_contract_test.go
 
@@ -160,6 +161,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 
 - `TestStage3CheckTestsCLIBehaviorAndEdgeCases`: Verifies `check-tests` CLI flags (`--json`, `--scaffold`, `--doc-readers-only`, `--no-doc-reader-check`), exit codes, and error handling across edge cases.
 - `TestStage3Polyglot27AndDogfoodCheckTests`: Verifies `check-tests` end-to-end across every supported test language and against the repository's own test suite.
+- `TestCLIFindingsRecordAndListRealCasesOnly`: Verifies CLI `maldrek findings record` handling of `--real-case` and `--guard-invariant` (mutual exclusion, empty-flag rejection, and JSON secret redaction) and `maldrek findings list` `missing_real_case_provenance` `WARN` table rows and non-nil JSON output.
 
 ### internal/cli/stage4_cli_test.go
 
@@ -331,6 +333,9 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestFindingsHygieneAndNonConvergenceConfigModes`: Verifies findings hygiene enforcement honors configured `workflow.findings_hygiene_mode` values across enforce, advisory, and off modes.
 - `TestCommitModeFindingsMonorepoSubpathInvalidRefTreeAndOversize`: Verifies commit-mode findings reads honor monorepo subpaths, fail closed on directory-tree objects via `cat-file blob`, and wrap oversize git output errors.
 - `TestCheckFindingsHygienePreResolvedGitFastPath`: Verifies `CheckFindingsHygiene` skips git subprocesses for non-git directories, honors pre-resolved clean untouched fast paths while falling back on dirty, touched, or unknown state, and still fails closed on invalid `BaseRef` values.
+- `TestCheckRealCaseProvenance`: Verifies `CheckRealCaseProvenance` accepts structured date-and-source citations, flags missing date and/or source components, and validates structural `Guard invariant:` markers while rejecting placeholder references.
+- `TestRecordFindingRealCasesOnly`: Verifies `RecordFinding` under `bar.real_cases_only` enforces provenance before prefix insertion (including dry runs), rejects mutually exclusive or placeholder inputs, exempts safety/security and explicit guard-invariant rows, preserves existing row `Bar` values on updates, allows `Dropped` rows without provenance, appends suffixes idempotently, redacts secrets, and stays inactive outside Project Mode or when disabled.
+- `TestFindingsHygieneRealCasesOnly`: Verifies `ListFindings` populates non-nil `MissingRealCaseProvenance` before status filtering while skipping `Dropped` and completed-branch rows and exempting guards, `CheckFindingsHygiene` honors `workflow.findings_hygiene_mode`, and `CompleteBranch` requires `--force` to override missing provenance.
 
 ### internal/fsutil/fsutil_test.go
 
@@ -478,6 +483,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestPrePushCheckBarUsesWorkflowBaseRefFallback`: Verifies `pre-push` `check_bar` falls back to the active branch workflow's validated base ref when no explicit base override is set so rolling-release branches with protected-file edits ahead of the default branch push cleanly while falling back to the default branch when workflow state is absent or disabled.
 - `TestPrePushWorkflowStateBaseRefAndCaseInsensitiveMetaKey`: Verifies `checkPrePushWorkflowState` honors explicit `diffBase` overrides with exact failure detail substrings, rejects corrupt stored `BaseRef` values in `readWorkflowStatePureFS`, falls back to `diffBase` when a valid persisted state's `BaseRef` matches the pushed branch (failing on stale hash and passing on matching live hash), and matches case-insensitive `metaBySHA` composite keys symmetrically.
 - `TestPreCommitAndPrePushDeduplicatedHotPaths`: Verifies `validateExplicitBaseBranchWithBranch` normalizes base branches and rejects self-referential branches using a pre-resolved branch name, `RunGitHook` in `pre-commit` executes `secret_scan` once while keeping `check_bar` green, `checkPreCommitFixVerifyReceiptWithPreResolved` skips initial-round checks and fails closed on later rounds without redundant verification, and `RunGitHook` in `pre-push` reuses pre-resolved branch and lazy committed-diff state.
+- `TestPrePushHookFindingsHygieneRealCasesOnly`: Verifies `pre-push` `findings_hygiene` blocks pushed committed ledgers whose active non-dropped findings lack provenance when `bar.real_cases_only` is enabled and passes when provenance or guard invariants are present.
 
 ### internal/hooks/guard_antigravity_test.go
 
@@ -518,6 +524,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestGuardAllowsLeadCompactionCommandsAndBlocksInRepoHome`: Verifies that the Lead is permitted to run `maldrek hooks persist-task` and `maldrek hooks check-compaction` under Hard Ban and active freeze while denying invocations that point `--home` inside the repository.
 - `TestHooksGuardCleanCommandRules`: Verifies `hooks guard` allows `maldrek clean` and `--dry-run` for the Lead and `git-workflow` outside freeze, denies unsafe `--temp-path` targets pointing at `.git/hooks` (`git_hook_bypass`) or protected `docs/intent.md` (`protected_files`), and during `active_freeze` denies mutating `maldrek clean` while allowing `--dry-run`.
 - `TestHooksGuardCleanTempPathConfigAntiTamper`: Verifies `hooks guard` denies mutating `maldrek clean --temp-path` targeting project, local, legacy, or user config files/directories and relative root paths (`git_hook_bypass`) across Lead, `git-workflow`, `systems-cli`, and `single-agent` sessions before consuming any `allow-once` token, while keeping `--dry-run` and safe scratch invocations allowed.
+- `TestParseStewardkitCommandFindingsFlags`: Verifies `parseStewardkitCommand` consumes `maldrek findings` value flags (`--bar`, `--branch-status`, `--real-case`, `--guard-invariant`, `--merge-commit`, and `--keep-recent`) in both space-separated and `=` forms without leaking values into positional arguments or `repoArg`.
 
 ### internal/hooks/guard_workflow_test.go
 
@@ -892,6 +899,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestCollectInteractionRefsDisablesCoreFSMonitor`: Verifies `CollectInteractionRefs` disables `core.fsmonitor` when invoking `git grep` for interaction-surface extraction.
 - `TestBatchedAutoSymbolInteractionRefsParityAndFallback`: Verifies batched auto-symbol `git grep` interaction reference lookup preserves original symbol order, per-symbol truncation caps, exempt and blocked file exclusions, secret redaction, colon-containing filenames, and fallback scanning for oversized raw lines.
 - `TestSweepPrepFoldedBatchUnfilteredDiffAndSiblingShare`: Verifies `sweep-prep` unfiltered-diff reuse rules across Project and Global modes, shared `ls-files` cache reuse across uncommitted and branch sibling surfaces, and `PrepareBaselineSweep` execution with pre-resolved git state.
+- `TestSweepPrepPreCommitMissingRealCaseProvenance`: Verifies `sweep-prep --pre-commit` surfaces `missing_real_case_provenance` in `prior_findings` JSON, `WARN` checks, and rendered Markdown, and diff-scoped `sweep-prep` fails `findings_hygiene` on missing provenance.
 
 ### internal/sweepreceipt/allow_once_test.go
 

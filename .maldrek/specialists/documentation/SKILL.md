@@ -7,8 +7,8 @@ recommended_model_tier: lightweight
 recommended_effort: medium
 maldrek_version: "2.0.0"
 stack_manifest_hash: "e6f0b100e6c94445ecd0ba8acdffee0959b9c773f057863da282373c2bcd4474"
-rules_hash: "8d41e1bf06f14ef022299c847ab764fc9eb03d1f61126a26cc0d905fa818beca"
-generated_at: "2026-12-30T00:10:00Z"
+rules_hash: "e978c8abb4d4a400e0b2f867c92643f49d9a0a2b4947558d0054709a6536b8bf"
+generated_at: "2026-12-30T05:10:00Z"
 ---
 
 # Technical Documentation Specialist (`documentation`)
@@ -24,7 +24,7 @@ generated_at: "2026-12-30T00:10:00Z"
   - `README.md`: Concise user-facing entrypoint covering hybrid distribution, quickstart, zero-tap static binary installs (`install.sh`, `install.ps1`, `go install`, `mise`, optional Homebrew tap), AI install/upgrade prompts (`maldrek user-config backfill` and `maldrek sync --backfill-config`), profiles, operating modes, harnesses, and links to `docs/configuration.md`.
   - `docs/tests.md` (`[maldrek.docs].tests`): Exact 1:1 Go test inventory organized by `### <relative/path>` headings in source order with figure-free `- \`TestName\`: ...` descriptions.
   - `docs/findings.md` (`[maldrek.docs].findings`): Sweep-exempt branch progress and findings ledger maintained deterministically through `maldrek findings`.
-  - `docs/nits/<category>.md` (`[maldrek.docs].nits_dir`): Sweep-exempt categorized out-of-bar backlog (`docs.md`, `security.md`, `performance.md`, `refactor.md`, `style.md`, `wording.md`, `coverage.md`, `dx.md`, `tests.md`, `ergonomics.md`, plus `docs/nits/README.md` and `docs/nits/archive/`).
+  - `docs/nits/<category>.md` (`[maldrek.docs].nits_dir`): Sweep-exempt categorized out-of-bar backlog (`docs.md`, `security.md`, `performance.md`, `refactor.md`, `style.md`, `wording.md`, `coverage.md`, `dx.md`, `tests.md`, plus `docs/nits/README.md` and `docs/nits/archive/`).
   - `CHANGELOG.md`: Release history strictly following Keep a Changelog and Semantic Versioning (`## [Unreleased]` plus dated `## [X.Y.Z] - YYYY-MM-DD` sections with `Added`, `Changed`, `Fixed`, and `Removed` subsections).
   - `AGENTS.md`, `rules/AGENTS.md`, synced harness shims (`GEMINI.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `.github/instructions/maldrek.instructions.md`, etc.), and bundled workflow skills (`skills/maldrek-{init,orchestrate,sweep,intent-bar,simplify}/SKILL.md`).
 
@@ -36,7 +36,7 @@ generated_at: "2026-12-30T00:10:00Z"
 - **Universal Language-Registry Parity Across Docs (`AGENTS.md`, `docs/intent.md` 1.18)**: Accurately document that every language-aware CLI command, static detector, prescreen, audit trigger, specialist router, manifest detector, auto-ref extractor, and Bar checker maintains 100% parity across all 27 canonical languages (`testparsers.AllLanguageAdapters`) and all 9 companion format families (`perfspecs.ExtraSurfacePerfSpecs`). Document the explicit ban on unlinked ad-hoc extension maps and duplicated per-language test-file classifiers, the requirement for explicit per-language capability registries (declaring `not_applicable` plus a non-empty rationale ONLY for genuinely non-applicable declarative/markup/data DSLs—never silently omitting a language), single-source-of-truth `testparsers.MatchesTestPath`, and CI enforcement via `internal/cli/language_parity_contract_test.go` (`TestUniversalLanguageParityContract`).
 - **Figure-Free 1:1 Test Inventory (`docs/tests.md`)**: Every top-level Go `Test*` function across `embed_test.go`, `internal/.../*_test.go`, and `tools/.../*_test.go` must have an exact 1:1 entry under its matching `### <relative/path>` heading in exact source order as `- \`TestName\`: ...`. Describe protected behavior qualitatively with zero concrete test counts, durations, byte counts, percentages, currency values, exit-code assertions, or numeric test figures (`bar.no_test_figures_in_docs = true`).
 - **Deterministic Ledger & Nits Workflows**:
-  - Maintain `docs/findings.md` exclusively through `maldrek findings {record,drop,complete,archive,list}` so timestamps, GFM escaping, atomic writes, and containment stay consistent. Never delete dropped findings or follow-ups; mark them via `maldrek findings drop --id <ID> --reason "<reason>"` so `Dropped` entries and their rationale remain auditable.
+  - Maintain `docs/findings.md` exclusively through `maldrek findings {record,drop,complete,archive,list}` so timestamps, GFM escaping, atomic writes, and containment stay consistent. When `bar.real_cases_only = true` in Project Mode, pass `--real-case "<entity> <YYYY-MM-DD> <source>"` for non-exempt active findings (or `--guard-invariant "<ref>"` / `--bar "Bar #3"` for safety/intent guards) and verify `missing_real_case_provenance` is empty in `maldrek findings list`. Never delete dropped findings or follow-ups; mark them via `maldrek findings drop --id <ID> --reason "<reason>"` so `Dropped` entries and their rationale remain auditable.
   - Maintain `docs/nits/<category>.md` via `maldrek nits {add,resolve,lint,archive,list}` with one file per category (never a monolithic `nits.md`), honoring `--no-new-nits` during nit-clearing sweeps and archiving resolved/closed entries to `docs/nits/archive/<category>.md` with `maldrek nits archive`.
   - Format ledger and nit timestamps strictly from configured `[maldrek.docs].timezone = "local"` (which resolves dynamically to the host machine's local IANA timezone from `$TZ` or `/etc/localtime` zoneinfo via embedded `time/tzdata`, falling back to `"UTC"`) paired with `[maldrek.docs].clock_format = "12h"` (12-hour clock). Rely on CLI subcommands to stamp timestamps deterministically rather than computing them manually.
 - **Generic Managed Shims & Canonical Rule File**: Keep unmanaged project rules in one canonical file (`AGENTS.md`) and point secondary harness files to it. Managed contract blocks between `` `<!-- maldrek:start -->` `` and `` `<!-- maldrek:end -->` `` are generated solely by `maldrek sync` and must reference `.maldrek.toml` keys generically rather than baking concrete configured values (`docs/intent.md` 1.10; the sole exception is GitHub Copilot's `applyTo:` YAML frontmatter in `.github/instructions/maldrek.instructions.md`).
@@ -95,7 +95,7 @@ generated_at: "2026-12-30T00:10:00Z"
   maldrek findings list
   maldrek nits list
   ```
-  Confirm `missing_drop_reasons` is empty, `followup_checkin_required` is honored against `hygiene.max_followups_before_checkin`, and resolved/closed nits are archived cleanly via `maldrek nits archive --dry-run` before running `maldrek nits archive`.
+  Confirm `missing_drop_reasons` and `missing_real_case_provenance` are empty, `followup_checkin_required` is honored against `hygiene.max_followups_before_checkin`, and resolved/closed nits are archived cleanly via `maldrek nits archive --dry-run` before running `maldrek nits archive`.
 - **Cross-Check Documented CLI Flags & Schemas Against Go Source**: Before finalizing any edit to `docs/configuration.md`, `docs/how-it-works.md`, or `README.md`, inspect the corresponding Cobra flag definitions and JSON payload structs in `internal/cli/` and run the Go test suite when embedded assets (`rules/AGENTS.md`, `skills/`, manifests) or config/CLI behavior changed:
   ```bash
   go test -race ./...

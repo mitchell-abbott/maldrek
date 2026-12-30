@@ -15,6 +15,7 @@ import (
 
 	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/findings"
 	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/mdutil"
@@ -47,8 +48,6 @@ var (
 
 	// GATE-14: strict structured RE2 patterns for real_cases_only provenance (zero NLP).
 	realCaseBulletRE = regexp.MustCompile("^-[ \t]+`[^`]+`:")
-	realCaseDateRE   = regexp.MustCompile(`(?i)\b(?:(?:19|20)\d{2}-\d{2}-\d{2}|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(?:19|20)\d{2})\b`)
-	realCaseSourceRE = regexp.MustCompile(`(?i)(?:https?://|\b(?:real[_ -]?case|source|ref|incident|ticket|issue)\s*:|\b(?:issue|pr|incident|ticket)\s*#\d+|\bCVE-\d{4}-\d+\b|\bRFC\s+\d+\b|\bSEC\b)`)
 
 	// RealCasesTestDefLanguageRegistry declares code-test discovery support
 	// keyed by all 27 canonical languages from testparsers.AllLanguageAdapters.
@@ -1555,21 +1554,6 @@ func pathMatchesTestRoots(rel string, roots []string, ignoreGlobs []string, case
 	return false
 }
 
-func checkProvenanceLineMissing(text string) string {
-	hasDate := realCaseDateRE.MatchString(text)
-	hasSource := realCaseSourceRE.MatchString(text)
-	switch {
-	case !hasDate && !hasSource:
-		return "missing date and source citation"
-	case !hasDate:
-		return "missing date"
-	case !hasSource:
-		return "missing source citation"
-	default:
-		return ""
-	}
-}
-
 func writeBoundedWindowLine(buf *strings.Builder, line string) {
 	remaining := maxProvenanceWindowBytes - buf.Len()
 	if remaining <= 0 {
@@ -1620,7 +1604,7 @@ func scanDocsTestsLinesForProvenance(rel, content string, addedSet map[int]bool)
 			}
 			writeBoundedWindowLine(&entryBuf, cont)
 		}
-		if reason := checkProvenanceLineMissing(entryBuf.String()); reason != "" {
+		if reason := findings.CheckRealCaseProvenance(entryBuf.String()); reason != "" {
 			violations = append(violations, fmt.Sprintf("%s:%d (%s)", redactedFile, lineNo, reason))
 		}
 	}
@@ -1954,7 +1938,7 @@ func scanCodeTestLinesForProvenance(rel, content string, adapter *testparsers.La
 			nextLeadStart = leadStart[k+1]
 		}
 		windowText := buildCodeTestProvenanceWindow(lines, leadStart[k], idx, nextLeadStart)
-		if reason := checkProvenanceLineMissing(windowText); reason != "" {
+		if reason := findings.CheckRealCaseProvenance(windowText); reason != "" {
 			violations = append(violations, fmt.Sprintf("%s:%d (%s)", redactedFile, lineNo, reason))
 		}
 	}

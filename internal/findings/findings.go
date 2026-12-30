@@ -136,6 +136,8 @@ type FindingsActionResult struct {
 	Branch           string `json:"branch"`
 	FindingID        string `json:"finding_id"`
 	Status           string `json:"status"`
+	RealCase         string `json:"real_case,omitempty"`
+	GuardInvariant   string `json:"guard_invariant,omitempty"`
 	Timestamp        string `json:"timestamp"`
 	CreatedFile      bool   `json:"created_file"`
 	UpdatedExisting  bool   `json:"updated_existing"`
@@ -163,6 +165,8 @@ func (r *FindingsActionResult) RedactedCopy() FindingsActionResult {
 		Branch:           prescreens.RedactSecretsInText(r.Branch),
 		FindingID:        prescreens.RedactSecretsInText(r.FindingID),
 		Status:           prescreens.RedactSecretsInText(r.Status),
+		RealCase:         prescreens.RedactSecretsInText(r.RealCase),
+		GuardInvariant:   prescreens.RedactSecretsInText(r.GuardInvariant),
 		Timestamp:        prescreens.RedactSecretsInText(r.Timestamp),
 		CreatedFile:      r.CreatedFile,
 		UpdatedExisting:  r.UpdatedExisting,
@@ -183,17 +187,19 @@ func (r FindingsActionResult) MarshalJSON() ([]byte, error) {
 
 // RecordOptions configures RecordFinding.
 type RecordOptions struct {
-	FindingID    string
-	Status       string
-	Summary      string
-	Triage       string
-	Bar          string
-	Branch       *string // nil -> auto-detect current git branch
-	BranchStatus string  // non-empty -> update Current Branch status table
-	Step         string  // non-empty -> insert timestamped step bullet
-	DryRun       bool
-	HomeDir      string
-	Now          *time.Time // nil -> time.Now().UTC()
+	FindingID      string
+	Status         string
+	Summary        string
+	Triage         string
+	Bar            string
+	RealCase       string  // optional real-case citation; mutually exclusive with GuardInvariant
+	GuardInvariant string  // optional docs.intent / safety guard reference; mutually exclusive with RealCase
+	Branch         *string // nil -> auto-detect current git branch
+	BranchStatus   string  // non-empty -> update Current Branch status table
+	Step           string  // non-empty -> insert timestamped step bullet
+	DryRun         bool
+	HomeDir        string
+	Now            *time.Time // nil -> time.Now().UTC()
 }
 
 // DropOptions configures DropFinding.
@@ -1081,10 +1087,35 @@ func persistAndBuildActionResult(fctx *findingsContext, lines []string, dryRun b
 	return &res, nil
 }
 
+func validateRecordRealCaseProvenance(
+	fctx *findingsContext,
+	cleanID, effectiveTriage, effectiveBar, cleanStatus, cleanSummary, cleanRealCase, effectiveSummary string,
+) error {
+	if fctx.mode != config.ModeProject || !fctx.cfg.Bar.RealCasesOnly {
+		return nil
+	}
+	cat, _ := classifyFindingRow(effectiveTriage, cleanStatus, false)
+	if cat == "dropped" || isRealCaseExemptGuard(cleanID, effectiveBar, effectiveSummary) {
+		return nil
+	}
+	rawCheckText := cleanSummary
+	if cleanRealCase != "" {
+		rawCheckText = cleanSummary + " " + cleanRealCase
+	}
+	if reason := CheckRealCaseProvenance(rawCheckText); reason != "" {
+		return newFindingsError(
+			"bar.real_cases_only is enabled: finding %s requires real-case provenance (%s); pass --real-case \"<entity> <YYYY-MM-DD> <source>\" (or --guard-invariant \"<ref>\" / --bar \"Bar #3\" for safety/intent guards)",
+			prescreens.RedactSecretsInText(cleanID),
+			reason,
+		)
+	}
+	return nil
+}
+
 // RecordFinding records or updates a finding row in the configured findings log
 // without ever deleting rows.
 func RecordFinding(ctx context.Context, repoRoot string, opts RecordOptions) (*FindingsActionResult, error) {
-	var cleanID, cleanStatus, cleanSummary, cleanTriage, cleanBar, cleanBranchStatus, cleanStep string
+	var cleanID, cleanStatus, cleanSummary, cleanTriage, cleanBar, cleanRealCase, cleanGuardInvariant, cleanBranchStatus, cleanStep string
 	if err := sanitizeFindingsFields(
 		findingsFieldSpec{&cleanID, opts.FindingID, "id", true},
 		findingsFieldSpec{&cleanStatus, opts.Status, "status", true},
@@ -1097,14 +1128,28 @@ func RecordFinding(ctx context.Context, repoRoot string, opts RecordOptions) (*F
 			"findings rows are never deleted; use `maldrek findings drop --reason ...` to mark a finding Dropped",
 		)
 	}
+	if opts.RealCase != "" && strings.TrimSpace(opts.RealCase) == "" {
+		return nil, newFindingsError("--real-case must not be empty or whitespace-only")
+	}
+	if opts.GuardInvariant != "" && strings.TrimSpace(opts.GuardInvariant) == "" {
+		return nil, newFindingsError("--guard-invariant must not be empty or whitespace-only")
+	}
 	if err := sanitizeFindingsFields(
 		findingsFieldSpec{&cleanSummary, opts.Summary, "summary", true},
 		findingsFieldSpec{&cleanTriage, opts.Triage, "triage", false},
 		findingsFieldSpec{&cleanBar, opts.Bar, "bar", false},
+		findingsFieldSpec{&cleanRealCase, opts.RealCase, "real_case", false},
+		findingsFieldSpec{&cleanGuardInvariant, opts.GuardInvariant, "guard_invariant", false},
 		findingsFieldSpec{&cleanBranchStatus, opts.BranchStatus, "branch_status", false},
 		findingsFieldSpec{&cleanStep, opts.Step, "step", false},
 	); err != nil {
 		return nil, err
+	}
+	if cleanRealCase != "" && cleanGuardInvariant != "" {
+		return nil, newFindingsError("cannot combine --real-case with --guard-invariant")
+	}
+	if cleanGuardInvariant != "" && !isValidGuardInvariantRef(cleanGuardInvariant) {
+		return nil, newFindingsError("--guard-invariant must specify a concrete guard reference (placeholders are not allowed)")
 	}
 
 	fctx, timestamp, err := prepareFindingsMutation(ctx, repoRoot, opts.Branch, opts.HomeDir, opts.Now, false)
@@ -1112,9 +1157,17 @@ func RecordFinding(ctx context.Context, repoRoot string, opts RecordOptions) (*F
 		return nil, err
 	}
 
+	effectiveSummary := cleanSummary
+	if cleanRealCase != "" && !strings.Contains(strings.ToLower(effectiveSummary), strings.ToLower("real case: "+cleanRealCase)) {
+		effectiveSummary = fmt.Sprintf("%s \u2014 Real case: %s", effectiveSummary, cleanRealCase)
+	}
+	if cleanGuardInvariant != "" && !strings.Contains(strings.ToLower(effectiveSummary), strings.ToLower("guard invariant: "+cleanGuardInvariant)) {
+		effectiveSummary = fmt.Sprintf("%s \u2014 Guard invariant: %s", effectiveSummary, cleanGuardInvariant)
+	}
+
 	idCell := mdutil.FormatInlineCode(mdutil.EscapeTablePipes(cleanID))
 	statusCell := mdutil.EscapeTablePipes(cleanStatus)
-	summaryCell := mdutil.EscapeTablePipes(cleanSummary)
+	summaryCell := mdutil.EscapeTablePipes(effectiveSummary)
 	triageVal := cleanTriage
 	if triageVal == "" {
 		triageVal = "Keep"
@@ -1128,7 +1181,7 @@ func RecordFinding(ctx context.Context, repoRoot string, opts RecordOptions) (*F
 
 	stepBullet := ""
 	if cleanStep != "" {
-		stepBullet = fmt.Sprintf("- **%s (%s):** %s", cleanStep, timestamp, cleanSummary)
+		stepBullet = fmt.Sprintf("- **%s (%s):** %s", cleanStep, timestamp, effectiveSummary)
 	}
 
 	if fctx.storageMode == "chat" {
@@ -1155,6 +1208,8 @@ func RecordFinding(ctx context.Context, repoRoot string, opts RecordOptions) (*F
 			Branch:           fctx.branch,
 			FindingID:        cleanID,
 			Status:           cleanStatus,
+			RealCase:         cleanRealCase,
+			GuardInvariant:   cleanGuardInvariant,
 			Timestamp:        timestamp,
 			Written:          false,
 			DryRun:           opts.DryRun,
@@ -1181,11 +1236,85 @@ func RecordFinding(ctx context.Context, repoRoot string, opts RecordOptions) (*F
 		table = findTableInRangeWithMask(lines, fenced, keptSec.startIdx+1, keptSec.endIdx)
 	}
 
+	effectiveTriage := cleanTriage
+	if effectiveTriage == "" {
+		effectiveTriage = "Keep"
+	}
+	effectiveBar := cleanBar
+	checkSummary := cleanSummary
+	checkRealCase := cleanRealCase
+	checkEffectiveSummary := effectiveSummary
+
+	idCol := -1
+	if table != nil {
+		idCol = colIndex(table.headerCells, []string{"id"})
+	}
+	if table != nil && idCol >= 0 {
+		triageCol := colIndex(table.headerCells, []string{"triage"})
+		barCol := colIndex(table.headerCells, []string{"bar"})
+		summaryCol := colIndex(table.headerCells, []string{"summary", "reason", "notes"})
+		for _, existing := range table.rows {
+			if normalizeIDCell(existing[idCol]) == cleanID {
+				if cleanTriage == "" && triageCol >= 0 && triageCol < len(existing) {
+					effectiveTriage = cleanFindingCell(existing[triageCol])
+				}
+				if cleanBar == "" && barCol >= 0 && barCol < len(existing) {
+					effectiveBar = cleanFindingCell(existing[barCol])
+				}
+				break
+			}
+		}
+		if triageCol < 0 {
+			// Unpersisted --triage cannot satisfy dropped classification on a table without a Triage column.
+			effectiveTriage = ""
+		}
+		if barCol < 0 {
+			// On tables without a Bar column (e.g., default 3-column scaffolds), persist explicit
+			// security/safety --bar exemptions into Summary so the row round-trips cleanly through
+			// findings list / check-bar / sweep-prep / doctor / complete / pre-commit / pre-push.
+			if fctx.mode == config.ModeProject &&
+				fctx.cfg.Bar.RealCasesOnly &&
+				summaryCol >= 0 &&
+				cleanBar != "" &&
+				isSecurityBarField(cleanBar) &&
+				!isSecurityFindingID(cleanID) &&
+				!hasGuardInvariantMarker(effectiveSummary) &&
+				cleanRealCase == "" {
+				effectiveSummary = fmt.Sprintf("%s \u2014 Guard invariant: %s", effectiveSummary, cleanBar)
+				summaryCell = mdutil.EscapeTablePipes(effectiveSummary)
+				if cleanStep != "" {
+					stepBullet = fmt.Sprintf("- **%s (%s):** %s", cleanStep, timestamp, effectiveSummary)
+				}
+			}
+			// Unpersisted --bar cannot exempt the row directly; validate against persisted summary/ID only.
+			effectiveBar = ""
+		}
+		if summaryCol < 0 {
+			// Degenerate table without a Summary/Reason/Notes column drops summaryCell; do not credit it.
+			checkSummary = ""
+			checkRealCase = ""
+			checkEffectiveSummary = ""
+		} else {
+			checkEffectiveSummary = effectiveSummary
+		}
+	}
+	if err := validateRecordRealCaseProvenance(
+		fctx,
+		cleanID,
+		effectiveTriage,
+		effectiveBar,
+		cleanStatus,
+		checkSummary,
+		checkRealCase,
+		checkEffectiveSummary,
+	); err != nil {
+		return nil, err
+	}
+
 	updatedExisting := false
 	renderedRow := ""
 
-	if table != nil && colIndex(table.headerCells, []string{"id"}) >= 0 {
-		idCol := colIndex(table.headerCells, []string{"id"})
+	if table != nil && idCol >= 0 {
 		newRows := make([][]string, 0, len(table.rows)+1)
 		for _, existing := range table.rows {
 			if normalizeIDCell(existing[idCol]) == cleanID {
@@ -1273,6 +1402,8 @@ func RecordFinding(ctx context.Context, repoRoot string, opts RecordOptions) (*F
 		Action:           "record",
 		FindingID:        cleanID,
 		Status:           cleanStatus,
+		RealCase:         cleanRealCase,
+		GuardInvariant:   cleanGuardInvariant,
 		Timestamp:        timestamp,
 		CreatedFile:      createdFile,
 		UpdatedExisting:  updatedExisting,
@@ -1632,7 +1763,8 @@ func CompleteBranch(ctx context.Context, repoRoot string, opts CompleteOptions) 
 	}
 
 	if !createdFile && !opts.Force {
-		if blockers := completeBranchIntegrityBlockers(lines, fctx.storageMode, fctx.branch); len(blockers) > 0 {
+		realCasesOnly := fctx.mode == config.ModeProject && fctx.cfg.Bar.RealCasesOnly
+		if blockers := completeBranchIntegrityBlockers(lines, fctx.storageMode, fctx.branch, realCasesOnly); len(blockers) > 0 {
 			return nil, newFindingsError(
 				"refusing to complete branch %s with unresolved findings hygiene issues (%s); resolve them or pass --force to override",
 				prescreens.RedactSecretsInText(fctx.branch),

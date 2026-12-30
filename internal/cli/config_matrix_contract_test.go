@@ -6235,3 +6235,113 @@ func TestConfigMatrixHygieneAutoCleanAndReceiptTTL(t *testing.T) {
 		t.Errorf("user override receipt_ttl_days = %v, want 7", uRes.Config.Hygiene.ReceiptTTLDays)
 	}
 }
+
+func TestConfigMatrixRealCasesOnlyFindings(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tmp := makeTempDirResolved(t)
+
+	// 1. Project Mode: bar.real_cases_only = true across workflow.findings_hygiene_mode = enforce/advisory/off.
+	for _, tc := range []struct {
+		mode       string
+		wantOK     bool
+		wantStatus string
+	}{
+		{"enforce", false, checks.StatusFail},
+		{"advisory", true, checks.StatusWarn},
+		{"off", true, checks.StatusPass},
+	} {
+		t.Run("project_"+tc.mode, func(t *testing.T) {
+			home := filepath.Join(tmp, "home_"+tc.mode)
+			repo := filepath.Join(tmp, "repo_"+tc.mode)
+			if err := os.MkdirAll(home, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeFixtureFile(t, repo, config.ConfigFilename,
+				"[maldrek]\nprofile = \"strict\"\n\n"+
+					"[maldrek.bar]\nreal_cases_only = true\n\n"+
+					"[maldrek.workflow]\nfindings_hygiene_mode = \""+tc.mode+"\"\n",
+			)
+			writeFixtureFile(t, repo, "docs/findings.md",
+				"# Findings\n\n## Active Branch Steps & Kept Findings\n\n| ID | Status | Summary |\n| --- | --- | --- |\n| `F-1` | Open | Uncited row |\n",
+			)
+			cmInitGitRepo(t, repo, "main", true)
+			runGitFixture(t, repo, "checkout", "-b", "feat/cm-rco")
+
+			rep, err := findings.CheckFindingsHygiene(ctx, repo, findings.HygieneOptions{
+				BaseRef: "main",
+				HomeDir: home,
+			})
+			if err != nil {
+				t.Fatalf("CheckFindingsHygiene(%s): %v", tc.mode, err)
+			}
+			if rep.OK != tc.wantOK || rep.Check.Status != tc.wantStatus {
+				t.Fatalf("mode=%s got OK=%v status=%s detail=%q, want OK=%v status=%s", tc.mode, rep.OK, rep.Check.Status, rep.Check.Detail, tc.wantOK, tc.wantStatus)
+			}
+		})
+	}
+
+	// 2. Global Mode (chat and external): provenance check inactive, MissingRealCaseProvenance is [].
+	for _, sm := range []string{"chat", "external"} {
+		t.Run("global_"+sm, func(t *testing.T) {
+			home := filepath.Join(tmp, "ghome_"+sm)
+			repo := filepath.Join(tmp, "grepo_"+sm)
+			if err := os.MkdirAll(home, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			ucPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ucOpts := config.DefaultUserConfigInitOptions()
+			ucOpts.StateMode = sm
+			ucOpts.Force = true
+			if _, err := config.WriteUserConfig(ucPath, ucOpts); err != nil {
+				t.Fatal(err)
+			}
+			writeFixtureFile(t, repo, "app.go", "package app\n")
+			cmInitGitRepo(t, repo, "main", true)
+			runGitFixture(t, repo, "checkout", "-b", "feat/g-"+sm)
+
+			if _, err := findings.RecordFinding(ctx, repo, findings.RecordOptions{
+				FindingID: "G-1",
+				Status:    "Open",
+				Summary:   "Global row without provenance",
+				HomeDir:   home,
+			}); err != nil {
+				t.Fatalf("global %s RecordFinding: %v", sm, err)
+			}
+			listRes, err := findings.ListFindings(ctx, repo, findings.ListOptions{HomeDir: home})
+			if err != nil {
+				t.Fatalf("global %s ListFindings: %v", sm, err)
+			}
+			if listRes.MissingRealCaseProvenance == nil || len(listRes.MissingRealCaseProvenance) != 0 {
+				t.Fatalf("global %s MissingRealCaseProvenance = %#v, want non-nil empty", sm, listRes.MissingRealCaseProvenance)
+			}
+		})
+	}
+
+	// 3. ModeExcluded: RecordFinding fails closed, ListFindings returns non-nil empty, hygiene skips.
+	t.Run("excluded", func(t *testing.T) {
+		home, exclRepo := cmSetupUserConfigWithExcludedRepo(t, tmp, "excl_rco", nil)
+		if _, err := findings.RecordFinding(ctx, exclRepo, findings.RecordOptions{
+			FindingID: "E-1",
+			Status:    "Open",
+			Summary:   "Should fail",
+			HomeDir:   home,
+		}); err == nil {
+			t.Fatalf("expected RecordFinding to fail closed in ModeExcluded")
+		}
+		listRes, err := findings.ListFindings(ctx, exclRepo, findings.ListOptions{HomeDir: home})
+		if err != nil {
+			t.Fatalf("ListFindings excluded: %v", err)
+		}
+		if listRes.StorageMode != "excluded" || listRes.MissingRealCaseProvenance == nil || len(listRes.MissingRealCaseProvenance) != 0 {
+			t.Fatalf("unexpected excluded ListFindings: %+v", listRes)
+		}
+		rep, err := findings.CheckFindingsHygiene(ctx, exclRepo, findings.HygieneOptions{HomeDir: home})
+		if err != nil || !rep.OK || rep.Mode != config.ModeExcluded || rep.Check.Status != checks.StatusPass {
+			t.Fatalf("unexpected excluded CheckFindingsHygiene: rep=%+v err=%v", rep, err)
+		}
+	})
+}

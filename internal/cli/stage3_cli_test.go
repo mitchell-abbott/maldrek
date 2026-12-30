@@ -463,3 +463,104 @@ func TestStage3Polyglot27AndDogfoodCheckTests(t *testing.T) {
 		t.Errorf("global mode doc_readers len = %d, want 5 (%v)", got, gDrPayload["doc_readers"])
 	}
 }
+
+func TestCLIFindingsRecordAndListRealCasesOnly(t *testing.T) {
+	t.Parallel()
+	tmp := makeTempDirResolved(t)
+	home := filepath.Join(tmp, "home")
+	repo := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFixtureFile(t, repo, config.ConfigFilename,
+		"[maldrek]\nprofile = \"strict\"\n\n[maldrek.bar]\nreal_cases_only = true\n\n[maldrek.docs]\nfindings = \"ledger/items.md\"\n",
+	)
+	initGitFixture(t, repo, "main")
+	runGitFixture(t, repo, "add", ".")
+	runGitFixture(t, repo, "commit", "-m", "init")
+	runGitFixture(t, repo, "checkout", "-b", "feat/cli-rco")
+
+	// 1. Mutual exclusion & empty-flag rejection exit 1.
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"mutual_exclusion", []string{"findings", "record", repo, "--home", home, "--id", "F-1", "--status", "Open", "--summary", "s", "--real-case", "Acme 2026-03-14 https://example.com/1", "--guard-invariant", "docs/intent.md 1.28"}, "cannot combine --real-case with --guard-invariant"},
+		{"empty_real_case", []string{"findings", "record", repo, "--home", home, "--id", "F-1", "--status", "Open", "--summary", "s", "--real-case", "   "}, "--real-case must not be empty"},
+		{"empty_guard_inv", []string{"findings", "record", repo, "--home", home, "--id", "F-1", "--status", "Open", "--summary", "s", "--guard-invariant", ""}, "--guard-invariant must not be empty"},
+		{"missing_provenance", []string{"findings", "record", repo, "--home", home, "--id", "F-1", "--status", "Open", "--summary", "speculative"}, "bar.real_cases_only is enabled"},
+	} {
+		code, out, errOut := runCLI(t, nil, tc.args...)
+		if code != 1 || !strings.Contains(out+errOut, tc.want) {
+			t.Errorf("%s: code=%d out=%q err=%q want=%q", tc.name, code, out, errOut, tc.want)
+		}
+	}
+
+	// 2. Valid --real-case with secret redaction in --json.
+	secret := "ghp_" + "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+	code, recJSON, recErr := runCLI(t, nil,
+		"findings", "record", repo, "--home", home, "--json",
+		"--id", "F-OK", "--status", "Open", "--summary", "Crash on nil",
+		"--real-case", "Acme 2026-03-14 https://example.com/"+secret,
+	)
+	if code != 0 {
+		t.Fatalf("valid --real-case failed (code=%d): out=%s err=%s", code, recJSON, recErr)
+	}
+	if strings.Contains(recJSON, secret) {
+		t.Fatalf("secret leaked in findings record --json: %s", recJSON)
+	}
+	var recPayload map[string]any
+	if err := json.Unmarshal([]byte(recJSON), &recPayload); err != nil {
+		t.Fatal(err)
+	}
+	if rc, _ := recPayload["real_case"].(string); rc == "" {
+		t.Fatalf("expected non-empty real_case in JSON: %s", recJSON)
+	}
+
+	// 3. Valid --guard-invariant succeeds.
+	code, gJSON, gErr := runCLI(t, nil,
+		"findings", "record", repo, "--home", home, "--json",
+		"--id", "F-GUARD", "--status", "Open", "--summary", "Boundary check",
+		"--guard-invariant", "docs/intent.md 1.28",
+	)
+	if code != 0 {
+		t.Fatalf("valid --guard-invariant failed (code=%d): out=%s err=%s", code, gJSON, gErr)
+	}
+	if !strings.Contains(gJSON, `"guard_invariant": "docs/intent.md 1.28"`) {
+		t.Fatalf("expected guard_invariant in JSON: %s", gJSON)
+	}
+
+	// 4. Clean findings list returns non-nil empty missing_real_case_provenance array.
+	code, cleanListJSON, cleanListErr := runCLI(t, nil, "findings", "list", repo, "--home", home, "--json")
+	if code != 0 {
+		t.Fatalf("clean findings list failed (code=%d): %s %s", code, cleanListJSON, cleanListErr)
+	}
+	var cleanPayload map[string]any
+	if err := json.Unmarshal([]byte(cleanListJSON), &cleanPayload); err != nil {
+		t.Fatal(err)
+	}
+	arr, ok := cleanPayload["missing_real_case_provenance"].([]any)
+	if !ok || len(arr) != 0 {
+		t.Fatalf("expected non-nil empty missing_real_case_provenance slice, got %#v", cleanPayload["missing_real_case_provenance"])
+	}
+
+	// 5. Manually insert a non-compliant active row -> findings list emits WARN row + JSON entry.
+	ledgerPath := filepath.Join(repo, "ledger", "items.md")
+	cur, err := os.ReadFile(ledgerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := strings.Replace(string(cur), "| `F-OK` |", "| `F-BAD` | Open | Uncited row |\n| `F-OK` |", 1)
+	if err := os.WriteFile(ledgerPath, []byte(updated), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, warnTable, warnErr := runCLI(t, nil, "findings", "list", repo, "--home", home)
+	if code != 0 || !strings.Contains(warnTable, "WARN") || !strings.Contains(warnTable, "missing_real_case_provenance") || !strings.Contains(warnTable, "F-BAD") {
+		t.Fatalf("expected WARN row for missing_real_case_provenance: code=%d out=%q err=%q", code, warnTable, warnErr)
+	}
+	code, warnJSON, _ := runCLI(t, nil, "findings", "list", repo, "--home", home, "--json")
+	if code != 0 || !strings.Contains(warnJSON, "F-BAD (missing date and source citation)") {
+		t.Fatalf("expected F-BAD in JSON missing_real_case_provenance: code=%d out=%s", code, warnJSON)
+	}
+}

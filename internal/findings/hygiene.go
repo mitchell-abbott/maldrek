@@ -283,6 +283,9 @@ func buildFindingsHygieneCheck(
 	if len(list.MissingDropReasons) > 0 {
 		failReasons = append(failReasons, fmt.Sprintf("dropped findings missing reason: %s", strings.Join(list.MissingDropReasons, ", ")))
 	}
+	if len(list.MissingRealCaseProvenance) > 0 {
+		failReasons = append(failReasons, fmt.Sprintf("active findings missing real_cases_only provenance: %s", strings.Join(list.MissingRealCaseProvenance, ", ")))
+	}
 	if len(list.DuplicateIDs) > 0 {
 		failReasons = append(failReasons, fmt.Sprintf("duplicate finding ID(s): %s", strings.Join(list.DuplicateIDs, ", ")))
 	}
@@ -574,7 +577,7 @@ func loadCommitProjectFindings(
 	}
 
 	res, lines, fenced, sections := buildFindingsListResultWithParsed(
-		blobText, config.ModeProject, "", storageMode, fileLabel, effectiveBranch, normFilter, maxFollowups,
+		blobText, config.ModeProject, "", storageMode, fileLabel, effectiveBranch, normFilter, maxFollowups, cfg.Mode == config.ModeProject && cfg.Bar.RealCasesOnly,
 	)
 	return &loadedFindingsList{
 		result:          res,

@@ -164,6 +164,7 @@ type FindingsListResult struct {
 	MaxFollowupsBeforeCheckin int                     `json:"max_followups_before_checkin"`
 	FollowupCheckinRequired   bool                    `json:"followup_checkin_required"`
 	MissingDropReasons        []string                `json:"missing_drop_reasons"`
+	MissingRealCaseProvenance []string                `json:"missing_real_case_provenance"`
 	DuplicateIDs              []string                `json:"duplicate_ids"`
 	UnknownStatuses           []string                `json:"unknown_statuses"`
 	MalformedRows             []string                `json:"malformed_rows"`
@@ -179,13 +180,14 @@ type FindingsListResult struct {
 func (r *FindingsListResult) RedactedCopy() FindingsListResult {
 	if r == nil {
 		return FindingsListResult{
-			MissingDropReasons:     []string{},
-			DuplicateIDs:           []string{},
-			UnknownStatuses:        []string{},
-			MalformedRows:          []string{},
-			MixedActiveBranches:    []string{},
-			NonConvergenceWarnings: []NonConvergenceWarning{},
-			Items:                  []FindingItem{},
+			MissingDropReasons:        []string{},
+			MissingRealCaseProvenance: []string{},
+			DuplicateIDs:              []string{},
+			UnknownStatuses:           []string{},
+			MalformedRows:             []string{},
+			MixedActiveBranches:       []string{},
+			NonConvergenceWarnings:    []NonConvergenceWarning{},
+			Items:                     []FindingItem{},
 		}
 	}
 	items := make([]FindingItem, len(r.Items))
@@ -212,6 +214,7 @@ func (r *FindingsListResult) RedactedCopy() FindingsListResult {
 		MaxFollowupsBeforeCheckin: r.MaxFollowupsBeforeCheckin,
 		FollowupCheckinRequired:   r.FollowupCheckinRequired,
 		MissingDropReasons:        prescreens.RedactStringSlice(r.MissingDropReasons),
+		MissingRealCaseProvenance: prescreens.RedactStringSlice(r.MissingRealCaseProvenance),
 		DuplicateIDs:              prescreens.RedactStringSlice(r.DuplicateIDs),
 		UnknownStatuses:           prescreens.RedactStringSlice(r.UnknownStatuses),
 		MalformedRows:             prescreens.RedactStringSlice(r.MalformedRows),
@@ -259,6 +262,7 @@ func newEmptyListResult(
 		MaxFollowupsBeforeCheckin: maxFollowups,
 		FollowupCheckinRequired:   false,
 		MissingDropReasons:        []string{},
+		MissingRealCaseProvenance: []string{},
 		DuplicateIDs:              []string{},
 		UnknownStatuses:           []string{},
 		MalformedRows:             []string{},
@@ -407,7 +411,7 @@ func listExternalFindings(
 		return nil, err
 	}
 	res, lines, fenced, sections := buildFindingsListResultWithParsed(
-		text, config.ModeGlobal, "external", "single_file", targetPath, effectiveBranch, normFilter, maxFollowups,
+		text, config.ModeGlobal, "external", "single_file", targetPath, effectiveBranch, normFilter, maxFollowups, false,
 	)
 	return &loadedFindingsList{
 		result:          res,
@@ -533,7 +537,7 @@ func listProjectFindings(
 	}
 
 	res, lines, fenced, sections := buildFindingsListResultWithParsed(
-		text, config.ModeProject, "", storageMode, fileLabel, effectiveBranch, normFilter, maxFollowups,
+		text, config.ModeProject, "", storageMode, fileLabel, effectiveBranch, normFilter, maxFollowups, cfg.Bar.RealCasesOnly,
 	)
 	return &loadedFindingsList{
 		result:          res,
@@ -1012,10 +1016,11 @@ func detectNonConvergenceWarnings(items []FindingItem) []NonConvergenceWarning {
 func buildFindingsListResultWithParsed(
 	text, mode, stateMode, storageMode, file, branch, statusFilter string,
 	maxFollowups int,
+	realCasesOnly bool,
 ) (*FindingsListResult, []string, []bool, []mdSection) {
 	lines := mdutil.SplitLFLines(text)
 	res, parsed := buildFindingsListResultFromLinesWithParsed(
-		lines, mode, stateMode, storageMode, file, branch, statusFilter, maxFollowups,
+		lines, mode, stateMode, storageMode, file, branch, statusFilter, maxFollowups, realCasesOnly,
 	)
 	return res, lines, parsed.fenced, parsed.sections
 }
@@ -1024,9 +1029,10 @@ func buildFindingsListResultFromLines(
 	lines []string,
 	mode, stateMode, storageMode, file, branch, statusFilter string,
 	maxFollowups int,
+	realCasesOnly bool,
 ) *FindingsListResult {
 	res, _ := buildFindingsListResultFromLinesWithParsed(
-		lines, mode, stateMode, storageMode, file, branch, statusFilter, maxFollowups,
+		lines, mode, stateMode, storageMode, file, branch, statusFilter, maxFollowups, realCasesOnly,
 	)
 	return res
 }
@@ -1035,6 +1041,7 @@ func buildFindingsListResultFromLinesWithParsed(
 	lines []string,
 	mode, stateMode, storageMode, file, branch, statusFilter string,
 	maxFollowups int,
+	realCasesOnly bool,
 ) (*FindingsListResult, parsedFindingsData) {
 	parsed := parseActiveFindingsLines(lines)
 
@@ -1048,6 +1055,7 @@ func buildFindingsListResultFromLinesWithParsed(
 		StatusFilter:              statusFilter,
 		MaxFollowupsBeforeCheckin: maxFollowups,
 		MissingDropReasons:        []string{},
+		MissingRealCaseProvenance: []string{},
 		DuplicateIDs:              []string{},
 		UnknownStatuses:           []string{},
 		MalformedRows:             []string{},
@@ -1091,6 +1099,12 @@ func buildFindingsListResultFromLinesWithParsed(
 			res.OpenFollowupCount++
 		}
 
+		if realCasesOnly && item.Category != "dropped" && !isRealCaseExemptGuard(item.ID, item.Bar, item.Summary) {
+			if reason := CheckRealCaseProvenance(item.Summary); reason != "" {
+				res.MissingRealCaseProvenance = append(res.MissingRealCaseProvenance, fmt.Sprintf("%s (%s)", item.ID, reason))
+			}
+		}
+
 		if statusFilter == "all" || item.Category == statusFilter {
 			res.Items = append(res.Items, item)
 		}
@@ -1112,14 +1126,17 @@ func buildFindingsListResultFromLinesWithParsed(
 	return res, parsed
 }
 
-func completeBranchIntegrityBlockers(lines []string, storageMode, branch string) []string {
-	res := buildFindingsListResultFromLines(lines, "", "", storageMode, "", branch, "all", 0)
+func completeBranchIntegrityBlockers(lines []string, storageMode, branch string, realCasesOnly bool) []string {
+	res := buildFindingsListResultFromLines(lines, "", "", storageMode, "", branch, "all", 0, realCasesOnly)
 	var blockers []string
 	if res.OpenCount > 0 {
 		blockers = append(blockers, fmt.Sprintf("%d open finding(s)", res.OpenCount))
 	}
 	if len(res.MissingDropReasons) > 0 {
 		blockers = append(blockers, fmt.Sprintf("dropped findings missing reason: %s", strings.Join(res.MissingDropReasons, ", ")))
+	}
+	if len(res.MissingRealCaseProvenance) > 0 {
+		blockers = append(blockers, fmt.Sprintf("active findings missing real_cases_only provenance: %s", strings.Join(res.MissingRealCaseProvenance, ", ")))
 	}
 	if len(res.DuplicateIDs) > 0 {
 		blockers = append(blockers, fmt.Sprintf("duplicate finding ID(s): %s", strings.Join(res.DuplicateIDs, ", ")))
@@ -1145,7 +1162,7 @@ func HasActiveLedger(cfg *config.Config) bool {
 }
 
 func isSecurityBarField(raw string) bool {
-	low := strings.ToLower(strings.TrimSpace(raw))
+	low := strings.ToLower(strings.TrimSpace(strings.Trim(strings.TrimSpace(raw), "`")))
 	if low == "" {
 		return false
 	}

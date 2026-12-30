@@ -10426,3 +10426,50 @@ func TestSweepPrepFoldedBatchUnfilteredDiffAndSiblingShare(t *testing.T) {
 		}
 	})
 }
+
+func TestSweepPrepPreCommitMissingRealCaseProvenance(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	home, repo := initProjectRepo(t, t.TempDir(), func(cfg *config.Config) {
+		cfg.Bar.RealCasesOnly = true
+		cfg.Workflow.FindingsHygieneMode = "enforce"
+	})
+	writeFile(t, filepath.Join(repo, "app.go"), "package app\nfunc One() int { return 1 }\n")
+	writeFile(t, filepath.Join(repo, "docs", "findings.md"),
+		"# Findings\n\n## Current Branch Overview\n\n| Branch | Started | Status | Next Gate |\n| --- | --- | --- | --- |\n| `feat/swp-rco` | Dec 30, 2026 | Active | Review |\n\n## Active Branch Steps & Kept Findings\n\n| ID | Status | Summary |\n| --- | --- | --- |\n| `F-NOPROV` | Open | Uncited finding row |\n",
+	)
+	initGitMainAndBranch(t, repo, "init", "feat/swp-rco")
+	writeFile(t, filepath.Join(repo, "app.go"), "package app\nfunc One() int { return 2 }\n")
+
+	preRep := runPreCommitSweep(t, repo, home, "precommit_missing_prov")
+	if preRep.PriorFindings == nil {
+		t.Fatalf("expected PriorFindings populated")
+	}
+	wantMissing := []string{"F-NOPROV (missing date and source citation)"}
+	if !reflect.DeepEqual(preRep.PriorFindings.MissingRealCaseProvenance, wantMissing) {
+		t.Fatalf("PriorFindings.MissingRealCaseProvenance = %v, want %v", preRep.PriorFindings.MissingRealCaseProvenance, wantMissing)
+	}
+	pfCheck, ok := findCheck(preRep.Checks, "prior_findings")
+	if !ok || pfCheck.Status != checks.StatusWarn || !strings.Contains(pfCheck.Detail, "missing real_cases_only provenance: F-NOPROV") {
+		t.Fatalf("unexpected prior_findings check: ok=%v %+v", ok, pfCheck)
+	}
+	rendered := strings.Join(renderPriorFindingsSection(preRep.PriorFindings, "", false), "\n")
+	if !strings.Contains(rendered, "**Missing Real-Case Provenance:**") || !strings.Contains(rendered, "F-NOPROV") {
+		t.Fatalf("rendered markdown missing Missing Real-Case Provenance bullet:\n%s", rendered)
+	}
+
+	// Diff-scoped PrepareSweep fails findings_hygiene under enforce mode.
+	sweepRep, err := PrepareSweep(ctx, repo, SweepOptions{
+		AllowDirty:    true,
+		IncludeSkills: boolPtr(false),
+		HomeDir:       home,
+		DiskUsageFn:   ampleDisk,
+	})
+	if err != nil {
+		t.Fatalf("PrepareSweep: %v", err)
+	}
+	hygCheck, ok := findCheck(sweepRep.Checks, "findings_hygiene")
+	if !ok || hygCheck.Status != checks.StatusFail || !strings.Contains(hygCheck.Detail, "F-NOPROV") {
+		t.Fatalf("expected findings_hygiene FAIL mentioning F-NOPROV, got ok=%v %+v", ok, hygCheck)
+	}
+}

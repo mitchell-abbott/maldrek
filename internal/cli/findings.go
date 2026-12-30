@@ -115,13 +115,15 @@ func (a *App) newFindingsActionCommand(
 
 func (a *App) newFindingsRecordCommand() *cobra.Command {
 	var (
-		findingID    string
-		status       string
-		summary      string
-		triage       string
-		bar          string
-		branchStatus string
-		step         string
+		findingID      string
+		status         string
+		summary        string
+		triage         string
+		bar            string
+		realCase       string
+		guardInvariant string
+		branchStatus   string
+		step           string
 	)
 
 	return a.newFindingsActionCommand(
@@ -134,6 +136,8 @@ func (a *App) newFindingsRecordCommand() *cobra.Command {
 			cmd.Flags().StringVar(&summary, "summary", "", "Concise finding summary.")
 			cmd.Flags().StringVar(&triage, "triage", "", "Optional triage column value (e.g., Keep).")
 			cmd.Flags().StringVar(&bar, "bar", "", "Optional Bar category column value.")
+			cmd.Flags().StringVar(&realCase, "real-case", "", "Optional verified real-case citation (<entity> <YYYY-MM-DD> <source>) appended to Summary (required for non-exempt active findings when bar.real_cases_only = true; mutually exclusive with --guard-invariant).")
+			cmd.Flags().StringVar(&guardInvariant, "guard-invariant", "", "Optional docs.intent or safety guard reference exempting this finding under bar.real_cases_only = true (mutually exclusive with --real-case).")
 			cmd.Flags().StringVar(&branchStatus, "branch-status", "", "Optional status text to update in the Current Branch table.")
 			cmd.Flags().StringVar(&step, "step", "", "Optional timestamped step heading to insert in the active branch section.")
 			_ = cmd.MarkFlagRequired("id")
@@ -141,17 +145,28 @@ func (a *App) newFindingsRecordCommand() *cobra.Command {
 			_ = cmd.MarkFlagRequired("summary")
 		},
 		func(ctx context.Context, p findingsActionParams) (*findings.FindingsActionResult, error) {
+			if p.cmd.Flags().Changed("real-case") && p.cmd.Flags().Changed("guard-invariant") {
+				return nil, fmt.Errorf("cannot combine --real-case with --guard-invariant")
+			}
+			if p.cmd.Flags().Changed("real-case") && strings.TrimSpace(realCase) == "" {
+				return nil, fmt.Errorf("--real-case must not be empty or whitespace-only")
+			}
+			if p.cmd.Flags().Changed("guard-invariant") && strings.TrimSpace(guardInvariant) == "" {
+				return nil, fmt.Errorf("--guard-invariant must not be empty or whitespace-only")
+			}
 			return findings.RecordFinding(ctx, p.repoArg, findings.RecordOptions{
-				FindingID:    findingID,
-				Status:       status,
-				Summary:      summary,
-				Triage:       triage,
-				Bar:          bar,
-				Branch:       p.branch,
-				BranchStatus: branchStatus,
-				Step:         step,
-				DryRun:       p.dryRun,
-				HomeDir:      p.homeDir,
+				FindingID:      findingID,
+				Status:         status,
+				Summary:        summary,
+				Triage:         triage,
+				Bar:            bar,
+				RealCase:       realCase,
+				GuardInvariant: guardInvariant,
+				Branch:         p.branch,
+				BranchStatus:   branchStatus,
+				Step:           step,
+				DryRun:         p.dryRun,
+				HomeDir:        p.homeDir,
 			})
 		},
 	)
@@ -206,7 +221,7 @@ func (a *App) newFindingsCompleteCommand() *cobra.Command {
 			cmd.Flags().StringVar(&mergeCommit, "merge-commit", "", "Optional hexadecimal merge commit SHA (7-64 hex chars).")
 			cmd.Flags().BoolVar(&clearActive, "clear-active", true, "Clear non-dropped active branch finding rows while preserving Dropped rows and reasons (default: true).")
 			cmd.Flags().BoolVar(&keepActive, "keep-active", false, "Keep non-dropped active branch finding rows instead of clearing them on completion.")
-			cmd.Flags().BoolVar(&force, "force", false, "Override findings hygiene blockers (open findings, missing drop reasons, duplicate IDs, unknown statuses, malformed rows).")
+			cmd.Flags().BoolVar(&force, "force", false, "Override findings hygiene blockers (open findings, missing drop reasons, missing real_cases_only provenance, duplicate IDs, unknown statuses, malformed rows).")
 			_ = cmd.MarkFlagRequired("summary")
 		},
 		func(ctx context.Context, p findingsActionParams) (*findings.FindingsActionResult, error) {
@@ -337,6 +352,9 @@ func (a *App) newFindingsListCommand() *cobra.Command {
 			}
 			if len(res.MissingDropReasons) > 0 {
 				rows = appendFindingsWarnRow(rows, "missing_drop_reasons", "dropped findings missing reason", res.MissingDropReasons, ", ")
+			}
+			if len(res.MissingRealCaseProvenance) > 0 {
+				rows = appendFindingsWarnRow(rows, "missing_real_case_provenance", "active findings missing real_cases_only provenance", res.MissingRealCaseProvenance, ", ")
 			}
 			if len(res.DuplicateIDs) > 0 {
 				rows = appendFindingsWarnRow(rows, "duplicate_ids", "duplicate finding IDs", res.DuplicateIDs, ", ")
