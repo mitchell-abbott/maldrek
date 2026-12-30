@@ -1019,10 +1019,12 @@ type parsedStewardkitCmd struct {
 	homeFlag     string
 	cacheDirFlag string
 	harnessFlag  string
+	tempPaths    []string
 }
 
 type stewardkitClassification struct {
 	repoWriting        bool
+	mutatingClean      bool
 	writeTargets       []string
 	conditionalTargets []string
 	repoArg            string
@@ -1074,6 +1076,7 @@ func parseStewardkitCommand(args []string) parsedStewardkitCmd {
 			case "--uninstall":
 				res.uninstall = !hasEq || parseStewardkitBoolFlagVal(val)
 			case "--repo", "--out", "--nits-dir", "--settings", "--to", "--home", "--cache-dir", "--harness", "--tests-doc",
+				"--temp-path",
 				"--profile", "--reason", "--branch", "--tier", "--model", "--format", "--mode", "--base", "--base-branch",
 				"--event", "--action", "--scope", "--domain", "--category", "--note", "--summary", "--title", "--status",
 				"--step", "--slot", "--id", "--round", "--pass", "--triage", "--file", "--plan", "--plan-file", "--ttl":
@@ -1101,6 +1104,8 @@ func parseStewardkitCommand(args []string) parsedStewardkitCmd {
 					res.harnessFlag = v
 				case "--tests-doc":
 					res.testsDoc = v
+				case "--temp-path":
+					res.tempPaths = append(res.tempPaths, v)
 				}
 			}
 			continue
@@ -1287,6 +1292,15 @@ func classifyStewardkitCommand(sc parsedShellCmd, cfg *config.Config, opts Guard
 			if parsed.settingsFlag != "" {
 				cls.addConditionalTarget(parsed.settingsFlag)
 			}
+		}
+	case "clean":
+		// External state/cache/temp cleanup only (never repo-writing); gated
+		// under active_freeze while non-dry-run.
+		cls.mutatingClean = true
+		cls.addConditionalTarget(parsed.homeFlag)
+		cls.addConditionalTarget(parsed.cacheDirFlag)
+		for _, tp := range parsed.tempPaths {
+			cls.addConditionalTarget(tp)
 		}
 	case "workflow":
 		return classifyStewardkitWorkflow(parsed, cfg, opts)
@@ -1639,6 +1653,7 @@ func evaluatePreToolUse(
 
 	giCache := newGitignoreEvalCache(resolvedRoot, gitRoots, cfg, caseInsensitive, opts.Platform)
 	hasRepoWriteCmd := false
+	hasMutatingCleanCmd := false
 	hasMutatingGit := false
 	hasMutatingGhPR := false
 	for _, sc := range parsedShell.cmds {
@@ -1649,6 +1664,9 @@ func evaluatePreToolUse(
 			cls := classifyStewardkitCommand(sc, cfg, opts)
 			if cls.repoWriting {
 				hasRepoWriteCmd = true
+			}
+			if cls.mutatingClean {
+				hasMutatingCleanCmd = true
 			}
 			if (len(cls.writeTargets) > 0 || len(cls.conditionalTargets) > 0) && !targetLimitExceeded {
 				swInside, swUnres, dotGit, swLim := resolveStewardkitWriteTargets(
@@ -1670,13 +1688,14 @@ func evaluatePreToolUse(
 	}
 
 	// Active sweep freeze (ALL sessions): block repo writes, mutating git/stewardkit,
-	// user-config set-tier, and mutating gh pr while frozen (gitignored-only local writes are exempt).
+	// non-dry-run maldrek clean, user-config set-tier, and mutating gh pr while frozen
+	// (gitignored-only local writes are exempt).
 	if !nonGitGlobal && resolvedRoot != "" {
 		hasUserConfigSetTier := hasMutatingUserConfigSetTier(parsedShell.cmds)
-		gitignoredOnly := !hasRepoWriteCmd && !hasMutatingGit && !hasMutatingGhPR && !hasUserConfigSetTier &&
+		gitignoredOnly := !hasRepoWriteCmd && !hasMutatingCleanCmd && !hasMutatingGit && !hasMutatingGhPR && !hasUserConfigSetTier &&
 			len(insideRepoPaths) > 0 &&
 			allInsideRepoPathsGitignoredCached(insideRepoPaths, giCache)
-		if (len(insideRepoPaths) > 0 || hasRepoWriteCmd || hasMutatingGit || hasMutatingGhPR || hasUserConfigSetTier) && !gitignoredOnly {
+		if (len(insideRepoPaths) > 0 || hasRepoWriteCmd || hasMutatingCleanCmd || hasMutatingGit || hasMutatingGhPR || hasUserConfigSetTier) && !gitignoredOnly {
 			if dec, err := checkPreToolUseFreeze(ctx, resolvedRoot, cfg, event, opts); err != nil || dec != nil {
 				return dec, err
 			}

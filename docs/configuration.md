@@ -24,13 +24,13 @@ Layer 1: Profile & Schema Defaults        (config.ProfileDefaults[profile] + sch
     │
     ▼
 Layer 2: User-Level Config                (~/.config/maldrek/config.toml)
-    │    • Project Mode: fills ONLY omitted keys from the 47-key personal/workflow/model allowlist
-    │    • Global Mode:  applies all 57 user-level keys (profile, git, hygiene, bar audit controls, docs, workflow, specialists incl. architect_handoff & tier_map, simplify, projectless)
+    │    • Project Mode: fills ONLY omitted keys from the 49-key personal/workflow/model allowlist
+    │    • Global Mode:  applies all 59 user-level keys (profile, git, hygiene, bar audit controls, docs, workflow, specialists incl. architect_handoff & tier_map, simplify, projectless)
     ▼
 Layer 3: Shared Repo Config               (.maldrek.toml — committed, Project Mode only)
-    │    • Team/CI source of truth; wins over Layer 1 and Layer 2 for 45 shared+local keys and 32 repo-locked keys (rejects personal/local-only specialists.tier_map and hygiene.allow_agent_allow_once)
+    │    • Team/CI source of truth; wins over Layer 1 and Layer 2 for 47 shared+local keys and 32 repo-locked keys (rejects personal/local-only specialists.tier_map and hygiene.allow_agent_allow_once)
     ▼
-Layer 4: Local Repo Override              (.maldrek.local.toml — gitignored, 47-key allowlist)
+Layer 4: Local Repo Override              (.maldrek.local.toml — gitignored, 49-key allowlist)
          • Highest precedence for personal/workflow/model preferences; never overrides the 32 repo-locked keys
 ```
 
@@ -38,8 +38,8 @@ Layer 4: Local Repo Override              (.maldrek.local.toml — gitignored, 4
 
 | Mode (`maldrek config`) | When It Activates | Active Layers | Repo Footprint | `external_state_dir` | `maldrek doctor` Behavior |
 | --- | --- | --- | --- | --- | --- |
-| **`project`** | `.maldrek.toml` exists in the repo root (always wins, even if the repo sits under `projectless.exclude_paths`) | Layer 1 -> Layer 2 (**47** keys) -> Layer 3 -> Layer 4 (**47** keys) | Committed `.maldrek.toml` + managed harness shims | `null` | Runs all 13 base diagnostics (including `repo_sync`, `canonical_rules`, `git_hygiene`, `tests_parity` when enabled, `nits_hygiene` when `docs.nits_dir` is enabled, and `findings_hygiene`, plus conditional `workflow`, `schema_version`, `config_backfill`, `non_convergence`, and `scaffold_ci_drift`) |
-| **`global`** | Existing directory with no `.maldrek.toml` and not matched by `projectless.exclude_paths` | Layer 1 -> Layer 2 (full **57** keys + inferred git default branch) -> Layer 4 (**47** keys, if present) | **Zero** — never creates kit files in the repo | Computed when `state_mode = "external"`, else `null` | Skips `repo_sync`, `canonical_rules`, `tests_parity`, & `nits_hygiene`; checks `findings_hygiene` in `external` mode and passes `git_hygiene` on non-git scratch folders |
+| **`project`** | `.maldrek.toml` exists in the repo root (always wins, even if the repo sits under `projectless.exclude_paths`) | Layer 1 -> Layer 2 (**49** keys) -> Layer 3 -> Layer 4 (**49** keys) | Committed `.maldrek.toml` + managed harness shims | `null` | Runs all 15 base diagnostics (including `repo_sync`, `canonical_rules`, `git_hygiene`, `tests_parity` when enabled, `nits_hygiene` when `docs.nits_dir` is enabled, `findings_hygiene`, and advisory `state_disk_usage` & `git_worktrees`, plus conditional `workflow`, `schema_version`, `config_backfill`, `non_convergence`, and `scaffold_ci_drift`) |
+| **`global`** | Existing directory with no `.maldrek.toml` and not matched by `projectless.exclude_paths` | Layer 1 -> Layer 2 (full **59** keys + inferred git default branch) -> Layer 4 (**49** keys, if present) | **Zero** — never creates kit files in the repo | Computed when `state_mode = "external"`, else `null` | Skips `repo_sync`, `canonical_rules`, `tests_parity`, & `nits_hygiene`; checks `findings_hygiene` in `external` mode, reports advisory `state_disk_usage` & `git_worktrees`, and passes `git_hygiene` on non-git scratch folders |
 | **`excluded`** | No `.maldrek.toml` and resolved path matches `projectless.exclude_paths` | Layer 1 -> Layer 2 -> Layer 4 (workflow automation silenced) | **Zero** | `null` | Skips `specialists`, `repo_sync`, `canonical_rules`, `git_hygiene`, `tests_parity`, `nits_hygiene`, & `findings_hygiene` |
 
 > **Inspect effective values anytime:** Run `maldrek config` (or `maldrek config --json`) from anywhere inside a repo to see the active `mode`, `git_repo`, `inferred_default_branch`, `resolved_timezone`, `user_overrides`, `local_overrides`, `sync_drift` (`--json`), `warnings`, effective values, and per-key provenance.
@@ -140,6 +140,8 @@ min_free_disk_gb = 5.0                 # Finite float >= 0 (0 disables disk chec
 disk_check_path = ""                   # "" checks repo root; external paths honored directly
 # max_followups_before_checkin = 2     # Omitted in minimal output when matching profile
 # allow_overnight_loops = false        # Omitted in minimal output when matching profile
+auto_clean_on_delivery = true          # Auto-run safe best-effort cleanup after S10 DELIVERED (opt-out: false or --no-clean)
+receipt_ttl_days = 14                  # Retention days for unreferenced sweeps/*.json receipts (0 disables age expiry)
 
 [maldrek.bar]
 # real_cases_only = false              # Omitted in minimal output when matching profile
@@ -215,9 +217,9 @@ ignore_globs = []                      # Contained repo-relative globs excluded 
 
 ---
 
-### Complete Key-by-Key Reference (All 77 Shared Keys)
+### Complete Key-by-Key Reference (All 79 Shared Keys)
 
-*(77 shared `.maldrek.toml` keys; `ConfigDict` exposes 79 project keys/JSON fields including personal/local-only `specialists.tier_map` and `hygiene.allow_agent_allow_once`, and 81 total schema keys including `[maldrek.projectless]`.)*
+*(79 shared `.maldrek.toml` keys; `ConfigDict` exposes 81 project keys/JSON fields including personal/local-only `specialists.tier_map` and `hygiene.allow_agent_allow_once`, and 83 total schema keys including `[maldrek.projectless]`.)*
 
 #### `[maldrek]` (10 keys)
 
@@ -244,7 +246,7 @@ ignore_globs = []                      # Contained repo-relative globs excluded 
 | `push_policy` | `str` | `"on-delivery"` (all profiles) | Must be `"on-delivery"` (default: commit locally during sweeps and push once at Step 6 delivery) or `"every-commit"` (push `origin` on each checkpoint/fix commit when a remote exists). Omitted in minimal `.maldrek.toml` output when `"on-delivery"` (serialized when `"every-commit"` or `--full`), and intentionally left omitted in shared `.maldrek.toml` by `maldrek sync --backfill-config` so personal `~/.config/maldrek/config.toml` preferences are not shadowed under `profile -> user -> shared -> local` precedence. | **Local & User** (allowed in shared `.maldrek.toml`, user `~/.config/maldrek/config.toml` in both Project & Global Mode, and `.maldrek.local.toml`; all other `git.*` keys stay locked) | `push_policy = "on-delivery"` |
 | `blocked_staged_globs` | `list[str]` | `[".env", ".env.*", "!.env.example", ".maldrek.local.toml", "*.db", "*.sqlite", "*.sqlite3", "*.pem", "*.key"]` | List of non-empty strings (may be empty `[]`); empty or anchor/dot-only patterns (`"!"`, `"!/"`, `"./"`, `"/"`, `"."`) raise `ConfigError`. Checked by `doctor` against staged `ACMR` files (allowing `git rm`). Supports segment-aware gitignore-style `!` negation allowlist entries evaluated in order (last matching rule wins, preserving duplicate order for re-blocking): `*`/`?`/`[...]` match within a single path segment (never crossing `/`), `**` matches across directory segments (`a/**` matches nested files inside `a/`), leading `/` or `./` anchors to the repo root, unanchored patterns without `/` match the filename (basename) at any depth, and trailing `/` matches files inside matching directories. | Locked to shared (allowed in user config for Global Mode) | `blocked_staged_globs = [".env", ".env.*", "!.env.example", "*.pem"]` |
 
-#### `[maldrek.hygiene]` (4 shared keys + 1 personal/local-only key)
+#### `[maldrek.hygiene]` (6 shared keys + 1 personal/local-only key)
 
 | Key | Type | Default (`light` / `standard` / `strict`) | Validation Rules | Override Scope | Example |
 | --- | --- | --- | --- | --- | --- |
@@ -253,6 +255,8 @@ ignore_globs = []                      # Contained repo-relative globs excluded 
 | `max_followups_before_checkin` | `int` | `0` / `2` / `2` | Integer `>= 0` (booleans rejected). `0` disables the follow-up check-in cap. | **Local & User** | `max_followups_before_checkin = 2` |
 | `allow_overnight_loops` | `bool` | `false` / `false` / `false` | Boolean. When `false`, agents stop at a clean checkpoint rather than running unattended overnight. | **Local & User** | `allow_overnight_loops = false` |
 | `allow_agent_allow_once` | `bool` | `true` / `false` / `false` | Strict boolean. Controls whether agents may invoke `maldrek hooks allow-once` inside `PreToolUse` shell calls. When `false`, **all** agent `hooks allow-once` invocations are blocked pre-`allow-once` (`agent_allow_once_blocked`). When `true`, agents may invoke omitted `--action`, `--action all`, and non-owner-only actions (`lead-edit`, `git-mutate`, `protected-file`, `model-inherit`, `architect-spec`), while `--action workflow-override` remains unconditionally owner-terminal-only — and an `--action all` token never satisfies, consumes, or unlocks `workflow-override`. Strictly personal/local-only: rejected in shared `.maldrek.toml` (`ConfigError`) to prevent team-wide guardrail bypasses. | **Personal / Local ONLY** (`.maldrek.local.toml` or user `config.toml`; rejected in `.maldrek.toml`) | `allow_agent_allow_once = true` *(in local/user config)* |
+| `auto_clean_on_delivery` | `bool` | `true` (all profiles) | Strict boolean. Enables safe, best-effort post-delivery cleanup when `maldrek workflow advance --to S10` commits `DELIVERED` state (opt out via `false` or `--no-clean`). Never blocks or rolls back delivery on transient cleanup warnings. | **Local & User** | `auto_clean_on_delivery = true` |
+| `receipt_ttl_days` | `int` | `14` (all profiles) | Integer `>= 0` (booleans and floats rejected). Retention window in days for unreferenced `sweeps/<treeHash>.json` receipts pruned by `maldrek clean`; `0` disables age-based receipt expiry. | **Local & User** | `receipt_ttl_days = 14` |
 
 #### `[maldrek.bar]` (16 keys — 6 audit toggle/mode keys Local & User allowlisted; 10 keys locked to shared in Project Mode)
 
@@ -352,7 +356,7 @@ New config-driven enforcement keys (replacing hardcoded `profile` switches):
 | `min_tokens` | `int` | `50` (all profiles) | Integer in `10..2000` (booleans, floats, strings, and out-of-range values raise `ConfigError`). Minimum token threshold for duplicate code blocks. | **Local & User** | `min_tokens = 50` |
 | `ignore_globs` | `list[str]` | `[]` (all profiles) | List of trimmed, deduplicated non-empty repo-relative glob strings; rejects control characters (NUL, CR, LF, TAB, ESC, DEL), absolute/anchored/UNC/Windows-drive paths, and `..` traversal segments with `ConfigError`. | **Local & User** | `ignore_globs = ["*.pb.go", "generated/**"]` |
 
-> **Scope, backfill, & language parity for `[maldrek.simplify]`:** All 6 `[maldrek.simplify]` keys belong to the **47-key** `.maldrek.local.toml` / Project-Mode user `config.toml` allowlist (shared `.maldrek.toml` wins over user `config.toml` when set, while `.maldrek.local.toml` overrides personally), and are **fail-closed / silenced** in `excluded` mode (no local overrides loaded, mutating commands fail closed, and `doctor` omits `config_backfill`). Existing repos missing `[maldrek.simplify]` or newly added keys such as `auto_sweep` and `dedup_prescreen` are surfaced by `maldrek doctor` (`config_backfill`) and migrated surgically via `maldrek sync --backfill-config` with profile-aware defaults; existing user configs missing non-profile-varying `[maldrek.simplify]` keys (`min_lines`, `test_min_lines`, `min_tokens`, `ignore_globs`) are surfaced and migrated via `maldrek user-config backfill`, which intentionally omits profile-varying `auto_sweep` and `dedup_prescreen` from user `config.toml` so user config never overrides repo profiles. Diff-scoped simplification runs automatically inside `maldrek sweep-prep` when `auto_sweep = true` (without requiring Owner Plan Check-In), while on-demand scoped/baseline sweeps pair `maldrek sweep-prep --simplify [repeatable --scope <path> | --baseline]` (retaining mandatory Owner Plan Check-In on `--scope`/`--baseline`) with the 5th bundled workflow skill (`skills/maldrek-simplify/SKILL.md`) and 4-tier `refactoring` specialist routing (backed by the embedded `refactoring` blueprint and validated showcase `.maldrek/specialists/refactoring/SKILL.md`). Both Tier 1 `dedup_prescreen` and Tier 2 `--simplify` / `auto_sweep` Detectors 1–4 maintain full 27-language (`testparsers.AllLanguageAdapters`) and 9-companion-format (`perfspecs.CompanionFormatNames`) parity—backed in Tier 2 by `SimplifyLanguageRegistry` and `SimplifyCompanionRegistry` (`internal/simplify/registry.go`, declaring explicit `not_applicable` rationales only for declarative/markup/data DSLs and locked in CI by `TestUniversalLanguageParityContract`).
+> **Scope, backfill, & language parity for `[maldrek.simplify]`:** All 6 `[maldrek.simplify]` keys belong to the **49-key** `.maldrek.local.toml` / Project-Mode user `config.toml` allowlist (shared `.maldrek.toml` wins over user `config.toml` when set, while `.maldrek.local.toml` overrides personally), and are **fail-closed / silenced** in `excluded` mode (no local overrides loaded, mutating commands fail closed, and `doctor` omits `config_backfill`). Existing repos missing `[maldrek.simplify]` or newly added keys such as `auto_sweep` and `dedup_prescreen` are surfaced by `maldrek doctor` (`config_backfill`) and migrated surgically via `maldrek sync --backfill-config` with profile-aware defaults; existing user configs missing non-profile-varying `[maldrek.simplify]` keys (`min_lines`, `test_min_lines`, `min_tokens`, `ignore_globs`) are surfaced and migrated via `maldrek user-config backfill`, which intentionally omits profile-varying `auto_sweep` and `dedup_prescreen` from user `config.toml` so user config never overrides repo profiles. Diff-scoped simplification runs automatically inside `maldrek sweep-prep` when `auto_sweep = true` (without requiring Owner Plan Check-In), while on-demand scoped/baseline sweeps pair `maldrek sweep-prep --simplify [repeatable --scope <path> | --baseline]` (retaining mandatory Owner Plan Check-In on `--scope`/`--baseline`) with the 5th bundled workflow skill (`skills/maldrek-simplify/SKILL.md`) and 4-tier `refactoring` specialist routing (backed by the embedded `refactoring` blueprint and validated showcase `.maldrek/specialists/refactoring/SKILL.md`). Both Tier 1 `dedup_prescreen` and Tier 2 `--simplify` / `auto_sweep` Detectors 1–4 maintain full 27-language (`testparsers.AllLanguageAdapters`) and 9-companion-format (`perfspecs.CompanionFormatNames`) parity—backed in Tier 2 by `SimplifyLanguageRegistry` and `SimplifyCompanionRegistry` (`internal/simplify/registry.go`, declaring explicit `not_applicable` rationales only for declarative/markup/data DSLs and locked in CI by `TestUniversalLanguageParityContract`).
 
 ---
 
@@ -360,16 +364,16 @@ New config-driven enforcement keys (replacing hardcoded `profile` switches):
 
 Place an optional, gitignored `.maldrek.local.toml` beside `.maldrek.toml` for personal or machine-specific preferences without touching shared team policy.
 
-### The 47 Allowlisted Local Keys
+### The 49 Allowlisted Local Keys
 
-*(Zero 4th config tier: `.maldrek.local.toml` and Project-Mode user `config.toml` fallback share this exact 47-key allowlist, while the remaining 32 project keys stay locked to shared `.maldrek.toml`.)*
+*(Zero 4th config tier: `.maldrek.local.toml` and Project-Mode user `config.toml` fallback share this exact 49-key allowlist, while the remaining 32 project keys stay locked to shared `.maldrek.toml`.)*
 
-| Table | Allowed Keys (47 total) |
+| Table | Allowed Keys (49 total) |
 | --- | --- |
 | `[maldrek]` (`3`) | `orchestration_mode`, `require_specialist_skills`, `recommended_specialist_catalog` |
 | `[maldrek.git]` (`1`) | `push_policy` |
 | `[maldrek.docs]` (`2`) | `timezone`, `clock_format` |
-| `[maldrek.hygiene]` (`5`) | `min_free_disk_gb`, `disk_check_path`, `max_followups_before_checkin`, `allow_overnight_loops`, `allow_agent_allow_once` *(personal/local-only; rejected in shared `.maldrek.toml`)* |
+| `[maldrek.hygiene]` (`7`) | `min_free_disk_gb`, `disk_check_path`, `max_followups_before_checkin`, `allow_overnight_loops`, `allow_agent_allow_once` *(personal/local-only; rejected in shared `.maldrek.toml`)*, `auto_clean_on_delivery`, `receipt_ttl_days` |
 | `[maldrek.workflow]` (`11`) | `state_machine`, `plan_confirmation`, `sweep_gate`, `independent_triage`, `fix_verify_mode`, `siblings_checked_mode`, `findings_hygiene_mode`, `non_convergence_mode`, `triage_architect_trigger`, `multi_lane_partition`, `context_window_tokens` |
 | `[maldrek.specialists]` (`13`) | `tailor_missing`, `min_match_score`, `ttl_days`, `installed_stale_days`, `model_routing`, `coordinator_model_routing`, `tier_map` *(personal/local-only; rejected in shared `.maldrek.toml`)*, `architect_handoff`, `require_explicit_model`, `model_floor_enforcement`, `architect_provenance`, `coordinator_ack_pause`, `subagent_authority_enforcement` |
 | `[maldrek.simplify]` (`6`) | `auto_sweep`, `dedup_prescreen`, `min_lines`, `test_min_lines`, `min_tokens`, `ignore_globs` |
@@ -447,9 +451,9 @@ User-level config lets you set personal defaults once per machine and automatica
 - **Custom `--home` containment:** Passing `--home <dir>` ignores ambient `$XDG_CONFIG_HOME`, `$XDG_STATE_HOME`, `%APPDATA%`, and `%LOCALAPPDATA%` values pointing outside `<dir>` (including escaping or cyclic symlinks). Relative, drive-relative (`C:foo`), and root-relative (`\foo`) Windows env values always fall back safely to `<home>`.
 - **Symlink safety & external state permissions:** Reading `config.toml` uses `os.Stat` and `fsutil.ReadRegularUTF8Bounded` (following valid file symlinks for dotfiles repos and treating missing or broken symlink paths as absent, while rejecting cyclic symlinks, directories, and non-directory parent paths with `ConfigError`). Writing via `maldrek user-config init` **always refuses** symlinked targets even with `--force`. In Global Mode (`state_mode = "external"`), `findings` and `nits` create external state directories and files with owner-only `0o700` directory and `0o600` file permissions via `fsutil.EnsureContained` and symlink/junction-safe atomic writes.
 
-### All 57 Allowed User-Level Keys
+### All 59 Allowed User-Level Keys
 
-*(Includes all 47 local-allowlisted keys as Project-Mode user fallbacks plus 10 Global/user-only keys: `schema_version`, `profile`, `git.delivery_mode`, `git.blocked_staged_globs`, `bar.{security,performance,verifier,release}_audit_paths`, and `projectless.{state_mode,exclude_paths}`.)*
+*(Includes all 49 local-allowlisted keys as Project-Mode user fallbacks plus 10 Global/user-only keys: `schema_version`, `profile`, `git.delivery_mode`, `git.blocked_staged_globs`, `bar.{security,performance,verifier,release}_audit_paths`, and `projectless.{state_mode,exclude_paths}`.)*
 
 | Table | Key | Type / Default | Scope in Project Mode (`.maldrek.toml` exists) | Scope in Global Mode (no `.maldrek.toml`) |
 | --- | --- | --- | --- | --- |
@@ -462,6 +466,8 @@ User-level config lets you set personal defaults once per machine and automatica
 | `[maldrek.hygiene]` | `max_followups_before_checkin` | `int` (`profile`) | **Project Mode fallback** (if omitted in shared) | Active Global follow-up cap |
 | `[maldrek.hygiene]` | `allow_overnight_loops` | `bool` (`false`) | **Project Mode fallback** (if omitted in shared) | Active Global default |
 | `[maldrek.hygiene]` | `allow_agent_allow_once` | `bool` (`true` in `light`, `false` in `standard`/`strict`) | **Project Mode personal setting** (personal/local ONLY; local overrides user; rejected in `.maldrek.toml`) | Active Global personal setting |
+| `[maldrek.hygiene]` | `auto_clean_on_delivery` | `bool` (`true`) | **Project Mode fallback** (if omitted in shared) | Active Global default |
+| `[maldrek.hygiene]` | `receipt_ttl_days` | `int` (`14`) | **Project Mode fallback** (if omitted in shared; `0` disables age expiry) | Active Global default |
 | `[maldrek.docs]` | `timezone` | `str` (`"local"`) | **Project Mode fallback** (if omitted in shared) | Active Global default |
 | `[maldrek.docs]` | `clock_format` | `str` (`"12h"`) | **Project Mode fallback** (if omitted in shared) | Active Global default |
 | `[maldrek.workflow]` | `state_machine` | `str` (`profile`: `"off"` / `"advisory"` / `"enforce"`) | **Project Mode fallback** (if omitted in shared) | Active Global default |
@@ -906,7 +912,7 @@ Run full environment, manifest, install, config, sync, git hygiene, test-parity,
 - **`0`**: All checks returned `PASS` or advisory `WARN`.
 - **`1`**: At least one check returned `FAIL` (or a fatal `ConfigError` / invalid path occurred).
 
-#### All 13 Base Diagnostics (+ Conditional `schema_version`, `config_backfill`, `workflow`, `scaffold_ci_drift`, & `non_convergence`)
+#### All 15 Base Diagnostics (+ Conditional `schema_version`, `config_backfill`, `workflow`, `scaffold_ci_drift`, & `non_convergence`)
 
 | # | Check | Status Semantics |
 | --- | --- | --- |
@@ -925,6 +931,8 @@ Run full environment, manifest, install, config, sync, git hygiene, test-parity,
 | 11 | `tests_parity` | `PASS` (`skipped`) in `global`/`excluded` modes or when `bar.require_tests_doc_parity = false`. When enabled in `project` mode: `PASS` on 1:1 parity, `WARN` when tests doc is missing or `unsupported_lang` detected, `FAIL` on symlinks, parity gaps, parse errors, or doc-reader violations. |
 | 12 | `nits_hygiene` *(project mode, when `docs.nits_dir` enabled)* | Runs `nits.LintNits` alongside `<nits_dir>` / `<nits_dir>/archive` symlink containment checks: returns `PASS` when `<nits_dir>` does not exist yet (or skipped when `workflow.findings_hygiene_mode = "off"`, the `light` profile default; `"advisory"` downgrades `FAIL` to `WARN` unless `--strict` is passed) or all active files are clean with resolved/closed nit count `< 10` (`NitsArchiveWarnThreshold`); `FAIL` on monolithic nits files (`nits.md`, `docs/nits.md`, `<nits_dir>.md`), non-empty category files missing a valid nits table (`missing_table`), malformed/truncated table rows (`malformed_row`), unrecognized statuses (`unknown_status`), duplicate explicit IDs (`duplicate_id`), symlinks, escapes, non-directory archive paths, or encoding/read errors; advisory `WARN` on duplicate open fingerprints (`duplicate_open_fingerprint`), `exempt_review_files_drift`, or `>= 10` resolved/closed rows (suggesting `maldrek nits archive`). |
 | 13 | `findings_hygiene` *(when shared config is valid; Project Mode and Global Mode `external`)* | Validates structural integrity of the active findings ledger across Project Mode (when `docs.findings` is enabled) and Global Mode `external` (`projectless.state_mode = "external"`): checks duplicate IDs, unrecognized statuses, malformed table rows, mixed active branches, missing drop reasons, deleted committed `Dropped` rows, and (in single-file ledgers) fails closed whenever a branch stamped `Completed` retains uncleared non-dropped active rows (`PASS` when clean, skipped when `workflow.findings_hygiene_mode = "off"` — `light` profile default — or in `excluded` / Global `chat` / disabled `docs.findings = ""`, or when ledger does not exist yet; `FAIL` on integrity violations, symlinks, escapes, or read errors). |
+| 14 | `state_disk_usage` *(advisory-only)* | Measures external per-repo state subdirectories (`sweeps/`, `specs/`, `workflow/`, `compaction/`) and the tailored cache directory using bounded, symlink-safe pure-FS inspection (`fsutil.DirSizeNoFollow`). Never returns `FAIL`; skipped cleanly in `excluded` mode. |
+| 15 | `git_worktrees` *(advisory-only)* | Inspects linked git worktrees pure-FS (`gitutil.ListLinkedWorktreesPureFS`, zero git subprocesses) without modifying or deleting worktrees. Returns `PASS` when clean or non-git/excluded, and advisory `WARN` when stale/missing/malformed linked worktrees are detected (suggesting `git worktree list` / `git worktree prune`). Never returns `FAIL`. |
 | * | `workflow` *(emitted when shared config is valid and `mode != "excluded"`)* | `PASS` (`skipped`) when `workflow.state_machine = "off"` or non-git; `PASS` when active or absent (`no active branch workflow` or `phase=<P> commit_status=<S> plan_mode=<M>`); `WARN` on detached `HEAD` or live Git drift (`phase=<P> commit_status=<S> drift=<reason>`); `FAIL` on fatal git inspection errors or invalid/corrupt workflow state. |
 | * | `non_convergence` *(conditional, emitted after `findings_hygiene` when triggered)* | Honors `workflow.non_convergence_mode` (decoupled from `workflow.findings_hygiene_mode`): skipped/omitted cleanly when `"off"` (`light` default) or when clean, and emits a non-blocking advisory `WARN` on 2+ consecutive review rounds touching the same file under `"advisory"` or `"enforce"` (kept non-blocking in `doctor`/`check-bar` for CI while `sweep-prep` fails closed under `"enforce"` unless `--ack-non-convergence` is passed and warns under `"advisory"`). |
 | * | `scaffold_ci_drift` *(optional, Project Mode when committed `.github/workflows/maldrek-*.yml` exist)* | Emits `PASS` when committed `.github/workflows/maldrek-*.yml` workflows match `.maldrek.toml` and a non-blocking advisory `WARN` on drift (`maldrek scaffold-ci --check`; omitted when neither scaffolded workflow exists). |
@@ -1632,7 +1640,7 @@ Manage the zero-footprint external per-branch **Workflow State Machine** (`S0`�
 - **`maldrek workflow plan [repo] --mode detailed|discovery [--plan <text> | --plan-file <path>] [--base <ref>] [--branch <name>] [--dry-run] [--home <dir>] [--json]`:** Updates `S1` plan, promotes `discovery -> detailed`, or retargets the locked base ref in any non-`DELIVERED` phase (`--mode` optional when `--base` is passed).
 - **`maldrek workflow confirm [repo] --owner-approved [--note <text>] [--branch <name>] [--home <dir>] [--json]`:** Locks `PlanConfirmed = true` and `OwnerConfirmed = true` on registered tasks (stateless `Stop` hooks check `active_freeze` only).
 - **`maldrek workflow status [repo] [--branch <name>] [--base <ref>] [--reconcile] [--home <dir>] [--json]`:** Read-only phase, tasks, `drift_detected`, `next_required_step`, and effective `[maldrek.workflow]` config; `--reconcile` persists live Git drift reconciliation.
-- **`maldrek workflow advance [repo] --to <phase> [--event <label>] [--reason <text>] [--architect-required] [--base <ref>] [--branch <name>] [--dry-run] [--home <dir>] [--json]`:** Executes a guarded transition across the all-edges statechart (`S0`–`S10`, `S7A`, `S7B`, `S8B`; `S9 -> S4` is removed and replaced by `S9 -> S7A`), enforcing deterministic `S7A -> S7B` triggers (`security-audit` Critical/High > 0, `architect_handoff = "always"`, `Round >= 2`, `>= 2` distinct failing passes or `triage` `findings >= 5`, failed `in_loop` task triggers, or `sweep-stamp --pass triage --architect-required`), persisted spec revision sync, `PassTriage` stamp check on `S7 -> S7A -> S4` (when `independent_triage = true && state_machine = "enforce" && sweep_gate != "off"`, and not entering from `S8`/`S9`/`S10`), pure read-only `--dry-run` (zero directory or lockfile creation), and `History` entries recording live `HeadSHA` and `NonExemptTreeHash`.
+- **`maldrek workflow advance [repo] --to <phase> [--event <label>] [--reason <text>] [--architect-required] [--no-clean] [--base <ref>] [--branch <name>] [--dry-run] [--home <dir>] [--json]`:** Executes a guarded transition across the all-edges statechart (`S0`–`S10`, `S7A`, `S7B`, `S8B`; `S9 -> S4` is removed and replaced by `S9 -> S7A`), enforcing deterministic `S7A -> S7B` triggers (`security-audit` Critical/High > 0, `architect_handoff = "always"`, `Round >= 2`, `>= 2` distinct failing passes or `triage` `findings >= 5`, failed `in_loop` task triggers, or `sweep-stamp --pass triage --architect-required`), persisted spec revision sync, `PassTriage` stamp check on `S7 -> S7A -> S4` (when `independent_triage = true && state_machine = "enforce" && sweep_gate != "off"`, and not entering from `S8`/`S9`/`S10`), pure read-only `--dry-run` (zero directory or lockfile creation), and `History` entries recording live `HeadSHA` and `NonExemptTreeHash`. On transition to `S10` (`DELIVERED`), persists the atomic `DELIVERED` state first and then triggers safe, best-effort post-delivery cleanup when `hygiene.auto_clean_on_delivery = true` (opt out via `--no-clean`; cleanup warnings never fail delivery).
 - **`maldrek workflow task {add, record, remove} [repo]`:**
   - `add`: `--id <id> --slot pre_loop|in_loop|post_loop --title <text> [--domain <slug>] [--branch <name>] [--home <dir>] [--json]`
   - `record`: `--id <id> --status running|clean|failed [--findings <N>] [--severity-tally <C/H/M/L>] [--agent-id <id>] [--loaded-skill <skill>] [--note <text>] [--base <ref>] [--branch <name>] [--home <dir>] [--json]` *(cross-verifies `SWEPT_CLEAN`, live tree hash, and matching `spawn_log.json` entries — exact `TreeHash` when frozen AND spawn timestamp `>=` latest `S8` entry on hooked multi-agent harnesses — for `in_loop` domain tasks)*
@@ -1645,6 +1653,32 @@ Manage the zero-footprint external per-branch **Workflow State Machine** (`S0`�
 - **`1`**: Guard/validation/policy/state-transition/containment error.
 - **`2`**: CLI usage error (missing required flags, mutually exclusive `--plan`/`--plan-file`, or invalid `--task` format).
 
-### 20. `maldrek completion {bash, zsh, fish, powershell}`
+### 20. `maldrek clean [repo]`
+
+Deterministically prune stale external per-repo state (`sweeps/`, `specs/`, `workflow/`, `compaction/`), stale/invalid tailored cache entries, and managed or explicit temp artifacts without ever modifying repository files, active sweep freeze lockfiles, or linked git worktrees. Walks upward to `.maldrek.toml` (stopping at `.git`), supports Project Mode and zero-footprint Global Mode, and returns a no-op `ok: true` summary in `excluded` mode. Permitted for Lead and `git-workflow` outside `active_freeze` in `hooks guard`; freeze-blocked during an active sweep freeze (plus defense-in-depth `skipped_active_freeze` in `hygiene.Clean`) while `--dry-run` remains allowed.
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `repo` | `.` | Target repository directory (mutually exclusive with `--repo`, exit `2`). |
+| `--repo <dir>` | `.` | Explicit target repository directory. |
+| `--home <dir>` | current home | Override user home directory. |
+| `--cache-dir <dir>` | OS cache dir | Override external tailored-specialist cache root directory. |
+| `--base <ref>` | configured/inferred default | Base git ref used when evaluating stale branch state. |
+| `--dry-run` | `false` | Report prunable entries and byte totals without deleting anything. |
+| `--json` | `false` | Emit structured JSON output (`ok`, `mode`, `dry_run`, `repo_root`, `state_dir`, `cache_dir`, `skipped_active_freeze`, `state`, `cache`, `temps`, `total_pruned`, `total_freed_bytes`, `warnings`). |
+| `--state` | default all | Clean external per-repo state (`sweeps/`, `specs/`, `workflow/`, `compaction/`). |
+| `--cache` | default all | Prune stale/invalid tailored cache entries. |
+| `--temps` | default all | Clean managed temp artifacts under external state and cache directories. |
+| `--temp-path <path>` | none | Repeatable explicit temp path to remove safely (symlink-safe; all explicit paths are validated fail-closed before any mutation occurs). |
+
+When none of `--state`, `--cache`, `--temps`, or `--temp-path` is passed, `maldrek clean` cleans all three scopes (`state`, `cache`, and `temps`).
+
+#### Exit Codes (`maldrek clean`)
+
+- **`0`**: Operation succeeded (including `--dry-run`, `ModeExcluded` no-op, and `skipped_active_freeze` advisory skip).
+- **`1`**: Operational, validation, containment, or config error (e.g., invalid explicit `--temp-path`).
+- **`2`**: CLI usage error (e.g., combining positional `[repo]` with `--repo`, invalid flags).
+
+### 21. `maldrek completion {bash, zsh, fish, powershell}`
 
 Generate native shell autocompletion scripts directly from Cobra for `bash`, `zsh`, `fish`, or `powershell` (run `maldrek completion <shell> --help` for per-shell installation instructions).

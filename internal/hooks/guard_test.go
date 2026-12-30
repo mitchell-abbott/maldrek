@@ -5633,3 +5633,73 @@ func TestGuardAllowsLeadCompactionCommandsAndBlocksInRepoHome(t *testing.T) {
 		}
 	}
 }
+
+func TestHooksGuardCleanCommandRules(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+	opts := GuardOptions{HomeDir: home, Env: env}
+
+	mustEvalBash := func(t *testing.T, agentType, cmd string) *GuardDecision {
+		t.Helper()
+		payload, merr := prescreens.MarshalJSONNoEscape(GuardInput{
+			ToolName:  "Bash",
+			AgentType: agentType,
+			ToolInput: map[string]any{"command": cmd},
+		})
+		if merr != nil {
+			t.Fatalf("MarshalJSONNoEscape: %v", merr)
+		}
+		dec, err := EvaluateGuard(ctx, repo, payload, opts)
+		if err != nil {
+			t.Fatalf("EvaluateGuard(%q): %v", cmd, err)
+		}
+		return dec
+	}
+
+	// 1. Outside freeze: Lead allowed to run maldrek clean and maldrek clean --dry-run.
+	for _, cmd := range []string{
+		"maldrek clean",
+		"maldrek clean --dry-run",
+		"maldrek clean --temp-path " + filepath.Join(t.TempDir(), "scratch"),
+	} {
+		if dec := mustEvalBash(t, "", cmd); dec.Decision != GuardDecisionAllow {
+			t.Errorf("Lead outside freeze %q = %+v, want allow", cmd, dec)
+		}
+	}
+
+	// 2. Outside freeze: git-workflow subagent allowed to run maldrek clean.
+	if dec := mustEvalBash(t, "git-workflow", "maldrek clean"); dec.Decision != GuardDecisionAllow {
+		t.Errorf("git-workflow outside freeze maldrek clean = %+v, want allow", dec)
+	}
+
+	// 3. Unsafe --temp-path targeting .git/hooks or protected docs/intent.md MUST be denied.
+	if dec := mustEvalBash(t, "", "maldrek clean --temp-path .git/hooks"); dec.Decision != GuardDecisionDeny || dec.Rule != "git_hook_bypass" {
+		t.Errorf("maldrek clean --temp-path .git/hooks = %+v, want deny/git_hook_bypass", dec)
+	}
+	if dec := mustEvalBash(t, "git-workflow", "maldrek clean --temp-path docs/intent.md"); dec.Decision != GuardDecisionDeny || dec.Rule != "protected_files" {
+		t.Errorf("git-workflow maldrek clean --temp-path docs/intent.md = %+v, want deny/protected_files", dec)
+	}
+	if dec := mustEvalBash(t, "", "maldrek clean --temp-path docs/intent.md"); dec.Decision != GuardDecisionDeny {
+		t.Errorf("Lead maldrek clean --temp-path docs/intent.md = %+v, want deny", dec)
+	}
+
+	// 4. During active_freeze: mutating maldrek clean denied (active_freeze), --dry-run allowed.
+	if _, err := sweepreceipt.AcquireFreeze(ctx, repo, sweepreceipt.FreezeOptions{
+		BaseRef: "main",
+		Reason:  "freeze clean test",
+		HomeDir: home,
+		Env:     env,
+	}); err != nil {
+		t.Fatalf("AcquireFreeze: %v", err)
+	}
+	if dec := mustEvalBash(t, "", "maldrek clean"); dec.Decision != GuardDecisionDeny || dec.Rule != "active_freeze" {
+		t.Errorf("during freeze maldrek clean = %+v, want deny/active_freeze", dec)
+	}
+	if dec := mustEvalBash(t, "git-workflow", "maldrek clean"); dec.Decision != GuardDecisionDeny || dec.Rule != "active_freeze" {
+		t.Errorf("during freeze git-workflow maldrek clean = %+v, want deny/active_freeze", dec)
+	}
+	if dec := mustEvalBash(t, "", "maldrek clean --dry-run"); dec.Decision != GuardDecisionAllow {
+		t.Errorf("during freeze maldrek clean --dry-run = %+v, want allow", dec)
+	}
+}

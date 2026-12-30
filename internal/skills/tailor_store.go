@@ -169,6 +169,8 @@ type TailorStoreOptions struct {
 	Platform string
 	// Now overrides time.Now for deterministic TTL tests.
 	Now func() time.Time
+	// DryRun reports planned cache removals and freed bytes without deleting files.
+	DryRun bool
 }
 
 // TailoredSkillValidationRecord captures a root-confined, Gate A-E validated
@@ -213,8 +215,10 @@ func (r TailoredSkillValidationRecord) MarshalJSON() ([]byte, error) {
 type TailorCacheCleanResult struct {
 	CacheDir       string   `json:"cache_dir"`
 	RemovedDomains []string `json:"removed_domains"`
+	RemovedPaths   []string `json:"removed_paths,omitempty"`
 	KeptDomains    []string `json:"kept_domains"`
 	Skipped        []string `json:"skipped,omitempty"`
+	FreedBytes     int64    `json:"freed_bytes,omitempty"`
 }
 
 // RedactedCopy returns a deep copy of TailorCacheCleanResult with guaranteed
@@ -229,8 +233,10 @@ func (r *TailorCacheCleanResult) RedactedCopy() TailorCacheCleanResult {
 	return TailorCacheCleanResult{
 		CacheDir:       prescreens.RedactSecretsInText(r.CacheDir),
 		RemovedDomains: prescreens.RedactStringSlice(r.RemovedDomains),
+		RemovedPaths:   redactOptionalStringSlice(r.RemovedPaths),
 		KeptDomains:    prescreens.RedactStringSlice(r.KeptDomains),
 		Skipped:        redactOptionalStringSlice(r.Skipped),
+		FreedBytes:     r.FreedBytes,
 	}
 }
 
@@ -585,6 +591,13 @@ func resolveTailorCacheBaseForStore(opts TailorStoreOptions) (string, error) {
 		}
 	}
 	return validateCacheBaseDir(osNativeCacheSubdir(homePath, plat), "home cache directory")
+}
+
+// ResolveTailorCacheBase resolves the external tailored-specialist cache base
+// directory honoring opts.CacheDirOverride, explicit Env, HomeDir isolation,
+// and OS-native cache defaults.
+func ResolveTailorCacheBase(opts TailorStoreOptions) (string, error) {
+	return resolveTailorCacheBaseForStore(opts)
 }
 
 // ResolveTailorCacheRoot resolves the base tailored specialist cache directory
@@ -1681,11 +1694,19 @@ func cleanTailoredCache(opts TailorStoreOptions, live *TailorFingerprint, clearA
 		}
 
 		relSkill := path.Join(name, "SKILL.md")
+		domainDir := filepath.Join(cacheDir, name)
 		finfo, ferr := rootHandle.Lstat(relSkill)
 		if ferr != nil {
 			if errors.Is(ferr, os.ErrNotExist) {
-				if rmErr := rootHandle.Remove(name); rmErr == nil {
+				stats, _ := fsutil.DirSizeNoFollow(domainDir, 0)
+				if opts.DryRun {
 					res.RemovedDomains = append(res.RemovedDomains, name)
+					res.RemovedPaths = append(res.RemovedPaths, domainDir)
+					res.FreedBytes += stats.Bytes
+				} else if rmErr := rootHandle.Remove(name); rmErr == nil {
+					res.RemovedDomains = append(res.RemovedDomains, name)
+					res.RemovedPaths = append(res.RemovedPaths, domainDir)
+					res.FreedBytes += stats.Bytes
 				}
 				continue
 			}
@@ -1709,27 +1730,39 @@ func cleanTailoredCache(opts TailorStoreOptions, live *TailorFingerprint, clearA
 			}
 		}
 
+		stats, _ := fsutil.DirSizeNoFollow(domainDir, 0)
+		if opts.DryRun {
+			res.RemovedDomains = append(res.RemovedDomains, name)
+			res.RemovedPaths = append(res.RemovedPaths, domainDir)
+			res.FreedBytes += stats.Bytes
+			continue
+		}
 		if rmErr := rootHandle.Remove(relSkill); rmErr != nil {
 			res.Skipped = append(res.Skipped, fmt.Sprintf("%s: remove SKILL.md failed: %v", name, rmErr))
 			continue
 		}
 		_ = rootHandle.Remove(name)
 		res.RemovedDomains = append(res.RemovedDomains, name)
+		res.RemovedPaths = append(res.RemovedPaths, domainDir)
+		res.FreedBytes += stats.Bytes
 	}
 
 	sort.Strings(res.RemovedDomains)
+	sort.Strings(res.RemovedPaths)
 	sort.Strings(res.KeptDomains)
 	sort.Strings(res.Skipped)
 
 	// Close root handle before attempting safe parent-rooted removal of empty cacheDir (Windows-safe).
 	_ = rootHandle.Close()
-	if cacheBase, bErr := resolveTailorCacheBaseForStore(cacheOpts); bErr == nil {
-		if parentRoot, _, pErr := openVerifiedSegmentsInRoot(cacheBase, []string{"maldrek", "tailored"}); pErr == nil {
-			base := filepath.Base(cacheDir)
-			if info, lErr := parentRoot.Lstat(base); lErr == nil && !fsutil.IsInfoSymlinkOrJunction(info) && info.IsDir() {
-				_ = parentRoot.Remove(base)
+	if !opts.DryRun {
+		if cacheBase, bErr := resolveTailorCacheBaseForStore(cacheOpts); bErr == nil {
+			if parentRoot, _, pErr := openVerifiedSegmentsInRoot(cacheBase, []string{"maldrek", "tailored"}); pErr == nil {
+				base := filepath.Base(cacheDir)
+				if info, lErr := parentRoot.Lstat(base); lErr == nil && !fsutil.IsInfoSymlinkOrJunction(info) && info.IsDir() {
+					_ = parentRoot.Remove(base)
+				}
+				_ = parentRoot.Close()
 			}
-			_ = parentRoot.Close()
 		}
 	}
 	return res, nil

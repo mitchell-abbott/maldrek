@@ -26,6 +26,7 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/doctor"
 	"github.com/mitchell-abbott/maldrek/v3/internal/findings"
 	"github.com/mitchell-abbott/maldrek/v3/internal/hooks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/hygiene"
 	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
 	"github.com/mitchell-abbott/maldrek/v3/internal/nits"
 	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
@@ -1252,6 +1253,10 @@ func TestSecurityAndGitInvariantsContract(t *testing.T) {
 			{"hooks.CompactionCursor", hooks.CompactionCursor{}},
 			{"hooks.PersistTaskResult", hooks.PersistTaskResult{}},
 			{"hooks.CompactionCheckResult", hooks.CompactionCheckResult{}},
+			// hygiene
+			{"hygiene.CleanScopeResult", hygiene.CleanScopeResult{}},
+			{"hygiene.CleanResult", hygiene.CleanResult{}},
+			{"hygiene.StateDiskUsageReport", hygiene.StateDiskUsageReport{}},
 			// installer
 			{"installer.InstallAction", installer.InstallAction{}},
 			{"installer.SyncAction", installer.SyncAction{}},
@@ -1351,6 +1356,7 @@ func TestSecurityAndGitInvariantsContract(t *testing.T) {
 			{"sweepreceipt.ShowSpecResult", sweepreceipt.ShowSpecResult{}},
 			{"sweepreceipt.ClearSpecResult", sweepreceipt.ClearSpecResult{}},
 			{"sweepreceipt.WorkflowTask", sweepreceipt.WorkflowTask{}},
+			{"sweepreceipt.WorkflowCleanupSummary", sweepreceipt.WorkflowCleanupSummary{}},
 			{"sweepreceipt.WorkflowTransitionEntry", sweepreceipt.WorkflowTransitionEntry{}},
 			{"sweepreceipt.BranchWorkflowState", sweepreceipt.BranchWorkflowState{}},
 			{"sweepreceipt.WorkflowPhaseStatus", sweepreceipt.WorkflowPhaseStatus{}},
@@ -1369,7 +1375,7 @@ func TestSecurityAndGitInvariantsContract(t *testing.T) {
 		}
 		targetPkgs := []string{
 			"checkbar", "config", "detect", "doctor",
-			"findings", "hooks", "installer", "nits", "prescreens", "scaffoldci",
+			"findings", "hooks", "hygiene", "installer", "nits", "prescreens", "scaffoldci",
 			"simplify", "skills", "sweepprep", "sweepreceipt", "testparity",
 		}
 		for _, pkgName := range targetPkgs {
@@ -1620,6 +1626,7 @@ func TestSecurityAndGitInvariantsContract(t *testing.T) {
 			"internal/findings",
 			"internal/nits",
 			"internal/doctor",
+			"internal/hygiene",
 			"internal/simplify",
 		}
 		prefixes := []string{
@@ -2237,7 +2244,7 @@ func demo(ctx context.Context, gitBin, raw, safeVal string) {
 	t.Run("ArchitecturalRatchetInvariants", func(t *testing.T) {
 		t.Parallel()
 
-		// (a) Locked immediate internal/ package allowlist (exact 28 packages).
+		// (a) Locked immediate internal/ package allowlist (exact 29 packages).
 		wantInternalPkgs := []string{
 			"checkbar",
 			"checks",
@@ -2250,6 +2257,7 @@ func demo(ctx context.Context, gitBin, raw, safeVal string) {
 			"gitutil",
 			"harnesses",
 			"hooks",
+			"hygiene",
 			"installer",
 			"markers",
 			"mdutil",

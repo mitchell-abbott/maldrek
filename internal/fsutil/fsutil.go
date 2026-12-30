@@ -398,3 +398,118 @@ func RemoveDirNoFollow(root string) error {
 	}
 	return firstErr
 }
+
+// DirSizeStats summarizes regular file sizes and counts discovered by DirSizeNoFollow.
+type DirSizeStats struct {
+	Bytes     int64
+	Files     int
+	Truncated bool
+}
+
+// RemoveFileNoFollow unlinks a single regular file without following symlinks
+// or NTFS junctions. Returns (0, false, nil) if path does not exist,
+// ErrSymlinkOrJunction if the leaf is a symlink or junction, and ErrInvalidPath
+// if path is empty, contains NUL, is a filesystem root, or is a directory.
+func RemoveFileNoFollow(path string) (int64, bool, error) {
+	if err := validateRawPath(path); err != nil {
+		return 0, false, err
+	}
+	if IsFilesystemRoot(path) {
+		return 0, false, fmt.Errorf("%w: refusing to remove filesystem root: %s", ErrInvalidPath, path)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, false, nil
+		}
+		return 0, false, err
+	}
+	if IsInfoSymlinkOrJunction(info) {
+		return 0, false, fmt.Errorf("%w: %s", ErrSymlinkOrJunction, path)
+	}
+	if info.IsDir() {
+		return 0, false, fmt.Errorf("%w: path is a directory: %s", ErrInvalidPath, path)
+	}
+	if !info.Mode().IsRegular() {
+		return 0, false, fmt.Errorf("%w: %s", ErrNotRegularFile, path)
+	}
+	size := info.Size()
+	if remErr := os.Remove(path); remErr != nil {
+		if errors.Is(remErr, os.ErrNotExist) {
+			return 0, false, nil
+		}
+		return 0, false, remErr
+	}
+	return size, true, nil
+}
+
+// DirSizeNoFollow sums regular file byte sizes and file counts under root
+// without following symlinks or NTFS junctions. Returns zero DirSizeStats if
+// root does not exist, ErrSymlinkOrJunction if root itself is a symlink or
+// junction, and sets Truncated=true when maxEntries > 0 limits traversal.
+func DirSizeNoFollow(root string, maxEntries int) (DirSizeStats, error) {
+	if err := validateRawPath(root); err != nil {
+		return DirSizeStats{}, err
+	}
+	info, err := os.Lstat(root)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return DirSizeStats{}, nil
+		}
+		return DirSizeStats{}, err
+	}
+	if IsInfoSymlinkOrJunction(info) {
+		return DirSizeStats{}, fmt.Errorf("%w: %s", ErrSymlinkOrJunction, root)
+	}
+	if !info.IsDir() {
+		if info.Mode().IsRegular() {
+			return DirSizeStats{Bytes: info.Size(), Files: 1}, nil
+		}
+		return DirSizeStats{}, nil
+	}
+
+	var stats DirSizeStats
+	visited := 0
+	walkErr := filepath.WalkDir(root, func(p string, d fs.DirEntry, wErr error) error {
+		if wErr != nil {
+			if errors.Is(wErr, os.ErrNotExist) {
+				return nil
+			}
+			return wErr
+		}
+		if p == root {
+			return nil
+		}
+		if maxEntries > 0 && visited >= maxEntries {
+			stats.Truncated = true
+			return filepath.SkipAll
+		}
+		visited++
+
+		entryInfo, lErr := d.Info()
+		if lErr != nil {
+			if errors.Is(lErr, os.ErrNotExist) {
+				return nil
+			}
+			return nil
+		}
+		if IsInfoSymlinkOrJunction(entryInfo) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if entryInfo.IsDir() {
+			return nil
+		}
+		if entryInfo.Mode().IsRegular() {
+			stats.Bytes += entryInfo.Size()
+			stats.Files++
+		}
+		return nil
+	})
+	if walkErr != nil {
+		return stats, walkErr
+	}
+	return stats, nil
+}

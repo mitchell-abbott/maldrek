@@ -1474,8 +1474,8 @@ func TestSyncBackfillConfigAndUserConfigBackfillCLI(t *testing.T) {
 	if bfResp["ok"] != true || bfResp["action"] != "would-update" || bfResp["dry_run"] != true {
 		t.Errorf("unexpected dry-run JSON: %+v", bfResp)
 	}
-	if changes, ok := bfResp["changes"].([]any); !ok || len(changes) != 5 {
-		t.Errorf("unexpected dry-run changes (want 5: catalog, git, bar, specialists, simplify): %+v", bfResp["changes"])
+	if changes, ok := bfResp["changes"].([]any); !ok || len(changes) != 6 {
+		t.Errorf("unexpected dry-run changes (want 6: catalog, git, hygiene, bar, specialists, simplify): %+v", bfResp["changes"])
 	}
 
 	code, realOut, errOut := runCLI(t, nil, "user-config", "backfill", "--home", home, "--json")

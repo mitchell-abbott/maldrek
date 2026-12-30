@@ -1,8 +1,11 @@
 package gitutil
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sort"
 	"strings"
 
 	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
@@ -121,4 +124,114 @@ func ResolveGitControlDirsPureFS(startDir string) GitControlDirs {
 		}
 		cur = parent
 	}
+}
+
+// LinkedWorktreeEntry describes a linked git worktree discovered under
+// <commonDir>/worktrees/ via pure filesystem inspection.
+type LinkedWorktreeEntry struct {
+	Name        string // basename under <commonDir>/worktrees/
+	AdminDir    string // <commonDir>/worktrees/<Name>
+	GitDirPath  string // resolved path in gitdir file (<worktree>/.git)
+	WorktreeDir string // filepath.Dir(GitDirPath) when ending in ".git"
+	Branch      string // short branch name if HEAD is "ref: refs/heads/<branch>"; "" if detached
+	Missing     bool   // true if WorktreeDir or GitDirPath does not exist
+	Locked      bool   // true if <AdminDir>/locked exists
+	LockReason  string // optional first line of <AdminDir>/locked
+	Malformed   bool   // true if gitdir is missing, empty, symlink, or invalid
+}
+
+// ListLinkedWorktreesPureFS inspects <commonDir>/worktrees/ using pure
+// filesystem calls (zero git subprocesses) and returns entries sorted by Name.
+// Returns (nil, nil) when repoRoot is not a git repo or has no worktrees dir.
+func ListLinkedWorktreesPureFS(repoRoot string) ([]LinkedWorktreeEntry, error) {
+	ctrl := ResolveGitControlDirsPureFS(repoRoot)
+	commonDir := ctrl.GitCommonDir
+	if commonDir == "" {
+		commonDir = ctrl.GitDir
+	}
+	if commonDir == "" {
+		return nil, nil
+	}
+
+	worktreesDir := filepath.Join(commonDir, "worktrees")
+	dirEntries, err := os.ReadDir(worktreesDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+
+	sort.Slice(dirEntries, func(i, j int) bool {
+		return dirEntries[i].Name() < dirEntries[j].Name()
+	})
+
+	caseInsensitive := runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+	results := make([]LinkedWorktreeEntry, 0, len(dirEntries))
+	for _, de := range dirEntries {
+		name := de.Name()
+		adminDir := filepath.Join(worktreesDir, name)
+		dinfo, lErr := os.Lstat(adminDir)
+		if lErr != nil {
+			if errors.Is(lErr, os.ErrNotExist) {
+				continue
+			}
+			continue
+		}
+		if fsutil.IsInfoSymlinkOrJunction(dinfo) || !dinfo.IsDir() {
+			continue
+		}
+
+		entry := LinkedWorktreeEntry{
+			Name:     name,
+			AdminDir: adminDir,
+		}
+
+		gitdirFile := filepath.Join(adminDir, "gitdir")
+		gdInfo, gdErr := os.Lstat(gitdirFile)
+		if gdErr != nil || fsutil.IsInfoSymlinkOrJunction(gdInfo) || !gdInfo.Mode().IsRegular() {
+			entry.Malformed = true
+		} else if rawGitDir, ok := ReadBoundedGitPointerLine(adminDir, "gitdir"); !ok || rawGitDir == "" || strings.ContainsRune(rawGitDir, 0) {
+			entry.Malformed = true
+		} else {
+			resolvedGitDir := ResolveGitPointerDir(adminDir, rawGitDir)
+			if resolvedGitDir == "" {
+				entry.Malformed = true
+			} else {
+				entry.GitDirPath = resolvedGitDir
+				base := filepath.Base(resolvedGitDir)
+				isDotGit := (caseInsensitive && strings.EqualFold(base, ".git")) || base == ".git"
+				if isDotGit {
+					entry.WorktreeDir = filepath.Dir(resolvedGitDir)
+				} else {
+					entry.WorktreeDir = resolvedGitDir
+				}
+				if _, wtErr := os.Lstat(entry.WorktreeDir); errors.Is(wtErr, os.ErrNotExist) {
+					entry.Missing = true
+				}
+				if _, gpErr := os.Lstat(entry.GitDirPath); errors.Is(gpErr, os.ErrNotExist) {
+					entry.Missing = true
+				}
+			}
+		}
+
+		if headLine, ok := ReadBoundedGitPointerLine(adminDir, "HEAD"); ok {
+			if branch, isHead := strings.CutPrefix(headLine, "ref: refs/heads/"); isHead {
+				entry.Branch = strings.TrimSpace(branch)
+			}
+		}
+
+		lockedFile := filepath.Join(adminDir, "locked")
+		if lockInfo, lockErr := os.Lstat(lockedFile); lockErr == nil {
+			entry.Locked = true
+			if !fsutil.IsInfoSymlinkOrJunction(lockInfo) && lockInfo.Mode().IsRegular() {
+				if reason, ok := ReadBoundedGitPointerLine(adminDir, "locked"); ok {
+					entry.LockReason = reason
+				}
+			}
+		}
+
+		results = append(results, entry)
+	}
+	return results, nil
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -12,6 +13,7 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/doctor"
+	"github.com/mitchell-abbott/maldrek/v3/internal/hygiene"
 	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 )
@@ -48,6 +50,7 @@ func (a *App) newDoctorCommand() *cobra.Command {
 				AllowMissingSpecialists: allowMissingSpecialists,
 				CacheDirOverride:        strings.TrimSpace(cacheDirFlag),
 				WorkflowChecker:         doctorWorkflowCheck,
+				StateDiskUsageChecker:   doctorStateDiskUsageCheck,
 			}
 			applyChangedFlag(cmd.Flags(), "min-free-disk-gb", minFreeDiskGB, &opts.MinFreeGB)
 
@@ -143,5 +146,64 @@ func doctorWorkflowCheck(ctx context.Context, repoRoot string, cfg *config.Confi
 			res.State.CommitStatus,
 			res.State.PlanMode,
 		)),
+	}
+}
+
+func doctorStateDiskUsageCheck(ctx context.Context, repoRoot string, cfg *config.Config, opts doctor.DoctorOptions) checks.CheckResult {
+	var nowFn func() time.Time
+	if opts.Now != nil {
+		fixed := *opts.Now
+		nowFn = func() time.Time { return fixed }
+	}
+	rep, err := hygiene.InspectStateDiskUsage(ctx, repoRoot, hygiene.CleanOptions{
+		HomeDir:          opts.HomeDir,
+		CacheDirOverride: opts.CacheDirOverride,
+		Config:           cfg,
+		Env:              opts.Env,
+		Platform:         opts.Platform,
+		Now:              nowFn,
+	})
+	if err != nil {
+		return checks.CheckResult{
+			Name:   "state_disk_usage",
+			Status: checks.StatusWarn,
+			Detail: prescreens.RedactSecretsInText(err.Error()),
+		}
+	}
+	if rep == nil {
+		return checks.CheckResult{
+			Name:   "state_disk_usage",
+			Status: checks.StatusPass,
+			Detail: "total=0 B (sweeps=0 B, specs=0 B, workflow=0 B, compaction=0 B, cache=0 B)",
+		}
+	}
+	detail := fmt.Sprintf(
+		"total=%s (sweeps=%s, specs=%s, workflow=%s, compaction=%s, cache=%s)",
+		formatHumanBytes(rep.TotalBytes),
+		formatHumanBytes(rep.SweepsBytes),
+		formatHumanBytes(rep.SpecsBytes),
+		formatHumanBytes(rep.WorkflowBytes),
+		formatHumanBytes(rep.CompactionBytes),
+		formatHumanBytes(rep.CacheBytes),
+	)
+	if rep.Truncated {
+		detail += ", truncated"
+	}
+	if rep.PrunableCount > 0 {
+		detail += fmt.Sprintf(
+			"; %d prunable item(s) (%s) — run 'maldrek clean --dry-run'",
+			rep.PrunableCount,
+			formatHumanBytes(rep.PrunableBytes),
+		)
+		return checks.CheckResult{
+			Name:   "state_disk_usage",
+			Status: checks.StatusWarn,
+			Detail: prescreens.RedactSecretsInText(detail),
+		}
+	}
+	return checks.CheckResult{
+		Name:   "state_disk_usage",
+		Status: checks.StatusPass,
+		Detail: prescreens.RedactSecretsInText(detail),
 	}
 }

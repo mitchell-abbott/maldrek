@@ -35,6 +35,10 @@ var (
 	userGitBackfillSpecs = []backfillKeySpec{
 		{key: "push_policy", tomlVal: tomlStr(DefaultGitPushPolicy), expected: DefaultGitPushPolicy},
 	}
+	hygieneBackfillSpecs = []backfillKeySpec{
+		{key: "auto_clean_on_delivery", tomlVal: tomlBool(DefaultHygieneAutoCleanOnDelivery), expected: DefaultHygieneAutoCleanOnDelivery},
+		{key: "receipt_ttl_days", tomlVal: fmt.Sprintf("%d", DefaultHygieneReceiptTTLDays), expected: int64(DefaultHygieneReceiptTTLDays)},
+	}
 )
 
 func projectSpecialistsBackfillSpecs(profile string) []backfillKeySpec {
@@ -663,6 +667,7 @@ func BackfillProjectConfigTOML(text, label string) (*BackfillResult, error) {
 
 	backfillProfile := resolveBackfillProfile(origParsed)
 	targets := []tableBackfillTarget{
+		{tableName: "hygiene", specs: hygieneBackfillSpecs},
 		{tableName: "bar", specs: barAuditBackfillSpecs(origParsed)},
 		{tableName: "specialists", specs: projectSpecialistsBackfillSpecs(backfillProfile)},
 		{tableName: "simplify", specs: simplifyBackfillSpecs(backfillProfile)},
@@ -722,6 +727,7 @@ func BackfillUserConfigTOML(text, label string) (*BackfillResult, error) {
 	backfillProfile := resolveBackfillProfile(origParsed)
 	targets := []tableBackfillTarget{
 		{tableName: "git", specs: userGitBackfillSpecs},
+		{tableName: "hygiene", specs: hygieneBackfillSpecs},
 		{tableName: "bar", specs: userBarAuditBackfillSpecs(origParsed)},
 		{tableName: "specialists", specs: userSpecialistsBackfillSpecs(backfillProfile)},
 		{tableName: "simplify", specs: userSimplifyBackfillSpecs(backfillProfile)},

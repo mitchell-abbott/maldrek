@@ -2961,3 +2961,83 @@ func TestRedactTailorContextSecretsNeedlePrechecksAndSanitizeFact(t *testing.T) 
 		}
 	})
 }
+
+func TestTailorCacheCleanDryRunFreedBytesAndResolveBase(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	cacheBase := t.TempDir()
+	cfg := makeProjectConfig("cache", ".maldrek/specialists", 30)
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+
+	opts := TailorStoreOptions{
+		RepoRoot:         repo,
+		Config:           cfg,
+		CacheDirOverride: cacheBase,
+		Now:              func() time.Time { return now },
+	}
+
+	gotBase, err := ResolveTailorCacheBase(opts)
+	if err != nil {
+		t.Fatalf("ResolveTailorCacheBase: %v", err)
+	}
+	wantBase, _ := fsutil.ResolveExistingPrefix(cacheBase)
+	if gotBase != wantBase {
+		t.Fatalf("ResolveTailorCacheBase = %q, want %q", gotBase, wantBase)
+	}
+
+	freshContent := makeTailoredSkillDoc("maldrek-tailored-backend", "backend", "2.0.0", "stack-a", "rules-a", now.Format(time.RFC3339))
+	staleContent := makeTailoredSkillDoc("maldrek-tailored-frontend", "frontend", "1.0.0", "stack-old", "rules-old", now.Add(-40*24*time.Hour).Format(time.RFC3339))
+	if _, err := WriteTailoredSkill(opts, "backend", freshContent); err != nil {
+		t.Fatalf("WriteTailoredSkill(backend): %v", err)
+	}
+	stalePath, err := WriteTailoredSkill(opts, "frontend", staleContent)
+	if err != nil {
+		t.Fatalf("WriteTailoredSkill(frontend): %v", err)
+	}
+	staleSize := int64(len(staleContent))
+	live := TailorFingerprint{MaldrekVersion: "2.0.0", StackManifestHash: "stack-a", RulesHash: "rules-a"}
+
+	// DryRun reports RemovedDomains, RemovedPaths, and FreedBytes without deleting files.
+	dryOpts := opts
+	dryOpts.DryRun = true
+	dryRes, err := PruneTailoredCache(dryOpts, live)
+	if err != nil {
+		t.Fatalf("PruneTailoredCache(DryRun): %v", err)
+	}
+	if !slices.Equal(dryRes.RemovedDomains, []string{"frontend"}) {
+		t.Fatalf("dryRes.RemovedDomains = %v, want [frontend]", dryRes.RemovedDomains)
+	}
+	if !slices.Equal(dryRes.KeptDomains, []string{"backend"}) {
+		t.Fatalf("dryRes.KeptDomains = %v, want [backend]", dryRes.KeptDomains)
+	}
+	if len(dryRes.RemovedPaths) != 1 || filepath.Base(dryRes.RemovedPaths[0]) != "frontend" {
+		t.Fatalf("dryRes.RemovedPaths = %v, want [*/frontend]", dryRes.RemovedPaths)
+	}
+	if dryRes.FreedBytes != staleSize {
+		t.Fatalf("dryRes.FreedBytes = %d, want %d", dryRes.FreedBytes, staleSize)
+	}
+	if _, err := os.Stat(stalePath); err != nil {
+		t.Fatalf("DryRun unexpectedly deleted stale file: %v", err)
+	}
+
+	// Real prune deletes the stale file and reports identical FreedBytes.
+	realRes, err := PruneTailoredCache(opts, live)
+	if err != nil {
+		t.Fatalf("PruneTailoredCache(real): %v", err)
+	}
+	if !slices.Equal(realRes.RemovedDomains, []string{"frontend"}) || realRes.FreedBytes != staleSize {
+		t.Fatalf("realRes = %+v, want frontend freed=%d", realRes, staleSize)
+	}
+	if _, err := os.Stat(stalePath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected stale file deleted, stat err=%v", err)
+	}
+
+	// ClearTailoredCache DryRun leaves fresh file intact.
+	clearDry, err := ClearTailoredCache(dryOpts)
+	if err != nil {
+		t.Fatalf("ClearTailoredCache(DryRun): %v", err)
+	}
+	if !slices.Equal(clearDry.RemovedDomains, []string{"backend"}) || clearDry.FreedBytes != int64(len(freshContent)) {
+		t.Fatalf("clearDry = %+v, want backend freed=%d", clearDry, len(freshContent))
+	}
+}

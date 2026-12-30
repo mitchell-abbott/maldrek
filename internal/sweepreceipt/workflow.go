@@ -1,6 +1,7 @@
 package sweepreceipt
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -609,6 +610,40 @@ type ConfirmPlanOptions struct {
 	Note          string
 }
 
+// WorkflowCleanupSummary summarizes optional post-delivery hygiene cleanup.
+type WorkflowCleanupSummary struct {
+	Ran           bool     `json:"ran"`
+	SkippedReason string   `json:"skipped_reason,omitempty"` // "disabled_by_config", "disabled_by_flag", "dry_run", "active_freeze"
+	PrunedCount   int      `json:"pruned_count"`
+	FreedBytes    int64    `json:"freed_bytes"`
+	Warnings      []string `json:"warnings"`
+}
+
+// RedactedCopy returns a non-mutating copy of WorkflowCleanupSummary with
+// guaranteed non-nil Warnings and secret redaction across all string fields.
+func (c *WorkflowCleanupSummary) RedactedCopy() WorkflowCleanupSummary {
+	if c == nil {
+		return WorkflowCleanupSummary{
+			Warnings: []string{},
+		}
+	}
+	return WorkflowCleanupSummary{
+		Ran:           c.Ran,
+		SkippedReason: prescreens.RedactSecretsInText(c.SkippedReason),
+		PrunedCount:   c.PrunedCount,
+		FreedBytes:    c.FreedBytes,
+		Warnings:      prescreens.RedactStringSlice(c.Warnings),
+	}
+}
+
+type workflowCleanupSummaryAlias WorkflowCleanupSummary
+
+// MarshalJSON serializes WorkflowCleanupSummary using SetEscapeHTML(false),
+// guaranteed non-nil Warnings, and defense-in-depth secret redaction.
+func (c WorkflowCleanupSummary) MarshalJSON() ([]byte, error) {
+	return prescreens.MarshalJSONNoEscape(workflowCleanupSummaryAlias(c.RedactedCopy()))
+}
+
 // AdvanceWorkflowOptions configures AdvanceBranchWorkflow.
 type AdvanceWorkflowOptions struct {
 	WorkflowOptions
@@ -617,6 +652,8 @@ type AdvanceWorkflowOptions struct {
 	Reason                 string
 	ArchitectRequired      bool
 	ArchitectTriggerReason string
+	NoClean                bool
+	DeliveryCleaner        func(ctx context.Context, repoRoot string, cfg *config.Config, baseRef string) (*WorkflowCleanupSummary, error)
 }
 
 // AddTaskOptions configures AddWorkflowTask.
@@ -769,17 +806,18 @@ func (r WorkflowStatusResult) MarshalJSON() ([]byte, error) {
 
 // WorkflowMutationResult is the structured result returned by mutating workflow operations.
 type WorkflowMutationResult struct {
-	OK               bool                 `json:"ok"`
-	Mode             string               `json:"mode"`
-	DryRun           bool                 `json:"dry_run"`
-	Branch           string               `json:"branch"`
-	BranchKey        string               `json:"branch_key,omitempty"`
-	WorkflowPath     string               `json:"workflow_path,omitempty"`
-	DriftDetected    bool                 `json:"drift_detected"`
-	DriftReason      string               `json:"drift_reason,omitempty"`
-	NextRequiredStep string               `json:"next_required_step"`
-	State            *BranchWorkflowState `json:"state,omitempty"`
-	Warnings         []string             `json:"warnings"`
+	OK               bool                    `json:"ok"`
+	Mode             string                  `json:"mode"`
+	DryRun           bool                    `json:"dry_run"`
+	Branch           string                  `json:"branch"`
+	BranchKey        string                  `json:"branch_key,omitempty"`
+	WorkflowPath     string                  `json:"workflow_path,omitempty"`
+	DriftDetected    bool                    `json:"drift_detected"`
+	DriftReason      string                  `json:"drift_reason,omitempty"`
+	NextRequiredStep string                  `json:"next_required_step"`
+	State            *BranchWorkflowState    `json:"state,omitempty"`
+	Cleanup          *WorkflowCleanupSummary `json:"cleanup,omitempty"`
+	Warnings         []string                `json:"warnings"`
 }
 
 // RedactedCopy returns a deep, non-mutating copy of WorkflowMutationResult.
@@ -794,6 +832,11 @@ func (r *WorkflowMutationResult) RedactedCopy() WorkflowMutationResult {
 		sc := r.State.RedactedCopy()
 		stateCopy = &sc
 	}
+	var cleanupCopy *WorkflowCleanupSummary
+	if r.Cleanup != nil {
+		cc := r.Cleanup.RedactedCopy()
+		cleanupCopy = &cc
+	}
 	return WorkflowMutationResult{
 		OK:               r.OK,
 		Mode:             sanitizeSpecInline(r.Mode),
@@ -805,6 +848,7 @@ func (r *WorkflowMutationResult) RedactedCopy() WorkflowMutationResult {
 		DriftReason:      sanitizeSpecInline(r.DriftReason),
 		NextRequiredStep: sanitizeSpecInline(r.NextRequiredStep),
 		State:            stateCopy,
+		Cleanup:          cleanupCopy,
 		Warnings:         sanitizeSpecInlineSlice(r.Warnings),
 	}
 }
@@ -818,18 +862,24 @@ func (r WorkflowMutationResult) MarshalJSON() ([]byte, error) {
 		sw := toBranchWorkflowStateWire(*rc.State)
 		stateWire = &sw
 	}
+	var cleanupWire *workflowCleanupSummaryAlias
+	if rc.Cleanup != nil {
+		cw := workflowCleanupSummaryAlias(*rc.Cleanup)
+		cleanupWire = &cw
+	}
 	wire := struct {
-		OK               bool                     `json:"ok"`
-		Mode             string                   `json:"mode"`
-		DryRun           bool                     `json:"dry_run"`
-		Branch           string                   `json:"branch"`
-		BranchKey        string                   `json:"branch_key,omitempty"`
-		WorkflowPath     string                   `json:"workflow_path,omitempty"`
-		DriftDetected    bool                     `json:"drift_detected"`
-		DriftReason      string                   `json:"drift_reason,omitempty"`
-		NextRequiredStep string                   `json:"next_required_step"`
-		State            *branchWorkflowStateWire `json:"state,omitempty"`
-		Warnings         []string                 `json:"warnings"`
+		OK               bool                         `json:"ok"`
+		Mode             string                       `json:"mode"`
+		DryRun           bool                         `json:"dry_run"`
+		Branch           string                       `json:"branch"`
+		BranchKey        string                       `json:"branch_key,omitempty"`
+		WorkflowPath     string                       `json:"workflow_path,omitempty"`
+		DriftDetected    bool                         `json:"drift_detected"`
+		DriftReason      string                       `json:"drift_reason,omitempty"`
+		NextRequiredStep string                       `json:"next_required_step"`
+		State            *branchWorkflowStateWire     `json:"state,omitempty"`
+		Cleanup          *workflowCleanupSummaryAlias `json:"cleanup,omitempty"`
+		Warnings         []string                     `json:"warnings"`
 	}{
 		OK:               rc.OK,
 		Mode:             rc.Mode,
@@ -841,6 +891,7 @@ func (r WorkflowMutationResult) MarshalJSON() ([]byte, error) {
 		DriftReason:      rc.DriftReason,
 		NextRequiredStep: rc.NextRequiredStep,
 		State:            stateWire,
+		Cleanup:          cleanupWire,
 		Warnings:         rc.Warnings,
 	}
 	return prescreens.MarshalJSONNoEscape(wire)

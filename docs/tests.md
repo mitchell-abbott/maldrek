@@ -46,6 +46,13 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestHasFailures`: Verifies that `HasFailures` returns true only when at least one check result has `FAIL` status, returning false for nil, empty, `PASS`-only, and `PASS`/`WARN` slices.
 - `TestCheckResultJSON`: Verifies lossless JSON marshaling and unmarshaling of `CheckResult` fields (`name`, `status`, `detail`).
 
+### internal/cli/clean_test.go
+
+- `TestCleanCommand_JSONTableScopesDryRunAndErrors`: Verifies `maldrek clean` dry-run JSON reporting without deleting stale receipts, human table output on live state cleanup, rejection of combined positional and `--repo` arguments, refusal of unsafe repository `--temp-path` targets, and removal of valid temp files under `os.TempDir()`.
+- `TestCleanCommand_ExcludedAndGlobalModes`: Verifies `maldrek clean --dry-run --json` succeeds with mode-appropriate payloads in both Excluded Mode and Global Mode while leaving repository files untouched.
+- `TestWorkflowAdvanceS10_DeliveryCleanupFlagsAndConfig`: Verifies `workflow advance --to S10 --event delivered` runs automatic post-delivery cleanup by default, skips cleanup with `disabled_by_flag` under `--no-clean`, and skips with `disabled_by_config` when `hygiene.auto_clean_on_delivery` is disabled locally.
+- `TestDoctorCommand_StateDiskUsageAndGitWorktrees`: Verifies `maldrek doctor` reports `git_worktrees` and advisory `state_disk_usage` warnings when stale prunable state exists, transitioning `state_disk_usage` back to `PASS` after `maldrek clean --state`.
+
 ### internal/cli/cli_test.go
 
 - `TestVersionFlag`: Verifies that `--version` prints the formatted `maldrek` version string and exits cleanly.
@@ -80,6 +87,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestConfigMatrixHygieneAllowAgentAllowOnce`: Verifies `hygiene.allow_agent_allow_once` inclusion in the 47-key local override allowlist, profile-aware defaults (`light` enabled, `standard` and `strict` disabled) via `maldrek config --json`, `.maldrek.local.toml` override resolution with `local` source attribution, and fail-closed rejection when placed in shared `.maldrek.toml`.
 - `TestConfigSovereigntyStrictProfileRelaxationContract`: Verifies that starting from the strict profile, relaxing each workflow gate key, specialist enforcement key, agent allow-once toggle, skill binding requirement, architect handoff, model routing, coordinator routing, tier-map domain override, automatic simplification toggle, and bar audit mode cleanly relaxes or bypasses its live runtime gate across hooks, native Git hooks, workflow transitions, sweep preparation, stamping, verification, and spec persistence.
 - `TestConfigMatrixBlockedNewGlobs`: Verifies config-matrix enforcement of shared-only `bar.blocked_new_globs` across operating modes, override layers, and rejection of local or user-config overrides.
+- `TestConfigMatrixHygieneAutoCleanAndReceiptTTL`: Verifies `hygiene.auto_clean_on_delivery` and `hygiene.receipt_ttl_days` defaults across all profiles, `.maldrek.local.toml` overrides (including disabling receipt TTL expiry), fail-closed rejection of negative TTL values, and Project-Mode user-config fallback resolution.
 
 ### internal/cli/harness_parity_contract_test.go
 
@@ -118,6 +126,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestOrchestrationModeMatrixArchitectSpecAndHooksGuard`: Verifies Architect Spec CLI access and non-blocking `hooks guard` missing-spec advisory behavior across all orchestration modes (`subagents`, `auto`, and `single-agent`).
 - `TestOrchestrationModeMatrixWorkflowStateMachine`: Verifies workflow initialization, owner confirmation, status reporting, and effective enforcement mode parity across single-agent, subagents, and auto orchestration modes.
 - `TestSingleAgentMultiLaneSequentialGuidanceContract`: Verifies multi-lane review partition output emits sequential single-agent pass guidance under `single-agent` orchestration mode without fabricating parallel subagents.
+- `TestOrchestrationModeMatrixCleanAndDoctorHygieneChecks`: Verifies `maldrek clean --dry-run --json` and `maldrek doctor --json` (`state_disk_usage` and `git_worktrees`) succeed cleanly across all combinations of orchestration modes (`subagents`, `auto`, `single-agent`) and profiles (`light`, `standard`, `strict`).
 
 ### internal/cli/pr2_cli_test.go
 
@@ -235,6 +244,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestBarBlockedNewGlobs`: Verifies validation and ordered `!` negation matching semantics for shared-only `bar.blocked_new_globs` in config loading.
 - `TestResolvePlatformBaseDirWindowsHostXDGFallback`: Verifies `resolvePlatformBaseDir` honors valid Windows-host XDG base directories on simulated POSIX targets while rejecting non-absolute values.
 - `TestDetectGitContextPureFSNonGitAndCancelledCtx`: Verifies `DetectGitContext` returns the non-git default fallback for non-git directories and cancelled contexts using pure-FS checks without falling back to git subprocesses.
+- `TestHygienePostTaskKeysDefaultsValidationPrecedenceSerializationAndBackfill`: Verifies non-profile-varying defaults for `hygiene.auto_clean_on_delivery` and `hygiene.receipt_ttl_days`, valid zero-TTL disabling and `RedactedCopy` preservation, fail-closed type and range validation across project, user, and local layers, full precedence order (`default -> user -> shared -> local`), `DumpUserConfig` omission semantics, and idempotent project and user TOML backfill.
 
 ### internal/config/legacy_migrate_test.go
 
@@ -295,6 +305,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestDoctorLegacyMigrationCheck`: Verifies `doctor`'s `legacy_migration` check passes on clean `maldrek` repositories and warns when legacy `.stewardkit.toml` config or `.stewardkit/specialists` directories remain.
 - `TestDoctorLegacyFallbackParity`: Runs `repo_sync` in Project Mode on legacy `.stewardkit.toml` repositories rather than skipping as global mode, honors `.stewardkit.local.toml`, and filters reserved legacy `steward-*` skills from specialist discovery.
 - `TestCheckGitHygieneWithOptionsAndRunDoctorSingleRepoRoot`: Verifies `CheckGitHygieneWithOptions` with pre-resolved git state across non-git Global/Project modes, clean repos, dirty default branches, and blocked staged globs, and confirms `RunDoctor` preserves fatal git failure statuses in `findings_hygiene` and `workflow` when `PATH` is empty.
+- `TestCheckStateDiskUsageAndGitWorktrees`: Verifies `CheckStateDiskUsage` across Excluded Mode, injected warning checkers, pure-FS symlink-safe byte accounting, and Global Mode subdirectories, plus `CheckGitWorktrees` across excluded, non-git, clean (without spawning git), active locked, and missing or malformed worktree advisory warnings.
 
 ### internal/findings/findings_test.go
 
@@ -330,6 +341,8 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestWriteFileAtomicAndInRoot`: Verifies atomic file replacement and root-contained atomic writes with permissions preserved.
 - `TestSplitCommandLineAndProcessGroup`: Verifies command-line splitting and subprocess process-group cleanup helpers.
 - `TestRemoveDirNoFollow`: Returns nil for missing paths, unlinks symlinks without deleting target contents, and recursively removes regular directory trees.
+- `TestRemoveFileNoFollow`: Verifies `RemoveFileNoFollow` treats missing paths as no-ops, rejects empty, NUL, filesystem-root, and directory paths with `ErrInvalidPath`, refuses symlinks with `ErrSymlinkOrJunction` without touching targets, and deletes regular files while reporting removed byte size.
+- `TestDirSizeNoFollow`: Verifies `DirSizeNoFollow` handles missing paths, rejects invalid paths and symlink roots, measures single files and nested directories without following child symlinks, and reports truncation when the entry cap is exceeded.
 
 ### internal/fsutil/safe_out_test.go
 
@@ -371,6 +384,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestGitRepoHelpersFailClosedOnCancelledCtxAndMissingGit`: Verifies `gitutil.RepoRoot`, `InferDefaultBranch`, and `NormalizeBaseBranchName` fail closed on cancelled contexts and missing git executables rather than falling back.
 - `TestResolveGitExecutableCacheAndPathInvalidation`: Verifies `ResolveGitExecutable` caches lookups across repeated calls, invalidates on `PATH` and `PATHEXT` changes, avoids caching missing-executable errors, bounds cache growth, and remains race-free under concurrent access.
 - `TestRepoRootAndInferDefaultBranchPureFSFastPaths`: Verifies `RepoRoot` and `InferDefaultBranch` resolve standard repos, nested subdirectories, linked worktrees, bare repos, non-git directories, and valid dangling `origin/HEAD` symrefs without spawning git subprocesses, fail closed on cancelled contexts, and fall back to git for `.git` directories, invalid dot-prefixed `origin/HEAD` refs, and `GIT_DIR` or `GIT_WORK_TREE` overrides.
+- `TestListLinkedWorktreesPureFS`: Verifies `ListLinkedWorktreesPureFS` returns empty results for non-git directories and repos without worktrees, parses active relative-`gitdir`, missing locked detached-`HEAD`, and malformed worktree admin entries, and skips non-directory files and symlinked entries.
 
 ### internal/gitutil/worktree_test.go
 
@@ -501,6 +515,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestGuardCanonicalLanguageRegistryParity`: Verifies `hooks guard` code-extension classification derives from the canonical language and companion-format registries with full parity.
 - `TestLegacyConfigAntiTamperAndDiagnostics`: Denies `maldrek init` against pre-migration `.stewardkit.toml` repos with a diagnostic naming the legacy config file and includes `.stewardkit.toml` in pre-commit repo-sync enforcement.
 - `TestGuardAllowsLeadCompactionCommandsAndBlocksInRepoHome`: Verifies that the Lead is permitted to run `maldrek hooks persist-task` and `maldrek hooks check-compaction` under Hard Ban and active freeze while denying invocations that point `--home` inside the repository.
+- `TestHooksGuardCleanCommandRules`: Verifies `hooks guard` allows `maldrek clean` and `--dry-run` for the Lead and `git-workflow` outside freeze, denies unsafe `--temp-path` targets pointing at `.git/hooks` (`git_hook_bypass`) or protected `docs/intent.md` (`protected_files`), and during `active_freeze` denies mutating `maldrek clean` while allowing `--dry-run`.
 
 ### internal/hooks/guard_workflow_test.go
 
@@ -564,6 +579,15 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestHealLegacyGlobalRules_PreservesFencedMarkers`: Preserves fenced legacy marker examples in global rules files while stripping standalone managed legacy marker blocks.
 - `TestHasLegacyGitHooks_PureFSAndWorktree`: Detects legacy git hooks purely via filesystem resolution across standard repositories and linked worktrees without spawning git subprocesses.
 - `TestHealLegacyRepoGitHooks_ModeExcluded`: Leaves git hooks untouched when the repository is excluded via `ModeExcluded`.
+
+### internal/hygiene/hygiene_test.go
+
+- `TestCleanStateBranchAndWorktreeProtection`: Verifies state cleanup prunes deleted and merged branch specs, workflows, and compaction entries while preserving active, default, and linked-worktree branches, detached coordinator state within TTL, and corrupt JSON files with warnings, matching dry-run predictions.
+- `TestCleanCompactionTTLAndCaps`: Verifies compaction cleanup removes expired subagent and followup entries and trims oldest subagent ledgers exceeding the configured retention cap.
+- `TestCleanSweepsReceiptsLocksAndActiveFreeze`: Verifies sweep cleanup preserves workflow-bound, fresh, and live-lock files, respects zero-TTL disabling for receipt expiry, removes stale `allow_once` locks, and skips state cleanup entirely during an active freeze.
+- `TestCleanTempsAndValidationRejections`: Verifies explicit `--temp-path` validation fails closed before any deletion on empty, NUL, filesystem-root, home, repo-root, `.git`, tracked-file, and symlink paths, supports idempotent missing paths and untracked temp files, and automatic temp cleanup removes stale staging orphans and managed temp directories while keeping fresh staging files.
+- `TestCleanModeExcludedAndGlobalNonGit`: Verifies Excluded Mode performs zero-I/O no-ops for both `Clean` and `InspectStateDiskUsage`, and non-git Global Mode skips branch pruning while still reaping expired compaction entries and stale locks.
+- `TestInspectStateDiskUsageAndRedaction`: Verifies `InspectStateDiskUsage` aggregates sweep, spec, workflow, compaction, cache, and prunable byte totals and `CleanResult.MarshalJSON` redacts embedded secret tokens from warning messages.
 
 ### internal/installer/init_test.go
 
@@ -775,6 +799,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestTailorContextTwoPassANSIBiDiSecretRedaction`: Verifies `extractPolicyText`, `sanitizeFact`, and `addWarning` perform two-pass secret redaction around terminal sanitization so ANSI or BiDi characters cannot expose split secrets.
 - `TestBlueprintsAndTailorBriefIncludeExhaustiveAndChunkedHardRules`: Verifies embedded blueprints and generated tailor briefs include exhaustive within-scope and chunked disjoint-lane hard rules.
 - `TestRedactTailorContextSecretsNeedlePrechecksAndSanitizeFact`: Verifies `redactTailorContextSecrets`, `sanitizeFact`, and `extractPolicyText` preserve clean inputs, redact embedded and ANSI-split secrets via literal needle prechecks, and avoid false positives.
+- `TestTailorCacheCleanDryRunFreedBytesAndResolveBase`: Verifies `ResolveTailorCacheBase` honors cache overrides, `PruneTailoredCache` reports `RemovedDomains`, `KeptDomains`, `RemovedPaths`, and `FreedBytes` consistently between dry-run and real deletion, and `ClearTailoredCache` dry-run reports freed bytes without removing files.
 
 ### internal/skills/tailor_unix_test.go
 
@@ -932,6 +957,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestRecordWorkflowTaskS8UnfrozenSpawnFreshness`: Verifies `RecordWorkflowTask` rejects stale pre-`S8` unfrozen spawns, accepts fresh post-`S8` unfrozen spawns even across sibling `S8` self-transitions, fails closed on missing or unparseable timestamps or absent non-self `S8` history entries, and preserves exact tree-hash matching for frozen spawns.
 - `TestWorkflowLifecycleDriftTaskAndHintRegressions`: Verifies workflow state machine regressions across transition guards, task recording, and clean-sweep binding invariants.
 - `TestAdvanceBranchWorkflowPreResolvedGitReuse`: Verifies `resolveWorkflowLiveGit` populates pre-resolved tree hash and `ZeroChangeExit` metadata, `AdvanceBranchWorkflow` reuses pre-resolved git state on implicit-branch transitions and delivery completion, and explicit branch-mismatch errors remain enforced.
+- `TestWorkflowDeliveryCleanupSummaryAndHooks`: Verifies `AdvanceBranchWorkflow` delivery cleanup skips under dry-run, `--no-clean`, and disabled config, keeps delivery successful while redacting secrets and recording warnings on cleaner errors, populates summary totals and warnings on success, and pins `AllowOnceLockStaleAge`.
 
 ### internal/templates/templates_test.go
 

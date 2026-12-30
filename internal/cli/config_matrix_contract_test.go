@@ -4565,7 +4565,7 @@ func TestConfigMatrixHygieneAllowAgentAllowOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Verify exact OD-1 45-key local allowlist and 55-key user allowlist across all tables.
+	// 1. Verify exact local allowlist (49 keys) and user allowlist (59 leaf keys) across all tables.
 	localCount := len(config.LocalAllowedMaldrekKeys) +
 		len(config.LocalAllowedGitKeys) +
 		len(config.LocalAllowedDocsKeys) +
@@ -4574,8 +4574,8 @@ func TestConfigMatrixHygieneAllowAgentAllowOnce(t *testing.T) {
 		len(config.LocalAllowedSpecialistsKeys) +
 		len(config.LocalAllowedSimplifyKeys) +
 		len(config.LocalAllowedBarKeys)
-	if localCount != 47 {
-		t.Errorf("local allowlist key count = %d, want 47", localCount)
+	if localCount != 49 {
+		t.Errorf("local allowlist key count = %d, want 49", localCount)
 	}
 	if !config.LocalAllowedHygieneKeys["allow_agent_allow_once"] {
 		t.Errorf("LocalAllowedHygieneKeys missing allow_agent_allow_once")
@@ -4589,8 +4589,8 @@ func TestConfigMatrixHygieneAllowAgentAllowOnce(t *testing.T) {
 		len(config.UserAllowedSpecialistsKeys) +
 		len(config.UserAllowedSimplifyKeys) +
 		len(config.UserAllowedProjectlessKeys)
-	if userLeafCount != 57 {
-		t.Errorf("user allowlist leaf key count = %d, want 57", userLeafCount)
+	if userLeafCount != 59 {
+		t.Errorf("user allowlist leaf key count = %d, want 59", userLeafCount)
 	}
 
 	// 2. Verify profile-aware defaults (OD-3) across light, standard, strict via CLI config --json.
@@ -6152,4 +6152,86 @@ func TestConfigSovereigntyStrictProfileRelaxationContract(t *testing.T) {
 			t.Fatalf("light+enforce nits.LintNits = (%+v, %v), want OK=false missing_table", resEnf, err)
 		}
 	})
+}
+
+func TestConfigMatrixHygieneAutoCleanAndReceiptTTL(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tmp := makeTempDirResolved(t)
+	home := filepath.Join(tmp, "home")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Defaults across all profiles.
+	for _, prof := range []string{"light", "standard", "strict"} {
+		repo := filepath.Join(tmp, "hyg_"+prof)
+		writeFixtureFile(t, repo, config.ConfigFilename, "[maldrek]\nprofile = \""+prof+"\"\n")
+		cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home})
+		if err != nil {
+			t.Fatalf("Load(%s): %v", prof, err)
+		}
+		if !cfg.Hygiene.AutoCleanOnDelivery {
+			t.Errorf("[%s] expected hygiene.auto_clean_on_delivery default true, got %v", prof, cfg.Hygiene.AutoCleanOnDelivery)
+		}
+		if cfg.Hygiene.ReceiptTTLDays != 14 {
+			t.Errorf("[%s] expected hygiene.receipt_ttl_days default 14, got %v", prof, cfg.Hygiene.ReceiptTTLDays)
+		}
+	}
+
+	// 2. Local override accepted for both keys (including receipt_ttl_days = 0).
+	localRepo := filepath.Join(tmp, "hyg_local")
+	writeFixtureFile(t, localRepo, config.ConfigFilename, "[maldrek]\nprofile = \"strict\"\n")
+	writeFixtureFile(t, localRepo, config.LocalConfigFilename, "[maldrek.hygiene]\nauto_clean_on_delivery = false\nreceipt_ttl_days = 0\n")
+	resolved, err := config.ResolveWithSources(ctx, localRepo, config.LoadOptions{HomeDir: home})
+	if err != nil {
+		t.Fatalf("ResolveWithSources(local): %v", err)
+	}
+	if resolved.Config.Hygiene.AutoCleanOnDelivery {
+		t.Errorf("local override auto_clean_on_delivery = %v, want false", resolved.Config.Hygiene.AutoCleanOnDelivery)
+	}
+	if resolved.Config.Hygiene.ReceiptTTLDays != 0 {
+		t.Errorf("local override receipt_ttl_days = %v, want 0", resolved.Config.Hygiene.ReceiptTTLDays)
+	}
+	if resolved.Sources["hygiene.auto_clean_on_delivery"] != "local" || resolved.Sources["hygiene.receipt_ttl_days"] != "local" {
+		t.Errorf("unexpected sources: %v", resolved.Sources)
+	}
+
+	// 3. Negative receipt_ttl_days rejected fail-closed.
+	badRepo := filepath.Join(tmp, "hyg_bad")
+	writeFixtureFile(t, badRepo, config.ConfigFilename, "[maldrek.hygiene]\nreceipt_ttl_days = -1\n")
+	if _, err := config.Load(ctx, badRepo, config.LoadOptions{HomeDir: home}); err == nil {
+		t.Fatalf("expected negative hygiene.receipt_ttl_days to be rejected")
+	}
+
+	// 4. User config fallback honored in Project Mode.
+	userHome := filepath.Join(tmp, "user_home")
+	if err := os.MkdirAll(userHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ucPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: userHome})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ucOpts := config.DefaultUserConfigInitOptions()
+	ucOpts.Force = true
+	if _, err := config.WriteUserConfig(ucPath, ucOpts); err != nil {
+		t.Fatal(err)
+	}
+	ucUpdated := "[maldrek]\nschema_version = 1\n\n[maldrek.hygiene]\nauto_clean_on_delivery = false\nreceipt_ttl_days = 7\n"
+	if err := os.WriteFile(ucPath, []byte(ucUpdated), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	userRepo := filepath.Join(tmp, "hyg_user")
+	writeFixtureFile(t, userRepo, config.ConfigFilename, "[maldrek]\nprofile = \"strict\"\n")
+	uRes, err := config.ResolveWithSources(ctx, userRepo, config.LoadOptions{HomeDir: userHome})
+	if err != nil {
+		t.Fatalf("ResolveWithSources(user): %v", err)
+	}
+	if uRes.Config.Hygiene.AutoCleanOnDelivery {
+		t.Errorf("user override auto_clean_on_delivery = %v, want false", uRes.Config.Hygiene.AutoCleanOnDelivery)
+	}
+	if uRes.Config.Hygiene.ReceiptTTLDays != 7 {
+		t.Errorf("user override receipt_ttl_days = %v, want 7", uRes.Config.Hygiene.ReceiptTTLDays)
+	}
 }

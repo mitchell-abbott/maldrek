@@ -216,6 +216,8 @@ func TestRunDoctorPassesHealthyRepoAndJSONPayload(t *testing.T) {
 		"tests_parity",
 		"nits_hygiene",
 		"findings_hygiene",
+		"state_disk_usage",
+		"git_worktrees",
 	}
 	if len(report.Checks) != len(wantChecks) {
 		t.Fatalf("got %d checks (%+v), want %d (%v)", len(report.Checks), report.Checks, len(wantChecks), wantChecks)
@@ -1345,8 +1347,8 @@ func TestCheckRepoSyncCheckTestsParityCheckDocReadersAndNitsHygiene(t *testing.T
 		if checkIndex(repPass.Checks, "non_convergence") != -1 {
 			t.Errorf("healthy findings ledger must not emit non_convergence check, got %+v", repPass.Checks)
 		}
-		if len(repPass.Checks) != 14 {
-			t.Errorf("healthy repo expected exact 14 checks, got %d: %+v", len(repPass.Checks), repPass.Checks)
+		if len(repPass.Checks) != 16 {
+			t.Errorf("healthy repo expected exact 16 checks, got %d: %+v", len(repPass.Checks), repPass.Checks)
 		}
 
 		// 2. Duplicate ID, unknown status, missing drop reason, and malformed row all fail.
@@ -4563,6 +4565,157 @@ func TestCheckGitHygieneWithOptionsAndRunDoctorSingleRepoRoot(t *testing.T) {
 		}
 		if workflowChk == nil || workflowChk.Status != checks.StatusFail {
 			t.Fatalf("workflow = %+v, want StatusFail on fatal git error", workflowChk)
+		}
+	})
+}
+
+func TestCheckStateDiskUsageAndGitWorktrees(t *testing.T) {
+	t.Run("state_disk_usage_excluded", func(t *testing.T) {
+		t.Parallel()
+		cfg, _ := config.DefaultConfigForProfile("standard")
+		cfg.Mode = config.ModeExcluded
+		res := CheckStateDiskUsage(t.TempDir(), cfg, DoctorOptions{HomeDir: t.TempDir()})
+		if res.Name != "state_disk_usage" || res.Status != checks.StatusPass || !strings.Contains(res.Detail, "excluded") {
+			t.Fatalf("excluded state_disk_usage = %+v, want PASS excluded", res)
+		}
+	})
+
+	t.Run("state_disk_usage_injected_checker_warn", func(t *testing.T) {
+		t.Parallel()
+		cfg, _ := config.DefaultConfigForProfile("standard")
+		cfg.Mode = config.ModeProject
+		called := false
+		res := CheckStateDiskUsage(t.TempDir(), cfg, DoctorOptions{
+			StateDiskUsageChecker: func(_ context.Context, _ string, _ *config.Config, _ DoctorOptions) checks.CheckResult {
+				called = true
+				return checks.CheckResult{
+					Name:   "state_disk_usage",
+					Status: checks.StatusWarn,
+					Detail: "total=10.0 MiB (prunable=8.0 MiB) — run 'maldrek clean'",
+				}
+			},
+		})
+		if !called || res.Status != checks.StatusWarn || !strings.Contains(res.Detail, "maldrek clean") {
+			t.Fatalf("injected state_disk_usage = %+v (called=%v), want WARN with hint", res, called)
+		}
+	})
+
+	t.Run("state_disk_usage_pure_fs_and_symlink_safe", func(t *testing.T) {
+		t.Parallel()
+		tmp := t.TempDir()
+		home := filepath.Join(tmp, "home")
+		repo := filepath.Join(tmp, "repo")
+		testutil.CloneGitRepo(t, repo, "main")
+		cfg, _ := config.DefaultConfigForProfile("standard")
+		cfg.Mode = config.ModeProject
+
+		env := map[string]string{
+			"XDG_STATE_HOME": filepath.Join(home, "state"),
+			"XDG_CACHE_HOME": filepath.Join(home, "cache"),
+		}
+		resolveOpts := config.ResolveOptions{HomeDir: home, Env: env}
+		stateDir, err := config.ExternalStateDir(repo, resolveOpts)
+		if err != nil {
+			t.Fatalf("ExternalStateDir: %v", err)
+		}
+		mustWriteFile(t, filepath.Join(stateDir, "sweeps", "s1.json"), strings.Repeat("a", 2048))
+		mustWriteFile(t, filepath.Join(stateDir, "specs", "spec.md"), strings.Repeat("b", 512))
+		mustWriteFile(t, filepath.Join(stateDir, "workflow", "w.json"), strings.Repeat("c", 256))
+		mustWriteFile(t, filepath.Join(stateDir, "compaction", "c.md"), strings.Repeat("d", 128))
+
+		// Outside symlink target must NOT be counted in disk usage.
+		if runtime.GOOS != "windows" {
+			outside := filepath.Join(tmp, "outside.bin")
+			mustWriteFile(t, outside, strings.Repeat("z", 1024*1024))
+			_ = os.Symlink(outside, filepath.Join(stateDir, "sweeps", "escape.bin"))
+		}
+
+		res := CheckStateDiskUsage(repo, cfg, DoctorOptions{
+			HomeDir: home,
+			Env:     env,
+		})
+		if res.Name != "state_disk_usage" || res.Status != checks.StatusPass {
+			t.Fatalf("pure-FS state_disk_usage = %+v, want PASS", res)
+		}
+		if !strings.Contains(res.Detail, "sweeps=2.0 KiB") || !strings.Contains(res.Detail, "specs=512 B") || strings.Contains(res.Detail, "MiB") {
+			t.Fatalf("unexpected state_disk_usage detail: %q", res.Detail)
+		}
+	})
+
+	t.Run("state_disk_usage_global_mode_subdir", func(t *testing.T) {
+		t.Parallel()
+		tmp := t.TempDir()
+		home := filepath.Join(tmp, "home")
+		repo := filepath.Join(tmp, "repo")
+		testutil.CloneGitRepo(t, repo, "main")
+		subdir := filepath.Join(repo, "pkg", "sub")
+		if err := os.MkdirAll(subdir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cfg, _ := config.DefaultConfigForProfile("standard")
+		cfg.Mode = config.ModeGlobal
+		env := map[string]string{
+			"XDG_STATE_HOME": filepath.Join(home, "state"),
+			"XDG_CACHE_HOME": filepath.Join(home, "cache"),
+		}
+		stateDir, err := config.ExternalStateDir(repo, config.ResolveOptions{HomeDir: home, Env: env})
+		if err != nil {
+			t.Fatalf("ExternalStateDir: %v", err)
+		}
+		mustWriteFile(t, filepath.Join(stateDir, "sweeps", "global.json"), strings.Repeat("g", 1024))
+
+		res := CheckStateDiskUsage(subdir, cfg, DoctorOptions{
+			HomeDir: home,
+			Env:     env,
+		})
+		if res.Status != checks.StatusPass || !strings.Contains(res.Detail, "sweeps=1.0 KiB") {
+			t.Fatalf("global subdir state_disk_usage = %+v, want PASS with sweeps=1.0 KiB", res)
+		}
+	})
+
+	t.Run("git_worktrees_matrix", func(t *testing.T) {
+		cfg, _ := config.DefaultConfigForProfile("standard")
+		cfg.Mode = config.ModeProject
+
+		// Excluded
+		exclCfg := *cfg
+		exclCfg.Mode = config.ModeExcluded
+		if res := CheckGitWorktrees(t.TempDir(), &exclCfg); res.Status != checks.StatusPass || !strings.Contains(res.Detail, "excluded") {
+			t.Fatalf("excluded git_worktrees = %+v, want PASS excluded", res)
+		}
+
+		// Non-git
+		if res := CheckGitWorktrees(t.TempDir(), cfg); res.Status != checks.StatusPass || !strings.Contains(res.Detail, "not a git repository") {
+			t.Fatalf("non-git git_worktrees = %+v, want PASS not a git repository", res)
+		}
+
+		// Clean repo with no linked worktrees (and empty PATH proves zero git subprocesses!)
+		tmp := t.TempDir()
+		repo := filepath.Join(tmp, "repo")
+		testutil.CloneGitRepo(t, repo, "main")
+		t.Setenv("PATH", "")
+		if res := CheckGitWorktrees(repo, cfg); res.Status != checks.StatusPass || !strings.Contains(res.Detail, "no linked git worktrees") {
+			t.Fatalf("clean git_worktrees = %+v, want PASS no linked git worktrees", res)
+		}
+
+		// Active + locked worktree -> PASS
+		wtActive := filepath.Join(tmp, "wt-active")
+		mustWriteFile(t, filepath.Join(wtActive, ".git"), "gitdir: "+filepath.Join(repo, ".git", "worktrees", "wt-active")+"\n")
+		mustWriteFile(t, filepath.Join(repo, ".git", "worktrees", "wt-active", "gitdir"), filepath.Join(wtActive, ".git")+"\n")
+		mustWriteFile(t, filepath.Join(repo, ".git", "worktrees", "wt-active", "locked"), "busy\n")
+		resActive := CheckGitWorktrees(repo, cfg)
+		if resActive.Status != checks.StatusPass || !strings.Contains(resActive.Detail, "1 active linked worktree(s), 1 locked") {
+			t.Fatalf("active locked git_worktrees = %+v, want PASS 1 active, 1 locked", resActive)
+		}
+
+		// Missing + malformed worktrees -> advisory WARN
+		mustWriteFile(t, filepath.Join(repo, ".git", "worktrees", "wt-missing", "gitdir"), filepath.Join(tmp, "gone", ".git")+"\n")
+		if err := os.MkdirAll(filepath.Join(repo, ".git", "worktrees", "wt-malformed"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		resWarn := CheckGitWorktrees(repo, cfg)
+		if resWarn.Status != checks.StatusWarn || !strings.Contains(resWarn.Detail, "wt-malformed") || !strings.Contains(resWarn.Detail, "wt-missing") || !strings.Contains(resWarn.Detail, "git worktree prune") {
+			t.Fatalf("stale git_worktrees = %+v, want WARN listing wt-malformed and wt-missing", resWarn)
 		}
 	})
 }

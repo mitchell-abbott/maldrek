@@ -1092,6 +1092,14 @@ func AdvanceBranchWorkflow(ctx context.Context, repoRoot string, opts AdvanceWor
 		if drifted {
 			warnings = append(warnings, driftReason)
 		}
+		var cleanup *WorkflowCleanupSummary
+		if toPhase == WorkflowPhaseS10 && strings.EqualFold(strings.TrimSpace(opts.Event), "delivered") && peekState.CommitStatus == CommitStatusDelivered {
+			cleanup = &WorkflowCleanupSummary{
+				Ran:           false,
+				SkippedReason: "dry_run",
+				Warnings:      []string{},
+			}
+		}
 		return &WorkflowMutationResult{
 			OK:               true,
 			Mode:             cfg.Mode,
@@ -1103,6 +1111,7 @@ func AdvanceBranchWorkflow(ctx context.Context, repoRoot string, opts AdvanceWor
 			DriftReason:      driftReason,
 			NextRequiredStep: nextRequiredStepForState(peekState, cfg),
 			State:            peekState,
+			Cleanup:          cleanup,
 			Warnings:         warnings,
 		}, nil
 	}
@@ -1136,6 +1145,38 @@ func AdvanceBranchWorkflow(ctx context.Context, repoRoot string, opts AdvanceWor
 	if drifted {
 		warnings = append(warnings, driftReason)
 	}
+	var cleanup *WorkflowCleanupSummary
+	if toPhase == WorkflowPhaseS10 && strings.EqualFold(strings.TrimSpace(opts.Event), "delivered") && state.CommitStatus == CommitStatusDelivered {
+		switch {
+		case opts.NoClean:
+			cleanup = &WorkflowCleanupSummary{
+				Ran:           false,
+				SkippedReason: "disabled_by_flag",
+				Warnings:      []string{},
+			}
+		case cfg == nil || !cfg.Hygiene.AutoCleanOnDelivery:
+			cleanup = &WorkflowCleanupSummary{
+				Ran:           false,
+				SkippedReason: "disabled_by_config",
+				Warnings:      []string{},
+			}
+		case opts.DeliveryCleaner != nil:
+			unlock()
+			cRes, cErr := opts.DeliveryCleaner(ctx, repoRoot, cfg, baseRef)
+			if cErr != nil {
+				redErr := prescreens.RedactSecretsInText(cErr.Error())
+				cleanup = &WorkflowCleanupSummary{
+					Ran:      false,
+					Warnings: []string{redErr},
+				}
+				warnings = append(warnings, redErr)
+			} else if cRes != nil {
+				cc := cRes.RedactedCopy()
+				cleanup = &cc
+				warnings = append(warnings, cc.Warnings...)
+			}
+		}
+	}
 	return &WorkflowMutationResult{
 		OK:               true,
 		Mode:             cfg.Mode,
@@ -1147,6 +1188,7 @@ func AdvanceBranchWorkflow(ctx context.Context, repoRoot string, opts AdvanceWor
 		DriftReason:      driftReason,
 		NextRequiredStep: nextRequiredStepForState(state, cfg),
 		State:            state,
+		Cleanup:          cleanup,
 		Warnings:         warnings,
 	}, nil
 }

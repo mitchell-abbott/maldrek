@@ -1683,3 +1683,114 @@ func TestRepoRootAndInferDefaultBranchPureFSFastPaths(t *testing.T) {
 		t.Fatalf("InferDefaultBranch(nonGit with GIT_DIR override) = (%q, %v), want (master, nil)", got, err)
 	}
 }
+
+func TestListLinkedWorktreesPureFS(t *testing.T) {
+	t.Parallel()
+
+	t.Run("non_git_and_no_worktrees_dir", func(t *testing.T) {
+		nonGit := t.TempDir()
+		entries, err := ListLinkedWorktreesPureFS(nonGit)
+		if err != nil || len(entries) != 0 {
+			t.Fatalf("nonGit = (%+v, %v), want (nil, nil)", entries, err)
+		}
+
+		repo := t.TempDir()
+		testutil.WriteMinimalGitDirPureFS(t, repo, "main")
+		entries, err = ListLinkedWorktreesPureFS(repo)
+		if err != nil || len(entries) != 0 {
+			t.Fatalf("no worktrees dir = (%+v, %v), want (nil, nil)", entries, err)
+		}
+	})
+
+	t.Run("active_missing_locked_malformed_and_symlink", func(t *testing.T) {
+		base := t.TempDir()
+		repo := filepath.Join(base, "repo")
+		if err := os.MkdirAll(repo, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		testutil.WriteMinimalGitDirPureFS(t, repo, "main")
+		wtAdminRoot := filepath.Join(repo, ".git", "worktrees")
+		if err := os.MkdirAll(wtAdminRoot, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		// 1. Active worktree with branch + relative gitdir.
+		activeWT := filepath.Join(base, "wt-active")
+		if err := os.MkdirAll(activeWT, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		activeGitFile := filepath.Join(activeWT, ".git")
+		if err := os.WriteFile(activeGitFile, []byte("gitdir: ../repo/.git/worktrees/a-active\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		activeAdmin := filepath.Join(wtAdminRoot, "a-active")
+		if err := os.MkdirAll(activeAdmin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(activeAdmin, "gitdir"), []byte(activeGitFile+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(activeAdmin, "HEAD"), []byte("ref: refs/heads/feat/live\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		// 2. Missing + locked worktree with detached HEAD.
+		missingAdmin := filepath.Join(wtAdminRoot, "b-missing")
+		if err := os.MkdirAll(missingAdmin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		missingWT := filepath.Join(base, "wt-gone")
+		if err := os.WriteFile(filepath.Join(missingAdmin, "gitdir"), []byte(filepath.Join(missingWT, ".git")+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(missingAdmin, "HEAD"), []byte("0123456789abcdef0123456789abcdef01234567\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(missingAdmin, "locked"), []byte("removable media\nsecond line\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		// 3. Malformed worktree (missing gitdir file).
+		malformedAdmin := filepath.Join(wtAdminRoot, "c-malformed")
+		if err := os.MkdirAll(malformedAdmin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		// 4. Non-dir file and symlink dir should be skipped.
+		if err := os.WriteFile(filepath.Join(wtAdminRoot, "d-file"), []byte("skip"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if runtime.GOOS != "windows" {
+			outside := t.TempDir()
+			if err := os.Symlink(outside, filepath.Join(wtAdminRoot, "e-symlink")); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		entries, err := ListLinkedWorktreesPureFS(repo)
+		if err != nil {
+			t.Fatalf("ListLinkedWorktreesPureFS failed: %v", err)
+		}
+		if len(entries) != 3 {
+			t.Fatalf("got %d entries, want 3: %+v", len(entries), entries)
+		}
+
+		e0 := entries[0]
+		if e0.Name != "a-active" || e0.Branch != "feat/live" || e0.Missing || e0.Locked || e0.Malformed {
+			t.Fatalf("entry[0] unexpected: %+v", e0)
+		}
+		if gotResolved, _ := filepath.EvalSymlinks(e0.WorktreeDir); gotResolved == "" {
+			t.Fatalf("entry[0].WorktreeDir not resolved: %q", e0.WorktreeDir)
+		}
+
+		e1 := entries[1]
+		if e1.Name != "b-missing" || e1.Branch != "" || !e1.Missing || !e1.Locked || e1.LockReason != "removable media" || e1.Malformed {
+			t.Fatalf("entry[1] unexpected: %+v", e1)
+		}
+
+		e2 := entries[2]
+		if e2.Name != "c-malformed" || !e2.Malformed {
+			t.Fatalf("entry[2] unexpected: %+v", e2)
+		}
+	})
+}

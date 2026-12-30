@@ -18,10 +18,12 @@ import (
 )
 
 const (
-	allowOnceFileName      = "allow_once.json"
-	allowOnceLockFileName  = "allow_once.lock"
-	allowOnceLockTimeout   = 10 * time.Second
-	allowOnceLockStaleAge  = 15 * time.Second
+	allowOnceFileName     = "allow_once.json"
+	allowOnceLockFileName = "allow_once.lock"
+	allowOnceLockTimeout  = 10 * time.Second
+	// AllowOnceLockStaleAge is the threshold after which stale lock files may be reaped.
+	AllowOnceLockStaleAge  = 15 * time.Second
+	allowOnceLockStaleAge  = AllowOnceLockStaleAge
 	allowOnceLockSleepBase = 2 * time.Millisecond
 	allowOnceLockSleepMax  = 25 * time.Millisecond
 	allowOnceUnlockRetries = 5
