@@ -3,8 +3,10 @@ package hygiene
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -523,6 +525,24 @@ func TestDetectInstallMethodMatrix(t *testing.T) {
 			wantMethod: InstallMethodGo,
 		},
 		{
+			name:       "windows semicolon GOPATH bin",
+			exe:        `C:\custom\gopath\bin\maldrek.exe`,
+			resolved:   `C:\custom\gopath\bin\maldrek.exe`,
+			platform:   "windows",
+			home:       `C:\Users\dev`,
+			env:        map[string]string{"GOPATH": `C:\other;C:\custom\gopath`},
+			wantMethod: InstallMethodGo,
+		},
+		{
+			name:       "windows USERPROFILE go bin",
+			exe:        `C:\Users\dev\go\bin\maldrek.exe`,
+			resolved:   `C:\Users\dev\go\bin\maldrek.exe`,
+			platform:   "windows",
+			home:       "",
+			env:        map[string]string{"USERPROFILE": `C:\Users\dev`},
+			wantMethod: InstallMethodGo,
+		},
+		{
 			name:       "windows default",
 			exe:        `C:\Program Files\maldrek\maldrek.exe`,
 			resolved:   `C:\Program Files\maldrek\maldrek.exe`,
@@ -628,4 +648,201 @@ func TestCleanAndDiskUsageLeaveUpdateCacheUntouched(t *testing.T) {
 		t.Fatalf("Clean: %v", err)
 	}
 	assertExists(t, cachePath, true)
+}
+
+func TestSanitizeReleaseURLHardening(t *testing.T) {
+	t.Parallel()
+	const latest = "2.5.0"
+	canonical := defaultReleaseURLPrefix + latest
+
+	cases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{
+			name: "valid canonical tag URL",
+			raw:  "https://github.com/mitchell-abbott/maldrek/releases/tag/v2.5.0",
+			want: "https://github.com/mitchell-abbott/maldrek/releases/tag/v2.5.0",
+		},
+		{
+			name: "C1 control sequence rejected",
+			raw:  "https://github.com/mitchell-abbott/maldrek/releases/tag/v2.5.0\u009b31m",
+			want: canonical,
+		},
+		{
+			name: "BiDi override rejected",
+			raw:  "https://github.com/mitchell-abbott/maldrek/releases/tag/v2.5.0\u202e",
+			want: canonical,
+		},
+		{
+			name: "markdown link injection rejected",
+			raw:  "https://github.com/mitchell-abbott/maldrek/releases/tag/v2.5.0)[click](https://evil.example)",
+			want: canonical,
+		},
+		{
+			name: "HTML delimiter rejected",
+			raw:  "https://github.com/mitchell-abbott/maldrek/releases/tag/v2.5.0<script>",
+			want: canonical,
+		},
+		{
+			name: "quote and backslash delimiters rejected",
+			raw:  `https://github.com/mitchell-abbott/maldrek/releases/tag/v2.5.0"\'`,
+			want: canonical,
+		},
+		{
+			name: "userinfo rejected",
+			raw:  "https://user:pass@github.com/mitchell-abbott/maldrek/releases/tag/v2.5.0",
+			want: canonical,
+		},
+		{
+			name: "explicit port rejected",
+			raw:  "https://github.com:443/mitchell-abbott/maldrek/releases/tag/v2.5.0",
+			want: canonical,
+		},
+		{
+			name: "non-github host rejected",
+			raw:  "https://evil.example/mitchell-abbott/maldrek/releases/tag/v2.5.0",
+			want: canonical,
+		},
+		{
+			name: "wrong repo path rejected",
+			raw:  "https://github.com/other/repo/releases/tag/v2.5.0",
+			want: canonical,
+		},
+		{
+			name: "dot-dot path traversal rejected",
+			raw:  "https://github.com/mitchell-abbott/maldrek/../other/releases/tag/v2.5.0",
+			want: canonical,
+		},
+		{
+			name: "oversize URL rejected",
+			raw:  "https://github.com/mitchell-abbott/maldrek/releases/tag/" + strings.Repeat("a", maxReleaseURLBytes),
+			want: canonical,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := sanitizeReleaseURL(tc.raw, latest); got != tc.want {
+				t.Errorf("sanitizeReleaseURL(%q) = %q, want %q", tc.raw, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestUpdateCheckRedirectPolicy(t *testing.T) {
+	t.Parallel()
+	mustURL := func(t *testing.T, raw string) *url.URL {
+		t.Helper()
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatalf("url.Parse(%q): %v", raw, err)
+		}
+		return u
+	}
+
+	cases := []struct {
+		name    string
+		next    string
+		via     []string
+		wantErr bool
+	}{
+		{
+			name:    "allow same-host api.github.com repo rename redirect",
+			next:    "https://api.github.com/repositories/12345/releases/latest",
+			via:     []string{"https://api.github.com/repos/mitchell-abbott/maldrek/releases/latest"},
+			wantErr: false,
+		},
+		{
+			name:    "refuse cross-origin redirect off api.github.com",
+			next:    "https://evil.example/releases/latest",
+			via:     []string{"https://api.github.com/repos/mitchell-abbott/maldrek/releases/latest"},
+			wantErr: true,
+		},
+		{
+			name:    "refuse explicit port on api.github.com",
+			next:    "https://api.github.com:443/repositories/12345/releases/latest",
+			via:     []string{"https://api.github.com/repos/mitchell-abbott/maldrek/releases/latest"},
+			wantErr: true,
+		},
+		{
+			name:    "refuse https to http downgrade",
+			next:    "http://api.github.com/repositories/12345/releases/latest",
+			via:     []string{"https://api.github.com/repos/mitchell-abbott/maldrek/releases/latest"},
+			wantErr: true,
+		},
+		{
+			name:    "cap redirects at 5 hops",
+			next:    "https://api.github.com/repositories/12345/releases/latest",
+			via:     make([]string, maxUpdateRedirects),
+			wantErr: true,
+		},
+		{
+			name:    "allow local http loopback redirect",
+			next:    "http://127.0.0.1:8080/step2",
+			via:     []string{"http://127.0.0.1:8080/step1"},
+			wantErr: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			req := &http.Request{URL: mustURL(t, tc.next)}
+			via := make([]*http.Request, 0, len(tc.via))
+			for _, raw := range tc.via {
+				if raw == "" {
+					raw = "https://api.github.com/repos/mitchell-abbott/maldrek/releases/latest"
+				}
+				via = append(via, &http.Request{URL: mustURL(t, raw)})
+			}
+			err := updateCheckRedirect(req, via)
+			if (err != nil) != tc.wantErr {
+				t.Errorf("updateCheckRedirect err=%v, wantErr=%v", err, tc.wantErr)
+			}
+		})
+	}
+
+	t.Run("httptest redirect loop fails open into backoff", func(t *testing.T) {
+		t.Parallel()
+		home, env, now := newUpdateTestEnv(t)
+		cachePath, err := UpdateCheckCachePath(config.ResolveOptions{HomeDir: home, Env: env})
+		if err != nil {
+			t.Fatalf("UpdateCheckCachePath: %v", err)
+		}
+		prior := UpdateCacheRecord{
+			CheckedAt:     now.Add(-48 * time.Hour).Format(time.RFC3339),
+			LatestVersion: "2.3.0",
+			ReleaseURL:    "https://github.com/mitchell-abbott/maldrek/releases/tag/v2.3.0",
+		}
+		raw, _ := json.Marshal(prior)
+		mustWriteFile(t, cachePath, raw, time.Time{})
+
+		var hops atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			n := hops.Add(1)
+			http.Redirect(w, r, fmt.Sprintf("/hop/%d", n), http.StatusFound)
+		}))
+		defer srv.Close()
+
+		res := CheckUpdate(context.Background(), UpdateCheckOptions{
+			Config:         newDefaultUpdateConfig(config.ModeProject, true, 24),
+			CurrentVersion: "2.0.0",
+			HomeDir:        home,
+			Env:            env,
+			Now:            func() time.Time { return now },
+			Endpoint:       srv.URL,
+			ExecutablePath: func() (string, error) { return "/usr/local/bin/maldrek", nil },
+			EvalSymlinks:   func(p string) (string, error) { return p, nil },
+		})
+		if !res.Checked || !res.UpdateAvailable || res.LatestVersion != "2.3.0" {
+			t.Fatalf("expected fail-open backoff preserving 2.3.0, got %+v", res)
+		}
+		saved, ok := readUpdateCache(cachePath)
+		if !ok || saved.CheckedAt != now.Format(time.RFC3339) || saved.LatestVersion != "2.3.0" {
+			t.Fatalf("expected backoff cache persisted, got ok=%v rec=%+v", ok, saved)
+		}
+	})
 }

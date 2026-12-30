@@ -2400,33 +2400,25 @@ func resolveProjectLayeredFields(
 	resolveLayeredInto(&err, tables.docs, uDocs, "timezone", "docs.timezone", parseStringStrictWithErr("docs.timezone", "docs.timezone must be a non-empty string"), "local", "default", &vals.overrides, &vals.timezone, &vals.srcTZ)
 	resolveLayeredInto(&err, tables.docs, uDocs, "clock_format", "docs.clock_format", parseEnumStringStrict("docs.clock_format", ValidClockFormats), "12h", "default", &vals.overrides, &vals.clockFormat, &vals.srcClock)
 
+	parseNonNegInt := func(fieldName string) func(any) (int, error) {
+		return func(raw any) (int, error) {
+			v, perr := parseIntStrict(raw, fieldName)
+			if perr != nil {
+				return 0, newConfigError("%s must be an integer >= 0", fieldName)
+			}
+			return v, nil
+		}
+	}
+
 	// 9 hygiene keys (8 shared+local + 1 personal/local-only allow_agent_allow_once)
 	resolveLayeredInto(&err, tables.hygiene, uHyg, "min_free_disk_gb", "hygiene.min_free_disk_gb", bindFieldParser("hygiene.min_free_disk_gb", parseFloatStrict), 5.0, "default", &vals.overrides, &vals.diskGB, &vals.srcDiskGB)
 	resolveLayeredInto(&err, tables.hygiene, uHyg, "disk_check_path", "hygiene.disk_check_path", bindFieldParser("hygiene.disk_check_path", parseStringStrict), "", "default", &vals.overrides, &vals.diskPath, &vals.srcDiskPath)
-	resolveLayeredInto(&err, tables.hygiene, uHyg, "max_followups_before_checkin", "hygiene.max_followups_before_checkin", func(raw any) (int, error) {
-		v, perr := parseIntStrict(raw, "hygiene.max_followups_before_checkin")
-		if perr != nil {
-			return 0, newConfigError("hygiene.max_followups_before_checkin must be an integer >= 0")
-		}
-		return v, nil
-	}, pdef.HygieneMaxFollowupsCheckin, "profile", &vals.overrides, &vals.maxFollowups, &vals.srcMaxFollowups)
+	resolveLayeredInto(&err, tables.hygiene, uHyg, "max_followups_before_checkin", "hygiene.max_followups_before_checkin", parseNonNegInt("hygiene.max_followups_before_checkin"), pdef.HygieneMaxFollowupsCheckin, "profile", &vals.overrides, &vals.maxFollowups, &vals.srcMaxFollowups)
 	resolveLayeredInto(&err, tables.hygiene, uHyg, "allow_overnight_loops", "hygiene.allow_overnight_loops", bindFieldParser("hygiene.allow_overnight_loops", parseBoolStrict), pdef.HygieneAllowOvernightLoops, "profile", &vals.overrides, &vals.overnight, &vals.srcOvernight)
 	resolveLayeredInto(&err, tables.hygiene, uHyg, "auto_clean_on_delivery", "hygiene.auto_clean_on_delivery", bindFieldParser("hygiene.auto_clean_on_delivery", parseBoolStrict), DefaultHygieneAutoCleanOnDelivery, "default", &vals.overrides, &vals.autoCleanOnDelivery, &vals.srcAutoCleanOnDelivery)
-	resolveLayeredInto(&err, tables.hygiene, uHyg, "receipt_ttl_days", "hygiene.receipt_ttl_days", func(raw any) (int, error) {
-		v, perr := parseIntStrict(raw, "hygiene.receipt_ttl_days")
-		if perr != nil {
-			return 0, newConfigError("hygiene.receipt_ttl_days must be an integer >= 0")
-		}
-		return v, nil
-	}, DefaultHygieneReceiptTTLDays, "default", &vals.overrides, &vals.receiptTTLDays, &vals.srcReceiptTTLDays)
+	resolveLayeredInto(&err, tables.hygiene, uHyg, "receipt_ttl_days", "hygiene.receipt_ttl_days", parseNonNegInt("hygiene.receipt_ttl_days"), DefaultHygieneReceiptTTLDays, "default", &vals.overrides, &vals.receiptTTLDays, &vals.srcReceiptTTLDays)
 	resolveLayeredInto(&err, tables.hygiene, uHyg, "update_check", "hygiene.update_check", bindFieldParser("hygiene.update_check", parseBoolStrict), DefaultHygieneUpdateCheck, "default", &vals.overrides, &vals.updateCheck, &vals.srcUpdateCheck)
-	resolveLayeredInto(&err, tables.hygiene, uHyg, "update_check_ttl_hours", "hygiene.update_check_ttl_hours", func(raw any) (int, error) {
-		v, perr := parseIntStrict(raw, "hygiene.update_check_ttl_hours")
-		if perr != nil {
-			return 0, newConfigError("hygiene.update_check_ttl_hours must be an integer >= 0")
-		}
-		return v, nil
-	}, DefaultHygieneUpdateCheckTTLHours, "default", &vals.overrides, &vals.updateCheckTTLHours, &vals.srcUpdateCheckTTLHours)
+	resolveLayeredInto(&err, tables.hygiene, uHyg, "update_check_ttl_hours", "hygiene.update_check_ttl_hours", parseNonNegInt("hygiene.update_check_ttl_hours"), DefaultHygieneUpdateCheckTTLHours, "default", &vals.overrides, &vals.updateCheckTTLHours, &vals.srcUpdateCheckTTLHours)
 
 	// 6 bar keys
 	resolveLayeredInto(&err, tables.bar, uBar, "security_audit", "bar.security_audit", bindFieldParser("bar.security_audit", parseBoolStrict), true, "default", &vals.overrides, &vals.securityAudit, &vals.srcSecurityAudit)
@@ -2489,17 +2481,8 @@ func resolveProjectLayeredFields(
 	// 13 specialists keys (12 shared+local + 1 personal/local-only tier_map)
 	resolveLayeredInto(&err, tables.specialists, uSpec, "tailor_missing", "specialists.tailor_missing", parseEnumStringStrict("specialists.tailor_missing", ValidSpecialistsTailorMissing), DefaultSpecialistsTailorMissing, "default", &vals.overrides, &vals.tailorMissing, &vals.srcTailorMissing)
 	resolveLayeredInto(&err, tables.specialists, uSpec, "min_match_score", "specialists.min_match_score", bindFieldParser("specialists.min_match_score", parseFloatStrict), DefaultSpecialistsMinMatchScore, "default", &vals.overrides, &vals.minMatchScore, &vals.srcMinMatchScore)
-	parseSpecInt := func(fieldName string) func(any) (int, error) {
-		return func(raw any) (int, error) {
-			v, perr := parseIntStrict(raw, fieldName)
-			if perr != nil {
-				return 0, newConfigError("%s must be an integer >= 0", fieldName)
-			}
-			return v, nil
-		}
-	}
-	resolveLayeredInto(&err, tables.specialists, uSpec, "ttl_days", "specialists.ttl_days", parseSpecInt("specialists.ttl_days"), DefaultSpecialistsTTLDays, "default", &vals.overrides, &vals.ttlDays, &vals.srcTTLDays)
-	resolveLayeredInto(&err, tables.specialists, uSpec, "installed_stale_days", "specialists.installed_stale_days", parseSpecInt("specialists.installed_stale_days"), DefaultSpecialistsInstalledStaleDays, "default", &vals.overrides, &vals.installedStaleDays, &vals.srcInstalledStaleDays)
+	resolveLayeredInto(&err, tables.specialists, uSpec, "ttl_days", "specialists.ttl_days", parseNonNegInt("specialists.ttl_days"), DefaultSpecialistsTTLDays, "default", &vals.overrides, &vals.ttlDays, &vals.srcTTLDays)
+	resolveLayeredInto(&err, tables.specialists, uSpec, "installed_stale_days", "specialists.installed_stale_days", parseNonNegInt("specialists.installed_stale_days"), DefaultSpecialistsInstalledStaleDays, "default", &vals.overrides, &vals.installedStaleDays, &vals.srcInstalledStaleDays)
 	resolveLayeredInto(&err, tables.specialists, uSpec, "model_routing", "specialists.model_routing", parseStrictEnumString("specialists.model_routing", ValidModelRoutingModes), DefaultSpecialistsModelRouting, "default", &vals.overrides, &vals.modelRouting, &vals.srcModelRouting)
 	resolveLayeredInto(&err, tables.specialists, uSpec, "coordinator_model_routing", "specialists.coordinator_model_routing", parseStrictEnumString("specialists.coordinator_model_routing", ValidCoordinatorModelRoutingModes), DefaultSpecialistsCoordinatorModelRouting, "default", &vals.overrides, &vals.coordinatorModelRouting, &vals.srcCoordinatorRouting)
 	resolveLayeredInto(&err, tables.specialists, uSpec, "architect_handoff", "specialists.architect_handoff", parseStrictEnumString("specialists.architect_handoff", ValidArchitectHandoffModes), pdef.SpecialistsArchitectHandoff, "profile", &vals.overrides, &vals.architectHandoff, &vals.srcArchitectHandoff)

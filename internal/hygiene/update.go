@@ -3,8 +3,10 @@ package hygiene
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -43,6 +45,8 @@ const (
 	InstallMethodUnix = "unix"
 
 	defaultReleaseURLPrefix = "https://github.com/mitchell-abbott/maldrek/releases/tag/v"
+	maxReleaseURLBytes      = 512
+	maxUpdateRedirects      = 5
 )
 
 var homebrewPrefixes = []string{
@@ -252,7 +256,7 @@ func DetectInstallMethod(opts UpdateCheckOptions) (method string, upgradeCmd str
 	getenv := updateLookupEnv(opts)
 	var goBinDirs []string
 	if gopath := strings.TrimSpace(getenv("GOPATH")); gopath != "" {
-		sep := string(filepath.ListSeparator)
+		sep := ":"
 		if isWin {
 			sep = ";"
 		}
@@ -263,6 +267,9 @@ func DetectInstallMethod(opts UpdateCheckOptions) (method string, upgradeCmd str
 		}
 	}
 	home := strings.TrimSpace(opts.HomeDir)
+	if home == "" && isWin {
+		home = strings.TrimSpace(getenv("USERPROFILE"))
+	}
 	if home == "" {
 		home = strings.TrimSpace(getenv("HOME"))
 	}
@@ -294,20 +301,30 @@ func DetectInstallMethod(opts UpdateCheckOptions) (method string, upgradeCmd str
 
 func sanitizeReleaseURL(rawURL, latestVer string) string {
 	trimmed := strings.TrimSpace(rawURL)
-	if strings.HasPrefix(trimmed, "https://") && len(trimmed) > len("https://") {
-		valid := true
-		for i := 0; i < len(trimmed); i++ {
-			b := trimmed[i]
-			if b <= 0x20 || b == 0x7f {
-				valid = false
-				break
-			}
+	if len(trimmed) == 0 || len(trimmed) > maxReleaseURLBytes {
+		return defaultReleaseURLPrefix + latestVer
+	}
+	for i := 0; i < len(trimmed); i++ {
+		b := trimmed[i]
+		if b <= 0x20 || b >= 0x7f {
+			return defaultReleaseURLPrefix + latestVer
 		}
-		if valid {
-			return trimmed
+		switch b {
+		case '(', ')', '[', ']', '<', '>', '`', '"', '\'', '\\':
+			return defaultReleaseURLPrefix + latestVer
 		}
 	}
-	return defaultReleaseURLPrefix + latestVer
+	u, err := url.Parse(trimmed)
+	if err != nil ||
+		u.Scheme != "https" ||
+		u.User != nil ||
+		u.Port() != "" ||
+		!strings.EqualFold(u.Hostname(), "github.com") ||
+		!strings.HasPrefix(u.Path, "/mitchell-abbott/maldrek/") ||
+		strings.Contains(u.Path, "..") {
+		return defaultReleaseURLPrefix + latestVer
+	}
+	return trimmed
 }
 
 func readUpdateCache(cachePath string) (UpdateCacheRecord, bool) {
@@ -336,25 +353,45 @@ func writeUpdateCache(cachePath string, rec UpdateCacheRecord) {
 	_ = fsutil.WriteFileAtomic(cachePath, data, 0o600)
 }
 
-func populateComparison(res *UpdateCheckResult, currentVer string, curSemVer version.SemVer, latestRaw, releaseURL string, opts UpdateCheckOptions) {
+func applyComparison(res *UpdateCheckResult, curSemVer, latSemVer version.SemVer, releaseURL string, opts UpdateCheckOptions) {
 	res.CurrentVersion = curSemVer.String()
-	if latestRaw == "" {
-		return
-	}
-	_, latSemVer, newer := version.IsNewerStableRelease(currentVer, latestRaw)
-	if latSemVer.Major == 0 && latSemVer.Minor == 0 && latSemVer.Patch == 0 && latSemVer.Prerelease == "" && latSemVer.Build == "" {
-		if _, ok := version.ParseSemVer(latestRaw); !ok {
-			return
-		}
-	}
 	res.LatestVersion = latSemVer.String()
 	res.ReleaseURL = sanitizeReleaseURL(releaseURL, latSemVer.String())
-	if newer {
+	if !latSemVer.IsPrerelease() && version.CompareSemVer(latSemVer, curSemVer) > 0 {
 		res.UpdateAvailable = true
-		method, cmd := DetectInstallMethod(opts)
-		res.InstallMethod = method
-		res.UpgradeCommand = cmd
+		res.InstallMethod, res.UpgradeCommand = DetectInstallMethod(opts)
 	}
+}
+
+func populateComparison(res *UpdateCheckResult, curSemVer version.SemVer, latestRaw, releaseURL string, opts UpdateCheckOptions) {
+	res.CurrentVersion = curSemVer.String()
+	if strings.TrimSpace(latestRaw) == "" {
+		return
+	}
+	latSemVer, ok := version.ParseSemVer(latestRaw)
+	if !ok {
+		return
+	}
+	applyComparison(res, curSemVer, latSemVer, releaseURL, opts)
+}
+
+func updateCheckRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= maxUpdateRedirects {
+		return errors.New("stopped after 5 redirects")
+	}
+	if len(via) == 0 || via[0] == nil || via[0].URL == nil || req == nil || req.URL == nil {
+		return nil
+	}
+	orig := via[0].URL
+	if strings.EqualFold(orig.Scheme, "https") && !strings.EqualFold(req.URL.Scheme, "https") {
+		return errors.New("refused redirect from https to non-https")
+	}
+	if strings.EqualFold(orig.Hostname(), "api.github.com") {
+		if !strings.EqualFold(req.URL.Hostname(), "api.github.com") || req.URL.Port() != "" {
+			return errors.New("refused cross-origin redirect off api.github.com")
+		}
+	}
+	return nil
 }
 
 type githubLatestRelease struct {
@@ -380,7 +417,10 @@ func fetchLatestStableRelease(ctx context.Context, endpoint, currentVer string, 
 
 	httpClient := client
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: DefaultUpdateCheckTimeout}
+		httpClient = &http.Client{
+			Timeout:       DefaultUpdateCheckTimeout,
+			CheckRedirect: updateCheckRedirect,
+		}
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
@@ -447,7 +487,7 @@ func CheckUpdate(ctx context.Context, opts UpdateCheckOptions) UpdateCheckResult
 						Checked:   false,
 						FromCache: true,
 					}
-					populateComparison(&res, currentVer, curSemVer, rec.LatestVersion, rec.ReleaseURL, opts)
+					populateComparison(&res, curSemVer, rec.LatestVersion, rec.ReleaseURL, opts)
 					return res
 				}
 			}
@@ -473,17 +513,21 @@ func CheckUpdate(ctx context.Context, opts UpdateCheckOptions) UpdateCheckResult
 				ReleaseURL:    releaseURL,
 			})
 		}
-		populateComparison(&res, currentVer, curSemVer, latest.String(), releaseURL, opts)
+		applyComparison(&res, curSemVer, latest, releaseURL, opts)
 		return res
 	}
 
 	// Transient error / non-200 / invalid payload: record backoff timestamp while
 	// preserving any prior valid stable release.
+	var preservedSemVer version.SemVer
 	var preservedVer, preservedURL string
+	hasPreserved := false
 	if hasPrev && prev.LatestVersion != "" {
 		if p, ok := version.ParseSemVer(prev.LatestVersion); ok && !p.IsPrerelease() {
+			preservedSemVer = p
 			preservedVer = p.String()
 			preservedURL = sanitizeReleaseURL(prev.ReleaseURL, preservedVer)
+			hasPreserved = true
 		}
 	}
 	if cacheErr == nil {
@@ -493,7 +537,11 @@ func CheckUpdate(ctx context.Context, opts UpdateCheckOptions) UpdateCheckResult
 			ReleaseURL:    preservedURL,
 		})
 	}
-	populateComparison(&res, currentVer, curSemVer, preservedVer, preservedURL, opts)
+	if hasPreserved {
+		applyComparison(&res, curSemVer, preservedSemVer, preservedURL, opts)
+	} else {
+		res.CurrentVersion = curSemVer.String()
+	}
 	return res
 }
 
@@ -525,11 +573,11 @@ func InspectCachedUpdate(opts UpdateCheckOptions) UpdateCheckResult {
 	if !ok || strings.TrimSpace(rec.LatestVersion) == "" {
 		return res
 	}
-	_, _, newer := version.IsNewerStableRelease(currentVer, rec.LatestVersion)
-	if !newer {
+	latSemVer, valid := version.ParseSemVer(rec.LatestVersion)
+	if !valid || latSemVer.IsPrerelease() || version.CompareSemVer(latSemVer, curSemVer) <= 0 {
 		return res
 	}
 	res.FromCache = true
-	populateComparison(&res, currentVer, curSemVer, rec.LatestVersion, rec.ReleaseURL, opts)
+	applyComparison(&res, curSemVer, latSemVer, rec.ReleaseURL, opts)
 	return res
 }

@@ -1,7 +1,6 @@
 package cli_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -1635,21 +1634,9 @@ func TestOrchestrationModeMatrixUpdateNotices(t *testing.T) {
 				}
 				omcInitGitWithFeatureCommit(t, repo, "feat/upd-"+prof)
 
-				var out, errBuf bytes.Buffer
-				app := cli.NewApp(&out, &errBuf)
-				app.Stdin = strings.NewReader(`{}`)
-				code := app.Execute([]string{"hooks", "compact-reminder", repo, "--home", home, "--event", "SessionStart", "--json"})
-				if code != 0 {
-					t.Fatalf("[%s/%s] compact-reminder exit=%d out=%s err=%s", mode, prof, code, out.String(), errBuf.String())
-				}
-				var payload struct {
-					UpdateNotice *hooks.CompactUpdateNotice `json:"update_notice"`
-				}
-				if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
-					t.Fatalf("[%s/%s] invalid JSON: %v", mode, prof, err)
-				}
-				if payload.UpdateNotice == nil || payload.UpdateNotice.LatestVersion != "99.3.0" {
-					t.Fatalf("[%s/%s] expected update_notice 99.3.0, got %+v", mode, prof, payload.UpdateNotice)
+				notice, _ := runCompactReminderUpdateJSON(t, repo, home, "SessionStart")
+				if notice == nil || notice.LatestVersion != "99.3.0" {
+					t.Fatalf("[%s/%s] expected update_notice 99.3.0, got %+v", mode, prof, notice)
 				}
 			})
 		}
@@ -1662,20 +1649,9 @@ func TestOrchestrationModeMatrixUpdateNotices(t *testing.T) {
 		}
 		omcInitGitWithFeatureCommit(t, globalDir, "feat/upd-global")
 
-		var out, errBuf bytes.Buffer
-		app := cli.NewApp(&out, &errBuf)
-		app.Stdin = strings.NewReader(`{}`)
-		if code := app.Execute([]string{"hooks", "compact-reminder", globalDir, "--home", home, "--event", "SessionStart", "--json"}); code != 0 {
-			t.Fatalf("global compact-reminder exit=%d out=%s err=%s", code, out.String(), errBuf.String())
-		}
-		var gPayload struct {
-			UpdateNotice *hooks.CompactUpdateNotice `json:"update_notice"`
-		}
-		if err := json.Unmarshal(out.Bytes(), &gPayload); err != nil {
-			t.Fatalf("global invalid JSON: %v", err)
-		}
-		if gPayload.UpdateNotice == nil || gPayload.UpdateNotice.LatestVersion != "99.3.0" {
-			t.Fatalf("expected global update_notice 99.3.0, got %+v", gPayload.UpdateNotice)
+		gNotice, _ := runCompactReminderUpdateJSON(t, globalDir, home, "SessionStart")
+		if gNotice == nil || gNotice.LatestVersion != "99.3.0" {
+			t.Fatalf("expected global update_notice 99.3.0, got %+v", gNotice)
 		}
 
 		// Excluded mode suppresses update_available in doctor and update_notice in compact-reminder.
@@ -1687,29 +1663,17 @@ func TestOrchestrationModeMatrixUpdateNotices(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ucData := "[maldrek]\nschema_version = 1\n\n[maldrek.projectless]\nexclude_paths = [" + strconv.Quote(exclDir) + "]\n"
 		if err := os.MkdirAll(filepath.Dir(ucPath), 0o700); err != nil {
 			t.Fatal(err)
 		}
+		ucData := "[maldrek]\nschema_version = 1\n\n[maldrek.projectless]\nexclude_paths = [" + strconv.Quote(exclDir) + "]\n"
 		if err := os.WriteFile(ucPath, []byte(ucData), 0o600); err != nil {
 			t.Fatal(err)
 		}
 
-		out.Reset()
-		errBuf.Reset()
-		app = cli.NewApp(&out, &errBuf)
-		app.Stdin = strings.NewReader(`{}`)
-		if code := app.Execute([]string{"hooks", "compact-reminder", exclDir, "--home", home, "--event", "SessionStart", "--json"}); code != 0 {
-			t.Fatalf("excluded compact-reminder exit=%d out=%s err=%s", code, out.String(), errBuf.String())
-		}
-		var ePayload struct {
-			UpdateNotice *hooks.CompactUpdateNotice `json:"update_notice"`
-		}
-		if err := json.Unmarshal(out.Bytes(), &ePayload); err != nil {
-			t.Fatalf("excluded invalid JSON: %v", err)
-		}
-		if ePayload.UpdateNotice != nil {
-			t.Fatalf("expected excluded mode to suppress update_notice, got %+v", ePayload.UpdateNotice)
+		eNotice, _ := runCompactReminderUpdateJSON(t, exclDir, home, "SessionStart")
+		if eNotice != nil {
+			t.Fatalf("expected excluded mode to suppress update_notice, got %+v", eNotice)
 		}
 	})
 }
