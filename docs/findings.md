@@ -82,6 +82,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `PTH-R1-K14` | Keep | Bar #4 | Fixed | docs/{configuration,how-it-works}.md, README.md, skills/maldrek-{init,simplify}/SKILL.md — Added hygiene keys across backfill and user-config doc sites and updated stale manual temp cleanup prose to reference S10 auto-clean and maldrek clean. |
 | `PTH-R2-1` | Keep | Bar #4 | Fixed | docs/configuration.md — Uncommented auto_clean_on_delivery = true and receipt_ttl_days = 14 in the Annotated User config.toml Example to match DefaultUserConfigInitOptions, DumpUserConfig, and BackfillUserConfigTOML. |
 | `PTH-R2-2` | Keep | Bar #4 | Fixed | docs/configuration.md — Updated both ModeExcluded maldrek doctor skipped-check enumerations (Operating Mode Matrix and Concrete Mode Walkthroughs) to include disk_space, canonical_rules, nits_hygiene, findings_hygiene, state_disk_usage, and git_worktrees. |
+| `PTH-R3-1` | Keep | Bar #1 | Fixed | internal/hygiene/{clean,state}.go now passes storeRepo (instead of gitRoot) to ComputeNonExemptTreeHash so Project Mode monorepo sub-projects protect live HEAD sweep receipts, and internal/sweepreceipt/workflow_store.go passes canonical storeRepo to DeliveryCleaner. |
 
 ## Completed Branches
 

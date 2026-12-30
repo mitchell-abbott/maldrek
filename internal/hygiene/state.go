@@ -269,7 +269,7 @@ func readRegularMetaJSON[T any](
 
 func cleanStateDir(
 	ctx context.Context,
-	gitRoot, stateDir string,
+	storeRepo, gitRoot, stateDir string,
 	cfg *config.Config,
 	opts CleanOptions,
 	now time.Time,
@@ -299,7 +299,7 @@ func cleanStateDir(
 	cleanSpecsDir(specsDir, bp, now, opts.DryRun, scope, warnings)
 	cleanWorkflowDir(workflowDir, bp, now, opts.DryRun, protectedHashes, scope, warnings)
 	cleanCompactionDir(compactionDir, bp, now, opts.DryRun, scope, warnings)
-	cleanSweepsDir(ctx, gitRoot, sweepsDir, bp, cfg, now, opts.DryRun, protectedHashes, scope, warnings)
+	cleanSweepsDir(ctx, storeRepo, sweepsDir, bp, cfg, now, opts.DryRun, protectedHashes, scope, warnings)
 	return nil
 }
 
@@ -596,7 +596,7 @@ func cleanCompactionDir(
 
 func cleanSweepsDir(
 	ctx context.Context,
-	gitRoot, dir string,
+	storeRepo, dir string,
 	bp *branchProtection,
 	cfg *config.Config,
 	now time.Time,
@@ -697,7 +697,7 @@ func cleanSweepsDir(
 			}
 			if !headHashChecked {
 				headHashChecked = true
-				headHash, _, hErr := sweepreceipt.ComputeNonExemptTreeHash(ctx, gitRoot, bp.resolvedBase, "HEAD", cfg)
+				headHash, _, hErr := sweepreceipt.ComputeNonExemptTreeHash(ctx, storeRepo, bp.resolvedBase, "HEAD", cfg)
 				if hErr != nil || !isHex64(headHash) {
 					detail := "invalid tree hash"
 					if hErr != nil {

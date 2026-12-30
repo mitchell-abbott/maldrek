@@ -3958,6 +3958,146 @@ func TestWorkflowDeliveryCleanupSummaryAndHooks(t *testing.T) {
 			t.Fatalf("workflow.lock content = %q, want %q", got, sentinel)
 		}
 	})
+
+	t.Run("delivery_cleaner_receives_canonical_store_repo", func(t *testing.T) {
+		t.Run("global_mode_subdir_receives_git_root", func(t *testing.T) {
+			repo, home, cfg := initTestRepo(t, "strict", "subagents")
+			cfg.Mode = config.ModeGlobal
+			cfg.Hygiene.AutoCleanOnDelivery = true
+			cfg.Workflow.SweepGate = "off"
+			if realRepo, err := filepath.EvalSymlinks(repo); err == nil && realRepo != "" {
+				repo = realRepo
+			}
+			subDir := filepath.Join(repo, "sub", "dir")
+			if err := os.MkdirAll(subDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, filepath.Join(repo, "src", "global.go"), "package src\nfunc G() int { return 1 }\n")
+			runGit(t, repo, "add", ".")
+			runGit(t, repo, "commit", "-m", "feat: global subdir")
+			headSHA := runGit(t, repo, "rev-parse", "HEAD")
+			treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", headSHA, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			loc, _, err := resolveStoreLocationForMode(subDir, cfg.Mode, config.ResolveOptions{HomeDir: home})
+			if err != nil {
+				t.Fatal(err)
+			}
+			curBranch := runGit(t, repo, "rev-parse", "--abbrev-ref", "HEAD")
+			bkey, err := SpecBranchKey(curBranch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			nowStr := time.Now().UTC().Format(time.RFC3339Nano)
+			st := &BranchWorkflowState{
+				SchemaVersion:          WorkflowSchemaVersion,
+				RepoID:                 loc.repoID,
+				Branch:                 curBranch,
+				BaseRef:                "main",
+				Phase:                  WorkflowPhaseS10,
+				CommitStatus:           CommitStatusDeliverable,
+				PlanMode:               PlanModeDetailed,
+				PlanConfirmed:          true,
+				Round:                  1,
+				ImplementationLocked:   true,
+				BoundHeadSHA:           headSHA,
+				BoundNonExemptTreeHash: treeHash,
+				Tasks:                  []WorkflowTask{},
+				History:                []WorkflowTransitionEntry{},
+				CreatedAt:              nowStr,
+				UpdatedAt:              nowStr,
+			}
+			if err := writeWorkflowFile(workflowStoreDir(loc), bkey+".json", st); err != nil {
+				t.Fatal(err)
+			}
+
+			var gotRepo string
+			res, err := AdvanceBranchWorkflow(ctx, subDir, AdvanceWorkflowOptions{
+				WorkflowOptions: WorkflowOptions{BaseRef: "main", HomeDir: home, Config: cfg},
+				ToPhase:         WorkflowPhaseS10,
+				Event:           "delivered",
+				DeliveryCleaner: func(_ context.Context, cleanRepo string, _ *config.Config, _ string) (*WorkflowCleanupSummary, error) {
+					gotRepo = cleanRepo
+					return &WorkflowCleanupSummary{Ran: true}, nil
+				},
+			})
+			if err != nil || !res.OK {
+				t.Fatalf("AdvanceBranchWorkflow(global subdir): res=%+v err=%v", res, err)
+			}
+			if gotRepo != repo {
+				t.Fatalf("DeliveryCleaner received %q, want canonical git root %q", gotRepo, repo)
+			}
+		})
+
+		t.Run("project_mode_monorepo_subproject_receives_subproject_root", func(t *testing.T) {
+			repo, home, cfg := initTestRepo(t, "strict", "subagents")
+			cfg.Mode = config.ModeProject
+			cfg.Hygiene.AutoCleanOnDelivery = true
+			cfg.Workflow.SweepGate = "off"
+			if realRepo, err := filepath.EvalSymlinks(repo); err == nil && realRepo != "" {
+				repo = realRepo
+			}
+			apiDir := filepath.Join(repo, "services", "api")
+			writeTestFile(t, filepath.Join(apiDir, ".maldrek.toml"), "[maldrek]\nprofile = \"strict\"\n[maldrek.git]\ndefault_branch = \"main\"\n")
+			writeTestFile(t, filepath.Join(apiDir, "app.go"), "package api\nfunc A() int { return 1 }\n")
+			runGit(t, repo, "add", ".")
+			runGit(t, repo, "commit", "-m", "feat: api subproject")
+			headSHA := runGit(t, repo, "rev-parse", "HEAD")
+			treeHash, _, err := ComputeNonExemptTreeHash(ctx, apiDir, "main", headSHA, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			loc, _, err := resolveStoreLocationForMode(apiDir, cfg.Mode, config.ResolveOptions{HomeDir: home})
+			if err != nil {
+				t.Fatal(err)
+			}
+			curBranch := runGit(t, repo, "rev-parse", "--abbrev-ref", "HEAD")
+			bkey, err := SpecBranchKey(curBranch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			nowStr := time.Now().UTC().Format(time.RFC3339Nano)
+			st := &BranchWorkflowState{
+				SchemaVersion:          WorkflowSchemaVersion,
+				RepoID:                 loc.repoID,
+				Branch:                 curBranch,
+				BaseRef:                "main",
+				Phase:                  WorkflowPhaseS10,
+				CommitStatus:           CommitStatusDeliverable,
+				PlanMode:               PlanModeDetailed,
+				PlanConfirmed:          true,
+				Round:                  1,
+				ImplementationLocked:   true,
+				BoundHeadSHA:           headSHA,
+				BoundNonExemptTreeHash: treeHash,
+				Tasks:                  []WorkflowTask{},
+				History:                []WorkflowTransitionEntry{},
+				CreatedAt:              nowStr,
+				UpdatedAt:              nowStr,
+			}
+			if err := writeWorkflowFile(workflowStoreDir(loc), bkey+".json", st); err != nil {
+				t.Fatal(err)
+			}
+
+			var gotRepo string
+			res, err := AdvanceBranchWorkflow(ctx, apiDir, AdvanceWorkflowOptions{
+				WorkflowOptions: WorkflowOptions{BaseRef: "main", HomeDir: home, Config: cfg},
+				ToPhase:         WorkflowPhaseS10,
+				Event:           "delivered",
+				DeliveryCleaner: func(_ context.Context, cleanRepo string, _ *config.Config, _ string) (*WorkflowCleanupSummary, error) {
+					gotRepo = cleanRepo
+					return &WorkflowCleanupSummary{Ran: true}, nil
+				},
+			})
+			if err != nil || !res.OK {
+				t.Fatalf("AdvanceBranchWorkflow(monorepo subproject): res=%+v err=%v", res, err)
+			}
+			if gotRepo != apiDir {
+				t.Fatalf("DeliveryCleaner received %q, want sub-project root %q", gotRepo, apiDir)
+			}
+		})
+	})
 }
 
 func TestAcquireLockAtUnlockIdempotent(t *testing.T) {

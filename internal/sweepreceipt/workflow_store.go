@@ -1162,7 +1162,7 @@ func AdvanceBranchWorkflow(ctx context.Context, repoRoot string, opts AdvanceWor
 			}
 		case opts.DeliveryCleaner != nil:
 			unlock()
-			cRes, cErr := opts.DeliveryCleaner(ctx, repoRoot, cfg, baseRef)
+			cRes, cErr := opts.DeliveryCleaner(ctx, storeRepo, cfg, baseRef)
 			if cErr != nil {
 				redErr := prescreens.RedactSecretsInText(cErr.Error())
 				cleanup = &WorkflowCleanupSummary{

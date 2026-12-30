@@ -284,6 +284,85 @@ func TestCleanSweepsReceiptsLocksAndActiveFreeze(t *testing.T) {
 	}
 	assertExists(t, filepath.Join(sweepsDir, "active_freeze.json"), true)
 	assertExists(t, filepath.Join(sweepsDir, oldUnprotectedHash+".json"), true)
+
+	t.Run("monorepo_subproject_preserves_aged_live_head_receipt", func(t *testing.T) {
+		mono := t.TempDir()
+		home := t.TempDir()
+		testutil.CloneGitRepo(t, mono, "main")
+		if realMono, err := filepath.EvalSymlinks(mono); err == nil && realMono != "" {
+			mono = realMono
+		}
+		if realHome, err := filepath.EvalSymlinks(home); err == nil && realHome != "" {
+			home = realHome
+		}
+
+		const subTOML = "[maldrek]\nprofile = \"standard\"\n[maldrek.git]\ndefault_branch = \"main\"\n[maldrek.hygiene]\nreceipt_ttl_days = 14\n"
+		testutil.CommitFile(t, mono, "services/api/.maldrek.toml", subTOML, "add api subproject config")
+		testutil.RunGit(t, mono, "checkout", "-b", "feat/api-change")
+		testutil.CommitFile(t, mono, "services/api/app.go", "package api\nfunc Run() int { return 1 }\n", "edit api")
+		testutil.CommitFile(t, mono, "services/web/other.go", "package web\nfunc Other() int { return 2 }\n", "edit web")
+
+		apiDir := filepath.Join(mono, "services", "api")
+		env := map[string]string{
+			"HOME":            home,
+			"XDG_STATE_HOME":  filepath.Join(home, ".local", "state"),
+			"XDG_CACHE_HOME":  filepath.Join(home, ".cache"),
+			"XDG_CONFIG_HOME": filepath.Join(home, ".config"),
+		}
+		subCfg, err := config.Load(context.Background(), apiDir, config.LoadOptions{HomeDir: home, Env: env})
+		if err != nil {
+			t.Fatalf("config.Load(apiDir): %v", err)
+		}
+		if subCfg.Mode != config.ModeProject {
+			t.Fatalf("subCfg.Mode = %q, want %q", subCfg.Mode, config.ModeProject)
+		}
+		subHash, _, err := sweepreceipt.ComputeNonExemptTreeHash(context.Background(), apiDir, "main", "HEAD", subCfg)
+		if err != nil {
+			t.Fatalf("ComputeNonExemptTreeHash(apiDir): %v", err)
+		}
+		monoHash, _, err := sweepreceipt.ComputeNonExemptTreeHash(context.Background(), mono, "main", "HEAD", subCfg)
+		if err != nil {
+			t.Fatalf("ComputeNonExemptTreeHash(mono): %v", err)
+		}
+		if subHash == monoHash {
+			t.Fatalf("expected sub-project hash %q to differ from monorepo root hash %q", subHash, monoHash)
+		}
+
+		subStateDir, err := config.ExternalStateDir(apiDir, config.ResolveOptions{HomeDir: home, Env: env})
+		if err != nil {
+			t.Fatalf("ExternalStateDir(apiDir): %v", err)
+		}
+		subSweepsDir := filepath.Join(subStateDir, "sweeps")
+		agedTS := now.Add(-20 * 24 * time.Hour).Format(time.RFC3339)
+		staleHash := strings.Repeat("e", 64)
+		mustWriteFile(t, filepath.Join(subSweepsDir, subHash+".json"), []byte(fmt.Sprintf(`{"updated_at":"%s"}`, agedTS)), now)
+		mustWriteFile(t, filepath.Join(subSweepsDir, staleHash+".json"), []byte(fmt.Sprintf(`{"updated_at":"%s"}`, agedTS)), now)
+
+		subOpts := CleanOptions{
+			HomeDir: home,
+			Config:  subCfg,
+			Env:     env,
+			Now:     opts.Now,
+			State:   true,
+		}
+		usage, err := InspectStateDiskUsage(context.Background(), apiDir, subOpts)
+		if err != nil {
+			t.Fatalf("InspectStateDiskUsage(apiDir): %v", err)
+		}
+		if usage.PrunableCount != 1 {
+			t.Fatalf("InspectStateDiskUsage PrunableCount = %d, want 1 (warnings=%v)", usage.PrunableCount, usage.Warnings)
+		}
+
+		cleanRes, err := Clean(context.Background(), apiDir, subOpts)
+		if err != nil {
+			t.Fatalf("Clean(apiDir): %v", err)
+		}
+		if cleanRes.State.Pruned != 1 {
+			t.Fatalf("Clean State.Pruned = %d, want 1 (removed=%v warnings=%v)", cleanRes.State.Pruned, cleanRes.State.Removed, cleanRes.Warnings)
+		}
+		assertExists(t, filepath.Join(subSweepsDir, subHash+".json"), true)
+		assertExists(t, filepath.Join(subSweepsDir, staleHash+".json"), false)
+	})
 }
 
 func TestCleanTempsAndValidationRejections(t *testing.T) {

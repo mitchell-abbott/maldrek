@@ -189,7 +189,7 @@ func Clean(ctx context.Context, repoRoot string, opts CleanOptions) (*CleanResul
 	}
 
 	if doState && !res.SkippedActiveFreeze {
-		if err := cleanStateDir(ctx, gitRoot, stateDir, cfg, opts, now, &res.State, &res.Warnings); err != nil {
+		if err := cleanStateDir(ctx, storeRepo, gitRoot, stateDir, cfg, opts, now, &res.State, &res.Warnings); err != nil {
 			return nil, err
 		}
 	}
