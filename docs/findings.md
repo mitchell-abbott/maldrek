@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/item8-8-update-check` | Dec 30, 2026, 10:41 AM CST | Round 2 Fixes | Fresh Round 2 frozen 7-pass sweep |
+| `feat/item8-8-update-check` | Dec 30, 2026, 10:41 AM CST | Completed (Dec 30, 2026, 1:51 PM CST) | Added pure-stdlib SemVer 2.0.0 comparison, cached bounded GitHub Releases update detection (hygiene.update_check & hygiene.update_check_ttl_hours), conditional non-blocking doctor WARN and Turn-0 SessionStart cache-read-only compact-reminder advisories, and install-method-aware upgrade hints; cleared Round 2 frozen 7-pass sweep with 0 findings. |
 
 ## Active Branch Steps & Kept Findings
 
@@ -66,20 +66,13 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `I83-VER-2` | Dropped | — | Dropped | VER-2 (verifier): Operational live binary rebuild after Round 2 fixes. — Dropped: Operational live binary rebuild step after Round 2 fixes (not a code defect). (Dec 28, 2026, 10:13 PM CST) |
 | `I83-Refactor-Nit-4` | Dropped | — | Dropped | Refactor-Nit-4 (refactoring): Pre-existing untouched isReservedStewardSkill in guard_subagent.go:378. — Dropped: Pre-existing untouched function out of branch scope. (Dec 28, 2026, 10:13 PM CST) |
 | `I84A-R1-D1` | Dropped | — | Dropped | internal/sweepprep/sweepprep.go:1834,2099 — grepArgs helper extraction — Dropped: Fails Rule-of-Three (only two sites) with intentional flag divergence because batched git grep must omit -m so hot symbols cannot starve other symbols. (Dec 29, 2026, 3:16 PM CST) |
-| `CR-1` | Keep | Bar #1 | Fixed | DetectInstallMethod used host filepath.ListSeparator and omitted Windows USERPROFILE fallback; derived separator from platform and checked USERPROFILE before HOME. |
-| `CR-2` | Keep | Bar #4 | Fixed | Synced all 15 remaining doc, skill, and tests.md sibling sites for update_check, update_check_ttl_hours, update_available, update_notice, and 51-key allowlist counts (preserving configuration.md:31 49 shared+local). |
-| `SEC-1` | Keep | Bar #3 | Fixed | Hardened sanitizeReleaseURL with net/url allowlist (https, github.com, /mitchell-abbott/maldrek/, no userinfo/port/..), ASCII printable/delimiter filtering, and 512-byte cap. |
-| `SEC-2` | Keep | Bar #3 | Fixed | Added updateCheckRedirect CheckRedirect policy on default http.Client enforcing 5-redirect cap, blocking https->http downgrades, and locking api.github.com origin. |
-| `N1` | Keep | Bar #1 | Fixed | Fixed hollow doctor CLI update test setup so both omitted and WARN update_available cases exit 0 with ok=true and assert httptest server hit count. |
-| `S1` | Keep | Bar #7 | Fixed | Extracted runCompactReminderUpdateJSON helper in internal/cli/cli_test.go and deduplicated 8 repeated invocations across cli_test.go and orchestration_mode_contract_test.go. |
-| `S2` | Keep | Bar #7 | Fixed | Hoisted parseNonNegInt in internal/config/load.go resolveProjectLayeredFields and reused across all 5 identical non-negative int fields. |
-| `S3` | Keep | Bar #7 | Fixed | Simplified populateComparison/applyComparison/InspectCachedUpdate in internal/hygiene/update.go to single-parse SemVer comparison with zero 5-field zero-struct sentinel. |
 | `N4` | Dropped | — | Dropped | Not applicable: config.LookupEnv only provides pre-v3 STEWARDKIT_* fallback; MALDREK_NO_UPDATE_CHECK is new in v3.0.0 and CI/GOPATH/HOME/USERPROFILE are standard OS/Go vars (matches internal/config/paths.go:128-132). (Dec 30, 2026, 1:36 PM CST) |
 
 ## Completed Branches
 
 | Branch | Started (CT) | Merged (CT) | Merge Commit | Summary |
 | --- | --- | --- | --- | --- |
+| `feat/item8-8-update-check` | Dec 30, 2026, 10:41 AM CST | Dec 30, 2026, 1:51 PM CST | — | Added pure-stdlib SemVer 2.0.0 comparison, cached bounded GitHub Releases update detection (hygiene.update_check & hygiene.update_check_ttl_hours), conditional non-blocking doctor WARN and Turn-0 SessionStart cache-read-only compact-reminder advisories, and install-method-aware upgrade hints; cleared Round 2 frozen 7-pass sweep with 0 findings. |
 | `feat/item8-6-real-cases-only-findings` | Dec 29, 2026, 11:36 PM CST | Dec 29, 2026, 11:54 PM CST | — | Implemented deterministic bar.real_cases_only enforcement on findings record/list/complete/findings_hygiene/sweep-prep --pre-commit, fixed hooks guard findings value-flag parsing, and passed Round 3 frozen 7-pass sweep with 0 findings |
 | `feat/item8-5-post-task-hygiene` | Dec 29, 2026, 7:50 PM CST | Dec 29, 2026, 9:01 PM CST | — | Deterministic post-task hygiene (maldrek clean, [maldrek.hygiene] auto_clean_on_delivery & receipt_ttl_days, S10 auto-clean, and advisory doctor state_disk_usage/git_worktrees diagnostics) swept clean with 0 open findings. |
 | `feat/item8-4b-test-fixtures-parallel-lock` | Dec 29, 2026, 4:15 PM CST | Dec 29, 2026, 5:13 PM CST | — | Added pure-Go in-memory git template fixture cache, migrated test suites, parallelized safe unit tests and subtests, optimized non-git test hotspots, added structural AST git-fixture contract lock, and updated specialist docs; cleared frozen review sweep with zero open findings |
