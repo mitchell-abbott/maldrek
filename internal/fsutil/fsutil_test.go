@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
 func TestIsSymlinkOrJunction(t *testing.T) {
@@ -562,16 +563,34 @@ func TestDirSizeNoFollow(t *testing.T) {
 }
 
 type stubDirEntry struct {
-	name string
-	typ  fs.FileMode
-	info fs.FileInfo
-	err  error
+	name      string
+	typ       fs.FileMode
+	info      fs.FileInfo
+	err       error
+	infoCalls *int
 }
 
-func (s stubDirEntry) Name() string               { return s.name }
-func (s stubDirEntry) IsDir() bool                { return s.typ.IsDir() }
-func (s stubDirEntry) Type() fs.FileMode          { return s.typ }
-func (s stubDirEntry) Info() (fs.FileInfo, error) { return s.info, s.err }
+func (s stubDirEntry) Name() string      { return s.name }
+func (s stubDirEntry) IsDir() bool       { return s.typ.IsDir() }
+func (s stubDirEntry) Type() fs.FileMode { return s.typ }
+func (s stubDirEntry) Info() (fs.FileInfo, error) {
+	if s.infoCalls != nil {
+		*s.infoCalls++
+	}
+	return s.info, s.err
+}
+
+type stubFileInfo struct {
+	name string
+	mode fs.FileMode
+}
+
+func (s stubFileInfo) Name() string       { return s.name }
+func (s stubFileInfo) Size() int64        { return 0 }
+func (s stubFileInfo) Mode() fs.FileMode  { return s.mode }
+func (s stubFileInfo) ModTime() time.Time { return time.Time{} }
+func (s stubFileInfo) IsDir() bool        { return s.mode.IsDir() }
+func (s stubFileInfo) Sys() any           { return nil }
 
 func TestWriteFileAtomicInRootRejectsInRootAndDanglingLeafSymlinks(t *testing.T) {
 	t.Parallel()
@@ -654,6 +673,41 @@ func TestIsDirEntrySymlinkOrJunction(t *testing.T) {
 		t.Errorf("IsDirEntrySymlinkOrJunction(nil) = true, want false")
 	}
 
+	// Stub DirEntry cases run before any privileged os.Symlink skip on Windows.
+	wantDirOrIrregularCalls := 0
+	if runtime.GOOS == "windows" {
+		wantDirOrIrregularCalls = 1
+	}
+	stubCases := []struct {
+		name      string
+		typ       fs.FileMode
+		infoMode  fs.FileMode
+		want      bool
+		wantCalls int
+	}{
+		{name: "regular-zero-type-skips-info", typ: 0, infoMode: os.ModeSymlink, want: false, wantCalls: 0},
+		{name: "symlink-type-skips-info", typ: os.ModeSymlink, infoMode: os.ModeSymlink, want: true, wantCalls: 0},
+		{name: "dir-type", typ: os.ModeDir, infoMode: os.ModeDir, want: false, wantCalls: wantDirOrIrregularCalls},
+		{name: "irregular-type", typ: fs.ModeIrregular, infoMode: fs.ModeIrregular, want: false, wantCalls: wantDirOrIrregularCalls},
+	}
+	for _, tc := range stubCases {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			got := IsDirEntrySymlinkOrJunction(stubDirEntry{
+				name:      tc.name,
+				typ:       tc.typ,
+				info:      stubFileInfo{name: tc.name, mode: tc.infoMode},
+				infoCalls: &calls,
+			})
+			if got != tc.want {
+				t.Errorf("IsDirEntrySymlinkOrJunction(%s) = %v, want %v", tc.name, got, tc.want)
+			}
+			if calls != tc.wantCalls {
+				t.Errorf("IsDirEntrySymlinkOrJunction(%s) Info() calls = %d, want %d", tc.name, calls, tc.wantCalls)
+			}
+		})
+	}
+
 	root := t.TempDir()
 	regFile := filepath.Join(root, "reg.txt")
 	regDir := filepath.Join(root, "dir")
@@ -695,21 +749,5 @@ func TestIsDirEntrySymlinkOrJunction(t *testing.T) {
 	}
 	if !IsDirEntrySymlinkOrJunction(byName["symdir"]) {
 		t.Errorf("symlink dir not flagged as symlink")
-	}
-
-	// Custom DirEntry returning Type() == 0 falls back to Info().
-	symInfo, err := os.Lstat(symFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !IsDirEntrySymlinkOrJunction(stubDirEntry{name: "zero-type-link", typ: 0, info: symInfo}) {
-		t.Errorf("stub DirEntry with Type()==0 and symlink Info() should return true")
-	}
-	regInfo, err := os.Lstat(regFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if IsDirEntrySymlinkOrJunction(stubDirEntry{name: "zero-type-reg", typ: 0, info: regInfo}) {
-		t.Errorf("stub DirEntry with Type()==0 and regular Info() should return false")
 	}
 }

@@ -10594,6 +10594,127 @@ func TestPreCommitBlockedRenameAndCopyExcludeBothEndpoints(t *testing.T) {
 			t.Fatalf("unborn HEAD divergent diff leaked excluded rename target:\nstat=%s\ndiff=%s", bundle.rawDiffStat, bundle.rawDiffText)
 		}
 	})
+
+	t.Run("cross_boundary_exempt_to_nonexempt_rename_preserves_diff", func(t *testing.T) {
+		home, repo := initProjectRepo(t, t.TempDir(), nil)
+		baseNote := "# Note\n\nline one shared content\nline two shared content\nline three shared content\nline four shared content\n"
+		editedNote := "# Note\n\nline one shared content\nline two shared content\nline three shared content\nline four shared content\nstaged edit\n"
+		writeFile(t, filepath.Join(repo, "docs", "nits", "note.md"), baseNote)
+		initGitMainAndBranch(t, repo, "init", "feat/exempt-rename")
+
+		// Stage edit on exempt file, then rename it to a non-exempt file in the worktree
+		// with intent-to-add so HEAD->worktree sees the rename while HEAD->index still sees M docs/nits/note.md.
+		writeFile(t, filepath.Join(repo, "docs", "nits", "note.md"), editedNote)
+		runGitTest(t, repo, "add", "docs/nits/note.md")
+		if err := os.Rename(filepath.Join(repo, "docs", "nits", "note.md"), filepath.Join(repo, "app.go")); err != nil {
+			t.Fatalf("rename note.md -> app.go: %v", err)
+		}
+		runGitTest(t, repo, "add", "-N", "app.go")
+
+		rep := runPreCommitSweep(t, repo, home, "exempt_to_nonexempt_rename")
+		foundApp := false
+		for _, cf := range rep.ReviewableFiles {
+			if cf.Path == "app.go" {
+				foundApp = true
+			}
+		}
+		if !foundApp {
+			t.Fatalf("expected app.go in ReviewableFiles, got %+v", rep.ReviewableFiles)
+		}
+		if !strings.Contains(rep.DiffText, "rename from docs/nits/note.md") || !strings.Contains(rep.DiffText, "rename to app.go") {
+			t.Fatalf("expected HEAD->worktree diff to preserve rename from docs/nits/note.md to app.go, got:\n%s", rep.DiffText)
+		}
+	})
+
+	t.Run("head_to_worktree_blocked_rename_with_staged_target", func(t *testing.T) {
+		home, repo := initProjectRepo(t, t.TempDir(), func(cfg *config.Config) {
+			cfg.Git.BlockedStagedGlobs = []string{".env"}
+		})
+		writeFile(t, filepath.Join(repo, ".env"), envContent)
+		initGitMainAndBranch(t, repo, "init", "feat/blocked-wt-rename")
+
+		// Copy .env to config.py, stage config.py, and remove .env in worktree (no other changes).
+		writeFile(t, filepath.Join(repo, "config.py"), envContent)
+		runGitTest(t, repo, "add", "config.py")
+		if err := os.Remove(filepath.Join(repo, ".env")); err != nil {
+			t.Fatalf("remove .env: %v", err)
+		}
+
+		rep := runPreCommitSweep(t, repo, home, "blocked_wt_rename_staged_target")
+		for _, cf := range rep.ReviewableFiles {
+			if cf.Path == "config.py" || cf.Path == ".env" {
+				t.Fatalf("unexpected blocked rename endpoint in ReviewableFiles: %+v", rep.ReviewableFiles)
+			}
+		}
+		if strings.Contains(rep.BundleMarkdown, secretVal) {
+			t.Fatalf("bundle leaked blocked secret payload:\n%s", rep.BundleMarkdown)
+		}
+		if !rep.ZeroChangeExit {
+			t.Fatalf("expected ZeroChangeExit=true when only blocked rename exists, got ReviewableFiles=%+v", rep.ReviewableFiles)
+		}
+	})
+
+	t.Run("blocked_rename_involving_exempt_path_both_directions", func(t *testing.T) {
+		t.Run("head_to_worktree_with_staged_exempt_target", func(t *testing.T) {
+			home, repo := initProjectRepo(t, t.TempDir(), func(cfg *config.Config) {
+				cfg.Git.BlockedStagedGlobs = []string{".env"}
+			})
+			writeFile(t, filepath.Join(repo, ".env"), envContent)
+			initGitMainAndBranch(t, repo, "init", "feat/blocked-exempt-wt")
+
+			writeFile(t, filepath.Join(repo, "docs", "nits", "leak.md"), envContent)
+			runGitTest(t, repo, "add", "docs/nits/leak.md")
+			if err := os.Remove(filepath.Join(repo, ".env")); err != nil {
+				t.Fatalf("remove .env: %v", err)
+			}
+
+			rep := runPreCommitSweep(t, repo, home, "blocked_exempt_wt")
+			for _, cf := range rep.ExemptFiles {
+				if cf.Path == "docs/nits/leak.md" || cf.Path == ".env" {
+					t.Fatalf("unexpected blocked rename endpoint in ExemptFiles: %+v", rep.ExemptFiles)
+				}
+			}
+			for _, cf := range rep.ReviewableFiles {
+				if cf.Path == "docs/nits/leak.md" || cf.Path == ".env" {
+					t.Fatalf("unexpected blocked rename endpoint in ReviewableFiles: %+v", rep.ReviewableFiles)
+				}
+			}
+			if strings.Contains(rep.BundleMarkdown, secretVal) {
+				t.Fatalf("bundle leaked blocked secret payload via exempt target:\n%s", rep.BundleMarkdown)
+			}
+		})
+
+		t.Run("staged_git_mv_to_exempt_with_heavy_worktree_edit", func(t *testing.T) {
+			home, repo := initProjectRepo(t, t.TempDir(), func(cfg *config.Config) {
+				cfg.Git.BlockedStagedGlobs = []string{".env"}
+			})
+			writeFile(t, filepath.Join(repo, ".env"), envContent)
+			initGitMainAndBranch(t, repo, "init", "feat/blocked-exempt-mv")
+
+			runGitTest(t, repo, "mv", ".env", "docs/nits/leak.md")
+			var heavy strings.Builder
+			heavy.WriteString("API_KEY=" + secretVal + "\n")
+			for i := 0; i < 40; i++ {
+				fmt.Fprintf(&heavy, "EXTRA_LINE_%02d=completely_different_content_%02d\n", i, i)
+			}
+			writeFile(t, filepath.Join(repo, "docs", "nits", "leak.md"), heavy.String())
+
+			rep := runPreCommitSweep(t, repo, home, "blocked_exempt_mv")
+			for _, cf := range rep.ExemptFiles {
+				if cf.Path == "docs/nits/leak.md" || cf.Path == ".env" {
+					t.Fatalf("unexpected blocked rename endpoint in ExemptFiles: %+v", rep.ExemptFiles)
+				}
+			}
+			for _, cf := range rep.ReviewableFiles {
+				if cf.Path == "docs/nits/leak.md" || cf.Path == ".env" {
+					t.Fatalf("unexpected blocked rename endpoint in ReviewableFiles: %+v", rep.ReviewableFiles)
+				}
+			}
+			if strings.Contains(rep.BundleMarkdown, secretVal) {
+				t.Fatalf("bundle leaked blocked secret payload via staged mv to exempt target:\n%s", rep.BundleMarkdown)
+			}
+		})
+	})
 }
 
 func TestArchitectSpecContentTwoPassRedactionAndMultilineSanitization(t *testing.T) {

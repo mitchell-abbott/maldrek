@@ -59,7 +59,7 @@ func IsDirEntrySymlinkOrJunction(d fs.DirEntry) bool {
 	if d.Type()&os.ModeSymlink != 0 {
 		return true
 	}
-	if d.IsDir() || d.Type() == 0 || d.Type()&fs.ModeIrregular != 0 {
+	if d.IsDir() || d.Type()&fs.ModeIrregular != 0 {
 		info, err := d.Info()
 		return err == nil && IsInfoSymlinkOrJunction(info)
 	}

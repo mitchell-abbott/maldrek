@@ -6046,6 +6046,153 @@ func TestPreToolUseSubagentBareLoadedSkillFallsBackToPromptAndTaskValidation(t *
 	if allowed.Decision != GuardDecisionAllow {
 		t.Fatalf("valid concrete Loaded skill with prose mention = (%+v), want allow", allowed)
 	}
+
+	// 3. Bundled workflow skill citation (explicitReservedStewardRef = true) must NOT
+	//    suppress passive scanning for invalid or symlinked specialist skills across
+	//    strict, standard, light, and Global Mode (and swarm brief + tasks), while a
+	//    bundled-skill-only prompt still denies cleanly.
+	bundledSkillContent := strings.Join([]string{
+		"---",
+		"name: maldrek-sweep",
+		"description: \"Bundled sweep skill\"",
+		"---",
+		"",
+		"# Sweep",
+		"",
+	}, "\n")
+	writeModeFixture := func(t *testing.T, mode string) (repoDir, homeDir, badRef, symRef string, run func(toolName string, toolInput map[string]any) *GuardDecision) {
+		t.Helper()
+		rDir := t.TempDir()
+		hDir := t.TempDir()
+		writeFile(t, filepath.Join(rDir, ".git", "HEAD"), "ref: refs/heads/feat/test\n")
+		writeFile(t, filepath.Join(rDir, "AGENTS.md"), "# Test Repo\n")
+		writeFile(t, filepath.Join(rDir, "skills", "maldrek-sweep", "SKILL.md"), bundledSkillContent)
+		if mode == "global" {
+			cacheBase := filepath.Join(hDir, ".local", "state", "maldrek", "tailored")
+			badAbs := filepath.Join(cacheBase, "bad", "SKILL.md")
+			symAbs := filepath.Join(cacheBase, "sym", "SKILL.md")
+			writeFile(t, badAbs, invalidSkill)
+			badRef = badAbs
+			symRef = symAbs
+		} else {
+			reqSkills := "false"
+			if mode == "strict" {
+				reqSkills = "true"
+			}
+			writeFile(t, filepath.Join(rDir, ".maldrek.toml"), strings.Join([]string{
+				`[maldrek]`,
+				`profile = "` + mode + `"`,
+				`orchestration_mode = "subagents"`,
+				`require_specialist_skills = ` + reqSkills,
+				``,
+				`[maldrek.specialists]`,
+				`storage = "repo"`,
+				`repo_dir = ".maldrek/specialists"`,
+				`architect_handoff = "off"`,
+				``,
+			}, "\n"))
+			writeFile(t, filepath.Join(rDir, ".maldrek", "specialists", "bad", "SKILL.md"), invalidSkill)
+			badRef = ".maldrek/specialists/bad/SKILL.md"
+			symRef = ".maldrek/specialists/sym/SKILL.md"
+		}
+		gOpts := GuardOptions{
+			Event:           GuardEventPreToolUse,
+			HomeDir:         hDir,
+			AssumeSubagents: true,
+		}
+		run = func(toolName string, toolInput map[string]any) *GuardDecision {
+			t.Helper()
+			payload, merr := prescreens.MarshalJSONNoEscape(GuardInput{
+				Cwd:       rDir,
+				ToolName:  toolName,
+				ToolInput: toolInput,
+			})
+			if merr != nil {
+				t.Fatalf("MarshalJSONNoEscape: %v", merr)
+			}
+			dec, derr := EvaluateGuard(ctx, rDir, payload, gOpts)
+			if derr != nil {
+				t.Fatalf("EvaluateGuard: %v", derr)
+			}
+			return dec
+		}
+		return rDir, hDir, badRef, symRef, run
+	}
+
+	for _, mode := range []string{"strict", "standard", "light", "global"} {
+		t.Run("bundled_with_invalid_specialist_"+mode, func(t *testing.T) {
+			_, _, badRef, _, run := writeModeFixture(t, mode)
+			dec := run("invoke_subagent", map[string]any{
+				"Prompt": "Loaded skill: maldrek-sweep (skills/maldrek-sweep/SKILL.md)\nRead " + badRef + " and proceed.",
+			})
+			if dec.Decision != GuardDecisionDeny || dec.Rule != "invalid_specialist_skill" {
+				t.Fatalf("mode=%s bundled+invalid = (%+v), want deny/invalid_specialist_skill", mode, dec)
+			}
+		})
+		t.Run("bundled_with_symlink_specialist_"+mode, func(t *testing.T) {
+			rDir, _, _, symRef, run := writeModeFixture(t, mode)
+			target := filepath.Join(t.TempDir(), "real-SKILL.md")
+			writeFile(t, target, validSkill)
+			symAbs := symRef
+			if !filepath.IsAbs(symAbs) {
+				symAbs = filepath.Join(rDir, filepath.FromSlash(symRef))
+			}
+			if err := os.MkdirAll(filepath.Dir(symAbs), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			requireGuardSymlink(t, target, symAbs)
+			dec := run("invoke_subagent", map[string]any{
+				"Prompt": "Loaded skill: maldrek-sweep (skills/maldrek-sweep/SKILL.md)\nRead " + symRef + " and proceed.",
+			})
+			if dec.Decision != GuardDecisionDeny || dec.Rule != "invalid_specialist_skill" {
+				t.Fatalf("mode=%s bundled+symlink = (%+v), want deny/invalid_specialist_skill", mode, dec)
+			}
+		})
+	}
+
+	for _, mode := range []string{"strict", "light"} {
+		t.Run("swarm_brief_bundled_task_invalid_"+mode, func(t *testing.T) {
+			_, _, badRef, _, run := writeModeFixture(t, mode)
+			dec := run("swarm", map[string]any{
+				"action": "add",
+				"name":   "worker",
+				"brief":  "Loaded skill: maldrek-sweep (skills/maldrek-sweep/SKILL.md)",
+				"tasks":  []string{"Use " + badRef},
+			})
+			if dec.Decision != GuardDecisionDeny || dec.Rule != "invalid_specialist_skill" {
+				t.Fatalf("mode=%s swarm bundled brief + invalid task = (%+v), want deny/invalid_specialist_skill", mode, dec)
+			}
+		})
+		t.Run("swarm_brief_bundled_task_symlink_"+mode, func(t *testing.T) {
+			rDir, _, _, symRef, run := writeModeFixture(t, mode)
+			target := filepath.Join(t.TempDir(), "real-SKILL.md")
+			writeFile(t, target, validSkill)
+			symAbs := filepath.Join(rDir, filepath.FromSlash(symRef))
+			if err := os.MkdirAll(filepath.Dir(symAbs), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			requireGuardSymlink(t, target, symAbs)
+			dec := run("swarm", map[string]any{
+				"action": "add",
+				"name":   "worker",
+				"brief":  "Loaded skill: maldrek-sweep (skills/maldrek-sweep/SKILL.md)",
+				"tasks":  []string{"Use " + symRef},
+			})
+			if dec.Decision != GuardDecisionDeny || dec.Rule != "invalid_specialist_skill" {
+				t.Fatalf("mode=%s swarm bundled brief + symlink task = (%+v), want deny/invalid_specialist_skill", mode, dec)
+			}
+		})
+	}
+
+	t.Run("bundled_only_prompt_strict_denies_unbound", func(t *testing.T) {
+		_, _, _, _, run := writeModeFixture(t, "strict")
+		dec := run("invoke_subagent", map[string]any{
+			"Prompt": "Loaded skill: maldrek-sweep (skills/maldrek-sweep/SKILL.md)\nRun the sweep.",
+		})
+		if dec.Decision != GuardDecisionDeny || dec.Rule != "unbound_subagent_spawn" {
+			t.Fatalf("strict bundled-only prompt = (%+v), want deny/unbound_subagent_spawn", dec)
+		}
+	})
 }
 
 func TestPreToolUseMaldrekWriteAndConditionalTargetsConfigAntiTamper(t *testing.T) {

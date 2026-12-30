@@ -770,9 +770,29 @@ func (r *subagentSkillResolver) resolveBoundInfo(
 	}
 
 	hadExplicitProblem := func() bool {
-		return explicitReservedStewardRef || invalidSkillReason != "" || unsafeSkillReason != ""
+		return invalidSkillReason != "" || unsafeSkillReason != ""
 	}
 	loadedSet := make(map[string]bool)
+	resolveText := func(text string) {
+		explicitPaths := extractLoadedSkillPaths(text)
+		resolvedExplicit := false
+		for _, p := range explicitPaths {
+			if dom, ok := resolveOne(p, true); ok {
+				loadedSet[dom] = true
+				resolvedExplicit = true
+			}
+		}
+		if !resolvedExplicit && !hadExplicitProblem() {
+			for _, p := range extractSubagentSkillPaths(text) {
+				if !isConcreteSkillPath(p) {
+					continue
+				}
+				if dom, ok := resolveOne(p, false); ok {
+					loadedSet[dom] = true
+				}
+			}
+		}
+	}
 	for _, prompt := range prompts {
 		if isValidSpecialistAuthorPrompt(prompt, r.cfg, r.opts) {
 			loadedSet["specialist-author"] = true
@@ -783,44 +803,10 @@ func (r *subagentSkillResolver) resolveBoundInfo(
 			}
 			continue
 		}
-		explicitPaths := extractLoadedSkillPaths(prompt)
-		resolvedExplicit := false
-		for _, p := range explicitPaths {
-			if dom, ok := resolveOne(p, true); ok {
-				loadedSet[dom] = true
-				resolvedExplicit = true
-			}
-		}
-		if !resolvedExplicit && !hadExplicitProblem() {
-			for _, p := range extractSubagentSkillPaths(prompt) {
-				if !isConcreteSkillPath(p) {
-					continue
-				}
-				if dom, ok := resolveOne(p, false); ok {
-					loadedSet[dom] = true
-				}
-			}
-		}
+		resolveText(prompt)
 	}
 	for _, taskText := range taskTexts {
-		explicitPaths := extractLoadedSkillPaths(taskText)
-		resolvedExplicit := false
-		for _, p := range explicitPaths {
-			if dom, ok := resolveOne(p, true); ok {
-				loadedSet[dom] = true
-				resolvedExplicit = true
-			}
-		}
-		if !resolvedExplicit && !hadExplicitProblem() {
-			for _, p := range extractSubagentSkillPaths(taskText) {
-				if !isConcreteSkillPath(p) {
-					continue
-				}
-				if dom, ok := resolveOne(p, false); ok {
-					loadedSet[dom] = true
-				}
-			}
-		}
+		resolveText(taskText)
 	}
 
 	res := subagentBoundResolution{

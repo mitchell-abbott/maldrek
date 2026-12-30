@@ -37,15 +37,5 @@ func IsInfoSymlinkOrJunction(info os.FileInfo) bool {
 // symbolic link (or Windows NTFS directory junction / reparse point) without
 // following it.
 func IsDirEntrySymlinkOrJunction(d fs.DirEntry) bool {
-	if d == nil {
-		return false
-	}
-	if d.Type()&os.ModeSymlink != 0 {
-		return true
-	}
-	if d.Type() == 0 {
-		info, err := d.Info()
-		return err == nil && IsInfoSymlinkOrJunction(info)
-	}
-	return false
+	return d != nil && d.Type()&os.ModeSymlink != 0
 }

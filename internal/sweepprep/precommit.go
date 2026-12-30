@@ -1262,12 +1262,6 @@ func collectPreCommitChangedFiles(
 				blockedMatcher,
 				caseInsensitive,
 			)
-			for _, p := range cExcluded {
-				if p != "" && !seenExcl[p] {
-					seenExcl[p] = true
-					excludedGitPaths = append(excludedGitPaths, p)
-				}
-			}
 			for gp := range cBlockedExcluded {
 				blockedExcludedGitPaths[gp] = true
 				if gp != "" && !seenExcl[gp] {
@@ -1275,25 +1269,47 @@ func collectPreCommitChangedFiles(
 					excludedGitPaths = append(excludedGitPaths, gp)
 				}
 			}
-			if len(cBlockedExcluded) > 0 {
-				blockedExcludedRel := make(map[string]bool, len(blockedExcludedGitPaths))
+			var blockedExcludedRel map[string]bool
+			if len(blockedExcludedGitPaths) > 0 {
+				blockedExcludedRel = make(map[string]bool, len(blockedExcludedGitPaths))
 				for gp := range blockedExcludedGitPaths {
 					if rel, inside := prescreens.ToRepoRel(gp, repoSubpath, caseInsensitive); inside && rel != "" {
 						blockedExcludedRel[rel] = true
 					}
 					delete(trackedReviewableGitPaths, gp)
 				}
-				filtered := reviewableFiles[:0]
-				for _, cf := range reviewableFiles {
-					if blockedExcludedGitPaths[cf.Path] || blockedExcludedRel[cf.Path] {
-						continue
-					}
-					if cf.OldPath != nil && (blockedExcludedGitPaths[*cf.OldPath] || blockedExcludedRel[*cf.OldPath]) {
-						continue
-					}
-					filtered = append(filtered, cf)
+			}
+			isBlockedCF := func(cf ChangedFile) bool {
+				if blockedExcludedGitPaths[cf.Path] || blockedExcludedRel[cf.Path] {
+					return true
 				}
-				reviewableFiles = filtered
+				if cf.OldPath != nil && (blockedExcludedGitPaths[*cf.OldPath] || blockedExcludedRel[*cf.OldPath]) {
+					return true
+				}
+				return false
+			}
+			for _, p := range cExcluded {
+				if p != "" && !seenExcl[p] && !trackedReviewableGitPaths[p] {
+					seenExcl[p] = true
+					excludedGitPaths = append(excludedGitPaths, p)
+				}
+			}
+			if len(blockedExcludedGitPaths) > 0 {
+				filteredRev := reviewableFiles[:0]
+				for _, cf := range reviewableFiles {
+					if !isBlockedCF(cf) {
+						filteredRev = append(filteredRev, cf)
+					}
+				}
+				reviewableFiles = filteredRev
+
+				filteredEx := exemptFiles[:0]
+				for _, cf := range exemptFiles {
+					if !isBlockedCF(cf) {
+						filteredEx = append(filteredEx, cf)
+					}
+				}
+				exemptFiles = filteredEx
 				hasTrackedReviewable = len(trackedReviewableGitPaths) > 0
 			}
 			divergentEntries := gitutil.PorcelainDivergentPaths(
@@ -1318,6 +1334,9 @@ func collectPreCommitChangedFiles(
 				seenRevPath[cf.Path] = true
 			}
 			for _, cf := range cRev {
+				if isBlockedCF(cf) {
+					continue
+				}
 				if !seenRevPath[cf.Path] {
 					seenRevPath[cf.Path] = true
 					reviewableFiles = append(reviewableFiles, cf)
@@ -1338,6 +1357,9 @@ func collectPreCommitChangedFiles(
 				seenExPath[cf.Path] = true
 			}
 			for _, cf := range cEx {
+				if isBlockedCF(cf) {
+					continue
+				}
 				if !seenExPath[cf.Path] {
 					seenExPath[cf.Path] = true
 					exemptFiles = append(exemptFiles, cf)
