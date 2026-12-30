@@ -546,7 +546,7 @@ func collectContainedMarkdownRelFiles(containedPath, repoRoot string, matchFile 
 		if curPath == containedPath {
 			return nil
 		}
-		if d.Type()&os.ModeSymlink != 0 {
+		if fsutil.IsDirEntrySymlinkOrJunction(d) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}

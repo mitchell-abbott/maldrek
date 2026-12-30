@@ -610,7 +610,7 @@ var (
 		secRuleCIAny("removed_safety_guard", "deleted line removes auth/permission decorator or attribute", []string{"@", "["}, `(?i)(?:@(?:login_required|permission_required|requires_auth|PreAuthorize|Secured|RolesAllowed)\b|\[Authorize(?:\b|\())`),
 		secRuleCI("removed_safety_guard", "deleted line removes token/signature verification guard", "verify", `(?i)\bverify_?(?:token|jwt|signature|hmac)\s*\(`),
 		secRuleCI("removed_safety_guard", "deleted line removes permission check guard", "permission", `(?i)\b(?:check|has|require)_?permissions?\s*\(`),
-		secRuleCI("removed_safety_guard", "deleted line removes CSRF protection guard", "csrf", `(?i)\b(?:csrf_?protect|verify_?csrf|check_?csrf|csrf_?token|csrfProtect|ValidateAntiForgeryToken)\b`),
+		secRuleCIAny("removed_safety_guard", "deleted line removes CSRF protection guard", []string{"csrf", "validateantiforgerytoken"}, `(?i)\b(?:csrf_?protect|verify_?csrf|check_?csrf|csrf_?token|csrfProtect|ValidateAntiForgeryToken)\b`),
 		secRule("removed_safety_guard", "deleted line removes TLS MinVersion guard", "VersionTLS", `\bMinVersion\s*:\s*tls\.VersionTLS`),
 	}
 

@@ -241,6 +241,11 @@ type mdSection struct {
 	endIdx   int
 }
 
+type rawTableLine struct {
+	afterRowIndex int // number of parsed valid rows preceding this malformed line
+	line          string
+}
+
 type mdTable struct {
 	headerIdx     int
 	sepIdx        int
@@ -249,6 +254,7 @@ type mdTable struct {
 	sepCells      []string
 	rows          [][]string
 	malformedRows []string
+	rawLines      []rawTableLine
 }
 
 type findingsContext struct {
@@ -419,6 +425,7 @@ func scanTablesInRangeWithMask(lines []string, fenced []bool, start, end int, fi
 
 		rows := make([][]string, 0)
 		var malformed []string
+		var rawLines []rawTableLine
 		rowIdx := idx + 2
 		for rowIdx < limit {
 			rawRow := lines[rowIdx]
@@ -435,6 +442,7 @@ func scanTablesInRangeWithMask(lines []string, fenced []bool, start, end int, fi
 				break
 			}
 			malformed = append(malformed, formatMalformedTableRow(rowIdx+1, len(hdr), cells, rowOK))
+			rawLines = append(rawLines, rawTableLine{afterRowIndex: len(rows), line: rawRow})
 			rowIdx++
 		}
 
@@ -447,6 +455,7 @@ func scanTablesInRangeWithMask(lines []string, fenced []bool, start, end int, fi
 				sepCells:      sep,
 				rows:          rows,
 				malformedRows: malformed,
+				rawLines:      rawLines,
 			})
 			if firstOnly {
 				return tables
@@ -465,12 +474,33 @@ func findTableInRangeWithMask(lines []string, fenced []bool, start, end int) *md
 	return tables[0]
 }
 
-func replaceTableRows(lines []string, table *mdTable, newRows [][]string) []string {
-	out := make([]string, 0, table.sepIdx+1+len(newRows)+(len(lines)-table.endIdx))
-	out = append(out, lines[:table.sepIdx+1]...)
-	for _, r := range newRows {
-		out = append(out, mdutil.FormatTableRow(r))
+func renderTableLinesWithRaw(newRows [][]string, rawLines []rawTableLine) []string {
+	out := make([]string, 0, len(newRows)+len(rawLines))
+	rawIdx := 0
+	emitUpTo := func(limit int) {
+		for rawIdx < len(rawLines) && rawLines[rawIdx].afterRowIndex <= limit {
+			out = append(out, rawLines[rawIdx].line)
+			rawIdx++
+		}
 	}
+	emitUpTo(0)
+	for i, r := range newRows {
+		out = append(out, mdutil.FormatTableRow(r))
+		emitUpTo(i + 1)
+	}
+	if rawIdx < len(rawLines) {
+		for _, rl := range rawLines[rawIdx:] {
+			out = append(out, rl.line)
+		}
+	}
+	return out
+}
+
+func replaceTableRows(lines []string, table *mdTable, newRows [][]string) []string {
+	rendered := renderTableLinesWithRaw(newRows, table.rawLines)
+	out := make([]string, 0, table.sepIdx+1+len(rendered)+(len(lines)-table.endIdx))
+	out = append(out, lines[:table.sepIdx+1]...)
+	out = append(out, rendered...)
 	out = append(out, lines[table.endIdx:]...)
 	return out
 }
@@ -1653,8 +1683,9 @@ func clearActiveBranchRows(lines []string) ([]string, int) {
 	}
 
 	type tableEdit struct {
-		table    *mdTable
-		keptRows [][]string
+		table            *mdTable
+		keptRows         [][]string
+		remappedRawLines []rawTableLine
 	}
 	edits := make([]tableEdit, 0, len(tables))
 	clearedCount := 0
@@ -1667,9 +1698,11 @@ func clearActiveBranchRows(lines []string) ([]string, int) {
 		}
 
 		keptRows := make([][]string, 0, len(table.rows))
+		keptBefore := make([]int, len(table.rows)+1)
 		tableCleared := 0
-		for _, r := range table.rows {
+		for i, r := range table.rows {
 			if isPlaceholderRow(r) {
+				keptBefore[i+1] = len(keptRows)
 				continue
 			}
 			triage := ""
@@ -1679,9 +1712,11 @@ func clearActiveBranchRows(lines []string) ([]string, int) {
 			status := cleanFindingCell(r[statusCol])
 			if cat, _ := classifyFindingRow(triage, status, false); cat == "dropped" {
 				keptRows = append(keptRows, r)
+				keptBefore[i+1] = len(keptRows)
 				continue
 			}
 			tableCleared++
+			keptBefore[i+1] = len(keptRows)
 		}
 		if tableCleared == 0 {
 			continue
@@ -1690,8 +1725,25 @@ func clearActiveBranchRows(lines []string) ([]string, int) {
 		if len(keptRows) == 0 {
 			keptRows = [][]string{makePlaceholderRowForTable(table.headerCells)}
 		}
-		deltaLines += len(keptRows) - (table.endIdx - (table.sepIdx + 1))
-		edits = append(edits, tableEdit{table: table, keptRows: keptRows})
+		var remappedRaw []rawTableLine
+		if len(table.rawLines) > 0 {
+			remappedRaw = make([]rawTableLine, len(table.rawLines))
+			for i, rl := range table.rawLines {
+				orig := rl.afterRowIndex
+				if orig < 0 {
+					orig = 0
+				} else if orig >= len(keptBefore) {
+					orig = len(keptBefore) - 1
+				}
+				remappedIdx := keptBefore[orig]
+				if remappedIdx > len(keptRows) {
+					remappedIdx = len(keptRows)
+				}
+				remappedRaw[i] = rawTableLine{afterRowIndex: remappedIdx, line: rl.line}
+			}
+		}
+		deltaLines += len(keptRows) + len(remappedRaw) - (table.endIdx - (table.sepIdx + 1))
+		edits = append(edits, tableEdit{table: table, keptRows: keptRows, remappedRawLines: remappedRaw})
 	}
 	if len(edits) == 0 {
 		return lines, 0
@@ -1705,9 +1757,7 @@ func clearActiveBranchRows(lines []string) ([]string, int) {
 	cursor := 0
 	for _, edit := range edits {
 		out = append(out, lines[cursor:edit.table.sepIdx+1]...)
-		for _, r := range edit.keptRows {
-			out = append(out, mdutil.FormatTableRow(r))
-		}
+		out = append(out, renderTableLinesWithRaw(edit.keptRows, edit.remappedRawLines)...)
 		cursor = edit.table.endIdx
 	}
 	out = append(out, lines[cursor:]...)

@@ -40,6 +40,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestCheckBarWave4AGates`: Verifies `check-bar` enforcement of `git_hygiene` and `--staged` index-only scoping, `global_zero_footprint` detection in Global Mode (including intent-to-add entries), `unconfirmed_intent` advisory warnings, diff-added non-exempt Markdown scanning in `no_test_figures_in_docs`, and `real_cases_only` provenance checks.
 - `TestCheckBarBlockedNewGlobs`: Verifies `blocked_new_globs` enforcement across clean repos, negated allowlist entries, modified existing files, untracked files, intent-to-add entries (failing in full mode while passing in staged-only mode), staged-only versus full diffs, committed additions, working-tree deletions (including `CheckCommittedHead` enforcement preventing working-tree deletion from masking committed additions), `--allow-protected` downgrades, `CheckArchGuardrailBarGatesWithResolvedGit`, Global Mode skips, and Excluded Mode fail-closed errors.
 - `TestRunFoldedBarGatesBatchAndRunCheckBarResolvedGit`: Verifies `RunFoldedBarGatesBatch` matches individual folded Bar gates across eager and lazy committed diffs, Project and Global Modes, empty `GitToplevel` and excluded-mode fail-closed behavior, `RunCheckBar` with `ResolvedGit` and `StagedOnly` scoping (ensuring committed protected or blocked paths do not trigger when only unrelated files are staged and `secret_scan` is skipped when requested), and `resolveGitCheckContext` skipping porcelain checks in staged-only mode.
+- `TestCollectTestsDocTargetsSkipsSymlinkSubdirs`: Verifies `collectContainedMarkdownRelFiles` skips symlinked subdirectories inside `docs/` without descending outside the repository root.
 
 ### internal/checks/checks_test.go
 
@@ -102,6 +103,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestHooksGuardCompactReminderHarnessAndAllowOnceCLI`: Verifies `maldrek hooks guard`, `allow-once`, `compact-reminder`, and `harness install`/`check` CLI subcommands alongside `sweep-prep --freeze`/`--unfreeze` and `sweep-verify --head`, confirming Lead-edit denial with structured Claude `hookSpecificOutput`, subagent allow behavior, single-use `allow-once` token consumption, active-freeze blocking across all sessions, `PostToolUse` figure warnings in `additionalContext`, and non-clobbering repo-level and user-level `.claude/settings.json` merging.
 - `TestHooksConfigMatrixAndOrchestrationModeContract`: Verifies `maldrek hooks` contract parity across workflow profiles (`light`, `standard`, `strict`), orchestration modes (`subagents`, `auto` with and without `--assume-subagents`, `single-agent`), local `.maldrek.local.toml` `orchestration_mode` and `git.push_policy` overrides, zero-footprint Global Mode, and Excluded Mode fail-closed and silent semantics while confirming force-push denial remains active across every profile and orchestration mode.
 - `TestCoordinatorLedgerAutoSyncedAcrossCLILifecycle`: Verifies that lifecycle commands (`workflow`, `spec save`, `sweep-prep --freeze`, `sweep-stamp`, and `hooks compact-reminder` with forwarded stdin user input) keep the external Coordinator ledger hydrated without writing on dry-run invocations and retain Standing Coordinator Invariants in the rendered Markdown ledger.
+- `TestHooksGuardAndCheckCompactionEmptyRepoFallsBackToCwd`: Verifies `maldrek hooks guard` and `maldrek hooks check-compaction` fall back to the current working directory when `--repo` or the positional repo argument is empty or whitespace while honoring explicit non-empty `--repo` overrides.
 
 ### internal/cli/language_parity_contract_test.go
 
@@ -251,6 +253,11 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestResolvePlatformBaseDirWindowsHostXDGFallback`: Verifies `resolvePlatformBaseDir` honors valid Windows-host XDG base directories on simulated POSIX targets while rejecting non-absolute values.
 - `TestDetectGitContextPureFSNonGitAndCancelledCtx`: Verifies `DetectGitContext` returns the non-git default fallback for non-git directories and cancelled contexts using pure-FS checks without falling back to git subprocesses.
 - `TestHygienePostTaskKeysDefaultsValidationPrecedenceSerializationAndBackfill`: Verifies non-profile-varying defaults for `hygiene.auto_clean_on_delivery`, `hygiene.receipt_ttl_days`, `hygiene.update_check`, and `hygiene.update_check_ttl_hours`, valid zero-TTL disabling and `RedactedCopy` preservation, fail-closed type and range validation across project, user, and local layers, full precedence order (`default -> user -> shared -> local`), `DumpUserConfig` omission semantics, and idempotent project and user TOML backfill.
+- `TestWriteUserConfigCreatesOwnerOnlyParentDir`: Verifies `WriteUserConfig` creates missing parent directories with owner-only permissions and writes the user config file with owner-only permissions on POSIX platforms.
+
+### internal/config/legacy_migrate_internal_test.go
+
+- `TestCopyDirBoundedSkipsDirectorySymlinksWithoutDescending`: Verifies `copyDirBounded` skips both symlinked directories and symlinked files without descending into external targets while copying regular files cleanly.
 
 ### internal/config/legacy_migrate_test.go
 
@@ -285,6 +292,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestDefaultCountSpecialistSkillsConfigGate`: Verifies that default specialist skill counting respects active configuration gates and harness paths.
 - `TestDetectMarshalJSONRedactsSecretsWithoutMutation`: Verifies that `detect` report and rule-file JSON marshalers disable HTML escaping, emit non-nil empty arrays, and redact embedded secrets without mutating caller structs.
 - `TestDetectLegacyFallbackAndSkillFilter`: Detects `.stewardkit.local.toml` and legacy managed markers during repo onboarding while skipping reserved `steward-*` and `maldrek-*` bundled skills when counting tailored specialists.
+- `TestDetectErrorRedactsSecretsAndWalkSkipsSymlinkDirs`: Verifies `DetectError.Error` handles nil receivers and redacts embedded secrets, and `DiscoverTestsUniversal` skips symlinked subdirectories without following them outside the repository.
 
 ### internal/doctor/doctor_test.go
 
@@ -313,6 +321,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestCheckGitHygieneWithOptionsAndRunDoctorSingleRepoRoot`: Verifies `CheckGitHygieneWithOptions` with pre-resolved git state across non-git Global/Project modes, clean repos, dirty default branches, and blocked staged globs, and confirms `RunDoctor` preserves fatal git failure statuses in `findings_hygiene` and `workflow` when `PATH` is empty.
 - `TestCheckStateDiskUsageAndGitWorktrees`: Verifies `CheckStateDiskUsage` across Excluded Mode, injected warning checkers, pure-FS symlink-safe byte accounting, and Global Mode subdirectories, plus `CheckGitWorktrees` across excluded, non-git, clean (without spawning git), active locked, and missing or malformed worktree advisory warnings.
 - `TestDoctorUpdateAvailableCallback`: Verifies `RunDoctor` omits `update_available` when `UpdateChecker` returns false, appends an advisory `WARN` while keeping `OK` true when it returns true, and skips invoking `UpdateChecker` in Excluded Mode.
+- `TestDoctorSkipsUpdateCheckerOnConfigErrorsAndExcludedMode`: Verifies `RunDoctor` skips invoking `UpdateChecker` when shared, local, or user configuration fails to load or when the repository is in excluded mode, while still running it for valid non-excluded repositories.
 
 ### internal/findings/findings_test.go
 
@@ -340,6 +349,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestCheckRealCaseProvenance`: Verifies `CheckRealCaseProvenance` accepts structured date-and-source citations, flags missing date and/or source components, and validates structural `Guard invariant:` markers while rejecting placeholder references.
 - `TestRecordFindingRealCasesOnly`: Verifies `RecordFinding` under `bar.real_cases_only` enforces provenance before prefix insertion (including dry runs), rejects mutually exclusive or placeholder inputs, exempts safety/security and explicit guard-invariant rows, preserves existing row `Bar` values on updates, allows `Dropped` rows without provenance, appends suffixes idempotently, redacts secrets, and stays inactive outside Project Mode or when disabled.
 - `TestFindingsHygieneRealCasesOnly`: Verifies `ListFindings` populates non-nil `MissingRealCaseProvenance` before status filtering while skipping `Dropped` and completed-branch rows and exempting guards, `CheckFindingsHygiene` honors `workflow.findings_hygiene_mode`, and `CompleteBranch` requires `--force` to override missing provenance.
+- `TestFindingsMutationsPreserveMalformedTableRows`: Verifies `RecordFinding`, `DropFinding`, `CompleteBranch` (with `--clear-active`), and `ArchiveFindings` preserve unparseable and malformed rows in overview, active, and completed findings tables verbatim.
 
 ### internal/fsutil/fsutil_test.go
 
@@ -353,6 +363,8 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestRemoveDirNoFollow`: Returns nil for missing paths, unlinks symlinks without deleting target contents, and recursively removes regular directory trees.
 - `TestRemoveFileNoFollow`: Verifies `RemoveFileNoFollow` treats missing paths as no-ops, rejects empty, NUL, filesystem-root, and directory paths with `ErrInvalidPath`, refuses symlinks with `ErrSymlinkOrJunction` without touching targets, and deletes regular files while reporting removed byte size.
 - `TestDirSizeNoFollow`: Verifies `DirSizeNoFollow` handles missing paths, rejects invalid paths and symlink roots, measures single files and nested directories without following child symlinks, and reports truncation when the entry cap is exceeded.
+- `TestWriteFileAtomicInRootRejectsInRootAndDanglingLeafSymlinks`: Verifies `WriteFileAtomicInRoot` rejects invalid relative segments, root escapes, symlinked parent escapes, in-root leaf symlinks, and dangling leaf symlinks while allowing regular relative and absolute in-root writes.
+- `TestIsDirEntrySymlinkOrJunction`: Verifies `IsDirEntrySymlinkOrJunction` handles nil entries, regular files and directories, symlinked files and directories, and custom `DirEntry` implementations whose `Type()` returns zero by falling back to `Info()`.
 
 ### internal/fsutil/safe_out_test.go
 
@@ -364,6 +376,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestWalkRepoBounded`: Verifies bounded repository walking via `filepath.WalkDir` honoring skip directories and traversal limits.
 - `TestReadBudgetedRegularUTF8`: Verifies budgeted regular UTF-8 file reading using `os.Lstat` and `os.Open` checks.
 - `TestWalkRepoBoundedExactMaxDirDepthBoundary`: Verifies `WalkRepoBounded` visits files at the exact maximum directory depth boundary while pruning deeper subdirectories.
+- `TestWalkRepoBoundedSkipsSymlinkDirsAndFiles`: Verifies `WalkRepoBounded` skips symlinked subdirectories and symlinked files without descending into external directories or invoking the file visitor on them.
 
 ### internal/gitutil/engines_test.go
 
@@ -530,6 +543,8 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestHooksGuardCleanCommandRules`: Verifies `hooks guard` allows `maldrek clean` and `--dry-run` for the Lead and `git-workflow` outside freeze, denies unsafe `--temp-path` targets pointing at `.git/hooks` (`git_hook_bypass`) or protected `docs/intent.md` (`protected_files`), and during `active_freeze` denies mutating `maldrek clean` while allowing `--dry-run`.
 - `TestHooksGuardCleanTempPathConfigAntiTamper`: Verifies `hooks guard` denies mutating `maldrek clean --temp-path` targeting project, local, legacy, or user config files/directories and relative root paths (`git_hook_bypass`) across Lead, `git-workflow`, `systems-cli`, and `single-agent` sessions before consuming any `allow-once` token, while keeping `--dry-run` and safe scratch invocations allowed.
 - `TestParseStewardkitCommandFindingsFlags`: Verifies `parseStewardkitCommand` consumes `maldrek findings` value flags (`--bar`, `--branch-status`, `--real-case`, `--guard-invariant`, `--merge-commit`, and `--keep-recent`) in both space-separated and `=` forms without leaking values into positional arguments or `repoArg`.
+- `TestPreToolUseSubagentBareLoadedSkillFallsBackToPromptAndTaskValidation`: Verifies `isConcreteSkillPath` and `extractLoadedSkillPaths` reject bare or placeholder `SKILL.md` tokens, ensuring decoy or nonexistent `Loaded skill:` tokens in subagent prompts and `swarm` tasks fall back to passive scanning and catch invalid repo specialists while concrete resolved bindings still short-circuit prose mentions.
+- `TestPreToolUseMaldrekWriteAndConditionalTargetsConfigAntiTamper`: Verifies `hooks guard` denies Maldrek CLI commands whose write or conditional target flags point at shared, local, or user config files in both Project Mode and non-git Global Mode while allowing non-config paths.
 
 ### internal/hooks/guard_workflow_test.go
 
@@ -604,6 +619,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestInspectStateDiskUsageAndRedaction`: Verifies `InspectStateDiskUsage` aggregates sweep, spec, workflow, compaction, cache, and prunable byte totals and `CleanResult.MarshalJSON` redacts embedded secret tokens from warning messages.
 - `TestCleanStateFailClosedProtectionAndCorruptMetadata`: Verifies `Clean` preserves and warns on corrupt spec, workflow, compaction, allow-once, and sweep-receipt metadata, protects the main worktree's checked-out branch when run from a linked worktree, skips receipt TTL pruning when `default_branch` is unresolvable while still reaping stale locks and expired allow-once tokens, and disables branch pruning with a warning if `git for-each-ref` fails.
 - `TestCleanEmptyStateAndCacheFastPaths`: Verifies `InspectStateDiskUsage` and `Clean` complete with zero warnings and no `git` invocations when external state and cache are empty, while still failing closed on an explicit invalid `--base` reference.
+- `TestCleanExplicitTempPathsProtectsBarProtectedFiles`: Verifies `Clean` rejects explicit `--temp-path` targets matching `bar.protected_files`, their ancestor directories, or children inside protected directories in Project Mode while allowing non-protected temp cleanup and leaving Global Mode unaffected.
 
 ### internal/hygiene/update_test.go
 
@@ -722,7 +738,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestPerfPrescreenAdvisoryWarnsWithoutFailingChecks`: Verifies that performance pre-screen findings emit advisory warnings without causing hard gate failures.
 - `TestRunnerOptionsAndJSONContract`: Verifies pre-screen runner options (exemptions, audit toggles, base refs) and structured JSON output contracts.
 - `TestRound2PrescreensRegressions`: Verifies regression fixes covering self-scan cleanliness, unclosed EOF frames, `CRLF` normalization, PEM footers, decorator runs, deduplication, exempt path cleaning, case-insensitive subpaths, bounded snippets, and bounded Python source caching.
-- `TestSanitizeSubprocessErrorText`: Verifies redaction of secrets, credentials, and terminal control characters from subprocess error strings (including `SanitizeSubprocessErrorTextWithPEMState` and `RedactSecretsInTextWithPEMState` seeded multiline PEM/PGP state redaction across truncated stream tails), along with shared `MarshalJSONNoEscape`, non-mutating `RedactStringSlice`, and `PythonReprString` formatting helpers.
+- `TestSanitizeSubprocessErrorText`: Verifies redaction of secrets, credentials, PEM/PGP private-key blocks, and terminal control characters from subprocess error strings, along with shared `MarshalJSONNoEscape`, non-mutating `RedactStringSlice`, and `PythonReprString` formatting helpers.
 - `TestPrescreenJSONNoEscapeNonNilAndRedaction`: Verifies that `PrescreenFinding` and `PrescreenReport` JSON marshaling disables HTML escaping, emits non-nil empty slices, and redacts embedded secrets and URL credentials across direct and struct-value serialization.
 - `TestSharedSecretRedactionHelpers`: Verifies shared pointer and slice secret-redaction helpers (`RedactStringPtr`, `RedactStringSlice`, and related redaction utilities) handle nil, empty, and secret-bearing inputs without mutating caller memory.
 - `TestParseDiffTargetPath`: Verifies `prescreens.ParseDiffTargetPath` unquotes git C-escaped diff paths, preserves spaces and UTF-8 escapes, and strips trailing timestamp suffixes.
@@ -795,6 +811,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestSkillsGitErrDetailRedactsSecretsAndURLUserinfo`: Verifies that git error details returned by skill diff helpers redact secrets and remote URL credentials.
 - `TestMatchSkillsFromDiffExcludedModeFailsClosed`: Verifies that `MatchSkillsFromDiff` fails closed with a `*SkillsError` and empty routing results when the target repository is excluded by `projectless.exclude_paths`.
 - `TestIsReservedManagedSkillName`: Matches case-insensitive `maldrek-*` and `steward-*` bundled skill names as reserved while allowing tailored specialist and custom domain names.
+- `TestRemovedSafetyGuardDetectsValidateAntiForgeryToken`: Verifies `DetectSecuritySurfaces` emits a `removed_safety_guard` CSRF trigger when deleted diff lines remove `ValidateAntiForgeryToken` (across attribute, bare, and lowercase variants) alongside existing `csrf_protect` and `csrf_token` checks.
 
 ### internal/skills/skills_unix_test.go
 
@@ -880,8 +897,8 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestWriteBundleSafelyRejectsTrailingPathSeparator`: Verifies that bundle output path validation rejects paths ending in a trailing separator.
 - `TestPosixPathMatchRollingDPParity`: Verifies rolling dynamic-programming POSIX path matcher parity across wildcard and glob patterns.
 - `TestBaselineCrossChunkSkillMatchCacheParity`: Verifies that cross-chunk skill-match caching produces results identical to uncached matching.
-- `TestSweepPrepHelperEmitBoundarySecrets`: Inert subprocess helper invoked by the tail-boundary redaction test to emit deterministic output with secrets and PEM/PGP private-key blocks straddling the tail truncation and eviction seam.
-- `TestRunOptInTestsRedactsSecretsAcross16KiBTailBoundary`: Verifies that opt-in test output redacts secrets even when a secret straddles the tail-buffer truncation boundary, and tracks streaming evicted-byte PEM/PGP header/footer state across `tailBuffer`'s eviction seam (including headers split across the seam and ANSI-wrapped headers).
+- `TestSweepPrepHelperEmitBoundarySecrets`: Inert subprocess helper invoked by the tail-boundary redaction test to emit deterministic output with secrets and PEM private-key blocks straddling the tail truncation boundary.
+- `TestRunOptInTestsRedactsSecretsAcross16KiBTailBoundary`: Verifies that opt-in test output redacts tokens, URL credentials, and PEM private-key blocks straddling the tail-buffer truncation boundary via the lookback window while preserving benign trailing output after closed evicted PEM blocks.
 - `TestSweepPrepGitErrDetailRedactsSecretsAndURLUserinfo`: Verifies that git error details surfaced by sweep-prep redact embedded secrets and remote URL credentials.
 - `TestPrepareSweepPreCommitDirtyStagedUnstagedUntrackedAndPriorFindings`: Verifies `PrepareSweep` in `--pre-commit` mode across staged, unstaged, untracked text, binary, blocked-glob, symlink, and exempt changes with unconditional secret redaction, prior-findings regression checklists, triage-first specialist routing, working-tree grep refs, and atomic bundle output.
 - `TestPrepareSweepPreCommitBlockedStagedSymlinkLedgerAndUnbornHead`: Verifies pre-commit `git_hygiene` failure and non-embedding for staged blocked files, fail-closed handling of symlinked findings ledgers, and staged/untracked diff bundling on unborn HEAD repositories.
@@ -920,6 +937,9 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestBatchedAutoSymbolInteractionRefsParityAndFallback`: Verifies batched auto-symbol `git grep` interaction reference lookup preserves original symbol order, per-symbol truncation caps, exempt and blocked file exclusions, secret redaction, colon-containing filenames, and fallback scanning for oversized raw lines.
 - `TestSweepPrepFoldedBatchUnfilteredDiffAndSiblingShare`: Verifies `sweep-prep` unfiltered-diff reuse rules across Project and Global modes, shared `ls-files` cache reuse across uncommitted and branch sibling surfaces, and `PrepareBaselineSweep` execution with pre-resolved git state.
 - `TestSweepPrepPreCommitMissingRealCaseProvenance`: Verifies `sweep-prep --pre-commit` surfaces `missing_real_case_provenance` in `prior_findings` JSON, `WARN` checks, and rendered Markdown, and diff-scoped `sweep-prep` fails `findings_hygiene` on missing provenance.
+- `TestPreCommitBlockedRenameAndCopyExcludeBothEndpoints`: Verifies pre-commit diff assembly excludes both source and destination endpoints for blocked-glob renames and copies (including `git mv` with heavy worktree edits and unborn-`HEAD` divergent diffs) so blocked secret payloads never leak into bundles.
+- `TestArchitectSpecContentTwoPassRedactionAndMultilineSanitization`: Verifies `ArchitectSpecSummary.RedactedCopy`, `renderArchitectSpecSection`, and `resolveArchitectSpecForSweep` (for both `--arch-spec` and branch-store specs) apply two-pass secret redaction and multiline terminal sanitization consistently.
+- `TestSweepPrepErrorRenderInlineCodeAndWriteBundleSafelyRedaction`: Verifies `SweepPrepError.Error` (including nil receivers), `writeBundleSafely` error messages, `renderInlineCode`, and `renderSimplifyScopeBundle` redact embedded secrets and escape terminal control characters.
 
 ### internal/sweepreceipt/allow_once_test.go
 
@@ -1016,6 +1036,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestR3PythonDocReaderBudgetOverflowFailsClosed`: Verifies that Python doc-reader budget exhaustion reports a parse error and fails closed rather than silently skipping checks.
 - `TestTestParityReportMarshalJSONRedactsSecrets`: Verifies that `TestParityReport` JSON marshaling disables HTML escaping, emits non-nil empty slices for zero values, and redacts embedded secrets without mutating caller structs.
 - `TestApplyScaffoldToTestsDoc`: Verifies atomic `docs.tests` stub creation and splicing under sorted headings while preserving existing test descriptions and fenced code blocks, dry-run parent safety, stale-entry and empty-section pruning under `--prune-extra`, symlink and path-traversal refusal, and structured JSON invariants.
+- `TestTestParityErrorRedactionAndWalkSkipsSymlinkDirs`: Verifies `CheckTestsParity` skips symlinked subdirectories under test roots without descending, and both `resolveContainedTestRoot` and `formatParserError` redact secrets from returned error strings and parse errors.
 
 ### internal/testparsers/cfamily_parsers_test.go
 
@@ -1114,6 +1135,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestFormatTimestampErrors`: Verifies clean error reporting on unsupported clock formats and invalid timezones.
 - `TestDetectLocalTimezone`: Verifies local timezone detection from environment variables and `/etc/localtime` symlinks with safe fallback to `"UTC"`.
 - `TestNowFormatted`: Verifies current-time formatting delegates cleanly through configured timezone and clock-format settings.
+- `TestValidateTimezoneRedactsSecretsInLoadLocationError`: Verifies `ValidateTimezone` redacts embedded secrets from `time.LoadLocation` errors on invalid timezone inputs.
 
 ### internal/version/semver_test.go
 

@@ -223,9 +223,52 @@ func collectProtectedConfigPaths(resolvedRepo, storeRepo, gitRoot string, opts C
 	return out
 }
 
+func collectProtectedBarPaths(resolvedRepo, storeRepo, gitRoot string, cfg *config.Config) []string {
+	if cfg == nil || cfg.Mode != config.ModeProject || len(cfg.Bar.ProtectedFiles) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool)
+	var out []string
+	for _, raw := range cfg.Bar.ProtectedFiles {
+		norm := strings.TrimSpace(raw)
+		for strings.HasPrefix(norm, "./") {
+			norm = strings.TrimPrefix(norm, "./")
+		}
+		norm = strings.TrimRight(norm, "/")
+		if norm == "" || fsutil.IsAnchoredPath(norm) {
+			continue
+		}
+		hasDotDot := false
+		for _, seg := range strings.Split(filepath.ToSlash(norm), "/") {
+			if seg == ".." {
+				hasDotDot = true
+				break
+			}
+		}
+		if hasDotDot {
+			continue
+		}
+		relFS := filepath.FromSlash(norm)
+		for _, root := range []string{resolvedRepo, storeRepo, gitRoot} {
+			if strings.TrimSpace(root) == "" {
+				continue
+			}
+			joined := filepath.Join(root, relFS)
+			if abs, err := filepath.Abs(joined); err == nil {
+				out = appendUniquePath(out, seen, abs)
+			} else {
+				out = appendUniquePath(out, seen, joined)
+			}
+			out = appendUniquePath(out, seen, normalizeCandidatePath(joined))
+		}
+	}
+	return out
+}
+
 func validateExplicitTempPaths(
 	ctx context.Context,
 	resolvedRepo, storeRepo, gitRoot, stateDir string,
+	cfg *config.Config,
 	opts CleanOptions,
 ) ([]validatedTempTarget, error) {
 	if len(opts.TempPaths) == 0 {
@@ -260,6 +303,7 @@ func validateExplicitTempPaths(
 	}
 
 	protectedConfigs := collectProtectedConfigPaths(resolvedRepo, storeRepo, gitRoot, opts)
+	protectedBarPaths := collectProtectedBarPaths(resolvedRepo, storeRepo, gitRoot, cfg)
 
 	checkCandidate := func(cand, raw string) error {
 		if fsutil.IsFilesystemRoot(cand) {
@@ -291,6 +335,11 @@ func validateExplicitTempPaths(
 		for _, cfgPath := range protectedConfigs {
 			if isWithinOrEqual(cand, cfgPath, opts.Platform) {
 				return newHygieneError("refusing to remove protected config file or ancestor directory: %s", prescreens.RedactSecretsInText(raw))
+			}
+		}
+		for _, protPath := range protectedBarPaths {
+			if isWithinOrEqual(cand, protPath, opts.Platform) || isWithinOrEqual(protPath, cand, opts.Platform) {
+				return newHygieneError("refusing to remove protected file or ancestor directory (bar.protected_files): %s", prescreens.RedactSecretsInText(raw))
 			}
 		}
 		return nil

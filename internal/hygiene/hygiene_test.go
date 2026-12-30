@@ -1019,3 +1019,62 @@ func TestCleanEmptyStateAndCacheFastPaths(t *testing.T) {
 		t.Fatalf("expected explicit invalid --base to fail closed on empty state")
 	}
 }
+
+func TestCleanExplicitTempPathsProtectsBarProtectedFiles(t *testing.T) {
+	repo, _, _, _, cfg, opts := newTestRepo(t)
+	now := opts.Now()
+	cfg.Bar.ProtectedFiles = []string{"./docs/intent.md", "secrets-dir/"}
+
+	protectedFile := filepath.Join(repo, "docs", "intent.md")
+	protectedDirChild := filepath.Join(repo, "secrets-dir", "notes.txt")
+	untrackedTemp := filepath.Join(repo, "scratch.tmp")
+	mustWriteFile(t, protectedFile, []byte("# Intent\n"), now)
+	mustWriteFile(t, protectedDirChild, []byte("keep\n"), now)
+	mustWriteFile(t, untrackedTemp, []byte("remove-me\n"), now)
+
+	// Project Mode rejects protected file, its ancestor dir, and child inside protected dir.
+	for _, target := range []string{
+		protectedFile,
+		filepath.Join(repo, "docs"),
+		filepath.Join(repo, "secrets-dir"),
+		protectedDirChild,
+	} {
+		o := opts
+		o.TempPaths = []string{target}
+		if _, err := Clean(context.Background(), repo, o); err == nil || !strings.Contains(err.Error(), "bar.protected_files") {
+			t.Errorf("Clean(--temp-path %s) err = %v, want bar.protected_files refusal", target, err)
+		}
+	}
+	assertExists(t, protectedFile, true)
+	assertExists(t, protectedDirChild, true)
+
+	// Non-protected untracked temp path still succeeds.
+	okOpts := opts
+	okOpts.TempPaths = []string{untrackedTemp}
+	res, err := Clean(context.Background(), repo, okOpts)
+	if err != nil {
+		t.Fatalf("Clean(untrackedTemp) err = %v", err)
+	}
+	if res.Temps.Pruned != 1 {
+		t.Errorf("Temps.Pruned = %d, want 1", res.Temps.Pruned)
+	}
+	assertExists(t, untrackedTemp, false)
+
+	// Global Mode leaves non-protected temp cleanup unaffected even if Bar.ProtectedFiles is populated.
+	globalRepo := t.TempDir()
+	globalFile := filepath.Join(globalRepo, "docs", "intent.md")
+	mustWriteFile(t, globalFile, []byte("global\n"), now)
+	globalCfg, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	globalCfg.Mode = config.ModeGlobal
+	globalCfg.Bar.ProtectedFiles = []string{"docs/intent.md"}
+	globalOpts := opts
+	globalOpts.Config = globalCfg
+	globalOpts.TempPaths = []string{globalFile}
+	if _, err := Clean(context.Background(), globalRepo, globalOpts); err != nil {
+		t.Fatalf("Global Mode Clean err = %v, want nil", err)
+	}
+	assertExists(t, globalFile, false)
+}

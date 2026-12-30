@@ -140,7 +140,7 @@ func WalkRepoBounded(rootDir string, opts BoundedWalkOptions) {
 		}
 		state.VisitedEntries++
 
-		if d.Type()&os.ModeSymlink != 0 {
+		if IsDirEntrySymlinkOrJunction(d) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}

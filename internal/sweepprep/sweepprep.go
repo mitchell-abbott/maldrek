@@ -199,7 +199,10 @@ type SweepPrepError struct {
 }
 
 func (e *SweepPrepError) Error() string {
-	return e.Msg
+	if e == nil {
+		return ""
+	}
+	return prescreens.RedactSecretsInText(e.Msg)
 }
 
 func (e *SweepPrepError) Unwrap() error {
@@ -323,6 +326,14 @@ type ArchitectSpecSummary struct {
 	Content              string                           `json:"-"`
 }
 
+func sanitizeArchSpecContent(raw string) string {
+	return prescreens.RedactSecretsInText(
+		skills.SanitizeMultilineTerminalText(
+			prescreens.RedactSecretsInText(raw),
+		),
+	)
+}
+
 func sanitizeArchSpecInline(s string) string {
 	return mdutil.SanitizeInlineControlChars(prescreens.RedactSecretsInText(s))
 }
@@ -363,7 +374,7 @@ func (s *ArchitectSpecSummary) RedactedCopy() ArchitectSpecSummary {
 		ProposedPaths:        sanitizeArchSpecInlineSlice(s.ProposedPaths),
 		Revisions:            revs,
 		Truncated:            s.Truncated,
-		Content:              prescreens.RedactSecretsInText(s.Content),
+		Content:              sanitizeArchSpecContent(s.Content),
 	}
 }
 
@@ -2520,15 +2531,15 @@ func writeBundleSafely(outPath, repoRoot, bundleMarkdown string) (string, error)
 
 	expandedOut, err := config.ExpandUser(outPath)
 	if err != nil {
-		return "", &SweepPrepError{Msg: fmt.Sprintf("unable to resolve output path %s: %v", outPath, err), Err: err}
+		return "", &SweepPrepError{Msg: fmt.Sprintf("unable to resolve output path %s: %s", prescreens.RedactSecretsInText(outPath), prescreens.RedactSecretsInText(err.Error())), Err: err}
 	}
 	if strings.HasSuffix(outPath, "/") || (runtime.GOOS == "windows" && strings.HasSuffix(outPath, `\`)) {
-		return "", &SweepPrepError{Msg: fmt.Sprintf("output path must not end with a path separator: %s", outPath)}
+		return "", &SweepPrepError{Msg: fmt.Sprintf("output path must not end with a path separator: %s", prescreens.RedactSecretsInText(outPath))}
 	}
 
 	written, err := fsutil.WriteFileSafelyForRepo(expandedOut, repoRoot, []byte(bundleMarkdown))
 	if err != nil {
-		return "", &SweepPrepError{Msg: err.Error(), Err: err}
+		return "", &SweepPrepError{Msg: prescreens.RedactSecretsInText(err.Error()), Err: err}
 	}
 	return written, nil
 }
@@ -3889,7 +3900,7 @@ func resolveArchitectSpecForSweep(
 				Err: err,
 			}
 		}
-		redacted := prescreens.RedactSecretsInText(rawContent)
+		redacted := sanitizeArchSpecContent(rawContent)
 		specSHA := sha256HexString(redacted)
 		return &ArchitectSpecSummary{
 			Present:              true,
@@ -3918,7 +3929,7 @@ func resolveArchitectSpecForSweep(
 		return nil, nil
 	}
 	meta := showRes.Metadata.RedactedCopy()
-	redacted := prescreens.RedactSecretsInText(showRes.Content)
+	redacted := sanitizeArchSpecContent(showRes.Content)
 	summary := &ArchitectSpecSummary{
 		Present:              true,
 		Source:               "branch-store",

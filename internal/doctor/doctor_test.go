@@ -4924,3 +4924,90 @@ func TestDoctorUpdateAvailableCallback(t *testing.T) {
 		}
 	})
 }
+
+func TestDoctorSkipsUpdateCheckerOnConfigErrorsAndExcludedMode(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tmp, kit, _, _ := setupDoctorClaudeHomeWithXDG(t)
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+
+	newCase := func(name string) (repo, home string, env map[string]string) {
+		t.Helper()
+		home = filepath.Join(tmp, name+"_home")
+		env = map[string]string{"XDG_CONFIG_HOME": filepath.Join(home, ".config")}
+		repo = filepath.Join(tmp, name+"_repo")
+		testutil.CloneGitRepo(t, repo, "main")
+		return repo, home, env
+	}
+
+	assertUpdateChecker := func(t *testing.T, name, repo, home string, env map[string]string, wantCalled bool) {
+		t.Helper()
+		called := false
+		rep, err := RunDoctor(ctx, repo, DoctorOptions{
+			HomeDir:          home,
+			KitRoot:          kit,
+			DiskUsageFn:      ampleDisk,
+			CacheDirOverride: filepath.Join(tmp, name+"_cache"),
+			Now:              &now,
+			Env:              env,
+			UpdateChecker: func(context.Context, *config.Config, DoctorOptions) (checks.CheckResult, bool) {
+				called = true
+				return checks.CheckResult{Name: "update_available", Status: checks.StatusWarn}, true
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunDoctor(%s): %v", name, err)
+		}
+		if called != wantCalled {
+			t.Fatalf("%s: UpdateChecker called=%v, want %v", name, called, wantCalled)
+		}
+		hasCheck := false
+		for _, c := range rep.Checks {
+			if c.Name == "update_available" {
+				hasCheck = true
+			}
+		}
+		if hasCheck != wantCalled {
+			t.Fatalf("%s: update_available present=%v, want %v", name, hasCheck, wantCalled)
+		}
+	}
+
+	t.Run("corrupted_shared_config", func(t *testing.T) {
+		repo, home, env := newCase("shared_err")
+		mustWriteFile(t, filepath.Join(repo, ".maldrek.toml"), "[maldrek\nbroken = [")
+		assertUpdateChecker(t, "shared_err", repo, home, env, false)
+	})
+
+	t.Run("corrupted_local_config", func(t *testing.T) {
+		repo, home, env := newCase("local_err")
+		mustWriteFile(t, filepath.Join(repo, ".maldrek.toml"), "[maldrek]\nschema_version = 1\nprofile = \"light\"\n")
+		mustWriteFile(t, filepath.Join(repo, ".maldrek.local.toml"), "[maldrek\nbroken = [")
+		assertUpdateChecker(t, "local_err", repo, home, env, false)
+	})
+
+	t.Run("corrupted_user_config", func(t *testing.T) {
+		repo, home, env := newCase("user_err")
+		ucPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home, Env: env})
+		if err != nil {
+			t.Fatalf("UserConfigPath: %v", err)
+		}
+		mustWriteFile(t, ucPath, "[maldrek\nbroken = [")
+		assertUpdateChecker(t, "user_err", repo, home, env, false)
+	})
+
+	t.Run("excluded_mode", func(t *testing.T) {
+		repo, home, env := newCase("excluded")
+		ucPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home, Env: env})
+		if err != nil {
+			t.Fatalf("UserConfigPath: %v", err)
+		}
+		mustWriteFile(t, ucPath, "[maldrek]\nschema_version = 1\n\n[maldrek.projectless]\nexclude_paths = ["+`"`+filepath.ToSlash(repo)+`"`+"]\n")
+		assertUpdateChecker(t, "excluded", repo, home, env, false)
+	})
+
+	t.Run("valid_non_excluded", func(t *testing.T) {
+		repo, home, env := newCase("valid")
+		mustWriteFile(t, filepath.Join(repo, ".maldrek.toml"), "[maldrek]\nschema_version = 1\nprofile = \"light\"\n")
+		assertUpdateChecker(t, "valid", repo, home, env, true)
+	})
+}

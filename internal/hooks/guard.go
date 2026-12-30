@@ -1683,6 +1683,21 @@ func evaluatePreToolUse(
 		}
 		if isMaldrekBin(sc.bin) {
 			cls := classifyStewardkitCommand(sc, cfg, opts)
+			if len(cls.writeTargets) > 0 {
+				writeBaseDir := resolveStewardkitBaseDir(resolvedRoot, effectiveCwd, cls.repoArg, tildeHome, opts.Platform)
+				if dec := checkConfigAntiTamperTargets(cls.writeTargets, resolvedRoot, writeBaseDir, tildeHome, false, cfg, event, opts); dec != nil {
+					return dec, nil
+				}
+			}
+			if len(cls.conditionalTargets) > 0 {
+				condBaseDir := effectiveCwd
+				if !cls.useCwdForCond {
+					condBaseDir = resolveStewardkitBaseDir(resolvedRoot, effectiveCwd, cls.repoArg, tildeHome, opts.Platform)
+				}
+				if dec := checkConfigAntiTamperTargets(cls.conditionalTargets, resolvedRoot, condBaseDir, tildeHome, false, cfg, event, opts); dec != nil {
+					return dec, nil
+				}
+			}
 			if cls.repoWriting {
 				hasRepoWriteCmd = true
 			}

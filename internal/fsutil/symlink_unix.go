@@ -4,6 +4,7 @@ package fsutil
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"syscall"
 )
@@ -30,4 +31,21 @@ func IsSymlinkOrJunction(path string) (bool, error) {
 // symbolic link.
 func IsInfoSymlinkOrJunction(info os.FileInfo) bool {
 	return info != nil && info.Mode()&os.ModeSymlink != 0
+}
+
+// IsDirEntrySymlinkOrJunction reports whether an fs.DirEntry describes a
+// symbolic link (or Windows NTFS directory junction / reparse point) without
+// following it.
+func IsDirEntrySymlinkOrJunction(d fs.DirEntry) bool {
+	if d == nil {
+		return false
+	}
+	if d.Type()&os.ModeSymlink != 0 {
+		return true
+	}
+	if d.Type() == 0 {
+		info, err := d.Info()
+		return err == nil && IsInfoSymlinkOrJunction(info)
+	}
+	return false
 }

@@ -1573,3 +1573,116 @@ func TestCoordinatorLedgerAutoSyncedAcrossCLILifecycle(t *testing.T) {
 		t.Fatalf("coordinator markdown missing invariants:\n%s", string(mdBytes))
 	}
 }
+
+func TestHooksGuardAndCheckCompactionEmptyRepoFallsBackToCwd(t *testing.T) {
+	home := t.TempDir()
+	projRepo := t.TempDir()
+	otherRepo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(projRepo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projRepo, ".git", "HEAD"), []byte("ref: refs/heads/feat/test\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeFixtureFile(t, projRepo, ".maldrek.toml", "[maldrek]\nprofile = \"strict\"\n")
+
+	if err := os.MkdirAll(filepath.Join(otherRepo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(otherRepo, ".git", "HEAD"), []byte("ref: refs/heads/feat/other\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeFixtureFile(t, otherRepo, ".maldrek.toml", "[maldrek]\nprofile = \"light\"\n")
+
+	// Chdir into projRepo so fallback "." resolves to the Project Mode repo.
+	origDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(projRepo); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origDir) })
+
+	// 1. hooks guard: --repo "", --repo "   ", and positional "" must NOT fail open
+	//    into non-git global mode; they fall back to "." (projRepo, strict Project Mode).
+	denyPayload := `{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push --force origin feat/test"}}`
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"flag_empty", []string{"hooks", "guard", "--repo", "", "--home", home, "--event", "PreToolUse", "--json"}},
+		{"flag_whitespace", []string{"hooks", "guard", "--repo", "   ", "--home", home, "--event", "PreToolUse", "--json"}},
+		{"positional_empty", []string{"hooks", "guard", "", "--home", home, "--event", "PreToolUse", "--json"}},
+	} {
+		t.Run("guard_"+tc.name, func(t *testing.T) {
+			code, out, errOut := runCLIWithStdin(t, denyPayload, tc.args...)
+			if code != 2 {
+				t.Fatalf("expected exit 2 (deny) for %v, got code=%d out=%s err=%s", tc.args, code, out, errOut)
+			}
+			var dec hooks.GuardDecision
+			if uerr := json.Unmarshal([]byte(out), &dec); uerr != nil {
+				t.Fatalf("unmarshal guard JSON: %v (raw=%s)", uerr, out)
+			}
+			if dec.Mode != "project" {
+				t.Fatalf("expected mode=project from fallback '.', got %q (dec=%+v)", dec.Mode, dec)
+			}
+		})
+	}
+
+	// Explicit non-empty --repo overrides "." (otherRepo has light profile).
+	t.Run("guard_explicit_repo_overrides_dot", func(t *testing.T) {
+		payload := `{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo ok"}}`
+		code, out, errOut := runCLIWithStdin(t, payload, "hooks", "guard", "--repo", otherRepo, "--home", home, "--event", "PreToolUse", "--json")
+		if code != 0 {
+			t.Fatalf("expected exit 0, got code=%d out=%s err=%s", code, out, errOut)
+		}
+		var dec hooks.GuardDecision
+		if uerr := json.Unmarshal([]byte(out), &dec); uerr != nil {
+			t.Fatalf("unmarshal guard JSON: %v", uerr)
+		}
+		if dec.Mode != "project" {
+			t.Fatalf("expected mode=project from explicit repo, got %q", dec.Mode)
+		}
+	})
+
+	// Stdin cwd takes precedence over fallback ".".
+	t.Run("guard_stdin_cwd_precedence", func(t *testing.T) {
+		payload := fmt.Sprintf(`{"cwd":%q,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo ok"}}`, otherRepo)
+		code, out, errOut := runCLIWithStdin(t, payload, "hooks", "guard", "--repo", "", "--home", home, "--event", "PreToolUse", "--json")
+		if code != 0 {
+			t.Fatalf("expected exit 0, got code=%d out=%s err=%s", code, out, errOut)
+		}
+		var dec hooks.GuardDecision
+		if uerr := json.Unmarshal([]byte(out), &dec); uerr != nil {
+			t.Fatalf("unmarshal guard JSON: %v", uerr)
+		}
+		if dec.Mode != "project" {
+			t.Fatalf("expected mode=project from stdin cwd, got %q", dec.Mode)
+		}
+	})
+
+	// 2. hooks check-compaction: --repo "", --repo "   ", and positional "" fall back to ".".
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"flag_empty", []string{"hooks", "check-compaction", "--repo", "", "--home", home, "--json"}},
+		{"flag_whitespace", []string{"hooks", "check-compaction", "--repo", "   ", "--home", home, "--json"}},
+		{"positional_empty", []string{"hooks", "check-compaction", "", "--home", home, "--json"}},
+	} {
+		t.Run("check_compaction_"+tc.name, func(t *testing.T) {
+			code, out, errOut := runCLIWithStdin(t, `{}`, tc.args...)
+			if code != 0 {
+				t.Fatalf("expected exit 0 for %v, got code=%d out=%s err=%s", tc.args, code, out, errOut)
+			}
+			var res hooks.CompactionCheckResult
+			if uerr := json.Unmarshal([]byte(out), &res); uerr != nil {
+				t.Fatalf("unmarshal check-compaction JSON: %v (raw=%s)", uerr, out)
+			}
+			if !res.OK {
+				t.Fatalf("expected ok=true, got %+v", res)
+			}
+		})
+	}
+}

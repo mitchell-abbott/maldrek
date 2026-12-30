@@ -474,11 +474,10 @@ func (a *App) newHooksGuardCommand() *cobra.Command {
 				return a.emitError("hooks guard", err, common.asJSON)
 			}
 
-			explicitRepo := len(args) == 1 || cmd.Flags().Changed("repo")
-			repo := repoArg
+			trimmedRepo := strings.TrimSpace(repoArg)
+			repo := trimmedRepo
 			fallbackRepoDir := ""
-			if !explicitRepo {
-				repo = ""
+			if trimmedRepo == "" {
 				fallbackRepoDir = "."
 			}
 
@@ -849,8 +848,9 @@ func (a *App) newHooksCheckCompactionCommand() *cobra.Command {
 		Short: "Detect post-compaction state and emit strict protojson injectSteps for Antigravity PreInvocation hooks.",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if cmd.Flags().Changed("repo") && len(args) > 0 {
-				return fmt.Errorf("cannot specify both positional repo path and --repo")
+			repoArg, err := resolveOptionalRepoFlagOrArg(cmd, args, repoFlag)
+			if err != nil {
+				return err
 			}
 
 			normFormat, err := hooks.NormalizeHookFormat(formatFlag)
@@ -881,16 +881,10 @@ func (a *App) newHooksCheckCompactionCommand() *cobra.Command {
 				return a.emitError("hooks check-compaction", err, common.asJSON)
 			}
 
-			explicitRepo := len(args) == 1 || cmd.Flags().Changed("repo")
-			repo := ""
+			trimmedRepo := strings.TrimSpace(repoArg)
+			repo := trimmedRepo
 			fallbackRepoDir := ""
-			if explicitRepo {
-				if len(args) == 1 {
-					repo = args[0]
-				} else {
-					repo = repoFlag
-				}
-			} else {
+			if trimmedRepo == "" {
 				fallbackRepoDir = "."
 			}
 

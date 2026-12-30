@@ -10473,3 +10473,256 @@ func TestSweepPrepPreCommitMissingRealCaseProvenance(t *testing.T) {
 		t.Fatalf("expected findings_hygiene FAIL mentioning F-NOPROV, got ok=%v %+v", ok, hygCheck)
 	}
 }
+
+func TestPreCommitBlockedRenameAndCopyExcludeBothEndpoints(t *testing.T) {
+	t.Parallel()
+	secretVal := "SUPER_SECRET_BLOCKED_PAYLOAD_987654"
+	envContent := "API_KEY=" + secretVal + "\n" +
+		"LINE_TWO=value_two_padding_data\n" +
+		"LINE_THREE=value_three_padding_data\n" +
+		"LINE_FOUR=value_four_padding_data\n"
+	matcher := gitutil.CompileBlockedStagedGlobs([]string{".env"})
+
+	t.Run("unit_rename_and_copy_exclude_both_endpoints", func(t *testing.T) {
+		raw := "R100\x00.env\x00config.txt\x00C095\x00.env\x00copied.txt\x00"
+		rev, _, blockedRel, excl, trackedRev, blockedExcl := parsePreCommitTrackedNameStatusZ(
+			raw, "", nil, matcher, false,
+		)
+		if len(rev) != 0 {
+			t.Fatalf("expected 0 reviewable files, got %+v", rev)
+		}
+		if len(blockedRel) != 1 || blockedRel[0] != ".env" {
+			t.Fatalf("expected blockedRel=[.env], got %v", blockedRel)
+		}
+		for _, want := range []string{".env", "config.txt", "copied.txt"} {
+			if !blockedExcl[want] {
+				t.Fatalf("expected %q in blockedExcludedGitPaths (%v)", want, blockedExcl)
+			}
+			if !slices.Contains(excl, want) {
+				t.Fatalf("expected %q in excludedGitPaths (%v)", want, excl)
+			}
+			if trackedRev[want] {
+				t.Fatalf("did not expect %q in trackedReviewableGitPaths (%v)", want, trackedRev)
+			}
+		}
+	})
+
+	t.Run("git_mv_blocked_to_nonblocked", func(t *testing.T) {
+		home, repo := initProjectRepo(t, t.TempDir(), func(cfg *config.Config) {
+			cfg.Git.BlockedStagedGlobs = []string{".env"}
+		})
+		writeFile(t, filepath.Join(repo, ".env"), envContent)
+		writeFile(t, filepath.Join(repo, "app.go"), "package app\nfunc Keep() int { return 1 }\n")
+		initGitMainAndBranch(t, repo, "init", "feat/blocked-mv")
+
+		runGitTest(t, repo, "mv", ".env", "config.txt")
+		writeFile(t, filepath.Join(repo, "app.go"), "package app\nfunc Keep() int { return 2 }\n")
+
+		rep := runPreCommitSweep(t, repo, home, "blocked_mv")
+		if strings.Contains(rep.BundleMarkdown, secretVal) {
+			t.Fatalf("bundle leaked blocked secret payload via rename endpoint:\n%s", rep.BundleMarkdown)
+		}
+		if !strings.Contains(rep.BundleMarkdown, "Blocked Files Excluded") || !strings.Contains(rep.BundleMarkdown, "`.env`") {
+			t.Fatalf("expected .env in Blocked Files Excluded section:\n%s", rep.BundleMarkdown)
+		}
+		for _, cf := range rep.ReviewableFiles {
+			if cf.Path == "config.txt" || cf.Path == ".env" {
+				t.Fatalf("unexpected blocked rename endpoint in ReviewableFiles: %+v", rep.ReviewableFiles)
+			}
+		}
+	})
+
+	t.Run("staged_git_mv_with_heavy_worktree_edits", func(t *testing.T) {
+		home, repo := initProjectRepo(t, t.TempDir(), func(cfg *config.Config) {
+			cfg.Git.BlockedStagedGlobs = []string{".env"}
+		})
+		writeFile(t, filepath.Join(repo, ".env"), envContent)
+		writeFile(t, filepath.Join(repo, "app.go"), "package app\nfunc Keep() int { return 1 }\n")
+		initGitMainAndBranch(t, repo, "init", "feat/blocked-mv-edit")
+
+		runGitTest(t, repo, "mv", ".env", "config.txt")
+		var heavy strings.Builder
+		heavy.WriteString("API_KEY=" + secretVal + "\n")
+		for i := 0; i < 40; i++ {
+			fmt.Fprintf(&heavy, "EXTRA_LINE_%02d=completely_different_content_%02d\n", i, i)
+		}
+		writeFile(t, filepath.Join(repo, "config.txt"), heavy.String())
+		writeFile(t, filepath.Join(repo, "app.go"), "package app\nfunc Keep() int { return 2 }\n")
+
+		rep := runPreCommitSweep(t, repo, home, "blocked_mv_heavy_edit")
+		if strings.Contains(rep.BundleMarkdown, secretVal) {
+			t.Fatalf("bundle leaked blocked secret payload after heavy worktree edit:\n%s", rep.BundleMarkdown)
+		}
+		for _, cf := range rep.ReviewableFiles {
+			if cf.Path == "config.txt" || cf.Path == ".env" {
+				t.Fatalf("unexpected blocked rename endpoint in ReviewableFiles: %+v", rep.ReviewableFiles)
+			}
+		}
+	})
+
+	t.Run("unborn_head_excludes_blocked_paired_target_in_divergent_diff", func(t *testing.T) {
+		repo := t.TempDir()
+		testutil.CloneGitRepo(t, repo, "main")
+		writeFile(t, filepath.Join(repo, "config.txt"), "INITIAL=clean\n")
+		writeFile(t, filepath.Join(repo, "app.go"), "package app\nfunc Keep() int { return 1 }\n")
+		runGitTest(t, repo, "add", "config.txt", "app.go")
+		// Modify config.txt unstaged so porcelain reports AM (divergent staged+worktree).
+		writeFile(t, filepath.Join(repo, "config.txt"), "LEAK="+secretVal+"\n")
+
+		porcelainRes, err := gitutil.RunGit(context.Background(), repo, "-c", "core.quotepath=false", "status", "--porcelain=v1", "-z")
+		if err != nil {
+			t.Fatalf("git status: %v", err)
+		}
+		gitState := preCommitGitState{
+			hasHead:          false,
+			porcelainEntries: gitutil.ParsePorcelainZ(porcelainRes.Stdout),
+		}
+		files := preCommitFileSet{
+			reviewableFiles: []ChangedFile{
+				{Status: "A", Path: "app.go"},
+			},
+			excludedGitPaths:     []string{".env", "config.txt"},
+			hasTrackedReviewable: true,
+		}
+		bundle, err := assemblePreCommitDiff(
+			context.Background(), repo, repo, ".", "", nil, matcher, false, gitState, files,
+		)
+		if err != nil {
+			t.Fatalf("assemblePreCommitDiff: %v", err)
+		}
+		if strings.Contains(bundle.rawDiffText, secretVal) || strings.Contains(bundle.rawDiffStat, "config.txt") {
+			t.Fatalf("unborn HEAD divergent diff leaked excluded rename target:\nstat=%s\ndiff=%s", bundle.rawDiffStat, bundle.rawDiffText)
+		}
+	})
+}
+
+func TestArchitectSpecContentTwoPassRedactionAndMultilineSanitization(t *testing.T) {
+	t.Parallel()
+	secretPrefix := "ghp_"
+	secretBody := strings.Repeat("a1B2", 9) // 36 chars -> 40-char PAT
+	fullSecret := secretPrefix + secretBody
+	splitWithANSIAndBiDi := "Spec note\nToken: " + secretPrefix + "\x1b[31m" + secretBody + "\x1b[0m\nNext line\n"
+
+	// 1. RedactedCopy
+	sum := &ArchitectSpecSummary{
+		Present: true,
+		Source:  "branch-store",
+		Content: splitWithANSIAndBiDi,
+	}
+	rc := sum.RedactedCopy()
+	if strings.Contains(rc.Content, fullSecret) || strings.Contains(rc.Content, secretBody) {
+		t.Fatalf("RedactedCopy leaked split secret: %q", rc.Content)
+	}
+	if strings.Contains(rc.Content, "\x1b") {
+		t.Fatalf("RedactedCopy leaked ANSI escape sequence: %q", rc.Content)
+	}
+	if !strings.Contains(rc.Content, "REDACTED") {
+		t.Fatalf("expected redaction marker in RedactedCopy content: %q", rc.Content)
+	}
+	// Verify exact parity with sanitizeArchSpecContent / sweepreceipt.ShowSpecResult.RedactedCopy().
+	wantParity := prescreens.RedactSecretsInText(skills.SanitizeMultilineTerminalText(prescreens.RedactSecretsInText(splitWithANSIAndBiDi)))
+	if rc.Content != wantParity {
+		t.Fatalf("RedactedCopy content = %q, want %q", rc.Content, wantParity)
+	}
+
+	// 2. renderArchitectSpecSection
+	rendered := strings.Join(renderArchitectSpecSection(sum), "\n")
+	if strings.Contains(rendered, fullSecret) || strings.Contains(rendered, secretBody) {
+		t.Fatalf("renderArchitectSpecSection leaked secret:\n%s", rendered)
+	}
+	if strings.Contains(rendered, "\x1b") {
+		t.Fatalf("renderArchitectSpecSection leaked ANSI escape sequence:\n%s", rendered)
+	}
+
+	// 3. resolveArchitectSpecForSweep (--arch-spec flag)
+	home, repo := initProjectRepo(t, t.TempDir(), nil)
+	specFile := filepath.Join(t.TempDir(), "spec.md")
+	writeFile(t, specFile, splitWithANSIAndBiDi)
+	loadedFlag, err := resolveArchitectSpecForSweep(repo, config.ModeProject, "feat/spec-redact", home, false, SweepOptions{
+		ArchSpecPath: specFile,
+	})
+	if err != nil {
+		t.Fatalf("resolveArchitectSpecForSweep(--arch-spec): %v", err)
+	}
+	if loadedFlag == nil || !loadedFlag.Present {
+		t.Fatalf("expected Present spec from --arch-spec")
+	}
+	if strings.Contains(loadedFlag.Content, fullSecret) || strings.Contains(loadedFlag.Content, secretBody) ||
+		strings.Contains(loadedFlag.Content, "\x1b") {
+		t.Fatalf("resolveArchitectSpecForSweep(--arch-spec) leaked secret/ANSI: %q", loadedFlag.Content)
+	}
+
+	// 4. resolveArchitectSpecForSweep (branch-store)
+	cfg, err := config.Load(context.Background(), repo, config.LoadOptions{HomeDir: home})
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	validSpec := makeValidArchitectSpecMarkdown("\n" + splitWithANSIAndBiDi + "\n")
+	if _, err := sweepreceipt.SaveBranchSpec(context.Background(), repo, cfg, "feat/spec-redact", validSpec, sweepreceipt.SaveSpecOptions{
+		ResolveOpts: config.ResolveOptions{HomeDir: home},
+		Reason:      "test redaction",
+	}); err != nil {
+		t.Fatalf("SaveBranchSpec: %v", err)
+	}
+	loadedStore, err := resolveArchitectSpecForSweep(repo, config.ModeProject, "feat/spec-redact", home, false, SweepOptions{})
+	if err != nil {
+		t.Fatalf("resolveArchitectSpecForSweep(branch-store): %v", err)
+	}
+	if loadedStore == nil || !loadedStore.Present {
+		t.Fatalf("expected Present spec from branch-store")
+	}
+	if strings.Contains(loadedStore.Content, fullSecret) || strings.Contains(loadedStore.Content, secretBody) ||
+		strings.Contains(loadedStore.Content, "\x1b") {
+		t.Fatalf("resolveArchitectSpecForSweep(branch-store) leaked secret/ANSI: %q", loadedStore.Content)
+	}
+}
+
+func TestSweepPrepErrorRenderInlineCodeAndWriteBundleSafelyRedaction(t *testing.T) {
+	t.Parallel()
+	secretPrefix := "ghp_"
+	secretBody := strings.Repeat("c3D4", 9) // 36 chars -> 40-char PAT
+	fullSecret := secretPrefix + secretBody
+	withCtrl := fullSecret + "\x07"
+
+	// 1. SweepPrepError.Error() (including nil receiver)
+	var nilErr *SweepPrepError
+	if got := nilErr.Error(); got != "" {
+		t.Fatalf("nil SweepPrepError.Error() = %q, want empty", got)
+	}
+	secErr := &SweepPrepError{Msg: "failed with token " + fullSecret}
+	if got := secErr.Error(); strings.Contains(got, fullSecret) || strings.Contains(got, secretBody) {
+		t.Fatalf("SweepPrepError.Error() leaked secret: %q", got)
+	}
+
+	// 2. writeBundleSafely error redaction
+	repo := t.TempDir()
+	_, err := writeBundleSafely(filepath.Join(repo, fullSecret)+"/", repo, "# bundle\n")
+	if err == nil {
+		t.Fatalf("expected writeBundleSafely to fail on trailing slash")
+	}
+	if strings.Contains(err.Error(), fullSecret) || strings.Contains(err.Error(), secretBody) {
+		t.Fatalf("writeBundleSafely error leaked secret: %q", err.Error())
+	}
+
+	// 3. renderInlineCode two-pass redaction + control char escaping
+	code := renderInlineCode(withCtrl)
+	if strings.Contains(code, fullSecret) || strings.Contains(code, secretBody) || strings.ContainsRune(code, '\x07') {
+		t.Fatalf("renderInlineCode leaked secret or control char: %q", code)
+	}
+	if !strings.Contains(code, "REDACTED") {
+		t.Fatalf("expected redaction marker in renderInlineCode: %q", code)
+	}
+
+	// 4. renderSimplifyScopeBundle inherits redaction for Branch, HeadSHA, and ScannedFiles
+	out := renderSimplifyScopeBundle(simplifyScopeRenderInput{
+		Mode:    "project",
+		Branch:  "feat/" + withCtrl,
+		HeadSHA: "abc-" + fullSecret,
+		SimplifyReport: &simplify.SimplifyReport{
+			ScannedFiles: []string{"pkg/" + fullSecret + ".go"},
+		},
+	})
+	if strings.Contains(out, fullSecret) || strings.Contains(out, secretBody) || strings.ContainsRune(out, '\x07') {
+		t.Fatalf("renderSimplifyScopeBundle leaked secret or control char:\n%s", out)
+	}
+}

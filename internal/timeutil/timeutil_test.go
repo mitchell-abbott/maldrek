@@ -174,3 +174,21 @@ func TestNowFormatted(t *testing.T) {
 		t.Fatalf("NowFormatted(UTC, 24h) = %q, expected ' UTC' suffix", got)
 	}
 }
+
+func TestValidateTimezoneRedactsSecretsInLoadLocationError(t *testing.T) {
+	t.Parallel()
+
+	fakeToken := "ghp_" + "Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4"
+	badTZ := "Invalid/" + fakeToken
+
+	err := ValidateTimezone(badTZ)
+	if err == nil {
+		t.Fatalf("expected error for invalid timezone %q", badTZ)
+	}
+	if strings.Contains(err.Error(), fakeToken) {
+		t.Fatalf("ValidateTimezone leaked raw secret in error: %v", err)
+	}
+	if !strings.Contains(err.Error(), "***REDACTED***") {
+		t.Fatalf("expected redacted marker in ValidateTimezone error, got: %v", err)
+	}
+}

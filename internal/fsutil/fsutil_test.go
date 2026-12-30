@@ -2,6 +2,7 @@ package fsutil
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -558,4 +559,157 @@ func TestDirSizeNoFollow(t *testing.T) {
 			t.Fatalf("DirSizeNoFollow(root, 1) = (%+v, %v), want Truncated=true", trunc, err)
 		}
 	})
+}
+
+type stubDirEntry struct {
+	name string
+	typ  fs.FileMode
+	info fs.FileInfo
+	err  error
+}
+
+func (s stubDirEntry) Name() string               { return s.name }
+func (s stubDirEntry) IsDir() bool                { return s.typ.IsDir() }
+func (s stubDirEntry) Type() fs.FileMode          { return s.typ }
+func (s stubDirEntry) Info() (fs.FileInfo, error) { return s.info, s.err }
+
+func TestWriteFileAtomicInRootRejectsInRootAndDanglingLeafSymlinks(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	root := filepath.Join(base, "root")
+	sub := filepath.Join(root, "sub")
+	outside := filepath.Join(base, "outside")
+	for _, d := range []string{sub, outside} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	target := filepath.Join(sub, "target.txt")
+	if err := os.WriteFile(target, []byte("original"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reject trailing separator, ".", and "..".
+	for _, bad := range []string{"sub/", ".", "..", "sub/.."} {
+		if err := WriteFileAtomicInRoot(root, bad, []byte("x"), 0o644); !errors.Is(err, ErrInvalidPath) {
+			t.Errorf("WriteFileAtomicInRoot(%q) err = %v, want ErrInvalidPath", bad, err)
+		}
+	}
+
+	// Reject parent escape.
+	if err := WriteFileAtomicInRoot(root, "../escape.txt", []byte("x"), 0o644); !errors.Is(err, ErrPathEscapesRoot) {
+		t.Errorf("WriteFileAtomicInRoot(../escape.txt) err = %v, want ErrPathEscapesRoot", err)
+	}
+
+	// Succeed for relative and absolute in-root regular paths.
+	if err := WriteFileAtomicInRoot(root, "sub/rel.txt", []byte("rel"), 0o644); err != nil {
+		t.Fatalf("WriteFileAtomicInRoot(rel) err = %v", err)
+	}
+	absOK := filepath.Join(sub, "abs.txt")
+	if err := WriteFileAtomicInRoot(root, absOK, []byte("abs"), 0o644); err != nil {
+		t.Fatalf("WriteFileAtomicInRoot(abs) err = %v", err)
+	}
+	if data, err := os.ReadFile(absOK); err != nil || string(data) != "abs" {
+		t.Fatalf("abs.txt = (%q, %v), want (abs, nil)", string(data), err)
+	}
+
+	// Reject symlinked parent escaping root.
+	symParent := filepath.Join(root, "symparent")
+	if err := os.Symlink(outside, symParent); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlinks require elevated privileges on Windows: %v", err)
+		}
+		t.Fatal(err)
+	}
+	if err := WriteFileAtomicInRoot(root, "symparent/out.txt", []byte("x"), 0o644); !errors.Is(err, ErrPathEscapesRoot) {
+		t.Errorf("WriteFileAtomicInRoot(symparent/out.txt) err = %v, want ErrPathEscapesRoot", err)
+	}
+
+	// Reject in-root leaf symlink without modifying target.
+	leafLink := filepath.Join(sub, "link.txt")
+	if err := os.Symlink(target, leafLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFileAtomicInRoot(root, "sub/link.txt", []byte("pwn"), 0o644); !errors.Is(err, ErrSymlinkOrJunction) {
+		t.Errorf("WriteFileAtomicInRoot(in-root leaf symlink) err = %v, want ErrSymlinkOrJunction", err)
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != "original" {
+		t.Errorf("target modified: (%q, %v), want (original, nil)", string(got), err)
+	}
+
+	// Reject dangling leaf symlink.
+	dangling := filepath.Join(sub, "dangling.txt")
+	if err := os.Symlink(filepath.Join(sub, "does-not-exist.txt"), dangling); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFileAtomicInRoot(root, "sub/dangling.txt", []byte("x"), 0o644); !errors.Is(err, ErrSymlinkOrJunction) {
+		t.Errorf("WriteFileAtomicInRoot(dangling leaf symlink) err = %v, want ErrSymlinkOrJunction", err)
+	}
+}
+
+func TestIsDirEntrySymlinkOrJunction(t *testing.T) {
+	t.Parallel()
+	if IsDirEntrySymlinkOrJunction(nil) {
+		t.Errorf("IsDirEntrySymlinkOrJunction(nil) = true, want false")
+	}
+
+	root := t.TempDir()
+	regFile := filepath.Join(root, "reg.txt")
+	regDir := filepath.Join(root, "dir")
+	if err := os.WriteFile(regFile, []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(regDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	symFile := filepath.Join(root, "symfile")
+	symDir := filepath.Join(root, "symdir")
+	if err := os.Symlink(regFile, symFile); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlinks require elevated privileges on Windows: %v", err)
+		}
+		t.Fatal(err)
+	}
+	if err := os.Symlink(regDir, symDir); err != nil {
+		t.Fatal(err)
+	}
+
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := make(map[string]fs.DirEntry, len(entries))
+	for _, e := range entries {
+		byName[e.Name()] = e
+	}
+	if IsDirEntrySymlinkOrJunction(byName["reg.txt"]) {
+		t.Errorf("regular file flagged as symlink")
+	}
+	if IsDirEntrySymlinkOrJunction(byName["dir"]) {
+		t.Errorf("regular dir flagged as symlink")
+	}
+	if !IsDirEntrySymlinkOrJunction(byName["symfile"]) {
+		t.Errorf("symlink file not flagged as symlink")
+	}
+	if !IsDirEntrySymlinkOrJunction(byName["symdir"]) {
+		t.Errorf("symlink dir not flagged as symlink")
+	}
+
+	// Custom DirEntry returning Type() == 0 falls back to Info().
+	symInfo, err := os.Lstat(symFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !IsDirEntrySymlinkOrJunction(stubDirEntry{name: "zero-type-link", typ: 0, info: symInfo}) {
+		t.Errorf("stub DirEntry with Type()==0 and symlink Info() should return true")
+	}
+	regInfo, err := os.Lstat(regFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if IsDirEntrySymlinkOrJunction(stubDirEntry{name: "zero-type-reg", typ: 0, info: regInfo}) {
+		t.Errorf("stub DirEntry with Type()==0 and regular Info() should return false")
+	}
 }

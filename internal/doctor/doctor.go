@@ -3138,7 +3138,7 @@ func RunDoctor(ctx context.Context, repoRoot string, opts DoctorOptions) (*Docto
 		checkStateDiskUsageWithContext(ctx, root, effectiveCfg, opts),
 		CheckGitWorktrees(root, effectiveCfg),
 	)
-	if effectiveCfg.Mode != config.ModeExcluded && opts.UpdateChecker != nil {
+	if sharedConfigError == "" && userConfigError == "" && localConfigError == "" && effectiveCfg.Mode != config.ModeExcluded && opts.UpdateChecker != nil {
 		if chk, ok := opts.UpdateChecker(ctx, effectiveCfg, opts); ok {
 			results = append(results, chk)
 		}

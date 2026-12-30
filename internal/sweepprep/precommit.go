@@ -535,12 +535,13 @@ func parsePreCommitTrackedNameStatusZ(
 	exemptPatterns []string,
 	blockedMatcher *gitutil.BlockedGlobMatcher,
 	caseInsensitive bool,
-) (reviewable, exempt []ChangedFile, blockedRel []string, excludedGitPaths []string, trackedReviewableGitPaths map[string]bool) {
+) (reviewable, exempt []ChangedFile, blockedRel []string, excludedGitPaths []string, trackedReviewableGitPaths map[string]bool, blockedExcludedGitPaths map[string]bool) {
 	tokens := strings.Split(raw, "\x00")
 	reviewable = make([]ChangedFile, 0)
 	exempt = make([]ChangedFile, 0)
 	blockedRel = make([]string, 0)
 	trackedReviewableGitPaths = make(map[string]bool)
+	blockedExcludedGitPaths = make(map[string]bool)
 	var exemptGitCandidates []string
 	var blockedGitPaths []string
 	seenBlockedRel := make(map[string]bool)
@@ -564,6 +565,7 @@ func parsePreCommitTrackedNameStatusZ(
 		}
 		if gitPath != "" {
 			blockedGitPaths = append(blockedGitPaths, gitPath)
+			blockedExcludedGitPaths[gitPath] = true
 		}
 	}
 
@@ -593,6 +595,14 @@ func parsePreCommitTrackedNameStatusZ(
 				}
 				if newBlocked {
 					recordBlocked(newRel, newInside, newGit)
+				}
+				if oldGit != "" {
+					blockedGitPaths = append(blockedGitPaths, oldGit)
+					blockedExcludedGitPaths[oldGit] = true
+				}
+				if newGit != "" {
+					blockedGitPaths = append(blockedGitPaths, newGit)
+					blockedExcludedGitPaths[newGit] = true
 				}
 				continue
 			}
@@ -646,7 +656,7 @@ func parsePreCommitTrackedNameStatusZ(
 			excludedGitPaths = append(excludedGitPaths, p)
 		}
 	}
-	return reviewable, exempt, blockedRel, excludedGitPaths, trackedReviewableGitPaths
+	return reviewable, exempt, blockedRel, excludedGitPaths, trackedReviewableGitPaths, blockedExcludedGitPaths
 }
 
 // synthesizePreCommitUntrackedDiff safely reads untracked non-exempt, non-blocked
@@ -1202,7 +1212,7 @@ func collectPreCommitChangedFiles(
 		}
 	}
 
-	reviewableFiles, exemptFiles, blockedFiles, excludedGitPaths, trackedReviewableGitPaths := parsePreCommitTrackedNameStatusZ(
+	reviewableFiles, exemptFiles, blockedFiles, excludedGitPaths, trackedReviewableGitPaths, blockedExcludedGitPaths := parsePreCommitTrackedNameStatusZ(
 		nsRes.Stdout,
 		repoSubpath,
 		exemptPatterns,
@@ -1212,6 +1222,10 @@ func collectPreCommitChangedFiles(
 	seenBlocked := make(map[string]bool, len(blockedFiles))
 	for _, bp := range blockedFiles {
 		seenBlocked[bp] = true
+	}
+	seenExcl := make(map[string]bool, len(excludedGitPaths))
+	for _, ep := range excludedGitPaths {
+		seenExcl[ep] = true
 	}
 	hasTrackedReviewable := len(reviewableFiles) > 0
 
@@ -1241,13 +1255,47 @@ func collectPreCommitChangedFiles(
 			}
 		}
 		if cachedNSRes.Stdout != "" {
-			cRev, cEx, cBlocked, _, cRevGit := parsePreCommitTrackedNameStatusZ(
+			cRev, cEx, cBlocked, cExcluded, cRevGit, cBlockedExcluded := parsePreCommitTrackedNameStatusZ(
 				cachedNSRes.Stdout,
 				repoSubpath,
 				exemptPatterns,
 				blockedMatcher,
 				caseInsensitive,
 			)
+			for _, p := range cExcluded {
+				if p != "" && !seenExcl[p] {
+					seenExcl[p] = true
+					excludedGitPaths = append(excludedGitPaths, p)
+				}
+			}
+			for gp := range cBlockedExcluded {
+				blockedExcludedGitPaths[gp] = true
+				if gp != "" && !seenExcl[gp] {
+					seenExcl[gp] = true
+					excludedGitPaths = append(excludedGitPaths, gp)
+				}
+			}
+			if len(cBlockedExcluded) > 0 {
+				blockedExcludedRel := make(map[string]bool, len(blockedExcludedGitPaths))
+				for gp := range blockedExcludedGitPaths {
+					if rel, inside := prescreens.ToRepoRel(gp, repoSubpath, caseInsensitive); inside && rel != "" {
+						blockedExcludedRel[rel] = true
+					}
+					delete(trackedReviewableGitPaths, gp)
+				}
+				filtered := reviewableFiles[:0]
+				for _, cf := range reviewableFiles {
+					if blockedExcludedGitPaths[cf.Path] || blockedExcludedRel[cf.Path] {
+						continue
+					}
+					if cf.OldPath != nil && (blockedExcludedGitPaths[*cf.OldPath] || blockedExcludedRel[*cf.OldPath]) {
+						continue
+					}
+					filtered = append(filtered, cf)
+				}
+				reviewableFiles = filtered
+				hasTrackedReviewable = len(trackedReviewableGitPaths) > 0
+			}
 			divergentEntries := gitutil.PorcelainDivergentPaths(
 				gitState.porcelainEntries,
 				repoSubpath,
@@ -1258,7 +1306,7 @@ func collectPreCommitChangedFiles(
 					if inside {
 						relArg = rel
 					}
-					return !isPathBlocked(relArg, gitPath, blockedMatcher)
+					return !isPathBlocked(relArg, gitPath, blockedMatcher) && !blockedExcludedGitPaths[gitPath]
 				},
 			)
 			divergentGit := make(map[string]bool, len(divergentEntries))
@@ -1276,6 +1324,9 @@ func collectPreCommitChangedFiles(
 				}
 			}
 			for gp := range cRevGit {
+				if blockedExcludedGitPaths[gp] {
+					continue
+				}
 				if !trackedReviewableGitPaths[gp] || divergentGit[gp] {
 					stagedDiffGitPaths = append(stagedDiffGitPaths, gp)
 				}
@@ -1310,6 +1361,9 @@ func collectPreCommitChangedFiles(
 				seenBlocked[item.Rel] = true
 				blockedFiles = append(blockedFiles, item.Rel)
 			}
+			continue
+		}
+		if blockedExcludedGitPaths[item.GitPath] {
 			continue
 		}
 		if prescreens.IsPathExempt(item.Rel, exemptPatterns) {
@@ -1432,6 +1486,10 @@ func assemblePreCommitDiff(
 
 		// On unborn HEAD, also include unstaged edits on top of staged files.
 		if !gitState.hasHead {
+			excludedSet := make(map[string]bool, len(files.excludedGitPaths))
+			for _, p := range files.excludedGitPaths {
+				excludedSet[p] = true
+			}
 			divergent := gitutil.PorcelainDivergentPaths(
 				gitState.porcelainEntries,
 				repoSubpath,
@@ -1439,6 +1497,9 @@ func assemblePreCommitDiff(
 				gitutil.PorcelainDivergentStagedAndWorktree,
 				func(rel, gitPath string, inside bool) bool {
 					if !inside || rel == "" || rel == "." {
+						return false
+					}
+					if excludedSet[gitPath] {
 						return false
 					}
 					if isPathBlocked(rel, gitPath, blockedMatcher) {

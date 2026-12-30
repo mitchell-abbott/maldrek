@@ -644,6 +644,25 @@ func isValidSpecialistAuthorPrompt(prompt string, cfg *config.Config, opts Guard
 	return false
 }
 
+func isConcreteSkillPath(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false
+	}
+	norm := strings.ReplaceAll(trimmed, `\`, "/")
+	for strings.HasPrefix(norm, "./") {
+		norm = norm[2:]
+	}
+	dir := path.Dir(norm)
+	if dir == "" || dir == "." || dir == "/" || dir == "~" {
+		return false
+	}
+	if len(dir) == 2 && ((dir[0] >= 'A' && dir[0] <= 'Z') || (dir[0] >= 'a' && dir[0] <= 'z')) && dir[1] == ':' {
+		return false
+	}
+	return true
+}
+
 func extractLoadedSkillPaths(text string) []string {
 	var out []string
 	seen := make(map[string]bool)
@@ -654,6 +673,9 @@ func extractLoadedSkillPaths(text string) []string {
 		}
 		clause := line[idx+len("loaded skill:"):]
 		for _, p := range extractSubagentSkillPaths(clause) {
+			if !isConcreteSkillPath(p) {
+				continue
+			}
 			if !seen[p] {
 				seen[p] = true
 				out = append(out, p)
@@ -687,7 +709,7 @@ func (r *subagentSkillResolver) resolveBoundInfo(
 	}
 
 	resolveOne := func(raw string, explicit bool) (string, bool) {
-		if explicit && !strings.EqualFold(strings.TrimSpace(raw), "SKILL.md") {
+		if explicit && isConcreteSkillPath(raw) {
 			explicitLoadedSkillRef = true
 		}
 		if meta, cached := r.metaCache[raw]; cached {
@@ -747,6 +769,9 @@ func (r *subagentSkillResolver) resolveBoundInfo(
 		return meta.domain, meta.domain != ""
 	}
 
+	hadExplicitProblem := func() bool {
+		return explicitReservedStewardRef || invalidSkillReason != "" || unsafeSkillReason != ""
+	}
 	loadedSet := make(map[string]bool)
 	for _, prompt := range prompts {
 		if isValidSpecialistAuthorPrompt(prompt, r.cfg, r.opts) {
@@ -759,14 +784,18 @@ func (r *subagentSkillResolver) resolveBoundInfo(
 			continue
 		}
 		explicitPaths := extractLoadedSkillPaths(prompt)
-		if len(explicitPaths) > 0 {
-			for _, p := range explicitPaths {
-				if dom, ok := resolveOne(p, true); ok {
-					loadedSet[dom] = true
-				}
+		resolvedExplicit := false
+		for _, p := range explicitPaths {
+			if dom, ok := resolveOne(p, true); ok {
+				loadedSet[dom] = true
+				resolvedExplicit = true
 			}
-		} else {
+		}
+		if !resolvedExplicit && !hadExplicitProblem() {
 			for _, p := range extractSubagentSkillPaths(prompt) {
+				if !isConcreteSkillPath(p) {
+					continue
+				}
 				if dom, ok := resolveOne(p, false); ok {
 					loadedSet[dom] = true
 				}
@@ -774,9 +803,22 @@ func (r *subagentSkillResolver) resolveBoundInfo(
 		}
 	}
 	for _, taskText := range taskTexts {
-		for _, p := range extractLoadedSkillPaths(taskText) {
+		explicitPaths := extractLoadedSkillPaths(taskText)
+		resolvedExplicit := false
+		for _, p := range explicitPaths {
 			if dom, ok := resolveOne(p, true); ok {
 				loadedSet[dom] = true
+				resolvedExplicit = true
+			}
+		}
+		if !resolvedExplicit && !hadExplicitProblem() {
+			for _, p := range extractSubagentSkillPaths(taskText) {
+				if !isConcreteSkillPath(p) {
+					continue
+				}
+				if dom, ok := resolveOne(p, false); ok {
+					loadedSet[dom] = true
+				}
 			}
 		}
 	}

@@ -5034,3 +5034,33 @@ func TestHygienePostTaskKeysDefaultsValidationPrecedenceSerializationAndBackfill
 		t.Errorf("BackfillUserConfigTOML not idempotent: (%+v, %v)", bfUser2, err)
 	}
 }
+
+func TestWriteUserConfigCreatesOwnerOnlyParentDir(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX directory permission modes are not enforced on Windows")
+	}
+	base := t.TempDir()
+	parent := filepath.Join(base, "nested", "maldrek-cfg")
+	target := filepath.Join(parent, config.UserConfigFilename)
+	initOpts := config.DefaultUserConfigInitOptions()
+	initOpts.Profile = "standard"
+	written, err := config.WriteUserConfig(target, initOpts)
+	if err != nil {
+		t.Fatalf("WriteUserConfig: %v", err)
+	}
+	parentInfo, err := os.Stat(parent)
+	if err != nil {
+		t.Fatalf("Stat(%s): %v", parent, err)
+	}
+	if perm := parentInfo.Mode().Perm(); perm != 0o700 {
+		t.Errorf("parent dir perm = %#o, want 0700", perm)
+	}
+	fileInfo, err := os.Stat(written)
+	if err != nil {
+		t.Fatalf("Stat(%s): %v", written, err)
+	}
+	if perm := fileInfo.Mode().Perm(); perm != 0o600 {
+		t.Errorf("config file perm = %#o, want 0600", perm)
+	}
+}
