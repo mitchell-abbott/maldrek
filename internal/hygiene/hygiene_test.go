@@ -366,17 +366,6 @@ func TestCleanStateBranchAndWorktreeProtection(t *testing.T) {
 			{defaultBranch: "REFS/HEADS/main", platform: "darwin"},
 			{defaultBranch: "ORIGIN/main", platform: "darwin"},
 		} {
-			mainFiles := []string{
-				filepath.Join(sdSpecs, "main.json"),
-				filepath.Join(sdWf, "main.json"),
-				filepath.Join(sdComp, "coordinator-main.json"),
-			}
-			mustWriteFile(t, mainFiles[0], []byte(`{"branch":"main"}`), ts)
-			mustWriteFile(t, mainFiles[1], []byte(`{"branch":"main"}`), ts)
-			mustWriteFile(t, mainFiles[2], []byte(fmt.Sprintf(`{"branch":"main","updated_at":"%s"}`, tsStr)), ts)
-			deletedSpec := filepath.Join(sdSpecs, "deleted.json")
-			mustWriteFile(t, deletedSpec, []byte(`{"branch":"feat/deleted"}`), ts)
-
 			cfgCopy := *baseCfg
 			cfgCopy.Git.DefaultBranch = tc.defaultBranch
 			curOpts := baseOpts
@@ -384,6 +373,29 @@ func TestCleanStateBranchAndWorktreeProtection(t *testing.T) {
 			curOpts.State = true
 			curOpts.BaseRef = "release/next"
 			curOpts.Platform = tc.platform
+
+			curStateDir, err := config.ExternalStateDir(r, config.ResolveOptions{
+				HomeDir:  curOpts.HomeDir,
+				Env:      curOpts.Env,
+				Platform: tc.platform,
+			})
+			if err != nil {
+				t.Fatalf("ExternalStateDir(platform=%s): %v", tc.platform, err)
+			}
+			curSpecs := filepath.Join(curStateDir, "specs")
+			curWf := filepath.Join(curStateDir, "workflow")
+			curComp := filepath.Join(curStateDir, "compaction")
+
+			mainFiles := []string{
+				filepath.Join(curSpecs, "main.json"),
+				filepath.Join(curWf, "main.json"),
+				filepath.Join(curComp, "coordinator-main.json"),
+			}
+			mustWriteFile(t, mainFiles[0], []byte(`{"branch":"main"}`), ts)
+			mustWriteFile(t, mainFiles[1], []byte(`{"branch":"main"}`), ts)
+			mustWriteFile(t, mainFiles[2], []byte(fmt.Sprintf(`{"branch":"main","updated_at":"%s"}`, tsStr)), ts)
+			deletedSpec := filepath.Join(curSpecs, "deleted.json")
+			mustWriteFile(t, deletedSpec, []byte(`{"branch":"feat/deleted"}`), ts)
 
 			cleanRes, err := Clean(context.Background(), r, curOpts)
 			if err != nil {
@@ -621,6 +633,17 @@ func TestCleanTempsAndValidationRejections(t *testing.T) {
 		t.Fatalf("symlink: %v", symlinkErr)
 	}
 
+	userCfgPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home, Env: opts.Env})
+	if err != nil {
+		t.Fatalf("UserConfigPath: %v", err)
+	}
+	userCfgDir := filepath.Dir(userCfgPath)
+	relUserCfgDir, err := filepath.Rel(home, userCfgDir)
+	if err != nil || relUserCfgDir == "." || relUserCfgDir == ".." || strings.HasPrefix(relUserCfgDir, ".."+string(filepath.Separator)) || filepath.IsAbs(relUserCfgDir) {
+		t.Fatalf("expected user config dir %q to stay within home %q (rel=%q, err=%v)", userCfgDir, home, relUserCfgDir, err)
+	}
+	tildeUserCfgDir := "~/" + filepath.ToSlash(relUserCfgDir)
+
 	rejectCases := []struct {
 		name        string
 		path        string
@@ -632,7 +655,7 @@ func TestCleanTempsAndValidationRejections(t *testing.T) {
 		{"home", home, ""},
 		{"home_ancestor", filepath.Dir(home), ""},
 		{"tilde_home", "~", ""},
-		{"tilde_user_config_dir", "~/.config/maldrek", ""},
+		{"tilde_user_config_dir", tildeUserCfgDir, "protected config"},
 		{"repo_root", repo, ""},
 		{"repo_ancestor", filepath.Dir(repo), ""},
 		{"state_dir", stateDir, ""},

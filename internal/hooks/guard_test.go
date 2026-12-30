@@ -5720,6 +5720,16 @@ func TestHooksGuardCleanTempPathConfigAntiTamper(t *testing.T) {
 		t.Fatalf("UserConfigPath: %v", err)
 	}
 	userCfgDir := filepath.Dir(userCfgPath)
+	tildeFromHome := func(target string) string {
+		t.Helper()
+		rel, rErr := filepath.Rel(home, target)
+		if rErr != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+			t.Fatalf("expected %q to stay within home %q (rel=%q, err=%v)", target, home, rel, rErr)
+		}
+		return "~/" + filepath.ToSlash(rel)
+	}
+	tildeUserCfgPath := tildeFromHome(userCfgPath)
+	tildeUserCfgDir := tildeFromHome(userCfgDir)
 	safeTmp := filepath.Join(t.TempDir(), "scratch")
 
 	// Also verify pre-allow-once blocking: even with an active --action all token,
@@ -5791,8 +5801,8 @@ func TestHooksGuardCleanTempPathConfigAntiTamper(t *testing.T) {
 		config.LegacyConfigFilename,
 		userCfgPath,
 		userCfgDir,
-		"~/.config/maldrek/config.toml",
-		"~/.config/maldrek",
+		tildeUserCfgPath,
+		tildeUserCfgDir,
 		".",
 		"..",
 	}
