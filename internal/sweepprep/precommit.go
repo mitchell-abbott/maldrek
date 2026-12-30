@@ -786,8 +786,8 @@ func loadPriorFindingsForPreCommit(
 ) (*PreCommitPriorFindings, string, checks.CheckResult, *checks.CheckResult) {
 	if cfg.EffectiveFindingsHygieneMode() == "off" && cfg.EffectiveNonConvergenceMode() == "off" {
 		pf := &PreCommitPriorFindings{
-			Exists:                  false,
-			StorageMode:             "disabled",
+			Exists:                    false,
+			StorageMode:               "disabled",
 			FollowupCheckinRequired:   false,
 			MissingDropReasons:        []string{},
 			MissingRealCaseProvenance: []string{},

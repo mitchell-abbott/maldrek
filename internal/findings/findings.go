@@ -192,8 +192,8 @@ type RecordOptions struct {
 	Summary        string
 	Triage         string
 	Bar            string
-	RealCase       string // optional real-case citation; mutually exclusive with GuardInvariant
-	GuardInvariant string // optional docs.intent / safety guard reference; mutually exclusive with RealCase
+	RealCase       string  // optional real-case citation; mutually exclusive with GuardInvariant
+	GuardInvariant string  // optional docs.intent / safety guard reference; mutually exclusive with RealCase
 	Branch         *string // nil -> auto-detect current git branch
 	BranchStatus   string  // non-empty -> update Current Branch status table
 	Step           string  // non-empty -> insert timestamped step bullet

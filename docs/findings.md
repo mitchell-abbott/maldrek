@@ -68,6 +68,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `I84A-R1-D1` | Dropped | — | Dropped | internal/sweepprep/sweepprep.go:1834,2099 — grepArgs helper extraction — Dropped: Fails Rule-of-Three (only two sites) with intentional flag divergence because batched git grep must omit -m so hot symbols cannot starve other symbols. (Dec 29, 2026, 3:16 PM CST) |
 | `R1-1` | Keep | Bar #1 | Fixed | Normalize unpersisted triageCol/barCol/summaryCol in RecordFinding on 3-col/partial tables and persist --bar security guard markers into Summary under bar.real_cases_only |
 | `R1-2` | Keep | Bar #4 | Fixed | Clarify README.md:408 that bar.real_cases_only findings_hygiene applies to both single-file and per-branch Project Mode ledgers |
+| `R2-CR-1` | Keep | Bar #1 | Fixed | Run gofmt -w on findings.go, list.go, precommit.go, and sweepprep.go to satisfy gofmt -l . CI gate |
 
 ## Completed Branches
 

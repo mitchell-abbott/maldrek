@@ -183,11 +183,11 @@ func (r *FindingsListResult) RedactedCopy() FindingsListResult {
 			MissingDropReasons:        []string{},
 			MissingRealCaseProvenance: []string{},
 			DuplicateIDs:              []string{},
-			UnknownStatuses:        []string{},
-			MalformedRows:          []string{},
-			MixedActiveBranches:    []string{},
-			NonConvergenceWarnings: []NonConvergenceWarning{},
-			Items:                  []FindingItem{},
+			UnknownStatuses:           []string{},
+			MalformedRows:             []string{},
+			MixedActiveBranches:       []string{},
+			NonConvergenceWarnings:    []NonConvergenceWarning{},
+			Items:                     []FindingItem{},
 		}
 	}
 	items := make([]FindingItem, len(r.Items))

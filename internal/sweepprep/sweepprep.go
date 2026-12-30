@@ -292,14 +292,14 @@ type SiblingSurfaceDir struct {
 // PreCommitPriorFindings summarizes the active findings ledger for pre-commit
 // fix-verification triage (`maldrek sweep-prep --pre-commit`).
 type PreCommitPriorFindings struct {
-	Exists                  bool                   `json:"exists"`
-	StorageMode             string                 `json:"storage_mode"`
-	File                    string                 `json:"file"`
-	OpenCount               int                    `json:"open_count"`
-	ClosedCount             int                    `json:"closed_count"`
-	OpenFollowupCount       int                    `json:"open_followup_count"`
-	DroppedCount            int                    `json:"dropped_count"`
-	FollowupCheckinRequired bool                   `json:"followup_checkin_required"`
+	Exists                    bool                   `json:"exists"`
+	StorageMode               string                 `json:"storage_mode"`
+	File                      string                 `json:"file"`
+	OpenCount                 int                    `json:"open_count"`
+	ClosedCount               int                    `json:"closed_count"`
+	OpenFollowupCount         int                    `json:"open_followup_count"`
+	DroppedCount              int                    `json:"dropped_count"`
+	FollowupCheckinRequired   bool                   `json:"followup_checkin_required"`
 	MissingDropReasons        []string               `json:"missing_drop_reasons"`
 	MissingRealCaseProvenance []string               `json:"missing_real_case_provenance"`
 	Items                     []findings.FindingItem `json:"items"`
@@ -892,14 +892,14 @@ func cloneAndRedactPriorFindings(src *PreCommitPriorFindings) *PreCommitPriorFin
 		items[i] = redactFindingItem(item)
 	}
 	return &PreCommitPriorFindings{
-		Exists:                  src.Exists,
-		StorageMode:             prescreens.RedactSecretsInText(src.StorageMode),
-		File:                    prescreens.RedactSecretsInText(src.File),
-		OpenCount:               src.OpenCount,
-		ClosedCount:             src.ClosedCount,
-		OpenFollowupCount:       src.OpenFollowupCount,
-		DroppedCount:            src.DroppedCount,
-		FollowupCheckinRequired: src.FollowupCheckinRequired,
+		Exists:                    src.Exists,
+		StorageMode:               prescreens.RedactSecretsInText(src.StorageMode),
+		File:                      prescreens.RedactSecretsInText(src.File),
+		OpenCount:                 src.OpenCount,
+		ClosedCount:               src.ClosedCount,
+		OpenFollowupCount:         src.OpenFollowupCount,
+		DroppedCount:              src.DroppedCount,
+		FollowupCheckinRequired:   src.FollowupCheckinRequired,
 		MissingDropReasons:        prescreens.RedactStringSlice(src.MissingDropReasons),
 		MissingRealCaseProvenance: prescreens.RedactStringSlice(src.MissingRealCaseProvenance),
 		Items:                     items,
