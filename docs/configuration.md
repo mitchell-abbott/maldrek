@@ -40,7 +40,7 @@ Layer 4: Local Repo Override              (.maldrek.local.toml — gitignored, 4
 | --- | --- | --- | --- | --- | --- |
 | **`project`** | `.maldrek.toml` exists in the repo root (always wins, even if the repo sits under `projectless.exclude_paths`) | Layer 1 -> Layer 2 (**49** keys) -> Layer 3 -> Layer 4 (**49** keys) | Committed `.maldrek.toml` + managed harness shims | `null` | Runs all 15 base diagnostics (including `repo_sync`, `canonical_rules`, `git_hygiene`, `tests_parity` when enabled, `nits_hygiene` when `docs.nits_dir` is enabled, `findings_hygiene`, and advisory `state_disk_usage` & `git_worktrees`, plus conditional `workflow`, `schema_version`, `config_backfill`, `non_convergence`, and `scaffold_ci_drift`) |
 | **`global`** | Existing directory with no `.maldrek.toml` and not matched by `projectless.exclude_paths` | Layer 1 -> Layer 2 (full **59** keys + inferred git default branch) -> Layer 4 (**49** keys, if present) | **Zero** — never creates kit files in the repo | Computed when `state_mode = "external"`, else `null` | Skips `repo_sync`, `canonical_rules`, `tests_parity`, & `nits_hygiene`; checks `findings_hygiene` in `external` mode, reports advisory `state_disk_usage` & `git_worktrees`, and passes `git_hygiene` on non-git scratch folders |
-| **`excluded`** | No `.maldrek.toml` and resolved path matches `projectless.exclude_paths` | Layer 1 -> Layer 2 -> Layer 4 (workflow automation silenced) | **Zero** | `null` | Skips `specialists`, `repo_sync`, `canonical_rules`, `git_hygiene`, `tests_parity`, `nits_hygiene`, & `findings_hygiene` |
+| **`excluded`** | No `.maldrek.toml` and resolved path matches `projectless.exclude_paths` | Layer 1 -> Layer 2 -> Layer 4 (workflow automation silenced) | **Zero** | `null` | Skips `disk_space`, `specialists`, `repo_sync`, `canonical_rules`, `git_hygiene`, `tests_parity`, `nits_hygiene`, `findings_hygiene`, `state_disk_usage`, & `git_worktrees` |
 
 > **Inspect effective values anytime:** Run `maldrek config` (or `maldrek config --json`) from anywhere inside a repo to see the active `mode`, `git_repo`, `inferred_default_branch`, `resolved_timezone`, `user_overrides`, `local_overrides`, `sync_drift` (`--json`), `warnings`, effective values, and per-key provenance.
 
@@ -550,8 +550,8 @@ min_free_disk_gb = 50.0                # Project Mode fallback + Global Mode def
 # max_followups_before_checkin = 2     # Project Mode fallback + Global Mode default; profile default: 0 in light, 2 in standard/strict
 # allow_overnight_loops = false        # Optional Project Mode fallback + Global Mode default
 # allow_agent_allow_once = false       # Project Mode fallback + Global Mode default; profile default: true in light, false in standard/strict
-# auto_clean_on_delivery = true        # Project Mode fallback + Global Mode default (S10 post-delivery cleanup; opt out with --no-clean)
-# receipt_ttl_days = 30                # Project Mode fallback + Global Mode default (0 disables receipt TTL pruning)
+auto_clean_on_delivery = true          # Project Mode fallback + Global Mode default (S10 post-delivery cleanup; opt out with --no-clean)
+receipt_ttl_days = 14                  # Project Mode fallback + Global Mode default (0 disables receipt TTL pruning)
 
 [maldrek.bar]
 security_audit_mode = "auto"           # Global Mode default ("auto" | "always" | "off")
@@ -620,7 +620,7 @@ exclude_paths = ["~/scratch", "~/tmp"] # Silence Global Mode in throwaway direct
    - Agents follow branch-first sweeps, respect existing repo rules, run `maldrek check-bar` or `maldrek check-tests --doc-readers-only` across any of the 27 supported languages, and never create kit files inside `~/oss/upstream-lib`.
 3. **Excluded Mode (`~/scratch/quick-script` is under `exclude_paths = ["~/scratch"]` and has no `.maldrek.toml`):**
    - `maldrek config` reports `mode = "excluded"`.
-   - Global workflow automation stays silent, and `maldrek doctor` skips `specialists`, `repo_sync`, `git_hygiene`, and `tests_parity` cleanly (`PASS`).
+   - Global workflow automation stays silent, and `maldrek doctor` skips `disk_space`, `specialists`, `repo_sync`, `canonical_rules`, `git_hygiene`, `tests_parity`, `nits_hygiene`, `findings_hygiene`, `state_disk_usage`, and `git_worktrees` cleanly (`PASS`).
 
 ---
 

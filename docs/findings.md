@@ -80,6 +80,8 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `PTH-R1-K12` | Keep | Bar #4 | Fixed | docs/{configuration,how-it-works}.md — Fixed repo_root JSON key to repo, updated state_disk_usage advisory WARN semantics, added hygiene to AST-03b list, updated doctor base check counts and rows, and fixed guard.go and workflow_store.go citations. |
 | `PTH-R1-K13` | Keep | Bar #4 | Fixed | docs/{configuration,how-it-works,tests}.md, README.md, skills/maldrek-simplify/SKILL.md, specialists — Updated stale subcommand and allowlist counts and added clean and hygiene references. |
 | `PTH-R1-K14` | Keep | Bar #4 | Fixed | docs/{configuration,how-it-works}.md, README.md, skills/maldrek-{init,simplify}/SKILL.md — Added hygiene keys across backfill and user-config doc sites and updated stale manual temp cleanup prose to reference S10 auto-clean and maldrek clean. |
+| `PTH-R2-1` | Keep | Bar #4 | Fixed | docs/configuration.md — Uncommented auto_clean_on_delivery = true and receipt_ttl_days = 14 in the Annotated User config.toml Example to match DefaultUserConfigInitOptions, DumpUserConfig, and BackfillUserConfigTOML. |
+| `PTH-R2-2` | Keep | Bar #4 | Fixed | docs/configuration.md — Updated both ModeExcluded maldrek doctor skipped-check enumerations (Operating Mode Matrix and Concrete Mode Walkthroughs) to include disk_space, canonical_rules, nits_hygiene, findings_hygiene, state_disk_usage, and git_worktrees. |
 
 ## Completed Branches
 
