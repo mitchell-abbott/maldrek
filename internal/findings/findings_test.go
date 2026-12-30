@@ -4468,3 +4468,441 @@ func TestCheckFindingsHygienePreResolvedGitFastPath(t *testing.T) {
 		t.Fatalf("ChangedPathsKnown=false fallback = (%+v, %v), want deleted D-1", repUnknown, err)
 	}
 }
+
+func TestCheckRealCaseProvenance(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		text string
+		want string
+	}{
+		{"iso_date_and_url", "Acme outage 2026-03-14 https://example.com/incident/1", ""},
+		{"month_year_and_source_label", "Observed March 2026 source: customer ticket", ""},
+		{"abbrev_month_and_issue_hash", "Hit Jan 2025 issue #42", ""},
+		{"iso_date_and_cve", "2024-11-02 CVE-2024-12345 mitigation", ""},
+		{"iso_date_and_rfc", "2025-07-01 RFC 9110 framing", ""},
+		{"iso_date_and_sec", "2025-02-10 SEC audit finding", ""},
+		{"iso_date_and_pr_hash", "2026-01-19 pr #512 regression", ""},
+		{"missing_both", "hypothetical crash on malformed input", "missing date and source citation"},
+		{"missing_date_only", "https://example.com/issue/7", "missing date"},
+		{"missing_source_only", "happened on 2026-03-14 in staging", "missing source citation"},
+		{"bare_year_not_date", "2026 issue #9", "missing date"},
+		{"empty_string", "", "missing date and source citation"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := CheckRealCaseProvenance(tc.text); got != tc.want {
+				t.Errorf("CheckRealCaseProvenance(%q) = %q, want %q", tc.text, got, tc.want)
+			}
+		})
+	}
+
+	markerCases := []struct {
+		name    string
+		summary string
+		want    bool
+	}{
+		{"valid_marker", "Enforce boundary \u2014 Guard invariant: docs/intent.md 1.28", true},
+		{"valid_marker_lowercase", "guard invariant: bar.protected_files lock", true},
+		{"valid_backtick_ref", "Guard invariant: `docs/intent.md 1.4`", true},
+		{"placeholder_dash", "Guard invariant: -", false},
+		{"placeholder_none", "Guard invariant: none", false},
+		{"placeholder_na", "Guard invariant: N/A", false},
+		{"placeholder_tbd", "Guard invariant: TBD", false},
+		{"placeholder_todo", "Guard invariant: todo", false},
+		{"placeholder_empty", "Guard invariant:   ", false},
+		{"placeholder_before_emdash", "Guard invariant: none \u2014 real details after", false},
+		{"prefix_word_not_matched", "safeguard invariant: docs/intent.md 1.2", false},
+		{"second_valid_marker_after_placeholder", "Guard invariant: tbd \u2014 Guard invariant: docs/intent.md 1.17", true},
+	}
+	for _, tc := range markerCases {
+		t.Run("marker_"+tc.name, func(t *testing.T) {
+			if got := hasGuardInvariantMarker(tc.summary); got != tc.want {
+				t.Errorf("hasGuardInvariantMarker(%q) = %v, want %v", tc.summary, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRecordFindingRealCasesOnly(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fixedNow := time.Date(2026, 12, 30, 5, 0, 0, 0, time.UTC)
+
+	tmp, home := newTempHome(t)
+	realCasesTrue := true
+	repo := newFindingsTestRepo(t, ctx, tmp, "rco_repo", installer.InitOptions{
+		Timezone:      strPtr("UTC"),
+		ClockFormat:   strPtr("24h"),
+		RealCasesOnly: &realCasesTrue,
+		ScaffoldDocs:  false,
+	})
+	initGitRepo(t, repo, "feat/rco-test")
+	findingsPath := filepath.Join(repo, "docs", "findings.md")
+
+	// 1. Missing provenance fails closed (including under --dry-run) without creating file.
+	for _, dry := range []bool{false, true} {
+		_, err := RecordFinding(ctx, repo, RecordOptions{
+			FindingID: "F-NO-PROV",
+			Status:    "Open",
+			Summary:   "Speculative edge case",
+			DryRun:    dry,
+			HomeDir:   home,
+			Now:       &fixedNow,
+		})
+		var fe *FindingsError
+		if !errors.As(err, &fe) || !strings.Contains(err.Error(), "bar.real_cases_only is enabled") || !strings.Contains(err.Error(), "missing date and source citation") {
+			t.Fatalf("dry=%v expected provenance error, got %v", dry, err)
+		}
+	}
+	if _, err := os.Stat(findingsPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("findings.md must not be created on rejected RecordFinding")
+	}
+
+	// 2. Anti-self-prefix bypass: date-only --real-case must fail before " — Real case: " prefix is added.
+	_, err := RecordFinding(ctx, repo, RecordOptions{
+		FindingID: "F-DATE-ONLY",
+		Status:    "Open",
+		Summary:   "Parser edge case",
+		RealCase:  "2026-03-14",
+		HomeDir:   home,
+		Now:       &fixedNow,
+	})
+	if err == nil || !strings.Contains(err.Error(), "missing source citation") {
+		t.Fatalf("expected date-only --real-case to fail with missing source citation, got %v", err)
+	}
+
+	// 3. Source-only --real-case fails with missing date.
+	_, err = RecordFinding(ctx, repo, RecordOptions{
+		FindingID: "F-SRC-ONLY",
+		Status:    "Open",
+		Summary:   "Parser edge case",
+		RealCase:  "https://example.com/issue/77",
+		HomeDir:   home,
+		Now:       &fixedNow,
+	})
+	if err == nil || !strings.Contains(err.Error(), "missing date") {
+		t.Fatalf("expected source-only --real-case to fail with missing date, got %v", err)
+	}
+
+	// 4. Mutual exclusion, whitespace-only, and placeholder --guard-invariant rejected.
+	if _, err := RecordFinding(ctx, repo, RecordOptions{
+		FindingID:      "F-BOTH",
+		Status:         "Open",
+		Summary:        "Both flags",
+		RealCase:       "Acme 2026-03-14 https://example.com/1",
+		GuardInvariant: "docs/intent.md 1.28",
+		HomeDir:        home,
+		Now:            &fixedNow,
+	}); err == nil || !strings.Contains(err.Error(), "cannot combine --real-case with --guard-invariant") {
+		t.Fatalf("expected mutual exclusion error, got %v", err)
+	}
+	for _, tc := range []struct {
+		name string
+		opts RecordOptions
+		want string
+	}{
+		{"ws_real_case", RecordOptions{FindingID: "F-WS1", Status: "Open", Summary: "s", RealCase: "   ", HomeDir: home}, "--real-case must not be empty"},
+		{"ws_guard_inv", RecordOptions{FindingID: "F-WS2", Status: "Open", Summary: "s", GuardInvariant: "\t ", HomeDir: home}, "--guard-invariant must not be empty"},
+		{"placeholder_guard", RecordOptions{FindingID: "F-PH", Status: "Open", Summary: "s", GuardInvariant: "TBD", HomeDir: home}, "placeholders are not allowed"},
+	} {
+		if _, err := RecordFinding(ctx, repo, tc.opts); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: got %v, want substring %q", tc.name, err, tc.want)
+		}
+	}
+
+	// 5. Valid --real-case succeeds, appends suffix idempotently, and records RealCase on result.
+	rec, err := RecordFinding(ctx, repo, RecordOptions{
+		FindingID: "F-OK",
+		Status:    "Open",
+		Summary:   "Fix nil dereference",
+		RealCase:  "Acme 2026-03-14 https://example.com/inc/42",
+		HomeDir:   home,
+		Now:       &fixedNow,
+	})
+	if err != nil {
+		t.Fatalf("valid --real-case RecordFinding: %v", err)
+	}
+	if rec.RealCase != "Acme 2026-03-14 https://example.com/inc/42" {
+		t.Fatalf("unexpected rec.RealCase: %q", rec.RealCase)
+	}
+	// Re-record with same --real-case and suffix already in Summary: must not duplicate suffix.
+	if _, err := RecordFinding(ctx, repo, RecordOptions{
+		FindingID: "F-OK",
+		Status:    "Closed",
+		Summary:   "Fix nil dereference \u2014 Real case: Acme 2026-03-14 https://example.com/inc/42",
+		RealCase:  "Acme 2026-03-14 https://example.com/inc/42",
+		HomeDir:   home,
+		Now:       &fixedNow,
+	}); err != nil {
+		t.Fatalf("idempotent re-record: %v", err)
+	}
+	if got := strings.Count(readFileText(t, findingsPath), "Real case: Acme 2026-03-14"); got != 1 {
+		t.Fatalf("expected 1 Real case suffix, got %d:\n%s", got, readFileText(t, findingsPath))
+	}
+
+	// 6. Split provenance across --summary (date) + --real-case (source) passes.
+	if _, err := RecordFinding(ctx, repo, RecordOptions{
+		FindingID: "F-SPLIT",
+		Status:    "Open",
+		Summary:   "Observed crash 2026-05-01",
+		RealCase:  "https://example.com/issue/99",
+		HomeDir:   home,
+		Now:       &fixedNow,
+	}); err != nil {
+		t.Fatalf("split provenance failed: %v", err)
+	}
+
+	// 7. --guard-invariant exempts docs.intent guard findings and appends suffix.
+	gRec, err := RecordFinding(ctx, repo, RecordOptions{
+		FindingID:      "F-GUARD",
+		Status:         "Open",
+		Summary:        "Enforce parser boundary",
+		GuardInvariant: "docs/intent.md 1.28",
+		HomeDir:        home,
+		Now:            &fixedNow,
+	})
+	if err != nil {
+		t.Fatalf("--guard-invariant RecordFinding: %v", err)
+	}
+	if gRec.GuardInvariant != "docs/intent.md 1.28" || !strings.Contains(gRec.RenderedMarkdown, "Guard invariant: docs/intent.md 1.28") {
+		t.Fatalf("unexpected guard result: %+v", gRec)
+	}
+
+	// 8. SEC-ID and Dropped status are exempt even in 3-column schema.
+	if _, err := RecordFinding(ctx, repo, RecordOptions{
+		FindingID: "SEC-1",
+		Status:    "Open",
+		Summary:   "Security hardening check",
+		HomeDir:   home,
+		Now:       &fixedNow,
+	}); err != nil {
+		t.Fatalf("SEC-1 should be exempt: %v", err)
+	}
+	if _, err := RecordFinding(ctx, repo, RecordOptions{
+		FindingID: "F-SPEC-DROP",
+		Status:    "Dropped",
+		Summary:   "Speculative case dropped without provenance",
+		HomeDir:   home,
+		Now:       &fixedNow,
+	}); err != nil {
+		t.Fatalf("Dropped row should be exempt: %v", err)
+	}
+
+	// 9. 5-column schema: backtick-wrapped `Bar #3` is exempt and preserved on status-only update.
+	fiveCol := "# Findings & Sweep Log\n\n" +
+		"## Current Branch Overview\n\n" +
+		"| Branch | Started (UTC) | Status | Next Gate |\n" +
+		"| --- | --- | --- | --- |\n" +
+		"| `feat/rco-test` | Dec 30, 2026, 05:00 UTC | Active | Review |\n\n" +
+		"## Active Branch Steps & Kept Findings\n\n" +
+		"| ID | Triage | Bar | Status | Summary |\n" +
+		"| --- | --- | --- | --- | --- |\n" +
+		"| \u2014 | \u2014 | \u2014 | \u2014 | None yet |\n"
+	if err := os.WriteFile(findingsPath, []byte(fiveCol), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RecordFinding(ctx, repo, RecordOptions{
+		FindingID: "F-BAR3",
+		Status:    "Open",
+		Triage:    "Keep",
+		Bar:       "`Bar #3`",
+		Summary:   "Safety bypass guard",
+		HomeDir:   home,
+		Now:       &fixedNow,
+	}); err != nil {
+		t.Fatalf("backtick `Bar #3` should be exempt: %v", err)
+	}
+	// Status-only update without re-passing --bar preserves existing `Bar #3`.
+	if _, err := RecordFinding(ctx, repo, RecordOptions{
+		FindingID: "F-BAR3",
+		Status:    "Closed",
+		Summary:   "Fixed safety bypass guard",
+		HomeDir:   home,
+		Now:       &fixedNow,
+	}); err != nil {
+		t.Fatalf("in-place update preserving `Bar #3` failed: %v", err)
+	}
+	if !strings.Contains(readFileText(t, findingsPath), "| `F-BAR3` | Keep | `Bar #3` | Closed | Fixed safety bypass guard |") {
+		t.Fatalf("5-col row not preserved:\n%s", readFileText(t, findingsPath))
+	}
+
+	// 10. Secret redaction in error messages and JSON output.
+	secret := "ghp_" + "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+	_, err = RecordFinding(ctx, repo, RecordOptions{
+		FindingID: "F-" + secret,
+		Status:    "Open",
+		Summary:   "No provenance",
+		HomeDir:   home,
+		Now:       &fixedNow,
+	})
+	if err == nil || strings.Contains(err.Error(), secret) {
+		t.Fatalf("expected secret redacted in error, got %v", err)
+	}
+	secRec, err := RecordFinding(ctx, repo, RecordOptions{
+		FindingID: "F-REDACT",
+		Status:    "Open",
+		Summary:   "2026-03-14 incident",
+		RealCase:  "https://example.com/" + secret,
+		HomeDir:   home,
+		Now:       &fixedNow,
+	})
+	if err != nil {
+		t.Fatalf("secret redaction record: %v", err)
+	}
+	rawJSON, err := json.Marshal(secRec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawJSON), secret) {
+		t.Fatalf("secret leaked into JSON: %s", rawJSON)
+	}
+
+	// 11. Inactive when bar.real_cases_only = false and in Global Mode (chat & external).
+	realCasesFalse := false
+	offRepo := newFindingsTestRepo(t, ctx, tmp, "rco_off", installer.InitOptions{
+		RealCasesOnly: &realCasesFalse,
+		ScaffoldDocs:  false,
+	})
+	initGitRepo(t, offRepo, "feat/off")
+	if _, err := RecordFinding(ctx, offRepo, RecordOptions{
+		FindingID: "F-OFF",
+		Status:    "Open",
+		Summary:   "No provenance needed when disabled",
+		HomeDir:   home,
+		Now:       &fixedNow,
+	}); err != nil {
+		t.Fatalf("real_cases_only=false should allow missing provenance: %v", err)
+	}
+
+	globalRepo := filepath.Join(tmp, "global_rco")
+	if err := os.MkdirAll(globalRepo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initGitRepo(t, globalRepo, "feat/global")
+	for _, sm := range []string{"chat", "external"} {
+		gHome := filepath.Join(tmp, "ghome_"+sm)
+		writeUserConfigForTest(t, gHome, func(o *config.UserConfigInitOptions) {
+			o.StateMode = sm
+		})
+		resG, err := RecordFinding(ctx, globalRepo, RecordOptions{
+			FindingID: "F-G-" + sm,
+			Status:    "Open",
+			Summary:   "Global mode row without provenance",
+			HomeDir:   gHome,
+			Now:       &fixedNow,
+		})
+		if err != nil {
+			t.Fatalf("global %s RecordFinding: %v", sm, err)
+		}
+		if resG.StateMode != sm {
+			t.Fatalf("global %s stateMode=%q", sm, resG.StateMode)
+		}
+	}
+}
+
+func TestFindingsHygieneRealCasesOnly(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tmp, home := newTempHome(t)
+	realCasesTrue := true
+	repo := newFindingsTestRepo(t, ctx, tmp, "hyg_rco", installer.InitOptions{
+		Timezone:      strPtr("UTC"),
+		ClockFormat:   strPtr("24h"),
+		RealCasesOnly: &realCasesTrue,
+		ScaffoldDocs:  false,
+	})
+	initGitRepo(t, repo, "feat/hyg-rco")
+
+	ledger := "# Findings & Sweep Log\n\n" +
+		"## Current Branch Overview\n\n" +
+		"| Branch | Started (UTC) | Status | Next Gate |\n" +
+		"| --- | --- | --- | --- |\n" +
+		"| `feat/hyg-rco` | Dec 30, 2026, 05:00 UTC | Active | Review |\n\n" +
+		"## Active Branch Steps & Kept Findings\n\n" +
+		"| ID | Triage | Bar | Status | Summary |\n" +
+		"| --- | --- | --- | --- | --- |\n" +
+		"| `F-MISS` | Keep | Bug | Closed | Missing provenance active row |\n" +
+		"| `F-VALID` | Keep | Bug | Open | Valid case \u2014 Real case: Acme 2026-03-14 https://example.com/1 |\n" +
+		"| `F-GUARD` | Keep | Bug | Open | Boundary \u2014 Guard invariant: docs/intent.md 1.28 |\n" +
+		"| `F-BAR3` | Keep | `Bar #3` | Open | Safety check |\n" +
+		"| `SEC-9` | Keep | Security | Open | Security check |\n" +
+		"| `F-DROP` | Dropped | Out-of-Bar | Dropped | Hypothetical \u2014 Dropped: not real (Dec 30, 2026, 05:00 UTC) |\n\n" +
+		"## Completed Branches\n\n" +
+		"| Branch | Started | Completed | Merge Commit | Summary |\n" +
+		"| --- | --- | --- | --- | --- |\n" +
+		"| `feat/old` | \u2014 | Dec 1, 2026, 00:00 UTC | `1111111` | Historical branch without provenance |\n"
+	findingsPath := filepath.Join(repo, "docs", "findings.md")
+	if err := os.MkdirAll(filepath.Dir(findingsPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(findingsPath, []byte(ledger), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. ListFindings computes MissingRealCaseProvenance before StatusFilter.
+	listRes, err := ListFindings(ctx, repo, ListOptions{
+		StatusFilter: "open",
+		HomeDir:      home,
+	})
+	if err != nil {
+		t.Fatalf("ListFindings: %v", err)
+	}
+	wantMissing := []string{"F-MISS (missing date and source citation)"}
+	if !reflect.DeepEqual(listRes.MissingRealCaseProvenance, wantMissing) {
+		t.Fatalf("MissingRealCaseProvenance = %v, want %v", listRes.MissingRealCaseProvenance, wantMissing)
+	}
+
+	// 2. CheckFindingsHygiene honors workflow.findings_hygiene_mode (enforce / advisory / off).
+	baseCfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		mode       string
+		wantOK     bool
+		wantStatus string
+	}{
+		{"enforce", false, checks.StatusFail},
+		{"advisory", true, checks.StatusWarn},
+		{"off", true, checks.StatusPass},
+	} {
+		cfgCopy := *baseCfg
+		cfgCopy.Workflow.FindingsHygieneMode = tc.mode
+		rep, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{
+			BaseRef: "main",
+			Config:  &cfgCopy,
+			HomeDir: home,
+		})
+		if err != nil {
+			t.Fatalf("mode=%s CheckFindingsHygiene: %v", tc.mode, err)
+		}
+		if rep.OK != tc.wantOK || rep.Check.Status != tc.wantStatus {
+			t.Fatalf("mode=%s got OK=%v status=%s detail=%q, want OK=%v status=%s", tc.mode, rep.OK, rep.Check.Status, rep.Check.Detail, tc.wantOK, tc.wantStatus)
+		}
+		if tc.mode != "off" && !strings.Contains(rep.Check.Detail, "F-MISS") {
+			t.Fatalf("mode=%s detail missing F-MISS: %q", tc.mode, rep.Check.Detail)
+		}
+	}
+
+	// 3. CompleteBranch blocks without --force and succeeds with --force.
+	fixedNow := time.Date(2026, 12, 30, 6, 0, 0, 0, time.UTC)
+	if _, err := CompleteBranch(ctx, repo, CompleteOptions{
+		Branch:  strPtr("feat/hyg-rco"),
+		Summary: "Done",
+		HomeDir: home,
+		Now:     &fixedNow,
+	}); err == nil || !strings.Contains(err.Error(), "missing real_cases_only provenance") {
+		t.Fatalf("expected CompleteBranch to fail closed without --force, got %v", err)
+	}
+	if _, err := CompleteBranch(ctx, repo, CompleteOptions{
+		Branch:  strPtr("feat/hyg-rco"),
+		Summary: "Done",
+		Force:   true,
+		HomeDir: home,
+		Now:     &fixedNow,
+	}); err != nil {
+		t.Fatalf("CompleteBranch --force failed: %v", err)
+	}
+}

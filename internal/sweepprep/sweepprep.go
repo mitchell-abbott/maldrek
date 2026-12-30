@@ -300,8 +300,9 @@ type PreCommitPriorFindings struct {
 	OpenFollowupCount       int                    `json:"open_followup_count"`
 	DroppedCount            int                    `json:"dropped_count"`
 	FollowupCheckinRequired bool                   `json:"followup_checkin_required"`
-	MissingDropReasons      []string               `json:"missing_drop_reasons"`
-	Items                   []findings.FindingItem `json:"items"`
+	MissingDropReasons        []string               `json:"missing_drop_reasons"`
+	MissingRealCaseProvenance []string               `json:"missing_real_case_provenance"`
+	Items                     []findings.FindingItem `json:"items"`
 }
 
 // ArchitectSpecSummary holds resolved Architect Spec metadata and bounded
@@ -899,8 +900,9 @@ func cloneAndRedactPriorFindings(src *PreCommitPriorFindings) *PreCommitPriorFin
 		OpenFollowupCount:       src.OpenFollowupCount,
 		DroppedCount:            src.DroppedCount,
 		FollowupCheckinRequired: src.FollowupCheckinRequired,
-		MissingDropReasons:      prescreens.RedactStringSlice(src.MissingDropReasons),
-		Items:                   items,
+		MissingDropReasons:        prescreens.RedactStringSlice(src.MissingDropReasons),
+		MissingRealCaseProvenance: prescreens.RedactStringSlice(src.MissingRealCaseProvenance),
+		Items:                     items,
 	}
 }
 

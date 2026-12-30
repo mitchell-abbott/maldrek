@@ -2807,3 +2807,57 @@ func TestPreCommitAndPrePushDeduplicatedHotPaths(t *testing.T) {
 		})
 	})
 }
+
+func TestPrePushHookFindingsHygieneRealCasesOnly(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	tomlCfg := "[maldrek]\nprofile = \"strict\"\n\n" +
+		"[maldrek.bar]\nreal_cases_only = true\nrequire_tests_doc_parity = false\n\n" +
+		"[maldrek.workflow]\nfindings_hygiene_mode = \"enforce\"\n\n" +
+		"[maldrek.git]\ndefault_branch = \"main\"\npush_policy = \"on-delivery\"\n\n" +
+		"[maldrek.hygiene]\nmin_free_disk_gb = 0\n\n" +
+		"[maldrek.docs]\nintent = \"docs/intent.md\"\nfindings = \"docs/findings.md\"\n"
+
+	repo, home, env := initTestGitRepo(t, tomlCfg)
+	baseSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+
+	runTestGit(t, repo, "checkout", "-b", "feat/pp-rco")
+	badLedger := "# Findings\n\n## Current Branch Overview\n\n| Branch | Started | Status | Next Gate |\n| --- | --- | --- | --- |\n| `feat/pp-rco` | Dec 30, 2026 | Active | Review |\n\n## Active Branch Steps & Kept Findings\n\n| ID | Status | Summary |\n| --- | --- | --- |\n| `F-BAD` | Open | Uncited active finding |\n"
+	writeTestFile(t, filepath.Join(repo, "docs", "findings.md"), badLedger, 0o644)
+	runTestGit(t, repo, "add", "docs/findings.md")
+	runTestGit(t, repo, "commit", "-m", "add non-compliant ledger")
+	badSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+
+	pushStdin := func(sha string) *strings.Reader {
+		return strings.NewReader("refs/heads/feat/pp-rco " + sha + " refs/heads/feat/pp-rco " + baseSHA + "\n")
+	}
+
+	resBad, err := RunGitHook(ctx, repo, "pre-push", nil, pushStdin(badSHA), GitHookOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatalf("RunGitHook(bad): %v", err)
+	}
+	if !resBad.Blocked {
+		t.Fatalf("expected pre-push blocked for missing real_cases_only provenance, got %+v", resBad)
+	}
+	hygBad := findHookCheck(t, resBad.Checks, "findings_hygiene")
+	if hygBad.Status != checks.StatusFail || !strings.Contains(hygBad.Detail, "F-BAD") {
+		t.Fatalf("expected findings_hygiene FAIL mentioning F-BAD, got %+v", hygBad)
+	}
+
+	// Guard invariant exempts the active row and lets findings_hygiene pass.
+	goodLedger := "# Findings\n\n## Current Branch Overview\n\n| Branch | Started | Status | Next Gate |\n| --- | --- | --- | --- |\n| `feat/pp-rco` | Dec 30, 2026 | Active | Review |\n\n## Active Branch Steps & Kept Findings\n\n| ID | Status | Summary |\n| --- | --- | --- |\n| `F-BAD` | Open | Guard boundary \u2014 Guard invariant: docs/intent.md 1.28 |\n"
+	writeTestFile(t, filepath.Join(repo, "docs", "findings.md"), goodLedger, 0o644)
+	runTestGit(t, repo, "add", "docs/findings.md")
+	runTestGit(t, repo, "commit", "-m", "add guard invariant")
+	goodSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+
+	resGood, err := RunGitHook(ctx, repo, "pre-push", nil, pushStdin(goodSHA), GitHookOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatalf("RunGitHook(good): %v", err)
+	}
+	hygGood := findHookCheck(t, resGood.Checks, "findings_hygiene")
+	if hygGood.Status != checks.StatusPass {
+		t.Fatalf("expected findings_hygiene PASS with Guard invariant, got %+v", hygGood)
+	}
+}
