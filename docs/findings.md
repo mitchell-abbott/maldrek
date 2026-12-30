@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/item8-8-update-check` | Dec 30, 2026, 10:41 AM CST | Completed (Dec 30, 2026, 1:51 PM CST) | Added pure-stdlib SemVer 2.0.0 comparison, cached bounded GitHub Releases update detection (hygiene.update_check & hygiene.update_check_ttl_hours), conditional non-blocking doctor WARN and Turn-0 SessionStart cache-read-only compact-reminder advisories, and install-method-aware upgrade hints; cleared Round 2 frozen 7-pass sweep with 0 findings. |
+| `docs/v3-changelog-and-roadmap-cleanup` | Dec 30, 2026, 2:05 PM CST | Round 2 Fixes | Fresh Round 2 frozen sweep |
 
 ## Active Branch Steps & Kept Findings
 
@@ -67,6 +67,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `I83-Refactor-Nit-4` | Dropped | — | Dropped | Refactor-Nit-4 (refactoring): Pre-existing untouched isReservedStewardSkill in guard_subagent.go:378. — Dropped: Pre-existing untouched function out of branch scope. (Dec 28, 2026, 10:13 PM CST) |
 | `I84A-R1-D1` | Dropped | — | Dropped | internal/sweepprep/sweepprep.go:1834,2099 — grepArgs helper extraction — Dropped: Fails Rule-of-Three (only two sites) with intentional flag divergence because batched git grep must omit -m so hot symbols cannot starve other symbols. (Dec 29, 2026, 3:16 PM CST) |
 | `N4` | Dropped | — | Dropped | Not applicable: config.LookupEnv only provides pre-v3 STEWARDKIT_* fallback; MALDREK_NO_UPDATE_CHECK is new in v3.0.0 and CI/GOPATH/HOME/USERPROFILE are standard OS/Go vars (matches internal/config/paths.go:128-132). (Dec 30, 2026, 1:36 PM CST) |
+| `CR-1` | Keep | Bar #4 (Low) | Fixed | CHANGELOG.md:11 — removed extra double-backtick wrapper around managed rule markers inline code span so literal backticks do not render. |
 
 ## Completed Branches
 
