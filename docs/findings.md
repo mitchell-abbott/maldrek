@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `fix/v3-prerelease-security-hardening` | Dec 30, 2026, 4:37 PM CST | In Progress | Remediate Round 1 sweep findings (`R1-1`..`R1-4`), run Round 2 frozen sweep, then once-only full `main..HEAD` pre-release security re-audit. |
+| `fix/v3-prerelease-security-hardening` | Dec 30, 2026, 4:37 PM CST | Completed (Dec 30, 2026, 5:29 PM CST) | Remediated all 14 triaged v3.0.0 pre-release security findings and stale PR #534 doc descriptions; cleared Round 2 frozen 7-pass sweep (0/0/0/0) and 12-lane main..HEAD security re-audit (0 Critical \| 0 High \| 0 Medium \| 0 Low). |
 
 ## Active Branch Steps & Kept Findings
 
@@ -67,16 +67,13 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `I83-Refactor-Nit-4` | Dropped | — | Dropped | Refactor-Nit-4 (refactoring): Pre-existing untouched isReservedStewardSkill in guard_subagent.go:378. — Dropped: Pre-existing untouched function out of branch scope. (Dec 28, 2026, 10:13 PM CST) |
 | `I84A-R1-D1` | Dropped | — | Dropped | internal/sweepprep/sweepprep.go:1834,2099 — grepArgs helper extraction — Dropped: Fails Rule-of-Three (only two sites) with intentional flag divergence because batched git grep must omit -m so hot symbols cannot starve other symbols. (Dec 29, 2026, 3:16 PM CST) |
 | `N4` | Dropped | — | Dropped | Not applicable: config.LookupEnv only provides pre-v3 STEWARDKIT_* fallback; MALDREK_NO_UPDATE_CHECK is new in v3.0.0 and CI/GOPATH/HOME/USERPROFILE are standard OS/Go vars (matches internal/config/paths.go:128-132). (Dec 30, 2026, 1:36 PM CST) |
-| `R1-1` | Keep | Bar #1 (Medium) | Fixed | CR-1/SEC-2 (internal/sweepprep/precommit.go): Guard cExcluded with !trackedReviewableGitPaths[p] and filter both endpoints of blocked renames/copies across reviewableFiles, exemptFiles, cRev, cEx, and stagedDiffGitPaths. |
-| `R1-2` | Keep | Bar #3 (Medium) | Fixed | CR-2/SEC-1 (internal/hooks/guard_subagent.go): Narrow hadExplicitProblem in resolveBoundInfo to invalidSkillReason/unsafeSkillReason so bundled workflow-skill citations cannot mask invalid or symlinked specialist skills across profiles and modes. |
-| `R1-3` | Keep | Bar #1 (Medium) | Fixed | PERF-1 (internal/fsutil/symlink_unix.go, symlink_windows.go): Remove d.Type() == 0 Info()/Lstat fallback on regular files in IsDirEntrySymlinkOrJunction while keeping Windows NTFS junction/reparse-point checks for dirs and irregular entries. |
-| `R1-4` | Keep | Bar #1 (Low) | Fixed | REF-2 (internal/hooks/guard_subagent.go): Extract local resolveText closure inside resolveBoundInfo to deduplicate prompts and taskTexts skill resolution loops. |
 | `REF-1` | Dropped | — | Dropped | REF-1 (internal/hooks/guard_subagent.go:660-663) — early-return guard-clause style preference on isConcreteSkillPath. — Dropped: Out-of-bar style preference on isConcreteSkillPath early-return guard-clause chain (internal/hooks/guard_subagent.go:660-663) (Dec 30, 2026, 5:12 PM CST) |
 
 ## Completed Branches
 
 | Branch | Started (CT) | Merged (CT) | Merge Commit | Summary |
 | --- | --- | --- | --- | --- |
+| `fix/v3-prerelease-security-hardening` | Dec 30, 2026, 4:37 PM CST | Dec 30, 2026, 5:29 PM CST | — | Remediated all 14 triaged v3.0.0 pre-release security findings and stale PR #534 doc descriptions; cleared Round 2 frozen 7-pass sweep (0/0/0/0) and 12-lane main..HEAD security re-audit (0 Critical \| 0 High \| 0 Medium \| 0 Low). |
 | `docs/v3-changelog-and-roadmap-cleanup` | Dec 30, 2026, 2:05 PM CST | Dec 30, 2026, 2:16 PM CST | — | Consolidated public v3.0.0 Unreleased section in CHANGELOG.md and refreshed ROADMAP.md for v3.0.0 and v3.1.0+; cleared Round 2 frozen 4-pass sweep with 0 findings. |
 | `feat/item8-8-update-check` | Dec 30, 2026, 10:41 AM CST | Dec 30, 2026, 1:51 PM CST | — | Added pure-stdlib SemVer 2.0.0 comparison, cached bounded GitHub Releases update detection (hygiene.update_check & hygiene.update_check_ttl_hours), conditional non-blocking doctor WARN and Turn-0 SessionStart cache-read-only compact-reminder advisories, and install-method-aware upgrade hints; cleared Round 2 frozen 7-pass sweep with 0 findings. |
 | `feat/item8-6-real-cases-only-findings` | Dec 29, 2026, 11:36 PM CST | Dec 29, 2026, 11:54 PM CST | — | Implemented deterministic bar.real_cases_only enforcement on findings record/list/complete/findings_hygiene/sweep-prep --pre-commit, fixed hooks guard findings value-flag parsing, and passed Round 3 frozen 7-pass sweep with 0 findings |
