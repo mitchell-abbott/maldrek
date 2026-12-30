@@ -100,7 +100,7 @@ func buildSyntheticRepoFiles(t *testing.T) map[string]string {
 	}
 	initSkill.WriteString("\n\nLocal allowlist: ")
 	initSkill.WriteString("`orchestration_mode`, `require_specialist_skills`, `recommended_specialist_catalog`, `git.push_policy`, ")
-	initSkill.WriteString("`docs.{timezone,clock_format}`, `hygiene.{min_free_disk_gb,disk_check_path,max_followups_before_checkin,allow_overnight_loops,allow_agent_allow_once,auto_clean_on_delivery,receipt_ttl_days}`, ")
+	initSkill.WriteString("`docs.{timezone,clock_format}`, `hygiene.{min_free_disk_gb,disk_check_path,max_followups_before_checkin,allow_overnight_loops,allow_agent_allow_once,auto_clean_on_delivery,receipt_ttl_days,update_check,update_check_ttl_hours}`, ")
 	initSkill.WriteString("`workflow.{state_machine,plan_confirmation,sweep_gate,independent_triage,fix_verify_mode,siblings_checked_mode,findings_hygiene_mode,non_convergence_mode,triage_architect_trigger,multi_lane_partition,context_window_tokens}`, ")
 	initSkill.WriteString("`specialists.{tailor_missing,min_match_score,ttl_days,installed_stale_days,model_routing,coordinator_model_routing,tier_map}`, ")
 	initSkill.WriteString("`specialists.{architect_handoff,require_explicit_model,model_floor_enforcement,architect_provenance,coordinator_ack_pause,subagent_authority_enforcement}`, ")
@@ -472,13 +472,15 @@ func TestCheckDocsParity_SpecialistRoutingInventoryCounts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("collectLocalAllowlistKeys: %v", err)
 	}
-	if len(localKeys) != 49 {
-		t.Errorf("collectLocalAllowlistKeys() len = %d, want 49: %v", len(localKeys), localKeys)
+	if len(localKeys) != 51 {
+		t.Errorf("collectLocalAllowlistKeys() len = %d, want 51: %v", len(localKeys), localKeys)
 	}
 	for _, want := range []string{
 		"hygiene.allow_agent_allow_once",
 		"hygiene.auto_clean_on_delivery",
 		"hygiene.receipt_ttl_days",
+		"hygiene.update_check",
+		"hygiene.update_check_ttl_hours",
 		"workflow.state_machine",
 		"workflow.plan_confirmation",
 		"workflow.sweep_gate",
@@ -505,12 +507,14 @@ func TestCheckDocsParity_SpecialistRoutingInventoryCounts(t *testing.T) {
 	}
 
 	schemaKeys := collectAllConfigSchemaKeys()
-	if len(schemaKeys) != 83 {
-		t.Errorf("collectAllConfigSchemaKeys() len = %d, want 83: %v", len(schemaKeys), schemaKeys)
+	if len(schemaKeys) != 85 {
+		t.Errorf("collectAllConfigSchemaKeys() len = %d, want 85: %v", len(schemaKeys), schemaKeys)
 	}
 	for _, want := range []string{
 		"hygiene.auto_clean_on_delivery",
 		"hygiene.receipt_ttl_days",
+		"hygiene.update_check",
+		"hygiene.update_check_ttl_hours",
 		"workflow.state_machine",
 		"workflow.plan_confirmation",
 		"workflow.sweep_gate",

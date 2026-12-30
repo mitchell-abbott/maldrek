@@ -7,7 +7,7 @@ recommended_model_tier: flagship
 recommended_effort: high
 maldrek_version: "2.0.0"
 stack_manifest_hash: "e6f0b100e6c94445ecd0ba8acdffee0959b9c773f057863da282373c2bcd4474"
-rules_hash: "e978c8abb4d4a400e0b2f867c92643f49d9a0a2b4947558d0054709a6536b8bf"
+rules_hash: "521d4810d088744fa2aad7330ddf2a898055ca3358b7451befa4abef4b0aebec"
 generated_at: "2026-12-29T22:35:00Z"
 ---
 

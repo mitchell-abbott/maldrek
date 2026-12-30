@@ -66,6 +66,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestCLISweepPrepSimplifyFlagsAndValidation`: Verifies `sweep-prep --simplify` fail-closed flag validation (rejecting `--scope` without `--simplify`, `--simplify` with `--pre-commit`, `--baseline` with `--scope`, `--scope` with `--prev-sha`, and parent-traversal `--scope` paths) and structured JSON output (`simplify_mode`, `simplify_scope`, `owner_checkin_required`, and `simplify_report`) across diff, scoped-paths, and baseline modes.
 - `TestCLITwoPassANSIBiDiErrorRedaction`: Verifies CLI JSON and stderr error envelopes perform two-pass secret redaction around ANSI and BiDi terminal sanitization so split secrets cannot reassemble.
 - `TestLegacyInvocationAutoHealAndInstallGlobalAndSyncCLI`: Verifies legacy `stewardkit` argv0 auto-heal invocation detection and end-to-end `install-global` and `sync` CLI migration flows.
+- `TestCLIDoctorAndCompactReminderUpdateChecks`: Verifies `doctor` omits `update_available` when up-to-date or skipped and emits an advisory `WARN` when a newer stable release is detected without failing exit status, and verifies `hooks compact-reminder` surfaces cached update notices on `SessionStart`.
 
 ### internal/cli/config_matrix_contract_test.go
 
@@ -89,6 +90,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestConfigMatrixBlockedNewGlobs`: Verifies config-matrix enforcement of shared-only `bar.blocked_new_globs` across operating modes, override layers, and rejection of local or user-config overrides.
 - `TestConfigMatrixHygieneAutoCleanAndReceiptTTL`: Verifies `hygiene.auto_clean_on_delivery` and `hygiene.receipt_ttl_days` defaults across all profiles, `.maldrek.local.toml` overrides (including disabling receipt TTL expiry), fail-closed rejection of negative TTL values, and Project-Mode user-config fallback resolution.
 - `TestConfigMatrixRealCasesOnlyFindings`: Verifies `bar.real_cases_only` findings provenance enforcement across Project Mode `workflow.findings_hygiene_mode` settings (`enforce`, `advisory`, and `off`), Global Mode (`chat` and `external`), and `excluded` mode.
+- `TestConfigMatrixHygieneUpdateCheck`: Verifies `hygiene.update_check` and `hygiene.update_check_ttl_hours` defaults across all profiles, local overrides (including disabling live checks via zero TTL), fail-closed rejection of negative TTLs, and user-config fallback resolution across Project, Global, and Excluded modes.
 
 ### internal/cli/harness_parity_contract_test.go
 
@@ -128,6 +130,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestOrchestrationModeMatrixWorkflowStateMachine`: Verifies workflow initialization, owner confirmation, status reporting, and effective enforcement mode parity across single-agent, subagents, and auto orchestration modes.
 - `TestSingleAgentMultiLaneSequentialGuidanceContract`: Verifies multi-lane review partition output emits sequential single-agent pass guidance under `single-agent` orchestration mode without fabricating parallel subagents.
 - `TestOrchestrationModeMatrixCleanAndDoctorHygieneChecks`: Verifies `maldrek clean --dry-run --json` and `maldrek doctor --json` (`state_disk_usage` and `git_worktrees`) succeed cleanly across all combinations of orchestration modes (`subagents`, `auto`, `single-agent`) and profiles (`light`, `standard`, `strict`).
+- `TestOrchestrationModeMatrixUpdateNotices`: Verifies `hooks compact-reminder` emits cached `update_notice` advisories across every `orchestration_mode` and `profile` combination in Project Mode as well as Global Mode, while suppressing them in Excluded Mode.
 
 ### internal/cli/pr2_cli_test.go
 
@@ -309,6 +312,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestDoctorLegacyFallbackParity`: Runs `repo_sync` in Project Mode on legacy `.stewardkit.toml` repositories rather than skipping as global mode, honors `.stewardkit.local.toml`, and filters reserved legacy `steward-*` skills from specialist discovery.
 - `TestCheckGitHygieneWithOptionsAndRunDoctorSingleRepoRoot`: Verifies `CheckGitHygieneWithOptions` with pre-resolved git state across non-git Global/Project modes, clean repos, dirty default branches, and blocked staged globs, and confirms `RunDoctor` preserves fatal git failure statuses in `findings_hygiene` and `workflow` when `PATH` is empty.
 - `TestCheckStateDiskUsageAndGitWorktrees`: Verifies `CheckStateDiskUsage` across Excluded Mode, injected warning checkers, pure-FS symlink-safe byte accounting, and Global Mode subdirectories, plus `CheckGitWorktrees` across excluded, non-git, clean (without spawning git), active locked, and missing or malformed worktree advisory warnings.
+- `TestDoctorUpdateAvailableCallback`: Verifies `RunDoctor` omits `update_available` when `UpdateChecker` returns false, appends an advisory `WARN` while keeping `OK` true when it returns true, and skips invoking `UpdateChecker` in Excluded Mode.
 
 ### internal/findings/findings_test.go
 
@@ -428,6 +432,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestCompactReminderCoordinatorHonorsTierMapAndStrictEnforcement`: Verifies `compact-reminder` coordinator recommendations derive strict enforcement escalation from active workflow/model-floor config keys and honor configured `tier_map` entries.
 - `TestCompactReminderLockedBaseRefAndUnresolvableFallback`: Verifies compaction reminders consult the locked branch workflow base ref when no explicit base override is supplied and fall back cleanly to the configured default branch when the locked base ref is unresolvable.
 - `TestCompactReminderStateMachineOffAndCaseInsensitiveHEAD`: Verifies `compact-reminder` omits workflow state directives when `workflow.state_machine` is off and handles case-insensitive `HEAD` detection cleanly.
+- `TestHooksCompactReminderUpdateNotice`: Verifies `BuildCompactReminder` emits a single formatted `Update Available` bullet and JSON `update_notice` field on `SessionStart` (handling missing URL/command gracefully and omitting nil or blank releases) while never invoking `UpdateNoticeChecker` on `PreCompact` or `PreInvocation`.
 
 ### internal/hooks/compaction_test.go
 
@@ -600,6 +605,18 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestCleanStateFailClosedProtectionAndCorruptMetadata`: Verifies `Clean` preserves and warns on corrupt spec, workflow, compaction, allow-once, and sweep-receipt metadata, protects the main worktree's checked-out branch when run from a linked worktree, skips receipt TTL pruning when `default_branch` is unresolvable while still reaping stale locks and expired allow-once tokens, and disables branch pruning with a warning if `git for-each-ref` fails.
 - `TestCleanEmptyStateAndCacheFastPaths`: Verifies `InspectStateDiskUsage` and `Clean` complete with zero warnings and no `git` invocations when external state and cache are empty, while still failing closed on an explicit invalid `--base` reference.
 
+### internal/hygiene/update_test.go
+
+- `TestCheckUpdateHTTPOutcomes`: Verifies `CheckUpdate` detects newer stable releases, ignores equal or older releases, falls back to the canonical tag URL for unsafe or whitespace-containing `html_url` values, sends expected `Accept` and `User-Agent` headers, and populates install method and upgrade hints.
+- `TestCheckUpdateBackoffPreservesPriorCache`: Verifies `CheckUpdate` preserves the last valid stable cached release while updating the backoff timestamp across HTTP error statuses, oversize bodies, malformed JSON, draft or prerelease responses, and invalid tag names.
+- `TestCheckUpdateTimeoutBackoff`: Verifies `CheckUpdate` fails open without reporting an update on HTTP timeout and persists the `checked_at` backoff timestamp in the cache file.
+- `TestCheckUpdateTTLCacheHitExpiryClockSkewAndUpgrade`: Verifies `CheckUpdate` hits the network on a cold cache, serves fresh cache hits without HTTP calls, clears update availability immediately after an upgrade, refetches on backward clock skew, and refetches after TTL expiry.
+- `TestCheckUpdateAndInspectSkipConditions`: Verifies both `CheckUpdate` and `InspectCachedUpdate` skip with zero network or disk I/O in Excluded Mode, when disabled in config or via zero TTL, when `MALDREK_NO_UPDATE_CHECK` or `CI` is set, and on non-SemVer dev builds.
+- `TestInspectCachedUpdateStrictlyReadOnly`: Verifies `InspectCachedUpdate` performs no network or write I/O on a cache miss and accurately reports cached newer releases with install-method detection on a cache hit.
+- `TestDetectInstallMethodMatrix`: Verifies `DetectInstallMethod` classifies Homebrew (opt, symlinked Cellar, prefix, Linuxbrew), Go (`GOPATH` and home `go/bin`), Windows, and Unix install paths and returns non-empty upgrade commands.
+- `TestUpdateCheckResultJSONRedactionAndNoEscape`: Verifies `UpdateCheckResult.MarshalJSON` redacts embedded secrets and disables HTML escaping.
+- `TestCleanAndDiskUsageLeaveUpdateCacheUntouched`: Verifies `InspectStateDiskUsage` excludes the machine-global `update-check.json` file from reported usage and `Clean` leaves the update cache file intact.
+
 ### internal/installer/init_test.go
 
 - `TestInitRepoArchitectHandoffProfilesAndNoArchitectHandoff`: Verifies `init` sets profile-aware `architect_handoff` defaults across `light`, `standard`, and `strict` and honors `--no-architect-handoff`.
@@ -626,6 +643,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestCheckCanonicalRulesDuplicationStrictModesAndSymlinks`: Verifies `CheckCanonicalRules` across clean canonical-and-pointer layouts, duplicate heading detection with default advisory warnings versus strict failure modes, secondary non-pointer prose line and byte threshold enforcement, Antigravity-only `GEMINI.md` canonical resolution, missing canonical file and Global Mode skips, `ModeExcluded` and symlink fail-closed rejection, and live repository cleanliness.
 - `TestInstallGlobalCopyZeroByteIdempotent`: Verifies `install-global --mode copy` treats unchanged empty files as up to date across repeated runs.
 - `TestInitRepoRefusesExistingLegacyConfigWithoutForce`: Refuses to create `.maldrek.toml` in a repository with an existing `.stewardkit.toml` unless forced, directing users to `maldrek sync`.
+- `TestInitRepoWritesUpdateCheckDefaults`: Verifies `InitRepo` writes `hygiene.update_check` and `hygiene.update_check_ttl_hours` defaults into the generated `.maldrek.toml`.
 
 ### internal/installer/legacy_migrate_test.go
 
@@ -1094,6 +1112,13 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestFormatTimestampErrors`: Verifies clean error reporting on unsupported clock formats and invalid timezones.
 - `TestDetectLocalTimezone`: Verifies local timezone detection from environment variables and `/etc/localtime` symlinks with safe fallback to `"UTC"`.
 - `TestNowFormatted`: Verifies current-time formatting delegates cleanly through configured timezone and clock-format settings.
+
+### internal/version/semver_test.go
+
+- `TestParseSemVer`: Verifies `ParseSemVer` accepts valid SemVer strings (with optional lowercase `v` prefix, surrounding spaces, prerelease, and build metadata up to the length limit) and rejects empty, oversize, control-character, dev, uppercase/double-prefix, leading-zero, wrong-segment-count, malformed prerelease/build, and overflowing inputs.
+- `TestSemVerStringAndIsPrerelease`: Verifies `SemVer.String` formats parsed versions canonically without a `v` prefix and `IsPrerelease` distinguishes prerelease tags from stable releases with or without build metadata.
+- `TestCompareSemVer`: Verifies `CompareSemVer` enforces SemVer precedence ordering, ignores build metadata, compares arbitrarily long numeric prerelease identifiers without integer overflow, and orders numeric prerelease identifiers before alphanumeric ones.
+- `TestIsNewerStableRelease`: Verifies `IsNewerStableRelease` reports newer stable releases across patch, minor, major, and prerelease-to-stable transitions while suppressing equal, older, prerelease-latest, dev, and malformed versions.
 
 ### internal/version/version_test.go
 

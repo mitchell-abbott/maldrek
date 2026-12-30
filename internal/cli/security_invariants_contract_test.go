@@ -1240,6 +1240,7 @@ func TestSecurityAndGitInvariantsContract(t *testing.T) {
 			{"hooks.CompactReminderOptions", hooks.CompactReminderOptions{}},
 			{"hooks.CompactArchitectSpec", hooks.CompactArchitectSpec{}},
 			{"hooks.CompactWorkflowState", hooks.CompactWorkflowState{}},
+			{"hooks.CompactUpdateNotice", hooks.CompactUpdateNotice{}},
 			{"hooks.CompactReminderResult", hooks.CompactReminderResult{}},
 			{"hooks.HarnessHookOptions", hooks.HarnessHookOptions{}},
 			{"hooks.HarnessHookResult", hooks.HarnessHookResult{}},
@@ -1257,6 +1258,7 @@ func TestSecurityAndGitInvariantsContract(t *testing.T) {
 			{"hygiene.CleanScopeResult", hygiene.CleanScopeResult{}},
 			{"hygiene.CleanResult", hygiene.CleanResult{}},
 			{"hygiene.StateDiskUsageReport", hygiene.StateDiskUsageReport{}},
+			{"hygiene.UpdateCheckResult", hygiene.UpdateCheckResult{}},
 			// installer
 			{"installer.InstallAction", installer.InstallAction{}},
 			{"installer.SyncAction", installer.SyncAction{}},

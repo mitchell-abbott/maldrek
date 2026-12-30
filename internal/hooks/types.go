@@ -539,21 +539,59 @@ func (d GuardDecision) MarshalJSON() ([]byte, error) {
 	return prescreens.MarshalJSONNoEscape(guardDecisionAlias(d.RedactedCopy()))
 }
 
+// CompactUpdateNotice summarizes a cached newer stable Maldrek release for
+// single-line SessionStart reminders.
+type CompactUpdateNotice struct {
+	CurrentVersion string `json:"current_version"`
+	LatestVersion  string `json:"latest_version"`
+	ReleaseURL     string `json:"release_url,omitempty"`
+	InstallMethod  string `json:"install_method,omitempty"`
+	UpgradeCommand string `json:"upgrade_command,omitempty"`
+}
+
+// RedactedCopy returns a non-mutating copy of CompactUpdateNotice with
+// defense-in-depth secret redaction and inline control-char sanitization.
+func (n *CompactUpdateNotice) RedactedCopy() CompactUpdateNotice {
+	if n == nil {
+		return CompactUpdateNotice{}
+	}
+	return CompactUpdateNotice{
+		CurrentVersion: sanitizeCompactSpecInline(n.CurrentVersion),
+		LatestVersion:  sanitizeCompactSpecInline(n.LatestVersion),
+		ReleaseURL:     sanitizeCompactSpecInline(n.ReleaseURL),
+		InstallMethod:  sanitizeCompactSpecInline(n.InstallMethod),
+		UpgradeCommand: sanitizeCompactSpecInline(n.UpgradeCommand),
+	}
+}
+
+// MarshalJSON serializes CompactUpdateNotice with SetEscapeHTML(false) and
+// defense-in-depth secret redaction.
+func (n CompactUpdateNotice) MarshalJSON() ([]byte, error) {
+	type compactUpdateNoticeAlias CompactUpdateNotice
+	return prescreens.MarshalJSONNoEscape(compactUpdateNoticeAlias(n.RedactedCopy()))
+}
+
+// UpdateNoticeFunc optionally returns a cached update availability notice for
+// SessionStart reminders (injected from internal/cli to avoid a
+// hooks -> hygiene -> hooks import cycle).
+type UpdateNoticeFunc func(cfg *config.Config, opts CompactReminderOptions) *CompactUpdateNotice
+
 // CompactReminderOptions configures BuildCompactReminder.
 type CompactReminderOptions struct {
-	Event          string            `json:"event,omitempty"`
-	BaseRef        string            `json:"base_ref,omitempty"`
-	HomeDir        string            `json:"home_dir,omitempty"`
-	Harnesses      []string          `json:"harnesses,omitempty"`
-	Format         string            `json:"format,omitempty"`
-	SessionID      string            `json:"session_id,omitempty"`
-	ConversationID string            `json:"conversation_id,omitempty"`
-	TranscriptPath string            `json:"transcript_path,omitempty"`
-	AgentType      string            `json:"agent_type,omitempty"`
-	LastUserInput  string            `json:"last_user_input,omitempty"`
-	Config         *config.Config    `json:"-"`
-	Env            map[string]string `json:"-"`
-	Platform       string            `json:"-"`
+	Event               string            `json:"event,omitempty"`
+	BaseRef             string            `json:"base_ref,omitempty"`
+	HomeDir             string            `json:"home_dir,omitempty"`
+	Harnesses           []string          `json:"harnesses,omitempty"`
+	Format              string            `json:"format,omitempty"`
+	SessionID           string            `json:"session_id,omitempty"`
+	ConversationID      string            `json:"conversation_id,omitempty"`
+	TranscriptPath      string            `json:"transcript_path,omitempty"`
+	AgentType           string            `json:"agent_type,omitempty"`
+	LastUserInput       string            `json:"last_user_input,omitempty"`
+	Config              *config.Config    `json:"-"`
+	Env                 map[string]string `json:"-"`
+	Platform            string            `json:"-"`
+	UpdateNoticeChecker UpdateNoticeFunc  `json:"-"`
 }
 
 // RedactedCopy returns a copy of CompactReminderOptions with defense-in-depth secret redaction.
@@ -670,6 +708,7 @@ type CompactReminderResult struct {
 	ArchitectSpec             *CompactArchitectSpec             `json:"architect_spec,omitempty"`
 	Workflow                  *CompactWorkflowState             `json:"workflow,omitempty"`
 	CompactionLedger          *CompactLedgerSummary             `json:"compaction_ledger,omitempty"`
+	UpdateNotice              *CompactUpdateNotice              `json:"update_notice,omitempty"`
 	Branch                    string                            `json:"branch"`
 	HeadSHA                   string                            `json:"head_sha"`
 	FreezeActive              bool                              `json:"freeze_active"`
@@ -714,6 +753,11 @@ func (r *CompactReminderResult) RedactedCopy() CompactReminderResult {
 		cp := r.CompactionLedger.RedactedCopy()
 		ledgerOut = &cp
 	}
+	var updateNoticeOut *CompactUpdateNotice
+	if r.UpdateNotice != nil {
+		cp := r.UpdateNotice.RedactedCopy()
+		updateNoticeOut = &cp
+	}
 	return CompactReminderResult{
 		OK:                        r.OK,
 		Mode:                      prescreens.RedactSecretsInText(r.Mode),
@@ -731,6 +775,7 @@ func (r *CompactReminderResult) RedactedCopy() CompactReminderResult {
 		ArchitectSpec:             archSpecOut,
 		Workflow:                  wfOut,
 		CompactionLedger:          ledgerOut,
+		UpdateNotice:              updateNoticeOut,
 		Branch:                    prescreens.RedactSecretsInText(r.Branch),
 		HeadSHA:                   prescreens.RedactSecretsInText(r.HeadSHA),
 		FreezeActive:              r.FreezeActive,

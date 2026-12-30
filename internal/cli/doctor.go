@@ -44,6 +44,10 @@ func (a *App) newDoctorCommand() *cobra.Command {
 				return a.emitError("doctor", err, common.asJSON)
 			}
 
+			updateChecker := a.UpdateChecker
+			if updateChecker == nil {
+				updateChecker = doctorUpdateCheck
+			}
 			opts := doctor.DoctorOptions{
 				HomeDir:                 homeDir,
 				KitRoot:                 kitRoot,
@@ -51,6 +55,7 @@ func (a *App) newDoctorCommand() *cobra.Command {
 				CacheDirOverride:        strings.TrimSpace(cacheDirFlag),
 				WorkflowChecker:         doctorWorkflowCheck,
 				StateDiskUsageChecker:   doctorStateDiskUsageCheck,
+				UpdateChecker:           updateChecker,
 			}
 			applyChangedFlag(cmd.Flags(), "min-free-disk-gb", minFreeDiskGB, &opts.MinFreeGB)
 
@@ -206,4 +211,30 @@ func doctorStateDiskUsageCheck(ctx context.Context, repoRoot string, cfg *config
 		Status: checks.StatusPass,
 		Detail: prescreens.RedactSecretsInText(detail),
 	}
+}
+
+func doctorUpdateCheck(ctx context.Context, cfg *config.Config, opts doctor.DoctorOptions) (checks.CheckResult, bool) {
+	res := hygiene.CheckUpdate(ctx, hygiene.UpdateCheckOptions{
+		Config:   cfg,
+		HomeDir:  opts.HomeDir,
+		Env:      opts.Env,
+		Platform: opts.Platform,
+	})
+	if !res.UpdateAvailable {
+		return checks.CheckResult{}, false
+	}
+	cur := strings.TrimPrefix(strings.TrimSpace(res.CurrentVersion), "v")
+	latest := strings.TrimPrefix(strings.TrimSpace(res.LatestVersion), "v")
+	detail := fmt.Sprintf("v%s -> v%s available", cur, latest)
+	if u := strings.TrimSpace(res.ReleaseURL); u != "" {
+		detail += fmt.Sprintf(" (%s)", u)
+	}
+	if cmd := strings.TrimSpace(res.UpgradeCommand); cmd != "" {
+		detail += fmt.Sprintf(" — upgrade via `%s`", cmd)
+	}
+	return checks.CheckResult{
+		Name:   "update_available",
+		Status: checks.StatusWarn,
+		Detail: prescreens.RedactSecretsInText(detail),
+	}, true
 }

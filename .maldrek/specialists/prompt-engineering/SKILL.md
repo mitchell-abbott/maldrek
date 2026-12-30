@@ -7,8 +7,8 @@ recommended_model_tier: flagship
 recommended_effort: high
 maldrek_version: "2.0.0"
 stack_manifest_hash: "e6f0b100e6c94445ecd0ba8acdffee0959b9c773f057863da282373c2bcd4474"
-rules_hash: "e978c8abb4d4a400e0b2f867c92643f49d9a0a2b4947558d0054709a6536b8bf"
-generated_at: "2026-12-30T01:50:00Z"
+rules_hash: "521d4810d088744fa2aad7330ddf2a898055ca3358b7451befa4abef4b0aebec"
+generated_at: "2026-12-30T17:00:00Z"
 ---
 
 # Prompt & Agent Skill Engineering Specialist (`maldrek`)
@@ -41,7 +41,7 @@ This specialist governs authoring, refactoring, and reviewing all agent-facing i
 3. **Standing Global Rules (`rules/AGENTS.md`):**
    - Never add YAML frontmatter to `rules/AGENTS.md`; harnesses load it directly as always-on standing Markdown instructions.
    - Keep the **5 Always-Active Hard Bans** prominent near the top so they survive context compaction: (1) lead never edits repo files or mutates git/PRs when subagents are active, (2) zero un-swept post-sweep pushes, (3) mandatory independent triage plus Round 2+ pre-commit fix-verification triage, (4) mandatory Turn-0, post-compaction, and new-branch re-read of `maldrek-orchestrate`, `maldrek-sweep`, and the active `coordinator` `SKILL.md`, and (5) whole-class sibling sweep with `Sibling-Class Coverage Table` and fail-closed Round 2+ pre-commit fix-verify (`--siblings-checked <N>`).
-   - Explicitly distinguish Project Mode (`.maldrek.toml` present, **49-key** `.maldrek.local.toml` / Project-Mode user allowlist — `[maldrek.workflow]`, `[maldrek.simplify]`, 6 `bar.*` audit toggle/mode keys, `specialists.*` except `storage`/`repo_dir`, `hygiene.*`, `docs.{timezone,clock_format}`, `git.push_policy`, `orchestration_mode`, `require_specialist_skills`, `recommended_specialist_catalog` — while the **32 repo-locked keys** stay shared-only in `.maldrek.toml` and ignored from Project-Mode user config, and personal/local-only `specialists.tier_map` and `hygiene.allow_agent_allow_once` are rejected with `ConfigError` in shared `.maldrek.toml`) from Global Mode (zero repo footprint, never creating kit files in-repo, silent when `mode = "excluded"`).
+   - Explicitly distinguish Project Mode (`.maldrek.toml` present, **51-key** `.maldrek.local.toml` / Project-Mode user allowlist — `[maldrek.workflow]`, `[maldrek.simplify]`, 6 `bar.*` audit toggle/mode keys, `specialists.*` except `storage`/`repo_dir`, `hygiene.*`, `docs.{timezone,clock_format}`, `git.push_policy`, `orchestration_mode`, `require_specialist_skills`, `recommended_specialist_catalog` — while the **32 repo-locked keys** stay shared-only in `.maldrek.toml` and ignored from Project-Mode user config, and personal/local-only `specialists.tier_map` and `hygiene.allow_agent_allow_once` are rejected with `ConfigError` in shared `.maldrek.toml`) from Global Mode (zero repo footprint, never creating kit files in-repo, silent when `mode = "excluded"`).
 
 4. **Managed Rules Block & Multi-Harness Sync (`internal/templates/templates.go`, `internal/harnesses/harnesses.go`):**
    - Keep `rulesBlockTemplate` strictly **under the 3.5 KB cap** (and well under Antigravity's 24 KB limit, `harnesses.AntigravityMaxRuleBytes`) so every synced harness file stays compact and scannable in system prompts.

@@ -147,14 +147,16 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 
 	dictKeys := countStructKeys(reflect.TypeOf(config.ConfigDict{}), "")
 	projKeys := countStructKeys(reflect.TypeOf(config.ProjectlessConfig{}), "projectless")
-	// ConfigDict has 79 shared-valid keys + 2 personal/local-only keys (specialists.tier_map, hygiene.allow_agent_allow_once) = 81 keys.
-	if len(dictKeys) != 81 {
-		t.Errorf("ConfigDict key count = %d, want 81 (79 shared + specialists.tier_map + hygiene.allow_agent_allow_once): %v", len(dictKeys), dictKeys)
+	// ConfigDict has 81 shared-valid keys + 2 personal/local-only keys (specialists.tier_map, hygiene.allow_agent_allow_once) = 83 keys.
+	if len(dictKeys) != 83 {
+		t.Errorf("ConfigDict key count = %d, want 83 (81 shared + specialists.tier_map + hygiene.allow_agent_allow_once): %v", len(dictKeys), dictKeys)
 	}
 	if !slices.Contains(dictKeys, "specialists.tier_map") ||
 		!slices.Contains(dictKeys, "hygiene.allow_agent_allow_once") ||
 		!slices.Contains(dictKeys, "hygiene.auto_clean_on_delivery") ||
 		!slices.Contains(dictKeys, "hygiene.receipt_ttl_days") ||
+		!slices.Contains(dictKeys, "hygiene.update_check") ||
+		!slices.Contains(dictKeys, "hygiene.update_check_ttl_hours") ||
 		!slices.Contains(dictKeys, "specialists.model_routing") ||
 		!slices.Contains(dictKeys, "specialists.coordinator_model_routing") ||
 		!slices.Contains(dictKeys, "specialists.architect_handoff") ||
@@ -182,7 +184,7 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 		t.Errorf("ProjectlessConfig key count = %d, want 2", len(projKeys))
 	}
 
-	// Verify exact 49 local allowlisted keys.
+	// Verify exact 51 local allowlisted keys.
 	localKeys := len(config.LocalAllowedMaldrekKeys) +
 		len(config.LocalAllowedGitKeys) +
 		len(config.LocalAllowedDocsKeys) +
@@ -191,8 +193,8 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 		len(config.LocalAllowedSpecialistsKeys) +
 		len(config.LocalAllowedSimplifyKeys) +
 		len(config.LocalAllowedBarKeys)
-	if localKeys != 49 {
-		t.Errorf("Local allowlist key count = %d, want 49", localKeys)
+	if localKeys != 51 {
+		t.Errorf("Local allowlist key count = %d, want 51", localKeys)
 	}
 	if len(config.LocalAllowedTables) != 7 {
 		t.Errorf("LocalAllowedTables count = %d, want 7", len(config.LocalAllowedTables))
@@ -211,11 +213,14 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 	if !config.LocalAllowedHygieneKeys["allow_agent_allow_once"] {
 		t.Errorf("LocalAllowedHygieneKeys missing allow_agent_allow_once")
 	}
-	if !config.LocalAllowedHygieneKeys["auto_clean_on_delivery"] || !config.LocalAllowedHygieneKeys["receipt_ttl_days"] {
-		t.Errorf("LocalAllowedHygieneKeys missing auto_clean_on_delivery or receipt_ttl_days")
+	if !config.LocalAllowedHygieneKeys["auto_clean_on_delivery"] ||
+		!config.LocalAllowedHygieneKeys["receipt_ttl_days"] ||
+		!config.LocalAllowedHygieneKeys["update_check"] ||
+		!config.LocalAllowedHygieneKeys["update_check_ttl_hours"] {
+		t.Errorf("LocalAllowedHygieneKeys missing auto_clean_on_delivery, receipt_ttl_days, update_check, or update_check_ttl_hours")
 	}
 
-	// Verify 59 user-level leaf keys (49 local + 10 global/user-only).
+	// Verify 61 user-level leaf keys (51 local + 10 global/user-only).
 	userTableNames := map[string]bool{
 		"git": true, "hygiene": true, "bar": true, "docs": true,
 		"workflow": true, "specialists": true, "simplify": true, "projectless": true,
@@ -235,8 +240,8 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 		len(config.UserAllowedSpecialistsKeys) +
 		len(config.UserAllowedSimplifyKeys) +
 		len(config.UserAllowedProjectlessKeys)
-	if userLeafCount != 59 {
-		t.Errorf("User allowed leaf key count = %d, want 59", userLeafCount)
+	if userLeafCount != 61 {
+		t.Errorf("User allowed leaf key count = %d, want 61", userLeafCount)
 	}
 }
 
@@ -1532,6 +1537,8 @@ func TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill(t
 				"[maldrek.hygiene]",
 				"auto_clean_on_delivery = true",
 				"receipt_ttl_days = 14",
+				"update_check = true",
+				"update_check_ttl_hours = 24",
 				"",
 				"[maldrek.specialists]",
 				"# Preserve comment",
@@ -1598,6 +1605,8 @@ func TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill(t
 				"[maldrek.hygiene]",
 				"auto_clean_on_delivery = true",
 				"receipt_ttl_days = 14",
+				"update_check = true",
+				"update_check_ttl_hours = 24",
 				"",
 				"[maldrek.specialists]",
 				"# Keep user specialists comment",

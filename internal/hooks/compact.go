@@ -91,6 +91,25 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 	if legacyFallbackActive {
 		b.WriteString("- **Migration Notice:** Repository is using legacy .stewardkit.toml fallback — run `maldrek sync` to migrate tracked files to `.maldrek.toml`.\n")
 	}
+	if res.Event == GuardEventSessionStart && res.UpdateNotice != nil && strings.TrimSpace(res.UpdateNotice.LatestVersion) != "" {
+		notice := res.UpdateNotice.RedactedCopy()
+		curVer := strings.TrimPrefix(strings.TrimSpace(notice.CurrentVersion), "v")
+		latVer := strings.TrimPrefix(strings.TrimSpace(notice.LatestVersion), "v")
+		relURL := strings.TrimSpace(notice.ReleaseURL)
+		upgCmd := strings.TrimSpace(notice.UpgradeCommand)
+		b.WriteString("- **Update Available:** maldrek ")
+		b.WriteString(mdutil.FormatInlineCode("v" + curVer))
+		b.WriteString(" -> ")
+		b.WriteString(mdutil.FormatInlineCode("v" + latVer))
+		if relURL != "" {
+			fmt.Fprintf(&b, " (%s)", relURL)
+		}
+		if upgCmd != "" {
+			b.WriteString(" — upgrade via ")
+			b.WriteString(mdutil.FormatInlineCode(upgCmd))
+		}
+		b.WriteString("\n")
+	}
 	fmt.Fprintf(
 		&b,
 		"- **Mode:** %s | **Profile:** %s | **Orchestration:** %s\n",
@@ -765,6 +784,13 @@ func BuildCompactReminder(
 		}
 	}
 
+	var updateNotice *CompactUpdateNotice
+	if event == GuardEventSessionStart && opts.UpdateNoticeChecker != nil {
+		if n := opts.UpdateNoticeChecker(cfg, opts); n != nil && strings.TrimSpace(n.LatestVersion) != "" {
+			updateNotice = n
+		}
+	}
+
 	res := &CompactReminderResult{
 		OK:                        true,
 		Mode:                      cfg.Mode,
@@ -782,6 +808,7 @@ func BuildCompactReminder(
 		ArchitectSpec:             archSpec,
 		Workflow:                  compactWF,
 		CompactionLedger:          compactionLedger,
+		UpdateNotice:              updateNotice,
 		Branch:                    branch,
 		HeadSHA:                   headSHA,
 		FreezeActive:              freezeActive,

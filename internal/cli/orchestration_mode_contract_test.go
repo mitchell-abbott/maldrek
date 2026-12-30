@@ -1,20 +1,24 @@
 package cli_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
 	"github.com/mitchell-abbott/maldrek/v3/internal/cli"
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/doctor"
 	"github.com/mitchell-abbott/maldrek/v3/internal/hooks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/hygiene"
 	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
 	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
 	"github.com/mitchell-abbott/maldrek/v3/internal/sweepprep"
@@ -1592,4 +1596,120 @@ func TestOrchestrationModeMatrixCleanAndDoctorHygieneChecks(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestOrchestrationModeMatrixUpdateNotices(t *testing.T) {
+	t.Setenv("MALDREK_NO_UPDATE_CHECK", "")
+	t.Setenv("CI", "")
+
+	ctx := context.Background()
+	tmp := makeTempDirResolved(t)
+	kit := omcMakeKit(t, tmp)
+	home := filepath.Join(tmp, "home")
+	omcInstallGlobalAll(t, ctx, kit, home)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+
+	writeSeededUpdateCache(t, home, hygiene.UpdateCacheRecord{
+		CheckedAt:     time.Now().UTC().Format(time.RFC3339),
+		LatestVersion: "99.3.0",
+		ReleaseURL:    "https://github.com/mitchell-abbott/maldrek/releases/tag/v99.3.0",
+	})
+
+	for _, mode := range []string{"subagents", "auto", "single-agent"} {
+		for _, prof := range []string{"light", "standard", "strict"} {
+			t.Run("project_"+mode+"_"+prof, func(t *testing.T) {
+				repo := filepath.Join(tmp, "upd_proj_"+strings.ReplaceAll(mode, "-", "_")+"_"+prof)
+				zero := 0.0
+				f := false
+				if _, err := installer.InitRepo(ctx, repo, installer.InitOptions{
+					Profile:                 omcStrPtr(prof),
+					OrchestrationMode:       omcStrPtr(mode),
+					Harnesses:               []string{"claude"},
+					RequireSpecialistSkills: &f,
+					RequireTestsDocParity:   &f,
+					MinFreeDiskGB:           &zero,
+				}); err != nil {
+					t.Fatalf("InitRepo(%s/%s): %v", mode, prof, err)
+				}
+				omcInitGitWithFeatureCommit(t, repo, "feat/upd-"+prof)
+
+				var out, errBuf bytes.Buffer
+				app := cli.NewApp(&out, &errBuf)
+				app.Stdin = strings.NewReader(`{}`)
+				code := app.Execute([]string{"hooks", "compact-reminder", repo, "--home", home, "--event", "SessionStart", "--json"})
+				if code != 0 {
+					t.Fatalf("[%s/%s] compact-reminder exit=%d out=%s err=%s", mode, prof, code, out.String(), errBuf.String())
+				}
+				var payload struct {
+					UpdateNotice *hooks.CompactUpdateNotice `json:"update_notice"`
+				}
+				if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+					t.Fatalf("[%s/%s] invalid JSON: %v", mode, prof, err)
+				}
+				if payload.UpdateNotice == nil || payload.UpdateNotice.LatestVersion != "99.3.0" {
+					t.Fatalf("[%s/%s] expected update_notice 99.3.0, got %+v", mode, prof, payload.UpdateNotice)
+				}
+			})
+		}
+	}
+
+	t.Run("global_and_excluded_modes", func(t *testing.T) {
+		globalDir := filepath.Join(tmp, "upd_global")
+		if err := os.MkdirAll(globalDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		omcInitGitWithFeatureCommit(t, globalDir, "feat/upd-global")
+
+		var out, errBuf bytes.Buffer
+		app := cli.NewApp(&out, &errBuf)
+		app.Stdin = strings.NewReader(`{}`)
+		if code := app.Execute([]string{"hooks", "compact-reminder", globalDir, "--home", home, "--event", "SessionStart", "--json"}); code != 0 {
+			t.Fatalf("global compact-reminder exit=%d out=%s err=%s", code, out.String(), errBuf.String())
+		}
+		var gPayload struct {
+			UpdateNotice *hooks.CompactUpdateNotice `json:"update_notice"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &gPayload); err != nil {
+			t.Fatalf("global invalid JSON: %v", err)
+		}
+		if gPayload.UpdateNotice == nil || gPayload.UpdateNotice.LatestVersion != "99.3.0" {
+			t.Fatalf("expected global update_notice 99.3.0, got %+v", gPayload.UpdateNotice)
+		}
+
+		// Excluded mode suppresses update_available in doctor and update_notice in compact-reminder.
+		exclDir := filepath.Join(tmp, "upd_excluded")
+		if err := os.MkdirAll(exclDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		ucPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ucData := "[maldrek]\nschema_version = 1\n\n[maldrek.projectless]\nexclude_paths = [" + strconv.Quote(exclDir) + "]\n"
+		if err := os.MkdirAll(filepath.Dir(ucPath), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(ucPath, []byte(ucData), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		out.Reset()
+		errBuf.Reset()
+		app = cli.NewApp(&out, &errBuf)
+		app.Stdin = strings.NewReader(`{}`)
+		if code := app.Execute([]string{"hooks", "compact-reminder", exclDir, "--home", home, "--event", "SessionStart", "--json"}); code != 0 {
+			t.Fatalf("excluded compact-reminder exit=%d out=%s err=%s", code, out.String(), errBuf.String())
+		}
+		var ePayload struct {
+			UpdateNotice *hooks.CompactUpdateNotice `json:"update_notice"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &ePayload); err != nil {
+			t.Fatalf("excluded invalid JSON: %v", err)
+		}
+		if ePayload.UpdateNotice != nil {
+			t.Fatalf("expected excluded mode to suppress update_notice, got %+v", ePayload.UpdateNotice)
+		}
+	})
 }

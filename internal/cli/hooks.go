@@ -18,6 +18,7 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/hooks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/hygiene"
 	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 )
@@ -612,17 +613,22 @@ func (a *App) newHooksCompactReminderCommand() *cobra.Command {
 				)
 			}
 
+			updateNoticeChecker := a.CompactUpdateNoticeChecker
+			if updateNoticeChecker == nil {
+				updateNoticeChecker = compactUpdateNotice
+			}
 			res, err := hooks.BuildCompactReminder(cmd.Context(), repo, hooks.CompactReminderOptions{
-				Event:          cleanEvent,
-				BaseRef:        baseFlag,
-				HomeDir:        homeDir,
-				Harnesses:      selectedHarnesses,
-				Format:         compactFormat,
-				SessionID:      meta.SessionID,
-				ConversationID: meta.ConversationID,
-				TranscriptPath: meta.TranscriptPath,
-				AgentType:      meta.AgentType,
-				LastUserInput:  meta.LastUserInput,
+				Event:               cleanEvent,
+				BaseRef:             baseFlag,
+				HomeDir:             homeDir,
+				Harnesses:           selectedHarnesses,
+				Format:              compactFormat,
+				SessionID:           meta.SessionID,
+				ConversationID:      meta.ConversationID,
+				TranscriptPath:      meta.TranscriptPath,
+				AgentType:           meta.AgentType,
+				LastUserInput:       meta.LastUserInput,
+				UpdateNoticeChecker: updateNoticeChecker,
 			})
 			if err != nil {
 				return a.emitError("hooks compact-reminder", err, common.asJSON)
@@ -658,6 +664,25 @@ func (a *App) newHooksCompactReminderCommand() *cobra.Command {
 	cmd.Flags().StringArrayVar(&harnessFlags, "harness", nil, fmt.Sprintf("Filter rendered tier_map entries to specific harness ID(s) (%s; repeatable or comma-separated; falls back to MALDREK_HARNESS, explicit --format, or unambiguous auto-detected non-Claude stdin format).", strings.Join(config.ValidHarnesses, ", ")))
 	common.bind(cmd.Flags(), "Output compact-reminder payload as JSON (including hookSpecificOutput, additionalContext, and reminder_markdown).")
 	return cmd
+}
+
+func compactUpdateNotice(cfg *config.Config, opts hooks.CompactReminderOptions) *hooks.CompactUpdateNotice {
+	res := hygiene.InspectCachedUpdate(hygiene.UpdateCheckOptions{
+		Config:   cfg,
+		HomeDir:  opts.HomeDir,
+		Env:      opts.Env,
+		Platform: opts.Platform,
+	})
+	if !res.UpdateAvailable {
+		return nil
+	}
+	return &hooks.CompactUpdateNotice{
+		CurrentVersion: res.CurrentVersion,
+		LatestVersion:  res.LatestVersion,
+		ReleaseURL:     res.ReleaseURL,
+		InstallMethod:  res.InstallMethod,
+		UpgradeCommand: res.UpgradeCommand,
+	}
 }
 
 func (a *App) newHooksPersistTaskCommand() *cobra.Command {

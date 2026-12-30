@@ -1819,7 +1819,7 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 	if !strings.Contains(res.Content, "# Header comment\r\n") ||
 		!strings.Contains(res.Content, "# recommended_specialist_catalog = \"https://github.com/msitarzewski/agency-agents\"\r\n") ||
 		!strings.Contains(res.Content, "recommended_specialist_catalog = \"\" # keep inline\r\n") ||
-		!strings.Contains(res.Content, "\r\n[maldrek.hygiene]\r\nauto_clean_on_delivery = true\r\nreceipt_ttl_days = 14\r\n") ||
+		!strings.Contains(res.Content, "\r\n[maldrek.hygiene]\r\nauto_clean_on_delivery = true\r\nreceipt_ttl_days = 14\r\nupdate_check = true\r\nupdate_check_ttl_hours = 24\r\n") ||
 		!strings.Contains(res.Content, "\r\n[maldrek.bar]\r\nsecurity_audit_mode = \"auto\"\r\nsecurity_audit_paths = []\r\nperformance_audit_mode = \"auto\"\r\nperformance_audit_paths = []\r\n") ||
 		!strings.Contains(res.Content, "\r\n[maldrek.specialists]\r\ntailor_missing = \"auto\"\r\nstorage = \"cache\"\r\nrepo_dir = \".maldrek/specialists\"\r\nmin_match_score = 5.0\r\nttl_days = 30\r\ninstalled_stale_days = 90\r\narchitect_handoff = \"auto\"\r\n") ||
 		!strings.Contains(res.Content, "\r\n[maldrek.simplify]\r\nauto_sweep = true\r\ndedup_prescreen = true\r\nmin_lines = 8\r\ntest_min_lines = 15\r\nmin_tokens = 50\r\nignore_globs = []\r\n") ||
@@ -2163,7 +2163,7 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 	t.Run("user_git_push_policy_backfill_and_project_omission", func(t *testing.T) {
 		// 1. User config missing [maldrek.git] appends [maldrek.git] with push_policy = "on-delivery".
 		noGitUser := "[maldrek]\nschema_version = 1\nprofile = \"standard\"\n\n" +
-			"[maldrek.hygiene]\nauto_clean_on_delivery = true\nreceipt_ttl_days = 14\n\n" +
+			"[maldrek.hygiene]\nauto_clean_on_delivery = true\nreceipt_ttl_days = 14\nupdate_check = true\nupdate_check_ttl_hours = 24\n\n" +
 			"[maldrek.bar]\nsecurity_audit_mode = \"auto\"\nsecurity_audit_paths = []\nperformance_audit_mode = \"auto\"\nperformance_audit_paths = []\nverifier_audit_mode = \"auto\"\nverifier_audit_paths = []\nrelease_audit_mode = \"auto\"\nrelease_audit_paths = []\n\n" +
 			"[maldrek.workflow]\nstate_machine = \"advisory\"\nplan_confirmation = \"auto\"\nsweep_gate = \"enforce\"\nindependent_triage = true\nfix_verify_mode = \"advisory\"\nsiblings_checked_mode = \"advisory\"\nfindings_hygiene_mode = \"enforce\"\nnon_convergence_mode = \"enforce\"\ntriage_architect_trigger = \"auto\"\n\n" +
 			"[maldrek.specialists]\ntailor_missing = \"auto\"\nmin_match_score = 5.0\nttl_days = 30\ninstalled_stale_days = 90\nmodel_routing = \"recommended\"\ncoordinator_model_routing = \"advisory\"\narchitect_handoff = \"auto\"\nrequire_explicit_model = \"with_tier_map\"\nmodel_floor_enforcement = \"advisory\"\narchitect_provenance = \"advisory\"\ncoordinator_ack_pause = \"escalated\"\nsubagent_authority_enforcement = \"advisory\"\n\n" +
@@ -2190,7 +2190,7 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 			"# Keep delivery preference\r\n" +
 			"delivery_mode = \"direct-merge\" # personal default\r\n" +
 			"blocked_staged_globs = [\".env\", \"*.key\"]\r\n\r\n" +
-			"[maldrek.hygiene]\r\nauto_clean_on_delivery = true\r\nreceipt_ttl_days = 14\r\n\r\n" +
+			"[maldrek.hygiene]\r\nauto_clean_on_delivery = true\r\nreceipt_ttl_days = 14\r\nupdate_check = true\r\nupdate_check_ttl_hours = 24\r\n\r\n" +
 			"[maldrek.workflow]\r\nstate_machine = \"advisory\"\r\nplan_confirmation = \"auto\"\r\nsweep_gate = \"enforce\"\r\nindependent_triage = true\r\nfix_verify_mode = \"advisory\"\r\nsiblings_checked_mode = \"advisory\"\r\nfindings_hygiene_mode = \"enforce\"\r\nnon_convergence_mode = \"enforce\"\r\ntriage_architect_trigger = \"auto\"\r\n\r\n" +
 			"[maldrek.specialists]\r\ntailor_missing = \"auto\"\r\nmin_match_score = 5.0\r\nttl_days = 30\r\ninstalled_stale_days = 90\r\nmodel_routing = \"recommended\"\r\ncoordinator_model_routing = \"advisory\"\r\narchitect_handoff = \"auto\"\r\nrequire_explicit_model = \"with_tier_map\"\r\nmodel_floor_enforcement = \"advisory\"\r\narchitect_provenance = \"advisory\"\r\ncoordinator_ack_pause = \"escalated\"\r\nsubagent_authority_enforcement = \"advisory\"\r\n\r\n" +
 			"[maldrek.bar]\r\nsecurity_audit_mode = \"auto\"\r\nsecurity_audit_paths = []\r\nperformance_audit_mode = \"auto\"\r\nperformance_audit_paths = []\r\nverifier_audit_mode = \"auto\"\r\nverifier_audit_paths = []\r\nrelease_audit_mode = \"auto\"\r\nrelease_audit_paths = []\r\n\r\n" +
@@ -2757,7 +2757,7 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 		)
 		t.Run("project_"+tc.name, func(t *testing.T) {
 			in := "[maldrek]\nschema_version = 1\n" + tc.profileLn +
-				"\n[maldrek.hygiene]\nauto_clean_on_delivery = true\nreceipt_ttl_days = 14\n" +
+				"\n[maldrek.hygiene]\nauto_clean_on_delivery = true\nreceipt_ttl_days = 14\nupdate_check = true\nupdate_check_ttl_hours = 24\n" +
 				"\n[maldrek.bar]\nsecurity_audit_mode = \"auto\"\nsecurity_audit_paths = []\nperformance_audit_mode = \"auto\"\nperformance_audit_paths = []\nverifier_audit_mode = \"auto\"\nverifier_audit_paths = []\nrelease_audit_mode = \"auto\"\nrelease_audit_paths = []\n" +
 				"\n[maldrek.specialists]\ntailor_missing = \"auto\"\nstorage = \"cache\"\nrepo_dir = \".maldrek/specialists\"\nmin_match_score = 5.0\nttl_days = 30\ninstalled_stale_days = 90\narchitect_handoff = \"auto\"\n"
 			res, err := config.BackfillProjectConfigTOML(in, config.ConfigFilename)
@@ -2784,7 +2784,7 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 		t.Run("user_"+tc.name, func(t *testing.T) {
 			in := "[maldrek]\nschema_version = 1\n" + tc.profileLn +
 				"\n[maldrek.git]\npush_policy = \"on-delivery\"\n" +
-				"\n[maldrek.hygiene]\nauto_clean_on_delivery = true\nreceipt_ttl_days = 14\n" +
+				"\n[maldrek.hygiene]\nauto_clean_on_delivery = true\nreceipt_ttl_days = 14\nupdate_check = true\nupdate_check_ttl_hours = 24\n" +
 				"\n[maldrek.bar]\nsecurity_audit_mode = \"auto\"\nsecurity_audit_paths = []\nperformance_audit_mode = \"auto\"\nperformance_audit_paths = []\nverifier_audit_mode = \"auto\"\nverifier_audit_paths = []\nrelease_audit_mode = \"auto\"\nrelease_audit_paths = []\n" +
 				wfBlock +
 				"\n[maldrek.specialists]\ntailor_missing = \"auto\"\nmin_match_score = 5.0\nttl_days = 30\ninstalled_stale_days = 90\nmodel_routing = \"recommended\"\ncoordinator_model_routing = \"advisory\"\narchitect_handoff = \"auto\"\n" + specExtra
@@ -2820,6 +2820,8 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 			"[maldrek.hygiene]\r\n" +
 			"auto_clean_on_delivery = true\r\n" +
 			"receipt_ttl_days = 14\r\n" +
+			"update_check = true\r\n" +
+			"update_check_ttl_hours = 24\r\n" +
 			"\r\n" +
 			"[maldrek.bar]\r\n" +
 			"security_audit_mode = \"auto\"\r\n" +
@@ -2913,6 +2915,8 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 					"[maldrek.hygiene]",
 					"auto_clean_on_delivery = true",
 					"receipt_ttl_days = 14",
+					"update_check = true",
+					"update_check_ttl_hours = 24",
 					"",
 					"[maldrek.bar]",
 					`security_audit_mode = "auto"`,
@@ -2982,6 +2986,8 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 					"[maldrek.hygiene]",
 					"auto_clean_on_delivery = true",
 					"receipt_ttl_days = 14",
+					"update_check = true",
+					"update_check_ttl_hours = 24",
 					"",
 					"[maldrek.bar]",
 					`security_audit_mode = "auto"`,
@@ -3819,6 +3825,8 @@ func TestBarBlockedNewGlobs(t *testing.T) {
 				"allow_agent_allow_once":       false,
 				"auto_clean_on_delivery":       true,
 				"receipt_ttl_days":             14,
+				"update_check":                 true,
+				"update_check_ttl_hours":       24,
 			},
 			Bar: map[string]any{
 				"security_audit":          true,
@@ -3902,8 +3910,8 @@ func TestBarBlockedNewGlobs(t *testing.T) {
 		addSection("simplify", config.UserAllowedSimplifyKeys)
 		addSection("projectless", config.UserAllowedProjectlessKeys)
 
-		if len(expected) != 59 {
-			t.Fatalf("expected 59 UserAllowed*Keys total, got %d", len(expected))
+		if len(expected) != 61 {
+			t.Fatalf("expected 61 UserAllowed*Keys total, got %d", len(expected))
 		}
 		items := u.FlatItems()
 		got := make(map[string]bool, len(items))
@@ -4765,12 +4773,20 @@ func TestHygienePostTaskKeysDefaultsValidationPrecedenceSerializationAndBackfill
 		if cfg.Hygiene.ReceiptTTLDays != 14 {
 			t.Errorf("profile %q: ReceiptTTLDays = %d, want 14", profile, cfg.Hygiene.ReceiptTTLDays)
 		}
+		if !cfg.Hygiene.UpdateCheck {
+			t.Errorf("profile %q: UpdateCheck = false, want true", profile)
+		}
+		if cfg.Hygiene.UpdateCheckTTLHours != 24 {
+			t.Errorf("profile %q: UpdateCheckTTLHours = %d, want 24", profile, cfg.Hygiene.UpdateCheckTTLHours)
+		}
 		dumpedCompact, err := config.DumpConfig(cfg, false)
 		if err != nil {
 			t.Fatalf("DumpConfig(%q, false): %v", profile, err)
 		}
 		if !strings.Contains(dumpedCompact, "auto_clean_on_delivery = true") ||
-			!strings.Contains(dumpedCompact, "receipt_ttl_days = 14") {
+			!strings.Contains(dumpedCompact, "receipt_ttl_days = 14") ||
+			!strings.Contains(dumpedCompact, "update_check = true") ||
+			!strings.Contains(dumpedCompact, "update_check_ttl_hours = 24") {
 			t.Errorf("DumpConfig(%q, false) missing hygiene keys:\n%s", profile, dumpedCompact)
 		}
 		// Compact DumpConfig must already be clean under BackfillProjectConfigTOML.
@@ -4786,19 +4802,25 @@ func TestHygienePostTaskKeysDefaultsValidationPrecedenceSerializationAndBackfill
 	}
 	zeroCfg.Hygiene.AutoCleanOnDelivery = false
 	zeroCfg.Hygiene.ReceiptTTLDays = 0
+	zeroCfg.Hygiene.UpdateCheck = false
+	zeroCfg.Hygiene.UpdateCheckTTLHours = 0
 	if err := zeroCfg.Validate(); err != nil {
-		t.Fatalf("Validate with receipt_ttl_days = 0 failed: %v", err)
+		t.Fatalf("Validate with receipt_ttl_days = 0 / update_check_ttl_hours = 0 failed: %v", err)
 	}
 	rawDict := zeroCfg.ToDict()
 	dict := rawDict.RedactedCopy()
-	if dict.Hygiene.AutoCleanOnDelivery != false || dict.Hygiene.ReceiptTTLDays != 0 {
+	if dict.Hygiene.AutoCleanOnDelivery != false || dict.Hygiene.ReceiptTTLDays != 0 ||
+		dict.Hygiene.UpdateCheck != false || dict.Hygiene.UpdateCheckTTLHours != 0 {
 		t.Errorf("RedactedCopy lost hygiene fields: %+v", dict.Hygiene)
 	}
 	zeroCfg.Hygiene.AutoCleanOnDelivery = true
 	zeroCfg.Hygiene.ReceiptTTLDays = 21
+	zeroCfg.Hygiene.UpdateCheck = true
+	zeroCfg.Hygiene.UpdateCheckTTLHours = 48
 	rawDict2 := zeroCfg.ToDict()
 	dict2 := rawDict2.RedactedCopy()
-	if dict2.Hygiene.AutoCleanOnDelivery != true || dict2.Hygiene.ReceiptTTLDays != 21 {
+	if dict2.Hygiene.AutoCleanOnDelivery != true || dict2.Hygiene.ReceiptTTLDays != 21 ||
+		dict2.Hygiene.UpdateCheck != true || dict2.Hygiene.UpdateCheckTTLHours != 48 {
 		t.Errorf("RedactedCopy zeroed hygiene fields: %+v", dict2.Hygiene)
 	}
 
@@ -4814,6 +4836,12 @@ func TestHygienePostTaskKeysDefaultsValidationPrecedenceSerializationAndBackfill
 		{"bool_ttl", "[maldrek.hygiene]\nreceipt_ttl_days = true\n", "hygiene.receipt_ttl_days must be an integer >= 0"},
 		{"string_auto_clean", "[maldrek.hygiene]\nauto_clean_on_delivery = \"true\"\n", "hygiene.auto_clean_on_delivery must be a boolean"},
 		{"int_auto_clean", "[maldrek.hygiene]\nauto_clean_on_delivery = 1\n", "hygiene.auto_clean_on_delivery must be a boolean"},
+		{"negative_update_ttl", "[maldrek.hygiene]\nupdate_check_ttl_hours = -1\n", "hygiene.update_check_ttl_hours must be >= 0"},
+		{"float_update_ttl", "[maldrek.hygiene]\nupdate_check_ttl_hours = 1.5\n", "hygiene.update_check_ttl_hours must be an integer >= 0"},
+		{"string_update_ttl", "[maldrek.hygiene]\nupdate_check_ttl_hours = \"24\"\n", "hygiene.update_check_ttl_hours must be an integer >= 0"},
+		{"bool_update_ttl", "[maldrek.hygiene]\nupdate_check_ttl_hours = true\n", "hygiene.update_check_ttl_hours must be an integer >= 0"},
+		{"string_update_check", "[maldrek.hygiene]\nupdate_check = \"true\"\n", "hygiene.update_check must be a boolean"},
+		{"int_update_check", "[maldrek.hygiene]\nupdate_check = 1\n", "hygiene.update_check must be a boolean"},
 	}
 	for _, tc := range badCases {
 		t.Run("bad_project_"+tc.name, func(t *testing.T) {
@@ -4866,13 +4894,16 @@ func TestHygienePostTaskKeysDefaultsValidationPrecedenceSerializationAndBackfill
 		t.Fatal(err)
 	}
 	if !gDef.Config.Hygiene.AutoCleanOnDelivery || gDef.Config.Hygiene.ReceiptTTLDays != 14 ||
+		!gDef.Config.Hygiene.UpdateCheck || gDef.Config.Hygiene.UpdateCheckTTLHours != 24 ||
 		gDef.Sources["hygiene.auto_clean_on_delivery"] != "default" ||
-		gDef.Sources["hygiene.receipt_ttl_days"] != "default" {
+		gDef.Sources["hygiene.receipt_ttl_days"] != "default" ||
+		gDef.Sources["hygiene.update_check"] != "default" ||
+		gDef.Sources["hygiene.update_check_ttl_hours"] != "default" {
 		t.Errorf("Global default mismatch: %+v sources=%+v", gDef.Config.Hygiene, gDef.Sources)
 	}
 
 	// User layer sets both.
-	if err := os.WriteFile(ucPath, []byte("[maldrek]\nschema_version = 1\n\n[maldrek.hygiene]\nauto_clean_on_delivery = false\nreceipt_ttl_days = 7\n"), 0o644); err != nil {
+	if err := os.WriteFile(ucPath, []byte("[maldrek]\nschema_version = 1\n\n[maldrek.hygiene]\nauto_clean_on_delivery = false\nreceipt_ttl_days = 7\nupdate_check = false\nupdate_check_ttl_hours = 12\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	gUser, err := config.ResolveWithSources(ctx, t.TempDir(), config.LoadOptions{HomeDir: home})
@@ -4880,8 +4911,11 @@ func TestHygienePostTaskKeysDefaultsValidationPrecedenceSerializationAndBackfill
 		t.Fatal(err)
 	}
 	if gUser.Config.Hygiene.AutoCleanOnDelivery != false || gUser.Config.Hygiene.ReceiptTTLDays != 7 ||
+		gUser.Config.Hygiene.UpdateCheck != false || gUser.Config.Hygiene.UpdateCheckTTLHours != 12 ||
 		gUser.Sources["hygiene.auto_clean_on_delivery"] != "user" ||
-		gUser.Sources["hygiene.receipt_ttl_days"] != "user" {
+		gUser.Sources["hygiene.receipt_ttl_days"] != "user" ||
+		gUser.Sources["hygiene.update_check"] != "user" ||
+		gUser.Sources["hygiene.update_check_ttl_hours"] != "user" {
 		t.Errorf("Global user override mismatch: %+v sources=%+v", gUser.Config.Hygiene, gUser.Sources)
 	}
 
@@ -4895,13 +4929,16 @@ func TestHygienePostTaskKeysDefaultsValidationPrecedenceSerializationAndBackfill
 		t.Fatal(err)
 	}
 	if pUser.Config.Hygiene.AutoCleanOnDelivery != false || pUser.Config.Hygiene.ReceiptTTLDays != 7 ||
+		pUser.Config.Hygiene.UpdateCheck != false || pUser.Config.Hygiene.UpdateCheckTTLHours != 12 ||
 		pUser.Sources["hygiene.auto_clean_on_delivery"] != "user" ||
-		pUser.Sources["hygiene.receipt_ttl_days"] != "user" {
+		pUser.Sources["hygiene.receipt_ttl_days"] != "user" ||
+		pUser.Sources["hygiene.update_check"] != "user" ||
+		pUser.Sources["hygiene.update_check_ttl_hours"] != "user" {
 		t.Errorf("Project user fallback mismatch: %+v sources=%+v", pUser.Config.Hygiene, pUser.Sources)
 	}
 
 	// Shared overrides user.
-	if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[maldrek]\nprofile = \"strict\"\n\n[maldrek.hygiene]\nauto_clean_on_delivery = true\nreceipt_ttl_days = 30\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[maldrek]\nprofile = \"strict\"\n\n[maldrek.hygiene]\nauto_clean_on_delivery = true\nreceipt_ttl_days = 30\nupdate_check = true\nupdate_check_ttl_hours = 48\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	pShared, err := config.ResolveWithSources(ctx, repo, config.LoadOptions{HomeDir: home})
@@ -4909,13 +4946,16 @@ func TestHygienePostTaskKeysDefaultsValidationPrecedenceSerializationAndBackfill
 		t.Fatal(err)
 	}
 	if pShared.Config.Hygiene.AutoCleanOnDelivery != true || pShared.Config.Hygiene.ReceiptTTLDays != 30 ||
+		pShared.Config.Hygiene.UpdateCheck != true || pShared.Config.Hygiene.UpdateCheckTTLHours != 48 ||
 		pShared.Sources["hygiene.auto_clean_on_delivery"] != "shared" ||
-		pShared.Sources["hygiene.receipt_ttl_days"] != "shared" {
+		pShared.Sources["hygiene.receipt_ttl_days"] != "shared" ||
+		pShared.Sources["hygiene.update_check"] != "shared" ||
+		pShared.Sources["hygiene.update_check_ttl_hours"] != "shared" {
 		t.Errorf("Project shared override mismatch: %+v sources=%+v", pShared.Config.Hygiene, pShared.Sources)
 	}
 
 	// Local overrides shared.
-	if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte("[maldrek.hygiene]\nauto_clean_on_delivery = false\nreceipt_ttl_days = 0\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte("[maldrek.hygiene]\nauto_clean_on_delivery = false\nreceipt_ttl_days = 0\nupdate_check = false\nupdate_check_ttl_hours = 0\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	pLocal, err := config.ResolveWithSources(ctx, repo, config.LoadOptions{HomeDir: home})
@@ -4923,8 +4963,11 @@ func TestHygienePostTaskKeysDefaultsValidationPrecedenceSerializationAndBackfill
 		t.Fatal(err)
 	}
 	if pLocal.Config.Hygiene.AutoCleanOnDelivery != false || pLocal.Config.Hygiene.ReceiptTTLDays != 0 ||
+		pLocal.Config.Hygiene.UpdateCheck != false || pLocal.Config.Hygiene.UpdateCheckTTLHours != 0 ||
 		pLocal.Sources["hygiene.auto_clean_on_delivery"] != "local" ||
-		pLocal.Sources["hygiene.receipt_ttl_days"] != "local" {
+		pLocal.Sources["hygiene.receipt_ttl_days"] != "local" ||
+		pLocal.Sources["hygiene.update_check"] != "local" ||
+		pLocal.Sources["hygiene.update_check_ttl_hours"] != "local" {
 		t.Errorf("Project local override mismatch: %+v sources=%+v", pLocal.Config.Hygiene, pLocal.Sources)
 	}
 
@@ -4934,7 +4977,10 @@ func TestHygienePostTaskKeysDefaultsValidationPrecedenceSerializationAndBackfill
 	if err != nil {
 		t.Fatalf("DumpUserConfig(default): %v", err)
 	}
-	if !strings.Contains(uDump, "auto_clean_on_delivery = true") || !strings.Contains(uDump, "receipt_ttl_days = 14") {
+	if !strings.Contains(uDump, "auto_clean_on_delivery = true") ||
+		!strings.Contains(uDump, "receipt_ttl_days = 14") ||
+		!strings.Contains(uDump, "update_check = true") ||
+		!strings.Contains(uDump, "update_check_ttl_hours = 24") {
 		t.Errorf("DumpUserConfig(default) missing hygiene keys:\n%s", uDump)
 	}
 	if bf, berr := config.BackfillUserConfigTOML(uDump, config.UserConfigFilename); berr != nil || bf.Action != "unchanged" {
@@ -4942,11 +4988,16 @@ func TestHygienePostTaskKeysDefaultsValidationPrecedenceSerializationAndBackfill
 	}
 	uOpts.AutoCleanOnDelivery = nil
 	uOpts.ReceiptTTLDays = nil
+	uOpts.UpdateCheck = nil
+	uOpts.UpdateCheckTTLHours = nil
 	uDumpOmit, err := config.DumpUserConfig(uOpts)
 	if err != nil {
 		t.Fatalf("DumpUserConfig(nil hygiene): %v", err)
 	}
-	if strings.Contains(uDumpOmit, "auto_clean_on_delivery") || strings.Contains(uDumpOmit, "receipt_ttl_days") {
+	if strings.Contains(uDumpOmit, "auto_clean_on_delivery") ||
+		strings.Contains(uDumpOmit, "receipt_ttl_days") ||
+		strings.Contains(uDumpOmit, "update_check") ||
+		strings.Contains(uDumpOmit, "update_check_ttl_hours") {
 		t.Errorf("DumpUserConfig(nil hygiene) should omit keys:\n%s", uDumpOmit)
 	}
 
@@ -4957,7 +5008,9 @@ func TestHygienePostTaskKeysDefaultsValidationPrecedenceSerializationAndBackfill
 	}
 	if bfProj.Action != "updated" ||
 		!strings.Contains(bfProj.Content, "auto_clean_on_delivery = true") ||
-		!strings.Contains(bfProj.Content, "receipt_ttl_days = 14") {
+		!strings.Contains(bfProj.Content, "receipt_ttl_days = 14") ||
+		!strings.Contains(bfProj.Content, "update_check = true") ||
+		!strings.Contains(bfProj.Content, "update_check_ttl_hours = 24") {
 		t.Errorf("BackfillProjectConfigTOML missing hygiene defaults:\n%s", bfProj.Content)
 	}
 	bfProj2, err := config.BackfillProjectConfigTOML(bfProj.Content, config.ConfigFilename)
@@ -4971,7 +5024,9 @@ func TestHygienePostTaskKeysDefaultsValidationPrecedenceSerializationAndBackfill
 	}
 	if bfUser.Action != "updated" ||
 		!strings.Contains(bfUser.Content, "auto_clean_on_delivery = true") ||
-		!strings.Contains(bfUser.Content, "receipt_ttl_days = 14") {
+		!strings.Contains(bfUser.Content, "receipt_ttl_days = 14") ||
+		!strings.Contains(bfUser.Content, "update_check = true") ||
+		!strings.Contains(bfUser.Content, "update_check_ttl_hours = 24") {
 		t.Errorf("BackfillUserConfigTOML missing hygiene defaults:\n%s", bfUser.Content)
 	}
 	bfUser2, err := config.BackfillUserConfigTOML(bfUser.Content, config.UserConfigFilename)
