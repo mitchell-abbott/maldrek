@@ -317,6 +317,57 @@ func TestWorkflowAdvanceS10_DeliveryCleanupFlagsAndConfig(t *testing.T) {
 			t.Fatalf("auto_clean_on_delivery=false deleted stale receipt: %v", err)
 		}
 	})
+
+	t.Run("active_freeze_skips_all_S10_cleanup", func(t *testing.T) {
+		t.Parallel()
+		repo, home, stateDir := setupCleanTestRepo(t, "feat/s10-clean")
+		stale := seedStaleSweepReceipt(t, stateDir, "f", 30*24*time.Hour)
+		seedDeliverableS10(t, repo, home, stateDir)
+
+		// Seed a stale tailored cache entry that must NOT be deleted while frozen.
+		cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home})
+		if err != nil {
+			t.Fatalf("config.Load: %v", err)
+		}
+		if _, err := sweepreceipt.AcquireFreeze(ctx, repo, sweepreceipt.FreezeOptions{
+			BaseRef: "main",
+			Reason:  "frozen review in progress",
+			HomeDir: home,
+			Config:  cfg,
+		}); err != nil {
+			t.Fatalf("AcquireFreeze: %v", err)
+		}
+		managedTmpDir := filepath.Join(stateDir, "tmp")
+		if err := os.MkdirAll(managedTmpDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		managedTmpFile := filepath.Join(managedTmpDir, "orphan.tmp")
+		if err := os.WriteFile(managedTmpFile, []byte("keep-while-frozen"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		oldTime := time.Now().Add(-48 * time.Hour)
+		if err := os.Chtimes(managedTmpFile, oldTime, oldTime); err != nil {
+			t.Fatal(err)
+		}
+
+		code, out, errOut := runCLI(t, nil, "workflow", "advance", repo, "--home", home, "--base", "main", "--to", "S10", "--event", "delivered", "--json")
+		if code != 0 {
+			t.Fatalf("workflow advance S10 (active freeze) failed (%d): out=%s err=%s", code, out, errOut)
+		}
+		var res sweepreceipt.WorkflowMutationResult
+		if err := json.Unmarshal([]byte(out), &res); err != nil {
+			t.Fatalf("invalid workflow advance JSON: %v\n%s", err, out)
+		}
+		if res.Cleanup == nil || res.Cleanup.Ran || res.Cleanup.SkippedReason != "active_freeze" || res.Cleanup.PrunedCount != 0 || res.Cleanup.FreedBytes != 0 {
+			t.Fatalf("expected cleanup skipped (active_freeze) with zero pruned/freed, got %+v", res.Cleanup)
+		}
+		if _, err := os.Stat(stale); err != nil {
+			t.Fatalf("active freeze deleted stale receipt: %v", err)
+		}
+		if _, err := os.Stat(managedTmpFile); err != nil {
+			t.Fatalf("active freeze deleted managed temp file: %v", err)
+		}
+	})
 }
 
 func TestDoctorCommand_StateDiskUsageAndGitWorktrees(t *testing.T) {

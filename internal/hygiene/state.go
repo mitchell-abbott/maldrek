@@ -22,13 +22,14 @@ import (
 )
 
 type branchProtection struct {
-	inGitRepo       bool
-	caseInsensitive bool
-	protected       map[string]bool
-	localBranches   map[string]bool
-	mergedBranches  map[string]bool
-	hasMergedBase   bool
-	resolvedBase    string
+	inGitRepo          bool
+	branchProtectionOK bool
+	caseInsensitive    bool
+	protected          map[string]bool
+	localBranches      map[string]bool
+	mergedBranches     map[string]bool
+	hasMergedBase      bool
+	resolvedBase       string
 }
 
 func (bp *branchProtection) norm(branch string) string {
@@ -40,7 +41,7 @@ func (bp *branchProtection) norm(branch string) string {
 }
 
 func (bp *branchProtection) isPrunable(branch string) bool {
-	if !bp.inGitRepo {
+	if !bp.inGitRepo || !bp.branchProtectionOK {
 		return false
 	}
 	n := bp.norm(branch)
@@ -54,6 +55,25 @@ func (bp *branchProtection) isPrunable(branch string) bool {
 		return true
 	}
 	return bp.hasMergedBase && bp.mergedBranches[n]
+}
+
+func parseHeadBranchPureFS(gitDir string) (branch string, ok bool) {
+	line, readOK := gitutil.ReadBoundedGitPointerLine(gitDir, "HEAD")
+	if !readOK {
+		return "", false
+	}
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" {
+		return "", false
+	}
+	if strings.HasPrefix(trimmed, "ref: ") {
+		ref := strings.TrimSpace(strings.TrimPrefix(trimmed, "ref: "))
+		if strings.HasPrefix(ref, "refs/heads/") {
+			return strings.TrimPrefix(ref, "refs/heads/"), true
+		}
+		return "", true
+	}
+	return "", true
 }
 
 func isCaseInsensitivePlatform(platform string) bool {
@@ -87,19 +107,52 @@ func buildBranchProtection(
 
 	// Local branches via refs/heads.
 	refsRes, err := gitutil.RunGit(ctx, gitRoot, "for-each-ref", "--format=%(refname:short)", "refs/heads")
-	if err == nil && refsRes.ExitCode == 0 {
+	refsOK := err == nil && refsRes.ExitCode == 0
+	if refsOK {
 		for _, line := range strings.Split(refsRes.Stdout, "\n") {
 			if n := bp.norm(line); n != "" {
 				bp.localBranches[n] = true
 			}
 		}
-	} else if err != nil {
-		*warnings = append(*warnings, "unable to list local branches: "+prescreens.RedactSecretsInText(err.Error()))
+	} else {
+		detail := fmt.Sprintf("exit %d", refsRes.ExitCode)
+		if err != nil {
+			detail = prescreens.RedactSecretsInText(err.Error())
+		}
+		*warnings = append(*warnings, "unable to list local branches: "+detail)
 	}
 
-	// Protect current HEAD branch.
-	if cur, curErr := gitutil.CurrentBranch(ctx, gitRoot); curErr == nil && strings.TrimSpace(cur) != "" {
-		bp.protected[bp.norm(cur)] = true
+	// Protect current HEAD branch and main worktree HEAD branch.
+	headOK := true
+	ctrl := gitutil.ResolveGitControlDirsPureFS(gitRoot)
+	curResolved := false
+	if ctrl.GitDir != "" {
+		if curBranch, ok := parseHeadBranchPureFS(ctrl.GitDir); ok {
+			curResolved = true
+			if n := bp.norm(curBranch); n != "" {
+				bp.protected[n] = true
+			}
+		}
+	}
+	if !curResolved {
+		if cur, curErr := gitutil.CurrentBranch(ctx, gitRoot); curErr == nil {
+			if n := bp.norm(cur); n != "" {
+				bp.protected[n] = true
+			}
+		} else {
+			headOK = false
+			*warnings = append(*warnings, "unable to resolve current HEAD branch: "+prescreens.RedactSecretsInText(curErr.Error()))
+		}
+	}
+	if ctrl.GitCommonDir != "" && ctrl.GitCommonDir != ctrl.GitDir {
+		if commonBranch, ok := parseHeadBranchPureFS(ctrl.GitCommonDir); ok {
+			if n := bp.norm(commonBranch); n != "" {
+				bp.protected[n] = true
+			}
+		} else {
+			headOK = false
+			*warnings = append(*warnings, "unable to resolve main worktree HEAD branch")
+		}
 	}
 
 	// Protect default branch.
@@ -114,7 +167,9 @@ func buildBranchProtection(
 	}
 
 	// Protect every linked worktree's checked-out branch.
+	wtOK := false
 	if worktrees, wtErr := gitutil.ListLinkedWorktreesPureFS(gitRoot); wtErr == nil {
+		wtOK = true
 		for _, wt := range worktrees {
 			if n := bp.norm(wt.Branch); n != "" {
 				bp.protected[n] = true
@@ -123,6 +178,8 @@ func buildBranchProtection(
 	} else {
 		*warnings = append(*warnings, "unable to inspect linked worktrees: "+prescreens.RedactSecretsInText(wtErr.Error()))
 	}
+
+	bp.branchProtectionOK = refsOK && headOK && wtOK
 
 	// Resolve merged-branch base ref.
 	explicitBase := strings.TrimSpace(opts.BaseRef)
@@ -163,15 +220,75 @@ func buildBranchProtection(
 	return bp, nil
 }
 
+func dirHasAnyEntry(dir string) bool {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return !errors.Is(err, os.ErrNotExist)
+	}
+	if fsutil.IsInfoSymlinkOrJunction(info) || !info.IsDir() {
+		return true
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		return true
+	}
+	defer f.Close()
+	entries, err := f.ReadDir(1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return true
+	}
+	return len(entries) > 0
+}
+
+func readRegularMetaJSON[T any](
+	full, label string,
+	scope *CleanScopeResult,
+	warnings *[]string,
+) (T, os.FileInfo, bool) {
+	var zero T
+	info, err := os.Lstat(full)
+	if err != nil || fsutil.IsInfoSymlinkOrJunction(info) || !info.Mode().IsRegular() {
+		return zero, nil, false
+	}
+	data, rErr := fsutil.ReadBytesBounded(full, maxStateMetaBytes)
+	if rErr != nil {
+		msg := "corrupt or unreadable " + label + " " + full + ": " + prescreens.RedactSecretsInText(rErr.Error())
+		*warnings = append(*warnings, msg)
+		scope.Skipped = append(scope.Skipped, msg)
+		return zero, info, false
+	}
+	var out T
+	if jErr := json.Unmarshal(data, &out); jErr != nil {
+		msg := "corrupt " + label + " JSON " + full + ": " + prescreens.RedactSecretsInText(jErr.Error())
+		*warnings = append(*warnings, msg)
+		scope.Skipped = append(scope.Skipped, msg)
+		return zero, info, false
+	}
+	return out, info, true
+}
+
 func cleanStateDir(
 	ctx context.Context,
-	storeRepo, gitRoot, stateDir string,
+	gitRoot, stateDir string,
 	cfg *config.Config,
 	opts CleanOptions,
 	now time.Time,
 	scope *CleanScopeResult,
 	warnings *[]string,
 ) error {
+	specsDir := filepath.Join(stateDir, "specs")
+	workflowDir := filepath.Join(stateDir, "workflow")
+	compactionDir := filepath.Join(stateDir, "compaction")
+	sweepsDir := filepath.Join(stateDir, "sweeps")
+
+	if strings.TrimSpace(opts.BaseRef) == "" &&
+		!dirHasAnyEntry(specsDir) &&
+		!dirHasAnyEntry(workflowDir) &&
+		!dirHasAnyEntry(compactionDir) &&
+		!dirHasAnyEntry(sweepsDir) {
+		return nil
+	}
+
 	bp, err := buildBranchProtection(ctx, gitRoot, cfg, opts, warnings)
 	if err != nil {
 		return err
@@ -179,10 +296,10 @@ func cleanStateDir(
 
 	protectedHashes := make(map[string]bool)
 
-	cleanSpecsDir(filepath.Join(stateDir, "specs"), bp, now, opts.DryRun, scope, warnings)
-	cleanWorkflowDir(filepath.Join(stateDir, "workflow"), bp, now, opts.DryRun, protectedHashes, scope, warnings)
-	cleanCompactionDir(filepath.Join(stateDir, "compaction"), bp, now, opts.DryRun, scope, warnings)
-	cleanSweepsDir(ctx, storeRepo, gitRoot, filepath.Join(stateDir, "sweeps"), bp, cfg, now, opts.DryRun, protectedHashes, scope, warnings)
+	cleanSpecsDir(specsDir, bp, now, opts.DryRun, scope, warnings)
+	cleanWorkflowDir(workflowDir, bp, now, opts.DryRun, protectedHashes, scope, warnings)
+	cleanCompactionDir(compactionDir, bp, now, opts.DryRun, scope, warnings)
+	cleanSweepsDir(ctx, gitRoot, sweepsDir, bp, cfg, now, opts.DryRun, protectedHashes, scope, warnings)
 	return nil
 }
 
@@ -297,24 +414,10 @@ func cleanSpecsDir(
 		if !strings.HasSuffix(name, ".json") {
 			continue
 		}
-		info, err := os.Lstat(full)
-		if err != nil || fsutil.IsInfoSymlinkOrJunction(info) || !info.Mode().IsRegular() {
-			continue
-		}
-		data, rErr := fsutil.ReadBytesBounded(full, maxStateMetaBytes)
-		if rErr != nil {
-			msg := "corrupt or unreadable spec metadata " + full + ": " + prescreens.RedactSecretsInText(rErr.Error())
-			*warnings = append(*warnings, msg)
-			scope.Skipped = append(scope.Skipped, msg)
-			continue
-		}
-		var meta struct {
+		meta, _, ok := readRegularMetaJSON[struct {
 			Branch string `json:"branch"`
-		}
-		if jErr := json.Unmarshal(data, &meta); jErr != nil {
-			msg := "corrupt spec metadata JSON " + full + ": " + prescreens.RedactSecretsInText(jErr.Error())
-			*warnings = append(*warnings, msg)
-			scope.Skipped = append(scope.Skipped, msg)
+		}](full, "spec metadata", scope, warnings)
+		if !ok {
 			continue
 		}
 		if !bp.isPrunable(meta.Branch) {
@@ -349,28 +452,14 @@ func cleanWorkflowDir(
 		if !strings.HasSuffix(name, ".json") {
 			continue
 		}
-		info, err := os.Lstat(full)
-		if err != nil || fsutil.IsInfoSymlinkOrJunction(info) || !info.Mode().IsRegular() {
-			continue
-		}
-		data, rErr := fsutil.ReadBytesBounded(full, maxStateMetaBytes)
-		if rErr != nil {
-			msg := "corrupt or unreadable workflow metadata " + full + ": " + prescreens.RedactSecretsInText(rErr.Error())
-			*warnings = append(*warnings, msg)
-			scope.Skipped = append(scope.Skipped, msg)
-			continue
-		}
-		var wf struct {
+		wf, _, ok := readRegularMetaJSON[struct {
 			Branch                 string `json:"branch"`
 			BoundNonExemptTreeHash string `json:"bound_non_exempt_tree_hash"`
 			Tasks                  []struct {
 				BoundTreeHash string `json:"bound_tree_hash"`
 			} `json:"tasks"`
-		}
-		if jErr := json.Unmarshal(data, &wf); jErr != nil {
-			msg := "corrupt workflow metadata JSON " + full + ": " + prescreens.RedactSecretsInText(jErr.Error())
-			*warnings = append(*warnings, msg)
-			scope.Skipped = append(scope.Skipped, msg)
+		}](full, "workflow metadata", scope, warnings)
+		if !ok {
 			continue
 		}
 		if bp.isPrunable(wf.Branch) {
@@ -433,18 +522,14 @@ func cleanCompactionDir(
 			continue
 		}
 		full := filepath.Join(dir, name)
-		info, err := os.Lstat(full)
-		if err != nil || fsutil.IsInfoSymlinkOrJunction(info) || !info.Mode().IsRegular() {
-			continue
-		}
-
-		data, rErr := fsutil.ReadBytesBounded(full, maxStateMetaBytes)
-		var meta struct {
+		meta, info, ok := readRegularMetaJSON[struct {
 			Branch    string `json:"branch"`
 			UpdatedAt string `json:"updated_at"`
 			CreatedAt string `json:"created_at"`
+		}](full, "compaction metadata", scope, warnings)
+		if !ok {
+			continue
 		}
-		validJSON := rErr == nil && json.Unmarshal(data, &meta) == nil
 		tsRaw := meta.UpdatedAt
 		if tsRaw == "" {
 			tsRaw = meta.CreatedAt
@@ -456,9 +541,9 @@ func cleanCompactionDir(
 		switch {
 		case strings.HasPrefix(name, "coordinator-"):
 			key := strings.TrimPrefix(base, "coordinator-")
-			isDetached := strings.HasPrefix(key, "detached-") || (validJSON && strings.TrimSpace(meta.Branch) == "")
+			isDetached := strings.HasPrefix(key, "detached-") || strings.TrimSpace(meta.Branch) == ""
 			expired := updated.Before(coordCutoff)
-			branchPrunable := !isDetached && validJSON && bp.isPrunable(meta.Branch)
+			branchPrunable := !isDetached && bp.isPrunable(meta.Branch)
 			if expired || branchPrunable {
 				removeFileTracked(full, dryRun, scope, warnings)
 				removeFileTracked(mdPath, dryRun, scope, warnings)
@@ -511,7 +596,7 @@ func cleanCompactionDir(
 
 func cleanSweepsDir(
 	ctx context.Context,
-	storeRepo, gitRoot, dir string,
+	gitRoot, dir string,
 	bp *branchProtection,
 	cfg *config.Config,
 	now time.Time,
@@ -525,14 +610,10 @@ func cleanSweepsDir(
 		return
 	}
 
-	// Protect live HEAD non-exempt tree hash when in a git repo with a resolvable base ref.
-	if bp.inGitRepo && bp.hasMergedBase && cfg.Hygiene.ReceiptTTLDays > 0 {
-		if headHash, _, hErr := sweepreceipt.ComputeNonExemptTreeHash(ctx, gitRoot, bp.resolvedBase, "HEAD", cfg); hErr == nil && isHex64(headHash) {
-			protectedHashes[strings.ToLower(headHash)] = true
-		}
-	}
-
 	ttl := time.Duration(cfg.Hygiene.ReceiptTTLDays) * 24 * time.Hour
+	headHashChecked := false
+	headHashOK := false
+	unresolvableBaseWarned := false
 
 	for _, de := range entries {
 		name := de.Name()
@@ -541,20 +622,16 @@ func cleanSweepsDir(
 		case "active_freeze.json", "spawn_log.json":
 			continue
 		case "allow_once.json":
-			info, err := os.Lstat(full)
-			if err != nil || fsutil.IsInfoSymlinkOrJunction(info) || !info.Mode().IsRegular() {
-				continue
-			}
-			data, rErr := fsutil.ReadBytesBounded(full, maxStateMetaBytes)
-			if rErr != nil {
-				scope.Skipped = append(scope.Skipped, full+": unable to read allow_once token")
-				continue
-			}
-			var tok struct {
+			tok, _, tokOK := readRegularMetaJSON[struct {
 				ExpiresAt string `json:"expires_at"`
+			}](full, "allow_once token", scope, warnings)
+			if !tokOK {
+				continue
 			}
-			if jErr := json.Unmarshal(data, &tok); jErr != nil || strings.TrimSpace(tok.ExpiresAt) == "" {
-				scope.Skipped = append(scope.Skipped, full+": corrupt or unparseable allow_once token")
+			if strings.TrimSpace(tok.ExpiresAt) == "" {
+				msg := full + ": corrupt or unparseable allow_once token (missing expires_at)"
+				*warnings = append(*warnings, msg)
+				scope.Skipped = append(scope.Skipped, msg)
 				continue
 			}
 			exp, pErr := time.Parse(time.RFC3339, strings.TrimSpace(tok.ExpiresAt))
@@ -562,7 +639,9 @@ func cleanSweepsDir(
 				exp, pErr = time.Parse(time.RFC3339Nano, strings.TrimSpace(tok.ExpiresAt))
 			}
 			if pErr != nil {
-				scope.Skipped = append(scope.Skipped, full+": invalid expires_at in allow_once token")
+				msg := full + ": invalid expires_at in allow_once token"
+				*warnings = append(*warnings, msg)
+				scope.Skipped = append(scope.Skipped, msg)
 				continue
 			}
 			if now.After(exp) {
@@ -590,25 +669,11 @@ func cleanSweepsDir(
 			continue
 		}
 
-		info, err := os.Lstat(full)
-		if err != nil || fsutil.IsInfoSymlinkOrJunction(info) || !info.Mode().IsRegular() {
-			continue
-		}
-		data, rErr := fsutil.ReadBytesBounded(full, maxStateMetaBytes)
-		if rErr != nil {
-			msg := "corrupt or unreadable sweep receipt " + full + ": " + prescreens.RedactSecretsInText(rErr.Error())
-			*warnings = append(*warnings, msg)
-			scope.Skipped = append(scope.Skipped, msg)
-			continue
-		}
-		var rec struct {
+		rec, info, recOK := readRegularMetaJSON[struct {
 			UpdatedAt string `json:"updated_at"`
 			CreatedAt string `json:"created_at"`
-		}
-		if jErr := json.Unmarshal(data, &rec); jErr != nil {
-			msg := "corrupt sweep receipt JSON " + full + ": " + prescreens.RedactSecretsInText(jErr.Error())
-			*warnings = append(*warnings, msg)
-			scope.Skipped = append(scope.Skipped, msg)
+		}](full, "sweep receipt", scope, warnings)
+		if !recOK {
 			continue
 		}
 		tsRaw := rec.UpdatedAt
@@ -616,9 +681,41 @@ func cleanSweepsDir(
 			tsRaw = rec.CreatedAt
 		}
 		ts := parseTimestampFallback(tsRaw, info.ModTime())
-		if now.Sub(ts) > ttl {
-			removeFileTracked(full, dryRun, scope, warnings)
+		if now.Sub(ts) <= ttl {
+			continue
 		}
+
+		if bp.inGitRepo {
+			if !bp.hasMergedBase {
+				if !unresolvableBaseWarned {
+					unresolvableBaseWarned = true
+					msg := "base ref is unresolvable; skipping git sweep receipt TTL pruning"
+					*warnings = append(*warnings, msg)
+					scope.Skipped = append(scope.Skipped, msg)
+				}
+				continue
+			}
+			if !headHashChecked {
+				headHashChecked = true
+				headHash, _, hErr := sweepreceipt.ComputeNonExemptTreeHash(ctx, gitRoot, bp.resolvedBase, "HEAD", cfg)
+				if hErr != nil || !isHex64(headHash) {
+					detail := "invalid tree hash"
+					if hErr != nil {
+						detail = prescreens.RedactSecretsInText(hErr.Error())
+					}
+					msg := "unable to compute live HEAD non-exempt tree hash; skipping git sweep receipt TTL pruning: " + detail
+					*warnings = append(*warnings, msg)
+					scope.Skipped = append(scope.Skipped, msg)
+					continue
+				}
+				headHashOK = true
+				protectedHashes[strings.ToLower(headHash)] = true
+			}
+			if !headHashOK || protectedHashes[strings.ToLower(hash)] {
+				continue
+			}
+		}
+
+		removeFileTracked(full, dryRun, scope, warnings)
 	}
-	_ = storeRepo
 }

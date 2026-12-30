@@ -173,9 +173,6 @@ func ListLinkedWorktreesPureFS(repoRoot string) ([]LinkedWorktreeEntry, error) {
 		adminDir := filepath.Join(worktreesDir, name)
 		dinfo, lErr := os.Lstat(adminDir)
 		if lErr != nil {
-			if errors.Is(lErr, os.ErrNotExist) {
-				continue
-			}
 			continue
 		}
 		if fsutil.IsInfoSymlinkOrJunction(dinfo) || !dinfo.IsDir() {

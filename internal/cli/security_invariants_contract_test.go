@@ -1615,7 +1615,7 @@ func TestSecurityAndGitInvariantsContract(t *testing.T) {
 	})
 
 	// AST-03b: Broadened ExportedConfigGatesEnforceModeExcluded across
-	// checkbar, sweepprep, sweepreceipt, skills, findings, nits, doctor, simplify.
+	// checkbar, sweepprep, sweepreceipt, skills, findings, nits, doctor, hygiene, simplify.
 	t.Run("ExportedConfigGatesEnforceModeExcluded", func(t *testing.T) {
 		t.Parallel()
 		pkgSubtrees := []string{
@@ -1633,7 +1633,7 @@ func TestSecurityAndGitInvariantsContract(t *testing.T) {
 			"Check", "Run", "Prepare", "Sync", "Validate", "Inspect",
 			"Record", "Drop", "Complete", "Archive", "List", "Add",
 			"Promote", "Prune", "Clear", "Render", "Analyze", "Match",
-			"Stamp", "Verify", "Compute", "Discover",
+			"Stamp", "Verify", "Compute", "Discover", "Clean",
 		}
 		hasGatePrefix := func(name string) bool {
 			for _, p := range prefixes {

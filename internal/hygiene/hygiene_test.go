@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -307,6 +308,10 @@ func TestCleanTempsAndValidationRejections(t *testing.T) {
 	managedTmp := filepath.Join(cacheBase, "maldrek", "tmp", filepath.Base(stateDir))
 	mustWriteFile(t, filepath.Join(managedTmp, "bundle.diff"), []byte("diff data"), now)
 
+	// Commit a non-config regular file so tracked-file rejections exercise git ls-files.
+	trackedFile := filepath.Join(repo, "tracked.txt")
+	testutil.CommitFile(t, repo, "tracked.txt", "keep\n", "add tracked file")
+
 	// Explicit untracked temp file & missing path (idempotent).
 	untracked := filepath.Join(repo, "tmp-untracked.txt")
 	mustWriteFile(t, untracked, []byte("temp"), now)
@@ -316,35 +321,117 @@ func TestCleanTempsAndValidationRejections(t *testing.T) {
 	realOutside := filepath.Join(t.TempDir(), "outside.txt")
 	mustWriteFile(t, realOutside, []byte("keep"), now)
 	symPath := filepath.Join(repo, "sym.tmp")
-	if err := os.Symlink(realOutside, symPath); err != nil {
-		t.Fatalf("symlink: %v", err)
+	symlinkErr := os.Symlink(realOutside, symPath)
+	if symlinkErr != nil && runtime.GOOS != "windows" {
+		t.Fatalf("symlink: %v", symlinkErr)
 	}
 
 	rejectCases := []struct {
-		name string
-		path string
+		name        string
+		path        string
+		errContains string
 	}{
-		{"empty", ""},
-		{"nul", "foo\x00bar"},
-		{"fs_root", string(filepath.Separator)},
-		{"home", home},
-		{"repo_root", repo},
-		{"dot_git", filepath.Join(repo, ".git")},
-		{"dot_git_inside", filepath.Join(repo, ".git", "HEAD")},
-		{"tracked_file", filepath.Join(repo, ".maldrek.toml")},
-		{"symlink", symPath},
+		{"empty", "", ""},
+		{"nul", "foo\x00bar", ""},
+		{"fs_root", string(filepath.Separator), ""},
+		{"home", home, ""},
+		{"home_ancestor", filepath.Dir(home), ""},
+		{"tilde_home", "~", ""},
+		{"tilde_user_config_dir", "~/.config/maldrek", ""},
+		{"repo_root", repo, ""},
+		{"repo_ancestor", filepath.Dir(repo), ""},
+		{"state_dir", stateDir, ""},
+		{"state_dir_inside", filepath.Join(stateDir, "sweeps", "active_freeze.json"), ""},
+		{"dot_git", filepath.Join(repo, ".git"), ""},
+		{"dot_git_inside", filepath.Join(repo, ".git", "HEAD"), ""},
+		{"tracked_file", trackedFile, "git-tracked file"},
+		{"local_config", filepath.Join(repo, ".maldrek.local.toml"), ""},
+		{"legacy_config", filepath.Join(repo, ".stewardkit.toml"), ""},
+		{"legacy_local_config", filepath.Join(repo, ".stewardkit.local.toml"), ""},
+		{"symlink", symPath, ""},
 	}
 	for _, tc := range rejectCases {
 		t.Run("reject_"+tc.name, func(t *testing.T) {
+			if tc.name == "symlink" && symlinkErr != nil && runtime.GOOS == "windows" {
+				t.Skipf("symlink creation requires elevated privilege on Windows: %v", symlinkErr)
+			}
 			badOpts := opts
 			badOpts.TempPaths = []string{tc.path, untracked}
-			if _, err := Clean(context.Background(), repo, badOpts); err == nil {
+			_, err := Clean(context.Background(), repo, badOpts)
+			if err == nil {
 				t.Fatalf("expected error for temp path %q", tc.path)
+			}
+			if tc.errContains != "" && !strings.Contains(err.Error(), tc.errContains) {
+				t.Fatalf("error for %q = %q, want substring %q", tc.path, err.Error(), tc.errContains)
 			}
 			// Fail-closed: untracked sibling must NOT have been removed.
 			assertExists(t, untracked, true)
 		})
 	}
+
+	// K3: Windows USERPROFILE protection even when opts.HomeDir differs.
+	t.Run("reject_windows_userprofile", func(t *testing.T) {
+		winProfile := t.TempDir()
+		winOpts := opts
+		winOpts.Platform = "windows"
+		winOpts.Env = map[string]string{
+			"HOME":        home,
+			"USERPROFILE": winProfile,
+		}
+		winOpts.TempPaths = []string{winProfile, untracked}
+		if _, err := Clean(context.Background(), repo, winOpts); err == nil {
+			t.Fatalf("expected error rejecting USERPROFILE %q", winProfile)
+		}
+		assertExists(t, untracked, true)
+	})
+
+	// K4: Case-insensitive .GIT and mixed-case tracked file rejection on darwin/windows.
+	for _, plat := range []string{"darwin", "windows"} {
+		t.Run("reject_dot_git_upper_"+plat, func(t *testing.T) {
+			ciOpts := opts
+			ciOpts.Platform = plat
+			ciOpts.TempPaths = []string{filepath.Join(repo, ".GIT"), untracked}
+			_, err := Clean(context.Background(), repo, ciOpts)
+			if err == nil || !strings.Contains(err.Error(), ".git") {
+				t.Fatalf("expected error containing %q rejecting .GIT on %s, got %v", ".git", plat, err)
+			}
+			assertExists(t, untracked, true)
+		})
+		t.Run("reject_tracked_case_mismatch_"+plat, func(t *testing.T) {
+			upperTracked := filepath.Join(repo, "TRACKED.TXT")
+			if _, lstatErr := os.Lstat(upperTracked); os.IsNotExist(lstatErr) {
+				// On case-sensitive filesystems (e.g. Linux), create an untracked uppercase file
+				// so os.Lstat succeeds and Clean exercises git ls-files :(literal,icase).
+				mustWriteFile(t, upperTracked, []byte("case-mismatch\n"), now)
+				defer func() { _ = os.Remove(upperTracked) }()
+			}
+			ciOpts := opts
+			ciOpts.Platform = plat
+			ciOpts.TempPaths = []string{upperTracked, untracked}
+			_, err := Clean(context.Background(), repo, ciOpts)
+			if err == nil || !strings.Contains(err.Error(), "git-tracked file") {
+				t.Fatalf("expected error containing %q rejecting TRACKED.TXT on %s, got %v", "git-tracked file", plat, err)
+			}
+			assertExists(t, trackedFile, true)
+			assertExists(t, untracked, true)
+		})
+	}
+
+	// K4: Fail-closed when git ls-files cannot execute (PATH="").
+	t.Run("reject_ls_files_failure_fail_closed", func(t *testing.T) {
+		t.Setenv("PATH", "")
+		untrackedDir := filepath.Join(repo, "untracked-dir")
+		mustWriteFile(t, filepath.Join(untrackedDir, "a.tmp"), []byte("tmp"), now)
+
+		for _, target := range []string{untracked, untrackedDir} {
+			badOpts := opts
+			badOpts.TempPaths = []string{target}
+			if _, err := Clean(context.Background(), repo, badOpts); err == nil {
+				t.Fatalf("expected fail-closed error when git ls-files fails for %q", target)
+			}
+			assertExists(t, target, true)
+		}
+	})
 
 	// Valid explicit temp path + idempotent missing path (no auto state/cache/managed temps).
 	explicitOpts := opts
@@ -461,5 +548,156 @@ func TestInspectStateDiskUsageAndRedaction(t *testing.T) {
 	}
 	if strings.Contains(string(raw), fakeToken) {
 		t.Errorf("MarshalJSON leaked secret: %s", string(raw))
+	}
+}
+
+func TestCleanStateFailClosedProtectionAndCorruptMetadata(t *testing.T) {
+	t.Run("corrupt_metadata_all_5_types_preserved_and_warned", func(t *testing.T) {
+		t.Parallel()
+		repo, _, stateDir, _, _, opts := newTestRepo(t)
+		now := opts.Now()
+		oldTime := now.Add(-40 * 24 * time.Hour)
+
+		specCorrupt := filepath.Join(stateDir, "specs", "corrupt.json")
+		wfCorrupt := filepath.Join(stateDir, "workflow", "corrupt.json")
+		compCorrupt := filepath.Join(stateDir, "compaction", "subagent-corrupt.json")
+		compCorruptMD := filepath.Join(stateDir, "compaction", "subagent-corrupt.md")
+		allowCorrupt := filepath.Join(stateDir, "sweeps", "allow_once.json")
+		receiptCorrupt := filepath.Join(stateDir, "sweeps", strings.Repeat("f", 64)+".json")
+
+		mustWriteFile(t, specCorrupt, []byte(`{bad`), oldTime)
+		mustWriteFile(t, wfCorrupt, []byte(`{bad`), oldTime)
+		mustWriteFile(t, compCorrupt, []byte(`{bad`), oldTime)
+		mustWriteFile(t, compCorruptMD, []byte(`keep`), oldTime)
+		mustWriteFile(t, allowCorrupt, []byte(`{bad`), oldTime)
+		mustWriteFile(t, receiptCorrupt, []byte(`{bad`), oldTime)
+
+		opts.State = true
+		res, err := Clean(context.Background(), repo, opts)
+		if err != nil {
+			t.Fatalf("Clean: %v", err)
+		}
+		for _, p := range []string{specCorrupt, wfCorrupt, compCorrupt, compCorruptMD, allowCorrupt, receiptCorrupt} {
+			assertExists(t, p, true)
+		}
+		if len(res.State.Skipped) < 5 || len(res.Warnings) < 5 {
+			t.Fatalf("expected >=5 skipped & warnings for all 5 corrupt metadata types, got skipped=%v warnings=%v", res.State.Skipped, res.Warnings)
+		}
+	})
+
+	t.Run("linked_worktree_protects_main_worktree_head", func(t *testing.T) {
+		t.Parallel()
+		repo, _, _, _, _, opts := newTestRepo(t)
+		now := opts.Now()
+
+		// Main worktree checks out a non-default feature branch.
+		testutil.RunGit(t, repo, "checkout", "-b", "feat/main-wt")
+		testutil.CommitFile(t, repo, "main-wt.txt", "ok\n", "main wt")
+
+		// Linked worktree on a separate branch.
+		wtDir := filepath.Join(t.TempDir(), "wt-second")
+		testutil.RunGit(t, repo, "worktree", "add", "-b", "feat/linked-wt", wtDir, "main")
+		t.Cleanup(func() {
+			testutil.RunGit(t, repo, "worktree", "remove", "--force", wtDir)
+		})
+
+		wtOpts := opts
+		wtOpts.State = true
+		wtStateDir, err := config.ExternalStateDir(wtDir, config.ResolveOptions{HomeDir: opts.HomeDir, Env: opts.Env})
+		if err != nil {
+			t.Fatalf("ExternalStateDir(wtDir): %v", err)
+		}
+		mainWTSpec := filepath.Join(wtStateDir, "specs", "main-wt.json")
+		deletedSpec := filepath.Join(wtStateDir, "specs", "deleted.json")
+		mustWriteFile(t, mainWTSpec, []byte(`{"branch":"feat/main-wt"}`), now)
+		mustWriteFile(t, deletedSpec, []byte(`{"branch":"feat/deleted"}`), now)
+
+		if _, err := Clean(context.Background(), wtDir, wtOpts); err != nil {
+			t.Fatalf("Clean from linked worktree: %v", err)
+		}
+		assertExists(t, mainWTSpec, true)
+		assertExists(t, deletedSpec, false)
+	})
+
+	t.Run("unresolvable_base_skips_receipt_ttl_but_reaps_locks_and_allow_once", func(t *testing.T) {
+		t.Parallel()
+		repo, _, stateDir, _, cfg, opts := newTestRepo(t)
+		now := opts.Now()
+
+		// Point default_branch to a non-existent ref so hasMergedBase == false.
+		badCfg := *cfg
+		badCfg.Git.DefaultBranch = "nonexistent-base-branch"
+		runOpts := opts
+		runOpts.Config = &badCfg
+		runOpts.State = true
+
+		oldReceipt := filepath.Join(stateDir, "sweeps", strings.Repeat("9", 64)+".json")
+		staleLock := filepath.Join(stateDir, "sweeps", "spawn_log.lock")
+		expiredAllow := filepath.Join(stateDir, "sweeps", "allow_once.json")
+		mustWriteFile(t, oldReceipt, []byte(fmt.Sprintf(`{"updated_at":"%s"}`, now.Add(-30*24*time.Hour).Format(time.RFC3339))), now)
+		mustWriteFile(t, staleLock, []byte("lock"), now.Add(-sweepreceipt.AllowOnceLockStaleAge-time.Second))
+		mustWriteFile(t, expiredAllow, []byte(fmt.Sprintf(`{"expires_at":"%s"}`, now.Add(-time.Minute).Format(time.RFC3339))), now)
+
+		res, err := Clean(context.Background(), repo, runOpts)
+		if err != nil {
+			t.Fatalf("Clean: %v", err)
+		}
+		assertExists(t, oldReceipt, true)
+		assertExists(t, staleLock, false)
+		assertExists(t, expiredAllow, false)
+		if len(res.Warnings) == 0 || len(res.State.Skipped) == 0 {
+			t.Fatalf("expected warning & skip for unresolvable base receipt protection, got skipped=%v warnings=%v", res.State.Skipped, res.Warnings)
+		}
+	})
+
+	t.Run("failed_for_each_ref_disables_branch_pruning", func(t *testing.T) {
+		repo, _, stateDir, _, _, opts := newTestRepo(t)
+		now := opts.Now()
+		deletedSpec := filepath.Join(stateDir, "specs", "deleted.json")
+		mustWriteFile(t, deletedSpec, []byte(`{"branch":"feat/deleted"}`), now)
+
+		t.Setenv("PATH", "")
+		opts.State = true
+		res, err := Clean(context.Background(), repo, opts)
+		if err != nil {
+			t.Fatalf("Clean with PATH empty: %v", err)
+		}
+		assertExists(t, deletedSpec, true)
+		if len(res.Warnings) == 0 {
+			t.Fatalf("expected warning when for-each-ref fails")
+		}
+	})
+}
+
+func TestCleanEmptyStateAndCacheFastPaths(t *testing.T) {
+	repo, _, _, _, _, opts := newTestRepo(t)
+	t.Setenv("PATH", "")
+
+	// Empty state + empty cache: InspectStateDiskUsage and Clean perform zero git spawns.
+	report, err := InspectStateDiskUsage(context.Background(), repo, opts)
+	if err != nil {
+		t.Fatalf("InspectStateDiskUsage empty: %v", err)
+	}
+	if report.TotalBytes != 0 || report.PrunableCount != 0 || len(report.Warnings) != 0 {
+		t.Fatalf("expected clean empty report with zero warnings, got %+v", report)
+	}
+
+	cleanOpts := opts
+	cleanOpts.State = true
+	cleanOpts.Cache = true
+	res, err := Clean(context.Background(), repo, cleanOpts)
+	if err != nil {
+		t.Fatalf("Clean empty state+cache: %v", err)
+	}
+	if res.TotalPruned != 0 || len(res.Warnings) != 0 {
+		t.Fatalf("expected clean empty result with zero warnings, got %+v", res)
+	}
+
+	// Explicit invalid --base still fails closed even when state is empty.
+	badBaseOpts := opts
+	badBaseOpts.State = true
+	badBaseOpts.BaseRef = "nonexistent-ref"
+	if _, err := Clean(context.Background(), repo, badBaseOpts); err == nil {
+		t.Fatalf("expected explicit invalid --base to fail closed on empty state")
 	}
 }

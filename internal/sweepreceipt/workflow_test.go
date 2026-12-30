@@ -3927,4 +3927,59 @@ func TestWorkflowDeliveryCleanupSummaryAndHooks(t *testing.T) {
 	if AllowOnceLockStaleAge != 15*time.Second {
 		t.Fatalf("AllowOnceLockStaleAge = %v, want 15s", AllowOnceLockStaleAge)
 	}
+
+	t.Run("delivery_cleaner_concurrent_lock_survives_return", func(t *testing.T) {
+		repo, home, cfg, _, _ := setupDeliverable(t, true)
+		stateDir, err := config.ExternalStateDir(repo, config.ResolveOptions{HomeDir: home})
+		if err != nil {
+			t.Fatalf("ExternalStateDir: %v", err)
+		}
+		lockPath := filepath.Join(stateDir, "workflow", workflowLockFileName)
+		sentinel := []byte("concurrent-holder")
+		res, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{
+			WorkflowOptions: WorkflowOptions{BaseRef: "main", HomeDir: home, Config: cfg},
+			ToPhase:         WorkflowPhaseS10,
+			Event:           "delivered",
+			DeliveryCleaner: func(context.Context, string, *config.Config, string) (*WorkflowCleanupSummary, error) {
+				if werr := os.WriteFile(lockPath, sentinel, 0o600); werr != nil {
+					t.Fatalf("simulate concurrent lockfile creation: %v", werr)
+				}
+				return &WorkflowCleanupSummary{Ran: true}, nil
+			},
+		})
+		if err != nil || !res.OK {
+			t.Fatalf("AdvanceBranchWorkflow: res=%+v err=%v", res, err)
+		}
+		got, rerr := os.ReadFile(lockPath)
+		if rerr != nil {
+			t.Fatalf("expected concurrent workflow.lock to survive AdvanceBranchWorkflow returning: %v", rerr)
+		}
+		if !bytes.Equal(got, sentinel) {
+			t.Fatalf("workflow.lock content = %q, want %q", got, sentinel)
+		}
+	})
+}
+
+func TestAcquireLockAtUnlockIdempotent(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, workflowLockFileName)
+
+	unlock1, err := acquireLockAt(context.Background(), dir, workflowLockFileName, "test lock", time.Now)
+	if err != nil {
+		t.Fatalf("acquireLockAt(1): %v", err)
+	}
+	unlock1()
+
+	unlock2, err := acquireLockAt(context.Background(), dir, workflowLockFileName, "test lock", time.Now)
+	if err != nil {
+		t.Fatalf("acquireLockAt(2): %v", err)
+	}
+	defer unlock2()
+
+	// Second call to unlock1 must be a no-op and leave holder 2's lockfile intact.
+	unlock1()
+	if _, serr := os.Stat(lockPath); serr != nil {
+		t.Fatalf("second unlock1() removed holder 2's lockfile: %v", serr)
+	}
 }

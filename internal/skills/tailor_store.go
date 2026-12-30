@@ -1698,15 +1698,29 @@ func cleanTailoredCache(opts TailorStoreOptions, live *TailorFingerprint, clearA
 		finfo, ferr := rootHandle.Lstat(relSkill)
 		if ferr != nil {
 			if errors.Is(ferr, os.ErrNotExist) {
-				stats, _ := fsutil.DirSizeNoFollow(domainDir, 0)
+				subDir, openErr := rootHandle.Open(name)
+				if openErr != nil {
+					res.Skipped = append(res.Skipped, fmt.Sprintf("%s: %v", name, openErr))
+					continue
+				}
+				subEntries, subErr := subDir.ReadDir(1)
+				_ = subDir.Close()
+				if subErr != nil && !errors.Is(subErr, io.EOF) {
+					res.Skipped = append(res.Skipped, fmt.Sprintf("%s: %v", name, subErr))
+					continue
+				}
+				if len(subEntries) > 0 {
+					res.Skipped = append(res.Skipped, fmt.Sprintf("%s: non-empty directory missing SKILL.md", name))
+					continue
+				}
 				if opts.DryRun {
 					res.RemovedDomains = append(res.RemovedDomains, name)
 					res.RemovedPaths = append(res.RemovedPaths, domainDir)
-					res.FreedBytes += stats.Bytes
 				} else if rmErr := rootHandle.Remove(name); rmErr == nil {
 					res.RemovedDomains = append(res.RemovedDomains, name)
 					res.RemovedPaths = append(res.RemovedPaths, domainDir)
-					res.FreedBytes += stats.Bytes
+				} else {
+					res.Skipped = append(res.Skipped, fmt.Sprintf("%s: remove directory failed: %v", name, rmErr))
 				}
 				continue
 			}
@@ -1730,11 +1744,11 @@ func cleanTailoredCache(opts TailorStoreOptions, live *TailorFingerprint, clearA
 			}
 		}
 
-		stats, _ := fsutil.DirSizeNoFollow(domainDir, 0)
+		freedBytes := finfo.Size()
 		if opts.DryRun {
 			res.RemovedDomains = append(res.RemovedDomains, name)
 			res.RemovedPaths = append(res.RemovedPaths, domainDir)
-			res.FreedBytes += stats.Bytes
+			res.FreedBytes += freedBytes
 			continue
 		}
 		if rmErr := rootHandle.Remove(relSkill); rmErr != nil {
@@ -1744,7 +1758,7 @@ func cleanTailoredCache(opts TailorStoreOptions, live *TailorFingerprint, clearA
 		_ = rootHandle.Remove(name)
 		res.RemovedDomains = append(res.RemovedDomains, name)
 		res.RemovedPaths = append(res.RemovedPaths, domainDir)
-		res.FreedBytes += stats.Bytes
+		res.FreedBytes += freedBytes
 	}
 
 	sort.Strings(res.RemovedDomains)

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -445,21 +446,24 @@ func acquireLockAt(
 		f, err := os.OpenFile(lockFullPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, receiptStoreFilePerm)
 		if err == nil {
 			_ = f.Close()
+			var unlockOnce sync.Once
 			return func() {
-				unlockSleep := allowOnceLockSleepBase
-				for attempt := 0; attempt < allowOnceUnlockRetries; attempt++ {
-					rmErr := os.Remove(lockFullPath)
-					if rmErr == nil || errors.Is(rmErr, os.ErrNotExist) || !isTransientWindowsLockErr(runtime.GOOS, rmErr) {
-						return
-					}
-					if attempt+1 < allowOnceUnlockRetries {
-						time.Sleep(unlockSleep)
-						unlockSleep += allowOnceLockSleepBase
-						if unlockSleep > allowOnceLockSleepMax {
-							unlockSleep = allowOnceLockSleepMax
+				unlockOnce.Do(func() {
+					unlockSleep := allowOnceLockSleepBase
+					for attempt := 0; attempt < allowOnceUnlockRetries; attempt++ {
+						rmErr := os.Remove(lockFullPath)
+						if rmErr == nil || errors.Is(rmErr, os.ErrNotExist) || !isTransientWindowsLockErr(runtime.GOOS, rmErr) {
+							return
+						}
+						if attempt+1 < allowOnceUnlockRetries {
+							time.Sleep(unlockSleep)
+							unlockSleep += allowOnceLockSleepBase
+							if unlockSleep > allowOnceLockSleepMax {
+								unlockSleep = allowOnceLockSleepMax
+							}
 						}
 					}
-				}
+				})
 			}, nil
 		}
 		isExist := errors.Is(err, os.ErrExist)

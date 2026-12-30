@@ -136,20 +136,30 @@ func formatWorkflowMutationRows(action string, res *sweepreceipt.WorkflowMutatio
 	}
 	if red.Cleanup != nil {
 		if red.Cleanup.Ran {
-			rows = append(rows, [3]string{
-				"INFO",
-				"cleanup",
-				fmt.Sprintf("ran pruned=%d freed=%s", red.Cleanup.PrunedCount, formatHumanBytes(red.Cleanup.FreedBytes)),
-			})
-		} else {
-			reason := red.Cleanup.SkippedReason
-			if reason == "" {
-				reason = "skipped"
+			detail := fmt.Sprintf("ran pruned=%d freed=%s", red.Cleanup.PrunedCount, formatHumanBytes(red.Cleanup.FreedBytes))
+			if red.Cleanup.SkippedReason != "" {
+				detail += " (" + red.Cleanup.SkippedReason + ")"
 			}
 			rows = append(rows, [3]string{
 				"INFO",
 				"cleanup",
-				fmt.Sprintf("skipped (%s)", reason),
+				detail,
+			})
+		} else if red.Cleanup.SkippedReason == "" && len(red.Cleanup.Warnings) > 0 {
+			rows = append(rows, [3]string{
+				"WARN",
+				"cleanup",
+				"failed (see warnings)",
+			})
+		} else {
+			detail := "skipped"
+			if red.Cleanup.SkippedReason != "" {
+				detail = fmt.Sprintf("skipped (%s)", red.Cleanup.SkippedReason)
+			}
+			rows = append(rows, [3]string{
+				"INFO",
+				"cleanup",
+				detail,
 			})
 		}
 	}
@@ -456,6 +466,27 @@ func (a *App) newWorkflowAdvanceCommand() *cobra.Command {
 				ArchitectRequired: architectRequired,
 				NoClean:           noClean,
 				DeliveryCleaner: func(ctx context.Context, repoRoot string, cfg *config.Config, baseRef string) (*sweepreceipt.WorkflowCleanupSummary, error) {
+					freezeRes, freezeErr := sweepreceipt.ReadFreezeState(ctx, repoRoot, sweepreceipt.FreezeOptions{
+						HomeDir: homeDir,
+						Config:  cfg,
+					})
+					if freezeErr != nil {
+						return &sweepreceipt.WorkflowCleanupSummary{
+							Ran:           false,
+							SkippedReason: "active_freeze",
+							Warnings: []string{
+								"unable to read sweep freeze lockfile; skipping post-delivery cleanup: " +
+									prescreens.RedactSecretsInText(freezeErr.Error()),
+							},
+						}, nil
+					}
+					if freezeRes != nil && freezeRes.Active {
+						return &sweepreceipt.WorkflowCleanupSummary{
+							Ran:           false,
+							SkippedReason: "active_freeze",
+							Warnings:      []string{},
+						}, nil
+					}
 					cleanRes, cleanErr := hygiene.Clean(ctx, repoRoot, hygiene.CleanOptions{
 						BaseRef: baseRef,
 						State:   true,
@@ -470,8 +501,10 @@ func (a *App) newWorkflowAdvanceCommand() *cobra.Command {
 					}
 					if cleanRes.SkippedActiveFreeze {
 						return &sweepreceipt.WorkflowCleanupSummary{
-							Ran:           false,
+							Ran:           cleanRes.TotalPruned > 0,
 							SkippedReason: "active_freeze",
+							PrunedCount:   cleanRes.TotalPruned,
+							FreedBytes:    cleanRes.TotalFreedBytes,
 							Warnings:      cleanRes.Warnings,
 						}, nil
 					}

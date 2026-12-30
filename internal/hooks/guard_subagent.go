@@ -2499,7 +2499,7 @@ func checkStewardkitAgentAllowOnce(args []string, resolvedRoot string, cfg *conf
 func checkConfigAntiTamperTargets(
 	targets []string,
 	resolvedRoot, effectiveCwd, tildeHome string,
-	_ bool,
+	allowAncestorMatch bool,
 	cfg *config.Config,
 	event string,
 	opts GuardOptions,
@@ -2549,9 +2549,34 @@ func checkConfigAntiTamperTargets(
 		return filepath.Clean(a) == filepath.Clean(b)
 	}
 
+	matchesTarget := func(absTarget, cfgPath string) bool {
+		if cfgPath == "" {
+			return false
+		}
+		if equalPath(absTarget, cfgPath) {
+			return true
+		}
+		if allowAncestorMatch {
+			_, contains := containmentRelativePath(absTarget, cfgPath, opts.Platform)
+			return contains
+		}
+		return false
+	}
+
 	canonRoot := ""
+	var repoSharedCfgs, repoLocalCfgs []string
 	if resolvedRoot != "" {
 		canonRoot = canonForCompare(resolvedRoot)
+		if allowAncestorMatch {
+			repoSharedCfgs = []string{
+				canonForCompare(filepath.Join(canonRoot, config.ConfigFilename)),
+				canonForCompare(filepath.Join(canonRoot, config.LegacyConfigFilename)),
+			}
+			repoLocalCfgs = []string{
+				canonForCompare(filepath.Join(canonRoot, config.LocalConfigFilename)),
+				canonForCompare(filepath.Join(canonRoot, config.LegacyLocalConfigFilename)),
+			}
+		}
 	}
 
 	for _, rawTarget := range targets {
@@ -2577,7 +2602,28 @@ func checkConfigAntiTamperTargets(
 		absTarget = canonForCompare(absTarget)
 
 		if canonRoot != "" {
-			if rel, inside := containmentRelativePath(canonRoot, absTarget, opts.Platform); inside {
+			if allowAncestorMatch {
+				for _, cfgPath := range repoSharedCfgs {
+					if matchesTarget(absTarget, cfgPath) {
+						return denyGuardDecision(
+							mode,
+							event,
+							"git_hook_bypass",
+							`direct agent modification of shared repository config "`+config.ConfigFilename+`" is forbidden by Maldrek config anti-tamper policy`,
+						)
+					}
+				}
+				for _, cfgPath := range repoLocalCfgs {
+					if matchesTarget(absTarget, cfgPath) {
+						return denyGuardDecision(
+							mode,
+							event,
+							"git_hook_bypass",
+							`direct agent modification of personal/local config "`+config.LocalConfigFilename+`" is forbidden by Maldrek config anti-tamper policy`,
+						)
+					}
+				}
+			} else if rel, inside := containmentRelativePath(canonRoot, absTarget, opts.Platform); inside {
 				if pathMatchesProtectedEntry(rel, config.ConfigFilename, caseInsensitive, opts.Platform) ||
 					pathMatchesProtectedEntry(rel, config.LegacyConfigFilename, caseInsensitive, opts.Platform) {
 					return denyGuardDecision(
@@ -2598,8 +2644,7 @@ func checkConfigAntiTamperTargets(
 				}
 			}
 		}
-		if (normUserCfg != "" && equalPath(absTarget, normUserCfg)) ||
-			(normLegacyUserCfg != "" && equalPath(absTarget, normLegacyUserCfg)) {
+		if matchesTarget(absTarget, normUserCfg) || matchesTarget(absTarget, normLegacyUserCfg) {
 			return denyGuardDecision(
 				mode,
 				event,

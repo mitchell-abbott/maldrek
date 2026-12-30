@@ -161,7 +161,7 @@ func Clean(ctx context.Context, repoRoot string, opts CleanOptions) (*CleanResul
 
 	// Fail closed: validate ALL explicit temp paths before mutating any state,
 	// cache, or temp file.
-	validatedTempTargets, err := validateExplicitTempPaths(ctx, resolvedRepo, storeRepo, gitRoot, opts)
+	validatedTempTargets, err := validateExplicitTempPaths(ctx, resolvedRepo, storeRepo, gitRoot, stateDir, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -189,7 +189,7 @@ func Clean(ctx context.Context, repoRoot string, opts CleanOptions) (*CleanResul
 	}
 
 	if doState && !res.SkippedActiveFreeze {
-		if err := cleanStateDir(ctx, storeRepo, gitRoot, stateDir, cfg, opts, now, &res.State, &res.Warnings); err != nil {
+		if err := cleanStateDir(ctx, gitRoot, stateDir, cfg, opts, now, &res.State, &res.Warnings); err != nil {
 			return nil, err
 		}
 	}
@@ -222,6 +222,16 @@ func cleanCacheScope(
 	scope *CleanScopeResult,
 	warnings *[]string,
 ) {
+	hasEntries, hErr := skills.TailoredStoreHasEntries(cacheOpts)
+	if hErr != nil {
+		msg := "unable to inspect tailored cache directory; skipping cache cleanup: " + prescreens.RedactSecretsInText(hErr.Error())
+		*warnings = append(*warnings, msg)
+		scope.Skipped = append(scope.Skipped, msg)
+		return
+	}
+	if !hasEntries {
+		return
+	}
 	pkt, err := skills.InspectRepoContext(ctx, storeRepo, cfg, skills.TailorContextOptions{})
 	if err != nil {
 		msg := "unable to compute live tailor fingerprint; skipping cache cleanup: " + prescreens.RedactSecretsInText(err.Error())
@@ -322,10 +332,19 @@ func InspectStateDiskUsage(ctx context.Context, repoRoot string, opts CleanOptio
 	report.CacheBytes = measureDir(cacheDir)
 	report.TotalBytes = report.SweepsBytes + report.SpecsBytes + report.WorkflowBytes + report.CompactionBytes + report.CacheBytes
 
+	hasStateEntries := dirHasAnyEntry(filepath.Join(stateDir, "sweeps")) ||
+		dirHasAnyEntry(filepath.Join(stateDir, "specs")) ||
+		dirHasAnyEntry(filepath.Join(stateDir, "workflow")) ||
+		dirHasAnyEntry(filepath.Join(stateDir, "compaction"))
+	hasCacheEntries := cacheDir != "" && dirHasAnyEntry(cacheDir)
+	if !hasStateEntries && !hasCacheEntries {
+		return report, nil
+	}
+
 	dryOpts := opts
 	dryOpts.Config = cfg
-	dryOpts.State = true
-	dryOpts.Cache = true
+	dryOpts.State = hasStateEntries
+	dryOpts.Cache = hasCacheEntries
 	dryOpts.Temps = false
 	dryOpts.TempPaths = nil
 	dryOpts.DryRun = true

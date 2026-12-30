@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/item8-4b-test-fixtures-parallel-lock` | Dec 29, 2026, 4:15 PM CST | Completed (Dec 29, 2026, 5:13 PM CST) | Added pure-Go in-memory git template fixture cache, migrated test suites, parallelized safe unit tests and subtests, optimized non-git test hotspots, added structural AST git-fixture contract lock, and updated specialist docs; cleared frozen review sweep with zero open findings |
+| `feat/item8-5-post-task-hygiene` | Dec 29, 2026, 7:50 PM CST | In progress (Round 2 fixes) | Added pure-Go in-memory git template fixture cache, migrated test suites, parallelized safe unit tests and subtests, optimized non-git test hotspots, added structural AST git-fixture contract lock, and updated specialist docs; cleared frozen review sweep with zero open findings |
 
 ## Active Branch Steps & Kept Findings
 
@@ -66,6 +66,20 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `I83-VER-2` | Dropped | — | Dropped | VER-2 (verifier): Operational live binary rebuild after Round 2 fixes. — Dropped: Operational live binary rebuild step after Round 2 fixes (not a code defect). (Dec 28, 2026, 10:13 PM CST) |
 | `I83-Refactor-Nit-4` | Dropped | — | Dropped | Refactor-Nit-4 (refactoring): Pre-existing untouched isReservedStewardSkill in guard_subagent.go:378. — Dropped: Pre-existing untouched function out of branch scope. (Dec 28, 2026, 10:13 PM CST) |
 | `I84A-R1-D1` | Dropped | — | Dropped | internal/sweepprep/sweepprep.go:1834,2099 — grepArgs helper extraction — Dropped: Fails Rule-of-Three (only two sites) with intentional flag divergence because batched git grep must omit -m so hot symbols cannot starve other symbols. (Dec 29, 2026, 3:16 PM CST) |
+| `PTH-R1-K1` | Keep | Bar #3 | Fixed | internal/cli/security_invariants_contract_test.go — Added Clean prefix to AST-03b ExportedConfigGatesEnforceModeExcluded so hygiene.Clean is statically locked for excluded mode. |
+| `PTH-R1-K2` | Keep | Bar #1 | Fixed | internal/cli/workflow.go — Checked ReadFreezeState before calling hygiene.Clean during S10 delivery cleanup, reported honest skipped status, and rendered failed cleanup table row as WARN. |
+| `PTH-R1-K3` | Keep | Bar #3 | Fixed | internal/hygiene/{temps,clean}.go, internal/hooks/{guard,guard_subagent}.go — Rejected home, repo, stateDir, and config file/ancestor targets in validateExplicitTempPaths and pre-allow-once hooks guard clean --temp-path checks. |
+| `PTH-R1-K4` | Keep | Bar #3 | Fixed | internal/hygiene/temps.go — Added case-insensitive .git base check and literal,icase git ls-files pathspec with fail-closed error handling for temp removal. |
+| `PTH-R1-K5` | Keep | Bar #1 | Fixed | internal/hygiene/state.go — Failed closed on partial branch probes, protected linked-worktree main HEAD pure-FS, and skipped receipt TTL pruning when base ref is unresolvable. |
+| `PTH-R1-K6` | Keep | Bar #1 | Fixed | internal/hygiene/state.go — Consolidated all metadata loaders onto readRegularMetaJSON so corrupt or unreadable JSON is preserved and reported in Skipped and Warnings. |
+| `PTH-R1-K7` | Keep | Bar #1 | Fixed | internal/sweepreceipt/allow_once.go — Wrapped acquireLockAt unlock closure in sync.Once so early unlock plus defer unlock cannot delete a successor holder lockfile. |
+| `PTH-R1-K8` | Keep | Bar #1 | Fixed | internal/skills/tailor_store.go — Guarded missing-SKILL.md directories with bounded ReadDir so non-empty dirs are skipped in both dry-run and live runs, and tallied existing SKILL.md bytes directly. |
+| `PTH-R1-K9` | Keep | Bar #1 | Fixed | internal/hygiene/{clean,state}.go — Added empty-state and empty-cache fast paths skipping unnecessary git subprocesses, InspectRepoContext, and dry-run Clean calls. |
+| `PTH-R1-K10` | Keep | Bar #1 | Fixed | internal/hygiene/hygiene_test.go — Guarded os.Symlink subtest on unprivileged Windows while keeping all other temp-path safety subtests active. |
+| `PTH-R1-K11` | Keep | Bar #1 | Fixed | internal/hygiene/{temps,clean,state}.go, internal/gitutil/worktree.go — Extracted removeDirTracked, removed redundant sort and unused storeRepo parameters, and collapsed redundant Lstat error branch. |
+| `PTH-R1-K12` | Keep | Bar #4 | Fixed | docs/{configuration,how-it-works}.md — Fixed repo_root JSON key to repo, updated state_disk_usage advisory WARN semantics, added hygiene to AST-03b list, updated doctor base check counts and rows, and fixed guard.go and workflow_store.go citations. |
+| `PTH-R1-K13` | Keep | Bar #4 | Fixed | docs/{configuration,how-it-works,tests}.md, README.md, skills/maldrek-simplify/SKILL.md, specialists — Updated stale subcommand and allowlist counts and added clean and hygiene references. |
+| `PTH-R1-K14` | Keep | Bar #4 | Fixed | docs/{configuration,how-it-works}.md, README.md, skills/maldrek-{init,simplify}/SKILL.md — Added hygiene keys across backfill and user-config doc sites and updated stale manual temp cleanup prose to reference S10 auto-clean and maldrek clean. |
 
 ## Completed Branches
 

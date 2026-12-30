@@ -3041,3 +3041,89 @@ func TestTailorCacheCleanDryRunFreedBytesAndResolveBase(t *testing.T) {
 		t.Fatalf("clearDry = %+v, want backend freed=%d", clearDry, len(freshContent))
 	}
 }
+
+func TestPruneTailoredCacheMissingSkillAndExactByteTally(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	cacheBase := t.TempDir()
+	cfg := makeProjectConfig("cache", ".maldrek/specialists", 30)
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+
+	opts := TailorStoreOptions{
+		RepoRoot:         repo,
+		Config:           cfg,
+		CacheDirOverride: cacheBase,
+		Now:              func() time.Time { return now },
+	}
+	cacheDir, _, err := ResolveTailoredStoreDir(opts)
+	if err != nil {
+		t.Fatalf("ResolveTailoredStoreDir: %v", err)
+	}
+
+	// 1. Non-empty domain dir missing SKILL.md must be skipped in BOTH DryRun and live runs.
+	nonEmptyDir := filepath.Join(cacheDir, "backend")
+	if err := os.MkdirAll(nonEmptyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	extraInMissing := filepath.Join(nonEmptyDir, "notes.txt")
+	if err := os.WriteFile(extraInMissing, []byte("keep me"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Empty domain dir missing SKILL.md is removable with 0 freed bytes.
+	emptyDir := filepath.Join(cacheDir, "devops")
+	if err := os.MkdirAll(emptyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Domain dir with stale SKILL.md plus extra sibling file tallies exact SKILL.md size.
+	staleContent := makeTailoredSkillDoc("maldrek-tailored-frontend", "frontend", "1.0.0", "stack-old", "rules-old", now.Add(-40*24*time.Hour).Format(time.RFC3339))
+	if _, err := WriteTailoredSkill(opts, "frontend", staleContent); err != nil {
+		t.Fatalf("WriteTailoredSkill(frontend): %v", err)
+	}
+	extraSibling := filepath.Join(cacheDir, "frontend", "extra.bin")
+	if err := os.WriteFile(extraSibling, make([]byte, 512), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantFreed := int64(len(staleContent))
+	live := TailorFingerprint{MaldrekVersion: "2.0.0", StackManifestHash: "stack-a", RulesHash: "rules-a"}
+
+	dryOpts := opts
+	dryOpts.DryRun = true
+	dryRes, err := PruneTailoredCache(dryOpts, live)
+	if err != nil {
+		t.Fatalf("PruneTailoredCache(DryRun): %v", err)
+	}
+	if !slices.Equal(dryRes.RemovedDomains, []string{"devops", "frontend"}) {
+		t.Fatalf("dryRes.RemovedDomains = %v, want [devops frontend]", dryRes.RemovedDomains)
+	}
+	if dryRes.FreedBytes != wantFreed {
+		t.Fatalf("dryRes.FreedBytes = %d, want exact SKILL.md size %d", dryRes.FreedBytes, wantFreed)
+	}
+	if len(dryRes.Skipped) != 1 || !strings.Contains(dryRes.Skipped[0], "backend") || !strings.Contains(dryRes.Skipped[0], "non-empty directory missing SKILL.md") {
+		t.Fatalf("dryRes.Skipped = %v, want backend non-empty missing SKILL.md", dryRes.Skipped)
+	}
+
+	liveRes, err := PruneTailoredCache(opts, live)
+	if err != nil {
+		t.Fatalf("PruneTailoredCache(live): %v", err)
+	}
+	if !slices.Equal(liveRes.RemovedDomains, dryRes.RemovedDomains) {
+		t.Fatalf("liveRes.RemovedDomains = %v, want %v", liveRes.RemovedDomains, dryRes.RemovedDomains)
+	}
+	if liveRes.FreedBytes != dryRes.FreedBytes {
+		t.Fatalf("liveRes.FreedBytes = %d, want %d (DryRun parity)", liveRes.FreedBytes, dryRes.FreedBytes)
+	}
+	if !slices.Equal(liveRes.Skipped, dryRes.Skipped) {
+		t.Fatalf("liveRes.Skipped = %v, want %v (DryRun parity)", liveRes.Skipped, dryRes.Skipped)
+	}
+	if _, err := os.Stat(emptyDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected empty missing-SKILL.md dir removed, err=%v", err)
+	}
+	if _, err := os.Stat(extraInMissing); err != nil {
+		t.Fatalf("expected non-empty missing-SKILL.md dir preserved, err=%v", err)
+	}
+	if _, err := os.Stat(extraSibling); err != nil {
+		t.Fatalf("expected sibling file in stale domain preserved, err=%v", err)
+	}
+}

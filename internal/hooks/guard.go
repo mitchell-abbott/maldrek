@@ -1354,6 +1354,21 @@ func extractRepoSpecialistDomain(relPath string, cfg *config.Config, caseInsensi
 	return domain, true
 }
 
+func extractMutatingCleanTempPaths(cmds []parsedShellCmd) []string {
+	var out []string
+	for _, sc := range cmds {
+		if !isMaldrekBin(sc.bin) {
+			continue
+		}
+		parsed := parseStewardkitCommand(sc.rawArgs)
+		if parsed.help || parsed.dryRun || len(parsed.positionals) == 0 || !strings.EqualFold(parsed.positionals[0], "clean") {
+			continue
+		}
+		out = append(out, parsed.tempPaths...)
+	}
+	return out
+}
+
 func checkPreToolUseShellHardBans(
 	shellCmds []parsedShellCmd,
 	resolvedRoot string,
@@ -1646,6 +1661,11 @@ func evaluatePreToolUse(
 	}
 	if dec := checkStewardkitInitAntiTamper(parsedShell.cmds, resolvedRoot, effectiveCwd, tildeHome, cfg, event, opts); dec != nil {
 		return dec, nil
+	}
+	if cleanTempPaths := extractMutatingCleanTempPaths(parsedShell.cmds); len(cleanTempPaths) > 0 {
+		if dec := checkConfigAntiTamperTargets(cleanTempPaths, resolvedRoot, effectiveCwd, tildeHome, true, cfg, event, opts); dec != nil {
+			return dec, nil
+		}
 	}
 	if dec := checkPreToolUseShellHardBans(parsedShell.cmds, resolvedRoot, cfg, event); dec != nil {
 		return dec, nil
