@@ -41,6 +41,10 @@ const (
 	// Default [stewardkit.git] settings.
 	DefaultGitPushPolicy = "on-delivery"
 
+	// Default [maldrek.hygiene] settings.
+	DefaultHygieneAutoCleanOnDelivery = true
+	DefaultHygieneReceiptTTLDays      = 14
+
 	// Default [stewardkit.bar] audit mode settings.
 	DefaultAuditMode = "auto"
 
@@ -175,6 +179,8 @@ var (
 		"disk_check_path",
 		"max_followups_before_checkin",
 		"allow_overnight_loops",
+		"auto_clean_on_delivery",
+		"receipt_ttl_days",
 	)
 	workflowKeys = toSet(
 		"state_machine",
@@ -247,11 +253,11 @@ var (
 		"ignore_globs",
 	)
 
-	// Exact 47-key allowlist for .maldrek.local.toml and Project Mode user fallbacks:
+	// Exact 49-key allowlist for .maldrek.local.toml and Project Mode user fallbacks:
 	//   - maldrek (3): orchestration_mode, require_specialist_skills, recommended_specialist_catalog
 	//   - git (1): push_policy
 	//   - docs (2): timezone, clock_format
-	//   - hygiene (5): min_free_disk_gb, disk_check_path, max_followups_before_checkin, allow_overnight_loops, allow_agent_allow_once
+	//   - hygiene (7): min_free_disk_gb, disk_check_path, max_followups_before_checkin, allow_overnight_loops, allow_agent_allow_once, auto_clean_on_delivery, receipt_ttl_days
 	//   - workflow (11): all workflow.* keys
 	//   - specialists (13): all specialists.* keys except storage, repo_dir (tier_map stays personal/local-only)
 	//   - simplify (6): all simplify.* keys
@@ -271,6 +277,8 @@ var (
 		"max_followups_before_checkin",
 		"allow_overnight_loops",
 		"allow_agent_allow_once",
+		"auto_clean_on_delivery",
+		"receipt_ttl_days",
 	)
 	LocalAllowedWorkflowKeys = toSet(
 		"state_machine",
@@ -328,7 +336,7 @@ var (
 	localLockedSimplifyKeys    = setDiff(simplifyKeys, LocalAllowedSimplifyKeys)
 	localLockedBarKeys         = setDiff(barKeys, LocalAllowedBarKeys)
 
-	// User config (~/.config/maldrek/config.toml) allowed keys (57 leaf keys).
+	// User config (~/.config/maldrek/config.toml) allowed keys (59 leaf keys).
 	UserAllowedMaldrekKeys = toSet(
 		"schema_version",
 		"profile",
@@ -345,7 +353,7 @@ var (
 		"projectless",
 	)
 	UserAllowedGitKeys     = toSet("delivery_mode", "push_policy", "blocked_staged_globs")
-	UserAllowedHygieneKeys = toSet("min_free_disk_gb", "disk_check_path", "max_followups_before_checkin", "allow_overnight_loops", "allow_agent_allow_once")
+	UserAllowedHygieneKeys = toSet("min_free_disk_gb", "disk_check_path", "max_followups_before_checkin", "allow_overnight_loops", "allow_agent_allow_once", "auto_clean_on_delivery", "receipt_ttl_days")
 	UserAllowedBarKeys     = toSet(
 		"security_audit",
 		"security_audit_mode",
@@ -851,6 +859,8 @@ type HygieneConfig struct {
 	MaxFollowupsBeforeCheckin int     `json:"max_followups_before_checkin"`
 	AllowOvernightLoops       bool    `json:"allow_overnight_loops"`
 	AllowAgentAllowOnce       bool    `toml:"allow_agent_allow_once" json:"allow_agent_allow_once"`
+	AutoCleanOnDelivery       bool    `toml:"auto_clean_on_delivery" json:"auto_clean_on_delivery"`
+	ReceiptTTLDays            int     `toml:"receipt_ttl_days" json:"receipt_ttl_days"`
 }
 
 // DefaultHygieneConfig returns a HygieneConfig with standard defaults.
@@ -861,6 +871,8 @@ func DefaultHygieneConfig() HygieneConfig {
 		MaxFollowupsBeforeCheckin: 2,
 		AllowOvernightLoops:       false,
 		AllowAgentAllowOnce:       false,
+		AutoCleanOnDelivery:       DefaultHygieneAutoCleanOnDelivery,
+		ReceiptTTLDays:            DefaultHygieneReceiptTTLDays,
 	}
 }
 
@@ -872,6 +884,9 @@ func (h *HygieneConfig) Validate() error {
 	h.DiskCheckPath = strings.TrimSpace(h.DiskCheckPath)
 	if h.MaxFollowupsBeforeCheckin < 0 {
 		return newConfigError("hygiene.max_followups_before_checkin must be >= 0 (got %d)", h.MaxFollowupsBeforeCheckin)
+	}
+	if h.ReceiptTTLDays < 0 {
+		return newConfigError("hygiene.receipt_ttl_days must be >= 0 (got %d)", h.ReceiptTTLDays)
 	}
 	return nil
 }
@@ -1794,6 +1809,8 @@ func (d *ConfigDict) RedactedCopy() ConfigDict {
 			MaxFollowupsBeforeCheckin: d.Hygiene.MaxFollowupsBeforeCheckin,
 			AllowOvernightLoops:       d.Hygiene.AllowOvernightLoops,
 			AllowAgentAllowOnce:       d.Hygiene.AllowAgentAllowOnce,
+			AutoCleanOnDelivery:       d.Hygiene.AutoCleanOnDelivery,
+			ReceiptTTLDays:            d.Hygiene.ReceiptTTLDays,
 		},
 		Bar: BarConfig{
 			RealCasesOnly:         d.Bar.RealCasesOnly,
@@ -1937,6 +1954,8 @@ func (d ConfigDict) FlatItems() []KeyValue {
 		{"hygiene.max_followups_before_checkin", d.Hygiene.MaxFollowupsBeforeCheckin},
 		{"hygiene.allow_overnight_loops", d.Hygiene.AllowOvernightLoops},
 		{"hygiene.allow_agent_allow_once", d.Hygiene.AllowAgentAllowOnce},
+		{"hygiene.auto_clean_on_delivery", d.Hygiene.AutoCleanOnDelivery},
+		{"hygiene.receipt_ttl_days", d.Hygiene.ReceiptTTLDays},
 		{"bar.real_cases_only", d.Bar.RealCasesOnly},
 		{"bar.no_test_figures_in_docs", d.Bar.NoTestFiguresInDocs},
 		{"bar.require_tests_doc_parity", d.Bar.RequireTestsDocParity},
@@ -2305,6 +2324,8 @@ func (u *UserConfig) FlatItems() []KeyValue {
 		"max_followups_before_checkin",
 		"allow_overnight_loops",
 		"allow_agent_allow_once",
+		"auto_clean_on_delivery",
+		"receipt_ttl_days",
 	} {
 		if v, ok := u.Hygiene[key]; ok {
 			items = append(items, KeyValue{Key: "hygiene." + key, Value: v})

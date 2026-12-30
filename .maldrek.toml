@@ -23,6 +23,8 @@ min_free_disk_gb = 5.0
 disk_check_path = ""
 max_followups_before_checkin = 2
 allow_overnight_loops = false
+auto_clean_on_delivery = true
+receipt_ttl_days = 14
 
 [maldrek.bar]
 real_cases_only = false

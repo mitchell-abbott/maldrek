@@ -146,6 +146,10 @@ func DumpConfig(cfg *Config, full bool) (string, error) {
 	if full || cfg.Hygiene.AllowOvernightLoops != pdef.HygieneAllowOvernightLoops {
 		lines = append(lines, fmt.Sprintf("allow_overnight_loops = %s", tomlBool(cfg.Hygiene.AllowOvernightLoops)))
 	}
+	lines = append(lines,
+		fmt.Sprintf("auto_clean_on_delivery = %s", tomlBool(cfg.Hygiene.AutoCleanOnDelivery)),
+		fmt.Sprintf("receipt_ttl_days = %d", cfg.Hygiene.ReceiptTTLDays),
+	)
 
 	lines = append(lines, "", "[maldrek.bar]")
 	if full || cfg.Bar.RealCasesOnly != pdef.BarRealCasesOnly {
@@ -339,6 +343,8 @@ type UserConfigInitOptions struct {
 	MaxFollowupsBeforeCheckin               *int
 	AllowOvernightLoops                     *bool
 	AllowAgentAllowOnce                     *bool
+	AutoCleanOnDelivery                     *bool
+	ReceiptTTLDays                          *int
 	SecurityAudit                           *bool
 	SecurityAuditMode                       *string
 	SecurityAuditPaths                      []string
@@ -410,6 +416,8 @@ func DefaultUserConfigInitOptions() UserConfigInitOptions {
 	defaultAuditMode := DefaultAuditMode
 	defaultModelRouting := DefaultSpecialistsModelRouting
 	defaultCoordinatorRouting := DefaultSpecialistsCoordinatorModelRouting
+	defaultAutoCleanOnDelivery := DefaultHygieneAutoCleanOnDelivery
+	defaultReceiptTTLDays := DefaultHygieneReceiptTTLDays
 	return UserConfigInitOptions{
 		Profile:                      "standard",
 		RecommendedSpecialistCatalog: &defaultCatalog,
@@ -417,6 +425,8 @@ func DefaultUserConfigInitOptions() UserConfigInitOptions {
 		MinFreeDiskGB:                5.0,
 		HasMinFreeDiskGB:             true,
 		DiskCheckPath:                "",
+		AutoCleanOnDelivery:          &defaultAutoCleanOnDelivery,
+		ReceiptTTLDays:               &defaultReceiptTTLDays,
 		SecurityAuditMode:            &defaultAuditMode,
 		SecurityAuditPaths:           []string{},
 		HasSecurityAuditPaths:        true,
@@ -508,6 +518,12 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 	}
 	if opts.AllowAgentAllowOnce != nil {
 		hygChecked.AllowAgentAllowOnce = *opts.AllowAgentAllowOnce
+	}
+	if opts.AutoCleanOnDelivery != nil {
+		hygChecked.AutoCleanOnDelivery = *opts.AutoCleanOnDelivery
+	}
+	if opts.ReceiptTTLDays != nil {
+		hygChecked.ReceiptTTLDays = *opts.ReceiptTTLDays
 	}
 	if err := hygChecked.Validate(); err != nil {
 		return "", err
@@ -734,6 +750,12 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 	}
 	if opts.AllowAgentAllowOnce != nil {
 		lines = append(lines, fmt.Sprintf("allow_agent_allow_once = %s", tomlBool(hygChecked.AllowAgentAllowOnce)))
+	}
+	if opts.AutoCleanOnDelivery != nil {
+		lines = append(lines, fmt.Sprintf("auto_clean_on_delivery = %s", tomlBool(hygChecked.AutoCleanOnDelivery)))
+	}
+	if opts.ReceiptTTLDays != nil {
+		lines = append(lines, fmt.Sprintf("receipt_ttl_days = %d", hygChecked.ReceiptTTLDays))
 	}
 
 	emitSecAuditMode := opts.SecurityAuditMode != nil || opts.HasBarAuditDefaults

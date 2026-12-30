@@ -60,6 +60,10 @@ type DiskUsageFunc func(path string) (float64, error)
 // -> doctor import cycle).
 type WorkflowCheckFunc func(ctx context.Context, repoRoot string, cfg *config.Config, opts DoctorOptions) checks.CheckResult
 
+// StateDiskUsageCheckFunc optionally inspects the repository's external state
+// and cache disk usage (injected from internal/cli to avoid importing internal/hygiene).
+type StateDiskUsageCheckFunc func(ctx context.Context, repoRoot string, cfg *config.Config, opts DoctorOptions) checks.CheckResult
+
 // DoctorOptions configures RunDoctor execution.
 type DoctorOptions struct {
 	HomeDir                 string
@@ -67,6 +71,7 @@ type DoctorOptions struct {
 	MinFreeGB               *float64
 	DiskUsageFn             DiskUsageFunc
 	WorkflowChecker         WorkflowCheckFunc
+	StateDiskUsageChecker   StateDiskUsageCheckFunc
 	AllowMissingSpecialists bool
 	CacheDirOverride        string
 	Now                     *time.Time
@@ -3119,6 +3124,10 @@ func RunDoctor(ctx context.Context, repoRoot string, opts DoctorOptions) (*Docto
 	if ciChk, present := checkScaffoldCIDrift(ctx, root, effectiveCfg, sharedConfigError); present {
 		results = append(results, ciChk)
 	}
+	results = append(results,
+		checkStateDiskUsageWithContext(ctx, root, effectiveCfg, opts),
+		CheckGitWorktrees(root, effectiveCfg),
+	)
 
 	return &DoctorReport{
 		OK:                !checks.HasFailures(results),
@@ -3339,6 +3348,189 @@ func readRegularUTF8FollowingSymlinks(p string, maxBytes int64) (string, error) 
 		return "", fmt.Errorf("%w: %s", fsutil.ErrInvalidUTF8, p)
 	}
 	return string(data), nil
+}
+
+// CheckStateDiskUsage reports advisory disk usage for the repository's external
+// Maldrek state and tailored-specialist cache directories. Never returns StatusFail.
+func CheckStateDiskUsage(repoRoot string, cfg *config.Config, opts DoctorOptions) checks.CheckResult {
+	return checkStateDiskUsageWithContext(context.Background(), repoRoot, cfg, opts)
+}
+
+func checkStateDiskUsageWithContext(ctx context.Context, repoRoot string, cfg *config.Config, opts DoctorOptions) checks.CheckResult {
+	if cfg == nil {
+		defaultCfg, _ := config.DefaultConfigForProfile("standard")
+		cfg = defaultCfg
+	}
+	if cfg.Mode == config.ModeExcluded {
+		return checks.CheckResult{
+			Name:   "state_disk_usage",
+			Status: checks.StatusPass,
+			Detail: "skipped (excluded by user config)",
+		}
+	}
+	if opts.StateDiskUsageChecker != nil {
+		return opts.StateDiskUsageChecker(ctx, repoRoot, cfg, opts)
+	}
+
+	const maxEntries = 4096
+	targetRepo := repoRoot
+	if cfg.Mode == config.ModeGlobal {
+		if gitRoot := gitutil.FindGitRootPureFS(repoRoot); gitRoot != "" {
+			targetRepo = gitRoot
+		}
+	}
+
+	resolveOpts := config.ResolveOptions{
+		HomeDir:  opts.HomeDir,
+		Env:      opts.Env,
+		Platform: opts.Platform,
+	}
+	stateDir, err := config.ExternalStateDir(targetRepo, resolveOpts)
+	if err != nil {
+		return checks.CheckResult{
+			Name:   "state_disk_usage",
+			Status: checks.StatusWarn,
+			Detail: prescreens.RedactSecretsInText(fmt.Sprintf("unable to resolve external state directory: %v", err)),
+		}
+	}
+
+	var (
+		sweepsBytes     int64
+		specsBytes      int64
+		workflowBytes   int64
+		compactionBytes int64
+		cacheBytes      int64
+	)
+	measure := func(dir string) int64 {
+		stats, serr := fsutil.DirSizeNoFollow(dir, maxEntries)
+		if serr != nil {
+			return 0
+		}
+		return stats.Bytes
+	}
+
+	sweepsBytes = measure(filepath.Join(stateDir, "sweeps"))
+	specsBytes = measure(filepath.Join(stateDir, "specs"))
+	workflowBytes = measure(filepath.Join(stateDir, "workflow"))
+	compactionBytes = measure(filepath.Join(stateDir, "compaction"))
+
+	cacheDir, _, cerr := skills.ResolveTailoredStoreDir(skills.TailorStoreOptions{
+		RepoRoot:         targetRepo,
+		Config:           cfg,
+		CacheDirOverride: opts.CacheDirOverride,
+		StorageOverride:  string(skills.TailoredStorageCache),
+		HomeDir:          opts.HomeDir,
+		Env:              opts.Env,
+		Platform:         opts.Platform,
+	})
+	if cerr == nil && cacheDir != "" {
+		cacheBytes = measure(cacheDir)
+	}
+
+	totalBytes := sweepsBytes + specsBytes + workflowBytes + compactionBytes + cacheBytes
+	return checks.CheckResult{
+		Name:   "state_disk_usage",
+		Status: checks.StatusPass,
+		Detail: fmt.Sprintf(
+			"total=%s (sweeps=%s, specs=%s, workflow=%s, compaction=%s, cache=%s)",
+			formatHumanBytes(totalBytes),
+			formatHumanBytes(sweepsBytes),
+			formatHumanBytes(specsBytes),
+			formatHumanBytes(workflowBytes),
+			formatHumanBytes(compactionBytes),
+			formatHumanBytes(cacheBytes),
+		),
+	}
+}
+
+// CheckGitWorktrees reports advisory health for linked git worktrees using pure
+// filesystem inspection (zero git subprocesses). Never returns StatusFail and
+// never deletes or modifies worktrees.
+func CheckGitWorktrees(repoRoot string, cfg *config.Config) checks.CheckResult {
+	if cfg == nil {
+		defaultCfg, _ := config.DefaultConfigForProfile("standard")
+		cfg = defaultCfg
+	}
+	if cfg.Mode == config.ModeExcluded {
+		return checks.CheckResult{
+			Name:   "git_worktrees",
+			Status: checks.StatusPass,
+			Detail: "skipped (excluded by user config)",
+		}
+	}
+	gitRoot := gitutil.FindGitRootPureFS(repoRoot)
+	if gitRoot == "" {
+		return checks.CheckResult{
+			Name:   "git_worktrees",
+			Status: checks.StatusPass,
+			Detail: "skipped (not a git repository)",
+		}
+	}
+	entries, err := gitutil.ListLinkedWorktreesPureFS(gitRoot)
+	if err != nil {
+		return checks.CheckResult{
+			Name:   "git_worktrees",
+			Status: checks.StatusWarn,
+			Detail: prescreens.RedactSecretsInText(fmt.Sprintf("unable to inspect linked git worktrees: %v", err)),
+		}
+	}
+	if len(entries) == 0 {
+		return checks.CheckResult{
+			Name:   "git_worktrees",
+			Status: checks.StatusPass,
+			Detail: "no linked git worktrees",
+		}
+	}
+
+	var staleNames []string
+	lockedCount := 0
+	for _, entry := range entries {
+		if entry.Locked {
+			lockedCount++
+		}
+		if entry.Missing || entry.Malformed {
+			staleNames = append(staleNames, entry.Name)
+		}
+	}
+	if len(staleNames) == 0 {
+		detail := fmt.Sprintf("%d active linked worktree(s)", len(entries))
+		if lockedCount > 0 {
+			detail += fmt.Sprintf(", %d locked", lockedCount)
+		}
+		return checks.CheckResult{
+			Name:   "git_worktrees",
+			Status: checks.StatusPass,
+			Detail: detail,
+		}
+	}
+	sort.Strings(staleNames)
+	return checks.CheckResult{
+		Name:   "git_worktrees",
+		Status: checks.StatusWarn,
+		Detail: fmt.Sprintf(
+			"%d stale/orphaned linked worktree(s) (%s) out of %d — inspect with 'git worktree list' or prune with 'git worktree prune'",
+			len(staleNames),
+			strings.Join(prescreens.RedactStringSlice(staleNames), ", "),
+			len(entries),
+		),
+	}
+}
+
+func formatHumanBytes(n int64) string {
+	if n < 0 {
+		n = 0
+	}
+	if n < 1024 {
+		return fmt.Sprintf("%d B", n)
+	}
+	units := []string{"KiB", "MiB", "GiB", "TiB"}
+	val := float64(n) / 1024.0
+	unitIdx := 0
+	for val >= 1024.0 && unitIdx < len(units)-1 {
+		val /= 1024.0
+		unitIdx++
+	}
+	return fmt.Sprintf("%.1f %s", val, units[unitIdx])
 }
 
 func formatGeneralFloat(v float64) string {

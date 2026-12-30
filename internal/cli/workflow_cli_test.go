@@ -1329,3 +1329,84 @@ flagship = ["Gemini Neon (High)"]
 		}
 	})
 }
+
+func TestFormatWorkflowMutationRowsCleanupStates(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		cleanup *sweepreceipt.WorkflowCleanupSummary
+		wantRow [3]string
+	}{
+		{
+			name: "ran_empty_reason",
+			cleanup: &sweepreceipt.WorkflowCleanupSummary{
+				Ran:         true,
+				PrunedCount: 2,
+				FreedBytes:  1024,
+			},
+			wantRow: [3]string{"INFO", "cleanup", fmt.Sprintf("ran pruned=2 freed=%s", formatHumanBytes(1024))},
+		},
+		{
+			name: "ran_with_skipped_reason",
+			cleanup: &sweepreceipt.WorkflowCleanupSummary{
+				Ran:           true,
+				PrunedCount:   1,
+				FreedBytes:    512,
+				SkippedReason: "active_freeze",
+			},
+			wantRow: [3]string{"INFO", "cleanup", fmt.Sprintf("ran pruned=1 freed=%s (active_freeze)", formatHumanBytes(512))},
+		},
+		{
+			name: "skipped_active_freeze",
+			cleanup: &sweepreceipt.WorkflowCleanupSummary{
+				Ran:           false,
+				SkippedReason: "active_freeze",
+			},
+			wantRow: [3]string{"INFO", "cleanup", "skipped (active_freeze)"},
+		},
+		{
+			name: "failed_with_warnings",
+			cleanup: &sweepreceipt.WorkflowCleanupSummary{
+				Ran:      false,
+				Warnings: []string{"boom"},
+			},
+			wantRow: [3]string{"WARN", "cleanup", "failed (see warnings)"},
+		},
+		{
+			name: "skipped_empty_reason_no_warnings",
+			cleanup: &sweepreceipt.WorkflowCleanupSummary{
+				Ran:      false,
+				Warnings: []string{},
+			},
+			wantRow: [3]string{"INFO", "cleanup", "skipped"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			res := &sweepreceipt.WorkflowMutationResult{
+				OK:      true,
+				Branch:  "feat/cleanup-rows",
+				Cleanup: tc.cleanup,
+			}
+			rows := formatWorkflowMutationRows("advance", res)
+			var got [3]string
+			found := false
+			for _, row := range rows {
+				if row[1] == "cleanup" {
+					got = row
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("expected cleanup row in %+v", rows)
+			}
+			if got != tc.wantRow {
+				t.Fatalf("cleanup row = %+v, want %+v", got, tc.wantRow)
+			}
+		})
+	}
+}

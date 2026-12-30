@@ -149,6 +149,7 @@ var legacyValueTakingFlags = map[string]bool{
 	"--merge-strategy":     true,
 	"--default-branch":     true,
 	"--orchestration-mode": true,
+	"--temp-path":          true,
 }
 
 func parseLegacyBoolFlag(tok string) (val bool, ok bool) {
@@ -323,6 +324,7 @@ func (a *App) NewRootCommand() *cobra.Command {
 		a.newHooksCommand(),
 		a.newSpecCommand(),
 		a.newWorkflowCommand(),
+		a.newCleanCommand(),
 	)
 	return root
 }

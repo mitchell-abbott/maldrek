@@ -1528,3 +1528,68 @@ func TestSingleAgentMultiLaneSequentialGuidanceContract(t *testing.T) {
 		t.Errorf("expected single-agent sequential guidance in bundle")
 	}
 }
+
+func TestOrchestrationModeMatrixCleanAndDoctorHygieneChecks(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tmp := makeTempDirResolved(t)
+	kit := omcMakeKit(t, tmp)
+	home := filepath.Join(tmp, "home")
+	omcInstallGlobalAll(t, ctx, kit, home)
+
+	for _, mode := range []string{"subagents", "auto", "single-agent"} {
+		for _, prof := range []string{"light", "standard", "strict"} {
+			mode, prof := mode, prof
+			t.Run(mode+"_"+prof, func(t *testing.T) {
+				t.Parallel()
+				repo := filepath.Join(tmp, "repo_"+strings.ReplaceAll(mode, "-", "_")+"_"+prof)
+				zero := 0.0
+				f := false
+				if _, err := installer.InitRepo(ctx, repo, installer.InitOptions{
+					Profile:                 omcStrPtr(prof),
+					OrchestrationMode:       omcStrPtr(mode),
+					Harnesses:               []string{"claude"},
+					RequireSpecialistSkills: &f,
+					RequireTestsDocParity:   &f,
+					MinFreeDiskGB:           &zero,
+				}); err != nil {
+					t.Fatalf("InitRepo(%s/%s): %v", mode, prof, err)
+				}
+				omcInitGitWithFeatureCommit(t, repo, "feat/hygiene-"+prof)
+
+				// 1. maldrek clean --dry-run --json exits 0 in every mode/profile cell.
+				code, cleanOut, errOut := runCLI(t, nil, "clean", repo, "--home", home, "--dry-run", "--json")
+				if code != 0 {
+					t.Fatalf("[%s/%s] clean --dry-run --json failed (%d): out=%s err=%s", mode, prof, code, cleanOut, errOut)
+				}
+				var cleanPayload map[string]any
+				if err := json.Unmarshal([]byte(cleanOut), &cleanPayload); err != nil {
+					t.Fatalf("[%s/%s] invalid clean JSON: %v", mode, prof, err)
+				}
+				if cleanPayload["ok"] != true || cleanPayload["dry_run"] != true {
+					t.Errorf("[%s/%s] unexpected clean payload: %v", mode, prof, cleanPayload)
+				}
+
+				// 2. maldrek doctor --json surfaces state_disk_usage and git_worktrees cleanly.
+				code, docOut, errOut := runCLI(t, nil, "doctor", repo, "--home", home, "--kit-root", kit, "--min-free-disk-gb", "0", "--json")
+				if code != 0 {
+					t.Fatalf("[%s/%s] doctor --json failed (%d): out=%s err=%s", mode, prof, code, docOut, errOut)
+				}
+				var docPayload struct {
+					OK     bool                 `json:"ok"`
+					Checks []checks.CheckResult `json:"checks"`
+				}
+				if err := json.Unmarshal([]byte(docOut), &docPayload); err != nil {
+					t.Fatalf("[%s/%s] invalid doctor JSON: %v", mode, prof, err)
+				}
+				if !docPayload.OK {
+					t.Errorf("[%s/%s] doctor ok=false: %+v", mode, prof, docPayload.Checks)
+				}
+				if chk := omcFindCheck(t, docPayload.Checks, "state_disk_usage"); chk.Status != checks.StatusPass {
+					t.Errorf("[%s/%s] state_disk_usage = %+v, want PASS", mode, prof, chk)
+				}
+				_ = omcFindCheck(t, docPayload.Checks, "git_worktrees")
+			})
+		}
+	}
+}

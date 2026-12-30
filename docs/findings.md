@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/item8-4b-test-fixtures-parallel-lock` | Dec 29, 2026, 4:15 PM CST | Completed (Dec 29, 2026, 5:13 PM CST) | Added pure-Go in-memory git template fixture cache, migrated test suites, parallelized safe unit tests and subtests, optimized non-git test hotspots, added structural AST git-fixture contract lock, and updated specialist docs; cleared frozen review sweep with zero open findings |
+| `feat/item8-5-post-task-hygiene` | Dec 29, 2026, 7:50 PM CST | Completed (Dec 29, 2026, 9:01 PM CST) | Deterministic post-task hygiene (maldrek clean, [maldrek.hygiene] auto_clean_on_delivery & receipt_ttl_days, S10 auto-clean, and advisory doctor state_disk_usage/git_worktrees diagnostics) swept clean with 0 open findings. |
 
 ## Active Branch Steps & Kept Findings
 
@@ -71,6 +71,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Merged (CT) | Merge Commit | Summary |
 | --- | --- | --- | --- | --- |
+| `feat/item8-5-post-task-hygiene` | Dec 29, 2026, 7:50 PM CST | Dec 29, 2026, 9:01 PM CST | — | Deterministic post-task hygiene (maldrek clean, [maldrek.hygiene] auto_clean_on_delivery & receipt_ttl_days, S10 auto-clean, and advisory doctor state_disk_usage/git_worktrees diagnostics) swept clean with 0 open findings. |
 | `feat/item8-4b-test-fixtures-parallel-lock` | Dec 29, 2026, 4:15 PM CST | Dec 29, 2026, 5:13 PM CST | — | Added pure-Go in-memory git template fixture cache, migrated test suites, parallelized safe unit tests and subtests, optimized non-git test hotspots, added structural AST git-fixture contract lock, and updated specialist docs; cleared frozen review sweep with zero open findings |
 | `feat/item8-4a-prod-hotpath-speedups` | Dec 29, 2026, 2:26 PM CST | Dec 29, 2026, 4:09 PM CST | — | Optimized production hot paths across gitutil, installer, skills, nits, config, findings, doctor, sweepreceipt, checkbar, sweepprep, and hooks; cleared frozen review sweep with zero open findings |
 | `feat/item8-3-antigravity-compaction-persistence` | Dec 28, 2026, 10:13 PM CST | Dec 29, 2026, 9:29 AM CST | — | All 6 sweep rounds cleared (0 kept findings across code-review, security-audit, performance-audit, refactoring, verifier, release-manager, and independent triage on HEAD 4c525bb; live Antigravity self-dogfooding verified) |

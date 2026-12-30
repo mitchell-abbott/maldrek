@@ -203,6 +203,8 @@ func buildInitConfig(opts InitOptions) (*config.Config, error) {
 			DiskCheckPath:             optOrDefault(opts.DiskCheckPath, ""),
 			MaxFollowupsBeforeCheckin: base.Hygiene.MaxFollowupsBeforeCheckin,
 			AllowOvernightLoops:       base.Hygiene.AllowOvernightLoops,
+			AutoCleanOnDelivery:       base.Hygiene.AutoCleanOnDelivery,
+			ReceiptTTLDays:            base.Hygiene.ReceiptTTLDays,
 		},
 		Bar: config.BarConfig{
 			RealCasesOnly:         optOrDefault(opts.RealCasesOnly, base.Bar.RealCasesOnly),

@@ -895,12 +895,16 @@ func parseUserGitAndHygiene(gitRaw, hygieneRaw map[string]any) (map[string]any, 
 		parseOptionalFieldWithErr(hygieneRaw, "max_followups_before_checkin", "hygiene.max_followups_before_checkin", parseIntStrict, "hygiene.max_followups_before_checkin must be an integer >= 0", &hygChecked.MaxFollowupsBeforeCheckin),
 		parseOptionalField(hygieneRaw, "allow_overnight_loops", "hygiene.allow_overnight_loops", parseBoolStrict, &hygChecked.AllowOvernightLoops),
 		parseOptionalField(hygieneRaw, "allow_agent_allow_once", "hygiene.allow_agent_allow_once", parseBoolStrict, &hygChecked.AllowAgentAllowOnce),
+		parseOptionalField(hygieneRaw, "auto_clean_on_delivery", "hygiene.auto_clean_on_delivery", parseBoolStrict, &hygChecked.AutoCleanOnDelivery),
+		parseOptionalFieldWithErr(hygieneRaw, "receipt_ttl_days", "hygiene.receipt_ttl_days", parseIntStrict, "hygiene.receipt_ttl_days must be an integer >= 0", &hygChecked.ReceiptTTLDays),
 	), hygChecked.Validate,
 		validatedField{"min_free_disk_gb", &hygChecked.MinFreeDiskGB},
 		validatedField{"disk_check_path", &hygChecked.DiskCheckPath},
 		validatedField{"max_followups_before_checkin", &hygChecked.MaxFollowupsBeforeCheckin},
 		validatedField{"allow_overnight_loops", &hygChecked.AllowOvernightLoops},
 		validatedField{"allow_agent_allow_once", &hygChecked.AllowAgentAllowOnce},
+		validatedField{"auto_clean_on_delivery", &hygChecked.AutoCleanOnDelivery},
+		validatedField{"receipt_ttl_days", &hygChecked.ReceiptTTLDays},
 	)
 	if err != nil {
 		return nil, nil, err
@@ -1292,7 +1296,7 @@ func loadLocalOverrideTables(localFile string) (localOverrideTables, error) {
 	appendKeys("", out.wk, []string{"orchestration_mode", "require_specialist_skills", "recommended_specialist_catalog"})
 	appendKeys("git", out.git, []string{"push_policy"})
 	appendKeys("docs", out.docs, []string{"timezone", "clock_format"})
-	appendKeys("hygiene", out.hygiene, []string{"min_free_disk_gb", "disk_check_path", "max_followups_before_checkin", "allow_overnight_loops", "allow_agent_allow_once"})
+	appendKeys("hygiene", out.hygiene, []string{"min_free_disk_gb", "disk_check_path", "max_followups_before_checkin", "allow_overnight_loops", "allow_agent_allow_once", "auto_clean_on_delivery", "receipt_ttl_days"})
 	appendKeys("workflow", out.workflow, []string{
 		"state_machine",
 		"plan_confirmation",
@@ -1380,6 +1384,8 @@ func applyLocalOverrides(baseCfg *Config, localFile string) (*Config, error) {
 		parseOptionalFieldWithErr(ov.hygiene, "max_followups_before_checkin", "hygiene.max_followups_before_checkin", parseIntStrict, "hygiene.max_followups_before_checkin must be an integer >= 0", &merged.Hygiene.MaxFollowupsBeforeCheckin),
 		parseOptionalField(ov.hygiene, "allow_overnight_loops", "hygiene.allow_overnight_loops", parseBoolStrict, &merged.Hygiene.AllowOvernightLoops),
 		parseOptionalField(ov.hygiene, "allow_agent_allow_once", "hygiene.allow_agent_allow_once", parseBoolStrict, &merged.Hygiene.AllowAgentAllowOnce),
+		parseOptionalField(ov.hygiene, "auto_clean_on_delivery", "hygiene.auto_clean_on_delivery", parseBoolStrict, &merged.Hygiene.AutoCleanOnDelivery),
+		parseOptionalFieldWithErr(ov.hygiene, "receipt_ttl_days", "hygiene.receipt_ttl_days", parseIntStrict, "hygiene.receipt_ttl_days must be an integer >= 0", &merged.Hygiene.ReceiptTTLDays),
 		parseWorkflowFields(ov.workflow, &merged.Workflow),
 		parseSharedSpecialistsFields(ov.specialists, &merged.Specialists),
 		parseOptionalStrictEnumField(ov.specialists, "model_routing", "specialists.model_routing", ValidModelRoutingModes, &merged.Specialists.ModelRouting),
@@ -1562,6 +1568,12 @@ func resolveGlobalConfig(ctx context.Context, repoDir string, opts LoadOptions) 
 	if v, ok := uHyg["allow_agent_allow_once"].(bool); ok {
 		hygCfg.AllowAgentAllowOnce = v
 	}
+	if v, ok := uHyg["auto_clean_on_delivery"].(bool); ok {
+		hygCfg.AutoCleanOnDelivery = v
+	}
+	if v, ok := uHyg["receipt_ttl_days"].(int); ok {
+		hygCfg.ReceiptTTLDays = v
+	}
 
 	docsCfg := DefaultDocsConfig()
 	if v, ok := uDocs["timezone"].(string); ok {
@@ -1716,7 +1728,7 @@ func resolveGlobalConfig(ctx context.Context, repoDir string, opts LoadOptions) 
 			userOverrides = append(userOverrides, "git."+key)
 		}
 	}
-	for _, key := range []string{"min_free_disk_gb", "disk_check_path", "max_followups_before_checkin", "allow_overnight_loops", "allow_agent_allow_once"} {
+	for _, key := range []string{"min_free_disk_gb", "disk_check_path", "max_followups_before_checkin", "allow_overnight_loops", "allow_agent_allow_once", "auto_clean_on_delivery", "receipt_ttl_days"} {
 		if _, ok := uHyg[key]; ok {
 			userOverrides = append(userOverrides, "hygiene."+key)
 		}
@@ -1853,6 +1865,8 @@ func resolveGlobalConfig(ctx context.Context, repoDir string, opts LoadOptions) 
 		"hygiene.max_followups_before_checkin":       srcIf(uHyg, "max_followups_before_checkin", "user", "profile"),
 		"hygiene.allow_overnight_loops":              srcIf(uHyg, "allow_overnight_loops", "user", "profile"),
 		"hygiene.allow_agent_allow_once":             srcIf(uHyg, "allow_agent_allow_once", "user", "profile"),
+		"hygiene.auto_clean_on_delivery":             srcIf(uHyg, "auto_clean_on_delivery", "user", "default"),
+		"hygiene.receipt_ttl_days":                   srcIf(uHyg, "receipt_ttl_days", "user", "default"),
 		"bar.real_cases_only":                        "profile",
 		"bar.no_test_figures_in_docs":                "profile",
 		"bar.require_tests_doc_parity":               "profile",
@@ -2162,6 +2176,10 @@ type projectLayeredValues struct {
 	srcOvernight            string
 	allowAgentAllowOnce     bool
 	srcAllowAgentAllowOnce  string
+	autoCleanOnDelivery     bool
+	srcAutoCleanOnDelivery  string
+	receiptTTLDays          int
+	srcReceiptTTLDays       string
 
 	securityAudit           bool
 	srcSecurityAudit        string
@@ -2364,7 +2382,7 @@ func resolveProjectLayeredFields(
 	resolveLayeredInto(&err, tables.docs, uDocs, "timezone", "docs.timezone", parseStringStrictWithErr("docs.timezone", "docs.timezone must be a non-empty string"), "local", "default", &vals.overrides, &vals.timezone, &vals.srcTZ)
 	resolveLayeredInto(&err, tables.docs, uDocs, "clock_format", "docs.clock_format", parseEnumStringStrict("docs.clock_format", ValidClockFormats), "12h", "default", &vals.overrides, &vals.clockFormat, &vals.srcClock)
 
-	// 5 hygiene keys (4 shared+local + 1 personal/local-only allow_agent_allow_once)
+	// 7 hygiene keys (6 shared+local + 1 personal/local-only allow_agent_allow_once)
 	resolveLayeredInto(&err, tables.hygiene, uHyg, "min_free_disk_gb", "hygiene.min_free_disk_gb", bindFieldParser("hygiene.min_free_disk_gb", parseFloatStrict), 5.0, "default", &vals.overrides, &vals.diskGB, &vals.srcDiskGB)
 	resolveLayeredInto(&err, tables.hygiene, uHyg, "disk_check_path", "hygiene.disk_check_path", bindFieldParser("hygiene.disk_check_path", parseStringStrict), "", "default", &vals.overrides, &vals.diskPath, &vals.srcDiskPath)
 	resolveLayeredInto(&err, tables.hygiene, uHyg, "max_followups_before_checkin", "hygiene.max_followups_before_checkin", func(raw any) (int, error) {
@@ -2375,6 +2393,14 @@ func resolveProjectLayeredFields(
 		return v, nil
 	}, pdef.HygieneMaxFollowupsCheckin, "profile", &vals.overrides, &vals.maxFollowups, &vals.srcMaxFollowups)
 	resolveLayeredInto(&err, tables.hygiene, uHyg, "allow_overnight_loops", "hygiene.allow_overnight_loops", bindFieldParser("hygiene.allow_overnight_loops", parseBoolStrict), pdef.HygieneAllowOvernightLoops, "profile", &vals.overrides, &vals.overnight, &vals.srcOvernight)
+	resolveLayeredInto(&err, tables.hygiene, uHyg, "auto_clean_on_delivery", "hygiene.auto_clean_on_delivery", bindFieldParser("hygiene.auto_clean_on_delivery", parseBoolStrict), DefaultHygieneAutoCleanOnDelivery, "default", &vals.overrides, &vals.autoCleanOnDelivery, &vals.srcAutoCleanOnDelivery)
+	resolveLayeredInto(&err, tables.hygiene, uHyg, "receipt_ttl_days", "hygiene.receipt_ttl_days", func(raw any) (int, error) {
+		v, perr := parseIntStrict(raw, "hygiene.receipt_ttl_days")
+		if perr != nil {
+			return 0, newConfigError("hygiene.receipt_ttl_days must be an integer >= 0")
+		}
+		return v, nil
+	}, DefaultHygieneReceiptTTLDays, "default", &vals.overrides, &vals.receiptTTLDays, &vals.srcReceiptTTLDays)
 
 	// 6 bar keys
 	resolveLayeredInto(&err, tables.bar, uBar, "security_audit", "bar.security_audit", bindFieldParser("bar.security_audit", parseBoolStrict), true, "default", &vals.overrides, &vals.securityAudit, &vals.srcSecurityAudit)
@@ -2499,6 +2525,8 @@ func parseProjectGitAndHygiene(
 		MaxFollowupsBeforeCheckin: layered.maxFollowups,
 		AllowOvernightLoops:       layered.overnight,
 		AllowAgentAllowOnce:       layered.allowAgentAllowOnce,
+		AutoCleanOnDelivery:       layered.autoCleanOnDelivery,
+		ReceiptTTLDays:            layered.receiptTTLDays,
 	}
 	if err := firstError(
 		parseOptionalStringFieldWithErr(gitRaw, "default_branch", "git.default_branch", "git.default_branch must be a non-empty string", &gitCfg.DefaultBranch),
@@ -2691,6 +2719,8 @@ func buildProjectConfigSources(
 		"hygiene.max_followups_before_checkin":       layered.srcMaxFollowups,
 		"hygiene.allow_overnight_loops":              layered.srcOvernight,
 		"hygiene.allow_agent_allow_once":             layered.srcAllowAgentAllowOnce,
+		"hygiene.auto_clean_on_delivery":             layered.srcAutoCleanOnDelivery,
+		"hygiene.receipt_ttl_days":                   layered.srcReceiptTTLDays,
 		"bar.real_cases_only":                        srcIf(tables.bar, "real_cases_only", "shared", "profile"),
 		"bar.no_test_figures_in_docs":                srcIf(tables.bar, "no_test_figures_in_docs", "shared", "profile"),
 		"bar.require_tests_doc_parity":               srcIf(tables.bar, "require_tests_doc_parity", "shared", "profile"),

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/hooks"
+	"github.com/mitchell-abbott/maldrek/v3/internal/hygiene"
 	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 )
@@ -131,6 +133,35 @@ func formatWorkflowMutationRows(action string, res *sweepreceipt.WorkflowMutatio
 	}
 	if red.NextRequiredStep != "" {
 		rows = append(rows, [3]string{"INFO", "next", red.NextRequiredStep})
+	}
+	if red.Cleanup != nil {
+		if red.Cleanup.Ran {
+			detail := fmt.Sprintf("ran pruned=%d freed=%s", red.Cleanup.PrunedCount, formatHumanBytes(red.Cleanup.FreedBytes))
+			if red.Cleanup.SkippedReason != "" {
+				detail += " (" + red.Cleanup.SkippedReason + ")"
+			}
+			rows = append(rows, [3]string{
+				"INFO",
+				"cleanup",
+				detail,
+			})
+		} else if red.Cleanup.SkippedReason == "" && len(red.Cleanup.Warnings) > 0 {
+			rows = append(rows, [3]string{
+				"WARN",
+				"cleanup",
+				"failed (see warnings)",
+			})
+		} else {
+			detail := "skipped"
+			if red.Cleanup.SkippedReason != "" {
+				detail = fmt.Sprintf("skipped (%s)", red.Cleanup.SkippedReason)
+			}
+			rows = append(rows, [3]string{
+				"INFO",
+				"cleanup",
+				detail,
+			})
+		}
 	}
 	for _, w := range red.Warnings {
 		rows = append(rows, [3]string{"WARN", "warning", w})
@@ -404,6 +435,7 @@ func (a *App) newWorkflowAdvanceCommand() *cobra.Command {
 		eventFlag         string
 		reasonFlag        string
 		architectRequired bool
+		noClean           bool
 		baseFlag          string
 		branchFlag        string
 		common            dryRunHomeJSONFlags
@@ -432,6 +464,57 @@ func (a *App) newWorkflowAdvanceCommand() *cobra.Command {
 				Event:             eventFlag,
 				Reason:            reasonFlag,
 				ArchitectRequired: architectRequired,
+				NoClean:           noClean,
+				DeliveryCleaner: func(ctx context.Context, repoRoot string, cfg *config.Config, baseRef string) (*sweepreceipt.WorkflowCleanupSummary, error) {
+					freezeRes, freezeErr := sweepreceipt.ReadFreezeState(ctx, repoRoot, sweepreceipt.FreezeOptions{
+						HomeDir: homeDir,
+						Config:  cfg,
+					})
+					if freezeErr != nil {
+						return &sweepreceipt.WorkflowCleanupSummary{
+							Ran:           false,
+							SkippedReason: "active_freeze",
+							Warnings: []string{
+								"unable to read sweep freeze lockfile; skipping post-delivery cleanup: " +
+									prescreens.RedactSecretsInText(freezeErr.Error()),
+							},
+						}, nil
+					}
+					if freezeRes != nil && freezeRes.Active {
+						return &sweepreceipt.WorkflowCleanupSummary{
+							Ran:           false,
+							SkippedReason: "active_freeze",
+							Warnings:      []string{},
+						}, nil
+					}
+					cleanRes, cleanErr := hygiene.Clean(ctx, repoRoot, hygiene.CleanOptions{
+						BaseRef: baseRef,
+						State:   true,
+						Cache:   true,
+						Temps:   true,
+						DryRun:  false,
+						HomeDir: homeDir,
+						Config:  cfg,
+					})
+					if cleanErr != nil {
+						return nil, cleanErr
+					}
+					if cleanRes.SkippedActiveFreeze {
+						return &sweepreceipt.WorkflowCleanupSummary{
+							Ran:           cleanRes.TotalPruned > 0,
+							SkippedReason: "active_freeze",
+							PrunedCount:   cleanRes.TotalPruned,
+							FreedBytes:    cleanRes.TotalFreedBytes,
+							Warnings:      cleanRes.Warnings,
+						}, nil
+					}
+					return &sweepreceipt.WorkflowCleanupSummary{
+						Ran:         true,
+						PrunedCount: cleanRes.TotalPruned,
+						FreedBytes:  cleanRes.TotalFreedBytes,
+						Warnings:    cleanRes.Warnings,
+					}, nil
+				},
 			})
 			if err != nil {
 				return a.emitError("workflow advance", err, common.asJSON)
@@ -445,6 +528,7 @@ func (a *App) newWorkflowAdvanceCommand() *cobra.Command {
 	cmd.Flags().StringVar(&eventFlag, "event", "", "Optional event label recorded in transition history.")
 	cmd.Flags().StringVar(&reasonFlag, "reason", "", "Reason or summary for the transition.")
 	cmd.Flags().BoolVar(&architectRequired, "architect-required", false, "Signal that triage/findings require an Architect spec revision (S7A -> S7B).")
+	cmd.Flags().BoolVar(&noClean, "no-clean", false, "Skip automatic post-delivery hygiene cleanup when advancing to S10.")
 	cmd.Flags().StringVar(&baseFlag, "base", "", "Base git ref for live drift reconciliation.")
 	cmd.Flags().StringVar(&branchFlag, "branch", "", "Explicit branch name (required on detached HEAD).")
 	common.bind(cmd.Flags(), "Preview workflow transition without writing files.", "Output workflow advance result as JSON.")

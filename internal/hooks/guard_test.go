@@ -5633,3 +5633,231 @@ func TestGuardAllowsLeadCompactionCommandsAndBlocksInRepoHome(t *testing.T) {
 		}
 	}
 }
+
+func TestHooksGuardCleanCommandRules(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+	opts := GuardOptions{HomeDir: home, Env: env}
+
+	mustEvalBash := func(t *testing.T, agentType, cmd string) *GuardDecision {
+		t.Helper()
+		payload, merr := prescreens.MarshalJSONNoEscape(GuardInput{
+			ToolName:  "Bash",
+			AgentType: agentType,
+			ToolInput: map[string]any{"command": cmd},
+		})
+		if merr != nil {
+			t.Fatalf("MarshalJSONNoEscape: %v", merr)
+		}
+		dec, err := EvaluateGuard(ctx, repo, payload, opts)
+		if err != nil {
+			t.Fatalf("EvaluateGuard(%q): %v", cmd, err)
+		}
+		return dec
+	}
+
+	// 1. Outside freeze: Lead allowed to run maldrek clean and maldrek clean --dry-run.
+	for _, cmd := range []string{
+		"maldrek clean",
+		"maldrek clean --dry-run",
+		"maldrek clean --temp-path " + filepath.Join(t.TempDir(), "scratch"),
+	} {
+		if dec := mustEvalBash(t, "", cmd); dec.Decision != GuardDecisionAllow {
+			t.Errorf("Lead outside freeze %q = %+v, want allow", cmd, dec)
+		}
+	}
+
+	// 2. Outside freeze: git-workflow subagent allowed to run maldrek clean.
+	if dec := mustEvalBash(t, "git-workflow", "maldrek clean"); dec.Decision != GuardDecisionAllow {
+		t.Errorf("git-workflow outside freeze maldrek clean = %+v, want allow", dec)
+	}
+
+	// 3. Unsafe --temp-path targeting .git/hooks or protected docs/intent.md MUST be denied.
+	if dec := mustEvalBash(t, "", "maldrek clean --temp-path .git/hooks"); dec.Decision != GuardDecisionDeny || dec.Rule != "git_hook_bypass" {
+		t.Errorf("maldrek clean --temp-path .git/hooks = %+v, want deny/git_hook_bypass", dec)
+	}
+	if dec := mustEvalBash(t, "git-workflow", "maldrek clean --temp-path docs/intent.md"); dec.Decision != GuardDecisionDeny || dec.Rule != "protected_files" {
+		t.Errorf("git-workflow maldrek clean --temp-path docs/intent.md = %+v, want deny/protected_files", dec)
+	}
+	if dec := mustEvalBash(t, "", "maldrek clean --temp-path docs/intent.md"); dec.Decision != GuardDecisionDeny {
+		t.Errorf("Lead maldrek clean --temp-path docs/intent.md = %+v, want deny", dec)
+	}
+
+	// 4. During active_freeze: mutating maldrek clean denied (active_freeze), --dry-run allowed.
+	if _, err := sweepreceipt.AcquireFreeze(ctx, repo, sweepreceipt.FreezeOptions{
+		BaseRef: "main",
+		Reason:  "freeze clean test",
+		HomeDir: home,
+		Env:     env,
+	}); err != nil {
+		t.Fatalf("AcquireFreeze: %v", err)
+	}
+	if dec := mustEvalBash(t, "", "maldrek clean"); dec.Decision != GuardDecisionDeny || dec.Rule != "active_freeze" {
+		t.Errorf("during freeze maldrek clean = %+v, want deny/active_freeze", dec)
+	}
+	if dec := mustEvalBash(t, "git-workflow", "maldrek clean"); dec.Decision != GuardDecisionDeny || dec.Rule != "active_freeze" {
+		t.Errorf("during freeze git-workflow maldrek clean = %+v, want deny/active_freeze", dec)
+	}
+	if dec := mustEvalBash(t, "", "maldrek clean --dry-run"); dec.Decision != GuardDecisionAllow {
+		t.Errorf("during freeze maldrek clean --dry-run = %+v, want allow", dec)
+	}
+}
+
+func TestHooksGuardCleanTempPathConfigAntiTamper(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+	baseCfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	singleCfg := *baseCfg
+	singleCfg.OrchestrationMode = "single-agent"
+
+	userCfgPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatalf("UserConfigPath: %v", err)
+	}
+	userCfgDir := filepath.Dir(userCfgPath)
+	tildeFromHome := func(target string) string {
+		t.Helper()
+		rel, rErr := filepath.Rel(home, target)
+		if rErr != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+			t.Fatalf("expected %q to stay within home %q (rel=%q, err=%v)", target, home, rel, rErr)
+		}
+		return "~/" + filepath.ToSlash(rel)
+	}
+	tildeUserCfgPath := tildeFromHome(userCfgPath)
+	tildeUserCfgDir := tildeFromHome(userCfgDir)
+	safeTmp := filepath.Join(t.TempDir(), "scratch")
+
+	// Also verify pre-allow-once blocking: even with an active --action all token,
+	// config anti-tamper denials fire BEFORE allow-once consumption.
+	now := time.Date(2026, 12, 30, 2, 0, 0, 0, time.UTC)
+	if _, err := sweepreceipt.GrantAllowOnce(ctx, repo, sweepreceipt.AllowOnceOptions{
+		Action:  sweepreceipt.AllowActionAll,
+		Reason:  "verify clean config anti-tamper fires pre-allow-once",
+		TTL:     5 * time.Minute,
+		HomeDir: home,
+		Env:     env,
+		Now:     func() time.Time { return now },
+	}); err != nil {
+		t.Fatalf("GrantAllowOnce: %v", err)
+	}
+
+	// Verify S4 phase workflow state for systems-cli subagent session.
+	testutil.SetBranchPureFS(t, repo, "feat/clean-guard-test")
+	wfOpts := sweepreceipt.WorkflowOptions{
+		Branch:  "feat/clean-guard-test",
+		HomeDir: home,
+		Config:  baseCfg,
+		Env:     env,
+		Now:     func() time.Time { return now },
+	}
+	if _, err := sweepreceipt.InitBranchWorkflow(ctx, repo, sweepreceipt.InitWorkflowOptions{
+		WorkflowOptions: wfOpts,
+		PlanMode:        sweepreceipt.PlanModeDetailed,
+		PlanSummary:     "clean temp-path anti-tamper test",
+	}); err != nil {
+		t.Fatalf("InitBranchWorkflow: %v", err)
+	}
+	if _, err := sweepreceipt.ConfirmBranchWorkflowPlan(ctx, repo, sweepreceipt.ConfirmPlanOptions{
+		WorkflowOptions: wfOpts,
+		OwnerApproved:   true,
+	}); err != nil {
+		t.Fatalf("ConfirmBranchWorkflowPlan: %v", err)
+	}
+	if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{
+		WorkflowOptions: wfOpts,
+		ToPhase:         sweepreceipt.WorkflowPhaseS3,
+		Event:           "confirm",
+	}); err != nil {
+		t.Fatalf("AdvanceBranchWorkflow(S3): %v", err)
+	}
+	if _, err := sweepreceipt.AdvanceBranchWorkflow(ctx, repo, sweepreceipt.AdvanceWorkflowOptions{
+		WorkflowOptions: wfOpts,
+		ToPhase:         sweepreceipt.WorkflowPhaseS4,
+		Event:           "skip_spec",
+	}); err != nil {
+		t.Fatalf("AdvanceBranchWorkflow(S4): %v", err)
+	}
+
+	sessions := []struct {
+		name      string
+		agentType string
+		cfg       *config.Config
+	}{
+		{name: "lead", agentType: "", cfg: baseCfg},
+		{name: "git-workflow", agentType: "git-workflow", cfg: baseCfg},
+		{name: "systems-cli-S4", agentType: "systems-cli", cfg: baseCfg},
+		{name: "single-agent", agentType: "", cfg: &singleCfg},
+	}
+
+	deniedTargets := []string{
+		config.LocalConfigFilename,
+		config.ConfigFilename,
+		config.LegacyLocalConfigFilename,
+		config.LegacyConfigFilename,
+		userCfgPath,
+		userCfgDir,
+		tildeUserCfgPath,
+		tildeUserCfgDir,
+		".",
+		"..",
+	}
+
+	for _, sc := range sessions {
+		opts := GuardOptions{
+			HomeDir: home,
+			Env:     env,
+			Config:  sc.cfg,
+			Now:     func() time.Time { return now },
+		}
+		evalBash := func(cmd string) *GuardDecision {
+			t.Helper()
+			payload, merr := prescreens.MarshalJSONNoEscape(GuardInput{
+				ToolName:  "Bash",
+				AgentType: sc.agentType,
+				ToolInput: map[string]any{"command": cmd},
+			})
+			if merr != nil {
+				t.Fatalf("MarshalJSONNoEscape: %v", merr)
+			}
+			dec, derr := EvaluateGuard(ctx, repo, payload, opts)
+			if derr != nil {
+				t.Fatalf("[%s] EvaluateGuard(%q): %v", sc.name, cmd, derr)
+			}
+			return dec
+		}
+
+		for _, target := range deniedTargets {
+			cmd := "maldrek clean --temp-path " + target
+			dec := evalBash(cmd)
+			if dec.Decision != GuardDecisionDeny || dec.Rule != "git_hook_bypass" {
+				t.Errorf("[%s] %q = (%+v), want deny/git_hook_bypass", sc.name, cmd, dec)
+			}
+			if dec.AllowOnceConsumed {
+				t.Errorf("[%s] %q unexpectedly consumed allow-once token", sc.name, cmd)
+			}
+
+			dryCmd := "maldrek clean --dry-run --temp-path " + target
+			dryDec := evalBash(dryCmd)
+			if dryDec.Decision != GuardDecisionAllow {
+				t.Errorf("[%s] %q = (%+v), want allow", sc.name, dryCmd, dryDec)
+			}
+		}
+
+		// Safe clean invocations stay allowed outside active_freeze.
+		for _, okCmd := range []string{
+			"maldrek clean",
+			"maldrek clean --temp-path " + safeTmp,
+			"maldrek clean --help",
+		} {
+			dec := evalBash(okCmd)
+			if dec.Decision != GuardDecisionAllow {
+				t.Errorf("[%s] %q = (%+v), want allow", sc.name, okCmd, dec)
+			}
+		}
+	}
+}

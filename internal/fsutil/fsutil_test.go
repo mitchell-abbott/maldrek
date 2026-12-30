@@ -422,3 +422,140 @@ func TestRemoveDirNoFollow(t *testing.T) {
 		}
 	})
 }
+
+func TestRemoveFileNoFollow(t *testing.T) {
+	t.Parallel()
+	t.Run("missing_returns_false_nil", func(t *testing.T) {
+		n, removed, err := RemoveFileNoFollow(filepath.Join(t.TempDir(), "missing.txt"))
+		if err != nil || removed || n != 0 {
+			t.Fatalf("RemoveFileNoFollow(missing) = (%d, %v, %v), want (0, false, nil)", n, removed, err)
+		}
+	})
+
+	t.Run("invalid_paths_rejected", func(t *testing.T) {
+		if _, _, err := RemoveFileNoFollow(""); !errors.Is(err, ErrInvalidPath) {
+			t.Fatalf("empty path err = %v, want ErrInvalidPath", err)
+		}
+		if _, _, err := RemoveFileNoFollow("bad\x00path"); !errors.Is(err, ErrInvalidPath) {
+			t.Fatalf("NUL path err = %v, want ErrInvalidPath", err)
+		}
+		rootPath := "/"
+		if runtime.GOOS == "windows" {
+			rootPath = `C:\`
+		}
+		if _, _, err := RemoveFileNoFollow(rootPath); !errors.Is(err, ErrInvalidPath) {
+			t.Fatalf("fs root err = %v, want ErrInvalidPath", err)
+		}
+		if _, _, err := RemoveFileNoFollow(t.TempDir()); !errors.Is(err, ErrInvalidPath) {
+			t.Fatalf("directory err = %v, want ErrInvalidPath", err)
+		}
+	})
+
+	t.Run("regular_file_and_symlink", func(t *testing.T) {
+		base := t.TempDir()
+		f := filepath.Join(base, "data.bin")
+		payload := []byte("0123456789abcdef")
+		if err := os.WriteFile(f, payload, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		link := filepath.Join(base, "link.bin")
+		if err := os.Symlink(f, link); err != nil {
+			if runtime.GOOS == "windows" {
+				t.Skipf("symlinks require elevated privileges on Windows: %v", err)
+			}
+			t.Fatal(err)
+		}
+		if _, _, err := RemoveFileNoFollow(link); !errors.Is(err, ErrSymlinkOrJunction) {
+			t.Fatalf("symlink err = %v, want ErrSymlinkOrJunction", err)
+		}
+		if _, err := os.Lstat(f); err != nil {
+			t.Fatalf("target should remain after symlink refusal: %v", err)
+		}
+
+		n, removed, err := RemoveFileNoFollow(f)
+		if err != nil || !removed || n != int64(len(payload)) {
+			t.Fatalf("RemoveFileNoFollow(file) = (%d, %v, %v), want (%d, true, nil)", n, removed, err, len(payload))
+		}
+		if _, err := os.Lstat(f); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected file removed, got %v", err)
+		}
+	})
+}
+
+func TestDirSizeNoFollow(t *testing.T) {
+	t.Parallel()
+	t.Run("missing_and_invalid", func(t *testing.T) {
+		st, err := DirSizeNoFollow(filepath.Join(t.TempDir(), "missing"), 0)
+		if err != nil || st != (DirSizeStats{}) {
+			t.Fatalf("missing got (%+v, %v), want zero nil", st, err)
+		}
+		if _, err := DirSizeNoFollow("", 0); !errors.Is(err, ErrInvalidPath) {
+			t.Fatalf("empty err = %v, want ErrInvalidPath", err)
+		}
+		if _, err := DirSizeNoFollow("a\x00b", 0); !errors.Is(err, ErrInvalidPath) {
+			t.Fatalf("NUL err = %v, want ErrInvalidPath", err)
+		}
+	})
+
+	t.Run("single_file", func(t *testing.T) {
+		f := filepath.Join(t.TempDir(), "single.txt")
+		if err := os.WriteFile(f, []byte("hello"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		st, err := DirSizeNoFollow(f, 0)
+		if err != nil || st.Bytes != 5 || st.Files != 1 || st.Truncated {
+			t.Fatalf("single file got (%+v, %v), want {Bytes:5 Files:1 Truncated:false}", st, err)
+		}
+	})
+
+	t.Run("nested_dirs_symlinks_and_maxEntries", func(t *testing.T) {
+		base := t.TempDir()
+		outside := filepath.Join(base, "outside")
+		if err := os.MkdirAll(outside, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(outside, "big.bin"), make([]byte, 1024), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		root := filepath.Join(base, "root")
+		if err := os.MkdirAll(filepath.Join(root, "sub"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("123"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "sub", "b.txt"), []byte("4567"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.Symlink(outside, filepath.Join(root, "symdir")); err != nil {
+			if runtime.GOOS == "windows" {
+				t.Skipf("symlinks require elevated privileges on Windows: %v", err)
+			}
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(outside, "big.bin"), filepath.Join(root, "symfile")); err != nil {
+			t.Fatal(err)
+		}
+		symRoot := filepath.Join(base, "symroot")
+		if err := os.Symlink(root, symRoot); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := DirSizeNoFollow(symRoot, 0); !errors.Is(err, ErrSymlinkOrJunction) {
+			t.Fatalf("symlink root err = %v, want ErrSymlinkOrJunction", err)
+		}
+
+		st, err := DirSizeNoFollow(root, 0)
+		if err != nil || st.Bytes != 7 || st.Files != 2 || st.Truncated {
+			t.Fatalf("DirSizeNoFollow(root, 0) = (%+v, %v), want {Bytes:7 Files:2 Truncated:false}", st, err)
+		}
+
+		trunc, err := DirSizeNoFollow(root, 1)
+		if err != nil || !trunc.Truncated {
+			t.Fatalf("DirSizeNoFollow(root, 1) = (%+v, %v), want Truncated=true", trunc, err)
+		}
+	})
+}
