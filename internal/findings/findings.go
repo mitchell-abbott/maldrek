@@ -1241,10 +1241,18 @@ func RecordFinding(ctx context.Context, repoRoot string, opts RecordOptions) (*F
 		effectiveTriage = "Keep"
 	}
 	effectiveBar := cleanBar
-	if table != nil && colIndex(table.headerCells, []string{"id"}) >= 0 {
-		idCol := colIndex(table.headerCells, []string{"id"})
+	checkSummary := cleanSummary
+	checkRealCase := cleanRealCase
+	checkEffectiveSummary := effectiveSummary
+
+	idCol := -1
+	if table != nil {
+		idCol = colIndex(table.headerCells, []string{"id"})
+	}
+	if table != nil && idCol >= 0 {
 		triageCol := colIndex(table.headerCells, []string{"triage"})
 		barCol := colIndex(table.headerCells, []string{"bar"})
+		summaryCol := colIndex(table.headerCells, []string{"summary", "reason", "notes"})
 		for _, existing := range table.rows {
 			if normalizeIDCell(existing[idCol]) == cleanID {
 				if cleanTriage == "" && triageCol >= 0 && triageCol < len(existing) {
@@ -1256,6 +1264,39 @@ func RecordFinding(ctx context.Context, repoRoot string, opts RecordOptions) (*F
 				break
 			}
 		}
+		if triageCol < 0 {
+			// Unpersisted --triage cannot satisfy dropped classification on a table without a Triage column.
+			effectiveTriage = ""
+		}
+		if barCol < 0 {
+			// On tables without a Bar column (e.g., default 3-column scaffolds), persist explicit
+			// security/safety --bar exemptions into Summary so the row round-trips cleanly through
+			// findings list / check-bar / sweep-prep / doctor / complete / pre-commit / pre-push.
+			if fctx.mode == config.ModeProject &&
+				fctx.cfg.Bar.RealCasesOnly &&
+				summaryCol >= 0 &&
+				cleanBar != "" &&
+				isSecurityBarField(cleanBar) &&
+				!isSecurityFindingID(cleanID) &&
+				!hasGuardInvariantMarker(effectiveSummary) &&
+				cleanRealCase == "" {
+				effectiveSummary = fmt.Sprintf("%s \u2014 Guard invariant: %s", effectiveSummary, cleanBar)
+				summaryCell = mdutil.EscapeTablePipes(effectiveSummary)
+				if cleanStep != "" {
+					stepBullet = fmt.Sprintf("- **%s (%s):** %s", cleanStep, timestamp, effectiveSummary)
+				}
+			}
+			// Unpersisted --bar cannot exempt the row directly; validate against persisted summary/ID only.
+			effectiveBar = ""
+		}
+		if summaryCol < 0 {
+			// Degenerate table without a Summary/Reason/Notes column drops summaryCell; do not credit it.
+			checkSummary = ""
+			checkRealCase = ""
+			checkEffectiveSummary = ""
+		} else {
+			checkEffectiveSummary = effectiveSummary
+		}
 	}
 	if err := validateRecordRealCaseProvenance(
 		fctx,
@@ -1263,9 +1304,9 @@ func RecordFinding(ctx context.Context, repoRoot string, opts RecordOptions) (*F
 		effectiveTriage,
 		effectiveBar,
 		cleanStatus,
-		cleanSummary,
-		cleanRealCase,
-		effectiveSummary,
+		checkSummary,
+		checkRealCase,
+		checkEffectiveSummary,
 	); err != nil {
 		return nil, err
 	}
@@ -1273,8 +1314,7 @@ func RecordFinding(ctx context.Context, repoRoot string, opts RecordOptions) (*F
 	updatedExisting := false
 	renderedRow := ""
 
-	if table != nil && colIndex(table.headerCells, []string{"id"}) >= 0 {
-		idCol := colIndex(table.headerCells, []string{"id"})
+	if table != nil && idCol >= 0 {
 		newRows := make([][]string, 0, len(table.rows)+1)
 		for _, existing := range table.rows {
 			if normalizeIDCell(existing[idCol]) == cleanID {

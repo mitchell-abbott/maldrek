@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/item8-5-post-task-hygiene` | Dec 29, 2026, 7:50 PM CST | Completed (Dec 29, 2026, 9:01 PM CST) | Deterministic post-task hygiene (maldrek clean, [maldrek.hygiene] auto_clean_on_delivery & receipt_ttl_days, S10 auto-clean, and advisory doctor state_disk_usage/git_worktrees diagnostics) swept clean with 0 open findings. |
+| `feat/item8-6-real-cases-only-findings` | Dec 29, 2026, 11:36 PM CST | In progress | Deterministic post-task hygiene (maldrek clean, [maldrek.hygiene] auto_clean_on_delivery & receipt_ttl_days, S10 auto-clean, and advisory doctor state_disk_usage/git_worktrees diagnostics) swept clean with 0 open findings. |
 
 ## Active Branch Steps & Kept Findings
 
@@ -66,6 +66,8 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `I83-VER-2` | Dropped | — | Dropped | VER-2 (verifier): Operational live binary rebuild after Round 2 fixes. — Dropped: Operational live binary rebuild step after Round 2 fixes (not a code defect). (Dec 28, 2026, 10:13 PM CST) |
 | `I83-Refactor-Nit-4` | Dropped | — | Dropped | Refactor-Nit-4 (refactoring): Pre-existing untouched isReservedStewardSkill in guard_subagent.go:378. — Dropped: Pre-existing untouched function out of branch scope. (Dec 28, 2026, 10:13 PM CST) |
 | `I84A-R1-D1` | Dropped | — | Dropped | internal/sweepprep/sweepprep.go:1834,2099 — grepArgs helper extraction — Dropped: Fails Rule-of-Three (only two sites) with intentional flag divergence because batched git grep must omit -m so hot symbols cannot starve other symbols. (Dec 29, 2026, 3:16 PM CST) |
+| `R1-1` | Keep | Bar #1 | Fixed | Normalize unpersisted triageCol/barCol/summaryCol in RecordFinding on 3-col/partial tables and persist --bar security guard markers into Summary under bar.real_cases_only |
+| `R1-2` | Keep | Bar #4 | Fixed | Clarify README.md:408 that bar.real_cases_only findings_hygiene applies to both single-file and per-branch Project Mode ledgers |
 
 ## Completed Branches
 

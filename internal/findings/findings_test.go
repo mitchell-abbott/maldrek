@@ -4800,6 +4800,385 @@ func TestRecordFindingRealCasesOnly(t *testing.T) {
 			t.Fatalf("global %s stateMode=%q", sm, resG.StateMode)
 		}
 	}
+
+	// 12. R1-1 (Spec v2): schema-aware column-persistence alignment across
+	// 3-col single-file/per-branch scaffolds, 4-col partial tables, and 2-col degenerate tables.
+	t.Run("R1_1_3ColDefaultScaffolds", func(t *testing.T) {
+		for _, modeTC := range []struct {
+			name        string
+			dirMode     bool
+			ledgerRel   string
+			scaffoldDoc string
+		}{
+			{
+				name:      "single_file",
+				dirMode:   false,
+				ledgerRel: filepath.Join("docs", "findings.md"),
+				scaffoldDoc: "# Findings & Sweep Log\n\n" +
+					"## Active Branch Steps & Kept Findings\n\n" +
+					"| ID | Status | Summary |\n" +
+					"| --- | --- | --- |\n" +
+					"| \u2014 | \u2014 | None yet |\n",
+			},
+			{
+				name:      "per_branch_dir",
+				dirMode:   true,
+				ledgerRel: filepath.Join("docs", "findings", "feat-rco-3col.md"),
+				scaffoldDoc: "# Sweep Log: `feat/rco-3col`\n\n" +
+					"| Branch | Status | Notes |\n" +
+					"| --- | --- | --- |\n" +
+					"| `feat/rco-3col` | In progress | Target: `main` |\n\n" +
+					"## Kept Findings\n\n" +
+					"| ID | Status | Summary |\n" +
+					"| --- | --- | --- |\n" +
+					"| \u2014 | \u2014 | None yet |\n",
+			},
+		} {
+			t.Run(modeTC.name, func(t *testing.T) {
+				initOpts := installer.InitOptions{
+					Timezone:      strPtr("UTC"),
+					ClockFormat:   strPtr("24h"),
+					RealCasesOnly: &realCasesTrue,
+					ScaffoldDocs:  false,
+				}
+				if modeTC.dirMode {
+					initOpts.DocsFindings = strPtr("docs/findings")
+				}
+				sRepo := newFindingsTestRepo(t, ctx, tmp, "rco_3col_"+modeTC.name, initOpts)
+				initGitRepo(t, sRepo, "feat/rco-3col")
+				sPath := filepath.Join(sRepo, modeTC.ledgerRel)
+				if err := os.MkdirAll(filepath.Dir(sPath), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(sPath, []byte(modeTC.scaffoldDoc), 0o644); err != nil {
+					t.Fatal(err)
+				}
+
+				// (b) --triage Dropped --status Open must fail closed before write; --status Dropped succeeds.
+				if _, err := RecordFinding(ctx, sRepo, RecordOptions{
+					FindingID: "F-TRIAGE-DROP",
+					Triage:    "Dropped",
+					Status:    "Open",
+					Summary:   "Unpersisted triage drop",
+					HomeDir:   home,
+					Now:       &fixedNow,
+				}); err == nil || !strings.Contains(err.Error(), "bar.real_cases_only is enabled") {
+					t.Fatalf("expected 3-col --triage Dropped --status Open to fail closed, got %v", err)
+				}
+				if got := readFileText(t, sPath); got != modeTC.scaffoldDoc {
+					t.Fatalf("rejected 3-col write mutated ledger:\n%s", got)
+				}
+				if _, err := RecordFinding(ctx, sRepo, RecordOptions{
+					FindingID: "F-STATUS-DROP",
+					Status:    "Dropped",
+					Summary:   "Speculative dropped via status",
+					HomeDir:   home,
+					Now:       &fixedNow,
+				}); err != nil {
+					t.Fatalf("3-col --status Dropped should pass: %v", err)
+				}
+
+				// (a) --bar "Bar #3" and backtick-wrapped "`Bar #3`" + --step + DryRun + idempotent re-record.
+				dryRes, err := RecordFinding(ctx, sRepo, RecordOptions{
+					FindingID: "F-3COL-BAR3",
+					Status:    "Open",
+					Bar:       "Bar #3",
+					Summary:   "Guard boundary",
+					Step:      "Round 1",
+					DryRun:    true,
+					HomeDir:   home,
+					Now:       &fixedNow,
+				})
+				if err != nil {
+					t.Fatalf("dry-run 3-col Bar #3: %v", err)
+				}
+				if dryRes.Written || dryRes.GuardInvariant != "" || !strings.Contains(dryRes.RenderedMarkdown, "\u2014 Guard invariant: Bar #3") {
+					t.Fatalf("unexpected dry-run 3-col Bar #3 result: %+v", dryRes)
+				}
+
+				barRes, err := RecordFinding(ctx, sRepo, RecordOptions{
+					FindingID: "F-3COL-BAR3",
+					Status:    "Open",
+					Bar:       "Bar #3",
+					Summary:   "Guard boundary",
+					Step:      "Round 1",
+					HomeDir:   home,
+					Now:       &fixedNow,
+				})
+				if err != nil {
+					t.Fatalf("3-col Bar #3: %v", err)
+				}
+				if barRes.GuardInvariant != "" || !strings.Contains(barRes.RenderedMarkdown, "\u2014 Guard invariant: Bar #3") {
+					t.Fatalf("unexpected 3-col Bar #3 result: %+v", barRes)
+				}
+				content := readFileText(t, sPath)
+				if !strings.Contains(content, "- **Round 1 (Dec 30, 2026, 05:00 UTC):** Guard boundary \u2014 Guard invariant: Bar #3") {
+					t.Fatalf("expected step bullet with Guard invariant suffix:\n%s", content)
+				}
+
+				// Backtick-wrapped `Bar #3` persists cleanly and round-trips.
+				if _, err := RecordFinding(ctx, sRepo, RecordOptions{
+					FindingID: "F-3COL-BT",
+					Status:    "Open",
+					Bar:       "`Bar #3`",
+					Summary:   "Backtick guard boundary",
+					HomeDir:   home,
+					Now:       &fixedNow,
+				}); err != nil {
+					t.Fatalf("3-col backtick `Bar #3`: %v", err)
+				}
+
+				// Idempotent re-record with Guard invariant already in summary does not duplicate suffix.
+				if _, err := RecordFinding(ctx, sRepo, RecordOptions{
+					FindingID: "F-3COL-BAR3",
+					Status:    "Closed",
+					Bar:       "Bar #3",
+					Summary:   "Guard boundary \u2014 Guard invariant: Bar #3",
+					HomeDir:   home,
+					Now:       &fixedNow,
+				}); err != nil {
+					t.Fatalf("idempotent 3-col Bar #3 re-record: %v", err)
+				}
+				if strings.Count(readFileText(t, sPath), "| `F-3COL-BAR3` | Closed | Guard boundary \u2014 Guard invariant: Bar #3 |") != 1 {
+					t.Fatalf("expected exactly one clean non-duplicated 3-col row:\n%s", readFileText(t, sPath))
+				}
+
+				// SEC-1 + --bar "Bar #3" does NOT append redundant Guard invariant suffix.
+				secRes, err := RecordFinding(ctx, sRepo, RecordOptions{
+					FindingID: "SEC-1",
+					Status:    "Open",
+					Bar:       "Bar #3",
+					Summary:   "Security check",
+					HomeDir:   home,
+					Now:       &fixedNow,
+				})
+				if err != nil {
+					t.Fatalf("3-col SEC-1 Bar #3: %v", err)
+				}
+				if strings.Contains(secRes.RenderedMarkdown, "Guard invariant:") {
+					t.Fatalf("SEC-1 must not append redundant Guard invariant suffix: %q", secRes.RenderedMarkdown)
+				}
+
+				// (c) --bar "Bar #3" + valid --real-case must NOT double-append Guard invariant.
+				rcRes, err := RecordFinding(ctx, sRepo, RecordOptions{
+					FindingID: "F-3COL-RC",
+					Status:    "Open",
+					Bar:       "Bar #3",
+					Summary:   "Real safety incident",
+					RealCase:  "Acme 2026-03-14 https://example.com/inc/7",
+					HomeDir:   home,
+					Now:       &fixedNow,
+				})
+				if err != nil {
+					t.Fatalf("3-col Bar #3 + real-case: %v", err)
+				}
+				if !strings.Contains(rcRes.RenderedMarkdown, "\u2014 Real case: Acme 2026-03-14") || strings.Contains(rcRes.RenderedMarkdown, "Guard invariant:") {
+					t.Fatalf("expected Real case suffix without double-appending Guard invariant: %q", rcRes.RenderedMarkdown)
+				}
+
+				// Pipe inside --bar is escaped cleanly in the persisted row.
+				if _, err := RecordFinding(ctx, sRepo, RecordOptions{
+					FindingID: "F-3COL-PIPE",
+					Status:    "Open",
+					Bar:       "Bar #3 | Safety",
+					Summary:   "Pipe safety",
+					HomeDir:   home,
+					Now:       &fixedNow,
+				}); err != nil {
+					t.Fatalf("3-col pipe in Bar #3: %v", err)
+				}
+				if !strings.Contains(readFileText(t, sPath), "Bar #3 \\| Safety") {
+					t.Fatalf("expected escaped pipe in 3-col row:\n%s", readFileText(t, sPath))
+				}
+
+				// Round-trip through ListFindings and CheckFindingsHygiene.
+				listed, err := ListFindings(ctx, sRepo, ListOptions{HomeDir: home})
+				if err != nil {
+					t.Fatalf("ListFindings round-trip: %v", err)
+				}
+				if len(listed.MissingRealCaseProvenance) != 0 {
+					t.Fatalf("expected 0 missing provenance after 3-col round-trip, got %v", listed.MissingRealCaseProvenance)
+				}
+				hyg, err := CheckFindingsHygiene(ctx, sRepo, HygieneOptions{
+					BaseRef: "main",
+					HomeDir: home,
+				})
+				if err != nil || !hyg.OK {
+					t.Fatalf("CheckFindingsHygiene round-trip failed: ok=%v err=%v detail=%q", hyg.OK, err, hyg.Check.Detail)
+				}
+			})
+		}
+
+		// When bar.real_cases_only = false, 3-col --bar "Bar #3" MUST NOT mutate Summary.
+		off3Repo := newFindingsTestRepo(t, ctx, tmp, "rco_3col_off", installer.InitOptions{
+			RealCasesOnly: &realCasesFalse,
+			ScaffoldDocs:  false,
+		})
+		initGitRepo(t, off3Repo, "feat/off-3col")
+		off3Path := filepath.Join(off3Repo, "docs", "findings.md")
+		if err := os.MkdirAll(filepath.Dir(off3Path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(off3Path, []byte("# Findings\n\n## Kept Findings\n\n| ID | Status | Summary |\n| --- | --- | --- |\n| \u2014 | \u2014 | None yet |\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		offRes, err := RecordFinding(ctx, off3Repo, RecordOptions{
+			FindingID: "F-OFF-BAR3",
+			Status:    "Open",
+			Bar:       "Bar #3",
+			Summary:   "Unmutated summary",
+			HomeDir:   home,
+			Now:       &fixedNow,
+		})
+		if err != nil {
+			t.Fatalf("off 3-col Bar #3: %v", err)
+		}
+		if strings.Contains(offRes.RenderedMarkdown, "Guard invariant:") {
+			t.Fatalf("real_cases_only=false must not mutate Summary: %q", offRes.RenderedMarkdown)
+		}
+	})
+
+	t.Run("R1_1_4ColPartialTables", func(t *testing.T) {
+		// 1. | ID | Bar | Status | Summary | (missing Triage)
+		barOnlyRepo := newFindingsTestRepo(t, ctx, tmp, "rco_4col_bar", installer.InitOptions{
+			Timezone:      strPtr("UTC"),
+			ClockFormat:   strPtr("24h"),
+			RealCasesOnly: &realCasesTrue,
+			ScaffoldDocs:  false,
+		})
+		initGitRepo(t, barOnlyRepo, "feat/4col-bar")
+		barOnlyPath := filepath.Join(barOnlyRepo, "docs", "findings.md")
+		if err := os.MkdirAll(filepath.Dir(barOnlyPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		barOnlyDoc := "# Findings\n\n## Kept Findings\n\n| ID | Bar | Status | Summary |\n| --- | --- | --- | --- |\n| \u2014 | \u2014 | \u2014 | None yet |\n"
+		if err := os.WriteFile(barOnlyPath, []byte(barOnlyDoc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := RecordFinding(ctx, barOnlyRepo, RecordOptions{
+			FindingID: "F-4BAR-DROP",
+			Triage:    "Dropped",
+			Status:    "Open",
+			Summary:   "No triage column",
+			HomeDir:   home,
+			Now:       &fixedNow,
+		}); err == nil || !strings.Contains(err.Error(), "bar.real_cases_only is enabled") {
+			t.Fatalf("expected 4-col Bar-only --triage Dropped --status Open to fail closed, got %v", err)
+		}
+		b4Res, err := RecordFinding(ctx, barOnlyRepo, RecordOptions{
+			FindingID: "F-4BAR-OK",
+			Bar:       "Bar #3",
+			Status:    "Open",
+			Summary:   "Persists in Bar col",
+			HomeDir:   home,
+			Now:       &fixedNow,
+		})
+		if err != nil {
+			t.Fatalf("4-col Bar-only Bar #3 failed: %v", err)
+		}
+		if strings.Contains(b4Res.RenderedMarkdown, "Guard invariant:") {
+			t.Fatalf("4-col Bar-only should persist Bar directly without summary append: %q", b4Res.RenderedMarkdown)
+		}
+		if listed, err := ListFindings(ctx, barOnlyRepo, ListOptions{HomeDir: home}); err != nil || len(listed.MissingRealCaseProvenance) != 0 {
+			t.Fatalf("4-col Bar-only round-trip: err=%v missing=%v", err, listed.MissingRealCaseProvenance)
+		}
+
+		// 2. | ID | Triage | Status | Summary | (missing Bar)
+		triageOnlyRepo := newFindingsTestRepo(t, ctx, tmp, "rco_4col_triage", installer.InitOptions{
+			Timezone:      strPtr("UTC"),
+			ClockFormat:   strPtr("24h"),
+			RealCasesOnly: &realCasesTrue,
+			ScaffoldDocs:  false,
+		})
+		initGitRepo(t, triageOnlyRepo, "feat/4col-triage")
+		triageOnlyPath := filepath.Join(triageOnlyRepo, "docs", "findings.md")
+		if err := os.MkdirAll(filepath.Dir(triageOnlyPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		triageOnlyDoc := "# Findings\n\n## Kept Findings\n\n| ID | Triage | Status | Summary |\n| --- | --- | --- | --- |\n| \u2014 | \u2014 | \u2014 | None yet |\n"
+		if err := os.WriteFile(triageOnlyPath, []byte(triageOnlyDoc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := RecordFinding(ctx, triageOnlyRepo, RecordOptions{
+			FindingID: "F-4TR-DROP",
+			Triage:    "Dropped",
+			Status:    "Open",
+			Summary:   "Persists Dropped in Triage col",
+			HomeDir:   home,
+			Now:       &fixedNow,
+		}); err != nil {
+			t.Fatalf("4-col Triage-only --triage Dropped --status Open should pass: %v", err)
+		}
+		t4Res, err := RecordFinding(ctx, triageOnlyRepo, RecordOptions{
+			FindingID: "F-4TR-BAR3",
+			Bar:       "Bar #3",
+			Status:    "Open",
+			Summary:   "Persists guard in Summary",
+			HomeDir:   home,
+			Now:       &fixedNow,
+		})
+		if err != nil {
+			t.Fatalf("4-col Triage-only Bar #3 failed: %v", err)
+		}
+		if !strings.Contains(t4Res.RenderedMarkdown, "\u2014 Guard invariant: Bar #3") {
+			t.Fatalf("4-col Triage-only should append Guard invariant suffix: %q", t4Res.RenderedMarkdown)
+		}
+		if listed, err := ListFindings(ctx, triageOnlyRepo, ListOptions{HomeDir: home}); err != nil || len(listed.MissingRealCaseProvenance) != 0 {
+			t.Fatalf("4-col Triage-only round-trip: err=%v missing=%v", err, listed.MissingRealCaseProvenance)
+		}
+	})
+
+	t.Run("R1_1_2ColDegenerateTable", func(t *testing.T) {
+		twoColRepo := newFindingsTestRepo(t, ctx, tmp, "rco_2col", installer.InitOptions{
+			Timezone:      strPtr("UTC"),
+			ClockFormat:   strPtr("24h"),
+			RealCasesOnly: &realCasesTrue,
+			ScaffoldDocs:  false,
+		})
+		initGitRepo(t, twoColRepo, "feat/2col")
+		twoColPath := filepath.Join(twoColRepo, "docs", "findings.md")
+		if err := os.MkdirAll(filepath.Dir(twoColPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		twoColDoc := "# Findings\n\n## Kept Findings\n\n| ID | Status |\n| --- | --- |\n| \u2014 | \u2014 |\n"
+		if err := os.WriteFile(twoColPath, []byte(twoColDoc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			name string
+			opts RecordOptions
+		}{
+			{"bar3", RecordOptions{FindingID: "F-2C-BAR3", Bar: "Bar #3", Status: "Open", Summary: "Unpersisted", HomeDir: home, Now: &fixedNow}},
+			{"real_case", RecordOptions{FindingID: "F-2C-RC", Status: "Open", Summary: "Acme 2026-03-14 https://example.com/1", RealCase: "Acme 2026-03-14 https://example.com/1", HomeDir: home, Now: &fixedNow}},
+			{"guard_inv", RecordOptions{FindingID: "F-2C-GI", Status: "Open", Summary: "Boundary", GuardInvariant: "docs/intent.md 1.28", HomeDir: home, Now: &fixedNow}},
+		} {
+			if _, err := RecordFinding(ctx, twoColRepo, tc.opts); err == nil || !strings.Contains(err.Error(), "bar.real_cases_only is enabled") {
+				t.Fatalf("2-col %s should fail closed before write, got %v", tc.name, err)
+			}
+		}
+		if got := readFileText(t, twoColPath); got != twoColDoc {
+			t.Fatalf("rejected 2-col writes mutated ledger:\n%s", got)
+		}
+		// SEC-1 and --status Dropped still succeed on 2-col table because ID and Status are persisted.
+		if _, err := RecordFinding(ctx, twoColRepo, RecordOptions{
+			FindingID: "SEC-1",
+			Status:    "Open",
+			Summary:   "Security ID persisted",
+			HomeDir:   home,
+			Now:       &fixedNow,
+		}); err != nil {
+			t.Fatalf("2-col SEC-1 should pass: %v", err)
+		}
+		if _, err := RecordFinding(ctx, twoColRepo, RecordOptions{
+			FindingID: "F-2C-DROP",
+			Status:    "Dropped",
+			Summary:   "Dropped status persisted",
+			HomeDir:   home,
+			Now:       &fixedNow,
+		}); err != nil {
+			t.Fatalf("2-col --status Dropped should pass: %v", err)
+		}
+	})
 }
 
 func TestFindingsHygieneRealCasesOnly(t *testing.T) {
