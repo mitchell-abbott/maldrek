@@ -1686,8 +1686,8 @@ func TestListFindingsSingleFileParsingAndStatusFilters(t *testing.T) {
 		t.Fatalf("unexpected counts: total=%d open=%d closed=%d dropped=%d followup=%d",
 			allRes.TotalCount, allRes.OpenCount, allRes.ClosedCount, allRes.DroppedCount, allRes.OpenFollowupCount)
 	}
-	if allRes.MaxFollowupsBeforeCheckin != 2 || allRes.FollowupCheckinRequired {
-		t.Fatalf("expected max=2 checkin=false, got max=%d checkin=%v", allRes.MaxFollowupsBeforeCheckin, allRes.FollowupCheckinRequired)
+	if allRes.MaxFollowupsBeforeCheckin != 0 || allRes.FollowupCheckinRequired {
+		t.Fatalf("expected standard default max=0 checkin=false, got max=%d checkin=%v", allRes.MaxFollowupsBeforeCheckin, allRes.FollowupCheckinRequired)
 	}
 	wantMissing := []string{"D-3", "D-4", "D-5", "D-6"}
 	if !reflect.DeepEqual(allRes.MissingDropReasons, wantMissing) {
@@ -1860,7 +1860,7 @@ func TestListFindingsFollowupCheckinBoundary(t *testing.T) {
 		}
 	}
 
-	// Standard profile: max_followups_before_checkin = 2.
+	// Standard profile defaults to zero-halt max_followups_before_checkin = 0.
 	if _, err := installer.InitRepo(ctx, stdRepo, installer.InitOptions{
 		Profile:      strPtr("standard"),
 		ScaffoldDocs: false,
@@ -1872,13 +1872,31 @@ func TestListFindingsFollowupCheckinBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Exactly at max (2 <= 2): FollowupCheckinRequired == false.
+	// Default standard (max_followups_before_checkin == 0): 3 open follow-ups do NOT trigger checkin.
 	atMaxDoc := "# Findings\n\n## Active Branch Steps & Kept Findings\n\n" +
 		"| ID | Triage | Bar | Status | Summary |\n" +
 		"| --- | --- | --- | --- | --- |\n" +
 		"| `FU-1` | Follow-up | Bug | Open | First |\n" +
 		"| `FU-2` | Follow-up | Bug | In progress | Second |\n" +
 		"| `FU-3` | Follow-up | Bug | Closed | Already closed |\n"
+	aboveMaxDoc := atMaxDoc + "| `FU-4` | Follow-up | Bug | Open | Third triggers checkin |\n"
+	if err := os.WriteFile(stdPath, []byte(aboveMaxDoc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	resDefaultStd, err := ListFindings(ctx, stdRepo, ListOptions{HomeDir: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resDefaultStd.OpenFollowupCount != 3 || resDefaultStd.MaxFollowupsBeforeCheckin != 0 || resDefaultStd.FollowupCheckinRequired {
+		t.Fatalf("default standard boundary: got open_followup=%d max=%d required=%v",
+			resDefaultStd.OpenFollowupCount, resDefaultStd.MaxFollowupsBeforeCheckin, resDefaultStd.FollowupCheckinRequired)
+	}
+
+	// Explicitly configuring max_followups_before_checkin = 2 via .maldrek.local.toml enforces the boundary.
+	if err := os.WriteFile(filepath.Join(stdRepo, config.LocalConfigFilename), []byte("[maldrek.hygiene]\nmax_followups_before_checkin = 2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Exactly at max (2 <= 2): FollowupCheckinRequired == false.
 	if err := os.WriteFile(stdPath, []byte(atMaxDoc), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -1892,7 +1910,6 @@ func TestListFindingsFollowupCheckinBoundary(t *testing.T) {
 	}
 
 	// Above max (3 > 2): FollowupCheckinRequired == true (even when StatusFilter filters them out of Items).
-	aboveMaxDoc := atMaxDoc + "| `FU-4` | Follow-up | Bug | Open | Third triggers checkin |\n"
 	if err := os.WriteFile(stdPath, []byte(aboveMaxDoc), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -2910,6 +2927,22 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 			t.Fatalf("MissingDropReasons = %v, want [D-1]", res.MissingDropReasons)
 		}
 
+		// Default standard profile returns advisory WARN (OK=true).
+		advRep, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{
+			RequireZeroOpen: true,
+			HomeDir:         home,
+		})
+		if err != nil {
+			t.Fatalf("CheckFindingsHygiene(advisory): %v", err)
+		}
+		if !advRep.OK || advRep.Check.Status != checks.StatusWarn {
+			t.Fatalf("expected default standard advisory WARN (ok=true), got ok=%v check=%+v", advRep.OK, advRep.Check)
+		}
+
+		// Pinning workflow.findings_hygiene_mode = "enforce" fails closed.
+		if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte("[maldrek.workflow]\nfindings_hygiene_mode = \"enforce\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		rep, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{
 			RequireZeroOpen: true,
 			HomeDir:         home,
@@ -2954,6 +2987,9 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 			Profile:      strPtr("standard"),
 			ScaffoldDocs: true,
 		})
+		if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte("[maldrek.workflow]\nfindings_hygiene_mode = \"enforce\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		initGitRepo(t, repo, "feat/current")
 		findingsPath := filepath.Join(repo, "docs", "findings.md")
 
@@ -3007,6 +3043,9 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 			Profile:      strPtr("standard"),
 			ScaffoldDocs: true,
 		})
+		if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte("[maldrek.workflow]\nfindings_hygiene_mode = \"enforce\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		initGitRepo(t, repo, "main")
 		findingsPath := filepath.Join(repo, "docs", "findings.md")
 
@@ -3230,13 +3269,28 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("RecordFinding external: %v", err)
 		}
-		extRep, err := CheckFindingsHygiene(ctx, globalRepo, HygieneOptions{
+		extAdvRep, err := CheckFindingsHygiene(ctx, globalRepo, HygieneOptions{
 			Branch:          "feat/ext-h",
 			RequireZeroOpen: true,
 			HomeDir:         extHome,
 		})
+		if err != nil || !extAdvRep.OK || extAdvRep.Check.Status != checks.StatusWarn {
+			t.Fatalf("external mode default standard expected advisory WARN, got err=%v rep=%+v", err, extAdvRep)
+		}
+		extEnfCfg, err := config.DefaultConfigForProfile("strict")
+		if err != nil {
+			t.Fatal(err)
+		}
+		extEnfCfg.Mode = config.ModeGlobal
+		extEnfCfg.Projectless.StateMode = "external"
+		extRep, err := CheckFindingsHygiene(ctx, globalRepo, HygieneOptions{
+			Branch:          "feat/ext-h",
+			RequireZeroOpen: true,
+			Config:          extEnfCfg,
+			HomeDir:         extHome,
+		})
 		if err != nil || extRep.OK || extRep.Check.Status != checks.StatusFail {
-			t.Fatalf("external mode with open finding expected FAIL, got err=%v rep=%+v", err, extRep)
+			t.Fatalf("external mode with open finding (enforce) expected FAIL, got err=%v rep=%+v", err, extRep)
 		}
 
 		// Zero-value JSON contracts: non-nil arrays [] (never null), no HTML escaping, secret redaction.
@@ -3676,6 +3730,7 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 			t.Fatal(err)
 		}
 		ucOpts := config.DefaultUserConfigInitOptions()
+		ucOpts.Profile = "strict"
 		ucOpts.StateMode = "external"
 		ucOpts.Force = true
 		if _, err := config.WriteUserConfig(ucPath, ucOpts); err != nil {
@@ -3882,9 +3937,26 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 			t.Fatalf("ListFindings did not honor injected Env/Platform: err=%v res=%+v", err, listRes)
 		}
 
-		// CheckFindingsHygiene with injected Env/Platform must detect the open finding in xdgState.
+		// CheckFindingsHygiene with injected Env/Platform must detect the open finding in xdgState
+		// (advisory WARN under default standard, FAIL under enforce).
+		hygAdvRes, err := CheckFindingsHygiene(ctx, extRepo, HygieneOptions{
+			RequireZeroOpen: true,
+			HomeDir:         envHome,
+			Env:             injEnv,
+			Platform:        "linux",
+		})
+		if err != nil || !hygAdvRes.OK || hygAdvRes.Check.Status != checks.StatusWarn || hygAdvRes.List == nil || !strings.HasPrefix(hygAdvRes.List.File, resolvedXDGState) {
+			t.Fatalf("CheckFindingsHygiene(advisory) did not honor injected Env/Platform: err=%v res=%+v", err, hygAdvRes)
+		}
+		enfCfg, err := config.DefaultConfigForProfile("strict")
+		if err != nil {
+			t.Fatal(err)
+		}
+		enfCfg.Mode = config.ModeGlobal
+		enfCfg.Projectless.StateMode = "external"
 		hygRes, err := CheckFindingsHygiene(ctx, extRepo, HygieneOptions{
 			RequireZeroOpen: true,
+			Config:          enfCfg,
 			HomeDir:         envHome,
 			Env:             injEnv,
 			Platform:        "linux",
@@ -4261,6 +4333,7 @@ func TestCommitModeFindingsMonorepoSubpathInvalidRefTreeAndOversize(t *testing.T
 	cfg.Mode = config.ModeProject
 	cfg.Docs.Findings = "docs/findings.md"
 	cfg.Git.DefaultBranch = "main"
+	cfg.Workflow.FindingsHygieneMode = "enforce"
 
 	runGit := func(args ...string) {
 		t.Helper()
@@ -4383,6 +4456,7 @@ func TestCheckFindingsHygienePreResolvedGitFastPath(t *testing.T) {
 	cfg.Mode = config.ModeProject
 	cfg.Docs.Findings = "docs/findings.md"
 	cfg.Git.DefaultBranch = "main"
+	cfg.Workflow.FindingsHygieneMode = "enforce"
 
 	// Invalid BaseRef still fails closed even when PreResolvedGit says clean+untouched.
 	_, err = CheckFindingsHygiene(ctx, repo, HygieneOptions{

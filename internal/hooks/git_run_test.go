@@ -73,7 +73,9 @@ func TestHooksGitRunHardeningRegressions(t *testing.T) {
 
 	t.Run("PrePushEmptyStdinPreCommitEnvDeleteOnlyAndDedup", func(t *testing.T) {
 		t.Parallel()
-		repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+		strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
+			"\n[maldrek.workflow]\nstate_machine = \"off\"\n"
+		repo, home, env := initTestGitRepo(t, strictTOML)
 		baseSHA := runTestGit(t, repo, "rev-parse", "HEAD")
 
 		// Empty stdin on default branch blocks direct default-branch push.
@@ -206,7 +208,10 @@ func TestHooksGitRunHardeningRegressions(t *testing.T) {
 
 	t.Run("PreCommitSinglePassNoRenamesMoveDetection", func(t *testing.T) {
 		t.Parallel()
-		codexProjectTOML := strings.Replace(minimalProjectTOML, `harnesses = ["claude"]`, `harnesses = ["codex"]`, 1)
+		codexProjectTOML := strings.Replace(
+			strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1),
+			`harnesses = ["claude"]`, `harnesses = ["codex"]`, 1,
+		)
 		repo, home, env := initTestGitRepo(t, codexProjectTOML)
 
 		if _, err := installer.SyncRepo(ctx, repo, installer.SyncOptions{}); err != nil {
@@ -517,7 +522,8 @@ func TestHooksGitRunHardeningRegressions(t *testing.T) {
 
 	t.Run("PRE130C_R2_3_IgnorecaseRefPrefixPrePushGuards", func(t *testing.T) {
 		t.Parallel()
-		repo, home, baseEnv := initTestGitRepo(t, minimalProjectTOML)
+		strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)
+		repo, home, baseEnv := initTestGitRepo(t, strictTOML)
 		runGit := func(args ...string) string {
 			t.Helper()
 			res, err := gitutil.RunGit(ctx, repo, args...)
@@ -655,7 +661,11 @@ func TestGitHooksRunRollingReleaseBaseRefOverride(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
-	repo, home, baseEnv := initTestGitRepo(t, minimalProjectTOML)
+	strictTOML := strings.Replace(
+		strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1),
+		`harnesses = ["claude"]`, "harnesses = [\"claude\"]\nrequire_specialist_skills = false", 1,
+	) + "\n[maldrek.workflow]\nstate_machine = \"off\"\nsiblings_checked_mode = \"off\"\n\n[maldrek.specialists]\nrequire_explicit_model = \"off\"\n"
+	repo, home, baseEnv := initTestGitRepo(t, strictTOML)
 	cloneEnv := func(extra map[string]string) map[string]string {
 		out := make(map[string]string, len(baseEnv)+len(extra))
 		for k, v := range baseEnv {

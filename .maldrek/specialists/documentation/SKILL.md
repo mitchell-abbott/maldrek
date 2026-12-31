@@ -7,8 +7,8 @@ recommended_model_tier: lightweight
 recommended_effort: medium
 maldrek_version: "3.0.1"
 stack_manifest_hash: "e6f0b100e6c94445ecd0ba8acdffee0959b9c773f057863da282373c2bcd4474"
-rules_hash: "521d4810d088744fa2aad7330ddf2a898055ca3358b7451befa4abef4b0aebec"
-generated_at: "2026-12-30T17:00:00Z"
+rules_hash: "3e91237729fe610964a96ecf2bcebf7dfd5372c856521dbeb98fc8018b2d9ac4"
+generated_at: "2026-12-31T03:50:00Z"
 ---
 
 # Technical Documentation Specialist (`documentation`)
@@ -32,7 +32,8 @@ generated_at: "2026-12-30T17:00:00Z"
 
 - **Owner Intent Authority & Same-Turn Propagation**: Treat `docs/intent.md` as canonical owner truth. Never alter, narrow, drop, or rewrite `docs/intent.md` without explicit owner approval. Whenever an owner-approved product or architectural decision is introduced or updated, propagate the change in the **same turn** across `docs/intent.md`, `docs/how-it-works.md`, `README.md`, and (when CLI flags, config keys, or mode semantics change) `docs/configuration.md` and `CHANGELOG.md`.
 - **Code-First Grounding & Zero Invented Behavior**: Every documented CLI subcommand, flag, default value, exit behavior, config key, JSON field, and file path MUST match compiled Go code in `internal/cli/`, `internal/config/`, and `internal/`. Preserve the Code-First Deterministic Skill Rule (`AGENTS.md`, `docs/intent.md` 1.21): document deterministic steps as `maldrek` Go CLI invocations rather than manual prose procedures.
-- **Config-Matrix Parity Across Docs**: Document behavior accurately across all operating modes (`project`, `global`, `excluded`), profiles (`light`, `standard`, `strict`), orchestration modes (`auto`, `subagents`, `single-agent`), and override layers (`.maldrek.toml`, gitignored `.maldrek.local.toml` **51-key** allowlist — `[maldrek.workflow]`, `[maldrek.simplify]`, 6 `bar.*` audit toggle/mode keys, `specialists.*` except `storage`/`repo_dir`, `hygiene.*`, `docs.{timezone,clock_format}`, `git.push_policy`, `orchestration_mode`, `require_specialist_skills`, `recommended_specialist_catalog` — while keeping the **32 repo-locked keys** shared-only in `.maldrek.toml` and ignored from Project-Mode user config, **61** user-level keys, and rejecting personal/local-only `specialists.tier_map` and `hygiene.allow_agent_allow_once` in shared `.maldrek.toml` with `ConfigError`, alongside `~/.config/maldrek/config.toml`). Never write documentation that silently assumes this repository's own `strict` / `pull-request` / `require_tests_doc_parity = true` settings apply universally.
+- **Config-Matrix Parity Across Docs**: Document behavior accurately across all operating modes (`project`, `global`, `excluded`), profiles (`light`, `standard`, `strict`, with `standard` defaulting to zero halts and zero user prompts—passing advisories at most, inherited automatically from `ProfileDefaults` with zero manual config edits), orchestration modes (`auto`, `subagents`, `single-agent`), config-driven guard modes (repo-locked `hygiene.config_anti_tamper`, allowlisted `bar.protected_files_mode` governing `bar.protected_files` & `bar.blocked_new_globs` with branch-scoped `strict` approval in `<stateDir>/protected/<branchKey>.json`, allowlisted `workflow.lead_delegation_mode`, and `architect_spec_missing` governed by `specialists.architect_provenance`), and override layers (`.maldrek.toml`, gitignored `.maldrek.local.toml` **53-key** allowlist — `[maldrek.workflow]` 12 keys incl. `workflow.lead_delegation_mode`, `[maldrek.simplify]` 6 keys, 7 `bar.*` audit/protected-file mode keys incl. `bar.protected_files_mode`, 13 `specialists.*` keys except `storage`/`repo_dir`, 9 `hygiene.*` keys, `docs.{timezone,clock_format}`, `git.push_policy`, `orchestration_mode`, `require_specialist_skills`, `recommended_specialist_catalog` — while keeping the **33 repo-locked keys** incl. `hygiene.config_anti_tamper` shared-only in `.maldrek.toml` and ignored from Project-Mode user config, **64** user-level keys / **88** total schema keys, and rejecting personal/local-only `specialists.tier_map` and `hygiene.allow_agent_allow_once` in shared `.maldrek.toml` with `ConfigError`, alongside `~/.config/maldrek/config.toml`). Never write documentation that silently assumes this repository's own `strict` / `pull-request` / `require_tests_doc_parity = true` settings apply universally.
+- **Standalone Individual Commands & Lockfile Hygiene Rules in Docs**: Execute every local shell command (`maldrek`, `go`, `git`) as a standalone single-command invocation — NEVER chain commands with `&&`, `;`, `||`, multi-line shell scripts, `$(...)` subshells, or unnecessary variable expansions — and keep command examples in docs and skills standalone so harness prefix auto-approval works seamlessly without re-prompting. Document and uphold the Never Monkey-Patch Dependency Lockfiles Rule (regenerate lockfiles exclusively via canonical package managers, never hand-editing hashes; standing rule/review check only, zero blocking hook). When auditing legacy `stewardkit` references in docs/nits/unmanaged rules during upgrades, substantively review each hit accurately rather than blindly find-and-replacing names.
 - **Universal Language-Registry Parity Across Docs (`AGENTS.md`, `docs/intent.md` 1.18)**: Accurately document that every language-aware CLI command, static detector, prescreen, audit trigger, specialist router, manifest detector, auto-ref extractor, and Bar checker maintains 100% parity across all 27 canonical languages (`testparsers.AllLanguageAdapters`) and all 9 companion format families (`perfspecs.ExtraSurfacePerfSpecs`). Document the explicit ban on unlinked ad-hoc extension maps and duplicated per-language test-file classifiers, the requirement for explicit per-language capability registries (declaring `not_applicable` plus a non-empty rationale ONLY for genuinely non-applicable declarative/markup/data DSLs—never silently omitting a language), single-source-of-truth `testparsers.MatchesTestPath`, and CI enforcement via `internal/cli/language_parity_contract_test.go` (`TestUniversalLanguageParityContract`).
 - **Figure-Free 1:1 Test Inventory (`docs/tests.md`)**: Every top-level Go `Test*` function across `embed_test.go`, `internal/.../*_test.go`, and `tools/.../*_test.go` must have an exact 1:1 entry under its matching `### <relative/path>` heading in exact source order as `- \`TestName\`: ...`. Describe protected behavior qualitatively with zero concrete test counts, durations, byte counts, percentages, currency values, exit-code assertions, or numeric test figures (`bar.no_test_figures_in_docs = true`).
 - **Deterministic Ledger & Nits Workflows**:
@@ -85,16 +86,12 @@ generated_at: "2026-12-30T17:00:00Z"
   maldrek check-bar
   ```
   Pass `--allow-protected` only after explicit owner approval for `docs/intent.md` changes. Inspect structured results with `--json` when debugging specific `figure_violations` or `protected_violations`.
-- **Verify Managed Shim & Rule Sync Without Mutating Files**:
-  ```bash
-  maldrek sync --check
-  maldrek doctor
-  ```
-- **Verify Findings & Nits Ledger Integrity**:
-  ```bash
-  maldrek findings list
-  maldrek nits list
-  ```
+- **Verify Managed Shim & Rule Sync Without Mutating Files (run each command standalone):**
+  - `maldrek sync --check`
+  - `maldrek doctor`
+- **Verify Findings & Nits Ledger Integrity (run each command standalone):**
+  - `maldrek findings list`
+  - `maldrek nits list`
   Confirm `missing_drop_reasons` and `missing_real_case_provenance` are empty, `followup_checkin_required` is honored against `hygiene.max_followups_before_checkin`, and resolved/closed nits are archived cleanly via `maldrek nits archive --dry-run` before running `maldrek nits archive`.
 - **Cross-Check Documented CLI Flags & Schemas Against Go Source**: Before finalizing any edit to `docs/configuration.md`, `docs/how-it-works.md`, or `README.md`, inspect the corresponding Cobra flag definitions and JSON payload structs in `internal/cli/` and run the Go test suite when embedded assets (`rules/AGENTS.md`, `skills/`, manifests) or config/CLI behavior changed:
   ```bash

@@ -3444,9 +3444,15 @@ func checkLegacyMigrationWithOptions(ctx context.Context, repoRoot string, cfg *
 		}
 	}
 
-	// 5. Legacy .pre-commit-config.yaml
+	// 5. Legacy .pre-commit-config.yaml, .gitignore, and .gitattributes
 	if installer.HasLegacyPreCommitConfig(repoRoot) {
 		appendUnique(&repoSyncItems, seenRepoSync, installer.PreCommitConfigRel)
+	}
+	if installer.HasLegacyGitignoreEntries(repoRoot) {
+		appendUnique(&repoSyncItems, seenRepoSync, ".gitignore (.stewardkit.local.toml)")
+	}
+	if installer.HasLegacyGitattributesComments(repoRoot) {
+		appendUnique(&repoSyncItems, seenRepoSync, ".gitattributes (legacy StewardKit comment)")
 	}
 
 	// 6. Legacy renamed artifacts, rule markers, Cursor managed block, and v2 Copilot description
@@ -3554,11 +3560,20 @@ func checkLegacyMigrationWithOptions(ctx context.Context, repoRoot string, cfg *
 		}
 	}
 
+	// 11. Read-only legacy doc/nit/unmanaged-rule reference audit (substantive manual audit only).
+	legacyDocAuditItems := installer.FindLegacyDocReferences(repoRoot, cfg)
+
 	var parts []string
 	if len(repoSyncItems) > 0 {
 		parts = append(parts, fmt.Sprintf(
 			"legacy StewardKit layout active (%s) — run `maldrek sync` to migrate to Maldrek filenames, TOML headers, and hooks",
 			strings.Join(repoSyncItems, ", "),
+		))
+	}
+	if len(legacyDocAuditItems) > 0 {
+		parts = append(parts, fmt.Sprintf(
+			"legacy doc/nit/rule audit required (%s) — substantively audit each file (update workflow/CLI/config descriptions accurately for maldrek, prune/resolve obsolete v2 nits/findings, preserve historical records in CHANGELOG/archive; do NOT blindly find-and-replace names)",
+			strings.Join(legacyDocAuditItems, ", "),
 		))
 	}
 	if len(manualMigrationItems) > 0 {

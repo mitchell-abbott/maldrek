@@ -956,7 +956,7 @@ func TestBatch2ACompactReminderProfileActionsAndHints(t *testing.T) {
 		wantCoordHint bool
 	}{
 		{"strict", "on phase escalation; state a concise 1-line model/effort note on routine Turn 0", true},
-		{"standard", "on phase escalation; state a concise 1-line model/effort note on routine Turn 0", true},
+		{"standard", "State a concise 1-line model/effort note only (never pause)", false},
 		{"light", "State a concise 1-line model/effort note only (never pause)", false},
 	} {
 		t.Run(tc.profile, func(t *testing.T) {
@@ -1145,14 +1145,10 @@ func TestCompactReminder_CoordinatorModelRoutingActionMatrix(t *testing.T) {
 			forbid:     []string{"Switch your active model/effort losslessly"},
 		},
 		{
-			routing: "auto",
-			profile: "standard",
-			wantSubstr: []string{
-				"- **Coordinator Action:**",
-				"Switch your active model/effort losslessly where natively supported by the harness",
-				"on phase escalation",
-				"when native lossless self-switching is unavailable",
-			},
+			routing:    "auto",
+			profile:    "standard",
+			wantSubstr: []string{"- **Coordinator Action:**", "State a concise 1-line model/effort note only (never pause)."},
+			forbid:     []string{"Switch your active model/effort losslessly"},
 		},
 		{
 			routing: "auto",
@@ -1170,14 +1166,10 @@ func TestCompactReminder_CoordinatorModelRoutingActionMatrix(t *testing.T) {
 			wantSubstr: []string{"- **Coordinator Action:**", "State a concise 1-line model/effort note only (never pause)."},
 		},
 		{
-			routing: "advisory",
-			profile: "standard",
-			wantSubstr: []string{
-				"- **Coordinator Action:**",
-				"Pause and verify with the user",
-				"on phase escalation; state a concise 1-line model/effort note on routine Turn 0",
-			},
-			forbid: []string{"Switch your active model/effort losslessly"},
+			routing:    "advisory",
+			profile:    "standard",
+			wantSubstr: []string{"- **Coordinator Action:**", "State a concise 1-line model/effort note only (never pause)."},
+			forbid:     []string{"Switch your active model/effort losslessly", "Pause and verify"},
 		},
 		{
 			routing: "advisory",

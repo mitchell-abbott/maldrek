@@ -1149,11 +1149,17 @@ func runFoldedBarGateChecksWithResolvedGit(
 	allowProtected bool,
 	protBaseRef *string,
 	resolvedGitIn *checkbar.ResolvedGitInput,
+	homeDir string,
+	currentBranch string,
+	env map[string]string,
 ) ([]checks.CheckResult, error) {
 	batchRes, err := checkbar.RunFoldedBarGatesBatch(ctx, repoRoot, cfg, checkbar.FoldedBarGatesBatchOptions{
 		AllowProtected: allowProtected,
 		BaseRef:        protBaseRef,
 		ResolvedGit:    resolvedGitIn,
+		HomeDir:        homeDir,
+		CurrentBranch:  currentBranch,
+		Env:            env,
 	})
 	if err != nil {
 		return nil, wrapCheckBarError(err)
@@ -1274,6 +1280,46 @@ func runPreSweepChecksWithResolvedGit(
 	explicitBaseRef *string,
 	resolvedGitIn *checkbar.ResolvedGitInput,
 ) ([]checks.CheckResult, []findings.NonConvergenceWarning, error) {
+	return runPreSweepChecksWithEnv(
+		ctx,
+		repoRoot,
+		cfg,
+		branch,
+		effectiveBase,
+		dirty,
+		dirtyFiles,
+		allowProtected,
+		allowDirty,
+		ackNonConvergence,
+		homeDir,
+		nil,
+		resolvedDiffBase,
+		diskUsageFn,
+		baselineMode,
+		explicitBaseRef,
+		resolvedGitIn,
+	)
+}
+
+func runPreSweepChecksWithEnv(
+	ctx context.Context,
+	repoRoot string,
+	cfg *config.Config,
+	branch string,
+	effectiveBase string,
+	dirty bool,
+	dirtyFiles []string,
+	allowProtected bool,
+	allowDirty bool,
+	ackNonConvergence bool,
+	homeDir string,
+	env map[string]string,
+	resolvedDiffBase string,
+	diskUsageFn doctor.DiskUsageFunc,
+	baselineMode bool,
+	explicitBaseRef *string,
+	resolvedGitIn *checkbar.ResolvedGitInput,
+) ([]checks.CheckResult, []findings.NonConvergenceWarning, error) {
 	results := make([]checks.CheckResult, 0, 16)
 	results = append(results, doctor.CheckDiskSpaceWithOptions(repoRoot, cfg, nil, diskUsageFn))
 
@@ -1317,6 +1363,9 @@ func runPreSweepChecksWithResolvedGit(
 		IncludeGlobalZero:        true,
 		IncludeUnconfirmedIntent: true,
 		IncludeRealCases:         true,
+		HomeDir:                  homeDir,
+		CurrentBranch:            branch,
+		Env:                      env,
 	})
 	if err != nil {
 		return nil, nil, wrapCheckBarError(err)
@@ -2798,7 +2847,7 @@ func runSweepPreChecksAndTests(
 	if opts.SkipChecks {
 		checkList = []checks.CheckResult{}
 	} else {
-		checkList, nonConvWarnings, err = runPreSweepChecksWithResolvedGit(
+		checkList, nonConvWarnings, err = runPreSweepChecksWithEnv(
 			ctx,
 			root,
 			cfg,
@@ -2810,6 +2859,7 @@ func runSweepPreChecksAndTests(
 			opts.AllowDirty,
 			opts.AckNonConvergence,
 			resolvedHome,
+			opts.Env,
 			resolveSweepDiffBase(gitState),
 			opts.DiskUsageFn,
 			false,

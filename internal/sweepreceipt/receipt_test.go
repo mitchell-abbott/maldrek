@@ -1780,8 +1780,8 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 		}
 
 		// (a) Empty CallFingerprint preserves legacy immediate single-use deletion.
-		tokPath := grantToken(AllowActionProtectedFile, 5*time.Minute)
-		res1, err := ConsumeAllowOnce(ctx, repo, AllowActionProtectedFile, AllowOnceOptions{
+		tokPath := grantToken(AllowActionArchitectSpec, 5*time.Minute)
+		res1, err := ConsumeAllowOnce(ctx, repo, AllowActionArchitectSpec, AllowOnceOptions{
 			HomeDir: home, Config: cfg, Now: nowFn,
 		})
 		if err != nil || res1 == nil || !res1.Consumed {
@@ -1790,7 +1790,7 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 		if _, statErr := os.Stat(tokPath); !os.IsNotExist(statErr) {
 			t.Fatalf("(a) empty-fp should delete allow_once.json immediately, statErr=%v", statErr)
 		}
-		res2, err := ConsumeAllowOnce(ctx, repo, AllowActionProtectedFile, AllowOnceOptions{
+		res2, err := ConsumeAllowOnce(ctx, repo, AllowActionArchitectSpec, AllowOnceOptions{
 			HomeDir: home, Config: cfg, Now: nowFn,
 		})
 		if err != nil || res2 == nil || res2.Consumed {
@@ -1800,28 +1800,28 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 		// (b) Non-empty CallFingerprint allows exact-same duplicate consume within 5s
 		// AND fresh unconsumed action mismatch remains non-destructive.
 		curNow = baseNow
-		tokPath = grantToken(AllowActionProtectedFile, 5*time.Minute)
+		tokPath = grantToken(AllowActionArchitectSpec, 5*time.Minute)
 		mismatchFresh, err := ConsumeAllowOnce(ctx, repo, AllowActionLeadEdit, AllowOnceOptions{
 			HomeDir: home, Config: cfg, Now: nowFn, CallFingerprint: "fp-same-call",
 		})
 		if err != nil || mismatchFresh == nil || mismatchFresh.Consumed {
 			t.Fatalf("(b) fresh action mismatch = (%+v, %v), want not consumed", mismatchFresh, err)
 		}
-		dup1, err := ConsumeAllowOnce(ctx, repo, AllowActionProtectedFile, AllowOnceOptions{
+		dup1, err := ConsumeAllowOnce(ctx, repo, AllowActionArchitectSpec, AllowOnceOptions{
 			HomeDir: home, Config: cfg, Now: nowFn, CallFingerprint: "fp-same-call",
 		})
-		if err != nil || dup1 == nil || !dup1.Consumed || dup1.Token == nil || dup1.Token.ConsumedCallHash != "fp-same-call" || dup1.Token.ConsumedAction != AllowActionProtectedFile {
+		if err != nil || dup1 == nil || !dup1.Consumed || dup1.Token == nil || dup1.Token.ConsumedCallHash != "fp-same-call" || dup1.Token.ConsumedAction != AllowActionArchitectSpec {
 			t.Fatalf("(b) first fp consume = (%+v, %v), want consumed with ConsumedCallHash and ConsumedAction", dup1, err)
 		}
 		curNow = baseNow.Add(5 * time.Millisecond)
-		dup2, err := ConsumeAllowOnce(ctx, repo, AllowActionProtectedFile, AllowOnceOptions{
+		dup2, err := ConsumeAllowOnce(ctx, repo, AllowActionArchitectSpec, AllowOnceOptions{
 			HomeDir: home, Config: cfg, Now: nowFn, CallFingerprint: "fp-same-call",
 		})
 		if err != nil || dup2 == nil || !dup2.Consumed {
 			t.Fatalf("(b) duplicate fp consume (+5ms) = (%+v, %v), want consumed", dup2, err)
 		}
 		curNow = baseNow.Add(allowOnceDuplicateHookGrace)
-		dupBoundary, err := ConsumeAllowOnce(ctx, repo, AllowActionProtectedFile, AllowOnceOptions{
+		dupBoundary, err := ConsumeAllowOnce(ctx, repo, AllowActionArchitectSpec, AllowOnceOptions{
 			HomeDir: home, Config: cfg, Now: nowFn, CallFingerprint: "fp-same-call",
 		})
 		if err != nil || dupBoundary == nil || !dupBoundary.Consumed {
@@ -1844,9 +1844,9 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 		}{
 			{
 				name:         "(c) different_fp_within_5s",
-				grantAction:  AllowActionProtectedFile,
-				firstAction:  AllowActionProtectedFile,
-				secondAction: AllowActionProtectedFile,
+				grantAction:  AllowActionArchitectSpec,
+				firstAction:  AllowActionArchitectSpec,
+				secondAction: AllowActionArchitectSpec,
 				firstFP:      "fp-call-1",
 				secondFP:     "fp-call-2",
 				ttl:          5 * time.Minute,
@@ -1854,9 +1854,9 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 			},
 			{
 				name:         "(d) same_fp_after_5s_grace",
-				grantAction:  AllowActionProtectedFile,
-				firstAction:  AllowActionProtectedFile,
-				secondAction: AllowActionProtectedFile,
+				grantAction:  AllowActionArchitectSpec,
+				firstAction:  AllowActionArchitectSpec,
+				secondAction: AllowActionArchitectSpec,
 				firstFP:      "fp-stale-call",
 				secondFP:     "fp-stale-call",
 				ttl:          5 * time.Minute,
@@ -1864,8 +1864,8 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 			},
 			{
 				name:         "(e) wrong_action_on_consumed_token",
-				grantAction:  AllowActionProtectedFile,
-				firstAction:  AllowActionProtectedFile,
+				grantAction:  AllowActionArchitectSpec,
+				firstAction:  AllowActionArchitectSpec,
 				secondAction: AllowActionLeadEdit,
 				firstFP:      "fp-action-call",
 				secondFP:     "fp-action-call",
@@ -1884,9 +1884,9 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 			},
 			{
 				name:         "(f) clock_skew_now_before_consumed_at",
-				grantAction:  AllowActionProtectedFile,
-				firstAction:  AllowActionProtectedFile,
-				secondAction: AllowActionProtectedFile,
+				grantAction:  AllowActionArchitectSpec,
+				firstAction:  AllowActionArchitectSpec,
+				secondAction: AllowActionArchitectSpec,
 				firstFP:      "fp-skew",
 				secondFP:     "fp-skew",
 				ttl:          3 * time.Second,
@@ -1894,9 +1894,9 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 			},
 			{
 				name:         "(f-ttl) expired_ttl_within_5s_grace",
-				grantAction:  AllowActionProtectedFile,
-				firstAction:  AllowActionProtectedFile,
-				secondAction: AllowActionProtectedFile,
+				grantAction:  AllowActionArchitectSpec,
+				firstAction:  AllowActionArchitectSpec,
+				secondAction: AllowActionArchitectSpec,
 				firstFP:      "fp-ttl",
 				secondFP:     "fp-ttl",
 				ttl:          3 * time.Second,
@@ -1985,7 +1985,7 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 		t.Parallel()
 		repo, home, cfg := initTestRepo(t, "strict", "subagents")
 		gr, err := GrantAllowOnce(ctx, repo, AllowOnceOptions{
-			Action:  AllowActionProtectedFile,
+			Action:  AllowActionArchitectSpec,
 			Reason:  "concurrent duplicate hooks race check",
 			TTL:     5 * time.Minute,
 			HomeDir: home,
@@ -2005,7 +2005,7 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 			go func(idx int) {
 				defer wg.Done()
 				<-start
-				results[idx], errs[idx] = ConsumeAllowOnce(ctx, repo, AllowActionProtectedFile, AllowOnceOptions{
+				results[idx], errs[idx] = ConsumeAllowOnce(ctx, repo, AllowActionArchitectSpec, AllowOnceOptions{
 					HomeDir:         home,
 					Config:          cfg,
 					CallFingerprint: "fp-identical-hook-call",
@@ -2036,7 +2036,7 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 		nowFn := func() time.Time { return curNow }
 
 		gr, err := GrantAllowOnce(ctx, repo, AllowOnceOptions{
-			Action:  AllowActionProtectedFile,
+			Action:  AllowActionArchitectSpec,
 			Reason:  "stale lock recovery regression",
 			TTL:     5 * time.Minute,
 			HomeDir: home,
@@ -2056,7 +2056,7 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 			t.Fatalf("os.Chtimes stale lock: %v", err)
 		}
 
-		res, err := ConsumeAllowOnce(ctx, repo, AllowActionProtectedFile, AllowOnceOptions{
+		res, err := ConsumeAllowOnce(ctx, repo, AllowActionArchitectSpec, AllowOnceOptions{
 			HomeDir:         home,
 			Config:          cfg,
 			Now:             nowFn,
@@ -2427,11 +2427,18 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 			t.Fatalf("standard(no tier_map) VerifyReceipt = (%+v, %v), want OK=true", ver, err)
 		}
 
-		// With tier_map configured, omitted model_tier/effort fails closed while fallback stays advisory in standard.
+		// With tier_map configured, standard defaults to require_explicit_model="off" (zero-halt);
+		// enabling require_explicit_model="with_tier_map" fails closed when model_tier/effort omitted,
+		// while fallback stays advisory in standard.
 		cfgTM := *cfg
 		cfgTM.Specialists.TierMap = configuredTierMap
-		if _, err := StampPass(ctx, repo, StampOptions{BaseRef: "main", Pass: PassCodeReview, AgentID: "cr-1", HomeDir: home, Config: &cfgTM}); err == nil {
-			t.Error("standard(with tier_map) expected error when model_tier/effort omitted")
+		if _, err := StampPass(ctx, repo, StampOptions{BaseRef: "main", Pass: PassCodeReview, AgentID: "cr-1", HomeDir: home, Config: &cfgTM}); err != nil {
+			t.Errorf("standard(with tier_map, default require_explicit_model=off) unexpected error when model_tier/effort omitted: %v", err)
+		}
+		cfgTMExplicit := cfgTM
+		cfgTMExplicit.Specialists.RequireExplicitModel = "with_tier_map"
+		if _, err := StampPass(ctx, repo, StampOptions{BaseRef: "main", Pass: PassCodeReview, AgentID: "cr-1", HomeDir: home, Config: &cfgTMExplicit}); err == nil {
+			t.Error("standard(with tier_map, require_explicit_model=with_tier_map) expected error when model_tier/effort omitted")
 		}
 		if _, err := StampPass(ctx, repo, StampOptions{BaseRef: "main", Pass: PassCodeReview, AgentID: "cr-1", ModelTier: config.ModelTierFallback, Effort: config.EffortMedium, HomeDir: home, Config: &cfgTM}); err != nil {
 			t.Fatalf("standard(with tier_map) fallback without fallback_reason should be advisory, got err: %v", err)

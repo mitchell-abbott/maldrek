@@ -1342,6 +1342,7 @@ func TestSecurityAndGitInvariantsContract(t *testing.T) {
 			{"sweepprep.SweepPrepJSONPayload", sweepprep.SweepPrepJSONPayload{}},
 			{"sweepprep.BaselineSweepJSONPayload", sweepprep.BaselineSweepJSONPayload{}},
 			// sweepreceipt
+			{"sweepreceipt.BranchProtectedApproval", sweepreceipt.BranchProtectedApproval{}},
 			{"sweepreceipt.PassStamp", sweepreceipt.PassStamp{}},
 			{"sweepreceipt.SweepReceipt", sweepreceipt.SweepReceipt{}},
 			{"sweepreceipt.StampResult", sweepreceipt.StampResult{}},

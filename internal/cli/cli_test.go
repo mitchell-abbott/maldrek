@@ -393,7 +393,7 @@ harnesses = ["antigravity", "claude", "codex", "copilot", "junie"]
 		}
 		writeFixtureFile(t, wsRepo, config.ConfigFilename, `[maldrek]
 schema_version = 1
-profile = "standard"
+profile = "strict"
 orchestration_mode = "single-agent"
 
 [maldrek.bar]

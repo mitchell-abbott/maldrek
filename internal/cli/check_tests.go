@@ -11,6 +11,7 @@ import (
 
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 	"github.com/mitchell-abbott/maldrek/v3/internal/testparity"
 	"github.com/mitchell-abbott/maldrek/v3/internal/testparsers"
 )
@@ -359,10 +360,26 @@ func (a *App) newCheckTestsCommand() *cobra.Command {
 			var writeRes *testparity.ScaffoldWriteResult
 			dryRunOK := false
 			if writeFlag {
+				var protectedFiles []string
+				var branchApprovalErr error
+				if writeCfg.EffectiveProtectedFilesMode() == "enforce" {
+					protectedFiles = writeCfg.Bar.ProtectedFiles
+					if _, branch := sweepreceipt.ResolveCurrentBranchPureFS(repo); branch != "" {
+						homeDir, _ := resolveHomeFlag(homeFlag)
+						if approval, found, aerr := sweepreceipt.ReadBranchProtectedApproval(repo, writeCfg.Mode, branch, config.ResolveOptions{HomeDir: homeDir}); aerr != nil {
+							branchApprovalErr = aerr
+						} else if found && approval != nil {
+							protectedFiles = nil
+						}
+					}
+				}
 				report, writeRes, err = applyCheckTestsScaffoldWrite(
-					repo, docsTests, testRoots, ignoreGlobs, writeCfg.Bar.ProtectedFiles, checkDocReaders, pruneExtra, dryRun, report,
+					repo, docsTests, testRoots, ignoreGlobs, protectedFiles, checkDocReaders, pruneExtra, dryRun, report,
 				)
 				if err != nil {
+					if branchApprovalErr != nil && strings.Contains(err.Error(), "bar.protected_files") {
+						err = fmt.Errorf("%w (unable to verify branch-scoped protected approval: %s)", err, prescreens.RedactSecretsInText(branchApprovalErr.Error()))
+					}
 					return a.emitError("check-tests", err, asJSON)
 				}
 				if dryRun {

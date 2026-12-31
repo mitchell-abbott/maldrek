@@ -15,15 +15,89 @@ func gitignoreHasEntry(text, entry string) bool {
 	normalized := strings.ReplaceAll(text, "\r\n", "\n")
 	normalized = strings.ReplaceAll(normalized, "\r", "\n")
 	for _, rawLine := range strings.Split(normalized, "\n") {
-		stripped := strings.TrimSpace(rawLine)
-		if stripped == "" || strings.HasPrefix(stripped, "#") {
-			continue
-		}
-		if stripped == entry || stripped == "/"+entry || stripped == "./"+entry {
+		if _, _, ok := matchGitignoreEntryLine(rawLine, entry); ok {
 			return true
 		}
 	}
 	return false
+}
+
+func matchGitignoreEntryLine(rawLine, entry string) (indent, prefix string, ok bool) {
+	trimmedRight := strings.TrimRight(rawLine, " \t")
+	trimmed := strings.TrimLeft(trimmedRight, " \t")
+	if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+		return "", "", false
+	}
+	indent = trimmedRight[:len(trimmedRight)-len(trimmed)]
+	switch trimmed {
+	case entry:
+		return indent, "", true
+	case "/" + entry:
+		return indent, "/", true
+	case "./" + entry:
+		return indent, "./", true
+	default:
+		return "", "", false
+	}
+}
+
+func rewriteLegacyStewardKitComment(rawLine string) (string, bool) {
+	trimmedLeft := strings.TrimLeft(rawLine, " \t")
+	if !strings.HasPrefix(trimmedLeft, "#") {
+		return rawLine, false
+	}
+	updated := strings.ReplaceAll(rawLine, "StewardKit", "Maldrek")
+	updated = strings.ReplaceAll(updated, "stewardkit", "maldrek")
+	return updated, updated != rawLine
+}
+
+func hasLegacyStewardKitCommentLine(text string) bool {
+	normalized := strings.ReplaceAll(text, "\r\n", "\n")
+	normalized = strings.ReplaceAll(normalized, "\r", "\n")
+	for _, rawLine := range strings.Split(normalized, "\n") {
+		if _, changed := rewriteLegacyStewardKitComment(rawLine); changed {
+			return true
+		}
+	}
+	return false
+}
+
+// HasLegacyGitignoreEntries reports whether `<repoRoot>/.gitignore` is a
+// regular contained file containing a legacy `.stewardkit.local.toml` entry.
+func HasLegacyGitignoreEntries(repoRoot string) bool {
+	raw, err := fsutil.ReadRegularUTF8InRoot(repoRoot, ".gitignore", MaxManagedFileBytes)
+	if err != nil {
+		return false
+	}
+	return gitignoreHasEntry(raw, config.LegacyLocalConfigFilename)
+}
+
+// HasLegacyGitattributesComments reports whether `<repoRoot>/.gitattributes`
+// is a regular contained file containing a `# StewardKit` or `# stewardkit`
+// comment line.
+func HasLegacyGitattributesComments(repoRoot string) bool {
+	raw, err := fsutil.ReadRegularUTF8InRoot(repoRoot, ".gitattributes", MaxManagedFileBytes)
+	if err != nil {
+		return false
+	}
+	return hasLegacyStewardKitCommentLine(raw)
+}
+
+// appendLinePreservingEOL appends line to existing while preserving CRLF vs LF
+// line endings and guaranteeing a single trailing newline.
+func appendLinePreservingEOL(existing, line string) string {
+	eol := "\n"
+	if strings.Contains(existing, "\r\n") {
+		eol = "\r\n"
+	}
+	switch {
+	case existing == "":
+		return line + eol
+	case strings.HasSuffix(existing, "\r\n") || strings.HasSuffix(existing, "\n"):
+		return existing + line + eol
+	default:
+		return existing + eol + line + eol
+	}
 }
 
 // UpdateGitignoreFile idempotently appends `.maldrek.local.toml` to `<root>/.gitignore`.
@@ -51,19 +125,7 @@ func UpdateGitignoreFile(root string, dryRun bool) (string, error) {
 			if gitignoreHasEntry(existing, config.LocalConfigFilename) {
 				return "unchanged", nil
 			}
-			eol := "\n"
-			if strings.Contains(existing, "\r\n") {
-				eol = "\r\n"
-			}
-			var updated string
-			switch {
-			case existing == "":
-				updated = config.LocalConfigFilename + eol
-			case strings.HasSuffix(existing, "\r\n") || strings.HasSuffix(existing, "\n"):
-				updated = existing + config.LocalConfigFilename + eol
-			default:
-				updated = existing + eol + config.LocalConfigFilename + eol
-			}
+			updated := appendLinePreservingEOL(existing, config.LocalConfigFilename)
 			if !dryRun {
 				if err := fsutil.WriteFileAtomicInRoot(root, ".gitignore", []byte(updated), 0); err != nil {
 					return "", &config.ConfigError{Msg: err.Error(), Err: err}
@@ -174,19 +236,7 @@ func UpdateGitattributesFile(root, nitsDir string, dryRun bool) (string, error) 
 			if GitattributesHasEntry(existing, pattern) {
 				return "unchanged", nil
 			}
-			eol := "\n"
-			if strings.Contains(existing, "\r\n") {
-				eol = "\r\n"
-			}
-			var updated string
-			switch {
-			case existing == "":
-				updated = entry + eol
-			case strings.HasSuffix(existing, "\r\n") || strings.HasSuffix(existing, "\n"):
-				updated = existing + entry + eol
-			default:
-				updated = existing + eol + entry + eol
-			}
+			updated := appendLinePreservingEOL(existing, entry)
 			if !dryRun {
 				if err := fsutil.WriteFileAtomicInRoot(root, ".gitattributes", []byte(updated), 0); err != nil {
 					return "", &config.ConfigError{Msg: err.Error(), Err: err}

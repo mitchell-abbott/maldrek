@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `fix/legacy-ci-and-precommit-migration` | Dec 30, 2026, 7:11 PM CST | Completed (Dec 30, 2026, 7:48 PM CST) | Complete turnkey v2-to-v3 legacy migration across CI, pre-commit, all 19 harnesses/13 repo hooks, 15 global-rule targets, specialists/Gate D deadlock fix, doctor diagnostics, and zero-caveat README prompts |
+| `feat/standard-zero-friction-guards` | — | Completed (Dec 30, 2026, 11:11 PM CST) | v3.0.2 zero-halt backfilled standard profile, config-driven anti-tamper/protected-files/lead-delegation/architect-spec guards, branch-scoped strict protected-file approvals, standing standalone-command and lockfile hygiene rules, legacy .gitignore/.gitattributes/docs migration cleanup, and R1-12 cache-storage specialist-author workflow fix — 3-round 7-pass sweep clean (0C/0H/0M/0L security & performance) |
 
 ## Active Branch Steps & Kept Findings
 
@@ -38,7 +38,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `P9-LD-N2` | Dropped | — | Dropped | Non-exhaustive prose lists in specialists and sweep-exempt live nits — Dropped: Out-of-bar non-exhaustive parenthetical/summary prose polish across {testing,refactoring,security-audit,prompt-engineering,documentation}/SKILL.md (all pass 5-gate validation with zero code/intent contradiction, matching settled P8-DN3) and sweep-exempt live docs/nits/ prose; 0 new open nits created. (Dec 26, 2026, 2:21 AM CST) |
 | `RM-3` | Dropped | — | Dropped | release-manager — Dropped: Operational PR-creation label instruction (--label allow-release when opening the release/next PR because tools/check-docs-parity updates depend on release/next), not a code or documentation Bar defect. (Dec 26, 2026, 3:55 PM CST) |
 | `R2-D1` | Dropped | — | Dropped | CHANGELOG.md:21-48 — Dropped: Out-of-bar historical unreleased entries from earlier commits already queued on release/next, superseded by top ## [Unreleased] block. (Dec 26, 2026, 6:40 PM CST) |
-| `RM-1` | Dropped | — | Dropped | Stale 45-key allowlist count in release-manager specialist — Dropped: Duplicate of R7-K1 (CR-1), which covers all 14 stale key-count sibling sites including release-manager/SKILL.md:35. (Dec 27, 2026, 1:15 AM CST) |
+| `RM-1` | Dropped | — | Dropped | Duplicate of R1-8 (docs/how-it-works.md stale 51/32 counts, release-manager) — Dropped: Duplicate of R1-8 (CRB-1): consolidated under R1-8 (Dec 30, 2026, 10:37 PM CST) |
 | `SEC-R8-2` | Dropped | — | Dropped | resolveStewardkitBaseDir nested sub-project cross-repo collapse — Dropped: Out-of-boundary under owner-locked single-workspace non-goal (6) (docs/intent.md 1.28, AGENTS.md Hard Blocker, AST-11 NoCrossRepoConfigLoadInHooksGuard; Decisions D4-A/D5-A/D6-A). (Dec 27, 2026, 2:44 AM CST) |
 | `BA3-8` | Dropped | — | Dropped | Out-of-Bar (docs/intent.md:34,37,46): wording/abstraction polish on protected file — Dropped: Out-of-bar wording/abstraction polish on bar.protected_files (docs/intent.md); section 1.33 in the same document already establishes config-driven light/standard/strict defaults, so breaking the protected-file lock is unwarranted. (Dec 27, 2026, 7:24 AM CST) |
 | `SEC-R15-1` | Dropped | — | Dropped | S10 static git add/commit pathspec parser edge cases — Dropped: Owner-confirmed out-of-bar fake/red-hat scenario (Phase 1 rollback); S10 static git pathspec parsers removed in favor of native pre-commit on Git's real index. (Dec 27, 2026, 12:34 PM CST) |
@@ -73,6 +73,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Merged (CT) | Merge Commit | Summary |
 | --- | --- | --- | --- | --- |
+| `feat/standard-zero-friction-guards` | — | Dec 30, 2026, 11:11 PM CST | — | v3.0.2 zero-halt backfilled standard profile, config-driven anti-tamper/protected-files/lead-delegation/architect-spec guards, branch-scoped strict protected-file approvals, standing standalone-command and lockfile hygiene rules, legacy .gitignore/.gitattributes/docs migration cleanup, and R1-12 cache-storage specialist-author workflow fix — 3-round 7-pass sweep clean (0C/0H/0M/0L security & performance) |
 | `fix/legacy-ci-and-precommit-migration` | Dec 30, 2026, 7:11 PM CST | Dec 30, 2026, 7:48 PM CST | — | Complete turnkey v2-to-v3 legacy migration across CI, pre-commit, all 19 harnesses/13 repo hooks, 15 global-rule targets, specialists/Gate D deadlock fix, doctor diagnostics, and zero-caveat README prompts |
 | `fix/v3-prerelease-security-hardening` | Dec 30, 2026, 4:37 PM CST | Dec 30, 2026, 5:29 PM CST | — | Remediated all 14 triaged v3.0.0 pre-release security findings and stale PR #534 doc descriptions; cleared Round 2 frozen 7-pass sweep (0/0/0/0) and 12-lane main..HEAD security re-audit (0 Critical \| 0 High \| 0 Medium \| 0 Low). |
 | `docs/v3-changelog-and-roadmap-cleanup` | Dec 30, 2026, 2:05 PM CST | Dec 30, 2026, 2:16 PM CST | — | Consolidated public v3.0.0 Unreleased section in CHANGELOG.md and refreshed ROADMAP.md for v3.0.0 and v3.1.0+; cleared Round 2 frozen 4-pass sweep with 0 findings. |

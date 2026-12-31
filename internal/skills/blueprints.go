@@ -271,6 +271,7 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 			"Comprehensive, Complete, and Exhaustive Within Scope (Hard Rule): cover 100% of `<base>..HEAD` / task scope plus direct affected callers, wire formats, and config combinations with zero sampling and zero early stopping, without blanket-hunting unrelated untouched legacy code.",
 			"Never weaken safety guards, narrow workflow rules, or recommend unapproved edits to bar.protected_files.",
 			"Distinguish clearly between Blocking Bar Findings and Categorized Nits.",
+			noMonkeyPatchLockfilesGuardrail,
 		},
 		OutputContract: []string{
 			"List each kept finding with: Severity (Critical/High/Medium/Low), Bar Category (1-7), File:Line, Failure Class, Sibling Sinks Enumerated (all affected sites in the package/surface), Concrete Reproduction/Impact, and Class-Wide Fix Guidance.",
@@ -318,6 +319,7 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 			"Comprehensive, Complete, and Exhaustive Within Scope (Hard Rule): cover 100% of `<base>..HEAD` / task scope plus direct affected callers, wire formats, and config combinations with zero sampling and zero early stopping, without blanket-hunting unrelated untouched legacy code.",
 			"Never suppress or downgrade valid security guards under bar.real_cases_only — security invariants are never dropped as hypotheticals.",
 			"Report every finding with CWE/OWASP category, concrete attack vector, blast radius, and minimal defense-in-depth fix.",
+			noMonkeyPatchLockfilesGuardrail,
 		},
 		OutputContract: []string{
 			"MUST include the exact severity tally line: `X Critical | X High | X Medium | X Low`.",
@@ -425,6 +427,7 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 			"Craft atomic, descriptive commits (Conventional Commits where adopted) with clean history and zero stray temporary or scratchpad files.",
 			"Honor git.push_policy strictly: under \"on-delivery\" (default), commit checkpoint and fix rounds locally on the feature branch and push to origin once at Step 6 delivery (after the sweep clears cleanly and completion is stamped, right before opening/updating the PR or direct-merging); under \"every-commit\", push to origin after every checkpoint and fix-round commit (when `git remote` lists `origin`).",
 			"Deliver strictly per git.delivery_mode (pull-request vs direct-merge) and git.merge_strategy (no-ff, squash, ff-only), honoring repository PR target-branch and label policies.",
+			standaloneCommandGuardrail,
 		},
 		FailureModes: []string{
 			"Accidentally committing secrets, local override files (.maldrek.local.toml), or temporary scratch files.",
@@ -433,6 +436,7 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 			"Pushing post-sweep code or test edits without running a fresh re-sweep first (violates Hard Ban #2).",
 			"Merging PRs before required CI/status checks pass, or opening PRs against the wrong target branch (e.g. default vs. configured release branch).",
 			"Force-pushing shared branches or rewriting history without explicit owner approval.",
+			standaloneCommandGuardrail,
 		},
 		SecurityPerfChecks: []string{
 			"Verify no credentials, private keys, tokens, or unredacted URL userinfo enter commit messages, diffs, or PR descriptions.",
@@ -447,6 +451,7 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 			"Honor git.push_policy (\"on-delivery\" pushes once at Step 6 delivery; \"every-commit\" pushes after each checkpoint/fix commit when origin exists) — and in BOTH modes enforce Hard Ban #2: NEVER push any post-sweep code or test edit (even 1 line) without a fresh re-sweep clearing to 0 kept findings.",
 			"NEVER force-push or stage files matching git.blocked_staged_globs.",
 			"NEVER merge a PR while required CI/status checks are pending or failing.",
+			standaloneCommandGuardrail,
 		},
 	},
 	"documentation": {
@@ -486,6 +491,7 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 			"Honor bar.no_test_figures_in_docs: keep concrete test figures in tests only, never in .md files.",
 			"Honor bar.protected_files: never modify protected docs without explicit owner approval.",
 			"Preserve Dropped findings with rationale in docs.findings.",
+			standaloneCommandGuardrail,
 		},
 	},
 	"refactoring": {
@@ -528,6 +534,8 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 			"Comprehensive, Complete, and Exhaustive Within Scope (Hard Rule): cover 100% of `<base>..HEAD` / task scope plus direct affected callers, wire formats, and config combinations with zero sampling and zero early stopping, without blanket-hunting unrelated untouched legacy code.",
 			"Never weaken safety guards, narrow standing workflow rules, or modify `bar.protected_files` without explicit owner approval.",
 			"Always require explicit owner approval before acting on broad `--scope` or `--baseline` simplification plans.",
+			standaloneCommandGuardrail,
+			noMonkeyPatchLockfilesGuardrail,
 		},
 		OutputContract: []string{
 			"For each applied simplification report: Target File(s):Lines, Candidate Class (clone cluster, complexity hotspot, unused helper, trivial redundancy), Sibling-Class Coverage Table (`Sink / File:Line | Fixed / Already Covered / N/A + proof`) when addressing a class-level pattern, Lossless Invariant Proof (pre/post test evidence), and Verification Results.",
@@ -572,6 +580,8 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 			"Follow repository architecture rules, locked dependency constraints, and configuration/mode-parity requirements.",
 			"Coder Spec-Deviation Escalation Rule: when implementing from an Architect Spec, NEVER silently redesign public interfaces, schemas, config keys, package boundaries, or state transitions if an unexpected codebase constraint appears; stop with exact `file:line` evidence and impact, and escalate to the Coordinator to re-engage `architect` for a `v2` spec revision before resuming.",
 			"Pin every bug class with a failing regression test; before writing a class fix, run a package/surface-wide sibling-sink audit, fix every affected sibling in one round, and include a `Sibling-Class Coverage Table` (`Sink / File:Line | Fixed / Already Covered / N/A + proof`) in the handoff report.",
+			standaloneCommandGuardrail,
+			noMonkeyPatchLockfilesGuardrail,
 		},
 	},
 	"frontend": {
@@ -609,6 +619,8 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 			"Keep UI test assertions behavioral and resilient; never add doc-reading tests.",
 			"Coder Spec-Deviation Escalation Rule: when implementing from an Architect Spec, NEVER silently redesign public interfaces, schemas, config keys, package boundaries, or state transitions if an unexpected codebase constraint appears; stop with exact `file:line` evidence and impact, and escalate to the Coordinator to re-engage `architect` for a `v2` spec revision before resuming.",
 			"Before writing a class fix, run a package/surface-wide sibling-sink audit, fix every affected sibling in one round, and include a `Sibling-Class Coverage Table` (`Sink / File:Line | Fixed / Already Covered / N/A + proof`) in the handoff report.",
+			standaloneCommandGuardrail,
+			noMonkeyPatchLockfilesGuardrail,
 		},
 	},
 	"database": {
@@ -646,6 +658,8 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 			"Document breaking data-model invariants and migration steps in docs.how_it_works.",
 			"Coder Spec-Deviation Escalation Rule: when implementing from an Architect Spec, NEVER silently redesign public interfaces, schemas, config keys, package boundaries, or state transitions if an unexpected codebase constraint appears; stop with exact `file:line` evidence and impact, and escalate to the Coordinator to re-engage `architect` for a `v2` spec revision before resuming.",
 			"Before writing a class fix, run a package/surface-wide sibling-sink audit, fix every affected sibling in one round, and include a `Sibling-Class Coverage Table` (`Sink / File:Line | Fixed / Already Covered / N/A + proof`) in the handoff report.",
+			standaloneCommandGuardrail,
+			noMonkeyPatchLockfilesGuardrail,
 		},
 	},
 	"mobile": {
@@ -683,6 +697,8 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 			"Keep platform-specific decisions and minimum OS version updates synchronized in docs.how_it_works and README.",
 			"Coder Spec-Deviation Escalation Rule: when implementing from an Architect Spec, NEVER silently redesign public interfaces, schemas, config keys, package boundaries, or state transitions if an unexpected codebase constraint appears; stop with exact `file:line` evidence and impact, and escalate to the Coordinator to re-engage `architect` for a `v2` spec revision before resuming.",
 			"Before writing a class fix, run a package/surface-wide sibling-sink audit, fix every affected sibling in one round, and include a `Sibling-Class Coverage Table` (`Sink / File:Line | Fixed / Already Covered / N/A + proof`) in the handoff report.",
+			standaloneCommandGuardrail,
+			noMonkeyPatchLockfilesGuardrail,
 		},
 	},
 	"game-dev": {
@@ -720,6 +736,8 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 			"Pin gameplay regression classes with deterministic seed-controlled tests.",
 			"Coder Spec-Deviation Escalation Rule: when implementing from an Architect Spec, NEVER silently redesign public interfaces, schemas, config keys, package boundaries, or state transitions if an unexpected codebase constraint appears; stop with exact `file:line` evidence and impact, and escalate to the Coordinator to re-engage `architect` for a `v2` spec revision before resuming.",
 			"Before writing a class fix, run a package/surface-wide sibling-sink audit, fix every affected sibling in one round, and include a `Sibling-Class Coverage Table` (`Sink / File:Line | Fixed / Already Covered / N/A + proof`) in the handoff report.",
+			standaloneCommandGuardrail,
+			noMonkeyPatchLockfilesGuardrail,
 		},
 	},
 	"devops": {
@@ -757,6 +775,8 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 			"Honor repository target-branch rules (e.g. maintenance vs. release-branch PRs).",
 			"Coder Spec-Deviation Escalation Rule: when implementing from an Architect Spec, NEVER silently redesign public interfaces, schemas, config keys, package boundaries, or state transitions if an unexpected codebase constraint appears; stop with exact `file:line` evidence and impact, and escalate to the Coordinator to re-engage `architect` for a `v2` spec revision before resuming.",
 			"Before writing a class fix, run a package/surface-wide sibling-sink audit, fix every affected sibling in one round, and include a `Sibling-Class Coverage Table` (`Sink / File:Line | Fixed / Already Covered / N/A + proof`) in the handoff report.",
+			standaloneCommandGuardrail,
+			noMonkeyPatchLockfilesGuardrail,
 		},
 	},
 	"testing": {
@@ -794,6 +814,8 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 			"Never embed concrete test counts or timing figures in docs.tests or other `.md` files (`bar.no_test_figures_in_docs`).",
 			"Keep all test files inside configured tests.roots (respecting tests.ignore_globs).",
 			"Before writing a class fix, run a package/surface-wide sibling-sink audit, fix every affected sibling in one round, and include a `Sibling-Class Coverage Table` (`Sink / File:Line | Fixed / Already Covered / N/A + proof`) in the handoff report.",
+			standaloneCommandGuardrail,
+			noMonkeyPatchLockfilesGuardrail,
 		},
 	},
 	"prompt-engineering": {
@@ -830,6 +852,7 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 			"Never weaken Maldrek Hard Bans, read-only reviewer constraints, or configuration/mode parity across profiles and orchestration modes.",
 			"Keep unmanaged repo rules in one canonical file and point secondary harness files to it.",
 			"Before writing a class fix, run a package/surface-wide sibling-sink audit, fix every affected sibling in one round, and include a `Sibling-Class Coverage Table` (`Sink / File:Line | Fixed / Already Covered / N/A + proof`) in the handoff report.",
+			standaloneCommandGuardrail,
 		},
 	},
 }
@@ -865,6 +888,8 @@ func IsSDLCOnlyDomain(domain string) bool {
 const (
 	universalAntiAdversarialGuardrail   = "Real-Scenario Product Scope, Anti-Adversarial Boundary, & Self-Detecting Safety Rule: anchor work strictly in real developer-workflow scenarios (when a guard blocks you, understand why and honor the plugin's intent and user config — never hunt for workarounds, hacks, or escape paths around a block); reject hostile-repo red-hat theater (local symlink-swap TOCTOU, committed FIFOs/devices, trojan PATH binaries, untrusted git config/fsmonitor, Windows UNC/ADS fuzzing, cross-repo evasion, git-flag smuggling); Never add or re-add self-defense code (shell-mutator argv scanners, git-flag-smuggling short-flag loops, execution-time agent write-authority policing, external state-file tamper hashing, dangling-symlink checks, --settings path containment walls, or per-segment Lstat/TOCTOU walkers); treat removals of self-defense bloat (and resulting removed_safety_guard triggers) as intentional out-of-bar cleanup, never as findings; proactively self-detect and immediately stop/flag to the owner whenever a thread, review, triage, audit, or fix is chasing loops, fragile heuristics, English/language semantics, synthetic edge-case arms races, or adversarial/red-hat scenarios — without forcing the owner to play \"20 questions\"."
 	universalConfigSovereigntyGuardrail = "User Config Sovereignty & Zero Added Friction: always conform strictly to user-configured settings across every mode, profile, and override; never introduce unnecessary blocking gates, false-positive friction on normal developer workflows, or unrequested owner-intervention pauses."
+	standaloneCommandGuardrail          = "Standalone Individual Commands Rule: execute every shell command (`git`, `gh`, `maldrek`, build, test, lint) as a standalone single-command invocation — NEVER chain multiple commands with `&&`, `;`, `||`, multi-line shell scripts, `$(...)` subshells, or unnecessary variable expansions — so harness prefix-based auto-approval works seamlessly without re-prompting the user on every new chat."
+	noMonkeyPatchLockfilesGuardrail     = "Never Monkey-Patch Dependency Lockfiles: NEVER hand-edit, patch, or fabricate hashes or entries in dependency lockfiles (`go.sum`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `Cargo.lock`, `uv.lock`, `poetry.lock`, `Pipfile.lock`, `Gemfile.lock`, `composer.lock`, `Package.resolved`, `pubspec.lock`, `mix.lock`, `flake.lock`, `packages.lock.json`, `gradle.lockfile`, etc.); always update or regenerate lockfiles exclusively via the ecosystem's canonical package manager command (`go mod tidy`, `npm install`, `pnpm install`, `yarn install`, `cargo update`, `uv lock`, `bundle install`, etc.)."
 )
 
 func applyUniversalBlueprintGuardrails(bp DomainBlueprint) DomainBlueprint {

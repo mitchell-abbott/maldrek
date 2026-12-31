@@ -37,7 +37,7 @@ func TestDefaultConfigForProfiles(t *testing.T) {
 		performanceAudit bool
 	}{
 		{"light", "auto", false, "direct-merge", false, false, 0, false, true, true},
-		{"standard", "auto", false, "pull-request", false, true, 2, false, true, true},
+		{"standard", "auto", false, "pull-request", false, true, 0, false, true, true},
 		{"strict", "subagents", true, "pull-request", true, true, 2, false, true, true},
 	}
 
@@ -3827,6 +3827,7 @@ func TestBarBlockedNewGlobs(t *testing.T) {
 				"receipt_ttl_days":             14,
 				"update_check":                 true,
 				"update_check_ttl_hours":       24,
+				"config_anti_tamper":           "enforce",
 			},
 			Bar: map[string]any{
 				"security_audit":          true,
@@ -3839,6 +3840,7 @@ func TestBarBlockedNewGlobs(t *testing.T) {
 				"verifier_audit_paths":    []string{"cli/**"},
 				"release_audit_mode":      "auto",
 				"release_audit_paths":     []string{"release/**"},
+				"protected_files_mode":    "enforce",
 			},
 			Docs: map[string]any{
 				"timezone":     "UTC",
@@ -3853,6 +3855,7 @@ func TestBarBlockedNewGlobs(t *testing.T) {
 				"siblings_checked_mode":    "enforce",
 				"findings_hygiene_mode":    "enforce",
 				"non_convergence_mode":     "enforce",
+				"lead_delegation_mode":     "enforce",
 				"triage_architect_trigger": "auto",
 				"multi_lane_partition":     true,
 				"context_window_tokens":    0,
@@ -3910,8 +3913,8 @@ func TestBarBlockedNewGlobs(t *testing.T) {
 		addSection("simplify", config.UserAllowedSimplifyKeys)
 		addSection("projectless", config.UserAllowedProjectlessKeys)
 
-		if len(expected) != 61 {
-			t.Fatalf("expected 61 UserAllowed*Keys total, got %d", len(expected))
+		if len(expected) != 64 {
+			t.Fatalf("expected 64 UserAllowed*Keys total, got %d", len(expected))
 		}
 		items := u.FlatItems()
 		got := make(map[string]bool, len(items))
@@ -4068,28 +4071,28 @@ func TestWorkflowAndSpecialistsProfileDefaultsAndDumpOmission(t *testing.T) {
 			wantWF: config.WorkflowConfig{
 				StateMachine: "off", PlanConfirmation: "off", SweepGate: "off",
 				IndependentTriage: false, FixVerifyMode: "off", SiblingsCheckedMode: "off",
-				FindingsHygieneMode: "off", NonConvergenceMode: "off", TriageArchitectTrigger: "off",
-				MultiLanePartition: false, ContextWindowTokens: 0,
+				FindingsHygieneMode: "off", NonConvergenceMode: "off", LeadDelegationMode: "off",
+				TriageArchitectTrigger: "off", MultiLanePartition: false, ContextWindowTokens: 0,
 			},
 			wantReq: "off", wantFlr: "off", wantPrv: "off", wantAck: "off", wantAut: "off",
 		},
 		{
 			profile: "standard",
 			wantWF: config.WorkflowConfig{
-				StateMachine: "advisory", PlanConfirmation: "auto", SweepGate: "enforce",
+				StateMachine: "advisory", PlanConfirmation: "off", SweepGate: "advisory",
 				IndependentTriage: true, FixVerifyMode: "advisory", SiblingsCheckedMode: "advisory",
-				FindingsHygieneMode: "enforce", NonConvergenceMode: "enforce", TriageArchitectTrigger: "auto",
-				MultiLanePartition: true, ContextWindowTokens: 0,
+				FindingsHygieneMode: "advisory", NonConvergenceMode: "advisory", LeadDelegationMode: "advisory",
+				TriageArchitectTrigger: "auto", MultiLanePartition: true, ContextWindowTokens: 0,
 			},
-			wantReq: "with_tier_map", wantFlr: "advisory", wantPrv: "advisory", wantAck: "escalated", wantAut: "advisory",
+			wantReq: "off", wantFlr: "advisory", wantPrv: "advisory", wantAck: "off", wantAut: "advisory",
 		},
 		{
 			profile: "strict",
 			wantWF: config.WorkflowConfig{
 				StateMachine: "enforce", PlanConfirmation: "always", SweepGate: "enforce",
 				IndependentTriage: true, FixVerifyMode: "enforce", SiblingsCheckedMode: "enforce",
-				FindingsHygieneMode: "enforce", NonConvergenceMode: "enforce", TriageArchitectTrigger: "auto",
-				MultiLanePartition: true, ContextWindowTokens: 0,
+				FindingsHygieneMode: "enforce", NonConvergenceMode: "enforce", LeadDelegationMode: "enforce",
+				TriageArchitectTrigger: "auto", MultiLanePartition: true, ContextWindowTokens: 0,
 			},
 			wantReq: "always", wantFlr: "enforce", wantPrv: "enforce", wantAck: "escalated", wantAut: "enforce",
 		},

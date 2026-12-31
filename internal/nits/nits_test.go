@@ -2323,6 +2323,24 @@ func TestLintNitsHygieneAndConfigMatrix(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		// Default standard profile returns OK=true with WARN severities (advisory).
+		advRep, err := LintNits(ctx, repo, LintOptions{HomeDir: home})
+		if err != nil {
+			t.Fatalf("LintNits(advisory): %v", err)
+		}
+		if !advRep.OK || len(advRep.Issues) == 0 {
+			t.Fatalf("expected default standard LintNits OK=true with WARN issues, got %+v", advRep)
+		}
+		for _, iss := range advRep.Issues {
+			if iss.Severity != "WARN" {
+				t.Errorf("default standard expected WARN severity for %s, got %q", iss.Code, iss.Severity)
+			}
+		}
+
+		// Pinning workflow.findings_hygiene_mode = "enforce" fails closed.
+		if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte("[maldrek.workflow]\nfindings_hygiene_mode = \"enforce\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		rep, err := LintNits(ctx, repo, LintOptions{HomeDir: home})
 		if err != nil {
 			t.Fatalf("LintNits: %v", err)
@@ -2396,6 +2414,19 @@ func TestLintNitsHygieneAndConfigMatrix(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		// Default standard profile returns OK=true with WARN for monolithic nits.md files.
+		advMonoRep, err := LintNits(ctx, repo, LintOptions{HomeDir: home})
+		if err != nil {
+			t.Fatalf("LintNits(monolithic advisory): %v", err)
+		}
+		if !advMonoRep.OK {
+			t.Fatalf("expected default standard LintNits(monolithic) OK=true (advisory), got %+v", advMonoRep)
+		}
+
+		// Pinning workflow.findings_hygiene_mode = "enforce" fails closed.
+		if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte("[maldrek.workflow]\nfindings_hygiene_mode = \"enforce\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		rep, err := LintNits(ctx, repo, LintOptions{HomeDir: home})
 		if err != nil {
 			t.Fatalf("LintNits(monolithic): %v", err)
@@ -2524,9 +2555,19 @@ func TestLintNitsHygieneAndConfigMatrix(t *testing.T) {
 		if err := os.WriteFile(addRes.File, append(rawExt, []byte("| broken_row\n")...), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		extRep, err := LintNits(ctx, globalRepo, LintOptions{HomeDir: extHome})
+		extAdvRep, err := LintNits(ctx, globalRepo, LintOptions{HomeDir: extHome})
+		if err != nil || !extAdvRep.OK || extAdvRep.StateMode != "external" {
+			t.Fatalf("global external default standard expected advisory OK=true, got err=%v rep=%+v", err, extAdvRep)
+		}
+		extEnfCfg, err := config.DefaultConfigForProfile("strict")
+		if err != nil {
+			t.Fatal(err)
+		}
+		extEnfCfg.Mode = config.ModeGlobal
+		extEnfCfg.Projectless.StateMode = "external"
+		extRep, err := LintNits(ctx, globalRepo, LintOptions{Config: extEnfCfg, HomeDir: extHome})
 		if err != nil || extRep.OK || extRep.StateMode != "external" {
-			t.Fatalf("global external expected FAIL on malformed row, got err=%v rep=%+v", err, extRep)
+			t.Fatalf("global external expected FAIL on malformed row (enforce), got err=%v rep=%+v", err, extRep)
 		}
 	})
 

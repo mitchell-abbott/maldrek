@@ -44,6 +44,7 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 	"github.com/mitchell-abbott/maldrek/v3/internal/testparity"
 	"github.com/mitchell-abbott/maldrek/v3/internal/testparsers"
 )
@@ -356,6 +357,8 @@ type Options struct {
 	StagedDiffText         *string
 	StagedNameStatusZ      *string
 	CurrentBranch          string
+	Env                    map[string]string
+	Platform               string
 }
 
 // Bool returns a pointer to v for optional boolean Options fields.
@@ -1304,12 +1307,52 @@ func validateProtectedFilesGate(
 	return ctx, protectedPatterns, nil, nil
 }
 
+type protectedFilesApprovalOpts struct {
+	HomeDir       string
+	CurrentBranch string
+	Env           map[string]string
+	Platform      string
+}
+
+func resolveProtectedFilesBranchApproval(
+	root string,
+	cfg *config.Config,
+	ao protectedFilesApprovalOpts,
+) (*sweepreceipt.BranchProtectedApproval, bool, error) {
+	if cfg == nil {
+		return nil, false, nil
+	}
+	branch := strings.TrimSpace(ao.CurrentBranch)
+	if branch == "" || strings.EqualFold(branch, "HEAD") {
+		_, branch = sweepreceipt.ResolveCurrentBranchPureFS(root)
+	}
+	if branch == "" || strings.EqualFold(branch, "HEAD") {
+		return nil, false, nil
+	}
+	return sweepreceipt.ReadBranchProtectedApproval(root, cfg.Mode, branch, config.ResolveOptions{
+		HomeDir:  ao.HomeDir,
+		Env:      ao.Env,
+		Platform: ao.Platform,
+	})
+}
+
+func formatProtectedBranchApproval(approval *sweepreceipt.BranchProtectedApproval) (branch, reason string) {
+	if approval == nil {
+		return "", ""
+	}
+	return prescreens.RedactSecretsInText(strings.TrimSpace(approval.Branch)),
+		prescreens.RedactSecretsInText(strings.TrimSpace(approval.Reason))
+}
+
 func evaluateProtectedFilesFromPaths(
+	root string,
+	cfg *config.Config,
 	protectedPatterns []string,
 	allowProtected bool,
 	caseInsensitive bool,
 	advisoryNote string,
 	changedPaths map[string]bool,
+	ao protectedFilesApprovalOpts,
 ) (checks.CheckResult, []string) {
 	matcher := newProtectedPathMatcher(protectedPatterns, caseInsensitive)
 	violations := make([]string, 0)
@@ -1329,14 +1372,54 @@ func evaluateProtectedFilesFromPaths(
 				Detail: fmt.Sprintf("protected file(s) modified (allowed via --allow-protected): %s", sample),
 			}, violations
 		}
-		return checks.CheckResult{
-			Name:   "protected_files",
-			Status: checks.StatusFail,
-			Detail: fmt.Sprintf(
-				"protected file(s) modified without approval: %s \u2014 obtain owner approval or pass --allow-protected",
-				sample,
-			),
-		}, violations
+		switch cfg.EffectiveProtectedFilesMode() {
+		case "off":
+			return checks.CheckResult{
+				Name:   "protected_files",
+				Status: checks.StatusPass,
+				Detail: "skipped (bar.protected_files_mode = off)",
+			}, []string{}
+		case "advisory":
+			return checks.CheckResult{
+				Name:   "protected_files",
+				Status: checks.StatusWarn,
+				Detail: fmt.Sprintf("protected file(s) modified (advisory \u2014 bar.protected_files_mode = advisory): %s", sample),
+			}, violations
+		default:
+			approval, approved, appErr := resolveProtectedFilesBranchApproval(root, cfg, ao)
+			if appErr != nil {
+				return checks.CheckResult{
+					Name:   "protected_files",
+					Status: checks.StatusFail,
+					Detail: fmt.Sprintf(
+						"protected file(s) modified without valid approval (%s): %s \u2014 obtain owner approval or pass --allow-protected",
+						prescreens.RedactSecretsInText(appErr.Error()),
+						sample,
+					),
+				}, violations
+			}
+			if approved {
+				safeBranch, safeReason := formatProtectedBranchApproval(approval)
+				return checks.CheckResult{
+					Name:   "protected_files",
+					Status: checks.StatusPass,
+					Detail: fmt.Sprintf(
+						"protected file(s) modified (approved on branch %q: %s): %s",
+						safeBranch,
+						safeReason,
+						sample,
+					),
+				}, violations
+			}
+			return checks.CheckResult{
+				Name:   "protected_files",
+				Status: checks.StatusFail,
+				Detail: fmt.Sprintf(
+					"protected file(s) modified without approval: %s \u2014 obtain owner approval or pass --allow-protected",
+					sample,
+				),
+			}, violations
+		}
 	}
 
 	if advisoryNote != "" {
@@ -1359,7 +1442,15 @@ func checkProtectedFiles(
 	cfg *config.Config,
 	allowProtected bool,
 	gitCache *gitContextCache,
+	ao protectedFilesApprovalOpts,
 ) (checks.CheckResult, []string, error) {
+	if cfg != nil && cfg.Mode != config.ModeExcluded && cfg.EffectiveProtectedFilesMode() == "off" {
+		return checks.CheckResult{
+			Name:   "protected_files",
+			Status: checks.StatusPass,
+			Detail: "skipped (bar.protected_files_mode = off)",
+		}, []string{}, nil
+	}
 	_, protectedPatterns, skipRes, err := validateProtectedFilesGate(ctx, cfg)
 	if err != nil {
 		return checks.CheckResult{}, nil, err
@@ -1395,7 +1486,7 @@ func checkProtectedFiles(
 		return checks.CheckResult{}, nil, err
 	}
 
-	res, violations := evaluateProtectedFilesFromPaths(protectedPatterns, allowProtected, gctx.caseInsensitive, advisoryNote, changedPaths)
+	res, violations := evaluateProtectedFilesFromPaths(root, cfg, protectedPatterns, allowProtected, gctx.caseInsensitive, advisoryNote, changedPaths, ao)
 	return res, violations, nil
 }
 
@@ -3078,7 +3169,7 @@ func CheckProtectedFilesGate(
 	if err != nil {
 		return checks.CheckResult{}, err
 	}
-	res, _, err := checkProtectedFiles(ctx, resolvedRoot, cfg, allowProtected, gitCache)
+	res, _, err := checkProtectedFiles(ctx, resolvedRoot, cfg, allowProtected, gitCache, protectedFilesApprovalOpts{})
 	if err != nil {
 		return checks.CheckResult{}, err
 	}
@@ -3222,7 +3313,7 @@ func CheckFoldedGitBarGates(
 	if err != nil {
 		return checks.CheckResult{}, checks.CheckResult{}, checks.CheckResult{}, err
 	}
-	protCheck, _, err = checkProtectedFiles(ctx, resolvedRoot, cfg, allowProtected, gitCache)
+	protCheck, _, err = checkProtectedFiles(ctx, resolvedRoot, cfg, allowProtected, gitCache, protectedFilesApprovalOpts{})
 	if err != nil {
 		return checks.CheckResult{}, checks.CheckResult{}, checks.CheckResult{}, err
 	}
@@ -3262,6 +3353,10 @@ type FoldedBarGatesBatchOptions struct {
 	IncludeGlobalZero        bool
 	IncludeUnconfirmedIntent bool
 	IncludeRealCases         bool
+	HomeDir                  string
+	CurrentBranch            string
+	Env                      map[string]string
+	Platform                 string
 }
 
 // FoldedBarGatesBatchResult contains the results of RunFoldedBarGatesBatch.
@@ -3302,11 +3397,17 @@ func RunFoldedBarGatesBatch(
 	}
 
 	var out FoldedBarGatesBatchResult
-	out.ProtectedFiles, _, err = checkProtectedFiles(ctx, resolvedRoot, cfg, opts.AllowProtected, gitCache)
+	approvalOpts := protectedFilesApprovalOpts{
+		HomeDir:       opts.HomeDir,
+		CurrentBranch: opts.CurrentBranch,
+		Env:           opts.Env,
+		Platform:      opts.Platform,
+	}
+	out.ProtectedFiles, _, err = checkProtectedFiles(ctx, resolvedRoot, cfg, opts.AllowProtected, gitCache, approvalOpts)
 	if err != nil {
 		return FoldedBarGatesBatchResult{}, err
 	}
-	out.BlockedNewGlobs, _, err = checkBlockedNewGlobs(ctx, resolvedRoot, cfg, opts.AllowProtected, gitCache)
+	out.BlockedNewGlobs, _, err = checkBlockedNewGlobs(ctx, resolvedRoot, cfg, opts.AllowProtected, gitCache, approvalOpts)
 	if err != nil {
 		return FoldedBarGatesBatchResult{}, err
 	}
@@ -3402,7 +3503,7 @@ func CheckFoldedGitBarGatesWithResolvedGit(
 	if err != nil {
 		return checks.CheckResult{}, checks.CheckResult{}, checks.CheckResult{}, err
 	}
-	protCheck, _, err = checkProtectedFiles(ctx, resolvedRoot, cfg, allowProtected, gitCache)
+	protCheck, _, err = checkProtectedFiles(ctx, resolvedRoot, cfg, allowProtected, gitCache, protectedFilesApprovalOpts{})
 	if err != nil {
 		return checks.CheckResult{}, checks.CheckResult{}, checks.CheckResult{}, err
 	}
@@ -3567,11 +3668,17 @@ func RunCheckBar(ctx context.Context, repoRoot string, opts Options) (*CheckBarR
 		gitCache.gateDiffRaw = *opts.StagedDiffText
 	}
 
-	protCheck, protectedViolations, err := checkProtectedFiles(ctx, root, cfg, opts.AllowProtected, gitCache)
+	approvalOpts := protectedFilesApprovalOpts{
+		HomeDir:       opts.HomeDir,
+		CurrentBranch: opts.CurrentBranch,
+		Env:           opts.Env,
+		Platform:      opts.Platform,
+	}
+	protCheck, protectedViolations, err := checkProtectedFiles(ctx, root, cfg, opts.AllowProtected, gitCache, approvalOpts)
 	if err != nil {
 		return nil, err
 	}
-	blockedNewCheck, blockedNewViolations, err := checkBlockedNewGlobs(ctx, root, cfg, opts.AllowProtected, gitCache)
+	blockedNewCheck, blockedNewViolations, err := checkBlockedNewGlobs(ctx, root, cfg, opts.AllowProtected, gitCache, approvalOpts)
 	if err != nil {
 		return nil, err
 	}

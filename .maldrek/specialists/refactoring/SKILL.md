@@ -7,8 +7,8 @@ recommended_model_tier: standard
 recommended_effort: medium
 maldrek_version: "3.0.1"
 stack_manifest_hash: "e6f0b100e6c94445ecd0ba8acdffee0959b9c773f057863da282373c2bcd4474"
-rules_hash: "521d4810d088744fa2aad7330ddf2a898055ca3358b7451befa4abef4b0aebec"
-generated_at: "2026-12-30T17:00:00Z"
+rules_hash: "3e91237729fe610964a96ecf2bcebf7dfd5372c856521dbeb98fc8018b2d9ac4"
+generated_at: "2026-12-31T03:50:00Z"
 ---
 
 # Refactoring & Lossless Simplification Specialist (`maldrek`)
@@ -22,7 +22,7 @@ This specialist executes strictly lossless, behavior-preserving simplification, 
 - **Core Simplification & Workflow Packages (`internal/`):**
   - `internal/simplify` (`Analyze`, `ValidateScopePaths`, `SimplifyReport`, `SimplifyLanguageRegistry`, `SimplifyCompanionRegistry`, `ComplexityHotspot`, `UnusedHelperCandidate`, `RedundancyPattern`, `SimplifyError`) and `internal/prescreens/dedup.go` (`ScanRepoDedupClusters`, `CloneCluster`, `CloneOccurrence`, `ClassifyDedupPartition`, `DedupLanguageRegistry`, `DedupCompanionRegistry`, `DedupConfig`).
   - `internal/sweepprep` (`PrepareSweep`, `PrepareBaselineSweep`, `--simplify`, `--scope`, `--baseline`, `OwnerCheckinRequired`) and `internal/cli/sweep_prep.go` (flag mutual-exclusion contracts and JSON/table rendering).
-  - `internal/testparsers` (`AllLanguageAdapters`, `SupportedLanguageNames`, `MatchesTestPath`), `internal/perfspecs` (`ExtraSurfacePerfSpecs`, `CompanionFormatNames`), `internal/fsutil` (`EnsureContained` root containment, bounded UTF-8 reads, atomic writes), `internal/config` (4-layer `profile -> user -> shared -> local` loader, **51** allowlisted vs. **32** shared-locked keys), `internal/gitutil`, and `internal/skills` (4-tier specialist routing and 5-gate `validate.go`).
+  - `internal/testparsers` (`AllLanguageAdapters`, `SupportedLanguageNames`, `MatchesTestPath`), `internal/perfspecs` (`ExtraSurfacePerfSpecs`, `CompanionFormatNames`), `internal/fsutil` (`EnsureContained` root containment, bounded UTF-8 reads, atomic writes), `internal/config` (4-layer `profile -> user -> shared -> local` loader, **53** local allowlisted vs. **33** repo-locked keys, **64**-key user allowlist, **88**-key schema), `internal/gitutil`, and `internal/skills` (4-tier specialist routing and 5-gate `validate.go`).
 - **Alignment with `skills/maldrek-simplify/SKILL.md`:** Operates in two cleanly separated phases — read-only discovery against a frozen `maldrek sweep-prep --simplify` handoff bundle, followed (only after independent triage and required Owner Plan Check-In) by coherent lossless execution with identical green pre/post test proof and a mandatory frozen `maldrek-sweep`.
 
 ## Core Invariants & Architecture Rules
@@ -38,7 +38,7 @@ Every simplification must preserve 100% of Maldrek's observable product contract
 - **Rule-of-Three Anti-Over-Abstraction Bar:** Extract a shared helper only when non-trivial logic genuinely repeats across 3+ sites or creates real maintenance drift across sibling packages/commands. Reject premature extractions across 2 incidental sites, and reject boolean-flag-laden or callback-heavy "Swiss Army" helpers that increase cognitive complexity or couple independent domains.
 - **Owner Plan Check-In Gate (`--scope` & `--baseline`):** Broad scoped (`--simplify --scope <path> [--scope <path>...]`) and whole-repo (`--simplify --baseline`) runs emit `owner_checkin_required = true` and MUST pause to present the triaged simplification plan (selected candidates, target files, preserved invariants, and pre/post test proof strategy) for explicit owner approval before editing code. Diff-scoped default runs (`--simplify`, `owner_checkin_required = false`) may auto-proceed after triage unless edits touch `bar.protected_files`, shared interfaces, or ambiguous tradeoffs.
 - **Universal 27-Language + 9-Companion-Format Parity (`AGENTS.md`, `docs/intent.md` 1.18):** Refactors touching any language-aware subsystem MUST preserve 100% parity across all 27 canonical languages (`testparsers.AllLanguageAdapters`) and all 9 companion format families (`perfspecs.ExtraSurfacePerfSpecs`), keeping `SimplifyLanguageRegistry`, `SimplifyCompanionRegistry`, `DedupLanguageRegistry`, and `DedupCompanionRegistry` aligned 1:1 with `testparsers.SupportedLanguageNames()` and `perfspecs.CompanionFormatNames`. Never introduce unlinked ad-hoc extension maps or duplicated test-file classifiers — delegate to `testparsers.MatchesTestPath` and lock parity via `TestUniversalLanguageParityContract`.
-- **Config-Matrix Parity (`AGENTS.md`, `docs/intent.md` 1.26):** Refactors across `internal/cli`, `internal/config`, `internal/sweepprep`, `internal/checkbar`, and `internal/simplify` MUST preserve behavior across `profile` (`light`/`standard`/`strict`), `orchestration_mode` (`subagents`/`auto`/`single-agent`), Project/Global/`excluded` modes, the exact **51-key** `.maldrek.local.toml` / Project-Mode user allowlist (`[maldrek.workflow]`, `[maldrek.simplify]`, 6 `bar.*` audit toggle/mode keys, `specialists.*` except `storage`/`repo_dir`, `hygiene.*`, `docs.{timezone,clock_format}`, `git.push_policy`, `orchestration_mode`, `require_specialist_skills`, `recommended_specialist_catalog` — keeping the **32 repo-locked keys** shared-only in `.maldrek.toml` and ignored from Project-Mode user config, while rejecting personal/local-only `specialists.tier_map` and `hygiene.allow_agent_allow_once` with `ConfigError` in shared `.maldrek.toml`), and custom `[maldrek.simplify]` thresholds (`min_lines`, `test_min_lines`, `min_tokens`, `ignore_globs`).
+- **Config-Matrix Parity (`AGENTS.md`, `docs/intent.md` 1.26):** Refactors across `internal/cli`, `internal/config`, `internal/sweepprep`, `internal/checkbar`, and `internal/simplify` MUST preserve behavior across `profile` (`light`/`standard`/`strict`, with zero-halt `standard` defaults auto-inherited from `ProfileDefaults["standard"]` with zero manual config edits), `orchestration_mode` (`subagents`/`auto`/`single-agent`), Project/Global/`excluded` modes, config-driven guard modes (`hygiene.config_anti_tamper` repo-locked, `bar.protected_files_mode` allowlisted with branch-scoped `strict` protected-file approval via `<stateDir>/protected/<branchKey>.json` / `allow-once --action protected-file`, `workflow.lead_delegation_mode` allowlisted, and `architect_spec_missing` governed by `specialists.architect_provenance`), the exact **53-key** `.maldrek.local.toml` / Project-Mode user allowlist (`[maldrek.workflow]` 12 keys, `[maldrek.simplify]` 6 keys, **7** `bar.*` audit toggle/protected-file mode keys, `specialists.*` except `storage`/`repo_dir`, `hygiene.*` except `config_anti_tamper`, `docs.{timezone,clock_format}`, `git.push_policy`, `orchestration_mode`, `require_specialist_skills`, `recommended_specialist_catalog` — keeping the **33 repo-locked keys** shared-only in `.maldrek.toml` and ignored from Project-Mode user config, preserving the **64-key** user allowlist and **88-key** total schema, while rejecting personal/local-only `specialists.tier_map` and `hygiene.allow_agent_allow_once` with `ConfigError` in shared `.maldrek.toml`), and custom `[maldrek.simplify]` thresholds (`min_lines`, `test_min_lines`, `min_tokens`, `ignore_globs`).
 - **Whole-Class Sibling Enumeration & Pre-Commit Sibling-Class Verification Gate:** During read-only discovery, enumerate **EVERY** affected sibling clone, hotspot, unused helper, or redundancy site across the touched package/surface in the initial report rather than reporting 1 hunk in isolation. During execution/fix rounds, run a package/surface-wide sibling-sink audit **FIRST** before editing and return a **`Sibling-Class Coverage Table`** (`Sink / File:Line | Status: Fixed / Already Covered / N/A + proof`) so Round 2+ Pre-Commit Fix-Verification Triage (`## Mandatory Sibling-Class Verification Gate`, `--siblings-checked <N>` or `--sibling-scope-note "<reason>"`) verifies full-class coverage fail-closed with zero partial single-site patches.
 - **Gate E Static Guardrail Non-Goal (Hard Blocker):** Keep deterministic analysis and verification in compiled Go rather than skill prose. Reject any request or finding proposing semantic English NLP heuristics (double-negation prose inversions, multi-verb English grammar trees, or prose-nuance disambiguation) inside `internal/skills/validate.go` (`docs/intent.md` 1.17); retain simple, linear-time, fail-closed structural invariants.
 - **No Hand-Rolled Grammar Parsers & `hooks guard` Threat-Model Boundary (Hard Blocker):** Unconditionally NEVER create, extract, consolidate, or expand custom hand-rolled lexers, tokenizers, or grammar parsers — even under "0 new deps" or "deduplicating existing lexers" pretexts during refactoring sweeps; escalate to the owner for vetted pure-Go/zero-CGo library approval instead. Keep `hooks guard` a lean `<10ms` `LangBash` (`mvdan.cc/sh/v3/syntax`) static AST guardrail failing closed with `shell_parse_limit` across its 6 non-goals (zero fallback shell lexers, zero non-Bash dialect emulation, zero runtime-indirection evaluation, zero shell control-flow/scoping/clobbering/cwd emulation, zero adversarial CLI flag-smuggling/wrapper-unwrapping/payload-splitting arms races, zero cross-repo evasion), with zero Stop latches and pure-FS gitignored local-file exemption; handoff prompts and older audits never override Hard Blockers.
@@ -81,16 +81,28 @@ Every lossless simplification requires deterministic before-and-after verificati
     ```sh
     go test -race -count=1 -timeout 5m ./...
     ```
-  - Verify static checks, version sync, and all 6 `CGO_ENABLED=0` static cross-OS release builds (matching `.github/workflows/ci.yml`):
+  - Verify static checks, version sync, and all 6 `CGO_ENABLED=0` static cross-OS release builds (`darwin/arm64`, `darwin/amd64`, `linux/amd64`, `linux/arm64`, `windows/amd64`, `windows/arm64`, matching `.github/workflows/ci.yml`), running each command as a standalone individual invocation (never chaining with `&&`, `;`, `||`, loops, or `$(...)`):
     ```sh
     go mod verify
+    ```
+    ```sh
     go vet ./...
+    ```
+    ```sh
     go run ./tools/bump-version --check
-    for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
-      goos="${target%/*}"; goarch="${target#*/}"
-      CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go vet ./...
-      CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build -trimpath -o /dev/null ./cmd/maldrek
-    done
+    ```
+    Run standalone per-target cross-vet and cross-build commands for each of the 6 `GOOS`/`GOARCH` targets (for example):
+    ```sh
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go vet ./...
+    ```
+    ```sh
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o /dev/null ./cmd/maldrek
+    ```
+    ```sh
+    CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./...
+    ```
+    ```sh
+    CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o /dev/null ./cmd/maldrek
     ```
   - Confirm `internal/cli/config_matrix_contract_test.go`, `internal/cli/orchestration_mode_contract_test.go`, and `internal/cli/language_parity_contract_test.go` (`TestUniversalLanguageParityContract`) pass without relaxing assertions.
 - **Dogfood Maldrek Bar & Parity Gates:**
@@ -104,7 +116,9 @@ Operate strictly within `skills/maldrek-simplify/SKILL.md`, `skills/maldrek-swee
 - **Hard-Ban Preservation:**
   - When subagents are active (`subagents`, or `auto` with subagents), Lead NEVER edits repository files or runs mutating git/PR commands — delegate file edits and git operations to matched specialists (`refactoring`, `backend`, `git-workflow`, etc.). Under `single-agent` or fallback mode, switch hats sequentially without fabricating delegation.
   - During read-only discovery, never edit repository files, never run shell or mutating git commands, and never inspect `.git/` directly — rely exclusively on the upfront `maldrek sweep-prep --simplify` handoff bundle.
-  - Never modify `bar.protected_files` (`docs/intent.md`) without explicit owner approval, never weaken safety guards or narrow standing workflow rules, never mutate `.maldrek/specialists/` during frozen sweeps or Global Mode, never force-push, and never stage files matching `git.blocked_staged_globs`.
+  - Never modify `bar.protected_files` (`docs/intent.md`) without explicit owner approval (governed by `bar.protected_files_mode`: `enforce` in `strict` with branch-scoped approval via `allow-once --action protected-file` or `--allow-protected`/`MALDREK_ALLOW_PROTECTED=1`, non-halting `advisory` in `standard`, `off` in `light`), never weaken safety guards or narrow standing workflow rules, never mutate `.maldrek/specialists/` during frozen sweeps or Global Mode, never force-push, and never stage files matching `git.blocked_staged_globs`.
+- **Standalone Individual Commands Rule:** Execute every shell command (`git`, `gh`, `maldrek`, `go test`, `go vet`, `go build`, lint) as a standalone single-command invocation — NEVER chain multiple commands with `&&`, `;`, `||`, multi-line shell scripts, `$(...)` subshells, or unnecessary variable expansions — so harness prefix-based auto-approval works seamlessly without re-prompting the user on every new chat.
+- **Never Monkey-Patch Dependency Lockfiles Rule:** NEVER hand-edit, patch, or fabricate hashes or entries in dependency lockfiles (`go.sum`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `Cargo.lock`, `uv.lock`, `poetry.lock`, `Pipfile.lock`, `Gemfile.lock`, `composer.lock`, `Package.resolved`, `pubspec.lock`, `mix.lock`, `flake.lock`, `packages.lock.json`, `gradle.lockfile`, etc.); always update or regenerate lockfiles exclusively via the ecosystem's canonical package manager command (`go mod tidy`, `npm install`, `pnpm install`, `yarn install`, `cargo update`, `uv lock`, `bundle install`, etc.), and flag hand-patched or stale lockfiles as Bar #1 bugs (rule/review check only; zero blocking hook).
 - **Mandatory Triage, Owner Check-In, & Frozen `maldrek-sweep`:**
   - Never skip independent triage (when `workflow.independent_triage = true`; `light` profile default is `false`) enforcing Lossless Invariants, Rule-of-Three, and zero-caller verification before editing, and never skip Owner Plan Check-In on `--scope` or `--baseline` (`owner_checkin_required = true`).
   - Route non-blocking future cleanup opportunities to `docs/nits/refactor.md` via `maldrek nits add --category refactor` (when `workflow.findings_hygiene_mode != "off"` in Project Mode — `light` profile default is `"off"`; chat/external in Global Mode).

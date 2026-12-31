@@ -82,7 +82,7 @@ func resolveActiveHookRepoConfig(
 }
 
 func resolveCompactionStoreRepo(resolvedRepo string, cfg *config.Config) (storeRepo, gitRoot, branch string, ok bool) {
-	gitRoot, branch = resolveBranchPureFS(resolvedRepo)
+	gitRoot, branch = sweepreceipt.ResolveCurrentBranchPureFS(resolvedRepo)
 	if cfg != nil && cfg.Mode == config.ModeGlobal && gitRoot == "" {
 		return "", "", "", false
 	}

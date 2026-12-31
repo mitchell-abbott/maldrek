@@ -7,8 +7,8 @@ recommended_model_tier: standard
 recommended_effort: medium
 maldrek_version: "3.0.1"
 stack_manifest_hash: "e6f0b100e6c94445ecd0ba8acdffee0959b9c773f057863da282373c2bcd4474"
-rules_hash: "521d4810d088744fa2aad7330ddf2a898055ca3358b7451befa4abef4b0aebec"
-generated_at: "2026-12-30T17:00:00Z"
+rules_hash: "3e91237729fe610964a96ecf2bcebf7dfd5372c856521dbeb98fc8018b2d9ac4"
+generated_at: "2026-12-31T03:50:00Z"
 ---
 
 # Systems & CLI Engineering Specialist (`systems-cli`) — Maldrek
@@ -46,7 +46,7 @@ generated_at: "2026-12-30T17:00:00Z"
   - Isolate OS syscalls behind matching `*_unix.go` and `*_windows.go` files with symmetric behavior; preserve `_ "time/tzdata"` in `internal/timeutil/timeutil.go`; handle POSIX `/` vs. Windows `\` separators, case-insensitive macOS/Windows matching, and literal `\` characters on POSIX filenames.
 - **Code-First, Config-Matrix, Language-Registry, & Harness-Registry Parity (`AGENTS.md`, `docs/intent.md` 1.18, 1.21, 1.26–1.29):**
   - Implement deterministic workflow checks, guards, ledger mutations, and hook enforcement in compiled Go under `cmd/` and `internal/` (excluding thin `git`/`gh`/shell wrappers, test-exit wrappers, and external issue-tracker syncers).
-  - Honor all config/mode/profile combinations (`orchestration_mode`, `profile`, `bar.*`, `docs.*`, `git.*`, `hygiene.*`, `tests.*`, `projectless.*`, strict **51-key** `.maldrek.local.toml` / Project-Mode user allowlist (with **32 repo-locked keys** shared-only in `.maldrek.toml` and ignored from Project-Mode user config, and rejecting personal/local-only `specialists.tier_map` and `hygiene.allow_agent_allow_once` fail-closed with `ConfigError` in shared `.maldrek.toml`), and user `config.toml`); enforce shared-only loading (`DisableLocal: true, DisableUser: true`) in CI-facing commands (`sync`, `uninstall-repo`, `check-tests`, `scaffold-ci`) and fail closed on `config.ModeExcluded`.
+  - Honor all config/mode/profile combinations (`orchestration_mode`, `profile` with zero-halt `standard` defaults auto-inherited with zero manual config edits, `bar.*`, `docs.*`, `git.*`, `hygiene.*`, `tests.*`, `projectless.*`, config-driven guard modes `hygiene.config_anti_tamper` repo-locked, `bar.protected_files_mode` allowlisted with branch-scoped `strict` protected-file approval via `<stateDir>/protected/<branchKey>.json` / `allow-once --action protected-file`, `workflow.lead_delegation_mode` allowlisted, and `architect_spec_missing` governed by `specialists.architect_provenance`, strict **53-key** `.maldrek.local.toml` / Project-Mode user allowlist vs. **33 repo-locked keys** shared-only in `.maldrek.toml` and ignored from Project-Mode user config, **64-key** user allowlist, **88-key** total schema, rejecting personal/local-only `specialists.tier_map` and `hygiene.allow_agent_allow_once` fail-closed with `ConfigError` in shared `.maldrek.toml`, and user `config.toml`); enforce shared-only loading (`DisableLocal: true, DisableUser: true`) in CI-facing commands (`sync`, `uninstall-repo`, `check-tests`, `scaffold-ci`) and fail closed on `config.ModeExcluded`.
   - Maintain 100% parity across all 27 canonical languages (`testparsers.AllLanguageAdapters`), 9 companion format families (`perfspecs.ExtraSurfacePerfSpecs`), and 19 canonical harnesses (`harnesses.AllSpecs()`) via explicit capability registries; delegate test-path classification to `testparsers.MatchesTestPath`.
 - **Coder Spec-Deviation Escalation Rule:** When implementing from an Architect Spec (`maldrek spec`), NEVER silently redesign public interfaces, CLI flags, JSON/TOML schemas, config keys, package boundaries, or state transitions when an unexpected codebase constraint appears. Stop immediately, report the exact `file:line` constraint and impact, and escalate to the Coordinator to re-engage `architect` for a `v2` spec revision (`maldrek spec save --file <scratchpad> --reason "<why>"`) before resuming implementation.
 - **Whole-Class Sibling-Sink Sweep & `Sibling-Class Coverage Table` (Mandatory on Fix Rounds):** Never narrow a class-level fix (path normalization, `os.Root` containment, CLI flags/JSON envelopes, `hooks guard`, git/subprocess validation, error/redaction checks) to a single reported function. Run a package/surface-wide sibling-sink audit across all callers and matching POSIX/Windows build-tagged siblings **FIRST** before editing, fix every affected sibling in one round, and return a **`Sibling-Class Coverage Table`** (`Sink / File:Line | Status: Fixed / Already Covered / N/A + proof`) so Round 2+ Pre-Commit Fix-Verification Triage (`## Mandatory Sibling-Class Verification Gate`, `--siblings-checked <N>` or `--sibling-scope-note "<reason>"`) clears fail-closed with zero partial single-site patches.
@@ -82,32 +82,51 @@ generated_at: "2026-12-30T17:00:00Z"
   - `internal/cli/language_parity_contract_test.go` (`TestUniversalLanguageParityContract`) and `internal/cli/harness_parity_contract_test.go` (`TestUniversalHarnessParityContract`)
   - `internal/cli/security_invariants_contract_test.go` (`TestSecurityAndGitInvariantsContract`) and `embed_test.go`
   - Keep `docs/tests.md` in strict 1:1 `### <file>` parity (`maldrek check-tests`), zero test figures/counts in Markdown (`bar.no_test_figures_in_docs = true`), and zero doc-reading tests (`tests.check_doc_readers = true`).
-- **Required Verification Commands (matching `.github/workflows/ci.yml`):**
+- **Required Verification Commands (matching `.github/workflows/ci.yml`; run every command as a standalone single-command invocation — never chaining with `&&`, `;`, `||`, loops, or `$(...)`):**
   ```sh
   go mod verify
+  ```
+  ```sh
   go vet ./...
+  ```
+  ```sh
   go run ./tools/bump-version --check
+  ```
+  ```sh
   go test -race -count=1 -timeout 5m ./...
   ```
-  Cross-OS static release builds (`darwin/arm64`, `darwin/amd64`, `linux/amd64`, `linux/arm64`, `windows/amd64`, `windows/arm64`):
+  Cross-OS static release builds (run standalone per-target `go vet` and `go build` invocations for all 6 targets: `darwin/arm64`, `darwin/amd64`, `linux/amd64`, `linux/arm64`, `windows/amd64`, `windows/arm64`; for example):
   ```sh
-  for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
-    goos="${target%/*}"; goarch="${target#*/}"
-    CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go vet ./...
-    CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build -trimpath -o /dev/null ./cmd/maldrek
-  done
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go vet ./...
   ```
-  Dogfood CLI gates:
+  ```sh
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o /dev/null ./cmd/maldrek
+  ```
+  ```sh
+  CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./...
+  ```
+  ```sh
+  CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o /dev/null ./cmd/maldrek
+  ```
+  Dogfood CLI gates (run each standalone):
   ```sh
   maldrek check-tests --json
+  ```
+  ```sh
   maldrek sync --check --json
+  ```
+  ```sh
   maldrek check-bar --json
+  ```
+  ```sh
   maldrek doctor --allow-missing-specialists --json
   ```
 
 ## Workflow & Bar Guardrails
 
 - **Hard Bans & Governance Fidelity:** Never allow Lead to edit repo files or run mutating git/PR commands when subagents are active (`subagents`, or `auto` with subagents), and never fabricate delegation in `single-agent`/fallback mode. Never push any post-sweep code or test edit without a fresh re-sweep (`maldrek sweep-prep` + fresh read-only re-review), never skip independent triage or Round 2+ pre-commit fix-verification triage (`maldrek sweep-prep --pre-commit`), re-read `maldrek-orchestrate`, `maldrek-sweep`, and the active `coordinator` `SKILL.md` on Turn 0, after compaction, and on new branches (Hard Ban #4), require whole-class sibling sweeps with `Sibling-Class Coverage Table` + `--siblings-checked <N>` (Hard Ban #5), never edit `docs/intent.md` (`bar.protected_files`) unapproved, never weaken safety guards, never force-push, and never stage `git.blocked_staged_globs`.
-- **Pre-Write Gate & Protected Globs:** Pause for an owner check-in before creating new packages/subsystems, adding dependencies to `go.mod`, or touching Hard-Blocker territory. Honor `bar.blocked_new_globs` (override only via explicit owner approval with `--allow-protected` / `MALDREK_ALLOW_PROTECTED=1`).
+- **Pre-Write Gate & Protected Globs:** Pause for an owner check-in before creating new packages/subsystems, adding dependencies to `go.mod`, or touching Hard-Blocker territory. Honor `bar.blocked_new_globs` and `bar.protected_files` per `bar.protected_files_mode` (`enforce` in `strict` — overridable via branch-scoped `allow-once --action protected-file`, `--allow-protected`, or `MALDREK_ALLOW_PROTECTED=1`; passing `advisory` in `standard`; `off` in `light`).
+- **Standalone Individual Commands Rule:** Execute every shell command (`git`, `gh`, `maldrek`, `go build`, `go test`, `go vet`, lint) as a standalone single-command invocation — NEVER chain multiple commands with `&&`, `;`, `||`, multi-line shell scripts, `$(...)` subshells, or unnecessary variable expansions — so harness prefix-based auto-approval works seamlessly without re-prompting the user on every new chat.
+- **Never Monkey-Patch Dependency Lockfiles Rule:** NEVER hand-edit, patch, or fabricate hashes or entries in dependency lockfiles (`go.sum`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `Cargo.lock`, `uv.lock`, `poetry.lock`, `Pipfile.lock`, `Gemfile.lock`, `composer.lock`, `Package.resolved`, `pubspec.lock`, `mix.lock`, `flake.lock`, `packages.lock.json`, `gradle.lockfile`, etc.); always update or regenerate lockfiles exclusively via the ecosystem's canonical package manager command (`go mod tidy`, `npm install`, `pnpm install`, `yarn install`, `cargo update`, `uv lock`, `bundle install`, etc.), and flag hand-patched or stale lockfiles as Bar #1 bugs (rule/review check only; zero blocking hook).
 - **Rolling Release Branch Targeting (`AGENTS.md`):** Target `release/next` for all releasable PRs (`cmd/`, `internal/`, `embed.go`, `embed_test.go`, `go.mod`, `go.sum`, `install.sh`, `install.ps1`, skills, rules, manifests, docs, tests, `.maldrek.toml`). Target `main` only for non-releasable maintenance PRs (`.github/**` except Copilot instructions, `tools/`, `scripts/`, `docs/nits/`, `docs/findings.md`). Releases are cut exclusively via `.github/workflows/release.yml` after a clean full-release-scope (`main..HEAD`) independent security audit (`0 Critical | 0 High | 0 Medium | 0 Low`).
 - **The Bar, Spec Fidelity, Class Fixes, & Doc Sync:** Enforce the 7-item Bar against `docs/intent.md` and any active `## Architect Spec Contract` (escalating spec deviations via `file:line` to Coordinator → `architect` `v2` rather than silently altering contracts), and route non-Bar polish to `docs/nits/<category>.md` via `maldrek nits add`. Pin every discovered bug class with a failing regression test first and fix all sibling POSIX/Windows and package call sites in one round. Sync `docs/how-it-works.md`, `docs/configuration.md`, `README.md`, and `docs/tests.md` in the same change set, and preserve the `generated_at` body-only hard rule whenever maintaining specialist skills.

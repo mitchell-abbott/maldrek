@@ -1379,8 +1379,8 @@ func TestCheckRepoSyncCheckTestsParityCheckDocReadersAndNitsHygiene(t *testing.T
 			t.Fatal(err)
 		}
 		fhFail := findCheck(t, repFail.Checks, "findings_hygiene")
-		if fhFail.Status != checks.StatusFail {
-			t.Fatalf("expected findings_hygiene FAIL, got %+v", fhFail)
+		if fhFail.Status != checks.StatusWarn {
+			t.Fatalf("expected findings_hygiene WARN under standard advisory default, got %+v", fhFail)
 		}
 		for _, wantSub := range []string{"duplicate finding ID", "unrecognized finding status", "dropped findings missing reason", "malformed findings table row"} {
 			if !strings.Contains(fhFail.Detail, wantSub) {
@@ -1531,8 +1531,8 @@ func TestCheckRepoSyncCheckTestsParityCheckDocReadersAndNitsHygiene(t *testing.T
 			t.Fatal(err)
 		}
 		fhDrop := findCheck(t, repDrop.Checks, "findings_hygiene")
-		if repDrop.OK || fhDrop.Status != checks.StatusFail || !strings.Contains(fhDrop.Detail, "deleted committed Dropped") || !strings.Contains(fhDrop.Detail, "F-DROP-1") {
-			t.Errorf("expected FAIL for deleted committed Dropped row F-DROP-1, got OK=%v check=%+v", repDrop.OK, fhDrop)
+		if fhDrop.Status != checks.StatusWarn || !strings.Contains(fhDrop.Detail, "deleted committed Dropped") || !strings.Contains(fhDrop.Detail, "F-DROP-1") {
+			t.Errorf("expected WARN for deleted committed Dropped row F-DROP-1 under standard advisory default, got OK=%v check=%+v", repDrop.OK, fhDrop)
 		}
 	})
 
@@ -3460,7 +3460,7 @@ func TestDoctorReportMarshalJSONHardening(t *testing.T) {
 
 func TestCheckNitsHygieneUnknownStatusAndMissingTable(t *testing.T) {
 	t.Parallel()
-	cfg, err := config.DefaultConfigForProfile("standard")
+	cfg, err := config.DefaultConfigForProfile("strict")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3570,7 +3570,7 @@ func TestCheckNitsHygieneUnknownStatusAndMissingTable(t *testing.T) {
 
 func TestCheckNitsHygieneMalformedRows(t *testing.T) {
 	t.Parallel()
-	cfg, err := config.DefaultConfigForProfile("standard")
+	cfg, err := config.DefaultConfigForProfile("strict")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -5217,12 +5217,91 @@ func TestDoctorLegacyMigrationDeduplicationManualCIAndRenamedTOMLs(t *testing.T)
 		}
 	}
 
-	// Unmanaged prose mentioning stewardkit outside the managed block must NOT false-positive.
+	// Unmanaged prose mentioning stewardkit outside the .cursor/rules/maldrek.mdc managed block
+	// triggers a read-only legacy doc/nit/rule audit WARN (without double-reporting managed block).
 	cleanCursorRepo := t.TempDir()
 	mustWriteFile(t, filepath.Join(cleanCursorRepo, ".cursor", "rules", "maldrek.mdc"),
 		"History: migrated from stewardkit.\n<!-- maldrek:start -->\nCanonical maldrek workflow.\n<!-- maldrek:end -->\n")
 	cleanRes := checkLegacyMigrationWithOptions(context.Background(), cleanCursorRepo, cfg, DoctorOptions{})
+	if cleanRes.Status != checks.StatusWarn || !strings.Contains(cleanRes.Detail, "legacy doc/nit/rule audit required") || !strings.Contains(cleanRes.Detail, ".cursor/rules/maldrek.mdc (1 legacy stewardkit ref(s))") {
+		t.Fatalf("expected WARN legacy doc/nit/rule audit for unmanaged stewardkit prose in .cursor/rules/maldrek.mdc, got %+v", cleanRes)
+	}
+	if strings.Contains(cleanRes.Detail, "legacy managed block") {
+		t.Fatalf("did not expect legacy managed block warning when block is canonical, got %+v", cleanRes)
+	}
+}
+
+func TestDoctorLegacyMigrationGitignoreGitattributesAndDocAudit(t *testing.T) {
+	t.Parallel()
+	cfg, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Mode = config.ModeProject
+	cfg.Docs.Intent = "docs/intent.md"
+	cfg.Docs.Findings = "docs/findings.md"
+	cfg.Docs.NitsDir = "docs/nits"
+
+	repo := t.TempDir()
+	mustWriteFile(t, filepath.Join(repo, ".gitignore"), "node_modules/\n.stewardkit.local.toml\n")
+	mustWriteFile(t, filepath.Join(repo, ".gitattributes"), "# StewardKit union\ndocs/nits/*.md merge=union\n")
+	mustWriteFile(t, filepath.Join(repo, "docs/intent.md"), "# Intent\nstewardkit rule.\n")
+	mustWriteFile(t, filepath.Join(repo, "docs/nits/style.md"), "# Nits\nsteward-sweep note.\n")
+	mustWriteFile(t, filepath.Join(repo, "docs/findings.md"), "# Findings\n.stewardkit hit.\n")
+	mustWriteFile(t, filepath.Join(repo, "README.md"), "# Repo\nsteward-init step.\n")
+	mustWriteFile(t, filepath.Join(repo, "AGENTS.md"), "# Rules\nstewardkit prose.\n<!-- maldrek:start -->\nstewardkit inside block\n<!-- maldrek:end -->\n")
+	mustWriteFile(t, filepath.Join(repo, "CHANGELOG.md"), "stewardkit history\n")
+	mustWriteFile(t, filepath.Join(repo, "docs/nits/archive/old.md"), "stewardkit archived\n")
+
+	res := checkLegacyMigrationWithOptions(context.Background(), repo, cfg, DoctorOptions{})
+	if res.Status != checks.StatusWarn {
+		t.Fatalf("expected WARN, got %+v", res)
+	}
+	for _, want := range []string{
+		".gitignore (.stewardkit.local.toml)",
+		".gitattributes (legacy StewardKit comment)",
+		"legacy doc/nit/rule audit required",
+		"do NOT blindly find-and-replace names",
+		"AGENTS.md (1 legacy stewardkit ref(s))",
+		"README.md (1 legacy stewardkit ref(s))",
+		"docs/findings.md (1 legacy stewardkit ref(s))",
+		"docs/intent.md (1 legacy stewardkit ref(s))",
+		"docs/nits/style.md (1 legacy stewardkit ref(s))",
+	} {
+		if !strings.Contains(res.Detail, want) {
+			t.Errorf("expected %q in detail:\n%s", want, res.Detail)
+		}
+	}
+	for _, forbid := range []string{"CHANGELOG.md", "archive/"} {
+		if strings.Contains(res.Detail, forbid) {
+			t.Errorf("did not expect %q in detail:\n%s", forbid, res.Detail)
+		}
+	}
+
+	// After cleaning up all legacy entries and prose, doctor reports PASS.
+	mustWriteFile(t, filepath.Join(repo, ".gitignore"), "node_modules/\n.maldrek.local.toml\n")
+	mustWriteFile(t, filepath.Join(repo, ".gitattributes"), "# Maldrek union\ndocs/nits/*.md merge=union\n")
+	mustWriteFile(t, filepath.Join(repo, "docs/intent.md"), "# Intent\nmaldrek rule.\n")
+	mustWriteFile(t, filepath.Join(repo, "docs/nits/style.md"), "# Nits\nmaldrek-sweep note.\n")
+	mustWriteFile(t, filepath.Join(repo, "docs/findings.md"), "# Findings\n.maldrek hit.\n")
+	mustWriteFile(t, filepath.Join(repo, "README.md"), "# Repo\nmaldrek-init step.\n")
+	mustWriteFile(t, filepath.Join(repo, "AGENTS.md"), "# Rules\nmaldrek prose.\n<!-- maldrek:start -->\nclean block\n<!-- maldrek:end -->\n")
+
+	cleanRes := checkLegacyMigrationWithOptions(context.Background(), repo, cfg, DoctorOptions{})
 	if cleanRes.Status != checks.StatusPass {
-		t.Fatalf("expected PASS when stewardkit only appears outside .cursor/rules/maldrek.mdc managed block, got %+v", cleanRes)
+		t.Fatalf("expected PASS after cleanup, got %+v", cleanRes)
+	}
+
+	// Kit source repo skips self-doc scan cleanly.
+	kitRepo := t.TempDir()
+	mustWriteFile(t, filepath.Join(kitRepo, "plugin.json"), `{"name":"maldrek"}`)
+	mustWriteFile(t, filepath.Join(kitRepo, ".claude-plugin/plugin.json"), `{"name":"maldrek"}`)
+	mustWriteFile(t, filepath.Join(kitRepo, "rules/AGENTS.md"), "# Rules\n")
+	mustWriteFile(t, filepath.Join(kitRepo, "embed.go"), "package maldrek\n")
+	mustWriteFile(t, filepath.Join(kitRepo, "skills/maldrek-init/SKILL.md"), "---\nname: maldrek-init\n---\n")
+	mustWriteFile(t, filepath.Join(kitRepo, "docs/intent.md"), "stewardkit history\n")
+	kitRes := checkLegacyMigrationWithOptions(context.Background(), kitRepo, cfg, DoctorOptions{})
+	if kitRes.Status != checks.StatusPass {
+		t.Fatalf("expected PASS for Maldrek kit source repo, got %+v", kitRes)
 	}
 }

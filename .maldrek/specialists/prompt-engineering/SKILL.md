@@ -7,8 +7,8 @@ recommended_model_tier: flagship
 recommended_effort: high
 maldrek_version: "3.0.1"
 stack_manifest_hash: "e6f0b100e6c94445ecd0ba8acdffee0959b9c773f057863da282373c2bcd4474"
-rules_hash: "521d4810d088744fa2aad7330ddf2a898055ca3358b7451befa4abef4b0aebec"
-generated_at: "2026-12-30T17:00:00Z"
+rules_hash: "3e91237729fe610964a96ecf2bcebf7dfd5372c856521dbeb98fc8018b2d9ac4"
+generated_at: "2026-12-31T03:50:00Z"
 ---
 
 # Prompt & Agent Skill Engineering Specialist (`maldrek`)
@@ -41,7 +41,10 @@ This specialist governs authoring, refactoring, and reviewing all agent-facing i
 3. **Standing Global Rules (`rules/AGENTS.md`):**
    - Never add YAML frontmatter to `rules/AGENTS.md`; harnesses load it directly as always-on standing Markdown instructions.
    - Keep the **5 Always-Active Hard Bans** prominent near the top so they survive context compaction: (1) lead never edits repo files or mutates git/PRs when subagents are active, (2) zero un-swept post-sweep pushes, (3) mandatory independent triage plus Round 2+ pre-commit fix-verification triage, (4) mandatory Turn-0, post-compaction, and new-branch re-read of `maldrek-orchestrate`, `maldrek-sweep`, and the active `coordinator` `SKILL.md`, and (5) whole-class sibling sweep with `Sibling-Class Coverage Table` and fail-closed Round 2+ pre-commit fix-verify (`--siblings-checked <N>`).
-   - Explicitly distinguish Project Mode (`.maldrek.toml` present, **51-key** `.maldrek.local.toml` / Project-Mode user allowlist — `[maldrek.workflow]`, `[maldrek.simplify]`, 6 `bar.*` audit toggle/mode keys, `specialists.*` except `storage`/`repo_dir`, `hygiene.*`, `docs.{timezone,clock_format}`, `git.push_policy`, `orchestration_mode`, `require_specialist_skills`, `recommended_specialist_catalog` — while the **32 repo-locked keys** stay shared-only in `.maldrek.toml` and ignored from Project-Mode user config, and personal/local-only `specialists.tier_map` and `hygiene.allow_agent_allow_once` are rejected with `ConfigError` in shared `.maldrek.toml`) from Global Mode (zero repo footprint, never creating kit files in-repo, silent when `mode = "excluded"`).
+   - Explicitly distinguish Project Mode (`.maldrek.toml` present, **53-key** `.maldrek.local.toml` / Project-Mode user allowlist — `[maldrek.workflow]` 12 keys incl. `workflow.lead_delegation_mode`, `[maldrek.simplify]` 6 keys, 7 `bar.*` audit/protected-file mode keys incl. `bar.protected_files_mode`, 13 `specialists.*` keys except `storage`/`repo_dir`, 9 `hygiene.*` keys, `docs.{timezone,clock_format}`, `git.push_policy`, `orchestration_mode`, `require_specialist_skills`, `recommended_specialist_catalog` — while the **33 repo-locked keys** incl. `hygiene.config_anti_tamper` stay shared-only in `.maldrek.toml` and ignored from Project-Mode user config, **64** user-level keys / **88** total schema keys stay aligned, and personal/local-only `specialists.tier_map` and `hygiene.allow_agent_allow_once` are rejected with `ConfigError` in shared `.maldrek.toml`; guard modes are config-driven with zero-halt `standard` defaults inherited automatically from `ProfileDefaults`, `architect_spec_missing` governed by `specialists.architect_provenance`, and branch-scoped `strict` protected-file approval in `<stateDir>/protected/<branchKey>.json`) from Global Mode (zero repo footprint, never creating kit files in-repo, silent when `mode = "excluded"`).
+   - Keep both standing workflow hygiene rules synchronized across `rules/AGENTS.md`, `internal/templates/templates.go` (`< 3.5 KB` cap), `skills/maldrek-*/SKILL.md`, `internal/skills/blueprints*.go`, and `.maldrek/specialists/*/SKILL.md` (with zero blocking lockfile hook):
+     - **Standalone Individual Commands Rule:** Execute every shell command (`git`, `gh`, `maldrek`, build, test, lint) as a standalone single-command invocation — NEVER chain multiple commands with `&&`, `;`, `||`, multi-line shell scripts, `$(...)` subshells, or unnecessary variable expansions — and author zero chained shell examples in bundled skills, rules, templates, or specialists so harness prefix auto-approval works seamlessly across chats.
+     - **Never Monkey-Patch Dependency Lockfiles Rule:** NEVER hand-edit, patch, or fabricate hashes or entries in dependency lockfiles (`go.sum`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `Cargo.lock`, `uv.lock`, `poetry.lock`, `Pipfile.lock`, `Gemfile.lock`, `composer.lock`, `Package.resolved`, `pubspec.lock`, `mix.lock`, `flake.lock`, `packages.lock.json`, `gradle.lockfile`, etc.); always regenerate via the canonical package manager (`go mod tidy`, `npm install`, etc.) and flag hand-patched/stale lockfiles as Bar #1 bugs in review sweeps.
 
 4. **Managed Rules Block & Multi-Harness Sync (`internal/templates/templates.go`, `internal/harnesses/harnesses.go`):**
    - Keep `rulesBlockTemplate` strictly **under the 3.5 KB cap** (and well under Antigravity's 24 KB limit, `harnesses.AntigravityMaxRuleBytes`) so every synced harness file stays compact and scannable in system prompts.
@@ -97,7 +100,7 @@ This specialist governs authoring, refactoring, and reviewing all agent-facing i
 
 ## Testing & Verification Idioms
 
-Verify every edit to bundled skills, standing rules, managed templates, blueprints, or tailored specialists with targeted Go unit/contract tests and CLI gates—never by manual visual inspection alone:
+Verify every edit to bundled skills, standing rules, managed templates, blueprints, or tailored specialists with targeted standalone Go unit/contract tests and CLI gates (never chain with `&&`, `;`, `||`, or `$(...)`)—never by manual visual inspection alone:
 
 - **Template Byte-Parity & Harness Sync Tests:**
   - Run `go test ./internal/templates/... ./internal/markers/... ./internal/harnesses/...` to verify `TestRenderedRulesBlockByteExactParityAndConfigPointers` (size cap under 3.5 KB, `harnesses.AntigravityMaxRuleBytes` bound, required generic config-key pointers, Copilot `applyTo:` frontmatter sync, and managed-block byte-preservation outside markers).

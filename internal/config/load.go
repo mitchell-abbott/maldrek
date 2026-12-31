@@ -545,6 +545,7 @@ func parseWorkflowFields(raw map[string]any, dst *WorkflowConfig) error {
 		parseOptionalStrictEnumField(raw, "siblings_checked_mode", "workflow.siblings_checked_mode", ValidWorkflowEnforcementModes, &dst.SiblingsCheckedMode),
 		parseOptionalStrictEnumField(raw, "findings_hygiene_mode", "workflow.findings_hygiene_mode", ValidWorkflowEnforcementModes, &dst.FindingsHygieneMode),
 		parseOptionalStrictEnumField(raw, "non_convergence_mode", "workflow.non_convergence_mode", ValidWorkflowEnforcementModes, &dst.NonConvergenceMode),
+		parseOptionalStrictEnumField(raw, "lead_delegation_mode", "workflow.lead_delegation_mode", ValidWorkflowEnforcementModes, &dst.LeadDelegationMode),
 		parseOptionalStrictEnumField(raw, "triage_architect_trigger", "workflow.triage_architect_trigger", ValidTriageArchitectTriggerModes, &dst.TriageArchitectTrigger),
 		parseOptionalField(raw, "multi_lane_partition", "workflow.multi_lane_partition", parseBoolStrict, &dst.MultiLanePartition),
 		parseOptionalFieldWithErr(raw, "context_window_tokens", "workflow.context_window_tokens", parseIntStrict, "workflow.context_window_tokens must be >= 0 (0 = auto 200000)", &dst.ContextWindowTokens),
@@ -899,6 +900,7 @@ func parseUserGitAndHygiene(gitRaw, hygieneRaw map[string]any) (map[string]any, 
 		parseOptionalFieldWithErr(hygieneRaw, "receipt_ttl_days", "hygiene.receipt_ttl_days", parseIntStrict, "hygiene.receipt_ttl_days must be an integer >= 0", &hygChecked.ReceiptTTLDays),
 		parseOptionalField(hygieneRaw, "update_check", "hygiene.update_check", parseBoolStrict, &hygChecked.UpdateCheck),
 		parseOptionalFieldWithErr(hygieneRaw, "update_check_ttl_hours", "hygiene.update_check_ttl_hours", parseIntStrict, "hygiene.update_check_ttl_hours must be an integer >= 0", &hygChecked.UpdateCheckTTLHours),
+		parseOptionalStrictEnumField(hygieneRaw, "config_anti_tamper", "hygiene.config_anti_tamper", ValidWorkflowEnforcementModes, &hygChecked.ConfigAntiTamper),
 	), hygChecked.Validate,
 		validatedField{"min_free_disk_gb", &hygChecked.MinFreeDiskGB},
 		validatedField{"disk_check_path", &hygChecked.DiskCheckPath},
@@ -909,6 +911,7 @@ func parseUserGitAndHygiene(gitRaw, hygieneRaw map[string]any) (map[string]any, 
 		validatedField{"receipt_ttl_days", &hygChecked.ReceiptTTLDays},
 		validatedField{"update_check", &hygChecked.UpdateCheck},
 		validatedField{"update_check_ttl_hours", &hygChecked.UpdateCheckTTLHours},
+		validatedField{"config_anti_tamper", &hygChecked.ConfigAntiTamper},
 	)
 	if err != nil {
 		return nil, nil, err
@@ -929,6 +932,7 @@ func parseUserBarAndDocs(barRaw, docsRaw map[string]any) (map[string]any, map[st
 		parseOptionalField(barRaw, "verifier_audit_paths", "bar.verifier_audit_paths", parseStringSliceStrict, &barChecked.VerifierAuditPaths),
 		parseOptionalStrictEnumField(barRaw, "release_audit_mode", "bar.release_audit_mode", ValidAuditModes, &barChecked.ReleaseAuditMode),
 		parseOptionalField(barRaw, "release_audit_paths", "bar.release_audit_paths", parseStringSliceStrict, &barChecked.ReleaseAuditPaths),
+		parseOptionalStrictEnumField(barRaw, "protected_files_mode", "bar.protected_files_mode", ValidWorkflowEnforcementModes, &barChecked.ProtectedFilesMode),
 	), barChecked.Validate,
 		validatedField{"security_audit", &barChecked.SecurityAudit},
 		validatedField{"security_audit_mode", &barChecked.SecurityAuditMode},
@@ -940,6 +944,7 @@ func parseUserBarAndDocs(barRaw, docsRaw map[string]any) (map[string]any, map[st
 		validatedField{"verifier_audit_paths", &barChecked.VerifierAuditPaths},
 		validatedField{"release_audit_mode", &barChecked.ReleaseAuditMode},
 		validatedField{"release_audit_paths", &barChecked.ReleaseAuditPaths},
+		validatedField{"protected_files_mode", &barChecked.ProtectedFilesMode},
 	)
 	if err != nil {
 		return nil, nil, err
@@ -973,6 +978,7 @@ func parseUserWorkflow(workflowRaw map[string]any) (map[string]any, error) {
 		validatedField{"siblings_checked_mode", &wfChecked.SiblingsCheckedMode},
 		validatedField{"findings_hygiene_mode", &wfChecked.FindingsHygieneMode},
 		validatedField{"non_convergence_mode", &wfChecked.NonConvergenceMode},
+		validatedField{"lead_delegation_mode", &wfChecked.LeadDelegationMode},
 		validatedField{"triage_architect_trigger", &wfChecked.TriageArchitectTrigger},
 		validatedField{"multi_lane_partition", &wfChecked.MultiLanePartition},
 		validatedField{"context_window_tokens", &wfChecked.ContextWindowTokens},
@@ -1324,6 +1330,7 @@ func parseLocalOverrideTables(rawText, localFile string) (localOverrideTables, e
 		"siblings_checked_mode",
 		"findings_hygiene_mode",
 		"non_convergence_mode",
+		"lead_delegation_mode",
 		"triage_architect_trigger",
 		"multi_lane_partition",
 		"context_window_tokens",
@@ -1358,6 +1365,7 @@ func parseLocalOverrideTables(rawText, localFile string) (localOverrideTables, e
 		"performance_audit_mode",
 		"verifier_audit_mode",
 		"release_audit_mode",
+		"protected_files_mode",
 	})
 
 	return out, nil
@@ -1421,6 +1429,7 @@ func applyLocalOverrideTables(baseCfg *Config, ov localOverrideTables, localFile
 		parseOptionalStrictEnumField(ov.bar, "performance_audit_mode", "bar.performance_audit_mode", ValidAuditModes, &merged.Bar.PerformanceAuditMode),
 		parseOptionalStrictEnumField(ov.bar, "verifier_audit_mode", "bar.verifier_audit_mode", ValidAuditModes, &merged.Bar.VerifierAuditMode),
 		parseOptionalStrictEnumField(ov.bar, "release_audit_mode", "bar.release_audit_mode", ValidAuditModes, &merged.Bar.ReleaseAuditMode),
+		parseOptionalStrictEnumField(ov.bar, "protected_files_mode", "bar.protected_files_mode", ValidWorkflowEnforcementModes, &merged.Bar.ProtectedFilesMode),
 	); err != nil {
 		return nil, err
 	}
@@ -1491,7 +1500,7 @@ func resolveLocalConfigPath(dir string) string {
 }
 
 // ValidateLocalConfigTOML validates raw local-override TOML text in memory
-// (enforcing the exact 51-key allowlist and 32 repo-locked keys) without disk I/O.
+// (enforcing the exact 53-key allowlist and 33 repo-locked keys) without disk I/O.
 func ValidateLocalConfigTOML(rawText, localFile string) ([]string, error) {
 	base, err := DefaultConfigForProfile("standard")
 	if err != nil {
@@ -1626,6 +1635,7 @@ func resolveGlobalConfig(ctx context.Context, repoDir string, opts LoadOptions) 
 	hygCfg.MaxFollowupsBeforeCheckin = pdef.HygieneMaxFollowupsCheckin
 	hygCfg.AllowOvernightLoops = pdef.HygieneAllowOvernightLoops
 	hygCfg.AllowAgentAllowOnce = pdef.HygieneAllowAgentAllowOnce
+	hygCfg.ConfigAntiTamper = pdef.HygieneConfigAntiTamper
 	if v, ok := uHyg["min_free_disk_gb"].(float64); ok {
 		hygCfg.MinFreeDiskGB = v
 	}
@@ -1653,6 +1663,9 @@ func resolveGlobalConfig(ctx context.Context, repoDir string, opts LoadOptions) 
 	if v, ok := uHyg["update_check_ttl_hours"].(int); ok {
 		hygCfg.UpdateCheckTTLHours = v
 	}
+	if v, ok := uHyg["config_anti_tamper"].(string); ok {
+		hygCfg.ConfigAntiTamper = v
+	}
 
 	docsCfg := DefaultDocsConfig()
 	if v, ok := uDocs["timezone"].(string); ok {
@@ -1668,6 +1681,7 @@ func resolveGlobalConfig(ctx context.Context, repoDir string, opts LoadOptions) 
 	barCfg.RequireTestsDocParity = pdef.BarRequireTestsDocParity
 	barCfg.VerifierAuditMode = pdef.BarVerifierAuditMode
 	barCfg.ReleaseAuditMode = pdef.BarReleaseAuditMode
+	barCfg.ProtectedFilesMode = pdef.BarProtectedFilesMode
 	if v, ok := uBar["security_audit"].(bool); ok {
 		barCfg.SecurityAudit = v
 	}
@@ -1698,6 +1712,9 @@ func resolveGlobalConfig(ctx context.Context, repoDir string, opts LoadOptions) 
 	if v, ok := uBar["release_audit_paths"].([]string); ok {
 		barCfg.ReleaseAuditPaths = slices.Clone(v)
 	}
+	if v, ok := uBar["protected_files_mode"].(string); ok {
+		barCfg.ProtectedFilesMode = v
+	}
 
 	wfCfg := DefaultWorkflowConfigForProfile(profile)
 	if v, ok := uWF["state_machine"].(string); ok {
@@ -1723,6 +1740,9 @@ func resolveGlobalConfig(ctx context.Context, repoDir string, opts LoadOptions) 
 	}
 	if v, ok := uWF["non_convergence_mode"].(string); ok {
 		wfCfg.NonConvergenceMode = v
+	}
+	if v, ok := uWF["lead_delegation_mode"].(string); ok {
+		wfCfg.LeadDelegationMode = v
 	}
 	if v, ok := uWF["triage_architect_trigger"].(string); ok {
 		wfCfg.TriageArchitectTrigger = v
@@ -1807,7 +1827,7 @@ func resolveGlobalConfig(ctx context.Context, repoDir string, opts LoadOptions) 
 			userOverrides = append(userOverrides, "git."+key)
 		}
 	}
-	for _, key := range []string{"min_free_disk_gb", "disk_check_path", "max_followups_before_checkin", "allow_overnight_loops", "allow_agent_allow_once", "auto_clean_on_delivery", "receipt_ttl_days", "update_check", "update_check_ttl_hours"} {
+	for _, key := range []string{"min_free_disk_gb", "disk_check_path", "max_followups_before_checkin", "allow_overnight_loops", "allow_agent_allow_once", "auto_clean_on_delivery", "receipt_ttl_days", "update_check", "update_check_ttl_hours", "config_anti_tamper"} {
 		if _, ok := uHyg[key]; ok {
 			userOverrides = append(userOverrides, "hygiene."+key)
 		}
@@ -1823,6 +1843,7 @@ func resolveGlobalConfig(ctx context.Context, repoDir string, opts LoadOptions) 
 		"verifier_audit_paths",
 		"release_audit_mode",
 		"release_audit_paths",
+		"protected_files_mode",
 	} {
 		if _, ok := uBar[key]; ok {
 			userOverrides = append(userOverrides, "bar."+key)
@@ -1842,6 +1863,7 @@ func resolveGlobalConfig(ctx context.Context, repoDir string, opts LoadOptions) 
 		"siblings_checked_mode",
 		"findings_hygiene_mode",
 		"non_convergence_mode",
+		"lead_delegation_mode",
 		"triage_architect_trigger",
 		"multi_lane_partition",
 		"context_window_tokens",
@@ -1948,6 +1970,7 @@ func resolveGlobalConfig(ctx context.Context, repoDir string, opts LoadOptions) 
 		"hygiene.receipt_ttl_days":                   srcIf(uHyg, "receipt_ttl_days", "user", "default"),
 		"hygiene.update_check":                       srcIf(uHyg, "update_check", "user", "default"),
 		"hygiene.update_check_ttl_hours":             srcIf(uHyg, "update_check_ttl_hours", "user", "default"),
+		"hygiene.config_anti_tamper":                 srcIf(uHyg, "config_anti_tamper", "user", "profile"),
 		"bar.real_cases_only":                        "profile",
 		"bar.no_test_figures_in_docs":                "profile",
 		"bar.require_tests_doc_parity":               "profile",
@@ -1962,6 +1985,7 @@ func resolveGlobalConfig(ctx context.Context, repoDir string, opts LoadOptions) 
 		"bar.release_audit_mode":                     srcIf(uBar, "release_audit_mode", "user", "profile"),
 		"bar.release_audit_paths":                    srcIf(uBar, "release_audit_paths", "user", "default"),
 		"bar.protected_files":                        "default",
+		"bar.protected_files_mode":                   srcIf(uBar, "protected_files_mode", "user", "profile"),
 		"bar.exempt_review_files":                    "default",
 		"bar.blocked_new_globs":                      "default",
 		"docs.intent":                                "default",
@@ -1983,6 +2007,7 @@ func resolveGlobalConfig(ctx context.Context, repoDir string, opts LoadOptions) 
 		"workflow.siblings_checked_mode":             srcIf(uWF, "siblings_checked_mode", "user", "profile"),
 		"workflow.findings_hygiene_mode":             srcIf(uWF, "findings_hygiene_mode", "user", "profile"),
 		"workflow.non_convergence_mode":              srcIf(uWF, "non_convergence_mode", "user", "profile"),
+		"workflow.lead_delegation_mode":              srcIf(uWF, "lead_delegation_mode", "user", "profile"),
 		"workflow.triage_architect_trigger":          srcIf(uWF, "triage_architect_trigger", "user", "profile"),
 		"workflow.multi_lane_partition":              srcIf(uWF, "multi_lane_partition", "user", "profile"),
 		"workflow.context_window_tokens":             srcIf(uWF, "context_window_tokens", "user", "default"),
@@ -2278,6 +2303,8 @@ type projectLayeredValues struct {
 	srcVerifierAuditMode    string
 	releaseAuditMode        string
 	srcReleaseAuditMode     string
+	protectedFilesMode      string
+	srcProtectedFilesMode   string
 
 	wfStateMachine           string
 	srcWFStateMachine        string
@@ -2295,6 +2322,8 @@ type projectLayeredValues struct {
 	srcWFFindingsHygieneMode string
 	wfNonConvergenceMode     string
 	srcWFNonConvergenceMode  string
+	wfLeadDelegationMode     string
+	srcWFLeadDelegationMode  string
 	wfTriageArchTrigger      string
 	srcWFTriageArchTrigger   string
 	wfMultiLanePartition     bool
@@ -2487,13 +2516,14 @@ func resolveProjectLayeredFields(
 	resolveLayeredInto(&err, tables.hygiene, uHyg, "update_check", "hygiene.update_check", bindFieldParser("hygiene.update_check", parseBoolStrict), DefaultHygieneUpdateCheck, "default", &vals.overrides, &vals.updateCheck, &vals.srcUpdateCheck)
 	resolveLayeredInto(&err, tables.hygiene, uHyg, "update_check_ttl_hours", "hygiene.update_check_ttl_hours", parseNonNegInt("hygiene.update_check_ttl_hours"), DefaultHygieneUpdateCheckTTLHours, "default", &vals.overrides, &vals.updateCheckTTLHours, &vals.srcUpdateCheckTTLHours)
 
-	// 6 bar keys
+	// 7 bar keys
 	resolveLayeredInto(&err, tables.bar, uBar, "security_audit", "bar.security_audit", bindFieldParser("bar.security_audit", parseBoolStrict), true, "default", &vals.overrides, &vals.securityAudit, &vals.srcSecurityAudit)
 	resolveLayeredInto(&err, tables.bar, uBar, "security_audit_mode", "bar.security_audit_mode", parseStrictEnumString("bar.security_audit_mode", ValidAuditModes), DefaultAuditMode, "default", &vals.overrides, &vals.securityAuditMode, &vals.srcSecurityAuditMode)
 	resolveLayeredInto(&err, tables.bar, uBar, "performance_audit", "bar.performance_audit", bindFieldParser("bar.performance_audit", parseBoolStrict), true, "default", &vals.overrides, &vals.performanceAudit, &vals.srcPerformanceAudit)
 	resolveLayeredInto(&err, tables.bar, uBar, "performance_audit_mode", "bar.performance_audit_mode", parseStrictEnumString("bar.performance_audit_mode", ValidAuditModes), DefaultAuditMode, "default", &vals.overrides, &vals.performanceAuditMode, &vals.srcPerformanceAuditMode)
 	resolveLayeredInto(&err, tables.bar, uBar, "verifier_audit_mode", "bar.verifier_audit_mode", parseStrictEnumString("bar.verifier_audit_mode", ValidAuditModes), pdef.BarVerifierAuditMode, "profile", &vals.overrides, &vals.verifierAuditMode, &vals.srcVerifierAuditMode)
 	resolveLayeredInto(&err, tables.bar, uBar, "release_audit_mode", "bar.release_audit_mode", parseStrictEnumString("bar.release_audit_mode", ValidAuditModes), pdef.BarReleaseAuditMode, "profile", &vals.overrides, &vals.releaseAuditMode, &vals.srcReleaseAuditMode)
+	resolveLayeredInto(&err, tables.bar, uBar, "protected_files_mode", "bar.protected_files_mode", parseStrictEnumString("bar.protected_files_mode", ValidWorkflowEnforcementModes), pdef.BarProtectedFilesMode, "profile", &vals.overrides, &vals.protectedFilesMode, &vals.srcProtectedFilesMode)
 
 	// Avoid cross-layer conflict when shared sets one of the legacy/mode pair and user sets the other.
 	removeUserOverride := func(key string) {
@@ -2526,7 +2556,7 @@ func resolveProjectLayeredFields(
 		removeUserOverride("bar.performance_audit_mode")
 	}
 
-	// 11 workflow keys
+	// 12 workflow keys
 	resolveLayeredInto(&err, tables.workflow, uWF, "state_machine", "workflow.state_machine", parseStrictEnumString("workflow.state_machine", ValidWorkflowEnforcementModes), pdef.WorkflowStateMachine, "profile", &vals.overrides, &vals.wfStateMachine, &vals.srcWFStateMachine)
 	resolveLayeredInto(&err, tables.workflow, uWF, "plan_confirmation", "workflow.plan_confirmation", parseStrictEnumString("workflow.plan_confirmation", ValidPlanConfirmationModes), pdef.WorkflowPlanConfirmation, "profile", &vals.overrides, &vals.wfPlanConfirmation, &vals.srcWFPlanConfirmation)
 	resolveLayeredInto(&err, tables.workflow, uWF, "sweep_gate", "workflow.sweep_gate", parseStrictEnumString("workflow.sweep_gate", ValidWorkflowEnforcementModes), pdef.WorkflowSweepGate, "profile", &vals.overrides, &vals.wfSweepGate, &vals.srcWFSweepGate)
@@ -2535,6 +2565,7 @@ func resolveProjectLayeredFields(
 	resolveLayeredInto(&err, tables.workflow, uWF, "siblings_checked_mode", "workflow.siblings_checked_mode", parseStrictEnumString("workflow.siblings_checked_mode", ValidWorkflowEnforcementModes), pdef.WorkflowSiblingsCheckedMode, "profile", &vals.overrides, &vals.wfSiblingsCheckedMode, &vals.srcWFSiblingsCheckedMode)
 	resolveLayeredInto(&err, tables.workflow, uWF, "findings_hygiene_mode", "workflow.findings_hygiene_mode", parseStrictEnumString("workflow.findings_hygiene_mode", ValidWorkflowEnforcementModes), pdef.WorkflowFindingsHygieneMode, "profile", &vals.overrides, &vals.wfFindingsHygieneMode, &vals.srcWFFindingsHygieneMode)
 	resolveLayeredInto(&err, tables.workflow, uWF, "non_convergence_mode", "workflow.non_convergence_mode", parseStrictEnumString("workflow.non_convergence_mode", ValidWorkflowEnforcementModes), pdef.WorkflowNonConvergenceMode, "profile", &vals.overrides, &vals.wfNonConvergenceMode, &vals.srcWFNonConvergenceMode)
+	resolveLayeredInto(&err, tables.workflow, uWF, "lead_delegation_mode", "workflow.lead_delegation_mode", parseStrictEnumString("workflow.lead_delegation_mode", ValidWorkflowEnforcementModes), pdef.WorkflowLeadDelegationMode, "profile", &vals.overrides, &vals.wfLeadDelegationMode, &vals.srcWFLeadDelegationMode)
 	resolveLayeredInto(&err, tables.workflow, uWF, "triage_architect_trigger", "workflow.triage_architect_trigger", parseStrictEnumString("workflow.triage_architect_trigger", ValidTriageArchitectTriggerModes), pdef.WorkflowTriageArchitectTrigger, "profile", &vals.overrides, &vals.wfTriageArchTrigger, &vals.srcWFTriageArchTrigger)
 	resolveLayeredInto(&err, tables.workflow, uWF, "multi_lane_partition", "workflow.multi_lane_partition", bindFieldParser("workflow.multi_lane_partition", parseBoolStrict), pdef.WorkflowMultiLanePartition, "profile", &vals.overrides, &vals.wfMultiLanePartition, &vals.srcWFMultiLanePartition)
 	resolveLayeredInto(&err, tables.workflow, uWF, "context_window_tokens", "workflow.context_window_tokens", func(raw any) (int, error) {
@@ -2605,12 +2636,14 @@ func parseProjectGitAndHygiene(
 		ReceiptTTLDays:            layered.receiptTTLDays,
 		UpdateCheck:               layered.updateCheck,
 		UpdateCheckTTLHours:       layered.updateCheckTTLHours,
+		ConfigAntiTamper:          pdef.HygieneConfigAntiTamper,
 	}
 	if err := firstError(
 		parseOptionalStringFieldWithErr(gitRaw, "default_branch", "git.default_branch", "git.default_branch must be a non-empty string", &gitCfg.DefaultBranch),
 		parseOptionalEnumStringField(gitRaw, "delivery_mode", "git.delivery_mode", ValidDeliveryModes, &gitCfg.DeliveryMode),
 		parseOptionalEnumStringField(gitRaw, "merge_strategy", "git.merge_strategy", ValidMergeStrategies, &gitCfg.MergeStrategy),
 		parseOptionalField(gitRaw, "blocked_staged_globs", "git.blocked_staged_globs", parseStringSliceStrict, &gitCfg.BlockedStagedGlobs),
+		parseOptionalStrictEnumField(hygieneRaw, "config_anti_tamper", "hygiene.config_anti_tamper", ValidWorkflowEnforcementModes, &hygCfg.ConfigAntiTamper),
 	); err != nil {
 		return GitConfig{}, HygieneConfig{}, err
 	}
@@ -2661,6 +2694,7 @@ func parseProjectDocsAndBar(
 		ReleaseAuditMode:      layered.releaseAuditMode,
 		ReleaseAuditPaths:     []string{},
 		ProtectedFiles:        []string{docsCfg.Intent},
+		ProtectedFilesMode:    layered.protectedFilesMode,
 		ExemptReviewFiles:     defaultExempt,
 		BlockedNewGlobs:       []string{},
 	}
@@ -2695,6 +2729,7 @@ func parseProjectTestsAndSpecialists(
 		SiblingsCheckedMode:    layered.wfSiblingsCheckedMode,
 		FindingsHygieneMode:    layered.wfFindingsHygieneMode,
 		NonConvergenceMode:     layered.wfNonConvergenceMode,
+		LeadDelegationMode:     layered.wfLeadDelegationMode,
 		TriageArchitectTrigger: layered.wfTriageArchTrigger,
 		MultiLanePartition:     layered.wfMultiLanePartition,
 		ContextWindowTokens:    layered.wfContextWindowTokens,
@@ -2801,6 +2836,7 @@ func buildProjectConfigSources(
 		"hygiene.receipt_ttl_days":                   layered.srcReceiptTTLDays,
 		"hygiene.update_check":                       layered.srcUpdateCheck,
 		"hygiene.update_check_ttl_hours":             layered.srcUpdateCheckTTLHours,
+		"hygiene.config_anti_tamper":                 srcIf(tables.hygiene, "config_anti_tamper", "shared", "profile"),
 		"bar.real_cases_only":                        srcIf(tables.bar, "real_cases_only", "shared", "profile"),
 		"bar.no_test_figures_in_docs":                srcIf(tables.bar, "no_test_figures_in_docs", "shared", "profile"),
 		"bar.require_tests_doc_parity":               srcIf(tables.bar, "require_tests_doc_parity", "shared", "profile"),
@@ -2815,6 +2851,7 @@ func buildProjectConfigSources(
 		"bar.release_audit_mode":                     layered.srcReleaseAuditMode,
 		"bar.release_audit_paths":                    srcIf(tables.bar, "release_audit_paths", "shared", "default"),
 		"bar.protected_files":                        srcIf(tables.bar, "protected_files", "shared", "default"),
+		"bar.protected_files_mode":                   layered.srcProtectedFilesMode,
 		"bar.exempt_review_files":                    srcIf(tables.bar, "exempt_review_files", "shared", "default"),
 		"bar.blocked_new_globs":                      srcIf(tables.bar, "blocked_new_globs", "shared", "default"),
 		"docs.intent":                                srcIf(tables.docs, "intent", "shared", "default"),
@@ -2836,6 +2873,7 @@ func buildProjectConfigSources(
 		"workflow.siblings_checked_mode":             layered.srcWFSiblingsCheckedMode,
 		"workflow.findings_hygiene_mode":             layered.srcWFFindingsHygieneMode,
 		"workflow.non_convergence_mode":              layered.srcWFNonConvergenceMode,
+		"workflow.lead_delegation_mode":              layered.srcWFLeadDelegationMode,
 		"workflow.triage_architect_trigger":          layered.srcWFTriageArchTrigger,
 		"workflow.multi_lane_partition":              layered.srcWFMultiLanePartition,
 		"workflow.context_window_tokens":             layered.srcWFContextWindowTokens,

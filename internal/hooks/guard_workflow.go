@@ -72,14 +72,15 @@ func hasStewardkitRemoveConfigFlag(rawArgs []string) bool {
 	return removeConfig
 }
 
-// checkStewardkitInitAntiTamper unconditionally blocks:
-//   - `stewardkit uninstall-repo --remove-config` (truthy forms, unless --dry-run or --help);
-//   - `stewardkit init` whenever `.stewardkit.toml` ALREADY exists on disk in the
+// checkStewardkitInitAntiTamper unconditionally checks:
+//   - `maldrek uninstall-repo --remove-config` (truthy forms, unless --dry-run or --help);
+//   - `maldrek init` whenever `.maldrek.toml` ALREADY exists on disk in the
 //     resolved target repo root (even with --force/--profile, unless --detect,
 //     --dry-run, or --help), using pure-FS os.Lstat (failing closed on existing
 //     regular files, symlinks, or non-ENOENT errors).
 //
-// First-time `stewardkit init` when `.stewardkit.toml` does NOT exist yet is allowed.
+// First-time `maldrek init` when `.maldrek.toml` does NOT exist yet is allowed.
+// Behavior is governed by cfg.EffectiveConfigAntiTamper() ("off", "advisory", or "enforce").
 func checkStewardkitInitAntiTamper(
 	shellCmds []parsedShellCmd,
 	resolvedRoot, effectiveCwd, tildeHome string,
@@ -87,9 +88,24 @@ func checkStewardkitInitAntiTamper(
 	event string,
 	opts GuardOptions,
 ) *GuardDecision {
-	mode := config.ModeProject
-	if cfg != nil && cfg.Mode != "" {
-		mode = cfg.Mode
+	dec, _ := checkStewardkitInitAntiTamperWithAdvisory(shellCmds, resolvedRoot, effectiveCwd, tildeHome, cfg, event, opts)
+	return dec
+}
+
+func checkStewardkitInitAntiTamperWithAdvisory(
+	shellCmds []parsedShellCmd,
+	resolvedRoot, effectiveCwd, tildeHome string,
+	cfg *config.Config,
+	event string,
+	opts GuardOptions,
+) (*GuardDecision, string) {
+	antiTamperMode := evaluateConfigAntiTamperMode(cfg)
+	if antiTamperMode == "off" {
+		return nil, ""
+	}
+	var advisories []string
+	blockOrWarn := func(msg string) *GuardDecision {
+		return applyConfigAntiTamperOutcome(cfg, event, antiTamperMode, msg, &advisories)
 	}
 	for _, sc := range shellCmds {
 		if !isMaldrekBin(sc.bin) {
@@ -102,15 +118,12 @@ func checkStewardkitInitAntiTamper(
 		switch strings.ToLower(parsed.positionals[0]) {
 		case "uninstall-repo":
 			if hasStewardkitRemoveConfigFlag(sc.rawArgs) {
-				return denyGuardDecision(
-					mode,
-					event,
-					"git_hook_bypass",
-					fmt.Sprintf(
-						"removing %q via 'maldrek uninstall-repo --remove-config' is forbidden for agent sessions (owner-terminal-only policy; omit '--remove-config' or use read-only '--dry-run')",
-						prescreens.RedactSecretsInText(config.ConfigFilename),
-					),
-				)
+				if dec := blockOrWarn(fmt.Sprintf(
+					"removing %q via 'maldrek uninstall-repo --remove-config' is forbidden for agent sessions (owner-terminal-only policy; omit '--remove-config' or use read-only '--dry-run')",
+					prescreens.RedactSecretsInText(config.ConfigFilename),
+				)); dec != nil {
+					return dec, ""
+				}
 			}
 			continue
 		case "init":
@@ -123,33 +136,25 @@ func checkStewardkitInitAntiTamper(
 		repoArg := stewardkitPositionalRepo(parsed, 1)
 		targetRoot := resolveStewardkitBaseDir(resolvedRoot, effectiveCwd, repoArg, tildeHome, opts.Platform)
 		if strings.TrimSpace(targetRoot) == "" {
-			return denyGuardDecision(
-				mode,
-				event,
-				"git_hook_bypass",
-				"cannot resolve target repository root before 'maldrek init'; failing closed under config anti-tamper policy",
-			)
+			if dec := blockOrWarn("cannot resolve target repository root before 'maldrek init'; failing closed under config anti-tamper policy"); dec != nil {
+				return dec, ""
+			}
+			continue
 		}
 		for _, cfgName := range []string{config.ConfigFilename, config.LegacyConfigFilename} {
 			cand := filepath.Join(targetRoot, cfgName)
 			if _, err := os.Lstat(cand); err == nil {
-				return denyGuardDecision(
-					mode,
-					event,
-					"git_hook_bypass",
-					fmt.Sprintf("re-initializing existing %q via 'maldrek init' is forbidden for agent sessions (owner-terminal-only policy; use additive 'maldrek sync --backfill-config' or read-only '--detect'/'--dry-run')", prescreens.RedactSecretsInText(cfgName)),
-				)
+				if dec := blockOrWarn(fmt.Sprintf("re-initializing existing %q via 'maldrek init' is forbidden for agent sessions (owner-terminal-only policy; use additive 'maldrek sync --backfill-config' or read-only '--detect'/'--dry-run')", prescreens.RedactSecretsInText(cfgName))); dec != nil {
+					return dec, ""
+				}
 			} else if !errors.Is(err, os.ErrNotExist) {
-				return denyGuardDecision(
-					mode,
-					event,
-					"git_hook_bypass",
-					fmt.Sprintf("cannot verify absence of %q before 'maldrek init' (%s); failing closed under config anti-tamper policy", prescreens.RedactSecretsInText(cfgName), prescreens.RedactSecretsInText(err.Error())),
-				)
+				if dec := blockOrWarn(fmt.Sprintf("cannot verify absence of %q before 'maldrek init' (%s); failing closed under config anti-tamper policy", prescreens.RedactSecretsInText(cfgName), prescreens.RedactSecretsInText(err.Error()))); dec != nil {
+					return dec, ""
+				}
 			}
 		}
 	}
-	return nil
+	return nil, joinWorkflowAdvisories(advisories...)
 }
 
 func resolveWorkflowStoreLocationPureFS(
@@ -872,7 +877,7 @@ func checkPreToolUseWorkflowGateCached(
 	}
 	s10ExemptGitOnly := cfg.Mode == config.ModeProject && len(cfg.Bar.ExemptReviewFiles) > 0 && !isCodingAction && (gitMut.hasStage || gitMut.hasCommit)
 
-	gitRoot, branch := resolveBranchPureFS(resolvedRoot)
+	gitRoot, branch := sweepreceipt.ResolveCurrentBranchPureFS(resolvedRoot)
 	if gitRoot == "" {
 		return nil, ""
 	}
@@ -884,11 +889,11 @@ func checkPreToolUseWorkflowGateCached(
 }
 
 // isWorkflowMutatingDomain reports whether domain can mutate repository code,
-// tests, prompts, or specialists and therefore must be gated by S0-S10 workflow
-// phases. Returns true for all skills.DomainKindStack domains (including
-// "testing" and "prompt-engineering"), "debugger", and "specialist-author", and
-// false for "git-workflow", "documentation", and read-only domains.
-func isWorkflowMutatingDomain(domain string) bool {
+// tests, prompts, or repo-stored specialists and therefore must be gated by
+// S0-S10 workflow phases. "specialist-author" is mutating ONLY in Project Mode
+// with specialists.storage == "repo"; under storage == "cache" or Global Mode
+// it writes exclusively to external cache (zero repo footprint).
+func isWorkflowMutatingDomain(domain string, cfg *config.Config) bool {
 	dom := strings.ToLower(strings.TrimSpace(domain))
 	if dom == "" {
 		return false
@@ -896,8 +901,11 @@ func isWorkflowMutatingDomain(domain string) bool {
 	switch dom {
 	case "git-workflow", "documentation":
 		return false
-	case "debugger", "specialist-author":
+	case "debugger":
 		return true
+	case "specialist-author":
+		return cfg != nil && cfg.Mode == config.ModeProject &&
+			strings.EqualFold(strings.TrimSpace(cfg.Specialists.Storage), "repo")
 	}
 	if !skills.IsCanonicalDomain(dom) {
 		return false
@@ -934,7 +942,7 @@ func (c *workflowSpawnGateCache) check(boundDomains []string) (req *requiredAllo
 	}
 	hasMutatingDomain := false
 	for _, dom := range boundDomains {
-		if isWorkflowMutatingDomain(dom) {
+		if isWorkflowMutatingDomain(dom, c.cfg) {
 			hasMutatingDomain = true
 			break
 		}
@@ -944,7 +952,7 @@ func (c *workflowSpawnGateCache) check(boundDomains []string) (req *requiredAllo
 	}
 	if !c.loaded {
 		c.loaded = true
-		c.gitRoot, c.branch = resolveBranchPureFS(c.resolvedRoot)
+		c.gitRoot, c.branch = sweepreceipt.ResolveCurrentBranchPureFS(c.resolvedRoot)
 		if c.gitRoot != "" && strings.TrimSpace(c.branch) != "" {
 			c.state, c.found, c.err = readWorkflowStatePureFS(c.resolvedRoot, c.branch, c.cfg, c.opts)
 		}
@@ -1063,7 +1071,7 @@ func checkWorkflowDeliveryGate(
 	}
 	branch = strings.TrimSpace(branch)
 	if branch == "" {
-		_, branch = resolveBranchPureFS(resolvedRoot)
+		_, branch = sweepreceipt.ResolveCurrentBranchPureFS(resolvedRoot)
 		branch = strings.TrimSpace(branch)
 	}
 	if branch == "" || strings.EqualFold(branch, "HEAD") {

@@ -643,14 +643,18 @@ func copyWithoutKeys(m map[string]any, excludes ...string) map[string]any {
 // LegacyDefaultSpecialistCatalog to "" in project .maldrek.toml text,
 // validating the rewritten config in memory before returning.
 //
-// Note: [maldrek.git].push_policy, [maldrek.specialists].model_routing,
-// [maldrek.specialists].coordinator_model_routing, [maldrek.workflow], and
-// the 5 profile-governed [maldrek.specialists] policy keys
-// (require_explicit_model, model_floor_enforcement, architect_provenance,
-// coordinator_ack_pause, subagent_authority_enforcement) are intentionally NOT
-// backfilled into shared .maldrek.toml: DumpConfig(cfg, false) omits them when
-// matching ProfileDefaults[cfg.Profile] so editing profile switches them
-// automatically and writing them into shared config would shadow personal
+// Note: [maldrek.git].push_policy, [maldrek.hygiene].config_anti_tamper,
+// [maldrek.bar].protected_files_mode, [maldrek.specialists].model_routing,
+// [maldrek.specialists].coordinator_model_routing, [maldrek.workflow]
+// (including lead_delegation_mode), and the 5 profile-governed
+// [maldrek.specialists] policy keys (require_explicit_model,
+// model_floor_enforcement, architect_provenance, coordinator_ack_pause,
+// subagent_authority_enforcement) are intentionally NOT backfilled into shared
+// .maldrek.toml: DumpConfig(cfg, false) omits them when matching
+// ProfileDefaults[cfg.Profile] so existing repos automatically inherit updated
+// profile defaults (such as zero-halt v3.0.2 standard defaults) with zero
+// manual edits and zero false doctor warnings, editing profile switches them
+// automatically, and writing them into shared config would shadow personal
 // ~/.config/maldrek/config.toml (user) preferences under
 // profile/default -> user -> shared -> local precedence.
 func BackfillProjectConfigTOML(text, label string) (*BackfillResult, error) {
@@ -706,14 +710,19 @@ func BackfillProjectConfigTOML(text, label string) (*BackfillResult, error) {
 // [maldrek.simplify] defaults and migrates LegacyDefaultSpecialistCatalog to ""
 // in user config.toml text, validating the rewritten user config in memory before returning.
 //
-// Note: the 10 profile-varying [maldrek.workflow] keys, the 5 profile-varying
-// [maldrek.specialists] policy keys (require_explicit_model, model_floor_enforcement,
-// architect_provenance, coordinator_ack_pause, subagent_authority_enforcement), and the
-// 5 profile-varying audit/handoff/simplify keys (bar.verifier_audit_mode,
+// Note: the 11 profile-varying [maldrek.workflow] keys (including
+// lead_delegation_mode), hygiene.config_anti_tamper, bar.protected_files_mode,
+// the 5 profile-varying [maldrek.specialists] policy keys
+// (require_explicit_model, model_floor_enforcement, architect_provenance,
+// coordinator_ack_pause, subagent_authority_enforcement), and the 5
+// profile-varying audit/handoff/simplify keys (bar.verifier_audit_mode,
 // bar.release_audit_mode, specialists.architect_handoff, simplify.auto_sweep,
-// simplify.dedup_prescreen) are intentionally NOT backfilled into user config.toml
-// because stamping them in user config would override strict/light repos under
-// Project Mode local > shared > user > profile precedence.
+// simplify.dedup_prescreen) are intentionally NOT backfilled into user
+// config.toml so existing user configs automatically inherit updated profile
+// defaults (such as zero-halt v3.0.2 standard defaults) with zero manual edits
+// and zero false doctor warnings, and because stamping them in user config
+// would override strict/light repos under Project Mode
+// local > shared > user > profile precedence.
 func BackfillUserConfigTOML(text, label string) (*BackfillResult, error) {
 	if label == "" {
 		label = UserConfigFilename
