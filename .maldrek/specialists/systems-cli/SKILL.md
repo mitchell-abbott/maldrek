@@ -5,7 +5,7 @@ tailored: true
 domain: systems-cli
 recommended_model_tier: standard
 recommended_effort: medium
-maldrek_version: "3.0.1"
+maldrek_version: "3.0.2"
 stack_manifest_hash: "e6f0b100e6c94445ecd0ba8acdffee0959b9c773f057863da282373c2bcd4474"
 rules_hash: "3e91237729fe610964a96ecf2bcebf7dfd5372c856521dbeb98fc8018b2d9ac4"
 generated_at: "2026-12-31T03:50:00Z"

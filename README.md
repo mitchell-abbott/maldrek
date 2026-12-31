@@ -437,7 +437,7 @@ maldrek scaffold-ci --with-check-bar
 # .pre-commit-config.yaml (hooks use `language: system` and invoke the installed `maldrek` binary on PATH)
 repos:
   - repo: https://github.com/mitchell-abbott/maldrek
-    rev: v3.0.1
+    rev: v3.0.2
     hooks:
       - id: maldrek-sync-check
       - id: maldrek-check-tests

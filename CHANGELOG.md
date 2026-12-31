@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.0.2] - 2026-12-31
+
 ### Added
 
 - **Config-driven tri-state guard keys (`hygiene.config_anti_tamper`, `bar.protected_files_mode`, `workflow.lead_delegation_mode`)** — Added `hygiene.config_anti_tamper` (repo-locked in shared `.maldrek.toml`), `bar.protected_files_mode` (local/user allowlisted), and `workflow.lead_delegation_mode` (local/user allowlisted), expanding config counts to **53** local allowlist / **33** repo-locked / **64** user / **88** schema keys (`86` Project Mode `ConfigDict` keys).
