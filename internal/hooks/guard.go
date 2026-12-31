@@ -1375,7 +1375,12 @@ func checkPreToolUseShellHardBans(
 	resolvedRoot string,
 	cfg *config.Config,
 	event string,
-) *GuardDecision {
+) (*GuardDecision, string) {
+	antiTamperMode := "enforce"
+	if cfg != nil {
+		antiTamperMode = cfg.EffectiveConfigAntiTamper()
+	}
+	var advisories []string
 	for _, sc := range shellCmds {
 		if sc.bin == "git" && isForcePushCommand(sc.gitSub, sc.gitArgs) {
 			return denyGuardDecision(
@@ -1383,21 +1388,27 @@ func checkPreToolUseShellHardBans(
 				event,
 				"force_push",
 				"force-push is forbidden by Maldrek workflow rules (never force-push)",
-			)
+			), ""
 		}
 		if bypass, reason := isGitHookBypassCommand(sc); bypass {
-			return denyGuardDecision(cfg.Mode, event, "git_hook_bypass", reason)
+			return denyGuardDecision(cfg.Mode, event, "git_hook_bypass", reason), ""
 		}
 		if isMaldrekBin(sc.bin) {
 			if tamper, reason := isStewardkitGuardrailTamper(sc.rawArgs); tamper {
-				return denyGuardDecision(cfg.Mode, event, "git_hook_bypass", reason)
+				switch antiTamperMode {
+				case "off":
+				case "advisory":
+					advisories = append(advisories, "Config anti-tamper advisory: "+reason)
+				default:
+					return denyGuardDecision(cfg.Mode, event, "git_hook_bypass", reason), ""
+				}
 			}
 			if dec := checkStewardkitAgentAllowOnce(sc.rawArgs, resolvedRoot, cfg, event); dec != nil {
-				return dec
+				return dec, ""
 			}
 		}
 	}
-	return nil
+	return nil, joinWorkflowAdvisories(advisories...)
 }
 
 func checkPreToolUseFreeze(
@@ -1437,70 +1448,149 @@ func collectRequiredAllowOnceActions(
 	input GuardInput,
 	opts GuardOptions,
 	caseInsensitive, nonGitGlobal bool,
-) []requiredAllowOnce {
+) ([]requiredAllowOnce, string) {
 	if resolvedRoot == "" || nonGitGlobal {
-		return nil
+		return nil, ""
 	}
 	var required []requiredAllowOnce
+	var advisories []string
 
-	// Rule 5 (protected_files — ALL sessions): block unapproved edits to bar.protected_files.
-	if len(insideRepoPaths) > 0 && len(cfg.Bar.ProtectedFiles) > 0 {
+	protMode := "enforce"
+	if cfg != nil {
+		protMode = cfg.EffectiveProtectedFilesMode()
+	}
+	branchChecked := false
+	var branchApproved bool
+	var branchName string
+	var branchApproval *sweepreceipt.BranchProtectedApproval
+	var branchApprovalErr error
+	checkBranchApproval := func() {
+		if branchChecked || protMode != "enforce" {
+			return
+		}
+		branchChecked = true
+		gitRoot, br := sweepreceipt.ResolveCurrentBranchPureFS(resolvedRoot)
+		branchName = br
+		if br == "" {
+			return
+		}
+		storeRepo := resolvedRoot
+		if cfg != nil && cfg.Mode == config.ModeGlobal && gitRoot != "" {
+			storeRepo = gitRoot
+		}
+		branchApproval, branchApproved, branchApprovalErr = sweepreceipt.ReadBranchProtectedApproval(storeRepo, cfg.Mode, br, config.ResolveOptions{
+			HomeDir:  opts.HomeDir,
+			Env:      opts.Env,
+			Platform: opts.Platform,
+		})
+	}
+
+	// Rule 5 (protected_files — ALL sessions): governed by bar.protected_files_mode.
+	if protMode != "off" && len(insideRepoPaths) > 0 && len(cfg.Bar.ProtectedFiles) > 0 {
 		protectedHits := matchProtectedFiles(insideRepoPaths, cfg.Bar.ProtectedFiles, caseInsensitive, opts.Platform)
 		if len(protectedHits) > 0 {
-			required = append(required, requiredAllowOnce{
-				action: sweepreceipt.AllowActionProtectedFile,
-				rule:   "protected_files",
-				reason: fmt.Sprintf(
-					"unapproved edit to bar.protected_files (%s) blocked; obtain owner approval and run '%s'",
-					strings.Join(prescreens.RedactStringSlice(protectedHits), ", "), formatAllowOnceCmd(resolvedRoot, sweepreceipt.AllowActionProtectedFile),
-				),
-			})
+			hitList := strings.Join(prescreens.RedactStringSlice(protectedHits), ", ")
+			if protMode == "advisory" {
+				advisories = append(advisories, fmt.Sprintf(
+					"Protected file advisory (bar.protected_files_mode=advisory): editing bar.protected_files (%s).",
+					hitList,
+				))
+			} else {
+				checkBranchApproval()
+				if branchApprovalErr == nil && branchApproved && branchApproval != nil {
+					advisories = append(advisories, fmt.Sprintf(
+						"Protected file edit (%s) allowed by branch-scoped approval on %s (%s).",
+						hitList,
+						prescreens.RedactSecretsInText(branchName),
+						prescreens.RedactSecretsInText(branchApproval.Reason),
+					))
+				} else {
+					required = append(required, requiredAllowOnce{
+						action: sweepreceipt.AllowActionProtectedFile,
+						rule:   "protected_files",
+						reason: fmt.Sprintf(
+							"unapproved edit to bar.protected_files (%s) blocked; obtain owner approval and run '%s'",
+							hitList, formatAllowOnceCmd(resolvedRoot, sweepreceipt.AllowActionProtectedFile),
+						),
+					})
+				}
+			}
 		}
 	}
 
-	// Rule 5b (blocked_new_globs — ALL sessions, Project Mode): block unapproved creation of new files matching bar.blocked_new_globs.
-	if cfg.Mode == config.ModeProject && len(insideRepoPaths) > 0 && len(cfg.Bar.BlockedNewGlobs) > 0 {
+	// Rule 5b (blocked_new_globs — ALL sessions, Project Mode): governed by bar.protected_files_mode.
+	if protMode != "off" && cfg.Mode == config.ModeProject && len(insideRepoPaths) > 0 && len(cfg.Bar.BlockedNewGlobs) > 0 {
 		toolLower := strings.ToLower(strings.TrimSpace(input.ToolName))
 		if !isDeleteFileTool(toolLower) {
 			if blockedHits := matchBlockedNewFiles(resolvedRoot, insideRepoPaths, cfg.Bar.BlockedNewGlobs, opts.Platform); len(blockedHits) > 0 {
-				required = append(required, requiredAllowOnce{
-					action: sweepreceipt.AllowActionProtectedFile,
-					rule:   "blocked_new_globs",
-					reason: fmt.Sprintf(
-						"creating new file(s) matching bar.blocked_new_globs (%s) blocked; obtain owner approval and run '%s'",
-						strings.Join(prescreens.RedactStringSlice(blockedHits), ", "), formatAllowOnceCmd(resolvedRoot, sweepreceipt.AllowActionProtectedFile),
-					),
-				})
+				hitList := strings.Join(prescreens.RedactStringSlice(blockedHits), ", ")
+				if protMode == "advisory" {
+					advisories = append(advisories, fmt.Sprintf(
+						"Blocked new glob advisory (bar.protected_files_mode=advisory): creating new file(s) matching bar.blocked_new_globs (%s).",
+						hitList,
+					))
+				} else {
+					checkBranchApproval()
+					if branchApprovalErr == nil && branchApproved && branchApproval != nil {
+						advisories = append(advisories, fmt.Sprintf(
+							"New file(s) matching bar.blocked_new_globs (%s) allowed by branch-scoped approval on %s (%s).",
+							hitList,
+							prescreens.RedactSecretsInText(branchName),
+							prescreens.RedactSecretsInText(branchApproval.Reason),
+						))
+					} else {
+						required = append(required, requiredAllowOnce{
+							action: sweepreceipt.AllowActionProtectedFile,
+							rule:   "blocked_new_globs",
+							reason: fmt.Sprintf(
+								"creating new file(s) matching bar.blocked_new_globs (%s) blocked; obtain owner approval and run '%s'",
+								hitList, formatAllowOnceCmd(resolvedRoot, sweepreceipt.AllowActionProtectedFile),
+							),
+						})
+					}
+				}
 			}
 		}
 	}
 
 	// Rule 6 (Hard Ban #1): Lead never edits repo files or runs mutating git/PR
 	// commands when subagents are active (gitignored-only local writes are exempt).
+	leadMode := "enforce"
+	if cfg != nil {
+		leadMode = cfg.EffectiveWorkflow().LeadDelegationMode
+	}
 	isLeadSession := strings.TrimSpace(input.AgentType) == ""
 	if input.antigravityFormat && isLeadSession {
 		isLeadSession = isAntigravityLeadSession(opts.Env, input.ConversationID)
 	}
-	if !nonGitGlobal && isLeadSession && isSubagentsActive(cfg, opts) {
+	if leadMode != "off" && !nonGitGlobal && isLeadSession && isSubagentsActive(cfg, opts) {
 		gitignoredOnly := len(insideRepoPaths) > 0 && !hasRepoWriteCmd &&
 			allInsideRepoPathsGitignoredCached(insideRepoPaths, giCache)
 		if (len(insideRepoPaths) > 0 || hasRepoWriteCmd) && !gitignoredOnly {
-			required = append(required, requiredAllowOnce{
-				action: sweepreceipt.AllowActionLeadEdit,
-				rule:   "hard_ban_1_lead_edit",
-				reason: fmt.Sprintf("Hard Ban #1: Lead session cannot edit repository files while subagents are active; delegate to a matched specialist or grant a single-use exception via '%s'", formatAllowOnceCmd(resolvedRoot, sweepreceipt.AllowActionLeadEdit)),
-			})
+			if leadMode == "advisory" {
+				advisories = append(advisories, "Delegation reminder (workflow.lead_delegation_mode=advisory): prefer delegating repository edits to a matched specialist when subagents are active.")
+			} else {
+				required = append(required, requiredAllowOnce{
+					action: sweepreceipt.AllowActionLeadEdit,
+					rule:   "hard_ban_1_lead_edit",
+					reason: fmt.Sprintf("Hard Ban #1: Lead session cannot edit repository files while subagents are active; delegate to a matched specialist or grant a single-use exception via '%s'", formatAllowOnceCmd(resolvedRoot, sweepreceipt.AllowActionLeadEdit)),
+				})
+			}
 		}
 		if hasMutatingGit || hasMutatingGhPR {
-			required = append(required, requiredAllowOnce{
-				action: sweepreceipt.AllowActionGitMutate,
-				rule:   "hard_ban_1_lead_git",
-				reason: fmt.Sprintf("Hard Ban #1: Lead session cannot run mutating git/PR commands while subagents are active; delegate to a git-workflow specialist or grant a single-use exception via '%s'", formatAllowOnceCmd(resolvedRoot, sweepreceipt.AllowActionGitMutate)),
-			})
+			if leadMode == "advisory" {
+				advisories = append(advisories, "Delegation reminder (workflow.lead_delegation_mode=advisory): prefer delegating mutating git/PR commands to a git-workflow specialist when subagents are active.")
+			} else {
+				required = append(required, requiredAllowOnce{
+					action: sweepreceipt.AllowActionGitMutate,
+					rule:   "hard_ban_1_lead_git",
+					reason: fmt.Sprintf("Hard Ban #1: Lead session cannot run mutating git/PR commands while subagents are active; delegate to a git-workflow specialist or grant a single-use exception via '%s'", formatAllowOnceCmd(resolvedRoot, sweepreceipt.AllowActionGitMutate)),
+				})
+			}
 		}
 	}
 
-	return required
+	return required, joinWorkflowAdvisories(advisories...)
 }
 
 func resolveSinglePreToolUseTarget(
@@ -1605,13 +1695,16 @@ func evaluatePreToolUse(
 	var insideRepoPaths []string
 	var unresolvableTargets []string
 	var targetLimitExceeded bool
+	var guardAdvisories []string
 	if isFileWrite {
 		writeTargets, patchLim, patchInvalid := extractFileWriteTargetsForTool(toolLower, input.ToolInput)
-		if dec := checkConfigAntiTamperTargets(writeTargets, resolvedRoot, effectiveCwd, tildeHome, false, cfg, event, opts); dec != nil {
+		if dec, adv := checkConfigAntiTamperTargets(writeTargets, resolvedRoot, effectiveCwd, tildeHome, false, cfg, event, opts); dec != nil {
 			return dec, nil
+		} else if adv != "" {
+			guardAdvisories = append(guardAdvisories, adv)
 		}
 		if nonGitGlobal {
-			return allowGuardDecision(cfg.Mode, event, "", "", false), nil
+			return allowGuardDecision(cfg.Mode, event, "", joinWorkflowAdvisories(guardAdvisories...), false), nil
 		}
 		if patchInvalid != "" && !nonGitGlobal && resolvedRoot != "" {
 			return denyGuardDecision(
@@ -1657,19 +1750,27 @@ func evaluatePreToolUse(
 		}
 	}
 
-	if dec := checkConfigAntiTamperTargets(parsedShell.configTamperTargets, resolvedRoot, effectiveCwd, tildeHome, false, cfg, event, opts); dec != nil {
+	if dec, adv := checkConfigAntiTamperTargets(parsedShell.configTamperTargets, resolvedRoot, effectiveCwd, tildeHome, false, cfg, event, opts); dec != nil {
 		return dec, nil
+	} else if adv != "" {
+		guardAdvisories = append(guardAdvisories, adv)
 	}
-	if dec := checkStewardkitInitAntiTamper(parsedShell.cmds, resolvedRoot, effectiveCwd, tildeHome, cfg, event, opts); dec != nil {
+	if dec, adv := checkStewardkitInitAntiTamperWithAdvisory(parsedShell.cmds, resolvedRoot, effectiveCwd, tildeHome, cfg, event, opts); dec != nil {
 		return dec, nil
+	} else if adv != "" {
+		guardAdvisories = append(guardAdvisories, adv)
 	}
 	if cleanTempPaths := extractMutatingCleanTempPaths(parsedShell.cmds); len(cleanTempPaths) > 0 {
-		if dec := checkConfigAntiTamperTargets(cleanTempPaths, resolvedRoot, effectiveCwd, tildeHome, true, cfg, event, opts); dec != nil {
+		if dec, adv := checkConfigAntiTamperTargets(cleanTempPaths, resolvedRoot, effectiveCwd, tildeHome, true, cfg, event, opts); dec != nil {
 			return dec, nil
+		} else if adv != "" {
+			guardAdvisories = append(guardAdvisories, adv)
 		}
 	}
-	if dec := checkPreToolUseShellHardBans(parsedShell.cmds, resolvedRoot, cfg, event); dec != nil {
+	if dec, adv := checkPreToolUseShellHardBans(parsedShell.cmds, resolvedRoot, cfg, event); dec != nil {
 		return dec, nil
+	} else if adv != "" {
+		guardAdvisories = append(guardAdvisories, adv)
 	}
 
 	giCache := newGitignoreEvalCache(resolvedRoot, gitRoots, cfg, caseInsensitive, opts.Platform)
@@ -1685,8 +1786,10 @@ func evaluatePreToolUse(
 			cls := classifyStewardkitCommand(sc, cfg, opts)
 			if len(cls.writeTargets) > 0 {
 				writeBaseDir := resolveStewardkitBaseDir(resolvedRoot, effectiveCwd, cls.repoArg, tildeHome, opts.Platform)
-				if dec := checkConfigAntiTamperTargets(cls.writeTargets, resolvedRoot, writeBaseDir, tildeHome, false, cfg, event, opts); dec != nil {
+				if dec, adv := checkConfigAntiTamperTargets(cls.writeTargets, resolvedRoot, writeBaseDir, tildeHome, false, cfg, event, opts); dec != nil {
 					return dec, nil
+				} else if adv != "" {
+					guardAdvisories = append(guardAdvisories, adv)
 				}
 			}
 			if len(cls.conditionalTargets) > 0 {
@@ -1694,8 +1797,10 @@ func evaluatePreToolUse(
 				if !cls.useCwdForCond {
 					condBaseDir = resolveStewardkitBaseDir(resolvedRoot, effectiveCwd, cls.repoArg, tildeHome, opts.Platform)
 				}
-				if dec := checkConfigAntiTamperTargets(cls.conditionalTargets, resolvedRoot, condBaseDir, tildeHome, false, cfg, event, opts); dec != nil {
+				if dec, adv := checkConfigAntiTamperTargets(cls.conditionalTargets, resolvedRoot, condBaseDir, tildeHome, false, cfg, event, opts); dec != nil {
 					return dec, nil
+				} else if adv != "" {
+					guardAdvisories = append(guardAdvisories, adv)
 				}
 			}
 			if cls.repoWriting {
@@ -1763,7 +1868,7 @@ func evaluatePreToolUse(
 		return denyGuardDecision(cfg.Mode, event, "shell_parse_limit", reason), nil
 	}
 
-	required := collectRequiredAllowOnceActions(
+	required, reqAdv := collectRequiredAllowOnceActions(
 		insideRepoPaths,
 		hasRepoWriteCmd,
 		hasMutatingGit,
@@ -1776,9 +1881,11 @@ func evaluatePreToolUse(
 		caseInsensitive,
 		nonGitGlobal,
 	)
+	guardAdvisories = append(guardAdvisories, reqAdv)
 	return finalizePreToolUseGuard(
 		ctx, resolvedRoot, effectiveCwd, gitRoots, cfg, event, input, opts, required,
 		insideRepoPaths, parsedShell.cmds, hasRepoWriteCmd, hasMutatingGit, hasMutatingGhPR, caseInsensitive, nonGitGlobal, giCache,
+		guardAdvisories...,
 	)
 }
 

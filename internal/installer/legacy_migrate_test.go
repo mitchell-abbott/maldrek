@@ -1094,3 +1094,242 @@ func TestDualMarkerUpsertAndUninstallAcrossAllInstallerSinks(t *testing.T) {
 		}
 	})
 }
+
+func TestMigrateLegacyGitignoreModesAndParity(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("in_place_replace_prefixes_dedup_crlf_and_comment", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		writeMigrateFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nschema_version = 1\nprofile = \"standard\"\n")
+		// Leading slash, ./ prefix, bare duplicate, CRLF, and # StewardKit comment.
+		initial := "node_modules/\r\n# StewardKit local overrides\r\n/.stewardkit.local.toml\r\n./.stewardkit.local.toml\r\n.stewardkit.local.toml\r\n"
+		writeMigrateFile(t, filepath.Join(repo, ".gitignore"), initial)
+
+		if !installer.HasLegacyGitignoreEntries(repo) {
+			t.Fatal("expected HasLegacyGitignoreEntries=true before migration")
+		}
+
+		// --check parity: mutates nothing
+		checkActions, _, err := installer.MigrateLegacyRepo(ctx, repo, true, false)
+		if err != nil {
+			t.Fatalf("MigrateLegacyRepo(check): %v", err)
+		}
+		foundCheck := false
+		for _, a := range checkActions {
+			if a.Source == ".gitignore" && a.Action == "drift" {
+				foundCheck = true
+			}
+		}
+		if !foundCheck {
+			t.Fatalf("expected .gitignore drift action in check mode, got %+v", checkActions)
+		}
+		if got, _ := os.ReadFile(filepath.Join(repo, ".gitignore")); string(got) != initial {
+			t.Fatalf("check mode mutated .gitignore: %q", string(got))
+		}
+
+		// --dry-run parity: mutates nothing
+		dryActions, _, err := installer.MigrateLegacyRepo(ctx, repo, false, true)
+		if err != nil {
+			t.Fatalf("MigrateLegacyRepo(dryRun): %v", err)
+		}
+		foundDry := false
+		for _, a := range dryActions {
+			if a.Source == ".gitignore" && a.Action == "would_migrate" {
+				foundDry = true
+			}
+		}
+		if !foundDry {
+			t.Fatalf("expected .gitignore would_migrate action in dryRun mode, got %+v", dryActions)
+		}
+		if got, _ := os.ReadFile(filepath.Join(repo, ".gitignore")); string(got) != initial {
+			t.Fatalf("dryRun mode mutated .gitignore: %q", string(got))
+		}
+
+		// Real migration
+		if _, _, err := installer.MigrateLegacyRepo(ctx, repo, false, false); err != nil {
+			t.Fatalf("MigrateLegacyRepo: %v", err)
+		}
+		gotBytes, err := os.ReadFile(filepath.Join(repo, ".gitignore"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "node_modules/\r\n# Maldrek local overrides\r\n/.maldrek.local.toml\r\n"
+		if string(gotBytes) != want {
+			t.Fatalf("migrated .gitignore =\n%q\nwant:\n%q", string(gotBytes), want)
+		}
+		if installer.HasLegacyGitignoreEntries(repo) {
+			t.Fatal("expected HasLegacyGitignoreEntries=false after migration")
+		}
+	})
+
+	t.Run("dedup_remove_and_orphaned_comment_cleanup_when_maldrek_local_present", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		writeMigrateFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nschema_version = 1\nprofile = \"standard\"\n")
+		initial := "# Maldrek\n.maldrek.local.toml\n\n# stewardkit local\n.stewardkit.local.toml\n"
+		writeMigrateFile(t, filepath.Join(repo, ".gitignore"), initial)
+
+		if _, _, err := installer.MigrateLegacyRepo(ctx, repo, false, false); err != nil {
+			t.Fatalf("MigrateLegacyRepo: %v", err)
+		}
+		gotBytes, err := os.ReadFile(filepath.Join(repo, ".gitignore"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := string(gotBytes)
+		if strings.Contains(got, ".stewardkit.local.toml") {
+			t.Errorf("expected legacy entry removed, got %q", got)
+		}
+		if strings.Contains(strings.ToLower(got), "stewardkit") {
+			t.Errorf("expected orphaned legacy comment removed, got %q", got)
+		}
+		if !strings.Contains(got, ".maldrek.local.toml") {
+			t.Errorf("expected .maldrek.local.toml retained, got %q", got)
+		}
+	})
+
+	t.Run("coexistence_preserved_when_both_local_toml_files_exist_on_disk", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		writeMigrateFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nschema_version = 1\nprofile = \"standard\"\n")
+		writeMigrateFile(t, filepath.Join(repo, config.LegacyLocalConfigFilename), "[stewardkit.workflow]\n")
+		writeMigrateFile(t, filepath.Join(repo, config.LocalConfigFilename), "[maldrek.workflow]\n")
+		writeMigrateFile(t, filepath.Join(repo, ".gitignore"), ".stewardkit.local.toml\n")
+
+		if _, _, err := installer.MigrateLegacyRepo(ctx, repo, false, false); err != nil {
+			t.Fatalf("MigrateLegacyRepo: %v", err)
+		}
+		gotBytes, err := os.ReadFile(filepath.Join(repo, ".gitignore"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := string(gotBytes)
+		if !strings.Contains(got, ".stewardkit.local.toml") {
+			t.Errorf("expected .stewardkit.local.toml preserved during coexistence, got %q", got)
+		}
+		if !strings.Contains(got, ".maldrek.local.toml") {
+			t.Errorf("expected .maldrek.local.toml appended during coexistence, got %q", got)
+		}
+	})
+}
+
+func TestMigrateLegacyGitattributesComments(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo := t.TempDir()
+	writeMigrateFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nschema_version = 1\nprofile = \"standard\"\n")
+	initial := "# StewardKit union merge\r\ndocs/nits/*.md merge=union\r\n# stewardkit binary rules\r\n*.bin binary\r\n"
+	writeMigrateFile(t, filepath.Join(repo, ".gitattributes"), initial)
+
+	if !installer.HasLegacyGitattributesComments(repo) {
+		t.Fatal("expected HasLegacyGitattributesComments=true before migration")
+	}
+
+	// check & dryRun mutate nothing
+	if _, _, err := installer.MigrateLegacyRepo(ctx, repo, true, false); err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(repo, ".gitattributes")); string(got) != initial {
+		t.Fatalf("check mode mutated .gitattributes: %q", string(got))
+	}
+
+	if _, _, err := installer.MigrateLegacyRepo(ctx, repo, false, false); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	gotBytes, err := os.ReadFile(filepath.Join(repo, ".gitattributes"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "# Maldrek union merge\r\ndocs/nits/*.md merge=union\r\n# maldrek binary rules\r\n*.bin binary\r\n"
+	if string(gotBytes) != want {
+		t.Fatalf("migrated .gitattributes =\n%q\nwant:\n%q", string(gotBytes), want)
+	}
+	if installer.HasLegacyGitattributesComments(repo) {
+		t.Fatal("expected HasLegacyGitattributesComments=false after migration")
+	}
+}
+
+func TestFindLegacyDocReferencesAndKitSourceRepo(t *testing.T) {
+	t.Parallel()
+
+	t.Run("project_mode_hits_strips_managed_blocks_skips_archive_and_changelog", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		cfg, err := config.DefaultConfigForProfile("standard")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Mode = config.ModeProject
+		cfg.Docs.Intent = "docs/intent.md"
+		cfg.Docs.HowItWorks = "docs/how-it-works.md"
+		cfg.Docs.Tests = "docs/tests.md"
+		cfg.Docs.Findings = "docs/findings"
+		cfg.Docs.NitsDir = "docs/nits"
+
+		writeMigrateFile(t, filepath.Join(repo, "docs/intent.md"), "# Intent\nUses stewardkit legacy flow.\n")
+		writeMigrateFile(t, filepath.Join(repo, "docs/nits/refactor.md"), "# Nits\nClean up .stewardkit and steward-sweep.\n")
+		writeMigrateFile(t, filepath.Join(repo, "docs/findings/active.md"), "# Findings\nSeen steward-init issue.\n")
+		writeMigrateFile(t, filepath.Join(repo, "docs/findings/archive/old.md"), "# Archived\nstewardkit old history.\n")
+		writeMigrateFile(t, filepath.Join(repo, "docs/nits/archive/old.md"), "# Archived\nstewardkit old nit.\n")
+		writeMigrateFile(t, filepath.Join(repo, "CHANGELOG.md"), "# Changelog\nMigrated from stewardkit.\n")
+		writeMigrateFile(t, filepath.Join(repo, "README.md"), "# App\nRuns steward-orchestrate.\n")
+		// Managed block contains stewardkit (must be stripped), unmanaged prose has 0 refs -> no hit.
+		writeMigrateFile(t, filepath.Join(repo, "GEMINI.md"),
+			"# Clean Rules\n"+markers.StartMarker+"\nstewardkit inside managed block\n"+markers.EndMarker+"\n")
+		// Managed block clean, unmanaged prose has 1 ref -> 1 hit.
+		writeMigrateFile(t, filepath.Join(repo, "AGENTS.md"),
+			"# Unmanaged\nLegacy stewardkit note.\n"+markers.StartMarker+"\nstewardkit inside managed\n"+markers.EndMarker+"\n")
+
+		hits := installer.FindLegacyDocReferences(repo, cfg)
+		joined := strings.Join(hits, "\n")
+		for _, want := range []string{
+			"AGENTS.md (1 legacy stewardkit ref(s))",
+			"README.md (1 legacy stewardkit ref(s))",
+			"docs/findings/active.md (1 legacy stewardkit ref(s))",
+			"docs/intent.md (1 legacy stewardkit ref(s))",
+			"docs/nits/refactor.md (2 legacy stewardkit ref(s))",
+		} {
+			if !strings.Contains(joined, want) {
+				t.Errorf("missing expected legacy doc hit %q in:\n%s", want, joined)
+			}
+		}
+		for _, forbid := range []string{"CHANGELOG.md", "archive/", "GEMINI.md"} {
+			if strings.Contains(joined, forbid) {
+				t.Errorf("unexpected skipped file %q in:\n%s", forbid, joined)
+			}
+		}
+	})
+
+	t.Run("kit_source_repo_and_non_project_modes_skip", func(t *testing.T) {
+		t.Parallel()
+		kitRepo := t.TempDir()
+		writeMigrateFile(t, filepath.Join(kitRepo, "plugin.json"), `{"name":"maldrek"}`)
+		writeMigrateFile(t, filepath.Join(kitRepo, ".claude-plugin/plugin.json"), `{"name":"maldrek"}`)
+		writeMigrateFile(t, filepath.Join(kitRepo, "rules/AGENTS.md"), "# Rules\n")
+		writeMigrateFile(t, filepath.Join(kitRepo, "embed.go"), "package maldrek\n")
+		writeMigrateFile(t, filepath.Join(kitRepo, "skills/maldrek-init/SKILL.md"), "---\nname: maldrek-init\n---\n")
+		writeMigrateFile(t, filepath.Join(kitRepo, "docs/intent.md"), "stewardkit migration history\n")
+
+		if !installer.IsMaldrekKitSourceRepo(kitRepo) {
+			t.Fatal("expected IsMaldrekKitSourceRepo=true for kit source repo")
+		}
+		cfg, _ := config.DefaultConfigForProfile("standard")
+		cfg.Mode = config.ModeProject
+		cfg.Docs.Intent = "docs/intent.md"
+		if hits := installer.FindLegacyDocReferences(kitRepo, cfg); len(hits) != 0 {
+			t.Errorf("expected kit source repo to skip self-doc scan, got %+v", hits)
+		}
+
+		// Global Mode skips cleanly
+		normalRepo := t.TempDir()
+		writeMigrateFile(t, filepath.Join(normalRepo, "docs/intent.md"), "stewardkit ref\n")
+		globalCfg, _ := config.DefaultConfigForProfile("standard")
+		globalCfg.Mode = config.ModeGlobal
+		globalCfg.Docs.Intent = "docs/intent.md"
+		if hits := installer.FindLegacyDocReferences(normalRepo, globalCfg); len(hits) != 0 {
+			t.Errorf("expected Global Mode to skip legacy doc scan, got %+v", hits)
+		}
+	})
+}

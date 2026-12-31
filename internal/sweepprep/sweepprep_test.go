@@ -1170,6 +1170,7 @@ func TestPrepareSweepFoldedCheckBarProtectedFiles(t *testing.T) {
 	t.Parallel()
 	home, repo := initProjectRepo(t, t.TempDir(), func(cfg *config.Config) {
 		cfg.Bar.ProtectedFiles = []string{"LOCKED.txt"}
+		cfg.Bar.ProtectedFilesMode = "enforce"
 	})
 	writeFile(t, filepath.Join(repo, "LOCKED.txt"), "initial\n")
 	runGitTest(t, repo, "checkout", "main")
@@ -2250,7 +2251,9 @@ func TestSanitizeAndTruncateTailUTF8SplitMultiByteBoundaries(t *testing.T) {
 func TestPrepareSweepPreCommitDirtyStagedUnstagedUntrackedAndPriorFindings(t *testing.T) {
 	t.Parallel()
 	tmp := t.TempDir()
-	home, repo := initProjectRepo(t, tmp, nil)
+	home, repo := initProjectRepo(t, tmp, func(cfg *config.Config) {
+		cfg.Hygiene.MaxFollowupsBeforeCheckin = 2
+	})
 	installTestSkills(t, home)
 
 	ledgerDoc := "# Findings & Sweep Log\n\n" +
@@ -6168,7 +6171,9 @@ func TestPrepareSweepWave4AGates(t *testing.T) {
 	t.Run("findings_hygiene", func(t *testing.T) {
 		t.Parallel()
 		// 1. Clean ledger passes.
-		home, repo := initProjectRepo(t, t.TempDir(), nil)
+		home, repo := initProjectRepo(t, t.TempDir(), func(cfg *config.Config) {
+			cfg.Workflow.FindingsHygieneMode = "enforce"
+		})
 		writeFile(t, filepath.Join(repo, "src", "app.py"), "def greet() -> str:\n    return 'clean'\n")
 		writeFile(t, filepath.Join(repo, "docs", "findings.md"), strings.Join([]string{
 			"# Findings",
@@ -6308,7 +6313,9 @@ func TestPrepareSweepWave4AGates(t *testing.T) {
 
 	t.Run("non_convergence", func(t *testing.T) {
 		t.Parallel()
-		home, repo := initProjectRepo(t, t.TempDir(), nil)
+		home, repo := initProjectRepo(t, t.TempDir(), func(cfg *config.Config) {
+			cfg.Workflow.NonConvergenceMode = "enforce"
+		})
 		writeFile(t, filepath.Join(repo, "src", "app.py"), "def greet() -> str:\n    return 'round2'\n")
 		writeFile(t, filepath.Join(repo, "docs", "findings.md"), strings.Join([]string{
 			"# Findings",
@@ -6539,7 +6546,9 @@ func TestPrepareSweepWave4AGates(t *testing.T) {
 
 	t.Run("findings_hygiene_uses_resolved_diff_base", func(t *testing.T) {
 		t.Parallel()
-		home, repo := initProjectRepo(t, t.TempDir(), nil)
+		home, repo := initProjectRepo(t, t.TempDir(), func(cfg *config.Config) {
+			cfg.Workflow.FindingsHygieneMode = "enforce"
+		})
 
 		// Feature branch edits only src/app.py.
 		writeFile(t, filepath.Join(repo, "src", "app.py"), "def greet() -> str:\n    return 'feature-only'\n")
@@ -6640,7 +6649,7 @@ func TestPrepareSweepWave4AGates(t *testing.T) {
 		if err != nil {
 			t.Fatalf("UserConfigPath: %v", err)
 		}
-		writeFile(t, userCfgPath, "[maldrek.projectless]\nstate_mode = \"external\"\n")
+		writeFile(t, userCfgPath, "[maldrek.projectless]\nstate_mode = \"external\"\n\n[maldrek.workflow]\nfindings_hygiene_mode = \"enforce\"\n")
 
 		// Write a violating external findings ledger (Dropped row missing reason) under customHome.
 		extDir, err := config.ExternalStateDir(repo, config.ResolveOptions{HomeDir: customHome})
@@ -7467,7 +7476,7 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 	}
 	for _, want := range []string{
 		"- **Configured Coordinator Models (`tier_map`):** `claude`: `c-flag`",
-		"- **Coordinator Action:** Phase escalated",
+		"- **Coordinator Action:** State a concise 1-line self-recommendation noting current vs. recommended tier/effort (advisory only; never pause under `specialists.coordinator_ack_pause = off`).",
 		"| Domain | Matched Specialist | Source | Path | Score / Freshness | Model Tier | Effort | Min Floor | Resolved Models |",
 		"`claude`: `c-flag`",
 	} {
@@ -7501,7 +7510,7 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 		t.Errorf("coordinator_ack_pause=always on light profile should pause on Turn 0 and escalation:\n%s", alwaysText)
 	}
 	stdRoutineText := strings.Join(renderCoordinatorRecommendationLines(bareSR, "standard"), "\n")
-	if !strings.Contains(stdRoutineText, "1-line self-recommendation") || !strings.Contains(stdRoutineText, "pause and verify with the user on phase escalation") {
+	if !strings.Contains(stdRoutineText, "1-line self-recommendation") || !strings.Contains(stdRoutineText, "never pause under `specialists.coordinator_ack_pause = off`") {
 		t.Errorf("standard routine Coordinator Action mismatch:\n%s", stdRoutineText)
 	}
 	lightText := strings.Join(renderCoordinatorRecommendationLines(bareSR, "light"), "\n")
@@ -8205,14 +8214,16 @@ func TestRenderCoordinatorModelRoutingActionMatrix(t *testing.T) {
 			routing:        "auto",
 			profile:        "standard",
 			phase:          "routine",
-			wantSubstrings: []string{"- **Coordinator Action:**", "Switch your active model/effort losslessly where natively supported", "1-line self-recommendation on routine Turn 0"},
+			wantSubstrings: []string{"- **Coordinator Action:**", "1-line model/effort note only", "never pause under `specialists.coordinator_ack_pause = off`"},
+			forbid:         []string{"Switch your active model/effort losslessly", "pausing and verifying"},
 		},
 		{
 			name:           "auto_standard_escalated",
 			routing:        "auto",
 			profile:        "standard",
 			phase:          "escalated",
-			wantSubstrings: []string{"- **Coordinator Action:** Phase escalated", "switch your active model/effort losslessly where natively supported", "degrade to **pausing and verifying with the user**"},
+			wantSubstrings: []string{"- **Coordinator Action:**", "1-line model/effort note only", "never pause under `specialists.coordinator_ack_pause = off`"},
+			forbid:         []string{"Switch your active model/effort losslessly", "pausing and verifying"},
 		},
 		{
 			name:           "auto_strict_default_escalated_routine",
@@ -8251,16 +8262,16 @@ func TestRenderCoordinatorModelRoutingActionMatrix(t *testing.T) {
 			routing:        "advisory",
 			profile:        "standard",
 			phase:          "routine",
-			wantSubstrings: []string{"- **Coordinator Action:**", "1-line self-recommendation", "pause and verify with the user on phase escalation"},
-			forbid:         []string{"Switch your active model/effort losslessly"},
+			wantSubstrings: []string{"- **Coordinator Action:**", "1-line self-recommendation", "never pause under `specialists.coordinator_ack_pause = off`"},
+			forbid:         []string{"Switch your active model/effort losslessly", "pause and verify"},
 		},
 		{
 			name:           "advisory_standard_escalated",
 			routing:        "advisory",
 			profile:        "standard",
 			phase:          "escalated",
-			wantSubstrings: []string{"- **Coordinator Action:** Phase escalated", "**pause and verify with the user**"},
-			forbid:         []string{"switch your active model/effort losslessly"},
+			wantSubstrings: []string{"- **Coordinator Action:**", "1-line self-recommendation", "never pause under `specialists.coordinator_ack_pause = off`"},
+			forbid:         []string{"switch your active model/effort losslessly", "pause and verify"},
 		},
 		{
 			name:           "advisory_strict_default_escalated_routine",
@@ -10357,8 +10368,8 @@ func TestSweepPrepFoldedBatchUnfilteredDiffAndSiblingShare(t *testing.T) {
 			t.Fatalf("PrepareBaselineSweep (protected edit): %v", err)
 		}
 		pfFail, ok := findCheck(repFail.Checks, "protected_files")
-		if !ok || pfFail.Status != checks.StatusFail {
-			t.Fatalf("expected protected_files FAIL on committed docs/intent.md edit, got (%+v, ok=%v)", pfFail, ok)
+		if !ok || pfFail.Status != checks.StatusWarn {
+			t.Fatalf("expected protected_files WARN on committed docs/intent.md edit under standard advisory default, got (%+v, ok=%v)", pfFail, ok)
 		}
 	})
 
@@ -10845,5 +10856,104 @@ func TestSweepPrepErrorRenderInlineCodeAndWriteBundleSafelyRedaction(t *testing.
 	})
 	if strings.Contains(out, fullSecret) || strings.Contains(out, secretBody) || strings.ContainsRune(out, '\x07') {
 		t.Fatalf("renderSimplifyScopeBundle leaked secret or control char:\n%s", out)
+	}
+}
+
+func TestPrepareSweepBranchProtectedApprovalAndStandardZeroHalt(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	// 1. Branch-scoped protected approval propagates through PrepareSweep & PreCommit under enforce.
+	home, repo := initProjectRepo(t, t.TempDir(), func(cfg *config.Config) {
+		cfg.Bar.ProtectedFiles = []string{"LOCKED.txt"}
+		cfg.Bar.ProtectedFilesMode = "enforce"
+	})
+	runGitTest(t, repo, "checkout", "main")
+	writeFile(t, filepath.Join(repo, "LOCKED.txt"), "initial\n")
+	runGitTest(t, repo, "add", "LOCKED.txt")
+	runGitTest(t, repo, "commit", "-m", "add locked file on main")
+	runGitTest(t, repo, "checkout", "feat/work")
+	runGitTest(t, repo, "rebase", "main")
+	writeFile(t, filepath.Join(repo, "LOCKED.txt"), "approved change\n")
+	runGitTest(t, repo, "add", "LOCKED.txt")
+	runGitTest(t, repo, "commit", "-m", "edit locked file")
+
+	// Unapproved fails under enforce.
+	repUnapproved, err := PrepareSweep(ctx, repo, SweepOptions{HomeDir: home, DiskUsageFn: ampleDisk, IncludeSkills: Bool(false)})
+	if err != nil {
+		t.Fatalf("PrepareSweep(unapproved): %v", err)
+	}
+	if repUnapproved.OK {
+		t.Fatalf("expected OK=false without branch approval")
+	}
+	pfUn, _ := findCheck(repUnapproved.Checks, "protected_files")
+	if pfUn.Status != checks.StatusFail {
+		t.Fatalf("expected protected_files FAIL without branch approval, got %+v", pfUn)
+	}
+
+	// Grant branch-scoped protected-file approval.
+	res, err := sweepreceipt.GrantAllowOnce(ctx, repo, sweepreceipt.AllowOnceOptions{
+		Action:  sweepreceipt.AllowActionProtectedFile,
+		Reason:  "owner approved branch edit",
+		HomeDir: home,
+	})
+	if err != nil {
+		t.Fatalf("GrantAllowOnce: %v", err)
+	}
+	if !res.BranchScoped || res.Branch != "feat/work" {
+		t.Fatalf("expected branch-scoped approval on feat/work, got %+v", res)
+	}
+
+	// PrepareSweep passes with StatusPass citing branch + reason.
+	repApproved, err := PrepareSweep(ctx, repo, SweepOptions{HomeDir: home, DiskUsageFn: ampleDisk, IncludeSkills: Bool(false)})
+	if err != nil {
+		t.Fatalf("PrepareSweep(approved): %v", err)
+	}
+	if !repApproved.OK {
+		t.Fatalf("expected OK=true with branch approval, checks=%+v", repApproved.Checks)
+	}
+	pfApp, _ := findCheck(repApproved.Checks, "protected_files")
+	if pfApp.Status != checks.StatusPass || !strings.Contains(pfApp.Detail, "feat/work") {
+		t.Fatalf("expected protected_files PASS citing feat/work, got %+v", pfApp)
+	}
+
+	// PreCommit also honors the same non-burning branch-scoped approval.
+	writeFile(t, filepath.Join(repo, "LOCKED.txt"), "approved change 2\n")
+	runGitTest(t, repo, "add", "LOCKED.txt")
+	repPre, err := PrepareSweep(ctx, repo, SweepOptions{PreCommit: true, HomeDir: home, DiskUsageFn: ampleDisk, IncludeSkills: Bool(false)})
+	if err != nil {
+		t.Fatalf("PrepareSweep(pre-commit approved): %v", err)
+	}
+	pfPre, _ := findCheck(repPre.Checks, "protected_files")
+	if pfPre.Status != checks.StatusPass {
+		t.Fatalf("expected pre-commit protected_files PASS with branch approval, got %+v", pfPre)
+	}
+
+	// 2. Standard profile defaults are zero-halt (non_convergence_mode=advisory, coordinator_ack_pause=off).
+	stdHome, stdRepo := initProjectRepo(t, t.TempDir(), nil)
+	writeFile(t, filepath.Join(stdRepo, "src", "app.py"), "def greet() -> str:\n    return 'round2'\n")
+	writeFile(t, filepath.Join(stdRepo, "docs", "findings.md"), strings.Join([]string{
+		"# Findings",
+		"",
+		"## Active Branch Findings",
+		"| ID | Triage | Bar | Status | Summary |",
+		"|---|---|---|---|---|",
+		"| R1-F1 | Kept | Bug | Closed | First bug in src/app.py:2 |",
+		"| R2-F1 | Kept | Bug | Open | Second-round regression in src/app.py:2 |",
+		"",
+	}, "\n"))
+	runGitTest(t, stdRepo, "add", "-A")
+	runGitTest(t, stdRepo, "commit", "-m", "standard non-convergence")
+
+	repStd, err := PrepareSweep(ctx, stdRepo, SweepOptions{HomeDir: stdHome, DiskUsageFn: ampleDisk, IncludeSkills: Bool(false)})
+	if err != nil {
+		t.Fatalf("PrepareSweep(standard): %v", err)
+	}
+	if !repStd.OK {
+		t.Fatalf("expected OK=true under standard zero-halt default, checks=%+v", repStd.Checks)
+	}
+	ncStd, ok := findCheck(repStd.Checks, "non_convergence")
+	if !ok || ncStd.Status != checks.StatusWarn {
+		t.Fatalf("expected non_convergence WARN under standard zero-halt default, got (%+v, ok=%v)", ncStd, ok)
 	}
 }

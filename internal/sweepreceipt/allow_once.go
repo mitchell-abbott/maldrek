@@ -147,12 +147,15 @@ type AllowOnceOptions struct {
 // AllowOnceResult is the structured result returned by GrantAllowOnce and
 // ConsumeAllowOnce.
 type AllowOnceResult struct {
-	OK        bool            `json:"ok"`
-	Mode      string          `json:"mode"`
-	Granted   bool            `json:"granted"`
-	Consumed  bool            `json:"consumed"`
-	TokenPath string          `json:"token_path,omitempty"`
-	Token     *AllowOnceToken `json:"token,omitempty"`
+	OK                 bool            `json:"ok"`
+	Mode               string          `json:"mode"`
+	Granted            bool            `json:"granted"`
+	Consumed           bool            `json:"consumed"`
+	TokenPath          string          `json:"token_path,omitempty"`
+	Token              *AllowOnceToken `json:"token,omitempty"`
+	BranchScoped       bool            `json:"branch_scoped,omitempty"`
+	Branch             string          `json:"branch,omitempty"`
+	BranchApprovalPath string          `json:"branch_approval_path,omitempty"`
 }
 
 // RedactedCopy returns a deep, non-mutating copy of AllowOnceResult with
@@ -167,12 +170,15 @@ func (r *AllowOnceResult) RedactedCopy() AllowOnceResult {
 		tokenOut = &tk
 	}
 	return AllowOnceResult{
-		OK:        r.OK,
-		Mode:      prescreens.RedactSecretsInText(r.Mode),
-		Granted:   r.Granted,
-		Consumed:  r.Consumed,
-		TokenPath: prescreens.RedactSecretsInText(r.TokenPath),
-		Token:     tokenOut,
+		OK:                 r.OK,
+		Mode:               prescreens.RedactSecretsInText(r.Mode),
+		Granted:            r.Granted,
+		Consumed:           r.Consumed,
+		TokenPath:          prescreens.RedactSecretsInText(r.TokenPath),
+		Token:              tokenOut,
+		BranchScoped:       r.BranchScoped,
+		Branch:             prescreens.RedactSecretsInText(r.Branch),
+		BranchApprovalPath: prescreens.RedactSecretsInText(r.BranchApprovalPath),
 	}
 }
 
@@ -186,19 +192,25 @@ func (r AllowOnceResult) MarshalJSON() ([]byte, error) {
 		token = &tk
 	}
 	wire := struct {
-		OK        bool                 `json:"ok"`
-		Mode      string               `json:"mode"`
-		Granted   bool                 `json:"granted"`
-		Consumed  bool                 `json:"consumed"`
-		TokenPath string               `json:"token_path,omitempty"`
-		Token     *allowOnceTokenAlias `json:"token,omitempty"`
+		OK                 bool                 `json:"ok"`
+		Mode               string               `json:"mode"`
+		Granted            bool                 `json:"granted"`
+		Consumed           bool                 `json:"consumed"`
+		TokenPath          string               `json:"token_path,omitempty"`
+		Token              *allowOnceTokenAlias `json:"token,omitempty"`
+		BranchScoped       bool                 `json:"branch_scoped,omitempty"`
+		Branch             string               `json:"branch,omitempty"`
+		BranchApprovalPath string               `json:"branch_approval_path,omitempty"`
 	}{
-		OK:        rc.OK,
-		Mode:      rc.Mode,
-		Granted:   rc.Granted,
-		Consumed:  rc.Consumed,
-		TokenPath: rc.TokenPath,
-		Token:     token,
+		OK:                 rc.OK,
+		Mode:               rc.Mode,
+		Granted:            rc.Granted,
+		Consumed:           rc.Consumed,
+		TokenPath:          rc.TokenPath,
+		Token:              token,
+		BranchScoped:       rc.BranchScoped,
+		Branch:             rc.Branch,
+		BranchApprovalPath: rc.BranchApprovalPath,
 	}
 	return prescreens.MarshalJSONNoEscape(wire)
 }
@@ -246,7 +258,7 @@ func GrantAllowOnce(ctx context.Context, repoRoot string, opts AllowOnceOptions)
 		return nil, newReceiptError("allow-once ttl must be > 0 and <= %s (got %s)", MaxAllowOnceTTL, ttl)
 	}
 
-	loc, _, err := resolveStoreLocationForMode(repoRoot, cfg.Mode, resolveOpts)
+	loc, storeRepo, err := resolveStoreLocationForMode(repoRoot, cfg.Mode, resolveOpts)
 	if err != nil {
 		return nil, err
 	}
@@ -254,6 +266,23 @@ func GrantAllowOnce(ctx context.Context, repoRoot string, opts AllowOnceOptions)
 	nowFn := opts.Now
 	if nowFn == nil {
 		nowFn = time.Now
+	}
+
+	_, branch := ResolveCurrentBranchPureFS(storeRepo)
+	if branch != "" && action == AllowActionProtectedFile {
+		branchApprovalPath, _, berr := GrantBranchProtectedApproval(storeRepo, cfg.Mode, branch, action, reason, resolveOpts, nowFn)
+		if berr != nil {
+			return nil, berr
+		}
+		return &AllowOnceResult{
+			OK:                 true,
+			Mode:               cfg.Mode,
+			Granted:            true,
+			Consumed:           false,
+			BranchScoped:       true,
+			Branch:             branch,
+			BranchApprovalPath: branchApprovalPath,
+		}, nil
 	}
 
 	unlock, err := acquireStoreLock(ctx, loc, allowOnceLockFileName, "allow-once lock", nowFn)
@@ -275,14 +304,24 @@ func GrantAllowOnce(ctx context.Context, repoRoot string, opts AllowOnceOptions)
 	if err != nil {
 		return nil, err
 	}
-	return &AllowOnceResult{
+	res := &AllowOnceResult{
 		OK:        true,
 		Mode:      cfg.Mode,
 		Granted:   true,
 		Consumed:  false,
 		TokenPath: tokenPath,
 		Token:     tok,
-	}, nil
+	}
+	if branch != "" && action == AllowActionAll {
+		branchApprovalPath, _, berr := GrantBranchProtectedApproval(storeRepo, cfg.Mode, branch, action, reason, resolveOpts, nowFn)
+		if berr != nil {
+			return nil, berr
+		}
+		res.BranchScoped = true
+		res.Branch = branch
+		res.BranchApprovalPath = branchApprovalPath
+	}
+	return res, nil
 }
 
 // ConsumeAllowOnce checks and atomically consumes a single-use escape-hatch

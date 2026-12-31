@@ -397,6 +397,8 @@ func runCheckBarHookCheck(
 	stagedDiffText *string,
 	currentBranch string,
 	homeDir string,
+	env map[string]string,
+	platform string,
 ) checks.CheckResult {
 	if !hasHead {
 		if isInitialRepoCommit {
@@ -452,6 +454,8 @@ func runCheckBarHookCheck(
 		StagedDiffText:         stagedDiffText,
 		StagedNameStatusZ:      stagedNameStatusZ,
 		CurrentBranch:          currentBranch,
+		Env:                    env,
+		Platform:               platform,
 	})
 	if err != nil {
 		return checks.CheckResult{
@@ -662,6 +666,9 @@ func checkPreCommitProtectedFiles(
 	isInitialRepoCommit bool,
 	platform string,
 	cfg *config.Config,
+	resolvedRepo string,
+	curBranch string,
+	opts GitHookOptions,
 ) checks.CheckResult {
 	if isInitialRepoCommit {
 		return checks.CheckResult{
@@ -686,7 +693,25 @@ func checkPreCommitProtectedFiles(
 			Detail: "no staged modifications to bar.protected_files",
 		}
 	}
+	protMode := "enforce"
+	if cfg != nil {
+		protMode = cfg.EffectiveProtectedFilesMode()
+	}
 	redHits := prescreens.RedactStringSlice(hits)
+	if protMode == "off" {
+		return checks.CheckResult{
+			Name:   "protected_files",
+			Status: checks.StatusPass,
+			Detail: fmt.Sprintf("bar.protected_files_mode=off: staged protected file(s) skipped: %s", strings.Join(redHits, ", ")),
+		}
+	}
+	if protMode == "advisory" {
+		return checks.CheckResult{
+			Name:   "protected_files",
+			Status: checks.StatusWarn,
+			Detail: fmt.Sprintf("staged edit to bar.protected_files (%s) (advisory under bar.protected_files_mode=advisory)", strings.Join(redHits, ", ")),
+		}
+	}
 	if allowProtected {
 		return checks.CheckResult{
 			Name:   "protected_files",
@@ -694,10 +719,31 @@ func checkPreCommitProtectedFiles(
 			Detail: fmt.Sprintf("staged protected file(s) allowed via MALDREK_ALLOW_PROTECTED=1: %s", strings.Join(redHits, ", ")),
 		}
 	}
+	if strings.TrimSpace(curBranch) != "" && cfg != nil {
+		approval, found, aerr := sweepreceipt.ReadBranchProtectedApproval(resolvedRepo, cfg.Mode, curBranch, config.ResolveOptions{
+			HomeDir:  opts.HomeDir,
+			Env:      opts.Env,
+			Platform: opts.Platform,
+		})
+		if aerr != nil {
+			return checks.CheckResult{
+				Name:   "protected_files",
+				Status: checks.StatusFail,
+				Detail: fmt.Sprintf("unable to verify branch-scoped protected approval for %s: %s", prescreens.RedactSecretsInText(curBranch), prescreens.RedactSecretsInText(aerr.Error())),
+			}
+		}
+		if found && approval != nil {
+			return checks.CheckResult{
+				Name:   "protected_files",
+				Status: checks.StatusPass,
+				Detail: fmt.Sprintf("staged protected file(s) allowed by branch-scoped approval on %s (%s): %s", prescreens.RedactSecretsInText(curBranch), prescreens.RedactSecretsInText(approval.Reason), strings.Join(redHits, ", ")),
+			}
+		}
+	}
 	return checks.CheckResult{
 		Name:   "protected_files",
 		Status: checks.StatusFail,
-		Detail: fmt.Sprintf("unapproved staged edit to bar.protected_files: %s (set MALDREK_ALLOW_PROTECTED=1 after owner approval)", strings.Join(redHits, ", ")),
+		Detail: fmt.Sprintf("unapproved staged edit to bar.protected_files: %s (run 'maldrek hooks allow-once --action protected-file --reason \"...\"' or set MALDREK_ALLOW_PROTECTED=1 after owner approval)", strings.Join(redHits, ", ")),
 	}
 }
 
@@ -1116,10 +1162,10 @@ func runPreCommitHook(
 	results := make([]checks.CheckResult, 0, 9)
 	results = append(results, checkPreCommitDefaultBranch(defaultBranch, caseInsensitive, allowDefaultBranch, isInitialRepoCommit, curBranch, curBranchErr))
 	results = append(results, checkPreCommitBlockedGlobs(stagedACMR, stagedErr, stagedRes.Stderr, repoSubpath, caseInsensitive, cfg))
-	results = append(results, checkPreCommitProtectedFiles(stagedAll, stagedErr, stagedRes.Stderr, repoSubpath, caseInsensitive, allowProtected, isInitialRepoCommit, opts.Platform, cfg))
+	results = append(results, checkPreCommitProtectedFiles(stagedAll, stagedErr, stagedRes.Stderr, repoSubpath, caseInsensitive, allowProtected, isInitialRepoCommit, opts.Platform, cfg, resolvedRepo, safeCurBranch, opts))
 	results = append(results, secretRes)
 	results = append(results, checkPreCommitRepoSync(ctx, resolvedRepo, stagedAll, stagedErr, stagedRes.Stderr, repoSubpath, caseInsensitive, opts.Platform, cfg))
-	results = append(results, runCheckBarHookCheck(ctx, resolvedRepo, gitTop, cfg, diffBase, explicitBaseSet, hasHead, isInitialRepoCommit, allowProtected, true, false, true, barResolvedGit, stagedNameStatusZPtr, stagedDiffTextPtr, safeCurBranch, opts.HomeDir))
+	results = append(results, runCheckBarHookCheck(ctx, resolvedRepo, gitTop, cfg, diffBase, explicitBaseSet, hasHead, isInitialRepoCommit, allowProtected, true, false, true, barResolvedGit, stagedNameStatusZPtr, stagedDiffTextPtr, safeCurBranch, opts.HomeDir, opts.Env, opts.Platform))
 	results = append(results, runTestsParityHookCheck(resolvedRepo, cfg))
 	if fv := checkPreCommitFixVerifyReceiptWithPreResolved(ctx, resolvedRepo, gitTop, repoSubpath, diffBase, headSHA, stagedAll, stagedErr, explicitBaseSet, caseInsensitive, hasHead, isInitialRepoCommit, preGit, hasHead && !isInitialRepoCommit, curBranch, curBranchErr, true, cfg, opts); fv != nil {
 		results = append(results, *fv)
@@ -2020,7 +2066,7 @@ func runPrePushHook(
 				}
 			}
 		}
-		barCheck = runCheckBarHookCheck(ctx, resolvedRepo, gitTop, cfg, barDiffBase, explicitBaseSet, hasHead, isInitialRepoCommit, allowProtected, false, willRunFindingsHygiene, false, barResolvedGit, nil, nil, safeCurBranch, opts.HomeDir)
+		barCheck = runCheckBarHookCheck(ctx, resolvedRepo, gitTop, cfg, barDiffBase, explicitBaseSet, hasHead, isInitialRepoCommit, allowProtected, false, willRunFindingsHygiene, false, barResolvedGit, nil, nil, safeCurBranch, opts.HomeDir, opts.Env, opts.Platform)
 	}
 
 	results := make([]checks.CheckResult, 0, 6)

@@ -340,12 +340,14 @@ func cleanStateDir(
 	specsDir := filepath.Join(stateDir, "specs")
 	workflowDir := filepath.Join(stateDir, "workflow")
 	compactionDir := filepath.Join(stateDir, "compaction")
+	protectedDir := filepath.Join(stateDir, "protected")
 	sweepsDir := filepath.Join(stateDir, "sweeps")
 
 	if strings.TrimSpace(opts.BaseRef) == "" &&
 		!dirHasAnyEntry(specsDir) &&
 		!dirHasAnyEntry(workflowDir) &&
 		!dirHasAnyEntry(compactionDir) &&
+		!dirHasAnyEntry(protectedDir) &&
 		!dirHasAnyEntry(sweepsDir) {
 		return nil
 	}
@@ -360,6 +362,7 @@ func cleanStateDir(
 	cleanSpecsDir(specsDir, bp, now, opts.DryRun, scope, warnings)
 	cleanWorkflowDir(workflowDir, bp, now, opts.DryRun, protectedHashes, scope, warnings)
 	cleanCompactionDir(compactionDir, bp, now, opts.DryRun, scope, warnings)
+	cleanProtectedDir(protectedDir, bp, now, opts.DryRun, scope, warnings)
 	cleanSweepsDir(ctx, storeRepo, sweepsDir, bp, cfg, now, opts.DryRun, protectedHashes, scope, warnings)
 	return nil
 }
@@ -487,6 +490,41 @@ func cleanSpecsDir(
 		removeFileTracked(full, dryRun, scope, warnings)
 		mdPath := strings.TrimSuffix(full, ".json") + ".md"
 		removeFileTracked(mdPath, dryRun, scope, warnings)
+	}
+}
+
+func cleanProtectedDir(
+	dir string,
+	bp *branchProtection,
+	now time.Time,
+	dryRun bool,
+	scope *CleanScopeResult,
+	warnings *[]string,
+) {
+	entries, ok := readDirBounded(dir, warnings)
+	if !ok {
+		return
+	}
+	for _, de := range entries {
+		name := de.Name()
+		full := filepath.Join(dir, name)
+		if name == "protected.lock" {
+			maybeReapStaleLock(full, now, dryRun, scope, warnings)
+			continue
+		}
+		if !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		meta, _, ok := readRegularMetaJSON[struct {
+			Branch string `json:"branch"`
+		}](full, "protected approval metadata", scope, warnings)
+		if !ok {
+			continue
+		}
+		if !bp.isPrunable(meta.Branch) {
+			continue
+		}
+		removeFileTracked(full, dryRun, scope, warnings)
 	}
 }
 

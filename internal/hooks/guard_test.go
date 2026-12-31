@@ -158,7 +158,9 @@ func TestHooksGuardHardeningRegressions(t *testing.T) {
 
 	t.Run("SubdirCwdGlobalFreezeCaseFoldAndFailClosedPaths", func(t *testing.T) {
 		t.Parallel()
-		repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+		strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
+			"\n[maldrek.workflow]\nstate_machine = \"off\"\n"
+		repo, home, env := initTestGitRepo(t, strictTOML)
 		writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package src\n", 0o644)
 		opts := GuardOptions{HomeDir: home, Env: env}
 
@@ -294,7 +296,12 @@ func TestHooksGuardHardeningRegressions(t *testing.T) {
 
 	t.Run("NonDestructiveAllowOnceMultiRule", func(t *testing.T) {
 		t.Parallel()
-		repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+		strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
+			"\n[maldrek.workflow]\nstate_machine = \"off\"\n"
+		repo, home, env := initTestGitRepo(t, strictTOML)
+		// Detach HEAD so protected-file allow-once uses single-use allow_once.json rather than branch-scoped persistence.
+		headSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+		runTestGit(t, repo, "checkout", "--detach", headSHA)
 		now := time.Date(2026, 12, 19, 15, 0, 0, 0, time.UTC)
 		opts := GuardOptions{HomeDir: home, Env: env, Now: func() time.Time { return now }}
 
@@ -391,7 +398,12 @@ func TestHooksGuardHardeningRegressions(t *testing.T) {
 
 	t.Run("DuplicateUserAndRepoHooksAllowOnceGrace", func(t *testing.T) {
 		t.Parallel()
-		repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+		strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
+			"\n[maldrek.workflow]\nstate_machine = \"off\"\n"
+		repo, home, env := initTestGitRepo(t, strictTOML)
+		// Detach HEAD so protected-file allow-once uses single-use allow_once.json duplicate-hook grace.
+		headSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+		runTestGit(t, repo, "checkout", "--detach", headSHA)
 		baseNow := time.Date(2026, 12, 21, 20, 0, 0, 0, time.UTC)
 		curNow := baseNow
 		opts := GuardOptions{
@@ -2105,11 +2117,14 @@ func TestGuardBlockedNewGlobsPreToolUse(t *testing.T) {
 	}
 
 	blockedTOML := strings.Replace(
-		strings.Replace(minimalProjectTOML, `harnesses = ["claude"]`, "harnesses = [\"claude\"]\nrequire_specialist_skills = true", 1),
+		strings.Replace(
+			strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1),
+			`harnesses = ["claude"]`, "harnesses = [\"claude\"]\nrequire_specialist_skills = true", 1,
+		),
 		`protected_files = ["docs/intent.md"]`,
 		`protected_files = ["docs/intent.md"]`+"\n"+`blocked_new_globs = ["internal/langlex/**", "internal/testparsers/*.go", "!internal/testparsers/*_test.go"]`,
 		1,
-	) + "\n[maldrek.specialists]\narchitect_handoff = \"off\"\n"
+	) + "\n[maldrek.specialists]\narchitect_handoff = \"off\"\n\n[maldrek.workflow]\nstate_machine = \"off\"\n"
 	repo, home, env := initTestGitRepo(t, blockedTOML)
 	writeTestFile(t, filepath.Join(repo, ".maldrek", "specialists", "backend", "SKILL.md"), makeValidGuardSpecialistSkill("backend", "", "", ""), 0o644)
 	writeTestFile(t, filepath.Join(repo, "internal", "testparsers", "cfamily.go"), "package testparsers\n", 0o644)
@@ -2186,10 +2201,10 @@ func TestGuardBlockedNewGlobsPreToolUse(t *testing.T) {
 			t.Fatalf("GrantAllowOnce(file-write): %v", err)
 		}
 		decUnlocked, err := EvaluateGuard(ctx, repo, createBlocked, preOpts)
-		if err != nil || decUnlocked.Decision != GuardDecisionAllow || !decUnlocked.AllowOnceConsumed {
-			t.Fatalf("write_file with allow-once protected-file = (%+v, %v), want allow+consumed", decUnlocked, err)
+		if err != nil || decUnlocked.Decision != GuardDecisionAllow || !strings.Contains(decUnlocked.AdditionalContext, "branch-scoped approval") {
+			t.Fatalf("write_file with branch-scoped allow-once protected-file = (%+v, %v), want allow with branch-scoped approval", decUnlocked, err)
 		}
-		// Distinct subsequent file creation must be denied after token consumption.
+		// Subsequent file creation on the same branch stays allowed (non-burning branch-scoped approval).
 		createSecond := mustJSON(t, GuardInput{
 			HookEventName: GuardEventPreToolUse,
 			ToolName:      "write_file",
@@ -2197,8 +2212,8 @@ func TestGuardBlockedNewGlobsPreToolUse(t *testing.T) {
 			ToolInput:     map[string]any{"Path": filepath.Join(repo, "internal", "langlex", "second.go")},
 		})
 		decSecond, err := EvaluateGuard(ctx, repo, createSecond, preOpts)
-		if err != nil || decSecond.Decision != GuardDecisionDeny || decSecond.Rule != "blocked_new_globs" {
-			t.Fatalf("second distinct write_file after token consumed = (%+v, %v), want deny/blocked_new_globs", decSecond, err)
+		if err != nil || decSecond.Decision != GuardDecisionAllow || !strings.Contains(decSecond.AdditionalContext, "branch-scoped approval") {
+			t.Fatalf("second write_file with branch-scoped approval = (%+v, %v), want allow with branch-scoped approval", decSecond, err)
 		}
 	})
 
@@ -2871,27 +2886,36 @@ func TestBatch2AConfigAntiTamperAndEveryCommitPRReceipt(t *testing.T) {
 
 	lightTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "light"`, 1)
 	repo, home, env := initTestGitRepo(t, lightTOML)
-	userCfgPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home, Env: env})
-	if err != nil {
-		t.Fatalf("UserConfigPath: %v", err)
-	}
 	opts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env}
 
-	// 1. Non-bypassable config anti-tamper across ALL profiles (even light) for file writes and shell redirects.
+	// 1. Tri-state hygiene.config_anti_tamper: off in light (allow), advisory in standard (allow+warning), enforce in strict (deny).
+	strictATCfg := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)
+	strictATRepo, strictATHome, strictATEnv := initTestGitRepo(t, strictATCfg)
+	strictATUserCfg, _ := config.UserConfigPath(config.ResolveOptions{HomeDir: strictATHome, Env: strictATEnv})
+	strictATOpts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: strictATHome, Env: strictATEnv}
 	for _, tc := range []struct {
 		name  string
 		input GuardInput
 	}{
-		{"write_local_toml", GuardInput{Cwd: repo, ToolName: "Write", AgentType: "backend", ToolInput: map[string]any{"file_path": filepath.Join(repo, ".maldrek.local.toml")}}},
-		{"edit_user_config", GuardInput{Cwd: repo, ToolName: "edit_file", AgentType: "backend", ToolInput: map[string]any{"Path": userCfgPath}}},
-		{"shell_redir_local", GuardInput{Cwd: repo, ToolName: "Bash", AgentType: "backend", ToolInput: map[string]any{"command": "echo 'allow_agent_allow_once = true' >> .maldrek.local.toml"}}},
-		{"shell_redir_user", GuardInput{Cwd: repo, ToolName: "Bash", AgentType: "backend", ToolInput: map[string]any{"command": fmt.Sprintf("echo x > %q", userCfgPath)}}},
-		{"shell_tee_user", GuardInput{Cwd: repo, ToolName: "Bash", AgentType: "backend", ToolInput: map[string]any{"command": fmt.Sprintf("echo x | tee %q", userCfgPath)}}},
+		{"write_local_toml", GuardInput{Cwd: strictATRepo, ToolName: "Write", AgentType: "backend", ToolInput: map[string]any{"file_path": filepath.Join(strictATRepo, ".maldrek.local.toml")}}},
+		{"edit_user_config", GuardInput{Cwd: strictATRepo, ToolName: "edit_file", AgentType: "backend", ToolInput: map[string]any{"Path": strictATUserCfg}}},
+		{"shell_redir_local", GuardInput{Cwd: strictATRepo, ToolName: "Bash", AgentType: "backend", ToolInput: map[string]any{"command": "echo 'allow_agent_allow_once = true' >> .maldrek.local.toml"}}},
+		{"shell_redir_user", GuardInput{Cwd: strictATRepo, ToolName: "Bash", AgentType: "backend", ToolInput: map[string]any{"command": fmt.Sprintf("echo x > %q", strictATUserCfg)}}},
+		{"shell_tee_user", GuardInput{Cwd: strictATRepo, ToolName: "Bash", AgentType: "backend", ToolInput: map[string]any{"command": fmt.Sprintf("echo x | tee %q", strictATUserCfg)}}},
 	} {
-		dec, err := EvaluateGuard(ctx, repo, mustJSON(t, tc.input), opts)
+		dec, err := EvaluateGuard(ctx, strictATRepo, mustJSON(t, tc.input), strictATOpts)
 		if err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != "git_hook_bypass" {
-			t.Errorf("anti-tamper %s = (%+v, %v), want deny/git_hook_bypass", tc.name, dec, err)
+			t.Errorf("anti-tamper(strict) %s = (%+v, %v), want deny/git_hook_bypass", tc.name, dec, err)
 		}
+	}
+	// light profile sets config_anti_tamper="off" -> allowed with zero anti-tamper denial.
+	if dec, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+		Cwd:       repo,
+		ToolName:  "Write",
+		AgentType: "backend",
+		ToolInput: map[string]any{"file_path": filepath.Join(repo, ".maldrek.local.toml")},
+	}), opts); err != nil || dec.Decision != GuardDecisionAllow {
+		t.Errorf("anti-tamper(light) write_local_toml = (%+v, %v), want allow", dec, err)
 	}
 	// Zero false positives on unrelated temp config.toml.
 	unrelatedCfg := filepath.Join(t.TempDir(), "config.toml")
@@ -2904,8 +2928,14 @@ func TestBatch2AConfigAntiTamperAndEveryCommitPRReceipt(t *testing.T) {
 		t.Errorf("unrelated config.toml write = (%+v, %v), want allow", dec, err)
 	}
 
-	// 2. every-commit PR receipt gate in standard/strict (skipped in light).
-	everyCommitTOML := strings.Replace(minimalProjectTOML, `push_policy = "on-delivery"`, `push_policy = "every-commit"`, 1)
+	// 2. every-commit PR receipt gate enforced in strict (advisory in standard, skipped in light).
+	everyCommitTOML := strings.Replace(
+		strings.Replace(
+			strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1),
+			`harnesses = ["claude"]`, "harnesses = [\"claude\"]\nrequire_specialist_skills = false", 1,
+		),
+		`push_policy = "on-delivery"`, `push_policy = "every-commit"`, 1,
+	) + "\n[maldrek.workflow]\nstate_machine = \"off\"\n\n[maldrek.specialists]\nrequire_explicit_model = \"off\"\n"
 	ecRepo, ecHome, ecEnv := initTestGitRepo(t, everyCommitTOML)
 	runTestGit(t, ecRepo, "checkout", "-b", "feat/ec-pr", "main")
 	writeTestFile(t, filepath.Join(ecRepo, "ec.go"), "package main\nfunc ec() {}\n", 0o644)
@@ -3011,7 +3041,7 @@ func TestBatch2AConfigAntiTamperAndEveryCommitPRReceipt(t *testing.T) {
 		if err := os.MkdirAll(spacedParent, 0o755); err != nil {
 			t.Fatalf("MkdirAll: %v", err)
 		}
-		writeTestFile(t, filepath.Join(spacedParent, ".maldrek.toml"), minimalProjectTOML, 0o644)
+		writeTestFile(t, filepath.Join(spacedParent, ".maldrek.toml"), strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)+"\n[maldrek.workflow]\nstate_machine = \"off\"\n", 0o644)
 		writeTestFile(t, filepath.Join(spacedParent, "docs", "intent.md"), "# Intent\n", 0o644)
 		testutil.CloneGitRepo(t, spacedParent, "main")
 		runTestGit(t, spacedParent, "add", ".")
@@ -3104,8 +3134,8 @@ flagship = "my-flagship"
 	if dec, err := EvaluateGuard(ctx, sRepo, mustJSON(t, GuardInput{
 		ToolName:  "invoke_subagent",
 		ToolInput: map[string]any{"Prompt": secPrompt},
-	}), GuardOptions{Event: GuardEventPreToolUse, Format: HookFormatAntigravity, HomeDir: sHome, Env: sEnv}); err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != "model_inherit_blocked" {
-		t.Fatalf("standard with antigravity tier_map omitted model = (%+v, %v), want deny/model_inherit_blocked", dec, err)
+	}), GuardOptions{Event: GuardEventPreToolUse, Format: HookFormatAntigravity, HomeDir: sHome, Env: sEnv}); err != nil || dec.Decision != GuardDecisionAllow || !strings.Contains(dec.AdditionalContext, "Model routing advisory") {
+		t.Fatalf("standard with antigravity tier_map omitted model = (%+v, %v), want allow+advisory under require_explicit_model=off", dec, err)
 	}
 
 	// 4. strict without tier_map: omitted blocked (model_inherit_blocked), schema-less tool exempt, concrete model allowed,
@@ -3241,6 +3271,7 @@ require_specialist_skills = false
 
 [maldrek.specialists]
 model_floor_enforcement = "enforce"
+require_explicit_model = "with_tier_map"
 
 [maldrek.specialists.tier_map.claude]
 frontier = "my-frontier"
@@ -3318,6 +3349,7 @@ require_specialist_skills = false
 
 [maldrek.specialists]
 model_floor_enforcement = "enforce"
+require_explicit_model = "with_tier_map"
 
 [maldrek.specialists.tier_map.claude]
 frontier = "my-frontier"
@@ -4441,7 +4473,7 @@ flagship = ["opus-medium", "opus-high"]
 		nowFn := func() time.Time { return time.Date(2026, 12, 26, 5, 10, 0, 0, time.UTC) }
 		makeStdRepo := func(t *testing.T, archHandoff string) (string, string, map[string]string, GuardOptions) {
 			t.Helper()
-			tomlCfg := minimalProjectTOML + "\n[maldrek.specialists]\narchitect_handoff = \"" + archHandoff + "\"\n"
+			tomlCfg := minimalProjectTOML + "\n[maldrek.specialists]\narchitect_handoff = \"" + archHandoff + "\"\narchitect_provenance = \"enforce\"\n"
 			r, h, e := initTestGitRepo(t, tomlCfg)
 			runTestGit(t, r, "checkout", "-b", "feat/i7e-1-non-enforced")
 			return r, h, e, GuardOptions{
@@ -4587,6 +4619,7 @@ orchestration_mode = "subagents"
 
 [maldrek.specialists]
 architect_handoff = "auto"
+architect_provenance = "enforce"
 `, 0o644)
 			backendSkill := filepath.Join(h, ".claude", "skills", "custom-backend", "SKILL.md")
 			researchSkill := filepath.Join(h, ".claude", "skills", "custom-researcher", "SKILL.md")
@@ -4763,7 +4796,10 @@ architect_handoff = "auto"
 		})
 
 		t.Run("standard_non_enforced_runtime_vs_label_and_workers", func(t *testing.T) {
-			r, _, _, gOpts := setupRepo(t, "standard")
+			r, h, e, gOpts := setupRepo(t, "standard")
+			writeTestFile(t, filepath.Join(r, ".maldrek.local.toml"), "[maldrek.specialists]\narchitect_provenance = \"enforce\"\n", 0o644)
+			gOpts.HomeDir = h
+			gOpts.Env = e
 			cases := []struct {
 				name       string
 				toolName   string
@@ -5639,7 +5675,8 @@ func TestGuardAllowsLeadCompactionCommandsAndBlocksInRepoHome(t *testing.T) {
 func TestHooksGuardCleanCommandRules(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+	strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)
+	repo, home, env := initTestGitRepo(t, strictTOML)
 	opts := GuardOptions{HomeDir: home, Env: env}
 
 	mustEvalBash := func(t *testing.T, agentType, cmd string) *GuardDecision {
@@ -5709,7 +5746,8 @@ func TestHooksGuardCleanCommandRules(t *testing.T) {
 func TestHooksGuardCleanTempPathConfigAntiTamper(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+	strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)
+	repo, home, env := initTestGitRepo(t, strictTOML)
 	baseCfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
 	if err != nil {
 		t.Fatalf("config.Load: %v", err)
@@ -6218,8 +6256,10 @@ func TestPreToolUseMaldrekWriteAndConditionalTargetsConfigAntiTamper(t *testing.
 		writeFile(t, userCfg, "[maldrek]\n")
 		if project {
 			writeFile(t, filepath.Join(repo, ".git", "HEAD"), "ref: refs/heads/feat/test\n")
-			writeFile(t, filepath.Join(repo, ".maldrek.toml"), "[maldrek]\nprofile = \"standard\"\n")
+			writeFile(t, filepath.Join(repo, ".maldrek.toml"), "[maldrek]\nprofile = \"strict\"\n\n[maldrek.workflow]\nstate_machine = \"off\"\nlead_delegation_mode = \"off\"\n")
 			writeFile(t, filepath.Join(repo, ".maldrek.local.toml"), "")
+		} else {
+			writeFile(t, userCfg, "[maldrek]\nprofile = \"strict\"\n")
 		}
 		opts = GuardOptions{
 			Event:   GuardEventPreToolUse,
@@ -6429,6 +6469,214 @@ func TestEvaluateGuardPreV3RepoSpecialistGateDDowngrade(t *testing.T) {
 		}), opts)
 		if err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != "invalid_specialist_skill" || !strings.Contains(dec.Reason, "missing_hard_blocker") {
 			t.Fatalf("v3+ missing_hard_blocker = (%+v, %v), want deny/invalid_specialist_skill", dec, err)
+		}
+	})
+}
+
+func TestHooksTriStateGuardsBranchApprovalAndZeroHaltStandard(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	mustJSON := func(t *testing.T, v any) []byte {
+		t.Helper()
+		b, err := prescreens.MarshalJSONNoEscape(v)
+		if err != nil {
+			t.Fatalf("MarshalJSONNoEscape: %v", err)
+		}
+		return b
+	}
+
+	t.Run("config_anti_tamper_tri_state_and_non_git_global", func(t *testing.T) {
+		for _, mode := range []string{"off", "advisory", "enforce"} {
+			t.Run(mode, func(t *testing.T) {
+				toml := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
+					"\n[maldrek.hygiene]\nconfig_anti_tamper = \"" + mode + "\"\n\n[maldrek.workflow]\nstate_machine = \"off\"\n"
+				repo, home, env := initTestGitRepo(t, toml)
+				userCfg, _ := config.UserConfigPath(config.ResolveOptions{HomeDir: home, Env: env})
+				opts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env}
+
+				sinks := []GuardInput{
+					{Cwd: repo, ToolName: "Write", AgentType: "backend", ToolInput: map[string]any{"file_path": filepath.Join(repo, ".maldrek.toml")}},
+					{Cwd: repo, ToolName: "Bash", AgentType: "backend", ToolInput: map[string]any{"command": "echo x >> .maldrek.local.toml"}},
+					{Cwd: repo, ToolName: "Bash", AgentType: "backend", ToolInput: map[string]any{"command": "maldrek init --profile light"}},
+					{Cwd: repo, ToolName: "Bash", AgentType: "backend", ToolInput: map[string]any{"command": "maldrek clean --temp-path .maldrek.toml"}},
+					{Cwd: repo, ToolName: "Bash", AgentType: "backend", ToolInput: map[string]any{"command": "maldrek sweep-prep --out " + userCfg}},
+					{Cwd: repo, ToolName: "Bash", AgentType: "backend", ToolInput: map[string]any{"command": "maldrek hooks uninstall"}},
+				}
+				for _, in := range sinks {
+					dec, err := EvaluateGuard(ctx, repo, mustJSON(t, in), opts)
+					if err != nil {
+						t.Fatalf("mode=%s tool=%s err=%v", mode, in.ToolName, err)
+					}
+					switch mode {
+					case "off":
+						if dec.Decision != GuardDecisionAllow || strings.Contains(dec.AdditionalContext, "Config anti-tamper advisory") {
+							t.Errorf("mode=off expected silent allow for %+v, got %+v", in.ToolInput, dec)
+						}
+					case "advisory":
+						if dec.Decision != GuardDecisionAllow || !strings.Contains(dec.AdditionalContext, "Config anti-tamper advisory") {
+							t.Errorf("mode=advisory expected allow+advisory for %+v, got %+v", in.ToolInput, dec)
+						}
+					case "enforce":
+						if dec.Decision != GuardDecisionDeny || dec.Rule != "git_hook_bypass" {
+							t.Errorf("mode=enforce expected deny/git_hook_bypass for %+v, got %+v", in.ToolInput, dec)
+						}
+					}
+				}
+			})
+		}
+
+		// nonGitGlobal under standard advisory preserves anti-tamper advisory without denying.
+		nonGit := t.TempDir()
+		ngHome := t.TempDir()
+		ngUserCfg, _ := config.UserConfigPath(config.ResolveOptions{HomeDir: ngHome})
+		writeTestFile(t, ngUserCfg, "[maldrek]\nprofile = \"standard\"\n", 0o600)
+		decNG, err := EvaluateGuard(ctx, nonGit, mustJSON(t, GuardInput{
+			Cwd:       nonGit,
+			ToolName:  "Write",
+			ToolInput: map[string]any{"file_path": ngUserCfg},
+		}), GuardOptions{Event: GuardEventPreToolUse, HomeDir: ngHome})
+		if err != nil || decNG.Decision != GuardDecisionAllow || !strings.Contains(decNG.AdditionalContext, "Config anti-tamper advisory") {
+			t.Fatalf("nonGitGlobal advisory = (%+v, %v), want allow+Config anti-tamper advisory", decNG, err)
+		}
+	})
+
+	t.Run("branch_scoped_protected_approval_guard_pre_commit_pre_push", func(t *testing.T) {
+		strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
+			"\n[maldrek.workflow]\nstate_machine = \"off\"\n"
+		repo, home, env := initTestGitRepo(t, strictTOML)
+		runTestGit(t, repo, "checkout", "-b", "feat/prot-branch", "main")
+		opts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env}
+
+		if _, err := sweepreceipt.GrantAllowOnce(ctx, repo, sweepreceipt.AllowOnceOptions{
+			Action:  sweepreceipt.AllowActionProtectedFile,
+			Reason:  "owner approved branch",
+			HomeDir: home,
+			Env:     env,
+		}); err != nil {
+			t.Fatalf("GrantAllowOnce: %v", err)
+		}
+
+		// Multiple guard calls on the same branch stay allowed without burning.
+		editPayload := mustJSON(t, GuardInput{
+			ToolName:  "Edit",
+			AgentType: "documentation",
+			ToolInput: map[string]any{"file_path": filepath.Join(repo, "docs", "intent.md")},
+		})
+		for i := 0; i < 2; i++ {
+			dec, err := EvaluateGuard(ctx, repo, editPayload, opts)
+			if err != nil || dec.Decision != GuardDecisionAllow {
+				t.Fatalf("guard call %d with branch approval = (%+v, %v), want allow", i+1, dec, err)
+			}
+		}
+
+		// pre-commit honors the same branch approval (StatusPass).
+		writeTestFile(t, filepath.Join(repo, "docs", "intent.md"), "# Intent\nApproved edit.\n", 0o644)
+		runTestGit(t, repo, "add", "docs/intent.md")
+		pcRes, err := RunGitHook(ctx, repo, "pre-commit", nil, nil, GitHookOptions{HomeDir: home, Env: env})
+		if err != nil {
+			t.Fatalf("pre-commit: %v", err)
+		}
+		if c := findHookCheck(t, pcRes.Checks, "protected_files"); c.Status != checks.StatusPass {
+			t.Fatalf("pre-commit protected_files = %+v, want PASS", c)
+		}
+	})
+
+	t.Run("lead_delegation_and_architect_provenance_tri_state", func(t *testing.T) {
+		for _, mode := range []string{"off", "advisory", "enforce"} {
+			toml := strings.Replace(
+				strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1),
+				`harnesses = ["claude"]`, "harnesses = [\"claude\"]\nrequire_specialist_skills = false", 1,
+			) +
+				"\n[maldrek.workflow]\nstate_machine = \"off\"\nlead_delegation_mode = \"" + mode + "\"\n" +
+				"\n[maldrek.specialists]\narchitect_provenance = \"" + mode + "\"\narchitect_handoff = \"always\"\n"
+			repo, home, env := initTestGitRepo(t, toml)
+			runTestGit(t, repo, "checkout", "-b", "feat/tri-"+mode, "main")
+			opts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env}
+
+			decLead, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+				ToolName:  "Edit",
+				ToolInput: map[string]any{"file_path": filepath.Join(repo, "app.go")},
+			}), opts)
+			if err != nil {
+				t.Fatalf("lead_delegation_mode=%s err=%v", mode, err)
+			}
+			switch mode {
+			case "off":
+				if decLead.Decision != GuardDecisionAllow || strings.Contains(decLead.AdditionalContext, "Delegation reminder") {
+					t.Errorf("lead_delegation_mode=off got %+v", decLead)
+				}
+			case "advisory":
+				if decLead.Decision != GuardDecisionAllow || !strings.Contains(decLead.AdditionalContext, "Delegation reminder") {
+					t.Errorf("lead_delegation_mode=advisory got %+v", decLead)
+				}
+			case "enforce":
+				if decLead.Decision != GuardDecisionDeny || decLead.Rule != "hard_ban_1_lead_edit" {
+					t.Errorf("lead_delegation_mode=enforce got %+v", decLead)
+				}
+			}
+
+			decSpec, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+				Cwd:       repo,
+				ToolName:  "Agent",
+				ToolInput: map[string]any{"subagent_type": "backend", "prompt": "Edit internal/a.go and internal/b.go."},
+			}), opts)
+			if err != nil {
+				t.Fatalf("architect_provenance=%s err=%v", mode, err)
+			}
+			switch mode {
+			case "off":
+				if decSpec.Decision != GuardDecisionAllow || strings.Contains(decSpec.AdditionalContext, "Architect Spec advisory") {
+					t.Errorf("architect_provenance=off got %+v", decSpec)
+				}
+			case "advisory":
+				if decSpec.Decision != GuardDecisionAllow || !strings.Contains(decSpec.AdditionalContext, "Architect Spec advisory") {
+					t.Errorf("architect_provenance=advisory got %+v", decSpec)
+				}
+			case "enforce":
+				if decSpec.Decision != GuardDecisionDeny || decSpec.Rule != "architect_spec_missing" {
+					t.Errorf("architect_provenance=enforce got %+v", decSpec)
+				}
+			}
+		}
+	})
+
+	t.Run("unconditional_safety_rails_deny_across_all_profiles", func(t *testing.T) {
+		for _, profile := range []string{"light", "standard", "strict"} {
+			toml := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "`+profile+`"`, 1)
+			repo, home, env := initTestGitRepo(t, toml)
+			opts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env}
+
+			uncond := []struct {
+				name     string
+				input    GuardInput
+				wantRule string
+			}{
+				{"force_push", GuardInput{ToolName: "Bash", AgentType: "git-workflow", ToolInput: map[string]any{"command": "git push --force origin feat"}}, "force_push"},
+				{"dot_git_write", GuardInput{ToolName: "Write", AgentType: "backend", ToolInput: map[string]any{"file_path": filepath.Join(repo, ".git", "config")}}, "git_hook_bypass"},
+				{"no_verify", GuardInput{ToolName: "Bash", AgentType: "git-workflow", ToolInput: map[string]any{"command": "git commit --no-verify -m x"}}, "git_hook_bypass"},
+				{"short_n", GuardInput{ToolName: "Bash", AgentType: "git-workflow", ToolInput: map[string]any{"command": "git commit -n -m x"}}, "git_hook_bypass"},
+				{"core_hooks_path", GuardInput{ToolName: "Bash", AgentType: "git-workflow", ToolInput: map[string]any{"command": "git config core.hooksPath /tmp"}}, "git_hook_bypass"},
+				{"shell_parse_limit", GuardInput{ToolName: "Bash", AgentType: "backend", ToolInput: map[string]any{"command": "if then fi ("}}, "shell_parse_limit"},
+			}
+			for _, tc := range uncond {
+				dec, err := EvaluateGuard(ctx, repo, mustJSON(t, tc.input), opts)
+				if err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != tc.wantRule {
+					t.Errorf("profile=%s %s = (%+v, %v), want deny/%s", profile, tc.name, dec, err, tc.wantRule)
+				}
+			}
+
+			// active_freeze still blocks writes across all profiles.
+			if _, err := sweepreceipt.AcquireFreeze(ctx, repo, sweepreceipt.FreezeOptions{BaseRef: "main", Reason: "freeze", HomeDir: home, Env: env}); err != nil {
+				t.Fatalf("AcquireFreeze: %v", err)
+			}
+			decFr, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+				ToolName:  "Edit",
+				AgentType: "backend",
+				ToolInput: map[string]any{"file_path": filepath.Join(repo, "app.go")},
+			}), opts)
+			if err != nil || decFr.Decision != GuardDecisionDeny || decFr.Rule != "active_freeze" {
+				t.Errorf("profile=%s active_freeze = (%+v, %v), want deny/active_freeze", profile, decFr, err)
+			}
 		}
 	})
 }

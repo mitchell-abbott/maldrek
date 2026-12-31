@@ -16,10 +16,10 @@ import (
 const (
 	// Exact byte counts and SHA-256 digests of synced CLAUDE.md/GEMINI.md
 	// and .github/instructions/maldrek.instructions.md.
-	expectedRulesFileBytes   = 3479
-	expectedRulesFileSHA256  = "700d4a3fd4f0a07c4c7ea289fa6257d55e8a7305d881a4236790a3b498de4584"
-	expectedCopilotFileBytes = 3623
-	expectedCopilotSHA256    = "9fe54023379a18c04b31c46a7ccb3983a6c987b9e7a478d4a20582bab646f107"
+	expectedRulesFileBytes   = 3451
+	expectedRulesFileSHA256  = "cbdc7070931f75daf4f11e519a35270956628a5895bf2ac136d09917dee83b07"
+	expectedCopilotFileBytes = 3595
+	expectedCopilotSHA256    = "db9a36d3cef5ea7a0d67b3c872c8c3c02931b220edac5ae5bf7b84f98a840079"
 )
 
 func sha256Hex(s string) string {

@@ -11,7 +11,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mitchell-abbott/maldrek/v3/internal/checkbar"
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
@@ -68,7 +67,7 @@ func ComputeStagedNonExemptTreeHash(
 	}
 	caseInsensitive := false
 	if repoSubpath != "" {
-		caseInsensitive = checkbar.IsGitIgnorecase(ctx, gitToplevel)
+		caseInsensitive = gitutil.IsGitIgnorecase(ctx, gitToplevel)
 	}
 
 	return computeStagedNonExemptTreeHashFromGit(ctx, gitToplevel, repoSubpath, "", caseInsensitive, cfg)
@@ -400,7 +399,7 @@ func computeLiveGitHashWithMeta(
 	}
 	caseInsensitive := false
 	if repoSubpath != "" {
-		caseInsensitive = checkbar.IsGitIgnorecase(ctx, gitToplevel)
+		caseInsensitive = gitutil.IsGitIgnorecase(ctx, gitToplevel)
 	}
 
 	resolvedBaseRef, resolvedHeadSHA, treeHash, zeroChangeExit, err = computeNonExemptTreeHashFromGitWithRange(

@@ -91,15 +91,13 @@ func (a *App) newCheckBarCommand() *cobra.Command {
 			for _, c := range redacted.Checks {
 				rows = append(rows, [3]string{c.Status, c.Name, c.Detail})
 			}
-			protRowStatus := checks.StatusFail
-			if redacted.AllowProtected {
-				protRowStatus = checks.StatusWarn
-			}
+			protRowStatus := checkStatusForName(redacted.Checks, "protected_files", redacted.AllowProtected)
 			for _, p := range redacted.ProtectedViolations {
 				rows = append(rows, [3]string{protRowStatus, "protected_file", p})
 			}
+			blockedNewRowStatus := checkStatusForName(redacted.Checks, "blocked_new_globs", redacted.AllowProtected)
 			for _, p := range redacted.BlockedNewViolations {
-				rows = append(rows, [3]string{protRowStatus, "blocked_new_glob", p})
+				rows = append(rows, [3]string{blockedNewRowStatus, "blocked_new_glob", p})
 			}
 			for _, dr := range redacted.DocReaders {
 				rows = append(rows, [3]string{
@@ -159,4 +157,16 @@ func (a *App) newCheckBarCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&noPrescreens, "no-prescreens", false, "Skip static pre-screens (secret_scan, python_compat, perf_prescreen, dedup_prescreen).")
 	common.bind(cmd.Flags(), "Output check-bar results as JSON.")
 	return cmd
+}
+
+func checkStatusForName(list []checks.CheckResult, name string, allowProtected bool) string {
+	for _, c := range list {
+		if c.Name == name && c.Status != "" {
+			return c.Status
+		}
+	}
+	if allowProtected {
+		return checks.StatusWarn
+	}
+	return checks.StatusFail
 }

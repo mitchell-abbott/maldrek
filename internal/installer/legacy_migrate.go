@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
@@ -133,13 +135,22 @@ func migrateLegacyRepoInternal(ctx context.Context, repoRoot string, check, dryR
 	}
 	actions = append(actions, specActions...)
 
-	// 4. .gitignore: append .maldrek.local.toml if .stewardkit.local.toml is present without it.
+	// 4. .gitignore: clean/replace legacy .stewardkit.local.toml (preserving coexistence if on disk).
 	giAction, err := migrateLegacyGitignore(root, check, dryRun)
 	if err != nil {
 		return actions, migratedCfg, migratedTOML, err
 	}
 	if giAction != nil {
 		actions = append(actions, *giAction)
+	}
+
+	// 4b. .gitattributes: rewrite legacy # StewardKit / # stewardkit comments.
+	gaAction, err := migrateLegacyGitattributes(root, check, dryRun)
+	if err != nil {
+		return actions, migratedCfg, migratedTOML, err
+	}
+	if gaAction != nil {
+		actions = append(actions, *gaAction)
 	}
 
 	// 5. Tracked CI workflow: .github/workflows/stewardkit-ci.yml -> maldrek-ci.yml
@@ -635,6 +646,34 @@ func removeDirIfEmpty(dir string) {
 	}
 }
 
+func splitLinesPreservingEOL(text string) (lines []string, eol string, hasTrailingNewline bool) {
+	eol = "\n"
+	if strings.Contains(text, "\r\n") {
+		eol = "\r\n"
+	}
+	norm := strings.ReplaceAll(text, "\r\n", "\n")
+	norm = strings.ReplaceAll(norm, "\r", "\n")
+	if strings.HasSuffix(norm, "\n") {
+		hasTrailingNewline = true
+		norm = strings.TrimSuffix(norm, "\n")
+	}
+	if norm == "" && !hasTrailingNewline {
+		return nil, eol, false
+	}
+	return strings.Split(norm, "\n"), eol, hasTrailingNewline
+}
+
+func joinLinesPreservingEOL(lines []string, eol string, hasTrailingNewline bool) string {
+	if len(lines) == 0 {
+		return ""
+	}
+	out := strings.Join(lines, eol)
+	if hasTrailingNewline {
+		out += eol
+	}
+	return out
+}
+
 func migrateLegacyGitignore(root string, check, dryRun bool) (*LegacyRepoMigrationAction, error) {
 	_, giExists, err := checkRegularNoSymlink(root, ".gitignore")
 	if err != nil {
@@ -647,35 +686,369 @@ func migrateLegacyGitignore(root string, check, dryRun bool) (*LegacyRepoMigrati
 	if err != nil {
 		return nil, &config.ConfigError{Msg: err.Error(), Err: err}
 	}
-	if !gitignoreHasEntry(existing, config.LegacyLocalConfigFilename) || gitignoreHasEntry(existing, config.LocalConfigFilename) {
+	if !gitignoreHasEntry(existing, config.LegacyLocalConfigFilename) {
 		return nil, nil
 	}
 
+	_, legacyLocalExists, _ := checkRegularNoSymlink(root, config.LegacyLocalConfigFilename)
+	_, localExists, _ := checkRegularNoSymlink(root, config.LocalConfigFilename)
+	legacyLocalCoexists := legacyLocalExists && localExists
+	hasCurrentEntry := gitignoreHasEntry(existing, config.LocalConfigFilename)
+
+	if legacyLocalCoexists {
+		if hasCurrentEntry {
+			return nil, nil
+		}
+		if !check && !dryRun {
+			eol := "\n"
+			if strings.Contains(existing, "\r\n") {
+				eol = "\r\n"
+			}
+			var updated string
+			switch {
+			case existing == "":
+				updated = config.LocalConfigFilename + eol
+			case strings.HasSuffix(existing, "\r\n") || strings.HasSuffix(existing, "\n"):
+				updated = existing + config.LocalConfigFilename + eol
+			default:
+				updated = existing + eol + config.LocalConfigFilename + eol
+			}
+			if err := fsutil.WriteFileAtomicInRoot(root, ".gitignore", []byte(updated), 0); err != nil {
+				return nil, &config.ConfigError{Msg: err.Error(), Err: err}
+			}
+		}
+		return &LegacyRepoMigrationAction{
+			Source: ".gitignore",
+			Target: ".gitignore",
+			Action: plannedAction(check, dryRun, "updated"),
+			Detail: "appended .maldrek.local.toml alongside legacy .stewardkit.local.toml (both local config files exist on disk)",
+		}, nil
+	}
+
+	lines, eol, hasTrailingNL := splitLinesPreservingEOL(existing)
+	var out []string
+	var detail string
+
+	if !hasCurrentEntry {
+		replaced := false
+		for i, line := range lines {
+			if indent, prefix, ok := matchGitignoreEntryLine(line, config.LegacyLocalConfigFilename); ok {
+				if !replaced {
+					replaced = true
+					// Rewrite immediately preceding # StewardKit / # stewardkit comment.
+					if len(out) > 0 {
+						if rw, changed := rewriteLegacyStewardKitComment(out[len(out)-1]); changed {
+							out[len(out)-1] = rw
+						}
+					}
+					out = append(out, indent+prefix+config.LocalConfigFilename)
+				}
+				_ = i
+				continue
+			}
+			out = append(out, line)
+		}
+		detail = "replaced legacy .stewardkit.local.toml entry with .maldrek.local.toml in .gitignore"
+	} else {
+		// Remove all legacy .stewardkit.local.toml entries and drop an immediately
+		// preceding # StewardKit / # stewardkit comment iff orphaned.
+		removeIdx := make(map[int]bool)
+		var legacyIndices []int
+		for i, line := range lines {
+			if _, _, ok := matchGitignoreEntryLine(line, config.LegacyLocalConfigFilename); ok {
+				removeIdx[i] = true
+				legacyIndices = append(legacyIndices, i)
+			}
+		}
+		for _, idx := range legacyIndices {
+			prevIdx := idx - 1
+			if prevIdx < 0 || removeIdx[prevIdx] {
+				continue
+			}
+			if _, isLegacyComment := rewriteLegacyStewardKitComment(lines[prevIdx]); !isLegacyComment {
+				continue
+			}
+			// Check the next remaining line after prevIdx (EOF, blank, or another # comment).
+			nextIdx := prevIdx + 1
+			for nextIdx < len(lines) && removeIdx[nextIdx] {
+				nextIdx++
+			}
+			if nextIdx >= len(lines) {
+				removeIdx[prevIdx] = true
+				continue
+			}
+			nextTrimmed := strings.TrimSpace(lines[nextIdx])
+			if nextTrimmed == "" || strings.HasPrefix(nextTrimmed, "#") {
+				removeIdx[prevIdx] = true
+			}
+		}
+		for i, line := range lines {
+			if !removeIdx[i] {
+				out = append(out, line)
+			}
+		}
+		detail = "removed duplicate legacy .stewardkit.local.toml entry from .gitignore"
+	}
+
+	updated := joinLinesPreservingEOL(out, eol, hasTrailingNL)
+	if updated == existing {
+		return nil, nil
+	}
 	if !check && !dryRun {
-		eol := "\n"
-		if strings.Contains(existing, "\r\n") {
-			eol = "\r\n"
-		}
-		var updated string
-		switch {
-		case existing == "":
-			updated = config.LocalConfigFilename + eol
-		case strings.HasSuffix(existing, "\r\n") || strings.HasSuffix(existing, "\n"):
-			updated = existing + config.LocalConfigFilename + eol
-		default:
-			updated = existing + eol + config.LocalConfigFilename + eol
-		}
 		if err := fsutil.WriteFileAtomicInRoot(root, ".gitignore", []byte(updated), 0); err != nil {
 			return nil, &config.ConfigError{Msg: err.Error(), Err: err}
 		}
 	}
-
 	return &LegacyRepoMigrationAction{
 		Source: ".gitignore",
 		Target: ".gitignore",
 		Action: plannedAction(check, dryRun, "updated"),
-		Detail: "appended .maldrek.local.toml alongside legacy .stewardkit.local.toml",
+		Detail: detail,
 	}, nil
+}
+
+func migrateLegacyGitattributes(root string, check, dryRun bool) (*LegacyRepoMigrationAction, error) {
+	_, gaExists, err := checkRegularNoSymlink(root, ".gitattributes")
+	if err != nil {
+		return nil, err
+	}
+	if !gaExists {
+		return nil, nil
+	}
+	existing, err := fsutil.ReadRegularUTF8InRoot(root, ".gitattributes", MaxManagedFileBytes)
+	if err != nil {
+		return nil, &config.ConfigError{Msg: err.Error(), Err: err}
+	}
+	if !hasLegacyStewardKitCommentLine(existing) {
+		return nil, nil
+	}
+	lines, eol, hasTrailingNL := splitLinesPreservingEOL(existing)
+	changed := false
+	for i, line := range lines {
+		if rw, ok := rewriteLegacyStewardKitComment(line); ok {
+			lines[i] = rw
+			changed = true
+		}
+	}
+	if !changed {
+		return nil, nil
+	}
+	updated := joinLinesPreservingEOL(lines, eol, hasTrailingNL)
+	if !check && !dryRun {
+		if err := fsutil.WriteFileAtomicInRoot(root, ".gitattributes", []byte(updated), 0); err != nil {
+			return nil, &config.ConfigError{Msg: err.Error(), Err: err}
+		}
+	}
+	return &LegacyRepoMigrationAction{
+		Source: ".gitattributes",
+		Target: ".gitattributes",
+		Action: plannedAction(check, dryRun, "updated"),
+		Detail: "rewrote legacy StewardKit comment line(s) to Maldrek in .gitattributes",
+	}, nil
+}
+
+// IsMaldrekKitSourceRepo reports whether repoRoot is the Maldrek kit source
+// repository itself (IsKitRoot plus contained regular non-symlink embed.go and
+// skills/maldrek-init/SKILL.md). Used to skip self-doc legacy-reference audits.
+func IsMaldrekKitSourceRepo(repoRoot string) bool {
+	if !IsKitRoot(repoRoot) {
+		return false
+	}
+	_, embedExists, err := checkRegularNoSymlink(repoRoot, "embed.go")
+	if err != nil || !embedExists {
+		return false
+	}
+	_, initSkillExists, err := checkRegularNoSymlink(repoRoot, "skills/maldrek-init/SKILL.md")
+	return err == nil && initSkillExists
+}
+
+// Longest-first token list for linear O(N) non-overlapping legacy doc scanning.
+var legacyDocAuditTokens = []string{
+	"steward-orchestrate",
+	"steward-intent-bar",
+	"steward-simplify",
+	"steward-sweep",
+	"steward-init",
+	".stewardkit",
+	"stewardkit",
+}
+
+func countLegacyDocTokens(content string) int {
+	if content == "" {
+		return 0
+	}
+	lower := strings.ToLower(content)
+	count := 0
+	for i := 0; i < len(lower); {
+		matched := false
+		for _, tok := range legacyDocAuditTokens {
+			if len(lower)-i >= len(tok) && lower[i:i+len(tok)] == tok {
+				count++
+				i += len(tok)
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			i++
+		}
+	}
+	return count
+}
+
+func isArchiveSegmentOrChangelog(relPath string) bool {
+	norm := strings.TrimPrefix(path.Clean(filepath.ToSlash(relPath)), "./")
+	if norm == "" || norm == "." {
+		return true
+	}
+	segs := strings.Split(norm, "/")
+	for _, seg := range segs[:len(segs)-1] {
+		if strings.EqualFold(seg, "archive") {
+			return true
+		}
+	}
+	return strings.EqualFold(segs[len(segs)-1], "CHANGELOG.md")
+}
+
+// FindLegacyDocReferences performs a strictly read-only Project Mode scan of
+// configured docs, active nits, findings, README.md, and unmanaged rule prose
+// for surviving legacy stewardkit / steward-* references. It skips Global Mode,
+// ModeExcluded, Maldrek's own kit source repo, CHANGELOG.md, archive/ subdirs,
+// symlinks/junctions, and intact managed blocks on canonical rule files.
+// Never mutates files on disk.
+func FindLegacyDocReferences(repoRoot string, cfg *config.Config) []string {
+	if cfg == nil || cfg.Mode != config.ModeProject {
+		return nil
+	}
+	if IsMaldrekKitSourceRepo(repoRoot) {
+		return nil
+	}
+
+	seen := make(map[string]bool)
+	var hits []string
+
+	scanFile := func(relPath string, stripManaged bool) {
+		rel := strings.TrimPrefix(path.Clean(filepath.ToSlash(strings.TrimSpace(relPath))), "./")
+		if rel == "" || rel == "." || seen[rel] || isArchiveSegmentOrChangelog(rel) {
+			return
+		}
+		_, exists, err := checkRegularNoSymlink(repoRoot, rel)
+		if err != nil || !exists {
+			return
+		}
+		raw, err := fsutil.ReadRegularUTF8InRoot(repoRoot, rel, MaxManagedFileBytes)
+		if err != nil {
+			return
+		}
+		seen[rel] = true
+		text := raw
+		if stripManaged {
+			if markers.HasMarkers(text) {
+				if stripped, removed, merr := markers.RemoveManagedBlock(text, rel); merr == nil && removed {
+					text = stripped
+				}
+			}
+			if markers.HasLegacyMarkers(text) {
+				if stripped, removed, merr := markers.RemoveLegacyManagedBlock(text, rel); merr == nil && removed {
+					text = stripped
+				}
+			}
+		}
+		if count := countLegacyDocTokens(text); count > 0 {
+			hits = append(hits, fmt.Sprintf("%s (%d legacy stewardkit ref(s))", rel, count))
+		}
+	}
+
+	var scanDir func(relDir string)
+	scanDir = func(relDir string) {
+		cleanDir := strings.TrimPrefix(path.Clean(filepath.ToSlash(strings.TrimSpace(relDir))), "./")
+		if cleanDir == "" || cleanDir == "." {
+			return
+		}
+		for _, seg := range strings.Split(cleanDir, "/") {
+			if strings.EqualFold(seg, "archive") {
+				return
+			}
+		}
+		absDir, err := fsutil.EnsureContained(repoRoot, cleanDir)
+		if err != nil {
+			return
+		}
+		info, lerr := os.Lstat(absDir)
+		if lerr != nil || !info.IsDir() || fsutil.IsInfoSymlinkOrJunction(info) {
+			return
+		}
+		entries, rerr := os.ReadDir(absDir)
+		if rerr != nil {
+			return
+		}
+		slices.SortFunc(entries, func(a, b os.DirEntry) int {
+			return strings.Compare(a.Name(), b.Name())
+		})
+		for _, ent := range entries {
+			name := ent.Name()
+			if fsutil.IsDirEntrySymlinkOrJunction(ent) {
+				continue
+			}
+			childRel := path.Join(cleanDir, name)
+			if ent.IsDir() {
+				if strings.EqualFold(name, "archive") {
+					continue
+				}
+				scanDir(childRel)
+				continue
+			}
+			if ent.Type().IsRegular() && strings.HasSuffix(strings.ToLower(name), ".md") {
+				scanFile(childRel, false)
+			}
+		}
+	}
+
+	scanDocTarget := func(target string) {
+		clean := strings.TrimPrefix(path.Clean(filepath.ToSlash(strings.TrimSpace(target))), "./")
+		if clean == "" || clean == "." {
+			return
+		}
+		absTarget, err := fsutil.EnsureContained(repoRoot, clean)
+		if err != nil {
+			return
+		}
+		info, lerr := os.Lstat(absTarget)
+		if lerr != nil || fsutil.IsInfoSymlinkOrJunction(info) {
+			return
+		}
+		if info.IsDir() {
+			scanDir(clean)
+		} else if info.Mode().IsRegular() {
+			scanFile(clean, false)
+		}
+	}
+
+	// 1. Configured docs (intent, how_it_works, tests, findings file or --team dir)
+	scanDocTarget(cfg.Docs.Intent)
+	scanDocTarget(cfg.Docs.HowItWorks)
+	scanDocTarget(cfg.Docs.Tests)
+	scanDocTarget(cfg.Docs.Findings)
+
+	// 2. Configured active nits dir
+	if strings.TrimSpace(cfg.Docs.NitsDir) != "" {
+		scanDir(cfg.Docs.NitsDir)
+	}
+
+	// 3. Root README.md
+	scanFile("README.md", false)
+
+	// 4. Canonical unmanaged rule files (managed blocks stripped before scanning)
+	ruleCandidates := slices.Clone(harnesses.AllRepoRuleCandidates())
+	for _, target := range harnesses.RepoManagedTargets(cfg) {
+		ruleCandidates = append(ruleCandidates, target.RelPath)
+	}
+	for _, rel := range ruleCandidates {
+		scanFile(rel, true)
+	}
+
+	sort.Strings(hits)
+	return hits
 }
 
 func migrateLegacyCIWorkflow(root string, check, dryRun bool, cfg *config.Config) (*LegacyRepoMigrationAction, error) {

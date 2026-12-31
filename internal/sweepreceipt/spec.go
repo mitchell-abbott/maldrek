@@ -608,22 +608,27 @@ func ValidateArchitectSpec(
 		protMatcher := newSpecProtectedPathMatcher(protPatterns, caseInsensitive)
 		blockedNewMatcher := gitutil.CompileBlockedStagedGlobs(cfg.Bar.BlockedNewGlobs)
 
+		enforceProtected := cfg.EffectiveProtectedFilesMode() == "enforce"
 		for _, entry := range proposedEntries {
 			p := entry.path
 			safePath := prescreens.RedactSecretsInText(p)
 			if protMatcher.matches(p) {
 				matchedProtected = append(matchedProtected, p)
-				res.OwnerCheckinReasons = append(res.OwnerCheckinReasons, fmt.Sprintf(
-					"proposed path %q matches bar.protected_files",
-					safePath,
-				))
+				if enforceProtected {
+					res.OwnerCheckinReasons = append(res.OwnerCheckinReasons, fmt.Sprintf(
+						"proposed path %q matches bar.protected_files",
+						safePath,
+					))
+				}
 			}
 			if blockedNewMatcher != nil && (blockedNewMatcher.Match(p) || (entry.isDir && blockedNewMatcher.MatchDir(p))) {
 				matchedBlocked = append(matchedBlocked, p)
-				res.OwnerCheckinReasons = append(res.OwnerCheckinReasons, fmt.Sprintf(
-					"proposed path %q matches bar.blocked_new_globs",
-					safePath,
-				))
+				if enforceProtected {
+					res.OwnerCheckinReasons = append(res.OwnerCheckinReasons, fmt.Sprintf(
+						"proposed path %q matches bar.blocked_new_globs",
+						safePath,
+					))
+				}
 			}
 		}
 	}

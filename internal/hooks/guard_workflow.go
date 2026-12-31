@@ -72,14 +72,15 @@ func hasStewardkitRemoveConfigFlag(rawArgs []string) bool {
 	return removeConfig
 }
 
-// checkStewardkitInitAntiTamper unconditionally blocks:
-//   - `stewardkit uninstall-repo --remove-config` (truthy forms, unless --dry-run or --help);
-//   - `stewardkit init` whenever `.stewardkit.toml` ALREADY exists on disk in the
+// checkStewardkitInitAntiTamper unconditionally checks:
+//   - `maldrek uninstall-repo --remove-config` (truthy forms, unless --dry-run or --help);
+//   - `maldrek init` whenever `.maldrek.toml` ALREADY exists on disk in the
 //     resolved target repo root (even with --force/--profile, unless --detect,
 //     --dry-run, or --help), using pure-FS os.Lstat (failing closed on existing
 //     regular files, symlinks, or non-ENOENT errors).
 //
-// First-time `stewardkit init` when `.stewardkit.toml` does NOT exist yet is allowed.
+// First-time `maldrek init` when `.maldrek.toml` does NOT exist yet is allowed.
+// Behavior is governed by cfg.EffectiveConfigAntiTamper() ("off", "advisory", or "enforce").
 func checkStewardkitInitAntiTamper(
 	shellCmds []parsedShellCmd,
 	resolvedRoot, effectiveCwd, tildeHome string,
@@ -87,9 +88,35 @@ func checkStewardkitInitAntiTamper(
 	event string,
 	opts GuardOptions,
 ) *GuardDecision {
+	dec, _ := checkStewardkitInitAntiTamperWithAdvisory(shellCmds, resolvedRoot, effectiveCwd, tildeHome, cfg, event, opts)
+	return dec
+}
+
+func checkStewardkitInitAntiTamperWithAdvisory(
+	shellCmds []parsedShellCmd,
+	resolvedRoot, effectiveCwd, tildeHome string,
+	cfg *config.Config,
+	event string,
+	opts GuardOptions,
+) (*GuardDecision, string) {
+	antiTamperMode := "enforce"
+	if cfg != nil {
+		antiTamperMode = cfg.EffectiveConfigAntiTamper()
+	}
+	if antiTamperMode == "off" {
+		return nil, ""
+	}
 	mode := config.ModeProject
 	if cfg != nil && cfg.Mode != "" {
 		mode = cfg.Mode
+	}
+	var advisories []string
+	blockOrWarn := func(msg string) *GuardDecision {
+		if antiTamperMode == "advisory" {
+			advisories = append(advisories, "Config anti-tamper advisory: "+msg)
+			return nil
+		}
+		return denyGuardDecision(mode, event, "git_hook_bypass", msg)
 	}
 	for _, sc := range shellCmds {
 		if !isMaldrekBin(sc.bin) {
@@ -102,15 +129,12 @@ func checkStewardkitInitAntiTamper(
 		switch strings.ToLower(parsed.positionals[0]) {
 		case "uninstall-repo":
 			if hasStewardkitRemoveConfigFlag(sc.rawArgs) {
-				return denyGuardDecision(
-					mode,
-					event,
-					"git_hook_bypass",
-					fmt.Sprintf(
-						"removing %q via 'maldrek uninstall-repo --remove-config' is forbidden for agent sessions (owner-terminal-only policy; omit '--remove-config' or use read-only '--dry-run')",
-						prescreens.RedactSecretsInText(config.ConfigFilename),
-					),
-				)
+				if dec := blockOrWarn(fmt.Sprintf(
+					"removing %q via 'maldrek uninstall-repo --remove-config' is forbidden for agent sessions (owner-terminal-only policy; omit '--remove-config' or use read-only '--dry-run')",
+					prescreens.RedactSecretsInText(config.ConfigFilename),
+				)); dec != nil {
+					return dec, ""
+				}
 			}
 			continue
 		case "init":
@@ -123,33 +147,25 @@ func checkStewardkitInitAntiTamper(
 		repoArg := stewardkitPositionalRepo(parsed, 1)
 		targetRoot := resolveStewardkitBaseDir(resolvedRoot, effectiveCwd, repoArg, tildeHome, opts.Platform)
 		if strings.TrimSpace(targetRoot) == "" {
-			return denyGuardDecision(
-				mode,
-				event,
-				"git_hook_bypass",
-				"cannot resolve target repository root before 'maldrek init'; failing closed under config anti-tamper policy",
-			)
+			if dec := blockOrWarn("cannot resolve target repository root before 'maldrek init'; failing closed under config anti-tamper policy"); dec != nil {
+				return dec, ""
+			}
+			continue
 		}
 		for _, cfgName := range []string{config.ConfigFilename, config.LegacyConfigFilename} {
 			cand := filepath.Join(targetRoot, cfgName)
 			if _, err := os.Lstat(cand); err == nil {
-				return denyGuardDecision(
-					mode,
-					event,
-					"git_hook_bypass",
-					fmt.Sprintf("re-initializing existing %q via 'maldrek init' is forbidden for agent sessions (owner-terminal-only policy; use additive 'maldrek sync --backfill-config' or read-only '--detect'/'--dry-run')", prescreens.RedactSecretsInText(cfgName)),
-				)
+				if dec := blockOrWarn(fmt.Sprintf("re-initializing existing %q via 'maldrek init' is forbidden for agent sessions (owner-terminal-only policy; use additive 'maldrek sync --backfill-config' or read-only '--detect'/'--dry-run')", prescreens.RedactSecretsInText(cfgName))); dec != nil {
+					return dec, ""
+				}
 			} else if !errors.Is(err, os.ErrNotExist) {
-				return denyGuardDecision(
-					mode,
-					event,
-					"git_hook_bypass",
-					fmt.Sprintf("cannot verify absence of %q before 'maldrek init' (%s); failing closed under config anti-tamper policy", prescreens.RedactSecretsInText(cfgName), prescreens.RedactSecretsInText(err.Error())),
-				)
+				if dec := blockOrWarn(fmt.Sprintf("cannot verify absence of %q before 'maldrek init' (%s); failing closed under config anti-tamper policy", prescreens.RedactSecretsInText(cfgName), prescreens.RedactSecretsInText(err.Error()))); dec != nil {
+					return dec, ""
+				}
 			}
 		}
 	}
-	return nil
+	return nil, joinWorkflowAdvisories(advisories...)
 }
 
 func resolveWorkflowStoreLocationPureFS(

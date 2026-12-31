@@ -11,7 +11,7 @@ description: >-
 
 ## When to use
 
-Use during planning, coding, sweeps, triage, and doc/test updates to separate findings from nits and align docs with behavior. Read `.maldrek.toml` first (the 32 repo-locked keys—including `[maldrek.tests]`, doc paths, and 10 `bar.*` keys—stay locked to shared config; zero 4th config tier).
+Use during planning, coding, sweeps, triage, and doc/test updates to separate findings from nits and align docs with behavior. Read `.maldrek.toml` first (the 33 repo-locked keys—including `[maldrek.tests]`, `hygiene.config_anti_tamper`, doc paths, and 10 `bar.*` keys—stay locked to shared config; `bar.protected_files_mode` and `workflow.lead_delegation_mode` live in the 53-key local allowlist; zero 4th config tier).
 - **Global Mode (no `.maldrek.toml`):** Treat the user's request/ticket + existing repo README/docs as intent, skip `docs/tests.md` parity, run `maldrek check-bar` or `check-tests --doc-readers-only` across all 27 supported languages, and log nits in chat or external state dir (never in-repo).
 
 Related: `maldrek-init`, `maldrek-orchestrate`, `maldrek-sweep`, `maldrek-simplify`.
@@ -22,7 +22,7 @@ Related: `maldrek-init`, `maldrek-orchestrate`, `maldrek-sweep`, `maldrek-simpli
 
 - **`docs.intent` is source of truth:** any gap between code/tests and `docs.intent` is a valid finding.
 - **Same-turn propagation:** when an owner decision changes in `docs.intent`, update every repo location stating it (`README.md`, `docs.how_it_works`, comments) in the same turn with `(Owner, intent N.M)` vs. `(Default)` tags.
-- **Owner-approval lock (`bar.protected_files`):** never narrow a rule, alter owner quotes/attributions, or mark a protected item `Dropped` without showing exact wording and receiving explicit owner approval.
+- **Owner-approval lock (`bar.protected_files` & `bar.protected_files_mode`):** never narrow a rule, alter owner quotes/attributions, or mark a protected item `Dropped` without showing exact wording and receiving explicit owner approval. Enforcement across `hooks guard`, `check-bar`, `sweep-prep`, `pre-commit`, `pre-push`, and `check-tests` follows `bar.protected_files_mode` (`enforce` in `strict` — overridable via branch-scoped `hooks allow-once --action protected-file`, `--allow-protected`, or `MALDREK_ALLOW_PROTECTED=1`, cleaned by `maldrek clean`; non-blocking `advisory` in `standard`; `off` in `light`).
 
 ### 2. The Bar (The ONLY Valid Findings)
 
@@ -41,7 +41,7 @@ An issue is a finding **only** if it matches one of these 7 items:
 ### 3. Categorized Out-of-Bar Nits (`docs.nits_dir`)
 
 Wording, style, speculative coverage, minor refactors, and DX polish are **not** findings and never fixed unasked.
-- **Primary CLI path:** When `docs.nits_dir` is set and `workflow.findings_hygiene_mode != "off"` (`light` profile default is `"off"`), or in Global Mode, log nits deterministically via **`maldrek nits add --category <cat> --location <loc> --note "<note>"`** (handles configured timestamps, GFM pipe/backtick escaping, auto-header creation, open-row fingerprint deduplication by default—overridable via `--allow-duplicate`—and Global `chat`/`external` zero-footprint routing; pass **`--no-new-nits`** during a nit-clearing sweep so adding new nits fails closed). *(Fallback if CLI is unavailable: append manually to `<nits_dir>/<category>.md`, one `.md` per category—`style`, `wording`, `coverage`, `refactor`, `dx`, never one `nits.md`—with statuses `Open`/`Resolved`/`Done`/`Closed (by design)`/`Wontfix`.)*
+- **Primary CLI path:** When `docs.nits_dir` is set and `workflow.findings_hygiene_mode != "off"` (`"off"` in `light`, `"advisory"` in `standard`, `"enforce"` in `strict`), or in Global Mode, log nits deterministically via **`maldrek nits add --category <cat> --location <loc> --note "<note>"`** (handles configured timestamps, GFM pipe/backtick escaping, auto-header creation, open-row fingerprint deduplication by default—overridable via `--allow-duplicate`—and Global `chat`/`external` zero-footprint routing; pass **`--no-new-nits`** during a nit-clearing sweep so adding new nits fails closed). *(Fallback if CLI is unavailable: append manually to `<nits_dir>/<category>.md`, one `.md` per category—`style`, `wording`, `coverage`, `refactor`, `dx`, never one `nits.md`—with statuses `Open`/`Resolved`/`Done`/`Closed (by design)`/`Wontfix`.)*
 - Exempt via `bar.exempt_review_files`, never block merges, cleaned on owner schedule; advisory `dedup_prescreen` warnings remain `WARN`-only and non-blocking (never expanding the 7-item Bar or escalating `performance_audit_required`), automatically feed `simplify_triggers` (`simplify_required = true`) for diff-scoped simplification in `sweep-prep` when `simplify.auto_sweep = true` (default in `standard`/`strict`), and route to `docs/nits/refactor.md` (`maldrek nits add --category refactor`) or an explicit `maldrek-simplify` pass when `simplify.auto_sweep = false` (or for deferred/non-blocking refactor ideas); inspect categorized inventory deterministically with **`maldrek nits list`** (`--status`, `--category`, `--unlinked`, `--include-archive`, `--json`), resolve/close entries atomically with **`maldrek nits resolve <id-or-fingerprint> [--category <cat>] [--status Resolved|Closed] [--issue <ref>] [--note "<note>"]`**, audit structural hygiene with **`maldrek nits lint [--strict]`**, and archive resolved/closed rows with **`maldrek nits archive [--category <cat>]`** (`<nits_dir>/archive/<category>.md`).
 
 ### 4. Optional Real Cases Only Gate (`bar.real_cases_only`)
@@ -66,6 +66,7 @@ When `bar.real_cases_only = true`:
 ## Pitfalls
 
 - **Fixing nits unasked or creating one `nits.md`:** split non-bar notes into `<nits_dir>/<category>.md` for owner-scheduled cleanup.
+- **Hand-patching dependency lockfiles or chaining shell commands:** flag hand-edited, fabricated-hash, or stale dependency lockfiles (`go.sum`, `package-lock.json`, `Cargo.lock`, `uv.lock`, etc.) as **Bar #1 bugs** (regenerate via canonical package manager; rule/review check only, zero new blocking hook). Execute shell commands (`git`, `gh`, `maldrek`, build, test, lint) as standalone individual invocations (never `&&`, `;`, `||`, multi-line scripts, or `$(...)`).
 - **Leaking test figures into `.md` or writing doc-reading tests:** assert behavior and figures in unit tests only.
 - **Misapplying `real_cases_only` or bypassing owner locks:** drop hypotheticals, keep safety/intent guards, and get approval before editing `bar.protected_files`.
 - **Single-hunk class findings or partial fixes:** never report or patch only 1 hunk of a class-level defect while leaving identical sibling sinks/callers in the package/subsystem for the next round; enumerate all affected sibling sites and return a `Sibling-Class Coverage Table` on fix rounds.

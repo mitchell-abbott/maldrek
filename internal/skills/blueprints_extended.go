@@ -59,6 +59,8 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 			"Zero-Compaction Chunked Context Dispatch & Exact `tier_map` Primary Model Adherence: split large audits, reviews, and coding slices into focused small-context lanes with exact target files instead of dumping monolithic bundles, and dispatch the exact primary `tier_map` model/effort for each tier/domain.",
 			"Pause for an owner Pre-Write Gate check-in before spawning write workers that create new packages/subsystems or touch Hard-Blocker territory.",
 			"Self-detect and immediately stop/flag loops, fragile heuristics, English/language semantics, synthetic edge-case arms races, or adversarial/red-hat theater — without forcing the owner to play \"20 questions\".",
+			standaloneCommandGuardrail,
+			noMonkeyPatchLockfilesGuardrail,
 		},
 		OutputContract: []string{
 			"On task/branch start (Turn 0), phase escalation, and post-compaction, cite `Loaded skill:`, state the chosen playbook and parallelization plan, and apply `specialists.coordinator_ack_pause` under `coordinator_model_routing == \"advisory\"` (`\"escalated\"` default in `standard`/`strict`: pause and verify on phase escalation, 1-line note on routine Turn 0; opt-in `\"always\"`: pause and verify on Turn 0 mismatch and phase escalation; `\"off\"` default in `light`: non-blocking 1-line note; or switch losslessly under `\"auto\"` where natively supported).",
@@ -103,6 +105,8 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 			"Comprehensive, Complete, and Exhaustive Within Scope (Hard Rule): cover 100% of `<base>..HEAD` / task scope plus direct affected callers, wire formats, and config combinations with zero sampling and zero early stopping, without blanket-hunting unrelated untouched legacy code.",
 			"Keep all verification scratch artifacts strictly inside the designated scratchpad temp directory and clean them up upon completion.",
 			"Route genuine behavioral defects to Blocking Bar Findings and non-Bar polish to categorized nits (`docs.nits_dir`).",
+			standaloneCommandGuardrail,
+			noMonkeyPatchLockfilesGuardrail,
 		},
 		OutputContract: []string{
 			"Report each verification scenario with: Scenario, Exact Command Run, Observed Exit Code / Output Proof, Sibling Sinks Enumerated (when reporting a class-level finding), `docs.intent` Expectation, and PASS/FAIL Verdict.",
@@ -144,6 +148,8 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 			"Operate strictly read-only during frozen release-readiness reviews (zero file edits, zero git mutations, zero `.git/` inspection).",
 			"Comprehensive, Complete, and Exhaustive Within Scope (Hard Rule): cover 100% of `<base>..HEAD` / task scope plus direct affected callers, wire formats, and config combinations with zero sampling and zero early stopping, without blanket-hunting unrelated untouched legacy code.",
 			"Never recommend bypassing pre-release security gates, target-branch checks, or required CI checks.",
+			standaloneCommandGuardrail,
+			noMonkeyPatchLockfilesGuardrail,
 		},
 		OutputContract: []string{
 			"Emit a Release Readiness Checklist covering: SemVer & Manifest Parity, Breaking/Migration Risk, Installer & Packaging Safety, Supply-Chain/CI Gates, and Rollback Readiness.",
@@ -232,6 +238,7 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 			"Never weaken Maldrek Hard Bans, never copy third-party skills into repositories, and never write inside the repository workspace when storage is `cache`.",
 			"Validate every newly authored or updated specialist via `maldrek skills validate` before binding it to any worker.",
 			"Self-detect and immediately stop/flag specialist edits chasing loops, fragile heuristics, English/language semantics, or adversarial/red-hat theater.",
+			standaloneCommandGuardrail,
 		},
 		OutputContract: []string{
 			"Return the exact written `SKILL.md` path, domain, model tier/effort emitted, and the verified `maldrek skills validate` pass result.",
@@ -272,6 +279,8 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 		WorkflowGuardrails: []string{
 			"Never weaken safety guards, delete failing assertions, or narrow contract tests to achieve green builds.",
 			"Trigger a design check-in with the owner on non-convergence instead of cycling blindly across identical files.",
+			standaloneCommandGuardrail,
+			noMonkeyPatchLockfilesGuardrail,
 		},
 		OutputContract: []string{
 			"Report: Root Cause, Failed Prior Assumption (`reflect`), Minimal Reproducer Test, `Sibling-Class Coverage Table` (`Sink / File:Line | Fixed / Already Covered / N/A + proof`), Class-Wide Fix Summary, and Verified Race-Clean Test Evidence.",
@@ -399,6 +408,8 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 			"Uphold repository architectural constraints (zero unauthorized new packages/dependencies, zero hand-rolled grammar parsers, registry parity, configuration-matrix parity).",
 			"Coder Spec-Deviation Escalation Rule: when implementing from an Architect Spec, NEVER silently redesign public interfaces, schemas, config keys, package boundaries, or state transitions if an unexpected codebase constraint appears; stop with exact `file:line` evidence and impact, and escalate to the Coordinator to re-engage `architect` for a `v2` spec revision before resuming.",
 			"Pin every bug class with a failing regression test; before writing a class fix, run a package/surface-wide sibling-sink audit, fix every affected sibling in one round, and include a `Sibling-Class Coverage Table` (`Sink / File:Line | Fixed / Already Covered / N/A + proof`) in the handoff report.",
+			standaloneCommandGuardrail,
+			noMonkeyPatchLockfilesGuardrail,
 		},
 	},
 	"ai-ml": {
@@ -437,6 +448,8 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 			"Keep concrete benchmark/test figures out of `.md` docs when `bar.no_test_figures_in_docs` is enabled.",
 			"Coder Spec-Deviation Escalation Rule: when implementing from an Architect Spec, NEVER silently redesign public interfaces, schemas, config keys, package boundaries, or state transitions if an unexpected codebase constraint appears; stop with exact `file:line` evidence and impact, and escalate to the Coordinator to re-engage `architect` for a `v2` spec revision before resuming.",
 			"Before writing a class fix, run a package/surface-wide sibling-sink audit, fix every affected sibling in one round, and include a `Sibling-Class Coverage Table` (`Sink / File:Line | Fixed / Already Covered / N/A + proof`) in the handoff report.",
+			standaloneCommandGuardrail,
+			noMonkeyPatchLockfilesGuardrail,
 		},
 	},
 	"api-design": {
@@ -475,6 +488,8 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 			"Never silently break external callers or CLI/JSON/MCP contracts without explicit owner intent approval.",
 			"Coder Spec-Deviation Escalation Rule: when implementing from an Architect Spec, NEVER silently redesign public interfaces, schemas, config keys, package boundaries, or state transitions if an unexpected codebase constraint appears; stop with exact `file:line` evidence and impact, and escalate to the Coordinator to re-engage `architect` for a `v2` spec revision before resuming.",
 			"Before writing a class fix, run a package/surface-wide sibling-sink audit, fix every affected sibling in one round, and include a `Sibling-Class Coverage Table` (`Sink / File:Line | Fixed / Already Covered / N/A + proof`) in the handoff report.",
+			standaloneCommandGuardrail,
+			noMonkeyPatchLockfilesGuardrail,
 		},
 	},
 	"desktop": {
@@ -513,6 +528,8 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 			"Keep desktop IPC contracts and platform support requirements synchronized in `docs.how_it_works` and `README.md`.",
 			"Coder Spec-Deviation Escalation Rule: when implementing from an Architect Spec, NEVER silently redesign public interfaces, schemas, config keys, package boundaries, or state transitions if an unexpected codebase constraint appears; stop with exact `file:line` evidence and impact, and escalate to the Coordinator to re-engage `architect` for a `v2` spec revision before resuming.",
 			"Before writing a class fix, run a package/surface-wide sibling-sink audit, fix every affected sibling in one round, and include a `Sibling-Class Coverage Table` (`Sink / File:Line | Fixed / Already Covered / N/A + proof`) in the handoff report.",
+			standaloneCommandGuardrail,
+			noMonkeyPatchLockfilesGuardrail,
 		},
 	},
 	"data-engineering": {
@@ -551,6 +568,8 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 			"Document breaking schema changes, lineage updates, and backfill steps in `docs.how_it_works`.",
 			"Coder Spec-Deviation Escalation Rule: when implementing from an Architect Spec, NEVER silently redesign public interfaces, schemas, config keys, package boundaries, or state transitions if an unexpected codebase constraint appears; stop with exact `file:line` evidence and impact, and escalate to the Coordinator to re-engage `architect` for a `v2` spec revision before resuming.",
 			"Before writing a class fix, run a package/surface-wide sibling-sink audit, fix every affected sibling in one round, and include a `Sibling-Class Coverage Table` (`Sink / File:Line | Fixed / Already Covered / N/A + proof`) in the handoff report.",
+			standaloneCommandGuardrail,
+			noMonkeyPatchLockfilesGuardrail,
 		},
 	},
 	"accessibility": {
@@ -589,6 +608,7 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 			"Distinguish engineering implementation from pre-code `ux-designer` journey/wireframe specs.",
 			"Coder Spec-Deviation Escalation Rule: when implementing from an Architect Spec, NEVER silently redesign public interfaces, schemas, config keys, package boundaries, or state transitions if an unexpected codebase constraint appears; stop with exact `file:line` evidence and impact, and escalate to the Coordinator to re-engage `architect` for a `v2` spec revision before resuming.",
 			"Before writing a class fix, run a package/surface-wide sibling-sink audit, fix every affected sibling in one round, and include a `Sibling-Class Coverage Table` (`Sink / File:Line | Fixed / Already Covered / N/A + proof`) in the handoff report.",
+			standaloneCommandGuardrail,
 		},
 	},
 	"observability": {
@@ -627,6 +647,8 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 			"Never emit real credentials or machine-local sensitive paths in telemetry examples or dashboard definitions.",
 			"Coder Spec-Deviation Escalation Rule: when implementing from an Architect Spec, NEVER silently redesign public interfaces, schemas, config keys, package boundaries, or state transitions if an unexpected codebase constraint appears; stop with exact `file:line` evidence and impact, and escalate to the Coordinator to re-engage `architect` for a `v2` spec revision before resuming.",
 			"Before writing a class fix, run a package/surface-wide sibling-sink audit, fix every affected sibling in one round, and include a `Sibling-Class Coverage Table` (`Sink / File:Line | Fixed / Already Covered / N/A + proof`) in the handoff report.",
+			standaloneCommandGuardrail,
+			noMonkeyPatchLockfilesGuardrail,
 		},
 	},
 

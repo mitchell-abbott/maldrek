@@ -789,7 +789,7 @@ func TestConfigMatrixProfilesBarAndAuditToggles(t *testing.T) {
 	}
 	wantByProfile := map[string]wantProfile{
 		"light":    {"auto", false, "direct-merge", false, false, 0},
-		"standard": {"auto", false, "pull-request", false, true, 2},
+		"standard": {"auto", false, "pull-request", false, true, 0},
 		"strict":   {"subagents", true, "pull-request", true, true, 2},
 	}
 	for _, prof := range []string{"light", "standard", "strict"} {
@@ -915,15 +915,15 @@ exempt_review_files = ["docs/findings.md", "docs/nits", "generated/notes.md"]
 				barCfg.Bar.RealCasesOnly, barCfg.Bar.NoTestFiguresInDocs)
 		}
 
-		// check-bar FAILS protected_files, PASSES no_test_figures_in_docs (disabled)
+		// check-bar WARNs protected_files under standard advisory default, PASSES no_test_figures_in_docs (disabled)
 		cbFail, err := checkbar.RunCheckBar(ctx, barRepo, checkbar.Options{HomeDir: home})
 		if err != nil {
 			t.Fatalf("RunCheckBar(barRepo) failed: %v", err)
 		}
-		if cbFail.OK ||
-			cmFindCheck(t, cbFail.Checks, "protected_files").Status != checks.StatusFail ||
+		if !cbFail.OK ||
+			cmFindCheck(t, cbFail.Checks, "protected_files").Status != checks.StatusWarn ||
 			cmFindCheck(t, cbFail.Checks, "no_test_figures_in_docs").Status != checks.StatusPass {
-			t.Errorf("unexpected check-bar fail result: ok=%v checks=%+v", cbFail.OK, cbFail.Checks)
+			t.Errorf("unexpected check-bar advisory result: ok=%v checks=%+v", cbFail.OK, cbFail.Checks)
 		}
 
 		// --allow-protected downgrades protected_files FAIL -> WARN (ok=true)
@@ -1753,7 +1753,7 @@ func TestConfigMatrixStage7ListAndPreCommitCommands(t *testing.T) {
 	}
 	profCases := map[string]profileExpect{
 		"light":    {orch: "auto", maxFollowups: 0, wantTriage: false},
-		"standard": {orch: "auto", maxFollowups: 2, wantTriage: true},
+		"standard": {orch: "auto", maxFollowups: 0, wantTriage: true},
 		"strict":   {orch: "subagents", maxFollowups: 2, wantTriage: true},
 	}
 	for _, prof := range []string{"light", "standard", "strict"} {
@@ -3973,10 +3973,10 @@ func TestConfigMatrixTeamDirModeContract(t *testing.T) {
 			}
 			ipBarAlone := cmFindCheck(t, barAlone.Checks, "intent_propagation")
 			if barAlone.OK ||
-				cmFindCheck(t, barAlone.Checks, "protected_files").Status != checks.StatusFail ||
+				cmFindCheck(t, barAlone.Checks, "protected_files").Status != checks.StatusWarn ||
 				ipBarAlone.Status != checks.StatusFail ||
 				!strings.Contains(ipBarAlone.Detail, "README.md or docs/architecture") {
-				t.Fatalf("check-bar(alone) expected protected_files+intent_propagation FAIL, got ok=%v checks=%+v", barAlone.OK, barAlone.Checks)
+				t.Fatalf("check-bar(alone) expected protected_files WARN (standard advisory) + intent_propagation FAIL, got ok=%v checks=%+v", barAlone.OK, barAlone.Checks)
 			}
 		})
 
@@ -4152,20 +4152,35 @@ func TestConfigMatrixBlockedNewGlobs(t *testing.T) {
 				if err != nil {
 					t.Fatalf("RunCheckBar(%s, unapproved): %v", profile, err)
 				}
-				if failRep.OK ||
-					cmFindCheck(t, failRep.Checks, "blocked_new_globs").Status != checks.StatusFail ||
-					!slices.Equal(failRep.BlockedNewViolations, []string{"internal/mylexer/lex.go"}) {
-					t.Errorf("check-bar(%s, unapproved) mismatch: ok=%v blocked=%v checks=%+v",
-						profile, failRep.OK, failRep.BlockedNewViolations, failRep.Checks)
+				switch profile {
+				case "light":
+					if !failRep.OK || cmFindCheck(t, failRep.Checks, "blocked_new_globs").Status != checks.StatusPass {
+						t.Errorf("check-bar(light, unapproved) expected OK + PASS (off), got ok=%v checks=%+v", failRep.OK, failRep.Checks)
+					}
+				case "standard":
+					if !failRep.OK || cmFindCheck(t, failRep.Checks, "blocked_new_globs").Status != checks.StatusWarn ||
+						!slices.Equal(failRep.BlockedNewViolations, []string{"internal/mylexer/lex.go"}) {
+						t.Errorf("check-bar(standard, unapproved) expected OK + WARN (advisory), got ok=%v blocked=%v checks=%+v", failRep.OK, failRep.BlockedNewViolations, failRep.Checks)
+					}
+				default:
+					if failRep.OK ||
+						cmFindCheck(t, failRep.Checks, "blocked_new_globs").Status != checks.StatusFail ||
+						!slices.Equal(failRep.BlockedNewViolations, []string{"internal/mylexer/lex.go"}) {
+						t.Errorf("check-bar(%s, unapproved) mismatch: ok=%v blocked=%v checks=%+v",
+							profile, failRep.OK, failRep.BlockedNewViolations, failRep.Checks)
+					}
 				}
 
 				warnRep, err := checkbar.RunCheckBar(ctx, repo, checkbar.Options{AllowProtected: true, HomeDir: home})
 				if err != nil {
 					t.Fatalf("RunCheckBar(%s, allow-protected): %v", profile, err)
 				}
-				if !warnRep.OK ||
-					cmFindCheck(t, warnRep.Checks, "blocked_new_globs").Status != checks.StatusWarn {
-					t.Errorf("check-bar(%s, allow-protected) expected OK + WARN, got ok=%v checks=%+v", profile, warnRep.OK, warnRep.Checks)
+				wantAllowStatus := checks.StatusWarn
+				if profile == "light" {
+					wantAllowStatus = checks.StatusPass
+				}
+				if !warnRep.OK || cmFindCheck(t, warnRep.Checks, "blocked_new_globs").Status != wantAllowStatus {
+					t.Errorf("check-bar(%s, allow-protected) expected OK + %s, got ok=%v checks=%+v", profile, wantAllowStatus, warnRep.OK, warnRep.Checks)
 				}
 			})
 
@@ -4179,9 +4194,19 @@ func TestConfigMatrixBlockedNewGlobs(t *testing.T) {
 				if err != nil {
 					t.Fatalf("PrepareSweep(%s, unapproved): %v", profile, err)
 				}
-				if failSweep.OK ||
-					cmFindCheck(t, failSweep.Checks, "blocked_new_globs").Status != checks.StatusFail {
-					t.Errorf("sweep-prep(%s, unapproved) expected FAIL, got ok=%v checks=%+v", profile, failSweep.OK, failSweep.Checks)
+				switch profile {
+				case "light":
+					if !failSweep.OK || cmFindCheck(t, failSweep.Checks, "blocked_new_globs").Status != checks.StatusPass {
+						t.Errorf("sweep-prep(light, unapproved) expected OK + PASS (off), got ok=%v checks=%+v", failSweep.OK, failSweep.Checks)
+					}
+				case "standard":
+					if !failSweep.OK || cmFindCheck(t, failSweep.Checks, "blocked_new_globs").Status != checks.StatusWarn {
+						t.Errorf("sweep-prep(standard, unapproved) expected OK + WARN (advisory), got ok=%v checks=%+v", failSweep.OK, failSweep.Checks)
+					}
+				default:
+					if failSweep.OK || cmFindCheck(t, failSweep.Checks, "blocked_new_globs").Status != checks.StatusFail {
+						t.Errorf("sweep-prep(%s, unapproved) expected FAIL, got ok=%v checks=%+v", profile, failSweep.OK, failSweep.Checks)
+					}
 				}
 
 				warnSweep, err := sweepprep.PrepareSweep(ctx, repo, sweepprep.SweepOptions{
@@ -4193,9 +4218,12 @@ func TestConfigMatrixBlockedNewGlobs(t *testing.T) {
 				if err != nil {
 					t.Fatalf("PrepareSweep(%s, allow-protected): %v", profile, err)
 				}
-				if !warnSweep.OK ||
-					cmFindCheck(t, warnSweep.Checks, "blocked_new_globs").Status != checks.StatusWarn {
-					t.Errorf("sweep-prep(%s, allow-protected) expected OK + WARN, got ok=%v checks=%+v", profile, warnSweep.OK, warnSweep.Checks)
+				wantAllowStatus := checks.StatusWarn
+				if profile == "light" {
+					wantAllowStatus = checks.StatusPass
+				}
+				if !warnSweep.OK || cmFindCheck(t, warnSweep.Checks, "blocked_new_globs").Status != wantAllowStatus {
+					t.Errorf("sweep-prep(%s, allow-protected) expected OK + %s, got ok=%v checks=%+v", profile, wantAllowStatus, warnSweep.OK, warnSweep.Checks)
 				}
 			})
 		})
@@ -4397,6 +4425,10 @@ func TestConfigMatrixFindingsHygieneClearedActiveAndPrePush(t *testing.T) {
 				if !hygRep.OK || hygRep.Check.Status != checks.StatusPass {
 					t.Errorf("light CheckFindingsHygiene expected PASS, got %+v", hygRep.Check)
 				}
+			} else if tc.profile == "standard" {
+				if !hygRep.OK || hygRep.Check.Status != checks.StatusWarn || !strings.Contains(hygRep.Check.Detail, "uncleared active") {
+					t.Errorf("standard CheckFindingsHygiene expected uncleared active WARN, got %+v", hygRep.Check)
+				}
 			} else {
 				if hygRep.OK || hygRep.Check.Status != checks.StatusFail || !strings.Contains(hygRep.Check.Detail, "uncleared active") {
 					t.Errorf("%s CheckFindingsHygiene expected uncleared active FAIL, got %+v", tc.profile, hygRep.Check)
@@ -4406,8 +4438,12 @@ func TestConfigMatrixFindingsHygieneClearedActiveAndPrePush(t *testing.T) {
 			// pre-push findings_hygiene honors profile and push_policy.
 			ppBefore := runPrePushFindingsCheck(t, repo, home, branch)
 			if tc.expectUnclearErr {
-				if ppBefore.Status != checks.StatusFail || !strings.Contains(ppBefore.Detail, "uncleared active") {
-					t.Errorf("pre-push(%s/%s) before clear expected uncleared active FAIL, got %+v", tc.profile, tc.pushPolicy, ppBefore)
+				wantStatus := checks.StatusFail
+				if tc.profile == "standard" {
+					wantStatus = checks.StatusWarn
+				}
+				if ppBefore.Status != wantStatus || !strings.Contains(ppBefore.Detail, "uncleared active") {
+					t.Errorf("pre-push(%s/%s) before clear expected uncleared active %s, got %+v", tc.profile, tc.pushPolicy, wantStatus, ppBefore)
 				}
 			} else {
 				if ppBefore.Status != checks.StatusPass {
@@ -4575,8 +4611,8 @@ func TestConfigMatrixHygieneAllowAgentAllowOnce(t *testing.T) {
 		len(config.LocalAllowedSpecialistsKeys) +
 		len(config.LocalAllowedSimplifyKeys) +
 		len(config.LocalAllowedBarKeys)
-	if localCount != 51 {
-		t.Errorf("local allowlist key count = %d, want 51", localCount)
+	if localCount != 53 {
+		t.Errorf("local allowlist key count = %d, want 53", localCount)
 	}
 	if !config.LocalAllowedHygieneKeys["allow_agent_allow_once"] {
 		t.Errorf("LocalAllowedHygieneKeys missing allow_agent_allow_once")
@@ -4590,11 +4626,11 @@ func TestConfigMatrixHygieneAllowAgentAllowOnce(t *testing.T) {
 		len(config.UserAllowedSpecialistsKeys) +
 		len(config.UserAllowedSimplifyKeys) +
 		len(config.UserAllowedProjectlessKeys)
-	if userLeafCount != 61 {
-		t.Errorf("user allowlist leaf key count = %d, want 61", userLeafCount)
+	if userLeafCount != 64 {
+		t.Errorf("user allowlist leaf key count = %d, want 64", userLeafCount)
 	}
 
-	// 2. Verify profile-aware defaults (OD-3) across light, standard, strict via CLI config --json.
+	// 2. Verify profile-aware defaults (OD-3 / v3.0.2 zero-halt standard) across light, standard, strict via CLI config --json.
 	type wantOD3 struct {
 		allowOnce     bool
 		stateMachine  string
@@ -4605,6 +4641,7 @@ func TestConfigMatrixHygieneAllowAgentAllowOnce(t *testing.T) {
 		siblings      string
 		findingsHyg   string
 		nonConv       string
+		leadDel       string
 		triageArch    string
 		reqExplicit   string
 		floorEnf      string
@@ -4613,9 +4650,9 @@ func TestConfigMatrixHygieneAllowAgentAllowOnce(t *testing.T) {
 		subAuthEnf    string
 	}
 	wantByProf := map[string]wantOD3{
-		"light":    {true, "off", "off", "off", false, "off", "off", "off", "off", "off", "off", "off", "off", "off", "off"},
-		"standard": {false, "advisory", "auto", "enforce", true, "advisory", "advisory", "enforce", "enforce", "auto", "with_tier_map", "advisory", "advisory", "escalated", "advisory"},
-		"strict":   {false, "enforce", "always", "enforce", true, "enforce", "enforce", "enforce", "enforce", "auto", "always", "enforce", "enforce", "escalated", "enforce"},
+		"light":    {true, "off", "off", "off", false, "off", "off", "off", "off", "off", "off", "off", "off", "off", "off", "off"},
+		"standard": {true, "advisory", "off", "advisory", true, "advisory", "advisory", "advisory", "advisory", "advisory", "auto", "off", "advisory", "advisory", "off", "advisory"},
+		"strict":   {false, "enforce", "always", "enforce", true, "enforce", "enforce", "enforce", "enforce", "enforce", "auto", "always", "enforce", "enforce", "escalated", "enforce"},
 	}
 	for _, profile := range []string{"light", "standard", "strict"} {
 		want := wantByProf[profile]
@@ -4633,6 +4670,7 @@ func TestConfigMatrixHygieneAllowAgentAllowOnce(t *testing.T) {
 			wf.SiblingsCheckedMode != want.siblings ||
 			wf.FindingsHygieneMode != want.findingsHyg ||
 			wf.NonConvergenceMode != want.nonConv ||
+			wf.LeadDelegationMode != want.leadDel ||
 			wf.TriageArchitectTrigger != want.triageArch {
 			t.Errorf("[%s] workflow OD-3 defaults mismatch: got %+v", profile, wf)
 		}

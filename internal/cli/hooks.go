@@ -1200,8 +1200,16 @@ func (a *App) newHooksAllowOnceCommand() *cobra.Command {
 				actionLabel = redacted.Token.Action
 				expiresAt = redacted.Token.ExpiresAt
 			}
-			rows := make([][3]string, 0, 5)
-			rows = append(rows, [3]string{"PASS", "hooks_allow_once", fmt.Sprintf("granted single-use token for action=%s", actionLabel)})
+			rows := make([][3]string, 0, 6)
+			if redacted.BranchScoped {
+				if redacted.Token != nil {
+					rows = append(rows, [3]string{"PASS", "hooks_allow_once", fmt.Sprintf("granted single-use token (action=%s) and persistent branch-scoped protected-file approval on %s", actionLabel, redacted.Branch)})
+				} else {
+					rows = append(rows, [3]string{"PASS", "hooks_allow_once", fmt.Sprintf("granted persistent branch-scoped protected-file approval on %s (reusable until cleaned by 'maldrek clean')", redacted.Branch)})
+				}
+			} else {
+				rows = append(rows, [3]string{"PASS", "hooks_allow_once", fmt.Sprintf("granted single-use token for action=%s", actionLabel)})
+			}
 			displayRepo := repo
 			if absRepo, aerr := filepath.Abs(repo); aerr == nil && absRepo != "" {
 				displayRepo = absRepo
@@ -1217,6 +1225,9 @@ func (a *App) newHooksAllowOnceCommand() *cobra.Command {
 			}
 			if !hasProjectConfig && gitutil.FindGitRootPureFS(displayRepo) == "" {
 				rows = append(rows, [3]string{"WARN", "repo_target", "target directory is not a git repo or Maldrek project; pass --repo <path> if you meant a specific repository"})
+			}
+			if redacted.BranchApprovalPath != "" {
+				rows = append(rows, [3]string{"INFO", "branch_approval_path", sanitizeTerminalPath(redacted.BranchApprovalPath)})
 			}
 			if redacted.TokenPath != "" {
 				rows = append(rows, [3]string{"INFO", "token_path", sanitizeTerminalPath(redacted.TokenPath)})

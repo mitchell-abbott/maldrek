@@ -108,6 +108,8 @@ func writeProjectConfigTest(t *testing.T, repo string, o projectConfigOpts) {
 	cfg.Bar.RequireTestsDocParity = o.requireTestsDocParity
 	cfg.Bar.RealCasesOnly = o.realCasesOnly
 	cfg.Bar.PerformanceAudit = o.performanceAudit
+	cfg.Bar.ProtectedFilesMode = "enforce"
+	cfg.Workflow.FindingsHygieneMode = "enforce"
 	cfg.Tests.Roots = o.testRoots
 	if len(cfg.Tests.Roots) == 0 {
 		cfg.Tests.Roots = []string{"tests"}
@@ -2127,6 +2129,7 @@ func TestCheckProtectedFilesGate(t *testing.T) {
 	cfg.Mode = config.ModeProject
 	cfg.Git.DefaultBranch = "main"
 	cfg.Bar.ProtectedFiles = []string{"SECURITY.md"}
+	cfg.Bar.ProtectedFilesMode = "enforce"
 
 	// Clean branch -> PASS
 	res, err := CheckProtectedFilesGate(ctx, repo, cfg, false, String("main"))

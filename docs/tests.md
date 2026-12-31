@@ -42,6 +42,10 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestRunFoldedBarGatesBatchAndRunCheckBarResolvedGit`: Verifies `RunFoldedBarGatesBatch` matches individual folded Bar gates across eager and lazy committed diffs, Project and Global Modes, empty `GitToplevel` and excluded-mode fail-closed behavior, `RunCheckBar` with `ResolvedGit` and `StagedOnly` scoping (ensuring committed protected or blocked paths do not trigger when only unrelated files are staged and `secret_scan` is skipped when requested), and `resolveGitCheckContext` skipping porcelain checks in staged-only mode.
 - `TestCollectTestsDocTargetsSkipsSymlinkSubdirs`: Verifies `collectContainedMarkdownRelFiles` skips symlinked subdirectories inside `docs/` without descending outside the repository root.
 
+### internal/checkbar/protected_modes_test.go
+
+- `TestCheckBarProtectedFilesAndBlockedNewGlobsModes`: Verifies `check-bar` evaluates `protected_files` and `blocked_new_globs` across `off`, `advisory`, and `enforce` settings of `bar.protected_files_mode`, confirming `off` passes, `advisory` emits non-blocking warnings, `enforce` fails unapproved edits, downgrades to warnings under `--allow-protected`, passes with valid branch-scoped approval, and fails closed on corrupt approval JSON.
+
 ### internal/checks/checks_test.go
 
 - `TestHasFailures`: Verifies that `HasFailures` returns true only when at least one check result has `FAIL` status, returning false for nil, empty, `PASS`-only, and `PASS`/`WARN` slices.
@@ -285,6 +289,10 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill`: Verifies profile-aware defaults, shared/user/local precedence locks, minimal and full TOML serialization, and project-mode surgical backfill for `[maldrek.specialists].architect_handoff` while confirming user-config backfill omits profile-varying keys and preserves comments and nested `tier_map` subtables.
 - `TestUserConfigInitAndBackfillDoNotOverrideRepoProfiles`: Verifies user configuration initialization and backfill leave Project Mode repository profile settings untouched.
 
+### internal/config/v302_zero_friction_test.go
+
+- `TestV302ZeroHaltStandardDefaultsAndEffectiveHelpers`: Verifies nil-config fail-closed fallbacks and profile default matrices for `hygiene.config_anti_tamper`, `bar.protected_files_mode`, `workflow.lead_delegation_mode`, and zero-halt `standard` overrides, compact versus full TOML serialization omission, automatic inheritance and backfill safety on minimal legacy configs, and fail-closed rejection of repo-locked `hygiene.config_anti_tamper` in `.maldrek.local.toml`.
+
 ### internal/detect/detect_test.go
 
 - `TestDetectRepoOnboardingFullPolyglot`: Verifies full repository onboarding detection across polyglot source files, test roots, docs, harnesses, and recommended commands.
@@ -332,6 +340,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestDoctorLocalConfigFilenameAndConfigBackfillLegacyFallback`: Verifies `checkLocalConfigWithFilename` reports the legacy local config filename, `config.Load` records `LocalConfigPath` for legacy fallback files, and `checkConfigBackfill` warns when a legacy project config needs backfill.
 - `TestDoctorScaffoldCIDriftLegacyWorkflow`: Verifies `checkScaffoldCIDrift` detects a legacy scaffolded CI workflow and emits a warning referencing the workflow path and `maldrek sync`.
 - `TestDoctorLegacyMigrationDeduplicationManualCIAndRenamedTOMLs`: Verifies `legacy_migration` isolates custom legacy CI workflows in the manual-migration bucket, deduplicates hook paths reported by both disk scan and `LegacyHooksChecker`, detects legacy headers in renamed TOMLs, custom `antigravity_file` targets, and legacy tokens inside `.cursor/rules/maldrek.mdc` managed blocks without false-positiving on surrounding prose.
+- `TestDoctorLegacyMigrationGitignoreGitattributesAndDocAudit`: Verifies `legacy_migration` flags stale `.stewardkit.local.toml` `.gitignore` entries, legacy `.gitattributes` comments, and unmanaged legacy prose references across Project Mode docs, nits, findings, README, and rule files while skipping `CHANGELOG.md` and `archive/` directories, returns passing status after cleanup, and skips self-doc scanning in the Maldrek kit source repository.
 
 ### internal/findings/findings_test.go
 
@@ -556,6 +565,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestPreToolUseSubagentBareLoadedSkillFallsBackToPromptAndTaskValidation`: Verifies `isConcreteSkillPath` and `extractLoadedSkillPaths` reject bare or placeholder `SKILL.md` tokens, ensuring decoy, nonexistent, or bundled workflow-skill `Loaded skill:` citations in subagent prompts and `swarm` briefs/tasks fall back to passive scanning and enforce Gate A–E and symlink rejection across strict, standard, light, and Global Mode while bundled-skill-only prompts still deny cleanly and concrete resolved bindings short-circuit prose mentions.
 - `TestPreToolUseMaldrekWriteAndConditionalTargetsConfigAntiTamper`: Verifies `hooks guard` denies Maldrek CLI commands whose write or conditional target flags point at shared, local, or user config files in both Project Mode and non-git Global Mode while allowing non-config paths.
 - `TestEvaluateGuardPreV3RepoSpecialistGateDDowngrade`: Verifies `EvaluateGuard` downgrades Gate D drift (`missing_hard_blocker`, adversarial framing, and hardcoded vendor model references) on pre-current-major repo specialists to an allow decision with a migration advisory while still denying Gate E, Gate A, and current-major Gate D violations.
+- `TestHooksTriStateGuardsBranchApprovalAndZeroHaltStandard`: Verifies tri-state (`off`, `advisory`, `enforce`) behavior for `hygiene.config_anti_tamper` (including non-git Global Mode advisories), `workflow.lead_delegation_mode`, and `specialists.architect_provenance`, confirms non-burning branch-scoped protected-file approval across repeated guard calls and native `pre-commit`, and verifies unconditional safety rails (`force_push`, `.git` writes, hook bypass flags, `core.hooksPath`, `shell_parse_limit`, and `active_freeze`) deny across all profiles.
 
 ### internal/hooks/guard_workflow_test.go
 
@@ -641,6 +651,10 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestCleanEmptyStateAndCacheFastPaths`: Verifies `InspectStateDiskUsage` and `Clean` complete with zero warnings and no `git` invocations when external state and cache are empty, while still failing closed on an explicit invalid `--base` reference.
 - `TestCleanExplicitTempPathsProtectsBarProtectedFiles`: Verifies `Clean` rejects explicit `--temp-path` targets matching `bar.protected_files`, their ancestor directories, or children inside protected directories in Project Mode while allowing non-protected temp cleanup and leaving Global Mode unaffected.
 
+### internal/hygiene/protected_clean_test.go
+
+- `TestCleanProtectedDirAndDiskUsage`: Verifies `InspectStateDiskUsage` includes external `protected` approval directory bytes and `Clean` prunes deleted-branch approval files while preserving active-branch and default-branch approvals.
+
 ### internal/hygiene/update_test.go
 
 - `TestCheckUpdateHTTPOutcomes`: Verifies `CheckUpdate` detects newer stable releases, ignores equal or older releases, falls back to the canonical tag URL for unsafe or whitespace-containing `html_url` values, sends expected `Accept` and `User-Agent` headers, and populates install method and upgrade hints.
@@ -697,6 +711,9 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestUninstallRepoLegacyCopilotInstructions`: Verifies `UninstallRepo` removes legacy `.github/instructions/stewardkit.instructions.md` files containing legacy managed blocks.
 - `TestInstallGlobalRulesLegacyMarkerSwapAndUninstall`: Verifies `InstallGlobal` swaps legacy global rule markers to current markers while preserving personal rules during updates, and strips standalone legacy blocks during uninstall.
 - `TestDualMarkerUpsertAndUninstallAcrossAllInstallerSinks`: Verifies dual-marker upsert and uninstall across global rules, `SyncRepo` (check, dry-run, and legacy Copilot fallback), and `UninstallRepo` strip legacy blocks cleanly while failing closed without mutation on malformed legacy markers.
+- `TestMigrateLegacyGitignoreModesAndParity`: Verifies `HasLegacyGitignoreEntries` and `MigrateLegacyRepo` handle check and dry-run non-mutation parity, in-place replacement of prefixed legacy `.stewardkit.local.toml` entries with deduplication, `CRLF` preservation, and comment updates, removal of duplicate legacy entries and orphaned comments when `.maldrek.local.toml` is already listed, and coexistence preservation when both local config files exist on disk.
+- `TestMigrateLegacyGitattributesComments`: Verifies `HasLegacyGitattributesComments` and `MigrateLegacyRepo` rewrite legacy StewardKit comments in `.gitattributes` while preserving `CRLF` line endings and rules without mutating disk under check mode.
+- `TestFindLegacyDocReferencesAndKitSourceRepo`: Verifies `FindLegacyDocReferences` scans Project Mode docs, nits, findings, README, and unmanaged rule prose while stripping managed blocks and skipping `CHANGELOG.md` and `archive/` directories, and confirms `IsMaldrekKitSourceRepo` and non-Project modes skip self-doc scanning cleanly.
 
 ### internal/markers/markers_test.go
 
@@ -847,6 +864,10 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 
 - `TestDiscoverSkillsSkipsRealFIFOWithoutBlocking`: Verifies that skill discovery skips POSIX FIFOs without blocking.
 
+### internal/skills/standing_rules_test.go
+
+- `TestBlueprintStandingRulesCoverage`: Verifies every shell-executing canonical specialist blueprint includes the standalone command guardrail and every build, dependency, review, and coordinator blueprint includes the guardrail forbidding monkey-patching dependency lockfiles.
+
 ### internal/skills/sync_metadata_test.go
 
 - `TestSyncRepoSpecialistsMetadata`: Verifies `SyncRepoSpecialistsMetadata` dry-run planning, surgical frontmatter fingerprint updates preserving `generated_at`, comments, Markdown body, and `CRLF` line endings, strict idempotency, advisory warnings for stale TTL timestamps and missing specialist directories, full transactional rollback on mid-write or post-write validation failures, and fail-closed rejection of Excluded Mode, Global Mode, cache storage, symlinks, invalid slugs, stray or non-regular entries, and malformed, missing, or duplicate frontmatter keys.
@@ -973,6 +994,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestPreCommitBlockedRenameAndCopyExcludeBothEndpoints`: Verifies pre-commit diff assembly excludes both source and destination endpoints for blocked-glob renames and copies (including `git mv` with heavy worktree edits, `HEAD -> worktree` blocked renames with staged targets, blocked renames involving exempt paths, and unborn-`HEAD` divergent diffs) while preserving cross-boundary exempt-to-non-exempt renames when the exempt file had a staged edit.
 - `TestArchitectSpecContentTwoPassRedactionAndMultilineSanitization`: Verifies `ArchitectSpecSummary.RedactedCopy`, `renderArchitectSpecSection`, and `resolveArchitectSpecForSweep` (for both `--arch-spec` and branch-store specs) apply two-pass secret redaction and multiline terminal sanitization consistently.
 - `TestSweepPrepErrorRenderInlineCodeAndWriteBundleSafelyRedaction`: Verifies `SweepPrepError.Error` (including nil receivers), `writeBundleSafely` error messages, `renderInlineCode`, and `renderSimplifyScopeBundle` redact embedded secrets and escape terminal control characters.
+- `TestPrepareSweepBranchProtectedApprovalAndStandardZeroHalt`: Verifies `PrepareSweep` and `--pre-commit` fail unapproved protected-file edits under `enforce` and pass cleanly when non-burning branch-scoped approval exists, and confirms default `standard` profile sweeps warn rather than halt on non-convergence findings.
 
 ### internal/sweepreceipt/allow_once_test.go
 
@@ -981,6 +1003,10 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 ### internal/sweepreceipt/freeze_test.go
 
 - `TestSweepReceiptFreezeAndAllowOnceLifecycle`: Verifies external freeze lockfile (`AcquireFreeze`, `ReadFreezeState`, `ReleaseFreeze`) acquire, read, and release idempotency plus unsupported schema rejection, single-use `allow-once` token (`GrantAllowOnce`, `ConsumeAllowOnce`) input validation, action scoping, mismatch preservation, default action and TTL, and expiry cleanup, `VerifyReceipt` with an explicit `--head` commit ref and option-like ref rejection, Excluded Mode enforcement, and unescaped secret-redacting JSON marshaling.
+
+### internal/sweepreceipt/protected_approval_test.go
+
+- `TestBranchScopedProtectedApproval`: Verifies branch-scoped protected-file approval persists non-burning approval JSON without consuming single-use tokens on named branches, isolates unapproved sibling branches, writes both artifacts for wildcard `all`, fails closed on corrupt JSON, falls back to single-use tokens on detached HEAD, and sets `OwnerCheckinRequired` on protected Architect Spec paths only when `bar.protected_files_mode` is `enforce`.
 
 ### internal/sweepreceipt/receipt_test.go
 

@@ -2622,7 +2622,15 @@ func checkBlockedNewGlobs(
 	cfg *config.Config,
 	allowProtected bool,
 	gitCache *gitContextCache,
+	ao protectedFilesApprovalOpts,
 ) (checks.CheckResult, []string, error) {
+	if cfg != nil && cfg.Mode != config.ModeExcluded && cfg.EffectiveProtectedFilesMode() == "off" {
+		return checks.CheckResult{
+			Name:   "blocked_new_globs",
+			Status: checks.StatusPass,
+			Detail: "skipped (bar.protected_files_mode = off)",
+		}, []string{}, nil
+	}
 	ctx, skipRes, err := validateProjectGlobBarGate(ctx, cfg, "blocked_new_globs", cfg.Bar.BlockedNewGlobs)
 	if err != nil {
 		return checks.CheckResult{}, nil, err
@@ -2679,11 +2687,51 @@ func checkBlockedNewGlobs(
 				Detail: fmt.Sprintf("new file(s) matching bar.blocked_new_globs (allowed via --allow-protected): %s", sample),
 			}, violations, nil
 		}
-		return checks.CheckResult{
-			Name:   "blocked_new_globs",
-			Status: checks.StatusFail,
-			Detail: fmt.Sprintf("new file(s) blocked by bar.blocked_new_globs: %s \u2014 remove or pass --allow-protected", sample),
-		}, violations, nil
+		switch cfg.EffectiveProtectedFilesMode() {
+		case "off":
+			return checks.CheckResult{
+				Name:   "blocked_new_globs",
+				Status: checks.StatusPass,
+				Detail: "skipped (bar.protected_files_mode = off)",
+			}, []string{}, nil
+		case "advisory":
+			return checks.CheckResult{
+				Name:   "blocked_new_globs",
+				Status: checks.StatusWarn,
+				Detail: fmt.Sprintf("new file(s) matching bar.blocked_new_globs (advisory \u2014 bar.protected_files_mode = advisory): %s", sample),
+			}, violations, nil
+		default:
+			approval, approved, appErr := resolveProtectedFilesBranchApproval(root, cfg, ao)
+			if appErr != nil {
+				return checks.CheckResult{
+					Name:   "blocked_new_globs",
+					Status: checks.StatusFail,
+					Detail: fmt.Sprintf(
+						"new file(s) blocked by bar.blocked_new_globs (%s): %s \u2014 remove or pass --allow-protected",
+						prescreens.RedactSecretsInText(appErr.Error()),
+						sample,
+					),
+				}, violations, nil
+			}
+			if approved {
+				safeBranch, safeReason := formatProtectedBranchApproval(approval)
+				return checks.CheckResult{
+					Name:   "blocked_new_globs",
+					Status: checks.StatusPass,
+					Detail: fmt.Sprintf(
+						"new file(s) matching bar.blocked_new_globs (approved on branch %q: %s): %s",
+						safeBranch,
+						safeReason,
+						sample,
+					),
+				}, violations, nil
+			}
+			return checks.CheckResult{
+				Name:   "blocked_new_globs",
+				Status: checks.StatusFail,
+				Detail: fmt.Sprintf("new file(s) blocked by bar.blocked_new_globs: %s \u2014 remove or pass --allow-protected", sample),
+			}, violations, nil
+		}
 	}
 
 	return checks.CheckResult{
@@ -2705,7 +2753,7 @@ func CheckArchGuardrailBarGates(
 	if err != nil {
 		return checks.CheckResult{}, err
 	}
-	blockedNewCheck, _, err = checkBlockedNewGlobs(ctx, resolvedRoot, cfg, allowProtected, gitCache)
+	blockedNewCheck, _, err = checkBlockedNewGlobs(ctx, resolvedRoot, cfg, allowProtected, gitCache, protectedFilesApprovalOpts{})
 	return blockedNewCheck, err
 }
 
@@ -2723,6 +2771,6 @@ func CheckArchGuardrailBarGatesWithResolvedGit(
 	if err != nil {
 		return checks.CheckResult{}, err
 	}
-	blockedNewCheck, _, err = checkBlockedNewGlobs(ctx, resolvedRoot, cfg, allowProtected, gitCache)
+	blockedNewCheck, _, err = checkBlockedNewGlobs(ctx, resolvedRoot, cfg, allowProtected, gitCache, protectedFilesApprovalOpts{})
 	return blockedNewCheck, err
 }

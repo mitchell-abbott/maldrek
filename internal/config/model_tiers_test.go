@@ -147,9 +147,9 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 
 	dictKeys := countStructKeys(reflect.TypeOf(config.ConfigDict{}), "")
 	projKeys := countStructKeys(reflect.TypeOf(config.ProjectlessConfig{}), "projectless")
-	// ConfigDict has 81 shared-valid keys + 2 personal/local-only keys (specialists.tier_map, hygiene.allow_agent_allow_once) = 83 keys.
-	if len(dictKeys) != 83 {
-		t.Errorf("ConfigDict key count = %d, want 83 (81 shared + specialists.tier_map + hygiene.allow_agent_allow_once): %v", len(dictKeys), dictKeys)
+	// ConfigDict has 84 shared-valid keys + 2 personal/local-only keys (specialists.tier_map, hygiene.allow_agent_allow_once) = 86 keys.
+	if len(dictKeys) != 86 {
+		t.Errorf("ConfigDict key count = %d, want 86 (84 shared + specialists.tier_map + hygiene.allow_agent_allow_once): %v", len(dictKeys), dictKeys)
 	}
 	if !slices.Contains(dictKeys, "specialists.tier_map") ||
 		!slices.Contains(dictKeys, "hygiene.allow_agent_allow_once") ||
@@ -157,6 +157,7 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 		!slices.Contains(dictKeys, "hygiene.receipt_ttl_days") ||
 		!slices.Contains(dictKeys, "hygiene.update_check") ||
 		!slices.Contains(dictKeys, "hygiene.update_check_ttl_hours") ||
+		!slices.Contains(dictKeys, "hygiene.config_anti_tamper") ||
 		!slices.Contains(dictKeys, "specialists.model_routing") ||
 		!slices.Contains(dictKeys, "specialists.coordinator_model_routing") ||
 		!slices.Contains(dictKeys, "specialists.architect_handoff") ||
@@ -173,7 +174,9 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 		!slices.Contains(dictKeys, "workflow.siblings_checked_mode") ||
 		!slices.Contains(dictKeys, "workflow.findings_hygiene_mode") ||
 		!slices.Contains(dictKeys, "workflow.non_convergence_mode") ||
+		!slices.Contains(dictKeys, "workflow.lead_delegation_mode") ||
 		!slices.Contains(dictKeys, "workflow.triage_architect_trigger") ||
+		!slices.Contains(dictKeys, "bar.protected_files_mode") ||
 		!slices.Contains(dictKeys, "bar.verifier_audit_mode") ||
 		!slices.Contains(dictKeys, "bar.verifier_audit_paths") ||
 		!slices.Contains(dictKeys, "bar.release_audit_mode") ||
@@ -184,7 +187,7 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 		t.Errorf("ProjectlessConfig key count = %d, want 2", len(projKeys))
 	}
 
-	// Verify exact 51 local allowlisted keys.
+	// Verify exact 53 local allowlisted keys.
 	localKeys := len(config.LocalAllowedMaldrekKeys) +
 		len(config.LocalAllowedGitKeys) +
 		len(config.LocalAllowedDocsKeys) +
@@ -193,8 +196,8 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 		len(config.LocalAllowedSpecialistsKeys) +
 		len(config.LocalAllowedSimplifyKeys) +
 		len(config.LocalAllowedBarKeys)
-	if localKeys != 51 {
-		t.Errorf("Local allowlist key count = %d, want 51", localKeys)
+	if localKeys != 53 {
+		t.Errorf("Local allowlist key count = %d, want 53", localKeys)
 	}
 	if len(config.LocalAllowedTables) != 7 {
 		t.Errorf("LocalAllowedTables count = %d, want 7", len(config.LocalAllowedTables))
@@ -219,8 +222,17 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 		!config.LocalAllowedHygieneKeys["update_check_ttl_hours"] {
 		t.Errorf("LocalAllowedHygieneKeys missing auto_clean_on_delivery, receipt_ttl_days, update_check, or update_check_ttl_hours")
 	}
+	if config.LocalAllowedHygieneKeys["config_anti_tamper"] {
+		t.Errorf("LocalAllowedHygieneKeys must NOT include config_anti_tamper (repo-locked)")
+	}
+	if !config.LocalAllowedBarKeys["protected_files_mode"] {
+		t.Errorf("LocalAllowedBarKeys missing protected_files_mode")
+	}
+	if !config.LocalAllowedWorkflowKeys["lead_delegation_mode"] {
+		t.Errorf("LocalAllowedWorkflowKeys missing lead_delegation_mode")
+	}
 
-	// Verify 61 user-level leaf keys (51 local + 10 global/user-only).
+	// Verify 64 user-level leaf keys (53 local + 11 global/user-only).
 	userTableNames := map[string]bool{
 		"git": true, "hygiene": true, "bar": true, "docs": true,
 		"workflow": true, "specialists": true, "simplify": true, "projectless": true,
@@ -240,8 +252,8 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 		len(config.UserAllowedSpecialistsKeys) +
 		len(config.UserAllowedSimplifyKeys) +
 		len(config.UserAllowedProjectlessKeys)
-	if userLeafCount != 61 {
-		t.Errorf("User allowed leaf key count = %d, want 61", userLeafCount)
+	if userLeafCount != 64 {
+		t.Errorf("User allowed leaf key count = %d, want 64", userLeafCount)
 	}
 }
 
@@ -984,13 +996,13 @@ func TestHygieneAllowAgentAllowOncePolicyAndPrecedence(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
-	// 1. Profile defaults: light=true, standard=false, strict=false.
+	// 1. Profile defaults: light=true, standard=true, strict=false.
 	for _, tc := range []struct {
 		profile string
 		want    bool
 	}{
 		{"light", true},
-		{"standard", false},
+		{"standard", true},
 		{"strict", false},
 	} {
 		cfg, err := config.DefaultConfigForProfile(tc.profile)

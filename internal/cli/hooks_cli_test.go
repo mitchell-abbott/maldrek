@@ -196,7 +196,8 @@ func TestHooksGitInstallStatusRunAndUninstallCLI(t *testing.T) {
 
 	t.Run("RunPreCommitCommitMsgAndPrePushPolicies", func(t *testing.T) {
 		t.Parallel()
-		repo, home := initHooksCLIRepo(t, makeHooksProjectTOML("standard", "subagents", "on-delivery"))
+		repo, home := initHooksCLIRepo(t, strings.Replace(makeHooksProjectTOML("strict", "subagents", "on-delivery"), `profile = "strict"`, "profile = \"strict\"\nrequire_specialist_skills = false", 1)+
+			"\n[maldrek.workflow]\nstate_machine = \"off\"\n\n[maldrek.specialists]\nrequire_explicit_model = \"off\"\n")
 		runGitFixture(t, repo, "checkout", "-b", "feat/hooks-run-cli")
 		writeFixtureFile(t, repo, "src/app.go", "package main\n\nfunc main() { println(\"ok\") }\n")
 		runGitFixture(t, repo, "add", "src/app.go")
@@ -764,15 +765,16 @@ func TestHooksGuardCompactReminderHarnessAndAllowOnceCLI(t *testing.T) {
 		runGitFixture(t, globalRepo, "add", "sub/note.go")
 		runGitFixture(t, globalRepo, "commit", "-m", "feat: add subdir for global parity")
 
-		// Configure user-level orchestration_mode = "subagents" for Global Mode.
-		code, ucOut, ucErr := runCLI(t, nil,
-			"user-config", "init",
-			"--home", home,
-			"--orchestration-mode", "subagents",
-			"--json",
-		)
-		if code != 0 {
-			t.Fatalf("user-config init failed (code=%d): out=%s err=%s", code, ucOut, ucErr)
+		// Configure user-level strict + orchestration_mode = "subagents" (with state_machine = "off" so allow-once lead-edit is tested in isolation).
+		ucPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home})
+		if err != nil {
+			t.Fatalf("UserConfigPath: %v", err)
+		}
+		if err := os.MkdirAll(filepath.Dir(ucPath), 0o700); err != nil {
+			t.Fatalf("MkdirAll user config dir: %v", err)
+		}
+		if err := os.WriteFile(ucPath, []byte("[maldrek]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\n\n[maldrek.workflow]\nstate_machine = \"off\"\n"), 0o600); err != nil {
+			t.Fatalf("WriteFile user config: %v", err)
 		}
 
 		// 1. Freeze at <globalRepo>, then verify non-piped explicit `hooks compact-reminder <globalRepo>/sub --json`
@@ -1042,11 +1044,11 @@ func TestHooksConfigMatrixAndOrchestrationModeContract(t *testing.T) {
 			wantLeadEditCode int
 		}
 		cases := []matrixCase{
-			{"light_subagents", "light", "subagents", false, 2},
-			{"standard_subagents", "standard", "subagents", false, 2},
+			{"light_subagents", "light", "subagents", false, 0},
+			{"standard_subagents", "standard", "subagents", false, 0},
 			{"strict_subagents", "strict", "subagents", false, 2},
 			{"standard_auto_no_flag", "standard", "auto", false, 0},
-			{"standard_auto_assume_subagents", "standard", "auto", true, 2},
+			{"standard_auto_assume_subagents", "standard", "auto", true, 0},
 			{"light_single_agent", "light", "single-agent", true, 0},
 			{"strict_single_agent", "strict", "single-agent", true, 0},
 		}

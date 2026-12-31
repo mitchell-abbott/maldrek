@@ -700,6 +700,8 @@ func runPreCommitChecks(
 	dirty bool,
 	dirtyFiles []string,
 	allowProtected bool,
+	homeDir string,
+	env map[string]string,
 	diskUsageFn doctor.DiskUsageFunc,
 	resolvedGitIn *checkbar.ResolvedGitInput,
 	doctorPre *doctor.GitHygienePreResolved,
@@ -720,7 +722,7 @@ func runPreCommitChecks(
 		b := effectiveBase
 		protBaseRef = &b
 	}
-	barChecks, err := runFoldedBarGateChecksWithResolvedGit(ctx, repoRoot, cfg, allowProtected, protBaseRef, resolvedGitIn)
+	barChecks, err := runFoldedBarGateChecksWithResolvedGit(ctx, repoRoot, cfg, allowProtected, protBaseRef, resolvedGitIn, homeDir, branch, env)
 	if err != nil {
 		return nil, err
 	}
@@ -1146,6 +1148,8 @@ func runPreCommitChecksPhase(
 			gitState.dirty,
 			gitState.dirtyFiles,
 			opts.AllowProtected,
+			resolvedHome,
+			opts.Env,
 			opts.DiskUsageFn,
 			resolvedGitIn,
 			doctorPre,

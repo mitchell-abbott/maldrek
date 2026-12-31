@@ -1923,6 +1923,7 @@ func finalizePreToolUseGuard(
 	hasRepoWriteCmd, hasMutatingGit, hasMutatingGhPR bool,
 	caseInsensitive, nonGitGlobal bool,
 	giCache *gitignoreEvalCache,
+	extraAdvisories ...string,
 ) (*GuardDecision, error) {
 	authReqs, authAdv := checkSubagentExecutionWriteAuthority(insideRepoPaths, shellCmds, hasRepoWriteCmd, hasMutatingGit, hasMutatingGhPR, resolvedRoot, cfg, input, opts, caseInsensitive, nonGitGlobal)
 	required = append(required, authReqs...)
@@ -1932,7 +1933,10 @@ func finalizePreToolUseGuard(
 	required = append(required, prReqs...)
 	dec, err := resolveRequiredAllowOnce(ctx, resolvedRoot, effectiveCwd, cfg, event, input, opts, required, "delegate to a matched specialist or grant")
 	if err == nil && dec != nil && dec.Decision == GuardDecisionAllow {
-		attachGuardAdvisory(dec, joinWorkflowAdvisories(authAdv, wfAdv, prAdv))
+		parts := make([]string, 0, len(extraAdvisories)+3)
+		parts = append(parts, extraAdvisories...)
+		parts = append(parts, authAdv, wfAdv, prAdv)
+		attachGuardAdvisory(dec, joinWorkflowAdvisories(parts...))
 	}
 	return dec, err
 }
@@ -2602,10 +2606,11 @@ func checkStewardkitAgentAllowOnce(args []string, resolvedRoot string, cfg *conf
 }
 
 // checkConfigAntiTamperTargets preserves 3-TOML anti-tamper protection for
-// .stewardkit.toml, .stewardkit.local.toml, and ~/.config/stewardkit/config.toml
+// .maldrek.toml, .maldrek.local.toml, and ~/.config/maldrek/config.toml
 // using fsutil.ResolveExistingPrefix canonicalization (covering macOS
 // /var -> /private/var and Windows 8.3 short paths such as RUNNER~1 -> runneradmin
-// even when ~/.config/stewardkit does not yet exist).
+// even when ~/.config/maldrek does not yet exist).
+// Behavior is governed by cfg.EffectiveConfigAntiTamper() ("off", "advisory", or "enforce").
 func checkConfigAntiTamperTargets(
 	targets []string,
 	resolvedRoot, effectiveCwd, tildeHome string,
@@ -2613,13 +2618,28 @@ func checkConfigAntiTamperTargets(
 	cfg *config.Config,
 	event string,
 	opts GuardOptions,
-) *GuardDecision {
+) (*GuardDecision, string) {
 	if len(targets) == 0 {
-		return nil
+		return nil, ""
+	}
+	antiTamperMode := "enforce"
+	if cfg != nil {
+		antiTamperMode = cfg.EffectiveConfigAntiTamper()
+	}
+	if antiTamperMode == "off" {
+		return nil, ""
 	}
 	mode := config.ModeProject
 	if cfg != nil && cfg.Mode != "" {
 		mode = cfg.Mode
+	}
+	var advisories []string
+	blockOrWarn := func(msg string) *GuardDecision {
+		if antiTamperMode == "advisory" {
+			advisories = append(advisories, "Config anti-tamper advisory: "+msg)
+			return nil
+		}
+		return denyGuardDecision(mode, event, "git_hook_bypass", msg)
 	}
 	caseInsensitive := isCaseInsensitivePlatform(opts.Platform)
 
@@ -2715,55 +2735,40 @@ func checkConfigAntiTamperTargets(
 			if allowAncestorMatch {
 				for _, cfgPath := range repoSharedCfgs {
 					if matchesTarget(absTarget, cfgPath) {
-						return denyGuardDecision(
-							mode,
-							event,
-							"git_hook_bypass",
-							`direct agent modification of shared repository config "`+config.ConfigFilename+`" is forbidden by Maldrek config anti-tamper policy`,
-						)
+						if dec := blockOrWarn(`direct agent modification of shared repository config "` + config.ConfigFilename + `" is forbidden by Maldrek config anti-tamper policy`); dec != nil {
+							return dec, ""
+						}
 					}
 				}
 				for _, cfgPath := range repoLocalCfgs {
 					if matchesTarget(absTarget, cfgPath) {
-						return denyGuardDecision(
-							mode,
-							event,
-							"git_hook_bypass",
-							`direct agent modification of personal/local config "`+config.LocalConfigFilename+`" is forbidden by Maldrek config anti-tamper policy`,
-						)
+						if dec := blockOrWarn(`direct agent modification of personal/local config "` + config.LocalConfigFilename + `" is forbidden by Maldrek config anti-tamper policy`); dec != nil {
+							return dec, ""
+						}
 					}
 				}
 			} else if rel, inside := containmentRelativePath(canonRoot, absTarget, opts.Platform); inside {
 				if pathMatchesProtectedEntry(rel, config.ConfigFilename, caseInsensitive, opts.Platform) ||
 					pathMatchesProtectedEntry(rel, config.LegacyConfigFilename, caseInsensitive, opts.Platform) {
-					return denyGuardDecision(
-						mode,
-						event,
-						"git_hook_bypass",
-						`direct agent modification of shared repository config "`+config.ConfigFilename+`" is forbidden by Maldrek config anti-tamper policy`,
-					)
+					if dec := blockOrWarn(`direct agent modification of shared repository config "` + config.ConfigFilename + `" is forbidden by Maldrek config anti-tamper policy`); dec != nil {
+						return dec, ""
+					}
 				}
 				if pathMatchesProtectedEntry(rel, config.LocalConfigFilename, caseInsensitive, opts.Platform) ||
 					pathMatchesProtectedEntry(rel, config.LegacyLocalConfigFilename, caseInsensitive, opts.Platform) {
-					return denyGuardDecision(
-						mode,
-						event,
-						"git_hook_bypass",
-						`direct agent modification of personal/local config "`+config.LocalConfigFilename+`" is forbidden by Maldrek config anti-tamper policy`,
-					)
+					if dec := blockOrWarn(`direct agent modification of personal/local config "` + config.LocalConfigFilename + `" is forbidden by Maldrek config anti-tamper policy`); dec != nil {
+						return dec, ""
+					}
 				}
 			}
 		}
 		if matchesTarget(absTarget, normUserCfg) || matchesTarget(absTarget, normLegacyUserCfg) {
-			return denyGuardDecision(
-				mode,
-				event,
-				"git_hook_bypass",
-				"direct agent modification of user-level Maldrek config.toml is forbidden by Maldrek anti-tamper policy",
-			)
+			if dec := blockOrWarn("direct agent modification of user-level Maldrek config.toml is forbidden by Maldrek anti-tamper policy"); dec != nil {
+				return dec, ""
+			}
 		}
 	}
-	return nil
+	return nil, joinWorkflowAdvisories(advisories...)
 }
 
 func parseEveryCommitPRDeliveryCommand(args []string) (isDelivery bool, baseRef string) {
@@ -2996,24 +3001,7 @@ func sanitizeGuardAdvisoryInline(s string) string {
 }
 
 func resolveBranchPureFS(resolvedRoot string) (gitRoot, branch string) {
-	gitRoots := gitutil.ResolveGitControlDirsPureFS(resolvedRoot)
-	if strings.TrimSpace(gitRoots.GitRoot) == "" || strings.TrimSpace(gitRoots.GitDir) == "" {
-		return "", ""
-	}
-	headLine, ok := gitutil.ReadBoundedGitPointerLine(gitRoots.GitDir, "HEAD")
-	if !ok || len(headLine) < 4 || !strings.EqualFold(headLine[:4], "ref:") {
-		return gitRoots.GitRoot, ""
-	}
-	target := strings.TrimLeft(headLine[4:], " \t")
-	const headsPrefix = "refs/heads/"
-	if !strings.HasPrefix(target, headsPrefix) {
-		return gitRoots.GitRoot, ""
-	}
-	branchName := strings.TrimRight(target[len(headsPrefix):], " \t")
-	if branchName == "" || gitutil.ValidateGitRef(branchName) != nil {
-		return gitRoots.GitRoot, ""
-	}
-	return gitRoots.GitRoot, branchName
+	return sweepreceipt.ResolveCurrentBranchPureFS(resolvedRoot)
 }
 
 func isNonDocCodeOrConfigPath(rel string) bool {
@@ -3263,8 +3251,28 @@ func evaluateArchitectSpecBlockOrAdvisory(
 	if branch == "" {
 		return nil, ""
 	}
+	provMode := "enforce"
+	if cfg != nil {
+		provMode = cfg.EffectiveArchitectProvenance()
+	}
+	if provMode == "off" {
+		return nil, ""
+	}
 	multiOrBoundary, anyCodeOrConfig, triggers := evaluateArchitectSpecScope(prompts, resolvedRoot, cfg, opts)
-	return evaluateArchitectSpecBlockOrAdvisoryWithScope(branch, specErr, archHandoff, mode, multiOrBoundary, anyCodeOrConfig, triggers, resolvedRoot)
+	reqAllow, advisory = evaluateArchitectSpecBlockOrAdvisoryWithScope(branch, specErr, archHandoff, mode, multiOrBoundary, anyCodeOrConfig, triggers, resolvedRoot)
+	if provMode == "advisory" && reqAllow != nil {
+		safeBranch := sanitizeGuardAdvisoryInline(branch)
+		triggerDetail := ""
+		if len(triggers) > 0 {
+			triggerDetail = fmt.Sprintf(" (triggers: %s)", strings.Join(triggers, ", "))
+		}
+		return nil, fmt.Sprintf(
+			"Architect Spec advisory: no Architect Spec is registered on branch %q%s; engage architect and run 'maldrek spec save --file <scratchpad>' for multi-file/boundary work.",
+			safeBranch,
+			triggerDetail,
+		)
+	}
+	return reqAllow, advisory
 }
 
 func evaluateArchitectSpecBlockOrAdvisoryWithScope(

@@ -46,9 +46,11 @@ const (
 	DefaultHygieneReceiptTTLDays      = 14
 	DefaultHygieneUpdateCheck         = true
 	DefaultHygieneUpdateCheckTTLHours = 24
+	DefaultHygieneConfigAntiTamper    = "advisory"
 
 	// Default [stewardkit.bar] audit mode settings.
-	DefaultAuditMode = "auto"
+	DefaultAuditMode             = "auto"
+	DefaultBarProtectedFilesMode = "advisory"
 
 	// Default [stewardkit.specialists] settings.
 	DefaultSpecialistsTailorMissing      = "auto"
@@ -185,6 +187,7 @@ var (
 		"receipt_ttl_days",
 		"update_check",
 		"update_check_ttl_hours",
+		"config_anti_tamper",
 	)
 	workflowKeys = toSet(
 		"state_machine",
@@ -195,6 +198,7 @@ var (
 		"siblings_checked_mode",
 		"findings_hygiene_mode",
 		"non_convergence_mode",
+		"lead_delegation_mode",
 		"triage_architect_trigger",
 		"multi_lane_partition",
 		"context_window_tokens",
@@ -214,6 +218,7 @@ var (
 		"release_audit_mode",
 		"release_audit_paths",
 		"protected_files",
+		"protected_files_mode",
 		"exempt_review_files",
 		"blocked_new_globs",
 	)
@@ -257,16 +262,16 @@ var (
 		"ignore_globs",
 	)
 
-	// Exact 51-key allowlist for .maldrek.local.toml and Project Mode user fallbacks:
+	// Exact 53-key allowlist for .maldrek.local.toml and Project Mode user fallbacks:
 	//   - maldrek (3): orchestration_mode, require_specialist_skills, recommended_specialist_catalog
 	//   - git (1): push_policy
 	//   - docs (2): timezone, clock_format
 	//   - hygiene (9): min_free_disk_gb, disk_check_path, max_followups_before_checkin, allow_overnight_loops, allow_agent_allow_once, auto_clean_on_delivery, receipt_ttl_days, update_check, update_check_ttl_hours
-	//   - workflow (11): all workflow.* keys
+	//   - workflow (12): all workflow.* keys (including lead_delegation_mode)
 	//   - specialists (13): all specialists.* keys except storage, repo_dir (tier_map stays personal/local-only)
 	//   - simplify (6): all simplify.* keys
-	//   - bar (6): security_audit, security_audit_mode, performance_audit, performance_audit_mode, verifier_audit_mode, release_audit_mode
-	// All remaining 32 project keys are locked to shared .maldrek.toml.
+	//   - bar (7): security_audit, security_audit_mode, performance_audit, performance_audit_mode, verifier_audit_mode, release_audit_mode, protected_files_mode
+	// All remaining 33 project keys (including hygiene.config_anti_tamper) are locked to shared .maldrek.toml.
 	LocalAllowedMaldrekKeys = toSet(
 		"orchestration_mode",
 		"require_specialist_skills",
@@ -295,6 +300,7 @@ var (
 		"siblings_checked_mode",
 		"findings_hygiene_mode",
 		"non_convergence_mode",
+		"lead_delegation_mode",
 		"triage_architect_trigger",
 		"multi_lane_partition",
 		"context_window_tokens",
@@ -329,6 +335,7 @@ var (
 		"performance_audit_mode",
 		"verifier_audit_mode",
 		"release_audit_mode",
+		"protected_files_mode",
 	)
 	localLockedTables          = toSet("tests")
 	localLockedStewardkitKeys  = setDiff(stewardkitKeys, LocalAllowedMaldrekKeys, LocalAllowedTables, localLockedTables)
@@ -342,7 +349,7 @@ var (
 	localLockedSimplifyKeys    = setDiff(simplifyKeys, LocalAllowedSimplifyKeys)
 	localLockedBarKeys         = setDiff(barKeys, LocalAllowedBarKeys)
 
-	// User config (~/.config/maldrek/config.toml) allowed keys (61 leaf keys).
+	// User config (~/.config/maldrek/config.toml) allowed keys (64 leaf keys).
 	UserAllowedMaldrekKeys = toSet(
 		"schema_version",
 		"profile",
@@ -359,7 +366,7 @@ var (
 		"projectless",
 	)
 	UserAllowedGitKeys     = toSet("delivery_mode", "push_policy", "blocked_staged_globs")
-	UserAllowedHygieneKeys = toSet("min_free_disk_gb", "disk_check_path", "max_followups_before_checkin", "allow_overnight_loops", "allow_agent_allow_once", "auto_clean_on_delivery", "receipt_ttl_days", "update_check", "update_check_ttl_hours")
+	UserAllowedHygieneKeys = toSet("min_free_disk_gb", "disk_check_path", "max_followups_before_checkin", "allow_overnight_loops", "allow_agent_allow_once", "auto_clean_on_delivery", "receipt_ttl_days", "update_check", "update_check_ttl_hours", "config_anti_tamper")
 	UserAllowedBarKeys     = toSet(
 		"security_audit",
 		"security_audit_mode",
@@ -371,6 +378,7 @@ var (
 		"verifier_audit_paths",
 		"release_audit_mode",
 		"release_audit_paths",
+		"protected_files_mode",
 	)
 	UserAllowedDocsKeys     = toSet("timezone", "clock_format")
 	UserAllowedWorkflowKeys = toSet(
@@ -382,6 +390,7 @@ var (
 		"siblings_checked_mode",
 		"findings_hygiene_mode",
 		"non_convergence_mode",
+		"lead_delegation_mode",
 		"triage_architect_trigger",
 		"multi_lane_partition",
 		"context_window_tokens",
@@ -430,9 +439,11 @@ type ProfilePreset struct {
 	BarRealCasesOnly                        bool
 	BarVerifierAuditMode                    string
 	BarReleaseAuditMode                     string
+	BarProtectedFilesMode                   string
 	HygieneMaxFollowupsCheckin              int
 	HygieneAllowOvernightLoops              bool
 	HygieneAllowAgentAllowOnce              bool
+	HygieneConfigAntiTamper                 string
 	WorkflowStateMachine                    string
 	WorkflowPlanConfirmation                string
 	WorkflowSweepGate                       string
@@ -441,6 +452,7 @@ type ProfilePreset struct {
 	WorkflowSiblingsCheckedMode             string
 	WorkflowFindingsHygieneMode             string
 	WorkflowNonConvergenceMode              string
+	WorkflowLeadDelegationMode              string
 	WorkflowTriageArchitectTrigger          string
 	WorkflowMultiLanePartition              bool
 	SpecialistsArchitectHandoff             string
@@ -464,9 +476,11 @@ var ProfileDefaults = map[string]ProfilePreset{
 		BarRealCasesOnly:                        false,
 		BarVerifierAuditMode:                    "off",
 		BarReleaseAuditMode:                     "off",
+		BarProtectedFilesMode:                   "off",
 		HygieneMaxFollowupsCheckin:              0,
 		HygieneAllowOvernightLoops:              false,
 		HygieneAllowAgentAllowOnce:              true,
+		HygieneConfigAntiTamper:                 "off",
 		WorkflowStateMachine:                    "off",
 		WorkflowPlanConfirmation:                "off",
 		WorkflowSweepGate:                       "off",
@@ -475,6 +489,7 @@ var ProfileDefaults = map[string]ProfilePreset{
 		WorkflowSiblingsCheckedMode:             "off",
 		WorkflowFindingsHygieneMode:             "off",
 		WorkflowNonConvergenceMode:              "off",
+		WorkflowLeadDelegationMode:              "off",
 		WorkflowTriageArchitectTrigger:          "off",
 		WorkflowMultiLanePartition:              false,
 		SpecialistsArchitectHandoff:             "off",
@@ -495,24 +510,27 @@ var ProfileDefaults = map[string]ProfilePreset{
 		BarRealCasesOnly:                        false,
 		BarVerifierAuditMode:                    DefaultAuditMode,
 		BarReleaseAuditMode:                     DefaultAuditMode,
-		HygieneMaxFollowupsCheckin:              2,
+		BarProtectedFilesMode:                   "advisory",
+		HygieneMaxFollowupsCheckin:              0,
 		HygieneAllowOvernightLoops:              false,
-		HygieneAllowAgentAllowOnce:              false,
+		HygieneAllowAgentAllowOnce:              true,
+		HygieneConfigAntiTamper:                 "advisory",
 		WorkflowStateMachine:                    "advisory",
-		WorkflowPlanConfirmation:                "auto",
-		WorkflowSweepGate:                       "enforce",
+		WorkflowPlanConfirmation:                "off",
+		WorkflowSweepGate:                       "advisory",
 		WorkflowIndependentTriage:               true,
 		WorkflowFixVerifyMode:                   "advisory",
 		WorkflowSiblingsCheckedMode:             "advisory",
-		WorkflowFindingsHygieneMode:             "enforce",
-		WorkflowNonConvergenceMode:              "enforce",
+		WorkflowFindingsHygieneMode:             "advisory",
+		WorkflowNonConvergenceMode:              "advisory",
+		WorkflowLeadDelegationMode:              "advisory",
 		WorkflowTriageArchitectTrigger:          "auto",
 		WorkflowMultiLanePartition:              true,
 		SpecialistsArchitectHandoff:             DefaultSpecialistsArchitectHandoff,
-		SpecialistsRequireExplicitModel:         "with_tier_map",
+		SpecialistsRequireExplicitModel:         "off",
 		SpecialistsModelFloorEnforcement:        "advisory",
 		SpecialistsArchitectProvenance:          "advisory",
-		SpecialistsCoordinatorAckPause:          "escalated",
+		SpecialistsCoordinatorAckPause:          "off",
 		SpecialistsSubagentAuthorityEnforcement: "advisory",
 		SimplifyAutoSweep:                       true,
 		SimplifyDedupPrescreen:                  true,
@@ -526,9 +544,11 @@ var ProfileDefaults = map[string]ProfilePreset{
 		BarRealCasesOnly:                        false,
 		BarVerifierAuditMode:                    DefaultAuditMode,
 		BarReleaseAuditMode:                     DefaultAuditMode,
+		BarProtectedFilesMode:                   "enforce",
 		HygieneMaxFollowupsCheckin:              2,
 		HygieneAllowOvernightLoops:              false,
 		HygieneAllowAgentAllowOnce:              false,
+		HygieneConfigAntiTamper:                 "enforce",
 		WorkflowStateMachine:                    "enforce",
 		WorkflowPlanConfirmation:                "always",
 		WorkflowSweepGate:                       "enforce",
@@ -537,6 +557,7 @@ var ProfileDefaults = map[string]ProfilePreset{
 		WorkflowSiblingsCheckedMode:             "enforce",
 		WorkflowFindingsHygieneMode:             "enforce",
 		WorkflowNonConvergenceMode:              "enforce",
+		WorkflowLeadDelegationMode:              "enforce",
 		WorkflowTriageArchitectTrigger:          "auto",
 		WorkflowMultiLanePartition:              true,
 		SpecialistsArchitectHandoff:             DefaultSpecialistsArchitectHandoff,
@@ -597,8 +618,41 @@ func (c *Config) EffectiveWorkflow() WorkflowConfig {
 	w.SiblingsCheckedMode = pick(w.SiblingsCheckedMode, def.SiblingsCheckedMode)
 	w.FindingsHygieneMode = pick(w.FindingsHygieneMode, def.FindingsHygieneMode)
 	w.NonConvergenceMode = pick(w.NonConvergenceMode, def.NonConvergenceMode)
+	w.LeadDelegationMode = pick(w.LeadDelegationMode, def.LeadDelegationMode)
 	w.TriageArchitectTrigger = pick(w.TriageArchitectTrigger, def.TriageArchitectTrigger)
 	return w
+}
+
+// EffectiveConfigAntiTamper returns the normalized hygiene.config_anti_tamper,
+// falling back to "enforce" when c or c.Profile is blank.
+func (c *Config) EffectiveConfigAntiTamper() string {
+	if c == nil {
+		return "enforce"
+	}
+	if v := strings.ToLower(strings.TrimSpace(c.Hygiene.ConfigAntiTamper)); v != "" {
+		return v
+	}
+	p := effectiveNormalizedProfile(c)
+	if p == "" {
+		return "enforce"
+	}
+	return ProfileDefaultsFor(p).HygieneConfigAntiTamper
+}
+
+// EffectiveProtectedFilesMode returns the normalized bar.protected_files_mode,
+// falling back to "enforce" when c or c.Profile is blank.
+func (c *Config) EffectiveProtectedFilesMode() string {
+	if c == nil {
+		return "enforce"
+	}
+	if v := strings.ToLower(strings.TrimSpace(c.Bar.ProtectedFilesMode)); v != "" {
+		return v
+	}
+	p := effectiveNormalizedProfile(c)
+	if p == "" {
+		return "enforce"
+	}
+	return ProfileDefaultsFor(p).BarProtectedFilesMode
 }
 
 // EffectiveFindingsHygieneMode returns the normalized workflow.findings_hygiene_mode,
@@ -869,6 +923,7 @@ type HygieneConfig struct {
 	ReceiptTTLDays            int     `toml:"receipt_ttl_days" json:"receipt_ttl_days"`
 	UpdateCheck               bool    `toml:"update_check" json:"update_check"`
 	UpdateCheckTTLHours       int     `toml:"update_check_ttl_hours" json:"update_check_ttl_hours"`
+	ConfigAntiTamper          string  `toml:"config_anti_tamper" json:"config_anti_tamper"`
 }
 
 // DefaultHygieneConfig returns a HygieneConfig with standard defaults.
@@ -876,13 +931,14 @@ func DefaultHygieneConfig() HygieneConfig {
 	return HygieneConfig{
 		MinFreeDiskGB:             5.0,
 		DiskCheckPath:             "",
-		MaxFollowupsBeforeCheckin: 2,
+		MaxFollowupsBeforeCheckin: 0,
 		AllowOvernightLoops:       false,
-		AllowAgentAllowOnce:       false,
+		AllowAgentAllowOnce:       true,
 		AutoCleanOnDelivery:       DefaultHygieneAutoCleanOnDelivery,
 		ReceiptTTLDays:            DefaultHygieneReceiptTTLDays,
 		UpdateCheck:               DefaultHygieneUpdateCheck,
 		UpdateCheckTTLHours:       DefaultHygieneUpdateCheckTTLHours,
+		ConfigAntiTamper:          DefaultHygieneConfigAntiTamper,
 	}
 }
 
@@ -900,6 +956,9 @@ func (h *HygieneConfig) Validate() error {
 	}
 	if h.UpdateCheckTTLHours < 0 {
 		return newConfigError("hygiene.update_check_ttl_hours must be >= 0 (got %d)", h.UpdateCheckTTLHours)
+	}
+	if err := validateEnumField(&h.ConfigAntiTamper, "hygiene.config_anti_tamper", DefaultHygieneConfigAntiTamper, ValidWorkflowEnforcementModes); err != nil {
+		return err
 	}
 	return nil
 }
@@ -920,6 +979,7 @@ type BarConfig struct {
 	ReleaseAuditMode      string   `json:"release_audit_mode"`
 	ReleaseAuditPaths     []string `json:"release_audit_paths"`
 	ProtectedFiles        []string `json:"protected_files"`
+	ProtectedFilesMode    string   `toml:"protected_files_mode" json:"protected_files_mode"`
 	ExemptReviewFiles     []string `json:"exempt_review_files"`
 	BlockedNewGlobs       []string `json:"blocked_new_globs"`
 }
@@ -941,6 +1001,7 @@ func DefaultBarConfig() BarConfig {
 		ReleaseAuditMode:      DefaultAuditMode,
 		ReleaseAuditPaths:     []string{},
 		ProtectedFiles:        []string{"docs/intent.md"},
+		ProtectedFilesMode:    DefaultBarProtectedFilesMode,
 		ExemptReviewFiles:     []string{"docs/findings.md", "docs/nits"},
 		BlockedNewGlobs:       []string{},
 	}
@@ -964,6 +1025,7 @@ func DefaultGlobalBarConfig() BarConfig {
 		ReleaseAuditMode:      DefaultAuditMode,
 		ReleaseAuditPaths:     []string{},
 		ProtectedFiles:        []string{},
+		ProtectedFilesMode:    DefaultBarProtectedFilesMode,
 		ExemptReviewFiles:     []string{},
 		BlockedNewGlobs:       []string{},
 	}
@@ -1207,6 +1269,9 @@ func (b *BarConfig) Validate() error {
 	if err != nil {
 		return err
 	}
+	if err := validateEnumField(&b.ProtectedFilesMode, "bar.protected_files_mode", DefaultBarProtectedFilesMode, ValidWorkflowEnforcementModes); err != nil {
+		return err
+	}
 	exempt, err := validateStringSlice(b.ExemptReviewFiles, "bar.exempt_review_files", true, true, false, true)
 	if err != nil {
 		return err
@@ -1358,6 +1423,7 @@ type WorkflowConfig struct {
 	SiblingsCheckedMode    string `json:"siblings_checked_mode"`
 	FindingsHygieneMode    string `json:"findings_hygiene_mode"`
 	NonConvergenceMode     string `json:"non_convergence_mode"`
+	LeadDelegationMode     string `json:"lead_delegation_mode"`
 	TriageArchitectTrigger string `json:"triage_architect_trigger"`
 	MultiLanePartition     bool   `json:"multi_lane_partition"`
 	ContextWindowTokens    int    `json:"context_window_tokens"`
@@ -1376,6 +1442,7 @@ func DefaultWorkflowConfigForProfile(profile string) WorkflowConfig {
 		SiblingsCheckedMode:    pdef.WorkflowSiblingsCheckedMode,
 		FindingsHygieneMode:    pdef.WorkflowFindingsHygieneMode,
 		NonConvergenceMode:     pdef.WorkflowNonConvergenceMode,
+		LeadDelegationMode:     pdef.WorkflowLeadDelegationMode,
 		TriageArchitectTrigger: pdef.WorkflowTriageArchitectTrigger,
 		MultiLanePartition:     pdef.WorkflowMultiLanePartition,
 		ContextWindowTokens:    0,
@@ -1398,6 +1465,7 @@ func (w WorkflowConfig) RedactedCopy() WorkflowConfig {
 		SiblingsCheckedMode:    prescreens.RedactSecretsInText(w.SiblingsCheckedMode),
 		FindingsHygieneMode:    prescreens.RedactSecretsInText(w.FindingsHygieneMode),
 		NonConvergenceMode:     prescreens.RedactSecretsInText(w.NonConvergenceMode),
+		LeadDelegationMode:     prescreens.RedactSecretsInText(w.LeadDelegationMode),
 		TriageArchitectTrigger: prescreens.RedactSecretsInText(w.TriageArchitectTrigger),
 		MultiLanePartition:     w.MultiLanePartition,
 		ContextWindowTokens:    w.ContextWindowTokens,
@@ -1415,6 +1483,7 @@ func (w *WorkflowConfig) Validate() error {
 		validateEnumField(&w.SiblingsCheckedMode, "workflow.siblings_checked_mode", def.SiblingsCheckedMode, ValidWorkflowEnforcementModes),
 		validateEnumField(&w.FindingsHygieneMode, "workflow.findings_hygiene_mode", def.FindingsHygieneMode, ValidWorkflowEnforcementModes),
 		validateEnumField(&w.NonConvergenceMode, "workflow.non_convergence_mode", def.NonConvergenceMode, ValidWorkflowEnforcementModes),
+		validateEnumField(&w.LeadDelegationMode, "workflow.lead_delegation_mode", def.LeadDelegationMode, ValidWorkflowEnforcementModes),
 		validateEnumField(&w.TriageArchitectTrigger, "workflow.triage_architect_trigger", def.TriageArchitectTrigger, ValidTriageArchitectTriggerModes),
 	); err != nil {
 		return err
@@ -1827,6 +1896,7 @@ func (d *ConfigDict) RedactedCopy() ConfigDict {
 			ReceiptTTLDays:            d.Hygiene.ReceiptTTLDays,
 			UpdateCheck:               d.Hygiene.UpdateCheck,
 			UpdateCheckTTLHours:       d.Hygiene.UpdateCheckTTLHours,
+			ConfigAntiTamper:          prescreens.RedactSecretsInText(d.Hygiene.ConfigAntiTamper),
 		},
 		Bar: BarConfig{
 			RealCasesOnly:         d.Bar.RealCasesOnly,
@@ -1843,6 +1913,7 @@ func (d *ConfigDict) RedactedCopy() ConfigDict {
 			ReleaseAuditMode:      prescreens.RedactSecretsInText(d.Bar.ReleaseAuditMode),
 			ReleaseAuditPaths:     prescreens.RedactStringSlice(d.Bar.ReleaseAuditPaths),
 			ProtectedFiles:        prescreens.RedactStringSlice(d.Bar.ProtectedFiles),
+			ProtectedFilesMode:    prescreens.RedactSecretsInText(d.Bar.ProtectedFilesMode),
 			ExemptReviewFiles:     prescreens.RedactStringSlice(d.Bar.ExemptReviewFiles),
 			BlockedNewGlobs:       prescreens.RedactStringSlice(d.Bar.BlockedNewGlobs),
 		},
@@ -1918,6 +1989,7 @@ func (c *Config) ToDict() ConfigDict {
 			ReleaseAuditMode:      c.Bar.ReleaseAuditMode,
 			ReleaseAuditPaths:     nonNilStrings(c.Bar.ReleaseAuditPaths),
 			ProtectedFiles:        nonNilStrings(c.Bar.ProtectedFiles),
+			ProtectedFilesMode:    c.Bar.ProtectedFilesMode,
 			ExemptReviewFiles:     nonNilStrings(c.Bar.ExemptReviewFiles),
 			BlockedNewGlobs:       nonNilStrings(c.Bar.BlockedNewGlobs),
 		},
@@ -1974,6 +2046,7 @@ func (d ConfigDict) FlatItems() []KeyValue {
 		{"hygiene.receipt_ttl_days", d.Hygiene.ReceiptTTLDays},
 		{"hygiene.update_check", d.Hygiene.UpdateCheck},
 		{"hygiene.update_check_ttl_hours", d.Hygiene.UpdateCheckTTLHours},
+		{"hygiene.config_anti_tamper", d.Hygiene.ConfigAntiTamper},
 		{"bar.real_cases_only", d.Bar.RealCasesOnly},
 		{"bar.no_test_figures_in_docs", d.Bar.NoTestFiguresInDocs},
 		{"bar.require_tests_doc_parity", d.Bar.RequireTestsDocParity},
@@ -1988,6 +2061,7 @@ func (d ConfigDict) FlatItems() []KeyValue {
 		{"bar.release_audit_mode", d.Bar.ReleaseAuditMode},
 		{"bar.release_audit_paths", d.Bar.ReleaseAuditPaths},
 		{"bar.protected_files", d.Bar.ProtectedFiles},
+		{"bar.protected_files_mode", d.Bar.ProtectedFilesMode},
 		{"bar.exempt_review_files", d.Bar.ExemptReviewFiles},
 		{"bar.blocked_new_globs", d.Bar.BlockedNewGlobs},
 		{"docs.intent", d.Docs.Intent},
@@ -2009,6 +2083,7 @@ func (d ConfigDict) FlatItems() []KeyValue {
 		{"workflow.siblings_checked_mode", d.Workflow.SiblingsCheckedMode},
 		{"workflow.findings_hygiene_mode", d.Workflow.FindingsHygieneMode},
 		{"workflow.non_convergence_mode", d.Workflow.NonConvergenceMode},
+		{"workflow.lead_delegation_mode", d.Workflow.LeadDelegationMode},
 		{"workflow.triage_architect_trigger", d.Workflow.TriageArchitectTrigger},
 		{"workflow.multi_lane_partition", d.Workflow.MultiLanePartition},
 		{"workflow.context_window_tokens", d.Workflow.ContextWindowTokens},
@@ -2049,6 +2124,7 @@ func DefaultConfigForProfile(profile string) (*Config, error) {
 	hygCfg.MaxFollowupsBeforeCheckin = pdef.HygieneMaxFollowupsCheckin
 	hygCfg.AllowOvernightLoops = pdef.HygieneAllowOvernightLoops
 	hygCfg.AllowAgentAllowOnce = pdef.HygieneAllowAgentAllowOnce
+	hygCfg.ConfigAntiTamper = pdef.HygieneConfigAntiTamper
 
 	barCfg := DefaultBarConfig()
 	barCfg.RealCasesOnly = pdef.BarRealCasesOnly
@@ -2056,6 +2132,7 @@ func DefaultConfigForProfile(profile string) (*Config, error) {
 	barCfg.RequireTestsDocParity = pdef.BarRequireTestsDocParity
 	barCfg.VerifierAuditMode = pdef.BarVerifierAuditMode
 	barCfg.ReleaseAuditMode = pdef.BarReleaseAuditMode
+	barCfg.ProtectedFilesMode = pdef.BarProtectedFilesMode
 
 	cfg := &Config{
 		SchemaVersion:                CurrentSchemaVersion,
@@ -2346,6 +2423,7 @@ func (u *UserConfig) FlatItems() []KeyValue {
 		"receipt_ttl_days",
 		"update_check",
 		"update_check_ttl_hours",
+		"config_anti_tamper",
 	} {
 		if v, ok := u.Hygiene[key]; ok {
 			items = append(items, KeyValue{Key: "hygiene." + key, Value: v})
@@ -2362,6 +2440,7 @@ func (u *UserConfig) FlatItems() []KeyValue {
 		"verifier_audit_paths",
 		"release_audit_mode",
 		"release_audit_paths",
+		"protected_files_mode",
 	} {
 		if v, ok := u.Bar[key]; ok {
 			items = append(items, KeyValue{Key: "bar." + key, Value: v})
@@ -2381,6 +2460,7 @@ func (u *UserConfig) FlatItems() []KeyValue {
 		"siblings_checked_mode",
 		"findings_hygiene_mode",
 		"non_convergence_mode",
+		"lead_delegation_mode",
 		"triage_architect_trigger",
 		"multi_lane_partition",
 		"context_window_tokens",

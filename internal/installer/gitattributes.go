@@ -15,15 +15,72 @@ func gitignoreHasEntry(text, entry string) bool {
 	normalized := strings.ReplaceAll(text, "\r\n", "\n")
 	normalized = strings.ReplaceAll(normalized, "\r", "\n")
 	for _, rawLine := range strings.Split(normalized, "\n") {
-		stripped := strings.TrimSpace(rawLine)
-		if stripped == "" || strings.HasPrefix(stripped, "#") {
-			continue
-		}
-		if stripped == entry || stripped == "/"+entry || stripped == "./"+entry {
+		if _, _, ok := matchGitignoreEntryLine(rawLine, entry); ok {
 			return true
 		}
 	}
 	return false
+}
+
+func matchGitignoreEntryLine(rawLine, entry string) (indent, prefix string, ok bool) {
+	trimmedRight := strings.TrimRight(rawLine, " \t")
+	trimmed := strings.TrimLeft(trimmedRight, " \t")
+	if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+		return "", "", false
+	}
+	indent = trimmedRight[:len(trimmedRight)-len(trimmed)]
+	switch trimmed {
+	case entry:
+		return indent, "", true
+	case "/" + entry:
+		return indent, "/", true
+	case "./" + entry:
+		return indent, "./", true
+	default:
+		return "", "", false
+	}
+}
+
+func rewriteLegacyStewardKitComment(rawLine string) (string, bool) {
+	trimmedLeft := strings.TrimLeft(rawLine, " \t")
+	if !strings.HasPrefix(trimmedLeft, "#") {
+		return rawLine, false
+	}
+	updated := strings.ReplaceAll(rawLine, "StewardKit", "Maldrek")
+	updated = strings.ReplaceAll(updated, "stewardkit", "maldrek")
+	return updated, updated != rawLine
+}
+
+func hasLegacyStewardKitCommentLine(text string) bool {
+	normalized := strings.ReplaceAll(text, "\r\n", "\n")
+	normalized = strings.ReplaceAll(normalized, "\r", "\n")
+	for _, rawLine := range strings.Split(normalized, "\n") {
+		if _, changed := rewriteLegacyStewardKitComment(rawLine); changed {
+			return true
+		}
+	}
+	return false
+}
+
+// HasLegacyGitignoreEntries reports whether `<repoRoot>/.gitignore` is a
+// regular contained file containing a legacy `.stewardkit.local.toml` entry.
+func HasLegacyGitignoreEntries(repoRoot string) bool {
+	raw, err := fsutil.ReadRegularUTF8InRoot(repoRoot, ".gitignore", MaxManagedFileBytes)
+	if err != nil {
+		return false
+	}
+	return gitignoreHasEntry(raw, config.LegacyLocalConfigFilename)
+}
+
+// HasLegacyGitattributesComments reports whether `<repoRoot>/.gitattributes`
+// is a regular contained file containing a `# StewardKit` or `# stewardkit`
+// comment line.
+func HasLegacyGitattributesComments(repoRoot string) bool {
+	raw, err := fsutil.ReadRegularUTF8InRoot(repoRoot, ".gitattributes", MaxManagedFileBytes)
+	if err != nil {
+		return false
+	}
+	return hasLegacyStewardKitCommentLine(raw)
 }
 
 // UpdateGitignoreFile idempotently appends `.maldrek.local.toml` to `<root>/.gitignore`.

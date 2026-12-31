@@ -249,7 +249,8 @@ func TestGitHooksRunPreCommitPrePushAndCommitMsg(t *testing.T) {
 
 	t.Run("PreCommitChecks", func(t *testing.T) {
 		t.Parallel()
-		repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+		strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)
+		repo, home, env := initTestGitRepo(t, strictTOML)
 		// Sync repo so CLAUDE.md exists and is in sync.
 		if _, err := installer.SyncRepo(ctx, repo, installer.SyncOptions{}); err != nil {
 			t.Fatalf("SyncRepo: %v", err)
@@ -345,7 +346,11 @@ func TestGitHooksRunPreCommitPrePushAndCommitMsg(t *testing.T) {
 
 	t.Run("PrePushForceDefaultReceiptExemptAndEveryCommit", func(t *testing.T) {
 		t.Parallel()
-		repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+		strictTOML := strings.Replace(
+			strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1),
+			`harnesses = ["claude"]`, "harnesses = [\"claude\"]\nrequire_specialist_skills = false", 1,
+		) + "\n[maldrek.workflow]\nstate_machine = \"off\"\n\n[maldrek.specialists]\nrequire_explicit_model = \"off\"\n"
+		repo, home, env := initTestGitRepo(t, strictTOML)
 		baseSHA := runTestGit(t, repo, "rev-parse", "HEAD")
 
 		// Create a diverging commit on another branch to simulate force-push.
@@ -440,7 +445,11 @@ func TestGitHooksRunPreCommitPrePushAndCommitMsg(t *testing.T) {
 
 	t.Run("PrePushFindingsHygieneGate", func(t *testing.T) {
 		t.Parallel()
-		repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+		strictTOML := strings.Replace(
+			strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1),
+			`harnesses = ["claude"]`, "harnesses = [\"claude\"]\nrequire_specialist_skills = false", 1,
+		) + "\n[maldrek.workflow]\nstate_machine = \"off\"\n\n[maldrek.specialists]\nrequire_explicit_model = \"off\"\n"
+		repo, home, env := initTestGitRepo(t, strictTOML)
 		zeroOID := strings.Repeat("0", 40)
 		now := time.Date(2026, 12, 22, 18, 0, 0, 0, time.UTC)
 
@@ -691,7 +700,11 @@ check_doc_readers = false
 
 	t.Run("PrePushR2HardeningDetachedMultiBranchCommitTreeAndPushPolicy", func(t *testing.T) {
 		t.Parallel()
-		repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+		strictTOML := strings.Replace(
+			strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1),
+			`harnesses = ["claude"]`, "harnesses = [\"claude\"]\nrequire_specialist_skills = false", 1,
+		) + "\n[maldrek.workflow]\nstate_machine = \"off\"\n\n[maldrek.specialists]\nrequire_explicit_model = \"off\"\n"
+		repo, home, env := initTestGitRepo(t, strictTOML)
 		zeroOID := strings.Repeat("0", 40)
 
 		// Seed a committed Dropped row on main so exempt-only drop deletion can be tested.
@@ -1021,7 +1034,9 @@ func TestHooksGuardPreAndPostToolUse(t *testing.T) {
 
 	t.Run("HardBan1LeadEditsGitPRAndAllowOnce", func(t *testing.T) {
 		t.Parallel()
-		repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+		strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
+			"\n[maldrek.workflow]\nstate_machine = \"off\"\n"
+		repo, home, env := initTestGitRepo(t, strictTOML)
 		outsideFile := filepath.Join(t.TempDir(), "scratch.md")
 		now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
 		opts := GuardOptions{HomeDir: home, Env: env, Now: func() time.Time { return now }}
@@ -1141,7 +1156,8 @@ func TestHooksGuardPreAndPostToolUse(t *testing.T) {
 
 	t.Run("ForcePushBlockedGlobsActiveFreezeProtectedAndExcluded", func(t *testing.T) {
 		t.Parallel()
-		repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+		strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)
+		repo, home, env := initTestGitRepo(t, strictTOML)
 		opts := GuardOptions{HomeDir: home, Env: env}
 
 		// Force-push denied for ALL sessions (even subagents).

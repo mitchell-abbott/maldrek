@@ -152,6 +152,9 @@ func DumpConfig(cfg *Config, full bool) (string, error) {
 		fmt.Sprintf("update_check = %s", tomlBool(cfg.Hygiene.UpdateCheck)),
 		fmt.Sprintf("update_check_ttl_hours = %d", cfg.Hygiene.UpdateCheckTTLHours),
 	)
+	if full || cfg.Hygiene.ConfigAntiTamper != pdef.HygieneConfigAntiTamper {
+		lines = append(lines, fmt.Sprintf("config_anti_tamper = %s", tomlStr(cfg.Hygiene.ConfigAntiTamper)))
+	}
 
 	lines = append(lines, "", "[maldrek.bar]")
 	if full || cfg.Bar.RealCasesOnly != pdef.BarRealCasesOnly {
@@ -183,6 +186,11 @@ func DumpConfig(cfg *Config, full bool) (string, error) {
 	)
 	lines = append(lines,
 		fmt.Sprintf("protected_files = %s", tomlStrList(cfg.Bar.ProtectedFiles)),
+	)
+	if full || cfg.Bar.ProtectedFilesMode != pdef.BarProtectedFilesMode {
+		lines = append(lines, fmt.Sprintf("protected_files_mode = %s", tomlStr(cfg.Bar.ProtectedFilesMode)))
+	}
+	lines = append(lines,
 		fmt.Sprintf("exempt_review_files = %s", tomlStrList(cfg.Bar.ExemptReviewFiles)),
 	)
 	if full || len(cfg.Bar.BlockedNewGlobs) > 0 {
@@ -231,6 +239,9 @@ func DumpConfig(cfg *Config, full bool) (string, error) {
 	}
 	if full || cfg.Workflow.NonConvergenceMode != pdef.WorkflowNonConvergenceMode {
 		wfLines = append(wfLines, fmt.Sprintf("non_convergence_mode = %s", tomlStr(cfg.Workflow.NonConvergenceMode)))
+	}
+	if full || cfg.Workflow.LeadDelegationMode != pdef.WorkflowLeadDelegationMode {
+		wfLines = append(wfLines, fmt.Sprintf("lead_delegation_mode = %s", tomlStr(cfg.Workflow.LeadDelegationMode)))
 	}
 	if full || cfg.Workflow.TriageArchitectTrigger != pdef.WorkflowTriageArchitectTrigger {
 		wfLines = append(wfLines, fmt.Sprintf("triage_architect_trigger = %s", tomlStr(cfg.Workflow.TriageArchitectTrigger)))
@@ -349,6 +360,7 @@ type UserConfigInitOptions struct {
 	ReceiptTTLDays                          *int
 	UpdateCheck                             *bool
 	UpdateCheckTTLHours                     *int
+	ConfigAntiTamper                        *string
 	SecurityAudit                           *bool
 	SecurityAuditMode                       *string
 	SecurityAuditPaths                      []string
@@ -363,6 +375,7 @@ type UserConfigInitOptions struct {
 	ReleaseAuditMode                        *string
 	ReleaseAuditPaths                       []string
 	HasReleaseAuditPaths                    bool
+	ProtectedFilesMode                      *string
 	HasBarAuditDefaults                     bool
 	Timezone                                string
 	ClockFormat                             string
@@ -374,6 +387,7 @@ type UserConfigInitOptions struct {
 	WorkflowSiblingsCheckedMode             *string
 	WorkflowFindingsHygieneMode             *string
 	WorkflowNonConvergenceMode              *string
+	WorkflowLeadDelegationMode              *string
 	WorkflowTriageArchitectTrigger          *string
 	WorkflowMultiLanePartition              *bool
 	WorkflowContextWindowTokens             *int
@@ -539,6 +553,16 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 	if opts.UpdateCheckTTLHours != nil {
 		hygChecked.UpdateCheckTTLHours = *opts.UpdateCheckTTLHours
 	}
+	if opts.ConfigAntiTamper != nil {
+		if !slices.Contains(ValidWorkflowEnforcementModes, *opts.ConfigAntiTamper) {
+			return "", newConfigError(
+				"hygiene.config_anti_tamper must be one of %s (got %q)",
+				strings.Join(ValidWorkflowEnforcementModes, ", "),
+				prescreens.RedactSecretsInText(*opts.ConfigAntiTamper),
+			)
+		}
+		hygChecked.ConfigAntiTamper = *opts.ConfigAntiTamper
+	}
 	if err := hygChecked.Validate(); err != nil {
 		return "", err
 	}
@@ -547,6 +571,7 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 	barChecked := DefaultBarConfig()
 	barChecked.VerifierAuditMode = pdef.BarVerifierAuditMode
 	barChecked.ReleaseAuditMode = pdef.BarReleaseAuditMode
+	barChecked.ProtectedFilesMode = pdef.BarProtectedFilesMode
 	if opts.SecurityAudit != nil {
 		barChecked.SecurityAudit = *opts.SecurityAudit
 	}
@@ -605,6 +630,16 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 	if opts.HasReleaseAuditPaths {
 		barChecked.ReleaseAuditPaths = nonNilStrings(opts.ReleaseAuditPaths)
 	}
+	if opts.ProtectedFilesMode != nil {
+		if !slices.Contains(ValidWorkflowEnforcementModes, *opts.ProtectedFilesMode) {
+			return "", newConfigError(
+				"bar.protected_files_mode must be one of %s (got %q)",
+				strings.Join(ValidWorkflowEnforcementModes, ", "),
+				prescreens.RedactSecretsInText(*opts.ProtectedFilesMode),
+			)
+		}
+		barChecked.ProtectedFilesMode = *opts.ProtectedFilesMode
+	}
 	if err := barChecked.Validate(); err != nil {
 		return "", err
 	}
@@ -640,6 +675,7 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 		setOptEnum(opts.WorkflowSiblingsCheckedMode, "workflow.siblings_checked_mode", ValidWorkflowEnforcementModes, &wfChecked.SiblingsCheckedMode),
 		setOptEnum(opts.WorkflowFindingsHygieneMode, "workflow.findings_hygiene_mode", ValidWorkflowEnforcementModes, &wfChecked.FindingsHygieneMode),
 		setOptEnum(opts.WorkflowNonConvergenceMode, "workflow.non_convergence_mode", ValidWorkflowEnforcementModes, &wfChecked.NonConvergenceMode),
+		setOptEnum(opts.WorkflowLeadDelegationMode, "workflow.lead_delegation_mode", ValidWorkflowEnforcementModes, &wfChecked.LeadDelegationMode),
 		setOptEnum(opts.WorkflowTriageArchitectTrigger, "workflow.triage_architect_trigger", ValidTriageArchitectTriggerModes, &wfChecked.TriageArchitectTrigger),
 	); err != nil {
 		return "", err
@@ -777,11 +813,15 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 	if opts.UpdateCheckTTLHours != nil {
 		lines = append(lines, fmt.Sprintf("update_check_ttl_hours = %d", hygChecked.UpdateCheckTTLHours))
 	}
+	if opts.ConfigAntiTamper != nil {
+		lines = append(lines, fmt.Sprintf("config_anti_tamper = %s", tomlStr(hygChecked.ConfigAntiTamper)))
+	}
 
 	emitSecAuditMode := opts.SecurityAuditMode != nil || opts.HasBarAuditDefaults
 	emitPerfAuditMode := opts.PerformanceAuditMode != nil || opts.HasBarAuditDefaults
 	emitVerAuditMode := opts.VerifierAuditMode != nil
 	emitRelAuditMode := opts.ReleaseAuditMode != nil
+	emitProtFilesMode := opts.ProtectedFilesMode != nil
 	if opts.SecurityAudit != nil ||
 		emitSecAuditMode ||
 		opts.HasSecurityAuditPaths ||
@@ -791,7 +831,8 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 		emitVerAuditMode ||
 		opts.HasVerifierAuditPaths ||
 		emitRelAuditMode ||
-		opts.HasReleaseAuditPaths {
+		opts.HasReleaseAuditPaths ||
+		emitProtFilesMode {
 		lines = append(lines, "", "[maldrek.bar]")
 		if opts.SecurityAudit != nil {
 			lines = append(lines, fmt.Sprintf("security_audit = %s", tomlBool(barChecked.SecurityAudit)))
@@ -823,6 +864,9 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 		if opts.HasReleaseAuditPaths {
 			lines = append(lines, fmt.Sprintf("release_audit_paths = %s", tomlStrList(barChecked.ReleaseAuditPaths)))
 		}
+		if emitProtFilesMode {
+			lines = append(lines, fmt.Sprintf("protected_files_mode = %s", tomlStr(barChecked.ProtectedFilesMode)))
+		}
 	}
 
 	lines = append(lines,
@@ -841,6 +885,7 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 		opts.WorkflowSiblingsCheckedMode != nil ||
 		opts.WorkflowFindingsHygieneMode != nil ||
 		opts.WorkflowNonConvergenceMode != nil ||
+		opts.WorkflowLeadDelegationMode != nil ||
 		opts.WorkflowTriageArchitectTrigger != nil ||
 		opts.WorkflowMultiLanePartition != nil ||
 		opts.WorkflowContextWindowTokens != nil
@@ -869,6 +914,9 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 		}
 		if opts.HasWorkflowDefaults || opts.WorkflowNonConvergenceMode != nil {
 			lines = append(lines, fmt.Sprintf("non_convergence_mode = %s", tomlStr(wfChecked.NonConvergenceMode)))
+		}
+		if opts.HasWorkflowDefaults || opts.WorkflowLeadDelegationMode != nil {
+			lines = append(lines, fmt.Sprintf("lead_delegation_mode = %s", tomlStr(wfChecked.LeadDelegationMode)))
 		}
 		if opts.HasWorkflowDefaults || opts.WorkflowTriageArchitectTrigger != nil {
 			lines = append(lines, fmt.Sprintf("triage_architect_trigger = %s", tomlStr(wfChecked.TriageArchitectTrigger)))
