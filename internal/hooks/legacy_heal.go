@@ -1127,21 +1127,10 @@ func healLegacyGlobalRulesWithOpts(home string, resolveOpts config.ResolveOption
 			continue
 		}
 		if !rt.renamed {
-			var input string
-			if markers.HasMarkers(raw) {
-				cleaned, _, merr := markers.RemoveLegacyManagedBlock(raw, rulePath)
-				if merr != nil {
-					report.Warnings = append(report.Warnings, fmt.Sprintf("malformed legacy markers in global rule %s: %s", prescreens.RedactSecretsInText(rulePath), prescreens.RedactSecretsInText(merr.Error())))
-					continue
-				}
-				input = cleaned
-			} else if !markers.HasLegacyMarkers(raw) {
-				if _, _, merr := markers.RemoveLegacyManagedBlock(raw, rulePath); merr != nil {
-					report.Warnings = append(report.Warnings, fmt.Sprintf("malformed legacy markers in global rule %s: %s", prescreens.RedactSecretsInText(rulePath), prescreens.RedactSecretsInText(merr.Error())))
-				}
+			input, merr := markers.PrepareLegacyMarkersForUpsert(raw, rulePath)
+			if merr != nil {
+				report.Warnings = append(report.Warnings, fmt.Sprintf("malformed legacy markers in global rule %s: %s", prescreens.RedactSecretsInText(rulePath), prescreens.RedactSecretsInText(merr.Error())))
 				continue
-			} else {
-				input, _ = markers.SwapLegacyMarkers(raw)
 			}
 			updated, uerr := markers.UpsertManagedBlock(input, blockBody, rulePath)
 			if uerr != nil {
@@ -1193,17 +1182,12 @@ func healLegacyGlobalRulesWithOpts(home string, resolveOpts config.ResolveOption
 				report.Warnings = append(report.Warnings, fmt.Sprintf("unable to read target global rule %s: %s", prescreens.RedactSecretsInText(targetPath), prescreens.RedactSecretsInText(trErr.Error())))
 				continue
 			}
-			existingTarget = tRaw
-			if markers.HasMarkers(existingTarget) {
-				cleanedTarget, _, tmErr := markers.RemoveLegacyManagedBlock(existingTarget, targetPath)
-				if tmErr != nil {
-					report.Warnings = append(report.Warnings, fmt.Sprintf("malformed legacy markers in target global rule %s: %s", prescreens.RedactSecretsInText(targetPath), prescreens.RedactSecretsInText(tmErr.Error())))
-					continue
-				}
-				existingTarget = cleanedTarget
-			} else if markers.HasLegacyMarkers(existingTarget) {
-				existingTarget, _ = markers.SwapLegacyMarkers(existingTarget)
+			targetInput, tmErr := markers.PrepareLegacyMarkersForUpsert(tRaw, targetPath)
+			if tmErr != nil {
+				report.Warnings = append(report.Warnings, fmt.Sprintf("malformed legacy markers in target global rule %s: %s", prescreens.RedactSecretsInText(targetPath), prescreens.RedactSecretsInText(tmErr.Error())))
+				continue
 			}
+			existingTarget = targetInput
 		}
 		updatedTarget, uerr := markers.UpsertManagedBlock(existingTarget, blockBody, targetPath)
 		if uerr != nil {

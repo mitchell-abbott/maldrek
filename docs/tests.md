@@ -710,6 +710,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestRemoveManagedBlockPreservesEOLAndHandlesAllPositions`: Verifies managed-block removal across standalone, leading, middle, trailing, and absent positions while preserving surrounding line endings.
 - `TestMarkersIgnoreInlineProseAndFencedCodeBlocks`: Verifies that marker scanning, extraction, upsert, and removal ignore inline prose mentions and backtick/tilde fenced code blocks.
 - `TestLegacyMarkerHelpers`: Ignores fenced legacy markers across detection, swapping, and removal while swapping standalone legacy markers and preserving surrounding fenced examples and CRLF line endings.
+- `TestPrepareLegacyMarkersForUpsert`: Verifies `PrepareLegacyMarkersForUpsert` across absent, valid, and malformed canonical/legacy marker combinations—swapping valid legacy-only blocks in place, removing disjoint legacy blocks when canonical markers coexist, failing closed on malformed legacy markers and overlapping or interleaved canonical/legacy blocks, preserving CRLF line endings, and ignoring markers inside fenced code blocks.
 
 ### internal/mdutil/mdutil_test.go
 

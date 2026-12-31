@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `fix/legacy-ci-and-precommit-migration` | Dec 30, 2026, 7:11 PM CST | In Progress (Round 2 fixes) | Remediated all 14 triaged v3.0.0 pre-release security findings and stale PR #534 doc descriptions; cleared Round 2 frozen 7-pass sweep (0/0/0/0) and 12-lane main..HEAD security re-audit (0 Critical \| 0 High \| 0 Medium \| 0 Low). |
+| `fix/legacy-ci-and-precommit-migration` | Dec 30, 2026, 7:11 PM CST | In Progress (Round 3 fix R2-1) | Round 3 fix (R2-1) -> pre-commit fix-verify -> fresh frozen sweep -> PR to release/next |
 
 ## Active Branch Steps & Kept Findings
 
@@ -80,6 +80,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `R1-10` | Keep | Bar #4 (Low) | Fixed | docs/configuration.md & docs/how-it-works.md: update heading to All 16 Base Diagnostics, promote legacy_migration to base #8 (renumbering #9..#16), and sync R1-8/R1-3/R1-4 documentation. |
 | `R1-11` | Keep | Bar #1 (Low) | Fixed | internal/hooks/legacy_heal.go: extract migrateAndRefreshStructuredRepoHook and refreshRepoHarnessHook to deduplicate JSON/YAML repo hook migration and refresh logic. |
 | `R1-12` | Keep | Bar #1 (Low) | Fixed | internal/doctor/doctor.go: remove dead 3-line checkLocalConfig wrapper. |
+| `R2-1` | Keep | Bar #1 (Medium) | Fixed | internal/markers/markers.go + 8 call sites in internal/hooks/legacy_heal.go, internal/installer/{install_global,legacy_migrate,sync}.go: extract markers.PrepareLegacyMarkersForUpsert so malformed-legacy-only and overlapping dual-marker files fail closed across all upsert-prep sinks and eliminate 8-site Rule-of-Three clone. |
 
 ## Completed Branches
 

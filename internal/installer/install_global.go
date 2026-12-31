@@ -814,17 +814,9 @@ func upsertGlobalRuleFile(harness, target string, dryRun bool) (InstallAction, e
 		return InstallAction{}, &config.ConfigError{Msg: serr.Error(), Err: serr}
 	}
 
-	upsertInput := existing
-	if markers.HasMarkers(upsertInput) {
-		cleaned, _, merr := markers.RemoveLegacyManagedBlock(upsertInput, target)
-		if merr != nil {
-			return InstallAction{}, merr
-		}
-		upsertInput = cleaned
-	} else if markers.HasLegacyMarkers(upsertInput) {
-		if swapped, ok := markers.SwapLegacyMarkers(upsertInput); ok {
-			upsertInput = swapped
-		}
+	upsertInput, err := markers.PrepareLegacyMarkersForUpsert(existing, target)
+	if err != nil {
+		return InstallAction{}, err
 	}
 	desired, err := markers.UpsertManagedBlock(upsertInput, block, target)
 	if err != nil {

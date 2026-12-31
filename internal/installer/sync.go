@@ -372,48 +372,35 @@ func SyncRepo(ctx context.Context, repoRoot string, opts SyncOptions) (*SyncRepo
 		renderInput := pre.content
 		if opts.Check || opts.DryRun {
 			if pre.existed {
-				if markers.HasMarkers(pre.content) {
-					cleaned, _, merr := markers.RemoveLegacyManagedBlock(pre.content, target.RelPath)
-					if merr != nil {
-						report.Errors = append(report.Errors, merr.Error())
-						report.Results = append(report.Results, FileSyncResult{
-							RelPath:   target.RelPath,
-							Status:    "error",
-							BytesSize: len(pre.content),
-							MaxBytes:  target.MaxBytes,
-						})
-						continue
-					}
-					renderInput = cleaned
-				} else if markers.HasLegacyMarkers(pre.content) {
-					if swapped, ok := markers.SwapLegacyMarkers(pre.content); ok {
-						renderInput = swapped
-					}
+				prepared, merr := markers.PrepareLegacyMarkersForUpsert(pre.content, target.RelPath)
+				if merr != nil {
+					report.Errors = append(report.Errors, merr.Error())
+					report.Results = append(report.Results, FileSyncResult{
+						RelPath:   target.RelPath,
+						Status:    "error",
+						BytesSize: len(pre.content),
+						MaxBytes:  target.MaxBytes,
+					})
+					continue
 				}
+				renderInput = prepared
 			} else if target.Kind == harnesses.TargetKindCopilotInstructions && rootExists {
 				const legacyCopilotRel = ".github/instructions/stewardkit.instructions.md"
 				if legAbs, lerr := fsutil.EnsureContained(root, legacyCopilotRel); lerr == nil {
 					if legInfo, serr := os.Lstat(legAbs); serr == nil && legInfo.Mode().IsRegular() {
 						if legRaw, rerr := fsutil.ReadRegularUTF8Bounded(legAbs, MaxManagedFileBytes); rerr == nil {
-							if markers.HasMarkers(legRaw) {
-								cleaned, _, merr := markers.RemoveLegacyManagedBlock(legRaw, legacyCopilotRel)
-								if merr != nil {
-									report.Errors = append(report.Errors, merr.Error())
-									report.Results = append(report.Results, FileSyncResult{
-										RelPath:   target.RelPath,
-										Status:    "error",
-										BytesSize: len(legRaw),
-										MaxBytes:  target.MaxBytes,
-									})
-									continue
-								}
-								renderInput = cleaned
-							} else if markers.HasLegacyMarkers(legRaw) {
-								swapped, _ := markers.SwapLegacyMarkers(legRaw)
-								renderInput = swapped
-							} else {
-								renderInput = legRaw
+							prepared, merr := markers.PrepareLegacyMarkersForUpsert(legRaw, legacyCopilotRel)
+							if merr != nil {
+								report.Errors = append(report.Errors, merr.Error())
+								report.Results = append(report.Results, FileSyncResult{
+									RelPath:   target.RelPath,
+									Status:    "error",
+									BytesSize: len(legRaw),
+									MaxBytes:  target.MaxBytes,
+								})
+								continue
 							}
+							renderInput = prepared
 						}
 					}
 				}

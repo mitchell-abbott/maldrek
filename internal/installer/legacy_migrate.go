@@ -862,14 +862,10 @@ func migrateLegacyArtifacts(root string, check, dryRun bool, cfg *config.Config)
 		if spec.rewriteHooks {
 			out = strings.ReplaceAll(out, "stewardkit hooks ", "maldrek hooks ")
 		} else {
-			if markers.HasMarkers(out) {
-				cleaned, _, merr := markers.RemoveLegacyManagedBlock(out, spec.source)
-				if merr != nil {
-					return actions, merr
-				}
-				out = cleaned
-			} else if markers.HasLegacyMarkers(out) {
-				out, _ = markers.SwapLegacyMarkers(out)
+			var merr error
+			out, merr = markers.PrepareLegacyMarkersForUpsert(out, spec.source)
+			if merr != nil {
+				return actions, merr
 			}
 			if spec.target == ".cursor/rules/maldrek.mdc" && renderBlock != "" && markers.HasMarkers(out) {
 				upserted, uerr := markers.UpsertManagedBlock(out, renderBlock, spec.target)
@@ -908,19 +904,12 @@ func migrateLegacyArtifacts(root string, check, dryRun bool, cfg *config.Config)
 			if rerr != nil {
 				return actions, &config.ConfigError{Msg: rerr.Error(), Err: rerr}
 			}
-			hasCanonical := markers.HasMarkers(raw)
+			canonStarts, canonEnds := markers.ScanMarkers(raw)
 			legStarts, legEnds := markers.ScanLegacyMarkers(raw)
-			hasAnyLegacy := len(legStarts) > 0 || len(legEnds) > 0
-			if hasCanonical || hasAnyLegacy {
-				prepared := raw
-				if hasCanonical && hasAnyLegacy {
-					cleaned, _, merr := markers.RemoveLegacyManagedBlock(raw, cursorTarget)
-					if merr != nil {
-						return actions, merr
-					}
-					prepared = cleaned
-				} else if !hasCanonical && markers.HasLegacyMarkers(raw) {
-					prepared, _ = markers.SwapLegacyMarkers(raw)
+			if len(canonStarts) > 0 || len(canonEnds) > 0 || len(legStarts) > 0 || len(legEnds) > 0 {
+				prepared, merr := markers.PrepareLegacyMarkersForUpsert(raw, cursorTarget)
+				if merr != nil {
+					return actions, merr
 				}
 				upserted, uerr := markers.UpsertManagedBlock(prepared, renderBlock, cursorTarget)
 				if uerr != nil {
@@ -979,21 +968,9 @@ func migrateLegacyRuleMarkers(root string, check, dryRun bool, cfg *config.Confi
 		if len(legStarts) == 0 && len(legEnds) == 0 {
 			continue
 		}
-		updated := raw
-		if markers.HasMarkers(raw) {
-			cleaned, _, merr := markers.RemoveLegacyManagedBlock(raw, rel)
-			if merr != nil {
-				return actions, merr
-			}
-			updated = cleaned
-		} else if markers.HasLegacyMarkers(raw) {
-			swapped, changed := markers.SwapLegacyMarkers(raw)
-			if !changed || swapped == raw {
-				continue
-			}
-			updated = swapped
-		} else {
-			continue
+		updated, merr := markers.PrepareLegacyMarkersForUpsert(raw, rel)
+		if merr != nil {
+			return actions, merr
 		}
 		if renderBlock != "" {
 			upserted, uerr := markers.UpsertManagedBlock(updated, renderBlock, rel)

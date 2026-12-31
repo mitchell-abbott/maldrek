@@ -1413,6 +1413,34 @@ func TestHealLegacyGlobalRulesDualMarkers(t *testing.T) {
 		if string(gotUnclosed) != unclosed {
 			t.Fatalf("file modified despite unclosed legacy marker: %q", string(gotUnclosed))
 		}
+
+		// Reversed and duplicate malformed-legacy-only markers (no canonical block) fail closed.
+		for _, tc := range []struct {
+			name    string
+			content string
+		}{
+			{
+				name:    "reversed legacy only",
+				content: "# Header\n<!-- stewardkit:end -->\nswapped\n<!-- stewardkit:start -->\n",
+			},
+			{
+				name:    "duplicate legacy start only",
+				content: "# Header\n<!-- stewardkit:start -->\nfirst\n<!-- stewardkit:start -->\nsecond\n<!-- stewardkit:end -->\n",
+			},
+		} {
+			if err := os.WriteFile(claudeRule, []byte(tc.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			repLegacyOnly := &LegacyHealReport{Actions: []LegacyHealAction{}, Warnings: []string{}}
+			healLegacyGlobalRulesWithOpts(home, resolveOpts, false, repLegacyOnly)
+			if repLegacyOnly.Triggered || len(repLegacyOnly.Warnings) != 1 || !strings.Contains(repLegacyOnly.Warnings[0], "malformed legacy markers") {
+				t.Fatalf("%s: expected fail-closed warning, got %+v", tc.name, repLegacyOnly)
+			}
+			gotLegacyOnly, _ := os.ReadFile(claudeRule)
+			if string(gotLegacyOnly) != tc.content {
+				t.Fatalf("%s: file modified despite malformed legacy-only markers: %q", tc.name, string(gotLegacyOnly))
+			}
+		}
 	})
 
 	t.Run("renamed roo target with dual markers cleans both and fails closed on malformed target", func(t *testing.T) {
@@ -1462,6 +1490,38 @@ func TestHealLegacyGlobalRulesDualMarkers(t *testing.T) {
 		afterTgt, _ := os.ReadFile(targetRoo)
 		if string(afterLeg) != badLegacyRoo || string(afterTgt) != badTargetRoo {
 			t.Fatal("expected both files untouched on malformed target legacy markers")
+		}
+
+		// Reversed and duplicate malformed-legacy-only markers in existing target (no canonical block) fail closed.
+		for _, tc := range []struct {
+			name    string
+			content string
+		}{
+			{
+				name:    "reversed legacy only in target",
+				content: "# Target\n<!-- stewardkit:end -->\nswapped\n<!-- stewardkit:start -->\n",
+			},
+			{
+				name:    "duplicate legacy start only in target",
+				content: "# Target\n<!-- stewardkit:start -->\nfirst\n<!-- stewardkit:start -->\nsecond\n<!-- stewardkit:end -->\n",
+			},
+		} {
+			if err := os.WriteFile(legacyRoo, []byte(badLegacyRoo), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(targetRoo, []byte(tc.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			repLegOnly := &LegacyHealReport{Actions: []LegacyHealAction{}, Warnings: []string{}}
+			healLegacyGlobalRulesWithOpts(home, resolveOpts, false, repLegOnly)
+			if repLegOnly.Triggered || len(repLegOnly.Warnings) != 1 || !strings.Contains(repLegOnly.Warnings[0], "malformed legacy markers in target global rule") {
+				t.Fatalf("%s: expected fail-closed warning, got %+v", tc.name, repLegOnly)
+			}
+			gotLeg, _ := os.ReadFile(legacyRoo)
+			gotTgt, _ := os.ReadFile(targetRoo)
+			if string(gotLeg) != badLegacyRoo || string(gotTgt) != tc.content {
+				t.Fatalf("%s: expected both files untouched on malformed legacy-only target markers", tc.name)
+			}
 		}
 	})
 }
