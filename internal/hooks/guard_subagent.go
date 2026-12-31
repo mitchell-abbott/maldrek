@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -357,13 +358,66 @@ func indexFoldASCII(s, lowerNeedle string) int {
 }
 
 type boundSkillMeta struct {
-	domain          string
-	loadedSkill     string
-	tier            string
-	effort          string
-	reservedSteward bool
-	invalidReason   string
-	unsafeReason    string
+	domain             string
+	loadedSkill        string
+	tier               string
+	effort             string
+	reservedSteward    bool
+	invalidReason      string
+	legacyGateDWarning string
+	unsafeReason       string
+}
+
+var legacyGateDDowngradableCodes = map[string]bool{
+	"missing_hard_blocker":        true,
+	"adversarial_mission_framing": true,
+	"vendor_model_name":           true,
+}
+
+func isSemverMajorBelow(raw string, maxMajor int) bool {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return false
+	}
+	s = strings.TrimPrefix(s, "v")
+	s = strings.TrimPrefix(s, "V")
+	if idx := strings.IndexAny(s, ".-+"); idx >= 0 {
+		s = s[:idx]
+	}
+	major, err := strconv.Atoi(s)
+	if err != nil {
+		return false
+	}
+	return major >= 0 && major < maxMajor
+}
+
+func isLegacyPreV3RepoSpecialist(repoRel string, isRepoSpec bool, fm map[string]string) bool {
+	if repoRel == "" {
+		return false
+	}
+	isLegacyPath := strings.HasPrefix(strings.ToLower(repoRel), ".stewardkit/specialists/")
+	if !isRepoSpec && !isLegacyPath {
+		return false
+	}
+	if isLegacyPath {
+		return true
+	}
+	if fm == nil {
+		return false
+	}
+	return strings.TrimSpace(fm["stewardkit_version"]) != "" || isSemverMajorBelow(fm["maldrek_version"], 3)
+}
+
+func allSkillErrorsInSet(errs []skills.ValidationIssue, allowed map[string]bool) bool {
+	if len(errs) == 0 {
+		return false
+	}
+	for _, iss := range errs {
+		if !allowed[iss.Code] {
+			return false
+		}
+	}
+	return true
 }
 
 func isSwarmMonitorSkill(parentBase string, fm map[string]string) bool {
@@ -457,8 +511,10 @@ func resolveSkillMetaFromData(
 		return meta
 	}
 	isRepoSpec := false
+	isLegacyStewardkitSpec := false
 	repoDomain := ""
 	if repoRel != "" {
+		isLegacyStewardkitSpec = strings.HasPrefix(strings.ToLower(repoRel), ".stewardkit/specialists/")
 		if extracted, ok := extractRepoSpecialistDomain(repoRel, cfg, caseInsensitive, opts.Platform); ok {
 			isRepoSpec = true
 			repoDomain = extracted
@@ -497,7 +553,7 @@ func resolveSkillMetaFromData(
 		}
 	}
 
-	if isRepoSpec || isCacheSpec || isTailoredFM {
+	if isRepoSpec || isLegacyStewardkitSpec || isCacheSpec || isTailoredFM {
 		safePath := prescreens.RedactSecretsInText(rawPath)
 		if oversize {
 			meta.invalidReason = fmt.Sprintf("referenced specialist skill %q exceeds maximum size of %d bytes", safePath, skills.MaxSkillReadBytes)
@@ -546,8 +602,17 @@ func resolveSkillMetaFromData(
 			if detail == "" {
 				detail = "failed Gate A-E validation"
 			}
-			meta.invalidReason = fmt.Sprintf("referenced specialist skill %q failed Gate A-E validation: %s", safePath, detail)
-			return meta
+			if valRes != nil && isLegacyPreV3RepoSpecialist(repoRel, isRepoSpec, fm) &&
+				allSkillErrorsInSet(valRes.Errors, legacyGateDDowngradableCodes) {
+				meta.legacyGateDWarning = fmt.Sprintf(
+					"Legacy pre-v3 repo specialist %q has Gate D body drift (%s). Allowed during migration; update its Markdown body + generated_at via specialist-author and run 'maldrek skills sync-metadata'.",
+					safePath,
+					detail,
+				)
+			} else {
+				meta.invalidReason = fmt.Sprintf("referenced specialist skill %q failed Gate A-E validation: %s", safePath, detail)
+				return meta
+			}
 		}
 	}
 	return meta
@@ -564,6 +629,7 @@ type subagentBoundResolution struct {
 	explicitReservedStewardRef bool
 	explicitLoadedSkillRef     bool
 	invalidSkillReason         string
+	legacyWarnings             []string
 	unsafeSkillReason          string
 }
 
@@ -698,6 +764,12 @@ func (r *subagentSkillResolver) resolveBoundInfo(
 	explicitReservedStewardRef := false
 	explicitLoadedSkillRef := false
 	invalidSkillReason := ""
+	var legacyWarnings []string
+	appendLegacyWarning := func(w string) {
+		if w != "" && !slices.Contains(legacyWarnings, w) {
+			legacyWarnings = append(legacyWarnings, w)
+		}
+	}
 	unsafeSkillReason := ""
 
 	recordDomainMeta := func(meta boundSkillMeta) {
@@ -728,6 +800,9 @@ func (r *subagentSkillResolver) resolveBoundInfo(
 			}
 			if meta.invalidReason != "" && invalidSkillReason == "" {
 				invalidSkillReason = meta.invalidReason
+			}
+			if meta.legacyGateDWarning != "" {
+				appendLegacyWarning(meta.legacyGateDWarning)
 			}
 			recordDomainMeta(meta)
 			return meta.domain, meta.domain != ""
@@ -764,6 +839,9 @@ func (r *subagentSkillResolver) resolveBoundInfo(
 		}
 		if meta.invalidReason != "" && invalidSkillReason == "" {
 			invalidSkillReason = meta.invalidReason
+		}
+		if meta.legacyGateDWarning != "" {
+			appendLegacyWarning(meta.legacyGateDWarning)
 		}
 		recordDomainMeta(meta)
 		return meta.domain, meta.domain != ""
@@ -814,6 +892,7 @@ func (r *subagentSkillResolver) resolveBoundInfo(
 		explicitReservedStewardRef: explicitReservedStewardRef,
 		explicitLoadedSkillRef:     explicitLoadedSkillRef,
 		invalidSkillReason:         invalidSkillReason,
+		legacyWarnings:             legacyWarnings,
 		unsafeSkillReason:          unsafeSkillReason,
 	}
 	if len(loadedSet) > 0 {
@@ -2089,6 +2168,9 @@ func checkPreToolUseSubagentSpawn(
 		}
 		if bound.unsafeSkillReason != "" {
 			return denyGuardDecision(cfg.Mode, event, "invalid_specialist_skill", bound.unsafeSkillReason), nil
+		}
+		for _, lw := range bound.legacyWarnings {
+			appendAdvisory(lw)
 		}
 
 		if enforced {

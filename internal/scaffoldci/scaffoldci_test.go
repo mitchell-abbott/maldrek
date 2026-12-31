@@ -1033,3 +1033,103 @@ func TestScaffoldCILegacyConfigFallback(t *testing.T) {
 		t.Fatalf("expected planned actions from ScaffoldCI on legacy repo, got %+v", rep)
 	}
 }
+
+func TestInspectLegacyCIWorkflowAndPinResolution(t *testing.T) {
+	t.Run("scaffolded_with_check_bar_custom_branch_and_v2_pin", func(t *testing.T) {
+		wf := strings.Join([]string{
+			"name: StewardKit Checks",
+			"on:",
+			"  push:",
+			`    branches: ["release/v2"]`,
+			"  pull_request:",
+			`    branches: ["release/v2"]`,
+			"jobs:",
+			"  stewardkit:",
+			"    runs-on: ubuntu-latest",
+			"    steps:",
+			"      - name: Install stewardkit binary",
+			"        run: |",
+			`          REPO="mitchell-abbott/stewardkit"`,
+			`          TAG="${STEWARDKIT_VERSION:-v2.4.1}"`,
+			"      - name: Check automated Bar gates",
+			"        run: stewardkit check-bar --base origin/release/v2 --json",
+			"",
+		}, "\n")
+		info, ok := InspectLegacyCIWorkflow(wf)
+		if !ok {
+			t.Fatal("expected scaffolded v2 workflow to be detected")
+		}
+		if !info.WithCheckBar {
+			t.Error("expected WithCheckBar=true")
+		}
+		if info.BaseBranch != "release/v2" {
+			t.Errorf("expected BaseBranch=release/v2, got %q", info.BaseBranch)
+		}
+		if info.LegacyPinVersion != "v2.4.1" {
+			t.Errorf("expected LegacyPinVersion=v2.4.1, got %q", info.LegacyPinVersion)
+		}
+	})
+
+	t.Run("scaffolded_without_check_bar_unpinned_scalar_branch", func(t *testing.T) {
+		wf := strings.Join([]string{
+			"name: StewardKit Checks",
+			"on:",
+			"  pull_request:",
+			"    branches: trunk",
+			"jobs:",
+			"  stewardkit:",
+			"    runs-on: ubuntu-latest",
+			"    steps:",
+			"      - name: Install",
+			"        run: |",
+			`          TAG="${STEWARDKIT_VERSION:-}"`,
+			`          echo "https://github.com/mitchell-abbott/stewardkit/releases"`,
+			"",
+		}, "\n")
+		info, ok := InspectLegacyCIWorkflow(wf)
+		if !ok {
+			t.Fatal("expected scaffolded v2 workflow to be detected")
+		}
+		if info.WithCheckBar || info.LegacyPinVersion != "" || info.BaseBranch != "trunk" {
+			t.Errorf("unexpected info: %+v", info)
+		}
+	})
+
+	t.Run("rejects_custom_non_scaffolded_and_invalid_yaml", func(t *testing.T) {
+		custom := "name: Custom CI\non:\n  push:\n    branches: [main]\njobs:\n  test:\n    steps:\n      - run: go test ./...\n"
+		if _, ok := InspectLegacyCIWorkflow(custom); ok {
+			t.Error("expected custom workflow rejected")
+		}
+		if _, ok := InspectLegacyCIWorkflow("name: StewardKit Checks\njobs:\n  stewardkit:\n    steps:\n      - run: echo hello\n"); ok {
+			t.Error("expected workflow without installer signature rejected")
+		}
+		if _, ok := InspectLegacyCIWorkflow(":::invalid: [yaml"); ok {
+			t.Error("expected invalid YAML rejected")
+		}
+	})
+
+	t.Run("resolve_migrated_pin_version", func(t *testing.T) {
+		if got := ResolveMigratedPinVersion(""); got != "" {
+			t.Errorf("unpinned: got %q, want empty", got)
+		}
+		if got := ResolveMigratedPinVersion("v3.2.1"); got != "v3.2.1" {
+			t.Errorf("v3 pin: got %q, want v3.2.1", got)
+		}
+		if got := ResolveMigratedPinVersion("3.2.1"); got != "v3.2.1" {
+			t.Errorf("v3 pin without v: got %q, want v3.2.1", got)
+		}
+
+		origVer := version.Version
+		t.Cleanup(func() { version.Version = origVer })
+
+		version.Version = "3.0.1"
+		if got := ResolveMigratedPinVersion("v2.3.0"); got != "v3.0.1" {
+			t.Errorf("v2 pin with v3.0.1 binary: got %q, want v3.0.1", got)
+		}
+
+		version.Version = "dev"
+		if got := ResolveMigratedPinVersion("v2.3.0"); got != "" {
+			t.Errorf("v2 pin with dev binary: got %q, want empty", got)
+		}
+	})
+}

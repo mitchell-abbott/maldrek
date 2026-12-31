@@ -814,7 +814,11 @@ func upsertGlobalRuleFile(harness, target string, dryRun bool) (InstallAction, e
 		return InstallAction{}, &config.ConfigError{Msg: serr.Error(), Err: serr}
 	}
 
-	desired, err := markers.UpsertManagedBlock(existing, block, target)
+	upsertInput, err := markers.PrepareLegacyMarkersForUpsert(existing, target)
+	if err != nil {
+		return InstallAction{}, err
+	}
+	desired, err := markers.UpsertManagedBlock(upsertInput, block, target)
 	if err != nil {
 		return InstallAction{}, err
 	}
@@ -879,6 +883,14 @@ func uninstallGlobalRuleFile(harness, target string, dryRun bool) (InstallAction
 	updated, removed, err := markers.RemoveManagedBlock(existing, target)
 	if err != nil {
 		return InstallAction{}, err
+	}
+	legUpdated, legRemoved, legErr := markers.RemoveLegacyManagedBlock(updated, target)
+	if legErr != nil {
+		return InstallAction{}, legErr
+	}
+	if legRemoved {
+		updated = legUpdated
+		removed = true
 	}
 	if !removed {
 		return InstallAction{

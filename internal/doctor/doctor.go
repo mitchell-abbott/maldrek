@@ -34,10 +34,12 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
 	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
+	"github.com/mitchell-abbott/maldrek/v3/internal/markers"
 	"github.com/mitchell-abbott/maldrek/v3/internal/nits"
 	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 	"github.com/mitchell-abbott/maldrek/v3/internal/scaffoldci"
 	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/templates"
 	"github.com/mitchell-abbott/maldrek/v3/internal/testparity"
 	"github.com/mitchell-abbott/maldrek/v3/internal/testparsers"
 	"github.com/mitchell-abbott/maldrek/v3/internal/version"
@@ -68,6 +70,19 @@ type StateDiskUsageCheckFunc func(ctx context.Context, repoRoot string, cfg *con
 // available (injected from internal/cli to avoid importing internal/hygiene).
 type UpdateCheckFunc func(ctx context.Context, cfg *config.Config, opts DoctorOptions) (checks.CheckResult, bool)
 
+// LegacyHooksAudit holds read-only legacy hook and user-installation findings
+// supplied to doctor via DoctorOptions.LegacyHooksChecker.
+type LegacyHooksAudit struct {
+	RepoItems    []string
+	UserItems    []string
+	ClaudePlugin string
+	Warnings     []string
+}
+
+// LegacyHooksCheckFunc optionally inspects legacy repo/git hooks and user-level
+// legacy artifacts (injected from internal/cli to avoid a doctor -> hooks import cycle).
+type LegacyHooksCheckFunc func(ctx context.Context, repoRoot string, cfg *config.Config, opts DoctorOptions) LegacyHooksAudit
+
 // DoctorOptions configures RunDoctor execution.
 type DoctorOptions struct {
 	HomeDir                 string
@@ -77,6 +92,7 @@ type DoctorOptions struct {
 	WorkflowChecker         WorkflowCheckFunc
 	StateDiskUsageChecker   StateDiskUsageCheckFunc
 	UpdateChecker           UpdateCheckFunc
+	LegacyHooksChecker      LegacyHooksCheckFunc
 	AllowMissingSpecialists bool
 	CacheDirOverride        string
 	Now                     *time.Time
@@ -1841,7 +1857,10 @@ func checkUserConfig(ucPath string, loaded bool, mode, userConfigError string) c
 	}
 }
 
-func checkLocalConfig(localOverrides []string, localConfigError string, active bool) checks.CheckResult {
+func checkLocalConfigWithFilename(filename string, localOverrides []string, localConfigError string, active bool) checks.CheckResult {
+	if strings.TrimSpace(filename) == "" {
+		filename = config.LocalConfigFilename
+	}
 	if localConfigError != "" {
 		return checks.CheckResult{
 			Name:   "local_config",
@@ -1854,7 +1873,7 @@ func checkLocalConfig(localOverrides []string, localConfigError string, active b
 			return checks.CheckResult{
 				Name:   "local_config",
 				Status: checks.StatusPass,
-				Detail: fmt.Sprintf("active overrides in %s: %s", config.LocalConfigFilename, strings.Join(localOverrides, ", ")),
+				Detail: fmt.Sprintf("active overrides in %s: %s", filename, strings.Join(localOverrides, ", ")),
 			}
 		}
 		return checks.CheckResult{
@@ -1862,7 +1881,7 @@ func checkLocalConfig(localOverrides []string, localConfigError string, active b
 			Status: checks.StatusPass,
 			Detail: fmt.Sprintf(
 				"valid overrides in %s (inactive until %s is valid): %s",
-				config.LocalConfigFilename,
+				filename,
 				config.ConfigFilename,
 				strings.Join(localOverrides, ", "),
 			),
@@ -1871,7 +1890,7 @@ func checkLocalConfig(localOverrides []string, localConfigError string, active b
 	return checks.CheckResult{
 		Name:   "local_config",
 		Status: checks.StatusPass,
-		Detail: fmt.Sprintf("no %s overrides", config.LocalConfigFilename),
+		Detail: fmt.Sprintf("no %s overrides", filename),
 	}
 }
 
@@ -2671,11 +2690,23 @@ func checkConfigBackfill(
 	}
 	var hints []string
 	if cfg.Mode == config.ModeProject && sharedConfigError == "" {
-		if rawText, rerr := fsutil.ReadRegularUTF8InRoot(repoRoot, config.ConfigFilename, config.MaxConfigBytes); rerr == nil {
-			if res, berr := config.BackfillProjectConfigTOML(rawText, config.ConfigFilename); berr == nil && res != nil && res.Action == "updated" {
-				hints = append(hints, fmt.Sprintf("%s %s — run `maldrek sync --backfill-config`", config.ConfigFilename, summarizeMissingBackfillDefaults(res.Changes)))
+		configLabel := config.ConfigFilename
+		rawText, rerr := fsutil.ReadRegularUTF8InRoot(repoRoot, config.ConfigFilename, config.MaxConfigBytes)
+		if errors.Is(rerr, os.ErrNotExist) {
+			if legRaw, lerr := fsutil.ReadRegularUTF8InRoot(repoRoot, config.LegacyConfigFilename, config.MaxConfigBytes); lerr == nil {
+				if rewritten, _, werr := config.RewriteLegacyTOMLHeaders(legRaw, true); werr == nil {
+					rawText = rewritten
+					configLabel = config.LegacyConfigFilename
+					rerr = nil
+				}
 			}
 		}
+		if rerr == nil {
+			if res, berr := config.BackfillProjectConfigTOML(rawText, configLabel); berr == nil && res != nil && res.Action == "updated" {
+				hints = append(hints, fmt.Sprintf("%s %s — run `maldrek sync --backfill-config`", configLabel, summarizeMissingBackfillDefaults(res.Changes)))
+			}
+		}
+		hints = append(hints, config.CollectHarnessesBackfillWarning(repoRoot, cfg)...)
 	}
 	if userConfigLoaded && userConfigError == "" {
 		if res, berr := config.BackfillUserConfig(resolveOpts, true); berr == nil && res != nil && res.Action == "would-update" {
@@ -3081,6 +3112,17 @@ func RunDoctor(ctx context.Context, repoRoot string, opts DoctorOptions) (*Docto
 	}
 	effectiveCfg.ConfigWarnings = mergeUniqueDoctorWarnings(effectiveCfg.ConfigWarnings, userWarnings)
 
+	localFilename := effectiveCfg.LocalConfigPath
+	if localFilename == "" {
+		if _, err := os.Lstat(filepath.Join(root, config.LocalConfigFilename)); err == nil {
+			localFilename = config.LocalConfigFilename
+		} else if _, err := os.Lstat(filepath.Join(root, config.LegacyLocalConfigFilename)); err == nil {
+			localFilename = config.LegacyLocalConfigFilename
+		} else {
+			localFilename = config.LocalConfigFilename
+		}
+	}
+
 	results := []checks.CheckResult{
 		checkRuntime(),
 		CheckDiskSpaceWithOptions(root, effectiveCfg, opts.MinFreeGB, opts.DiskUsageFn),
@@ -3088,8 +3130,8 @@ func RunDoctor(ctx context.Context, repoRoot string, opts DoctorOptions) (*Docto
 		checkGlobalInstall(resolveOpts, sourceKitRoot),
 		checkSpecialists(ctx, root, resolveOpts, effectiveCfg, resolvedKit, opts, sharedConfigError),
 		checkUserConfig(ucPath, userConfigLoaded, effectiveCfg.Mode, userConfigError),
-		checkLocalConfig(localOverrides, localConfigError, localOverridesActive),
-		checkLegacyMigration(root, effectiveCfg),
+		checkLocalConfigWithFilename(localFilename, localOverrides, localConfigError, localOverridesActive),
+		checkLegacyMigrationWithOptions(ctx, root, effectiveCfg, opts),
 	}
 	if len(effectiveCfg.ConfigWarnings) > 0 {
 		results = append(results, checks.CheckResult{
@@ -3253,6 +3295,20 @@ func checkScaffoldCIDrift(ctx context.Context, root string, cfg *config.Config, 
 	}
 	ciContent, ciErr := fsutil.ReadRegularUTF8InRoot(root, scaffoldci.CIWorkflowRel, scaffoldci.MaxWorkflowReadBytes)
 	if errors.Is(ciErr, os.ErrNotExist) {
+		legContent, legErr := fsutil.ReadRegularUTF8InRoot(root, scaffoldci.LegacyCIWorkflowRel, scaffoldci.MaxWorkflowReadBytes)
+		if legErr == nil {
+			if _, ok := scaffoldci.InspectLegacyCIWorkflow(legContent); ok {
+				return checks.CheckResult{
+					Name:   "scaffold_ci_drift",
+					Status: checks.StatusWarn,
+					Detail: prescreens.RedactSecretsInText(fmt.Sprintf(
+						"legacy scaffolded CI workflow %s detected (missing %s) — run `maldrek sync` to migrate",
+						scaffoldci.LegacyCIWorkflowRel,
+						scaffoldci.CIWorkflowRel,
+					)),
+				}, true
+			}
+		}
 		return checks.CheckResult{}, false
 	}
 	if ciErr != nil {
@@ -3302,26 +3358,248 @@ func checkScaffoldCIDrift(ctx context.Context, root string, cfg *config.Config, 
 }
 
 func checkLegacyMigration(repoRoot string, cfg *config.Config) checks.CheckResult {
-	var active []string
+	return checkLegacyMigrationWithOptions(context.Background(), repoRoot, cfg, DoctorOptions{})
+}
+
+var legacySpecialistBodyTokens = []string{
+	".stewardkit.toml",
+	".stewardkit/specialists",
+	".stewardkit.local.toml",
+	"steward-init",
+	"steward-orchestrate",
+	"steward-sweep",
+	"steward-intent-bar",
+	"steward-simplify",
+	"`stewardkit",
+}
+
+var legacyManagedBlockTokens = []string{
+	"stewardkit",
+	"steward-init",
+	"steward-orchestrate",
+	"steward-sweep",
+	"steward-intent-bar",
+	"steward-simplify",
+}
+
+func checkLegacyMigrationWithOptions(ctx context.Context, repoRoot string, cfg *config.Config, opts DoctorOptions) checks.CheckResult {
+	if cfg != nil && cfg.Mode == config.ModeExcluded {
+		return checks.CheckResult{
+			Name:   "legacy_migration",
+			Status: checks.StatusPass,
+			Detail: "skipped (excluded by user config)",
+		}
+	}
+
+	var (
+		repoSyncItems        []string
+		manualMigrationItems []string
+		userInstallItems     []string
+		claudePluginPath     string
+		specialistBodyHit    []string
+		extraWarnings        []string
+	)
+	seenRepoSync := make(map[string]bool)
+	appendUnique := func(dst *[]string, seen map[string]bool, item string) {
+		if item == "" || seen[item] {
+			return
+		}
+		seen[item] = true
+		*dst = append(*dst, item)
+	}
+
+	// 1. Legacy shared config (.stewardkit.toml) and legacy headers/values in .maldrek.toml
 	_, legacyCfgErr := os.Lstat(filepath.Join(repoRoot, config.LegacyConfigFilename))
 	if (cfg != nil && cfg.LegacyConfigActive) || legacyCfgErr == nil {
-		active = append(active, config.LegacyConfigFilename)
+		appendUnique(&repoSyncItems, seenRepoSync, config.LegacyConfigFilename)
 	}
+	if raw, err := fsutil.ReadRegularUTF8InRoot(repoRoot, config.ConfigFilename, config.MaxConfigBytes); err == nil {
+		if _, changed, rerr := config.RewriteLegacyTOMLHeaders(raw, true); rerr == nil && changed {
+			appendUnique(&repoSyncItems, seenRepoSync, config.ConfigFilename+" (legacy TOML headers/values)")
+		}
+	}
+
+	// 2. Legacy specialists dir (.stewardkit/specialists)
 	_, legacySpecErr := os.Lstat(filepath.Join(repoRoot, config.LegacySpecialistsRepoDir))
 	if (cfg != nil && cfg.LegacySpecialistsActive) || legacySpecErr == nil {
-		active = append(active, config.LegacySpecialistsRepoDir)
+		appendUnique(&repoSyncItems, seenRepoSync, config.LegacySpecialistsRepoDir)
 	}
-	if len(active) > 0 {
+
+	// 3. Legacy local config (.stewardkit.local.toml) and legacy headers in .maldrek.local.toml
+	if _, err := os.Lstat(filepath.Join(repoRoot, config.LegacyLocalConfigFilename)); err == nil {
+		appendUnique(&repoSyncItems, seenRepoSync, config.LegacyLocalConfigFilename)
+	}
+	if raw, err := fsutil.ReadRegularUTF8InRoot(repoRoot, config.LocalConfigFilename, config.MaxConfigBytes); err == nil {
+		if _, changed, rerr := config.RewriteLegacyTOMLHeaders(raw, false); rerr == nil && changed {
+			appendUnique(&repoSyncItems, seenRepoSync, config.LocalConfigFilename+" (legacy TOML headers)")
+		}
+	}
+
+	// 4. Legacy CI workflow (.github/workflows/stewardkit-ci.yml)
+	if legCI, err := fsutil.ReadRegularUTF8InRoot(repoRoot, scaffoldci.LegacyCIWorkflowRel, scaffoldci.MaxWorkflowReadBytes); err == nil {
+		if _, scaffolded := scaffoldci.InspectLegacyCIWorkflow(legCI); scaffolded {
+			appendUnique(&repoSyncItems, seenRepoSync, scaffoldci.LegacyCIWorkflowRel+" (scaffolded)")
+		} else {
+			manualMigrationItems = append(manualMigrationItems, scaffoldci.LegacyCIWorkflowRel+" (custom workflow — migrate commands/tags manually)")
+		}
+	}
+
+	// 5. Legacy .pre-commit-config.yaml
+	if installer.HasLegacyPreCommitConfig(repoRoot) {
+		appendUnique(&repoSyncItems, seenRepoSync, installer.PreCommitConfigRel)
+	}
+
+	// 6. Legacy renamed artifacts, rule markers, Cursor managed block, and v2 Copilot description
+	legacyRenamed := []string{
+		".github/instructions/stewardkit.instructions.md",
+		".cursor/rules/stewardkit.mdc",
+		".github/hooks/stewardkit.json",
+		".kiro/hooks/stewardkit.json",
+	}
+	for _, rel := range legacyRenamed {
+		if _, err := os.Lstat(filepath.Join(repoRoot, filepath.FromSlash(rel))); err == nil {
+			appendUnique(&repoSyncItems, seenRepoSync, rel)
+		}
+	}
+	ruleCandidates := append([]string(nil), harnesses.AllRepoRuleCandidates()...)
+	if cfg != nil {
+		for _, target := range harnesses.RepoManagedTargets(cfg) {
+			ruleCandidates = append(ruleCandidates, target.RelPath)
+		}
+	}
+	seenRule := make(map[string]bool)
+	for _, rel := range ruleCandidates {
+		if seenRule[rel] {
+			continue
+		}
+		seenRule[rel] = true
+		if raw, err := fsutil.ReadRegularUTF8InRoot(repoRoot, rel, installer.MaxManagedFileBytes); err == nil {
+			if markers.HasLegacyMarkers(raw) {
+				appendUnique(&repoSyncItems, seenRepoSync, rel+" (legacy markers)")
+			}
+		}
+	}
+	const cursorMaldrekRel = ".cursor/rules/maldrek.mdc"
+	if raw, err := fsutil.ReadRegularUTF8InRoot(repoRoot, cursorMaldrekRel, installer.MaxManagedFileBytes); err == nil {
+		if block, ok, berr := markers.ExtractManagedBlock(raw, cursorMaldrekRel); berr == nil && ok {
+			lowerBlock := strings.ToLower(block)
+			for _, tok := range legacyManagedBlockTokens {
+				if strings.Contains(lowerBlock, tok) {
+					appendUnique(&repoSyncItems, seenRepoSync, cursorMaldrekRel+" (legacy managed block)")
+					break
+				}
+			}
+		}
+	}
+	for _, copilotRel := range []string{
+		".github/instructions/maldrek.instructions.md",
+		".github/instructions/stewardkit.instructions.md",
+	} {
+		if raw, err := fsutil.ReadRegularUTF8InRoot(repoRoot, copilotRel, installer.MaxManagedFileBytes); err == nil {
+			if strings.Contains(raw, templates.LegacyCopilotDescription) {
+				appendUnique(&repoSyncItems, seenRepoSync, copilotRel+" (legacy description)")
+			}
+		}
+	}
+
+	// 7, 8, 9. Repo harness hooks, untracked git hooks, user-level artifacts, Claude plugin
+	if opts.LegacyHooksChecker != nil {
+		audit := opts.LegacyHooksChecker(ctx, repoRoot, cfg, opts)
+		for _, item := range audit.RepoItems {
+			appendUnique(&repoSyncItems, seenRepoSync, item)
+		}
+		userInstallItems = append(userInstallItems, audit.UserItems...)
+		claudePluginPath = strings.TrimSpace(audit.ClaudePlugin)
+		extraWarnings = append(extraWarnings, audit.Warnings...)
+	}
+
+	// 10. Repo-stored specialist Markdown bodies containing exact legacy tokens
+	specRepoDir := config.DefaultSpecialistsRepoDir
+	if cfg != nil && strings.TrimSpace(cfg.Specialists.RepoDir) != "" {
+		specRepoDir = cfg.Specialists.RepoDir
+	}
+	specAbs, specErr := fsutil.EnsureContained(repoRoot, specRepoDir)
+	if specErr == nil {
+		if entries, rerr := os.ReadDir(specAbs); rerr == nil {
+			for _, ent := range entries {
+				if !ent.IsDir() {
+					continue
+				}
+				relSkill := path.Join(filepath.ToSlash(specRepoDir), ent.Name(), "SKILL.md")
+				raw, err := fsutil.ReadRegularUTF8InRoot(repoRoot, relSkill, maxManifestReadBytes)
+				if err != nil {
+					continue
+				}
+				body := raw
+				trimmed := strings.TrimPrefix(raw, "\ufeff")
+				if strings.HasPrefix(trimmed, "---\n") || strings.HasPrefix(trimmed, "---\r\n") {
+					rest := trimmed[4:]
+					if strings.HasPrefix(trimmed, "---\r\n") {
+						rest = trimmed[5:]
+					}
+					if idx := strings.Index(rest, "\n---\n"); idx >= 0 {
+						body = rest[idx+5:]
+					} else if idx := strings.Index(rest, "\r\n---\r\n"); idx >= 0 {
+						body = rest[idx+7:]
+					}
+				}
+				for _, tok := range legacySpecialistBodyTokens {
+					if strings.Contains(body, tok) {
+						specialistBodyHit = append(specialistBodyHit, relSkill)
+						break
+					}
+				}
+			}
+			slices.Sort(specialistBodyHit)
+		}
+	}
+
+	var parts []string
+	if len(repoSyncItems) > 0 {
+		parts = append(parts, fmt.Sprintf(
+			"legacy StewardKit layout active (%s) — run `maldrek sync` to migrate to Maldrek filenames, TOML headers, and hooks",
+			strings.Join(repoSyncItems, ", "),
+		))
+	}
+	if len(manualMigrationItems) > 0 {
+		parts = append(parts, fmt.Sprintf(
+			"manual migration required (%s)",
+			strings.Join(manualMigrationItems, ", "),
+		))
+	}
+	if len(userInstallItems) > 0 {
+		parts = append(parts, fmt.Sprintf(
+			"user artifacts (%s) — run `maldrek install-global` to heal",
+			strings.Join(userInstallItems, ", "),
+		))
+	}
+	if claudePluginPath != "" {
+		parts = append(parts, fmt.Sprintf(
+			"Claude Code legacy plugin `stewardkit@stewardkit` (%s) — run `/plugin uninstall stewardkit@stewardkit` and `/plugin marketplace remove stewardkit`",
+			claudePluginPath,
+		))
+	}
+	if len(specialistBodyHit) > 0 {
+		parts = append(parts, fmt.Sprintf(
+			"repo specialist body legacy tokens (%s) — delegate to `specialist-author` (updating `generated_at`) and run `maldrek skills sync-metadata`",
+			strings.Join(specialistBodyHit, ", "),
+		))
+	}
+	if len(extraWarnings) > 0 {
+		parts = append(parts, strings.Join(extraWarnings, "; "))
+	}
+
+	if len(parts) > 0 {
 		return checks.CheckResult{
 			Name:   "legacy_migration",
 			Status: checks.StatusWarn,
-			Detail: fmt.Sprintf("legacy StewardKit layout active (%s) — run `maldrek sync` to migrate to Maldrek filenames and TOML headers", strings.Join(active, ", ")),
+			Detail: prescreens.RedactSecretsInText(strings.Join(parts, "; ")),
 		}
 	}
 	return checks.CheckResult{
 		Name:   "legacy_migration",
 		Status: checks.StatusPass,
-		Detail: "no legacy StewardKit config or specialists layout active",
+		Detail: "no legacy StewardKit artifacts active",
 	}
 }
 

@@ -1383,18 +1383,17 @@ func TestCheckCanonicalRulesDuplicationStrictModesAndSymlinks(t *testing.T) {
 	t.Run("CleanCanonicalAndPointerSecondariesPass", func(t *testing.T) {
 		home := t.TempDir()
 		repo := newProjectRepo(t, []string{"antigravity", "claude", "copilot", "cursor", "gemini"})
-		// Seed canonical AGENTS.md with rich unmanaged sections and CLAUDE.md with a short pointer
-		// BEFORE SyncRepo so SyncRepo appends the managed blocks cleanly.
+		// Seed canonical AGENTS.md with rich unmanaged sections, CLAUDE.md with a short pointer,
+		// and Cursor .mdc file with YAML frontmatter + managed block + short pointer
+		// BEFORE SyncRepo so SyncRepo refreshes their managed blocks cleanly.
 		writeFile(t, filepath.Join(repo, "AGENTS.md"), "# Project Rules\n\n## Coding Standards\n\nKeep functions small and pure.\n\n## Release Policy\n\nNever force-push main.\n")
 		writeFile(t, filepath.Join(repo, "CLAUDE.md"), "# Claude Code\n\n<!-- local note -->\nSee `AGENTS.md` for canonical repository rules.\n")
-		if _, err := installer.SyncRepo(ctx, repo, installer.SyncOptions{}); err != nil {
-			t.Fatalf("SyncRepo: %v", err)
-		}
-
-		// Add Cursor .mdc file with YAML frontmatter + managed block + short pointer.
 		writeFile(t, filepath.Join(repo, ".cursor", "rules", "maldrek.mdc"),
 			"---\ndescription: Maldrek workflow rules\nglobs: \"**\"\n---\n\nSee `AGENTS.md` for canonical rules.\n\n"+
 				markers.StartMarker+"\n## Workflow Contract\nManaged content.\n"+markers.EndMarker+"\n")
+		if _, err := installer.SyncRepo(ctx, repo, installer.SyncOptions{}); err != nil {
+			t.Fatalf("SyncRepo: %v", err)
+		}
 
 		res, err := installer.CheckCanonicalRules(ctx, repo, installer.CanonicalRulesOptions{StrictCanonical: true, HomeDir: home})
 		if err != nil {

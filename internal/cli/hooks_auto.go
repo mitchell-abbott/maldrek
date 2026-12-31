@@ -182,7 +182,7 @@ func installInitGitHooks(
 			warnings = append(warnings, prescreens.RedactSecretsInText(fmt.Sprintf("git hook %s: %s", entry.Name, detail)))
 		case hooks.HookStatusInstalled:
 			upToDate = append(upToDate, entry.Name)
-		case hooks.HookStatusMissing:
+		case hooks.HookStatusMissing, hooks.HookStatusLegacy:
 			missing = append(missing, entry.Name)
 		}
 	}

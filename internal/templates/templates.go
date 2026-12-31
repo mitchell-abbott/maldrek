@@ -17,6 +17,14 @@ var (
 	emptyFrontmatterRE = regexp.MustCompile(`\A(---\r?\n)(---[ \t]*(?:\r?\n|\z))`)
 	frontmatterRE      = regexp.MustCompile(`(?s)\A(---\r?\n)(.*?)(\r?\n---[ \t]*(?:\r?\n|\z))`)
 	applyToLineRE      = regexp.MustCompile(`(?m)^(applyTo\s*:)[^\r\n]*(\r?)$`)
+	descriptionLineRE  = regexp.MustCompile(`(?m)^(description\s*:)([^\r\n]*)(\r?)$`)
+)
+
+const (
+	// LegacyCopilotDescription is the exact v2 default description in Copilot instructions frontmatter.
+	LegacyCopilotDescription = "Project workflow rules managed by stewardkit (specialists, branch-and-sweep, intent-first bar, test parity)."
+	// CanonicalCopilotDescription is the exact v3 default description in Copilot instructions frontmatter.
+	CanonicalCopilotDescription = "Project workflow rules managed by maldrek (specialists, branch-and-sweep, intent-first bar, test parity)."
 )
 
 const rulesBlockTemplate = "## Workflow Contract (`maldrek`)\n\n" +
@@ -73,7 +81,7 @@ func RenderCopilotFrontmatter(applyTo string) string {
 	escaped := jsonQuoteASCII(applyTo)
 	return "---\n" +
 		"applyTo: " + escaped + "\n" +
-		"description: \"Project workflow rules managed by maldrek (specialists, branch-and-sweep, intent-first bar, test parity).\"\n" +
+		"description: " + jsonQuoteASCII(CanonicalCopilotDescription) + "\n" +
 		"---"
 }
 
@@ -129,7 +137,25 @@ func SyncCopilotFrontmatter(existing, applyTo string) string {
 			newBody = "applyTo: " + escaped
 		}
 	}
+	if descLoc := descriptionLineRE.FindStringSubmatchIndex(newBody); descLoc != nil {
+		prefix := newBody[descLoc[2]:descLoc[3]]
+		rawVal := strings.TrimSpace(newBody[descLoc[4]:descLoc[5]])
+		cr := newBody[descLoc[6]:descLoc[7]]
+		if unquoteYAMLDescription(rawVal) == LegacyCopilotDescription {
+			newBody = newBody[:descLoc[0]] + prefix + " " + jsonQuoteASCII(CanonicalCopilotDescription) + cr + newBody[descLoc[1]:]
+		}
+	}
 	return head + newBody + tail + existing[loc[1]:]
+}
+
+func unquoteYAMLDescription(raw string) string {
+	if len(raw) >= 2 && raw[0] == '"' && raw[len(raw)-1] == '"' {
+		return raw[1 : len(raw)-1]
+	}
+	if len(raw) >= 2 && raw[0] == '\'' && raw[len(raw)-1] == '\'' {
+		return raw[1 : len(raw)-1]
+	}
+	return raw
 }
 
 // RenderRulesBlock renders the concise, harness-agnostic workflow contract (< 3.5 KB).

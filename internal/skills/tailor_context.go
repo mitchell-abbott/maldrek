@@ -1012,6 +1012,13 @@ func stripManagedBlockFailClosed(content, filename string) string {
 	if err != nil {
 		return content
 	}
+	legStripped, legRemoved, legErr := markers.RemoveLegacyManagedBlock(stripped, filename)
+	if legErr != nil {
+		return content
+	}
+	if legRemoved {
+		return legStripped
+	}
 	return stripped
 }
 

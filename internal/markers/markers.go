@@ -212,6 +212,48 @@ func SwapLegacyMarkers(text string) (swapped string, changed bool) {
 	return text[:s.MarkerStart] + StartMarker + text[s.MarkerEnd:e.MarkerStart] + EndMarker + text[e.MarkerEnd:], true
 }
 
+// PrepareLegacyMarkersForUpsert validates canonical and legacy stewardkit
+// managed-block markers in text and prepares text for UpsertManagedBlock.
+//
+//   - Fails closed with *MarkerError if canonical markers are malformed.
+//   - Fails closed with *MarkerError if legacy markers are malformed (unclosed
+//     start, stray end, reversed, duplicate start, or duplicate end).
+//   - Returns (text, nil) unchanged if no legacy markers exist.
+//   - When both canonical and legacy marker pairs exist: fails closed with
+//     *MarkerError if their line spans overlap or interleave; otherwise removes
+//     the legacy managed block via RemoveLegacyManagedBlock.
+//   - When only a valid legacy marker pair exists: swaps the legacy markers in
+//     place to StartMarker/EndMarker, preserving exact byte offsets, fenced
+//     code blocks, and EOLs.
+func PrepareLegacyMarkersForUpsert(text, pathLabel string) (string, error) {
+	canonStart, canonEnd, hasCanonical, err := locateMarkers(text, pathLabel)
+	if err != nil {
+		return "", err
+	}
+	legStart, legEnd, hasLegacy, err := locateMarkersFor(text, pathLabel, LegacyStartMarker, LegacyEndMarker)
+	if err != nil {
+		return "", err
+	}
+	if !hasLegacy {
+		return text, nil
+	}
+	if hasCanonical {
+		if legStart.LineStart < canonEnd.LineEnd && canonStart.LineStart < legEnd.LineEnd {
+			return "", &MarkerError{
+				Msg: fmt.Sprintf(
+					"%s: overlapping canonical and legacy managed-block markers (lines %d-%d and %d-%d)",
+					normalizePathLabel(pathLabel),
+					canonStart.LineNo, canonEnd.LineNo,
+					legStart.LineNo, legEnd.LineNo,
+				),
+			}
+		}
+		cleaned, _, err := RemoveLegacyManagedBlock(text, pathLabel)
+		return cleaned, err
+	}
+	return text[:legStart.MarkerStart] + StartMarker + text[legStart.MarkerEnd:legEnd.MarkerStart] + EndMarker + text[legEnd.MarkerEnd:], nil
+}
+
 func joinLineNumbers(matches []MarkerMatch) string {
 	parts := make([]string, len(matches))
 	for i, m := range matches {

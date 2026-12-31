@@ -13,6 +13,7 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/doctor"
+	"github.com/mitchell-abbott/maldrek/v3/internal/hooks"
 	"github.com/mitchell-abbott/maldrek/v3/internal/hygiene"
 	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
@@ -56,6 +57,7 @@ func (a *App) newDoctorCommand() *cobra.Command {
 				WorkflowChecker:         doctorWorkflowCheck,
 				StateDiskUsageChecker:   doctorStateDiskUsageCheck,
 				UpdateChecker:           updateChecker,
+				LegacyHooksChecker:      doctorLegacyHooksCheck,
 			}
 			applyChangedFlag(cmd.Flags(), "min-free-disk-gb", minFreeDiskGB, &opts.MinFreeGB)
 
@@ -237,4 +239,33 @@ func doctorUpdateCheck(ctx context.Context, cfg *config.Config, opts doctor.Doct
 		Status: checks.StatusWarn,
 		Detail: prescreens.RedactSecretsInText(detail),
 	}, true
+}
+
+func doctorLegacyHooksCheck(ctx context.Context, repoRoot string, cfg *config.Config, opts doctor.DoctorOptions) doctor.LegacyHooksAudit {
+	var audit doctor.LegacyHooksAudit
+	if cfg != nil && cfg.Mode == config.ModeExcluded {
+		return audit
+	}
+	audit.RepoItems = append(audit.RepoItems, hooks.InspectLegacyRepoHarnessHooks(repoRoot)...)
+	if gitHooks, hasLegacy := hooks.HasLegacyGitHooksWithContext(ctx, repoRoot); hasLegacy {
+		for _, h := range gitHooks {
+			if !strings.Contains(h, "/") && !strings.HasPrefix(h, ".git/") {
+				h = ".git/hooks/" + h
+			}
+			audit.RepoItems = append(audit.RepoItems, h)
+		}
+	}
+	healOpts := hooks.LegacyHealOptions{
+		HomeDir:  opts.HomeDir,
+		RepoRoot: repoRoot,
+		Env:      opts.Env,
+		Platform: opts.Platform,
+	}
+	if hooks.HasLegacyUserArtifacts(healOpts) {
+		audit.UserItems = append(audit.UserItems, "legacy user installation artifacts")
+	}
+	if ok, pluginPath := hooks.HasLegacyClaudeMarketplacePlugin(healOpts); ok {
+		audit.ClaudePlugin = pluginPath
+	}
+	return audit
 }

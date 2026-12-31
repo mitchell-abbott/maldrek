@@ -204,8 +204,11 @@ func inspectHookFile(hooksDir, hookName string) (status string, err error) {
 		}
 		return "", wrapHooksError(readErr, "unable to read hook %q: %s", prescreens.RedactSecretsInText(fullPath), prescreens.RedactSecretsInText(readErr.Error()))
 	}
-	if strings.Contains(raw, ManagedHookMarker) || strings.Contains(raw, LegacyManagedHookMarker) {
+	if strings.Contains(raw, ManagedHookMarker) {
 		return HookStatusInstalled, nil
+	}
+	if strings.Contains(raw, LegacyManagedHookMarker) {
+		return HookStatusLegacy, nil
 	}
 	return HookStatusCustomExisting, nil
 }
@@ -340,7 +343,7 @@ func UninstallGitHooks(ctx context.Context, repoRoot string, opts GitHookOptions
 		case HookStatusCustomExisting:
 			skipped = append(skipped, hookName)
 			warnings = append(warnings, fmt.Sprintf("preserved custom non-Maldrek git hook %s", hookName))
-		case HookStatusInstalled:
+		case HookStatusInstalled, HookStatusLegacy:
 			if rmErr := os.Remove(filepath.Join(hooksDir, hookName)); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 				return nil, wrapHooksError(
 					rmErr,
@@ -365,7 +368,7 @@ func UninstallGitHooks(ctx context.Context, repoRoot string, opts GitHookOptions
 }
 
 // StatusGitHooks inspects each managed Git hook in the repository's hooks
-// directory and classifies it as installed, custom_existing, or missing.
+// directory and classifies it as installed, legacy, custom_existing, or missing.
 // Honors config.ModeExcluded zero-footprint exclusion without touching disk.
 func StatusGitHooks(ctx context.Context, repoRoot string, opts GitHookOptions) (*HookStatusResult, error) {
 	resolveOpts := config.ResolveOptions{

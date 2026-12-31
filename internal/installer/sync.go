@@ -372,18 +372,35 @@ func SyncRepo(ctx context.Context, repoRoot string, opts SyncOptions) (*SyncRepo
 		renderInput := pre.content
 		if opts.Check || opts.DryRun {
 			if pre.existed {
-				if !markers.HasMarkers(pre.content) && markers.HasLegacyMarkers(pre.content) {
-					if swapped, ok := markers.SwapLegacyMarkers(pre.content); ok {
-						renderInput = swapped
-					}
+				prepared, merr := markers.PrepareLegacyMarkersForUpsert(pre.content, target.RelPath)
+				if merr != nil {
+					report.Errors = append(report.Errors, merr.Error())
+					report.Results = append(report.Results, FileSyncResult{
+						RelPath:   target.RelPath,
+						Status:    "error",
+						BytesSize: len(pre.content),
+						MaxBytes:  target.MaxBytes,
+					})
+					continue
 				}
+				renderInput = prepared
 			} else if target.Kind == harnesses.TargetKindCopilotInstructions && rootExists {
 				const legacyCopilotRel = ".github/instructions/stewardkit.instructions.md"
 				if legAbs, lerr := fsutil.EnsureContained(root, legacyCopilotRel); lerr == nil {
 					if legInfo, serr := os.Lstat(legAbs); serr == nil && legInfo.Mode().IsRegular() {
 						if legRaw, rerr := fsutil.ReadRegularUTF8Bounded(legAbs, MaxManagedFileBytes); rerr == nil {
-							swapped, _ := markers.SwapLegacyMarkers(legRaw)
-							renderInput = swapped
+							prepared, merr := markers.PrepareLegacyMarkersForUpsert(legRaw, legacyCopilotRel)
+							if merr != nil {
+								report.Errors = append(report.Errors, merr.Error())
+								report.Results = append(report.Results, FileSyncResult{
+									RelPath:   target.RelPath,
+									Status:    "error",
+									BytesSize: len(legRaw),
+									MaxBytes:  target.MaxBytes,
+								})
+								continue
+							}
+							renderInput = prepared
 						}
 					}
 				}
@@ -508,9 +525,17 @@ func CheckSyncDrift(ctx context.Context, repoRoot string, cfg *config.Config) ([
 	}
 
 	var drifted []string
+	seen := make(map[string]bool)
 	for _, res := range report.Results {
-		if res.Status == "drift" {
+		if res.Status == "drift" && !seen[res.RelPath] {
+			seen[res.RelPath] = true
 			drifted = append(drifted, res.RelPath)
+		}
+	}
+	for _, m := range report.LegacyMigrations {
+		if m.Action == "drift" && !seen[m.Source] {
+			seen[m.Source] = true
+			drifted = append(drifted, m.Source)
 		}
 	}
 	var syncWarnings []string
@@ -618,11 +643,13 @@ func UninstallRepo(ctx context.Context, repoRoot string, opts UninstallRepoOptio
 		if err != nil {
 			return nil, err
 		}
-		if !removed {
-			remaining, removed, err = markers.RemoveLegacyManagedBlock(existing, target.RelPath)
-			if err != nil {
-				return nil, err
-			}
+		legRemaining, legRemoved, legErr := markers.RemoveLegacyManagedBlock(remaining, target.RelPath)
+		if legErr != nil {
+			return nil, legErr
+		}
+		if legRemoved {
+			remaining = legRemaining
+			removed = true
 		}
 		if !removed {
 			planned = append(planned, plannedOp{
@@ -652,6 +679,49 @@ func UninstallRepo(ctx context.Context, repoRoot string, opts UninstallRepoOptio
 				relPath: target.RelPath,
 				data:    data,
 			})
+		}
+	}
+
+	// Also strip legacy .github/instructions/stewardkit.instructions.md if present.
+	const legacyCopilotRel = ".github/instructions/stewardkit.instructions.md"
+	if legAbs, lerr := fsutil.EnsureContained(root, legacyCopilotRel); lerr == nil {
+		if legInfo, serr := os.Lstat(legAbs); serr == nil && legInfo.Mode().IsRegular() {
+			if legRaw, rerr := fsutil.ReadRegularUTF8InRoot(root, legacyCopilotRel, MaxManagedFileBytes); rerr == nil {
+				rem, removed, remErr := markers.RemoveManagedBlock(legRaw, legacyCopilotRel)
+				if remErr != nil {
+					return nil, remErr
+				}
+				legRem, legRemoved, legErr := markers.RemoveLegacyManagedBlock(rem, legacyCopilotRel)
+				if legErr != nil {
+					return nil, legErr
+				}
+				if legRemoved {
+					rem = legRem
+					removed = true
+				}
+				if removed {
+					if rem != "" && isFrontmatterOnly(rem) {
+						rem = ""
+					}
+					if rem == "" {
+						planned = append(planned, plannedOp{
+							action:  SyncAction{RelPath: legacyCopilotRel, Action: "removed", ByteSize: 0},
+							op:      "delete",
+							absPath: legAbs,
+							relPath: legacyCopilotRel,
+						})
+					} else {
+						data := []byte(rem)
+						planned = append(planned, plannedOp{
+							action:  SyncAction{RelPath: legacyCopilotRel, Action: "updated", ByteSize: len(data)},
+							op:      "write",
+							absPath: legAbs,
+							relPath: legacyCopilotRel,
+							data:    data,
+						})
+					}
+				}
+			}
 		}
 	}
 

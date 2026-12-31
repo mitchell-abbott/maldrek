@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1823,5 +1824,71 @@ func TestHooksJSONMarshalingRedactionAndNoEscape(t *testing.T) {
 				t.Errorf("%s did not redact secret token: %s", tc.name, secOut)
 			}
 		})
+	}
+}
+
+func TestGitHooksLegacyStatusAndUpgrade(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+	hooksDir := filepath.Join(repo, ".git", "hooks")
+	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacyPreCommit := filepath.Join(hooksDir, "pre-commit")
+	legacyBody := "#!/bin/sh\n" + LegacyManagedHookMarker + " v1 (pre-commit)\nexec stewardkit hooks run pre-commit -- \"$@\"\n"
+	writeTestFile(t, legacyPreCommit, legacyBody, 0o755)
+	customPrePush := "#!/bin/sh\necho custom-push\n"
+	writeTestFile(t, filepath.Join(hooksDir, "pre-push"), customPrePush, 0o755)
+
+	opts := GitHookOptions{HomeDir: home, Env: env}
+	st, err := StatusGitHooks(ctx, repo, opts)
+	if err != nil {
+		t.Fatalf("StatusGitHooks: %v", err)
+	}
+	statusByName := make(map[string]string, len(st.Entries))
+	for _, e := range st.Entries {
+		statusByName[e.Name] = e.Status
+	}
+	if statusByName["pre-commit"] != HookStatusLegacy {
+		t.Fatalf("pre-commit status = %q, want %q", statusByName["pre-commit"], HookStatusLegacy)
+	}
+	if statusByName["pre-push"] != HookStatusCustomExisting {
+		t.Fatalf("pre-push status = %q, want %q", statusByName["pre-push"], HookStatusCustomExisting)
+	}
+	if statusByName["commit-msg"] != HookStatusMissing {
+		t.Fatalf("commit-msg status = %q, want %q", statusByName["commit-msg"], HookStatusMissing)
+	}
+
+	// InstallGitHooks upgrades HookStatusLegacy without requiring --force.
+	inst, err := InstallGitHooks(ctx, repo, GitHookOptions{HomeDir: home, Env: env, Hooks: []string{"pre-commit"}})
+	if err != nil {
+		t.Fatalf("InstallGitHooks upgrade legacy: %v", err)
+	}
+	if len(inst.Installed) != 1 || inst.Installed[0] != "pre-commit" {
+		t.Fatalf("unexpected install result: %+v", inst)
+	}
+	got, err := os.ReadFile(legacyPreCommit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), ManagedHookMarker) || strings.Contains(string(got), LegacyManagedHookMarker) {
+		t.Fatalf("expected upgraded maldrek hook marker, got %q", string(got))
+	}
+
+	// Write a legacy commit-msg hook and confirm UninstallGitHooks removes HookStatusLegacy while preserving custom pre-push.
+	writeTestFile(t, filepath.Join(hooksDir, "commit-msg"), "#!/bin/sh\n"+LegacyManagedHookMarker+" v1 (commit-msg)\nexec stewardkit hooks run commit-msg -- \"$@\"\n", 0o755)
+	uninst, err := UninstallGitHooks(ctx, repo, opts)
+	if err != nil {
+		t.Fatalf("UninstallGitHooks: %v", err)
+	}
+	if !slices.Contains(uninst.Uninstalled, "pre-commit") || !slices.Contains(uninst.Uninstalled, "commit-msg") || !slices.Contains(uninst.Skipped, "pre-push") {
+		t.Fatalf("unexpected uninstall result: %+v", uninst)
+	}
+	if _, err := os.Stat(filepath.Join(hooksDir, "commit-msg")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected legacy commit-msg to be removed, stat err = %v", err)
+	}
+	if gotPush, err := os.ReadFile(filepath.Join(hooksDir, "pre-push")); err != nil || string(gotPush) != customPrePush {
+		t.Fatalf("custom pre-push altered: err=%v body=%q", err, string(gotPush))
 	}
 }

@@ -21,6 +21,7 @@ const (
 
 	// Canonical HookStatusEntry.Status values.
 	HookStatusInstalled      = "installed"
+	HookStatusLegacy         = "legacy"
 	HookStatusCustomExisting = "custom_existing"
 	HookStatusMissing        = "missing"
 

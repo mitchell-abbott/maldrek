@@ -2,6 +2,7 @@ package installer
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +15,8 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
 	"github.com/mitchell-abbott/maldrek/v3/internal/markers"
 	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/scaffoldci"
+	"github.com/mitchell-abbott/maldrek/v3/internal/templates"
 )
 
 // LegacyRepoMigrationAction records one repository-level v2 -> v3 migration action
@@ -91,39 +94,27 @@ func migrateLegacyRepoInternal(ctx context.Context, repoRoot string, check, dryR
 	var migratedCfg *config.Config
 	var migratedTOML string
 
-	// 1. .stewardkit.toml -> .maldrek.toml
+	// 1. .stewardkit.toml -> .maldrek.toml (or in-place legacy rewrite / coexistence warning)
 	cfgAction, cfg, rewrittenTOML, err := migrateLegacyProjectConfig(root, check, dryRun)
 	if err != nil {
 		return actions, nil, "", err
 	}
 	if cfgAction != nil {
 		actions = append(actions, *cfgAction)
-		migratedCfg = cfg
-		migratedTOML = rewrittenTOML
+		if cfg != nil {
+			migratedCfg = cfg
+			migratedTOML = rewrittenTOML
+		}
 	}
 
-	// 2. .stewardkit/specialists/<domain>/SKILL.md -> .maldrek/specialists/<domain>/SKILL.md
-	specActions, err := migrateLegacyRepoSpecialists(root, check, dryRun)
+	// 2. .stewardkit.local.toml -> .maldrek.local.toml (header-only, 0o600, no clobber)
+	localAction, err := migrateLegacyLocalConfig(root, check, dryRun)
 	if err != nil {
 		return actions, migratedCfg, migratedTOML, err
 	}
-	actions = append(actions, specActions...)
-
-	// 3. .gitignore: append .maldrek.local.toml if .stewardkit.local.toml is present without it.
-	giAction, err := migrateLegacyGitignore(root, check, dryRun)
-	if err != nil {
-		return actions, migratedCfg, migratedTOML, err
+	if localAction != nil {
+		actions = append(actions, *localAction)
 	}
-	if giAction != nil {
-		actions = append(actions, *giAction)
-	}
-
-	// 4. Legacy renamed instructions/rules/hooks artifacts + rule marker swaps.
-	artActions, err := migrateLegacyArtifacts(root, check, dryRun)
-	if err != nil {
-		return actions, migratedCfg, migratedTOML, err
-	}
-	actions = append(actions, artActions...)
 
 	cfgForMarkers := existingCfg
 	if migratedCfg != nil {
@@ -134,6 +125,49 @@ func migrateLegacyRepoInternal(ctx context.Context, repoRoot string, check, dryR
 		}
 	}
 
+	// 3. .stewardkit/specialists/<domain>/SKILL.md -> .maldrek/specialists/<domain>/SKILL.md
+	//    + in-place frontmatter rewrite across configured cfg.Specialists.RepoDir.
+	specActions, err := migrateLegacyRepoSpecialists(root, check, dryRun, cfgForMarkers)
+	if err != nil {
+		return actions, migratedCfg, migratedTOML, err
+	}
+	actions = append(actions, specActions...)
+
+	// 4. .gitignore: append .maldrek.local.toml if .stewardkit.local.toml is present without it.
+	giAction, err := migrateLegacyGitignore(root, check, dryRun)
+	if err != nil {
+		return actions, migratedCfg, migratedTOML, err
+	}
+	if giAction != nil {
+		actions = append(actions, *giAction)
+	}
+
+	// 5. Tracked CI workflow: .github/workflows/stewardkit-ci.yml -> maldrek-ci.yml
+	ciAction, err := migrateLegacyCIWorkflow(root, check, dryRun, cfgForMarkers)
+	if err != nil {
+		return actions, migratedCfg, migratedTOML, err
+	}
+	if ciAction != nil {
+		actions = append(actions, *ciAction)
+	}
+
+	// 6. .pre-commit-config.yaml AST migration (go.yaml.in/yaml/v4)
+	pcAction, err := migrateLegacyPreCommitConfig(root, check, dryRun)
+	if err != nil {
+		return actions, migratedCfg, migratedTOML, err
+	}
+	if pcAction != nil {
+		actions = append(actions, *pcAction)
+	}
+
+	// 7. Legacy renamed instructions/rules/hooks artifacts + .cursor/rules/maldrek.mdc refresh.
+	artActions, err := migrateLegacyArtifacts(root, check, dryRun, cfgForMarkers)
+	if err != nil {
+		return actions, migratedCfg, migratedTOML, err
+	}
+	actions = append(actions, artActions...)
+
+	// 8. Legacy rule marker swaps + managed block re-render.
 	markerActions, err := migrateLegacyRuleMarkers(root, check, dryRun, cfgForMarkers)
 	if err != nil {
 		return actions, migratedCfg, migratedTOML, err
@@ -151,6 +185,13 @@ func plannedAction(check, dryRun bool, mutAction string) string {
 		return "would_migrate"
 	}
 	return mutAction
+}
+
+func warningOrDrift(check bool) string {
+	if check {
+		return "drift"
+	}
+	return "warning"
 }
 
 func checkRegularNoSymlink(root, relPath string) (absPath string, exists bool, err error) {
@@ -179,18 +220,52 @@ func checkRegularNoSymlink(root, relPath string) (absPath string, exists bool, e
 }
 
 func migrateLegacyProjectConfig(root string, check, dryRun bool) (*LegacyRepoMigrationAction, *config.Config, string, error) {
-	_, targetExists, err := checkRegularNoSymlink(root, config.ConfigFilename)
+	targetAbs, targetExists, err := checkRegularNoSymlink(root, config.ConfigFilename)
 	if err != nil {
 		return nil, nil, "", err
 	}
-	if targetExists {
-		return nil, nil, "", nil
-	}
-
 	legacyAbs, legacyExists, err := checkRegularNoSymlink(root, config.LegacyConfigFilename)
 	if err != nil {
 		return nil, nil, "", err
 	}
+
+	if targetExists {
+		if legacyExists {
+			return &LegacyRepoMigrationAction{
+				Source: config.LegacyConfigFilename,
+				Target: config.ConfigFilename,
+				Action: warningOrDrift(check),
+				Detail: "both .stewardkit.toml and .maldrek.toml exist; kept .maldrek.toml without overwriting — remove .stewardkit.toml once verified",
+			}, nil, "", nil
+		}
+		raw, err := fsutil.ReadRegularUTF8InRoot(root, config.ConfigFilename, config.MaxConfigBytes)
+		if err != nil {
+			return nil, nil, "", &config.ConfigError{Msg: err.Error(), Err: err}
+		}
+		rewritten, changed, err := config.RewriteLegacyTOMLHeaders(raw, true)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		if !changed {
+			return nil, nil, "", nil
+		}
+		parsedCfg, err := config.ParseProjectConfigTOML(rewritten, targetAbs)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		if !check && !dryRun {
+			if err := fsutil.WriteFileAtomicInRoot(root, config.ConfigFilename, []byte(rewritten), 0); err != nil {
+				return nil, nil, "", &config.ConfigError{Msg: err.Error(), Err: err}
+			}
+		}
+		return &LegacyRepoMigrationAction{
+			Source: config.ConfigFilename,
+			Target: config.ConfigFilename,
+			Action: plannedAction(check, dryRun, "updated"),
+			Detail: "rewrote legacy stewardkit TOML headers/values in .maldrek.toml",
+		}, parsedCfg, rewritten, nil
+	}
+
 	if !legacyExists {
 		return nil, nil, "", nil
 	}
@@ -202,10 +277,6 @@ func migrateLegacyProjectConfig(root string, check, dryRun bool) (*LegacyRepoMig
 	rewritten, _, err := config.RewriteLegacyTOMLHeaders(raw, true)
 	if err != nil {
 		return nil, nil, "", err
-	}
-	targetAbs, err := fsutil.EnsureContained(root, config.ConfigFilename)
-	if err != nil {
-		return nil, nil, "", &config.ConfigError{Msg: err.Error(), Err: err}
 	}
 	parsedCfg, err := config.ParseProjectConfigTOML(rewritten, targetAbs)
 	if err != nil {
@@ -229,101 +300,247 @@ func migrateLegacyProjectConfig(root string, check, dryRun bool) (*LegacyRepoMig
 	}, parsedCfg, rewritten, nil
 }
 
-func migrateLegacyRepoSpecialists(root string, check, dryRun bool) ([]LegacyRepoMigrationAction, error) {
+func migrateLegacyLocalConfig(root string, check, dryRun bool) (*LegacyRepoMigrationAction, error) {
+	targetAbs, targetExists, err := checkRegularNoSymlink(root, config.LocalConfigFilename)
+	if err != nil {
+		return nil, err
+	}
+	legacyAbs, legacyExists, err := checkRegularNoSymlink(root, config.LegacyLocalConfigFilename)
+	if err != nil {
+		return nil, err
+	}
+
+	if targetExists {
+		if legacyExists {
+			return &LegacyRepoMigrationAction{
+				Source: config.LegacyLocalConfigFilename,
+				Target: config.LocalConfigFilename,
+				Action: warningOrDrift(check),
+				Detail: "both .stewardkit.local.toml and .maldrek.local.toml exist; kept .maldrek.local.toml without overwriting — remove .stewardkit.local.toml once verified",
+			}, nil
+		}
+		raw, err := fsutil.ReadRegularUTF8InRoot(root, config.LocalConfigFilename, config.MaxConfigBytes)
+		if err != nil {
+			return nil, &config.ConfigError{Msg: err.Error(), Err: err}
+		}
+		rewritten, changed, err := config.RewriteLegacyTOMLHeaders(raw, false)
+		if err != nil {
+			return nil, err
+		}
+		if !changed {
+			return nil, nil
+		}
+		if _, err := config.ValidateLocalConfigTOML(rewritten, targetAbs); err != nil {
+			return nil, err
+		}
+		if !check && !dryRun {
+			if err := fsutil.WriteFileAtomicInRoot(root, config.LocalConfigFilename, []byte(rewritten), 0o600); err != nil {
+				return nil, &config.ConfigError{Msg: err.Error(), Err: err}
+			}
+		}
+		return &LegacyRepoMigrationAction{
+			Source: config.LocalConfigFilename,
+			Target: config.LocalConfigFilename,
+			Action: plannedAction(check, dryRun, "updated"),
+			Detail: "rewrote legacy stewardkit TOML headers in .maldrek.local.toml",
+		}, nil
+	}
+
+	if !legacyExists {
+		return nil, nil
+	}
+
+	raw, err := fsutil.ReadRegularUTF8InRoot(root, config.LegacyLocalConfigFilename, config.MaxConfigBytes)
+	if err != nil {
+		return nil, &config.ConfigError{Msg: err.Error(), Err: err}
+	}
+	rewritten, _, err := config.RewriteLegacyTOMLHeaders(raw, false)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := config.ValidateLocalConfigTOML(rewritten, targetAbs); err != nil {
+		return nil, err
+	}
+
+	if !check && !dryRun {
+		if err := fsutil.WriteFileAtomicInRoot(root, config.LocalConfigFilename, []byte(rewritten), 0o600); err != nil {
+			return nil, &config.ConfigError{Msg: err.Error(), Err: err}
+		}
+		if err := os.Remove(legacyAbs); err != nil {
+			return nil, &config.ConfigError{Msg: err.Error(), Err: err}
+		}
+	}
+
+	return &LegacyRepoMigrationAction{
+		Source: config.LegacyLocalConfigFilename,
+		Target: config.LocalConfigFilename,
+		Action: plannedAction(check, dryRun, "migrated"),
+		Detail: "migrated legacy .stewardkit.local.toml to .maldrek.local.toml (header-only)",
+	}, nil
+}
+
+func migrateLegacyRepoSpecialists(root string, check, dryRun bool, cfg *config.Config) ([]LegacyRepoMigrationAction, error) {
+	var actions []LegacyRepoMigrationAction
+
+	// First move .stewardkit/specialists/<domain>/SKILL.md -> .maldrek/specialists/<domain>/SKILL.md
 	legacyDirAbs, err := fsutil.EnsureContained(root, config.LegacySpecialistsRepoDir)
 	if err != nil {
 		return nil, &config.ConfigError{Msg: err.Error(), Err: err}
 	}
-	info, lerr := os.Lstat(legacyDirAbs)
-	if lerr != nil {
-		if errors.Is(lerr, os.ErrNotExist) {
-			return nil, nil
+	if info, lerr := os.Lstat(legacyDirAbs); lerr == nil {
+		isLink, serr := fsutil.IsSymlinkOrJunction(legacyDirAbs)
+		if serr != nil {
+			return nil, &config.ConfigError{Msg: serr.Error(), Err: serr}
 		}
+		if isLink {
+			return nil, &config.ConfigError{Msg: fmt.Sprintf("refusing to migrate symlinked directory: %s", config.LegacySpecialistsRepoDir)}
+		}
+		if info.IsDir() {
+			entries, err := os.ReadDir(legacyDirAbs)
+			if err != nil {
+				return nil, &config.ConfigError{Msg: err.Error(), Err: err}
+			}
+			slices.SortFunc(entries, func(a, b os.DirEntry) int {
+				return strings.Compare(a.Name(), b.Name())
+			})
+			for _, entry := range entries {
+				domain := entry.Name()
+				if !entry.IsDir() {
+					continue
+				}
+				domainRel := filepath.ToSlash(filepath.Join(config.LegacySpecialistsRepoDir, domain))
+				domainAbs, derr := fsutil.EnsureContained(root, domainRel)
+				if derr != nil {
+					return actions, &config.ConfigError{Msg: derr.Error(), Err: derr}
+				}
+				dLink, dserr := fsutil.IsSymlinkOrJunction(domainAbs)
+				if dserr != nil {
+					return actions, &config.ConfigError{Msg: dserr.Error(), Err: dserr}
+				}
+				if dLink {
+					return actions, &config.ConfigError{Msg: fmt.Sprintf("refusing to migrate symlinked specialist directory: %s", domainRel)}
+				}
+
+				srcRel := filepath.ToSlash(filepath.Join(config.LegacySpecialistsRepoDir, domain, "SKILL.md"))
+				dstRel := filepath.ToSlash(filepath.Join(config.DefaultSpecialistsRepoDir, domain, "SKILL.md"))
+
+				_, dstExists, err := checkRegularNoSymlink(root, dstRel)
+				if err != nil {
+					return actions, err
+				}
+				srcAbs, srcExists, err := checkRegularNoSymlink(root, srcRel)
+				if err != nil {
+					return actions, err
+				}
+				if !srcExists {
+					continue
+				}
+				if dstExists {
+					actions = append(actions, LegacyRepoMigrationAction{
+						Source: srcRel,
+						Target: dstRel,
+						Action: warningOrDrift(check),
+						Detail: fmt.Sprintf("both %s and %s exist; kept target without overwriting", srcRel, dstRel),
+					})
+					continue
+				}
+
+				raw, err := fsutil.ReadRegularUTF8InRoot(root, srcRel, MaxManagedFileBytes)
+				if err != nil {
+					return actions, &config.ConfigError{Msg: err.Error(), Err: err}
+				}
+				rewritten := rewriteSpecialistFrontmatter(raw)
+
+				if !check && !dryRun {
+					if err := fsutil.WriteFileAtomicInRoot(root, dstRel, []byte(rewritten), 0); err != nil {
+						return actions, &config.ConfigError{Msg: err.Error(), Err: err}
+					}
+					if err := os.Remove(srcAbs); err != nil {
+						return actions, &config.ConfigError{Msg: err.Error(), Err: err}
+					}
+					removeDirIfEmpty(domainAbs)
+				}
+
+				actions = append(actions, LegacyRepoMigrationAction{
+					Source: srcRel,
+					Target: dstRel,
+					Action: plannedAction(check, dryRun, "migrated"),
+					Detail: "migrated legacy tailored specialist SKILL.md (body and generated_at preserved)",
+				})
+			}
+			if !check && !dryRun {
+				removeDirIfEmpty(legacyDirAbs)
+				removeDirIfEmpty(filepath.Dir(legacyDirAbs))
+			}
+		}
+	} else if !errors.Is(lerr, os.ErrNotExist) {
 		return nil, &config.ConfigError{Msg: lerr.Error(), Err: lerr}
 	}
-	isLink, serr := fsutil.IsSymlinkOrJunction(legacyDirAbs)
-	if serr != nil {
-		return nil, &config.ConfigError{Msg: serr.Error(), Err: serr}
-	}
-	if isLink {
-		return nil, &config.ConfigError{Msg: fmt.Sprintf("refusing to migrate symlinked directory: %s", config.LegacySpecialistsRepoDir)}
-	}
-	if !info.IsDir() {
-		return nil, nil
-	}
 
-	entries, err := os.ReadDir(legacyDirAbs)
-	if err != nil {
-		return nil, &config.ConfigError{Msg: err.Error(), Err: err}
-	}
-	slices.SortFunc(entries, func(a, b os.DirEntry) int {
-		return strings.Compare(a.Name(), b.Name())
-	})
-
-	var actions []LegacyRepoMigrationAction
-	for _, entry := range entries {
-		domain := entry.Name()
-		if !entry.IsDir() {
-			continue
+	// Second: scan configured cfg.Specialists.RepoDir (including custom repo_dir or already-moved
+	// .maldrek/specialists) and rewrite any remaining stewardkit frontmatter lines in-place.
+	scanDirs := []string{config.DefaultSpecialistsRepoDir}
+	if cfg != nil {
+		if rd := strings.TrimSpace(cfg.Specialists.RepoDir); rd != "" {
+			cleanRD := filepath.ToSlash(filepath.Clean(rd))
+			if !slices.Contains(scanDirs, cleanRD) {
+				scanDirs = append(scanDirs, cleanRD)
+			}
 		}
-		domainRel := filepath.ToSlash(filepath.Join(config.LegacySpecialistsRepoDir, domain))
-		domainAbs, derr := fsutil.EnsureContained(root, domainRel)
+	}
+	for _, relDir := range scanDirs {
+		dirAbs, derr := fsutil.EnsureContained(root, relDir)
 		if derr != nil {
-			return actions, &config.ConfigError{Msg: derr.Error(), Err: derr}
-		}
-		dLink, dserr := fsutil.IsSymlinkOrJunction(domainAbs)
-		if dserr != nil {
-			return actions, &config.ConfigError{Msg: dserr.Error(), Err: dserr}
-		}
-		if dLink {
-			return actions, &config.ConfigError{Msg: fmt.Sprintf("refusing to migrate symlinked specialist directory: %s", domainRel)}
-		}
-
-		srcRel := filepath.ToSlash(filepath.Join(config.LegacySpecialistsRepoDir, domain, "SKILL.md"))
-		dstRel := filepath.ToSlash(filepath.Join(config.DefaultSpecialistsRepoDir, domain, "SKILL.md"))
-
-		_, dstExists, err := checkRegularNoSymlink(root, dstRel)
-		if err != nil {
-			return actions, err
-		}
-		if dstExists {
 			continue
 		}
-		srcAbs, srcExists, err := checkRegularNoSymlink(root, srcRel)
-		if err != nil {
-			return actions, err
-		}
-		if !srcExists {
+		info, lerr := os.Lstat(dirAbs)
+		if lerr != nil || !info.IsDir() {
 			continue
 		}
-
-		raw, err := fsutil.ReadRegularUTF8InRoot(root, srcRel, MaxManagedFileBytes)
-		if err != nil {
-			return actions, &config.ConfigError{Msg: err.Error(), Err: err}
+		isLink, serr := fsutil.IsSymlinkOrJunction(dirAbs)
+		if serr != nil || isLink {
+			continue
 		}
-		rewritten := rewriteSpecialistFrontmatter(raw)
-
-		if !check && !dryRun {
-			if err := fsutil.WriteFileAtomicInRoot(root, dstRel, []byte(rewritten), 0); err != nil {
-				return actions, &config.ConfigError{Msg: err.Error(), Err: err}
-			}
-			if err := os.Remove(srcAbs); err != nil {
-				return actions, &config.ConfigError{Msg: err.Error(), Err: err}
-			}
-			removeDirIfEmpty(domainAbs)
+		entries, rerr := os.ReadDir(dirAbs)
+		if rerr != nil {
+			continue
 		}
-
-		actions = append(actions, LegacyRepoMigrationAction{
-			Source: srcRel,
-			Target: dstRel,
-			Action: plannedAction(check, dryRun, "migrated"),
-			Detail: "migrated legacy tailored specialist SKILL.md (body and generated_at preserved)",
+		slices.SortFunc(entries, func(a, b os.DirEntry) int {
+			return strings.Compare(a.Name(), b.Name())
 		})
-	}
-
-	if !check && !dryRun {
-		removeDirIfEmpty(legacyDirAbs)
-		removeDirIfEmpty(filepath.Dir(legacyDirAbs))
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				continue
+			}
+			domain := entry.Name()
+			skillRel := filepath.ToSlash(filepath.Join(relDir, domain, "SKILL.md"))
+			_, exists, err := checkRegularNoSymlink(root, skillRel)
+			if err != nil {
+				return actions, err
+			}
+			if !exists {
+				continue
+			}
+			raw, err := fsutil.ReadRegularUTF8InRoot(root, skillRel, MaxManagedFileBytes)
+			if err != nil {
+				return actions, &config.ConfigError{Msg: err.Error(), Err: err}
+			}
+			rewritten := rewriteSpecialistFrontmatter(raw)
+			if rewritten == raw {
+				continue
+			}
+			if !check && !dryRun {
+				if err := fsutil.WriteFileAtomicInRoot(root, skillRel, []byte(rewritten), 0); err != nil {
+					return actions, &config.ConfigError{Msg: err.Error(), Err: err}
+				}
+			}
+			actions = append(actions, LegacyRepoMigrationAction{
+				Source: skillRel,
+				Target: skillRel,
+				Action: plannedAction(check, dryRun, "updated"),
+				Detail: "rewrote legacy stewardkit frontmatter in tailored specialist SKILL.md (body and generated_at preserved)",
+			})
+		}
 	}
 
 	return actions, nil
@@ -370,17 +587,24 @@ func rewriteSpecialistFrontmatter(raw string) string {
 }
 
 // frontmatterSplit returns the byte index immediately after the closing `---`
-// fence line of a leading YAML frontmatter block, or -1 if none exists.
+// fence line of a leading YAML frontmatter block (tolerating a leading UTF-8
+// BOM), or -1 if none exists.
 func frontmatterSplit(raw string) int {
+	bomLen := 0
+	content := raw
+	if strings.HasPrefix(content, "\ufeff") {
+		bomLen = len("\ufeff")
+		content = content[bomLen:]
+	}
 	var firstEnd int
-	if strings.HasPrefix(raw, "---\r\n") {
+	if strings.HasPrefix(content, "---\r\n") {
 		firstEnd = 5
-	} else if strings.HasPrefix(raw, "---\n") {
+	} else if strings.HasPrefix(content, "---\n") {
 		firstEnd = 4
 	} else {
 		return -1
 	}
-	rest := raw[firstEnd:]
+	rest := content[firstEnd:]
 	offset := 0
 	for {
 		nl := strings.IndexByte(rest[offset:], '\n')
@@ -395,7 +619,7 @@ func frontmatterSplit(raw string) int {
 		}
 		trimmed := strings.TrimRight(line, "\r \t")
 		if trimmed == "---" {
-			return firstEnd + next
+			return bomLen + firstEnd + next
 		}
 		if nl < 0 {
 			return -1
@@ -454,15 +678,143 @@ func migrateLegacyGitignore(root string, check, dryRun bool) (*LegacyRepoMigrati
 	}, nil
 }
 
-func migrateLegacyArtifacts(root string, check, dryRun bool) ([]LegacyRepoMigrationAction, error) {
+func migrateLegacyCIWorkflow(root string, check, dryRun bool, cfg *config.Config) (*LegacyRepoMigrationAction, error) {
+	srcAbs, srcExists, err := checkRegularNoSymlink(root, scaffoldci.LegacyCIWorkflowRel)
+	if err != nil {
+		return nil, err
+	}
+	if !srcExists {
+		return nil, nil
+	}
+	_, dstExists, err := checkRegularNoSymlink(root, scaffoldci.CIWorkflowRel)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := fsutil.ReadRegularUTF8InRoot(root, scaffoldci.LegacyCIWorkflowRel, scaffoldci.MaxWorkflowReadBytes)
+	if err != nil {
+		return nil, &config.ConfigError{Msg: err.Error(), Err: err}
+	}
+	info, ok := scaffoldci.InspectLegacyCIWorkflow(raw)
+	if !ok {
+		return &LegacyRepoMigrationAction{
+			Source: scaffoldci.LegacyCIWorkflowRel,
+			Target: scaffoldci.CIWorkflowRel,
+			Action: "warning",
+			Detail: "non-scaffolded or invalid YAML in .github/workflows/stewardkit-ci.yml; skipped automatic migration",
+		}, nil
+	}
+	if dstExists {
+		if !check && !dryRun {
+			if err := os.Remove(srcAbs); err != nil {
+				return nil, &config.ConfigError{Msg: err.Error(), Err: err}
+			}
+		}
+		return &LegacyRepoMigrationAction{
+			Source: scaffoldci.LegacyCIWorkflowRel,
+			Target: scaffoldci.CIWorkflowRel,
+			Action: plannedAction(check, dryRun, "removed_duplicate"),
+			Detail: "removed redundant scaffolded .github/workflows/stewardkit-ci.yml (maldrek-ci.yml already exists)",
+		}, nil
+	}
+
+	renderCfg := cfg
+	if renderCfg == nil {
+		def, derr := config.DefaultConfigForProfile("standard")
+		if derr != nil {
+			return nil, derr
+		}
+		renderCfg = def
+	}
+	baseBranch := info.BaseBranch
+	if baseBranch == "" {
+		baseBranch = renderCfg.Git.DefaultBranch
+	}
+	pinVer := scaffoldci.ResolveMigratedPinVersion(info.LegacyPinVersion)
+	rendered, err := scaffoldci.RenderCIWorkflowWithPin(renderCfg, baseBranch, info.WithCheckBar, pinVer)
+	if err != nil {
+		return nil, err
+	}
+	if !check && !dryRun {
+		if err := fsutil.WriteFileAtomicInRoot(root, scaffoldci.CIWorkflowRel, []byte(rendered), 0); err != nil {
+			return nil, &config.ConfigError{Msg: err.Error(), Err: err}
+		}
+		if err := os.Remove(srcAbs); err != nil {
+			return nil, &config.ConfigError{Msg: err.Error(), Err: err}
+		}
+	}
+	return &LegacyRepoMigrationAction{
+		Source: scaffoldci.LegacyCIWorkflowRel,
+		Target: scaffoldci.CIWorkflowRel,
+		Action: plannedAction(check, dryRun, "migrated"),
+		Detail: "migrated scaffolded .github/workflows/stewardkit-ci.yml to .github/workflows/maldrek-ci.yml",
+	}, nil
+}
+
+func isPurelyManagedMarkdownArtifact(raw, rel string) bool {
+	stripped := raw
+	if markers.HasMarkers(stripped) {
+		if out, removed, err := markers.RemoveManagedBlock(stripped, rel); err == nil && removed {
+			stripped = out
+		} else {
+			return false
+		}
+	}
+	if markers.HasLegacyMarkers(stripped) {
+		if out, removed, err := markers.RemoveLegacyManagedBlock(stripped, rel); err == nil && removed {
+			stripped = out
+		} else {
+			return false
+		}
+	}
+	return strings.TrimSpace(stripped) == "" || isFrontmatterOnly(stripped)
+}
+
+func isPurelyManagedJSONHooks(raw string) bool {
+	var parsed any
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		return false
+	}
+	foundManaged := false
+	foundCustom := false
+	var walk func(v any)
+	walk = func(v any) {
+		switch node := v.(type) {
+		case map[string]any:
+			for k, val := range node {
+				lk := strings.ToLower(k)
+				if lk == "cmd" || lk == "command" || lk == "bash" || lk == "powershell" || lk == "entry" {
+					if s, ok := val.(string); ok {
+						if strings.Contains(s, "stewardkit hooks ") || strings.Contains(s, "maldrek hooks ") {
+							foundManaged = true
+						} else if strings.TrimSpace(s) != "" {
+							foundCustom = true
+						}
+						continue
+					}
+				}
+				walk(val)
+			}
+		case []any:
+			for _, elem := range node {
+				walk(elem)
+			}
+		}
+	}
+	walk(parsed)
+	return foundManaged && !foundCustom
+}
+
+func migrateLegacyArtifacts(root string, check, dryRun bool, cfg *config.Config) ([]LegacyRepoMigrationAction, error) {
 	var actions []LegacyRepoMigrationAction
+	renderBlock := ""
+	if cfg != nil {
+		renderBlock = templates.RenderRulesBlock(cfg)
+	}
+
 	for _, spec := range legacyRenamedArtifacts {
 		_, dstExists, err := checkRegularNoSymlink(root, spec.target)
 		if err != nil {
 			return actions, err
-		}
-		if dstExists {
-			continue
 		}
 		srcAbs, srcExists, err := checkRegularNoSymlink(root, spec.source)
 		if err != nil {
@@ -475,11 +827,53 @@ func migrateLegacyArtifacts(root string, check, dryRun bool) ([]LegacyRepoMigrat
 		if err != nil {
 			return actions, &config.ConfigError{Msg: err.Error(), Err: err}
 		}
+
+		if dstExists {
+			purelyManaged := false
+			if spec.rewriteHooks {
+				purelyManaged = isPurelyManagedJSONHooks(raw)
+			} else {
+				purelyManaged = isPurelyManagedMarkdownArtifact(raw, spec.source)
+			}
+			if purelyManaged {
+				if !check && !dryRun {
+					if err := os.Remove(srcAbs); err != nil {
+						return actions, &config.ConfigError{Msg: err.Error(), Err: err}
+					}
+				}
+				actions = append(actions, LegacyRepoMigrationAction{
+					Source: spec.source,
+					Target: spec.target,
+					Action: plannedAction(check, dryRun, "removed_duplicate"),
+					Detail: fmt.Sprintf("removed purely managed duplicate legacy %s (%s already exists)", spec.source, spec.target),
+				})
+			} else {
+				actions = append(actions, LegacyRepoMigrationAction{
+					Source: spec.source,
+					Target: spec.target,
+					Action: warningOrDrift(check),
+					Detail: fmt.Sprintf("both %s and %s exist and legacy file has custom content; preserved for manual review", spec.source, spec.target),
+				})
+			}
+			continue
+		}
+
 		out := raw
 		if spec.rewriteHooks {
 			out = strings.ReplaceAll(out, "stewardkit hooks ", "maldrek hooks ")
 		} else {
-			out, _ = markers.SwapLegacyMarkers(out)
+			var merr error
+			out, merr = markers.PrepareLegacyMarkersForUpsert(out, spec.source)
+			if merr != nil {
+				return actions, merr
+			}
+			if spec.target == ".cursor/rules/maldrek.mdc" && renderBlock != "" && markers.HasMarkers(out) {
+				upserted, uerr := markers.UpsertManagedBlock(out, renderBlock, spec.target)
+				if uerr != nil {
+					return actions, uerr
+				}
+				out = upserted
+			}
 		}
 
 		if !check && !dryRun {
@@ -498,6 +892,46 @@ func migrateLegacyArtifacts(root string, check, dryRun bool) ([]LegacyRepoMigrat
 			Detail: fmt.Sprintf("migrated legacy %s to %s", spec.source, spec.target),
 		})
 	}
+
+	// Refresh already-existing .cursor/rules/maldrek.mdc whenever it contains
+	// canonical or legacy managed markers and its block differs from renderBlock.
+	const cursorTarget = ".cursor/rules/maldrek.mdc"
+	if renderBlock != "" {
+		if _, exists, err := checkRegularNoSymlink(root, cursorTarget); err != nil {
+			return actions, err
+		} else if exists {
+			raw, rerr := fsutil.ReadRegularUTF8InRoot(root, cursorTarget, MaxManagedFileBytes)
+			if rerr != nil {
+				return actions, &config.ConfigError{Msg: rerr.Error(), Err: rerr}
+			}
+			canonStarts, canonEnds := markers.ScanMarkers(raw)
+			legStarts, legEnds := markers.ScanLegacyMarkers(raw)
+			if len(canonStarts) > 0 || len(canonEnds) > 0 || len(legStarts) > 0 || len(legEnds) > 0 {
+				prepared, merr := markers.PrepareLegacyMarkersForUpsert(raw, cursorTarget)
+				if merr != nil {
+					return actions, merr
+				}
+				upserted, uerr := markers.UpsertManagedBlock(prepared, renderBlock, cursorTarget)
+				if uerr != nil {
+					return actions, uerr
+				}
+				if upserted != raw {
+					if !check && !dryRun {
+						if err := fsutil.WriteFileAtomicInRoot(root, cursorTarget, []byte(upserted), 0); err != nil {
+							return actions, &config.ConfigError{Msg: err.Error(), Err: err}
+						}
+					}
+					actions = append(actions, LegacyRepoMigrationAction{
+						Source: cursorTarget,
+						Target: cursorTarget,
+						Action: plannedAction(check, dryRun, "updated"),
+						Detail: "refreshed managed block in .cursor/rules/maldrek.mdc",
+					})
+				}
+			}
+		}
+	}
+
 	return actions, nil
 }
 
@@ -509,6 +943,10 @@ func migrateLegacyRuleMarkers(root string, check, dryRun bool, cfg *config.Confi
 		for _, target := range harnesses.RepoManagedTargets(cfg) {
 			candidates = append(candidates, target.RelPath)
 		}
+	}
+	renderBlock := ""
+	if cfg != nil {
+		renderBlock = templates.RenderRulesBlock(cfg)
 	}
 	for _, rel := range candidates {
 		if seen[rel] {
@@ -526,11 +964,22 @@ func migrateLegacyRuleMarkers(root string, check, dryRun bool, cfg *config.Confi
 		if err != nil {
 			return actions, &config.ConfigError{Msg: err.Error(), Err: err}
 		}
-		if markers.HasMarkers(raw) || !markers.HasLegacyMarkers(raw) {
+		legStarts, legEnds := markers.ScanLegacyMarkers(raw)
+		if len(legStarts) == 0 && len(legEnds) == 0 {
 			continue
 		}
-		updated, changed := markers.SwapLegacyMarkers(raw)
-		if !changed || updated == raw {
+		updated, merr := markers.PrepareLegacyMarkersForUpsert(raw, rel)
+		if merr != nil {
+			return actions, merr
+		}
+		if renderBlock != "" {
+			upserted, uerr := markers.UpsertManagedBlock(updated, renderBlock, rel)
+			if uerr != nil {
+				return actions, uerr
+			}
+			updated = upserted
+		}
+		if updated == raw {
 			continue
 		}
 		if !check && !dryRun {
@@ -542,7 +991,7 @@ func migrateLegacyRuleMarkers(root string, check, dryRun bool, cfg *config.Confi
 			Source: rel,
 			Target: rel,
 			Action: plannedAction(check, dryRun, "updated"),
-			Detail: "swapped legacy stewardkit block markers to maldrek markers",
+			Detail: "swapped legacy stewardkit block markers to maldrek markers and refreshed block",
 		})
 	}
 	return actions, nil

@@ -10,6 +10,8 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
 	"github.com/mitchell-abbott/maldrek/v3/internal/markers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/scaffoldci"
+	"github.com/mitchell-abbott/maldrek/v3/internal/version"
 )
 
 func writeMigrateFile(t *testing.T, path, content string) {
@@ -329,4 +331,766 @@ func TestUninstallRepoLegacyFallback(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(repo, config.LegacyConfigFilename)); !os.IsNotExist(err) {
 		t.Errorf("expected .stewardkit.toml removed, stat err = %v", err)
 	}
+}
+
+func TestMigrateLegacyCIWorkflow(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("scaffolded_workflow_migrated_and_duplicate_removed", func(t *testing.T) {
+		repo := t.TempDir()
+		writeMigrateFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nprofile = \"standard\"\nharnesses = [\"codex\"]\n")
+		legacyWF := `name: StewardKit Checks
+on:
+  pull_request:
+    branches: [develop]
+jobs:
+  stewardkit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install StewardKit
+        run: |
+          TAG="${STEWARDKIT_VERSION:-v2.0.0}"
+          echo "mitchell-abbott/stewardkit"
+      - run: stewardkit check-bar --base origin/develop
+`
+		writeMigrateFile(t, filepath.Join(repo, scaffoldci.LegacyCIWorkflowRel), legacyWF)
+
+		checkActions, _, err := installer.MigrateLegacyRepo(ctx, repo, true, false)
+		if err != nil {
+			t.Fatalf("check: %v", err)
+		}
+		foundDrift := false
+		for _, a := range checkActions {
+			if a.Source == scaffoldci.LegacyCIWorkflowRel && a.Action == "drift" {
+				foundDrift = true
+			}
+		}
+		if !foundDrift {
+			t.Fatalf("expected drift action for %s, got %+v", scaffoldci.LegacyCIWorkflowRel, checkActions)
+		}
+
+		actions, _, err := installer.MigrateLegacyRepo(ctx, repo, false, false)
+		if err != nil {
+			t.Fatalf("migrate: %v", err)
+		}
+		foundMigrated := false
+		for _, a := range actions {
+			if a.Source == scaffoldci.LegacyCIWorkflowRel && a.Target == scaffoldci.CIWorkflowRel && a.Action == "migrated" {
+				foundMigrated = true
+			}
+		}
+		if !foundMigrated {
+			t.Fatalf("expected migrated action for CI workflow, got %+v", actions)
+		}
+		if _, err := os.Stat(filepath.Join(repo, scaffoldci.LegacyCIWorkflowRel)); !os.IsNotExist(err) {
+			t.Fatalf("expected legacy workflow removed, err=%v", err)
+		}
+		got, err := os.ReadFile(filepath.Join(repo, scaffoldci.CIWorkflowRel))
+		if err != nil {
+			t.Fatalf("read migrated workflow: %v", err)
+		}
+		if !strings.Contains(string(got), "check-bar") || !strings.Contains(string(got), "develop") {
+			t.Errorf("migrated workflow lost check-bar or base branch:\n%s", got)
+		}
+
+		// Placing a redundant scaffolded legacy file alongside maldrek-ci.yml removes the duplicate.
+		writeMigrateFile(t, filepath.Join(repo, scaffoldci.LegacyCIWorkflowRel), legacyWF)
+		dupActions, _, err := installer.MigrateLegacyRepo(ctx, repo, false, false)
+		if err != nil {
+			t.Fatalf("dup migrate: %v", err)
+		}
+		foundDup := false
+		for _, a := range dupActions {
+			if a.Source == scaffoldci.LegacyCIWorkflowRel && a.Action == "removed_duplicate" {
+				foundDup = true
+			}
+		}
+		if !foundDup {
+			t.Fatalf("expected removed_duplicate action, got %+v", dupActions)
+		}
+		if _, err := os.Stat(filepath.Join(repo, scaffoldci.LegacyCIWorkflowRel)); !os.IsNotExist(err) {
+			t.Fatalf("expected duplicate legacy workflow removed, err=%v", err)
+		}
+	})
+
+	t.Run("custom_non_scaffolded_workflow_warns_without_deleting", func(t *testing.T) {
+		repo := t.TempDir()
+		writeMigrateFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nprofile = \"standard\"\nharnesses = [\"codex\"]\n")
+		customWF := "name: Custom CI\non: [push]\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n"
+		writeMigrateFile(t, filepath.Join(repo, scaffoldci.LegacyCIWorkflowRel), customWF)
+
+		actions, _, err := installer.MigrateLegacyRepo(ctx, repo, false, false)
+		if err != nil {
+			t.Fatalf("migrate: %v", err)
+		}
+		foundWarn := false
+		for _, a := range actions {
+			if a.Source == scaffoldci.LegacyCIWorkflowRel && a.Action == "warning" {
+				foundWarn = true
+			}
+		}
+		if !foundWarn {
+			t.Fatalf("expected warning for custom workflow, got %+v", actions)
+		}
+		if _, err := os.Stat(filepath.Join(repo, scaffoldci.LegacyCIWorkflowRel)); err != nil {
+			t.Fatalf("custom workflow should not be deleted: %v", err)
+		}
+	})
+}
+
+func TestMigrateLegacyPreCommitConfig(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("url_variants_all_5_ids_local_comments_and_args", func(t *testing.T) {
+		repo := t.TempDir()
+		writeMigrateFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nprofile = \"standard\"\nharnesses = [\"codex\"]\n")
+		pcYAML := `# keep this comment
+repos:
+  - repo: https://github.com/mitchell-abbott/stewardkit.git
+    rev: v2.1.0
+    hooks:
+      - id: stewardkit-sync-check
+        args: [--strict]
+      - id: stewardkit-check-tests
+      - id: stewardkit-check-bar
+      - id: stewardkit-doctor
+      - id: stewardkit-pre-push-guard
+  - repo: git@github.com:mitchell-abbott/stewardkit.git
+    rev: v3.0.0
+    hooks:
+      - id: stewardkit-check-bar
+  - repo: ssh://git@github.com/mitchell-abbott/maldrek/
+    rev: main
+    hooks:
+      - id: stewardkit-doctor
+  - repo: local
+    hooks:
+      - id: stewardkit-check-tests
+        name: StewardKit Tests
+        entry: stewardkit check-tests --json
+        language: system
+      - id: unrelated-hook
+        name: Custom Hook
+        entry: echo ok
+        language: system
+`
+		writeMigrateFile(t, filepath.Join(repo, installer.PreCommitConfigRel), pcYAML)
+		if !installer.HasLegacyPreCommitConfig(repo) {
+			t.Fatal("expected HasLegacyPreCommitConfig == true")
+		}
+
+		actions, _, err := installer.MigrateLegacyRepo(ctx, repo, false, false)
+		if err != nil {
+			t.Fatalf("migrate: %v", err)
+		}
+		found := false
+		for _, a := range actions {
+			if a.Source == installer.PreCommitConfigRel && a.Action == "updated" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("expected updated action for %s, got %+v", installer.PreCommitConfigRel, actions)
+		}
+
+		gotBytes, err := os.ReadFile(filepath.Join(repo, installer.PreCommitConfigRel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := string(gotBytes)
+		for _, want := range []string{
+			"# keep this comment",
+			"https://github.com/mitchell-abbott/maldrek.git",
+			"git@github.com:mitchell-abbott/maldrek.git",
+			"ssh://git@github.com/mitchell-abbott/maldrek/",
+			"rev: v3.0.0",
+			"rev: main",
+			"maldrek-sync-check",
+			"maldrek-check-tests",
+			"maldrek-check-bar",
+			"maldrek-doctor",
+			"maldrek-pre-push-guard",
+			"args: [--strict]",
+			"name: Maldrek Tests",
+			"entry: maldrek check-tests --json",
+			"id: unrelated-hook",
+			"entry: echo ok",
+		} {
+			if !strings.Contains(got, want) {
+				t.Errorf("migrated .pre-commit-config.yaml missing %q:\n%s", want, got)
+			}
+		}
+		if curTag, err := scaffoldci.ValidatePinVersion("current"); err == nil && strings.HasPrefix(version.Version, "3") {
+			if !strings.Contains(got, "rev: "+curTag) {
+				t.Errorf("expected < v3 rev bumped to %s:\n%s", curTag, got)
+			}
+		}
+		if installer.HasLegacyPreCommitConfig(repo) {
+			t.Errorf("expected HasLegacyPreCommitConfig == false after migration:\n%s", got)
+		}
+	})
+
+	t.Run("invalid_yaml_fails_safe_with_warning", func(t *testing.T) {
+		repo := t.TempDir()
+		writeMigrateFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nprofile = \"standard\"\nharnesses = [\"codex\"]\n")
+		writeMigrateFile(t, filepath.Join(repo, installer.PreCommitConfigRel), "repos: [\n  unclosed\n")
+		if installer.HasLegacyPreCommitConfig(repo) {
+			t.Fatal("expected HasLegacyPreCommitConfig == false on invalid YAML")
+		}
+		actions, _, err := installer.MigrateLegacyRepo(ctx, repo, false, false)
+		if err != nil {
+			t.Fatalf("unexpected error on invalid YAML: %v", err)
+		}
+		foundWarn := false
+		for _, a := range actions {
+			if a.Source == installer.PreCommitConfigRel && a.Action == "warning" {
+				foundWarn = true
+			}
+		}
+		if !foundWarn {
+			t.Fatalf("expected warning action for invalid YAML, got %+v", actions)
+		}
+	})
+
+	t.Run("preserves_two_space_indent_for_sequence_items", func(t *testing.T) {
+		repo := t.TempDir()
+		writeMigrateFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nprofile = \"standard\"\nharnesses = [\"codex\"]\n")
+		pcYAML := "repos:\n  - repo: https://github.com/mitchell-abbott/stewardkit\n    rev: v2.1.0\n    hooks:\n      - id: stewardkit-check-bar\n"
+		writeMigrateFile(t, filepath.Join(repo, installer.PreCommitConfigRel), pcYAML)
+		if _, _, err := installer.MigrateLegacyRepo(ctx, repo, false, false); err != nil {
+			t.Fatalf("migrate: %v", err)
+		}
+		gotBytes, err := os.ReadFile(filepath.Join(repo, installer.PreCommitConfigRel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := string(gotBytes)
+		if !strings.Contains(got, "\n  - repo: https://github.com/mitchell-abbott/maldrek\n") {
+			t.Errorf("expected 2-space indent preserved for sequence item, got:\n%s", got)
+		}
+		if strings.Contains(got, "\n    - repo:") {
+			t.Errorf("unexpected 4-space re-indent of sequence item:\n%s", got)
+		}
+	})
+}
+
+func TestMigrateLegacyProjectAndLocalConfigEdgeCases(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("in_place_maldrek_toml_and_local_config_migration", func(t *testing.T) {
+		repo := t.TempDir()
+		writeMigrateFile(t, filepath.Join(repo, config.ConfigFilename), "[stewardkit]\nprofile = \"standard\"\nharnesses = [\"codex\"]\n")
+		writeMigrateFile(t, filepath.Join(repo, config.LegacyLocalConfigFilename), "[stewardkit]\norchestration_mode = \"single-agent\"\n")
+
+		actions, _, err := installer.MigrateLegacyRepo(ctx, repo, false, false)
+		if err != nil {
+			t.Fatalf("migrate: %v", err)
+		}
+		var sawProj, sawLocal bool
+		for _, a := range actions {
+			if a.Source == config.ConfigFilename && a.Action == "updated" {
+				sawProj = true
+			}
+			if a.Source == config.LegacyLocalConfigFilename && a.Target == config.LocalConfigFilename && a.Action == "migrated" {
+				sawLocal = true
+			}
+		}
+		if !sawProj || !sawLocal {
+			t.Fatalf("expected both in-place project and local migration, got %+v", actions)
+		}
+		if _, err := os.Stat(filepath.Join(repo, config.LegacyLocalConfigFilename)); !os.IsNotExist(err) {
+			t.Fatalf("expected .stewardkit.local.toml removed, err=%v", err)
+		}
+		gotLocal, err := os.ReadFile(filepath.Join(repo, config.LocalConfigFilename))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(gotLocal), "[maldrek]") {
+			t.Errorf("migrated .maldrek.local.toml missing [maldrek]:\n%s", gotLocal)
+		}
+	})
+
+	t.Run("coexistence_never_clobbers_and_reports_drift_or_warning", func(t *testing.T) {
+		repo := t.TempDir()
+		writeMigrateFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nprofile = \"strict\"\nharnesses = [\"codex\"]\n")
+		writeMigrateFile(t, filepath.Join(repo, config.LegacyConfigFilename), "[stewardkit]\nprofile = \"light\"\n")
+		writeMigrateFile(t, filepath.Join(repo, config.LocalConfigFilename), "[maldrek]\norchestration_mode = \"subagents\"\n")
+		writeMigrateFile(t, filepath.Join(repo, config.LegacyLocalConfigFilename), "[stewardkit]\norchestration_mode = \"single-agent\"\n")
+
+		checkActions, _, err := installer.MigrateLegacyRepo(ctx, repo, true, false)
+		if err != nil {
+			t.Fatalf("check: %v", err)
+		}
+		for _, src := range []string{config.LegacyConfigFilename, config.LegacyLocalConfigFilename} {
+			found := false
+			for _, a := range checkActions {
+				if a.Source == src && a.Action == "drift" {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("expected drift for coexisting %s, got %+v", src, checkActions)
+			}
+		}
+
+		liveActions, _, err := installer.MigrateLegacyRepo(ctx, repo, false, false)
+		if err != nil {
+			t.Fatalf("live: %v", err)
+		}
+		for _, src := range []string{config.LegacyConfigFilename, config.LegacyLocalConfigFilename} {
+			found := false
+			for _, a := range liveActions {
+				if a.Source == src && a.Action == "warning" {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("expected warning for coexisting %s, got %+v", src, liveActions)
+			}
+		}
+		gotProj, _ := os.ReadFile(filepath.Join(repo, config.ConfigFilename))
+		if !strings.Contains(string(gotProj), `profile = "strict"`) {
+			t.Errorf(".maldrek.toml was clobbered:\n%s", gotProj)
+		}
+	})
+
+	t.Run("symlink_rejected", func(t *testing.T) {
+		repo := t.TempDir()
+		outside := filepath.Join(t.TempDir(), "outside.local.toml")
+		writeMigrateFile(t, outside, "[stewardkit]\norchestration_mode = \"single-agent\"\n")
+		writeMigrateFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nprofile = \"standard\"\nharnesses = [\"codex\"]\n")
+		if err := os.Symlink(outside, filepath.Join(repo, config.LegacyLocalConfigFilename)); err != nil {
+			t.Skipf("symlinks unsupported: %v", err)
+		}
+		if _, _, err := installer.MigrateLegacyRepo(ctx, repo, false, false); err == nil {
+			t.Fatal("expected symlinked .stewardkit.local.toml to be rejected")
+		}
+	})
+}
+
+func TestMigrateLegacyArtifactsDuplicatesCursorAndBOM(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	repo := t.TempDir()
+	writeMigrateFile(t, filepath.Join(repo, config.ConfigFilename),
+		"[maldrek]\nprofile = \"standard\"\nharnesses = [\"codex\", \"copilot\", \"cursor\"]\n\n[maldrek.specialists]\nrepo_dir = \"custom/specs\"\n")
+
+	// Purely managed duplicate Copilot instructions -> removed.
+	writeMigrateFile(t, filepath.Join(repo, ".github/instructions/maldrek.instructions.md"),
+		"---\napplyTo: \"**\"\n---\n"+markers.StartMarker+"\ncurrent\n"+markers.EndMarker+"\n")
+	writeMigrateFile(t, filepath.Join(repo, ".github/instructions/stewardkit.instructions.md"),
+		"---\napplyTo: \"**\"\n---\n"+markers.LegacyStartMarker+"\nold\n"+markers.LegacyEndMarker+"\n")
+
+	// Duplicate Kiro hooks with custom hook -> preserved with warning.
+	writeMigrateFile(t, filepath.Join(repo, ".kiro/hooks/maldrek.json"),
+		`{"hooks":[{"cmd":"maldrek hooks guard"}]}`)
+	writeMigrateFile(t, filepath.Join(repo, ".kiro/hooks/stewardkit.json"),
+		`{"hooks":[{"cmd":"stewardkit hooks guard"},{"cmd":"echo custom-hook"}]}`)
+
+	// Already-migrated .cursor/rules/maldrek.mdc with stale managed block (no "stewardkit" substring).
+	writeMigrateFile(t, filepath.Join(repo, ".cursor/rules/maldrek.mdc"),
+		"---\ndescription: rules\n---\n"+markers.StartMarker+"\n## Workflow Contract\nold drifted content\n"+markers.EndMarker+"\n")
+
+	// BOM-prefixed specialist in custom repo_dir + coexistence in .stewardkit/specialists.
+	const body = "# Custom Domain\nBody kept byte-for-byte.\n"
+	writeMigrateFile(t, filepath.Join(repo, "custom/specs/api/SKILL.md"),
+		"\ufeff---\nname: stewardkit-tailored-api\nstewardkit_version: \"2.0.0\"\ngenerated_at: \"2026-01-01T00:00:00Z\"\n---\n"+body)
+	writeMigrateFile(t, filepath.Join(repo, ".stewardkit/specialists/dup/SKILL.md"),
+		"---\nname: stewardkit-tailored-dup\nstewardkit_version: \"2.0.0\"\n---\n# Old\n")
+	writeMigrateFile(t, filepath.Join(repo, ".maldrek/specialists/dup/SKILL.md"),
+		"---\nname: maldrek-tailored-dup\nmaldrek_version: \"3.0.0\"\n---\n# New\n")
+
+	// Unconfigured rule file with legacy markers -> swapped & re-rendered.
+	writeMigrateFile(t, filepath.Join(repo, "GEMINI.md"),
+		"# Gemini Rules\n\n"+markers.LegacyStartMarker+"\nold stewardkit block\n"+markers.LegacyEndMarker+"\n")
+
+	actions, _, err := installer.MigrateLegacyRepo(ctx, repo, false, false)
+	if err != nil {
+		t.Fatalf("MigrateLegacyRepo: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".github/instructions/stewardkit.instructions.md")); !os.IsNotExist(err) {
+		t.Errorf("expected purely managed duplicate instructions removed, err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".kiro/hooks/stewardkit.json")); err != nil {
+		t.Errorf("expected custom-hook duplicate preserved: %v", err)
+	}
+	gotCursor, _ := os.ReadFile(filepath.Join(repo, ".cursor/rules/maldrek.mdc"))
+	if strings.Contains(string(gotCursor), "old drifted content") || !strings.Contains(string(gotCursor), "Workflow Contract (`maldrek`)") {
+		t.Errorf(".cursor/rules/maldrek.mdc not refreshed:\n%s", gotCursor)
+	}
+	gotSpec, _ := os.ReadFile(filepath.Join(repo, "custom/specs/api/SKILL.md"))
+	if !strings.HasPrefix(string(gotSpec), "\ufeff") || !strings.Contains(string(gotSpec), "name: maldrek-tailored-api") || !strings.Contains(string(gotSpec), body) {
+		t.Errorf("BOM specialist in custom repo_dir not migrated cleanly:\n%q", string(gotSpec))
+	}
+	gotGemini, _ := os.ReadFile(filepath.Join(repo, "GEMINI.md"))
+	if strings.Contains(string(gotGemini), markers.LegacyStartMarker) || !strings.Contains(string(gotGemini), "Workflow Contract (`maldrek`)") {
+		t.Errorf("unconfigured rule file not re-rendered:\n%s", gotGemini)
+	}
+	sawDupWarn := false
+	sawSpecCoexist := false
+	for _, a := range actions {
+		if a.Source == ".kiro/hooks/stewardkit.json" && a.Action == "warning" {
+			sawDupWarn = true
+		}
+		if a.Source == ".stewardkit/specialists/dup/SKILL.md" && a.Action == "warning" {
+			sawSpecCoexist = true
+		}
+	}
+	if !sawDupWarn || !sawSpecCoexist {
+		t.Fatalf("expected warnings for custom hook dup and specialist coexistence, got %+v", actions)
+	}
+}
+
+func TestCheckSyncDriftIncludesLegacyMigrations(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo := t.TempDir()
+	writeMigrateFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nprofile = \"standard\"\nharnesses = [\"codex\"]\n")
+	if _, err := installer.SyncRepo(ctx, repo, installer.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	writeMigrateFile(t, filepath.Join(repo, installer.PreCommitConfigRel),
+		"repos:\n  - repo: https://github.com/mitchell-abbott/stewardkit\n    rev: v2.0.0\n    hooks:\n      - id: stewardkit-check-bar\n")
+
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{DisableLocal: true, DisableUser: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	drifted, _ := installer.CheckSyncDrift(ctx, repo, cfg)
+	found := false
+	for _, d := range drifted {
+		if d == installer.PreCommitConfigRel {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected CheckSyncDrift to include %s, got %v", installer.PreCommitConfigRel, drifted)
+	}
+}
+
+func TestUninstallRepoLegacyCopilotInstructions(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo := t.TempDir()
+	writeMigrateFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nprofile = \"standard\"\nharnesses = [\"copilot\"]\n")
+	writeMigrateFile(t, filepath.Join(repo, ".github/instructions/stewardkit.instructions.md"),
+		"---\napplyTo: \"**\"\n---\n"+markers.LegacyStartMarker+"\nlegacy block\n"+markers.LegacyEndMarker+"\n")
+
+	actions, err := installer.UninstallRepo(ctx, repo, installer.UninstallRepoOptions{})
+	if err != nil {
+		t.Fatalf("UninstallRepo: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".github/instructions/stewardkit.instructions.md")); !os.IsNotExist(err) {
+		t.Errorf("expected legacy copilot instructions removed, err=%v actions=%+v", err, actions)
+	}
+}
+
+func TestInstallGlobalRulesLegacyMarkerSwapAndUninstall(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	home := t.TempDir()
+	rulesPath := filepath.Join(home, ".claude", "CLAUDE.md")
+	writeMigrateFile(t, rulesPath, "# Personal Rules\n\n"+markers.LegacyStartMarker+"\nold global block\n"+markers.LegacyEndMarker+"\n")
+
+	if _, err := installer.InstallGlobal(ctx, installer.InstallGlobalOptions{
+		HomeDir:         home,
+		Harnesses:       []string{"claude"},
+		Mode:            "copy",
+		WithGlobalRules: true,
+	}); err != nil {
+		t.Fatalf("InstallGlobal(update): %v", err)
+	}
+	got, err := os.ReadFile(rulesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "# Personal Rules") || strings.Contains(string(got), markers.LegacyStartMarker) || !strings.Contains(string(got), markers.StartMarker) {
+		t.Errorf("global rules legacy markers not swapped cleanly:\n%s", got)
+	}
+
+	// Uninstall also strips a standalone legacy block.
+	writeMigrateFile(t, rulesPath, "# Personal Rules\n\n"+markers.LegacyStartMarker+"\nold global block\n"+markers.LegacyEndMarker+"\n")
+	if _, err := installer.InstallGlobal(ctx, installer.InstallGlobalOptions{
+		HomeDir:         home,
+		Harnesses:       []string{"claude"},
+		WithGlobalRules: true,
+		Uninstall:       true,
+	}); err != nil {
+		t.Fatalf("InstallGlobal(uninstall): %v", err)
+	}
+	after, err := os.ReadFile(rulesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(after), markers.LegacyStartMarker) || !strings.Contains(string(after), "# Personal Rules") {
+		t.Errorf("global rules uninstall failed to strip legacy block:\n%s", after)
+	}
+}
+
+func TestDualMarkerUpsertAndUninstallAcrossAllInstallerSinks(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	dualBlock := func(header string) string {
+		return header + "\n\n" +
+			markers.StartMarker + "\ncanonical old\n" + markers.EndMarker + "\n\n" +
+			markers.LegacyStartMarker + "\nlegacy old\n" + markers.LegacyEndMarker + "\n"
+	}
+	malformedLegacyBlock := func(header string) string {
+		return header + "\n\n" +
+			markers.StartMarker + "\ncanonical valid\n" + markers.EndMarker + "\n\n" +
+			markers.LegacyStartMarker + "\nunclosed legacy\n"
+	}
+
+	t.Run("global_rules_upsert_and_uninstall", func(t *testing.T) {
+		home := t.TempDir()
+		rulesPath := filepath.Join(home, ".claude", "CLAUDE.md")
+
+		// Dual valid -> upsert strips legacy block and keeps single canonical block.
+		writeMigrateFile(t, rulesPath, dualBlock("# Personal"))
+		if _, err := installer.InstallGlobal(ctx, installer.InstallGlobalOptions{
+			HomeDir:         home,
+			Harnesses:       []string{"claude"},
+			Mode:            "copy",
+			WithGlobalRules: true,
+		}); err != nil {
+			t.Fatalf("InstallGlobal upsert dual: %v", err)
+		}
+		got, err := os.ReadFile(rulesPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(got), markers.LegacyStartMarker) || !strings.Contains(string(got), markers.StartMarker) || !strings.Contains(string(got), "# Personal") {
+			t.Errorf("global upsert dual failed:\n%s", got)
+		}
+
+		// Dual valid -> uninstall strips both blocks.
+		writeMigrateFile(t, rulesPath, dualBlock("# Personal"))
+		if _, err := installer.InstallGlobal(ctx, installer.InstallGlobalOptions{
+			HomeDir:         home,
+			Harnesses:       []string{"claude"},
+			WithGlobalRules: true,
+			Uninstall:       true,
+		}); err != nil {
+			t.Fatalf("InstallGlobal uninstall dual: %v", err)
+		}
+		got, err = os.ReadFile(rulesPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(got), markers.StartMarker) || strings.Contains(string(got), markers.LegacyStartMarker) || !strings.Contains(string(got), "# Personal") {
+			t.Errorf("global uninstall dual failed:\n%s", got)
+		}
+
+		// Valid canonical + malformed legacy -> upsert & uninstall fail closed.
+		malformed := malformedLegacyBlock("# Personal")
+		writeMigrateFile(t, rulesPath, malformed)
+		if _, err := installer.InstallGlobal(ctx, installer.InstallGlobalOptions{
+			HomeDir:         home,
+			Harnesses:       []string{"claude"},
+			Mode:            "copy",
+			WithGlobalRules: true,
+		}); err == nil {
+			t.Fatal("expected MarkerError on malformed legacy in global upsert")
+		}
+		if _, err := installer.InstallGlobal(ctx, installer.InstallGlobalOptions{
+			HomeDir:         home,
+			Harnesses:       []string{"claude"},
+			WithGlobalRules: true,
+			Uninstall:       true,
+		}); err == nil {
+			t.Fatal("expected MarkerError on malformed legacy in global uninstall")
+		}
+		after, _ := os.ReadFile(rulesPath)
+		if string(after) != malformed {
+			t.Errorf("malformed global rules mutated on fail-closed error:\n%s", after)
+		}
+	})
+
+	t.Run("sync_repo_check_dry_run_and_legacy_copilot_fallback", func(t *testing.T) {
+		repo := t.TempDir()
+		writeMigrateFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nprofile = \"standard\"\nharnesses = [\"codex\", \"copilot\"]\n")
+		writeMigrateFile(t, filepath.Join(repo, "AGENTS.md"), dualBlock("# Repo Rules"))
+		writeMigrateFile(t, filepath.Join(repo, ".github/instructions/stewardkit.instructions.md"),
+			dualBlock("---\napplyTo: \"**\"\n---"))
+
+		rep, err := installer.SyncRepo(ctx, repo, installer.SyncOptions{Check: true})
+		if err != nil {
+			t.Fatalf("SyncRepo(Check) dual: %v", err)
+		}
+		if len(rep.Errors) != 0 {
+			t.Fatalf("unexpected errors on valid dual markers: %v", rep.Errors)
+		}
+
+		// Malformed legacy alongside valid canonical fails closed (hard MarkerError
+		// from MigrateLegacyRepo or report.Errors during SyncRepo renderInput prep).
+		writeMigrateFile(t, filepath.Join(repo, "AGENTS.md"), malformedLegacyBlock("# Repo Rules"))
+		rep, err = installer.SyncRepo(ctx, repo, installer.SyncOptions{DryRun: true})
+		if err == nil && (rep == nil || len(rep.Errors) == 0) {
+			t.Fatal("expected fail-closed error for malformed legacy in AGENTS.md during DryRun")
+		}
+	})
+
+	t.Run("uninstall_repo_managed_and_legacy_copilot_dual_markers", func(t *testing.T) {
+		repo := t.TempDir()
+		writeMigrateFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nprofile = \"standard\"\nharnesses = [\"codex\", \"copilot\"]\n")
+		writeMigrateFile(t, filepath.Join(repo, "AGENTS.md"), dualBlock("# Repo Rules"))
+		writeMigrateFile(t, filepath.Join(repo, ".github/instructions/stewardkit.instructions.md"),
+			dualBlock("---\napplyTo: \"**\"\n---"))
+
+		if _, err := installer.UninstallRepo(ctx, repo, installer.UninstallRepoOptions{}); err != nil {
+			t.Fatalf("UninstallRepo dual: %v", err)
+		}
+		agentsAfter, _ := os.ReadFile(filepath.Join(repo, "AGENTS.md"))
+		if strings.Contains(string(agentsAfter), markers.StartMarker) || strings.Contains(string(agentsAfter), markers.LegacyStartMarker) || !strings.Contains(string(agentsAfter), "# Repo Rules") {
+			t.Errorf("UninstallRepo AGENTS.md dual failed:\n%s", agentsAfter)
+		}
+		if _, err := os.Stat(filepath.Join(repo, ".github/instructions/stewardkit.instructions.md")); !os.IsNotExist(err) {
+			t.Errorf("expected legacy copilot instructions removed when only frontmatter remained, err=%v", err)
+		}
+
+		// Malformed legacy fails closed.
+		writeMigrateFile(t, filepath.Join(repo, "AGENTS.md"), malformedLegacyBlock("# Repo Rules"))
+		if _, err := installer.UninstallRepo(ctx, repo, installer.UninstallRepoOptions{}); err == nil {
+			t.Fatal("expected MarkerError on malformed legacy in UninstallRepo")
+		}
+	})
+
+	t.Run("migrate_legacy_rule_markers_and_cursor_mdc_dual_markers", func(t *testing.T) {
+		repo := t.TempDir()
+		writeMigrateFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nprofile = \"standard\"\nharnesses = [\"codex\", \"cursor\"]\n")
+		writeMigrateFile(t, filepath.Join(repo, "GEMINI.md"), dualBlock("# Gemini Rules"))
+		writeMigrateFile(t, filepath.Join(repo, ".cursor/rules/maldrek.mdc"), dualBlock("---\ndescription: rules\n---"))
+
+		if _, _, err := installer.MigrateLegacyRepo(ctx, repo, false, false); err != nil {
+			t.Fatalf("MigrateLegacyRepo dual: %v", err)
+		}
+		for _, rel := range []string{"GEMINI.md", ".cursor/rules/maldrek.mdc"} {
+			got, _ := os.ReadFile(filepath.Join(repo, rel))
+			if strings.Contains(string(got), markers.LegacyStartMarker) || !strings.Contains(string(got), markers.StartMarker) {
+				t.Errorf("%s dual markers not cleaned:\n%s", rel, got)
+			}
+		}
+
+		// Malformed legacy fails closed.
+		writeMigrateFile(t, filepath.Join(repo, "GEMINI.md"), malformedLegacyBlock("# Gemini Rules"))
+		if _, _, err := installer.MigrateLegacyRepo(ctx, repo, false, false); err == nil {
+			t.Fatal("expected MarkerError on malformed legacy in migrateLegacyRuleMarkers")
+		}
+	})
+
+	t.Run("malformed_legacy_only_fails_closed_all_six_sites", func(t *testing.T) {
+		malformedCases := []struct {
+			name string
+			body func(header string) string
+		}{
+			{
+				name: "unclosed",
+				body: func(header string) string {
+					return header + "\n\n" + markers.LegacyStartMarker + "\nunclosed legacy\n"
+				},
+			},
+			{
+				name: "reversed",
+				body: func(header string) string {
+					return header + "\n\n" + markers.LegacyEndMarker + "\nbody\n" + markers.LegacyStartMarker + "\n"
+				},
+			},
+			{
+				name: "duplicate",
+				body: func(header string) string {
+					return header + "\n\n" +
+						markers.LegacyStartMarker + "\none\n" + markers.LegacyEndMarker + "\n" +
+						markers.LegacyStartMarker + "\ntwo\n" + markers.LegacyEndMarker + "\n"
+				},
+			},
+		}
+
+		for _, mc := range malformedCases {
+			t.Run(mc.name, func(t *testing.T) {
+				// 1. upsertGlobalRuleFile
+				home := t.TempDir()
+				rulesPath := filepath.Join(home, ".claude", "CLAUDE.md")
+				rawGlobal := mc.body("# Personal")
+				writeMigrateFile(t, rulesPath, rawGlobal)
+				if _, err := installer.InstallGlobal(ctx, installer.InstallGlobalOptions{
+					HomeDir:         home,
+					Harnesses:       []string{"claude"},
+					Mode:            "copy",
+					WithGlobalRules: true,
+				}); err == nil {
+					t.Errorf("upsertGlobalRuleFile: expected MarkerError on %s legacy-only", mc.name)
+				}
+				if got, _ := os.ReadFile(rulesPath); string(got) != rawGlobal {
+					t.Errorf("upsertGlobalRuleFile: file mutated on %s legacy-only error", mc.name)
+				}
+
+				// 2. migrateLegacyArtifacts (renamed markdown artifact)
+				repoRename := t.TempDir()
+				writeMigrateFile(t, filepath.Join(repoRename, config.ConfigFilename), "[maldrek]\nprofile = \"standard\"\nharnesses = [\"copilot\"]\n")
+				rawRename := mc.body("---\napplyTo: \"**\"\n---")
+				renamePath := filepath.Join(repoRename, ".github/instructions/stewardkit.instructions.md")
+				writeMigrateFile(t, renamePath, rawRename)
+				if _, _, err := installer.MigrateLegacyRepo(ctx, repoRename, false, false); err == nil {
+					t.Errorf("migrateLegacyArtifacts(renamed): expected MarkerError on %s legacy-only", mc.name)
+				}
+				if got, _ := os.ReadFile(renamePath); string(got) != rawRename {
+					t.Errorf("migrateLegacyArtifacts(renamed): file mutated on %s legacy-only error", mc.name)
+				}
+
+				// 3. migrateLegacyArtifacts (.cursor/rules/maldrek.mdc)
+				repoCursor := t.TempDir()
+				writeMigrateFile(t, filepath.Join(repoCursor, config.ConfigFilename), "[maldrek]\nprofile = \"standard\"\nharnesses = [\"cursor\"]\n")
+				rawCursor := mc.body("---\ndescription: rules\n---")
+				cursorPath := filepath.Join(repoCursor, ".cursor/rules/maldrek.mdc")
+				writeMigrateFile(t, cursorPath, rawCursor)
+				if _, _, err := installer.MigrateLegacyRepo(ctx, repoCursor, false, false); err == nil {
+					t.Errorf("migrateLegacyArtifacts(.cursor/rules/maldrek.mdc): expected MarkerError on %s legacy-only", mc.name)
+				}
+				if got, _ := os.ReadFile(cursorPath); string(got) != rawCursor {
+					t.Errorf("migrateLegacyArtifacts(.cursor/rules/maldrek.mdc): file mutated on %s legacy-only error", mc.name)
+				}
+
+				// 4. migrateLegacyRuleMarkers
+				repoRule := t.TempDir()
+				writeMigrateFile(t, filepath.Join(repoRule, config.ConfigFilename), "[maldrek]\nprofile = \"standard\"\nharnesses = [\"codex\"]\n")
+				rawRule := mc.body("# Gemini Rules")
+				rulePath := filepath.Join(repoRule, "GEMINI.md")
+				writeMigrateFile(t, rulePath, rawRule)
+				if _, _, err := installer.MigrateLegacyRepo(ctx, repoRule, false, false); err == nil {
+					t.Errorf("migrateLegacyRuleMarkers: expected MarkerError on %s legacy-only", mc.name)
+				}
+				if got, _ := os.ReadFile(rulePath); string(got) != rawRule {
+					t.Errorf("migrateLegacyRuleMarkers: file mutated on %s legacy-only error", mc.name)
+				}
+
+				// 5. SyncRepo --check / --dry-run (pre.existed)
+				repoSync := t.TempDir()
+				writeMigrateFile(t, filepath.Join(repoSync, config.ConfigFilename), "[maldrek]\nprofile = \"standard\"\nharnesses = [\"codex\"]\n")
+				writeMigrateFile(t, filepath.Join(repoSync, "AGENTS.md"), mc.body("# Repo Rules"))
+				for _, opts := range []installer.SyncOptions{{Check: true}, {DryRun: true}} {
+					rep, err := installer.SyncRepo(ctx, repoSync, opts)
+					if err == nil && (rep == nil || len(rep.Errors) == 0) {
+						t.Errorf("SyncRepo(%+v, pre.existed): expected fail-closed error on %s legacy-only", opts, mc.name)
+					}
+				}
+
+				// 6. SyncRepo --check / --dry-run (legacyCopilotRel fallback)
+				repoCopilot := t.TempDir()
+				writeMigrateFile(t, filepath.Join(repoCopilot, config.ConfigFilename), "[maldrek]\nprofile = \"standard\"\nharnesses = [\"copilot\"]\n")
+				writeMigrateFile(t, filepath.Join(repoCopilot, ".github/instructions/stewardkit.instructions.md"), mc.body("---\napplyTo: \"**\"\n---"))
+				for _, opts := range []installer.SyncOptions{{Check: true}, {DryRun: true}} {
+					rep, err := installer.SyncRepo(ctx, repoCopilot, opts)
+					if err == nil && (rep == nil || len(rep.Errors) == 0) {
+						t.Errorf("SyncRepo(%+v, legacyCopilotRel): expected fail-closed error on %s legacy-only", opts, mc.name)
+					}
+				}
+			})
+		}
+	})
 }

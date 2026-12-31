@@ -495,3 +495,205 @@ func TestLegacyMarkerHelpers(t *testing.T) {
 		}
 	})
 }
+
+func TestPrepareLegacyMarkersForUpsert(t *testing.T) {
+	t.Parallel()
+
+	canonBlock := markers.StartMarker + "\ncanon\n" + markers.EndMarker + "\n"
+	legBlock := markers.LegacyStartMarker + "\nlegacy\n" + markers.LegacyEndMarker + "\n"
+	malformedCanon := markers.StartMarker + "\nunclosed canon\n"
+
+	malformedLegacyShapes := []struct {
+		name         string
+		body         string
+		wantFragment string
+	}{
+		{"unclosed_start", markers.LegacyStartMarker + "\nbody\n", "unclosed start marker"},
+		{"stray_end", "body\n" + markers.LegacyEndMarker + "\n", "stray end marker"},
+		{"reversed", markers.LegacyEndMarker + "\nmid\n" + markers.LegacyStartMarker + "\n", "reversed markers"},
+		{"duplicate_start", markers.LegacyStartMarker + "\na\n" + markers.LegacyStartMarker + "\nb\n" + markers.LegacyEndMarker + "\n", "duplicate start marker"},
+		{"duplicate_end", markers.LegacyStartMarker + "\na\n" + markers.LegacyEndMarker + "\n" + markers.LegacyEndMarker + "\n", "duplicate end marker"},
+	}
+
+	t.Run("absent_absent", func(t *testing.T) {
+		doc := "# Plain\nUser prose.\n"
+		got, err := markers.PrepareLegacyMarkersForUpsert(doc, "AGENTS.md")
+		if err != nil || got != doc {
+			t.Fatalf("got (%q, %v), want (%q, nil)", got, err, doc)
+		}
+	})
+
+	t.Run("absent_valid_swaps_in_place", func(t *testing.T) {
+		doc := "# Header\n" + legBlock + "# Footer\n"
+		got, err := markers.PrepareLegacyMarkersForUpsert(doc, "AGENTS.md")
+		want := "# Header\n" + markers.StartMarker + "\nlegacy\n" + markers.EndMarker + "\n# Footer\n"
+		if err != nil || got != want {
+			t.Fatalf("got (%q, %v), want (%q, nil)", got, err, want)
+		}
+	})
+
+	t.Run("absent_malformed_fails_closed", func(t *testing.T) {
+		for _, tc := range malformedLegacyShapes {
+			t.Run(tc.name, func(t *testing.T) {
+				var me *markers.MarkerError
+				_, err := markers.PrepareLegacyMarkersForUpsert("# Header\n"+tc.body, "AGENTS.md")
+				if !errors.As(err, &me) || !strings.Contains(me.Error(), tc.wantFragment) {
+					t.Fatalf("err = %v, want *MarkerError containing %q", err, tc.wantFragment)
+				}
+			})
+		}
+	})
+
+	t.Run("valid_absent", func(t *testing.T) {
+		doc := "# Header\n" + canonBlock
+		got, err := markers.PrepareLegacyMarkersForUpsert(doc, "AGENTS.md")
+		if err != nil || got != doc {
+			t.Fatalf("got (%q, %v), want (%q, nil)", got, err, doc)
+		}
+	})
+
+	t.Run("valid_valid_disjoint_canonical_first", func(t *testing.T) {
+		doc := "# Header\n\n" + canonBlock + "\n" + legBlock
+		got, err := markers.PrepareLegacyMarkersForUpsert(doc, "AGENTS.md")
+		want := "# Header\n\n" + canonBlock
+		if err != nil || got != want {
+			t.Fatalf("got (%q, %v), want (%q, nil)", got, err, want)
+		}
+	})
+
+	t.Run("valid_valid_disjoint_legacy_first", func(t *testing.T) {
+		doc := legBlock + "\n" + canonBlock + "\n# Footer\n"
+		got, err := markers.PrepareLegacyMarkersForUpsert(doc, "AGENTS.md")
+		want := canonBlock + "\n# Footer\n"
+		if err != nil || got != want {
+			t.Fatalf("got (%q, %v), want (%q, nil)", got, err, want)
+		}
+	})
+
+	t.Run("valid_valid_disjoint_adjacent", func(t *testing.T) {
+		doc := canonBlock + legBlock
+		got, err := markers.PrepareLegacyMarkersForUpsert(doc, "AGENTS.md")
+		if err != nil || got != canonBlock {
+			t.Fatalf("got (%q, %v), want (%q, nil)", got, err, canonBlock)
+		}
+	})
+
+	t.Run("valid_valid_overlapping_and_interleaved", func(t *testing.T) {
+		cases := []struct {
+			name string
+			doc  string
+		}{
+			{
+				name: "interleaved_canon_first",
+				doc:  markers.StartMarker + "\na\n" + markers.LegacyStartMarker + "\nb\n" + markers.EndMarker + "\nc\n" + markers.LegacyEndMarker + "\n",
+			},
+			{
+				name: "interleaved_legacy_first",
+				doc:  markers.LegacyStartMarker + "\na\n" + markers.StartMarker + "\nb\n" + markers.LegacyEndMarker + "\nc\n" + markers.EndMarker + "\n",
+			},
+			{
+				name: "legacy_nested_in_canonical",
+				doc:  markers.StartMarker + "\na\n" + markers.LegacyStartMarker + "\nb\n" + markers.LegacyEndMarker + "\nc\n" + markers.EndMarker + "\n",
+			},
+			{
+				name: "canonical_nested_in_legacy",
+				doc:  markers.LegacyStartMarker + "\na\n" + markers.StartMarker + "\nb\n" + markers.EndMarker + "\nc\n" + markers.LegacyEndMarker + "\n",
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var me *markers.MarkerError
+				_, err := markers.PrepareLegacyMarkersForUpsert(tc.doc, "AGENTS.md")
+				if !errors.As(err, &me) || !strings.Contains(me.Error(), "overlapping canonical and legacy") {
+					t.Fatalf("err = %v, want *MarkerError about overlapping canonical and legacy", err)
+				}
+			})
+		}
+	})
+
+	t.Run("valid_malformed_fails_closed", func(t *testing.T) {
+		for _, tc := range malformedLegacyShapes {
+			t.Run(tc.name, func(t *testing.T) {
+				var me *markers.MarkerError
+				_, err := markers.PrepareLegacyMarkersForUpsert(canonBlock+"\n"+tc.body, "AGENTS.md")
+				if !errors.As(err, &me) || !strings.Contains(me.Error(), tc.wantFragment) {
+					t.Fatalf("err = %v, want *MarkerError containing %q", err, tc.wantFragment)
+				}
+			})
+		}
+	})
+
+	t.Run("malformed_absent_fails_closed", func(t *testing.T) {
+		var me *markers.MarkerError
+		_, err := markers.PrepareLegacyMarkersForUpsert(malformedCanon, "AGENTS.md")
+		if !errors.As(err, &me) || !strings.Contains(me.Error(), markers.StartMarker) {
+			t.Fatalf("err = %v, want *MarkerError for canonical marker", err)
+		}
+	})
+
+	t.Run("malformed_valid_fails_closed_on_canonical_first", func(t *testing.T) {
+		var me *markers.MarkerError
+		_, err := markers.PrepareLegacyMarkersForUpsert(malformedCanon+"\n"+legBlock, "AGENTS.md")
+		if !errors.As(err, &me) || !strings.Contains(me.Error(), markers.StartMarker) {
+			t.Fatalf("err = %v, want *MarkerError for canonical marker", err)
+		}
+	})
+
+	t.Run("malformed_malformed_fails_closed_on_canonical_first", func(t *testing.T) {
+		var me *markers.MarkerError
+		_, err := markers.PrepareLegacyMarkersForUpsert(malformedCanon+"\n"+markers.LegacyEndMarker+"\n", "AGENTS.md")
+		if !errors.As(err, &me) || !strings.Contains(me.Error(), markers.StartMarker) {
+			t.Fatalf("err = %v, want *MarkerError for canonical marker", err)
+		}
+	})
+
+	t.Run("preserves_crlf_on_swap_and_dual_removal", func(t *testing.T) {
+		onlyLegacyCRLF := "# Header\r\n" + markers.LegacyStartMarker + "\r\nlegacy\r\n" + markers.LegacyEndMarker + "\r\n# Footer\r\n"
+		swapped, err := markers.PrepareLegacyMarkersForUpsert(onlyLegacyCRLF, "AGENTS.md")
+		wantSwapped := "# Header\r\n" + markers.StartMarker + "\r\nlegacy\r\n" + markers.EndMarker + "\r\n# Footer\r\n"
+		if err != nil || swapped != wantSwapped {
+			t.Fatalf("swap CRLF got (%q, %v), want (%q, nil)", swapped, err, wantSwapped)
+		}
+		if strings.Contains(strings.ReplaceAll(swapped, "\r\n", ""), "\n") {
+			t.Error("expected pure CRLF after swap")
+		}
+
+		dualCRLF := "# Header\r\n\r\n" +
+			markers.StartMarker + "\r\ncanon\r\n" + markers.EndMarker + "\r\n\r\n" +
+			markers.LegacyStartMarker + "\r\nlegacy\r\n" + markers.LegacyEndMarker + "\r\n"
+		cleaned, err := markers.PrepareLegacyMarkersForUpsert(dualCRLF, "AGENTS.md")
+		wantCleaned := "# Header\r\n\r\n" + markers.StartMarker + "\r\ncanon\r\n" + markers.EndMarker + "\r\n"
+		if err != nil || cleaned != wantCleaned {
+			t.Fatalf("dual CRLF got (%q, %v), want (%q, nil)", cleaned, err, wantCleaned)
+		}
+		if strings.Contains(strings.ReplaceAll(cleaned, "\r\n", ""), "\n") {
+			t.Error("expected pure CRLF after dual removal")
+		}
+	})
+
+	t.Run("ignores_fenced_code_blocks", func(t *testing.T) {
+		doc := "# Docs\n" +
+			"```markdown\n" +
+			markers.LegacyStartMarker + "\n" +
+			"unclosed example inside backtick fence\n" +
+			"```\n\n" +
+			"~~~html\n" +
+			markers.LegacyEndMarker + "\n" +
+			markers.LegacyStartMarker + "\n" +
+			"reversed example inside tilde fence\n" +
+			"~~~\n"
+		got, err := markers.PrepareLegacyMarkersForUpsert(doc, "AGENTS.md")
+		if err != nil || got != doc {
+			t.Fatalf("fenced doc got (%q, %v), want unchanged (%q, nil)", got, err, doc)
+		}
+	})
+
+	t.Run("default_path_label_on_overlap", func(t *testing.T) {
+		doc := markers.StartMarker + "\n" + markers.LegacyStartMarker + "\n" + markers.EndMarker + "\n" + markers.LegacyEndMarker + "\n"
+		var me *markers.MarkerError
+		_, err := markers.PrepareLegacyMarkersForUpsert(doc, "")
+		if !errors.As(err, &me) || !strings.Contains(me.Error(), "<string>:") {
+			t.Fatalf("err = %v, want *MarkerError with <string>:", err)
+		}
+	})
+}

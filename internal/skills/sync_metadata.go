@@ -22,6 +22,10 @@ type SyncMetadataOptions struct {
 	HomeDir  string
 	DryRun   bool
 
+	// Config optionally supplies an already-loaded *config.Config (e.g.
+	// shared-only config from `maldrek sync`). When nil, config.Load is called.
+	Config *config.Config
+
 	// Optional hermetic test/caller overrides.
 	Env            map[string]string
 	Platform       string
@@ -265,6 +269,26 @@ func planFrontmatterMetadataSyncWithConfig(relPath, rawContent string, live Tail
 				return "", false, nil, nil, newSkillsError("specialist %q has duplicate frontmatter key %q (line %d)", safeRel, "generated_at", lineNo)
 			}
 			oldGenAtLine = raw
+			rebuiltFM[idx] = ln
+			continue
+		}
+
+		if lowerKey == "name" {
+			val := strings.TrimSpace(raw[colonIdx+1:])
+			var newLine string
+			switch {
+			case strings.HasPrefix(val, "stewardkit-tailored-"):
+				newLine = raw[:colonIdx+1] + " maldrek-tailored-" + strings.TrimPrefix(val, "stewardkit-tailored-")
+			case strings.HasPrefix(val, `"stewardkit-tailored-`):
+				newLine = raw[:colonIdx+1] + ` "maldrek-tailored-` + strings.TrimPrefix(val, `"stewardkit-tailored-`)
+			case strings.HasPrefix(val, `'stewardkit-tailored-`):
+				newLine = raw[:colonIdx+1] + ` 'maldrek-tailored-` + strings.TrimPrefix(val, `'stewardkit-tailored-`)
+			}
+			if newLine != "" && newLine != raw {
+				rebuiltFM[idx] = rawTextLine{text: newLine, eol: ln.eol}
+				changed = true
+				continue
+			}
 			rebuiltFM[idx] = ln
 			continue
 		}
@@ -548,13 +572,17 @@ func SyncRepoSpecialistsMetadata(ctx context.Context, opts SyncMetadataOptions) 
 		return nil, newSkillsError("repository path is not a directory: %q", prescreens.RedactSecretsInText(resolvedRepo))
 	}
 
-	cfg, err := config.Load(ctx, resolvedRepo, config.LoadOptions{
-		HomeDir:  opts.HomeDir,
-		Env:      opts.Env,
-		Platform: opts.Platform,
-	})
-	if err != nil {
-		return nil, err
+	cfg := opts.Config
+	if cfg == nil {
+		var loadErr error
+		cfg, loadErr = config.Load(ctx, resolvedRepo, config.LoadOptions{
+			HomeDir:  opts.HomeDir,
+			Env:      opts.Env,
+			Platform: opts.Platform,
+		})
+		if loadErr != nil {
+			return nil, loadErr
+		}
 	}
 	if cfg.Mode == config.ModeExcluded {
 		return nil, newSkillsError("directory is excluded by user config (projectless.exclude_paths)")
