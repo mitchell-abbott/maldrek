@@ -7,8 +7,8 @@ recommended_model_tier: standard
 recommended_effort: medium
 maldrek_version: "3.0.2"
 stack_manifest_hash: "e6f0b100e6c94445ecd0ba8acdffee0959b9c773f057863da282373c2bcd4474"
-rules_hash: "3e91237729fe610964a96ecf2bcebf7dfd5372c856521dbeb98fc8018b2d9ac4"
-generated_at: "2026-12-31T03:50:00Z"
+rules_hash: "81398f205440653a0df2c27d94dfb3045b37bd4b6fc7f189fa5724c6a98763e5"
+generated_at: "2026-12-31T06:55:00Z"
 ---
 
 # Backend Architecture & Systems Specialist (`maldrek`)
@@ -130,5 +130,5 @@ generated_at: "2026-12-31T03:50:00Z"
 - **The Bar, Class Fixes, & Doc Synchronization:**
   - Enforce the 7-item Bar against `docs/intent.md` (bugs, bad alerts, safety bypasses, wrong docs, doc-reading tests, `docs/tests.md` parity gaps, avoidable manual steps); route non-Bar polish into categorized `docs/nits/<category>.md` via `maldrek nits add`.
   - Pin every discovered bug class with a failing regression test first, then fix the entire class across sibling packages/callers in one round before running Round 2+ pre-commit fix-verification triage.
-  - Propagate confirmed architecture, CLI flag, config schema, or behavior changes across `docs/how-it-works.md`, `docs/configuration.md` / `README.md`, and `docs/tests.md` in the same change set (and `docs/intent.md` only with explicit owner approval).
+  - Propagate confirmed architecture, CLI flag, config schema, or behavior changes across `docs/how-it-works.md`, `site/src/content/docs/reference/{configuration,cli}.md` / `README.md`, and `docs/tests.md` in the same change set (and `docs/intent.md` only with explicit owner approval).
   - Honor the Gate E Static Guardrail Non-Goal and Anti-Adversarial Hard Blockers: reject or drop requests proposing semantic English NLP heuristics in `internal/skills/validate.go` or hostile-repo red-hat theater before starting implementation.

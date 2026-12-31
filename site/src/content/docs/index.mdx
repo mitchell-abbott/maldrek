@@ -1,0 +1,103 @@
+---
+title: Maldrek
+description: Guardrails, tailored specialists, and frozen review sweeps for AI coding agents — in one static binary.
+template: splash
+hero:
+  title: Maldrek
+  tagline: Guardrails, tailored specialists, and frozen review sweeps for AI coding agents — in one static binary.
+  image:
+    file: ../../assets/logo.svg
+    alt: Maldrek shield logo
+  actions:
+    - text: Quickstart
+      link: ./getting-started/quickstart/
+      icon: right-arrow
+    - text: Let your AI agent set it up
+      link: ./getting-started/ai-prompts/
+      icon: rocket
+      variant: minimal
+---
+
+import { Aside, Card, CardGrid, LinkCard, TabItem, Tabs } from '@astrojs/starlight/components';
+
+## Install in seconds
+
+<Tabs syncKey="install-method">
+  <TabItem label="macOS / Linux">
+    ```sh
+    curl -fsSL https://raw.githubusercontent.com/mitchell-abbott/maldrek/main/install.sh | sh
+    ```
+  </TabItem>
+  <TabItem label="Windows (PowerShell)">
+    ```powershell
+    irm https://raw.githubusercontent.com/mitchell-abbott/maldrek/main/install.ps1 | iex
+    ```
+  </TabItem>
+  <TabItem label="Homebrew">
+    ```sh
+    brew install mitchell-abbott/tap/maldrek
+    ```
+  </TabItem>
+  <TabItem label="Go">
+    ```sh
+    go install github.com/mitchell-abbott/maldrek/v3/cmd/maldrek@latest
+    ```
+  </TabItem>
+  <TabItem label="mise">
+    ```sh
+    mise use -g ubi:mitchell-abbott/maldrek
+    ```
+  </TabItem>
+</Tabs>
+
+<Aside type="tip" title="Let your AI agent install & configure it">
+  Paste this into your AI coding assistant:
+
+  ```text
+  Install Maldrek on this machine, run `maldrek install-global --detect` to connect my installed harnesses, and summarize what was set up.
+  ```
+
+  Want more copy-paste prompts for onboarding, sweeps, and reviews? See [AI Prompts](./getting-started/ai-prompts/).
+</Aside>
+
+## Why teams use Maldrek
+
+<CardGrid stagger>
+  <Card title="60-Second Onboarding" icon="rocket">
+    Detect and configure **19 AI harnesses** out of the box. Start with zero repo files in **Global Mode**, or adopt **Project Mode** with a single `.maldrek.toml` when your team is ready.
+  </Card>
+  <Card title="Tailored Specialists & Model Routing" icon="puzzle">
+    Route every task to the right domain expert using **38 built-in blueprints** and **7 workflow playbooks**. Map lightweight, standard, flagship, and frontier tiers in your personal `tier_map`.
+  </Card>
+  <Card title="Frozen Pre-Delivery Sweeps" icon="approve-check-circle">
+    Before you push or open a PR, freeze edits and run focused read-only passes covering code review, security, performance, and lossless simplification — backed by independent triage.
+  </Card>
+  <Card title="Zero-Friction Guardrails" icon="setting">
+    Choose `light`, `standard`, or `strict` profiles to match how you work. Recover seamlessly from context compaction and enforce repository rules with one portable static binary.
+  </Card>
+</CardGrid>
+
+## Explore by role & next steps
+
+<CardGrid>
+  <LinkCard
+    title="Quickstart"
+    description="Install Maldrek, pick Global or Project mode, and run your first guided workflow."
+    href="./getting-started/quickstart/"
+  />
+  <LinkCard
+    title="Modes & Profiles"
+    description="Compare Global vs. Project mode and tune light, standard, and strict presets."
+    href="./getting-started/modes-and-profiles/"
+  />
+  <LinkCard
+    title="AI Prompts"
+    description="Ready-to-paste prompts to onboard repos, tailor specialists, and trigger review sweeps."
+    href="./getting-started/ai-prompts/"
+  />
+  <LinkCard
+    title="Configuration & CLI Reference"
+    description="Look up every .maldrek.toml key, user override, command, and flag."
+    href="./reference/configuration/"
+  />
+</CardGrid>

@@ -7,8 +7,8 @@ recommended_model_tier: lightweight
 recommended_effort: low
 maldrek_version: "3.0.2"
 stack_manifest_hash: "e6f0b100e6c94445ecd0ba8acdffee0959b9c773f057863da282373c2bcd4474"
-rules_hash: "3e91237729fe610964a96ecf2bcebf7dfd5372c856521dbeb98fc8018b2d9ac4"
-generated_at: "2026-12-31T03:50:00Z"
+rules_hash: "81398f205440653a0df2c27d94dfb3045b37bd4b6fc7f189fa5724c6a98763e5"
+generated_at: "2026-12-31T06:55:00Z"
 promoted_from: "cache:6b6f47094b338803/git-workflow"
 promoted_at: "2026-12-16T01:46:39Z"
 ---
@@ -33,7 +33,7 @@ This specialist executes all git branching, staging, committing, pushing, pull r
 
 All PR target branches are enforced deterministically by `.github/workflows/pr-target-branch.yml` invoking `tools/check-pr-target/check.go` (`EvaluatePRTarget`, `IsNonReleasablePath`).
 
-- **Target `release/next` for all releasable PRs:** Product code (`cmd/`, `internal/`, `embed.go`, `embed_test.go`), `skills/`, `rules/`, plugin manifests (`plugin.json`, `.claude-plugin/`), `README.md` for upcoming features, user/technical docs (`docs/intent.md`, `docs/how-it-works.md`, `docs/tests.md`, `docs/configuration.md`), `CHANGELOG.md`, tests, synced shims (`AGENTS.md`, `GEMINI.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `.github/instructions/**`), `go.mod`, `go.sum`, `install.sh`, `install.ps1`, `.pre-commit-hooks.yaml`, `.maldrek.toml`, and `.maldrek/specialists/`. Note that `IsNonReleasablePath` fails safe to releasable (`false`) for any new or unknown path, and `ExtractPathsFromFilesPayload` inspects both `filename` and `previous_filename` so renames cannot bypass the guard.
+- **Target `release/next` for all releasable PRs:** Product code (`cmd/`, `internal/`, `embed.go`, `embed_test.go`), `skills/`, `rules/`, plugin manifests (`plugin.json`, `.claude-plugin/`), `README.md` for upcoming features, `site/**`, user/technical docs (`docs/intent.md`, `docs/how-it-works.md`, `docs/tests.md`), `CHANGELOG.md`, tests, synced shims (`AGENTS.md`, `GEMINI.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `.github/instructions/**`), `go.mod`, `go.sum`, `install.sh`, `install.ps1`, `.pre-commit-hooks.yaml`, `.maldrek.toml`, and `.maldrek/specialists/`. Note that `IsNonReleasablePath` fails safe to releasable (`false`) for any new or unknown path, and `ExtractPathsFromFilesPayload` inspects both `filename` and `previous_filename` so renames cannot bypass the guard.
 - **Target `main` strictly for non-releasable maintenance PRs:** `.github/**` (excluding `.github/copilot-instructions.md` and `.github/instructions/**`), `tools/`, `scripts/`, `docs/nits/`, `docs/findings.md`, `docs/findings/`, `CONTRIBUTING.md`, `SECURITY.md`, `LICENSE`, `.gitignore`, and `.gitattributes`.
 - **Mandatory PR Override Labels (`AGENTS.md` + `tools/check-pr-target/check.go` + `ci.yml`):**
   - `--label allow-main`: Apply automatically (`gh pr create --base main --label allow-main ...`) whenever opening a non-releasable maintenance PR targeting `main` on the owner's behalf that also touches `README.md` or another gated releasable file requiring an override.
@@ -66,7 +66,7 @@ All PR target branches are enforced deterministically by `.github/workflows/pr-t
 
 ## Domain Failure Modes & Anti-Patterns
 
-- **Targeting the wrong base branch (`main` vs `release/next`):** Opening a releasable PR (e.g., `.maldrek.toml`, `.maldrek/specialists/`, `cmd/`, `internal/`, `skills/`, `docs/*.md`, `README.md`) against `main` without `allow-main`/`hotfix`, or opening a maintenance-only PR (`.github/**`, `tools/`, `docs/nits/`, `docs/findings.md`) against `release/next` without `allow-release`, causes `check-target-branch` to fail immediately in CI.
+- **Targeting the wrong base branch (`main` vs `release/next`):** Opening a releasable PR (e.g., `.maldrek.toml`, `.maldrek/specialists/`, `cmd/`, `internal/`, `skills/`, `site/**`, `docs/*.md`, `README.md`) against `main` without `allow-main`/`hotfix`, or opening a maintenance-only PR (`.github/**`, `tools/`, `docs/nits/`, `docs/findings.md`) against `release/next` without `allow-release`, causes `check-target-branch` to fail immediately in CI.
 - **Opening a manual `release/next` → `main` PR:** `tools/check-pr-target/check.go` hard-blocks same-repo `release/next` → `main` PRs even with override labels because merging via PR bypasses `tools/bump-version`, 6-platform archive builds, checksum rendering, and tag creation in `.github/workflows/release.yml`.
 - **Branching releasable work off `main` when `release/next` is ahead:** Produces spurious diffs and merge conflicts against queued release commits when targeting `release/next`. Always confirm `origin/release/next` vs `origin/main` before branching.
 - **Staging blocked files, local overrides, or build outputs:** Never run wildcard adds (`git add -A` or `git add .`); inspect `git status --short` and `git diff --cached --name-only` before committing, and never stage `.env`, `.env.*`, `.maldrek.local.toml`, `*.pem`, `*.key`, `*.db`, `*.sqlite*`, `/maldrek`, `dist/`, or scratchpad artifacts.

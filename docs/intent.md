@@ -2,7 +2,7 @@
 
 Owner-confirmed product decisions defining what `maldrek` must do and why. Code, tests, and documentation must align with this file; any gap is a review finding. Changes that narrow, drop, or rewrite items here require explicit owner approval.
 
-Keep internal package paths, symbol names, CLI flag matrices, and runtime filenames in `docs/how-it-works.md` and `docs/configuration.md` so this file stays pure product intent.
+Keep internal package paths, symbol names, CLI flag matrices, and runtime filenames in `docs/how-it-works.md` and `site/src/content/docs/reference/` so this file stays pure product intent.
 
 ## 1 Core Product & Architecture Decisions
 

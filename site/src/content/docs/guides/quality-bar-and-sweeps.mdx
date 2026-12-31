@@ -1,0 +1,116 @@
+---
+title: Quality Bar & Sweeps
+description: Keep reviews focused on real bugs, safety, and intent—never style debates—with frozen read-only sweeps and categorized nits.
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components';
+
+Maldrek replaces endless style-nitpick reviews with one clear contract: **`docs/intent.md` is project truth**, **the 7-item Quality Bar** decides what blocks a merge, and everything else goes into **categorized nits** on your own schedule.
+
+```bash title="Run static Bar checks and pre-screens on your branch"
+maldrek check-bar
+```
+
+## The 7-item Quality Bar vs. nits
+
+| Counts as a Finding (blocks delivery) | Logged as a Nit (never blocks) |
+| --- | --- |
+| 1. **Bug** — wrong logic, state, output, or corrupted data | Wording or phrasing polish |
+| 2. **Bad alert** — wrong, misleading, or noisy alert | Formatting or style preferences |
+| 3. **Safety bypass** — auth, isolation, halt, or cap bypassed | Speculative coverage edges |
+| 4. **Wrong docs** — contradicts code, CLI flags, or `docs/intent.md` | Optional internal refactors |
+| 5. **Doc-reading test** — reads repo Markdown instead of behavior | Minor ergonomics polish |
+| 6. **Test-doc parity gap** *(when enabled)* | Logged by category under `docs/nits/<category>.md` |
+| 7. **Avoidable manual step** — work the agent can automate | Sweep-exempt and cleaned up when you choose |
+
+<Aside type="note" title="Optional real-case gate">
+Turn on `bar.real_cases_only = true` to require concrete date-and-source provenance for non-safety findings, filtering out hypothetical "what if" churn while always keeping real safety invariants intact.
+</Aside>
+
+## How a frozen review sweep works
+
+Reviewers are strictly read-only and receive your full branch diff, changed-symbol references, and static pre-screen output upfront—so they never wander through `.git/` or burn tokens running repetitive shell searches.
+
+```mermaid
+flowchart TD
+    A["Checkpoint Commit"] --> B["sweep-prep --freeze"]
+    B --> C["Parallel Read-Only Passes"]
+    C --> D["Independent Triage"]
+    D -- "Kept Findings" --> E["Fix Full Failure Class"]
+    E --> F["Pre-Commit Fix Verify"]
+    F --> B
+    D -- "Zero Kept Findings" --> G["sweep-verify & Deliver"]
+```
+
+<Steps>
+
+1. **Prepare and freeze the review bundle**
+
+   `maldrek sweep-prep` runs pre-sweep checks (`check-bar`, test parity, secret redaction, advisory performance/duplication pre-screens, and surface detection), writes a self-contained handoff bundle, and acquires a zero-footprint freeze lock.
+
+   ```bash title="Generate a frozen diff handoff bundle"
+   maldrek sweep-prep --freeze --out /tmp/sweep-bundle.md
+   ```
+
+2. **Run triggered specialist passes in parallel**
+
+   Depending on your diff and config, Maldrek runs only the passes that apply:
+
+   - **Code Review** — logic, edge cases, docs, and sibling consistency.
+   - **Security Audit** — real-world vulnerabilities when security surfaces change.
+   - **Performance Audit** — hot paths, blocking I/O, and resource growth across 8 audit domains.
+   - **Simplification** — automatic diff-scoped deduplication and cleanup when enabled.
+   - **Verifier** — end-to-end runtime verification for CLI, UI, or interactive changes.
+   - **Release Manager** — packaging, changelog, and release-readiness checks.
+
+3. **Triage independently against the Bar**
+
+   A separate triager (or dedicated Triage hat in single-agent mode) validates every finding against `docs/intent.md` and the 7-item Bar. Out-of-bar suggestions move to categorized nits; false positives are recorded as `Dropped` with a reason.
+
+4. **Fix by class and verify before re-sweeping**
+
+   When findings are kept, Maldrek fixes the entire failure class—not just one line—with a sibling coverage table. On Round 2+, run pre-commit fix verification before creating the next checkpoint commit:
+
+   ```bash title="Bundle uncommitted Round 2+ fixes for regression triage"
+   maldrek sweep-prep --pre-commit --out /tmp/fix-verify.md
+   ```
+
+5. **Stamp passes and verify completeness**
+
+   Record each completed pass with `maldrek sweep-stamp`, then confirm zero open findings and complete receipt coverage before pushing:
+
+   ```bash title="Verify sweep receipt before delivery"
+   maldrek sweep-verify
+   ```
+
+</Steps>
+
+## Real-scenario security scope
+
+Maldrek treats repositories as trusted developer workspaces, not hostile-input sandboxes. Security audits focus on genuine product bugs and workflow leaks—and intentionally drop speculative red-hat theater like symlink-swap races, trojan `PATH` binaries, or flag-smuggling arms races.
+
+## Logging findings and nits deterministically
+
+Use the CLI instead of hand-editing Markdown tables so timestamps, escaping, and audit trails stay clean.
+
+```bash title="Record a categorized nit"
+maldrek nits add --category docs --location README.md --note "Tighten quickstart phrasing"
+```
+
+```bash title="Inspect active findings and follow-up counts"
+maldrek findings list
+```
+
+```bash title="Mark a finding dropped while preserving its reason"
+maldrek findings drop --id F-12 --reason "Out of bar: stylistic preference"
+```
+
+## Opt-in Baseline Sweeps
+
+Daily PR sweeps stay strictly diff-scoped (`<default_branch>..HEAD`) for speed. When you want to audit untouched legacy code—after onboarding, before a major release, or during a health check—run a Baseline Sweep on a dedicated branch:
+
+```bash title="Partition tracked files into deterministic subsystem chunks"
+maldrek sweep-prep --baseline --out /tmp/baseline-bundle.md
+```
+
+You choose which triaged Bar findings to fix now versus log as follow-ups or GitHub Issues.

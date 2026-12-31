@@ -70,7 +70,7 @@ func TestIsNonReleasablePathClassification(t *testing.T) {
 		".maldrek.toml",
 		"docs/intent.md",
 		"docs/how-it-works.md",
-		"docs/configuration.md",
+		"site/src/content/docs/reference/configuration.md",
 		"docs/tests.md",
 		"docs/tests/cli.md",
 		"CHANGELOG.md",

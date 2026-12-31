@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **Documentation redesign & Astro Starlight docs site (`site/`)** — Redesigned `README.md` into a concise, low-friction front door with quickstart, top AI prompts, workflow overview, and 19-harness summary; refreshed `ROADMAP.md` to track `v3.0.2` on `main`; slimmed `docs/how-it-works.md` into a maintainer-only architecture reference while preserving `## Same-Spot Choices` verbatim; decomposed the monolithic `docs/configuration.md` into a dedicated Astro Starlight documentation site under `site/` with automated GitHub Pages deployment (`.github/workflows/docs.yml`); updated `tools/check-docs-parity` to validate `site/src/content/docs/`; and updated contributor/rule references (`CONTRIBUTING.md`, `AGENTS.md`, `skills/maldrek-sweep/SKILL.md`, `docs/intent.md`).
+
 ## [3.0.2] - 2026-12-31
 
 ### Added

@@ -1,0 +1,94 @@
+/* Brand palette derived from assets/logo.svg:
+ * Shield gradient: #004E49 -> #00897B -> #00C868
+ * Checkmark gradient: #00D8FF -> #00F0A8 -> #00E676
+ * Zero external webfont CDNs; relies on system font stacks.
+ */
+
+:root {
+  --sl-color-accent-low: #052e2b;
+  --sl-color-accent: #00897b;
+  --sl-color-accent-high: #7ef7d0;
+
+  --sl-color-bg: #0c1214;
+  --sl-color-bg-nav: #0f171a;
+  --sl-color-bg-sidebar: #0f171a;
+  --sl-color-bg-inline-code: #142225;
+  --sl-color-hairline: #1d3034;
+  --sl-color-hairline-shade: #080d0f;
+}
+
+:root[data-theme='light'] {
+  --sl-color-accent-low: #d6f7ec;
+  --sl-color-accent: #00695c;
+  --sl-color-accent-high: #004e49;
+
+  --sl-color-bg: #f8fbfa;
+  --sl-color-bg-nav: #ffffff;
+  --sl-color-bg-sidebar: #f2f8f6;
+  --sl-color-bg-inline-code: #e6f3ef;
+  --sl-color-hairline: #c8ded8;
+}
+
+/* Subtle teal-to-emerald radial glow behind the splash hero logo */
+.hero > img,
+.hero > picture {
+  filter: drop-shadow(0 0 36px rgba(0, 200, 104, 0.24))
+    drop-shadow(0 0 18px rgba(0, 216, 255, 0.16));
+}
+
+:root[data-theme='light'] .hero > img,
+:root[data-theme='light'] .hero > picture {
+  filter: drop-shadow(0 12px 28px rgba(0, 78, 73, 0.2));
+}
+
+/* Subtle card hover polish */
+.card {
+  transition: border-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.card:hover {
+  border-color: var(--sl-color-accent);
+  box-shadow: 0 8px 24px -12px rgba(0, 137, 123, 0.35);
+}
+
+.sl-link-card {
+  transition: border-color 0.2s ease, transform 0.2s ease;
+}
+
+.sl-link-card:hover {
+  border-color: var(--sl-color-accent);
+}
+
+/* Mermaid diagram container styling */
+.mermaid {
+  margin: 1.5rem 0;
+  padding: 1rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--sl-color-hairline);
+  background: var(--sl-color-bg-nav);
+  overflow-x: auto;
+  text-align: center;
+}
+
+.mermaid svg {
+  max-width: 100%;
+  height: auto;
+}
+
+/* Respect user motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  .card,
+  .sl-link-card {
+    transition: none;
+  }
+}
+
+/* High-visibility keyboard focus rings */
+:focus-visible {
+  outline: 2px solid var(--sl-color-accent-high);
+  outline-offset: 2px;
+}
+
+:root[data-theme='light'] :focus-visible {
+  outline-color: var(--sl-color-accent-high);
+}

@@ -1,0 +1,96 @@
+---
+title: AI Prompts
+description: Copy-paste prompts to install, onboard, audit, and upgrade Maldrek using your AI coding agent.
+---
+
+import { Tabs, TabItem, Aside } from '@astrojs/starlight/components';
+
+If you would rather have your AI coding agent run setup or upgrades for you, copy one of the version-agnostic prompts below and paste it directly into chat.
+
+<Aside type="tip" title="Non-blocking update notices">
+Maldrek checks for newer releases quietly in the background and surfaces a gentle reminder in `maldrek doctor` and Turn-0 session hints—never interrupting your active work.
+</Aside>
+
+## Setup & onboarding
+
+<Tabs>
+  <TabItem label="First-Time Machine Setup">
+    Use this once per computer to install the binary, register global skills, and configure your harnesses.
+
+    ```text title="Copy-paste into your AI agent"
+    Install `maldrek` globally on this machine and configure my AI coding harnesses:
+
+    1. Detect my OS/architecture and install the static `maldrek` Go binary (macOS/Linux: `curl -fsSL https://raw.githubusercontent.com/mitchell-abbott/maldrek/main/install.sh | sh`; Windows x64/ARM64: `irm https://raw.githubusercontent.com/mitchell-abbott/maldrek/main/install.ps1 | iex`; or `go install github.com/mitchell-abbott/maldrek/v3/cmd/maldrek@latest`, `mise use -g github:mitchell-abbott/maldrek`, or optional `brew install mitchell-abbott/tap/maldrek`).
+    2. Verify `maldrek --version`.
+    3. Run `maldrek install-global` to register the global plugin, standing rules, all 5 bundled `maldrek-*` workflow skills, and user-level hooks for detected harnesses (never copying specialist skills into project repos).
+    4. Ask whether I want Global Mode defaults configured via `maldrek user-config init` (profile, timezone, `state_mode`, `exclude_paths`, and a personal `--min-free-disk-gb` such as `20`–`50`). If `hooks guard` enforces `config_anti_tamper`, give me the exact command to run in my own terminal.
+    5. Run `maldrek doctor` and summarize detected harnesses, global install status, and specialist status.
+    ```
+  </TabItem>
+  <TabItem label="Onboard a Repository">
+    Use this inside a new or existing repo. For existing repos, your agent will work on a feature branch and tag inferred decisions for your review.
+
+    ```text title="Copy-paste into your AI agent"
+    Onboard this repository onto `maldrek` using the `maldrek-init` skill (on a feature branch if this is an existing repo, never on the default branch):
+
+    1. Confirm `maldrek --version` is installed globally and read `maldrek-init`.
+    2. Run `maldrek init --detect --json` for read-only discovery, then ask me concisely which profile (`light`, `standard`, or `strict`), delivery mode, specialist storage (`cache` default vs. opt-in team `repo`), and doc layout (solo single files vs. multi-developer `--team --update-gitattributes`) I want if not already clear.
+    3. Run `maldrek init --update-gitignore` (adding `--team --update-gitattributes` for teams and `--scaffold-docs` for new repos) while preserving existing unmanaged rules byte-for-byte.
+    4. Pre-populate `docs.intent` (tagging inferred items `(Inferred — confirm)`), `docs.how_it_works`, and `docs.tests` (if parity is enabled) from real code and history—no blank stubs.
+    5. Verify with `maldrek config`, `maldrek sync --check`, `maldrek doctor`, and (if parity is enabled) `maldrek check-tests`, then surface any `(Inferred — confirm)` items for my review.
+    6. Once onboarding checks pass on an existing repo, ask whether I want an initial Baseline Sweep on a separate branch or want to defer it.
+    ```
+  </TabItem>
+  <TabItem label="Baseline Audit">
+    Use this on a dedicated branch (such as `chore/baseline-sweep`) to audit existing code outside your current PR diff.
+
+    ```text title="Copy-paste into your AI agent"
+    Run an opt-in Baseline Sweep on this repository using `maldrek-sweep` and `docs.intent` (on a dedicated branch off `git.default_branch`):
+
+    1. Read `.maldrek.toml`, `docs.intent`, and `maldrek-sweep`, and confirm we are on a dedicated branch.
+    2. Give me a quick token/time heads-up, generate deterministic subsystem chunks with `maldrek sweep-prep --baseline --out <scratchpad>`, and ask whether to audit all chunks or focus on specific subsystems first.
+    3. Run frozen read-only specialist reviews per chunk (supplying assigned files and needed greps upfront—never asking shell-less reviewers to run git or grep) strictly against the 7-item Quality Bar and `docs.intent`, followed by independent triage.
+    4. Present triaged findings and ask which classes to fix now versus log as follow-ups or GitHub Issues; record non-Bar polish in categorized nits.
+    5. Verify any code/test fixes with tests, `maldrek sync --check`, `maldrek doctor`, and (if enabled) `maldrek check-tests`, run a fresh diff-scoped re-review until clean, and deliver per `git.delivery_mode`.
+    ```
+  </TabItem>
+</Tabs>
+
+## Upgrades & maintenance
+
+<Tabs>
+  <TabItem label="Upgrade Globally">
+    Refresh the `maldrek` binary and global harness assets once per machine.
+
+    ```text title="Copy-paste into your AI agent"
+    Upgrade my local `maldrek` installation to the latest version and refresh all global harness assets:
+
+    1. Detect every installed `maldrek` channel on this machine (`install.sh` / `~/.local/bin`, `install.ps1`, `go install`, `mise`, optional Homebrew tap, or `npx skills add`) and upgrade whichever CLI install(s) exist to the latest release binary.
+    2. Verify `maldrek --version` reflects the new release.
+    3. Run `maldrek install-global` (adding `--with-global-rules` if global rules were previously installed) to refresh the global plugin, standing rules, all 5 bundled workflow skills, and user-level hooks.
+    4. If `~/.config/maldrek/config.toml` exists, ask me to run `maldrek user-config backfill` in my own terminal if `config_anti_tamper` is enforced so new defaults are added without touching my custom values.
+    5. Run `maldrek doctor` and report the upgraded version, refreshed harnesses, and any warnings.
+    ```
+  </TabItem>
+  <TabItem label="Upgrade & Sync a Repo">
+    Bring an existing Project Mode repository up to date on a feature branch.
+
+    ```text title="Copy-paste into your AI agent"
+    Upgrade and sync this repository to the latest installed `maldrek` version on a feature branch—never on the default branch:
+
+    1. Verify `maldrek --version`, run `maldrek config` (checking `orchestration_mode`, `workflow.state_machine`, `specialists.storage`, and any `sync_drift` warning), and create a clean feature branch off `git.default_branch`.
+    2. If the workflow state machine is enforced, run `maldrek workflow init --mode detailed`, share a concise plan for my confirmation, and advance to `S4` before running mutating sync commands.
+    3. Run `maldrek sync --backfill-harnesses --backfill-config` to refresh managed rule blocks, Git/harness hooks, specialist metadata (preserving bodies and `generated_at`), and config defaults while preserving unmanaged rules, comments, and line endings.
+    4. If `config_anti_tamper` blocks a manual TOML adjustment, pause and give me the exact owner-terminal edit or command instead of editing TOML directly.
+    5. Check `.github/workflows/maldrek-ci.yml` with `maldrek scaffold-ci --check` if present, then verify `maldrek sync --check`, `maldrek doctor`, `maldrek check-bar`, and (if enabled) `maldrek check-tests`.
+    6. Run `maldrek-sweep` and deliver per `git.delivery_mode`.
+    ```
+  </TabItem>
+</Tabs>
+
+<Aside type="note" title="Upgrading from v2 stewardkit to v3 maldrek?">
+Maldrek migrates legacy `stewardkit` installations automatically—including config files, external state, user and repo hooks, Antigravity plugin links, bundled skills, and CI/pre-commit paths—without overwriting your custom content or specialist bodies.
+
+- **Machine-wide:** Run the new installer, then `maldrek install-global` (and inside Claude Code, swap `stewardkit@stewardkit` for `maldrek@maldrek` via `/plugin` if installed).
+- **Per repo:** On a feature branch, run `maldrek sync --backfill-harnesses --backfill-config`, then review any remaining `stewardkit` references surfaced by `maldrek doctor` in docs, nits, or unmanaged rules substantively rather than blindly find-and-replacing them.
+</Aside>

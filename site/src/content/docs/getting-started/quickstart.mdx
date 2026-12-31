@@ -1,0 +1,143 @@
+---
+title: Quickstart
+description: Install Maldrek in under a minute and run one consistent engineering workflow across all your AI coding agents.
+---
+
+import { Tabs, TabItem, Steps, Card, CardGrid, LinkCard, Aside } from '@astrojs/starlight/components';
+
+Maldrek gives your AI coding agents one consistent workflow—feature branches, specialist routing, an intent-first quality bar, and frozen review sweeps—using a single static binary with zero runtime dependencies.
+
+You only need `git`. Everything else (workflow skills, standing rules, plugin manifests, and timezone data) is built right into the binary.
+
+```bash title="Fastest path (macOS / Linux)"
+curl -fsSL https://raw.githubusercontent.com/mitchell-abbott/maldrek/main/install.sh | sh
+```
+
+<Aside type="tip" title="Prefer your AI agent to handle setup?">
+Copy a ready-made prompt from [AI Prompts](../ai-prompts/) and let your agent install Maldrek, detect your harnesses, and verify everything for you.
+</Aside>
+
+## Step-by-step setup
+
+<Steps>
+
+1. **Install the CLI binary**
+
+   Pick your platform or preferred package manager. Release binaries are SHA-256 verified and built for macOS, Linux, and Windows on both x64 and ARM64.
+
+   <Tabs>
+     <TabItem label="macOS / Linux">
+       ```bash title="Install into ~/.local/bin"
+       curl -fsSL https://raw.githubusercontent.com/mitchell-abbott/maldrek/main/install.sh | sh
+       ```
+       Override the location with `--install-dir <path>` or pin a version with `--version vX.Y.Z`.
+     </TabItem>
+     <TabItem label="Windows">
+       ```powershell title="Install via PowerShell"
+       irm https://raw.githubusercontent.com/mitchell-abbott/maldrek/main/install.ps1 | iex
+       ```
+       Installs into `%LOCALAPPDATA%\Programs\maldrek\bin` and adds it to your User `PATH`.
+     </TabItem>
+     <TabItem label="Homebrew">
+       ```bash title="Install via optional Homebrew tap"
+       brew install mitchell-abbott/tap/maldrek
+       ```
+     </TabItem>
+     <TabItem label="Go">
+       ```bash title="Install with Go (>= 1.26)"
+       go install github.com/mitchell-abbott/maldrek/v3/cmd/maldrek@latest
+       ```
+     </TabItem>
+     <TabItem label="mise">
+       ```bash title="Install with mise"
+       mise use -g github:mitchell-abbott/maldrek
+       ```
+     </TabItem>
+     <TabItem label="Skills-Only (npx)">
+       ```bash title="Install just the 5 workflow skills globally"
+       npx skills add mitchell-abbott/maldrek --all -g
+       ```
+       Pair this with the `maldrek` binary for repo shims, hooks, checks, and diagnostics.
+     </TabItem>
+     <TabItem label="Claude Code Plugin">
+       ```text title="Run inside Claude Code"
+       /plugin marketplace add mitchell-abbott/maldrek
+       /plugin install maldrek@maldrek --scope user
+       ```
+       Pair this with the `maldrek` binary for repo shims, hooks, checks, and diagnostics.
+     </TabItem>
+   </Tabs>
+
+2. **Register global skills and hooks (once per machine)**
+
+   This detects your installed AI harnesses, registers the five bundled workflow skills globally, and configures user-level lifecycle hooks for hook-capable harnesses.
+
+   ```bash title="Global setup"
+   maldrek install-global
+   ```
+
+   Pass `--no-hooks` if you want skills only, or `--all` to install for every supported harness. Your specialist skills stay in your home directory and are never copied into repos.
+
+3. **Choose how to use a repository**
+
+   <Tabs>
+     <TabItem label="Onboard your repo (Project Mode)">
+       ```bash title="Initialize repo config, shims, and hooks"
+       maldrek init --update-gitignore
+       ```
+       Creates `.maldrek.toml`, adds thin managed contract blocks to your harness rule files (preserving your own rules untouched), and sets up Git and harness hooks.
+     </TabItem>
+     <TabItem label="Zero-footprint (Global Mode)">
+       ```bash title="Optional: configure personal defaults once"
+       maldrek user-config init --profile standard --timezone local --state-mode chat
+       ```
+       Skip `maldrek init` completely on company or open-source repos. Maldrek runs silently in the background with **zero committed files**.
+     </TabItem>
+   </Tabs>
+
+4. **Verify your setup**
+
+   Run diagnostics from anywhere inside a repo.
+
+   ```bash title="Check installation and repo health"
+   maldrek doctor
+   ```
+
+   <Aside type="note" title="Zero external skill packs required">
+   `maldrek doctor` passes right out of the box even with no third-party specialist skills installed. Maldrek tailors validated specialists on demand using your repo's real stack.
+   </Aside>
+
+5. **Enable shell completions (optional)**
+
+   ```bash title="Generate completions for your shell"
+   maldrek completion zsh
+   ```
+
+   Swap `zsh` for `bash`, `fish`, or `powershell`. Run `maldrek completion <shell> --help` for install paths.
+
+</Steps>
+
+## What's next?
+
+<CardGrid>
+  <LinkCard
+    title="Modes & Profiles"
+    description="Pick between Project, Global, and Excluded modes—and tune rigor with light, standard, or strict."
+    href="../modes-and-profiles/"
+  />
+  <LinkCard
+    title="AI Prompts"
+    description="Copy-paste prompts to onboard repos, run baseline audits, and upgrade smoothly."
+    href="../ai-prompts/"
+  />
+  <LinkCard
+    title="Workflow Lifecycle"
+    description="See how feature branches, Architect Specs, and frozen sweeps fit together day to day."
+    href="../../guides/workflow-lifecycle/"
+  />
+  <LinkCard
+    title="Supported Harnesses"
+    description="Check global paths, repo shim files, and hook support across all supported AI tools."
+    href="../../reference/harnesses/"
+  />
+</CardGrid>

@@ -1,0 +1,82 @@
+---
+title: Hooks & Compaction
+description: Fast, low-friction Git and harness guardrails—plus automatic task recovery across context compactions.
+---
+
+import { Tabs, TabItem, CardGrid, LinkCard, Aside } from '@astrojs/starlight/components';
+
+Agents forget instructions during long sessions, and context compaction can wipe away mid-flight plans. Maldrek pairs lightweight Git and harness hooks with automatic compaction persistence so key rails stay active without slowing you down.
+
+```bash title="Check Git and harness hook status"
+maldrek hooks status
+```
+
+## Two layers of lightweight guardrails
+
+<Tabs>
+  <TabItem label="Native Git Hooks">
+    Installed automatically by `maldrek init` (pass `--no-hooks` to opt out). Existing custom hooks are preserved with a warning.
+
+    - **`pre-commit`** — checks staged secrets, blocked staged globs, and protected-file rules.
+    - **`commit-msg`** — keeps commit hygiene consistent with repo rules.
+    - **`pre-push`** — blocks force-pushes and default-branch pushes, and verifies sweep receipts, Bar gates, test parity, and findings hygiene before delivery.
+  </TabItem>
+  <TabItem label="Harness Lifecycle Hooks">
+    Installed automatically by `maldrek install-global` (user-level) and `maldrek init` (repo-level) across hook-capable harnesses.
+
+    Maldrek's pre-tool hook parses shell commands using a real static Bash AST parser—running near-instantly—to enforce active Hard Bans, protected files, active sweep freezes, and unbound-subagent rules when enabled.
+  </TabItem>
+</Tabs>
+
+## Zero friction on everyday workflows
+
+Maldrek is built for real developer work, not adversarial sandboxing:
+
+- **Gitignored local files are exempt:** Personal notes or scratch files matched by `.gitignore` or `.git/info/exclude` bypass workflow edit gates cleanly (config files, `.git/`, and explicitly protected paths always stay guarded).
+- **Scoped parse-error safety:** If a command uses unsupported non-Bash syntax that cannot be parsed safely, Maldrek asks you to rewrite it as plain POSIX/Bash or run it in your own terminal—no fragile fallback scanners.
+- **No chained shell clutter:** Keeping commands standalone (`git`, `maldrek`, `go`, `npm`) lets your harness auto-approve prefixes cleanly across chats.
+
+## Temporary approvals & cleanup
+
+When you intentionally approve editing a protected file (like `docs/intent.md`) or need a one-time exception in `strict` mode, grant a scoped approval instead of disabling guards:
+
+```bash title="Allow protected-file edits on the current branch"
+maldrek hooks allow-once --action protected-file
+```
+
+```bash title="Grant a single-use Architect Spec bypass"
+maldrek hooks allow-once --action architect-spec
+```
+
+Maldrek automatically cleans up stale state, temporary bundles, and branch-scoped approvals when a branch finishes delivery (`S10`), or anytime you run:
+
+```bash title="Prune stale external state, caches, and temp artifacts"
+maldrek clean
+```
+
+<Aside type="caution" title="Workflow overrides stay owner-controlled">
+In `strict` mode, `config_anti_tamper` keeps `.maldrek.toml`, `.maldrek.local.toml`, and `~/.config/maldrek/config.toml` owner-editable from your own terminal so agents never silently loosen your guardrails.
+</Aside>
+
+## Automatic compaction recovery
+
+Long coding sessions compact their context automatically. Maldrek saves a compact, secret-redacted task ledger in external per-repo state (zero repo footprint) so neither your coordinator nor delegated subagents lose track of the goal, active Architect Spec, locked decisions, or round state.
+
+- **For coordinators:** Maldrek auto-hydrates the active branch ledger with workflow phase, spec pointer, sweep status, and standing invariants—and re-injects it cleanly after compaction.
+- **For subagents:** Spawned tasks and follow-up messages are persisted passively across hook-capable harnesses and cleaned up automatically when stale.
+- **Opt-out if desired:** Set `MALDREK_DISABLE_COMPACTION_HOOK=1` in your environment to disable compaction recovery hooks.
+
+## Related reference
+
+<CardGrid>
+  <LinkCard
+    title="Supported Harnesses"
+    description="See which harnesses support native lifecycle hooks and compaction recovery."
+    href="../../reference/harnesses/"
+  />
+  <LinkCard
+    title="CLI Reference"
+    description="Inspect all maldrek hooks and maldrek clean subcommands and flags."
+    href="../../reference/cli/"
+  />
+</CardGrid>

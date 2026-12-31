@@ -1,0 +1,106 @@
+---
+title: Specialists & Swarms
+description: Route tasks to validated, repo-tailored specialists, configure personal model tier maps, and launch multi-agent SDLC playbooks.
+---
+
+import { Tabs, TabItem, CardGrid, LinkCard, Aside } from '@astrojs/starlight/components';
+
+Generic prompts miss repo-specific conventions. Maldrek matches every task to a validated specialist skill built from your live stack—with **zero external skill packs required**.
+
+```bash title="Match specialists to your current branch diff"
+maldrek skills match --from-diff
+```
+
+## 4-tier specialist matching
+
+Whenever a task is delegated, Maldrek resolves the best specialist in this exact order:
+
+1. **Repo-stored team specialist** *(when `specialists.storage = "repo"`)* — version-controlled in `.maldrek/specialists/<domain>/SKILL.md` so the whole team shares the exact same rules.
+2. **Installed global specialist** — a strong match already in your home directory (never copied into the repository).
+3. **External per-repo cache** *(default: `storage = "cache"`)* — validated tailored specialists stored outside your repo with zero git footprint.
+4. **On-demand tailoring** — generates a brief from your live stack manifests and rules, writes a tailored skill, and validates it before binding.
+
+<Tabs>
+  <TabItem label="Cache Storage (default)">
+    Best for solo work or keeping repos spotless. Tailored specialists live in Maldrek's external cache and leave `git status` untouched.
+
+    ```bash title="Inspect or prune cached specialists"
+    maldrek skills cache list
+    ```
+  </TabItem>
+  <TabItem label="Repo Storage (team opt-in)">
+    Best for teams that want shared, reviewed specialists committed in `.maldrek/specialists/`.
+
+    ```toml title=".maldrek.toml"
+    [maldrek.specialists]
+    storage = "repo"
+    ```
+
+    When updating a repo specialist's Markdown body, update `generated_at` too. For version or hash-only refreshes, run:
+
+    ```bash title="Sync metadata without touching bodies or generated_at"
+    maldrek skills sync-metadata
+    ```
+  </TabItem>
+</Tabs>
+
+## 5-gate validation
+
+Every tailored specialist must pass `maldrek skills validate` before it can be bound to a subagent. The validator checks structure, minimum model/effort floors, real stack grounding, repository Hard-Blocker synchronization, and anti-poisoning rules.
+
+```bash title="Validate a tailored specialist before binding"
+maldrek skills validate --domain backend -- .maldrek/specialists/backend/SKILL.md
+```
+
+<Aside type="note" title="Single-agent fallback works automatically">
+If your harness does not support subagents—or you set `orchestration_mode = "single-agent"` personally—Maldrek switches specialist hats sequentially in one context window with no delegation pauses.
+</Aside>
+
+## Personal model & effort routing (`tier_map`)
+
+Every specialist carries a harness-agnostic recommended **model tier** (`lightweight`, `standard`, `flagship`, `frontier`) and **effort level** (`low`, `medium`, `high`, `xhigh`), plus a minimum floor so critical roles like `architect` or `security-audit` are never silently downgraded.
+
+Map those tiers to your own preferred models in your personal `~/.config/maldrek/config.toml` (never committed to shared `.maldrek.toml`):
+
+```bash title="Set a personal failover list for a harness tier"
+maldrek user-config set-tier --harness claude --tier standard --model sonnet
+```
+
+You can also override a specific domain with `--domain <slug>`, or opt out globally with `model_routing = "inherit"` in your user or local config.
+
+## 7 multi-agent SDLC playbooks
+
+Maldrek ships **38 canonical blueprints** (workflow roles, stack/craft domains, and non-coding SDLC roles) grouped into **7 named playbook presets** you can resolve in one command:
+
+| Preset | When to use |
+| --- | --- |
+| **`discovery`** | Pre-code product discovery, domain modeling, UX journeys, and architecture design. |
+| **`design-to-build`** | UX and architecture through accessible implementation, testing, and verification. |
+| **`launch-readiness`** | Release verification, packaging audit, compliance, launch docs, and runbooks. |
+| **`compliance-review`** | Read-only regulatory, privacy, license, security, and invariant audit. |
+| **`incident-response`** | Root-cause debugging, telemetry diagnosis, rollback planning, and verification. |
+| **`arena`** | Opt-in multi-approach or multi-model bakeoff comparing prototypes on objective proof. |
+| **`full-sdlc`** | End-to-end 5-phase crew from discovery and governance through build, sweep, and ops. |
+
+```bash title="Browse blueprints or resolve an entire playbook crew"
+maldrek skills blueprints --presets
+```
+
+```bash title="Resolve a playbook with your stack domain"
+maldrek skills match --preset design-to-build --domain frontend
+```
+
+## Explore further
+
+<CardGrid>
+  <LinkCard
+    title="Blueprints & Presets Reference"
+    description="Browse all 38 canonical specialist blueprints and their recommended tiers."
+    href="../../reference/blueprints/"
+  />
+  <LinkCard
+    title="Supported Languages"
+    description="See all 27 canonical languages and 9 companion format families used for routing."
+    href="../../reference/languages/"
+  />
+</CardGrid>

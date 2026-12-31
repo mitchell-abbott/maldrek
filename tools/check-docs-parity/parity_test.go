@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
 	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
 )
@@ -28,9 +30,9 @@ func buildSyntheticRepoFiles(t *testing.T) map[string]string {
 	specs := harnesses.AllSpecs()
 	domains := slices.Clone(skills.CanonicalDomains)
 
-	// 1. docs/configuration.md
+	// 1. site/src/content/docs/reference/configuration.md
 	var cfgDoc strings.Builder
-	cfgDoc.WriteString("# Configuration & CLI Reference\n\n")
+	cfgDoc.WriteString("# Configuration Reference\n\n")
 	cfgDoc.WriteString("## 2. Shared Repo Config\n\n")
 
 	// Group schema keys by section.
@@ -64,11 +66,18 @@ func buildSyntheticRepoFiles(t *testing.T) map[string]string {
 			fmt.Fprintf(&cfgDoc, "| `[maldrek]` | `%s` |\n", lk)
 		}
 	}
-	cfgDoc.WriteString("\n## Canonical Blueprints\n\n")
+	cfgDoc.WriteString("\n")
+
+	// 1b. site/src/content/docs/reference/blueprints.md
+	var blueprintsDoc strings.Builder
+	blueprintsDoc.WriteString("# Canonical Blueprints\n\n")
 	for _, dom := range domains {
-		fmt.Fprintf(&cfgDoc, "- `%s`\n", dom)
+		fmt.Fprintf(&blueprintsDoc, "- `%s`\n", dom)
 	}
-	cfgDoc.WriteString("\n## 6. Complete CLI Reference\n\n")
+
+	// 1c. site/src/content/docs/reference/cli.md
+	var cliDoc strings.Builder
+	cliDoc.WriteString("# Complete CLI Reference\n\n")
 	for _, cmdPath := range allPaths {
 		// Exercise brace and bracket group notation for nested subcommands too.
 		switch cmdPath {
@@ -77,16 +86,19 @@ func buildSyntheticRepoFiles(t *testing.T) map[string]string {
 		case "hooks harness install", "hooks harness check":
 			continue
 		default:
-			fmt.Fprintf(&cfgDoc, "### `maldrek %s`\n\n", cmdPath)
+			fmt.Fprintf(&cliDoc, "### `maldrek %s`\n\n", cmdPath)
 		}
 	}
-	cfgDoc.WriteString("#### `maldrek skills cache [list | prune | clear]`\n\n")
-	cfgDoc.WriteString("#### `maldrek hooks harness {install, check} [repo]`\n\n")
-	cfgDoc.WriteString("## Supported Harnesses\n\n")
+	cliDoc.WriteString("#### `maldrek skills cache [list | prune | clear]`\n\n")
+	cliDoc.WriteString("#### `maldrek hooks harness {install, check} [repo]`\n\n")
+
+	// 1d. site/src/content/docs/reference/harnesses.md
+	var harnessesDoc strings.Builder
+	harnessesDoc.WriteString("# Supported Harnesses\n\n")
 	for _, spec := range specs {
-		fmt.Fprintf(&cfgDoc, "| `%s` | %s |\n", spec.ID, spec.DisplayName)
+		fmt.Fprintf(&harnessesDoc, "| `%s` | %s |\n", spec.ID, spec.DisplayName)
 	}
-	cfgDoc.WriteString("\n")
+	harnessesDoc.WriteString("\n")
 
 	// 2. skills/maldrek-init/SKILL.md
 	var initSkill strings.Builder
@@ -172,15 +184,19 @@ Notes here.
 `
 
 	return map[string]string{
-		fileConfigDoc:                   cfgDoc.String(),
-		fileMaldrekInitSkill:            initSkill.String(),
-		"skills/maldrek-sweep/SKILL.md": "---\nname: maldrek-sweep\ndescription: Sweep skill.\n---\n\nClean skill.\n",
-		fileREADME:                      readme.String(),
-		fileHowItWorksDoc:               how.String(),
-		fileIntentDoc:                   "# Owner Intent\n\nSingle static Go binary.\n",
-		fileAgentsMD:                    agentsMD,
-		fileRulesAgentsMD:               "# Standing Rules\n\nUse maldrek CLI.\n",
-		fileCheckPRTargetGo:             prTargetGo,
+		fileSiteCLIRef:        cliDoc.String(),
+		fileSiteConfigRef:     cfgDoc.String(),
+		fileSiteHarnessesRef:  harnessesDoc.String(),
+		fileSiteBlueprintsRef: blueprintsDoc.String(),
+		"site/src/content/docs/guides/introduction.mdx": "---\ntitle: Introduction\n---\n\nClean Starlight MDX guide.\n",
+		fileMaldrekInitSkill:                            initSkill.String(),
+		"skills/maldrek-sweep/SKILL.md":                 "---\nname: maldrek-sweep\ndescription: Sweep skill.\n---\n\nClean skill.\n",
+		fileREADME:                                      readme.String(),
+		fileHowItWorksDoc:                               how.String(),
+		fileIntentDoc:                                   "# Owner Intent\n\nSingle static Go binary.\n",
+		fileAgentsMD:                                    agentsMD,
+		fileRulesAgentsMD:                               "# Standing Rules\n\nUse maldrek CLI.\n",
+		fileCheckPRTargetGo:                             prTargetGo,
 	}
 }
 
@@ -284,27 +300,27 @@ func TestCheckDocsParity_CLICommandsDrift(t *testing.T) {
 	t.Parallel()
 	runParityDriftCases(t, checkCLICommands, []parityDriftCase{
 		{
-			name: "missing_leaf_command_in_configuration_md",
+			name: "missing_leaf_command_in_site_cli_md",
 			mutate: func(_ *testing.T, files map[string]string) {
-				files[fileConfigDoc] = strings.ReplaceAll(files[fileConfigDoc], "maldrek findings record", "maldrek findings omitted")
+				files[fileSiteCLIRef] = strings.ReplaceAll(files[fileSiteCLIRef], "maldrek findings record", "maldrek findings omitted")
 			},
-			wantFile:   fileConfigDoc,
+			wantFile:   fileSiteCLIRef,
 			wantSymbol: "findings record",
 		},
 		{
-			name: "missing_grouped_subcommand_in_configuration_md",
+			name: "missing_grouped_subcommand_in_site_cli_md",
 			mutate: func(_ *testing.T, files map[string]string) {
-				files[fileConfigDoc] = strings.ReplaceAll(files[fileConfigDoc], "[list | prune | clear]", "[list | clear]")
+				files[fileSiteCLIRef] = strings.ReplaceAll(files[fileSiteCLIRef], "[list | prune | clear]", "[list | clear]")
 			},
-			wantFile:   fileConfigDoc,
+			wantFile:   fileSiteCLIRef,
 			wantSymbol: "skills cache prune",
 		},
 		{
-			name: "missing_brace_grouped_subcommand_in_configuration_md",
+			name: "missing_brace_grouped_subcommand_in_site_cli_md",
 			mutate: func(_ *testing.T, files map[string]string) {
-				files[fileConfigDoc] = strings.ReplaceAll(files[fileConfigDoc], "{install, check}", "{install}")
+				files[fileSiteCLIRef] = strings.ReplaceAll(files[fileSiteCLIRef], "{install, check}", "{install}")
 			},
-			wantFile:   fileConfigDoc,
+			wantFile:   fileSiteCLIRef,
 			wantSymbol: "hooks harness check",
 		},
 		{
@@ -316,27 +332,27 @@ func TestCheckDocsParity_CLICommandsDrift(t *testing.T) {
 			wantSymbol: "scaffold-ci",
 		},
 		{
-			name: "missing_skills_blueprints_in_configuration_md",
+			name: "missing_skills_blueprints_in_site_cli_md",
 			mutate: func(_ *testing.T, files map[string]string) {
-				files[fileConfigDoc] = strings.ReplaceAll(files[fileConfigDoc], "maldrek skills blueprints", "maldrek skills omitted")
+				files[fileSiteCLIRef] = strings.ReplaceAll(files[fileSiteCLIRef], "maldrek skills blueprints", "maldrek skills omitted")
 			},
-			wantFile:   fileConfigDoc,
+			wantFile:   fileSiteCLIRef,
 			wantSymbol: "skills blueprints",
 		},
 		{
-			name: "missing_user_config_set_tier_in_configuration_md",
+			name: "missing_user_config_set_tier_in_site_cli_md",
 			mutate: func(_ *testing.T, files map[string]string) {
-				files[fileConfigDoc] = strings.ReplaceAll(files[fileConfigDoc], "maldrek user-config set-tier", "maldrek user-config omitted")
+				files[fileSiteCLIRef] = strings.ReplaceAll(files[fileSiteCLIRef], "maldrek user-config set-tier", "maldrek user-config omitted")
 			},
-			wantFile:   fileConfigDoc,
+			wantFile:   fileSiteCLIRef,
 			wantSymbol: "user-config set-tier",
 		},
 		{
-			name: "missing_spec_save_in_configuration_md",
+			name: "missing_spec_save_in_site_cli_md",
 			mutate: func(_ *testing.T, files map[string]string) {
-				files[fileConfigDoc] = strings.ReplaceAll(files[fileConfigDoc], "maldrek spec save", "maldrek spec omitted")
+				files[fileSiteCLIRef] = strings.ReplaceAll(files[fileSiteCLIRef], "maldrek spec save", "maldrek spec omitted")
 			},
-			wantFile:   fileConfigDoc,
+			wantFile:   fileSiteCLIRef,
 			wantSymbol: "spec save",
 		},
 		{
@@ -357,24 +373,24 @@ func TestCheckDocsParity_ConfigSchemaAndAllowlistDrift(t *testing.T) {
 			name: "missing_sectioned_key_even_when_duplicate_leaf_exists_in_other_section",
 			mutate: func(t *testing.T, files map[string]string) {
 				// Remove `ignore_globs` from `[maldrek.simplify]` and its local allowlist row, leaving `tests.ignore_globs` intact.
-				idx := strings.Index(files[fileConfigDoc], "#### `[maldrek.simplify]`")
+				idx := strings.Index(files[fileSiteConfigRef], "#### `[maldrek.simplify]`")
 				if idx < 0 {
 					t.Fatal("missing simplify section in fixture")
 				}
-				head := files[fileConfigDoc][:idx]
-				tail := strings.Replace(files[fileConfigDoc][idx:], "| `ignore_globs` | `val` |\n", "", 1)
+				head := files[fileSiteConfigRef][:idx]
+				tail := strings.Replace(files[fileSiteConfigRef][idx:], "| `ignore_globs` | `val` |\n", "", 1)
 				tail = strings.Replace(tail, "| `[maldrek.simplify]` | `ignore_globs` |\n", "", 1)
-				files[fileConfigDoc] = head + tail
+				files[fileSiteConfigRef] = head + tail
 			},
-			wantFile:   fileConfigDoc,
+			wantFile:   fileSiteConfigRef,
 			wantSymbol: "simplify.ignore_globs",
 		},
 		{
 			name: "missing_local_allowlist_key_in_configuration_local_section",
 			mutate: func(_ *testing.T, files map[string]string) {
-				files[fileConfigDoc] = strings.Replace(files[fileConfigDoc], "| `[maldrek.git]` | `push_policy` |\n", "", 1)
+				files[fileSiteConfigRef] = strings.Replace(files[fileSiteConfigRef], "| `[maldrek.git]` | `push_policy` |\n", "", 1)
 			},
-			wantFile:   fileConfigDoc,
+			wantFile:   fileSiteConfigRef,
 			wantSymbol: "git.push_policy",
 		},
 		{
@@ -388,9 +404,9 @@ func TestCheckDocsParity_ConfigSchemaAndAllowlistDrift(t *testing.T) {
 		{
 			name: "missing_specialists_tier_map_in_configuration_local_section",
 			mutate: func(_ *testing.T, files map[string]string) {
-				files[fileConfigDoc] = strings.Replace(files[fileConfigDoc], "| `[maldrek.specialists]` | `tier_map` |\n", "", 1)
+				files[fileSiteConfigRef] = strings.Replace(files[fileSiteConfigRef], "| `[maldrek.specialists]` | `tier_map` |\n", "", 1)
 			},
-			wantFile:   fileConfigDoc,
+			wantFile:   fileSiteConfigRef,
 			wantSymbol: "specialists.tier_map",
 		},
 		{
@@ -406,29 +422,29 @@ func TestCheckDocsParity_ConfigSchemaAndAllowlistDrift(t *testing.T) {
 			wantSymbol: "specialists.model_routing",
 		},
 		{
-			name: "missing_bar_verifier_audit_mode_in_configuration_md",
+			name: "missing_bar_verifier_audit_mode_in_site_configuration_md",
 			mutate: func(_ *testing.T, files map[string]string) {
-				files[fileConfigDoc] = strings.Replace(files[fileConfigDoc], "| `verifier_audit_mode` | `val` |\n", "", 1)
-				files[fileConfigDoc] = strings.Replace(files[fileConfigDoc], "| `[maldrek.bar]` | `verifier_audit_mode` |\n", "", 1)
+				files[fileSiteConfigRef] = strings.Replace(files[fileSiteConfigRef], "| `verifier_audit_mode` | `val` |\n", "", 1)
+				files[fileSiteConfigRef] = strings.Replace(files[fileSiteConfigRef], "| `[maldrek.bar]` | `verifier_audit_mode` |\n", "", 1)
 			},
-			wantFile:   fileConfigDoc,
+			wantFile:   fileSiteConfigRef,
 			wantSymbol: "bar.verifier_audit_mode",
 		},
 		{
-			name: "missing_bar_release_audit_paths_in_configuration_md",
+			name: "missing_bar_release_audit_paths_in_site_configuration_md",
 			mutate: func(_ *testing.T, files map[string]string) {
-				files[fileConfigDoc] = strings.Replace(files[fileConfigDoc], "| `release_audit_paths` | `val` |\n", "", 1)
+				files[fileSiteConfigRef] = strings.Replace(files[fileSiteConfigRef], "| `release_audit_paths` | `val` |\n", "", 1)
 			},
-			wantFile:   fileConfigDoc,
+			wantFile:   fileSiteConfigRef,
 			wantSymbol: "bar.release_audit_paths",
 		},
 		{
-			name: "missing_specialists_architect_handoff_in_configuration_md",
+			name: "missing_specialists_architect_handoff_in_site_configuration_md",
 			mutate: func(_ *testing.T, files map[string]string) {
-				files[fileConfigDoc] = strings.Replace(files[fileConfigDoc], "| `architect_handoff` | `val` |\n", "", 1)
-				files[fileConfigDoc] = strings.Replace(files[fileConfigDoc], "| `[maldrek.specialists]` | `architect_handoff` |\n", "", 1)
+				files[fileSiteConfigRef] = strings.Replace(files[fileSiteConfigRef], "| `architect_handoff` | `val` |\n", "", 1)
+				files[fileSiteConfigRef] = strings.Replace(files[fileSiteConfigRef], "| `[maldrek.specialists]` | `architect_handoff` |\n", "", 1)
 			},
-			wantFile:   fileConfigDoc,
+			wantFile:   fileSiteConfigRef,
 			wantSymbol: "specialists.architect_handoff",
 		},
 	})
@@ -607,11 +623,11 @@ func TestCheckDocsParity_HarnessesAndBlueprintsDrift(t *testing.T) {
 			wantSymbol: "kiro",
 		},
 		{
-			name: "missing_harness_in_configuration_md",
+			name: "missing_harness_in_site_harnesses_md",
 			mutate: func(_ *testing.T, files map[string]string) {
-				files[fileConfigDoc] = strings.ReplaceAll(files[fileConfigDoc], "| `amp` | Amp |\n", "")
+				files[fileSiteHarnessesRef] = strings.ReplaceAll(files[fileSiteHarnessesRef], "| `amp` | Amp |\n", "")
 			},
-			wantFile:   fileConfigDoc,
+			wantFile:   fileSiteHarnessesRef,
 			wantSymbol: "amp",
 		},
 		{
@@ -623,11 +639,11 @@ func TestCheckDocsParity_HarnessesAndBlueprintsDrift(t *testing.T) {
 			wantSymbol: "prompt-engineering",
 		},
 		{
-			name: "missing_blueprint_in_configuration_md",
+			name: "missing_blueprint_in_site_blueprints_md",
 			mutate: func(_ *testing.T, files map[string]string) {
-				files[fileConfigDoc] = strings.ReplaceAll(files[fileConfigDoc], "- `game-dev`\n", "")
+				files[fileSiteBlueprintsRef] = strings.ReplaceAll(files[fileSiteBlueprintsRef], "- `game-dev`\n", "")
 			},
-			wantFile:   fileConfigDoc,
+			wantFile:   fileSiteBlueprintsRef,
 			wantSymbol: "game-dev",
 		},
 		{
@@ -639,11 +655,11 @@ func TestCheckDocsParity_HarnessesAndBlueprintsDrift(t *testing.T) {
 			wantSymbol: "coordinator",
 		},
 		{
-			name: "missing_verifier_blueprint_in_configuration_md",
+			name: "missing_verifier_blueprint_in_site_blueprints_md",
 			mutate: func(_ *testing.T, files map[string]string) {
-				files[fileConfigDoc] = strings.ReplaceAll(files[fileConfigDoc], "- `verifier`\n", "")
+				files[fileSiteBlueprintsRef] = strings.ReplaceAll(files[fileSiteBlueprintsRef], "- `verifier`\n", "")
 			},
-			wantFile:   fileConfigDoc,
+			wantFile:   fileSiteBlueprintsRef,
 			wantSymbol: "verifier",
 		},
 	})
@@ -720,6 +736,8 @@ func TestCheckDocsParity_LegacyPythonDriftAndChangelogExclusion(t *testing.T) {
 		{"pipx_in_intent", fileIntentDoc, "Line 2\nRun pipx install stewardkit.\n", 0},
 		{"pip_in_rules", fileRulesAgentsMD, "\nTry pip install stewardkit.\n", 0},
 		{"src_path_in_skill", "skills/maldrek-sweep/SKILL.md", "\nEdit src/stewardkit/cli.py.\n", 0},
+		{"uvx_in_site_md", fileSiteConfigRef, "\nInstall with uvx stewardkit.\n", 0},
+		{"pip_in_site_mdx", "site/src/content/docs/guides/introduction.mdx", "\nRun pip install maldrek.\n", 0},
 	}
 
 	for _, tc := range driftCases {
@@ -883,4 +901,40 @@ func TestRunCLI_ExitCodesAndJSONEnvelopeContract(t *testing.T) {
 			t.Errorf("--help: got exit %d, want 0", code)
 		}
 	})
+}
+
+func TestListSiteDocFiles_RejectsSymlink(t *testing.T) {
+	t.Parallel()
+	dir := materializeSyntheticRepo(t, t.TempDir(), buildSyntheticRepoFiles(t))
+
+	outside := filepath.Join(t.TempDir(), "outside.md")
+	if err := os.WriteFile(outside, []byte("# Outside\n"), 0o644); err != nil {
+		t.Fatalf("write outside file: %v", err)
+	}
+	linkPath := filepath.Join(dir, filepath.FromSlash(siteContentDocsDir), "linked.md")
+	if err := os.Symlink(outside, linkPath); err != nil {
+		t.Skipf("symlinks unavailable in test environment: %v", err)
+	}
+
+	rootHandle, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatalf("os.OpenRoot: %v", err)
+	}
+	defer rootHandle.Close()
+
+	if _, err := listSiteDocFiles(rootHandle); !errors.Is(err, fsutil.ErrSymlinkOrJunction) {
+		t.Fatalf("listSiteDocFiles() error = %v, want ErrSymlinkOrJunction", err)
+	}
+
+	report, err := CheckDocsParity(dir)
+	if err != nil {
+		t.Fatalf("CheckDocsParity error: %v", err)
+	}
+	if report.OK {
+		t.Fatalf("expected report.OK == false when site docs contain a symlink")
+	}
+	chk := findCheck(t, report, checkNoLegacyPythonDrift)
+	if chk.OK || len(chk.Violations) == 0 {
+		t.Fatalf("expected %s violation for symlinked site doc, got %+v", checkNoLegacyPythonDrift, chk)
+	}
 }

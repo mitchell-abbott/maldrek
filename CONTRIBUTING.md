@@ -8,6 +8,7 @@ Participation in this project is governed by our [Code of Conduct](CODE_OF_CONDU
 
 - Go `>= 1.26`
 - `git`
+- Node `>= 22` *(only needed when building or editing the docs site under `site/`)*
 
 ## Development Setup
 
@@ -31,13 +32,13 @@ go install ./cmd/maldrek
 3. **Maintain 1:1 test-doc parity:** Every unit test (`*_test.go`) must be documented under its matching `### <path>_test.go` heading in [`docs/tests.md`](docs/tests.md) in the same change.
 4. **Keep test figures out of Markdown:** Never place concrete test inputs, expected figures, or assertion outputs in `.md` files—describe behavior in words and keep figures inside unit tests.
 5. **Preserve manifest and skill invariants:** Keep `plugin.json`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `rules/AGENTS.md` (`< 4,500` bytes, no YAML frontmatter), and all `skills/*/SKILL.md` files valid and compatible across harnesses (strict `name` + `description` frontmatter and the four standard headings: `When to use`, `Procedure`, `Pitfalls`, `Verification`).
-6. **Keep user-facing docs current:** Update `README.md`, `docs/how-it-works.md`, `docs/configuration.md`, and `CHANGELOG.md` whenever CLI flags, config keys, or runtime behaviors change.
+6. **Keep user-facing docs current:** Update `README.md`, `docs/how-it-works.md`, `site/src/content/docs/**`, and `CHANGELOG.md` whenever CLI flags, config keys, or runtime behaviors change.
 
 ## Branch Targeting & Release Workflow
 
 `maldrek` uses a **Rolling Release Branch** model so `main` always matches the latest published release while upcoming work accumulates cleanly on `release/next`:
 
-- **Target `release/next` for releasable PRs:** Product code (`cmd/`, `internal/`, `embed.go`, `embed_test.go`), bundled skills (`skills/`), bundled rules (`rules/`), plugin manifests (`plugin.json`, `.claude-plugin/*`), zero-tap installers (`install.sh`, `install.ps1`), `README.md`, user and technical docs (`docs/intent.md`, `docs/how-it-works.md`, `docs/configuration.md`, `docs/tests.md`, `docs/tests/**`), `CHANGELOG.md`, synced harness shims (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md`, `.github/instructions/**`), `.pre-commit-hooks.yaml`, `.maldrek.toml`, `go.mod`, and `go.sum`.
+- **Target `release/next` for releasable PRs:** Product code (`cmd/`, `internal/`, `embed.go`, `embed_test.go`), bundled skills (`skills/`), bundled rules (`rules/`), plugin manifests (`plugin.json`, `.claude-plugin/*`), zero-tap installers (`install.sh`, `install.ps1`), `README.md`, docs site (`site/**`), user and technical docs (`docs/intent.md`, `docs/how-it-works.md`, `docs/tests.md`, `docs/tests/**`), `CHANGELOG.md`, synced harness shims (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md`, `.github/instructions/**`), `.pre-commit-hooks.yaml`, `.maldrek.toml`, `go.mod`, and `go.sum`.
 - **Target `main` for non-releasable maintenance PRs:** All `.github/**` files **except** `.github/copilot-instructions.md` and `.github/instructions/**` (for example `.github/workflows/**`, `.github/dependabot.yml`, and issue/PR templates), plus `tools/**` (maintenance Go CLI utilities), `docs/nits/**`, `docs/findings.md`, `docs/findings/**`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `ACCESSIBILITY.md`, `SECURITY.md`, `LICENSE`, `.gitignore`, and `.gitattributes`. After merge, [`.github/workflows/sync-release.yml`](.github/workflows/sync-release.yml) automatically rebases `release/next` onto `main` (opening a `release-sync-conflict` issue with manual steps if a rebase conflict occurs).
 
 ### PR Target-Branch CI Guard (`check-target-branch`)

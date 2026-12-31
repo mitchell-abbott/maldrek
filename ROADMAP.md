@@ -2,44 +2,48 @@
 
 Maldrek follows a rolling release model:
 
-- **`main`** tracks the latest stable release (`v2.0.0`).
+- **`main`** tracks the latest stable release (`v3.0.2`).
 - **`release/next`** queues reviewed changes for the next upcoming release.
 
 Milestones, sequencing, and scope below reflect our current direction and may evolve based on real-world usage and community feedback.
 
-## Upcoming — `v3.0.0` (Maldrek)
+## Recently Shipped — `v3.0.x`
 
-### Maldrek Rebrand & Seamless Upgrade Path *(merged to `release/next`)*
+### Maldrek Rebrand & Seamless `v2 -> v3` Upgrade Path
 
-Renamed `StewardKit` (`stewardkit`) to `Maldrek` (`maldrek`) across the CLI binary, Go module, configuration files, environment variables, bundled skills, and managed rule markers, paired with a zero-command self-healing upgrade path covering installers, Homebrew rename continuity, user config/state/hooks, and repository migration via `maldrek sync`.
+Renamed `StewardKit` (`stewardkit`) to `Maldrek` (`maldrek`) across the CLI binary, Go module, configuration files, environment variables, bundled skills, and managed rule markers, paired with a self-healing upgrade path covering installers, Homebrew rename continuity, user config/state/hooks, and repository migration via `maldrek sync`.
 
-### 38-Domain SDLC Specialists, Model/Effort Tier Routing, & `/swarm` Playbooks *(merged to `release/next`)*
+### 38-Domain SDLC Specialists, Model/Effort Tier Routing, & `/swarm` Playbooks
 
-Expanded specialist routing across the full software development lifecycle (including the on-demand `auditor` role) with configurable 4-tier model and 4-level effort recommendations, personal and local multi-vendor `tier_map` overrides, tailored `coordinator` guidance, seven named `/swarm` SDLC presets, and conditional `verifier` and `release-manager` sweep gates.
+Expanded specialist routing across the full software development lifecycle (including `auditor`, `verifier`, and `release-manager`) with configurable 4-tier model and 4-level effort recommendations, personal and local multi-vendor `tier_map` overrides, tailored `coordinator` guidance, and seven named `/swarm` SDLC presets.
 
-### Architect-First Spec Handoff *(merged to `release/next`)*
+### Architect-First Spec Handoff
 
-External zero-footprint per-branch 6-section Architect Specs (`maldrek spec`) with configurable `architect_handoff` routing and automatic spec-contract drift checking in `sweep-prep`—helping teams catch boundary and design flaws before implementation begins.
+External zero-footprint per-branch 6-section Architect Specs (`maldrek spec`) with configurable `architect_handoff` routing and automatic spec-contract drift checking in `sweep-prep`.
 
-### Config-Driven Workflow State Machine & Low-Friction Guardrail Audit *(merged to `release/next`)*
+### Config-Driven Workflow State Machine & Real-Scenario Guardrail Audit
 
 Deterministic per-branch workflow tracking (`maldrek workflow`) with `light`, `standard`, and `strict` acting purely as preset bundles backed by explicit config keys, expanded personal/local override allowlists, pure-filesystem gitignored local-file exemption, and reduced blocking friction across guardrails and hooks.
 
-### Cross-Harness Compaction Persistence, Post-Task Hygiene (`maldrek clean`), & Non-Blocking Update Detection *(merged to `release/next`)*
+### Cross-Harness Compaction Persistence, Post-Task Hygiene (`maldrek clean`), & Non-Blocking Update Detection
 
-External zero-footprint compaction ledgers and Antigravity `PreInvocation` re-anchoring across all supported harnesses, symlink-safe post-task and post-delivery cleanup (`maldrek clean`) with advisory `doctor` diagnostics, and cached non-blocking CLI update availability notices.
+External zero-footprint compaction ledgers and Antigravity `PreInvocation` re-anchoring across supported harnesses, symlink-safe post-task and post-delivery cleanup (`maldrek clean`) with advisory `doctor` diagnostics, and cached non-blocking CLI update availability notices.
+
+### Zero-Halt `standard` Defaults & Branch-Scoped `strict` Approvals (`v3.0.2`)
+
+Updated `standard` profile defaults to passing advisories with zero surprise halts (inherited automatically without manual edits), added config-driven tri-state guard modes (`hygiene.config_anti_tamper`, `bar.protected_files_mode`, `workflow.lead_delegation_mode`), and introduced branch-scoped `strict` protected-file approvals pruned by `maldrek clean`.
 
 ## Next — Documentation & Onboarding Experience
 
-### README & Documentation Redesign + Docs Site
+### README & Documentation Redesign + Astro Starlight Docs Site *(merged to `release/next`)*
 
-A full rework of the front-door `README.md` and reference documentation into a clearer, progressive-disclosure experience—evaluating a dedicated GitHub Pages documentation site so new users can get started quickly while keeping deep references easy to browse.
+Redesigned the front-door `README.md` into a crisp, low-friction guide, decomposed the monolithic configuration and CLI docs into a dedicated Astro Starlight GitHub Pages site (`site/`), slimmed `docs/how-it-works.md` for maintainers, added automated Pages deployment (`.github/workflows/docs.yml`), and updated `tools/check-docs-parity` to validate `site/`.
 
-## Future — Deeper AST Analysis & Language Expansion (`v3.1.0`+)
+## Future — Deeper AST Analysis & Language Expansion (`v3.1.0+`)
 
 ### Tree-Sitter / AST Parser Evaluation (`CGO_ENABLED` Revisit)
 
-Evaluating vetted native AST parsers (such as `go-tree-sitter`, subject to careful dependency vetting and explicit approval) to replace remaining lightweight scanners with true multi-language syntax trees.
+Evaluating vetted native AST parsers (such as `go-tree-sitter`, subject to careful dependency vetting and explicit approval) alongside pure-Go WebAssembly (`wazero`) modules to replace remaining lightweight scanners with true multi-language syntax trees.
 
 ### GDScript Promotion (Language #28)
 
@@ -51,4 +55,4 @@ Replacing remaining English-prose heuristics with deterministic structured marke
 
 ---
 
-For current configuration options and CLI usage, see [docs/configuration.md](docs/configuration.md). For architecture details, see [docs/how-it-works.md](docs/how-it-works.md). For release history, see [CHANGELOG.md](CHANGELOG.md).
+For user guides, CLI commands, and full configuration reference, visit the [Maldrek Docs Site](https://mitchell-abbott.github.io/maldrek/). For maintainer architecture details, see [docs/how-it-works.md](docs/how-it-works.md). For release history, see [CHANGELOG.md](CHANGELOG.md).

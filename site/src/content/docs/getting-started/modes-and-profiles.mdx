@@ -1,0 +1,121 @@
+---
+title: Modes & Profiles
+description: Understand Project, Global, and Excluded modes alongside the light, standard, and strict workflow profiles.
+---
+
+import { Tabs, TabItem, Card, CardGrid, LinkCard, Aside } from '@astrojs/starlight/components';
+
+Maldrek adapts to how you work instead of forcing every repository into the same ceremony. **Modes** control whether Maldrek writes files to a repo; **profiles** control how much review rigor and enforcement it turns on.
+
+```bash title="Inspect your active mode, profile, and resolved settings"
+maldrek config
+```
+
+## Three operating modes
+
+Maldrek picks the mode automatically based on whether `.maldrek.toml` exists and whether your path matches `projectless.exclude_paths`.
+
+<CardGrid>
+  <Card title="Project Mode" icon="setting">
+    Triggered when `.maldrek.toml` is present. Writes shared policy, thin managed harness shims, and hooks so the whole team stays in sync.
+  </Card>
+  <Card title="Global Mode" icon="rocket">
+    Triggered automatically when no `.maldrek.toml` exists. Writes **zero files** to the repo—ideal for client, company, or open-source work.
+  </Card>
+  <Card title="Excluded Mode" icon="close">
+    Triggered when no `.maldrek.toml` exists and the folder matches `projectless.exclude_paths`. Silences workflow automation completely.
+  </Card>
+</CardGrid>
+
+<Tabs>
+  <TabItem label="Project Mode">
+    Use Project Mode for repositories you own or maintain with a team. `.maldrek.toml` always wins, even if the repo lives inside an excluded folder.
+
+    ```bash title="Create .maldrek.toml in a repo"
+    maldrek init --profile standard --update-gitignore
+    ```
+  </TabItem>
+  <TabItem label="Global Mode">
+    Use Global Mode when you cannot commit Maldrek files. Agents follow the repo's existing rules first, infer the default branch from git, and keep findings and nits in chat (or an external state folder).
+
+    ```bash title="Configure personal Global Mode defaults once"
+    maldrek user-config init --profile standard --timezone local --state-mode chat --exclude-path ~/scratch
+    ```
+  </TabItem>
+  <TabItem label="Excluded Mode">
+    Use Excluded Mode for throwaway scratch folders or experiment directories where you do not want workflow checks or reminders running.
+
+    ```toml title="~/.config/maldrek/config.toml"
+    [maldrek.projectless]
+    exclude_paths = ["~/scratch", "~/playground"]
+    ```
+  </TabItem>
+</Tabs>
+
+<Aside type="note" title="No noise outside git repos">
+In non-git directories without `.maldrek.toml`, Maldrek's runtime hooks stay silent so general chat or research sessions are never interrupted.
+</Aside>
+
+## Three workflow profiles
+
+A profile is simply a preset bundle of defaults. Pick one during `maldrek init --profile <name>`, and override any individual setting later in `.maldrek.toml` or your gitignored `.maldrek.local.toml`.
+
+| Aspect | `light` | `standard` (default) | `strict` |
+| --- | --- | --- | --- |
+| **Best for** | Prototypes, scripts, solo speed | Everyday projects and teams | Production-critical or regulated repos |
+| **Orchestration** | `auto` | `auto` | `subagents` |
+| **Specialist binding** | Optional | Optional | Required (satisfied by on-demand tailoring) |
+| **Delivery style** | Direct merge | Pull request | Pull request |
+| **Review sweep** | Single-pass streamlined | Frozen sweep + independent triage | Frozen sweep + full enforced gates |
+| **Docs & test parity** | Minimal starter docs | Categorized nits, no test figures in docs | Adds 1:1 `docs/tests.md` parity |
+| **Enforcement style** | Off (minimal friction) | Non-blocking advisories | Enforced hard gates |
+| **Automatic simplification** | Off | On | On |
+| **Architect-first spec** | Off | Auto (advisory) | Auto (enforced) |
+| **Usage & latency** | Lowest | Moderate | Highest |
+
+<Aside type="tip" title="Standard means zero halts by default">
+The `standard` profile is designed to keep you moving: workflow checks emit helpful non-blocking advisories instead of stopping your agent. You only hit enforced blocks when you opt into `strict` or turn a specific gate on.
+</Aside>
+
+## Balancing speed and token usage
+
+Thorough reviews catch real bugs before merge, though `standard` and `strict` naturally use more tokens and time than a one-shot edit because each delegated reviewer starts with a fresh context window.
+
+- **Need maximum speed?** Switch to `profile = "light"` for small scripts or rapid prototyping.
+- **Want one context window?** Set `orchestration_mode = "single-agent"` in your personal `.maldrek.local.toml` to switch hats sequentially without spawning subagents.
+- **Saving heavy audits for later?** Keep whole-repo baseline sweeps strictly opt-in; daily feature branches stay fast and diff-scoped.
+
+## Effortless profile switching
+
+`maldrek init` writes a minimal `.maldrek.toml` that omits keys matching your chosen profile. If you later change `profile = "standard"` to `profile = "strict"`, every omitted key updates automatically while explicitly written keys stay pinned.
+
+You only need `maldrek sync` after changing harness targets, rule file locations, or upgrading Maldrek itself—not after tweaking profiles or thresholds.
+
+## Personal overrides (3 files, 4 layers)
+
+| File | Committed? | Purpose |
+| --- | --- | --- |
+| **`.maldrek.toml`** | Yes | Shared team and CI policy. |
+| **`.maldrek.local.toml`** | No (gitignored) | Personal workflow, disk floor, timezone, and model overrides. |
+| **`~/.config/maldrek/config.toml`** | No (user home) | Machine-wide fallbacks, personal model tier maps, and Global Mode defaults. |
+
+Settings resolve in order: **Profile defaults → User config → Shared `.maldrek.toml` → Local `.maldrek.local.toml`**.
+
+<Aside type="caution" title="Keep shared disk thresholds CI-friendly">
+Hosted CI runners often have less free disk than a developer laptop. Keep `hygiene.min_free_disk_gb = 5.0` in shared `.maldrek.toml` and raise it (for example `50.0`) in your gitignored `.maldrek.local.toml`.
+</Aside>
+
+## Related reading
+
+<CardGrid>
+  <LinkCard
+    title="Configuration Reference"
+    description="Look up every shared, local, and user-level TOML key with defaults and validation rules."
+    href="../../reference/configuration/"
+  />
+  <LinkCard
+    title="CLI Reference"
+    description="Explore every maldrek subcommand, flag, and JSON output option."
+    href="../../reference/cli/"
+  />
+</CardGrid>

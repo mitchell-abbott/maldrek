@@ -1,0 +1,105 @@
+---
+title: Teams & CI
+description: Adopt Maldrek smoothly across multi-developer teams with conflict-free docs, hardened GitHub Actions CI, and clean removal.
+---
+
+import { Tabs, TabItem, Steps, Aside } from '@astrojs/starlight/components';
+
+When several developers and AI agents ship pull requests at the same time, single-file docs turn into merge-conflict magnets. Maldrek's team layout, hardened CI scaffolding, and staging guards keep parallel work smooth.
+
+```bash title="Initialize a multi-developer repository"
+maldrek init --team --update-gitignore --update-gitattributes --scaffold-docs
+```
+
+## Avoiding merge conflicts with `--team`
+
+Passing `--team` configures your repository for parallel PRs:
+
+- **Directory-based docs:** Switches `docs/intent.md`, `docs/how-it-works.md`, and `docs/tests.md` into folders (`docs/decisions/`, `docs/architecture/`, `docs/tests/`) so separate features touch separate files.
+- **Union-merged nits:** Adds `<nits_dir>/*.md merge=union` to `.gitattributes` so concurrent nit appends merge cleanly without conflicts.
+- **PR-first tracking:** Sets `git.delivery_mode = "pull-request"` and clears the single-file findings ledger (`docs.findings = ""`). Teams that still want committed sweep logs can pass `--docs-findings docs/findings` for one file per active branch.
+
+## Hardened GitHub Actions CI
+
+Generate a SHA-pinned, least-privilege `.github/workflows/maldrek-ci.yml` that downloads and SHA-256-verifies the static `maldrek` binary directly from GitHub Releases:
+
+```bash title="Scaffold CI with Bar checks included"
+maldrek scaffold-ci --with-check-bar
+```
+
+```bash title="Check whether an existing workflow has drifted"
+maldrek scaffold-ci --check
+```
+
+<Aside type="note" title="Headless CI runners">
+If your repository enforces `require_specialist_skills = true` with `tailor_missing = "off"`, pass `--allow-missing-specialists` on CI's `maldrek doctor` step since runners do not carry personal home-directory skills.
+</Aside>
+
+## Using pre-commit hooks
+
+Add Maldrek's system-language hooks to `.pre-commit-config.yaml` (using the installed `maldrek` binary on your `PATH`). Replace `vX.Y.Z` with the latest tag from GitHub Releases:
+
+```yaml title=".pre-commit-config.yaml"
+repos:
+  - repo: https://github.com/mitchell-abbott/maldrek
+    rev: vX.Y.Z
+    hooks:
+      - id: maldrek-sync-check
+      - id: maldrek-check-tests
+      - id: maldrek-check-bar
+      - id: maldrek-doctor
+      - id: maldrek-pre-push-guard
+```
+
+## Team policy guardrails
+
+<Tabs>
+  <TabItem label="Real Cases Only">
+    Filter hypothetical review noise while always protecting real safety invariants:
+
+    ```toml title=".maldrek.toml"
+    [maldrek.bar]
+    real_cases_only = true
+    ```
+  </TabItem>
+  <TabItem label="Block New Files by Glob">
+    Keep disallowed new files out of specific directories across hooks, `check-bar`, and `sweep-prep`:
+
+    ```toml title=".maldrek.toml"
+    [maldrek.bar]
+    blocked_new_globs = ["legacy/**", "**/*.bak"]
+    ```
+  </TabItem>
+  <TabItem label="Staging Guard Allowlists">
+    `git.blocked_staged_globs` supports gitignore-style `!` negations evaluated in order (last match wins), so templates stay committable while real secrets stay blocked:
+
+    ```toml title=".maldrek.toml"
+    [maldrek.git]
+    blocked_staged_globs = [".env", ".env.*", "!.env.example"]
+    ```
+  </TabItem>
+</Tabs>
+
+## Clean removal
+
+If you ever want to remove Maldrek from a repository or machine, uninstalling leaves your own rules and skills untouched:
+
+<Steps>
+
+1. **Remove from a single repository**
+
+   Strips only Maldrek's managed contract blocks and kit-only files, preserving your project rules byte-for-byte.
+
+   ```bash title="Uninstall from the current repo (add --remove-config to delete .maldrek.toml)"
+   maldrek uninstall-repo --remove-config
+   ```
+
+2. **Remove globally from your machine**
+
+   Removes Maldrek's global plugin, bundled workflow skills, and managed global rule blocks without touching unrelated user skills.
+
+   ```bash title="Uninstall global Maldrek assets"
+   maldrek install-global --uninstall
+   ```
+
+</Steps>
