@@ -142,15 +142,23 @@ func (r *repoReader) checkedFilesSorted() []string {
 	return sortedKeys(r.checked)
 }
 
+func lstatNoSymlink(rootHandle *os.Root, rel string) (os.FileInfo, error) {
+	info, err := rootHandle.Lstat(rel)
+	if err != nil {
+		return nil, fmt.Errorf("inspect %s: %w", rel, err)
+	}
+	if fsutil.IsInfoSymlinkOrJunction(info) {
+		return nil, fmt.Errorf("%w: %s", fsutil.ErrSymlinkOrJunction, rel)
+	}
+	return info, nil
+}
+
 // listMaldrekSkillDocs enumerates `skills/maldrek-*/SKILL.md` strictly inside
 // rootHandle without using filepath.Walk/WalkDir or following symlinks/junctions.
 func listMaldrekSkillDocs(rootHandle *os.Root) ([]string, error) {
-	linfo, err := rootHandle.Lstat("skills")
+	linfo, err := lstatNoSymlink(rootHandle, "skills")
 	if err != nil {
 		return nil, err
-	}
-	if fsutil.IsInfoSymlinkOrJunction(linfo) {
-		return nil, fmt.Errorf("%w: skills", fsutil.ErrSymlinkOrJunction)
 	}
 	if !linfo.IsDir() {
 		return nil, fmt.Errorf("skills is not a directory")
@@ -174,12 +182,9 @@ func listMaldrekSkillDocs(rootHandle *os.Root) ([]string, error) {
 			continue
 		}
 		subRel := "skills/" + name
-		subInfo, statErr := rootHandle.Lstat(subRel)
+		subInfo, statErr := lstatNoSymlink(rootHandle, subRel)
 		if statErr != nil {
-			return nil, fmt.Errorf("inspect %s: %w", subRel, statErr)
-		}
-		if fsutil.IsInfoSymlinkOrJunction(subInfo) {
-			return nil, fmt.Errorf("%w: %s", fsutil.ErrSymlinkOrJunction, subRel)
+			return nil, statErr
 		}
 		if !subInfo.IsDir() {
 			continue
@@ -194,12 +199,9 @@ func listMaldrekSkillDocs(rootHandle *os.Root) ([]string, error) {
 // `site/src/content/docs` strictly inside rootHandle without following
 // symlinks/junctions, enforcing bounded depth and entry caps.
 func listSiteDocFiles(rootHandle *os.Root) ([]string, error) {
-	linfo, err := rootHandle.Lstat(siteContentDocsDir)
+	linfo, err := lstatNoSymlink(rootHandle, siteContentDocsDir)
 	if err != nil {
 		return nil, err
-	}
-	if fsutil.IsInfoSymlinkOrJunction(linfo) {
-		return nil, fmt.Errorf("%w: %s", fsutil.ErrSymlinkOrJunction, siteContentDocsDir)
 	}
 	if !linfo.IsDir() {
 		return nil, fmt.Errorf("%s is not a directory", siteContentDocsDir)
@@ -221,9 +223,9 @@ func listSiteDocFiles(rootHandle *os.Root) ([]string, error) {
 		if openErr != nil {
 			return nil, openErr
 		}
-		entries, readErr := dir.ReadDir(-1)
+		entries, readErr := dir.ReadDir(maxSiteDocEntries - entriesSeen + 1)
 		closeErr := dir.Close()
-		if readErr != nil {
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
 			return nil, readErr
 		}
 		if closeErr != nil {
@@ -236,12 +238,9 @@ func listSiteDocFiles(rootHandle *os.Root) ([]string, error) {
 				return nil, fmt.Errorf("%s exceeds maximum entry cap (%d)", siteContentDocsDir, maxSiteDocEntries)
 			}
 			childRel := cur.rel + "/" + entry.Name()
-			childInfo, statErr := rootHandle.Lstat(childRel)
+			childInfo, statErr := lstatNoSymlink(rootHandle, childRel)
 			if statErr != nil {
-				return nil, fmt.Errorf("inspect %s: %w", childRel, statErr)
-			}
-			if fsutil.IsInfoSymlinkOrJunction(childInfo) {
-				return nil, fmt.Errorf("%w: %s", fsutil.ErrSymlinkOrJunction, childRel)
+				return nil, statErr
 			}
 			if childInfo.IsDir() {
 				if cur.depth >= maxSiteDocDepth {
@@ -457,7 +456,7 @@ func runCLICommandsCheck(reader *repoReader) CheckSummary {
 }
 
 // ============================================================================
-// Check 2 — Config Schema Keys & 51-Key Personal/Workflow/Model Allowlist
+// Check 2 — Config Schema Keys & 53-Key Personal/Workflow/Model Allowlist
 // ============================================================================
 
 func collectStructSchemaKeys(t reflect.Type, prefix string) []string {

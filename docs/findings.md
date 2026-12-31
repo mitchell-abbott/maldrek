@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/standard-zero-friction-guards` | — | Completed (Dec 30, 2026, 11:11 PM CST) | v3.0.2 zero-halt backfilled standard profile, config-driven anti-tamper/protected-files/lead-delegation/architect-spec guards, branch-scoped strict protected-file approvals, standing standalone-command and lockfile hygiene rules, legacy .gitignore/.gitattributes/docs migration cleanup, and R1-12 cache-storage specialist-author workflow fix — 3-round 7-pass sweep clean (0C/0H/0M/0L security & performance) |
+| `docs/readme-redesign-and-starlight-site` | Dec 31, 2026 | Round 2 In Progress | Commit Round 2 fixes (`R1-C1`–`R1-C4`) and run fresh Round 2 frozen sweep + live local preview sign-off |
 
 ## Active Branch Steps & Kept Findings
 
@@ -68,6 +68,10 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `I84A-R1-D1` | Dropped | — | Dropped | internal/sweepprep/sweepprep.go:1834,2099 — grepArgs helper extraction — Dropped: Fails Rule-of-Three (only two sites) with intentional flag divergence because batched git grep must omit -m so hot symbols cannot starve other symbols. (Dec 29, 2026, 3:16 PM CST) |
 | `N4` | Dropped | — | Dropped | Not applicable: config.LookupEnv only provides pre-v3 STEWARDKIT_* fallback; MALDREK_NO_UPDATE_CHECK is new in v3.0.0 and CI/GOPATH/HOME/USERPROFILE are standard OS/Go vars (matches internal/config/paths.go:128-132). (Dec 30, 2026, 1:36 PM CST) |
 | `REF-1` | Dropped | — | Dropped | REF-1 (internal/hooks/guard_subagent.go:660-663) — early-return guard-clause style preference on isConcreteSkillPath. — Dropped: Out-of-bar style preference on isConcreteSkillPath early-return guard-clause chain (internal/hooks/guard_subagent.go:660-663) (Dec 30, 2026, 5:12 PM CST) |
+| `R1-C1` | Keep | Bar #4 | Fixed | README.md: fixed broken docs URLs (/getting-started/installation/ -> /getting-started/quickstart/ and /guides/profiles-and-modes/ -> /getting-started/modes-and-profiles/) and verified all remaining docs URLs against site/astro.config.mjs. |
+| `R1-C2` | Keep | Bar #4 | Fixed | site/src/content/docs/{index.mdx,guides/simplification.mdx,reference/cli.md}: fixed mise use -g github: and removed invalid --detect on install-global in index.mdx; corrected --no-prescreens scope and --freeze/--baseline restriction in simplification.mdx; fixed uninstall-repo, sweep-prep --force-release-audit, spec save --file (no stdin), and sync/workflow init/doctor flag descriptions in cli.md. |
+| `R1-C3` | Keep | Bar #4 | Fixed | .maldrek/specialists/frontend/SKILL.md:11,20: updated Node engines floor (>=22.12.0 -> >=22.23.4) and Astro 7 / Starlight 0.43 / astro-mermaid 2.2 / mermaid 12 versions to match site/package.json, and bumped generated_at to 2026-12-31T07:10:00Z. |
+| `R1-C4` | Keep | Bar #4 | Fixed | tools/check-docs-parity/parity.go: extracted private lstatNoSymlink across all 4 Lstat + fsutil.IsInfoSymlinkOrJunction sites (:159, 185, 202, 241), bounded dir.ReadDir(maxSiteDocEntries - entriesSeen + 1) with io.EOF handling, and updated stale 51-Key -> 53-Key comment (:459). |
 
 ## Completed Branches
 

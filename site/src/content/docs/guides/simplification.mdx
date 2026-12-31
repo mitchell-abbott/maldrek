@@ -67,7 +67,7 @@ Explicit `--simplify` overrides `auto_sweep = false` on `light` repos whenever y
 </Steps>
 
 <Aside type="tip" title="Skip pre-screens when you need a quick check">
-Pass `--no-prescreens` to `maldrek check-bar` or `maldrek sweep-prep` if you want to temporarily skip advisory duplication and performance pre-screens during iteration.
+Pass `--no-prescreens` to `maldrek check-bar` or `maldrek sweep-prep` to skip **all** static pre-screens (`secret_scan`, `python_compat`, `perf_prescreen`, `dedup_prescreen`). It cannot be combined with `--freeze` or `--baseline`. To suppress only duplication advisories during iteration, set `[maldrek.simplify].dedup_prescreen = false` in your gitignored `.maldrek.local.toml`.
 </Aside>
 
 ## Key configuration knobs

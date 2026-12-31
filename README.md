@@ -65,7 +65,7 @@ maldrek init --update-gitignore
 maldrek doctor
 ```
 
-For `mise`, `npx skills add`, Claude Code Marketplace, and shell completions, see the [Installation guide](https://mitchell-abbott.github.io/maldrek/getting-started/installation/).
+For `mise`, `npx skills add`, Claude Code Marketplace, and shell completions, see the [Installation guide](https://mitchell-abbott.github.io/maldrek/getting-started/quickstart/).
 
 ## Copy-Paste AI Prompts
 
@@ -142,7 +142,7 @@ Upgrade my `maldrek` (or legacy `stewardkit`) installation and sync this reposit
 | `global` | No `.maldrek.toml`, path not excluded | **None** (zero repo footprint) |
 | `excluded` | Matches `projectless.exclude_paths` | **None** (automation stays silent) |
 
-See the full [Configuration Reference](https://mitchell-abbott.github.io/maldrek/reference/configuration/) and [Profiles & Modes](https://mitchell-abbott.github.io/maldrek/guides/profiles-and-modes/) pages for every knob and override layer.
+See the full [Configuration Reference](https://mitchell-abbott.github.io/maldrek/reference/configuration/) and [Profiles & Modes](https://mitchell-abbott.github.io/maldrek/getting-started/modes-and-profiles/) pages for every knob and override layer.
 
 ## Supported Harnesses (19)
 

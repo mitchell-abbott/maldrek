@@ -43,7 +43,7 @@
 
 /* Subtle card hover polish */
 .card {
-  transition: border-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .card:hover {
@@ -52,7 +52,7 @@
 }
 
 .sl-link-card {
-  transition: border-color 0.2s ease, transform 0.2s ease;
+  transition: border-color 0.2s ease;
 }
 
 .sl-link-card:hover {
@@ -81,14 +81,14 @@
   .sl-link-card {
     transition: none;
   }
+
+  pre.mermaid:not([data-processed]) {
+    animation: none;
+  }
 }
 
 /* High-visibility keyboard focus rings */
 :focus-visible {
   outline: 2px solid var(--sl-color-accent-high);
   outline-offset: 2px;
-}
-
-:root[data-theme='light'] :focus-visible {
-  outline-color: var(--sl-color-accent-high);
 }

@@ -3,7 +3,7 @@ title: Quickstart
 description: Install Maldrek in under a minute and run one consistent engineering workflow across all your AI coding agents.
 ---
 
-import { Tabs, TabItem, Steps, Card, CardGrid, LinkCard, Aside } from '@astrojs/starlight/components';
+import { Tabs, TabItem, Steps, CardGrid, LinkCard, Aside } from '@astrojs/starlight/components';
 
 Maldrek gives your AI coding agents one consistent workflow—feature branches, specialist routing, an intent-first quality bar, and frozen review sweeps—using a single static binary with zero runtime dependencies.
 
@@ -25,7 +25,7 @@ Copy a ready-made prompt from [AI Prompts](../ai-prompts/) and let your agent in
 
    Pick your platform or preferred package manager. Release binaries are SHA-256 verified and built for macOS, Linux, and Windows on both x64 and ARM64.
 
-   <Tabs>
+   <Tabs syncKey="install-method">
      <TabItem label="macOS / Linux">
        ```bash title="Install into ~/.local/bin"
        curl -fsSL https://raw.githubusercontent.com/mitchell-abbott/maldrek/main/install.sh | sh

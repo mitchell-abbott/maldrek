@@ -65,6 +65,8 @@ Regenerate managed `<!-- maldrek:start -->` / `<!-- maldrek:end -->` instruction
 | --- | --- |
 | `--check` | Report drift without writing and exit non-zero if out of sync. |
 | `--backfill-config` | Add missing default keys to `.maldrek.toml` cleanly. |
+| `--backfill-harnesses` | Migrate a legacy default `harnesses` list in `.maldrek.toml` to `"all"` while preserving custom subsets. |
+| `--strict-canonical` | Promote secondary harness rule duplication or oversized unmanaged prose from WARN to FAIL. |
 | `--dry-run`, `--json` | Preview changes or emit JSON. |
 
 ### `maldrek scaffold-ci [repo]`
@@ -81,7 +83,7 @@ Generate or verify `.github/workflows/maldrek-*.yml` CI workflows matching `.mal
 
 ### `maldrek uninstall-repo [repo]`
 
-Remove Maldrek managed blocks and hooks from a repository (`--remove-config` also deletes `.maldrek.toml`; supports `--dry-run` and `--json`).
+Remove Maldrek managed rule blocks from a repository (`--remove-config` also deletes `.maldrek.toml`; supports `--dry-run` and `--json`). To remove native Git hooks, run `maldrek hooks uninstall`.
 
 ---
 
@@ -108,7 +110,7 @@ Run pre-sweep checks, partition diffs into context-scaled review lanes, detect r
 | `--grep <pattern>` | Bundle fixed-string repo-wide `git grep` results (repeatable). |
 | `--no-auto-refs`, `--no-skills`, `--no-prescreens`, `--skip-checks` | Skip corresponding bundle stages. |
 | `--run-tests`, `--test-cmd <cmd>`, `--test-timeout <sec>` | Opt-in test execution captured into the handoff bundle. |
-| `--force-security-audit`, `--force-performance-audit`, `--force-verifier-audit` | Force audit passes regardless of `auto` trigger detection. |
+| `--force-security-audit`, `--force-performance-audit`, `--force-verifier-audit`, `--force-release-audit` | Force audit passes regardless of `auto` trigger detection. |
 | `--out <path>` | Write rendered Markdown review handoff bundle to disk. |
 
 ### `maldrek sweep-stamp [repo]`
@@ -159,7 +161,7 @@ Maintain categorized out-of-bar nits under `<nits_dir>/<category>.md`:
 
 Store external zero-footprint per-branch Architect Specs (validated 6-section contracts):
 
-- `maldrek spec save [repo]` — Save a spec version (`--branch`, `--agent-id`, file/stdin input).
+- `maldrek spec save [repo]` — Validate and save a spec version (`--file <path>` required (no stdin), plus `--branch`, `--reason`, `--model-tier`, `--effort`, `--agent-id`, `--dry-run`, `--home`, `--json`).
 - `maldrek spec validate [repo]` — Validate spec structure and provenance.
 - `maldrek spec show [repo]` — Display the saved spec for the active branch.
 - `maldrek spec clear [repo]` — Remove the saved spec for the active branch.
@@ -168,7 +170,7 @@ Store external zero-footprint per-branch Architect Specs (validated 6-section co
 
 Track deterministic per-branch workflow phases (`S0`–`S10`, `S7A`, `S7B`, `S8B`) externally:
 
-- `maldrek workflow init [repo]` — Initialize branch workflow state.
+- `maldrek workflow init [repo]` — Initialize branch workflow state (`--mode <detailed|discovery>` required, plus `--branch`, `--base`, `--home`, `--json`).
 - `maldrek workflow plan [repo]` — Attach a plan via `--plan` or `--plan-file`.
 - `maldrek workflow confirm [repo]` — Confirm the branch plan before write phases (`--branch`).
 - `maldrek workflow status [repo]` — Show current phase, tasks, and drift (`--branch`, `--base`, `--reconcile`).
@@ -220,7 +222,7 @@ Manage native Git hooks, runtime tool guards, compaction ledgers, and harness ho
 
 ### `maldrek doctor [repo]`
 
-Run full health diagnostics across binary version, config layers, sync drift, harnesses, skills, hooks, disk space, and cached update check (`--kit-root`, `--cache-dir`, `--min-free-disk-gb`, `--home`, `--json`).
+Run full health diagnostics across binary version, config layers, sync drift, harnesses, skills, hooks, disk space, and cached update check (`--kit-root`, `--cache-dir`, `--min-free-disk-gb`, `--allow-missing-specialists`, `--home`, `--json`).
 
 ### `maldrek clean [repo]`
 
