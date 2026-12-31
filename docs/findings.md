@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `docs/readme-redesign-and-starlight-site` | Dec 31, 2026 | Round 2 In Progress | Commit Round 2 fixes (`R1-C1`–`R1-C4`) and run fresh Round 2 frozen sweep + live local preview sign-off |
+| `docs/readme-redesign-and-starlight-site` | Dec 31, 2026 | Round 3 In Progress | Commit Round 3 fixes (`R2-CR-1`) and run fresh Round 3 frozen sweep + live local preview sign-off |
 
 ## Active Branch Steps & Kept Findings
 
@@ -72,6 +72,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `R1-C2` | Keep | Bar #4 | Fixed | site/src/content/docs/{index.mdx,guides/simplification.mdx,reference/cli.md}: fixed mise use -g github: and removed invalid --detect on install-global in index.mdx; corrected --no-prescreens scope and --freeze/--baseline restriction in simplification.mdx; fixed uninstall-repo, sweep-prep --force-release-audit, spec save --file (no stdin), and sync/workflow init/doctor flag descriptions in cli.md. |
 | `R1-C3` | Keep | Bar #4 | Fixed | .maldrek/specialists/frontend/SKILL.md:11,20: updated Node engines floor (>=22.12.0 -> >=22.23.4) and Astro 7 / Starlight 0.43 / astro-mermaid 2.2 / mermaid 12 versions to match site/package.json, and bumped generated_at to 2026-12-31T07:10:00Z. |
 | `R1-C4` | Keep | Bar #4 | Fixed | tools/check-docs-parity/parity.go: extracted private lstatNoSymlink across all 4 Lstat + fsutil.IsInfoSymlinkOrJunction sites (:159, 185, 202, 241), bounded dir.ReadDir(maxSiteDocEntries - entriesSeen + 1) with io.EOF handling, and updated stale 51-Key -> 53-Key comment (:459). |
+| `R2-CR-1` | Keep | Bar #4 | Fixed | Closed all 11 CLI docs sibling sites across hooks-and-compaction.mdx (allow-once --reason x2), teams-and-ci.mdx (Clean removal hooks uninstall), and reference/cli.md (sweep-stamp, workflow init/plan/confirm, skills tailor-brief/validate/promote, hooks allow-once). |
 
 ## Completed Branches
 

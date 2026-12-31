@@ -88,10 +88,14 @@ If you ever want to remove Maldrek from a repository or machine, uninstalling le
 
 1. **Remove from a single repository**
 
-   Strips only Maldrek's managed contract blocks and kit-only files, preserving your project rules byte-for-byte.
+   Strips only Maldrek's managed contract blocks and kit-only files, preserving your project rules byte-for-byte. Run `maldrek hooks uninstall` as well to remove Maldrek-managed native Git hooks.
 
-   ```bash title="Uninstall from the current repo (add --remove-config to delete .maldrek.toml)"
+   ```bash title="Uninstall managed rule blocks (add --remove-config to delete .maldrek.toml)"
    maldrek uninstall-repo --remove-config
+   ```
+
+   ```bash title="Remove Maldrek-managed native Git hooks"
+   maldrek hooks uninstall
    ```
 
 2. **Remove globally from your machine**

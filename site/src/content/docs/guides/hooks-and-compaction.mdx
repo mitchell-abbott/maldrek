@@ -41,11 +41,11 @@ Maldrek is built for real developer work, not adversarial sandboxing:
 When you intentionally approve editing a protected file (like `docs/intent.md`) or need a one-time exception in `strict` mode, grant a scoped approval instead of disabling guards:
 
 ```bash title="Allow protected-file edits on the current branch"
-maldrek hooks allow-once --action protected-file
+maldrek hooks allow-once --action protected-file --reason "Approved docs/intent.md update"
 ```
 
 ```bash title="Grant a single-use Architect Spec bypass"
-maldrek hooks allow-once --action architect-spec
+maldrek hooks allow-once --action architect-spec --reason "Single-file hotfix"
 ```
 
 Maldrek automatically cleans up stale state, temporary bundles, and branch-scoped approvals when a branch finishes delivery (`S10`), or anytime you run:

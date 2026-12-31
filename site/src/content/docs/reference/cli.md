@@ -115,7 +115,7 @@ Run pre-sweep checks, partition diffs into context-scaled review lanes, detect r
 
 ### `maldrek sweep-stamp [repo]`
 
-Record an external sweep completion receipt tied to the current commit SHA and diff scope after all required review passes clear cleanly.
+Stamp a completed review, audit, triage, or fix-verify pass onto the external sweep receipt tied to the current commit SHA and diff scope. Requires `--pass <pass>` (plus key flags `--agent-id`, `--loaded-skill`, `--model-tier`, `--effort`, `--findings`, `--severity-tally`, `--pre-commit`, `--siblings-checked`, `--architect-required`, `--base`, `--repo`, `--home`, `--json`).
 
 ### `maldrek sweep-verify [repo]`
 
@@ -170,9 +170,9 @@ Store external zero-footprint per-branch Architect Specs (validated 6-section co
 
 Track deterministic per-branch workflow phases (`S0`–`S10`, `S7A`, `S7B`, `S8B`) externally:
 
-- `maldrek workflow init [repo]` — Initialize branch workflow state (`--mode <detailed|discovery>` required, plus `--branch`, `--base`, `--home`, `--json`).
-- `maldrek workflow plan [repo]` — Attach a plan via `--plan` or `--plan-file`.
-- `maldrek workflow confirm [repo]` — Confirm the branch plan before write phases (`--branch`).
+- `maldrek workflow init [repo]` — Initialize branch workflow state (`--mode <detailed|discovery>` required, plus `--plan`, `--plan-file`, repeatable `--task`, `--branch`, `--base`, `--dry-run`, `--home`, `--json`).
+- `maldrek workflow plan [repo]` — Attach a plan via `--plan` or `--plan-file` (`--mode <detailed|discovery>` required unless `--base <ref>` is provided, plus `--base`, `--branch`, `--dry-run`, `--home`, `--json`).
+- `maldrek workflow confirm [repo]` — Confirm the branch plan before write phases (`--owner-approved` required, plus `--note`, `--branch`, `--home`, `--json`).
 - `maldrek workflow status [repo]` — Show current phase, tasks, and drift (`--branch`, `--base`, `--reconcile`).
 - `maldrek workflow advance [repo]` — Transition to `--to <phase>` (`--event`, `--reason`, `--architect-required`, `--no-clean`, `--base`, `--branch`).
 - `maldrek workflow task add [repo]` — Register a task (`--id`, `--slot pre_loop|in_loop|post_loop`, `--title`, `--domain`, `--branch`).
@@ -191,9 +191,9 @@ Discover, match, tailor, validate, and manage specialist `SKILL.md` bindings:
 - `maldrek skills list` — Discover installed global specialist skills (`--harness`, `--include-managed`, `--json`).
 - `maldrek skills blueprints` — List all 38 canonical specialist blueprints with live 5-state status and 7 `/swarm` presets.
 - `maldrek skills match [query...]` — Match skills or route crews via `--from-diff`, `--base`, `--prev-sha`, `--round`, `--same-spot-conflict`, `--kept-security-findings`, `--domain`, `--preset`, `--harness`, `--limit`, `--cache-dir`, `--repo`, `--json`.
-- `maldrek skills tailor-brief` — Generate a deterministic Specialist Author brief with exact YAML frontmatter and repo context.
-- `maldrek skills validate [<path>]` — Run Gates A–E validation against a tailored `SKILL.md`.
-- `maldrek skills promote <domain|path>` — Promote a validated cached specialist into Project Mode repo storage.
+- `maldrek skills tailor-brief` — Generate a deterministic Specialist Author brief with exact YAML frontmatter and repo context (`--domain <slug>` required, plus `--storage`, `--base`, `--file`, `--task`, `--out`, `--repo`, `--home`, `--json`).
+- `maldrek skills validate` — Run Gates A–E validation against a tailored `SKILL.md` (`<path>` or `--all-repo` / `--all-cache` required, plus `--domain`, `--strict-fingerprint`, `--repo`, `--no-repo`, `--cache-dir`, `--home`, `--json`).
+- `maldrek skills promote <domain|path>` — Promote a validated tailored specialist to global harness directories by default (`--to global`) or Project Mode repo storage with `--to repo` (plus `--storage`, `--harness`, `--force`, `--dry-run`, `--repo`, `--home`, `--json`).
 - `maldrek skills sync-metadata` — Refresh frontmatter fingerprint metadata (`maldrek_version`, `rules_hash`, `stack_manifest_hash`) without altering `generated_at`.
 - `maldrek skills cache list` — Inspect external tailored-specialist cache entries.
 - `maldrek skills cache prune` — Remove expired or invalid cache entries.
@@ -218,7 +218,7 @@ Manage native Git hooks, runtime tool guards, compaction ledgers, and harness ho
 - `maldrek hooks harness list` — List all 19 canonical harnesses and their lifecycle hook capabilities.
 - `maldrek hooks harness install [repo]` — Install declarative harness lifecycle hooks.
 - `maldrek hooks harness check [repo]` — Verify harness lifecycle hooks match Maldrek's expected config.
-- `maldrek hooks allow-once [repo]` — Grant a single-use or branch-scoped override (e.g., `--action protected-file`, `--action architect-spec`, `--action model-inherit`; `--action workflow-override` is always owner-terminal-only).
+- `maldrek hooks allow-once [repo]` — Grant a single-use or branch-scoped override (`--reason <text>` required, `--action` default `all`, optional `--ttl` default `10m` max `60m`, `--repo`, `--home`, `--json`; e.g., `protected-file`, `architect-spec`, `model-inherit`; `--action workflow-override` is always owner-terminal-only).
 
 ### `maldrek doctor [repo]`
 
