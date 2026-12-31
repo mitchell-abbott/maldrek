@@ -7,7 +7,7 @@ recommended_model_tier: lightweight
 recommended_effort: low
 maldrek_version: "3.0.1"
 stack_manifest_hash: "e6f0b100e6c94445ecd0ba8acdffee0959b9c773f057863da282373c2bcd4474"
-rules_hash: "2838afbd672a1d736f3aacbd3bfd496c9f07caf68b75287e848c6d5a36ce83aa"
+rules_hash: "3e91237729fe610964a96ecf2bcebf7dfd5372c856521dbeb98fc8018b2d9ac4"
 generated_at: "2026-12-31T03:50:00Z"
 promoted_from: "cache:6b6f47094b338803/git-workflow"
 promoted_at: "2026-12-16T01:46:39Z"

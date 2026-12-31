@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 	"github.com/mitchell-abbott/maldrek/v3/internal/testparsers"
 )
 
@@ -562,5 +563,69 @@ func TestCLIFindingsRecordAndListRealCasesOnly(t *testing.T) {
 	code, warnJSON, _ := runCLI(t, nil, "findings", "list", repo, "--home", home, "--json")
 	if code != 0 || !strings.Contains(warnJSON, "F-BAD (missing date and source citation)") {
 		t.Fatalf("expected F-BAD in JSON missing_real_case_provenance: code=%d out=%s", code, warnJSON)
+	}
+}
+
+func TestCheckTestsScaffoldWriteCorruptProtectedApprovalSurfacesError(t *testing.T) {
+	t.Parallel()
+	tmp := makeTempDirResolved(t)
+	home := filepath.Join(tmp, "home")
+	repo := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFixtureFile(t, repo, config.ConfigFilename,
+		"[maldrek]\nprofile = \"strict\"\n\n[maldrek.bar]\nprotected_files = [\"docs/tests.md\"]\n",
+	)
+	writeFixtureFile(t, repo, "tests/test_sample.py", "def test_new_case():\n    assert True\n")
+	writeFixtureFile(t, repo, "docs/tests.md", "# Tests\n")
+	initGitFixture(t, repo, "main")
+	runGitFixture(t, repo, "add", ".")
+	runGitFixture(t, repo, "commit", "-m", "init")
+	runGitFixture(t, repo, "checkout", "-b", "feat/corrupt-approval")
+
+	approvalPath, _, err := sweepreceipt.GrantBranchProtectedApproval(
+		repo,
+		config.ModeProject,
+		"feat/corrupt-approval",
+		sweepreceipt.AllowActionProtectedFile,
+		"seed approval store",
+		config.ResolveOptions{HomeDir: home},
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("seed branch protected approval: %v", err)
+	}
+	if err := os.WriteFile(approvalPath, []byte("{corrupt-json"), 0o600); err != nil {
+		t.Fatalf("corrupt approval file: %v", err)
+	}
+
+	code, out, errOut := runCLI(t, nil, "check-tests", repo, "--home", home, "--scaffold", "--write", "--json")
+	if code != 1 {
+		t.Fatalf("protected docs.tests with corrupt approval expected exit 1, got %d (out=%s err=%s)", code, out, errOut)
+	}
+	if !strings.Contains(out+errOut, "bar.protected_files") || !strings.Contains(out+errOut, "unable to verify branch-scoped protected approval") {
+		t.Fatalf("expected wrapped corrupt-approval error details, got out=%q err=%q", out, errOut)
+	}
+
+	// Unprotected tests doc must remain writable even when the branch approval store is corrupt.
+	writeFixtureFile(t, repo, "docs/unprotected-tests.md", "# Tests\n")
+	code, out, errOut = runCLI(t, nil, "check-tests", repo, "--home", home, "--tests-doc", "docs/unprotected-tests.md", "--scaffold", "--write", "--json")
+	if code != 0 {
+		t.Fatalf("unprotected docs.tests write should succeed despite corrupt approval store: code=%d out=%s err=%s", code, out, errOut)
+	}
+	code, out, errOut = runCLI(t, nil, "check-tests", repo, "--home", home, "--tests-doc", "docs/unprotected-tests.md", "--json")
+	if code != 0 {
+		t.Fatalf("verify unprotected docs.tests parity failed: code=%d out=%s err=%s", code, out, errOut)
+	}
+	var verifyPayload map[string]any
+	if err := json.Unmarshal([]byte(out), &verifyPayload); err != nil {
+		t.Fatalf("invalid verify JSON: %v\n%s", err, out)
+	}
+	if verifyPayload["ok"] != true || verifyPayload["documented"] != float64(1) {
+		t.Fatalf("expected ok=true and documented=1 after unprotected write, got: %s", out)
+	}
+	if missing, ok := verifyPayload["missing"].([]any); !ok || len(missing) != 0 {
+		t.Fatalf("expected empty missing array after unprotected write, got: %s", out)
 	}
 }

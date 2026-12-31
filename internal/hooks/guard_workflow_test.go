@@ -804,14 +804,30 @@ func TestGuardWorkflowDomainsRepoWritesAndConfirmLatch(t *testing.T) {
 	writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nprofile = \"strict\"\n", 0o644)
 
 	// K7: domain classification.
+	cfgRepo := makeWorkflowTestConfig("strict")
+	cfgRepo.Specialists.Storage = "repo"
+	cfgCache := makeWorkflowTestConfig("strict")
+	cfgCache.Specialists.Storage = "cache"
+	cfgGlobal := &config.Config{Mode: config.ModeGlobal, Profile: "strict"}
+	cfgGlobal.Specialists.Storage = "repo"
+
 	for _, dom := range []string{"backend", "testing", "prompt-engineering", "debugger", "specialist-author"} {
-		if !isWorkflowMutatingDomain(dom) {
-			t.Errorf("isWorkflowMutatingDomain(%q) = false, want true", dom)
+		if !isWorkflowMutatingDomain(dom, cfgRepo) {
+			t.Errorf("isWorkflowMutatingDomain(%q, repo) = false, want true", dom)
 		}
 	}
+	if isWorkflowMutatingDomain("specialist-author", cfgCache) {
+		t.Errorf("isWorkflowMutatingDomain(specialist-author, cache) = true, want false")
+	}
+	if isWorkflowMutatingDomain("specialist-author", cfgGlobal) {
+		t.Errorf("isWorkflowMutatingDomain(specialist-author, global) = true, want false")
+	}
+	if isWorkflowMutatingDomain("specialist-author", nil) {
+		t.Errorf("isWorkflowMutatingDomain(specialist-author, nil) = true, want false")
+	}
 	for _, dom := range []string{"git-workflow", "documentation", "researcher", "code-review"} {
-		if isWorkflowMutatingDomain(dom) {
-			t.Errorf("isWorkflowMutatingDomain(%q) = true, want false", dom)
+		if isWorkflowMutatingDomain(dom, cfgRepo) {
+			t.Errorf("isWorkflowMutatingDomain(%q, repo) = true, want false", dom)
 		}
 	}
 
@@ -838,17 +854,45 @@ func TestGuardWorkflowDomainsRepoWritesAndConfirmLatch(t *testing.T) {
 		t.Fatalf("exempt-only repo-write cmd in S3 = %+v, want allow", reqsExempt)
 	}
 
-	// K7: mutating domains blocked in S3; git-workflow/documentation allowed.
+	// K7: mutating domains blocked in S3 under storage="repo"; git-workflow/documentation allowed.
+	gOptsRepo := GuardOptions{HomeDir: home, Config: cfgRepo, Env: env}
 	for _, dom := range []string{"testing", "prompt-engineering", "debugger", "specialist-author"} {
-		if req, _ := checkPreToolUseWorkflowGateForSpawn(repo, cfg, gOpts, false, []string{dom}); req == nil {
-			t.Errorf("spawn domain %q in S3 = allow, want block", dom)
+		if req, _ := checkPreToolUseWorkflowGateForSpawn(repo, cfgRepo, gOptsRepo, false, []string{dom}); req == nil {
+			t.Errorf("spawn domain %q in S3 (storage=repo) = allow, want block", dom)
 		}
 	}
 	for _, dom := range []string{"git-workflow", "documentation"} {
-		if req, _ := checkPreToolUseWorkflowGateForSpawn(repo, cfg, gOpts, false, []string{dom}); req != nil {
+		if req, _ := checkPreToolUseWorkflowGateForSpawn(repo, cfgRepo, gOptsRepo, false, []string{dom}); req != nil {
 			t.Errorf("spawn domain %q in S3 = %+v, want allow", dom, req)
 		}
 	}
+
+	t.Run("specialist_author_cache_and_global_allowed_on_main_without_workflow_state", func(t *testing.T) {
+		t.Parallel()
+		mainRepo := initWorkflowGitRepo(t, "main")
+		mainHome := t.TempDir()
+		mainEnv := map[string]string{"HOME": mainHome}
+		writeTestFile(t, filepath.Join(mainRepo, config.ConfigFilename), "[maldrek]\nprofile = \"strict\"\n", 0o644)
+
+		cacheCfg := makeWorkflowTestConfig("strict")
+		cacheCfg.Specialists.Storage = "cache"
+		if req, _ := checkPreToolUseWorkflowGateForSpawn(mainRepo, cacheCfg, GuardOptions{HomeDir: mainHome, Config: cacheCfg, Env: mainEnv}, false, []string{"specialist-author"}); req != nil {
+			t.Errorf("specialist-author on main with storage=cache = %+v, want allow", req)
+		}
+
+		globalCfg := &config.Config{Mode: config.ModeGlobal, Profile: "strict"}
+		globalCfg.Specialists.Storage = "cache"
+		if req, _ := checkPreToolUseWorkflowGateForSpawn(mainRepo, globalCfg, GuardOptions{HomeDir: mainHome, Config: globalCfg, Env: mainEnv}, false, []string{"specialist-author"}); req != nil {
+			t.Errorf("specialist-author on main in Global Mode = %+v, want allow", req)
+		}
+
+		repoCfg := makeWorkflowTestConfig("strict")
+		repoCfg.Specialists.Storage = "repo"
+		req, _ := checkPreToolUseWorkflowGateForSpawn(mainRepo, repoCfg, GuardOptions{HomeDir: mainHome, Config: repoCfg, Env: mainEnv}, false, []string{"specialist-author"})
+		if req == nil || req.rule != sweepreceipt.ErrCodeWorkflowPlanMissing {
+			t.Errorf("specialist-author on main with storage=repo = %+v, want %s", req, sweepreceipt.ErrCodeWorkflowPlanMissing)
+		}
+	})
 }
 
 func TestHooksCommitMsgFixVerifyModeSovereignty(t *testing.T) {

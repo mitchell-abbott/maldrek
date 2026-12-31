@@ -6679,4 +6679,73 @@ func TestHooksTriStateGuardsBranchApprovalAndZeroHaltStandard(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("corrupt_external_spec_and_protected_approval_stores_surface_errors", func(t *testing.T) {
+		toml := strings.Replace(
+			strings.Replace(
+				strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1),
+				`harnesses = ["claude"]`, "harnesses = [\"claude\"]\nrequire_specialist_skills = false", 1,
+			),
+			`protected_files = ["docs/intent.md"]`,
+			"protected_files = [\"docs/intent.md\"]\nblocked_new_globs = [\"internal/blocked/**\"]", 1,
+		) +
+			"\n[maldrek.workflow]\nstate_machine = \"off\"\n" +
+			"\n[maldrek.specialists]\narchitect_provenance = \"advisory\"\narchitect_handoff = \"always\"\n"
+		repo, home, env := initTestGitRepo(t, toml)
+		runTestGit(t, repo, "checkout", "-b", "feat/corrupt-stores", "main")
+		opts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env}
+
+		stateDir, err := config.ExternalStateDir(repo, config.ResolveOptions{HomeDir: home, Env: env})
+		if err != nil {
+			t.Fatalf("ExternalStateDir: %v", err)
+		}
+		branchKey, err := sweepreceipt.SpecBranchKey("feat/corrupt-stores")
+		if err != nil {
+			t.Fatalf("SpecBranchKey: %v", err)
+		}
+		writeTestFile(t, filepath.Join(stateDir, "specs", branchKey+".json"), "{corrupt-spec", 0o600)
+		writeTestFile(t, filepath.Join(stateDir, "protected", branchKey+".json"), "{corrupt-approval", 0o600)
+
+		// Advisory architect_provenance warns about corrupt spec store instead of claiming no spec exists.
+		decSpec, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+			Cwd:       repo,
+			ToolName:  "Agent",
+			ToolInput: map[string]any{"subagent_type": "backend", "prompt": "Edit internal/a.go and internal/b.go."},
+		}), opts)
+		if err != nil {
+			t.Fatalf("EvaluateGuard spec: %v", err)
+		}
+		if decSpec.Decision != GuardDecisionAllow || !strings.Contains(decSpec.AdditionalContext, "Architect Spec warning: unable to inspect external Architect Spec store") {
+			t.Errorf("corrupt spec store under advisory = %+v, want warning about corrupt store", decSpec)
+		}
+		if strings.Contains(decSpec.AdditionalContext, "no Architect Spec is registered") {
+			t.Errorf("corrupt spec store under advisory must not claim no spec exists: %+v", decSpec)
+		}
+
+		// Rule 5 (protected_files) embeds corrupt approval store error.
+		decProt, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+			ToolName:  "Edit",
+			AgentType: "documentation",
+			ToolInput: map[string]any{"file_path": filepath.Join(repo, "docs", "intent.md")},
+		}), opts)
+		if err != nil || decProt.Decision != GuardDecisionDeny || decProt.Rule != "protected_files" {
+			t.Fatalf("Rule 5 corrupt approval = (%+v, %v), want deny/protected_files", decProt, err)
+		}
+		if !strings.Contains(decProt.Reason, "unable to verify branch-scoped protected approval") {
+			t.Errorf("Rule 5 reason missing corrupt approval detail: %q", decProt.Reason)
+		}
+
+		// Rule 5b (blocked_new_globs) embeds corrupt approval store error.
+		decBlocked, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+			ToolName:  "Write",
+			AgentType: "backend",
+			ToolInput: map[string]any{"file_path": filepath.Join(repo, "internal", "blocked", "new.go")},
+		}), opts)
+		if err != nil || decBlocked.Decision != GuardDecisionDeny || decBlocked.Rule != "blocked_new_globs" {
+			t.Fatalf("Rule 5b corrupt approval = (%+v, %v), want deny/blocked_new_globs", decBlocked, err)
+		}
+		if !strings.Contains(decBlocked.Reason, "unable to verify branch-scoped protected approval") {
+			t.Errorf("Rule 5b reason missing corrupt approval detail: %q", decBlocked.Reason)
+		}
+	})
 }

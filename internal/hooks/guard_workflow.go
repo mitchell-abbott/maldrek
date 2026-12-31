@@ -99,24 +99,13 @@ func checkStewardkitInitAntiTamperWithAdvisory(
 	event string,
 	opts GuardOptions,
 ) (*GuardDecision, string) {
-	antiTamperMode := "enforce"
-	if cfg != nil {
-		antiTamperMode = cfg.EffectiveConfigAntiTamper()
-	}
+	antiTamperMode := evaluateConfigAntiTamperMode(cfg)
 	if antiTamperMode == "off" {
 		return nil, ""
 	}
-	mode := config.ModeProject
-	if cfg != nil && cfg.Mode != "" {
-		mode = cfg.Mode
-	}
 	var advisories []string
 	blockOrWarn := func(msg string) *GuardDecision {
-		if antiTamperMode == "advisory" {
-			advisories = append(advisories, "Config anti-tamper advisory: "+msg)
-			return nil
-		}
-		return denyGuardDecision(mode, event, "git_hook_bypass", msg)
+		return applyConfigAntiTamperOutcome(cfg, event, antiTamperMode, msg, &advisories)
 	}
 	for _, sc := range shellCmds {
 		if !isMaldrekBin(sc.bin) {
@@ -888,7 +877,7 @@ func checkPreToolUseWorkflowGateCached(
 	}
 	s10ExemptGitOnly := cfg.Mode == config.ModeProject && len(cfg.Bar.ExemptReviewFiles) > 0 && !isCodingAction && (gitMut.hasStage || gitMut.hasCommit)
 
-	gitRoot, branch := resolveBranchPureFS(resolvedRoot)
+	gitRoot, branch := sweepreceipt.ResolveCurrentBranchPureFS(resolvedRoot)
 	if gitRoot == "" {
 		return nil, ""
 	}
@@ -900,11 +889,11 @@ func checkPreToolUseWorkflowGateCached(
 }
 
 // isWorkflowMutatingDomain reports whether domain can mutate repository code,
-// tests, prompts, or specialists and therefore must be gated by S0-S10 workflow
-// phases. Returns true for all skills.DomainKindStack domains (including
-// "testing" and "prompt-engineering"), "debugger", and "specialist-author", and
-// false for "git-workflow", "documentation", and read-only domains.
-func isWorkflowMutatingDomain(domain string) bool {
+// tests, prompts, or repo-stored specialists and therefore must be gated by
+// S0-S10 workflow phases. "specialist-author" is mutating ONLY in Project Mode
+// with specialists.storage == "repo"; under storage == "cache" or Global Mode
+// it writes exclusively to external cache (zero repo footprint).
+func isWorkflowMutatingDomain(domain string, cfg *config.Config) bool {
 	dom := strings.ToLower(strings.TrimSpace(domain))
 	if dom == "" {
 		return false
@@ -912,8 +901,11 @@ func isWorkflowMutatingDomain(domain string) bool {
 	switch dom {
 	case "git-workflow", "documentation":
 		return false
-	case "debugger", "specialist-author":
+	case "debugger":
 		return true
+	case "specialist-author":
+		return cfg != nil && cfg.Mode == config.ModeProject &&
+			strings.EqualFold(strings.TrimSpace(cfg.Specialists.Storage), "repo")
 	}
 	if !skills.IsCanonicalDomain(dom) {
 		return false
@@ -950,7 +942,7 @@ func (c *workflowSpawnGateCache) check(boundDomains []string) (req *requiredAllo
 	}
 	hasMutatingDomain := false
 	for _, dom := range boundDomains {
-		if isWorkflowMutatingDomain(dom) {
+		if isWorkflowMutatingDomain(dom, c.cfg) {
 			hasMutatingDomain = true
 			break
 		}
@@ -960,7 +952,7 @@ func (c *workflowSpawnGateCache) check(boundDomains []string) (req *requiredAllo
 	}
 	if !c.loaded {
 		c.loaded = true
-		c.gitRoot, c.branch = resolveBranchPureFS(c.resolvedRoot)
+		c.gitRoot, c.branch = sweepreceipt.ResolveCurrentBranchPureFS(c.resolvedRoot)
 		if c.gitRoot != "" && strings.TrimSpace(c.branch) != "" {
 			c.state, c.found, c.err = readWorkflowStatePureFS(c.resolvedRoot, c.branch, c.cfg, c.opts)
 		}
@@ -1079,7 +1071,7 @@ func checkWorkflowDeliveryGate(
 	}
 	branch = strings.TrimSpace(branch)
 	if branch == "" {
-		_, branch = resolveBranchPureFS(resolvedRoot)
+		_, branch = sweepreceipt.ResolveCurrentBranchPureFS(resolvedRoot)
 		branch = strings.TrimSpace(branch)
 	}
 	if branch == "" || strings.EqualFold(branch, "HEAD") {

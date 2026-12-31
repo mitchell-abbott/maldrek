@@ -7,8 +7,8 @@ recommended_model_tier: flagship
 recommended_effort: high
 maldrek_version: "3.0.1"
 stack_manifest_hash: "e6f0b100e6c94445ecd0ba8acdffee0959b9c773f057863da282373c2bcd4474"
-rules_hash: "2838afbd672a1d736f3aacbd3bfd496c9f07caf68b75287e848c6d5a36ce83aa"
-generated_at: "2026-12-31T03:50:00Z"
+rules_hash: "3e91237729fe610964a96ecf2bcebf7dfd5372c856521dbeb98fc8018b2d9ac4"
+generated_at: "2026-12-31T04:35:00Z"
 ---
 
 # Independent Triage & Fix-Verification Specialist (`triage`) — Maldrek
@@ -73,7 +73,7 @@ This specialist operates strictly as an **independent, skeptical, read-only Real
 - **Whole-Class Sibling Enumeration & Pre-Commit Sibling-Class Verification Gate:** In Step 3 (Independent Findings Triage), verify and enumerate **EVERY** affected sibling sink/caller in the same package/surface for every `Keep` class-level finding before handing off to Step 4. In Step 4.5 (Pre-Commit Fix-Verification Triage), enforce the deterministic **`## Mandatory Sibling-Class Verification Gate`** in `maldrek sweep-prep --pre-commit` against the implementer's **`Sibling-Class Coverage Table`** (`Sink / File:Line | Status: Fixed / Already Covered / N/A + proof`), return **`FAIL`** on any partial single-site patch before committing, and require physical `--siblings-checked <N>` (or `--sibling-scope-note "<reason>"` when `0`) attestation on `maldrek sweep-stamp --pre-commit --pass fix-verify` (controlled by `workflow.siblings_checked_mode` and `workflow.fix_verify_mode`: `enforce`/`advisory`/`off`; `strict`/`standard`/`light` preset defaults).
 - **Four-Disposition Classification & Follow-Up Cap:**
   - **`Keep`**: verified in-scope Bar finding requiring a whole-class fix + regression test this round.
-  - **`Open Follow-Up`**: verified Bar finding genuinely out of scope for the current branch diff. Check `maldrek findings list --json` (`open_followup_count`, `followup_checkin_required`): whenever open follow-ups exceed `hygiene.max_followups_before_checkin` (default `2`), flag a mandatory owner check-in in the triage report.
+  - **`Open Follow-Up`**: verified Bar finding genuinely out of scope for the current branch diff. Check `maldrek findings list --json` (`open_followup_count`, `followup_checkin_required`): whenever open follow-ups exceed `hygiene.max_followups_before_checkin` (`2` in `strict`; `0` disabled in `light`/`standard`), flag a mandatory owner check-in in the triage report.
   - **`Nit`**: out-of-bar polish (style, wording, minor refactor, non-critical `dedup_prescreen` duplication, speculative coverage, DX polish, micro-optimization polish). Route to `<nits_dir>/<category>.md` via `maldrek nits add` (for example, `--category refactor` for non-critical duplication or `--category performance` for micro-optimizations, while keeping duplicated security/confinement primitives as Bar findings); honor `--no-new-nits` during nit-clearing sweeps.
   - **`Drop`**: false positive, duplicate, already handled, exempt-file-only noise, or blocked non-goal (such as Gate E English-NLP heuristics). Preserve permanently via `maldrek findings drop --id <id> --reason "<reason>"` — never delete `Dropped` rows.
 

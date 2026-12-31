@@ -1370,16 +1370,40 @@ func extractMutatingCleanTempPaths(cmds []parsedShellCmd) []string {
 	return out
 }
 
+func evaluateConfigAntiTamperMode(cfg *config.Config) string {
+	if cfg == nil {
+		return "enforce"
+	}
+	return cfg.EffectiveConfigAntiTamper()
+}
+
+func applyConfigAntiTamperOutcome(
+	cfg *config.Config,
+	event, antiTamperMode, msg string,
+	advisories *[]string,
+) *GuardDecision {
+	switch antiTamperMode {
+	case "off":
+		return nil
+	case "advisory":
+		*advisories = append(*advisories, "Config anti-tamper advisory: "+msg)
+		return nil
+	default:
+		mode := config.ModeProject
+		if cfg != nil && cfg.Mode != "" {
+			mode = cfg.Mode
+		}
+		return denyGuardDecision(mode, event, "git_hook_bypass", msg)
+	}
+}
+
 func checkPreToolUseShellHardBans(
 	shellCmds []parsedShellCmd,
 	resolvedRoot string,
 	cfg *config.Config,
 	event string,
 ) (*GuardDecision, string) {
-	antiTamperMode := "enforce"
-	if cfg != nil {
-		antiTamperMode = cfg.EffectiveConfigAntiTamper()
-	}
+	antiTamperMode := evaluateConfigAntiTamperMode(cfg)
 	var advisories []string
 	for _, sc := range shellCmds {
 		if sc.bin == "git" && isForcePushCommand(sc.gitSub, sc.gitArgs) {
@@ -1395,12 +1419,8 @@ func checkPreToolUseShellHardBans(
 		}
 		if isMaldrekBin(sc.bin) {
 			if tamper, reason := isStewardkitGuardrailTamper(sc.rawArgs); tamper {
-				switch antiTamperMode {
-				case "off":
-				case "advisory":
-					advisories = append(advisories, "Config anti-tamper advisory: "+reason)
-				default:
-					return denyGuardDecision(cfg.Mode, event, "git_hook_bypass", reason), ""
+				if dec := applyConfigAntiTamperOutcome(cfg, event, antiTamperMode, reason, &advisories); dec != nil {
+					return dec, ""
 				}
 			}
 			if dec := checkStewardkitAgentAllowOnce(sc.rawArgs, resolvedRoot, cfg, event); dec != nil {
@@ -1504,6 +1524,17 @@ func collectRequiredAllowOnceActions(
 						prescreens.RedactSecretsInText(branchName),
 						prescreens.RedactSecretsInText(branchApproval.Reason),
 					))
+				} else if branchApprovalErr != nil {
+					required = append(required, requiredAllowOnce{
+						action: sweepreceipt.AllowActionProtectedFile,
+						rule:   "protected_files",
+						reason: fmt.Sprintf(
+							"edit to bar.protected_files (%s) blocked: unable to verify branch-scoped protected approval (%s); repair store or re-grant via '%s'",
+							hitList,
+							sanitizeGuardAdvisoryInline(branchApprovalErr.Error()),
+							formatAllowOnceCmd(resolvedRoot, sweepreceipt.AllowActionProtectedFile),
+						),
+					})
 				} else {
 					required = append(required, requiredAllowOnce{
 						action: sweepreceipt.AllowActionProtectedFile,
@@ -1538,6 +1569,17 @@ func collectRequiredAllowOnceActions(
 							prescreens.RedactSecretsInText(branchName),
 							prescreens.RedactSecretsInText(branchApproval.Reason),
 						))
+					} else if branchApprovalErr != nil {
+						required = append(required, requiredAllowOnce{
+							action: sweepreceipt.AllowActionProtectedFile,
+							rule:   "blocked_new_globs",
+							reason: fmt.Sprintf(
+								"creating new file(s) matching bar.blocked_new_globs (%s) blocked: unable to verify branch-scoped protected approval (%s); repair store or re-grant via '%s'",
+								hitList,
+								sanitizeGuardAdvisoryInline(branchApprovalErr.Error()),
+								formatAllowOnceCmd(resolvedRoot, sweepreceipt.AllowActionProtectedFile),
+							),
+						})
 					} else {
 						required = append(required, requiredAllowOnce{
 							action: sweepreceipt.AllowActionProtectedFile,

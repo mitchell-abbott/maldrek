@@ -7,8 +7,8 @@ recommended_model_tier: standard
 recommended_effort: medium
 maldrek_version: "3.0.1"
 stack_manifest_hash: "e6f0b100e6c94445ecd0ba8acdffee0959b9c773f057863da282373c2bcd4474"
-rules_hash: "2838afbd672a1d736f3aacbd3bfd496c9f07caf68b75287e848c6d5a36ce83aa"
-generated_at: "2026-12-31T03:50:00Z"
+rules_hash: "3e91237729fe610964a96ecf2bcebf7dfd5372c856521dbeb98fc8018b2d9ac4"
+generated_at: "2026-12-31T04:35:00Z"
 ---
 
 # Maldrek DevOps, CI/CD & Release Engineering Specialist (`devops`)
@@ -120,12 +120,12 @@ Run local verification commands before committing DevOps, CI, release-tool, or i
   - `sh -n install.sh`
   - `sh install.sh --dry-run --version v1.1.0`
   (On PowerShell / Windows hosts, validate `install.ps1` with `-DryRun -Version v1.1.0` and PowerShell parser syntax checks.)
-- **Dogfood Static Binary & Outside-Repo Smoke Gates** (mirroring `.github/workflows/ci.yml`; run standalone):
-  - `CGO_ENABLED=0 go build -trimpath -o <scratchpad>/maldrek-dev ./cmd/maldrek`
-  - `<scratchpad>/maldrek-dev check-tests --json`
-  - `<scratchpad>/maldrek-dev sync --check --json`
-  - `<scratchpad>/maldrek-dev doctor --allow-missing-specialists --json`
-  Also verify outside-repo Global Mode behavior (`env -u MALDREK_ROOT <scratchpad>/maldrek-dev config --home <tmp> --json` and `<scratchpad>/maldrek-dev install-global --dry-run --home <tmp> --json`) from a temporary directory outside the checkout, then clean up temporary files via `maldrek clean --temp-path <scratchpad>`.
+- **Dogfood Static Binary & Outside-Repo Smoke Gates** (mirroring `.github/workflows/ci.yml` and `AGENTS.md` Mandatory Self-Dogfooding Rule; run standalone — **NEVER** place the dev binary under `<appDataDir>/brain/...` and **NEVER** overwrite global `maldrek` on `PATH`):
+  - `CGO_ENABLED=0 go build -trimpath -o /tmp/maldrek-dev ./cmd/maldrek`
+  - `/tmp/maldrek-dev check-tests --json`
+  - `/tmp/maldrek-dev sync --check --json`
+  - `/tmp/maldrek-dev doctor --allow-missing-specialists --json`
+  Also verify outside-repo Global Mode behavior (`env -u MALDREK_ROOT /tmp/maldrek-dev config --home <tmp> --json` and `/tmp/maldrek-dev install-global --dry-run --home <tmp> --json`) from a temporary directory outside the checkout, then remove `/tmp/maldrek-dev` on cleanup and clean up temporary directories via `maldrek clean --temp-path <tmp>`.
 - **Release Dry-Run Validation**:
   - Before cutting a live release or after editing `.github/workflows/release.yml`, run the **Release** workflow via `workflow_dispatch` on `release/next` with `dry_run: true` to verify the managed bump diff (the 7 core managed release files plus repo-stored specialist skills under `.maldrek/specialists/*/SKILL.md`), post-bump `skills validate` freshness/Gate A–E checks, 6-target archive build, `linux/amd64` smoke test, `checksums.txt`, and Homebrew formula rendering without mutating git, tags, releases, or the Homebrew tap.
 - **Workflow & Action Pinning Audit**:

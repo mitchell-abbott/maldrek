@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -700,19 +701,7 @@ func migrateLegacyGitignore(root string, check, dryRun bool) (*LegacyRepoMigrati
 			return nil, nil
 		}
 		if !check && !dryRun {
-			eol := "\n"
-			if strings.Contains(existing, "\r\n") {
-				eol = "\r\n"
-			}
-			var updated string
-			switch {
-			case existing == "":
-				updated = config.LocalConfigFilename + eol
-			case strings.HasSuffix(existing, "\r\n") || strings.HasSuffix(existing, "\n"):
-				updated = existing + config.LocalConfigFilename + eol
-			default:
-				updated = existing + eol + config.LocalConfigFilename + eol
-			}
+			updated := appendLinePreservingEOL(existing, config.LocalConfigFilename)
 			if err := fsutil.WriteFileAtomicInRoot(root, ".gitignore", []byte(updated), 0); err != nil {
 				return nil, &config.ConfigError{Msg: err.Error(), Err: err}
 			}
@@ -910,12 +899,37 @@ func isArchiveSegmentOrChangelog(relPath string) bool {
 	return strings.EqualFold(segs[len(segs)-1], "CHANGELOG.md")
 }
 
+const (
+	maxLegacyDocScanDepth  = 16
+	maxLegacyDocScanDirs   = 512
+	maxLegacyDocScanFiles  = 1000
+	maxLegacyDocDirEntries = 1024
+)
+
+type legacyScanDirItem struct {
+	rel   string
+	depth int
+}
+
+func readDirBounded(absDir string, limit int) ([]os.DirEntry, error) {
+	f, err := os.Open(absDir)
+	if err != nil {
+		return nil, err
+	}
+	entries, rerr := f.ReadDir(limit)
+	_ = f.Close()
+	if rerr != nil && !errors.Is(rerr, io.EOF) {
+		return entries, rerr
+	}
+	return entries, nil
+}
+
 // FindLegacyDocReferences performs a strictly read-only Project Mode scan of
 // configured docs, active nits, findings, README.md, and unmanaged rule prose
 // for surviving legacy stewardkit / steward-* references. It skips Global Mode,
 // ModeExcluded, Maldrek's own kit source repo, CHANGELOG.md, archive/ subdirs,
-// symlinks/junctions, and intact managed blocks on canonical rule files.
-// Never mutates files on disk.
+// default skip dirs, symlinks/junctions, and intact managed blocks on canonical
+// rule files. Never mutates files on disk.
 func FindLegacyDocReferences(repoRoot string, cfg *config.Config) []string {
 	if cfg == nil || cfg.Mode != config.ModeProject {
 		return nil
@@ -926,6 +940,8 @@ func FindLegacyDocReferences(repoRoot string, cfg *config.Config) []string {
 
 	seen := make(map[string]bool)
 	var hits []string
+	dirsVisited := 0
+	filesScanned := 0
 
 	scanFile := func(relPath string, stripManaged bool) {
 		rel := strings.TrimPrefix(path.Clean(filepath.ToSlash(strings.TrimSpace(relPath))), "./")
@@ -936,10 +952,14 @@ func FindLegacyDocReferences(repoRoot string, cfg *config.Config) []string {
 		if err != nil || !exists {
 			return
 		}
+		if filesScanned >= maxLegacyDocScanFiles {
+			return
+		}
 		raw, err := fsutil.ReadRegularUTF8InRoot(repoRoot, rel, MaxManagedFileBytes)
 		if err != nil {
 			return
 		}
+		filesScanned++
 		seen[rel] = true
 		text := raw
 		if stripManaged {
@@ -953,53 +973,65 @@ func FindLegacyDocReferences(repoRoot string, cfg *config.Config) []string {
 					text = stripped
 				}
 			}
+			text = strings.ReplaceAll(text, templates.LegacyCopilotDescription, "")
 		}
 		if count := countLegacyDocTokens(text); count > 0 {
 			hits = append(hits, fmt.Sprintf("%s (%d legacy stewardkit ref(s))", rel, count))
 		}
 	}
 
-	var scanDir func(relDir string)
-	scanDir = func(relDir string) {
+	scanDir := func(relDir string) {
 		cleanDir := strings.TrimPrefix(path.Clean(filepath.ToSlash(strings.TrimSpace(relDir))), "./")
 		if cleanDir == "" || cleanDir == "." {
 			return
 		}
 		for _, seg := range strings.Split(cleanDir, "/") {
-			if strings.EqualFold(seg, "archive") {
+			if strings.EqualFold(seg, "archive") || fsutil.IsDefaultSkipDir(seg) {
 				return
 			}
 		}
-		absDir, err := fsutil.EnsureContained(repoRoot, cleanDir)
-		if err != nil {
-			return
-		}
-		info, lerr := os.Lstat(absDir)
-		if lerr != nil || !info.IsDir() || fsutil.IsInfoSymlinkOrJunction(info) {
-			return
-		}
-		entries, rerr := os.ReadDir(absDir)
-		if rerr != nil {
-			return
-		}
-		slices.SortFunc(entries, func(a, b os.DirEntry) int {
-			return strings.Compare(a.Name(), b.Name())
-		})
-		for _, ent := range entries {
-			name := ent.Name()
-			if fsutil.IsDirEntrySymlinkOrJunction(ent) {
+		queue := []legacyScanDirItem{{rel: cleanDir, depth: 0}}
+		for len(queue) > 0 {
+			if dirsVisited >= maxLegacyDocScanDirs {
+				break
+			}
+			item := queue[0]
+			queue = queue[1:]
+
+			absDir, err := fsutil.EnsureContained(repoRoot, item.rel)
+			if err != nil {
 				continue
 			}
-			childRel := path.Join(cleanDir, name)
-			if ent.IsDir() {
-				if strings.EqualFold(name, "archive") {
+			info, lerr := os.Lstat(absDir)
+			if lerr != nil || !info.IsDir() || fsutil.IsInfoSymlinkOrJunction(info) {
+				continue
+			}
+			dirsVisited++
+			entries, rerr := readDirBounded(absDir, maxLegacyDocDirEntries)
+			if rerr != nil {
+				continue
+			}
+			slices.SortFunc(entries, func(a, b os.DirEntry) int {
+				return strings.Compare(a.Name(), b.Name())
+			})
+			for _, ent := range entries {
+				name := ent.Name()
+				if fsutil.IsDirEntrySymlinkOrJunction(ent) {
 					continue
 				}
-				scanDir(childRel)
-				continue
-			}
-			if ent.Type().IsRegular() && strings.HasSuffix(strings.ToLower(name), ".md") {
-				scanFile(childRel, false)
+				childRel := path.Join(item.rel, name)
+				if ent.IsDir() {
+					if strings.EqualFold(name, "archive") || fsutil.IsDefaultSkipDir(name) || item.depth >= maxLegacyDocScanDepth {
+						continue
+					}
+					queue = append(queue, legacyScanDirItem{rel: childRel, depth: item.depth + 1})
+					continue
+				}
+				if ent.Type().IsRegular() && strings.HasSuffix(strings.ToLower(name), ".md") {
+					if filesScanned < maxLegacyDocScanFiles {
+						scanFile(childRel, false)
+					}
+				}
 			}
 		}
 	}

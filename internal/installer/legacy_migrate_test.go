@@ -2,6 +2,7 @@ package installer_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
 	"github.com/mitchell-abbott/maldrek/v3/internal/markers"
 	"github.com/mitchell-abbott/maldrek/v3/internal/scaffoldci"
+	"github.com/mitchell-abbott/maldrek/v3/internal/templates"
 	"github.com/mitchell-abbott/maldrek/v3/internal/version"
 )
 
@@ -1330,6 +1332,89 @@ func TestFindLegacyDocReferencesAndKitSourceRepo(t *testing.T) {
 		globalCfg.Docs.Intent = "docs/intent.md"
 		if hits := installer.FindLegacyDocReferences(normalRepo, globalCfg); len(hits) != 0 {
 			t.Errorf("expected Global Mode to skip legacy doc scan, got %+v", hits)
+		}
+	})
+
+	t.Run("skips_default_skip_dirs_and_enforces_depth_dir_and_file_caps", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		cfg, err := config.DefaultConfigForProfile("standard")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Mode = config.ModeProject
+		cfg.Docs.NitsDir = "docs/nits"
+
+		writeMigrateFile(t, filepath.Join(repo, "docs/nits/keep.md"), "stewardkit ref\n")
+		writeMigrateFile(t, filepath.Join(repo, "docs/nits/node_modules/pkg/readme.md"), "stewardkit ref\n")
+		writeMigrateFile(t, filepath.Join(repo, "docs/nits/_build/out.md"), "stewardkit ref\n")
+
+		// Depth 16 (exactly at maxLegacyDocScanDepth) is scanned; depth 17 is skipped.
+		atCapParts := []string{repo, "docs", "nits"}
+		for i := 1; i <= 16; i++ {
+			atCapParts = append(atCapParts, fmt.Sprintf("d%02d", i))
+		}
+		writeMigrateFile(t, filepath.Join(append(atCapParts, "at_cap.md")...), "stewardkit ref\n")
+		writeMigrateFile(t, filepath.Join(append(atCapParts, "d17", "over_cap.md")...), "stewardkit ref\n")
+
+		hits := installer.FindLegacyDocReferences(repo, cfg)
+		joined := strings.Join(hits, "\n")
+		if !strings.Contains(joined, "docs/nits/keep.md (1 legacy stewardkit ref(s))") {
+			t.Errorf("missing expected hit for keep.md in:\n%s", joined)
+		}
+		if !strings.Contains(joined, "at_cap.md (1 legacy stewardkit ref(s))") {
+			t.Errorf("missing expected hit at depth 16 in:\n%s", joined)
+		}
+		for _, forbid := range []string{"node_modules/", "_build/", "over_cap.md"} {
+			if strings.Contains(joined, forbid) {
+				t.Errorf("unexpected skipped/over-depth hit %q in:\n%s", forbid, joined)
+			}
+		}
+
+		// File cap: > 1000 files under docs/nits/ caps scanned hits at 1000.
+		fileCapRepo := t.TempDir()
+		for i := 0; i < 1010; i++ {
+			writeMigrateFile(t, filepath.Join(fileCapRepo, "docs/nits", fmt.Sprintf("f%04d.md", i)), "stewardkit ref\n")
+		}
+		fileCapHits := installer.FindLegacyDocReferences(fileCapRepo, cfg)
+		if len(fileCapHits) != 1000 {
+			t.Errorf("file cap hits = %d, want 1000", len(fileCapHits))
+		}
+
+		// Dir cap: root docs/nits (1) + 520 subdirs caps visited dirs at 512 (511 subdir hits).
+		dirCapRepo := t.TempDir()
+		for i := 0; i < 520; i++ {
+			writeMigrateFile(t, filepath.Join(dirCapRepo, "docs/nits", fmt.Sprintf("dir%04d", i), "note.md"), "stewardkit ref\n")
+		}
+		dirCapHits := installer.FindLegacyDocReferences(dirCapRepo, cfg)
+		if len(dirCapHits) != 511 {
+			t.Errorf("dir cap hits = %d, want 511", len(dirCapHits))
+		}
+	})
+
+	t.Run("dedupes_legacy_copilot_frontmatter_but_flags_unmanaged_prose", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		cfg, err := config.DefaultConfigForProfile("standard")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Mode = config.ModeProject
+		cfg.Harnesses = []string{"copilot"}
+
+		copilotRel := ".github/instructions/maldrek.instructions.md"
+		managedOnly := "---\napplyTo: \"**\"\ndescription: \"" + templates.LegacyCopilotDescription + "\"\n---\n" +
+			markers.StartMarker + "\nmanaged stewardkit mention\n" + markers.EndMarker + "\n"
+		writeMigrateFile(t, filepath.Join(repo, copilotRel), managedOnly)
+		if hits := installer.FindLegacyDocReferences(repo, cfg); len(hits) != 0 {
+			t.Errorf("expected LegacyCopilotDescription + managed block only to produce 0 hits, got %+v", hits)
+		}
+
+		withUnmanaged := managedOnly + "\nCustom unmanaged stewardkit prose.\n"
+		writeMigrateFile(t, filepath.Join(repo, copilotRel), withUnmanaged)
+		hits := installer.FindLegacyDocReferences(repo, cfg)
+		if len(hits) != 1 || hits[0] != copilotRel+" (1 legacy stewardkit ref(s))" {
+			t.Errorf("expected exactly 1 unmanaged hit without double-counting frontmatter, got %+v", hits)
 		}
 	})
 }

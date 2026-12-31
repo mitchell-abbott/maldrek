@@ -2264,7 +2264,7 @@ func checkPreToolUseSubagentSpawn(
 					appendAdvisory(floorAdvisory)
 				}
 				if !isReadOnlyRuntimeSubagentType(u.runtimeTypes) {
-					if isWorkflowMutatingDomain(bound.boundDomain) {
+					if isWorkflowMutatingDomain(bound.boundDomain, cfg) {
 						if wfReq, wfAdv := wfSpawnCache.check([]string{bound.boundDomain}); wfReq != nil {
 							required = append(required, *wfReq)
 						} else {
@@ -2338,12 +2338,12 @@ func checkPreToolUseSubagentSpawn(
 					} else {
 						var unboundWFDomains []string
 						for _, cand := range u.types {
-							if isWorkflowMutatingDomain(cand) {
+							if isWorkflowMutatingDomain(cand, cfg) {
 								unboundWFDomains = append(unboundWFDomains, cand)
 							}
 						}
 						for _, cand := range u.runtimeTypes {
-							if isWorkflowMutatingDomain(cand) {
+							if isWorkflowMutatingDomain(cand, cfg) {
 								unboundWFDomains = append(unboundWFDomains, cand)
 							}
 						}
@@ -2622,24 +2622,13 @@ func checkConfigAntiTamperTargets(
 	if len(targets) == 0 {
 		return nil, ""
 	}
-	antiTamperMode := "enforce"
-	if cfg != nil {
-		antiTamperMode = cfg.EffectiveConfigAntiTamper()
-	}
+	antiTamperMode := evaluateConfigAntiTamperMode(cfg)
 	if antiTamperMode == "off" {
 		return nil, ""
 	}
-	mode := config.ModeProject
-	if cfg != nil && cfg.Mode != "" {
-		mode = cfg.Mode
-	}
 	var advisories []string
 	blockOrWarn := func(msg string) *GuardDecision {
-		if antiTamperMode == "advisory" {
-			advisories = append(advisories, "Config anti-tamper advisory: "+msg)
-			return nil
-		}
-		return denyGuardDecision(mode, event, "git_hook_bypass", msg)
+		return applyConfigAntiTamperOutcome(cfg, event, antiTamperMode, msg, &advisories)
 	}
 	caseInsensitive := isCaseInsensitivePlatform(opts.Platform)
 
@@ -2854,7 +2843,7 @@ func checkEveryCommitPRReceiptWithAdvisory(
 		return nil, ""
 	}
 	envBase := strings.TrimSpace(lookupEnv(opts.Env, "MALDREK_BASE_REF"))
-	_, curBranch := resolveBranchPureFS(resolvedRoot)
+	_, curBranch := sweepreceipt.ResolveCurrentBranchPureFS(resolvedRoot)
 	wfBaseFallbackLoaded := false
 	wfBaseFallback := ""
 	getWFBaseFallback := func() string {
@@ -2998,10 +2987,6 @@ func sanitizeGuardAdvisoryInline(s string) string {
 			prescreens.RedactSecretsInText(s),
 		),
 	)
-}
-
-func resolveBranchPureFS(resolvedRoot string) (gitRoot, branch string) {
-	return sweepreceipt.ResolveCurrentBranchPureFS(resolvedRoot)
 }
 
 func isNonDocCodeOrConfigPath(rel string) bool {
@@ -3161,7 +3146,7 @@ func checkArchitectSpecState(
 	cfg *config.Config,
 	opts GuardOptions,
 ) (branch string, hasSpec bool, specErr error) {
-	gitRoot, branch := resolveBranchPureFS(resolvedRoot)
+	gitRoot, branch := sweepreceipt.ResolveCurrentBranchPureFS(resolvedRoot)
 	if branch == "" {
 		return "", false, nil
 	}
@@ -3261,6 +3246,12 @@ func evaluateArchitectSpecBlockOrAdvisory(
 	multiOrBoundary, anyCodeOrConfig, triggers := evaluateArchitectSpecScope(prompts, resolvedRoot, cfg, opts)
 	reqAllow, advisory = evaluateArchitectSpecBlockOrAdvisoryWithScope(branch, specErr, archHandoff, mode, multiOrBoundary, anyCodeOrConfig, triggers, resolvedRoot)
 	if provMode == "advisory" && reqAllow != nil {
+		if specErr != nil {
+			return nil, fmt.Sprintf(
+				"Architect Spec warning: unable to inspect external Architect Spec store (%s); continuing without blocking.",
+				sanitizeGuardAdvisoryInline(specErr.Error()),
+			)
+		}
 		safeBranch := sanitizeGuardAdvisoryInline(branch)
 		triggerDetail := ""
 		if len(triggers) > 0 {

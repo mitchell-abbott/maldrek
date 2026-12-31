@@ -623,20 +623,29 @@ func (c *Config) EffectiveWorkflow() WorkflowConfig {
 	return w
 }
 
-// EffectiveConfigAntiTamper returns the normalized hygiene.config_anti_tamper,
-// falling back to "enforce" when c or c.Profile is blank.
-func (c *Config) EffectiveConfigAntiTamper() string {
+func effectiveModeOrEnforce(c *Config, explicit string, pick func(ProfilePreset) string) string {
 	if c == nil {
 		return "enforce"
 	}
-	if v := strings.ToLower(strings.TrimSpace(c.Hygiene.ConfigAntiTamper)); v != "" {
+	if v := strings.ToLower(strings.TrimSpace(explicit)); v != "" {
 		return v
 	}
 	p := effectiveNormalizedProfile(c)
 	if p == "" {
 		return "enforce"
 	}
-	return ProfileDefaultsFor(p).HygieneConfigAntiTamper
+	return pick(ProfileDefaultsFor(p))
+}
+
+// EffectiveConfigAntiTamper returns the normalized hygiene.config_anti_tamper,
+// falling back to "enforce" when c or c.Profile is blank.
+func (c *Config) EffectiveConfigAntiTamper() string {
+	if c == nil {
+		return "enforce"
+	}
+	return effectiveModeOrEnforce(c, c.Hygiene.ConfigAntiTamper, func(p ProfilePreset) string {
+		return p.HygieneConfigAntiTamper
+	})
 }
 
 // EffectiveProtectedFilesMode returns the normalized bar.protected_files_mode,
@@ -645,14 +654,9 @@ func (c *Config) EffectiveProtectedFilesMode() string {
 	if c == nil {
 		return "enforce"
 	}
-	if v := strings.ToLower(strings.TrimSpace(c.Bar.ProtectedFilesMode)); v != "" {
-		return v
-	}
-	p := effectiveNormalizedProfile(c)
-	if p == "" {
-		return "enforce"
-	}
-	return ProfileDefaultsFor(p).BarProtectedFilesMode
+	return effectiveModeOrEnforce(c, c.Bar.ProtectedFilesMode, func(p ProfilePreset) string {
+		return p.BarProtectedFilesMode
+	})
 }
 
 // EffectiveFindingsHygieneMode returns the normalized workflow.findings_hygiene_mode,
@@ -661,14 +665,9 @@ func (c *Config) EffectiveFindingsHygieneMode() string {
 	if c == nil {
 		return "enforce"
 	}
-	if v := strings.ToLower(strings.TrimSpace(c.Workflow.FindingsHygieneMode)); v != "" {
-		return v
-	}
-	p := effectiveNormalizedProfile(c)
-	if p == "" {
-		return "enforce"
-	}
-	return ProfileDefaultsFor(p).WorkflowFindingsHygieneMode
+	return effectiveModeOrEnforce(c, c.Workflow.FindingsHygieneMode, func(p ProfilePreset) string {
+		return p.WorkflowFindingsHygieneMode
+	})
 }
 
 // EffectiveNonConvergenceMode returns the normalized workflow.non_convergence_mode,
@@ -677,14 +676,9 @@ func (c *Config) EffectiveNonConvergenceMode() string {
 	if c == nil {
 		return "enforce"
 	}
-	if v := strings.ToLower(strings.TrimSpace(c.Workflow.NonConvergenceMode)); v != "" {
-		return v
-	}
-	p := effectiveNormalizedProfile(c)
-	if p == "" {
-		return "enforce"
-	}
-	return ProfileDefaultsFor(p).WorkflowNonConvergenceMode
+	return effectiveModeOrEnforce(c, c.Workflow.NonConvergenceMode, func(p ProfilePreset) string {
+		return p.WorkflowNonConvergenceMode
+	})
 }
 
 // EffectiveArchitectHandoff returns the normalized specialists.architect_handoff,
@@ -724,14 +718,9 @@ func (c *Config) EffectiveModelFloorEnforcement() string {
 	if strings.EqualFold(strings.TrimSpace(c.Specialists.ModelRouting), "inherit") {
 		return "off"
 	}
-	if v := strings.ToLower(strings.TrimSpace(c.Specialists.ModelFloorEnforcement)); v != "" {
-		return v
-	}
-	p := effectiveNormalizedProfile(c)
-	if p == "" {
-		return "enforce"
-	}
-	return ProfileDefaultsFor(p).SpecialistsModelFloorEnforcement
+	return effectiveModeOrEnforce(c, c.Specialists.ModelFloorEnforcement, func(p ProfilePreset) string {
+		return p.SpecialistsModelFloorEnforcement
+	})
 }
 
 // EffectiveCoordinatorAckPause returns the normalized specialists.coordinator_ack_pause,

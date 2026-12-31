@@ -83,6 +83,23 @@ func HasLegacyGitattributesComments(repoRoot string) bool {
 	return hasLegacyStewardKitCommentLine(raw)
 }
 
+// appendLinePreservingEOL appends line to existing while preserving CRLF vs LF
+// line endings and guaranteeing a single trailing newline.
+func appendLinePreservingEOL(existing, line string) string {
+	eol := "\n"
+	if strings.Contains(existing, "\r\n") {
+		eol = "\r\n"
+	}
+	switch {
+	case existing == "":
+		return line + eol
+	case strings.HasSuffix(existing, "\r\n") || strings.HasSuffix(existing, "\n"):
+		return existing + line + eol
+	default:
+		return existing + eol + line + eol
+	}
+}
+
 // UpdateGitignoreFile idempotently appends `.maldrek.local.toml` to `<root>/.gitignore`.
 // Returns "created", "updated", or "unchanged".
 func UpdateGitignoreFile(root string, dryRun bool) (string, error) {
@@ -108,19 +125,7 @@ func UpdateGitignoreFile(root string, dryRun bool) (string, error) {
 			if gitignoreHasEntry(existing, config.LocalConfigFilename) {
 				return "unchanged", nil
 			}
-			eol := "\n"
-			if strings.Contains(existing, "\r\n") {
-				eol = "\r\n"
-			}
-			var updated string
-			switch {
-			case existing == "":
-				updated = config.LocalConfigFilename + eol
-			case strings.HasSuffix(existing, "\r\n") || strings.HasSuffix(existing, "\n"):
-				updated = existing + config.LocalConfigFilename + eol
-			default:
-				updated = existing + eol + config.LocalConfigFilename + eol
-			}
+			updated := appendLinePreservingEOL(existing, config.LocalConfigFilename)
 			if !dryRun {
 				if err := fsutil.WriteFileAtomicInRoot(root, ".gitignore", []byte(updated), 0); err != nil {
 					return "", &config.ConfigError{Msg: err.Error(), Err: err}
@@ -231,19 +236,7 @@ func UpdateGitattributesFile(root, nitsDir string, dryRun bool) (string, error) 
 			if GitattributesHasEntry(existing, pattern) {
 				return "unchanged", nil
 			}
-			eol := "\n"
-			if strings.Contains(existing, "\r\n") {
-				eol = "\r\n"
-			}
-			var updated string
-			switch {
-			case existing == "":
-				updated = entry + eol
-			case strings.HasSuffix(existing, "\r\n") || strings.HasSuffix(existing, "\n"):
-				updated = existing + entry + eol
-			default:
-				updated = existing + eol + entry + eol
-			}
+			updated := appendLinePreservingEOL(existing, entry)
 			if !dryRun {
 				if err := fsutil.WriteFileAtomicInRoot(root, ".gitattributes", []byte(updated), 0); err != nil {
 					return "", &config.ConfigError{Msg: err.Error(), Err: err}
