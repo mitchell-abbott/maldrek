@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-31
+
 ### Fixed
 
 - **Complete `v2.x` (`stewardkit`) → `v3.0.x` (`maldrek`) migration and deadlock fixes** — Fixed `maldrek sync` to rewrite legacy `.maldrek.toml` files in-place, strip removed `ratchet_no_growth_globs` inside inline `bar = { ... }` tables, deduplicate `.maldrek.local.toml` in `blocked_staged_globs`, migrate `.stewardkit.local.toml` header-only without clobbering existing targets, accept legacy `[stewardkit]` headers in manually renamed `.maldrek.local.toml` files with a warning, resolve sibling local configs in `ValidateLocalConfig` when given an explicit shared config path, and report coexistence drift/warnings accurately across TOML and specialist directories.

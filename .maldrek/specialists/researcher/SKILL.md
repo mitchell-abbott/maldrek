@@ -5,7 +5,7 @@ tailored: true
 domain: researcher
 recommended_model_tier: standard
 recommended_effort: medium
-maldrek_version: "3.0.0"
+maldrek_version: "3.0.1"
 stack_manifest_hash: "e6f0b100e6c94445ecd0ba8acdffee0959b9c773f057863da282373c2bcd4474"
 rules_hash: "521d4810d088744fa2aad7330ddf2a898055ca3358b7451befa4abef4b0aebec"
 generated_at: "2026-12-30T17:00:00Z"
