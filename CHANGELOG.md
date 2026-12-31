@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-30
+
 ### Changed
 
 - **BREAKING CHANGE (`v3.0.0`): Renamed `StewardKit` (`stewardkit`) to `Maldrek` (`maldrek`)** — Rebranded the CLI binary, Go module (`github.com/mitchell-abbott/maldrek/v3`), config files (`.maldrek.toml`, `.maldrek.local.toml`, `~/.config/maldrek/config.toml`), TOML root (`[maldrek*]`), environment variables (`MALDREK_*`), managed rule markers (`<!-- maldrek:start/end -->`), bundled skills (`maldrek-*`), specialists directory (`.maldrek/specialists/`), frontmatter metadata (`maldrek_version`), and release status identifiers (`maldrek/pre-release-security-audit`). Includes a seamless zero-command self-healing upgrade path (`install.sh` / `install.ps1` auto-redirect, Homebrew `formula_renames.json`, automatic legacy user config/state/hook/plugin migration, `maldrek sync` repository migration, and a `doctor` `legacy_migration` check).
