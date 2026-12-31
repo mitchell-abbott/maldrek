@@ -404,3 +404,208 @@ func TestLegacyF1Fixes(t *testing.T) {
 		}
 	})
 }
+
+func TestRewriteLegacyTOMLHeadersWithOptionsAndInlineBar(t *testing.T) {
+	t.Parallel()
+
+	t.Run("deduplicates_blocked_staged_globs_when_both_present", func(t *testing.T) {
+		raw := strings.Join([]string{
+			"[maldrek.git]",
+			`blocked_staged_globs = [".env", ".stewardkit.local.toml", ".maldrek.local.toml"]`,
+			"",
+		}, "\n")
+		got, changed, err := config.RewriteLegacyTOMLHeadersWithOptions(raw, config.RewriteLegacyTOMLOptions{
+			RewriteRepoDir:      false,
+			RewriteBlockedGlobs: true,
+		})
+		if err != nil {
+			t.Fatalf("RewriteLegacyTOMLHeadersWithOptions: %v", err)
+		}
+		if !changed {
+			t.Fatalf("expected changed=true")
+		}
+		if strings.Contains(got, config.LegacyLocalConfigFilename) {
+			t.Fatalf("expected legacy local filename removed, got:\n%s", got)
+		}
+		if count := strings.Count(got, config.LocalConfigFilename); count != 1 {
+			t.Fatalf("expected exactly 1 %s, got %d in:\n%s", config.LocalConfigFilename, count, got)
+		}
+	})
+
+	t.Run("deduplicates_blocked_staged_globs_when_legacy_is_last_element", func(t *testing.T) {
+		raw := strings.Join([]string{
+			"[maldrek.git]",
+			`blocked_staged_globs = [".maldrek.local.toml", ".env", ".stewardkit.local.toml"]`,
+			"",
+		}, "\n")
+		got, changed, err := config.RewriteLegacyTOMLHeadersWithOptions(raw, config.RewriteLegacyTOMLOptions{
+			RewriteRepoDir:      false,
+			RewriteBlockedGlobs: true,
+		})
+		if err != nil {
+			t.Fatalf("RewriteLegacyTOMLHeadersWithOptions: %v", err)
+		}
+		if !changed {
+			t.Fatalf("expected changed=true")
+		}
+		if strings.Contains(got, config.LegacyLocalConfigFilename) {
+			t.Fatalf("expected legacy local filename removed, got:\n%s", got)
+		}
+		if count := strings.Count(got, config.LocalConfigFilename); count != 1 {
+			t.Fatalf("expected exactly 1 %s, got %d in:\n%s", config.LocalConfigFilename, count, got)
+		}
+	})
+
+	t.Run("strips_ratchet_no_growth_globs_in_inline_bar_table", func(t *testing.T) {
+		raw := strings.Join([]string{
+			`stewardkit.bar = { real_cases_only = true, ratchet_no_growth_globs = ["internal/**"] }`,
+			"",
+		}, "\n")
+		got, changed, err := config.RewriteLegacyTOMLHeadersWithOptions(raw, config.RewriteLegacyTOMLOptions{})
+		if err != nil {
+			t.Fatalf("RewriteLegacyTOMLHeadersWithOptions: %v", err)
+		}
+		if !changed {
+			t.Fatalf("expected changed=true")
+		}
+		if strings.Contains(got, "ratchet_no_growth_globs") {
+			t.Fatalf("expected ratchet_no_growth_globs stripped, got:\n%s", got)
+		}
+		if !strings.Contains(got, "maldrek.bar = { real_cases_only = true }") {
+			t.Fatalf("unexpected inline bar rewrite:\n%s", got)
+		}
+
+		onlyRatchet := "[stewardkit]\nbar = { ratchet_no_growth_globs = [\"a/**\"] }\n"
+		gotOnly, changedOnly, err := config.RewriteLegacyTOMLHeadersWithOptions(onlyRatchet, config.RewriteLegacyTOMLOptions{})
+		if err != nil || !changedOnly {
+			t.Fatalf("only-ratchet inline bar: changed=%v err=%v", changedOnly, err)
+		}
+		if strings.Contains(gotOnly, "ratchet_no_growth_globs") || !strings.Contains(gotOnly, "bar = {}") {
+			t.Fatalf("unexpected only-ratchet inline bar rewrite:\n%s", gotOnly)
+		}
+	})
+
+	t.Run("user_config_migration_rewrites_blocked_staged_globs_not_repo_dir", func(t *testing.T) {
+		home := t.TempDir()
+		opts := config.ResolveOptions{HomeDir: home, Env: map[string]string{}, Platform: "linux"}
+		legacyCfg, err := config.LegacyUserConfigPath(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		targetCfg, err := config.UserConfigPath(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(legacyCfg), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		body := strings.Join([]string{
+			"[stewardkit]",
+			"schema_version = 1",
+			"[stewardkit.git]",
+			`blocked_staged_globs = [".env", ".stewardkit.local.toml", ".maldrek.local.toml"]`,
+			"",
+		}, "\n")
+		if err := os.WriteFile(legacyCfg, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rep, err := config.MigrateLegacyUserState(opts, false)
+		if err != nil {
+			t.Fatalf("MigrateLegacyUserState: %v", err)
+		}
+		if !rep.UserConfigMigrated {
+			t.Fatalf("expected UserConfigMigrated=true")
+		}
+		migrated, err := os.ReadFile(targetCfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := string(migrated)
+		if strings.Contains(got, config.LegacyLocalConfigFilename) || strings.Count(got, config.LocalConfigFilename) != 1 {
+			t.Fatalf("unexpected migrated user config:\n%s", got)
+		}
+	})
+
+	t.Run("backward_compat_rewrite_false_leaves_repo_dir_and_globs", func(t *testing.T) {
+		raw := strings.Join([]string{
+			"[stewardkit.git]",
+			`blocked_staged_globs = [".env", ".stewardkit.local.toml"]`,
+			"[stewardkit.specialists]",
+			`repo_dir = ".stewardkit/specialists"`,
+			"",
+		}, "\n")
+		got, changed, err := config.RewriteLegacyTOMLHeaders(raw, false)
+		if err != nil || !changed {
+			t.Fatalf("RewriteLegacyTOMLHeaders(false): changed=%v err=%v", changed, err)
+		}
+		if !strings.Contains(got, config.LegacyLocalConfigFilename) || !strings.Contains(got, config.LegacySpecialistsRepoDir) {
+			t.Fatalf("expected repo defaults untouched, got:\n%s", got)
+		}
+	})
+}
+
+func TestLocalConfigLegacyHeadersAndValidateExplicitTOML(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("maldrek_local_with_legacy_headers_loads_with_warning_and_sets_local_config_path", func(t *testing.T) {
+		repo := t.TempDir()
+		home := t.TempDir()
+		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[maldrek]\nschema_version = 1\nprofile = \"standard\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte("[stewardkit]\norchestration_mode = \"single-agent\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		res, err := config.ResolveWithSources(ctx, repo, config.LoadOptions{HomeDir: home})
+		if err != nil {
+			t.Fatalf("ResolveWithSources: %v", err)
+		}
+		if res.Config.OrchestrationMode != "single-agent" {
+			t.Errorf("expected single-agent override, got %q", res.Config.OrchestrationMode)
+		}
+		if res.Config.LocalConfigPath != config.LocalConfigFilename {
+			t.Errorf("expected LocalConfigPath=%q, got %q", config.LocalConfigFilename, res.Config.LocalConfigPath)
+		}
+		foundWarn := false
+		for _, w := range res.Config.ConfigWarnings {
+			if strings.Contains(w, "legacy [stewardkit] headers in .maldrek.local.toml") {
+				foundWarn = true
+				break
+			}
+		}
+		if !foundWarn {
+			t.Errorf("expected legacy header warning for .maldrek.local.toml, got %v", res.Config.ConfigWarnings)
+		}
+	})
+
+	t.Run("validate_local_config_with_explicit_project_toml_resolves_sibling", func(t *testing.T) {
+		repo := t.TempDir()
+		if err := os.WriteFile(filepath.Join(repo, config.LegacyConfigFilename), []byte("[stewardkit]\nschema_version = 1\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, config.LegacyLocalConfigFilename), []byte("[stewardkit]\norchestration_mode = \"single-agent\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		overrides, err := config.ValidateLocalConfig(filepath.Join(repo, config.LegacyConfigFilename))
+		if err != nil {
+			t.Fatalf("ValidateLocalConfig(explicit .stewardkit.toml): %v", err)
+		}
+		if !slices.Contains(overrides, "orchestration_mode") {
+			t.Errorf("expected orchestration_mode override, got %v", overrides)
+		}
+	})
+
+	t.Run("validate_local_config_toml_in_memory", func(t *testing.T) {
+		overrides, err := config.ValidateLocalConfigTOML("[stewardkit]\norchestration_mode = \"single-agent\"\n", config.LocalConfigFilename)
+		if err != nil {
+			t.Fatalf("ValidateLocalConfigTOML valid: %v", err)
+		}
+		if !slices.Contains(overrides, "orchestration_mode") {
+			t.Errorf("expected orchestration_mode, got %v", overrides)
+		}
+		if _, err := config.ValidateLocalConfigTOML("[maldrek]\nprofile = \"light\"\n", config.LocalConfigFilename); err == nil {
+			t.Fatal("expected locked-key error for profile in ValidateLocalConfigTOML")
+		}
+	})
+}

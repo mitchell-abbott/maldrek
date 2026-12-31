@@ -13,7 +13,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+
+	"go.yaml.in/yaml/v4"
 
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
@@ -32,6 +35,8 @@ const (
 
 	// CIWorkflowRel is the repo-relative path of the Maldrek CI checks workflow.
 	CIWorkflowRel = ".github/workflows/maldrek-ci.yml"
+	// LegacyCIWorkflowRel is the pre-v3 scaffolded GitHub Actions workflow path.
+	LegacyCIWorkflowRel = ".github/workflows/stewardkit-ci.yml"
 
 	// MaxWorkflowReadBytes bounds reads of existing workflow files (1 MiB).
 	MaxWorkflowReadBytes int64 = 1024 * 1024
@@ -40,8 +45,173 @@ const (
 var (
 	workflowBranchRE   = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 	pinVersionRE       = regexp.MustCompile(`^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
-	extractPinnedTagRE = regexp.MustCompile(`(?m)^[ \t]*TAG="\$\{MALDREK_VERSION:-(v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))\}"[ \t]*\r?$`)
+	extractPinnedTagRE       = regexp.MustCompile(`(?m)^[ \t]*TAG="\$\{MALDREK_VERSION:-(v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))\}"[ \t]*\r?$`)
+	extractLegacyPinnedTagRE = regexp.MustCompile(`(?m)^[ \t]*TAG="\$\{STEWARDKIT_VERSION:-(v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))\}"[ \t]*\r?$`)
 )
+
+// LegacyWorkflowInfo holds parameters extracted via go.yaml.in/yaml/v4 from a
+// standard scaffolded v2 StewardKit GitHub Actions workflow.
+type LegacyWorkflowInfo struct {
+	WithCheckBar     bool
+	BaseBranch       string // validated via ValidateWorkflowBranch, or "" if absent/invalid
+	LegacyPinVersion string // e.g. "v2.0.0", or "" if floating latest
+}
+
+// InspectLegacyCIWorkflow parses content with go.yaml.in/yaml/v4 (zero hand-rolled
+// YAML parsing) and reports whether it is a standard scaffolded v2 StewardKit
+// workflow, along with its extracted parameters. Returns (zero, false) on invalid
+// YAML or custom/non-scaffolded workflows.
+func InspectLegacyCIWorkflow(content string) (LegacyWorkflowInfo, bool) {
+	if strings.TrimSpace(content) == "" {
+		return LegacyWorkflowInfo{}, false
+	}
+
+	var root yaml.Node
+	if err := yaml.Unmarshal([]byte(content), &root); err != nil {
+		return LegacyWorkflowInfo{}, false
+	}
+	if root.Kind != yaml.DocumentNode || len(root.Content) == 0 || root.Content[0].Kind != yaml.MappingNode {
+		return LegacyWorkflowInfo{}, false
+	}
+
+	type wfStep struct {
+		Run string `yaml:"run"`
+	}
+	type wfJob struct {
+		Steps []wfStep `yaml:"steps"`
+	}
+	type wfDoc struct {
+		Name string           `yaml:"name"`
+		Jobs map[string]wfJob `yaml:"jobs"`
+	}
+	var doc wfDoc
+	if err := root.Decode(&doc); err != nil {
+		return LegacyWorkflowInfo{}, false
+	}
+
+	isNamedStewardKit := strings.EqualFold(strings.TrimSpace(doc.Name), "StewardKit Checks")
+	skJob, hasJob := doc.Jobs["stewardkit"]
+	if !isNamedStewardKit && !hasJob {
+		return LegacyWorkflowInfo{}, false
+	}
+
+	isInstallerStep := func(run string) bool {
+		if strings.Contains(run, "mitchell-abbott/stewardkit") {
+			return true
+		}
+		return strings.Contains(run, "STEWARDKIT_VERSION") && strings.Contains(strings.ToLower(run), "stewardkit")
+	}
+
+	hasInstaller := false
+	if hasJob {
+		for _, s := range skJob.Steps {
+			if isInstallerStep(s.Run) {
+				hasInstaller = true
+				break
+			}
+		}
+	} else {
+		for _, j := range doc.Jobs {
+			for _, s := range j.Steps {
+				if isInstallerStep(s.Run) {
+					hasInstaller = true
+					break
+				}
+			}
+			if hasInstaller {
+				break
+			}
+		}
+	}
+	if !hasInstaller {
+		return LegacyWorkflowInfo{}, false
+	}
+
+	info := LegacyWorkflowInfo{}
+	for _, j := range doc.Jobs {
+		for _, s := range j.Steps {
+			if strings.Contains(s.Run, "check-bar") {
+				info.WithCheckBar = true
+				break
+			}
+		}
+		if info.WithCheckBar {
+			break
+		}
+	}
+
+	if branch := extractFirstWorkflowBranch(root.Content[0]); branch != "" {
+		if valid, err := ValidateWorkflowBranch(branch); err == nil {
+			info.BaseBranch = valid
+		}
+	}
+
+	if m := extractLegacyPinnedTagRE.FindStringSubmatch(content); len(m) == 2 {
+		info.LegacyPinVersion = m[1]
+	}
+	return info, true
+}
+
+func yamlMapValue(mapping *yaml.Node, key string) *yaml.Node {
+	if mapping == nil || mapping.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == key {
+			return mapping.Content[i+1]
+		}
+	}
+	return nil
+}
+
+func extractFirstWorkflowBranch(docMap *yaml.Node) string {
+	onNode := yamlMapValue(docMap, "on")
+	if onNode == nil || onNode.Kind != yaml.MappingNode {
+		return ""
+	}
+	for _, trigger := range []string{"push", "pull_request"} {
+		trigNode := yamlMapValue(onNode, trigger)
+		branchesNode := yamlMapValue(trigNode, "branches")
+		if branchesNode == nil {
+			continue
+		}
+		if branchesNode.Kind == yaml.ScalarNode && branchesNode.Value != "" {
+			return branchesNode.Value
+		}
+		if branchesNode.Kind == yaml.SequenceNode && len(branchesNode.Content) > 0 && branchesNode.Content[0].Kind == yaml.ScalarNode {
+			return branchesNode.Content[0].Value
+		}
+	}
+	return ""
+}
+
+// ResolveMigratedPinVersion maps a legacy workflow pin version to the target v3
+// pin version:
+//   - "" -> "" (floating latest preserved)
+//   - "< v3.0.0" -> ValidatePinVersion("current") if version.Version is strict semver, else ""
+//   - ">= v3.0.0" -> normalized "vX.Y.Z"
+func ResolveMigratedPinVersion(legacyPin string) string {
+	trimmed := strings.TrimSpace(legacyPin)
+	if trimmed == "" {
+		return ""
+	}
+	m := pinVersionRE.FindStringSubmatch(trimmed)
+	if len(m) != 4 {
+		return ""
+	}
+	major, err := strconv.Atoi(m[1])
+	if err != nil {
+		return ""
+	}
+	if major < 3 {
+		cur, err := ValidatePinVersion("current")
+		if err != nil {
+			return ""
+		}
+		return cur
+	}
+	return "v" + strings.TrimPrefix(trimmed, "v")
+}
 
 // ScaffoldCIError is returned when workflow scaffolding inputs, mode, or containment checks fail.
 type ScaffoldCIError struct {

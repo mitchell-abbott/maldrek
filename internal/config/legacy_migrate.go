@@ -161,11 +161,30 @@ func applyTextEdits(src string, edits []textEdit) string {
 	return b.String()
 }
 
+// RewriteLegacyTOMLOptions controls optional default-value rewrites alongside
+// header/root-key renaming and removed-key stripping.
+type RewriteLegacyTOMLOptions struct {
+	RewriteRepoDir      bool
+	RewriteBlockedGlobs bool
+}
+
 // RewriteLegacyTOMLHeaders rewrites legacy [stewardkit] / [stewardkit.*] table
 // headers and root-level stewardkit.* dotted keys to maldrek, strips removed
 // ratchet_no_growth_globs assignments, and optionally rewrites repo_dir /
 // blocked_staged_globs legacy defaults. Validates output via toml.Unmarshal.
 func RewriteLegacyTOMLHeaders(raw string, rewriteRepoDefaults bool) (rewritten string, changed bool, err error) {
+	return RewriteLegacyTOMLHeadersWithOptions(raw, RewriteLegacyTOMLOptions{
+		RewriteRepoDir:      rewriteRepoDefaults,
+		RewriteBlockedGlobs: rewriteRepoDefaults,
+	})
+}
+
+// RewriteLegacyTOMLHeadersWithOptions rewrites [stewardkit*] headers and
+// stewardkit.* dotted keys to maldrek, strips removed ratchet_no_growth_globs
+// (both standalone key-value lines and entries inside inline bar = { ... } tables),
+// and selectively rewrites specialists.repo_dir and git.blocked_staged_globs.
+// Validates result via toml.Unmarshal before returning.
+func RewriteLegacyTOMLHeadersWithOptions(raw string, opts RewriteLegacyTOMLOptions) (rewritten string, changed bool, err error) {
 	if strings.TrimSpace(raw) == "" {
 		return raw, false, nil
 	}
@@ -239,25 +258,30 @@ func RewriteLegacyTOMLHeaders(raw string, rewriteRepoDefaults bool) (rewritten s
 				}
 			}
 
-			if rewriteRepoDefaults {
-				if isSpecialistsRepoDirPath(fullPath) {
-					val := expr.Value()
-					if val.Kind == unstable.String && string(val.Data) == LegacySpecialistsRepoDir {
-						valStart, valEnd := tomlKeyValueValSpan(raw, expr, lastKeyEnd)
-						if valStart >= 0 && valEnd >= valStart {
-							edits = append(edits, textEdit{start: valStart, end: valEnd, repl: tomlStr(DefaultSpecialistsRepoDir)})
-						}
+			val := expr.Value()
+			if isBarTablePath(fullPath) && val.Kind == unstable.InlineTable {
+				valStart, valEnd := tomlKeyValueValSpan(raw, expr, lastKeyEnd)
+				if valStart >= 0 && valEnd >= valStart {
+					if repl, removed := rewriteInlineBarTable(raw, val); removed {
+						edits = append(edits, textEdit{start: valStart, end: valEnd, repl: repl})
 					}
-				} else if isBlockedStagedGlobsPath(fullPath) {
-					val := expr.Value()
-					if val.Kind == unstable.Array {
-						valStart, valEnd := tomlKeyValueValSpan(raw, expr, lastKeyEnd)
-						if valStart >= 0 && valEnd >= valStart {
-							arrText := raw[valStart:valEnd]
-							if strings.Contains(arrText, LegacyLocalConfigFilename) {
-								repl := strings.ReplaceAll(arrText, LegacyLocalConfigFilename, LocalConfigFilename)
-								edits = append(edits, textEdit{start: valStart, end: valEnd, repl: repl})
-							}
+				}
+				continue
+			}
+
+			if opts.RewriteRepoDir && isSpecialistsRepoDirPath(fullPath) {
+				if val.Kind == unstable.String && string(val.Data) == LegacySpecialistsRepoDir {
+					valStart, valEnd := tomlKeyValueValSpan(raw, expr, lastKeyEnd)
+					if valStart >= 0 && valEnd >= valStart {
+						edits = append(edits, textEdit{start: valStart, end: valEnd, repl: tomlStr(DefaultSpecialistsRepoDir)})
+					}
+				}
+			} else if opts.RewriteBlockedGlobs && isBlockedStagedGlobsPath(fullPath) {
+				if val.Kind == unstable.Array {
+					valStart, valEnd := tomlKeyValueValSpan(raw, expr, lastKeyEnd)
+					if valStart >= 0 && valEnd >= valStart {
+						if repl, updated := rewriteBlockedStagedGlobsArray(raw, val, valStart, valEnd); updated {
+							edits = append(edits, textEdit{start: valStart, end: valEnd, repl: repl})
 						}
 					}
 				}
@@ -285,8 +309,148 @@ func isRootMatch(seg string) bool {
 	return seg == LegacyTOMLRootKey || seg == "maldrek"
 }
 
+func hasLegacyTOMLRoot(raw string) bool {
+	var p unstable.Parser
+	p.Reset([]byte(raw))
+	hasSection := false
+	for p.NextExpression() {
+		expr := p.Expression()
+		switch expr.Kind {
+		case unstable.Table, unstable.ArrayTable:
+			hasSection = true
+			it := expr.Key()
+			if it.Next() && string(it.Node().Data) == LegacyTOMLRootKey {
+				return true
+			}
+		case unstable.KeyValue:
+			if !hasSection {
+				it := expr.Key()
+				if it.Next() && string(it.Node().Data) == LegacyTOMLRootKey {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func isBarTablePath(fullPath []string) bool {
+	return len(fullPath) == 2 && isRootMatch(fullPath[0]) && fullPath[1] == "bar"
+}
+
 func isRemovedRatchetPath(fullPath []string) bool {
 	return len(fullPath) == 3 && isRootMatch(fullPath[0]) && fullPath[1] == "bar" && fullPath[2] == LegacyRemovedRatchetKey
+}
+
+func rewriteInlineBarTable(raw string, tableNode *unstable.Node) (string, bool) {
+	it := tableNode.Children()
+	var kept []string
+	removed := false
+	for it.Next() {
+		child := it.Node()
+		if child.Kind != unstable.KeyValue {
+			continue
+		}
+		var firstKey *unstable.Node
+		var keyPath []string
+		kit := child.Key()
+		for kit.Next() {
+			k := kit.Node()
+			if firstKey == nil {
+				firstKey = k
+			}
+			keyPath = append(keyPath, string(k.Data))
+		}
+		if len(keyPath) == 1 && keyPath[0] == LegacyRemovedRatchetKey {
+			removed = true
+			continue
+		}
+		start := int(child.Raw.Offset)
+		if firstKey != nil && int(firstKey.Raw.Offset) < start {
+			start = int(firstKey.Raw.Offset)
+		}
+		end := int(child.Raw.Offset + child.Raw.Length)
+		val := child.Value()
+		if val != nil && int(val.Raw.Offset+val.Raw.Length) > end {
+			end = int(val.Raw.Offset + val.Raw.Length)
+		}
+		if start >= 0 && end <= len(raw) && end >= start {
+			kept = append(kept, strings.TrimSpace(raw[start:end]))
+		}
+	}
+	if !removed {
+		return "", false
+	}
+	if len(kept) == 0 {
+		return "{}", true
+	}
+	return "{ " + strings.Join(kept, ", ") + " }", true
+}
+
+func rewriteBlockedStagedGlobsArray(raw string, arrNode *unstable.Node, valStart, valEnd int) (string, bool) {
+	arrText := raw[valStart:valEnd]
+	var decoded struct {
+		X []string `toml:"x"`
+	}
+	if err := toml.Unmarshal([]byte("x = "+arrText), &decoded); err != nil {
+		return arrText, false
+	}
+	hasOld := slices.Contains(decoded.X, LegacyLocalConfigFilename)
+	if !hasOld {
+		return arrText, false
+	}
+	hasNew := slices.Contains(decoded.X, LocalConfigFilename)
+
+	it := arrNode.Children()
+	var edits []textEdit
+	for it.Next() {
+		elem := it.Node()
+		if elem.Kind != unstable.String || string(elem.Data) != LegacyLocalConfigFilename {
+			continue
+		}
+		elemStart := int(elem.Raw.Offset)
+		elemEnd := elemStart + int(elem.Raw.Length)
+		if elemStart < valStart || elemEnd > valEnd {
+			continue
+		}
+		if !hasNew {
+			edits = append(edits, textEdit{start: elemStart, end: elemEnd, repl: tomlStr(LocalConfigFilename)})
+			continue
+		}
+		// Deduplicate: remove this element and its adjacent comma.
+		remStart := elemStart
+		remEnd := elemEnd
+		fwd := remEnd
+		for fwd < valEnd && (raw[fwd] == ' ' || raw[fwd] == '\t' || raw[fwd] == '\r' || raw[fwd] == '\n') {
+			fwd++
+		}
+		if fwd < valEnd && raw[fwd] == ',' {
+			fwd++
+			for fwd < valEnd && (raw[fwd] == ' ' || raw[fwd] == '\t') {
+				fwd++
+			}
+			remEnd = fwd
+		} else {
+			bwd := remStart
+			for bwd > valStart && (raw[bwd-1] == ' ' || raw[bwd-1] == '\t' || raw[bwd-1] == '\r' || raw[bwd-1] == '\n') {
+				bwd--
+			}
+			if bwd > valStart && raw[bwd-1] == ',' {
+				remStart = bwd - 1
+			}
+		}
+		edits = append(edits, textEdit{start: remStart, end: remEnd, repl: ""})
+	}
+	if len(edits) == 0 {
+		return arrText, false
+	}
+	// Apply edits relative to valStart on arrText.
+	relEdits := make([]textEdit, len(edits))
+	for i, e := range edits {
+		relEdits[i] = textEdit{start: e.start - valStart, end: e.end - valStart, repl: e.repl}
+	}
+	out := applyTextEdits(arrText, relEdits)
+	return out, out != arrText
 }
 
 func isSpecialistsRepoDirPath(fullPath []string) bool {
@@ -350,7 +514,10 @@ func migrateLegacyUserConfig(opts ResolveOptions, dryRun bool, report *LegacyMig
 	if err != nil {
 		return wrapConfigError(err, "unable to read legacy user config %s: %v", legacyPath, err)
 	}
-	rewritten, _, err := RewriteLegacyTOMLHeaders(raw, false)
+	rewritten, _, err := RewriteLegacyTOMLHeadersWithOptions(raw, RewriteLegacyTOMLOptions{
+		RewriteRepoDir:      false,
+		RewriteBlockedGlobs: true,
+	})
 	if err != nil {
 		return err
 	}

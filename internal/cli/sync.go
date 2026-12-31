@@ -9,6 +9,7 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/hooks"
 	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
 	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
 )
 
 type syncActionJSON struct {
@@ -31,6 +32,7 @@ type syncJSONPayload struct {
 	ConfigBackfillChanges   *[]string                             `json:"config_backfill_changes,omitempty"`
 	CanonicalRules          *installer.CanonicalRulesResult       `json:"canonical_rules,omitempty"`
 	LegacyMigrations        []installer.LegacyRepoMigrationAction `json:"legacy_migrations,omitempty"`
+	Warnings                []string                              `json:"warnings,omitempty"`
 }
 
 func toSyncActionJSON(results []installer.FileSyncResult) []syncActionJSON {
@@ -89,16 +91,96 @@ func (a *App) newSyncCommand() *cobra.Command {
 				return a.emitError("sync", err, common.asJSON)
 			}
 
-			if !check && !common.dryRun {
-				healActions, _ := hooks.HealLegacyGitHooks(cmd.Context(), repo, false)
-				for _, ha := range healActions {
-					if ha.Category == "git_hook" {
-						report.LegacyMigrations = append(report.LegacyMigrations, installer.LegacyRepoMigrationAction{
-							Source: ha.Source,
-							Target: ha.Target,
-							Action: ha.Action,
-							Detail: "rewrote legacy managed git hook shim",
-						})
+			var syncWarnings []string
+			loadedCfg, _ := config.Load(cmd.Context(), repo, config.LoadOptions{
+				DisableLocal: true,
+				DisableUser:  true,
+			})
+
+			hasLegacyMigration := func(source, target string) bool {
+				for _, existing := range report.LegacyMigrations {
+					if existing.Source == source && existing.Target == target {
+						return true
+					}
+				}
+				return false
+			}
+
+			repoHookActions, repoHookWarnings := hooks.MigrateAndRefreshRepoHarnessHooks(
+				cmd.Context(),
+				repo,
+				loadedCfg,
+				check,
+				common.dryRun,
+			)
+			for _, ha := range repoHookActions {
+				if hasLegacyMigration(ha.Source, ha.Target) {
+					continue
+				}
+				detail := ha.Detail
+				if detail == "" {
+					detail = "migrated/refreshed repo harness hooks"
+				}
+				report.LegacyMigrations = append(report.LegacyMigrations, installer.LegacyRepoMigrationAction{
+					Source: ha.Source,
+					Target: ha.Target,
+					Action: ha.Action,
+					Detail: detail,
+				})
+			}
+			syncWarnings = append(syncWarnings, repoHookWarnings...)
+
+			healActions, healWarnings := hooks.HealLegacyGitHooksWithOptions(cmd.Context(), repo, check, common.dryRun)
+			for _, ha := range healActions {
+				if ha.Category == "git_hook" && !hasLegacyMigration(ha.Source, ha.Target) {
+					detail := ha.Detail
+					if detail == "" {
+						detail = "rewrote legacy managed git hook shim"
+					}
+					report.LegacyMigrations = append(report.LegacyMigrations, installer.LegacyRepoMigrationAction{
+						Source: ha.Source,
+						Target: ha.Target,
+						Action: ha.Action,
+						Detail: detail,
+					})
+				}
+			}
+			syncWarnings = append(syncWarnings, healWarnings...)
+
+			if !check && loadedCfg != nil && loadedCfg.Specialists.Storage == string(skills.TailoredStorageRepo) {
+				hasEntries, _ := skills.TailoredStoreHasEntries(skills.TailorStoreOptions{
+					RepoRoot: repo,
+					Config:   loadedCfg,
+				})
+				if hasEntries {
+					metaRes, metaErr := skills.SyncRepoSpecialistsMetadata(cmd.Context(), skills.SyncMetadataOptions{
+						RepoRoot: repo,
+						DryRun:   common.dryRun,
+					})
+					if metaErr != nil {
+						syncWarnings = append(syncWarnings, fmt.Sprintf(
+							"repo specialist metadata sync skipped due to validation issue (%v) — delegate to specialist-author to update body and generated_at, then run 'maldrek skills sync-metadata'",
+							metaErr,
+						))
+					} else if metaRes != nil {
+						action := "synced_metadata"
+						detail := "synced repo specialist frontmatter metadata"
+						if common.dryRun {
+							action = "would_migrate"
+							detail = "would sync repo specialist frontmatter metadata"
+						}
+						for _, updated := range metaRes.UpdatedFiles {
+							if hasLegacyMigration(updated, updated) {
+								continue
+							}
+							report.LegacyMigrations = append(report.LegacyMigrations, installer.LegacyRepoMigrationAction{
+								Source: updated,
+								Target: updated,
+								Action: action,
+								Detail: detail,
+							})
+						}
+						syncWarnings = append(syncWarnings, metaRes.Warnings...)
 					}
 				}
 			}
@@ -140,6 +222,9 @@ func (a *App) newSyncCommand() *cobra.Command {
 					}
 					payload.LegacyMigrations = migs
 				}
+				if len(syncWarnings) > 0 {
+					payload.Warnings = prescreens.RedactStringSlice(syncWarnings)
+				}
 				return a.emitCommandJSONStatus("sync", payload, report.OK())
 			}
 
@@ -147,14 +232,14 @@ func (a *App) newSyncCommand() *cobra.Command {
 			if common.dryRun {
 				prefix = "[dry-run] "
 			}
-			extraCap := 3 + len(report.LegacyMigrations)
+			extraCap := 3 + len(report.LegacyMigrations) + len(syncWarnings)
 			if report.CanonicalRules != nil {
 				extraCap += len(report.CanonicalRules.Violations)
 			}
 			rows := make([][3]string, 0, len(report.Results)+len(report.Errors)+extraCap)
 			for _, m := range report.LegacyMigrations {
 				status := "PASS"
-				if m.Action == "drift" {
+				if m.Action == "drift" || m.Action == "warning" {
 					status = "WARN"
 				}
 				label := m.Source
@@ -188,6 +273,9 @@ func (a *App) newSyncCommand() *cobra.Command {
 				for _, v := range cr.Violations {
 					rows = append(rows, [3]string{cr.Status, v.Path, v.Detail})
 				}
+			}
+			for _, w := range syncWarnings {
+				rows = append(rows, [3]string{"WARN", "warning", prescreens.RedactSecretsInText(w)})
 			}
 			printTable(a.Stdout, rows)
 			return statusExitError(report.OK())

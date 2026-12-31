@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -108,12 +109,49 @@ func (a *App) newInstallGlobalCommand() *cobra.Command {
 				return a.emitError("install-global", err, asJSON)
 			}
 
-			if !uninstall && !noHooks {
-				hookActions, herr := installGlobalUserHooks(cmd.Context(), actions, homeFlag, dryRun)
-				if herr != nil {
-					return a.emitError("install-global", herr, asJSON)
+			if !uninstall {
+				if !noHooks {
+					hookActions, herr := installGlobalUserHooks(cmd.Context(), actions, homeFlag, dryRun)
+					if herr != nil {
+						return a.emitError("install-global", herr, asJSON)
+					}
+					actions = append(actions, hookActions...)
+				} else {
+					targetedAntigravity := false
+					for _, act := range actions {
+						if strings.EqualFold(strings.TrimSpace(act.Harness), hooks.HookFormatAntigravity) {
+							targetedAntigravity = true
+							break
+						}
+					}
+					if targetedAntigravity {
+						resolvedHome := homeFlag
+						if strings.TrimSpace(resolvedHome) == "" {
+							if h, herr := os.UserHomeDir(); herr == nil {
+								resolvedHome = h
+							}
+						}
+						pluginHooks := filepath.Join(resolvedHome, ".gemini", "config", "plugins", "maldrek", "hooks.json")
+						if _, statErr := os.Stat(pluginHooks); statErr == nil {
+							deduplicated, userHooksPath, derr := hooks.DeduplicateAntigravityUserHooks(homeFlag, nil, "", dryRun)
+							if derr != nil {
+								return a.emitError("install-global", derr, asJSON)
+							}
+							if deduplicated {
+								detail := "removed duplicate maldrek-guard from user hooks.json (provided by Antigravity plugin hooks.json)"
+								if dryRun {
+									detail = "would remove duplicate maldrek-guard from user hooks.json (provided by Antigravity plugin hooks.json)"
+								}
+								actions = append(actions, installer.InstallAction{
+									Harness: hooks.HookFormatAntigravity,
+									Action:  "hooks:deduplicated",
+									Target:  prescreens.RedactSecretsInText(userHooksPath),
+									Detail:  prescreens.RedactSecretsInText(detail),
+								})
+							}
+						}
+					}
 				}
-				actions = append(actions, hookActions...)
 			}
 			if len(healActions) > 0 {
 				actions = append(healActions, actions...)

@@ -113,7 +113,6 @@ func setupSyncTestRepoWithSkill(t *testing.T, domain, ver, stackHash, rulesHash,
 }
 
 func TestSyncRepoSpecialistsMetadata(t *testing.T) {
-	t.Parallel()
 	t.Run("updates_stale_hashes_preserves_generated_at_comments_body_and_is_idempotent", func(t *testing.T) {
 		fixedGenAt := "2026-01-15T12:34:56Z"
 		fixedNow := func() time.Time { return time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC) }
@@ -1059,5 +1058,55 @@ security-audit = ["claude-sonnet-4"]
 	}
 	if !changedLow || len(bumpsLow) == 0 || !strings.Contains(bumped, "recommended_model_tier: standard") {
 		t.Fatalf("expected auto-bump to effective floor standard, got changed=%v bumps=%v doc=\n%s", changedLow, bumpsLow, bumped)
+	}
+}
+
+func TestSyncMetadataRewritesLegacyNamePreservingGeneratedAt(t *testing.T) {
+	t.Parallel()
+	const genAt = "2026-01-15T12:00:00Z"
+	live := TailorFingerprint{
+		MaldrekVersion:    "3.0.1",
+		StackManifestHash: strings.Repeat("a", 64),
+		RulesHash:         strings.Repeat("b", 64),
+	}
+	cases := []struct {
+		name     string
+		nameLine string
+		wantLine string
+	}{
+		{"bare", "name: stewardkit-tailored-backend", "name: maldrek-tailored-backend"},
+		{"double_quoted", `name: "stewardkit-tailored-backend"`, `name: "maldrek-tailored-backend"`},
+		{"single_quoted", "name: 'stewardkit-tailored-backend'", "name: 'maldrek-tailored-backend'"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := "---\n" +
+				tc.nameLine + "\n" +
+				"description: \"Backend specialist\"\n" +
+				"tailored: true\n" +
+				"domain: backend\n" +
+				"stewardkit_version: \"2.0.0\"\n" +
+				"stack_manifest_hash: \"" + live.StackManifestHash + "\"\n" +
+				"rules_hash: \"" + live.RulesHash + "\"\n" +
+				"generated_at: \"" + genAt + "\"\n" +
+				"---\n\n# Body keeping stewardkit-tailored-backend verbatim\n"
+
+			updated, changed, _, _, err := planFrontmatterMetadataSyncWithConfig("backend/SKILL.md", doc, live, nil)
+			if err != nil {
+				t.Fatalf("planFrontmatterMetadataSyncWithConfig: %v", err)
+			}
+			if !changed {
+				t.Fatal("expected changed == true")
+			}
+			if !strings.Contains(updated, tc.wantLine) {
+				t.Errorf("expected %q in updated:\n%s", tc.wantLine, updated)
+			}
+			if !strings.Contains(updated, `generated_at: "`+genAt+`"`) {
+				t.Errorf("generated_at was altered:\n%s", updated)
+			}
+			if !strings.Contains(updated, "# Body keeping stewardkit-tailored-backend verbatim\n") {
+				t.Errorf("body was altered:\n%s", updated)
+			}
+		})
 	}
 }

@@ -1147,6 +1147,7 @@ type localOverrideTables struct {
 	simplify    map[string]any
 	bar         map[string]any
 	applied     []string
+	warnings    []string
 }
 
 func emptyLocalOverrideTables() localOverrideTables {
@@ -1200,14 +1201,27 @@ func loadLocalOverrideTables(localFile string) (localOverrideTables, error) {
 		return localOverrideTables{}, wrapConfigError(err, "unable to read %s: %v", localFile, err)
 	}
 
-	if filepath.Base(rawLocal) == LegacyLocalConfigFilename {
-		var rErr error
-		rawText, _, rErr = RewriteLegacyTOMLHeaders(rawText, false)
+	isLegacyFile := filepath.Base(rawLocal) == LegacyLocalConfigFilename
+	legacyHeaderWarn := false
+	if isLegacyFile || hasLegacyTOMLRoot(rawText) {
+		rewritten, changed, rErr := RewriteLegacyTOMLHeaders(rawText, false)
 		if rErr != nil {
 			return localOverrideTables{}, rErr
 		}
+		rawText = rewritten
+		legacyHeaderWarn = changed && !isLegacyFile
 	}
+	ov, err := parseLocalOverrideTables(rawText, localFile)
+	if err != nil {
+		return localOverrideTables{}, err
+	}
+	if legacyHeaderWarn {
+		ov.warnings = append(ov.warnings, "legacy [stewardkit] headers in .maldrek.local.toml loaded read-only; run `maldrek sync` to rewrite headers")
+	}
+	return ov, nil
+}
 
+func parseLocalOverrideTables(rawText, localFile string) (localOverrideTables, error) {
 	data, err := decodeTOMLMap(rawText, localFile)
 	if err != nil {
 		return localOverrideTables{}, err
@@ -1354,7 +1368,11 @@ func applyLocalOverrides(baseCfg *Config, localFile string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(ov.applied) == 0 {
+	return applyLocalOverrideTables(baseCfg, ov, localFile)
+}
+
+func applyLocalOverrideTables(baseCfg *Config, ov localOverrideTables, localFile string) (*Config, error) {
+	if len(ov.applied) == 0 && len(ov.warnings) == 0 {
 		return baseCfg, nil
 	}
 
@@ -1446,6 +1464,14 @@ func applyLocalOverrides(baseCfg *Config, localFile string) (*Config, error) {
 	}
 	merged.LocalOverrides = applied
 	merged.UserOverrides = remainingUser
+	if len(merged.LocalOverrides) > 0 || len(ov.warnings) > 0 || filepath.Base(localFile) == LegacyLocalConfigFilename {
+		merged.LocalConfigPath = filepath.Base(localFile)
+	}
+	for _, w := range ov.warnings {
+		if w != "" && !slices.Contains(merged.ConfigWarnings, w) {
+			merged.ConfigWarnings = append(merged.ConfigWarnings, w)
+		}
+	}
 
 	if err := merged.Validate(); err != nil {
 		return nil, err
@@ -1464,6 +1490,37 @@ func resolveLocalConfigPath(dir string) string {
 	return localFile
 }
 
+// ValidateLocalConfigTOML validates raw local-override TOML text in memory
+// (enforcing the exact 51-key allowlist and 32 repo-locked keys) without disk I/O.
+func ValidateLocalConfigTOML(rawText, localFile string) ([]string, error) {
+	base, err := DefaultConfigForProfile("standard")
+	if err != nil {
+		return nil, err
+	}
+	isLegacyFile := filepath.Base(localFile) == LegacyLocalConfigFilename
+	legacyHeaderWarn := false
+	if isLegacyFile || hasLegacyTOMLRoot(rawText) {
+		rewritten, changed, rErr := RewriteLegacyTOMLHeaders(rawText, false)
+		if rErr != nil {
+			return nil, rErr
+		}
+		rawText = rewritten
+		legacyHeaderWarn = changed && !isLegacyFile
+	}
+	ov, err := parseLocalOverrideTables(rawText, localFile)
+	if err != nil {
+		return nil, err
+	}
+	if legacyHeaderWarn {
+		ov.warnings = append(ov.warnings, "legacy [stewardkit] headers in .maldrek.local.toml loaded read-only; run `maldrek sync` to rewrite headers")
+	}
+	merged, err := applyLocalOverrideTables(base, ov, localFile)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Clone(merged.LocalOverrides), nil
+}
+
 // ValidateLocalConfig validates .maldrek.local.toml (falling back to
 // .stewardkit.local.toml if present) and returns active override keys.
 func ValidateLocalConfig(pathOrRepo string) ([]string, error) {
@@ -1471,9 +1528,19 @@ func ValidateLocalConfig(pathOrRepo string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	localFile := LocalConfigPathFor(pathOrRepo)
-	if !isExplicitTOMLPath(pathOrRepo) {
-		localFile = resolveLocalConfigPath(pathOrRepo)
+	expanded, err := ExpandUser(pathOrRepo)
+	if err != nil {
+		return nil, wrapConfigError(err, "unable to resolve local config path %s: %v", pathOrRepo, err)
+	}
+	baseName := filepath.Base(expanded)
+	var localFile string
+	switch {
+	case baseName == LocalConfigFilename || baseName == LegacyLocalConfigFilename:
+		localFile = expanded
+	case isExplicitTOMLPath(expanded):
+		localFile = resolveLocalConfigPath(filepath.Dir(expanded))
+	default:
+		localFile = resolveLocalConfigPath(expanded)
 	}
 	merged, err := applyLocalOverrides(base, localFile)
 	if err != nil {

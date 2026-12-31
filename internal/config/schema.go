@@ -1744,6 +1744,7 @@ type Config struct {
 	UserOverrides                []string
 	LegacyConfigActive           bool
 	LegacyConfigPath             string
+	LocalConfigPath              string
 	LegacySpecialistsActive      bool
 }
 

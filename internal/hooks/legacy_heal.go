@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -18,6 +19,8 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
 	"github.com/mitchell-abbott/maldrek/v3/internal/markers"
 	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
+	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
+	"github.com/mitchell-abbott/maldrek/v3/internal/templates"
 )
 
 const (
@@ -28,6 +31,8 @@ const (
 	legacyClineManagedHookSentinel = "# stewardkit:managed-hook"
 	legacyAntigravityHookName      = "stewardkit-guard"
 	legacyKiroUserHooksRel         = ".kiro/hooks/stewardkit.json"
+	legacyCopilotRepoHooksRel      = ".github/hooks/stewardkit.json"
+	legacyClaudeMarketplaceToken   = "stewardkit@stewardkit"
 	legacyHealedSentinelRel        = "legacy-healed.json"
 	maxLegacySentinelBytes         = 64 * 1024
 )
@@ -181,25 +186,87 @@ type skillBaseDirEntry struct {
 func collectGlobalSkillBaseDirs(resolveOpts config.ResolveOptions) []skillBaseDirEntry {
 	seen := make(map[string]bool)
 	var out []skillBaseDirEntry
+	addBase := func(raw, harnessID string) {
+		cleaned := strings.TrimSpace(raw)
+		if cleaned == "" {
+			return
+		}
+		cleaned = filepath.Clean(cleaned)
+		if seen[cleaned] {
+			return
+		}
+		seen[cleaned] = true
+		out = append(out, skillBaseDirEntry{dir: cleaned, harness: harnessID})
+	}
 	for _, spec := range harnesses.AllSpecs() {
 		paths, err := harnesses.ResolveSpecPaths(spec, resolveOpts)
 		if err != nil {
 			continue
 		}
-		for _, base := range []string{paths.GlobalDir, paths.GlobalAltDir} {
-			cleaned := strings.TrimSpace(base)
-			if cleaned == "" {
-				continue
-			}
-			cleaned = filepath.Clean(cleaned)
-			if seen[cleaned] {
-				continue
-			}
-			seen[cleaned] = true
-			out = append(out, skillBaseDirEntry{dir: cleaned, harness: spec.ID})
+		addBase(paths.GlobalDir, spec.ID)
+		addBase(paths.GlobalAltDir, spec.ID)
+		for _, specDir := range paths.SpecialistSkillDirs {
+			addBase(specDir, spec.ID)
 		}
 	}
 	return out
+}
+
+type globalRuleTarget struct {
+	harnessID  string
+	legacyPath string
+	targetPath string
+	renamed    bool
+}
+
+func collectGlobalRuleTargets(home string, resolveOpts config.ResolveOptions) []globalRuleTarget {
+	seen := make(map[string]bool)
+	var out []globalRuleTarget
+	for _, spec := range harnesses.AllSpecs() {
+		paths, err := harnesses.ResolveSpecPaths(spec, resolveOpts)
+		if err != nil || strings.TrimSpace(paths.GlobalRulesPath) == "" {
+			continue
+		}
+		targetPath := filepath.Clean(paths.GlobalRulesPath)
+		switch spec.ID {
+		case "roo":
+			legacyPath := filepath.Join(home, filepath.FromSlash(".roo/rules/stewardkit.md"))
+			key := legacyPath + "->" + targetPath
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, globalRuleTarget{harnessID: spec.ID, legacyPath: legacyPath, targetPath: targetPath, renamed: true})
+		case "kiro":
+			legacyPath := filepath.Join(home, filepath.FromSlash(".kiro/steering/stewardkit.md"))
+			key := legacyPath + "->" + targetPath
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, globalRuleTarget{harnessID: spec.ID, legacyPath: legacyPath, targetPath: targetPath, renamed: true})
+		default:
+			if seen[targetPath] {
+				continue
+			}
+			seen[targetPath] = true
+			out = append(out, globalRuleTarget{harnessID: spec.ID, legacyPath: targetPath, targetPath: targetPath, renamed: false})
+		}
+	}
+	return out
+}
+
+func resolveLegacyTailoredCachePaths(resolveOpts config.ResolveOptions) (parentDir, tailoredDir string) {
+	cacheBase, err := skills.ResolveTailorCacheBase(skills.TailorStoreOptions{
+		HomeDir:  resolveOpts.HomeDir,
+		Env:      resolveOpts.Env,
+		Platform: resolveOpts.Platform,
+	})
+	if err != nil || strings.TrimSpace(cacheBase) == "" {
+		return "", ""
+	}
+	parent := filepath.Join(filepath.Clean(cacheBase), config.LegacyDirName)
+	return parent, filepath.Join(parent, "tailored")
 }
 
 func resolveLegacySentinelPath(resolveOpts config.ResolveOptions) (stateRoot, sentinelPath string) {
@@ -242,9 +309,25 @@ func matchesSentinelFingerprint(path string, sentinel map[string]legacyFileFinge
 }
 
 func collectProbedLegacyFiles(home string, opts LegacyHealOptions) []string {
+	resolveOpts := config.ResolveOptions{
+		HomeDir:  opts.HomeDir,
+		Env:      opts.Env,
+		Platform: opts.Platform,
+	}
 	var files []string
+	seen := make(map[string]bool)
+	add := func(p string) {
+		p = filepath.Clean(p)
+		if !seen[p] {
+			seen[p] = true
+			files = append(files, p)
+		}
+	}
+	for _, rt := range collectGlobalRuleTargets(home, resolveOpts) {
+		add(rt.legacyPath)
+	}
 	for _, rel := range legacyGlobalRuleFiles {
-		files = append(files, filepath.Join(home, filepath.FromSlash(rel)))
+		add(filepath.Join(home, filepath.FromSlash(rel)))
 	}
 	for _, capEntry := range HarnessHookRegistry() {
 		if capEntry.Status != HarnessHookSupported || capEntry.UserPathRel == "" {
@@ -256,11 +339,11 @@ func collectProbedLegacyFiles(home string, opts LegacyHealOptions) []string {
 		}
 		if capEntry.ID == "cline" {
 			for _, ev := range canonicalClineEvents {
-				files = append(files, filepath.Join(p, ev))
+				add(filepath.Join(p, ev))
 			}
 			continue
 		}
-		files = append(files, p)
+		add(p)
 	}
 	return files
 }
@@ -303,7 +386,8 @@ func isLegacyAntigravityPluginArtifact(legacyDir string) bool {
 		if _, statErr := os.Stat(legacyDir); errors.Is(statErr, os.ErrNotExist) {
 			return true
 		}
-		return pluginJSONHasNameFollowingRoot(legacyDir, config.LegacyDirName)
+		return pluginJSONHasNameFollowingRoot(legacyDir, config.LegacyDirName) ||
+			pluginJSONHasNameFollowingRoot(legacyDir, "maldrek")
 	}
 	return info.IsDir() && pluginJSONHasName(legacyDir, config.LegacyDirName)
 }
@@ -328,6 +412,12 @@ func HasLegacyUserArtifacts(opts LegacyHealOptions) bool {
 		return true
 	}
 
+	if _, legacyTailored := resolveLegacyTailoredCachePaths(resolveOpts); legacyTailored != "" {
+		if info, err := os.Lstat(legacyTailored); err == nil && info.IsDir() && !fsutil.IsInfoSymlinkOrJunction(info) {
+			return true
+		}
+	}
+
 	home := resolveLegacyHomeDir(opts)
 	if home == "" {
 		return false
@@ -348,8 +438,8 @@ func HasLegacyUserArtifacts(opts LegacyHealOptions) bool {
 
 	sentinel := loadLegacyHealedSentinel(resolveOpts)
 
-	for _, rel := range legacyGlobalRuleFiles {
-		rulePath := filepath.Join(home, filepath.FromSlash(rel))
+	for _, rt := range collectGlobalRuleTargets(home, resolveOpts) {
+		rulePath := rt.legacyPath
 		info, err := os.Lstat(rulePath)
 		if err != nil || !info.Mode().IsRegular() || fsutil.IsInfoSymlinkOrJunction(info) {
 			continue
@@ -357,7 +447,7 @@ func HasLegacyUserArtifacts(opts LegacyHealOptions) bool {
 		if matchesSentinelFingerprint(rulePath, sentinel) {
 			continue
 		}
-		raw, err := fsutil.ReadRegularUTF8Bounded(rulePath, maxLegacySentinelBytes)
+		raw, err := fsutil.ReadRegularUTF8Bounded(rulePath, MaxHookSettingsBytes)
 		if err != nil {
 			continue
 		}
@@ -468,16 +558,19 @@ func HealLegacyUserInstallation(ctx context.Context, opts LegacyHealOptions) (*L
 		// 4. Remove ONLY the exact 5 legacy bundled skill dirs across all 19 harnesses.
 		healLegacyBundledSkills(resolveOpts, opts.DryRun, report)
 
-		// 5. Clean legacy global rules (.roo/rules/stewardkit.md, .kiro/steering/stewardkit.md).
-		healLegacyGlobalRules(home, opts.DryRun, report)
+		// 5. Upgrade all 15 global rule targets (13 in-place + Roo/Kiro opt-in preserving).
+		healLegacyGlobalRulesWithOpts(home, resolveOpts, opts.DryRun, report)
+
+		// 6. Prune stale <cacheBase>/stewardkit/tailored (+ empty parent).
+		healLegacyTailoredCache(resolveOpts, opts.DryRun, report)
 	}
 
-	// 6. Rewrite untracked .git/hooks/{pre-commit,pre-push,commit-msg} if RepoRoot provided.
+	// 7. Rewrite untracked .git/hooks/{pre-commit,pre-push,commit-msg} if RepoRoot provided.
 	if strings.TrimSpace(opts.RepoRoot) != "" {
-		healLegacyRepoGitHooks(ctx, opts.RepoRoot, opts, report)
+		healLegacyRepoGitHooksWithCheck(ctx, opts.RepoRoot, false, opts, report)
 	}
 
-	// 7. Record stat-fingerprint sentinel so subsequent invocations stay <1ms.
+	// 8. Record stat-fingerprint sentinel so subsequent invocations stay <1ms.
 	recordLegacyHealedSentinel(resolveOpts, home, opts, report)
 
 	return report, nil
@@ -842,7 +935,8 @@ func healLegacyAntigravityPluginDir(home string, dryRun bool, report *LegacyHeal
 	if fsutil.IsInfoSymlinkOrJunction(info) {
 		_, statErr := os.Stat(legacyDir)
 		isBroken := errors.Is(statErr, os.ErrNotExist)
-		if !isBroken && !pluginJSONHasNameFollowingRoot(legacyDir, config.LegacyDirName) {
+		if !isBroken && !pluginJSONHasNameFollowingRoot(legacyDir, config.LegacyDirName) &&
+			!pluginJSONHasNameFollowingRoot(legacyDir, "maldrek") {
 			report.Warnings = append(report.Warnings, fmt.Sprintf("refusing to unlink symlinked legacy plugin path %s pointing to non-stewardkit target", prescreens.RedactSecretsInText(legacyDir)))
 			return
 		}
@@ -955,8 +1049,14 @@ func healLegacyBundledSkills(resolveOpts config.ResolveOptions, dryRun bool, rep
 }
 
 func healLegacyGlobalRules(home string, dryRun bool, report *LegacyHealReport) {
-	for _, rel := range legacyGlobalRuleFiles {
-		rulePath := filepath.Join(home, filepath.FromSlash(rel))
+	healLegacyGlobalRulesWithOpts(home, config.ResolveOptions{HomeDir: home}, dryRun, report)
+}
+
+func healLegacyGlobalRulesWithOpts(home string, resolveOpts config.ResolveOptions, dryRun bool, report *LegacyHealReport) {
+	stdCfg := defaultGlobalConfig()
+	blockBody := templates.RenderRulesBlock(stdCfg)
+	for _, rt := range collectGlobalRuleTargets(home, resolveOpts) {
+		rulePath := rt.legacyPath
 		info, err := os.Lstat(rulePath)
 		if err != nil || !info.Mode().IsRegular() || fsutil.IsInfoSymlinkOrJunction(info) {
 			continue
@@ -966,6 +1066,39 @@ func healLegacyGlobalRules(home string, dryRun bool, report *LegacyHealReport) {
 			report.Warnings = append(report.Warnings, fmt.Sprintf("unable to read legacy global rule %s: %s", prescreens.RedactSecretsInText(rulePath), prescreens.RedactSecretsInText(rerr.Error())))
 			continue
 		}
+		if !markers.HasLegacyMarkers(raw) {
+			continue
+		}
+		if !rt.renamed {
+			swapped, _ := markers.SwapLegacyMarkers(raw)
+			updated, uerr := markers.UpsertManagedBlock(swapped, blockBody, rulePath)
+			if uerr != nil {
+				report.Warnings = append(report.Warnings, fmt.Sprintf("malformed legacy markers in global rule %s: %s", prescreens.RedactSecretsInText(rulePath), prescreens.RedactSecretsInText(uerr.Error())))
+				continue
+			}
+			if updated == raw {
+				continue
+			}
+			report.Triggered = true
+			if !dryRun {
+				if err := fsutil.WriteFileAtomic(rulePath, []byte(updated), info.Mode().Perm()); err != nil {
+					report.Warnings = append(report.Warnings, fmt.Sprintf("unable to upgrade legacy global rule %s: %s", prescreens.RedactSecretsInText(rulePath), prescreens.RedactSecretsInText(err.Error())))
+					continue
+				}
+			}
+			report.Actions = append(report.Actions, LegacyHealAction{
+				Category: "legacy_rule",
+				Harness:  rt.harnessID,
+				Source:   rulePath,
+				Target:   rulePath,
+				Action:   healActionName("upgraded", dryRun),
+			})
+			continue
+		}
+
+		// Renamed global rule targets (Roo, Kiro): FIRST upsert v3 managed block
+		// into targetPath (preserving --with-global-rules opt-in and any existing
+		// user prose), THEN strip the legacy block from legacyPath.
 		cleaned, removed, merr := markers.RemoveLegacyManagedBlock(raw, rulePath)
 		if merr != nil {
 			report.Warnings = append(report.Warnings, fmt.Sprintf("malformed legacy markers in global rule %s: %s", prescreens.RedactSecretsInText(rulePath), prescreens.RedactSecretsInText(merr.Error())))
@@ -974,7 +1107,38 @@ func healLegacyGlobalRules(home string, dryRun bool, report *LegacyHealReport) {
 		if !removed {
 			continue
 		}
+		targetPath := rt.targetPath
+		existingTarget := ""
+		targetPerm := os.FileMode(0o644)
+		if tInfo, tErr := os.Lstat(targetPath); tErr == nil {
+			if fsutil.IsInfoSymlinkOrJunction(tInfo) || !tInfo.Mode().IsRegular() {
+				report.Warnings = append(report.Warnings, fmt.Sprintf("refusing symlink or non-regular target global rule %s", prescreens.RedactSecretsInText(targetPath)))
+				continue
+			}
+			targetPerm = tInfo.Mode().Perm()
+			tRaw, trErr := fsutil.ReadRegularUTF8Bounded(targetPath, MaxHookSettingsBytes)
+			if trErr != nil {
+				report.Warnings = append(report.Warnings, fmt.Sprintf("unable to read target global rule %s: %s", prescreens.RedactSecretsInText(targetPath), prescreens.RedactSecretsInText(trErr.Error())))
+				continue
+			}
+			existingTarget = tRaw
+		}
+		updatedTarget, uerr := markers.UpsertManagedBlock(existingTarget, blockBody, targetPath)
+		if uerr != nil {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("unable to upsert target global rule %s: %s", prescreens.RedactSecretsInText(targetPath), prescreens.RedactSecretsInText(uerr.Error())))
+			continue
+		}
 		report.Triggered = true
+		if !dryRun {
+			if err := os.MkdirAll(filepath.Dir(targetPath), 0o700); err != nil {
+				report.Warnings = append(report.Warnings, fmt.Sprintf("unable to create dir for global rule %s: %s", prescreens.RedactSecretsInText(targetPath), prescreens.RedactSecretsInText(err.Error())))
+				continue
+			}
+			if err := fsutil.WriteFileAtomic(targetPath, []byte(updatedTarget), targetPerm); err != nil {
+				report.Warnings = append(report.Warnings, fmt.Sprintf("unable to write target global rule %s: %s", prescreens.RedactSecretsInText(targetPath), prescreens.RedactSecretsInText(err.Error())))
+				continue
+			}
+		}
 		if strings.TrimSpace(cleaned) == "" {
 			if !dryRun {
 				if err := os.Remove(rulePath); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -982,11 +1146,6 @@ func healLegacyGlobalRules(home string, dryRun bool, report *LegacyHealReport) {
 					continue
 				}
 			}
-			report.Actions = append(report.Actions, LegacyHealAction{
-				Category: "legacy_rule",
-				Source:   rulePath,
-				Action:   healActionName("removed", dryRun),
-			})
 		} else {
 			if !dryRun {
 				if err := fsutil.WriteFileAtomic(rulePath, []byte(cleaned), info.Mode().Perm()); err != nil {
@@ -994,14 +1153,50 @@ func healLegacyGlobalRules(home string, dryRun bool, report *LegacyHealReport) {
 					continue
 				}
 			}
-			report.Actions = append(report.Actions, LegacyHealAction{
-				Category: "legacy_rule",
-				Source:   rulePath,
-				Target:   rulePath,
-				Action:   healActionName("stripped_markers", dryRun),
-			})
+		}
+		report.Actions = append(report.Actions, LegacyHealAction{
+			Category: "legacy_rule",
+			Harness:  rt.harnessID,
+			Source:   rulePath,
+			Target:   targetPath,
+			Action:   healActionName("migrated", dryRun),
+		})
+	}
+}
+
+func healLegacyTailoredCache(resolveOpts config.ResolveOptions, dryRun bool, report *LegacyHealReport) {
+	parentDir, tailoredDir := resolveLegacyTailoredCachePaths(resolveOpts)
+	if tailoredDir == "" {
+		return
+	}
+	info, err := os.Lstat(tailoredDir)
+	if err != nil {
+		return
+	}
+	if fsutil.IsInfoSymlinkOrJunction(info) {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("refusing to remove symlinked legacy tailored cache %s", prescreens.RedactSecretsInText(tailoredDir)))
+		return
+	}
+	if !info.IsDir() {
+		return
+	}
+	report.Triggered = true
+	if !dryRun {
+		if err := fsutil.RemoveDirNoFollow(tailoredDir); err != nil {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("unable to remove legacy tailored cache %s: %s", prescreens.RedactSecretsInText(tailoredDir), prescreens.RedactSecretsInText(err.Error())))
+			return
+		}
+		if pInfo, pErr := os.Lstat(parentDir); pErr == nil && pInfo.IsDir() && !fsutil.IsInfoSymlinkOrJunction(pInfo) {
+			if entries, rErr := os.ReadDir(parentDir); rErr == nil && len(entries) == 0 {
+				_ = os.Remove(parentDir)
+			}
 		}
 	}
+	report.Actions = append(report.Actions, LegacyHealAction{
+		Category: "legacy_cache",
+		Source:   tailoredDir,
+		Action:   healActionName("removed", dryRun),
+	})
 }
 
 func resolveGitHooksDirPureFS(repoRoot string) string {
@@ -1013,6 +1208,33 @@ func resolveGitHooksDirPureFS(repoRoot string) string {
 		return filepath.Join(dirs.GitDir, "hooks")
 	}
 	return ""
+}
+
+func resolveGitHooksDirWithFallback(ctx context.Context, repoRoot string) string {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, resolved, err := resolveGitHooksDir(ctx, repoRoot); err == nil && strings.TrimSpace(resolved) != "" {
+		return resolved
+	}
+	return resolveGitHooksDirPureFS(repoRoot)
+}
+
+func listLegacyGitHooksInDir(hooksDir string) []string {
+	names := []string{}
+	for _, hookName := range ManagedGitHooks {
+		fullPath := filepath.Join(hooksDir, hookName)
+		info, statErr := os.Lstat(fullPath)
+		if statErr != nil || !info.Mode().IsRegular() || fsutil.IsInfoSymlinkOrJunction(info) {
+			continue
+		}
+		raw, readErr := fsutil.ReadRegularUTF8Bounded(fullPath, maxHookFileBytes)
+		if readErr == nil && strings.Contains(raw, LegacyManagedHookMarker) {
+			names = append(names, hookName)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 // HasLegacyGitHooks performs a pure-FS (zero subprocess) check for legacy
@@ -1027,24 +1249,34 @@ func HasLegacyGitHooks(repoRoot string) bool {
 	if hooksDir == "" {
 		return false
 	}
-	for _, hookName := range ManagedGitHooks {
-		fullPath := filepath.Join(hooksDir, hookName)
-		info, statErr := os.Lstat(fullPath)
-		if statErr != nil || !info.Mode().IsRegular() || fsutil.IsInfoSymlinkOrJunction(info) {
-			continue
-		}
-		raw, readErr := fsutil.ReadRegularUTF8Bounded(fullPath, maxHookFileBytes)
-		if readErr == nil && strings.Contains(raw, LegacyManagedHookMarker) {
-			return true
-		}
+	return len(listLegacyGitHooksInDir(hooksDir)) > 0
+}
+
+// HasLegacyGitHooksWithContext inspects untracked git hook shims honoring
+// core.hooksPath (via resolveGitHooksDir with fallback to resolveGitHooksDirPureFS)
+// and returns the legacy hook names and whether any were found. Strictly read-only.
+func HasLegacyGitHooksWithContext(ctx context.Context, repoRoot string) ([]string, bool) {
+	if strings.TrimSpace(repoRoot) == "" {
+		return []string{}, false
 	}
-	return false
+	hooksDir := resolveGitHooksDirWithFallback(ctx, repoRoot)
+	if hooksDir == "" {
+		return []string{}, false
+	}
+	names := listLegacyGitHooksInDir(hooksDir)
+	return names, len(names) > 0
 }
 
 // HealLegacyGitHooks rewrites only untracked legacy .git/hooks/{pre-commit,pre-push,commit-msg}
 // shims containing LegacyManagedHookMarker inside repoRoot without touching $HOME.
 // It returns non-nil slices of actions and warnings.
 func HealLegacyGitHooks(ctx context.Context, repoRoot string, dryRun bool) ([]LegacyHealAction, []string) {
+	return HealLegacyGitHooksWithOptions(ctx, repoRoot, false, dryRun)
+}
+
+// HealLegacyGitHooksWithOptions extends HealLegacyGitHooks with check-only mode
+// and honors git core.hooksPath (falling back to pure-FS resolution).
+func HealLegacyGitHooksWithOptions(ctx context.Context, repoRoot string, check, dryRun bool) ([]LegacyHealAction, []string) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -1055,11 +1287,15 @@ func HealLegacyGitHooks(ctx context.Context, repoRoot string, dryRun bool) ([]Le
 	if strings.TrimSpace(repoRoot) == "" {
 		return report.Actions, report.Warnings
 	}
-	healLegacyRepoGitHooks(ctx, repoRoot, LegacyHealOptions{RepoRoot: repoRoot, DryRun: dryRun}, report)
+	healLegacyRepoGitHooksWithCheck(ctx, repoRoot, check, LegacyHealOptions{RepoRoot: repoRoot, DryRun: dryRun}, report)
 	return report.Actions, report.Warnings
 }
 
 func healLegacyRepoGitHooks(ctx context.Context, repoRoot string, opts LegacyHealOptions, report *LegacyHealReport) {
+	healLegacyRepoGitHooksWithCheck(ctx, repoRoot, false, opts, report)
+}
+
+func healLegacyRepoGitHooksWithCheck(ctx context.Context, repoRoot string, check bool, opts LegacyHealOptions, report *LegacyHealReport) {
 	if cfg, err := config.Load(ctx, repoRoot, config.LoadOptions{
 		SkipGitContext: true,
 		HomeDir:        opts.HomeDir,
@@ -1068,13 +1304,9 @@ func healLegacyRepoGitHooks(ctx context.Context, repoRoot string, opts LegacyHea
 	}); err == nil && cfg != nil && cfg.Mode == config.ModeExcluded {
 		return
 	}
-	hooksDir := resolveGitHooksDirPureFS(repoRoot)
+	hooksDir := resolveGitHooksDirWithFallback(ctx, repoRoot)
 	if hooksDir == "" {
-		_, resolved, err := resolveGitHooksDir(ctx, repoRoot)
-		if err != nil {
-			return
-		}
-		hooksDir = resolved
+		return
 	}
 	for _, hookName := range ManagedGitHooks {
 		fullPath := filepath.Join(hooksDir, hookName)
@@ -1087,7 +1319,10 @@ func healLegacyRepoGitHooks(ctx context.Context, repoRoot string, opts LegacyHea
 			continue
 		}
 		report.Triggered = true
-		if !opts.DryRun {
+		action := healActionName("rewritten", opts.DryRun)
+		if check {
+			action = "drift"
+		} else if !opts.DryRun {
 			script := renderManagedHookScript(hookName)
 			if werr := fsutil.WriteFileAtomic(fullPath, []byte(script), info.Mode().Perm()); werr != nil {
 				report.Warnings = append(report.Warnings, fmt.Sprintf("unable to rewrite legacy git hook %s: %s", prescreens.RedactSecretsInText(fullPath), prescreens.RedactSecretsInText(werr.Error())))
@@ -1098,7 +1333,576 @@ func healLegacyRepoGitHooks(ctx context.Context, repoRoot string, opts LegacyHea
 			Category: "git_hook",
 			Source:   fullPath,
 			Target:   fullPath,
-			Action:   healActionName("rewritten", opts.DryRun),
+			Action:   action,
 		})
 	}
+}
+
+// HasLegacyClaudeMarketplacePlugin performs a bounded read-only inspection of
+// ~/.claude/settings.json and ~/.claude/plugins/installed_plugins.json for
+// "stewardkit@stewardkit". Returns (true, filePath) when detected.
+func HasLegacyClaudeMarketplacePlugin(opts LegacyHealOptions) (bool, string) {
+	home := resolveLegacyHomeDir(opts)
+	if home == "" {
+		return false, ""
+	}
+	candidates := []string{
+		filepath.Join(home, ".claude", "settings.json"),
+		filepath.Join(home, ".claude", "plugins", "installed_plugins.json"),
+	}
+	for _, p := range candidates {
+		info, err := os.Lstat(p)
+		if err != nil || !info.Mode().IsRegular() || fsutil.IsInfoSymlinkOrJunction(info) {
+			continue
+		}
+		raw, rerr := fsutil.ReadRegularUTF8Bounded(p, MaxHookSettingsBytes)
+		if rerr != nil {
+			continue
+		}
+		if strings.Contains(raw, legacyClaudeMarketplaceToken) {
+			return true, p
+		}
+	}
+	return false, ""
+}
+
+// InspectLegacyRepoHarnessHooks returns sorted repo-relative paths of existing
+// repo-level harness hook files (across all 13 RepoPathRel targets + legacy
+// .github/hooks/stewardkit.json and .kiro/hooks/stewardkit.json) containing
+// legacy StewardKit hook tokens. Strictly read-only.
+func InspectLegacyRepoHarnessHooks(repoRoot string) []string {
+	if strings.TrimSpace(repoRoot) == "" {
+		return []string{}
+	}
+	resolvedRoot, err := resolveHookRepoRoot(repoRoot)
+	if err != nil {
+		return []string{}
+	}
+	seen := make(map[string]bool)
+	out := []string{}
+	add := func(rel string) {
+		norm := filepath.ToSlash(rel)
+		if !seen[norm] {
+			seen[norm] = true
+			out = append(out, norm)
+		}
+	}
+
+	for _, rel := range []string{legacyCopilotRepoHooksRel, legacyKiroUserHooksRel} {
+		fullPath := filepath.Join(resolvedRoot, filepath.FromSlash(rel))
+		info, lerr := os.Lstat(fullPath)
+		if lerr != nil || !info.Mode().IsRegular() || fsutil.IsInfoSymlinkOrJunction(info) {
+			continue
+		}
+		raw, rerr := fsutil.ReadRegularUTF8Bounded(fullPath, MaxHookSettingsBytes)
+		if rerr == nil && strings.Contains(raw, legacyHookCmdPrefix) {
+			add(rel)
+		}
+	}
+
+	for _, capEntry := range HarnessHookRegistry() {
+		if capEntry.Status != HarnessHookSupported || capEntry.RepoPathRel == "" {
+			continue
+		}
+		targetPath := filepath.Join(resolvedRoot, filepath.FromSlash(capEntry.RepoPathRel))
+		switch capEntry.ConfigKind {
+		case "json":
+			info, lerr := os.Lstat(targetPath)
+			if lerr != nil || !info.Mode().IsRegular() || fsutil.IsInfoSymlinkOrJunction(info) {
+				continue
+			}
+			raw, rerr := fsutil.ReadRegularUTF8Bounded(targetPath, MaxHookSettingsBytes)
+			if rerr != nil {
+				continue
+			}
+			hasLegacy := strings.Contains(raw, legacyHookCmdPrefix) ||
+				(capEntry.ID == "antigravity" && strings.Contains(raw, legacyAntigravityHookName))
+			if hasLegacy {
+				add(capEntry.RepoPathRel)
+			}
+		case "yaml":
+			info, lerr := os.Lstat(targetPath)
+			if lerr != nil || !info.Mode().IsRegular() || fsutil.IsInfoSymlinkOrJunction(info) {
+				continue
+			}
+			raw, rerr := fsutil.ReadRegularUTF8Bounded(targetPath, MaxHookSettingsBytes)
+			if rerr == nil && strings.Contains(raw, legacyHookCmdPrefix) {
+				add(capEntry.RepoPathRel)
+			}
+		case "script":
+			for _, ev := range canonicalClineEvents {
+				scriptRel := filepath.ToSlash(filepath.Join(filepath.FromSlash(capEntry.RepoPathRel), ev))
+				scriptPath := filepath.Join(targetPath, ev)
+				info, lerr := os.Lstat(scriptPath)
+				if lerr != nil || !info.Mode().IsRegular() || fsutil.IsInfoSymlinkOrJunction(info) {
+					continue
+				}
+				raw, rerr := fsutil.ReadRegularUTF8Bounded(scriptPath, MaxHookSettingsBytes)
+				if rerr == nil && (hasExactLine(raw, legacyClineManagedHookSentinel) || strings.Contains(raw, legacyHookCmdPrefix)) {
+					add(scriptRel)
+				}
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// MigrateAndRefreshRepoHarnessHooks inspects all 13 supported repo-level
+// harness hook paths from HarnessHookRegistry(). For existing files/dirs that
+// contain legacy StewardKit hooks or Maldrek-managed hooks, it rewrites legacy
+// tokens first (avoiding duplicate entries) and upgrades drifted events/matchers
+// via InstallHarnessHooks while preserving all custom user hooks & YAML comments.
+// Never creates hook files for harnesses not already configured in the repo.
+func MigrateAndRefreshRepoHarnessHooks(
+	ctx context.Context,
+	repoRoot string,
+	cfg *config.Config,
+	check, dryRun bool,
+) ([]LegacyHealAction, []string) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	actions := []LegacyHealAction{}
+	warnings := []string{}
+	if strings.TrimSpace(repoRoot) == "" {
+		return actions, warnings
+	}
+	if cfg != nil && cfg.Mode == config.ModeExcluded {
+		return actions, warnings
+	}
+	resolvedRoot, err := resolveHookRepoRoot(repoRoot)
+	if err != nil {
+		warnings = append(warnings, fmt.Sprintf("unable to resolve repo root for harness hook migration: %s", prescreens.RedactSecretsInText(err.Error())))
+		return actions, warnings
+	}
+
+	// 1. Handle renamed legacy repo hook files (.github/hooks/stewardkit.json -> maldrek.json,
+	//    .kiro/hooks/stewardkit.json -> maldrek.json).
+	renamedLegacy := []struct {
+		harnessID string
+		legacyRel string
+		targetRel string
+	}{
+		{harnessID: "copilot", legacyRel: legacyCopilotRepoHooksRel, targetRel: ".github/hooks/maldrek.json"},
+		{harnessID: "kiro", legacyRel: legacyKiroUserHooksRel, targetRel: ".kiro/hooks/maldrek.json"},
+	}
+	for _, item := range renamedLegacy {
+		legacyPath := filepath.Join(resolvedRoot, filepath.FromSlash(item.legacyRel))
+		targetPath := filepath.Join(resolvedRoot, filepath.FromSlash(item.targetRel))
+		info, lerr := os.Lstat(legacyPath)
+		if lerr != nil || !info.Mode().IsRegular() || fsutil.IsInfoSymlinkOrJunction(info) {
+			continue
+		}
+		raw, rerr := fsutil.ReadRegularUTF8Bounded(legacyPath, MaxHookSettingsBytes)
+		if rerr != nil {
+			warnings = append(warnings, fmt.Sprintf("unable to read legacy %s hooks %s: %s", item.harnessID, item.legacyRel, prescreens.RedactSecretsInText(rerr.Error())))
+			continue
+		}
+		if !strings.Contains(raw, legacyHookCmdPrefix) {
+			continue
+		}
+		if check {
+			actions = append(actions, LegacyHealAction{
+				Category: "repo_hook",
+				Harness:  item.harnessID,
+				Source:   item.legacyRel,
+				Target:   item.targetRel,
+				Action:   "drift",
+			})
+			continue
+		}
+		if dryRun {
+			actions = append(actions, LegacyHealAction{
+				Category: "repo_hook",
+				Harness:  item.harnessID,
+				Source:   item.legacyRel,
+				Target:   item.targetRel,
+				Action:   "would_migrate",
+			})
+			continue
+		}
+		updated, changed, jerr := rewriteJSONLegacyHooks(raw, item.harnessID)
+		if jerr != nil {
+			warnings = append(warnings, fmt.Sprintf("unable to parse legacy %s hooks %s: %s", item.harnessID, item.legacyRel, prescreens.RedactSecretsInText(jerr.Error())))
+			continue
+		}
+		if !changed {
+			continue
+		}
+		if !pathExistsNoFollow(targetPath) {
+			if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
+				warnings = append(warnings, fmt.Sprintf("unable to create %s hooks dir: %s", item.harnessID, prescreens.RedactSecretsInText(err.Error())))
+				continue
+			}
+			if err := fsutil.WriteFileAtomic(targetPath, updated, info.Mode().Perm()); err != nil {
+				warnings = append(warnings, fmt.Sprintf("unable to write %s hooks %s: %s", item.harnessID, item.targetRel, prescreens.RedactSecretsInText(err.Error())))
+				continue
+			}
+		}
+		if err := os.Remove(legacyPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			warnings = append(warnings, fmt.Sprintf("unable to remove legacy %s hooks %s: %s", item.harnessID, item.legacyRel, prescreens.RedactSecretsInText(err.Error())))
+			continue
+		}
+		actions = append(actions, LegacyHealAction{
+			Category: "repo_hook",
+			Harness:  item.harnessID,
+			Source:   item.legacyRel,
+			Target:   item.targetRel,
+			Action:   "migrated",
+		})
+	}
+
+	// 2. Iterate all 13 supported repo-level harness hook targets.
+	for _, capEntry := range HarnessHookRegistry() {
+		if capEntry.Status != HarnessHookSupported || capEntry.RepoPathRel == "" {
+			continue
+		}
+		targetPath := filepath.Join(resolvedRoot, filepath.FromSlash(capEntry.RepoPathRel))
+		switch capEntry.ConfigKind {
+		case "json":
+			info, lerr := os.Lstat(targetPath)
+			if lerr != nil || !info.Mode().IsRegular() || fsutil.IsInfoSymlinkOrJunction(info) {
+				continue
+			}
+			raw, rerr := fsutil.ReadRegularUTF8Bounded(targetPath, MaxHookSettingsBytes)
+			if rerr != nil {
+				warnings = append(warnings, fmt.Sprintf("unable to read %s repo hooks %s: %s", capEntry.ID, capEntry.RepoPathRel, prescreens.RedactSecretsInText(rerr.Error())))
+				continue
+			}
+			hasLegacy := strings.Contains(raw, legacyHookCmdPrefix) ||
+				(capEntry.ID == "antigravity" && strings.Contains(raw, legacyAntigravityHookName))
+			hasMaldrek := strings.Contains(raw, maldrekHookCmdPrefix) ||
+				(capEntry.ID == "antigravity" && strings.Contains(raw, antigravityMaldrekHookName))
+			if !hasLegacy && !hasMaldrek {
+				continue
+			}
+			if check {
+				if hasLegacy {
+					actions = append(actions, LegacyHealAction{
+						Category: "repo_hook",
+						Harness:  capEntry.ID,
+						Source:   capEntry.RepoPathRel,
+						Target:   capEntry.RepoPathRel,
+						Action:   "drift",
+					})
+					continue
+				}
+				chk, cerr := CheckHarnessHooks(ctx, resolvedRoot, HarnessHookOptions{
+					Harness:      capEntry.ID,
+					Config:       cfg,
+					SettingsPath: targetPath,
+				})
+				if cerr == nil && chk != nil && chk.Action == HarnessActionDrifted {
+					actions = append(actions, LegacyHealAction{
+						Category: "repo_hook",
+						Harness:  capEntry.ID,
+						Source:   capEntry.RepoPathRel,
+						Target:   capEntry.RepoPathRel,
+						Action:   "drift",
+					})
+				}
+				continue
+			}
+			if dryRun {
+				if hasLegacy {
+					actions = append(actions, LegacyHealAction{
+						Category: "repo_hook",
+						Harness:  capEntry.ID,
+						Source:   capEntry.RepoPathRel,
+						Target:   capEntry.RepoPathRel,
+						Action:   "would_rewrite",
+					})
+					continue
+				}
+				chk, cerr := CheckHarnessHooks(ctx, resolvedRoot, HarnessHookOptions{
+					Harness:      capEntry.ID,
+					Config:       cfg,
+					SettingsPath: targetPath,
+				})
+				if cerr == nil && chk != nil && chk.Action == HarnessActionDrifted {
+					actions = append(actions, LegacyHealAction{
+						Category: "repo_hook",
+						Harness:  capEntry.ID,
+						Source:   capEntry.RepoPathRel,
+						Target:   capEntry.RepoPathRel,
+						Action:   "would_refresh",
+					})
+				}
+				continue
+			}
+			rewrote := false
+			if hasLegacy {
+				updated, changed, jerr := rewriteJSONLegacyHooks(raw, capEntry.ID)
+				if jerr != nil {
+					warnings = append(warnings, fmt.Sprintf("unable to parse %s repo hooks %s: %s", capEntry.ID, capEntry.RepoPathRel, prescreens.RedactSecretsInText(jerr.Error())))
+					continue
+				}
+				if changed {
+					if err := fsutil.WriteFileAtomic(targetPath, updated, info.Mode().Perm()); err != nil {
+						warnings = append(warnings, fmt.Sprintf("unable to write %s repo hooks %s: %s", capEntry.ID, capEntry.RepoPathRel, prescreens.RedactSecretsInText(err.Error())))
+						continue
+					}
+					rewrote = true
+				}
+			}
+			inst, ierr := InstallHarnessHooks(ctx, resolvedRoot, HarnessHookOptions{
+				Harness:      capEntry.ID,
+				Config:       cfg,
+				SettingsPath: targetPath,
+			})
+			if ierr != nil {
+				warnings = append(warnings, fmt.Sprintf("unable to refresh %s repo hooks %s: %s", capEntry.ID, capEntry.RepoPathRel, prescreens.RedactSecretsInText(ierr.Error())))
+				continue
+			}
+			if rewrote {
+				actions = append(actions, LegacyHealAction{
+					Category: "repo_hook",
+					Harness:  capEntry.ID,
+					Source:   capEntry.RepoPathRel,
+					Target:   capEntry.RepoPathRel,
+					Action:   "rewritten",
+				})
+			} else if inst != nil && inst.Action == HarnessActionInstalled {
+				actions = append(actions, LegacyHealAction{
+					Category: "repo_hook",
+					Harness:  capEntry.ID,
+					Source:   capEntry.RepoPathRel,
+					Target:   capEntry.RepoPathRel,
+					Action:   "refreshed",
+				})
+			}
+
+		case "yaml":
+			info, lerr := os.Lstat(targetPath)
+			if lerr != nil || !info.Mode().IsRegular() || fsutil.IsInfoSymlinkOrJunction(info) {
+				continue
+			}
+			raw, rerr := fsutil.ReadRegularUTF8Bounded(targetPath, MaxHookSettingsBytes)
+			if rerr != nil {
+				warnings = append(warnings, fmt.Sprintf("unable to read %s repo config %s: %s", capEntry.ID, capEntry.RepoPathRel, prescreens.RedactSecretsInText(rerr.Error())))
+				continue
+			}
+			hasLegacy := strings.Contains(raw, legacyHookCmdPrefix)
+			hasMaldrek := strings.Contains(raw, maldrekHookCmdPrefix)
+			if !hasLegacy && !hasMaldrek {
+				continue
+			}
+			if check {
+				if hasLegacy {
+					actions = append(actions, LegacyHealAction{
+						Category: "repo_hook",
+						Harness:  capEntry.ID,
+						Source:   capEntry.RepoPathRel,
+						Target:   capEntry.RepoPathRel,
+						Action:   "drift",
+					})
+					continue
+				}
+				chk, cerr := CheckHarnessHooks(ctx, resolvedRoot, HarnessHookOptions{
+					Harness:      capEntry.ID,
+					Config:       cfg,
+					SettingsPath: targetPath,
+				})
+				if cerr == nil && chk != nil && chk.Action == HarnessActionDrifted {
+					actions = append(actions, LegacyHealAction{
+						Category: "repo_hook",
+						Harness:  capEntry.ID,
+						Source:   capEntry.RepoPathRel,
+						Target:   capEntry.RepoPathRel,
+						Action:   "drift",
+					})
+				}
+				continue
+			}
+			if dryRun {
+				if hasLegacy {
+					actions = append(actions, LegacyHealAction{
+						Category: "repo_hook",
+						Harness:  capEntry.ID,
+						Source:   capEntry.RepoPathRel,
+						Target:   capEntry.RepoPathRel,
+						Action:   "would_rewrite",
+					})
+					continue
+				}
+				chk, cerr := CheckHarnessHooks(ctx, resolvedRoot, HarnessHookOptions{
+					Harness:      capEntry.ID,
+					Config:       cfg,
+					SettingsPath: targetPath,
+				})
+				if cerr == nil && chk != nil && chk.Action == HarnessActionDrifted {
+					actions = append(actions, LegacyHealAction{
+						Category: "repo_hook",
+						Harness:  capEntry.ID,
+						Source:   capEntry.RepoPathRel,
+						Target:   capEntry.RepoPathRel,
+						Action:   "would_refresh",
+					})
+				}
+				continue
+			}
+			rewrote := false
+			if hasLegacy {
+				updated, changed, yerr := rewriteHermesYAMLLegacyHooks(raw, targetPath)
+				if yerr != nil {
+					warnings = append(warnings, fmt.Sprintf("unable to parse %s repo config %s: %s", capEntry.ID, capEntry.RepoPathRel, prescreens.RedactSecretsInText(yerr.Error())))
+					continue
+				}
+				if changed {
+					if err := fsutil.WriteFileAtomic(targetPath, updated, info.Mode().Perm()); err != nil {
+						warnings = append(warnings, fmt.Sprintf("unable to write %s repo config %s: %s", capEntry.ID, capEntry.RepoPathRel, prescreens.RedactSecretsInText(err.Error())))
+						continue
+					}
+					rewrote = true
+				}
+			}
+			inst, ierr := InstallHarnessHooks(ctx, resolvedRoot, HarnessHookOptions{
+				Harness:      capEntry.ID,
+				Config:       cfg,
+				SettingsPath: targetPath,
+			})
+			if ierr != nil {
+				warnings = append(warnings, fmt.Sprintf("unable to refresh %s repo config %s: %s", capEntry.ID, capEntry.RepoPathRel, prescreens.RedactSecretsInText(ierr.Error())))
+				continue
+			}
+			if rewrote {
+				actions = append(actions, LegacyHealAction{
+					Category: "repo_hook",
+					Harness:  capEntry.ID,
+					Source:   capEntry.RepoPathRel,
+					Target:   capEntry.RepoPathRel,
+					Action:   "rewritten",
+				})
+			} else if inst != nil && inst.Action == HarnessActionInstalled {
+				actions = append(actions, LegacyHealAction{
+					Category: "repo_hook",
+					Harness:  capEntry.ID,
+					Source:   capEntry.RepoPathRel,
+					Target:   capEntry.RepoPathRel,
+					Action:   "refreshed",
+				})
+			}
+
+		case "script":
+			anyLegacy := false
+			anyMaldrek := false
+			for _, ev := range canonicalClineEvents {
+				scriptPath := filepath.Join(targetPath, ev)
+				info, lerr := os.Lstat(scriptPath)
+				if lerr != nil || !info.Mode().IsRegular() || fsutil.IsInfoSymlinkOrJunction(info) {
+					continue
+				}
+				raw, rerr := fsutil.ReadRegularUTF8Bounded(scriptPath, MaxHookSettingsBytes)
+				if rerr != nil {
+					warnings = append(warnings, fmt.Sprintf("unable to read Cline repo hook %s/%s: %s", capEntry.RepoPathRel, ev, prescreens.RedactSecretsInText(rerr.Error())))
+					continue
+				}
+				hasLegacy := hasExactLine(raw, legacyClineManagedHookSentinel) || strings.Contains(raw, legacyHookCmdPrefix)
+				hasMaldrek := hasExactLine(raw, clineManagedHookSentinel) || strings.Contains(raw, maldrekHookCmdPrefix)
+				if hasLegacy {
+					anyLegacy = true
+					scriptRel := filepath.ToSlash(filepath.Join(filepath.FromSlash(capEntry.RepoPathRel), ev))
+					if check {
+						actions = append(actions, LegacyHealAction{
+							Category: "repo_hook",
+							Harness:  capEntry.ID,
+							Source:   scriptRel,
+							Target:   scriptRel,
+							Action:   "drift",
+						})
+						continue
+					}
+					if dryRun {
+						actions = append(actions, LegacyHealAction{
+							Category: "repo_hook",
+							Harness:  capEntry.ID,
+							Source:   scriptRel,
+							Target:   scriptRel,
+							Action:   "would_rewrite",
+						})
+						continue
+					}
+					updated := strings.ReplaceAll(raw, legacyClineManagedHookSentinel, clineManagedHookSentinel)
+					updated = strings.ReplaceAll(updated, "exec "+legacyHookCmdPrefix, "exec "+maldrekHookCmdPrefix)
+					if updated != raw {
+						if err := fsutil.WriteFileAtomic(scriptPath, []byte(updated), info.Mode().Perm()); err != nil {
+							warnings = append(warnings, fmt.Sprintf("unable to write Cline repo hook %s: %s", scriptRel, prescreens.RedactSecretsInText(err.Error())))
+							continue
+						}
+						actions = append(actions, LegacyHealAction{
+							Category: "repo_hook",
+							Harness:  capEntry.ID,
+							Source:   scriptRel,
+							Target:   scriptRel,
+							Action:   "rewritten",
+						})
+					}
+				}
+				if hasMaldrek {
+					anyMaldrek = true
+				}
+			}
+			if !anyLegacy && anyMaldrek {
+				if check {
+					chk, cerr := CheckHarnessHooks(ctx, resolvedRoot, HarnessHookOptions{
+						Harness:      capEntry.ID,
+						Config:       cfg,
+						SettingsPath: targetPath,
+					})
+					if cerr == nil && chk != nil && chk.Action == HarnessActionDrifted {
+						actions = append(actions, LegacyHealAction{
+							Category: "repo_hook",
+							Harness:  capEntry.ID,
+							Source:   capEntry.RepoPathRel,
+							Target:   capEntry.RepoPathRel,
+							Action:   "drift",
+						})
+					}
+				} else if dryRun {
+					chk, cerr := CheckHarnessHooks(ctx, resolvedRoot, HarnessHookOptions{
+						Harness:      capEntry.ID,
+						Config:       cfg,
+						SettingsPath: targetPath,
+					})
+					if cerr == nil && chk != nil && chk.Action == HarnessActionDrifted {
+						actions = append(actions, LegacyHealAction{
+							Category: "repo_hook",
+							Harness:  capEntry.ID,
+							Source:   capEntry.RepoPathRel,
+							Target:   capEntry.RepoPathRel,
+							Action:   "would_refresh",
+						})
+					}
+				} else {
+					inst, ierr := InstallHarnessHooks(ctx, resolvedRoot, HarnessHookOptions{
+						Harness:      capEntry.ID,
+						Config:       cfg,
+						SettingsPath: targetPath,
+					})
+					if ierr != nil {
+						warnings = append(warnings, fmt.Sprintf("unable to refresh Cline repo hooks %s: %s", capEntry.RepoPathRel, prescreens.RedactSecretsInText(ierr.Error())))
+					} else if inst != nil && inst.Action == HarnessActionInstalled {
+						actions = append(actions, LegacyHealAction{
+							Category: "repo_hook",
+							Harness:  capEntry.ID,
+							Source:   capEntry.RepoPathRel,
+							Target:   capEntry.RepoPathRel,
+							Action:   "refreshed",
+						})
+					}
+				}
+			} else if anyLegacy && !check && !dryRun {
+				if _, ierr := InstallHarnessHooks(ctx, resolvedRoot, HarnessHookOptions{
+					Harness:      capEntry.ID,
+					Config:       cfg,
+					SettingsPath: targetPath,
+				}); ierr != nil {
+					warnings = append(warnings, fmt.Sprintf("unable to refresh Cline repo hooks %s: %s", capEntry.RepoPathRel, prescreens.RedactSecretsInText(ierr.Error())))
+				}
+			}
+		}
+	}
+
+	return actions, warnings
 }

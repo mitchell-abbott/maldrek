@@ -508,9 +508,17 @@ func CheckSyncDrift(ctx context.Context, repoRoot string, cfg *config.Config) ([
 	}
 
 	var drifted []string
+	seen := make(map[string]bool)
 	for _, res := range report.Results {
-		if res.Status == "drift" {
+		if res.Status == "drift" && !seen[res.RelPath] {
+			seen[res.RelPath] = true
 			drifted = append(drifted, res.RelPath)
+		}
+	}
+	for _, m := range report.LegacyMigrations {
+		if m.Action == "drift" && !seen[m.Source] {
+			seen[m.Source] = true
+			drifted = append(drifted, m.Source)
 		}
 	}
 	var syncWarnings []string
@@ -652,6 +660,41 @@ func UninstallRepo(ctx context.Context, repoRoot string, opts UninstallRepoOptio
 				relPath: target.RelPath,
 				data:    data,
 			})
+		}
+	}
+
+	// Also strip legacy .github/instructions/stewardkit.instructions.md if present.
+	const legacyCopilotRel = ".github/instructions/stewardkit.instructions.md"
+	if legAbs, lerr := fsutil.EnsureContained(root, legacyCopilotRel); lerr == nil {
+		if legInfo, serr := os.Lstat(legAbs); serr == nil && legInfo.Mode().IsRegular() {
+			if legRaw, rerr := fsutil.ReadRegularUTF8InRoot(root, legacyCopilotRel, MaxManagedFileBytes); rerr == nil {
+				rem, removed, remErr := markers.RemoveManagedBlock(legRaw, legacyCopilotRel)
+				if remErr == nil && !removed {
+					rem, removed, remErr = markers.RemoveLegacyManagedBlock(legRaw, legacyCopilotRel)
+				}
+				if remErr == nil && removed {
+					if rem != "" && isFrontmatterOnly(rem) {
+						rem = ""
+					}
+					if rem == "" {
+						planned = append(planned, plannedOp{
+							action:  SyncAction{RelPath: legacyCopilotRel, Action: "removed", ByteSize: 0},
+							op:      "delete",
+							absPath: legAbs,
+							relPath: legacyCopilotRel,
+						})
+					} else {
+						data := []byte(rem)
+						planned = append(planned, plannedOp{
+							action:  SyncAction{RelPath: legacyCopilotRel, Action: "updated", ByteSize: len(data)},
+							op:      "write",
+							absPath: legAbs,
+							relPath: legacyCopilotRel,
+							data:    data,
+						})
+					}
+				}
+			}
 		}
 	}
 

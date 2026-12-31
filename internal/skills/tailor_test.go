@@ -3127,3 +3127,18 @@ func TestPruneTailoredCacheMissingSkillAndExactByteTally(t *testing.T) {
 		t.Fatalf("expected sibling file in stale domain preserved, err=%v", err)
 	}
 }
+
+func TestStripManagedBlockFailClosedLegacyMarkers(t *testing.T) {
+	t.Parallel()
+
+	legacy := "# Rules\n\nKeep me.\n\n<!-- stewardkit:start -->\nold block\n<!-- stewardkit:end -->\n"
+	got := stripManagedBlockFailClosed(legacy, "AGENTS.md")
+	if strings.Contains(got, "stewardkit:start") || !strings.Contains(got, "Keep me.") {
+		t.Errorf("expected legacy managed block stripped, got:\n%s", got)
+	}
+
+	malformed := "# Rules\n\n<!-- maldrek:start -->\nunclosed\n"
+	if gotMalformed := stripManagedBlockFailClosed(malformed, "AGENTS.md"); gotMalformed != malformed {
+		t.Errorf("expected fail-closed return on malformed markers, got:\n%s", gotMalformed)
+	}
+}

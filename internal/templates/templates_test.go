@@ -346,3 +346,34 @@ func TestAllStarterDocScaffolds(t *testing.T) {
 		t.Error("nits readme must not mention removed nits sync-github command")
 	}
 }
+
+func TestSyncCopilotFrontmatterLegacyDescriptionUpgrade(t *testing.T) {
+	t.Parallel()
+
+	t.Run("upgrades_exact_v2_default_description_double_quoted", func(t *testing.T) {
+		in := "---\napplyTo: \"**\"\ndescription: \"" + templates.LegacyCopilotDescription + "\"\n---\n\n# Body\n"
+		got := templates.SyncCopilotFrontmatter(in, "src/**")
+		want := "---\napplyTo: \"src/**\"\ndescription: \"" + templates.CanonicalCopilotDescription + "\"\n---\n\n# Body\n"
+		if got != want {
+			t.Fatalf("mismatch:\ngot:  %q\nwant: %q", got, want)
+		}
+	})
+
+	t.Run("upgrades_exact_v2_default_description_single_quoted_and_crlf", func(t *testing.T) {
+		in := "---\r\ndescription: '" + templates.LegacyCopilotDescription + "'\r\napplyTo: \"**\"\r\n---\r\n\r\n# Body\r\n"
+		got := templates.SyncCopilotFrontmatter(in, "**")
+		want := "---\r\ndescription: \"" + templates.CanonicalCopilotDescription + "\"\r\napplyTo: \"**\"\r\n---\r\n\r\n# Body\r\n"
+		if got != want {
+			t.Fatalf("mismatch:\ngot:  %q\nwant: %q", got, want)
+		}
+	})
+
+	t.Run("preserves_custom_description_byte_for_byte", func(t *testing.T) {
+		in := "---\napplyTo: \"old/**\"\ndescription: \"Team custom stewardkit notes\"\n---\n\n# Body\n"
+		got := templates.SyncCopilotFrontmatter(in, "new/**")
+		want := "---\napplyTo: \"new/**\"\ndescription: \"Team custom stewardkit notes\"\n---\n\n# Body\n"
+		if got != want {
+			t.Fatalf("mismatch:\ngot:  %q\nwant: %q", got, want)
+		}
+	})
+}

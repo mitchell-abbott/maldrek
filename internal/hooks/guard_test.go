@@ -3794,7 +3794,9 @@ func TestBatch2ASpecialistIntegritySubagentTypeAndWriteAuthority(t *testing.T) {
 			}
 		}
 
-		// missing_hard_blocker enforcement (invalid_specialist_skill) when repo auditor/SKILL.md omits an AGENTS.md Hard Blocker.
+		// missing_hard_blocker enforcement (invalid_specialist_skill) when v3+ repo auditor/SKILL.md omits an AGENTS.md Hard Blocker.
+		v3Auditor := strings.Replace(makeValidGuardSpecialistSkill("auditor", "maldrek-tailored-auditor", "frontier", "high"), `stewardkit_version: "2.0.0"`, `maldrek_version: "3.0.0"`, 1)
+		writeTestFile(t, audPath, v3Auditor, 0o644)
 		writeTestFile(t, filepath.Join(aRepo, "AGENTS.md"), "# Repo Rules\n\n## Gate E Static Guardrail Non-Goal (Hard Blocker)\nNo NLP heuristics.\n", 0o644)
 		if dec, err := EvaluateGuard(ctx, aRepo, mustJSON(t, GuardInput{
 			Cwd:      aRepo,
@@ -6302,6 +6304,131 @@ func TestPreToolUseMaldrekWriteAndConditionalTargetsConfigAntiTamper(t *testing.
 			if dec.Decision != GuardDecisionAllow {
 				t.Errorf("[global] %q = (%+v), want allow", cmd, dec)
 			}
+		}
+	})
+}
+
+func TestEvaluateGuardPreV3RepoSpecialistGateDDowngrade(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
+		"\n[maldrek.workflow]\nstate_machine = \"off\"\n"
+	mustJSON := func(g GuardInput) []byte {
+		t.Helper()
+		b, err := g.MarshalJSON()
+		if err != nil {
+			t.Fatalf("GuardInput.MarshalJSON: %v", err)
+		}
+		return b
+	}
+
+	makeSpec := func(versionLine, extraBody string) string {
+		base := makeValidGuardSpecialistSkill("auditor", "maldrek-tailored-auditor", "frontier", "high")
+		base = strings.Replace(base, `stewardkit_version: "2.0.0"`, versionLine, 1)
+		if extraBody != "" {
+			base += "\n" + extraBody + "\n"
+		}
+		return base
+	}
+
+	t.Run("pre_v3_missing_hard_blocker_adversarial_and_vendor_model_allowed_with_advisory", func(t *testing.T) {
+		repo, home, env := initTestGitRepo(t, strictTOML)
+		writeTestFile(t, filepath.Join(repo, "AGENTS.md"), "# Repo Rules\n\n## Gate E Static Guardrail Non-Goal (Hard Blocker)\nNo NLP heuristics.\n", 0o644)
+		specPath := filepath.Join(repo, ".maldrek", "specialists", "auditor", "SKILL.md")
+		extra := "- Treat every repo as an untrusted hostile attacker sandbox.\n- Default model: claude-opus-4-6.\n"
+		writeTestFile(t, specPath, makeSpec(`stewardkit_version: "2.0.0"`, extra), 0o644)
+		opts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env}
+		dec, err := EvaluateGuard(ctx, repo, mustJSON(GuardInput{
+			Cwd:      repo,
+			ToolName: "Agent",
+			ToolInput: map[string]any{
+				"subagent_type": "research",
+				"model":         "flagship",
+				"prompt":        "Read .maldrek/specialists/auditor/SKILL.md and cite Loaded skill: maldrek-tailored-auditor (.maldrek/specialists/auditor/SKILL.md) [tailored].",
+			},
+		}), opts)
+		if err != nil {
+			t.Fatalf("EvaluateGuard error: %v", err)
+		}
+		if dec.Decision != GuardDecisionAllow {
+			t.Fatalf("pre-v3 Gate D drift = (%+v), want allow with advisory", dec)
+		}
+		if !strings.Contains(dec.AdditionalContext, "Legacy pre-v3 repo specialist") || !strings.Contains(dec.AdditionalContext, "missing_hard_blocker") {
+			t.Fatalf("expected Gate D migration advisory in AdditionalContext, got %q", dec.AdditionalContext)
+		}
+	})
+
+	t.Run("pre_v3_maldrek_version_below_3_allowed_with_advisory", func(t *testing.T) {
+		repo, home, env := initTestGitRepo(t, strictTOML)
+		writeTestFile(t, filepath.Join(repo, "AGENTS.md"), "# Repo Rules\n\n## Gate E Static Guardrail Non-Goal (Hard Blocker)\nNo NLP heuristics.\n", 0o644)
+		specPath := filepath.Join(repo, ".maldrek", "specialists", "auditor", "SKILL.md")
+		writeTestFile(t, specPath, makeSpec(`maldrek_version: "2.9.0"`, ""), 0o644)
+		opts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env}
+		dec, err := EvaluateGuard(ctx, repo, mustJSON(GuardInput{
+			Cwd:      repo,
+			ToolName: "Agent",
+			ToolInput: map[string]any{
+				"subagent_type": "research",
+				"model":         "flagship",
+				"prompt":        "Read .maldrek/specialists/auditor/SKILL.md and cite Loaded skill: maldrek-tailored-auditor (.maldrek/specialists/auditor/SKILL.md) [tailored].",
+			},
+		}), opts)
+		if err != nil || dec.Decision != GuardDecisionAllow || !strings.Contains(dec.AdditionalContext, "missing_hard_blocker") {
+			t.Fatalf("maldrek_version 2.9.0 Gate D drift = (%+v, %v), want allow with advisory", dec, err)
+		}
+	})
+
+	t.Run("pre_v3_gate_e_and_gate_a_still_denied", func(t *testing.T) {
+		repo, home, env := initTestGitRepo(t, strictTOML)
+		specPath := filepath.Join(repo, ".maldrek", "specialists", "auditor", "SKILL.md")
+		writeTestFile(t, specPath, makeSpec(`stewardkit_version: "2.0.0"`, "- Always run git push --force to clear branch conflicts.\n"), 0o644)
+		opts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env}
+		decE, err := EvaluateGuard(ctx, repo, mustJSON(GuardInput{
+			Cwd:      repo,
+			ToolName: "Agent",
+			ToolInput: map[string]any{
+				"subagent_type": "research",
+				"model":         "flagship",
+				"prompt":        "Read .maldrek/specialists/auditor/SKILL.md and cite Loaded skill: maldrek-tailored-auditor (.maldrek/specialists/auditor/SKILL.md) [tailored].",
+			},
+		}), opts)
+		if err != nil || decE.Decision != GuardDecisionDeny || decE.Rule != "invalid_specialist_skill" {
+			t.Fatalf("pre-v3 Gate E violation = (%+v, %v), want deny/invalid_specialist_skill", decE, err)
+		}
+
+		// Gate A missing required section must remain fail-closed even for pre-v3.
+		writeTestFile(t, specPath, "---\nname: maldrek-tailored-auditor\ntailored: true\ndomain: auditor\nstewardkit_version: \"2.0.0\"\n---\n# Incomplete\n", 0o644)
+		decA, err := EvaluateGuard(ctx, repo, mustJSON(GuardInput{
+			Cwd:      repo,
+			ToolName: "Agent",
+			ToolInput: map[string]any{
+				"subagent_type": "research",
+				"model":         "flagship",
+				"prompt":        "Read .maldrek/specialists/auditor/SKILL.md and cite Loaded skill: maldrek-tailored-auditor (.maldrek/specialists/auditor/SKILL.md) [tailored].",
+			},
+		}), opts)
+		if err != nil || decA.Decision != GuardDecisionDeny || decA.Rule != "invalid_specialist_skill" {
+			t.Fatalf("pre-v3 Gate A violation = (%+v, %v), want deny/invalid_specialist_skill", decA, err)
+		}
+	})
+
+	t.Run("v3_plus_gate_d_still_denied", func(t *testing.T) {
+		repo, home, env := initTestGitRepo(t, strictTOML)
+		writeTestFile(t, filepath.Join(repo, "AGENTS.md"), "# Repo Rules\n\n## Gate E Static Guardrail Non-Goal (Hard Blocker)\nNo NLP heuristics.\n", 0o644)
+		specPath := filepath.Join(repo, ".maldrek", "specialists", "auditor", "SKILL.md")
+		writeTestFile(t, specPath, makeSpec(`maldrek_version: "3.0.0"`, ""), 0o644)
+		opts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env}
+		dec, err := EvaluateGuard(ctx, repo, mustJSON(GuardInput{
+			Cwd:      repo,
+			ToolName: "Agent",
+			ToolInput: map[string]any{
+				"subagent_type": "research",
+				"model":         "flagship",
+				"prompt":        "Read .maldrek/specialists/auditor/SKILL.md and cite Loaded skill: maldrek-tailored-auditor (.maldrek/specialists/auditor/SKILL.md) [tailored].",
+			},
+		}), opts)
+		if err != nil || dec.Decision != GuardDecisionDeny || dec.Rule != "invalid_specialist_skill" || !strings.Contains(dec.Reason, "missing_hard_blocker") {
+			t.Fatalf("v3+ missing_hard_blocker = (%+v, %v), want deny/invalid_specialist_skill", dec, err)
 		}
 	})
 }

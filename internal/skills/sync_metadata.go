@@ -269,6 +269,26 @@ func planFrontmatterMetadataSyncWithConfig(relPath, rawContent string, live Tail
 			continue
 		}
 
+		if lowerKey == "name" {
+			val := strings.TrimSpace(raw[colonIdx+1:])
+			var newLine string
+			switch {
+			case strings.HasPrefix(val, "stewardkit-tailored-"):
+				newLine = raw[:colonIdx+1] + " maldrek-tailored-" + strings.TrimPrefix(val, "stewardkit-tailored-")
+			case strings.HasPrefix(val, `"stewardkit-tailored-`):
+				newLine = raw[:colonIdx+1] + ` "maldrek-tailored-` + strings.TrimPrefix(val, `"stewardkit-tailored-`)
+			case strings.HasPrefix(val, `'stewardkit-tailored-`):
+				newLine = raw[:colonIdx+1] + ` 'maldrek-tailored-` + strings.TrimPrefix(val, `'stewardkit-tailored-`)
+			}
+			if newLine != "" && newLine != raw {
+				rebuiltFM[idx] = rawTextLine{text: newLine, eol: ln.eol}
+				changed = true
+				continue
+			}
+			rebuiltFM[idx] = ln
+			continue
+		}
+
 		if lowerKey == "domain" {
 			domainIdx = idx
 			rebuiltFM[idx] = ln

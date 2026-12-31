@@ -26,6 +26,7 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/hygiene"
 	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
 	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/version"
 )
 
@@ -2449,4 +2450,154 @@ func TestCLIDoctorAndCompactReminderUpdateChecks(t *testing.T) {
 			t.Fatalf("expected nil update_notice when hygiene.update_check=false, got %+v", notice)
 		}
 	})
+}
+
+func TestSyncCLIMigratesRepoHooksGitHooksAndSpecialistMetadata(t *testing.T) {
+	repo := t.TempDir()
+	// Pure-FS minimal git repo fixture (no shelling out to git).
+	if err := os.MkdirAll(filepath.Join(repo, ".git", "hooks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Legacy git hook shim.
+	legacyPreCommit := "#!/bin/sh\n" + hooks.LegacyManagedHookMarker + "\nexec stewardkit hooks run pre-commit \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(repo, ".git", "hooks", "pre-commit"), []byte(legacyPreCommit), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Project config using repo-stored specialists.
+	cfgTOML := "[maldrek]\nschema_version = 1\nprofile = \"standard\"\nharnesses = [\"claude\"]\n\n[maldrek.specialists]\nstorage = \"repo\"\n"
+	if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte(cfgTOML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Legacy repo-level Claude hook settings.
+	if err := os.MkdirAll(filepath.Join(repo, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacyClaude := `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"stewardkit hooks guard"}]}]}}`
+	if err := os.WriteFile(filepath.Join(repo, ".claude", "settings.json"), []byte(legacyClaude), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Repo specialist with Gate D body drift so sync must emit a non-fatal warning
+	// while still completing repo hook & git hook migrations.
+	specDir := filepath.Join(repo, ".maldrek", "specialists", "custom")
+	if err := os.MkdirAll(specDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	specBody := "---\nname: maldrek-tailored-custom\ndescription: \"test\"\ntailored: true\ndomain: custom\nrecommended_model_tier: standard\nrecommended_effort: medium\nmaldrek_version: \"2.0.0\"\nstack_manifest_hash: \"0000\"\nrules_hash: \"0000\"\ngenerated_at: \"2026-01-01T00:00:00Z\"\n---\n\n# Custom\n\nUse claude-3-opus for hard problems.\n"
+	if err := os.WriteFile(filepath.Join(specDir, "SKILL.md"), []byte(specBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// --check reports drift and exits 1 without mutating disk.
+	code, out, errOut := runCLI(t, nil, "sync", repo, "--check", "--json")
+	if code != 1 {
+		t.Fatalf("sync --check exit = %d, want 1; out=%s err=%s", code, out, errOut)
+	}
+	var checkPayload struct {
+		OK               bool                                  `json:"ok"`
+		LegacyMigrations []installer.LegacyRepoMigrationAction `json:"legacy_migrations"`
+	}
+	if err := json.Unmarshal([]byte(out), &checkPayload); err != nil {
+		t.Fatalf("unmarshal check JSON: %v\nout=%s", err, out)
+	}
+	if checkPayload.OK {
+		t.Fatalf("expected sync --check ok=false, got true: %s", out)
+	}
+	if len(checkPayload.LegacyMigrations) == 0 {
+		t.Fatalf("expected legacy_migrations drift entries in check JSON: %s", out)
+	}
+
+	// Live sync upgrades hooks & git hooks, keeps completed migrations, and emits non-fatal warning for specialist Gate D body drift.
+	code, out, errOut = runCLI(t, nil, "sync", repo, "--json")
+	if code != 0 {
+		t.Fatalf("sync live exit = %d, want 0; out=%s err=%s", code, out, errOut)
+	}
+	var livePayload struct {
+		OK       bool     `json:"ok"`
+		Warnings []string `json:"warnings"`
+	}
+	if err := json.Unmarshal([]byte(out), &livePayload); err != nil {
+		t.Fatalf("unmarshal live JSON: %v\nout=%s", err, out)
+	}
+	if !livePayload.OK {
+		t.Fatalf("expected live sync ok=true, got false: %s", out)
+	}
+	if len(livePayload.Warnings) == 0 {
+		t.Fatalf("expected non-fatal warning for specialist Gate D body drift, got none: %s", out)
+	}
+	gotPreCommit, err := os.ReadFile(filepath.Join(repo, ".git", "hooks", "pre-commit"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(gotPreCommit), hooks.ManagedHookMarker) {
+		t.Errorf("expected pre-commit hook to be upgraded to %q, got:\n%s", hooks.ManagedHookMarker, gotPreCommit)
+	}
+	gotClaude, err := os.ReadFile(filepath.Join(repo, ".claude", "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(gotClaude), "stewardkit") {
+		t.Errorf("expected .claude/settings.json legacy token rewritten, got:\n%s", gotClaude)
+	}
+}
+
+func TestInstallGlobalNoHooksStillDeduplicatesAntigravityHooks(t *testing.T) {
+	home := t.TempDir()
+	// Pre-create Antigravity config dir and duplicate user hooks.json.
+	agDir := filepath.Join(home, ".gemini", "config")
+	if err := os.MkdirAll(agDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dupHooks := `{"maldrek-guard":{"PreToolUse":[{"matcher":"run_command","hooks":[{"command":"maldrek hooks guard"}]}]}}`
+	hooksPath := filepath.Join(agDir, "hooks.json")
+	if err := os.WriteFile(hooksPath, []byte(dupHooks), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, errOut := runCLI(t, nil, "install-global", "--home", home, "--harnesses", "antigravity", "--mode", "copy", "--no-hooks", "--json")
+	if code != 0 {
+		t.Fatalf("install-global --no-hooks exit = %d, want 0; out=%s err=%s", code, out, errOut)
+	}
+	if !strings.Contains(out, "hooks:deduplicated") {
+		t.Errorf("expected hooks:deduplicated action even with --no-hooks, got:\n%s", out)
+	}
+	after, err := os.ReadFile(hooksPath)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(after), "maldrek-guard") {
+		t.Errorf("expected duplicate maldrek-guard removed from user hooks.json, got:\n%s", after)
+	}
+}
+
+func TestInitGitHooksUpgradesLegacyShims(t *testing.T) {
+	repo := t.TempDir()
+	home := t.TempDir()
+	testutil.WriteMinimalGitDirPureFS(t, repo, "main")
+	if err := os.MkdirAll(filepath.Join(repo, ".git", "hooks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacyPreCommit := "#!/bin/sh\n" + hooks.LegacyManagedHookMarker + "\nexec stewardkit hooks run pre-commit \"$@\"\n"
+	preCommitPath := filepath.Join(repo, ".git", "hooks", "pre-commit")
+	if err := os.WriteFile(preCommitPath, []byte(legacyPreCommit), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("HOME", home)
+	code, out, errOut := runCLI(t, nil, "init", repo, "--profile", "standard", "--harnesses", "claude", "--json")
+	if code != 0 {
+		t.Fatalf("init exit = %d, want 0; out=%s err=%s", code, out, errOut)
+	}
+	got, err := os.ReadFile(preCommitPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), hooks.ManagedHookMarker) {
+		t.Errorf("expected init to upgrade legacy pre-commit shim to %q, got:\n%s", hooks.ManagedHookMarker, got)
+	}
+	if strings.Contains(string(got), hooks.LegacyManagedHookMarker) {
+		t.Errorf("expected legacy marker removed after init upgrade, got:\n%s", got)
+	}
 }
