@@ -862,11 +862,21 @@ func migrateLegacyArtifacts(root string, check, dryRun bool, cfg *config.Config)
 		if spec.rewriteHooks {
 			out = strings.ReplaceAll(out, "stewardkit hooks ", "maldrek hooks ")
 		} else {
-			out, _ = markers.SwapLegacyMarkers(out)
-			if spec.target == ".cursor/rules/maldrek.mdc" && renderBlock != "" && markers.HasMarkers(out) {
-				if upserted, uerr := markers.UpsertManagedBlock(out, renderBlock, spec.target); uerr == nil {
-					out = upserted
+			if markers.HasMarkers(out) {
+				cleaned, _, merr := markers.RemoveLegacyManagedBlock(out, spec.source)
+				if merr != nil {
+					return actions, merr
 				}
+				out = cleaned
+			} else if markers.HasLegacyMarkers(out) {
+				out, _ = markers.SwapLegacyMarkers(out)
+			}
+			if spec.target == ".cursor/rules/maldrek.mdc" && renderBlock != "" && markers.HasMarkers(out) {
+				upserted, uerr := markers.UpsertManagedBlock(out, renderBlock, spec.target)
+				if uerr != nil {
+					return actions, uerr
+				}
+				out = upserted
 			}
 		}
 
@@ -887,8 +897,8 @@ func migrateLegacyArtifacts(root string, check, dryRun bool, cfg *config.Config)
 		})
 	}
 
-	// Refresh already-existing .cursor/rules/maldrek.mdc (e.g. from v3.0.0 sync)
-	// if its managed block uses legacy markers or still contains legacy stewardkit text.
+	// Refresh already-existing .cursor/rules/maldrek.mdc whenever it contains
+	// canonical or legacy managed markers and its block differs from renderBlock.
 	const cursorTarget = ".cursor/rules/maldrek.mdc"
 	if renderBlock != "" {
 		if _, exists, err := checkRegularNoSymlink(root, cursorTarget); err != nil {
@@ -898,14 +908,25 @@ func migrateLegacyArtifacts(root string, check, dryRun bool, cfg *config.Config)
 			if rerr != nil {
 				return actions, &config.ConfigError{Msg: rerr.Error(), Err: rerr}
 			}
-			hasLegacy := markers.HasLegacyMarkers(raw)
-			hasLegacyText := markers.HasMarkers(raw) && strings.Contains(strings.ToLower(raw), "stewardkit")
-			if hasLegacy || hasLegacyText {
-				swapped := raw
-				if !markers.HasMarkers(swapped) && hasLegacy {
-					swapped, _ = markers.SwapLegacyMarkers(swapped)
+			hasCanonical := markers.HasMarkers(raw)
+			legStarts, legEnds := markers.ScanLegacyMarkers(raw)
+			hasAnyLegacy := len(legStarts) > 0 || len(legEnds) > 0
+			if hasCanonical || hasAnyLegacy {
+				prepared := raw
+				if hasCanonical && hasAnyLegacy {
+					cleaned, _, merr := markers.RemoveLegacyManagedBlock(raw, cursorTarget)
+					if merr != nil {
+						return actions, merr
+					}
+					prepared = cleaned
+				} else if !hasCanonical && markers.HasLegacyMarkers(raw) {
+					prepared, _ = markers.SwapLegacyMarkers(raw)
 				}
-				if upserted, uerr := markers.UpsertManagedBlock(swapped, renderBlock, cursorTarget); uerr == nil && upserted != raw {
+				upserted, uerr := markers.UpsertManagedBlock(prepared, renderBlock, cursorTarget)
+				if uerr != nil {
+					return actions, uerr
+				}
+				if upserted != raw {
 					if !check && !dryRun {
 						if err := fsutil.WriteFileAtomicInRoot(root, cursorTarget, []byte(upserted), 0); err != nil {
 							return actions, &config.ConfigError{Msg: err.Error(), Err: err}
@@ -954,17 +975,35 @@ func migrateLegacyRuleMarkers(root string, check, dryRun bool, cfg *config.Confi
 		if err != nil {
 			return actions, &config.ConfigError{Msg: err.Error(), Err: err}
 		}
-		if markers.HasMarkers(raw) || !markers.HasLegacyMarkers(raw) {
+		legStarts, legEnds := markers.ScanLegacyMarkers(raw)
+		if len(legStarts) == 0 && len(legEnds) == 0 {
 			continue
 		}
-		updated, changed := markers.SwapLegacyMarkers(raw)
-		if !changed || updated == raw {
+		updated := raw
+		if markers.HasMarkers(raw) {
+			cleaned, _, merr := markers.RemoveLegacyManagedBlock(raw, rel)
+			if merr != nil {
+				return actions, merr
+			}
+			updated = cleaned
+		} else if markers.HasLegacyMarkers(raw) {
+			swapped, changed := markers.SwapLegacyMarkers(raw)
+			if !changed || swapped == raw {
+				continue
+			}
+			updated = swapped
+		} else {
 			continue
 		}
 		if renderBlock != "" {
-			if upserted, uerr := markers.UpsertManagedBlock(updated, renderBlock, rel); uerr == nil {
-				updated = upserted
+			upserted, uerr := markers.UpsertManagedBlock(updated, renderBlock, rel)
+			if uerr != nil {
+				return actions, uerr
 			}
+			updated = upserted
+		}
+		if updated == raw {
+			continue
 		}
 		if !check && !dryRun {
 			if err := fsutil.WriteFileAtomicInRoot(root, rel, []byte(updated), 0); err != nil {

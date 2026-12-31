@@ -1097,3 +1097,371 @@ func TestHasLegacyClaudeMarketplacePlugin(t *testing.T) {
 		t.Fatalf("HasLegacyClaudeMarketplacePlugin = (%v, %q), want (true, %q)", ok, gotPath, wantPath)
 	}
 }
+
+func TestMigrateAndRefreshRepoHarnessHooksCoexistingCustomPreserved(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cfg, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Mode = config.ModeProject
+
+	t.Run("custom coexisting repo hooks preserved and invalid json rejected before check/dry-run", func(t *testing.T) {
+		repo := t.TempDir()
+		testutil.CloneGitRepo(t, repo, "main")
+
+		for _, pair := range []struct {
+			legacy string
+			target string
+		}{
+			{legacy: legacyCopilotRepoHooksRel, target: ".github/hooks/maldrek.json"},
+			{legacy: legacyKiroUserHooksRel, target: ".kiro/hooks/maldrek.json"},
+		} {
+			lp := filepath.Join(repo, filepath.FromSlash(pair.legacy))
+			tp := filepath.Join(repo, filepath.FromSlash(pair.target))
+			if err := os.MkdirAll(filepath.Dir(lp), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			customJSON := "{\"hooks\":{\"preToolUse\":[{\"command\":\"stewardkit hooks guard --event PreToolUse\"},{\"command\":\"echo custom-user-hook\"}]}}\n"
+			targetJSON := "{\"hooks\":{\"preToolUse\":[{\"command\":\"maldrek hooks guard --event PreToolUse\"}]}}\n"
+			if err := os.WriteFile(lp, []byte(customJSON), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(tp, []byte(targetJSON), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		// --check reports drift without deleting.
+		chkActions, chkWarnings := MigrateAndRefreshRepoHarnessHooks(ctx, repo, cfg, true, false)
+		if len(chkWarnings) != 0 {
+			t.Fatalf("unexpected check warnings: %v", chkWarnings)
+		}
+		var driftCount int
+		for _, a := range chkActions {
+			if a.Action == "drift" && strings.Contains(a.Detail, "custom hooks") {
+				driftCount++
+			}
+		}
+		if driftCount != 2 {
+			t.Fatalf("expected 2 custom-hook drift actions, got %+v", chkActions)
+		}
+
+		// --dry-run and live warn and preserve both legacy files intact.
+		dryActions, dryWarnings := MigrateAndRefreshRepoHarnessHooks(ctx, repo, cfg, false, true)
+		if len(dryWarnings) != 2 {
+			t.Fatalf("expected 2 dry-run warnings, got %v (actions=%+v)", dryWarnings, dryActions)
+		}
+		liveActions, liveWarnings := MigrateAndRefreshRepoHarnessHooks(ctx, repo, cfg, false, false)
+		if len(liveWarnings) != 2 {
+			t.Fatalf("expected 2 live warnings, got %v (actions=%+v)", liveWarnings, liveActions)
+		}
+		for _, rel := range []string{legacyCopilotRepoHooksRel, legacyKiroUserHooksRel} {
+			if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(rel))); err != nil {
+				t.Fatalf("expected custom coexisting legacy hook %s preserved: %v", rel, err)
+			}
+		}
+
+		// Invalid JSON when target does NOT exist warns BEFORE reporting check/dry-run actions.
+		invalidRepo := t.TempDir()
+		testutil.CloneGitRepo(t, invalidRepo, "main")
+		invalidPath := filepath.Join(invalidRepo, filepath.FromSlash(legacyCopilotRepoHooksRel))
+		if err := os.MkdirAll(filepath.Dir(invalidPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(invalidPath, []byte("{ invalid stewardkit hooks json"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		invChkA, invChkW := MigrateAndRefreshRepoHarnessHooks(ctx, invalidRepo, cfg, true, false)
+		if len(invChkA) != 0 || len(invChkW) != 1 {
+			t.Fatalf("expected 0 check actions and 1 parse warning for invalid json, got actions=%+v warnings=%v", invChkA, invChkW)
+		}
+		invDryA, invDryW := MigrateAndRefreshRepoHarnessHooks(ctx, invalidRepo, cfg, false, true)
+		if len(invDryA) != 0 || len(invDryW) != 1 {
+			t.Fatalf("expected 0 dry-run actions and 1 parse warning for invalid json, got actions=%+v warnings=%v", invDryA, invDryW)
+		}
+	})
+
+	t.Run("purely managed coexisting repo hooks removed as removed_duplicate", func(t *testing.T) {
+		repo := t.TempDir()
+		testutil.CloneGitRepo(t, repo, "main")
+		for _, pair := range []struct {
+			legacy string
+			target string
+		}{
+			{legacy: legacyCopilotRepoHooksRel, target: ".github/hooks/maldrek.json"},
+			{legacy: legacyKiroUserHooksRel, target: ".kiro/hooks/maldrek.json"},
+		} {
+			lp := filepath.Join(repo, filepath.FromSlash(pair.legacy))
+			tp := filepath.Join(repo, filepath.FromSlash(pair.target))
+			if err := os.MkdirAll(filepath.Dir(lp), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			managedLegacy := "{\"hooks\":{\"preToolUse\":[{\"command\":\"stewardkit hooks guard --event PreToolUse\"}]}}\n"
+			targetJSON := "{\"hooks\":{\"preToolUse\":[{\"command\":\"maldrek hooks guard --event PreToolUse\"}]}}\n"
+			if err := os.WriteFile(lp, []byte(managedLegacy), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(tp, []byte(targetJSON), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		chkActions, chkWarnings := MigrateAndRefreshRepoHarnessHooks(ctx, repo, cfg, true, false)
+		if len(chkWarnings) != 0 {
+			t.Fatalf("unexpected check warnings: %v", chkWarnings)
+		}
+		var dupDrift int
+		for _, a := range chkActions {
+			if a.Action == "drift" && strings.Contains(a.Detail, "duplicate purely managed") {
+				dupDrift++
+			}
+		}
+		if dupDrift != 2 {
+			t.Fatalf("expected 2 duplicate drift actions, got %+v", chkActions)
+		}
+
+		dryActions, dryWarnings := MigrateAndRefreshRepoHarnessHooks(ctx, repo, cfg, false, true)
+		if len(dryWarnings) != 0 {
+			t.Fatalf("unexpected dry-run warnings: %v", dryWarnings)
+		}
+		var wouldRemove int
+		for _, a := range dryActions {
+			if a.Action == "would_remove_duplicate" {
+				wouldRemove++
+			}
+		}
+		if wouldRemove != 2 {
+			t.Fatalf("expected 2 would_remove_duplicate actions, got %+v", dryActions)
+		}
+
+		liveActions, liveWarnings := MigrateAndRefreshRepoHarnessHooks(ctx, repo, cfg, false, false)
+		if len(liveWarnings) != 0 {
+			t.Fatalf("unexpected live warnings: %v", liveWarnings)
+		}
+		var removed int
+		for _, a := range liveActions {
+			if a.Action == "removed_duplicate" {
+				removed++
+			}
+		}
+		if removed != 2 {
+			t.Fatalf("expected 2 removed_duplicate actions, got %+v", liveActions)
+		}
+		for _, rel := range []string{legacyCopilotRepoHooksRel, legacyKiroUserHooksRel} {
+			if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(rel))); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("expected purely managed duplicate %s removed, got err=%v", rel, err)
+			}
+		}
+	})
+
+	t.Run("user-level kiro coexisting custom preserved and purely managed removed", func(t *testing.T) {
+		home := t.TempDir()
+		lp := filepath.Join(home, filepath.FromSlash(legacyKiroUserHooksRel))
+		tp := filepath.Join(home, filepath.FromSlash(".kiro/hooks/maldrek.json"))
+		if err := os.MkdirAll(filepath.Dir(lp), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		targetJSON := `{"hooks":{"PreToolUse":[{"command":"maldrek hooks guard --event PreToolUse"}]}}`
+		customLegacy := `{"hooks":{"PreToolUse":[{"command":"stewardkit hooks guard --event PreToolUse"},{"command":"echo keep-user"}]}}`
+		if err := os.WriteFile(tp, []byte(targetJSON), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(lp, []byte(customLegacy), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		repCustom := &LegacyHealReport{Actions: []LegacyHealAction{}, Warnings: []string{}}
+		healLegacyUserHooks(home, LegacyHealOptions{HomeDir: home}, repCustom)
+		if repCustom.Triggered || len(repCustom.Warnings) != 1 || !strings.Contains(repCustom.Warnings[0], "custom hooks") {
+			t.Fatalf("expected custom user Kiro hook preserved with warning, got %+v", repCustom)
+		}
+		if _, err := os.Stat(lp); err != nil {
+			t.Fatalf("custom user Kiro legacy hook deleted: %v", err)
+		}
+
+		// Replace with purely managed legacy hook -> removed_duplicate.
+		managedLegacy := `{"hooks":{"PreToolUse":[{"command":"stewardkit hooks guard --event PreToolUse"}]}}`
+		if err := os.WriteFile(lp, []byte(managedLegacy), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		repManaged := &LegacyHealReport{Actions: []LegacyHealAction{}, Warnings: []string{}}
+		healLegacyUserHooks(home, LegacyHealOptions{HomeDir: home}, repManaged)
+		if !repManaged.Triggered || len(repManaged.Warnings) != 0 || len(repManaged.Actions) != 1 || repManaged.Actions[0].Action != "removed_duplicate" {
+			t.Fatalf("expected purely managed user Kiro hook removed_duplicate, got %+v", repManaged)
+		}
+		if _, err := os.Stat(lp); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected purely managed user Kiro legacy hook removed, got err=%v", err)
+		}
+	})
+}
+
+func TestHealLegacyTailoredCacheRejectsSymlinkedParent(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	outsideParent := t.TempDir()
+	outsideTailored := filepath.Join(outsideParent, "tailored")
+	outsideFile := filepath.Join(outsideTailored, "custom.md")
+	if err := os.MkdirAll(outsideTailored, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(outsideFile, []byte("do not delete"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{
+		"XDG_CONFIG_HOME": filepath.Join(home, ".config"),
+		"XDG_STATE_HOME":  filepath.Join(home, ".local", "state"),
+		"XDG_CACHE_HOME":  filepath.Join(home, ".cache"),
+	}
+	resolveOpts := config.ResolveOptions{HomeDir: home, Env: env, Platform: "linux"}
+	parentDir, _ := resolveLegacyTailoredCachePaths(resolveOpts)
+	if parentDir == "" {
+		t.Fatal("expected non-empty legacy cache parent path")
+	}
+	if err := os.MkdirAll(filepath.Dir(parentDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideParent, parentDir); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	opts := LegacyHealOptions{HomeDir: home, Env: env, Platform: "linux"}
+	if HasLegacyUserArtifacts(opts) {
+		t.Fatal("expected HasLegacyUserArtifacts to return false when legacy cache parent is a symlink")
+	}
+
+	report := &LegacyHealReport{Actions: []LegacyHealAction{}, Warnings: []string{}}
+	healLegacyTailoredCache(resolveOpts, false, report)
+	if report.Triggered || len(report.Actions) != 0 {
+		t.Fatalf("expected no actions for symlinked parent, got %+v", report)
+	}
+	if len(report.Warnings) != 1 || !strings.Contains(report.Warnings[0], "symlinked parent") {
+		t.Fatalf("expected refusal warning for symlinked parent, got %+v", report.Warnings)
+	}
+	if _, err := os.Stat(outsideFile); err != nil {
+		t.Fatalf("symlink target file was unexpectedly deleted: %v", err)
+	}
+}
+
+func TestHealLegacyGlobalRulesDualMarkers(t *testing.T) {
+	t.Parallel()
+	t.Run("non-renamed target strips legacy block and preserves canonical plus prose", func(t *testing.T) {
+		home := t.TempDir()
+		resolveOpts := config.ResolveOptions{HomeDir: home, Platform: "linux"}
+		claudeRule := filepath.Join(home, ".claude", "CLAUDE.md")
+		if err := os.MkdirAll(filepath.Dir(claudeRule), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		dual := "# User Header\n\n<!-- maldrek:start -->\nold canonical\n<!-- maldrek:end -->\n\n<!-- stewardkit:start -->\nold legacy\n<!-- stewardkit:end -->\n\nUser Footer\n"
+		if err := os.WriteFile(claudeRule, []byte(dual), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		report := &LegacyHealReport{Actions: []LegacyHealAction{}, Warnings: []string{}}
+		healLegacyGlobalRulesWithOpts(home, resolveOpts, false, report)
+		if !report.Triggered || len(report.Warnings) != 0 {
+			t.Fatalf("unexpected report: %+v", report)
+		}
+		got, err := os.ReadFile(claudeRule)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := string(got)
+		if strings.Contains(s, "stewardkit:start") || strings.Contains(s, "old legacy") {
+			t.Fatalf("legacy block was not stripped: %q", s)
+		}
+		if strings.Count(s, "<!-- maldrek:start -->") != 1 {
+			t.Fatalf("expected exactly one canonical maldrek block, got: %q", s)
+		}
+		if !strings.Contains(s, "# User Header") || !strings.Contains(s, "User Footer") {
+			t.Fatalf("user prose lost: %q", s)
+		}
+	})
+
+	t.Run("non-renamed target fails closed on malformed legacy markers", func(t *testing.T) {
+		home := t.TempDir()
+		resolveOpts := config.ResolveOptions{HomeDir: home, Platform: "linux"}
+		claudeRule := filepath.Join(home, ".claude", "CLAUDE.md")
+		if err := os.MkdirAll(filepath.Dir(claudeRule), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		bad := "# Header\n<!-- maldrek:start -->\ncanonical\n<!-- maldrek:end -->\n<!-- stewardkit:start -->\nunclosed\n<!-- stewardkit:start -->\n<!-- stewardkit:end -->\n"
+		if err := os.WriteFile(claudeRule, []byte(bad), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		report := &LegacyHealReport{Actions: []LegacyHealAction{}, Warnings: []string{}}
+		healLegacyGlobalRulesWithOpts(home, resolveOpts, false, report)
+		if report.Triggered || len(report.Warnings) != 1 || !strings.Contains(report.Warnings[0], "malformed legacy markers") {
+			t.Fatalf("expected fail-closed malformed warning, got %+v", report)
+		}
+		got, _ := os.ReadFile(claudeRule)
+		if string(got) != bad {
+			t.Fatalf("file modified despite malformed legacy markers: %q", string(got))
+		}
+
+		// Unclosed legacy marker (no end marker) alongside valid canonical block also fails closed.
+		unclosed := "# Header\n<!-- maldrek:start -->\ncanonical\n<!-- maldrek:end -->\n<!-- stewardkit:start -->\nunclosed\n"
+		if err := os.WriteFile(claudeRule, []byte(unclosed), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		repUnclosed := &LegacyHealReport{Actions: []LegacyHealAction{}, Warnings: []string{}}
+		healLegacyGlobalRulesWithOpts(home, resolveOpts, false, repUnclosed)
+		if repUnclosed.Triggered || len(repUnclosed.Warnings) != 1 || !strings.Contains(repUnclosed.Warnings[0], "malformed legacy markers") {
+			t.Fatalf("expected fail-closed warning for unclosed legacy marker, got %+v", repUnclosed)
+		}
+		gotUnclosed, _ := os.ReadFile(claudeRule)
+		if string(gotUnclosed) != unclosed {
+			t.Fatalf("file modified despite unclosed legacy marker: %q", string(gotUnclosed))
+		}
+	})
+
+	t.Run("renamed roo target with dual markers cleans both and fails closed on malformed target", func(t *testing.T) {
+		home := t.TempDir()
+		resolveOpts := config.ResolveOptions{HomeDir: home, Platform: "linux"}
+		legacyRoo := filepath.Join(home, ".roo", "rules", "stewardkit.md")
+		targetRoo := filepath.Join(home, ".roo", "rules", "maldrek.md")
+		if err := os.MkdirAll(filepath.Dir(legacyRoo), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(legacyRoo, []byte("# Legacy Header\n<!-- stewardkit:start -->\nold\n<!-- stewardkit:end -->\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		targetDual := "# Target Header\n<!-- maldrek:start -->\ncanonical\n<!-- maldrek:end -->\n<!-- stewardkit:start -->\ntarget legacy\n<!-- stewardkit:end -->\n"
+		if err := os.WriteFile(targetRoo, []byte(targetDual), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		report := &LegacyHealReport{Actions: []LegacyHealAction{}, Warnings: []string{}}
+		healLegacyGlobalRulesWithOpts(home, resolveOpts, false, report)
+		if !report.Triggered || len(report.Warnings) != 0 {
+			t.Fatalf("unexpected report: %+v", report)
+		}
+		gotTarget, _ := os.ReadFile(targetRoo)
+		if strings.Contains(string(gotTarget), "stewardkit:start") || strings.Count(string(gotTarget), "<!-- maldrek:start -->") != 1 || !strings.Contains(string(gotTarget), "# Target Header") {
+			t.Fatalf("unexpected cleaned target Roo rule: %q", string(gotTarget))
+		}
+		gotLegacy, _ := os.ReadFile(legacyRoo)
+		if strings.Contains(string(gotLegacy), "stewardkit:start") || !strings.Contains(string(gotLegacy), "# Legacy Header") {
+			t.Fatalf("unexpected cleaned legacy Roo rule: %q", string(gotLegacy))
+		}
+
+		// Malformed legacy markers in existing target fail closed without modifying either file.
+		badLegacyRoo := "<!-- stewardkit:start -->\nold\n<!-- stewardkit:end -->\n"
+		badTargetRoo := "<!-- maldrek:start -->\nok\n<!-- maldrek:end -->\n<!-- stewardkit:start -->\nbroken\n<!-- stewardkit:start -->\n<!-- stewardkit:end -->\n"
+		if err := os.WriteFile(legacyRoo, []byte(badLegacyRoo), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(targetRoo, []byte(badTargetRoo), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		repBad := &LegacyHealReport{Actions: []LegacyHealAction{}, Warnings: []string{}}
+		healLegacyGlobalRulesWithOpts(home, resolveOpts, false, repBad)
+		if repBad.Triggered || len(repBad.Warnings) != 1 || !strings.Contains(repBad.Warnings[0], "malformed legacy markers in target global rule") {
+			t.Fatalf("expected fail-closed warning for malformed target, got %+v", repBad)
+		}
+		afterLeg, _ := os.ReadFile(legacyRoo)
+		afterTgt, _ := os.ReadFile(targetRoo)
+		if string(afterLeg) != badLegacyRoo || string(afterTgt) != badTargetRoo {
+			t.Fatal("expected both files untouched on malformed target legacy markers")
+		}
+	})
+}

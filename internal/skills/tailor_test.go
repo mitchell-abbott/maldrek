@@ -3141,4 +3141,15 @@ func TestStripManagedBlockFailClosedLegacyMarkers(t *testing.T) {
 	if gotMalformed := stripManagedBlockFailClosed(malformed, "AGENTS.md"); gotMalformed != malformed {
 		t.Errorf("expected fail-closed return on malformed markers, got:\n%s", gotMalformed)
 	}
+
+	dual := "# Rules\n\nKeep me.\n\n<!-- maldrek:start -->\ncanonical\n<!-- maldrek:end -->\n\n<!-- stewardkit:start -->\nlegacy\n<!-- stewardkit:end -->\n"
+	gotDual := stripManagedBlockFailClosed(dual, "AGENTS.md")
+	if strings.Contains(gotDual, "maldrek:start") || strings.Contains(gotDual, "stewardkit:start") || !strings.Contains(gotDual, "Keep me.") {
+		t.Errorf("expected both canonical and legacy managed blocks stripped, got:\n%s", gotDual)
+	}
+
+	dualMalformedLegacy := "# Rules\n\nKeep me.\n\n<!-- maldrek:start -->\ncanonical\n<!-- maldrek:end -->\n\n<!-- stewardkit:start -->\nunclosed legacy\n"
+	if gotDM := stripManagedBlockFailClosed(dualMalformedLegacy, "AGENTS.md"); gotDM != dualMalformedLegacy {
+		t.Errorf("expected fail-closed return on valid canonical + malformed legacy markers, got:\n%s", gotDM)
+	}
 }

@@ -5139,3 +5139,90 @@ func TestDoctorScaffoldCIDriftLegacyWorkflow(t *testing.T) {
 		t.Fatalf("unexpected scaffold_ci_drift check: %+v", chk)
 	}
 }
+
+func TestDoctorLegacyMigrationDeduplicationManualCIAndRenamedTOMLs(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	cfg, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Harnesses = []string{"antigravity", "cursor"}
+	cfg.AntigravityFile = "GEMINI.md"
+
+	// Renamed TOMLs still carrying legacy headers.
+	mustWriteFile(t, filepath.Join(repo, config.ConfigFilename), "[stewardkit]\nschema_version = 1\nprofile = \"standard\"\n")
+	mustWriteFile(t, filepath.Join(repo, config.LocalConfigFilename), "[stewardkit]\norchestration_mode = \"single-agent\"\n")
+
+	// Custom (non-scaffolded) legacy CI workflow must go to manual migration bucket, NOT maldrek sync.
+	mustWriteFile(t, filepath.Join(repo, ".github", "workflows", "stewardkit-ci.yml"),
+		"name: Custom Team CI\non:\n  push:\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo custom-only\n")
+
+	// Duplicate hook JSON files present on disk AND also reported by LegacyHooksChecker.
+	mustWriteFile(t, filepath.Join(repo, ".github", "hooks", "stewardkit.json"), `{"hooks":{}}`)
+	mustWriteFile(t, filepath.Join(repo, ".kiro", "hooks", "stewardkit.json"), `{"hooks":{}}`)
+
+	// Custom antigravity_file target (GEMINI.md) with legacy markers.
+	mustWriteFile(t, filepath.Join(repo, "GEMINI.md"), "<!-- stewardkit:start -->\nold\n<!-- stewardkit:end -->\n")
+
+	// .cursor/rules/maldrek.mdc with legacy token inside managed block.
+	mustWriteFile(t, filepath.Join(repo, ".cursor", "rules", "maldrek.mdc"),
+		"<!-- maldrek:start -->\nUse steward-sweep before pushing.\n<!-- maldrek:end -->\n")
+
+	opts := DoctorOptions{
+		LegacyHooksChecker: func(context.Context, string, *config.Config, DoctorOptions) LegacyHooksAudit {
+			return LegacyHooksAudit{
+				RepoItems: []string{
+					".github/hooks/stewardkit.json",
+					".kiro/hooks/stewardkit.json",
+					".git/hooks/pre-commit",
+				},
+			}
+		},
+	}
+
+	res := checkLegacyMigrationWithOptions(context.Background(), repo, cfg, opts)
+	if res.Name != "legacy_migration" || res.Status != checks.StatusWarn {
+		t.Fatalf("expected WARN, got %+v", res)
+	}
+
+	// Custom CI workflow must be under manual migration required, not inside the maldrek sync segment.
+	if !strings.Contains(res.Detail, "manual migration required (.github/workflows/stewardkit-ci.yml (custom workflow — migrate commands/tags manually))") {
+		t.Errorf("expected custom stewardkit-ci.yml in manual migration bucket, got:\n%s", res.Detail)
+	}
+	syncSegment := res.Detail
+	if idx := strings.Index(syncSegment, "manual migration required"); idx >= 0 {
+		syncSegment = syncSegment[:idx]
+	}
+	if strings.Contains(syncSegment, ".github/workflows/stewardkit-ci.yml") {
+		t.Errorf("custom stewardkit-ci.yml must NOT appear in maldrek sync segment, got:\n%s", syncSegment)
+	}
+
+	// Deduplication: each legacy hook path must appear exactly once.
+	for _, dupPath := range []string{".github/hooks/stewardkit.json", ".kiro/hooks/stewardkit.json"} {
+		if count := strings.Count(res.Detail, dupPath); count != 1 {
+			t.Errorf("expected %s exactly once in detail, got %d:\n%s", dupPath, count, res.Detail)
+		}
+	}
+
+	for _, want := range []string{
+		".maldrek.toml (legacy TOML headers/values)",
+		".maldrek.local.toml (legacy TOML headers)",
+		"GEMINI.md (legacy markers)",
+		".cursor/rules/maldrek.mdc (legacy managed block)",
+		".git/hooks/pre-commit",
+	} {
+		if !strings.Contains(res.Detail, want) {
+			t.Errorf("expected detail to contain %q, got:\n%s", want, res.Detail)
+		}
+	}
+
+	// Unmanaged prose mentioning stewardkit outside the managed block must NOT false-positive.
+	cleanCursorRepo := t.TempDir()
+	mustWriteFile(t, filepath.Join(cleanCursorRepo, ".cursor", "rules", "maldrek.mdc"),
+		"History: migrated from stewardkit.\n<!-- maldrek:start -->\nCanonical maldrek workflow.\n<!-- maldrek:end -->\n")
+	cleanRes := checkLegacyMigrationWithOptions(context.Background(), cleanCursorRepo, cfg, DoctorOptions{})
+	if cleanRes.Status != checks.StatusPass {
+		t.Fatalf("expected PASS when stewardkit only appears outside .cursor/rules/maldrek.mdc managed block, got %+v", cleanRes)
+	}
+}

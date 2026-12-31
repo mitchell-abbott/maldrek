@@ -22,6 +22,10 @@ type SyncMetadataOptions struct {
 	HomeDir  string
 	DryRun   bool
 
+	// Config optionally supplies an already-loaded *config.Config (e.g.
+	// shared-only config from `maldrek sync`). When nil, config.Load is called.
+	Config *config.Config
+
 	// Optional hermetic test/caller overrides.
 	Env            map[string]string
 	Platform       string
@@ -568,13 +572,17 @@ func SyncRepoSpecialistsMetadata(ctx context.Context, opts SyncMetadataOptions) 
 		return nil, newSkillsError("repository path is not a directory: %q", prescreens.RedactSecretsInText(resolvedRepo))
 	}
 
-	cfg, err := config.Load(ctx, resolvedRepo, config.LoadOptions{
-		HomeDir:  opts.HomeDir,
-		Env:      opts.Env,
-		Platform: opts.Platform,
-	})
-	if err != nil {
-		return nil, err
+	cfg := opts.Config
+	if cfg == nil {
+		var loadErr error
+		cfg, loadErr = config.Load(ctx, resolvedRepo, config.LoadOptions{
+			HomeDir:  opts.HomeDir,
+			Env:      opts.Env,
+			Platform: opts.Platform,
+		})
+		if loadErr != nil {
+			return nil, loadErr
+		}
 	}
 	if cfg.Mode == config.ModeExcluded {
 		return nil, newSkillsError("directory is excluded by user config (projectless.exclude_paths)")

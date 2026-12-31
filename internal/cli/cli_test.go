@@ -2544,32 +2544,310 @@ func TestSyncCLIMigratesRepoHooksGitHooksAndSpecialistMetadata(t *testing.T) {
 }
 
 func TestInstallGlobalNoHooksStillDeduplicatesAntigravityHooks(t *testing.T) {
-	home := t.TempDir()
-	// Pre-create Antigravity config dir and duplicate user hooks.json.
-	agDir := filepath.Join(home, ".gemini", "config")
-	if err := os.MkdirAll(agDir, 0o755); err != nil {
+	t.Run("live_deduplicates_after_plugin_install", func(t *testing.T) {
+		home := t.TempDir()
+		agDir := filepath.Join(home, ".gemini", "config")
+		if err := os.MkdirAll(agDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		dupHooks := `{"maldrek-guard":{"PreToolUse":[{"matcher":"run_command","hooks":[{"command":"maldrek hooks guard"}]}]}}`
+		hooksPath := filepath.Join(agDir, "hooks.json")
+		if err := os.WriteFile(hooksPath, []byte(dupHooks), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		code, out, errOut := runCLI(t, nil, "install-global", "--home", home, "--harnesses", "antigravity", "--mode", "copy", "--no-hooks", "--json")
+		if code != 0 {
+			t.Fatalf("install-global --no-hooks exit = %d, want 0; out=%s err=%s", code, out, errOut)
+		}
+		if !strings.Contains(out, "hooks:deduplicated") {
+			t.Errorf("expected hooks:deduplicated action even with --no-hooks, got:\n%s", out)
+		}
+		after, err := os.ReadFile(hooksPath)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(after), "maldrek-guard") {
+			t.Errorf("expected duplicate maldrek-guard removed from user hooks.json, got:\n%s", after)
+		}
+	})
+
+	t.Run("dry_run_previews_before_plugin_hooks_exist", func(t *testing.T) {
+		home := t.TempDir()
+		agDir := filepath.Join(home, ".gemini", "config")
+		if err := os.MkdirAll(agDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		dupHooks := `{"maldrek-guard":{"PreToolUse":[{"matcher":"run_command","hooks":[{"command":"maldrek hooks guard"}]}]}}`
+		hooksPath := filepath.Join(agDir, "hooks.json")
+		if err := os.WriteFile(hooksPath, []byte(dupHooks), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		code, out, errOut := runCLI(t, nil, "install-global", "--home", home, "--harnesses", "antigravity", "--mode", "copy", "--no-hooks", "--dry-run", "--json")
+		if code != 0 {
+			t.Fatalf("install-global --no-hooks --dry-run exit = %d, want 0; out=%s err=%s", code, out, errOut)
+		}
+		if !strings.Contains(out, "hooks:deduplicated") || !strings.Contains(out, "would remove duplicate maldrek-guard") {
+			t.Errorf("expected dry-run hooks:deduplicated preview, got:\n%s", out)
+		}
+		after, err := os.ReadFile(hooksPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(after), "maldrek-guard") {
+			t.Errorf("expected dry-run to leave user hooks.json untouched, got:\n%s", after)
+		}
+	})
+
+	t.Run("tilde_home_expansion", func(t *testing.T) {
+		baseHome := t.TempDir()
+		t.Setenv("HOME", baseHome)
+		t.Setenv("USERPROFILE", baseHome)
+		subHome := filepath.Join(baseHome, "alt-home")
+		agDir := filepath.Join(subHome, ".gemini", "config")
+		if err := os.MkdirAll(agDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		dupHooks := `{"maldrek-guard":{"PreToolUse":[{"matcher":"run_command","hooks":[{"command":"maldrek hooks guard"}]}]}}`
+		hooksPath := filepath.Join(agDir, "hooks.json")
+		if err := os.WriteFile(hooksPath, []byte(dupHooks), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		code, out, errOut := runCLI(t, nil, "install-global", "--home", "~/alt-home", "--harnesses", "antigravity", "--mode", "copy", "--no-hooks", "--json")
+		if code != 0 {
+			t.Fatalf("install-global --home ~/alt-home exit = %d, want 0; out=%s err=%s", code, out, errOut)
+		}
+		if !strings.Contains(out, "hooks:deduplicated") {
+			t.Errorf("expected hooks:deduplicated with ~ home expansion, got:\n%s", out)
+		}
+		after, err := os.ReadFile(hooksPath)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(after), "maldrek-guard") {
+			t.Errorf("expected duplicate maldrek-guard removed under expanded ~ home, got:\n%s", after)
+		}
+	})
+
+	t.Run("skipped_antigravity_does_not_deduplicate", func(t *testing.T) {
+		home := t.TempDir()
+		agDir := filepath.Join(home, ".gemini", "config")
+		if err := os.MkdirAll(agDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		dupHooks := `{"maldrek-guard":{"PreToolUse":[{"matcher":"run_command","hooks":[{"command":"maldrek hooks guard"}]}]}}`
+		hooksPath := filepath.Join(agDir, "hooks.json")
+		if err := os.WriteFile(hooksPath, []byte(dupHooks), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		code, out, errOut := runCLI(t, nil, "install-global", "--home", home, "--harnesses", "claude", "--mode", "copy", "--no-hooks", "--json")
+		if code != 0 {
+			t.Fatalf("install-global --harnesses claude --no-hooks exit = %d, want 0; out=%s err=%s", code, out, errOut)
+		}
+		if strings.Contains(out, "hooks:deduplicated") {
+			t.Errorf("expected no hooks:deduplicated when antigravity is not targeted, got:\n%s", out)
+		}
+		after, err := os.ReadFile(hooksPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(after), "maldrek-guard") {
+			t.Errorf("expected user hooks.json untouched when antigravity is skipped, got:\n%s", after)
+		}
+	})
+}
+
+func TestSyncCLICoexistingCustomHookPreservedAndSharedConfigIsolation(t *testing.T) {
+	repo := t.TempDir()
+	testutil.WriteMinimalGitDirPureFS(t, repo, "main")
+
+	// Shared config enforces model floor; local config attempts to disable it.
+	cfgTOML := "[maldrek]\nschema_version = 1\nprofile = \"strict\"\nharnesses = [\"copilot\", \"kiro\"]\n\n[maldrek.specialists]\nstorage = \"repo\"\nmodel_floor_enforcement = \"enforce\"\n"
+	if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte(cfgTOML), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	dupHooks := `{"maldrek-guard":{"PreToolUse":[{"matcher":"run_command","hooks":[{"command":"maldrek hooks guard"}]}]}}`
-	hooksPath := filepath.Join(agDir, "hooks.json")
-	if err := os.WriteFile(hooksPath, []byte(dupHooks), 0o644); err != nil {
+	localTOML := "[maldrek.specialists]\nmodel_floor_enforcement = \"off\"\n"
+	if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte(localTOML), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	code, out, errOut := runCLI(t, nil, "install-global", "--home", home, "--harnesses", "antigravity", "--mode", "copy", "--no-hooks", "--json")
-	if code != 0 {
-		t.Fatalf("install-global --no-hooks exit = %d, want 0; out=%s err=%s", code, out, errOut)
-	}
-	if !strings.Contains(out, "hooks:deduplicated") {
-		t.Errorf("expected hooks:deduplicated action even with --no-hooks, got:\n%s", out)
-	}
-	after, err := os.ReadFile(hooksPath)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	// Coexisting custom legacy hook JSON (including a "stewardkit hooks guard" entry) alongside canonical maldrek.json for Copilot and Kiro.
+	customCopilot := `{"hooks":{"preToolUse":[{"type":"command","bash":"stewardkit hooks guard"},{"type":"command","bash":"echo custom-copilot-hook"}]}}`
+	if err := os.MkdirAll(filepath.Join(repo, ".github", "hooks"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(after), "maldrek-guard") {
-		t.Errorf("expected duplicate maldrek-guard removed from user hooks.json, got:\n%s", after)
+	copilotLegacy := filepath.Join(repo, ".github", "hooks", "stewardkit.json")
+	if err := os.WriteFile(copilotLegacy, []byte(customCopilot), 0o644); err != nil {
+		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(repo, ".github", "hooks", "maldrek.json"), []byte(`{"hooks":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	customKiro := `{"hooks":[{"type":"command","command":"stewardkit hooks guard"},{"type":"command","command":"echo custom-kiro-hook"}]}`
+	if err := os.MkdirAll(filepath.Join(repo, ".kiro", "hooks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	kiroLegacy := filepath.Join(repo, ".kiro", "hooks", "stewardkit.json")
+	if err := os.WriteFile(kiroLegacy, []byte(customKiro), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".kiro", "hooks", "maldrek.json"), []byte(`{"hooks":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Repo specialist below security-audit floor (lightweight/low) so shared `enforce` must bump it.
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/test\n\ngo 1.24.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte("# Repo Rules\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "docs", "intent.md"), []byte("# Owner Intent\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	specDir := filepath.Join(repo, ".maldrek", "specialists", "security-audit")
+	if err := os.MkdirAll(specDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	specPath := filepath.Join(specDir, "SKILL.md")
+	specBody := strings.Join([]string{
+		"---",
+		"name: maldrek-tailored-security-audit",
+		"description: \"Repo-tailored security-audit specialist grounded in Go 1.24 (go.mod)\"",
+		"tailored: true",
+		"domain: security-audit",
+		"recommended_model_tier: lightweight",
+		"recommended_effort: low",
+		"maldrek_version: \"3.0.0\"",
+		"stack_manifest_hash: \"" + strings.Repeat("1", 64) + "\"",
+		"rules_hash: \"" + strings.Repeat("2", 64) + "\"",
+		"generated_at: \"2026-01-01T00:00:00Z\"",
+		"---",
+		"",
+		"## Scope & Stack Context",
+		"",
+		"- Ground all security-audit tasks in Go 1.24 (`go.mod`), `AGENTS.md`, and `docs/intent.md`.",
+		"- Cover direct callers, config combinations, and wire formats within branch scope without sampling.",
+		"",
+		"## Core Invariants & Architecture Rules",
+		"",
+		"- Enforce fail-closed validation, explicit error wrapping, narrow interfaces, and deterministic sorted outputs.",
+		"- Propagate `context.Context` timeouts through all I/O and subprocess boundaries without leaking resources.",
+		"",
+		"## Domain Failure Modes & Anti-Patterns",
+		"",
+		"- Avoid swallowing errors, partial mutations on failure, or uncontained relative paths across operating systems.",
+		"- Fix the entire defect class in one round rather than patching a single symptom site.",
+		"",
+		"## Security & Performance Pitfalls",
+		"",
+		"- Enforce `os.Root` containment, symlink rejection, bounded reads, and linear-time RE2 patterns.",
+		"- Redact secrets before logging or writing artifacts; never embed real credentials.",
+		"",
+		"## Testing & Verification Idioms",
+		"",
+		"- Add deterministic table-driven regression tests covering happy, boundary, and negative security cases.",
+		"- Run `go vet ./...` and `go test -race ./...` to verify race-free behavior.",
+		"",
+		"## Workflow & Bar Guardrails",
+		"",
+		"- Follow branch-and-sweep review gates, keep docs in parity with code, and require independent triage.",
+		"- Preserve `generated_at` during metadata-only syncs and honor `bar.protected_files` boundaries.",
+		"",
+	}, "\n")
+	if err := os.WriteFile(specPath, []byte(specBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, errOut := runCLI(t, nil, "sync", repo, "--json")
+	if code != 0 {
+		t.Fatalf("sync exit = %d, want 0; out=%s err=%s", code, out, errOut)
+	}
+	var payload struct {
+		OK       bool     `json:"ok"`
+		Warnings []string `json:"warnings"`
+	}
+	if err := json.Unmarshal([]byte(out), &payload); err != nil {
+		t.Fatalf("unmarshal sync JSON: %v\nout=%s", err, out)
+	}
+	if !payload.OK {
+		t.Fatalf("expected sync ok=true, got false: %s", out)
+	}
+
+	// Both custom legacy hook files must be preserved untouched with explicit warnings.
+	joinedWarnings := strings.Join(payload.Warnings, "\n")
+	for _, wantPath := range []string{".github/hooks/stewardkit.json", ".kiro/hooks/stewardkit.json"} {
+		if !strings.Contains(joinedWarnings, wantPath) {
+			t.Errorf("expected preservation warning mentioning %s, got warnings=%v", wantPath, payload.Warnings)
+		}
+	}
+	gotCopilot, err := os.ReadFile(copilotLegacy)
+	if err != nil {
+		t.Fatalf("expected %s to be preserved, got err: %v", copilotLegacy, err)
+	}
+	if string(gotCopilot) != customCopilot {
+		t.Errorf("copilot legacy file mutated:\ngot:  %s\nwant: %s", gotCopilot, customCopilot)
+	}
+	gotKiro, err := os.ReadFile(kiroLegacy)
+	if err != nil {
+		t.Fatalf("expected %s to be preserved, got err: %v", kiroLegacy, err)
+	}
+	if string(gotKiro) != customKiro {
+		t.Errorf("kiro legacy file mutated:\ngot:  %s\nwant: %s", gotKiro, customKiro)
+	}
+
+	// Shared-only config (model_floor_enforcement = "enforce") must have bumped the specialist floor
+	// despite .maldrek.local.toml setting model_floor_enforcement = "off".
+	gotSpec, err := os.ReadFile(specPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(gotSpec), "recommended_model_tier: lightweight") {
+		t.Errorf("expected shared model_floor_enforcement=enforce to bump lightweight tier in %s (warnings=%v), got:\n%s", specPath, payload.Warnings, gotSpec)
+	}
+
+	t.Run("doctor_formats_bare_legacy_git_hook_path", func(t *testing.T) {
+		docRepo := t.TempDir()
+		docHome := t.TempDir()
+		testutil.WriteMinimalGitDirPureFS(t, docRepo, "main")
+		if err := os.MkdirAll(filepath.Join(docRepo, ".git", "hooks"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		legacyPreCommit := "#!/bin/sh\n" + hooks.LegacyManagedHookMarker + "\nexec stewardkit hooks run pre-commit \"$@\"\n"
+		if err := os.WriteFile(filepath.Join(docRepo, ".git", "hooks", "pre-commit"), []byte(legacyPreCommit), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		_, dOut, dErr := runCLI(t, nil, "doctor", docRepo, "--home", docHome, "--json")
+		var dPayload struct {
+			Checks []checks.CheckResult `json:"checks"`
+		}
+		if err := json.Unmarshal([]byte(dOut), &dPayload); err != nil {
+			t.Fatalf("unmarshal doctor JSON: %v\nout=%s\nerr=%s", err, dOut, dErr)
+		}
+		found := false
+		for _, chk := range dPayload.Checks {
+			if chk.Name == "legacy_migration" {
+				found = true
+				if chk.Status != checks.StatusWarn {
+					t.Errorf("legacy_migration status = %s, want WARN; detail=%s", chk.Status, chk.Detail)
+				}
+				if !strings.Contains(chk.Detail, ".git/hooks/pre-commit") {
+					t.Errorf("expected legacy_migration detail to contain .git/hooks/pre-commit, got:\n%s", chk.Detail)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("expected legacy_migration check in doctor output:\n%s", dOut)
+		}
+	})
 }
 
 func TestInitGitHooksUpgradesLegacyShims(t *testing.T) {

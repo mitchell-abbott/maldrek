@@ -1008,14 +1008,16 @@ func sanitizeFact(s string) string {
 // content intact so no unmanaged rules or `(Hard Blocker)` headings can ever
 // be silently swallowed.
 func stripManagedBlockFailClosed(content, filename string) string {
-	stripped, removed, err := markers.RemoveManagedBlock(content, filename)
+	stripped, _, err := markers.RemoveManagedBlock(content, filename)
 	if err != nil {
 		return content
 	}
-	if !removed {
-		if legStripped, legRemoved, legErr := markers.RemoveLegacyManagedBlock(content, filename); legErr == nil && legRemoved {
-			return legStripped
-		}
+	legStripped, legRemoved, legErr := markers.RemoveLegacyManagedBlock(stripped, filename)
+	if legErr != nil {
+		return content
+	}
+	if legRemoved {
+		return legStripped
 	}
 	return stripped
 }

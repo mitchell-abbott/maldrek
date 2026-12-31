@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `fix/v3-prerelease-security-hardening` | Dec 30, 2026, 4:37 PM CST | Completed (Dec 30, 2026, 5:29 PM CST) | Remediated all 14 triaged v3.0.0 pre-release security findings and stale PR #534 doc descriptions; cleared Round 2 frozen 7-pass sweep (0/0/0/0) and 12-lane main..HEAD security re-audit (0 Critical \| 0 High \| 0 Medium \| 0 Low). |
+| `fix/legacy-ci-and-precommit-migration` | Dec 30, 2026, 7:11 PM CST | In Progress (Round 2 fixes) | Remediated all 14 triaged v3.0.0 pre-release security findings and stale PR #534 doc descriptions; cleared Round 2 frozen 7-pass sweep (0/0/0/0) and 12-lane main..HEAD security re-audit (0 Critical \| 0 High \| 0 Medium \| 0 Low). |
 
 ## Active Branch Steps & Kept Findings
 
@@ -68,6 +68,18 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `I84A-R1-D1` | Dropped | — | Dropped | internal/sweepprep/sweepprep.go:1834,2099 — grepArgs helper extraction — Dropped: Fails Rule-of-Three (only two sites) with intentional flag divergence because batched git grep must omit -m so hot symbols cannot starve other symbols. (Dec 29, 2026, 3:16 PM CST) |
 | `N4` | Dropped | — | Dropped | Not applicable: config.LookupEnv only provides pre-v3 STEWARDKIT_* fallback; MALDREK_NO_UPDATE_CHECK is new in v3.0.0 and CI/GOPATH/HOME/USERPROFILE are standard OS/Go vars (matches internal/config/paths.go:128-132). (Dec 30, 2026, 1:36 PM CST) |
 | `REF-1` | Dropped | — | Dropped | REF-1 (internal/hooks/guard_subagent.go:660-663) — early-return guard-clause style preference on isConcreteSkillPath. — Dropped: Out-of-bar style preference on isConcreteSkillPath early-return guard-clause chain (internal/hooks/guard_subagent.go:660-663) (Dec 30, 2026, 5:12 PM CST) |
+| `R1-1` | Keep | Bar #3 (High) | Fixed | internal/hooks/legacy_heal.go: require isPurelyManagedJSONHooks before removing coexisting .github/hooks/stewardkit.json, .kiro/hooks/stewardkit.json, and ~/.kiro/hooks/stewardkit.json; preserve custom user hooks for manual review. |
+| `R1-2` | Keep | Bar #3 (High) | Fixed | internal/hooks/legacy_heal.go: add os.Lstat symlink/junction guard on <cacheBase>/stewardkit parent in healLegacyTailoredCache and HasLegacyUserArtifacts. |
+| `R1-3` | Keep | Bar #1 (Medium) | Fixed | internal/skills/sync_metadata.go & internal/cli/sync.go: add optional SyncMetadataOptions.Config and forward shared-only loadedCfg from maldrek sync. |
+| `R1-4` | Keep | Bar #1 (Medium) | Fixed | internal/hooks/legacy_heal.go, internal/installer/{legacy_migrate,sync,install_global}.go, internal/skills/tailor_context.go: enforce dual-marker (stewardkit + maldrek) upsert/removal contract across all 8 sinks failing closed on MarkerError. |
+| `R1-5` | Keep | Bar #1 (Medium) | Fixed | internal/installer/legacy_migrate.go & installer_test.go: remove ad-hoc stewardkit substring gate on .cursor/rules/maldrek.mdc managed-block refresh and seed .cursor/rules/maldrek.mdc before SyncRepo in test. |
+| `R1-6` | Keep | Bar #1 (Medium) | Fixed | internal/scaffoldci/scaffoldci_test.go: remove t.Parallel() from TestInspectLegacyCIWorkflowAndPinResolution to eliminate -race data race on version.Version. |
+| `R1-7` | Keep | Bar #1 (Low) | Fixed | internal/cli/install_global.go: harden --no-hooks Antigravity deduplication (resolve home via ResolveOptionalHomeDir, require non-skip action, run DeduplicateAntigravityUserHooks on dryRun or existing plugin hooks). |
+| `R1-8` | Keep | Bar #2 (Medium) | Fixed | internal/doctor/doctor.go & internal/cli/doctor.go: split manualMigrationItems for custom stewardkit-ci.yml, deduplicate repoSyncItems, format .git/hooks/<name>, and detect legacy headers in .maldrek.toml/.maldrek.local.toml, custom RepoManagedTargets, and .cursor/rules/maldrek.mdc. |
+| `R1-9` | Keep | Bar #1 (Low) | Fixed | internal/installer/legacy_precommit.go: preserve 2-space YAML indentation in detectYAMLIndent by removing sequence-dash skip. |
+| `R1-10` | Keep | Bar #4 (Low) | Fixed | docs/configuration.md & docs/how-it-works.md: update heading to All 16 Base Diagnostics, promote legacy_migration to base #8 (renumbering #9..#16), and sync R1-8/R1-3/R1-4 documentation. |
+| `R1-11` | Keep | Bar #1 (Low) | Fixed | internal/hooks/legacy_heal.go: extract migrateAndRefreshStructuredRepoHook and refreshRepoHarnessHook to deduplicate JSON/YAML repo hook migration and refresh logic. |
+| `R1-12` | Keep | Bar #1 (Low) | Fixed | internal/doctor/doctor.go: remove dead 3-line checkLocalConfig wrapper. |
 
 ## Completed Branches
 

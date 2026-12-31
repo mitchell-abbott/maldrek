@@ -155,6 +155,7 @@ func (a *App) newSyncCommand() *cobra.Command {
 				if hasEntries {
 					metaRes, metaErr := skills.SyncRepoSpecialistsMetadata(cmd.Context(), skills.SyncMetadataOptions{
 						RepoRoot: repo,
+						Config:   loadedCfg,
 						DryRun:   common.dryRun,
 					})
 					if metaErr != nil {

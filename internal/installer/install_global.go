@@ -815,7 +815,13 @@ func upsertGlobalRuleFile(harness, target string, dryRun bool) (InstallAction, e
 	}
 
 	upsertInput := existing
-	if !markers.HasMarkers(upsertInput) && markers.HasLegacyMarkers(upsertInput) {
+	if markers.HasMarkers(upsertInput) {
+		cleaned, _, merr := markers.RemoveLegacyManagedBlock(upsertInput, target)
+		if merr != nil {
+			return InstallAction{}, merr
+		}
+		upsertInput = cleaned
+	} else if markers.HasLegacyMarkers(upsertInput) {
 		if swapped, ok := markers.SwapLegacyMarkers(upsertInput); ok {
 			upsertInput = swapped
 		}
@@ -886,11 +892,13 @@ func uninstallGlobalRuleFile(harness, target string, dryRun bool) (InstallAction
 	if err != nil {
 		return InstallAction{}, err
 	}
-	if !removed {
-		updated, removed, err = markers.RemoveLegacyManagedBlock(existing, target)
-		if err != nil {
-			return InstallAction{}, err
-		}
+	legUpdated, legRemoved, legErr := markers.RemoveLegacyManagedBlock(updated, target)
+	if legErr != nil {
+		return InstallAction{}, legErr
+	}
+	if legRemoved {
+		updated = legUpdated
+		removed = true
 	}
 	if !removed {
 		return InstallAction{

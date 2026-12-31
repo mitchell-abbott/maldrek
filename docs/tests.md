@@ -71,6 +71,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestSyncCLIMigratesRepoHooksGitHooksAndSpecialistMetadata`: Verifies `sync --check --json` reports legacy migration drift with a failing status without mutating disk, and live `sync --json` upgrades legacy repository harness hooks and Git hook shims while emitting non-fatal warnings for legacy repo specialist body drift.
 - `TestInstallGlobalNoHooksStillDeduplicatesAntigravityHooks`: Verifies `install-global --no-hooks` still deduplicates conflicting managed hook groups from user-level Antigravity hooks configuration and reports the deduplication action.
 - `TestInitGitHooksUpgradesLegacyShims`: Verifies `init` upgrades legacy `stewardkit` Git hook shims to `maldrek` managed hook markers and removes the legacy marker.
+- `TestSyncCLICoexistingCustomHookPreservedAndSharedConfigIsolation`: Verifies CLI `sync` preserves coexisting custom legacy Copilot and Kiro hook JSON files untouched and forwards shared-only config into repo specialist metadata syncing so local overrides cannot relax `model_floor_enforcement`.
 
 ### internal/cli/config_matrix_contract_test.go
 
@@ -330,6 +331,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestDoctorLegacyMigrationExpandedSurfaces`: Verifies `checkLegacyMigrationWithOptions` passes on clean repositories and warns with actionable guidance covering legacy configs, specialist directories, CI workflows, pre-commit configs, Copilot instructions, legacy markers and descriptions, repo/user hooks, Git hooks, Claude marketplace plugins, and specialist body references.
 - `TestDoctorLocalConfigFilenameAndConfigBackfillLegacyFallback`: Verifies `checkLocalConfigWithFilename` reports the legacy local config filename, `config.Load` records `LocalConfigPath` for legacy fallback files, and `checkConfigBackfill` warns when a legacy project config needs backfill.
 - `TestDoctorScaffoldCIDriftLegacyWorkflow`: Verifies `checkScaffoldCIDrift` detects a legacy scaffolded CI workflow and emits a warning referencing the workflow path and `maldrek sync`.
+- `TestDoctorLegacyMigrationDeduplicationManualCIAndRenamedTOMLs`: Verifies `legacy_migration` isolates custom legacy CI workflows in the manual-migration bucket, deduplicates hook paths reported by both disk scan and `LegacyHooksChecker`, detects legacy headers in renamed TOMLs, custom `antigravity_file` targets, and legacy tokens inside `.cursor/rules/maldrek.mdc` managed blocks without false-positiving on surrounding prose.
 
 ### internal/findings/findings_test.go
 
@@ -623,6 +625,9 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestHealLegacyGlobalRulesAll15Harnesses`: Verifies `healLegacyGlobalRulesWithOpts` upgrades legacy managed blocks across every supported global rule target, preserves unmanaged user prose in both renamed and same-filename rule files, and removes legacy markers cleanly.
 - `TestHealLegacyAntigravitySymlinkSkillsAndCachePrune`: Verifies `HasLegacyUserArtifacts` and `HealLegacyUserInstallation` unlink legacy Antigravity plugin symlinks without deleting target directories, remove legacy Antigravity skill directories, and prune stale legacy tailored cache directories and empty parents.
 - `TestHasLegacyClaudeMarketplacePlugin`: Verifies `HasLegacyClaudeMarketplacePlugin` returns absent when no plugin registry exists and detects installed legacy `stewardkit@stewardkit` entries in Claude's `installed_plugins.json`.
+- `TestMigrateAndRefreshRepoHarnessHooksCoexistingCustomPreserved`: Verifies coexisting custom repo and user-level legacy JSON hook files are preserved with drift or warning reporting while purely managed duplicates are removed as `removed_duplicate`, and invalid legacy JSON warns before reporting check or dry-run actions.
+- `TestHealLegacyTailoredCacheRejectsSymlinkedParent`: Verifies `HasLegacyUserArtifacts` and `healLegacyTailoredCache` refuse symlinked legacy cache parent directories, emit a refusal warning, and leave target contents untouched.
+- `TestHealLegacyGlobalRulesDualMarkers`: Verifies `healLegacyGlobalRulesWithOpts` strips legacy managed blocks while preserving canonical blocks and user prose across non-renamed and renamed targets, and fails closed on malformed legacy markers without mutating the file.
 
 ### internal/hygiene/hygiene_test.go
 
@@ -691,6 +696,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestCheckSyncDriftIncludesLegacyMigrations`: Verifies `CheckSyncDrift` reports drift when legacy pre-commit configuration remains in an otherwise synced repository.
 - `TestUninstallRepoLegacyCopilotInstructions`: Verifies `UninstallRepo` removes legacy `.github/instructions/stewardkit.instructions.md` files containing legacy managed blocks.
 - `TestInstallGlobalRulesLegacyMarkerSwapAndUninstall`: Verifies `InstallGlobal` swaps legacy global rule markers to current markers while preserving personal rules during updates, and strips standalone legacy blocks during uninstall.
+- `TestDualMarkerUpsertAndUninstallAcrossAllInstallerSinks`: Verifies dual-marker upsert and uninstall across global rules, `SyncRepo` (check, dry-run, and legacy Copilot fallback), and `UninstallRepo` strip legacy blocks cleanly while failing closed without mutation on malformed legacy markers.
 
 ### internal/markers/markers_test.go
 
@@ -845,6 +851,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestSyncRepoSpecialistsMetadata`: Verifies `SyncRepoSpecialistsMetadata` dry-run planning, surgical frontmatter fingerprint updates preserving `generated_at`, comments, Markdown body, and `CRLF` line endings, strict idempotency, advisory warnings for stale TTL timestamps and missing specialist directories, full transactional rollback on mid-write or post-write validation failures, and fail-closed rejection of Excluded Mode, Global Mode, cache storage, symlinks, invalid slugs, stray or non-regular entries, and malformed, missing, or duplicate frontmatter keys.
 - `TestSyncRepoSpecialistsMetadataUsesEffectiveDomainFloor`: Verifies specialist metadata synchronization resolves minimum model and effort floors through `ResolveEffectiveDomainFloor` rather than raw blueprint defaults.
 - `TestSyncMetadataRewritesLegacyNamePreservingGeneratedAt`: Verifies `planFrontmatterMetadataSyncWithConfig` rewrites bare, double-quoted, and single-quoted legacy `stewardkit-tailored-*` frontmatter `name` fields to `maldrek-tailored-*` while preserving `generated_at` and the Markdown body verbatim.
+- `TestSyncMetadataUsesExplicitConfigOverride`: Verifies `SyncRepoSpecialistsMetadata` uses a supplied non-nil `Config` directly instead of reloading local overrides, while nil `Config` preserves default `config.Load` fallback.
 
 ### internal/skills/tailor_routing_test.go
 

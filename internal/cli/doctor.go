@@ -248,7 +248,12 @@ func doctorLegacyHooksCheck(ctx context.Context, repoRoot string, cfg *config.Co
 	}
 	audit.RepoItems = append(audit.RepoItems, hooks.InspectLegacyRepoHarnessHooks(repoRoot)...)
 	if gitHooks, hasLegacy := hooks.HasLegacyGitHooksWithContext(ctx, repoRoot); hasLegacy {
-		audit.RepoItems = append(audit.RepoItems, gitHooks...)
+		for _, h := range gitHooks {
+			if !strings.Contains(h, "/") && !strings.HasPrefix(h, ".git/") {
+				h = ".git/hooks/" + h
+			}
+			audit.RepoItems = append(audit.RepoItems, h)
+		}
 	}
 	healOpts := hooks.LegacyHealOptions{
 		HomeDir:  opts.HomeDir,

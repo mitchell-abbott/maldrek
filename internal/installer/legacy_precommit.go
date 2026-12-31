@@ -267,7 +267,7 @@ func detectYAMLIndent(raw string) int {
 	normalized := strings.ReplaceAll(raw, "\r\n", "\n")
 	for _, line := range strings.Split(normalized, "\n") {
 		trimmed := strings.TrimLeft(line, " ")
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "-") {
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
 		spaces := len(line) - len(trimmed)

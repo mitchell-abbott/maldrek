@@ -119,21 +119,27 @@ func (a *App) newInstallGlobalCommand() *cobra.Command {
 				} else {
 					targetedAntigravity := false
 					for _, act := range actions {
-						if strings.EqualFold(strings.TrimSpace(act.Harness), hooks.HookFormatAntigravity) {
+						actionLower := strings.ToLower(strings.TrimSpace(act.Action))
+						if strings.EqualFold(strings.TrimSpace(act.Harness), hooks.HookFormatAntigravity) &&
+							actionLower != "skip" && !strings.HasSuffix(actionLower, ":skip") {
 							targetedAntigravity = true
 							break
 						}
 					}
 					if targetedAntigravity {
-						resolvedHome := homeFlag
-						if strings.TrimSpace(resolvedHome) == "" {
-							if h, herr := os.UserHomeDir(); herr == nil {
+						resolvedHome, herr := config.ResolveOptionalHomeDir(homeFlag)
+						if herr != nil {
+							return a.emitError("install-global", herr, asJSON)
+						}
+						if resolvedHome == "" {
+							if h, uerr := os.UserHomeDir(); uerr == nil {
 								resolvedHome = h
 							}
 						}
 						pluginHooks := filepath.Join(resolvedHome, ".gemini", "config", "plugins", "maldrek", "hooks.json")
-						if _, statErr := os.Stat(pluginHooks); statErr == nil {
-							deduplicated, userHooksPath, derr := hooks.DeduplicateAntigravityUserHooks(homeFlag, nil, "", dryRun)
+						_, statErr := os.Stat(pluginHooks)
+						if dryRun || statErr == nil {
+							deduplicated, userHooksPath, derr := hooks.DeduplicateAntigravityUserHooks(resolvedHome, nil, "", dryRun)
 							if derr != nil {
 								return a.emitError("install-global", derr, asJSON)
 							}

@@ -1110,3 +1110,56 @@ func TestSyncMetadataRewritesLegacyNamePreservingGeneratedAt(t *testing.T) {
 		})
 	}
 }
+
+func TestSyncMetadataUsesExplicitConfigOverride(t *testing.T) {
+	ctx := context.Background()
+	repo, home, _, _ := setupSyncTestRepoWithSkill(
+		t, "backend", "3.0.0", strings.Repeat("1", 64), strings.Repeat("2", 64), "2026-01-15T12:00:00Z", "\n", "",
+	)
+	// Write .maldrek.toml with storage = "repo" and .maldrek.local.toml overriding storage = "cache".
+	if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte(
+		"[maldrek]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\n"+
+			"\n[maldrek.specialists]\nstorage = \"repo\"\nrepo_dir = \".maldrek/specialists\"\n",
+	), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(repo, ".stewardkit.toml")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte(
+		"[maldrek.specialists]\nstorage = \"cache\"\n",
+	), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Config == nil falls back to config.Load (sees .maldrek.local.toml storage = "cache" and errors).
+	if _, err := SyncRepoSpecialistsMetadata(ctx, SyncMetadataOptions{
+		RepoRoot: repo,
+		HomeDir:  home,
+		DryRun:   true,
+	}); err == nil {
+		t.Fatal("expected error when Config is nil and .maldrek.local.toml sets storage = \"cache\"")
+	}
+
+	// Non-nil shared-only Config is used directly without loading .maldrek.local.toml.
+	sharedCfg, err := config.Load(ctx, repo, config.LoadOptions{
+		HomeDir:      home,
+		DisableLocal: true,
+		DisableUser:  true,
+	})
+	if err != nil {
+		t.Fatalf("config.Load(shared-only): %v", err)
+	}
+	res, err := SyncRepoSpecialistsMetadata(ctx, SyncMetadataOptions{
+		RepoRoot: repo,
+		HomeDir:  home,
+		DryRun:   true,
+		Config:   sharedCfg,
+	})
+	if err != nil {
+		t.Fatalf("SyncRepoSpecialistsMetadata(explicit Config): %v", err)
+	}
+	if res == nil || !res.OK {
+		t.Fatalf("expected OK result with explicit shared config, got %+v", res)
+	}
+}
