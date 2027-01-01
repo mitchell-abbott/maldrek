@@ -4,11 +4,12 @@ on:
   push:
     branches: [main, release/next]
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -145,6 +146,8 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
           REF_NAME: ${{ github.ref_name }}
@@ -176,7 +179,23 @@ jobs:
               git fetch --no-tags -- origin "refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
             fi
             CHECK_BAR_ARGS=(--base "origin/${BASE_REF}")
-            if printf '%s\n' "${LABELS_JSON:-[]}" | jq -e 'type == "array" and any(.[]; (.name // "" | ascii_downcase) == "allow-protected")' >/dev/null 2>&1; then
+            EFFECTIVE_LABELS_JSON="${LABELS_JSON:-[]}"
+            if [ -n "${GH_TOKEN:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ] && [[ "${PR_NUMBER:-}" =~ ^[0-9]+$ ]] && command -v gh >/dev/null 2>&1; then
+              LIVE_LABELS_JSON=""
+              if command -v timeout >/dev/null 2>&1; then
+                LIVE_LABELS_JSON="$(timeout 30 gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.labels' 2>/dev/null || true)"
+              elif command -v gtimeout >/dev/null 2>&1; then
+                LIVE_LABELS_JSON="$(gtimeout 30 gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.labels' 2>/dev/null || true)"
+              else
+                LIVE_LABELS_JSON="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.labels' 2>/dev/null || true)"
+              fi
+              if [ -n "$LIVE_LABELS_JSON" ] && printf '%s\n' "$LIVE_LABELS_JSON" | jq -e 'type == "array" and all(.[]; (type == "object" and (.name | type) == "string") or type == "string")' >/dev/null 2>&1; then
+                EFFECTIVE_LABELS_JSON="$LIVE_LABELS_JSON"
+              else
+                echo "::warning::Live PR label lookup failed or returned invalid JSON; falling back to event payload labels."
+              fi
+            fi
+            if printf '%s\n' "$EFFECTIVE_LABELS_JSON" | jq -e 'type == "array" and any(.[]; ((if type == "string" then . else (.name // "") end) | ascii_downcase) == "allow-protected")' >/dev/null 2>&1; then
               CHECK_BAR_ARGS+=(--allow-protected)
             fi
           elif [ "$REF_NAME" = "release/next" ]; then
@@ -213,6 +232,8 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
           REF_NAME: ${{ github.ref_name }}
@@ -251,11 +272,70 @@ jobs:
                 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               }
               $checkBarArgs += @("--base", "origin/$($env:BASE_REF)")
-              if (-not [string]::IsNullOrWhiteSpace($env:LABELS_JSON) -and $env:LABELS_JSON -ne "null") {
-                $labels = $env:LABELS_JSON | ConvertFrom-Json
+              $effectiveLabelsJson = $env:LABELS_JSON
+              if (-not [string]::IsNullOrWhiteSpace($env:GH_TOKEN) -and -not [string]::IsNullOrWhiteSpace($env:GITHUB_REPOSITORY) -and $env:PR_NUMBER -match '^[0-9]+$') {
+                $ghCmd = Get-Command gh -ErrorAction SilentlyContinue
+                if ($null -ne $ghCmd) {
+                  $psi = [System.Diagnostics.ProcessStartInfo]::new($ghCmd.Source)
+                  $psi.UseShellExecute = $false
+                  $psi.RedirectStandardOutput = $true
+                  $psi.RedirectStandardError = $true
+                  $psi.ArgumentList.Add("api")
+                  $psi.ArgumentList.Add("repos/$($env:GITHUB_REPOSITORY)/pulls/$($env:PR_NUMBER)")
+                  $psi.ArgumentList.Add("--jq")
+                  $psi.ArgumentList.Add(".labels")
+                  $proc = $null
+                  try {
+                    $proc = [System.Diagnostics.Process]::Start($psi)
+                    $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+                    $stderrTask = $proc.StandardError.ReadToEndAsync()
+                    if ($proc.WaitForExit(30000)) {
+                      $liveRaw = $stdoutTask.GetAwaiter().GetResult().Trim()
+                      [void]$stderrTask.GetAwaiter().GetResult()
+                      $proc.WaitForExit()
+                      if ($proc.ExitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($liveRaw)) {
+                        try {
+                          $parsed = $liveRaw | ConvertFrom-Json -NoEnumerate
+                          $validLabels = ($parsed -is [System.Array])
+                          if ($validLabels) {
+                            foreach ($item in $parsed) {
+                              if (-not (($item -is [string]) -or ($null -ne $item -and $null -ne $item.PSObject.Properties["name"] -and $item.name -is [string]))) {
+                                $validLabels = $false
+                                break
+                              }
+                            }
+                          }
+                          if ($validLabels) {
+                            $effectiveLabelsJson = $liveRaw
+                          } else {
+                            Write-Output "::warning::Live PR label lookup returned invalid label array; falling back to event payload labels."
+                          }
+                        } catch {
+                          Write-Output "::warning::Live PR label lookup returned invalid JSON; falling back to event payload labels."
+                        }
+                      } else {
+                        Write-Output "::warning::Live PR label lookup failed (exit $($proc.ExitCode)); falling back to event payload labels."
+                      }
+                    } else {
+                      try { $proc.Kill($true) } catch {}
+                      try { [void]$proc.WaitForExit(5000) } catch {}
+                      Write-Output "::warning::Live PR label lookup timed out after 30s; falling back to event payload labels."
+                    }
+                  } catch {
+                    Write-Output "::warning::Live PR label lookup errored; falling back to event payload labels."
+                  } finally {
+                    if ($null -ne $proc) { $proc.Dispose() }
+                  }
+                } else {
+                  Write-Output "::warning::gh CLI not found on runner; falling back to event payload labels."
+                }
+              }
+              if (-not [string]::IsNullOrWhiteSpace($effectiveLabelsJson) -and $effectiveLabelsJson -ne "null") {
+                $labels = $effectiveLabelsJson | ConvertFrom-Json -NoEnumerate
                 if ($null -ne $labels) {
                   foreach ($lbl in @($labels)) {
-                    if ($null -ne $lbl.name -and $lbl.name.ToString().Equals("allow-protected", [System.StringComparison]::OrdinalIgnoreCase)) {
+                    $lblName = if ($lbl -is [string]) { $lbl } elseif ($null -ne $lbl -and $null -ne $lbl.PSObject.Properties["name"] -and $lbl.name -is [string]) { $lbl.name } else { $null }
+                    if ($null -ne $lblName -and $lblName.Equals("allow-protected", [System.StringComparison]::OrdinalIgnoreCase)) {
                       $checkBarArgs += "--allow-protected"
                       break
                     }

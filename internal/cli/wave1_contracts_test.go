@@ -37,6 +37,7 @@ var (
 	workflowWithLineRE        = regexp.MustCompile(`^(\s*)with:\s*(?:#.*)?$`)
 	workflowSetupGoRefRE      = regexp.MustCompile(`^actions/setup-go@`)
 	workflowCheckoutRefRE     = regexp.MustCompile(`^actions/checkout@`)
+	workflowLabelTriggerRE    = regexp.MustCompile(`(?m)^\s*types:\s*\[[^\]]*\b(?:labeled|unlabeled)\b`)
 )
 
 func leadingSpaces(line string) int {
@@ -58,6 +59,9 @@ type workflowJobInfo struct {
 	name          string
 	startLine     int
 	hasTimeout    bool
+	hasJobIf      bool
+	jobIfLine     int
+	inSteps       bool
 	checkoutCount int
 }
 
@@ -187,8 +191,16 @@ func checkWorkflowTopPermissions(wfName string, lines []string) []string {
 }
 
 func checkGitHubWorkflowText(wfName, text, pinnedCheckoutSHA string) []string {
-	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	normalizedText := strings.ReplaceAll(text, "\r\n", "\n")
+	lines := strings.Split(normalizedText, "\n")
 	violations := checkWorkflowTopPermissions(wfName, lines)
+
+	if wfName == "ci.yml" && workflowLabelTriggerRE.MatchString(normalizedText) {
+		violations = append(violations, "ci.yml: forbidden `labeled`/`unlabeled` trigger in pull_request `types:` list")
+	}
+	if wfName == "pr-target-branch.yml" && strings.Contains(normalizedText, "cancel-in-progress: true") {
+		violations = append(violations, "pr-target-branch.yml: forbidden `cancel-in-progress: true`")
+	}
 
 	var jobs []*workflowJobInfo
 	var curJob *workflowJobInfo
@@ -239,6 +251,13 @@ func checkGitHubWorkflowText(wfName, text, pinnedCheckoutSHA string) []string {
 			if curJob != nil {
 				if strings.HasPrefix(line, "    timeout-minutes:") {
 					curJob.hasTimeout = true
+				}
+				if strings.HasPrefix(line, "    steps:") {
+					curJob.inSteps = true
+				}
+				if !curJob.inSteps && strings.HasPrefix(line, "    if:") {
+					curJob.hasJobIf = true
+					curJob.jobIfLine = lineNo
 				}
 				if workflowStepKeyRE.MatchString(line) {
 					flushWatch()
@@ -295,6 +314,9 @@ func checkGitHubWorkflowText(wfName, text, pinnedCheckoutSHA string) []string {
 	for _, job := range jobs {
 		if !job.hasTimeout {
 			violations = append(violations, fmt.Sprintf("%s:%d (job %s): missing `timeout-minutes:`", wfName, job.startLine, job.name))
+		}
+		if job.hasJobIf && ((wfName == "ci.yml" && job.name == "go-test") || (wfName == "pr-target-branch.yml" && job.name == "check-target-branch")) {
+			violations = append(violations, fmt.Sprintf("%s:%d (job %s): required-check job must not declare a job-level `if:` condition before `steps:`", wfName, job.jobIfLine, job.name))
 		}
 		totalCheckouts += job.checkoutCount
 	}
@@ -355,7 +377,10 @@ func TestRepoGitHubWorkflowsSecurityContract(t *testing.T) {
 
 	requiredWorkflowSnippets := map[string][]string{
 		"ci.yml": {
-			"types: [opened, synchronize, reopened, labeled, unlabeled]",
+			"types: [opened, synchronize, reopened]",
+			"pull-requests: read",
+			"pulls/${PR_NUMBER}",
+			"pulls/$($env:PR_NUMBER)",
 			"refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}",
 			"check-bar",
 			"check-tests",
@@ -384,6 +409,8 @@ func TestRepoGitHubWorkflowsSecurityContract(t *testing.T) {
 			"bump-version --list-managed-files",
 		},
 		"pr-target-branch.yml": {
+			"cancel-in-progress: false",
+			"pulls/${PR_NUMBER}",
 			"--require-changelog",
 		},
 	}
@@ -406,8 +433,10 @@ func verifyWorkflowParserSelfChecks(t *testing.T) {
 	t.Helper()
 	t.Run("ParserNegativeSelfChecks", func(t *testing.T) {
 		t.Parallel()
+		prCheckoutStep := "      - uses: " + scaffoldci.PinnedCheckoutAction + "\n        with:\n          ref: ${{ github.event.pull_request.base.sha }}\n          persist-credentials: false\n"
 		cases := []struct {
 			name        string
+			wfName      string
 			yaml        string
 			wantSubstr  string
 			wantNoError bool
@@ -443,6 +472,30 @@ func verifyWorkflowParserSelfChecks(t *testing.T) {
 				wantSubstr: "top-level `contents: write` is forbidden",
 			},
 			{
+				name:       "ci_labeled_trigger_forbidden",
+				wfName:     "ci.yml",
+				yaml:       "on:\n  pull_request:\n    types: [opened, synchronize, reopened, labeled]\npermissions: { contents: read }\njobs:\n  go-test:\n    timeout-minutes: 5\n    steps:\n      - run: echo ok\n",
+				wantSubstr: "forbidden `labeled`/`unlabeled` trigger",
+			},
+			{
+				name:       "pr_target_branch_cancel_in_progress_forbidden",
+				wfName:     "pr-target-branch.yml",
+				yaml:       "permissions: { contents: read }\nconcurrency:\n  cancel-in-progress: true\njobs:\n  check-target-branch:\n    timeout-minutes: 5\n    steps:\n" + prCheckoutStep,
+				wantSubstr: "forbidden `cancel-in-progress: true`",
+			},
+			{
+				name:       "ci_go_test_job_level_if_forbidden",
+				wfName:     "ci.yml",
+				yaml:       "on:\n  pull_request:\n    types: [opened, synchronize, reopened]\npermissions: { contents: read }\njobs:\n  go-test:\n    timeout-minutes: 5\n    if: github.event.action != 'labeled'\n    steps:\n      - run: echo ok\n",
+				wantSubstr: "required-check job must not declare a job-level `if:` condition before `steps:`",
+			},
+			{
+				name:       "pr_target_branch_job_level_if_forbidden",
+				wfName:     "pr-target-branch.yml",
+				yaml:       "permissions: { contents: read }\nconcurrency:\n  cancel-in-progress: false\njobs:\n  check-target-branch:\n    timeout-minutes: 5\n    if: github.event.action != 'labeled'\n    steps:\n" + prCheckoutStep,
+				wantSubstr: "required-check job must not declare a job-level `if:` condition before `steps:`",
+			},
+			{
 				name:        "clean_sequence_run_and_flow_read",
 				yaml:        "permissions: { contents: read }\njobs:\n  test:\n    timeout-minutes: 5\n    steps:\n      - run: |\n          echo \"${{ env.SAFE_TITLE }}\"\n        env:\n          SAFE_TITLE: ok\n      - run: echo ok\n",
 				wantNoError: true,
@@ -452,7 +505,11 @@ func verifyWorkflowParserSelfChecks(t *testing.T) {
 			tc := tc
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
-				got := checkGitHubWorkflowText("synthetic.yml", tc.yaml, scaffoldci.PinnedCheckoutAction)
+				wfName := tc.wfName
+				if wfName == "" {
+					wfName = "synthetic.yml"
+				}
+				got := checkGitHubWorkflowText(wfName, tc.yaml, scaffoldci.PinnedCheckoutAction)
 				if tc.wantNoError {
 					if len(got) != 0 {
 						t.Fatalf("expected 0 violations for clean workflow, got %v", got)
