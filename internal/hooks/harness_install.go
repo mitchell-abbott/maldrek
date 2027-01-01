@@ -177,30 +177,36 @@ var groupedJSONHarnessSpecs = map[string][]claudeCanonicalEventSpec{
 			timeout: 10,
 		},
 	},
-	"gemini": {
+	"devin": {
 		{
-			event:   "BeforeTool",
-			matcher: "write_file|replace|run_shell_command|edit_file|Agent|Task|invoke_subagent|use_subagent|delegate_task|run_subagent|call_subagent|create_subagent|SendMessage|send_message",
-			command: "maldrek hooks guard --event PreToolUse --format gemini",
-			timeout: 10000,
+			event:   GuardEventPreToolUse,
+			matcher: "Write|Edit|MultiEdit|NotebookEdit|Bash|Agent|Task|invoke_subagent|SendMessage|send_message",
+			command: "maldrek hooks guard --event PreToolUse --format devin",
+			timeout: 10,
 		},
 		{
-			event:   "AfterTool",
-			matcher: "write_file|replace|edit_file|Agent|Task|invoke_subagent|use_subagent|delegate_task|run_subagent|call_subagent|create_subagent",
-			command: "maldrek hooks guard --event PostToolUse --format gemini",
-			timeout: 15000,
+			event:   GuardEventPostToolUse,
+			matcher: "Write|Edit|MultiEdit|NotebookEdit|Agent|Task|invoke_subagent",
+			command: "maldrek hooks guard --event PostToolUse --format devin",
+			timeout: 15,
 		},
 		{
-			event:   "PreCompress",
+			event:   GuardEventPreCompact,
 			matcher: "",
-			command: "maldrek hooks compact-reminder --event PreCompact --format gemini --harness gemini",
-			timeout: 10000,
+			command: "maldrek hooks compact-reminder --event PreCompact --format devin --harness devin",
+			timeout: 10,
 		},
 		{
 			event:   GuardEventSessionStart,
 			matcher: "",
-			command: "maldrek hooks compact-reminder --event SessionStart --format gemini --harness gemini",
-			timeout: 10000,
+			command: "maldrek hooks compact-reminder --event SessionStart --format devin --harness devin",
+			timeout: 10,
+		},
+		{
+			event:   GuardEventStop,
+			matcher: "",
+			command: "maldrek hooks guard --event Stop --format devin",
+			timeout: 10,
 		},
 	},
 	"kiro": {
@@ -259,15 +265,6 @@ var flatJSONHarnessProfiles = map[string]flatHarnessProfile{
 			{event: "beforeMCPExecution", command: "maldrek hooks guard --event PreToolUse --format cursor", cmdField: "command"},
 			{event: "afterFileEdit", command: "maldrek hooks guard --event PostToolUse --format cursor", cmdField: "command"},
 			{event: "stop", command: "maldrek hooks guard --event Stop --format cursor", cmdField: "command"},
-		},
-	},
-	"windsurf": {
-		events: []flatCanonicalEventSpec{
-			{event: "pre_run_command", command: "maldrek hooks guard --event PreToolUse --format windsurf", cmdField: "command", showOutput: true},
-			{event: "pre_write_code", command: "maldrek hooks guard --event PreToolUse --format windsurf", cmdField: "command", showOutput: true},
-			{event: "post_write_code", command: "maldrek hooks guard --event PostToolUse --format windsurf", cmdField: "command", showOutput: true},
-			{event: "pre_mcp_tool_use", command: "maldrek hooks guard --event PreToolUse --format windsurf", cmdField: "command", showOutput: true},
-			{event: "post_cascade_response", command: "maldrek hooks guard --event Stop --format windsurf", cmdField: "command", showOutput: true},
 		},
 	},
 	"copilot": {
@@ -412,6 +409,10 @@ func validateHarnessCapability(raw string) (HarnessHookCapability, error) {
 	if h == "" {
 		h = "claude"
 	}
+	if reason, retired := config.RetiredHarnessReason(h); retired {
+		return HarnessHookCapability{}, newHooksError("%s", reason)
+	}
+	h = config.ResolveHarnessAlias(h)
 	capEntry, ok := LookupHarnessHookCapability(h)
 	if !ok {
 		return HarnessHookCapability{}, newHooksError(
@@ -700,6 +701,32 @@ func resolveHarnessTargetInner(capEntry HarnessHookCapability, repoRoot string, 
 				baseDir:  hermesHome,
 				segments: nil,
 				fileName: "config.yaml",
+				dirPerm:  dirPerm,
+				filePerm: filePerm,
+			}, nil
+		}
+	}
+
+	if opts.UserLevel && (capEntry.ID == "opencode" || capEntry.ID == "amp" || capEntry.ID == "devin") {
+		if paths, rerr := harnesses.ResolvePaths(capEntry.ID, config.ResolveOptions{
+			HomeDir:  opts.HomeDir,
+			Env:      opts.Env,
+			Platform: opts.Platform,
+		}); rerr == nil && strings.TrimSpace(paths.GlobalDir) != "" {
+			cfgBase := filepath.Dir(filepath.Clean(paths.GlobalDir))
+			if capEntry.ID == "devin" {
+				return resolvedHarnessTarget{
+					baseDir:  cfgBase,
+					segments: nil,
+					fileName: "hooks.v1.json",
+					dirPerm:  dirPerm,
+					filePerm: filePerm,
+				}, nil
+			}
+			return resolvedHarnessTarget{
+				baseDir:  cfgBase,
+				segments: []string{"plugins"},
+				fileName: "maldrek.ts",
 				dirPerm:  dirPerm,
 				filePerm: filePerm,
 			}, nil
@@ -1197,8 +1224,8 @@ func checkJSONHarnessHooks(
 }
 
 // InstallHarnessHooks merges StewardKit's canonical lifecycle hook entries into
-// the selected coding harness configuration (13 supported harnesses across JSON,
-// YAML, and executable wrapper scripts) while preserving all existing user
+// the selected coding harness configuration (15 supported harnesses across JSON,
+// YAML, executable wrapper scripts, and TypeScript plugins) while preserving all existing user
 // settings, comments, and non-StewardKit hook entries verbatim. Rejects
 // not_applicable harnesses and config.ModeExcluded fail-closed.
 func InstallHarnessHooks(
@@ -1253,6 +1280,8 @@ func InstallHarnessHooks(
 		return installHermesYAMLHooks(capEntry, cfg.Mode, target, opts.DryRun)
 	case capEntry.ID == "cline":
 		return installClineScriptHooks(capEntry, cfg.Mode, target, opts.DryRun)
+	case capEntry.ConfigKind == "plugin":
+		return installPluginHooks(capEntry, cfg.Mode, target, opts.DryRun)
 	case groupedJSONHarnessSpecs[capEntry.ID] != nil:
 		fileLabel := capEntry.DisplayName + " settings"
 		return installJSONHooksMap(
@@ -1374,6 +1403,8 @@ func CheckHarnessHooks(
 		return checkHermesYAMLHooks(capEntry, cfg.Mode, target)
 	case capEntry.ID == "cline":
 		return checkClineScriptHooks(capEntry, cfg.Mode, target)
+	case capEntry.ConfigKind == "plugin":
+		return checkPluginHooks(capEntry, cfg.Mode, target)
 	case groupedJSONHarnessSpecs[capEntry.ID] != nil:
 		specs := groupedJSONEventSpecs(groupedJSONHarnessSpecs[capEntry.ID])
 		fileLabel := capEntry.DisplayName + " settings"
@@ -2287,6 +2318,8 @@ func targetHasStewardKitPreToolGuard(capEntry HarnessHookCapability, target reso
 			return false
 		}
 		return strings.Contains(content, "maldrek hooks guard") || strings.Contains(content, "stewardkit hooks guard")
+	case "plugin":
+		return pluginTargetHasMaldrekGuard(target)
 	default:
 		return false
 	}
@@ -2294,7 +2327,7 @@ func targetHasStewardKitPreToolGuard(capEntry HarnessHookCapability, target reso
 
 // HasInstalledSubagentSpawnHook performs a read-only scan across repo and user
 // hook targets for all subagent-spawn-capable harnesses derived from the
-// canonical 19-harness HarnessHookRegistry(). Returns true iff at least one
+// canonical 17-harness HarnessHookRegistry(). Returns true iff at least one
 // target contains a StewardKit `hooks guard` entry under its pre-tool event.
 // Never mutates or creates directories/files on disk.
 func HasInstalledSubagentSpawnHook(repoRoot, homeDir string, env map[string]string, platform string) bool {

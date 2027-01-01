@@ -321,9 +321,9 @@ maldrek hooks allow-once --repo . --action protected-file --reason "Approved int
 | `maldrek hooks install [repo]` | Installs Maldrek-managed `pre-commit`, `pre-push`, and `commit-msg` Git hooks. | `--hooks`, `--force` |
 | `maldrek hooks uninstall [repo]` | Removes Maldrek-managed Git hooks from the repo. | `--hooks` |
 | `maldrek hooks status [repo]` | Shows which Maldrek Git hooks are installed. | `--repo`, `--json` |
-| `maldrek hooks harness list` | Lists supported AI tools and their native hook capabilities. | `--json` |
-| `maldrek hooks harness install [repo]` | Installs native tool hooks for **one** supported AI tool (writes repo-level settings unless `--user` is set). | `--harness <id>` (single tool ID, default `claude`), `--user`, `--settings <path>`, `--json` |
-| `maldrek hooks harness check [repo]` | Checks whether installed native tool hooks match what Maldrek expects for **one** supported AI tool. | `--harness <id>` (single tool ID, default `claude`), `--user`, `--settings <path>`, `--json` |
+| `maldrek hooks harness list` | Lists supported AI tools and their native hook support. | `--json` |
+| `maldrek hooks harness install [repo]` | Installs native hooks for **one** supported AI tool (writes repo-level hooks unless `--user` is set; `--harness windsurf` aliases to `devin`). | `--harness <id>` (single tool ID, default `claude`), `--user`, `--settings <path>`, `--json` |
+| `maldrek hooks harness check [repo]` | Checks whether installed native hooks match what Maldrek expects for **one** supported AI tool (`--harness windsurf` aliases to `devin`). | `--harness <id>` (single tool ID, default `claude`), `--user`, `--settings <path>`, `--json` |
 
 ### Automatic Hook Helpers
 

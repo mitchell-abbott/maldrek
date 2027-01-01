@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -749,8 +750,8 @@ func TestInstallGlobalEmbeddedSymlinkDryRunDotfilesAndLeafSymlinkRejection(t *te
 	for _, a := range autoActions {
 		harnessesSeen[a.Harness] = true
 	}
-	if !harnessesSeen["hermes"] || !harnessesSeen["gemini"] {
-		t.Errorf("expected hermes and gemini auto-detected, got %v", harnessesSeen)
+	if !harnessesSeen["hermes"] {
+		t.Errorf("expected hermes auto-detected, got %v", harnessesSeen)
 	}
 	if harnessesSeen["antigravity"] {
 		t.Errorf("bare ~/.gemini/settings.json must NOT trigger antigravity")
@@ -1383,7 +1384,7 @@ func TestCheckCanonicalRulesDuplicationStrictModesAndSymlinks(t *testing.T) {
 
 	t.Run("CleanCanonicalAndPointerSecondariesPass", func(t *testing.T) {
 		home := t.TempDir()
-		repo := newProjectRepo(t, []string{"antigravity", "claude", "copilot", "cursor", "gemini"})
+		repo := newProjectRepo(t, []string{"antigravity", "claude", "copilot", "cursor"})
 		// Seed canonical AGENTS.md with rich unmanaged sections, CLAUDE.md with a short pointer,
 		// and Cursor .mdc file with YAML frontmatter + managed block + short pointer
 		// BEFORE SyncRepo so SyncRepo refreshes their managed blocks cleanly.
@@ -1481,28 +1482,27 @@ func TestCheckCanonicalRulesDuplicationStrictModesAndSymlinks(t *testing.T) {
 		}
 	})
 
-	t.Run("AntigravityOnlyGeminiCanonicalNoCanonicalModesAndSymlinks", func(t *testing.T) {
+	t.Run("AntigravityStandardizedAgentsNoCanonicalModesAndSymlinks", func(t *testing.T) {
 		home := t.TempDir()
-		// 1. Antigravity-only repo using GEMINI.md as canonical -> PASS.
+		// 1. Antigravity-only repo standardized on AGENTS.md -> PASS.
 		agRepo := t.TempDir()
 		agCfg, err := config.DefaultConfigForProfile("standard")
 		if err != nil {
 			t.Fatal(err)
 		}
 		agCfg.Harnesses = []string{"antigravity"}
-		agCfg.AntigravityFile = "GEMINI.md"
 		if _, err := config.WriteConfig(agRepo, agCfg, false); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := installer.SyncRepo(ctx, agRepo, installer.SyncOptions{}); err != nil {
-			t.Fatalf("SyncRepo(antigravity GEMINI.md): %v", err)
+			t.Fatalf("SyncRepo(antigravity AGENTS.md): %v", err)
 		}
 		agRes, err := installer.CheckCanonicalRules(ctx, agRepo, installer.CanonicalRulesOptions{StrictCanonical: true, HomeDir: home})
-		if err != nil || !agRes.OK || agRes.Status != checks.StatusPass || agRes.CanonicalFile != "GEMINI.md" {
-			t.Fatalf("Antigravity-only GEMINI.md expected PASS/GEMINI.md, got (%+v, %v)", agRes, err)
+		if err != nil || !agRes.OK || agRes.Status != checks.StatusPass || agRes.CanonicalFile != "AGENTS.md" {
+			t.Fatalf("Antigravity-only AGENTS.md expected PASS/AGENTS.md, got (%+v, %v)", agRes, err)
 		}
 
-		// 2. Neither AGENTS.md nor GEMINI.md present -> skipped PASS.
+		// 2. No AGENTS.md present -> skipped PASS.
 		emptyProjRepo := newProjectRepo(t, []string{"claude"})
 		emptyRes, err := installer.CheckCanonicalRules(ctx, emptyProjRepo, installer.CanonicalRulesOptions{HomeDir: home})
 		if err != nil || !emptyRes.OK || emptyRes.Status != checks.StatusPass || !strings.Contains(emptyRes.Detail, "no canonical rules file") {
@@ -1631,37 +1631,19 @@ func TestCheckCanonicalRulesDuplicationStrictModesAndSymlinks(t *testing.T) {
 			}
 		}
 
-		// SEC-2: validateExistingAncestorDirs redacts secret-bearing parent/target paths.
-		ancRepo := t.TempDir()
-		writeFile(t, filepath.Join(ancRepo, "AGENTS.md"), "# Canonical\n")
-		secretParent := "dir-" + secretTok
-		writeFile(t, filepath.Join(ancRepo, secretParent), "not-a-directory")
-		ancCfg := *cfg
-		ancCfg.AntigravityFile = secretParent + "/GEMINI.md"
-		_, ancErr := installer.CheckCanonicalRules(ctx, ancRepo, installer.CanonicalRulesOptions{
-			Config:  &ancCfg,
-			HomeDir: home,
-		})
-		if ancErr == nil {
-			t.Fatal("CheckCanonicalRules(non-dir ancestor) expected error, got nil")
-		}
-		if strings.Contains(ancErr.Error(), secretTok) || !strings.Contains(ancErr.Error(), "ghp_***REDACTED***") {
-			t.Errorf("validateExistingAncestorDirs(non-dir) error did not redact secret token: %q", ancErr.Error())
-		}
+		// SEC-2: readOptionalRuleFileInRoot rejects symlinked secondary rule files cleanly.
 		if runtime.GOOS != "windows" {
-			symAncRepo := t.TempDir()
-			writeFile(t, filepath.Join(symAncRepo, "AGENTS.md"), "# Canonical\n")
-			outsideDir := t.TempDir()
-			requireSymlink(t, outsideDir, filepath.Join(symAncRepo, secretParent))
-			_, symAncErr := installer.CheckCanonicalRules(ctx, symAncRepo, installer.CanonicalRulesOptions{
-				Config:  &ancCfg,
+			symRepo := t.TempDir()
+			writeFile(t, filepath.Join(symRepo, "AGENTS.md"), "# Canonical\n")
+			outsideFile := filepath.Join(t.TempDir(), "outside.md")
+			writeFile(t, outsideFile, "# Outside\n")
+			requireSymlink(t, outsideFile, filepath.Join(symRepo, "CLAUDE.md"))
+			_, symErr := installer.CheckCanonicalRules(ctx, symRepo, installer.CanonicalRulesOptions{
+				Config:  cfg,
 				HomeDir: home,
 			})
-			if symAncErr == nil {
-				t.Fatal("CheckCanonicalRules(symlink ancestor) expected error, got nil")
-			}
-			if strings.Contains(symAncErr.Error(), secretTok) || !strings.Contains(symAncErr.Error(), "ghp_***REDACTED***") {
-				t.Errorf("validateExistingAncestorDirs(symlink) error did not redact secret token: %q", symAncErr.Error())
+			if symErr == nil {
+				t.Fatal("CheckCanonicalRules(symlinked CLAUDE.md) expected error, got nil")
 			}
 		}
 	})
@@ -1778,5 +1760,71 @@ func TestBackfillHarnessesConfigPreservesUTF8BOM(t *testing.T) {
 	}
 	if !strings.Contains(got, `harnesses = "all"`) {
 		t.Errorf("expected harnesses migrated to \"all\", got:\n%s", got)
+	}
+}
+
+func TestNormalizeHarnessesAliasesWindsurfAndRejectsRetired(t *testing.T) {
+	t.Parallel()
+	got, err := installer.NormalizeHarnesses([]string{"windsurf", "devin", "claude"})
+	if err != nil {
+		t.Fatalf("NormalizeHarnesses(windsurf, devin, claude) error: %v", err)
+	}
+	want := []string{"devin", "claude"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("NormalizeHarnesses = %v, want %v", got, want)
+	}
+	for _, retired := range []string{"roo", "gemini"} {
+		_, rErr := installer.NormalizeHarnesses([]string{retired})
+		if rErr == nil {
+			t.Errorf("NormalizeHarnesses(%q) expected error, got nil", retired)
+		}
+	}
+}
+
+func TestSyncCheckNonBlockingOnUnmigratedConfigAndPlainSyncMigrates(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo := t.TempDir()
+	raw := "[maldrek]\nschema_version = 1\nprofile = \"standard\"\nantigravity_file = \"GEMINI.md\"\nharnesses = [\"antigravity\", \"windsurf\", \"roo\", \"gemini\", \"claude\"]\n"
+	if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Sync --check must not fail solely on un-migrated config and must not mutate .maldrek.toml.
+	checkRep, err := installer.SyncRepo(ctx, repo, installer.SyncOptions{Check: true})
+	if err != nil {
+		t.Fatalf("SyncRepo(Check=true) error: %v", err)
+	}
+	if len(checkRep.Errors) > 0 {
+		t.Fatalf("SyncRepo(Check=true) unexpected errors: %v", checkRep.Errors)
+	}
+	afterCheck, err := os.ReadFile(filepath.Join(repo, config.ConfigFilename))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(afterCheck) != raw {
+		t.Errorf("SyncRepo(Check=true) mutated .maldrek.toml:\ngot:\n%s\nwant:\n%s", afterCheck, raw)
+	}
+
+	// Plain sync migrates .maldrek.toml (strips antigravity_file, roo, gemini; maps windsurf->devin).
+	liveRep, err := installer.SyncRepo(ctx, repo, installer.SyncOptions{})
+	if err != nil {
+		t.Fatalf("SyncRepo(live) error: %v", err)
+	}
+	if len(liveRep.Errors) > 0 {
+		t.Fatalf("SyncRepo(live) unexpected errors: %v", liveRep.Errors)
+	}
+	afterLive, err := os.ReadFile(filepath.Join(repo, config.ConfigFilename))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(afterLive)
+	for _, forbid := range []string{"antigravity_file", `"windsurf"`, `"roo"`, `"gemini"`} {
+		if strings.Contains(text, forbid) {
+			t.Errorf("migrated .maldrek.toml still contains %s:\n%s", forbid, text)
+		}
+	}
+	if !strings.Contains(text, `"devin"`) {
+		t.Errorf("migrated .maldrek.toml missing devin:\n%s", text)
 	}
 }

@@ -244,7 +244,7 @@ func TestRunDoctorPassesHealthyRepoAndJSONPayload(t *testing.T) {
 		t.Errorf("unexpected kit_manifests detail: %q", km.Detail)
 	}
 	gi := findCheck(t, report.Checks, "global_install")
-	for _, h := range []string{"antigravity", "claude", "codex", "opencode", "hermes", "windsurf", "gemini", "factory"} {
+	for _, h := range []string{"antigravity", "claude", "codex", "opencode", "hermes", "devin", "factory"} {
 		if !strings.Contains(gi.Detail, h) {
 			t.Errorf("global_install detail missing harness %q: %q", h, gi.Detail)
 		}
@@ -3909,10 +3909,9 @@ func TestCheckGlobalInstallDetectsStaleContentDrift(t *testing.T) {
 		tmp := t.TempDir()
 		kit := makeHealthyKit(t, tmp)
 		home := filepath.Join(tmp, "home")
-		// Pre-create alt parent dirs so InstallGlobal populates both primary and GlobalAltDir roots.
+		// Pre-create alt parent dir so InstallGlobal populates both primary and GlobalAltDir roots.
 		for _, dir := range []string{
 			filepath.Join(home, ".codex"),
-			filepath.Join(home, ".windsurf"),
 		} {
 			if err := os.MkdirAll(dir, 0o755); err != nil {
 				t.Fatal(err)
@@ -3922,7 +3921,7 @@ func TestCheckGlobalInstallDetectsStaleContentDrift(t *testing.T) {
 		if _, err := installer.InstallGlobal(context.Background(), installer.InstallGlobalOptions{
 			KitRoot:   kit,
 			HomeDir:   home,
-			Harnesses: []string{"codex", "windsurf"},
+			Harnesses: []string{"codex"},
 			Mode:      "copy",
 			Env:       map[string]string{},
 		}); err != nil {
@@ -3935,9 +3934,8 @@ func TestCheckGlobalInstallDetectsStaleContentDrift(t *testing.T) {
 			t.Fatalf("expected PASS for clean dual-root install, got %+v", cleanRes)
 		}
 
-		// Keep primary roots fresh; mutate ONLY GlobalAltDir for both codex and windsurf.
+		// Keep primary root fresh; mutate ONLY GlobalAltDir for codex.
 		mustWriteFile(t, filepath.Join(home, ".codex", "skills", "maldrek-sweep", "SKILL.md"), "---\nname: maldrek-sweep\ndescription: stale codex alt\n---\n")
-		mustWriteFile(t, filepath.Join(home, ".windsurf", "skills", "maldrek-init", "SKILL.md"), "---\nname: maldrek-init\ndescription: stale windsurf alt\n---\n")
 
 		altRes := checkGlobalInstall(resolveOpts, kit)
 		if altRes.Status != checks.StatusWarn {
@@ -3945,7 +3943,6 @@ func TestCheckGlobalInstallDetectsStaleContentDrift(t *testing.T) {
 		}
 		for _, want := range []string{
 			"codex (stale: skills/maldrek-sweep/SKILL.md)",
-			"windsurf (stale: skills/maldrek-init/SKILL.md)",
 			"run 'maldrek install-global' to refresh",
 		} {
 			if !strings.Contains(altRes.Detail, want) {
@@ -5087,7 +5084,7 @@ func TestDoctorLocalConfigFilenameAndConfigBackfillLegacyFallback(t *testing.T) 
 	home := t.TempDir()
 	repo := t.TempDir()
 	mustWriteFile(t, filepath.Join(repo, config.LegacyConfigFilename),
-		"[stewardkit]\nschema_version = 1\nprofile = \"standard\"\nharnesses = [\"claude\", \"codex\", \"copilot\", \"cursor\", \"windsurf\", \"gemini\", \"cline\", \"roo\", \"kiro\"]\n")
+		"[stewardkit]\nschema_version = 1\nprofile = \"standard\"\nharnesses = [\"claude\", \"codex\", \"copilot\", \"cursor\", \"devin\", \"cline\", \"kiro\"]\n")
 	mustWriteFile(t, filepath.Join(repo, config.LegacyLocalConfigFilename),
 		"[stewardkit]\norchestration_mode = \"single-agent\"\n")
 
@@ -5146,7 +5143,6 @@ func TestDoctorLegacyMigrationDeduplicationManualCIAndRenamedTOMLs(t *testing.T)
 		t.Fatal(err)
 	}
 	cfg.Harnesses = []string{"antigravity", "cursor"}
-	cfg.AntigravityFile = "GEMINI.md"
 
 	// Renamed TOMLs still carrying legacy headers.
 	mustWriteFile(t, filepath.Join(repo, config.ConfigFilename), "[stewardkit]\nschema_version = 1\nprofile = \"standard\"\n")
@@ -5160,8 +5156,8 @@ func TestDoctorLegacyMigrationDeduplicationManualCIAndRenamedTOMLs(t *testing.T)
 	mustWriteFile(t, filepath.Join(repo, ".github", "hooks", "stewardkit.json"), `{"hooks":{}}`)
 	mustWriteFile(t, filepath.Join(repo, ".kiro", "hooks", "stewardkit.json"), `{"hooks":{}}`)
 
-	// Custom antigravity_file target (GEMINI.md) with legacy markers.
-	mustWriteFile(t, filepath.Join(repo, "GEMINI.md"), "<!-- stewardkit:start -->\nold\n<!-- stewardkit:end -->\n")
+	// Standardized Antigravity target (AGENTS.md) with legacy markers.
+	mustWriteFile(t, filepath.Join(repo, "AGENTS.md"), "<!-- stewardkit:start -->\nold\n<!-- stewardkit:end -->\n")
 
 	// .cursor/rules/maldrek.mdc with legacy token inside managed block.
 	mustWriteFile(t, filepath.Join(repo, ".cursor", "rules", "maldrek.mdc"),
@@ -5206,7 +5202,7 @@ func TestDoctorLegacyMigrationDeduplicationManualCIAndRenamedTOMLs(t *testing.T)
 	for _, want := range []string{
 		".maldrek.toml (legacy TOML headers/values)",
 		".maldrek.local.toml (legacy TOML headers)",
-		"GEMINI.md (legacy markers)",
+		"AGENTS.md (legacy markers)",
 		".cursor/rules/maldrek.mdc (legacy managed block)",
 		".git/hooks/pre-commit",
 	} {

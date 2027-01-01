@@ -20,7 +20,6 @@ import (
 // empty/false/zero overrides.
 type InitOptions struct {
 	Harnesses               []string // nil -> all supported harnesses
-	AntigravityFile         *string
 	JunieLegacyGuidelines   bool
 	CopilotApplyTo          *string
 	Profile                 *string
@@ -184,7 +183,6 @@ func buildInitConfig(opts InitOptions) (*config.Config, error) {
 		OrchestrationMode:       optOrDefault(opts.OrchestrationMode, base.OrchestrationMode),
 		RequireSpecialistSkills: optOrDefault(opts.RequireSpecialistSkills, base.RequireSpecialistSkills),
 		Harnesses:               normalizedHarnesses,
-		AntigravityFile:         optOrDefault(opts.AntigravityFile, "AGENTS.md"),
 		JunieLegacyGuidelines:   opts.JunieLegacyGuidelines,
 		CopilotApplyTo:          optOrDefault(opts.CopilotApplyTo, "**"),
 		Git: config.GitConfig{

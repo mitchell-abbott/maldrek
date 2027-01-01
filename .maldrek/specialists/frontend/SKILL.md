@@ -7,7 +7,7 @@ recommended_model_tier: standard
 recommended_effort: medium
 maldrek_version: "3.0.2"
 stack_manifest_hash: "e6f0b100e6c94445ecd0ba8acdffee0959b9c773f057863da282373c2bcd4474"
-rules_hash: "7bdfa90b9b83601f3dbff3a75a2a7ba8d640b3f31351f59b91955d9a6e64c55c"
+rules_hash: "03b339de6ec3110d76d83e9597628440528c48e6e18074598e8dc50fd598ccb7"
 generated_at: "2027-01-01T02:45:00Z"
 ---
 

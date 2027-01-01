@@ -11,7 +11,7 @@ description: >-
 
 ## When to use
 
-Use during planning, coding, sweeps, triage, and doc/test updates to separate findings from nits and align docs with behavior. Read `.maldrek.toml` first (the 31 repo-locked keys—including `[maldrek.tests]`, `hygiene.config_anti_tamper`, doc paths, and 10 `bar.*` keys—stay locked to shared config; `bar.protected_files_mode` and `workflow.lead_delegation_mode` live in the 49-key local allowlist; zero 4th config tier).
+Use during planning, coding, sweeps, triage, and doc/test updates to separate findings from nits and align docs with behavior. Read `.maldrek.toml` first (the 30 repo-locked keys—including `[maldrek.tests]`, `hygiene.config_anti_tamper`, doc paths, and 10 `bar.*` keys—stay locked to shared config; `bar.protected_files_mode` and `workflow.lead_delegation_mode` live in the 49-key local allowlist; zero 4th config tier).
 - **Global Mode (no `.maldrek.toml`):** Treat the user's request/ticket + existing repo README/docs as intent, skip `docs/tests.md` parity, run `maldrek check-bar` or `check-tests --doc-readers-only` across all 27 supported languages, and log nits in chat or external state dir (never in-repo).
 
 Related: `maldrek-init`, `maldrek-orchestrate`, `maldrek-sweep`, `maldrek-simplify`.

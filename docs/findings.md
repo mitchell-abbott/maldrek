@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/config-cleanup-and-json-schemas` | Dec 31, 2026 | Completed (Dec 31, 2026, 11:07 PM CST) | Item 10.1 clean across Round 2 7-pass frozen sweep (0 findings, 0/0/0/0 security and performance audits) |
+| `feat/ts-hook-plugins-and-harness-modernization` | Jan 1, 2027 | Completed (Jan 1, 2027, 12:54 AM CST) | Item 10.2 clean across Round 2 7-pass frozen sweep (0 findings, 0/0/0/0 security and performance audits) |
 
 ## Active Branch Steps & Kept Findings
 
@@ -74,6 +74,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Merged (CT) | Merge Commit | Summary |
 | --- | --- | --- | --- | --- |
+| `feat/ts-hook-plugins-and-harness-modernization` | Jan 1, 2027 | Jan 1, 2027, 12:54 AM CST | — | Item 10.2 clean across Round 2 7-pass frozen sweep (0 findings, 0/0/0/0 security and performance audits) |
 | `feat/config-cleanup-and-json-schemas` | Dec 31, 2026 | Dec 31, 2026, 11:07 PM CST | — | Item 10.1 clean across Round 2 7-pass frozen sweep (0 findings, 0/0/0/0 security and performance audits) |
 | `docs/readme-redesign-and-starlight-site` | Dec 31, 2026 | Dec 31, 2026, 8:14 PM CST | — | Item 10: Complete README & Documentation Redesign + Astro Starlight Docs Site (maldrek.dev) with interactive Config Builder, Model & Effort Routing guide, SEO/social/llms.txt/404 suite, 7 renamed URL slugs, AGENTS.md plain-English craft rule + 19 synced specialists, and updated check-docs-parity |
 | `feat/standard-zero-friction-guards` | — | Dec 30, 2026, 11:11 PM CST | — | v3.0.2 zero-halt backfilled standard profile, config-driven anti-tamper/protected-files/lead-delegation/architect-spec guards, branch-scoped strict protected-file approvals, standing standalone-command and lockfile hygiene rules, legacy .gitignore/.gitattributes/docs migration cleanup, and R1-12 cache-storage specialist-author workflow fix — 3-round 7-pass sweep clean (0C/0H/0M/0L security & performance) |

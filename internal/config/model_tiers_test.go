@@ -147,9 +147,9 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 
 	dictKeys := countStructKeys(reflect.TypeOf(config.ConfigDict{}), "")
 	projKeys := countStructKeys(reflect.TypeOf(config.ProjectlessConfig{}), "projectless")
-	// ConfigDict has 78 shared-valid keys + 2 personal/local-only keys (specialists.tier_map, hygiene.allow_agent_allow_once) = 80 keys.
-	if len(dictKeys) != 80 {
-		t.Errorf("ConfigDict key count = %d, want 80 (78 shared + specialists.tier_map + hygiene.allow_agent_allow_once): %v", len(dictKeys), dictKeys)
+	// ConfigDict has 77 shared-valid keys + 2 personal/local-only keys (specialists.tier_map, hygiene.allow_agent_allow_once) = 79 keys.
+	if len(dictKeys) != 79 {
+		t.Errorf("ConfigDict key count = %d, want 79 (77 shared + specialists.tier_map + hygiene.allow_agent_allow_once): %v", len(dictKeys), dictKeys)
 	}
 	if !slices.Contains(dictKeys, "specialists.tier_map") ||
 		!slices.Contains(dictKeys, "hygiene.allow_agent_allow_once") ||
@@ -1742,4 +1742,101 @@ func TestUserConfigInitAndBackfillDoNotOverrideRepoProfiles(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTierMapExactCaseHarnessResolution(t *testing.T) {
+	t.Parallel()
+
+	badKeys := []string{"CLAUDE", "Cursor", "WINDSURF", "ROO", "GEMINI"}
+	for _, withDevin := range []bool{false, true} {
+		suffix := "without_devin"
+		if withDevin {
+			suffix = "with_devin"
+		}
+		for _, k := range badKeys {
+			t.Run("reject_"+k+"_"+suffix, func(t *testing.T) {
+				raw := map[string]any{
+					k: map[string]any{"flagship": "bad-model"},
+				}
+				typed := map[string]config.HarnessTierMap{
+					k: {Flagship: []string{"bad-model"}},
+				}
+				if withDevin {
+					raw["devin"] = map[string]any{"flagship": "devin-model"}
+					typed["devin"] = config.HarnessTierMap{Flagship: []string{"devin-model"}}
+				}
+				wantErr := fmt.Sprintf("unknown harness %q in specialists.tier_map", k)
+
+				if _, err := config.ParseTierMapRaw(raw); err == nil || !strings.Contains(err.Error(), wantErr) {
+					t.Errorf("ParseTierMapRaw(%s, withDevin=%v) = %v, want error containing %q", k, withDevin, err, wantErr)
+				}
+				if _, err := config.ValidateTierMap(typed); err == nil || !strings.Contains(err.Error(), wantErr) {
+					t.Errorf("ValidateTierMap(%s, withDevin=%v) = %v, want error containing %q", k, withDevin, err, wantErr)
+				}
+			})
+		}
+	}
+
+	t.Run("lowercase_windsurf_aliases_and_skips_when_devin_exists", func(t *testing.T) {
+		rawOnly := map[string]any{
+			"windsurf": map[string]any{"flagship": "ws-model"},
+		}
+		parsedOnly, err := config.ParseTierMapRaw(rawOnly)
+		if err != nil {
+			t.Fatalf("ParseTierMapRaw(windsurf): %v", err)
+		}
+		if !slices.Equal(parsedOnly["devin"].Flagship, []string{"ws-model"}) {
+			t.Errorf("ParseTierMapRaw(windsurf) = %+v, want devin=[ws-model]", parsedOnly)
+		}
+		typedOnly := map[string]config.HarnessTierMap{
+			"windsurf": {Flagship: []string{"ws-model"}},
+		}
+		validatedOnly, err := config.ValidateTierMap(typedOnly)
+		if err != nil {
+			t.Fatalf("ValidateTierMap(windsurf): %v", err)
+		}
+		if !slices.Equal(validatedOnly["devin"].Flagship, []string{"ws-model"}) {
+			t.Errorf("ValidateTierMap(windsurf) = %+v, want devin=[ws-model]", validatedOnly)
+		}
+
+		rawBoth := map[string]any{
+			"devin":    map[string]any{"flagship": "devin-primary"},
+			"windsurf": map[string]any{"flagship": "ws-stale"},
+		}
+		parsedBoth, err := config.ParseTierMapRaw(rawBoth)
+		if err != nil {
+			t.Fatalf("ParseTierMapRaw(devin+windsurf): %v", err)
+		}
+		if len(parsedBoth) != 1 || !slices.Equal(parsedBoth["devin"].Flagship, []string{"devin-primary"}) {
+			t.Errorf("ParseTierMapRaw(devin+windsurf) = %+v, want only devin=[devin-primary]", parsedBoth)
+		}
+		typedBoth := map[string]config.HarnessTierMap{
+			"devin":    {Flagship: []string{"devin-primary"}},
+			"windsurf": {Flagship: []string{"ws-stale"}},
+		}
+		validatedBoth, err := config.ValidateTierMap(typedBoth)
+		if err != nil {
+			t.Fatalf("ValidateTierMap(devin+windsurf): %v", err)
+		}
+		if len(validatedBoth) != 1 || !slices.Equal(validatedBoth["devin"].Flagship, []string{"devin-primary"}) {
+			t.Errorf("ValidateTierMap(devin+windsurf) = %+v, want only devin=[devin-primary]", validatedBoth)
+		}
+	})
+
+	t.Run("lowercase_retired_roo_and_gemini_skipped", func(t *testing.T) {
+		raw := map[string]any{
+			"roo":    map[string]any{"flagship": 123},
+			"gemini": map[string]any{"standard": "old-gem"},
+		}
+		if got, err := config.ParseTierMapRaw(raw); err != nil || got != nil {
+			t.Errorf("ParseTierMapRaw(roo+gemini) = (%+v, %v), want (nil, nil)", got, err)
+		}
+		typed := map[string]config.HarnessTierMap{
+			"roo":    {Flagship: []string{"old-roo"}},
+			"gemini": {Standard: []string{"old-gem"}},
+		}
+		if got, err := config.ValidateTierMap(typed); err != nil || got != nil {
+			t.Errorf("ValidateTierMap(roo+gemini) = (%+v, %v), want (nil, nil)", got, err)
+		}
+	})
 }

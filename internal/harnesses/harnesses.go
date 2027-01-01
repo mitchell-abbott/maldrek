@@ -60,7 +60,6 @@ var ClaudePluginRequiredKeys = map[string]bool{
 type RepoTargetSpec struct {
 	RelPath      string // default repo-relative path (e.g., "AGENTS.md", "CLAUDE.md")
 	Kind         string // TargetKindRules or TargetKindCopilotInstructions
-	UseConfigKey string // optional config override selector (e.g., "antigravity_file")
 	OptionalFlag string // optional config gate (e.g., "junie_legacy_guidelines")
 }
 
@@ -109,7 +108,7 @@ var canonicalSpecs = []Spec{
 		MaxRuleBytes:        AntigravityMaxRuleBytes,
 		SpecialistSkillsRel: ".gemini/config/skills",
 		RepoTargets: []RepoTargetSpec{
-			{RelPath: "AGENTS.md", Kind: TargetKindRules, UseConfigKey: "antigravity_file"},
+			{RelPath: "AGENTS.md", Kind: TargetKindRules},
 		},
 	},
 	{
@@ -207,21 +206,12 @@ var canonicalSpecs = []Spec{
 		ExtraRepoRuleRels: []string{".cursor/rules/maldrek.mdc"},
 	},
 	{
-		ID:              "windsurf",
-		DisplayName:     "Windsurf",
-		GlobalKind:      GlobalKindSkills,
-		GlobalDirRel:    ".codeium/windsurf/skills",
-		GlobalAltDirRel: ".windsurf/skills",
-		GlobalRulesRel:  ".codeium/windsurf/memories/global_rules.md",
-		RepoTargets:     []RepoTargetSpec{{RelPath: "AGENTS.md", Kind: TargetKindRules}},
-	},
-	{
-		ID:             "gemini",
-		DisplayName:    "Gemini CLI",
+		ID:             "devin",
+		DisplayName:    "Devin Desktop",
 		GlobalKind:     GlobalKindSkills,
-		GlobalDirRel:   ".gemini/skills",
-		GlobalRulesRel: ".gemini/GEMINI.md",
-		RepoTargets:    []RepoTargetSpec{{RelPath: "GEMINI.md", Kind: TargetKindRules}},
+		GlobalDirRel:   ".config/devin/skills",
+		GlobalRulesRel: ".config/devin/AGENTS.md",
+		RepoTargets:    []RepoTargetSpec{{RelPath: "AGENTS.md", Kind: TargetKindRules}},
 	},
 	{
 		ID:           "cline",
@@ -229,14 +219,6 @@ var canonicalSpecs = []Spec{
 		GlobalKind:   GlobalKindSkills,
 		GlobalDirRel: ".cline/skills",
 		RepoTargets:  []RepoTargetSpec{{RelPath: "AGENTS.md", Kind: TargetKindRules}},
-	},
-	{
-		ID:             "roo",
-		DisplayName:    "Roo Code",
-		GlobalKind:     GlobalKindSkills,
-		GlobalDirRel:   ".roo/skills",
-		GlobalRulesRel: ".roo/rules/maldrek.md",
-		RepoTargets:    []RepoTargetSpec{{RelPath: "AGENTS.md", Kind: TargetKindRules}},
 	},
 	{
 		ID:             "amp",
@@ -318,12 +300,12 @@ func ResolvePaths(id string, opts config.ResolveOptions) (ResolvedPaths, error) 
 
 // ResolveSpecPaths resolves OS-aware global directories and rule file path for a harness Spec.
 //
-//   - For opencode, goose, and amp:
+//   - For opencode, goose, amp, and devin:
 //   - POSIX (platform != "windows"/"win32"): honors $XDG_CONFIG_HOME when set and absolute,
 //     else falls back to <home>/.config/<harness>.
 //   - Windows (platform == "windows"/"win32"): honors %APPDATA% (%APPDATA%/opencode for
-//     OpenCode, %APPDATA%/Block/goose/config for Goose, %APPDATA%/amp for Amp), falling
-//     back to <home>/.config/<harness>.
+//     OpenCode, %APPDATA%/Block/goose/config for Goose, %APPDATA%/amp for Amp,
+//     %APPDATA%/devin for Devin Desktop), falling back to <home>/.config/<harness>.
 //   - When a custom HomeDir is passed with ambient env (opts.Env == nil), ambient env
 //     values outside HomeDir are ignored so sandboxed --home calls never escape HomeDir.
 //   - For hermes:
@@ -348,7 +330,7 @@ func resolveSpecPathsWithEnv(
 	lookupEnv func(string) string,
 ) ResolvedPaths {
 	switch spec.ID {
-	case "opencode", "goose", "amp":
+	case "opencode", "goose", "amp", "devin":
 		var base string
 		if fsutil.IsWindowsPlatform(plat) {
 			appdata := strings.TrimSpace(lookupEnv("APPDATA"))
@@ -472,7 +454,7 @@ func DetectGlobalHarnesses(opts config.ResolveOptions) ([]string, error) {
 	detected := make([]string, 0)
 	for _, spec := range canonicalSpecs {
 		paths := resolveSpecPathsWithEnv(spec, plat, homePath, customHome, opts.Env == nil, lookupEnv)
-		if isHarnessInstalled(spec, paths) {
+		if isHarnessInstalled(spec, paths, homePath) {
 			detected = append(detected, spec.ID)
 		}
 	}
@@ -525,9 +507,6 @@ func RepoManagedTargets(cfg *config.Config) []RepoTarget {
 				continue
 			}
 			relPath := rt.RelPath
-			if rt.UseConfigKey == "antigravity_file" && cfg.AntigravityFile != "" {
-				relPath = cfg.AntigravityFile
-			}
 			register(relPath, rt.Kind, spec.ID, spec.MaxRuleBytes)
 		}
 	}
@@ -552,7 +531,6 @@ func RepoManagedTargets(cfg *config.Config) []RepoTarget {
 func AllRepoRuleCandidates() []string {
 	allCfg := &config.Config{
 		Harnesses:             CanonicalIDs(),
-		AntigravityFile:       "AGENTS.md",
 		JunieLegacyGuidelines: true,
 	}
 	seen := make(map[string]bool, 8)
@@ -575,7 +553,7 @@ func AllRepoRuleCandidates() []string {
 	return out
 }
 
-func harnessRootDirs(spec Spec, paths ResolvedPaths) []string {
+func harnessRootDirs(spec Spec, paths ResolvedPaths, homePath string) []string {
 	switch spec.ID {
 	case "antigravity":
 		// GlobalDir is <home>/.gemini/config/plugins/maldrek; require Antigravity-specific
@@ -584,6 +562,13 @@ func harnessRootDirs(spec Spec, paths ResolvedPaths) []string {
 		return []string{
 			filepath.Join(geminiRoot, "config"),
 			filepath.Join(geminiRoot, "antigravity"),
+		}
+	case "devin":
+		return []string{
+			filepath.Dir(paths.GlobalDir),
+			filepath.Join(homePath, ".devin"),
+			filepath.Join(homePath, ".windsurf"),
+			filepath.Join(homePath, ".codeium", "windsurf"),
 		}
 	case "pi":
 		// GlobalDir is <home>/.pi/agent/skills.
@@ -599,15 +584,8 @@ func harnessRootDirs(spec Spec, paths ResolvedPaths) []string {
 	}
 }
 
-func isHarnessInstalled(spec Spec, paths ResolvedPaths) bool {
-	if spec.ID == "gemini" {
-		geminiRoot := filepath.Dir(paths.GlobalDir)
-		return dirExistsSafe(filepath.Join(geminiRoot, "skills")) ||
-			dirExistsSafe(filepath.Join(geminiRoot, "extensions")) ||
-			fileExistsSafe(filepath.Join(geminiRoot, "settings.json")) ||
-			fileExistsSafe(filepath.Join(geminiRoot, "GEMINI.md"))
-	}
-	for _, rootDir := range harnessRootDirs(spec, paths) {
+func isHarnessInstalled(spec Spec, paths ResolvedPaths, homePath string) bool {
+	for _, rootDir := range harnessRootDirs(spec, paths, homePath) {
 		if dirExistsSafe(rootDir) {
 			return true
 		}
@@ -618,11 +596,6 @@ func isHarnessInstalled(spec Spec, paths ResolvedPaths) bool {
 func dirExistsSafe(p string) bool {
 	info, err := os.Stat(p)
 	return err == nil && info.IsDir()
-}
-
-func fileExistsSafe(p string) bool {
-	info, err := os.Stat(p)
-	return err == nil && info.Mode().IsRegular()
 }
 
 func isAbsoluteEnvPathForOS(raw, plat string) bool {

@@ -584,6 +584,23 @@ func ValidateTierMapModels(values []string, fieldName string) ([]string, error) 
 	return cleaned, nil
 }
 
+// resolveTierMapHarnessKey applies exact-case retirement and alias rules for
+// specialists.tier_map harness keys. Non-canonical casing (e.g. "CLAUDE",
+// "WINDSURF", "ROO") is returned unchanged so callers fail closed against
+// ValidHarnesses.
+func resolveTierMapHarnessKey(h string, hasTarget func(string) bool) (canonical string, skip bool) {
+	if _, retired := RetiredHarnesses[h]; retired {
+		return "", true
+	}
+	if mapped, isAlias := HarnessAliases[h]; isAlias {
+		if hasTarget != nil && hasTarget(mapped) {
+			return "", true
+		}
+		return mapped, false
+	}
+	return h, false
+}
+
 // ParseTierMapRaw parses and validates a raw decoded TOML [stewardkit.specialists.tier_map] table.
 func ParseTierMapRaw(raw any) (map[string]HarnessTierMap, error) {
 	rootMap, ok := raw.(map[string]any)
@@ -599,9 +616,14 @@ func ParseTierMapRaw(raw any) (map[string]HarnessTierMap, error) {
 	}
 	sort.Strings(harnesses)
 
+	hasTarget := func(target string) bool { _, ok := rootMap[target]; return ok }
 	out := make(map[string]HarnessTierMap, len(harnesses))
 	for _, h := range harnesses {
-		if !slices.Contains(ValidHarnesses, h) {
+		canonical, skip := resolveTierMapHarnessKey(h, hasTarget)
+		if skip {
+			continue
+		}
+		if !slices.Contains(ValidHarnesses, canonical) {
 			return nil, newConfigError(
 				"unknown harness %q in specialists.tier_map; allowed values: %s",
 				prescreens.RedactSecretsInText(h),
@@ -687,7 +709,7 @@ func ParseTierMapRaw(raw any) (map[string]HarnessTierMap, error) {
 		// All tier lists, domain counts, domain keys, and domain model lists were
 		// already validated above; skip redundant hm.Validate(h).
 		if !hm.IsEmpty() {
-			out[h] = hm
+			out[canonical] = hm
 		}
 	}
 	if len(out) == 0 {
@@ -728,9 +750,14 @@ func ValidateTierMap(tm map[string]HarnessTierMap) (map[string]HarnessTierMap, e
 		harnesses = append(harnesses, h)
 	}
 	sort.Strings(harnesses)
+	hasTarget := func(target string) bool { _, ok := tm[target]; return ok }
 	out := make(map[string]HarnessTierMap, len(harnesses))
 	for _, h := range harnesses {
-		if !slices.Contains(ValidHarnesses, h) {
+		canonical, skip := resolveTierMapHarnessKey(h, hasTarget)
+		if skip {
+			continue
+		}
+		if !slices.Contains(ValidHarnesses, canonical) {
 			return nil, newConfigError(
 				"unknown harness %q in specialists.tier_map; allowed values: %s",
 				prescreens.RedactSecretsInText(h),
@@ -738,11 +765,11 @@ func ValidateTierMap(tm map[string]HarnessTierMap) (map[string]HarnessTierMap, e
 			)
 		}
 		hm := tm[h].Clone()
-		if err := hm.Validate(h); err != nil {
+		if err := hm.Validate(canonical); err != nil {
 			return nil, err
 		}
 		if !hm.IsEmpty() {
-			out[h] = hm
+			out[canonical] = hm
 		}
 	}
 	if len(out) == 0 {

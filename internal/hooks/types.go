@@ -75,18 +75,20 @@ const (
 	CompactionDefaultTTL                      = 7 * 24 * time.Hour
 	CompactionCoordinatorTTL                  = 30 * 24 * time.Hour
 
-	// Canonical Guard/Compact wire formats across all 13 hook-capable harnesses.
+	// Canonical Guard/Compact wire formats across all 15 hook-capable harnesses.
 	HookFormatAntigravity = "antigravity"
 	HookFormatClaude      = "claude"
 	HookFormatCodex       = "codex"
 	HookFormatCopilot     = "copilot"
 	HookFormatJunie       = "junie"
+	HookFormatOpenCode    = "opencode"
+	HookFormatPi          = "pi"
 	HookFormatQwen        = "qwen"
 	HookFormatHermes      = "hermes"
 	HookFormatCursor      = "cursor"
-	HookFormatWindsurf    = "windsurf"
-	HookFormatGemini      = "gemini"
+	HookFormatDevin       = "devin"
 	HookFormatCline       = "cline"
+	HookFormatAmp         = "amp"
 	HookFormatKiro        = "kiro"
 	HookFormatFactory     = "factory"
 

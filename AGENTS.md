@@ -24,8 +24,8 @@ This repository dogfoods `maldrek` itself: a Go `>=1.26` single static binary (`
 
 ## Universal Harness-Registry Parity Rule
 
-- Every harness-aware CLI command, detector, installer, doctor check, hook registry/engine, sync target, and docs-parity gate in `maldrek` MUST maintain 100% parity across all 19 canonical harnesses in `harnesses.AllSpecs()` (`docs/intent.md` 1.29).
-- Unlinked ad-hoc harness lists, rule-candidate arrays, and duplicated harness switches are **banned**: every harness-aware subsystem MUST derive from `harnesses.AllSpecs()` / `harnesses.AllRepoRuleCandidates()` or declare an explicit capability registry keyed 1:1 by all 19 canonical harness IDs (declaring `not_applicable` plus a verified upstream rationale ONLY for harnesses lacking native capability—never silently omitting a harness), and be locked in CI by `internal/cli/harness_parity_contract_test.go` (`TestUniversalHarnessParityContract`).
+- Every harness-aware CLI command, detector, installer, doctor check, hook registry/engine, sync target, and docs-parity gate in `maldrek` MUST maintain 100% parity across all 17 canonical harnesses in `harnesses.AllSpecs()` (`docs/intent.md` 1.29).
+- Unlinked ad-hoc harness lists, rule-candidate arrays, and duplicated harness switches are **banned**: every harness-aware subsystem MUST derive from `harnesses.AllSpecs()` / `harnesses.AllRepoRuleCandidates()` or declare an explicit capability registry keyed 1:1 by all 17 canonical harness IDs (declaring `not_applicable` plus a verified upstream rationale ONLY for harnesses lacking native capability—never silently omitting a harness), and be locked in CI by `internal/cli/harness_parity_contract_test.go` (`TestUniversalHarnessParityContract`).
 
 ## Gate E Static Guardrail Non-Goal (Hard Blocker)
 

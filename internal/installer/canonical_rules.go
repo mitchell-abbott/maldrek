@@ -110,18 +110,6 @@ func (r CanonicalRulesResult) MarshalJSON() ([]byte, error) {
 	return prescreens.MarshalJSONNoEscape(canonicalRulesResultAlias(r.RedactedCopy()))
 }
 
-func harnessRepoRuleCandidates(cfg *config.Config) []string {
-	base := harnesses.AllRepoRuleCandidates()
-	if cfg == nil || strings.TrimSpace(cfg.AntigravityFile) == "" {
-		return base
-	}
-	rel, err := config.ValidateRelPath(cfg.AntigravityFile, "antigravity_file", false)
-	if err != nil || slices.Contains(base, rel) {
-		return base
-	}
-	return append(base, rel)
-}
-
 func readOptionalRuleFileInRoot(root, relPath string) (content string, exists bool, err error) {
 	absPath, err := fsutil.EnsureContained(root, relPath)
 	if err != nil {
@@ -314,9 +302,9 @@ func buildCanonicalViolation(relPath, canonicalFile string, sec unmanagedRuleAna
 }
 
 // CheckCanonicalRules checks that unmanaged repository rules live in one canonical
-// instruction file (`AGENTS.md`, or `GEMINI.md` for Antigravity-only repos) and
-// are not duplicated across secondary harness instruction files discovered from
-// `internal/harnesses`. Enforces `config.ModeExcluded` fail-closed.
+// instruction file (`AGENTS.md`) and are not duplicated across secondary harness
+// instruction files discovered from `internal/harnesses`. Enforces
+// `config.ModeExcluded` fail-closed.
 func CheckCanonicalRules(ctx context.Context, repoRoot string, opts CanonicalRulesOptions) (*CanonicalRulesResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -376,16 +364,13 @@ func CheckCanonicalRules(ctx context.Context, repoRoot string, opts CanonicalRul
 
 	canonicalFile := ""
 	canonicalText := ""
-	for _, cand := range []string{"AGENTS.md", "GEMINI.md"} {
-		text, exists, rerr := readOptionalRuleFileInRoot(root, cand)
-		if rerr != nil {
-			return nil, rerr
-		}
-		if exists {
-			canonicalFile = cand
-			canonicalText = text
-			break
-		}
+	text, exists, rerr := readOptionalRuleFileInRoot(root, "AGENTS.md")
+	if rerr != nil {
+		return nil, rerr
+	}
+	if exists {
+		canonicalFile = "AGENTS.md"
+		canonicalText = text
 	}
 	if canonicalFile == "" {
 		return &CanonicalRulesResult{
@@ -403,7 +388,7 @@ func CheckCanonicalRules(ctx context.Context, repoRoot string, opts CanonicalRul
 		return nil, err
 	}
 
-	candidates := harnessRepoRuleCandidates(cfg)
+	candidates := harnesses.AllRepoRuleCandidates()
 	checkedFiles := make([]string, 0, len(candidates))
 	violations := make([]CanonicalRuleViolation, 0)
 

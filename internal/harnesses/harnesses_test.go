@@ -20,8 +20,8 @@ func TestCanonicalSpecsMatchConfigValidHarnessesAndMetadata(t *testing.T) {
 	if !slices.Equal(ids, config.ValidHarnesses) {
 		t.Fatalf("CanonicalIDs() = %v, want %v", ids, config.ValidHarnesses)
 	}
-	if len(ids) != 19 {
-		t.Fatalf("expected 19 harnesses, got %d", len(ids))
+	if len(ids) != 17 {
+		t.Fatalf("expected 17 harnesses, got %d", len(ids))
 	}
 
 	all := harnesses.AllSpecs()
@@ -49,10 +49,8 @@ func TestCanonicalSpecsMatchConfigValidHarnessesAndMetadata(t *testing.T) {
 		"goose":       {"skills", ".config/goose/skills", "", ".config/goose/AGENTS.md", 0, ""},
 		"hermes":      {"skills", ".hermes/skills", "", ".hermes/SOUL.md", 0, ""},
 		"cursor":      {"skills", ".cursor/skills", "", "", 0, ""},
-		"windsurf":    {"skills", ".codeium/windsurf/skills", ".windsurf/skills", ".codeium/windsurf/memories/global_rules.md", 0, ""},
-		"gemini":      {"skills", ".gemini/skills", "", ".gemini/GEMINI.md", 0, ""},
+		"devin":       {"skills", ".config/devin/skills", "", ".config/devin/AGENTS.md", 0, ""},
 		"cline":       {"skills", ".cline/skills", "", "", 0, ""},
-		"roo":         {"skills", ".roo/skills", "", ".roo/rules/maldrek.md", 0, ""},
 		"amp":         {"skills", ".config/amp/skills", "", ".config/amp/AGENTS.md", 0, ""},
 		"kiro":        {"skills", ".kiro/skills", "", ".kiro/steering/maldrek.md", 0, ""},
 		"factory":     {"skills", ".factory/skills", "", ".factory/AGENTS.md", 0, ""},
@@ -118,7 +116,6 @@ func TestRepoManagedTargetsDefaultAndDeduplication(t *testing.T) {
 		"CLAUDE.md",
 		".github/copilot-instructions.md",
 		".github/instructions/maldrek.instructions.md",
-		"GEMINI.md",
 	}
 	if !slices.Equal(gotPaths, wantPaths) {
 		t.Fatalf("default RepoManagedTargets paths = %v, want %v", gotPaths, wantPaths)
@@ -126,8 +123,8 @@ func TestRepoManagedTargetsDefaultAndDeduplication(t *testing.T) {
 
 	wantAgentsHarnesses := []string{
 		"antigravity", "codex", "junie", "opencode", "pi", "qwen",
-		"deepseek", "goose", "hermes", "cursor", "windsurf", "cline",
-		"roo", "amp", "kiro", "factory",
+		"deepseek", "goose", "hermes", "cursor", "devin", "cline",
+		"amp", "kiro", "factory",
 	}
 	if !slices.Equal(targets[0].Harnesses, wantAgentsHarnesses) {
 		t.Errorf("AGENTS.md harnesses = %v, want %v", targets[0].Harnesses, wantAgentsHarnesses)
@@ -138,9 +135,6 @@ func TestRepoManagedTargetsDefaultAndDeduplication(t *testing.T) {
 	if targets[3].Kind != harnesses.TargetKindCopilotInstructions {
 		t.Errorf("copilot instructions Kind = %q, want %q", targets[3].Kind, harnesses.TargetKindCopilotInstructions)
 	}
-	if !slices.Equal(targets[4].Harnesses, []string{"gemini"}) || targets[4].MaxBytes != 0 {
-		t.Errorf("GEMINI.md target = %+v, want gemini uncapped", targets[4])
-	}
 
 	// Nil config returns empty slice cleanly.
 	if got := harnesses.RepoManagedTargets(nil); len(got) != 0 {
@@ -149,8 +143,8 @@ func TestRepoManagedTargetsDefaultAndDeduplication(t *testing.T) {
 
 	t.Run("DeclarativeRepoTargetsAndAllRepoRuleCandidatesParity", func(t *testing.T) {
 		specs := harnesses.AllSpecs()
-		if len(specs) != 19 {
-			t.Fatalf("expected 19 canonical specs, got %d", len(specs))
+		if len(specs) != 17 {
+			t.Fatalf("expected 17 canonical specs, got %d", len(specs))
 		}
 		for _, spec := range specs {
 			if len(spec.RepoTargets) == 0 {
@@ -190,7 +184,6 @@ func TestRepoManagedTargetsDefaultAndDeduplication(t *testing.T) {
 			".github/copilot-instructions.md",
 			".github/instructions/maldrek.instructions.md",
 			".junie/guidelines.md",
-			"GEMINI.md",
 			".cursor/rules/maldrek.mdc",
 		}
 		gotAll := harnesses.AllRepoRuleCandidates()
@@ -200,43 +193,21 @@ func TestRepoManagedTargetsDefaultAndDeduplication(t *testing.T) {
 	})
 }
 
-func TestRepoManagedTargetsGeminiDeduplicationAndJunieLegacy(t *testing.T) {
+func TestRepoManagedTargetsAntigravityStandardizedAndJunieLegacy(t *testing.T) {
 	t.Parallel()
 
-	// Solo antigravity with GEMINI.md omits AGENTS.md and keeps byte cap.
-	soloAG := &config.Config{Harnesses: []string{"antigravity"}, AntigravityFile: "GEMINI.md"}
+	// Solo antigravity targets AGENTS.md and keeps byte cap.
+	soloAG := &config.Config{Harnesses: []string{"antigravity"}}
 	targets := harnesses.RepoManagedTargets(soloAG)
-	if len(targets) != 1 || targets[0].RelPath != "GEMINI.md" || targets[0].MaxBytes != harnesses.AntigravityMaxRuleBytes {
-		t.Fatalf("solo antigravity GEMINI.md targets = %+v", targets)
+	if len(targets) != 1 || targets[0].RelPath != "AGENTS.md" || targets[0].MaxBytes != harnesses.AntigravityMaxRuleBytes {
+		t.Fatalf("solo antigravity targets = %+v", targets)
 	}
 
-	// Antigravity (AGENTS.md) + Gemini (GEMINI.md) stay separate.
-	sep := &config.Config{Harnesses: []string{"antigravity", "gemini"}, AntigravityFile: "AGENTS.md"}
-	sepTargets := harnesses.RepoManagedTargets(sep)
-	if len(sepTargets) != 2 ||
-		sepTargets[0].RelPath != "AGENTS.md" || sepTargets[0].MaxBytes != harnesses.AntigravityMaxRuleBytes ||
-		sepTargets[1].RelPath != "GEMINI.md" || sepTargets[1].MaxBytes != 0 {
-		t.Fatalf("separate antigravity+gemini targets = %+v", sepTargets)
-	}
-
-	// Shared GEMINI.md deduplicates and retains 24KB cap in both harness orderings.
-	for _, tc := range []struct {
-		name  string
-		order []string
-	}{
-		{"antigravity-first", []string{"antigravity", "gemini"}},
-		{"gemini-first", []string{"gemini", "antigravity"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			shared := &config.Config{Harnesses: tc.order, AntigravityFile: "GEMINI.md"}
-			got := harnesses.RepoManagedTargets(shared)
-			if len(got) != 1 {
-				t.Fatalf("expected 1 target, got %+v", got)
-			}
-			if got[0].RelPath != "GEMINI.md" || !slices.Equal(got[0].Harnesses, tc.order) || got[0].MaxBytes != harnesses.AntigravityMaxRuleBytes {
-				t.Errorf("got %+v, want GEMINI.md with harnesses=%v maxBytes=%d", got[0], tc.order, harnesses.AntigravityMaxRuleBytes)
-			}
-		})
+	// Retired harnesses (roo, gemini) produce zero managed targets.
+	for _, retired := range []string{"roo", "gemini", "windsurf"} {
+		if got := harnesses.RepoManagedTargets(&config.Config{Harnesses: []string{retired}}); len(got) != 0 {
+			t.Errorf("RepoManagedTargets(%s) = %+v, want empty", retired, got)
+		}
 	}
 
 	// Junie legacy guidelines only added when enabled.
@@ -252,13 +223,13 @@ func TestRepoManagedTargetsGeminiDeduplicationAndJunieLegacy(t *testing.T) {
 	// Every AGENTS.md-based extended harness works solo and merges with antigravity.
 	for _, hid := range []string{
 		"opencode", "pi", "qwen", "deepseek", "goose", "hermes",
-		"cursor", "windsurf", "cline", "roo", "amp", "kiro", "factory",
+		"cursor", "devin", "cline", "amp", "kiro", "factory",
 	} {
 		solo := harnesses.RepoManagedTargets(&config.Config{Harnesses: []string{hid}})
 		if len(solo) != 1 || solo[0].RelPath != "AGENTS.md" || !slices.Equal(solo[0].Harnesses, []string{hid}) || solo[0].MaxBytes != 0 {
 			t.Errorf("solo %s = %+v", hid, solo)
 		}
-		comb := harnesses.RepoManagedTargets(&config.Config{Harnesses: []string{"antigravity", hid}, AntigravityFile: "AGENTS.md"})
+		comb := harnesses.RepoManagedTargets(&config.Config{Harnesses: []string{"antigravity", hid}})
 		if len(comb) != 1 || comb[0].RelPath != "AGENTS.md" || !slices.Equal(comb[0].Harnesses, []string{"antigravity", hid}) || comb[0].MaxBytes != harnesses.AntigravityMaxRuleBytes {
 			t.Errorf("combined antigravity+%s = %+v", hid, comb)
 		}
@@ -300,7 +271,7 @@ func TestResolvePathsCrossOSAndHermesHome(t *testing.T) {
 	hermesCustom := filepath.Join(realTmp, "custom_hermes")
 
 	// 1. POSIX XDG_CONFIG_HOME overrides opencode, goose, amp.
-	for _, hid := range []string{"opencode", "goose", "amp"} {
+	for _, hid := range []string{"opencode", "goose", "amp", "devin"} {
 		wantDir := filepath.Join(xdg, hid, "skills")
 		wantRules := filepath.Join(xdg, hid, "AGENTS.md")
 		got := assertResolvedGlobalPaths(t, hid+" XDG", hid, config.ResolveOptions{
@@ -430,15 +401,37 @@ func TestResolvePathsCrossOSAndHermesHome(t *testing.T) {
 		t.Errorf("codex specialist dirs = %v", codex.SpecialistSkillDirs)
 	}
 
-	ws, err := harnesses.ResolvePaths("windsurf", config.ResolveOptions{HomeDir: home, Env: map[string]string{}, Platform: "linux"})
+	dvDefault, err := harnesses.ResolvePaths("devin", config.ResolveOptions{HomeDir: home, Env: map[string]string{}, Platform: "linux"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ws.GlobalDir != filepath.Join(home, ".codeium", "windsurf", "skills") ||
-		ws.GlobalAltDir != filepath.Join(home, ".windsurf", "skills") ||
-		ws.GlobalRulesPath != filepath.Join(home, ".codeium", "windsurf", "memories", "global_rules.md") ||
-		!slices.Equal(ws.SpecialistSkillDirs, []string{filepath.Join(home, ".codeium", "windsurf", "skills"), filepath.Join(home, ".windsurf", "skills")}) {
-		t.Errorf("windsurf paths = %+v", ws)
+	if dvDefault.GlobalDir != filepath.Join(home, ".config", "devin", "skills") ||
+		dvDefault.GlobalRulesPath != filepath.Join(home, ".config", "devin", "AGENTS.md") ||
+		!slices.Equal(dvDefault.SpecialistSkillDirs, []string{filepath.Join(home, ".config", "devin", "skills")}) {
+		t.Errorf("devin default linux paths = %+v", dvDefault)
+	}
+	dvXDG, err := harnesses.ResolvePaths("devin", config.ResolveOptions{HomeDir: home, Env: map[string]string{"XDG_CONFIG_HOME": xdg}, Platform: "linux"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dvXDG.GlobalDir != filepath.Join(xdg, "devin", "skills") ||
+		dvXDG.GlobalRulesPath != filepath.Join(xdg, "devin", "AGENTS.md") {
+		t.Errorf("devin XDG linux paths = %+v", dvXDG)
+	}
+	dvWinFallback, err := harnesses.ResolvePaths("devin", config.ResolveOptions{HomeDir: home, Env: map[string]string{}, Platform: "windows"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dvWinFallback.GlobalDir != filepath.Join(home, ".config", "devin", "skills") ||
+		dvWinFallback.GlobalRulesPath != filepath.Join(home, ".config", "devin", "AGENTS.md") {
+		t.Errorf("devin windows fallback paths = %+v", dvWinFallback)
+	}
+	dvWinAppData, err := harnesses.ResolvePaths("devin", config.ResolveOptions{HomeDir: home, Env: map[string]string{"APPDATA": `C:\Users\dev\AppData\Roaming`}, Platform: "windows"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(dvWinAppData.GlobalDir, `C:\Users\dev\AppData\Roaming`) || !strings.HasSuffix(dvWinAppData.GlobalDir, "skills") {
+		t.Errorf("devin windows APPDATA paths = %+v", dvWinAppData)
 	}
 
 	// 6. GlobalTargets deduplicates, normalizes case, and rejects unknown IDs.
@@ -478,7 +471,7 @@ func TestResolvePathsAmbientEnvContainedInCustomHomeOnly(t *testing.T) {
 	t.Setenv("HERMES_HOME", outsideHermes)
 	t.Setenv("APPDATA", outsideAppData)
 
-	for _, hid := range []string{"opencode", "goose", "amp"} {
+	for _, hid := range []string{"opencode", "goose", "amp", "devin"} {
 		want := filepath.Join(customHome, ".config", hid, "skills")
 		assertResolvedGlobalPaths(t, hid+" external ambient XDG", hid, config.ResolveOptions{HomeDir: customHome, Platform: "linux"}, want, "")
 		assertResolvedGlobalPaths(t, hid+" external ambient APPDATA", hid, config.ResolveOptions{HomeDir: customHome, Platform: "windows"}, want, "")
@@ -609,7 +602,7 @@ func TestDetectGlobalHarnessesRespectsXDGAppDataHermesAndNeverCreatesDirs(t *tes
 	}
 	wantLinux := []string{
 		"antigravity", "codex", "opencode", "pi", "deepseek",
-		"hermes", "cursor", "cline", "roo", "amp", "kiro", "factory",
+		"hermes", "cursor", "cline", "amp", "kiro", "factory",
 	}
 	if !slices.Equal(linuxDetected, wantLinux) {
 		t.Errorf("linux detected = %v, want %v", linuxDetected, wantLinux)
@@ -625,13 +618,13 @@ func TestDetectGlobalHarnessesRespectsXDGAppDataHermesAndNeverCreatesDirs(t *tes
 	}
 	wantWin := []string{
 		"antigravity", "codex", "pi", "deepseek", "goose",
-		"cursor", "cline", "roo", "amp", "kiro", "factory",
+		"cursor", "cline", "amp", "kiro", "factory",
 	}
 	if runtime.GOOS != "windows" {
 		// POSIX APPDATA path is rejected under simulated Platform: "windows".
 		wantWin = []string{
 			"antigravity", "codex", "pi", "deepseek",
-			"cursor", "cline", "roo", "kiro", "factory",
+			"cursor", "cline", "kiro", "factory",
 		}
 	}
 	if !slices.Equal(winDetected, wantWin) {
@@ -654,7 +647,7 @@ func TestDetectGlobalHarnessesRespectsXDGAppDataHermesAndNeverCreatesDirs(t *tes
 	}
 }
 
-func TestDetectGlobalHarnessesDisambiguatesGeminiAndWindsurfDualRoots(t *testing.T) {
+func TestDetectGlobalHarnessesAntigravitySpecificityAndDevinLegacyRoots(t *testing.T) {
 	t.Parallel()
 
 	tmp := t.TempDir()
@@ -671,7 +664,7 @@ func TestDetectGlobalHarnessesDisambiguatesGeminiAndWindsurfDualRoots(t *testing
 		return got
 	}
 
-	// 1. Bare ~/.gemini detects neither Antigravity nor Gemini CLI.
+	// 1. Bare ~/.gemini does NOT trigger Antigravity (gemini CLI is retired).
 	bare := filepath.Join(tmp, "bare_gemini")
 	if err := os.MkdirAll(filepath.Join(bare, ".gemini"), 0o755); err != nil {
 		t.Fatal(err)
@@ -691,14 +684,14 @@ func TestDetectGlobalHarnessesDisambiguatesGeminiAndWindsurfDualRoots(t *testing
 		}
 	}
 
-	// 3. Gemini-CLI-only markers (dirs: skills, extensions; files: settings.json, GEMINI.md).
+	// 3. Gemini-CLI-only markers (dirs: skills, extensions; files: settings.json, GEMINI.md) trigger neither.
 	for _, sub := range []string{"skills", "extensions"} {
 		h := filepath.Join(tmp, "gem_dir_"+sub)
 		if err := os.MkdirAll(filepath.Join(h, ".gemini", sub), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if got := detect(h); !slices.Equal(got, []string{"gemini"}) {
-			t.Errorf("~/.gemini/%s detected %v, want [gemini]", sub, got)
+		if got := detect(h); len(got) != 0 {
+			t.Errorf("~/.gemini/%s detected %v, want []", sub, got)
 		}
 	}
 	for _, file := range []string{"settings.json", "GEMINI.md"} {
@@ -709,12 +702,12 @@ func TestDetectGlobalHarnessesDisambiguatesGeminiAndWindsurfDualRoots(t *testing
 		if err := os.WriteFile(filepath.Join(h, ".gemini", file), []byte("{}"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if got := detect(h); !slices.Equal(got, []string{"gemini"}) {
-			t.Errorf("~/.gemini/%s detected %v, want [gemini]", file, got)
+		if got := detect(h); len(got) != 0 {
+			t.Errorf("~/.gemini/%s detected %v, want []", file, got)
 		}
 	}
 
-	// 4. Coexisting Antigravity + Gemini CLI markers detect both in canonical order.
+	// 4. Coexisting Antigravity + Gemini CLI markers detect only antigravity.
 	both := filepath.Join(tmp, "both_gemini")
 	if err := os.MkdirAll(filepath.Join(both, ".gemini", "config"), 0o755); err != nil {
 		t.Fatal(err)
@@ -722,8 +715,8 @@ func TestDetectGlobalHarnessesDisambiguatesGeminiAndWindsurfDualRoots(t *testing
 	if err := os.WriteFile(filepath.Join(both, ".gemini", "settings.json"), []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := detect(both); !slices.Equal(got, []string{"antigravity", "gemini"}) {
-		t.Errorf("coexisting detected %v, want [antigravity gemini]", got)
+	if got := detect(both); !slices.Equal(got, []string{"antigravity"}) {
+		t.Errorf("coexisting detected %v, want [antigravity]", got)
 	}
 
 	// 5. Broken symlinks for all Antigravity/Gemini markers are safely ignored.
@@ -742,7 +735,7 @@ func TestDetectGlobalHarnessesDisambiguatesGeminiAndWindsurfDualRoots(t *testing
 		}
 	}
 
-	// 6. Windsurf detects from ~/.windsurf or ~/.codeium/windsurf, NOT bare ~/.codeium.
+	// 6. Devin Desktop detects from ~/.config/devin, ~/.devin, ~/.windsurf, or ~/.codeium/windsurf, NOT bare ~/.codeium.
 	bareCodeium := filepath.Join(tmp, "bare_codeium")
 	if err := os.MkdirAll(filepath.Join(bareCodeium, ".codeium"), 0o755); err != nil {
 		t.Fatal(err)
@@ -751,20 +744,20 @@ func TestDetectGlobalHarnessesDisambiguatesGeminiAndWindsurfDualRoots(t *testing
 		t.Errorf("bare ~/.codeium detected %v, want []", got)
 	}
 
-	wsAlt := filepath.Join(tmp, "ws_alt")
-	if err := os.MkdirAll(filepath.Join(wsAlt, ".windsurf"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if got := detect(wsAlt); !slices.Equal(got, []string{"windsurf"}) {
-		t.Errorf("~/.windsurf detected %v, want [windsurf]", got)
-	}
-
-	wsPrimary := filepath.Join(tmp, "ws_primary")
-	if err := os.MkdirAll(filepath.Join(wsPrimary, ".codeium", "windsurf"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if got := detect(wsPrimary); !slices.Equal(got, []string{"windsurf"}) {
-		t.Errorf("~/.codeium/windsurf detected %v, want [windsurf]", got)
+	for name, relParts := range map[string][]string{
+		"devin_config":    {".config", "devin"},
+		"devin_dot":       {".devin"},
+		"windsurf_legacy": {".windsurf"},
+		"codeium_ws":      {".codeium", "windsurf"},
+	} {
+		h := filepath.Join(tmp, name)
+		parts := append([]string{h}, relParts...)
+		if err := os.MkdirAll(filepath.Join(parts...), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if got := detect(h); !slices.Equal(got, []string{"devin"}) {
+			t.Errorf("%v detected %v, want [devin]", relParts, got)
+		}
 	}
 }
 

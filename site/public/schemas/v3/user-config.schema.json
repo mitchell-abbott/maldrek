@@ -513,16 +513,10 @@
                 "cursor": {
                   "$ref": "#/$defs/harnessTierMap"
                 },
-                "windsurf": {
-                  "$ref": "#/$defs/harnessTierMap"
-                },
-                "gemini": {
+                "devin": {
                   "$ref": "#/$defs/harnessTierMap"
                 },
                 "cline": {
-                  "$ref": "#/$defs/harnessTierMap"
-                },
-                "roo": {
                   "$ref": "#/$defs/harnessTierMap"
                 },
                 "amp": {

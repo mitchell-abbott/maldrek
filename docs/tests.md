@@ -245,6 +245,9 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestMigrateUserConfigOnUpgradeAndAutoMigratePersonalConfigs`: Verifies absent user configs are never created, `AutoMigratePersonalConfigs` migrates user and local configs while leaving `.maldrek.toml` untouched, writes owner-only migration sentinels with corrupt-sentinel recovery, and skips symlinked user configs cleanly.
 - `TestUTF8BOMAcrossConfigAndMigrationFunctions`: Verifies leading UTF-8 BOM handling and preservation across config parsing, harness replacement, project and user backfill, legacy header rewriting, legacy root detection, tier-map updates, and retired-key migration.
 - `TestAutoMigrateLocalConfigRequiresRegularProjectConfig`: Verifies direct `AutoMigratePersonalConfigs` calls leave stray `.maldrek.local.toml` files untouched and create no local migration sentinel in Global Mode, excluded directories, or repositories with symlinked `.maldrek.toml`.
+- `TestAutoMigrateV2RetiresAntigravityFileAndModernizesHarnesses`: Verifies that automatic migration revision upgrades retire `antigravity_file`, strip retired `roo` and `gemini` entries, map legacy `windsurf` to `devin`, and deduplicate harness lists while preserving unrelated settings and `#:schema` directives.
+- `TestSilentLoadRetiredHarnessesAndAntigravityFile`: Verifies that loading shared, local, and user configs containing retired `antigravity_file` or `roo`/`gemini` entries succeeds silently with zero warnings and maps legacy `windsurf` to `devin` in memory.
+- `TestAutoMigrateV2TierMapExactCaseRejectsUppercaseKeys`: Verifies automatic migration revision upgrades reject uppercase retired or aliased `tier_map` keys consistently without semantic-diff divergence while migrating exact-lowercase retired and aliased keys cleanly.
 
 ### internal/config/config_test.go
 
@@ -310,6 +313,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestHygieneAllowAgentAllowOncePolicyAndPrecedence`: Verifies `hygiene.allow_agent_allow_once` profile defaults, omission from shared `DumpConfig` serialization, fail-closed `ConfigError` rejection in shared `.maldrek.toml` across schema versions, and user-to-local override precedence across Project Mode and Global Mode.
 - `TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill`: Verifies profile-aware defaults, shared/user/local precedence locks, minimal and full TOML serialization, and project-mode surgical backfill for `[maldrek.specialists].architect_handoff` while confirming user-config backfill omits profile-varying keys and preserves comments and nested `tier_map` subtables.
 - `TestUserConfigInitAndBackfillDoNotOverrideRepoProfiles`: Verifies user configuration initialization and backfill leave Project Mode repository profile settings untouched.
+- `TestTierMapExactCaseHarnessResolution`: Verifies exact-case harness key resolution in `tier_map` so uppercase or mixed-case keys fail closed regardless of whether `devin` is present, while exact-lowercase `windsurf` aliases to `devin` and exact-lowercase retired harnesses are skipped silently.
 
 ### internal/config/v302_zero_friction_test.go
 
@@ -361,7 +365,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestDoctorLegacyMigrationExpandedSurfaces`: Verifies `checkLegacyMigrationWithOptions` passes on clean repositories and warns with actionable guidance covering legacy configs, specialist directories, CI workflows, pre-commit configs, Copilot instructions, legacy markers and descriptions, repo/user hooks, Git hooks, Claude marketplace plugins, and specialist body references.
 - `TestDoctorLocalConfigFilenameAndConfigBackfillLegacyFallback`: Verifies `checkLocalConfigWithFilename` reports the legacy local config filename, `config.Load` records `LocalConfigPath` for legacy fallback files, and `checkConfigBackfill` warns when a legacy project config needs backfill.
 - `TestDoctorScaffoldCIDriftLegacyWorkflow`: Verifies `checkScaffoldCIDrift` detects a legacy scaffolded CI workflow and emits a warning referencing the workflow path and `maldrek sync`.
-- `TestDoctorLegacyMigrationDeduplicationManualCIAndRenamedTOMLs`: Verifies `legacy_migration` isolates custom legacy CI workflows in the manual-migration bucket, deduplicates hook paths reported by both disk scan and `LegacyHooksChecker`, detects legacy headers in renamed TOMLs, custom `antigravity_file` targets, and legacy tokens inside `.cursor/rules/maldrek.mdc` managed blocks, and flags unmanaged `stewardkit` prose outside canonical `.cursor/rules/maldrek.mdc` managed blocks under `legacy doc/nit/rule audit required` without double-reporting a `legacy managed block` warning.
+- `TestDoctorLegacyMigrationDeduplicationManualCIAndRenamedTOMLs`: Verifies `legacy_migration` isolates custom legacy CI workflows in the manual-migration bucket, deduplicates hook paths reported by both disk scan and `LegacyHooksChecker`, detects legacy headers in renamed TOMLs, standardized Antigravity `AGENTS.md` legacy markers, and legacy tokens inside `.cursor/rules/maldrek.mdc` managed blocks, and flags unmanaged `stewardkit` prose outside canonical `.cursor/rules/maldrek.mdc` managed blocks under `legacy doc/nit/rule audit required` without double-reporting a `legacy managed block` warning.
 - `TestDoctorLegacyMigrationGitignoreGitattributesAndDocAudit`: Verifies `legacy_migration` flags stale `.stewardkit.local.toml` `.gitignore` entries, legacy `.gitattributes` comments, and unmanaged legacy prose references across Project Mode docs, nits, findings, README, and rule files while skipping `CHANGELOG.md` and `archive/` directories, returns passing status after cleanup, and skips self-doc scanning in the Maldrek kit source repository.
 
 ### internal/findings/findings_test.go
@@ -464,20 +468,20 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 
 - `TestCanonicalSpecsMatchConfigValidHarnessesAndMetadata`: Verifies that canonical harness specifications align with `config.ValidHarnesses` and carry complete metadata.
 - `TestRepoManagedTargetsDefaultAndDeduplication`: Verifies default multi-harness repository targeting, shared `AGENTS.md` deduplication under Antigravity's byte cap, and legacy Junie omission.
-- `TestRepoManagedTargetsGeminiDeduplicationAndJunieLegacy`: Verifies Antigravity/Gemini `GEMINI.md` deduplication with cap retention and opt-in legacy `.junie/guidelines.md` generation.
 - `TestResolvePathsCrossOSAndHermesHome`: Verifies cross-OS global rule and skill path resolution honoring `$XDG_CONFIG_HOME`, `%APPDATA%`, and `$HERMES_HOME`.
 - `TestResolvePathsAmbientEnvContainedInCustomHomeOnly`: Verifies that ambient environment overrides pointing outside an explicit custom home directory are ignored while in-home overrides are honored.
 - `TestDetectGlobalHarnessesRespectsXDGAppDataHermesAndNeverCreatesDirs`: Verifies installed harness auto-detection across environment overrides without creating directories on disk.
-- `TestDetectGlobalHarnessesDisambiguatesGeminiAndWindsurfDualRoots`: Verifies disambiguation of Antigravity versus Gemini CLI markers under `~/.gemini` and dual Windsurf config roots.
 - `TestResolveSpecPathsPlatformNormalization`: Verifies harness spec path resolution delegates Windows and `win32` platform normalization to `fsutil.IsWindowsPlatform`.
 - `TestHarnessesCrossOSPlatformDispatchAndEqualResolvedPath`: Verifies `opencode` and `hermes` path resolution under simulated Linux rejects Windows drive paths on POSIX hosts, accepts valid Windows-host absolute paths while rejecting malformed or non-absolute paths on Windows hosts, accepts POSIX absolute paths and rejects POSIX paths under simulated Windows on all hosts, and dispatches `equalResolvedPath` case-insensitively on simulated Windows.
+- `TestRepoManagedTargetsAntigravityStandardizedAndJunieLegacy`: Verifies that Antigravity repository managed targets standardize on `AGENTS.md` without `GEMINI.md` selection while optional legacy Junie guidelines targeting continues to behave as configured.
+- `TestDetectGlobalHarnessesAntigravitySpecificityAndDevinLegacyRoots`: Verifies that global harness detection identifies Antigravity accurately without false positives and discovers Devin Desktop across both native `.devin`/config roots and legacy Windsurf roots.
 
 ### internal/hooks/compact_test.go
 
 - `TestHooksCompactReminderHardeningRegressions`: Verifies `BuildCompactReminder` `hookSpecificOutput` envelope emission, non-mutating deep-copy secret redaction without HTML escaping, Excluded Mode omission, untrusted branch and event ANSI/newline/BiDi sanitization with CommonMark dynamic backtick fencing, and zero-git-spawn Global Mode `InstallHarnessHooks` and `CheckHarnessHooks` execution via `SkipGitContext`.
 - `TestCompactReminderModelRoutingCoordinatorAndHarnessFilter`: Verifies `BuildCompactReminder` includes routing policy, coordinator skill path, coordinator recommendation, and `--harness`-filtered `tier_map` in structured and Markdown output, escalates the coordinator recommendation when a sweep freeze is active, fails closed on blank `MALDREK_HARNESS` overrides, and remains silent in `ModeExcluded`.
 - `TestCompactReminderCoordinatorFailClosed`: Verifies `BuildCompactReminder` fails closed without falling back to an installed coordinator skill when a Project Mode repo coordinator fails Gate E anti-poisoning validation, declares a mismatched domain, falls below its minimum tier/effort floor, or targets an external symlink.
-- `TestBatch2AHarnessSessionStartAndMatchers`: Verifies Turn-zero `SessionStart` empty matchers and `--harness` flags across `claude`, `factory`, and other harness lifecycle hook specs, plus subagent spawn tool coverage in `gemini` and `kiro` tool hook matchers.
+- `TestBatch2AHarnessSessionStartAndMatchers`: Verifies Turn-zero `SessionStart` empty matchers and `--harness` flags across `claude`, `factory`, and other harness lifecycle hook specs, plus subagent spawn tool coverage in `kiro` tool hook matchers.
 - `TestBatch2ACompactReminderProfileActionsAndHints`: Verifies profile-calibrated `Coordinator Action` guidance, Turn-zero Hard Ban reminder wording, conditional `tier_map` and coordinator skill onboarding hints, and `Coordinator Tier Map Models` rendering when `tier_map` is configured.
 - `TestCompactReminder_CoordinatorModelRoutingActionMatrix`: Verifies `BuildCompactReminder` renders profile-calibrated `Coordinator Action` guidance for `coordinator_model_routing` across `off`, `auto`, and `advisory` under `light`, `standard`, and `strict` profiles, omitting the action line when `off`.
 - `TestBuildCompactReminder_KeptSecurityFindingsEscalation`: Verifies `BuildCompactReminder` escalates `coordinator_recommendation` under `standard` profile when a pending sweep receipt has a failed `security-audit` pass or when `docs/findings.md` holds a kept security finding even without open non-security count.
@@ -628,8 +632,13 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 
 ### internal/hooks/harness_parity_test.go
 
-- `TestHarnessHookRegistryAndInstallCheckAll19Harnesses`: Verifies canonical hook-registry ordering, idempotent repo-level and user-level installation, drift checking, surgical comment-preserving Hermes YAML merging, Cline managed-script validation, fail-closed rejection with rationales for non-applicable harnesses, dotfiles-symlinked user-level parent preservation (including `$HERMES_HOME`), and symlink refusal across JSON, YAML, and script targets.
 - `TestHarnessWireFormatsGuardAndCompactReminderParity`: Verifies wire-format validation, stdin payload auto-detection and normalization, `PreToolUse`, `PostToolUse`, and `Stop` guard evaluation, and wire-formatted guard and compaction-reminder output across every supported lifecycle-hook harness format.
+- `TestHarnessHookRegistryAndInstallCheckAll17Harnesses`: Verifies the harness hook capability registry, installation, and freshness checks across all canonical harnesses, covering declarative JSON/YAML/script targets, TypeScript plugin adapters, and explicit non-applicable rationales.
+
+### internal/hooks/harness_plugins_test.go
+
+- `TestTSHookPluginsLifecycleAndGuards`: Verifies installation, dry-run, idempotency, sentinel-guarded updates, drift detection and sync refresh, unmanaged-file refusal, custom settings paths, symlink rejection, subagent spawn hook probing, user-level XDG routing, windsurf alias resolution, and retired-harness fail-closed errors for the zero-dependency TypeScript hook plugin adapters (OpenCode, Pi, Amp) and Devin Desktop.
+- `TestTSHookPluginsToolAllowlistParityAndBoundedPayloads`: Verifies generated TypeScript hook plugin tool allowlists match live guard maps verbatim, Pi omits unused post-tool helpers, serialization guards fail open on circular or oversized payloads, and non-subagent post-tool payloads omit raw tool responses.
 
 ### internal/hooks/hooks_test.go
 
@@ -652,7 +661,6 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestHealLegacyGlobalRules_PreservesFencedMarkers`: Preserves fenced legacy marker examples in global rules files while stripping standalone managed legacy marker blocks.
 - `TestHasLegacyGitHooks_PureFSAndWorktree`: Detects legacy git hooks purely via filesystem resolution across standard repositories and linked worktrees without spawning git subprocesses.
 - `TestHealLegacyRepoGitHooks_ModeExcluded`: Leaves git hooks untouched when the repository is excluded via `ModeExcluded`.
-- `TestMigrateAndRefreshRepoHarnessHooksAll13Targets`: Verifies `InspectLegacyRepoHarnessHooks` and `MigrateAndRefreshRepoHarnessHooks` detect and migrate every supported repository harness hook target and renamed legacy hook file across check, dry-run, and live modes while preserving custom hooks and YAML comments and leaving user-only settings untouched.
 - `TestHealLegacyGitHooksCoreHooksPathAndCheck`: Verifies `HasLegacyGitHooksWithContext` and `HealLegacyGitHooksWithOptions` honor custom `core.hooksPath` directories, report drift without mutating under check mode, and rewrite legacy hook shims during live migration.
 - `TestHealLegacyGlobalRulesAll15Harnesses`: Verifies `healLegacyGlobalRulesWithOpts` upgrades legacy managed blocks across every supported global rule target, preserves unmanaged user prose in both renamed and same-filename rule files, and removes legacy markers cleanly.
 - `TestHealLegacyAntigravitySymlinkSkillsAndCachePrune`: Verifies `HasLegacyUserArtifacts` and `HealLegacyUserInstallation` unlink legacy Antigravity plugin symlinks without deleting target directories, remove legacy Antigravity skill directories, and prune stale legacy tailored cache directories and empty parents.
@@ -660,6 +668,8 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestMigrateAndRefreshRepoHarnessHooksCoexistingCustomPreserved`: Verifies coexisting custom repo and user-level legacy JSON hook files are preserved with drift or warning reporting while purely managed duplicates are removed as `removed_duplicate`, and invalid legacy JSON warns before reporting check or dry-run actions.
 - `TestHealLegacyTailoredCacheRejectsSymlinkedParent`: Verifies `HasLegacyUserArtifacts` and `healLegacyTailoredCache` refuse symlinked legacy cache parent directories, emit a refusal warning, and leave target contents untouched.
 - `TestHealLegacyGlobalRulesDualMarkers`: Verifies `healLegacyGlobalRulesWithOpts` strips legacy managed blocks while preserving canonical blocks and user prose across non-renamed and renamed targets, and fails closed on malformed legacy markers without mutating the file.
+- `TestMigrateAndRefreshRepoHarnessHooksAll15Targets`: Verifies that repository harness hook migration and refresh update all supported declarative and TypeScript plugin hook targets cleanly while preserving unrelated custom configuration.
+- `TestLegacyHealDevinXDGAndSkipsTSPlugins`: Verifies legacy user-hook probing, detection, and healing resolve Devin Desktop paths via XDG and AppData overrides and skip TypeScript plugin harnesses consistently.
 
 ### internal/hygiene/hygiene_test.go
 
@@ -714,17 +724,19 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestFindKitRootDoesNotTrustSpoofedCWD`: Verifies that kit-root discovery does not trust spoofed working directories containing third-party `plugin.json` files.
 - `TestSyncRepoBackfillConfigAndHarnessesComposition`: Verifies `SyncRepo` with `--backfill-config` standalone and composed with `--backfill-harnesses`, `--check` and explicit-config rejection, dry-run safety, `CRLF` and comment preservation, idempotency, and fail-closed symlink or pre-validation guards.
 - `TestInstallerActionTypesMarshalJSONRedactsSecretsWithoutMutation`: Verifies that `installer` action and report JSON marshalers disable HTML escaping, emit non-nil empty arrays, and redact embedded secrets without mutating caller structs.
-- `TestCheckCanonicalRulesDuplicationStrictModesAndSymlinks`: Verifies `CheckCanonicalRules` across clean canonical-and-pointer layouts, duplicate heading detection with default advisory warnings versus strict failure modes, secondary non-pointer prose line and byte threshold enforcement, Antigravity-only `GEMINI.md` canonical resolution, missing canonical file and Global Mode skips, `ModeExcluded` and symlink fail-closed rejection, and live repository cleanliness.
+- `TestCheckCanonicalRulesDuplicationStrictModesAndSymlinks`: Verifies `CheckCanonicalRules` across clean canonical-and-pointer layouts, duplicate heading detection with default advisory warnings versus strict failure modes, secondary non-pointer prose line and byte threshold enforcement, Antigravity `AGENTS.md` canonical standardization, missing canonical file and Global Mode skips, `ModeExcluded` and symlink fail-closed rejection, and live repository cleanliness.
 - `TestInstallGlobalCopyZeroByteIdempotent`: Verifies `install-global --mode copy` treats unchanged empty files as up to date across repeated runs.
 - `TestInitRepoRefusesExistingLegacyConfigWithoutForce`: Refuses to create `.maldrek.toml` in a repository with an existing `.stewardkit.toml` unless forced, directing users to `maldrek sync`.
 - `TestInitRepoWritesUpdateCheckDefaults`: Verifies `InitRepo` writes `hygiene.update_check` and `hygiene.update_check_ttl_hours` defaults into the generated `.maldrek.toml`.
 - `TestBackfillHarnessesConfigPreservesUTF8BOM`: Verifies `BackfillHarnessesConfig` migrates legacy default harness lists in BOM-prefixed `.maldrek.toml` files while retaining the leading UTF-8 BOM.
+- `TestNormalizeHarnessesAliasesWindsurfAndRejectsRetired`: Verifies that harness normalization aliases legacy `windsurf` to `devin`, deduplicates selections, and returns clear errors when retired `roo` or `gemini` identifiers are requested explicitly.
+- `TestSyncCheckNonBlockingOnUnmigratedConfigAndPlainSyncMigrates`: Verifies that `sync --check` stays non-blocking on unmigrated configs carrying retired keys or legacy harness IDs while plain `sync` performs the migration cleanly.
 
 ### internal/installer/legacy_migrate_test.go
 
 - `TestMigrateLegacyRepoFullRoundTrip`: Verifies `MigrateLegacyRepo` and `SyncRepo` across check, dry-run, apply, and idempotent re-run phases for `.stewardkit.toml`, `.stewardkit/specialists/<domain>/SKILL.md` (preserving `generated_at` and Markdown bodies byte-for-byte while pruning empty directories), `.gitignore` updates, renamed instructions/rules/hooks artifacts, and marker swaps preserving unmanaged rules.
 - `TestSyncReportHasDriftIncludesLegacyMigrationDrift`: Verifies `SyncReport.HasDrift` reports drift when pending legacy migration actions are present.
-- `TestSyncRepoPreMigrationCheckDryRunAndGuards`: Fails closed before migration in `ModeExcluded` and Global Mode, and supports pre-migration `--dry-run` backfill, `--check`, fence-aware legacy marker preservation, custom `antigravity_file`, and secondary `canonical_rules` verification.
+- `TestSyncRepoPreMigrationCheckDryRunAndGuards`: Fails closed before migration in `ModeExcluded` and Global Mode, and supports pre-migration `--dry-run` backfill, `--check`, fence-aware legacy marker preservation on `AGENTS.md`, and secondary `canonical_rules` verification.
 - `TestUninstallRepoLegacyFallback`: Uninstalls managed legacy marker blocks and removes `.stewardkit.toml` cleanly while preserving surrounding user content on pre-migration repositories.
 - `TestMigrateLegacyCIWorkflow`: Verifies `MigrateLegacyRepo` reports drift and migrates legacy scaffolded CI workflows while preserving base branch and `check-bar` configuration, removes duplicate legacy workflows when the current workflow already exists, and warns without deleting custom non-scaffolded workflows.
 - `TestMigrateLegacyPreCommitConfig`: Verifies `HasLegacyPreCommitConfig` and `MigrateLegacyRepo` rewrite legacy repository URL variants, bump pre-current-major revisions, rename all canonical hook identifiers and local entries while preserving comments, arguments, and unrelated hooks, and warn safely on invalid YAML.
@@ -882,6 +894,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestMatchSkillsFromDiffExcludedModeFailsClosed`: Verifies that `MatchSkillsFromDiff` fails closed with a `*SkillsError` and empty routing results when the target repository is excluded by `projectless.exclude_paths`.
 - `TestIsReservedManagedSkillName`: Matches case-insensitive `maldrek-*` and `steward-*` bundled skill names as reserved while allowing tailored specialist and custom domain names.
 - `TestRemovedSafetyGuardDetectsValidateAntiForgeryToken`: Verifies `DetectSecuritySurfaces` emits a `removed_safety_guard` CSRF trigger when deleted diff lines remove `ValidateAntiForgeryToken` (across attribute, bare, and lowercase variants) alongside existing `csrf_protect` and `csrf_token` checks.
+- `TestParseStrictHarnessFilterAliasesWindsurfAndRejectsRetired`: Verifies that strict CLI harness filter parsing maps legacy `windsurf` to `devin` and fails with helpful errors on retired `roo` or `gemini` values.
 
 ### internal/skills/skills_unix_test.go
 

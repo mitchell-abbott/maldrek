@@ -55,7 +55,6 @@ var legacyBundledSkillNames = []string{
 }
 
 var legacyGlobalRuleFiles = []string{
-	".roo/rules/stewardkit.md",
 	".kiro/steering/stewardkit.md",
 }
 
@@ -229,14 +228,6 @@ func collectGlobalRuleTargets(home string, resolveOpts config.ResolveOptions) []
 		}
 		targetPath := filepath.Clean(paths.GlobalRulesPath)
 		switch spec.ID {
-		case "roo":
-			legacyPath := filepath.Join(home, filepath.FromSlash(".roo/rules/stewardkit.md"))
-			key := legacyPath + "->" + targetPath
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			out = append(out, globalRuleTarget{harnessID: spec.ID, legacyPath: legacyPath, targetPath: targetPath, renamed: true})
 		case "kiro":
 			legacyPath := filepath.Join(home, filepath.FromSlash(".kiro/steering/stewardkit.md"))
 			key := legacyPath + "->" + targetPath
@@ -308,6 +299,22 @@ func matchesSentinelFingerprint(path string, sentinel map[string]legacyFileFinge
 	return info.Size() == fp.Size && info.ModTime().UnixNano() == fp.MtimeNs
 }
 
+func resolveLegacyUserHookPath(home string, opts LegacyHealOptions, capEntry HarnessHookCapability) string {
+	switch capEntry.ID {
+	case "hermes":
+		return resolveHermesUserConfigPath(home, opts, capEntry.UserPathRel)
+	case "devin":
+		if paths, err := harnesses.ResolvePaths("devin", config.ResolveOptions{
+			HomeDir:  opts.HomeDir,
+			Env:      opts.Env,
+			Platform: opts.Platform,
+		}); err == nil && strings.TrimSpace(paths.GlobalDir) != "" {
+			return filepath.Join(filepath.Dir(filepath.Clean(paths.GlobalDir)), "hooks.v1.json")
+		}
+	}
+	return filepath.Join(home, filepath.FromSlash(capEntry.UserPathRel))
+}
+
 func collectProbedLegacyFiles(home string, opts LegacyHealOptions) []string {
 	resolveOpts := config.ResolveOptions{
 		HomeDir:  opts.HomeDir,
@@ -330,13 +337,10 @@ func collectProbedLegacyFiles(home string, opts LegacyHealOptions) []string {
 		add(filepath.Join(home, filepath.FromSlash(rel)))
 	}
 	for _, capEntry := range HarnessHookRegistry() {
-		if capEntry.Status != HarnessHookSupported || capEntry.UserPathRel == "" {
+		if capEntry.Status != HarnessHookSupported || capEntry.UserPathRel == "" || capEntry.ConfigKind == "plugin" {
 			continue
 		}
-		p := filepath.Join(home, filepath.FromSlash(capEntry.UserPathRel))
-		if capEntry.ID == "hermes" {
-			p = resolveHermesUserConfigPath(home, opts, capEntry.UserPathRel)
-		}
+		p := resolveLegacyUserHookPath(home, opts, capEntry)
 		if capEntry.ID == "cline" {
 			for _, ev := range canonicalClineEvents {
 				add(filepath.Join(p, ev))
@@ -459,13 +463,10 @@ func HasLegacyUserArtifacts(opts LegacyHealOptions) bool {
 	}
 
 	for _, capEntry := range HarnessHookRegistry() {
-		if capEntry.Status != HarnessHookSupported || capEntry.UserPathRel == "" {
+		if capEntry.Status != HarnessHookSupported || capEntry.UserPathRel == "" || capEntry.ConfigKind == "plugin" {
 			continue
 		}
-		p := filepath.Join(home, filepath.FromSlash(capEntry.UserPathRel))
-		if capEntry.ID == "hermes" {
-			p = resolveHermesUserConfigPath(home, opts, capEntry.UserPathRel)
-		}
+		p := resolveLegacyUserHookPath(home, opts, capEntry)
 		if capEntry.ID == "cline" {
 			for _, ev := range canonicalClineEvents {
 				scriptPath := filepath.Join(p, ev)
@@ -551,16 +552,16 @@ func HealLegacyUserInstallation(ctx context.Context, opts LegacyHealOptions) (*L
 
 	home := resolveLegacyHomeDir(opts)
 	if home != "" {
-		// 2. Rewrite user-level hooks across all 13 shell-hook harnesses.
+		// 2. Rewrite user-level hooks across declarative (JSON/YAML/script) hook harnesses.
 		healLegacyUserHooks(home, opts, report)
 
 		// 3. Migrate Antigravity ~/.gemini/config/plugins/stewardkit/ -> maldrek/.
 		healLegacyAntigravityPluginDir(home, opts.DryRun, report)
 
-		// 4. Remove ONLY the exact 5 legacy bundled skill dirs across all 19 harnesses.
+		// 4. Remove ONLY the exact 5 legacy bundled skill dirs across all 17 canonical harnesses.
 		healLegacyBundledSkills(resolveOpts, opts.DryRun, report)
 
-		// 5. Upgrade all 15 global rule targets (13 in-place + Roo/Kiro opt-in preserving).
+		// 5. Upgrade all 13 global rule targets (12 in-place + Kiro opt-in preserving).
 		healLegacyGlobalRulesWithOpts(home, resolveOpts, opts.DryRun, report)
 
 		// 6. Prune stale <cacheBase>/stewardkit/tailored (+ empty parent).
@@ -647,13 +648,10 @@ func healLegacyUserHooks(home string, opts LegacyHealOptions, report *LegacyHeal
 afterLegacyKiro:
 
 	for _, capEntry := range HarnessHookRegistry() {
-		if capEntry.Status != HarnessHookSupported || capEntry.UserPathRel == "" {
+		if capEntry.Status != HarnessHookSupported || capEntry.UserPathRel == "" || capEntry.ConfigKind == "plugin" {
 			continue
 		}
-		targetPath := filepath.Join(home, filepath.FromSlash(capEntry.UserPathRel))
-		if capEntry.ID == "hermes" {
-			targetPath = resolveHermesUserConfigPath(home, opts, capEntry.UserPathRel)
-		}
+		targetPath := resolveLegacyUserHookPath(home, opts, capEntry)
 		switch capEntry.ConfigKind {
 		case "json":
 			info, err := os.Lstat(targetPath)
@@ -1157,7 +1155,7 @@ func healLegacyGlobalRulesWithOpts(home string, resolveOpts config.ResolveOption
 			continue
 		}
 
-		// Renamed global rule targets (Roo, Kiro): FIRST upsert v3 managed block
+		// Renamed global rule targets (Kiro): FIRST upsert v3 managed block
 		// into targetPath (preserving --with-global-rules opt-in and any existing
 		// user prose), THEN strip the legacy block from legacyPath.
 		cleaned, removed, merr := markers.RemoveLegacyManagedBlock(raw, rulePath)
@@ -1444,7 +1442,7 @@ func HasLegacyClaudeMarketplacePlugin(opts LegacyHealOptions) (bool, string) {
 }
 
 // InspectLegacyRepoHarnessHooks returns sorted repo-relative paths of existing
-// repo-level harness hook files (across all 13 RepoPathRel targets + legacy
+// repo-level harness hook files (across declarative RepoPathRel targets + legacy
 // .github/hooks/stewardkit.json and .kiro/hooks/stewardkit.json) containing
 // legacy StewardKit hook tokens. Strictly read-only.
 func InspectLegacyRepoHarnessHooks(repoRoot string) []string {
@@ -1525,7 +1523,7 @@ func InspectLegacyRepoHarnessHooks(repoRoot string) []string {
 	return out
 }
 
-// MigrateAndRefreshRepoHarnessHooks inspects all 13 supported repo-level
+// MigrateAndRefreshRepoHarnessHooks inspects all 15 supported repo-level
 // harness hook paths from HarnessHookRegistry(). For existing files/dirs that
 // contain legacy StewardKit hooks or Maldrek-managed hooks, it rewrites legacy
 // tokens first (avoiding duplicate entries) and upgrades drifted events/matchers
@@ -1689,7 +1687,7 @@ func MigrateAndRefreshRepoHarnessHooks(
 		})
 	}
 
-	// 2. Iterate all 13 supported repo-level harness hook targets.
+	// 2. Iterate all 15 supported repo-level harness hook targets.
 	for _, capEntry := range HarnessHookRegistry() {
 		if capEntry.Status != HarnessHookSupported || capEntry.RepoPathRel == "" {
 			continue
@@ -1782,6 +1780,23 @@ func MigrateAndRefreshRepoHarnessHooks(
 					warnings = append(warnings, fmt.Sprintf("unable to refresh Cline repo hooks %s: %s", capEntry.RepoPathRel, prescreens.RedactSecretsInText(ierr.Error())))
 				}
 			}
+
+		case "plugin":
+			info, lerr := os.Lstat(targetPath)
+			if lerr != nil || !info.Mode().IsRegular() || fsutil.IsInfoSymlinkOrJunction(info) {
+				continue
+			}
+			raw, rerr := fsutil.ReadRegularUTF8Bounded(targetPath, MaxHookSettingsBytes)
+			if rerr != nil {
+				warnings = append(warnings, fmt.Sprintf("unable to read %s repo plugin %s: %s", capEntry.ID, capEntry.RepoPathRel, prescreens.RedactSecretsInText(rerr.Error())))
+				continue
+			}
+			if !hasExactLine(raw, tsPluginManagedHookSentinel) {
+				continue
+			}
+			a, w := refreshRepoHarnessHook(ctx, resolvedRoot, cfg, capEntry, targetPath, check, dryRun, false, "plugin")
+			actions = append(actions, a...)
+			warnings = append(warnings, w...)
 		}
 	}
 

@@ -1063,25 +1063,17 @@ func decodeBoundedSkillUTF8(skillMD string, raw []byte) (string, string) {
 
 func normalizeSelectedHarnesses(selected []string) ([]string, error) {
 	canonical := harnesses.CanonicalIDs()
-	allowedSet := make(map[string]bool, len(canonical))
-	for _, id := range canonical {
-		allowedSet[id] = true
-	}
-
 	requested := make(map[string]bool, len(selected))
 	for _, raw := range selected {
 		cleaned := strings.ToLower(strings.TrimSpace(raw))
 		if cleaned == "" {
 			return nil, newSkillsError("harness ID must be non-empty")
 		}
-		if !allowedSet[cleaned] {
-			return nil, newSkillsError(
-				"unknown harness %q; allowed values: %s",
-				prescreens.RedactSecretsInText(raw),
-				strings.Join(canonical, ", "),
-			)
+		canon, err := config.ValidateCLIHarnessID(raw)
+		if err != nil {
+			return nil, wrapSkillsError(err, "%s", err.Error())
 		}
-		requested[cleaned] = true
+		requested[canon] = true
 	}
 	if len(requested) == 0 {
 		return nil, newSkillsError("at least one harness must be specified")

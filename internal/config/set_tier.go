@@ -56,13 +56,9 @@ type validatedTierMapTarget struct {
 }
 
 func validateSetTierMapOptions(opts SetTierMapOptions) (validatedTierMapTarget, error) {
-	harness := strings.ToLower(strings.TrimSpace(opts.Harness))
-	if harness == "" || !slices.Contains(ValidHarnesses, harness) {
-		return validatedTierMapTarget{}, newConfigError(
-			"unknown harness %q; allowed values: %s",
-			prescreens.RedactSecretsInText(opts.Harness),
-			strings.Join(ValidHarnesses, ", "),
-		)
+	harness, err := ValidateCLIHarnessID(opts.Harness)
+	if err != nil {
+		return validatedTierMapTarget{}, err
 	}
 
 	hasTier := strings.TrimSpace(opts.Tier) != ""

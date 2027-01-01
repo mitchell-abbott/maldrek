@@ -1815,8 +1815,8 @@ func TestGuardAntigravityProtojsonAndStopHook(t *testing.T) {
 		}
 		exit2Formats := []string{
 			HookFormatClaude, HookFormatCodex, HookFormatJunie,
-			HookFormatQwen, HookFormatKiro, HookFormatFactory,
-			HookFormatWindsurf, HookFormatHermes,
+			HookFormatQwen, HookFormatDevin, HookFormatOpenCode, HookFormatPi, HookFormatAmp,
+			HookFormatKiro, HookFormatFactory, HookFormatHermes,
 		}
 		for _, f := range exit2Formats {
 			wire, stderr, code, err := FormatGuardOutput(stopCont, f)
@@ -1829,7 +1829,7 @@ func TestGuardAntigravityProtojsonAndStopHook(t *testing.T) {
 			if strings.Contains(stderr, secretTok) || strings.Contains(string(wire), secretTok) {
 				t.Fatalf("W4C-R1-3 %s leaked secret token in stderr/wire", f)
 			}
-			if f != HookFormatWindsurf && f != HookFormatHermes {
+			if f != HookFormatHermes {
 				if !strings.HasPrefix(stderr, "CONTINUE  active_freeze  ") || strings.HasSuffix(stderr, "\n") {
 					t.Errorf("W4C-R1-3 %s stderr = %q, want CONTINUE prefix without trailing newline", f, stderr)
 				}
@@ -1837,7 +1837,7 @@ func TestGuardAntigravityProtojsonAndStopHook(t *testing.T) {
 		}
 		exit0Formats := []string{
 			HookFormatAntigravity, HookFormatCursor, HookFormatCopilot,
-			HookFormatGemini, HookFormatCline,
+			HookFormatCline,
 		}
 		for _, f := range exit0Formats {
 			wire, stderr, code, err := FormatGuardOutput(stopCont, f)
@@ -1942,7 +1942,7 @@ func TestGuardAntigravityProtojsonAndStopHook(t *testing.T) {
 		agyStopPayload := mustJSON(t, map[string]any{
 			"fullyIdle": true, "terminationReason": "NO_TOOL_CALL",
 		})
-		for _, nonAgyFmt := range []string{HookFormatCodex, HookFormatWindsurf, HookFormatCursor, HookFormatCopilot, HookFormatHermes, HookFormatCline, HookFormatGemini} {
+		for _, nonAgyFmt := range []string{HookFormatCodex, HookFormatDevin, HookFormatOpenCode, HookFormatPi, HookFormatAmp, HookFormatCursor, HookFormatCopilot, HookFormatHermes, HookFormatCline} {
 			if _, err := EvaluateGuard(ctx, w4cRepo, agyCallPayload, GuardOptions{Event: GuardEventPreToolUse, Format: nonAgyFmt, HomeDir: w4cHome, Env: w4cEnv}); err == nil || !strings.Contains(err.Error(), "ambiguous guard payload") {
 				t.Fatalf("W4C-R1-8(a) format=%s toolCall expected ambiguous error, got %v", nonAgyFmt, err)
 			}
@@ -1951,31 +1951,21 @@ func TestGuardAntigravityProtojsonAndStopHook(t *testing.T) {
 			}
 		}
 
-		// W4C-R1-8(b): Windsurf pre_mcp_tool_use decodes string-encoded mcp_tool_arguments and fails closed on invalid JSON/types.
+		// windsurf format aliases to devin cleanly.
 		wsRepo, wsHome, wsEnv := initTestGitRepo(t, strictTOML)
-		wsEncoded := mustJSON(t, map[string]any{
-			"agent_action_name": "pre_mcp_tool_use",
-			"workspace_paths":   []string{wsRepo},
-			"tool_info": map[string]any{
-				"mcp_tool_name":      "Bash",
-				"mcp_tool_arguments": `{"command":"git push --force"}`,
-			},
+		wsAliasPayload := mustJSON(t, map[string]any{
+			"hook_event_name": "PreToolUse",
+			"cwd":             wsRepo,
+			"tool_name":       "Bash",
+			"tool_input":      map[string]any{"command": "git push --force"},
 		})
-		decWSEnc, err := EvaluateGuard(ctx, "", wsEncoded, GuardOptions{Event: GuardEventPreToolUse, Format: HookFormatWindsurf, HomeDir: wsHome, Env: wsEnv})
-		if err != nil || decWSEnc.Decision != GuardDecisionDeny || decWSEnc.Rule != "force_push" {
-			t.Fatalf("W4C-R1-8(b) Windsurf encoded mcp_tool_arguments = (%+v, %v), want deny/force_push", decWSEnc, err)
+		decWSAlias, err := EvaluateGuard(ctx, "", wsAliasPayload, GuardOptions{Event: GuardEventPreToolUse, Format: "windsurf", HomeDir: wsHome, Env: wsEnv})
+		if err != nil || decWSAlias.Decision != GuardDecisionDeny || decWSAlias.Rule != "force_push" || decWSAlias.EffectiveFormat != HookFormatDevin {
+			t.Fatalf("windsurf->devin alias = (%+v, %v), want deny/force_push/devin", decWSAlias, err)
 		}
-		for _, badArgs := range []any{"{not-valid-json", "[1,2,3]", 42, []string{"git", "push", "--force"}} {
-			wsBad := mustJSON(t, map[string]any{
-				"agent_action_name": "pre_mcp_tool_use",
-				"workspace_paths":   []string{wsRepo},
-				"tool_info": map[string]any{
-					"mcp_tool_name":      "Bash",
-					"mcp_tool_arguments": badArgs,
-				},
-			})
-			if _, err := EvaluateGuard(ctx, "", wsBad, GuardOptions{Event: GuardEventPreToolUse, Format: HookFormatWindsurf, HomeDir: wsHome, Env: wsEnv}); err == nil {
-				t.Fatalf("W4C-R1-8(b) Windsurf bad mcp_tool_arguments (%T) expected fail-closed error, got nil", badArgs)
+		for _, retired := range []string{"roo", "gemini"} {
+			if _, err := NormalizeHookFormat(retired); err == nil || !strings.Contains(strings.ToLower(err.Error()), "removed") {
+				t.Fatalf("NormalizeHookFormat(%q) expected retired harness error, got %v", retired, err)
 			}
 		}
 
@@ -2005,7 +1995,7 @@ func TestGuardAntigravityProtojsonAndStopHook(t *testing.T) {
 			}
 		}
 
-		// REF-5: FormatCompactReminderOutput parity across Copilot, Windsurf, Cline, Cursor, Hermes.
+		// REF-5: FormatCompactReminderOutput parity across Copilot, Cline, Cursor, Hermes, Devin.
 		sampleRem := CompactReminderOutput{
 			OK:               true,
 			Mode:             config.ModeProject,
@@ -2016,15 +2006,11 @@ func TestGuardAntigravityProtojsonAndStopHook(t *testing.T) {
 		if err != nil {
 			t.Fatalf("FormatCompactReminderOutput(copilot): %v", err)
 		}
-		wsRem, err := FormatCompactReminderOutput(sampleRem, HookFormatWindsurf)
-		if err != nil {
-			t.Fatalf("FormatCompactReminderOutput(windsurf): %v", err)
-		}
-		if string(cpRem) != string(wsRem) || !strings.Contains(string(cpRem), `"additionalContext":`) {
-			t.Fatalf("REF-5 copilot/windsurf compact mismatch: cp=%s ws=%s", string(cpRem), string(wsRem))
+		if !strings.Contains(string(cpRem), `"additionalContext":`) {
+			t.Fatalf("REF-5 copilot compact missing additionalContext: cp=%s", string(cpRem))
 		}
 		exclRem := CompactReminderOutput{OK: true, Mode: config.ModeExcluded, ReminderMarkdown: "ignored"}
-		for _, f := range []string{HookFormatCopilot, HookFormatWindsurf, HookFormatCursor, HookFormatHermes, HookFormatGemini} {
+		for _, f := range []string{HookFormatCopilot, HookFormatCursor, HookFormatHermes} {
 			got, err := FormatCompactReminderOutput(exclRem, f)
 			if err != nil || string(got) != "{}" {
 				t.Fatalf("REF-5 FormatCompactReminderOutput(excluded, %s) = (%s, %v), want {}", f, string(got), err)
@@ -2070,25 +2056,26 @@ func TestGuardAntigravityProtojsonAndStopHook(t *testing.T) {
 			t.Fatalf("W4C-R1-2(a) FallbackRepoDir Stop = (%+v, %v), want project/continue/active_freeze", decFBStop, err)
 		}
 
-		// (b) repoRoot == "", Windsurf stdin carries tool_info.cwd == fbRepo, FallbackRepoDir == unrelatedDir -> input.Cwd wins!
+		// (b) repoRoot == "", Devin stdin carries cwd == wsRepo2, FallbackRepoDir == unrelatedDir -> input.Cwd wins!
 		wsRepo2, wsHome2, wsEnv2 := initTestGitRepo(t, strictTOML)
 		wsWithCwd := mustJSON(t, map[string]any{
-			"agent_action_name": "pre_write_code",
-			"agent_type":        "backend",
-			"tool_info": map[string]any{
-				"cwd":       wsRepo2,
+			"hook_event_name": "PreToolUse",
+			"tool_name":       "Write",
+			"agent_type":      "backend",
+			"cwd":             wsRepo2,
+			"tool_input": map[string]any{
 				"file_path": "docs/intent.md",
 			},
 		})
 		decWSCwdWins, err := EvaluateGuard(ctx, "", wsWithCwd, GuardOptions{
 			Event:           GuardEventPreToolUse,
-			Format:          HookFormatWindsurf,
+			Format:          HookFormatDevin,
 			FallbackRepoDir: unrelatedDir,
 			HomeDir:         wsHome2,
 			Env:             wsEnv2,
 		})
 		if err != nil || decWSCwdWins.Mode != config.ModeProject || decWSCwdWins.Decision != GuardDecisionDeny || decWSCwdWins.Rule != "protected_files" {
-			t.Fatalf("W4C-R1-2(b) Windsurf tool_info.cwd over FallbackRepoDir = (%+v, %v), want project/deny/protected_files", decWSCwdWins, err)
+			t.Fatalf("W4C-R1-2(b) Devin cwd over FallbackRepoDir = (%+v, %v), want project/deny/protected_files", decWSCwdWins, err)
 		}
 
 		// (c) repoRoot == "", stdin omits cwd, FallbackRepoDir == "" -> preserves direct library caller global mode.
@@ -5595,9 +5582,9 @@ func TestLegacyConfigAntiTamperAndDiagnostics(t *testing.T) {
 	})
 
 	t.Run("validateHarnessCapability uses Maldrek branding", func(t *testing.T) {
-		_, err := validateHarnessCapability("opencode")
+		_, err := validateHarnessCapability("deepseek")
 		if err == nil {
-			t.Fatal("expected error for unsupported harness opencode")
+			t.Fatal("expected error for unsupported harness deepseek")
 		}
 		if strings.Contains(err.Error(), "StewardKit") || !strings.Contains(err.Error(), "Maldrek lifecycle hooks") {
 			t.Fatalf("unexpected diagnostic: %v", err)

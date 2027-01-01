@@ -164,13 +164,13 @@ Maldrek's CLI and config refer to each AI coding tool as a `harness`:
 | --- | --- | --- | --- |
 | `antigravity` | Antigravity | `hermes` | Hermes Agent |
 | `claude` | Claude Code | `cursor` | Cursor |
-| `codex` | OpenAI Codex | `windsurf` | Devin Desktop (formerly Windsurf) |
-| `copilot` | GitHub Copilot | `gemini` | Gemini CLI *(legacy)* |
-| `junie` | JetBrains Junie | `cline` | Cline |
-| `opencode` | OpenCode | `roo` | Roo Code *(archived)* |
-| `pi` | Pi Coding Agent | `amp` | Amp |
-| `qwen` | Qwen Code | `kiro` | Kiro |
-| `deepseek` | DeepSeek Harness | `factory` | Factory Droid |
+| `codex` | OpenAI Codex | `devin` | Devin Desktop (formerly Windsurf) |
+| `copilot` | GitHub Copilot | `cline` | Cline |
+| `junie` | JetBrains Junie | `amp` | Amp |
+| `opencode` | OpenCode | `kiro` | Kiro |
+| `pi` | Pi Coding Agent | `factory` | Factory Droid |
+| `qwen` | Qwen Code | | |
+| `deepseek` | DeepSeek Harness | | |
 | `goose` | Goose | | |
 
 **Also works with:** [**t3code**](https://t3.codes) (automatically via its underlying provider) and [**Odysseus**](https://odysseus-dev.github.io/odysseus/) (an AI coding workspace whose standard `SKILL.md` heading format Maldrek's bundled skills follow). For global paths, instruction files, and lifecycle hook support, see [AI Coding Tools (Harnesses)](https://maldrek.dev/reference/ai-coding-tools/).
