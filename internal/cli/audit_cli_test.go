@@ -261,6 +261,42 @@ func TestAuditCLI_LifecycleCarryForwardAndExitCodes(t *testing.T) {
 			t.Fatalf("expected strict audit stamp with frontier/high to succeed, got code=%d out=%s err=%s", code, okOut, okErr)
 		}
 	})
+
+	t.Run("rejects_removed_harness_and_cache_dir_flags", func(t *testing.T) {
+		cases := []struct {
+			name        string
+			args        []string
+			wantMessage string
+		}{
+			{
+				name:        "harness_claude",
+				args:        []string{"audit", "prep", repo, "--rubric", "security", "--harness", "claude", "--home", home, "--json"},
+				wantMessage: "unknown flag: --harness",
+			},
+			{
+				name:        "harness_roo",
+				args:        []string{"audit", "prep", repo, "--rubric", "security", "--harness", "roo", "--home", home, "--json"},
+				wantMessage: "unknown flag: --harness",
+			},
+			{
+				name:        "cache_dir",
+				args:        []string{"audit", "prep", repo, "--rubric", "security", "--cache-dir", "/tmp/cache", "--home", home, "--json"},
+				wantMessage: "unknown flag: --cache-dir",
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				code, out, errOut := runCLI(t, nil, tc.args...)
+				if code != 2 {
+					t.Fatalf("args=%v got code=%d out=%s err=%s, want exit 2", tc.args, code, out, errOut)
+				}
+				combined := out + "\n" + errOut
+				if !strings.Contains(combined, tc.wantMessage) {
+					t.Fatalf("args=%v expected %q in output, got out=%s err=%s", tc.args, tc.wantMessage, out, errOut)
+				}
+			})
+		}
+	})
 }
 
 func TestSweepPrepForceDocsClarityAndReceiptVerify(t *testing.T) {

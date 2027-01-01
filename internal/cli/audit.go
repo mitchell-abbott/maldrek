@@ -95,8 +95,6 @@ func (a *App) newAuditPrepCommand() *cobra.Command {
 		contextTokensFlag int
 		maxBytesFlag      int
 		outFlag           string
-		harnessFlag       string
-		cacheDirFlag      string
 		common            homeJSONFlags
 	)
 
@@ -159,8 +157,6 @@ func (a *App) newAuditPrepCommand() *cobra.Command {
 				ContextTokens: contextTokensFlag,
 				MaxBytes:      maxBytesFlag,
 				OutPath:       strings.TrimSpace(outFlag),
-				Harness:       strings.TrimSpace(harnessFlag),
-				CacheDir:      strings.TrimSpace(cacheDirFlag),
 				ResolveOpts:   config.ResolveOptions{HomeDir: homeDir},
 			})
 			if err != nil {
@@ -268,8 +264,6 @@ func (a *App) newAuditPrepCommand() *cobra.Command {
 	cmd.Flags().IntVar(&contextTokensFlag, "context-tokens", 0, "Override context window token budget for lane partitioning.")
 	cmd.Flags().IntVar(&maxBytesFlag, "max-bytes", 0, "Override maximum byte budget per audit lane.")
 	cmd.Flags().StringVar(&outFlag, "out", "", "Write the blind audit bundle Markdown to this file path.")
-	cmd.Flags().StringVar(&harnessFlag, "harness", "", "Optional harness ID hint for model routing metadata.")
-	cmd.Flags().StringVar(&cacheDirFlag, "cache-dir", "", "Optional tailored-specialist cache root directory.")
 	common.bind(cmd.Flags(), "Output audit preparation results as JSON.")
 	return cmd
 }

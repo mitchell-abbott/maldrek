@@ -208,7 +208,7 @@ maldrek check-tests --scaffold
 
 | Subcommand | What it does | Key flags |
 | --- | --- | --- |
-| `maldrek audit prep [repo]` | Splits the target scope into audit lanes, carries unchanged clean lanes forward, and writes the bundle. | `--rubric <name\|path>` (required); `--base <ref>`, `--scope <glob>`, or `--baseline`; `--arch-spec`, `--out`, `--context-tokens`, `--max-bytes`, `--harness`, `--cache-dir` |
+| `maldrek audit prep [repo]` | Splits the target scope into audit lanes, carries unchanged clean lanes forward, and writes the bundle. | `--rubric <name\|path>` (required); `--base <ref>`, `--scope <glob>`, or `--baseline`; `--arch-spec`, `--out`, `--context-tokens`, `--max-bytes` |
 | `maldrek audit stamp [repo]` | Records the verdict for one completed audit lane. | `--rubric`, `--lane` (required); `--findings`, `--severity-tally`, `--summary`, `--agent-id`, `--loaded-skill`, `--model-tier`, `--effort`, `--fallback-reason` |
 | `maldrek audit status [repo]` | Shows lane progress and convergence status for saved audit sessions. | `--rubric`, `--branch` |
 | `maldrek audit clear [repo]` | Removes saved audit session state for one rubric or the whole branch. | `--rubric` or `--all`; `--branch` |

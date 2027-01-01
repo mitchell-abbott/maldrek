@@ -205,8 +205,6 @@ type AuditPrepOptions struct {
 	ContextTokens int
 	MaxBytes      int
 	OutPath       string
-	Harness       string
-	CacheDir      string
 	ResolveOpts   config.ResolveOptions
 }
 
