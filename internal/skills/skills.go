@@ -142,10 +142,9 @@ type SkillMatch struct {
 // which lazily builds a concurrency-safe search index via sync.Once.
 type SkillsInventory struct {
 	Skills                       []DiscoveredSkill
-	HarnessesScanned             []string
-	RequireSpecialistSkills      bool
-	RecommendedSpecialistCatalog string
-	Warnings                     []string
+	HarnessesScanned        []string
+	RequireSpecialistSkills bool
+	Warnings                []string
 	OrchestrationMode            string
 
 	// Effective [maldrek.specialists] policy loaded from config.
@@ -326,10 +325,9 @@ type DomainSkillMatch struct {
 // DiffSkillRouting is the aggregated diff-scoped specialist routing result.
 type DiffSkillRouting struct {
 	Domains                      []DomainSkillMatch
-	UnmatchedDomains             []string
-	RequireSpecialistSkills      bool
-	RecommendedSpecialistCatalog string
-	PauseRequired                bool
+	UnmatchedDomains          []string
+	RequireSpecialistSkills   bool
+	PauseRequired             bool
 	BaseRef                      *string
 	OrchestrationMode            string
 	TailorMissing                string
@@ -443,10 +441,9 @@ func (d DomainSkillMatchJSON) MarshalJSON() ([]byte, error) {
 // DiffSkillRoutingJSON is the exact JSON schema emitted by `_serialize_skill_routing`.
 type DiffSkillRoutingJSON struct {
 	Domains                      []DomainSkillMatchJSON           `json:"domains"`
-	UnmatchedDomains             []string                         `json:"unmatched_domains"`
-	RequireSpecialistSkills      bool                             `json:"require_specialist_skills"`
-	RecommendedSpecialistCatalog string                           `json:"recommended_specialist_catalog"`
-	PauseRequired                bool                             `json:"pause_required"`
+	UnmatchedDomains          []string                         `json:"unmatched_domains"`
+	RequireSpecialistSkills   bool                             `json:"require_specialist_skills"`
+	PauseRequired             bool                             `json:"pause_required"`
 	OrchestrationMode            string                           `json:"orchestration_mode"`
 	TailorMissing                string                           `json:"tailor_missing"`
 	Storage                      string                           `json:"storage"`
@@ -476,10 +473,9 @@ func (r DiffSkillRoutingJSON) RedactedCopy() DiffSkillRoutingJSON {
 	}
 	return DiffSkillRoutingJSON{
 		Domains:                      domains,
-		UnmatchedDomains:             prescreens.RedactStringSlice(r.UnmatchedDomains),
-		RequireSpecialistSkills:      r.RequireSpecialistSkills,
-		RecommendedSpecialistCatalog: prescreens.RedactSecretsInText(r.RecommendedSpecialistCatalog),
-		PauseRequired:                r.PauseRequired,
+		UnmatchedDomains:          prescreens.RedactStringSlice(r.UnmatchedDomains),
+		RequireSpecialistSkills:   r.RequireSpecialistSkills,
+		PauseRequired:             r.PauseRequired,
 		OrchestrationMode:            prescreens.RedactSecretsInText(r.OrchestrationMode),
 		TailorMissing:                prescreens.RedactSecretsInText(r.TailorMissing),
 		Storage:                      prescreens.RedactSecretsInText(r.Storage),
@@ -505,10 +501,9 @@ type ListJSONPayload struct {
 	OK                           bool              `json:"ok"`
 	Count                        int               `json:"count"`
 	HarnessesScanned             []string          `json:"harnesses_scanned"`
-	OrchestrationMode            string            `json:"orchestration_mode"`
-	RequireSpecialistSkills      bool              `json:"require_specialist_skills"`
-	RecommendedSpecialistCatalog string            `json:"recommended_specialist_catalog"`
-	Warnings                     []string          `json:"warnings"`
+	OrchestrationMode       string            `json:"orchestration_mode"`
+	RequireSpecialistSkills bool              `json:"require_specialist_skills"`
+	Warnings                []string          `json:"warnings"`
 	Skills                       []DiscoveredSkill `json:"skills"`
 }
 
@@ -524,10 +519,9 @@ func (p ListJSONPayload) MarshalJSON() ([]byte, error) {
 		OK:                           p.OK,
 		Count:                        p.Count,
 		HarnessesScanned:             prescreens.RedactStringSlice(p.HarnessesScanned),
-		OrchestrationMode:            prescreens.RedactSecretsInText(p.OrchestrationMode),
-		RequireSpecialistSkills:      p.RequireSpecialistSkills,
-		RecommendedSpecialistCatalog: prescreens.RedactSecretsInText(p.RecommendedSpecialistCatalog),
-		Warnings:                     prescreens.RedactStringSlice(p.Warnings),
+		OrchestrationMode:       prescreens.RedactSecretsInText(p.OrchestrationMode),
+		RequireSpecialistSkills: p.RequireSpecialistSkills,
+		Warnings:                prescreens.RedactStringSlice(p.Warnings),
 		Skills:                       outSkills,
 	})
 }
@@ -540,10 +534,9 @@ type MatchJSONPayload struct {
 	Count                        int              `json:"count"`
 	Limit                        int              `json:"limit"`
 	HarnessesScanned             []string         `json:"harnesses_scanned"`
-	OrchestrationMode            string           `json:"orchestration_mode"`
-	RequireSpecialistSkills      bool             `json:"require_specialist_skills"`
-	RecommendedSpecialistCatalog string           `json:"recommended_specialist_catalog"`
-	Warnings                     []string         `json:"warnings"`
+	OrchestrationMode       string           `json:"orchestration_mode"`
+	RequireSpecialistSkills bool             `json:"require_specialist_skills"`
+	Warnings                []string         `json:"warnings"`
 	Matches                      []SkillMatchJSON `json:"matches"`
 }
 
@@ -562,10 +555,9 @@ func (p MatchJSONPayload) MarshalJSON() ([]byte, error) {
 		Count:                        p.Count,
 		Limit:                        p.Limit,
 		HarnessesScanned:             prescreens.RedactStringSlice(p.HarnessesScanned),
-		OrchestrationMode:            prescreens.RedactSecretsInText(p.OrchestrationMode),
-		RequireSpecialistSkills:      p.RequireSpecialistSkills,
-		RecommendedSpecialistCatalog: prescreens.RedactSecretsInText(p.RecommendedSpecialistCatalog),
-		Warnings:                     prescreens.RedactStringSlice(p.Warnings),
+		OrchestrationMode:       prescreens.RedactSecretsInText(p.OrchestrationMode),
+		RequireSpecialistSkills: p.RequireSpecialistSkills,
+		Warnings:                prescreens.RedactStringSlice(p.Warnings),
 		Matches:                      outMatches,
 	})
 }
@@ -580,10 +572,9 @@ type DiffMatchJSONPayload struct {
 	HarnessesScanned             []string                         `json:"harnesses_scanned"`
 	Warnings                     []string                         `json:"warnings"`
 	Domains                      []DomainSkillMatchJSON           `json:"domains"`
-	UnmatchedDomains             []string                         `json:"unmatched_domains"`
-	RequireSpecialistSkills      bool                             `json:"require_specialist_skills"`
-	RecommendedSpecialistCatalog string                           `json:"recommended_specialist_catalog"`
-	PauseRequired                bool                             `json:"pause_required"`
+	UnmatchedDomains          []string                         `json:"unmatched_domains"`
+	RequireSpecialistSkills   bool                             `json:"require_specialist_skills"`
+	PauseRequired             bool                             `json:"pause_required"`
 	OrchestrationMode            string                           `json:"orchestration_mode"`
 	TailorMissing                string                           `json:"tailor_missing"`
 	Storage                      string                           `json:"storage"`
@@ -622,10 +613,9 @@ func (p DiffMatchJSONPayload) MarshalJSON() ([]byte, error) {
 		HarnessesScanned:             prescreens.RedactStringSlice(p.HarnessesScanned),
 		Warnings:                     prescreens.RedactStringSlice(p.Warnings),
 		Domains:                      domains,
-		UnmatchedDomains:             prescreens.RedactStringSlice(p.UnmatchedDomains),
-		RequireSpecialistSkills:      p.RequireSpecialistSkills,
-		RecommendedSpecialistCatalog: prescreens.RedactSecretsInText(p.RecommendedSpecialistCatalog),
-		PauseRequired:                p.PauseRequired,
+		UnmatchedDomains:          prescreens.RedactStringSlice(p.UnmatchedDomains),
+		RequireSpecialistSkills:   p.RequireSpecialistSkills,
+		PauseRequired:             p.PauseRequired,
 		OrchestrationMode:            prescreens.RedactSecretsInText(p.OrchestrationMode),
 		TailorMissing:                prescreens.RedactSecretsInText(p.TailorMissing),
 		Storage:                      prescreens.RedactSecretsInText(p.Storage),
@@ -715,10 +705,9 @@ func (inv *SkillsInventory) ToListJSONPayload() ListJSONPayload {
 		OK:                           true,
 		Count:                        len(skillsOut),
 		HarnessesScanned:             nonNilStrings(inv.HarnessesScanned),
-		OrchestrationMode:            mode,
-		RequireSpecialistSkills:      inv.RequireSpecialistSkills,
-		RecommendedSpecialistCatalog: redactRoutingText(inv.RecommendedSpecialistCatalog),
-		Warnings:                     redactRoutingStrings(inv.Warnings),
+		OrchestrationMode:       mode,
+		RequireSpecialistSkills: inv.RequireSpecialistSkills,
+		Warnings:                redactRoutingStrings(inv.Warnings),
 		Skills:                       skillsOut,
 	}
 }
@@ -737,10 +726,9 @@ func (inv *SkillsInventory) ToMatchJSONPayload(query string, limit int, matches 
 		Count:                        len(serialized),
 		Limit:                        limit,
 		HarnessesScanned:             nonNilStrings(inv.HarnessesScanned),
-		OrchestrationMode:            mode,
-		RequireSpecialistSkills:      inv.RequireSpecialistSkills,
-		RecommendedSpecialistCatalog: redactRoutingText(inv.RecommendedSpecialistCatalog),
-		Warnings:                     redactRoutingStrings(inv.Warnings),
+		OrchestrationMode:       mode,
+		RequireSpecialistSkills: inv.RequireSpecialistSkills,
+		Warnings:                redactRoutingStrings(inv.Warnings),
 		Matches:                      serialized,
 	}
 }
@@ -805,10 +793,9 @@ func (r DiffSkillRouting) ToRoutingJSON() DiffSkillRoutingJSON {
 	}
 	return DiffSkillRoutingJSON{
 		Domains:                      domainsOut,
-		UnmatchedDomains:             nonNilStrings(r.UnmatchedDomains),
-		RequireSpecialistSkills:      r.RequireSpecialistSkills,
-		RecommendedSpecialistCatalog: redactRoutingText(r.RecommendedSpecialistCatalog),
-		PauseRequired:                r.PauseRequired,
+		UnmatchedDomains:          nonNilStrings(r.UnmatchedDomains),
+		RequireSpecialistSkills:   r.RequireSpecialistSkills,
+		PauseRequired:             r.PauseRequired,
 		OrchestrationMode:            mode,
 		TailorMissing:                tailorMissing,
 		Storage:                      storage,
@@ -865,10 +852,9 @@ func ToDiffMatchJSONPayload(
 		HarnessesScanned:             harnessesScanned,
 		Warnings:                     warnings,
 		Domains:                      rj.Domains,
-		UnmatchedDomains:             rj.UnmatchedDomains,
-		RequireSpecialistSkills:      rj.RequireSpecialistSkills,
-		RecommendedSpecialistCatalog: rj.RecommendedSpecialistCatalog,
-		PauseRequired:                rj.PauseRequired,
+		UnmatchedDomains:          rj.UnmatchedDomains,
+		RequireSpecialistSkills:   rj.RequireSpecialistSkills,
+		PauseRequired:             rj.PauseRequired,
 		OrchestrationMode:            rj.OrchestrationMode,
 		TailorMissing:                rj.TailorMissing,
 		Storage:                      rj.Storage,
@@ -1248,7 +1234,6 @@ func discoverSkillsWithConfig(
 	}
 
 	requireSpecialistSkills := false
-	recommendedCatalog := config.DefaultSpecialistCatalog
 	orchestrationMode := "auto"
 	specCfg := config.DefaultSpecialistsConfig()
 	hasSpecialistsCfg := false
@@ -1263,7 +1248,6 @@ func discoverSkillsWithConfig(
 		}
 		resolvedCfg = c
 		requireSpecialistSkills = c.RequireSpecialistSkills
-		recommendedCatalog = c.RecommendedSpecialistCatalog
 		orchestrationMode = c.OrchestrationMode
 		cfgHarnesses = c.Harnesses
 		cfgWarnings = slices.Clone(c.ConfigWarnings)
@@ -1636,10 +1620,9 @@ func discoverSkillsWithConfig(
 
 	return &SkillsInventory{
 		Skills:                       discovered,
-		HarnessesScanned:             nonNilStrings(harnessesScanned),
-		RequireSpecialistSkills:      requireSpecialistSkills,
-		RecommendedSpecialistCatalog: recommendedCatalog,
-		Warnings:                     warnings,
+		HarnessesScanned:        nonNilStrings(harnessesScanned),
+		RequireSpecialistSkills: requireSpecialistSkills,
+		Warnings:                warnings,
 		OrchestrationMode:            orchestrationMode,
 		HasSpecialistsConfig:         hasSpecialistsCfg,
 		TailorMissing:                specCfg.TailorMissing,

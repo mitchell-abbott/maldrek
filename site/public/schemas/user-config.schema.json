@@ -1,0 +1,745 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://maldrek.dev/schemas/user-config.schema.json",
+  "title": "Maldrek User Configuration",
+  "description": "User-level defaults for your Maldrek config.toml file.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "maldrek": {
+      "title": "Maldrek configuration",
+      "description": "Top-level table holding all Maldrek settings.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "profile": {
+          "title": "Workflow profile",
+          "description": "Preset bundle of default settings (light, standard, or strict). You can override individual keys anytime.",
+          "type": "string",
+          "enum": [
+            "light",
+            "standard",
+            "strict"
+          ],
+          "default": "standard"
+        },
+        "orchestration_mode": {
+          "title": "Orchestration mode",
+          "description": "Choose whether Maldrek delegates to subagents automatically, always requires subagents, or runs sequentially in a single agent.",
+          "type": "string",
+          "enum": [
+            "auto",
+            "subagents",
+            "single-agent"
+          ],
+          "default": "auto"
+        },
+        "require_specialist_skills": {
+          "title": "Require specialist skills",
+          "description": "Require delegated subagents to load a matching specialist skill before starting work.",
+          "type": "boolean",
+          "default": false
+        },
+        "git": {
+          "title": "Git settings",
+          "description": "Branch, delivery, merge, push, and staged-file safety settings.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "delivery_mode": {
+              "title": "Delivery mode",
+              "description": "How finished work is delivered: open a pull request or merge locally into your default branch.",
+              "type": "string",
+              "enum": [
+                "pull-request",
+                "direct-merge"
+              ],
+              "default": "pull-request"
+            },
+            "push_policy": {
+              "title": "Push policy",
+              "description": "Choose whether to commit locally and push once at delivery, or push after every commit.",
+              "type": "string",
+              "enum": [
+                "on-delivery",
+                "every-commit"
+              ],
+              "default": "on-delivery"
+            },
+            "blocked_staged_globs": {
+              "title": "Blocked staged patterns",
+              "description": "Glob patterns that Maldrek blocks from being staged (supports leading ! negation, such as !.env.example).",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "default": [
+                ".env",
+                ".env.*",
+                "!.env.example",
+                ".maldrek.local.toml",
+                "*.db",
+                "*.sqlite",
+                "*.sqlite3",
+                "*.pem",
+                "*.key"
+              ]
+            }
+          }
+        },
+        "hygiene": {
+          "title": "Hygiene settings",
+          "description": "Disk checks, cleanup, update checks, and config protection settings.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "min_free_disk_gb": {
+              "title": "Minimum free disk space (GB)",
+              "description": "Minimum free gigabytes required before running disk-heavy checks. Set to 0 to disable the check.",
+              "type": "number",
+              "minimum": 0,
+              "default": 5
+            },
+            "disk_check_path": {
+              "title": "Disk check path",
+              "description": "Optional directory path to measure free disk space against. Leave empty to check your repository drive.",
+              "type": "string",
+              "default": ""
+            },
+            "max_followups_before_checkin": {
+              "title": "Max follow-ups before check-in",
+              "description": "Maximum automated follow-up rounds before pausing to check in with you. Set to 0 for no cap.",
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            },
+            "allow_agent_allow_once": {
+              "title": "Allow agent single-use approvals",
+              "description": "Allow an AI assistant to request single-use temporary overrides on non-owner-only checks.",
+              "type": "boolean",
+              "default": true
+            },
+            "auto_clean_on_delivery": {
+              "title": "Auto-clean on delivery",
+              "description": "Automatically remove temporary sweep artifacts after work is delivered.",
+              "type": "boolean",
+              "default": true
+            },
+            "receipt_ttl_days": {
+              "title": "Receipt retention (days)",
+              "description": "Number of days to keep saved sweep verification receipts before cleanup. Set to 0 to keep them indefinitely.",
+              "type": "integer",
+              "minimum": 0,
+              "default": 14
+            },
+            "update_check": {
+              "title": "Check for updates",
+              "description": "Periodically check for newer Maldrek releases in the background.",
+              "type": "boolean",
+              "default": true
+            },
+            "update_check_ttl_hours": {
+              "title": "Update check interval (hours)",
+              "description": "Hours to wait between cached update checks. Set to 0 to check on every eligible run.",
+              "type": "integer",
+              "minimum": 0,
+              "default": 24
+            },
+            "config_anti_tamper": {
+              "title": "Config protection mode",
+              "description": "Controls how Maldrek responds when an AI assistant attempts to modify configuration or hook files directly.",
+              "type": "string",
+              "enum": [
+                "enforce",
+                "advisory",
+                "off"
+              ],
+              "default": "advisory"
+            }
+          }
+        },
+        "bar": {
+          "title": "Review bar settings",
+          "description": "Standards that decide which review findings count and which files require approval.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "security_audit_mode": {
+              "title": "Security review mode",
+              "description": "Run the security review automatically when matching files change, on every sweep, or never.",
+              "type": "string",
+              "enum": [
+                "auto",
+                "always",
+                "off"
+              ],
+              "default": "auto"
+            },
+            "security_audit_paths": {
+              "title": "Security review paths",
+              "description": "Extra glob patterns that trigger the security review when security_audit_mode is set to auto.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "default": []
+            },
+            "performance_audit_mode": {
+              "title": "Performance review mode",
+              "description": "Run the performance review automatically when matching files change, on every sweep, or never.",
+              "type": "string",
+              "enum": [
+                "auto",
+                "always",
+                "off"
+              ],
+              "default": "auto"
+            },
+            "performance_audit_paths": {
+              "title": "Performance review paths",
+              "description": "Extra glob patterns that trigger the performance review when performance_audit_mode is set to auto.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "default": []
+            },
+            "verifier_audit_mode": {
+              "title": "Verification review mode",
+              "description": "Run the independent runtime verification check automatically, on every sweep, or never.",
+              "type": "string",
+              "enum": [
+                "auto",
+                "always",
+                "off"
+              ],
+              "default": "auto"
+            },
+            "verifier_audit_paths": {
+              "title": "Verification review paths",
+              "description": "Extra glob patterns that trigger the verification review when verifier_audit_mode is set to auto.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "default": []
+            },
+            "release_audit_mode": {
+              "title": "Release readiness review mode",
+              "description": "Run the release readiness check automatically, on every sweep, or never.",
+              "type": "string",
+              "enum": [
+                "auto",
+                "always",
+                "off"
+              ],
+              "default": "auto"
+            },
+            "release_audit_paths": {
+              "title": "Release readiness review paths",
+              "description": "Extra glob patterns that trigger the release readiness review when release_audit_mode is set to auto.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "default": []
+            },
+            "protected_files_mode": {
+              "title": "Protected files mode",
+              "description": "Choose whether edits to protected files or blocked new file patterns are blocked, warned about, or allowed.",
+              "type": "string",
+              "enum": [
+                "enforce",
+                "advisory",
+                "off"
+              ],
+              "default": "advisory"
+            }
+          }
+        },
+        "docs": {
+          "title": "Documentation settings",
+          "description": "Paths and timestamp formatting for your project documentation and review logs.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "timezone": {
+              "title": "Timezone",
+              "description": "Timezone used in generated timestamps: \"local\" or an IANA timezone name (such as America/New_York or UTC).",
+              "type": "string",
+              "minLength": 1,
+              "default": "local"
+            },
+            "clock_format": {
+              "title": "Clock format",
+              "description": "Display generated timestamps in 12-hour or 24-hour format.",
+              "type": "string",
+              "enum": [
+                "12h",
+                "24h"
+              ],
+              "default": "12h"
+            }
+          }
+        },
+        "workflow": {
+          "title": "Workflow settings",
+          "description": "Step tracking, triage, fix verification, and review partitioning controls.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state_machine": {
+              "title": "Workflow step tracking",
+              "description": "Choose whether Maldrek enforces step-by-step workflow order, warns, or turns step tracking off.",
+              "type": "string",
+              "enum": [
+                "enforce",
+                "advisory",
+                "off"
+              ],
+              "default": "advisory"
+            },
+            "plan_confirmation": {
+              "title": "Plan confirmation",
+              "description": "Choose whether to require explicit plan confirmation before editing files.",
+              "type": "string",
+              "enum": [
+                "always",
+                "auto",
+                "off"
+              ],
+              "default": "off"
+            },
+            "sweep_gate": {
+              "title": "Pre-delivery sweep gate",
+              "description": "Choose whether pushing or delivering work requires a passing review sweep, emits a warning, or is turned off.",
+              "type": "string",
+              "enum": [
+                "enforce",
+                "advisory",
+                "off"
+              ],
+              "default": "advisory"
+            },
+            "independent_triage": {
+              "title": "Independent triage",
+              "description": "Require review findings to be triaged independently before implementing fixes.",
+              "type": "boolean",
+              "default": true
+            },
+            "fix_verify_mode": {
+              "title": "Fix verification mode",
+              "description": "Choose whether follow-up fix rounds must pass pre-commit fix verification, warn, or skip the check.",
+              "type": "string",
+              "enum": [
+                "enforce",
+                "advisory",
+                "off"
+              ],
+              "default": "advisory"
+            },
+            "siblings_checked_mode": {
+              "title": "Related-site check mode",
+              "description": "Choose whether follow-up fix verification requires confirming that all related code sites were checked.",
+              "type": "string",
+              "enum": [
+                "enforce",
+                "advisory",
+                "off"
+              ],
+              "default": "advisory"
+            },
+            "findings_hygiene_mode": {
+              "title": "Findings hygiene mode",
+              "description": "Choose whether Maldrek enforces clean formatting and tracking in your findings log.",
+              "type": "string",
+              "enum": [
+                "enforce",
+                "advisory",
+                "off"
+              ],
+              "default": "advisory"
+            },
+            "non_convergence_mode": {
+              "title": "Repeat-round check-in mode",
+              "description": "Choose whether repeated fix rounds on the same files pause for a check-in, warn, or continue automatically.",
+              "type": "string",
+              "enum": [
+                "enforce",
+                "advisory",
+                "off"
+              ],
+              "default": "advisory"
+            },
+            "lead_delegation_mode": {
+              "title": "Lead delegation mode",
+              "description": "When using subagents, choose whether direct edits and git mutations by the coordinator are blocked, warned about, or allowed.",
+              "type": "string",
+              "enum": [
+                "enforce",
+                "advisory",
+                "off"
+              ],
+              "default": "advisory"
+            },
+            "triage_architect_trigger": {
+              "title": "Architecture check during triage",
+              "description": "Automatically flag findings that call for a design spec update before coding, or turn this check off.",
+              "type": "string",
+              "enum": [
+                "auto",
+                "off"
+              ],
+              "default": "auto"
+            },
+            "multi_lane_partition": {
+              "title": "Multi-lane partitioning",
+              "description": "Split large review or audit diffs into smaller parallel lanes based on your context window budget.",
+              "type": "boolean",
+              "default": true
+            },
+            "context_window_tokens": {
+              "title": "Context window tokens",
+              "description": "Token budget used when partitioning large reviews into smaller lanes. Set to 0 to use the automatic default (200000).",
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          }
+        },
+        "specialists": {
+          "title": "Specialist settings",
+          "description": "Controls for matching, tailoring, storing, and routing specialist skills and models.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tailor_missing": {
+              "title": "Tailor missing specialists",
+              "description": "Choose what happens when no installed specialist matches a task: generate one automatically, prompt you first, or skip.",
+              "type": "string",
+              "enum": [
+                "auto",
+                "prompt",
+                "off"
+              ],
+              "default": "auto"
+            },
+            "min_match_score": {
+              "title": "Minimum match score",
+              "description": "Minimum score required to reuse an already-installed global specialist before falling back to tailoring.",
+              "type": "number",
+              "minimum": 0,
+              "default": 5
+            },
+            "ttl_days": {
+              "title": "Cached specialist TTL (days)",
+              "description": "Number of days before a cached tailored specialist is considered stale and refreshed. Set to 0 to disable expiry.",
+              "type": "integer",
+              "minimum": 0,
+              "default": 30
+            },
+            "installed_stale_days": {
+              "title": "Installed specialist stale threshold (days)",
+              "description": "Warn when an installed specialist has not been updated within this many days. Set to 0 to disable.",
+              "type": "integer",
+              "minimum": 0,
+              "default": 90
+            },
+            "model_routing": {
+              "title": "Subagent model routing",
+              "description": "Use recommended tier-based model routing for subagents or inherit the coordinator's current model.",
+              "type": "string",
+              "enum": [
+                "recommended",
+                "inherit"
+              ],
+              "default": "recommended"
+            },
+            "coordinator_model_routing": {
+              "title": "Coordinator model routing",
+              "description": "Choose whether Maldrek advises you on coordinator model changes, switches automatically where supported, or turns routing off.",
+              "type": "string",
+              "enum": [
+                "advisory",
+                "auto",
+                "off"
+              ],
+              "default": "advisory"
+            },
+            "tier_map": {
+              "title": "Per-harness model tier map",
+              "description": "Personal or local mapping from model capability tiers and optional specialist domains to ordered model names for each harness.",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "antigravity": {
+                  "$ref": "#/$defs/harnessTierMap"
+                },
+                "claude": {
+                  "$ref": "#/$defs/harnessTierMap"
+                },
+                "codex": {
+                  "$ref": "#/$defs/harnessTierMap"
+                },
+                "copilot": {
+                  "$ref": "#/$defs/harnessTierMap"
+                },
+                "junie": {
+                  "$ref": "#/$defs/harnessTierMap"
+                },
+                "opencode": {
+                  "$ref": "#/$defs/harnessTierMap"
+                },
+                "pi": {
+                  "$ref": "#/$defs/harnessTierMap"
+                },
+                "qwen": {
+                  "$ref": "#/$defs/harnessTierMap"
+                },
+                "deepseek": {
+                  "$ref": "#/$defs/harnessTierMap"
+                },
+                "goose": {
+                  "$ref": "#/$defs/harnessTierMap"
+                },
+                "hermes": {
+                  "$ref": "#/$defs/harnessTierMap"
+                },
+                "cursor": {
+                  "$ref": "#/$defs/harnessTierMap"
+                },
+                "windsurf": {
+                  "$ref": "#/$defs/harnessTierMap"
+                },
+                "gemini": {
+                  "$ref": "#/$defs/harnessTierMap"
+                },
+                "cline": {
+                  "$ref": "#/$defs/harnessTierMap"
+                },
+                "roo": {
+                  "$ref": "#/$defs/harnessTierMap"
+                },
+                "amp": {
+                  "$ref": "#/$defs/harnessTierMap"
+                },
+                "kiro": {
+                  "$ref": "#/$defs/harnessTierMap"
+                },
+                "factory": {
+                  "$ref": "#/$defs/harnessTierMap"
+                }
+              }
+            },
+            "architect_handoff": {
+              "title": "Architect-first handoff",
+              "description": "Require an architecture spec before coding on complex changes automatically, always, or never.",
+              "type": "string",
+              "enum": [
+                "auto",
+                "always",
+                "off"
+              ],
+              "default": "auto"
+            },
+            "require_explicit_model": {
+              "title": "Require explicit model",
+              "description": "Require an explicit model name on subagent launches always, only when a tier map is configured, or never.",
+              "type": "string",
+              "enum": [
+                "always",
+                "with_tier_map",
+                "off"
+              ],
+              "default": "off"
+            },
+            "model_floor_enforcement": {
+              "title": "Model floor enforcement",
+              "description": "Choose whether launching a subagent below its recommended capability tier is blocked, warned about, or allowed.",
+              "type": "string",
+              "enum": [
+                "enforce",
+                "advisory",
+                "off"
+              ],
+              "default": "advisory"
+            },
+            "architect_provenance": {
+              "title": "Architecture spec provenance",
+              "description": "Choose whether Maldrek enforces, warns, or skips checking that complex edits have a saved architecture spec.",
+              "type": "string",
+              "enum": [
+                "enforce",
+                "advisory",
+                "off"
+              ],
+              "default": "advisory"
+            },
+            "coordinator_ack_pause": {
+              "title": "Coordinator model check-in",
+              "description": "Pause to confirm your active model and effort always, only on escalated work, or never.",
+              "type": "string",
+              "enum": [
+                "always",
+                "escalated",
+                "off"
+              ],
+              "default": "off"
+            },
+            "subagent_authority_enforcement": {
+              "title": "Subagent authority enforcement",
+              "description": "Choose whether subagent role boundaries are enforced, warned about, or turned off.",
+              "type": "string",
+              "enum": [
+                "enforce",
+                "advisory",
+                "off"
+              ],
+              "default": "advisory"
+            }
+          }
+        },
+        "simplify": {
+          "title": "Simplification settings",
+          "description": "Thresholds and exclusions for code simplification and duplicate-code checks.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "auto_sweep": {
+              "title": "Automatic simplification pass",
+              "description": "Include the lossless code simplification and deduplication pass during every review sweep.",
+              "type": "boolean",
+              "default": true
+            },
+            "dedup_prescreen": {
+              "title": "Duplicate-code pre-screen",
+              "description": "Flag repeated code blocks automatically during sweep preparation.",
+              "type": "boolean",
+              "default": true
+            },
+            "min_lines": {
+              "title": "Minimum duplicate lines",
+              "description": "Minimum consecutive lines required to report duplicate production code.",
+              "type": "integer",
+              "minimum": 3,
+              "maximum": 200,
+              "default": 8
+            },
+            "test_min_lines": {
+              "title": "Minimum duplicate test lines",
+              "description": "Minimum consecutive lines required to report duplicate test code.",
+              "type": "integer",
+              "minimum": 3,
+              "maximum": 200,
+              "default": 15
+            },
+            "min_tokens": {
+              "title": "Minimum duplicate tokens",
+              "description": "Minimum token count required before flagging a repeated block of code.",
+              "type": "integer",
+              "minimum": 10,
+              "maximum": 2000,
+              "default": 50
+            },
+            "ignore_globs": {
+              "title": "Ignored simplification patterns",
+              "description": "Relative glob patterns excluded from simplification and duplicate-code checks.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "default": []
+            }
+          }
+        },
+        "projectless": {
+          "title": "Projectless settings",
+          "description": "Behavior in folders without a .maldrek.toml file.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state_mode": {
+              "title": "Projectless state mode",
+              "description": "When working in a folder without a .maldrek.toml file, keep findings and notes in chat or in an external directory.",
+              "type": "string",
+              "enum": [
+                "chat",
+                "external"
+              ],
+              "default": "chat"
+            },
+            "exclude_paths": {
+              "title": "Excluded paths",
+              "description": "Absolute or ~/ paths where Maldrek stays completely silent when no .maldrek.toml file is present.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "default": []
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "harnessTierMap": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lightweight": {
+          "$ref": "#/$defs/modelList"
+        },
+        "standard": {
+          "$ref": "#/$defs/modelList"
+        },
+        "flagship": {
+          "$ref": "#/$defs/modelList"
+        },
+        "frontier": {
+          "$ref": "#/$defs/modelList"
+        },
+        "domains": {
+          "type": "object",
+          "maxProperties": 64,
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/modelList"
+          }
+        }
+      }
+    },
+    "modelList": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        }
+      ]
+    }
+  }
+}

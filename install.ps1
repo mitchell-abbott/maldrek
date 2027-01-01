@@ -885,11 +885,13 @@ try {
     if (-not $installDirItem.PSIsContainer) {
         throw "InstallDir '$InstallDir' exists and is not a directory."
     }
+    $hadExistingMaldrek = $false
     if (Test-Path -LiteralPath $DestPath) {
         $existingDest = Get-Item -LiteralPath $DestPath -Force
         if ($existingDest.PSIsContainer) {
             throw "Destination path '$DestPath' is a directory; refusing to overwrite."
         }
+        $hadExistingMaldrek = $true
     }
 
     $stagePath = Join-Path $InstallDir (".maldrek.exe.tmp." + [Guid]::NewGuid().ToString("N"))
@@ -932,6 +934,7 @@ try {
         }
     }
 
+    $ranInstallGlobal = $false
     if ($null -ne $legacyExe) {
         $legacyDir = Split-Path -Parent $legacyExe
         $legacyStage = $null
@@ -947,6 +950,12 @@ try {
             }
             Write-Host "Note: could not update legacy stewardkit.exe at $legacyExe ($($_.Exception.Message)); update or remove it manually."
         }
+        & $DestPath install-global --mode copy
+        $ranInstallGlobal = $true
+    }
+
+    # Upgrade of an existing maldrek install: refresh global assets and migrate user config once.
+    if ($hadExistingMaldrek -and -not $ranInstallGlobal) {
         & $DestPath install-global --mode copy
     }
 } finally {

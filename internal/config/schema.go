@@ -26,17 +26,13 @@ const (
 	LocalConfigFilename = ".maldrek.local.toml"
 	// UserConfigFilename is the user-level configuration filename.
 	UserConfigFilename = "config.toml"
-	// CurrentSchemaVersion is the current supported configuration schema version.
+	// CurrentSchemaVersion is kept strictly internal for forward-compat
+	// detection when a config file sets schema_version > 1.
 	CurrentSchemaVersion = 1
 	// MaxConfigBytes caps configuration file reads to prevent unbounded memory use.
 	MaxConfigBytes int64 = 1 << 20 // 1 MiB
 	// HarnessesAll is the sentinel string enabling all supported harnesses.
 	HarnessesAll = "all"
-	// DefaultSpecialistCatalog is the default recommended specialist skills catalog URL.
-	DefaultSpecialistCatalog = ""
-	// LegacyDefaultSpecialistCatalog is the v1.0.x default specialist skills catalog URL,
-	// migrated to "" by `stewardkit sync --backfill-config` and `stewardkit user-config backfill`.
-	LegacyDefaultSpecialistCatalog = "https://github.com/msitarzewski/agency-agents"
 
 	// Default [stewardkit.git] settings.
 	DefaultGitPushPolicy = "on-delivery"
@@ -86,7 +82,6 @@ var (
 	ValidMergeStrategies             = []string{"no-ff", "squash", "ff-only"}
 	ValidPushPolicies                = []string{"on-delivery", "every-commit"}
 	ValidClockFormats                = []string{"12h", "24h"}
-	ValidSkillsModes                 = []string{"global"}
 	ValidAntigravityFiles            = []string{"AGENTS.md", "GEMINI.md"}
 	ValidStateModes                  = []string{"chat", "external"}
 	ValidModes                       = []string{ModeProject, ModeGlobal, ModeExcluded}
@@ -152,7 +147,6 @@ var (
 	rootKeys = toSet("maldrek")
 
 	stewardkitKeys = toSet(
-		"schema_version",
 		"profile",
 		"orchestration_mode",
 		"require_specialist_skills",
@@ -160,8 +154,6 @@ var (
 		"antigravity_file",
 		"junie_legacy_guidelines",
 		"copilot_apply_to",
-		"skills_mode",
-		"recommended_specialist_catalog",
 		"git",
 		"hygiene",
 		"bar",
@@ -171,6 +163,10 @@ var (
 		"specialists",
 		"simplify",
 	)
+	retiredMaldrekKeys = toSet("schema_version", "skills_mode", "recommended_specialist_catalog")
+	retiredHygieneKeys = toSet("allow_overnight_loops")
+	retiredBarKeys     = toSet("security_audit", "performance_audit")
+
 	gitKeys = toSet(
 		"default_branch",
 		"delivery_mode",
@@ -182,7 +178,6 @@ var (
 		"min_free_disk_gb",
 		"disk_check_path",
 		"max_followups_before_checkin",
-		"allow_overnight_loops",
 		"auto_clean_on_delivery",
 		"receipt_ttl_days",
 		"update_check",
@@ -207,10 +202,8 @@ var (
 		"real_cases_only",
 		"no_test_figures_in_docs",
 		"require_tests_doc_parity",
-		"security_audit",
 		"security_audit_mode",
 		"security_audit_paths",
-		"performance_audit",
 		"performance_audit_mode",
 		"performance_audit_paths",
 		"verifier_audit_mode",
@@ -262,20 +255,19 @@ var (
 		"ignore_globs",
 	)
 
-	// Exact 53-key allowlist for .maldrek.local.toml and Project Mode user fallbacks:
-	//   - maldrek (3): orchestration_mode, require_specialist_skills, recommended_specialist_catalog
+	// Exact 49-key allowlist for .maldrek.local.toml and Project Mode user fallbacks:
+	//   - maldrek (2): orchestration_mode, require_specialist_skills
 	//   - git (1): push_policy
 	//   - docs (2): timezone, clock_format
-	//   - hygiene (9): min_free_disk_gb, disk_check_path, max_followups_before_checkin, allow_overnight_loops, allow_agent_allow_once, auto_clean_on_delivery, receipt_ttl_days, update_check, update_check_ttl_hours
+	//   - hygiene (8): min_free_disk_gb, disk_check_path, max_followups_before_checkin, allow_agent_allow_once, auto_clean_on_delivery, receipt_ttl_days, update_check, update_check_ttl_hours
 	//   - workflow (12): all workflow.* keys (including lead_delegation_mode)
 	//   - specialists (13): all specialists.* keys except storage, repo_dir (tier_map stays personal/local-only)
 	//   - simplify (6): all simplify.* keys
-	//   - bar (7): security_audit, security_audit_mode, performance_audit, performance_audit_mode, verifier_audit_mode, release_audit_mode, protected_files_mode
-	// All remaining 33 project keys (including hygiene.config_anti_tamper) are locked to shared .maldrek.toml.
+	//   - bar (5): security_audit_mode, performance_audit_mode, verifier_audit_mode, release_audit_mode, protected_files_mode
+	// All remaining 31 project keys (including hygiene.config_anti_tamper) are locked to shared .maldrek.toml.
 	LocalAllowedMaldrekKeys = toSet(
 		"orchestration_mode",
 		"require_specialist_skills",
-		"recommended_specialist_catalog",
 	)
 	LocalAllowedTables      = toSet("git", "docs", "hygiene", "workflow", "specialists", "simplify", "bar")
 	LocalAllowedGitKeys     = toSet("push_policy")
@@ -284,7 +276,6 @@ var (
 		"min_free_disk_gb",
 		"disk_check_path",
 		"max_followups_before_checkin",
-		"allow_overnight_loops",
 		"allow_agent_allow_once",
 		"auto_clean_on_delivery",
 		"receipt_ttl_days",
@@ -329,9 +320,7 @@ var (
 		"ignore_globs",
 	)
 	LocalAllowedBarKeys = toSet(
-		"security_audit",
 		"security_audit_mode",
-		"performance_audit",
 		"performance_audit_mode",
 		"verifier_audit_mode",
 		"release_audit_mode",
@@ -349,13 +338,11 @@ var (
 	localLockedSimplifyKeys    = setDiff(simplifyKeys, LocalAllowedSimplifyKeys)
 	localLockedBarKeys         = setDiff(barKeys, LocalAllowedBarKeys)
 
-	// User config (~/.config/maldrek/config.toml) allowed keys (64 leaf keys).
+	// User config (~/.config/maldrek/config.toml) allowed keys (59 leaf keys).
 	UserAllowedMaldrekKeys = toSet(
-		"schema_version",
 		"profile",
 		"orchestration_mode",
 		"require_specialist_skills",
-		"recommended_specialist_catalog",
 		"git",
 		"hygiene",
 		"bar",
@@ -366,12 +353,10 @@ var (
 		"projectless",
 	)
 	UserAllowedGitKeys     = toSet("delivery_mode", "push_policy", "blocked_staged_globs")
-	UserAllowedHygieneKeys = toSet("min_free_disk_gb", "disk_check_path", "max_followups_before_checkin", "allow_overnight_loops", "allow_agent_allow_once", "auto_clean_on_delivery", "receipt_ttl_days", "update_check", "update_check_ttl_hours", "config_anti_tamper")
+	UserAllowedHygieneKeys = toSet("min_free_disk_gb", "disk_check_path", "max_followups_before_checkin", "allow_agent_allow_once", "auto_clean_on_delivery", "receipt_ttl_days", "update_check", "update_check_ttl_hours", "config_anti_tamper")
 	UserAllowedBarKeys     = toSet(
-		"security_audit",
 		"security_audit_mode",
 		"security_audit_paths",
-		"performance_audit",
 		"performance_audit_mode",
 		"performance_audit_paths",
 		"verifier_audit_mode",
@@ -441,7 +426,6 @@ type ProfilePreset struct {
 	BarReleaseAuditMode                     string
 	BarProtectedFilesMode                   string
 	HygieneMaxFollowupsCheckin              int
-	HygieneAllowOvernightLoops              bool
 	HygieneAllowAgentAllowOnce              bool
 	HygieneConfigAntiTamper                 string
 	WorkflowStateMachine                    string
@@ -478,7 +462,6 @@ var ProfileDefaults = map[string]ProfilePreset{
 		BarReleaseAuditMode:                     "off",
 		BarProtectedFilesMode:                   "off",
 		HygieneMaxFollowupsCheckin:              0,
-		HygieneAllowOvernightLoops:              false,
 		HygieneAllowAgentAllowOnce:              true,
 		HygieneConfigAntiTamper:                 "off",
 		WorkflowStateMachine:                    "off",
@@ -512,7 +495,6 @@ var ProfileDefaults = map[string]ProfilePreset{
 		BarReleaseAuditMode:                     DefaultAuditMode,
 		BarProtectedFilesMode:                   "advisory",
 		HygieneMaxFollowupsCheckin:              0,
-		HygieneAllowOvernightLoops:              false,
 		HygieneAllowAgentAllowOnce:              true,
 		HygieneConfigAntiTamper:                 "advisory",
 		WorkflowStateMachine:                    "advisory",
@@ -546,7 +528,6 @@ var ProfileDefaults = map[string]ProfilePreset{
 		BarReleaseAuditMode:                     DefaultAuditMode,
 		BarProtectedFilesMode:                   "enforce",
 		HygieneMaxFollowupsCheckin:              2,
-		HygieneAllowOvernightLoops:              false,
 		HygieneAllowAgentAllowOnce:              false,
 		HygieneConfigAntiTamper:                 "enforce",
 		WorkflowStateMachine:                    "enforce",
@@ -854,7 +835,7 @@ func DefaultGitConfig() GitConfig {
 	return GitConfig{
 		DefaultBranch:      "main",
 		DeliveryMode:       "pull-request",
-		MergeStrategy:      "no-ff",
+		MergeStrategy:      "squash",
 		PushPolicy:         DefaultGitPushPolicy,
 		BlockedStagedGlobs: slices.Clone(DefaultBlockedStagedGlobs),
 	}
@@ -906,7 +887,6 @@ type HygieneConfig struct {
 	MinFreeDiskGB             float64 `json:"min_free_disk_gb"`
 	DiskCheckPath             string  `json:"disk_check_path"`
 	MaxFollowupsBeforeCheckin int     `json:"max_followups_before_checkin"`
-	AllowOvernightLoops       bool    `json:"allow_overnight_loops"`
 	AllowAgentAllowOnce       bool    `toml:"allow_agent_allow_once" json:"allow_agent_allow_once"`
 	AutoCleanOnDelivery       bool    `toml:"auto_clean_on_delivery" json:"auto_clean_on_delivery"`
 	ReceiptTTLDays            int     `toml:"receipt_ttl_days" json:"receipt_ttl_days"`
@@ -921,7 +901,6 @@ func DefaultHygieneConfig() HygieneConfig {
 		MinFreeDiskGB:             5.0,
 		DiskCheckPath:             "",
 		MaxFollowupsBeforeCheckin: 0,
-		AllowOvernightLoops:       false,
 		AllowAgentAllowOnce:       true,
 		AutoCleanOnDelivery:       DefaultHygieneAutoCleanOnDelivery,
 		ReceiptTTLDays:            DefaultHygieneReceiptTTLDays,
@@ -957,10 +936,8 @@ type BarConfig struct {
 	RealCasesOnly         bool     `json:"real_cases_only"`
 	NoTestFiguresInDocs   bool     `json:"no_test_figures_in_docs"`
 	RequireTestsDocParity bool     `json:"require_tests_doc_parity"`
-	SecurityAudit         bool     `json:"security_audit"`
 	SecurityAuditMode     string   `json:"security_audit_mode"`
 	SecurityAuditPaths    []string `json:"security_audit_paths"`
-	PerformanceAudit      bool     `json:"performance_audit"`
 	PerformanceAuditMode  string   `json:"performance_audit_mode"`
 	PerformanceAuditPaths []string `json:"performance_audit_paths"`
 	VerifierAuditMode     string   `json:"verifier_audit_mode"`
@@ -979,10 +956,8 @@ func DefaultBarConfig() BarConfig {
 		RealCasesOnly:         false,
 		NoTestFiguresInDocs:   true,
 		RequireTestsDocParity: false,
-		SecurityAudit:         true,
 		SecurityAuditMode:     DefaultAuditMode,
 		SecurityAuditPaths:    []string{},
-		PerformanceAudit:      true,
 		PerformanceAuditMode:  DefaultAuditMode,
 		PerformanceAuditPaths: []string{},
 		VerifierAuditMode:     DefaultAuditMode,
@@ -1003,10 +978,8 @@ func DefaultGlobalBarConfig() BarConfig {
 		RealCasesOnly:         false,
 		NoTestFiguresInDocs:   true,
 		RequireTestsDocParity: false,
-		SecurityAudit:         true,
 		SecurityAuditMode:     DefaultAuditMode,
 		SecurityAuditPaths:    []string{},
-		PerformanceAudit:      true,
 		PerformanceAuditMode:  DefaultAuditMode,
 		PerformanceAuditPaths: []string{},
 		VerifierAuditMode:     DefaultAuditMode,
@@ -1050,16 +1023,12 @@ func (b BarConfig) EffectiveReleaseAuditEnabled() bool {
 	return b.EffectiveReleaseAuditMode() != "off"
 }
 
-// EffectiveSecurityAuditMode returns the harmonized tri-state security audit
-// mode ("auto", "always", or "off"), honoring legacy bar.security_audit = false
-// when bar.security_audit_mode is omitted or "auto".
+// EffectiveSecurityAuditMode returns the normalized tri-state security audit
+// mode ("auto", "always", or "off").
 func (b BarConfig) EffectiveSecurityAuditMode() string {
 	mode := strings.ToLower(strings.TrimSpace(b.SecurityAuditMode))
 	if mode == "" {
-		mode = DefaultAuditMode
-	}
-	if mode == "off" || (mode == "auto" && !b.SecurityAudit) {
-		return "off"
+		return DefaultAuditMode
 	}
 	return mode
 }
@@ -1069,16 +1038,12 @@ func (b BarConfig) EffectiveSecurityAuditEnabled() bool {
 	return b.EffectiveSecurityAuditMode() != "off"
 }
 
-// EffectivePerformanceAuditMode returns the harmonized tri-state performance
-// audit mode ("auto", "always", or "off"), honoring legacy
-// bar.performance_audit = false when bar.performance_audit_mode is omitted or "auto".
+// EffectivePerformanceAuditMode returns the normalized tri-state performance
+// audit mode ("auto", "always", or "off").
 func (b BarConfig) EffectivePerformanceAuditMode() string {
 	mode := strings.ToLower(strings.TrimSpace(b.PerformanceAuditMode))
 	if mode == "" {
-		mode = DefaultAuditMode
-	}
-	if mode == "off" || (mode == "auto" && !b.PerformanceAudit) {
-		return "off"
+		return DefaultAuditMode
 	}
 	return mode
 }
@@ -1213,22 +1178,6 @@ func (b *BarConfig) Validate() error {
 	perfMode, err := validateAuditModeField(b.PerformanceAuditMode, "bar.performance_audit_mode")
 	if err != nil {
 		return err
-	}
-	if !b.SecurityAudit && secMode == "always" {
-		return newConfigError(
-			`bar.security_audit = false conflicts with bar.security_audit_mode = "always" (set bar.security_audit = true or omit it when using "always")`,
-		)
-	}
-	if !b.PerformanceAudit && perfMode == "always" {
-		return newConfigError(
-			`bar.performance_audit = false conflicts with bar.performance_audit_mode = "always" (set bar.performance_audit = true or omit it when using "always")`,
-		)
-	}
-	if !b.SecurityAudit && secMode == "auto" {
-		secMode = "off"
-	}
-	if !b.PerformanceAudit && perfMode == "auto" {
-		perfMode = "off"
 	}
 	secPaths, err := validateAuditPathGlobs(b.SecurityAuditPaths, "bar.security_audit_paths")
 	if err != nil {
@@ -1776,56 +1725,50 @@ func (p *ProjectlessConfig) Validate() error {
 // Config is the validated effective workflow configuration across Project,
 // Global, and Excluded modes.
 type Config struct {
-	SchemaVersion                int
-	Profile                      string
-	OrchestrationMode            string
-	RequireSpecialistSkills      bool
-	Harnesses                    []string
-	AntigravityFile              string
-	JunieLegacyGuidelines        bool
-	CopilotApplyTo               string
-	SkillsMode                   string
-	RecommendedSpecialistCatalog string
-	Git                          GitConfig
-	Hygiene                      HygieneConfig
-	Bar                          BarConfig
-	Docs                         DocsConfig
-	Tests                        TestsConfig
-	Workflow                     WorkflowConfig
-	Specialists                  SpecialistsConfig
-	Simplify                     SimplifyConfig
-	LocalOverrides               []string
-	ConfigWarnings               []string
-	Mode                         string
-	Projectless                  ProjectlessConfig
-	UserConfigPath               string
-	UserOverrides                []string
-	LegacyConfigActive           bool
-	LegacyConfigPath             string
-	LocalConfigPath              string
-	LegacySpecialistsActive      bool
+	Profile                 string
+	OrchestrationMode       string
+	RequireSpecialistSkills bool
+	Harnesses               []string
+	AntigravityFile         string
+	JunieLegacyGuidelines   bool
+	CopilotApplyTo          string
+	Git                     GitConfig
+	Hygiene                 HygieneConfig
+	Bar                     BarConfig
+	Docs                    DocsConfig
+	Tests                   TestsConfig
+	Workflow                WorkflowConfig
+	Specialists             SpecialistsConfig
+	Simplify                SimplifyConfig
+	LocalOverrides          []string
+	ConfigWarnings          []string
+	Mode                    string
+	Projectless             ProjectlessConfig
+	UserConfigPath          string
+	UserOverrides           []string
+	LegacyConfigActive      bool
+	LegacyConfigPath        string
+	LocalConfigPath         string
+	LegacySpecialistsActive bool
 }
 
 // ConfigDict is the JSON-serializable nested view of Config matching Python's config_to_dict.
 type ConfigDict struct {
-	SchemaVersion                int               `json:"schema_version"`
-	Profile                      string            `json:"profile"`
-	OrchestrationMode            string            `json:"orchestration_mode"`
-	RequireSpecialistSkills      bool              `json:"require_specialist_skills"`
-	Harnesses                    []string          `json:"harnesses"`
-	AntigravityFile              string            `json:"antigravity_file"`
-	JunieLegacyGuidelines        bool              `json:"junie_legacy_guidelines"`
-	CopilotApplyTo               string            `json:"copilot_apply_to"`
-	SkillsMode                   string            `json:"skills_mode"`
-	RecommendedSpecialistCatalog string            `json:"recommended_specialist_catalog"`
-	Git                          GitConfig         `json:"git"`
-	Hygiene                      HygieneConfig     `json:"hygiene"`
-	Bar                          BarConfig         `json:"bar"`
-	Docs                         DocsConfig        `json:"docs"`
-	Tests                        TestsConfig       `json:"tests"`
-	Workflow                     WorkflowConfig    `json:"workflow"`
-	Specialists                  SpecialistsConfig `json:"specialists"`
-	Simplify                     SimplifyConfig    `json:"simplify"`
+	Profile                 string            `json:"profile"`
+	OrchestrationMode       string            `json:"orchestration_mode"`
+	RequireSpecialistSkills bool              `json:"require_specialist_skills"`
+	Harnesses               []string          `json:"harnesses"`
+	AntigravityFile         string            `json:"antigravity_file"`
+	JunieLegacyGuidelines   bool              `json:"junie_legacy_guidelines"`
+	CopilotApplyTo          string            `json:"copilot_apply_to"`
+	Git                     GitConfig         `json:"git"`
+	Hygiene                 HygieneConfig     `json:"hygiene"`
+	Bar                     BarConfig         `json:"bar"`
+	Docs                    DocsConfig        `json:"docs"`
+	Tests                   TestsConfig       `json:"tests"`
+	Workflow                WorkflowConfig    `json:"workflow"`
+	Specialists             SpecialistsConfig `json:"specialists"`
+	Simplify                SimplifyConfig    `json:"simplify"`
 }
 
 // RedactedCopy returns a deep-copied ConfigDict with guaranteed non-nil slices
@@ -1858,16 +1801,13 @@ func (d *ConfigDict) RedactedCopy() ConfigDict {
 		}
 	}
 	return ConfigDict{
-		SchemaVersion:                d.SchemaVersion,
-		Profile:                      prescreens.RedactSecretsInText(d.Profile),
-		OrchestrationMode:            prescreens.RedactSecretsInText(d.OrchestrationMode),
-		RequireSpecialistSkills:      d.RequireSpecialistSkills,
-		Harnesses:                    prescreens.RedactStringSlice(d.Harnesses),
-		AntigravityFile:              prescreens.RedactSecretsInText(d.AntigravityFile),
-		JunieLegacyGuidelines:        d.JunieLegacyGuidelines,
-		CopilotApplyTo:               prescreens.RedactSecretsInText(d.CopilotApplyTo),
-		SkillsMode:                   prescreens.RedactSecretsInText(d.SkillsMode),
-		RecommendedSpecialistCatalog: prescreens.RedactSecretsInText(d.RecommendedSpecialistCatalog),
+		Profile:                 prescreens.RedactSecretsInText(d.Profile),
+		OrchestrationMode:       prescreens.RedactSecretsInText(d.OrchestrationMode),
+		RequireSpecialistSkills: d.RequireSpecialistSkills,
+		Harnesses:               prescreens.RedactStringSlice(d.Harnesses),
+		AntigravityFile:         prescreens.RedactSecretsInText(d.AntigravityFile),
+		JunieLegacyGuidelines:   d.JunieLegacyGuidelines,
+		CopilotApplyTo:          prescreens.RedactSecretsInText(d.CopilotApplyTo),
 		Git: GitConfig{
 			DefaultBranch:      prescreens.RedactSecretsInText(d.Git.DefaultBranch),
 			DeliveryMode:       prescreens.RedactSecretsInText(d.Git.DeliveryMode),
@@ -1879,7 +1819,6 @@ func (d *ConfigDict) RedactedCopy() ConfigDict {
 			MinFreeDiskGB:             d.Hygiene.MinFreeDiskGB,
 			DiskCheckPath:             prescreens.RedactSecretsInText(d.Hygiene.DiskCheckPath),
 			MaxFollowupsBeforeCheckin: d.Hygiene.MaxFollowupsBeforeCheckin,
-			AllowOvernightLoops:       d.Hygiene.AllowOvernightLoops,
 			AllowAgentAllowOnce:       d.Hygiene.AllowAgentAllowOnce,
 			AutoCleanOnDelivery:       d.Hygiene.AutoCleanOnDelivery,
 			ReceiptTTLDays:            d.Hygiene.ReceiptTTLDays,
@@ -1891,10 +1830,8 @@ func (d *ConfigDict) RedactedCopy() ConfigDict {
 			RealCasesOnly:         d.Bar.RealCasesOnly,
 			NoTestFiguresInDocs:   d.Bar.NoTestFiguresInDocs,
 			RequireTestsDocParity: d.Bar.RequireTestsDocParity,
-			SecurityAudit:         d.Bar.SecurityAudit,
 			SecurityAuditMode:     prescreens.RedactSecretsInText(d.Bar.SecurityAuditMode),
 			SecurityAuditPaths:    prescreens.RedactStringSlice(d.Bar.SecurityAuditPaths),
-			PerformanceAudit:      d.Bar.PerformanceAudit,
 			PerformanceAuditMode:  prescreens.RedactSecretsInText(d.Bar.PerformanceAuditMode),
 			PerformanceAuditPaths: prescreens.RedactStringSlice(d.Bar.PerformanceAuditPaths),
 			VerifierAuditMode:     prescreens.RedactSecretsInText(d.Bar.VerifierAuditMode),
@@ -1945,16 +1882,13 @@ func (d ConfigDict) MarshalJSON() ([]byte, error) {
 // ToDict converts Config into its JSON-serializable nested structure with non-nil slices.
 func (c *Config) ToDict() ConfigDict {
 	return ConfigDict{
-		SchemaVersion:                c.SchemaVersion,
-		Profile:                      c.Profile,
-		OrchestrationMode:            c.OrchestrationMode,
-		RequireSpecialistSkills:      c.RequireSpecialistSkills,
-		Harnesses:                    nonNilStrings(c.Harnesses),
-		AntigravityFile:              c.AntigravityFile,
-		JunieLegacyGuidelines:        c.JunieLegacyGuidelines,
-		CopilotApplyTo:               c.CopilotApplyTo,
-		SkillsMode:                   c.SkillsMode,
-		RecommendedSpecialistCatalog: c.RecommendedSpecialistCatalog,
+		Profile:                 c.Profile,
+		OrchestrationMode:       c.OrchestrationMode,
+		RequireSpecialistSkills: c.RequireSpecialistSkills,
+		Harnesses:               nonNilStrings(c.Harnesses),
+		AntigravityFile:         c.AntigravityFile,
+		JunieLegacyGuidelines:   c.JunieLegacyGuidelines,
+		CopilotApplyTo:          c.CopilotApplyTo,
 		Git: GitConfig{
 			DefaultBranch:      c.Git.DefaultBranch,
 			DeliveryMode:       c.Git.DeliveryMode,
@@ -1967,10 +1901,8 @@ func (c *Config) ToDict() ConfigDict {
 			RealCasesOnly:         c.Bar.RealCasesOnly,
 			NoTestFiguresInDocs:   c.Bar.NoTestFiguresInDocs,
 			RequireTestsDocParity: c.Bar.RequireTestsDocParity,
-			SecurityAudit:         c.Bar.SecurityAudit,
 			SecurityAuditMode:     c.Bar.SecurityAuditMode,
 			SecurityAuditPaths:    nonNilStrings(c.Bar.SecurityAuditPaths),
-			PerformanceAudit:      c.Bar.PerformanceAudit,
 			PerformanceAuditMode:  c.Bar.PerformanceAuditMode,
 			PerformanceAuditPaths: nonNilStrings(c.Bar.PerformanceAuditPaths),
 			VerifierAuditMode:     c.Bar.VerifierAuditMode,
@@ -2011,7 +1943,6 @@ type KeyValue struct {
 // FlatItems returns all ConfigDict settings in the canonical StewardKit display order.
 func (d ConfigDict) FlatItems() []KeyValue {
 	return []KeyValue{
-		{"schema_version", d.SchemaVersion},
 		{"profile", d.Profile},
 		{"orchestration_mode", d.OrchestrationMode},
 		{"require_specialist_skills", d.RequireSpecialistSkills},
@@ -2019,8 +1950,6 @@ func (d ConfigDict) FlatItems() []KeyValue {
 		{"antigravity_file", d.AntigravityFile},
 		{"junie_legacy_guidelines", d.JunieLegacyGuidelines},
 		{"copilot_apply_to", d.CopilotApplyTo},
-		{"skills_mode", d.SkillsMode},
-		{"recommended_specialist_catalog", d.RecommendedSpecialistCatalog},
 		{"git.default_branch", d.Git.DefaultBranch},
 		{"git.delivery_mode", d.Git.DeliveryMode},
 		{"git.merge_strategy", d.Git.MergeStrategy},
@@ -2029,7 +1958,6 @@ func (d ConfigDict) FlatItems() []KeyValue {
 		{"hygiene.min_free_disk_gb", d.Hygiene.MinFreeDiskGB},
 		{"hygiene.disk_check_path", d.Hygiene.DiskCheckPath},
 		{"hygiene.max_followups_before_checkin", d.Hygiene.MaxFollowupsBeforeCheckin},
-		{"hygiene.allow_overnight_loops", d.Hygiene.AllowOvernightLoops},
 		{"hygiene.allow_agent_allow_once", d.Hygiene.AllowAgentAllowOnce},
 		{"hygiene.auto_clean_on_delivery", d.Hygiene.AutoCleanOnDelivery},
 		{"hygiene.receipt_ttl_days", d.Hygiene.ReceiptTTLDays},
@@ -2039,10 +1967,8 @@ func (d ConfigDict) FlatItems() []KeyValue {
 		{"bar.real_cases_only", d.Bar.RealCasesOnly},
 		{"bar.no_test_figures_in_docs", d.Bar.NoTestFiguresInDocs},
 		{"bar.require_tests_doc_parity", d.Bar.RequireTestsDocParity},
-		{"bar.security_audit", d.Bar.SecurityAudit},
 		{"bar.security_audit_mode", d.Bar.SecurityAuditMode},
 		{"bar.security_audit_paths", d.Bar.SecurityAuditPaths},
-		{"bar.performance_audit", d.Bar.PerformanceAudit},
 		{"bar.performance_audit_mode", d.Bar.PerformanceAuditMode},
 		{"bar.performance_audit_paths", d.Bar.PerformanceAuditPaths},
 		{"bar.verifier_audit_mode", d.Bar.VerifierAuditMode},
@@ -2111,7 +2037,6 @@ func DefaultConfigForProfile(profile string) (*Config, error) {
 
 	hygCfg := DefaultHygieneConfig()
 	hygCfg.MaxFollowupsBeforeCheckin = pdef.HygieneMaxFollowupsCheckin
-	hygCfg.AllowOvernightLoops = pdef.HygieneAllowOvernightLoops
 	hygCfg.AllowAgentAllowOnce = pdef.HygieneAllowAgentAllowOnce
 	hygCfg.ConfigAntiTamper = pdef.HygieneConfigAntiTamper
 
@@ -2124,30 +2049,27 @@ func DefaultConfigForProfile(profile string) (*Config, error) {
 	barCfg.ProtectedFilesMode = pdef.BarProtectedFilesMode
 
 	cfg := &Config{
-		SchemaVersion:                CurrentSchemaVersion,
-		Profile:                      profile,
-		OrchestrationMode:            pdef.OrchestrationMode,
-		RequireSpecialistSkills:      pdef.RequireSpecialistSkills,
-		Harnesses:                    slices.Clone(ValidHarnesses),
-		AntigravityFile:              "AGENTS.md",
-		JunieLegacyGuidelines:        false,
-		CopilotApplyTo:               "**",
-		SkillsMode:                   "global",
-		RecommendedSpecialistCatalog: DefaultSpecialistCatalog,
-		Git:                          gitCfg,
-		Hygiene:                      hygCfg,
-		Bar:                          barCfg,
-		Docs:                         DefaultDocsConfig(),
-		Tests:                        DefaultTestsConfig(),
-		Workflow:                     DefaultWorkflowConfigForProfile(profile),
-		Specialists:                  DefaultSpecialistsConfigForProfile(profile),
-		Simplify:                     DefaultSimplifyConfig(profile),
-		LocalOverrides:               []string{},
-		ConfigWarnings:               []string{},
-		Mode:                         ModeProject,
-		Projectless:                  DefaultProjectlessConfig(),
-		UserConfigPath:               "",
-		UserOverrides:                []string{},
+		Profile:                 profile,
+		OrchestrationMode:       pdef.OrchestrationMode,
+		RequireSpecialistSkills: pdef.RequireSpecialistSkills,
+		Harnesses:               slices.Clone(ValidHarnesses),
+		AntigravityFile:         "AGENTS.md",
+		JunieLegacyGuidelines:   false,
+		CopilotApplyTo:          "**",
+		Git:                     gitCfg,
+		Hygiene:                 hygCfg,
+		Bar:                     barCfg,
+		Docs:                    DefaultDocsConfig(),
+		Tests:                   DefaultTestsConfig(),
+		Workflow:                DefaultWorkflowConfigForProfile(profile),
+		Specialists:             DefaultSpecialistsConfigForProfile(profile),
+		Simplify:                DefaultSimplifyConfig(profile),
+		LocalOverrides:          []string{},
+		ConfigWarnings:          []string{},
+		Mode:                    ModeProject,
+		Projectless:             DefaultProjectlessConfig(),
+		UserConfigPath:          "",
+		UserOverrides:           []string{},
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
@@ -2157,9 +2079,6 @@ func DefaultConfigForProfile(profile string) (*Config, error) {
 
 // Validate normalizes and validates every field in Config.
 func (c *Config) Validate() error {
-	if c.SchemaVersion < 1 {
-		return newConfigError("schema_version must be an integer >= 1 (got %d)", c.SchemaVersion)
-	}
 	if _, err := validateProfileValue(c.Profile); err != nil {
 		return err
 	}
@@ -2178,13 +2097,6 @@ func (c *Config) Validate() error {
 	if c.CopilotApplyTo, err = validateNonEmptyStr(c.CopilotApplyTo, "copilot_apply_to"); err != nil {
 		return err
 	}
-	if !slices.Contains(ValidSkillsModes, c.SkillsMode) {
-		return newConfigError(
-			"skills_mode must be 'global' (user specialist skills are never copied into repos; got %q)",
-			prescreens.RedactSecretsInText(c.SkillsMode),
-		)
-	}
-	c.RecommendedSpecialistCatalog = strings.TrimSpace(c.RecommendedSpecialistCatalog)
 
 	if err := c.Git.Validate(); err != nil {
 		return err
@@ -2231,7 +2143,6 @@ func (c *Config) Validate() error {
 // UserConfig represents validated user-level defaults loaded from config.toml.
 type UserConfig struct {
 	Path           string
-	SchemaVersion  int
 	WK             map[string]any
 	Git            map[string]any
 	Hygiene        map[string]any
@@ -2249,11 +2160,9 @@ type UserConfig struct {
 func (u *UserConfig) ToMap() map[string]any {
 	out := make(map[string]any)
 	for _, key := range []string{
-		"schema_version",
 		"profile",
 		"orchestration_mode",
 		"require_specialist_skills",
-		"recommended_specialist_catalog",
 	} {
 		if v, ok := u.WK[key]; ok {
 			out[key] = v
@@ -2387,11 +2296,9 @@ func (u *UserConfig) RedactedToMap() map[string]any {
 func (u *UserConfig) FlatItems() []KeyValue {
 	var items []KeyValue
 	for _, key := range []string{
-		"schema_version",
 		"profile",
 		"orchestration_mode",
 		"require_specialist_skills",
-		"recommended_specialist_catalog",
 	} {
 		if v, ok := u.WK[key]; ok {
 			items = append(items, KeyValue{Key: key, Value: v})
@@ -2406,7 +2313,6 @@ func (u *UserConfig) FlatItems() []KeyValue {
 		"min_free_disk_gb",
 		"disk_check_path",
 		"max_followups_before_checkin",
-		"allow_overnight_loops",
 		"allow_agent_allow_once",
 		"auto_clean_on_delivery",
 		"receipt_ttl_days",
@@ -2419,10 +2325,8 @@ func (u *UserConfig) FlatItems() []KeyValue {
 		}
 	}
 	for _, key := range []string{
-		"security_audit",
 		"security_audit_mode",
 		"security_audit_paths",
-		"performance_audit",
 		"performance_audit_mode",
 		"performance_audit_paths",
 		"verifier_audit_mode",

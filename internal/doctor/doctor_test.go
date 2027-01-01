@@ -708,24 +708,23 @@ func TestOrchestrationModeMatrixAndSpecialistPolicies(t *testing.T) {
 				t.Errorf("profile %s with empty default catalog: expected OK+PASS, got OK=%v spec=%+v", prof, repNoCat.OK, spec)
 			}
 
-			// Explicit custom catalog with tailor_missing = "off" -> WARN referencing catalog URL
+			// tailor_missing = "off" with no skills -> PASS
 			cfg, _ := config.Load(context.Background(), pRepo, config.LoadOptions{DisableLocal: true, DisableUser: true})
-			cfg.RecommendedSpecialistCatalog = customCatalog
 			cfg.Specialists.TailorMissing = "off"
 			if _, err := config.WriteConfig(pRepo, cfg, false); err != nil {
 				t.Fatal(err)
 			}
-			repWithCat, err := RunDoctor(context.Background(), pRepo, DoctorOptions{
+			repOff, err := RunDoctor(context.Background(), pRepo, DoctorOptions{
 				HomeDir:     home,
 				KitRoot:     kit,
 				DiskUsageFn: ampleDisk,
 			})
 			if err != nil {
-				t.Fatalf("RunDoctor(%s, custom cat): %v", prof, err)
+				t.Fatalf("RunDoctor(%s, tailor_missing=off): %v", prof, err)
 			}
-			spec2 := findCheck(t, repWithCat.Checks, "specialists")
-			if !repWithCat.OK || spec2.Status != checks.StatusWarn || !strings.Contains(spec2.Detail, customCatalog) {
-				t.Errorf("profile %s with custom catalog: got OK=%v spec=%+v", prof, repWithCat.OK, spec2)
+			spec2 := findCheck(t, repOff.Checks, "specialists")
+			if !repOff.OK || spec2.Status != checks.StatusPass {
+				t.Errorf("profile %s with tailor_missing=off: got OK=%v spec=%+v", prof, repOff.OK, spec2)
 			}
 		})
 	}
@@ -1187,7 +1186,7 @@ func TestGlobalExcludedModesUserConfigAndLocalConfigIsolation(t *testing.T) {
 		}
 		initGitRepo(t, futureRepo, "feat/future", "main")
 		cfgBytes, _ := os.ReadFile(filepath.Join(futureRepo, config.ConfigFilename))
-		updated := strings.Replace(string(cfgBytes), "schema_version = 1", "schema_version = 2", 1) + "\n[maldrek.future_feature]\nenabled = true\n"
+		updated := strings.Replace(string(cfgBytes), "[maldrek]\n", "[maldrek]\nschema_version = 2\n", 1) + "\n[maldrek.future_feature]\nenabled = true\n"
 		mustWriteFile(t, filepath.Join(futureRepo, config.ConfigFilename), updated)
 		repFuture, err := RunDoctor(context.Background(), futureRepo, DoctorOptions{
 			HomeDir:     homeNoUC,
@@ -2532,7 +2531,7 @@ ignore_globs = []
 		repGitOnly := runDoctor(t, tmp, kit, home, env, "user missing only git.push_policy", repoBoth, "cache3")
 		bfGitOnly := findCheck(t, repGitOnly.Checks, "config_backfill")
 		if !repGitOnly.OK || bfGitOnly.Status != checks.StatusWarn ||
-			!strings.Contains(bfGitOnly.Detail, "user config missing [maldrek.git].push_policy defaults — run `maldrek user-config backfill`") ||
+			!strings.Contains(bfGitOnly.Detail, "user config missing [maldrek.git].push_policy defaults (and retired keys and missing #:schema header) — run `maldrek user-config backfill`") ||
 			strings.Contains(bfGitOnly.Detail, "[maldrek.specialists]") ||
 			strings.Contains(bfGitOnly.Detail, "[maldrek.simplify]") {
 			t.Errorf("user missing only git.push_policy: got OK=%v bf=%+v", repGitOnly.OK, bfGitOnly)
@@ -2550,7 +2549,7 @@ ignore_globs = []
 		repAllFour := runDoctor(t, tmp, kit, home, env, "user missing all four", repoBoth, "cache3")
 		bfAllFour := findCheck(t, repAllFour.Checks, "config_backfill")
 		if !repAllFour.OK || bfAllFour.Status != checks.StatusWarn ||
-			!strings.Contains(bfAllFour.Detail, "user config missing [maldrek.bar], [maldrek.git].push_policy, [maldrek.hygiene], [maldrek.specialists], and [maldrek.simplify] defaults (and uses legacy recommended_specialist_catalog default)") {
+			!strings.Contains(bfAllFour.Detail, "user config missing [maldrek.bar], [maldrek.git].push_policy, [maldrek.hygiene], [maldrek.specialists], and [maldrek.simplify] defaults (and retired keys and missing #:schema header)") {
 			t.Errorf("user missing all four Oxford wording mismatch: got OK=%v bf=%+v", repAllFour.OK, bfAllFour)
 		}
 
@@ -4147,11 +4146,11 @@ func TestDoctorSpecialistsTailorMissingOffIncludesModelRoutingSummary(t *testing
 			wantStatus:              checks.StatusWarn,
 		},
 		{
-			name:                    "recommended_catalog_warn",
+			name:                    "recommended_catalog_retired_pass",
 			requireSpecialistSkills: false,
 			catalog:                 "example/catalog",
 			allowMissing:            false,
-			wantStatus:              checks.StatusWarn,
+			wantStatus:              checks.StatusPass,
 		},
 		{
 			name:                    "catalog_disabled_pass",

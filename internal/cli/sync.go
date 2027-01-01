@@ -294,7 +294,7 @@ func (a *App) newSyncCommand() *cobra.Command {
 		&backfillConfig,
 		"backfill-config",
 		false,
-		`Surgically backfill missing [maldrek.bar] audit defaults, [maldrek.specialists], and [maldrek.simplify] defaults and clear legacy recommended_specialist_catalog in .maldrek.toml before syncing.`,
+		`Surgically backfill missing [maldrek.bar] audit defaults, [maldrek.specialists], and [maldrek.simplify] defaults, remove retired keys, and ensure the #:schema header in .maldrek.toml before syncing.`,
 	)
 	cmd.Flags().BoolVar(
 		&strictCanonical,

@@ -51,6 +51,13 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestHasFailures`: Verifies that `HasFailures` returns true only when at least one check result has `FAIL` status, returning false for nil, empty, `PASS`-only, and `PASS`/`WARN` slices.
 - `TestCheckResultJSON`: Verifies lossless JSON marshaling and unmarshaling of `CheckResult` fields (`name`, `status`, `detail`).
 
+### internal/cli/auto_migrate_cli_test.go
+
+- `TestSyncAutoMigratesProjectAndLocalConfig`: Verifies `maldrek sync --check` leaves project and local configs untouched without emitting retired-key or schema drift, `sync --dry-run` previews without writing or populating `config_backfill`, and live `maldrek sync` strips retired keys, translates false audit booleans to `"off"`, and prepends versioned `#:schema` directives to both `.maldrek.toml` and `.maldrek.local.toml`.
+- `TestInstallGlobalAutoMigratesUserConfig`: Verifies live `maldrek install-global` migrates an existing user `config.toml` with a versioned `#:schema` directive, does not create an absent user config file, and skips user-config migration under `--uninstall`.
+- `TestRunWithProgramAutoMigratesPersonalConfigs`: Verifies `cli.RunWithProgram` skips automatic personal-config migration under `MALDREK_NO_AUTO_MIGRATE`, `hooks`, `--dry-run`, and `--check`, while normal commands migrate user `config.toml` without modifying git-tracked `.maldrek.toml`.
+- `TestInitDefaultsSquashRejectsRemovedCatalogAndMapsAuditOff`: Verifies `maldrek init` rejects the removed `--recommended-specialist-catalog` flag, defaults `merge_strategy` to `"squash"`, and maps `--no-security-audit` and `--no-performance-audit` to `*_audit_mode = "off"` without emitting retired boolean keys.
+
 ### internal/cli/clean_test.go
 
 - `TestCleanCommand_JSONTableScopesDryRunAndErrors`: Verifies `maldrek clean` dry-run JSON reporting without deleting stale receipts, human table output on live state cleanup, rejection of combined positional and `--repo` arguments, refusal of unsafe repository `--temp-path` targets, and removal of valid temp files under `os.TempDir()`.
@@ -229,6 +236,13 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestWorkflowBlueprintsAndHooksCLIRegressions`: Verifies CLI workflow and receipt regressions including configuration-driven gating, error propagation, and clean help and JSON output contracts.
 - `TestFormatWorkflowMutationRowsCleanupStates`: Verifies `formatWorkflowMutationRows` renders accurate `INFO`/`WARN` `cleanup` rows across ran (with and without a skipped reason), skipped (`active_freeze` or empty reason), and failed-with-warnings cleanup summaries.
 
+### internal/config/auto_migrate_test.go
+
+- `TestEnsureSchemaDirective`: Verifies `EnsureSchemaDirective` prepends versioned `#:schema` directives cleanly above comments or tables, preserves BOM and CRLF line endings, replaces outdated Maldrek and legacy StewardKit schema URLs idempotently, and preserves custom non-Maldrek schema directives.
+- `TestMigrateConfigTOMLRetiredKeysAndAuditModes`: Verifies surgical retired-key removal and `bar.{security,performance}_audit` translation across standalone, BOM/CRLF, inline-comment, dotted-key, and inline-table forms, empty-table pruning in local overrides, `"auto"`/`"always"`/`"off"` interaction handling, and idempotent re-runs.
+- `TestSilentRetiredKeyLoadingAndForwardCompat`: Verifies retired keys load with zero warnings across user, shared, and local config layers (translating false audit booleans to `"off"`), genuinely unknown keys still fail closed, and newer `schema_version` values still emit forward-compatibility warnings.
+- `TestMigrateUserConfigOnUpgradeAndAutoMigratePersonalConfigs`: Verifies absent user configs are never created, `AutoMigratePersonalConfigs` migrates user and local configs while leaving `.maldrek.toml` untouched, writes owner-only migration sentinels with corrupt-sentinel recovery, and skips symlinked user configs cleanly.
+
 ### internal/config/config_test.go
 
 - `TestDefaultConfigForProfiles`: Verifies default configuration values across all workflow profiles (`light`, `standard`, `strict`).
@@ -263,6 +277,10 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestDetectGitContextPureFSNonGitAndCancelledCtx`: Verifies `DetectGitContext` returns the non-git default fallback for non-git directories and cancelled contexts using pure-FS checks without falling back to git subprocesses.
 - `TestHygienePostTaskKeysDefaultsValidationPrecedenceSerializationAndBackfill`: Verifies non-profile-varying defaults for `hygiene.auto_clean_on_delivery`, `hygiene.receipt_ttl_days`, `hygiene.update_check`, and `hygiene.update_check_ttl_hours`, valid zero-TTL disabling and `RedactedCopy` preservation, fail-closed type and range validation across project, user, and local layers, full precedence order (`default -> user -> shared -> local`), `DumpUserConfig` omission semantics, and idempotent project and user TOML backfill.
 - `TestWriteUserConfigCreatesOwnerOnlyParentDir`: Verifies `WriteUserConfig` creates missing parent directories with owner-only permissions and writes the user config file with owner-only permissions on POSIX platforms.
+
+### internal/config/jsonschema_test.go
+
+- `TestGeneratedJSONSchemasFresh`: Verifies deterministic generation, Draft 2020-12 metadata, recursive `additionalProperties: false`, exact leaf-key counts across project, local, and user schemas (excluding retired keys and keeping personal-only keys out of the project schema), harness enum parity, plain-English description hygiene, and byte-for-byte freshness of committed files under `site/public/schemas/`.
 
 ### internal/config/legacy_migrate_internal_test.go
 

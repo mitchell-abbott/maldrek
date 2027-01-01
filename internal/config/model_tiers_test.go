@@ -147,9 +147,9 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 
 	dictKeys := countStructKeys(reflect.TypeOf(config.ConfigDict{}), "")
 	projKeys := countStructKeys(reflect.TypeOf(config.ProjectlessConfig{}), "projectless")
-	// ConfigDict has 84 shared-valid keys + 2 personal/local-only keys (specialists.tier_map, hygiene.allow_agent_allow_once) = 86 keys.
-	if len(dictKeys) != 86 {
-		t.Errorf("ConfigDict key count = %d, want 86 (84 shared + specialists.tier_map + hygiene.allow_agent_allow_once): %v", len(dictKeys), dictKeys)
+	// ConfigDict has 78 shared-valid keys + 2 personal/local-only keys (specialists.tier_map, hygiene.allow_agent_allow_once) = 80 keys.
+	if len(dictKeys) != 80 {
+		t.Errorf("ConfigDict key count = %d, want 80 (78 shared + specialists.tier_map + hygiene.allow_agent_allow_once): %v", len(dictKeys), dictKeys)
 	}
 	if !slices.Contains(dictKeys, "specialists.tier_map") ||
 		!slices.Contains(dictKeys, "hygiene.allow_agent_allow_once") ||
@@ -187,7 +187,7 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 		t.Errorf("ProjectlessConfig key count = %d, want 2", len(projKeys))
 	}
 
-	// Verify exact 53 local allowlisted keys.
+	// Verify exact 49 local allowlisted keys.
 	localKeys := len(config.LocalAllowedMaldrekKeys) +
 		len(config.LocalAllowedGitKeys) +
 		len(config.LocalAllowedDocsKeys) +
@@ -196,8 +196,8 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 		len(config.LocalAllowedSpecialistsKeys) +
 		len(config.LocalAllowedSimplifyKeys) +
 		len(config.LocalAllowedBarKeys)
-	if localKeys != 53 {
-		t.Errorf("Local allowlist key count = %d, want 53", localKeys)
+	if localKeys != 49 {
+		t.Errorf("Local allowlist key count = %d, want 49", localKeys)
 	}
 	if len(config.LocalAllowedTables) != 7 {
 		t.Errorf("LocalAllowedTables count = %d, want 7", len(config.LocalAllowedTables))
@@ -232,7 +232,7 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 		t.Errorf("LocalAllowedWorkflowKeys missing lead_delegation_mode")
 	}
 
-	// Verify 64 user-level leaf keys (53 local + 11 global/user-only).
+	// Verify 59 user-level leaf keys (49 local + 10 global/user-only).
 	userTableNames := map[string]bool{
 		"git": true, "hygiene": true, "bar": true, "docs": true,
 		"workflow": true, "specialists": true, "simplify": true, "projectless": true,
@@ -252,8 +252,8 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 		len(config.UserAllowedSpecialistsKeys) +
 		len(config.UserAllowedSimplifyKeys) +
 		len(config.UserAllowedProjectlessKeys)
-	if userLeafCount != 64 {
-		t.Errorf("User allowed leaf key count = %d, want 64", userLeafCount)
+	if userLeafCount != 59 {
+		t.Errorf("User allowed leaf key count = %d, want 59", userLeafCount)
 	}
 }
 
@@ -1575,6 +1575,8 @@ func TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill(t
 				t.Fatalf("BackfillProjectConfigTOML(%s): %v", tc.profile, err)
 			}
 			wantProjChanges := []string{
+				"removed retired key schema_version",
+				"set #:schema " + config.SchemaURLProject,
 				fmt.Sprintf("added specialists.architect_handoff = %q", tc.want),
 			}
 			if pRes.Action != "updated" || !slices.Equal(pRes.Changes, wantProjChanges) {
@@ -1656,8 +1658,12 @@ func TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill(t
 			if err != nil {
 				t.Fatalf("BackfillUserConfigTOML(%s): %v", tc.profile, err)
 			}
-			if uRes.Action != "unchanged" || len(uRes.Changes) != 0 {
-				t.Fatalf("user backfill(%s) must not stamp omitted architect_handoff: action=%q changes=%v", tc.profile, uRes.Action, uRes.Changes)
+			wantUserChanges := []string{
+				"removed retired key schema_version",
+				"set #:schema " + config.SchemaURLUser,
+			}
+			if uRes.Action != "updated" || !slices.Equal(uRes.Changes, wantUserChanges) {
+				t.Fatalf("user backfill(%s) must not stamp omitted architect_handoff: action=%q changes=%v, want %v", tc.profile, uRes.Action, uRes.Changes, wantUserChanges)
 			}
 			if strings.Contains(uRes.Content, "architect_handoff") {
 				t.Errorf("user backfill(%s) unexpectedly emitted architect_handoff:\n%q", tc.profile, uRes.Content)

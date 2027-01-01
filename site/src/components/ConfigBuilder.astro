@@ -119,8 +119,8 @@ const gitEssentialFields: FieldDef[] = [
 		kind: 'select',
 		targets: ['repo'],
 		options: [
-			{ value: 'no-ff', label: 'no-ff — always create a merge commit' },
 			{ value: 'squash', label: 'squash — combine branch commits into one' },
+			{ value: 'no-ff', label: 'no-ff — always create a merge commit' },
 			{ value: 'ff-only', label: 'ff-only — fast-forward only' },
 		],
 	},
@@ -346,14 +346,6 @@ const accordions: AccordionSection[] = [
 			{
 				heading: 'Specialist Skills & Model Routing',
 				fields: [
-					{
-						field: 'recommended_specialist_catalog',
-						label: 'Suggested specialist catalog URL',
-						help: 'Optional catalog URL printed as a suggestion by maldrek doctor and maldrek skills match when no matching specialist skill is found (informational only; installs nothing).',
-						kind: 'text',
-						targets: ['repo', 'local', 'user'],
-						placeholder: 'https://example.com/skills-catalog',
-					},
 					{
 						field: 'specialists.tailor_missing',
 						label: 'When no specialist skill matches a task',
@@ -670,13 +662,6 @@ const accordions: AccordionSection[] = [
 						targets: ['repo', 'local', 'user'],
 						min: 0,
 						step: 1,
-					},
-					{
-						field: 'hygiene.allow_overnight_loops',
-						label: 'Allow unattended multi-round review loops',
-						help: 'Tells your AI assistant whether it may keep running unattended review-and-fix loops instead of stopping at a clean checkpoint to ask you.',
-						kind: 'checkbox',
-						targets: ['repo', 'local', 'user'],
 					},
 					{
 						field: 'hygiene.allow_agent_allow_once',
@@ -1149,6 +1134,7 @@ const joinTargets = (targets: Target[]) => targets.join(' ');
 		repo: {
 			dest: '.maldrek.toml',
 			filename: 'maldrek.toml',
+			schemaUrl: 'https://maldrek.dev/schemas/v3/maldrek.schema.json',
 			hint: 'Committed to your repository root so your whole team shares the same baseline.',
 			downloadStatus:
 				'Downloaded maldrek.toml — move it to your repo root and rename it to .maldrek.toml (with the leading dot).',
@@ -1157,6 +1143,7 @@ const joinTargets = (targets: Target[]) => targets.join(' ');
 		local: {
 			dest: '.maldrek.local.toml',
 			filename: 'maldrek.local.toml',
+			schemaUrl: 'https://maldrek.dev/schemas/v3/maldrek-local.schema.json',
 			hint: 'Gitignored personal overrides layered on top of your shared .maldrek.toml.',
 			downloadStatus:
 				'Downloaded maldrek.local.toml — move it to your repo root and rename it to .maldrek.local.toml (with the leading dot).',
@@ -1165,6 +1152,7 @@ const joinTargets = (targets: Target[]) => targets.join(' ');
 		user: {
 			dest: '~/.config/maldrek/config.toml',
 			filename: 'config.toml',
+			schemaUrl: 'https://maldrek.dev/schemas/v3/user-config.schema.json',
 			hint: 'User-wide defaults for Global Mode and personal fallback across repositories (%APPDATA%\\maldrek\\config.toml on Windows; run maldrek user-config path to locate).',
 			downloadStatus:
 				'Downloaded config.toml — save it at ~/.config/maldrek/config.toml (%APPDATA%\\maldrek\\config.toml on Windows; run maldrek user-config path to locate).',
@@ -1188,9 +1176,8 @@ const joinTargets = (targets: Target[]) => targets.join(' ');
 		antigravity_file: 'AGENTS.md',
 		junie_legacy_guidelines: false,
 		copilot_apply_to: '**',
-		recommended_specialist_catalog: '',
 		'git.default_branch': 'main',
-		'git.merge_strategy': 'no-ff',
+		'git.merge_strategy': 'squash',
 		'git.push_policy': 'on-delivery',
 		'git.blocked_staged_globs': [...DEFAULT_BLOCKED_STAGED_GLOBS],
 		'docs.intent': 'docs/intent.md',
@@ -1248,7 +1235,6 @@ const joinTargets = (targets: Target[]) => targets.join(' ');
 			'bar.release_audit_mode': 'off',
 			'bar.protected_files_mode': 'off',
 			'hygiene.max_followups_before_checkin': 0,
-			'hygiene.allow_overnight_loops': false,
 			'hygiene.allow_agent_allow_once': true,
 			'hygiene.config_anti_tamper': 'off',
 			'workflow.state_machine': 'off',
@@ -1282,7 +1268,6 @@ const joinTargets = (targets: Target[]) => targets.join(' ');
 			'bar.release_audit_mode': 'auto',
 			'bar.protected_files_mode': 'advisory',
 			'hygiene.max_followups_before_checkin': 0,
-			'hygiene.allow_overnight_loops': false,
 			'hygiene.allow_agent_allow_once': true,
 			'hygiene.config_anti_tamper': 'advisory',
 			'workflow.state_machine': 'advisory',
@@ -1316,7 +1301,6 @@ const joinTargets = (targets: Target[]) => targets.join(' ');
 			'bar.release_audit_mode': 'auto',
 			'bar.protected_files_mode': 'enforce',
 			'hygiene.max_followups_before_checkin': 2,
-			'hygiene.allow_overnight_loops': false,
 			'hygiene.allow_agent_allow_once': false,
 			'hygiene.config_anti_tamper': 'enforce',
 			'workflow.state_machine': 'enforce',
@@ -1376,7 +1360,6 @@ const joinTargets = (targets: Target[]) => targets.join(' ');
 		{
 			header: '[maldrek]',
 			entries: [
-				{ key: 'schema_version', kind: 'const_int', value: 1, targets: ['repo', 'user'] },
 				{ key: 'profile', kind: 'profile', targets: ['repo', 'user'] },
 				{ key: 'orchestration_mode', kind: 'string', field: 'orchestration_mode', targets: ['repo', 'local', 'user'] },
 				{ key: 'require_specialist_skills', kind: 'bool', field: 'require_specialist_skills', targets: ['repo', 'local', 'user'] },
@@ -1384,7 +1367,6 @@ const joinTargets = (targets: Target[]) => targets.join(' ');
 				{ key: 'antigravity_file', kind: 'string', field: 'antigravity_file', targets: ['repo'] },
 				{ key: 'junie_legacy_guidelines', kind: 'bool', field: 'junie_legacy_guidelines', targets: ['repo'] },
 				{ key: 'copilot_apply_to', kind: 'string', field: 'copilot_apply_to', targets: ['repo'] },
-				{ key: 'recommended_specialist_catalog', kind: 'string', field: 'recommended_specialist_catalog', targets: ['repo', 'local', 'user'] },
 			],
 		},
 		{
@@ -1448,7 +1430,6 @@ const joinTargets = (targets: Target[]) => targets.join(' ');
 				{ key: 'update_check', kind: 'bool', field: 'hygiene.update_check', targets: ['repo', 'local', 'user'] },
 				{ key: 'update_check_ttl_hours', kind: 'int', field: 'hygiene.update_check_ttl_hours', targets: ['repo', 'local', 'user'] },
 				{ key: 'max_followups_before_checkin', kind: 'int', field: 'hygiene.max_followups_before_checkin', targets: ['repo', 'local', 'user'] },
-				{ key: 'allow_overnight_loops', kind: 'bool', field: 'hygiene.allow_overnight_loops', targets: ['repo', 'local', 'user'] },
 				{ key: 'allow_agent_allow_once', kind: 'bool', field: 'hygiene.allow_agent_allow_once', targets: ['local', 'user'] },
 				{ key: 'config_anti_tamper', kind: 'string', field: 'hygiene.config_anti_tamper', targets: ['repo', 'user'] },
 			],
@@ -1713,12 +1694,6 @@ const joinTargets = (targets: Target[]) => targets.join(' ');
 				for (const entry of section.entries) {
 					if (!entry.targets.includes(target)) continue;
 
-					if (entry.kind === 'const_int') {
-						if (includeDefaults) {
-							lines.push(`${entry.key} = ${entry.value}`);
-						}
-						continue;
-					}
 					if (entry.kind === 'profile') {
 						lines.push(`profile = ${escapeTomlString(profile)}`);
 						continue;
@@ -1761,11 +1736,12 @@ const joinTargets = (targets: Target[]) => targets.join(' ');
 				}
 			}
 
+			const schemaHeader = `#:schema ${TARGET_META[target].schemaUrl}`;
 			if (blocks.length === 0 && target === 'local') {
-				return '# All settings currently match the repo base profile defaults.\n# Adjust any setting or check "Include profile defaults" to generate overrides.\n';
+				return `${schemaHeader}\n\n# All settings currently match the repo base profile defaults.\n# Adjust any setting or check "Include profile defaults" to generate overrides.\n`;
 			}
 
-			return `${blocks.join('\n\n')}\n`;
+			return `${schemaHeader}\n\n${blocks.join('\n\n')}\n`;
 		}
 
 		function render() {

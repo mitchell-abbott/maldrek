@@ -852,8 +852,8 @@ func TestConfigMatrixProfilesBarAndAuditToggles(t *testing.T) {
 				}
 				code, humanOut, _ := runCLI(t, nil, "sweep-prep", aRepo, "--no-skills", "--home", aHome)
 				if code != 0 ||
-					!strings.Contains(humanOut, `disabled (bar.security_audit_mode = "off" / bar.security_audit = false)`) ||
-					!strings.Contains(humanOut, `disabled (bar.performance_audit_mode = "off" / bar.performance_audit = false)`) {
+					!strings.Contains(humanOut, `disabled (bar.security_audit_mode = "off")`) ||
+					!strings.Contains(humanOut, `disabled (bar.performance_audit_mode = "off")`) {
 					t.Errorf("[%s] human output missing disabled audit notices:\n%s", label, humanOut)
 				}
 			}
@@ -1176,7 +1176,7 @@ require_tests_doc_parity = false
 	_ = os.Remove(filepath.Join(gitRepo, "public.secret"))
 	_ = os.Remove(filepath.Join(gitRepo, ".env.example"))
 
-	// 3. hygiene.* axis: min_free_disk_gb, disk_check_path, allow_overnight_loops, max_followups_before_checkin
+	// 3. hygiene.* axis: min_free_disk_gb, disk_check_path, max_followups_before_checkin
 	customDiskPath := filepath.Join(tmpDir, "disk_mount")
 	if err := os.MkdirAll(customDiskPath, 0o755); err != nil {
 		t.Fatal(err)
@@ -1189,13 +1189,12 @@ profile = "standard"
 min_free_disk_gb = 10.0
 disk_check_path = %q
 max_followups_before_checkin = 5
-allow_overnight_loops = true
 `, customDiskPath))
 	hygCfg, err := config.Load(ctx, hygRepo, config.LoadOptions{HomeDir: home})
 	if err != nil {
 		t.Fatalf("config.Load(hygRepo) failed: %v", err)
 	}
-	if hygCfg.Hygiene.MaxFollowupsBeforeCheckin != 5 || !hygCfg.Hygiene.AllowOvernightLoops {
+	if hygCfg.Hygiene.MaxFollowupsBeforeCheckin != 5 {
 		t.Errorf("hygiene values mismatch: %+v", hygCfg.Hygiene)
 	}
 	// Configured external host disk_check_path is probed directly (hostile-repo refusal removed in Option A).
@@ -1337,7 +1336,6 @@ func TestConfigMatrixLocalAllowlistUserPrecedenceAndGlobalAuditToggles(t *testin
 	writeFixtureFile(t, allowRepo, config.LocalConfigFilename, `[maldrek]
 orchestration_mode = "single-agent"
 require_specialist_skills = false
-recommended_specialist_catalog = "https://example.invalid/catalog"
 
 [maldrek.git]
 push_policy = "every-commit"
@@ -1350,12 +1348,9 @@ clock_format = "24h"
 min_free_disk_gb = 1.5
 disk_check_path = "."
 max_followups_before_checkin = 4
-allow_overnight_loops = true
 
 [maldrek.bar]
-security_audit = false
 security_audit_mode = "off"
-performance_audit = false
 performance_audit_mode = "off"
 verifier_audit_mode = "off"
 release_audit_mode = "off"
@@ -1366,16 +1361,14 @@ release_audit_mode = "off"
 	}
 	if resAllow.Config.OrchestrationMode != "single-agent" ||
 		resAllow.Config.RequireSpecialistSkills ||
-		resAllow.Config.RecommendedSpecialistCatalog != "https://example.invalid/catalog" ||
 		resAllow.Config.Git.PushPolicy != "every-commit" ||
 		resAllow.Config.Docs.Timezone != "UTC" ||
 		resAllow.Config.Docs.ClockFormat != "24h" ||
 		resAllow.Config.Hygiene.MinFreeDiskGB != 1.5 ||
 		resAllow.Config.Hygiene.DiskCheckPath != "." ||
 		resAllow.Config.Hygiene.MaxFollowupsBeforeCheckin != 4 ||
-		!resAllow.Config.Hygiene.AllowOvernightLoops ||
-		resAllow.Config.Bar.SecurityAudit ||
-		resAllow.Config.Bar.PerformanceAudit ||
+		resAllow.Config.Bar.SecurityAuditMode != "off" ||
+		resAllow.Config.Bar.PerformanceAuditMode != "off" ||
 		resAllow.Config.Bar.VerifierAuditMode != "off" ||
 		resAllow.Config.Bar.ReleaseAuditMode != "off" {
 		t.Errorf("local override values mismatch: %+v", resAllow.Config)
@@ -1383,17 +1376,13 @@ release_audit_mode = "off"
 	for _, key := range []string{
 		"orchestration_mode",
 		"require_specialist_skills",
-		"recommended_specialist_catalog",
 		"git.push_policy",
 		"docs.timezone",
 		"docs.clock_format",
 		"hygiene.min_free_disk_gb",
 		"hygiene.disk_check_path",
 		"hygiene.max_followups_before_checkin",
-		"hygiene.allow_overnight_loops",
-		"bar.security_audit",
 		"bar.security_audit_mode",
-		"bar.performance_audit",
 		"bar.performance_audit_mode",
 		"bar.verifier_audit_mode",
 		"bar.release_audit_mode",
@@ -1403,7 +1392,7 @@ release_audit_mode = "off"
 		}
 	}
 
-	// 2. Shared-locked keys (OD-1 33-key lockout) in .maldrek.local.toml fail closed with ConfigError
+	// 2. Shared-locked keys in .maldrek.local.toml fail closed with ConfigError
 	lockedLocalCases := []struct {
 		name string
 		toml string
@@ -1415,7 +1404,6 @@ release_audit_mode = "off"
 		{"bar.protected_files", "[maldrek.bar]\nprotected_files = []\n"},
 		{"bar.blocked_new_globs", "[maldrek.bar]\nblocked_new_globs = [\"internal/**\"]\n"},
 		{"profile", "[maldrek]\nprofile = \"light\"\n"},
-		{"skills_mode", "[maldrek]\nskills_mode = \"global\"\n"},
 		{"git.default_branch", "[maldrek.git]\ndefault_branch = \"develop\"\n"},
 		{"git.delivery_mode", "[maldrek.git]\ndelivery_mode = \"direct-merge\"\n"},
 		{"git.merge_strategy", "[maldrek.git]\nmerge_strategy = \"squash\"\n"},
@@ -1448,8 +1436,8 @@ release_audit_mode = "off"
 	ucOpts := config.DefaultUserConfigInitOptions()
 	ucOpts.Profile = "light"
 	ucOpts.OrchestrationMode = omcStrPtr("single-agent")
-	ucOpts.SecurityAudit = omcBoolPtr(false)
-	ucOpts.PerformanceAudit = omcBoolPtr(false)
+	ucOpts.SecurityAuditMode = omcStrPtr("off")
+	ucOpts.PerformanceAuditMode = omcStrPtr("off")
 	ucOpts.Timezone = "UTC"
 	ucOpts.ClockFormat = "24h"
 	ucOpts.StateMode = "external"
@@ -1478,13 +1466,13 @@ release_audit_mode = "off"
 	}
 	if resGlobal.Config.Mode != config.ModeGlobal ||
 		resGlobal.Config.Profile != "light" ||
-		resGlobal.Config.Bar.SecurityAudit ||
-		resGlobal.Config.Bar.PerformanceAudit ||
+		resGlobal.Config.Bar.SecurityAuditMode != "off" ||
+		resGlobal.Config.Bar.PerformanceAuditMode != "off" ||
 		resGlobal.Config.Projectless.StateMode != "external" {
 		t.Errorf("Global Mode did not apply user-config audit/profile/state_mode: %+v", resGlobal.Config)
 	}
 
-	// Verify sweep-prep in Global Mode respects user-config bar.security_audit = false & performance_audit = false
+	// Verify sweep-prep in Global Mode respects user-config bar.security_audit_mode = "off" & performance_audit_mode = "off"
 	spGlobal, err := sweepprep.PrepareSweep(ctx, globalRepo, sweepprep.SweepOptions{
 		IncludeSkills: sweepprep.Bool(false),
 		HomeDir:       ucHome,
@@ -1494,12 +1482,12 @@ release_audit_mode = "off"
 		t.Fatalf("PrepareSweep(global audit off) failed: %v", err)
 	}
 	if spGlobal.SecurityAuditEnabled || spGlobal.PerformanceAuditEnabled || spGlobal.SecurityAuditRequired {
-		t.Errorf("Global Mode sweep-prep should honor user-config audit=false: secEn=%v perfEn=%v secReq=%v",
+		t.Errorf("Global Mode sweep-prep should honor user-config audit=off: secEn=%v perfEn=%v secReq=%v",
 			spGlobal.SecurityAuditEnabled, spGlobal.PerformanceAuditEnabled, spGlobal.SecurityAuditRequired)
 	}
 
-	// 3b. Under OD-1, Project Mode mirrors the 45-key local allowlist as user-config fallback
-	//     when omitted from .maldrek.toml (including bar.security_audit / bar.performance_audit,
+	// 3b. Project Mode mirrors the local allowlist as user-config fallback
+	//     when omitted from .maldrek.toml (including bar.security_audit_mode / bar.performance_audit_mode,
 	//     docs.timezone, and docs.clock_format).
 	projRepo := filepath.Join(tmpDir, "uc_proj_repo")
 	writeFixtureFile(t, projRepo, config.ConfigFilename, "[maldrek]\nprofile = \"standard\"\n")
@@ -1508,13 +1496,13 @@ release_audit_mode = "off"
 		t.Fatalf("ResolveWithSources(project) failed: %v", err)
 	}
 	if resProj.Config.Mode != config.ModeProject ||
-		resProj.Config.Bar.SecurityAudit ||
-		resProj.Sources["bar.security_audit"] != "user" ||
-		resProj.Config.Bar.PerformanceAudit ||
-		resProj.Sources["bar.performance_audit"] != "user" {
-		t.Errorf("Project Mode expected OD-1 user fallback for allowlisted audit toggles: sec=%v(%s) perf=%v(%s)",
-			resProj.Config.Bar.SecurityAudit, resProj.Sources["bar.security_audit"],
-			resProj.Config.Bar.PerformanceAudit, resProj.Sources["bar.performance_audit"])
+		resProj.Config.Bar.SecurityAuditMode != "off" ||
+		resProj.Sources["bar.security_audit_mode"] != "user" ||
+		resProj.Config.Bar.PerformanceAuditMode != "off" ||
+		resProj.Sources["bar.performance_audit_mode"] != "user" {
+		t.Errorf("Project Mode expected user fallback for allowlisted audit modes: sec=%v(%s) perf=%v(%s)",
+			resProj.Config.Bar.SecurityAuditMode, resProj.Sources["bar.security_audit_mode"],
+			resProj.Config.Bar.PerformanceAuditMode, resProj.Sources["bar.performance_audit_mode"])
 	}
 	if resProj.Config.Docs.Timezone != "UTC" || resProj.Sources["docs.timezone"] != "user" ||
 		resProj.Config.Docs.ClockFormat != "24h" || resProj.Sources["docs.clock_format"] != "user" {
@@ -2204,8 +2192,8 @@ max_followups_before_checkin = %d
 				}
 				code, humanOut, humanErr := runCLI(t, nil, "sweep-prep", aRepo, "--pre-commit", "--no-skills", "--home", home)
 				if code != 0 ||
-					!strings.Contains(humanOut, `disabled (bar.security_audit_mode = "off" / bar.security_audit = false)`) ||
-					!strings.Contains(humanOut, `disabled (bar.performance_audit_mode = "off" / bar.performance_audit = false)`) {
+					!strings.Contains(humanOut, `disabled (bar.security_audit_mode = "off")`) ||
+					!strings.Contains(humanOut, `disabled (bar.performance_audit_mode = "off")`) {
 					t.Errorf("[%s] pre-commit human output missing disabled audit notices: code=%d out=%q err=%q",
 						label, code, humanOut, humanErr)
 				}
@@ -2544,7 +2532,6 @@ func TestStage4TailoredRoutingSweepPrepAndDoctorConfigMatrix(t *testing.T) {
 		}
 		cfg.Specialists.TailorMissing = "auto"
 		cfg.Specialists.Storage = "repo"
-		cfg.RecommendedSpecialistCatalog = "https://cli_secret_tok@example.com/skills"
 		if _, err := config.WriteConfig(pRepo, cfg, false); err != nil {
 			t.Fatal(err)
 		}
@@ -4611,8 +4598,8 @@ func TestConfigMatrixHygieneAllowAgentAllowOnce(t *testing.T) {
 		len(config.LocalAllowedSpecialistsKeys) +
 		len(config.LocalAllowedSimplifyKeys) +
 		len(config.LocalAllowedBarKeys)
-	if localCount != 53 {
-		t.Errorf("local allowlist key count = %d, want 53", localCount)
+	if localCount != 49 {
+		t.Errorf("local allowlist key count = %d, want 49", localCount)
 	}
 	if !config.LocalAllowedHygieneKeys["allow_agent_allow_once"] {
 		t.Errorf("LocalAllowedHygieneKeys missing allow_agent_allow_once")
@@ -4626,8 +4613,8 @@ func TestConfigMatrixHygieneAllowAgentAllowOnce(t *testing.T) {
 		len(config.UserAllowedSpecialistsKeys) +
 		len(config.UserAllowedSimplifyKeys) +
 		len(config.UserAllowedProjectlessKeys)
-	if userLeafCount != 64 {
-		t.Errorf("user allowlist leaf key count = %d, want 64", userLeafCount)
+	if userLeafCount != 59 {
+		t.Errorf("user allowlist leaf key count = %d, want 59", userLeafCount)
 	}
 
 	// 2. Verify profile-aware defaults (OD-3 / v3.0.2 zero-halt standard) across light, standard, strict via CLI config --json.

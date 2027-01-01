@@ -1325,20 +1325,16 @@ func TestInitDetectAndScaffoldCICLIRedactSecrets(t *testing.T) {
 	}
 
 	// 7. `maldrek config` & `maldrek user-config show` (JSON + human): must redact secrets
-	// embedded in git.default_branch, hygiene.disk_check_path, projectless.exclude_paths, and
-	// recommended_specialist_catalog.
+	// embedded in git.default_branch, hygiene.disk_check_path, and projectless.exclude_paths.
 	cfgHome := filepath.Join(tmp, "cfg_home")
 	exclPath := filepath.Join(tmp, "excluded_"+tok)
 	diskPath := filepath.Join(tmp, "disk_"+tok)
-	repoCatalog := "https://catalog.internal/" + tok
-	userCatalog := "https://user-catalog.internal/" + tok
 
 	code, ucInitJSON, ucInitErr := runCLI(
 		t, nil,
 		"user-config", "init",
 		"--home", cfgHome,
 		"--exclude-path", exclPath,
-		"--recommended-specialist-catalog", userCatalog,
 		"--json",
 	)
 	if code != 0 {
@@ -1370,7 +1366,7 @@ func TestInitDetectAndScaffoldCICLIRedactSecrets(t *testing.T) {
 		t.Fatalf("update user config failed: %v", err)
 	}
 
-	// Re-init repo with secret disk_check_path and recommended_specialist_catalog.
+	// Re-init repo with secret disk_check_path.
 	code, reInitJSON, reInitErr := runCLI(
 		t, nil,
 		"init", repo,
@@ -1379,7 +1375,6 @@ func TestInitDetectAndScaffoldCICLIRedactSecrets(t *testing.T) {
 		"--harnesses", "claude",
 		"--default-branch", secretBranch,
 		"--disk-check-path", diskPath,
-		"--recommended-specialist-catalog", repoCatalog,
 		"--json",
 	)
 	if code != 0 {
@@ -1401,8 +1396,7 @@ func TestInitDetectAndScaffoldCICLIRedactSecrets(t *testing.T) {
 			ExcludePaths []string `json:"exclude_paths"`
 		} `json:"projectless"`
 		Config struct {
-			RecommendedSpecialistCatalog string `json:"recommended_specialist_catalog"`
-			Git                          struct {
+			Git struct {
 				DefaultBranch string `json:"default_branch"`
 			} `json:"git"`
 			Hygiene struct {
@@ -1418,9 +1412,6 @@ func TestInitDetectAndScaffoldCICLIRedactSecrets(t *testing.T) {
 	}
 	if !strings.Contains(cfgPayload.Config.Hygiene.DiskCheckPath, "REDACTED") {
 		t.Errorf("config --json hygiene.disk_check_path expected redacted value, got %q", cfgPayload.Config.Hygiene.DiskCheckPath)
-	}
-	if !strings.Contains(cfgPayload.Config.RecommendedSpecialistCatalog, "REDACTED") {
-		t.Errorf("config --json recommended_specialist_catalog expected redacted value, got %q", cfgPayload.Config.RecommendedSpecialistCatalog)
 	}
 	if len(cfgPayload.Projectless.ExcludePaths) == 0 || !strings.Contains(cfgPayload.Projectless.ExcludePaths[0], "REDACTED") {
 		t.Errorf("config --json projectless.exclude_paths expected redacted value, got %#v", cfgPayload.Projectless.ExcludePaths)
@@ -1447,8 +1438,7 @@ func TestInitDetectAndScaffoldCICLIRedactSecrets(t *testing.T) {
 	var ucShowPayload struct {
 		OK     bool `json:"ok"`
 		Config struct {
-			RecommendedSpecialistCatalog string `json:"recommended_specialist_catalog"`
-			Hygiene                      struct {
+			Hygiene struct {
 				DiskCheckPath string `json:"disk_check_path"`
 			} `json:"hygiene"`
 			Projectless struct {
@@ -1461,9 +1451,6 @@ func TestInitDetectAndScaffoldCICLIRedactSecrets(t *testing.T) {
 	}
 	if !ucShowPayload.OK {
 		t.Errorf("user-config show --json expected ok=true, got false")
-	}
-	if !strings.Contains(ucShowPayload.Config.RecommendedSpecialistCatalog, "REDACTED") {
-		t.Errorf("user-config show --json recommended_specialist_catalog expected redacted value, got %q", ucShowPayload.Config.RecommendedSpecialistCatalog)
 	}
 	if !strings.Contains(ucShowPayload.Config.Hygiene.DiskCheckPath, "REDACTED") {
 		t.Errorf("user-config show --json hygiene.disk_check_path expected redacted value, got %q", ucShowPayload.Config.Hygiene.DiskCheckPath)

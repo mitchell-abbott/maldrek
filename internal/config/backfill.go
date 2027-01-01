@@ -85,26 +85,14 @@ func resolveBackfillProfile(origParsed map[string]any) string {
 }
 
 func barAuditBackfillSpecs(origParsed map[string]any) []backfillKeySpec {
-	secMode := DefaultAuditMode
-	perfMode := DefaultAuditMode
-	if origWK, ok := origParsed["maldrek"].(map[string]any); ok {
-		if origBar, ok := origWK["bar"].(map[string]any); ok {
-			if v, isBool := origBar["security_audit"].(bool); isBool && !v {
-				secMode = "off"
-			}
-			if v, isBool := origBar["performance_audit"].(bool); isBool && !v {
-				perfMode = "off"
-			}
-		}
-	}
 	pdef, ok := ProfileDefaults[resolveBackfillProfile(origParsed)]
 	if !ok {
 		pdef = ProfileDefaults["standard"]
 	}
 	return []backfillKeySpec{
-		{key: "security_audit_mode", tomlVal: tomlStr(secMode), expected: secMode},
+		{key: "security_audit_mode", tomlVal: tomlStr(DefaultAuditMode), expected: DefaultAuditMode},
 		{key: "security_audit_paths", tomlVal: tomlStrList([]string{}), expected: []any{}},
-		{key: "performance_audit_mode", tomlVal: tomlStr(perfMode), expected: perfMode},
+		{key: "performance_audit_mode", tomlVal: tomlStr(DefaultAuditMode), expected: DefaultAuditMode},
 		{key: "performance_audit_paths", tomlVal: tomlStrList([]string{}), expected: []any{}},
 		{key: "verifier_audit_mode", tomlVal: tomlStr(pdef.BarVerifierAuditMode), expected: pdef.BarVerifierAuditMode},
 		{key: "verifier_audit_paths", tomlVal: tomlStrList([]string{}), expected: []any{}},
@@ -113,23 +101,11 @@ func barAuditBackfillSpecs(origParsed map[string]any) []backfillKeySpec {
 	}
 }
 
-func userBarAuditBackfillSpecs(origParsed map[string]any) []backfillKeySpec {
-	secMode := DefaultAuditMode
-	perfMode := DefaultAuditMode
-	if origWK, ok := origParsed["maldrek"].(map[string]any); ok {
-		if origBar, ok := origWK["bar"].(map[string]any); ok {
-			if v, isBool := origBar["security_audit"].(bool); isBool && !v {
-				secMode = "off"
-			}
-			if v, isBool := origBar["performance_audit"].(bool); isBool && !v {
-				perfMode = "off"
-			}
-		}
-	}
+func userBarAuditBackfillSpecs() []backfillKeySpec {
 	return []backfillKeySpec{
-		{key: "security_audit_mode", tomlVal: tomlStr(secMode), expected: secMode},
+		{key: "security_audit_mode", tomlVal: tomlStr(DefaultAuditMode), expected: DefaultAuditMode},
 		{key: "security_audit_paths", tomlVal: tomlStrList([]string{}), expected: []any{}},
-		{key: "performance_audit_mode", tomlVal: tomlStr(perfMode), expected: perfMode},
+		{key: "performance_audit_mode", tomlVal: tomlStr(DefaultAuditMode), expected: DefaultAuditMode},
 		{key: "performance_audit_paths", tomlVal: tomlStrList([]string{}), expected: []any{}},
 		{key: "verifier_audit_paths", tomlVal: tomlStrList([]string{}), expected: []any{}},
 		{key: "release_audit_paths", tomlVal: tomlStrList([]string{}), expected: []any{}},
@@ -224,9 +200,6 @@ type tomlScanInfo struct {
 	harnessesValStart int
 	harnessesValEnd   int
 
-	catalogValStart int
-	catalogValEnd   int
-
 	hasTableHeader    bool
 	hasSubtableHeader bool
 	insertPos         int // end of last assignment inside [maldrek.<tableName>], or end of its header line
@@ -242,8 +215,6 @@ func scanTOMLPositions(text, tableName string) (tomlScanInfo, error) {
 	info := tomlScanInfo{
 		harnessesValStart: -1,
 		harnessesValEnd:   -1,
-		catalogValStart:   -1,
-		catalogValEnd:     -1,
 		insertPos:         -1,
 		dottedInsertPos:   -1,
 	}
@@ -285,8 +256,6 @@ func scanTOMLPositions(text, tableName string) (tomlScanInfo, error) {
 					if info.harnessesValStart < 0 {
 						info.harnessesValStart, info.harnessesValEnd = tomlKeyValueValSpan(text, expr, lastKeyEnd)
 					}
-				case "recommended_specialist_catalog":
-					info.catalogValStart, info.catalogValEnd = tomlKeyValueValSpan(text, expr, lastKeyEnd)
 				case tableName:
 					if tableName != "" && expr.Value().Kind == unstable.InlineTable {
 						info.hasInlineTable = true
@@ -378,15 +347,6 @@ func backfillTOML(
 		origWK = wkMap
 	}
 
-	needClearCatalog := false
-	if origWK != nil {
-		if rawCat, ok := origWK["recommended_specialist_catalog"]; ok {
-			if s, isStr := rawCat.(string); isStr && strings.TrimSpace(s) == LegacyDefaultSpecialistCatalog {
-				needClearCatalog = true
-			}
-		}
-	}
-
 	type pendingTable struct {
 		tableName    string
 		origTable    map[string]any
@@ -422,32 +382,15 @@ func backfillTOML(
 		})
 	}
 
-	if !needClearCatalog && totalMissing == 0 {
+	if totalMissing == 0 {
 		return text, origParsed, []string{}, false, nil
 	}
 
 	eol := detectLineEnding(text)
 	updated := text
-	changes := make([]string, 0, totalMissing+1)
+	changes := make([]string, 0, totalMissing)
 
-	// Step 1: Surgically clear legacy default recommended_specialist_catalog -> ""
-	if needClearCatalog {
-		scan, err := scanTOMLPositions(updated, "")
-		if err != nil {
-			return "", nil, nil, false, err
-		}
-		if scan.catalogValStart < 0 {
-			return "", nil, nil, false, newConfigError(
-				"unable to safely locate [maldrek].recommended_specialist_catalog in %s "+
-					"(inline tables must be updated manually)",
-				label,
-			)
-		}
-		updated = updated[:scan.catalogValStart] + `""` + updated[scan.catalogValEnd:]
-		changes = append(changes, `cleared legacy recommended_specialist_catalog default to ""`)
-	}
-
-	// Step 2: Surgically insert missing keys or append each target table in order.
+	// Surgically insert missing keys or append each target table in order.
 	addedByTable := make(map[string][]backfillKeySpec, len(pending))
 	for _, pt := range pending {
 		if len(pt.missingSpecs) == 0 {
@@ -538,7 +481,7 @@ func backfillTOML(
 	for _, target := range targets {
 		tableNames = append(tableNames, target.tableName)
 	}
-	if err := verifyBackfillSemanticDiff(origParsed, newParsed, label, needClearCatalog, tableNames, addedByTable); err != nil {
+	if err := verifyBackfillSemanticDiff(origParsed, newParsed, label, tableNames, addedByTable); err != nil {
 		return "", nil, nil, false, err
 	}
 
@@ -548,7 +491,6 @@ func backfillTOML(
 func verifyBackfillSemanticDiff(
 	origParsed, newParsed map[string]any,
 	label string,
-	clearedCatalog bool,
 	tableNames []string,
 	addedByTable map[string][]backfillKeySpec,
 ) error {
@@ -564,23 +506,10 @@ func verifyBackfillSemanticDiff(
 		return newConfigError("rewritten %s missing [maldrek] table; aborting", label)
 	}
 
-	exemptWK := make([]string, 0, len(tableNames)+1)
-	exemptWK = append(exemptWK, "recommended_specialist_catalog")
-	exemptWK = append(exemptWK, tableNames...)
-	origWKRest := copyWithoutKeys(origWK, exemptWK...)
-	newWKRest := copyWithoutKeys(newWK, exemptWK...)
+	origWKRest := copyWithoutKeys(origWK, tableNames...)
+	newWKRest := copyWithoutKeys(newWK, tableNames...)
 	if !reflect.DeepEqual(origWKRest, newWKRest) {
 		return newConfigError("rewritten %s altered unrelated [maldrek] settings; aborting", label)
-	}
-
-	if clearedCatalog {
-		if got, isStr := newWK["recommended_specialist_catalog"].(string); !isStr || got != "" {
-			return newConfigError(`rewritten %s did not clear recommended_specialist_catalog to ""`, label)
-		}
-	} else {
-		if !reflect.DeepEqual(origWK["recommended_specialist_catalog"], newWK["recommended_specialist_catalog"]) {
-			return newConfigError("rewritten %s unexpectedly altered recommended_specialist_catalog; aborting", label)
-		}
 	}
 
 	for _, tableName := range tableNames {
@@ -661,34 +590,35 @@ func BackfillProjectConfigTOML(text, label string) (*BackfillResult, error) {
 	if label == "" {
 		label = ConfigFilename
 	}
-	origParsed, err := decodeTOMLMap(text, label)
+	migRes, err := MigrateProjectConfigTOML(text, label)
 	if err != nil {
 		return nil, err
 	}
-	// Validate original config first so invalid schema fails closed.
-	origCfg, _, err := parseProjectConfigTOMLMap(origParsed, label, nil)
+	curText := migRes.Content
+	curParsed, err := decodeTOMLMap(curText, label)
 	if err != nil {
 		return nil, err
 	}
 
-	backfillProfile := resolveBackfillProfile(origParsed)
+	backfillProfile := resolveBackfillProfile(curParsed)
 	targets := []tableBackfillTarget{
 		{tableName: "hygiene", specs: hygieneBackfillSpecs},
-		{tableName: "bar", specs: barAuditBackfillSpecs(origParsed)},
+		{tableName: "bar", specs: barAuditBackfillSpecs(curParsed)},
 		{tableName: "specialists", specs: projectSpecialistsBackfillSpecs(backfillProfile)},
 		{tableName: "simplify", specs: simplifyBackfillSpecs(backfillProfile)},
 	}
-	updated, newParsed, changes, changed, err := backfillTOML(text, origParsed, label, targets)
+	updated, newParsed, bfChanges, bfChanged, err := backfillTOML(curText, curParsed, label, targets)
 	if err != nil {
 		return nil, err
 	}
-	if !changed {
+	allChanges := append(migRes.Changes, bfChanges...)
+	if migRes.Action == "unchanged" && !bfChanged {
 		return &BackfillResult{
 			Action:  "unchanged",
 			Content: text,
 			Changes: []string{},
 			Detail:  "config already up to date",
-			Config:  origCfg,
+			Config:  migRes.Config,
 		}, nil
 	}
 
@@ -699,8 +629,8 @@ func BackfillProjectConfigTOML(text, label string) (*BackfillResult, error) {
 	return &BackfillResult{
 		Action:  "updated",
 		Content: updated,
-		Changes: changes,
-		Detail:  strings.Join(changes, "; "),
+		Changes: allChanges,
+		Detail:  strings.Join(allChanges, "; "),
 		Config:  validatedCfg,
 	}, nil
 }
@@ -727,27 +657,30 @@ func BackfillUserConfigTOML(text, label string) (*BackfillResult, error) {
 	if label == "" {
 		label = UserConfigFilename
 	}
-	origParsed, err := decodeTOMLMap(text, label)
+	migRes, err := MigrateUserConfigTOML(text, label)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := parseUserConfigTOMLMap(origParsed, label); err != nil {
+	curText := migRes.Content
+	curParsed, err := decodeTOMLMap(curText, label)
+	if err != nil {
 		return nil, err
 	}
 
-	backfillProfile := resolveBackfillProfile(origParsed)
+	backfillProfile := resolveBackfillProfile(curParsed)
 	targets := []tableBackfillTarget{
 		{tableName: "git", specs: userGitBackfillSpecs},
 		{tableName: "hygiene", specs: hygieneBackfillSpecs},
-		{tableName: "bar", specs: userBarAuditBackfillSpecs(origParsed)},
+		{tableName: "bar", specs: userBarAuditBackfillSpecs()},
 		{tableName: "specialists", specs: userSpecialistsBackfillSpecs(backfillProfile)},
 		{tableName: "simplify", specs: userSimplifyBackfillSpecs(backfillProfile)},
 	}
-	updated, newParsed, changes, changed, err := backfillTOML(text, origParsed, label, targets)
+	updated, newParsed, bfChanges, bfChanged, err := backfillTOML(curText, curParsed, label, targets)
 	if err != nil {
 		return nil, err
 	}
-	if !changed {
+	allChanges := append(migRes.Changes, bfChanges...)
+	if migRes.Action == "unchanged" && !bfChanged {
 		return &BackfillResult{
 			Action:  "unchanged",
 			Content: text,
@@ -762,8 +695,8 @@ func BackfillUserConfigTOML(text, label string) (*BackfillResult, error) {
 	return &BackfillResult{
 		Action:  "updated",
 		Content: updated,
-		Changes: changes,
-		Detail:  strings.Join(changes, "; "),
+		Changes: allChanges,
+		Detail:  strings.Join(allChanges, "; "),
 	}, nil
 }
 

@@ -46,7 +46,6 @@ func findDetectConflicts(flags *pflag.FlagSet) []string {
 		{"--require-specialist-skills", []string{"require-specialist-skills", "no-require-specialist-skills"}},
 		{"--delivery-mode", []string{"delivery-mode"}},
 		{"--require-tests-doc-parity", []string{"require-tests-doc-parity", "no-require-tests-doc-parity"}},
-		{"--recommended-specialist-catalog", []string{"recommended-specialist-catalog"}},
 		{"--real-cases-only", []string{"real-cases-only"}},
 		{"--no-security-audit", []string{"no-security-audit"}},
 		{"--no-performance-audit", []string{"no-performance-audit"}},
@@ -108,7 +107,6 @@ func (a *App) newInitCommand() *cobra.Command {
 		deliveryMode          string
 		requireTestsParity    bool
 		noRequireTestsParity  bool
-		recommendedCatalog    string
 		realCasesOnly         bool
 		noSecurityAudit       bool
 		noPerformanceAudit    bool
@@ -309,7 +307,6 @@ func (a *App) newInitCommand() *cobra.Command {
 			applyChangedBoolPair(flags, "require-specialist-skills", requireSpecialists, "no-require-specialist-skills", noRequireSpecialists, &opts.RequireSpecialistSkills)
 			applyChangedFlag(flags, "delivery-mode", deliveryMode, &opts.DeliveryMode)
 			applyChangedBoolPair(flags, "require-tests-doc-parity", requireTestsParity, "no-require-tests-doc-parity", noRequireTestsParity, &opts.RequireTestsDocParity)
-			applyChangedFlag(flags, "recommended-specialist-catalog", recommendedCatalog, &opts.RecommendedSpecialistCatalog)
 			applyChangedFlag(flags, "real-cases-only", realCasesOnly, &opts.RealCasesOnly)
 			applyChangedInvertedBool(flags, "no-security-audit", noSecurityAudit, &opts.SecurityAudit)
 			applyChangedInvertedBool(flags, "no-performance-audit", noPerformanceAudit, &opts.PerformanceAudit)
@@ -439,15 +436,14 @@ func (a *App) newInitCommand() *cobra.Command {
 	cmd.Flags().StringVar(&deliveryMode, "delivery-mode", "", "Git delivery mode override (pull-request, direct-merge; default: from profile).")
 	cmd.Flags().BoolVar(&requireTestsParity, "require-tests-doc-parity", false, "Enable 1:1 tests doc parity enforcement.")
 	cmd.Flags().BoolVar(&noRequireTestsParity, "no-require-tests-doc-parity", false, "Disable 1:1 tests doc parity enforcement.")
-	cmd.Flags().StringVar(&recommendedCatalog, "recommended-specialist-catalog", config.DefaultSpecialistCatalog, "Optional recommended specialist skills catalog URL (empty string disables).")
 	cmd.Flags().BoolVar(&realCasesOnly, "real-cases-only", false, "Enable the Real Cases Only gate in .maldrek.toml (bar.real_cases_only).")
-	cmd.Flags().BoolVar(&noSecurityAudit, "no-security-audit", false, "Disable automatic security audit triggers in .maldrek.toml (bar.security_audit = false).")
-	cmd.Flags().BoolVar(&noPerformanceAudit, "no-performance-audit", false, "Disable automatic performance audit triggers and perf_prescreen in .maldrek.toml (bar.performance_audit = false).")
+	cmd.Flags().BoolVar(&noSecurityAudit, "no-security-audit", false, "Disable automatic security audit triggers in .maldrek.toml (bar.security_audit_mode = \"off\").")
+	cmd.Flags().BoolVar(&noPerformanceAudit, "no-performance-audit", false, "Disable automatic performance audit triggers and perf_prescreen in .maldrek.toml (bar.performance_audit_mode = \"off\").")
 	cmd.Flags().BoolVar(&noVerifierAudit, "no-verifier-audit", false, "Disable automatic verifier audit triggers in .maldrek.toml (bar.verifier_audit_mode = \"off\").")
 	cmd.Flags().BoolVar(&noReleaseAudit, "no-release-audit", false, "Disable automatic release-manager audit triggers in .maldrek.toml (bar.release_audit_mode = \"off\").")
 	cmd.Flags().BoolVar(&noArchitectHandoff, "no-architect-handoff", false, "Disable Architect-First Spec Handoff in .maldrek.toml (specialists.architect_handoff = \"off\").")
 	cmd.Flags().StringVar(&defaultBranch, "default-branch", "main", "Default repository branch name (default: main).")
-	cmd.Flags().StringVar(&mergeStrategy, "merge-strategy", "no-ff", "Preferred merge strategy after a clean sweep (default: no-ff).")
+	cmd.Flags().StringVar(&mergeStrategy, "merge-strategy", "squash", "Preferred merge strategy after a clean sweep (default: squash).")
 	cmd.Flags().StringVar(&pushPolicy, "push-policy", config.DefaultGitPushPolicy, "Git push timing policy (on-delivery, every-commit; default: on-delivery).")
 	cmd.Flags().Float64Var(&minFreeDiskGB, "min-free-disk-gb", 5.0, "Minimum free disk space in GB (0 disables check; default: 5.0).")
 	cmd.Flags().StringVar(&diskCheckPath, "disk-check-path", "", "Optional explicit filesystem path to check for free disk space.")

@@ -293,15 +293,13 @@ func TestOrchestrationModeMatrixDoctorSkillsSweepPrepConfigAndSync(t *testing.T)
 				t.Errorf("[%s] noreq default empty catalog specialists = %+v, want PASS", mode, noReqSpec)
 			}
 
-			const customCatalog = "https://example.com/custom-catalog"
 			noReqCfg, err := config.Load(ctx, repoNoReq, config.LoadOptions{DisableLocal: true, DisableUser: true})
 			if err != nil {
 				t.Fatalf("[%s] Load(noreq) failed: %v", mode, err)
 			}
-			noReqCfg.RecommendedSpecialistCatalog = customCatalog
 			noReqCfg.Specialists.TailorMissing = "off"
 			if _, err := config.WriteConfig(repoNoReq, noReqCfg, false); err != nil {
-				t.Fatalf("[%s] WriteConfig(noreq custom catalog) failed: %v", mode, err)
+				t.Fatalf("[%s] WriteConfig(noreq tailor_missing=off) failed: %v", mode, err)
 			}
 			noReqCatDoc, err := doctor.RunDoctor(ctx, repoNoReq, doctor.DoctorOptions{
 				HomeDir:     home,
@@ -309,15 +307,11 @@ func TestOrchestrationModeMatrixDoctorSkillsSweepPrepConfigAndSync(t *testing.T)
 				DiskUsageFn: omcAmpleDisk,
 			})
 			if err != nil {
-				t.Fatalf("[%s] RunDoctor(noreq custom catalog) failed: %v", mode, err)
+				t.Fatalf("[%s] RunDoctor(noreq tailor_missing=off) failed: %v", mode, err)
 			}
 			noReqCatSpec := omcFindCheck(t, noReqCatDoc.Checks, "specialists")
-			if mode == "single-agent" {
-				if noReqCatSpec.Status != checks.StatusPass {
-					t.Errorf("[%s] noreq custom catalog specialists = %+v, want PASS", mode, noReqCatSpec)
-				}
-			} else if noReqCatSpec.Status != checks.StatusWarn || !strings.Contains(noReqCatSpec.Detail, customCatalog) {
-				t.Errorf("[%s] noreq custom catalog specialists = %+v, want WARN with custom catalog", mode, noReqCatSpec)
+			if noReqCatSpec.Status != checks.StatusPass {
+				t.Errorf("[%s] noreq tailor_missing=off specialists = %+v, want PASS", mode, noReqCatSpec)
 			}
 
 			// 2. skills list (API + CLI JSON & human)

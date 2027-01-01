@@ -2528,9 +2528,6 @@ func checkSpecialists(
 		if len(problems) > 0 {
 			detail += "; " + strings.Join(problems, "; ")
 		}
-		if cfg.RecommendedSpecialistCatalog != "" {
-			detail += fmt.Sprintf("; optional recommended default: %s", prescreens.SanitizeSubprocessErrorText(cfg.RecommendedSpecialistCatalog))
-		}
 		if opts.AllowMissingSpecialists {
 			return checks.CheckResult{
 				Name:   "specialists",
@@ -2547,24 +2544,6 @@ func checkSpecialists(
 		}
 	}
 
-	if cfg.RecommendedSpecialistCatalog != "" {
-		detail := fmt.Sprintf(
-			"no user-level specialist skills found; optional recommended default: %s",
-			prescreens.SanitizeSubprocessErrorText(cfg.RecommendedSpecialistCatalog),
-		)
-		if routingSummary != "" {
-			detail += "; " + routingSummary
-		}
-		if len(problems) > 0 {
-			detail += "; " + strings.Join(problems, "; ")
-		}
-		return checks.CheckResult{
-			Name:   "specialists",
-			Status: checks.StatusWarn,
-			Detail: skills.SanitizeTerminalText(detail),
-		}
-	}
-
 	if len(problems) > 0 {
 		return checks.CheckResult{
 			Name:   "specialists",
@@ -2573,7 +2552,7 @@ func checkSpecialists(
 		}
 	}
 
-	detail := "no user-level specialist skills found (specialist catalog recommendation disabled; tailor_missing = off)"
+	detail := "no user-level specialist skills found (tailor_missing = off)"
 	if routingSummary != "" {
 		detail += "; " + routingSummary
 	}
@@ -2627,9 +2606,13 @@ func formatOxfordList(items []string) string {
 }
 
 func summarizeMissingBackfillDefaults(changes []string) string {
-	var hasBar, hasGitPushPolicy, hasHygiene, hasWorkflow, hasSpecialists, hasSimplify, hasLegacyCatalog bool
+	var hasBar, hasGitPushPolicy, hasHygiene, hasWorkflow, hasSpecialists, hasSimplify, hasRetiredKeys, hasSchemaHeader bool
 	for _, c := range changes {
 		switch {
+		case strings.Contains(c, "retired key") || strings.Contains(c, "migrated bar."):
+			hasRetiredKeys = true
+		case strings.Contains(c, "#:schema"):
+			hasSchemaHeader = true
 		case strings.Contains(c, "[maldrek.bar]") || strings.Contains(c, "[stewardkit.bar]") || strings.Contains(c, "bar."):
 			hasBar = true
 		case strings.Contains(c, "[maldrek.git]") || strings.Contains(c, "[stewardkit.git]") || strings.Contains(c, "git.push_policy"):
@@ -2642,8 +2625,6 @@ func summarizeMissingBackfillDefaults(changes []string) string {
 			hasSpecialists = true
 		case strings.Contains(c, "[maldrek.simplify]") || strings.Contains(c, "[stewardkit.simplify]") || strings.Contains(c, "simplify."):
 			hasSimplify = true
-		case strings.Contains(c, "recommended_specialist_catalog"):
-			hasLegacyCatalog = true
 		}
 	}
 	var sections []string
@@ -2665,13 +2646,24 @@ func summarizeMissingBackfillDefaults(changes []string) string {
 	if hasSimplify {
 		sections = append(sections, "[maldrek.simplify]")
 	}
+	var extras []string
+	if hasRetiredKeys {
+		extras = append(extras, "retired keys")
+	}
+	if hasSchemaHeader {
+		extras = append(extras, "missing #:schema header")
+	}
 	switch {
-	case len(sections) > 0 && hasLegacyCatalog:
-		return fmt.Sprintf("missing %s defaults (and uses legacy recommended_specialist_catalog default)", formatOxfordList(sections))
+	case len(sections) > 0 && len(extras) > 0:
+		return fmt.Sprintf("missing %s defaults (and %s)", formatOxfordList(sections), formatOxfordList(extras))
 	case len(sections) > 0:
 		return fmt.Sprintf("missing %s defaults", formatOxfordList(sections))
-	case hasLegacyCatalog:
-		return "uses legacy recommended_specialist_catalog default"
+	case hasRetiredKeys && hasSchemaHeader:
+		return "contains retired keys and missing #:schema header"
+	case hasRetiredKeys:
+		return "contains retired config keys"
+	case hasSchemaHeader:
+		return "missing #:schema header"
 	default:
 		return "missing config defaults"
 	}

@@ -89,7 +89,6 @@ func (a *App) newUserConfigInitCommand() *cobra.Command {
 		orchestrationMode       string
 		requireSpecialists      bool
 		noRequireSpecialists    bool
-		recommendedCatalog      string
 		deliveryMode            string
 		pushPolicy              string
 		timezone                string
@@ -144,7 +143,6 @@ func (a *App) newUserConfigInitCommand() *cobra.Command {
 			applyChangedBoolPair(flags, "require-specialist-skills", requireSpecialists, "no-require-specialist-skills", noRequireSpecialists, &opts.RequireSpecialistSkills)
 			applyChangedFlag(flags, "delivery-mode", deliveryMode, &opts.DeliveryMode)
 			applyChangedFlag(flags, "push-policy", pushPolicy, &opts.PushPolicy)
-			applyChangedFlag(flags, "recommended-specialist-catalog", recommendedCatalog, &opts.RecommendedSpecialistCatalog)
 			applyChangedFlag(flags, "tailor-missing", tailorMissing, &opts.SpecialistsTailorMissing)
 			applyChangedFlag(flags, "model-routing", modelRouting, &opts.SpecialistsModelRouting)
 			applyChangedFlag(flags, "coordinator-model-routing", coordinatorModelRouting, &opts.SpecialistsCoordinatorModelRouting)
@@ -179,7 +177,6 @@ func (a *App) newUserConfigInitCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&noRequireSpecialists, "no-require-specialist-skills", false, "Disable requiring user-level specialist skills for Global Mode.")
 	cmd.Flags().StringVar(&deliveryMode, "delivery-mode", "", "Default Global Mode git delivery mode (pull-request, direct-merge).")
 	cmd.Flags().StringVar(&pushPolicy, "push-policy", config.DefaultGitPushPolicy, "Preferred git push timing policy (on-delivery, every-commit; default: on-delivery).")
-	cmd.Flags().StringVar(&recommendedCatalog, "recommended-specialist-catalog", config.DefaultSpecialistCatalog, "Optional recommended specialist skills catalog URL (empty string disables).")
 	cmd.Flags().StringVar(&timezone, "timezone", "local", "Preferred timezone ('local' or IANA name; default: local).")
 	cmd.Flags().StringVar(&clockFormat, "clock-format", "12h", "Preferred clock format (default: 12h).")
 	cmd.Flags().Float64Var(&minFreeDiskGB, "min-free-disk-gb", 5.0, "Minimum free disk space in GB (0 disables check; default: 5.0).")
@@ -297,7 +294,7 @@ func (a *App) newUserConfigBackfillCommand() *cobra.Command {
 	)
 	cmd := a.newUserConfigSubcommand(
 		"backfill",
-		"Surgically backfill missing [maldrek.bar] audit defaults, [maldrek.git].push_policy, [maldrek.specialists], and [maldrek.simplify] defaults and legacy catalog in user config.toml.",
+		"Surgically backfill missing [maldrek.bar] audit defaults, [maldrek.git].push_policy, [maldrek.specialists], and [maldrek.simplify] defaults, remove retired keys, and ensure the #:schema header in user config.toml.",
 		"Output result as JSON.",
 		&common,
 		func(_ *cobra.Command, homeDir string) error {

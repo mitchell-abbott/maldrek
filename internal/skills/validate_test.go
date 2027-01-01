@@ -2109,14 +2109,14 @@ func TestSkillsMarshalJSONHardening(t *testing.T) {
 	}, []string{`"harnesses_scanned":[]`, `"warnings":[]`, `"matches":[]`, htmlExpr})
 
 	assertHardenedJSON(t, "DiffMatchJSONPayload", DiffMatchJSONPayload{
-		OK:                           true,
-		Files:                        nil,
-		HarnessesScanned:             nil,
-		Warnings:                     nil,
-		Domains:                      nil,
-		UnmatchedDomains:             nil,
-		TailorRequiredDomains:        nil,
-		RecommendedSpecialistCatalog: fakeURL + " " + htmlExpr,
+		OK:                    true,
+		Files:                 nil,
+		HarnessesScanned:      nil,
+		Warnings:              nil,
+		Domains:               nil,
+		UnmatchedDomains:      nil,
+		TailorRequiredDomains: nil,
+		BaseRef:               String(fakeURL + " " + htmlExpr),
 	}, []string{`"files":[]`, `"domains":[]`, `"unmatched_domains":[]`, `"tailor_required_domains":[]`, htmlExpr})
 
 	assertHardenedJSON(t, "SecurityTrigger", SecurityTrigger{

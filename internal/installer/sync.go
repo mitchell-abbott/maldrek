@@ -234,6 +234,13 @@ func SyncRepo(ctx context.Context, repoRoot string, opts SyncOptions) (*SyncRepo
 		cfg          *config.Config
 	)
 
+	migAction := func() string {
+		if opts.DryRun {
+			return "would_migrate"
+		}
+		return "migrated"
+	}
+
 	if opts.BackfillHarnesses || opts.BackfillConfig {
 		var (
 			rawText   string
@@ -252,6 +259,26 @@ func SyncRepo(ctx context.Context, repoRoot string, opts SyncOptions) (*SyncRepo
 		currentText := rawText
 		modified := false
 		cfg = loadedCfg
+
+		if !opts.BackfillConfig {
+			migRes, err := config.MigrateProjectConfigTOML(currentText, config.ConfigFilename)
+			if err != nil {
+				return nil, err
+			}
+			if migRes.Config != nil {
+				cfg = migRes.Config
+			}
+			if migRes.Action == "updated" {
+				currentText = migRes.Content
+				modified = true
+				legacyActions = append(legacyActions, LegacyRepoMigrationAction{
+					Source: config.ConfigFilename,
+					Target: config.ConfigFilename,
+					Action: migAction(),
+					Detail: migRes.Detail,
+				})
+			}
+		}
 
 		if opts.BackfillHarnesses {
 			plan, err := planHarnessesBackfillText(currentText, cfg)
@@ -289,6 +316,34 @@ func SyncRepo(ctx context.Context, repoRoot string, opts SyncOptions) (*SyncRepo
 		}
 	} else if opts.Config != nil {
 		cfg = opts.Config
+	} else if !opts.Check {
+		var rawText string
+		if migratedTOML != "" {
+			rawText = migratedTOML
+			cfg = migratedCfg
+		} else {
+			var rerr error
+			rawText, cfg, rerr = readProjectConfigForBackfill(root)
+			if rerr != nil {
+				return nil, rerr
+			}
+		}
+		migRes, err := config.MigrateProjectConfigTOML(rawText, config.ConfigFilename)
+		if err != nil {
+			return nil, err
+		}
+		if migRes.Config != nil {
+			cfg = migRes.Config
+		}
+		if migRes.Action == "updated" {
+			bfBytes = []byte(migRes.Content)
+			legacyActions = append(legacyActions, LegacyRepoMigrationAction{
+				Source: config.ConfigFilename,
+				Target: config.ConfigFilename,
+				Action: migAction(),
+				Detail: migRes.Detail,
+			})
+		}
 	} else if migratedCfg != nil {
 		cfg = migratedCfg
 	} else {
@@ -304,6 +359,25 @@ func SyncRepo(ctx context.Context, repoRoot string, opts SyncOptions) (*SyncRepo
 			return nil, err
 		}
 		cfg = loaded
+	}
+
+	var localMigBytes []byte
+	if !opts.Check && opts.Config == nil {
+		if localAbs, lerr := fsutil.EnsureContained(root, config.LocalConfigFilename); lerr == nil {
+			if info, serr := os.Lstat(localAbs); serr == nil && info.Mode().IsRegular() {
+				if localRaw, rerr := fsutil.ReadRegularUTF8InRoot(root, config.LocalConfigFilename, config.MaxConfigBytes); rerr == nil {
+					if localRes, merr := config.MigrateLocalConfigTOML(localRaw, config.LocalConfigFilename); merr == nil && localRes.Action == "updated" {
+						localMigBytes = []byte(localRes.Content)
+						legacyActions = append(legacyActions, LegacyRepoMigrationAction{
+							Source: config.LocalConfigFilename,
+							Target: config.LocalConfigFilename,
+							Action: migAction(),
+							Detail: localRes.Detail,
+						})
+					}
+				}
+			}
+		}
 	}
 
 	if cfg != nil && cfg.Mode == config.ModeExcluded {
@@ -363,6 +437,11 @@ func SyncRepo(ctx context.Context, repoRoot string, opts SyncOptions) (*SyncRepo
 
 	if !opts.DryRun && len(bfBytes) > 0 {
 		if err := fsutil.WriteFileAtomicInRoot(root, config.ConfigFilename, bfBytes, 0); err != nil {
+			return nil, &config.ConfigError{Msg: err.Error(), Err: err}
+		}
+	}
+	if !opts.DryRun && len(localMigBytes) > 0 {
+		if err := fsutil.WriteFileAtomicInRoot(root, config.LocalConfigFilename, localMigBytes, 0o600); err != nil {
 			return nil, &config.ConfigError{Msg: err.Error(), Err: err}
 		}
 	}

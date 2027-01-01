@@ -67,9 +67,8 @@ Maldrek checks for newer releases quietly in the background and shows a gentle r
 
     1. Detect every installed `maldrek` / `stewardkit` channel on this machine (`install.sh` / `~/.local/bin`, `install.ps1`, `go install`, `mise`, optional Homebrew tap, or `npx skills add`) and upgrade whichever CLI install(s) exist to the latest release.
     2. Verify `maldrek --version` reflects the new release.
-    3. Run `maldrek install-global` (adding `--with-global-rules` if global rules were previously installed) to refresh the global plugin, standing rules, bundled workflow skills, and user-level hooks.
-    4. Check `maldrek user-config path`—if a user config file exists, ask me to run `maldrek user-config backfill` in my own terminal if Maldrek's config-protection guardrail prevents you from editing config files directly, so new defaults are added without touching my custom values.
-    5. Run `maldrek doctor` and report the upgraded version, refreshed AI coding tools, and any warnings.
+    3. Run `maldrek install-global` (adding `--with-global-rules` if global rules were previously installed) to refresh the global plugin, standing rules, bundled workflow skills, and user-level hooks—this also automatically migrates your user config, cleans retired keys, and adds the `#:schema` header.
+    4. Run `maldrek doctor` and report the upgraded version, refreshed AI coding tools, and any warnings.
     ```
   </TabItem>
   <TabItem label="Upgrade & Sync a Repo">
@@ -80,7 +79,7 @@ Maldrek checks for newer releases quietly in the background and shows a gentle r
 
     1. Verify `maldrek --version`, run `maldrek config` (checking orchestration mode, workflow checks, specialist skill storage, and any out-of-sync warnings), and create a clean feature branch off my default branch.
     2. If strict workflow tracking is enabled, initialize the branch workflow (`maldrek workflow init --mode detailed`), share a concise plan for my confirmation, and advance to implementation before running `maldrek sync`.
-    3. Run `maldrek sync --backfill-harnesses --backfill-config` to refresh managed rule blocks, Git/tool hooks, specialist skill version/hash metadata (preserving specialist skill instructions and timestamps), and config defaults while preserving my custom instructions, comments, and line endings.
+    3. Run `maldrek sync --backfill-harnesses --backfill-config` to refresh managed rule blocks, Git/tool hooks, specialist skill version/hash metadata (preserving specialist skill instructions and timestamps), clean retired keys, add the `#:schema` header, and add optional new config defaults while preserving my custom instructions, comments, and line endings.
     4. If Maldrek's config-protection guardrail prevents you from editing TOML files directly, pause and give me the exact command or edit to run in my own terminal.
     5. Check `.github/workflows/maldrek-ci.yml` with `maldrek scaffold-ci --check` (passing the same generation flags like `--with-check-bar` if used) if present, then verify `maldrek sync --check`, `maldrek doctor`, `maldrek check-bar`, and (if enabled) `maldrek check-tests`.
     6. Run `maldrek-sweep` and open a PR or merge using the configured delivery mode (`pull-request` or `direct-merge`).

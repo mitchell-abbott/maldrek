@@ -371,8 +371,8 @@ func TestInitRepoProfilesTeamAuditsCIAndPerBranchFindings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strictCfg.Bar.SecurityAudit || strictCfg.Bar.PerformanceAudit {
-		t.Errorf("expected security_audit=false and performance_audit=false")
+	if strictCfg.Bar.SecurityAuditMode != "off" || strictCfg.Bar.PerformanceAuditMode != "off" {
+		t.Errorf("expected security_audit_mode=off and performance_audit_mode=off, got %q / %q", strictCfg.Bar.SecurityAuditMode, strictCfg.Bar.PerformanceAuditMode)
 	}
 
 	// Re-init without --force fails closed
@@ -1211,9 +1211,10 @@ func TestSyncRepoBackfillConfigAndHarnessesComposition(t *testing.T) {
 		t.Fatal(err)
 	}
 	rewritten := string(rewrittenBytes)
-	if !strings.Contains(rewritten, "# Keep header\r\n") ||
+	if !strings.Contains(rewritten, "#:schema "+config.SchemaURLProject+"\r\n") ||
+		!strings.Contains(rewritten, "# Keep header\r\n") ||
 		!strings.Contains(rewritten, "harnesses = \"all\" # legacy\r\n") ||
-		!strings.Contains(rewritten, "recommended_specialist_catalog = \"\" # legacy cat\r\n") ||
+		strings.Contains(rewritten, "recommended_specialist_catalog") ||
 		!strings.Contains(rewritten, "\r\n[maldrek.specialists]\r\ntailor_missing = \"auto\"\r\n") {
 		t.Errorf("combined backfill did not preserve CRLF/comments or apply both migrations:\n%q", rewritten)
 	}
@@ -1570,10 +1571,10 @@ func TestCheckCanonicalRulesDuplicationStrictModesAndSymlinks(t *testing.T) {
 			t.Fatalf("read generated %s: %v", config.ConfigFilename, err)
 		}
 		tomlText := string(tomlBytes)
-		if !strings.Contains(tomlText, `security_audit = false`) || !strings.Contains(tomlText, `security_audit_mode = "off"`) || strings.Contains(tomlText, `security_audit_mode = "auto"`) {
+		if strings.Contains(tomlText, `security_audit =`) || !strings.Contains(tomlText, `security_audit_mode = "off"`) || strings.Contains(tomlText, `security_audit_mode = "auto"`) {
 			t.Errorf("InitRepo wrote contradictory security_audit_mode:\n%s", tomlText)
 		}
-		if !strings.Contains(tomlText, `performance_audit = false`) || !strings.Contains(tomlText, `performance_audit_mode = "off"`) || strings.Contains(tomlText, `performance_audit_mode = "auto"`) {
+		if strings.Contains(tomlText, `performance_audit =`) || !strings.Contains(tomlText, `performance_audit_mode = "off"`) || strings.Contains(tomlText, `performance_audit_mode = "auto"`) {
 			t.Errorf("InitRepo wrote contradictory performance_audit_mode:\n%s", tomlText)
 		}
 

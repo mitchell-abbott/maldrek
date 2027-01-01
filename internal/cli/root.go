@@ -72,8 +72,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 // version, dry-run, uninstall-repo, or install-global), it silently heals
 // legacy user-level installations only when legacy artifacts or hooks exist.
 func RunWithProgram(argv0 string, args []string, stdout, stderr io.Writer) int {
+	parsed := parseLegacyInvocationArgs(args)
 	if hooks.IsLegacyInvocation(argv0) {
-		parsed := parseLegacyInvocationArgs(args)
 		if parsed.shouldHeal {
 			healOpts := hooks.LegacyHealOptions{
 				HomeDir:  parsed.homeFlag,
@@ -86,15 +86,22 @@ func RunWithProgram(argv0 string, args []string, stdout, stderr io.Writer) int {
 			}
 		}
 	}
+	if parsed.shouldAutoMigrate && os.Getenv("MALDREK_NO_AUTO_MIGRATE") != "1" {
+		config.AutoMigratePersonalConfigs(config.AutoMigrateOptions{
+			ResolveOptions: config.ResolveOptions{HomeDir: parsed.homeFlag},
+			RepoRoot:       resolveLegacyHealRepoRootPureFS(parsed),
+		})
+	}
 	return NewApp(stdout, stderr).Execute(args)
 }
 
 type legacyInvocationArgs struct {
-	shouldHeal bool
-	asJSON     bool
-	homeFlag   string
-	repoFlag   string
-	positional []string
+	shouldHeal        bool
+	shouldAutoMigrate bool
+	asJSON            bool
+	homeFlag          string
+	repoFlag          string
+	positional        []string
 }
 
 var legacyValueTakingFlags = map[string]bool{
@@ -172,6 +179,7 @@ func parseLegacyInvocationArgs(args []string) legacyInvocationArgs {
 	sub := ""
 	skip := false
 	hasUninstall := false
+	hasReadOnlyFlag := false
 	for i := 0; i < len(args); i++ {
 		tok := args[i]
 		if tok == "--" {
@@ -184,6 +192,13 @@ func parseLegacyInvocationArgs(args []string) legacyInvocationArgs {
 		if tok == "--dry-run" || strings.HasPrefix(tok, "--dry-run=") {
 			if b, ok := parseLegacyBoolFlag(tok); ok && b {
 				skip = true
+			}
+			continue
+		}
+		if tok == "--check" || strings.HasPrefix(tok, "--check=") ||
+			tok == "--detect" || strings.HasPrefix(tok, "--detect=") {
+			if b, ok := parseLegacyBoolFlag(tok); ok && b {
+				hasReadOnlyFlag = true
 			}
 			continue
 		}
@@ -235,6 +250,14 @@ func parseLegacyInvocationArgs(args []string) legacyInvocationArgs {
 			parsed.shouldHeal = false
 		default:
 			parsed.shouldHeal = true
+		}
+		if !hasReadOnlyFlag {
+			switch sub {
+			case "", "help", "completion", "uninstall-repo", "install-global", "user-config", "hooks":
+				parsed.shouldAutoMigrate = false
+			default:
+				parsed.shouldAutoMigrate = true
+			}
 		}
 	}
 	return parsed

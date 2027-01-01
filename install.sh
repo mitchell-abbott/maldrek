@@ -359,6 +359,10 @@ main() {
   if [ -d "$DEST_BIN" ]; then
     die "destination path is a directory: ${DEST_BIN}"
   fi
+  HAD_EXISTING_MALDREK=0
+  if [ -e "$DEST_BIN" ] || [ -L "$DEST_BIN" ]; then
+    HAD_EXISTING_MALDREK=1
+  fi
 
   STAGE_BIN="$(mktemp "${INSTALL_DIR}/.maldrek.tmp.XXXXXX")"
   cp "$EXTRACTED_BIN" "$STAGE_BIN"
@@ -370,6 +374,7 @@ main() {
   printf 'Installed %s to %s\n' "$INSTALLED_VER" "$DEST_BIN"
 
   # Existing legacy stewardkit install migration (never runs on fresh installs).
+  RAN_INSTALL_GLOBAL=0
   LEGACY_BIN=""
   if [ -e "${INSTALL_DIR}/stewardkit" ] || [ -L "${INSTALL_DIR}/stewardkit" ]; then
     LEGACY_BIN="${INSTALL_DIR}/stewardkit"
@@ -397,7 +402,13 @@ main() {
         printf 'Note: legacy stewardkit binary at %s is in an unwritable directory (%s); update or uninstall it manually (e.g. brew upgrade).\n' "$LEGACY_BIN" "$LEGACY_DIR"
       fi
       "$DEST_BIN" install-global --mode copy
+      RAN_INSTALL_GLOBAL=1
     fi
+  fi
+
+  # Upgrade of an existing maldrek install: refresh global assets & migrate user config once.
+  if [ "$HAD_EXISTING_MALDREK" -eq 1 ] && [ "$RAN_INSTALL_GLOBAL" -eq 0 ]; then
+    "$DEST_BIN" install-global --mode copy
   fi
 
   case ":${PATH:-}:" in

@@ -1528,10 +1528,9 @@ type PresetMatchResult struct {
 	CoordinatorModelRouting      string                           `json:"coordinator_model_routing,omitempty"`
 	CoordinatorAckPause          string                           `json:"coordinator_ack_pause,omitempty"`
 	Domains                      []DomainSkillMatchJSON           `json:"domains"`
-	UnmatchedDomains             []string                         `json:"unmatched_domains"`
-	RequireSpecialistSkills      bool                             `json:"require_specialist_skills"`
-	RecommendedSpecialistCatalog string                           `json:"recommended_specialist_catalog"`
-	PauseRequired                bool                             `json:"pause_required"`
+	UnmatchedDomains          []string                         `json:"unmatched_domains"`
+	RequireSpecialistSkills   bool                             `json:"require_specialist_skills"`
+	PauseRequired             bool                             `json:"pause_required"`
 	OrchestrationMode            string                           `json:"orchestration_mode"`
 	TailorMissing                string                           `json:"tailor_missing"`
 	Storage                      string                           `json:"storage"`
@@ -1576,10 +1575,9 @@ func (r PresetMatchResult) RedactedCopy() PresetMatchResult {
 		CoordinatorModelRouting:      prescreens.RedactSecretsInText(r.CoordinatorModelRouting),
 		CoordinatorAckPause:          prescreens.RedactSecretsInText(r.CoordinatorAckPause),
 		Domains:                      domains,
-		UnmatchedDomains:             prescreens.RedactStringSlice(r.UnmatchedDomains),
-		RequireSpecialistSkills:      r.RequireSpecialistSkills,
-		RecommendedSpecialistCatalog: prescreens.RedactSecretsInText(r.RecommendedSpecialistCatalog),
-		PauseRequired:                r.PauseRequired,
+		UnmatchedDomains:          prescreens.RedactStringSlice(r.UnmatchedDomains),
+		RequireSpecialistSkills:   r.RequireSpecialistSkills,
+		PauseRequired:             r.PauseRequired,
 		OrchestrationMode:            prescreens.RedactSecretsInText(r.OrchestrationMode),
 		TailorMissing:                prescreens.RedactSecretsInText(r.TailorMissing),
 		Storage:                      prescreens.RedactSecretsInText(r.Storage),
@@ -1905,10 +1903,9 @@ func MatchSkillsForPresetOrDomains(
 		CoordinatorModelRouting:      strings.TrimSpace(cfg.Specialists.CoordinatorModelRouting),
 		CoordinatorAckPause:          cfg.EffectiveCoordinatorAckPause(),
 		Domains:                      rj.Domains,
-		UnmatchedDomains:             rj.UnmatchedDomains,
-		RequireSpecialistSkills:      rj.RequireSpecialistSkills,
-		RecommendedSpecialistCatalog: rj.RecommendedSpecialistCatalog,
-		PauseRequired:                rj.PauseRequired,
+		UnmatchedDomains:          rj.UnmatchedDomains,
+		RequireSpecialistSkills:   rj.RequireSpecialistSkills,
+		PauseRequired:             rj.PauseRequired,
 		OrchestrationMode:            rj.OrchestrationMode,
 		TailorMissing:                rj.TailorMissing,
 		Storage:                      rj.Storage,

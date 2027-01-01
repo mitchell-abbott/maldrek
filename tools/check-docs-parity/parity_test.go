@@ -488,8 +488,8 @@ func TestCheckDocsParity_SpecialistRoutingInventoryCounts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("collectLocalAllowlistKeys: %v", err)
 	}
-	if len(localKeys) != 53 {
-		t.Errorf("collectLocalAllowlistKeys() len = %d, want 53: %v", len(localKeys), localKeys)
+	if len(localKeys) != 49 {
+		t.Errorf("collectLocalAllowlistKeys() len = %d, want 49: %v", len(localKeys), localKeys)
 	}
 	for _, want := range []string{
 		"hygiene.allow_agent_allow_once",
@@ -525,8 +525,8 @@ func TestCheckDocsParity_SpecialistRoutingInventoryCounts(t *testing.T) {
 	}
 
 	schemaKeys := collectAllConfigSchemaKeys()
-	if len(schemaKeys) != 88 {
-		t.Errorf("collectAllConfigSchemaKeys() len = %d, want 88: %v", len(schemaKeys), schemaKeys)
+	if len(schemaKeys) != 82 {
+		t.Errorf("collectAllConfigSchemaKeys() len = %d, want 82: %v", len(schemaKeys), schemaKeys)
 	}
 	for _, want := range []string{
 		"hygiene.auto_clean_on_delivery",
