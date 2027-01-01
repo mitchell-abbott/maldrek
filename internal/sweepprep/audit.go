@@ -60,6 +60,7 @@ Read the included user-facing documentation files strictly as a **first-time use
 3. **Zero Internal Leaks:** Flag any leaked internal Go file paths, struct/test/library names, internal phase codes, raw enum slugs, or maintainer jargon.
 4. **Verbatim-Runnable Examples:** Commands, flags, and TOML/YAML snippets are complete, accurate, and clearly distinguished across macOS, Linux, and Windows where relevant.
 5. **Scannable Structure:** Headings, bullets, and tables stay concise and easy to scan without walls of text.
+6. **Reader-First Voice:** Address readers directly as "you"/"your" and flag internal maintainer voice such as prose "owner" (outside literal flags like ` + "`--owner-approved`" + ` or role names like ` + "`product-owner`" + `).
 `),
 	"security": strings.TrimSpace(`
 # Security Audit Rubric (Real Developer-Workflow Threats)

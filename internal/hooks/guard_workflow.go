@@ -718,7 +718,7 @@ func evaluateWorkflowStateWithLoaded(
 		if !state.PlanConfirmed && wf.PlanConfirmation != "off" {
 			return blockOrWarn(
 				sweepreceipt.ErrCodeWorkflowTransitionDenied,
-				fmt.Sprintf("branch %q is in S1 awaiting owner plan confirmation; once owner approves in chat, run 'maldrek workflow confirm --owner-approved' directly (agent-runnable) and advance to S3/S4 before coding", safeBranch),
+				fmt.Sprintf("branch %q is in S1 awaiting user plan confirmation; once the user approves in chat, run 'maldrek workflow confirm --owner-approved' directly (agent-runnable) and advance to S3/S4 before coding", safeBranch),
 			)
 		}
 		return blockOrWarn(
@@ -1248,7 +1248,7 @@ func checkPreCommitWorkflowStateWithBranch(
 			return &checks.CheckResult{
 				Name:   "workflow_state",
 				Status: failStatus,
-				Detail: fmt.Sprintf("branch %q is in S1 awaiting plan confirmation; once owner approves in chat, run 'maldrek workflow confirm --owner-approved' directly (agent-runnable)", prescreens.RedactSecretsInText(branch)),
+				Detail: fmt.Sprintf("branch %q is in S1 awaiting plan confirmation; once the user approves in chat, run 'maldrek workflow confirm --owner-approved' directly (agent-runnable)", prescreens.RedactSecretsInText(branch)),
 			}
 		}
 		return &checks.CheckResult{
@@ -1410,7 +1410,7 @@ func checkPrePushWorkflowState(
 			addProblem(enforceSM, fmt.Sprintf("%s: workflow is in pre-ready phase S0 (SESSION_INIT)", prescreens.RedactSecretsInText(branch)))
 		case sweepreceipt.WorkflowPhaseS1:
 			if (!state.PlanConfirmed || state.PlanConfirmPending) && wf.PlanConfirmation != "off" {
-				addProblem(enforceSM, fmt.Sprintf("%s: workflow is in S1 awaiting owner plan confirmation", prescreens.RedactSecretsInText(branch)))
+				addProblem(enforceSM, fmt.Sprintf("%s: workflow is in S1 awaiting user plan confirmation", prescreens.RedactSecretsInText(branch)))
 			} else {
 				addProblem(enforceSM, fmt.Sprintf("%s: workflow is in pre-ready phase S1", prescreens.RedactSecretsInText(branch)))
 			}

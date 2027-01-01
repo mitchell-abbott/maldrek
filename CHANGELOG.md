@@ -30,7 +30,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - **CI Multi-Label Concurrency Race** — Removed `labeled`/`unlabeled` triggers from `.github/workflows/ci.yml`, serialized `.github/workflows/pr-target-branch.yml` concurrency (`cancel-in-progress: false`), and added live `gh api` PR label lookup (with payload fallback and UTF-8 Windows stream decoding) so multi-label PR creation no longer cancels active or newest CI runs.
-- **Agent-Runnable `workflow confirm` Clarity** — Clarified CLI hints, guard messages, skills, coordinator guidance, and user docs so AI assistants run `maldrek workflow confirm --owner-approved` directly after owner chat approval instead of asking users to run it in their terminal.
+- **Agent-Runnable `workflow confirm` Clarity & Reader-First Docs Guard** — Clarified CLI hints, guard messages, skills, coordinator guidance, and user docs so AI assistants run `maldrek workflow confirm --owner-approved` directly after you approve the plan in chat instead of asking you to run it in your terminal; extended `check-docs-parity` (`no_internal_leaks`) and the built-in `docs-clarity` rubric to flag internal maintainer voice across user-facing docs and `CHANGELOG.md` `[Unreleased]`.
 - **`S10` Exempt `nits` Writes & CLI Flag Parity** — Unified all hook and CLI value-flag scanners onto a single canonical registry locked against the live Cobra command tree (fixing `--location`, `--issue`, and other omitted non-bool flags that caused `maldrek nits add` to be blocked in `S10`) and normalized trailing `/**` and `/*` directory globs in `bar.exempt_review_files`.
 
 ## [3.0.2] - 2026-12-31
