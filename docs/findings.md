@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/standard-zero-friction-guards` | — | Completed (Dec 30, 2026, 11:11 PM CST) | v3.0.2 zero-halt backfilled standard profile, config-driven anti-tamper/protected-files/lead-delegation/architect-spec guards, branch-scoped strict protected-file approvals, standing standalone-command and lockfile hygiene rules, legacy .gitignore/.gitattributes/docs migration cleanup, and R1-12 cache-storage specialist-author workflow fix — 3-round 7-pass sweep clean (0C/0H/0M/0L security & performance) |
+| `fix/ci-multi-label-concurrency-race` | — | Completed (Jan 1, 2027, 3:41 PM CST) | CI multi-label concurrency race fix Round 1 frozen 4-pass sweep clean (0 kept findings across code-review, security-audit 0/0/0/0, refactoring, and independent triage) |
 
 ## Active Branch Steps & Kept Findings
 
@@ -73,6 +73,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Merged (CT) | Merge Commit | Summary |
 | --- | --- | --- | --- | --- |
+| `fix/ci-multi-label-concurrency-race` | — | Jan 1, 2027, 3:41 PM CST | — | CI multi-label concurrency race fix Round 1 frozen 4-pass sweep clean (0 kept findings across code-review, security-audit 0/0/0/0, refactoring, and independent triage) |
 | `feat/standard-zero-friction-guards` | — | Dec 30, 2026, 11:11 PM CST | — | v3.0.2 zero-halt backfilled standard profile, config-driven anti-tamper/protected-files/lead-delegation/architect-spec guards, branch-scoped strict protected-file approvals, standing standalone-command and lockfile hygiene rules, legacy .gitignore/.gitattributes/docs migration cleanup, and R1-12 cache-storage specialist-author workflow fix — 3-round 7-pass sweep clean (0C/0H/0M/0L security & performance) |
 | `fix/legacy-ci-and-precommit-migration` | Dec 30, 2026, 7:11 PM CST | Dec 30, 2026, 7:48 PM CST | — | Complete turnkey v2-to-v3 legacy migration across CI, pre-commit, all 19 harnesses/13 repo hooks, 15 global-rule targets, specialists/Gate D deadlock fix, doctor diagnostics, and zero-caveat README prompts |
 | `fix/v3-prerelease-security-hardening` | Dec 30, 2026, 4:37 PM CST | Dec 30, 2026, 5:29 PM CST | — | Remediated all 14 triaged v3.0.0 pre-release security findings and stale PR #534 doc descriptions; cleared Round 2 frozen 7-pass sweep (0/0/0/0) and 12-lane main..HEAD security re-audit (0 Critical \| 0 High \| 0 Medium \| 0 Low). |
