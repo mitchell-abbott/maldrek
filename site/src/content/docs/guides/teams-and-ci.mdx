@@ -1,0 +1,129 @@
+---
+title: Teams & CI
+description: Scale AI coding agents across teams with conflict-free docs, GitHub Actions CI, pre-commit hooks, and clean repository removal.
+---
+
+import { Tabs, TabItem, Steps, Aside } from '@astrojs/starlight/components';
+
+When several developers and AI agents ship pull requests at the same time, single-file docs turn into merge-conflict magnets. Maldrek's team layout, CI scaffolding, and staging guards keep parallel work smooth.
+
+```bash title="Initialize a multi-developer repository"
+maldrek init --team --update-gitignore --update-gitattributes --scaffold-docs
+```
+
+- **`--team`** — switches to a multi-developer layout with folder-based docs and PR-first tracking.
+- **`--update-gitignore`** — adds local/private Maldrek entries (like `.maldrek.local.toml`) so they are never committed by mistake.
+- **`--update-gitattributes`** — configures union merging on nits (optional style notes) so concurrent appends merge cleanly.
+- **`--scaffold-docs`** — creates starter Markdown templates for missing workflow docs (intent, architecture, nits, plus a test index doc when test-doc parity is enabled) that you or your AI agent (`maldrek-init`) can then fill in from your codebase.
+
+## Avoiding merge conflicts with `--team`
+
+Passing `--team` alongside `--update-gitattributes` configures your repository for parallel PRs:
+
+- **Directory-based docs (`--team`):** Switches `docs/intent.md`, `docs/how-it-works.md`, and `docs/tests.md` into folders (`docs/decisions/`, `docs/architecture/`, `docs/tests/`) so separate features touch separate files.
+- **Union-merged nits (`--update-gitattributes`):** Adds `<nits_dir>/*.md merge=union` to `.gitattributes`, telling git to keep lines added on both branches instead of raising a merge conflict when two PRs append nits at the same time.
+- **PR-first tracking:** Sets `git.delivery_mode = "pull-request"` and clears the single-file findings ledger (`docs.findings = ""`). Teams that still want committed sweep logs can pass `--docs-findings docs/findings` for one file per active branch.
+
+## GitHub Actions CI
+
+Generate a SHA-pinned, least-privilege `.github/workflows/maldrek-ci.yml` that downloads and SHA-256-verifies the static `maldrek` binary directly from GitHub Releases. On pull requests, it checks that synced `AGENTS.md` / `CLAUDE.md` rule blocks match `.maldrek.toml`, verifies your test index doc when enabled, runs `maldrek doctor`, and optionally runs `maldrek check-bar` (your Quality Bar checks; see [Code Review & Quality Bar](../code-review-and-quality-bar/)).
+
+```bash title="Scaffold CI with Bar checks included"
+maldrek scaffold-ci --with-check-bar
+```
+
+```bash title="Check whether an existing workflow has drifted"
+maldrek scaffold-ci --with-check-bar --check
+```
+
+Pass the same generation flags (such as `--with-check-bar` or `--pin-version`) with `--check` that you used when scaffolding the workflow.
+
+<Aside type="note" title="Headless CI runners">
+`maldrek scaffold-ci` already includes `--allow-missing-specialists` automatically in the generated workflow. Only pass `--allow-missing-specialists` manually when running `maldrek doctor` in a custom CI workflow where `require_specialist_skills = true` and `tailor_missing = "off"`, since runners do not carry personal home-directory skills.
+</Aside>
+
+## Using pre-commit hooks
+
+If you use the [`pre-commit`](https://pre-commit.com) framework, add these hooks to `.pre-commit-config.yaml` (using the installed `maldrek` binary on your `PATH`). Replace `vX.Y.Z` with the latest tag from GitHub Releases:
+
+```yaml title=".pre-commit-config.yaml"
+repos:
+  - repo: https://github.com/mitchell-abbott/maldrek
+    rev: vX.Y.Z
+    hooks:
+      - id: maldrek-sync-check      # Verify synced AGENTS.md / CLAUDE.md rule blocks match .maldrek.toml
+      - id: maldrek-check-tests     # Optional: requires a test index doc (or pass args: [--doc-readers-only] when parity is off)
+      - id: maldrek-check-bar       # Run Quality Bar, secret, and protected-file checks
+      - id: maldrek-doctor          # Check repo configuration and hook health
+      - id: maldrek-pre-push-guard  # Block unsafe pushes before they leave your machine
+```
+
+Run `pre-commit install --hook-type pre-push` as well so `maldrek-pre-push-guard` runs automatically on `git push`.
+
+## Team rules & overrides
+
+<Tabs>
+  <TabItem label="Real Cases Only">
+    In data-heavy or external-API repos (finance, tax, ETL, scrapers), require real-world dated citations on domain edge cases and non-safety findings while keeping core safety rules exempt:
+
+    ```toml title=".maldrek.toml"
+    [maldrek.bar]
+    real_cases_only = true
+    ```
+  </TabItem>
+  <TabItem label="Block New Files by Glob">
+    Keep disallowed new files out of specific directories across hooks, `check-bar`, and `sweep-prep`:
+
+    ```toml title=".maldrek.toml"
+    [maldrek.bar]
+    blocked_new_globs = ["legacy/**", "**/*.bak"]
+    ```
+  </TabItem>
+  <TabItem label="Staging Guard Allowlists">
+    Setting `git.blocked_staged_globs` **replaces** the entire default list (`.env`, `.env.*`, `!.env.example`, `.maldrek.local.toml`, `*.db`, `*.sqlite`, `*.sqlite3`, `*.pem`, `*.key`), so always keep the defaults you still want blocked. Rules support gitignore-style `!` negations evaluated in order (last match wins):
+
+    ```toml title=".maldrek.toml"
+    [maldrek.git]
+    blocked_staged_globs = [
+      ".env",
+      ".env.*",
+      "!.env.example",
+      ".maldrek.local.toml",
+      "*.db",
+      "!fixtures/sample.db",
+      "*.sqlite",
+      "*.sqlite3",
+      "*.pem",
+      "*.key",
+    ]
+    ```
+  </TabItem>
+</Tabs>
+
+## Clean removal
+
+If you ever want to remove Maldrek from a repository or machine, uninstalling leaves your own rules and skills untouched:
+
+<Steps>
+
+1. **Remove from a single repository**
+
+   Removes only Maldrek's synced `AGENTS.md` / `CLAUDE.md` rule blocks and Maldrek-created files, preserving your own project instructions byte-for-byte. Run `maldrek hooks uninstall` as well to remove Maldrek-managed Git hooks.
+
+   ```bash title="Uninstall synced rule blocks (add --remove-config to delete .maldrek.toml)"
+   maldrek uninstall-repo --remove-config
+   ```
+
+   ```bash title="Remove Maldrek-managed native Git hooks"
+   maldrek hooks uninstall
+   ```
+
+2. **Remove globally from your machine**
+
+   Removes Maldrek's global plugin, bundled workflow skills, and synced global rule blocks without touching unrelated skills you installed yourself.
+
+   ```bash title="Uninstall global Maldrek assets"
+   maldrek install-global --uninstall
+   ```
+
+</Steps>

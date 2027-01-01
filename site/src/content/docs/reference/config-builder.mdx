@@ -1,0 +1,13 @@
+---
+title: Config Builder
+description: Build a clean TOML configuration interactively for .maldrek.toml, .maldrek.local.toml, or user config.toml, then copy or download it directly.
+tableOfContents: false
+---
+
+import ConfigBuilder from '../../../components/ConfigBuilder.astro';
+
+New to Maldrek? Start with **Shared repo (`.maldrek.toml`)**, pick a profile (`light`, `standard`, or `strict`), adjust only the settings you want to change, and copy or download the generated file. By default, output stays compact by including only settings that differ from the active profile defaults.
+
+For full key-by-key details, see the [Configuration Reference](../configuration/). To map model tiers (lightweight through frontier) and optional fallback models to the exact models in your AI tool, see [Model & Effort Routing](../../guides/model-and-effort-routing/) and the [CLI Reference](../cli/).
+
+<ConfigBuilder />

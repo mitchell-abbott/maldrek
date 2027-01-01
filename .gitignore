@@ -14,3 +14,6 @@ Thumbs.db
 /maldrek.exe
 coverage.out
 .maldrek.local.toml
+site/node_modules/
+site/dist/
+site/.astro/

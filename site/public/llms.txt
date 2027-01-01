@@ -1,0 +1,33 @@
+# Maldrek
+
+> AI coding agents write code fast. Maldrek makes them ship like a real engineering team. Maldrek is a local workflow CLI (with rules, skills, and hooks) for AI coding tools (such as Claude Code, Cursor, Codex, GitHub Copilot, and Devin Desktop)—adding repo-tailored specialist skills, smart model and effort routing, independent pre-merge code reviews, and configurable guardrails without locking you into a specific editor or cloud service.
+
+## Getting Started
+
+- [Home](https://maldrek.dev/): Overview, install options, copy-paste setup prompt, and full documentation directory.
+- [Quickstart](https://maldrek.dev/getting-started/quickstart/): Install Maldrek, connect your AI coding tools globally, and initialize a repository or use zero-file Global Mode.
+- [Modes & Profiles](https://maldrek.dev/getting-started/modes-and-profiles/): Compare Project, Global, and Excluded modes alongside the `light`, `standard`, and `strict` workflow profiles.
+- [AI Prompts](https://maldrek.dev/getting-started/ai-prompts/): Copy-paste prompts to set up Maldrek, onboard a repository, run full-repo audits, and upgrade.
+
+## Guides
+
+- [Day-to-Day Workflow](https://maldrek.dev/guides/day-to-day-workflow/): How feature branches, pre-coding design specs, implementation, pre-merge code reviews, and opening a PR or merging fit together.
+- [Code Review & Quality Bar](https://maldrek.dev/guides/code-review-and-quality-bar/): Keep reviews focused on real bugs, safety, and accuracy while logging optional style notes separately.
+- [Specialist Skills & Multi-Agent Teams](https://maldrek.dev/guides/specialist-skills-and-teams/): Generate validated, repo-tailored specialist skills and coordinate workflow skill presets.
+- [Model & Effort Routing](https://maldrek.dev/guides/model-and-effort-routing/): Route routine edits to fast models and high-reasoning tasks to stronger models with fallback chains and minimum floors.
+- [Code Simplification](https://maldrek.dev/guides/code-simplification/): Detect duplication and simplify diffs without changing behavior before final review.
+- [Hooks & Session Recovery](https://maldrek.dev/guides/hooks-and-session-recovery/): Native Git hooks, fast command guardrails, scoped approvals, and session recovery after long chats compress earlier messages.
+- [Teams & CI](https://maldrek.dev/guides/teams-and-ci/): Merge-conflict-free team doc layouts, GitHub Actions CI scaffolding, pre-commit hooks, and clean removal.
+
+## Reference
+
+- [Configuration](https://maldrek.dev/reference/configuration/): Reference for shared `.maldrek.toml`, local `.maldrek.local.toml`, and user config keys, defaults, and override rules.
+- [Config Builder](https://maldrek.dev/reference/config-builder/): Interactive browser tool to build, copy, or download `.maldrek.toml`, `.maldrek.local.toml`, or user `config.toml` configurations.
+- [CLI Commands](https://maldrek.dev/reference/cli/): Complete reference for `maldrek` subcommands, flags, and `--json` support across setup, sync, review sweeps, findings, nits, specs, and hooks.
+- [AI Coding Tools (Harnesses)](https://maldrek.dev/reference/ai-coding-tools/): Global and repo instruction-file paths, hook support, and session-recovery details for supported AI coding tools.
+- [Specialist Skill Blueprints & Workflow Presets](https://maldrek.dev/reference/skill-blueprints/): Built-in workflow roles, stack domains, and workflow skill presets.
+- [Languages & Formats](https://maldrek.dev/reference/languages/): Supported programming languages and companion format families used for routing and checks.
+
+## Repository
+
+- [GitHub Repository](https://github.com/mitchell-abbott/maldrek): Source code, releases, issue tracker, roadmap, and MIT license.

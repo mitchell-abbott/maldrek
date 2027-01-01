@@ -1,0 +1,129 @@
+---
+title: Specialist Skills & Multi-Agent Teams
+description: Generate repo-tailored specialist skills (SKILL.md) from your actual codebase, route tasks by model tier, and coordinate parallel teams.
+---
+
+import { Tabs, TabItem, CardGrid, LinkCard, Aside } from '@astrojs/starlight/components';
+
+Generic prompts miss your repository's real conventions, dependencies, and guardrails. Maldrek inspects *your* stack, manifests, and rules to generate **repo-tailored specialist skills** grounded in your actual codebase—with **zero external skill packs required**.
+
+```bash title="Suggest the right specialist skills for the files you changed"
+maldrek skills match --from-diff
+```
+
+## Specialist skill matching order
+
+Whenever a task is delegated to a subagent, Maldrek resolves the best specialist skill in this order:
+
+1. **Team-shared specialist skill** *(when `specialists.storage = "repo"`)* — version-controlled in `.maldrek/specialists/<domain>/SKILL.md` so the whole team shares the exact same rules.
+2. **Installed global specialist skill** — a strong match already in your home directory (never copied into the repository).
+3. **External per-repo cache** *(default: `storage = "cache"`)* — validated repo-tailored specialist skills stored outside your repo with zero git footprint.
+4. **On-demand tailoring** — inspects your live stack manifests and rules, generates a repo-tailored specialist skill, and validates it before loading it into an agent.
+
+<Tabs>
+  <TabItem label="Cache Storage (default)">
+    Best for solo work or keeping repos spotless. Tailored specialist skills live in Maldrek's external cache and leave `git status` untouched.
+
+    ```bash title="Inspect cached specialist skills or prune stale entries"
+    maldrek skills cache list
+    ```
+
+    ```bash title="Prune expired cached specialist skills"
+    maldrek skills cache prune
+    ```
+  </TabItem>
+  <TabItem label="Repo Storage (team opt-in)">
+    Best for teams that want team-shared, reviewed specialist skills committed in `.maldrek/specialists/`.
+
+    ```toml title=".maldrek.toml"
+    [maldrek.specialists]
+    storage = "repo"
+    ```
+
+    When you edit a specialist skill's instructions, update its `generated_at` timestamp too. After upgrading Maldrek or editing repo rules, refresh metadata fields automatically without rewriting the instructions:
+
+    ```bash title="Refresh version and checksum metadata on saved specialist skills"
+    maldrek skills sync-metadata
+    ```
+  </TabItem>
+</Tabs>
+
+## Automated validation
+
+Every tailored specialist skill must pass `maldrek skills validate` before an agent can use it. It checks that the file follows the required structure, respects minimum model and effort floors, matches your project's real stack, stays aligned with your repo rules, and contains no unsafe instructions.
+
+```bash title="Validate all cached specialist skills (default cache storage)"
+maldrek skills validate --all-cache
+```
+
+```bash title="Validate a single team-shared specialist skill before using it"
+maldrek skills validate --domain backend -- .maldrek/specialists/backend/SKILL.md
+```
+
+<Aside type="note" title="Single-agent fallback works automatically">
+If your AI coding tool does not support subagents—or you set `orchestration_mode = "single-agent"` personally—Maldrek switches specialist roles sequentially in one context window with no delegation pauses.
+</Aside>
+
+## Personal model & effort routing (`tier_map`)
+
+Every specialist skill carries a recommended **model tier** (`lightweight`, `standard`, `flagship`, `frontier`) and **effort level** (`low`, `medium`, `high`, `xhigh`), plus a minimum floor so critical roles like `architect` or `security-audit` are never silently downgraded.
+
+Map those tiers to your own preferred models in your personal `~/.config/maldrek/config.toml` (`%APPDATA%\maldrek\config.toml` on Windows; run `maldrek user-config path` to locate) — never committed to shared `.maldrek.toml`. If you haven't created your personal config yet, run `maldrek user-config init` once first.
+
+Pass `--harness` to select your AI coding tool ID (see [AI Coding Tools (Harnesses)](../../reference/ai-coding-tools/)):
+
+```bash title="Set a personal failover list for an AI coding tool tier"
+maldrek user-config set-tier --harness claude --tier standard --model sonnet --model haiku
+```
+
+See the full [Model & Effort Routing guide](../model-and-effort-routing/) for fallback chains, per-domain overrides, safety floors, coordinator phase escalation, and opting out with `inherit`.
+
+## Running parallel teams (swarms)
+
+When you run a multi-agent session (such as `/swarm` or parallel subagents), Maldrek keeps workers organized instead of duplicating work:
+
+- **One role per worker:** Each worker receives its own validated specialist skill and only the files it owns, preventing conflicting edits and bloated prompts.
+- **Right-sized models:** Workers automatically pick up your configured `tier_map` so lightweight helpers run on fast models while reviewers and architects keep deep reasoning.
+- **Live check-ins:** Optional monitor and verifier workers watch progress while the lead coordinates opening a PR or merging—and before merging, Maldrek runs its normal read-only review sweep (see [Code Review & Quality Bar](../code-review-and-quality-bar/)).
+
+## Workflow Skill Presets
+
+Maldrek ships built-in **specialist skill blueprints** (workflow roles, stack domains, and non-coding roles) grouped into named **workflow skill presets** you can resolve in one command:
+
+| Workflow preset | When to use |
+| --- | --- |
+| **`discovery`** | Pre-code product discovery, domain modeling, UX journeys, and architecture design. |
+| **`design-to-build`** | UX and architecture through accessible implementation, testing, and verification. |
+| **`launch-readiness`** | Release verification, packaging audit, compliance, launch docs, and runbooks. |
+| **`compliance-review`** | Read-only regulatory, privacy, license, security, and rule audit. |
+| **`incident-response`** | Root-cause debugging, telemetry diagnosis, rollback planning, and verification. |
+| **`arena`** | Opt-in side-by-side comparison of competing approaches, keeping only the verified winner. |
+| **`full-sdlc`** | Full software development lifecycle team, from discovery and governance through build, review sweep, and ops. |
+
+```bash title="Browse specialist skill blueprints and workflow presets"
+maldrek skills blueprints --presets
+```
+
+```bash title="Resolve a workflow preset with your stack domain"
+maldrek skills match --preset design-to-build --domain frontend
+```
+
+## Explore further
+
+<CardGrid>
+  <LinkCard
+    title="Model & Effort Routing"
+    description="Configure personal fallback chains, per-domain overrides, and safety floors."
+    href="../model-and-effort-routing/"
+  />
+  <LinkCard
+    title="Specialist Skill Blueprints & Workflow Presets"
+    description="Browse built-in specialist skill blueprints and their recommended tiers."
+    href="../../reference/skill-blueprints/"
+  />
+  <LinkCard
+    title="Languages & Formats"
+    description="See the supported languages and companion format families used for routing."
+    href="../../reference/languages/"
+  />
+</CardGrid>

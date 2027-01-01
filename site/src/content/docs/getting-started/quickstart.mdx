@@ -1,0 +1,141 @@
+---
+title: Quickstart
+description: Install Maldrek on macOS, Linux, or Windows, connect Claude Code, Cursor, Codex, and other AI coding agents, and set up AGENTS.md or CLAUDE.md.
+---
+
+import { Tabs, TabItem, Steps, CardGrid, LinkCard, Aside } from '@astrojs/starlight/components';
+
+Maldrek gives the AI coding tools you already use—Claude Code, Cursor, Codex, GitHub Copilot, Devin Desktop, and more—repo-tailored specialist skills, smart model & effort routing, a clear quality bar that separates real bugs from style nits, and independent pre-merge code reviews.
+
+You only need `git` installed.
+
+```bash title="Fastest path (macOS / Linux)"
+curl -fsSL https://raw.githubusercontent.com/mitchell-abbott/maldrek/main/install.sh | sh
+```
+
+<Aside type="tip" title="Prefer your AI agent to handle setup?">
+Copy a ready-made prompt from [AI Prompts](../ai-prompts/) and let your agent install Maldrek, detect your AI coding tools, and verify everything for you.
+</Aside>
+
+## Step-by-step setup
+
+<Steps>
+
+1. **Install the CLI binary**
+
+   Pick your platform or preferred package manager. Release binaries are SHA-256 verified for macOS, Linux, and Windows (x64 and ARM64).
+
+   <Tabs syncKey="install-method">
+     <TabItem label="macOS / Linux">
+       ```bash title="Install into ~/.local/bin"
+       curl -fsSL https://raw.githubusercontent.com/mitchell-abbott/maldrek/main/install.sh | sh
+       ```
+       Override the location or pin a version by passing flags through `sh -s --` — for example:
+
+       ```bash title="Custom folder or pinned version"
+       curl -fsSL https://raw.githubusercontent.com/mitchell-abbott/maldrek/main/install.sh | sh -s -- --install-dir /usr/local/bin --version vX.Y.Z
+       ```
+     </TabItem>
+     <TabItem label="Windows">
+       ```powershell title="Install via PowerShell"
+       irm https://raw.githubusercontent.com/mitchell-abbott/maldrek/main/install.ps1 | iex
+       ```
+       Installs into `%LOCALAPPDATA%\Programs\maldrek\bin` and adds it to your User `PATH`.
+     </TabItem>
+     <TabItem label="Homebrew">
+       ```bash title="Install via optional Homebrew tap"
+       brew install mitchell-abbott/tap/maldrek
+       ```
+     </TabItem>
+     <TabItem label="Go">
+       ```bash title="Install with Go (>= 1.26)"
+       go install github.com/mitchell-abbott/maldrek/v3/cmd/maldrek@latest
+       ```
+     </TabItem>
+     <TabItem label="mise">
+       ```bash title="Install with mise"
+       mise use -g github:mitchell-abbott/maldrek
+       ```
+     </TabItem>
+   </Tabs>
+
+   <Aside type="note" title="Optional skills-only installs (still require the binary)">
+   If you prefer installing just the workflow skills with `npx skills add mitchell-abbott/maldrek --all -g` or Claude Code's marketplace (`/plugin marketplace add mitchell-abbott/maldrek` then `/plugin install maldrek@maldrek --scope user`), pair them with the `maldrek` binary above so managed rule blocks, hooks, checks, and diagnostics work.
+   </Aside>
+
+2. **Connect your AI coding tools globally (once per machine)**
+
+   This detects the AI coding tools installed on your machine, registers the bundled workflow skills in your home directory, and sets up user-level hooks (automatic guardrails and long-chat context reminders) for tools that support them.
+
+   ```bash title="Global setup"
+   maldrek install-global
+   ```
+
+   Pass `--no-hooks` if you want skills only, or `--all` to configure every supported tool. Global and third-party skills stay in your home directory and are never copied into repositories.
+
+3. **Choose how to use a repository**
+
+   Step 2 (`maldrek install-global`) sets up your machine for **both** modes below.
+
+   <Tabs>
+     <TabItem label="Project Mode (.maldrek.toml)">
+       ```bash title="Initialize repo config, rule blocks, and hooks"
+       cd your-repo
+       maldrek init --update-gitignore
+       ```
+       Creates `.maldrek.toml` (shared team policy), adds `.maldrek.local.toml` to `.gitignore`, adds a lean managed section to your tool's instruction files (such as `AGENTS.md` or `CLAUDE.md`) while leaving your own rules untouched, and installs Git and tool hooks.
+
+       You can also keep personal overrides (like a higher disk-space threshold or running sequentially in one chat with `orchestration_mode = "single-agent"`) in gitignored `.maldrek.local.toml`, and machine-wide defaults in `~/.config/maldrek/config.toml` (`%APPDATA%\maldrek\config.toml` on Windows; run `maldrek user-config path` to see your exact location).
+     </TabItem>
+     <TabItem label="Global Mode (zero repo files)">
+       ```bash title="Optional: configure personal defaults once"
+       maldrek user-config init --profile standard --timezone local --state-mode chat
+       ```
+       Skip `maldrek init` on company or open-source repos where you cannot commit config files. With `--state-mode chat`, Maldrek keeps review notes and suggestions right in your chat session and writes **zero files** to the repository.
+     </TabItem>
+   </Tabs>
+
+4. **Verify your setup**
+
+   Run diagnostics from anywhere inside a repo.
+
+   ```bash title="Check installation and repo health"
+   maldrek doctor
+   ```
+
+   <Aside type="note" title="Repo-tailored specialist skills built on demand">
+   `maldrek doctor` passes right out of the box even with no third-party specialist skills installed. When delegating work, Maldrek inspects your repository's languages, dependencies, and rules to build validated, repo-tailored specialist skills—stored in a local cache outside git by default (or committed for your team when you opt into `specialists.storage = "repo"` in `.maldrek.toml`).
+   </Aside>
+
+5. **Start working in your AI coding tool**
+
+   Once `maldrek doctor` passes, there is nothing else to launch or keep running. Open your AI coding tool and ask it to build a feature, fix a bug, or run a pre-merge review sweep—Maldrek's skills and hooks kick in automatically as you work.
+
+   *(Optional: run `maldrek completion zsh`—or `bash`, `fish`, `powershell`—to generate shell tab-completions. Run `maldrek completion <shell> --help` for install paths.)*
+
+</Steps>
+
+## What's next?
+
+<CardGrid>
+  <LinkCard
+    title="Modes & Profiles"
+    description="Pick between Project, Global, and Excluded modes—and tune rigor with light, standard, or strict."
+    href="../modes-and-profiles/"
+  />
+  <LinkCard
+    title="Model & Effort Routing"
+    description="Route fast models to routine edits and high-reasoning models to architecture and reviews."
+    href="../../guides/model-and-effort-routing/"
+  />
+  <LinkCard
+    title="AI Prompts"
+    description="Copy-paste prompts to onboard repos, run full-repo audits, and upgrade smoothly."
+    href="../ai-prompts/"
+  />
+  <LinkCard
+    title="Day-to-Day Workflow"
+    description="See how pre-coding design specs, repo-tailored specialist skills, and pre-merge code reviews fit together."
+    href="../../guides/day-to-day-workflow/"
+  />
+</CardGrid>

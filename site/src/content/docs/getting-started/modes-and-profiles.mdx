@@ -1,0 +1,121 @@
+---
+title: Modes & Profiles
+description: Compare zero-file Global Mode and team Project Mode (.maldrek.toml), plus light, standard, and strict workflow profiles for AI coding agents.
+---
+
+import { Tabs, TabItem, Card, CardGrid, LinkCard, Aside } from '@astrojs/starlight/components';
+
+Maldrek adapts to how you work instead of forcing every repository into the same ceremony. **Modes** control whether Maldrek writes files to a repo; **profiles** control how much review rigor and enforcement it turns on.
+
+```bash title="Inspect your active mode, profile, and resolved settings"
+maldrek config
+```
+
+## Operating modes
+
+Maldrek picks the mode automatically based on whether `.maldrek.toml` exists and whether your folder matches `projectless.exclude_paths`.
+
+<CardGrid>
+  <Card title="Project Mode" icon="setting">
+    Triggered when `.maldrek.toml` is present. Writes shared policy, lean `AGENTS.md` / `CLAUDE.md` rule blocks, and hooks so the whole team stays in sync.
+  </Card>
+  <Card title="Global Mode (zero repo files)" icon="rocket">
+    Triggered automatically when no `.maldrek.toml` exists. Writes **zero files** to the repo—ideal for client, company, or open-source work.
+  </Card>
+  <Card title="Excluded Mode" icon="close">
+    Triggered when no `.maldrek.toml` exists and the folder matches `projectless.exclude_paths`. Silences workflow automation completely.
+  </Card>
+</CardGrid>
+
+<Tabs>
+  <TabItem label="Project Mode">
+    Use Project Mode for repositories you own or maintain with a team. `.maldrek.toml` always wins, even if the repo lives inside an excluded folder.
+
+    ```bash title="Create .maldrek.toml in a repo"
+    maldrek init --profile standard --update-gitignore
+    ```
+  </TabItem>
+  <TabItem label="Global Mode">
+    Use Global Mode when you cannot commit Maldrek files. Agents follow the repo's existing rules first, infer the default branch from git, and keep **findings** (real issues to fix) and **nits** (optional style or wording notes) in chat—or in an external state folder if you choose `--state-mode external`.
+
+    ```bash title="Configure personal Global Mode defaults once"
+    maldrek user-config init --profile standard --timezone local --state-mode chat --exclude-path ~/scratch
+    ```
+  </TabItem>
+  <TabItem label="Excluded Mode">
+    Use Excluded Mode for throwaway scratch folders or experiment directories where you do not want workflow checks or reminders running.
+
+    ```toml title="User config (~/.config/maldrek/config.toml on macOS/Linux, %APPDATA%\maldrek\config.toml on Windows)"
+    [maldrek.projectless]
+    exclude_paths = ["~/scratch", "~/playground"]
+    ```
+  </TabItem>
+</Tabs>
+
+<Aside type="note" title="No noise outside git repos">
+In non-git directories without `.maldrek.toml`, Maldrek's runtime hooks stay silent so general chat or research sessions are never interrupted.
+</Aside>
+
+## Workflow profiles
+
+A profile is a preset bundle of defaults. Pick one during `maldrek init --profile <name>`, and override any individual setting later in `.maldrek.toml` or your gitignored `.maldrek.local.toml`.
+
+| Aspect | `light` | `standard` (default) | `strict` |
+| --- | --- | --- | --- |
+| **Best for** | Prototypes, scripts, solo speed | Everyday projects and teams | Production-critical or regulated repos |
+| **How agents work** | `auto` (subagents if available, else single session) | `auto` (subagents if available, else single session) | `subagents` (delegates tasks to separate agents) |
+| **Repo-tailored specialist skills** | Optional | Optional | Required (auto-tailored on demand) |
+| **PR or merge style** | Direct merge | Pull request | Pull request |
+| **Review sweep** | Single-pass streamlined | Read-only review + independent finding verification | Read-only review + independent verification + enforced gates |
+| **Docs & test checks** | Minimal starter docs | Separate nit logs; bans hardcoded test counts in Markdown | Also keeps `docs/tests.md` in sync with every test |
+| **Enforcement style** | Off (minimal friction) | Non-blocking warnings | Enforced checks that pause on violations |
+| **Automatic simplification** | Off | On | On |
+| **Design specs before coding** | Off | Auto (warning if skipped) | Auto (required for multi-file or boundary edits) |
+| **Token usage & latency** | Lowest | Moderate | Highest |
+
+<Aside type="tip" title="Standard means zero halts by default">
+The `standard` profile is designed to keep you moving: workflow checks show helpful non-blocking warnings instead of stopping your agent. You only hit enforced blocks when you opt into `strict` or turn a specific check on.
+</Aside>
+
+## Balancing speed and token usage
+
+Thorough reviews catch real bugs before merge, though `standard` and `strict` naturally use more tokens and time than a one-shot edit because each delegated reviewer starts with a fresh context window.
+
+- **Need maximum speed?** Switch to `profile = "light"` for small scripts or rapid prototyping.
+- **Want one context window?** Set `orchestration_mode = "single-agent"` in your personal `.maldrek.local.toml`. Your agent then handles planning, coding, reviewing, and checking in sequence inside one chat (switching roles step by step instead of spawning subagents).
+- **Saving heavy audits for later?** Keep Full-Repo Audits strictly opt-in; daily feature branches only review your changes.
+
+## Effortless profile switching
+
+`maldrek init` writes a minimal `.maldrek.toml` that omits settings matching your chosen profile. If you later change `profile = "standard"` to `profile = "strict"`, every omitted setting updates automatically while explicitly written values stay pinned.
+
+You only need to run `maldrek sync` (which refreshes the lean managed rule blocks inside files like `AGENTS.md` and `CLAUDE.md`) after changing target AI tools, rule file locations, or upgrading Maldrek itself—not after tweaking profiles or thresholds.
+
+## Personal overrides
+
+| File | Committed? | Purpose |
+| --- | --- | --- |
+| **`.maldrek.toml`** | Yes | Shared team and CI policy (includes team-locked settings that personal files cannot weaken). |
+| **`.maldrek.local.toml`** | No (gitignored) | Personal workflow, disk-space threshold, timezone, and model preferences for this repo. |
+| **`~/.config/maldrek/config.toml`** | No (user home) | Machine-wide defaults, personal model tier maps, and Global Mode settings *(Windows: `%APPDATA%\maldrek\config.toml`; run `maldrek user-config path` to locate)*. |
+
+Settings resolve from **lowest to highest priority** (each layer overrides the one before it, except team-locked settings in `.maldrek.toml`): **Profile defaults → User config → Shared `.maldrek.toml` → Local `.maldrek.local.toml`**.
+
+<Aside type="caution" title="Keep shared disk-space thresholds CI-friendly">
+Hosted CI runners often have less free disk than a developer laptop. Keep `hygiene.min_free_disk_gb = 5.0` (the minimum free disk space required before `maldrek doctor` and pre-merge checks fail) in shared `.maldrek.toml`, and raise it (for example `50.0`) in your gitignored `.maldrek.local.toml`.
+</Aside>
+
+## Related reading
+
+<CardGrid>
+  <LinkCard
+    title="Configuration Reference"
+    description="Look up every shared, local, and user-level TOML key with defaults and validation rules."
+    href="../../reference/configuration/"
+  />
+  <LinkCard
+    title="Model & Effort Routing"
+    description="Map lightweight, standard, flagship, and frontier tiers to your preferred models."
+    href="../../guides/model-and-effort-routing/"
+  />
+</CardGrid>

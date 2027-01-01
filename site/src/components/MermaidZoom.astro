@@ -1,0 +1,282 @@
+<dialog
+	id="maldrek-mermaid-lightbox"
+	class="mermaid-lightbox"
+	aria-label="Expanded diagram view"
+>
+	<div class="mermaid-lightbox__shell">
+		<div class="mermaid-lightbox__toolbar">
+			<span class="mermaid-lightbox__title">Diagram</span>
+			<div class="mermaid-lightbox__controls" role="group" aria-label="Diagram zoom controls">
+				<button type="button" data-zoom-action="out" aria-label="Zoom out">&minus;</button>
+				<span class="mermaid-lightbox__zoom" data-zoom-level aria-live="polite">100%</span>
+				<button type="button" data-zoom-action="in" aria-label="Zoom in">+</button>
+				<button type="button" data-zoom-action="reset">Reset</button>
+				<button type="button" data-zoom-action="close">Close</button>
+			</div>
+		</div>
+		<div class="mermaid-lightbox__stage" tabindex="0"></div>
+	</div>
+</dialog>
+
+<script>
+	const DIALOG_ID = 'maldrek-mermaid-lightbox';
+	const MIN_ZOOM = 0.5;
+	const MAX_ZOOM = 3.0;
+	const ZOOM_STEP = 0.25;
+	const DEFAULT_ZOOM = 1.0;
+
+	const SVG_REF_ATTRS = [
+		'marker-start',
+		'marker-mid',
+		'marker-end',
+		'clip-path',
+		'mask',
+		'filter',
+		'fill',
+		'stroke',
+		'style',
+	];
+
+	const boundDiagrams = new WeakSet<HTMLElement>();
+	let dialogInitialized = false;
+	let activeTrigger: HTMLElement | null = null;
+	let activeSvg: SVGSVGElement | null = null;
+	let baseWidth = 640;
+	let zoom = DEFAULT_ZOOM;
+
+	const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+	function scopeSvgIds(svgRoot: SVGSVGElement) {
+		const idMap = new Map<string, string>();
+		const withIds: Element[] = [];
+		if (svgRoot.hasAttribute('id')) withIds.push(svgRoot);
+		svgRoot.querySelectorAll('[id]').forEach((el) => withIds.push(el));
+
+		for (const el of withIds) {
+			const original = el.getAttribute('id');
+			if (!original || idMap.has(original)) continue;
+			const scoped = `${original}-lightbox`;
+			idMap.set(original, scoped);
+			el.setAttribute('id', scoped);
+		}
+
+		if (idMap.size === 0) return;
+
+		const sortedIds = [...idMap.keys()].sort((a, b) => b.length - a.length);
+		const urlPattern = new RegExp(
+			`url\\((['"]?)#(${sortedIds.map(escapeRegExp).join('|')})\\1\\)`,
+			'g'
+		);
+		const styleIdPattern = new RegExp(
+			`#(${sortedIds.map(escapeRegExp).join('|')})(?![A-Za-z0-9_-])`,
+			'g'
+		);
+
+		const allNodes: Element[] = [svgRoot];
+		svgRoot.querySelectorAll('*').forEach((el) => allNodes.push(el));
+
+		for (const el of allNodes) {
+			for (const hrefAttr of ['href', 'xlink:href']) {
+				const value = el.getAttribute(hrefAttr);
+				if (value && value.startsWith('#')) {
+					const target = value.slice(1);
+					const scoped = idMap.get(target);
+					if (scoped) el.setAttribute(hrefAttr, `#${scoped}`);
+				}
+			}
+
+			for (const attr of SVG_REF_ATTRS) {
+				const value = el.getAttribute(attr);
+				if (!value || !value.includes('#')) continue;
+				const updated = value.replace(urlPattern, (_match, quote, id) => {
+					const scoped = idMap.get(id);
+					return scoped ? `url(${quote}#${scoped}${quote})` : _match;
+				});
+				if (updated !== value) el.setAttribute(attr, updated);
+			}
+
+			if (el.tagName.toLowerCase() === 'style' && el.textContent) {
+				const updatedCss = el.textContent.replace(styleIdPattern, (match, id) => {
+					const scoped = idMap.get(id);
+					return scoped ? `#${scoped}` : match;
+				});
+				if (updatedCss !== el.textContent) el.textContent = updatedCss;
+			}
+		}
+	}
+
+	function getDialogElements() {
+		const dialog = document.getElementById(DIALOG_ID);
+		if (!(dialog instanceof HTMLDialogElement)) return null;
+		const stage = dialog.querySelector('.mermaid-lightbox__stage');
+		const zoomLabel = dialog.querySelector('[data-zoom-level]');
+		if (!(stage instanceof HTMLElement) || !(zoomLabel instanceof HTMLElement)) return null;
+		return { dialog, stage, zoomLabel };
+	}
+
+	function applyZoom() {
+		const els = getDialogElements();
+		if (!els) return;
+		els.zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+		if (activeSvg) {
+			activeSvg.style.width = `${Math.round(baseWidth * zoom)}px`;
+			activeSvg.style.height = 'auto';
+		}
+	}
+
+	function setZoom(next: number) {
+		const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(next * 100) / 100));
+		zoom = clamped;
+		applyZoom();
+	}
+
+	function openDiagram(pre: HTMLElement) {
+		const sourceSvg = pre.querySelector('svg');
+		const els = getDialogElements();
+		if (!(sourceSvg instanceof SVGSVGElement) || !els) return;
+
+		const cloned = sourceSvg.cloneNode(true);
+		if (!(cloned instanceof SVGSVGElement)) return;
+		scopeSvgIds(cloned);
+
+		const viewBoxWidth = sourceSvg.viewBox?.baseVal?.width;
+		const measuredWidth =
+			viewBoxWidth && viewBoxWidth > 0
+				? viewBoxWidth
+				: sourceSvg.getBoundingClientRect().width || 640;
+
+		baseWidth = Math.max(measuredWidth, Math.min(Math.round(window.innerWidth * 0.82), 960));
+		zoom = DEFAULT_ZOOM;
+
+		cloned.style.maxWidth = 'none';
+		cloned.removeAttribute('height');
+		cloned.style.width = `${Math.round(baseWidth * zoom)}px`;
+		cloned.style.height = 'auto';
+
+		activeTrigger = pre;
+		activeSvg = cloned;
+		els.stage.replaceChildren(cloned);
+		applyZoom();
+
+		if (!els.dialog.open) {
+			els.dialog.showModal();
+		}
+		els.stage.focus();
+	}
+
+	function syncDiagramState(pre: HTMLElement) {
+		const hasSvg = pre.querySelector('svg') instanceof SVGSVGElement;
+		const nextEl = pre.nextElementSibling;
+		const hasHint = nextEl instanceof HTMLElement && nextEl.classList.contains('mermaid-zoom-hint');
+
+		if (hasSvg) {
+			pre.dataset.zoomReady = 'true';
+			pre.setAttribute('role', 'button');
+			pre.setAttribute('tabindex', '0');
+			pre.setAttribute('aria-label', 'Expand diagram');
+			if (!hasHint) {
+				const hint = document.createElement('p');
+				hint.className = 'mermaid-zoom-hint';
+				hint.setAttribute('aria-hidden', 'true');
+				hint.textContent = 'Click diagram to zoom';
+				pre.after(hint);
+			}
+		} else {
+			delete pre.dataset.zoomReady;
+			pre.removeAttribute('role');
+			pre.removeAttribute('tabindex');
+			pre.removeAttribute('aria-label');
+			if (hasHint) {
+				nextEl.remove();
+			}
+		}
+	}
+
+	function bindDialogOnce() {
+		if (dialogInitialized) return;
+		const els = getDialogElements();
+		if (!els) return;
+		dialogInitialized = true;
+
+		els.dialog.addEventListener('click', (event) => {
+			if (event.target === els.dialog) {
+				els.dialog.close();
+				return;
+			}
+			const target = event.target;
+			if (!(target instanceof Element)) return;
+			const button = target.closest('[data-zoom-action]');
+			if (!(button instanceof HTMLButtonElement)) return;
+			const action = button.dataset.zoomAction;
+			if (action === 'in') setZoom(zoom + ZOOM_STEP);
+			else if (action === 'out') setZoom(zoom - ZOOM_STEP);
+			else if (action === 'reset') setZoom(DEFAULT_ZOOM);
+			else if (action === 'close') els.dialog.close();
+		});
+
+		els.dialog.addEventListener('keydown', (event) => {
+			if (!els.dialog.open) return;
+			if (event.key === '+' || event.key === '=') {
+				event.preventDefault();
+				setZoom(zoom + ZOOM_STEP);
+			} else if (event.key === '-') {
+				event.preventDefault();
+				setZoom(zoom - ZOOM_STEP);
+			} else if (event.key === '0') {
+				event.preventDefault();
+				setZoom(DEFAULT_ZOOM);
+			} else if (event.key === 'Escape') {
+				event.preventDefault();
+				els.dialog.close();
+			}
+		});
+
+		els.dialog.addEventListener('close', () => {
+			els.stage.replaceChildren();
+			activeSvg = null;
+			zoom = DEFAULT_ZOOM;
+			const toFocus = activeTrigger;
+			activeTrigger = null;
+			if (toFocus && toFocus.isConnected) {
+				toFocus.focus();
+			}
+		});
+	}
+
+	function initMermaidZoom() {
+		const diagrams = document.querySelectorAll<HTMLElement>('pre.mermaid');
+		if (diagrams.length === 0) return;
+
+		bindDialogOnce();
+
+		for (const pre of diagrams) {
+			syncDiagramState(pre);
+			if (boundDiagrams.has(pre)) continue;
+			boundDiagrams.add(pre);
+
+			pre.addEventListener('click', () => {
+				if (pre.dataset.zoomReady === 'true') openDiagram(pre);
+			});
+
+			pre.addEventListener('keydown', (event) => {
+				if (pre.dataset.zoomReady !== 'true') return;
+				if (event.key === 'Enter' || event.key === ' ') {
+					event.preventDefault();
+					openDiagram(pre);
+				}
+			});
+
+			const observer = new MutationObserver(() => {
+				syncDiagramState(pre);
+			});
+			observer.observe(pre, {
+				attributes: true,
+				attributeFilter: ['data-processed'],
+				childList: true,
+			});
+		}
+	}
+
+	initMermaidZoom();
+	document.addEventListener('astro:after-swap', initMermaidZoom);
+</script>

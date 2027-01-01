@@ -1,0 +1,152 @@
+---
+title: Model & Effort Routing
+description: "Model routing for AI coding agents: send routine tasks to fast models and save top reasoning for architecture, security audits, and code review."
+---
+
+import { Tabs, TabItem, CardGrid, LinkCard, Aside } from '@astrojs/starlight/components';
+
+Not every engineering task needs your most expensive reasoning model—and critical review steps should never accidentally run on a small, fast one. Maldrek routes each specialist role to an appropriate **model tier** and **reasoning effort level**, while keeping your exact model names strictly personal.
+
+If you haven't created your personal config yet, run `maldrek user-config init` once first.
+
+```bash title="Map an AI coding tool tier to your preferred model failover list"
+maldrek user-config set-tier --harness claude --tier flagship --model opus --model sonnet
+```
+
+## Why route models by role?
+
+When every subagent inherits a single session model, you pay twice:
+
+- **Routine tasks overspend:** Committing a branch, updating documentation, or checking status does not need frontier reasoning tokens.
+- **High-stakes roles underspend:** Running a security audit, architecture design, or independent triage on a lightweight model risks missed bugs and shallow analysis.
+
+Model & effort routing fixes both problems automatically without asking you to pick a model on every prompt.
+
+## Model tiers & reasoning effort
+
+Every specialist skill blueprint carries a **default tier**, **default reasoning effort**, and **minimum safety floor** that works across every supported AI coding tool. Maldrek orders capabilities from fastest to deepest:
+
+| Model tier | Best suited for | Example specialist roles |
+| --- | --- | --- |
+| **`lightweight`** | Fast, mechanical, or straightforward edits | `git-workflow`, `documentation` |
+| **`standard`** | Everyday implementation, research, testing, and verification | `coordinator`, `backend`, `frontend`, `systems-cli`, `testing`, `refactoring`, `verifier`, `researcher`, `release-manager` |
+| **`flagship`** | Complex reasoning, cross-file analysis, and judgment | `code-review`, `performance-audit`, `triage`, `debugger`, `api-design`, `prompt-engineering`, `specialist-author` |
+| **`frontier`** | Highest-stakes design and independent system audits | `architect`, `security-audit`, `auditor` |
+
+Each role also specifies how hard the model should reason before responding:
+
+| Effort level | Purpose | Typical use |
+| --- | --- | --- |
+| **`low`** | Quick execution with minimal overhead | Git operations and routine housekeeping |
+| **`medium`** | Balanced speed and thoroughness | Most implementation, docs, and coordination |
+| **`high`** | Deep analysis and careful verification | Reviews, triage, security audits, architecture, and runtime verification |
+| **`xhigh`** | Maximum depth when configured | Optional escalation for unusually complex tasks |
+
+Browse every role's exact defaults and minimum floors on [Specialist Skill Blueprints & Workflow Presets](../../reference/skill-blueprints/).
+
+## Setting up your personal `tier_map`
+
+Your `tier_map` translates Maldrek's generic tiers into the exact model names available in *your* AI coding tool. See [AI Coding Tools (Harnesses)](../../reference/ai-coding-tools/) for valid `--harness` IDs. Because teammates often use different tools and subscriptions, `tier_map` lives **strictly in your personal config** (`~/.config/maldrek/config.toml`; `%APPDATA%\maldrek\config.toml` on Windows; run `maldrek user-config path` to locate) or your gitignored `.maldrek.local.toml`—never in shared `.maldrek.toml`.
+
+`maldrek user-config set-tier` writes directly to `~/.config/maldrek/config.toml` (run `maldrek user-config init` once first if it does not exist yet). To override models for a single repository instead, add TOML entries to your gitignored `.maldrek.local.toml`:
+
+```toml title=".maldrek.local.toml"
+[maldrek.specialists.tier_map.claude]
+flagship = ["opus", "sonnet"]
+
+[maldrek.specialists.tier_map.claude.domains]
+security-audit = ["opus"]
+```
+
+<Tabs>
+  <TabItem label="Tier fallback chains">
+    Repeat `--model` in priority order so if your primary model hits a quota limit or outage, the next model in the list takes over:
+
+    ```bash title="Configure an ordered failover chain for a tier"
+    maldrek user-config set-tier --harness claude --tier flagship --model opus --model sonnet
+    ```
+
+    ```bash title="Map a lightweight tier to a fast model"
+    maldrek user-config set-tier --harness claude --tier lightweight --model haiku
+    ```
+  </TabItem>
+  <TabItem label="Per-domain overrides">
+    Override a single specialist role without changing its entire tier. Explicit `--domain` entries take precedence over generic tier mappings:
+
+    ```bash title="Give refactoring a stronger model than the rest of the standard tier"
+    maldrek user-config set-tier --harness antigravity --domain refactoring --model "Gemini 4 Carbon (High)"
+    ```
+
+    ```bash title="Pin security-audit to your strongest available models"
+    maldrek user-config set-tier --harness codex --domain security-audit --model gpt-6.3-astra --model gpt-6.2-sol
+    ```
+  </TabItem>
+  <TabItem label="Preview, inspect & remove">
+    Preview changes before writing, inspect your saved config, or remove an entry cleanly:
+
+    ```bash title="Preview a tier change without editing your config"
+    maldrek user-config set-tier --harness claude --tier standard --model sonnet --dry-run
+    ```
+
+    ```bash title="Inspect your saved personal config and tier mappings"
+    maldrek user-config show
+    ```
+
+    ```bash title="Remove a tier or domain override"
+    maldrek user-config set-tier --harness claude --domain refactoring --remove
+    ```
+  </TabItem>
+</Tabs>
+
+## Minimum safety floors & explicit-model checks
+
+When you choose a model manually or configure a `tier_map`, three settings under `[maldrek.specialists]` keep safety-critical roles from being downgraded accidentally:
+
+| Setting | Options | Defaults (`light` / `standard` / `strict`) | What it does |
+| --- | --- | --- | --- |
+| **`model_routing`** | `recommended`, `inherit` | `recommended` | Uses blueprint tier/effort recommendations when `recommended`, or reuses your active session model when `inherit`. |
+| **`model_floor_enforcement`** | `off`, `advisory`, `enforce` | `off` / `advisory` / `enforce` | Warns or blocks accidental downgrades below a role's minimum tier/effort floor (such as `security-audit`, `triage`, or `architect`). |
+| **`require_explicit_model`** | `off`, `with_tier_map`, `always` | `off` / `off` / `always` | Requires delegated subagents to specify a model explicitly—either never, whenever a `tier_map` is configured, or always. |
+
+<Aside type="tip" title="Your per-domain overrides stay respected">
+Maldrek always honors explicit per-domain entries under `[maldrek.specialists.tier_map.<harness>.domains]` first, so you never have to fight generic tier defaults to tune a specific specialist role.
+</Aside>
+
+## Coordinator phase escalation
+
+Your lead coordinator does not need peak reasoning just to inspect git status or route routine edits. It starts at `standard` / `medium` and recommends escalating to higher tiers when the work becomes more complex—such as architecture design, security-sensitive changes, repeated review-and-fix rounds, or open blocking findings.
+
+Two settings control how escalation behaves:
+
+- **`specialists.coordinator_model_routing`** — `advisory` (default: prints a concise suggestion), `auto` (switches automatically where your tool supports seamless model switching), or `off`.
+- **`specialists.coordinator_ack_pause`** — controls when the coordinator pauses to confirm a model mismatch with you: `off` (default in `light` and `standard`), `escalated` (default in `strict`: pauses on escalated phases), or `always` (pauses on session start and escalation).
+
+## Opting out (`inherit`)
+
+If you prefer simplicity and want every subagent to reuse the model already active in your session, add two lines to your personal `~/.config/maldrek/config.toml` or gitignored `.maldrek.local.toml`. Setting `model_routing = "inherit"` automatically turns off explicit-model and minimum-floor checks for subagents; add `coordinator_model_routing = "off"` if you also want to silence coordinator escalation suggestions.
+
+```toml title=".maldrek.local.toml"
+[maldrek.specialists]
+model_routing = "inherit"
+coordinator_model_routing = "off"
+```
+
+## Explore further
+
+<CardGrid>
+  <LinkCard
+    title="Specialist Skills & Multi-Agent Teams"
+    description="Learn how Maldrek generates repo-tailored specialist skills and coordinates parallel teams."
+    href="../specialist-skills-and-teams/"
+  />
+  <LinkCard
+    title="Specialist Skill Blueprints & Workflow Presets"
+    description="See every built-in specialist role, its default tier/effort, and its minimum safety floor."
+    href="../../reference/skill-blueprints/"
+  />
+  <LinkCard
+    title="Interactive Config Builder"
+    description="Preview personal and repo config settings with copy-ready TOML output."
+    href="../../reference/config-builder/"
+  />
+</CardGrid>

@@ -1,0 +1,95 @@
+---
+title: Hooks & Session Recovery
+description: Native Git hooks, fast AI tool guardrails, scoped approvals, and automatic compaction recovery so coding agents keep your rules intact.
+---
+
+import { Tabs, TabItem, CardGrid, LinkCard, Aside } from '@astrojs/starlight/components';
+
+During long AI coding sessions, tools summarize older messages to free up memory (**context compaction**), which can wipe out mid-flight plans. Maldrek pairs lightweight Git hooks and AI tool lifecycle hooks with automatic progress recovery so key guardrails stay active without slowing you down.
+
+```bash title="Check whether native Git hooks are installed and healthy"
+maldrek hooks status
+```
+
+Pass `--harness` to select an AI coding tool ID (see [AI Coding Tools (Harnesses)](../../reference/ai-coding-tools/)):
+
+```bash title="Check repo-level AI tool hooks (add --user to check global user-level hooks)"
+maldrek hooks harness check --harness claude
+```
+
+## Git & AI tool guardrails
+
+<Tabs>
+  <TabItem label="Native Git Hooks">
+    Installed automatically by `maldrek init` (pass `--no-hooks` to opt out). Existing custom hooks are preserved with a warning.
+
+    - **`pre-commit`** — runs before each commit is created to check staged secrets, blocked staged globs, and protected-file rules.
+    - **`commit-msg`** — blocks leftover merge-conflict markers and hardcoded local machine paths in commit messages, and verifies that follow-up review and fix checks passed.
+    - **`pre-push`** — runs before pushing to block force-pushes and default-branch pushes, and verifies that review and fix checks passed along with Quality Bar checks (see [Code Review & Quality Bar](../code-review-and-quality-bar/)), test index parity, and clean findings logs (zero open findings).
+  </TabItem>
+  <TabItem label="AI Tool Lifecycle Hooks">
+    Installed automatically by `maldrek install-global` (user-level) and `maldrek init` (repo-level) across AI coding tools with native hooks.
+
+    Before an agent runs a shell command or spawns a subagent, Maldrek checks it in milliseconds to protect locked config files, active review locks, and specialist skill or model rules you have enabled.
+  </TabItem>
+</Tabs>
+
+## Zero friction on everyday workflows
+
+Maldrek is built for real developer work, not adversarial sandboxing:
+
+- **Gitignored local files are exempt:** Personal notes or scratch files matched by `.gitignore` or `.git/info/exclude` bypass workflow edit gates cleanly (config files, `.git/`, and explicitly protected paths always stay guarded).
+- **Clear fallback on unsupported shell syntax:** If a command uses syntax outside standard Bash that Maldrek cannot check reliably, it asks you to simplify the command or run it directly in your terminal instead of guessing.
+- **No chained shell clutter:** Keeping commands standalone (`git`, `maldrek`, `go`, `npm`) lets your AI coding tool auto-approve prefixes cleanly across chats.
+
+## Temporary approvals & cleanup
+
+When you intentionally approve editing a protected file (like `docs/intent.md`) or need a one-time exception in the `strict` profile, grant a scoped approval instead of disabling guards:
+
+```bash title="Allow protected-file edits on the current branch"
+maldrek hooks allow-once --action protected-file --reason "Approved docs/intent.md update"
+```
+
+```bash title="Grant a single-use design spec bypass"
+maldrek hooks allow-once --action architect-spec --reason "Urgent two-file config hotfix"
+```
+
+*(See [design spec](../day-to-day-workflow/#design-specs-before-coding) for when a spec is required before coding.)*
+
+Maldrek automatically cleans up stale state, temporary bundles, and branch-scoped approvals once a branch is merged and cleaned up, or anytime you run:
+
+```bash title="Prune stale external state, caches, and temp artifacts"
+maldrek clean
+```
+
+<Aside type="caution" title="Config and workflow overrides stay in your hands">
+Some approvals—including overriding workflow rules—must be run in your own terminal rather than by an agent. In the `strict` profile, `[maldrek.hygiene].config_anti_tamper` also keeps `.maldrek.toml`, `.maldrek.local.toml`, and `~/.config/maldrek/config.toml` (`%APPDATA%\maldrek\config.toml` on Windows; run `maldrek user-config path` to locate) editable only from your terminal so agents never silently loosen your guardrails.
+</Aside>
+
+## Recovering after long chats (context compaction)
+
+When a long coding session compacts its history, Maldrek automatically saves a short, secret-redacted summary outside your repo (zero files added to git) so neither the lead agent nor subagents lose track of the goal, design spec, decisions, or review status.
+
+- **For coordinators:** Saves the active branch's workflow stage, link to the current design spec, review status, and key decisions—then restores it automatically after compaction.
+- **For subagents:** Saves assigned tasks and follow-up messages across AI coding tools with native hooks and cleans them up automatically once stale.
+- **Opt-out if desired:** Set `MALDREK_DISABLE_COMPACTION_HOOK=1` in your environment to disable compaction recovery hooks.
+
+## Related reference
+
+<CardGrid>
+  <LinkCard
+    title="AI Coding Tools (Harnesses)"
+    description="See which AI coding tools support native lifecycle hooks and compaction recovery."
+    href="../../reference/ai-coding-tools/"
+  />
+  <LinkCard
+    title="Code Review & Quality Bar"
+    description="See how hooks verify review sweeps and Quality Bar checks before merging."
+    href="../code-review-and-quality-bar/"
+  />
+  <LinkCard
+    title="CLI Reference"
+    description="Inspect all maldrek hooks and maldrek clean subcommands and flags."
+    href="../../reference/cli/"
+  />
+</CardGrid>

@@ -2,53 +2,69 @@
 
 Maldrek follows a rolling release model:
 
-- **`main`** tracks the latest stable release (`v2.0.0`).
+- **`main`** tracks the latest stable release (`v3.0.2`).
 - **`release/next`** queues reviewed changes for the next upcoming release.
 
 Milestones, sequencing, and scope below reflect our current direction and may evolve based on real-world usage and community feedback.
 
-## Upcoming — `v3.0.0` (Maldrek)
+## Recently Shipped — `v3.0.x`
 
-### Maldrek Rebrand & Seamless Upgrade Path *(merged to `release/next`)*
+### Maldrek Rebrand & Seamless `v2 -> v3` Upgrade Path
 
-Renamed `StewardKit` (`stewardkit`) to `Maldrek` (`maldrek`) across the CLI binary, Go module, configuration files, environment variables, bundled skills, and managed rule markers, paired with a zero-command self-healing upgrade path covering installers, Homebrew rename continuity, user config/state/hooks, and repository migration via `maldrek sync`.
+Renamed `StewardKit` (`stewardkit`) to `Maldrek` (`maldrek`) across the CLI binary, Go module, configuration files, environment variables, bundled skills, and managed rule markers, paired with a self-healing upgrade path covering installers, Homebrew rename continuity, user config/state/hooks, and repository migration via `maldrek sync`.
 
-### 38-Domain SDLC Specialists, Model/Effort Tier Routing, & `/swarm` Playbooks *(merged to `release/next`)*
+### Role & Stack Specialist Skills, Model Routing, & Workflow Skill Presets
 
-Expanded specialist routing across the full software development lifecycle (including the on-demand `auditor` role) with configurable 4-tier model and 4-level effort recommendations, personal and local multi-vendor `tier_map` overrides, tailored `coordinator` guidance, seven named `/swarm` SDLC presets, and conditional `verifier` and `release-manager` sweep gates.
+Expanded specialist skill routing across the full software development lifecycle (including `auditor`, `verifier`, and `release-manager`) with configurable model tier and effort recommendations, personal model mappings (`tier_map`) across providers, tailored lead-agent (`coordinator`) guidance, and named workflow skill presets.
 
-### Architect-First Spec Handoff *(merged to `release/next`)*
+### Design Specs Before Coding
 
-External zero-footprint per-branch 6-section Architect Specs (`maldrek spec`) with configurable `architect_handoff` routing and automatic spec-contract drift checking in `sweep-prep`—helping teams catch boundary and design flaws before implementation begins.
+External per-branch design specs (`maldrek spec`) stored outside your working tree, with configurable opt-in/auto triggers (`architect_handoff`) and automatic spec-drift checks during review preparation (`sweep-prep`).
 
-### Config-Driven Workflow State Machine & Low-Friction Guardrail Audit *(merged to `release/next`)*
+### Config-Driven Workflow State Machine & Real-Scenario Guardrail Audit
 
-Deterministic per-branch workflow tracking (`maldrek workflow`) with `light`, `standard`, and `strict` acting purely as preset bundles backed by explicit config keys, expanded personal/local override allowlists, pure-filesystem gitignored local-file exemption, and reduced blocking friction across guardrails and hooks.
+Config-driven per-branch workflow tracking (`maldrek workflow`) with `light`, `standard`, and `strict` acting purely as preset bundles backed by explicit config keys, expanded personal/local override allowlists, automatic exemption for gitignored local notes and scratch files, and reduced blocking friction across guardrails and hooks.
 
-### Cross-Harness Compaction Persistence, Post-Task Hygiene (`maldrek clean`), & Non-Blocking Update Detection *(merged to `release/next`)*
+### Long-Chat Session Recovery, Post-Task Cleanup (`maldrek clean`), & Non-Blocking Update Notices
 
-External zero-footprint compaction ledgers and Antigravity `PreInvocation` re-anchoring across all supported harnesses, symlink-safe post-task and post-delivery cleanup (`maldrek clean`) with advisory `doctor` diagnostics, and cached non-blocking CLI update availability notices.
+Saved session notes stored outside your repo survive when long chats compress earlier messages (**compaction**) across supported AI coding tools (**harnesses**), including automatic reminder injection before responses. Also adds symlink-safe post-task and post-merge cleanup (`maldrek clean`) with advisory `doctor` diagnostics, and cached non-blocking CLI update availability notices.
 
-## Next — Documentation & Onboarding Experience
+### Zero-Halt `standard` Defaults & Branch-Scoped `strict` Approvals (`v3.0.2`)
 
-### README & Documentation Redesign + Docs Site
+Updated `standard` profile defaults to non-blocking warnings with zero surprise halts (inherited automatically without manual edits), added configurable guard modes (`off`, `advisory`, or `enforce`) for config protection, protected files, and delegating edits to specialist subagents instead of the lead agent, and introduced branch-scoped `strict` protected-file approvals pruned by `maldrek clean`.
 
-A full rework of the front-door `README.md` and reference documentation into a clearer, progressive-disclosure experience—evaluating a dedicated GitHub Pages documentation site so new users can get started quickly while keeping deep references easy to browse.
+## Next — Planned for `v3.1.0`
 
-## Future — Deeper AST Analysis & Language Expansion (`v3.1.0`+)
+### README & Documentation Redesign + Astro Starlight Docs Site *(queued on `release/next`)*
 
-### Tree-Sitter / AST Parser Evaluation (`CGO_ENABLED` Revisit)
+Redesigned the front-door `README.md` into a crisp, low-friction guide and moved configuration, CLI, and workflow guides onto a dedicated docs site at [`maldrek.dev`](https://maldrek.dev/) featuring an interactive Config Builder and automated deployment.
 
-Evaluating vetted native AST parsers (such as `go-tree-sitter`, subject to careful dependency vetting and explicit approval) to replace remaining lightweight scanners with true multi-language syntax trees.
+### TypeScript & JavaScript Harness Hook Plugins & Modernization *(planned)*
 
-### GDScript Promotion (Language #28)
+Lightweight TS/JS plugin adapters—starting with **OpenCode** (`.opencode/plugin/*.ts`), followed by Pi, Amp, and DeepSeek—that shell out directly to the compiled `maldrek` CLI binary for tool guards and session recovery after long chats compress earlier messages, installed and verified via `maldrek hooks harness`, alongside native `.devin/` path support for Devin Desktop (formerly Windsurf) and retiring archived Roo Code and legacy Gemini CLI.
 
-Promoting GDScript to a full first-class canonical language adapter with full registry parity alongside the existing supported languages.
+### Config Cleanup, Versioned TOML JSON Schemas, & Editor Autocomplete *(planned)*
 
-### Structured Markers & Heuristic Modernization
+Removing redundant config keys with automatic backfill migration, defaulting `merge_strategy` to `squash`, and publishing major-versioned JSON Schemas hosted on `maldrek.dev` (`.maldrek.toml`, `.maldrek.local.toml`, and user `config.toml`) for live IDE autocomplete and validation (Taplo / Even Better TOML), added automatically on `maldrek init` and backfilled into existing configs via `maldrek sync --backfill-config` and `maldrek user-config backfill`.
 
-Replacing remaining English-prose heuristics with deterministic structured markers and revisiting previously hand-rolled detectors once AST parser support is evaluated and lands.
+### First-Class Iterative Blind Audits *(planned)*
+
+Making multi-lane blind auditing a built-in CLI workflow and bundled skill: automatically splitting code, specs, or documentation into disjoint, small-context lanes inspected by fresh zero-memory auditors (with built-in rubrics for spec conformance, first-time-user docs clarity, security, and performance), carrying forward clean untouched files across passes, and iterating until every lane reaches zero findings.
+
+## Future — Deeper AST Analysis & Language Expansion (`v3.2.0+`)
+
+### Tree-Sitter / AST Parser Evaluation (Preserving Zero-Dependency Builds)
+
+Evaluating vetted native AST parsers (such as `go-tree-sitter`) alongside pure-Go WebAssembly (`wazero`) modules to replace remaining lightweight scanners with true multi-language syntax trees while keeping builds portable.
+
+### Full GDScript Language Support
+
+Promoting GDScript to full language support with parity alongside the existing supported languages.
+
+### Structured Markers & Smarter Static Checks
+
+Replacing fragile text-based checks with explicit machine-readable markers and upgrading lightweight static checks once true multi-language AST parser support lands.
 
 ---
 
-For current configuration options and CLI usage, see [docs/configuration.md](docs/configuration.md). For architecture details, see [docs/how-it-works.md](docs/how-it-works.md). For release history, see [CHANGELOG.md](CHANGELOG.md).
+For user guides, CLI commands, and full configuration reference, visit the [Maldrek Docs Site](https://maldrek.dev/). For release history, see [CHANGELOG.md](CHANGELOG.md).

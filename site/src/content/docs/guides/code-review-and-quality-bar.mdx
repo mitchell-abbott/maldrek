@@ -1,0 +1,130 @@
+---
+title: Code Review & Quality Bar
+description: Keep AI code review and security audits focused on real bugs, safety, and intent—never style debates—using categorized nits.
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components';
+
+Maldrek replaces endless style-nitpick reviews with one clear contract: **`docs/intent.md` is your project's source of truth**, **the Quality Bar** decides what blocks a merge, and everything else goes into **categorized nits** on your own schedule.
+
+```bash title="Run automated Quality Bar checks on your branch"
+maldrek check-bar
+```
+
+## Quality Bar vs. nits
+
+| Counts as a Finding (blocks merges) | Logged as a Nit (never blocks) |
+| --- | --- |
+| 1. **Bug** — wrong logic, state, output, or corrupted data | Wording or phrasing polish |
+| 2. **Bad alert** — a warning or error that fires incorrectly or misleads you | Formatting or style preferences |
+| 3. **Safety bypass** — a way around authentication, limits, or guardrails | Speculative edge cases unlikely to happen in practice |
+| 4. **Wrong docs** — contradicts code, CLI flags, or `docs/intent.md` | Optional internal refactors |
+| 5. **Doc-reading test** — asserts on Markdown text instead of real behavior | Minor developer-experience polish |
+| 6. **Test-doc parity gap** *(when enabled)* — missing or mismatched test entry in your test index doc (`docs/tests.md`) | Small cleanup suggestions |
+| 7. **Avoidable manual step** — repetitive work the agent can automate | Non-blocking follow-up notes |
+
+Nits are stored by category under `docs/nits/<category>.md` (or posted in chat in [Global Mode](../../getting-started/modes-and-profiles/), when a repo has no `.maldrek.toml`). They never block a merge, so you can clean them up whenever you choose.
+
+<Aside type="note" title="Optional real-case gate">
+**Best for:** data-heavy or external-integration domains (finance, billing, tax, ETL, scrapers, third-party APIs) where agents can otherwise invent endless hypothetical data edge cases.
+
+**What it does:** when `bar.real_cases_only = true`, domain edge cases in code/tests must cite a real observed example (entity, date, and source), and `maldrek findings record` / `maldrek check-bar` reject non-safety findings that lack a `--real-case` citation. Leave `false` (default) for general apps, CLIs, and libraries; core safety/security guards and explicit `docs/intent.md` rules are always exempt.
+</Aside>
+
+## How a pre-merge review sweep works
+
+Maldrek calls this multi-pass check a **review sweep** (`maldrek-sweep`). Reviewers are strictly read-only and receive your full branch diff, related references, and automated check output upfront—so they never wander through `.git/` or burn tokens running repetitive shell searches.
+
+```mermaid
+flowchart TD
+    A["Local Checkpoint Commit"] --> B["Prepare Bundle & Lock Edits"]
+    B --> C["Parallel Read-Only Review Passes"]
+    C --> D["Independent Triage"]
+    D -- "Blocking Issues Confirmed" --> E["Fix All Matching Sites"]
+    E --> F["Pre-Commit Fix Verification"]
+    F --> B
+    D -- "Zero Blocking Issues" --> G["Confirm All Checks Passed & Ship"]
+```
+
+<Aside type="tip" title="Your AI agent runs these steps for you">
+When you ask your agent to review or wrap up a branch, it runs `sweep-prep`, `sweep-stamp`, and `sweep-verify` automatically. You only need these commands if you want to inspect or run a check yourself.
+</Aside>
+
+<Steps>
+
+1. **Prepare the review bundle and lock edits**
+
+   `maldrek sweep-prep` runs pre-sweep checks (`check-bar`, test parity, secret redaction, advisory performance/duplication checks, and change detection) and writes one self-contained review file. Passing `--freeze` puts a temporary read-only lock on your working tree so every reviewer reads the exact same commit—and `--unfreeze` clears it when reviews finish.
+
+   ```bash title="Generate a read-only review bundle"
+   maldrek sweep-prep --freeze --out /tmp/sweep-bundle.md
+   ```
+
+   *(On Windows, use `%TEMP%\sweep-bundle.md` in cmd or `$env:TEMP\sweep-bundle.md` in PowerShell.)*
+
+2. **Run triggered specialist skill passes in parallel**
+
+   Depending on your diff and config, Maldrek runs only the passes that apply:
+
+   - **Code Review** — logic, edge cases, docs, and consistency across matching files.
+   - **Security Audit** — real-world vulnerabilities when security-sensitive code changes.
+   - **Performance Audit** — slow paths, blocking I/O, and resource growth.
+   - **Code Simplification** — automatic diff-scoped deduplication and cleanup when enabled.
+   - **Verifier** — hands-on runtime testing for CLI, UI, or interactive changes.
+   - **Release Manager** — packaging, changelog, and release-readiness checks.
+
+3. **Triage independently against the Bar**
+
+   A separate triager (or dedicated triage pass in single-agent mode) validates every finding against `docs/intent.md` and the Quality Bar. Out-of-bar suggestions move to categorized nits; false positives are recorded as `Dropped` with a clear reason.
+
+4. **Fix all matching sites and verify before re-sweeping**
+
+   Whenever a review finds issues and you make follow-up fixes (Round 2+), Maldrek fixes every matching occurrence—not just one line—and lists each checked location so nothing gets missed. Before creating the next checkpoint commit, bundle those uncommitted fixes to verify them:
+
+   ```bash title="Bundle uncommitted follow-up fixes to verify before committing"
+   maldrek sweep-prep --pre-commit --out /tmp/fix-verify.md
+   ```
+
+   *(On Windows, use `%TEMP%\fix-verify.md` or `$env:TEMP\fix-verify.md`.)*
+
+5. **Record completed passes and confirm readiness**
+
+   Each finished pass is recorded with `maldrek sweep-stamp`. Before pushing, `maldrek sweep-verify` confirms that every required pass succeeded and zero blocking issues remain:
+
+   ```bash title="Confirm review receipt and all checks passed before merging"
+   maldrek sweep-verify
+   ```
+
+</Steps>
+
+## Practical security scope
+
+Security audits focus on real bugs that can affect your users or leak data—like broken access checks, injection flaws, unsafe defaults, or leaked credentials. They intentionally skip far-fetched scenarios that assume someone already has full local control over your machine or repository.
+
+## Tracking findings and nits with the CLI
+
+Use the CLI instead of hand-editing Markdown tables so timestamps, escaping, and history stay clean.
+
+```bash title="Record a categorized nit"
+maldrek nits add --category docs --location README.md --note "Tighten quickstart phrasing"
+```
+
+```bash title="Inspect active findings and follow-up counts"
+maldrek findings list
+```
+
+```bash title="Mark a finding dropped while preserving its reason"
+maldrek findings drop --id F-12 --reason "Out of bar: stylistic preference"
+```
+
+## Full-Repo Audits
+
+Daily PR sweeps stay focused on your branch diff (`<default_branch>..HEAD`) for speed. When you want a full health check of older code—after onboarding or before a major release—run a Full-Repo Audit on a dedicated branch:
+
+```bash title="Split tracked files into manageable subsystem batches for a full-repo audit"
+maldrek sweep-prep --baseline --out /tmp/baseline-bundle.md
+```
+
+*(On Windows, use `%TEMP%\baseline-bundle.md` in cmd or `$env:TEMP\baseline-bundle.md` in PowerShell.)*
+
+You choose which confirmed Bar issues to fix now versus track as follow-ups or GitHub Issues.

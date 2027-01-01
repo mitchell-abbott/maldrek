@@ -27,7 +27,9 @@ import (
 )
 
 const (
-	maxDocFileBytes int64 = 4 << 20 // 4 MiB bounded read cap
+	maxDocFileBytes   int64 = 4 << 20 // 4 MiB bounded read cap
+	maxSiteDocDepth         = 8
+	maxSiteDocEntries       = 500
 )
 
 const (
@@ -36,7 +38,11 @@ const (
 	checkHarnessesBlueprints = "harnesses_and_blueprints"
 	checkPRTargetRules       = "pr_target_rules"
 	checkNoLegacyPythonDrift = "no_legacy_python_drift"
-	fileConfigDoc            = "docs/configuration.md"
+	fileSiteCLIRef           = "site/src/content/docs/reference/cli.md"
+	fileSiteConfigRef        = "site/src/content/docs/reference/configuration.md"
+	fileSiteHarnessesRef     = "site/src/content/docs/reference/ai-coding-tools.md"
+	fileSiteBlueprintsRef    = "site/src/content/docs/reference/skill-blueprints.md"
+	siteContentDocsDir       = "site/src/content/docs"
 	fileHowItWorksDoc        = "docs/how-it-works.md"
 	fileIntentDoc            = "docs/intent.md"
 	fileREADME               = "README.md"
@@ -136,15 +142,23 @@ func (r *repoReader) checkedFilesSorted() []string {
 	return sortedKeys(r.checked)
 }
 
+func lstatNoSymlink(rootHandle *os.Root, rel string) (os.FileInfo, error) {
+	info, err := rootHandle.Lstat(rel)
+	if err != nil {
+		return nil, fmt.Errorf("inspect %s: %w", rel, err)
+	}
+	if fsutil.IsInfoSymlinkOrJunction(info) {
+		return nil, fmt.Errorf("%w: %s", fsutil.ErrSymlinkOrJunction, rel)
+	}
+	return info, nil
+}
+
 // listMaldrekSkillDocs enumerates `skills/maldrek-*/SKILL.md` strictly inside
 // rootHandle without using filepath.Walk/WalkDir or following symlinks/junctions.
 func listMaldrekSkillDocs(rootHandle *os.Root) ([]string, error) {
-	linfo, err := rootHandle.Lstat("skills")
+	linfo, err := lstatNoSymlink(rootHandle, "skills")
 	if err != nil {
 		return nil, err
-	}
-	if fsutil.IsInfoSymlinkOrJunction(linfo) {
-		return nil, fmt.Errorf("%w: skills", fsutil.ErrSymlinkOrJunction)
 	}
 	if !linfo.IsDir() {
 		return nil, fmt.Errorf("skills is not a directory")
@@ -168,18 +182,83 @@ func listMaldrekSkillDocs(rootHandle *os.Root) ([]string, error) {
 			continue
 		}
 		subRel := "skills/" + name
-		subInfo, statErr := rootHandle.Lstat(subRel)
+		subInfo, statErr := lstatNoSymlink(rootHandle, subRel)
 		if statErr != nil {
-			return nil, fmt.Errorf("inspect %s: %w", subRel, statErr)
-		}
-		if fsutil.IsInfoSymlinkOrJunction(subInfo) {
-			return nil, fmt.Errorf("%w: %s", fsutil.ErrSymlinkOrJunction, subRel)
+			return nil, statErr
 		}
 		if !subInfo.IsDir() {
 			continue
 		}
 		paths = append(paths, subRel+"/SKILL.md")
 	}
+	sort.Strings(paths)
+	return paths, nil
+}
+
+// listSiteDocFiles iteratively enumerates regular `.md` and `.mdx` files under
+// `site/src/content/docs` strictly inside rootHandle without following
+// symlinks/junctions, enforcing bounded depth and entry caps.
+func listSiteDocFiles(rootHandle *os.Root) ([]string, error) {
+	linfo, err := lstatNoSymlink(rootHandle, siteContentDocsDir)
+	if err != nil {
+		return nil, err
+	}
+	if !linfo.IsDir() {
+		return nil, fmt.Errorf("%s is not a directory", siteContentDocsDir)
+	}
+
+	type dirFrame struct {
+		rel   string
+		depth int
+	}
+	stack := []dirFrame{{rel: siteContentDocsDir, depth: 0}}
+	var paths []string
+	entriesSeen := 0
+
+	for len(stack) > 0 {
+		cur := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+
+		dir, openErr := rootHandle.Open(cur.rel)
+		if openErr != nil {
+			return nil, openErr
+		}
+		entries, readErr := dir.ReadDir(maxSiteDocEntries - entriesSeen + 1)
+		closeErr := dir.Close()
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			return nil, readErr
+		}
+		if closeErr != nil {
+			return nil, closeErr
+		}
+
+		for _, entry := range entries {
+			entriesSeen++
+			if entriesSeen > maxSiteDocEntries {
+				return nil, fmt.Errorf("%s exceeds maximum entry cap (%d)", siteContentDocsDir, maxSiteDocEntries)
+			}
+			childRel := cur.rel + "/" + entry.Name()
+			childInfo, statErr := lstatNoSymlink(rootHandle, childRel)
+			if statErr != nil {
+				return nil, statErr
+			}
+			if childInfo.IsDir() {
+				if cur.depth >= maxSiteDocDepth {
+					return nil, fmt.Errorf("%s exceeds maximum directory depth (%d)", childRel, maxSiteDocDepth)
+				}
+				stack = append(stack, dirFrame{rel: childRel, depth: cur.depth + 1})
+				continue
+			}
+			if !childInfo.Mode().IsRegular() {
+				continue
+			}
+			lower := strings.ToLower(childRel)
+			if strings.HasSuffix(lower, ".md") || strings.HasSuffix(lower, ".mdx") {
+				paths = append(paths, childRel)
+			}
+		}
+	}
+
 	sort.Strings(paths)
 	return paths, nil
 }
@@ -340,15 +419,15 @@ func runCLICommandsCheck(reader *repoReader) CheckSummary {
 	violations := make([]Violation, 0)
 	checked := len(allPaths) + len(topGroups)
 
-	if cfgDoc, ok := reader.readFileOrViolation(checkCLICommands, fileConfigDoc, &violations); ok {
-		documented := extractDocumentedCommands(cfgDoc)
+	if cliDoc, ok := reader.readFileOrViolation(checkCLICommands, fileSiteCLIRef, &violations); ok {
+		documented := extractDocumentedCommands(cliDoc)
 		for _, cmdPath := range allPaths {
 			if !documented[cmdPath] {
 				violations = append(violations, Violation{
 					Check:   checkCLICommands,
-					File:    fileConfigDoc,
+					File:    fileSiteCLIRef,
 					Symbol:  cmdPath,
-					Message: fmt.Sprintf("CLI command `maldrek %s` is not documented in %s", cmdPath, fileConfigDoc),
+					Message: fmt.Sprintf("CLI command `maldrek %s` is not documented in %s", cmdPath, fileSiteCLIRef),
 				})
 			}
 		}
@@ -377,7 +456,7 @@ func runCLICommandsCheck(reader *repoReader) CheckSummary {
 }
 
 // ============================================================================
-// Check 2 — Config Schema Keys & 51-Key Personal/Workflow/Model Allowlist
+// Check 2 — Config Schema Keys & 53-Key Personal/Workflow/Model Allowlist
 // ============================================================================
 
 func collectStructSchemaKeys(t reflect.Type, prefix string) []string {
@@ -613,20 +692,20 @@ func runConfigSchemaCheck(reader *repoReader) CheckSummary {
 
 	checked := len(schemaKeys) + 2*len(localKeys)
 
-	if cfgDoc, ok := reader.readFileOrViolation(checkConfigSchema, fileConfigDoc, &violations); ok {
+	if cfgDoc, ok := reader.readFileOrViolation(checkConfigSchema, fileSiteConfigRef, &violations); ok {
 		secKeys, bareKeys := extractDocumentedConfigKeys(cfgDoc)
 		for _, key := range schemaKeys {
 			if !configKeyDocumented(key, secKeys, bareKeys) {
 				violations = append(violations, Violation{
 					Check:   checkConfigSchema,
-					File:    fileConfigDoc,
+					File:    fileSiteConfigRef,
 					Symbol:  key,
-					Message: fmt.Sprintf("config schema key `%s` is not documented in %s", key, fileConfigDoc),
+					Message: fmt.Sprintf("config schema key `%s` is not documented in %s", key, fileSiteConfigRef),
 				})
 			}
 		}
 
-		// Scope the 51-key local-override check to the Allowlisted Local Keys (or
+		// Scope the local-override check to the Allowlisted Local Keys (or
 		// enclosing Local Repo Overrides) section when present, excluding individual
 		// `[maldrek.*]` table reference headings.
 		localScope := cfgDoc
@@ -652,9 +731,9 @@ func runConfigSchemaCheck(reader *repoReader) CheckSummary {
 			if !configKeyDocumented(key, localSecKeys, localBareKeys) {
 				violations = append(violations, Violation{
 					Check:   checkConfigSchema,
-					File:    fileConfigDoc,
+					File:    fileSiteConfigRef,
 					Symbol:  key,
-					Message: fmt.Sprintf("local-override allowlisted key `%s` is not documented in %s local overrides section", key, fileConfigDoc),
+					Message: fmt.Sprintf("local-override allowlisted key `%s` is not documented in %s local overrides section", key, fileSiteConfigRef),
 				})
 			}
 		}
@@ -735,12 +814,14 @@ func runHarnessesAndBlueprintsCheck(reader *repoReader) CheckSummary {
 	checked := 3*len(specs) + 2*len(domains)
 
 	docTargets := []struct {
-		path         string
-		checkDomains bool
+		path           string
+		checkHarnesses bool
+		checkDomains   bool
 	}{
-		{fileREADME, false},
-		{fileHowItWorksDoc, true},
-		{fileConfigDoc, true},
+		{fileREADME, true, false},
+		{fileHowItWorksDoc, true, true},
+		{fileSiteHarnessesRef, true, false},
+		{fileSiteBlueprintsRef, false, true},
 	}
 
 	for _, target := range docTargets {
@@ -749,14 +830,16 @@ func runHarnessesAndBlueprintsCheck(reader *repoReader) CheckSummary {
 			continue
 		}
 		spans := extractCodeSpanSet(docText)
-		for _, spec := range specs {
-			if !docMentionsHarness(docText, spans, spec) {
-				violations = append(violations, Violation{
-					Check:   checkHarnessesBlueprints,
-					File:    target.path,
-					Symbol:  spec.ID,
-					Message: fmt.Sprintf("harness `%s` (%s) is not documented in %s", spec.ID, spec.DisplayName, target.path),
-				})
+		if target.checkHarnesses {
+			for _, spec := range specs {
+				if !docMentionsHarness(docText, spans, spec) {
+					violations = append(violations, Violation{
+						Check:   checkHarnessesBlueprints,
+						File:    target.path,
+						Symbol:  spec.ID,
+						Message: fmt.Sprintf("harness `%s` (%s) is not documented in %s", spec.ID, spec.DisplayName, target.path),
+					})
+				}
 			}
 		}
 		if !target.checkDomains {
@@ -1020,7 +1103,6 @@ func runLegacyPythonDriftCheck(reader *repoReader) CheckSummary {
 		fileREADME,
 		fileAgentsMD,
 		fileIntentDoc,
-		fileConfigDoc,
 		fileHowItWorksDoc,
 		fileRulesAgentsMD,
 	}
@@ -1034,6 +1116,17 @@ func runLegacyPythonDriftCheck(reader *repoReader) CheckSummary {
 		})
 	} else {
 		targets = append(targets, skillDocs...)
+	}
+
+	siteDocs, siteErr := listSiteDocFiles(reader.rootHandle)
+	if siteErr != nil {
+		violations = append(violations, Violation{
+			Check:   checkNoLegacyPythonDrift,
+			File:    siteContentDocsDir,
+			Message: fmt.Sprintf("unable to enumerate %s: %v", siteContentDocsDir, siteErr),
+		})
+	} else {
+		targets = append(targets, siteDocs...)
 	}
 
 	checked := 0
