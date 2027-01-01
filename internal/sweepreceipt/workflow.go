@@ -1374,12 +1374,12 @@ func nextRequiredStepForState(state *BranchWorkflowState, cfg *config.Config) st
 				return "Run 'maldrek workflow advance --to S2' to execute pre_loop tasks, then promote plan via 'maldrek workflow plan --mode detailed'."
 			}
 			if !state.PlanConfirmed && wf.PlanConfirmation != "off" {
-				return "Present discovery plan to owner and run 'maldrek workflow confirm --owner-approved'."
+				return "Present discovery plan to owner; once owner approves in chat, run 'maldrek workflow confirm --owner-approved' directly (agent-runnable — do not ask owner to run it)."
 			}
 			return "Promote plan via 'maldrek workflow plan --mode detailed' before entering implementation."
 		}
 		if !state.PlanConfirmed && wf.PlanConfirmation != "off" {
-			return "Present plan to owner and run 'maldrek workflow confirm --owner-approved'."
+			return "Present plan to owner; once owner approves in chat, run 'maldrek workflow confirm --owner-approved' directly (agent-runnable — do not ask owner to run it)."
 		}
 		if hasPendingSlotTasks(state.Tasks, TaskSlotPreLoop) {
 			return "Run 'maldrek workflow advance --to S2' to execute pre_loop tasks."
@@ -1396,7 +1396,7 @@ func nextRequiredStepForState(state *BranchWorkflowState, cfg *config.Config) st
 			return "Return to S1 and promote plan via 'maldrek workflow plan --mode detailed'."
 		}
 		if state.PlanMode == PlanModeDetailed && wf.PlanConfirmation != "off" && (!state.PlanConfirmed || state.PlanConfirmPending) {
-			return "Present detailed plan to owner and run 'maldrek workflow confirm --owner-approved'."
+			return "Present detailed plan to owner; once owner approves in chat, run 'maldrek workflow confirm --owner-approved' directly (agent-runnable — do not ask owner to run it)."
 		}
 		if archHandoff != "off" {
 			return "Run 'maldrek workflow advance --to S3' for discovery and Architect spec."
@@ -1405,7 +1405,7 @@ func nextRequiredStepForState(state *BranchWorkflowState, cfg *config.Config) st
 	case WorkflowPhaseS3:
 		if state.LastSpecRevision > 0 {
 			if state.PlanConfirmPending && wf.PlanConfirmation != "off" {
-				return fmt.Sprintf("Present Architect spec v%d to owner and run 'maldrek workflow confirm --owner-approved', then 'maldrek workflow advance --to S4'.", state.LastSpecRevision)
+				return fmt.Sprintf("Present Architect spec v%d to owner; once owner approves in chat, run 'maldrek workflow confirm --owner-approved' directly (agent-runnable — do not ask owner to run it), then 'maldrek workflow advance --to S4'.", state.LastSpecRevision)
 			}
 			return fmt.Sprintf("Architect spec v%d is saved; run 'maldrek workflow advance --to S4' to begin implementation.", state.LastSpecRevision)
 		}
@@ -1440,7 +1440,7 @@ func nextRequiredStepForState(state *BranchWorkflowState, cfg *config.Config) st
 		return "Complete triage and run 'maldrek workflow advance --to S4' (or --to S7B --architect-required)."
 	case WorkflowPhaseS7B:
 		if state.PlanConfirmPending && wf.PlanConfirmation != "off" && state.LastSpecRevision > 0 && state.LastSpecRevision >= state.RequiredSpecRevision {
-			return fmt.Sprintf("Present Architect spec v%d to owner and run 'maldrek workflow confirm --owner-approved', then 'maldrek workflow advance --to S4'.", state.LastSpecRevision)
+			return fmt.Sprintf("Present Architect spec v%d to owner; once owner approves in chat, run 'maldrek workflow confirm --owner-approved' directly (agent-runnable — do not ask owner to run it), then 'maldrek workflow advance --to S4'.", state.LastSpecRevision)
 		}
 		if (!state.PlanConfirmPending || wf.PlanConfirmation == "off") && state.LastSpecRevision > 0 && state.LastSpecRevision >= state.RequiredSpecRevision {
 			return "Run 'maldrek workflow advance --to S4' to resume implementation."
@@ -1604,7 +1604,7 @@ func ValidateWorkflowTransition(
 		// Idempotent stay in S1 (e.g., workflow plan update); never unlocks S4.
 	case WorkflowPhaseS1 + "->" + WorkflowPhaseS2:
 		if planConfirmNeeded && (!state.PlanConfirmed || state.PlanConfirmPending) {
-			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S1 -> S2 requires owner plan confirmation ('maldrek workflow confirm --owner-approved')")
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S1 -> S2 requires owner plan confirmation (once owner approves in chat, agent runs 'maldrek workflow confirm --owner-approved' directly)")
 		}
 		if !hasAnySlotTask(state.Tasks, TaskSlotPreLoop) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S1 -> S2 requires at least one pre_loop task")
@@ -1614,7 +1614,7 @@ func ValidateWorkflowTransition(
 			return newWorkflowError(ErrCodeWorkflowDiscoveryMode, "cannot enter S3 from S1 while plan_mode=discovery; run 'maldrek workflow plan --mode detailed'")
 		}
 		if planConfirmNeeded && (!state.PlanConfirmed || state.PlanConfirmPending) {
-			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S1 -> S3 requires owner plan confirmation ('maldrek workflow confirm --owner-approved')")
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S1 -> S3 requires owner plan confirmation (once owner approves in chat, agent runs 'maldrek workflow confirm --owner-approved' directly)")
 		}
 		if !allSlotTasksClean(state.Tasks, TaskSlotPreLoop) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S1 -> S3 requires all pre_loop tasks to be clean")
@@ -1627,7 +1627,7 @@ func ValidateWorkflowTransition(
 			return newWorkflowError(ErrCodeWorkflowDiscoveryMode, "cannot enter S4 while plan_mode=discovery; run 'maldrek workflow plan --mode detailed'")
 		}
 		if planConfirmNeeded && (!state.PlanConfirmed || state.PlanConfirmPending) {
-			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S1 -> S4 requires owner plan confirmation ('maldrek workflow confirm --owner-approved')")
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S1 -> S4 requires owner plan confirmation (once owner approves in chat, agent runs 'maldrek workflow confirm --owner-approved' directly)")
 		}
 		if !allSlotTasksClean(state.Tasks, TaskSlotPreLoop) {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S1 -> S4 requires all pre_loop tasks to be clean")
@@ -1645,7 +1645,7 @@ func ValidateWorkflowTransition(
 			return newWorkflowError(ErrCodeWorkflowDiscoveryMode, "cannot enter S3 while plan_mode=discovery; run 'maldrek workflow plan --mode detailed'")
 		}
 		if planConfirmNeeded && (!state.PlanConfirmed || state.PlanConfirmPending) {
-			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S2 -> S3 requires owner plan confirmation ('maldrek workflow confirm --owner-approved')")
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S2 -> S3 requires owner plan confirmation (once owner approves in chat, agent runs 'maldrek workflow confirm --owner-approved' directly)")
 		}
 		if archHandoff == "off" {
 			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S2 -> S3 unavailable when specialists.architect_handoff=off")
@@ -1658,7 +1658,7 @@ func ValidateWorkflowTransition(
 			return newWorkflowError(ErrCodeWorkflowDiscoveryMode, "cannot enter S4 while plan_mode=discovery; run 'maldrek workflow plan --mode detailed'")
 		}
 		if planConfirmNeeded && (!state.PlanConfirmed || state.PlanConfirmPending) {
-			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S2 -> S4 requires owner plan confirmation ('maldrek workflow confirm --owner-approved')")
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S2 -> S4 requires owner plan confirmation (once owner approves in chat, agent runs 'maldrek workflow confirm --owner-approved' directly)")
 		}
 		if archHandoff == "always" && state.LastSpecRevision < 1 {
 			return newWorkflowError(ErrCodeWorkflowArchitectRequired, "S2 -> S4 requires saved Architect spec (>= v1) when specialists.architect_handoff=always; transition S2 -> S3 and run 'maldrek spec save'")
@@ -1668,7 +1668,7 @@ func ValidateWorkflowTransition(
 			return newWorkflowError(ErrCodeWorkflowDiscoveryMode, "cannot enter S4 while plan_mode=discovery; run 'maldrek workflow plan --mode detailed'")
 		}
 		if state.PlanConfirmPending && planConfirmNeeded {
-			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S3 -> S4 requires owner plan/spec confirmation ('maldrek workflow confirm --owner-approved')")
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S3 -> S4 requires owner plan/spec confirmation (once owner approves in chat, agent runs 'maldrek workflow confirm --owner-approved' directly)")
 		}
 		if archHandoff == "always" && state.LastSpecRevision < 1 {
 			return newWorkflowError(ErrCodeWorkflowArchitectRequired, "S3 -> S4 requires saved Architect spec (>= v1) when specialists.architect_handoff=always; run 'maldrek spec save'")
@@ -1791,7 +1791,7 @@ func ValidateWorkflowTransition(
 		}
 	case WorkflowPhaseS7B + "->" + WorkflowPhaseS4:
 		if state.PlanConfirmPending && planConfirmNeeded {
-			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S7B -> S4 requires owner plan/spec confirmation ('maldrek workflow confirm --owner-approved')")
+			return newWorkflowError(ErrCodeWorkflowTransitionDenied, "S7B -> S4 requires owner plan/spec confirmation (once owner approves in chat, agent runs 'maldrek workflow confirm --owner-approved' directly)")
 		}
 		if state.RequiredSpecRevision > 0 && state.LastSpecRevision < state.RequiredSpecRevision {
 			return newWorkflowError(

@@ -2163,12 +2163,21 @@ func TestRound2PrescreensRegressions(t *testing.T) {
 
 	// R1-9: IsPathExempt & NormalizeExemptPatterns path cleaning, POSIX vs Windows, and policy guard.
 	t.Run("R1-9_exempt_path_cleaning_and_policy_guard", func(t *testing.T) {
-		norm := NormalizeExemptPatterns([]string{"./docs/nits/", "../escape", ".", "docs/nits/../other"})
-		if len(norm) != 2 || norm[0] != "docs/nits" || norm[1] != "docs/other" {
+		norm := NormalizeExemptPatterns([]string{"./docs/nits/", "docs/nits/**", "docs/nits/*", "*", "**", "../escape", ".", "docs/nits/../other"})
+		if len(norm) != 4 || norm[0] != "docs/nits" || norm[1] != "docs/nits" || norm[2] != "docs/nits" || norm[3] != "docs/other" {
 			t.Fatalf("unexpected NormalizeExemptPatterns output: %#v", norm)
 		}
+		if globNorm := NormalizeExemptPatterns([]string{"docs/nits/**", "docs/nits/*"}); len(globNorm) != 2 || globNorm[0] != "docs/nits" || globNorm[1] != "docs/nits" {
+			t.Fatalf("expected docs/nits/** and docs/nits/* to normalize to docs/nits, got %#v", globNorm)
+		}
+		if wild := NormalizeExemptPatterns([]string{"*", "**", "/*", "/**", "./*"}); len(wild) != 0 {
+			t.Fatalf("bare wildcards must be rejected by NormalizeExemptPatterns, got %#v", wild)
+		}
+		if trav := NormalizeExemptPatterns([]string{"../evil", "a/../../evil", "docs/nits/../../secret/**"}); len(trav) != 0 {
+			t.Fatalf("parent traversal patterns must be rejected, got %#v", trav)
+		}
 
-		exempt := NormalizeExemptPatterns([]string{"docs/nits"})
+		exempt := NormalizeExemptPatterns([]string{"docs/nits/**"})
 		if !IsPathExempt("./docs/nits/perf.md", exempt) {
 			t.Fatalf("expected ./docs/nits/perf.md to be exempt")
 		}

@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: pr-target-branch-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   check-target-branch:
@@ -44,6 +44,16 @@ jobs:
           PR_FILES_JSON="${RUNNER_TEMP}/pr-files.json"
           timeout 120 gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100" > "$PR_FILES_JSON"
 
+          EFFECTIVE_LABELS_JSON="${LABELS_JSON:-[]}"
+          if [ -n "${GH_TOKEN:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ] && [[ "${PR_NUMBER:-}" =~ ^[0-9]+$ ]]; then
+            LIVE_LABELS_JSON="$(timeout 30 gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.labels' 2>/dev/null || true)"
+            if [ -n "$LIVE_LABELS_JSON" ] && printf '%s\n' "$LIVE_LABELS_JSON" | jq -e 'type == "array" and all(.[]; (type == "object" and (.name | type) == "string") or type == "string")' >/dev/null 2>&1; then
+              EFFECTIVE_LABELS_JSON="$LIVE_LABELS_JSON"
+            else
+              echo "::warning::Live PR label lookup failed or returned invalid JSON; falling back to event payload labels."
+            fi
+          fi
+
           HELP_OUT="$(go run ./tools/check-pr-target --help 2>&1 || true)"
           EXTRA_ARGS=()
           if grep -Eq '(^|[[:space:]])--?require-changelog([[:space:]]|$)' <<< "$HELP_OUT"; then
@@ -56,7 +66,7 @@ jobs:
             --head-ref="$HEAD_REF" \
             --base-repo="$BASE_REPO" \
             --head-repo="$HEAD_REPO" \
-            --labels-json="$LABELS_JSON" \
+            --labels-json="$EFFECTIVE_LABELS_JSON" \
             --files-json-file="$PR_FILES_JSON" \
             "${EXTRA_ARGS[@]}" 2>&1)"
           STATUS=$?

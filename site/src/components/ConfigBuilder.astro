@@ -517,7 +517,7 @@ const accordions: AccordionSection[] = [
 					{
 						field: 'workflow.plan_confirmation',
 						label: 'Pause for plan approval before coding',
-						help: 'Requires you to approve the branch plan (maldrek workflow confirm --owner-approved) before code edits or commits start when state_machine is active (auto asks on larger plans; off skips the pause).',
+						help: 'Pauses before code edits or commits until you approve the branch plan in chat, after which your AI assistant records your approval with maldrek workflow confirm --owner-approved (auto asks on larger plans; off skips the pause).',
 						kind: 'select',
 						targets: ['repo', 'local', 'user'],
 						options: [

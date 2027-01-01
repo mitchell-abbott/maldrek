@@ -251,7 +251,7 @@ func ToRepoRel(gitPath, repoSubpath string, caseInsensitive bool) (string, bool)
 }
 
 // NormalizeExemptPatterns normalizes exempt file/directory prefixes to clean POSIX form,
-// dropping empty, dot, or parent-traversing patterns fail-closed.
+// dropping empty, dot, bare-wildcard, or root/parent-traversing patterns fail-closed.
 // Mirrors Python `maldrek._git_utils._normalize_exempt_patterns`.
 func NormalizeExemptPatterns(patterns []string) []string {
 	if len(patterns) == 0 {
@@ -264,17 +264,53 @@ func NormalizeExemptPatterns(patterns []string) []string {
 		if norm == "" {
 			continue
 		}
+		if exemptTraversesToOrAboveRoot(norm) {
+			continue
+		}
 		norm = path.Clean(norm)
 		for strings.HasPrefix(norm, "./") {
 			norm = norm[2:]
 		}
 		norm = strings.Trim(norm, "/")
-		if norm == "" || norm == "." || norm == ".." || strings.HasPrefix(norm, "../") {
+		for {
+			switch {
+			case strings.HasSuffix(norm, "/**"):
+				norm = strings.TrimSuffix(norm, "/**")
+			case strings.HasSuffix(norm, "/*"):
+				norm = strings.TrimSuffix(norm, "/*")
+			default:
+				goto trimmed
+			}
+			norm = strings.Trim(norm, "/")
+		}
+	trimmed:
+		if norm == "" || norm == "." || norm == ".." || norm == "*" || norm == "**" || strings.HasPrefix(norm, "../") {
 			continue
 		}
 		out = append(out, norm)
 	}
 	return out
+}
+
+// exemptTraversesToOrAboveRoot reports whether a slash-normalized relative
+// exempt pattern contains a ".." segment that climbs to or above repo root
+// (e.g. "../evil", "a/../../evil", "docs/nits/../../secret/**").
+func exemptTraversesToOrAboveRoot(slashed string) bool {
+	depth := 0
+	for _, seg := range strings.Split(slashed, "/") {
+		if seg == "" || seg == "." {
+			continue
+		}
+		if seg == ".." {
+			depth--
+			if depth <= 0 {
+				return true
+			}
+			continue
+		}
+		depth++
+	}
+	return false
 }
 
 // IsPathExempt reports whether relPath matches any normalized exempt pattern.

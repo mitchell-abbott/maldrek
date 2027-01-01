@@ -313,7 +313,7 @@ func (a *App) newWorkflowConfirmCommand() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "confirm [repo]",
-		Short: "Confirm owner approval on the branch workflow plan and lock registered tasks.",
+		Short: "Record owner plan approval after chat sign-off and lock registered tasks (agent-runnable).",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			homeDir, repo, err := resolveHomeAndRepo(args, common.home)
@@ -336,7 +336,7 @@ func (a *App) newWorkflowConfirmCommand() *cobra.Command {
 		},
 	}
 
-	cmd.Flags().BoolVar(&ownerApproved, "owner-approved", false, "Confirm explicit owner approval of the plan and registered tasks.")
+	cmd.Flags().BoolVar(&ownerApproved, "owner-approved", false, "Confirm explicit owner chat approval of the plan and registered tasks (run directly by agent after owner approves in chat).")
 	cmd.Flags().StringVar(&noteFlag, "note", "", "Optional approval note recorded in transition history.")
 	cmd.Flags().StringVar(&branchFlag, "branch", "", "Explicit branch name (required on detached HEAD).")
 	common.bind(cmd.Flags(), "Output workflow confirm result as JSON.")

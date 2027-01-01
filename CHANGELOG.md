@@ -27,6 +27,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Retired `roo` & `gemini` harnesses and `antigravity_file` config key** — Removed archived Roo Code (`roo`) and legacy Gemini CLI (`gemini`) harnesses (explicit `--harness roo` / `--harness gemini` return helpful errors; existing configs silently strip them and map `windsurf` → `devin` on load and during `auto_migrate` rev 2 / `maldrek sync`). Retired `antigravity_file` and `maldrek init --antigravity-file` (now **7** total retired config keys).
 - **6 dead/redundant config keys & associated CLI flag / JSON fields** — Cleanly removed `skills_mode`, `schema_version`, `recommended_specialist_catalog`, `hygiene.allow_overnight_loops`, `bar.security_audit`, and `bar.performance_audit` (alongside `maldrek init --recommended-specialist-catalog`, `maldrek user-config init --recommended-specialist-catalog`, and deprecated JSON fields from `config --json`, `user-config show --json`, and `skills --json`). `init --no-security-audit` and `--no-performance-audit` remain and now write `*_audit_mode = "off"`.
 
+### Fixed
+
+- **CI Multi-Label Concurrency Race** — Removed `labeled`/`unlabeled` triggers from `.github/workflows/ci.yml`, serialized `.github/workflows/pr-target-branch.yml` concurrency (`cancel-in-progress: false`), and added live `gh api` PR label lookup (with payload fallback and UTF-8 Windows stream decoding) so multi-label PR creation no longer cancels active or newest CI runs.
+- **Agent-Runnable `workflow confirm` Clarity** — Clarified CLI hints, guard messages, skills, coordinator guidance, and user docs so AI assistants run `maldrek workflow confirm --owner-approved` directly after owner chat approval instead of asking users to run it in their terminal.
+- **`S10` Exempt `nits` Writes & CLI Flag Parity** — Unified all hook and CLI value-flag scanners onto a single canonical registry locked against the live Cobra command tree (fixing `--location`, `--issue`, and other omitted non-bool flags that caused `maldrek nits add` to be blocked in `S10`) and normalized trailing `/**` and `/*` directory globs in `bar.exempt_review_files`.
+
 ## [3.0.2] - 2026-12-31
 
 ### Added

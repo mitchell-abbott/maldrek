@@ -2559,6 +2559,10 @@ func extractStewardkitAllowOnceActions(rawArgs []string) []string {
 		}
 		if val, ok := strings.CutPrefix(tok, "--action="); ok {
 			actions = append(actions, val)
+			continue
+		}
+		if !strings.Contains(tok, "=") && stewardkitValueFlags[strings.ToLower(tok)] && i+1 < len(rawArgs) {
+			i++
 		}
 	}
 	return actions
