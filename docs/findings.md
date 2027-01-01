@@ -73,6 +73,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `R1-C3` | Keep | Bar #4 | Fixed | .maldrek/specialists/frontend/SKILL.md:11,20: updated Node engines floor (>=22.12.0 -> >=22.23.4) and Astro 7 / Starlight 0.43 / astro-mermaid 2.2 / mermaid 12 versions to match site/package.json, and bumped generated_at to 2026-12-31T07:10:00Z. |
 | `R1-C4` | Keep | Bar #4 | Fixed | tools/check-docs-parity/parity.go: extracted private lstatNoSymlink across all 4 Lstat + fsutil.IsInfoSymlinkOrJunction sites (:159, 185, 202, 241), bounded dir.ReadDir(maxSiteDocEntries - entriesSeen + 1) with io.EOF handling, and updated stale 51-Key -> 53-Key comment (:459). |
 | `R2-CR-1` | Keep | Bar #4 | Fixed | Closed all 11 CLI docs sibling sites across hooks-and-compaction.mdx (allow-once --reason x2), teams-and-ci.mdx (Clean removal hooks uninstall), and reference/cli.md (sweep-stamp, workflow init/plan/confirm, skills tailor-brief/validate/promote, hooks allow-once). |
+| `RM-R4-1` | Keep | Bar #4 | Fixed | CHANGELOG.md:12 updated to match final Round 4 docs site scope (maldrek.dev, plain-English slugs, Config Builder, Model & Effort Routing guide, MermaidZoom, SEO assets, Dependabot, frontend specialist, rules_hash sync, AGENTS.md craft rule); fixed in Round 5. |
 
 ## Completed Branches
 
