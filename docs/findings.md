@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/ts-hook-plugins-and-harness-modernization` | Jan 1, 2027 | Completed (Jan 1, 2027, 12:54 AM CST) | Item 10.2 clean across Round 2 7-pass frozen sweep (0 findings, 0/0/0/0 security and performance audits) |
+| `feat/iterative-blind-audits-and-docs-clarity` | — | Completed (Jan 1, 2027, 2:47 PM CST) | Item 10.3 Round 4 frozen 8-pass sweep clean (0 kept findings across code-review, security-audit 0/0/0/0, performance-audit 0/0/0/0, refactoring, verifier, release-manager, blind docs-clarity 0/0/0/0, and independent triage; 17 R1 + CR2-1 + CR3-1 resolved) |
 
 ## Active Branch Steps & Kept Findings
 
@@ -69,11 +69,14 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `N4` | Dropped | — | Dropped | Not applicable: config.LookupEnv only provides pre-v3 STEWARDKIT_* fallback; MALDREK_NO_UPDATE_CHECK is new in v3.0.0 and CI/GOPATH/HOME/USERPROFILE are standard OS/Go vars (matches internal/config/paths.go:128-132). (Dec 30, 2026, 1:36 PM CST) |
 | `REF-1` | Dropped | — | Dropped | REF-1 (internal/hooks/guard_subagent.go:660-663) — early-return guard-clause style preference on isConcreteSkillPath. — Dropped: Out-of-bar style preference on isConcreteSkillPath early-return guard-clause chain (internal/hooks/guard_subagent.go:660-663) (Dec 30, 2026, 5:12 PM CST) |
 | `R4` | Dropped | — | Dropped | Sentinel-gated atomic-write helper consolidation candidate across autoMigrateUserConfig and autoMigrateLocalConfig. — Dropped: Below Rule-of-Three: only 2 diverging sentinel-gated migration functions once autoMigrateLocalConfig gained its Project-Mode regular-.maldrek.toml guard (Dec 31, 2026, 10:54 PM CST) |
+| `I103-R1-D2` | Dropped | — | Dropped | Out-of-bar: no repo-root containment wall on ReadRubricBounded per User Config Sovereignty Hard Blocker (user-configured external rubric file paths must remain readable). (Jan 1, 2027, 1:58 PM CST) |
+| `I103-R1-D1` | Dropped | — | Dropped | CR-4 (code-review): hooks guard case audit missing parsed.homeFlag conditional target — Dropped: Duplicate of SEC-1; consolidated into T-4. (Jan 1, 2027, 2:03 PM CST) |
 
 ## Completed Branches
 
 | Branch | Started (CT) | Merged (CT) | Merge Commit | Summary |
 | --- | --- | --- | --- | --- |
+| `feat/iterative-blind-audits-and-docs-clarity` | — | Jan 1, 2027, 2:47 PM CST | — | Item 10.3 Round 4 frozen 8-pass sweep clean (0 kept findings across code-review, security-audit 0/0/0/0, performance-audit 0/0/0/0, refactoring, verifier, release-manager, blind docs-clarity 0/0/0/0, and independent triage; 17 R1 + CR2-1 + CR3-1 resolved) |
 | `feat/ts-hook-plugins-and-harness-modernization` | Jan 1, 2027 | Jan 1, 2027, 12:54 AM CST | — | Item 10.2 clean across Round 2 7-pass frozen sweep (0 findings, 0/0/0/0 security and performance audits) |
 | `feat/config-cleanup-and-json-schemas` | Dec 31, 2026 | Dec 31, 2026, 11:07 PM CST | — | Item 10.1 clean across Round 2 7-pass frozen sweep (0 findings, 0/0/0/0 security and performance audits) |
 | `docs/readme-redesign-and-starlight-site` | Dec 31, 2026 | Dec 31, 2026, 8:14 PM CST | — | Item 10: Complete README & Documentation Redesign + Astro Starlight Docs Site (maldrek.dev) with interactive Config Builder, Model & Effort Routing guide, SEO/social/llms.txt/404 suite, 7 renamed URL slugs, AGENTS.md plain-English craft rule + 19 synced specialists, and updated check-docs-parity |

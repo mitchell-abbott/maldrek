@@ -141,9 +141,9 @@ func TestGeneratedJSONSchemasFresh(t *testing.T) {
 	}
 
 	expectedCounts := map[SchemaTarget]int{
-		SchemaTargetProject: 77,
-		SchemaTargetLocal:   49,
-		SchemaTargetUser:    59,
+		SchemaTargetProject: 79,
+		SchemaTargetLocal:   50,
+		SchemaTargetUser:    61,
 	}
 	unionKeys := make(map[string]bool)
 
@@ -253,7 +253,7 @@ func TestGeneratedJSONSchemasFresh(t *testing.T) {
 		})
 	}
 
-	if len(unionKeys) != 81 {
-		t.Errorf("union leaf key count across all schemas = %d, want 81", len(unionKeys))
+	if len(unionKeys) != 83 {
+		t.Errorf("union leaf key count across all schemas = %d, want 83", len(unionKeys))
 	}
 }

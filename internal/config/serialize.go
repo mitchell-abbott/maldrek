@@ -169,6 +169,8 @@ func DumpConfig(cfg *Config, full bool) (string, error) {
 		fmt.Sprintf("verifier_audit_paths = %s", tomlStrList(cfg.Bar.VerifierAuditPaths)),
 		fmt.Sprintf("release_audit_mode = %s", tomlStr(cfg.Bar.ReleaseAuditMode)),
 		fmt.Sprintf("release_audit_paths = %s", tomlStrList(cfg.Bar.ReleaseAuditPaths)),
+		fmt.Sprintf("docs_clarity_audit_mode = %s", tomlStr(cfg.Bar.DocsClarityAuditMode)),
+		fmt.Sprintf("docs_clarity_audit_paths = %s", tomlStrList(cfg.Bar.DocsClarityAuditPaths)),
 	)
 	lines = append(lines,
 		fmt.Sprintf("protected_files = %s", tomlStrList(cfg.Bar.ProtectedFiles)),
@@ -357,6 +359,9 @@ type UserConfigInitOptions struct {
 	ReleaseAuditMode                        *string
 	ReleaseAuditPaths                       []string
 	HasReleaseAuditPaths                    bool
+	DocsClarityAuditMode                    *string
+	DocsClarityAuditPaths                   []string
+	HasDocsClarityAuditPaths                bool
 	ProtectedFilesMode                      *string
 	HasBarAuditDefaults                     bool
 	Timezone                                string
@@ -438,6 +443,8 @@ func DefaultUserConfigInitOptions() UserConfigInitOptions {
 		HasVerifierAuditPaths:    true,
 		ReleaseAuditPaths:        []string{},
 		HasReleaseAuditPaths:     true,
+		DocsClarityAuditPaths:    []string{},
+		HasDocsClarityAuditPaths: true,
 		HasBarAuditDefaults:      true,
 		Timezone:                 "local",
 		ClockFormat:              "12h",
@@ -537,6 +544,7 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 	barChecked := DefaultBarConfig()
 	barChecked.VerifierAuditMode = pdef.BarVerifierAuditMode
 	barChecked.ReleaseAuditMode = pdef.BarReleaseAuditMode
+	barChecked.DocsClarityAuditMode = pdef.BarDocsClarityAuditMode
 	barChecked.ProtectedFilesMode = pdef.BarProtectedFilesMode
 	if opts.SecurityAuditMode != nil {
 		if !slices.Contains(ValidAuditModes, *opts.SecurityAuditMode) {
@@ -589,6 +597,19 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 	}
 	if opts.HasReleaseAuditPaths {
 		barChecked.ReleaseAuditPaths = nonNilStrings(opts.ReleaseAuditPaths)
+	}
+	if opts.DocsClarityAuditMode != nil {
+		if !slices.Contains(ValidAuditModes, *opts.DocsClarityAuditMode) {
+			return "", newConfigError(
+				"bar.docs_clarity_audit_mode must be one of %s (got %q)",
+				strings.Join(ValidAuditModes, ", "),
+				prescreens.RedactSecretsInText(*opts.DocsClarityAuditMode),
+			)
+		}
+		barChecked.DocsClarityAuditMode = *opts.DocsClarityAuditMode
+	}
+	if opts.HasDocsClarityAuditPaths {
+		barChecked.DocsClarityAuditPaths = nonNilStrings(opts.DocsClarityAuditPaths)
 	}
 	if opts.ProtectedFilesMode != nil {
 		if !slices.Contains(ValidWorkflowEnforcementModes, *opts.ProtectedFilesMode) {
@@ -775,6 +796,7 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 	emitPerfAuditMode := opts.PerformanceAuditMode != nil || opts.HasBarAuditDefaults
 	emitVerAuditMode := opts.VerifierAuditMode != nil
 	emitRelAuditMode := opts.ReleaseAuditMode != nil
+	emitDocsClarityAuditMode := opts.DocsClarityAuditMode != nil
 	emitProtFilesMode := opts.ProtectedFilesMode != nil
 	if emitSecAuditMode ||
 		opts.HasSecurityAuditPaths ||
@@ -784,6 +806,8 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 		opts.HasVerifierAuditPaths ||
 		emitRelAuditMode ||
 		opts.HasReleaseAuditPaths ||
+		emitDocsClarityAuditMode ||
+		opts.HasDocsClarityAuditPaths ||
 		emitProtFilesMode {
 		lines = append(lines, "", "[maldrek.bar]")
 		if emitSecAuditMode {
@@ -809,6 +833,12 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 		}
 		if opts.HasReleaseAuditPaths {
 			lines = append(lines, fmt.Sprintf("release_audit_paths = %s", tomlStrList(barChecked.ReleaseAuditPaths)))
+		}
+		if emitDocsClarityAuditMode {
+			lines = append(lines, fmt.Sprintf("docs_clarity_audit_mode = %s", tomlStr(barChecked.DocsClarityAuditMode)))
+		}
+		if opts.HasDocsClarityAuditPaths {
+			lines = append(lines, fmt.Sprintf("docs_clarity_audit_paths = %s", tomlStrList(barChecked.DocsClarityAuditPaths)))
 		}
 		if emitProtFilesMode {
 			lines = append(lines, fmt.Sprintf("protected_files_mode = %s", tomlStr(barChecked.ProtectedFilesMode)))

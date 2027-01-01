@@ -98,6 +98,8 @@ func barAuditBackfillSpecs(origParsed map[string]any) []backfillKeySpec {
 		{key: "verifier_audit_paths", tomlVal: tomlStrList([]string{}), expected: []any{}},
 		{key: "release_audit_mode", tomlVal: tomlStr(pdef.BarReleaseAuditMode), expected: pdef.BarReleaseAuditMode},
 		{key: "release_audit_paths", tomlVal: tomlStrList([]string{}), expected: []any{}},
+		{key: "docs_clarity_audit_mode", tomlVal: tomlStr(pdef.BarDocsClarityAuditMode), expected: pdef.BarDocsClarityAuditMode},
+		{key: "docs_clarity_audit_paths", tomlVal: tomlStrList([]string{}), expected: []any{}},
 	}
 }
 
@@ -109,6 +111,7 @@ func userBarAuditBackfillSpecs() []backfillKeySpec {
 		{key: "performance_audit_paths", tomlVal: tomlStrList([]string{}), expected: []any{}},
 		{key: "verifier_audit_paths", tomlVal: tomlStrList([]string{}), expected: []any{}},
 		{key: "release_audit_paths", tomlVal: tomlStrList([]string{}), expected: []any{}},
+		{key: "docs_clarity_audit_paths", tomlVal: tomlStrList([]string{}), expected: []any{}},
 	}
 }
 
@@ -660,10 +663,10 @@ func BackfillProjectConfigTOML(text, label string) (*BackfillResult, error) {
 // lead_delegation_mode), hygiene.config_anti_tamper, bar.protected_files_mode,
 // the 5 profile-varying [maldrek.specialists] policy keys
 // (require_explicit_model, model_floor_enforcement, architect_provenance,
-// coordinator_ack_pause, subagent_authority_enforcement), and the 5
+// coordinator_ack_pause, subagent_authority_enforcement), and the 6
 // profile-varying audit/handoff/simplify keys (bar.verifier_audit_mode,
-// bar.release_audit_mode, specialists.architect_handoff, simplify.auto_sweep,
-// simplify.dedup_prescreen) are intentionally NOT backfilled into user
+// bar.release_audit_mode, bar.docs_clarity_audit_mode, specialists.architect_handoff,
+// simplify.auto_sweep, simplify.dedup_prescreen) are intentionally NOT backfilled into user
 // config.toml so existing user configs automatically inherit updated profile
 // defaults (such as zero-halt v3.0.2 standard defaults) with zero manual edits
 // and zero false doctor warnings, and because stamping them in user config

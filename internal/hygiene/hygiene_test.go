@@ -1078,3 +1078,112 @@ func TestCleanExplicitTempPathsProtectsBarProtectedFiles(t *testing.T) {
 	}
 	assertExists(t, globalFile, false)
 }
+
+func TestCleanAuditsDirAndDiskUsage(t *testing.T) {
+	repo, home, stateDir, _, _, opts := newTestRepo(t)
+	now := opts.Now()
+
+	// Create merged branch and current branch.
+	testutil.RunGit(t, repo, "checkout", "-b", "feat/merged-audit")
+	testutil.CommitFile(t, repo, "merged-audit.txt", "ok\n", "merged commit")
+	testutil.RunGit(t, repo, "checkout", "main")
+	testutil.RunGit(t, repo, "merge", "--no-ff", "feat/merged-audit", "-m", "merge feat/merged-audit")
+	testutil.RunGit(t, repo, "checkout", "-b", "feat/current-audit")
+	testutil.CommitFile(t, repo, "cur-audit.txt", "wip\n", "wip")
+
+	auditsDir := filepath.Join(stateDir, "audits")
+	deletedPath := filepath.Join(auditsDir, "deleted--security.json")
+	mergedPath := filepath.Join(auditsDir, "merged--docs-clarity.json")
+	currentPath := filepath.Join(auditsDir, "current--security.json")
+	mainPath := filepath.Join(auditsDir, "main--performance.json")
+	corruptPath := filepath.Join(auditsDir, "corrupt--security.json")
+	lockPath := filepath.Join(auditsDir, "audit.lock")
+
+	deletedBytes := []byte(`{"branch":"feat/deleted-audit","rubric_key":"security"}`)
+	mergedBytes := []byte(`{"branch":"feat/merged-audit","rubric_key":"docs-clarity"}`)
+	currentBytes := []byte(`{"branch":"feat/current-audit","rubric_key":"security"}`)
+	mainBytes := []byte(`{"branch":"main","rubric_key":"performance"}`)
+	corruptBytes := []byte(`{not json`)
+	lockBytes := []byte(`stale`)
+
+	mustWriteFile(t, deletedPath, deletedBytes, now)
+	mustWriteFile(t, mergedPath, mergedBytes, now)
+	mustWriteFile(t, currentPath, currentBytes, now)
+	mustWriteFile(t, mainPath, mainBytes, now)
+	mustWriteFile(t, corruptPath, corruptBytes, now)
+	mustWriteFile(t, lockPath, lockBytes, now.Add(-sweepreceipt.AllowOnceLockStaleAge-time.Minute))
+
+	wantAuditsBytes := int64(len(deletedBytes) + len(mergedBytes) + len(currentBytes) + len(mainBytes) + len(corruptBytes) + len(lockBytes))
+
+	usageOpts := opts
+	usageOpts.State = true
+	usage, err := InspectStateDiskUsage(context.Background(), repo, usageOpts)
+	if err != nil {
+		t.Fatalf("InspectStateDiskUsage: %v", err)
+	}
+	if usage.AuditsBytes != wantAuditsBytes {
+		t.Fatalf("AuditsBytes = %d, want %d", usage.AuditsBytes, wantAuditsBytes)
+	}
+	if usage.TotalBytes < wantAuditsBytes {
+		t.Fatalf("TotalBytes = %d, want >= %d", usage.TotalBytes, wantAuditsBytes)
+	}
+	if usage.PrunableCount != 3 {
+		t.Fatalf("PrunableCount = %d, want 3 (warnings=%v)", usage.PrunableCount, usage.Warnings)
+	}
+
+	// Active freeze must skip audits/ cleanup.
+	if _, err := sweepreceipt.AcquireFreeze(context.Background(), repo, sweepreceipt.FreezeOptions{
+		BaseRef: "main", Reason: "freeze check", HomeDir: home, Env: opts.Env, Now: opts.Now,
+	}); err != nil {
+		t.Fatalf("AcquireFreeze: %v", err)
+	}
+	frozenOpts := opts
+	frozenOpts.State = true
+	frozenRes, err := Clean(context.Background(), repo, frozenOpts)
+	if err != nil {
+		t.Fatalf("Clean(frozen): %v", err)
+	}
+	if !frozenRes.SkippedActiveFreeze || frozenRes.State.Pruned != 0 {
+		t.Fatalf("expected freeze to skip audits cleanup, got %+v", frozenRes)
+	}
+	assertExists(t, deletedPath, true)
+
+	if _, err := sweepreceipt.ReleaseFreeze(context.Background(), repo, sweepreceipt.FreezeOptions{
+		HomeDir: home, Env: opts.Env, Now: opts.Now,
+	}); err != nil {
+		t.Fatalf("ReleaseFreeze: %v", err)
+	}
+
+	// Dry-run leaves files untouched.
+	dryOpts := opts
+	dryOpts.State = true
+	dryOpts.DryRun = true
+	dryRes, err := Clean(context.Background(), repo, dryOpts)
+	if err != nil {
+		t.Fatalf("Clean(dry-run): %v", err)
+	}
+	if dryRes.State.Pruned != 3 {
+		t.Fatalf("dry-run State.Pruned = %d, want 3", dryRes.State.Pruned)
+	}
+	assertExists(t, deletedPath, true)
+
+	// Real clean removes deleted, merged, and stale lock only.
+	cleanOpts := opts
+	cleanOpts.State = true
+	cleanRes, err := Clean(context.Background(), repo, cleanOpts)
+	if err != nil {
+		t.Fatalf("Clean: %v", err)
+	}
+	if cleanRes.State.Pruned != 3 {
+		t.Fatalf("State.Pruned = %d, want 3 (removed=%v warnings=%v)", cleanRes.State.Pruned, cleanRes.State.Removed, cleanRes.Warnings)
+	}
+	assertExists(t, deletedPath, false)
+	assertExists(t, mergedPath, false)
+	assertExists(t, lockPath, false)
+	assertExists(t, currentPath, true)
+	assertExists(t, mainPath, true)
+	assertExists(t, corruptPath, true)
+	if len(cleanRes.State.Skipped) == 0 || len(cleanRes.Warnings) == 0 {
+		t.Errorf("expected corrupt audit metadata warning/skip, got skipped=%v warnings=%v", cleanRes.State.Skipped, cleanRes.Warnings)
+	}
+}

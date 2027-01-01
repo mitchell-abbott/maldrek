@@ -508,6 +508,18 @@ func GenerateJSONSchema(target SchemaTarget, versioned bool) ([]byte, error) {
 			0,
 			[]string{},
 		)},
+		{"docs_clarity_audit_mode", enumProp(
+			"Docs clarity review mode",
+			"Run the user-facing documentation clarity review automatically when matching files change, on every sweep, or never.",
+			ValidAuditModes,
+			DefaultAuditMode,
+		)},
+		{"docs_clarity_audit_paths", stringArrayProp(
+			"Docs clarity review paths",
+			"Extra glob patterns that trigger the documentation clarity review when docs_clarity_audit_mode is set to auto.",
+			0,
+			[]string{},
+		)},
 		{"protected_files", stringArrayProp(
 			"Protected files",
 			"Repository-relative paths that require explicit approval before editing.",

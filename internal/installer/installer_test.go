@@ -521,10 +521,10 @@ func TestInstallGlobalEmbeddedSymlinkDryRunDotfilesAndLeafSymlinkRejection(t *te
 	if err != nil {
 		t.Fatalf("embedded install-global copy failed: %v", err)
 	}
-	if len(installer.ManagedSkillNames) != 5 {
-		t.Fatalf("expected 5 ManagedSkillNames, got %d: %v", len(installer.ManagedSkillNames), installer.ManagedSkillNames)
+	if len(installer.ManagedSkillNames) != 6 {
+		t.Fatalf("expected 6 ManagedSkillNames, got %d: %v", len(installer.ManagedSkillNames), installer.ManagedSkillNames)
 	}
-	if len(actions) != 1+2*len(installer.ManagedSkillNames) { // 1 plugin + 5 claude skills + 5 copilot skills
+	if len(actions) != 1+2*len(installer.ManagedSkillNames) { // 1 plugin + 6 claude skills + 6 copilot skills
 		t.Fatalf("expected %d actions, got %d: %+v", 1+2*len(installer.ManagedSkillNames), len(actions), actions)
 	}
 	for _, a := range actions {
@@ -534,7 +534,7 @@ func TestInstallGlobalEmbeddedSymlinkDryRunDotfilesAndLeafSymlinkRejection(t *te
 	}
 	// Verify plugin.json, .claude-plugin/plugin.json, rules/AGENTS.md, assets/logo.svg, hooks.json, hooks/hooks.json, skills exist, and marketplace.json is NOT copied
 	pluginDir := filepath.Join(homeEmb, ".gemini", "config", "plugins", "maldrek")
-	for _, rel := range []string{"plugin.json", ".claude-plugin/plugin.json", "rules/AGENTS.md", "assets/logo.svg", "hooks.json", "hooks/hooks.json", "skills/maldrek-init/SKILL.md", "skills/maldrek-simplify/SKILL.md"} {
+	for _, rel := range []string{"plugin.json", ".claude-plugin/plugin.json", "rules/AGENTS.md", "assets/logo.svg", "hooks.json", "hooks/hooks.json", "skills/maldrek-init/SKILL.md", "skills/maldrek-simplify/SKILL.md", "skills/maldrek-audit/SKILL.md"} {
 		if _, err := os.Stat(filepath.Join(pluginDir, filepath.FromSlash(rel))); err != nil {
 			t.Errorf("expected embedded asset %s to be copied: %v", rel, err)
 		}
@@ -542,9 +542,11 @@ func TestInstallGlobalEmbeddedSymlinkDryRunDotfilesAndLeafSymlinkRejection(t *te
 	for _, skillDir := range []string{
 		filepath.Join(homeEmb, ".claude", "skills", "maldrek-simplify", "SKILL.md"),
 		filepath.Join(homeEmb, ".copilot", "skills", "maldrek-simplify", "SKILL.md"),
+		filepath.Join(homeEmb, ".claude", "skills", "maldrek-audit", "SKILL.md"),
+		filepath.Join(homeEmb, ".copilot", "skills", "maldrek-audit", "SKILL.md"),
 	} {
 		if _, err := os.Stat(skillDir); err != nil {
-			t.Errorf("expected maldrek-simplify copied to %s: %v", skillDir, err)
+			t.Errorf("expected managed skill copied to %s: %v", skillDir, err)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(pluginDir, ".claude-plugin", "marketplace.json")); !errors.Is(err, os.ErrNotExist) {

@@ -93,6 +93,25 @@ func (t ReleaseTrigger) MarshalJSON() ([]byte, error) {
 	})
 }
 
+// DocsClarityTrigger represents a deterministic user-facing docs clarity audit
+// surface trigger detected from changed file paths.
+type DocsClarityTrigger struct {
+	Category string   `json:"category"`
+	Path     string   `json:"path"`
+	Reasons  []string `json:"reasons"`
+}
+
+// MarshalJSON serializes DocsClarityTrigger with SetEscapeHTML(false), guaranteed
+// non-nil Reasons (`[]`, never `null`), and defense-in-depth secret redaction.
+func (t DocsClarityTrigger) MarshalJSON() ([]byte, error) {
+	type docsClarityTriggerAlias DocsClarityTrigger
+	return prescreens.MarshalJSONNoEscape(docsClarityTriggerAlias{
+		Category: prescreens.RedactSecretsInText(t.Category),
+		Path:     prescreens.RedactSecretsInText(t.Path),
+		Reasons:  prescreens.RedactStringSlice(t.Reasons),
+	})
+}
+
 // AuditSurfaceOptions configures DetectAuditSurfaces and EvaluateAuditSurfaces.
 type AuditSurfaceOptions struct {
 	RepoSubpath           string
@@ -100,23 +119,27 @@ type AuditSurfaceOptions struct {
 	IncludePerformance    bool
 	IncludeVerifier       bool
 	IncludeRelease        bool
+	IncludeDocsClarity    bool
 	CaseInsensitivePaths  bool
 	SecurityAuditMode     string   // "", "auto", "always", "off"
 	PerformanceAuditMode  string   // "", "auto", "always", "off"
 	VerifierAuditMode     string   // "", "auto", "always", "off"
 	ReleaseAuditMode      string   // "", "auto", "always", "off"
+	DocsClarityMode       string   // "", "auto", "always", "off"
 	SecurityAuditPaths    []string // optional repo-relative path/glob patterns
 	PerformanceAuditPaths []string // optional repo-relative path/glob patterns
 	VerifierAuditPaths    []string // optional repo-relative path/glob patterns
 	ReleaseAuditPaths     []string // optional repo-relative path/glob patterns
+	DocsClarityPaths      []string // optional repo-relative path/glob patterns
 	ForceSecurityAudit    bool     // --force-security-audit CLI force override
 	ForcePerformanceAudit bool     // --force-performance-audit CLI force override
 	ForceVerifierAudit    bool     // --force-verifier-audit CLI force override
 	ForceReleaseAudit     bool     // --force-release-audit CLI force override
+	ForceDocsClarity      bool     // --force-docs-clarity-audit CLI force override
 }
 
 // AuditSurfaceEvaluation summarizes effective audit enablement, requirement,
-// and deterministic triggers for security, performance, verifier, and release review passes.
+// and deterministic triggers for security, performance, verifier, release, and docs-clarity review passes.
 type AuditSurfaceEvaluation struct {
 	SecurityAuditEnabled     bool                 `json:"security_audit_enabled"`
 	SecurityAuditRequired    bool                 `json:"security_audit_required"`
@@ -130,6 +153,9 @@ type AuditSurfaceEvaluation struct {
 	ReleaseAuditEnabled      bool                 `json:"release_audit_enabled"`
 	ReleaseAuditRequired     bool                 `json:"release_audit_required"`
 	ReleaseTriggers          []ReleaseTrigger     `json:"release_triggers"`
+	DocsClarityAuditEnabled  bool                 `json:"docs_clarity_audit_enabled"`
+	DocsClarityAuditRequired bool                 `json:"docs_clarity_audit_required"`
+	DocsClarityTriggers      []DocsClarityTrigger `json:"docs_clarity_triggers"`
 }
 
 // MarshalJSON serializes AuditSurfaceEvaluation with SetEscapeHTML(false) and
@@ -151,6 +177,10 @@ func (e AuditSurfaceEvaluation) MarshalJSON() ([]byte, error) {
 	if rel == nil {
 		rel = []ReleaseTrigger{}
 	}
+	dc := e.DocsClarityTriggers
+	if dc == nil {
+		dc = []DocsClarityTrigger{}
+	}
 	type auditSurfaceEvaluationAlias AuditSurfaceEvaluation
 	return prescreens.MarshalJSONNoEscape(auditSurfaceEvaluationAlias{
 		SecurityAuditEnabled:     e.SecurityAuditEnabled,
@@ -165,6 +195,9 @@ func (e AuditSurfaceEvaluation) MarshalJSON() ([]byte, error) {
 		ReleaseAuditEnabled:      e.ReleaseAuditEnabled,
 		ReleaseAuditRequired:     e.ReleaseAuditRequired,
 		ReleaseTriggers:          rel,
+		DocsClarityAuditEnabled:  e.DocsClarityAuditEnabled,
+		DocsClarityAuditRequired: e.DocsClarityAuditRequired,
+		DocsClarityTriggers:      dc,
 	})
 }
 
@@ -1887,17 +1920,27 @@ func EvaluateAuditSurfaces(
 		Force:                opts.ForceReleaseAudit,
 		CaseInsensitivePaths: opts.CaseInsensitivePaths,
 	})
+	dcEval := DetectDocsClaritySurfaces(paths, DocsClaritySurfaceOptions{
+		Include:              opts.IncludeDocsClarity,
+		Mode:                 opts.DocsClarityMode,
+		Paths:                opts.DocsClarityPaths,
+		Force:                opts.ForceDocsClarity,
+		CaseInsensitivePaths: opts.CaseInsensitivePaths,
+	})
 
 	if !secActive && !perfActive {
 		return AuditSurfaceEvaluation{
-			SecurityTriggers:      []SecurityTrigger{},
-			PerformanceTriggers:   []PerformanceTrigger{},
-			VerifierAuditEnabled:  verEval.Enabled,
-			VerifierAuditRequired: verEval.Required,
-			VerifierTriggers:      verEval.Triggers,
-			ReleaseAuditEnabled:   relEval.Enabled,
-			ReleaseAuditRequired:  relEval.Required,
-			ReleaseTriggers:       relEval.Triggers,
+			SecurityTriggers:         []SecurityTrigger{},
+			PerformanceTriggers:      []PerformanceTrigger{},
+			VerifierAuditEnabled:     verEval.Enabled,
+			VerifierAuditRequired:    verEval.Required,
+			VerifierTriggers:         verEval.Triggers,
+			ReleaseAuditEnabled:      relEval.Enabled,
+			ReleaseAuditRequired:     relEval.Required,
+			ReleaseTriggers:          relEval.Triggers,
+			DocsClarityAuditEnabled:  dcEval.Enabled,
+			DocsClarityAuditRequired: dcEval.Required,
+			DocsClarityTriggers:      dcEval.Triggers,
 		}
 	}
 
@@ -1965,6 +2008,9 @@ func EvaluateAuditSurfaces(
 		ReleaseAuditEnabled:      relEval.Enabled,
 		ReleaseAuditRequired:     relEval.Required,
 		ReleaseTriggers:          relEval.Triggers,
+		DocsClarityAuditEnabled:  dcEval.Enabled,
+		DocsClarityAuditRequired: dcEval.Required,
+		DocsClarityTriggers:      dcEval.Triggers,
 	}
 }
 
@@ -2324,6 +2370,158 @@ func DetectReleaseSurfaces(paths []string, opts ReleaseSurfaceOptions) ReleaseSu
 		})
 	}
 	return ReleaseSurfaceEvaluation{
+		Enabled:  true,
+		Required: len(triggers) > 0,
+		Triggers: triggers,
+	}
+}
+
+// DocsClaritySurfaceOptions configures DetectDocsClaritySurfaces.
+type DocsClaritySurfaceOptions struct {
+	Include              bool
+	Mode                 string   // "", "auto", "always", "off"
+	Paths                []string // bar.docs_clarity_audit_paths globs
+	Force                bool     // --force-docs-clarity-audit
+	CaseInsensitivePaths bool
+}
+
+// DocsClaritySurfaceEvaluation reports whether the diff-isolated docs-clarity
+// audit pass is enabled, required, and which deterministic triggers fired.
+type DocsClaritySurfaceEvaluation struct {
+	Enabled  bool                 `json:"docs_clarity_audit_enabled"`
+	Required bool                 `json:"docs_clarity_audit_required"`
+	Triggers []DocsClarityTrigger `json:"docs_clarity_triggers"`
+}
+
+// MarshalJSON serializes DocsClaritySurfaceEvaluation with SetEscapeHTML(false)
+// and guaranteed non-nil Triggers (`[]`, never `null`).
+func (e DocsClaritySurfaceEvaluation) MarshalJSON() ([]byte, error) {
+	tr := e.Triggers
+	if tr == nil {
+		tr = []DocsClarityTrigger{}
+	}
+	type docsClaritySurfaceEvalAlias DocsClaritySurfaceEvaluation
+	return prescreens.MarshalJSONNoEscape(docsClaritySurfaceEvalAlias{
+		Enabled:  e.Enabled,
+		Required: e.Required,
+		Triggers: tr,
+	})
+}
+
+var docsClarityInternalSkipExact = map[string]bool{
+	"docs/findings.md":     true,
+	"changelog.md":         true,
+	"docs/tests.md":        true,
+	"docs/how-it-works.md": true,
+	"docs/intent.md":       true,
+	"agents.md":            true,
+	"claude.md":            true,
+}
+
+var docsClarityInternalSkipPrefixes = []string{
+	"docs/nits/",
+	"docs/findings/",
+	"rules/",
+	"skills/",
+	".maldrek/",
+	".stewardkit/",
+	".github/",
+}
+
+func isBuiltInUserFacingDocPath(norm string) bool {
+	if norm == "" {
+		return false
+	}
+	lowerNorm := strings.ToLower(norm)
+	if docsClarityInternalSkipExact[lowerNorm] {
+		return false
+	}
+	for _, pfx := range docsClarityInternalSkipPrefixes {
+		if strings.HasPrefix(lowerNorm, pfx) {
+			return false
+		}
+	}
+	if lowerNorm == "readme.md" || lowerNorm == "roadmap.md" {
+		return true
+	}
+	if lowerNorm == "site/src/components/configbuilder.astro" {
+		return true
+	}
+	return strings.HasPrefix(lowerNorm, "site/src/content/docs/") &&
+		(strings.HasSuffix(lowerNorm, ".md") || strings.HasSuffix(lowerNorm, ".mdx"))
+}
+
+// IsUserFacingDocPath reports whether relPath matches a user-facing documentation
+// surface via customGlobs (bar.docs_clarity_audit_paths) or built-in rules after
+// excluding internal/maintainer files.
+func IsUserFacingDocPath(relPath string, customGlobs []string, caseInsensitive bool) bool {
+	norm := normalizeMatchPath(relPath)
+	if norm == "" {
+		return false
+	}
+	ci := caseInsensitive || runtime.GOOS == "windows"
+	for _, pat := range customGlobs {
+		if gitutil.MatchAuditPathPattern(norm, pat, ci) {
+			return true
+		}
+	}
+	return isBuiltInUserFacingDocPath(norm)
+}
+
+// DetectDocsClaritySurfaces deterministically evaluates whether changed paths
+// require a diff-isolated `docs-clarity` audit pass (custom bar.docs_clarity_audit_paths,
+// built-in user-facing doc surfaces, bar.docs_clarity_audit_mode = "always", or
+// --force-docs-clarity-audit). Returns empty when disabled ("off" and not forced)
+// or when paths is empty (ZeroChangeExit invariant).
+func DetectDocsClaritySurfaces(paths []string, opts DocsClaritySurfaceOptions) DocsClaritySurfaceEvaluation {
+	mode := normalizeAuditMode(opts.Mode)
+	active := opts.Force || (opts.Include && mode != "off")
+	if !active {
+		return DocsClaritySurfaceEvaluation{
+			Enabled:  false,
+			Required: false,
+			Triggers: []DocsClarityTrigger{},
+		}
+	}
+	caseInsensitive := opts.CaseInsensitivePaths || runtime.GOOS == "windows"
+	grouped := make(map[auditTriggerKey][]string)
+	add := func(cat, p, reason string) {
+		k := auditTriggerKey{category: cat, path: p}
+		if !slices.Contains(grouped[k], reason) {
+			grouped[k] = append(grouped[k], reason)
+		}
+	}
+	if len(paths) > 0 {
+		if opts.Force {
+			add("forced_by_cli", "(cli)", "forced via --force-docs-clarity-audit flag")
+		}
+		if mode == "always" {
+			add("configured_always_mode", "(config)", `bar.docs_clarity_audit_mode = "always"`)
+		}
+		for _, relPath := range paths {
+			norm := normalizeMatchPath(relPath)
+			if norm == "" {
+				continue
+			}
+			for _, pat := range opts.Paths {
+				if gitutil.MatchAuditPathPattern(norm, pat, caseInsensitive) {
+					add("configured_audit_path", relPath, "path matches configured bar.docs_clarity_audit_paths pattern: "+pat)
+				}
+			}
+			if isBuiltInUserFacingDocPath(norm) {
+				add("user_facing_docs", relPath, "user-facing documentation or config builder copy surface")
+			}
+		}
+	}
+	triggers := make([]DocsClarityTrigger, 0, len(grouped))
+	for _, k := range sortedAuditTriggerKeys(grouped) {
+		triggers = append(triggers, DocsClarityTrigger{
+			Category: k.category,
+			Path:     k.path,
+			Reasons:  grouped[k],
+		})
+	}
+	return DocsClaritySurfaceEvaluation{
 		Enabled:  true,
 		Required: len(triggers) > 0,
 		Triggers: triggers,

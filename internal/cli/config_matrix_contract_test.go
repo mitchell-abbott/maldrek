@@ -4589,7 +4589,7 @@ func TestConfigMatrixHygieneAllowAgentAllowOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Verify exact local allowlist (49 keys) and user allowlist (59 leaf keys) across all tables.
+	// 1. Verify exact local allowlist (50 keys) and user allowlist (61 leaf keys) across all tables.
 	localCount := len(config.LocalAllowedMaldrekKeys) +
 		len(config.LocalAllowedGitKeys) +
 		len(config.LocalAllowedDocsKeys) +
@@ -4598,8 +4598,11 @@ func TestConfigMatrixHygieneAllowAgentAllowOnce(t *testing.T) {
 		len(config.LocalAllowedSpecialistsKeys) +
 		len(config.LocalAllowedSimplifyKeys) +
 		len(config.LocalAllowedBarKeys)
-	if localCount != 49 {
-		t.Errorf("local allowlist key count = %d, want 49", localCount)
+	if localCount != 50 {
+		t.Errorf("local allowlist key count = %d, want 50", localCount)
+	}
+	if !config.LocalAllowedBarKeys["docs_clarity_audit_mode"] {
+		t.Errorf("LocalAllowedBarKeys missing docs_clarity_audit_mode")
 	}
 	if !config.LocalAllowedHygieneKeys["allow_agent_allow_once"] {
 		t.Errorf("LocalAllowedHygieneKeys missing allow_agent_allow_once")
@@ -4613,8 +4616,8 @@ func TestConfigMatrixHygieneAllowAgentAllowOnce(t *testing.T) {
 		len(config.UserAllowedSpecialistsKeys) +
 		len(config.UserAllowedSimplifyKeys) +
 		len(config.UserAllowedProjectlessKeys)
-	if userLeafCount != 59 {
-		t.Errorf("user allowlist leaf key count = %d, want 59", userLeafCount)
+	if userLeafCount != 61 {
+		t.Errorf("user allowlist leaf key count = %d, want 61", userLeafCount)
 	}
 
 	// 2. Verify profile-aware defaults (OD-3 / v3.0.2 zero-halt standard) across light, standard, strict via CLI config --json.

@@ -69,6 +69,7 @@ When you ask your agent to review or wrap up a branch, it runs `sweep-prep`, `sw
    - **Code Review** — logic, edge cases, docs, and consistency across matching files.
    - **Security Audit** — real-world vulnerabilities when security-sensitive code changes.
    - **Performance Audit** — slow paths, blocking I/O, and resource growth.
+   - **Docs Clarity** — first-time-reader plain-English review of changed user-facing docs, run without source code or diff context.
    - **Code Simplification** — automatic diff-scoped deduplication and cleanup when enabled.
    - **Verifier** — hands-on runtime testing for CLI, UI, or interactive changes.
    - **Release Manager** — packaging, changelog, and release-readiness checks.
@@ -128,3 +129,5 @@ maldrek sweep-prep --baseline --out /tmp/baseline-bundle.md
 *(On Windows, use `%TEMP%\baseline-bundle.md` in cmd or `$env:TEMP\baseline-bundle.md` in PowerShell.)*
 
 You choose which confirmed Bar issues to fix now versus track as follow-ups or GitHub Issues.
+
+For targeted multi-round audits (such as spec conformance, docs clarity, security, or performance), use `maldrek-audit` (`maldrek audit prep --rubric <name>`). It splits your scope into focused lanes and carries unchanged clean lanes forward so repeat rounds only re-check what changed.

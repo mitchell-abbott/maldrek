@@ -2708,3 +2708,147 @@ func TestParseStrictHarnessFilterAliasesWindsurfAndRejectsRetired(t *testing.T) 
 		}
 	}
 }
+
+func TestIsUserFacingDocPathAndDetectDocsClaritySurfaces(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name        string
+		path        string
+		customGlobs []string
+		ci          bool
+		want        bool
+	}{
+		{"root_readme", "README.md", nil, false, true},
+		{"root_readme_case", "readme.md", nil, false, true},
+		{"root_roadmap", "ROADMAP.md", nil, false, true},
+		{"site_doc_md", "site/src/content/docs/guides/getting-started.md", nil, false, true},
+		{"site_doc_mdx", "site/src/content/docs/reference/cli.mdx", nil, false, true},
+		{"site_doc_leading_dotslash", "./site/src/content/docs/guides/intro.md", nil, false, true},
+		{"config_builder", "site/src/components/ConfigBuilder.astro", nil, false, true},
+		{"nested_readme_not_root", "pkg/sub/README.md", nil, false, false},
+		{"site_doc_non_md", "site/src/content/docs/data.json", nil, false, false},
+		{"skip_nits", "docs/nits/style.md", nil, false, false},
+		{"skip_findings_md", "docs/findings.md", nil, false, false},
+		{"skip_findings_dir", "docs/findings/branch.md", nil, false, false},
+		{"skip_changelog", "CHANGELOG.md", nil, false, false},
+		{"skip_tests_doc", "docs/tests.md", nil, false, false},
+		{"skip_how_it_works", "docs/how-it-works.md", nil, false, false},
+		{"skip_intent", "docs/intent.md", nil, false, false},
+		{"skip_agents", "AGENTS.md", nil, false, false},
+		{"skip_claude", "CLAUDE.md", nil, false, false},
+		{"skip_rules", "rules/AGENTS.md", nil, false, false},
+		{"skip_skills", "skills/maldrek-audit/SKILL.md", nil, false, false},
+		{"skip_maldrek_dir", ".maldrek/specialists/go/SKILL.md", nil, false, false},
+		{"skip_stewardkit_dir", ".stewardkit/specialists/go/SKILL.md", nil, false, false},
+		{"skip_github", ".github/workflows/ci.yml", nil, false, false},
+		{"non_doc_code", "internal/cli/root.go", nil, false, false},
+		{"custom_glob_match", "user-docs/guide.md", []string{"user-docs/**/*.md"}, false, true},
+		{"custom_glob_overrides_skip", "docs/intent.md", []string{"docs/intent.md"}, false, true},
+		{"custom_glob_case_insensitive", "User-Docs/Guide.MD", []string{"user-docs/**/*.md"}, true, true},
+		{"empty_path", "", nil, false, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := IsUserFacingDocPath(tc.path, tc.customGlobs, tc.ci); got != tc.want {
+				t.Errorf("IsUserFacingDocPath(%q, %v, %v) = %v, want %v", tc.path, tc.customGlobs, tc.ci, got, tc.want)
+			}
+		})
+	}
+
+	// off skips unless forced
+	dcOff := DetectDocsClaritySurfaces([]string{"README.md"}, DocsClaritySurfaceOptions{
+		Include: true,
+		Mode:    "off",
+	})
+	if dcOff.Enabled || dcOff.Required || len(dcOff.Triggers) != 0 {
+		t.Fatalf("expected docs-clarity off to skip, got %+v", dcOff)
+	}
+	dcForced := DetectDocsClaritySurfaces([]string{"internal/cli/root.go"}, DocsClaritySurfaceOptions{
+		Include: false,
+		Mode:    "off",
+		Force:   true,
+	})
+	if !dcForced.Enabled || !dcForced.Required || len(dcForced.Triggers) != 1 || dcForced.Triggers[0].Category != "forced_by_cli" {
+		t.Fatalf("expected forced docs-clarity trigger, got %+v", dcForced)
+	}
+
+	// auto matches user-facing docs and custom globs, skips internal docs
+	dcAuto := DetectDocsClaritySurfaces([]string{"README.md", "docs/nits/style.md", "custom/guide.rst"}, DocsClaritySurfaceOptions{
+		Include: true,
+		Mode:    "auto",
+		Paths:   []string{"custom/*.rst"},
+	})
+	if !dcAuto.Enabled || !dcAuto.Required || len(dcAuto.Triggers) != 2 {
+		t.Fatalf("expected 2 docs-clarity auto triggers, got %+v", dcAuto)
+	}
+
+	// always triggers on non-empty paths
+	dcAlways := DetectDocsClaritySurfaces([]string{"internal/config/schema.go"}, DocsClaritySurfaceOptions{
+		Include: true,
+		Mode:    "always",
+	})
+	if !dcAlways.Enabled || !dcAlways.Required || len(dcAlways.Triggers) != 1 || dcAlways.Triggers[0].Category != "configured_always_mode" {
+		t.Fatalf("expected always mode docs-clarity trigger, got %+v", dcAlways)
+	}
+
+	// ZeroChangeExit: empty paths never require docs-clarity even with always/force
+	dcEmpty := DetectDocsClaritySurfaces(nil, DocsClaritySurfaceOptions{
+		Include: true,
+		Mode:    "always",
+		Force:   true,
+	})
+	if dcEmpty.Required || len(dcEmpty.Triggers) != 0 {
+		t.Fatalf("ZeroChangeExit: empty paths must never require docs-clarity, got %+v", dcEmpty)
+	}
+
+	// EvaluateAuditSurfaces populates DocsClarity* even when security & performance are off
+	eval := EvaluateAuditSurfaces([]string{"site/src/content/docs/guide.md"}, "", AuditSurfaceOptions{
+		IncludeDocsClarity: true,
+		DocsClarityMode:    "auto",
+	})
+	if !eval.DocsClarityAuditEnabled || !eval.DocsClarityAuditRequired || len(eval.DocsClarityTriggers) != 1 {
+		t.Fatalf("EvaluateAuditSurfaces did not propagate docs-clarity: %+v", eval)
+	}
+	raw, err := eval.MarshalJSON()
+	if err != nil {
+		t.Fatalf("AuditSurfaceEvaluation.MarshalJSON: %v", err)
+	}
+	if !strings.Contains(string(raw), `"docs_clarity_audit_required":true`) {
+		t.Fatalf("missing docs_clarity_audit_required in JSON: %s", string(raw))
+	}
+}
+
+func TestAuditorRoutingStrictlyOnDocsClaritySensitive(t *testing.T) {
+	t.Parallel()
+
+	// Non-doc code diff and doc diff WITHOUT DocsClaritySensitive must never route auditor.
+	without := InferDomainsFromPaths([]string{"internal/cli/root.go", "README.md", "site/src/content/docs/guide.md"}, InferDomainsOptions{
+		IncludeCodeReview: Bool(true),
+	})
+	for _, d := range without {
+		if d.Domain == "auditor" {
+			t.Fatalf("auditor must NOT be routed without DocsClaritySensitive, got %+v", without)
+		}
+	}
+
+	// With DocsClaritySensitive=true, auditor IS routed with scoped DocsClarityFiles.
+	with := InferDomainsFromPaths([]string{"internal/cli/root.go", "README.md"}, InferDomainsOptions{
+		IncludeCodeReview:    Bool(true),
+		DocsClaritySensitive: true,
+		DocsClarityFiles:     []string{"README.md"},
+	})
+	found := false
+	for _, d := range with {
+		if d.Domain == "auditor" {
+			found = true
+			if !reflect.DeepEqual(d.Files, []string{"README.md"}) {
+				t.Errorf("auditor scoped files = %v, want [README.md]", d.Files)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("expected auditor routed when DocsClaritySensitive=true, got %+v", with)
+	}
+}

@@ -330,14 +330,16 @@ func InspectStateDiskUsage(ctx context.Context, repoRoot string, opts CleanOptio
 	report.WorkflowBytes = measureDir(filepath.Join(stateDir, "workflow"))
 	report.CompactionBytes = measureDir(filepath.Join(stateDir, "compaction"))
 	report.ProtectedBytes = measureDir(filepath.Join(stateDir, "protected"))
+	report.AuditsBytes = measureDir(filepath.Join(stateDir, "audits"))
 	report.CacheBytes = measureDir(cacheDir)
-	report.TotalBytes = report.SweepsBytes + report.SpecsBytes + report.WorkflowBytes + report.CompactionBytes + report.ProtectedBytes + report.CacheBytes
+	report.TotalBytes = report.SweepsBytes + report.SpecsBytes + report.WorkflowBytes + report.CompactionBytes + report.ProtectedBytes + report.AuditsBytes + report.CacheBytes
 
 	hasStateEntries := dirHasAnyEntry(filepath.Join(stateDir, "sweeps")) ||
 		dirHasAnyEntry(filepath.Join(stateDir, "specs")) ||
 		dirHasAnyEntry(filepath.Join(stateDir, "workflow")) ||
 		dirHasAnyEntry(filepath.Join(stateDir, "compaction")) ||
-		dirHasAnyEntry(filepath.Join(stateDir, "protected"))
+		dirHasAnyEntry(filepath.Join(stateDir, "protected")) ||
+		dirHasAnyEntry(filepath.Join(stateDir, "audits"))
 	hasCacheEntries := cacheDir != "" && dirHasAnyEntry(cacheDir)
 	if !hasStateEntries && !hasCacheEntries {
 		return report, nil

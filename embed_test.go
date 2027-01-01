@@ -32,6 +32,7 @@ func TestKitAssetsEmbedded(t *testing.T) {
 		"skills/maldrek-sweep/SKILL.md",
 		"skills/maldrek-intent-bar/SKILL.md",
 		"skills/maldrek-simplify/SKILL.md",
+		"skills/maldrek-audit/SKILL.md",
 	}
 
 	for _, rel := range requiredFiles {

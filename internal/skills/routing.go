@@ -326,6 +326,8 @@ type InferDomainsOptions struct {
 	VerifierFiles        []string
 	ReleaseSensitive     bool
 	ReleaseFiles         []string
+	DocsClaritySensitive bool
+	DocsClarityFiles     []string
 	IncludeCodeReview    *bool
 	IncludeGitWorkflow   bool
 	IncludeTriage        bool
@@ -408,6 +410,8 @@ type MatchFromPathsOptions struct {
 	VerifierFiles        []string
 	ReleaseSensitive     bool
 	ReleaseFiles         []string
+	DocsClaritySensitive bool
+	DocsClarityFiles     []string
 	IncludeCodeReview    *bool
 	IncludeGitWorkflow   bool
 	IncludeTriage        bool
@@ -873,6 +877,14 @@ func InferDomainsFromPaths(paths []string, opts InferDomainsOptions) []InferredD
 		addInferred("release-manager", relScope)
 	}
 
+	if opts.DocsClaritySensitive {
+		dcScope := dedupeNonEmptyStrings(opts.DocsClarityFiles)
+		if len(dcScope) == 0 {
+			dcScope = slices.Clone(uniquePaths)
+		}
+		addInferred("auditor", dcScope)
+	}
+
 	autoMultiSubsystem := opts.AutoDetectSupporting && (len(distinctStackDomains) >= 2 || len(hubFiles) > 0 || len(distinctSubtrees) >= 3)
 	if opts.IncludeArchitect || autoMultiSubsystem {
 		archScope := dedupeNonEmptyStrings(opts.ArchitectFiles)
@@ -1027,6 +1039,8 @@ func MatchSkillsFromPaths(
 		VerifierFiles:        opts.VerifierFiles,
 		ReleaseSensitive:     opts.ReleaseSensitive,
 		ReleaseFiles:         opts.ReleaseFiles,
+		DocsClaritySensitive: opts.DocsClaritySensitive,
+		DocsClarityFiles:     opts.DocsClarityFiles,
 		IncludeCodeReview:    opts.IncludeCodeReview,
 		IncludeGitWorkflow:   opts.IncludeGitWorkflow,
 		IncludeTriage:        opts.IncludeTriage,

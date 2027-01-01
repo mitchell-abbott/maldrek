@@ -1145,7 +1145,7 @@ func TestOrchestrationModeMatrixSweepPrepSimplify(t *testing.T) {
 	runGitFixture(t, repo, "add", "-A")
 	runGitFixture(t, repo, "commit", "-m", "update svc")
 
-	// Verify doctor validates all 5 bundled skills (incl. maldrek-simplify) and skills list excludes it.
+	// Verify doctor validates all 6 bundled skills (incl. maldrek-simplify and maldrek-audit) and skills list excludes them.
 	docRep, err := doctor.RunDoctor(ctx, repo, doctor.DoctorOptions{
 		HomeDir:                 home,
 		KitRoot:                 kit,
@@ -1155,8 +1155,8 @@ func TestOrchestrationModeMatrixSweepPrepSimplify(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunDoctor failed: %v", err)
 	}
-	if km := omcFindCheck(t, docRep.Checks, "kit_manifests"); km.Status != checks.StatusPass || !strings.Contains(km.Detail, "5 skill(s)") {
-		t.Errorf("expected kit_manifests PASS with 5 skill(s), got %+v", km)
+	if km := omcFindCheck(t, docRep.Checks, "kit_manifests"); km.Status != checks.StatusPass || !strings.Contains(km.Detail, "6 skill(s)") {
+		t.Errorf("expected kit_manifests PASS with 6 skill(s), got %+v", km)
 	}
 	if gi := omcFindCheck(t, docRep.Checks, "global_install"); gi.Status != checks.StatusPass || !strings.Contains(gi.Detail, "claude") {
 		t.Errorf("expected global_install PASS for claude with maldrek-simplify, got %+v", gi)

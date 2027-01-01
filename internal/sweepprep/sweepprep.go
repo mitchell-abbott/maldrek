@@ -459,6 +459,7 @@ type SweepOptions struct {
 	ForcePerformanceAudit bool
 	ForceVerifierAudit    bool
 	ForceReleaseAudit     bool
+	ForceDocsClarityAudit bool
 	SameSpotConflict      bool
 	ArchSpecPath          string
 	NoArchSpec            bool
@@ -544,6 +545,10 @@ type SweepPrepReport struct {
 	ReleaseAuditEnabled      bool
 	ReleaseAuditRequired     bool
 	ReleaseTriggers          []skills.ReleaseTrigger
+	DocsClarityAuditEnabled  bool
+	DocsClarityAuditRequired bool
+	DocsClarityTriggers      []skills.DocsClarityTrigger
+	DocsClarityBundlePath    string
 	InteractionRefs          []InteractionRef
 	SpecialistRouting        *skills.DiffSkillRouting
 	LiveRepoContext          *skills.RepoContextPacket
@@ -609,6 +614,10 @@ type SweepPrepJSONPayload struct {
 	ReleaseAuditEnabled      bool                          `json:"release_audit_enabled"`
 	ReleaseAuditRequired     bool                          `json:"release_audit_required"`
 	ReleaseTriggers          []skills.ReleaseTrigger       `json:"release_triggers"`
+	DocsClarityAuditEnabled  bool                          `json:"docs_clarity_audit_enabled"`
+	DocsClarityAuditRequired bool                          `json:"docs_clarity_audit_required"`
+	DocsClarityTriggers      []skills.DocsClarityTrigger   `json:"docs_clarity_triggers"`
+	DocsClarityBundlePath    string                        `json:"docs_clarity_bundle_path,omitempty"`
 	InteractionRefs          []InteractionRef              `json:"interaction_refs"`
 	SpecialistRouting        *skills.DiffSkillRoutingJSON  `json:"specialist_routing"`
 	LiveRepoContext          *skills.RepoContextPacket     `json:"live_repo_context,omitempty"`
@@ -735,6 +744,10 @@ func (p SweepPrepJSONPayload) redactedCopy() SweepPrepJSONPayload {
 		ReleaseAuditEnabled:      p.ReleaseAuditEnabled,
 		ReleaseAuditRequired:     p.ReleaseAuditRequired,
 		ReleaseTriggers:          cloneReleaseTriggers(p.ReleaseTriggers),
+		DocsClarityAuditEnabled:  p.DocsClarityAuditEnabled,
+		DocsClarityAuditRequired: p.DocsClarityAuditRequired,
+		DocsClarityTriggers:      cloneDocsClarityTriggers(p.DocsClarityTriggers),
+		DocsClarityBundlePath:    prescreens.RedactSecretsInText(p.DocsClarityBundlePath),
 		InteractionRefs:          refsOut,
 		SpecialistRouting:        routingOut,
 		LiveRepoContext:          liveCtxOut,
@@ -845,6 +858,10 @@ func (r *SweepPrepReport) ToJSONPayload() SweepPrepJSONPayload {
 		ReleaseAuditEnabled:      r.ReleaseAuditEnabled,
 		ReleaseAuditRequired:     r.ReleaseAuditRequired,
 		ReleaseTriggers:          r.ReleaseTriggers,
+		DocsClarityAuditEnabled:  r.DocsClarityAuditEnabled,
+		DocsClarityAuditRequired: r.DocsClarityAuditRequired,
+		DocsClarityTriggers:      r.DocsClarityTriggers,
+		DocsClarityBundlePath:    r.DocsClarityBundlePath,
 		InteractionRefs:          r.InteractionRefs,
 		SpecialistRouting:        srOut,
 		LiveRepoContext:          r.LiveRepoContext,
@@ -971,6 +988,18 @@ func cloneReleaseTriggers(src []skills.ReleaseTrigger) []skills.ReleaseTrigger {
 	out := make([]skills.ReleaseTrigger, len(src))
 	for i, t := range src {
 		out[i] = skills.ReleaseTrigger{
+			Category: prescreens.RedactSecretsInText(t.Category),
+			Path:     prescreens.RedactSecretsInText(t.Path),
+			Reasons:  prescreens.RedactStringSlice(t.Reasons),
+		}
+	}
+	return out
+}
+
+func cloneDocsClarityTriggers(src []skills.DocsClarityTrigger) []skills.DocsClarityTrigger {
+	out := make([]skills.DocsClarityTrigger, len(src))
+	for i, t := range src {
+		out[i] = skills.DocsClarityTrigger{
 			Category: prescreens.RedactSecretsInText(t.Category),
 			Path:     prescreens.RedactSecretsInText(t.Path),
 			Reasons:  prescreens.RedactStringSlice(t.Reasons),
@@ -2642,6 +2671,9 @@ type sweepAuditResult struct {
 	releaseAuditEnabled      bool
 	releaseAuditRequired     bool
 	releaseTriggers          []skills.ReleaseTrigger
+	docsClarityAuditEnabled  bool
+	docsClarityAuditRequired bool
+	docsClarityTriggers      []skills.DocsClarityTrigger
 	prescreenFindings        []prescreens.PrescreenFinding
 	checkList                []checks.CheckResult
 	nonConvWarnings          []findings.NonConvergenceWarning
@@ -3076,19 +3108,23 @@ func runSweepPrescreensAndAudits(
 			IncludePerformance:    cfg.Bar.EffectivePerformanceAuditEnabled(),
 			IncludeVerifier:       cfg.Bar.EffectiveVerifierAuditEnabled(),
 			IncludeRelease:        cfg.Bar.EffectiveReleaseAuditEnabled(),
+			IncludeDocsClarity:    cfg.Bar.EffectiveDocsClarityAuditEnabled(),
 			CaseInsensitivePaths:  caseInsensitive,
 			SecurityAuditMode:     cfg.Bar.EffectiveSecurityAuditMode(),
 			PerformanceAuditMode:  cfg.Bar.EffectivePerformanceAuditMode(),
 			VerifierAuditMode:     cfg.Bar.EffectiveVerifierAuditMode(),
 			ReleaseAuditMode:      cfg.Bar.EffectiveReleaseAuditMode(),
+			DocsClarityMode:       cfg.Bar.EffectiveDocsClarityAuditMode(),
 			SecurityAuditPaths:    cfg.Bar.SecurityAuditPaths,
 			PerformanceAuditPaths: cfg.Bar.PerformanceAuditPaths,
 			VerifierAuditPaths:    cfg.Bar.VerifierAuditPaths,
 			ReleaseAuditPaths:     cfg.Bar.ReleaseAuditPaths,
+			DocsClarityPaths:      cfg.Bar.DocsClarityAuditPaths,
 			ForceSecurityAudit:    opts.ForceSecurityAudit && hasReviewable,
 			ForcePerformanceAudit: opts.ForcePerformanceAudit && hasReviewable,
 			ForceVerifierAudit:    opts.ForceVerifierAudit && hasReviewable,
 			ForceReleaseAudit:     opts.ForceReleaseAudit && hasReviewable,
+			ForceDocsClarity:      opts.ForceDocsClarityAudit && hasReviewable,
 		},
 	)
 	securityAuditEnabled := auditEval.SecurityAuditEnabled
@@ -3102,6 +3138,9 @@ func runSweepPrescreensAndAudits(
 	releaseAuditEnabled := auditEval.ReleaseAuditEnabled
 	releaseAuditRequired := auditEval.ReleaseAuditRequired
 	releaseTriggers := auditEval.ReleaseTriggers
+	docsClarityAuditEnabled := auditEval.DocsClarityAuditEnabled
+	docsClarityAuditRequired := auditEval.DocsClarityAuditRequired
+	docsClarityTriggers := auditEval.DocsClarityTriggers
 
 	prescreenFindings := []prescreens.PrescreenFinding{}
 	perfPrescreenFindings := []prescreens.PrescreenFinding{}
@@ -3182,6 +3221,9 @@ func runSweepPrescreensAndAudits(
 		releaseAuditEnabled:      releaseAuditEnabled,
 		releaseAuditRequired:     releaseAuditRequired,
 		releaseTriggers:          releaseTriggers,
+		docsClarityAuditEnabled:  docsClarityAuditEnabled,
+		docsClarityAuditRequired: docsClarityAuditRequired,
+		docsClarityTriggers:      docsClarityTriggers,
 		prescreenFindings:        prescreenFindings,
 		checkList:                checkList,
 		ok:                       ok,
@@ -3316,6 +3358,7 @@ func routeSweepSpecialistsPhase(
 	perfFiles := sortedUniquePerfTriggerPaths(audit.performanceTriggers)
 	verFiles := uniqueVerifierTriggerPaths(audit.verifierTriggers)
 	relFiles := uniqueReleaseTriggerPaths(audit.releaseTriggers)
+	dcFiles := uniqueDocsClarityTriggerPaths(audit.docsClarityTriggers)
 	var simpFiles []string
 	if simp.required {
 		simpFiles = prescreens.RedactStringSlice(simp.triggerFiles)
@@ -3376,6 +3419,8 @@ func routeSweepSpecialistsPhase(
 		VerifierFiles:        verFiles,
 		ReleaseSensitive:     audit.releaseAuditRequired,
 		ReleaseFiles:         relFiles,
+		DocsClaritySensitive: audit.docsClarityAuditRequired,
+		DocsClarityFiles:     dcFiles,
 		IncludeCodeReview:    skills.Bool(true),
 		IncludeGitWorkflow:   cfg.OrchestrationMode != "single-agent",
 		IncludeTriage:        shouldIncludeTriage(cfg),
@@ -4278,6 +4323,8 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 		audit.verifierTriggers = []skills.VerifierTrigger{}
 		audit.releaseAuditRequired = false
 		audit.releaseTriggers = []skills.ReleaseTrigger{}
+		audit.docsClarityAuditRequired = false
+		audit.docsClarityTriggers = []skills.DocsClarityTrigger{}
 	}
 
 	requiredReviewPasses := sweepreceipt.ComputeRequiredReviewPassesForWorkflow(
@@ -4287,6 +4334,7 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 		simp.required,
 		audit.verifierAuditRequired,
 		audit.releaseAuditRequired,
+		audit.docsClarityAuditRequired,
 		cfg.Workflow.IndependentTriage,
 	)
 
@@ -4418,6 +4466,29 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 		freezePath = freezeRes.FreezePath
 	}
 
+	docsClarityBundlePath := ""
+	if audit.docsClarityAuditRequired && opts.OutPath != nil && strings.TrimSpace(*opts.OutPath) != "" && !opts.PreCommit {
+		dcPaths := uniqueDocsClarityTriggerPaths(audit.docsClarityTriggers)
+		if len(dcPaths) == 0 {
+			for _, cf := range diffs.reviewableFiles {
+				if skills.IsUserFacingDocPath(cf.Path, cfg.Bar.DocsClarityAuditPaths, caseInsensitive) {
+					dcPaths = append(dcPaths, cf.Path)
+				}
+			}
+		}
+		rubricText, _ := builtInAuditRubricText("docs-clarity")
+		dcBundle := RenderDocsClarityBlindBundle(root, dcPaths, rubricText)
+		siblingOut := docsClaritySiblingBundlePath(*opts.OutPath)
+		writtenDC, werr := writeBundleSafely(siblingOut, root, dcBundle)
+		if werr != nil {
+			if freezeActive {
+				_, _ = sweepreceipt.ReleaseFreeze(ctx, root, freezeOpts)
+			}
+			return nil, werr
+		}
+		docsClarityBundlePath = writtenDC
+	}
+
 	bundleMarkdown := renderHandoffBundle(HandoffRenderInput{
 		Mode:                     cfg.Mode,
 		Profile:                  cfg.Profile,
@@ -4458,6 +4529,10 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 		ReleaseAuditEnabled:      audit.releaseAuditEnabled,
 		ReleaseAuditRequired:     audit.releaseAuditRequired,
 		ReleaseTriggers:          audit.releaseTriggers,
+		DocsClarityAuditEnabled:  audit.docsClarityAuditEnabled,
+		DocsClarityAuditRequired: audit.docsClarityAuditRequired,
+		DocsClarityTriggers:      audit.docsClarityTriggers,
+		DocsClarityBundlePath:    docsClarityBundlePath,
 		InteractionRefs:          interactionRefs,
 		SpecialistRouting:        specialistRouting,
 		LiveRepoContext:          liveCtx,
@@ -4533,6 +4608,10 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 		ReleaseAuditEnabled:      audit.releaseAuditEnabled,
 		ReleaseAuditRequired:     audit.releaseAuditRequired,
 		ReleaseTriggers:          audit.releaseTriggers,
+		DocsClarityAuditEnabled:  audit.docsClarityAuditEnabled,
+		DocsClarityAuditRequired: audit.docsClarityAuditRequired,
+		DocsClarityTriggers:      audit.docsClarityTriggers,
+		DocsClarityBundlePath:    docsClarityBundlePath,
 		InteractionRefs:          interactionRefs,
 		SpecialistRouting:        specialistRouting,
 		LiveRepoContext:          liveCtx,
@@ -4653,5 +4732,18 @@ func uniqueReleaseTriggerPaths(triggers []skills.ReleaseTrigger) []string {
 			out = append(out, t.Path)
 		}
 	}
+	return out
+}
+
+func uniqueDocsClarityTriggerPaths(triggers []skills.DocsClarityTrigger) []string {
+	out := make([]string, 0, len(triggers))
+	seen := make(map[string]bool)
+	for _, t := range triggers {
+		if t.Path != "" && !strings.HasPrefix(t.Path, "(") && !seen[t.Path] {
+			seen[t.Path] = true
+			out = append(out, t.Path)
+		}
+	}
+	sort.Strings(out)
 	return out
 }

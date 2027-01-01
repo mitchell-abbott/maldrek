@@ -8,7 +8,7 @@ Maldrek uses TOML configuration files plus built-in profile presets — no hidde
 > **Tip:** Want to assemble a minimal config interactively? Use the [Config Builder](../config-builder/) to generate and copy a `.maldrek.toml`, `.maldrek.local.toml`, or user `config.toml`.
 
 > **Key Terms**
-> - **Review sweep** — Maldrek's pre-merge review pass (code review plus triggered security, performance, verification, or release checks) run on your branch before you push or open a PR.
+> - **Review sweep** — Maldrek's pre-merge review pass (code review plus triggered security, performance, docs clarity, verification, or release checks) run on your branch before you push or open a PR.
 > - **Review receipt** — A record stored outside your repo confirming that every required review pass cleared on the current commit.
 > - **Triage** — A separate pass that verifies raw review findings against your project's intent doc and Quality Bar, separating must-fix bugs from non-blocking polish (`nits`).
 > - **Hook guards** — Fast checks run by Git hooks and supported AI coding tools that catch accidental rule violations before edits, commits, or pushes go through.
@@ -96,6 +96,7 @@ Profiles are preset bundles — any setting you set explicitly overrides the pre
 | `bar.no_test_figures_in_docs` | `false` | `true` | `true` |
 | `bar.verifier_audit_mode` | `"off"` | `"auto"` | `"auto"` |
 | `bar.release_audit_mode` | `"off"` | `"auto"` | `"auto"` |
+| `bar.docs_clarity_audit_mode` | `"off"` | `"auto"` | `"auto"` |
 | `bar.protected_files_mode` | `"off"` | `"advisory"` | `"enforce"` |
 | `hygiene.max_followups_before_checkin` | `0` | `0` | `2` |
 | `hygiene.allow_agent_allow_once` | `true` | `true` | `false` |
@@ -154,7 +155,7 @@ Controls disk checks, cleanup, update notices, and safeguards that keep long age
 | `min_free_disk_gb` | float `>= 0` | `5.0` | Minimum free disk space in gigabytes before `maldrek doctor` and pre-review checks warn or fail (`0` disables). |
 | `disk_check_path` | string | `""` | Directory inspected when checking free disk space (empty checks the repository's drive). |
 | `max_followups_before_checkin` | integer `>= 0` | Profile | Maximum open follow-up items (deferred tasks logged during reviews) allowed before `maldrek findings list` flags them and your AI assistant pauses to check in with you (`0` disables). |
-| `allow_agent_allow_once` | boolean | Profile | Personal/local-only (rejected in shared `.maldrek.toml`). Controls whether an AI agent can run `maldrek hooks allow-once` itself to issue a single-use bypass for a blocked hook guardrail; workflow-override approvals (`--action workflow-override`) always require your own terminal. |
+| `allow_agent_allow_once` | boolean | Profile | Personal/local-only (rejected in shared `.maldrek.toml`). When `true`, an AI agent can run `maldrek hooks allow-once` itself to issue a single-use bypass for most blocked hook guardrails; when `false`, you must run it in your own terminal. Workflow-override approvals (`--action workflow-override`) always require your own terminal. |
 | `auto_clean_on_delivery` | boolean | `true` | When `true`, finishing delivery automatically removes temporary branch state and finished review artifacts (unless `--no-clean` is passed). |
 | `receipt_ttl_days` | integer `>= 0` | `14` | Days to keep old review receipts and temporary external state before `maldrek clean` removes them (`0` disables age-based cleanup). |
 | `update_check` | boolean | `true` | Enables periodic checks for newer Maldrek CLI releases in `doctor` and hooks. Turn off in offline or air-gapped environments. |
@@ -178,7 +179,9 @@ Defines what counts as a merge-blocking issue during review sweeps, which option
 | `verifier_audit_paths` | string[] | `[]` | Extra repo-relative file globs that trigger the runtime verification pass when `verifier_audit_mode = "auto"`. |
 | `release_audit_mode` | `"auto"` \| `"always"` \| `"off"` | Profile | When the release-readiness pass runs (checking changelogs, packaging, and release gates): `always`, `auto` (when release or packaging files change), or `off`. |
 | `release_audit_paths` | string[] | `[]` | Extra repo-relative file globs that trigger the release-readiness pass when `release_audit_mode = "auto"`. |
-| `protected_files` | string[] | `["docs/intent.md"]` | Repo-relative paths (default `["docs/intent.md"]`) that agents and commits cannot modify without explicit approval when `protected_files_mode = "enforce"` (approve on a branch with `maldrek hooks allow-once --action protected-file`). Empty in Global Mode. |
+| `docs_clarity_audit_mode` | `"auto"` \| `"always"` \| `"off"` | Profile | When the docs clarity review pass runs (reviewing user-facing docs as a first-time reader, without source code, for plain English and brevity): `always`, `auto` (when user-facing docs change), or `off`. |
+| `docs_clarity_audit_paths` | string[] | `[]` | Extra repo-relative file globs that trigger the docs clarity review pass when `docs_clarity_audit_mode = "auto"`. |
+| `protected_files` | string[] | `["docs/intent.md"]` | Repo-relative paths (default `["docs/intent.md"]`) that agents and commits cannot modify without explicit approval when `protected_files_mode = "enforce"` (approve on a branch with `maldrek hooks allow-once --action protected-file --reason "Approved intent update"`). Empty in Global Mode. |
 | `protected_files_mode` | `"enforce"` \| `"advisory"` \| `"off"` | Profile | What happens when editing `protected_files` or creating files matching `blocked_new_globs`: `enforce` blocks until you approve on that branch, `advisory` warns, and `off` disables the check. |
 | `exempt_review_files` | string[] | `["docs/findings.md", "docs/nits"]` | Files and directories (default `["docs/findings.md", "docs/nits"]`) excluded from review diffs, post-review change detection, and test-count doc checks so bookkeeping updates never trigger another review sweep (cannot exempt config files). |
 | `blocked_new_globs` | string[] | `[]` | Relative globs that prevent agents from creating brand-new matching files in Project Mode (subject to `protected_files_mode`), useful for blocking stray configs or unwanted top-level folders. |
@@ -211,7 +214,7 @@ Controls how strictly Maldrek tracks branch steps, plan approvals, follow-up fix
 | Key | Type / Values | Default | Description |
 | --- | --- | --- | --- |
 | `state_machine` | `"enforce"` \| `"advisory"` \| `"off"` | Profile | Tracks each branch step by step from planning through coding, review, and delivery in an external state file. `enforce` blocks out-of-order edits, commits, or pushes; `advisory` warns; `off` disables step tracking. |
-| `plan_confirmation` | `"always"` \| `"auto"` \| `"off"` | Profile | When `state_machine` is active, controls whether you must approve the branch plan (`maldrek workflow confirm --owner-approved`) before code edits or commits begin: `always` always pauses until confirmed, `auto` asks on larger or structural plans, and `off` skips the approval pause. |
+| `plan_confirmation` | `"always"` \| `"auto"` \| `"off"` | Profile | When `state_machine` is active, sets when you must approve the branch plan (`maldrek workflow confirm --owner-approved`) before code edits or commits begin: `always` pauses for every plan until confirmed, `auto` asks on larger or structural plans, and `off` skips the approval pause. |
 | `sweep_gate` | `"enforce"` \| `"advisory"` \| `"off"` | Profile | Checks before pushing (under `push_policy = "on-delivery"`) that your current commit has a clean, up-to-date review receipt. `enforce` blocks unreviewed pushes, `advisory` warns, and `off` skips the check. |
 | `independent_triage` | boolean | Profile | When `true` (outside `single-agent` mode), requires a separate triager to evaluate raw review findings before a review receipt can be marked clean, preventing reviewers from grading their own reports. |
 | `fix_verify_mode` | `"enforce"` \| `"advisory"` \| `"off"` | Profile | On follow-up fix rounds (Round 2+ or after a failed review), requires a pre-commit check confirming staged fixes address the reported issues. `enforce` blocks commits until recorded, `advisory` warns, and `off` skips it. |
@@ -242,7 +245,7 @@ Controls how Maldrek matches or builds repo-tailored specialist skills, where th
 | `require_explicit_model` | `"always"` \| `"with_tier_map"` \| `"off"` | Profile | Whether launching a subagent or recording a completed review pass (`maldrek sweep-stamp`) must name a model explicitly instead of inheriting (ignored in `single-agent` mode or when `model_routing = "inherit"`): `always`, `with_tier_map` (only when you configured a `tier_map`), or `off`. |
 | `model_floor_enforcement` | `"enforce"` \| `"advisory"` \| `"off"` | Profile | Checks that a subagent's chosen model and reasoning effort meet the minimum tier for its role when `model_routing = "recommended"`: `enforce` blocks launches below the floor, `advisory` warns, and `off` skips it. |
 | `architect_provenance` | `"enforce"` \| `"advisory"` \| `"off"` | Profile | Checks that a branch design spec is actually saved (and written by an architect session) before coding subagents launch on work covered by `architect_handoff`: `enforce` blocks launching coding subagents until a spec is saved or approved once, `advisory` warns, and `off` skips it. |
-| `coordinator_ack_pause` | `"always"` \| `"escalated"` \| `"off"` | Profile | Controls when the coordinator pauses to ask you if its active model differs from the suggested tier: `always` pauses on start and escalation, `escalated` pauses only on higher-stakes escalations (such as security-sensitive work or repeated fix rounds), and `off` prints a 1-line note without pausing. |
+| `coordinator_ack_pause` | `"always"` \| `"escalated"` \| `"off"` | Profile | Sets when the coordinator pauses to check in if its active model differs from the suggested tier: `always` pauses on start and escalation, `escalated` pauses only on higher-stakes escalations (such as security-sensitive work or repeated fix rounds), and `off` prints a 1-line note without pausing. |
 | `subagent_authority_enforcement` | `"enforce"` \| `"advisory"` \| `"off"` | Profile | Checks that each subagent's role matches its assigned specialist skill (for example blocking read-only helpers from taking write roles or blocking docs/git skills from editing code): `enforce` blocks mismatches, `advisory` warns, and `off` skips it. |
 
 ### `[maldrek.simplify]`
@@ -274,14 +277,14 @@ Gitignored `.maldrek.local.toml` (and Project Mode user-config fallbacks) may ov
 | Table | Overridable Keys |
 | --- | --- |
 | `[maldrek]` | `orchestration_mode`, `require_specialist_skills` |
-| `[maldrek.git]` | `git.push_policy` |
-| `[maldrek.docs]` | `docs.timezone`, `docs.clock_format` |
-| `[maldrek.hygiene]` | `hygiene.min_free_disk_gb`, `hygiene.disk_check_path`, `hygiene.max_followups_before_checkin`, `hygiene.allow_agent_allow_once`, `hygiene.auto_clean_on_delivery`, `hygiene.receipt_ttl_days`, `hygiene.update_check`, `hygiene.update_check_ttl_hours` |
-| `[maldrek.workflow]` | `workflow.state_machine`, `workflow.plan_confirmation`, `workflow.sweep_gate`, `workflow.independent_triage`, `workflow.fix_verify_mode`, `workflow.siblings_checked_mode`, `workflow.findings_hygiene_mode`, `workflow.non_convergence_mode`, `workflow.lead_delegation_mode`, `workflow.triage_architect_trigger`, `workflow.multi_lane_partition`, `workflow.context_window_tokens` |
-| `[maldrek.specialists]` | `specialists.tailor_missing`, `specialists.min_match_score`, `specialists.ttl_days`, `specialists.installed_stale_days`, `specialists.model_routing`, `specialists.coordinator_model_routing`, `specialists.tier_map`, `specialists.architect_handoff`, `specialists.require_explicit_model`, `specialists.model_floor_enforcement`, `specialists.architect_provenance`, `specialists.coordinator_ack_pause`, `specialists.subagent_authority_enforcement` |
-| `[maldrek.simplify]` | `simplify.auto_sweep`, `simplify.dedup_prescreen`, `simplify.min_lines`, `simplify.test_min_lines`, `simplify.min_tokens`, `simplify.ignore_globs` |
-| `[maldrek.bar]` | `bar.security_audit_mode`, `bar.performance_audit_mode`, `bar.verifier_audit_mode`, `bar.release_audit_mode`, `bar.protected_files_mode` |
+| `[maldrek.git]` | `push_policy` |
+| `[maldrek.docs]` | `timezone`, `clock_format` |
+| `[maldrek.hygiene]` | `min_free_disk_gb`, `disk_check_path`, `max_followups_before_checkin`, `allow_agent_allow_once`, `auto_clean_on_delivery`, `receipt_ttl_days`, `update_check`, `update_check_ttl_hours` |
+| `[maldrek.workflow]` | `state_machine`, `plan_confirmation`, `sweep_gate`, `independent_triage`, `fix_verify_mode`, `siblings_checked_mode`, `findings_hygiene_mode`, `non_convergence_mode`, `lead_delegation_mode`, `triage_architect_trigger`, `multi_lane_partition`, `context_window_tokens` |
+| `[maldrek.specialists]` | `tailor_missing`, `min_match_score`, `ttl_days`, `installed_stale_days`, `model_routing`, `coordinator_model_routing`, `tier_map`, `architect_handoff`, `require_explicit_model`, `model_floor_enforcement`, `architect_provenance`, `coordinator_ack_pause`, `subagent_authority_enforcement` |
+| `[maldrek.simplify]` | `auto_sweep`, `dedup_prescreen`, `min_lines`, `test_min_lines`, `min_tokens`, `ignore_globs` |
+| `[maldrek.bar]` | `security_audit_mode`, `performance_audit_mode`, `verifier_audit_mode`, `release_audit_mode`, `docs_clarity_audit_mode`, `protected_files_mode` |
 
 ## User Config (`~/.config/maldrek/config.toml`)
 
-Your machine-wide user config (`%APPDATA%\maldrek\config.toml` on Windows; run `maldrek user-config path` to locate) accepts the keys allowed in local overrides above plus personal defaults for repos without `.maldrek.toml`: `profile`, `git.delivery_mode`, `git.blocked_staged_globs`, `hygiene.config_anti_tamper`, `bar.security_audit_paths`, `bar.performance_audit_paths`, `bar.verifier_audit_paths`, `bar.release_audit_paths`, `projectless.state_mode`, and `projectless.exclude_paths`. Manage it cleanly via `maldrek user-config {init, path, show, backfill, set-tier}` — see [CLI Reference](../cli/).
+Your machine-wide user config (`%APPDATA%\maldrek\config.toml` on Windows; run `maldrek user-config path` to locate) accepts the keys allowed in local overrides above plus personal defaults for repos without `.maldrek.toml`: `profile`, `git.delivery_mode`, `git.blocked_staged_globs`, `hygiene.config_anti_tamper`, `bar.security_audit_paths`, `bar.performance_audit_paths`, `bar.verifier_audit_paths`, `bar.release_audit_paths`, `bar.docs_clarity_audit_paths`, `projectless.state_mode`, and `projectless.exclude_paths`. Manage it cleanly via `maldrek user-config {init, path, show, backfill, set-tier}` — see [CLI Reference](../cli/).

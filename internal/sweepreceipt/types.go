@@ -23,6 +23,7 @@ const (
 	PassRefactoring      = "refactoring"
 	PassVerifier         = "verifier"
 	PassReleaseManager   = "release-manager"
+	PassDocsClarity      = "docs-clarity"
 	PassTriage           = "triage"
 	PassFixVerify        = "fix-verify"
 
@@ -67,6 +68,7 @@ var (
 		PassRefactoring:      true,
 		PassVerifier:         true,
 		PassReleaseManager:   true,
+		PassDocsClarity:      true,
 		PassTriage:           true,
 		PassFixVerify:        true,
 	}
@@ -78,6 +80,7 @@ var (
 		PassRefactoring,
 		PassVerifier,
 		PassReleaseManager,
+		PassDocsClarity,
 		PassTriage,
 		PassFixVerify,
 	}
@@ -89,6 +92,7 @@ var (
 		PassRefactoring,
 		PassVerifier,
 		PassReleaseManager,
+		PassDocsClarity,
 	}
 )
 
@@ -402,7 +406,7 @@ func (r VerifyResult) MarshalJSON() ([]byte, error) {
 // workflow.independent_triage instead of a hardcoded profile check. Returns a
 // non-nil empty slice when zeroChangeExit is true. Never includes coordinator,
 // supporting roles, or DomainKindSDLC domains.
-func ComputeRequiredReviewPassesForWorkflow(zeroChangeExit, securityReq, perfReq, simplifyReq, verifierReq, releaseReq, independentTriage bool) []string {
+func ComputeRequiredReviewPassesForWorkflow(zeroChangeExit, securityReq, perfReq, simplifyReq, verifierReq, releaseReq, docsClarityReq, independentTriage bool) []string {
 	if zeroChangeExit {
 		return []string{}
 	}
@@ -421,6 +425,9 @@ func ComputeRequiredReviewPassesForWorkflow(zeroChangeExit, securityReq, perfReq
 	}
 	if releaseReq {
 		passes = append(passes, PassReleaseManager)
+	}
+	if docsClarityReq {
+		passes = append(passes, PassDocsClarity)
 	}
 	if independentTriage {
 		passes = append(passes, PassTriage)

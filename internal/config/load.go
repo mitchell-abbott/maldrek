@@ -966,6 +966,8 @@ func parseUserBarAndDocs(barRaw, docsRaw map[string]any) (map[string]any, map[st
 		parseOptionalField(barRaw, "verifier_audit_paths", "bar.verifier_audit_paths", parseStringSliceStrict, &barChecked.VerifierAuditPaths),
 		parseOptionalStrictEnumField(barRaw, "release_audit_mode", "bar.release_audit_mode", ValidAuditModes, &barChecked.ReleaseAuditMode),
 		parseOptionalField(barRaw, "release_audit_paths", "bar.release_audit_paths", parseStringSliceStrict, &barChecked.ReleaseAuditPaths),
+		parseOptionalStrictEnumField(barRaw, "docs_clarity_audit_mode", "bar.docs_clarity_audit_mode", ValidAuditModes, &barChecked.DocsClarityAuditMode),
+		parseOptionalField(barRaw, "docs_clarity_audit_paths", "bar.docs_clarity_audit_paths", parseStringSliceStrict, &barChecked.DocsClarityAuditPaths),
 		parseOptionalStrictEnumField(barRaw, "protected_files_mode", "bar.protected_files_mode", ValidWorkflowEnforcementModes, &barChecked.ProtectedFilesMode),
 	), barChecked.Validate,
 		validatedField{"security_audit_mode", &barChecked.SecurityAuditMode},
@@ -976,6 +978,8 @@ func parseUserBarAndDocs(barRaw, docsRaw map[string]any) (map[string]any, map[st
 		validatedField{"verifier_audit_paths", &barChecked.VerifierAuditPaths},
 		validatedField{"release_audit_mode", &barChecked.ReleaseAuditMode},
 		validatedField{"release_audit_paths", &barChecked.ReleaseAuditPaths},
+		validatedField{"docs_clarity_audit_mode", &barChecked.DocsClarityAuditMode},
+		validatedField{"docs_clarity_audit_paths", &barChecked.DocsClarityAuditPaths},
 		validatedField{"protected_files_mode", &barChecked.ProtectedFilesMode},
 	)
 	if err != nil {
@@ -1396,6 +1400,7 @@ func parseLocalOverrideTables(rawText, localFile string) (localOverrideTables, e
 		"performance_audit_mode",
 		"verifier_audit_mode",
 		"release_audit_mode",
+		"docs_clarity_audit_mode",
 		"protected_files_mode",
 	})
 
@@ -1423,6 +1428,7 @@ func applyLocalOverrideTables(baseCfg *Config, ov localOverrideTables, localFile
 	merged.Bar.PerformanceAuditPaths = slices.Clone(baseCfg.Bar.PerformanceAuditPaths)
 	merged.Bar.VerifierAuditPaths = slices.Clone(baseCfg.Bar.VerifierAuditPaths)
 	merged.Bar.ReleaseAuditPaths = slices.Clone(baseCfg.Bar.ReleaseAuditPaths)
+	merged.Bar.DocsClarityAuditPaths = slices.Clone(baseCfg.Bar.DocsClarityAuditPaths)
 	merged.Bar.ProtectedFiles = slices.Clone(baseCfg.Bar.ProtectedFiles)
 	merged.Bar.ExemptReviewFiles = slices.Clone(baseCfg.Bar.ExemptReviewFiles)
 	merged.Bar.BlockedNewGlobs = slices.Clone(baseCfg.Bar.BlockedNewGlobs)
@@ -1456,6 +1462,7 @@ func applyLocalOverrideTables(baseCfg *Config, ov localOverrideTables, localFile
 		parseOptionalStrictEnumField(ov.bar, "performance_audit_mode", "bar.performance_audit_mode", ValidAuditModes, &merged.Bar.PerformanceAuditMode),
 		parseOptionalStrictEnumField(ov.bar, "verifier_audit_mode", "bar.verifier_audit_mode", ValidAuditModes, &merged.Bar.VerifierAuditMode),
 		parseOptionalStrictEnumField(ov.bar, "release_audit_mode", "bar.release_audit_mode", ValidAuditModes, &merged.Bar.ReleaseAuditMode),
+		parseOptionalStrictEnumField(ov.bar, "docs_clarity_audit_mode", "bar.docs_clarity_audit_mode", ValidAuditModes, &merged.Bar.DocsClarityAuditMode),
 		parseOptionalStrictEnumField(ov.bar, "protected_files_mode", "bar.protected_files_mode", ValidWorkflowEnforcementModes, &merged.Bar.ProtectedFilesMode),
 	); err != nil {
 		return nil, err
@@ -1691,6 +1698,7 @@ func resolveGlobalConfig(ctx context.Context, repoDir string, opts LoadOptions) 
 	barCfg.RequireTestsDocParity = pdef.BarRequireTestsDocParity
 	barCfg.VerifierAuditMode = pdef.BarVerifierAuditMode
 	barCfg.ReleaseAuditMode = pdef.BarReleaseAuditMode
+	barCfg.DocsClarityAuditMode = pdef.BarDocsClarityAuditMode
 	barCfg.ProtectedFilesMode = pdef.BarProtectedFilesMode
 	if v, ok := uBar["security_audit_mode"].(string); ok {
 		barCfg.SecurityAuditMode = v
@@ -1715,6 +1723,12 @@ func resolveGlobalConfig(ctx context.Context, repoDir string, opts LoadOptions) 
 	}
 	if v, ok := uBar["release_audit_paths"].([]string); ok {
 		barCfg.ReleaseAuditPaths = slices.Clone(v)
+	}
+	if v, ok := uBar["docs_clarity_audit_mode"].(string); ok {
+		barCfg.DocsClarityAuditMode = v
+	}
+	if v, ok := uBar["docs_clarity_audit_paths"].([]string); ok {
+		barCfg.DocsClarityAuditPaths = slices.Clone(v)
 	}
 	if v, ok := uBar["protected_files_mode"].(string); ok {
 		barCfg.ProtectedFilesMode = v
@@ -1845,6 +1859,8 @@ func resolveGlobalConfig(ctx context.Context, repoDir string, opts LoadOptions) 
 		"verifier_audit_paths",
 		"release_audit_mode",
 		"release_audit_paths",
+		"docs_clarity_audit_mode",
+		"docs_clarity_audit_paths",
 		"protected_files_mode",
 	} {
 		if _, ok := uBar[key]; ok {
@@ -1971,6 +1987,8 @@ func resolveGlobalConfig(ctx context.Context, repoDir string, opts LoadOptions) 
 		"bar.verifier_audit_paths":                   srcIf(uBar, "verifier_audit_paths", "user", "default"),
 		"bar.release_audit_mode":                     srcIf(uBar, "release_audit_mode", "user", "profile"),
 		"bar.release_audit_paths":                    srcIf(uBar, "release_audit_paths", "user", "default"),
+		"bar.docs_clarity_audit_mode":                srcIf(uBar, "docs_clarity_audit_mode", "user", "profile"),
+		"bar.docs_clarity_audit_paths":               srcIf(uBar, "docs_clarity_audit_paths", "user", "default"),
 		"bar.protected_files":                        "default",
 		"bar.protected_files_mode":                   srcIf(uBar, "protected_files_mode", "user", "profile"),
 		"bar.exempt_review_files":                    "default",
@@ -2282,6 +2300,8 @@ type projectLayeredValues struct {
 	srcVerifierAuditMode    string
 	releaseAuditMode        string
 	srcReleaseAuditMode     string
+	docsClarityAuditMode    string
+	srcDocsClarityAuditMode string
 	protectedFilesMode      string
 	srcProtectedFilesMode   string
 
@@ -2494,11 +2514,12 @@ func resolveProjectLayeredFields(
 	resolveLayeredInto(&err, tables.hygiene, uHyg, "update_check", "hygiene.update_check", bindFieldParser("hygiene.update_check", parseBoolStrict), DefaultHygieneUpdateCheck, "default", &vals.overrides, &vals.updateCheck, &vals.srcUpdateCheck)
 	resolveLayeredInto(&err, tables.hygiene, uHyg, "update_check_ttl_hours", "hygiene.update_check_ttl_hours", parseNonNegInt("hygiene.update_check_ttl_hours"), DefaultHygieneUpdateCheckTTLHours, "default", &vals.overrides, &vals.updateCheckTTLHours, &vals.srcUpdateCheckTTLHours)
 
-	// 5 bar keys
+	// 6 bar keys
 	resolveLayeredInto(&err, tables.bar, uBar, "security_audit_mode", "bar.security_audit_mode", parseStrictEnumString("bar.security_audit_mode", ValidAuditModes), DefaultAuditMode, "default", &vals.overrides, &vals.securityAuditMode, &vals.srcSecurityAuditMode)
 	resolveLayeredInto(&err, tables.bar, uBar, "performance_audit_mode", "bar.performance_audit_mode", parseStrictEnumString("bar.performance_audit_mode", ValidAuditModes), DefaultAuditMode, "default", &vals.overrides, &vals.performanceAuditMode, &vals.srcPerformanceAuditMode)
 	resolveLayeredInto(&err, tables.bar, uBar, "verifier_audit_mode", "bar.verifier_audit_mode", parseStrictEnumString("bar.verifier_audit_mode", ValidAuditModes), pdef.BarVerifierAuditMode, "profile", &vals.overrides, &vals.verifierAuditMode, &vals.srcVerifierAuditMode)
 	resolveLayeredInto(&err, tables.bar, uBar, "release_audit_mode", "bar.release_audit_mode", parseStrictEnumString("bar.release_audit_mode", ValidAuditModes), pdef.BarReleaseAuditMode, "profile", &vals.overrides, &vals.releaseAuditMode, &vals.srcReleaseAuditMode)
+	resolveLayeredInto(&err, tables.bar, uBar, "docs_clarity_audit_mode", "bar.docs_clarity_audit_mode", parseStrictEnumString("bar.docs_clarity_audit_mode", ValidAuditModes), pdef.BarDocsClarityAuditMode, "profile", &vals.overrides, &vals.docsClarityAuditMode, &vals.srcDocsClarityAuditMode)
 	resolveLayeredInto(&err, tables.bar, uBar, "protected_files_mode", "bar.protected_files_mode", parseStrictEnumString("bar.protected_files_mode", ValidWorkflowEnforcementModes), pdef.BarProtectedFilesMode, "profile", &vals.overrides, &vals.protectedFilesMode, &vals.srcProtectedFilesMode)
 
 	// 12 workflow keys
@@ -2635,6 +2656,8 @@ func parseProjectDocsAndBar(
 		VerifierAuditPaths:    []string{},
 		ReleaseAuditMode:      layered.releaseAuditMode,
 		ReleaseAuditPaths:     []string{},
+		DocsClarityAuditMode:  layered.docsClarityAuditMode,
+		DocsClarityAuditPaths: []string{},
 		ProtectedFiles:        []string{docsCfg.Intent},
 		ProtectedFilesMode:    layered.protectedFilesMode,
 		ExemptReviewFiles:     defaultExempt,
@@ -2648,6 +2671,7 @@ func parseProjectDocsAndBar(
 		parseOptionalField(barRaw, "performance_audit_paths", "bar.performance_audit_paths", parseStringSliceStrict, &barCfg.PerformanceAuditPaths),
 		parseOptionalField(barRaw, "verifier_audit_paths", "bar.verifier_audit_paths", parseStringSliceStrict, &barCfg.VerifierAuditPaths),
 		parseOptionalField(barRaw, "release_audit_paths", "bar.release_audit_paths", parseStringSliceStrict, &barCfg.ReleaseAuditPaths),
+		parseOptionalField(barRaw, "docs_clarity_audit_paths", "bar.docs_clarity_audit_paths", parseStringSliceStrict, &barCfg.DocsClarityAuditPaths),
 		parseOptionalField(barRaw, "protected_files", "bar.protected_files", parseStringSliceStrict, &barCfg.ProtectedFiles),
 		parseOptionalField(barRaw, "exempt_review_files", "bar.exempt_review_files", parseStringSliceStrict, &barCfg.ExemptReviewFiles),
 		parseOptionalField(barRaw, "blocked_new_globs", "bar.blocked_new_globs", parseStringSliceStrict, &barCfg.BlockedNewGlobs),
@@ -2773,6 +2797,8 @@ func buildProjectConfigSources(
 		"bar.verifier_audit_paths":                   srcIf(tables.bar, "verifier_audit_paths", "shared", "default"),
 		"bar.release_audit_mode":                     layered.srcReleaseAuditMode,
 		"bar.release_audit_paths":                    srcIf(tables.bar, "release_audit_paths", "shared", "default"),
+		"bar.docs_clarity_audit_mode":                layered.srcDocsClarityAuditMode,
+		"bar.docs_clarity_audit_paths":               srcIf(tables.bar, "docs_clarity_audit_paths", "shared", "default"),
 		"bar.protected_files":                        srcIf(tables.bar, "protected_files", "shared", "default"),
 		"bar.protected_files_mode":                   layered.srcProtectedFilesMode,
 		"bar.exempt_review_files":                    srcIf(tables.bar, "exempt_review_files", "shared", "default"),

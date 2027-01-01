@@ -46,15 +46,15 @@ func TestAllowActionWorkflowOverrideRegistered(t *testing.T) {
 
 func TestComputeRequiredReviewPassesForWorkflow(t *testing.T) {
 	t.Parallel()
-	if got := ComputeRequiredReviewPassesForWorkflow(true, true, true, true, true, true, true); got == nil || len(got) != 0 {
+	if got := ComputeRequiredReviewPassesForWorkflow(true, true, true, true, true, true, true, true); got == nil || len(got) != 0 {
 		t.Fatalf("zeroChangeExit=true got %#v, want non-nil empty slice", got)
 	}
-	wantWithTriage := []string{PassCodeReview, PassSecurityAudit, PassPerformanceAudit, PassRefactoring, PassVerifier, PassReleaseManager, PassTriage}
-	if got := ComputeRequiredReviewPassesForWorkflow(false, true, true, true, true, true, true); !slices.Equal(got, wantWithTriage) {
+	wantWithTriage := []string{PassCodeReview, PassSecurityAudit, PassPerformanceAudit, PassRefactoring, PassVerifier, PassReleaseManager, PassDocsClarity, PassTriage}
+	if got := ComputeRequiredReviewPassesForWorkflow(false, true, true, true, true, true, true, true); !slices.Equal(got, wantWithTriage) {
 		t.Fatalf("independentTriage=true got %v, want %v", got, wantWithTriage)
 	}
-	wantNoTriage := []string{PassCodeReview, PassSecurityAudit, PassPerformanceAudit, PassRefactoring, PassVerifier, PassReleaseManager}
-	if got := ComputeRequiredReviewPassesForWorkflow(false, true, true, true, true, true, false); !slices.Equal(got, wantNoTriage) {
+	wantNoTriage := []string{PassCodeReview, PassSecurityAudit, PassPerformanceAudit, PassRefactoring, PassVerifier, PassReleaseManager, PassDocsClarity}
+	if got := ComputeRequiredReviewPassesForWorkflow(false, true, true, true, true, true, true, false); !slices.Equal(got, wantNoTriage) {
 		t.Fatalf("independentTriage=false got %v, want %v", got, wantNoTriage)
 	}
 }

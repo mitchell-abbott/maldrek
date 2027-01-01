@@ -403,9 +403,9 @@ func TestSkillsBlueprintsPresetMatchSweepStampAndCompactReminderCLI(t *testing.T
 		t.Errorf("skills blueprints --kind sdlc: code=%d out=%s", code, sdlcJSON)
 	}
 
-	// --presets returns exact 7 presets including arena.
+	// --presets returns exact 8 presets including arena and audit.
 	code, presetsJSON, _ := runCLI(t, nil, "skills", "blueprints", "--repo", repo, "--presets", "--home", home, "--json")
-	if code != 0 || !strings.Contains(presetsJSON, `"count": 7`) || !strings.Contains(presetsJSON, `"name": "arena"`) {
+	if code != 0 || !strings.Contains(presetsJSON, `"count": 8`) || !strings.Contains(presetsJSON, `"name": "arena"`) || !strings.Contains(presetsJSON, `"name": "audit"`) {
 		t.Errorf("skills blueprints --presets: code=%d out=%s", code, presetsJSON)
 	}
 

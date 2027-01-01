@@ -468,6 +468,7 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 		CoreMethodology: []string{
 			"Treat docs.intent as the canonical source of owner truth; propagate architectural and behavioral decisions across docs.intent (when approved), docs.how_it_works, and README.md in the same turn.",
 			"Enforce terse anti-filler prose discipline: eliminate filler intros, hedging, vague attributions, and generic prose; favor short imperative guidance, concrete commands, and exact file/symbol references.",
+			"Preserve brevity and avoid jargon expansion: match surrounding sentence length and keep internal implementation adjectives out of short user-facing copy unless needed to choose or act.",
 			"Keep documentation scannable, example-driven, and strictly grounded in actual CLI flags, config keys, file paths, and runtime behavior.",
 			"Maintain exact 1:1 test parity in docs.tests (`### <file>` headings and `- TestName: ...` entries) whenever bar.require_tests_doc_parity is enabled.",
 			"Format ledger and review timestamps strictly using docs.timezone and docs.clock_format.",
@@ -599,6 +600,7 @@ var canonicalBlueprints = map[string]DomainBlueprint{
 			"Model UI state predictably with single-source-of-truth data flow, explicit loading/empty/error states, and clean separation of presentational and stateful logic.",
 			"Build WCAG-compliant accessibility into every component from the start: semantic HTML landmarks, keyboard navigation, focus management, visible focus indicators, and accurate ARIA roles/labels.",
 			"Reuse existing design-system tokens, layout primitives, and component conventions rather than introducing one-off ad-hoc styles.",
+			"Preserve brevity and avoid jargon expansion in UI copy: match surrounding label/description length and keep internal implementation adjectives out of short user-facing copy unless needed to choose or act.",
 		},
 		FailureModes: []string{
 			"Unsafe HTML/DOM injection (dangerouslySetInnerHTML, v-html, innerHTML) or unvalidated redirect/href URLs (`javascript:` schemes).",

@@ -156,6 +156,7 @@ type StateDiskUsageReport struct {
 	WorkflowBytes   int64    `json:"workflow_bytes"`
 	CompactionBytes int64    `json:"compaction_bytes"`
 	ProtectedBytes  int64    `json:"protected_bytes,omitempty"`
+	AuditsBytes     int64    `json:"audits_bytes,omitempty"`
 	CacheBytes      int64    `json:"cache_bytes"`
 	TotalBytes      int64    `json:"total_bytes"`
 	PrunableCount   int      `json:"prunable_count"`
@@ -179,6 +180,7 @@ func (r *StateDiskUsageReport) RedactedCopy() StateDiskUsageReport {
 		WorkflowBytes:   r.WorkflowBytes,
 		CompactionBytes: r.CompactionBytes,
 		ProtectedBytes:  r.ProtectedBytes,
+		AuditsBytes:     r.AuditsBytes,
 		CacheBytes:      r.CacheBytes,
 		TotalBytes:      r.TotalBytes,
 		PrunableCount:   r.PrunableCount,

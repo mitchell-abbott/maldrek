@@ -75,10 +75,14 @@ func hasNonZeroSeverityTally(raw string) (badFormat bool, nonZero bool) {
 }
 
 func passFloorDomain(pass string) string {
-	if pass == PassFixVerify {
+	switch pass {
+	case PassFixVerify:
 		return PassTriage
+	case PassDocsClarity:
+		return "auditor"
+	default:
+		return pass
 	}
-	return pass
 }
 
 func validateStampModelTier(raw string) (string, error) {
@@ -186,7 +190,7 @@ func isBundledMaldrekSkillRef(raw string) bool {
 	}
 	isBundledToken := func(tok string) bool {
 		switch tok {
-		case "maldrek-init", "maldrek-orchestrate", "maldrek-sweep", "maldrek-intent-bar", "maldrek-simplify":
+		case "maldrek-init", "maldrek-orchestrate", "maldrek-sweep", "maldrek-intent-bar", "maldrek-simplify", "maldrek-audit":
 			return true
 		}
 		if strings.HasPrefix(tok, "steward-") {
@@ -996,6 +1000,9 @@ func VerifyReceipt(ctx context.Context, repoRoot string, opts VerifyOptions) (*V
 		}
 		if cfg.Bar.EffectiveReleaseAuditMode() == "always" && !slices.Contains(required, PassReleaseManager) {
 			issues = append(issues, "sweep receipt is missing required 'release-manager' pass for bar.release_audit_mode=always; re-run 'maldrek sweep-prep'")
+		}
+		if cfg.Bar.EffectiveDocsClarityAuditMode() == "always" && !slices.Contains(required, PassDocsClarity) {
+			issues = append(issues, "sweep receipt is missing required 'docs-clarity' pass for bar.docs_clarity_audit_mode=always; re-run 'maldrek sweep-prep'")
 		}
 	}
 

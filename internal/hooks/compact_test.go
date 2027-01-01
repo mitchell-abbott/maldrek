@@ -2279,3 +2279,109 @@ func TestHooksCompactReminderUpdateNotice(t *testing.T) {
 		}
 	})
 }
+
+func TestCompactReminderActiveAuditsSummary(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
+	branch := "feat/compact-audit"
+	runTestGit(t, repo, "checkout", "-b", branch, "main")
+
+	_, _, err := sweepreceipt.UpsertAuditSession(ctx, repo, config.ModeProject, config.ResolveOptions{HomeDir: home, Env: env}, sweepreceipt.AuditSession{
+		Branch:       branch,
+		BaseRef:      "main",
+		Rubric:       "security",
+		RubricKey:    "security",
+		RubricSHA256: strings.Repeat("a", 64),
+		ScopeMode:    "diff",
+		Lanes: []sweepreceipt.AuditLaneRecord{
+			{LaneID: "L1", Subsystems: []string{"internal/hooks"}, Files: []string{"internal/hooks/guard.go"}, LaneHash: strings.Repeat("1", 64)},
+			{LaneID: "L2", Subsystems: []string{"internal/hygiene"}, Files: []string{"internal/hygiene/state.go"}, LaneHash: strings.Repeat("2", 64)},
+		},
+	})
+	if err != nil {
+		t.Fatalf("UpsertAuditSession: %v", err)
+	}
+
+	res, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
+		Event:   GuardEventPreCompact,
+		BaseRef: "main",
+		HomeDir: home,
+		Env:     env,
+	})
+	if err != nil {
+		t.Fatalf("BuildCompactReminder: %v", err)
+	}
+	if len(res.ActiveAudits) != 1 {
+		t.Fatalf("ActiveAudits len = %d, want 1", len(res.ActiveAudits))
+	}
+	got := res.ActiveAudits[0]
+	if got.RubricKey != "security" || got.Round != 1 || got.PendingLanes != 2 || got.TotalLanes != 2 || got.Converged {
+		t.Fatalf("unexpected ActiveAudits[0]: %+v", got)
+	}
+	wantLine := "- **Active Audit:** `security` r1 (in_progress; pending=2 carried=0 clean=0 findings=0 total=2)"
+	if !strings.Contains(res.ReminderMarkdown, wantLine) {
+		t.Fatalf("ReminderMarkdown missing active audit line %q:\n%s", wantLine, res.ReminderMarkdown)
+	}
+
+	t.Run("redacted_copy_and_marshal_json_no_escape", func(t *testing.T) {
+		fakeToken := "ghp" + "_" + "1234567890" + "1234567890" + "1234567890" + "123456"
+		summary := CompactAuditSummary{
+			Rubric:      "custom&a=1\n" + fakeToken,
+			RubricKey:   "custom-123",
+			Round:       2,
+			TotalLanes:  1,
+			SessionPath: "/tmp/a->b/" + fakeToken + ".json",
+		}
+		raw, merr := summary.MarshalJSON()
+		if merr != nil {
+			t.Fatalf("MarshalJSON: %v", merr)
+		}
+		s := string(raw)
+		if strings.Contains(s, fakeToken) {
+			t.Fatalf("expected secret redacted from CompactAuditSummary JSON, got %s", s)
+		}
+		if strings.Contains(s, `\n`) {
+			t.Fatalf("expected newline stripped by inline sanitizer, got %s", s)
+		}
+		if !strings.Contains(s, "custom&a=1") || !strings.Contains(s, "a->b") {
+			t.Fatalf("expected SetEscapeHTML(false) in CompactAuditSummary JSON, got %s", s)
+		}
+	})
+
+	t.Run("global_mode_subdir_audit_summary", func(t *testing.T) {
+		gRepo, gHome, gEnv := initTestGitRepo(t, "")
+		gBranch := "feat/compact-global-audit"
+		runTestGit(t, gRepo, "checkout", "-b", gBranch, "main")
+		subdir := filepath.Join(gRepo, "sub")
+		if err := os.MkdirAll(subdir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := sweepreceipt.UpsertAuditSession(ctx, gRepo, config.ModeGlobal, config.ResolveOptions{HomeDir: gHome, Env: gEnv}, sweepreceipt.AuditSession{
+			Branch:       gBranch,
+			BaseRef:      "main",
+			Rubric:       "docs-clarity",
+			RubricKey:    "docs-clarity",
+			RubricSHA256: strings.Repeat("b", 64),
+			ScopeMode:    "docs-clarity",
+			Lanes: []sweepreceipt.AuditLaneRecord{
+				{LaneID: "lane-01", Subsystems: []string{"docs"}, Files: []string{"README.md"}, LaneHash: strings.Repeat("3", 64), Status: sweepreceipt.AuditLaneStatusPending},
+			},
+		})
+		if err != nil {
+			t.Fatalf("UpsertAuditSession(global): %v", err)
+		}
+		gRes, err := BuildCompactReminder(ctx, subdir, CompactReminderOptions{
+			Event:   GuardEventPreCompact,
+			BaseRef: "main",
+			HomeDir: gHome,
+			Env:     gEnv,
+		})
+		if err != nil {
+			t.Fatalf("BuildCompactReminder(global subdir): %v", err)
+		}
+		if len(gRes.ActiveAudits) != 1 || gRes.ActiveAudits[0].RubricKey != "docs-clarity" || gRes.ActiveAudits[0].PendingLanes != 1 {
+			t.Fatalf("expected 1 docs-clarity active audit from global subdir, got %+v", gRes.ActiveAudits)
+		}
+	})
+}

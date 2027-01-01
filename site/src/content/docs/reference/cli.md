@@ -180,7 +180,7 @@ maldrek check-tests --scaffold
 | `--no-skills` | Omits specialist skill routing from the bundle. |
 | `--no-prescreens` | Skips static secret, Python compatibility, performance, and duplication checks (cannot combine with `--freeze` or `--baseline`). |
 | `--skip-checks` | Skips pre-review repo checks (disk space, sync, tests, `check-bar` quality checks, and branch checks). |
-| `--force-security-audit`, `--force-performance-audit`, `--force-verifier-audit`, `--force-release-audit` | Forces that review pass even when `auto` detection would skip it. |
+| `--force-security-audit`, `--force-performance-audit`, `--force-docs-clarity-audit`, `--force-verifier-audit`, `--force-release-audit` | Forces that review pass even when `auto` detection would skip it. |
 | `--run-tests`, `--test-cmd <cmd>`, `--test-timeout <sec>` | Runs your test command and captures its output inside the bundle. |
 
 ### `maldrek sweep-stamp [repo]`
@@ -189,7 +189,7 @@ maldrek check-tests --scaffold
 
 | Flag | What it does |
 | --- | --- |
-| `--pass <name>` | Required pass name: `code-review`, `security-audit`, `performance-audit`, `refactoring`, `verifier`, `release-manager`, `triage`, or `fix-verify`. |
+| `--pass <name>` | Required pass name: `code-review`, `security-audit`, `performance-audit`, `docs-clarity`, `refactoring`, `verifier`, `release-manager`, `triage`, or `fix-verify`. |
 | `--findings <n>` / `--severity-tally <c/h/m/l>` | Reports how many findings remained and their severity tally (for example `0/0/0/0`). |
 | `--agent-id <id>` / `--loaded-skill <name>` | Records which assistant run and specialist skill completed the pass. |
 | `--model-tier <t>` / `--effort <e>` | Records the model tier and effort used for the pass. |
@@ -201,6 +201,17 @@ maldrek check-tests --scaffold
 ### `maldrek sweep-verify [repo]`
 
 *Normally run by Git hooks or your AI assistant.* Confirms every required review pass cleared cleanly on the current commit (`--base`, `--head`).
+
+### `maldrek audit`
+
+*Normally run by your AI assistant.* Runs repeatable multi-lane audits in fresh sessions (without prior chat context) using built-in rubrics (`spec-conformance`, `docs-clarity`, `security`, `performance`) or a custom rubric file, carrying unchanged clean lanes forward across rounds.
+
+| Subcommand | What it does | Key flags |
+| --- | --- | --- |
+| `maldrek audit prep [repo]` | Splits the target scope into audit lanes, carries unchanged clean lanes forward, and writes the bundle. | `--rubric <name\|path>` (required); `--base <ref>`, `--scope <glob>`, or `--baseline`; `--arch-spec`, `--out`, `--context-tokens`, `--max-bytes` |
+| `maldrek audit stamp [repo]` | Records the verdict for one completed audit lane. | `--rubric`, `--lane` (required); `--findings`, `--severity-tally`, `--summary`, `--agent-id`, `--loaded-skill`, `--model-tier`, `--effort`, `--fallback-reason` |
+| `maldrek audit status [repo]` | Shows lane progress and convergence status for saved audit sessions. | `--rubric`, `--branch` |
+| `maldrek audit clear [repo]` | Removes saved audit session state for one rubric or the whole branch. | `--rubric` or `--all`; `--branch` |
 
 ---
 

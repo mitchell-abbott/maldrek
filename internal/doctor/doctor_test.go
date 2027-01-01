@@ -240,7 +240,7 @@ func TestRunDoctorPassesHealthyRepoAndJSONPayload(t *testing.T) {
 	if lc := findCheck(t, report.Checks, "local_config"); lc.Detail != "no .maldrek.local.toml overrides" {
 		t.Errorf("unexpected local_config detail: %q", lc.Detail)
 	}
-	if km := findCheck(t, report.Checks, "kit_manifests"); !strings.Contains(km.Detail, "5 skill(s)") {
+	if km := findCheck(t, report.Checks, "kit_manifests"); !strings.Contains(km.Detail, "6 skill(s)") {
 		t.Errorf("unexpected kit_manifests detail: %q", km.Detail)
 	}
 	gi := findCheck(t, report.Checks, "global_install")
@@ -2199,6 +2199,8 @@ verifier_audit_mode = "auto"
 verifier_audit_paths = []
 release_audit_mode = "auto"
 release_audit_paths = []
+docs_clarity_audit_mode = "auto"
+docs_clarity_audit_paths = []
 
 [maldrek.hygiene]
 min_free_disk_gb = 0
@@ -2247,6 +2249,8 @@ verifier_audit_mode = "auto"
 verifier_audit_paths = []
 release_audit_mode = "auto"
 release_audit_paths = []
+docs_clarity_audit_mode = "auto"
+docs_clarity_audit_paths = []
 
 [maldrek.hygiene]
 min_free_disk_gb = 0
@@ -2341,6 +2345,8 @@ verifier_audit_mode = "auto"
 verifier_audit_paths = []
 release_audit_mode = "auto"
 release_audit_paths = []
+docs_clarity_audit_mode = "auto"
+docs_clarity_audit_paths = []
 
 [maldrek.hygiene]
 min_free_disk_gb = 0
@@ -2392,6 +2398,8 @@ verifier_audit_mode = "auto"
 verifier_audit_paths = []
 release_audit_mode = "auto"
 release_audit_paths = []
+docs_clarity_audit_mode = "auto"
+docs_clarity_audit_paths = []
 
 [maldrek.hygiene]
 min_free_disk_gb = 0
@@ -2418,6 +2426,8 @@ verifier_audit_mode = "auto"
 verifier_audit_paths = []
 release_audit_mode = "auto"
 release_audit_paths = []
+docs_clarity_audit_mode = "auto"
+docs_clarity_audit_paths = []
 
 [maldrek.workflow]
 state_machine = "advisory"
@@ -2484,6 +2494,8 @@ verifier_audit_mode = "auto"
 verifier_audit_paths = []
 release_audit_mode = "auto"
 release_audit_paths = []
+docs_clarity_audit_mode = "auto"
+docs_clarity_audit_paths = []
 
 [maldrek.git]
 delivery_mode = "direct-merge"
@@ -2596,6 +2608,8 @@ verifier_audit_mode = "auto"
 verifier_audit_paths = []
 release_audit_mode = "auto"
 release_audit_paths = []
+docs_clarity_audit_mode = "auto"
+docs_clarity_audit_paths = []
 
 [maldrek.hygiene]
 min_free_disk_gb = 0
@@ -2636,6 +2650,8 @@ verifier_audit_mode = "auto"
 verifier_audit_paths = []
 release_audit_mode = "auto"
 release_audit_paths = []
+docs_clarity_audit_mode = "auto"
+docs_clarity_audit_paths = []
 
 [maldrek.git]
 push_policy = "on-delivery"
@@ -4265,6 +4281,8 @@ verifier_audit_mode = "auto"
 verifier_audit_paths = []
 release_audit_mode = "auto"
 release_audit_paths = []
+docs_clarity_audit_mode = "auto"
+docs_clarity_audit_paths = []
 
 [maldrek.hygiene]
 min_free_disk_gb = 0
@@ -4313,6 +4331,8 @@ verifier_audit_mode = "auto"
 verifier_audit_paths = []
 release_audit_mode = "auto"
 release_audit_paths = []
+docs_clarity_audit_mode = "auto"
+docs_clarity_audit_paths = []
 
 [maldrek.git]
 push_policy = "on-delivery"

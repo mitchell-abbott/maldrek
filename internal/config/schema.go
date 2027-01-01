@@ -222,6 +222,8 @@ var (
 		"verifier_audit_paths",
 		"release_audit_mode",
 		"release_audit_paths",
+		"docs_clarity_audit_mode",
+		"docs_clarity_audit_paths",
 		"protected_files",
 		"protected_files_mode",
 		"exempt_review_files",
@@ -267,7 +269,7 @@ var (
 		"ignore_globs",
 	)
 
-	// Exact 49-key allowlist for .maldrek.local.toml and Project Mode user fallbacks:
+	// Exact 50-key allowlist for .maldrek.local.toml and Project Mode user fallbacks:
 	//   - maldrek (2): orchestration_mode, require_specialist_skills
 	//   - git (1): push_policy
 	//   - docs (2): timezone, clock_format
@@ -275,8 +277,8 @@ var (
 	//   - workflow (12): all workflow.* keys (including lead_delegation_mode)
 	//   - specialists (13): all specialists.* keys except storage, repo_dir (tier_map stays personal/local-only)
 	//   - simplify (6): all simplify.* keys
-	//   - bar (5): security_audit_mode, performance_audit_mode, verifier_audit_mode, release_audit_mode, protected_files_mode
-	// All remaining 30 project keys (including hygiene.config_anti_tamper) are locked to shared .maldrek.toml.
+	//   - bar (6): security_audit_mode, performance_audit_mode, verifier_audit_mode, release_audit_mode, docs_clarity_audit_mode, protected_files_mode
+	// All remaining 31 project keys (including hygiene.config_anti_tamper) are locked to shared .maldrek.toml.
 	LocalAllowedMaldrekKeys = toSet(
 		"orchestration_mode",
 		"require_specialist_skills",
@@ -336,6 +338,7 @@ var (
 		"performance_audit_mode",
 		"verifier_audit_mode",
 		"release_audit_mode",
+		"docs_clarity_audit_mode",
 		"protected_files_mode",
 	)
 	localLockedTables          = toSet("tests")
@@ -350,7 +353,7 @@ var (
 	localLockedSimplifyKeys    = setDiff(simplifyKeys, LocalAllowedSimplifyKeys)
 	localLockedBarKeys         = setDiff(barKeys, LocalAllowedBarKeys)
 
-	// User config (~/.config/maldrek/config.toml) allowed keys (59 leaf keys).
+	// User config (~/.config/maldrek/config.toml) allowed keys (61 leaf keys).
 	UserAllowedMaldrekKeys = toSet(
 		"profile",
 		"orchestration_mode",
@@ -375,6 +378,8 @@ var (
 		"verifier_audit_paths",
 		"release_audit_mode",
 		"release_audit_paths",
+		"docs_clarity_audit_mode",
+		"docs_clarity_audit_paths",
 		"protected_files_mode",
 	)
 	UserAllowedDocsKeys     = toSet("timezone", "clock_format")
@@ -436,6 +441,7 @@ type ProfilePreset struct {
 	BarRealCasesOnly                        bool
 	BarVerifierAuditMode                    string
 	BarReleaseAuditMode                     string
+	BarDocsClarityAuditMode                 string
 	BarProtectedFilesMode                   string
 	HygieneMaxFollowupsCheckin              int
 	HygieneAllowAgentAllowOnce              bool
@@ -472,6 +478,7 @@ var ProfileDefaults = map[string]ProfilePreset{
 		BarRealCasesOnly:                        false,
 		BarVerifierAuditMode:                    "off",
 		BarReleaseAuditMode:                     "off",
+		BarDocsClarityAuditMode:                 "off",
 		BarProtectedFilesMode:                   "off",
 		HygieneMaxFollowupsCheckin:              0,
 		HygieneAllowAgentAllowOnce:              true,
@@ -505,6 +512,7 @@ var ProfileDefaults = map[string]ProfilePreset{
 		BarRealCasesOnly:                        false,
 		BarVerifierAuditMode:                    DefaultAuditMode,
 		BarReleaseAuditMode:                     DefaultAuditMode,
+		BarDocsClarityAuditMode:                 DefaultAuditMode,
 		BarProtectedFilesMode:                   "advisory",
 		HygieneMaxFollowupsCheckin:              0,
 		HygieneAllowAgentAllowOnce:              true,
@@ -538,6 +546,7 @@ var ProfileDefaults = map[string]ProfilePreset{
 		BarRealCasesOnly:                        false,
 		BarVerifierAuditMode:                    DefaultAuditMode,
 		BarReleaseAuditMode:                     DefaultAuditMode,
+		BarDocsClarityAuditMode:                 DefaultAuditMode,
 		BarProtectedFilesMode:                   "enforce",
 		HygieneMaxFollowupsCheckin:              2,
 		HygieneAllowAgentAllowOnce:              false,
@@ -956,6 +965,8 @@ type BarConfig struct {
 	VerifierAuditPaths    []string `json:"verifier_audit_paths"`
 	ReleaseAuditMode      string   `json:"release_audit_mode"`
 	ReleaseAuditPaths     []string `json:"release_audit_paths"`
+	DocsClarityAuditMode  string   `json:"docs_clarity_audit_mode"`
+	DocsClarityAuditPaths []string `json:"docs_clarity_audit_paths"`
 	ProtectedFiles        []string `json:"protected_files"`
 	ProtectedFilesMode    string   `toml:"protected_files_mode" json:"protected_files_mode"`
 	ExemptReviewFiles     []string `json:"exempt_review_files"`
@@ -976,6 +987,8 @@ func DefaultBarConfig() BarConfig {
 		VerifierAuditPaths:    []string{},
 		ReleaseAuditMode:      DefaultAuditMode,
 		ReleaseAuditPaths:     []string{},
+		DocsClarityAuditMode:  DefaultAuditMode,
+		DocsClarityAuditPaths: []string{},
 		ProtectedFiles:        []string{"docs/intent.md"},
 		ProtectedFilesMode:    DefaultBarProtectedFilesMode,
 		ExemptReviewFiles:     []string{"docs/findings.md", "docs/nits"},
@@ -998,6 +1011,8 @@ func DefaultGlobalBarConfig() BarConfig {
 		VerifierAuditPaths:    []string{},
 		ReleaseAuditMode:      DefaultAuditMode,
 		ReleaseAuditPaths:     []string{},
+		DocsClarityAuditMode:  DefaultAuditMode,
+		DocsClarityAuditPaths: []string{},
 		ProtectedFiles:        []string{},
 		ProtectedFilesMode:    DefaultBarProtectedFilesMode,
 		ExemptReviewFiles:     []string{},
@@ -1033,6 +1048,21 @@ func (b BarConfig) EffectiveReleaseAuditMode() string {
 // EffectiveReleaseAuditEnabled reports whether release-manager audit evaluation is enabled.
 func (b BarConfig) EffectiveReleaseAuditEnabled() bool {
 	return b.EffectiveReleaseAuditMode() != "off"
+}
+
+// EffectiveDocsClarityAuditMode returns the normalized tri-state docs-clarity
+// audit mode ("auto", "always", or "off").
+func (b BarConfig) EffectiveDocsClarityAuditMode() string {
+	mode := strings.ToLower(strings.TrimSpace(b.DocsClarityAuditMode))
+	if mode == "" {
+		return DefaultAuditMode
+	}
+	return mode
+}
+
+// EffectiveDocsClarityAuditEnabled reports whether docs-clarity audit evaluation is enabled.
+func (b BarConfig) EffectiveDocsClarityAuditEnabled() bool {
+	return b.EffectiveDocsClarityAuditMode() != "off"
 }
 
 // EffectiveSecurityAuditMode returns the normalized tri-state security audit
@@ -1215,6 +1245,14 @@ func (b *BarConfig) Validate() error {
 	if err != nil {
 		return err
 	}
+	docsClarityMode, err := validateAuditModeField(b.DocsClarityAuditMode, "bar.docs_clarity_audit_mode")
+	if err != nil {
+		return err
+	}
+	docsClarityPaths, err := validateAuditPathGlobs(b.DocsClarityAuditPaths, "bar.docs_clarity_audit_paths")
+	if err != nil {
+		return err
+	}
 	protected, err := validateStringSlice(b.ProtectedFiles, "bar.protected_files", true, true, false, true)
 	if err != nil {
 		return err
@@ -1252,6 +1290,8 @@ func (b *BarConfig) Validate() error {
 	b.VerifierAuditPaths = verPaths
 	b.ReleaseAuditMode = relMode
 	b.ReleaseAuditPaths = relPaths
+	b.DocsClarityAuditMode = docsClarityMode
+	b.DocsClarityAuditPaths = docsClarityPaths
 	b.ProtectedFiles = protected
 	b.ExemptReviewFiles = exempt
 	b.BlockedNewGlobs = blockedNew
@@ -1796,6 +1836,7 @@ func (d *ConfigDict) RedactedCopy() ConfigDict {
 				PerformanceAuditPaths: []string{},
 				VerifierAuditPaths:    []string{},
 				ReleaseAuditPaths:     []string{},
+				DocsClarityAuditPaths: []string{},
 				ProtectedFiles:        []string{},
 				ExemptReviewFiles:     []string{},
 				BlockedNewGlobs:       []string{},
@@ -1847,6 +1888,8 @@ func (d *ConfigDict) RedactedCopy() ConfigDict {
 			VerifierAuditPaths:    prescreens.RedactStringSlice(d.Bar.VerifierAuditPaths),
 			ReleaseAuditMode:      prescreens.RedactSecretsInText(d.Bar.ReleaseAuditMode),
 			ReleaseAuditPaths:     prescreens.RedactStringSlice(d.Bar.ReleaseAuditPaths),
+			DocsClarityAuditMode:  prescreens.RedactSecretsInText(d.Bar.DocsClarityAuditMode),
+			DocsClarityAuditPaths: prescreens.RedactStringSlice(d.Bar.DocsClarityAuditPaths),
 			ProtectedFiles:        prescreens.RedactStringSlice(d.Bar.ProtectedFiles),
 			ProtectedFilesMode:    prescreens.RedactSecretsInText(d.Bar.ProtectedFilesMode),
 			ExemptReviewFiles:     prescreens.RedactStringSlice(d.Bar.ExemptReviewFiles),
@@ -1917,6 +1960,8 @@ func (c *Config) ToDict() ConfigDict {
 			VerifierAuditPaths:    nonNilStrings(c.Bar.VerifierAuditPaths),
 			ReleaseAuditMode:      c.Bar.ReleaseAuditMode,
 			ReleaseAuditPaths:     nonNilStrings(c.Bar.ReleaseAuditPaths),
+			DocsClarityAuditMode:  c.Bar.DocsClarityAuditMode,
+			DocsClarityAuditPaths: nonNilStrings(c.Bar.DocsClarityAuditPaths),
 			ProtectedFiles:        nonNilStrings(c.Bar.ProtectedFiles),
 			ProtectedFilesMode:    c.Bar.ProtectedFilesMode,
 			ExemptReviewFiles:     nonNilStrings(c.Bar.ExemptReviewFiles),
@@ -1982,6 +2027,8 @@ func (d ConfigDict) FlatItems() []KeyValue {
 		{"bar.verifier_audit_paths", d.Bar.VerifierAuditPaths},
 		{"bar.release_audit_mode", d.Bar.ReleaseAuditMode},
 		{"bar.release_audit_paths", d.Bar.ReleaseAuditPaths},
+		{"bar.docs_clarity_audit_mode", d.Bar.DocsClarityAuditMode},
+		{"bar.docs_clarity_audit_paths", d.Bar.DocsClarityAuditPaths},
 		{"bar.protected_files", d.Bar.ProtectedFiles},
 		{"bar.protected_files_mode", d.Bar.ProtectedFilesMode},
 		{"bar.exempt_review_files", d.Bar.ExemptReviewFiles},
@@ -2053,6 +2100,7 @@ func DefaultConfigForProfile(profile string) (*Config, error) {
 	barCfg.RequireTestsDocParity = pdef.BarRequireTestsDocParity
 	barCfg.VerifierAuditMode = pdef.BarVerifierAuditMode
 	barCfg.ReleaseAuditMode = pdef.BarReleaseAuditMode
+	barCfg.DocsClarityAuditMode = pdef.BarDocsClarityAuditMode
 	barCfg.ProtectedFilesMode = pdef.BarProtectedFilesMode
 
 	cfg := &Config{
@@ -2336,6 +2384,8 @@ func (u *UserConfig) FlatItems() []KeyValue {
 		"verifier_audit_paths",
 		"release_audit_mode",
 		"release_audit_paths",
+		"docs_clarity_audit_mode",
+		"docs_clarity_audit_paths",
 		"protected_files_mode",
 	} {
 		if v, ok := u.Bar[key]; ok {
