@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `fix/ci-concurrency-and-workflow-friction` | Jan 1, 2027, 4:26 PM CST | Round 2 fixes implemented; ready for pre-commit fix-verify | Item 10.3 Round 4 frozen 8-pass sweep clean (0 kept findings across code-review, security-audit 0/0/0/0, performance-audit 0/0/0/0, refactoring, verifier, release-manager, blind docs-clarity 0/0/0/0, and independent triage; 17 R1 + CR2-1 + CR3-1 resolved) |
+| `fix/ci-concurrency-and-workflow-friction` | Jan 1, 2027, 4:26 PM CST | Completed (Jan 1, 2027, 4:43 PM CST) | Round 2 8-pass sweep clean (0 kept findings; 0 Critical/High/Medium/Low) on HEAD 076670b: eliminated CI multi-label concurrency race with live gh api label lookup & UTF-8 Windows decoding, clarified agent-runnable workflow confirm across code/skills/docs, and fixed S10 exempt nits writes via unified Cobra-locked CLI value-flag registry and shared prescreens exempt-glob helpers. |
 
 ## Active Branch Steps & Kept Findings
 
@@ -72,13 +72,12 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `R4` | Dropped | — | Dropped | Sentinel-gated atomic-write helper consolidation candidate across autoMigrateUserConfig and autoMigrateLocalConfig. — Dropped: Below Rule-of-Three: only 2 diverging sentinel-gated migration functions once autoMigrateLocalConfig gained its Project-Mode regular-.maldrek.toml guard (Dec 31, 2026, 10:54 PM CST) |
 | `I103-R1-D2` | Dropped | — | Dropped | Out-of-bar: no repo-root containment wall on ReadRubricBounded per User Config Sovereignty Hard Blocker (user-configured external rubric file paths must remain readable). (Jan 1, 2027, 1:58 PM CST) |
 | `I103-R1-D1` | Dropped | — | Dropped | CR-4 (code-review): hooks guard case audit missing parsed.homeFlag conditional target — Dropped: Duplicate of SEC-1; consolidated into T-4. (Jan 1, 2027, 2:03 PM CST) |
-| `R1-K1` | Keep | Bar #1 | Fixed | Fixed gofmt alignment in internal/cli/wave1_contracts_test.go (gofmt -l . empty repo-wide) and hardened TestStewardkitValueFlagsParityContract against bool/non-bool flag collisions. |
-| `R1-K2` | Keep | Bar #3 | Fixed | Exported prescreens.ExemptTraversesToOrAboveRoot (using zero-alloc strings.SplitSeq) and prescreens.TrimExemptGlobSuffix in internal/prescreens/diff.go and deduplicated internal/hooks/guard_workflow.go:pathMatchesExemptEntry. |
 
 ## Completed Branches
 
 | Branch | Started (CT) | Merged (CT) | Merge Commit | Summary |
 | --- | --- | --- | --- | --- |
+| `fix/ci-concurrency-and-workflow-friction` | Jan 1, 2027, 4:26 PM CST | Jan 1, 2027, 4:43 PM CST | — | Round 2 8-pass sweep clean (0 kept findings; 0 Critical/High/Medium/Low) on HEAD 076670b: eliminated CI multi-label concurrency race with live gh api label lookup & UTF-8 Windows decoding, clarified agent-runnable workflow confirm across code/skills/docs, and fixed S10 exempt nits writes via unified Cobra-locked CLI value-flag registry and shared prescreens exempt-glob helpers. |
 | `feat/iterative-blind-audits-and-docs-clarity` | — | Jan 1, 2027, 2:47 PM CST | — | Item 10.3 Round 4 frozen 8-pass sweep clean (0 kept findings across code-review, security-audit 0/0/0/0, performance-audit 0/0/0/0, refactoring, verifier, release-manager, blind docs-clarity 0/0/0/0, and independent triage; 17 R1 + CR2-1 + CR3-1 resolved) |
 | `feat/ts-hook-plugins-and-harness-modernization` | Jan 1, 2027 | Jan 1, 2027, 12:54 AM CST | — | Item 10.2 clean across Round 2 7-pass frozen sweep (0 findings, 0/0/0/0 security and performance audits) |
 | `feat/config-cleanup-and-json-schemas` | Dec 31, 2026 | Dec 31, 2026, 11:07 PM CST | — | Item 10.1 clean across Round 2 7-pass frozen sweep (0 findings, 0/0/0/0 security and performance audits) |
