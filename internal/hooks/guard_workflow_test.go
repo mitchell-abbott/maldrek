@@ -1181,7 +1181,7 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 			want string
 		}{
 			{"discovery", &sweepreceipt.BranchWorkflowState{Branch: "feat/r3b-wf", Phase: sweepreceipt.WorkflowPhaseS4, CommitStatus: sweepreceipt.CommitStatusUncommitted, PlanMode: sweepreceipt.PlanModeDiscovery}, "discovery"},
-			{"s1_unconfirmed", &sweepreceipt.BranchWorkflowState{Branch: "feat/r3b-wf", Phase: sweepreceipt.WorkflowPhaseS1, CommitStatus: sweepreceipt.CommitStatusUncommitted, PlanMode: sweepreceipt.PlanModeDetailed, PlanConfirmed: false}, "awaiting owner plan confirmation"},
+			{"s1_unconfirmed", &sweepreceipt.BranchWorkflowState{Branch: "feat/r3b-wf", Phase: sweepreceipt.WorkflowPhaseS1, CommitStatus: sweepreceipt.CommitStatusUncommitted, PlanMode: sweepreceipt.PlanModeDetailed, PlanConfirmed: false}, "awaiting user plan confirmation"},
 			{"s1_confirmed", &sweepreceipt.BranchWorkflowState{Branch: "feat/r3b-wf", Phase: sweepreceipt.WorkflowPhaseS1, CommitStatus: sweepreceipt.CommitStatusUncommitted, PlanMode: sweepreceipt.PlanModeDetailed, PlanConfirmed: true}, "pre-ready phase S1"},
 			{"s2", &sweepreceipt.BranchWorkflowState{Branch: "feat/r3b-wf", Phase: sweepreceipt.WorkflowPhaseS2, CommitStatus: sweepreceipt.CommitStatusUncommitted, PlanMode: sweepreceipt.PlanModeDetailed, PlanConfirmed: true}, "pre-ready phase S2"},
 			{"s3", &sweepreceipt.BranchWorkflowState{Branch: "feat/r3b-wf", Phase: sweepreceipt.WorkflowPhaseS3, CommitStatus: sweepreceipt.CommitStatusUncommitted, PlanMode: sweepreceipt.PlanModeDetailed, PlanConfirmed: true}, "pre-ready phase S3"},
@@ -1625,6 +1625,25 @@ func TestWorkflowExemptPathIsolationPOSIXBackslashTraversalAndGlobalMode(t *test
 			t.Errorf("hasNonExemptStewardkitRepoWriteCmd(--nits-dir %q) = (saw=%v, nonExempt=%v), want (true, true)", nitsDir, saw, nonExempt)
 		}
 	}
+
+	// Verify glob forms `docs/nits/**`, `docs/nits/*`, and `docs/nits/**//*` match, while bare `*` and `**` never exempt repo code.
+	for _, globPat := range []string{"docs/nits/**", "docs/nits/*", "docs/nits/**//*"} {
+		globCfg := *projCfg
+		globCfg.Bar.ExemptReviewFiles = []string{globPat}
+		if !isWorkflowExemptRelPath("", guardGitControlRoots{}, "docs/nits/style.md", &globCfg, false, "linux") {
+			t.Errorf("isWorkflowExemptRelPath(docs/nits/style.md) with %q = false, want true", globPat)
+		}
+		if isWorkflowExemptRelPath("", guardGitControlRoots{}, "docs/nits/../evil", &globCfg, false, "linux") {
+			t.Errorf("isWorkflowExemptRelPath(docs/nits/../evil) with %q = true, want false", globPat)
+		}
+	}
+	for _, wildPat := range []string{"*", "**"} {
+		wildCfg := *projCfg
+		wildCfg.Bar.ExemptReviewFiles = []string{wildPat}
+		if isWorkflowExemptRelPath("", guardGitControlRoots{}, "internal/app.go", &wildCfg, false, "linux") {
+			t.Errorf("isWorkflowExemptRelPath(internal/app.go) with bare wildcard %q = true, want false", wildPat)
+		}
+	}
 }
 
 func TestWorkflowS10ExemptOnlyGitMutationsAndTreeMutatorBlocks(t *testing.T) {
@@ -1762,6 +1781,82 @@ func TestWorkflowS10ExemptOnlyGitMutationsAndTreeMutatorBlocks(t *testing.T) {
 			t.Errorf("%s git rm = %+v, want deny", ph, reqs)
 		}
 	}
+
+	// Verify maldrek nits {add,resolve,archive} and findings complete in S10 across
+	// docs/nits, docs/nits/**, and docs/nits/* exempt configurations, including full EvaluateGuard.
+	seedPhase(sweepreceipt.WorkflowPhaseS10, true)
+	for _, exemptList := range [][]string{
+		{"docs/findings.md", "docs/nits"},
+		{"docs/findings.md", "docs/nits/**"},
+		{"docs/findings.md", "docs/nits/*"},
+	} {
+		nitsCfg := *cfg
+		nitsCfg.Docs.NitsDir = "docs/nits"
+		nitsCfg.Docs.Findings = "docs/findings.md"
+		nitsCfg.Bar.ExemptReviewFiles = exemptList
+		nitsOpts := GuardOptions{HomeDir: home, Config: &nitsCfg, Env: env}
+		label := strings.Join(exemptList, ",")
+
+		for _, tc := range []struct {
+			name string
+			cmd  string
+		}{
+			{"nits_add_with_location_note_issue", `maldrek nits add --category style --location ".github/workflows/ci.yml:142" --note "polish" --issue "#552"`},
+			{"nits_resolve", `maldrek nits resolve NIT-1 --note "fixed"`},
+			{"nits_archive", `maldrek nits archive`},
+			{"findings_complete", `maldrek findings complete --summary "done"`},
+		} {
+			t.Run("s10_exempt_"+tc.name+"_"+label, func(t *testing.T) {
+				// Run as a delegated documentation subagent so Hard Ban #1 (Lead edit)
+				// does not mask the S10 workflow-gate evaluation.
+				payload, merr := json.Marshal(map[string]any{
+					"hook_event_name": GuardEventPreToolUse,
+					"tool_name":       "Bash",
+					"agent_type":      "documentation",
+					"tool_input":      map[string]any{"command": tc.cmd},
+					"cwd":             repo,
+				})
+				if merr != nil {
+					t.Fatal(merr)
+				}
+				dec, eerr := EvaluateGuard(ctx, repo, payload, nitsOpts)
+				if eerr != nil {
+					t.Fatalf("EvaluateGuard error: %v", eerr)
+				}
+				if dec.Decision != GuardDecisionAllow {
+					t.Errorf("EvaluateGuard(%q, exempt=%v) = %s (%s: %s), want allow", tc.cmd, exemptList, dec.Decision, dec.Rule, dec.Reason)
+				}
+			})
+		}
+
+		t.Run("s10_nits_traversal_denied_"+label, func(t *testing.T) {
+			sc := []parsedShellCmd{{bin: "maldrek", rawArgs: []string{"nits", "add", "--nits-dir", "docs/nits/../evil", "--category", "style", "--note", "x"}}}
+			reqs, _ := checkPreToolUseWorkflowGate(nil, sc, false, repo, guardGitControlRoots{}, &nitsCfg, nitsOpts, false, false)
+			if len(reqs) != 1 || reqs[0].rule != sweepreceipt.ErrCodeWorkflowImplLocked {
+				t.Errorf("S10 nits add traversal (exempt=%v) = %+v, want deny/%s", exemptList, reqs, sweepreceipt.ErrCodeWorkflowImplLocked)
+			}
+		})
+	}
+
+	t.Run("s10_bare_wildcard_does_not_exempt_repo_code", func(t *testing.T) {
+		for _, wild := range []string{"*", "**"} {
+			wildCfg := *cfg
+			wildCfg.Bar.ExemptReviewFiles = []string{wild}
+			wildOpts := GuardOptions{HomeDir: home, Config: &wildCfg, Env: env}
+			reqs, _ := checkPreToolUseWorkflowGate([]string{"internal/app.go"}, nil, false, repo, guardGitControlRoots{}, &wildCfg, wildOpts, false, false)
+			if len(reqs) != 1 || reqs[0].rule != sweepreceipt.ErrCodeWorkflowImplLocked {
+				t.Errorf("S10 bare wildcard %q exempted internal/app.go: %+v", wild, reqs)
+			}
+		}
+	})
+
+	t.Run("s10_global_mode_nits_add_explicit_repo_denied", func(t *testing.T) {
+		sc := []parsedShellCmd{{bin: "maldrek", rawArgs: []string{"nits", "add", "--category", "style", "--note", "x", "--repo", repo}}}
+		reqs, _ := checkPreToolUseWorkflowGate(nil, sc, false, repo, guardGitControlRoots{}, &globalCfg, globalOpts, false, false)
+		if len(reqs) != 1 || reqs[0].rule != sweepreceipt.ErrCodeWorkflowImplLocked {
+			t.Errorf("Global Mode S10 nits add --repo = %+v, want deny/%s", reqs, sweepreceipt.ErrCodeWorkflowImplLocked)
+		}
+	})
 }
 
 func TestWorkflowFailClosedS0UnknownPhasesLockedS4AndDeliveryPhase(t *testing.T) {

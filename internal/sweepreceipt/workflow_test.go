@@ -744,12 +744,24 @@ func TestWorkflowTaskResetPlanConfirmLockingAndPreResolvedGit(t *testing.T) {
 		t.Fatalf("expected no workflow.lock after DryRun mutations, stat err=%v", statErr)
 	}
 
+	// S1 discovery and detailed prompts explicitly clarify agent-runnable confirm.
+	s1Discovery := &BranchWorkflowState{Phase: WorkflowPhaseS1, PlanMode: PlanModeDiscovery, PlanConfirmed: false}
+	wantS1DiscPrompt := "Present discovery plan to user; once the user approves in chat, run 'maldrek workflow confirm --owner-approved' directly (agent-runnable — do not ask the user to run it)."
+	if got := nextRequiredStepForState(s1Discovery, cfg); got != wantS1DiscPrompt {
+		t.Fatalf("S1 discovery nextRequiredStepForState = %q, want %q", got, wantS1DiscPrompt)
+	}
+	s1Detailed := &BranchWorkflowState{Phase: WorkflowPhaseS1, PlanMode: PlanModeDetailed, PlanConfirmed: false}
+	wantS1DetPrompt := "Present plan to user; once the user approves in chat, run 'maldrek workflow confirm --owner-approved' directly (agent-runnable — do not ask the user to run it)."
+	if got := nextRequiredStepForState(s1Detailed, cfg); got != wantS1DetPrompt {
+		t.Fatalf("S1 detailed nextRequiredStepForState = %q, want %q", got, wantS1DetPrompt)
+	}
+
 	// Catch B: S3/S7B PlanConfirmPending + plan_confirmation=off + nextRequiredStepForState.
 	s3Pending := &BranchWorkflowState{Phase: WorkflowPhaseS3, PlanMode: PlanModeDetailed, PlanConfirmPending: true, LastSpecRevision: 2}
 	if err := ValidateWorkflowTransition(s3Pending, WorkflowPhaseS4, cfg, WorkflowTransitionContext{}); err == nil {
 		t.Fatalf("expected S3 -> S4 denied when PlanConfirmPending under plan_confirmation=always")
 	}
-	wantS3Prompt := "Present Architect spec v2 to owner and run 'maldrek workflow confirm --owner-approved', then 'maldrek workflow advance --to S4'."
+	wantS3Prompt := "Present Architect spec v2 to user; once the user approves in chat, run 'maldrek workflow confirm --owner-approved' directly (agent-runnable — do not ask the user to run it), then 'maldrek workflow advance --to S4'."
 	if got := nextRequiredStepForState(s3Pending, cfg); got != wantS3Prompt {
 		t.Fatalf("S3 nextRequiredStepForState = %q, want %q", got, wantS3Prompt)
 	}
@@ -763,7 +775,7 @@ func TestWorkflowTaskResetPlanConfirmLockingAndPreResolvedGit(t *testing.T) {
 	if err := ValidateWorkflowTransition(s7bPending, WorkflowPhaseS4, cfg, WorkflowTransitionContext{}); err == nil {
 		t.Fatalf("expected S7B -> S4 denied when PlanConfirmPending under plan_confirmation=always")
 	}
-	wantS7BPrompt := "Present Architect spec v3 to owner and run 'maldrek workflow confirm --owner-approved', then 'maldrek workflow advance --to S4'."
+	wantS7BPrompt := "Present Architect spec v3 to user; once the user approves in chat, run 'maldrek workflow confirm --owner-approved' directly (agent-runnable — do not ask the user to run it), then 'maldrek workflow advance --to S4'."
 	if got := nextRequiredStepForState(s7bPending, cfg); got != wantS7BPrompt {
 		t.Fatalf("S7B nextRequiredStepForState = %q, want %q", got, wantS7BPrompt)
 	}
@@ -1074,7 +1086,7 @@ func TestWorkflowTriageArchitectTriggersAndTransitionGuards(t *testing.T) {
 		if planRes.State.PlanConfirmed || !planRes.State.PlanConfirmPending {
 			t.Fatalf("expected PlanConfirmed=false PlanConfirmPending=true, got %+v", planRes.State)
 		}
-		wantPrompt := "Present detailed plan to owner and run 'maldrek workflow confirm --owner-approved'."
+		wantPrompt := "Present detailed plan to user; once the user approves in chat, run 'maldrek workflow confirm --owner-approved' directly (agent-runnable — do not ask the user to run it)."
 		if planRes.NextRequiredStep != wantPrompt {
 			t.Fatalf("S2 nextRequiredStepForState = %q, want %q", planRes.NextRequiredStep, wantPrompt)
 		}

@@ -153,7 +153,138 @@ var (
 	}
 
 	stewardkitSubcmdClassifiers = map[string]stewardkitSubcmdClassifier{}
+
+	// stewardkitValueFlags is the canonical registry of all live Cobra non-bool
+	// long flags (plus the normalized alias "--min-free-gb"). Locked 1:1 against
+	// the live Cobra tree by TestStewardkitValueFlagsParityContract.
+	stewardkitValueFlags = map[string]bool{
+		"--action":                    true,
+		"--agent-id":                  true,
+		"--arch-spec":                 true,
+		"--architect-handoff":         true,
+		"--bar":                       true,
+		"--base":                      true,
+		"--base-branch":               true,
+		"--branch":                    true,
+		"--branch-status":             true,
+		"--cache-dir":                 true,
+		"--category":                  true,
+		"--clock-format":              true,
+		"--constraint":                true,
+		"--context-tokens":            true,
+		"--conversation-id":           true,
+		"--coordinator-model-routing": true,
+		"--copilot-apply-to":          true,
+		"--decision":                  true,
+		"--default-branch":            true,
+		"--delivery-mode":             true,
+		"--disk-check-path":           true,
+		"--docs-findings":             true,
+		"--docs-how-it-works":         true,
+		"--docs-intent":               true,
+		"--docs-tests":                true,
+		"--domain":                    true,
+		"--effort":                    true,
+		"--event":                     true,
+		"--exclude-path":              true,
+		"--fallback-reason":           true,
+		"--file":                      true,
+		"--findings":                  true,
+		"--format":                    true,
+		"--goal":                      true,
+		"--grep":                      true,
+		"--guard-invariant":           true,
+		"--harness":                   true,
+		"--harnesses":                 true,
+		"--head":                      true,
+		"--home":                      true,
+		"--hooks":                     true,
+		"--id":                        true,
+		"--ignore-globs":              true,
+		"--issue":                     true,
+		"--keep-recent":               true,
+		"--kind":                      true,
+		"--kit-root":                  true,
+		"--lane":                      true,
+		"--limit":                     true,
+		"--loaded-skill":              true,
+		"--location":                  true,
+		"--max-bytes":                 true,
+		"--merge-commit":              true,
+		"--merge-strategy":            true,
+		"--milestone":                 true,
+		"--min-free-disk-gb":          true,
+		"--min-free-gb":               true,
+		"--mode":                      true,
+		"--model":                     true,
+		"--model-routing":             true,
+		"--model-tier":                true,
+		"--nits-dir":                  true,
+		"--note":                      true,
+		"--orchestration-mode":        true,
+		"--out":                       true,
+		"--pass":                      true,
+		"--phase":                     true,
+		"--pin-version":               true,
+		"--plan":                      true,
+		"--plan-file":                 true,
+		"--preset":                    true,
+		"--prev-sha":                  true,
+		"--profile":                   true,
+		"--prompt":                    true,
+		"--push-policy":               true,
+		"--real-case":                 true,
+		"--reason":                    true,
+		"--repo":                      true,
+		"--role":                      true,
+		"--round":                     true,
+		"--rubric":                    true,
+		"--scope":                     true,
+		"--settings":                  true,
+		"--severity-tally":            true,
+		"--sibling-scope-note":        true,
+		"--siblings-checked":          true,
+		"--skill":                     true,
+		"--slot":                      true,
+		"--state-mode":                true,
+		"--status":                    true,
+		"--step":                      true,
+		"--storage":                   true,
+		"--summary":                   true,
+		"--tailor-missing":            true,
+		"--task":                      true,
+		"--temp-path":                 true,
+		"--test-cmd":                  true,
+		"--test-roots":                true,
+		"--test-timeout":              true,
+		"--tests-doc":                 true,
+		"--tier":                      true,
+		"--timezone":                  true,
+		"--title":                     true,
+		"--to":                        true,
+		"--transcript":                true,
+		"--triage":                    true,
+		"--ttl":                       true,
+		"--worker-role":               true,
+	}
 )
+
+// IsStewardkitValueFlag reports whether flag (case-insensitive, trimmed) is a
+// registered Maldrek CLI value-taking long flag.
+func IsStewardkitValueFlag(flag string) bool {
+	return stewardkitValueFlags[strings.ToLower(strings.TrimSpace(flag))]
+}
+
+// StewardkitValueFlags returns a sorted copy of all registered Maldrek CLI
+// value-taking long flags.
+func StewardkitValueFlags() []string {
+	out := make([]string, 0, len(stewardkitValueFlags))
+	for k := range stewardkitValueFlags {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}
 
 type parsedGitCmd struct {
 	subcmd      string
@@ -1075,41 +1206,35 @@ func parseStewardkitCommand(args []string) parsedStewardkitCmd {
 				res.user = !hasEq || parseStewardkitBoolFlagVal(val)
 			case "--uninstall":
 				res.uninstall = !hasEq || parseStewardkitBoolFlagVal(val)
-			case "--repo", "--out", "--nits-dir", "--settings", "--to", "--home", "--cache-dir", "--harness", "--tests-doc",
-				"--temp-path",
-				"--profile", "--reason", "--branch", "--tier", "--model", "--format", "--mode", "--base", "--base-branch",
-				"--event", "--action", "--scope", "--domain", "--category", "--note", "--summary", "--title", "--status",
-				"--step", "--slot", "--id", "--round", "--pass", "--triage", "--bar", "--branch-status", "--real-case",
-				"--guard-invariant", "--merge-commit", "--keep-recent", "--file", "--plan", "--plan-file", "--ttl",
-				"--rubric", "--lane", "--context-tokens", "--max-bytes", "--agent-id", "--loaded-skill",
-				"--model-tier", "--effort", "--fallback-reason", "--findings", "--severity-tally",
-				"--arch-spec", "--siblings-checked", "--sibling-scope-note":
-				v := val
-				if !hasEq && i+1 < len(args) {
-					i++
-					v = args[i]
-				}
-				switch low {
-				case "--repo":
-					res.repoFlag = v
-				case "--out":
-					res.outFlag = v
-				case "--nits-dir":
-					res.nitsDir = v
-				case "--settings":
-					res.settingsFlag = v
-				case "--to":
-					res.toFlag = v
-				case "--home":
-					res.homeFlag = v
-				case "--cache-dir":
-					res.cacheDirFlag = v
-				case "--harness":
-					res.harnessFlag = v
-				case "--tests-doc":
-					res.testsDoc = v
-				case "--temp-path":
-					res.tempPaths = append(res.tempPaths, v)
+			default:
+				if stewardkitValueFlags[low] {
+					v := val
+					if !hasEq && i+1 < len(args) {
+						i++
+						v = args[i]
+					}
+					switch low {
+					case "--repo":
+						res.repoFlag = v
+					case "--out":
+						res.outFlag = v
+					case "--nits-dir":
+						res.nitsDir = v
+					case "--settings":
+						res.settingsFlag = v
+					case "--to":
+						res.toFlag = v
+					case "--home":
+						res.homeFlag = v
+					case "--cache-dir":
+						res.cacheDirFlag = v
+					case "--harness":
+						res.harnessFlag = v
+					case "--tests-doc":
+						res.testsDoc = v
+					case "--temp-path":
+						res.tempPaths = append(res.tempPaths, v)
+					}
 				}
 			}
 			continue
