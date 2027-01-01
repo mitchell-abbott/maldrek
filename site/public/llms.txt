@@ -1,6 +1,6 @@
 # Maldrek
 
-> Maldrek is a local workflow CLI (with rules, skills, and hooks) for AI coding tools (such as Claude Code, Cursor, Codex, GitHub Copilot, and Devin Desktop). It adds repo-tailored specialist skills, smart model and effort routing, independent pre-merge code reviews, and configurable guardrails without locking you into a specific editor or cloud service.
+> AI coding agents write code fast. Maldrek makes them ship like a real engineering team. Maldrek is a local workflow CLI (with rules, skills, and hooks) for AI coding tools (such as Claude Code, Cursor, Codex, GitHub Copilot, and Devin Desktop)—adding repo-tailored specialist skills, smart model and effort routing, independent pre-merge code reviews, and configurable guardrails without locking you into a specific editor or cloud service.
 
 ## Getting Started
 

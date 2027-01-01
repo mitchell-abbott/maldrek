@@ -4,7 +4,7 @@
 
 # Maldrek
 
-**Keep AI coding agents consistent and reliable across real codebases.** Maldrek is a local workflow CLI (with rules, skills, and hooks) for the AI coding tools you already use—adding repo-tailored specialist skills, smart model & effort routing, independent pre-merge code reviews, and configurable guardrails.
+**AI coding agents write code fast. Maldrek makes them ship like a real engineering team.** Maldrek is a local workflow CLI (with rules, skills, and hooks) for the AI coding tools you already use—adding repo-tailored specialist skills, smart model & effort routing, independent pre-merge code reviews, and configurable guardrails.
 
 <p align="center">
   <a href="https://maldrek.dev/"><strong>Read the Docs →</strong></a> ·

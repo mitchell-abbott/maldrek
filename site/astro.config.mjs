@@ -86,7 +86,7 @@ export default defineConfig({
     starlight({
       title: 'Maldrek',
       description:
-        'Repo-tailored specialist skills, model & effort routing, independent pre-merge code reviews, and configurable guardrails for AI coding agents.',
+        'Turn AI coding agents into a disciplined engineering team—with repo-tailored specialist skills, model & effort routing, independent pre-merge code reviews, and configurable guardrails.',
       head: [
         { tag: 'meta', attrs: { name: 'theme-color', content: '#0c1214' } },
         { tag: 'meta', attrs: { property: 'og:image', content: ogImageUrl } },
@@ -98,7 +98,7 @@ export default defineConfig({
           attrs: {
             property: 'og:image:alt',
             content:
-              'Maldrek — Repo-tailored specialist skills, model routing, and pre-merge code reviews for AI coding agents',
+              'Maldrek — AI coding agents write code fast. Maldrek makes them ship like a real engineering team.',
           },
         },
         { tag: 'meta', attrs: { name: 'twitter:image', content: ogImageUrl } },
@@ -107,7 +107,7 @@ export default defineConfig({
           attrs: {
             name: 'twitter:image:alt',
             content:
-              'Maldrek — Repo-tailored specialist skills, model routing, and pre-merge code reviews for AI coding agents',
+              'Maldrek — AI coding agents write code fast. Maldrek makes them ship like a real engineering team.',
           },
         },
       ],
