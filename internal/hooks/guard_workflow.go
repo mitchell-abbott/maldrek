@@ -511,44 +511,14 @@ func pathMatchesExemptEntry(cleaned, ex string, caseInsensitive bool, platform s
 		raw = strings.ReplaceAll(raw, `\`, "/")
 	}
 	raw = strings.TrimLeft(raw, "/")
-	if raw == "" || exemptTraversesToOrAboveRoot(raw) {
+	if raw == "" || prescreens.ExemptTraversesToOrAboveRoot(raw) {
 		return false
 	}
-	pat := normalizeConfigRelPath(ex, platform)
-	for {
-		switch {
-		case strings.HasSuffix(pat, "/**"):
-			pat = strings.TrimSuffix(pat, "/**")
-		case strings.HasSuffix(pat, "/*"):
-			pat = strings.TrimSuffix(pat, "/*")
-		default:
-			goto done
-		}
-		pat = strings.Trim(pat, "/")
-	}
-done:
-	if pat == "" || pat == "." || pat == ".." || pat == "*" || pat == "**" || strings.HasPrefix(pat, "../") {
+	pat, ok := prescreens.TrimExemptGlobSuffix(normalizeConfigRelPath(ex, platform))
+	if !ok {
 		return false
 	}
 	return pathMatchesProtectedEntry(cleaned, pat, caseInsensitive, platform)
-}
-
-func exemptTraversesToOrAboveRoot(slashed string) bool {
-	depth := 0
-	for _, seg := range strings.Split(slashed, "/") {
-		if seg == "" || seg == "." {
-			continue
-		}
-		if seg == ".." {
-			depth--
-			if depth <= 0 {
-				return true
-			}
-			continue
-		}
-		depth++
-	}
-	return false
 }
 
 func isWorkflowExemptRelPathCached(

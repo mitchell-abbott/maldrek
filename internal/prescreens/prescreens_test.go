@@ -2176,6 +2176,20 @@ func TestRound2PrescreensRegressions(t *testing.T) {
 		if trav := NormalizeExemptPatterns([]string{"../evil", "a/../../evil", "docs/nits/../../secret/**"}); len(trav) != 0 {
 			t.Fatalf("parent traversal patterns must be rejected, got %#v", trav)
 		}
+		for _, tc := range []struct {
+			in   string
+			want string
+			ok   bool
+		}{
+			{"docs/nits/**/", "docs/nits", true},
+			{"docs/nits/**//*", "docs/nits", true},
+			{"/**/", "", false},
+		} {
+			got, ok := TrimExemptGlobSuffix(tc.in)
+			if got != tc.want || ok != tc.ok {
+				t.Fatalf("TrimExemptGlobSuffix(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.ok)
+			}
+		}
 
 		exempt := NormalizeExemptPatterns([]string{"docs/nits/**"})
 		if !IsPathExempt("./docs/nits/perf.md", exempt) {

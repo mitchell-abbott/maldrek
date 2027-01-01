@@ -27,20 +27,20 @@ import (
 )
 
 var (
-	workflowUsesPinnedRE             = regexp.MustCompile(`^([A-Za-z0-9._-]+/[A-Za-z0-9._/-]+)@([0-9a-f]{40})\s+#\s+\S+`)
-	workflowRunUnsafeExprRE          = regexp.MustCompile(`\$\{\{[^}]*\b(?:github\.event\.|github\.head_ref\b|inputs\.)`)
-	workflowPermWriteAllRE           = regexp.MustCompile(`(?i)\bwrite-all\b`)
-	workflowContentsWriteRE          = regexp.MustCompile(`\bcontents:\s*write\b`)
-	workflowLabeledTypesRE           = regexp.MustCompile(`(?m)^\s*types:\s*\[[^\]]*\b(?:labeled|unlabeled)\b`)
-	workflowCancelInProgressTrueRE   = regexp.MustCompile(`(?m)^\s*cancel-in-progress:\s*true\b`)
-	workflowJobKeyRE                 = regexp.MustCompile(`^  ([A-Za-z0-9_-]+):\s*(?:#.*)?$`)
-	workflowStepKeyRE         = regexp.MustCompile(`^      -\s+`)
-	workflowBlockScalarHeadRE = regexp.MustCompile(`^(\s*(?:-\s+)?)run:\s*([|>][+-]?[0-9]*)\s*(?:#.*)?$`)
-	workflowInlineRunRE       = regexp.MustCompile(`^\s*(?:-\s+)?run:\s*(.+)$`)
-	workflowUsesLineRE        = regexp.MustCompile(`^\s*(?:-\s+)?uses:\s*(.+?)\s*$`)
-	workflowWithLineRE        = regexp.MustCompile(`^(\s*)with:\s*(?:#.*)?$`)
-	workflowSetupGoRefRE      = regexp.MustCompile(`^actions/setup-go@`)
-	workflowCheckoutRefRE     = regexp.MustCompile(`^actions/checkout@`)
+	workflowUsesPinnedRE           = regexp.MustCompile(`^([A-Za-z0-9._-]+/[A-Za-z0-9._/-]+)@([0-9a-f]{40})\s+#\s+\S+`)
+	workflowRunUnsafeExprRE        = regexp.MustCompile(`\$\{\{[^}]*\b(?:github\.event\.|github\.head_ref\b|inputs\.)`)
+	workflowPermWriteAllRE         = regexp.MustCompile(`(?i)\bwrite-all\b`)
+	workflowContentsWriteRE        = regexp.MustCompile(`\bcontents:\s*write\b`)
+	workflowLabeledTypesRE         = regexp.MustCompile(`(?m)^\s*types:\s*\[[^\]]*\b(?:labeled|unlabeled)\b`)
+	workflowCancelInProgressTrueRE = regexp.MustCompile(`(?m)^\s*cancel-in-progress:\s*true\b`)
+	workflowJobKeyRE               = regexp.MustCompile(`^  ([A-Za-z0-9_-]+):\s*(?:#.*)?$`)
+	workflowStepKeyRE              = regexp.MustCompile(`^      -\s+`)
+	workflowBlockScalarHeadRE      = regexp.MustCompile(`^(\s*(?:-\s+)?)run:\s*([|>][+-]?[0-9]*)\s*(?:#.*)?$`)
+	workflowInlineRunRE            = regexp.MustCompile(`^\s*(?:-\s+)?run:\s*(.+)$`)
+	workflowUsesLineRE             = regexp.MustCompile(`^\s*(?:-\s+)?uses:\s*(.+?)\s*$`)
+	workflowWithLineRE             = regexp.MustCompile(`^(\s*)with:\s*(?:#.*)?$`)
+	workflowSetupGoRefRE           = regexp.MustCompile(`^actions/setup-go@`)
+	workflowCheckoutRefRE          = regexp.MustCompile(`^actions/checkout@`)
 )
 
 func leadingSpaces(line string) int {
@@ -1178,7 +1178,11 @@ func TestStewardkitValueFlagsParityContract(t *testing.T) {
 	walk(rootCmd)
 
 	for flag := range liveBoolFlags {
-		if !liveNonBoolFlags[flag] && hooks.IsStewardkitValueFlag(flag) {
+		if liveNonBoolFlags[flag] {
+			t.Errorf("flag %q is registered as both bool and non-bool across Cobra subcommands; command-agnostic stewardkitValueFlags cannot safely classify both", flag)
+			continue
+		}
+		if hooks.IsStewardkitValueFlag(flag) {
 			t.Errorf("pure-bool flag %s must NOT be registered in hooks.stewardkitValueFlags", flag)
 		}
 	}

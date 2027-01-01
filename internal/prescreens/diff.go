@@ -264,40 +264,28 @@ func NormalizeExemptPatterns(patterns []string) []string {
 		if norm == "" {
 			continue
 		}
-		if exemptTraversesToOrAboveRoot(norm) {
+		if ExemptTraversesToOrAboveRoot(norm) {
 			continue
 		}
 		norm = path.Clean(norm)
 		for strings.HasPrefix(norm, "./") {
 			norm = norm[2:]
 		}
-		norm = strings.Trim(norm, "/")
-		for {
-			switch {
-			case strings.HasSuffix(norm, "/**"):
-				norm = strings.TrimSuffix(norm, "/**")
-			case strings.HasSuffix(norm, "/*"):
-				norm = strings.TrimSuffix(norm, "/*")
-			default:
-				goto trimmed
-			}
-			norm = strings.Trim(norm, "/")
-		}
-	trimmed:
-		if norm == "" || norm == "." || norm == ".." || norm == "*" || norm == "**" || strings.HasPrefix(norm, "../") {
+		trimmed, ok := TrimExemptGlobSuffix(norm)
+		if !ok {
 			continue
 		}
-		out = append(out, norm)
+		out = append(out, trimmed)
 	}
 	return out
 }
 
-// exemptTraversesToOrAboveRoot reports whether a slash-normalized relative
+// ExemptTraversesToOrAboveRoot reports whether a slash-normalized relative
 // exempt pattern contains a ".." segment that climbs to or above repo root
 // (e.g. "../evil", "a/../../evil", "docs/nits/../../secret/**").
-func exemptTraversesToOrAboveRoot(slashed string) bool {
+func ExemptTraversesToOrAboveRoot(slashed string) bool {
 	depth := 0
-	for _, seg := range strings.Split(slashed, "/") {
+	for seg := range strings.SplitSeq(slashed, "/") {
 		if seg == "" || seg == "." {
 			continue
 		}
@@ -311,6 +299,28 @@ func exemptTraversesToOrAboveRoot(slashed string) bool {
 		depth++
 	}
 	return false
+}
+
+// TrimExemptGlobSuffix strips trailing "/**" and "/*" glob suffixes and
+// surrounding slashes from a cleaned exempt path pattern, returning false if
+// the result is empty, dot, parent-traversing, or a bare wildcard.
+func TrimExemptGlobSuffix(norm string) (string, bool) {
+	norm = strings.Trim(norm, "/")
+	for {
+		if strings.HasSuffix(norm, "/**") {
+			norm = strings.Trim(strings.TrimSuffix(norm, "/**"), "/")
+			continue
+		}
+		if strings.HasSuffix(norm, "/*") {
+			norm = strings.Trim(strings.TrimSuffix(norm, "/*"), "/")
+			continue
+		}
+		break
+	}
+	if norm == "" || norm == "." || norm == ".." || norm == "*" || norm == "**" || strings.HasPrefix(norm, "../") {
+		return "", false
+	}
+	return norm, true
 }
 
 // IsPathExempt reports whether relPath matches any normalized exempt pattern.

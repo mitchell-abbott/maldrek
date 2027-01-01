@@ -1626,8 +1626,8 @@ func TestWorkflowExemptPathIsolationPOSIXBackslashTraversalAndGlobalMode(t *test
 		}
 	}
 
-	// Verify glob forms `docs/nits/**` and `docs/nits/*` match, while bare `*` and `**` never exempt repo code.
-	for _, globPat := range []string{"docs/nits/**", "docs/nits/*"} {
+	// Verify glob forms `docs/nits/**`, `docs/nits/*`, and `docs/nits/**//*` match, while bare `*` and `**` never exempt repo code.
+	for _, globPat := range []string{"docs/nits/**", "docs/nits/*", "docs/nits/**//*"} {
 		globCfg := *projCfg
 		globCfg.Bar.ExemptReviewFiles = []string{globPat}
 		if !isWorkflowExemptRelPath("", guardGitControlRoots{}, "docs/nits/style.md", &globCfg, false, "linux") {
