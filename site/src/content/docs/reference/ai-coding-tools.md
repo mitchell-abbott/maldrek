@@ -31,7 +31,7 @@ Maldrek's CLI and config refer to each AI coding tool as a **harness**. Run `mal
 | [**Goose**](https://goose-docs.ai) (`goose`) | Global: `~/.config/goose/skills` (`$XDG_CONFIG_HOME` / `%APPDATA%\Block\goose\config`) · Repo: `AGENTS.md` | None (CLI on demand) | None (CLI on demand) |
 | [**Hermes Agent**](https://hermes-agent.nousresearch.com/) (`hermes`) | Global: `~/.hermes/skills` (`$HERMES_HOME`) · Repo: `AGENTS.md` | Native hooks (`.hermes/config.yaml`) · `on_session_start` | Saves delegated subagent tasks only |
 | [**Cursor**](https://cursor.com) (`cursor`) | Global: `~/.cursor/skills` · Repo: `AGENTS.md` (extra: `.cursor/rules/maldrek.mdc`) | Native hooks (`.cursor/hooks.json`) | Re-reads state via rule file only |
-| [**Devin Desktop**](https://devin.ai) (`devin`) | Global: `~/.config/devin/skills` (legacy: `~/.codeium/windsurf/skills`) · Repo: `AGENTS.md` | Native hooks (`.devin/hooks.v1.json`, `~/.config/devin/hooks.v1.json`) · `SessionStart` | Auto-saves before chat compacts |
+| [**Devin Desktop**](https://devin.ai) (`devin`) | Global: `~/.config/devin/skills` (`$XDG_CONFIG_HOME` / `%APPDATA%`, legacy: `~/.codeium/windsurf/skills`) · Repo: `AGENTS.md` | Native hooks (`.devin/hooks.v1.json`, `~/.config/devin/hooks.v1.json`) · `SessionStart` | Auto-saves before chat compacts |
 | [**Cline**](https://cline.bot) (`cline`) | Global: `~/.cline/skills` · Repo: `AGENTS.md` | Native hooks (`.clinerules/hooks`, `Documents/Cline/Hooks`) | Saves delegated subagent tasks only |
 | [**Amp**](https://ampcode.com) (`amp`) | Global: `~/.config/amp/skills` (`$XDG_CONFIG_HOME` / `%APPDATA%`) · Repo: `AGENTS.md` | TypeScript plugin (`.amp/plugins/maldrek.ts`, `~/.config/amp/plugins/maldrek.ts`) · `session.start` | Saves delegated subagent tasks only |
 | [**Kiro**](https://kiro.dev) (`kiro`) | Global: `~/.kiro/skills` · Repo: `AGENTS.md` | Native hooks (`.kiro/hooks/maldrek.json`) | Saves delegated subagent tasks only |
@@ -54,7 +54,7 @@ These harnesses still receive full rule sync, skill discovery, native Git hooks 
 
 ## Custom Paths & Environment Variables
 
-- **XDG / AppData**: `opencode`, `goose`, and `amp` honor `$XDG_CONFIG_HOME` on macOS/Linux and `%APPDATA%` on Windows (falling back to `~/.config/<id>`).
+- **XDG / AppData**: `opencode`, `goose`, `devin`, and `amp` honor `$XDG_CONFIG_HOME` on macOS/Linux and `%APPDATA%` on Windows (falling back to `~/.config/<id>`).
 - **`HERMES_HOME`**: `hermes` honors `$HERMES_HOME` when absolute (falling back to `~/.hermes`).
 - **Rule-file cap**: Antigravity enforces a per-file rule limit (`24,000` bytes). Managed rule blocks stay compact and reference `.maldrek.toml` generically instead of baking concrete values.
 

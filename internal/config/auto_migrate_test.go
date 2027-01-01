@@ -1007,3 +1007,51 @@ func TestSilentLoadRetiredHarnessesAndAntigravityFile(t *testing.T) {
 		t.Errorf("ValidateCLIHarnessID(unknown-tool) expected error, got nil")
 	}
 }
+
+func TestAutoMigrateV2TierMapExactCaseRejectsUppercaseKeys(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		key  string
+	}{
+		{"uppercase_ROO", "ROO"},
+		{"uppercase_WINDSURF", "WINDSURF"},
+		{"uppercase_CLAUDE", "CLAUDE"},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			in := "[maldrek]\nprofile = \"standard\"\n\n[maldrek.specialists.tier_map." + tc.key + "]\nflagship = \"m\"\n"
+			_, err := config.MigrateUserConfigTOML(in, config.UserConfigFilename)
+			if err == nil {
+				t.Fatalf("MigrateUserConfigTOML(%s) expected error, got nil", tc.key)
+			}
+			want := "unknown harness \"" + tc.key + "\" in specialists.tier_map"
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("MigrateUserConfigTOML(%s) err = %q, want substring %q", tc.key, err.Error(), want)
+			}
+			if strings.Contains(err.Error(), "altered settings outside retired keys") {
+				t.Errorf("MigrateUserConfigTOML(%s) hit reflect.DeepEqual mismatch instead of failing closed: %q", tc.key, err.Error())
+			}
+		})
+	}
+
+	t.Run("lowercase_roo_gemini_windsurf_migrate_cleanly", func(t *testing.T) {
+		t.Parallel()
+		in := "[maldrek]\nprofile = \"standard\"\n\n" +
+			"[maldrek.specialists.tier_map.roo]\nflagship = \"old-roo\"\n\n" +
+			"[maldrek.specialists.tier_map.gemini]\nstandard = \"old-gem\"\n\n" +
+			"[maldrek.specialists.tier_map.windsurf]\nflagship = \"ws-model\"\n"
+		res, err := config.MigrateUserConfigTOML(in, config.UserConfigFilename)
+		if err != nil {
+			t.Fatalf("MigrateUserConfigTOML: %v", err)
+		}
+		if strings.Contains(res.Content, "roo") || strings.Contains(res.Content, "gemini") || strings.Contains(res.Content, "windsurf") {
+			t.Errorf("expected lowercase retired/alias keys migrated away, got:\n%s", res.Content)
+		}
+		if !strings.Contains(res.Content, "[maldrek.specialists.tier_map.devin]") {
+			t.Errorf("expected windsurf migrated to devin, got:\n%s", res.Content)
+		}
+	})
+}

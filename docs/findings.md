@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/config-cleanup-and-json-schemas` | Dec 31, 2026 | Completed (Dec 31, 2026, 11:07 PM CST) | Item 10.1 clean across Round 2 7-pass frozen sweep (0 findings, 0/0/0/0 security and performance audits) |
+| `feat/ts-hook-plugins-and-harness-modernization` | Jan 1, 2027 | In Progress (Round 2 fixes complete) | Pre-commit fix-verify and Round 2 frozen sweep |
 
 ## Active Branch Steps & Kept Findings
 
@@ -69,6 +69,10 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `N4` | Dropped | — | Dropped | Not applicable: config.LookupEnv only provides pre-v3 STEWARDKIT_* fallback; MALDREK_NO_UPDATE_CHECK is new in v3.0.0 and CI/GOPATH/HOME/USERPROFILE are standard OS/Go vars (matches internal/config/paths.go:128-132). (Dec 30, 2026, 1:36 PM CST) |
 | `REF-1` | Dropped | — | Dropped | REF-1 (internal/hooks/guard_subagent.go:660-663) — early-return guard-clause style preference on isConcreteSkillPath. — Dropped: Out-of-bar style preference on isConcreteSkillPath early-return guard-clause chain (internal/hooks/guard_subagent.go:660-663) (Dec 30, 2026, 5:12 PM CST) |
 | `R4` | Dropped | — | Dropped | Sentinel-gated atomic-write helper consolidation candidate across autoMigrateUserConfig and autoMigrateLocalConfig. — Dropped: Below Rule-of-Three: only 2 diverging sentinel-gated migration functions once autoMigrateLocalConfig gained its Project-Mode regular-.maldrek.toml guard (Dec 31, 2026, 10:54 PM CST) |
+| `CR-1` | Keep | Bar #1 (Medium) | Fixed | Exact-case tier_map harness-key resolution across internal/config/model_tiers.go and internal/config/auto_migrate.go (uppercase/mixed-case keys fail closed; exact-lowercase windsurf maps to devin; retired keys skipped silently). |
+| `CR-2/REF-1` | Keep | Bar #1 (Medium) | Fixed | Shared resolveLegacyUserHookPath XDG/APPDATA resolution and TypeScript plugin skip across all user-hook loops in internal/hooks/legacy_heal.go. |
+| `CR-3` | Keep | Bar #4/#6 (Low) | Fixed | Docs and test-description parity across ai-coding-tools.md, skills/maldrek-init/SKILL.md, docs/how-it-works.md, and docs/tests.md (removed GEMINI.md, updated global rules count to 13 and devin legacy roots, added 4 Round 2 test descriptions). |
+| `PERF-1/PERF-2` | Keep | Bar #1 / Performance (Medium) | Fixed | Deterministic TS plugin tool allowlists, try/catch + 1 MiB serialization fail-open, and bounded/conditional tool_response in internal/hooks/harness_plugins.go. |
 
 ## Completed Branches
 

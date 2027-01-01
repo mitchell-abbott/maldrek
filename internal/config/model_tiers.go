@@ -584,6 +584,23 @@ func ValidateTierMapModels(values []string, fieldName string) ([]string, error) 
 	return cleaned, nil
 }
 
+// resolveTierMapHarnessKey applies exact-case retirement and alias rules for
+// specialists.tier_map harness keys. Non-canonical casing (e.g. "CLAUDE",
+// "WINDSURF", "ROO") is returned unchanged so callers fail closed against
+// ValidHarnesses.
+func resolveTierMapHarnessKey(h string, hasTarget func(string) bool) (canonical string, skip bool) {
+	if _, retired := RetiredHarnesses[h]; retired {
+		return "", true
+	}
+	if mapped, isAlias := HarnessAliases[h]; isAlias {
+		if hasTarget != nil && hasTarget(mapped) {
+			return "", true
+		}
+		return mapped, false
+	}
+	return h, false
+}
+
 // ParseTierMapRaw parses and validates a raw decoded TOML [stewardkit.specialists.tier_map] table.
 func ParseTierMapRaw(raw any) (map[string]HarnessTierMap, error) {
 	rootMap, ok := raw.(map[string]any)
@@ -599,14 +616,11 @@ func ParseTierMapRaw(raw any) (map[string]HarnessTierMap, error) {
 	}
 	sort.Strings(harnesses)
 
-	_, hasDevin := rootMap["devin"]
+	hasTarget := func(target string) bool { _, ok := rootMap[target]; return ok }
 	out := make(map[string]HarnessTierMap, len(harnesses))
 	for _, h := range harnesses {
-		if _, retired := RetiredHarnessReason(h); retired {
-			continue
-		}
-		canonical := ResolveHarnessAlias(h)
-		if canonical != h && hasDevin {
+		canonical, skip := resolveTierMapHarnessKey(h, hasTarget)
+		if skip {
 			continue
 		}
 		if !slices.Contains(ValidHarnesses, canonical) {
@@ -736,14 +750,11 @@ func ValidateTierMap(tm map[string]HarnessTierMap) (map[string]HarnessTierMap, e
 		harnesses = append(harnesses, h)
 	}
 	sort.Strings(harnesses)
-	_, hasDevin := tm["devin"]
+	hasTarget := func(target string) bool { _, ok := tm[target]; return ok }
 	out := make(map[string]HarnessTierMap, len(harnesses))
 	for _, h := range harnesses {
-		if _, retired := RetiredHarnessReason(h); retired {
-			continue
-		}
-		canonical := ResolveHarnessAlias(h)
-		if canonical != h && hasDevin {
+		canonical, skip := resolveTierMapHarnessKey(h, hasTarget)
+		if skip {
 			continue
 		}
 		if !slices.Contains(ValidHarnesses, canonical) {

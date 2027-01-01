@@ -314,14 +314,13 @@ func tierMapHasDevin(origParsed map[string]any) bool {
 }
 
 func tierMapHarnessMigrationAction(harness string, hasDevin bool) string {
-	norm := strings.ToLower(strings.TrimSpace(harness))
-	if _, retired := RetiredHarnessReason(norm); retired {
+	canonical, skip := resolveTierMapHarnessKey(harness, func(target string) bool {
+		return target == "devin" && hasDevin
+	})
+	if skip {
 		return "drop"
 	}
-	if canonical, isAlias := HarnessAliases[norm]; isAlias && canonical == "devin" {
-		if hasDevin {
-			return "drop"
-		}
+	if canonical != harness && canonical == "devin" {
 		return "rename"
 	}
 	return ""
@@ -1034,7 +1033,7 @@ func migrateConfigTOML(
 	}, nil
 }
 
-// MigrateProjectConfigTOML strips all 6 retired keys (translating bar.*_audit = false
+// MigrateProjectConfigTOML strips all 7 retired keys (translating bar.*_audit = false
 // to *_audit_mode = "off" where needed) and ensures the versioned #:schema directive
 // on .maldrek.toml text.
 func MigrateProjectConfigTOML(text, label string) (*BackfillResult, error) {
@@ -1046,7 +1045,7 @@ func MigrateProjectConfigTOML(text, label string) (*BackfillResult, error) {
 	})
 }
 
-// MigrateLocalConfigTOML strips all 6 retired keys (translating bar.*_audit = false
+// MigrateLocalConfigTOML strips all 7 retired keys (translating bar.*_audit = false
 // to *_audit_mode = "off" where needed), prunes empty [maldrek.hygiene]/[maldrek.bar]
 // tables, and ensures the versioned #:schema directive on .maldrek.local.toml text.
 func MigrateLocalConfigTOML(text, label string) (*BackfillResult, error) {
@@ -1061,7 +1060,7 @@ func MigrateLocalConfigTOML(text, label string) (*BackfillResult, error) {
 	})
 }
 
-// MigrateUserConfigTOML strips all 6 retired keys (translating bar.*_audit = false
+// MigrateUserConfigTOML strips all 7 retired keys (translating bar.*_audit = false
 // to *_audit_mode = "off" where needed) and ensures the versioned #:schema directive
 // on user config.toml text.
 func MigrateUserConfigTOML(text, label string) (*BackfillResult, error) {

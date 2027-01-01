@@ -1521,3 +1521,142 @@ func TestHealLegacyGlobalRulesDualMarkers(t *testing.T) {
 		}
 	})
 }
+
+func TestLegacyHealDevinXDGAndSkipsTSPlugins(t *testing.T) {
+	t.Parallel()
+
+	t.Run("POSIX XDG_CONFIG_HOME devin detect heal and sentinel", func(t *testing.T) {
+		t.Parallel()
+		home := t.TempDir()
+		xdgConfig := filepath.Join(home, "custom-xdg-config")
+		env := map[string]string{
+			"XDG_CONFIG_HOME": xdgConfig,
+			"XDG_STATE_HOME":  filepath.Join(home, ".local", "state"),
+		}
+		opts := LegacyHealOptions{HomeDir: home, Env: env, Platform: "linux"}
+		devinHooks := filepath.Join(xdgConfig, "devin", "hooks.v1.json")
+		if err := os.MkdirAll(filepath.Dir(devinHooks), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		legacyJSON := `{"hooks":{"PreToolUse":[{"matcher":".*","hooks":[{"type":"command","command":"stewardkit hooks guard --event PreToolUse --format devin"}]}]}}`
+		if err := os.WriteFile(devinHooks, []byte(legacyJSON), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if !HasLegacyUserArtifacts(opts) {
+			t.Fatalf("expected HasLegacyUserArtifacts=true for POSIX XDG devin hook at %s", devinHooks)
+		}
+		rep, err := HealLegacyUserInstallation(context.Background(), opts)
+		if err != nil || !rep.Triggered || len(rep.Warnings) != 0 {
+			t.Fatalf("HealLegacyUserInstallation = (%+v, %v), want triggered with 0 warnings", rep, err)
+		}
+		raw, rerr := os.ReadFile(devinHooks)
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		if !strings.Contains(string(raw), "maldrek hooks guard") || strings.Contains(string(raw), "stewardkit hooks ") {
+			t.Fatalf("unexpected healed XDG devin hooks: %s", string(raw))
+		}
+		sentinelPath := filepath.Join(home, ".local", "state", "maldrek", legacyHealedSentinelRel)
+		if _, err := os.Stat(sentinelPath); err != nil {
+			t.Fatalf("expected sentinel at %s: %v", sentinelPath, err)
+		}
+		if HasLegacyUserArtifacts(opts) {
+			t.Fatal("expected HasLegacyUserArtifacts=false after XDG devin heal + sentinel")
+		}
+	})
+
+	t.Run("Windows APPDATA devin detect heal and sentinel", func(t *testing.T) {
+		t.Parallel()
+		home := t.TempDir()
+		appData := filepath.Join(home, "AppData", "Roaming")
+		localAppData := filepath.Join(home, "AppData", "Local")
+		env := map[string]string{
+			"APPDATA":      appData,
+			"LOCALAPPDATA": localAppData,
+		}
+		opts := LegacyHealOptions{HomeDir: home, Env: env, Platform: "windows"}
+		devinCap, ok := LookupHarnessHookCapability("devin")
+		if !ok {
+			t.Fatal("expected devin capability")
+		}
+		devinHooks := resolveLegacyUserHookPath(home, opts, devinCap)
+		if err := os.MkdirAll(filepath.Dir(devinHooks), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		legacyJSON := `{"hooks":{"PreToolUse":[{"matcher":".*","hooks":[{"type":"command","command":"stewardkit hooks guard --event PreToolUse --format devin"}]}]}}`
+		if err := os.WriteFile(devinHooks, []byte(legacyJSON), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if !HasLegacyUserArtifacts(opts) {
+			t.Fatalf("expected HasLegacyUserArtifacts=true for Windows APPDATA devin hook at %s", devinHooks)
+		}
+		rep, err := HealLegacyUserInstallation(context.Background(), opts)
+		if err != nil || !rep.Triggered || len(rep.Warnings) != 0 {
+			t.Fatalf("HealLegacyUserInstallation = (%+v, %v), want triggered with 0 warnings", rep, err)
+		}
+		raw, rerr := os.ReadFile(devinHooks)
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		if !strings.Contains(string(raw), "maldrek hooks guard") || strings.Contains(string(raw), "stewardkit hooks ") {
+			t.Fatalf("unexpected healed Windows devin hooks: %s", string(raw))
+		}
+		if HasLegacyUserArtifacts(opts) {
+			t.Fatal("expected HasLegacyUserArtifacts=false after Windows devin heal + sentinel")
+		}
+	})
+
+	t.Run("skips ConfigKind plugin targets even when comment contains legacy prefix", func(t *testing.T) {
+		t.Parallel()
+		home := t.TempDir()
+		env := map[string]string{
+			"XDG_CONFIG_HOME": filepath.Join(home, ".config"),
+			"XDG_STATE_HOME":  filepath.Join(home, ".local", "state"),
+		}
+		opts := LegacyHealOptions{HomeDir: home, Env: env, Platform: "linux"}
+		pluginContent := "// maldrek:managed-hook\n// note: stewardkit hooks guard\nexport default function () {}\n"
+		pluginPaths := make([]string, 0, 3)
+		for _, capEntry := range HarnessHookRegistry() {
+			if capEntry.ConfigKind != "plugin" {
+				continue
+			}
+			p := filepath.Join(home, filepath.FromSlash(capEntry.UserPathRel))
+			if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(pluginContent), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			pluginPaths = append(pluginPaths, filepath.Clean(p))
+		}
+		if len(pluginPaths) == 0 {
+			t.Fatal("expected at least one ConfigKind==plugin harness")
+		}
+		probed := collectProbedLegacyFiles(home, opts)
+		probedSet := make(map[string]bool, len(probed))
+		for _, p := range probed {
+			probedSet[filepath.Clean(p)] = true
+		}
+		for _, p := range pluginPaths {
+			if probedSet[p] {
+				t.Errorf("collectProbedLegacyFiles unexpectedly included TS plugin path %s", p)
+			}
+		}
+		if HasLegacyUserArtifacts(opts) {
+			t.Fatal("expected HasLegacyUserArtifacts=false when only TS plugin files contain legacy comment")
+		}
+		rep, err := HealLegacyUserInstallation(context.Background(), opts)
+		if err != nil {
+			t.Fatalf("HealLegacyUserInstallation unexpected error: %v", err)
+		}
+		if rep.Triggered || len(rep.Actions) != 0 || len(rep.Warnings) != 0 {
+			t.Fatalf("expected no heal actions for TS plugins, got %+v", rep)
+		}
+		for _, p := range pluginPaths {
+			got, _ := os.ReadFile(p)
+			if string(got) != pluginContent {
+				t.Errorf("TS plugin file %s was unexpectedly modified", p)
+			}
+		}
+	})
+}
