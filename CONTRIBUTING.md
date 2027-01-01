@@ -8,7 +8,7 @@ Participation in this project is governed by our [Code of Conduct](CODE_OF_CONDU
 
 - Go `>= 1.26`
 - `git`
-- Node `>= 22` *(only needed when building or editing the docs site under `site/`)*
+- Node `>= 26` *(only needed when building or editing the docs site under `site/`)*
 
 ## Development Setup
 
