@@ -185,6 +185,82 @@ func TestAuditCLI_LifecycleCarryForwardAndExitCodes(t *testing.T) {
 	if !strings.Contains(clrOut, `"removed_count": 2`) {
 		t.Fatalf("unexpected clear output: %s", clrOut)
 	}
+
+	t.Run("strict_profile_generated_stamp_command_roundtrip", func(t *testing.T) {
+		strictTmp := makeTempDirResolved(t)
+		strictHome := filepath.Join(strictTmp, "home")
+		strictRepo := filepath.Join(strictTmp, "repo")
+		if err := os.MkdirAll(strictHome, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := installer.InitRepo(ctx, strictRepo, installer.InitOptions{
+			Profile:               omcStrPtr("strict"),
+			OrchestrationMode:     omcStrPtr("auto"),
+			RequireTestsDocParity: omcBoolPtr(false),
+			MinFreeDiskGB:         omcFloatPtr(0.0),
+		}); err != nil {
+			t.Fatalf("InitRepo(strict): %v", err)
+		}
+		writeFixtureFile(t, strictRepo, "README.md", "# Strict Demo\n\nInitial docs.\n")
+		cmInitGitRepo(t, strictRepo, "main", true)
+		runGitFixture(t, strictRepo, "checkout", "-b", "feat/strict-stamp-roundtrip")
+		writeFixtureFile(t, strictRepo, "README.md", "# Strict Demo\n\nUpdated docs.\n")
+		runGitFixture(t, strictRepo, "add", "-A")
+		runGitFixture(t, strictRepo, "commit", "-m", "update readme")
+
+		strictBundle := filepath.Join(strictTmp, "docs-clarity-strict.md")
+		code, pOut, pErr := runCLI(t, nil, "audit", "prep", strictRepo, "--rubric", "docs-clarity", "--out", strictBundle, "--home", strictHome, "--json")
+		if code != 0 {
+			t.Fatalf("strict audit prep failed (%d): out=%s err=%s", code, pOut, pErr)
+		}
+		var strictPrep struct {
+			Lanes []struct {
+				LaneID string `json:"lane_id"`
+			} `json:"lanes"`
+		}
+		if err := json.Unmarshal([]byte(pOut), &strictPrep); err != nil || len(strictPrep.Lanes) == 0 {
+			t.Fatalf("unexpected strict prep JSON (%v): %s", err, pOut)
+		}
+		bBytes, err := os.ReadFile(strictBundle)
+		if err != nil {
+			t.Fatalf("read strict bundle: %v", err)
+		}
+		if !strings.Contains(string(bBytes), "--model-tier frontier --effort high") {
+			t.Fatalf("expected strict docs-clarity bundle to contain '--model-tier frontier --effort high', got:\n%s", string(bBytes))
+		}
+
+		// Omitting --model-tier / --effort must fail closed under strict profile.
+		code, failOut, _ := runCLI(t, nil,
+			"audit", "stamp", strictRepo,
+			"--rubric", "docs-clarity",
+			"--lane", strictPrep.Lanes[0].LaneID,
+			"--agent-id", "auditor-1",
+			"--loaded-skill", "maldrek-tailored-auditor",
+			"--findings", "0",
+			"--home", strictHome,
+			"--json",
+		)
+		if code == 0 || !strings.Contains(failOut, "--model-tier") || !strings.Contains(failOut, "--effort") {
+			t.Fatalf("expected strict audit stamp without model/effort to fail closed, got code=%d out=%s", code, failOut)
+		}
+
+		// Supplying --model-tier frontier --effort high (matching generated command) succeeds.
+		code, okOut, okErr := runCLI(t, nil,
+			"audit", "stamp", strictRepo,
+			"--rubric", "docs-clarity",
+			"--lane", strictPrep.Lanes[0].LaneID,
+			"--agent-id", "auditor-1",
+			"--loaded-skill", "maldrek-tailored-auditor",
+			"--model-tier", "frontier",
+			"--effort", "high",
+			"--findings", "0",
+			"--home", strictHome,
+			"--json",
+		)
+		if code != 0 || !strings.Contains(okOut, `"ok": true`) {
+			t.Fatalf("expected strict audit stamp with frontier/high to succeed, got code=%d out=%s err=%s", code, okOut, okErr)
+		}
+	})
 }
 
 func TestSweepPrepForceDocsClarityAndReceiptVerify(t *testing.T) {

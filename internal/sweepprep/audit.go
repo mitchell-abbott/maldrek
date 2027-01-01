@@ -402,6 +402,21 @@ func RenderDocsClarityBlindBundle(repoRoot string, docPaths []string, rubricText
 	return strings.Join(lines, "\n")
 }
 
+func formatAuditLaneStampCommand(rubricKey, laneID string) string {
+	audTier, audEffort := skills.DefaultModelRecommendation("auditor")
+	cmd := fmt.Sprintf(
+		"maldrek audit stamp --rubric %s --lane %s --agent-id <agent-id> --loaded-skill <skill> --model-tier %s --effort %s --findings 0",
+		skills.ShellQuotePOSIXArg(rubricKey),
+		skills.ShellQuotePOSIXArg(laneID),
+		audTier,
+		audEffort,
+	)
+	if rubricKey == "security" || rubricKey == "performance" {
+		cmd += " --severity-tally 0/0/0/0"
+	}
+	return cmd
+}
+
 // RenderDocsClarityAuditBundle renders a carry-forward-aware blind bundle for
 // `maldrek audit prep --rubric docs-clarity`. Its signature structurally
 // excludes Architect Specs, git diffs, and static prescreens, and embeds full
@@ -449,11 +464,7 @@ func RenderDocsClarityAuditBundle(repoRoot string, res *AuditPrepResult, rubricT
 		}
 		stampCell := "-"
 		if l.Status == sweepreceipt.AuditLaneStatusPending || l.Status == sweepreceipt.AuditLaneStatusFindings {
-			stampCmd := fmt.Sprintf("maldrek audit stamp --rubric %s --lane %s --agent-id <agent-id> --loaded-skill <skill> --findings 0",
-				skills.ShellQuotePOSIXArg(res.RubricKey),
-				skills.ShellQuotePOSIXArg(l.LaneID),
-			)
-			stampCell = mdutil.EscapeTableCell(renderInlineCode(stampCmd))
+			stampCell = mdutil.EscapeTableCell(renderInlineCode(formatAuditLaneStampCommand(res.RubricKey, l.LaneID)))
 		}
 		lines = append(lines, fmt.Sprintf(
 			"| %s | %s | %s | %d | %d | %s | %s |",
@@ -545,14 +556,7 @@ func RenderAuditBundle(res *AuditPrepResult, rubricText, specMarkdown string) st
 			}
 			stampCell := "-"
 			if l.Status == sweepreceipt.AuditLaneStatusPending || l.Status == sweepreceipt.AuditLaneStatusFindings {
-				stampCmd := fmt.Sprintf("maldrek audit stamp --rubric %s --lane %s --agent-id <agent-id> --loaded-skill <skill> --findings 0",
-					skills.ShellQuotePOSIXArg(res.RubricKey),
-					skills.ShellQuotePOSIXArg(l.LaneID),
-				)
-				if res.RubricKey == "security" || res.RubricKey == "performance" {
-					stampCmd += " --severity-tally 0/0/0/0"
-				}
-				stampCell = mdutil.EscapeTableCell(renderInlineCode(stampCmd))
+				stampCell = mdutil.EscapeTableCell(renderInlineCode(formatAuditLaneStampCommand(res.RubricKey, l.LaneID)))
 			}
 			lines = append(lines, fmt.Sprintf(
 				"| %s | %s | %s | %d | %d | %s | %s |",

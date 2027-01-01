@@ -156,6 +156,9 @@ func TestPrepareAuditDocsClarityStrictBlindIsolation(t *testing.T) {
 			t.Fatalf("blind docs-clarity bundle leaked forbidden content %q:\n%s", forbidden, res.BundleMarkdown)
 		}
 	}
+	if !strings.Contains(res.BundleMarkdown, "--model-tier frontier --effort high") {
+		t.Fatalf("expected docs-clarity blind bundle stamp command to include '--model-tier frontier --effort high', got:\n%s", res.BundleMarkdown)
+	}
 	if res.BundlePath == "" {
 		t.Fatal("expected BundlePath to be set when OutPath is provided")
 	}
@@ -274,6 +277,37 @@ func TestPrepareAuditCarryForwardAndSpecV2Invalidation(t *testing.T) {
 	}
 	if r3.SpecSHA256 == r1.SpecSHA256 {
 		t.Fatalf("expected spec_sha256 to change on spec v2 (%s)", r3.SpecSHA256)
+	}
+	if !strings.Contains(r3.BundleMarkdown, "--model-tier frontier --effort high") {
+		t.Fatalf("expected spec-conformance audit bundle stamp command to include '--model-tier frontier --effort high', got:\n%s", r3.BundleMarkdown)
+	}
+	for _, rubric := range []string{"security", "performance"} {
+		t.Run("stamp_command_"+rubric, func(t *testing.T) {
+			bundle := RenderAuditBundle(&AuditPrepResult{
+				Mode:         config.ModeProject,
+				Branch:       "feat/audit-carry",
+				Rubric:       rubric,
+				RubricKey:    rubric,
+				RubricSHA256: "abc",
+				ScopeMode:    "diff",
+				Round:        1,
+				TotalLanes:   1,
+				PendingLanes: 1,
+				Lanes: []sweepreceipt.AuditLaneRecord{
+					{
+						LaneID:     "lane-01",
+						Status:     sweepreceipt.AuditLaneStatusPending,
+						Subsystems: []string{"pkg/a"},
+						Files:      []string{"pkg/a/a.go"},
+						LaneHash:   "deadbeef12345678",
+					},
+				},
+			}, "# Rubric", "")
+			want := "--model-tier frontier --effort high --findings 0 --severity-tally 0/0/0/0"
+			if !strings.Contains(bundle, want) {
+				t.Fatalf("expected %s bundle stamp command to contain %q, got:\n%s", rubric, want, bundle)
+			}
+		})
 	}
 }
 
