@@ -867,7 +867,7 @@ func TestCompactReminderFormatFallbackInlineTierMapSimplifyAndFallbackReasonCLI(
 		agRepo := t.TempDir()
 		writeFixtureFile(t, agRepo, "go.mod", "module example.com/i7e4\n\ngo 1.24.0\n")
 		writeFixtureFile(t, agRepo, "docs/intent.md", "# Intent\n")
-		writeFixtureFile(t, agRepo, ".maldrek.toml", "[maldrek]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\", \"antigravity\", \"gemini\"]\n\n[maldrek.bar]\nrequire_tests_doc_parity = false\n\n[maldrek.hygiene]\nmin_free_disk_gb = 0.0\n")
+		writeFixtureFile(t, agRepo, ".maldrek.toml", "[maldrek]\nschema_version = 1\nprofile = \"strict\"\norchestration_mode = \"subagents\"\nharnesses = [\"claude\", \"antigravity\", \"devin\"]\n\n[maldrek.bar]\nrequire_tests_doc_parity = false\n\n[maldrek.hygiene]\nmin_free_disk_gb = 0.0\n")
 		initGitFixture(t, agRepo, "main")
 		runGitFixture(t, agRepo, "add", "-A")
 		runGitFixture(t, agRepo, "commit", "-m", "init")
@@ -878,7 +878,7 @@ func TestCompactReminderFormatFallbackInlineTierMapSimplifyAndFallbackReasonCLI(
 		for _, args := range [][]string{
 			{"user-config", "set-tier", "--harness", "claude", "--tier", "flagship", "--model", "c-flagship", "--home", agHome, "--json"},
 			{"user-config", "set-tier", "--harness", "antigravity", "--tier", "flagship", "--model", "ag-flagship", "--home", agHome, "--json"},
-			{"user-config", "set-tier", "--harness", "gemini", "--tier", "flagship", "--model", "gm-flagship", "--home", agHome, "--json"},
+			{"user-config", "set-tier", "--harness", "devin", "--tier", "flagship", "--model", "dv-flagship", "--home", agHome, "--json"},
 		} {
 			if c, o, e := runCLI(t, nil, args...); c != 0 {
 				t.Fatalf("set-tier %v failed (%d): %s %s", args, c, o, e)
@@ -891,28 +891,28 @@ func TestCompactReminderFormatFallbackInlineTierMapSimplifyAndFallbackReasonCLI(
 		if c != 0 {
 			t.Fatalf("antigravity stdin failed (%d): out=%s err=%s", c, out, errOut)
 		}
-		if !strings.Contains(out, "ag-flagship") || strings.Contains(out, "c-flagship") || strings.Contains(out, "gm-flagship") {
+		if !strings.Contains(out, "ag-flagship") || strings.Contains(out, "c-flagship") || strings.Contains(out, "dv-flagship") {
 			t.Errorf("expected antigravity-only tier_map filter, got:\n%s", out)
 		}
 
-		// 2. Unambiguous Cursor stdin (beforeShellExecution) filters tier_map to cursor only (empty here, excluding claude/antigravity/gemini).
+		// 2. Unambiguous Cursor stdin (beforeShellExecution) filters tier_map to cursor only (empty here, excluding claude/antigravity/devin).
 		curStdin := `{"hook_event_name":"beforeShellExecution","workspace_roots":[` + mustJSONString(t, agRepo) + `]}`
 		c, out, errOut = runCLIWithStdin(t, curStdin, "hooks", "compact-reminder", "--repo", agRepo, "--home", agHome, "--json")
 		if c != 0 {
 			t.Fatalf("cursor stdin failed (%d): out=%s err=%s", c, out, errOut)
 		}
-		if strings.Contains(out, "c-flagship") || strings.Contains(out, "ag-flagship") || strings.Contains(out, "gm-flagship") {
-			t.Errorf("expected cursor stdin to filter out claude/antigravity/gemini tier_map entries, got:\n%s", out)
+		if strings.Contains(out, "c-flagship") || strings.Contains(out, "ag-flagship") || strings.Contains(out, "dv-flagship") {
+			t.Errorf("expected cursor stdin to filter out claude/antigravity/devin tier_map entries, got:\n%s", out)
 		}
 
-		// 3. Unambiguous Gemini stdin (hook_event_name=BeforeTool) filters tier_map to gemini only.
-		gmStdin := `{"hook_event_name":"BeforeTool","cwd":` + mustJSONString(t, agRepo) + `,"tool_name":"run_shell_command"}`
-		c, out, errOut = runCLIWithStdin(t, gmStdin, "hooks", "compact-reminder", "--repo", agRepo, "--home", agHome, "--json")
+		// 3. Unambiguous Hermes stdin (event=pre_tool_call) filters tier_map to hermes only (empty here, excluding claude/antigravity/devin).
+		hmStdin := `{"event":"pre_tool_call","tool_name":"terminal","args":{"cwd":` + mustJSONString(t, agRepo) + `}}`
+		c, out, errOut = runCLIWithStdin(t, hmStdin, "hooks", "compact-reminder", "--repo", agRepo, "--home", agHome, "--json")
 		if c != 0 {
-			t.Fatalf("gemini stdin failed (%d): out=%s err=%s", c, out, errOut)
+			t.Fatalf("hermes stdin failed (%d): out=%s err=%s", c, out, errOut)
 		}
-		if !strings.Contains(out, "gm-flagship") || strings.Contains(out, "c-flagship") || strings.Contains(out, "ag-flagship") {
-			t.Errorf("expected gemini-only tier_map filter, got:\n%s", out)
+		if strings.Contains(out, "c-flagship") || strings.Contains(out, "ag-flagship") || strings.Contains(out, "dv-flagship") {
+			t.Errorf("expected hermes stdin to filter out claude/antigravity/devin tier_map entries, got:\n%s", out)
 		}
 
 		// 4. Generic snake_case stdin (ambiguous HookFormatClaude) stays unfiltered (includes all 3).
@@ -921,7 +921,7 @@ func TestCompactReminderFormatFallbackInlineTierMapSimplifyAndFallbackReasonCLI(
 		if c != 0 {
 			t.Fatalf("generic stdin failed (%d): out=%s err=%s", c, out, errOut)
 		}
-		if !strings.Contains(out, "c-flagship") || !strings.Contains(out, "ag-flagship") || !strings.Contains(out, "gm-flagship") {
+		if !strings.Contains(out, "c-flagship") || !strings.Contains(out, "ag-flagship") || !strings.Contains(out, "dv-flagship") {
 			t.Errorf("expected generic snake_case stdin to stay unfiltered, got:\n%s", out)
 		}
 
@@ -930,17 +930,17 @@ func TestCompactReminderFormatFallbackInlineTierMapSimplifyAndFallbackReasonCLI(
 		if c != 0 {
 			t.Fatalf("explicit --format claude failed (%d): out=%s err=%s", c, out, errOut)
 		}
-		if !strings.Contains(out, "c-flagship") || strings.Contains(out, "ag-flagship") || strings.Contains(out, "gm-flagship") {
+		if !strings.Contains(out, "c-flagship") || strings.Contains(out, "ag-flagship") || strings.Contains(out, "dv-flagship") {
 			t.Errorf("expected explicit --format claude filter, got:\n%s", out)
 		}
 
 		// 6. Explicit --harness overrides unambiguous stdin format.
-		c, out, errOut = runCLIWithStdin(t, agStdin, "hooks", "compact-reminder", "--repo", agRepo, "--harness", "gemini", "--home", agHome, "--json")
+		c, out, errOut = runCLIWithStdin(t, agStdin, "hooks", "compact-reminder", "--repo", agRepo, "--harness", "devin", "--home", agHome, "--json")
 		if c != 0 {
-			t.Fatalf("explicit --harness gemini failed (%d): out=%s err=%s", c, out, errOut)
+			t.Fatalf("explicit --harness devin failed (%d): out=%s err=%s", c, out, errOut)
 		}
-		if !strings.Contains(out, "gm-flagship") || strings.Contains(out, "ag-flagship") || strings.Contains(out, "c-flagship") {
-			t.Errorf("expected explicit --harness gemini to override antigravity stdin, got:\n%s", out)
+		if !strings.Contains(out, "dv-flagship") || strings.Contains(out, "ag-flagship") || strings.Contains(out, "c-flagship") {
+			t.Errorf("expected explicit --harness devin to override antigravity stdin, got:\n%s", out)
 		}
 
 		// 7. R8-1: --help documents the full --harness fallback chain including --format and stdin format.

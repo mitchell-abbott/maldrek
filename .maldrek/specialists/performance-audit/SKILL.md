@@ -7,8 +7,8 @@ recommended_model_tier: flagship
 recommended_effort: high
 maldrek_version: "3.0.2"
 stack_manifest_hash: "e6f0b100e6c94445ecd0ba8acdffee0959b9c773f057863da282373c2bcd4474"
-rules_hash: "7bdfa90b9b83601f3dbff3a75a2a7ba8d640b3f31351f59b91955d9a6e64c55c"
-generated_at: "2027-01-01T04:25:00Z"
+rules_hash: "03b339de6ec3110d76d83e9597628440528c48e6e18074598e8dc50fd598ccb7"
+generated_at: "2027-01-01T06:05:00Z"
 ---
 
 # Performance Audit Specialist (`maldrek` — Go `1.26`, Strict Profile)
@@ -20,7 +20,7 @@ This specialist performs **read-only, diff-scoped and baseline-chunk performance
 - **Detected Stack & Runtime**: `Go` (`go 1.26` in `go.mod`), built into a standalone static executable via `cmd/maldrek/`, root `embed.go`, `internal/` packages, and pure-Go maintenance utilities under `tools/`.
 - **Direct Dependencies (`go.mod`)**: `github.com/spf13/cobra`, `github.com/spf13/pflag`, `github.com/pelletier/go-toml/v2`, `mvdan.cc/sh/v3`, `go.yaml.in/yaml/v4`, `github.com/yuin/goldmark`, and `github.com/bmatcuk/doublestar/v4` (with indirect `github.com/inconshreveable/mousetrap`), paired strictly with the Go standard library (`os.Root`, `regexp` linear-time RE2, `embed.FS`, `io.LimitReader`, `sync`, `time/tzdata`).
 - **Repository Policy & Mode**: Project Mode (`mode = "project"`), `profile = "strict"`, `orchestration_mode = "auto"`, `default_branch = "main"` (with rolling releasable PRs targeting `release/next` and maintenance PRs targeting `main` per `AGENTS.md`).
-- **Canonical Governance & Protected Files**: Unmanaged repo rules live in `AGENTS.md` (with synced shims in `GEMINI.md` and `CLAUDE.md` bounded by `` `<!-- maldrek:start -->` `` / `` `<!-- maldrek:end -->` ``). Owner intent lives in `docs/intent.md` (`bar.protected_files = ["docs/intent.md"]`); technical invariants live in `docs/how-it-works.md`; `bar.no_test_figures_in_docs = true` and `bar.require_tests_doc_parity = true` are active.
+- **Canonical Governance & Protected Files**: Unmanaged repo rules live in `AGENTS.md` (with synced shim in `CLAUDE.md` bounded by `` `<!-- maldrek:start -->` `` / `` `<!-- maldrek:end -->` ``). Owner intent lives in `docs/intent.md` (`bar.protected_files = ["docs/intent.md"]`); technical invariants live in `docs/how-it-works.md`; `bar.no_test_figures_in_docs = true` and `bar.require_tests_doc_parity = true` are active.
 - **Audit Scope**: Inspect all changed code, scanners, parsers, filesystem walkers, subprocess wrappers, diff bundlers, and interaction surfaces in `<default_branch>..HEAD` (or deterministic subsystem chunks during opt-in `maldrek sweep-prep --baseline` sweeps) whenever `bar.performance_audit_mode != "off"` and `sweep-prep` sets `performance_audit_required = true`.
 - **Two-Layer Mission**:
   1. **Go CLI Runtime & Scanner Performance**: Audit `maldrek` itself (`cmd/maldrek/`, `internal/perfspecs/`, `internal/prescreens/`, `internal/simplify/`, `internal/skills/`, `internal/sweepprep/`, `internal/fsutil/`, `internal/detect/`, `internal/gitutil/`, `internal/testparsers/`, `internal/markers/`, `tools/`) for algorithmic blowups, unbounded reads/walks, hot-path allocations, lock contention, and file-descriptor / `os.Root` handle leaks.

@@ -309,9 +309,9 @@ func firstNonEmptyTrimmed(lists ...[]string) string {
 
 func normalizeCompactStdinEvent(raw string) string {
 	switch strings.TrimSpace(raw) {
-	case hooks.GuardEventPreCompact, "preCompact", "PreCompress":
+	case hooks.GuardEventPreCompact, "preCompact", "experimental.session.compacting", "session_before_compact":
 		return hooks.GuardEventPreCompact
-	case hooks.GuardEventSessionStart, "sessionStart", "on_session_start":
+	case hooks.GuardEventSessionStart, "sessionStart", "on_session_start", "session.start", "session_start":
 		return hooks.GuardEventSessionStart
 	default:
 		return strings.TrimSpace(raw)

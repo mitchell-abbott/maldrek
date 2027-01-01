@@ -122,6 +122,7 @@ func TestGeneratedJSONSchemasFresh(t *testing.T) {
 		"skills_mode",
 		"schema_version",
 		"recommended_specialist_catalog",
+		"antigravity_file",
 		"hygiene.allow_overnight_loops",
 		"bar.security_audit",
 		"bar.performance_audit",
@@ -140,7 +141,7 @@ func TestGeneratedJSONSchemasFresh(t *testing.T) {
 	}
 
 	expectedCounts := map[SchemaTarget]int{
-		SchemaTargetProject: 78,
+		SchemaTargetProject: 77,
 		SchemaTargetLocal:   49,
 		SchemaTargetUser:    59,
 	}
@@ -252,7 +253,7 @@ func TestGeneratedJSONSchemasFresh(t *testing.T) {
 		})
 	}
 
-	if len(unionKeys) != 82 {
-		t.Errorf("union leaf key count across all schemas = %d, want 82", len(unionKeys))
+	if len(unionKeys) != 81 {
+		t.Errorf("union leaf key count across all schemas = %d, want 81", len(unionKeys))
 	}
 }

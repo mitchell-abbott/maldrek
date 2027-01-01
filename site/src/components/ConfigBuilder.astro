@@ -61,10 +61,8 @@ const harnesses = [
 	{ id: 'goose', label: 'Goose' },
 	{ id: 'hermes', label: 'Hermes Agent' },
 	{ id: 'cursor', label: 'Cursor' },
-	{ id: 'windsurf', label: 'Devin Desktop (formerly Windsurf)' },
-	{ id: 'gemini', label: 'Gemini CLI (legacy)' },
+	{ id: 'devin', label: 'Devin Desktop' },
 	{ id: 'cline', label: 'Cline' },
-	{ id: 'roo', label: 'Roo Code (archived)' },
 	{ id: 'amp', label: 'Amp' },
 	{ id: 'kiro', label: 'Kiro' },
 	{ id: 'factory', label: 'Factory Droid' },
@@ -685,17 +683,6 @@ const accordions: AccordionSection[] = [
 				targets: ['repo'],
 				fields: [
 					{
-						field: 'antigravity_file',
-						label: 'Antigravity rule file',
-						help: 'Repo rules file (AGENTS.md or GEMINI.md) that Antigravity reads and maldrek init/sync manages.',
-						kind: 'select',
-						targets: ['repo'],
-						options: [
-							{ value: 'AGENTS.md', label: 'AGENTS.md — standard shared rules file' },
-							{ value: 'GEMINI.md', label: 'GEMINI.md — Gemini-specific rules file' },
-						],
-					},
-					{
 						field: 'junie_legacy_guidelines',
 						label: 'Also manage legacy Junie guidelines file',
 						help: "Also manage JetBrains Junie's older .junie/guidelines.md file alongside AGENTS.md. Leave off unless your team still relies on it.",
@@ -1121,10 +1108,8 @@ const joinTargets = (targets: Target[]) => targets.join(' ');
 		'goose',
 		'hermes',
 		'cursor',
-		'windsurf',
-		'gemini',
+		'devin',
 		'cline',
-		'roo',
 		'amp',
 		'kiro',
 		'factory',
@@ -1173,7 +1158,6 @@ const joinTargets = (targets: Target[]) => targets.join(' ');
 	];
 
 	const BASE_DEFAULTS = {
-		antigravity_file: 'AGENTS.md',
 		junie_legacy_guidelines: false,
 		copilot_apply_to: '**',
 		'git.default_branch': 'main',
@@ -1364,7 +1348,6 @@ const joinTargets = (targets: Target[]) => targets.join(' ');
 				{ key: 'orchestration_mode', kind: 'string', field: 'orchestration_mode', targets: ['repo', 'local', 'user'] },
 				{ key: 'require_specialist_skills', kind: 'bool', field: 'require_specialist_skills', targets: ['repo', 'local', 'user'] },
 				{ key: 'harnesses', kind: 'harnesses', targets: ['repo'] },
-				{ key: 'antigravity_file', kind: 'string', field: 'antigravity_file', targets: ['repo'] },
 				{ key: 'junie_legacy_guidelines', kind: 'bool', field: 'junie_legacy_guidelines', targets: ['repo'] },
 				{ key: 'copilot_apply_to', kind: 'string', field: 'copilot_apply_to', targets: ['repo'] },
 			],

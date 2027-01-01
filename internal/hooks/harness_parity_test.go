@@ -15,15 +15,15 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 )
 
-func TestHarnessHookRegistryAndInstallCheckAll19Harnesses(t *testing.T) {
+func TestHarnessHookRegistryAndInstallCheckAll17Harnesses(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("RegistryMatchesCanonicalHarnesses19OrderAndCounts", func(t *testing.T) {
+	t.Run("RegistryMatchesCanonicalHarnesses17OrderAndCounts", func(t *testing.T) {
 		t.Parallel()
 		canonIDs := harnesses.CanonicalIDs()
 		reg := HarnessHookRegistry()
-		if len(reg) != 19 || len(reg) != len(canonIDs) {
-			t.Fatalf("HarnessHookRegistry len = %d, canonical len = %d, want 19", len(reg), len(canonIDs))
+		if len(reg) != 17 || len(reg) != len(canonIDs) {
+			t.Fatalf("HarnessHookRegistry len = %d, canonical len = %d, want 17", len(reg), len(canonIDs))
 		}
 		for i, id := range canonIDs {
 			if reg[i].ID != id {
@@ -54,16 +54,16 @@ func TestHarnessHookRegistryAndInstallCheckAll19Harnesses(t *testing.T) {
 		}
 
 		listed := ListHarnessHooks()
-		if !listed.OK || listed.Total != 19 || listed.SupportedCount != 13 || listed.NotApplicableCount != 6 || len(listed.Harnesses) != 19 {
-			t.Fatalf("ListHarnessHooks = %+v, want OK/19/13/6", listed)
+		if !listed.OK || listed.Total != 17 || listed.SupportedCount != 15 || listed.NotApplicableCount != 2 || len(listed.Harnesses) != 17 {
+			t.Fatalf("ListHarnessHooks = %+v, want OK/17/15/2", listed)
 		}
 		supIDs := SupportedHookHarnesses()
 		supFmts := SupportedHookFormats()
-		if len(supIDs) != 13 || len(supFmts) != 13 {
-			t.Fatalf("SupportedHookHarnesses=%d, SupportedHookFormats=%d, want 13/13", len(supIDs), len(supFmts))
+		if len(supIDs) != 15 || len(supFmts) != 15 {
+			t.Fatalf("SupportedHookHarnesses=%d, SupportedHookFormats=%d, want 15/15", len(supIDs), len(supFmts))
 		}
 
-		// Item 8.3: verify exact 19-harness CompactionStrategy & SubagentLedgerPersist counts.
+		// Verify exact 17-harness CompactionStrategy & SubagentLedgerPersist counts.
 		strategyCounts := make(map[CompactionStrategy]int)
 		subagentPersistCount := 0
 		for _, entry := range reg {
@@ -76,24 +76,24 @@ func TestHarnessHookRegistryAndInstallCheckAll19Harnesses(t *testing.T) {
 			}
 		}
 		if strategyCounts[CompactionPreInvocationDetector] != 1 ||
-			strategyCounts[CompactionNativePreCompact] != 4 ||
-			strategyCounts[CompactionSubagentLedgerOnly] != 6 ||
-			strategyCounts[CompactionRuleOnly] != 2 ||
-			strategyCounts[CompactionNotApplicable] != 6 {
-			t.Fatalf("unexpected CompactionStrategy counts: %+v, want 1/4/6/2/6", strategyCounts)
+			strategyCounts[CompactionNativePreCompact] != 6 ||
+			strategyCounts[CompactionSubagentLedgerOnly] != 7 ||
+			strategyCounts[CompactionRuleOnly] != 1 ||
+			strategyCounts[CompactionNotApplicable] != 2 {
+			t.Fatalf("unexpected CompactionStrategy counts: %+v, want 1/6/7/1/2", strategyCounts)
 		}
-		if subagentPersistCount != 11 {
-			t.Fatalf("SubagentLedgerPersist count = %d, want 11", subagentPersistCount)
+		if subagentPersistCount != 14 {
+			t.Fatalf("SubagentLedgerPersist count = %d, want 14", subagentPersistCount)
 		}
 		subHarnesses := SubagentLedgerHarnesses()
-		if len(subHarnesses) != 11 {
-			t.Fatalf("SubagentLedgerHarnesses len = %d, want 11 (%v)", len(subHarnesses), subHarnesses)
+		if len(subHarnesses) != 14 {
+			t.Fatalf("SubagentLedgerHarnesses len = %d, want 14 (%v)", len(subHarnesses), subHarnesses)
 		}
 		natHarnesses := NativeCompactionHarnesses()
-		if len(natHarnesses) != 4 {
-			t.Fatalf("NativeCompactionHarnesses len = %d, want 4 (%v)", len(natHarnesses), natHarnesses)
+		if len(natHarnesses) != 6 {
+			t.Fatalf("NativeCompactionHarnesses len = %d, want 6 (%v)", len(natHarnesses), natHarnesses)
 		}
-		for _, wantNat := range []string{"claude", "gemini", "qwen", "factory"} {
+		for _, wantNat := range []string{"claude", "opencode", "pi", "qwen", "devin", "factory"} {
 			if !slices.Contains(natHarnesses, wantNat) {
 				t.Errorf("NativeCompactionHarnesses missing %q (got %v)", wantNat, natHarnesses)
 			}
@@ -117,7 +117,7 @@ func TestHarnessHookRegistryAndInstallCheckAll19Harnesses(t *testing.T) {
 		}
 	})
 
-	t.Run("All13SupportedHarnessesInstallIdempotencyCheckDriftAndUserLevel", func(t *testing.T) {
+	t.Run("All15SupportedHarnessesInstallIdempotencyCheckDriftAndUserLevel", func(t *testing.T) {
 		t.Parallel()
 		for _, id := range SupportedHookHarnesses() {
 			capEntry, ok := LookupHarnessHookCapability(id)
@@ -167,6 +167,8 @@ func TestHarnessHookRegistryAndInstallCheckAll19Harnesses(t *testing.T) {
 					writeTestFile(t, inst1.SettingsPath, "hooks: {}\n", 0o644)
 				case "script":
 					writeTestFile(t, filepath.Join(inst1.SettingsPath, GuardEventPreToolUse), "#!/usr/bin/env bash\n# maldrek:managed-hook\necho tampered\n", 0o755)
+				case "plugin":
+					writeTestFile(t, inst1.SettingsPath, tsPluginManagedHookSentinel+"\n// tampered\n", 0o644)
 				}
 				chkDrift, err := CheckHarnessHooks(ctx, repo, opts)
 				if err != nil || chkDrift.OK || chkDrift.Action != HarnessActionDrifted || len(chkDrift.Issues) == 0 {
@@ -407,10 +409,10 @@ hooks:
 		}
 	})
 
-	t.Run("All6NotApplicableHarnessesFailClosedWithRationale", func(t *testing.T) {
+	t.Run("All2NotApplicableHarnessesFailClosedWithRationale", func(t *testing.T) {
 		t.Parallel()
 		repo, home, env := initTestGitRepo(t, minimalProjectTOML)
-		notApplicable := []string{"opencode", "pi", "deepseek", "goose", "roo", "amp"}
+		notApplicable := []string{"deepseek", "goose"}
 		for _, id := range notApplicable {
 			capEntry, ok := LookupHarnessHookCapability(id)
 			if !ok || capEntry.Status != HarnessHookNotApplicable {
@@ -422,6 +424,16 @@ hooks:
 			}
 			if _, err := CheckHarnessHooks(ctx, repo, opts); err == nil || !strings.Contains(err.Error(), capEntry.Rationale) {
 				t.Errorf("CheckHarnessHooks(%q) err = %v, want error containing rationale %q", id, err, capEntry.Rationale)
+			}
+		}
+		// Retired harnesses fail closed with actionable error.
+		for _, retired := range []string{"roo", "gemini"} {
+			opts := HarnessHookOptions{Harness: retired, HomeDir: home, Env: env}
+			if _, err := InstallHarnessHooks(ctx, repo, opts); err == nil || !strings.Contains(strings.ToLower(err.Error()), "removed") {
+				t.Errorf("InstallHarnessHooks(%q) expected retired harness error, got %v", retired, err)
+			}
+			if _, err := CheckHarnessHooks(ctx, repo, opts); err == nil || !strings.Contains(strings.ToLower(err.Error()), "removed") {
+				t.Errorf("CheckHarnessHooks(%q) expected retired harness error, got %v", retired, err)
 			}
 		}
 		if _, err := os.Stat(filepath.Join(repo, ".claude", "settings.json")); !os.IsNotExist(err) {
@@ -513,7 +525,7 @@ func TestHarnessWireFormatsGuardAndCompactReminderParity(t *testing.T) {
 		return b
 	}
 
-	t.Run("NormalizeHookFormatAndDetectHookPayloadFormatAll13", func(t *testing.T) {
+	t.Run("NormalizeHookFormatAndDetectHookPayloadFormatAll15", func(t *testing.T) {
 		t.Parallel()
 		if got, err := NormalizeHookFormat(""); err != nil || got != "" {
 			t.Fatalf("NormalizeHookFormat('') = (%q, %v)", got, err)
@@ -540,10 +552,8 @@ func TestHarnessWireFormatsGuardAndCompactReminderParity(t *testing.T) {
 			{"claude", map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": map[string]any{"command": "git status"}}, HookFormatClaude},
 			{"antigravity", map[string]any{"hookEventName": "PreToolUse", "toolCall": map[string]any{"name": "run_command", "args": map[string]any{"CommandLine": "git status"}}}, HookFormatAntigravity},
 			{"cursor", map[string]any{"hook_event_name": "beforeShellExecution", "command": "git status", "cwd": "/repo"}, HookFormatCursor},
-			{"windsurf", map[string]any{"agent_action_name": "pre_run_command", "tool_info": map[string]any{"command_line": "git status"}}, HookFormatWindsurf},
 			{"copilot", map[string]any{"toolName": "bash", "toolArgs": `{"command":"git status"}`, "cwd": "/repo"}, HookFormatCopilot},
 			{"cline", map[string]any{"hookName": "PreToolUse", "preToolUse": map[string]any{"toolName": "execute_command", "parameters": map[string]any{"command": "git status"}}}, HookFormatCline},
-			{"gemini", map[string]any{"hook_event_name": "BeforeTool", "tool_name": "run_shell_command", "tool_input": map[string]any{"command": "git status"}}, HookFormatGemini},
 			{"hermes", map[string]any{"event": "pre_tool_call", "tool_name": "terminal", "tool_args": map[string]any{"command": "git status"}}, HookFormatHermes},
 		}
 		for _, tc := range autoCases {
@@ -554,13 +564,13 @@ func TestHarnessWireFormatsGuardAndCompactReminderParity(t *testing.T) {
 		}
 	})
 
-	t.Run("NormalizeHarnessPayloadAndEvaluateGuardAcrossAll13FormatsAndTools", func(t *testing.T) {
+	t.Run("NormalizeHarnessPayloadAndEvaluateGuardAcrossAll15FormatsAndTools", func(t *testing.T) {
 		t.Parallel()
 		strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)
 		repo, home, env := initTestGitRepo(t, strictTOML)
 		writeTestFile(t, filepath.Join(repo, ".stewardkit", "specialists", "backend", "SKILL.md"), "---\nname: backend\n---\n# Backend\n", 0o644)
 
-		// 1. Force-push denied across native stdin payloads of ALL 13 formats.
+		// 1. Force-push denied across native stdin payloads of ALL 15 formats.
 		formatPayloads := []struct {
 			format  string
 			payload map[string]any
@@ -570,12 +580,14 @@ func TestHarnessWireFormatsGuardAndCompactReminderParity(t *testing.T) {
 			{HookFormatCodex, map[string]any{"hook_event_name": "PreToolUse", "cwd": repo, "tool_name": "shell", "tool_input": map[string]any{"command": "git push --force origin feat"}}},
 			{HookFormatCopilot, map[string]any{"hookEventName": "preToolUse", "cwd": repo, "toolName": "run_in_terminal", "toolArgs": `{"command":"git push --force origin feat"}`}},
 			{HookFormatJunie, map[string]any{"hook_event_name": "PreToolUse", "cwd": repo, "tool_name": "execute", "tool_input": map[string]any{"command": "git push --force origin feat"}}},
+			{HookFormatOpenCode, map[string]any{"hook_event_name": "PreToolUse", "cwd": repo, "tool_name": "bash", "tool_input": map[string]any{"command": "git push --force origin feat"}}},
+			{HookFormatPi, map[string]any{"hook_event_name": "PreToolUse", "cwd": repo, "tool_name": "bash", "tool_input": map[string]any{"command": "git push --force origin feat"}}},
 			{HookFormatQwen, map[string]any{"hook_event_name": "PreToolUse", "cwd": repo, "tool_name": "run_shell_command", "tool_input": map[string]any{"command": "git push --force origin feat"}}},
 			{HookFormatHermes, map[string]any{"event": "pre_tool_call", "cwd": repo, "tool_name": "terminal", "tool_args": map[string]any{"shell_command": "git push --force origin feat"}}},
 			{HookFormatCursor, map[string]any{"hook_event_name": "beforeShellExecution", "workspace_roots": []string{repo}, "command": "git push --force origin feat"}},
-			{HookFormatWindsurf, map[string]any{"agent_action_name": "pre_run_command", "tool_info": map[string]any{"command_line": "git push --force origin feat", "cwd": repo}}},
-			{HookFormatGemini, map[string]any{"hook_event_name": "BeforeTool", "cwd": repo, "tool_name": "run_shell_command", "tool_input": map[string]any{"command": "git push --force origin feat"}}},
+			{HookFormatDevin, map[string]any{"hook_event_name": "PreToolUse", "cwd": repo, "tool_name": "Bash", "tool_input": map[string]any{"command": "git push --force origin feat"}}},
 			{HookFormatCline, map[string]any{"hookName": "PreToolUse", "workspaceRoots": []string{repo}, "preToolUse": map[string]any{"toolName": "execute_command", "parameters": map[string]any{"command": "git push --force origin feat"}}}},
+			{HookFormatAmp, map[string]any{"hook_event_name": "PreToolUse", "cwd": repo, "tool_name": "Bash", "tool_input": map[string]any{"command": "git push --force origin feat"}}},
 			{HookFormatKiro, map[string]any{"hook_event_name": "PreToolUse", "cwd": repo, "tool_name": "execute_bash", "tool_input": map[string]any{"script": "git push --force origin feat"}}},
 			{HookFormatFactory, map[string]any{"hook_event_name": "PreToolUse", "cwd": repo, "tool_name": "Execute", "tool_input": map[string]any{"commandLine": "git push --force origin feat"}}},
 		}
@@ -673,9 +685,9 @@ func TestHarnessWireFormatsGuardAndCompactReminderParity(t *testing.T) {
 			payload map[string]any
 		}{
 			{HookFormatCursor, map[string]any{"hook_event_name": "afterFileEdit", "file_path": testsDocPath, "cwd": repo}},
-			{HookFormatWindsurf, map[string]any{"agent_action_name": "post_write_code", "tool_info": map[string]any{"file_path": testsDocPath, "cwd": repo}}},
+			{HookFormatDevin, map[string]any{"hook_event_name": "PostToolUse", "cwd": repo, "tool_name": "Write", "tool_input": map[string]any{"file_path": testsDocPath}}},
 			{HookFormatCline, map[string]any{"hookName": "PostToolUse", "workspaceRoots": []string{repo}, "postToolUse": map[string]any{"toolName": "write_to_file", "parameters": map[string]any{"path": testsDocPath}}}},
-			{HookFormatGemini, map[string]any{"hook_event_name": "AfterTool", "cwd": repo, "tool_name": "write_file", "tool_input": map[string]any{"file_path": testsDocPath}}},
+			{HookFormatOpenCode, map[string]any{"hook_event_name": "PostToolUse", "cwd": repo, "tool_name": "write", "tool_input": map[string]any{"file_path": testsDocPath}}},
 			{HookFormatHermes, map[string]any{"event": "post_tool_call", "cwd": repo, "tool_name": "write_file", "tool_args": map[string]any{"file_path": testsDocPath}}},
 		}
 		for _, tc := range postCases {
@@ -686,7 +698,7 @@ func TestHarnessWireFormatsGuardAndCompactReminderParity(t *testing.T) {
 		}
 	})
 
-	t.Run("FormatGuardOutputAndFormatCompactReminderOutputAll13Formats", func(t *testing.T) {
+	t.Run("FormatGuardOutputAndFormatCompactReminderOutputAll15Formats", func(t *testing.T) {
 		t.Parallel()
 		secretToken := "ghp_" + "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
 		denyDec := GuardDecision{
@@ -731,10 +743,13 @@ func TestHarnessWireFormatsGuardAndCompactReminderParity(t *testing.T) {
 			HookFormatClaude:   true,
 			HookFormatCodex:    true,
 			HookFormatJunie:    true,
+			HookFormatOpenCode: true,
+			HookFormatPi:       true,
 			HookFormatQwen:     true,
+			HookFormatDevin:    true,
+			HookFormatAmp:      true,
 			HookFormatKiro:     true,
 			HookFormatFactory:  true,
-			HookFormatWindsurf: true,
 			HookFormatHermes:   true,
 		}
 

@@ -153,13 +153,12 @@ type Report struct {
 	DetectedTestFiles          int                `json:"detected_test_files"`
 	UnsupportedTestFiles       []string           `json:"unsupported_test_files"`
 	ScanTruncated              bool               `json:"scan_truncated"`
-	RecommendedProfile         string             `json:"recommended_profile"`
-	RecommendedTeam            bool               `json:"recommended_team"`
-	RecommendedAntigravityFile string             `json:"recommended_antigravity_file"`
-	RecommendedDefaultBranch   string             `json:"recommended_default_branch"`
-	RecommendedTestRoots       []string           `json:"recommended_test_roots"`
-	RecommendedFlags           []string           `json:"recommended_flags"`
-	RecommendedCommand         string             `json:"recommended_command"`
+	RecommendedProfile       string   `json:"recommended_profile"`
+	RecommendedTeam          bool     `json:"recommended_team"`
+	RecommendedDefaultBranch string   `json:"recommended_default_branch"`
+	RecommendedTestRoots     []string `json:"recommended_test_roots"`
+	RecommendedFlags         []string `json:"recommended_flags"`
+	RecommendedCommand       string   `json:"recommended_command"`
 }
 
 // JSONPayload is the exact CLI JSON envelope emitted by `maldrek init --detect --json`.
@@ -224,13 +223,12 @@ func (r *Report) RedactedCopy() Report {
 		DetectedTestFiles:          r.DetectedTestFiles,
 		UnsupportedTestFiles:       prescreens.RedactStringSlice(r.UnsupportedTestFiles),
 		ScanTruncated:              r.ScanTruncated,
-		RecommendedProfile:         prescreens.RedactSecretsInText(r.RecommendedProfile),
-		RecommendedTeam:            r.RecommendedTeam,
-		RecommendedAntigravityFile: prescreens.RedactSecretsInText(r.RecommendedAntigravityFile),
-		RecommendedDefaultBranch:   prescreens.RedactSecretsInText(r.RecommendedDefaultBranch),
-		RecommendedTestRoots:       prescreens.RedactStringSlice(r.RecommendedTestRoots),
-		RecommendedFlags:           prescreens.RedactStringSlice(r.RecommendedFlags),
-		RecommendedCommand:         prescreens.RedactSecretsInText(r.RecommendedCommand),
+		RecommendedProfile:       prescreens.RedactSecretsInText(r.RecommendedProfile),
+		RecommendedTeam:          r.RecommendedTeam,
+		RecommendedDefaultBranch: prescreens.RedactSecretsInText(r.RecommendedDefaultBranch),
+		RecommendedTestRoots:     prescreens.RedactStringSlice(r.RecommendedTestRoots),
+		RecommendedFlags:         prescreens.RedactStringSlice(r.RecommendedFlags),
+		RecommendedCommand:       prescreens.RedactSecretsInText(r.RecommendedCommand),
 	}
 }
 
@@ -852,13 +850,6 @@ func DetectRepoOnboarding(ctx context.Context, repoRoot string, opts Options) (*
 	// 6. Deterministic recommendations
 	recommendedProfile := "standard"
 	recommendedTeam := teamDetected
-	recommendedAntigravityFile := "AGENTS.md"
-	for _, rf := range existingRuleFiles {
-		if rf.Path == "GEMINI.md" {
-			recommendedAntigravityFile = "GEMINI.md"
-			break
-		}
-	}
 	recommendedDefaultBranch := defaultBranch
 	if gitutil.ValidateGitRef(defaultBranch) != nil {
 		recommendedDefaultBranch = "main"
@@ -876,9 +867,6 @@ func DetectRepoOnboarding(ctx context.Context, repoRoot string, opts Options) (*
 	recommendedFlags := []string{}
 	if recommendedTeam {
 		recommendedFlags = append(recommendedFlags, "--team", "--update-gitattributes")
-	}
-	if recommendedAntigravityFile != "AGENTS.md" {
-		recommendedFlags = append(recommendedFlags, "--antigravity-file", recommendedAntigravityFile)
 	}
 	if recommendedDefaultBranch != "main" {
 		recommendedFlags = append(recommendedFlags, "--default-branch", recommendedDefaultBranch)
@@ -927,12 +915,11 @@ func DetectRepoOnboarding(ctx context.Context, repoRoot string, opts Options) (*
 		DetectedTestFiles:          walk.DetectedTestFiles,
 		UnsupportedTestFiles:       walk.UnsupportedTestFiles,
 		ScanTruncated:              walk.ScanTruncated,
-		RecommendedProfile:         recommendedProfile,
-		RecommendedTeam:            recommendedTeam,
-		RecommendedAntigravityFile: recommendedAntigravityFile,
-		RecommendedDefaultBranch:   recommendedDefaultBranch,
-		RecommendedTestRoots:       recommendedTestRoots,
-		RecommendedFlags:           recommendedFlags,
-		RecommendedCommand:         recommendedCommand,
+		RecommendedProfile:       recommendedProfile,
+		RecommendedTeam:          recommendedTeam,
+		RecommendedDefaultBranch: recommendedDefaultBranch,
+		RecommendedTestRoots:     recommendedTestRoots,
+		RecommendedFlags:         recommendedFlags,
+		RecommendedCommand:       recommendedCommand,
 	}, nil
 }

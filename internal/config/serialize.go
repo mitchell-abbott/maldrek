@@ -115,7 +115,6 @@ func DumpConfig(cfg *Config, full bool) (string, error) {
 	}
 	lines = append(lines,
 		fmt.Sprintf("harnesses = %s", harnessesTOML),
-		fmt.Sprintf("antigravity_file = %s", tomlStr(cfg.AntigravityFile)),
 		fmt.Sprintf("junie_legacy_guidelines = %s", tomlBool(cfg.JunieLegacyGuidelines)),
 		fmt.Sprintf("copilot_apply_to = %s", tomlStr(cfg.CopilotApplyTo)),
 		"",

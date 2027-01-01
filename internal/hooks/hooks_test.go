@@ -1506,8 +1506,8 @@ func TestHooksCompactReminderAndHarnessInstall(t *testing.T) {
 		}
 
 		// All 7 non-Antigravity tool-matcher harnesses must include both SendMessage
-		// and send_message in PreToolUse/BeforeTool and exclude both from PostToolUse/AfterTool.
-		sevenHarnesses := []string{"claude", "codex", "junie", "qwen", "gemini", "kiro", "factory"}
+		// and send_message in PreToolUse and exclude both from PostToolUse.
+		sevenHarnesses := []string{"claude", "codex", "junie", "qwen", "devin", "kiro", "factory"}
 		for _, h := range sevenHarnesses {
 			specs, ok := groupedJSONHarnessSpecs[h]
 			if !ok {
@@ -1516,28 +1516,28 @@ func TestHooksCompactReminderAndHarnessInstall(t *testing.T) {
 			foundPre := false
 			for _, spec := range specs {
 				switch spec.event {
-				case GuardEventPreToolUse, "BeforeTool":
+				case GuardEventPreToolUse:
 					foundPre = true
 					if !hasMatcherToken(spec.matcher, "SendMessage") || !hasMatcherToken(spec.matcher, "send_message") {
 						t.Errorf("%s %s matcher missing SendMessage/send_message: %q", h, spec.event, spec.matcher)
 					}
-				case GuardEventPostToolUse, "AfterTool":
+				case GuardEventPostToolUse:
 					if hasMatcherToken(spec.matcher, "SendMessage") || hasMatcherToken(spec.matcher, "send_message") {
 						t.Errorf("%s %s matcher must NOT include SendMessage/send_message: %q", h, spec.event, spec.matcher)
 					}
 				}
 			}
 			if !foundPre {
-				t.Errorf("%s missing PreToolUse/BeforeTool spec", h)
+				t.Errorf("%s missing PreToolUse spec", h)
 			}
 		}
 	})
 
-	t.Run("I7_5_HasInstalledSubagentSpawnHook_all_19_harnesses", func(t *testing.T) {
+	t.Run("I7_5_HasInstalledSubagentSpawnHook_all_17_harnesses", func(t *testing.T) {
 		t.Parallel()
 		all := HarnessHookRegistry()
-		if len(all) != 19 {
-			t.Fatalf("expected 19 canonical harnesses, got %d", len(all))
+		if len(all) != 17 {
+			t.Fatalf("expected 17 canonical harnesses, got %d", len(all))
 		}
 
 		subagentCapable := map[string]bool{
@@ -1546,16 +1546,18 @@ func TestHooksCompactReminderAndHarnessInstall(t *testing.T) {
 			"codex":       true,
 			"copilot":     true,
 			"junie":       true,
+			"opencode":    true,
+			"pi":          true,
 			"qwen":        true,
 			"hermes":      true,
-			"gemini":      true,
+			"devin":       true,
 			"cline":       true,
+			"amp":         true,
 			"kiro":        true,
 			"factory":     true,
 		}
 		nonSubagent := map[string]bool{
-			"cursor":   true,
-			"windsurf": true,
+			"cursor": true,
 		}
 
 		capableCount := 0
@@ -1577,8 +1579,8 @@ func TestHooksCompactReminderAndHarnessInstall(t *testing.T) {
 				}
 			}
 		}
-		if capableCount != 11 {
-			t.Fatalf("expected 11 subagent-capable harnesses, got %d", capableCount)
+		if capableCount != 14 {
+			t.Fatalf("expected 14 subagent-capable harnesses, got %d", capableCount)
 		}
 
 		// Clean repo + home returns false with zero writes.
@@ -1636,7 +1638,7 @@ func TestHooksCompactReminderAndHarnessInstall(t *testing.T) {
 			}
 		}
 
-		// Non-subagent harnesses (cursor, windsurf) stay false even when installed.
+		// Non-subagent harnesses (cursor) stay false even when installed.
 		for id := range nonSubagent {
 			repoDir := t.TempDir()
 			homeDir := t.TempDir()

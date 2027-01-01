@@ -175,18 +175,26 @@ var harnessHookCapabilitiesByID = map[string]HarnessHookCapability{
 		SubagentLedgerPersist: true,
 	},
 	"opencode": {
-		ID:                 "opencode",
-		Status:             HarnessHookNotApplicable,
-		Events:             []string{},
-		CompactionStrategy: CompactionNotApplicable,
-		Rationale:          "TypeScript/JS plugin API only (.opencode/plugin/*.ts); no declarative shell-command hook config.",
+		ID:                    "opencode",
+		Status:                HarnessHookSupported,
+		WireFormat:            HookFormatOpenCode,
+		ConfigKind:            "plugin",
+		RepoPathRel:           ".opencode/plugins/maldrek.ts",
+		UserPathRel:           ".config/opencode/plugins/maldrek.ts",
+		Events:                []string{"tool.execute.before", "tool.execute.after", "experimental.session.compacting", "event"},
+		CompactionStrategy:    CompactionNativePreCompact,
+		SubagentLedgerPersist: true,
 	},
 	"pi": {
-		ID:                 "pi",
-		Status:             HarnessHookNotApplicable,
-		Events:             []string{},
-		CompactionStrategy: CompactionNotApplicable,
-		Rationale:          "TypeScript extension API only (.pi/extensions/*.ts / ~/.pi/agent/extensions/); no declarative shell-command hook config.",
+		ID:                    "pi",
+		Status:                HarnessHookSupported,
+		WireFormat:            HookFormatPi,
+		ConfigKind:            "plugin",
+		RepoPathRel:           ".pi/extensions/maldrek.ts",
+		UserPathRel:           ".pi/agent/extensions/maldrek.ts",
+		Events:                []string{"tool_call", "session_start", "before_agent_start", "session_before_compact"},
+		CompactionStrategy:    CompactionNativePreCompact,
+		SubagentLedgerPersist: true,
 	},
 	"qwen": {
 		ID:                    "qwen",
@@ -204,7 +212,7 @@ var harnessHookCapabilitiesByID = map[string]HarnessHookCapability{
 		Status:             HarnessHookNotApplicable,
 		Events:             []string{},
 		CompactionStrategy: CompactionNotApplicable,
-		Rationale:          "Requires @deepseek-ai/dsh-hooks-claude-code compatibility bridge (install --harness claude) or native Cordis TS plugins.",
+		Rationale:          "Cordis plugins are mounted via profile-specific ~/.dsh/profiles/<profile>/cordis.patch.yml (no auto-discovered plugin directory and unverified native tool/compaction event schema), or use @deepseek-ai/dsh-hooks-claude-code (install --harness claude).",
 	},
 	"goose": {
 		ID:                 "goose",
@@ -234,24 +242,14 @@ var harnessHookCapabilitiesByID = map[string]HarnessHookCapability{
 		Events:             []string{"beforeShellExecution", "beforeMCPExecution", "afterFileEdit", "stop"},
 		CompactionStrategy: CompactionRuleOnly,
 	},
-	"windsurf": {
-		ID:                 "windsurf",
-		Status:             HarnessHookSupported,
-		WireFormat:         HookFormatWindsurf,
-		ConfigKind:         "json",
-		RepoPathRel:        ".windsurf/hooks.json",
-		UserPathRel:        ".codeium/windsurf/hooks.json",
-		Events:             []string{"pre_run_command", "pre_write_code", "post_write_code", "pre_mcp_tool_use", "post_cascade_response"},
-		CompactionStrategy: CompactionRuleOnly,
-	},
-	"gemini": {
-		ID:                    "gemini",
+	"devin": {
+		ID:                    "devin",
 		Status:                HarnessHookSupported,
-		WireFormat:            HookFormatGemini,
+		WireFormat:            HookFormatDevin,
 		ConfigKind:            "json",
-		RepoPathRel:           ".gemini/settings.json",
-		UserPathRel:           ".gemini/settings.json",
-		Events:                []string{"BeforeTool", "AfterTool", "PreCompress", "SessionStart"},
+		RepoPathRel:           ".devin/hooks.v1.json",
+		UserPathRel:           ".config/devin/hooks.v1.json",
+		Events:                []string{"PreToolUse", "PostToolUse", "PreCompact", "SessionStart", "Stop"},
 		CompactionStrategy:    CompactionNativePreCompact,
 		SubagentLedgerPersist: true,
 	},
@@ -266,19 +264,16 @@ var harnessHookCapabilitiesByID = map[string]HarnessHookCapability{
 		CompactionStrategy:    CompactionSubagentLedgerOnly,
 		SubagentLedgerPersist: true,
 	},
-	"roo": {
-		ID:                 "roo",
-		Status:             HarnessHookNotApplicable,
-		Events:             []string{},
-		CompactionStrategy: CompactionNotApplicable,
-		Rationale:          "No native upstream PreToolUse/PostToolUse lifecycle hook system yet (static auto-approval and denied commands only).",
-	},
 	"amp": {
-		ID:                 "amp",
-		Status:             HarnessHookNotApplicable,
-		Events:             []string{},
-		CompactionStrategy: CompactionNotApplicable,
-		Rationale:          "Static amp.permissions glob rules and TypeScript plugins (.amp/plugins/*.ts); no declarative shell-command hook config.",
+		ID:                    "amp",
+		Status:                HarnessHookSupported,
+		WireFormat:            HookFormatAmp,
+		ConfigKind:            "plugin",
+		RepoPathRel:           ".amp/plugins/maldrek.ts",
+		UserPathRel:           ".config/amp/plugins/maldrek.ts",
+		Events:                []string{"tool.call", "tool.result", "session.start"},
+		CompactionStrategy:    CompactionSubagentLedgerOnly,
+		SubagentLedgerPersist: true,
 	},
 	"kiro": {
 		ID:                    "kiro",
@@ -361,7 +356,7 @@ func cloneHarnessHookCapability(c HarnessHookCapability) HarnessHookCapability {
 	return c
 }
 
-// HarnessHookRegistry returns defensive copies of all 19 canonical harness
+// HarnessHookRegistry returns defensive copies of all 17 canonical harness
 // hook capability entries in exact harnesses.CanonicalIDs() order.
 func HarnessHookRegistry() []HarnessHookCapability {
 	out := make([]HarnessHookCapability, len(canonicalHarnessHookRegistry))
@@ -382,7 +377,7 @@ func LookupHarnessHookCapability(id string) (HarnessHookCapability, bool) {
 	return cloneHarnessHookCapability(entry), true
 }
 
-// ListHarnessHooks returns a structured summary of all 19 canonical harnesses
+// ListHarnessHooks returns a structured summary of all 17 canonical harnesses
 // and their lifecycle hook capabilities.
 func ListHarnessHooks() HarnessHookListResult {
 	entries := HarnessHookRegistry()
@@ -404,41 +399,43 @@ func ListHarnessHooks() HarnessHookListResult {
 	}
 }
 
-// SupportedHookHarnesses returns a defensive copy of the 13 supported
+// SupportedHookHarnesses returns a defensive copy of the 15 supported
 // hook-capable harness IDs in canonical order.
 func SupportedHookHarnesses() []string {
 	return slices.Clone(supportedHookHarnessIDs)
 }
 
-// SupportedHookFormats returns a defensive copy of the 13 supported guard and
+// SupportedHookFormats returns a defensive copy of the 15 supported guard and
 // compact-reminder wire format names in canonical order.
 func SupportedHookFormats() []string {
 	return slices.Clone(supportedHookFormatNames)
 }
 
-// SubagentLedgerHarnesses returns a defensive copy of the 11 canonical harness
+// SubagentLedgerHarnesses returns a defensive copy of the 14 canonical harness
 // IDs that persist passive subagent task ledgers on allowed spawns.
 func SubagentLedgerHarnesses() []string {
 	return slices.Clone(subagentLedgerHarnessIDs)
 }
 
-// NativeCompactionHarnesses returns a defensive copy of the 4 canonical harness
-// IDs with native PreCompact/PreCompress compaction reminder hooks.
+// NativeCompactionHarnesses returns a defensive copy of the 6 canonical harness
+// IDs with native PreCompact/compacting compaction reminder hooks.
 func NativeCompactionHarnesses() []string {
 	return slices.Clone(nativeCompactionHarnessIDs)
 }
 
 var subagentSpawnPreToolEventPriority = []string{
 	"PreToolUse",
-	"BeforeTool",
 	"preToolUse",
 	"pre_tool_call",
+	"tool.execute.before",
+	"tool_call",
+	"tool.call",
 }
 
 // SubagentSpawnPreToolEvent returns the canonical pre-tool hook event name used
 // to observe subagent/swarm spawns for capEntry, derived strictly from the
-// 19-harness HarnessHookRegistry(). Returns "" for non-subagent-spawn harnesses
-// (cursor, windsurf) and not_applicable harnesses.
+// 17-harness HarnessHookRegistry(). Returns "" for non-subagent-spawn harnesses
+// (cursor) and not_applicable harnesses.
 func SubagentSpawnPreToolEvent(capEntry HarnessHookCapability) string {
 	if capEntry.Status != HarnessHookSupported || len(capEntry.Events) == 0 {
 		return ""

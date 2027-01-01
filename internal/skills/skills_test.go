@@ -170,13 +170,13 @@ func TestDiscoverSkillsFlatNestedHermesAltDirAndManagedFiltering(t *testing.T) {
 	claudeDir := filepath.Join(home, ".claude", "skills")
 	hermesDir := filepath.Join(home, ".hermes", "skills")
 	codexAltDir := filepath.Join(home, ".codex", "skills")
-	windsurfAltDir := filepath.Join(home, ".windsurf", "skills")
+	devinDir := filepath.Join(home, ".config", "devin", "skills")
 
 	writeSkillFixture(t, agDir, "backend-architect", "agency-backend-architect", "Designs resilient backend systems", "")
 	writeSkillFixture(t, claudeDir, "security/appsec-engineer", "agency-appsec-engineer", "Performs application security reviews", "")
 	writeSkillFixture(t, hermesDir, "devops/k8s-helper", "hermes-k8s-helper", "Manages Kubernetes clusters", "")
 	writeSkillFixture(t, codexAltDir, "codex-alt-skill", "codex-alt-skill", "Codex alt dir skill", "")
-	writeSkillFixture(t, windsurfAltDir, "windsurf-alt-skill", "windsurf-alt-skill", "Windsurf alt dir skill", "")
+	writeSkillFixture(t, devinDir, "devin-skill", "devin-skill", "Devin Desktop skill", "")
 
 	// Hidden directories and plain files must be skipped silently
 	writeSkillFixture(t, agDir, ".hidden-skill", "hidden-skill", "Should be ignored", "")
@@ -197,7 +197,7 @@ func TestDiscoverSkillsFlatNestedHermesAltDirAndManagedFiltering(t *testing.T) {
 		t.Fatalf("DiscoverSkills failed: %v", err)
 	}
 	if !reflect.DeepEqual(inv.HarnessesScanned, harnesses.CanonicalIDs()) {
-		t.Fatalf("HarnessesScanned = %v, want all 19 canonical harnesses", inv.HarnessesScanned)
+		t.Fatalf("HarnessesScanned = %v, want all 17 canonical harnesses", inv.HarnessesScanned)
 	}
 	if len(inv.Warnings) != 0 {
 		t.Fatalf("unexpected warnings: %v", inv.Warnings)
@@ -216,8 +216,8 @@ func TestDiscoverSkillsFlatNestedHermesAltDirAndManagedFiltering(t *testing.T) {
 		"agency-appsec-engineer",
 		"agency-backend-architect",
 		"codex-alt-skill",
+		"devin-skill",
 		"hermes-k8s-helper",
-		"windsurf-alt-skill",
 	}
 	if !reflect.DeepEqual(gotNames, wantNames) {
 		t.Fatalf("discovered names = %v, want %v", gotNames, wantNames)
@@ -277,8 +277,7 @@ func TestDiscoverSkillsCanonicalSymlinkDedupAndResilience(t *testing.T) {
 		filepath.Join(home, ".claude", "skills", "security-auditor"),
 		filepath.Join(home, ".gemini", "config", "skills", "security-auditor"),
 		filepath.Join(home, ".agents", "skills", "security-auditor"),
-		filepath.Join(home, ".codeium", "windsurf", "skills", "security-auditor"),
-		filepath.Join(home, ".windsurf", "skills", "security-auditor"),
+		filepath.Join(home, ".config", "devin", "skills", "security-auditor"),
 	}
 	for _, link := range linkTargets {
 		if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
@@ -296,7 +295,7 @@ func TestDiscoverSkillsCanonicalSymlinkDedupAndResilience(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DiscoverSkills failed: %v", err)
 	}
-	wantScanned := []string{"antigravity", "claude", "codex", "windsurf"}
+	wantScanned := []string{"antigravity", "claude", "codex", "devin"}
 	if !reflect.DeepEqual(inv.HarnessesScanned, wantScanned) {
 		t.Fatalf("HarnessesScanned = %v, want %v", inv.HarnessesScanned, wantScanned)
 	}
@@ -2690,5 +2689,22 @@ func TestRemovedSafetyGuardDetectsValidateAntiForgeryToken(t *testing.T) {
 				t.Fatalf("expected removed_safety_guard CSRF trigger for %q, got %+v", tc.deleted, triggers)
 			}
 		})
+	}
+}
+
+func TestParseStrictHarnessFilterAliasesWindsurfAndRejectsRetired(t *testing.T) {
+	t.Parallel()
+	got, err := ParseStrictHarnessFilter([]string{"windsurf,devin", "claude"})
+	if err != nil {
+		t.Fatalf("ParseStrictHarnessFilter(windsurf,devin,claude) error: %v", err)
+	}
+	want := []string{"claude", "devin"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ParseStrictHarnessFilter = %v, want %v", got, want)
+	}
+	for _, retired := range []string{"roo", "gemini"} {
+		if _, rErr := ParseStrictHarnessFilter([]string{retired}); rErr == nil {
+			t.Errorf("ParseStrictHarnessFilter(%q) expected error, got nil", retired)
+		}
 	}
 }

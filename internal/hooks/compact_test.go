@@ -497,7 +497,7 @@ func TestHooksCompactReminderHardeningRegressions(t *testing.T) {
 			t.Fatalf("BuildCompactReminder(non-git) RequiredReads = %#v, want non-nil empty slice", ngRem.RequiredReads)
 		}
 
-		for _, f := range []string{HookFormatAntigravity, HookFormatGemini, HookFormatCopilot, HookFormatWindsurf, HookFormatCursor, HookFormatHermes} {
+		for _, f := range []string{HookFormatAntigravity, HookFormatCopilot, HookFormatCursor, HookFormatHermes} {
 			wire, err := FormatCompactReminderOutput(*ngRem, f)
 			if err != nil || string(wire) != "{}" {
 				t.Errorf("FormatCompactReminderOutput(non-git, %s) = (%s, %v), want {}", f, string(wire), err)
@@ -908,13 +908,13 @@ func TestBatch2AHarnessSessionStartAndMatchers(t *testing.T) {
 		}
 	}
 
-	// 2. All other SessionStart / PreCompact / PreCompress specs carry --harness <id>.
+	// 2. All other SessionStart / PreCompact specs carry --harness <id>.
 	if !strings.Contains(antigravitySessionStartCmd, "--harness antigravity") {
 		t.Errorf("antigravitySessionStartCmd %q missing --harness antigravity", antigravitySessionStartCmd)
 	}
-	for _, hID := range []string{"codex", "qwen", "gemini"} {
+	for _, hID := range []string{"codex", "qwen", "devin"} {
 		for _, sp := range groupedJSONHarnessSpecs[hID] {
-			if sp.event == GuardEventSessionStart || sp.event == GuardEventPreCompact || sp.event == "PreCompress" {
+			if sp.event == GuardEventSessionStart || sp.event == GuardEventPreCompact {
 				if !strings.Contains(sp.command, "--harness "+hID) {
 					t.Errorf("%s %s command %q missing --harness %s", hID, sp.event, sp.command, hID)
 				}
@@ -932,10 +932,10 @@ func TestBatch2AHarnessSessionStartAndMatchers(t *testing.T) {
 		}
 	}
 
-	// 3. gemini and kiro matchers include subagent spawn tool names.
-	for _, hID := range []string{"gemini", "kiro"} {
+	// 3. kiro matchers include subagent spawn tool names.
+	for _, hID := range []string{"kiro"} {
 		for _, sp := range groupedJSONHarnessSpecs[hID] {
-			if sp.event == "BeforeTool" || sp.event == "AfterTool" || sp.event == GuardEventPreToolUse || sp.event == GuardEventPostToolUse {
+			if sp.event == GuardEventPreToolUse || sp.event == GuardEventPostToolUse {
 				for _, tool := range []string{"Agent", "Task", "invoke_subagent", "use_subagent", "delegate_task", "run_subagent", "call_subagent", "create_subagent"} {
 					if !strings.Contains(sp.matcher, tool) {
 						t.Errorf("%s %s matcher %q missing %q", hID, sp.event, sp.matcher, tool)

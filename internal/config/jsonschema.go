@@ -844,12 +844,6 @@ func GenerateJSONSchema(target SchemaTarget, versioned bool) ([]byte, error) {
 		false,
 	))
 	addScalar("harnesses", buildHarnessesProp())
-	addScalar("antigravity_file", enumProp(
-		"Antigravity rule file",
-		"Target filename used when writing managed rules for Antigravity.",
-		ValidAntigravityFiles,
-		"AGENTS.md",
-	))
 	addScalar("junie_legacy_guidelines", boolProp(
 		"Junie legacy guidelines",
 		"Also maintain the legacy guidelines path for older Junie versions.",

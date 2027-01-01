@@ -55,7 +55,6 @@ var legacyBundledSkillNames = []string{
 }
 
 var legacyGlobalRuleFiles = []string{
-	".roo/rules/stewardkit.md",
 	".kiro/steering/stewardkit.md",
 }
 
@@ -229,14 +228,6 @@ func collectGlobalRuleTargets(home string, resolveOpts config.ResolveOptions) []
 		}
 		targetPath := filepath.Clean(paths.GlobalRulesPath)
 		switch spec.ID {
-		case "roo":
-			legacyPath := filepath.Join(home, filepath.FromSlash(".roo/rules/stewardkit.md"))
-			key := legacyPath + "->" + targetPath
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			out = append(out, globalRuleTarget{harnessID: spec.ID, legacyPath: legacyPath, targetPath: targetPath, renamed: true})
 		case "kiro":
 			legacyPath := filepath.Join(home, filepath.FromSlash(".kiro/steering/stewardkit.md"))
 			key := legacyPath + "->" + targetPath
@@ -653,6 +644,14 @@ afterLegacyKiro:
 		targetPath := filepath.Join(home, filepath.FromSlash(capEntry.UserPathRel))
 		if capEntry.ID == "hermes" {
 			targetPath = resolveHermesUserConfigPath(home, opts, capEntry.UserPathRel)
+		} else if capEntry.ID == "devin" {
+			if paths, rerr := harnesses.ResolvePaths("devin", config.ResolveOptions{
+				HomeDir:  opts.HomeDir,
+				Env:      opts.Env,
+				Platform: opts.Platform,
+			}); rerr == nil && strings.TrimSpace(paths.GlobalDir) != "" {
+				targetPath = filepath.Join(filepath.Dir(filepath.Clean(paths.GlobalDir)), "hooks.v1.json")
+			}
 		}
 		switch capEntry.ConfigKind {
 		case "json":
@@ -1782,6 +1781,23 @@ func MigrateAndRefreshRepoHarnessHooks(
 					warnings = append(warnings, fmt.Sprintf("unable to refresh Cline repo hooks %s: %s", capEntry.RepoPathRel, prescreens.RedactSecretsInText(ierr.Error())))
 				}
 			}
+
+		case "plugin":
+			info, lerr := os.Lstat(targetPath)
+			if lerr != nil || !info.Mode().IsRegular() || fsutil.IsInfoSymlinkOrJunction(info) {
+				continue
+			}
+			raw, rerr := fsutil.ReadRegularUTF8Bounded(targetPath, MaxHookSettingsBytes)
+			if rerr != nil {
+				warnings = append(warnings, fmt.Sprintf("unable to read %s repo plugin %s: %s", capEntry.ID, capEntry.RepoPathRel, prescreens.RedactSecretsInText(rerr.Error())))
+				continue
+			}
+			if !hasExactLine(raw, tsPluginManagedHookSentinel) {
+				continue
+			}
+			a, w := refreshRepoHarnessHook(ctx, resolvedRoot, cfg, capEntry, targetPath, check, dryRun, false, "plugin")
+			actions = append(actions, a...)
+			warnings = append(warnings, w...)
 		}
 	}
 

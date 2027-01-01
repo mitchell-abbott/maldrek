@@ -66,10 +66,8 @@
                   "goose",
                   "hermes",
                   "cursor",
-                  "windsurf",
-                  "gemini",
+                  "devin",
                   "cline",
-                  "roo",
                   "amp",
                   "kiro",
                   "factory"
@@ -78,16 +76,6 @@
             }
           ],
           "default": "all"
-        },
-        "antigravity_file": {
-          "title": "Antigravity rule file",
-          "description": "Target filename used when writing managed rules for Antigravity.",
-          "type": "string",
-          "enum": [
-            "AGENTS.md",
-            "GEMINI.md"
-          ],
-          "default": "AGENTS.md"
         },
         "junie_legacy_guidelines": {
           "title": "Junie legacy guidelines",

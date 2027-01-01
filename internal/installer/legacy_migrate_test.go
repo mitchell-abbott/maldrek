@@ -241,18 +241,17 @@ func TestSyncRepoPreMigrationCheckDryRunAndGuards(t *testing.T) {
 	}
 
 	// 3. Pre-migration repo: --dry-run --backfill-config --backfill-harnesses, --check,
-	//    fenced legacy marker preservation, custom antigravity_file = "GEMINI.md",
+	//    fenced legacy marker preservation on AGENTS.md,
 	//    and passing canonical_rules on secondary CLAUDE.md.
 	repo := t.TempDir()
 	legacyTOML := "[stewardkit]\n" +
 		"schema_version = 1\n" +
 		"profile = \"standard\"\n" +
-		"antigravity_file = \"GEMINI.md\"\n" +
 		"harnesses = [\"antigravity\", \"claude\", \"copilot\"]\n"
 	writeMigrateFile(t, filepath.Join(repo, config.LegacyConfigFilename), legacyTOML)
 	fencedExample := "```markdown\n" + markers.LegacyStartMarker + "\nexample\n" + markers.LegacyEndMarker + "\n```\n"
-	geminiLegacy := "# Canonical\n\n" + fencedExample + "\n" + markers.LegacyStartMarker + "\nold block\n" + markers.LegacyEndMarker + "\n"
-	writeMigrateFile(t, filepath.Join(repo, "GEMINI.md"), geminiLegacy)
+	agentsLegacy := "# Canonical\n\n" + fencedExample + "\n" + markers.LegacyStartMarker + "\nold block\n" + markers.LegacyEndMarker + "\n"
+	writeMigrateFile(t, filepath.Join(repo, "AGENTS.md"), agentsLegacy)
 	writeMigrateFile(t, filepath.Join(repo, "CLAUDE.md"), markers.LegacyStartMarker+"\nold block\n"+markers.LegacyEndMarker+"\n")
 	writeMigrateFile(t, filepath.Join(repo, ".github", "instructions", "stewardkit.instructions.md"),
 		"---\napplyTo: \"**\"\n---\n"+markers.LegacyStartMarker+"\nold block\n"+markers.LegacyEndMarker+"\n")
@@ -286,7 +285,7 @@ func TestSyncRepoPreMigrationCheckDryRunAndGuards(t *testing.T) {
 		t.Fatalf("expected canonical_rules OK under --check on legacy repo, got %+v", checkRep.CanonicalRules)
 	}
 
-	// Live sync migrates custom GEMINI.md while keeping fenced legacy marker example intact.
+	// Live sync migrates AGENTS.md while keeping fenced legacy marker example intact.
 	liveRep, err := installer.SyncRepo(ctx, repo, installer.SyncOptions{})
 	if err != nil {
 		t.Fatalf("SyncRepo(live) on legacy repo: %v", err)
@@ -294,18 +293,18 @@ func TestSyncRepoPreMigrationCheckDryRunAndGuards(t *testing.T) {
 	if len(liveRep.Errors) > 0 {
 		t.Fatalf("unexpected live sync errors: %v", liveRep.Errors)
 	}
-	gotGemini, err := os.ReadFile(filepath.Join(repo, "GEMINI.md"))
+	gotAgents, err := os.ReadFile(filepath.Join(repo, "AGENTS.md"))
 	if err != nil {
-		t.Fatalf("read GEMINI.md: %v", err)
+		t.Fatalf("read AGENTS.md: %v", err)
 	}
-	if !strings.Contains(string(gotGemini), fencedExample) {
-		t.Errorf("GEMINI.md fenced legacy marker example was corrupted:\n%s", gotGemini)
+	if !strings.Contains(string(gotAgents), fencedExample) {
+		t.Errorf("AGENTS.md fenced legacy marker example was corrupted:\n%s", gotAgents)
 	}
-	if !strings.Contains(string(gotGemini), markers.StartMarker) {
-		t.Errorf("GEMINI.md missing maldrek start marker:\n%s", gotGemini)
+	if !strings.Contains(string(gotAgents), markers.StartMarker) {
+		t.Errorf("AGENTS.md missing maldrek start marker:\n%s", gotAgents)
 	}
-	if strings.Count(string(gotGemini), markers.StartMarker) != 1 {
-		t.Errorf("GEMINI.md has duplicate maldrek start markers:\n%s", gotGemini)
+	if strings.Count(string(gotAgents), markers.StartMarker) != 1 {
+		t.Errorf("AGENTS.md has duplicate maldrek start markers:\n%s", gotAgents)
 	}
 }
 
@@ -708,8 +707,8 @@ func TestMigrateLegacyArtifactsDuplicatesCursorAndBOM(t *testing.T) {
 		"---\nname: maldrek-tailored-dup\nmaldrek_version: \"3.0.0\"\n---\n# New\n")
 
 	// Unconfigured rule file with legacy markers -> swapped & re-rendered.
-	writeMigrateFile(t, filepath.Join(repo, "GEMINI.md"),
-		"# Gemini Rules\n\n"+markers.LegacyStartMarker+"\nold stewardkit block\n"+markers.LegacyEndMarker+"\n")
+	writeMigrateFile(t, filepath.Join(repo, "CLAUDE.md"),
+		"# Claude Rules\n\n"+markers.LegacyStartMarker+"\nold stewardkit block\n"+markers.LegacyEndMarker+"\n")
 
 	actions, _, err := installer.MigrateLegacyRepo(ctx, repo, false, false)
 	if err != nil {
@@ -729,9 +728,9 @@ func TestMigrateLegacyArtifactsDuplicatesCursorAndBOM(t *testing.T) {
 	if !strings.HasPrefix(string(gotSpec), "\ufeff") || !strings.Contains(string(gotSpec), "name: maldrek-tailored-api") || !strings.Contains(string(gotSpec), body) {
 		t.Errorf("BOM specialist in custom repo_dir not migrated cleanly:\n%q", string(gotSpec))
 	}
-	gotGemini, _ := os.ReadFile(filepath.Join(repo, "GEMINI.md"))
-	if strings.Contains(string(gotGemini), markers.LegacyStartMarker) || !strings.Contains(string(gotGemini), "Workflow Contract (`maldrek`)") {
-		t.Errorf("unconfigured rule file not re-rendered:\n%s", gotGemini)
+	gotClaude, _ := os.ReadFile(filepath.Join(repo, "CLAUDE.md"))
+	if strings.Contains(string(gotClaude), markers.LegacyStartMarker) || !strings.Contains(string(gotClaude), "Workflow Contract (`maldrek`)") {
+		t.Errorf("unconfigured rule file not re-rendered:\n%s", gotClaude)
 	}
 	sawDupWarn := false
 	sawSpecCoexist := false
@@ -966,13 +965,13 @@ func TestDualMarkerUpsertAndUninstallAcrossAllInstallerSinks(t *testing.T) {
 	t.Run("migrate_legacy_rule_markers_and_cursor_mdc_dual_markers", func(t *testing.T) {
 		repo := t.TempDir()
 		writeMigrateFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nprofile = \"standard\"\nharnesses = [\"codex\", \"cursor\"]\n")
-		writeMigrateFile(t, filepath.Join(repo, "GEMINI.md"), dualBlock("# Gemini Rules"))
+		writeMigrateFile(t, filepath.Join(repo, "CLAUDE.md"), dualBlock("# Claude Rules"))
 		writeMigrateFile(t, filepath.Join(repo, ".cursor/rules/maldrek.mdc"), dualBlock("---\ndescription: rules\n---"))
 
 		if _, _, err := installer.MigrateLegacyRepo(ctx, repo, false, false); err != nil {
 			t.Fatalf("MigrateLegacyRepo dual: %v", err)
 		}
-		for _, rel := range []string{"GEMINI.md", ".cursor/rules/maldrek.mdc"} {
+		for _, rel := range []string{"CLAUDE.md", ".cursor/rules/maldrek.mdc"} {
 			got, _ := os.ReadFile(filepath.Join(repo, rel))
 			if strings.Contains(string(got), markers.LegacyStartMarker) || !strings.Contains(string(got), markers.StartMarker) {
 				t.Errorf("%s dual markers not cleaned:\n%s", rel, got)
@@ -980,7 +979,7 @@ func TestDualMarkerUpsertAndUninstallAcrossAllInstallerSinks(t *testing.T) {
 		}
 
 		// Malformed legacy fails closed.
-		writeMigrateFile(t, filepath.Join(repo, "GEMINI.md"), malformedLegacyBlock("# Gemini Rules"))
+		writeMigrateFile(t, filepath.Join(repo, "CLAUDE.md"), malformedLegacyBlock("# Claude Rules"))
 		if _, _, err := installer.MigrateLegacyRepo(ctx, repo, false, false); err == nil {
 			t.Fatal("expected MarkerError on malformed legacy in migrateLegacyRuleMarkers")
 		}
@@ -1061,8 +1060,8 @@ func TestDualMarkerUpsertAndUninstallAcrossAllInstallerSinks(t *testing.T) {
 				// 4. migrateLegacyRuleMarkers
 				repoRule := t.TempDir()
 				writeMigrateFile(t, filepath.Join(repoRule, config.ConfigFilename), "[maldrek]\nprofile = \"standard\"\nharnesses = [\"codex\"]\n")
-				rawRule := mc.body("# Gemini Rules")
-				rulePath := filepath.Join(repoRule, "GEMINI.md")
+				rawRule := mc.body("# Claude Rules")
+				rulePath := filepath.Join(repoRule, "CLAUDE.md")
 				writeMigrateFile(t, rulePath, rawRule)
 				if _, _, err := installer.MigrateLegacyRepo(ctx, repoRule, false, false); err == nil {
 					t.Errorf("migrateLegacyRuleMarkers: expected MarkerError on %s legacy-only", mc.name)
@@ -1278,7 +1277,7 @@ func TestFindLegacyDocReferencesAndKitSourceRepo(t *testing.T) {
 		writeMigrateFile(t, filepath.Join(repo, "CHANGELOG.md"), "# Changelog\nMigrated from stewardkit.\n")
 		writeMigrateFile(t, filepath.Join(repo, "README.md"), "# App\nRuns steward-orchestrate.\n")
 		// Managed block contains stewardkit (must be stripped), unmanaged prose has 0 refs -> no hit.
-		writeMigrateFile(t, filepath.Join(repo, "GEMINI.md"),
+		writeMigrateFile(t, filepath.Join(repo, "CLAUDE.md"),
 			"# Clean Rules\n"+markers.StartMarker+"\nstewardkit inside managed block\n"+markers.EndMarker+"\n")
 		// Managed block clean, unmanaged prose has 1 ref -> 1 hit.
 		writeMigrateFile(t, filepath.Join(repo, "AGENTS.md"),
@@ -1297,7 +1296,7 @@ func TestFindLegacyDocReferencesAndKitSourceRepo(t *testing.T) {
 				t.Errorf("missing expected legacy doc hit %q in:\n%s", want, joined)
 			}
 		}
-		for _, forbid := range []string{"CHANGELOG.md", "archive/", "GEMINI.md"} {
+		for _, forbid := range []string{"CHANGELOG.md", "archive/", "CLAUDE.md"} {
 			if strings.Contains(joined, forbid) {
 				t.Errorf("unexpected skipped file %q in:\n%s", forbid, joined)
 			}

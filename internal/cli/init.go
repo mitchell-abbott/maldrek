@@ -37,7 +37,6 @@ func findDetectConflicts(flags *pflag.FlagSet) []string {
 	}
 	checks := []check{
 		{"--harnesses", []string{"harnesses"}},
-		{"--antigravity-file", []string{"antigravity-file"}},
 		{"--junie-legacy-guidelines", []string{"junie-legacy-guidelines"}},
 		{"--copilot-apply-to", []string{"copilot-apply-to"}},
 		{"--profile", []string{"profile"}},
@@ -96,7 +95,6 @@ func yesNo(v bool) string {
 func (a *App) newInitCommand() *cobra.Command {
 	var (
 		harnessesFlag         []string
-		antigravityFile       string
 		junieLegacyGuidelines bool
 		copilotApplyTo        string
 		profile               string
@@ -301,7 +299,6 @@ func (a *App) newInitCommand() *cobra.Command {
 			if flags.Changed("harnesses") {
 				opts.Harnesses = flattenCSV(harnessesFlag)
 			}
-			applyChangedFlag(flags, "antigravity-file", antigravityFile, &opts.AntigravityFile)
 			applyChangedFlag(flags, "copilot-apply-to", copilotApplyTo, &opts.CopilotApplyTo)
 			applyChangedFlag(flags, "orchestration-mode", orchestrationMode, &opts.OrchestrationMode)
 			applyChangedBoolPair(flags, "require-specialist-skills", requireSpecialists, "no-require-specialist-skills", noRequireSpecialists, &opts.RequireSpecialistSkills)
@@ -425,7 +422,6 @@ func (a *App) newInitCommand() *cobra.Command {
 	}
 
 	cmd.Flags().StringArrayVar(&harnessesFlag, "harnesses", nil, fmt.Sprintf("Enabled harnesses ('all' or any of: %s).", strings.Join(config.ValidHarnesses, ", ")))
-	cmd.Flags().StringVar(&antigravityFile, "antigravity-file", "AGENTS.md", "Antigravity repo rule file (default: AGENTS.md).")
 	cmd.Flags().BoolVar(&junieLegacyGuidelines, "junie-legacy-guidelines", false, "Also manage legacy .junie/guidelines.md.")
 	cmd.Flags().StringVar(&copilotApplyTo, "copilot-apply-to", "**", "applyTo glob for .github/instructions/maldrek.instructions.md (default: **).")
 	cmd.Flags().StringVar(&profile, "profile", "standard", "Workflow profile preset (light, standard, strict; default: standard).")

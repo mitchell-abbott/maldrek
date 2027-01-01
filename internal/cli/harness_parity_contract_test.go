@@ -28,7 +28,7 @@ import (
 )
 
 // TestUniversalHarnessParityContract is the permanent CI-blocking repo-wide
-// contract pinning 1:1 parity across all 19 canonical coding harnesses in every
+// contract pinning 1:1 parity across all 17 canonical coding harnesses in every
 // StewardKit subsystem (registry, global paths, detection, global install/doctor,
 // repo sync/canonical rules, skills discovery, runtime hooks, CLI help/flags,
 // and an AST lock banning unlinked hardcoded harness lists in production code).
@@ -37,11 +37,11 @@ func TestUniversalHarnessParityContract(t *testing.T) {
 
 	specs := harnesses.AllSpecs()
 	canonIDs := harnesses.CanonicalIDs()
-	if len(specs) != 19 {
-		t.Fatalf("harnesses.AllSpecs() = %d, want 19", len(specs))
+	if len(specs) != 17 {
+		t.Fatalf("harnesses.AllSpecs() = %d, want 17", len(specs))
 	}
-	if len(canonIDs) != 19 {
-		t.Fatalf("harnesses.CanonicalIDs() = %d, want 19", len(canonIDs))
+	if len(canonIDs) != 17 {
+		t.Fatalf("harnesses.CanonicalIDs() = %d, want 17", len(canonIDs))
 	}
 
 	assertExactOrder := func(t *testing.T, label string, got, want []string) {
@@ -121,7 +121,7 @@ func TestUniversalHarnessParityContract(t *testing.T) {
 			}
 		}
 
-		// Verify live global & repo detection across every one of the 19 harnesses.
+		// Verify live global & repo detection across every one of the 17 harnesses.
 		for _, spec := range specs {
 			spec := spec
 			t.Run(spec.ID, func(t *testing.T) {
@@ -411,7 +411,7 @@ func TestUniversalHarnessParityContract(t *testing.T) {
 			})
 		}
 
-		// Verify nil Harnesses scans all 19 canonical harnesses in order.
+		// Verify nil Harnesses scans all 17 canonical harnesses in order.
 		allInv, err := skills.DiscoverSkills(ctx, skills.DiscoverOptions{
 			HomeDir:  t.TempDir(),
 			Env:      map[string]string{},
@@ -422,7 +422,7 @@ func TestUniversalHarnessParityContract(t *testing.T) {
 		}
 		assertExactOrder(t, "DiscoverSkills(all).HarnessesScanned", allInv.HarnessesScanned, canonIDs)
 
-		// Verify PromoteTailoredSkill (Target: "global", DryRun: true) supports all 19 harnesses.
+		// Verify PromoteTailoredSkill (Target: "global", DryRun: true) supports all 17 harnesses.
 		promRepo := t.TempDir()
 		promHome := t.TempDir()
 		srcSkillPath := filepath.Join(promRepo, "SKILL.md")
@@ -479,7 +479,7 @@ func TestUniversalHarnessParityContract(t *testing.T) {
 			DryRun:     true,
 		})
 		if err != nil {
-			t.Fatalf("PromoteTailoredSkill(all 19 harnesses) failed: %v", err)
+			t.Fatalf("PromoteTailoredSkill(all 17 harnesses) failed: %v", err)
 		}
 		promotedHarnesses := make(map[string]bool, len(promRes.Actions))
 		for _, act := range promRes.Actions {
@@ -569,8 +569,8 @@ func TestUniversalHarnessParityContract(t *testing.T) {
 		assertExactOrder(t, "hooks.HarnessHookRegistry", regIDs, canonIDs)
 		assertExactOrder(t, "hooks.SupportedHookHarnesses", hooks.SupportedHookHarnesses(), wantSupportedHarnesses)
 		assertExactOrder(t, "hooks.SupportedHookFormats", hooks.SupportedHookFormats(), wantSupportedFormats)
-		// Item 8 Defense #9: verify exact 13 hooked + 6 hookless harness split (native Git hooks enforce workflow state on hookless harnesses).
-		wantHookless := []string{"amp", "deepseek", "goose", "opencode", "pi", "roo"}
+		// Item 10.2: verify exact 15 hooked + 2 hookless harness split (native Git hooks enforce workflow state on hookless harnesses).
+		wantHookless := []string{"deepseek", "goose"}
 		var gotHookless []string
 		for _, capEntry := range reg {
 			if capEntry.Status == hooks.HarnessHookNotApplicable {
@@ -578,12 +578,12 @@ func TestUniversalHarnessParityContract(t *testing.T) {
 			}
 		}
 		sort.Strings(gotHookless)
-		if len(wantSupportedHarnesses) != 13 {
-			t.Errorf("supported hooked harness count = %d, want 13", len(wantSupportedHarnesses))
+		if len(wantSupportedHarnesses) != 15 {
+			t.Errorf("supported hooked harness count = %d, want 15", len(wantSupportedHarnesses))
 		}
-		assertExactOrder(t, "hookless_harnesses_defense9", gotHookless, wantHookless)
+		assertExactOrder(t, "hookless_harnesses_item_10_2", gotHookless, wantHookless)
 
-		// Item 8.3: verify exact 19-harness CompactionStrategy & SubagentLedgerPersist parity.
+		// Item 10.2: verify exact 17-harness CompactionStrategy & SubagentLedgerPersist parity.
 		compCounts := make(map[hooks.CompactionStrategy]int)
 		subagentPersist := 0
 		for _, capEntry := range reg {
@@ -593,14 +593,14 @@ func TestUniversalHarnessParityContract(t *testing.T) {
 			}
 		}
 		if compCounts[hooks.CompactionPreInvocationDetector] != 1 ||
-			compCounts[hooks.CompactionNativePreCompact] != 4 ||
-			compCounts[hooks.CompactionSubagentLedgerOnly] != 6 ||
-			compCounts[hooks.CompactionRuleOnly] != 2 ||
-			compCounts[hooks.CompactionNotApplicable] != 6 {
-			t.Errorf("compaction strategy counts = %+v, want 1/4/6/2/6", compCounts)
+			compCounts[hooks.CompactionNativePreCompact] != 6 ||
+			compCounts[hooks.CompactionSubagentLedgerOnly] != 7 ||
+			compCounts[hooks.CompactionRuleOnly] != 1 ||
+			compCounts[hooks.CompactionNotApplicable] != 2 {
+			t.Errorf("compaction strategy counts = %+v, want 1/6/7/1/2", compCounts)
 		}
-		if subagentPersist != 11 || len(hooks.SubagentLedgerHarnesses()) != 11 || len(hooks.NativeCompactionHarnesses()) != 4 {
-			t.Errorf("subagentPersist=%d SubagentLedgerHarnesses=%d NativeCompactionHarnesses=%d, want 11/11/4",
+		if subagentPersist != 14 || len(hooks.SubagentLedgerHarnesses()) != 14 || len(hooks.NativeCompactionHarnesses()) != 6 {
+			t.Errorf("subagentPersist=%d SubagentLedgerHarnesses=%d NativeCompactionHarnesses=%d, want 14/14/6",
 				subagentPersist, len(hooks.SubagentLedgerHarnesses()), len(hooks.NativeCompactionHarnesses()))
 		}
 	})
@@ -709,15 +709,15 @@ func TestUniversalHarnessParityContract(t *testing.T) {
 		// Self-test: prove our AST scanner catches slice literals, struct-slice literals, and switch statements enumerating >= 3 harness IDs.
 		syntheticSrc := `package synthetic
 type row struct { id string }
-var badSlice = []string{"claude", "cursor", "windsurf"}
-var badStructSlice = []row{{id: "claude"}, {id: "cursor"}, {id: "windsurf"}}
+var badSlice = []string{"claude", "cursor", "devin"}
+var badStructSlice = []row{{id: "claude"}, {id: "cursor"}, {id: "devin"}}
 func badSwitch(h string) int {
 	switch h {
 	case "claude":
 		return 1
 	case "cursor":
 		return 2
-	case "windsurf":
+	case "devin":
 		return 3
 	default:
 		return 0
@@ -738,12 +738,13 @@ func badSwitch(h string) int {
 		// 1:1 registry-tested dispatchers. Every other production Go file under
 		// cmd/, internal/, and tools/ MUST derive harness lists from these registries.
 		allowlistedFiles := map[string]string{
-			"internal/harnesses/harnesses.go":     "canonical 19-harness Spec registry and OS-specific path switches",
+			"internal/harnesses/harnesses.go":     "canonical 17-harness Spec registry and OS-specific path switches",
 			"internal/config/schema.go":           "config.ValidHarnesses (locked 1:1 to harnesses.CanonicalIDs) and HistoricalDefaultHarnessSets migration table",
-			"internal/hooks/harness_registry.go":  "canonical 19-harness runtime hook capability registry (locked 1:1 to harnesses.AllSpecs)",
-			"internal/hooks/harness_install.go":   "per-harness hook settings dispatcher tested 1:1 across all 13 supported harnesses",
-			"internal/hooks/guard_antigravity.go": "wire-format payload normalizer and output formatter tested 1:1 across all 13 supported formats",
-			"internal/hooks/compact.go":           "compact-reminder wire-format formatter tested 1:1 across all 13 supported formats",
+			"internal/hooks/harness_registry.go":  "canonical 17-harness runtime hook capability registry (locked 1:1 to harnesses.AllSpecs)",
+			"internal/hooks/harness_install.go":   "per-harness hook settings dispatcher tested 1:1 across all 15 supported harnesses",
+			"internal/hooks/harness_plugins.go":   "TypeScript/JS sentinel-guarded hook plugin generator for opencode, pi, and amp",
+			"internal/hooks/guard_antigravity.go": "wire-format payload normalizer and output formatter tested 1:1 across all 15 supported formats",
+			"internal/hooks/compact.go":           "compact-reminder wire-format formatter tested 1:1 across all 15 supported formats",
 		}
 
 		root := repoRootForContractTest(t)

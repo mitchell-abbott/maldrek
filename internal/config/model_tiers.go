@@ -599,9 +599,17 @@ func ParseTierMapRaw(raw any) (map[string]HarnessTierMap, error) {
 	}
 	sort.Strings(harnesses)
 
+	_, hasDevin := rootMap["devin"]
 	out := make(map[string]HarnessTierMap, len(harnesses))
 	for _, h := range harnesses {
-		if !slices.Contains(ValidHarnesses, h) {
+		if _, retired := RetiredHarnessReason(h); retired {
+			continue
+		}
+		canonical := ResolveHarnessAlias(h)
+		if canonical != h && hasDevin {
+			continue
+		}
+		if !slices.Contains(ValidHarnesses, canonical) {
 			return nil, newConfigError(
 				"unknown harness %q in specialists.tier_map; allowed values: %s",
 				prescreens.RedactSecretsInText(h),
@@ -687,7 +695,7 @@ func ParseTierMapRaw(raw any) (map[string]HarnessTierMap, error) {
 		// All tier lists, domain counts, domain keys, and domain model lists were
 		// already validated above; skip redundant hm.Validate(h).
 		if !hm.IsEmpty() {
-			out[h] = hm
+			out[canonical] = hm
 		}
 	}
 	if len(out) == 0 {
@@ -728,9 +736,17 @@ func ValidateTierMap(tm map[string]HarnessTierMap) (map[string]HarnessTierMap, e
 		harnesses = append(harnesses, h)
 	}
 	sort.Strings(harnesses)
+	_, hasDevin := tm["devin"]
 	out := make(map[string]HarnessTierMap, len(harnesses))
 	for _, h := range harnesses {
-		if !slices.Contains(ValidHarnesses, h) {
+		if _, retired := RetiredHarnessReason(h); retired {
+			continue
+		}
+		canonical := ResolveHarnessAlias(h)
+		if canonical != h && hasDevin {
+			continue
+		}
+		if !slices.Contains(ValidHarnesses, canonical) {
 			return nil, newConfigError(
 				"unknown harness %q in specialists.tier_map; allowed values: %s",
 				prescreens.RedactSecretsInText(h),
@@ -738,11 +754,11 @@ func ValidateTierMap(tm map[string]HarnessTierMap) (map[string]HarnessTierMap, e
 			)
 		}
 		hm := tm[h].Clone()
-		if err := hm.Validate(h); err != nil {
+		if err := hm.Validate(canonical); err != nil {
 			return nil, err
 		}
 		if !hm.IsEmpty() {
-			out[h] = hm
+			out[canonical] = hm
 		}
 	}
 	if len(out) == 0 {

@@ -525,8 +525,8 @@ func TestCheckDocsParity_SpecialistRoutingInventoryCounts(t *testing.T) {
 	}
 
 	schemaKeys := collectAllConfigSchemaKeys()
-	if len(schemaKeys) != 82 {
-		t.Errorf("collectAllConfigSchemaKeys() len = %d, want 82: %v", len(schemaKeys), schemaKeys)
+	if len(schemaKeys) != 81 {
+		t.Errorf("collectAllConfigSchemaKeys() len = %d, want 81: %v", len(schemaKeys), schemaKeys)
 	}
 	for _, want := range []string{
 		"hygiene.auto_clean_on_delivery",

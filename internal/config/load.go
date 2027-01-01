@@ -1918,7 +1918,6 @@ func resolveGlobalConfig(ctx context.Context, repoDir string, opts LoadOptions) 
 		OrchestrationMode:       orchMode,
 		RequireSpecialistSkills: reqSpec,
 		Harnesses:               slices.Clone(ValidHarnesses),
-		AntigravityFile:         "AGENTS.md",
 		JunieLegacyGuidelines:   false,
 		CopilotApplyTo:          "**",
 		Git:                     gitCfg,
@@ -1945,7 +1944,6 @@ func resolveGlobalConfig(ctx context.Context, repoDir string, opts LoadOptions) 
 		"orchestration_mode":                         srcIf(uWK, "orchestration_mode", "user", "profile"),
 		"require_specialist_skills":                  srcIf(uWK, "require_specialist_skills", "user", "profile"),
 		"harnesses":                                  "default",
-		"antigravity_file":                           "default",
 		"junie_legacy_guidelines":                    "default",
 		"copilot_apply_to":                           "default",
 		"git.default_branch":                         "default",
@@ -2357,7 +2355,6 @@ type projectLayeredValues struct {
 
 type projectCoreFields struct {
 	harnesses             []string
-	antigravityFile       string
 	junieLegacyGuidelines bool
 	copilotApplyTo        string
 }
@@ -2720,7 +2717,6 @@ func parseProjectTestsAndSpecialists(
 func parseProjectCoreSection(wk map[string]any) (projectCoreFields, error) {
 	core := projectCoreFields{
 		harnesses:             slices.Clone(ValidHarnesses),
-		antigravityFile:       "AGENTS.md",
 		junieLegacyGuidelines: false,
 		copilotApplyTo:        "**",
 	}
@@ -2732,7 +2728,6 @@ func parseProjectCoreSection(wk map[string]any) (projectCoreFields, error) {
 		core.harnesses = harnesses
 	}
 	if err := firstError(
-		parseOptionalEnumStringField(wk, "antigravity_file", "antigravity_file", ValidAntigravityFiles, &core.antigravityFile),
 		parseOptionalField(wk, "junie_legacy_guidelines", "junie_legacy_guidelines", parseBoolStrict, &core.junieLegacyGuidelines),
 		parseOptionalStringFieldWithErr(wk, "copilot_apply_to", "copilot_apply_to", "copilot_apply_to must be a non-empty string", &core.copilotApplyTo),
 	); err != nil {
@@ -2751,7 +2746,6 @@ func buildProjectConfigSources(
 		"orchestration_mode":                         layered.srcOrch,
 		"require_specialist_skills":                  layered.srcRequireSpec,
 		"harnesses":                                  srcIf(tables.wk, "harnesses", "shared", "default"),
-		"antigravity_file":                           srcIf(tables.wk, "antigravity_file", "shared", "default"),
 		"junie_legacy_guidelines":                    srcIf(tables.wk, "junie_legacy_guidelines", "shared", "default"),
 		"copilot_apply_to":                           srcIf(tables.wk, "copilot_apply_to", "shared", "default"),
 		"git.default_branch":                         srcIf(tables.git, "default_branch", "shared", "default"),
@@ -2882,7 +2876,6 @@ func parseProjectConfigTOMLMap(data map[string]any, cfgFile string, userData *Us
 		OrchestrationMode:       layered.orchMode,
 		RequireSpecialistSkills: layered.requireSpecialistSkills,
 		Harnesses:               core.harnesses,
-		AntigravityFile:         core.antigravityFile,
 		JunieLegacyGuidelines:   core.junieLegacyGuidelines,
 		CopilotApplyTo:          core.copilotApplyTo,
 		Git:                     gitCfg,

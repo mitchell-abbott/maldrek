@@ -237,7 +237,7 @@ harnesses = ["antigravity", "claude", "codex", "copilot", "junie"]
 		if err := json.Unmarshal([]byte(jsonOut), &listRes); err != nil {
 			t.Fatalf("invalid hooks harness list JSON: %v\n%s", err, jsonOut)
 		}
-		if !listRes.OK || len(listRes.Harnesses) != 19 || listRes.SupportedCount != 13 || listRes.NotApplicableCount != 6 {
+		if !listRes.OK || len(listRes.Harnesses) != 17 || listRes.SupportedCount != 15 || listRes.NotApplicableCount != 2 {
 			t.Errorf("unexpected hooks harness list summary: ok=%v total=%d supported=%d not_applicable=%d",
 				listRes.OK, len(listRes.Harnesses), listRes.SupportedCount, listRes.NotApplicableCount)
 		}
@@ -281,7 +281,7 @@ harnesses = ["antigravity", "claude", "codex", "copilot", "junie"]
 			"hooks", "harness", "install",
 			"--repo", repo,
 			"--home", customHome,
-			"--harness", "opencode",
+			"--harness", "deepseek",
 			"--json",
 		)
 		if c != 1 {
@@ -289,7 +289,76 @@ harnesses = ["antigravity", "claude", "codex", "copilot", "junie"]
 		}
 		var naErr map[string]any
 		if err := json.Unmarshal([]byte(naOut), &naErr); err != nil || naErr["ok"] != false {
-			t.Errorf("expected ok:false JSON error for opencode, got %q", naOut)
+			t.Errorf("expected ok:false JSON error for deepseek, got %q", naOut)
+		}
+
+		// Removed harnesses (roo, gemini) fail closed with actionable error mentioning removal.
+		for _, removed := range []string{"roo", "gemini"} {
+			rc, rOut, _ := runCLI(t, nil,
+				"hooks", "harness", "install",
+				"--repo", repo,
+				"--home", customHome,
+				"--harness", removed,
+				"--json",
+			)
+			if rc != 1 {
+				t.Errorf("removed harness %s install exit = %d, want 1 (out=%s)", removed, rc, rOut)
+			}
+			var rErr map[string]any
+			if err := json.Unmarshal([]byte(rOut), &rErr); err != nil || rErr["ok"] != false {
+				t.Errorf("expected ok:false JSON error for removed harness %s, got %q", removed, rOut)
+			}
+			if !strings.Contains(strings.ToLower(rOut), "removed") {
+				t.Errorf("expected actionable removed message for %s, got %q", removed, rOut)
+			}
+		}
+
+		// Legacy windsurf alias resolves cleanly to devin for hooks harness install/check.
+		wsRepo := t.TempDir()
+		wsInst := runCLIJSONOK(t, "hooks harness install windsurf alias",
+			"hooks", "harness", "install",
+			"--repo", wsRepo,
+			"--home", customHome,
+			"--harness", "windsurf",
+			"--json",
+		)
+		if wsInst["harness"] != "devin" {
+			t.Errorf("windsurf alias install harness = %v, want devin", wsInst["harness"])
+		}
+		wsChk := runCLIJSONOK(t, "hooks harness check windsurf alias",
+			"hooks", "harness", "check",
+			"--repo", wsRepo,
+			"--home", customHome,
+			"--harness", "windsurf",
+			"--json",
+		)
+		if wsChk["harness"] != "devin" || wsChk["ok"] != true {
+			t.Errorf("windsurf alias check = %+v, want harness=devin ok=true", wsChk)
+		}
+
+		// TS plugin harnesses (opencode, pi, amp) install and check cleanly.
+		for _, pluginHarness := range []string{"opencode", "pi", "amp"} {
+			pRepo := t.TempDir()
+			pInst := runCLIJSONOK(t, "hooks harness install "+pluginHarness,
+				"hooks", "harness", "install",
+				"--repo", pRepo,
+				"--home", customHome,
+				"--harness", pluginHarness,
+				"--json",
+			)
+			if pInst["harness"] != pluginHarness {
+				t.Errorf("install %s harness = %v, want %s", pluginHarness, pInst["harness"], pluginHarness)
+			}
+			pChk := runCLIJSONOK(t, "hooks harness check "+pluginHarness,
+				"hooks", "harness", "check",
+				"--repo", pRepo,
+				"--home", customHome,
+				"--harness", pluginHarness,
+				"--json",
+			)
+			if pChk["harness"] != pluginHarness || pChk["ok"] != true {
+				t.Errorf("check %s = %+v, want harness=%s ok=true", pluginHarness, pChk, pluginHarness)
+			}
 		}
 	})
 
@@ -316,8 +385,8 @@ harnesses = ["antigravity", "claude", "codex", "copilot", "junie"]
 				wantVal:   "deny",
 			},
 			{
-				format:    "windsurf",
-				stdinJSON: `{"agent_action_name":"pre_run_command","tool_info":{"command_line":"git push --force origin main"}}`,
+				format:    "devin",
+				stdinJSON: `{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push --force origin main"}}`,
 				wantCode:  2,
 				wantKey:   "decision",
 				wantVal:   "deny",
@@ -334,13 +403,6 @@ harnesses = ["antigravity", "claude", "codex", "copilot", "junie"]
 				stdinJSON: `{"hookEventName":"preToolUse","toolName":"bash","toolArgs":"{\"command\":\"git push --force origin main\"}"}`,
 				wantCode:  0,
 				wantKey:   "permissionDecision",
-				wantVal:   "deny",
-			},
-			{
-				format:    "gemini",
-				stdinJSON: `{"hook_event_name":"BeforeTool","tool_name":"run_shell_command","tool_input":{"command":"git push --force origin main"}}`,
-				wantCode:  0,
-				wantKey:   "decision",
 				wantVal:   "deny",
 			},
 			{
@@ -369,7 +431,7 @@ harnesses = ["antigravity", "claude", "codex", "copilot", "junie"]
 			}
 		}
 
-		for _, fmtName := range []string{"gemini", "copilot", "cline", "codex", "cursor"} {
+		for _, fmtName := range []string{"devin", "copilot", "cline", "codex", "cursor", "opencode", "pi", "amp"} {
 			cApp := &cli.App{Stdin: strings.NewReader(`{}`)}
 			c, cOut, cErr := runCLI(t, cApp, "hooks", "compact-reminder", repo, "--home", customHome, "--event", "SessionStart", "--format", fmtName, "--json")
 			if c != 0 {
@@ -383,11 +445,11 @@ harnesses = ["antigravity", "claude", "codex", "copilot", "junie"]
 		}
 	})
 
-	t.Run("w4c_r1_2_windsurf_tool_info_cwd_guard_and_compact", func(t *testing.T) {
+	t.Run("w4c_r1_2_devin_cwd_guard_and_compact", func(t *testing.T) {
 		t.Parallel()
 		wsTmp := makeTempDirResolved(t)
 		wsHome := filepath.Join(wsTmp, "home")
-		wsRepo := filepath.Join(wsTmp, "windsurf-project-repo")
+		wsRepo := filepath.Join(wsTmp, "devin-project-repo")
 		if err := os.MkdirAll(wsHome, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -397,22 +459,22 @@ profile = "strict"
 orchestration_mode = "single-agent"
 
 [maldrek.bar]
-protected_files = ["docs/intent.md", "windsurf_custom_protected.txt"]
+protected_files = ["docs/intent.md", "devin_custom_protected.txt"]
 `)
 		writeFixtureFile(t, wsRepo, "docs/intent.md", "# Intent\n")
-		writeFixtureFile(t, wsRepo, "windsurf_custom_protected.txt", "locked\n")
+		writeFixtureFile(t, wsRepo, "devin_custom_protected.txt", "locked\n")
 		initGitFixture(t, wsRepo, "main")
 		runGitFixture(t, wsRepo, "add", "-A")
 		runGitFixture(t, wsRepo, "commit", "-m", "initial")
-		runGitFixture(t, wsRepo, "checkout", "-b", "feat/windsurf-tool-info-cwd-pin")
+		runGitFixture(t, wsRepo, "checkout", "-b", "feat/devin-cwd-pin")
 
-		// No --repo or positional repo arg: CLI must resolve wsRepo from Windsurf tool_info.cwd,
-		// not shadow it with "." (internal/cli).
-		for _, targetFile := range []string{"docs/intent.md", "windsurf_custom_protected.txt"} {
+		// No --repo or positional repo arg: CLI must resolve wsRepo from Devin cwd.
+		for _, targetFile := range []string{"docs/intent.md", "devin_custom_protected.txt"} {
 			payloadBytes, err := json.Marshal(map[string]any{
-				"agent_action_name": "pre_write_code",
-				"tool_info": map[string]any{
-					"cwd":       wsRepo,
+				"hook_event_name": "PreToolUse",
+				"cwd":             wsRepo,
+				"tool_name":       "Write",
+				"tool_input": map[string]any{
 					"file_path": targetFile,
 				},
 			})
@@ -420,44 +482,42 @@ protected_files = ["docs/intent.md", "windsurf_custom_protected.txt"]
 				t.Fatal(err)
 			}
 			gApp := &cli.App{Stdin: bytes.NewReader(payloadBytes)}
-			c, gOut, gErr := runCLI(t, gApp, "hooks", "guard", "--event", "PreToolUse", "--format", "windsurf", "--home", wsHome)
+			c, gOut, gErr := runCLI(t, gApp, "hooks", "guard", "--event", "PreToolUse", "--format", "devin", "--home", wsHome)
 			if c != 2 {
-				t.Fatalf("windsurf guard(%s) via tool_info.cwd exit = %d, want 2 (out=%s err=%s)", targetFile, c, gOut, gErr)
+				t.Fatalf("devin guard(%s) via cwd exit = %d, want 2 (out=%s err=%s)", targetFile, c, gOut, gErr)
 			}
 			var decoded map[string]any
 			if err := json.Unmarshal([]byte(gOut), &decoded); err != nil {
-				t.Fatalf("windsurf guard(%s) invalid JSON: %v\n%s", targetFile, err, gOut)
+				t.Fatalf("devin guard(%s) invalid JSON: %v\n%s", targetFile, err, gOut)
 			}
 			if decoded["decision"] != "deny" {
-				t.Errorf("windsurf guard(%s) decision = %v, want deny (out=%s)", targetFile, decoded["decision"], gOut)
+				t.Errorf("devin guard(%s) decision = %v, want deny (out=%s)", targetFile, decoded["decision"], gOut)
 			}
 			if !strings.Contains(gOut, targetFile) {
-				t.Errorf("windsurf guard(%s) expected target path in reason, got %s", targetFile, gOut)
+				t.Errorf("devin guard(%s) expected target path in reason, got %s", targetFile, gOut)
 			}
 		}
 
-		// compact-reminder without --repo must also resolve wsRepo via Windsurf tool_info.cwd.
+		// compact-reminder without --repo must also resolve wsRepo via Devin cwd.
 		compactStdin, err := json.Marshal(map[string]any{
-			"agent_action_name": "pre_compact",
-			"tool_info": map[string]any{
-				"cwd": wsRepo,
-			},
+			"hook_event_name": "PreCompact",
+			"cwd":             wsRepo,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		cApp := &cli.App{Stdin: bytes.NewReader(compactStdin)}
-		c, cOut, cErr := runCLI(t, cApp, "hooks", "compact-reminder", "--event", "PreCompact", "--format", "windsurf", "--home", wsHome)
+		c, cOut, cErr := runCLI(t, cApp, "hooks", "compact-reminder", "--event", "PreCompact", "--format", "devin", "--home", wsHome)
 		if c != 0 {
-			t.Fatalf("windsurf compact-reminder via tool_info.cwd exit = %d, want 0 (out=%s err=%s)", c, cOut, cErr)
+			t.Fatalf("devin compact-reminder via cwd exit = %d, want 0 (out=%s err=%s)", c, cOut, cErr)
 		}
 		var cDecoded map[string]any
 		if err := json.Unmarshal([]byte(cOut), &cDecoded); err != nil {
-			t.Fatalf("windsurf compact-reminder invalid JSON: %v\n%s", err, cOut)
+			t.Fatalf("devin compact-reminder invalid JSON: %v\n%s", err, cOut)
 		}
 		addCtx, _ := cDecoded["additionalContext"].(string)
-		if !strings.Contains(addCtx, "feat/windsurf-tool-info-cwd-pin") || !strings.Contains(addCtx, "standard") {
-			t.Errorf("windsurf compact-reminder did not resolve project repo via tool_info.cwd; additionalContext=%q", addCtx)
+		if !strings.Contains(addCtx, "feat/devin-cwd-pin") || !strings.Contains(addCtx, "strict") {
+			t.Errorf("devin compact-reminder did not resolve project repo via cwd; additionalContext=%q", addCtx)
 		}
 	})
 
@@ -629,11 +689,11 @@ protected_files = ["docs/intent.md", "cwd_fallback_locked.txt"]
 			return nil, false
 		}
 
-		// 1. Default install-global installs user-level hooks for claude, skips copilot (repo-only) and opencode (not applicable).
+		// 1. Default install-global installs user-level hooks for claude, skips copilot (repo-only) and deepseek (not applicable).
 		igHome := t.TempDir()
 		payload := runCLIJSONOK(t, "install-global default hooks",
 			"install-global", "--mode", "copy",
-			"--harnesses", "claude,copilot,opencode",
+			"--harnesses", "claude,copilot,deepseek",
 			"--home", igHome, "--json",
 		)
 		actions, _ := payload["actions"].([]any)
@@ -643,8 +703,8 @@ protected_files = ["docs/intent.md", "cwd_fallback_locked.txt"]
 		if copAct, ok := findAction(actions, "copilot", "hooks:skip"); !ok || !strings.Contains(copAct["detail"].(string), "repo-level hooks only") {
 			t.Errorf("expected copilot hooks:skip (repo-level hooks only), got %+v", copAct)
 		}
-		if ocAct, ok := findAction(actions, "opencode", "hooks:skip"); !ok || !strings.Contains(ocAct["detail"].(string), "not applicable") {
-			t.Errorf("expected opencode hooks:skip (not applicable), got %+v", ocAct)
+		if dsAct, ok := findAction(actions, "deepseek", "hooks:skip"); !ok || !strings.Contains(dsAct["detail"].(string), "not applicable") {
+			t.Errorf("expected deepseek hooks:skip (not applicable), got %+v", dsAct)
 		}
 		claudeSettings := filepath.Join(igHome, ".claude", "settings.json")
 		if _, err := os.Stat(claudeSettings); err != nil {
@@ -663,7 +723,7 @@ protected_files = ["docs/intent.md", "cwd_fallback_locked.txt"]
 		// Re-running reports hooks:up_to_date for claude.
 		rerun := runCLIJSONOK(t, "install-global default hooks rerun",
 			"install-global", "--mode", "copy",
-			"--harnesses", "claude,copilot,opencode",
+			"--harnesses", "claude,copilot,deepseek",
 			"--home", igHome, "--json",
 		)
 		rerunActions, _ := rerun["actions"].([]any)
@@ -675,7 +735,7 @@ protected_files = ["docs/intent.md", "cwd_fallback_locked.txt"]
 		dryHome := t.TempDir()
 		dryPayload := runCLIJSONOK(t, "install-global dry-run hooks",
 			"install-global", "--mode", "copy",
-			"--harnesses", "claude,copilot,opencode",
+			"--harnesses", "claude,copilot,deepseek",
 			"--home", dryHome, "--dry-run", "--json",
 		)
 		dryActions, _ := dryPayload["actions"].([]any)
@@ -778,11 +838,11 @@ protected_files = ["docs/intent.md", "cwd_fallback_locked.txt"]
 			return nil, false
 		}
 
-		// 1. Git repo: installs native Git hooks + claude + copilot repo hooks, skips opencode.
+		// 1. Git repo: installs native Git hooks + claude + copilot repo hooks, skips deepseek.
 		gitRepo := makeTempDirResolved(t)
 		initGitFixture(t, gitRepo, "main")
 		payload := runCLIJSONOK(t, "init default hooks git repo",
-			"init", gitRepo, "--harnesses", "claude,copilot,opencode", "--json",
+			"init", gitRepo, "--harnesses", "claude,copilot,deepseek", "--json",
 		)
 		haList, _ := payload["hook_actions"].([]any)
 		if gitAct, ok := findHookAction(haList, "git", "", "git-hooks", "installed"); !ok {
@@ -814,8 +874,8 @@ protected_files = ["docs/intent.md", "cwd_fallback_locked.txt"]
 				t.Errorf("CheckHarnessHooks(%s, repo) = %+v (err=%v), want OK=true Action=up_to_date", h, chk, err)
 			}
 		}
-		if ocAct, ok := findHookAction(haList, "harness", "opencode", "", "skipped"); !ok || !strings.Contains(ocAct["detail"].(string), "not applicable") {
-			t.Errorf("expected opencode skipped (not applicable), got %+v", ocAct)
+		if dsAct, ok := findHookAction(haList, "harness", "deepseek", "", "skipped"); !ok || !strings.Contains(dsAct["detail"].(string), "not applicable") {
+			t.Errorf("expected deepseek skipped (not applicable), got %+v", dsAct)
 		}
 		// DH-R1-4: clean init --json always emits non-nil empty warnings array [].
 		if cleanWarnings, ok := payload["warnings"].([]any); !ok || len(cleanWarnings) != 0 {

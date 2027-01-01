@@ -6,7 +6,6 @@ profile = "strict"
 orchestration_mode = "auto"
 require_specialist_skills = true
 harnesses = "all"
-antigravity_file = "AGENTS.md"
 junie_legacy_guidelines = false
 copilot_apply_to = "**"
 

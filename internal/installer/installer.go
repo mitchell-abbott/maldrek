@@ -262,16 +262,13 @@ func NormalizeHarnesses(raw []string) ([]string, error) {
 	out := make([]string, 0, len(cleaned))
 	seen := make(map[string]bool, len(cleaned))
 	for _, p := range cleaned {
-		if !slices.Contains(config.ValidHarnesses, p.norm) {
-			return nil, fmt.Errorf(
-				"unknown harness %q; allowed values: %s",
-				prescreens.RedactSecretsInText(p.raw),
-				strings.Join(config.ValidHarnesses, ", "),
-			)
+		canonical, err := config.ValidateCLIHarnessID(p.raw)
+		if err != nil {
+			return nil, err
 		}
-		if !seen[p.norm] {
-			seen[p.norm] = true
-			out = append(out, p.norm)
+		if !seen[canonical] {
+			seen[canonical] = true
+			out = append(out, canonical)
 		}
 	}
 	return out, nil

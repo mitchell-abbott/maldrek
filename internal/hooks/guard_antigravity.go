@@ -90,22 +90,6 @@ type cursorStdinPayload struct {
 	StopHookActive     bool           `json:"stop_hook_active"`
 }
 
-type windsurfStdinPayload struct {
-	AgentActionName    string         `json:"agent_action_name"`
-	HookEventName      string         `json:"hook_event_name"`
-	TrajectoryID       string         `json:"trajectory_id"`
-	ExecutionID        string         `json:"execution_id"`
-	Cwd                string         `json:"cwd"`
-	WorkspacePaths     []string       `json:"workspace_paths"`
-	ToolInfo           map[string]any `json:"tool_info"`
-	ToolName           string         `json:"tool_name"`
-	ToolInput          map[string]any `json:"tool_input"`
-	ToolResponse       any            `json:"tool_response"`
-	AgentType          string         `json:"agent_type"`
-	ContinuationActive bool           `json:"continuation_active"`
-	StopHookActive     bool           `json:"stop_hook_active"`
-}
-
 type copilotStdinPayload struct {
 	HookEventName      string          `json:"hookEventName"`
 	SnakeEvent         string          `json:"hook_event_name"`
@@ -204,11 +188,6 @@ var (
 		"continuationActive",
 	}
 
-	windsurfEnvelopeKeys = []string{
-		"agent_action_name",
-		"tool_info",
-	}
-
 	clineEnvelopeKeys = []string{
 		"preToolUse",
 		"postToolUse",
@@ -223,12 +202,16 @@ var (
 )
 
 // NormalizeHookFormat validates an explicit --format value ("" or any of the
-// 13 supported harness wire formats).
+// 15 supported harness wire formats).
 func NormalizeHookFormat(raw string) (string, error) {
 	norm := strings.ToLower(strings.TrimSpace(raw))
 	if norm == "" {
 		return "", nil
 	}
+	if reason, retired := config.RetiredHarnessReason(norm); retired {
+		return "", newHooksError("%s", reason)
+	}
+	norm = config.ResolveHarnessAlias(norm)
 	if supportedHookFormatSet[norm] {
 		return norm, nil
 	}
@@ -252,16 +235,17 @@ func normalizeGuardEventName(raw string) string {
 	switch trimmed {
 	case "", GuardEventPreToolUse, GuardEventPostToolUse, GuardEventPreInvocation, GuardEventPreCompact, GuardEventSessionStart, GuardEventStop:
 		return trimmed
-	case "preToolUse", "BeforeTool", "beforeShellExecution", "beforeMCPExecution",
-		"pre_run_command", "pre_write_code", "pre_mcp_tool_use", "pre_tool_call":
+	case "preToolUse", "beforeShellExecution", "beforeMCPExecution", "pre_tool_call",
+		"tool.execute.before", "tool_call", "tool.call":
 		return GuardEventPreToolUse
-	case "postToolUse", "AfterTool", "afterFileEdit", "post_write_code", "post_tool_call":
+	case "postToolUse", "afterFileEdit", "post_tool_call",
+		"tool.execute.after", "tool.result":
 		return GuardEventPostToolUse
-	case "preCompact", "PreCompress":
+	case "preCompact", "experimental.session.compacting", "session_before_compact":
 		return GuardEventPreCompact
-	case "sessionStart", "on_session_start":
+	case "sessionStart", "on_session_start", "session_start", "session.start":
 		return GuardEventSessionStart
-	case "stop", "agentStop", "subagentStop", "subagent_stop", "post_cascade_response":
+	case "stop", "agentStop", "subagentStop", "subagent_stop":
 		return GuardEventStop
 	default:
 		return trimmed
@@ -295,9 +279,6 @@ func detectFormatFromTopLevel(rawObj map[string]json.RawMessage) string {
 	hasClaude := hasAnyJSONKey(rawObj, claudeSnakeKeys)
 
 	if !hasClaude {
-		if hasAnyJSONKey(rawObj, windsurfEnvelopeKeys) {
-			return HookFormatWindsurf
-		}
 		if hasAnyJSONKey(rawObj, clineEnvelopeKeys) {
 			return HookFormatCline
 		}
@@ -310,12 +291,8 @@ func detectFormatFromTopLevel(rawObj map[string]json.RawMessage) string {
 	switch readJSONStringField(rawObj, "hook_event_name") {
 	case "beforeShellExecution", "beforeMCPExecution", "afterFileEdit", "stop":
 		return HookFormatCursor
-	case "BeforeTool", "AfterTool", "PreCompress":
-		return HookFormatGemini
 	case "pre_tool_call", "post_tool_call", "on_session_start", "subagent_stop":
 		return HookFormatHermes
-	case "pre_run_command", "pre_write_code", "post_write_code", "pre_mcp_tool_use", "post_cascade_response":
-		return HookFormatWindsurf
 	}
 	if !hasAnyJSONKey(rawObj, antigravityCamelKeys) {
 		switch readJSONStringField(rawObj, "event") {
@@ -448,17 +425,6 @@ func decodeFirstObjectOrJSONString(fields ...rawJSONField) (map[string]any, erro
 	return nil, nil
 }
 
-func decodeWindsurfMCPToolArgs(rawArgs any) (map[string]any, error) {
-	switch v := rawArgs.(type) {
-	case map[string]any:
-		return v, nil
-	case string:
-		return decodeJSONStringObject(v, "windsurf mcp_tool_arguments")
-	default:
-		return nil, newHooksError("invalid windsurf mcp_tool_arguments: expected JSON object or JSON-encoded object string")
-	}
-}
-
 func parseCursorStdinPayload(trimmed []byte) (GuardInput, error) {
 	var cur cursorStdinPayload
 	if err := json.Unmarshal(trimmed, &cur); err != nil {
@@ -511,75 +477,6 @@ func parseCursorStdinPayload(trimmed []byte) (GuardInput, error) {
 		ContinuationActive: cur.ContinuationActive || cur.StopHookActive,
 		Cwd:                cwd,
 		isSubagentStop:     isSubagentStopEvent(rawEvent),
-	}, nil
-}
-
-func applyWindsurfMCPToolInfo(toolInfo map[string]any, toolName string, toolInput map[string]any) (string, map[string]any, error) {
-	if mcpName, ok := toolInfo["mcp_tool_name"].(string); ok && strings.TrimSpace(mcpName) != "" {
-		toolName = strings.TrimSpace(mcpName)
-	}
-	rawArgs, exists := toolInfo["mcp_tool_arguments"]
-	if !exists || rawArgs == nil {
-		return toolName, toolInput, nil
-	}
-	decoded, err := decodeWindsurfMCPToolArgs(rawArgs)
-	if err != nil {
-		return "", nil, err
-	}
-	if decoded != nil {
-		toolInput = decoded
-	}
-	return toolName, toolInput, nil
-}
-
-func parseWindsurfStdinPayload(trimmed []byte) (GuardInput, error) {
-	var ws windsurfStdinPayload
-	if err := json.Unmarshal(trimmed, &ws); err != nil {
-		return GuardInput{}, wrapHooksError(err, "invalid windsurf hook stdin JSON: %s", prescreens.RedactSecretsInText(err.Error()))
-	}
-	action := firstNonEmptyString(ws.AgentActionName, ws.HookEventName)
-	normEvent := normalizeGuardEventName(action)
-
-	toolName := strings.TrimSpace(ws.ToolName)
-	toolInput := ws.ToolInput
-	if ws.ToolInfo != nil {
-		if toolInput == nil {
-			toolInput = ws.ToolInfo
-		}
-		if strings.EqualFold(action, "pre_mcp_tool_use") {
-			var err error
-			toolName, toolInput, err = applyWindsurfMCPToolInfo(ws.ToolInfo, toolName, toolInput)
-			if err != nil {
-				return GuardInput{}, err
-			}
-		}
-	}
-	if toolName == "" {
-		switch action {
-		case "pre_run_command", "pre_write_code", "post_write_code", "pre_mcp_tool_use":
-			toolName = action
-		}
-	}
-	cwd := strings.TrimSpace(ws.Cwd)
-	if cwd == "" && ws.ToolInfo != nil {
-		if infoCwd, ok := ws.ToolInfo["cwd"].(string); ok {
-			cwd = strings.TrimSpace(infoCwd)
-		}
-	}
-	if cwd == "" {
-		cwd = firstNonEmptyString(ws.WorkspacePaths...)
-	}
-	return GuardInput{
-		HookEventName:      normEvent,
-		ToolName:           toolName,
-		ToolInput:          toolInput,
-		ToolResponse:       ws.ToolResponse,
-		AgentType:          strings.TrimSpace(ws.AgentType),
-		SessionID:          strings.TrimSpace(ws.TrajectoryID),
-		ConversationID:     firstNonEmptyString(ws.TrajectoryID, ws.ExecutionID),
-		ContinuationActive: ws.ContinuationActive || ws.StopHookActive,
-		Cwd:                cwd,
-		isSubagentStop:     isSubagentStopEvent(action),
 	}, nil
 }
 
@@ -800,10 +697,6 @@ func parseGuardStdinPayload(rawStdin []byte, explicitFormat string) (GuardInput,
 		in, perr := parseCursorStdinPayload(trimmed)
 		return in, HookFormatCursor, perr
 
-	case HookFormatWindsurf:
-		in, perr := parseWindsurfStdinPayload(trimmed)
-		return in, HookFormatWindsurf, perr
-
 	case HookFormatCopilot:
 		in, perr := parseCopilotStdinPayload(trimmed)
 		return in, HookFormatCopilot, perr
@@ -817,7 +710,7 @@ func parseGuardStdinPayload(rawStdin []byte, explicitFormat string) (GuardInput,
 		return in, HookFormatHermes, perr
 
 	default:
-		// Claude-compatible formats: claude, codex, junie, qwen, gemini, kiro, factory.
+		// Claude-compatible formats: claude, codex, junie, qwen, devin, opencode, pi, amp, kiro, factory.
 		type claudeCompatStdin struct {
 			GuardInput
 			StopHookActive      bool           `json:"stop_hook_active,omitempty"`
@@ -857,7 +750,7 @@ func parseGuardStdinPayload(rawStdin []byte, explicitFormat string) (GuardInput,
 }
 
 // NormalizeHarnessPayload translates any supported harness stdin hook payload
-// (across all 13 hook-capable wire formats) into Maldrek's canonical
+// (across all 15 hook-capable wire formats) into Maldrek's canonical
 // GuardInput JSON representation with defense-in-depth secret redaction.
 func NormalizeHarnessPayload(raw []byte, format string) ([]byte, error) {
 	input, _, err := parseGuardStdinPayload(raw, format)
@@ -1071,54 +964,6 @@ func formatCursorGuardOutput(red GuardDecision) ([]byte, string, int, error) {
 	return marshalGuardWire(payload, "", 0)
 }
 
-func formatWindsurfGuardOutput(red GuardDecision) ([]byte, string, int, error) {
-	if red.Event == GuardEventStop {
-		if red.Decision == GuardDecisionContinue {
-			return marshalGuardWire(map[string]any{
-				"decision": GuardDecisionContinue,
-				"reason":   red.Reason,
-			}, red.Reason, 2)
-		}
-		return []byte("{}"), "", 0, nil
-	}
-	if red.Decision == GuardDecisionDeny {
-		return marshalGuardWire(map[string]any{
-			"decision": GuardDecisionDeny,
-			"reason":   red.Reason,
-		}, red.Reason, 2)
-	}
-	if red.AdditionalContext != "" {
-		return marshalGuardWire(map[string]any{
-			"additionalContext": red.AdditionalContext,
-		}, "", 0)
-	}
-	return []byte("{}"), "", 0, nil
-}
-
-func formatGeminiGuardOutput(red GuardDecision) ([]byte, string, int, error) {
-	if red.Decision == GuardDecisionDeny {
-		return marshalGuardWire(map[string]any{
-			"decision":      GuardDecisionDeny,
-			"reason":        red.Reason,
-			"systemMessage": red.Reason,
-		}, "", 0)
-	}
-	payload := map[string]any{
-		"decision": GuardDecisionAllow,
-	}
-	if red.AdditionalContext != "" {
-		evName := "AfterTool"
-		if red.Event == GuardEventPreToolUse {
-			evName = "BeforeTool"
-		}
-		payload["hookSpecificOutput"] = map[string]any{
-			"hookEventName":     evName,
-			"additionalContext": red.AdditionalContext,
-		}
-	}
-	return marshalGuardWire(payload, "", 0)
-}
-
 func formatClineGuardOutput(red GuardDecision) ([]byte, string, int, error) {
 	if red.Decision == GuardDecisionDeny {
 		return marshalGuardWire(map[string]any{
@@ -1164,7 +1009,7 @@ func formatHermesGuardOutput(red GuardDecision) ([]byte, string, int, error) {
 }
 
 // FormatGuardOutput serializes a GuardDecision into the target harness wire
-// protocol across all 13 hook-capable formats, returning stdout JSON bytes,
+// protocol across all 15 hook-capable formats, returning stdout JSON bytes,
 // optional stderr summary text, process exit code, and any formatting error.
 func FormatGuardOutput(dec GuardDecision, format string) (stdout []byte, stderr string, exitCode int, err error) {
 	norm, err := NormalizeHookFormat(format)
@@ -1187,16 +1032,12 @@ func FormatGuardOutput(dec GuardDecision, format string) (stdout []byte, stderr 
 		return formatCopilotGuardOutput(red)
 	case HookFormatCursor:
 		return formatCursorGuardOutput(red)
-	case HookFormatWindsurf:
-		return formatWindsurfGuardOutput(red)
-	case HookFormatGemini:
-		return formatGeminiGuardOutput(red)
 	case HookFormatCline:
 		return formatClineGuardOutput(red)
 	case HookFormatHermes:
 		return formatHermesGuardOutput(red)
 	default:
-		// Claude-compatible formats: claude, codex, junie, qwen, kiro, factory.
+		// Claude-compatible formats: claude, codex, junie, qwen, devin, opencode, pi, amp, kiro, factory.
 		wire, ferr := red.MarshalJSON()
 		if ferr != nil {
 			return nil, "", 1, ferr

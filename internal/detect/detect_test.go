@@ -191,12 +191,12 @@ func TestDetectRepoOnboardingFullPolyglot(t *testing.T) {
 		t.Fatalf("ExistingDocs = %v, want %v", report.ExistingDocs, wantDocs)
 	}
 
-	// Rule files: AGENTS.md (markers=true), GEMINI.md (markers=false)
+	// Rule files: AGENTS.md (markers=true); GEMINI.md is no longer a managed candidate.
 	rulesByPath := make(map[string]ExistingRuleFile)
 	for _, rf := range report.ExistingRuleFiles {
 		rulesByPath[rf.Path] = rf
 	}
-	if len(rulesByPath) != 2 || !rulesByPath["AGENTS.md"].HasManagedMarkers || rulesByPath["GEMINI.md"].HasManagedMarkers {
+	if len(rulesByPath) != 1 || !rulesByPath["AGENTS.md"].HasManagedMarkers {
 		t.Fatalf("unexpected existing rule files: %+v", report.ExistingRuleFiles)
 	}
 	if rulesByPath["AGENTS.md"].Bytes != int64(len(agentsContent)) {
@@ -231,17 +231,19 @@ func TestDetectRepoOnboardingFullPolyglot(t *testing.T) {
 	}
 
 	// Recommendations
-	if report.RecommendedProfile != "standard" || !report.RecommendedTeam ||
-		report.RecommendedAntigravityFile != "GEMINI.md" || report.RecommendedDefaultBranch != "master" {
+	if report.RecommendedProfile != "standard" || !report.RecommendedTeam || report.RecommendedDefaultBranch != "master" {
 		t.Fatalf("unexpected recommendations: %+v", report)
 	}
 	for _, wantFlag := range []string{
-		"--team", "--update-gitattributes", "--antigravity-file", "GEMINI.md",
+		"--team", "--update-gitattributes",
 		"--default-branch", "master", "--test-roots", "--update-gitignore", "--scaffold-docs",
 	} {
 		if !slices.Contains(report.RecommendedFlags, wantFlag) {
 			t.Errorf("missing recommended flag %q in %v", wantFlag, report.RecommendedFlags)
 		}
+	}
+	if slices.Contains(report.RecommendedFlags, "--antigravity-file") {
+		t.Errorf("unexpected retired --antigravity-file flag in %v", report.RecommendedFlags)
 	}
 	if !strings.HasPrefix(report.RecommendedCommand, "maldrek init ") {
 		t.Fatalf("unexpected recommended command: %q", report.RecommendedCommand)
@@ -264,7 +266,7 @@ func TestDetectRepoOnboardingFullPolyglot(t *testing.T) {
 		"gitignore_has_local_config", "installed_harnesses", "specialist_skill_count",
 		"detected_test_roots", "detected_languages", "detected_companion_formats",
 		"detected_test_files", "unsupported_test_files", "scan_truncated",
-		"recommended_profile", "recommended_team", "recommended_antigravity_file",
+		"recommended_profile", "recommended_team",
 		"recommended_default_branch", "recommended_test_roots",
 		"recommended_flags", "recommended_command",
 	}
@@ -722,8 +724,8 @@ func TestDetectHarnessesAndSkillsIsolation(t *testing.T) {
 	if slices.Contains(rep.InstalledHarnesses, "antigravity") {
 		t.Fatalf("bare ~/.gemini/settings.json must NOT trigger antigravity: %v", rep.InstalledHarnesses)
 	}
-	if !slices.Contains(rep.InstalledHarnesses, "gemini") || !slices.Contains(rep.InstalledHarnesses, "claude") {
-		t.Fatalf("expected gemini & claude in InstalledHarnesses, got %v", rep.InstalledHarnesses)
+	if !slices.Contains(rep.InstalledHarnesses, "claude") {
+		t.Fatalf("expected claude in InstalledHarnesses, got %v", rep.InstalledHarnesses)
 	}
 	if rep.SpecialistSkillCount != 1 {
 		t.Fatalf("expected canonical deduplicated SpecialistSkillCount=1, got %d", rep.SpecialistSkillCount)
@@ -914,7 +916,7 @@ func TestDefaultCountSpecialistSkillsConfigGate(t *testing.T) {
 	tmp := t.TempDir()
 	home := filepath.Join(tmp, "home")
 
-	// Install one specialist skill under claude and one under gemini.
+	// Install one specialist skill under claude and one under devin.
 	mustWriteFile(
 		t,
 		filepath.Join(home, ".claude", "skills", "claude-specialist", "SKILL.md"),
@@ -922,8 +924,8 @@ func TestDefaultCountSpecialistSkillsConfigGate(t *testing.T) {
 	)
 	mustWriteFile(
 		t,
-		filepath.Join(home, ".gemini", "skills", "gemini-specialist", "SKILL.md"),
-		"---\nname: gemini-specialist\ndescription: Gemini skill\n---\n# Gemini\n",
+		filepath.Join(home, ".config", "devin", "skills", "devin-specialist", "SKILL.md"),
+		"---\nname: devin-specialist\ndescription: Devin skill\n---\n# Devin\n",
 	)
 
 	opts := config.ResolveOptions{HomeDir: home, Env: map[string]string{}, Platform: "linux"}
@@ -997,9 +999,8 @@ func TestDetectMarshalJSONRedactsSecretsWithoutMutation(t *testing.T) {
 		DetectedLanguages:          []string{"Go-" + tok},
 		DetectedCompanionFormats:   []string{"YAML-" + tok},
 		UnsupportedTestFiles:       []string{"spec-" + tok + ".unknown"},
-		RecommendedProfile:         "strict-" + tok,
-		RecommendedAntigravityFile: "GEMINI-" + tok + ".md",
-		RecommendedDefaultBranch:   "release-" + tok,
+		RecommendedProfile:       "strict-" + tok,
+		RecommendedDefaultBranch: "release-" + tok,
 		RecommendedTestRoots:       []string{"unit-" + tok},
 		RecommendedFlags:           []string{"--base-branch", "main-" + tok},
 		RecommendedCommand:         "maldrek init --token " + tok + " " + htmlMarker,
@@ -1063,7 +1064,6 @@ func TestDetectMarshalJSONRedactsSecretsWithoutMutation(t *testing.T) {
 		!strings.Contains(orig.DetectedCompanionFormats[0], tok) ||
 		!strings.Contains(orig.UnsupportedTestFiles[0], tok) ||
 		!strings.Contains(orig.RecommendedProfile, tok) ||
-		!strings.Contains(orig.RecommendedAntigravityFile, tok) ||
 		!strings.Contains(orig.RecommendedDefaultBranch, tok) ||
 		!strings.Contains(orig.RecommendedTestRoots[0], tok) ||
 		!strings.Contains(orig.RecommendedFlags[1], tok) ||

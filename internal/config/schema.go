@@ -82,7 +82,6 @@ var (
 	ValidMergeStrategies             = []string{"no-ff", "squash", "ff-only"}
 	ValidPushPolicies                = []string{"on-delivery", "every-commit"}
 	ValidClockFormats                = []string{"12h", "24h"}
-	ValidAntigravityFiles            = []string{"AGENTS.md", "GEMINI.md"}
 	ValidStateModes                  = []string{"chat", "external"}
 	ValidModes                       = []string{ModeProject, ModeGlobal, ModeExcluded}
 	ValidSpecialistsTailorMissing    = []string{"auto", "prompt", "off"}
@@ -108,13 +107,22 @@ var (
 		"goose",
 		"hermes",
 		"cursor",
-		"windsurf",
-		"gemini",
+		"devin",
 		"cline",
-		"roo",
 		"amp",
 		"kiro",
 		"factory",
+	}
+
+	// HarnessAliases maps legacy harness IDs to their canonical replacements.
+	HarnessAliases = map[string]string{
+		"windsurf": "devin",
+	}
+
+	// RetiredHarnesses maps removed harness IDs to actionable explanations.
+	RetiredHarnesses = map[string]string{
+		"roo":    "Roo Code (roo) was archived and removed from Maldrek",
+		"gemini": "Legacy Gemini CLI (gemini) was removed from Maldrek; Antigravity (antigravity) uses AGENTS.md",
 	}
 
 	HistoricalDefaultHarnessSets = [][]string{
@@ -126,6 +134,11 @@ var (
 		{
 			"antigravity", "claude", "codex", "copilot", "junie",
 			"opencode", "pi", "qwen", "deepseek", "goose", "hermes",
+		},
+		{
+			"antigravity", "claude", "codex", "copilot", "junie",
+			"opencode", "pi", "qwen", "deepseek", "goose", "hermes",
+			"cursor", "windsurf", "gemini", "cline", "roo", "amp", "kiro", "factory",
 		},
 	}
 
@@ -151,7 +164,6 @@ var (
 		"orchestration_mode",
 		"require_specialist_skills",
 		"harnesses",
-		"antigravity_file",
 		"junie_legacy_guidelines",
 		"copilot_apply_to",
 		"git",
@@ -163,7 +175,7 @@ var (
 		"specialists",
 		"simplify",
 	)
-	retiredMaldrekKeys = toSet("schema_version", "skills_mode", "recommended_specialist_catalog")
+	retiredMaldrekKeys = toSet("schema_version", "skills_mode", "recommended_specialist_catalog", "antigravity_file")
 	retiredHygieneKeys = toSet("allow_overnight_loops")
 	retiredBarKeys     = toSet("security_audit", "performance_audit")
 
@@ -264,7 +276,7 @@ var (
 	//   - specialists (13): all specialists.* keys except storage, repo_dir (tier_map stays personal/local-only)
 	//   - simplify (6): all simplify.* keys
 	//   - bar (5): security_audit_mode, performance_audit_mode, verifier_audit_mode, release_audit_mode, protected_files_mode
-	// All remaining 31 project keys (including hygiene.config_anti_tamper) are locked to shared .maldrek.toml.
+	// All remaining 30 project keys (including hygiene.config_anti_tamper) are locked to shared .maldrek.toml.
 	LocalAllowedMaldrekKeys = toSet(
 		"orchestration_mode",
 		"require_specialist_skills",
@@ -1729,7 +1741,6 @@ type Config struct {
 	OrchestrationMode       string
 	RequireSpecialistSkills bool
 	Harnesses               []string
-	AntigravityFile         string
 	JunieLegacyGuidelines   bool
 	CopilotApplyTo          string
 	Git                     GitConfig
@@ -1758,7 +1769,6 @@ type ConfigDict struct {
 	OrchestrationMode       string            `json:"orchestration_mode"`
 	RequireSpecialistSkills bool              `json:"require_specialist_skills"`
 	Harnesses               []string          `json:"harnesses"`
-	AntigravityFile         string            `json:"antigravity_file"`
 	JunieLegacyGuidelines   bool              `json:"junie_legacy_guidelines"`
 	CopilotApplyTo          string            `json:"copilot_apply_to"`
 	Git                     GitConfig         `json:"git"`
@@ -1805,7 +1815,6 @@ func (d *ConfigDict) RedactedCopy() ConfigDict {
 		OrchestrationMode:       prescreens.RedactSecretsInText(d.OrchestrationMode),
 		RequireSpecialistSkills: d.RequireSpecialistSkills,
 		Harnesses:               prescreens.RedactStringSlice(d.Harnesses),
-		AntigravityFile:         prescreens.RedactSecretsInText(d.AntigravityFile),
 		JunieLegacyGuidelines:   d.JunieLegacyGuidelines,
 		CopilotApplyTo:          prescreens.RedactSecretsInText(d.CopilotApplyTo),
 		Git: GitConfig{
@@ -1886,7 +1895,6 @@ func (c *Config) ToDict() ConfigDict {
 		OrchestrationMode:       c.OrchestrationMode,
 		RequireSpecialistSkills: c.RequireSpecialistSkills,
 		Harnesses:               nonNilStrings(c.Harnesses),
-		AntigravityFile:         c.AntigravityFile,
 		JunieLegacyGuidelines:   c.JunieLegacyGuidelines,
 		CopilotApplyTo:          c.CopilotApplyTo,
 		Git: GitConfig{
@@ -1947,7 +1955,6 @@ func (d ConfigDict) FlatItems() []KeyValue {
 		{"orchestration_mode", d.OrchestrationMode},
 		{"require_specialist_skills", d.RequireSpecialistSkills},
 		{"harnesses", d.Harnesses},
-		{"antigravity_file", d.AntigravityFile},
 		{"junie_legacy_guidelines", d.JunieLegacyGuidelines},
 		{"copilot_apply_to", d.CopilotApplyTo},
 		{"git.default_branch", d.Git.DefaultBranch},
@@ -2053,7 +2060,6 @@ func DefaultConfigForProfile(profile string) (*Config, error) {
 		OrchestrationMode:       pdef.OrchestrationMode,
 		RequireSpecialistSkills: pdef.RequireSpecialistSkills,
 		Harnesses:               slices.Clone(ValidHarnesses),
-		AntigravityFile:         "AGENTS.md",
 		JunieLegacyGuidelines:   false,
 		CopilotApplyTo:          "**",
 		Git:                     gitCfg,
@@ -2091,9 +2097,6 @@ func (c *Config) Validate() error {
 	}
 	c.Harnesses = harnesses
 
-	if err := validateEnumField(&c.AntigravityFile, "antigravity_file", "", ValidAntigravityFiles); err != nil {
-		return err
-	}
 	if c.CopilotApplyTo, err = validateNonEmptyStr(c.CopilotApplyTo, "copilot_apply_to"); err != nil {
 		return err
 	}
@@ -2554,6 +2557,39 @@ func validateStringSlice(
 	return cleaned, nil
 }
 
+// ResolveHarnessAlias normalizes raw and maps legacy harness IDs (such as
+// "windsurf" -> "devin") to their canonical ID.
+func ResolveHarnessAlias(raw string) string {
+	norm := strings.ToLower(strings.TrimSpace(raw))
+	if canonical, ok := HarnessAliases[norm]; ok {
+		return canonical
+	}
+	return norm
+}
+
+// RetiredHarnessReason reports whether raw names a removed harness ID and
+// returns its actionable retirement reason.
+func RetiredHarnessReason(raw string) (string, bool) {
+	norm := strings.ToLower(strings.TrimSpace(raw))
+	reason, ok := RetiredHarnesses[norm]
+	return reason, ok
+}
+
+// ValidateCLIHarnessID validates an explicit CLI harness flag value: retired
+// harnesses fail closed with an actionable explanation, legacy aliases resolve
+// to their canonical ID, and unknown values fail closed listing ValidHarnesses.
+func ValidateCLIHarnessID(raw string) (string, error) {
+	norm := strings.ToLower(strings.TrimSpace(raw))
+	if reason, ok := RetiredHarnessReason(norm); ok {
+		return "", newConfigError("%s (supported harnesses: %s)", reason, strings.Join(ValidHarnesses, ", "))
+	}
+	canonical := ResolveHarnessAlias(norm)
+	if !slices.Contains(ValidHarnesses, canonical) {
+		return "", newConfigError("unknown harness %q; allowed values: %s", prescreens.RedactSecretsInText(raw), strings.Join(ValidHarnesses, ", "))
+	}
+	return canonical, nil
+}
+
 func normalizeHarnessesSlice(raw []string) ([]string, error) {
 	if len(raw) == 0 {
 		return nil, newConfigError("harnesses must be 'all' or a non-empty list of harness names")
@@ -2581,19 +2617,23 @@ func normalizeHarnessesSlice(raw []string) ([]string, error) {
 	normalized := make([]string, 0, len(raw))
 	seen := make(map[string]bool, len(raw))
 	for i, name := range lowered {
-		if !slices.Contains(ValidHarnesses, name) {
+		if _, retired := RetiredHarnessReason(name); retired {
+			continue
+		}
+		canonical := ResolveHarnessAlias(name)
+		if !slices.Contains(ValidHarnesses, canonical) {
 			return nil, newConfigError(
 				"unknown harness %q; allowed values: %s",
 				prescreens.RedactSecretsInText(raw[i]),
 				strings.Join(ValidHarnesses, ", "),
 			)
 		}
-		if !seen[name] {
-			seen[name] = true
-			normalized = append(normalized, name)
+		if !seen[canonical] {
+			seen[canonical] = true
+			normalized = append(normalized, canonical)
 		}
 	}
-	if len(normalized) == len(ValidHarnesses) {
+	if len(normalized) == 0 || len(normalized) == len(ValidHarnesses) {
 		return slices.Clone(ValidHarnesses), nil
 	}
 	return normalized, nil

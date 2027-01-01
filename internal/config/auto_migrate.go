@@ -32,7 +32,7 @@ const (
 
 	legacySchemaURLBase = "https://stewardkit.dev/schemas/"
 
-	autoMigrateRevision          = 1
+	autoMigrateRevision          = 2
 	userMigrateSentinelFilename  = "config-migrated-v3.json"
 	localMigrateSentinelFilename = "local-config-migrated-v3.json"
 	maxAutoMigrateSentinelBytes  = 64 * 1024
@@ -218,11 +218,13 @@ func leadingIndent(raw string, lineStart, kvStart int) string {
 }
 
 type retiredTableHeader struct {
-	tableKey  string // "hygiene" or "bar"
-	lineStart int
-	lineEnd   int
-	keptCount int
-	hasChild  bool
+	tableKey    string // "hygiene", "bar", "specialists", or "tier_map"
+	lineStart   int
+	lineEnd     int
+	keptCount   int
+	keptChild   int
+	parentKey   string // optional parent tableKey (e.g. "specialists" for "tier_map")
+	wasModified bool   // true if a key/child was dropped from this table during migration
 }
 
 func hasFutureSchemaVersion(origParsed map[string]any) bool {
@@ -294,23 +296,154 @@ func shouldMigrateAuditBoolToOff(fullPath []string, raw string, val *unstable.No
 	return "", false
 }
 
-func pruneEmptySectionHeaders(text string, headers []*retiredTableHeader) ([]textEdit, []string) {
-	var edits []textEdit
-	var changes []string
-	for _, h := range headers {
-		if h.keptCount != 0 || h.hasChild {
+func tierMapHasDevin(origParsed map[string]any) bool {
+	wk, ok := origParsed["maldrek"].(map[string]any)
+	if !ok {
+		return false
+	}
+	spec, ok := wk["specialists"].(map[string]any)
+	if !ok {
+		return false
+	}
+	tm, ok := spec["tier_map"].(map[string]any)
+	if !ok {
+		return false
+	}
+	_, exists := tm["devin"]
+	return exists
+}
+
+func tierMapHarnessMigrationAction(harness string, hasDevin bool) string {
+	norm := strings.ToLower(strings.TrimSpace(harness))
+	if _, retired := RetiredHarnessReason(norm); retired {
+		return "drop"
+	}
+	if canonical, isAlias := HarnessAliases[norm]; isAlias && canonical == "devin" {
+		if hasDevin {
+			return "drop"
+		}
+		return "rename"
+	}
+	return ""
+}
+
+func nthTOMLKeyTokenBounds(expr *unstable.Node, idx int) (start, end int, ok bool) {
+	if idx < 0 {
+		return 0, 0, false
+	}
+	i := 0
+	it := expr.Key()
+	for it.Next() {
+		if i == idx {
+			k := it.Node()
+			s := int(k.Raw.Offset)
+			return s, s + int(k.Raw.Length), true
+		}
+		i++
+	}
+	return 0, 0, false
+}
+
+func migrateHarnessesArrayValues(items []string) (migrated []string, changed bool, replacement string) {
+	for _, raw := range items {
+		norm := strings.ToLower(strings.TrimSpace(raw))
+		if _, retired := RetiredHarnessReason(norm); retired {
+			changed = true
 			continue
 		}
-		end := h.lineEnd
-		// Consume one trailing blank line right after the removed header if present.
-		if end < len(text) {
-			nextLineEnd := skipTOMLLine(text, end)
-			if strings.TrimSpace(text[end:nextLineEnd]) == "" {
-				end = nextLineEnd
+		if _, isAlias := HarnessAliases[norm]; isAlias {
+			changed = true
+		}
+	}
+	if !changed {
+		return items, false, ""
+	}
+	seen := make(map[string]bool, len(items))
+	migrated = make([]string, 0, len(items))
+	for _, raw := range items {
+		norm := strings.ToLower(strings.TrimSpace(raw))
+		if _, retired := RetiredHarnessReason(norm); retired {
+			continue
+		}
+		canonical := ResolveHarnessAlias(norm)
+		if !seen[canonical] {
+			seen[canonical] = true
+			migrated = append(migrated, canonical)
+		}
+	}
+	if len(migrated) == 0 || setsEqual(toSet(migrated...), ValidHarnesses) {
+		return migrated, true, tomlStr(HarnessesAll)
+	}
+	return migrated, true, tomlStrList(migrated)
+}
+
+func migrateHarnessesArrayNode(arrNode *unstable.Node) (repl string, changed bool, summary string) {
+	if arrNode == nil || arrNode.Kind != unstable.Array {
+		return "", false, ""
+	}
+	var items []string
+	it := arrNode.Children()
+	for it.Next() {
+		child := it.Node()
+		if child.Kind != unstable.String {
+			return "", false, ""
+		}
+		items = append(items, string(child.Data))
+	}
+	_, changed, repl = migrateHarnessesArrayValues(items)
+	if !changed {
+		return "", false, ""
+	}
+	return repl, true, fmt.Sprintf("migrated harnesses to %s", repl)
+}
+
+func pruneEmptySectionHeaders(text string, headers []*retiredTableHeader, pruneEmptySpecialists bool) ([]textEdit, []string) {
+	pruned := make([]bool, len(headers))
+	var edits []textEdit
+	var changes []string
+	for {
+		progressed := false
+		for i, h := range headers {
+			if pruned[i] {
+				continue
+			}
+			if h.tableKey == "specialists" && !pruneEmptySpecialists {
+				continue
+			}
+			if (h.tableKey == "tier_map" || h.tableKey == "specialists") && !h.wasModified {
+				continue
+			}
+			if h.keptCount != 0 || h.keptChild != 0 {
+				continue
+			}
+			pruned[i] = true
+			progressed = true
+			end := h.lineEnd
+			// Consume one trailing blank line right after the removed header if present.
+			if end < len(text) {
+				nextLineEnd := skipTOMLLine(text, end)
+				if strings.TrimSpace(text[end:nextLineEnd]) == "" {
+					end = nextLineEnd
+				}
+			}
+			edits = append(edits, textEdit{start: h.lineStart, end: end, repl: ""})
+			label := "[maldrek." + h.tableKey + "]"
+			if h.tableKey == "tier_map" {
+				label = "[maldrek.specialists.tier_map]"
+			}
+			changes = append(changes, fmt.Sprintf("removed empty %s section", label))
+			if h.parentKey != "" {
+				for _, p := range headers {
+					if p.tableKey == h.parentKey && p.keptChild > 0 {
+						p.keptChild--
+						p.wasModified = true
+					}
+				}
 			}
 		}
-		edits = append(edits, textEdit{start: h.lineStart, end: end, repl: ""})
-		changes = append(changes, fmt.Sprintf("removed empty [maldrek.%s] section", h.tableKey))
+		if !progressed {
+			break
+		}
 	}
 	return edits, changes
 }
@@ -327,10 +460,20 @@ func stripRetiredKeysTOML(
 	var edits []textEdit
 	var headers []*retiredTableHeader
 	var currentHeader *retiredTableHeader
+	currentSectionDropped := false
 
 	// When schema_version > CurrentSchemaVersion, preserve schema_version so forward-compat stays intact.
 	preserveSchemaVersion := hasFutureSchemaVersion(origParsed)
 	plans := buildAuditMigrationPlans(origParsed)
+	hasDevin := tierMapHasDevin(origParsed)
+
+	markHeaderModified := func(tableKey string) {
+		for _, h := range headers {
+			if h.tableKey == tableKey {
+				h.wasModified = true
+			}
+		}
+	}
 
 	for p.NextExpression() {
 		expr := p.Expression()
@@ -339,7 +482,44 @@ func stripRetiredKeysTOML(
 			span := collectTOMLKeySpan(expr, section)
 			section = span.path
 			currentHeader = nil
-			if len(section) >= 2 && section[0] == "maldrek" && (section[1] == "hygiene" || section[1] == "bar") {
+			currentSectionDropped = false
+
+			if len(section) >= 4 && section[0] == "maldrek" && section[1] == "specialists" && section[2] == "tier_map" {
+				action := tierMapHarnessMigrationAction(section[3], hasDevin)
+				if expr.Kind == unstable.Table && action == "drop" {
+					currentSectionDropped = true
+					lineStart := 0
+					if span.firstKey != nil {
+						lineStart = lineStartOf(text, span.firstKeyStart)
+					}
+					lineEnd := skipTOMLLine(text, span.lastKeyEnd)
+					if lineEnd < len(text) {
+						nextLineEnd := skipTOMLLine(text, lineEnd)
+						if strings.TrimSpace(text[lineEnd:nextLineEnd]) == "" {
+							lineEnd = nextLineEnd
+						}
+					}
+					edits = append(edits, textEdit{start: lineStart, end: lineEnd, repl: ""})
+					changes = append(changes, fmt.Sprintf("removed retired tier_map.%s section", section[3]))
+					markHeaderModified("tier_map")
+					markHeaderModified("specialists")
+					continue
+				}
+				if expr.Kind == unstable.Table && action == "rename" {
+					if tokStart, tokEnd, ok := nthTOMLKeyTokenBounds(expr, 3); ok {
+						edits = append(edits, textEdit{start: tokStart, end: tokEnd, repl: "devin"})
+						changes = append(changes, "renamed tier_map.windsurf to tier_map.devin")
+					}
+				}
+				for _, h := range headers {
+					if h.tableKey == "tier_map" || h.tableKey == "specialists" {
+						h.keptChild++
+					}
+				}
+				continue
+			}
+
+			if len(section) >= 2 && section[0] == "maldrek" && (section[1] == "hygiene" || section[1] == "bar" || section[1] == "specialists") {
 				if expr.Kind == unstable.Table && len(section) == 2 {
 					lineStart := 0
 					if span.firstKey != nil {
@@ -353,10 +533,29 @@ func stripRetiredKeysTOML(
 					}
 					headers = append(headers, h)
 					currentHeader = h
+				} else if expr.Kind == unstable.Table && len(section) == 3 && section[1] == "specialists" && section[2] == "tier_map" {
+					lineStart := 0
+					if span.firstKey != nil {
+						lineStart = lineStartOf(text, span.firstKeyStart)
+					}
+					lineEnd := skipTOMLLine(text, span.lastKeyEnd)
+					h := &retiredTableHeader{
+						tableKey:  "tier_map",
+						parentKey: "specialists",
+						lineStart: lineStart,
+						lineEnd:   lineEnd,
+					}
+					headers = append(headers, h)
+					currentHeader = h
+					for _, parent := range headers {
+						if parent.tableKey == "specialists" {
+							parent.keptChild++
+						}
+					}
 				} else if len(section) >= 3 {
 					for _, h := range headers {
 						if h.tableKey == section[1] {
-							h.hasChild = true
+							h.keptChild++
 						}
 					}
 				}
@@ -372,28 +571,85 @@ func stripRetiredKeysTOML(
 			lineStart := lineStartOf(text, kvStart)
 			lineEnd := skipTOMLLine(text, kvEnd)
 
-			// Handle inline tables: maldrek = { ... }, maldrek.hygiene = { ... }, maldrek.bar = { ... }
+			if currentSectionDropped {
+				edits = append(edits, textEdit{start: lineStart, end: lineEnd, repl: ""})
+				continue
+			}
+
 			val := expr.Value()
+
+			// Pass 2: [maldrek].harnesses array migration (strip roo/gemini, map windsurf->devin).
+			if len(fullPath) == 2 && fullPath[0] == "maldrek" && fullPath[1] == "harnesses" && val != nil && val.Kind == unstable.Array {
+				valStart, valEnd := tomlKeyValueValSpan(text, expr, span.lastKeyEnd)
+				if valStart >= 0 && valEnd >= valStart {
+					if repl, modified, summary := migrateHarnessesArrayNode(val); modified {
+						edits = append(edits, textEdit{start: valStart, end: valEnd, repl: repl})
+						changes = append(changes, summary)
+					}
+				}
+				if currentHeader != nil {
+					currentHeader.keptCount++
+				}
+				continue
+			}
+
+			// Handle inline tables: maldrek, maldrek.hygiene, maldrek.bar, maldrek.specialists, maldrek.specialists.tier_map
 			if val != nil && val.Kind == unstable.InlineTable {
 				var tableKind string
 				if len(fullPath) == 1 && fullPath[0] == "maldrek" {
 					tableKind = "maldrek"
-				} else if len(fullPath) == 2 && fullPath[0] == "maldrek" && (fullPath[1] == "hygiene" || fullPath[1] == "bar") {
+				} else if len(fullPath) == 2 && fullPath[0] == "maldrek" && (fullPath[1] == "hygiene" || fullPath[1] == "bar" || fullPath[1] == "specialists") {
 					tableKind = fullPath[1]
+				} else if len(fullPath) == 3 && fullPath[0] == "maldrek" && fullPath[1] == "specialists" && fullPath[2] == "tier_map" {
+					tableKind = "tier_map"
 				}
 				if tableKind != "" {
 					valStart, valEnd := tomlKeyValueValSpan(text, expr, span.lastKeyEnd)
 					if valStart >= 0 && valEnd >= valStart {
-						repl, inlineChanges, modified := rewriteInlineRetiredTable(text, val, tableKind, plans, preserveSchemaVersion)
+						repl, inlineChanges, modified := rewriteInlineRetiredTable(text, val, tableKind, plans, preserveSchemaVersion, hasDevin)
 						if modified {
+							if tableKind == "tier_map" && repl == "{}" {
+								edits = append(edits, textEdit{start: lineStart, end: lineEnd, repl: ""})
+								changes = append(changes, inlineChanges...)
+								if currentHeader != nil {
+									currentHeader.wasModified = true
+								}
+								continue
+							}
 							edits = append(edits, textEdit{start: valStart, end: valEnd, repl: repl})
 							changes = append(changes, inlineChanges...)
 							if currentHeader != nil && repl != "{}" {
 								currentHeader.keptCount++
+							} else if currentHeader != nil {
+								currentHeader.wasModified = true
 							}
 							continue
 						}
 					}
+				}
+			}
+
+			// Pass 3: dotted keys under maldrek.specialists.tier_map.{roo,gemini,windsurf}
+			if len(fullPath) >= 4 && fullPath[0] == "maldrek" && fullPath[1] == "specialists" && fullPath[2] == "tier_map" {
+				action := tierMapHarnessMigrationAction(fullPath[3], hasDevin)
+				if action == "drop" {
+					edits = append(edits, textEdit{start: lineStart, end: lineEnd, repl: ""})
+					changes = append(changes, fmt.Sprintf("removed retired key %s", strings.Join(fullPath[1:], ".")))
+					if currentHeader != nil {
+						currentHeader.wasModified = true
+					}
+					continue
+				}
+				if action == "rename" {
+					keyIdx := 3 - len(section)
+					if tokStart, tokEnd, ok := nthTOMLKeyTokenBounds(expr, keyIdx); ok {
+						edits = append(edits, textEdit{start: tokStart, end: tokEnd, repl: "devin"})
+						changes = append(changes, "renamed tier_map.windsurf to tier_map.devin")
+					}
+					if currentHeader != nil {
+						currentHeader.keptCount++
+					}
+					continue
 				}
 			}
 
@@ -439,6 +695,9 @@ func stripRetiredKeysTOML(
 			edits = append(edits, textEdit{start: lineStart, end: lineEnd, repl: ""})
 			labelKey := strings.Join(fullPath[1:], ".")
 			changes = append(changes, fmt.Sprintf("removed retired key %s", labelKey))
+			if currentHeader != nil {
+				currentHeader.wasModified = true
+			}
 		}
 	}
 
@@ -446,8 +705,19 @@ func stripRetiredKeysTOML(
 		return "", nil, wrapConfigError(pErr, "invalid TOML during migration: %v", pErr)
 	}
 
+	// Always prune empty tier_map headers left by migration; prune hygiene/bar/specialists when pruneEmptyTables is true.
 	if pruneEmptyTables {
-		hdrEdits, hdrChanges := pruneEmptySectionHeaders(text, headers)
+		hdrEdits, hdrChanges := pruneEmptySectionHeaders(text, headers, true)
+		edits = append(edits, hdrEdits...)
+		changes = append(changes, hdrChanges...)
+	} else {
+		var tierOnly []*retiredTableHeader
+		for _, h := range headers {
+			if h.tableKey == "tier_map" {
+				tierOnly = append(tierOnly, h)
+			}
+		}
+		hdrEdits, hdrChanges := pruneEmptySectionHeaders(text, tierOnly, false)
 		edits = append(edits, hdrEdits...)
 		changes = append(changes, hdrChanges...)
 	}
@@ -464,6 +734,7 @@ func rewriteInlineRetiredTable(
 	tableKind string,
 	plans map[string]auditMigrationPlan,
 	preserveSchemaVersion bool,
+	hasDevin bool,
 ) (string, []string, bool) {
 	it := tableNode.Children()
 	var kept []string
@@ -487,21 +758,76 @@ func rewriteInlineRetiredTable(
 
 		// Build full path under maldrek.
 		var fullPath []string
-		if tableKind == "maldrek" {
+		switch tableKind {
+		case "maldrek":
 			fullPath = append([]string{"maldrek"}, span.path...)
-		} else {
+		case "tier_map":
+			fullPath = append([]string{"maldrek", "specialists", "tier_map"}, span.path...)
+		default:
 			fullPath = append([]string{"maldrek", tableKind}, span.path...)
 		}
 
-		// Handle nested bar/hygiene inline table inside maldrek = { bar = { ... } }
-		if val != nil && val.Kind == unstable.InlineTable && len(fullPath) == 2 && fullPath[0] == "maldrek" && (fullPath[1] == "hygiene" || fullPath[1] == "bar") {
-			subRepl, subChanges, subMod := rewriteInlineRetiredTable(raw, val, fullPath[1], plans, preserveSchemaVersion)
+		// Handle harnesses = [...] inside inline maldrek = { ... }
+		if len(fullPath) == 2 && fullPath[0] == "maldrek" && fullPath[1] == "harnesses" && val != nil && val.Kind == unstable.Array {
+			if repl, subMod, summary := migrateHarnessesArrayNode(val); subMod {
+				valStart, valEnd := tomlKeyValueValSpan(raw, child, span.lastKeyEnd)
+				if valStart >= start && valEnd <= end {
+					modified = true
+					changes = append(changes, summary)
+					kept = append(kept, strings.TrimSpace(raw[start:valStart])+" "+repl)
+					continue
+				}
+			}
+		}
+
+		// Handle nested bar/hygiene/specialists inline table inside maldrek = { ... }
+		if val != nil && val.Kind == unstable.InlineTable && len(fullPath) == 2 && fullPath[0] == "maldrek" &&
+			(fullPath[1] == "hygiene" || fullPath[1] == "bar" || fullPath[1] == "specialists") {
+			subRepl, subChanges, subMod := rewriteInlineRetiredTable(raw, val, fullPath[1], plans, preserveSchemaVersion, hasDevin)
 			if subMod {
 				modified = true
 				changes = append(changes, subChanges...)
 				valStart, valEnd := tomlKeyValueValSpan(raw, child, span.lastKeyEnd)
 				if valStart >= start && valEnd <= end {
 					rebuilt := strings.TrimSpace(raw[start:valStart]) + " " + subRepl
+					kept = append(kept, rebuilt)
+					continue
+				}
+			}
+		}
+
+		// Handle nested tier_map inline table inside specialists = { tier_map = { ... } }
+		if val != nil && val.Kind == unstable.InlineTable && len(fullPath) == 3 && fullPath[0] == "maldrek" && fullPath[1] == "specialists" && fullPath[2] == "tier_map" {
+			subRepl, subChanges, subMod := rewriteInlineRetiredTable(raw, val, "tier_map", plans, preserveSchemaVersion, hasDevin)
+			if subMod {
+				modified = true
+				changes = append(changes, subChanges...)
+				if subRepl == "{}" {
+					continue
+				}
+				valStart, valEnd := tomlKeyValueValSpan(raw, child, span.lastKeyEnd)
+				if valStart >= start && valEnd <= end {
+					rebuilt := strings.TrimSpace(raw[start:valStart]) + " " + subRepl
+					kept = append(kept, rebuilt)
+					continue
+				}
+			}
+		}
+
+		// Handle tier_map entries (drop roo/gemini or windsurf when hasDevin; rename windsurf->devin).
+		if len(fullPath) >= 4 && fullPath[0] == "maldrek" && fullPath[1] == "specialists" && fullPath[2] == "tier_map" {
+			action := tierMapHarnessMigrationAction(fullPath[3], hasDevin)
+			if action == "drop" {
+				modified = true
+				changes = append(changes, fmt.Sprintf("removed retired key %s", strings.Join(fullPath[1:], ".")))
+				continue
+			}
+			if action == "rename" {
+				keyIdx := 3 - (len(fullPath) - len(span.path))
+				if tokStart, tokEnd, ok := nthTOMLKeyTokenBounds(child, keyIdx); ok && tokStart >= start && tokEnd <= end {
+					modified = true
+					changes = append(changes, "renamed tier_map.windsurf to tier_map.devin")
+					rebuilt := strings.TrimSpace(raw[start:tokStart] + "devin" + raw[tokEnd:end])
 					kept = append(kept, rebuilt)
 					continue
 				}
@@ -567,6 +893,14 @@ func normalizeEmptyMigratedTables(m map[string]any) map[string]any {
 			delete(wk, sub)
 		}
 	}
+	if spec, isMap := wk["specialists"].(map[string]any); isMap {
+		if tm, isTM := spec["tier_map"].(map[string]any); isTM && len(tm) == 0 {
+			delete(spec, "tier_map")
+		}
+		if len(spec) == 0 {
+			delete(wk, "specialists")
+		}
+	}
 	if len(wk) == 0 {
 		delete(out, "maldrek")
 	}
@@ -586,11 +920,53 @@ func buildExpectedMigratedMap(origParsed map[string]any) map[string]any {
 		}
 		delete(wk, k)
 	}
+	if rawH, hasH := wk["harnesses"]; hasH {
+		if items, ok := rawH.([]any); ok {
+			strs := make([]string, 0, len(items))
+			allStr := true
+			for _, elem := range items {
+				s, isStr := elem.(string)
+				if !isStr {
+					allStr = false
+					break
+				}
+				strs = append(strs, s)
+			}
+			if allStr {
+				migrated, changed, _ := migrateHarnessesArrayValues(strs)
+				if changed {
+					if len(migrated) == 0 || setsEqual(toSet(migrated...), ValidHarnesses) {
+						wk["harnesses"] = HarnessesAll
+					} else {
+						asAny := make([]any, len(migrated))
+						for i, s := range migrated {
+							asAny[i] = s
+						}
+						wk["harnesses"] = asAny
+					}
+				}
+			}
+		}
+	}
 	if hyg, ok := wk["hygiene"].(map[string]any); ok {
 		stripRetiredKeys(hyg, retiredHygieneKeys)
 	}
 	if bar, ok := wk["bar"].(map[string]any); ok {
 		translateRetiredBarAuditKeys(bar)
+	}
+	if spec, ok := wk["specialists"].(map[string]any); ok {
+		if tm, ok := spec["tier_map"].(map[string]any); ok {
+			_, hasDevin := tm["devin"]
+			for k := range RetiredHarnesses {
+				delete(tm, k)
+			}
+			if ws, hasWS := tm["windsurf"]; hasWS {
+				delete(tm, "windsurf")
+				if !hasDevin {
+					tm["devin"] = ws
+				}
+			}
+		}
 	}
 	return expected
 }

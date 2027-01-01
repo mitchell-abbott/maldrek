@@ -338,8 +338,7 @@ func TestHealLegacyUserInstallation_DryRunAndFullHeal(t *testing.T) {
 	}
 	userSkill := write(".claude/skills/my-custom-skill/SKILL.md", "keep me", 0o600)
 
-	// 10. Legacy global rules: one pure marker block (removed), one with user content (preserved).
-	rooRule := write(".roo/rules/stewardkit.md", "<!-- stewardkit:start -->\nold\n<!-- stewardkit:end -->\n", 0o600)
+	// 10. Legacy global rules: kiro renamed file with user content (preserved).
 	kiroRule := write(".kiro/steering/stewardkit.md", "# My Custom Rules\n<!-- stewardkit:start -->\nold\n<!-- stewardkit:end -->\nFooter\n", 0o600)
 
 	// DryRun first: must report actions without modifying disk.
@@ -358,8 +357,8 @@ func TestHealLegacyUserInstallation_DryRunAndFullHeal(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, ".config", "maldrek", "config.toml")); !os.IsNotExist(err) {
 		t.Fatalf("DryRun should not create maldrek config")
 	}
-	if _, err := os.Stat(rooRule); err != nil {
-		t.Fatalf("DryRun should not remove roo rule")
+	if _, err := os.Stat(kiroRule); err != nil {
+		t.Fatalf("DryRun should not remove kiro rule")
 	}
 
 	// Real heal.
@@ -476,9 +475,6 @@ func TestHealLegacyUserInstallation_DryRunAndFullHeal(t *testing.T) {
 	}
 
 	// Verify legacy global rules.
-	if _, err := os.Stat(rooRule); !os.IsNotExist(err) {
-		t.Error("expected marker-only roo rule file removed")
-	}
 	kiroRuleBytes, err := os.ReadFile(kiroRule)
 	if err != nil {
 		t.Fatalf("expected kiro rule file with user content preserved: %v", err)
@@ -771,7 +767,7 @@ func TestHealLegacyRepoGitHooks_ModeExcluded(t *testing.T) {
 	}
 }
 
-func TestMigrateAndRefreshRepoHarnessHooksAll13Targets(t *testing.T) {
+func TestMigrateAndRefreshRepoHarnessHooksAll15Targets(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	repo := t.TempDir()
@@ -823,8 +819,8 @@ func TestMigrateAndRefreshRepoHarnessHooksAll13Targets(t *testing.T) {
 			}
 		}
 	}
-	if supported != 13 {
-		t.Fatalf("expected 13 supported repo harness hook targets, got %d", supported)
+	if supported != 15 {
+		t.Fatalf("expected 15 supported repo harness hook targets, got %d", supported)
 	}
 	// Also write renamed legacy copilot & kiro files.
 	for _, rel := range []string{legacyCopilotRepoHooksRel, legacyKiroUserHooksRel} {
@@ -839,8 +835,8 @@ func TestMigrateAndRefreshRepoHarnessHooksAll13Targets(t *testing.T) {
 
 	// InspectLegacyRepoHarnessHooks is strictly read-only and finds all legacy paths.
 	found := InspectLegacyRepoHarnessHooks(repo)
-	if len(found) < 15 {
-		t.Fatalf("expected >=15 legacy repo hook files (13 targets + 2 renamed), got %d: %v", len(found), found)
+	if len(found) < 14 {
+		t.Fatalf("expected >=14 legacy repo hook files (12 non-plugin targets + 2 renamed), got %d: %v", len(found), found)
 	}
 
 	// --check reports drift without mutating disk.
@@ -859,11 +855,11 @@ func TestMigrateAndRefreshRepoHarnessHooksAll13Targets(t *testing.T) {
 	if len(dryWarnings) != 0 || len(dryActions) == 0 {
 		t.Fatalf("dry-run mode unexpected: actions=%d warnings=%v", len(dryActions), dryWarnings)
 	}
-	if len(InspectLegacyRepoHarnessHooks(repo)) < 15 {
+	if len(InspectLegacyRepoHarnessHooks(repo)) < 14 {
 		t.Fatal("dry-run mutated repo hook files")
 	}
 
-	// Live migration rewrites all 13 targets + removes renamed legacy files without touching custom entries/comments.
+	// Live migration rewrites all 15 targets + removes renamed legacy files without touching custom entries/comments.
 	liveActions, liveWarnings := MigrateAndRefreshRepoHarnessHooks(ctx, repo, cfg, false, false)
 	if len(liveWarnings) != 0 || len(liveActions) == 0 {
 		t.Fatalf("live mode unexpected: actions=%d warnings=%v", len(liveActions), liveWarnings)
@@ -961,8 +957,8 @@ func TestHealLegacyGlobalRulesAll15Harnesses(t *testing.T) {
 	}
 	resolveOpts := config.ResolveOptions{HomeDir: home, Env: env, Platform: "linux"}
 	targets := collectGlobalRuleTargets(home, resolveOpts)
-	if len(targets) != 15 {
-		t.Fatalf("expected 15 global rule targets, got %d", len(targets))
+	if len(targets) != 13 {
+		t.Fatalf("expected 13 global rule targets, got %d", len(targets))
 	}
 	for _, rt := range targets {
 		if err := os.MkdirAll(filepath.Dir(rt.legacyPath), 0o700); err != nil {
@@ -976,7 +972,7 @@ func TestHealLegacyGlobalRulesAll15Harnesses(t *testing.T) {
 
 	report := &LegacyHealReport{Actions: []LegacyHealAction{}, Warnings: []string{}}
 	healLegacyGlobalRulesWithOpts(home, resolveOpts, false, report)
-	if !report.Triggered || len(report.Warnings) != 0 || len(report.Actions) != 15 {
+	if !report.Triggered || len(report.Warnings) != 0 || len(report.Actions) != 13 {
 		t.Fatalf("unexpected heal report: triggered=%v actions=%d warnings=%v", report.Triggered, len(report.Actions), report.Warnings)
 	}
 	for _, rt := range targets {
@@ -1443,19 +1439,19 @@ func TestHealLegacyGlobalRulesDualMarkers(t *testing.T) {
 		}
 	})
 
-	t.Run("renamed roo target with dual markers cleans both and fails closed on malformed target", func(t *testing.T) {
+	t.Run("renamed kiro target with dual markers cleans both and fails closed on malformed target", func(t *testing.T) {
 		home := t.TempDir()
 		resolveOpts := config.ResolveOptions{HomeDir: home, Platform: "linux"}
-		legacyRoo := filepath.Join(home, ".roo", "rules", "stewardkit.md")
-		targetRoo := filepath.Join(home, ".roo", "rules", "maldrek.md")
-		if err := os.MkdirAll(filepath.Dir(legacyRoo), 0o700); err != nil {
+		legacyKiro := filepath.Join(home, ".kiro", "steering", "stewardkit.md")
+		targetKiro := filepath.Join(home, ".kiro", "steering", "maldrek.md")
+		if err := os.MkdirAll(filepath.Dir(legacyKiro), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(legacyRoo, []byte("# Legacy Header\n<!-- stewardkit:start -->\nold\n<!-- stewardkit:end -->\n"), 0o600); err != nil {
+		if err := os.WriteFile(legacyKiro, []byte("# Legacy Header\n<!-- stewardkit:start -->\nold\n<!-- stewardkit:end -->\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		targetDual := "# Target Header\n<!-- maldrek:start -->\ncanonical\n<!-- maldrek:end -->\n<!-- stewardkit:start -->\ntarget legacy\n<!-- stewardkit:end -->\n"
-		if err := os.WriteFile(targetRoo, []byte(targetDual), 0o600); err != nil {
+		if err := os.WriteFile(targetKiro, []byte(targetDual), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		report := &LegacyHealReport{Actions: []LegacyHealAction{}, Warnings: []string{}}
@@ -1463,22 +1459,22 @@ func TestHealLegacyGlobalRulesDualMarkers(t *testing.T) {
 		if !report.Triggered || len(report.Warnings) != 0 {
 			t.Fatalf("unexpected report: %+v", report)
 		}
-		gotTarget, _ := os.ReadFile(targetRoo)
+		gotTarget, _ := os.ReadFile(targetKiro)
 		if strings.Contains(string(gotTarget), "stewardkit:start") || strings.Count(string(gotTarget), "<!-- maldrek:start -->") != 1 || !strings.Contains(string(gotTarget), "# Target Header") {
-			t.Fatalf("unexpected cleaned target Roo rule: %q", string(gotTarget))
+			t.Fatalf("unexpected cleaned target Kiro rule: %q", string(gotTarget))
 		}
-		gotLegacy, _ := os.ReadFile(legacyRoo)
+		gotLegacy, _ := os.ReadFile(legacyKiro)
 		if strings.Contains(string(gotLegacy), "stewardkit:start") || !strings.Contains(string(gotLegacy), "# Legacy Header") {
-			t.Fatalf("unexpected cleaned legacy Roo rule: %q", string(gotLegacy))
+			t.Fatalf("unexpected cleaned legacy Kiro rule: %q", string(gotLegacy))
 		}
 
 		// Malformed legacy markers in existing target fail closed without modifying either file.
-		badLegacyRoo := "<!-- stewardkit:start -->\nold\n<!-- stewardkit:end -->\n"
-		badTargetRoo := "<!-- maldrek:start -->\nok\n<!-- maldrek:end -->\n<!-- stewardkit:start -->\nbroken\n<!-- stewardkit:start -->\n<!-- stewardkit:end -->\n"
-		if err := os.WriteFile(legacyRoo, []byte(badLegacyRoo), 0o600); err != nil {
+		badLegacyKiro := "<!-- stewardkit:start -->\nold\n<!-- stewardkit:end -->\n"
+		badTargetKiro := "<!-- maldrek:start -->\nok\n<!-- maldrek:end -->\n<!-- stewardkit:start -->\nbroken\n<!-- stewardkit:start -->\n<!-- stewardkit:end -->\n"
+		if err := os.WriteFile(legacyKiro, []byte(badLegacyKiro), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(targetRoo, []byte(badTargetRoo), 0o600); err != nil {
+		if err := os.WriteFile(targetKiro, []byte(badTargetKiro), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		repBad := &LegacyHealReport{Actions: []LegacyHealAction{}, Warnings: []string{}}
@@ -1486,9 +1482,9 @@ func TestHealLegacyGlobalRulesDualMarkers(t *testing.T) {
 		if repBad.Triggered || len(repBad.Warnings) != 1 || !strings.Contains(repBad.Warnings[0], "malformed legacy markers in target global rule") {
 			t.Fatalf("expected fail-closed warning for malformed target, got %+v", repBad)
 		}
-		afterLeg, _ := os.ReadFile(legacyRoo)
-		afterTgt, _ := os.ReadFile(targetRoo)
-		if string(afterLeg) != badLegacyRoo || string(afterTgt) != badTargetRoo {
+		afterLeg, _ := os.ReadFile(legacyKiro)
+		afterTgt, _ := os.ReadFile(targetKiro)
+		if string(afterLeg) != badLegacyKiro || string(afterTgt) != badTargetKiro {
 			t.Fatal("expected both files untouched on malformed target legacy markers")
 		}
 
@@ -1506,10 +1502,10 @@ func TestHealLegacyGlobalRulesDualMarkers(t *testing.T) {
 				content: "# Target\n<!-- stewardkit:start -->\nfirst\n<!-- stewardkit:start -->\nsecond\n<!-- stewardkit:end -->\n",
 			},
 		} {
-			if err := os.WriteFile(legacyRoo, []byte(badLegacyRoo), 0o600); err != nil {
+			if err := os.WriteFile(legacyKiro, []byte(badLegacyKiro), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(targetRoo, []byte(tc.content), 0o600); err != nil {
+			if err := os.WriteFile(targetKiro, []byte(tc.content), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			repLegOnly := &LegacyHealReport{Actions: []LegacyHealAction{}, Warnings: []string{}}
@@ -1517,9 +1513,9 @@ func TestHealLegacyGlobalRulesDualMarkers(t *testing.T) {
 			if repLegOnly.Triggered || len(repLegOnly.Warnings) != 1 || !strings.Contains(repLegOnly.Warnings[0], "malformed legacy markers in target global rule") {
 				t.Fatalf("%s: expected fail-closed warning, got %+v", tc.name, repLegOnly)
 			}
-			gotLeg, _ := os.ReadFile(legacyRoo)
-			gotTgt, _ := os.ReadFile(targetRoo)
-			if string(gotLeg) != badLegacyRoo || string(gotTgt) != tc.content {
+			gotLeg, _ := os.ReadFile(legacyKiro)
+			gotTgt, _ := os.ReadFile(targetKiro)
+			if string(gotLeg) != badLegacyKiro || string(gotTgt) != tc.content {
 				t.Fatalf("%s: expected both files untouched on malformed legacy-only target markers", tc.name)
 			}
 		}

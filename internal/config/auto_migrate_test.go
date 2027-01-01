@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -489,7 +491,7 @@ func TestMigrateUserConfigOnUpgradeAndAutoMigratePersonalConfigs(t *testing.T) {
 		RepoRoot:       repo,
 	})
 	sentBytes, err := os.ReadFile(userSent)
-	if err != nil || !strings.Contains(string(sentBytes), `"revision":1`) {
+	if err != nil || !strings.Contains(string(sentBytes), `"revision":2`) {
 		t.Errorf("expected corrupt sentinel to be rewritten, got %q err=%v", string(sentBytes), err)
 	}
 
@@ -759,4 +761,249 @@ func TestAutoMigrateLocalConfigRequiresRegularProjectConfig(t *testing.T) {
 		})
 		assertNoLocalMigration(t, repo, rOpts, origLocal)
 	})
+}
+
+func TestAutoMigrateV2RetiresAntigravityFileAndModernizesHarnesses(t *testing.T) {
+	t.Parallel()
+
+	t.Run("standalone_bom_crlf_project_config", func(t *testing.T) {
+		t.Parallel()
+		in := "\xef\xbb\xbf[maldrek]\r\n" +
+			"profile = \"standard\"\r\n" +
+			"antigravity_file = \"GEMINI.md\"\r\n" +
+			"harnesses = [\"claude\", \"windsurf\", \"roo\", \"gemini\", \"devin\"] # keep comment\r\n"
+		res, err := config.MigrateProjectConfigTOML(in, config.ConfigFilename)
+		if err != nil {
+			t.Fatalf("MigrateProjectConfigTOML: %v", err)
+		}
+		if res.Action != "updated" {
+			t.Fatalf("action = %q, want updated", res.Action)
+		}
+		if !strings.HasPrefix(res.Content, "\xef\xbb\xbf") {
+			t.Errorf("expected UTF-8 BOM to be preserved")
+		}
+		if !strings.Contains(res.Content, "\r\n") {
+			t.Errorf("expected CRLF to be preserved")
+		}
+		if strings.Contains(res.Content, "antigravity_file") {
+			t.Errorf("expected antigravity_file removed, got:\n%s", res.Content)
+		}
+		if !strings.Contains(res.Content, `harnesses = ["claude", "devin"] # keep comment`) {
+			t.Errorf("expected deduplicated harnesses with comment preserved, got:\n%s", res.Content)
+		}
+	})
+
+	t.Run("all_retired_harnesses_migrates_to_all", func(t *testing.T) {
+		t.Parallel()
+		in := "[maldrek]\nprofile = \"standard\"\nharnesses = [\"roo\", \"gemini\"]\n"
+		res, err := config.MigrateProjectConfigTOML(in, config.ConfigFilename)
+		if err != nil {
+			t.Fatalf("MigrateProjectConfigTOML: %v", err)
+		}
+		if !strings.Contains(res.Content, `harnesses = "all"`) {
+			t.Errorf("expected harnesses = \"all\", got:\n%s", res.Content)
+		}
+	})
+
+	t.Run("inline_maldrek_and_tier_map_tables", func(t *testing.T) {
+		t.Parallel()
+		inProj := `maldrek = { antigravity_file = "AGENTS.md", harnesses = ["roo", "windsurf"] }` + "\n"
+		resProj, err := config.MigrateProjectConfigTOML(inProj, config.ConfigFilename)
+		if err != nil {
+			t.Fatalf("MigrateProjectConfigTOML: %v", err)
+		}
+		if strings.Contains(resProj.Content, "antigravity_file") || strings.Contains(resProj.Content, "roo") || strings.Contains(resProj.Content, "windsurf") {
+			t.Errorf("unexpected leftover retired/alias key in:\n%s", resProj.Content)
+		}
+		if !strings.Contains(resProj.Content, `harnesses = ["devin"]`) {
+			t.Errorf("expected inline harness migration, got:\n%s", resProj.Content)
+		}
+
+		inLocal := `maldrek = { antigravity_file = "AGENTS.md", specialists = { tier_map = { roo = { flagship = "x" }, windsurf = { flagship = "w-model" } } } }` + "\n"
+		resLocal, err := config.MigrateLocalConfigTOML(inLocal, config.LocalConfigFilename)
+		if err != nil {
+			t.Fatalf("MigrateLocalConfigTOML: %v", err)
+		}
+		if strings.Contains(resLocal.Content, "antigravity_file") || strings.Contains(resLocal.Content, "roo") || strings.Contains(resLocal.Content, "windsurf") {
+			t.Errorf("unexpected leftover retired/alias key in:\n%s", resLocal.Content)
+		}
+		if !strings.Contains(resLocal.Content, `devin = { flagship = "w-model" }`) {
+			t.Errorf("expected inline tier_map migration, got:\n%s", resLocal.Content)
+		}
+	})
+
+	t.Run("user_tier_map_rename_and_prune", func(t *testing.T) {
+		t.Parallel()
+		in := "[maldrek]\n" +
+			"profile = \"standard\"\n\n" +
+			"[maldrek.specialists.tier_map.windsurf]\n" +
+			"flagship = \"swe-1\"\n\n" +
+			"[maldrek.specialists.tier_map.windsurf.domains]\n" +
+			"backend = \"swe-1\"\n\n" +
+			"[maldrek.specialists.tier_map.roo]\n" +
+			"flagship = \"old-roo\"\n\n" +
+			"[maldrek.specialists.tier_map.gemini]\n" +
+			"standard = \"old-gem\"\n"
+		res, err := config.MigrateUserConfigTOML(in, config.UserConfigFilename)
+		if err != nil {
+			t.Fatalf("MigrateUserConfigTOML: %v", err)
+		}
+		if strings.Contains(res.Content, "windsurf") || strings.Contains(res.Content, "roo") || strings.Contains(res.Content, "gemini") {
+			t.Errorf("unexpected leftover retired/alias section in:\n%s", res.Content)
+		}
+		if !strings.Contains(res.Content, "[maldrek.specialists.tier_map.devin]") ||
+			!strings.Contains(res.Content, "[maldrek.specialists.tier_map.devin.domains]") {
+			t.Errorf("expected windsurf sections renamed to devin, got:\n%s", res.Content)
+		}
+	})
+
+	t.Run("both_devin_and_windsurf_preserves_devin_and_prunes_empty_parents", func(t *testing.T) {
+		t.Parallel()
+		inBoth := "[maldrek]\nprofile = \"standard\"\n\n" +
+			"[maldrek.specialists.tier_map.devin]\nflagship = \"devin-primary\"\n\n" +
+			"[maldrek.specialists.tier_map.windsurf]\nflagship = \"ws-stale\"\n"
+		resBoth, err := config.MigrateUserConfigTOML(inBoth, config.UserConfigFilename)
+		if err != nil {
+			t.Fatalf("MigrateUserConfigTOML both: %v", err)
+		}
+		if strings.Contains(resBoth.Content, "ws-stale") || !strings.Contains(resBoth.Content, "devin-primary") {
+			t.Errorf("expected devin preserved and windsurf dropped, got:\n%s", resBoth.Content)
+		}
+
+		inOnlyRetired := "[maldrek]\norchestration_mode = \"auto\"\n\n" +
+			"[maldrek.specialists]\n\n" +
+			"[maldrek.specialists.tier_map]\n\n" +
+			"[maldrek.specialists.tier_map.roo]\nflagship = \"old\"\n"
+		resPrune, err := config.MigrateLocalConfigTOML(inOnlyRetired, config.LocalConfigFilename)
+		if err != nil {
+			t.Fatalf("MigrateLocalConfigTOML prune: %v", err)
+		}
+		if strings.Contains(resPrune.Content, "tier_map") || strings.Contains(resPrune.Content, "specialists") {
+			t.Errorf("expected empty tier_map and specialists sections pruned, got:\n%s", resPrune.Content)
+		}
+	})
+
+	t.Run("rev1_sentinel_upgrades_to_rev2", func(t *testing.T) {
+		t.Parallel()
+		home := t.TempDir()
+		env := map[string]string{
+			"HOME":            home,
+			"XDG_CONFIG_HOME": filepath.Join(home, ".config"),
+			"XDG_STATE_HOME":  filepath.Join(home, ".local", "state"),
+		}
+		rOpts := config.ResolveOptions{HomeDir: home, Env: env, Platform: "linux"}
+		ucPath, err := config.UserConfigPath(rOpts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(ucPath), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		ucBody := "[maldrek]\nprofile = \"standard\"\n\n[maldrek.specialists.tier_map.windsurf]\nflagship = \"swe-1\"\n"
+		if err := os.WriteFile(ucPath, []byte(ucBody), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Lstat(ucPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stateRoot, err := config.ExternalStateRoot(rOpts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(stateRoot, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		sentPath := filepath.Join(stateRoot, "config-migrated-v3.json")
+		rev1 := `{"revision":1,"user_config":{"size":` + strconv.FormatInt(info.Size(), 10) + `,"mtime_ns":` + strconv.FormatInt(info.ModTime().UnixNano(), 10) + `}}`
+		if err := os.WriteFile(sentPath, []byte(rev1), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		config.AutoMigratePersonalConfigs(config.AutoMigrateOptions{ResolveOptions: rOpts})
+		gotUC, err := os.ReadFile(ucPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(gotUC), "[maldrek.specialists.tier_map.devin]") {
+			t.Errorf("expected rev1 sentinel to trigger rev2 upgrade, got:\n%s", string(gotUC))
+		}
+		gotSent, err := os.ReadFile(sentPath)
+		if err != nil || !strings.Contains(string(gotSent), `"revision":2`) {
+			t.Errorf("expected sentinel upgraded to revision 2, got %q err=%v", string(gotSent), err)
+		}
+	})
+}
+
+func TestSilentLoadRetiredHarnessesAndAntigravityFile(t *testing.T) {
+	t.Parallel()
+
+	home := t.TempDir()
+	env := map[string]string{
+		"HOME":            home,
+		"XDG_CONFIG_HOME": filepath.Join(home, ".config"),
+		"XDG_STATE_HOME":  filepath.Join(home, ".local", "state"),
+	}
+	rOpts := config.ResolveOptions{HomeDir: home, Env: env, Platform: "linux"}
+	ucPath, err := config.UserConfigPath(rOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(ucPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ucBody := "[maldrek]\nprofile = \"standard\"\n\n" +
+		"[maldrek.specialists.tier_map.roo]\nflagship = 123\n\n" +
+		"[maldrek.specialists.tier_map.gemini]\nflagship = \"old-gem\"\n\n" +
+		"[maldrek.specialists.tier_map.windsurf]\nflagship = \"ws-model\"\n"
+	if err := os.WriteFile(ucPath, []byte(ucBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	repo := t.TempDir()
+	projBody := "[maldrek]\nprofile = \"standard\"\nantigravity_file = \"GEMINI.md\"\nharnesses = [\"roo\", \"gemini\", \"windsurf\", \"claude\"]\n"
+	if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte(projBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	localBody := "[maldrek.specialists.tier_map.roo]\nstandard = \"ignored\"\n"
+	if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte(localBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := config.Load(context.Background(), repo, config.LoadOptions{
+		HomeDir:        home,
+		Env:            env,
+		Platform:       "linux",
+		SkipGitContext: true,
+	})
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	if len(cfg.ConfigWarnings) != 0 {
+		t.Errorf("expected zero warnings, got %v", cfg.ConfigWarnings)
+	}
+	wantHarnesses := []string{"devin", "claude"}
+	if !slices.Equal(cfg.Harnesses, wantHarnesses) {
+		t.Errorf("harnesses = %v, want %v", cfg.Harnesses, wantHarnesses)
+	}
+	if _, ok := cfg.Specialists.TierMap["devin"]; !ok {
+		t.Errorf("expected windsurf tier_map mapped to devin, got %v", cfg.Specialists.TierMap)
+	}
+	if _, ok := cfg.Specialists.TierMap["roo"]; ok {
+		t.Errorf("expected roo tier_map stripped, got %v", cfg.Specialists.TierMap)
+	}
+	if _, ok := cfg.Specialists.TierMap["gemini"]; ok {
+		t.Errorf("expected gemini tier_map stripped, got %v", cfg.Specialists.TierMap)
+	}
+
+	if got, err := config.ValidateCLIHarnessID("windsurf"); err != nil || got != "devin" {
+		t.Errorf("ValidateCLIHarnessID(windsurf) = (%q, %v), want (\"devin\", nil)", got, err)
+	}
+	for _, retired := range []string{"roo", "gemini"} {
+		if _, err := config.ValidateCLIHarnessID(retired); err == nil {
+			t.Errorf("ValidateCLIHarnessID(%q) expected error, got nil", retired)
+		}
+	}
+	if _, err := config.ValidateCLIHarnessID("unknown-tool"); err == nil {
+		t.Errorf("ValidateCLIHarnessID(unknown-tool) expected error, got nil")
+	}
 }

@@ -891,9 +891,6 @@ func TestCompactionNativePreCompactReminderAndD8PluginDedup(t *testing.T) {
 
 	for _, harness := range NativeCompactionHarnesses() {
 		event := GuardEventPreCompact
-		if harness == HookFormatGemini {
-			event = "PreCompress"
-		}
 		rem, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
 			Event:   event,
 			Format:  harness,
