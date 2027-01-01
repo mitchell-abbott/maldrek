@@ -18,25 +18,29 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/mitchell-abbott/maldrek/v3/internal/cli"
+	"github.com/mitchell-abbott/maldrek/v3/internal/hooks"
 	"github.com/mitchell-abbott/maldrek/v3/internal/scaffoldci"
 	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
 )
 
 var (
-	workflowUsesPinnedRE      = regexp.MustCompile(`^([A-Za-z0-9._-]+/[A-Za-z0-9._/-]+)@([0-9a-f]{40})\s+#\s+\S+`)
-	workflowRunUnsafeExprRE   = regexp.MustCompile(`\$\{\{[^}]*\b(?:github\.event\.|github\.head_ref\b|inputs\.)`)
-	workflowPermWriteAllRE    = regexp.MustCompile(`(?i)\bwrite-all\b`)
-	workflowContentsWriteRE   = regexp.MustCompile(`\bcontents:\s*write\b`)
-	workflowJobKeyRE          = regexp.MustCompile(`^  ([A-Za-z0-9_-]+):\s*(?:#.*)?$`)
-	workflowStepKeyRE         = regexp.MustCompile(`^      -\s+`)
-	workflowBlockScalarHeadRE = regexp.MustCompile(`^(\s*(?:-\s+)?)run:\s*([|>][+-]?[0-9]*)\s*(?:#.*)?$`)
-	workflowInlineRunRE       = regexp.MustCompile(`^\s*(?:-\s+)?run:\s*(.+)$`)
-	workflowUsesLineRE        = regexp.MustCompile(`^\s*(?:-\s+)?uses:\s*(.+?)\s*$`)
-	workflowWithLineRE        = regexp.MustCompile(`^(\s*)with:\s*(?:#.*)?$`)
-	workflowSetupGoRefRE      = regexp.MustCompile(`^actions/setup-go@`)
-	workflowCheckoutRefRE     = regexp.MustCompile(`^actions/checkout@`)
+	workflowUsesPinnedRE           = regexp.MustCompile(`^([A-Za-z0-9._-]+/[A-Za-z0-9._/-]+)@([0-9a-f]{40})\s+#\s+\S+`)
+	workflowRunUnsafeExprRE        = regexp.MustCompile(`\$\{\{[^}]*\b(?:github\.event\.|github\.head_ref\b|inputs\.)`)
+	workflowPermWriteAllRE         = regexp.MustCompile(`(?i)\bwrite-all\b`)
+	workflowContentsWriteRE        = regexp.MustCompile(`\bcontents:\s*write\b`)
+	workflowLabeledTypesRE         = regexp.MustCompile(`(?m)^\s*types:\s*\[[^\]]*\b(?:labeled|unlabeled)\b`)
+	workflowCancelInProgressTrueRE = regexp.MustCompile(`(?m)^\s*cancel-in-progress:\s*true\b`)
+	workflowJobKeyRE               = regexp.MustCompile(`^  ([A-Za-z0-9_-]+):\s*(?:#.*)?$`)
+	workflowStepKeyRE              = regexp.MustCompile(`^      -\s+`)
+	workflowBlockScalarHeadRE      = regexp.MustCompile(`^(\s*(?:-\s+)?)run:\s*([|>][+-]?[0-9]*)\s*(?:#.*)?$`)
+	workflowInlineRunRE            = regexp.MustCompile(`^\s*(?:-\s+)?run:\s*(.+)$`)
+	workflowUsesLineRE             = regexp.MustCompile(`^\s*(?:-\s+)?uses:\s*(.+?)\s*$`)
+	workflowWithLineRE             = regexp.MustCompile(`^(\s*)with:\s*(?:#.*)?$`)
+	workflowSetupGoRefRE           = regexp.MustCompile(`^actions/setup-go@`)
+	workflowCheckoutRefRE          = regexp.MustCompile(`^actions/checkout@`)
 )
 
 func leadingSpaces(line string) int {
@@ -58,6 +62,8 @@ type workflowJobInfo struct {
 	name          string
 	startLine     int
 	hasTimeout    bool
+	hasJobIf      bool
+	jobIfLine     int
 	checkoutCount int
 }
 
@@ -190,6 +196,13 @@ func checkGitHubWorkflowText(wfName, text, pinnedCheckoutSHA string) []string {
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	violations := checkWorkflowTopPermissions(wfName, lines)
 
+	if wfName == "ci.yml" && workflowLabeledTypesRE.MatchString(text) {
+		violations = append(violations, "ci.yml: forbidden `labeled`/`unlabeled` pull_request trigger; fetch PR labels dynamically instead")
+	}
+	if wfName == "pr-target-branch.yml" && workflowCancelInProgressTrueRE.MatchString(text) {
+		violations = append(violations, "pr-target-branch.yml: forbidden `cancel-in-progress: true`; use `cancel-in-progress: false` so label updates do not cancel in-flight runs")
+	}
+
 	var jobs []*workflowJobInfo
 	var curJob *workflowJobInfo
 	var activeWatch *workflowStepWatch
@@ -239,6 +252,10 @@ func checkGitHubWorkflowText(wfName, text, pinnedCheckoutSHA string) []string {
 			if curJob != nil {
 				if strings.HasPrefix(line, "    timeout-minutes:") {
 					curJob.hasTimeout = true
+				}
+				if strings.HasPrefix(line, "    if:") {
+					curJob.hasJobIf = true
+					curJob.jobIfLine = lineNo
 				}
 				if workflowStepKeyRE.MatchString(line) {
 					flushWatch()
@@ -295,6 +312,11 @@ func checkGitHubWorkflowText(wfName, text, pinnedCheckoutSHA string) []string {
 	for _, job := range jobs {
 		if !job.hasTimeout {
 			violations = append(violations, fmt.Sprintf("%s:%d (job %s): missing `timeout-minutes:`", wfName, job.startLine, job.name))
+		}
+		if job.hasJobIf {
+			if (wfName == "ci.yml" && job.name == "go-test") || (wfName == "pr-target-branch.yml" && job.name == "check-target-branch") {
+				violations = append(violations, fmt.Sprintf("%s:%d (job %s): job-level `if:` is forbidden on required gate job", wfName, job.jobIfLine, job.name))
+			}
 		}
 		totalCheckouts += job.checkoutCount
 	}
@@ -355,7 +377,13 @@ func TestRepoGitHubWorkflowsSecurityContract(t *testing.T) {
 
 	requiredWorkflowSnippets := map[string][]string{
 		"ci.yml": {
-			"types: [opened, synchronize, reopened, labeled, unlabeled]",
+			"types: [opened, synchronize, reopened]",
+			"pull-requests: read",
+			`pulls/${PR_NUMBER}" --jq '.labels'`,
+			"pulls/$($env:PR_NUMBER)",
+			`$psi.ArgumentList.Add(".labels")`,
+			"$psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8",
+			"$psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8",
 			"refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}",
 			"check-bar",
 			"check-tests",
@@ -385,6 +413,8 @@ func TestRepoGitHubWorkflowsSecurityContract(t *testing.T) {
 		},
 		"pr-target-branch.yml": {
 			"--require-changelog",
+			"cancel-in-progress: false",
+			`pulls/${PR_NUMBER}" --jq '.labels'`,
 		},
 	}
 	for wfName, snippets := range requiredWorkflowSnippets {
@@ -408,6 +438,7 @@ func verifyWorkflowParserSelfChecks(t *testing.T) {
 		t.Parallel()
 		cases := []struct {
 			name        string
+			wfName      string
 			yaml        string
 			wantSubstr  string
 			wantNoError bool
@@ -447,12 +478,52 @@ func verifyWorkflowParserSelfChecks(t *testing.T) {
 				yaml:        "permissions: { contents: read }\njobs:\n  test:\n    timeout-minutes: 5\n    steps:\n      - run: |\n          echo \"${{ env.SAFE_TITLE }}\"\n        env:\n          SAFE_TITLE: ok\n      - run: echo ok\n",
 				wantNoError: true,
 			},
+			{
+				name:       "ci_job_if_before_steps",
+				wfName:     "ci.yml",
+				yaml:       "permissions: { contents: read }\njobs:\n  go-test:\n    if: github.event.action != 'labeled'\n    timeout-minutes: 5\n    steps:\n      - run: echo ok\n",
+				wantSubstr: "job-level `if:` is forbidden",
+			},
+			{
+				name:       "ci_job_if_after_steps",
+				wfName:     "ci.yml",
+				yaml:       "permissions: { contents: read }\njobs:\n  go-test:\n    timeout-minutes: 5\n    steps:\n      - run: echo ok\n    if: github.event.action != 'labeled'\n",
+				wantSubstr: "job-level `if:` is forbidden",
+			},
+			{
+				name:       "pr_target_job_if_after_steps",
+				wfName:     "pr-target-branch.yml",
+				yaml:       fmt.Sprintf("permissions: { contents: read }\njobs:\n  check-target-branch:\n    timeout-minutes: 5\n    steps:\n      - uses: %s\n        with:\n          persist-credentials: false\n          ref: ${{ github.event.pull_request.base.sha }}\n    if: github.event.action != 'labeled'\n", scaffoldci.PinnedCheckoutAction),
+				wantSubstr: "job-level `if:` is forbidden",
+			},
+			{
+				name:       "ci_labeled_trigger_rejected",
+				wfName:     "ci.yml",
+				yaml:       "on:\n  pull_request:\n    types: [opened, synchronize, labeled]\npermissions: { contents: read }\njobs:\n  go-test:\n    timeout-minutes: 5\n    steps:\n      - run: echo ok\n",
+				wantSubstr: "forbidden `labeled`/`unlabeled`",
+			},
+			{
+				name:       "pr_target_cancel_in_progress_true_rejected",
+				wfName:     "pr-target-branch.yml",
+				yaml:       fmt.Sprintf("concurrency:\n  cancel-in-progress: true\npermissions: { contents: read }\njobs:\n  check-target-branch:\n    timeout-minutes: 5\n    steps:\n      - uses: %s\n        with:\n          persist-credentials: false\n          ref: ${{ github.event.pull_request.base.sha }}\n", scaffoldci.PinnedCheckoutAction),
+				wantSubstr: "forbidden `cancel-in-progress: true`",
+			},
+			{
+				name:        "ci_step_level_if_allowed",
+				wfName:      "ci.yml",
+				yaml:        "permissions: { contents: read }\njobs:\n  go-test:\n    timeout-minutes: 5\n    steps:\n      - name: Conditional step\n        if: runner.os == 'Linux'\n        run: echo ok\n",
+				wantNoError: true,
+			},
 		}
 		for _, tc := range cases {
 			tc := tc
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
-				got := checkGitHubWorkflowText("synthetic.yml", tc.yaml, scaffoldci.PinnedCheckoutAction)
+				wfName := tc.wfName
+				if wfName == "" {
+					wfName = "synthetic.yml"
+				}
+				got := checkGitHubWorkflowText(wfName, tc.yaml, scaffoldci.PinnedCheckoutAction)
 				if tc.wantNoError {
 					if len(got) != 0 {
 						t.Fatalf("expected 0 violations for clean workflow, got %v", got)
@@ -1062,5 +1133,62 @@ func TestNoMachineSpecificPathsInGoSource(t *testing.T) {
 			}
 			return true
 		})
+	}
+}
+
+// TestStewardkitValueFlagsParityContract verifies 1:1 parity between the live
+// Cobra command tree's non-bool long flags and hooks.IsStewardkitValueFlag /
+// hooks.StewardkitValueFlags (plus the normalized alias "--min-free-gb").
+func TestStewardkitValueFlagsParityContract(t *testing.T) {
+	t.Parallel()
+	var out, errBuf bytes.Buffer
+	rootCmd := cli.NewApp(&out, &errBuf).NewRootCommand()
+
+	liveNonBoolFlags := make(map[string]bool)
+	liveBoolFlags := make(map[string]bool)
+	allowedAliasFlags := map[string]bool{
+		"--min-free-gb": true,
+	}
+
+	var walk func(cmd *cobra.Command)
+	walk = func(cmd *cobra.Command) {
+		visit := func(f *pflag.Flag) {
+			long := "--" + f.Name
+			if f.Value.Type() == "bool" {
+				liveBoolFlags[long] = true
+				return
+			}
+			liveNonBoolFlags[long] = true
+			if !hooks.IsStewardkitValueFlag(long) {
+				t.Errorf("command %q non-bool flag %s is missing from hooks.stewardkitValueFlags", cmd.CommandPath(), long)
+			}
+			if f.Shorthand != "" {
+				t.Errorf("command %q non-bool flag %s defines unexpected shorthand -%s (register shorthand handling in guard parser)", cmd.CommandPath(), long, f.Shorthand)
+			}
+		}
+		cmd.LocalFlags().VisitAll(visit)
+		cmd.PersistentFlags().VisitAll(visit)
+		for _, ch := range cmd.Commands() {
+			if ch.Name() == "help" || ch.Name() == "completion" {
+				continue
+			}
+			walk(ch)
+		}
+	}
+	walk(rootCmd)
+
+	for flag := range liveBoolFlags {
+		if liveNonBoolFlags[flag] {
+			t.Errorf("flag %q is registered as both bool and non-bool across Cobra subcommands; command-agnostic stewardkitValueFlags cannot safely classify both", flag)
+			continue
+		}
+		if hooks.IsStewardkitValueFlag(flag) {
+			t.Errorf("pure-bool flag %s must NOT be registered in hooks.stewardkitValueFlags", flag)
+		}
+	}
+	for _, flag := range hooks.StewardkitValueFlags() {
+		if !liveNonBoolFlags[flag] && !allowedAliasFlags[flag] {
+			t.Errorf("hooks.stewardkitValueFlags contains stale/unknown flag %s not present on any live Cobra command", flag)
+		}
 	}
 }

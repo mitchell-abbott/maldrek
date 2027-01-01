@@ -110,71 +110,6 @@ type legacyInvocationArgs struct {
 	positional        []string
 }
 
-var legacyValueTakingFlags = map[string]bool{
-	"--home":               true,
-	"--repo":               true,
-	"--base":               true,
-	"--event":              true,
-	"--format":             true,
-	"--out":                true,
-	"--settings":           true,
-	"--cache-dir":          true,
-	"--kit-root":           true,
-	"--config":             true,
-	"--branch":             true,
-	"--agent-id":           true,
-	"--loaded-skill":       true,
-	"--model-tier":         true,
-	"--effort":             true,
-	"--fallback-reason":    true,
-	"--reason":             true,
-	"--summary":            true,
-	"--domain":             true,
-	"--preset":             true,
-	"--rubric":             true,
-	"--lane":               true,
-	"--pass":               true,
-	"--severity-tally":     true,
-	"--arch-spec":          true,
-	"--context-tokens":     true,
-	"--harness":            true,
-	"--harnesses":          true,
-	"--test-roots":         true,
-	"--ignore-globs":       true,
-	"--tests-doc":          true,
-	"--profile":            true,
-	"--mode":               true,
-	"--scope":              true,
-	"--category":           true,
-	"--title":              true,
-	"--file":               true,
-	"--action":             true,
-	"--ttl":                true,
-	"--status":             true,
-	"--task":               true,
-	"--to":                 true,
-	"--from":               true,
-	"--round":              true,
-	"--siblings-checked":   true,
-	"--sibling-scope-note": true,
-	"--min-score":          true,
-	"--max-bytes":          true,
-	"--storage":            true,
-	"--repo-dir":           true,
-	"--timezone":           true,
-	"--clock-format":       true,
-	"--intent":             true,
-	"--findings":           true,
-	"--nits-dir":           true,
-	"--how-it-works":       true,
-	"--delivery-mode":      true,
-	"--push-policy":        true,
-	"--merge-strategy":     true,
-	"--default-branch":     true,
-	"--orchestration-mode": true,
-	"--temp-path":          true,
-}
-
 func parseLegacyBoolFlag(tok string) (val bool, ok bool) {
 	_, raw, hasEq := strings.Cut(tok, "=")
 	if !hasEq {
@@ -246,7 +181,7 @@ func parseLegacyInvocationArgs(args []string) legacyInvocationArgs {
 			continue
 		}
 		if strings.HasPrefix(tok, "-") {
-			if !strings.Contains(tok, "=") && legacyValueTakingFlags[tok] && i+1 < len(args) {
+			if !strings.Contains(tok, "=") && hooks.IsStewardkitValueFlag(tok) && i+1 < len(args) {
 				i++
 			}
 			continue

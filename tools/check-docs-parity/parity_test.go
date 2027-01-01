@@ -985,6 +985,27 @@ func TestCheckDocsParity_NoInternalLeaks(t *testing.T) {
 		}
 	})
 
+	t.Run("prose_owner_allowlisted_and_historical_changelog", func(t *testing.T) {
+		t.Parallel()
+		files := buildSyntheticRepoFiles(t)
+		files[fileREADME] += "\nUse `--owner-approved`, `product-owner`, CODEOWNERS, owner/repo, <owner>/<repo>, owner-only, `owner_confirmed`, ownership, and https://github.com/owner/repo.\n"
+		files[fileChangelogMD] = "# Changelog\n\n## [Unreleased]\n\n- Improved clarity for your workflow.\n\n## [3.0.2] - 2026-12-31\n\n- Historical entry noting owner approval.\n"
+		files[fileHowItWorksDoc] += "\nOnce the owner approves in chat.\n"
+
+		dir := materializeSyntheticRepo(t, t.TempDir(), files)
+		report, err := CheckDocsParity(dir)
+		if err != nil {
+			t.Fatalf("CheckDocsParity error: %v", err)
+		}
+		if !report.OK {
+			t.Fatalf("expected no prose owner false positives, got violations=%+v", report.Violations)
+		}
+		chk := findCheck(t, report, checkNoInternalLeaks)
+		if !chk.OK || len(chk.Violations) != 0 {
+			t.Fatalf("expected %s to pass with 0 violations, got %+v", checkNoInternalLeaks, chk)
+		}
+	})
+
 	leakCases := []struct {
 		name       string
 		target     string
@@ -1006,7 +1027,34 @@ func TestCheckDocsParity_NoInternalLeaks(t *testing.T) {
 		{"phase_s7a_in_roadmap", fileRoadmapMD, "\nPhase S7A gate.\n", "S7A"},
 		{"phase_s8b_in_roadmap", fileRoadmapMD, "\nPhase S8B audit.\n", "S8B"},
 		{"phase_s10_in_roadmap", fileRoadmapMD, "\nPhase S10 delivery.\n", "S10"},
+		{"prose_owner_in_site_cli_md", fileSiteCLIRef, "\nOnce the owner approves in chat.\n", "owner"},
+		{"prose_owner_in_readme", fileREADME, "\nAsk the owner before running.\n", "owner"},
+		{"prose_owner_in_config_builder", fileSiteConfigBuilder, "\n<p>Requires owner sign-off.</p>\n", "owner"},
+		{"prose_owner_possessive_and_backtick_phrase", fileREADME, "\nCheck `the owner's plan` first.\n", "owner's"},
 	}
+
+	t.Run("prose_owner_in_changelog_unreleased", func(t *testing.T) {
+		t.Parallel()
+		files := buildSyntheticRepoFiles(t)
+		files[fileChangelogMD] = "# Changelog\n\n## [Unreleased]\n\n- Wait until the owner approves.\n\n## [3.0.2] - 2026-12-31\n\n- Historical owner entry should be ignored.\n"
+		dir := materializeSyntheticRepo(t, t.TempDir(), files)
+
+		report, err := CheckDocsParity(dir)
+		if err != nil {
+			t.Fatalf("CheckDocsParity error: %v", err)
+		}
+		if report.OK {
+			t.Fatalf("expected report.OK == false for prose owner in CHANGELOG.md [Unreleased]")
+		}
+		chk := findCheck(t, report, checkNoInternalLeaks)
+		if len(chk.Violations) != 1 {
+			t.Fatalf("expected exactly 1 violation (only [Unreleased], not [3.0.2]), got %+v", chk.Violations)
+		}
+		v := chk.Violations[0]
+		if v.File != fileChangelogMD || v.Line != 5 || v.Symbol != "owner" {
+			t.Errorf("unexpected violation: %+v (want file=%q line=5 symbol=%q)", v, fileChangelogMD, "owner")
+		}
+	})
 
 	for _, tc := range leakCases {
 		t.Run(tc.name, func(t *testing.T) {

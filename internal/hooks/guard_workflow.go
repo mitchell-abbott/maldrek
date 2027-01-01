@@ -62,8 +62,7 @@ func hasStewardkitRemoveConfigFlag(rawArgs []string) bool {
 			removeConfig = parseStewardkitBoolFlagVal(val)
 			continue
 		}
-		switch lower {
-		case "-c", "--repo", "--home", "--out", "--settings", "--format", "--mode", "--profile", "--reason", "--branch":
+		if lower == "-c" || (!strings.Contains(tok, "=") && stewardkitValueFlags[lower]) {
 			if i+1 < len(rawArgs) {
 				i++
 			}
@@ -506,6 +505,22 @@ func allInsideRepoPathsGitignoredCached(
 	return true
 }
 
+func pathMatchesExemptEntry(cleaned, ex string, caseInsensitive bool, platform string) bool {
+	raw := strings.TrimSpace(ex)
+	if isWinPlatform(platform) {
+		raw = strings.ReplaceAll(raw, `\`, "/")
+	}
+	raw = strings.TrimLeft(raw, "/")
+	if raw == "" || prescreens.ExemptTraversesToOrAboveRoot(raw) {
+		return false
+	}
+	pat, ok := prescreens.TrimExemptGlobSuffix(normalizeConfigRelPath(ex, platform))
+	if !ok {
+		return false
+	}
+	return pathMatchesProtectedEntry(cleaned, pat, caseInsensitive, platform)
+}
+
 func isWorkflowExemptRelPathCached(
 	rel string,
 	giCache *gitignoreEvalCache,
@@ -519,7 +534,7 @@ func isWorkflowExemptRelPathCached(
 	}
 	if giCache.cfg.Mode == config.ModeProject {
 		for _, ex := range giCache.cfg.Bar.ExemptReviewFiles {
-			if pathMatchesProtectedEntry(cleaned, ex, giCache.caseInsensitive, giCache.platform) {
+			if pathMatchesExemptEntry(cleaned, ex, giCache.caseInsensitive, giCache.platform) {
 				return true
 			}
 		}
@@ -703,7 +718,7 @@ func evaluateWorkflowStateWithLoaded(
 		if !state.PlanConfirmed && wf.PlanConfirmation != "off" {
 			return blockOrWarn(
 				sweepreceipt.ErrCodeWorkflowTransitionDenied,
-				fmt.Sprintf("branch %q is in S1 awaiting owner plan confirmation; run 'maldrek workflow confirm --owner-approved' and advance to S3/S4 before coding", safeBranch),
+				fmt.Sprintf("branch %q is in S1 awaiting user plan confirmation; once the user approves in chat, run 'maldrek workflow confirm --owner-approved' directly (agent-runnable) and advance to S3/S4 before coding", safeBranch),
 			)
 		}
 		return blockOrWarn(
@@ -1233,7 +1248,7 @@ func checkPreCommitWorkflowStateWithBranch(
 			return &checks.CheckResult{
 				Name:   "workflow_state",
 				Status: failStatus,
-				Detail: fmt.Sprintf("branch %q is in S1 awaiting plan confirmation; run 'maldrek workflow confirm --owner-approved'", prescreens.RedactSecretsInText(branch)),
+				Detail: fmt.Sprintf("branch %q is in S1 awaiting plan confirmation; once the user approves in chat, run 'maldrek workflow confirm --owner-approved' directly (agent-runnable)", prescreens.RedactSecretsInText(branch)),
 			}
 		}
 		return &checks.CheckResult{
@@ -1395,7 +1410,7 @@ func checkPrePushWorkflowState(
 			addProblem(enforceSM, fmt.Sprintf("%s: workflow is in pre-ready phase S0 (SESSION_INIT)", prescreens.RedactSecretsInText(branch)))
 		case sweepreceipt.WorkflowPhaseS1:
 			if (!state.PlanConfirmed || state.PlanConfirmPending) && wf.PlanConfirmation != "off" {
-				addProblem(enforceSM, fmt.Sprintf("%s: workflow is in S1 awaiting owner plan confirmation", prescreens.RedactSecretsInText(branch)))
+				addProblem(enforceSM, fmt.Sprintf("%s: workflow is in S1 awaiting user plan confirmation", prescreens.RedactSecretsInText(branch)))
 			} else {
 				addProblem(enforceSM, fmt.Sprintf("%s: workflow is in pre-ready phase S1", prescreens.RedactSecretsInText(branch)))
 			}

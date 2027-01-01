@@ -48,6 +48,7 @@ const (
 	siteContentDocsDir       = "site/src/content/docs"
 	fileHowItWorksDoc        = "docs/how-it-works.md"
 	fileIntentDoc            = "docs/intent.md"
+	fileChangelogMD          = "CHANGELOG.md"
 	fileREADME               = "README.md"
 	fileRoadmapMD            = "ROADMAP.md"
 	fileAgentsMD             = "AGENTS.md"
@@ -63,6 +64,11 @@ var (
 	internalLeakRE = regexp.MustCompile(
 		`(?:internal/|TestUniversal|\bProfileDefaults\b|\bTurn-0\b|\bscratchpad-propose\b|\bpre_invocation_detector\b|\bnot_applicable\b|\bapi_network_realtime\b|\bCobra\b|\bsibling-sink\b|\bred-hat theater\b|\bS(?:0|1|2|4|5|6|7[AB]?|8B?|9|10)\b)`,
 	)
+	proseOwnerWordRE       = regexp.MustCompile(`(?i)\bowner(?:s|'s)?\b`)
+	proseOwnerAllowTokenRE = regexp.MustCompile(
+		`(?i)(?:--owner-approved\b|\bproduct-owner\b|\bowner-only\b|\bowner/[a-z0-9_.-]+|<owner>/<[a-z0-9_.-]+>|https?://[^\s` + "`" + `"'<>)]+)`,
+	)
+	proseOwnerCodeIdentRE   = regexp.MustCompile(`^[A-Za-z0-9_./:@?&=%+#~-]+$`)
 	headingLineRE           = regexp.MustCompile(`^(#{1,6})\s+(.+?)\s*$`)
 	mdFenceRE               = regexp.MustCompile("^\\s*(`{3,}|~{3,})")
 	codeSpanRE              = regexp.MustCompile("`([^`\\r\\n]+)`")
@@ -1175,6 +1181,31 @@ func runLegacyPythonDriftCheck(reader *repoReader) CheckSummary {
 // Check 6 — Zero Internal Implementation Leaks in User-Facing Docs & UI
 // ============================================================================
 
+func findProseOwnerMatches(line string) []string {
+	scrubbed := codeSpanRE.ReplaceAllStringFunc(line, func(span string) string {
+		inner := strings.TrimSpace(strings.Trim(span, "`"))
+		if proseOwnerCodeIdentRE.MatchString(inner) {
+			return " "
+		}
+		return span
+	})
+	scrubbed = proseOwnerAllowTokenRE.ReplaceAllString(scrubbed, " ")
+	return proseOwnerWordRE.FindAllString(scrubbed, -1)
+}
+
+func appendProseOwnerViolations(violations *[]Violation, relPath string, lineNo int, line string) {
+	for _, m := range findProseOwnerMatches(line) {
+		redactedMatch := prescreens.RedactSecretsInText(m)
+		*violations = append(*violations, Violation{
+			Check:   checkNoInternalLeaks,
+			File:    relPath,
+			Line:    lineNo,
+			Symbol:  redactedMatch,
+			Message: fmt.Sprintf("internal maintainer prose %q found in user-facing doc/UI %s:%d (address readers as \"you\"/\"your\" instead)", redactedMatch, relPath, lineNo),
+		})
+	}
+}
+
 func runNoInternalLeaksCheck(reader *repoReader) CheckSummary {
 	violations := make([]Violation, 0)
 
@@ -1214,6 +1245,57 @@ func runNoInternalLeaksCheck(reader *repoReader) CheckSummary {
 					Symbol:  redactedMatch,
 					Message: fmt.Sprintf("internal implementation token %q found in user-facing doc/UI %s:%d", redactedMatch, relPath, i+1),
 				})
+			}
+			appendProseOwnerViolations(&violations, relPath, i+1, line)
+		}
+	}
+
+	// Scan only ## [Unreleased] of CHANGELOG.md for prose "owner" (never internalLeakRE).
+	changelogContent, clErr := reader.readFile(fileChangelogMD)
+	if clErr != nil {
+		if !errors.Is(clErr, os.ErrNotExist) {
+			violations = append(violations, Violation{
+				Check:   checkNoInternalLeaks,
+				File:    fileChangelogMD,
+				Message: fmt.Sprintf("unable to read %s: %v", fileChangelogMD, clErr),
+			})
+		}
+	} else {
+		checked++
+		lines := splitLinesLF(changelogContent)
+		inFence := false
+		fenceChar := byte(0)
+		fenceLen := 0
+		inUnreleased := false
+		for i, line := range lines {
+			if fm := mdFenceRE.FindStringSubmatch(line); len(fm) == 2 {
+				marker := fm[1]
+				if !inFence {
+					inFence = true
+					fenceChar = marker[0]
+					fenceLen = len(marker)
+				} else if marker[0] == fenceChar && len(marker) >= fenceLen && strings.TrimSpace(line[len(fm[0]):]) == "" {
+					inFence = false
+					fenceChar = 0
+					fenceLen = 0
+				}
+				continue
+			}
+			if !inFence {
+				if hm := headingLineRE.FindStringSubmatch(line); len(hm) == 3 {
+					lvl := len(hm[1])
+					titleLower := strings.ToLower(strings.TrimSpace(hm[2]))
+					if inUnreleased && lvl <= 2 {
+						break
+					}
+					if lvl == 2 && (strings.HasPrefix(titleLower, "[unreleased]") || titleLower == "unreleased") {
+						inUnreleased = true
+						continue
+					}
+				}
+			}
+			if inUnreleased {
+				appendProseOwnerViolations(&violations, fileChangelogMD, i+1, line)
 			}
 		}
 	}

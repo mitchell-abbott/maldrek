@@ -6,11 +6,12 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/iterative-blind-audits-and-docs-clarity` | — | Completed (Jan 1, 2027, 2:47 PM CST) | Item 10.3 Round 4 frozen 8-pass sweep clean (0 kept findings across code-review, security-audit 0/0/0/0, performance-audit 0/0/0/0, refactoring, verifier, release-manager, blind docs-clarity 0/0/0/0, and independent triage; 17 R1 + CR2-1 + CR3-1 resolved) |
+| `fix/ci-concurrency-and-workflow-friction` | Jan 1, 2027, 4:26 PM CST | Completed (Jan 1, 2027, 5:19 PM CST) | Round 3 8-pass sweep clean (0 kept findings; 0 Critical/High/Medium/Low) on HEAD ab380bc: eliminated CI multi-label concurrency race, clarified agent-runnable workflow confirm, fixed S10 exempt nits flag/glob parity, removed prose owner wording across PR surfaces, and closed check-docs-parity + docs-clarity Reader-First Voice gap. |
 
 ## Active Branch Steps & Kept Findings
 
 - **Item 8.2 — Anti-Adversarial Hard Blocker, Self-Defense Bloat Removal, & User Config Sovereignty (`Dec 28, 2026`):** Branched `feat/item8-2-anti-adversarial-and-bloat-removal` off `release/next` (`a4939db`). Intentionally removed pre-Item-8.2 self-defense bloat across git and non-git subsystems (`bar.ratchet_no_growth_globs`, `os.Root` ancestor-symlink/TOCTOU walkers, `StagedSnapshot`, shell-mutator scanners, git-flag-smuggling loops, Stop latches, execution-time agent write-authority policing, external spec SHA-256 tamper checks, dangling-symlink checks). None of those intentional removals are findings — never add or re-add self-defense code.
+- **Round 1 Sweep Triage (HEAD e2209de) (Jan 1, 2027, 4:26 PM CST):** gofmt alignment violation in internal/cli/wave1_contracts_test.go:29-44 (workflowCancelInProgressTrueRE var block) fails CI gofmt gate.
 
 | ID | Triage | Bar | Status | Summary |
 | --- | --- | --- | --- | --- |
@@ -61,8 +62,8 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `R2-K1` | Dropped | — | Dropped | internal/hooks/guard.go & guard_subagent.go: specialist-author Project-Mode insideRepoPaths allowlist. — Dropped: Not a finding — out-of-bar self-defense code (never add or re-add self-defense code; superseded by Anti-Adversarial Hard Blocker). (Dec 28, 2026, 12:06 PM CST) |
 | `R3-SIMP-1` | Dropped | — | Dropped | internal/skills/tailor_store.go:802-804,1554-1557: finishTailoredCacheRoot dead nil error return. — Dropped: Out-of-bar minor internal refactor polish (3-line unexported helper finishTailoredCacheRoot dead nil error return at internal/skills/tailor_store.go:802-804,1554-1557); zero Bar #1-#7 defect; routed to docs/nits/refactor.md. (Dec 28, 2026, 12:45 PM CST) |
 | `R3-SIMP-2` | Dropped | — | Dropped | internal/hooks/guard_subagent.go:3150-3158: unused blanked parameters on checkSubagentExecutionWriteAuthority. — Dropped: Out-of-bar minor internal refactor polish (two unused blanked parameters on unexported checkSubagentExecutionWriteAuthority at internal/hooks/guard_subagent.go:3150-3158); zero Bar #1-#7 defect; routed to docs/nits/refactor.md. (Dec 28, 2026, 12:45 PM CST) |
-| `R1-D1` | Dropped | — | Dropped | Out-of-bar style polish (REF-02, internal/cli/root.go:171-174); naturally subsumed by R1-K6. (Dec 28, 2026, 6:57 PM CST) |
-| `R1-D2` | Dropped | — | Dropped | Out-of-bar style polish (REF-03, internal/hooks/guard_subagent.go:382-385); routed to docs/nits/refactor.md. (Dec 28, 2026, 6:57 PM CST) |
+| `R1-D1` | Dropped | — | Dropped | Security Nit 1: duplicated exempt-glob helpers across hooks and prescreens — Dropped: Duplicate of R1-K2 (REF-1): consolidated into single class-level deduplication fix in internal/prescreens/diff.go and internal/hooks/guard_workflow.go. (Jan 1, 2027, 4:26 PM CST) |
+| `R1-D2` | Dropped | — | Dropped | Refactoring Nit 2: inline gh api live PR label lookup in 2 workflows — Dropped: Fails Rule-of-Three (only 2 workflows with intentional Linux/macOS vs ubuntu-latest base.sha checkout divergence); extracting a shared script adds unnecessary coupling. (Jan 1, 2027, 4:26 PM CST) |
 | `I83-VER-2` | Dropped | — | Dropped | VER-2 (verifier): Operational live binary rebuild after Round 2 fixes. — Dropped: Operational live binary rebuild step after Round 2 fixes (not a code defect). (Dec 28, 2026, 10:13 PM CST) |
 | `I83-Refactor-Nit-4` | Dropped | — | Dropped | Refactor-Nit-4 (refactoring): Pre-existing untouched isReservedStewardSkill in guard_subagent.go:378. — Dropped: Pre-existing untouched function out of branch scope. (Dec 28, 2026, 10:13 PM CST) |
 | `I84A-R1-D1` | Dropped | — | Dropped | internal/sweepprep/sweepprep.go:1834,2099 — grepArgs helper extraction — Dropped: Fails Rule-of-Three (only two sites) with intentional flag divergence because batched git grep must omit -m so hot symbols cannot starve other symbols. (Dec 29, 2026, 3:16 PM CST) |
@@ -76,6 +77,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Merged (CT) | Merge Commit | Summary |
 | --- | --- | --- | --- | --- |
+| `fix/ci-concurrency-and-workflow-friction` | Jan 1, 2027, 4:26 PM CST | Jan 1, 2027, 5:19 PM CST | — | Round 3 8-pass sweep clean (0 kept findings; 0 Critical/High/Medium/Low) on HEAD ab380bc: eliminated CI multi-label concurrency race, clarified agent-runnable workflow confirm, fixed S10 exempt nits flag/glob parity, removed prose owner wording across PR surfaces, and closed check-docs-parity + docs-clarity Reader-First Voice gap. |
 | `feat/iterative-blind-audits-and-docs-clarity` | — | Jan 1, 2027, 2:47 PM CST | — | Item 10.3 Round 4 frozen 8-pass sweep clean (0 kept findings across code-review, security-audit 0/0/0/0, performance-audit 0/0/0/0, refactoring, verifier, release-manager, blind docs-clarity 0/0/0/0, and independent triage; 17 R1 + CR2-1 + CR3-1 resolved) |
 | `feat/ts-hook-plugins-and-harness-modernization` | Jan 1, 2027 | Jan 1, 2027, 12:54 AM CST | — | Item 10.2 clean across Round 2 7-pass frozen sweep (0 findings, 0/0/0/0 security and performance audits) |
 | `feat/config-cleanup-and-json-schemas` | Dec 31, 2026 | Dec 31, 2026, 11:07 PM CST | — | Item 10.1 clean across Round 2 7-pass frozen sweep (0 findings, 0/0/0/0 security and performance audits) |

@@ -41,6 +41,9 @@ func TestReadRubricBoundedBuiltInsAndValidation(t *testing.T) {
 		if !isBuiltIn || rName != name || rKey != name || rText == "" || len(rSHA) != 64 {
 			t.Fatalf("ReadRubricBounded(%q) unexpected result: name=%q key=%q builtin=%v sha=%q len(text)=%d", name, rName, rKey, isBuiltIn, rSHA, len(rText))
 		}
+		if name == "docs-clarity" && !strings.Contains(rText, "Reader-First Voice") {
+			t.Fatalf("docs-clarity rubric missing Reader-First Voice checklist item: %s", rText)
+		}
 	}
 
 	// Empty rubric fails closed.

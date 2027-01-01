@@ -272,7 +272,7 @@ maldrek nits add --category docs --location README.md --note "Clarify install fl
 | --- | --- | --- |
 | `maldrek workflow init [repo]` | Starts workflow tracking for the current branch. | `--mode <detailed\|discovery>` (required); `--plan` or `--plan-file`, repeatable `--task` |
 | `maldrek workflow plan [repo]` | Attaches or updates the branch plan. | `--mode` (required unless `--base` is set), `--plan` or `--plan-file`, `--base` |
-| `maldrek workflow confirm [repo]` | Records your approval of the plan before editing begins. | `--owner-approved` (required); `--note` |
+| `maldrek workflow confirm [repo]` | Records your approval after you approve the plan in chat (run by your AI assistant; you do not need to run it yourself). | `--owner-approved` (required); `--note` |
 | `maldrek workflow status [repo]` | Shows current workflow phase, tasks, and any Git drift. | `--reconcile`, `--base` |
 | `maldrek workflow advance [repo]` | Moves the branch to the next workflow phase (see [Day-to-Day Workflow](../../guides/day-to-day-workflow/)). | `--to <phase>` (required target phase); `--event` (optional history label), `--reason`, `--architect-required`, `--no-clean` (skips cleanup at final delivery) |
 | `maldrek workflow task add [repo]` | Adds a planned task to the branch checklist. | `--id`, `--slot` (`pre_loop`, `in_loop`, `post_loop`), `--title` (required); `--domain` |
