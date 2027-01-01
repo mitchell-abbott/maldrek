@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/config-cleanup-and-json-schemas` | Dec 31, 2026 | In Progress | Item 10.1 Round 2 remediation: config cleanup, `git.merge_strategy=squash` default, automatic-on-upgrade migration, and versioned TOML JSON Schemas |
+| `feat/config-cleanup-and-json-schemas` | Dec 31, 2026 | Completed (Dec 31, 2026, 11:07 PM CST) | Item 10.1 clean across Round 2 7-pass frozen sweep (0 findings, 0/0/0/0 security and performance audits) |
 
 ## Active Branch Steps & Kept Findings
 
@@ -69,24 +69,12 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `N4` | Dropped | — | Dropped | Not applicable: config.LookupEnv only provides pre-v3 STEWARDKIT_* fallback; MALDREK_NO_UPDATE_CHECK is new in v3.0.0 and CI/GOPATH/HOME/USERPROFILE are standard OS/Go vars (matches internal/config/paths.go:128-132). (Dec 30, 2026, 1:36 PM CST) |
 | `REF-1` | Dropped | — | Dropped | REF-1 (internal/hooks/guard_subagent.go:660-663) — early-return guard-clause style preference on isConcreteSkillPath. — Dropped: Out-of-bar style preference on isConcreteSkillPath early-return guard-clause chain (internal/hooks/guard_subagent.go:660-663) (Dec 30, 2026, 5:12 PM CST) |
 | `R4` | Dropped | — | Dropped | Sentinel-gated atomic-write helper consolidation candidate across autoMigrateUserConfig and autoMigrateLocalConfig. — Dropped: Below Rule-of-Three: only 2 diverging sentinel-gated migration functions once autoMigrateLocalConfig gained its Project-Mode regular-.maldrek.toml guard (Dec 31, 2026, 10:54 PM CST) |
-| `R1-K1` | Keep | Bar #1 | Fixed | SplitUTF8BOM exported and applied across all 9 UTF-8 BOM TOML decode/scanner/rewrite sites (internal/config/{auto_migrate,load,backfill,legacy_migrate,set_tier}.go, internal/installer/sync.go). |
-| `R1-K2` | Keep | Bar #3 | Fixed | Project-Mode regular-.maldrek.toml guard added in autoMigrateLocalConfig and resolveAutoMigrateRepoRootPureFS/resolveProjectModeRootPureFS. |
-| `R1-K3` | Keep | Bar #1 | Fixed | gofmt applied across internal/config/{auto_migrate,serialize}.go, internal/installer/init.go, and internal/skills/{presets,routing,skills,skills_test}.go. |
-| `I10-1-R1-K4` | Keep | Bar #1 | Fixed | (Item 10.1 R1-K4; ID disambiguated from Dec 28 Dropped R1-K4) normalizeEmptyMigratedTables added for symmetric empty-table verification on dotted and inline retired-only tables. |
-| `R1-K5` | Keep | Bar #1 | Fixed | AST lastKeyStart prefix preservation applied in stripRetiredKeysTOML and rewriteInlineRetiredTable for quoted and inline dotted retired keys. |
-| `R1-K6` | Keep | Bar #1 | Fixed | sync subcommand skips local auto-migration in RunWithProgram so SyncRepo owns and reports .maldrek.local.toml identically across --dry-run and live runs. |
-| `R1-K7` | Keep | Bar #4 | Fixed | Updated 4 user-facing JSON Schema descriptions in internal/config/jsonschema.go and regenerated all 6 schema files under site/public/schemas/. |
-| `R1-K8` | Keep | Bar #1 | Fixed | Symlink check in TestMigrateUserConfigOnUpgradeAndAutoMigratePersonalConfigs wrapped in symlink_skipped subtest with t.Skipf for Windows CI. |
-| `R1-K9` | Keep | Bar #6 | Fixed | Updated 8 stale/contradictory descriptions and added 4 new Round 2 1:1 test entries in docs/tests.md (figure-free). |
-| `R1-K10` | Keep | Bar #4 | Fixed | Updated CHANGELOG.md (user-config init flag), skills/maldrek-orchestrate/SKILL.md (removed overnight limits), and tools/check-docs-parity/parity_test.go (removed 4 retired keys). |
-| `R1-K11` | Keep | Bar #4 | Fixed | Reworded legacy product-name reference in .maldrek/specialists/documentation/SKILL.md line 37 and updated generated_at. |
-| `R1-K12` | Keep | Bar #1 | Fixed | Replaced marshalSchemaNoEscape with prescreens.MarshalJSONNoEscape, collapsed 9 table-section loops in jsonschema.go, and removed unreachable specialists branch in jsonschema_test.go. |
-| `R1-K13` | Keep | Bar #1 | Fixed | Consolidated 6 AST key-iteration loops onto collectTOMLKeySpan, extracted migration helpers in auto_migrate.go, and removed dead prefixLen, domainRoutingPolicy.catalog, and customCatalog. |
 
 ## Completed Branches
 
 | Branch | Started (CT) | Merged (CT) | Merge Commit | Summary |
 | --- | --- | --- | --- | --- |
+| `feat/config-cleanup-and-json-schemas` | Dec 31, 2026 | Dec 31, 2026, 11:07 PM CST | — | Item 10.1 clean across Round 2 7-pass frozen sweep (0 findings, 0/0/0/0 security and performance audits) |
 | `docs/readme-redesign-and-starlight-site` | Dec 31, 2026 | Dec 31, 2026, 8:14 PM CST | — | Item 10: Complete README & Documentation Redesign + Astro Starlight Docs Site (maldrek.dev) with interactive Config Builder, Model & Effort Routing guide, SEO/social/llms.txt/404 suite, 7 renamed URL slugs, AGENTS.md plain-English craft rule + 19 synced specialists, and updated check-docs-parity |
 | `feat/standard-zero-friction-guards` | — | Dec 30, 2026, 11:11 PM CST | — | v3.0.2 zero-halt backfilled standard profile, config-driven anti-tamper/protected-files/lead-delegation/architect-spec guards, branch-scoped strict protected-file approvals, standing standalone-command and lockfile hygiene rules, legacy .gitignore/.gitattributes/docs migration cleanup, and R1-12 cache-storage specialist-author workflow fix — 3-round 7-pass sweep clean (0C/0H/0M/0L security & performance) |
 | `fix/legacy-ci-and-precommit-migration` | Dec 30, 2026, 7:11 PM CST | Dec 30, 2026, 7:48 PM CST | — | Complete turnkey v2-to-v3 legacy migration across CI, pre-commit, all 19 harnesses/13 repo hooks, 15 global-rule targets, specialists/Gate D deadlock fix, doctor diagnostics, and zero-caveat README prompts |
