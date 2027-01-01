@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `docs/readme-redesign-and-starlight-site` | Dec 31, 2026 | Round 3 In Progress | Commit Round 3 fixes (`R2-CR-1`) and run fresh Round 3 frozen sweep + live local preview sign-off |
+| `docs/readme-redesign-and-starlight-site` | Dec 31, 2026 | Completed (Dec 31, 2026, 8:14 PM CST) | Item 10: Complete README & Documentation Redesign + Astro Starlight Docs Site (maldrek.dev) with interactive Config Builder, Model & Effort Routing guide, SEO/social/llms.txt/404 suite, 7 renamed URL slugs, AGENTS.md plain-English craft rule + 19 synced specialists, and updated check-docs-parity |
 
 ## Active Branch Steps & Kept Findings
 
@@ -68,17 +68,12 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `I84A-R1-D1` | Dropped | — | Dropped | internal/sweepprep/sweepprep.go:1834,2099 — grepArgs helper extraction — Dropped: Fails Rule-of-Three (only two sites) with intentional flag divergence because batched git grep must omit -m so hot symbols cannot starve other symbols. (Dec 29, 2026, 3:16 PM CST) |
 | `N4` | Dropped | — | Dropped | Not applicable: config.LookupEnv only provides pre-v3 STEWARDKIT_* fallback; MALDREK_NO_UPDATE_CHECK is new in v3.0.0 and CI/GOPATH/HOME/USERPROFILE are standard OS/Go vars (matches internal/config/paths.go:128-132). (Dec 30, 2026, 1:36 PM CST) |
 | `REF-1` | Dropped | — | Dropped | REF-1 (internal/hooks/guard_subagent.go:660-663) — early-return guard-clause style preference on isConcreteSkillPath. — Dropped: Out-of-bar style preference on isConcreteSkillPath early-return guard-clause chain (internal/hooks/guard_subagent.go:660-663) (Dec 30, 2026, 5:12 PM CST) |
-| `R1-C1` | Keep | Bar #4 | Fixed | README.md: fixed broken docs URLs (/getting-started/installation/ -> /getting-started/quickstart/ and /guides/profiles-and-modes/ -> /getting-started/modes-and-profiles/) and verified all remaining docs URLs against site/astro.config.mjs. |
-| `R1-C2` | Keep | Bar #4 | Fixed | site/src/content/docs/{index.mdx,guides/simplification.mdx,reference/cli.md}: fixed mise use -g github: and removed invalid --detect on install-global in index.mdx; corrected --no-prescreens scope and --freeze/--baseline restriction in simplification.mdx; fixed uninstall-repo, sweep-prep --force-release-audit, spec save --file (no stdin), and sync/workflow init/doctor flag descriptions in cli.md. |
-| `R1-C3` | Keep | Bar #4 | Fixed | .maldrek/specialists/frontend/SKILL.md:11,20: updated Node engines floor (>=22.12.0 -> >=22.23.4) and Astro 7 / Starlight 0.43 / astro-mermaid 2.2 / mermaid 12 versions to match site/package.json, and bumped generated_at to 2026-12-31T07:10:00Z. |
-| `R1-C4` | Keep | Bar #4 | Fixed | tools/check-docs-parity/parity.go: extracted private lstatNoSymlink across all 4 Lstat + fsutil.IsInfoSymlinkOrJunction sites (:159, 185, 202, 241), bounded dir.ReadDir(maxSiteDocEntries - entriesSeen + 1) with io.EOF handling, and updated stale 51-Key -> 53-Key comment (:459). |
-| `R2-CR-1` | Keep | Bar #4 | Fixed | Closed all 11 CLI docs sibling sites across hooks-and-compaction.mdx (allow-once --reason x2), teams-and-ci.mdx (Clean removal hooks uninstall), and reference/cli.md (sweep-stamp, workflow init/plan/confirm, skills tailor-brief/validate/promote, hooks allow-once). |
-| `RM-R4-1` | Keep | Bar #4 | Fixed | CHANGELOG.md:12 updated to match final Round 4 docs site scope (maldrek.dev, plain-English slugs, Config Builder, Model & Effort Routing guide, MermaidZoom, SEO assets, Dependabot, frontend specialist, rules_hash sync, AGENTS.md craft rule); fixed in Round 5. |
 
 ## Completed Branches
 
 | Branch | Started (CT) | Merged (CT) | Merge Commit | Summary |
 | --- | --- | --- | --- | --- |
+| `docs/readme-redesign-and-starlight-site` | Dec 31, 2026 | Dec 31, 2026, 8:14 PM CST | — | Item 10: Complete README & Documentation Redesign + Astro Starlight Docs Site (maldrek.dev) with interactive Config Builder, Model & Effort Routing guide, SEO/social/llms.txt/404 suite, 7 renamed URL slugs, AGENTS.md plain-English craft rule + 19 synced specialists, and updated check-docs-parity |
 | `feat/standard-zero-friction-guards` | — | Dec 30, 2026, 11:11 PM CST | — | v3.0.2 zero-halt backfilled standard profile, config-driven anti-tamper/protected-files/lead-delegation/architect-spec guards, branch-scoped strict protected-file approvals, standing standalone-command and lockfile hygiene rules, legacy .gitignore/.gitattributes/docs migration cleanup, and R1-12 cache-storage specialist-author workflow fix — 3-round 7-pass sweep clean (0C/0H/0M/0L security & performance) |
 | `fix/legacy-ci-and-precommit-migration` | Dec 30, 2026, 7:11 PM CST | Dec 30, 2026, 7:48 PM CST | — | Complete turnkey v2-to-v3 legacy migration across CI, pre-commit, all 19 harnesses/13 repo hooks, 15 global-rule targets, specialists/Gate D deadlock fix, doctor diagnostics, and zero-caveat README prompts |
 | `fix/v3-prerelease-security-hardening` | Dec 30, 2026, 4:37 PM CST | Dec 30, 2026, 5:29 PM CST | — | Remediated all 14 triaged v3.0.0 pre-release security findings and stale PR #534 doc descriptions; cleared Round 2 frozen 7-pass sweep (0/0/0/0) and 12-lane main..HEAD security re-audit (0 Critical \| 0 High \| 0 Medium \| 0 Low). |
