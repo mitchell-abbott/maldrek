@@ -19,7 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Removed
 
-- **6 dead/redundant config keys & associated CLI flag / JSON fields** — Cleanly removed `skills_mode`, `schema_version`, `recommended_specialist_catalog`, `hygiene.allow_overnight_loops`, `bar.security_audit`, and `bar.performance_audit` (alongside `maldrek init --recommended-specialist-catalog` and deprecated JSON fields from `config --json`, `user-config show --json`, and `skills --json`). `init --no-security-audit` and `--no-performance-audit` remain and now write `*_audit_mode = "off"`.
+- **6 dead/redundant config keys & associated CLI flag / JSON fields** — Cleanly removed `skills_mode`, `schema_version`, `recommended_specialist_catalog`, `hygiene.allow_overnight_loops`, `bar.security_audit`, and `bar.performance_audit` (alongside `maldrek init --recommended-specialist-catalog`, `maldrek user-config init --recommended-specialist-catalog`, and deprecated JSON fields from `config --json`, `user-config show --json`, and `skills --json`). `init --no-security-audit` and `--no-performance-audit` remain and now write `*_audit_mode = "off"`.
 
 ## [3.0.2] - 2026-12-31
 

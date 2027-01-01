@@ -189,7 +189,7 @@
             },
             "max_followups_before_checkin": {
               "title": "Max follow-ups before check-in",
-              "description": "Maximum automated follow-up rounds before pausing to check in with you. Set to 0 for no cap.",
+              "description": "Maximum open follow-up items in your findings log before pausing to check in with you. Set to 0 for no cap.",
               "type": "integer",
               "minimum": 0,
               "default": 0
@@ -215,14 +215,14 @@
             },
             "update_check_ttl_hours": {
               "title": "Update check interval (hours)",
-              "description": "Hours to wait between cached update checks. Set to 0 to check on every eligible run.",
+              "description": "Hours to cache the latest update check result before checking again. Set to 0 to disable automatic update checks.",
               "type": "integer",
               "minimum": 0,
               "default": 24
             },
             "config_anti_tamper": {
               "title": "Config protection mode",
-              "description": "Controls how Maldrek responds when an AI assistant attempts to modify configuration or hook files directly.",
+              "description": "Choose whether AI assistant attempts to modify configuration or hook files directly are blocked, warned about, or allowed. Your own terminal and editor stay unrestricted.",
               "type": "string",
               "enum": [
                 "enforce",

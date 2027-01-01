@@ -68,14 +68,14 @@
             },
             "max_followups_before_checkin": {
               "title": "Max follow-ups before check-in",
-              "description": "Maximum automated follow-up rounds before pausing to check in with you. Set to 0 for no cap.",
+              "description": "Maximum open follow-up items in your findings log before pausing to check in with you. Set to 0 for no cap.",
               "type": "integer",
               "minimum": 0,
               "default": 0
             },
             "allow_agent_allow_once": {
               "title": "Allow agent single-use approvals",
-              "description": "Allow an AI assistant to request single-use temporary overrides on non-owner-only checks.",
+              "description": "Allow an AI assistant to grant single-use temporary overrides on checks that do not require your own terminal (workflow overrides always require your terminal).",
               "type": "boolean",
               "default": true
             },
@@ -100,7 +100,7 @@
             },
             "update_check_ttl_hours": {
               "title": "Update check interval (hours)",
-              "description": "Hours to wait between cached update checks. Set to 0 to check on every eligible run.",
+              "description": "Hours to cache the latest update check result before checking again. Set to 0 to disable automatic update checks.",
               "type": "integer",
               "minimum": 0,
               "default": 24

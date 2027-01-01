@@ -1057,7 +1057,6 @@ func MatchSimplifySkills(
 
 type domainRoutingPolicy struct {
 	requireSkills    bool
-	catalog          string
 	mode             string
 	repoMode         string
 	specCfg          config.SpecialistsConfig
@@ -1717,21 +1716,21 @@ func MatchSkillsForDomains(
 	)
 
 	return DiffSkillRouting{
-		Domains:                      domainMatches,
+		Domains:                   domainMatches,
 		UnmatchedDomains:          unmatched,
 		RequireSpecialistSkills:   policy.requireSkills,
 		PauseRequired:             pauseRequired,
-		BaseRef:                      cloneStringPtr(opts.BaseRef),
-		OrchestrationMode:            policy.mode,
-		TailorMissing:                policy.tailorMissing,
-		Storage:                      policy.effectiveStorage,
-		MinMatchScore:                policy.minMatchScore,
-		TailorRequiredDomains:        tailorRequired,
-		CoordinatorRecommendation:    coordRec,
-		CoordinatorModelRouting:      coordModelRouting,
-		CoordinatorAckPause:          policy.effectiveCfg.EffectiveCoordinatorAckPause(),
-		ModelFloorEnforcement:        policy.effectiveCfg.EffectiveModelFloorEnforcement(),
-		TierMap:                      filteredTierMap,
+		BaseRef:                   cloneStringPtr(opts.BaseRef),
+		OrchestrationMode:         policy.mode,
+		TailorMissing:             policy.tailorMissing,
+		Storage:                   policy.effectiveStorage,
+		MinMatchScore:             policy.minMatchScore,
+		TailorRequiredDomains:     tailorRequired,
+		CoordinatorRecommendation: coordRec,
+		CoordinatorModelRouting:   coordModelRouting,
+		CoordinatorAckPause:       policy.effectiveCfg.EffectiveCoordinatorAckPause(),
+		ModelFloorEnforcement:     policy.effectiveCfg.EffectiveModelFloorEnforcement(),
+		TierMap:                   filteredTierMap,
 	}, nil
 }
 

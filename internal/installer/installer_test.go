@@ -1743,3 +1743,40 @@ func TestInitRepoWritesUpdateCheckDefaults(t *testing.T) {
 		t.Errorf("expected generated %s to contain update_check_ttl_hours = 24, got:\n%s", config.ConfigFilename, content)
 	}
 }
+
+func TestBackfillHarnessesConfigPreservesUTF8BOM(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo := t.TempDir()
+
+	legacyList := make([]string, len(config.ValidHarnesses))
+	for i, h := range config.ValidHarnesses {
+		legacyList[i] = `"` + h + `"`
+	}
+	const bom = "\xef\xbb\xbf"
+	raw := bom + "[maldrek]\nprofile = \"standard\"\nharnesses = [" + strings.Join(legacyList, ", ") + "]\n"
+	cfgPath := filepath.Join(repo, config.ConfigFilename)
+	if err := os.WriteFile(cfgPath, []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	status, detail, err := installer.BackfillHarnessesConfig(ctx, repo, false)
+	if err != nil {
+		t.Fatalf("BackfillHarnessesConfig failed: %v", err)
+	}
+	if status != "updated" {
+		t.Fatalf("status = %q (%s), want %q", status, detail, "updated")
+	}
+
+	gotBytes, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(gotBytes)
+	if !strings.HasPrefix(got, bom) {
+		t.Errorf("expected UTF-8 BOM preserved at byte 0, got prefix %q", gotBytes[:min(len(gotBytes), 6)])
+	}
+	if !strings.Contains(got, `harnesses = "all"`) {
+		t.Errorf("expected harnesses migrated to \"all\", got:\n%s", got)
+	}
+}

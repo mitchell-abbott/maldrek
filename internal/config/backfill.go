@@ -219,8 +219,9 @@ func scanTOMLPositions(text, tableName string) (tomlScanInfo, error) {
 		dottedInsertPos:   -1,
 	}
 
+	bom, body := SplitUTF8BOM(text)
 	var p unstable.Parser
-	p.Reset([]byte(text))
+	p.Reset([]byte(body))
 
 	var section []string
 	var keyPath []string
@@ -234,7 +235,7 @@ func scanTOMLPositions(text, tableName string) (tomlScanInfo, error) {
 			if tableName != "" && len(section) >= 2 && section[0] == "maldrek" && section[1] == tableName {
 				if expr.Kind == unstable.Table && len(section) == 2 {
 					info.hasTableHeader = true
-					info.insertPos = skipTOMLLine(text, lastKeyEnd)
+					info.insertPos = skipTOMLLine(body, lastKeyEnd)
 				} else if len(section) >= 3 {
 					info.hasSubtableHeader = true
 				}
@@ -247,14 +248,14 @@ func scanTOMLPositions(text, tableName string) (tomlScanInfo, error) {
 			var lastKeyEnd int
 			keyPath, lastKeyEnd = collectTOMLKeys(expr, keyPath)
 			kvEnd := int(expr.Raw.Offset + expr.Raw.Length)
-			lineEnd := skipTOMLLine(text, kvEnd)
+			lineEnd := skipTOMLLine(body, kvEnd)
 
 			fullLen := len(section) + len(keyPath)
 			if fullLen == 2 && tomlPathAt(section, keyPath, 0) == "maldrek" {
 				switch tomlPathAt(section, keyPath, 1) {
 				case "harnesses":
 					if info.harnessesValStart < 0 {
-						info.harnessesValStart, info.harnessesValEnd = tomlKeyValueValSpan(text, expr, lastKeyEnd)
+						info.harnessesValStart, info.harnessesValEnd = tomlKeyValueValSpan(body, expr, lastKeyEnd)
 					}
 				case tableName:
 					if tableName != "" && expr.Value().Kind == unstable.InlineTable {
@@ -285,6 +286,20 @@ func scanTOMLPositions(text, tableName string) (tomlScanInfo, error) {
 	if err := p.Error(); err != nil {
 		return tomlScanInfo{}, wrapConfigError(err, "invalid TOML: %v", err)
 	}
+	if shift := len(bom); shift > 0 {
+		if info.harnessesValStart >= 0 {
+			info.harnessesValStart += shift
+		}
+		if info.harnessesValEnd >= 0 {
+			info.harnessesValEnd += shift
+		}
+		if info.insertPos >= 0 {
+			info.insertPos += shift
+		}
+		if info.dottedInsertPos >= 0 {
+			info.dottedInsertPos += shift
+		}
+	}
 	return info, nil
 }
 
@@ -292,12 +307,13 @@ func scanTOMLPositions(text, tableName string) (tomlScanInfo, error) {
 // with `"all"`, preserving comments, layout, and LF/CRLF line endings, and verifying via
 // TOML round-trip that only `maldrek.harnesses` changed semantically.
 func ReplaceTOMLHarnessesWithAll(text string) (string, error) {
+	bom, body := SplitUTF8BOM(text)
 	var origParsed map[string]any
-	if err := toml.Unmarshal([]byte(text), &origParsed); err != nil {
+	if err := toml.Unmarshal([]byte(body), &origParsed); err != nil {
 		return "", wrapConfigError(err, "invalid TOML: %v", err)
 	}
 
-	scan, err := scanTOMLPositions(text, "")
+	scan, err := scanTOMLPositions(body, "")
 	if err != nil {
 		return "", err
 	}
@@ -308,10 +324,10 @@ func ReplaceTOMLHarnessesWithAll(text string) (string, error) {
 		)
 	}
 
-	updated := text[:scan.harnessesValStart] + `"` + HarnessesAll + `"` + text[scan.harnessesValEnd:]
+	updatedBody := body[:scan.harnessesValStart] + `"` + HarnessesAll + `"` + body[scan.harnessesValEnd:]
 
 	var newParsed map[string]any
-	if err := toml.Unmarshal([]byte(updated), &newParsed); err != nil {
+	if err := toml.Unmarshal([]byte(updatedBody), &newParsed); err != nil {
 		return "", wrapConfigError(err, "rewritten .maldrek.toml failed TOML validation: %v", err)
 	}
 
@@ -329,7 +345,7 @@ func ReplaceTOMLHarnessesWithAll(text string) (string, error) {
 		return "", newConfigError("rewritten .maldrek.toml altered settings outside maldrek.harnesses; aborting")
 	}
 
-	return updated, nil
+	return bom + updatedBody, nil
 }
 
 func backfillTOML(
@@ -594,8 +610,8 @@ func BackfillProjectConfigTOML(text, label string) (*BackfillResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	curText := migRes.Content
-	curParsed, err := decodeTOMLMap(curText, label)
+	curBom, curBody := SplitUTF8BOM(migRes.Content)
+	curParsed, err := decodeTOMLMap(curBody, label)
 	if err != nil {
 		return nil, err
 	}
@@ -607,7 +623,7 @@ func BackfillProjectConfigTOML(text, label string) (*BackfillResult, error) {
 		{tableName: "specialists", specs: projectSpecialistsBackfillSpecs(backfillProfile)},
 		{tableName: "simplify", specs: simplifyBackfillSpecs(backfillProfile)},
 	}
-	updated, newParsed, bfChanges, bfChanged, err := backfillTOML(curText, curParsed, label, targets)
+	updatedBody, newParsed, bfChanges, bfChanged, err := backfillTOML(curBody, curParsed, label, targets)
 	if err != nil {
 		return nil, err
 	}
@@ -628,7 +644,7 @@ func BackfillProjectConfigTOML(text, label string) (*BackfillResult, error) {
 	}
 	return &BackfillResult{
 		Action:  "updated",
-		Content: updated,
+		Content: curBom + updatedBody,
 		Changes: allChanges,
 		Detail:  strings.Join(allChanges, "; "),
 		Config:  validatedCfg,
@@ -661,8 +677,8 @@ func BackfillUserConfigTOML(text, label string) (*BackfillResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	curText := migRes.Content
-	curParsed, err := decodeTOMLMap(curText, label)
+	curBom, curBody := SplitUTF8BOM(migRes.Content)
+	curParsed, err := decodeTOMLMap(curBody, label)
 	if err != nil {
 		return nil, err
 	}
@@ -675,7 +691,7 @@ func BackfillUserConfigTOML(text, label string) (*BackfillResult, error) {
 		{tableName: "specialists", specs: userSpecialistsBackfillSpecs(backfillProfile)},
 		{tableName: "simplify", specs: userSimplifyBackfillSpecs(backfillProfile)},
 	}
-	updated, newParsed, bfChanges, bfChanged, err := backfillTOML(curText, curParsed, label, targets)
+	updatedBody, newParsed, bfChanges, bfChanged, err := backfillTOML(curBody, curParsed, label, targets)
 	if err != nil {
 		return nil, err
 	}
@@ -694,7 +710,7 @@ func BackfillUserConfigTOML(text, label string) (*BackfillResult, error) {
 	}
 	return &BackfillResult{
 		Action:  "updated",
-		Content: updated,
+		Content: curBom + updatedBody,
 		Changes: allChanges,
 		Detail:  strings.Join(allChanges, "; "),
 	}, nil

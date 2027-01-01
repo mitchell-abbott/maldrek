@@ -32,11 +32,11 @@ const (
 
 	legacySchemaURLBase = "https://stewardkit.dev/schemas/"
 
-	autoMigrateRevision           = 1
-	userMigrateSentinelFilename   = "config-migrated-v3.json"
-	localMigrateSentinelFilename  = "local-config-migrated-v3.json"
-	maxAutoMigrateSentinelBytes   = 64 * 1024
-	utf8BOM                       = "\xef\xbb\xbf"
+	autoMigrateRevision          = 1
+	userMigrateSentinelFilename  = "config-migrated-v3.json"
+	localMigrateSentinelFilename = "local-config-migrated-v3.json"
+	maxAutoMigrateSentinelBytes  = 64 * 1024
+	utf8BOM                      = "\xef\xbb\xbf"
 )
 
 // AutoMigrateOptions configures best-effort personal config auto-migration on upgrade.
@@ -60,17 +60,21 @@ type localMigrateSentinel struct {
 	LocalConfig *fileFingerprint `json:"local_config,omitempty"`
 }
 
+// SplitUTF8BOM separates an optional leading UTF-8 byte order mark (\xef\xbb\xbf)
+// from s, returning (bom, body) where bom is either "\xef\xbb\xbf" or "".
+func SplitUTF8BOM(s string) (bom, body string) {
+	if strings.HasPrefix(s, utf8BOM) {
+		return utf8BOM, s[len(utf8BOM):]
+	}
+	return "", s
+}
+
 // EnsureSchemaDirective ensures text begins with a Taplo/TOML #:schema directive
 // pointing to schemaURL. Existing Maldrek/StewardKit schema URLs are replaced in
 // place; custom non-Maldrek #:schema URLs are preserved untouched. Preserves
 // optional UTF-8 BOM and dominant LF/CRLF line endings.
 func EnsureSchemaDirective(text, schemaURL string) (updated string, changed bool) {
-	bom := ""
-	body := text
-	if strings.HasPrefix(body, utf8BOM) {
-		bom = utf8BOM
-		body = body[len(utf8BOM):]
-	}
+	bom, body := SplitUTF8BOM(text)
 	eol := detectLineEnding(body)
 
 	// Scan leading comment and blank lines before the first TOML expression.
@@ -213,86 +217,136 @@ func leadingIndent(raw string, lineStart, kvStart int) string {
 	return raw[lineStart:kvStart]
 }
 
+type retiredTableHeader struct {
+	tableKey  string // "hygiene" or "bar"
+	lineStart int
+	lineEnd   int
+	keptCount int
+	hasChild  bool
+}
+
+func hasFutureSchemaVersion(origParsed map[string]any) bool {
+	wk, ok := origParsed["maldrek"].(map[string]any)
+	if !ok {
+		return false
+	}
+	rawSV, hasSV := wk["schema_version"]
+	if !hasSV {
+		return false
+	}
+	sv, err := parseSchemaVersion(rawSV)
+	return err == nil && sv > CurrentSchemaVersion
+}
+
+func buildAuditMigrationPlans(origParsed map[string]any) map[string]auditMigrationPlan {
+	plans := map[string]auditMigrationPlan{}
+	wk, ok := origParsed["maldrek"].(map[string]any)
+	if !ok {
+		return plans
+	}
+	bar, ok := wk["bar"].(map[string]any)
+	if !ok {
+		return plans
+	}
+	for _, pair := range [][2]string{
+		{"security_audit", "security_audit_mode"},
+		{"performance_audit", "performance_audit_mode"},
+	} {
+		rawBool, hasBool := bar[pair[0]]
+		if !hasBool {
+			continue
+		}
+		bVal, isBool := rawBool.(bool)
+		modePresent, modeVal := barModeState(origParsed, pair[1])
+		plans[pair[0]] = auditMigrationPlan{
+			boolIsFalse: isBool && !bVal,
+			modePresent: modePresent,
+			modeIsAuto:  modePresent && strings.EqualFold(strings.TrimSpace(modeVal), "auto"),
+		}
+	}
+	return plans
+}
+
+func isAuditModeAutoToOff(leaf string, plans map[string]auditMigrationPlan) bool {
+	switch leaf {
+	case "security_audit_mode":
+		return plans["security_audit"].boolIsFalse && plans["security_audit"].modeIsAuto
+	case "performance_audit_mode":
+		return plans["performance_audit"].boolIsFalse && plans["performance_audit"].modeIsAuto
+	default:
+		return false
+	}
+}
+
+func shouldMigrateAuditBoolToOff(fullPath []string, raw string, val *unstable.Node, plans map[string]auditMigrationPlan) (modeKey string, ok bool) {
+	if len(fullPath) != 3 || fullPath[0] != "maldrek" || fullPath[1] != "bar" {
+		return "", false
+	}
+	leaf := fullPath[2]
+	modeKey, isAuditBool := barAuditBoolKeyToMode(leaf)
+	if !isAuditBool {
+		return "", false
+	}
+	plan := plans[leaf]
+	if plan.boolIsFalse && isFalseBoolNode(raw, val) && !plan.modePresent {
+		return modeKey, true
+	}
+	return "", false
+}
+
+func pruneEmptySectionHeaders(text string, headers []*retiredTableHeader) ([]textEdit, []string) {
+	var edits []textEdit
+	var changes []string
+	for _, h := range headers {
+		if h.keptCount != 0 || h.hasChild {
+			continue
+		}
+		end := h.lineEnd
+		// Consume one trailing blank line right after the removed header if present.
+		if end < len(text) {
+			nextLineEnd := skipTOMLLine(text, end)
+			if strings.TrimSpace(text[end:nextLineEnd]) == "" {
+				end = nextLineEnd
+			}
+		}
+		edits = append(edits, textEdit{start: h.lineStart, end: end, repl: ""})
+		changes = append(changes, fmt.Sprintf("removed empty [maldrek.%s] section", h.tableKey))
+	}
+	return edits, changes
+}
+
 func stripRetiredKeysTOML(
 	text string,
 	origParsed map[string]any,
 	pruneEmptyTables bool,
 ) (updated string, changes []string, err error) {
-	type tableHeaderInfo struct {
-		tableKey  string // "hygiene" or "bar"
-		lineStart int
-		lineEnd   int
-		keptCount int
-		hasChild  bool
-	}
-
 	var p unstable.Parser
 	p.Reset([]byte(text))
 
 	var section []string
 	var edits []textEdit
-	var headers []*tableHeaderInfo
-	var currentHeader *tableHeaderInfo
+	var headers []*retiredTableHeader
+	var currentHeader *retiredTableHeader
 
-	// Determine whether schema_version > CurrentSchemaVersion is active.
-	// When true, preserve schema_version so forward-compat validation stays intact.
-	preserveSchemaVersion := false
-	if wk, ok := origParsed["maldrek"].(map[string]any); ok {
-		if rawSV, hasSV := wk["schema_version"]; hasSV {
-			if sv, err := parseSchemaVersion(rawSV); err == nil && sv > CurrentSchemaVersion {
-				preserveSchemaVersion = true
-			}
-		}
-	}
-
-	// Determine per-table translation plan from origParsed.
-	plans := map[string]auditMigrationPlan{}
-	if wk, ok := origParsed["maldrek"].(map[string]any); ok {
-		if bar, ok := wk["bar"].(map[string]any); ok {
-			for _, pair := range [][2]string{
-				{"security_audit", "security_audit_mode"},
-				{"performance_audit", "performance_audit_mode"},
-			} {
-				rawBool, hasBool := bar[pair[0]]
-				if !hasBool {
-					continue
-				}
-				bVal, isBool := rawBool.(bool)
-				modePresent, modeVal := barModeState(origParsed, pair[1])
-				plans[pair[0]] = auditMigrationPlan{
-					boolIsFalse: isBool && !bVal,
-					modePresent: modePresent,
-					modeIsAuto:  modePresent && strings.EqualFold(strings.TrimSpace(modeVal), "auto"),
-				}
-			}
-		}
-	}
+	// When schema_version > CurrentSchemaVersion, preserve schema_version so forward-compat stays intact.
+	preserveSchemaVersion := hasFutureSchemaVersion(origParsed)
+	plans := buildAuditMigrationPlans(origParsed)
 
 	for p.NextExpression() {
 		expr := p.Expression()
 		switch expr.Kind {
 		case unstable.Table, unstable.ArrayTable:
-			var firstKeyNode *unstable.Node
-			section = section[:0]
-			lastKeyEnd := -1
-			it := expr.Key()
-			for it.Next() {
-				k := it.Node()
-				if firstKeyNode == nil {
-					firstKeyNode = k
-				}
-				section = append(section, string(k.Data))
-				lastKeyEnd = int(k.Raw.Offset + k.Raw.Length)
-			}
+			span := collectTOMLKeySpan(expr, section)
+			section = span.path
 			currentHeader = nil
 			if len(section) >= 2 && section[0] == "maldrek" && (section[1] == "hygiene" || section[1] == "bar") {
 				if expr.Kind == unstable.Table && len(section) == 2 {
 					lineStart := 0
-					if firstKeyNode != nil {
-						lineStart = lineStartOf(text, int(firstKeyNode.Raw.Offset))
+					if span.firstKey != nil {
+						lineStart = lineStartOf(text, span.firstKeyStart)
 					}
-					lineEnd := skipTOMLLine(text, lastKeyEnd)
-					h := &tableHeaderInfo{
+					lineEnd := skipTOMLLine(text, span.lastKeyEnd)
+					h := &retiredTableHeader{
 						tableKey:  section[1],
 						lineStart: lineStart,
 						lineEnd:   lineEnd,
@@ -309,32 +363,13 @@ func stripRetiredKeysTOML(
 			}
 
 		case unstable.KeyValue:
-			var firstKeyNode *unstable.Node
-			var keyPath []string
-			lastKeyEnd := -1
-			it := expr.Key()
-			for it.Next() {
-				k := it.Node()
-				if firstKeyNode == nil {
-					firstKeyNode = k
-				}
-				keyPath = append(keyPath, string(k.Data))
-				lastKeyEnd = int(k.Raw.Offset + k.Raw.Length)
-			}
-
-			fullPath := make([]string, 0, len(section)+len(keyPath))
+			span := collectTOMLKeySpan(expr, nil)
+			fullPath := make([]string, 0, len(section)+len(span.path))
 			fullPath = append(fullPath, section...)
-			fullPath = append(fullPath, keyPath...)
+			fullPath = append(fullPath, span.path...)
 
-			kvStart := int(expr.Raw.Offset)
-			if firstKeyNode != nil && int(firstKeyNode.Raw.Offset) < kvStart {
-				kvStart = int(firstKeyNode.Raw.Offset)
-			}
+			kvStart, kvEnd := tomlExprBounds(expr, span)
 			lineStart := lineStartOf(text, kvStart)
-			kvEnd := int(expr.Raw.Offset + expr.Raw.Length)
-			if kvEnd < lastKeyEnd {
-				kvEnd = lastKeyEnd
-			}
 			lineEnd := skipTOMLLine(text, kvEnd)
 
 			// Handle inline tables: maldrek = { ... }, maldrek.hygiene = { ... }, maldrek.bar = { ... }
@@ -347,7 +382,7 @@ func stripRetiredKeysTOML(
 					tableKind = fullPath[1]
 				}
 				if tableKind != "" {
-					valStart, valEnd := tomlKeyValueValSpan(text, expr, lastKeyEnd)
+					valStart, valEnd := tomlKeyValueValSpan(text, expr, span.lastKeyEnd)
 					if valStart >= 0 && valEnd >= valStart {
 						repl, inlineChanges, modified := rewriteInlineRetiredTable(text, val, tableKind, plans, preserveSchemaVersion)
 						if modified {
@@ -363,20 +398,17 @@ func stripRetiredKeysTOML(
 			}
 
 			// Handle bar.<bool>_mode = "auto" when bar.<bool> = false is also present in this file.
-			if len(fullPath) == 3 && fullPath[0] == "maldrek" && fullPath[1] == "bar" {
-				leaf := fullPath[2]
-				if (leaf == "security_audit_mode" && plans["security_audit"].boolIsFalse && plans["security_audit"].modeIsAuto) ||
-					(leaf == "performance_audit_mode" && plans["performance_audit"].boolIsFalse && plans["performance_audit"].modeIsAuto) {
-					valStart, valEnd := tomlKeyValueValSpan(text, expr, lastKeyEnd)
-					if valStart >= 0 && valEnd >= valStart {
-						edits = append(edits, textEdit{start: valStart, end: valEnd, repl: tomlStr("off")})
-						changes = append(changes, fmt.Sprintf("migrated bar.%s to \"off\"", leaf))
-					}
-					if currentHeader != nil {
-						currentHeader.keptCount++
-					}
-					continue
+			leaf := fullPath[len(fullPath)-1]
+			if len(fullPath) == 3 && fullPath[0] == "maldrek" && fullPath[1] == "bar" && isAuditModeAutoToOff(leaf, plans) {
+				valStart, valEnd := tomlKeyValueValSpan(text, expr, span.lastKeyEnd)
+				if valStart >= 0 && valEnd >= valStart {
+					edits = append(edits, textEdit{start: valStart, end: valEnd, repl: tomlStr("off")})
+					changes = append(changes, fmt.Sprintf("migrated bar.%s to \"off\"", leaf))
 				}
+				if currentHeader != nil {
+					currentHeader.keptCount++
+				}
+				continue
 			}
 
 			if !isRetiredKeyInSection(fullPath) || (preserveSchemaVersion && len(fullPath) == 2 && fullPath[0] == "maldrek" && fullPath[1] == "schema_version") {
@@ -387,30 +419,20 @@ func stripRetiredKeysTOML(
 			}
 
 			// Retired key! Check if it's bar.security_audit = false / bar.performance_audit = false with absent *_mode.
-			leaf := fullPath[len(fullPath)-1]
-			if len(fullPath) == 3 && fullPath[0] == "maldrek" && fullPath[1] == "bar" {
-				if modeKey, ok := barAuditBoolKeyToMode(leaf); ok {
-					plan := plans[leaf]
-					if plan.boolIsFalse && isFalseBoolNode(text, val) && !plan.modePresent {
-						// Replace in place preserving indentation, dotted prefix, and inline comment.
-						prefixLen := lastKeyEnd - kvStart
-						keyText := text[kvStart:lastKeyEnd]
-						newKeyText := keyText[:len(keyText)-len(leaf)] + modeKey
-						indent := leadingIndent(text, lineStart, kvStart)
-						suffix := trailingCommentSuffix(text, kvEnd, lineEnd)
-						_ = prefixLen
-						edits = append(edits, textEdit{
-							start: lineStart,
-							end:   lineEnd,
-							repl:  indent + newKeyText + ` = "off"` + suffix,
-						})
-						changes = append(changes, fmt.Sprintf(`migrated bar.%s = false to bar.%s = "off"`, leaf, modeKey))
-						if currentHeader != nil {
-							currentHeader.keptCount++
-						}
-						continue
-					}
+			if modeKey, ok := shouldMigrateAuditBoolToOff(fullPath, text, val, plans); ok {
+				newKeyText := text[kvStart:span.lastKeyStart] + modeKey
+				indent := leadingIndent(text, lineStart, kvStart)
+				suffix := trailingCommentSuffix(text, kvEnd, lineEnd)
+				edits = append(edits, textEdit{
+					start: lineStart,
+					end:   lineEnd,
+					repl:  indent + newKeyText + ` = "off"` + suffix,
+				})
+				changes = append(changes, fmt.Sprintf(`migrated bar.%s = false to bar.%s = "off"`, leaf, modeKey))
+				if currentHeader != nil {
+					currentHeader.keptCount++
 				}
+				continue
 			}
 
 			// Otherwise delete the retired key line entirely.
@@ -425,20 +447,9 @@ func stripRetiredKeysTOML(
 	}
 
 	if pruneEmptyTables {
-		for _, h := range headers {
-			if h.keptCount == 0 && !h.hasChild {
-				end := h.lineEnd
-				// Consume one trailing blank line right after the removed header if present.
-				if end < len(text) {
-					nextLineEnd := skipTOMLLine(text, end)
-					if strings.TrimSpace(text[end:nextLineEnd]) == "" {
-						end = nextLineEnd
-					}
-				}
-				edits = append(edits, textEdit{start: h.lineStart, end: end, repl: ""})
-				changes = append(changes, fmt.Sprintf("removed empty [maldrek.%s] section", h.tableKey))
-			}
-		}
+		hdrEdits, hdrChanges := pruneEmptySectionHeaders(text, headers)
+		edits = append(edits, hdrEdits...)
+		changes = append(changes, hdrChanges...)
 	}
 
 	if len(edits) == 0 {
@@ -464,24 +475,8 @@ func rewriteInlineRetiredTable(
 		if child.Kind != unstable.KeyValue {
 			continue
 		}
-		var firstKey *unstable.Node
-		var keyPath []string
-		lastKeyEnd := -1
-		kit := child.Key()
-		for kit.Next() {
-			k := kit.Node()
-			if firstKey == nil {
-				firstKey = k
-			}
-			keyPath = append(keyPath, string(k.Data))
-			lastKeyEnd = int(k.Raw.Offset + k.Raw.Length)
-		}
-
-		start := int(child.Raw.Offset)
-		if firstKey != nil && int(firstKey.Raw.Offset) < start {
-			start = int(firstKey.Raw.Offset)
-		}
-		end := int(child.Raw.Offset + child.Raw.Length)
+		span := collectTOMLKeySpan(child, nil)
+		start, end := tomlExprBounds(child, span)
 		val := child.Value()
 		if val != nil && int(val.Raw.Offset+val.Raw.Length) > end {
 			end = int(val.Raw.Offset + val.Raw.Length)
@@ -493,18 +488,18 @@ func rewriteInlineRetiredTable(
 		// Build full path under maldrek.
 		var fullPath []string
 		if tableKind == "maldrek" {
-			fullPath = append([]string{"maldrek"}, keyPath...)
+			fullPath = append([]string{"maldrek"}, span.path...)
 		} else {
-			fullPath = append([]string{"maldrek", tableKind}, keyPath...)
+			fullPath = append([]string{"maldrek", tableKind}, span.path...)
 		}
 
-		// Handle nested bar inline table inside maldrek = { bar = { ... } }
+		// Handle nested bar/hygiene inline table inside maldrek = { bar = { ... } }
 		if val != nil && val.Kind == unstable.InlineTable && len(fullPath) == 2 && fullPath[0] == "maldrek" && (fullPath[1] == "hygiene" || fullPath[1] == "bar") {
 			subRepl, subChanges, subMod := rewriteInlineRetiredTable(raw, val, fullPath[1], plans, preserveSchemaVersion)
 			if subMod {
 				modified = true
 				changes = append(changes, subChanges...)
-				valStart, valEnd := tomlKeyValueValSpan(raw, child, lastKeyEnd)
+				valStart, valEnd := tomlKeyValueValSpan(raw, child, span.lastKeyEnd)
 				if valStart >= start && valEnd <= end {
 					rebuilt := strings.TrimSpace(raw[start:valStart]) + " " + subRepl
 					kept = append(kept, rebuilt)
@@ -513,30 +508,26 @@ func rewriteInlineRetiredTable(
 			}
 		}
 
+		keyPrefix := ""
+		if span.lastKeyStart > start {
+			keyPrefix = raw[start:span.lastKeyStart]
+		}
+		leaf := fullPath[len(fullPath)-1]
+
 		// Rewrite *_mode = "auto" -> "off" when matching retired bool = false is present.
-		if len(fullPath) == 3 && fullPath[0] == "maldrek" && fullPath[1] == "bar" {
-			leaf := fullPath[2]
-			if (leaf == "security_audit_mode" && plans["security_audit"].boolIsFalse && plans["security_audit"].modeIsAuto) ||
-				(leaf == "performance_audit_mode" && plans["performance_audit"].boolIsFalse && plans["performance_audit"].modeIsAuto) {
-				modified = true
-				changes = append(changes, fmt.Sprintf(`migrated bar.%s to "off"`, leaf))
-				kept = append(kept, fmt.Sprintf(`%s = "off"`, leaf))
-				continue
-			}
+		if len(fullPath) == 3 && fullPath[0] == "maldrek" && fullPath[1] == "bar" && isAuditModeAutoToOff(leaf, plans) {
+			modified = true
+			changes = append(changes, fmt.Sprintf(`migrated bar.%s to "off"`, leaf))
+			kept = append(kept, fmt.Sprintf(`%s%s = "off"`, keyPrefix, leaf))
+			continue
 		}
 
 		if isRetiredKeyInSection(fullPath) && !(preserveSchemaVersion && len(fullPath) == 2 && fullPath[0] == "maldrek" && fullPath[1] == "schema_version") {
 			modified = true
-			leaf := fullPath[len(fullPath)-1]
-			if len(fullPath) == 3 && fullPath[0] == "maldrek" && fullPath[1] == "bar" {
-				if modeKey, ok := barAuditBoolKeyToMode(leaf); ok {
-					plan := plans[leaf]
-					if plan.boolIsFalse && isFalseBoolNode(raw, val) && !plan.modePresent {
-						kept = append(kept, fmt.Sprintf(`%s = "off"`, modeKey))
-						changes = append(changes, fmt.Sprintf(`migrated bar.%s = false to bar.%s = "off"`, leaf, modeKey))
-						continue
-					}
-				}
+			if modeKey, ok := shouldMigrateAuditBoolToOff(fullPath, raw, val, plans); ok {
+				kept = append(kept, fmt.Sprintf(`%s%s = "off"`, keyPrefix, modeKey))
+				changes = append(changes, fmt.Sprintf(`migrated bar.%s = false to bar.%s = "off"`, leaf, modeKey))
+				continue
 			}
 			changes = append(changes, fmt.Sprintf("removed retired key %s", strings.Join(fullPath[1:], ".")))
 			continue
@@ -565,18 +556,30 @@ func cloneAnyMap(m map[string]any) map[string]any {
 	return out
 }
 
-func buildExpectedMigratedMap(origParsed map[string]any, pruneEmptyTables bool) map[string]any {
+func normalizeEmptyMigratedTables(m map[string]any) map[string]any {
+	out := cloneAnyMap(m)
+	wk, ok := out["maldrek"].(map[string]any)
+	if !ok {
+		return out
+	}
+	for _, sub := range []string{"hygiene", "bar"} {
+		if tbl, isMap := wk[sub].(map[string]any); isMap && len(tbl) == 0 {
+			delete(wk, sub)
+		}
+	}
+	if len(wk) == 0 {
+		delete(out, "maldrek")
+	}
+	return out
+}
+
+func buildExpectedMigratedMap(origParsed map[string]any) map[string]any {
 	expected := cloneAnyMap(origParsed)
 	wk, ok := expected["maldrek"].(map[string]any)
 	if !ok {
 		return expected
 	}
-	preserveSV := false
-	if rawSV, hasSV := wk["schema_version"]; hasSV {
-		if sv, err := parseSchemaVersion(rawSV); err == nil && sv > CurrentSchemaVersion {
-			preserveSV = true
-		}
-	}
+	preserveSV := hasFutureSchemaVersion(origParsed)
 	for k := range retiredMaldrekKeys {
 		if preserveSV && k == "schema_version" {
 			continue
@@ -585,15 +588,9 @@ func buildExpectedMigratedMap(origParsed map[string]any, pruneEmptyTables bool) 
 	}
 	if hyg, ok := wk["hygiene"].(map[string]any); ok {
 		stripRetiredKeys(hyg, retiredHygieneKeys)
-		if pruneEmptyTables && len(hyg) == 0 {
-			delete(wk, "hygiene")
-		}
 	}
 	if bar, ok := wk["bar"].(map[string]any); ok {
 		translateRetiredBarAuditKeys(bar)
-		if pruneEmptyTables && len(bar) == 0 {
-			delete(wk, "bar")
-		}
 	}
 	return expected
 }
@@ -603,12 +600,7 @@ func migrateConfigTOML(
 	pruneEmptyTables bool,
 	validateFn func(string) (*Config, error),
 ) (*BackfillResult, error) {
-	bom := ""
-	body := text
-	if strings.HasPrefix(body, utf8BOM) {
-		bom = utf8BOM
-		body = body[len(utf8BOM):]
-	}
+	bom, body := SplitUTF8BOM(text)
 
 	origParsed, err := decodeTOMLMap(body, label)
 	if err != nil {
@@ -644,13 +636,13 @@ func migrateConfigTOML(
 	}
 
 	// Re-decode and verify semantic diff (strip BOM before TOML decode).
-	updatedNoBOM := strings.TrimPrefix(updated, utf8BOM)
+	_, updatedNoBOM := SplitUTF8BOM(updated)
 	newParsed, err := decodeTOMLMap(updatedNoBOM, label)
 	if err != nil {
 		return nil, wrapConfigError(err, "migrated %s failed TOML validation: %v", label, err)
 	}
-	expected := buildExpectedMigratedMap(origParsed, pruneEmptyTables)
-	if !reflect.DeepEqual(expected, newParsed) {
+	expected := buildExpectedMigratedMap(origParsed)
+	if !reflect.DeepEqual(normalizeEmptyMigratedTables(expected), normalizeEmptyMigratedTables(newParsed)) {
 		return nil, newConfigError("migrated %s altered settings outside retired keys; aborting", label)
 	}
 	validatedCfg, err := validateFn(updatedNoBOM)
@@ -839,7 +831,15 @@ func autoMigrateUserConfig(opts ResolveOptions) {
 	})
 }
 
+func hasRegularProjectConfig(repoRoot string) bool {
+	info, err := os.Lstat(filepath.Join(repoRoot, ConfigFilename))
+	return err == nil && info.Mode().IsRegular()
+}
+
 func autoMigrateLocalConfig(repoRoot string, opts ResolveOptions) {
+	if !hasRegularProjectConfig(repoRoot) {
+		return
+	}
 	localFile := filepath.Join(repoRoot, LocalConfigFilename)
 	fp, ok := readRegularFingerprint(localFile)
 	if !ok {

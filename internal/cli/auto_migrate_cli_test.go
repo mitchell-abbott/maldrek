@@ -266,3 +266,190 @@ func TestInitDefaultsSquashRejectsRemovedCatalogAndMapsAuditOff(t *testing.T) {
 		t.Errorf("init must not emit retired bool audit keys:\n%s", text)
 	}
 }
+
+func TestRunWithProgramAutoMigrateScopeAndSyncParity(t *testing.T) {
+	// Not parallel because sync_user_heal_and_local_parity uses t.Setenv.
+
+	origLocal := "[maldrek]\nrecommended_specialist_catalog = \"\"\n[maldrek.hygiene]\nallow_overnight_loops = true\n"
+	origUC := "[maldrek]\nschema_version = 1\nprofile = \"standard\"\n[maldrek.hygiene]\nallow_overnight_loops = true\n"
+
+	writeUserCfg := func(t *testing.T, home, body string) string {
+		t.Helper()
+		ucPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(ucPath), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(ucPath, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return ucPath
+	}
+
+	// 1. Monorepo subproject (.git at parent, .maldrek.toml + .maldrek.local.toml in subdir).
+	t.Run("monorepo_subproject", func(t *testing.T) {
+		t.Parallel()
+		home := t.TempDir()
+		writeUserCfg(t, home, origUC)
+		mono := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(mono, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		sub := filepath.Join(mono, "services", "api")
+		if err := os.MkdirAll(sub, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(sub, config.ConfigFilename), []byte("[maldrek]\nprofile = \"standard\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		localPath := filepath.Join(sub, config.LocalConfigFilename)
+		if err := os.WriteFile(localPath, []byte(origLocal), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		_ = cli.RunWithProgram("maldrek", []string{"config", sub, "--home", home, "--json"}, &stdout, &stderr)
+		got, err := os.ReadFile(localPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(string(got), "#:schema "+config.SchemaURLLocal+"\n") || strings.Contains(string(got), "allow_overnight_loops") {
+			t.Errorf("monorepo subproject .maldrek.local.toml not migrated:\n%s", string(got))
+		}
+	})
+
+	// 2. Non-git Project Mode dir migrates .maldrek.local.toml.
+	t.Run("nongit_project_mode", func(t *testing.T) {
+		t.Parallel()
+		home := t.TempDir()
+		writeUserCfg(t, home, origUC)
+		proj := t.TempDir()
+		if err := os.WriteFile(filepath.Join(proj, config.ConfigFilename), []byte("[maldrek]\nprofile = \"standard\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		localPath := filepath.Join(proj, config.LocalConfigFilename)
+		if err := os.WriteFile(localPath, []byte(origLocal), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		_ = cli.RunWithProgram("maldrek", []string{"config", proj, "--home", home, "--json"}, &stdout, &stderr)
+		got, err := os.ReadFile(localPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(string(got), "#:schema "+config.SchemaURLLocal+"\n") || strings.Contains(string(got), "allow_overnight_loops") {
+			t.Errorf("non-git Project Mode .maldrek.local.toml not migrated:\n%s", string(got))
+		}
+	})
+
+	// 3. Global Mode git repo AND ModeExcluded dir with stray .maldrek.local.toml are untouched.
+	t.Run("global_mode_and_excluded_untouched", func(t *testing.T) {
+		t.Parallel()
+		home := t.TempDir()
+		excluded := t.TempDir()
+		globalRepo := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(globalRepo, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		ucWithExcl := "[maldrek]\nprofile = \"standard\"\n[maldrek.projectless]\nexclude_paths = [" + `"` + filepath.ToSlash(excluded) + `"` + "]\n"
+		writeUserCfg(t, home, ucWithExcl)
+
+		for name, dir := range map[string]string{"global": globalRepo, "excluded": excluded} {
+			localPath := filepath.Join(dir, config.LocalConfigFilename)
+			if err := os.WriteFile(localPath, []byte(origLocal), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var stdout, stderr bytes.Buffer
+			_ = cli.RunWithProgram("maldrek", []string{"config", dir, "--home", home, "--json"}, &stdout, &stderr)
+			got, err := os.ReadFile(localPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != origLocal {
+				t.Errorf("%s dir stray .maldrek.local.toml was unexpectedly modified:\n%s", name, string(got))
+			}
+			stateDir, err := config.ExternalStateDir(dir, config.ResolveOptions{HomeDir: home})
+			if err == nil {
+				sentinel := filepath.Join(stateDir, "local-config-migrated-v3.json")
+				if _, lerr := os.Lstat(sentinel); !os.IsNotExist(lerr) {
+					t.Errorf("%s dir unexpectedly created sentinel %s", name, sentinel)
+				}
+			}
+		}
+	})
+
+	// 4. End-to-end sync migrates user config AND reports .maldrek.local.toml in legacy_migrations matching --dry-run.
+	t.Run("sync_user_heal_and_local_parity", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		t.Setenv("XDG_CONFIG_HOME", "")
+		ucPath := writeUserCfg(t, home, origUC)
+		repo := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[maldrek]\nprofile = \"standard\"\nharnesses = [\"claude\"]\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		localPath := filepath.Join(repo, config.LocalConfigFilename)
+		if err := os.WriteFile(localPath, []byte(origLocal), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		// Dry-run reports .maldrek.local.toml without modifying it.
+		var dryOut, dryErr bytes.Buffer
+		if code := cli.RunWithProgram("maldrek", []string{"sync", repo, "--dry-run", "--json"}, &dryOut, &dryErr); code != 0 {
+			t.Fatalf("sync --dry-run failed (%d): %s %s", code, dryOut.String(), dryErr.String())
+		}
+		var dryPayload map[string]any
+		if err := json.Unmarshal(dryOut.Bytes(), &dryPayload); err != nil {
+			t.Fatalf("sync --dry-run invalid JSON: %v\n%s", err, dryOut.String())
+		}
+		findLocalMig := func(payload map[string]any) string {
+			migs, _ := payload["legacy_migrations"].([]any)
+			for _, m := range migs {
+				mm, _ := m.(map[string]any)
+				if mm["source"] == config.LocalConfigFilename {
+					act, _ := mm["action"].(string)
+					return act
+				}
+			}
+			return ""
+		}
+		if act := findLocalMig(dryPayload); act != "would_migrate" {
+			t.Fatalf("sync --dry-run legacy_migrations action for %s = %q, want %q (payload=%v)", config.LocalConfigFilename, act, "would_migrate", dryPayload["legacy_migrations"])
+		}
+		if got, _ := os.ReadFile(localPath); string(got) != origLocal {
+			t.Fatalf("sync --dry-run modified .maldrek.local.toml")
+		}
+
+		// Live sync migrates user config AND reports .maldrek.local.toml in legacy_migrations.
+		var liveOut, liveErr bytes.Buffer
+		if code := cli.RunWithProgram("maldrek", []string{"sync", repo, "--json"}, &liveOut, &liveErr); code != 0 {
+			t.Fatalf("sync failed (%d): %s %s", code, liveOut.String(), liveErr.String())
+		}
+		var livePayload map[string]any
+		if err := json.Unmarshal(liveOut.Bytes(), &livePayload); err != nil {
+			t.Fatalf("sync invalid JSON: %v\n%s", err, liveOut.String())
+		}
+		if act := findLocalMig(livePayload); act != "migrated" {
+			t.Errorf("sync legacy_migrations action for %s = %q, want %q (payload=%v)", config.LocalConfigFilename, act, "migrated", livePayload["legacy_migrations"])
+		}
+		gotUC, err := os.ReadFile(ucPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(string(gotUC), "#:schema "+config.SchemaURLUser+"\n") || strings.Contains(string(gotUC), "allow_overnight_loops") {
+			t.Errorf("sync did not auto-migrate user config.toml:\n%s", string(gotUC))
+		}
+		gotLocal, err := os.ReadFile(localPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(string(gotLocal), "#:schema "+config.SchemaURLLocal+"\n") || strings.Contains(string(gotLocal), "allow_overnight_loops") {
+			t.Errorf("sync did not migrate .maldrek.local.toml:\n%s", string(gotLocal))
+		}
+	})
+}

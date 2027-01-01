@@ -187,8 +187,9 @@ func scanTOMLForTierMap(text string, targetTablePath, targetFullPath []string) (
 		targetTable: -1,
 	}
 
+	bom, body := SplitUTF8BOM(text)
 	var p unstable.Parser
-	p.Reset([]byte(text))
+	p.Reset([]byte(body))
 
 	var section []string
 	var keyPath []string
@@ -201,8 +202,8 @@ func scanTOMLForTierMap(text string, targetTablePath, targetFullPath []string) (
 			var firstKeyStart, lastKeyEnd int
 			section, firstKeyStart, lastKeyEnd = collectTOMLKeysWithBounds(expr, section)
 			secCopy := slices.Clone(section)
-			hdrStart := lineStartOf(text, firstKeyStart)
-			hdrEnd := skipTOMLLine(text, lastKeyEnd)
+			hdrStart := lineStartOf(body, firstKeyStart)
+			hdrEnd := skipTOMLLine(body, lastKeyEnd)
 			res.tables = append(res.tables, tierMapTableSpan{
 				section:         secCopy,
 				headerLineStart: hdrStart,
@@ -225,8 +226,8 @@ func scanTOMLForTierMap(text string, targetTablePath, targetFullPath []string) (
 			if kvEnd < lastKeyEnd {
 				kvEnd = lastKeyEnd
 			}
-			lineStart := lineStartOf(text, kvStart)
-			lineEnd := skipTOMLLine(text, kvEnd)
+			lineStart := lineStartOf(body, kvStart)
+			lineEnd := skipTOMLLine(body, kvEnd)
 
 			if curTableIdx >= 0 {
 				res.tables[curTableIdx].kvCount++
@@ -245,7 +246,7 @@ func scanTOMLForTierMap(text string, targetTablePath, targetFullPath []string) (
 			}
 
 			if slices.Equal(fullPath, targetFullPath) {
-				valStart, valEnd := tomlKeyValueValSpan(text, expr, lastKeyEnd)
+				valStart, valEnd := tomlKeyValueValSpan(body, expr, lastKeyEnd)
 				res.kvMatch = &tierMapKVMatch{
 					lineStart: lineStart,
 					lineEnd:   lineEnd,
@@ -258,6 +259,33 @@ func scanTOMLForTierMap(text string, targetTablePath, targetFullPath []string) (
 
 	if err := p.Error(); err != nil {
 		return tierMapScanResult{}, wrapConfigError(err, "invalid TOML: %v", err)
+	}
+	if shift := len(bom); shift > 0 {
+		for i := range res.tables {
+			if res.tables[i].headerLineStart >= 0 {
+				res.tables[i].headerLineStart += shift
+			}
+			if res.tables[i].headerLineEnd >= 0 {
+				res.tables[i].headerLineEnd += shift
+			}
+			if res.tables[i].lastKVEnd >= 0 {
+				res.tables[i].lastKVEnd += shift
+			}
+		}
+		if res.kvMatch != nil {
+			if res.kvMatch.lineStart >= 0 {
+				res.kvMatch.lineStart += shift
+			}
+			if res.kvMatch.lineEnd >= 0 {
+				res.kvMatch.lineEnd += shift
+			}
+			if res.kvMatch.valStart >= 0 {
+				res.kvMatch.valStart += shift
+			}
+			if res.kvMatch.valEnd >= 0 {
+				res.kvMatch.valEnd += shift
+			}
+		}
 	}
 	return res, nil
 }

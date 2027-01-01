@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -87,15 +88,20 @@ func RunWithProgram(argv0 string, args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if parsed.shouldAutoMigrate && os.Getenv("MALDREK_NO_AUTO_MIGRATE") != "1" {
+		autoRepoRoot := ""
+		if parsed.sub != "sync" {
+			autoRepoRoot = resolveAutoMigrateRepoRootPureFS(parsed)
+		}
 		config.AutoMigratePersonalConfigs(config.AutoMigrateOptions{
 			ResolveOptions: config.ResolveOptions{HomeDir: parsed.homeFlag},
-			RepoRoot:       resolveLegacyHealRepoRootPureFS(parsed),
+			RepoRoot:       autoRepoRoot,
 		})
 	}
 	return NewApp(stdout, stderr).Execute(args)
 }
 
 type legacyInvocationArgs struct {
+	sub               string
 	shouldHeal        bool
 	shouldAutoMigrate bool
 	asJSON            bool
@@ -244,6 +250,7 @@ func parseLegacyInvocationArgs(args []string) legacyInvocationArgs {
 		}
 		parsed.positional = append(parsed.positional, tok)
 	}
+	parsed.sub = sub
 	if !skip && !hasUninstall {
 		switch sub {
 		case "", "help", "completion", "uninstall-repo", "install-global":
@@ -292,6 +299,45 @@ func resolveLegacyHealRepoRootPureFS(parsed legacyInvocationArgs) string {
 	}
 	if wd, err := os.Getwd(); err == nil && wd != "" {
 		return resolveGitRepoRootPureFS(wd)
+	}
+	return ""
+}
+
+func resolveProjectModeRootPureFS(dir string) string {
+	if strings.TrimSpace(dir) == "" {
+		return ""
+	}
+	if expanded, err := config.ExpandUser(dir); err == nil {
+		dir = expanded
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return ""
+	}
+	root, err := config.FindRepoRoot(dir)
+	if err != nil || root == "" {
+		return ""
+	}
+	info, err := os.Lstat(filepath.Join(root, config.ConfigFilename))
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	return root
+}
+
+func resolveAutoMigrateRepoRootPureFS(parsed legacyInvocationArgs) string {
+	if parsed.repoFlag != "" {
+		return resolveProjectModeRootPureFS(parsed.repoFlag)
+	}
+	for _, tok := range parsed.positional {
+		if root := resolveProjectModeRootPureFS(tok); root != "" {
+			return root
+		}
+	}
+	if parsed.homeFlag != "" {
+		return ""
+	}
+	if wd, err := os.Getwd(); err == nil && wd != "" {
+		return resolveProjectModeRootPureFS(wd)
 	}
 	return ""
 }

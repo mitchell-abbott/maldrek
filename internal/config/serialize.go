@@ -329,29 +329,29 @@ func WriteConfig(repoRoot string, cfg *Config, full bool) (string, error) {
 
 // UserConfigInitOptions defines inputs for DumpUserConfig and WriteUserConfig.
 type UserConfigInitOptions struct {
-	Profile                   string
-	OrchestrationMode         *string
-	RequireSpecialistSkills   *bool
-	DeliveryMode              *string
-	PushPolicy                *string
-	BlockedStagedGlobs        []string
-	HasBlockedStagedGlobs     bool
-	MinFreeDiskGB             float64
-	HasMinFreeDiskGB          bool
-	DiskCheckPath             string
-	MaxFollowupsBeforeCheckin *int
-	AllowAgentAllowOnce       *bool
-	AutoCleanOnDelivery       *bool
-	ReceiptTTLDays            *int
-	UpdateCheck               *bool
-	UpdateCheckTTLHours       *int
-	ConfigAntiTamper          *string
-	SecurityAuditMode         *string
-	SecurityAuditPaths        []string
-	HasSecurityAuditPaths     bool
-	PerformanceAuditMode      *string
-	PerformanceAuditPaths     []string
-	HasPerformanceAuditPaths  bool
+	Profile                                 string
+	OrchestrationMode                       *string
+	RequireSpecialistSkills                 *bool
+	DeliveryMode                            *string
+	PushPolicy                              *string
+	BlockedStagedGlobs                      []string
+	HasBlockedStagedGlobs                   bool
+	MinFreeDiskGB                           float64
+	HasMinFreeDiskGB                        bool
+	DiskCheckPath                           string
+	MaxFollowupsBeforeCheckin               *int
+	AllowAgentAllowOnce                     *bool
+	AutoCleanOnDelivery                     *bool
+	ReceiptTTLDays                          *int
+	UpdateCheck                             *bool
+	UpdateCheckTTLHours                     *int
+	ConfigAntiTamper                        *string
+	SecurityAuditMode                       *string
+	SecurityAuditPaths                      []string
+	HasSecurityAuditPaths                   bool
+	PerformanceAuditMode                    *string
+	PerformanceAuditPaths                   []string
+	HasPerformanceAuditPaths                bool
 	VerifierAuditMode                       *string
 	VerifierAuditPaths                      []string
 	HasVerifierAuditPaths                   bool
@@ -422,26 +422,26 @@ func DefaultUserConfigInitOptions() UserConfigInitOptions {
 	return UserConfigInitOptions{
 		Profile:                  "standard",
 		PushPolicy:               &defaultPushPolicy,
-		MinFreeDiskGB:                5.0,
-		HasMinFreeDiskGB:             true,
-		DiskCheckPath:                "",
-		AutoCleanOnDelivery:          &defaultAutoCleanOnDelivery,
-		ReceiptTTLDays:               &defaultReceiptTTLDays,
-		UpdateCheck:                  &defaultUpdateCheck,
-		UpdateCheckTTLHours:          &defaultUpdateCheckTTLHours,
-		SecurityAuditMode:            &defaultAuditMode,
-		SecurityAuditPaths:           []string{},
-		HasSecurityAuditPaths:        true,
-		PerformanceAuditMode:         &defaultAuditMode,
-		PerformanceAuditPaths:        []string{},
-		HasPerformanceAuditPaths:     true,
-		VerifierAuditPaths:           []string{},
-		HasVerifierAuditPaths:        true,
-		ReleaseAuditPaths:            []string{},
-		HasReleaseAuditPaths:         true,
-		HasBarAuditDefaults:          true,
-		Timezone:                     "local",
-		ClockFormat:                  "12h",
+		MinFreeDiskGB:            5.0,
+		HasMinFreeDiskGB:         true,
+		DiskCheckPath:            "",
+		AutoCleanOnDelivery:      &defaultAutoCleanOnDelivery,
+		ReceiptTTLDays:           &defaultReceiptTTLDays,
+		UpdateCheck:              &defaultUpdateCheck,
+		UpdateCheckTTLHours:      &defaultUpdateCheckTTLHours,
+		SecurityAuditMode:        &defaultAuditMode,
+		SecurityAuditPaths:       []string{},
+		HasSecurityAuditPaths:    true,
+		PerformanceAuditMode:     &defaultAuditMode,
+		PerformanceAuditPaths:    []string{},
+		HasPerformanceAuditPaths: true,
+		VerifierAuditPaths:       []string{},
+		HasVerifierAuditPaths:    true,
+		ReleaseAuditPaths:        []string{},
+		HasReleaseAuditPaths:     true,
+		HasBarAuditDefaults:      true,
+		Timezone:                 "local",
+		ClockFormat:              "12h",
 		// Profile-varying [maldrek.workflow] keys (10) and the 5 profile-varying
 		// [maldrek.specialists] policy keys are intentionally omitted by default
 		// because DumpConfig(cfg, false) omits them when matching ProfileDefaults;

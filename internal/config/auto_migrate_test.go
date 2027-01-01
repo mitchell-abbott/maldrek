@@ -238,6 +238,90 @@ func TestMigrateConfigTOMLRetiredKeysAndAuditModes(t *testing.T) {
 			t.Errorf("expected inline bar table rewrite:\n%s", resInline.Content)
 		}
 	})
+
+	t.Run("dotted_and_inline_retired_only_tables_symmetric", func(t *testing.T) {
+		t.Parallel()
+		projDotted := "maldrek.schema_version = 1\n" +
+			"maldrek.profile = \"standard\"\n" +
+			"maldrek.hygiene.allow_overnight_loops = true\n" +
+			"maldrek.bar.performance_audit = true\n"
+		resProj, err := config.MigrateProjectConfigTOML(projDotted, config.ConfigFilename)
+		if err != nil {
+			t.Fatalf("project dotted retired-only migration failed: %v", err)
+		}
+		if strings.Contains(resProj.Content, "schema_version") ||
+			strings.Contains(resProj.Content, "allow_overnight_loops") ||
+			strings.Contains(resProj.Content, "performance_audit") {
+			t.Errorf("project dotted retired-only keys left behind:\n%s", resProj.Content)
+		}
+
+		userDotted := "maldrek.schema_version = 1\n" +
+			"maldrek.hygiene.allow_overnight_loops = true\n" +
+			"maldrek.bar.performance_audit = true\n"
+		resUser, err := config.MigrateUserConfigTOML(userDotted, config.UserConfigFilename)
+		if err != nil {
+			t.Fatalf("user dotted retired-only migration failed: %v", err)
+		}
+		if strings.Contains(resUser.Content, "schema_version") ||
+			strings.Contains(resUser.Content, "allow_overnight_loops") ||
+			strings.Contains(resUser.Content, "performance_audit") {
+			t.Errorf("user dotted retired-only keys left behind:\n%s", resUser.Content)
+		}
+
+		localInline := "[maldrek]\n" +
+			"hygiene = { allow_overnight_loops = true }\n" +
+			"bar = { performance_audit = true }\n"
+		resLocal, err := config.MigrateLocalConfigTOML(localInline, config.LocalConfigFilename)
+		if err != nil {
+			t.Fatalf("local inline retired-only migration failed: %v", err)
+		}
+		if strings.Contains(resLocal.Content, "allow_overnight_loops") ||
+			strings.Contains(resLocal.Content, "performance_audit") {
+			t.Errorf("local inline retired-only keys left behind:\n%s", resLocal.Content)
+		}
+	})
+
+	t.Run("quoted_and_inline_dotted_audit_keys", func(t *testing.T) {
+		t.Parallel()
+		quoted := "[maldrek]\nprofile = \"standard\"\n\n[maldrek.bar]\n\"security_audit\" = false\n'performance_audit' = false\n"
+		resQuoted, err := config.MigrateProjectConfigTOML(quoted, config.ConfigFilename)
+		if err != nil {
+			t.Fatalf("quoted audit key migration failed: %v", err)
+		}
+		if resQuoted.Config == nil || resQuoted.Config.Bar.SecurityAuditMode != "off" || resQuoted.Config.Bar.PerformanceAuditMode != "off" {
+			t.Errorf("expected both audit modes off, got %+v\n%s", resQuoted.Config, resQuoted.Content)
+		}
+		if !strings.Contains(resQuoted.Content, `security_audit_mode = "off"`) || !strings.Contains(resQuoted.Content, `performance_audit_mode = "off"`) {
+			t.Errorf("quoted audit keys not rewritten cleanly:\n%s", resQuoted.Content)
+		}
+
+		dottedQuoted := "[maldrek]\nprofile = \"standard\"\nbar.\"security_audit\" = false\n"
+		resDQ, err := config.MigrateProjectConfigTOML(dottedQuoted, config.ConfigFilename)
+		if err != nil {
+			t.Fatalf("dotted quoted audit key migration failed: %v", err)
+		}
+		if !strings.Contains(resDQ.Content, `bar.security_audit_mode = "off"`) {
+			t.Errorf("expected bar.security_audit_mode = \"off\", got:\n%s", resDQ.Content)
+		}
+
+		inlineDotted := "maldrek = { profile = \"standard\", bar.security_audit = false }\n"
+		resID, err := config.MigrateProjectConfigTOML(inlineDotted, config.ConfigFilename)
+		if err != nil {
+			t.Fatalf("inline dotted audit key migration failed: %v", err)
+		}
+		if !strings.Contains(resID.Content, `bar.security_audit_mode = "off"`) {
+			t.Errorf("expected inline bar.security_audit_mode = \"off\", got:\n%s", resID.Content)
+		}
+
+		inlineDottedAuto := "maldrek = { profile = \"standard\", bar.security_audit = false, bar.security_audit_mode = \"auto\" }\n"
+		resIDA, err := config.MigrateProjectConfigTOML(inlineDottedAuto, config.ConfigFilename)
+		if err != nil {
+			t.Fatalf("inline dotted audit auto->off migration failed: %v", err)
+		}
+		if !strings.Contains(resIDA.Content, `bar.security_audit_mode = "off"`) || strings.Contains(resIDA.Content, "bar.security_audit =") {
+			t.Errorf("expected inline bar.security_audit_mode = \"off\" with bool removed, got:\n%s", resIDA.Content)
+		}
+	})
 }
 
 func TestSilentRetiredKeyLoadingAndForwardCompat(t *testing.T) {
@@ -410,29 +494,269 @@ func TestMigrateUserConfigOnUpgradeAndAutoMigratePersonalConfigs(t *testing.T) {
 	}
 
 	// 3. Symlinked user config is skipped cleanly.
-	symHome := t.TempDir()
-	symEnv := map[string]string{
-		"HOME":            symHome,
-		"XDG_CONFIG_HOME": filepath.Join(symHome, ".config"),
-		"XDG_STATE_HOME":  filepath.Join(symHome, ".local", "state"),
+	t.Run("symlink_skipped", func(t *testing.T) {
+		symHome := t.TempDir()
+		symEnv := map[string]string{
+			"HOME":            symHome,
+			"XDG_CONFIG_HOME": filepath.Join(symHome, ".config"),
+			"XDG_STATE_HOME":  filepath.Join(symHome, ".local", "state"),
+		}
+		symOpts := config.ResolveOptions{HomeDir: symHome, Env: symEnv, Platform: "linux"}
+		symUC, err := config.UserConfigPath(symOpts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(symUC), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		realTarget := filepath.Join(t.TempDir(), "dotfiles-config.toml")
+		if err := os.WriteFile(realTarget, []byte("[maldrek]\nschema_version = 1\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(realTarget, symUC); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		symRes, err := config.MigrateUserConfigOnUpgrade(symOpts, false)
+		if err != nil || symRes.Action != "skipped" {
+			t.Errorf("expected symlink skip, got res=%+v err=%v", symRes, err)
+		}
+	})
+}
+
+func TestUTF8BOMAcrossConfigAndMigrationFunctions(t *testing.T) {
+	t.Parallel()
+	const bom = "\xef\xbb\xbf"
+
+	t.Run("parse_and_load_decodeTOMLMap", func(t *testing.T) {
+		t.Parallel()
+		raw := bom + "[maldrek]\nprofile = \"strict\"\n"
+		cfg, err := config.ParseProjectConfigTOML(raw, config.ConfigFilename)
+		if err != nil || cfg.Profile != "strict" {
+			t.Fatalf("ParseProjectConfigTOML(BOM): cfg=%+v err=%v", cfg, err)
+		}
+		repo := t.TempDir()
+		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte(raw), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := config.Load(context.Background(), repo, config.LoadOptions{DisableUser: true, SkipGitContext: true})
+		if err != nil || loaded.Profile != "strict" {
+			t.Fatalf("Load(BOM): cfg=%+v err=%v", loaded, err)
+		}
+	})
+
+	t.Run("replace_harnesses_with_all", func(t *testing.T) {
+		t.Parallel()
+		raw := bom + "[maldrek]\nprofile = \"standard\"\nharnesses = [\"claude\", \"codex\"]\n"
+		out, err := config.ReplaceTOMLHarnessesWithAll(raw)
+		if err != nil {
+			t.Fatalf("ReplaceTOMLHarnessesWithAll(BOM): %v", err)
+		}
+		if !strings.HasPrefix(out, bom) {
+			t.Errorf("expected leading BOM preserved, got %q", out)
+		}
+		if !strings.Contains(out, `harnesses = "all"`) {
+			t.Errorf("expected harnesses = \"all\", got:\n%s", out)
+		}
+	})
+
+	t.Run("backfill_project_and_user", func(t *testing.T) {
+		t.Parallel()
+		projRaw := bom + "[maldrek]\nprofile = \"standard\"\n"
+		projRes, err := config.BackfillProjectConfigTOML(projRaw, config.ConfigFilename)
+		if err != nil {
+			t.Fatalf("BackfillProjectConfigTOML(BOM): %v", err)
+		}
+		if !strings.HasPrefix(projRes.Content, bom) {
+			t.Errorf("BackfillProjectConfigTOML dropped BOM: %q", projRes.Content)
+		}
+
+		userRaw := bom + "[maldrek]\nprofile = \"standard\"\n"
+		userRes, err := config.BackfillUserConfigTOML(userRaw, config.UserConfigFilename)
+		if err != nil {
+			t.Fatalf("BackfillUserConfigTOML(BOM): %v", err)
+		}
+		if !strings.HasPrefix(userRes.Content, bom) {
+			t.Errorf("BackfillUserConfigTOML dropped BOM: %q", userRes.Content)
+		}
+	})
+
+	t.Run("legacy_rewrite_and_resolve_root_detection", func(t *testing.T) {
+		t.Parallel()
+		legacyRaw := bom + "[stewardkit]\nprofile = \"standard\"\n"
+		rewritten, changed, err := config.RewriteLegacyTOMLHeadersWithOptions(legacyRaw, config.RewriteLegacyTOMLOptions{})
+		if err != nil {
+			t.Fatalf("RewriteLegacyTOMLHeadersWithOptions(BOM): %v", err)
+		}
+		if !changed || !strings.HasPrefix(rewritten, bom) || !strings.Contains(rewritten, "[maldrek]") {
+			t.Errorf("unexpected legacy rewrite result: changed=%v out=%q", changed, rewritten)
+		}
+
+		// ResolveWithSources detects legacy [stewardkit] root even with BOM.
+		repo := t.TempDir()
+		if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte(legacyRaw), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, resErr := config.ResolveWithSources(context.Background(), repo, config.LoadOptions{DisableUser: true, SkipGitContext: true})
+		if resErr == nil {
+			t.Fatalf("expected error for BOM-prefixed legacy [stewardkit] root")
+		}
+		if !strings.Contains(resErr.Error(), "stewardkit") {
+			t.Errorf("expected legacy stewardkit migration hint, got: %v", resErr)
+		}
+	})
+
+	t.Run("set_user_config_tier_map_add_update_remove", func(t *testing.T) {
+		t.Parallel()
+		raw := bom + "[maldrek]\nprofile = \"standard\"\n"
+		addRes, err := config.SetUserConfigTierMapTOML(raw, config.UserConfigFilename, config.SetTierMapOptions{
+			Harness: "codex",
+			Tier:    config.ModelTierStandard,
+			Models:  []string{"gpt-5"},
+		})
+		if err != nil {
+			t.Fatalf("SetUserConfigTierMapTOML add(BOM): %v", err)
+		}
+		if !strings.HasPrefix(addRes.Content, bom) || !strings.Contains(addRes.Content, `standard = "gpt-5"`) {
+			t.Errorf("add did not preserve BOM or set model: %q", addRes.Content)
+		}
+
+		updRes, err := config.SetUserConfigTierMapTOML(addRes.Content, config.UserConfigFilename, config.SetTierMapOptions{
+			Harness: "codex",
+			Tier:    config.ModelTierStandard,
+			Models:  []string{"gpt-5.1"},
+		})
+		if err != nil {
+			t.Fatalf("SetUserConfigTierMapTOML update(BOM): %v", err)
+		}
+		if !strings.HasPrefix(updRes.Content, bom) || !strings.Contains(updRes.Content, `standard = "gpt-5.1"`) {
+			t.Errorf("update did not preserve BOM or update model: %q", updRes.Content)
+		}
+
+		remRes, err := config.SetUserConfigTierMapTOML(updRes.Content, config.UserConfigFilename, config.SetTierMapOptions{
+			Harness: "codex",
+			Tier:    config.ModelTierStandard,
+			Remove:  true,
+		})
+		if err != nil {
+			t.Fatalf("SetUserConfigTierMapTOML remove(BOM): %v", err)
+		}
+		if !strings.HasPrefix(remRes.Content, bom) || strings.Contains(remRes.Content, "gpt-5.1") {
+			t.Errorf("remove did not preserve BOM or remove model: %q", remRes.Content)
+		}
+	})
+
+	t.Run("migrate_project_local_user", func(t *testing.T) {
+		t.Parallel()
+		proj, err := config.MigrateProjectConfigTOML(bom+"[maldrek]\nschema_version = 1\nprofile = \"standard\"\n", config.ConfigFilename)
+		if err != nil || !strings.HasPrefix(proj.Content, bom+"#:schema "+config.SchemaURLProject) {
+			t.Fatalf("MigrateProjectConfigTOML(BOM): err=%v out=%q", err, proj.Content)
+		}
+		loc, err := config.MigrateLocalConfigTOML(bom+"[maldrek]\nschema_version = 1\n", config.LocalConfigFilename)
+		if err != nil || !strings.HasPrefix(loc.Content, bom+"#:schema "+config.SchemaURLLocal) {
+			t.Fatalf("MigrateLocalConfigTOML(BOM): err=%v out=%q", err, loc.Content)
+		}
+		usr, err := config.MigrateUserConfigTOML(bom+"[maldrek]\nschema_version = 1\n", config.UserConfigFilename)
+		if err != nil || !strings.HasPrefix(usr.Content, bom+"#:schema "+config.SchemaURLUser) {
+			t.Fatalf("MigrateUserConfigTOML(BOM): err=%v out=%q", err, usr.Content)
+		}
+	})
+}
+
+func TestAutoMigrateLocalConfigRequiresRegularProjectConfig(t *testing.T) {
+	t.Parallel()
+
+	newEnv := func(home string) (map[string]string, config.ResolveOptions) {
+		env := map[string]string{
+			"HOME":            home,
+			"XDG_CONFIG_HOME": filepath.Join(home, ".config"),
+			"XDG_STATE_HOME":  filepath.Join(home, ".local", "state"),
+		}
+		return env, config.ResolveOptions{HomeDir: home, Env: env, Platform: "linux"}
 	}
-	symOpts := config.ResolveOptions{HomeDir: symHome, Env: symEnv, Platform: "linux"}
-	symUC, err := config.UserConfigPath(symOpts)
-	if err != nil {
-		t.Fatal(err)
+
+	assertNoLocalMigration := func(t *testing.T, repoRoot string, rOpts config.ResolveOptions, origLocal string) {
+		t.Helper()
+		localPath := filepath.Join(repoRoot, config.LocalConfigFilename)
+		gotLocal, err := os.ReadFile(localPath)
+		if err != nil {
+			t.Fatalf("read local config: %v", err)
+		}
+		if string(gotLocal) != origLocal {
+			t.Errorf("local config should not be mutated:\ngot:\n%s\nwant:\n%s", string(gotLocal), origLocal)
+		}
+		stateDir, err := config.ExternalStateDir(repoRoot, rOpts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sentPath := filepath.Join(stateDir, "local-config-migrated-v3.json")
+		if _, err := os.Stat(sentPath); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("expected no local sentinel at %s, stat err=%v", sentPath, err)
+		}
 	}
-	if err := os.MkdirAll(filepath.Dir(symUC), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	realTarget := filepath.Join(t.TempDir(), "dotfiles-config.toml")
-	if err := os.WriteFile(realTarget, []byte("[maldrek]\nschema_version = 1\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(realTarget, symUC); err != nil {
-		t.Fatal(err)
-	}
-	symRes, err := config.MigrateUserConfigOnUpgrade(symOpts, false)
-	if err != nil || symRes.Action != "skipped" {
-		t.Errorf("expected symlink skip, got res=%+v err=%v", symRes, err)
-	}
+
+	t.Run("global_mode_dir_noop", func(t *testing.T) {
+		t.Parallel()
+		home := t.TempDir()
+		_, rOpts := newEnv(home)
+		repo := t.TempDir()
+		origLocal := "[maldrek]\norchestration_mode = \"single-agent\"\n[maldrek.bar]\nsecurity_audit = false\n"
+		if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte(origLocal), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		config.AutoMigratePersonalConfigs(config.AutoMigrateOptions{
+			ResolveOptions: rOpts,
+			RepoRoot:       repo,
+		})
+		assertNoLocalMigration(t, repo, rOpts, origLocal)
+	})
+
+	t.Run("excluded_mode_dir_noop", func(t *testing.T) {
+		t.Parallel()
+		home := t.TempDir()
+		_, rOpts := newEnv(home)
+		repo := t.TempDir()
+		ucPath, err := config.UserConfigPath(rOpts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(ucPath), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		userTOML := "[maldrek.projectless]\nexclude_paths = [\"" + filepath.ToSlash(repo) + "\"]\n"
+		if err := os.WriteFile(ucPath, []byte(userTOML), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		origLocal := "[maldrek]\norchestration_mode = \"single-agent\"\n"
+		if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte(origLocal), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		config.AutoMigratePersonalConfigs(config.AutoMigrateOptions{
+			ResolveOptions: rOpts,
+			RepoRoot:       repo,
+		})
+		assertNoLocalMigration(t, repo, rOpts, origLocal)
+	})
+
+	t.Run("symlinked_project_config_noop", func(t *testing.T) {
+		t.Parallel()
+		home := t.TempDir()
+		_, rOpts := newEnv(home)
+		repo := t.TempDir()
+		target := filepath.Join(t.TempDir(), "real.toml")
+		if err := os.WriteFile(target, []byte("[maldrek]\nprofile = \"standard\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(repo, config.ConfigFilename)); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		origLocal := "[maldrek]\norchestration_mode = \"single-agent\"\n"
+		if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte(origLocal), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		config.AutoMigratePersonalConfigs(config.AutoMigrateOptions{
+			ResolveOptions: rOpts,
+			RepoRoot:       repo,
+		})
+		assertNoLocalMigration(t, repo, rOpts, origLocal)
+	})
 }

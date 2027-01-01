@@ -106,8 +106,9 @@ func sortedMatchingKeys(m map[string]any, target map[string]bool) []string {
 }
 
 func decodeTOMLMap(rawText, label string) (map[string]any, error) {
+	_, body := SplitUTF8BOM(rawText)
 	var data map[string]any
-	if err := toml.Unmarshal([]byte(rawText), &data); err != nil {
+	if err := toml.Unmarshal([]byte(body), &data); err != nil {
 		return nil, wrapConfigError(err, "invalid TOML in %s: %v", label, err)
 	}
 	if data == nil {

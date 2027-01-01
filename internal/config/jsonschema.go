@@ -90,7 +90,7 @@ func (o orderedSchemaObj) MarshalJSON() ([]byte, error) {
 		}
 		buf.Write(keyBytes)
 		buf.WriteByte(':')
-		valBytes, err := marshalSchemaNoEscape(f.val)
+		valBytes, err := prescreens.MarshalJSONNoEscape(f.val)
 		if err != nil {
 			return nil, err
 		}
@@ -98,16 +98,6 @@ func (o orderedSchemaObj) MarshalJSON() ([]byte, error) {
 	}
 	buf.WriteByte('}')
 	return buf.Bytes(), nil
-}
-
-func marshalSchemaNoEscape(v any) ([]byte, error) {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
-		return nil, err
-	}
-	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
 func formatSchemaJSON(doc orderedSchemaObj) ([]byte, error) {
@@ -412,14 +402,14 @@ func GenerateJSONSchema(target SchemaTarget, versioned bool) ([]byte, error) {
 		)},
 		{"max_followups_before_checkin", intProp(
 			"Max follow-ups before check-in",
-			"Maximum automated follow-up rounds before pausing to check in with you. Set to 0 for no cap.",
+			"Maximum open follow-up items in your findings log before pausing to check in with you. Set to 0 for no cap.",
 			intPtr(0),
 			nil,
 			0,
 		)},
 		{"allow_agent_allow_once", boolProp(
 			"Allow agent single-use approvals",
-			"Allow an AI assistant to request single-use temporary overrides on non-owner-only checks.",
+			"Allow an AI assistant to grant single-use temporary overrides on checks that do not require your own terminal (workflow overrides always require your terminal).",
 			true,
 		)},
 		{"auto_clean_on_delivery", boolProp(
@@ -441,14 +431,14 @@ func GenerateJSONSchema(target SchemaTarget, versioned bool) ([]byte, error) {
 		)},
 		{"update_check_ttl_hours", intProp(
 			"Update check interval (hours)",
-			"Hours to wait between cached update checks. Set to 0 to check on every eligible run.",
+			"Hours to cache the latest update check result before checking again. Set to 0 to disable automatic update checks.",
 			intPtr(0),
 			nil,
 			DefaultHygieneUpdateCheckTTLHours,
 		)},
 		{"config_anti_tamper", enumProp(
 			"Config protection mode",
-			"Controls how Maldrek responds when an AI assistant attempts to modify configuration or hook files directly.",
+			"Choose whether AI assistant attempts to modify configuration or hook files directly are blocked, warned about, or allowed. Your own terminal and editor stay unrestricted.",
 			ValidWorkflowEnforcementModes,
 			DefaultHygieneConfigAntiTamper,
 		)},
@@ -871,68 +861,31 @@ func GenerateJSONSchema(target SchemaTarget, versioned bool) ([]byte, error) {
 		"**",
 	))
 
-	if len(allowedGit) > 0 {
-		maldrekProps = append(maldrekProps, schemaKV{"git", tableSection(
-			"Git settings",
-			"Branch, delivery, merge, push, and staged-file safety settings.",
-			filterProps(allGitProps, allowedGit),
-		)})
+	tableSections := []struct {
+		key     string
+		title   string
+		desc    string
+		all     []schemaKV
+		allowed map[string]bool
+	}{
+		{"git", "Git settings", "Branch, delivery, merge, push, and staged-file safety settings.", allGitProps, allowedGit},
+		{"hygiene", "Hygiene settings", "Disk checks, cleanup, update checks, and config protection settings.", allHygieneProps, allowedHygiene},
+		{"bar", "Review bar settings", "Standards that decide which review findings count and which files require approval.", allBarProps, allowedBar},
+		{"docs", "Documentation settings", "Paths and timestamp formatting for your project documentation and review logs.", allDocsProps, allowedDocs},
+		{"tests", "Test settings", "Test directories, doc-reading checks, exclusions, and optional custom test command.", allTestsProps, allowedTests},
+		{"workflow", "Workflow settings", "Step tracking, triage, fix verification, and review partitioning controls.", allWorkflowProps, allowedWorkflow},
+		{"specialists", "Specialist settings", "Controls for matching, tailoring, storing, and routing specialist skills and models.", allSpecialistsProps, allowedSpecialists},
+		{"simplify", "Simplification settings", "Thresholds and exclusions for code simplification and duplicate-code checks.", allSimplifyProps, allowedSimplify},
+		{"projectless", "Projectless settings", "Behavior in folders without a .maldrek.toml file.", allProjectlessProps, allowedProjectless},
 	}
-	if len(allowedHygiene) > 0 {
-		maldrekProps = append(maldrekProps, schemaKV{"hygiene", tableSection(
-			"Hygiene settings",
-			"Disk checks, cleanup, update checks, and config protection settings.",
-			filterProps(allHygieneProps, allowedHygiene),
-		)})
-	}
-	if len(allowedBar) > 0 {
-		maldrekProps = append(maldrekProps, schemaKV{"bar", tableSection(
-			"Review bar settings",
-			"Standards that decide which review findings count and which files require approval.",
-			filterProps(allBarProps, allowedBar),
-		)})
-	}
-	if len(allowedDocs) > 0 {
-		maldrekProps = append(maldrekProps, schemaKV{"docs", tableSection(
-			"Documentation settings",
-			"Paths and timestamp formatting for your project documentation and review logs.",
-			filterProps(allDocsProps, allowedDocs),
-		)})
-	}
-	if len(allowedTests) > 0 {
-		maldrekProps = append(maldrekProps, schemaKV{"tests", tableSection(
-			"Test settings",
-			"Test directories, doc-reading checks, exclusions, and optional custom test command.",
-			filterProps(allTestsProps, allowedTests),
-		)})
-	}
-	if len(allowedWorkflow) > 0 {
-		maldrekProps = append(maldrekProps, schemaKV{"workflow", tableSection(
-			"Workflow settings",
-			"Step tracking, triage, fix verification, and review partitioning controls.",
-			filterProps(allWorkflowProps, allowedWorkflow),
-		)})
-	}
-	if len(allowedSpecialists) > 0 {
-		maldrekProps = append(maldrekProps, schemaKV{"specialists", tableSection(
-			"Specialist settings",
-			"Controls for matching, tailoring, storing, and routing specialist skills and models.",
-			filterProps(allSpecialistsProps, allowedSpecialists),
-		)})
-	}
-	if len(allowedSimplify) > 0 {
-		maldrekProps = append(maldrekProps, schemaKV{"simplify", tableSection(
-			"Simplification settings",
-			"Thresholds and exclusions for code simplification and duplicate-code checks.",
-			filterProps(allSimplifyProps, allowedSimplify),
-		)})
-	}
-	if len(allowedProjectless) > 0 {
-		maldrekProps = append(maldrekProps, schemaKV{"projectless", tableSection(
-			"Projectless settings",
-			"Behavior in folders without a .maldrek.toml file.",
-			filterProps(allProjectlessProps, allowedProjectless),
-		)})
+	for _, sec := range tableSections {
+		if len(sec.allowed) > 0 {
+			maldrekProps = append(maldrekProps, schemaKV{sec.key, tableSection(
+				sec.title,
+				sec.desc,
+				filterProps(sec.all, sec.allowed),
+			)})
+		}
 	}
 
 	rootFields := []schemaKV{

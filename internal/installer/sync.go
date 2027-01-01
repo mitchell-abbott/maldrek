@@ -66,8 +66,9 @@ type backfillPlan struct {
 }
 
 func planHarnessesBackfillText(rawText string, loadedCfg *config.Config) (*backfillPlan, error) {
+	_, body := config.SplitUTF8BOM(rawText)
 	var data map[string]any
-	if err := toml.Unmarshal([]byte(rawText), &data); err != nil {
+	if err := toml.Unmarshal([]byte(body), &data); err != nil {
 		return nil, &config.ConfigError{Msg: fmt.Sprintf("invalid TOML: %v", err), Err: err}
 	}
 

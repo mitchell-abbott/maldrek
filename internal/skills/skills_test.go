@@ -2393,7 +2393,7 @@ func TestMatchSkillsConcurrentSharedInventory(t *testing.T) {
 
 	// Build sequential reference results on an independent inventory.
 	refInv := &SkillsInventory{
-		Skills:                       skillsList,
+		Skills:            skillsList,
 		HarnessesScanned:  []string{"claude"},
 		OrchestrationMode: "auto",
 	}
@@ -2417,7 +2417,7 @@ func TestMatchSkillsConcurrentSharedInventory(t *testing.T) {
 	// Hammer a fresh shared inventory concurrently across goroutines to exercise
 	// lazy sync.Once indexing and concurrent read-only lookups under -race.
 	sharedInv := &SkillsInventory{
-		Skills:                       skillsList,
+		Skills:            skillsList,
 		HarnessesScanned:  []string{"claude"},
 		OrchestrationMode: "auto",
 	}

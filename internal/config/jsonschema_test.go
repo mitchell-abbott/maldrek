@@ -44,13 +44,6 @@ func collectSchemaLeafKeys(t *testing.T, raw []byte) map[string]bool {
 				continue
 			}
 		}
-		if k == "specialists" {
-			subProps, _ := obj["properties"].(map[string]any)
-			for sk := range subProps {
-				keys[k+"."+sk] = true
-			}
-			continue
-		}
 		keys[k] = true
 	}
 	return keys

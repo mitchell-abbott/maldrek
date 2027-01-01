@@ -19,42 +19,42 @@ import (
 // Pointer fields distinguish omitted (nil -> default/profile value) from explicit
 // empty/false/zero overrides.
 type InitOptions struct {
-	Harnesses                    []string // nil -> all supported harnesses
-	AntigravityFile              *string
-	JunieLegacyGuidelines        bool
-	CopilotApplyTo               *string
-	Profile                      *string
-	OrchestrationMode            *string
-	RequireSpecialistSkills      *bool
-	DeliveryMode                 *string
-	RequireTestsDocParity        *bool
-	RealCasesOnly                *bool
-	SecurityAudit                *bool // nil -> true
-	PerformanceAudit             *bool // nil -> true
-	VerifierAudit                *bool // nil -> profile default ("off" in light, "auto" in standard/strict)
-	ReleaseAudit                 *bool // nil -> profile default ("off" in light, "auto" in standard/strict)
-	NoArchitectHandoff           bool  // true -> sets specialists.architect_handoff = "off"
-	DefaultBranch                *string
-	MergeStrategy                *string
-	PushPolicy                   *string
-	MinFreeDiskGB                *float64
-	DiskCheckPath                *string
-	Timezone                     *string
-	ClockFormat                  *string
-	NitsDir                      *string
-	TestRoots                    []string
-	ScaffoldDocs                 bool
-	DryRun                       bool
-	Force                        bool
-	Full                         bool
-	UpdateGitignore              bool
-	UpdateGitattributes          bool
-	Team                         bool
-	DocsIntent                   *string
-	DocsHowItWorks               *string
-	DocsTests                    *string
-	DocsFindings                 *string
-	ScaffoldCI                   bool
+	Harnesses               []string // nil -> all supported harnesses
+	AntigravityFile         *string
+	JunieLegacyGuidelines   bool
+	CopilotApplyTo          *string
+	Profile                 *string
+	OrchestrationMode       *string
+	RequireSpecialistSkills *bool
+	DeliveryMode            *string
+	RequireTestsDocParity   *bool
+	RealCasesOnly           *bool
+	SecurityAudit           *bool // nil -> true
+	PerformanceAudit        *bool // nil -> true
+	VerifierAudit           *bool // nil -> profile default ("off" in light, "auto" in standard/strict)
+	ReleaseAudit            *bool // nil -> profile default ("off" in light, "auto" in standard/strict)
+	NoArchitectHandoff      bool  // true -> sets specialists.architect_handoff = "off"
+	DefaultBranch           *string
+	MergeStrategy           *string
+	PushPolicy              *string
+	MinFreeDiskGB           *float64
+	DiskCheckPath           *string
+	Timezone                *string
+	ClockFormat             *string
+	NitsDir                 *string
+	TestRoots               []string
+	ScaffoldDocs            bool
+	DryRun                  bool
+	Force                   bool
+	Full                    bool
+	UpdateGitignore         bool
+	UpdateGitattributes     bool
+	Team                    bool
+	DocsIntent              *string
+	DocsHowItWorks          *string
+	DocsTests               *string
+	DocsFindings            *string
+	ScaffoldCI              bool
 }
 
 func resolveScaffoldTarget(root string, rootExists bool, relDoc string) (string, error) {

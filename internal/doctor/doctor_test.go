@@ -679,8 +679,7 @@ func TestOrchestrationModeMatrixAndSpecialistPolicies(t *testing.T) {
 		}
 	})
 
-	// 3. Light & Standard profiles with 0 specialists: PASS with empty default catalog, WARN with explicit custom catalog
-	const customCatalog = "https://example.com/team-specialists"
+	// 3. Light & Standard profiles with 0 specialists: PASS with default config or tailor_missing = "off"
 	for _, prof := range []string{"light", "standard"} {
 		t.Run("profile_"+prof, func(t *testing.T) {
 			t.Parallel()
@@ -695,17 +694,17 @@ func TestOrchestrationModeMatrixAndSpecialistPolicies(t *testing.T) {
 			}
 			initGitRepo(t, pRepo, "feat/"+prof, "main")
 
-			// Empty default catalog -> PASS
+			// Default config -> PASS
 			repNoCat, err := RunDoctor(context.Background(), pRepo, DoctorOptions{
 				HomeDir:     home,
 				KitRoot:     kit,
 				DiskUsageFn: ampleDisk,
 			})
 			if err != nil {
-				t.Fatalf("RunDoctor(%s, default empty cat): %v", prof, err)
+				t.Fatalf("RunDoctor(%s, default config): %v", prof, err)
 			}
 			if spec := findCheck(t, repNoCat.Checks, "specialists"); !repNoCat.OK || spec.Status != checks.StatusPass {
-				t.Errorf("profile %s with empty default catalog: expected OK+PASS, got OK=%v spec=%+v", prof, repNoCat.OK, spec)
+				t.Errorf("profile %s with default config: expected OK+PASS, got OK=%v spec=%+v", prof, repNoCat.OK, spec)
 			}
 
 			// tailor_missing = "off" with no skills -> PASS
