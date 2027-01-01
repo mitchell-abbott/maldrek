@@ -209,8 +209,12 @@ func TestHarnessHookRegistryAndInstallCheckAll17Harnesses(t *testing.T) {
 					if err != nil || !uInst.OK || uInst.Action != HarnessActionInstalled {
 						t.Fatalf("[%s] user-level install = (%+v, %v)", id, uInst, err)
 					}
-					if !strings.HasSuffix(filepath.ToSlash(uInst.SettingsPath), "/"+capEntry.UserPathRel) {
-						t.Errorf("[%s] user SettingsPath = %q, want suffix %q", id, uInst.SettingsPath, "/"+capEntry.UserPathRel)
+					wantUserSuffix := "/" + capEntry.UserPathRel
+					if runtime.GOOS == "windows" && (id == "opencode" || id == "amp" || id == "devin") {
+						wantUserSuffix = "/AppData/Roaming/" + strings.TrimPrefix(capEntry.UserPathRel, ".config/")
+					}
+					if !strings.HasSuffix(filepath.ToSlash(uInst.SettingsPath), wantUserSuffix) {
+						t.Errorf("[%s] user SettingsPath = %q, want suffix %q", id, uInst.SettingsPath, wantUserSuffix)
 					}
 					uInst2, err := InstallHarnessHooks(ctx, repo, userOpts)
 					if err != nil || !uInst2.OK || uInst2.Action != HarnessActionUpToDate {

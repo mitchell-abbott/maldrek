@@ -994,16 +994,16 @@ func TestDetectMarshalJSONRedactsSecretsWithoutMutation(t *testing.T) {
 		ExistingDocs: map[string]bool{
 			"docs/intent-" + tok + ".md": true,
 		},
-		InstalledHarnesses:         []string{"claude-" + tok},
-		DetectedTestRoots:          []string{"tests-" + tok},
-		DetectedLanguages:          []string{"Go-" + tok},
-		DetectedCompanionFormats:   []string{"YAML-" + tok},
-		UnsupportedTestFiles:       []string{"spec-" + tok + ".unknown"},
+		InstalledHarnesses:       []string{"claude-" + tok},
+		DetectedTestRoots:        []string{"tests-" + tok},
+		DetectedLanguages:        []string{"Go-" + tok},
+		DetectedCompanionFormats: []string{"YAML-" + tok},
+		UnsupportedTestFiles:     []string{"spec-" + tok + ".unknown"},
 		RecommendedProfile:       "strict-" + tok,
 		RecommendedDefaultBranch: "release-" + tok,
-		RecommendedTestRoots:       []string{"unit-" + tok},
-		RecommendedFlags:           []string{"--base-branch", "main-" + tok},
-		RecommendedCommand:         "maldrek init --token " + tok + " " + htmlMarker,
+		RecommendedTestRoots:     []string{"unit-" + tok},
+		RecommendedFlags:         []string{"--base-branch", "main-" + tok},
+		RecommendedCommand:       "maldrek init --token " + tok + " " + htmlMarker,
 	}
 
 	// Verify nil receiver RedactedCopy returns non-nil slices and map.
