@@ -1309,6 +1309,7 @@ func classifyStewardkitCommand(sc parsedShellCmd, cfg *config.Config, opts Guard
 	case "audit":
 		// External-state blind-audit store only (never repo-writing); any
 		// --out target is already registered via addConditionalTarget above.
+		cls.addConditionalTarget(parsed.homeFlag)
 	case "workflow":
 		return classifyStewardkitWorkflow(parsed, cfg, opts)
 	}

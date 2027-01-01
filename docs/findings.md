@@ -69,6 +69,8 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `N4` | Dropped | — | Dropped | Not applicable: config.LookupEnv only provides pre-v3 STEWARDKIT_* fallback; MALDREK_NO_UPDATE_CHECK is new in v3.0.0 and CI/GOPATH/HOME/USERPROFILE are standard OS/Go vars (matches internal/config/paths.go:128-132). (Dec 30, 2026, 1:36 PM CST) |
 | `REF-1` | Dropped | — | Dropped | REF-1 (internal/hooks/guard_subagent.go:660-663) — early-return guard-clause style preference on isConcreteSkillPath. — Dropped: Out-of-bar style preference on isConcreteSkillPath early-return guard-clause chain (internal/hooks/guard_subagent.go:660-663) (Dec 30, 2026, 5:12 PM CST) |
 | `R4` | Dropped | — | Dropped | Sentinel-gated atomic-write helper consolidation candidate across autoMigrateUserConfig and autoMigrateLocalConfig. — Dropped: Below Rule-of-Three: only 2 diverging sentinel-gated migration functions once autoMigrateLocalConfig gained its Project-Mode regular-.maldrek.toml guard (Dec 31, 2026, 10:54 PM CST) |
+| `I103-R1-D2` | Dropped | — | Dropped | Out-of-bar: no repo-root containment wall on ReadRubricBounded per User Config Sovereignty Hard Blocker (user-configured external rubric file paths must remain readable). (Jan 1, 2027, 1:58 PM CST) |
+| `I103-R1-D1` | Dropped | — | Dropped | CR-4 (code-review): hooks guard case audit missing parsed.homeFlag conditional target — Dropped: Duplicate of SEC-1; consolidated into T-4. (Jan 1, 2027, 2:03 PM CST) |
 
 ## Completed Branches
 

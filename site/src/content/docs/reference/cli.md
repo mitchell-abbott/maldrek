@@ -204,7 +204,7 @@ maldrek check-tests --scaffold
 
 ### `maldrek audit`
 
-*Normally run by your AI assistant.* Runs iterative blind multi-lane audits with built-in rubrics (`spec-conformance`, `docs-clarity`, `security`, `performance`) or a custom rubric file, carrying unchanged clean lanes forward across rounds.
+*Normally run by your AI assistant.* Runs repeatable multi-lane audits in fresh sessions (without prior chat context) using built-in rubrics (`spec-conformance`, `docs-clarity`, `security`, `performance`) or a custom rubric file, carrying unchanged clean lanes forward across rounds.
 
 | Subcommand | What it does | Key flags |
 | --- | --- | --- |

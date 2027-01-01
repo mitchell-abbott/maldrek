@@ -430,7 +430,7 @@ func (a *App) newAuditStatusCommand() *cobra.Command {
 				rubricKey = sweepreceipt.AuditRubricKey(strings.TrimSpace(rubricFlag))
 			}
 
-			res, err := sweepreceipt.BuildAuditStatus(cmd.Context(), repo, branch, rubricKey, config.ResolveOptions{HomeDir: homeDir})
+			res, err := sweepreceipt.BuildAuditStatus(cmd.Context(), repo, cfg.Mode, branch, rubricKey, config.ResolveOptions{HomeDir: homeDir})
 			if err != nil {
 				return a.emitError("audit status", err, common.asJSON)
 			}

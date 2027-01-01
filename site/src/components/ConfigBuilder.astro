@@ -239,7 +239,7 @@ const accordions: AccordionSection[] = [
 					{
 						field: 'bar.docs_clarity_audit_mode',
 						label: 'Docs clarity review pass',
-						help: 'When the blind user-docs clarity review pass runs (checking user-facing docs for plain English and brevity): always, auto (when user-facing docs change), or off.',
+						help: 'When the docs clarity review pass runs (reviewing user-facing docs as a first-time reader, without source code, for plain English and brevity): always, auto (when user-facing docs change), or off.',
 						kind: 'select',
 						targets: ['repo', 'local', 'user'],
 						options: AUDIT_MODE_OPTIONS,
@@ -680,7 +680,7 @@ const accordions: AccordionSection[] = [
 					{
 						field: 'hygiene.allow_agent_allow_once',
 						label: 'Let AI agents run one-time rule overrides',
-						help: 'Controls whether an AI agent can run maldrek hooks allow-once (which issues a single-use bypass for a blocked hook guardrail) itself. Approvals that bypass branch workflow steps (--action workflow-override) always require your own terminal.',
+						help: 'When enabled, an AI agent can run maldrek hooks allow-once to issue a single-use bypass for most blocked hook guardrails; when disabled, you must run it in your own terminal. Bypassing branch workflow steps (--action workflow-override) always requires your own terminal.',
 						kind: 'checkbox',
 						targets: ['local', 'user'],
 					},
@@ -797,7 +797,7 @@ const accordions: AccordionSection[] = [
 					{
 						field: 'bar.protected_files',
 						label: 'Protected files (comma-separated)',
-						help: 'Repo-relative paths that agents and commits cannot modify without explicit approval when protected_files_mode = "enforce". Approve intentional edits with maldrek hooks allow-once --action protected-file.',
+						help: 'Repo-relative paths that agents and commits cannot modify without explicit approval when protected_files_mode = "enforce". Approve intentional edits with maldrek hooks allow-once --action protected-file --reason "Approved intent update".',
 						kind: 'text',
 						targets: ['repo'],
 					},

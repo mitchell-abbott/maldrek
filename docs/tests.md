@@ -56,6 +56,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestAuditCLI_LifecycleCarryForwardAndExitCodes`: Verifies the `maldrek audit` CLI lifecycle (`prep`, `stamp`, `status`, `clear`) including SHA-256 lane carry-forward across re-preps, JSON envelopes, and usage/operational exit codes.
 - `TestSweepPrepForceDocsClarityAndReceiptVerify`: Verifies `sweep-prep --force-docs-clarity-audit` triggers the diff-isolated `docs-clarity` blind bundle and `sweep-verify` enforces the stamped `docs-clarity` pass receipt.
 - `TestAuditCLI_GlobalAndExcludedModesAndDocsClarityMatrix`: Verifies `maldrek audit` and `docs-clarity` behavior across Global Mode (`--home`), excluded paths, and profile/orchestration configurations.
+- `TestAuditCLI_CustomRubricRoundTripAndGlobalSubdir`: Verifies bare custom rubric filenames round-trip consistently through `maldrek audit` (`prep`, `status`, `stamp`, `clear`), Global Mode subdirectory invocations share one session, `docs-clarity --baseline` stays doc-only, and detached `HEAD` fails fast.
 
 ### internal/cli/auto_migrate_cli_test.go
 
@@ -986,6 +987,9 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestPrepareAuditCarryForwardAndSpecV2Invalidation`: Verifies unchanged clean lanes carry forward across re-preps even when lane indices shift, while `spec-conformance` invalidates clean hashes when the Architect Spec revision changes.
 - `TestPrepareAuditMutualExclusionAndExcludedMode`: Verifies mutually exclusive scope flags (`--base`, `--scope`, `--baseline`) fail closed and excluded repositories exit cleanly with zero disk writes.
 - `TestPrepareSweepDocsClaritySiblingBundleForceAndLightProfile`: Verifies `sweep-prep` writes the sibling `<stem>.docs-clarity` blind bundle when triggered or forced and respects `light` profile defaults when `bar.docs_clarity_audit_mode` is off.
+- `TestPrepareAuditDocsClarityBaselineAndScopeCarryForward`: Verifies `docs-clarity` audits isolate strictly to user-facing docs even under `--baseline` or wide `--scope` globs and carry clean lanes forward without embedding source code, specs, or diffs.
+- `TestPrepareAuditDetachedHEADAndInvalidBranch`: Verifies `PrepareAudit` fails fast on detached `HEAD` when `--branch` is omitted and rejects invalid explicit branch names via `ValidateBranchName`.
+- `TestAuditPathContainmentAndGitMetadataRejection`: Verifies `readSafeAuditFile` and `RenderDocsClarityBlindBundle` reject anchored paths, `.git` path segments, leaf symlinks, and symlinked-parent escapes while allowing regular repository docs.
 
 ### internal/sweepprep/sweepprep_test.go
 
@@ -1062,6 +1066,10 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestAuditStampFloorSpawnAndModeGuards`: Verifies `StampAuditLane` enforces `auditor` tier/effort floors, observed spawn checks, required severity tallies, and excluded-mode write rejection.
 - `TestPassDocsClarityHardBan3AndAlwaysMode`: Verifies `PassDocsClarity` participates in `canonicalPassOrder` and distinct-triager enforcement against `triage`, and fails `VerifyReceipt` when `docs_clarity_audit_mode = "always"` omits the pass.
 - `TestAuditGlobalModeSubdirNormalization`: Verifies Global Mode audit sessions invoked from subdirectories normalize to the enclosing Git root so concurrent invocations share one session file.
+- `TestAuditRubricKeyIdempotencyAndStatusNormalization`: Verifies `AuditRubricKey` is idempotent on canonical custom keys and built-ins, and `BuildAuditStatus` normalizes bare custom rubric filenames consistently with full paths.
+- `TestAuditGlobalModeSubdirRoundtripAndExcludedZeroIO`: Verifies `UpsertAuditSession`, `LoadAuditSession`, `ListBranchAuditSessions`, and `BuildAuditStatus` share one enclosing Git root in Global Mode subdirectories and perform zero disk I/O in excluded mode.
+- `TestClearAuditSessionsSymlinkAndNonRegularRefusal`: Verifies `ClearAuditSessions` fails closed on symlinked or non-directory audit stores and refuses symlink or non-regular session files across both dry-run and live removal.
+- `TestCountAuditLaneStatuses`: Verifies `CountAuditLaneStatuses` tallies pending, carried-forward, clean, and findings lane counts alongside remaining non-clean lane IDs.
 
 ### internal/sweepreceipt/freeze_test.go
 

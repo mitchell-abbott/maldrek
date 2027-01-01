@@ -6812,4 +6812,73 @@ func TestGuardAuditCommandClassification(t *testing.T) {
 	if err != nil || decFrozenRepo.Decision != GuardDecisionDeny || decFrozenRepo.Rule != "active_freeze" {
 		t.Fatalf("Frozen audit prep --out README.md = (%+v, %v), want deny/active_freeze", decFrozenRepo, err)
 	}
+
+	// External --home stays allowed under active_freeze.
+	extHome := t.TempDir()
+	decFrozenExtHome, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+		Cwd:       repo,
+		ToolName:  "Bash",
+		ToolInput: map[string]any{"command": "maldrek audit prep --rubric security --home " + extHome},
+	}), opts)
+	if err != nil || decFrozenExtHome.Decision != GuardDecisionAllow {
+		t.Fatalf("Frozen audit prep --home external = (%+v, %v), want allow", decFrozenExtHome, err)
+	}
+
+	// --home .git is blocked by .git/ protection.
+	decGitHome, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+		Cwd:       repo,
+		ToolName:  "Bash",
+		ToolInput: map[string]any{"command": "maldrek audit prep --rubric security --home .git"},
+	}), opts)
+	if err != nil || decGitHome.Decision != GuardDecisionDeny || decGitHome.Rule != "git_hook_bypass" {
+		t.Fatalf("audit prep --home .git = (%+v, %v), want deny/git_hook_bypass", decGitHome, err)
+	}
+
+	// Under active_freeze, read-only auditor running audit stamp/clear with
+	// --home ./inside is denied by active_freeze.
+	for _, sub := range []string{"prep --rubric security", "stamp --rubric security --lane L1 --agent-id rev-1 --loaded-skill auditor --model-tier flagship --effort high --findings 0 --severity-tally 0/0/0/0", "clear --rubric security"} {
+		decFrozenInsideHome, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+			Cwd:       repo,
+			AgentType: "auditor",
+			ToolName:  "Bash",
+			ToolInput: map[string]any{"command": "maldrek audit " + sub + " --home ./inside"},
+		}), opts)
+		if err != nil || decFrozenInsideHome.Decision != GuardDecisionDeny || decFrozenInsideHome.Rule != "active_freeze" {
+			t.Fatalf("Frozen auditor audit %s --home ./inside = (%+v, %v), want deny/active_freeze", sub, decFrozenInsideHome, err)
+		}
+	}
+
+	// Release freeze and verify Hard Ban #1 (Lead) and read-only subagent write
+	// authority deny --home ./inside across prep/stamp/clear, while external
+	// --home remains allowed.
+	if _, err := sweepreceipt.ReleaseFreeze(ctx, repo, sweepreceipt.FreezeOptions{HomeDir: home, Env: env}); err != nil {
+		t.Fatalf("ReleaseFreeze: %v", err)
+	}
+	decExtHomeLead, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+		Cwd:       repo,
+		ToolName:  "Bash",
+		ToolInput: map[string]any{"command": "maldrek audit prep --rubric security --home " + extHome},
+	}), opts)
+	if err != nil || decExtHomeLead.Decision != GuardDecisionAllow {
+		t.Fatalf("Lead audit prep --home external = (%+v, %v), want allow", decExtHomeLead, err)
+	}
+	for _, sub := range []string{"prep --rubric security", "stamp --rubric security --lane L1 --agent-id rev-1 --loaded-skill auditor --model-tier flagship --effort high --findings 0 --severity-tally 0/0/0/0", "clear --rubric security"} {
+		decLeadInside, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+			Cwd:       repo,
+			ToolName:  "Bash",
+			ToolInput: map[string]any{"command": "maldrek audit " + sub + " --home ./inside"},
+		}), opts)
+		if err != nil || decLeadInside.Decision != GuardDecisionDeny || decLeadInside.Rule != "hard_ban_1_lead_edit" {
+			t.Fatalf("Lead audit %s --home ./inside = (%+v, %v), want deny/hard_ban_1_lead_edit", sub, decLeadInside, err)
+		}
+		decAuditorInside, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+			Cwd:       repo,
+			AgentType: "auditor",
+			ToolName:  "Bash",
+			ToolInput: map[string]any{"command": "maldrek audit " + sub + " --home ./inside"},
+		}), opts)
+		if err != nil || decAuditorInside.Decision != GuardDecisionDeny || decAuditorInside.Rule != "subagent_write_authority" {
+			t.Fatalf("Auditor audit %s --home ./inside = (%+v, %v), want deny/subagent_write_authority", sub, decAuditorInside, err)
+		}
+	}
 }

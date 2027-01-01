@@ -749,25 +749,13 @@ func BuildCompactReminder(
 
 	var activeAudits []CompactAuditSummary
 	if gitTop != "" && strings.TrimSpace(branch) != "" && !strings.EqualFold(branch, "HEAD") {
-		if sessions, paths, aerr := sweepreceipt.ListBranchAuditSessions(storeRepo, branch, resolveOpts); aerr == nil && len(sessions) > 0 {
+		if sessions, paths, aerr := sweepreceipt.ListBranchAuditSessions(storeRepo, cfg.Mode, branch, resolveOpts); aerr == nil && len(sessions) > 0 {
 			activeAudits = make([]CompactAuditSummary, 0, len(sessions))
 			for i, s := range sessions {
 				if s == nil {
 					continue
 				}
-				var pending, carried, clean, withFindings int
-				for _, l := range s.Lanes {
-					switch l.Status {
-					case sweepreceipt.AuditLaneStatusClean:
-						clean++
-					case sweepreceipt.AuditLaneStatusCarriedForward:
-						carried++
-					case sweepreceipt.AuditLaneStatusFindings:
-						withFindings++
-					default:
-						pending++
-					}
-				}
+				pending, carried, clean, withFindings, _ := sweepreceipt.CountAuditLaneStatuses(s.Lanes)
 				sessPath := ""
 				if i < len(paths) {
 					sessPath = paths[i]

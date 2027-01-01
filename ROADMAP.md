@@ -45,17 +45,17 @@ Added automatic hook support for OpenCode, Pi, and Amp, updated Devin Desktop to
 
 ### Config Cleanup, Versioned TOML JSON Schemas, & Editor Autocomplete *(queued on `release/next`)*
 
-Removed 6 redundant config keys with silent tolerant loading and automatic-on-upgrade migration, defaulted `merge_strategy` to `squash`, and published major-versioned Draft 2020-12 JSON Schemas hosted on `maldrek.dev` (`.maldrek.toml`, `.maldrek.local.toml`, and user `config.toml`) for live IDE autocomplete and validation (Taplo / Even Better TOML), added automatically on `maldrek init` and backfilled into existing personal/local configs on upgrade and `.maldrek.toml` during plain `maldrek sync`.
+Removed 6 redundant config keys with automatic-on-upgrade migration and defaulted `merge_strategy` to `squash`. Published versioned JSON Schemas on `maldrek.dev` for `.maldrek.toml`, `.maldrek.local.toml`, and user `config.toml`, giving editors like Taplo and Even Better TOML live autocomplete and validation. `maldrek init` adds the schema link automatically, upgrades backfill personal and local configs silently, and `maldrek sync` updates `.maldrek.toml`.
 
-### First-Class Iterative Blind Audits *(queued on `release/next`)*
+### First-Class Iterative Multi-Lane Audits *(queued on `release/next`)*
 
-Added the `maldrek audit` CLI and bundled `maldrek-audit` skill for iterative, multi-lane blind audits (with built-in rubrics for spec conformance, first-time-user docs clarity, security, and performance, plus custom rubrics) that carry forward clean untouched lanes across passes until zero findings remain, alongside an automatic user-facing docs clarity review pass during pre-merge sweeps.
+Added the `maldrek audit` CLI and bundled `maldrek-audit` skill for repeatable multi-lane audits in fresh sessions without prior chat context. It ships with built-in rubrics for spec conformance, first-time-user docs clarity, security, and performance, and also accepts custom rubric files. Clean, unchanged lanes carry forward automatically across rounds until zero findings remain, alongside an automatic docs clarity review pass during pre-merge sweeps.
 
 ## Future — Deeper AST Analysis & Language Expansion (`v3.2.0+`)
 
 ### Tree-Sitter / AST Parser Evaluation (Preserving Zero-Dependency Builds)
 
-Evaluating vetted native AST parsers (such as `go-tree-sitter`) alongside pure-Go WebAssembly (`wazero`) modules to replace remaining lightweight scanners with true multi-language syntax trees while keeping builds portable.
+Evaluating vetted native and WebAssembly-based syntax-tree parsers to replace remaining lightweight scanners with full multi-language syntax trees while keeping builds portable.
 
 ### Full GDScript Language Support
 

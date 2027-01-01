@@ -87,7 +87,7 @@ Invoke any preset with `maldrek skills match --preset <name>` (composable with `
 | `compliance-review` | Read-only | Audits privacy, licensing, security, and business rules without editing files. Phase 1: `coordinator`, `compliance-privacy`, `security-audit`, `business-analyst`, `triage`. |
 | `incident-response` | Read-only | Investigates production issues read-only before patching. Phase 1: `coordinator`, `debugger`, `observability`, `support-ops` → Phase 2: `verifier`, `triage`. |
 | `arena` | Edits files · auto-adds matching stack specialist skills | Opt-in comparison of competing implementations on separate working copies (`coordinator`, `architect`, then `verifier`, `triage`); keeps only the winning approach. |
-| `audit` | Read-only | Runs iterative blind multi-lane audits with independent triage (`coordinator`, `auditor`, `triage`). Pair with `maldrek audit` to carry unchanged clean lanes forward across rounds. |
+| `audit` | Read-only | Runs repeatable multi-lane audits in fresh sessions (without prior chat context) with independent triage (`coordinator`, `auditor`, `triage`). Pair with `maldrek audit` to carry unchanged clean lanes forward across rounds. |
 | `full-sdlc` | Edits files · auto-adds matching stack specialist skills | End-to-end software development lifecycle workflow: Discovery → Architecture & Governance → Build → Pre-Merge Review → Launch & Ops. |
 
 Presets that edit files automatically include `git-workflow` when delegating to subagents. In single-agent mode, Maldrek runs each phase one at a time in the same session.

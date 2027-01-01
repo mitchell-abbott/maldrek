@@ -310,3 +310,127 @@ func TestAuditCLI_GlobalAndExcludedModesAndDocsClarityMatrix(t *testing.T) {
 		}
 	}
 }
+
+func TestAuditCLI_CustomRubricRoundTripAndGlobalSubdir(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tmp := makeTempDirResolved(t)
+
+	// 1. Custom rubric round-trip: prep -> copy-pasted stamp/status/clear using returned rubric_key (T-1)
+	projHome := filepath.Join(tmp, "proj_home")
+	projRepo := filepath.Join(tmp, "proj_repo")
+	if err := os.MkdirAll(projHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installer.InitRepo(ctx, projRepo, installer.InitOptions{
+		Profile:               omcStrPtr("standard"),
+		OrchestrationMode:     omcStrPtr("single-agent"),
+		RequireTestsDocParity: omcBoolPtr(false),
+		MinFreeDiskGB:         omcFloatPtr(0.0),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	writeFixtureFile(t, projRepo, "docs/custom.md", "# Custom Rubric\nVerify clarity.\n")
+	writeFixtureFile(t, projRepo, "pkg/item.go", "package pkg\nfunc Item() int { return 1 }\n")
+	cmInitGitRepo(t, projRepo, "main", true)
+	runGitFixture(t, projRepo, "checkout", "-b", "feat/custom-rubric")
+	writeFixtureFile(t, projRepo, "pkg/item.go", "package pkg\nfunc Item() int { return 2 }\n")
+	runGitFixture(t, projRepo, "add", "-A")
+	runGitFixture(t, projRepo, "commit", "-m", "update item")
+
+	code, prepOut, prepErr := runCLI(t, nil, "audit", "prep", projRepo, "--rubric", "docs/custom.md", "--home", projHome, "--json")
+	if code != 0 {
+		t.Fatalf("custom rubric prep failed (%d): %s %s", code, prepOut, prepErr)
+	}
+	var customPrep struct {
+		RubricKey string `json:"rubric_key"`
+		Lanes     []struct {
+			LaneID string `json:"lane_id"`
+		} `json:"lanes"`
+	}
+	if err := json.Unmarshal([]byte(prepOut), &customPrep); err != nil {
+		t.Fatalf("invalid custom prep JSON: %v", err)
+	}
+	if customPrep.RubricKey == "" || len(customPrep.Lanes) == 0 {
+		t.Fatalf("unexpected customPrep: %+v", customPrep)
+	}
+
+	code, stOut, stErr := runCLI(t, nil, "audit", "stamp", projRepo, "--rubric", customPrep.RubricKey, "--lane", customPrep.Lanes[0].LaneID, "--agent-id", "a1", "--findings", "0", "--home", projHome, "--json")
+	if code != 0 {
+		t.Fatalf("custom rubric stamp with rubric_key failed (%d): %s %s", code, stOut, stErr)
+	}
+	code, statusOut, statusErr := runCLI(t, nil, "audit", "status", projRepo, "--rubric", customPrep.RubricKey, "--home", projHome, "--json")
+	if code != 0 || !strings.Contains(statusOut, `"all_converged": true`) || !strings.Contains(statusOut, customPrep.RubricKey) {
+		t.Fatalf("custom rubric status with rubric_key failed (%d): %s %s", code, statusOut, statusErr)
+	}
+	code, clrOut, clrErr := runCLI(t, nil, "audit", "clear", projRepo, "--rubric", customPrep.RubricKey, "--home", projHome, "--json")
+	if code != 0 || !strings.Contains(clrOut, `"removed_count": 1`) {
+		t.Fatalf("custom rubric clear with rubric_key failed (%d): %s %s", code, clrOut, clrErr)
+	}
+
+	// 2. Global Mode subdirectory normalization across prep -> status -> stamp -> clear (T-2)
+	globalHome := filepath.Join(tmp, "global_sub_home")
+	if err := os.MkdirAll(globalHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	globalRepo := filepath.Join(tmp, "global_sub_repo")
+	writeFixtureFile(t, globalRepo, "README.md", "# Root\nInitial.\n")
+	writeFixtureFile(t, globalRepo, "sub/pkg/a.go", "package pkg\nfunc A() {}\n")
+	cmInitGitRepo(t, globalRepo, "main", true)
+	runGitFixture(t, globalRepo, "checkout", "-b", "feat/global-subdir")
+	writeFixtureFile(t, globalRepo, "README.md", "# Root\nUpdated.\n")
+	writeFixtureFile(t, globalRepo, "sub/pkg/a.go", "package pkg\nfunc A2() {}\n")
+	runGitFixture(t, globalRepo, "add", "-A")
+	runGitFixture(t, globalRepo, "commit", "-m", "update root and sub")
+
+	subdir := filepath.Join(globalRepo, "sub")
+	code, gPrepOut, gPrepErr := runCLI(t, nil, "audit", "prep", subdir, "--rubric", "security", "--home", globalHome, "--json")
+	if code != 0 {
+		t.Fatalf("global subdir prep failed (%d): %s %s", code, gPrepOut, gPrepErr)
+	}
+	var gPrep struct {
+		Lanes []struct {
+			LaneID string `json:"lane_id"`
+		} `json:"lanes"`
+	}
+	if err := json.Unmarshal([]byte(gPrepOut), &gPrep); err != nil || len(gPrep.Lanes) == 0 {
+		t.Fatalf("unexpected global subdir prep JSON (%v): %s", err, gPrepOut)
+	}
+	code, gStOut, gStErr := runCLI(t, nil, "audit", "status", globalRepo, "--rubric", "security", "--home", globalHome, "--json")
+	if code != 0 || !strings.Contains(gStOut, `"rubric_key": "security"`) {
+		t.Fatalf("global root status missed subdir session (%d): %s %s", code, gStOut, gStErr)
+	}
+	code, gStampOut, gStampErr := runCLI(t, nil, "audit", "stamp", globalRepo, "--rubric", "security", "--lane", gPrep.Lanes[0].LaneID, "--agent-id", "a1", "--findings", "0", "--severity-tally", "0/0/0/0", "--home", globalHome, "--json")
+	if code != 0 {
+		t.Fatalf("global root stamp failed (%d): %s %s", code, gStampOut, gStampErr)
+	}
+	code, gClrOut, gClrErr := runCLI(t, nil, "audit", "clear", subdir, "--rubric", "security", "--home", globalHome, "--json")
+	if code != 0 || !strings.Contains(gClrOut, `"removed_count": 1`) {
+		t.Fatalf("global subdir clear failed (%d): %s %s", code, gClrOut, gClrErr)
+	}
+
+	// 3. docs-clarity --baseline excludes Go source code (T-3)
+	dcBundle := filepath.Join(tmp, "dc-baseline-bundle.md")
+	code, dcOut, dcErr := runCLI(t, nil, "audit", "prep", projRepo, "--rubric", "docs-clarity", "--baseline", "--out", dcBundle, "--home", projHome, "--json")
+	if code != 0 {
+		t.Fatalf("docs-clarity --baseline failed (%d): %s %s", code, dcOut, dcErr)
+	}
+	dcBytes, err := os.ReadFile(dcBundle)
+	if err != nil {
+		t.Fatalf("read dc-baseline bundle: %v", err)
+	}
+	if strings.Contains(string(dcBytes), "pkg/item.go") || strings.Contains(string(dcBytes), "func Item()") {
+		t.Fatalf("docs-clarity --baseline leaked Go code:\n%s", string(dcBytes))
+	}
+
+	// 4. Detached HEAD fails without --branch and succeeds with --branch (T-5)
+	runGitFixture(t, projRepo, "checkout", "--detach", "HEAD")
+	code, dhOut, _ := runCLI(t, nil, "audit", "prep", projRepo, "--rubric", "docs-clarity", "--baseline", "--home", projHome, "--json")
+	if code != 1 || !strings.Contains(dhOut, "detached HEAD detected; pass --branch <name> to specify a branch explicitly") {
+		t.Fatalf("detached HEAD prep expected exit 1 with message, got %d out=%s", code, dhOut)
+	}
+	code, dhOKOut, dhOKErr := runCLI(t, nil, "audit", "prep", projRepo, "--rubric", "docs-clarity", "--baseline", "--branch", "feat/detached-ok", "--home", projHome, "--json")
+	if code != 0 || !strings.Contains(dhOKOut, `"branch": "feat/detached-ok"`) {
+		t.Fatalf("detached HEAD prep with --branch failed (%d): %s %s", code, dhOKOut, dhOKErr)
+	}
+}

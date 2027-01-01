@@ -2447,11 +2447,8 @@ func isBuiltInUserFacingDocPath(norm string) bool {
 	if lowerNorm == "site/src/components/configbuilder.astro" {
 		return true
 	}
-	if strings.HasPrefix(lowerNorm, "site/src/content/docs/") &&
-		(strings.HasSuffix(lowerNorm, ".md") || strings.HasSuffix(lowerNorm, ".mdx")) {
-		return true
-	}
-	return false
+	return strings.HasPrefix(lowerNorm, "site/src/content/docs/") &&
+		(strings.HasSuffix(lowerNorm, ".md") || strings.HasSuffix(lowerNorm, ".mdx"))
 }
 
 // IsUserFacingDocPath reports whether relPath matches a user-facing documentation

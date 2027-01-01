@@ -22,7 +22,7 @@ Every global install gives your agents built-in skills that guide each stage of 
 | **`maldrek-sweep`** | Before opening or merging a PR | Locks edits while reviewers read your diff, filters real bugs from minor polish (triage), verifies fixes, and helps you open a PR or merge. |
 | **`maldrek-intent-bar`** | Planning, reviews, and triage | Checks work against your project goals, separates real bugs from minor polish, and keeps docs and tests aligned. |
 | **`maldrek-simplify`** | Cleanup or automatic in sweeps | Removes duplication and simplifies complex code without changing behavior, then runs a fresh review. |
-| **`maldrek-audit`** | Focused multi-lane audits | Runs iterative blind audits using built-in or custom rubrics, carrying unchanged clean lanes forward across rounds. |
+| **`maldrek-audit`** | Focused multi-lane audits | Runs repeatable multi-lane audits in fresh sessions (without prior chat context) using built-in or custom rubrics, carrying unchanged clean lanes forward across rounds. |
 
 ## End-to-end branch lifecycle
 
@@ -73,7 +73,7 @@ Writing a short, validated spec upfront saves tokens and prevents mid-flight red
 
 - **Conditional sign-off:** Your agent pauses for approval only when open decisions, unvetted dependencies, or policy gates require it—otherwise it flows straight into implementation.
 - **Drift protection:** During sweeps, reviewers check the diff directly against the saved design spec so accidental scope creep is caught early.
-- **Configurable rigor:** `specialists.architect_handoff` defaults to `"off"` in `light` and `"auto"` in `standard` and `strict`. When a spec is required (multi-file or boundary-touching changes under `"auto"`, or any code change under `"always"`), `specialists.architect_provenance` controls enforcement: in `strict` (`"enforce"`), delegating code changes is blocked until a spec is saved (`maldrek spec save`) or you grant a one-time bypass via `maldrek hooks allow-once --action architect-spec --reason "Urgent config hotfix"` (see [Hooks & Session Recovery](../hooks-and-session-recovery/)), while trivial single-file fixes under `"auto"` remain non-blocking advisories; in `standard` (`"advisory"`), you get a non-blocking warning.
+- **Configurable rigor:** `specialists.architect_handoff` defaults to `"off"` in `light` and `"auto"` in `standard` and `strict`. When a spec is required (multi-file or structural changes under `"auto"`, or any code change under `"always"`), `specialists.architect_provenance` determines how strictly Maldrek enforces it. In `strict` (`"enforce"`), delegating code changes blocks until a spec is saved (`maldrek spec save`) or you approve a one-time bypass via `maldrek hooks allow-once --action architect-spec --reason "Urgent config hotfix"` (see [Hooks & Session Recovery](../hooks-and-session-recovery/)); trivial single-file fixes under `"auto"` and all changes in `standard` (`"advisory"`) show a non-blocking warning instead.
 
 ## Core safety rules (always active)
 

@@ -361,11 +361,11 @@ func cleanStateDir(
 
 	protectedHashes := make(map[string]bool)
 
-	cleanSpecsDir(specsDir, bp, now, opts.DryRun, scope, warnings)
+	cleanBranchMetaDir(specsDir, "spec.lock", "spec metadata", true, bp, now, opts.DryRun, scope, warnings)
 	cleanWorkflowDir(workflowDir, bp, now, opts.DryRun, protectedHashes, scope, warnings)
 	cleanCompactionDir(compactionDir, bp, now, opts.DryRun, scope, warnings)
-	cleanProtectedDir(protectedDir, bp, now, opts.DryRun, scope, warnings)
-	cleanAuditsDir(auditsDir, bp, now, opts.DryRun, scope, warnings)
+	cleanBranchMetaDir(protectedDir, "protected.lock", "protected approval metadata", false, bp, now, opts.DryRun, scope, warnings)
+	cleanBranchMetaDir(auditsDir, "audit.lock", "audit session metadata", false, bp, now, opts.DryRun, scope, warnings)
 	cleanSweepsDir(ctx, storeRepo, sweepsDir, bp, cfg, now, opts.DryRun, protectedHashes, scope, warnings)
 	return nil
 }
@@ -459,8 +459,11 @@ func isHex64(s string) bool {
 	return true
 }
 
-func cleanSpecsDir(
+func cleanBranchMetaDir(
 	dir string,
+	lockFileName string,
+	metaLabel string,
+	removeCompanionMD bool,
 	bp *branchProtection,
 	now time.Time,
 	dryRun bool,
@@ -474,7 +477,7 @@ func cleanSpecsDir(
 	for _, de := range entries {
 		name := de.Name()
 		full := filepath.Join(dir, name)
-		if name == "spec.lock" {
+		if name == lockFileName {
 			maybeReapStaleLock(full, now, dryRun, scope, warnings)
 			continue
 		}
@@ -483,7 +486,7 @@ func cleanSpecsDir(
 		}
 		meta, _, ok := readRegularMetaJSON[struct {
 			Branch string `json:"branch"`
-		}](full, "spec metadata", scope, warnings)
+		}](full, metaLabel, scope, warnings)
 		if !ok {
 			continue
 		}
@@ -491,78 +494,10 @@ func cleanSpecsDir(
 			continue
 		}
 		removeFileTracked(full, dryRun, scope, warnings)
-		mdPath := strings.TrimSuffix(full, ".json") + ".md"
-		removeFileTracked(mdPath, dryRun, scope, warnings)
-	}
-}
-
-func cleanProtectedDir(
-	dir string,
-	bp *branchProtection,
-	now time.Time,
-	dryRun bool,
-	scope *CleanScopeResult,
-	warnings *[]string,
-) {
-	entries, ok := readDirBounded(dir, warnings)
-	if !ok {
-		return
-	}
-	for _, de := range entries {
-		name := de.Name()
-		full := filepath.Join(dir, name)
-		if name == "protected.lock" {
-			maybeReapStaleLock(full, now, dryRun, scope, warnings)
-			continue
+		if removeCompanionMD {
+			mdPath := strings.TrimSuffix(full, ".json") + ".md"
+			removeFileTracked(mdPath, dryRun, scope, warnings)
 		}
-		if !strings.HasSuffix(name, ".json") {
-			continue
-		}
-		meta, _, ok := readRegularMetaJSON[struct {
-			Branch string `json:"branch"`
-		}](full, "protected approval metadata", scope, warnings)
-		if !ok {
-			continue
-		}
-		if !bp.isPrunable(meta.Branch) {
-			continue
-		}
-		removeFileTracked(full, dryRun, scope, warnings)
-	}
-}
-
-func cleanAuditsDir(
-	dir string,
-	bp *branchProtection,
-	now time.Time,
-	dryRun bool,
-	scope *CleanScopeResult,
-	warnings *[]string,
-) {
-	entries, ok := readDirBounded(dir, warnings)
-	if !ok {
-		return
-	}
-	for _, de := range entries {
-		name := de.Name()
-		full := filepath.Join(dir, name)
-		if name == "audit.lock" {
-			maybeReapStaleLock(full, now, dryRun, scope, warnings)
-			continue
-		}
-		if !strings.HasSuffix(name, ".json") {
-			continue
-		}
-		meta, _, ok := readRegularMetaJSON[struct {
-			Branch string `json:"branch"`
-		}](full, "audit session metadata", scope, warnings)
-		if !ok {
-			continue
-		}
-		if !bp.isPrunable(meta.Branch) {
-			continue
-		}
-		removeFileTracked(full, dryRun, scope, warnings)
 	}
 }
 

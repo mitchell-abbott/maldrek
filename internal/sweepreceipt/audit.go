@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -26,6 +27,8 @@ const (
 	auditLockFileName                   = "audit.lock"
 	maxRubricSlugLen                    = 32
 )
+
+var canonicalCustomRubricKeyRE = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-f]{12}$`)
 
 var builtInAuditRubrics = map[string]bool{
 	"spec-conformance": true,
@@ -432,6 +435,9 @@ func AuditRubricKey(rubricNameOrPath string) string {
 	if builtInAuditRubrics[lower] {
 		return lower
 	}
+	if len(trimmed) <= maxRubricSlugLen+1+12 && canonicalCustomRubricKeyRE.MatchString(trimmed) {
+		return trimmed
+	}
 
 	base := filepath.Base(strings.ReplaceAll(trimmed, `\`, "/"))
 	if ext := filepath.Ext(base); ext != "" {
@@ -488,7 +494,9 @@ func requiresAuditSeverityTally(rubricKey string, cfg *config.Config) bool {
 	return cfg.Workflow.IndependentTriage
 }
 
-func countAuditLaneStatuses(lanes []AuditLaneRecord) (pending, carried, clean, findings int, remaining []string) {
+// CountAuditLaneStatuses tallies pending, carried_forward, clean, and findings
+// lane counts and returns a non-nil slice of remaining (pending/findings) lane IDs.
+func CountAuditLaneStatuses(lanes []AuditLaneRecord) (pending, carried, clean, findings int, remaining []string) {
 	remaining = []string{}
 	for _, l := range lanes {
 		switch l.Status {
@@ -721,7 +729,7 @@ func StampAuditLane(ctx context.Context, repoRoot string, cfg *config.ResolvedCo
 		return nil, err
 	}
 
-	pending, _, _, findings, _ := countAuditLaneStatuses(session.Lanes)
+	pending, _, _, findings, _ := CountAuditLaneStatuses(session.Lanes)
 	if floorWarnings == nil {
 		floorWarnings = []string{}
 	}
@@ -744,22 +752,28 @@ func StampAuditLane(ctx context.Context, repoRoot string, cfg *config.ResolvedCo
 
 // BuildAuditStatus builds the structured status summary for a single rubric
 // (when rubricKey is non-empty) or all active audit sessions on branch.
-func BuildAuditStatus(ctx context.Context, repoRoot, branch, rubricKey string, resolveOpts config.ResolveOptions) (*AuditStatusResult, error) {
+func BuildAuditStatus(ctx context.Context, repoRoot, mode, branch, rubricKey string, resolveOpts config.ResolveOptions) (*AuditStatusResult, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+	}
+	if mode == config.ModeExcluded {
+		return &AuditStatusResult{
+			OK:           true,
+			Mode:         config.ModeExcluded,
+			Branch:       branch,
+			AllConverged: true,
+			Sessions:     []AuditStatusSessionSummary{},
+		}, nil
 	}
 	var sessions []*AuditSession
 	var paths []string
 	var err error
 	trimmedRubric := strings.TrimSpace(rubricKey)
 	if trimmedRubric != "" {
-		normKey := trimmedRubric
-		if err := validateRubricKey(normKey); err != nil {
-			normKey = AuditRubricKey(trimmedRubric)
-		}
-		s, p, found, lerr := LoadAuditSession(repoRoot, branch, normKey, resolveOpts)
+		normKey := AuditRubricKey(trimmedRubric)
+		s, p, found, lerr := LoadAuditSession(repoRoot, mode, branch, normKey, resolveOpts)
 		if lerr != nil {
 			return nil, lerr
 		}
@@ -768,7 +782,7 @@ func BuildAuditStatus(ctx context.Context, repoRoot, branch, rubricKey string, r
 			paths = []string{p}
 		}
 	} else {
-		sessions, paths, err = ListBranchAuditSessions(repoRoot, branch, resolveOpts)
+		sessions, paths, err = ListBranchAuditSessions(repoRoot, mode, branch, resolveOpts)
 		if err != nil {
 			return nil, err
 		}
@@ -777,7 +791,7 @@ func BuildAuditStatus(ctx context.Context, repoRoot, branch, rubricKey string, r
 	summaries := make([]AuditStatusSessionSummary, 0, len(sessions))
 	allConverged := true
 	for i, s := range sessions {
-		pending, carried, clean, findings, remaining := countAuditLaneStatuses(s.Lanes)
+		pending, carried, clean, findings, remaining := CountAuditLaneStatuses(s.Lanes)
 		if !s.Converged {
 			allConverged = false
 		}
@@ -811,6 +825,7 @@ func BuildAuditStatus(ctx context.Context, repoRoot, branch, rubricKey string, r
 
 	return &AuditStatusResult{
 		OK:           true,
+		Mode:         mode,
 		Branch:       branch,
 		AllConverged: allConverged,
 		Sessions:     summaries,

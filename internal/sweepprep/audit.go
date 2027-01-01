@@ -286,20 +286,56 @@ func docsClaritySiblingBundlePath(outPath string) string {
 	return stem + ".docs-clarity" + ext
 }
 
-func readSafeAuditFile(root, relPath string) (string, bool) {
-	norm := strings.TrimPrefix(path.Clean(filepath.ToSlash(strings.TrimSpace(relPath))), "./")
-	if norm == "" || norm == "." || strings.HasPrefix(norm, "../") || norm == ".." {
+func normalizeSafeAuditRelPath(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || fsutil.IsAnchoredPath(trimmed) {
 		return "", false
 	}
-	fullPath := filepath.Join(root, filepath.FromSlash(norm))
-	info, err := os.Lstat(fullPath)
+	slashed := strings.ReplaceAll(trimmed, `\`, "/")
+	norm := strings.TrimPrefix(path.Clean(slashed), "./")
+	if norm == "" || norm == "." || norm == ".." || strings.HasPrefix(norm, "../") || fsutil.IsAnchoredPath(norm) {
+		return "", false
+	}
+	lower := strings.ToLower(norm)
+	if lower == ".git" || strings.HasPrefix(lower, ".git/") || strings.Contains(lower, "/.git/") || strings.HasSuffix(lower, "/.git") {
+		return "", false
+	}
+	return norm, true
+}
+
+func docsClarityFenceLang(relPath string) string {
+	switch strings.ToLower(path.Ext(relPath)) {
+	case ".html", ".htm", ".astro":
+		return "html"
+	case ".txt":
+		return "text"
+	case ".rst":
+		return "rst"
+	case ".adoc":
+		return "asciidoc"
+	default:
+		return "markdown"
+	}
+}
+
+func readSafeAuditFile(root, relPath string) (string, bool) {
+	norm, ok := normalizeSafeAuditRelPath(relPath)
+	if !ok {
+		return "", false
+	}
+	joinedPath := filepath.Join(root, filepath.FromSlash(norm))
+	info, err := os.Lstat(joinedPath)
 	if err != nil || fsutil.IsInfoSymlinkOrJunction(info) || !info.Mode().IsRegular() {
 		return "", false
 	}
 	if info.Size() > MaxAuditFileReadBytes {
 		return "", false
 	}
-	f, err := os.Open(fullPath)
+	containedPath, err := fsutil.EnsureContained(root, filepath.FromSlash(norm))
+	if err != nil {
+		return "", false
+	}
+	f, err := os.Open(containedPath)
 	if err != nil {
 		return "", false
 	}
@@ -328,8 +364,8 @@ func RenderDocsClarityBlindBundle(repoRoot string, docPaths []string, rubricText
 	seen := make(map[string]bool, len(docPaths))
 	sortedDocs := make([]string, 0, len(docPaths))
 	for _, raw := range docPaths {
-		norm := strings.TrimPrefix(path.Clean(filepath.ToSlash(strings.TrimSpace(raw))), "./")
-		if norm == "" || norm == "." || strings.HasPrefix(norm, "../") || norm == ".." || seen[norm] {
+		norm, ok := normalizeSafeAuditRelPath(raw)
+		if !ok || seen[norm] {
 			continue
 		}
 		seen[norm] = true
@@ -359,19 +395,95 @@ func RenderDocsClarityBlindBundle(repoRoot string, docPaths []string, rubricText
 				lines = append(lines, "_File omitted (unreadable, missing, binary, symlink, or exceeds size cap)._")
 				continue
 			}
-			lang := "markdown"
-			ext := strings.ToLower(path.Ext(relPath))
-			switch ext {
-			case ".html", ".htm", ".astro":
-				lang = "html"
-			case ".txt":
-				lang = "text"
-			case ".rst":
-				lang = "rst"
-			case ".adoc":
-				lang = "asciidoc"
+			lines = append(lines, mdutil.RenderFencedBlock(content, docsClarityFenceLang(relPath)))
+		}
+	}
+	lines = append(lines, "")
+	return strings.Join(lines, "\n")
+}
+
+// RenderDocsClarityAuditBundle renders a carry-forward-aware blind bundle for
+// `maldrek audit prep --rubric docs-clarity`. Its signature structurally
+// excludes Architect Specs, git diffs, and static prescreens, and embeds full
+// redacted documentation contents ONLY for non-carried-forward (`pending` /
+// `findings`) lanes.
+func RenderDocsClarityAuditBundle(repoRoot string, res *AuditPrepResult, rubricText string) string {
+	if res == nil {
+		return ""
+	}
+	lines := []string{
+		"# Blind Documentation Clarity Audit Bundle",
+		"",
+		"> Do not attempt to read .git/; review only the user-facing documentation files included below.",
+		"",
+		fmt.Sprintf("- **Mode:** %s", renderInlineCode(res.Mode)),
+		fmt.Sprintf("- **Branch:** %s", renderInlineCode(res.Branch)),
+		fmt.Sprintf("- **Rubric:** %s (%s)", renderInlineCode(res.Rubric), renderInlineCode(res.RubricKey)),
+		fmt.Sprintf("- **Rubric SHA-256:** %s", renderInlineCode(res.RubricSHA256)),
+		fmt.Sprintf("- **Scope Mode:** %s", renderInlineCode(res.ScopeMode)),
+		fmt.Sprintf("- **Round:** %d", res.Round),
+		fmt.Sprintf("- **Converged:** %s", yesNoLabel(res.Converged)),
+		fmt.Sprintf("- **Lanes:** %d total | %d pending | %d carried_forward | %d clean | %d findings",
+			res.TotalLanes, res.PendingLanes, res.CarriedForwardLanes, res.CleanLanes, res.FindingsLanes),
+	}
+	if strings.TrimSpace(res.SessionPath) != "" {
+		lines = append(lines, fmt.Sprintf("- **Session Path:** %s", renderInlineCode(res.SessionPath)))
+	}
+
+	lines = append(lines, "", "## Audit Rubric", "", prescreens.RedactSecretsInText(strings.TrimSpace(rubricText)))
+	lines = append(lines, "", "## Lane Dispatch Plan", "")
+	if len(res.Lanes) == 0 {
+		lines = append(lines, "_No files matched this audit scope._")
+		lines = append(lines, "")
+		return strings.Join(lines, "\n")
+	}
+
+	lines = append(lines,
+		"| Lane | Status | Subsystems | Files | Bytes | Lane Hash | Stamp Command |",
+		"| --- | --- | --- | ---: | ---: | --- | --- |",
+	)
+	for _, l := range res.Lanes {
+		shortHash := l.LaneHash
+		if len(shortHash) > 12 {
+			shortHash = shortHash[:12]
+		}
+		stampCell := "-"
+		if l.Status == sweepreceipt.AuditLaneStatusPending || l.Status == sweepreceipt.AuditLaneStatusFindings {
+			stampCmd := fmt.Sprintf("maldrek audit stamp --rubric %s --lane %s --agent-id <agent-id> --loaded-skill <skill> --findings 0",
+				skills.ShellQuotePOSIXArg(res.RubricKey),
+				skills.ShellQuotePOSIXArg(l.LaneID),
+			)
+			stampCell = mdutil.EscapeTableCell(renderInlineCode(stampCmd))
+		}
+		lines = append(lines, fmt.Sprintf(
+			"| %s | %s | %s | %d | %d | %s | %s |",
+			mdutil.EscapeTableCell(renderInlineCode(l.LaneID)),
+			mdutil.EscapeTableCell(renderInlineCode(l.Status)),
+			mdutil.EscapeTableCell(renderInlineCodeList(l.Subsystems)),
+			len(l.Files),
+			l.TotalBytes,
+			mdutil.EscapeTableCell(renderInlineCode(shortHash)),
+			stampCell,
+		))
+	}
+
+	for _, l := range res.Lanes {
+		if l.Status != sweepreceipt.AuditLaneStatusPending && l.Status != sweepreceipt.AuditLaneStatusFindings {
+			continue
+		}
+		lines = append(lines, "", fmt.Sprintf("### %s (%s)", renderInlineCode(l.LaneID), renderInlineCode(l.Status)))
+		for _, rawFile := range l.Files {
+			relPath, ok := normalizeSafeAuditRelPath(rawFile)
+			if !ok {
+				continue
 			}
-			lines = append(lines, mdutil.RenderFencedBlock(content, lang))
+			lines = append(lines, "", fmt.Sprintf("#### %s", renderInlineCode(relPath)), "")
+			content, readOK := readSafeAuditFile(repoRoot, relPath)
+			if !readOK {
+				lines = append(lines, "_File omitted (unreadable, missing, binary, symlink, or exceeds size cap)._")
+				continue
+			}
+			lines = append(lines, mdutil.RenderFencedBlock(content, docsClarityFenceLang(relPath)))
 		}
 	}
 	lines = append(lines, "")
@@ -472,6 +584,7 @@ func collectAuditCandidateFiles(
 	root, gitToplevel, scope, repoSubpath string,
 	effectiveBase string,
 	scopeMode string,
+	isDocsClarity bool,
 	scopeGlobs []string,
 	exemptPatterns []string,
 	customDocGlobs []string,
@@ -528,14 +641,11 @@ func collectAuditCandidateFiles(
 	seen := make(map[string]bool, len(rawPaths))
 	out := make([]string, 0, len(rawPaths))
 	for _, raw := range rawPaths {
-		rel := strings.TrimPrefix(path.Clean(filepath.ToSlash(strings.TrimSpace(raw))), "./")
-		if rel == "" || rel == "." || strings.HasPrefix(rel, "../") || rel == ".." {
+		rel, ok := normalizeSafeAuditRelPath(raw)
+		if !ok {
 			continue
 		}
-		if rel == ".git" || strings.HasPrefix(rel, ".git/") || strings.Contains(rel, "/.git/") {
-			continue
-		}
-		if scopeMode != "docs-clarity" && prescreens.IsPathExempt(rel, exemptPatterns) {
+		if !isDocsClarity && prescreens.IsPathExempt(rel, exemptPatterns) {
 			continue
 		}
 		if scopeMode == "scope" {
@@ -550,7 +660,7 @@ func collectAuditCandidateFiles(
 				continue
 			}
 		}
-		if scopeMode == "docs-clarity" && !skills.IsUserFacingDocPath(rel, customDocGlobs, caseInsensitive) {
+		if isDocsClarity && !skills.IsUserFacingDocPath(rel, customDocGlobs, caseInsensitive) {
 			continue
 		}
 		key := rel
@@ -749,10 +859,18 @@ func PrepareAudit(ctx context.Context, opts AuditPrepOptions) (*AuditPrepResult,
 	branch := strings.TrimSpace(opts.Branch)
 	if branch == "" {
 		brRes, brErr := gitutil.RunGit(ctx, gitToplevel, "symbolic-ref", "--short", "HEAD")
-		if brErr == nil && strings.TrimSpace(brRes.Stdout) != "" {
-			branch = strings.TrimSpace(brRes.Stdout)
-		} else {
-			branch = "HEAD"
+		if brErr != nil || strings.TrimSpace(brRes.Stdout) == "" {
+			return nil, &SweepPrepError{
+				Msg: "detached HEAD detected; pass --branch <name> to specify a branch explicitly",
+				Err: brErr,
+			}
+		}
+		branch = strings.TrimSpace(brRes.Stdout)
+	}
+	if err := sweepreceipt.ValidateBranchName(branch); err != nil {
+		return nil, &SweepPrepError{
+			Msg: prescreens.RedactSecretsInText(err.Error()),
+			Err: err,
 		}
 	}
 	headSHA := ""
@@ -771,6 +889,7 @@ func PrepareAudit(ctx context.Context, opts AuditPrepOptions) (*AuditPrepResult,
 		return nil, err
 	}
 
+	isDocsClarity := rubricKey == "docs-clarity"
 	scopeMode := "diff"
 	scopePatterns := []string{}
 	switch {
@@ -779,7 +898,7 @@ func PrepareAudit(ctx context.Context, opts AuditPrepOptions) (*AuditPrepResult,
 	case scopeSet:
 		scopeMode = "scope"
 		scopePatterns = append(scopePatterns, opts.ScopeGlobs...)
-	case rubricKey == "docs-clarity":
+	case isDocsClarity:
 		scopeMode = "docs-clarity"
 	}
 
@@ -792,6 +911,7 @@ func PrepareAudit(ctx context.Context, opts AuditPrepOptions) (*AuditPrepResult,
 		repoSubpath,
 		effectiveBase,
 		scopeMode,
+		isDocsClarity,
 		scopePatterns,
 		exemptPatterns,
 		cfg.Bar.DocsClarityAuditPaths,
@@ -840,7 +960,7 @@ func PrepareAudit(ctx context.Context, opts AuditPrepOptions) (*AuditPrepResult,
 	if resolveOpts.HomeDir == "" {
 		resolveOpts.HomeDir = resolvedHome
 	}
-	session, sessionPath, err := sweepreceipt.UpsertAuditSession(ctx, root, resolveOpts, sweepreceipt.AuditSession{
+	session, sessionPath, err := sweepreceipt.UpsertAuditSession(ctx, root, cfg.Mode, resolveOpts, sweepreceipt.AuditSession{
 		Branch:        branch,
 		BaseRef:       effectiveBase,
 		HeadSHA:       headSHA,
@@ -859,19 +979,7 @@ func PrepareAudit(ctx context.Context, opts AuditPrepOptions) (*AuditPrepResult,
 		}
 	}
 
-	pending, carried, clean, findingsCount := 0, 0, 0, 0
-	for _, l := range session.Lanes {
-		switch l.Status {
-		case sweepreceipt.AuditLaneStatusPending:
-			pending++
-		case sweepreceipt.AuditLaneStatusCarriedForward:
-			carried++
-		case sweepreceipt.AuditLaneStatusClean:
-			clean++
-		case sweepreceipt.AuditLaneStatusFindings:
-			findingsCount++
-		}
-	}
+	pending, carried, clean, findingsCount, _ := sweepreceipt.CountAuditLaneStatuses(session.Lanes)
 
 	res := &AuditPrepResult{
 		OK:                  true,
@@ -897,8 +1005,8 @@ func PrepareAudit(ctx context.Context, opts AuditPrepOptions) (*AuditPrepResult,
 		Lanes:               session.Lanes,
 	}
 
-	if rubricKey == "docs-clarity" && scopeMode == "docs-clarity" {
-		res.BundleMarkdown = RenderDocsClarityBlindBundle(root, candidates, rubricText)
+	if isDocsClarity {
+		res.BundleMarkdown = RenderDocsClarityAuditBundle(root, res, rubricText)
 	} else {
 		res.BundleMarkdown = RenderAuditBundle(res, rubricText, specMarkdown)
 	}

@@ -137,11 +137,15 @@ func writeAuditSessionFile(fullPath string, session *AuditSession) error {
 func UpsertAuditSession(
 	ctx context.Context,
 	repoRoot string,
+	mode string,
 	resolveOpts config.ResolveOptions,
 	input AuditSession,
 ) (*AuditSession, string, error) {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if mode == config.ModeExcluded {
+		return nil, "", newReceiptError("directory is excluded by user config (projectless.exclude_paths)")
 	}
 	if len(input.Lanes) > maxAuditLanes {
 		return nil, "", newReceiptError("audit session has %d lanes, exceeding maximum of %d", len(input.Lanes), maxAuditLanes)
@@ -154,7 +158,7 @@ func UpsertAuditSession(
 		return nil, "", err
 	}
 
-	loc, err := resolveStoreLocation(repoRoot, resolveOpts)
+	loc, _, err := resolveStoreLocationForMode(repoRoot, mode, resolveOpts)
 	if err != nil {
 		return nil, "", err
 	}
@@ -286,8 +290,11 @@ func UpsertAuditSession(
 
 // LoadAuditSession reads a single branch/rubric audit session without creating
 // directories on disk.
-func LoadAuditSession(repoRoot, branch, rubricKey string, resolveOpts config.ResolveOptions) (*AuditSession, string, bool, error) {
-	loc, err := resolveStoreLocation(repoRoot, resolveOpts)
+func LoadAuditSession(repoRoot, mode, branch, rubricKey string, resolveOpts config.ResolveOptions) (*AuditSession, string, bool, error) {
+	if mode == config.ModeExcluded {
+		return nil, "", false, nil
+	}
+	loc, _, err := resolveStoreLocationForMode(repoRoot, mode, resolveOpts)
 	if err != nil {
 		return nil, "", false, err
 	}
@@ -305,12 +312,15 @@ func LoadAuditSession(repoRoot, branch, rubricKey string, resolveOpts config.Res
 // ListBranchAuditSessions loads all `<branchKey>--*.json` sessions sorted
 // deterministically by RubricKey. Returns empty slices when the store or
 // matching sessions do not exist.
-func ListBranchAuditSessions(repoRoot, branch string, resolveOpts config.ResolveOptions) ([]*AuditSession, []string, error) {
+func ListBranchAuditSessions(repoRoot, mode, branch string, resolveOpts config.ResolveOptions) ([]*AuditSession, []string, error) {
+	if mode == config.ModeExcluded {
+		return []*AuditSession{}, []string{}, nil
+	}
 	branchKey, err := SpecBranchKey(branch)
 	if err != nil {
 		return nil, nil, err
 	}
-	loc, err := resolveStoreLocation(repoRoot, resolveOpts)
+	loc, _, err := resolveStoreLocationForMode(repoRoot, mode, resolveOpts)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -388,13 +398,23 @@ func ClearAuditSessions(ctx context.Context, repoRoot string, opts AuditClearOpt
 		mode = config.ModeGlobal
 	}
 
-	if _, statErr := os.Stat(auditsDir); errors.Is(statErr, os.ErrNotExist) {
-		return &AuditClearResult{
-			OK:           true,
-			Mode:         mode,
-			DryRun:       opts.DryRun,
-			RemovedPaths: []string{},
-		}, nil
+	dirInfo, statErr := os.Lstat(auditsDir)
+	if statErr != nil {
+		if errors.Is(statErr, os.ErrNotExist) {
+			return &AuditClearResult{
+				OK:           true,
+				Mode:         mode,
+				DryRun:       opts.DryRun,
+				RemovedPaths: []string{},
+			}, nil
+		}
+		return nil, wrapReceiptError(statErr, "unable to inspect audit store %s: %s", prescreens.RedactSecretsInText(auditsDir), prescreens.RedactSecretsInText(statErr.Error()))
+	}
+	if fsutil.IsInfoSymlinkOrJunction(dirInfo) {
+		return nil, newReceiptError("refusing to clear symlink or junction audit store at %s", prescreens.RedactSecretsInText(auditsDir))
+	}
+	if !dirInfo.IsDir() {
+		return nil, newReceiptError("audit store path %s is not a directory", prescreens.RedactSecretsInText(auditsDir))
 	}
 
 	unlock, err := acquireLockAt(ctx, auditsDir, auditLockFileName, "audit store lock", time.Now)
@@ -448,34 +468,35 @@ func ClearAuditSessions(ctx context.Context, repoRoot string, opts AuditClearOpt
 		if perr != nil {
 			return nil, perr
 		}
-		if info, serr := os.Lstat(targetPath); serr == nil {
-			if info.Mode()&os.ModeSymlink != 0 {
-				return nil, newReceiptError("refusing to remove symlink at %s", prescreens.RedactSecretsInText(targetPath))
-			}
-			targets = append(targets, targetPath)
-		} else if !errors.Is(serr, os.ErrNotExist) {
-			return nil, wrapReceiptError(serr, "unable to stat audit session %s: %s", prescreens.RedactSecretsInText(targetPath), prescreens.RedactSecretsInText(serr.Error()))
-		}
+		targets = []string{targetPath}
 	}
 
 	removed := make([]string, 0, len(targets))
 	for _, target := range targets {
-		info, serr := os.Lstat(target)
-		if errors.Is(serr, os.ErrNotExist) {
+		if opts.DryRun {
+			info, serr := os.Lstat(target)
+			if errors.Is(serr, os.ErrNotExist) {
+				continue
+			}
+			if serr != nil {
+				return nil, wrapReceiptError(serr, "unable to stat audit session %s: %s", prescreens.RedactSecretsInText(target), prescreens.RedactSecretsInText(serr.Error()))
+			}
+			if fsutil.IsInfoSymlinkOrJunction(info) {
+				return nil, newReceiptError("refusing to remove symlink or junction at %s", prescreens.RedactSecretsInText(target))
+			}
+			if !info.Mode().IsRegular() {
+				return nil, newReceiptError("refusing to remove non-regular audit session at %s", prescreens.RedactSecretsInText(target))
+			}
+			removed = append(removed, target)
 			continue
 		}
-		if serr != nil {
-			return nil, wrapReceiptError(serr, "unable to stat audit session %s: %s", prescreens.RedactSecretsInText(target), prescreens.RedactSecretsInText(serr.Error()))
+		_, didRemove, rmErr := fsutil.RemoveFileNoFollow(target)
+		if rmErr != nil {
+			return nil, wrapReceiptError(rmErr, "unable to remove audit session %s: %s", prescreens.RedactSecretsInText(target), prescreens.RedactSecretsInText(rmErr.Error()))
 		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return nil, newReceiptError("refusing to remove symlink at %s", prescreens.RedactSecretsInText(target))
+		if didRemove {
+			removed = append(removed, target)
 		}
-		if !opts.DryRun {
-			if rmErr := os.Remove(target); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-				return nil, wrapReceiptError(rmErr, "unable to remove audit session %s: %s", prescreens.RedactSecretsInText(target), prescreens.RedactSecretsInText(rmErr.Error()))
-			}
-		}
-		removed = append(removed, target)
 	}
 
 	return &AuditClearResult{

@@ -409,3 +409,219 @@ func TestPrepareSweepDocsClaritySiblingBundleForceAndLightProfile(t *testing.T) 
 		t.Fatalf("expected light profile to default docs_clarity_audit_mode=off, got enabled=%v required=%v", repLight.DocsClarityAuditEnabled, repLight.DocsClarityAuditRequired)
 	}
 }
+
+func TestPrepareAuditDocsClarityBaselineAndScopeCarryForward(t *testing.T) {
+	t.Parallel()
+	home, repo := initProjectRepo(t, t.TempDir(), nil)
+	ctx := context.Background()
+
+	writeFile(t, filepath.Join(repo, "README.md"), "# Demo\nREADME_CONTENT_V1.\n")
+	writeFile(t, filepath.Join(repo, "site", "src", "content", "docs", "guides", "start.md"), "# Start\nSTART_CONTENT_V1.\n")
+	writeFile(t, filepath.Join(repo, "internal", "app", "secret.go"), "package app\nfunc SecretCodeMarker() {}\n")
+	writeFile(t, filepath.Join(repo, "docs", "internal.md"), "# Internal\nINTERNAL_DOC_MARKER.\n")
+	initGitMainAndBranch(t, repo, "initial", "feat/dc-baseline")
+
+	resolvedCfg, err := config.ResolveWithSources(ctx, repo, config.LoadOptions{HomeDir: home})
+	if err != nil {
+		t.Fatalf("ResolveWithSources: %v", err)
+	}
+	if _, err := sweepreceipt.SaveBranchSpec(ctx, repo, resolvedCfg.Config, "feat/dc-baseline", validTestSpec("SPEC_LEAK_MARKER"), sweepreceipt.SaveSpecOptions{
+		Reason:      "v1",
+		AgentID:     "arch-1",
+		ResolveOpts: config.ResolveOptions{HomeDir: home},
+	}); err != nil {
+		t.Fatalf("SaveBranchSpec: %v", err)
+	}
+
+	// --baseline must still enforce IsUserFacingDocPath and exclude Go/internal docs.
+	rBase, err := PrepareAudit(ctx, AuditPrepOptions{
+		RepoRoot:    repo,
+		Rubric:      "docs-clarity",
+		Baseline:    true,
+		MaxBytes:    1,
+		ResolveOpts: config.ResolveOptions{HomeDir: home},
+	})
+	if err != nil {
+		t.Fatalf("PrepareAudit(docs-clarity, --baseline): %v", err)
+	}
+	if rBase.ScopeMode != "baseline" {
+		t.Fatalf("ScopeMode = %q, want baseline", rBase.ScopeMode)
+	}
+	if rBase.TotalLanes != 2 {
+		t.Fatalf("expected 2 user-facing doc lanes, got %d (%+v)", rBase.TotalLanes, rBase.Lanes)
+	}
+	for _, forbidden := range []string{"internal/app/secret.go", "SecretCodeMarker", "docs/internal.md", "INTERNAL_DOC_MARKER", "SPEC_LEAK_MARKER", "diff --git"} {
+		if strings.Contains(rBase.BundleMarkdown, forbidden) {
+			t.Fatalf("docs-clarity --baseline leaked %q:\n%s", forbidden, rBase.BundleMarkdown)
+		}
+	}
+
+	// --scope "**/*" must also exclude Go/internal docs.
+	rScope, err := PrepareAudit(ctx, AuditPrepOptions{
+		RepoRoot:    repo,
+		Rubric:      "docs-clarity",
+		ScopeGlobs:  []string{"**/*"},
+		MaxBytes:    1,
+		ResolveOpts: config.ResolveOptions{HomeDir: home},
+	})
+	if err != nil {
+		t.Fatalf("PrepareAudit(docs-clarity, --scope): %v", err)
+	}
+	if rScope.ScopeMode != "scope" || rScope.TotalLanes != 2 {
+		t.Fatalf("unexpected docs-clarity --scope result: mode=%q lanes=%d", rScope.ScopeMode, rScope.TotalLanes)
+	}
+	for _, forbidden := range []string{"internal/app/secret.go", "SecretCodeMarker", "docs/internal.md", "INTERNAL_DOC_MARKER", "SPEC_LEAK_MARKER"} {
+		if strings.Contains(rScope.BundleMarkdown, forbidden) {
+			t.Fatalf("docs-clarity --scope leaked %q:\n%s", forbidden, rScope.BundleMarkdown)
+		}
+	}
+
+	// Stamp README.md lane clean, edit start.md, re-prep Round 2 -> carried_forward lane omits doc content.
+	var readmeLane string
+	for _, l := range rBase.Lanes {
+		if slices.Contains(l.Files, "README.md") {
+			readmeLane = l.LaneID
+			break
+		}
+	}
+	if readmeLane == "" {
+		t.Fatalf("could not find README.md lane in %+v", rBase.Lanes)
+	}
+	if _, err := sweepreceipt.StampAuditLane(ctx, repo, resolvedCfg, sweepreceipt.AuditStampOptions{
+		Branch:      "feat/dc-baseline",
+		Rubric:      "docs-clarity",
+		RubricKey:   "docs-clarity",
+		LaneID:      readmeLane,
+		AgentID:     "auditor-1",
+		LoadedSkill: "auditor",
+		Findings:    0,
+		HomeDir:     home,
+	}); err != nil {
+		t.Fatalf("StampAuditLane: %v", err)
+	}
+	writeFile(t, filepath.Join(repo, "site", "src", "content", "docs", "guides", "start.md"), "# Start\nSTART_CONTENT_V2.\n")
+	runGitTest(t, repo, "add", "--", "site/src/content/docs/guides/start.md")
+	runGitTest(t, repo, "commit", "-m", "update start guide")
+
+	r2, err := PrepareAudit(ctx, AuditPrepOptions{
+		RepoRoot:    repo,
+		Rubric:      "docs-clarity",
+		Baseline:    true,
+		MaxBytes:    1,
+		ResolveOpts: config.ResolveOptions{HomeDir: home},
+	})
+	if err != nil {
+		t.Fatalf("PrepareAudit r2: %v", err)
+	}
+	if r2.CarriedForwardLanes != 1 || r2.PendingLanes != 1 {
+		t.Fatalf("expected 1 carried_forward and 1 pending, got carried=%d pending=%d", r2.CarriedForwardLanes, r2.PendingLanes)
+	}
+	if strings.Contains(r2.BundleMarkdown, "README_CONTENT_V1.") {
+		t.Fatalf("expected carried_forward lane doc content to be omitted in Round 2 bundle:\n%s", r2.BundleMarkdown)
+	}
+	if !strings.Contains(r2.BundleMarkdown, "carried_forward") || !strings.Contains(r2.BundleMarkdown, "START_CONTENT_V2.") {
+		t.Fatalf("expected carried_forward row and pending lane doc content in Round 2 bundle:\n%s", r2.BundleMarkdown)
+	}
+	for _, forbidden := range []string{"**Base:**", "**HEAD:**", "**Spec SHA-256:**", "SPEC_LEAK_MARKER"} {
+		if strings.Contains(r2.BundleMarkdown, forbidden) {
+			t.Fatalf("blind docs-clarity bundle leaked forbidden metadata %q:\n%s", forbidden, r2.BundleMarkdown)
+		}
+	}
+}
+
+func TestPrepareAuditDetachedHEADAndInvalidBranch(t *testing.T) {
+	t.Parallel()
+	home, repo := initProjectRepo(t, t.TempDir(), nil)
+	ctx := context.Background()
+
+	writeFile(t, filepath.Join(repo, "README.md"), "# Detached\n")
+	initGitMainAndBranch(t, repo, "initial", "feat/detached")
+	runGitTest(t, repo, "checkout", "--detach", "HEAD")
+
+	_, err := PrepareAudit(ctx, AuditPrepOptions{
+		RepoRoot:    repo,
+		Rubric:      "docs-clarity",
+		Baseline:    true,
+		ResolveOpts: config.ResolveOptions{HomeDir: home},
+	})
+	if err == nil || !strings.Contains(err.Error(), "detached HEAD detected; pass --branch <name> to specify a branch explicitly") {
+		t.Fatalf("detached HEAD err = %v, want exact detached HEAD message", err)
+	}
+
+	// Explicit valid --branch succeeds on detached HEAD.
+	res, err := PrepareAudit(ctx, AuditPrepOptions{
+		RepoRoot:    repo,
+		Rubric:      "docs-clarity",
+		Baseline:    true,
+		Branch:      "feat/explicit",
+		ResolveOpts: config.ResolveOptions{HomeDir: home},
+	})
+	if err != nil {
+		t.Fatalf("PrepareAudit with explicit --branch failed: %v", err)
+	}
+	if res.Branch != "feat/explicit" {
+		t.Fatalf("res.Branch = %q, want feat/explicit", res.Branch)
+	}
+
+	// Invalid --branch fails validation.
+	if _, err := PrepareAudit(ctx, AuditPrepOptions{
+		RepoRoot:    repo,
+		Rubric:      "docs-clarity",
+		Baseline:    true,
+		Branch:      "../bad",
+		ResolveOpts: config.ResolveOptions{HomeDir: home},
+	}); err == nil {
+		t.Fatal("expected error for invalid --branch")
+	}
+}
+
+func TestAuditPathContainmentAndGitMetadataRejection(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	outside := t.TempDir()
+
+	writeFile(t, filepath.Join(root, "README.md"), "SAFE_DOC_CONTENT")
+	writeFile(t, filepath.Join(root, ".git", "config"), "GIT_CONFIG_SECRET")
+	writeFile(t, filepath.Join(root, "sub", ".git", "HEAD"), "SUB_GIT_HEAD_SECRET")
+	writeFile(t, filepath.Join(outside, "escape.md"), "OUTSIDE_SECRET")
+
+	rejected := []string{
+		"",
+		"../escape.md",
+		"/etc/passwd",
+		`C:\Windows\win.ini`,
+		".git/config",
+		".GIT/config",
+		`sub\.git\HEAD`,
+		"sub/.git",
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(filepath.Join(outside, "escape.md"), filepath.Join(root, "leaf-link.md")); err == nil {
+			rejected = append(rejected, "leaf-link.md")
+		}
+		if err := os.Symlink(outside, filepath.Join(root, "parent-link")); err == nil {
+			rejected = append(rejected, "parent-link/escape.md")
+		}
+	}
+
+	for _, rel := range rejected {
+		if content, ok := readSafeAuditFile(root, rel); ok {
+			t.Errorf("readSafeAuditFile(%q) succeeded with %q, want reject", rel, content)
+		}
+	}
+
+	content, ok := readSafeAuditFile(root, "README.md")
+	if !ok || content != "SAFE_DOC_CONTENT" {
+		t.Fatalf("readSafeAuditFile(README.md) = (%q, %v), want (SAFE_DOC_CONTENT, true)", content, ok)
+	}
+
+	bundle := RenderDocsClarityBlindBundle(root, append([]string{"README.md"}, rejected...), "# Rubric")
+	if !strings.Contains(bundle, "SAFE_DOC_CONTENT") {
+		t.Fatalf("expected README.md in blind bundle:\n%s", bundle)
+	}
+	for _, forbidden := range []string{"GIT_CONFIG_SECRET", "SUB_GIT_HEAD_SECRET", "OUTSIDE_SECRET", "/etc/passwd", ".git/config", `sub\.git\HEAD`, "win.ini"} {
+		if strings.Contains(bundle, forbidden) {
+			t.Errorf("RenderDocsClarityBlindBundle leaked %q:\n%s", forbidden, bundle)
+		}
+	}
+}
