@@ -1512,32 +1512,31 @@ type PresetOrDomainsMatchOptions struct {
 
 // PresetMatchResult is the structured result returned by MatchSkillsForPresetOrDomains.
 type PresetMatchResult struct {
-	OK                           bool                             `json:"ok"`
-	Mode                         string                           `json:"mode"` // "preset" | "domains"
-	Preset                       string                           `json:"preset,omitempty"`
-	PresetDescription            string                           `json:"preset_description,omitempty"`
-	Mutating                     bool                             `json:"mutating,omitempty"`
-	Phases                       []SwarmPresetPhase               `json:"phases"`
-	ExecutionNotes               []string                         `json:"execution_notes"`
-	SingleAgentNotes             string                           `json:"single_agent_notes,omitempty"`
-	DetectedStackDomains         []string                         `json:"detected_stack_domains"`
-	Limit                        int                              `json:"limit"`
-	HarnessesScanned             []string                         `json:"harnesses_scanned"`
-	Warnings                     []string                         `json:"warnings"`
-	CoordinatorRecommendation    *CoordinatorRecommendation       `json:"coordinator_recommendation,omitempty"`
-	CoordinatorModelRouting      string                           `json:"coordinator_model_routing,omitempty"`
-	CoordinatorAckPause          string                           `json:"coordinator_ack_pause,omitempty"`
-	Domains                      []DomainSkillMatchJSON           `json:"domains"`
-	UnmatchedDomains             []string                         `json:"unmatched_domains"`
-	RequireSpecialistSkills      bool                             `json:"require_specialist_skills"`
-	RecommendedSpecialistCatalog string                           `json:"recommended_specialist_catalog"`
-	PauseRequired                bool                             `json:"pause_required"`
-	OrchestrationMode            string                           `json:"orchestration_mode"`
-	TailorMissing                string                           `json:"tailor_missing"`
-	Storage                      string                           `json:"storage"`
-	MinMatchScore                float64                          `json:"min_match_score"`
-	TailorRequiredDomains        []TailorRequiredDomain           `json:"tailor_required_domains"`
-	TierMap                      map[string]config.HarnessTierMap `json:"tier_map,omitempty"`
+	OK                        bool                             `json:"ok"`
+	Mode                      string                           `json:"mode"` // "preset" | "domains"
+	Preset                    string                           `json:"preset,omitempty"`
+	PresetDescription         string                           `json:"preset_description,omitempty"`
+	Mutating                  bool                             `json:"mutating,omitempty"`
+	Phases                    []SwarmPresetPhase               `json:"phases"`
+	ExecutionNotes            []string                         `json:"execution_notes"`
+	SingleAgentNotes          string                           `json:"single_agent_notes,omitempty"`
+	DetectedStackDomains      []string                         `json:"detected_stack_domains"`
+	Limit                     int                              `json:"limit"`
+	HarnessesScanned          []string                         `json:"harnesses_scanned"`
+	Warnings                  []string                         `json:"warnings"`
+	CoordinatorRecommendation *CoordinatorRecommendation       `json:"coordinator_recommendation,omitempty"`
+	CoordinatorModelRouting   string                           `json:"coordinator_model_routing,omitempty"`
+	CoordinatorAckPause       string                           `json:"coordinator_ack_pause,omitempty"`
+	Domains                   []DomainSkillMatchJSON           `json:"domains"`
+	UnmatchedDomains          []string                         `json:"unmatched_domains"`
+	RequireSpecialistSkills   bool                             `json:"require_specialist_skills"`
+	PauseRequired             bool                             `json:"pause_required"`
+	OrchestrationMode         string                           `json:"orchestration_mode"`
+	TailorMissing             string                           `json:"tailor_missing"`
+	Storage                   string                           `json:"storage"`
+	MinMatchScore             float64                          `json:"min_match_score"`
+	TailorRequiredDomains     []TailorRequiredDomain           `json:"tailor_required_domains"`
+	TierMap                   map[string]config.HarnessTierMap `json:"tier_map,omitempty"`
 }
 
 // RedactedCopy returns a deep copy of PresetMatchResult with guaranteed non-nil slices.
@@ -1560,32 +1559,31 @@ func (r PresetMatchResult) RedactedCopy() PresetMatchResult {
 		coord = &cp
 	}
 	return PresetMatchResult{
-		OK:                           r.OK,
-		Mode:                         prescreens.RedactSecretsInText(r.Mode),
-		Preset:                       prescreens.RedactSecretsInText(r.Preset),
-		PresetDescription:            prescreens.RedactSecretsInText(r.PresetDescription),
-		Mutating:                     r.Mutating,
-		Phases:                       phases,
-		ExecutionNotes:               prescreens.RedactStringSlice(r.ExecutionNotes),
-		SingleAgentNotes:             prescreens.RedactSecretsInText(r.SingleAgentNotes),
-		DetectedStackDomains:         prescreens.RedactStringSlice(r.DetectedStackDomains),
-		Limit:                        r.Limit,
-		HarnessesScanned:             prescreens.RedactStringSlice(r.HarnessesScanned),
-		Warnings:                     prescreens.RedactStringSlice(r.Warnings),
-		CoordinatorRecommendation:    coord,
-		CoordinatorModelRouting:      prescreens.RedactSecretsInText(r.CoordinatorModelRouting),
-		CoordinatorAckPause:          prescreens.RedactSecretsInText(r.CoordinatorAckPause),
-		Domains:                      domains,
-		UnmatchedDomains:             prescreens.RedactStringSlice(r.UnmatchedDomains),
-		RequireSpecialistSkills:      r.RequireSpecialistSkills,
-		RecommendedSpecialistCatalog: prescreens.RedactSecretsInText(r.RecommendedSpecialistCatalog),
-		PauseRequired:                r.PauseRequired,
-		OrchestrationMode:            prescreens.RedactSecretsInText(r.OrchestrationMode),
-		TailorMissing:                prescreens.RedactSecretsInText(r.TailorMissing),
-		Storage:                      prescreens.RedactSecretsInText(r.Storage),
-		MinMatchScore:                r.MinMatchScore,
-		TailorRequiredDomains:        tailorReq,
-		TierMap:                      config.RedactedTierMap(r.TierMap),
+		OK:                        r.OK,
+		Mode:                      prescreens.RedactSecretsInText(r.Mode),
+		Preset:                    prescreens.RedactSecretsInText(r.Preset),
+		PresetDescription:         prescreens.RedactSecretsInText(r.PresetDescription),
+		Mutating:                  r.Mutating,
+		Phases:                    phases,
+		ExecutionNotes:            prescreens.RedactStringSlice(r.ExecutionNotes),
+		SingleAgentNotes:          prescreens.RedactSecretsInText(r.SingleAgentNotes),
+		DetectedStackDomains:      prescreens.RedactStringSlice(r.DetectedStackDomains),
+		Limit:                     r.Limit,
+		HarnessesScanned:          prescreens.RedactStringSlice(r.HarnessesScanned),
+		Warnings:                  prescreens.RedactStringSlice(r.Warnings),
+		CoordinatorRecommendation: coord,
+		CoordinatorModelRouting:   prescreens.RedactSecretsInText(r.CoordinatorModelRouting),
+		CoordinatorAckPause:       prescreens.RedactSecretsInText(r.CoordinatorAckPause),
+		Domains:                   domains,
+		UnmatchedDomains:          prescreens.RedactStringSlice(r.UnmatchedDomains),
+		RequireSpecialistSkills:   r.RequireSpecialistSkills,
+		PauseRequired:             r.PauseRequired,
+		OrchestrationMode:         prescreens.RedactSecretsInText(r.OrchestrationMode),
+		TailorMissing:             prescreens.RedactSecretsInText(r.TailorMissing),
+		Storage:                   prescreens.RedactSecretsInText(r.Storage),
+		MinMatchScore:             r.MinMatchScore,
+		TailorRequiredDomains:     tailorReq,
+		TierMap:                   config.RedactedTierMap(r.TierMap),
 	}
 }
 
@@ -1889,32 +1887,31 @@ func MatchSkillsForPresetOrDomains(
 	}
 
 	return PresetMatchResult{
-		OK:                           true,
-		Mode:                         modeLabel,
-		Preset:                       preset.Name,
-		PresetDescription:            preset.Description,
-		Mutating:                     preset.Mutating,
-		Phases:                       phases,
-		ExecutionNotes:               execNotes,
-		SingleAgentNotes:             singleAgentNotes,
-		DetectedStackDomains:         detectedStacks,
-		Limit:                        limit,
-		HarnessesScanned:             nonNilStrings(inventory.HarnessesScanned),
-		Warnings:                     redactRoutingStrings(warnings),
-		CoordinatorRecommendation:    rj.CoordinatorRecommendation,
-		CoordinatorModelRouting:      strings.TrimSpace(cfg.Specialists.CoordinatorModelRouting),
-		CoordinatorAckPause:          cfg.EffectiveCoordinatorAckPause(),
-		Domains:                      rj.Domains,
-		UnmatchedDomains:             rj.UnmatchedDomains,
-		RequireSpecialistSkills:      rj.RequireSpecialistSkills,
-		RecommendedSpecialistCatalog: rj.RecommendedSpecialistCatalog,
-		PauseRequired:                rj.PauseRequired,
-		OrchestrationMode:            rj.OrchestrationMode,
-		TailorMissing:                rj.TailorMissing,
-		Storage:                      rj.Storage,
-		MinMatchScore:                rj.MinMatchScore,
-		TailorRequiredDomains:        rj.TailorRequiredDomains,
-		TierMap:                      rj.TierMap,
+		OK:                        true,
+		Mode:                      modeLabel,
+		Preset:                    preset.Name,
+		PresetDescription:         preset.Description,
+		Mutating:                  preset.Mutating,
+		Phases:                    phases,
+		ExecutionNotes:            execNotes,
+		SingleAgentNotes:          singleAgentNotes,
+		DetectedStackDomains:      detectedStacks,
+		Limit:                     limit,
+		HarnessesScanned:          nonNilStrings(inventory.HarnessesScanned),
+		Warnings:                  redactRoutingStrings(warnings),
+		CoordinatorRecommendation: rj.CoordinatorRecommendation,
+		CoordinatorModelRouting:   strings.TrimSpace(cfg.Specialists.CoordinatorModelRouting),
+		CoordinatorAckPause:       cfg.EffectiveCoordinatorAckPause(),
+		Domains:                   rj.Domains,
+		UnmatchedDomains:          rj.UnmatchedDomains,
+		RequireSpecialistSkills:   rj.RequireSpecialistSkills,
+		PauseRequired:             rj.PauseRequired,
+		OrchestrationMode:         rj.OrchestrationMode,
+		TailorMissing:             rj.TailorMissing,
+		Storage:                   rj.Storage,
+		MinMatchScore:             rj.MinMatchScore,
+		TailorRequiredDomains:     rj.TailorRequiredDomains,
+		TierMap:                   rj.TierMap,
 	}, nil
 }
 

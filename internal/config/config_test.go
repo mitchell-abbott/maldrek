@@ -25,20 +25,17 @@ func TestDefaultConfigForProfiles(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
-		profile          string
-		orch             string
-		reqSpec          bool
-		delivery         string
-		parity           bool
-		noTestFigs       bool
-		maxFollowups     int
-		allowOvernight   bool
-		securityAudit    bool
-		performanceAudit bool
+		profile      string
+		orch         string
+		reqSpec      bool
+		delivery     string
+		parity       bool
+		noTestFigs   bool
+		maxFollowups int
 	}{
-		{"light", "auto", false, "direct-merge", false, false, 0, false, true, true},
-		{"standard", "auto", false, "pull-request", false, true, 0, false, true, true},
-		{"strict", "subagents", true, "pull-request", true, true, 2, false, true, true},
+		{"light", "auto", false, "direct-merge", false, false, 0},
+		{"standard", "auto", false, "pull-request", false, true, 0},
+		{"strict", "subagents", true, "pull-request", true, true, 2},
 	}
 
 	for _, tc := range cases {
@@ -58,6 +55,9 @@ func TestDefaultConfigForProfiles(t *testing.T) {
 			if cfg.Git.DeliveryMode != tc.delivery {
 				t.Errorf("Git.DeliveryMode = %q, want %q", cfg.Git.DeliveryMode, tc.delivery)
 			}
+			if cfg.Git.MergeStrategy != "squash" {
+				t.Errorf("Git.MergeStrategy = %q, want squash", cfg.Git.MergeStrategy)
+			}
 			if cfg.Git.PushPolicy != config.DefaultGitPushPolicy {
 				t.Errorf("Git.PushPolicy = %q, want %q", cfg.Git.PushPolicy, config.DefaultGitPushPolicy)
 			}
@@ -70,14 +70,11 @@ func TestDefaultConfigForProfiles(t *testing.T) {
 			if cfg.Hygiene.MaxFollowupsBeforeCheckin != tc.maxFollowups {
 				t.Errorf("MaxFollowupsBeforeCheckin = %d, want %d", cfg.Hygiene.MaxFollowupsBeforeCheckin, tc.maxFollowups)
 			}
-			if cfg.Hygiene.AllowOvernightLoops != tc.allowOvernight {
-				t.Errorf("AllowOvernightLoops = %v, want %v", cfg.Hygiene.AllowOvernightLoops, tc.allowOvernight)
+			if cfg.Bar.SecurityAuditMode != config.DefaultAuditMode {
+				t.Errorf("Bar.SecurityAuditMode = %q, want %q", cfg.Bar.SecurityAuditMode, config.DefaultAuditMode)
 			}
-			if cfg.Bar.SecurityAudit != tc.securityAudit {
-				t.Errorf("Bar.SecurityAudit = %v, want %v", cfg.Bar.SecurityAudit, tc.securityAudit)
-			}
-			if cfg.Bar.PerformanceAudit != tc.performanceAudit {
-				t.Errorf("Bar.PerformanceAudit = %v, want %v", cfg.Bar.PerformanceAudit, tc.performanceAudit)
+			if cfg.Bar.PerformanceAuditMode != config.DefaultAuditMode {
+				t.Errorf("Bar.PerformanceAuditMode = %q, want %q", cfg.Bar.PerformanceAuditMode, config.DefaultAuditMode)
 			}
 		})
 	}
@@ -134,8 +131,11 @@ command = ["go", "test", "./..."]
 	if res.Sources["hygiene.min_free_disk_gb"] != "shared" {
 		t.Errorf("source(min_free_disk_gb) = %q, want shared", res.Sources["hygiene.min_free_disk_gb"])
 	}
-	if cfg.Bar.SecurityAudit || cfg.Bar.PerformanceAudit {
-		t.Errorf("expected explicit false for security/performance audit, got sec=%v perf=%v", cfg.Bar.SecurityAudit, cfg.Bar.PerformanceAudit)
+	if cfg.Bar.SecurityAuditMode != "off" || cfg.Bar.PerformanceAuditMode != "off" {
+		t.Errorf("expected retired false security/performance audit to translate to off, got sec=%q perf=%q", cfg.Bar.SecurityAuditMode, cfg.Bar.PerformanceAuditMode)
+	}
+	if len(cfg.ConfigWarnings) != 0 {
+		t.Errorf("expected zero load-time warnings for retired keys, got %v", cfg.ConfigWarnings)
 	}
 	if len(cfg.Bar.ProtectedFiles) != 0 {
 		t.Errorf("expected explicit empty protected_files, got %v", cfg.Bar.ProtectedFiles)
@@ -204,13 +204,11 @@ allow_overnight_loops = true
 		cfg := res.Config
 		wantApplied := []string{
 			"orchestration_mode",
-			"recommended_specialist_catalog",
 			"git.push_policy",
 			"docs.timezone",
 			"docs.clock_format",
 			"hygiene.min_free_disk_gb",
 			"hygiene.disk_check_path",
-			"hygiene.allow_overnight_loops",
 		}
 		if !slices.Equal(cfg.LocalOverrides, wantApplied) {
 			t.Fatalf("LocalOverrides = %v, want %v", cfg.LocalOverrides, wantApplied)
@@ -220,8 +218,8 @@ allow_overnight_loops = true
 				t.Errorf("Sources[%q] = %q, want local", key, res.Sources[key])
 			}
 		}
-		if cfg.OrchestrationMode != "single-agent" || cfg.RecommendedSpecialistCatalog != "" {
-			t.Errorf("unexpected stewardkit local overrides: %q / %q", cfg.OrchestrationMode, cfg.RecommendedSpecialistCatalog)
+		if cfg.OrchestrationMode != "single-agent" {
+			t.Errorf("unexpected maldrek local override: %q", cfg.OrchestrationMode)
 		}
 		if cfg.Git.PushPolicy != "every-commit" {
 			t.Errorf("Git.PushPolicy = %q, want every-commit", cfg.Git.PushPolicy)
@@ -229,8 +227,11 @@ allow_overnight_loops = true
 		if cfg.Docs.Timezone != "UTC" || cfg.Docs.ClockFormat != "24h" {
 			t.Errorf("unexpected docs local overrides: %q / %q", cfg.Docs.Timezone, cfg.Docs.ClockFormat)
 		}
-		if cfg.Hygiene.MinFreeDiskGB != 12.0 || cfg.Hygiene.DiskCheckPath != "/tmp" || !cfg.Hygiene.AllowOvernightLoops {
+		if cfg.Hygiene.MinFreeDiskGB != 12.0 || cfg.Hygiene.DiskCheckPath != "/tmp" {
 			t.Errorf("unexpected hygiene local overrides: %+v", cfg.Hygiene)
+		}
+		if len(cfg.ConfigWarnings) != 0 {
+			t.Errorf("expected zero warnings for retired local keys, got %v", cfg.ConfigWarnings)
 		}
 	})
 
@@ -360,8 +361,8 @@ func TestGlobalAndExcludedModesAndUserConfigPrecedence(t *testing.T) {
 	opts.OrchestrationMode = strPtr("single-agent")
 	opts.RequireSpecialistSkills = boolPtr(true)
 	opts.DeliveryMode = strPtr("pull-request")
-	opts.SecurityAudit = boolPtr(false)
-	opts.PerformanceAudit = boolPtr(false)
+	opts.SecurityAuditMode = strPtr("off")
+	opts.PerformanceAuditMode = strPtr("off")
 	opts.Timezone = "America/New_York"
 	opts.ClockFormat = "24h"
 	opts.MinFreeDiskGB = 8.5
@@ -383,8 +384,8 @@ func TestGlobalAndExcludedModesAndUserConfigPrecedence(t *testing.T) {
 	if gCfg.Profile != "light" || gCfg.OrchestrationMode != "single-agent" || !gCfg.RequireSpecialistSkills {
 		t.Errorf("unexpected global config: profile=%q orch=%q req=%v", gCfg.Profile, gCfg.OrchestrationMode, gCfg.RequireSpecialistSkills)
 	}
-	if gCfg.Bar.SecurityAudit || gCfg.Bar.PerformanceAudit {
-		t.Errorf("expected Global Mode bar.security_audit/performance_audit from user config = false")
+	if gCfg.Bar.SecurityAuditMode != "off" || gCfg.Bar.PerformanceAuditMode != "off" {
+		t.Errorf("expected Global Mode bar.security_audit_mode/performance_audit_mode from user config = off, got %q / %q", gCfg.Bar.SecurityAuditMode, gCfg.Bar.PerformanceAuditMode)
 	}
 	if len(gCfg.Bar.ProtectedFiles) != 0 || len(gCfg.Bar.ExemptReviewFiles) != 0 {
 		t.Errorf("CFG-4 violation: Global Mode BarConfig must default ProtectedFiles/ExemptReviewFiles to [], got %v / %v",
@@ -600,13 +601,13 @@ profile = "strict"
 	if pCfg.Profile != "strict" {
 		t.Errorf("Profile = %q, want strict (user config must not weaken Project Mode)", pCfg.Profile)
 	}
-	// OD-1: Project Mode user fallback mirrors the 45-key local allowlist (including bar.security_audit / bar.performance_audit).
-	if pCfg.Bar.SecurityAudit || pCfg.Bar.PerformanceAudit {
-		t.Errorf("expected OD-1 user fallback for bar.security_audit/bar.performance_audit when omitted in shared")
+	// OD-1: Project Mode user fallback mirrors the 49-key local allowlist (including bar.security_audit_mode / bar.performance_audit_mode).
+	if pCfg.Bar.SecurityAuditMode != "off" || pCfg.Bar.PerformanceAuditMode != "off" {
+		t.Errorf("expected OD-1 user fallback for bar.security_audit_mode/bar.performance_audit_mode when omitted in shared")
 	}
-	if pRes.Sources["bar.security_audit"] != "user" || pRes.Sources["bar.performance_audit"] != "user" {
-		t.Errorf("expected user provenance for bar.security_audit/performance_audit, got %q / %q",
-			pRes.Sources["bar.security_audit"], pRes.Sources["bar.performance_audit"])
+	if pRes.Sources["bar.security_audit_mode"] != "user" || pRes.Sources["bar.performance_audit_mode"] != "user" {
+		t.Errorf("expected user provenance for bar.security_audit_mode/performance_audit_mode, got %q / %q",
+			pRes.Sources["bar.security_audit_mode"], pRes.Sources["bar.performance_audit_mode"])
 	}
 	// 7 allowlisted keys omitted in shared fall back to user config:
 	if pCfg.OrchestrationMode != "single-agent" || pRes.Sources["orchestration_mode"] != "user" {
@@ -1121,9 +1122,8 @@ func TestSerializationRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		orig.RecommendedSpecialistCatalog = "https://example.com/a<b>&\"c\"\\d"
 		orig.Tests.Command = []string{"go", "test", "-race", "./..."}
-		orig.Bar.SecurityAudit = false
+		orig.Bar.SecurityAuditMode = "off"
 
 		written, err := config.WriteConfig(repo, orig, full)
 		if err != nil {
@@ -1134,15 +1134,18 @@ func TestSerializationRoundTrip(t *testing.T) {
 			t.Fatalf("Load after WriteConfig(full=%v) failed: %v", full, err)
 		}
 		if loaded.Profile != orig.Profile ||
-			loaded.RecommendedSpecialistCatalog != orig.RecommendedSpecialistCatalog ||
-			loaded.Bar.SecurityAudit != orig.Bar.SecurityAudit ||
+			loaded.Bar.SecurityAuditMode != orig.Bar.SecurityAuditMode ||
 			loaded.Git.PushPolicy != orig.Git.PushPolicy ||
+			loaded.Git.MergeStrategy != "squash" ||
 			!slices.Equal(loaded.Tests.Command, orig.Tests.Command) {
 			t.Errorf("round-trip mismatch (full=%v): got %+v", full, loaded)
 		}
 		rawBytes, err := os.ReadFile(written)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if !strings.HasPrefix(string(rawBytes), "#:schema "+config.SchemaURLProject+"\n") {
+			t.Errorf("DumpConfig(full=%v) missing #:schema directive on line 1:\n%s", full, string(rawBytes))
 		}
 		hasPushPolicyLine := strings.Contains(string(rawBytes), "push_policy = ")
 		if full && !hasPushPolicyLine {
@@ -1177,7 +1180,6 @@ func TestSerializationRoundTrip(t *testing.T) {
 	opts.Profile = "strict"
 	opts.OrchestrationMode = strPtr("subagents")
 	opts.RequireSpecialistSkills = boolPtr(true)
-	opts.RecommendedSpecialistCatalog = strPtr("https://example.com/catalog")
 	opts.DeliveryMode = strPtr("pull-request")
 	opts.PushPolicy = strPtr("every-commit")
 	opts.BlockedStagedGlobs = []string{".env", "*.secret"}
@@ -1185,9 +1187,8 @@ func TestSerializationRoundTrip(t *testing.T) {
 	opts.MinFreeDiskGB = 10.5
 	opts.DiskCheckPath = "/var/tmp"
 	opts.MaxFollowupsBeforeCheckin = intPtr(3)
-	opts.AllowOvernightLoops = boolPtr(true)
-	opts.SecurityAudit = boolPtr(true)
-	opts.PerformanceAudit = boolPtr(false)
+	opts.SecurityAuditMode = strPtr("auto")
+	opts.PerformanceAuditMode = strPtr("off")
 	opts.Timezone = "Europe/London"
 	opts.ClockFormat = "24h"
 	opts.StateMode = "external"
@@ -1204,7 +1205,7 @@ func TestSerializationRoundTrip(t *testing.T) {
 	if err != nil || uc == nil {
 		t.Fatalf("LoadUserConfig failed: uc=%v err=%v", uc, err)
 	}
-	if uc.WK["profile"] != "strict" || uc.Git["push_policy"] != "every-commit" || uc.Docs["timezone"] != "Europe/London" || uc.Bar["performance_audit"] != false {
+	if uc.WK["profile"] != "strict" || uc.Git["push_policy"] != "every-commit" || uc.Docs["timezone"] != "Europe/London" || uc.Bar["performance_audit_mode"] != "off" {
 		t.Errorf("user config round-trip mismatch: %+v", uc.ToMap())
 	}
 	if !slices.Equal(uc.Projectless.ExcludePaths, []string{"~/tmp", "/opt/scratch"}) {
@@ -1223,8 +1224,6 @@ func TestDumpUserConfigRejectsEmptyAndInvalidFields(t *testing.T) {
 		{"empty timezone", func(o *config.UserConfigInitOptions) { o.Timezone = "" }},
 		{"empty clock_format", func(o *config.UserConfigInitOptions) { o.ClockFormat = "" }},
 		{"empty state_mode", func(o *config.UserConfigInitOptions) { o.StateMode = "" }},
-		{"zero schema_version", func(o *config.UserConfigInitOptions) { o.SchemaVersion = 0 }},
-		{"negative schema_version", func(o *config.UserConfigInitOptions) { o.SchemaVersion = -1 }},
 		{"invalid push_policy", func(o *config.UserConfigInitOptions) { o.PushPolicy = strPtr("invalid") }},
 	}
 
@@ -1509,14 +1508,11 @@ func TestSpecialistsConfigValidationPrecedenceAndUserConfig(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
-	// 1. Profile-aware [maldrek.specialists] defaults and empty catalog across all profiles.
+	// 1. Profile-aware [maldrek.specialists] defaults across all profiles.
 	for _, prof := range config.ValidProfiles {
 		cfg, err := config.DefaultConfigForProfile(prof)
 		if err != nil {
 			t.Fatalf("DefaultConfigForProfile(%q): %v", prof, err)
-		}
-		if cfg.RecommendedSpecialistCatalog != "" {
-			t.Errorf("profile %q RecommendedSpecialistCatalog = %q, want empty string", prof, cfg.RecommendedSpecialistCatalog)
 		}
 		wantSpec := config.DefaultSpecialistsConfigForProfile(prof)
 		if !cfg.Specialists.Equal(wantSpec) {
@@ -1534,9 +1530,8 @@ func TestSpecialistsConfigValidationPrecedenceAndUserConfig(t *testing.T) {
 			!strings.Contains(dumped, `min_match_score = 5.0`) ||
 			!strings.Contains(dumped, `ttl_days = 30`) ||
 			!strings.Contains(dumped, `installed_stale_days = 90`) ||
-			!strings.Contains(dumped, wantHandoffLine) ||
-			!strings.Contains(dumped, `recommended_specialist_catalog = ""`) {
-			t.Errorf("DumpConfig(%q) missing expected specialists/catalog fields:\n%s", prof, dumped)
+			!strings.Contains(dumped, wantHandoffLine) {
+			t.Errorf("DumpConfig(%q) missing expected specialists fields:\n%s", prof, dumped)
 		}
 	}
 
@@ -1697,8 +1692,8 @@ installed_stale_days = 0
 	if strings.Contains(ucTOML, "storage =") || strings.Contains(ucTOML, "repo_dir =") {
 		t.Errorf("DumpUserConfig must never emit repo-only storage/repo_dir:\n%s", ucTOML)
 	}
-	if !strings.Contains(ucTOML, "[maldrek.specialists]\n") || !strings.Contains(ucTOML, `recommended_specialist_catalog = ""`) {
-		t.Errorf("DumpUserConfig missing [maldrek.specialists] or empty catalog:\n%s", ucTOML)
+	if !strings.Contains(ucTOML, "[maldrek.specialists]\n") || !strings.HasPrefix(ucTOML, "#:schema "+config.SchemaURLUser+"\n") {
+		t.Errorf("DumpUserConfig missing [maldrek.specialists] or #:schema directive:\n%s", ucTOML)
 	}
 	if _, err := config.WriteUserConfig(ucPath, ucOpts); err != nil {
 		t.Fatalf("WriteUserConfig: %v", err)
@@ -1813,12 +1808,12 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BackfillProjectConfigTOML(legacy): %v", err)
 	}
-	if res.Action != "updated" || len(res.Changes) != 5 {
+	if res.Action != "updated" || len(res.Changes) != 7 {
 		t.Fatalf("unexpected backfill result: action=%q changes=%v", res.Action, res.Changes)
 	}
 	if !strings.Contains(res.Content, "# Header comment\r\n") ||
 		!strings.Contains(res.Content, "# recommended_specialist_catalog = \"https://github.com/msitarzewski/agency-agents\"\r\n") ||
-		!strings.Contains(res.Content, "recommended_specialist_catalog = \"\" # keep inline\r\n") ||
+		strings.Contains(res.Content, "\r\nrecommended_specialist_catalog = ") ||
 		!strings.Contains(res.Content, "\r\n[maldrek.hygiene]\r\nauto_clean_on_delivery = true\r\nreceipt_ttl_days = 14\r\nupdate_check = true\r\nupdate_check_ttl_hours = 24\r\n") ||
 		!strings.Contains(res.Content, "\r\n[maldrek.bar]\r\nsecurity_audit_mode = \"auto\"\r\nsecurity_audit_paths = []\r\nperformance_audit_mode = \"auto\"\r\nperformance_audit_paths = []\r\n") ||
 		!strings.Contains(res.Content, "\r\n[maldrek.specialists]\r\ntailor_missing = \"auto\"\r\nstorage = \"cache\"\r\nrepo_dir = \".maldrek/specialists\"\r\nmin_match_score = 5.0\r\nttl_days = 30\r\ninstalled_stale_days = 90\r\narchitect_handoff = \"auto\"\r\n") ||
@@ -1827,7 +1822,7 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 		strings.Contains(res.Content, "require_explicit_model") {
 		t.Errorf("CRLF/comments/bar/specialists/simplify backfill output unexpected:\n%q", res.Content)
 	}
-	if res.Config == nil || res.Config.RecommendedSpecialistCatalog != "" || !res.Config.Specialists.Equal(config.DefaultSpecialistsConfigForProfile("strict")) || !res.Config.Simplify.AutoSweep || !res.Config.Simplify.DedupPrescreen || res.Config.Simplify.MinLines != config.DefaultSimplifyMinLines {
+	if res.Config == nil || !res.Config.Specialists.Equal(config.DefaultSpecialistsConfigForProfile("strict")) || !res.Config.Simplify.AutoSweep || !res.Config.Simplify.DedupPrescreen || res.Config.Simplify.MinLines != config.DefaultSimplifyMinLines {
 		t.Errorf("validated Config mismatch: %+v", res.Config)
 	}
 
@@ -1865,8 +1860,8 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 	if resPartial.Action != "updated" {
 		t.Fatalf("partial action = %q, want updated", resPartial.Action)
 	}
-	if !strings.Contains(resPartial.Content, `recommended_specialist_catalog = "https://example.com/custom-catalog"`) {
-		t.Errorf("custom catalog was modified:\n%s", resPartial.Content)
+	if strings.Contains(resPartial.Content, `recommended_specialist_catalog = "https://example.com/custom-catalog"`) {
+		t.Errorf("retired catalog key should have been stripped:\n%s", resPartial.Content)
 	}
 	if !strings.Contains(resPartial.Content, "tailor_missing = \"prompt\" # custom mode\nstorage = \"repo\"\nrepo_dir = \".maldrek/specialists\"\nmin_match_score = 5.0\nttl_days = 30\ninstalled_stale_days = 90\narchitect_handoff = \"auto\"\n\n# Next table comment\n[maldrek.tests]\n") {
 		t.Errorf("partial table insertion did not preserve layout/comments:\n%s", resPartial.Content)
@@ -1900,7 +1895,7 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 	if strings.Contains(uRes.Content, "storage =") || strings.Contains(uRes.Content, "repo_dir =") {
 		t.Errorf("user config backfill inserted repo-only keys:\n%s", uRes.Content)
 	}
-	if !strings.Contains(uRes.Content, "recommended_specialist_catalog = \"\"\r\n") ||
+	if strings.Contains(uRes.Content, "recommended_specialist_catalog =") ||
 		!strings.Contains(uRes.Content, "\r\n[maldrek.git]\r\npush_policy = \"on-delivery\"\r\n") ||
 		!strings.Contains(uRes.Content, "\r\n[maldrek.specialists]\r\ntailor_missing = \"auto\"\r\nmin_match_score = 5.0\r\nttl_days = 30\r\ninstalled_stale_days = 90\r\n") {
 		t.Errorf("unexpected user backfill content:\n%q", uRes.Content)
@@ -2035,13 +2030,12 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 			t.Fatalf("quoted keys backfill failed: %v", err)
 		}
 		if resQuoted.Action != "updated" ||
-			resQuoted.Config.RecommendedSpecialistCatalog != "" ||
 			resQuoted.Config.Specialists.TailorMissing != "off" ||
 			resQuoted.Config.Specialists.Storage != "cache" {
 			t.Errorf("unexpected quoted keys result: cfg=%+v\n%s", resQuoted.Config, resQuoted.Content)
 		}
 
-		// 4. Root dotted key + legacy catalog AFTER specialists table (single-scan offset check when specInsertPos < catalogValStart).
+		// 4. Root dotted key + legacy catalog AFTER specialists table (single-scan offset check).
 		specBeforeCat := "[maldrek.specialists]\n" +
 			"tailor_missing = \"prompt\"\n" +
 			"\n" +
@@ -2053,7 +2047,6 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 			t.Fatalf("specialists-before-catalog failed: %v", err)
 		}
 		if resBefore.Action != "updated" ||
-			resBefore.Config.RecommendedSpecialistCatalog != "" ||
 			resBefore.Config.Specialists.TailorMissing != "prompt" ||
 			resBefore.Config.Specialists.TTLDays != 30 {
 			t.Errorf("unexpected specialists-before-catalog result: cfg=%+v\n%s", resBefore.Config, resBefore.Content)
@@ -2155,8 +2148,8 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 		if err != nil {
 			t.Fatalf("deep header + quoted keys backfill failed: %v", err)
 		}
-		if resPerf.Action != "updated" || resPerf.Config.RecommendedSpecialistCatalog != "" {
-			t.Errorf("unexpected perf backfill result: action=%q cat=%q", resPerf.Action, resPerf.Config.RecommendedSpecialistCatalog)
+		if resPerf.Action != "updated" || !strings.HasPrefix(resPerf.Content, "#:schema "+config.SchemaURLProject) {
+			t.Errorf("unexpected perf backfill result: action=%q", resPerf.Action)
 		}
 	})
 
@@ -2172,8 +2165,13 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 		if err != nil {
 			t.Fatalf("BackfillUserConfigTOML(missing git): %v", err)
 		}
-		if resMissing.Action != "updated" || len(resMissing.Changes) != 1 || resMissing.Changes[0] != "added [maldrek.git] section with defaults" {
-			t.Fatalf("missing git unexpected result: action=%q changes=%v", resMissing.Action, resMissing.Changes)
+		wantGitChanges := []string{
+			"removed retired key schema_version",
+			"set #:schema " + config.SchemaURLUser,
+			"added [maldrek.git] section with defaults",
+		}
+		if resMissing.Action != "updated" || !slices.Equal(resMissing.Changes, wantGitChanges) {
+			t.Fatalf("missing git unexpected result: action=%q changes=%v, want %v", resMissing.Action, resMissing.Changes, wantGitChanges)
 		}
 		if !strings.Contains(resMissing.Content, "\n[maldrek.git]\npush_policy = \"on-delivery\"\n") {
 			t.Errorf("missing git unexpected content:\n%s", resMissing.Content)
@@ -2199,8 +2197,13 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 		if err != nil {
 			t.Fatalf("BackfillUserConfigTOML(existing git): %v", err)
 		}
-		if resExisting.Action != "updated" || len(resExisting.Changes) != 1 || resExisting.Changes[0] != `added git.push_policy = "on-delivery"` {
-			t.Fatalf("existing git unexpected result: action=%q changes=%v", resExisting.Action, resExisting.Changes)
+		wantExistingChanges := []string{
+			"removed retired key schema_version",
+			"set #:schema " + config.SchemaURLUser,
+			`added git.push_policy = "on-delivery"`,
+		}
+		if resExisting.Action != "updated" || !slices.Equal(resExisting.Changes, wantExistingChanges) {
+			t.Fatalf("existing git unexpected result: action=%q changes=%v, want %v", resExisting.Action, resExisting.Changes, wantExistingChanges)
 		}
 		wantExistingSlice := "# Keep delivery preference\r\n" +
 			"delivery_mode = \"direct-merge\" # personal default\r\n" +
@@ -2221,8 +2224,12 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 		if err != nil {
 			t.Fatalf("BackfillUserConfigTOML(custom push_policy): %v", err)
 		}
-		if resCustom.Action != "unchanged" || len(resCustom.Changes) != 0 || resCustom.Content != customPPUser {
-			t.Errorf("custom push_policy should remain untouched: action=%q changes=%v", resCustom.Action, resCustom.Changes)
+		wantCustomChanges := []string{
+			"removed retired key schema_version",
+			"set #:schema " + config.SchemaURLUser,
+		}
+		if resCustom.Action != "updated" || !slices.Equal(resCustom.Changes, wantCustomChanges) || !strings.Contains(resCustom.Content, `push_policy = "every-commit"`) {
+			t.Errorf("custom push_policy should remain untouched: action=%q changes=%v, want %v", resCustom.Action, resCustom.Changes, wantCustomChanges)
 		}
 
 		// 4. Dotted key git.delivery_mode inside [maldrek] inserts dotted git.push_policy; inline git table fails closed.
@@ -2304,14 +2311,15 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 			t.Errorf("expected inline table error from ReplaceTOMLHarnessesWithAll, got: %v", err)
 		}
 
-		// 4. Literal, multiline basic, and multiline literal legacy recommended_specialist_catalog strings.
+		// 4. Literal, multiline basic, and multiline literal retired recommended_specialist_catalog strings are stripped.
+		legacyCat := "https://github.com/msitarzewski/agency-agents"
 		catalogVariants := []struct {
 			name string
 			val  string
 		}{
-			{"literal", "'" + config.LegacyDefaultSpecialistCatalog + "'"},
-			{"multiline_basic", "\"\"\"\n" + config.LegacyDefaultSpecialistCatalog + "\"\"\""},
-			{"multiline_literal", "'''\n" + config.LegacyDefaultSpecialistCatalog + "'''"},
+			{"literal", "'" + legacyCat + "'"},
+			{"multiline_basic", "\"\"\"\n" + legacyCat + "\"\"\""},
+			{"multiline_literal", "'''\n" + legacyCat + "'''"},
 		}
 		for _, tc := range catalogVariants {
 			in := "[maldrek]\nprofile = \"standard\"\nrecommended_specialist_catalog = " + tc.val + " # keep\n"
@@ -2319,8 +2327,8 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 			if err != nil {
 				t.Fatalf("BackfillProjectConfigTOML(%s): %v", tc.name, err)
 			}
-			if !strings.Contains(res.Content, "recommended_specialist_catalog = \"\" # keep\n") || res.Config.RecommendedSpecialistCatalog != "" {
-				t.Errorf("%s catalog variant unexpected:\n%s", tc.name, res.Content)
+			if strings.Contains(res.Content, "recommended_specialist_catalog =") {
+				t.Errorf("%s catalog variant not stripped:\n%s", tc.name, res.Content)
 			}
 		}
 	})
@@ -2764,8 +2772,13 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 			if err != nil {
 				t.Fatalf("BackfillProjectConfigTOML(%s): %v", tc.name, err)
 			}
-			if res.Action != "updated" || len(res.Changes) != 1 || res.Changes[0] != "added [maldrek.simplify] section with defaults" {
-				t.Fatalf("unexpected changes for %s: action=%q changes=%v", tc.name, res.Action, res.Changes)
+			wantChanges := []string{
+				"removed retired key schema_version",
+				"set #:schema " + config.SchemaURLProject,
+				"added [maldrek.simplify] section with defaults",
+			}
+			if res.Action != "updated" || !slices.Equal(res.Changes, wantChanges) {
+				t.Fatalf("unexpected changes for %s: action=%q changes=%v, want %v", tc.name, res.Action, res.Changes, wantChanges)
 			}
 			wantLines := fmt.Sprintf("auto_sweep = %t\ndedup_prescreen = %t\n", tc.wantDedup, tc.wantDedup)
 			if !strings.Contains(res.Content, "[maldrek.simplify]\n"+wantLines+"min_lines = 8\ntest_min_lines = 15\nmin_tokens = 50\nignore_globs = []\n") {
@@ -2792,8 +2805,13 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 			if err != nil {
 				t.Fatalf("BackfillUserConfigTOML(%s): %v", tc.name, err)
 			}
-			if res.Action != "updated" || len(res.Changes) != 1 {
-				t.Fatalf("unexpected user changes for %s: action=%q changes=%v", tc.name, res.Action, res.Changes)
+			wantUserChanges := []string{
+				"removed retired key schema_version",
+				"set #:schema " + config.SchemaURLUser,
+				"added [maldrek.simplify] section with defaults",
+			}
+			if res.Action != "updated" || !slices.Equal(res.Changes, wantUserChanges) {
+				t.Fatalf("unexpected user changes for %s: action=%q changes=%v, want %v", tc.name, res.Action, res.Changes, wantUserChanges)
 			}
 			if !strings.Contains(res.Content, "[maldrek.simplify]\nmin_lines = 8\ntest_min_lines = 15\nmin_tokens = 50\nignore_globs = []\n") ||
 				strings.Contains(res.Content, "auto_sweep =") ||
@@ -2851,7 +2869,7 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 		if err != nil {
 			t.Fatalf("BackfillProjectConfigTOML(partial simplify): %v", err)
 		}
-		if res.Action != "updated" || len(res.Changes) != 4 {
+		if res.Action != "updated" || len(res.Changes) != 5 {
 			t.Fatalf("unexpected partial changes: action=%q changes=%v", res.Action, res.Changes)
 		}
 		if !strings.Contains(res.Content, "min_lines = 12 # custom\r\nignore_globs = [\"vendor/**\"]\r\nauto_sweep = false\r\ndedup_prescreen = false\r\ntest_min_lines = 15\r\nmin_tokens = 50\r\n\r\n[maldrek.specialists]\r\n") {
@@ -2907,9 +2925,9 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 			t.Run("project_"+tc.profile, func(t *testing.T) {
 				eol := tc.eol
 				in := strings.Join([]string{
+					"#:schema " + config.SchemaURLProject,
 					"# Existing project config",
 					"[maldrek]",
-					"schema_version = 1",
 					`profile = "` + tc.profile + `"`,
 					"",
 					"[maldrek.hygiene]",
@@ -3035,8 +3053,12 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 				if err != nil {
 					t.Fatalf("user %s backfill failed: %v", tc.profile, err)
 				}
-				if res.Action != "unchanged" || len(res.Changes) != 0 || res.Content != in {
-					t.Errorf("user %s backfill must leave omitted profile-varying keys untouched: action=%q changes=%v", tc.profile, res.Action, res.Changes)
+				wantUserMig := []string{
+					"removed retired key schema_version",
+					"set #:schema " + config.SchemaURLUser,
+				}
+				if res.Action != "updated" || !slices.Equal(res.Changes, wantUserMig) {
+					t.Errorf("user %s backfill must leave omitted profile-varying keys untouched: action=%q changes=%v, want %v", tc.profile, res.Action, res.Changes, wantUserMig)
 				}
 			})
 		}
@@ -3082,7 +3104,6 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 			t.Fatalf("reversed order backfill failed: %v", err)
 		}
 		if res.Action != "updated" ||
-			res.Config.RecommendedSpecialistCatalog != "" ||
 			res.Config.Specialists.TailorMissing != "prompt" ||
 			res.Config.Specialists.TTLDays != 30 ||
 			res.Config.Simplify.MinLines != 9 ||
@@ -3132,18 +3153,7 @@ func TestBarAuditModeAndPathsConfigValidationPrecedenceAndBackfill(t *testing.T)
 			}
 		}
 
-		// Legacy bool = false harmonizes omitted/auto mode to "off".
-		b := config.DefaultBarConfig()
-		b.SecurityAudit = false
-		b.PerformanceAudit = false
-		if b.EffectiveSecurityAuditMode() != "off" || b.EffectiveSecurityAuditEnabled() {
-			t.Errorf("legacy security_audit=false did not harmonize to off")
-		}
-		if b.EffectivePerformanceAuditMode() != "off" || b.EffectivePerformanceAuditEnabled() {
-			t.Errorf("legacy performance_audit=false did not harmonize to off")
-		}
-
-		// Explicit mode = "off" overrides default bool = true.
+		// Explicit mode = "off" / "always" works directly.
 		b2 := config.DefaultBarConfig()
 		b2.SecurityAuditMode = "off"
 		b2.PerformanceAuditMode = "always"
@@ -3154,40 +3164,7 @@ func TestBarAuditModeAndPathsConfigValidationPrecedenceAndBackfill(t *testing.T)
 			t.Errorf("performance_audit_mode=always should enable performance audit")
 		}
 
-		// Validate() and DumpConfig harmonize bool=false + mode=""/"auto" to mode="off"
-		// so serialized configs never contain contradictory false + "auto".
-		b3 := config.DefaultBarConfig()
-		b3.SecurityAudit = false
-		b3.SecurityAuditMode = ""
-		b3.PerformanceAudit = false
-		b3.PerformanceAuditMode = "auto"
-		if err := b3.Validate(); err != nil {
-			t.Fatalf("BarConfig.Validate(false+auto): %v", err)
-		}
-		if b3.SecurityAuditMode != "off" || b3.PerformanceAuditMode != "off" {
-			t.Errorf("Validate() failed to harmonize audit modes to off: %+v", b3)
-		}
-
-		cfgDump, err := config.DefaultConfigForProfile("standard")
-		if err != nil {
-			t.Fatalf("DefaultConfigForProfile: %v", err)
-		}
-		cfgDump.Bar.SecurityAudit = false
-		cfgDump.Bar.SecurityAuditMode = "auto"
-		cfgDump.Bar.PerformanceAudit = false
-		cfgDump.Bar.PerformanceAuditMode = ""
-		dumped, err := config.DumpConfig(cfgDump, false)
-		if err != nil {
-			t.Fatalf("DumpConfig(false+auto): %v", err)
-		}
-		if !strings.Contains(dumped, `security_audit = false`) || !strings.Contains(dumped, `security_audit_mode = "off"`) || strings.Contains(dumped, `security_audit_mode = "auto"`) {
-			t.Errorf("DumpConfig emitted contradictory security_audit_mode:\n%s", dumped)
-		}
-		if !strings.Contains(dumped, `performance_audit = false`) || !strings.Contains(dumped, `performance_audit_mode = "off"`) || strings.Contains(dumped, `performance_audit_mode = "auto"`) {
-			t.Errorf("DumpConfig emitted contradictory performance_audit_mode:\n%s", dumped)
-		}
-
-		// Legacy TOML with security_audit = false and omitted security_audit_mode loads cleanly as "off".
+		// Legacy TOML with security_audit = false and omitted security_audit_mode loads silently as "off".
 		legacyRepo := t.TempDir()
 		legacyHome := t.TempDir()
 		writeTestFile(t, filepath.Join(legacyRepo, config.ConfigFilename),
@@ -3224,16 +3201,6 @@ func TestBarAuditModeAndPathsConfigValidationPrecedenceAndBackfill(t *testing.T)
 				name:    "invalid_performance_audit_mode",
 				barTOML: "performance_audit_mode = \"never\"\n",
 				wantSub: "bar.performance_audit_mode",
-			},
-			{
-				name:    "conflict_security_false_with_always",
-				barTOML: "security_audit = false\nsecurity_audit_mode = \"always\"\n",
-				wantSub: "conflicts",
-			},
-			{
-				name:    "conflict_performance_false_with_always",
-				barTOML: "performance_audit = false\nperformance_audit_mode = \"always\"\n",
-				wantSub: "conflicts",
 			},
 			{
 				name:    "security_paths_traversal",
@@ -3913,8 +3880,8 @@ func TestBarBlockedNewGlobs(t *testing.T) {
 		addSection("simplify", config.UserAllowedSimplifyKeys)
 		addSection("projectless", config.UserAllowedProjectlessKeys)
 
-		if len(expected) != 64 {
-			t.Fatalf("expected 64 UserAllowed*Keys total, got %d", len(expected))
+		if len(expected) != 59 {
+			t.Fatalf("expected 59 UserAllowed*Keys total, got %d", len(expected))
 		}
 		items := u.FlatItems()
 		got := make(map[string]bool, len(items))
@@ -4206,8 +4173,8 @@ func TestCrossLayerBarAuditConflictAndLocalOverridePrecedence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveWithSources failed: %v", err)
 	}
-	if !res.Config.Bar.SecurityAudit || res.Config.Bar.SecurityAuditMode != "always" {
-		t.Errorf("expected shared security_audit_mode=always to avoid user security_audit=false conflict, got %+v", res.Config.Bar)
+	if res.Config.Bar.SecurityAuditMode != "always" {
+		t.Errorf("expected shared security_audit_mode=always to win over retired user security_audit=false, got %+v", res.Config.Bar)
 	}
 	if res.Config.Workflow.StateMachine != "advisory" || res.Sources["workflow.state_machine"] != "local" {
 		t.Errorf("workflow.state_machine = %q (%q), want (advisory, local)", res.Config.Workflow.StateMachine, res.Sources["workflow.state_machine"])
@@ -4216,21 +4183,20 @@ func TestCrossLayerBarAuditConflictAndLocalOverridePrecedence(t *testing.T) {
 		t.Errorf("workflow.fix_verify_mode = %q (%q), want (off, user)", res.Config.Workflow.FixVerifyMode, res.Sources["workflow.fix_verify_mode"])
 	}
 
-	// 2. All cross-layer reconciliation pairings (local over shared, shared over user) for security & performance.
+	// 2. Retired bools are translated per-file before cross-layer precedence resolves canonical *_audit_mode.
 	pairCases := []struct {
 		name      string
 		lowerTOML string
 		upperTOML string
-		wantVal   bool
 		wantMode  string
 		field     string
 	}{
-		{"local_mode_always_over_shared_false_sec", "security_audit = false", `security_audit_mode = "always"`, true, "always", "sec"},
-		{"local_false_over_shared_mode_always_sec", `security_audit_mode = "always"`, "security_audit = false", false, "off", "sec"},
-		{"local_true_over_shared_mode_off_sec", `security_audit_mode = "off"`, "security_audit = true", true, "auto", "sec"},
-		{"local_mode_auto_over_shared_false_perf", "performance_audit = false", `performance_audit_mode = "auto"`, true, "auto", "perf"},
-		{"local_false_over_shared_mode_always_perf", `performance_audit_mode = "always"`, "performance_audit = false", false, "off", "perf"},
-		{"local_true_over_shared_mode_off_perf", `performance_audit_mode = "off"`, "performance_audit = true", true, "auto", "perf"},
+		{"local_mode_always_over_shared_false_sec", "security_audit = false", `security_audit_mode = "always"`, "always", "sec"},
+		{"local_false_over_shared_mode_always_sec", `security_audit_mode = "always"`, "security_audit = false", "off", "sec"},
+		{"local_true_over_shared_mode_off_sec", `security_audit_mode = "off"`, "security_audit = true", "off", "sec"},
+		{"local_mode_auto_over_shared_false_perf", "performance_audit = false", `performance_audit_mode = "auto"`, "auto", "perf"},
+		{"local_false_over_shared_mode_always_perf", `performance_audit_mode = "always"`, "performance_audit = false", "off", "perf"},
+		{"local_true_over_shared_mode_off_perf", `performance_audit_mode = "off"`, "performance_audit = true", "off", "perf"},
 	}
 	for _, tc := range pairCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -4249,34 +4215,20 @@ func TestCrossLayerBarAuditConflictAndLocalOverridePrecedence(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Load failed: %v", err)
 			}
+			if len(got.ConfigWarnings) != 0 {
+				t.Errorf("expected zero warnings for retired bools, got %v", got.ConfigWarnings)
+			}
 			if tc.field == "sec" {
-				if got.Bar.SecurityAudit != tc.wantVal || got.Bar.SecurityAuditMode != tc.wantMode {
-					t.Errorf("SecurityAudit=(%v,%q), want (%v,%q)", got.Bar.SecurityAudit, got.Bar.SecurityAuditMode, tc.wantVal, tc.wantMode)
+				if got.Bar.SecurityAuditMode != tc.wantMode {
+					t.Errorf("SecurityAuditMode=%q, want %q", got.Bar.SecurityAuditMode, tc.wantMode)
 				}
 			} else {
-				if got.Bar.PerformanceAudit != tc.wantVal || got.Bar.PerformanceAuditMode != tc.wantMode {
-					t.Errorf("PerformanceAudit=(%v,%q), want (%v,%q)", got.Bar.PerformanceAudit, got.Bar.PerformanceAuditMode, tc.wantVal, tc.wantMode)
+				if got.Bar.PerformanceAuditMode != tc.wantMode {
+					t.Errorf("PerformanceAuditMode=%q, want %q", got.Bar.PerformanceAuditMode, tc.wantMode)
 				}
 			}
 		})
 	}
-
-	// 3. Same-layer false + "always" still fails closed.
-	t.Run("same_layer_false_and_always_fails_closed", func(t *testing.T) {
-		t.Parallel()
-		bad := config.DefaultBarConfig()
-		bad.SecurityAudit = false
-		bad.SecurityAuditMode = "always"
-		if err := bad.Validate(); err == nil {
-			t.Fatal("expected BarConfig.Validate() to fail closed for same-layer security_audit=false + always")
-		}
-		badPerf := config.DefaultBarConfig()
-		badPerf.PerformanceAudit = false
-		badPerf.PerformanceAuditMode = "always"
-		if err := badPerf.Validate(); err == nil {
-			t.Fatal("expected BarConfig.Validate() to fail closed for same-layer performance_audit=false + always")
-		}
-	})
 }
 
 func TestConfigEffectiveHelpersAndValidateEnumField(t *testing.T) {

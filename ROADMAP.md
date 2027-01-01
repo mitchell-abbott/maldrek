@@ -43,9 +43,9 @@ Redesigned the front-door `README.md` into a crisp, low-friction guide and moved
 
 Lightweight TS/JS plugin adapters—starting with **OpenCode** (`.opencode/plugin/*.ts`), followed by Pi, Amp, and DeepSeek—that shell out directly to the compiled `maldrek` CLI binary for tool guards and session recovery after long chats compress earlier messages, installed and verified via `maldrek hooks harness`, alongside native `.devin/` path support for Devin Desktop (formerly Windsurf) and retiring archived Roo Code and legacy Gemini CLI.
 
-### Config Cleanup, Versioned TOML JSON Schemas, & Editor Autocomplete *(planned)*
+### Config Cleanup, Versioned TOML JSON Schemas, & Editor Autocomplete *(queued on `release/next`)*
 
-Removing redundant config keys with automatic backfill migration, defaulting `merge_strategy` to `squash`, and publishing major-versioned JSON Schemas hosted on `maldrek.dev` (`.maldrek.toml`, `.maldrek.local.toml`, and user `config.toml`) for live IDE autocomplete and validation (Taplo / Even Better TOML), added automatically on `maldrek init` and backfilled into existing configs via `maldrek sync --backfill-config` and `maldrek user-config backfill`.
+Removed 6 redundant config keys with silent tolerant loading and automatic-on-upgrade migration, defaulted `merge_strategy` to `squash`, and published major-versioned Draft 2020-12 JSON Schemas hosted on `maldrek.dev` (`.maldrek.toml`, `.maldrek.local.toml`, and user `config.toml`) for live IDE autocomplete and validation (Taplo / Even Better TOML), added automatically on `maldrek init` and backfilled into existing personal/local configs on upgrade and `.maldrek.toml` during plain `maldrek sync`.
 
 ### First-Class Iterative Blind Audits *(planned)*
 

@@ -721,8 +721,8 @@ func TestPrepareSweepAuditTriggersPrescreenEscalationAndToggles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load cfg: %v", err)
 	}
-	cfg.Bar.SecurityAudit = false
-	cfg.Bar.PerformanceAudit = false
+	cfg.Bar.SecurityAuditMode = "off"
+	cfg.Bar.PerformanceAuditMode = "off"
 	if _, err := config.WriteConfig(repo, cfg, false); err != nil {
 		t.Fatalf("write cfg: %v", err)
 	}
@@ -742,10 +742,10 @@ func TestPrepareSweepAuditTriggersPrescreenEscalationAndToggles(t *testing.T) {
 	if offRep.PerformanceAuditEnabled || offRep.PerformanceAuditRequired {
 		t.Errorf("expected performance audit disabled")
 	}
-	if !strings.Contains(offRep.BundleMarkdown, "**Security Audit Required:** disabled (`bar.security_audit_mode = \"off\"` / `bar.security_audit = false`)") {
+	if !strings.Contains(offRep.BundleMarkdown, "**Security Audit Required:** disabled (`bar.security_audit_mode = \"off\"`)") {
 		t.Errorf("missing disabled security audit banner")
 	}
-	if !strings.Contains(offRep.BundleMarkdown, "**Performance Audit Required:** disabled (`bar.performance_audit_mode = \"off\"` / `bar.performance_audit = false`)") {
+	if !strings.Contains(offRep.BundleMarkdown, "**Performance Audit Required:** disabled (`bar.performance_audit_mode = \"off\"`)") {
 		t.Errorf("missing disabled performance audit banner")
 	}
 
@@ -3580,13 +3580,12 @@ func TestPrepareSweepTailoredSpecialistsLiveContextAndOverlay(t *testing.T) {
 		}
 
 		mixedSR := &skills.DiffSkillRouting{
-			OrchestrationMode:            "subagents",
-			RequireSpecialistSkills:      false,
-			TailorMissing:                "auto",
-			Storage:                      "repo",
-			PauseRequired:                true,
-			RecommendedSpecialistCatalog: "https://tok_secret@example.com/catalog",
-			UnmatchedDomains:             []string{"backend", "triage"},
+			OrchestrationMode:       "subagents",
+			RequireSpecialistSkills: false,
+			TailorMissing:           "auto",
+			Storage:                 "repo",
+			PauseRequired:           true,
+			UnmatchedDomains:        []string{"backend", "triage"},
 			Domains: []skills.DomainSkillMatch{
 				{Domain: "backend", Source: "tailor_required", TailorReason: "invalid_repo_skill"},
 				{Domain: "triage", Source: "tailor_required", TailorReason: "unmatched"},
@@ -5237,8 +5236,8 @@ func TestSweepPrepRequiredReviewPassesAndPendingReceipt(t *testing.T) {
 	_, repo := initProjectRepo(t, filepath.Join(tmp, "proj"), func(cfg *config.Config) {
 		cfg.Simplify.AutoSweep = true
 		cfg.Simplify.DedupPrescreen = true
-		cfg.Bar.SecurityAudit = true
-		cfg.Bar.PerformanceAudit = false
+		cfg.Bar.SecurityAuditMode = "auto"
+		cfg.Bar.PerformanceAuditMode = "off"
 	})
 
 	// Seed a base function on main so adding a near-identical clone on the feature
@@ -6943,10 +6942,10 @@ func TestPrepareSweepWave4AGates(t *testing.T) {
 		if !strings.Contains(zRep.BundleMarkdown, "Zero-Change Exit") {
 			t.Errorf("expected Zero-Change Exit notice in BundleMarkdown")
 		}
-		if !strings.Contains(zRep.BundleMarkdown, "**Security Audit Required:** disabled (`bar.security_audit_mode = \"off\"` / `bar.security_audit = false`)") {
+		if !strings.Contains(zRep.BundleMarkdown, "**Security Audit Required:** disabled (`bar.security_audit_mode = \"off\"`)") {
 			t.Errorf("expected updated disabled security audit banner in BundleMarkdown")
 		}
-		if !strings.Contains(zRep.BundleMarkdown, "**Performance Audit Required:** disabled (`bar.performance_audit_mode = \"off\"` / `bar.performance_audit = false`)") {
+		if !strings.Contains(zRep.BundleMarkdown, "**Performance Audit Required:** disabled (`bar.performance_audit_mode = \"off\"`)") {
 			t.Errorf("expected updated disabled performance audit banner in BundleMarkdown")
 		}
 		vRes, vErr := sweepreceipt.VerifyReceipt(ctx, zRepo, sweepreceipt.VerifyOptions{HomeDir: zHome})

@@ -7,8 +7,8 @@ recommended_model_tier: standard
 recommended_effort: medium
 maldrek_version: "3.0.2"
 stack_manifest_hash: "e6f0b100e6c94445ecd0ba8acdffee0959b9c773f057863da282373c2bcd4474"
-rules_hash: "9335660cdc21c59a6c652e9f74bf321f5f685a98c123fdccb98da80016ee7da4"
-generated_at: "2026-12-31T04:35:00Z"
+rules_hash: "7bdfa90b9b83601f3dbff3a75a2a7ba8d640b3f31351f59b91955d9a6e64c55c"
+generated_at: "2027-01-01T04:25:00Z"
 ---
 
 # Maldrek DevOps, CI/CD & Release Engineering Specialist (`devops`)
@@ -63,7 +63,7 @@ This specialist owns Maldrek's CI/CD pipelines, release automation, supply-chain
    - `update-homebrew` opens a PR on `mitchell-abbott/homebrew-tap` (`bump/maldrek-v<version>`), polls REST workflow runs and commit statuses (refusing to merge with zero observed checks when active workflows exist), squash-merges pinned to `EXPECTED_HEAD_SHA`, confirms `merged == true`, and deletes the tap bump branch.
 5. **Fail-Closed Distribution Installers & Deterministic Scaffolding**:
    - Both `install.sh` and `install.ps1` MUST validate `--repo` (`owner/name`, rejecting `.`/`..`), strict SemVer tags, HTTPS-only URLs and redirects, unique 64-hex SHA-256 digest verification before extraction, single top-level regular non-symlink binary extraction, and atomic staging into the target directory.
-   - Any deterministic workflow check or scaffolder logic belongs in compiled Go (`tools/*`, `internal/scaffoldci/`, `cmd/maldrek`), honoring the **Code-First Deterministic Skill Rule** and **Config-Matrix Parity Rule** (53-key `.maldrek.local.toml` / Project-Mode user allowlist incl. `bar.protected_files_mode` & `workflow.lead_delegation_mode`, 33 repo-locked keys incl. `hygiene.config_anti_tamper`, 64 user-level / 88 total schema keys, `architect_spec_missing` governed by `specialists.architect_provenance`, zero-halt `standard` defaults inherited automatically from `ProfileDefaults`, and branch-scoped `strict` protected-file approval in `<stateDir>/protected/<branchKey>.json`).
+   - Any deterministic workflow check or scaffolder logic belongs in compiled Go (`tools/*`, `internal/scaffoldci/`, `cmd/maldrek`), honoring the **Code-First Deterministic Skill Rule** and **Config-Matrix Parity Rule** (49-key `.maldrek.local.toml` / Project-Mode user allowlist incl. `bar.protected_files_mode` & `workflow.lead_delegation_mode`, 31 repo-locked keys incl. `hygiene.config_anti_tamper`, 59 user-level / 82 total schema keys, `architect_spec_missing` governed by `specialists.architect_provenance`, zero-halt `standard` defaults inherited automatically from `ProfileDefaults`, and branch-scoped `strict` protected-file approval in `<stateDir>/protected/<branchKey>.json`).
    - **Standalone Individual Commands Rule:** Execute every local agent shell command (`git`, `gh`, `maldrek`, `go`, build, test, lint) as a standalone single-command invocation — NEVER chain multiple commands with `&&`, `;`, `||`, multi-line shell scripts, `$(...)` subshells, or unnecessary variable expansions — so harness prefix-based auto-approval works seamlessly without re-prompting the user on every new chat.
    - **Never Monkey-Patch Dependency Lockfiles Rule:** NEVER hand-edit, patch, or fabricate hashes or entries in dependency lockfiles (`go.sum`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `Cargo.lock`, `uv.lock`, `poetry.lock`, `Pipfile.lock`, `Gemfile.lock`, `composer.lock`, `Package.resolved`, `pubspec.lock`, `mix.lock`, `flake.lock`, `packages.lock.json`, `gradle.lockfile`, etc.); always update or regenerate lockfiles exclusively via the ecosystem's canonical package manager command (`go mod tidy`, `npm install`, `pnpm install`, `yarn install`, `cargo update`, `uv lock`, `bundle install`, etc. — standing rule/review check only, zero blocking hook).
 6. **Whole-Class Sibling-Sink Sweep & `Sibling-Class Coverage Table` (Mandatory on Fix Rounds)**:

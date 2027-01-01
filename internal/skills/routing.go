@@ -1057,7 +1057,6 @@ func MatchSimplifySkills(
 
 type domainRoutingPolicy struct {
 	requireSkills    bool
-	catalog          string
 	mode             string
 	repoMode         string
 	specCfg          config.SpecialistsConfig
@@ -1070,14 +1069,12 @@ type domainRoutingPolicy struct {
 
 func resolveDomainRoutingPolicy(inventory *SkillsInventory, opts MatchFromPathsOptions) domainRoutingPolicy {
 	p := domainRoutingPolicy{
-		catalog: config.DefaultSpecialistCatalog,
 		mode:    "auto",
 		specCfg: config.DefaultSpecialistsConfig(),
 	}
 
 	if inventory != nil {
 		p.requireSkills = inventory.RequireSpecialistSkills
-		p.catalog = inventory.RecommendedSpecialistCatalog
 		if inventory.OrchestrationMode != "" {
 			p.mode = inventory.OrchestrationMode
 		}
@@ -1115,7 +1112,6 @@ func resolveDomainRoutingPolicy(inventory *SkillsInventory, opts MatchFromPathsO
 
 	if opts.Config != nil {
 		p.requireSkills = opts.Config.RequireSpecialistSkills
-		p.catalog = opts.Config.RecommendedSpecialistCatalog
 		if opts.Config.OrchestrationMode != "" {
 			p.mode = opts.Config.OrchestrationMode
 		}
@@ -1720,22 +1716,21 @@ func MatchSkillsForDomains(
 	)
 
 	return DiffSkillRouting{
-		Domains:                      domainMatches,
-		UnmatchedDomains:             unmatched,
-		RequireSpecialistSkills:      policy.requireSkills,
-		RecommendedSpecialistCatalog: policy.catalog,
-		PauseRequired:                pauseRequired,
-		BaseRef:                      cloneStringPtr(opts.BaseRef),
-		OrchestrationMode:            policy.mode,
-		TailorMissing:                policy.tailorMissing,
-		Storage:                      policy.effectiveStorage,
-		MinMatchScore:                policy.minMatchScore,
-		TailorRequiredDomains:        tailorRequired,
-		CoordinatorRecommendation:    coordRec,
-		CoordinatorModelRouting:      coordModelRouting,
-		CoordinatorAckPause:          policy.effectiveCfg.EffectiveCoordinatorAckPause(),
-		ModelFloorEnforcement:        policy.effectiveCfg.EffectiveModelFloorEnforcement(),
-		TierMap:                      filteredTierMap,
+		Domains:                   domainMatches,
+		UnmatchedDomains:          unmatched,
+		RequireSpecialistSkills:   policy.requireSkills,
+		PauseRequired:             pauseRequired,
+		BaseRef:                   cloneStringPtr(opts.BaseRef),
+		OrchestrationMode:         policy.mode,
+		TailorMissing:             policy.tailorMissing,
+		Storage:                   policy.effectiveStorage,
+		MinMatchScore:             policy.minMatchScore,
+		TailorRequiredDomains:     tailorRequired,
+		CoordinatorRecommendation: coordRec,
+		CoordinatorModelRouting:   coordModelRouting,
+		CoordinatorAckPause:       policy.effectiveCfg.EffectiveCoordinatorAckPause(),
+		ModelFloorEnforcement:     policy.effectiveCfg.EffectiveModelFloorEnforcement(),
+		TierMap:                   filteredTierMap,
 	}, nil
 }
 

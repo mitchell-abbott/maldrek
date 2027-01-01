@@ -1112,8 +1112,7 @@ func TestCLITerminalSanitizationAndUTF8TableAlignment(t *testing.T) {
 
 	// Inject ANSI CSI, OSC (BEL-terminated), C1 CSI, CR, bidi override, and multi-byte UTF-8
 	// into .maldrek.toml values and an unknown key (emitted as warning under schema_version = 2).
-	evilCatalog := "café \x1b[31mRED\x1b[0m \x1b]52;c;YWJj\x07 \u009b2J\r\u202eevil"
-	evilDiskPath := "/tmp/\x1b[32mgreen\x1b[0m/\u202ebox"
+	evilDiskPath := "/tmp/café \x1b[32mgreen\x1b[0m \x1b]52;c;YWJj\x07 \u009b2J\r/\u202ebox"
 	evilUnknownKey := "future_\x1b[33mwarn\x1b[0m_\x1b]0;title\x07_\u009bK_\r_\u202ekey"
 
 	tomlEscape := func(s string) string {
@@ -1128,7 +1127,6 @@ func TestCLITerminalSanitizationAndUTF8TableAlignment(t *testing.T) {
 
 	cfgTOML := "[maldrek]\n" +
 		"schema_version = 2\n" +
-		"recommended_specialist_catalog = \"" + tomlEscape(evilCatalog) + "\"\n" +
 		"\"" + tomlEscape(evilUnknownKey) + "\" = \"ok\"\n\n" +
 		"[maldrek.hygiene]\n" +
 		"disk_check_path = \"" + tomlEscape(evilDiskPath) + "\"\n"
@@ -1193,9 +1191,6 @@ func TestCLITerminalSanitizationAndUTF8TableAlignment(t *testing.T) {
 		t.Fatalf("invalid config --json output: %v\n%s", err, jsonOut)
 	}
 	cfgObj := payload["config"].(map[string]any)
-	if cfgObj["recommended_specialist_catalog"] != evilCatalog {
-		t.Errorf("JSON recommended_specialist_catalog = %q, want raw %q", cfgObj["recommended_specialist_catalog"], evilCatalog)
-	}
 	hygObj := cfgObj["hygiene"].(map[string]any)
 	if hygObj["disk_check_path"] != evilDiskPath {
 		t.Errorf("JSON hygiene.disk_check_path = %q, want raw %q", hygObj["disk_check_path"], evilDiskPath)
@@ -1485,8 +1480,8 @@ func TestSyncBackfillConfigAndUserConfigBackfillCLI(t *testing.T) {
 	if bfResp["ok"] != true || bfResp["action"] != "would-update" || bfResp["dry_run"] != true {
 		t.Errorf("unexpected dry-run JSON: %+v", bfResp)
 	}
-	if changes, ok := bfResp["changes"].([]any); !ok || len(changes) != 6 {
-		t.Errorf("unexpected dry-run changes (want 6: catalog, git, hygiene, bar, specialists, simplify): %+v", bfResp["changes"])
+	if changes, ok := bfResp["changes"].([]any); !ok || len(changes) != 7 {
+		t.Errorf("unexpected dry-run changes (want 7: retired catalog, schema, git, hygiene, bar, specialists, simplify): %+v", bfResp["changes"])
 	}
 
 	code, realOut, errOut := runCLI(t, nil, "user-config", "backfill", "--home", home, "--json")

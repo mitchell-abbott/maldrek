@@ -16,10 +16,10 @@ import (
 const (
 	// Exact byte counts and SHA-256 digests of synced CLAUDE.md/GEMINI.md
 	// and .github/instructions/maldrek.instructions.md.
-	expectedRulesFileBytes   = 3451
-	expectedRulesFileSHA256  = "cbdc7070931f75daf4f11e519a35270956628a5895bf2ac136d09917dee83b07"
-	expectedCopilotFileBytes = 3595
-	expectedCopilotSHA256    = "db9a36d3cef5ea7a0d67b3c872c8c3c02931b220edac5ae5bf7b84f98a840079"
+	expectedRulesFileBytes   = 3356
+	expectedRulesFileSHA256  = "967b3946395935de6d4acab8e8d4fc1b4a7c1f8d6c5e8bed591f3476614cfdd4"
+	expectedCopilotFileBytes = 3500
+	expectedCopilotSHA256    = "7f5156d0bc46383ad1845938a2260be6ee902ceb84609b2e18629e508d742038"
 )
 
 func sha256Hex(s string) string {
@@ -82,7 +82,6 @@ func TestRenderedRulesBlockByteExactParityAndConfigPointers(t *testing.T) {
 		"orchestration_mode",
 		"require_specialist_skills",
 		config.LocalConfigFilename,
-		"skills_mode",
 		"specialists.min_match_score",
 		"specialists.tailor_missing",
 		"specialists.storage",
@@ -96,7 +95,6 @@ func TestRenderedRulesBlockByteExactParityAndConfigPointers(t *testing.T) {
 		"skills tailor-brief",
 		"skills validate",
 		"invalid_repo_skill",
-		"recommended_specialist_catalog",
 		"git.default_branch",
 		"git.delivery_mode",
 		"git.merge_strategy",
@@ -104,7 +102,6 @@ func TestRenderedRulesBlockByteExactParityAndConfigPointers(t *testing.T) {
 		"hygiene.min_free_disk_gb",
 		"hygiene.disk_check_path",
 		"hygiene.max_followups_before_checkin",
-		"hygiene.allow_overnight_loops",
 		"bar.real_cases_only",
 		"bar.no_test_figures_in_docs",
 		"bar.require_tests_doc_parity",
@@ -139,7 +136,10 @@ func TestRenderedRulesBlockByteExactParityAndConfigPointers(t *testing.T) {
 	// No concrete default literals are baked into the rules block.
 	for _, forbidden := range []string{
 		"5 GB",
-		config.LegacyDefaultSpecialistCatalog,
+		"https://github.com/msitarzewski/agency-agents",
+		"skills_mode",
+		"recommended_specialist_catalog",
+		"hygiene.allow_overnight_loops",
 		"`main`",
 		"`no-ff`",
 		"`standard`",

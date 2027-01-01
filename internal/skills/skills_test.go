@@ -205,9 +205,6 @@ func TestDiscoverSkillsFlatNestedHermesAltDirAndManagedFiltering(t *testing.T) {
 	if inv.RequireSpecialistSkills {
 		t.Fatal("expected RequireSpecialistSkills == false")
 	}
-	if inv.RecommendedSpecialistCatalog != config.DefaultSpecialistCatalog {
-		t.Fatalf("catalog = %q", inv.RecommendedSpecialistCatalog)
-	}
 
 	var gotNames []string
 	byName := make(map[string]DiscoveredSkill)
@@ -461,9 +458,8 @@ func TestMatchSkillsRankingPrefixBoundariesStopwordsAndDeterminism(t *testing.T)
 			makeSkill("beta-tied", "Specialized widget handler for the platform", ""),
 			makeSkill("greenhouse-keeper", "Manages the apiculture greenhouse and tends the goblin fern", ""),
 		},
-		HarnessesScanned:             []string{"claude"},
-		RecommendedSpecialistCatalog: config.DefaultSpecialistCatalog,
-		OrchestrationMode:            "auto",
+		HarnessesScanned:  []string{"claude"},
+		OrchestrationMode: "auto",
 	}
 
 	// 1. Multi-word coverage bonus
@@ -772,13 +768,12 @@ func TestInferDomainsAndOrchestrationModeMatrix(t *testing.T) {
 	for _, tc := range matrix {
 		// Legacy tailor_missing = "off" enforces require_specialist_skills pause when unmatched.
 		invOff := &SkillsInventory{
-			Skills:                       skills,
-			HarnessesScanned:             []string{"claude"},
-			RequireSpecialistSkills:      tc.require,
-			RecommendedSpecialistCatalog: config.DefaultSpecialistCatalog,
-			OrchestrationMode:            tc.mode,
-			HasSpecialistsConfig:         true,
-			TailorMissing:                "off",
+			Skills:                  skills,
+			HarnessesScanned:        []string{"claude"},
+			RequireSpecialistSkills: tc.require,
+			OrchestrationMode:       tc.mode,
+			HasSpecialistsConfig:    true,
+			TailorMissing:           "off",
 		}
 		routingOff, err := MatchSkillsFromPaths([]string{"src/server.py", "scenes/player.gd"}, invOff, MatchFromPathsOptions{
 			Limit: 2,
@@ -795,11 +790,10 @@ func TestInferDomainsAndOrchestrationModeMatrix(t *testing.T) {
 
 		// Default v1.1.0 tailor_missing = "auto" emits tailor_required without pausing on unmatched domains.
 		invAuto := &SkillsInventory{
-			Skills:                       skills,
-			HarnessesScanned:             []string{"claude"},
-			RequireSpecialistSkills:      tc.require,
-			RecommendedSpecialistCatalog: config.DefaultSpecialistCatalog,
-			OrchestrationMode:            tc.mode,
+			Skills:                  skills,
+			HarnessesScanned:        []string{"claude"},
+			RequireSpecialistSkills: tc.require,
+			OrchestrationMode:       tc.mode,
 		}
 		routingAuto, err := MatchSkillsFromPaths([]string{"src/server.py", "scenes/player.gd"}, invAuto, MatchFromPathsOptions{
 			Limit: 2,
@@ -859,8 +853,16 @@ func TestMatchSkillsFromDiffEndToEndAndAuditToggles(t *testing.T) {
 		cfg.Harnesses = []string{"claude"}
 		cfg.OrchestrationMode = mode
 		cfg.RequireSpecialistSkills = requireSkills
-		cfg.Bar.SecurityAudit = secAudit
-		cfg.Bar.PerformanceAudit = perfAudit
+		if secAudit {
+			cfg.Bar.SecurityAuditMode = "auto"
+		} else {
+			cfg.Bar.SecurityAuditMode = "off"
+		}
+		if perfAudit {
+			cfg.Bar.PerformanceAuditMode = "auto"
+		} else {
+			cfg.Bar.PerformanceAuditMode = "off"
+		}
 		cfg.Bar.RequireTestsDocParity = false
 		cfg.Hygiene.MinFreeDiskGB = 0
 		cfg.Specialists.TailorMissing = "off"
@@ -973,7 +975,7 @@ func TestMatchSkillsFromDiffEndToEndAndAuditToggles(t *testing.T) {
 	if err := json.Unmarshal(listBytes, &listMap); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"ok", "count", "harnesses_scanned", "orchestration_mode", "require_specialist_skills", "recommended_specialist_catalog", "warnings", "skills"} {
+	for _, key := range []string{"ok", "count", "harnesses_scanned", "orchestration_mode", "require_specialist_skills", "warnings", "skills"} {
 		if _, ok := listMap[key]; !ok {
 			t.Errorf("skills list JSON missing key %q", key)
 		}
@@ -987,7 +989,7 @@ func TestMatchSkillsFromDiffEndToEndAndAuditToggles(t *testing.T) {
 	if err := json.Unmarshal(diffBytes, &diffMap); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"ok", "mode", "base_ref", "limit", "files", "harnesses_scanned", "warnings", "domains", "unmatched_domains", "require_specialist_skills", "recommended_specialist_catalog", "pause_required", "orchestration_mode"} {
+	for _, key := range []string{"ok", "mode", "base_ref", "limit", "files", "harnesses_scanned", "warnings", "domains", "unmatched_domains", "require_specialist_skills", "pause_required", "orchestration_mode"} {
 		if _, ok := diffMap[key]; !ok {
 			t.Errorf("skills match --from-diff JSON missing key %q", key)
 		}
@@ -2065,7 +2067,6 @@ func TestDiscoverSkillsProjectGlobalConfigAndHermesHome(t *testing.T) {
 	}
 	cfg.Harnesses = []string{"claude"}
 	cfg.RequireSpecialistSkills = true
-	cfg.RecommendedSpecialistCatalog = "https://example.invalid/project-catalog"
 	if _, err := config.WriteConfig(projRepo, cfg, false); err != nil {
 		t.Fatal(err)
 	}
@@ -2080,7 +2081,7 @@ func TestDiscoverSkillsProjectGlobalConfigAndHermesHome(t *testing.T) {
 	if !reflect.DeepEqual(invProj.HarnessesScanned, []string{"claude"}) {
 		t.Fatalf("HarnessesScanned = %v, want [claude]", invProj.HarnessesScanned)
 	}
-	if !invProj.RequireSpecialistSkills || invProj.RecommendedSpecialistCatalog != "https://example.invalid/project-catalog" {
+	if !invProj.RequireSpecialistSkills {
 		t.Fatalf("unexpected project policy: %+v", invProj)
 	}
 	if len(invProj.Skills) != 1 || invProj.Skills[0].Name != "claude-only" {
@@ -2150,7 +2151,7 @@ func TestDiscoverSkillsProjectGlobalConfigAndHermesHome(t *testing.T) {
 	for _, key := range []string{
 		"ok", "query", "matched", "count", "limit",
 		"harnesses_scanned", "orchestration_mode",
-		"require_specialist_skills", "recommended_specialist_catalog",
+		"require_specialist_skills",
 		"warnings", "matches",
 	} {
 		if _, ok := matchMap[key]; !ok {
@@ -2392,10 +2393,9 @@ func TestMatchSkillsConcurrentSharedInventory(t *testing.T) {
 
 	// Build sequential reference results on an independent inventory.
 	refInv := &SkillsInventory{
-		Skills:                       skillsList,
-		HarnessesScanned:             []string{"claude"},
-		RecommendedSpecialistCatalog: config.DefaultSpecialistCatalog,
-		OrchestrationMode:            "auto",
+		Skills:            skillsList,
+		HarnessesScanned:  []string{"claude"},
+		OrchestrationMode: "auto",
 	}
 	wantByQuery := make(map[string][]SkillMatch, len(queries))
 	for _, q := range queries {
@@ -2417,10 +2417,9 @@ func TestMatchSkillsConcurrentSharedInventory(t *testing.T) {
 	// Hammer a fresh shared inventory concurrently across goroutines to exercise
 	// lazy sync.Once indexing and concurrent read-only lookups under -race.
 	sharedInv := &SkillsInventory{
-		Skills:                       skillsList,
-		HarnessesScanned:             []string{"claude"},
-		RecommendedSpecialistCatalog: config.DefaultSpecialistCatalog,
-		OrchestrationMode:            "auto",
+		Skills:            skillsList,
+		HarnessesScanned:  []string{"claude"},
+		OrchestrationMode: "auto",
 	}
 
 	const workers = 16

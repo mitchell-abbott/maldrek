@@ -93,10 +93,10 @@ func DumpConfig(cfg *Config, full bool) (string, error) {
 	pdef := ProfileDefaults[cfg.Profile]
 
 	lines := []string{
+		"#:schema " + SchemaURLProject,
 		"# Managed by maldrek. Edit settings here and run `maldrek sync`.",
 		"",
 		"[maldrek]",
-		fmt.Sprintf("schema_version = %d", cfg.SchemaVersion),
 		fmt.Sprintf("profile = %s", tomlStr(cfg.Profile)),
 	}
 	if full || cfg.OrchestrationMode != pdef.OrchestrationMode {
@@ -118,8 +118,6 @@ func DumpConfig(cfg *Config, full bool) (string, error) {
 		fmt.Sprintf("antigravity_file = %s", tomlStr(cfg.AntigravityFile)),
 		fmt.Sprintf("junie_legacy_guidelines = %s", tomlBool(cfg.JunieLegacyGuidelines)),
 		fmt.Sprintf("copilot_apply_to = %s", tomlStr(cfg.CopilotApplyTo)),
-		fmt.Sprintf("skills_mode = %s", tomlStr(cfg.SkillsMode)),
-		fmt.Sprintf("recommended_specialist_catalog = %s", tomlStr(cfg.RecommendedSpecialistCatalog)),
 		"",
 		"[maldrek.git]",
 		fmt.Sprintf("default_branch = %s", tomlStr(cfg.Git.DefaultBranch)),
@@ -143,9 +141,6 @@ func DumpConfig(cfg *Config, full bool) (string, error) {
 	if full || cfg.Hygiene.MaxFollowupsBeforeCheckin != pdef.HygieneMaxFollowupsCheckin {
 		lines = append(lines, fmt.Sprintf("max_followups_before_checkin = %d", cfg.Hygiene.MaxFollowupsBeforeCheckin))
 	}
-	if full || cfg.Hygiene.AllowOvernightLoops != pdef.HygieneAllowOvernightLoops {
-		lines = append(lines, fmt.Sprintf("allow_overnight_loops = %s", tomlBool(cfg.Hygiene.AllowOvernightLoops)))
-	}
 	lines = append(lines,
 		fmt.Sprintf("auto_clean_on_delivery = %s", tomlBool(cfg.Hygiene.AutoCleanOnDelivery)),
 		fmt.Sprintf("receipt_ttl_days = %d", cfg.Hygiene.ReceiptTTLDays),
@@ -166,17 +161,9 @@ func DumpConfig(cfg *Config, full bool) (string, error) {
 	if full || cfg.Bar.RequireTestsDocParity != pdef.BarRequireTestsDocParity {
 		lines = append(lines, fmt.Sprintf("require_tests_doc_parity = %s", tomlBool(cfg.Bar.RequireTestsDocParity)))
 	}
-	if full || !cfg.Bar.SecurityAudit {
-		lines = append(lines, fmt.Sprintf("security_audit = %s", tomlBool(cfg.Bar.SecurityAudit)))
-	}
 	lines = append(lines,
 		fmt.Sprintf("security_audit_mode = %s", tomlStr(cfg.Bar.SecurityAuditMode)),
 		fmt.Sprintf("security_audit_paths = %s", tomlStrList(cfg.Bar.SecurityAuditPaths)),
-	)
-	if full || !cfg.Bar.PerformanceAudit {
-		lines = append(lines, fmt.Sprintf("performance_audit = %s", tomlBool(cfg.Bar.PerformanceAudit)))
-	}
-	lines = append(lines,
 		fmt.Sprintf("performance_audit_mode = %s", tomlStr(cfg.Bar.PerformanceAuditMode)),
 		fmt.Sprintf("performance_audit_paths = %s", tomlStrList(cfg.Bar.PerformanceAuditPaths)),
 		fmt.Sprintf("verifier_audit_mode = %s", tomlStr(cfg.Bar.VerifierAuditMode)),
@@ -345,7 +332,6 @@ type UserConfigInitOptions struct {
 	Profile                                 string
 	OrchestrationMode                       *string
 	RequireSpecialistSkills                 *bool
-	RecommendedSpecialistCatalog            *string
 	DeliveryMode                            *string
 	PushPolicy                              *string
 	BlockedStagedGlobs                      []string
@@ -354,18 +340,15 @@ type UserConfigInitOptions struct {
 	HasMinFreeDiskGB                        bool
 	DiskCheckPath                           string
 	MaxFollowupsBeforeCheckin               *int
-	AllowOvernightLoops                     *bool
 	AllowAgentAllowOnce                     *bool
 	AutoCleanOnDelivery                     *bool
 	ReceiptTTLDays                          *int
 	UpdateCheck                             *bool
 	UpdateCheckTTLHours                     *int
 	ConfigAntiTamper                        *string
-	SecurityAudit                           *bool
 	SecurityAuditMode                       *string
 	SecurityAuditPaths                      []string
 	HasSecurityAuditPaths                   bool
-	PerformanceAudit                        *bool
 	PerformanceAuditMode                    *string
 	PerformanceAuditPaths                   []string
 	HasPerformanceAuditPaths                bool
@@ -416,13 +399,11 @@ type UserConfigInitOptions struct {
 	HasSimplifyDefaults                     bool
 	StateMode                               string
 	ExcludePaths                            []string
-	SchemaVersion                           int
 	Force                                   bool
 }
 
 // DefaultUserConfigInitOptions returns UserConfigInitOptions with Maldrek's standard defaults.
 func DefaultUserConfigInitOptions() UserConfigInitOptions {
-	defaultCatalog := DefaultSpecialistCatalog
 	defaultPushPolicy := DefaultGitPushPolicy
 	defaultTailorMissing := DefaultSpecialistsTailorMissing
 	defaultMinMatchScore := DefaultSpecialistsMinMatchScore
@@ -439,29 +420,28 @@ func DefaultUserConfigInitOptions() UserConfigInitOptions {
 	defaultUpdateCheck := DefaultHygieneUpdateCheck
 	defaultUpdateCheckTTLHours := DefaultHygieneUpdateCheckTTLHours
 	return UserConfigInitOptions{
-		Profile:                      "standard",
-		RecommendedSpecialistCatalog: &defaultCatalog,
-		PushPolicy:                   &defaultPushPolicy,
-		MinFreeDiskGB:                5.0,
-		HasMinFreeDiskGB:             true,
-		DiskCheckPath:                "",
-		AutoCleanOnDelivery:          &defaultAutoCleanOnDelivery,
-		ReceiptTTLDays:               &defaultReceiptTTLDays,
-		UpdateCheck:                  &defaultUpdateCheck,
-		UpdateCheckTTLHours:          &defaultUpdateCheckTTLHours,
-		SecurityAuditMode:            &defaultAuditMode,
-		SecurityAuditPaths:           []string{},
-		HasSecurityAuditPaths:        true,
-		PerformanceAuditMode:         &defaultAuditMode,
-		PerformanceAuditPaths:        []string{},
-		HasPerformanceAuditPaths:     true,
-		VerifierAuditPaths:           []string{},
-		HasVerifierAuditPaths:        true,
-		ReleaseAuditPaths:            []string{},
-		HasReleaseAuditPaths:         true,
-		HasBarAuditDefaults:          true,
-		Timezone:                     "local",
-		ClockFormat:                  "12h",
+		Profile:                  "standard",
+		PushPolicy:               &defaultPushPolicy,
+		MinFreeDiskGB:            5.0,
+		HasMinFreeDiskGB:         true,
+		DiskCheckPath:            "",
+		AutoCleanOnDelivery:      &defaultAutoCleanOnDelivery,
+		ReceiptTTLDays:           &defaultReceiptTTLDays,
+		UpdateCheck:              &defaultUpdateCheck,
+		UpdateCheckTTLHours:      &defaultUpdateCheckTTLHours,
+		SecurityAuditMode:        &defaultAuditMode,
+		SecurityAuditPaths:       []string{},
+		HasSecurityAuditPaths:    true,
+		PerformanceAuditMode:     &defaultAuditMode,
+		PerformanceAuditPaths:    []string{},
+		HasPerformanceAuditPaths: true,
+		VerifierAuditPaths:       []string{},
+		HasVerifierAuditPaths:    true,
+		ReleaseAuditPaths:        []string{},
+		HasReleaseAuditPaths:     true,
+		HasBarAuditDefaults:      true,
+		Timezone:                 "local",
+		ClockFormat:              "12h",
 		// Profile-varying [maldrek.workflow] keys (10) and the 5 profile-varying
 		// [maldrek.specialists] policy keys are intentionally omitted by default
 		// because DumpConfig(cfg, false) omits them when matching ProfileDefaults;
@@ -483,16 +463,11 @@ func DefaultUserConfigInitOptions() UserConfigInitOptions {
 		HasSimplifyDefaults:                true,
 		StateMode:                          "chat",
 		ExcludePaths:                       []string{},
-		SchemaVersion:                      CurrentSchemaVersion,
 	}
 }
 
 // DumpUserConfig validates and serializes user-level defaults to canonical commented TOML.
 func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
-	sv := opts.SchemaVersion
-	if sv < 1 {
-		return "", newConfigError("schema_version must be an integer >= 1 (got %d)", sv)
-	}
 	profile, err := validateProfileValue(opts.Profile)
 	if err != nil {
 		return "", err
@@ -506,11 +481,6 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 				prescreens.RedactSecretsInText(*opts.OrchestrationMode),
 			)
 		}
-	}
-
-	var catalog string
-	if opts.RecommendedSpecialistCatalog != nil {
-		catalog = strings.TrimSpace(*opts.RecommendedSpecialistCatalog)
 	}
 
 	gitChecked := DefaultGitConfig()
@@ -534,9 +504,6 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 	hygChecked.DiskCheckPath = opts.DiskCheckPath
 	if opts.MaxFollowupsBeforeCheckin != nil {
 		hygChecked.MaxFollowupsBeforeCheckin = *opts.MaxFollowupsBeforeCheckin
-	}
-	if opts.AllowOvernightLoops != nil {
-		hygChecked.AllowOvernightLoops = *opts.AllowOvernightLoops
 	}
 	if opts.AllowAgentAllowOnce != nil {
 		hygChecked.AllowAgentAllowOnce = *opts.AllowAgentAllowOnce
@@ -572,9 +539,6 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 	barChecked.VerifierAuditMode = pdef.BarVerifierAuditMode
 	barChecked.ReleaseAuditMode = pdef.BarReleaseAuditMode
 	barChecked.ProtectedFilesMode = pdef.BarProtectedFilesMode
-	if opts.SecurityAudit != nil {
-		barChecked.SecurityAudit = *opts.SecurityAudit
-	}
 	if opts.SecurityAuditMode != nil {
 		if !slices.Contains(ValidAuditModes, *opts.SecurityAuditMode) {
 			return "", newConfigError(
@@ -587,9 +551,6 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 	}
 	if opts.HasSecurityAuditPaths {
 		barChecked.SecurityAuditPaths = nonNilStrings(opts.SecurityAuditPaths)
-	}
-	if opts.PerformanceAudit != nil {
-		barChecked.PerformanceAudit = *opts.PerformanceAudit
 	}
 	if opts.PerformanceAuditMode != nil {
 		if !slices.Contains(ValidAuditModes, *opts.PerformanceAuditMode) {
@@ -757,12 +718,12 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 	}
 
 	lines := []string{
+		"#:schema " + SchemaURLUser,
 		"# User-level defaults for maldrek.",
 		"# Applies automatically in repos without .maldrek.toml (Global Mode),",
 		"# and provides personal/machine fallbacks in repos with .maldrek.toml.",
 		"",
 		"[maldrek]",
-		fmt.Sprintf("schema_version = %d", sv),
 		fmt.Sprintf("profile = %s", tomlStr(profile)),
 	}
 	if opts.OrchestrationMode != nil {
@@ -770,9 +731,6 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 	}
 	if opts.RequireSpecialistSkills != nil {
 		lines = append(lines, fmt.Sprintf("require_specialist_skills = %s", tomlBool(*opts.RequireSpecialistSkills)))
-	}
-	if opts.RecommendedSpecialistCatalog != nil {
-		lines = append(lines, fmt.Sprintf("recommended_specialist_catalog = %s", tomlStr(catalog)))
 	}
 
 	lines = append(lines, "", "[maldrek.git]")
@@ -794,9 +752,6 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 	}
 	if opts.MaxFollowupsBeforeCheckin != nil {
 		lines = append(lines, fmt.Sprintf("max_followups_before_checkin = %d", hygChecked.MaxFollowupsBeforeCheckin))
-	}
-	if opts.AllowOvernightLoops != nil {
-		lines = append(lines, fmt.Sprintf("allow_overnight_loops = %s", tomlBool(hygChecked.AllowOvernightLoops)))
 	}
 	if opts.AllowAgentAllowOnce != nil {
 		lines = append(lines, fmt.Sprintf("allow_agent_allow_once = %s", tomlBool(hygChecked.AllowAgentAllowOnce)))
@@ -822,10 +777,8 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 	emitVerAuditMode := opts.VerifierAuditMode != nil
 	emitRelAuditMode := opts.ReleaseAuditMode != nil
 	emitProtFilesMode := opts.ProtectedFilesMode != nil
-	if opts.SecurityAudit != nil ||
-		emitSecAuditMode ||
+	if emitSecAuditMode ||
 		opts.HasSecurityAuditPaths ||
-		opts.PerformanceAudit != nil ||
 		emitPerfAuditMode ||
 		opts.HasPerformanceAuditPaths ||
 		emitVerAuditMode ||
@@ -834,17 +787,11 @@ func DumpUserConfig(opts UserConfigInitOptions) (string, error) {
 		opts.HasReleaseAuditPaths ||
 		emitProtFilesMode {
 		lines = append(lines, "", "[maldrek.bar]")
-		if opts.SecurityAudit != nil {
-			lines = append(lines, fmt.Sprintf("security_audit = %s", tomlBool(barChecked.SecurityAudit)))
-		}
 		if emitSecAuditMode {
 			lines = append(lines, fmt.Sprintf("security_audit_mode = %s", tomlStr(barChecked.SecurityAuditMode)))
 		}
 		if opts.HasSecurityAuditPaths {
 			lines = append(lines, fmt.Sprintf("security_audit_paths = %s", tomlStrList(barChecked.SecurityAuditPaths)))
-		}
-		if opts.PerformanceAudit != nil {
-			lines = append(lines, fmt.Sprintf("performance_audit = %s", tomlBool(barChecked.PerformanceAudit)))
 		}
 		if emitPerfAuditMode {
 			lines = append(lines, fmt.Sprintf("performance_audit_mode = %s", tomlStr(barChecked.PerformanceAuditMode)))

@@ -71,7 +71,6 @@ func makeTailoredSkillDoc(
 
 func makeProjectConfig(storage, repoDir string, ttlDays int) *config.Config {
 	cfg := &config.Config{
-		SchemaVersion:     config.CurrentSchemaVersion,
 		Profile:           "strict",
 		OrchestrationMode: "subagents",
 		Harnesses:         []string{"claude", "codex"},
@@ -96,7 +95,6 @@ func makeProjectConfig(storage, repoDir string, ttlDays int) *config.Config {
 
 func makeGlobalConfig(ttlDays int) *config.Config {
 	cfg := &config.Config{
-		SchemaVersion:     config.CurrentSchemaVersion,
 		Profile:           "standard",
 		OrchestrationMode: "auto",
 		Harnesses:         []string{"claude"},

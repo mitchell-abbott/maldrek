@@ -107,7 +107,11 @@ func writeProjectConfigTest(t *testing.T, repo string, o projectConfigOpts) {
 	cfg.Bar.NoTestFiguresInDocs = o.noTestFiguresInDocs
 	cfg.Bar.RequireTestsDocParity = o.requireTestsDocParity
 	cfg.Bar.RealCasesOnly = o.realCasesOnly
-	cfg.Bar.PerformanceAudit = o.performanceAudit
+	if o.performanceAudit {
+		cfg.Bar.PerformanceAuditMode = "auto"
+	} else {
+		cfg.Bar.PerformanceAuditMode = "off"
+	}
 	cfg.Bar.ProtectedFilesMode = "enforce"
 	cfg.Workflow.FindingsHygieneMode = "enforce"
 	cfg.Tests.Roots = o.testRoots
@@ -1083,7 +1087,7 @@ func TestCheckBarPrescreensAndUntrackedAdversarial(t *testing.T) {
 		t.Fatal(err)
 	}
 	noPerfCheck := findCheck(t, noPerfRep.Checks, "perf_prescreen")
-	if noPerfCheck.Status != checks.StatusPass || !strings.Contains(noPerfCheck.Detail, "bar.performance_audit = false") {
+	if noPerfCheck.Status != checks.StatusPass || !strings.Contains(noPerfCheck.Detail, `bar.performance_audit_mode = "off"`) {
 		t.Errorf("expected skipped perf_prescreen, got %+v", noPerfCheck)
 	}
 

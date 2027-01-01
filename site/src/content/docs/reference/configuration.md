@@ -44,6 +44,8 @@ Inspect your active settings and where each value comes from at any time with `m
 Prefer a visual editor? Customize options and copy or download your file directly in the [Config Builder](../config-builder/).
 
 ```toml
+#:schema https://maldrek.dev/schemas/v3/maldrek.schema.json
+
 [maldrek]
 profile = "standard"
 orchestration_mode = "auto"
@@ -52,7 +54,7 @@ harnesses = "all"
 [maldrek.git]
 default_branch = "main"
 delivery_mode = "pull-request"
-merge_strategy = "no-ff"
+merge_strategy = "squash"
 push_policy = "on-delivery"
 
 [maldrek.docs]
@@ -63,6 +65,18 @@ clock_format = "12h"
 roots = ["tests"]
 check_doc_readers = true
 ```
+
+## Editor Autocomplete (`#:schema`)
+
+Maldrek publishes versioned JSON Schemas for TOML editors (such as VS Code's Even Better TOML or Taplo):
+
+- `.maldrek.toml`: `https://maldrek.dev/schemas/v3/maldrek.schema.json`
+- `.maldrek.local.toml`: `https://maldrek.dev/schemas/v3/maldrek-local.schema.json`
+- `~/.config/maldrek/config.toml`: `https://maldrek.dev/schemas/v3/user-config.schema.json`
+
+Unversioned latest copies are also available at `https://maldrek.dev/schemas/{maldrek,maldrek-local,user-config}.schema.json`. `maldrek init`, `maldrek user-config init`, and the [Config Builder](../config-builder/) add the `#:schema` line automatically.
+
+When you upgrade Maldrek, retired keys are cleaned up and the `#:schema` header is added automatically to your user config and local overrides with zero warnings. Running `maldrek sync` updates your repo's `.maldrek.toml` the same way while preserving your custom comments and any custom `#:schema` URL.
 
 ## Profile Presets
 
@@ -114,7 +128,6 @@ Profiles are preset bundles — any setting you set explicitly overrides the pre
 
 | Key | Type / Values | Default | Description |
 | --- | --- | --- | --- |
-| `schema_version` | integer `>= 1` | `1` | Optional config format version (defaults to `1`). When higher than a CLI binary supports, older binaries warn and ignore unknown keys instead of erroring. |
 | `profile` | `"light"` \| `"standard"` \| `"strict"` | `"standard"` | Starting preset (`light`, `standard`, or `strict`) that fills in default values for workflow, review, specialist, and safety settings; any key you set explicitly overrides it. |
 | `orchestration_mode` | `"auto"` \| `"subagents"` \| `"single-agent"` | Profile | Tells Maldrek and your AI assistant whether to delegate to subagents (`subagents`), run everything in one session (`single-agent`), or choose automatically (`auto`). Hooks and review receipts skip multi-agent checks in `single-agent` mode. |
 | `require_specialist_skills` | boolean | Profile | When `true` (outside `single-agent` mode), hook guards block launching subagents unless they load a matching specialist skill, and review receipts require skill names. Turn off to allow generic subagents. |
@@ -122,8 +135,6 @@ Profiles are preset bundles — any setting you set explicitly overrides the pre
 | `antigravity_file` | `"AGENTS.md"` \| `"GEMINI.md"` | `"AGENTS.md"` | Repo rules file (`AGENTS.md` or `GEMINI.md`) that Antigravity reads and `maldrek init`/`sync` manages. |
 | `junie_legacy_guidelines` | boolean | `false` | When `true`, `maldrek init`/`sync` also manages JetBrains Junie's older `.junie/guidelines.md` file alongside `AGENTS.md`. Leave `false` unless your team still relies on it. |
 | `copilot_apply_to` | string | `"**"` | File glob written into the `applyTo:` header of `.github/instructions/maldrek.instructions.md`. Narrow it if you only want Copilot to apply Maldrek instructions to specific paths. |
-| `skills_mode` | `"global"` | `"global"` | Keeps bundled workflow skills installed in your home/user config folder instead of copying third-party skills into the repo (`"global"` is the only accepted value). |
-| `recommended_specialist_catalog` | string | `""` | Optional catalog URL printed as a suggestion by `maldrek doctor`, `skills match`, and `sweep-prep` when no matching specialist skill is found. It is informational only and does not install anything. |
 
 ### `[maldrek.git]`
 
@@ -131,7 +142,7 @@ Profiles are preset bundles — any setting you set explicitly overrides the pre
 | --- | --- | --- | --- |
 | `default_branch` | string | `"main"` | Main branch name (for example `main`). Used as the diff base for reviews, checks, and CI templates, and blocks direct commits or pushes to that branch. |
 | `delivery_mode` | `"pull-request"` \| `"direct-merge"` | Profile | How finished branches land (`pull-request` or `direct-merge`). Hook guards block direct merges when set to `pull-request`, and workflow skills follow the selected flow at delivery. |
-| `merge_strategy` | `"no-ff"` \| `"squash"` \| `"ff-only"` | `"no-ff"` | Preferred merge style (`no-ff` keeps a merge commit, `squash` combines commits into one, `ff-only` merges without a merge commit). Validated on load and followed at delivery; hooks do not rewrite merge commands. |
+| `merge_strategy` | `"squash"` \| `"no-ff"` \| `"ff-only"` | `"squash"` | Preferred merge style (`squash` combines commits into one, `no-ff` keeps a merge commit, `ff-only` merges without a merge commit). Validated on load and followed at delivery; hooks do not rewrite merge commands. |
 | `push_policy` | `"on-delivery"` \| `"every-commit"` | `"on-delivery"` | Push once at delivery after a clean review sweep (`on-delivery`) or after each work or fix commit (`every-commit`). Pre-push sweep and findings checks defer to delivery under `every-commit`. |
 | `blocked_staged_globs` | string[] | `.env`, `.env.*`, `!.env.example`, `.maldrek.local.toml`, `*.db`, `*.sqlite`, `*.sqlite3`, `*.pem`, `*.key` | File globs that `doctor`, `sweep-prep`, and Git hooks block from being staged or committed (supports `!` exceptions like `!.env.example`). Prevents accidental commits of secrets, databases, or local overrides. |
 
@@ -144,7 +155,6 @@ Controls disk checks, cleanup, update notices, and safeguards that keep long age
 | `min_free_disk_gb` | float `>= 0` | `5.0` | Minimum free disk space in gigabytes before `maldrek doctor` and pre-review checks warn or fail (`0` disables). |
 | `disk_check_path` | string | `""` | Directory inspected when checking free disk space (empty checks the repository's drive). |
 | `max_followups_before_checkin` | integer `>= 0` | Profile | Maximum open follow-up items (deferred tasks logged during reviews) allowed before `maldrek findings list` flags them and your AI assistant pauses to check in with you (`0` disables). |
-| `allow_overnight_loops` | boolean | `false` | Tells your AI assistant whether it may keep running unattended multi-round review-and-fix loops. When `false`, it stops at a clean checkpoint and asks you first. |
 | `allow_agent_allow_once` | boolean | Profile | Personal/local-only (rejected in shared `.maldrek.toml`). Controls whether an AI agent can run `maldrek hooks allow-once` itself to issue a single-use bypass for a blocked hook guardrail; workflow-override approvals (`--action workflow-override`) always require your own terminal. |
 | `auto_clean_on_delivery` | boolean | `true` | When `true`, finishing delivery automatically removes temporary branch state and finished review artifacts (unless `--no-clean` is passed). |
 | `receipt_ttl_days` | integer `>= 0` | `14` | Days to keep old review receipts and temporary external state before `maldrek clean` removes them (`0` disables age-based cleanup). |
@@ -161,10 +171,8 @@ Defines what counts as a merge-blocking issue during review sweeps, which option
 | `real_cases_only` | boolean | `false` | For data-heavy or external-API repos (finance, tax, ETL, scrapers): requires new entries in `docs.tests` (or new test files) and active non-safety findings in `maldrek findings record` / `check-bar` to cite a real-world dated source (`--real-case "<entity> <YYYY-MM-DD> <source>"`), and tells reviewers to drop hypothetical edge cases. Leave `false` for typical apps, CLIs, and libraries; core safety guards and intent references are exempt. |
 | `no_test_figures_in_docs` | boolean | Profile | Scans changed Markdown docs (skipping exempt files, `CHANGELOG.md`, and code blocks) and flags hardcoded test counts, timings, or coverage percentages so docs don't go stale every time tests change. |
 | `require_tests_doc_parity` | boolean | Profile | Makes `check-tests`, `check-bar`, `doctor`, and Git hooks verify that every test file matches an entry in `docs.tests`. |
-| `security_audit` | boolean | `true` | Deprecated backward-compatibility toggle for the security review pass. Prefer `security_audit_mode` in new configs: `security_audit = false` turns `"auto"` off and causes a config error if paired with `security_audit_mode = "always"` in the same file (remove this key when switching to `"always"`). |
 | `security_audit_mode` | `"auto"` \| `"always"` \| `"off"` | `"auto"` | When the independent security review pass runs: `always` (also required on review receipts), `auto` (when security-sensitive files change), or `off`. |
 | `security_audit_paths` | string[] | `[]` | Extra repo-relative file globs that trigger a security review pass when `security_audit_mode = "auto"` (for example auth, billing, or migration folders). |
-| `performance_audit` | boolean | `true` | Deprecated backward-compatibility toggle for the performance review pass and static performance checks. Prefer `performance_audit_mode` in new configs: `performance_audit = false` turns `"auto"` off and causes a config error if paired with `performance_audit_mode = "always"` in the same file (remove this key when switching to `"always"`). |
 | `performance_audit_mode` | `"auto"` \| `"always"` \| `"off"` | `"auto"` | When the independent performance review pass runs: `always` (also required on review receipts), `auto` (when hot-path files change or static checks flag issues), or `off`. |
 | `performance_audit_paths` | string[] | `[]` | Extra repo-relative file globs that trigger a performance review pass when `performance_audit_mode = "auto"` (for example query builders, parsers, or workers). |
 | `verifier_audit_mode` | `"auto"` \| `"always"` \| `"off"` | Profile | When the runtime verification pass runs (running real commands/smoke checks against your changes): `always`, `auto` (for CLI/UI/interactive changes), or `off`. |
@@ -266,15 +274,15 @@ Gitignored `.maldrek.local.toml` (and Project Mode user-config fallbacks) may ov
 
 | Table | Overridable Keys |
 | --- | --- |
-| `[maldrek]` | `orchestration_mode`, `require_specialist_skills`, `recommended_specialist_catalog` |
+| `[maldrek]` | `orchestration_mode`, `require_specialist_skills` |
 | `[maldrek.git]` | `git.push_policy` |
 | `[maldrek.docs]` | `docs.timezone`, `docs.clock_format` |
-| `[maldrek.hygiene]` | `hygiene.min_free_disk_gb`, `hygiene.disk_check_path`, `hygiene.max_followups_before_checkin`, `hygiene.allow_overnight_loops`, `hygiene.allow_agent_allow_once`, `hygiene.auto_clean_on_delivery`, `hygiene.receipt_ttl_days`, `hygiene.update_check`, `hygiene.update_check_ttl_hours` |
+| `[maldrek.hygiene]` | `hygiene.min_free_disk_gb`, `hygiene.disk_check_path`, `hygiene.max_followups_before_checkin`, `hygiene.allow_agent_allow_once`, `hygiene.auto_clean_on_delivery`, `hygiene.receipt_ttl_days`, `hygiene.update_check`, `hygiene.update_check_ttl_hours` |
 | `[maldrek.workflow]` | `workflow.state_machine`, `workflow.plan_confirmation`, `workflow.sweep_gate`, `workflow.independent_triage`, `workflow.fix_verify_mode`, `workflow.siblings_checked_mode`, `workflow.findings_hygiene_mode`, `workflow.non_convergence_mode`, `workflow.lead_delegation_mode`, `workflow.triage_architect_trigger`, `workflow.multi_lane_partition`, `workflow.context_window_tokens` |
 | `[maldrek.specialists]` | `specialists.tailor_missing`, `specialists.min_match_score`, `specialists.ttl_days`, `specialists.installed_stale_days`, `specialists.model_routing`, `specialists.coordinator_model_routing`, `specialists.tier_map`, `specialists.architect_handoff`, `specialists.require_explicit_model`, `specialists.model_floor_enforcement`, `specialists.architect_provenance`, `specialists.coordinator_ack_pause`, `specialists.subagent_authority_enforcement` |
 | `[maldrek.simplify]` | `simplify.auto_sweep`, `simplify.dedup_prescreen`, `simplify.min_lines`, `simplify.test_min_lines`, `simplify.min_tokens`, `simplify.ignore_globs` |
-| `[maldrek.bar]` | `bar.security_audit`, `bar.security_audit_mode`, `bar.performance_audit`, `bar.performance_audit_mode`, `bar.verifier_audit_mode`, `bar.release_audit_mode`, `bar.protected_files_mode` |
+| `[maldrek.bar]` | `bar.security_audit_mode`, `bar.performance_audit_mode`, `bar.verifier_audit_mode`, `bar.release_audit_mode`, `bar.protected_files_mode` |
 
 ## User Config (`~/.config/maldrek/config.toml`)
 
-Your machine-wide user config (`%APPDATA%\maldrek\config.toml` on Windows; run `maldrek user-config path` to locate) accepts the keys allowed in local overrides above plus personal defaults for repos without `.maldrek.toml`: `schema_version`, `profile`, `git.delivery_mode`, `git.blocked_staged_globs`, `hygiene.config_anti_tamper`, `bar.security_audit_paths`, `bar.performance_audit_paths`, `bar.verifier_audit_paths`, `bar.release_audit_paths`, `projectless.state_mode`, and `projectless.exclude_paths`. Manage it cleanly via `maldrek user-config {init, path, show, backfill, set-tier}` — see [CLI Reference](../cli/).
+Your machine-wide user config (`%APPDATA%\maldrek\config.toml` on Windows; run `maldrek user-config path` to locate) accepts the keys allowed in local overrides above plus personal defaults for repos without `.maldrek.toml`: `profile`, `git.delivery_mode`, `git.blocked_staged_globs`, `hygiene.config_anti_tamper`, `bar.security_audit_paths`, `bar.performance_audit_paths`, `bar.verifier_audit_paths`, `bar.release_audit_paths`, `projectless.state_mode`, and `projectless.exclude_paths`. Manage it cleanly via `maldrek user-config {init, path, show, backfill, set-tier}` — see [CLI Reference](../cli/).

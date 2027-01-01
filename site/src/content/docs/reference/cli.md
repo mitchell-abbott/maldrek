@@ -30,7 +30,7 @@ Many commands share these flags; they are listed once here so the tables below s
 
 ### `maldrek install-global`
 
-Installs Maldrek's global plugin, bundled workflow skills, and user-level hooks for your detected AI coding tools. Run this once per machine (and again after upgrading).
+Installs Maldrek's global plugin, bundled workflow skills, and user-level hooks for your detected AI coding tools, and automatically migrates `~/.config/maldrek/config.toml` (stripping retired keys, adding `#:schema`, and backfilling missing defaults on upgrade). Run this once per machine (and again after upgrading).
 
 ```bash
 maldrek install-global
@@ -86,12 +86,12 @@ maldrek user-config set-tier --harness claude --tier standard --model claude-son
 | `maldrek user-config init` | Creates `~/.config/maldrek/config.toml` (`%APPDATA%\maldrek\config.toml` on Windows; run `maldrek user-config path` to locate) with your personal defaults. | Supports flags matching personal settings in [Configuration](../configuration/) (such as `--profile`, `--timezone`, `--model-routing`, `--exclude-path`) plus `--force`; run `maldrek user-config init --help` for the full list. |
 | `maldrek user-config path` | Prints where your user config file lives (and whether it exists with `--json`). | `--home`, `--json` |
 | `maldrek user-config show` | Displays your validated user config settings and any warnings. | `--home`, `--json` |
-| `maldrek user-config backfill` | Safely adds missing default keys and updates outdated specialist skill catalog URLs. | `--dry-run`, `--home`, `--json` |
+| `maldrek user-config backfill` | Migrates your user config by stripping retired keys, adding the `#:schema` header, and safely adding missing default keys without overwriting your custom values. | `--dry-run`, `--home`, `--json` |
 | `maldrek user-config set-tier` | Sets or removes an ordered fallback list of models for a tool tier or specialist domain (see [Specialist Skill Blueprints & Workflow Presets](../skill-blueprints/)). | `--harness` (required), `--tier` (`lightweight`, `standard`, `flagship`, `frontier`) or `--domain`, repeatable `--model` or `--remove` |
 
 ### `maldrek sync [repo]`
 
-Updates Maldrek's managed rule blocks across your enabled AI coding tools without touching your own rules outside those markers.
+Updates Maldrek's managed rule blocks across your enabled AI coding tools without touching your own rules outside those markers. Plain `maldrek sync` also automatically cleans up retired config keys and adds the `#:schema` directive to `.maldrek.toml` (and `.maldrek.local.toml` if present).
 
 ```bash
 maldrek sync --check
@@ -100,7 +100,7 @@ maldrek sync --check
 | Flag | What it does |
 | --- | --- |
 | `--check` | Checks for drift without writing and exits non-zero if files are out of sync. |
-| `--backfill-config` | Adds missing default keys to `.maldrek.toml`. |
+| `--backfill-config` | Also adds newly introduced optional default keys to `.maldrek.toml` (retired-key cleanup and `#:schema` run automatically even without this flag). |
 | `--backfill-harnesses` | Migrates an older default `harnesses` list to `"all"` while keeping custom subsets. |
 | `--strict-canonical` | Fails instead of warning if rules are duplicated across secondary assistant files. |
 

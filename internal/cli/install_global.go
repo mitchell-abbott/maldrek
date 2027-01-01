@@ -93,6 +93,16 @@ func (a *App) newInstallGlobalCommand() *cobra.Command {
 						})
 					}
 				}
+				if migRes, merr := config.MigrateUserConfigOnUpgrade(config.ResolveOptions{HomeDir: homeFlag}, dryRun); merr == nil && migRes != nil {
+					if migRes.Action == "updated" || migRes.Action == "would-update" {
+						healActions = append(healActions, installer.InstallAction{
+							Harness: "config",
+							Action:  "user_config:" + migRes.Action,
+							Target:  prescreens.RedactSecretsInText(migRes.Path),
+							Detail:  prescreens.RedactSecretsInText(migRes.Detail),
+						})
+					}
+				}
 			}
 
 			actions, err := installer.InstallGlobal(cmd.Context(), installer.InstallGlobalOptions{

@@ -179,18 +179,61 @@ func RewriteLegacyTOMLHeaders(raw string, rewriteRepoDefaults bool) (rewritten s
 	})
 }
 
+type tomlKeySpan struct {
+	path          []string
+	firstKey      *unstable.Node
+	firstKeyStart int
+	lastKeyStart  int
+	lastKeyEnd    int
+}
+
+func collectTOMLKeySpan(expr *unstable.Node, dst []string) tomlKeySpan {
+	dst = dst[:0]
+	span := tomlKeySpan{
+		path:          dst,
+		firstKeyStart: -1,
+		lastKeyStart:  -1,
+		lastKeyEnd:    -1,
+	}
+	it := expr.Key()
+	for it.Next() {
+		k := it.Node()
+		if span.firstKey == nil {
+			span.firstKey = k
+			span.firstKeyStart = int(k.Raw.Offset)
+		}
+		span.path = append(span.path, string(k.Data))
+		span.lastKeyStart = int(k.Raw.Offset)
+		span.lastKeyEnd = int(k.Raw.Offset + k.Raw.Length)
+	}
+	return span
+}
+
+func tomlExprBounds(expr *unstable.Node, span tomlKeySpan) (start, end int) {
+	start = int(expr.Raw.Offset)
+	if span.firstKey != nil && span.firstKeyStart < start {
+		start = span.firstKeyStart
+	}
+	end = int(expr.Raw.Offset + expr.Raw.Length)
+	if end < span.lastKeyEnd {
+		end = span.lastKeyEnd
+	}
+	return start, end
+}
+
 // RewriteLegacyTOMLHeadersWithOptions rewrites [stewardkit*] headers and
 // stewardkit.* dotted keys to maldrek, strips removed ratchet_no_growth_globs
 // (both standalone key-value lines and entries inside inline bar = { ... } tables),
 // and selectively rewrites specialists.repo_dir and git.blocked_staged_globs.
 // Validates result via toml.Unmarshal before returning.
 func RewriteLegacyTOMLHeadersWithOptions(raw string, opts RewriteLegacyTOMLOptions) (rewritten string, changed bool, err error) {
-	if strings.TrimSpace(raw) == "" {
+	bom, body := SplitUTF8BOM(raw)
+	if strings.TrimSpace(body) == "" {
 		return raw, false, nil
 	}
 
 	var p unstable.Parser
-	p.Reset([]byte(raw))
+	p.Reset([]byte(body))
 
 	var section []string
 	var edits []textEdit
@@ -199,70 +242,43 @@ func RewriteLegacyTOMLHeadersWithOptions(raw string, opts RewriteLegacyTOMLOptio
 		expr := p.Expression()
 		switch expr.Kind {
 		case unstable.Table, unstable.ArrayTable:
-			var firstKeyNode *unstable.Node
-			section = section[:0]
-			it := expr.Key()
-			for it.Next() {
-				k := it.Node()
-				if firstKeyNode == nil {
-					firstKeyNode = k
-				}
-				section = append(section, string(k.Data))
-			}
-			if firstKeyNode != nil && string(firstKeyNode.Data) == LegacyTOMLRootKey {
-				start := int(firstKeyNode.Raw.Offset)
-				end := start + int(firstKeyNode.Raw.Length)
-				if start >= 0 && end <= len(raw) {
+			span := collectTOMLKeySpan(expr, section)
+			section = span.path
+			if span.firstKey != nil && string(span.firstKey.Data) == LegacyTOMLRootKey {
+				start := span.firstKeyStart
+				end := start + int(span.firstKey.Raw.Length)
+				if start >= 0 && end <= len(body) {
 					edits = append(edits, textEdit{start: start, end: end, repl: "maldrek"})
 				}
 			}
 
 		case unstable.KeyValue:
-			var firstKeyNode *unstable.Node
-			var keyPath []string
-			lastKeyEnd := -1
-			it := expr.Key()
-			for it.Next() {
-				k := it.Node()
-				if firstKeyNode == nil {
-					firstKeyNode = k
-				}
-				keyPath = append(keyPath, string(k.Data))
-				lastKeyEnd = int(k.Raw.Offset + k.Raw.Length)
-			}
-
-			fullPath := make([]string, 0, len(section)+len(keyPath))
+			span := collectTOMLKeySpan(expr, nil)
+			fullPath := make([]string, 0, len(section)+len(span.path))
 			fullPath = append(fullPath, section...)
-			fullPath = append(fullPath, keyPath...)
+			fullPath = append(fullPath, span.path...)
 
 			if isRemovedRatchetPath(fullPath) {
-				kvStart := int(expr.Raw.Offset)
-				if firstKeyNode != nil && int(firstKeyNode.Raw.Offset) < kvStart {
-					kvStart = int(firstKeyNode.Raw.Offset)
-				}
-				lineStart := lineStartOf(raw, kvStart)
-				kvEnd := int(expr.Raw.Offset + expr.Raw.Length)
-				if kvEnd < lastKeyEnd {
-					kvEnd = lastKeyEnd
-				}
-				lineEnd := skipTOMLLine(raw, kvEnd)
+				kvStart, kvEnd := tomlExprBounds(expr, span)
+				lineStart := lineStartOf(body, kvStart)
+				lineEnd := skipTOMLLine(body, kvEnd)
 				edits = append(edits, textEdit{start: lineStart, end: lineEnd, repl: ""})
 				continue
 			}
 
-			if len(section) == 0 && firstKeyNode != nil && string(firstKeyNode.Data) == LegacyTOMLRootKey {
-				start := int(firstKeyNode.Raw.Offset)
-				end := start + int(firstKeyNode.Raw.Length)
-				if start >= 0 && end <= len(raw) {
+			if len(section) == 0 && span.firstKey != nil && string(span.firstKey.Data) == LegacyTOMLRootKey {
+				start := span.firstKeyStart
+				end := start + int(span.firstKey.Raw.Length)
+				if start >= 0 && end <= len(body) {
 					edits = append(edits, textEdit{start: start, end: end, repl: "maldrek"})
 				}
 			}
 
 			val := expr.Value()
 			if isBarTablePath(fullPath) && val.Kind == unstable.InlineTable {
-				valStart, valEnd := tomlKeyValueValSpan(raw, expr, lastKeyEnd)
+				valStart, valEnd := tomlKeyValueValSpan(body, expr, span.lastKeyEnd)
 				if valStart >= 0 && valEnd >= valStart {
-					if repl, removed := rewriteInlineBarTable(raw, val); removed {
+					if repl, removed := rewriteInlineBarTable(body, val); removed {
 						edits = append(edits, textEdit{start: valStart, end: valEnd, repl: repl})
 					}
 				}
@@ -271,16 +287,16 @@ func RewriteLegacyTOMLHeadersWithOptions(raw string, opts RewriteLegacyTOMLOptio
 
 			if opts.RewriteRepoDir && isSpecialistsRepoDirPath(fullPath) {
 				if val.Kind == unstable.String && string(val.Data) == LegacySpecialistsRepoDir {
-					valStart, valEnd := tomlKeyValueValSpan(raw, expr, lastKeyEnd)
+					valStart, valEnd := tomlKeyValueValSpan(body, expr, span.lastKeyEnd)
 					if valStart >= 0 && valEnd >= valStart {
 						edits = append(edits, textEdit{start: valStart, end: valEnd, repl: tomlStr(DefaultSpecialistsRepoDir)})
 					}
 				}
 			} else if opts.RewriteBlockedGlobs && isBlockedStagedGlobsPath(fullPath) {
 				if val.Kind == unstable.Array {
-					valStart, valEnd := tomlKeyValueValSpan(raw, expr, lastKeyEnd)
+					valStart, valEnd := tomlKeyValueValSpan(body, expr, span.lastKeyEnd)
 					if valStart >= 0 && valEnd >= valStart {
-						if repl, updated := rewriteBlockedStagedGlobsArray(raw, val, valStart, valEnd); updated {
+						if repl, updated := rewriteBlockedStagedGlobsArray(body, val, valStart, valEnd); updated {
 							edits = append(edits, textEdit{start: valStart, end: valEnd, repl: repl})
 						}
 					}
@@ -297,11 +313,12 @@ func RewriteLegacyTOMLHeadersWithOptions(raw string, opts RewriteLegacyTOMLOptio
 		return raw, false, nil
 	}
 
-	out := applyTextEdits(raw, edits)
+	outBody := applyTextEdits(body, edits)
 	var check map[string]any
-	if err := toml.Unmarshal([]byte(out), &check); err != nil {
+	if err := toml.Unmarshal([]byte(outBody), &check); err != nil {
 		return "", false, wrapConfigError(err, "rewritten legacy TOML failed validation: %v", err)
 	}
+	out := bom + outBody
 	return out, out != raw, nil
 }
 
@@ -310,8 +327,9 @@ func isRootMatch(seg string) bool {
 }
 
 func hasLegacyTOMLRoot(raw string) bool {
+	_, body := SplitUTF8BOM(raw)
 	var p unstable.Parser
-	p.Reset([]byte(raw))
+	p.Reset([]byte(body))
 	hasSection := false
 	for p.NextExpression() {
 		expr := p.Expression()
@@ -351,25 +369,12 @@ func rewriteInlineBarTable(raw string, tableNode *unstable.Node) (string, bool) 
 		if child.Kind != unstable.KeyValue {
 			continue
 		}
-		var firstKey *unstable.Node
-		var keyPath []string
-		kit := child.Key()
-		for kit.Next() {
-			k := kit.Node()
-			if firstKey == nil {
-				firstKey = k
-			}
-			keyPath = append(keyPath, string(k.Data))
-		}
-		if len(keyPath) == 1 && keyPath[0] == LegacyRemovedRatchetKey {
+		span := collectTOMLKeySpan(child, nil)
+		if len(span.path) == 1 && span.path[0] == LegacyRemovedRatchetKey {
 			removed = true
 			continue
 		}
-		start := int(child.Raw.Offset)
-		if firstKey != nil && int(firstKey.Raw.Offset) < start {
-			start = int(firstKey.Raw.Offset)
-		}
-		end := int(child.Raw.Offset + child.Raw.Length)
+		start, end := tomlExprBounds(child, span)
 		val := child.Value()
 		if val != nil && int(val.Raw.Offset+val.Raw.Length) > end {
 			end = int(val.Raw.Offset + val.Raw.Length)

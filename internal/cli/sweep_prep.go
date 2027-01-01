@@ -110,8 +110,8 @@ func auditStatusPairRows(
 	perfDetail func() string,
 ) [][3]string {
 	return [][3]string{
-		auditStatusRow("security", `disabled (bar.security_audit_mode = "off" / bar.security_audit = false)`, "no security-sensitive surfaces detected", secEnabled, secRequired, secDetail),
-		auditStatusRow("performance", `disabled (bar.performance_audit_mode = "off" / bar.performance_audit = false)`, "no performance-sensitive surfaces detected", perfEnabled, perfRequired, perfDetail),
+		auditStatusRow("security", `disabled (bar.security_audit_mode = "off")`, "no security-sensitive surfaces detected", secEnabled, secRequired, secDetail),
+		auditStatusRow("performance", `disabled (bar.performance_audit_mode = "off")`, "no performance-sensitive surfaces detected", perfEnabled, perfRequired, perfDetail),
 	}
 }
 

@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	disabledSecurityAuditMD    = "disabled (`bar.security_audit_mode = \"off\"` / `bar.security_audit = false`)"
-	disabledPerformanceAuditMD = "disabled (`bar.performance_audit_mode = \"off\"` / `bar.performance_audit = false`)"
+	disabledSecurityAuditMD    = "disabled (`bar.security_audit_mode = \"off\"`)"
+	disabledPerformanceAuditMD = "disabled (`bar.performance_audit_mode = \"off\"`)"
 	disabledVerifierAuditMD    = "disabled (`bar.verifier_audit_mode = \"off\"`)"
 	disabledReleaseAuditMD     = "disabled (`bar.release_audit_mode = \"off\"`)"
 
@@ -566,9 +566,6 @@ func renderSpecialistBindingsLines(sr *skills.DiffSkillRouting) []string {
 							unmatchedCSV,
 						)
 					}
-				}
-				if sr.RecommendedSpecialistCatalog != "" {
-					pauseMsg += " Recommended catalog: " + renderInlineCode(prescreens.SanitizeSubprocessErrorText(sr.RecommendedSpecialistCatalog))
 				}
 				out = append(out, pauseMsg)
 			} else {

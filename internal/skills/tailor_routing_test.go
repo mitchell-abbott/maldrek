@@ -643,7 +643,6 @@ func TestMatchSkillsFromPathsFourTierPrecedenceAndReasons(t *testing.T) {
 
 		// S4-F4: ToRoutingJSON / ToListJSONPayload / ToMatchJSONPayload redact single-token URL userinfo and API tokens.
 		secretTok := "ghp_" + strings.Repeat("Q7w8E9r0T1", 4)
-		catalogWithUserinfo := "https://secret_tok_99@example.com/team-skills"
 		inv := &SkillsInventory{
 			Skills: []DiscoveredSkill{{
 				Name:        "helper-" + secretTok,
@@ -652,13 +651,11 @@ func TestMatchSkillsFromPathsFourTierPrecedenceAndReasons(t *testing.T) {
 				Path:        "/tmp/skills/helper/SKILL.md",
 				Harnesses:   []string{"claude"},
 			}},
-			Warnings:                     []string{"warn https://warn_tok@example.com " + secretTok},
-			RecommendedSpecialistCatalog: catalogWithUserinfo,
-			OrchestrationMode:            "subagents",
+			Warnings:          []string{"warn https://warn_tok@example.com " + secretTok},
+			OrchestrationMode: "subagents",
 		}
 		listPayload := inv.ToListJSONPayload()
-		if strings.Contains(listPayload.RecommendedSpecialistCatalog, "secret_tok_99") ||
-			strings.Contains(listPayload.Skills[0].Name, secretTok) ||
+		if strings.Contains(listPayload.Skills[0].Name, secretTok) ||
 			strings.Contains(listPayload.Skills[0].DirName, secretTok) ||
 			strings.Contains(listPayload.Skills[0].Description, "my_bearer_tok") ||
 			strings.Contains(listPayload.Skills[0].Description, secretTok) ||
@@ -674,7 +671,6 @@ func TestMatchSkillsFromPathsFourTierPrecedenceAndReasons(t *testing.T) {
 		secretFile := "pkg/tok_" + secretTok + "/svc_" + secretTok + ".go"
 		userinfoFile := "pkg/https://" + "alice:" + "s3cr3tp4ss" + "@db.internal/svc.go"
 		routing := DiffSkillRouting{
-			RecommendedSpecialistCatalog: catalogWithUserinfo,
 			Domains: []DomainSkillMatch{{
 				Domain:  "backend",
 				Files:   []string{secretFile, userinfoFile},
@@ -698,8 +694,7 @@ func TestMatchSkillsFromPathsFourTierPrecedenceAndReasons(t *testing.T) {
 			}},
 		}
 		rj := routing.ToRoutingJSON()
-		if strings.Contains(rj.RecommendedSpecialistCatalog, "secret_tok_99") ||
-			strings.Contains(rj.Domains[0].TailoredSkill.Name, secretTok) ||
+		if strings.Contains(rj.Domains[0].TailoredSkill.Name, secretTok) ||
 			strings.Contains(rj.Domains[0].TailoredSkill.Path, "path_tok") ||
 			strings.Contains(rj.TailorRequiredDomains[0].TargetPath, secretTok) ||
 			strings.Contains(rj.TailorRequiredDomains[0].WeakMatchName, secretTok) ||

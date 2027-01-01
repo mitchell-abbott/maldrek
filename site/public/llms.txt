@@ -22,6 +22,7 @@
 ## Reference
 
 - [Configuration](https://maldrek.dev/reference/configuration/): Reference for shared `.maldrek.toml`, local `.maldrek.local.toml`, and user config keys, defaults, and override rules.
+- [JSON Schemas](https://maldrek.dev/schemas/v3/maldrek.schema.json): Versioned TOML JSON Schemas (`maldrek.schema.json`, `maldrek-local.schema.json`, and `user-config.schema.json`) under `https://maldrek.dev/schemas/v3/` for editor autocomplete and validation.
 - [Config Builder](https://maldrek.dev/reference/config-builder/): Interactive browser tool to build, copy, or download `.maldrek.toml`, `.maldrek.local.toml`, or user `config.toml` configurations.
 - [CLI Commands](https://maldrek.dev/reference/cli/): Complete reference for `maldrek` subcommands, flags, and `--json` support across setup, sync, review sweeps, findings, nits, specs, and hooks.
 - [AI Coding Tools (Harnesses)](https://maldrek.dev/reference/ai-coding-tools/): Global and repo instruction-file paths, hook support, and session-recovery details for supported AI coding tools.

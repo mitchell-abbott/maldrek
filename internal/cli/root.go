@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -72,8 +73,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 // version, dry-run, uninstall-repo, or install-global), it silently heals
 // legacy user-level installations only when legacy artifacts or hooks exist.
 func RunWithProgram(argv0 string, args []string, stdout, stderr io.Writer) int {
+	parsed := parseLegacyInvocationArgs(args)
 	if hooks.IsLegacyInvocation(argv0) {
-		parsed := parseLegacyInvocationArgs(args)
 		if parsed.shouldHeal {
 			healOpts := hooks.LegacyHealOptions{
 				HomeDir:  parsed.homeFlag,
@@ -86,15 +87,27 @@ func RunWithProgram(argv0 string, args []string, stdout, stderr io.Writer) int {
 			}
 		}
 	}
+	if parsed.shouldAutoMigrate && os.Getenv("MALDREK_NO_AUTO_MIGRATE") != "1" {
+		autoRepoRoot := ""
+		if parsed.sub != "sync" {
+			autoRepoRoot = resolveAutoMigrateRepoRootPureFS(parsed)
+		}
+		config.AutoMigratePersonalConfigs(config.AutoMigrateOptions{
+			ResolveOptions: config.ResolveOptions{HomeDir: parsed.homeFlag},
+			RepoRoot:       autoRepoRoot,
+		})
+	}
 	return NewApp(stdout, stderr).Execute(args)
 }
 
 type legacyInvocationArgs struct {
-	shouldHeal bool
-	asJSON     bool
-	homeFlag   string
-	repoFlag   string
-	positional []string
+	sub               string
+	shouldHeal        bool
+	shouldAutoMigrate bool
+	asJSON            bool
+	homeFlag          string
+	repoFlag          string
+	positional        []string
 }
 
 var legacyValueTakingFlags = map[string]bool{
@@ -172,6 +185,7 @@ func parseLegacyInvocationArgs(args []string) legacyInvocationArgs {
 	sub := ""
 	skip := false
 	hasUninstall := false
+	hasReadOnlyFlag := false
 	for i := 0; i < len(args); i++ {
 		tok := args[i]
 		if tok == "--" {
@@ -184,6 +198,13 @@ func parseLegacyInvocationArgs(args []string) legacyInvocationArgs {
 		if tok == "--dry-run" || strings.HasPrefix(tok, "--dry-run=") {
 			if b, ok := parseLegacyBoolFlag(tok); ok && b {
 				skip = true
+			}
+			continue
+		}
+		if tok == "--check" || strings.HasPrefix(tok, "--check=") ||
+			tok == "--detect" || strings.HasPrefix(tok, "--detect=") {
+			if b, ok := parseLegacyBoolFlag(tok); ok && b {
+				hasReadOnlyFlag = true
 			}
 			continue
 		}
@@ -229,12 +250,21 @@ func parseLegacyInvocationArgs(args []string) legacyInvocationArgs {
 		}
 		parsed.positional = append(parsed.positional, tok)
 	}
+	parsed.sub = sub
 	if !skip && !hasUninstall {
 		switch sub {
 		case "", "help", "completion", "uninstall-repo", "install-global":
 			parsed.shouldHeal = false
 		default:
 			parsed.shouldHeal = true
+		}
+		if !hasReadOnlyFlag {
+			switch sub {
+			case "", "help", "completion", "uninstall-repo", "install-global", "user-config", "hooks":
+				parsed.shouldAutoMigrate = false
+			default:
+				parsed.shouldAutoMigrate = true
+			}
 		}
 	}
 	return parsed
@@ -269,6 +299,45 @@ func resolveLegacyHealRepoRootPureFS(parsed legacyInvocationArgs) string {
 	}
 	if wd, err := os.Getwd(); err == nil && wd != "" {
 		return resolveGitRepoRootPureFS(wd)
+	}
+	return ""
+}
+
+func resolveProjectModeRootPureFS(dir string) string {
+	if strings.TrimSpace(dir) == "" {
+		return ""
+	}
+	if expanded, err := config.ExpandUser(dir); err == nil {
+		dir = expanded
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return ""
+	}
+	root, err := config.FindRepoRoot(dir)
+	if err != nil || root == "" {
+		return ""
+	}
+	info, err := os.Lstat(filepath.Join(root, config.ConfigFilename))
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	return root
+}
+
+func resolveAutoMigrateRepoRootPureFS(parsed legacyInvocationArgs) string {
+	if parsed.repoFlag != "" {
+		return resolveProjectModeRootPureFS(parsed.repoFlag)
+	}
+	for _, tok := range parsed.positional {
+		if root := resolveProjectModeRootPureFS(tok); root != "" {
+			return root
+		}
+	}
+	if parsed.homeFlag != "" {
+		return ""
+	}
+	if wd, err := os.Getwd(); err == nil && wd != "" {
+		return resolveProjectModeRootPureFS(wd)
 	}
 	return ""
 }

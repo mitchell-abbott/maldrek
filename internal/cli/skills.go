@@ -184,7 +184,7 @@ func formatUnmatchedDomainDetail(tailorReason, tierTag, authTag, query string) s
 func appendSpecialistPauseRow(
 	rows [][3]string,
 	pauseRequired bool,
-	orchestrationMode, tailorMissing, catalog string,
+	orchestrationMode, tailorMissing string,
 	unmatchedDomains []string,
 	domains []specialistPauseDomainRef,
 ) [][3]string {
@@ -224,9 +224,6 @@ func appendSpecialistPauseRow(
 				unmatchedCSV,
 			)
 		}
-	}
-	if safeCatalog := sanitizeTerminalText(prescreens.SanitizeSubprocessErrorText(catalog)); safeCatalog != "" {
-		pauseDetail += "; recommended catalog: " + safeCatalog
 	}
 	return append(rows, [3]string{"WARN", "pause", pauseDetail})
 }
@@ -752,7 +749,6 @@ func (a *App) newSkillsMatchCommand() *cobra.Command {
 							routing.PauseRequired,
 							routing.OrchestrationMode,
 							routing.TailorMissing,
-							routing.RecommendedSpecialistCatalog,
 							routing.UnmatchedDomains,
 							pauseRefs,
 						)
@@ -939,7 +935,6 @@ func (a *App) renderPresetMatchTable(res skills.PresetMatchResult, ackPause stri
 			red.PauseRequired,
 			red.OrchestrationMode,
 			red.TailorMissing,
-			red.RecommendedSpecialistCatalog,
 			red.UnmatchedDomains,
 			pauseRefs,
 		)
@@ -1033,9 +1028,6 @@ func formatNoSkillsMessage(baseMsg string, inventory *skills.SkillsInventory, in
 		} else {
 			msg += fmt.Sprintf(" (require_specialist_skills = true%s)", pauseHint)
 		}
-	}
-	if catalog := sanitizeTerminalText(prescreens.SanitizeSubprocessErrorText(inventory.RecommendedSpecialistCatalog)); catalog != "" {
-		msg += "; recommended catalog: " + catalog
 	}
 	return msg
 }

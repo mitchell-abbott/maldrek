@@ -1417,7 +1417,6 @@ func TestSkillsMatchCoordinatorModelRoutingModesAndFindingsEscalationCLI(t *test
 			"pause",
 			"fail-closed invalid repo specialist(s) require owner review: backend",
 			"tailor_missing = prompt also requires approval for: coordinator, frontend",
-			"recommended catalog: example-cat",
 		} {
 			if !strings.Contains(invOut, want) {
 				t.Errorf("invalid_repo_skill preset table missing %q:\n%s", want, invOut)
@@ -1441,7 +1440,7 @@ func TestSkillsMatchCoordinatorModelRoutingModesAndFindingsEscalationCLI(t *test
 			if c != cli.ExitCodePauseRequired {
 				t.Fatalf("tailor_missing=off (%s) expected exit %d, got %d (out=%s err=%s)", tc.orch, cli.ExitCodePauseRequired, c, out, e)
 			}
-			for _, want := range []string{"WARN", "pause", tc.want, "recommended catalog: my-cat"} {
+			for _, want := range []string{"WARN", "pause", tc.want} {
 				if !strings.Contains(out, want) {
 					t.Errorf("tailor_missing=off (%s) missing %q:\n%s", tc.orch, want, out)
 				}

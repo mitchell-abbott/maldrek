@@ -371,8 +371,8 @@ func TestInitRepoProfilesTeamAuditsCIAndPerBranchFindings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strictCfg.Bar.SecurityAudit || strictCfg.Bar.PerformanceAudit {
-		t.Errorf("expected security_audit=false and performance_audit=false")
+	if strictCfg.Bar.SecurityAuditMode != "off" || strictCfg.Bar.PerformanceAuditMode != "off" {
+		t.Errorf("expected security_audit_mode=off and performance_audit_mode=off, got %q / %q", strictCfg.Bar.SecurityAuditMode, strictCfg.Bar.PerformanceAuditMode)
 	}
 
 	// Re-init without --force fails closed
@@ -1211,9 +1211,10 @@ func TestSyncRepoBackfillConfigAndHarnessesComposition(t *testing.T) {
 		t.Fatal(err)
 	}
 	rewritten := string(rewrittenBytes)
-	if !strings.Contains(rewritten, "# Keep header\r\n") ||
+	if !strings.Contains(rewritten, "#:schema "+config.SchemaURLProject+"\r\n") ||
+		!strings.Contains(rewritten, "# Keep header\r\n") ||
 		!strings.Contains(rewritten, "harnesses = \"all\" # legacy\r\n") ||
-		!strings.Contains(rewritten, "recommended_specialist_catalog = \"\" # legacy cat\r\n") ||
+		strings.Contains(rewritten, "recommended_specialist_catalog") ||
 		!strings.Contains(rewritten, "\r\n[maldrek.specialists]\r\ntailor_missing = \"auto\"\r\n") {
 		t.Errorf("combined backfill did not preserve CRLF/comments or apply both migrations:\n%q", rewritten)
 	}
@@ -1570,10 +1571,10 @@ func TestCheckCanonicalRulesDuplicationStrictModesAndSymlinks(t *testing.T) {
 			t.Fatalf("read generated %s: %v", config.ConfigFilename, err)
 		}
 		tomlText := string(tomlBytes)
-		if !strings.Contains(tomlText, `security_audit = false`) || !strings.Contains(tomlText, `security_audit_mode = "off"`) || strings.Contains(tomlText, `security_audit_mode = "auto"`) {
+		if strings.Contains(tomlText, `security_audit =`) || !strings.Contains(tomlText, `security_audit_mode = "off"`) || strings.Contains(tomlText, `security_audit_mode = "auto"`) {
 			t.Errorf("InitRepo wrote contradictory security_audit_mode:\n%s", tomlText)
 		}
-		if !strings.Contains(tomlText, `performance_audit = false`) || !strings.Contains(tomlText, `performance_audit_mode = "off"`) || strings.Contains(tomlText, `performance_audit_mode = "auto"`) {
+		if strings.Contains(tomlText, `performance_audit =`) || !strings.Contains(tomlText, `performance_audit_mode = "off"`) || strings.Contains(tomlText, `performance_audit_mode = "auto"`) {
 			t.Errorf("InitRepo wrote contradictory performance_audit_mode:\n%s", tomlText)
 		}
 
@@ -1740,5 +1741,42 @@ func TestInitRepoWritesUpdateCheckDefaults(t *testing.T) {
 	}
 	if !strings.Contains(content, "update_check_ttl_hours = 24") {
 		t.Errorf("expected generated %s to contain update_check_ttl_hours = 24, got:\n%s", config.ConfigFilename, content)
+	}
+}
+
+func TestBackfillHarnessesConfigPreservesUTF8BOM(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo := t.TempDir()
+
+	legacyList := make([]string, len(config.ValidHarnesses))
+	for i, h := range config.ValidHarnesses {
+		legacyList[i] = `"` + h + `"`
+	}
+	const bom = "\xef\xbb\xbf"
+	raw := bom + "[maldrek]\nprofile = \"standard\"\nharnesses = [" + strings.Join(legacyList, ", ") + "]\n"
+	cfgPath := filepath.Join(repo, config.ConfigFilename)
+	if err := os.WriteFile(cfgPath, []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	status, detail, err := installer.BackfillHarnessesConfig(ctx, repo, false)
+	if err != nil {
+		t.Fatalf("BackfillHarnessesConfig failed: %v", err)
+	}
+	if status != "updated" {
+		t.Fatalf("status = %q (%s), want %q", status, detail, "updated")
+	}
+
+	gotBytes, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(gotBytes)
+	if !strings.HasPrefix(got, bom) {
+		t.Errorf("expected UTF-8 BOM preserved at byte 0, got prefix %q", gotBytes[:min(len(gotBytes), 6)])
+	}
+	if !strings.Contains(got, `harnesses = "all"`) {
+		t.Errorf("expected harnesses migrated to \"all\", got:\n%s", got)
 	}
 }

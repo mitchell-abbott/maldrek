@@ -19,43 +19,42 @@ import (
 // Pointer fields distinguish omitted (nil -> default/profile value) from explicit
 // empty/false/zero overrides.
 type InitOptions struct {
-	Harnesses                    []string // nil -> all supported harnesses
-	AntigravityFile              *string
-	JunieLegacyGuidelines        bool
-	CopilotApplyTo               *string
-	RecommendedSpecialistCatalog *string
-	Profile                      *string
-	OrchestrationMode            *string
-	RequireSpecialistSkills      *bool
-	DeliveryMode                 *string
-	RequireTestsDocParity        *bool
-	RealCasesOnly                *bool
-	SecurityAudit                *bool // nil -> true
-	PerformanceAudit             *bool // nil -> true
-	VerifierAudit                *bool // nil -> profile default ("off" in light, "auto" in standard/strict)
-	ReleaseAudit                 *bool // nil -> profile default ("off" in light, "auto" in standard/strict)
-	NoArchitectHandoff           bool  // true -> sets specialists.architect_handoff = "off"
-	DefaultBranch                *string
-	MergeStrategy                *string
-	PushPolicy                   *string
-	MinFreeDiskGB                *float64
-	DiskCheckPath                *string
-	Timezone                     *string
-	ClockFormat                  *string
-	NitsDir                      *string
-	TestRoots                    []string
-	ScaffoldDocs                 bool
-	DryRun                       bool
-	Force                        bool
-	Full                         bool
-	UpdateGitignore              bool
-	UpdateGitattributes          bool
-	Team                         bool
-	DocsIntent                   *string
-	DocsHowItWorks               *string
-	DocsTests                    *string
-	DocsFindings                 *string
-	ScaffoldCI                   bool
+	Harnesses               []string // nil -> all supported harnesses
+	AntigravityFile         *string
+	JunieLegacyGuidelines   bool
+	CopilotApplyTo          *string
+	Profile                 *string
+	OrchestrationMode       *string
+	RequireSpecialistSkills *bool
+	DeliveryMode            *string
+	RequireTestsDocParity   *bool
+	RealCasesOnly           *bool
+	SecurityAudit           *bool // nil -> true
+	PerformanceAudit        *bool // nil -> true
+	VerifierAudit           *bool // nil -> profile default ("off" in light, "auto" in standard/strict)
+	ReleaseAudit            *bool // nil -> profile default ("off" in light, "auto" in standard/strict)
+	NoArchitectHandoff      bool  // true -> sets specialists.architect_handoff = "off"
+	DefaultBranch           *string
+	MergeStrategy           *string
+	PushPolicy              *string
+	MinFreeDiskGB           *float64
+	DiskCheckPath           *string
+	Timezone                *string
+	ClockFormat             *string
+	NitsDir                 *string
+	TestRoots               []string
+	ScaffoldDocs            bool
+	DryRun                  bool
+	Force                   bool
+	Full                    bool
+	UpdateGitignore         bool
+	UpdateGitattributes     bool
+	Team                    bool
+	DocsIntent              *string
+	DocsHowItWorks          *string
+	DocsTests               *string
+	DocsFindings            *string
+	ScaffoldCI              bool
 }
 
 func resolveScaffoldTarget(root string, rootExists bool, relDoc string) (string, error) {
@@ -181,20 +180,17 @@ func buildInitConfig(opts InitOptions) (*config.Config, error) {
 	}
 
 	cfg := &config.Config{
-		SchemaVersion:                config.CurrentSchemaVersion,
-		Profile:                      base.Profile,
-		OrchestrationMode:            optOrDefault(opts.OrchestrationMode, base.OrchestrationMode),
-		RequireSpecialistSkills:      optOrDefault(opts.RequireSpecialistSkills, base.RequireSpecialistSkills),
-		Harnesses:                    normalizedHarnesses,
-		AntigravityFile:              optOrDefault(opts.AntigravityFile, "AGENTS.md"),
-		JunieLegacyGuidelines:        opts.JunieLegacyGuidelines,
-		CopilotApplyTo:               optOrDefault(opts.CopilotApplyTo, "**"),
-		SkillsMode:                   "global",
-		RecommendedSpecialistCatalog: optOrDefault(opts.RecommendedSpecialistCatalog, config.DefaultSpecialistCatalog),
+		Profile:                 base.Profile,
+		OrchestrationMode:       optOrDefault(opts.OrchestrationMode, base.OrchestrationMode),
+		RequireSpecialistSkills: optOrDefault(opts.RequireSpecialistSkills, base.RequireSpecialistSkills),
+		Harnesses:               normalizedHarnesses,
+		AntigravityFile:         optOrDefault(opts.AntigravityFile, "AGENTS.md"),
+		JunieLegacyGuidelines:   opts.JunieLegacyGuidelines,
+		CopilotApplyTo:          optOrDefault(opts.CopilotApplyTo, "**"),
 		Git: config.GitConfig{
 			DefaultBranch:      optOrDefault(opts.DefaultBranch, "main"),
 			DeliveryMode:       optOrDefault(opts.DeliveryMode, defaultDeliveryMode),
-			MergeStrategy:      optOrDefault(opts.MergeStrategy, "no-ff"),
+			MergeStrategy:      optOrDefault(opts.MergeStrategy, "squash"),
 			PushPolicy:         optOrDefault(opts.PushPolicy, config.DefaultGitPushPolicy),
 			BlockedStagedGlobs: slices.Clone(config.DefaultBlockedStagedGlobs),
 		},
@@ -202,7 +198,6 @@ func buildInitConfig(opts InitOptions) (*config.Config, error) {
 			MinFreeDiskGB:             optOrDefault(opts.MinFreeDiskGB, 5.0),
 			DiskCheckPath:             optOrDefault(opts.DiskCheckPath, ""),
 			MaxFollowupsBeforeCheckin: base.Hygiene.MaxFollowupsBeforeCheckin,
-			AllowOvernightLoops:       base.Hygiene.AllowOvernightLoops,
 			AutoCleanOnDelivery:       base.Hygiene.AutoCleanOnDelivery,
 			ReceiptTTLDays:            base.Hygiene.ReceiptTTLDays,
 			UpdateCheck:               base.Hygiene.UpdateCheck,
@@ -212,10 +207,8 @@ func buildInitConfig(opts InitOptions) (*config.Config, error) {
 			RealCasesOnly:         optOrDefault(opts.RealCasesOnly, base.Bar.RealCasesOnly),
 			NoTestFiguresInDocs:   base.Bar.NoTestFiguresInDocs,
 			RequireTestsDocParity: optOrDefault(opts.RequireTestsDocParity, base.Bar.RequireTestsDocParity),
-			SecurityAudit:         secAudit,
 			SecurityAuditMode:     secMode,
 			SecurityAuditPaths:    []string{},
-			PerformanceAudit:      perfAudit,
 			PerformanceAuditMode:  perfMode,
 			PerformanceAuditPaths: []string{},
 			VerifierAuditMode:     verMode,
