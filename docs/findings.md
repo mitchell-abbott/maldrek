@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/ts-hook-plugins-and-harness-modernization` | Jan 1, 2027 | Completed (Jan 1, 2027, 12:54 AM CST) | Item 10.2 clean across Round 2 7-pass frozen sweep (0 findings, 0/0/0/0 security and performance audits) |
+| `feat/iterative-blind-audits-and-docs-clarity` | — | Completed (Jan 1, 2027, 2:47 PM CST) | Item 10.3 Round 4 frozen 8-pass sweep clean (0 kept findings across code-review, security-audit 0/0/0/0, performance-audit 0/0/0/0, refactoring, verifier, release-manager, blind docs-clarity 0/0/0/0, and independent triage; 17 R1 + CR2-1 + CR3-1 resolved) |
 
 ## Active Branch Steps & Kept Findings
 
@@ -76,6 +76,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Merged (CT) | Merge Commit | Summary |
 | --- | --- | --- | --- | --- |
+| `feat/iterative-blind-audits-and-docs-clarity` | — | Jan 1, 2027, 2:47 PM CST | — | Item 10.3 Round 4 frozen 8-pass sweep clean (0 kept findings across code-review, security-audit 0/0/0/0, performance-audit 0/0/0/0, refactoring, verifier, release-manager, blind docs-clarity 0/0/0/0, and independent triage; 17 R1 + CR2-1 + CR3-1 resolved) |
 | `feat/ts-hook-plugins-and-harness-modernization` | Jan 1, 2027 | Jan 1, 2027, 12:54 AM CST | — | Item 10.2 clean across Round 2 7-pass frozen sweep (0 findings, 0/0/0/0 security and performance audits) |
 | `feat/config-cleanup-and-json-schemas` | Dec 31, 2026 | Dec 31, 2026, 11:07 PM CST | — | Item 10.1 clean across Round 2 7-pass frozen sweep (0 findings, 0/0/0/0 security and performance audits) |
 | `docs/readme-redesign-and-starlight-site` | Dec 31, 2026 | Dec 31, 2026, 8:14 PM CST | — | Item 10: Complete README & Documentation Redesign + Astro Starlight Docs Site (maldrek.dev) with interactive Config Builder, Model & Effort Routing guide, SEO/social/llms.txt/404 suite, 7 renamed URL slugs, AGENTS.md plain-English craft rule + 19 synced specialists, and updated check-docs-parity |
