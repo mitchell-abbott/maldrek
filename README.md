@@ -130,6 +130,7 @@ Upgrade my `maldrek` (or legacy `stewardkit`) installation and sync this reposit
 | `maldrek-sweep` | Run read-only pre-merge code reviews, verify findings separately, fix root causes, re-review, and open a PR or merge. |
 | `maldrek-intent-bar` | Keep reviews focused on real bugs, safety, and accuracy while logging style suggestions separately. |
 | `maldrek-simplify` | Remove duplication and simplify code without changing behavior. |
+| `maldrek-audit` | Run iterative blind multi-lane audits with built-in or custom rubrics, carrying forward clean untouched lanes across passes. |
 
 ### Branch Lifecycle
 

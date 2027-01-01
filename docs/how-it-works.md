@@ -23,7 +23,7 @@ maldrek/
 │   └── src/content/docs/            # Guides, AI prompts, and reference/ (cli.md, configuration.md, ai-coding-tools.md, skill-blueprints.md)
 ├── tools/                           # Standalone Go maintenance CLIs (bump-version, check-docs-parity, check-pr-target, render-manifests)
 ├── rules/AGENTS.md                  # Compact bundled global rules pointer (plain Markdown, no frontmatter)
-├── skills/                          # 5 bundled workflow skills (init, orchestrate, sweep, intent-bar, simplify)
+├── skills/                          # 6 bundled workflow skills (init, orchestrate, sweep, intent-bar, simplify, audit)
 └── internal/                        # Compiled Go packages powering the CLI and hooks
 ```
 
@@ -34,7 +34,7 @@ Keep dependencies strictly acyclic—low-level utility packages (`fsutil`, `gitu
 - **Core primitives:** `internal/fsutil` (root-contained reads, `WriteFileAtomic`, `WriteFileAtomicInRoot`, bounded `WalkRootBounded`, symlink/junction checks), `internal/gitutil` (`doublestar/v4` glob matching, `IsGitIgnorecase`, worktree `commondir` canonicalization), `internal/mdutil` (Goldmark CommonMark/GFM AST helpers), `internal/timeutil` (embedded `time/tzdata` local IANA timezone resolution), `internal/version` (pure-stdlib SemVer 2.0.0 comparison).
 - **Config & templates:** `internal/config` (schema, `ProfileDefaults`, 4-layer precedence, `.maldrek.local.toml` allowlist validation, pure-Go Draft 2020-12 JSON Schema generator `jsonschema.go`, automatic-on-upgrade retired-key migration `auto_migrate.go`, legacy TOML AST migration), `internal/markers` (`<!-- maldrek:start/end -->` marker engine), `internal/templates` (managed rule blocks & Copilot frontmatter), `internal/harnesses` (17-harness registry & OS-aware path resolution).
 - **Language, static checks, & analysis:** `internal/testparsers` (27 canonical language adapters & `MatchesTestPath`), `internal/perfspecs` (9 companion format families & 8 performance audit domains), `internal/testparity` (1:1 `docs.tests` parity & stub scaffolding), `internal/prescreens` (diff-scoped `secret_scan`, `python_compat`, advisory `perf_prescreen`, advisory `dedup_prescreen`, secret redaction), `internal/simplify` (Tier 2 lossless simplification detectors + Go stdlib `go/ast` analysis), `internal/checkbar` (folded Bar enforcement gates).
-- **Workflow, receipts, & specialists:** `internal/skills` (38 canonical blueprints, 4-tier routing, 5-gate validator, `sync-metadata`, Hard-Blocker extraction), `internal/sweepreceipt` (external receipts, freeze lockfiles, `allow_once.json`, branch-scoped protected-file approvals, `S0`–`S10` workflow state machine), `internal/sweepprep` (diff/pre-commit/baseline bundle assembly & Architect Spec attachment), `internal/findings`, `internal/nits`.
+- **Workflow, receipts, & specialists:** `internal/skills` (38 canonical blueprints, 8 `/swarm` presets incl. `audit`, 4-tier routing, 5-gate validator, `sync-metadata`, Hard-Blocker extraction), `internal/sweepreceipt` (external receipts, freeze lockfiles, `allow_once.json`, branch-scoped protected-file approvals, iterative blind audit sessions under `audits/`, `S0`–`S10` workflow state machine), `internal/sweepprep` (diff/pre-commit/baseline/audit bundle assembly, diff-isolated `docs-clarity` blind bundles, & Architect Spec attachment), `internal/findings`, `internal/nits`.
 - **Lifecycle, diagnostics, & CLI:** `internal/detect` (read-only `init --detect`), `internal/installer` (`install-global`, `init`, `sync`, `uninstall-repo`, legacy migrations), `internal/hooks` (Git hooks, harness lifecycle hook registry, `LangBash` `hooks guard`, compaction persistence), `internal/hygiene` (`maldrek clean`, state disk usage, cached non-blocking CLI update check), `internal/scaffoldci` (SHA-pinned GitHub Actions generator), `internal/doctor`, `internal/checks`, `internal/cli` (Cobra command tree & `--json` envelopes), `internal/testutil`.
 
 ### Packaging & Manifest Invariants
@@ -42,7 +42,7 @@ Keep dependencies strictly acyclic—low-level utility packages (`fsutil`, `gitu
 - **Single static binary (`embed.go`, `cmd/maldrek`):** Built with Go `>= 1.26` and `CGO_ENABLED=0 -trimpath` with zero external runtime dependencies. `embed.go` embeds manifests, hooks JSON, `rules/AGENTS.md`, `skills/`, and `assets/logo.svg` into `KitAssets`.
 - **Kit root discovery (`IsKitRoot`):** Verifies `plugin.json` (`"name": "maldrek"`), `.claude-plugin/plugin.json`, `rules/AGENTS.md`, and `skills/` so third-party repos with their own plugin manifests are never misidentified.
 - **Manifest constraints:** Antigravity `plugin.json` restricts top-level keys to the allowlist and caps `suggestedPrompts`; Claude Code `.claude-plugin/plugin.json` requires valid relative `skills` paths and `"hooks": "./hooks/hooks.json"`; `rules/AGENTS.md` stays plain Markdown with no YAML frontmatter and well below `harnesses.AntigravityMaxRuleBytes` (`24,000` bytes).
-- **Five bundled workflow skills:** Each `skills/maldrek-*/SKILL.md` restricts frontmatter to `name` + `description` and uses Odysseus's four H2 headings (`When to use`, `Procedure`, `Pitfalls`, `Verification`). Deterministic steps belong in Go CLI code (Code-First Deterministic Skill Rule, `docs/intent.md` `1.21`).
+- **Six bundled workflow skills:** Each `skills/maldrek-*/SKILL.md` (`init`, `orchestrate`, `sweep`, `intent-bar`, `simplify`, `audit`) restricts frontmatter to `name` + `description` and uses Odysseus's four H2 headings (`When to use`, `Procedure`, `Pitfalls`, `Verification`). Deterministic steps belong in Go CLI code (Code-First Deterministic Skill Rule, `docs/intent.md` `1.21`).
 
 ## 2 Multi-Harness Registry & Specialist Blueprints
 
@@ -70,7 +70,7 @@ All 17 first-class harnesses are declared once in `internal/harnesses/harnesses.
 
 Lifecycle hooks follow a 1:1 17-harness registry (`15` supported: `10` JSON + `1` YAML `hermes` + `1` script `cline` + `3` zero-dependency sentinel-guarded TypeScript plugins for `opencode`, `pi`, and `amp`, including native `.devin/hooks.v1.json` for Devin Desktop; `2` explicit `not_applicable`: `deepseek`, `goose`). Retired `roo` and `gemini` are silently stripped on load and during `auto_migrate` revision `2` / `maldrek sync`; legacy `windsurf` is mapped to `devin` silently (with explicit `--harness roo` / `--harness gemini` returning helpful errors).
 
-Full global paths, rule caps, and hook capabilities live in `site/src/content/docs/reference/ai-coding-tools.md`. Companion environments: **t3code** works via its underlying provider, and **Odysseus** imports all five bundled skills via the 4-heading convention.
+Full global paths, rule caps, and hook capabilities live in `site/src/content/docs/reference/ai-coding-tools.md`. Companion environments: **t3code** works via its underlying provider, and **Odysseus** imports all six bundled skills via the 4-heading convention.
 
 ### Canonical Specialist Blueprints (38 Domains)
 
@@ -97,12 +97,12 @@ Every language-aware subsystem (`testparsers`, `perfspecs`, `prescreens`, `simpl
 
 ## 4 Configuration Engine (4-Layer Precedence)
 
-`internal/config` resolves **81** total schema keys (**77** shared `.maldrek.toml`, **49** local `.maldrek.local.toml` allowlist, **30** repo-locked, **59** user `~/.config/maldrek/config.toml`) deterministically across 4 layers:
+`internal/config` resolves **83** total schema keys (**79** shared `.maldrek.toml`, **50** local `.maldrek.local.toml` allowlist, **31** repo-locked, **61** user `~/.config/maldrek/config.toml`) deterministically across 4 layers:
 
 1. **Profile preset defaults** (`config.ProfileDefaults`: `light`, `standard`, `strict`) — `profile` is strictly a preset bundle with zero hardcoded enforcement walls.
 2. **User-level config** (`~/.config/maldrek/config.toml`) — supplies Global Mode defaults and personal Project Mode fallbacks for allowlisted keys only.
 3. **Shared repo config** (`.maldrek.toml`) — authoritative source for repo-locked structure, Bar, and security invariants (defaults `git.merge_strategy = "squash"`).
-4. **Gitignored local overrides** (`.maldrek.local.toml`) — overrides strictly the 49-key personal/workflow/model allowlist; personal/local-only keys (`specialists.tier_map`, `hygiene.allow_agent_allow_once`) are rejected in shared `.maldrek.toml`.
+4. **Gitignored local overrides** (`.maldrek.local.toml`) — overrides strictly the 50-key personal/workflow/model allowlist; personal/local-only keys (`specialists.tier_map`, `hygiene.allow_agent_allow_once`) are rejected in shared `.maldrek.toml`.
 
 Pure-Go Draft 2020-12 JSON Schema generation (`internal/config/jsonschema.go`) publishes major-versioned schemas at `site/public/schemas/v3/{maldrek,maldrek-local,user-config}.schema.json` plus unversioned latest aliases (`https://maldrek.dev/schemas/`). `internal/config/auto_migrate.go` emits/backfills line-1 `#:schema` directives, loads the 7 retired keys (`skills_mode`, `schema_version`, `recommended_specialist_catalog`, `hygiene.allow_overnight_loops`, `bar.security_audit`, `bar.performance_audit`, `antigravity_file`) silently with zero warnings (translating `security_audit = false` and `performance_audit = false` to `*_audit_mode = "off"` when absent or `"auto"`, stripping retired `roo`/`gemini` harness IDs, and mapping `windsurf` → `devin` at `autoMigrateRevision = 2`), auto-migrates personal/local configs on `install-global`, `install.sh`/`install.ps1`, and first-run self-heal (`MALDREK_NO_AUTO_MIGRATE=1` skips), and migrates tracked `.maldrek.toml` cleanly during plain `maldrek sync`.
 
@@ -110,7 +110,7 @@ Complete key-by-key documentation, defaults, validation rules, and CLI flags liv
 
 ### External State, Hooks, & Guardrails
 
-- **Worktree-unified external state:** Workflow state (`S0`–`S10`, `S7A`/`S7B`/`S8B`), sweep receipts, `active_freeze.json`, `allow_once.json`, branch-scoped protected-file approvals (`protected/<branchKey>.json`), Architect Specs, and compaction ledgers live outside the repo under `$XDG_STATE_HOME/maldrek/repos/<repo-id>/` (or `%LOCALAPPDATA%` on Windows). Linked worktrees canonicalize to `<main-repo-root>/<repoSubpath>` via `commondir`.
+- **Worktree-unified external state:** Workflow state (`S0`–`S10`, `S7A`/`S7B`/`S8B`), sweep receipts, iterative blind audit sessions (`audits/<branchKey>--<rubricKey>.json` with SHA-256 per-lane carry-forward, pruned by `maldrek clean`, summarized on compaction, and exposed via the 21st top-level CLI command `maldrek audit`), `active_freeze.json`, `allow_once.json`, branch-scoped protected-file approvals (`protected/<branchKey>.json`), Architect Specs, and compaction ledgers live outside the repo under `$XDG_STATE_HOME/maldrek/repos/<repo-id>/` (or `%LOCALAPPDATA%` on Windows). Linked worktrees canonicalize to `<main-repo-root>/<repoSubpath>` via `commondir`.
 - **Static `LangBash` AST guardrail (`internal/hooks`):** `maldrek hooks guard` uses `mvdan.cc/sh/v3/syntax` (`LangBash`) with zero fallback lexers, failing closed with `shell_parse_limit` before `allow-once` on parse errors and honoring the 6 explicit non-goals (`docs/intent.md` `1.28`).
 - **Tri-state config-driven guard modes:** `hygiene.config_anti_tamper` (repo-locked), `bar.protected_files_mode`, and `workflow.lead_delegation_mode` default to `off` in `light`, passing `advisory` in `standard`, and fail-closed `enforce` in `strict`. Unconditional rails (`force_push`, `.git/` writes, `--no-verify`/`-n`/`core.hooksPath`, `active_freeze`, `secret_scan`, `default_branch`, `shell_parse_limit`) remain enforced across all profiles.
 - **Standalone docs site (`site/`):** Astro Starlight compiles `site/src/content/docs/` into static HTML deployed to GitHub Pages via `.github/workflows/docs.yml`. Node `>= 26` is required only when building or editing `site/`.
@@ -119,7 +119,7 @@ Complete key-by-key documentation, defaults, validation rules, and CLI flags liv
 
 - **Maintenance utilities (`tools/`):** Pure-Go CLIs sharing `tools/internal/toolio`:
   - `tools/bump-version` — Strict SemVer bumper, cross-file consistency checker (including `README.md`'s `rev: vX.Y.Z`), managed manifest hasher, and changelog notes extractor.
-  - `tools/check-docs-parity` — Verifies Cobra CLI commands vs. `site/src/content/docs/reference/cli.md`, config schema & local allowlist vs. `site/src/content/docs/reference/configuration.md` and `skills/maldrek-init/SKILL.md`, 17 harnesses & 38 blueprints across `README.md`, `docs/how-it-works.md`, `site/src/content/docs/reference/ai-coding-tools.md`, and `site/src/content/docs/reference/skill-blueprints.md`, `tools/check-pr-target` vs. `AGENTS.md`, and zero legacy Python/PyPI drift across repo docs and `site/src/content/docs/`.
+  - `tools/check-docs-parity` — Runs 6 checks: Cobra CLI commands (21) vs. `site/src/content/docs/reference/cli.md`, config schema (83) & local allowlist (50) vs. `site/src/content/docs/reference/configuration.md` and `skills/maldrek-init/SKILL.md`, 17 harnesses & 38 blueprints across `README.md`, `docs/how-it-works.md`, `site/src/content/docs/reference/ai-coding-tools.md`, and `site/src/content/docs/reference/skill-blueprints.md`, `tools/check-pr-target` vs. `AGENTS.md`, zero legacy Python/PyPI drift across repo docs and `site/src/content/docs/`, and `no_internal_leaks` (linear-time RE2 check rejecting internal paths, symbols, phase codes, and jargon in user-facing docs).
   - `tools/check-pr-target` — Enforces rolling release branch targeting (`release/next` for releasable code/docs/`site/**`; `main` for non-releasable maintenance).
   - `tools/render-manifests` — Generates `checksums.txt` and the optional Homebrew tap static binary formula.
 - **GitHub Actions workflows (`.github/workflows/`):**

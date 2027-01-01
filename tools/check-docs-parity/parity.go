@@ -22,6 +22,7 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/harnesses"
+	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
 	"github.com/mitchell-abbott/maldrek/v3/tools/internal/toolio"
 )
@@ -38,14 +39,17 @@ const (
 	checkHarnessesBlueprints = "harnesses_and_blueprints"
 	checkPRTargetRules       = "pr_target_rules"
 	checkNoLegacyPythonDrift = "no_legacy_python_drift"
+	checkNoInternalLeaks     = "no_internal_leaks"
 	fileSiteCLIRef           = "site/src/content/docs/reference/cli.md"
 	fileSiteConfigRef        = "site/src/content/docs/reference/configuration.md"
 	fileSiteHarnessesRef     = "site/src/content/docs/reference/ai-coding-tools.md"
 	fileSiteBlueprintsRef    = "site/src/content/docs/reference/skill-blueprints.md"
+	fileSiteConfigBuilder    = "site/src/components/ConfigBuilder.astro"
 	siteContentDocsDir       = "site/src/content/docs"
 	fileHowItWorksDoc        = "docs/how-it-works.md"
 	fileIntentDoc            = "docs/intent.md"
 	fileREADME               = "README.md"
+	fileRoadmapMD            = "ROADMAP.md"
 	fileAgentsMD             = "AGENTS.md"
 	fileRulesAgentsMD        = "rules/AGENTS.md"
 	fileMaldrekInitSkill     = "skills/maldrek-init/SKILL.md"
@@ -55,6 +59,9 @@ const (
 var (
 	legacyDriftRE = regexp.MustCompile(
 		`(?i)(?:\b(?:uvx\s+(?:stewardkit|maldrek)|pipx\s+install\s+(?:stewardkit|maldrek)|pip\s+install\s+(?:stewardkit|maldrek))\b|src/(?:stewardkit|maldrek)/)`,
+	)
+	internalLeakRE = regexp.MustCompile(
+		`(?:internal/|TestUniversal|\bProfileDefaults\b|\bTurn-0\b|\bscratchpad-propose\b|\bpre_invocation_detector\b|\bnot_applicable\b|\bapi_network_realtime\b|\bCobra\b|\bsibling-sink\b|\bred-hat theater\b|\bS(?:0|1|2|4|5|6|7[AB]?|8B?|9|10)\b)`,
 	)
 	headingLineRE           = regexp.MustCompile(`^(#{1,6})\s+(.+?)\s*$`)
 	mdFenceRE               = regexp.MustCompile("^\\s*(`{3,}|~{3,})")
@@ -263,7 +270,7 @@ func listSiteDocFiles(rootHandle *os.Root) ([]string, error) {
 	return paths, nil
 }
 
-// CheckDocsParity runs all 5 deterministic docs-vs-code parity checks against repoPath.
+// CheckDocsParity runs all 6 deterministic docs-vs-code parity checks against repoPath.
 func CheckDocsParity(repoPath string) (ParityReport, error) {
 	if strings.TrimSpace(repoPath) == "" {
 		return ParityReport{}, errors.New("--repo path must not be empty")
@@ -280,13 +287,14 @@ func CheckDocsParity(repoPath string) (ParityReport, error) {
 
 	reader := newRepoReader(rootHandle)
 
-	checks := make([]CheckSummary, 0, 5)
+	checks := make([]CheckSummary, 0, 6)
 	checks = append(checks,
 		runCLICommandsCheck(reader),
 		runConfigSchemaCheck(reader),
 		runHarnessesAndBlueprintsCheck(reader),
 		runPRTargetRulesCheck(reader),
 		runLegacyPythonDriftCheck(reader),
+		runNoInternalLeaksCheck(reader),
 	)
 
 	allViolations := make([]Violation, 0)
@@ -1157,6 +1165,61 @@ func runLegacyPythonDriftCheck(reader *repoReader) CheckSummary {
 
 	return CheckSummary{
 		Name:       checkNoLegacyPythonDrift,
+		OK:         len(violations) == 0,
+		Checked:    checked,
+		Violations: violations,
+	}
+}
+
+// ============================================================================
+// Check 6 — Zero Internal Implementation Leaks in User-Facing Docs & UI
+// ============================================================================
+
+func runNoInternalLeaksCheck(reader *repoReader) CheckSummary {
+	violations := make([]Violation, 0)
+
+	targets := []string{
+		fileREADME,
+		fileRoadmapMD,
+		fileSiteConfigBuilder,
+	}
+
+	siteDocs, siteErr := listSiteDocFiles(reader.rootHandle)
+	if siteErr != nil {
+		violations = append(violations, Violation{
+			Check:   checkNoInternalLeaks,
+			File:    siteContentDocsDir,
+			Message: fmt.Sprintf("unable to enumerate %s: %v", siteContentDocsDir, siteErr),
+		})
+	} else {
+		targets = append(targets, siteDocs...)
+	}
+
+	checked := 0
+	for _, relPath := range targets {
+		content, ok := reader.readFileOrViolation(checkNoInternalLeaks, relPath, &violations)
+		if !ok {
+			continue
+		}
+		checked++
+		lines := splitLinesLF(content)
+		for i, line := range lines {
+			matches := internalLeakRE.FindAllString(line, -1)
+			for _, m := range matches {
+				redactedMatch := prescreens.RedactSecretsInText(m)
+				violations = append(violations, Violation{
+					Check:   checkNoInternalLeaks,
+					File:    relPath,
+					Line:    i + 1,
+					Symbol:  redactedMatch,
+					Message: fmt.Sprintf("internal implementation token %q found in user-facing doc/UI %s:%d", redactedMatch, relPath, i+1),
+				})
+			}
+		}
+	}
+
+	return CheckSummary{
+		Name:       checkNoInternalLeaks,
 		OK:         len(violations) == 0,
 		Checked:    checked,
 		Violations: violations,

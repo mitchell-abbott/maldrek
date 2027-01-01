@@ -6736,3 +6736,80 @@ func TestHooksTriStateGuardsBranchApprovalAndZeroHaltStandard(t *testing.T) {
 		}
 	})
 }
+
+func TestGuardAuditCommandClassification(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	mustJSON := func(t *testing.T, v any) []byte {
+		t.Helper()
+		b, err := prescreens.MarshalJSONNoEscape(v)
+		if err != nil {
+			t.Fatalf("marshal test payload: %v", err)
+		}
+		return b
+	}
+
+	strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
+		"\n[maldrek.workflow]\nstate_machine = \"off\"\n"
+	repo, home, env := initTestGitRepo(t, strictTOML)
+	runTestGit(t, repo, "checkout", "-b", "feat/audit-guard", "main")
+	opts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: home, Env: env}
+
+	extOut := filepath.Join(t.TempDir(), "audit-prep.json")
+
+	// Lead running audit prep with external --out is allowed.
+	decExtLead, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+		Cwd:       repo,
+		ToolName:  "Bash",
+		ToolInput: map[string]any{"command": "maldrek audit prep --rubric security --out " + extOut},
+	}), opts)
+	if err != nil || decExtLead.Decision != GuardDecisionAllow {
+		t.Fatalf("Lead audit prep --out external = (%+v, %v), want allow", decExtLead, err)
+	}
+
+	// Lead running audit stamp with full flag set is allowed.
+	decStampLead, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+		Cwd:      repo,
+		ToolName: "Bash",
+		ToolInput: map[string]any{
+			"command": "maldrek audit stamp --rubric security --lane L1 --agent-id rev-1 --loaded-skill auditor --model-tier flagship --effort high --findings 0 --severity-tally 0/0/0/0",
+		},
+	}), opts)
+	if err != nil || decStampLead.Decision != GuardDecisionAllow {
+		t.Fatalf("Lead audit stamp = (%+v, %v), want allow", decStampLead, err)
+	}
+
+	// Lead running audit prep with --out inside the repo is blocked under Hard Ban #1.
+	decRepoLead, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+		Cwd:       repo,
+		ToolName:  "Bash",
+		ToolInput: map[string]any{"command": "maldrek audit prep --rubric security --out README.md"},
+	}), opts)
+	if err != nil || decRepoLead.Decision != GuardDecisionDeny || decRepoLead.Rule != "hard_ban_1_lead_edit" {
+		t.Fatalf("Lead audit prep --out README.md = (%+v, %v), want deny/hard_ban_1_lead_edit", decRepoLead, err)
+	}
+
+	// Under active_freeze, external --out stays allowed while repo --out is blocked.
+	if _, err := sweepreceipt.AcquireFreeze(ctx, repo, sweepreceipt.FreezeOptions{
+		BaseRef: "main", Reason: "audit freeze", HomeDir: home, Env: env,
+	}); err != nil {
+		t.Fatalf("AcquireFreeze: %v", err)
+	}
+	decFrozenExt, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+		Cwd:       repo,
+		ToolName:  "Bash",
+		ToolInput: map[string]any{"command": "maldrek audit prep --rubric security --out " + extOut},
+	}), opts)
+	if err != nil || decFrozenExt.Decision != GuardDecisionAllow {
+		t.Fatalf("Frozen audit prep --out external = (%+v, %v), want allow", decFrozenExt, err)
+	}
+	decFrozenRepo, err := EvaluateGuard(ctx, repo, mustJSON(t, GuardInput{
+		Cwd:       repo,
+		AgentType: "auditor",
+		ToolName:  "Bash",
+		ToolInput: map[string]any{"command": "maldrek audit prep --rubric security --out README.md"},
+	}), opts)
+	if err != nil || decFrozenRepo.Decision != GuardDecisionDeny || decFrozenRepo.Rule != "active_freeze" {
+		t.Fatalf("Frozen audit prep --out README.md = (%+v, %v), want deny/active_freeze", decFrozenRepo, err)
+	}
+}

@@ -157,6 +157,17 @@
               ],
               "default": "auto"
             },
+            "docs_clarity_audit_mode": {
+              "title": "Docs clarity review mode",
+              "description": "Run the user-facing documentation clarity review automatically when matching files change, on every sweep, or never.",
+              "type": "string",
+              "enum": [
+                "auto",
+                "always",
+                "off"
+              ],
+              "default": "auto"
+            },
             "protected_files_mode": {
               "title": "Protected files mode",
               "description": "Choose whether edits to protected files or blocked new file patterns are blocked, warned about, or allowed.",

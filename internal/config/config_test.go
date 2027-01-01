@@ -601,7 +601,7 @@ profile = "strict"
 	if pCfg.Profile != "strict" {
 		t.Errorf("Profile = %q, want strict (user config must not weaken Project Mode)", pCfg.Profile)
 	}
-	// OD-1: Project Mode user fallback mirrors the 49-key local allowlist (including bar.security_audit_mode / bar.performance_audit_mode).
+	// OD-1: Project Mode user fallback mirrors the 50-key local allowlist (including bar.security_audit_mode / bar.performance_audit_mode).
 	if pCfg.Bar.SecurityAuditMode != "off" || pCfg.Bar.PerformanceAuditMode != "off" {
 		t.Errorf("expected OD-1 user fallback for bar.security_audit_mode/bar.performance_audit_mode when omitted in shared")
 	}
@@ -2157,7 +2157,7 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 		// 1. User config missing [maldrek.git] appends [maldrek.git] with push_policy = "on-delivery".
 		noGitUser := "[maldrek]\nschema_version = 1\nprofile = \"standard\"\n\n" +
 			"[maldrek.hygiene]\nauto_clean_on_delivery = true\nreceipt_ttl_days = 14\nupdate_check = true\nupdate_check_ttl_hours = 24\n\n" +
-			"[maldrek.bar]\nsecurity_audit_mode = \"auto\"\nsecurity_audit_paths = []\nperformance_audit_mode = \"auto\"\nperformance_audit_paths = []\nverifier_audit_mode = \"auto\"\nverifier_audit_paths = []\nrelease_audit_mode = \"auto\"\nrelease_audit_paths = []\n\n" +
+			"[maldrek.bar]\nsecurity_audit_mode = \"auto\"\nsecurity_audit_paths = []\nperformance_audit_mode = \"auto\"\nperformance_audit_paths = []\nverifier_audit_mode = \"auto\"\nverifier_audit_paths = []\nrelease_audit_mode = \"auto\"\nrelease_audit_paths = []\ndocs_clarity_audit_mode = \"auto\"\ndocs_clarity_audit_paths = []\n\n" +
 			"[maldrek.workflow]\nstate_machine = \"advisory\"\nplan_confirmation = \"auto\"\nsweep_gate = \"enforce\"\nindependent_triage = true\nfix_verify_mode = \"advisory\"\nsiblings_checked_mode = \"advisory\"\nfindings_hygiene_mode = \"enforce\"\nnon_convergence_mode = \"enforce\"\ntriage_architect_trigger = \"auto\"\n\n" +
 			"[maldrek.specialists]\ntailor_missing = \"auto\"\nmin_match_score = 5.0\nttl_days = 30\ninstalled_stale_days = 90\nmodel_routing = \"recommended\"\ncoordinator_model_routing = \"advisory\"\narchitect_handoff = \"auto\"\nrequire_explicit_model = \"with_tier_map\"\nmodel_floor_enforcement = \"advisory\"\narchitect_provenance = \"advisory\"\ncoordinator_ack_pause = \"escalated\"\nsubagent_authority_enforcement = \"advisory\"\n\n" +
 			"[maldrek.simplify]\nauto_sweep = true\ndedup_prescreen = true\nmin_lines = 8\ntest_min_lines = 15\nmin_tokens = 50\nignore_globs = []\n"
@@ -2191,7 +2191,7 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 			"[maldrek.hygiene]\r\nauto_clean_on_delivery = true\r\nreceipt_ttl_days = 14\r\nupdate_check = true\r\nupdate_check_ttl_hours = 24\r\n\r\n" +
 			"[maldrek.workflow]\r\nstate_machine = \"advisory\"\r\nplan_confirmation = \"auto\"\r\nsweep_gate = \"enforce\"\r\nindependent_triage = true\r\nfix_verify_mode = \"advisory\"\r\nsiblings_checked_mode = \"advisory\"\r\nfindings_hygiene_mode = \"enforce\"\r\nnon_convergence_mode = \"enforce\"\r\ntriage_architect_trigger = \"auto\"\r\n\r\n" +
 			"[maldrek.specialists]\r\ntailor_missing = \"auto\"\r\nmin_match_score = 5.0\r\nttl_days = 30\r\ninstalled_stale_days = 90\r\nmodel_routing = \"recommended\"\r\ncoordinator_model_routing = \"advisory\"\r\narchitect_handoff = \"auto\"\r\nrequire_explicit_model = \"with_tier_map\"\r\nmodel_floor_enforcement = \"advisory\"\r\narchitect_provenance = \"advisory\"\r\ncoordinator_ack_pause = \"escalated\"\r\nsubagent_authority_enforcement = \"advisory\"\r\n\r\n" +
-			"[maldrek.bar]\r\nsecurity_audit_mode = \"auto\"\r\nsecurity_audit_paths = []\r\nperformance_audit_mode = \"auto\"\r\nperformance_audit_paths = []\r\nverifier_audit_mode = \"auto\"\r\nverifier_audit_paths = []\r\nrelease_audit_mode = \"auto\"\r\nrelease_audit_paths = []\r\n\r\n" +
+			"[maldrek.bar]\r\nsecurity_audit_mode = \"auto\"\r\nsecurity_audit_paths = []\r\nperformance_audit_mode = \"auto\"\r\nperformance_audit_paths = []\r\nverifier_audit_mode = \"auto\"\r\nverifier_audit_paths = []\r\nrelease_audit_mode = \"auto\"\r\nrelease_audit_paths = []\r\ndocs_clarity_audit_mode = \"auto\"\r\ndocs_clarity_audit_paths = []\r\n\r\n" +
 			"[maldrek.simplify]\r\nauto_sweep = true\r\ndedup_prescreen = true\r\nmin_lines = 8\r\ntest_min_lines = 15\r\nmin_tokens = 50\r\nignore_globs = []\r\n"
 		resExisting, err := config.BackfillUserConfigTOML(existingGitUser, config.UserConfigFilename)
 		if err != nil {
@@ -2234,7 +2234,7 @@ func TestBackfillProjectAndUserConfigTOML(t *testing.T) {
 
 		// 4. Dotted key git.delivery_mode inside [maldrek] inserts dotted git.push_policy; inline git table fails closed.
 		dottedGitUser := "[maldrek]\nschema_version = 1\nprofile = \"standard\"\ngit.delivery_mode = \"direct-merge\"\n\n" +
-			"[maldrek.bar]\nsecurity_audit_mode = \"auto\"\nsecurity_audit_paths = []\nperformance_audit_mode = \"auto\"\nperformance_audit_paths = []\nverifier_audit_mode = \"auto\"\nverifier_audit_paths = []\nrelease_audit_mode = \"auto\"\nrelease_audit_paths = []\n\n" +
+			"[maldrek.bar]\nsecurity_audit_mode = \"auto\"\nsecurity_audit_paths = []\nperformance_audit_mode = \"auto\"\nperformance_audit_paths = []\nverifier_audit_mode = \"auto\"\nverifier_audit_paths = []\nrelease_audit_mode = \"auto\"\nrelease_audit_paths = []\ndocs_clarity_audit_mode = \"auto\"\ndocs_clarity_audit_paths = []\n\n" +
 			"[maldrek.specialists]\ntailor_missing = \"auto\"\nmin_match_score = 5.0\nttl_days = 30\ninstalled_stale_days = 90\nmodel_routing = \"recommended\"\ncoordinator_model_routing = \"advisory\"\narchitect_handoff = \"auto\"\n\n" +
 			"[maldrek.simplify]\nauto_sweep = true\ndedup_prescreen = true\nmin_lines = 8\ntest_min_lines = 15\nmin_tokens = 50\nignore_globs = []\n"
 		resDotted, err := config.BackfillUserConfigTOML(dottedGitUser, config.UserConfigFilename)
@@ -2766,7 +2766,7 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 		t.Run("project_"+tc.name, func(t *testing.T) {
 			in := "[maldrek]\nschema_version = 1\n" + tc.profileLn +
 				"\n[maldrek.hygiene]\nauto_clean_on_delivery = true\nreceipt_ttl_days = 14\nupdate_check = true\nupdate_check_ttl_hours = 24\n" +
-				"\n[maldrek.bar]\nsecurity_audit_mode = \"auto\"\nsecurity_audit_paths = []\nperformance_audit_mode = \"auto\"\nperformance_audit_paths = []\nverifier_audit_mode = \"auto\"\nverifier_audit_paths = []\nrelease_audit_mode = \"auto\"\nrelease_audit_paths = []\n" +
+				"\n[maldrek.bar]\nsecurity_audit_mode = \"auto\"\nsecurity_audit_paths = []\nperformance_audit_mode = \"auto\"\nperformance_audit_paths = []\nverifier_audit_mode = \"auto\"\nverifier_audit_paths = []\nrelease_audit_mode = \"auto\"\nrelease_audit_paths = []\ndocs_clarity_audit_mode = \"auto\"\ndocs_clarity_audit_paths = []\n" +
 				"\n[maldrek.specialists]\ntailor_missing = \"auto\"\nstorage = \"cache\"\nrepo_dir = \".maldrek/specialists\"\nmin_match_score = 5.0\nttl_days = 30\ninstalled_stale_days = 90\narchitect_handoff = \"auto\"\n"
 			res, err := config.BackfillProjectConfigTOML(in, config.ConfigFilename)
 			if err != nil {
@@ -2798,7 +2798,7 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 			in := "[maldrek]\nschema_version = 1\n" + tc.profileLn +
 				"\n[maldrek.git]\npush_policy = \"on-delivery\"\n" +
 				"\n[maldrek.hygiene]\nauto_clean_on_delivery = true\nreceipt_ttl_days = 14\nupdate_check = true\nupdate_check_ttl_hours = 24\n" +
-				"\n[maldrek.bar]\nsecurity_audit_mode = \"auto\"\nsecurity_audit_paths = []\nperformance_audit_mode = \"auto\"\nperformance_audit_paths = []\nverifier_audit_mode = \"auto\"\nverifier_audit_paths = []\nrelease_audit_mode = \"auto\"\nrelease_audit_paths = []\n" +
+				"\n[maldrek.bar]\nsecurity_audit_mode = \"auto\"\nsecurity_audit_paths = []\nperformance_audit_mode = \"auto\"\nperformance_audit_paths = []\nverifier_audit_mode = \"auto\"\nverifier_audit_paths = []\nrelease_audit_mode = \"auto\"\nrelease_audit_paths = []\ndocs_clarity_audit_mode = \"auto\"\ndocs_clarity_audit_paths = []\n" +
 				wfBlock +
 				"\n[maldrek.specialists]\ntailor_missing = \"auto\"\nmin_match_score = 5.0\nttl_days = 30\ninstalled_stale_days = 90\nmodel_routing = \"recommended\"\ncoordinator_model_routing = \"advisory\"\narchitect_handoff = \"auto\"\n" + specExtra
 			res, err := config.BackfillUserConfigTOML(in, config.UserConfigFilename)
@@ -2850,6 +2850,8 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 			"verifier_audit_paths = []\r\n" +
 			"release_audit_mode = \"off\"\r\n" +
 			"release_audit_paths = []\r\n" +
+			"docs_clarity_audit_mode = \"off\"\r\n" +
+			"docs_clarity_audit_paths = []\r\n" +
 			"\r\n" +
 			"[maldrek.simplify]\r\n" +
 			"# Keep custom thresholds\r\n" +
@@ -2945,6 +2947,8 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 					`verifier_audit_paths = []`,
 					`release_audit_mode = "auto"`,
 					`release_audit_paths = []`,
+					`docs_clarity_audit_mode = "auto"`,
+					`docs_clarity_audit_paths = []`,
 					"",
 					"[maldrek.specialists]",
 					`tailor_missing = "auto"`,
@@ -3014,6 +3018,7 @@ func TestBackfillSimplifyProjectAndUserConfigTOML(t *testing.T) {
 					`performance_audit_paths = []`,
 					`verifier_audit_paths = []`,
 					`release_audit_paths = []`,
+					`docs_clarity_audit_paths = []`,
 					"",
 					"[maldrek.workflow]",
 					fmt.Sprintf("state_machine = %q", wfDef.StateMachine),
@@ -3797,17 +3802,19 @@ func TestBarBlockedNewGlobs(t *testing.T) {
 				"config_anti_tamper":           "enforce",
 			},
 			Bar: map[string]any{
-				"security_audit":          true,
-				"security_audit_mode":     "auto",
-				"security_audit_paths":    []string{"auth/**"},
-				"performance_audit":       true,
-				"performance_audit_mode":  "auto",
-				"performance_audit_paths": []string{"db/**"},
-				"verifier_audit_mode":     "auto",
-				"verifier_audit_paths":    []string{"cli/**"},
-				"release_audit_mode":      "auto",
-				"release_audit_paths":     []string{"release/**"},
-				"protected_files_mode":    "enforce",
+				"security_audit":           true,
+				"security_audit_mode":      "auto",
+				"security_audit_paths":     []string{"auth/**"},
+				"performance_audit":        true,
+				"performance_audit_mode":   "auto",
+				"performance_audit_paths":  []string{"db/**"},
+				"verifier_audit_mode":      "auto",
+				"verifier_audit_paths":     []string{"cli/**"},
+				"release_audit_mode":       "auto",
+				"release_audit_paths":      []string{"release/**"},
+				"docs_clarity_audit_mode":  "auto",
+				"docs_clarity_audit_paths": []string{"site/**"},
+				"protected_files_mode":     "enforce",
 			},
 			Docs: map[string]any{
 				"timezone":     "UTC",
@@ -3880,8 +3887,8 @@ func TestBarBlockedNewGlobs(t *testing.T) {
 		addSection("simplify", config.UserAllowedSimplifyKeys)
 		addSection("projectless", config.UserAllowedProjectlessKeys)
 
-		if len(expected) != 59 {
-			t.Fatalf("expected 59 UserAllowed*Keys total, got %d", len(expected))
+		if len(expected) != 61 {
+			t.Fatalf("expected 61 UserAllowed*Keys total, got %d", len(expected))
 		}
 		items := u.FlatItems()
 		got := make(map[string]bool, len(items))

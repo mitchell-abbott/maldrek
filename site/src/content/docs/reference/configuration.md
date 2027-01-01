@@ -96,6 +96,7 @@ Profiles are preset bundles — any setting you set explicitly overrides the pre
 | `bar.no_test_figures_in_docs` | `false` | `true` | `true` |
 | `bar.verifier_audit_mode` | `"off"` | `"auto"` | `"auto"` |
 | `bar.release_audit_mode` | `"off"` | `"auto"` | `"auto"` |
+| `bar.docs_clarity_audit_mode` | `"off"` | `"auto"` | `"auto"` |
 | `bar.protected_files_mode` | `"off"` | `"advisory"` | `"enforce"` |
 | `hygiene.max_followups_before_checkin` | `0` | `0` | `2` |
 | `hygiene.allow_agent_allow_once` | `true` | `true` | `false` |
@@ -178,6 +179,8 @@ Defines what counts as a merge-blocking issue during review sweeps, which option
 | `verifier_audit_paths` | string[] | `[]` | Extra repo-relative file globs that trigger the runtime verification pass when `verifier_audit_mode = "auto"`. |
 | `release_audit_mode` | `"auto"` \| `"always"` \| `"off"` | Profile | When the release-readiness pass runs (checking changelogs, packaging, and release gates): `always`, `auto` (when release or packaging files change), or `off`. |
 | `release_audit_paths` | string[] | `[]` | Extra repo-relative file globs that trigger the release-readiness pass when `release_audit_mode = "auto"`. |
+| `docs_clarity_audit_mode` | `"auto"` \| `"always"` \| `"off"` | Profile | When the blind user-docs clarity review pass runs (checking user-facing docs for plain English and brevity): `always`, `auto` (when user-facing docs change), or `off`. |
+| `docs_clarity_audit_paths` | string[] | `[]` | Extra repo-relative file globs that trigger the docs clarity review pass when `docs_clarity_audit_mode = "auto"`. |
 | `protected_files` | string[] | `["docs/intent.md"]` | Repo-relative paths (default `["docs/intent.md"]`) that agents and commits cannot modify without explicit approval when `protected_files_mode = "enforce"` (approve on a branch with `maldrek hooks allow-once --action protected-file`). Empty in Global Mode. |
 | `protected_files_mode` | `"enforce"` \| `"advisory"` \| `"off"` | Profile | What happens when editing `protected_files` or creating files matching `blocked_new_globs`: `enforce` blocks until you approve on that branch, `advisory` warns, and `off` disables the check. |
 | `exempt_review_files` | string[] | `["docs/findings.md", "docs/nits"]` | Files and directories (default `["docs/findings.md", "docs/nits"]`) excluded from review diffs, post-review change detection, and test-count doc checks so bookkeeping updates never trigger another review sweep (cannot exempt config files). |
@@ -280,8 +283,8 @@ Gitignored `.maldrek.local.toml` (and Project Mode user-config fallbacks) may ov
 | `[maldrek.workflow]` | `workflow.state_machine`, `workflow.plan_confirmation`, `workflow.sweep_gate`, `workflow.independent_triage`, `workflow.fix_verify_mode`, `workflow.siblings_checked_mode`, `workflow.findings_hygiene_mode`, `workflow.non_convergence_mode`, `workflow.lead_delegation_mode`, `workflow.triage_architect_trigger`, `workflow.multi_lane_partition`, `workflow.context_window_tokens` |
 | `[maldrek.specialists]` | `specialists.tailor_missing`, `specialists.min_match_score`, `specialists.ttl_days`, `specialists.installed_stale_days`, `specialists.model_routing`, `specialists.coordinator_model_routing`, `specialists.tier_map`, `specialists.architect_handoff`, `specialists.require_explicit_model`, `specialists.model_floor_enforcement`, `specialists.architect_provenance`, `specialists.coordinator_ack_pause`, `specialists.subagent_authority_enforcement` |
 | `[maldrek.simplify]` | `simplify.auto_sweep`, `simplify.dedup_prescreen`, `simplify.min_lines`, `simplify.test_min_lines`, `simplify.min_tokens`, `simplify.ignore_globs` |
-| `[maldrek.bar]` | `bar.security_audit_mode`, `bar.performance_audit_mode`, `bar.verifier_audit_mode`, `bar.release_audit_mode`, `bar.protected_files_mode` |
+| `[maldrek.bar]` | `bar.security_audit_mode`, `bar.performance_audit_mode`, `bar.verifier_audit_mode`, `bar.release_audit_mode`, `bar.docs_clarity_audit_mode`, `bar.protected_files_mode` |
 
 ## User Config (`~/.config/maldrek/config.toml`)
 
-Your machine-wide user config (`%APPDATA%\maldrek\config.toml` on Windows; run `maldrek user-config path` to locate) accepts the keys allowed in local overrides above plus personal defaults for repos without `.maldrek.toml`: `profile`, `git.delivery_mode`, `git.blocked_staged_globs`, `hygiene.config_anti_tamper`, `bar.security_audit_paths`, `bar.performance_audit_paths`, `bar.verifier_audit_paths`, `bar.release_audit_paths`, `projectless.state_mode`, and `projectless.exclude_paths`. Manage it cleanly via `maldrek user-config {init, path, show, backfill, set-tier}` — see [CLI Reference](../cli/).
+Your machine-wide user config (`%APPDATA%\maldrek\config.toml` on Windows; run `maldrek user-config path` to locate) accepts the keys allowed in local overrides above plus personal defaults for repos without `.maldrek.toml`: `profile`, `git.delivery_mode`, `git.blocked_staged_globs`, `hygiene.config_anti_tamper`, `bar.security_audit_paths`, `bar.performance_audit_paths`, `bar.verifier_audit_paths`, `bar.release_audit_paths`, `bar.docs_clarity_audit_paths`, `projectless.state_mode`, and `projectless.exclude_paths`. Manage it cleanly via `maldrek user-config {init, path, show, backfill, set-tier}` — see [CLI Reference](../cli/).

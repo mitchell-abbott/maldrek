@@ -51,6 +51,12 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestHasFailures`: Verifies that `HasFailures` returns true only when at least one check result has `FAIL` status, returning false for nil, empty, `PASS`-only, and `PASS`/`WARN` slices.
 - `TestCheckResultJSON`: Verifies lossless JSON marshaling and unmarshaling of `CheckResult` fields (`name`, `status`, `detail`).
 
+### internal/cli/audit_cli_test.go
+
+- `TestAuditCLI_LifecycleCarryForwardAndExitCodes`: Verifies the `maldrek audit` CLI lifecycle (`prep`, `stamp`, `status`, `clear`) including SHA-256 lane carry-forward across re-preps, JSON envelopes, and usage/operational exit codes.
+- `TestSweepPrepForceDocsClarityAndReceiptVerify`: Verifies `sweep-prep --force-docs-clarity-audit` triggers the diff-isolated `docs-clarity` blind bundle and `sweep-verify` enforces the stamped `docs-clarity` pass receipt.
+- `TestAuditCLI_GlobalAndExcludedModesAndDocsClarityMatrix`: Verifies `maldrek audit` and `docs-clarity` behavior across Global Mode (`--home`), excluded paths, and profile/orchestration configurations.
+
 ### internal/cli/auto_migrate_cli_test.go
 
 - `TestSyncAutoMigratesProjectAndLocalConfig`: Verifies `maldrek sync --check` leaves project and local configs untouched without emitting retired-key or schema drift, `sync --dry-run` previews without writing or populating `config_backfill`, and live `maldrek sync` strips retired keys, translates false audit booleans to `"off"`, and prepends versioned `#:schema` directives to both `.maldrek.toml` and `.maldrek.local.toml`.
@@ -314,6 +320,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill`: Verifies profile-aware defaults, shared/user/local precedence locks, minimal and full TOML serialization, and project-mode surgical backfill for `[maldrek.specialists].architect_handoff` while confirming user-config backfill omits profile-varying keys and preserves comments and nested `tier_map` subtables.
 - `TestUserConfigInitAndBackfillDoNotOverrideRepoProfiles`: Verifies user configuration initialization and backfill leave Project Mode repository profile settings untouched.
 - `TestTierMapExactCaseHarnessResolution`: Verifies exact-case harness key resolution in `tier_map` so uppercase or mixed-case keys fail closed regardless of whether `devin` is present, while exact-lowercase `windsurf` aliases to `devin` and exact-lowercase retired harnesses are skipped silently.
+- `TestBarDocsClarityAuditConfigDefaultsPrecedenceAndValidation`: Verifies profile-aware defaults, shared/user/local precedence, local lockout of `bar.docs_clarity_audit_paths`, and validation for `bar.docs_clarity_audit_mode` and `bar.docs_clarity_audit_paths`.
 
 ### internal/config/v302_zero_friction_test.go
 
@@ -491,6 +498,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestCompactReminderLockedBaseRefAndUnresolvableFallback`: Verifies compaction reminders consult the locked branch workflow base ref when no explicit base override is supplied and fall back cleanly to the configured default branch when the locked base ref is unresolvable.
 - `TestCompactReminderStateMachineOffAndCaseInsensitiveHEAD`: Verifies `compact-reminder` omits workflow state directives when `workflow.state_machine` is off and handles case-insensitive `HEAD` detection cleanly.
 - `TestHooksCompactReminderUpdateNotice`: Verifies `BuildCompactReminder` emits a single formatted `Update Available` bullet and JSON `update_notice` field on `SessionStart` (handling missing URL/command gracefully and omitting nil or blank releases) while never invoking `UpdateNoticeChecker` on `PreCompact` or `PreInvocation`.
+- `TestCompactReminderActiveAuditsSummary`: Verifies `compact-reminder` includes a concise summary line and structured `active_audits` entries when branch audit sessions exist and omits them when absent.
 
 ### internal/hooks/compaction_test.go
 
@@ -592,6 +600,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestPreToolUseMaldrekWriteAndConditionalTargetsConfigAntiTamper`: Verifies `hooks guard` denies Maldrek CLI commands whose write or conditional target flags point at shared, local, or user config files in both Project Mode and non-git Global Mode while allowing non-config paths.
 - `TestEvaluateGuardPreV3RepoSpecialistGateDDowngrade`: Verifies `EvaluateGuard` downgrades Gate D drift (`missing_hard_blocker`, adversarial framing, and hardcoded vendor model references) on pre-current-major repo specialists to an allow decision with a migration advisory while still denying Gate E, Gate A, and current-major Gate D violations.
 - `TestHooksTriStateGuardsBranchApprovalAndZeroHaltStandard`: Verifies tri-state (`off`, `advisory`, `enforce`) behavior for `hygiene.config_anti_tamper` (including non-git Global Mode advisories), `workflow.lead_delegation_mode`, and `specialists.architect_provenance`, confirms non-burning branch-scoped protected-file approval across repeated guard calls and native `pre-commit`, and verifies unconditional safety rails (`force_push`, `.git` writes, hook bypass flags, `core.hooksPath`, `shell_parse_limit`, and `active_freeze`) deny across all profiles.
+- `TestGuardAuditCommandClassification`: Verifies `hooks guard` classifies `maldrek audit` as Lead-allowed and freeze-safe for external state while gating `--out` targets that resolve inside the repository.
 
 ### internal/hooks/guard_workflow_test.go
 
@@ -682,6 +691,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestCleanStateFailClosedProtectionAndCorruptMetadata`: Verifies `Clean` preserves and warns on corrupt spec, workflow, compaction, allow-once, and sweep-receipt metadata, protects the main worktree's checked-out branch when run from a linked worktree, skips receipt TTL pruning when `default_branch` is unresolvable while still reaping stale locks and expired allow-once tokens, and disables branch pruning with a warning if `git for-each-ref` fails.
 - `TestCleanEmptyStateAndCacheFastPaths`: Verifies `InspectStateDiskUsage` and `Clean` complete with zero warnings and no `git` invocations when external state and cache are empty, while still failing closed on an explicit invalid `--base` reference.
 - `TestCleanExplicitTempPathsProtectsBarProtectedFiles`: Verifies `Clean` rejects explicit `--temp-path` targets matching `bar.protected_files`, their ancestor directories, or children inside protected directories in Project Mode while allowing non-protected temp cleanup and leaving Global Mode unaffected.
+- `TestCleanAuditsDirAndDiskUsage`: Verifies `InspectStateDiskUsage` accounts for external audit session storage (`audits_bytes`) and `maldrek clean` prunes stale audit sessions for deleted/merged branches without touching active branch sessions.
 
 ### internal/hygiene/protected_clean_test.go
 
@@ -895,6 +905,8 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestIsReservedManagedSkillName`: Matches case-insensitive `maldrek-*` and `steward-*` bundled skill names as reserved while allowing tailored specialist and custom domain names.
 - `TestRemovedSafetyGuardDetectsValidateAntiForgeryToken`: Verifies `DetectSecuritySurfaces` emits a `removed_safety_guard` CSRF trigger when deleted diff lines remove `ValidateAntiForgeryToken` (across attribute, bare, and lowercase variants) alongside existing `csrf_protect` and `csrf_token` checks.
 - `TestParseStrictHarnessFilterAliasesWindsurfAndRejectsRetired`: Verifies that strict CLI harness filter parsing maps legacy `windsurf` to `devin` and fails with helpful errors on retired `roo` or `gemini` values.
+- `TestIsUserFacingDocPathAndDetectDocsClaritySurfaces`: Verifies `IsUserFacingDocPath` matches built-in user-facing docs and custom `bar.docs_clarity_audit_paths` while skipping internal maintainer files, and confirms `DetectDocsClaritySurfaces` triggers appropriately across modes.
+- `TestAuditorRoutingStrictlyOnDocsClaritySensitive`: Verifies `auditor` is never auto-routed from non-doc code diffs and is routed strictly when `docs_clarity_sensitive` is true (or explicitly requested).
 
 ### internal/skills/skills_unix_test.go
 
@@ -967,6 +979,14 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestValidateAndPromoteRejectSymlinkFIFOAndDotDotHopUnix`: Verifies on POSIX systems that `ValidateTailoredSkillFile` and `PromoteTailoredSkill` reject symlink targets, POSIX named pipes (FIFOs) without blocking, and parent-traversal hops across symlinks.
 - `TestValidateTailoredStoreBatchSymlinkRejectionUnix`: Verifies on POSIX systems that `ValidateTailoredStoreBatch` fails closed on symlinked repository/cache store roots, symlinked domain subdirectories, symlinked `SKILL.md` files, and POSIX FIFOs without escaping `os.Root` or blocking.
 
+### internal/sweepprep/audit_test.go
+
+- `TestReadRubricBoundedBuiltInsAndValidation`: Verifies built-in audit rubric resolution and custom `--rubric` loading enforce size bounds, reject symlinks and NUL bytes, and redact embedded secrets.
+- `TestPrepareAuditDocsClarityStrictBlindIsolation`: Verifies the `docs-clarity` blind bundle contains strictly changed user-facing documentation and rubric text with zero source code, code diffs, or Architect Spec context.
+- `TestPrepareAuditCarryForwardAndSpecV2Invalidation`: Verifies unchanged clean lanes carry forward across re-preps even when lane indices shift, while `spec-conformance` invalidates clean hashes when the Architect Spec revision changes.
+- `TestPrepareAuditMutualExclusionAndExcludedMode`: Verifies mutually exclusive scope flags (`--base`, `--scope`, `--baseline`) fail closed and excluded repositories exit cleanly with zero disk writes.
+- `TestPrepareSweepDocsClaritySiblingBundleForceAndLightProfile`: Verifies `sweep-prep` writes the sibling `<stem>.docs-clarity` blind bundle when triggered or forced and respects `light` profile defaults when `bar.docs_clarity_audit_mode` is off.
+
 ### internal/sweepprep/sweepprep_test.go
 
 - `TestPrepareSweepProjectHappyPathAndExemptFiltering`: Verifies Project Mode sweep-prep bundle generation, reviewer packet structure, and exempt-file filtering.
@@ -1035,6 +1055,13 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 ### internal/sweepreceipt/allow_once_test.go
 
 - `TestAllowOnceOwnerOnlyIsolation`: Verifies owner-terminal-only allow-once actions require exact action matching across peek, fresh consume, and duplicate-hook grace checks and are never satisfied by wildcard `all` tokens.
+
+### internal/sweepreceipt/audit_test.go
+
+- `TestAuditSessionStatechartAndCarryForward`: Verifies external audit session state transitions, atomic persistence under lock, concurrent rubric isolation per branch, and SHA-256 carry-forward rules excluding non-clean lanes.
+- `TestAuditStampFloorSpawnAndModeGuards`: Verifies `StampAuditLane` enforces `auditor` tier/effort floors, observed spawn checks, required severity tallies, and excluded-mode write rejection.
+- `TestPassDocsClarityHardBan3AndAlwaysMode`: Verifies `PassDocsClarity` participates in `canonicalPassOrder` and distinct-triager enforcement against `triage`, and fails `VerifyReceipt` when `docs_clarity_audit_mode = "always"` omits the pass.
+- `TestAuditGlobalModeSubdirNormalization`: Verifies Global Mode audit sessions invoked from subdirectories normalize to the enclosing Git root so concurrent invocations share one session file.
 
 ### internal/sweepreceipt/freeze_test.go
 
@@ -1277,6 +1304,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestListSiteDocFiles_RejectsSymlink`: Verifies `listSiteDocFiles` and `CheckDocsParity` fail closed with a symlink/junction rejection error when a symlink is placed inside `site/src/content/docs/`.
 - `TestExtractDocumentedConfigKeys_NestedTierMapSubtables`: Verifies `extractDocumentedConfigKeys` registers `specialists.tier_map` from both prose and fenced TOML subtable headers (`[maldrek.specialists.tier_map.<harness>]`) without polluting the `specialists.*` namespace with nested tier or domain value keys.
 - `TestCheckDocsParity_SpecialistRoutingInventoryCounts`: Verifies `check-docs-parity` inventory collectors include the local-allowlist specialist routing keys, all verifier/release and specialist routing schema keys, the complete canonical specialist blueprint domain registry, and the `skills blueprints` and `user-config set-tier` CLI command paths.
+- `TestCheckDocsParity_NoInternalLeaks`: Verifies the `no_internal_leaks` check flags leaked internal paths, symbols, phase codes, and jargon in user-facing docs while exempting maintainer docs and avoiding cloud-storage identifier false positives.
 
 ### tools/check-pr-target/check_test.go
 

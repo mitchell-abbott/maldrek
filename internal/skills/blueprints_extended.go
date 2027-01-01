@@ -342,6 +342,7 @@ var extendedCanonicalBlueprints = map[string]DomainBlueprint{
 			"Shippable-product leak & boundary review: scan distributable artifacts, templates, embedded assets, and public APIs for repo-specific paths, internal tooling references, dev-only assumptions, or unintended cross-boundary coupling.",
 			"Workflow-friction & profile-fidelity review: inspect automation, gates, and guidance across all configured modes and profiles to surface avoidable manual steps, dead-end failure paths, mismatched strictness, or noisy false positives.",
 			"Cross-subsystem contract/governance audit with whole-class sibling enumeration: trace shared invariants across registries, validators, tests, and docs, and enumerate every sibling sink/caller sharing each discovered defect class rather than reporting a single site.",
+			"Diff-isolated user-facing docs clarity & brevity audit: when invoked via `docs-clarity` or `maldrek audit`, check changed user-facing copy for plain-English clarity, preserve brevity (matching surrounding sentence length), and flag internal implementation adjectives or jargon expansion that do not help readers choose or act.",
 		},
 		FailureModes: []string{
 			"Anchoring only on changed diff hunks and missing systemic drift, orphaned contracts, or cross-subsystem boundary leaks outside the immediate patch.",

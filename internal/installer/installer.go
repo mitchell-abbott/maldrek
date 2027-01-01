@@ -33,6 +33,7 @@ var ManagedSkillNames = []string{
 	"maldrek-sweep",
 	"maldrek-intent-bar",
 	"maldrek-simplify",
+	"maldrek-audit",
 }
 
 var (

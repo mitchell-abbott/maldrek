@@ -117,7 +117,7 @@ func buildSyntheticRepoFiles(t *testing.T) map[string]string {
 	initSkill.WriteString("`specialists.{tailor_missing,min_match_score,ttl_days,installed_stale_days,model_routing,coordinator_model_routing,tier_map}`, ")
 	initSkill.WriteString("`specialists.{architect_handoff,require_explicit_model,model_floor_enforcement,architect_provenance,coordinator_ack_pause,subagent_authority_enforcement}`, ")
 	initSkill.WriteString("`simplify.{auto_sweep,dedup_prescreen,min_lines,test_min_lines,min_tokens,ignore_globs}`, ")
-	initSkill.WriteString("`bar.{security_audit_mode,performance_audit_mode,verifier_audit_mode,release_audit_mode,protected_files_mode}`.\n")
+	initSkill.WriteString("`bar.{security_audit_mode,performance_audit_mode,docs_clarity_audit_mode,verifier_audit_mode,release_audit_mode,protected_files_mode}`.\n")
 
 	// 3. README.md
 	var readme strings.Builder
@@ -188,10 +188,12 @@ Notes here.
 		fileSiteConfigRef:     cfgDoc.String(),
 		fileSiteHarnessesRef:  harnessesDoc.String(),
 		fileSiteBlueprintsRef: blueprintsDoc.String(),
+		fileSiteConfigBuilder: "---\n---\n<div>Clean Config Builder UI</div>\n",
 		"site/src/content/docs/guides/introduction.mdx": "---\ntitle: Introduction\n---\n\nClean Starlight MDX guide.\n",
 		fileMaldrekInitSkill:                            initSkill.String(),
 		"skills/maldrek-sweep/SKILL.md":                 "---\nname: maldrek-sweep\ndescription: Sweep skill.\n---\n\nClean skill.\n",
 		fileREADME:                                      readme.String(),
+		fileRoadmapMD:                                   "# Roadmap\n\n- Upcoming milestone.\n",
 		fileHowItWorksDoc:                               how.String(),
 		fileIntentDoc:                                   "# Owner Intent\n\nSingle static Go binary.\n",
 		fileAgentsMD:                                    agentsMD,
@@ -236,8 +238,8 @@ func TestCheckDocsParity_PassingSyntheticRepo(t *testing.T) {
 	if !report.OK {
 		t.Fatalf("expected report.OK == true, got false; violations=%+v", report.Violations)
 	}
-	if len(report.Checks) != 5 {
-		t.Fatalf("expected 5 checks, got %d", len(report.Checks))
+	if len(report.Checks) != 6 {
+		t.Fatalf("expected 6 checks, got %d", len(report.Checks))
 	}
 	if len(report.Violations) != 0 {
 		t.Fatalf("expected 0 violations, got %+v", report.Violations)
@@ -488,8 +490,8 @@ func TestCheckDocsParity_SpecialistRoutingInventoryCounts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("collectLocalAllowlistKeys: %v", err)
 	}
-	if len(localKeys) != 49 {
-		t.Errorf("collectLocalAllowlistKeys() len = %d, want 49: %v", len(localKeys), localKeys)
+	if len(localKeys) != 50 {
+		t.Errorf("collectLocalAllowlistKeys() len = %d, want 50: %v", len(localKeys), localKeys)
 	}
 	for _, want := range []string{
 		"hygiene.allow_agent_allow_once",
@@ -516,6 +518,7 @@ func TestCheckDocsParity_SpecialistRoutingInventoryCounts(t *testing.T) {
 		"specialists.coordinator_ack_pause",
 		"specialists.subagent_authority_enforcement",
 		"simplify.auto_sweep",
+		"bar.docs_clarity_audit_mode",
 		"bar.protected_files_mode",
 		"bar.verifier_audit_mode",
 	} {
@@ -525,8 +528,8 @@ func TestCheckDocsParity_SpecialistRoutingInventoryCounts(t *testing.T) {
 	}
 
 	schemaKeys := collectAllConfigSchemaKeys()
-	if len(schemaKeys) != 81 {
-		t.Errorf("collectAllConfigSchemaKeys() len = %d, want 81: %v", len(schemaKeys), schemaKeys)
+	if len(schemaKeys) != 83 {
+		t.Errorf("collectAllConfigSchemaKeys() len = %d, want 83: %v", len(schemaKeys), schemaKeys)
 	}
 	for _, want := range []string{
 		"hygiene.auto_clean_on_delivery",
@@ -554,6 +557,8 @@ func TestCheckDocsParity_SpecialistRoutingInventoryCounts(t *testing.T) {
 		"specialists.architect_provenance",
 		"specialists.coordinator_ack_pause",
 		"specialists.subagent_authority_enforcement",
+		"bar.docs_clarity_audit_mode",
+		"bar.docs_clarity_audit_paths",
 		"bar.verifier_audit_mode",
 		"bar.verifier_audit_paths",
 		"bar.release_audit_mode",
@@ -569,15 +574,20 @@ func TestCheckDocsParity_SpecialistRoutingInventoryCounts(t *testing.T) {
 	}
 
 	topGroups, allPaths := collectCLICommands()
-	if len(topGroups) != 20 {
-		t.Errorf("collectCLICommands() topGroups len = %d, want 20: %v", len(topGroups), topGroups)
+	if len(topGroups) != 21 {
+		t.Errorf("collectCLICommands() topGroups len = %d, want 21: %v", len(topGroups), topGroups)
 	}
-	for _, grp := range []string{"clean", "spec", "workflow"} {
+	for _, grp := range []string{"audit", "clean", "spec", "workflow"} {
 		if !slices.Contains(topGroups, grp) {
 			t.Errorf("collectCLICommands() topGroups missing %q: %v", grp, topGroups)
 		}
 	}
 	for _, want := range []string{
+		"audit",
+		"audit prep",
+		"audit stamp",
+		"audit status",
+		"audit clear",
 		"clean",
 		"skills blueprints",
 		"user-config set-tier",
@@ -805,8 +815,8 @@ func TestRunCLI_ExitCodesAndJSONEnvelopeContract(t *testing.T) {
 			}
 		}
 		checksRaw, _ := decoded["checks"].([]any)
-		if len(checksRaw) != 5 {
-			t.Fatalf("expected 5 checks in JSON, got %d", len(checksRaw))
+		if len(checksRaw) != 6 {
+			t.Fatalf("expected 6 checks in JSON, got %d", len(checksRaw))
 		}
 		for _, item := range checksRaw {
 			obj, _ := item.(map[string]any)
@@ -936,5 +946,96 @@ func TestListSiteDocFiles_RejectsSymlink(t *testing.T) {
 	chk := findCheck(t, report, checkNoLegacyPythonDrift)
 	if chk.OK || len(chk.Violations) == 0 {
 		t.Fatalf("expected %s violation for symlinked site doc, got %+v", checkNoLegacyPythonDrift, chk)
+	}
+}
+
+func TestCheckDocsParity_NoInternalLeaks(t *testing.T) {
+	t.Parallel()
+
+	t.Run("negative_non_leaks_and_excluded_files", func(t *testing.T) {
+		t.Parallel()
+		files := buildSyntheticRepoFiles(t)
+		files[fileREADME] += "\nWe call applyProfileDefaults and store backups in AWS S3.\n"
+		files[fileRoadmapMD] += "\nFuture S3 artifact caching support.\n"
+		files[fileSiteConfigBuilder] += "<p>Uses applyProfileDefaults with S3 storage.</p>\n"
+		files["site/src/content/docs/guides/introduction.mdx"] += "\nAWS S3 and applyProfileDefaults are safe.\n"
+
+		// Excluded internal, skill, rule, and historical files may mention internal symbols.
+		leakSample := "\ninternal/config/schema.go TestUniversal TestUniversalFoo ProfileDefaults Turn-0 scratchpad-propose pre_invocation_detector not_applicable api_network_realtime Cobra sibling-sink red-hat theater S0 S1 S2 S4 S5 S6 S7 S7A S7B S8 S8B S9 S10\n"
+		files[fileHowItWorksDoc] += leakSample
+		files[fileIntentDoc] += leakSample
+		files["docs/tests.md"] = "# Tests\n" + leakSample
+		files[fileAgentsMD] += leakSample
+		files["CLAUDE.md"] = "# Claude\n" + leakSample
+		files[fileRulesAgentsMD] += leakSample
+		files["skills/maldrek-sweep/SKILL.md"] += leakSample
+		files["CHANGELOG.md"] = "# Changelog\n" + leakSample
+
+		dir := materializeSyntheticRepo(t, t.TempDir(), files)
+		report, err := CheckDocsParity(dir)
+		if err != nil {
+			t.Fatalf("CheckDocsParity error: %v", err)
+		}
+		if !report.OK {
+			t.Fatalf("expected no false positives, got violations=%+v", report.Violations)
+		}
+		chk := findCheck(t, report, checkNoInternalLeaks)
+		if !chk.OK || len(chk.Violations) != 0 {
+			t.Fatalf("expected %s to pass with 0 violations, got %+v", checkNoInternalLeaks, chk)
+		}
+	})
+
+	leakCases := []struct {
+		name       string
+		target     string
+		payload    string
+		wantSymbol string
+	}{
+		{"internal_path_in_site_mdx", "site/src/content/docs/guides/introduction.mdx", "\nSee internal/config/schema.go.\n", "internal/"},
+		{"cobra_in_site_md", fileSiteCLIRef, "\nPowered by Cobra flags.\n", "Cobra"},
+		{"profile_defaults_in_config_builder", fileSiteConfigBuilder, "\n// ProfileDefaults fallback\n", "ProfileDefaults"},
+		{"turn_zero_in_readme", fileREADME, "\nOn Turn-0 run init.\n", "Turn-0"},
+		{"test_universal_in_readme", fileREADME, "\nSee TestUniversalLanguageParityContract.\n", "TestUniversal"},
+		{"scratchpad_propose_in_readme", fileREADME, "\nUses scratchpad-propose mode.\n", "scratchpad-propose"},
+		{"pre_invocation_detector_in_readme", fileREADME, "\nRuns pre_invocation_detector.\n", "pre_invocation_detector"},
+		{"not_applicable_in_readme", fileREADME, "\nMarked not_applicable.\n", "not_applicable"},
+		{"api_network_realtime_in_readme", fileREADME, "\nPreset api_network_realtime.\n", "api_network_realtime"},
+		{"sibling_sink_in_readme", fileREADME, "\nCheck each sibling-sink.\n", "sibling-sink"},
+		{"red_hat_theater_in_readme", fileREADME, "\nDrop red-hat theater.\n", "red-hat theater"},
+		{"phase_s4_in_roadmap", fileRoadmapMD, "\nPhase S4 completed.\n", "S4"},
+		{"phase_s7a_in_roadmap", fileRoadmapMD, "\nPhase S7A gate.\n", "S7A"},
+		{"phase_s8b_in_roadmap", fileRoadmapMD, "\nPhase S8B audit.\n", "S8B"},
+		{"phase_s10_in_roadmap", fileRoadmapMD, "\nPhase S10 delivery.\n", "S10"},
+	}
+
+	for _, tc := range leakCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			files := buildSyntheticRepoFiles(t)
+			files[tc.target] += tc.payload
+			dir := materializeSyntheticRepo(t, t.TempDir(), files)
+
+			report, err := CheckDocsParity(dir)
+			if err != nil {
+				t.Fatalf("CheckDocsParity error: %v", err)
+			}
+			if report.OK {
+				t.Fatalf("expected report.OK == false for %s", tc.name)
+			}
+			chk := findCheck(t, report, checkNoInternalLeaks)
+			if chk.OK || len(chk.Violations) == 0 {
+				t.Fatalf("expected %s violation, got %+v", checkNoInternalLeaks, chk)
+			}
+			matched := false
+			for _, v := range chk.Violations {
+				if v.File == tc.target && v.Line > 0 && v.Symbol == tc.wantSymbol {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				t.Errorf("expected violation file=%q line>0 symbol=%q, got %+v", tc.target, tc.wantSymbol, chk.Violations)
+			}
+		})
 	}
 }

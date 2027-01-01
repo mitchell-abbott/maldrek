@@ -119,7 +119,9 @@ func TestCanonicalBlueprintsExactTableAndCraftMethodologies(t *testing.T) {
 		{"ai-ml", []string{"flagship / medium", "Coder Spec-Deviation Escalation Rule", "`v2`"}},
 		{"debugger", []string{"`reflect`", "Are we patching symptoms"}},
 		{"specialist-author", []string{"terse-dense", "Gate C", "recommended_model_tier"}},
-		{"documentation", []string{"terse anti-filler"}},
+		{"documentation", []string{"terse anti-filler", "Preserve brevity"}},
+		{"frontend", []string{"Preserve brevity"}},
+		{"auditor", []string{"docs-clarity", "maldrek audit", "preserve brevity"}},
 		{"devrel-gtm", []string{"terse anti-filler"}},
 		{"refactoring", []string{"//go:embed", "//go:build", "//nolint", "# type: ignore", "// @ts-expect-error", "// SAFETY:", "stewardkit:start/end", "bar.real_cases_only", "docs/nits/style.md"}},
 	}
@@ -1117,10 +1119,10 @@ func TestMatchSkillsForPresetOrDomainsAllSevenPresetsAndSingleAgentParity(t *tes
 		t.Fatal(err)
 	}
 
-	// Verify all 7 presets resolve cleanly.
+	// Verify all 8 presets resolve cleanly.
 	presets := CanonicalSwarmPresets()
-	if len(presets) != 7 {
-		t.Fatalf("expected 7 canonical presets, got %d", len(presets))
+	if len(presets) != 8 {
+		t.Fatalf("expected 8 canonical presets, got %d", len(presets))
 	}
 	for _, p := range presets {
 		res, err := MatchSkillsForPresetOrDomains(ctx, nonGitGoRepo, PresetOrDomainsMatchOptions{
@@ -1140,7 +1142,14 @@ func TestMatchSkillsForPresetOrDomainsAllSevenPresetsAndSingleAgentParity(t *tes
 		if !domSet["coordinator"] {
 			t.Errorf("preset %s missing coordinator", p.Name)
 		}
-		if domSet["auditor"] {
+		if p.Name == "audit" {
+			if !domSet["auditor"] || !domSet["triage"] {
+				t.Errorf("audit preset must include auditor and triage, got %v", domSet)
+			}
+			if p.Mutating || p.DetectRepoStacks {
+				t.Errorf("audit preset must be read-only with DetectRepoStacks=false, got %+v", p)
+			}
+		} else if domSet["auditor"] {
 			t.Errorf("preset %s must NOT include on-demand auditor", p.Name)
 		}
 		if p.Mutating && !domSet["git-workflow"] {
@@ -1845,7 +1854,7 @@ func TestAuditFixesVendorFrontmatterDuplicateTierAndPresetPhaseCoordinator(t *te
 			}
 		}
 
-		// I7B-9: ALL 7 canonical presets append explicit --domain <extra> into result.Phases.
+		// I7B-9: ALL 8 canonical presets append explicit --domain <extra> into result.Phases.
 		extraDomain := "observability"
 		for _, presetName := range CanonicalSwarmPresetNames() {
 			repo := t.TempDir()

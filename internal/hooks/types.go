@@ -693,6 +693,45 @@ func (w CompactWorkflowState) MarshalJSON() ([]byte, error) {
 	return prescreens.MarshalJSONNoEscape(compactWorkflowStateAlias(w.RedactedCopy()))
 }
 
+// CompactAuditSummary summarizes an active iterative blind-audit session on
+// the current branch for post-compaction / session-start re-injection.
+type CompactAuditSummary struct {
+	Rubric              string `json:"rubric"`
+	RubricKey           string `json:"rubric_key"`
+	Round               int    `json:"round"`
+	Converged           bool   `json:"converged"`
+	PendingLanes        int    `json:"pending_lanes"`
+	CarriedForwardLanes int    `json:"carried_forward_lanes"`
+	CleanLanes          int    `json:"clean_lanes"`
+	FindingsLanes       int    `json:"findings_lanes"`
+	TotalLanes          int    `json:"total_lanes"`
+	SessionPath         string `json:"session_path,omitempty"`
+}
+
+// RedactedCopy returns a non-mutating copy of CompactAuditSummary with
+// defense-in-depth secret redaction and inline control-char sanitization.
+func (a CompactAuditSummary) RedactedCopy() CompactAuditSummary {
+	return CompactAuditSummary{
+		Rubric:              sanitizeCompactSpecInline(a.Rubric),
+		RubricKey:           sanitizeCompactSpecInline(a.RubricKey),
+		Round:               a.Round,
+		Converged:           a.Converged,
+		PendingLanes:        a.PendingLanes,
+		CarriedForwardLanes: a.CarriedForwardLanes,
+		CleanLanes:          a.CleanLanes,
+		FindingsLanes:       a.FindingsLanes,
+		TotalLanes:          a.TotalLanes,
+		SessionPath:         sanitizeCompactSpecInline(a.SessionPath),
+	}
+}
+
+// MarshalJSON serializes CompactAuditSummary with SetEscapeHTML(false) and
+// defense-in-depth secret redaction.
+func (a CompactAuditSummary) MarshalJSON() ([]byte, error) {
+	type compactAuditSummaryAlias CompactAuditSummary
+	return prescreens.MarshalJSONNoEscape(compactAuditSummaryAlias(a.RedactedCopy()))
+}
+
 // CompactReminderResult is returned by BuildCompactReminder.
 type CompactReminderResult struct {
 	OK                        bool                              `json:"ok"`
@@ -710,6 +749,7 @@ type CompactReminderResult struct {
 	ArchitectHandoff          string                            `json:"architect_handoff,omitempty"`
 	ArchitectSpec             *CompactArchitectSpec             `json:"architect_spec,omitempty"`
 	Workflow                  *CompactWorkflowState             `json:"workflow,omitempty"`
+	ActiveAudits              []CompactAuditSummary             `json:"active_audits,omitempty"`
 	CompactionLedger          *CompactLedgerSummary             `json:"compaction_ledger,omitempty"`
 	UpdateNotice              *CompactUpdateNotice              `json:"update_notice,omitempty"`
 	Branch                    string                            `json:"branch"`
@@ -751,6 +791,13 @@ func (r *CompactReminderResult) RedactedCopy() CompactReminderResult {
 		cp := r.Workflow.RedactedCopy()
 		wfOut = &cp
 	}
+	var auditsOut []CompactAuditSummary
+	if len(r.ActiveAudits) > 0 {
+		auditsOut = make([]CompactAuditSummary, len(r.ActiveAudits))
+		for i, a := range r.ActiveAudits {
+			auditsOut[i] = a.RedactedCopy()
+		}
+	}
 	var ledgerOut *CompactLedgerSummary
 	if r.CompactionLedger != nil {
 		cp := r.CompactionLedger.RedactedCopy()
@@ -777,6 +824,7 @@ func (r *CompactReminderResult) RedactedCopy() CompactReminderResult {
 		ArchitectHandoff:          sanitizeCompactSpecInline(r.ArchitectHandoff),
 		ArchitectSpec:             archSpecOut,
 		Workflow:                  wfOut,
+		ActiveAudits:              auditsOut,
 		CompactionLedger:          ledgerOut,
 		UpdateNotice:              updateNoticeOut,
 		Branch:                    prescreens.RedactSecretsInText(r.Branch),

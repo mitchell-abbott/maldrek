@@ -952,6 +952,24 @@ var canonicalSwarmPresets = []SwarmPreset{
 		SingleAgentNotes: "Degrades cleanly to sequential A/B design/prototype comparison under `single-agent`: evaluate Option A and Option B sequentially on objective proof without fabricating parallel workers, omit `git-workflow` delegation, and run an isolated clean-diff review before delivery.",
 	},
 	{
+		Name:             "audit",
+		Description:      "Read-only iterative blind multi-lane conformance, docs-clarity, security, or performance audit with independent triage.",
+		Mutating:         false,
+		DetectRepoStacks: false,
+		Phases: []SwarmPresetPhase{
+			{
+				Name:    "Phase 1: Independent Multi-Lane Audit & Triage",
+				Domains: []string{"coordinator", "auditor", "triage"},
+			},
+		},
+		Domains: []string{"coordinator", "auditor", "triage"},
+		ExecutionNotes: []string{
+			"Strictly read-only audit crew (`write_authority = scratchpad-propose`); pair with `maldrek audit {prep,stamp,status,clear}` for per-lane SHA-256 carry-forward.",
+			"`triage` independently verifies all findings before any remediation.",
+		},
+		SingleAgentNotes: "Execute audit lane review and independent Triage hat passes sequentially without mutating repository files.",
+	},
+	{
 		Name:             "full-sdlc",
 		Description:      "Complete 5-phase end-to-end SDLC crew from discovery and governance through stack-detected build, frozen sweep, and launch ops.",
 		Mutating:         true,
@@ -994,7 +1012,7 @@ var canonicalSwarmPresets = []SwarmPreset{
 	},
 }
 
-// CanonicalSwarmPresetNames returns the 7 canonical `/swarm` preset names in order.
+// CanonicalSwarmPresetNames returns the 8 canonical `/swarm` preset names in order.
 func CanonicalSwarmPresetNames() []string {
 	names := make([]string, len(canonicalSwarmPresets))
 	for i, p := range canonicalSwarmPresets {
@@ -1003,7 +1021,7 @@ func CanonicalSwarmPresetNames() []string {
 	return names
 }
 
-// CanonicalSwarmPresets returns deep clones of all 7 canonical `/swarm` SDLC presets.
+// CanonicalSwarmPresets returns deep clones of all 8 canonical `/swarm` SDLC presets.
 func CanonicalSwarmPresets() []SwarmPreset {
 	out := make([]SwarmPreset, len(canonicalSwarmPresets))
 	for i, p := range canonicalSwarmPresets {
@@ -1012,7 +1030,7 @@ func CanonicalSwarmPresets() []SwarmPreset {
 	return out
 }
 
-// SwarmPresetByName looks up one of the 7 canonical `/swarm` SDLC presets by name.
+// SwarmPresetByName looks up one of the 8 canonical `/swarm` SDLC presets by name.
 func SwarmPresetByName(name string) (SwarmPreset, bool) {
 	norm := strings.ToLower(strings.TrimSpace(name))
 	for _, p := range canonicalSwarmPresets {

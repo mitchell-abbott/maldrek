@@ -1080,7 +1080,10 @@ func parseStewardkitCommand(args []string) parsedStewardkitCmd {
 				"--profile", "--reason", "--branch", "--tier", "--model", "--format", "--mode", "--base", "--base-branch",
 				"--event", "--action", "--scope", "--domain", "--category", "--note", "--summary", "--title", "--status",
 				"--step", "--slot", "--id", "--round", "--pass", "--triage", "--bar", "--branch-status", "--real-case",
-				"--guard-invariant", "--merge-commit", "--keep-recent", "--file", "--plan", "--plan-file", "--ttl":
+				"--guard-invariant", "--merge-commit", "--keep-recent", "--file", "--plan", "--plan-file", "--ttl",
+				"--rubric", "--lane", "--context-tokens", "--max-bytes", "--agent-id", "--loaded-skill",
+				"--model-tier", "--effort", "--fallback-reason", "--findings", "--severity-tally",
+				"--arch-spec", "--siblings-checked", "--sibling-scope-note":
 				v := val
 				if !hasEq && i+1 < len(args) {
 					i++
@@ -1303,6 +1306,9 @@ func classifyStewardkitCommand(sc parsedShellCmd, cfg *config.Config, opts Guard
 		for _, tp := range parsed.tempPaths {
 			cls.addConditionalTarget(tp)
 		}
+	case "audit":
+		// External-state blind-audit store only (never repo-writing); any
+		// --out target is already registered via addConditionalTarget above.
 	case "workflow":
 		return classifyStewardkitWorkflow(parsed, cfg, opts)
 	}

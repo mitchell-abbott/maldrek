@@ -47,9 +47,9 @@ Added automatic hook support for OpenCode, Pi, and Amp, updated Devin Desktop to
 
 Removed 6 redundant config keys with silent tolerant loading and automatic-on-upgrade migration, defaulted `merge_strategy` to `squash`, and published major-versioned Draft 2020-12 JSON Schemas hosted on `maldrek.dev` (`.maldrek.toml`, `.maldrek.local.toml`, and user `config.toml`) for live IDE autocomplete and validation (Taplo / Even Better TOML), added automatically on `maldrek init` and backfilled into existing personal/local configs on upgrade and `.maldrek.toml` during plain `maldrek sync`.
 
-### First-Class Iterative Blind Audits *(planned)*
+### First-Class Iterative Blind Audits *(queued on `release/next`)*
 
-Making multi-lane blind auditing a built-in CLI workflow and bundled skill: automatically splitting code, specs, or documentation into disjoint, small-context lanes inspected by fresh zero-memory auditors (with built-in rubrics for spec conformance, first-time-user docs clarity, security, and performance), carrying forward clean untouched files across passes, and iterating until every lane reaches zero findings.
+Added the `maldrek audit` CLI and bundled `maldrek-audit` skill for iterative, multi-lane blind audits (with built-in rubrics for spec conformance, first-time-user docs clarity, security, and performance, plus custom rubrics) that carry forward clean untouched lanes across passes until zero findings remain, alongside an automatic user-facing docs clarity review pass during pre-merge sweeps.
 
 ## Future — Deeper AST Analysis & Language Expansion (`v3.2.0+`)
 

@@ -165,6 +165,14 @@ func sweepAuditStatusRows(report *sweepprep.SweepPrepReport) [][3]string {
 			triggerAuditDetail(report.PerformanceTriggers, func(t skills.PerformanceTrigger) string { return t.Category }),
 		),
 		auditStatusRow(
+			"docs-clarity",
+			`disabled (bar.docs_clarity_audit_mode = "off")`,
+			"no user-facing documentation surfaces detected",
+			report.DocsClarityAuditEnabled,
+			report.DocsClarityAuditRequired,
+			triggerAuditDetail(report.DocsClarityTriggers, func(t skills.DocsClarityTrigger) string { return t.Category }),
+		),
+		auditStatusRow(
 			"verifier",
 			`disabled (bar.verifier_audit_mode = "off")`,
 			"no CLI/UI/E2E verification surfaces detected",
@@ -185,7 +193,7 @@ func sweepAuditStatusRows(report *sweepprep.SweepPrepReport) [][3]string {
 
 func validateSweepPrepFlagConflicts(
 	flags *pflag.FlagSet,
-	freezeFlag, unfreezeFlag, preCommit, baseline, simplifyMode, skipChecks, noAutoRefs, noPrescreens, forceVerifierAudit, forceReleaseAudit, noArchSpec bool,
+	freezeFlag, unfreezeFlag, preCommit, baseline, simplifyMode, skipChecks, noAutoRefs, noPrescreens, forceDocsClarityAudit, forceVerifierAudit, forceReleaseAudit, noArchSpec bool,
 	scopePaths, grepPatterns []string,
 ) error {
 	hasScope := len(scopePaths) > 0
@@ -219,6 +227,7 @@ func validateSweepPrepFlagConflicts(
 		{baseline && len(grepPatterns) > 0, "cannot combine --baseline with --grep"},
 		{baseline && noAutoRefs, "cannot combine --baseline with --no-auto-refs"},
 		{baseline && noPrescreens, "cannot combine --baseline with --no-prescreens"},
+		{baseline && forceDocsClarityAudit, "cannot combine --baseline with --force-docs-clarity-audit"},
 		{baseline && forceVerifierAudit, "cannot combine --baseline with --force-verifier-audit"},
 		{baseline && forceReleaseAudit, "cannot combine --baseline with --force-release-audit"},
 		{hasArchSpec && baseline, "cannot combine --arch-spec with --baseline"},
@@ -262,6 +271,7 @@ func (a *App) newSweepPrepCommand() *cobra.Command {
 		unfreezeFlag          bool
 		forceSecurityAudit    bool
 		forcePerformanceAudit bool
+		forceDocsClarityAudit bool
 		forceVerifierAudit    bool
 		forceReleaseAudit     bool
 		sameSpotConflict      bool
@@ -292,7 +302,7 @@ func (a *App) newSweepPrepCommand() *cobra.Command {
 			}
 			if err := validateSweepPrepFlagConflicts(
 				flags,
-				freezeFlag, unfreezeFlag, preCommit, baseline, simplifyMode, skipChecks, noAutoRefs, noPrescreens, forceVerifierAudit, forceReleaseAudit, noArchSpec,
+				freezeFlag, unfreezeFlag, preCommit, baseline, simplifyMode, skipChecks, noAutoRefs, noPrescreens, forceDocsClarityAudit, forceVerifierAudit, forceReleaseAudit, noArchSpec,
 				scopePaths, grepPatterns,
 			); err != nil {
 				return a.emitError("sweep-prep", err, common.asJSON)
@@ -467,6 +477,7 @@ func (a *App) newSweepPrepCommand() *cobra.Command {
 				Freeze:                freezeFlag,
 				ForceSecurityAudit:    forceSecurityAudit,
 				ForcePerformanceAudit: forcePerformanceAudit,
+				ForceDocsClarityAudit: forceDocsClarityAudit,
 				ForceVerifierAudit:    forceVerifierAudit,
 				ForceReleaseAudit:     forceReleaseAudit,
 				SameSpotConflict:      sameSpotConflict,
@@ -767,6 +778,7 @@ func (a *App) newSweepPrepCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&unfreezeFlag, "unfreeze", false, "Release the external sweep freeze lockfile for the repository.")
 	cmd.Flags().BoolVar(&forceSecurityAudit, "force-security-audit", false, "Force the security audit pass regardless of detected surfaces or bar.security_audit_mode.")
 	cmd.Flags().BoolVar(&forcePerformanceAudit, "force-performance-audit", false, "Force the performance audit pass regardless of detected surfaces or bar.performance_audit_mode.")
+	cmd.Flags().BoolVar(&forceDocsClarityAudit, "force-docs-clarity-audit", false, "Force the blind docs-clarity audit pass regardless of detected surfaces or bar.docs_clarity_audit_mode.")
 	cmd.Flags().BoolVar(&forceVerifierAudit, "force-verifier-audit", false, "Force the verifier pass regardless of detected surfaces or bar.verifier_audit_mode.")
 	cmd.Flags().BoolVar(&forceReleaseAudit, "force-release-audit", false, "Force the release-manager pass regardless of detected surfaces or bar.release_audit_mode.")
 	cmd.Flags().BoolVar(&sameSpotConflict, "same-spot-conflict", false, "Signal that multiple review passes or findings conflict on the same code spot, escalating coordinator model tier.")

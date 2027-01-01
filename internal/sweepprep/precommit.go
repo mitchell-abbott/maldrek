@@ -970,6 +970,9 @@ type preCommitAuditResult struct {
 	releaseAuditEnabled      bool
 	releaseAuditRequired     bool
 	releaseTriggers          []skills.ReleaseTrigger
+	docsClarityAuditEnabled  bool
+	docsClarityAuditRequired bool
+	docsClarityTriggers      []skills.DocsClarityTrigger
 	prescreenFindings        []prescreens.PrescreenFinding
 	checkList                []checks.CheckResult
 	ok                       bool
@@ -1672,19 +1675,23 @@ func runPreCommitPrescreensAndRedaction(
 			IncludePerformance:    cfg.Bar.EffectivePerformanceAuditEnabled(),
 			IncludeVerifier:       cfg.Bar.EffectiveVerifierAuditEnabled(),
 			IncludeRelease:        cfg.Bar.EffectiveReleaseAuditEnabled(),
+			IncludeDocsClarity:    cfg.Bar.EffectiveDocsClarityAuditEnabled(),
 			CaseInsensitivePaths:  caseInsensitive,
 			SecurityAuditMode:     cfg.Bar.EffectiveSecurityAuditMode(),
 			PerformanceAuditMode:  cfg.Bar.EffectivePerformanceAuditMode(),
 			VerifierAuditMode:     cfg.Bar.EffectiveVerifierAuditMode(),
 			ReleaseAuditMode:      cfg.Bar.EffectiveReleaseAuditMode(),
+			DocsClarityMode:       cfg.Bar.EffectiveDocsClarityAuditMode(),
 			SecurityAuditPaths:    cfg.Bar.SecurityAuditPaths,
 			PerformanceAuditPaths: cfg.Bar.PerformanceAuditPaths,
 			VerifierAuditPaths:    cfg.Bar.VerifierAuditPaths,
 			ReleaseAuditPaths:     cfg.Bar.ReleaseAuditPaths,
+			DocsClarityPaths:      cfg.Bar.DocsClarityAuditPaths,
 			ForceSecurityAudit:    opts.ForceSecurityAudit && hasReviewable,
 			ForcePerformanceAudit: opts.ForcePerformanceAudit && hasReviewable,
 			ForceVerifierAudit:    opts.ForceVerifierAudit && hasReviewable,
 			ForceReleaseAudit:     opts.ForceReleaseAudit && hasReviewable,
+			ForceDocsClarity:      opts.ForceDocsClarityAudit && hasReviewable,
 		},
 	)
 	securityAuditEnabled := auditEval.SecurityAuditEnabled
@@ -1698,6 +1705,9 @@ func runPreCommitPrescreensAndRedaction(
 	releaseAuditEnabled := auditEval.ReleaseAuditEnabled
 	releaseAuditRequired := auditEval.ReleaseAuditRequired
 	releaseTriggers := auditEval.ReleaseTriggers
+	docsClarityAuditEnabled := auditEval.DocsClarityAuditEnabled
+	docsClarityAuditRequired := auditEval.DocsClarityAuditRequired
+	docsClarityTriggers := auditEval.DocsClarityTriggers
 
 	// Run static pre-screens on the unredacted diff so secret_scan catches secrets.
 	prescreenFindings := []prescreens.PrescreenFinding{}
@@ -1736,6 +1746,9 @@ func runPreCommitPrescreensAndRedaction(
 		releaseAuditEnabled:      releaseAuditEnabled,
 		releaseAuditRequired:     releaseAuditRequired,
 		releaseTriggers:          releaseTriggers,
+		docsClarityAuditEnabled:  docsClarityAuditEnabled,
+		docsClarityAuditRequired: docsClarityAuditRequired,
+		docsClarityTriggers:      docsClarityTriggers,
 		prescreenFindings:        prescreenFindings,
 		checkList:                checkList,
 		ok:                       ok,
@@ -1773,6 +1786,7 @@ func routePreCommitSpecialists(
 	perfFiles := sortedUniquePerfTriggerPaths(audit.performanceTriggers)
 	verFiles := uniqueVerifierTriggerPaths(audit.verifierTriggers)
 	relFiles := uniqueReleaseTriggerPaths(audit.releaseTriggers)
+	dcFiles := uniqueDocsClarityTriggerPaths(audit.docsClarityTriggers)
 	openFindings := 0
 	keptSecurityFindings := false
 	round := 0
@@ -1792,6 +1806,8 @@ func routePreCommitSpecialists(
 		VerifierFiles:        verFiles,
 		ReleaseSensitive:     audit.releaseAuditRequired,
 		ReleaseFiles:         relFiles,
+		DocsClaritySensitive: audit.docsClarityAuditRequired,
+		DocsClarityFiles:     dcFiles,
 		IncludeCodeReview:    skills.Bool(true),
 		IncludeGitWorkflow:   cfg.OrchestrationMode != "single-agent",
 		IncludeTriage:        shouldIncludeTriage(cfg),
@@ -2031,6 +2047,9 @@ func preparePreCommitSweep(ctx context.Context, repoRoot string, opts SweepOptio
 		ReleaseAuditEnabled:      audit.releaseAuditEnabled,
 		ReleaseAuditRequired:     audit.releaseAuditRequired,
 		ReleaseTriggers:          audit.releaseTriggers,
+		DocsClarityAuditEnabled:  audit.docsClarityAuditEnabled,
+		DocsClarityAuditRequired: audit.docsClarityAuditRequired,
+		DocsClarityTriggers:      audit.docsClarityTriggers,
 		InteractionRefs:          interactionRefs,
 		SpecialistRouting:        specialistRouting,
 		LiveRepoContext:          liveCtx,
@@ -2097,6 +2116,9 @@ func preparePreCommitSweep(ctx context.Context, repoRoot string, opts SweepOptio
 		ReleaseAuditEnabled:      audit.releaseAuditEnabled,
 		ReleaseAuditRequired:     audit.releaseAuditRequired,
 		ReleaseTriggers:          audit.releaseTriggers,
+		DocsClarityAuditEnabled:  audit.docsClarityAuditEnabled,
+		DocsClarityAuditRequired: audit.docsClarityAuditRequired,
+		DocsClarityTriggers:      audit.docsClarityTriggers,
 		InteractionRefs:          interactionRefs,
 		SpecialistRouting:        specialistRouting,
 		LiveRepoContext:          liveCtx,

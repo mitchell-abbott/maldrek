@@ -199,6 +199,28 @@ func formatCompactReminderMarkdownWithSpecWarning(res *CompactReminderResult, us
 			sanitizeCompactSpecInline(wf.NextRequiredStep),
 		)
 	}
+	if len(res.ActiveAudits) > 0 {
+		parts := make([]string, 0, len(res.ActiveAudits))
+		for _, a := range res.ActiveAudits {
+			ac := a.RedactedCopy()
+			status := "in_progress"
+			if ac.Converged {
+				status = "converged"
+			}
+			parts = append(parts, fmt.Sprintf(
+				"%s r%d (%s; pending=%d carried=%d clean=%d findings=%d total=%d)",
+				mdutil.FormatInlineCode(sanitizeCompactSpecInline(ac.RubricKey)),
+				ac.Round,
+				status,
+				ac.PendingLanes,
+				ac.CarriedForwardLanes,
+				ac.CleanLanes,
+				ac.FindingsLanes,
+				ac.TotalLanes,
+			))
+		}
+		fmt.Fprintf(&b, "- **Active Audit:** %s\n", strings.Join(parts, "; "))
+	}
 	if safeSpecWarn := sanitizeCompactSpecInline(archSpecWarning); safeSpecWarn != "" {
 		fmt.Fprintf(&b, "- **WARNING (Architect Spec):** %s\n", safeSpecWarn)
 	}
@@ -725,6 +747,47 @@ func BuildCompactReminder(
 		}
 	}
 
+	var activeAudits []CompactAuditSummary
+	if gitTop != "" && strings.TrimSpace(branch) != "" && !strings.EqualFold(branch, "HEAD") {
+		if sessions, paths, aerr := sweepreceipt.ListBranchAuditSessions(storeRepo, branch, resolveOpts); aerr == nil && len(sessions) > 0 {
+			activeAudits = make([]CompactAuditSummary, 0, len(sessions))
+			for i, s := range sessions {
+				if s == nil {
+					continue
+				}
+				var pending, carried, clean, withFindings int
+				for _, l := range s.Lanes {
+					switch l.Status {
+					case sweepreceipt.AuditLaneStatusClean:
+						clean++
+					case sweepreceipt.AuditLaneStatusCarriedForward:
+						carried++
+					case sweepreceipt.AuditLaneStatusFindings:
+						withFindings++
+					default:
+						pending++
+					}
+				}
+				sessPath := ""
+				if i < len(paths) {
+					sessPath = paths[i]
+				}
+				activeAudits = append(activeAudits, CompactAuditSummary{
+					Rubric:              s.Rubric,
+					RubricKey:           s.RubricKey,
+					Round:               s.Round,
+					Converged:           s.Converged,
+					PendingLanes:        pending,
+					CarriedForwardLanes: carried,
+					CleanLanes:          clean,
+					FindingsLanes:       withFindings,
+					TotalLanes:          len(s.Lanes),
+					SessionPath:         sessPath,
+				})
+			}
+		}
+	}
+
 	var compactionLedger *CompactLedgerSummary
 	if !isCompactionHookDisabled(opts.Env) {
 		effectiveConvID := firstNonEmptyString(opts.ConversationID, opts.SessionID)
@@ -807,6 +870,7 @@ func BuildCompactReminder(
 		ArchitectHandoff:          archHandoff,
 		ArchitectSpec:             archSpec,
 		Workflow:                  compactWF,
+		ActiveAudits:              activeAudits,
 		CompactionLedger:          compactionLedger,
 		UpdateNotice:              updateNotice,
 		Branch:                    branch,

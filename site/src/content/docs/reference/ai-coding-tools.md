@@ -63,4 +63,4 @@ These tools still get full rule sync, skill discovery, native Git hooks (`maldre
 These tools work cleanly alongside Maldrek using standard instruction files and bundled skills without needing their own harness ID:
 
 - [**t3code**](https://t3.codes): Works seamlessly via standard repo instruction files (`AGENTS.md`) and installed global skills.
-- [**Odysseus**](https://odysseus-dev.github.io/odysseus/): Maldrek's bundled workflow skills (`maldrek-init`, `maldrek-orchestrate`, `maldrek-sweep`, `maldrek-intent-bar`, `maldrek-simplify`) follow Odysseus's heading format (`When to use`, `Procedure`, `Pitfalls`, `Verification`) with minimal `name` / `description` frontmatter for clean cross-harness loading.
+- [**Odysseus**](https://odysseus-dev.github.io/odysseus/): Maldrek's bundled workflow skills (`maldrek-init`, `maldrek-orchestrate`, `maldrek-sweep`, `maldrek-intent-bar`, `maldrek-simplify`, `maldrek-audit`) follow Odysseus's heading format (`When to use`, `Procedure`, `Pitfalls`, `Verification`) with minimal `name` / `description` frontmatter for clean cross-harness loading.

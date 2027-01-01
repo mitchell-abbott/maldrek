@@ -147,9 +147,9 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 
 	dictKeys := countStructKeys(reflect.TypeOf(config.ConfigDict{}), "")
 	projKeys := countStructKeys(reflect.TypeOf(config.ProjectlessConfig{}), "projectless")
-	// ConfigDict has 77 shared-valid keys + 2 personal/local-only keys (specialists.tier_map, hygiene.allow_agent_allow_once) = 79 keys.
-	if len(dictKeys) != 79 {
-		t.Errorf("ConfigDict key count = %d, want 79 (77 shared + specialists.tier_map + hygiene.allow_agent_allow_once): %v", len(dictKeys), dictKeys)
+	// ConfigDict has 79 shared-valid keys + 2 personal/local-only keys (specialists.tier_map, hygiene.allow_agent_allow_once) = 81 keys.
+	if len(dictKeys) != 81 {
+		t.Errorf("ConfigDict key count = %d, want 81 (79 shared + specialists.tier_map + hygiene.allow_agent_allow_once): %v", len(dictKeys), dictKeys)
 	}
 	if !slices.Contains(dictKeys, "specialists.tier_map") ||
 		!slices.Contains(dictKeys, "hygiene.allow_agent_allow_once") ||
@@ -180,14 +180,16 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 		!slices.Contains(dictKeys, "bar.verifier_audit_mode") ||
 		!slices.Contains(dictKeys, "bar.verifier_audit_paths") ||
 		!slices.Contains(dictKeys, "bar.release_audit_mode") ||
-		!slices.Contains(dictKeys, "bar.release_audit_paths") {
+		!slices.Contains(dictKeys, "bar.release_audit_paths") ||
+		!slices.Contains(dictKeys, "bar.docs_clarity_audit_mode") ||
+		!slices.Contains(dictKeys, "bar.docs_clarity_audit_paths") {
 		t.Errorf("ConfigDict missing expected keys: %v", dictKeys)
 	}
 	if len(projKeys) != 2 {
 		t.Errorf("ProjectlessConfig key count = %d, want 2", len(projKeys))
 	}
 
-	// Verify exact 49 local allowlisted keys.
+	// Verify exact 50 local allowlisted keys.
 	localKeys := len(config.LocalAllowedMaldrekKeys) +
 		len(config.LocalAllowedGitKeys) +
 		len(config.LocalAllowedDocsKeys) +
@@ -196,8 +198,8 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 		len(config.LocalAllowedSpecialistsKeys) +
 		len(config.LocalAllowedSimplifyKeys) +
 		len(config.LocalAllowedBarKeys)
-	if localKeys != 49 {
-		t.Errorf("Local allowlist key count = %d, want 49", localKeys)
+	if localKeys != 50 {
+		t.Errorf("Local allowlist key count = %d, want 50", localKeys)
 	}
 	if len(config.LocalAllowedTables) != 7 {
 		t.Errorf("LocalAllowedTables count = %d, want 7", len(config.LocalAllowedTables))
@@ -232,7 +234,7 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 		t.Errorf("LocalAllowedWorkflowKeys missing lead_delegation_mode")
 	}
 
-	// Verify 59 user-level leaf keys (49 local + 10 global/user-only).
+	// Verify 61 user-level leaf keys (50 local + 11 global/user-only).
 	userTableNames := map[string]bool{
 		"git": true, "hygiene": true, "bar": true, "docs": true,
 		"workflow": true, "specialists": true, "simplify": true, "projectless": true,
@@ -252,8 +254,8 @@ func TestConfigSchemaKeyCountsAndAllowlists(t *testing.T) {
 		len(config.UserAllowedSpecialistsKeys) +
 		len(config.UserAllowedSimplifyKeys) +
 		len(config.UserAllowedProjectlessKeys)
-	if userLeafCount != 59 {
-		t.Errorf("User allowed leaf key count = %d, want 59", userLeafCount)
+	if userLeafCount != 61 {
+		t.Errorf("User allowed leaf key count = %d, want 61", userLeafCount)
 	}
 }
 
@@ -642,6 +644,140 @@ func TestBarVerifierAndReleaseAuditConfigDefaultsPrecedenceAndSerialization(t *t
 	}
 }
 
+func TestBarDocsClarityAuditConfigDefaultsPrecedenceAndValidation(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	// 1. Profile-aware defaults: light = "off", standard/strict = "auto".
+	for _, tc := range []struct {
+		profile  string
+		wantMode string
+		wantEn   bool
+	}{
+		{"light", "off", false},
+		{"standard", "auto", true},
+		{"strict", "auto", true},
+	} {
+		t.Run("default_"+tc.profile, func(t *testing.T) {
+			cfg, err := config.DefaultConfigForProfile(tc.profile)
+			if err != nil {
+				t.Fatalf("DefaultConfigForProfile(%q): %v", tc.profile, err)
+			}
+			if cfg.Bar.DocsClarityAuditMode != tc.wantMode ||
+				cfg.Bar.EffectiveDocsClarityAuditMode() != tc.wantMode ||
+				cfg.Bar.EffectiveDocsClarityAuditEnabled() != tc.wantEn ||
+				cfg.Bar.DocsClarityAuditPaths == nil {
+				t.Errorf("profile %q unexpected docs_clarity defaults: %+v", tc.profile, cfg.Bar)
+			}
+			dumped, err := config.DumpConfig(cfg, false)
+			if err != nil {
+				t.Fatalf("DumpConfig(%q): %v", tc.profile, err)
+			}
+			if !strings.Contains(dumped, fmt.Sprintf("docs_clarity_audit_mode = %q", tc.wantMode)) ||
+				!strings.Contains(dumped, "docs_clarity_audit_paths = []") {
+				t.Errorf("DumpConfig(%q) missing docs_clarity keys:\n%s", tc.profile, dumped)
+			}
+		})
+	}
+
+	// 2. Global Mode accepts both; Project Mode falls back to user for mode only and locks paths to shared.
+	home := t.TempDir()
+	ucPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(ucPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ucBody := "[maldrek]\nprofile = \"standard\"\n\n[maldrek.bar]\ndocs_clarity_audit_mode = \"always\"\ndocs_clarity_audit_paths = [\"docs/**\", \"site/**\"]\n"
+	if err := os.WriteFile(ucPath, []byte(ucBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gRes, err := config.ResolveWithSources(ctx, t.TempDir(), config.LoadOptions{HomeDir: home})
+	if err != nil {
+		t.Fatalf("Global load: %v", err)
+	}
+	if gRes.Config.Bar.DocsClarityAuditMode != "always" ||
+		!slices.Equal(gRes.Config.Bar.DocsClarityAuditPaths, []string{"docs/**", "site/**"}) ||
+		gRes.Sources["bar.docs_clarity_audit_mode"] != "user" {
+		t.Errorf("Global docs_clarity mismatch: %+v sources=%+v", gRes.Config.Bar, gRes.Sources)
+	}
+
+	pRepo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(pRepo, config.ConfigFilename), []byte("[maldrek]\nprofile = \"strict\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pRes, err := config.ResolveWithSources(ctx, pRepo, config.LoadOptions{HomeDir: home})
+	if err != nil {
+		t.Fatalf("Project load: %v", err)
+	}
+	if pRes.Config.Bar.DocsClarityAuditMode != "always" ||
+		len(pRes.Config.Bar.DocsClarityAuditPaths) != 0 ||
+		pRes.Sources["bar.docs_clarity_audit_mode"] != "user" ||
+		pRes.Sources["bar.docs_clarity_audit_paths"] != "default" {
+		t.Errorf("Project docs_clarity fallback mismatch: %+v sources=%+v", pRes.Config.Bar, pRes.Sources)
+	}
+
+	// 3. Local override allows mode and locks out paths.
+	if err := os.WriteFile(filepath.Join(pRepo, config.LocalConfigFilename), []byte("[maldrek.bar]\ndocs_clarity_audit_mode = \"off\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pLocal, err := config.Load(ctx, pRepo, config.LoadOptions{HomeDir: home})
+	if err != nil || pLocal.Bar.DocsClarityAuditMode != "off" || pLocal.Bar.EffectiveDocsClarityAuditEnabled() {
+		t.Errorf("expected local bar.docs_clarity_audit_mode override allowed, got cfg=%+v err=%v", pLocal, err)
+	}
+	if err := os.WriteFile(filepath.Join(pRepo, config.LocalConfigFilename), []byte("[maldrek.bar]\ndocs_clarity_audit_paths = [\"site/**\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.Load(ctx, pRepo, config.LoadOptions{HomeDir: home}); err == nil || !strings.Contains(err.Error(), "locked to shared") {
+		t.Errorf("expected bar.docs_clarity_audit_paths in local config to fail closed, got: %v", err)
+	}
+
+	// 4. Validation rejects invalid mode and invalid path globs.
+	for _, tc := range []struct {
+		name string
+		bar  func(*config.BarConfig)
+	}{
+		{"invalid_mode", func(b *config.BarConfig) { b.DocsClarityAuditMode = "sometimes" }},
+		{"abs_path", func(b *config.BarConfig) { b.DocsClarityAuditPaths = []string{"/etc/passwd"} }},
+		{"traversal_path", func(b *config.BarConfig) { b.DocsClarityAuditPaths = []string{"../docs/**"} }},
+		{"bad_glob", func(b *config.BarConfig) { b.DocsClarityAuditPaths = []string{"docs/[unclosed"} }},
+	} {
+		t.Run("validate_"+tc.name, func(t *testing.T) {
+			cfg, err := config.DefaultConfigForProfile("standard")
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.bar(&cfg.Bar)
+			if err := cfg.Bar.Validate(); err == nil {
+				t.Errorf("expected BarConfig.Validate error for %s, got nil", tc.name)
+			}
+		})
+	}
+
+	// 5. DumpUserConfig omits docs_clarity_audit_mode by default and emits when explicitly set.
+	opts := config.DefaultUserConfigInitOptions()
+	dumpedUser, err := config.DumpUserConfig(opts)
+	if err != nil {
+		t.Fatalf("DumpUserConfig default: %v", err)
+	}
+	if strings.Contains(dumpedUser, "docs_clarity_audit_mode") || !strings.Contains(dumpedUser, "docs_clarity_audit_paths = []") {
+		t.Errorf("DumpUserConfig default unexpected docs_clarity output:\n%s", dumpedUser)
+	}
+	explicitMode := "always"
+	opts.DocsClarityAuditMode = &explicitMode
+	opts.DocsClarityAuditPaths = []string{"site/**"}
+	opts.HasDocsClarityAuditPaths = true
+	dumpedExplicit, err := config.DumpUserConfig(opts)
+	if err != nil {
+		t.Fatalf("DumpUserConfig explicit: %v", err)
+	}
+	if !strings.Contains(dumpedExplicit, `docs_clarity_audit_mode = "always"`) ||
+		!strings.Contains(dumpedExplicit, `docs_clarity_audit_paths = ["site/**"]`) {
+		t.Errorf("DumpUserConfig explicit missing docs_clarity settings:\n%s", dumpedExplicit)
+	}
+}
+
 func TestBackfillUserConfigNestedTierMapSubtableLayouts(t *testing.T) {
 	t.Parallel()
 
@@ -699,12 +835,13 @@ func TestBackfillUserConfigNestedTierMapSubtableLayouts(t *testing.T) {
 		if !strings.Contains(res.Content, wantSpecInsert) {
 			t.Errorf("layout a did not insert above tier_map subtable cleanly:\n%q", res.Content)
 		}
-		// User config backfill must NOT stamp profile-varying verifier_audit_mode, release_audit_mode, or architect_handoff.
-		if !strings.Contains(res.Content, "verifier_audit_paths = []\r\nrelease_audit_paths = []\r\n") ||
+		// User config backfill must NOT stamp profile-varying verifier_audit_mode, release_audit_mode, docs_clarity_audit_mode, or architect_handoff.
+		if !strings.Contains(res.Content, "verifier_audit_paths = []\r\nrelease_audit_paths = []\r\ndocs_clarity_audit_paths = []\r\n") ||
 			strings.Contains(res.Content, "verifier_audit_mode") ||
 			strings.Contains(res.Content, "release_audit_mode") ||
+			strings.Contains(res.Content, "docs_clarity_audit_mode") ||
 			strings.Contains(res.Content, "architect_handoff") {
-			t.Errorf("layout a must omit profile-varying verifier/release/architect_handoff keys:\n%q", res.Content)
+			t.Errorf("layout a must omit profile-varying verifier/release/docs_clarity/architect_handoff keys:\n%q", res.Content)
 		}
 		res2, err := config.BackfillUserConfigTOML(res.Content, config.UserConfigFilename)
 		if err != nil || res2.Action != "unchanged" || res2.Content != res.Content {
@@ -732,6 +869,8 @@ func TestBackfillUserConfigNestedTierMapSubtableLayouts(t *testing.T) {
 			`verifier_audit_paths = []`,
 			`release_audit_mode = "auto"`,
 			`release_audit_paths = []`,
+			`docs_clarity_audit_mode = "auto"`,
+			`docs_clarity_audit_paths = []`,
 			"",
 			"[maldrek.specialists.tier_map.antigravity]",
 			`flagship = "Gemini Neon (High)"`,
@@ -798,8 +937,8 @@ func TestBackfillUserConfigNestedTierMapSubtableLayouts(t *testing.T) {
 		if strings.Contains(res.Content, "model_routing") || strings.Contains(res.Content, "coordinator_model_routing") || strings.Contains(res.Content, "tier_map") || strings.Contains(res.Content, "[maldrek.workflow]") || strings.Contains(res.Content, "require_explicit_model") {
 			t.Errorf("BackfillProjectConfigTOML must not emit model_routing/coordinator_model_routing/tier_map/workflow/profile-default policy keys:\n%s", res.Content)
 		}
-		if !strings.Contains(res.Content, "verifier_audit_mode = \"off\"") || !strings.Contains(res.Content, "release_audit_mode = \"off\"") {
-			t.Errorf("BackfillProjectConfigTOML(light) expected verifier/release modes off:\n%s", res.Content)
+		if !strings.Contains(res.Content, "verifier_audit_mode = \"off\"") || !strings.Contains(res.Content, "release_audit_mode = \"off\"") || !strings.Contains(res.Content, "docs_clarity_audit_mode = \"off\"") {
+			t.Errorf("BackfillProjectConfigTOML(light) expected verifier/release/docs_clarity modes off:\n%s", res.Content)
 		}
 	})
 }
@@ -1479,6 +1618,7 @@ func TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill(t
 			for _, omittedKey := range []string{
 				"verifier_audit_mode",
 				"release_audit_mode",
+				"docs_clarity_audit_mode",
 				"architect_handoff",
 				"auto_sweep",
 				"dedup_prescreen",
@@ -1545,6 +1685,8 @@ func TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill(t
 				`verifier_audit_paths = []`,
 				`release_audit_mode = "auto"`,
 				`release_audit_paths = []`,
+				`docs_clarity_audit_mode = "auto"`,
+				`docs_clarity_audit_paths = []`,
 				"",
 				"[maldrek.hygiene]",
 				"auto_clean_on_delivery = true",
@@ -1615,6 +1757,8 @@ func TestSpecialistsArchitectHandoffDefaultsPrecedenceSerializationAndBackfill(t
 				`verifier_audit_paths = []`,
 				`release_audit_mode = "auto"`,
 				`release_audit_paths = []`,
+				`docs_clarity_audit_mode = "auto"`,
+				`docs_clarity_audit_paths = []`,
 				"",
 				"[maldrek.hygiene]",
 				"auto_clean_on_delivery = true",
@@ -1699,6 +1843,7 @@ func TestUserConfigInitAndBackfillDoNotOverrideRepoProfiles(t *testing.T) {
 			for _, key := range []string{
 				"verifier_audit_mode",
 				"release_audit_mode",
+				"docs_clarity_audit_mode",
 				"architect_handoff",
 				"auto_sweep",
 				"dedup_prescreen",
@@ -1729,6 +1874,9 @@ func TestUserConfigInitAndBackfillDoNotOverrideRepoProfiles(t *testing.T) {
 				}
 				if res.Config.Bar.ReleaseAuditMode != pdef.BarReleaseAuditMode || res.Sources["bar.release_audit_mode"] != "profile" {
 					t.Errorf("user=%s repo=%s bar.release_audit_mode = %q (%s), want %q (profile)", userProfile, repoProfile, res.Config.Bar.ReleaseAuditMode, res.Sources["bar.release_audit_mode"], pdef.BarReleaseAuditMode)
+				}
+				if res.Config.Bar.DocsClarityAuditMode != pdef.BarDocsClarityAuditMode || res.Sources["bar.docs_clarity_audit_mode"] != "profile" {
+					t.Errorf("user=%s repo=%s bar.docs_clarity_audit_mode = %q (%s), want %q (profile)", userProfile, repoProfile, res.Config.Bar.DocsClarityAuditMode, res.Sources["bar.docs_clarity_audit_mode"], pdef.BarDocsClarityAuditMode)
 				}
 				if res.Config.Specialists.ArchitectHandoff != pdef.SpecialistsArchitectHandoff || res.Sources["specialists.architect_handoff"] != "profile" {
 					t.Errorf("user=%s repo=%s specialists.architect_handoff = %q (%s), want %q (profile)", userProfile, repoProfile, res.Config.Specialists.ArchitectHandoff, res.Sources["specialists.architect_handoff"], pdef.SpecialistsArchitectHandoff)

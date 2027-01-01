@@ -22,6 +22,7 @@ const (
 	disabledPerformanceAuditMD = "disabled (`bar.performance_audit_mode = \"off\"`)"
 	disabledVerifierAuditMD    = "disabled (`bar.verifier_audit_mode = \"off\"`)"
 	disabledReleaseAuditMD     = "disabled (`bar.release_audit_mode = \"off\"`)"
+	disabledDocsClarityAuditMD = "disabled (`bar.docs_clarity_audit_mode = \"off\"`)"
 
 	wholeClassSiblingEnumerationMandateLine = "- **Whole-Class Sibling Enumeration Mandate:** For any class-level finding, every reviewer (`code-review`, `security-audit`, `performance-audit`, `refactoring`, `verifier`) MUST inspect and list all affected sibling sinks/callers in the same package/surface rather than reporting a single hunk instance."
 )
@@ -212,8 +213,11 @@ func renderPerTaskOverlayLines(mode, profile, orchMode, branch, baseRef, headSHA
 
 func resolvePassStampTierEffort(pass string, sr *skills.DiffSkillRouting) (tier, effort string) {
 	lookupDomain := pass
-	if pass == sweepreceipt.PassFixVerify {
+	switch pass {
+	case sweepreceipt.PassFixVerify:
 		lookupDomain = sweepreceipt.PassTriage
+	case sweepreceipt.PassDocsClarity:
+		lookupDomain = "auditor"
 	}
 	if sr != nil {
 		for _, dom := range sr.Domains {
@@ -721,6 +725,21 @@ func toReleaseTriggerInputs(triggers []skills.ReleaseTrigger) []perfspecs.Trigge
 	return inputs
 }
 
+func toDocsClarityTriggerInputs(triggers []skills.DocsClarityTrigger) []perfspecs.TriggerInput {
+	if len(triggers) == 0 {
+		return nil
+	}
+	inputs := make([]perfspecs.TriggerInput, len(triggers))
+	for i, t := range triggers {
+		inputs[i] = perfspecs.TriggerInput{
+			Category: t.Category,
+			Path:     t.Path,
+			Reasons:  t.Reasons,
+		}
+	}
+	return inputs
+}
+
 func defaultOrchMode(mode string) string {
 	if mode == "" {
 		return "auto"
@@ -852,6 +871,28 @@ func renderReleaseAuditSection(enabled, required bool, triggers []skills.Release
 	}
 	out = append(out, fmt.Sprintf("**Release Audit Required:** yes (%d trigger(s) detected)", len(triggers)), "")
 	return append(out, renderAuditTriggerTable(toReleaseTriggerInputs(triggers))...)
+}
+
+func renderDocsClarityAuditSection(enabled, required bool, triggers []skills.DocsClarityTrigger, bundlePath, baseRef string, sr *skills.DiffSkillRouting) []string {
+	out := []string{"", "## Docs Clarity Audit Trigger", ""}
+	if !enabled {
+		return append(out, "**Docs Clarity Audit Required:** "+disabledDocsClarityAuditMD)
+	}
+	if !required || len(triggers) == 0 {
+		return append(out, "**Docs Clarity Audit Required:** no (no user-facing documentation surfaces detected)")
+	}
+	out = append(out, fmt.Sprintf("**Docs Clarity Audit Required:** yes (%d trigger(s) detected)", len(triggers)))
+	if strings.TrimSpace(bundlePath) != "" {
+		out = append(out, fmt.Sprintf("- **Blind Bundle Path:** %s _(diff-isolated: user-facing docs + `docs-clarity` rubric only; zero Go source/diff/spec)_", renderInlineCode(prescreens.RedactSecretsInText(strings.TrimSpace(bundlePath)))))
+	}
+	baseArg := ""
+	if strings.TrimSpace(baseRef) != "" {
+		baseArg = " --base " + skills.ShellQuotePOSIXArg(prescreens.RedactSecretsInText(baseRef))
+	}
+	dcTier, dcEffort := resolvePassStampTierEffort(sweepreceipt.PassDocsClarity, sr)
+	stampCmd := fmt.Sprintf("maldrek sweep-stamp --pass %s%s --agent-id <agent-id> --loaded-skill <skill> --model-tier %s --effort %s --findings 0", sweepreceipt.PassDocsClarity, baseArg, dcTier, dcEffort)
+	out = append(out, fmt.Sprintf("- **Stamp Command:** %s", renderInlineCode(stampCmd)), "")
+	return append(out, renderAuditTriggerTable(toDocsClarityTriggerInputs(triggers))...)
 }
 
 func renderPrescreensSection(chks []checks.CheckResult, findings []prescreens.PrescreenFinding) []string {
@@ -1163,6 +1204,10 @@ type HandoffRenderInput struct {
 	ReleaseAuditEnabled      bool
 	ReleaseAuditRequired     bool
 	ReleaseTriggers          []skills.ReleaseTrigger
+	DocsClarityAuditEnabled  bool
+	DocsClarityAuditRequired bool
+	DocsClarityTriggers      []skills.DocsClarityTrigger
+	DocsClarityBundlePath    string
 	InteractionRefs          []InteractionRef
 	SpecialistRouting        *skills.DiffSkillRouting
 	LiveRepoContext          *skills.RepoContextPacket
@@ -1230,6 +1275,7 @@ func renderRequiredReviewPassesLines(in HandoffRenderInput) []string {
 			in.SimplifyRequired,
 			in.VerifierAuditRequired,
 			in.ReleaseAuditRequired,
+			in.DocsClarityAuditRequired,
 			resolveRenderIndependentTriage(in.IndependentTriage, in.Profile),
 		)
 	}
@@ -1390,6 +1436,7 @@ func renderHandoffBundle(in HandoffRenderInput, alreadyRedacted bool) string {
 	lines = append(lines, renderPerformanceAuditSection(in.PerformanceAuditEnabled, in.PerformanceAuditRequired, in.PerformanceTriggers)...)
 	lines = append(lines, renderVerifierAuditSection(in.VerifierAuditEnabled, in.VerifierAuditRequired, in.VerifierTriggers)...)
 	lines = append(lines, renderReleaseAuditSection(in.ReleaseAuditEnabled, in.ReleaseAuditRequired, in.ReleaseTriggers)...)
+	lines = append(lines, renderDocsClarityAuditSection(in.DocsClarityAuditEnabled, in.DocsClarityAuditRequired, in.DocsClarityTriggers, in.DocsClarityBundlePath, in.BaseRef, in.SpecialistRouting)...)
 
 	if in.SimplifyRequired && !in.SimplifyMode {
 		trigSummary := "diff candidates detected"
@@ -1733,6 +1780,10 @@ type PreCommitRenderInput struct {
 	ReleaseAuditEnabled      bool
 	ReleaseAuditRequired     bool
 	ReleaseTriggers          []skills.ReleaseTrigger
+	DocsClarityAuditEnabled  bool
+	DocsClarityAuditRequired bool
+	DocsClarityTriggers      []skills.DocsClarityTrigger
+	DocsClarityBundlePath    string
 	InteractionRefs          []InteractionRef
 	SpecialistRouting        *skills.DiffSkillRouting
 	LiveRepoContext          *skills.RepoContextPacket
@@ -2107,6 +2158,7 @@ func renderPreCommitBundle(in PreCommitRenderInput, alreadyRedacted bool) string
 	lines = append(lines, renderPerformanceAuditSection(in.PerformanceAuditEnabled, in.PerformanceAuditRequired, in.PerformanceTriggers)...)
 	lines = append(lines, renderVerifierAuditSection(in.VerifierAuditEnabled, in.VerifierAuditRequired, in.VerifierTriggers)...)
 	lines = append(lines, renderReleaseAuditSection(in.ReleaseAuditEnabled, in.ReleaseAuditRequired, in.ReleaseTriggers)...)
+	lines = append(lines, renderDocsClarityAuditSection(in.DocsClarityAuditEnabled, in.DocsClarityAuditRequired, in.DocsClarityTriggers, in.DocsClarityBundlePath, in.BaseRef, in.SpecialistRouting)...)
 	lines = append(lines, renderPrescreensSection(in.Checks, in.PrescreenFindings)...)
 
 	if !in.ZeroChangeExit {
