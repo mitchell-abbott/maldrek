@@ -1,229 +1,373 @@
 ---
 title: CLI Reference
-description: Complete command, subcommand, and flag reference for the maldrek static binary grouped by workflow stage.
+description: Complete reference for maldrek CLI commands, subcommands, and flags covering setup, sync, review sweeps, findings, nits, specs, and hooks.
 ---
 
-Every `maldrek` command discovers the repository root upward from `[repo]` (default `.`) and supports `--json` for structured output (plus `--home` for isolated testing/sandboxes where applicable). Built-in Cobra commands `maldrek help` and `maldrek completion` generate help text and shell completions.
+Every `maldrek` command looks upward from `[repo]` (default `.`) to find your repository root. Run `maldrek --version` (`-v`) to check your installed version, `maldrek help` for built-in help, and `maldrek completion` to generate shell completions.
+
+Most day-to-day commands you run yourself are `install-global`, `init`, `config`, `user-config`, `sync`, `doctor`, `clean`, `check-bar`, `check-tests`, and `hooks allow-once`. Commands like `sweep-prep`, `sweep-stamp`, `sweep-verify`, `spec`, `workflow`, and the automatic hook helpers are normally run by your AI assistant, Git hooks, or CI.
+
+## Common Flags
+
+Many commands share these flags; they are listed once here so the tables below stay concise.
+
+| Flag | What it does |
+| --- | --- |
+| `[repo]` / `--repo <dir>` | Target repository path (defaults to the current directory `.`). |
+| `--json` | Prints structured JSON output instead of a terminal table. |
+| `--dry-run` | Shows what would change without writing any files. |
+| `--base <ref>` | Base branch or commit to compare against (defaults to `git.default_branch`). |
+| `--branch <name>` | Branch name override (handy in detached `HEAD` or non-Git folders). |
+| `--home <dir>` | Overrides your home directory (useful for isolated tests or sandboxes). |
+| `--harness <id>` | Limits the command to specific AI coding tools (see [AI Coding Tools (Harnesses)](../ai-coding-tools/); repeatable or comma-separated). |
 
 ---
 
 ## Setup & Sync
 
+- **Project Mode vs. Global Mode:** Repos with a `.maldrek.toml` run in **Project Mode** (shared team rules and managed files). Repos without one run in **Global Mode** (zero files added to the repo).
+- **Managed rule blocks:** Maldrek writes only between `<!-- maldrek:start -->` and `<!-- maldrek:end -->` inside instruction files, leaving all of your own rules untouched.
+
 ### `maldrek install-global`
 
-Install Maldrek's global plugin and workflow skills across detected (or selected) coding harnesses.
+Installs Maldrek's global plugin, bundled workflow skills, and user-level hooks for your detected AI coding tools. Run this once per machine (and again after upgrading).
 
-| Flag | Purpose |
+```bash
+maldrek install-global
+```
+
+| Flag | What it does |
 | --- | --- |
-| `--kit-root <dir>` | Optional explicit Maldrek repository root. |
-| `--home <dir>` | Override user home directory. |
-| `--harnesses <id>` | Target specific harness IDs (repeatable/space-separated). |
-| `--all` | Install across all 19 canonical harnesses instead of auto-detected ones. |
-| `--mode <mode>` | Install mode (`auto` default: copy from embedded assets or symlink on macOS/Linux with `--kit-root`). |
-| `--with-global-rules` | Upsert managed workflow blocks into global harness rules files. |
-| `--no-hooks` | Skip installing user-level harness lifecycle hooks. |
-| `--uninstall` | Remove Maldrek's global plugin, workflow skills, and managed global rule blocks. |
-| `--dry-run`, `--json` | Preview actions or emit JSON. |
+| `--harnesses <id>` | Installs for specific tools instead of auto-detecting them. |
+| `--all` | Installs for every supported AI coding tool. |
+| `--kit-root <dir>` | Points to a local Maldrek checkout instead of using embedded files. |
+| `--mode <mode>` | Install strategy: `auto` (copies embedded files, or symlinks on macOS/Linux with `--kit-root`), `copy`, or `symlink`. |
+| `--with-global-rules` | Also adds Maldrek's managed rule block to global tool instruction files. |
+| `--no-hooks` | Installs skills only, skipping user-level native tool hooks. |
+| `--uninstall` | Removes Maldrek's global plugin, workflow skills, and managed global rule blocks. |
 
 ### `maldrek init [repo]`
 
-Onboard a repository to Project Mode by creating `.maldrek.toml`, syncing managed harness shims, and installing hooks.
+Sets up a repository for Project Mode by creating `.maldrek.toml`, adding managed rule blocks to your tool instruction files, and installing Git and tool hooks.
 
-| Flag | Purpose |
+```bash
+maldrek init --profile standard
+```
+
+| Flag | What it does |
 | --- | --- |
-| `--detect` | Read-only inspection recommending init flags without writing. |
-| `--profile <p>` | `light`, `standard`, or `strict`. |
-| `--harnesses <id>` | Harness IDs or `all`. |
-| `--test-roots <dir>` | One or more test root directories (default auto-detected). |
-| `--no-hooks` | Skip installing native Git hooks and repo-level harness hooks. |
-| `--home <dir>` | Override user home directory (with `--detect`). |
-| `--dry-run`, `--json` | Preview actions or emit JSON. |
+| `--detect` | Read-only scan that recommends init flags without writing anything. |
+| `--profile <p>` | Starting preset: `light`, `standard`, or `strict`. |
+| `--team` | Switches docs to folders (`docs/decisions`, `docs/architecture`, `docs/tests`) to avoid merge conflicts, clears single-file `docs.findings`, and sets `git.delivery_mode = "pull-request"`. |
+| `--harnesses <id>` | AI coding tools to configure, or `all`. |
+| `--test-roots <dir>` | Folder(s) containing your tests (defaults to `tests`; run `--detect` to auto-detect). |
+| `--scaffold-docs` | Creates starter intent, architecture, and test index docs. |
+| `--scaffold-ci` | Generates a GitHub Actions workflow matching `.maldrek.toml`. |
+| `--update-gitignore` | Adds `.maldrek.local.toml` (your personal local overrides file) to `.gitignore`. |
+| `--update-gitattributes` | Adds merge-friendly settings for nits logs to `.gitattributes`. |
+| `--no-hooks` | Skips installing native Git hooks and repo-level tool hooks. |
+| `--full` | Writes all profile-governed settings explicitly into `.maldrek.toml` instead of keeping the file minimal (does not scaffold docs, CI, `.gitignore`, or `.gitattributes` — pass those flags explicitly if you want them). |
+| `--force` | Overwrites an existing `.maldrek.toml` (run from your own terminal in `strict` mode). |
 
 ### `maldrek config [repo]`
 
-Show effective resolved configuration, operating mode, timezone, overrides, sync drift, and key-by-key provenance (`default`, `user`, `shared`, `local`). Supports `--home` and `--json`.
+Shows your active configuration, mode (`project`, `global`, or `excluded` when matched by `projectless.exclude_paths`), resolved timezone, local overrides, out-of-sync rule blocks, and where each setting comes from (`default`, `user`, `shared`, or `local`).
 
 ### `maldrek user-config`
 
-Manage `~/.config/maldrek/config.toml`:
-
-- `maldrek user-config init` — Create user config with `--profile`, `--orchestration-mode`, `--require-specialist-skills` / `--no-require-specialist-skills`, `--delivery-mode`, `--push-policy`, `--recommended-specialist-catalog`, `--timezone`, `--clock-format`, `--min-free-disk-gb`, `--tailor-missing`, `--model-routing`, `--coordinator-model-routing`, `--architect-handoff`, `--state-mode`, `--exclude-path`, `--force`, `--home`, `--json`.
-- `maldrek user-config path` — Print resolved path and existence (`--home`, `--json`).
-- `maldrek user-config show` — Display validated settings and warnings (`--home`, `--json`).
-- `maldrek user-config backfill` — Surgically add missing defaults and migrate legacy catalog URLs (`--dry-run`, `--home`, `--json`).
-- `maldrek user-config set-tier` — Set or remove `[maldrek.specialists.tier_map.<harness>]` entries (`--harness`, `--tier` or `--domain`, repeatable `--model` or `--remove`, `--dry-run`, `--home`, `--json`).
+Manages your personal settings file (`~/.config/maldrek/config.toml`; `%APPDATA%\maldrek\config.toml` on Windows — run `maldrek user-config path` to locate), which holds Global Mode defaults and your private model mappings (see [Model & Effort Routing](../../guides/model-and-effort-routing/)).
 
 ```bash
-maldrek user-config set-tier --harness claude --tier standard --model claude-sonnet-4-6
+maldrek user-config set-tier --harness claude --tier standard --model claude-sonnet-5-6
 ```
+
+| Subcommand | What it does | Key flags |
+| --- | --- | --- |
+| `maldrek user-config init` | Creates `~/.config/maldrek/config.toml` (`%APPDATA%\maldrek\config.toml` on Windows; run `maldrek user-config path` to locate) with your personal defaults. | Supports flags matching personal settings in [Configuration](../configuration/) (such as `--profile`, `--timezone`, `--model-routing`, `--exclude-path`) plus `--force`; run `maldrek user-config init --help` for the full list. |
+| `maldrek user-config path` | Prints where your user config file lives (and whether it exists with `--json`). | `--home`, `--json` |
+| `maldrek user-config show` | Displays your validated user config settings and any warnings. | `--home`, `--json` |
+| `maldrek user-config backfill` | Safely adds missing default keys and updates outdated specialist skill catalog URLs. | `--dry-run`, `--home`, `--json` |
+| `maldrek user-config set-tier` | Sets or removes an ordered fallback list of models for a tool tier or specialist domain (see [Specialist Skill Blueprints & Workflow Presets](../skill-blueprints/)). | `--harness` (required), `--tier` (`lightweight`, `standard`, `flagship`, `frontier`) or `--domain`, repeatable `--model` or `--remove` |
 
 ### `maldrek sync [repo]`
 
-Regenerate managed `<!-- maldrek:start -->` / `<!-- maldrek:end -->` instruction blocks across enabled harnesses.
+Updates Maldrek's managed rule blocks across your enabled AI coding tools without touching your own rules outside those markers.
 
-| Flag | Purpose |
+```bash
+maldrek sync --check
+```
+
+| Flag | What it does |
 | --- | --- |
-| `--check` | Report drift without writing and exit non-zero if out of sync. |
-| `--backfill-config` | Add missing default keys to `.maldrek.toml` cleanly. |
-| `--backfill-harnesses` | Migrate a legacy default `harnesses` list in `.maldrek.toml` to `"all"` while preserving custom subsets. |
-| `--strict-canonical` | Promote secondary harness rule duplication or oversized unmanaged prose from WARN to FAIL. |
-| `--dry-run`, `--json` | Preview changes or emit JSON. |
+| `--check` | Checks for drift without writing and exits non-zero if files are out of sync. |
+| `--backfill-config` | Adds missing default keys to `.maldrek.toml`. |
+| `--backfill-harnesses` | Migrates an older default `harnesses` list to `"all"` while keeping custom subsets. |
+| `--strict-canonical` | Fails instead of warning if rules are duplicated across secondary assistant files. |
 
 ### `maldrek scaffold-ci [repo]`
 
-Generate or verify `.github/workflows/maldrek-*.yml` CI workflows matching `.maldrek.toml`.
+Creates or checks `.github/workflows/maldrek-*.yml` GitHub Actions workflows that match your `.maldrek.toml` settings.
 
-| Flag | Purpose |
+| Flag | What it does |
 | --- | --- |
-| `--with-check-bar` | Include automated `maldrek check-bar` step (`fetch-depth: 0`). |
-| `--base-branch <ref>` | Override base branch trigger/guard (default: `git.default_branch`). |
-| `--pin-version <tag>` | Pin downloaded binary to release tag (`vX.Y.Z` or `current`). |
-| `--check` | Read-only check verifying committed workflows match config. |
-| `--force`, `--json` | Overwrite differing workflow files or emit JSON. |
+| `--with-check-bar` | Includes a `maldrek check-bar` step (sets full git history checkout). |
+| `--base-branch <ref>` | Branch used for workflow triggers and checks (defaults to `git.default_branch`). |
+| `--pin-version <tag>` | Pins the downloaded Maldrek binary to a specific release tag (or `current`). |
+| `--check` | Checks whether committed workflows match `.maldrek.toml` without writing (pass the same generation flags—such as `--with-check-bar` or `--pin-version`—used when scaffolding). |
+| `--force` | Overwrites existing workflow files when their contents differ. |
 
 ### `maldrek uninstall-repo [repo]`
 
-Remove Maldrek managed rule blocks from a repository (`--remove-config` also deletes `.maldrek.toml`; supports `--dry-run` and `--json`). To remove native Git hooks, run `maldrek hooks uninstall`.
+Removes Maldrek's managed rule blocks from a repository without touching your own rules. Pass `--remove-config` to also delete `.maldrek.toml`. To remove native Git hooks, run `maldrek hooks uninstall`.
 
 ---
 
-## Review Sweeps & Bar Checks
+## Reviews & Quality Checks
 
-### `maldrek sweep-prep [repo]`
-
-Run pre-sweep checks, partition diffs into context-scaled review lanes, detect required audit passes, run static pre-screens, and optionally acquire/release the external sweep freeze lock.
-
-| Flag | Purpose |
-| --- | --- |
-| `--base <ref>` | Base git ref (default: `git.default_branch`). |
-| `--baseline` | Partition tracked non-exempt files for a whole-repo baseline sweep. |
-| `--pre-commit` | Bundle uncommitted changes for Round 2+ pre-commit fix verification. |
-| `--simplify` | Run Tier 2 deterministic simplification & deduplication analysis. |
-| `--scope <path>` | Target relative path(s) for simplification (requires `--simplify`; repeatable). |
-| `--prev-sha <ref>` | Incremental diff from previous checkpoint commit (`<prev-sha>..HEAD`). |
-| `--max-bytes <n>` | Override byte budget per baseline chunk or review lane. |
-| `--context-tokens <n>` | Override context window token budget for lane partitioning. |
-| `--freeze` / `--unfreeze` | Acquire or release the external sweep freeze lockfile. |
-| `--allow-protected` | Downgrade `protected_files` / `blocked_new_globs` from FAIL to WARN after owner approval. |
-| `--allow-dirty` | Downgrade dirty working tree from FAIL to WARN for previews. |
-| `--ack-non-convergence` | Acknowledge repeated same-file rounds after owner design check-in. |
-| `--grep <pattern>` | Bundle fixed-string repo-wide `git grep` results (repeatable). |
-| `--no-auto-refs`, `--no-skills`, `--no-prescreens`, `--skip-checks` | Skip corresponding bundle stages. |
-| `--run-tests`, `--test-cmd <cmd>`, `--test-timeout <sec>` | Opt-in test execution captured into the handoff bundle. |
-| `--force-security-audit`, `--force-performance-audit`, `--force-verifier-audit`, `--force-release-audit` | Force audit passes regardless of `auto` trigger detection. |
-| `--out <path>` | Write rendered Markdown review handoff bundle to disk. |
-
-### `maldrek sweep-stamp [repo]`
-
-Stamp a completed review, audit, triage, or fix-verify pass onto the external sweep receipt tied to the current commit SHA and diff scope. Requires `--pass <pass>` (plus key flags `--agent-id`, `--loaded-skill`, `--model-tier`, `--effort`, `--findings`, `--severity-tally`, `--pre-commit`, `--siblings-checked`, `--architect-required`, `--base`, `--repo`, `--home`, `--json`).
-
-### `maldrek sweep-verify [repo]`
-
-Verify that the current commit SHA has a valid, fresh, clean sweep receipt (used before pushing/delivering and by native `pre-push` hooks).
+**The Bar** defines what blocks a merge (bugs, safety gaps, wrong docs, doc-reading tests, and avoidable manual steps). A **review sweep** runs read-only checks on your branch before delivery, and **triage** filters raw findings against your project's intent doc and the Bar.
 
 ### `maldrek check-bar [repo]`
 
-Run deterministic Bar checks (`protected_files`, `blocked_new_globs`, `no_test_figures_in_docs`, doc-reader check, `specialist_generated_at`, `secret_scan`, and static pre-screens).
+Runs Maldrek's quality checks on your branch: protected files, blocked new files, hardcoded test counts or coverage numbers in Markdown docs, tests that read docs, specialist timestamps (`generated_at`), secret scanning, Python version compatibility, and static performance or duplication checks.
+
+```bash
+maldrek check-bar
+```
+
+| Flag | What it does |
+| --- | --- |
+| `--staged` | Checks only staged changes (used by `pre-commit` hooks). |
+| `--allow-protected` | Downgrades approved `protected_files` and `blocked_new_globs` failures to warnings. |
+| `--no-prescreens` | Skips all static checks (secrets, Python compatibility, performance, and duplication). |
 
 ### `maldrek check-tests [repo]`
 
-Verify 1:1 `docs.tests` inventory parity across all 27 canonical languages and detect doc-reading tests. Supports `--test-roots`, `--ignore-globs`, `--scaffold`, `--write`, and `--json`.
+Checks that every test file matches an entry in your test index doc (`docs.tests`, default `docs/tests.md`) when enabled, and catches tests that read repo Markdown docs instead of testing real behavior.
+
+```bash
+maldrek check-tests --scaffold
+```
+
+| Flag | What it does |
+| --- | --- |
+| `--tests-doc <path>` | Overrides the `docs.tests` path for this run. |
+| `--test-roots <dir>` | Overrides `tests.roots` (supports multiple directories). |
+| `--ignore-globs <glob>` | Excludes matching files from test scanning. |
+| `--no-doc-reader-check` | Skips checking for tests that read Markdown docs. |
+| `--doc-readers-only` | Runs only the doc-reading test check without checking `docs.tests` parity. |
+| `--scaffold` | Prints starter `docs.tests` entries for any missing tests. |
+| `--write` | Writes missing starter entries into `docs.tests` (requires `--scaffold`; Project Mode only; add `--dry-run` to preview). |
+| `--prune-extra` | Removes stale entries from `docs.tests` that no longer match real tests (requires `--scaffold --write`). |
+
+### `maldrek sweep-prep [repo]`
+
+*Normally run by your AI assistant.* Prepares a self-contained review bundle with your diff, checks, symbol references, and specialist routing—and can lock edits while reviews run.
+
+| Flag | What it does |
+| --- | --- |
+| `--prev-sha <ref>` | Diffs only new fixes since the previous checkpoint commit. |
+| `--pre-commit` | Bundles uncommitted changes for follow-up fix verification. |
+| `--baseline` | Splits tracked files into chunks for a full-repo audit branch. |
+| `--simplify`, `--scope <path>` | Runs code simplification analysis; `--scope` limits it to specific paths (requires `--simplify`). |
+| `--max-bytes <n>` / `--context-tokens <n>` | Tunes chunk size or token budget for splitting large diffs. |
+| `--freeze` / `--unfreeze` | Locks edits while reviewers read the same commit, or clears the lock afterward. |
+| `--allow-dirty` / `--allow-protected` | Downgrades dirty-tree or approved protected-file failures to warnings (preview only for `--allow-dirty`). |
+| `--ack-non-convergence` | Lets you proceed after reviewing repeated rounds hitting the same files. |
+| `--out <path>` | Writes the rendered Markdown review bundle to a file. |
+| `--grep <pattern>` | Includes fixed-string repo search results in the bundle (repeatable). |
+| `--arch-spec <path>` / `--no-arch-spec` | Attaches an explicit design spec or omits the saved branch spec. |
+| `--no-auto-refs` | Skips automatically searching the repo for callers of changed symbols. |
+| `--no-skills` | Omits specialist skill routing from the bundle. |
+| `--no-prescreens` | Skips static secret, Python compatibility, performance, and duplication checks (cannot combine with `--freeze` or `--baseline`). |
+| `--skip-checks` | Skips pre-review repo checks (disk space, sync, tests, `check-bar` quality checks, and branch checks). |
+| `--force-security-audit`, `--force-performance-audit`, `--force-verifier-audit`, `--force-release-audit` | Forces that review pass even when `auto` detection would skip it. |
+| `--run-tests`, `--test-cmd <cmd>`, `--test-timeout <sec>` | Runs your test command and captures its output inside the bundle. |
+
+### `maldrek sweep-stamp [repo]`
+
+*Normally run by your AI assistant.* Records that a review, audit, triage, or fix-verification pass finished on the current commit.
+
+| Flag | What it does |
+| --- | --- |
+| `--pass <name>` | Required pass name: `code-review`, `security-audit`, `performance-audit`, `refactoring`, `verifier`, `release-manager`, `triage`, or `fix-verify`. |
+| `--findings <n>` / `--severity-tally <c/h/m/l>` | Reports how many findings remained and their severity tally (for example `0/0/0/0`). |
+| `--agent-id <id>` / `--loaded-skill <name>` | Records which assistant run and specialist skill completed the pass. |
+| `--model-tier <t>` / `--effort <e>` | Records the model tier and effort used for the pass. |
+| `--fallback-reason <text>` | Explains why `--model-tier fallback` or `--effort fallback` was used. |
+| `--pre-commit` | Marks a pre-commit fix-verification stamp on follow-up fix rounds (Round 2+). |
+| `--siblings-checked <n>` / `--sibling-scope-note <text>` | Records how many similar sites were checked for the same bug (note required when `0`). |
+| `--architect-required` | Flags that triage found a structural issue needing a revised design spec. |
+
+### `maldrek sweep-verify [repo]`
+
+*Normally run by Git hooks or your AI assistant.* Confirms every required review pass cleared cleanly on the current commit (`--base`, `--head`).
 
 ---
 
 ## Findings & Nits
 
+**Findings** are must-fix issues caught during reviews (or explicitly marked `Dropped` with a reason so they aren't re-raised later). **Nits** are non-blocking polish items filed separately by category so they never hold up a PR.
+
 ### `maldrek findings`
 
-Deterministically maintain `docs.findings` with configured `docs.timezone` and `docs.clock_format` timestamps:
+Keeps your findings log tidy with properly formatted timestamps, escaped tables, and preserved `Dropped` reasons.
 
-- `maldrek findings record [repo]` — Record/update a row (`--id`, `--status`, `--summary`, `--triage`, `--bar`, `--real-case` or `--guard-invariant`, `--branch`, `--branch-status`, `--step`, `--dry-run`, `--home`, `--json`).
-- `maldrek findings drop [repo]` — Mark a finding `Dropped` with mandatory reason without deleting rows (`--id`, `--reason`, `--summary`, `--branch`, `--dry-run`, `--home`, `--json`).
-- `maldrek findings complete [repo]` — Stamp branch completion (`--summary`, `--merge-commit`, `--clear-active` / `--keep-active`, `--force`, `--branch`, `--dry-run`, `--home`, `--json`).
-- `maldrek findings archive [repo]` — Archive completed history or per-branch file (`--delete`, `--keep-recent`, `--branch`, `--dry-run`, `--home`, `--json`).
-- `maldrek findings list [repo]` — Filter and summarize active entries (`--status all|open|closed|dropped|followup`, `--branch`, `--home`, `--json`).
+| Subcommand | What it does | Key flags |
+| --- | --- | --- |
+| `maldrek findings record [repo]` | Adds or updates a finding row in your findings log. | `--id`, `--status` (for example `Open`, `Fixed`), `--summary` (required); `--triage` (for example `Keep`), `--bar` (merge-blocking category), `--real-case` (dated source citation when `bar.real_cases_only` is on) or `--guard-invariant` (safety/intent exemption), `--branch-status`, `--step` (optional heading/label) |
+| `maldrek findings drop [repo]` | Marks a finding `Dropped` with a required reason instead of deleting it. | `--id`, `--reason` (required); `--summary` |
+| `maldrek findings complete [repo]` | Stamps branch completion and clears active non-dropped rows by default while keeping `Dropped` rows. | `--summary` (required); `--merge-commit`, `--keep-active` (or `--clear-active`), `--force` (overrides open-finding and findings-log blockers) |
+| `maldrek findings archive [repo]` | Moves completed branch history to an archive file (or deletes a per-branch file in directory mode). | `--keep-recent <n>` (keeps recent rows), `--delete` (directory mode only) |
+| `maldrek findings list [repo]` | Lists and summarizes findings with open follow-up and findings-log checks. | `--status` (`all`, `open`, `closed`, `dropped`, `followup`) |
 
 ### `maldrek nits`
 
-Maintain categorized out-of-bar nits under `<nits_dir>/<category>.md`:
+Tracks non-blocking polish items in separate category files under your nits folder (`docs.nits_dir`, default `docs/nits` — for example `docs.md` or `style.md`).
 
-- `maldrek nits add [repo]` — Append a GFM-escaped, timestamped nit (`--category`, `--location`, `--note`, `--status`, `--issue`, `--branch`, `--no-new-nits`, `--allow-duplicate`, `--nits-dir`, `--dry-run`, `--home`, `--json`).
-- `maldrek nits resolve <id> [repo]` — Mark a nit `Resolved` or `Closed` (`--category`, `--status`, `--issue`, `--note`, `--nits-dir`, `--dry-run`, `--home`, `--json`).
-- `maldrek nits lint [repo]` — Check structural integrity, duplicates, and `exempt_review_files` hygiene (`--strict`, `--nits-dir`, `--home`, `--json`).
-- `maldrek nits archive [repo]` — Move resolved/closed rows into `<nits_dir>/archive/<category>.md` (`--category`, `--nits-dir`, `--dry-run`, `--home`, `--json`).
-- `maldrek nits list [repo]` — List and summarize nits (`--status all|open|resolved`, `--category`, `--include-archive`, `--unlinked`, `--nits-dir`, `--home`, `--json`).
+```bash
+maldrek nits add --category docs --location README.md --note "Clarify install flag"
+```
+
+| Subcommand | What it does | Key flags |
+| --- | --- | --- |
+| `maldrek nits add [repo]` | Appends a timestamped nit to `<nits_dir>/<category>.md`. | `--category`, `--location`, `--note` (required); `--status`, `--issue`, `--no-new-nits` (blocks logging new nits during cleanup passes), `--allow-duplicate`, `--nits-dir` |
+| `maldrek nits resolve <id> [repo]` | Marks a nit `Resolved` or `Closed`. | `--category`, `--status`, `--issue`, `--note`, `--nits-dir` |
+| `maldrek nits lint [repo]` | Checks nit tables for formatting errors, duplicates, and `bar.exempt_review_files` setup issues. | `--strict` (fails on warnings too), `--nits-dir` |
+| `maldrek nits archive [repo]` | Moves resolved and closed nits into `<nits_dir>/archive/<category>.md`. | `--category`, `--nits-dir` |
+| `maldrek nits list [repo]` | Lists and filters active (and optionally archived) nits. | `--status` (`all`, `open`, `resolved`), `--category`, `--include-archive`, `--unlinked` (shows open nits without a linked GitHub issue), `--nits-dir` |
 
 ---
 
-## Specs & Workflow State
+## Design Specs & Workflow State
 
 ### `maldrek spec`
 
-Store external zero-footprint per-branch Architect Specs (validated 6-section contracts):
+*Normally run by your AI assistant.* Saves and checks per-branch design specs outside your repository so your working tree stays clean.
 
-- `maldrek spec save [repo]` — Validate and save a spec version (`--file <path>` required (no stdin), plus `--branch`, `--reason`, `--model-tier`, `--effort`, `--agent-id`, `--dry-run`, `--home`, `--json`).
-- `maldrek spec validate [repo]` — Validate spec structure and provenance.
-- `maldrek spec show [repo]` — Display the saved spec for the active branch.
-- `maldrek spec clear [repo]` — Remove the saved spec for the active branch.
+| Subcommand | What it does | Key flags |
+| --- | --- | --- |
+| `maldrek spec save [repo]` | Validates and saves a design spec file for the current branch (no stdin). | `--file <path>` (required); `--reason`, `--model-tier`, `--effort`, `--agent-id` |
+| `maldrek spec validate [repo]` | Checks a spec file or the saved branch spec for required structure. | `--file <path>` or `--branch <name>` |
+| `maldrek spec show [repo]` | Prints the saved design spec for the active branch. | `--meta-only` (metadata summary only) |
+| `maldrek spec clear [repo]` | Removes the saved design spec for one branch or all branches. | `--branch <name>` or `--all` |
 
 ### `maldrek workflow`
 
-Track deterministic per-branch workflow phases (`S0`–`S10`, `S7A`, `S7B`, `S8B`) externally:
+*Normally run by your AI assistant.* Tracks step-by-step branch progress, tasks, and plan approval outside your repository:
+- **Modes:** `detailed` follows the full plan-build-review-deliver track; `discovery` is for research and exploration before coding.
+- **Task slots & drift:** `pre_loop` runs before the review cycle, `in_loop` runs inside review-and-fix rounds, and `post_loop` runs at delivery. `--reconcile` syncs workflow state with live Git history if commits moved outside Maldrek.
 
-- `maldrek workflow init [repo]` — Initialize branch workflow state (`--mode <detailed|discovery>` required, plus `--plan`, `--plan-file`, repeatable `--task`, `--branch`, `--base`, `--dry-run`, `--home`, `--json`).
-- `maldrek workflow plan [repo]` — Attach a plan via `--plan` or `--plan-file` (`--mode <detailed|discovery>` required unless `--base <ref>` is provided, plus `--base`, `--branch`, `--dry-run`, `--home`, `--json`).
-- `maldrek workflow confirm [repo]` — Confirm the branch plan before write phases (`--owner-approved` required, plus `--note`, `--branch`, `--home`, `--json`).
-- `maldrek workflow status [repo]` — Show current phase, tasks, and drift (`--branch`, `--base`, `--reconcile`).
-- `maldrek workflow advance [repo]` — Transition to `--to <phase>` (`--event`, `--reason`, `--architect-required`, `--no-clean`, `--base`, `--branch`).
-- `maldrek workflow task add [repo]` — Register a task (`--id`, `--slot pre_loop|in_loop|post_loop`, `--title`, `--domain`, `--branch`).
-- `maldrek workflow task record [repo]` — Record task result (`--id`, `--status running|clean|failed`, `--findings`, `--severity-tally`, `--agent-id`, `--loaded-skill`, `--note`, `--base`, `--branch`).
-- `maldrek workflow task remove [repo]` — Remove a task (`--id`, `--reason`, `--branch`).
-- `maldrek workflow reset [repo]` — Reset branch workflow state (`--reason`, `--branch`).
+| Subcommand | What it does | Key flags |
+| --- | --- | --- |
+| `maldrek workflow init [repo]` | Starts workflow tracking for the current branch. | `--mode <detailed\|discovery>` (required); `--plan` or `--plan-file`, repeatable `--task` |
+| `maldrek workflow plan [repo]` | Attaches or updates the branch plan. | `--mode` (required unless `--base` is set), `--plan` or `--plan-file`, `--base` |
+| `maldrek workflow confirm [repo]` | Records your approval of the plan before editing begins. | `--owner-approved` (required); `--note` |
+| `maldrek workflow status [repo]` | Shows current workflow phase, tasks, and any Git drift. | `--reconcile`, `--base` |
+| `maldrek workflow advance [repo]` | Moves the branch to the next workflow phase (see [Day-to-Day Workflow](../../guides/day-to-day-workflow/)). | `--to <phase>` (required target phase); `--event` (optional history label), `--reason`, `--architect-required`, `--no-clean` (skips cleanup at final delivery) |
+| `maldrek workflow task add [repo]` | Adds a planned task to the branch checklist. | `--id`, `--slot` (`pre_loop`, `in_loop`, `post_loop`), `--title` (required); `--domain` |
+| `maldrek workflow task record [repo]` | Records the result of a running or finished task. | `--id`, `--status` (`running`, `clean`, `failed`) (required); `--findings`, `--severity-tally`, `--agent-id`, `--loaded-skill`, `--note` |
+| `maldrek workflow task remove [repo]` | Removes a task from the checklist with a reason. | `--id`, `--reason` (required) |
+| `maldrek workflow reset [repo]` | Clears workflow state for the branch (run from your own terminal). | `--reason` (required) |
 
 ---
 
-## Specialists & Skills
+## Specialist Skills
 
 ### `maldrek skills`
 
-Discover, match, tailor, validate, and manage specialist `SKILL.md` bindings:
+Discovers, matches, builds, validates, and manages repo-tailored specialist skills (see [Specialist Skill Blueprints & Workflow Presets](../skill-blueprints/)).
 
-- `maldrek skills list` — Discover installed global specialist skills (`--harness`, `--include-managed`, `--json`).
-- `maldrek skills blueprints` — List all 38 canonical specialist blueprints with live 5-state status and 7 `/swarm` presets.
-- `maldrek skills match [query...]` — Match skills or route crews via `--from-diff`, `--base`, `--prev-sha`, `--round`, `--same-spot-conflict`, `--kept-security-findings`, `--domain`, `--preset`, `--harness`, `--limit`, `--cache-dir`, `--repo`, `--json`.
-- `maldrek skills tailor-brief` — Generate a deterministic Specialist Author brief with exact YAML frontmatter and repo context (`--domain <slug>` required, plus `--storage`, `--base`, `--file`, `--task`, `--out`, `--repo`, `--home`, `--json`).
-- `maldrek skills validate` — Run Gates A–E validation against a tailored `SKILL.md` (`<path>` or `--all-repo` / `--all-cache` required, plus `--domain`, `--strict-fingerprint`, `--repo`, `--no-repo`, `--cache-dir`, `--home`, `--json`).
-- `maldrek skills promote <domain|path>` — Promote a validated tailored specialist to global harness directories by default (`--to global`) or Project Mode repo storage with `--to repo` (plus `--storage`, `--harness`, `--force`, `--dry-run`, `--repo`, `--home`, `--json`).
-- `maldrek skills sync-metadata` — Refresh frontmatter fingerprint metadata (`maldrek_version`, `rules_hash`, `stack_manifest_hash`) without altering `generated_at`.
-- `maldrek skills cache list` — Inspect external tailored-specialist cache entries.
-- `maldrek skills cache prune` — Remove expired or invalid cache entries.
-- `maldrek skills cache clear` — Clear external tailored-specialist cache entries.
+```bash
+maldrek skills match --from-diff
+```
+
+| Subcommand | What it does | Key flags |
+| --- | --- | --- |
+| `maldrek skills list` | Lists installed global specialist skills on your machine. | `--harness`, `--include-managed` |
+| `maldrek skills blueprints` | Lists built-in specialist skill blueprints with live status and presets. | `--kind` (`role` for workflow roles, `stack` for engineering domains, `sdlc` for on-demand roles), `--presets` |
+| `maldrek skills match [query...]` | Matches skills to a query, your current diff, or a workflow skill preset. | `--from-diff`, `--preset`, `--domain`, `--prev-sha` (compares against prior review commit), `--round` (active review round number), `--limit`, `--cache-dir` |
+| `maldrek skills tailor-brief` | Builds a briefing packet for creating a repo-tailored specialist skill. | `--domain` (required); `--file`, `--task`, `--storage` (`cache` or `repo`), `--out` |
+| `maldrek skills validate` | Checks a specialist skill file (`SKILL.md`) for required sections, stack grounding, and safety rules. | `<path>` or `--all-repo` / `--all-cache` (required); `--domain`, `--no-repo` (skip repo-context checks), `--strict-fingerprint` (fail if version or hashes are stale) |
+| `maldrek skills promote <domain\|path>` | Copies a validated specialist skill to global folders (`--to global`) or repo storage (`--to repo`). | `--to` (destination: `global` default, or `repo`), `--storage` (source to read from: `cache` or `repo`), `--harness`, `--force` |
+| `maldrek skills sync-metadata` | Refreshes version and hash fields in repo specialist skills without changing their body or date. | `--dry-run`, `--json` |
+| `maldrek skills cache list` | Shows cached repo-tailored specialist skills stored outside your repo. | `--cache-dir`, `--json` |
+| `maldrek skills cache prune` | Removes expired or invalid entries from the specialist skill cache (run `maldrek clean --cache --dry-run` to preview first). | `--cache-dir`, `--json` |
+| `maldrek skills cache clear` | Clears the external specialist skill cache. | `--cache-dir`, `--json` |
 
 ---
 
-## Hooks & Hygiene
+## Hooks & Overrides
 
-### `maldrek hooks`
+### Overrides & Hook Management
 
-Manage native Git hooks, runtime tool guards, compaction ledgers, and harness hooks:
+Commands you run to install, inspect, or temporarily override Git and AI tool hooks.
 
-- `maldrek hooks install [repo]` — Install `pre-commit`, `pre-push`, and `commit-msg` hooks (`--hooks`, `--force`, `--repo`, `--home`, `--json`).
-- `maldrek hooks uninstall [repo]` — Uninstall Maldrek-managed Git hooks (`--hooks`, `--repo`, `--home`, `--json`).
-- `maldrek hooks status [repo]` — Report installed Git hook status (`--repo`, `--home`, `--json`).
-- `maldrek hooks run <pre-commit|pre-push|commit-msg> [hook-args...]` — Execute a native Git hook (`--repo`, `--base`, `--home`, `--json`).
-- `maldrek hooks guard [repo]` — Static `LangBash` AST tool guard (`--event`, `--format`, `--repo`, `--home`, `--json`).
-- `maldrek hooks compact-reminder [repo]` — Emit post-compaction re-read and ledger reminder.
-- `maldrek hooks persist-task [repo]` — Persist coordinator compaction ledger snapshot externally.
-- `maldrek hooks check-compaction [repo]` — Detect compaction and check active ledger state.
-- `maldrek hooks harness list` — List all 19 canonical harnesses and their lifecycle hook capabilities.
-- `maldrek hooks harness install [repo]` — Install declarative harness lifecycle hooks.
-- `maldrek hooks harness check [repo]` — Verify harness lifecycle hooks match Maldrek's expected config.
-- `maldrek hooks allow-once [repo]` — Grant a single-use or branch-scoped override (`--reason <text>` required, `--action` default `all`, optional `--ttl` default `10m` max `60m`, `--repo`, `--home`, `--json`; e.g., `protected-file`, `architect-spec`, `model-inherit`; `--action workflow-override` is always owner-terminal-only).
+```bash
+maldrek hooks allow-once --repo . --action protected-file --reason "Approved intent update"
+```
+
+**Available `--action` values for `maldrek hooks allow-once`:**
+- `protected-file` — Allows editing a file in `bar.protected_files` or creating files matching `bar.blocked_new_globs` for the current branch (cleaned up by `maldrek clean`).
+- `lead-edit` — Allows the main AI session (coordinator) to edit a repo file once when subagents are active.
+- `git-mutate` — Allows the main AI session (coordinator) to run a single mutating Git/PR command when subagents are active.
+- `architect-spec` — Skips a missing design spec check once.
+- `model-inherit` — Lets a single subagent launch inherit the current session model instead of naming one explicitly.
+- `workflow-override` — Bypasses a workflow-state gate once (**must always be run from your own terminal**).
+- `all` — Default; grants a single-use bypass for standard hook checks (never unlocks `workflow-override`).
+
+| Subcommand | What it does | Key flags |
+| --- | --- | --- |
+| `maldrek hooks allow-once [repo]` | Grants a temporary exception for a blocked hook guardrail. | `--reason` (required); `--action` (see list above), `--ttl` (default `10m`, max `60m`) |
+| `maldrek hooks install [repo]` | Installs Maldrek-managed `pre-commit`, `pre-push`, and `commit-msg` Git hooks. | `--hooks`, `--force` |
+| `maldrek hooks uninstall [repo]` | Removes Maldrek-managed Git hooks from the repo. | `--hooks` |
+| `maldrek hooks status [repo]` | Shows which Maldrek Git hooks are installed. | `--repo`, `--json` |
+| `maldrek hooks harness list` | Lists supported AI tools and their native hook capabilities. | `--json` |
+| `maldrek hooks harness install [repo]` | Installs native tool hooks for **one** supported AI tool (writes repo-level settings unless `--user` is set). | `--harness <id>` (single tool ID, default `claude`), `--user`, `--settings <path>`, `--json` |
+| `maldrek hooks harness check [repo]` | Checks whether installed native tool hooks match what Maldrek expects for **one** supported AI tool. | `--harness <id>` (single tool ID, default `claude`), `--user`, `--settings <path>`, `--json` |
+
+### Automatic Hook Helpers
+
+*Called automatically by Git or your AI coding tool (see [Hooks & Session Recovery](../../guides/hooks-and-session-recovery/))—you rarely need to invoke these directly.*
+
+| Subcommand | What it does | Key flags |
+| --- | --- | --- |
+| `maldrek hooks run <hook>` | Runs a native Git hook (`pre-commit`, `pre-push`, or `commit-msg`). | `--repo`, `--base` |
+| `maldrek hooks guard [repo]` | Checks tool calls and shell commands against active rules and locks. | `--event` (hook event name), `--format` (coding tool payload format) |
+| `maldrek hooks compact-reminder [repo]` | Re-injects active branch reminders after context compaction (when a long chat gets shortened). | `--repo`, `--home` |
+| `maldrek hooks persist-task [repo]` | Saves a compact branch task summary outside your repo for compaction recovery. | `--repo`, `--home` |
+| `maldrek hooks check-compaction [repo]` | Checks whether context compaction happened and whether a recovery summary exists. | `--repo`, `--home` |
+
+---
+
+## Health & Cleanup
 
 ### `maldrek doctor [repo]`
 
-Run full health diagnostics across binary version, config layers, sync drift, harnesses, skills, hooks, disk space, and cached update check (`--kit-root`, `--cache-dir`, `--min-free-disk-gb`, `--allow-missing-specialists`, `--home`, `--json`).
+Checks your Maldrek install, binary version, config layers, rule sync, AI tools, specialist skills, hooks, free disk space, and available CLI updates.
+
+```bash
+maldrek doctor
+```
+
+| Flag | What it does |
+| --- | --- |
+| `--kit-root <dir>` | Checks against an explicit local Maldrek checkout. |
+| `--min-free-disk-gb <n>` | Overrides the configured free disk space threshold (`0` disables). |
+| `--allow-missing-specialists` | Prevents CI runners without personal skills from failing the specialist skill check. |
+| `--cache-dir <dir>` | Overrides the external specialist skill cache location. |
 
 ### `maldrek clean [repo]`
 
-Prune stale external state, expired cache entries, and orphaned temp artifacts (`--repo`, `--cache-dir`, `--base`, `--state`, `--cache`, `--temps`, repeatable `--temp-path`, `--dry-run`, `--home`, `--json`).
+Removes stale external review state, expired specialist skill cache entries, and leftover temp files. When you omit `--state`, `--cache`, and `--temps`, all three are cleaned by default.
+
+```bash
+maldrek clean --dry-run
+```
+
+| Flag | What it does |
+| --- | --- |
+| `--state` | Prunes stale external branch state (reviews, specs, workflows, recovery summaries). |
+| `--cache` | Removes expired or invalid cached specialist skills. |
+| `--temps` | Deletes leftover temporary files created by Maldrek. |
+| `--temp-path <path>` | Explicitly removes a validated temp file or directory (repeatable). |
+| `--cache-dir <dir>` | Overrides the external specialist skill cache location. |

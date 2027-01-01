@@ -1,0 +1,24 @@
+---
+title: '404'
+description: Page not found on the Maldrek documentation site.
+template: splash
+editUrl: false
+head:
+  - tag: meta
+    attrs:
+      name: robots
+      content: noindex
+hero:
+  title: '404'
+  tagline: Page not found. Check the URL or use search to find what you need.
+---
+
+import { LinkButton } from '@astrojs/starlight/components';
+
+export const homeHref = import.meta.env.BASE_URL.endsWith('/')
+  ? import.meta.env.BASE_URL
+  : `${import.meta.env.BASE_URL}/`;
+
+<LinkButton href={homeHref} icon="left-arrow" variant="primary">
+  Back to Home
+</LinkButton>

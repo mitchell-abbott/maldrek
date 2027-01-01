@@ -42,10 +42,7 @@ jobs:
         working-directory: site
         run: npm ci
 
-      # For future custom-domain switchover to https://maldrek.dev, set:
-      #   env:
-      #     SITE_URL: https://maldrek.dev
-      #     SITE_BASE: ''
+      # Builds for https://maldrek.dev at root (''); override SITE_URL / SITE_BASE via env if needed.
       - name: Build docs site
         working-directory: site
         run: npm run build

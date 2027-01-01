@@ -1,6 +1,6 @@
 # How It Works
 
-Maintainer architecture reference for `maldrek`. User guides, CLI flag matrices, and complete configuration references live on the [Maldrek Docs Site](https://mitchell-abbott.github.io/maldrek/) (`site/src/content/docs/`). Working rules live in [AGENTS.md](../AGENTS.md); owner product decisions live in [docs/intent.md](intent.md).
+Maintainer architecture reference for `maldrek`. User guides, CLI flag matrices, and complete configuration references live on the [Maldrek Docs Site](https://maldrek.dev/) (`site/src/content/docs/`). Working rules live in [AGENTS.md](../AGENTS.md); owner product decisions live in [docs/intent.md](intent.md).
 
 ## 1 Repository Layout & Go Package Architecture
 
@@ -20,7 +20,7 @@ maldrek/
 ├── .pre-commit-hooks.yaml           # language: system pre-commit & pre-push hooks
 ├── .github/workflows/               # ci.yml, codeql.yml, docs.yml, pr-target-branch.yml, sync-release.yml, release.yml
 ├── site/                            # Astro Starlight user documentation site deployed to GitHub Pages
-│   └── src/content/docs/            # Guides, AI prompts, and reference/ (cli.md, configuration.md, harnesses.md, blueprints.md)
+│   └── src/content/docs/            # Guides, AI prompts, and reference/ (cli.md, configuration.md, ai-coding-tools.md, skill-blueprints.md)
 ├── tools/                           # Standalone Go maintenance CLIs (bump-version, check-docs-parity, check-pr-target, render-manifests)
 ├── rules/AGENTS.md                  # Compact bundled global rules pointer (plain Markdown, no frontmatter)
 ├── skills/                          # 5 bundled workflow skills (init, orchestrate, sweep, intent-bar, simplify)
@@ -70,7 +70,7 @@ All 19 first-class harnesses are declared once in `internal/harnesses/harnesses.
 | `kiro` | Kiro | `AGENTS.md` |
 | `factory` | Factory Droid | `AGENTS.md` |
 
-Full global paths, rule caps, and hook capabilities live in `site/src/content/docs/reference/harnesses.md`. Companion environments: **t3code** works via its underlying provider, and **Odysseus** imports all five bundled skills via the 4-heading convention.
+Full global paths, rule caps, and hook capabilities live in `site/src/content/docs/reference/ai-coding-tools.md`. Companion environments: **t3code** works via its underlying provider, and **Odysseus** imports all five bundled skills via the 4-heading convention.
 
 ### Canonical Specialist Blueprints (38 Domains)
 
@@ -80,7 +80,7 @@ Full global paths, rule caps, and hook capabilities live in `site/src/content/do
 - **Stack / Craft Domains (15):** `systems-cli`, `ai-ml`, `api-design`, `desktop`, `data-engineering`, `accessibility`, `observability`, `prompt-engineering`, `backend`, `frontend`, `database`, `mobile`, `game-dev`, `devops`, `testing`
 - **On-Demand Non-Coding SDLC Domains (8):** `product-owner`, `business-analyst`, `compliance-privacy`, `ux-designer`, `project-manager`, `data-analyst`, `devrel-gtm`, `support-ops`
 
-Full mission descriptions, tier/effort defaults, and `/swarm` preset compositions live in `site/src/content/docs/reference/blueprints.md`.
+Full mission descriptions, tier/effort defaults, and `/swarm` preset compositions live in `site/src/content/docs/reference/skill-blueprints.md`.
 
 ### Universal Language-Registry Parity
 
@@ -117,7 +117,7 @@ Complete key-by-key documentation, defaults, validation rules, and CLI flags liv
 
 - **Maintenance utilities (`tools/`):** Pure-Go CLIs sharing `tools/internal/toolio`:
   - `tools/bump-version` — Strict SemVer bumper, cross-file consistency checker (including `README.md`'s `rev: vX.Y.Z`), managed manifest hasher, and changelog notes extractor.
-  - `tools/check-docs-parity` — Verifies Cobra CLI commands vs. `site/src/content/docs/reference/cli.md`, config schema & local allowlist vs. `site/src/content/docs/reference/configuration.md` and `skills/maldrek-init/SKILL.md`, 19 harnesses & 38 blueprints across `README.md`, `docs/how-it-works.md`, `site/src/content/docs/reference/harnesses.md`, and `site/src/content/docs/reference/blueprints.md`, `tools/check-pr-target` vs. `AGENTS.md`, and zero legacy Python/PyPI drift across repo docs and `site/src/content/docs/`.
+  - `tools/check-docs-parity` — Verifies Cobra CLI commands vs. `site/src/content/docs/reference/cli.md`, config schema & local allowlist vs. `site/src/content/docs/reference/configuration.md` and `skills/maldrek-init/SKILL.md`, 19 harnesses & 38 blueprints across `README.md`, `docs/how-it-works.md`, `site/src/content/docs/reference/ai-coding-tools.md`, and `site/src/content/docs/reference/skill-blueprints.md`, `tools/check-pr-target` vs. `AGENTS.md`, and zero legacy Python/PyPI drift across repo docs and `site/src/content/docs/`.
   - `tools/check-pr-target` — Enforces rolling release branch targeting (`release/next` for releasable code/docs/`site/**`; `main` for non-releasable maintenance).
   - `tools/render-manifests` — Generates `checksums.txt` and the optional Homebrew tap static binary formula.
 - **GitHub Actions workflows (`.github/workflows/`):**

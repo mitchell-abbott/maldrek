@@ -1,0 +1,1897 @@
+---
+type Target = 'repo' | 'local' | 'user';
+type FieldKind = 'select' | 'checkbox' | 'text' | 'number';
+
+interface OptionDef {
+	value: string;
+	label: string;
+}
+
+interface FieldDef {
+	field: string;
+	label: string;
+	help: string;
+	kind: FieldKind;
+	targets: Target[];
+	options?: OptionDef[];
+	placeholder?: string;
+	min?: number;
+	max?: number;
+	step?: number;
+	extraHintId?: 'tests-roots' | 'exclude-paths';
+}
+
+interface AccordionGroup {
+	heading: string;
+	fields: FieldDef[];
+	targets?: Target[];
+}
+
+interface AccordionSection {
+	summary: string;
+	summaryId?: 'hygiene';
+	targets?: Target[];
+	hidden?: boolean;
+	tierMapNote?: boolean;
+	groups: AccordionGroup[];
+}
+
+const MODE_OPTIONS: OptionDef[] = [
+	{ value: 'off', label: 'off — disabled' },
+	{ value: 'advisory', label: 'advisory — warn only (never blocks)' },
+	{ value: 'enforce', label: 'enforce — block until resolved' },
+];
+
+const AUDIT_MODE_OPTIONS: OptionDef[] = [
+	{ value: 'off', label: 'off — disabled' },
+	{ value: 'auto', label: 'auto — run when relevant files change' },
+	{ value: 'always', label: 'always — run on every review' },
+];
+
+const harnesses = [
+	{ id: 'antigravity', label: 'Antigravity' },
+	{ id: 'claude', label: 'Claude Code' },
+	{ id: 'codex', label: 'OpenAI Codex' },
+	{ id: 'copilot', label: 'GitHub Copilot' },
+	{ id: 'junie', label: 'JetBrains Junie' },
+	{ id: 'opencode', label: 'OpenCode' },
+	{ id: 'pi', label: 'Pi Coding Agent' },
+	{ id: 'qwen', label: 'Qwen Code' },
+	{ id: 'deepseek', label: 'DeepSeek Harness' },
+	{ id: 'goose', label: 'Goose' },
+	{ id: 'hermes', label: 'Hermes Agent' },
+	{ id: 'cursor', label: 'Cursor' },
+	{ id: 'windsurf', label: 'Devin Desktop (formerly Windsurf)' },
+	{ id: 'gemini', label: 'Gemini CLI (legacy)' },
+	{ id: 'cline', label: 'Cline' },
+	{ id: 'roo', label: 'Roo Code (archived)' },
+	{ id: 'amp', label: 'Amp' },
+	{ id: 'kiro', label: 'Kiro' },
+	{ id: 'factory', label: 'Factory Droid' },
+];
+
+const orchestrationFields: FieldDef[] = [
+	{
+		field: 'orchestration_mode',
+		label: 'How tasks are delegated',
+		help: 'Whether to delegate work to subagents, run everything in one session (single-agent), or let Maldrek choose automatically (auto). Hooks skip multi-agent checks in single-agent mode.',
+		kind: 'select',
+		targets: ['repo', 'local', 'user'],
+		options: [
+			{ value: 'auto', label: 'auto — use subagents when supported' },
+			{ value: 'subagents', label: 'subagents — always delegate to subagents' },
+			{ value: 'single-agent', label: 'single-agent — run everything in one session' },
+		],
+	},
+	{
+		field: 'require_specialist_skills',
+		label: 'Require specialist skills on subagents',
+		help: 'When enabled outside single-agent mode, hook guards block launching subagents unless they load a matching specialist skill. Turn off to allow generic subagents.',
+		kind: 'checkbox',
+		targets: ['repo', 'local', 'user'],
+	},
+];
+
+const gitEssentialFields: FieldDef[] = [
+	{
+		field: 'git.default_branch',
+		label: 'Default branch',
+		help: 'Main branch name used as the diff base for reviews, checks, and CI templates; hooks block direct commits and pushes to it.',
+		kind: 'text',
+		targets: ['repo'],
+		placeholder: 'main',
+	},
+	{
+		field: 'git.delivery_mode',
+		label: 'How finished branches land',
+		help: 'How finished branches land (pull-request or direct-merge). Hook guards block direct merges when set to pull-request.',
+		kind: 'select',
+		targets: ['repo', 'user'],
+		options: [
+			{ value: 'pull-request', label: 'pull-request — deliver via pull request' },
+			{ value: 'direct-merge', label: 'direct-merge — merge directly into default branch' },
+		],
+	},
+	{
+		field: 'git.merge_strategy',
+		label: 'Preferred merge style',
+		help: 'Merge style your AI assistant follows when landing a branch (validated on load; hooks do not rewrite merge commands).',
+		kind: 'select',
+		targets: ['repo'],
+		options: [
+			{ value: 'no-ff', label: 'no-ff — always create a merge commit' },
+			{ value: 'squash', label: 'squash — combine branch commits into one' },
+			{ value: 'ff-only', label: 'ff-only — fast-forward only' },
+		],
+	},
+	{
+		field: 'git.push_policy',
+		label: 'When to push commits',
+		help: 'Push once at delivery after a clean review sweep (on-delivery) or after each work or fix commit (every-commit, which defers pre-push sweep checks until delivery).',
+		kind: 'select',
+		targets: ['repo', 'local', 'user'],
+		options: [
+			{ value: 'on-delivery', label: 'on-delivery — push once after clean review' },
+			{ value: 'every-commit', label: 'every-commit — push after each commit' },
+		],
+	},
+];
+
+const testEssentialFields: FieldDef[] = [
+	{
+		field: 'tests.roots',
+		label: 'Test directories (comma-separated)',
+		help: 'Directories scanned by maldrek check-tests, maldrek check-bar, maldrek doctor, and Git hooks for test files (add . for co-located tests).',
+		kind: 'text',
+		targets: ['repo'],
+		placeholder: 'tests',
+		extraHintId: 'tests-roots',
+	},
+	{
+		field: 'tests.check_doc_readers',
+		label: 'Flag tests that read Markdown docs',
+		help: 'Fails maldrek check-tests, maldrek check-bar, maldrek doctor, and Git hooks if a test reads repo Markdown docs to assert prose instead of testing real behavior.',
+		kind: 'checkbox',
+		targets: ['repo'],
+	},
+];
+
+const timestampFields: FieldDef[] = [
+	{
+		field: 'docs.timezone',
+		label: 'Timestamp time zone',
+		help: 'Time zone (local or an IANA zone like America/Chicago) used for timestamps written by maldrek findings and maldrek nits.',
+		kind: 'text',
+		targets: ['repo', 'local', 'user'],
+		placeholder: 'local',
+	},
+	{
+		field: 'docs.clock_format',
+		label: 'Clock format',
+		help: 'Clock style (12h or 24h) used for timestamps written by maldrek findings and maldrek nits.',
+		kind: 'select',
+		targets: ['repo', 'local', 'user'],
+		options: [
+			{ value: '12h', label: '12h — 12-hour clock (AM/PM)' },
+			{ value: '24h', label: '24h — 24-hour clock' },
+		],
+	},
+];
+
+const accordions: AccordionSection[] = [
+	{
+		summary: 'Reviews, Audits & Simplification',
+		groups: [
+			{
+				heading: 'Quality Bar & Audits',
+				fields: [
+					{
+						field: 'bar.real_cases_only',
+						label: 'Require real-world cited cases (data-heavy repos)',
+						help: 'For data-heavy or external-API repos (finance, tax, ETL, scrapers): requires new docs.tests entries (or new test files) and active non-safety findings in maldrek findings record / maldrek check-bar to cite a real-world dated source (--real-case), and drops hypothetical edge cases. Leave off for typical apps, CLIs, and libraries; core safety guards stay exempt.',
+						kind: 'checkbox',
+						targets: ['repo'],
+					},
+					{
+						field: 'bar.no_test_figures_in_docs',
+						label: 'Block test counts & timings in docs',
+						help: "Scans changed Markdown docs (skipping exempt files, CHANGELOG.md, and code blocks) and flags concrete test counts, timings, or coverage percentages so docs don't go stale.",
+						kind: 'checkbox',
+						targets: ['repo'],
+					},
+					{
+						field: 'bar.require_tests_doc_parity',
+						label: 'Keep test index doc in sync with test files',
+						help: 'Makes maldrek check-tests, maldrek check-bar, maldrek doctor, and Git hooks verify that every test file has a matching entry in docs.tests.',
+						kind: 'checkbox',
+						targets: ['repo'],
+					},
+					{
+						field: 'bar.security_audit_mode',
+						label: 'Security review pass',
+						help: 'When the independent security review pass runs: always (required on review receipts), auto (when security-sensitive files change), or off.',
+						kind: 'select',
+						targets: ['repo', 'local', 'user'],
+						options: AUDIT_MODE_OPTIONS,
+					},
+					{
+						field: 'bar.performance_audit_mode',
+						label: 'Performance review pass',
+						help: 'When the independent performance review pass runs: always (required on review receipts), auto (when hot-path files change or static checks flag issues), or off.',
+						kind: 'select',
+						targets: ['repo', 'local', 'user'],
+						options: AUDIT_MODE_OPTIONS,
+					},
+					{
+						field: 'bar.verifier_audit_mode',
+						label: 'Runtime verification pass',
+						help: 'When the runtime verification pass runs (running real commands/smoke checks against your changes): always, auto (for CLI/UI/interactive changes), or off.',
+						kind: 'select',
+						targets: ['repo', 'local', 'user'],
+						options: AUDIT_MODE_OPTIONS,
+					},
+					{
+						field: 'bar.release_audit_mode',
+						label: 'Release-readiness pass',
+						help: 'When the release-readiness pass runs (changelogs, packaging, and release gates): always, auto (when release or packaging files change), or off.',
+						kind: 'select',
+						targets: ['repo', 'local', 'user'],
+						options: AUDIT_MODE_OPTIONS,
+					},
+					{
+						field: 'bar.protected_files_mode',
+						label: 'Protected files enforcement',
+						help: 'What happens on edits to protected_files or new files matching blocked_new_globs: enforce blocks until you approve on that branch, advisory warns, off disables it.',
+						kind: 'select',
+						targets: ['repo', 'local', 'user'],
+						options: MODE_OPTIONS,
+					},
+					{
+						field: 'bar.security_audit_paths',
+						label: 'Extra security trigger paths (comma-separated)',
+						help: 'Extra repo-relative globs that trigger a security review pass when security_audit_mode = "auto" (for example auth, billing, or migrations).',
+						kind: 'text',
+						targets: ['repo', 'user'],
+						placeholder: 'src/auth/, migrations/',
+					},
+					{
+						field: 'bar.performance_audit_paths',
+						label: 'Extra performance trigger paths (comma-separated)',
+						help: 'Extra repo-relative globs that trigger a performance review pass when performance_audit_mode = "auto" (for example queries, parsers, or workers).',
+						kind: 'text',
+						targets: ['repo', 'user'],
+						placeholder: 'src/queries/, workers/',
+					},
+					{
+						field: 'bar.verifier_audit_paths',
+						label: 'Extra runtime verifier paths (comma-separated)',
+						help: 'Extra repo-relative globs that trigger the runtime verification pass when verifier_audit_mode = "auto".',
+						kind: 'text',
+						targets: ['repo', 'user'],
+						placeholder: 'src/cli/, web/',
+					},
+					{
+						field: 'bar.release_audit_paths',
+						label: 'Extra release-readiness paths (comma-separated)',
+						help: 'Extra repo-relative globs that trigger the release-readiness pass when release_audit_mode = "auto".',
+						kind: 'text',
+						targets: ['repo', 'user'],
+						placeholder: '.github/workflows/',
+					},
+				],
+			},
+			{
+				heading: 'Simplification & Duplicate Detection',
+				fields: [
+					{
+						field: 'simplify.auto_sweep',
+						label: 'Auto-check for duplicate code & safe cleanups',
+						help: 'Automatically scan changed files for duplicate code and behavior-preserving cleanups during every review sweep (turn off to run only with maldrek sweep-prep --simplify).',
+						kind: 'checkbox',
+						targets: ['repo', 'local', 'user'],
+					},
+					{
+						field: 'simplify.dedup_prescreen',
+						label: 'Fast duplicate-code pre-check',
+						help: 'Run a fast static duplicate-code scan over your diff during maldrek check-bar and pre-review setup (maldrek sweep-prep) to flag repeated blocks early.',
+						kind: 'checkbox',
+						targets: ['repo', 'local', 'user'],
+					},
+					{
+						field: 'simplify.min_lines',
+						label: 'Duplicate block min lines (3–200)',
+						help: 'Minimum lines a repeated production code block must have before being flagged (3–200; lower catches smaller repeats, higher reduces noise).',
+						kind: 'number',
+						targets: ['repo', 'local', 'user'],
+						min: 3,
+						max: 200,
+						step: 1,
+					},
+					{
+						field: 'simplify.test_min_lines',
+						label: 'Test duplicate block min lines (3–200)',
+						help: 'Minimum lines a repeated test block must have before being flagged (3–200; usually higher because tests repeat setup code).',
+						kind: 'number',
+						targets: ['repo', 'local', 'user'],
+						min: 3,
+						max: 200,
+						step: 1,
+					},
+					{
+						field: 'simplify.min_tokens',
+						label: 'Duplicate block min code tokens (10–2000)',
+						help: 'Minimum source-code tokens (identifiers, keywords, operators—not LLM tokens) a repeated block must contain before being reported (10–2000), filtering out short boilerplate.',
+						kind: 'number',
+						targets: ['repo', 'local', 'user'],
+						min: 10,
+						max: 2000,
+						step: 1,
+					},
+					{
+						field: 'simplify.ignore_globs',
+						label: 'Paths skipped by cleanup scans (comma-separated)',
+						help: 'Relative globs (such as generated code or fixtures) excluded from duplicate-code and simplification scans.',
+						kind: 'text',
+						targets: ['repo', 'local', 'user'],
+						placeholder: 'vendor/**, dist/**',
+					},
+				],
+			},
+		],
+	},
+	{
+		summary: 'Specialist Skills & Workflow',
+		tierMapNote: true,
+		groups: [
+			{
+				heading: 'Specialist Skills & Model Routing',
+				fields: [
+					{
+						field: 'recommended_specialist_catalog',
+						label: 'Suggested specialist catalog URL',
+						help: 'Optional catalog URL printed as a suggestion by maldrek doctor and maldrek skills match when no matching specialist skill is found (informational only; installs nothing).',
+						kind: 'text',
+						targets: ['repo', 'local', 'user'],
+						placeholder: 'https://example.com/skills-catalog',
+					},
+					{
+						field: 'specialists.tailor_missing',
+						label: 'When no specialist skill matches a task',
+						help: 'When no existing specialist skill matches a task: auto generates a repo-tailored specialist skill right away, prompt asks you first, off skips generating (pausing if require_specialist_skills is on).',
+						kind: 'select',
+						targets: ['repo', 'local', 'user'],
+						options: [
+							{ value: 'auto', label: 'auto — generate automatically' },
+							{ value: 'prompt', label: 'prompt — ask before generating' },
+							{ value: 'off', label: 'off — disable auto-generation' },
+						],
+					},
+					{
+						field: 'specialists.storage',
+						label: 'Where to save tailored specialist skills',
+						help: 'Save tailored specialist skills outside the repo in your user cache (cache, no repo files added) or inside the repo (repo) to commit and share with your team.',
+						kind: 'select',
+						targets: ['repo'],
+						options: [
+							{ value: 'cache', label: 'cache — user cache folder (no repo files)' },
+							{ value: 'repo', label: 'repo — inside repo (shared with team)' },
+						],
+					},
+					{
+						field: 'specialists.repo_dir',
+						label: 'Folder for shared repo specialist skills',
+						help: 'Repo-relative folder where shared specialist skills live when storage = "repo" (default .maldrek/specialists).',
+						kind: 'text',
+						targets: ['repo'],
+						placeholder: '.maldrek/specialists',
+					},
+					{
+						field: 'specialists.min_match_score',
+						label: 'Minimum reuse match score',
+						help: 'Minimum relevance score an installed global specialist skill must hit to be reused instead of generating a repo-tailored one. Matching awards points for overlapping languages, frameworks, and keywords — raise it (for example 7.0–10.0) to prefer fresh repo-tailored specialist skills, or lower it (for example 2.0–3.0) to reuse global ones more often.',
+						kind: 'number',
+						targets: ['repo', 'local', 'user'],
+						min: 0,
+						step: 0.5,
+					},
+					{
+						field: 'specialists.ttl_days',
+						label: 'Cached specialist skill expiration (days)',
+						help: 'Days a cached tailored specialist skill stays fresh before Maldrek treats it as stale (0 disables expiration).',
+						kind: 'number',
+						targets: ['repo', 'local', 'user'],
+						min: 0,
+						step: 1,
+					},
+					{
+						field: 'specialists.installed_stale_days',
+						label: 'Warn on global specialist skills older than (days)',
+						help: 'Makes maldrek doctor warn when a globally installed specialist skill is older than this many days (0 disables).',
+						kind: 'number',
+						targets: ['repo', 'local', 'user'],
+						min: 0,
+						step: 1,
+					},
+					{
+						field: 'specialists.model_routing',
+						label: 'Subagent model & effort routing',
+						help: 'recommended suggests and checks model tiers/floors for each specialist skill; inherit lets subagents inherit the session model and turns off explicit-model and floor checks.',
+						kind: 'select',
+						targets: ['repo', 'local', 'user'],
+						options: [
+							{ value: 'recommended', label: 'recommended — route each role by tier & floor' },
+							{ value: 'inherit', label: 'inherit — reuse active session model' },
+						],
+					},
+					{
+						field: 'specialists.coordinator_model_routing',
+						label: 'Coordinator model tier hints',
+						help: 'Whether the main AI session (coordinator) suggests a model tier for itself across phases (advisory prints a note, auto switches where supported or pauses on escalation, off disables).',
+						kind: 'select',
+						targets: ['repo', 'local', 'user'],
+						options: [
+							{ value: 'advisory', label: 'advisory — print recommendation' },
+							{ value: 'auto', label: 'auto — switch where supported (or pause)' },
+							{ value: 'off', label: 'off — disabled' },
+						],
+					},
+					{
+						field: 'specialists.architect_handoff',
+						label: 'Design spec before coding',
+						help: 'Whether multi-file or structural work starts with a design spec saved via maldrek spec before coders edit code (auto, always, or off).',
+						kind: 'select',
+						targets: ['repo', 'local', 'user'],
+						options: [
+							{ value: 'off', label: 'off — skip design specs' },
+							{ value: 'auto', label: 'auto — multi-file or structural changes' },
+							{ value: 'always', label: 'always — every code or config change' },
+						],
+					},
+					{
+						field: 'specialists.require_explicit_model',
+						label: 'Require explicit model when launching subagents',
+						help: 'Whether spawning subagents or recording a completed review pass (maldrek sweep-stamp) must name a model explicitly instead of inheriting (always, with_tier_map, or off; ignored in single-agent mode or when model_routing = "inherit").',
+						kind: 'select',
+						targets: ['repo', 'local', 'user'],
+						options: [
+							{ value: 'off', label: 'off — allow inheriting session model' },
+							{ value: 'with_tier_map', label: 'with_tier_map — require when tier_map is set' },
+							{ value: 'always', label: 'always — always require explicit model' },
+						],
+					},
+					{
+						field: 'specialists.model_floor_enforcement',
+						label: 'Enforce minimum model tier',
+						help: "Checks that a subagent's model and effort meet its role's minimum tier when model_routing = \"recommended\" (enforce blocks, advisory warns, off skips).",
+						kind: 'select',
+						targets: ['repo', 'local', 'user'],
+						options: MODE_OPTIONS,
+					},
+					{
+						field: 'specialists.architect_provenance',
+						label: 'Verify design spec came from an architect',
+						help: 'Checks that a branch design spec is saved (and written by an architect session) before coding subagents launch on work covered by architect_handoff (enforce blocks until saved or approved once).',
+						kind: 'select',
+						targets: ['repo', 'local', 'user'],
+						options: MODE_OPTIONS,
+					},
+					{
+						field: 'specialists.coordinator_ack_pause',
+						label: 'Pause when coordinator model differs from target tier',
+						help: 'When the main AI session (coordinator) pauses to ask you if its active model differs from the suggested tier (always, escalated only, or off for a 1-line note without pausing).',
+						kind: 'select',
+						targets: ['repo', 'local', 'user'],
+						options: [
+							{ value: 'off', label: 'off — note only (never pause)' },
+							{ value: 'escalated', label: 'escalated — pause on high-stakes phases (e.g. security or multi-round fixes)' },
+							{ value: 'always', label: 'always — pause on start and escalations' },
+						],
+					},
+					{
+						field: 'specialists.subagent_authority_enforcement',
+						label: 'Enforce subagent read/write role limits',
+						help: "Checks that each subagent's role matches its assigned specialist skill—blocking read-only helpers from taking write roles or docs/git skills from editing code (enforce blocks, advisory warns, off skips).",
+						kind: 'select',
+						targets: ['repo', 'local', 'user'],
+						options: MODE_OPTIONS,
+					},
+				],
+			},
+			{
+				heading: 'Branch Workflow & Review Gates',
+				fields: [
+					{
+						field: 'workflow.state_machine',
+						label: 'Step-by-step branch workflow tracking',
+						help: 'Tracks your branch step by step from planning through coding, review, and delivery in an external state file (enforce blocks out-of-order edits/commits/pushes, advisory warns, off disables).',
+						kind: 'select',
+						targets: ['repo', 'local', 'user'],
+						options: MODE_OPTIONS,
+					},
+					{
+						field: 'workflow.plan_confirmation',
+						label: 'Pause for plan approval before coding',
+						help: 'Requires you to approve the branch plan (maldrek workflow confirm --owner-approved) before code edits or commits start when state_machine is active (auto asks on larger plans; off skips the pause).',
+						kind: 'select',
+						targets: ['repo', 'local', 'user'],
+						options: [
+							{ value: 'off', label: 'off — skip approval pause' },
+							{ value: 'auto', label: 'auto — ask on larger plans' },
+							{ value: 'always', label: 'always — always pause until confirmed' },
+						],
+					},
+					{
+						field: 'workflow.sweep_gate',
+						label: 'Require clean review before pushing',
+						help: 'Checks before pushing (under push_policy = "on-delivery") that your current commit has a clean review receipt (enforce blocks unreviewed pushes, advisory warns, off skips).',
+						kind: 'select',
+						targets: ['repo', 'local', 'user'],
+						options: MODE_OPTIONS,
+					},
+					{
+						field: 'workflow.independent_triage',
+						label: 'Use a separate reviewer to triage findings',
+						help: 'Outside single-agent mode, requires a separate triager to evaluate raw review findings before marking a review receipt clean.',
+						kind: 'checkbox',
+						targets: ['repo', 'local', 'user'],
+					},
+					{
+						field: 'workflow.fix_verify_mode',
+						label: 'Verify follow-up fixes before committing',
+						help: 'On follow-up fix rounds (Round 2+ or after a failed review), requires a pre-commit check confirming staged fixes resolve the reported issues (enforce blocks commits until recorded).',
+						kind: 'select',
+						targets: ['repo', 'local', 'user'],
+						options: MODE_OPTIONS,
+					},
+					{
+						field: 'workflow.siblings_checked_mode',
+						label: 'Check similar code sites for the same bug',
+						help: 'Prevents half-fixes during follow-up bug-fix rounds by requiring the AI to check similar code sites in the same area for the same bug and record the count with --siblings-checked (enforce rejects fix-verification records without it).',
+						kind: 'select',
+						targets: ['repo', 'local', 'user'],
+						options: MODE_OPTIONS,
+					},
+					{
+						field: 'workflow.findings_hygiene_mode',
+						label: 'Findings log quality checks',
+						help: 'Checks your findings log before reviews and pushes (under on-delivery) for excess open follow-ups, dropped items without a reason, or missing real-case notes (enforce blocks, advisory warns, off skips).',
+						kind: 'select',
+						targets: ['repo', 'local', 'user'],
+						options: MODE_OPTIONS,
+					},
+					{
+						field: 'workflow.non_convergence_mode',
+						label: 'Pause repeated review loops on the same files',
+						help: 'Watches your findings log for repeated review rounds hitting the same files without settling (enforce pauses maldrek sweep-prep until acknowledged so you can simplify).',
+						kind: 'select',
+						targets: ['repo', 'local', 'user'],
+						options: MODE_OPTIONS,
+					},
+					{
+						field: 'workflow.lead_delegation_mode',
+						label: 'Keep coordinator from editing files directly',
+						help: 'When subagents are active, stops the main AI session (coordinator) from directly editing repo files (gitignored files stay allowed) or running mutating git/PR commands (enforce blocks, advisory warns, off disables).',
+						kind: 'select',
+						targets: ['repo', 'local', 'user'],
+						options: MODE_OPTIONS,
+					},
+					{
+						field: 'workflow.triage_architect_trigger',
+						label: 'Re-engage architect on structural findings',
+						help: 'When auto (and architect_handoff is not off), flags a branch to re-engage the architect if edits or triage findings cross structural boundaries.',
+						kind: 'select',
+						targets: ['repo', 'local', 'user'],
+						options: [
+							{ value: 'off', label: 'off — disabled' },
+							{ value: 'auto', label: 'auto — flag when structural issues appear' },
+						],
+					},
+					{
+						field: 'workflow.multi_lane_partition',
+						label: 'Split large diffs into parallel review lanes',
+						help: 'Splits large diffs into smaller subsystem review lanes during pre-review setup (maldrek sweep-prep) so each reviewer only inspects the files it owns.',
+						kind: 'checkbox',
+						targets: ['repo', 'local', 'user'],
+					},
+					{
+						field: 'workflow.context_window_tokens',
+						label: 'Context budget for splitting diffs (0 = auto)',
+						help: 'Token budget maldrek sweep-prep uses to decide when a diff is large enough to split into lanes (0 defaults to 200000; lower values split sooner).',
+						kind: 'number',
+						targets: ['repo', 'local', 'user'],
+						min: 0,
+						step: 1000,
+					},
+				],
+			},
+		],
+	},
+	{
+		summary: 'Safety, Cleanup & Repo Paths',
+		summaryId: 'hygiene',
+		groups: [
+			{
+				heading: 'Cleanup, Session Limits & Config Safety',
+				fields: [
+					{
+						field: 'hygiene.min_free_disk_gb',
+						label: 'Minimum free disk space (GB)',
+						help: 'Minimum free disk space in gigabytes before maldrek doctor and pre-review checks warn or fail (0 disables).',
+						kind: 'number',
+						targets: ['repo', 'local', 'user'],
+						min: 0,
+						step: 0.5,
+					},
+					{
+						field: 'hygiene.disk_check_path',
+						label: 'Drive path to check for free space',
+						help: "Directory inspected when checking free disk space (leave blank to check the repository's drive).",
+						kind: 'text',
+						targets: ['repo', 'local', 'user'],
+						placeholder: '/Volumes/Work',
+					},
+					{
+						field: 'hygiene.auto_clean_on_delivery',
+						label: 'Clean up temporary state after delivery',
+						help: 'Automatically remove temporary branch state and finished review artifacts when delivery completes (unless --no-clean is passed).',
+						kind: 'checkbox',
+						targets: ['repo', 'local', 'user'],
+					},
+					{
+						field: 'hygiene.receipt_ttl_days',
+						label: 'Keep review receipts & temp state for (days)',
+						help: 'Days to keep old review receipts and temporary external state before maldrek clean removes them (0 disables age-based cleanup).',
+						kind: 'number',
+						targets: ['repo', 'local', 'user'],
+						min: 0,
+						step: 1,
+					},
+					{
+						field: 'hygiene.update_check',
+						label: 'Check for newer Maldrek releases',
+						help: 'Periodically check for newer Maldrek CLI releases in maldrek doctor and hooks (turn off in offline environments).',
+						kind: 'checkbox',
+						targets: ['repo', 'local', 'user'],
+					},
+					{
+						field: 'hygiene.update_check_ttl_hours',
+						label: 'Cache CLI update check for (hours)',
+						help: 'Hours to cache the latest update-check result before checking again (0 disables automatic update checks).',
+						kind: 'number',
+						targets: ['repo', 'local', 'user'],
+						min: 0,
+						step: 1,
+					},
+					{
+						field: 'hygiene.max_followups_before_checkin',
+						label: 'Max open follow-ups before check-in',
+						help: 'Number of open follow-up items (deferred tasks logged during reviews) allowed before maldrek findings list flags them and your AI assistant pauses to check in with you (0 disables).',
+						kind: 'number',
+						targets: ['repo', 'local', 'user'],
+						min: 0,
+						step: 1,
+					},
+					{
+						field: 'hygiene.allow_overnight_loops',
+						label: 'Allow unattended multi-round review loops',
+						help: 'Tells your AI assistant whether it may keep running unattended review-and-fix loops instead of stopping at a clean checkpoint to ask you.',
+						kind: 'checkbox',
+						targets: ['repo', 'local', 'user'],
+					},
+					{
+						field: 'hygiene.allow_agent_allow_once',
+						label: 'Let AI agents run one-time rule overrides',
+						help: 'Controls whether an AI agent can run maldrek hooks allow-once (which issues a single-use bypass for a blocked hook guardrail) itself. Approvals that bypass branch workflow steps (--action workflow-override) always require your own terminal.',
+						kind: 'checkbox',
+						targets: ['local', 'user'],
+					},
+					{
+						field: 'hygiene.config_anti_tamper',
+						label: 'Protect Maldrek config files from agent edits',
+						help: 'Hook guard for edits to .maldrek.toml, .maldrek.local.toml, or user config and config/hook-reset commands (enforce blocks, advisory warns, off disables).',
+						kind: 'select',
+						targets: ['repo', 'user'],
+						options: MODE_OPTIONS,
+					},
+				],
+			},
+			{
+				heading: 'AI Tool Rule Files',
+				targets: ['repo'],
+				fields: [
+					{
+						field: 'antigravity_file',
+						label: 'Antigravity rule file',
+						help: 'Repo rules file (AGENTS.md or GEMINI.md) that Antigravity reads and maldrek init/sync manages.',
+						kind: 'select',
+						targets: ['repo'],
+						options: [
+							{ value: 'AGENTS.md', label: 'AGENTS.md — standard shared rules file' },
+							{ value: 'GEMINI.md', label: 'GEMINI.md — Gemini-specific rules file' },
+						],
+					},
+					{
+						field: 'junie_legacy_guidelines',
+						label: 'Also manage legacy Junie guidelines file',
+						help: "Also manage JetBrains Junie's older .junie/guidelines.md file alongside AGENTS.md. Leave off unless your team still relies on it.",
+						kind: 'checkbox',
+						targets: ['repo'],
+					},
+					{
+						field: 'copilot_apply_to',
+						label: 'Copilot instruction file scope (glob)',
+						help: "File glob written into the applyTo: header of GitHub Copilot's instruction file. Narrow it if you only want Copilot to apply Maldrek rules to specific folders.",
+						kind: 'text',
+						targets: ['repo'],
+						placeholder: '**',
+					},
+				],
+			},
+			{
+				heading: 'Docs Paths',
+				targets: ['repo'],
+				fields: [
+					{
+						field: 'docs.intent',
+						label: 'Project intent & decisions doc',
+						help: "Markdown file or directory for your project's product decisions (for example docs/intent.md or docs/decisions); created by maldrek init --scaffold-docs, checked for unconfirmed placeholders, and read when generating repo-tailored specialist skills.",
+						kind: 'text',
+						targets: ['repo'],
+						placeholder: 'docs/intent.md',
+					},
+					{
+						field: 'docs.how_it_works',
+						label: 'Architecture doc or folder',
+						help: 'Markdown file or directory for your architecture docs (for example docs/how-it-works.md or docs/architecture); created by maldrek init --scaffold-docs and checked when intent changes.',
+						kind: 'text',
+						targets: ['repo'],
+						placeholder: 'docs/how-it-works.md',
+					},
+					{
+						field: 'docs.tests',
+						label: 'Test index doc',
+						help: 'Markdown file or directory for your test index doc (for example docs/tests.md or docs/tests); checked by maldrek check-tests, maldrek check-bar, maldrek doctor, and Git hooks to keep test files in sync with this index, catch hardcoded test counts/timings, and verify dated real-world citations when real_cases_only is enabled.',
+						kind: 'text',
+						targets: ['repo'],
+						placeholder: 'docs/tests.md',
+					},
+					{
+						field: 'docs.findings',
+						label: 'Findings log doc or folder',
+						help: 'Markdown file or directory for per-branch findings logs (for example docs/findings.md or docs/findings); leave empty to disable repo findings files.',
+						kind: 'text',
+						targets: ['repo'],
+						placeholder: 'docs/findings.md',
+					},
+					{
+						field: 'docs.nits_dir',
+						label: 'Nits folder (non-blocking polish)',
+						help: 'Directory where non-blocking polish items are saved by category (default docs/nits); leave empty to disable.',
+						kind: 'text',
+						targets: ['repo'],
+						placeholder: 'docs/nits',
+					},
+				],
+			},
+			{
+				heading: 'Extra Test Settings',
+				targets: ['repo'],
+				fields: [
+					{
+						field: 'tests.ignore_globs',
+						label: 'Paths excluded from test checks (comma-separated)',
+						help: 'Relative globs excluded from test scanning and doc-reading test checks (useful for fixtures, snapshots, or vendored tests).',
+						kind: 'text',
+						targets: ['repo'],
+						placeholder: 'fixtures/**',
+					},
+					{
+						field: 'tests.command',
+						label: 'Test command arguments (comma-separated)',
+						help: 'Optional test command entered as comma-separated arguments (not a shell string—for example: npm, test or pytest, -q). Run by maldrek sweep-prep --run-tests and recorded when generating repo-tailored specialist skills.',
+						kind: 'text',
+						targets: ['repo'],
+						placeholder: 'npm, test',
+					},
+				],
+			},
+			{
+				heading: 'Protected Files & Blocked Patterns',
+				targets: ['repo', 'user'],
+				fields: [
+					{
+						field: 'git.blocked_staged_globs',
+						label: 'Secrets & files blocked from staging (comma-separated)',
+						help: 'File globs that maldrek doctor, maldrek sweep-prep, and Git hooks refuse to stage or commit (supports ! exceptions like !.env.example).',
+						kind: 'text',
+						targets: ['repo', 'user'],
+					},
+					{
+						field: 'bar.protected_files',
+						label: 'Protected files (comma-separated)',
+						help: 'Repo-relative paths that agents and commits cannot modify without explicit approval when protected_files_mode = "enforce". Approve intentional edits with maldrek hooks allow-once --action protected-file.',
+						kind: 'text',
+						targets: ['repo'],
+					},
+					{
+						field: 'bar.exempt_review_files',
+						label: 'Bookkeeping files excluded from reviews (comma-separated)',
+						help: 'Files and directories excluded from review diffs, post-review change detection, and test-count doc checks so bookkeeping logs never trigger another review sweep.',
+						kind: 'text',
+						targets: ['repo'],
+					},
+					{
+						field: 'bar.blocked_new_globs',
+						label: 'New file patterns blocked from creation (comma-separated)',
+						help: 'Relative globs that block creating brand-new matching files in Project Mode (subject to protected_files_mode).',
+						kind: 'text',
+						targets: ['repo'],
+						placeholder: '*.tmp, scratch/**',
+					},
+				],
+			},
+		],
+	},
+	{
+		summary: 'Global Mode (Repos Without .maldrek.toml)',
+		targets: ['user'],
+		hidden: true,
+		groups: [
+			{
+				heading: '',
+				fields: [
+					{
+						field: 'projectless.state_mode',
+						label: 'Where to store findings & nits (Global Mode)',
+						help: "Where findings and nits live in repos without .maldrek.toml: chat keeps them in conversation with no files written; external saves them in Maldrek's external state folder and includes them in pre-push checks.",
+						kind: 'select',
+						targets: ['user'],
+						options: [
+							{ value: 'chat', label: 'chat — keep in conversation (no files)' },
+							{ value: 'external', label: 'external — save in Maldrek state folder' },
+						],
+					},
+					{
+						field: 'projectless.exclude_paths',
+						label: 'Directories where Maldrek stays silent (comma-separated)',
+						help: 'Directories (absolute or ~/...) where Maldrek turns itself off completely so hooks, checks, and reminders stay silent.',
+						kind: 'text',
+						targets: ['user'],
+						placeholder: '~/scratch, /tmp/demo',
+						extraHintId: 'exclude-paths',
+					},
+				],
+			},
+		],
+	},
+];
+
+const joinTargets = (targets: Target[]) => targets.join(' ');
+---
+
+<div class="config-builder" data-config-builder>
+	<div class="config-builder__grid">
+		<form class="config-builder__controls" data-cb-form autocomplete="off">
+			<section class="cb-card" aria-labelledby="cb-essentials-heading">
+				<h2 id="cb-essentials-heading" class="cb-card__title">Essentials</h2>
+
+				<fieldset class="cb-fieldset">
+					<legend>Target file</legend>
+					<div class="cb-segmented" role="radiogroup" aria-label="Target configuration file">
+						<label class="cb-segmented__option">
+							<input type="radio" name="target" value="repo" checked />
+							<span>Shared repo (<code>.maldrek.toml</code>)</span>
+						</label>
+						<label class="cb-segmented__option">
+							<input type="radio" name="target" value="local" />
+							<span>Local overrides (<code>.maldrek.local.toml</code>)</span>
+						</label>
+						<label class="cb-segmented__option">
+							<input type="radio" name="target" value="user" />
+							<span>Global user config (<code>~/.config/maldrek/config.toml</code> / <code>%APPDATA%\maldrek\config.toml</code>)</span>
+						</label>
+					</div>
+					<p class="cb-hint" data-cb-target-hint>
+						Committed to your repository root so your whole team shares the same baseline.
+					</p>
+				</fieldset>
+
+				<div class="cb-fields">
+					<label class="cb-field">
+						<span class="cb-label">
+							<span data-cb-profile-label>Profile</span>
+							<code class="cb-key" data-cb-profile-key>profile</code>
+						</span>
+						<select data-cb-field="profile">
+							<option value="light">light — minimal friction</option>
+							<option value="standard" selected>standard — review sweeps &amp; advisory warnings (no workflow halts)</option>
+							<option value="strict">strict — full guardrails</option>
+						</select>
+						<span class="cb-help" data-cb-profile-help>
+							Starting preset (light, standard, or strict) that fills in default values for workflow, review, specialist, and safety settings; anything you change below overrides it.
+						</span>
+					</label>
+
+					{orchestrationFields.map((f) =>
+						f.kind === 'checkbox' ? (
+							<label class="cb-check" data-cb-targets={joinTargets(f.targets)}>
+								<input type="checkbox" data-cb-field={f.field} />
+								<span class="cb-check__body">
+									<span class="cb-check__title">
+										<span>{f.label}</span>
+										<code class="cb-key">{f.field}</code>
+									</span>
+									<span class="cb-help">{f.help}</span>
+								</span>
+							</label>
+						) : (
+							<label class="cb-field" data-cb-targets={joinTargets(f.targets)}>
+								<span class="cb-label">
+									<span>{f.label}</span>
+									<code class="cb-key">{f.field}</code>
+								</span>
+								<select data-cb-field={f.field}>
+									{f.options?.map((opt) => (
+										<option value={opt.value}>{opt.label}</option>
+									))}
+								</select>
+								<span class="cb-help">{f.help}</span>
+							</label>
+						)
+					)}
+				</div>
+
+				<fieldset class="cb-fieldset" data-cb-targets="repo">
+					<legend>AI coding tools (harnesses) <code class="cb-key">harnesses</code></legend>
+					<span class="cb-help">AI coding tools enabled for this repo; maldrek init, maldrek sync, and maldrek doctor use this list to decide which instruction files to manage and which tool skill folders to scan.</span>
+					<div class="cb-inline-radios">
+						<label class="cb-radio">
+							<input type="radio" name="harness_mode" value="all" checked />
+							<span>All supported AI coding tools (<code>"all"</code>)</span>
+						</label>
+						<label class="cb-radio">
+							<input type="radio" name="harness_mode" value="custom" />
+							<span>Custom selection</span>
+						</label>
+					</div>
+					<div class="cb-harness-panel" data-cb-harness-panel hidden>
+						<div class="cb-harness-grid">
+							{harnesses.map((h) => (
+								<label class="cb-check cb-check--compact">
+									<input type="checkbox" data-cb-harness={h.id} checked />
+									<span>{h.label}</span>
+								</label>
+							))}
+						</div>
+						<p class="cb-hint cb-hint--warn" data-cb-harness-warning hidden>
+							At least one AI coding tool must remain selected.
+						</p>
+					</div>
+				</fieldset>
+
+				{[
+					{ legend: 'Git', targets: 'repo local user', fields: gitEssentialFields },
+					{ legend: 'Tests', targets: 'repo', fields: testEssentialFields },
+					{ legend: 'Timestamps', targets: 'repo local user', fields: timestampFields },
+				].map((fs) => (
+					<fieldset class="cb-fieldset" data-cb-targets={fs.targets}>
+						<legend>{fs.legend}</legend>
+						<div class="cb-fields">
+							{fs.fields.map((f) =>
+								f.kind === 'checkbox' ? (
+									<label class="cb-check" data-cb-targets={joinTargets(f.targets)}>
+										<input type="checkbox" data-cb-field={f.field} />
+										<span class="cb-check__body">
+											<span class="cb-check__title">
+												<span>{f.label}</span>
+												<code class="cb-key">{f.field}</code>
+											</span>
+											<span class="cb-help">{f.help}</span>
+										</span>
+									</label>
+								) : (
+									<label class="cb-field" data-cb-targets={joinTargets(f.targets)}>
+										<span class="cb-label">
+											<span>{f.label}</span>
+											<code class="cb-key">{f.field}</code>
+										</span>
+										{f.kind === 'select' ? (
+											<select data-cb-field={f.field}>
+												{f.options?.map((opt) => (
+													<option value={opt.value}>{opt.label}</option>
+												))}
+											</select>
+										) : (
+											<input
+												type={f.kind}
+												data-cb-field={f.field}
+												placeholder={f.placeholder}
+												min={f.min}
+												max={f.max}
+												step={f.step}
+											/>
+										)}
+										<span class="cb-help">{f.help}</span>
+										{f.extraHintId === 'tests-roots' && (
+											<span class="cb-hint">Falls back to <code>["tests"]</code> if left empty.</span>
+										)}
+									</label>
+								)
+							)}
+						</div>
+					</fieldset>
+				))}
+			</section>
+
+			{accordions.map((section) => (
+				<details
+					class="cb-accordion"
+					data-cb-targets={section.targets ? joinTargets(section.targets) : undefined}
+					hidden={section.hidden}
+				>
+					<summary data-cb-summary={section.summaryId}>{section.summary}</summary>
+					<div class="cb-accordion__body">
+						{section.tierMapNote && (
+							<p class="cb-hint">
+								Personal tier-to-model mappings (<code>specialists.tier_map</code>) let each developer map model tiers (lightweight through frontier) and optional fallback models to the exact models in their AI tool via <code>maldrek user-config set-tier</code> — never committed to <code>.maldrek.toml</code>. See <a href="../../guides/model-and-effort-routing/">Model &amp; Effort Routing</a>.
+							</p>
+						)}
+						{section.groups.map((group) => (
+							<>
+								{group.heading && (
+									<h3
+										class="cb-subhead"
+										data-cb-targets={group.targets ? joinTargets(group.targets) : undefined}
+									>
+										{group.heading}
+									</h3>
+								)}
+								<div
+									class="cb-fields"
+									data-cb-targets={group.targets ? joinTargets(group.targets) : undefined}
+								>
+									{group.fields.map((f) =>
+										f.kind === 'checkbox' ? (
+											<label class="cb-check" data-cb-targets={joinTargets(f.targets)}>
+												<input type="checkbox" data-cb-field={f.field} />
+												<span class="cb-check__body">
+													<span class="cb-check__title">
+														<span>{f.label}</span>
+														<code class="cb-key">{f.field}</code>
+													</span>
+													<span class="cb-help">{f.help}</span>
+												</span>
+											</label>
+										) : (
+											<label class="cb-field" data-cb-targets={joinTargets(f.targets)}>
+												<span class="cb-label">
+													<span>{f.label}</span>
+													<code class="cb-key">{f.field}</code>
+												</span>
+												{f.kind === 'select' ? (
+													<select data-cb-field={f.field}>
+														{f.options?.map((opt) => (
+															<option value={opt.value}>{opt.label}</option>
+														))}
+													</select>
+												) : (
+													<input
+														type={f.kind}
+														data-cb-field={f.field}
+														placeholder={f.placeholder}
+														min={f.min}
+														max={f.max}
+														step={f.step}
+													/>
+												)}
+												<span class="cb-help">{f.help}</span>
+												{f.extraHintId === 'exclude-paths' && (
+													<span class="cb-hint cb-hint--warn" data-cb-exclude-hint hidden>
+														Exclude paths should start with <code>/</code>, <code>~</code>, or a Windows drive letter (e.g. <code>C:\</code>).
+													</span>
+												)}
+											</label>
+										)
+									)}
+								</div>
+							</>
+						))}
+					</div>
+				</details>
+			))}
+		</form>
+
+		<aside class="config-builder__preview" aria-label="Generated TOML preview">
+			<div class="cb-preview__header">
+				<div>
+					<div class="cb-preview__title" data-cb-dest>.maldrek.toml</div>
+					<label class="cb-check cb-check--compact">
+						<input type="checkbox" data-cb-include-defaults />
+						<span>Include profile defaults</span>
+					</label>
+				</div>
+				<div class="cb-preview__actions">
+					<button type="button" class="cb-btn cb-btn--primary" data-cb-copy>Copy</button>
+					<button type="button" class="cb-btn" data-cb-download>Download</button>
+					<button type="button" class="cb-btn" data-cb-reset>Reset</button>
+				</div>
+			</div>
+			<pre class="cb-preview__code" tabindex="0"><code data-cb-output></code></pre>
+			<p class="cb-status" data-cb-status role="status" aria-live="polite"></p>
+		</aside>
+	</div>
+</div>
+
+<script>
+	const HARNESS_IDS = [
+		'antigravity',
+		'claude',
+		'codex',
+		'copilot',
+		'junie',
+		'opencode',
+		'pi',
+		'qwen',
+		'deepseek',
+		'goose',
+		'hermes',
+		'cursor',
+		'windsurf',
+		'gemini',
+		'cline',
+		'roo',
+		'amp',
+		'kiro',
+		'factory',
+	];
+
+	const TARGET_META = {
+		repo: {
+			dest: '.maldrek.toml',
+			filename: 'maldrek.toml',
+			hint: 'Committed to your repository root so your whole team shares the same baseline.',
+			downloadStatus:
+				'Downloaded maldrek.toml — move it to your repo root and rename it to .maldrek.toml (with the leading dot).',
+			hygieneSummary: 'Safety, Cleanup & Repo Paths',
+		},
+		local: {
+			dest: '.maldrek.local.toml',
+			filename: 'maldrek.local.toml',
+			hint: 'Gitignored personal overrides layered on top of your shared .maldrek.toml.',
+			downloadStatus:
+				'Downloaded maldrek.local.toml — move it to your repo root and rename it to .maldrek.local.toml (with the leading dot).',
+			hygieneSummary: 'Safety, Loop Limits & Cleanup',
+		},
+		user: {
+			dest: '~/.config/maldrek/config.toml',
+			filename: 'config.toml',
+			hint: 'User-wide defaults for Global Mode and personal fallback across repositories (%APPDATA%\\maldrek\\config.toml on Windows; run maldrek user-config path to locate).',
+			downloadStatus:
+				'Downloaded config.toml — save it at ~/.config/maldrek/config.toml (%APPDATA%\\maldrek\\config.toml on Windows; run maldrek user-config path to locate).',
+			hygieneSummary: 'Safety, Cleanup & Protection',
+		},
+	};
+
+	const DEFAULT_BLOCKED_STAGED_GLOBS = [
+		'.env',
+		'.env.*',
+		'!.env.example',
+		'.maldrek.local.toml',
+		'*.db',
+		'*.sqlite',
+		'*.sqlite3',
+		'*.pem',
+		'*.key',
+	];
+
+	const BASE_DEFAULTS = {
+		antigravity_file: 'AGENTS.md',
+		junie_legacy_guidelines: false,
+		copilot_apply_to: '**',
+		recommended_specialist_catalog: '',
+		'git.default_branch': 'main',
+		'git.merge_strategy': 'no-ff',
+		'git.push_policy': 'on-delivery',
+		'git.blocked_staged_globs': [...DEFAULT_BLOCKED_STAGED_GLOBS],
+		'docs.intent': 'docs/intent.md',
+		'docs.how_it_works': 'docs/how-it-works.md',
+		'docs.tests': 'docs/tests.md',
+		'docs.findings': 'docs/findings.md',
+		'docs.nits_dir': 'docs/nits',
+		'docs.timezone': 'local',
+		'docs.clock_format': '12h',
+		'tests.roots': ['tests'],
+		'tests.check_doc_readers': true,
+		'tests.ignore_globs': [],
+		'tests.command': [],
+		'bar.security_audit_mode': 'auto',
+		'bar.performance_audit_mode': 'auto',
+		'bar.security_audit_paths': [],
+		'bar.performance_audit_paths': [],
+		'bar.verifier_audit_paths': [],
+		'bar.release_audit_paths': [],
+		'bar.protected_files': ['docs/intent.md'],
+		'bar.exempt_review_files': ['docs/findings.md', 'docs/nits'],
+		'bar.blocked_new_globs': [],
+		'hygiene.min_free_disk_gb': 5.0,
+		'hygiene.disk_check_path': '',
+		'hygiene.auto_clean_on_delivery': true,
+		'hygiene.receipt_ttl_days': 14,
+		'hygiene.update_check': true,
+		'hygiene.update_check_ttl_hours': 24,
+		'workflow.context_window_tokens': 0,
+		'specialists.tailor_missing': 'auto',
+		'specialists.storage': 'cache',
+		'specialists.repo_dir': '.maldrek/specialists',
+		'specialists.min_match_score': 5.0,
+		'specialists.ttl_days': 30,
+		'specialists.installed_stale_days': 90,
+		'specialists.model_routing': 'recommended',
+		'specialists.coordinator_model_routing': 'advisory',
+		'simplify.min_lines': 8,
+		'simplify.test_min_lines': 15,
+		'simplify.min_tokens': 50,
+		'simplify.ignore_globs': [],
+		'projectless.state_mode': 'chat',
+		'projectless.exclude_paths': [],
+	};
+
+	const PROFILE_DEFAULTS = {
+		light: {
+			orchestration_mode: 'auto',
+			require_specialist_skills: false,
+			'git.delivery_mode': 'direct-merge',
+			'bar.real_cases_only': false,
+			'bar.no_test_figures_in_docs': false,
+			'bar.require_tests_doc_parity': false,
+			'bar.verifier_audit_mode': 'off',
+			'bar.release_audit_mode': 'off',
+			'bar.protected_files_mode': 'off',
+			'hygiene.max_followups_before_checkin': 0,
+			'hygiene.allow_overnight_loops': false,
+			'hygiene.allow_agent_allow_once': true,
+			'hygiene.config_anti_tamper': 'off',
+			'workflow.state_machine': 'off',
+			'workflow.plan_confirmation': 'off',
+			'workflow.sweep_gate': 'off',
+			'workflow.independent_triage': false,
+			'workflow.fix_verify_mode': 'off',
+			'workflow.siblings_checked_mode': 'off',
+			'workflow.findings_hygiene_mode': 'off',
+			'workflow.non_convergence_mode': 'off',
+			'workflow.lead_delegation_mode': 'off',
+			'workflow.triage_architect_trigger': 'off',
+			'workflow.multi_lane_partition': false,
+			'specialists.architect_handoff': 'off',
+			'specialists.require_explicit_model': 'off',
+			'specialists.model_floor_enforcement': 'off',
+			'specialists.architect_provenance': 'off',
+			'specialists.coordinator_ack_pause': 'off',
+			'specialists.subagent_authority_enforcement': 'off',
+			'simplify.auto_sweep': false,
+			'simplify.dedup_prescreen': false,
+		},
+		standard: {
+			orchestration_mode: 'auto',
+			require_specialist_skills: false,
+			'git.delivery_mode': 'pull-request',
+			'bar.real_cases_only': false,
+			'bar.no_test_figures_in_docs': true,
+			'bar.require_tests_doc_parity': false,
+			'bar.verifier_audit_mode': 'auto',
+			'bar.release_audit_mode': 'auto',
+			'bar.protected_files_mode': 'advisory',
+			'hygiene.max_followups_before_checkin': 0,
+			'hygiene.allow_overnight_loops': false,
+			'hygiene.allow_agent_allow_once': true,
+			'hygiene.config_anti_tamper': 'advisory',
+			'workflow.state_machine': 'advisory',
+			'workflow.plan_confirmation': 'off',
+			'workflow.sweep_gate': 'advisory',
+			'workflow.independent_triage': true,
+			'workflow.fix_verify_mode': 'advisory',
+			'workflow.siblings_checked_mode': 'advisory',
+			'workflow.findings_hygiene_mode': 'advisory',
+			'workflow.non_convergence_mode': 'advisory',
+			'workflow.lead_delegation_mode': 'advisory',
+			'workflow.triage_architect_trigger': 'auto',
+			'workflow.multi_lane_partition': true,
+			'specialists.architect_handoff': 'auto',
+			'specialists.require_explicit_model': 'off',
+			'specialists.model_floor_enforcement': 'advisory',
+			'specialists.architect_provenance': 'advisory',
+			'specialists.coordinator_ack_pause': 'off',
+			'specialists.subagent_authority_enforcement': 'advisory',
+			'simplify.auto_sweep': true,
+			'simplify.dedup_prescreen': true,
+		},
+		strict: {
+			orchestration_mode: 'subagents',
+			require_specialist_skills: true,
+			'git.delivery_mode': 'pull-request',
+			'bar.real_cases_only': false,
+			'bar.no_test_figures_in_docs': true,
+			'bar.require_tests_doc_parity': true,
+			'bar.verifier_audit_mode': 'auto',
+			'bar.release_audit_mode': 'auto',
+			'bar.protected_files_mode': 'enforce',
+			'hygiene.max_followups_before_checkin': 2,
+			'hygiene.allow_overnight_loops': false,
+			'hygiene.allow_agent_allow_once': false,
+			'hygiene.config_anti_tamper': 'enforce',
+			'workflow.state_machine': 'enforce',
+			'workflow.plan_confirmation': 'always',
+			'workflow.sweep_gate': 'enforce',
+			'workflow.independent_triage': true,
+			'workflow.fix_verify_mode': 'enforce',
+			'workflow.siblings_checked_mode': 'enforce',
+			'workflow.findings_hygiene_mode': 'enforce',
+			'workflow.non_convergence_mode': 'enforce',
+			'workflow.lead_delegation_mode': 'enforce',
+			'workflow.triage_architect_trigger': 'auto',
+			'workflow.multi_lane_partition': true,
+			'specialists.architect_handoff': 'auto',
+			'specialists.require_explicit_model': 'always',
+			'specialists.model_floor_enforcement': 'enforce',
+			'specialists.architect_provenance': 'enforce',
+			'specialists.coordinator_ack_pause': 'escalated',
+			'specialists.subagent_authority_enforcement': 'enforce',
+			'simplify.auto_sweep': true,
+			'simplify.dedup_prescreen': true,
+		},
+	};
+
+	const ARRAY_FIELDS = new Set([
+		'git.blocked_staged_globs',
+		'tests.roots',
+		'tests.ignore_globs',
+		'tests.command',
+		'bar.security_audit_paths',
+		'bar.performance_audit_paths',
+		'bar.verifier_audit_paths',
+		'bar.release_audit_paths',
+		'bar.protected_files',
+		'bar.exempt_review_files',
+		'bar.blocked_new_globs',
+		'simplify.ignore_globs',
+		'projectless.exclude_paths',
+	]);
+
+	const FLOAT_FIELDS = new Set(['hygiene.min_free_disk_gb', 'specialists.min_match_score']);
+
+	const INT_BOUNDS = {
+		'hygiene.receipt_ttl_days': [0, 36500],
+		'hygiene.update_check_ttl_hours': [0, 8760],
+		'hygiene.max_followups_before_checkin': [0, 1000],
+		'workflow.context_window_tokens': [0, 10000000],
+		'specialists.ttl_days': [0, 36500],
+		'specialists.installed_stale_days': [0, 36500],
+		'simplify.min_lines': [3, 200],
+		'simplify.test_min_lines': [3, 200],
+		'simplify.min_tokens': [10, 2000],
+	};
+
+	// Canonical section emission order + strict target allowlists.
+	const SECTIONS = [
+		{
+			header: '[maldrek]',
+			entries: [
+				{ key: 'schema_version', kind: 'const_int', value: 1, targets: ['repo', 'user'] },
+				{ key: 'profile', kind: 'profile', targets: ['repo', 'user'] },
+				{ key: 'orchestration_mode', kind: 'string', field: 'orchestration_mode', targets: ['repo', 'local', 'user'] },
+				{ key: 'require_specialist_skills', kind: 'bool', field: 'require_specialist_skills', targets: ['repo', 'local', 'user'] },
+				{ key: 'harnesses', kind: 'harnesses', targets: ['repo'] },
+				{ key: 'antigravity_file', kind: 'string', field: 'antigravity_file', targets: ['repo'] },
+				{ key: 'junie_legacy_guidelines', kind: 'bool', field: 'junie_legacy_guidelines', targets: ['repo'] },
+				{ key: 'copilot_apply_to', kind: 'string', field: 'copilot_apply_to', targets: ['repo'] },
+				{ key: 'recommended_specialist_catalog', kind: 'string', field: 'recommended_specialist_catalog', targets: ['repo', 'local', 'user'] },
+			],
+		},
+		{
+			header: '[maldrek.git]',
+			entries: [
+				{ key: 'default_branch', kind: 'string', field: 'git.default_branch', targets: ['repo'] },
+				{ key: 'delivery_mode', kind: 'string', field: 'git.delivery_mode', targets: ['repo', 'user'] },
+				{ key: 'merge_strategy', kind: 'string', field: 'git.merge_strategy', targets: ['repo'] },
+				{ key: 'push_policy', kind: 'string', field: 'git.push_policy', targets: ['repo', 'local', 'user'] },
+				{ key: 'blocked_staged_globs', kind: 'array', field: 'git.blocked_staged_globs', targets: ['repo', 'user'] },
+			],
+		},
+		{
+			header: '[maldrek.docs]',
+			entries: [
+				{ key: 'intent', kind: 'string', field: 'docs.intent', targets: ['repo'] },
+				{ key: 'how_it_works', kind: 'string', field: 'docs.how_it_works', targets: ['repo'] },
+				{ key: 'tests', kind: 'string', field: 'docs.tests', targets: ['repo'] },
+				{ key: 'findings', kind: 'string', field: 'docs.findings', targets: ['repo'] },
+				{ key: 'nits_dir', kind: 'string', field: 'docs.nits_dir', targets: ['repo'] },
+				{ key: 'timezone', kind: 'string', field: 'docs.timezone', targets: ['repo', 'local', 'user'] },
+				{ key: 'clock_format', kind: 'string', field: 'docs.clock_format', targets: ['repo', 'local', 'user'] },
+			],
+		},
+		{
+			header: '[maldrek.tests]',
+			entries: [
+				{ key: 'roots', kind: 'array', field: 'tests.roots', targets: ['repo'] },
+				{ key: 'check_doc_readers', kind: 'bool', field: 'tests.check_doc_readers', targets: ['repo'] },
+				{ key: 'ignore_globs', kind: 'array', field: 'tests.ignore_globs', targets: ['repo'] },
+				{ key: 'command', kind: 'array', field: 'tests.command', targets: ['repo'] },
+			],
+		},
+		{
+			header: '[maldrek.bar]',
+			entries: [
+				{ key: 'real_cases_only', kind: 'bool', field: 'bar.real_cases_only', targets: ['repo'] },
+				{ key: 'no_test_figures_in_docs', kind: 'bool', field: 'bar.no_test_figures_in_docs', targets: ['repo'] },
+				{ key: 'require_tests_doc_parity', kind: 'bool', field: 'bar.require_tests_doc_parity', targets: ['repo'] },
+				{ key: 'security_audit_mode', kind: 'string', field: 'bar.security_audit_mode', targets: ['repo', 'local', 'user'] },
+				{ key: 'performance_audit_mode', kind: 'string', field: 'bar.performance_audit_mode', targets: ['repo', 'local', 'user'] },
+				{ key: 'verifier_audit_mode', kind: 'string', field: 'bar.verifier_audit_mode', targets: ['repo', 'local', 'user'] },
+				{ key: 'release_audit_mode', kind: 'string', field: 'bar.release_audit_mode', targets: ['repo', 'local', 'user'] },
+				{ key: 'protected_files_mode', kind: 'string', field: 'bar.protected_files_mode', targets: ['repo', 'local', 'user'] },
+				{ key: 'security_audit_paths', kind: 'array', field: 'bar.security_audit_paths', targets: ['repo', 'user'] },
+				{ key: 'performance_audit_paths', kind: 'array', field: 'bar.performance_audit_paths', targets: ['repo', 'user'] },
+				{ key: 'verifier_audit_paths', kind: 'array', field: 'bar.verifier_audit_paths', targets: ['repo', 'user'] },
+				{ key: 'release_audit_paths', kind: 'array', field: 'bar.release_audit_paths', targets: ['repo', 'user'] },
+				{ key: 'protected_files', kind: 'array', field: 'bar.protected_files', targets: ['repo'] },
+				{ key: 'exempt_review_files', kind: 'array', field: 'bar.exempt_review_files', targets: ['repo'] },
+				{ key: 'blocked_new_globs', kind: 'array', field: 'bar.blocked_new_globs', targets: ['repo'] },
+			],
+		},
+		{
+			header: '[maldrek.hygiene]',
+			entries: [
+				{ key: 'min_free_disk_gb', kind: 'float', field: 'hygiene.min_free_disk_gb', targets: ['repo', 'local', 'user'] },
+				{ key: 'disk_check_path', kind: 'string', field: 'hygiene.disk_check_path', targets: ['repo', 'local', 'user'] },
+				{ key: 'auto_clean_on_delivery', kind: 'bool', field: 'hygiene.auto_clean_on_delivery', targets: ['repo', 'local', 'user'] },
+				{ key: 'receipt_ttl_days', kind: 'int', field: 'hygiene.receipt_ttl_days', targets: ['repo', 'local', 'user'] },
+				{ key: 'update_check', kind: 'bool', field: 'hygiene.update_check', targets: ['repo', 'local', 'user'] },
+				{ key: 'update_check_ttl_hours', kind: 'int', field: 'hygiene.update_check_ttl_hours', targets: ['repo', 'local', 'user'] },
+				{ key: 'max_followups_before_checkin', kind: 'int', field: 'hygiene.max_followups_before_checkin', targets: ['repo', 'local', 'user'] },
+				{ key: 'allow_overnight_loops', kind: 'bool', field: 'hygiene.allow_overnight_loops', targets: ['repo', 'local', 'user'] },
+				{ key: 'allow_agent_allow_once', kind: 'bool', field: 'hygiene.allow_agent_allow_once', targets: ['local', 'user'] },
+				{ key: 'config_anti_tamper', kind: 'string', field: 'hygiene.config_anti_tamper', targets: ['repo', 'user'] },
+			],
+		},
+		{
+			header: '[maldrek.workflow]',
+			entries: [
+				{ key: 'state_machine', kind: 'string', field: 'workflow.state_machine', targets: ['repo', 'local', 'user'] },
+				{ key: 'plan_confirmation', kind: 'string', field: 'workflow.plan_confirmation', targets: ['repo', 'local', 'user'] },
+				{ key: 'sweep_gate', kind: 'string', field: 'workflow.sweep_gate', targets: ['repo', 'local', 'user'] },
+				{ key: 'independent_triage', kind: 'bool', field: 'workflow.independent_triage', targets: ['repo', 'local', 'user'] },
+				{ key: 'fix_verify_mode', kind: 'string', field: 'workflow.fix_verify_mode', targets: ['repo', 'local', 'user'] },
+				{ key: 'siblings_checked_mode', kind: 'string', field: 'workflow.siblings_checked_mode', targets: ['repo', 'local', 'user'] },
+				{ key: 'findings_hygiene_mode', kind: 'string', field: 'workflow.findings_hygiene_mode', targets: ['repo', 'local', 'user'] },
+				{ key: 'non_convergence_mode', kind: 'string', field: 'workflow.non_convergence_mode', targets: ['repo', 'local', 'user'] },
+				{ key: 'lead_delegation_mode', kind: 'string', field: 'workflow.lead_delegation_mode', targets: ['repo', 'local', 'user'] },
+				{ key: 'triage_architect_trigger', kind: 'string', field: 'workflow.triage_architect_trigger', targets: ['repo', 'local', 'user'] },
+				{ key: 'multi_lane_partition', kind: 'bool', field: 'workflow.multi_lane_partition', targets: ['repo', 'local', 'user'] },
+				{ key: 'context_window_tokens', kind: 'int', field: 'workflow.context_window_tokens', targets: ['repo', 'local', 'user'] },
+			],
+		},
+		{
+			header: '[maldrek.specialists]',
+			entries: [
+				{ key: 'tailor_missing', kind: 'string', field: 'specialists.tailor_missing', targets: ['repo', 'local', 'user'] },
+				{ key: 'storage', kind: 'string', field: 'specialists.storage', targets: ['repo'] },
+				{ key: 'repo_dir', kind: 'string', field: 'specialists.repo_dir', targets: ['repo'] },
+				{ key: 'min_match_score', kind: 'float', field: 'specialists.min_match_score', targets: ['repo', 'local', 'user'] },
+				{ key: 'ttl_days', kind: 'int', field: 'specialists.ttl_days', targets: ['repo', 'local', 'user'] },
+				{ key: 'installed_stale_days', kind: 'int', field: 'specialists.installed_stale_days', targets: ['repo', 'local', 'user'] },
+				{ key: 'model_routing', kind: 'string', field: 'specialists.model_routing', targets: ['repo', 'local', 'user'] },
+				{ key: 'coordinator_model_routing', kind: 'string', field: 'specialists.coordinator_model_routing', targets: ['repo', 'local', 'user'] },
+				{ key: 'architect_handoff', kind: 'string', field: 'specialists.architect_handoff', targets: ['repo', 'local', 'user'] },
+				{ key: 'require_explicit_model', kind: 'string', field: 'specialists.require_explicit_model', targets: ['repo', 'local', 'user'] },
+				{ key: 'model_floor_enforcement', kind: 'string', field: 'specialists.model_floor_enforcement', targets: ['repo', 'local', 'user'] },
+				{ key: 'architect_provenance', kind: 'string', field: 'specialists.architect_provenance', targets: ['repo', 'local', 'user'] },
+				{ key: 'coordinator_ack_pause', kind: 'string', field: 'specialists.coordinator_ack_pause', targets: ['repo', 'local', 'user'] },
+				{ key: 'subagent_authority_enforcement', kind: 'string', field: 'specialists.subagent_authority_enforcement', targets: ['repo', 'local', 'user'] },
+			],
+		},
+		{
+			header: '[maldrek.simplify]',
+			entries: [
+				{ key: 'auto_sweep', kind: 'bool', field: 'simplify.auto_sweep', targets: ['repo', 'local', 'user'] },
+				{ key: 'dedup_prescreen', kind: 'bool', field: 'simplify.dedup_prescreen', targets: ['repo', 'local', 'user'] },
+				{ key: 'min_lines', kind: 'int', field: 'simplify.min_lines', targets: ['repo', 'local', 'user'] },
+				{ key: 'test_min_lines', kind: 'int', field: 'simplify.test_min_lines', targets: ['repo', 'local', 'user'] },
+				{ key: 'min_tokens', kind: 'int', field: 'simplify.min_tokens', targets: ['repo', 'local', 'user'] },
+				{ key: 'ignore_globs', kind: 'array', field: 'simplify.ignore_globs', targets: ['repo', 'local', 'user'] },
+			],
+		},
+		{
+			header: '[maldrek.projectless]',
+			entries: [
+				{ key: 'state_mode', kind: 'string', field: 'projectless.state_mode', targets: ['user'] },
+				{ key: 'exclude_paths', kind: 'array', field: 'projectless.exclude_paths', targets: ['user'] },
+			],
+		},
+	];
+
+	const PROFILE_HELP_DEFAULT =
+		'Starting preset (light, standard, or strict) that fills in default values for workflow, review, specialist, and safety settings; anything you change below overrides it.';
+	const PROFILE_HELP_LOCAL =
+		"Select the profile your team's .maldrek.toml uses so this builder only outputs settings you override locally (profile is not written to .maldrek.local.toml).";
+
+	const initialized = new WeakSet();
+
+	function stripControlChars(input) {
+		let out = '';
+		for (let i = 0; i < input.length; i += 1) {
+			const code = input.charCodeAt(i);
+			if (code >= 0x20 && code !== 0x7f) out += input[i];
+		}
+		return out;
+	}
+
+	function escapeTomlString(raw) {
+		const cleaned = stripControlChars(String(raw ?? ''));
+		return `"${cleaned.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+	}
+
+	function formatTomlFloat(num) {
+		const safe = Number.isFinite(num) && num >= 0 ? num : 0;
+		return Number.isInteger(safe) ? `${safe}.0` : String(safe);
+	}
+
+	function formatTomlArray(items) {
+		if (!items || items.length === 0) return '[]';
+		return `[${items.map((item) => escapeTomlString(item)).join(', ')}]`;
+	}
+
+	function parseCsvList(raw) {
+		return stripControlChars(raw)
+			.split(',')
+			.map((part) => part.trim())
+			.filter((part) => part.length > 0);
+	}
+
+	function arraysEqual(a, b) {
+		if (!Array.isArray(a) || !Array.isArray(b)) return false;
+		if (a.length !== b.length) return false;
+		for (let i = 0; i < a.length; i += 1) {
+			if (a[i] !== b[i]) return false;
+		}
+		return true;
+	}
+
+	function defaultsForProfile(profile) {
+		return { ...BASE_DEFAULTS, ...PROFILE_DEFAULTS[profile] };
+	}
+
+	function isValidExcludePath(entry) {
+		return entry.startsWith('/') || entry.startsWith('~') || /^[A-Za-z]:[/\\]/.test(entry);
+	}
+
+	function initBuilder(root) {
+		if (initialized.has(root)) return;
+		initialized.add(root);
+
+		const outputEl = root.querySelector('[data-cb-output]');
+		const destEl = root.querySelector('[data-cb-dest]');
+		const targetHintEl = root.querySelector('[data-cb-target-hint]');
+		const profileLabelEl = root.querySelector('[data-cb-profile-label]');
+		const profileKeyEl = root.querySelector('[data-cb-profile-key]');
+		const profileHelpEl = root.querySelector('[data-cb-profile-help]');
+		const hygieneSummaryEl = root.querySelector('[data-cb-summary="hygiene"]');
+		const statusEl = root.querySelector('[data-cb-status]');
+		const includeDefaultsEl = root.querySelector('[data-cb-include-defaults]');
+		const harnessPanelEl = root.querySelector('[data-cb-harness-panel]');
+		const harnessWarningEl = root.querySelector('[data-cb-harness-warning]');
+		const excludeHintEl = root.querySelector('[data-cb-exclude-hint]');
+		const copyBtn = root.querySelector('[data-cb-copy]');
+		const downloadBtn = root.querySelector('[data-cb-download]');
+		const resetBtn = root.querySelector('[data-cb-reset]');
+
+		const fieldEls = new Map();
+		root.querySelectorAll('[data-cb-field]').forEach((el) => {
+			fieldEls.set(el.dataset.cbField, el);
+		});
+
+		const harnessEls = [...root.querySelectorAll('[data-cb-harness]')];
+		const targetRadios = [...root.querySelectorAll('input[name="target"]')];
+		const harnessModeRadios = [...root.querySelectorAll('input[name="harness_mode"]')];
+		const scopedEls = [...root.querySelectorAll('[data-cb-targets]')];
+
+		let target = 'repo';
+		let profile = 'standard';
+		let harnessMode = 'all';
+		let selectedHarnesses = new Set(HARNESS_IDS);
+		const touched = new Set();
+		let statusTimer = null;
+
+		function announce(message) {
+			if (!statusEl) return;
+			statusEl.textContent = message;
+			if (statusTimer) window.clearTimeout(statusTimer);
+			statusTimer = window.setTimeout(() => {
+				if (statusEl.textContent === message) statusEl.textContent = '';
+			}, 6000);
+		}
+
+		function setControlValue(key, value) {
+			const el = fieldEls.get(key);
+			if (!el) return;
+			if (el instanceof HTMLInputElement && el.type === 'checkbox') {
+				el.checked = Boolean(value);
+			} else if (ARRAY_FIELDS.has(key)) {
+				el.value = Array.isArray(value) ? value.join(', ') : '';
+			} else {
+				el.value = value === undefined || value === null ? '' : String(value);
+			}
+		}
+
+		function readControlValue(key) {
+			const el = fieldEls.get(key);
+			if (!el) return BASE_DEFAULTS[key];
+			if (el instanceof HTMLInputElement && el.type === 'checkbox') {
+				return el.checked;
+			}
+			if (ARRAY_FIELDS.has(key)) {
+				const parsed = parseCsvList(el.value);
+				if (key === 'tests.roots' && parsed.length === 0) return ['tests'];
+				return parsed;
+			}
+			if (FLOAT_FIELDS.has(key)) {
+				const n = Number.parseFloat(el.value);
+				return Number.isFinite(n) && n >= 0 ? n : BASE_DEFAULTS[key];
+			}
+			if (key in INT_BOUNDS) {
+				const [min, max] = INT_BOUNDS[key];
+				const n = Number.parseInt(el.value, 10);
+				if (!Number.isFinite(n)) {
+					return defaultsForProfile(profile)[key];
+				}
+				return Math.min(max, Math.max(min, n));
+			}
+			return stripControlChars(el.value).trim();
+		}
+
+		function applyProfileDefaults(forceAll) {
+			const defs = defaultsForProfile(profile);
+			for (const key of fieldEls.keys()) {
+				if (key === 'profile') continue;
+				if (forceAll || !touched.has(key)) {
+					setControlValue(key, defs[key]);
+				}
+			}
+		}
+
+		function syncHarnessCheckboxes() {
+			const checkedCount = selectedHarnesses.size;
+			for (const cb of harnessEls) {
+				const id = cb.dataset.cbHarness;
+				const isChecked = selectedHarnesses.has(id);
+				cb.checked = isChecked;
+				cb.disabled = isChecked && checkedCount === 1;
+			}
+			if (harnessWarningEl) {
+				harnessWarningEl.hidden = harnessMode !== 'custom' || checkedCount > 1;
+			}
+			if (harnessPanelEl) {
+				harnessPanelEl.hidden = harnessMode !== 'custom';
+			}
+		}
+
+		function syncTargetVisibility() {
+			const meta = TARGET_META[target];
+			if (destEl) destEl.textContent = meta.dest;
+			if (targetHintEl) targetHintEl.textContent = meta.hint;
+			if (profileLabelEl) {
+				profileLabelEl.textContent = target === 'local' ? 'Repo base profile' : 'Profile';
+			}
+			if (profileKeyEl) {
+				profileKeyEl.hidden = target === 'local';
+			}
+			if (profileHelpEl) {
+				profileHelpEl.textContent =
+					target === 'local' ? PROFILE_HELP_LOCAL : PROFILE_HELP_DEFAULT;
+			}
+			if (hygieneSummaryEl) {
+				hygieneSummaryEl.textContent = meta.hygieneSummary;
+			}
+			for (const el of scopedEls) {
+				const allowed = el.dataset.cbTargets.split(/\s+/);
+				el.hidden = !allowed.includes(target);
+			}
+		}
+
+		function syncExcludeHint() {
+			if (!excludeHintEl) return;
+			const list = readControlValue('projectless.exclude_paths');
+			excludeHintEl.hidden = !list.some((item) => !isValidExcludePath(item));
+		}
+
+		function buildToml() {
+			const includeDefaults = Boolean(includeDefaultsEl?.checked);
+			const defs = defaultsForProfile(profile);
+			const blocks = [];
+
+			for (const section of SECTIONS) {
+				const lines = [];
+				for (const entry of section.entries) {
+					if (!entry.targets.includes(target)) continue;
+
+					if (entry.kind === 'const_int') {
+						if (includeDefaults) {
+							lines.push(`${entry.key} = ${entry.value}`);
+						}
+						continue;
+					}
+					if (entry.kind === 'profile') {
+						lines.push(`profile = ${escapeTomlString(profile)}`);
+						continue;
+					}
+					if (entry.kind === 'harnesses') {
+						const isAll = harnessMode === 'all' || selectedHarnesses.size === HARNESS_IDS.length;
+						if (includeDefaults || !isAll) {
+							if (isAll) {
+								lines.push(`harnesses = "all"`);
+							} else {
+								const ordered = HARNESS_IDS.filter((id) => selectedHarnesses.has(id));
+								lines.push(`harnesses = ${formatTomlArray(ordered)}`);
+							}
+						}
+						continue;
+					}
+
+					const val = readControlValue(entry.field);
+					const defVal = defs[entry.field];
+					const isDefault =
+						entry.kind === 'array' ? arraysEqual(val, defVal) : val === defVal;
+
+					if (!includeDefaults && isDefault) continue;
+
+					if (entry.kind === 'bool') {
+						lines.push(`${entry.key} = ${val ? 'true' : 'false'}`);
+					} else if (entry.kind === 'int') {
+						lines.push(`${entry.key} = ${Math.trunc(val)}`);
+					} else if (entry.kind === 'float') {
+						lines.push(`${entry.key} = ${formatTomlFloat(val)}`);
+					} else if (entry.kind === 'array') {
+						lines.push(`${entry.key} = ${formatTomlArray(val)}`);
+					} else {
+						lines.push(`${entry.key} = ${escapeTomlString(val)}`);
+					}
+				}
+
+				if (lines.length > 0) {
+					blocks.push(`${section.header}\n${lines.join('\n')}`);
+				}
+			}
+
+			if (blocks.length === 0 && target === 'local') {
+				return '# All settings currently match the repo base profile defaults.\n# Adjust any setting or check "Include profile defaults" to generate overrides.\n';
+			}
+
+			return `${blocks.join('\n\n')}\n`;
+		}
+
+		function render() {
+			syncTargetVisibility();
+			syncHarnessCheckboxes();
+			syncExcludeHint();
+			if (outputEl) {
+				outputEl.textContent = buildToml();
+			}
+		}
+
+		targetRadios.forEach((radio) => {
+			radio.addEventListener('change', () => {
+				if (!radio.checked) return;
+				target = radio.value;
+				render();
+			});
+		});
+
+		harnessModeRadios.forEach((radio) => {
+			radio.addEventListener('change', () => {
+				if (!radio.checked) return;
+				harnessMode = radio.value;
+				render();
+			});
+		});
+
+		harnessEls.forEach((cb) => {
+			cb.addEventListener('change', () => {
+				const id = cb.dataset.cbHarness;
+				if (cb.checked) {
+					selectedHarnesses.add(id);
+				} else if (selectedHarnesses.size > 1) {
+					selectedHarnesses.delete(id);
+				} else {
+					cb.checked = true;
+				}
+				render();
+			});
+		});
+
+		for (const [key, el] of fieldEls.entries()) {
+			const eventName = el instanceof HTMLSelectElement || el.type === 'checkbox' ? 'change' : 'input';
+			el.addEventListener(eventName, () => {
+				if (key === 'profile') {
+					profile = el.value;
+					applyProfileDefaults(false);
+					render();
+					return;
+				}
+				touched.add(key);
+				render();
+			});
+		}
+
+		includeDefaultsEl?.addEventListener('change', render);
+
+		copyBtn?.addEventListener('click', async () => {
+			const text = buildToml();
+			try {
+				if (navigator.clipboard && navigator.clipboard.writeText) {
+					await navigator.clipboard.writeText(text);
+					announce(`Copied ${TARGET_META[target].dest} to clipboard.`);
+					return;
+				}
+				throw new Error('clipboard unavailable');
+			} catch {
+				try {
+					const ta = document.createElement('textarea');
+					ta.value = text;
+					ta.setAttribute('readonly', '');
+					ta.style.position = 'fixed';
+					ta.style.left = '-9999px';
+					document.body.appendChild(ta);
+					ta.select();
+					const ok = document.execCommand('copy');
+					ta.remove();
+					announce(ok ? `Copied ${TARGET_META[target].dest} to clipboard.` : 'Copy failed — select and copy from the preview.');
+				} catch {
+					announce('Copy failed — select and copy from the preview.');
+				}
+			}
+		});
+
+		downloadBtn?.addEventListener('click', () => {
+			const text = buildToml();
+			const meta = TARGET_META[target];
+			const blob = new Blob([text], { type: 'application/toml;charset=utf-8' });
+			const url = URL.createObjectURL(blob);
+			const link = document.createElement('a');
+			link.href = url;
+			link.download = meta.filename;
+			document.body.appendChild(link);
+			link.click();
+			link.remove();
+			window.setTimeout(() => URL.revokeObjectURL(url), 0);
+			announce(meta.downloadStatus);
+		});
+
+		resetBtn?.addEventListener('click', () => {
+			touched.clear();
+			harnessMode = 'all';
+			selectedHarnesses = new Set(HARNESS_IDS);
+			harnessModeRadios.forEach((r) => {
+				r.checked = r.value === 'all';
+			});
+			applyProfileDefaults(true);
+			if (includeDefaultsEl) includeDefaultsEl.checked = false;
+			render();
+			announce(`Reset controls to ${profile} profile defaults.`);
+		});
+
+		applyProfileDefaults(true);
+		render();
+	}
+
+	function initAll() {
+		document.querySelectorAll('[data-config-builder]').forEach((el) => {
+			if (el instanceof HTMLElement) initBuilder(el);
+		});
+	}
+
+	if (document.readyState === 'loading') {
+		document.addEventListener('DOMContentLoaded', initAll, { once: true });
+	} else {
+		initAll();
+	}
+	document.addEventListener('astro:after-swap', initAll);
+</script>

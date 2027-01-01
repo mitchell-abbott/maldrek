@@ -68,7 +68,7 @@ func buildSyntheticRepoFiles(t *testing.T) map[string]string {
 	}
 	cfgDoc.WriteString("\n")
 
-	// 1b. site/src/content/docs/reference/blueprints.md
+	// 1b. site/src/content/docs/reference/skill-blueprints.md
 	var blueprintsDoc strings.Builder
 	blueprintsDoc.WriteString("# Canonical Blueprints\n\n")
 	for _, dom := range domains {
@@ -92,7 +92,7 @@ func buildSyntheticRepoFiles(t *testing.T) map[string]string {
 	cliDoc.WriteString("#### `maldrek skills cache [list | prune | clear]`\n\n")
 	cliDoc.WriteString("#### `maldrek hooks harness {install, check} [repo]`\n\n")
 
-	// 1d. site/src/content/docs/reference/harnesses.md
+	// 1d. site/src/content/docs/reference/ai-coding-tools.md
 	var harnessesDoc strings.Builder
 	harnessesDoc.WriteString("# Supported Harnesses\n\n")
 	for _, spec := range specs {
@@ -623,7 +623,7 @@ func TestCheckDocsParity_HarnessesAndBlueprintsDrift(t *testing.T) {
 			wantSymbol: "kiro",
 		},
 		{
-			name: "missing_harness_in_site_harnesses_md",
+			name: "missing_harness_in_site_ai_coding_tools_md",
 			mutate: func(_ *testing.T, files map[string]string) {
 				files[fileSiteHarnessesRef] = strings.ReplaceAll(files[fileSiteHarnessesRef], "| `amp` | Amp |\n", "")
 			},
@@ -639,7 +639,7 @@ func TestCheckDocsParity_HarnessesAndBlueprintsDrift(t *testing.T) {
 			wantSymbol: "prompt-engineering",
 		},
 		{
-			name: "missing_blueprint_in_site_blueprints_md",
+			name: "missing_blueprint_in_site_skill_blueprints_md",
 			mutate: func(_ *testing.T, files map[string]string) {
 				files[fileSiteBlueprintsRef] = strings.ReplaceAll(files[fileSiteBlueprintsRef], "- `game-dev`\n", "")
 			},
@@ -655,7 +655,7 @@ func TestCheckDocsParity_HarnessesAndBlueprintsDrift(t *testing.T) {
 			wantSymbol: "coordinator",
 		},
 		{
-			name: "missing_verifier_blueprint_in_site_blueprints_md",
+			name: "missing_verifier_blueprint_in_site_skill_blueprints_md",
 			mutate: func(_ *testing.T, files map[string]string) {
 				files[fileSiteBlueprintsRef] = strings.ReplaceAll(files[fileSiteBlueprintsRef], "- `verifier`\n", "")
 			},

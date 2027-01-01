@@ -1,69 +1,86 @@
 ---
-title: Languages & Companion Formats
-description: All 27 canonical languages and 9 companion format families supported across test discovery, doc-reader checks, routing, and performance audits.
+title: Languages & Formats
+description: Supported programming languages, config files, and infrastructure formats for Maldrek test checks, specialist skill routing, and performance reviews.
 ---
 
-Every language-aware command, detector, pre-screen, router, and Bar checker in Maldrek maintains 100% parity across **all 27 canonical languages** and **all 9 companion format families**, locked in CI by an automated universal language-parity contract test.
+Maldrek applies consistent test discovery, specialist skill routing, and performance checks across the languages and formats below.
 
-Test-file classification is centralized in a single shared matcher — zero duplicated ad-hoc extension maps.
-
----
-
-## Canonical Languages (27)
-
-| Language | Test Extensions | Skills Domain | Doc-Reader Mode | Perf Audit Domains |
-| --- | --- | --- | --- | --- |
-| Python | `.py` | `backend` | Lexer | `ai_ml_data_pipeline`, `database_cache_search`, `api_network_realtime`, `systems_memory_build` |
-| JS/TS/TSX | `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts`, `.cts` | `backend` | Lexer | `web_core_web_vitals`, `desktop_ipc_runtime`, `api_network_realtime`, `database_cache_search`, `systems_memory_build` |
-| Go | `.go` | `systems-cli` | Lexer | `api_network_realtime`, `database_cache_search`, `systems_memory_build` |
-| Rust | `.rs` | `systems-cli` | Lexer | `systems_memory_build`, `desktop_ipc_runtime`, `api_network_realtime`, `game_engine_realtime` |
-| Java | `.java` | `backend` | Lexer | `api_network_realtime`, `database_cache_search`, `mobile_ui_runtime`, `systems_memory_build` |
-| Kotlin | `.kt` | `mobile` | Lexer | `mobile_ui_runtime`, `api_network_realtime`, `database_cache_search`, `systems_memory_build` |
-| C# | `.cs` | `backend` | Lexer | `game_engine_realtime`, `api_network_realtime`, `database_cache_search`, `desktop_ipc_runtime`, `systems_memory_build` |
-| Swift | `.swift` | `mobile` | Lexer | `mobile_ui_runtime`, `desktop_ipc_runtime`, `systems_memory_build` |
-| PHP | `.php` | `backend` | Lexer | `database_cache_search`, `api_network_realtime`, `web_core_web_vitals`, `systems_memory_build` |
-| Zig | `.zig` | `systems-cli` | Lexer | `systems_memory_build`, `game_engine_realtime` |
-| C/C++ | `.c`, `.cc`, `.cpp`, `.cxx` | `systems-cli` | Lexer | `systems_memory_build`, `game_engine_realtime` |
-| Dart | `.dart` | `mobile` | Lexer | `mobile_ui_runtime`, `web_core_web_vitals`, `desktop_ipc_runtime` |
-| Gleam | `.gleam` | `backend` | Lexer | `systems_memory_build`, `api_network_realtime` |
-| Elixir | `.exs` | `backend` | Lexer | `systems_memory_build`, `api_network_realtime`, `database_cache_search` |
-| Scala | `.scala` | `backend` | Lexer | `api_network_realtime`, `ai_ml_data_pipeline`, `database_cache_search`, `systems_memory_build` |
-| Ruby | `.rb` | `backend` | Lexer | `database_cache_search`, `api_network_realtime`, `systems_memory_build` |
-| Lua | `.lua` | `backend` | Lexer | `game_engine_realtime`, `systems_memory_build` |
-| Perl | `.t` | `backend` | Lexer | `systems_memory_build`, `database_cache_search` |
-| Bats | `.bats` | `systems-cli` | Lexer | `systems_memory_build` |
-| PowerShell | `.ps1` | `systems-cli` | Lexer | `systems_memory_build`, `api_network_realtime` |
-| R | `.r` | `ai-ml` | Lexer | `ai_ml_data_pipeline`, `systems_memory_build` |
-| VB.NET | `.vb` | `backend` | Lexer | `api_network_realtime`, `database_cache_search`, `desktop_ipc_runtime`, `systems_memory_build` |
-| SQL | `.sql` | `database` | Lexer | `database_cache_search` |
-| COBOL | `.cbl`, `.cob`, `.cut` | `backend` | Lexer | `systems_memory_build`, `database_cache_search` |
-| Terraform/OpenTofu | `.hcl`, `.json` | `devops` | Lexer | `systems_memory_build`, `api_network_realtime` |
-| OPA/Rego | `.rego` | `devops` | `not_applicable` (no runtime FS-read builtins) | `systems_memory_build`, `api_network_realtime` |
-| Helm | `.yaml`, `.yml` | `devops` | `not_applicable` (YAML assertion specs have no FS-read API) | `systems_memory_build` |
-
-Rust and Zig support both path-based (`tests/` or `*_test.*`) and in-file content probing (`#[test]` / `test "..."`).
+**How to read these tables:**
+- **Test File Extensions** — Extensions Maldrek recognizes when scanning for test files and checking your test index doc (`docs.tests`, default `docs/tests.md`).
+- **Default Specialist Skill** — Built-in skill matched automatically when files of that type change (see [Specialist Skill Blueprints & Workflow Presets](../skill-blueprints/)).
+- **Doc-Reading Test Check** — **Code-checked** languages inspect parsed code syntax (skipping comments and strings) to catch fake tests that assert on Markdown docs instead of testing real behavior.
+- **Performance Review Focus** — Areas Maldrek highlights automatically when files of that type change during a review sweep.
 
 ---
 
-## Companion Format Families (9)
+## Supported Languages
 
-Covered by performance audit triggers, static pre-screens, and specialist routing alongside the 27 canonical languages.
-
-| Family | Extensions / Globs | Skills Domain | Perf Audit Domains |
+| Language | Test File Extensions | Default Skill & Doc-Test Check | Performance Review Focus |
 | --- | --- | --- | --- |
-| Web Markup & Components | `.html`, `.htm`, `.vue`, `.svelte`, `.astro`, `.mdx`, `.jsx`, `.tsx` | `frontend` | `web_core_web_vitals` |
-| Web Stylesheets | `.css`, `.scss`, `.sass`, `.less` | `frontend` | `web_core_web_vitals` |
-| GDScript | `.gd` | `game-dev` | `game_engine_realtime` |
-| Game Engine & Shaders | `.gdshader`, `.tscn`, `.tres`, `.shader`, `.compute`, `.cginc`, `.hlsl`, `.glsl`, `.wgsl`, `.vert`, `.frag`, `.comp`, `.usf`, `.ush`, `.metal`, `.uproject`, `.uplugin`, `project.godot` | `game-dev` | `game_engine_realtime` |
-| Mobile Layout & Apple UI | `.m`, `.mm`, `.storyboard`, `.xib`, `res/layout/**/*.xml` | `mobile` | `mobile_ui_runtime` |
-| Desktop UI | `.qml`, `.xaml`, `.ui`, `tauri.conf.json` | `desktop` | `desktop_ipc_runtime` |
-| Notebooks | `.ipynb` | `ai-ml` | `ai_ml_data_pipeline` |
-| Web & App Bundlers | `webpack.config.*`, `esbuild.config.*`, `rspack.config.*`, `vite.config.*`, `next.config.*`, `nuxt.config.*`, `astro.config.*`, `svelte.config.*`, `remix.config.*`, `rollup.config.*`, `postcss.config.*`, `tailwind.config.*`, `angular.json`, `metro.config.*`, `babel.config.*`, `tsconfig*.json` | `frontend` | `web_core_web_vitals` |
-| Containers & Serverless | `Dockerfile*`, `wrangler.toml`, `serverless.yml`, `serverless.yaml` | `devops` | `systems_memory_build`, `api_network_realtime` |
+| Python | `.py` | `backend` · Code-checked | AI/ML & Data Pipelines, Database & Cache, API & Network, Systems, Memory & Build |
+| JS/TS/TSX | `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts`, `.cts` | `backend` · Code-checked | Web Performance, Desktop & IPC, API & Network, Database & Cache, Systems, Memory & Build |
+| Go | `.go` | `systems-cli` · Code-checked | API & Network, Database & Cache, Systems, Memory & Build |
+| Rust | `.rs` | `systems-cli` · Code-checked | Systems, Memory & Build, Desktop & IPC, API & Network, Game Engine & Realtime |
+| Java | `.java` | `backend` · Code-checked | API & Network, Database & Cache, Mobile UI & Runtime, Systems, Memory & Build |
+| Kotlin | `.kt` | `mobile` · Code-checked | Mobile UI & Runtime, API & Network, Database & Cache, Systems, Memory & Build |
+| C# | `.cs` | `backend` · Code-checked | Game Engine & Realtime, API & Network, Database & Cache, Desktop & IPC, Systems, Memory & Build |
+| Swift | `.swift` | `mobile` · Code-checked | Mobile UI & Runtime, Desktop & IPC, Systems, Memory & Build |
+| PHP | `.php` | `backend` · Code-checked | Database & Cache, API & Network, Web Performance, Systems, Memory & Build |
+| Zig | `.zig` | `systems-cli` · Code-checked | Systems, Memory & Build, Game Engine & Realtime |
+| C/C++ | `.c`, `.cc`, `.cpp`, `.cxx` | `systems-cli` · Code-checked | Systems, Memory & Build, Game Engine & Realtime |
+| Dart | `.dart` | `mobile` · Code-checked | Mobile UI & Runtime, Web Performance, Desktop & IPC |
+| Gleam | `.gleam` | `backend` · Code-checked | Systems, Memory & Build, API & Network |
+| Elixir | `.exs` | `backend` · Code-checked | Systems, Memory & Build, API & Network, Database & Cache |
+| Scala | `.scala` | `backend` · Code-checked | API & Network, AI/ML & Data Pipelines, Database & Cache, Systems, Memory & Build |
+| Ruby | `.rb` | `backend` · Code-checked | Database & Cache, API & Network, Systems, Memory & Build |
+| Lua | `.lua` | `backend` · Code-checked | Game Engine & Realtime, Systems, Memory & Build |
+| Perl | `.t` | `backend` · Code-checked | Systems, Memory & Build, Database & Cache |
+| Bats | `.bats` | `systems-cli` · Code-checked | Systems, Memory & Build |
+| PowerShell | `.ps1` | `systems-cli` · Code-checked | Systems, Memory & Build, API & Network |
+| R | `.r` | `ai-ml` · Code-checked | AI/ML & Data Pipelines, Systems, Memory & Build |
+| VB.NET | `.vb` | `backend` · Code-checked | API & Network, Database & Cache, Desktop & IPC, Systems, Memory & Build |
+| SQL | `.sql` | `database` · Code-checked | Database & Cache |
+| COBOL | `.cbl`, `.cob`, `.cut` | `backend` · Code-checked | Systems, Memory & Build, Database & Cache |
+| Terraform/OpenTofu | `.hcl`, `.json` | `devops` · Code-checked | Systems, Memory & Build, API & Network |
+| OPA/Rego | `.rego` | `devops` · N/A (cannot read local files at runtime) | Systems, Memory & Build, API & Network |
+| Helm | `.yaml`, `.yml` | `devops` · N/A (YAML assertions cannot read files) | Systems, Memory & Build |
+
+For **Rust** and **Zig**, Maldrek finds both standalone test files (`tests/` or `*_test.*`) and unit tests written inline inside source files (`#[test]` / `test "..."`).
 
 ---
 
-## Co-Located `tests.roots` Tips
+## Config, Infrastructure & Markup Formats
+
+Also checked to trigger performance reviews, static checks, and specialist skill routing alongside the languages above.
+
+| Family | File Extensions / Patterns | Default Specialist Skill | Performance Review Focus |
+| --- | --- | --- | --- |
+| Web Markup & Components | `.html`, `.htm`, `.vue`, `.svelte`, `.astro`, `.mdx`, `.jsx`, `.tsx` | `frontend` | Web Performance |
+| Web Stylesheets | `.css`, `.scss`, `.sass`, `.less` | `frontend` | Web Performance |
+| GDScript | `.gd` | `game-dev` | Game Engine & Realtime |
+| Game Engine & Shaders | `.gdshader`, `.tscn`, `.tres`, `.shader`, `.compute`, `.cginc`, `.hlsl`, `.glsl`, `.wgsl`, `.vert`, `.frag`, `.comp`, `.usf`, `.ush`, `.metal`, `.uproject`, `.uplugin`, `project.godot` | `game-dev` | Game Engine & Realtime |
+| Mobile Layout & Apple UI | `.m`, `.mm`, `.storyboard`, `.xib`, `res/layout/**/*.xml` | `mobile` | Mobile UI & Runtime |
+| Desktop UI | `.qml`, `.xaml`, `.ui`, `tauri.conf.json` | `desktop` | Desktop & IPC |
+| Notebooks | `.ipynb` | `ai-ml` | AI/ML & Data Pipelines |
+| Web & App Bundlers | `webpack.config.*`, `esbuild.config.*`, `rspack.config.*`, `vite.config.*`, `next.config.*`, `nuxt.config.*`, `astro.config.*`, `svelte.config.*`, `remix.config.*`, `rollup.config.*`, `postcss.config.*`, `tailwind.config.*`, `angular.json`, `metro.config.*`, `babel.config.*`, `tsconfig*.json` | `frontend` | Web Performance |
+| Containers & Serverless | `Dockerfile*`, `wrangler.toml`, `serverless.yml`, `serverless.yaml` | `devops` | Systems, Memory & Build, API & Network |
+
+`.jsx` and `.tsx` appear in both tables because they are scanned both as JS/TS test files and as web UI components for rendering performance.
+
+## Performance Review Focus Areas
+
+- **API & Network** — Timeouts, retries, connection reuse, and blocking external calls.
+- **Database & Cache** — N+1 queries, missing indexes, unbounded reads, and inefficient cache access.
+- **Systems, Memory & Build** — Unbounded reads, hot-loop allocations, concurrency, and build-layer waste.
+- **Web Performance** — Layout thrashing, render-blocking assets, image dimensions, and Core Web Vitals.
+- **Desktop & IPC** — Blocking renderer/UI calls and unvirtualized large lists.
+- **Mobile UI & Runtime** — Main-thread blocking I/O, heavy layouts, and lifecycle leaks.
+- **AI/ML & Data Pipelines** — Row-by-row dataframe loops, full-dataset collects, and unbatched model calls.
+- **Game Engine & Realtime** — Per-frame scene scans, synchronous asset loading, and GC churn.
+
+---
+
+## Co-Located Tests
 
 By default `[maldrek.tests].roots` is `["tests"]`. For languages that place tests next to source files, include your source roots (or `"."`):
 
@@ -74,6 +91,6 @@ roots = ["."] # Go (_test.go), Rust (in-file), JS/TS (*.test.*), Zig, Gleam
 
 Add generated fixtures or vendored directories to `tests.ignore_globs` to keep `maldrek check-tests` fast and noise-free.
 
-## `unsupported_lang` Advisory
+## Using Other Languages
 
-If `maldrek check-tests` encounters recognized test filenames for languages outside the 27 canonical adapters (Haskell `*Test.hs` / `*Spec.hs`, Clojure `*_test.clj*`, F# `*Test.fs`, Erlang `*_SUITE.erl` / `*_tests.erl`, Julia `runtests.jl` / `*_test.jl`, Groovy `*Test.groovy`, Solidity `*.t.sol`, or GDScript `test_*.gd` / `*_test.gd`), it emits an informational `unsupported_lang` advisory without failing parity.
+If `maldrek check-tests` spots recognized test files in languages outside the list above (such as Haskell `*Test.hs` / `*Spec.hs`, Clojure `*_test.clj*`, F# `*Test.fs`, Erlang `*_SUITE.erl` / `*_tests.erl`, Julia `runtests.jl` / `*_test.jl`, Groovy `*Test.groovy`, Solidity `*.t.sol`, or GDScript `test_*.gd` / `*_test.gd`), it prints a friendly informational note instead of failing your checks.

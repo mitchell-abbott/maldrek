@@ -1,0 +1,89 @@
+---
+title: Code Simplification
+description: Remove duplicate code and simplify complex diffs automatically before code review—preserving behavior with test proof.
+---
+
+import { Tabs, TabItem, Steps, Aside } from '@astrojs/starlight/components';
+
+AI-generated code often gets the job done by duplicating helpers or adding unnecessary branches. Maldrek's code simplification catches duplication early and keeps refactors strictly **behavior-preserving**—cutting clutter without changing what your code does.
+
+```bash title="Analyze your branch diff for behavior-preserving simplification candidates"
+maldrek sweep-prep --simplify --out /tmp/simplify-bundle.md
+```
+
+*(On Windows, use `%TEMP%\simplify-bundle.md` in cmd or `$env:TEMP\simplify-bundle.md` in PowerShell.)*
+
+## Two levels of simplification
+
+<Tabs>
+  <TabItem label="Level 1: Advisory Warnings">
+    Runs automatically during `maldrek check-bar` and `maldrek sweep-prep` (enabled by default in `standard` and `strict`, off in `light`).
+
+    It flags both exact copies and copy-pasted code blocks with renamed variables across your diff, using separate thresholds for production and test code and redacting secrets automatically. It is strictly **advisory**—it never blocks a sweep or commit.
+  </TabItem>
+  <TabItem label="Level 2: Guided Diff Cleanup">
+    Controlled by `[maldrek.simplify].auto_sweep` (`true` in `standard` and `strict`, `false` in `light`).
+
+    When cleanup opportunities appear in your branch diff, `sweep-prep` surfaces them and brings in the `refactoring` specialist skill—highlighting duplicate code blocks, overly complex functions, unused private helpers, and redundant checks.
+  </TabItem>
+</Tabs>
+
+## Running on-demand simplification
+
+When you want to clean up specific folders or run a targeted refactoring pass, invoke the `maldrek-simplify` workflow with `maldrek sweep-prep --simplify`:
+
+```bash title="Simplify specific paths (repeatable --scope)"
+maldrek sweep-prep --simplify --scope pkg/auth --scope pkg/billing --out /tmp/simplify-bundle.md
+```
+
+```bash title="Run a repo-wide simplification discovery pass"
+maldrek sweep-prep --simplify --baseline --out /tmp/simplify-baseline.md
+```
+
+*(On Windows, replace `/tmp/...` with `%TEMP%\...` in cmd or `$env:TEMP\...` in PowerShell.)*
+
+Explicit `--simplify` overrides `auto_sweep = false` on `light` repos whenever you want a one-off cleanup.
+
+## Guardrails that keep refactors safe
+
+<Steps>
+
+1. **Behavior stays identical**
+
+   Simplification changes structure, never observable behavior, public contracts, or error handling. Tests run before and after the cleanup to prove nothing broke.
+
+2. **Rule-of-Three (no premature abstraction)**
+
+   Two similar lines are often clearer than a brittle shared wrapper. Maldrek prefers removing genuinely redundant code and abstracting only when patterns repeat meaningfully.
+
+3. **Verify before deleting**
+
+   Apparently unused private helpers are double-checked across the codebase before removal so reflection, dynamic calls, or external callers are never broken.
+
+4. **Confirm the plan on broad scopes**
+
+   For `--scope` and `--baseline` runs, your agent presents the simplification plan and waits for your sign-off before editing.
+
+5. **Mandatory fresh review sweep**
+
+   After any simplification edits land, run a fresh read-only review sweep (`maldrek-sweep`; see [Code Review & Quality Bar](../code-review-and-quality-bar/)) before opening a PR or merging.
+
+</Steps>
+
+<Aside type="tip" title="Skip automated checks when you need a quick run">
+Pass `--no-prescreens` to `maldrek check-bar` or `maldrek sweep-prep` to skip **all** built-in static checks (secret scanning, Python compatibility checks, performance warnings, and duplication warnings). It cannot be combined with `--freeze` or `--baseline`. To suppress only duplication warnings during iteration, set `[maldrek.simplify].dedup_prescreen = false` in your gitignored `.maldrek.local.toml`.
+</Aside>
+
+## Configuration options
+
+```toml title=".maldrek.toml"
+[maldrek.simplify]
+auto_sweep = true        # Automatic diff-scoped pass in sweeps (false in light)
+dedup_prescreen = true   # Advisory clone detection in check-bar/sweep-prep
+min_lines = 8            # Production clone line threshold
+test_min_lines = 15      # Higher threshold for test files
+min_tokens = 50          # Minimum source-code tokens (identifiers, keywords, operators—not LLM tokens)
+ignore_globs = []        # Paths excluded from duplication checks
+```
+
+These keys can also be customized personally in your gitignored `.maldrek.local.toml`.

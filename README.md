@@ -4,14 +4,15 @@
 
 # Maldrek
 
-**One calm, repeatable engineering workflow for every AI coding agent.** Keep branch-first discipline, intent-driven quality checks, and clean review sweeps across all your tools—powered by a single static binary with zero runtime dependencies.
+**Keep AI coding agents consistent and reliable across real codebases.** Maldrek is a local workflow CLI (with rules, skills, and hooks) for the AI coding tools you already use—adding repo-tailored specialist skills, smart model & effort routing, independent pre-merge code reviews, and configurable guardrails.
 
 <p align="center">
-  <a href="https://mitchell-abbott.github.io/maldrek/"><strong>Read the Docs →</strong></a> ·
-  <a href="#10-second-quickstart">Quickstart</a> ·
+  <a href="https://maldrek.dev/"><strong>Read the Docs →</strong></a> ·
+  <a href="#quickstart">Quickstart</a> ·
   <a href="#copy-paste-ai-prompts">AI Prompts</a> ·
-  <a href="#workflow-at-a-glance">Profiles</a> ·
-  <a href="https://mitchell-abbott.github.io/maldrek/reference/cli/">CLI &amp; Config Reference</a> ·
+  <a href="#profiles">Profiles</a> ·
+  <a href="https://maldrek.dev/reference/cli/">CLI Reference</a> ·
+  <a href="https://maldrek.dev/reference/configuration/">Configuration</a> ·
   <a href="ROADMAP.md">Roadmap</a>
 </p>
 
@@ -19,15 +20,16 @@
 
 ## Why Maldrek
 
-Mixing AI coding tools on the same repo usually means duplicated rules, bloated git history, and inconsistent reviews. Maldrek fixes that without getting in your way:
+Mixing AI coding tools on the same repo usually means duplicated rules, bloated git history, and inconsistent reviews. Maldrek works alongside your existing editors and terminal agents without getting in your way:
 
-- **Global skills, thin repo shims.** Install workflow skills once on your machine. Repos stay clean with a tiny managed block that preserves your own rules verbatim—or use Global Mode with zero committed files.
-- **Zero-dependency single binary.** One static Go executable handles setup, diff bundling, review receipts, test checks, and hooks—fast, reproducible, and free of runtime setup.
-- **Plain-English quality bar.** Separate real bugs, safety gaps, and drifted docs from style nits so reviews stay focused and nitpicks never block merges.
-- **Works across 19 harnesses.** Share one workflow across desktop IDEs, terminal agents, and multi-agent setups without rewriting prompts per tool.
-- **Flexible by default.** Start gently with `standard` (passing advisories, zero surprise halts), stay lightweight with `light`, or opt into `strict` enforcement when a repo demands it.
+- **Model & effort routing.** Route routine edits to fast, economical models and reserve high-reasoning models for architecture, security, and reviews—with personal fallback chains and minimum safety floors kept privately on your machine.
+- **Global skills, lean `AGENTS.md` / `CLAUDE.md` rules.** Install workflow skills once on your machine. Repos stay clean with a small managed block that preserves your own rules verbatim—or use Global Mode (zero repo files).
+- **Repo-tailored specialist skills.** Maldrek inspects your repository's languages, dependencies, and rules to build specialist skill files grounded in your actual codebase rather than generic prompts.
+- **No-nitpick quality bar.** Separate real bugs, safety gaps, and drifted docs from style nits so independent pre-merge code reviews stay focused and nitpicks never block merges.
+- **Fast, local, zero-setup CLI.** Handles setup, diff bundling, review checks, test-doc sync, and hooks right on your machine—with no runtimes, servers, or accounts required.
+- **Flexible by default.** Start gently with `standard` (non-blocking warnings, zero surprise halts), stay lightweight with `light`, or opt into `strict` enforcement when a repo demands it.
 
-## 10-Second Quickstart
+## Quickstart
 
 **Prerequisite:** `git`. Nothing else required.
 
@@ -51,149 +53,162 @@ brew install mitchell-abbott/tap/maldrek
 go install github.com/mitchell-abbott/maldrek/v3/cmd/maldrek@latest
 ```
 
-Then register global skills once per machine and onboard a repository:
+Then connect your installed AI tools once per machine, onboard a repository, and verify setup:
 
 ```bash
+# Connect installed AI coding tools globally (once per machine)
 maldrek install-global
 ```
 
 ```bash
+# Onboard a repository with .maldrek.toml, rule blocks, and hooks
+cd your-repo
 maldrek init --update-gitignore
 ```
 
 ```bash
+# Confirm everything is healthy
 maldrek doctor
 ```
 
-For `mise`, `npx skills add`, Claude Code Marketplace, and shell completions, see the [Installation guide](https://mitchell-abbott.github.io/maldrek/getting-started/quickstart/).
+**How you use it:** Once set up, keep working in your AI coding tool as usual—just ask it to build features, fix bugs, or run a pre-merge review sweep. See the [Quickstart guide](https://maldrek.dev/getting-started/quickstart/) for `mise`, optional skills-only installs, and shell completions.
 
 ## Copy-Paste AI Prompts
 
-Drop any of these straight into your AI coding agent. For Baseline Sweeps and detailed `v2 -> v3` migration steps, see the [AI Prompts guide](https://mitchell-abbott.github.io/maldrek/getting-started/ai-prompts/).
+Drop any of these straight into your AI coding agent. For full-repo audits and detailed `v2` → `v3` upgrade steps, see the [AI Prompts guide](https://maldrek.dev/getting-started/ai-prompts/).
 
 ### Global Machine Setup
 
-```text
-Install `maldrek` globally on this machine and configure my AI coding harnesses:
+Installs the `maldrek` binary, connects your installed AI coding tools, and verifies everything with `maldrek doctor`.
 
-1. Detect my OS/architecture and install the static `maldrek` binary (macOS/Linux: `install.sh`, Windows: `install.ps1`, Homebrew: `mitchell-abbott/tap/maldrek`, or `go install github.com/mitchell-abbott/maldrek/v3/cmd/maldrek@latest`).
+```text
+Install `maldrek` (https://github.com/mitchell-abbott/maldrek) globally on this machine and configure my AI coding tools (harnesses):
+
+1. Detect my OS/architecture and install the `maldrek` CLI (macOS/Linux: `curl -fsSL https://raw.githubusercontent.com/mitchell-abbott/maldrek/main/install.sh | sh`; Windows: `irm https://raw.githubusercontent.com/mitchell-abbott/maldrek/main/install.ps1 | iex`; Homebrew: `brew install mitchell-abbott/tap/maldrek`; or `go install github.com/mitchell-abbott/maldrek/v3/cmd/maldrek@latest`).
 2. Verify `maldrek --version`.
-3. Run `maldrek install-global` to register the plugin, standing rules, all 5 workflow skills, and user-level hooks for detected harnesses.
-4. Ask whether I want Global Mode defaults initialized via `maldrek user-config init` (profile, timezone, `state_mode`, `exclude_paths`, and disk floor).
-5. Run `maldrek doctor` and summarize detected harnesses and health status.
+3. Run `maldrek install-global` to register the plugin, standing rules, bundled workflow skills, and user-level hooks for detected AI coding tools.
+4. Ask whether I want Global Mode defaults initialized via `maldrek user-config init` (`--profile`, `--timezone`, `--state-mode chat|external`, `--exclude-path`, and a minimum free disk-space threshold via `--min-free-disk-gb`).
+5. Run `maldrek doctor` and summarize detected AI coding tools and health status.
 ```
 
 ### Onboard a Repository
+
+Inspects your repo, asks which profile and doc layout you want, writes `.maldrek.toml` and starter docs, and runs health checks.
 
 ```text
 Onboard this repository onto `maldrek` using the `maldrek-init` skill (on a feature branch for existing repos):
 
 1. Confirm `maldrek --version` is installed and read `maldrek-init`.
-2. Run `maldrek init --detect --json` to inspect git state, existing rules, tests, `.gitignore`, and harnesses, then ask me concisely which profile (`light`, `standard`, or `strict`) and doc layout to use if unclear.
+2. Run `maldrek init --detect --json` to inspect git state, existing rules, tests, `.gitignore`, and AI coding tools, then ask me concisely which profile (`light`, `standard`, or `strict`) and doc layout to use if unclear.
 3. Run `maldrek init --update-gitignore` (adding `--scaffold-docs` for new repos or `--team --update-gitattributes` for multi-developer teams), preserving existing rules outside the managed block.
-4. Populate `docs/intent.md` (tagging inferred items `(Inferred — confirm)`), `docs/how-it-works.md`, and `docs/tests.md` (if test parity is enabled) from real code.
-5. Verify with `maldrek config`, `maldrek sync --check`, and `maldrek doctor`, then ask if I want an optional Baseline Sweep on a separate branch.
+4. Populate the configured intent, architecture, and (if test documentation checks are enabled) tests docs (`docs/intent.md`, `docs/how-it-works.md`, and `docs/tests.md` by default, or `docs/decisions/`, `docs/architecture/`, and `docs/tests/` with `--team`) from real code, tagging inferred items `(Inferred — confirm)`.
+5. Verify with `maldrek config`, `maldrek sync --check`, and `maldrek doctor`, then ask if I want an optional Full-Repo Audit on a separate branch.
 ```
 
 ### Upgrade Maldrek
 
+Updates your binary, refreshes global skills and hooks, and safely syncs an existing repo on a feature branch.
+
 ```text
 Upgrade my `maldrek` (or legacy `stewardkit`) installation and sync this repository safely on a feature branch:
 
-1. Detect existing `maldrek` / `stewardkit` install channels and upgrade the static binary to the latest release. Verify `maldrek --version`.
-2. Run `maldrek install-global` to refresh global skills, rules, and hooks (self-healing legacy user assets automatically).
+1. Detect existing `maldrek` / `stewardkit` install channels and upgrade `maldrek` to the latest release. Verify `maldrek --version`.
+2. Run `maldrek install-global` to refresh global skills, rules, and hooks (automatically migrating legacy user assets).
 3. On a feature branch, run `maldrek sync --backfill-harnesses --backfill-config` to migrate config, hooks, CI, pre-commit, and managed rule blocks cleanly.
 4. Review any flagged legacy doc/nit/rule references substantively—do not blindly find-and-replace historical notes.
-5. Verify `maldrek sync --check`, `maldrek doctor`, and `maldrek check-bar`, then run `maldrek-sweep` before delivering.
+5. Verify `maldrek sync --check`, `maldrek doctor`, and `maldrek check-bar`, then run `maldrek-sweep` before opening a PR or merging.
 ```
 
 ## Workflow at a Glance
 
-### Five Bundled Skills
+### Bundled Skills
 
 | Skill | Purpose |
 | --- | --- |
-| `maldrek-init` | Onboard a new or existing repository and populate starter intent and architecture docs. |
-| `maldrek-orchestrate` | Plan branch-first work, bind matched specialists, check cross-file coherence, and enforce hygiene. |
-| `maldrek-sweep` | Run frozen diff-scoped review sweeps, triage, class fixes, fresh re-reviews, delivery, and cleanup. |
-| `maldrek-intent-bar` | Apply the 7-item Quality Bar, keep out-of-bar nits separate, and protect owner intent. |
-| `maldrek-simplify` | Run lossless deduplication and code simplification sweeps with strict behavior preservation. |
+| `maldrek-init` | Onboard a new or existing repository and populate starter project-goal and architecture docs. |
+| `maldrek-orchestrate` | Plan work, pick repo-tailored specialist skills, check cross-file consistency, and keep work tidy. |
+| `maldrek-sweep` | Run read-only pre-merge code reviews, verify findings separately, fix root causes, re-review, and open a PR or merge. |
+| `maldrek-intent-bar` | Keep reviews focused on real bugs, safety, and accuracy while logging style suggestions separately. |
+| `maldrek-simplify` | Remove duplication and simplify code without changing behavior. |
 
-### Four-Step Branch Lifecycle
+### Branch Lifecycle
 
-1. **Branch & plan** — Start a feature branch off the default branch and confirm scope before editing.
-2. **Implement & test** — Make focused changes with tests covering the whole behavior class.
-3. **Frozen sweep** — Checkpoint locally, run a diff-scoped read-only review plus independent triage, fix kept findings by class, and re-review until clean.
-4. **Deliver & clean** — Verify checks pass, open/merge the PR (or merge locally in `direct-merge` mode), and let Maldrek prune temporary sweep state.
+1. **Branch & plan** — Start a feature branch off your default branch and outline scope before editing.
+2. **Implement & test** — Make focused changes using repo-tailored specialist skills and tests covering every affected case.
+3. **Pre-merge code review** — Save a local checkpoint commit, run a read-only review on your changes, verify each finding independently, fix root causes (not just one line), and re-review until clean.
+4. **Open a PR or merge & clean up** — Confirm checks pass, open or merge the PR (or merge locally in `direct-merge` mode), and let Maldrek clean up temporary review files.
 
 ### Profiles
 
 | Profile | Best For | Key Behavior |
 | --- | --- | --- |
-| `light` | Fast solo experiments | Direct merges, single-pass review, minimal starter docs, no findings/nits ceremony. |
-| `standard` *(default)* | Everyday team & solo repos | Pull requests, frozen review sweep, categorized nits, passing advisories with zero surprise halts. |
-| `strict` | High-rigor & regulated repos | Required specialist delegation, branch-scoped protected-file approvals, enforced workflow gates, and 1:1 test-doc parity. |
+| `light` | Fast solo experiments | Direct merges, single-pass review, minimal starter docs, no findings or nits files. |
+| `standard` *(default)* | Everyday team & solo repos | Pull requests, read-only review sweep, separate nit logs, non-blocking warnings with zero surprise halts. |
+| `strict` | High-rigor & regulated repos | Required specialist skill matching, explicit per-branch approval before editing protected files (like `docs/intent.md`), enforced workflow checks, and keeping `docs/tests.md` in sync with every test. |
 
 ### Operating Modes
 
 | Mode | Trigger | Files Added to Repo |
 | --- | --- | --- |
-| `project` | `.maldrek.toml` exists | `.maldrek.toml` + thin managed rule shims |
-| `global` | No `.maldrek.toml`, path not excluded | **None** (zero repo footprint) |
-| `excluded` | Matches `projectless.exclude_paths` | **None** (automation stays silent) |
+| `project` | `.maldrek.toml` exists | `.maldrek.toml` + small managed rule blocks |
+| `global` | No `.maldrek.toml`, path not excluded | **None** (zero repo files) |
+| `excluded` | Matches `projectless.exclude_paths` in your user config (`maldrek user-config path`) | **None** (automation stays silent) |
 
-See the full [Configuration Reference](https://mitchell-abbott.github.io/maldrek/reference/configuration/) and [Profiles & Modes](https://mitchell-abbott.github.io/maldrek/getting-started/modes-and-profiles/) pages for every knob and override layer.
+See the full [Configuration Reference](https://maldrek.dev/reference/configuration/) and [Modes & Profiles](https://maldrek.dev/getting-started/modes-and-profiles/) pages for every option and override layer.
 
-## Supported Harnesses (19)
+## Supported AI Coding Tools
+
+Maldrek's CLI and config refer to each AI coding tool as a `harness`:
 
 | Harness ID | Name | Harness ID | Name |
 | --- | --- | --- | --- |
 | `antigravity` | Antigravity | `hermes` | Hermes Agent |
 | `claude` | Claude Code | `cursor` | Cursor |
-| `codex` | OpenAI Codex | `windsurf` | Windsurf |
-| `copilot` | GitHub Copilot | `gemini` | Gemini CLI |
+| `codex` | OpenAI Codex | `windsurf` | Devin Desktop (formerly Windsurf) |
+| `copilot` | GitHub Copilot | `gemini` | Gemini CLI *(legacy)* |
 | `junie` | JetBrains Junie | `cline` | Cline |
-| `opencode` | OpenCode | `roo` | Roo Code |
+| `opencode` | OpenCode | `roo` | Roo Code *(archived)* |
 | `pi` | Pi Coding Agent | `amp` | Amp |
 | `qwen` | Qwen Code | `kiro` | Kiro |
 | `deepseek` | DeepSeek Harness | `factory` | Factory Droid |
 | `goose` | Goose | | |
 
-**Also works with:** **t3code** (automatically via its underlying provider) and **Odysseus** (all 5 bundled skills follow its 4-heading format). For global paths, repo shim files, and lifecycle hook support, see the [Harnesses Matrix](https://mitchell-abbott.github.io/maldrek/reference/harnesses/).
+**Also works with:** [**t3code**](https://t3.codes) (automatically via its underlying provider) and [**Odysseus**](https://odysseus-dev.github.io/odysseus/) (an AI coding workspace whose standard `SKILL.md` heading format Maldrek's bundled skills follow). For global paths, instruction files, and lifecycle hook support, see [AI Coding Tools (Harnesses)](https://maldrek.dev/reference/ai-coding-tools/).
 
 ## Pre-Commit & CI
 
-Generate a hardened, SHA-pinned GitHub Actions workflow in one command:
+Generate a pinned, minimal-permission GitHub Actions workflow (`.github/workflows/maldrek-ci.yml`) that checks rule sync, test documentation parity, and optionally quality-bar checks on every PR:
 
 ```bash
 maldrek scaffold-ci --with-check-bar
 ```
 
-Or enable the bundled `language: system` hooks in `.pre-commit-config.yaml`:
+Or add Maldrek's hooks to `.pre-commit-config.yaml` (using your installed `maldrek` binary):
 
 ```yaml
 repos:
   - repo: https://github.com/mitchell-abbott/maldrek
     rev: v3.0.2
     hooks:
-      - id: maldrek-sync-check
-      - id: maldrek-check-tests
-      - id: maldrek-check-bar
-      - id: maldrek-doctor
-      - id: maldrek-pre-push-guard
+      - id: maldrek-sync-check      # Verify managed rule blocks are up to date
+      - id: maldrek-check-tests     # Optional: requires a tests doc (or pass args: [--doc-readers-only] when parity is off)
+      - id: maldrek-check-bar       # Run quality-bar and secret/duplication checks
+      - id: maldrek-doctor          # Check repo and configuration health
+      - id: maldrek-pre-push-guard  # Verify a passing pre-merge code review and clean branch before pushing
 ```
 
 ## Documentation
 
-- **[Maldrek Docs Site](https://mitchell-abbott.github.io/maldrek/)** — Guides, AI prompts, workflows, 19-harness matrix, 38 specialist blueprints, CLI reference, and full configuration reference.
-- [docs/how-it-works.md](docs/how-it-works.md) — Maintainer architecture guide (Go packages, marker engine, hooks, and release pipeline).
-- [docs/intent.md](docs/intent.md) — Owner-confirmed product decisions.
+- **[Maldrek Docs Site](https://maldrek.dev/)** — Guides, AI prompts, AI coding tools (harnesses), specialist skill blueprints & workflow presets, CLI reference, and full configuration reference.
+- **[Model & Effort Routing](https://maldrek.dev/guides/model-and-effort-routing/)** — Route tasks across fast, standard, and high-reasoning models with fallback chains and minimum floors.
+- [docs/how-it-works.md](docs/how-it-works.md) — Maintainer architecture guide (Go packages, managed rule updates, hooks, and release pipeline).
+- [docs/intent.md](docs/intent.md) — Maldrek's product decisions, boundaries, and design rules (a live example of the intent doc Maldrek helps you maintain in your own repos).
 - [ROADMAP.md](ROADMAP.md) · [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md)
 
 ## Security, Acknowledgments, & License
 
-Releases publish static binaries for macOS, Linux, and Windows (`amd64` / `arm64`) with SHA-256 checksums and GitHub SLSA Build Provenance attestations. See [SECURITY.md](SECURITY.md) to report vulnerabilities.
+Releases publish static binaries for macOS, Linux, and Windows (`amd64` / `arm64`) with SHA-256 checksums and verified GitHub build attestations (**SLSA Build Provenance**). See [SECURITY.md](SECURITY.md) to report vulnerabilities.
 
-Thanks to [Odysseus](https://github.com/odysseus-dev/odysseus) for the 4-heading `SKILL.md` convention and [pstack](https://github.com/cursor/plugins/tree/main/pstack) by Lauren Tan (`@poteto`) for inspiring the coordinator playbook and engineering-craft concepts.
+Thanks to [Odysseus](https://odysseus-dev.github.io/odysseus/) for the `SKILL.md` heading convention and [pstack](https://github.com/cursor/plugins/tree/main/pstack) by Lauren Tan (`@poteto`) for inspiring Maldrek's multi-agent coordination approach and engineering practices.
 
 Released under the [MIT License](LICENSE).

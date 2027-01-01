@@ -1,10 +1,25 @@
 ---
 title: Maldrek
-description: Guardrails, tailored specialists, and frozen review sweeps for AI coding agents — in one static binary.
+description: Add repo-tailored specialist skills, model routing, pre-merge code reviews, and guardrails to Claude Code, Cursor, Codex, and AI coding agents.
 template: splash
+head:
+  - tag: title
+    content: Maldrek — Repo-Tailored Skills, Model Routing & Pre-Merge Reviews
+  - tag: meta
+    attrs:
+      property: og:title
+      content: Maldrek — Repo-Tailored Skills, Model Routing & Pre-Merge Reviews
+  - tag: meta
+    attrs:
+      property: og:type
+      content: website
+  - tag: script
+    attrs:
+      type: application/ld+json
+    content: '{"@context":"https://schema.org","@type":["SoftwareApplication","SoftwareSourceCode"],"name":"Maldrek","applicationCategory":"DeveloperApplication","operatingSystem":"macOS, Linux, Windows","url":"https://maldrek.dev/","codeRepository":"https://github.com/mitchell-abbott/maldrek","license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"description":"Repo-tailored specialist skills, smart model and effort routing, independent pre-merge code reviews, and configurable guardrails for AI coding agents."}'
 hero:
   title: Maldrek
-  tagline: Guardrails, tailored specialists, and frozen review sweeps for AI coding agents — in one static binary.
+  tagline: Repo-tailored specialist skills, smart model & effort routing, and independent pre-merge code reviews for AI coding agents.
   image:
     file: ../../assets/logo.svg
     alt: Maldrek shield logo
@@ -12,15 +27,25 @@ hero:
     - text: Quickstart
       link: ./getting-started/quickstart/
       icon: right-arrow
-    - text: Let your AI agent set it up
+      variant: primary
+    - text: Browse Guides
+      link: ./guides/day-to-day-workflow/
+      variant: secondary
+    - text: AI Setup Prompts
       link: ./getting-started/ai-prompts/
       icon: rocket
       variant: minimal
 ---
 
-import { Aside, Card, CardGrid, LinkCard, TabItem, Tabs } from '@astrojs/starlight/components';
+import { Aside, Card, CardGrid, TabItem, Tabs } from '@astrojs/starlight/components';
 
-## Install in seconds
+## What is Maldrek?
+
+Maldrek is a local workflow CLI (with rules, skills, and hooks) for the AI coding tools you already use—Claude Code, Cursor, Codex, GitHub Copilot, Devin Desktop, and more. It is not a replacement editor or a cloud service: everything runs locally on your machine with no extra runtimes or background servers.
+
+Once installed, you keep coding in your normal AI tool while Maldrek connects the right specialist context, routes tasks to the right model strength, and runs structured checks before changes ship.
+
+## Install
 
 <Tabs syncKey="install-method">
   <TabItem label="macOS / Linux">
@@ -50,54 +75,82 @@ import { Aside, Card, CardGrid, LinkCard, TabItem, Tabs } from '@astrojs/starlig
   </TabItem>
 </Tabs>
 
+Then connect your installed AI tools once per machine, and initialize a repo when you want shared team rules:
+
+```sh title="Next steps"
+# Connect installed AI coding tools globally (once per machine)
+maldrek install-global
+
+# Onboard a repository with .maldrek.toml, rule blocks, and hooks
+cd your-repo
+maldrek init --update-gitignore
+
+# Confirm everything is healthy
+maldrek doctor
+```
+
 <Aside type="tip" title="Let your AI agent install & configure it">
   Paste this into your AI coding assistant:
 
   ```text
-  Install Maldrek on this machine, run `maldrek install-global` to connect my installed harnesses, and summarize what was set up.
+  Install Maldrek (https://github.com/mitchell-abbott/maldrek) on this machine:
+  1. Detect my OS and install the binary (macOS/Linux: `curl -fsSL https://raw.githubusercontent.com/mitchell-abbott/maldrek/main/install.sh | sh`; Windows: `irm https://raw.githubusercontent.com/mitchell-abbott/maldrek/main/install.ps1 | iex`).
+  2. Run `maldrek install-global` to connect my installed AI coding tools (harnesses).
+  3. Run `maldrek doctor` and summarize what was set up.
   ```
 
-  Want more copy-paste prompts for onboarding, sweeps, and reviews? See [AI Prompts](./getting-started/ai-prompts/).
+  Want copy-paste prompts for onboarding a repo, running full-repo audits, or upgrading? See [AI Prompts](./getting-started/ai-prompts/).
 </Aside>
 
 ## Why teams use Maldrek
 
 <CardGrid stagger>
-  <Card title="60-Second Onboarding" icon="rocket">
-    Detect and configure **19 AI harnesses** out of the box. Start with zero repo files in **Global Mode**, or adopt **Project Mode** with a single `.maldrek.toml` when your team is ready.
+  <Card title="Model & Effort Routing" icon="star">
+    Send routine edits to fast, economical models and reserve high-reasoning models for architecture, security, and reviews—with automatic fallback chains and minimum safety floors stored privately on your machine.
   </Card>
-  <Card title="Tailored Specialists & Model Routing" icon="puzzle">
-    Route every task to the right domain expert using **38 built-in blueprints** and **7 workflow playbooks**. Map lightweight, standard, flagship, and frontier tiers in your personal `tier_map`.
+  <Card title="Repo-Tailored Specialist Skills" icon="puzzle">
+    Maldrek inspects your repository's languages, dependencies, and rules to build specialist skill files grounded in your actual codebase instead of generic prompts.
   </Card>
-  <Card title="Frozen Pre-Delivery Sweeps" icon="approve-check-circle">
-    Before you push or open a PR, freeze edits and run focused read-only passes covering code review, security, performance, and lossless simplification — backed by independent triage.
+  <Card title="Independent Pre-Merge Code Reviews" icon="approve-check-circle">
+    Before you push or open a PR, pause edits and run read-only checks for bugs, security issues, performance hotspots, and unnecessary duplication—then verify each finding separately before fixing.
   </Card>
-  <Card title="Zero-Friction Guardrails" icon="setting">
-    Choose `light`, `standard`, or `strict` profiles to match how you work. Recover seamlessly from context compaction and enforce repository rules with one portable static binary.
+  <Card title="Quick Onboarding & Configurable Rules" icon="setting">
+    Start with zero repo files in **Global Mode**, or adopt **Project Mode** by adding `.maldrek.toml` plus a small synced section in your AI instruction files. Pick `light`, `standard`, or `strict`, and automatically save session notes so work survives when long chats compress earlier messages.
   </Card>
 </CardGrid>
 
-## Explore by role & next steps
+## Browse the Docs
 
-<CardGrid>
-  <LinkCard
-    title="Quickstart"
-    description="Install Maldrek, pick Global or Project mode, and run your first guided workflow."
-    href="./getting-started/quickstart/"
-  />
-  <LinkCard
-    title="Modes & Profiles"
-    description="Compare Global vs. Project mode and tune light, standard, and strict presets."
-    href="./getting-started/modes-and-profiles/"
-  />
-  <LinkCard
-    title="AI Prompts"
-    description="Ready-to-paste prompts to onboard repos, tailor specialists, and trigger review sweeps."
-    href="./getting-started/ai-prompts/"
-  />
-  <LinkCard
-    title="Configuration & CLI Reference"
-    description="Look up every .maldrek.toml key, user override, command, and flag."
-    href="./reference/configuration/"
-  />
-</CardGrid>
+<div class="docs-directory">
+  <section class="docs-directory__group">
+    <h3>Getting Started</h3>
+    <ul>
+      <li><a href="./getting-started/quickstart/">Quickstart</a> — Install, connect tools, and verify setup</li>
+      <li><a href="./getting-started/modes-and-profiles/">Modes &amp; Profiles</a> — Choose zero-file or team rigor levels</li>
+      <li><a href="./getting-started/ai-prompts/">AI Prompts</a> — Copy-paste setup, audit, and upgrade prompts</li>
+    </ul>
+  </section>
+  <section class="docs-directory__group">
+    <h3>Guides</h3>
+    <ul>
+      <li><a href="./guides/day-to-day-workflow/">Day-to-Day Workflow</a> — Design specs, coding, reviews, and opening a PR or merging</li>
+      <li><a href="./guides/code-review-and-quality-bar/">Code Review &amp; Quality Bar</a> — Separate real bugs from style nits</li>
+      <li><a href="./guides/specialist-skills-and-teams/">Specialist Skills &amp; Multi-Agent Teams</a> — Repo-tailored specialist skills and workflow skill presets</li>
+      <li><a href="./guides/model-and-effort-routing/">Model &amp; Effort Routing</a> — Right-size models, fallbacks, and floors</li>
+      <li><a href="./guides/code-simplification/">Code Simplification</a> — Trim duplication without changing behavior</li>
+      <li><a href="./guides/hooks-and-session-recovery/">Hooks &amp; Session Recovery</a> — Guardrails and recovery for long chats</li>
+      <li><a href="./guides/teams-and-ci/">Teams &amp; CI</a> — Merge-conflict-free team logs, GitHub Actions, and uninstall</li>
+    </ul>
+  </section>
+  <section class="docs-directory__group">
+    <h3>Reference</h3>
+    <ul>
+      <li><a href="./reference/configuration/">Configuration</a> — Every shared, local, and user setting</li>
+      <li><a href="./reference/config-builder/">Config Builder</a> — Visually build and download your TOML config</li>
+      <li><a href="./reference/cli/">CLI Commands</a> — All subcommands, flags, and JSON output</li>
+      <li><a href="./reference/ai-coding-tools/">AI Coding Tools (Harnesses)</a> — Paths, instruction files, and hook support</li>
+      <li><a href="./reference/skill-blueprints/">Specialist Skill Blueprints &amp; Workflow Presets</a> — Built-in roles, stacks, and presets</li>
+      <li><a href="./reference/languages/">Languages &amp; Formats</a> — Supported codebases and companion files</li>
+    </ul>
+  </section>
+</div>
