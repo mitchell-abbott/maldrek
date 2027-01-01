@@ -31,7 +31,7 @@ Maldrek's CLI and config refer to each AI coding tool as a **harness**. Run `mal
 | [**Goose**](https://goose-docs.ai) (`goose`) | Global: `~/.config/goose/skills` (`$XDG_CONFIG_HOME` / `%APPDATA%\Block\goose\config`) · Repo: `AGENTS.md` | None (CLI on demand) | None (CLI on demand) |
 | [**Hermes Agent**](https://hermes-agent.nousresearch.com/) (`hermes`) | Global: `~/.hermes/skills` (`$HERMES_HOME`) · Repo: `AGENTS.md` | Native hooks (`.hermes/config.yaml`) · `on_session_start` | Saves delegated subagent tasks only |
 | [**Cursor**](https://cursor.com) (`cursor`) | Global: `~/.cursor/skills` · Repo: `AGENTS.md` (extra: `.cursor/rules/maldrek.mdc`) | Native hooks (`.cursor/hooks.json`) | Re-reads state via rule file only |
-| [**Devin Desktop**](https://devin.ai) (`devin`) | Global: `~/.config/devin/skills` (`$XDG_CONFIG_HOME` / `%APPDATA%`, legacy: `~/.codeium/windsurf/skills`) · Repo: `AGENTS.md` | Native hooks (`.devin/hooks.v1.json`, `~/.config/devin/hooks.v1.json`) · `SessionStart` | Auto-saves before chat compacts |
+| [**Devin Desktop**](https://devin.ai) (`devin`) | Global: `~/.config/devin/skills` (`$XDG_CONFIG_HOME` / `%APPDATA%`) · Repo: `AGENTS.md` | Native hooks (`.devin/hooks.v1.json`, `~/.config/devin/hooks.v1.json`) · `SessionStart` | Auto-saves before chat compacts |
 | [**Cline**](https://cline.bot) (`cline`) | Global: `~/.cline/skills` · Repo: `AGENTS.md` | Native hooks (`.clinerules/hooks`, `Documents/Cline/Hooks`) | Saves delegated subagent tasks only |
 | [**Amp**](https://ampcode.com) (`amp`) | Global: `~/.config/amp/skills` (`$XDG_CONFIG_HOME` / `%APPDATA%`) · Repo: `AGENTS.md` | Native hooks (`.amp/plugins/maldrek.ts`, `~/.config/amp/plugins/maldrek.ts`) · `session.start` | Saves delegated subagent tasks only |
 | [**Kiro**](https://kiro.dev) (`kiro`) | Global: `~/.kiro/skills` · Repo: `AGENTS.md` | Native hooks (`.kiro/hooks/maldrek.json`) | Saves delegated subagent tasks only |
@@ -48,7 +48,7 @@ These tools still get full rule sync, skill discovery, native Git hooks (`maldre
 
 ## Automatic Migrations & Aliases
 
-- **Devin Desktop (`devin`):** Older configs using `windsurf` switch to `devin` automatically, `--harness windsurf` still works as an alias, and existing `.windsurf/` or `~/.codeium/windsurf/` folders are still detected.
+- **Devin Desktop (`devin`):** Older configs using `windsurf` switch to `devin` automatically, `--harness windsurf` still works as an alias, and existing `~/.devin/`, `~/.windsurf/`, or `~/.codeium/windsurf/` folders are still detected.
 - **Removed tools:** Roo Code and Gemini CLI are no longer supported; older config entries for them are cleaned up automatically.
 - **Antigravity rules:** Antigravity now uses `AGENTS.md`, and the retired `antigravity_file` option is removed automatically on upgrade.
 
