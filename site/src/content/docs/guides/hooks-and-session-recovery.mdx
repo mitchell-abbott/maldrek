@@ -28,7 +28,7 @@ maldrek hooks harness check --harness claude
     - **`pre-push`** — runs before pushing to block force-pushes and default-branch pushes, and verifies that review and fix checks passed along with Quality Bar checks (see [Code Review & Quality Bar](../code-review-and-quality-bar/)), test index parity, and clean findings logs (zero open findings).
   </TabItem>
   <TabItem label="AI Tool Lifecycle Hooks">
-    Installed automatically by `maldrek install-global` (user-level) and `maldrek init` (repo-level) across supported AI coding tools—using native hook configs (including `.devin/hooks.v1.json` for Devin Desktop) or zero-dependency TypeScript plugins/extensions for OpenCode, Pi, and Amp.
+    Installed automatically by `maldrek install-global` (user-level) and `maldrek init` (repo-level) across supported AI coding tools.
 
     Before an agent runs a shell command or spawns a subagent, Maldrek checks it in milliseconds to protect locked config files, active review locks, and specialist skill or model rules you have enabled.
   </TabItem>
@@ -70,8 +70,8 @@ Some approvals—including overriding workflow rules—must be run in your own t
 
 When a long coding session compacts its history, Maldrek automatically saves a short, secret-redacted summary outside your repo (zero files added to git) so neither the lead agent nor subagents lose track of the goal, design spec, decisions, or review status.
 
-- **For coordinators:** Saves the active branch's workflow stage, link to the current design spec, review status, and key decisions—then restores it automatically after compaction (auto-saving before chat compacts on Claude Code, OpenCode, Pi, Qwen Code, Devin Desktop, and Factory Droid).
-- **For subagents:** Saves assigned tasks and follow-up messages across AI coding tools with hook or plugin support and cleans them up automatically once stale.
+- **For coordinators:** Saves the active branch's workflow stage, link to the current design spec, review status, and key decisions—then restores it automatically after compaction (see [AI Coding Tools (Harnesses)](../../reference/ai-coding-tools/) for per-tool support).
+- **For subagents:** Saves assigned tasks and follow-up messages outside your repo and cleans them up automatically once stale.
 - **Opt-out if desired:** Set `MALDREK_DISABLE_COMPACTION_HOOK=1` in your environment to disable compaction recovery hooks.
 
 ## Related reference

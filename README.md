@@ -173,8 +173,6 @@ Maldrek's CLI and config refer to each AI coding tool as a `harness`:
 | `deepseek` | DeepSeek Harness | | |
 | `goose` | Goose | | |
 
-**TypeScript hook plugins:** OpenCode, Pi, and Amp use lightweight zero-dependency TypeScript plugin adapters installed automatically by `maldrek install-global` and `maldrek init`. For legacy `windsurf` configs, Maldrek automatically maps `windsurf` to `devin` (and quietly drops retired `roo` and `gemini` entries on upgrade).
-
 **Also works with:** [**t3code**](https://t3.codes) (automatically via its underlying provider) and [**Odysseus**](https://odysseus-dev.github.io/odysseus/) (an AI coding workspace whose standard `SKILL.md` heading format Maldrek's bundled skills follow). For global paths, instruction files, and lifecycle hook support, see [AI Coding Tools (Harnesses)](https://maldrek.dev/reference/ai-coding-tools/).
 
 ## Pre-Commit & CI

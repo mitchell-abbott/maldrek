@@ -6,8 +6,8 @@ description: Supported AI coding tools—Claude Code, Cursor, Codex, GitHub Copi
 Maldrek's CLI and config refer to each AI coding tool as a **harness**. Run `maldrek hooks harness list` (or `--json`) to inspect live hook support on your machine.
 
 **How to read this table:**
-- **Native hooks** — Lifecycle hook configs or zero-dependency TypeScript plugins/extensions Maldrek installs automatically so your rules run before edits, commands, or pushes.
-- **Startup context** — Events (`SessionStart`, `sessionStart`, `on_session_start`, `session.created`, `session_start`, or `session.start`) that automatically load active branch reminders when a session starts.
+- **Native hooks** — Lifecycle hook files Maldrek can install automatically so your rules run before edits, commands, or pushes.
+- **Startup context** — Session-start hooks that automatically load active branch reminders when a new chat begins.
 - **Compaction recovery** — How Maldrek preserves your branch goal and task summary when a long chat gets shortened (see [Hooks & Session Recovery](../../guides/hooks-and-session-recovery/)):
   - *Auto-saves before chat compacts* — Saves and re-injects your task summary automatically before the chat compacts.
   - *Auto-recovers before next tool call* — Checks before tool calls whether compaction happened and restores your saved summary.
@@ -24,8 +24,8 @@ Maldrek's CLI and config refer to each AI coding tool as a **harness**. Run `mal
 | [**OpenAI Codex**](https://openai.com/codex/) (`codex`) | Global: `~/.agents/skills` (alt: `~/.codex/skills`) · Repo: `AGENTS.md` | Native hooks (`.codex/hooks.json`) · `SessionStart` | Saves delegated subagent tasks only |
 | [**GitHub Copilot**](https://github.com/features/copilot) (`copilot`) | Global: `~/.copilot/skills` · Repo: `.github/copilot-instructions.md`, `.github/instructions/maldrek.instructions.md` | Native hooks (`.github/hooks/maldrek.json`, repo-only) · `sessionStart` | Saves delegated subagent tasks only |
 | [**JetBrains Junie**](https://www.jetbrains.com/junie/) (`junie`) | Global: `~/.junie/skills` · Repo: `AGENTS.md` (+ optional `.junie/guidelines.md`) | Native hooks (`.junie/config.json`) | Saves delegated subagent tasks only |
-| [**OpenCode**](https://opencode.ai) (`opencode`) | Global: `~/.config/opencode/skills` (`$XDG_CONFIG_HOME` / `%APPDATA%`) · Repo: `AGENTS.md` | TypeScript plugin (`.opencode/plugins/maldrek.ts`, `~/.config/opencode/plugins/maldrek.ts`) · `session.created` | Auto-saves before chat compacts |
-| [**Pi Coding Agent**](https://pi.dev) (`pi`) | Global: `~/.pi/agent/skills` · Repo: `AGENTS.md` | TypeScript extension (`.pi/extensions/maldrek.ts`, `~/.pi/agent/extensions/maldrek.ts`) · `session_start` | Auto-saves before chat compacts |
+| [**OpenCode**](https://opencode.ai) (`opencode`) | Global: `~/.config/opencode/skills` (`$XDG_CONFIG_HOME` / `%APPDATA%`) · Repo: `AGENTS.md` | Native hooks (`.opencode/plugins/maldrek.ts`, `~/.config/opencode/plugins/maldrek.ts`) · `session.created` | Auto-saves before chat compacts |
+| [**Pi Coding Agent**](https://pi.dev) (`pi`) | Global: `~/.pi/agent/skills` · Repo: `AGENTS.md` | Native hooks (`.pi/extensions/maldrek.ts`, `~/.pi/agent/extensions/maldrek.ts`) · `session_start` | Auto-saves before chat compacts |
 | [**Qwen Code**](https://qwenlm.github.io/qwen-code-docs/) (`qwen`) | Global: `~/.qwen/skills` · Repo: `AGENTS.md` | Native hooks (`.qwen/settings.json`) · `SessionStart` | Auto-saves before chat compacts |
 | [**DeepSeek Harness**](https://deepseek.com/en/harness/) (`deepseek`) | Global: `~/.dsh/skills` · Repo: `AGENTS.md` | None (CLI on demand) | None (CLI on demand) |
 | [**Goose**](https://goose-docs.ai) (`goose`) | Global: `~/.config/goose/skills` (`$XDG_CONFIG_HOME` / `%APPDATA%\Block\goose\config`) · Repo: `AGENTS.md` | None (CLI on demand) | None (CLI on demand) |
@@ -33,24 +33,24 @@ Maldrek's CLI and config refer to each AI coding tool as a **harness**. Run `mal
 | [**Cursor**](https://cursor.com) (`cursor`) | Global: `~/.cursor/skills` · Repo: `AGENTS.md` (extra: `.cursor/rules/maldrek.mdc`) | Native hooks (`.cursor/hooks.json`) | Re-reads state via rule file only |
 | [**Devin Desktop**](https://devin.ai) (`devin`) | Global: `~/.config/devin/skills` (`$XDG_CONFIG_HOME` / `%APPDATA%`, legacy: `~/.codeium/windsurf/skills`) · Repo: `AGENTS.md` | Native hooks (`.devin/hooks.v1.json`, `~/.config/devin/hooks.v1.json`) · `SessionStart` | Auto-saves before chat compacts |
 | [**Cline**](https://cline.bot) (`cline`) | Global: `~/.cline/skills` · Repo: `AGENTS.md` | Native hooks (`.clinerules/hooks`, `Documents/Cline/Hooks`) | Saves delegated subagent tasks only |
-| [**Amp**](https://ampcode.com) (`amp`) | Global: `~/.config/amp/skills` (`$XDG_CONFIG_HOME` / `%APPDATA%`) · Repo: `AGENTS.md` | TypeScript plugin (`.amp/plugins/maldrek.ts`, `~/.config/amp/plugins/maldrek.ts`) · `session.start` | Saves delegated subagent tasks only |
+| [**Amp**](https://ampcode.com) (`amp`) | Global: `~/.config/amp/skills` (`$XDG_CONFIG_HOME` / `%APPDATA%`) · Repo: `AGENTS.md` | Native hooks (`.amp/plugins/maldrek.ts`, `~/.config/amp/plugins/maldrek.ts`) · `session.start` | Saves delegated subagent tasks only |
 | [**Kiro**](https://kiro.dev) (`kiro`) | Global: `~/.kiro/skills` · Repo: `AGENTS.md` | Native hooks (`.kiro/hooks/maldrek.json`) | Saves delegated subagent tasks only |
 | [**Factory Droid**](https://factory.ai) (`factory`) | Global: `~/.factory/skills` · Repo: `AGENTS.md` | Native hooks (`.factory/settings.json`) · `SessionStart` | Auto-saves before chat compacts |
 
-## Tools Without Standalone Hooks
+## Tools Without Native Hooks
 
-| Harness | Why Standalone Hooks Aren't Used |
+| Harness | Why Native Hooks Aren't Used |
 | --- | --- |
-| `deepseek` | Mounts Cordis plugins through profile-specific `~/.dsh/profiles/<profile>/cordis.patch.yml` (no auto-discovered plugin directory), or uses `@deepseek-ai/dsh-hooks-claude-code` (`maldrek hooks harness install --harness claude`). |
-| `goose` | Keeps hooks inside extension manifests (`hooks/hooks.json`) instead of a standalone repo or user settings file. |
+| `deepseek` | DeepSeek loads plugins per profile via `~/.dsh/profiles/<profile>/cordis.patch.yml` rather than an auto-discovered hook folder. If you use DeepSeek's `@deepseek-ai/dsh-hooks-claude-code` adapter, install Maldrek's Claude Code hooks with `maldrek hooks harness install --harness claude`. |
+| `goose` | Goose loads hooks from extension manifests (`hooks/hooks.json`) rather than a repo or user settings file. |
 
-These harnesses still receive full rule sync, skill discovery, native Git hooks (`maldrek hooks install`), and CLI workflow/review commands.
+These tools still get full rule sync, skill discovery, native Git hooks (`maldrek hooks install`), and all `maldrek` CLI commands.
 
 ## Automatic Migrations & Aliases
 
-- **Devin Desktop (`devin`):** Older configs referencing `windsurf` migrate to `devin` automatically, and `--harness windsurf` continues to work as a CLI alias. Legacy `.windsurf/` and `~/.codeium/windsurf/` directories are still detected automatically.
-- **Removed tools:** Roo Code and Gemini CLI are no longer supported. Existing configs referencing them are cleaned up automatically on load and during `maldrek sync`.
-- **Antigravity rules:** Antigravity now standardizes on `AGENTS.md`; the retired `antigravity_file` option is removed automatically on upgrade.
+- **Devin Desktop (`devin`):** Older configs using `windsurf` switch to `devin` automatically, `--harness windsurf` still works as an alias, and existing `.windsurf/` or `~/.codeium/windsurf/` folders are still detected.
+- **Removed tools:** Roo Code and Gemini CLI are no longer supported; older config entries for them are cleaned up automatically.
+- **Antigravity rules:** Antigravity now uses `AGENTS.md`, and the retired `antigravity_file` option is removed automatically on upgrade.
 
 ## Custom Paths & Environment Variables
 

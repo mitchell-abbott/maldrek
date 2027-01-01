@@ -39,9 +39,9 @@ Updated `standard` profile defaults to non-blocking warnings with zero surprise 
 
 Redesigned the front-door `README.md` into a crisp, low-friction guide and moved configuration, CLI, and workflow guides onto a dedicated docs site at [`maldrek.dev`](https://maldrek.dev/) featuring an interactive Config Builder and automated deployment.
 
-### TypeScript & JavaScript Harness Hook Plugins & Modernization *(queued on `release/next`)*
+### Expanded AI Tool Hooks & Harness Modernization *(queued on `release/next`)*
 
-Added zero-dependency TypeScript hook plugin adapters for **OpenCode**, **Pi**, and **Amp** (calling the `maldrek` CLI directly for tool guards and session recovery after long chats compress earlier messages), installed and verified via `maldrek hooks harness`; migrated **Devin Desktop** to canonical ID `devin` (`.devin/hooks.v1.json` and `~/.config/devin/`, keeping legacy `.windsurf/` detection and automatic `windsurf -> devin` migration); standardized **Antigravity** on `AGENTS.md` (retiring `antigravity_file`); and removed archived **Roo Code** and legacy **Gemini CLI** with automatic config cleanup on upgrade. DeepSeek remains explicitly unsupported for native hooks (`cordis.patch.yml` / external plugin model).
+Added automatic hook support for OpenCode, Pi, and Amp, updated Devin Desktop to `devin` and `.devin/hooks.v1.json` with automatic Windsurf migration, standardized Antigravity on `AGENTS.md`, and removed archived Roo Code and legacy Gemini CLI with automatic config cleanup.
 
 ### Config Cleanup, Versioned TOML JSON Schemas, & Editor Autocomplete *(queued on `release/next`)*
 
