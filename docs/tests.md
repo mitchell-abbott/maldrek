@@ -42,6 +42,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestRunFoldedBarGatesBatchAndRunCheckBarResolvedGit`: Verifies `RunFoldedBarGatesBatch` matches individual folded Bar gates across eager and lazy committed diffs, Project and Global Modes, empty `GitToplevel` and excluded-mode fail-closed behavior, `RunCheckBar` with `ResolvedGit` and `StagedOnly` scoping (ensuring committed protected or blocked paths do not trigger when only unrelated files are staged and `secret_scan` is skipped when requested), and `resolveGitCheckContext` skipping porcelain checks in staged-only mode.
 - `TestCollectTestsDocTargetsSkipsSymlinkSubdirs`: Verifies `collectContainedMarkdownRelFiles` skips symlinked subdirectories inside `docs/` without descending outside the repository root.
 - `TestCheckBarResolveRepoRootAndRunCheckBarHonorInjectedEnv`: Verifies `ResolveRepoRootWithEnv`, `RunCheckBar`, and `RunFoldedBarGatesBatch` expand tilde repo paths and user-config overrides strictly against injected `Env`/`Platform` and fail closed when explicit `Env` omits home variables.
+- `TestRepoSpecialistsFreshTwoBandBodyCap`: Verifies `repo_specialists_fresh` returns passing status at or below the advisory body-size threshold, non-blocking warning status within the near-limit band, and failure status above the hard body-size cap.
 
 ### internal/checkbar/protected_modes_test.go
 
@@ -390,6 +391,9 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestDoctorLegacyMigrationDeduplicationManualCIAndRenamedTOMLs`: Verifies `legacy_migration` isolates custom legacy CI workflows in the manual-migration bucket, deduplicates hook paths reported by both disk scan and `LegacyHooksChecker`, detects legacy headers in renamed TOMLs, standardized Antigravity `AGENTS.md` legacy markers, and legacy tokens inside `.cursor/rules/maldrek.mdc` managed blocks, and flags unmanaged `stewardkit` prose outside canonical `.cursor/rules/maldrek.mdc` managed blocks under `legacy doc/nit/rule audit required` without double-reporting a `legacy managed block` warning.
 - `TestDoctorLegacyMigrationGitignoreGitattributesAndDocAudit`: Verifies `legacy_migration` flags stale `.stewardkit.local.toml` `.gitignore` entries, legacy `.gitattributes` comments, and unmanaged legacy prose references across Project Mode docs, nits, findings, README, and rule files while skipping `CHANGELOG.md` and `archive/` directories, returns passing status after cleanup, and skips self-doc scanning in the Maldrek kit source repository.
 - `TestCheckDiskSpaceWithEnvTildePath`: Verifies `CheckDiskSpaceWithEnv` expands a tilde `hygiene.disk_check_path` strictly against explicit `env` and returns a failure result when explicit `env` omits home variables.
+- `TestValidateBundledSkillTwoBandCapAndReferences`: Verifies `ValidateKitManifestsWithWarnings` and `checkKitManifests` enforce the two-band skill body-size threshold, handle CRLF line endings conservatively, and reject empty, symlinked, non-Markdown, or unlinked files inside bundled skill `references/` directories.
+- `TestCheckSpecialistsNearLimitWarning`: Verifies `checkSpecialists` surfaces non-blocking advisory warnings when repository-stored or cached specialist skills fall inside the near-limit body-size band.
+- `TestCheckGlobalInstallDetectsReferencesDrift`: Verifies `checkGlobalInstall` detects missing, modified, and orphaned extra files under installed skill `references/` directories across both plugin-style and skills-directory harnesses.
 
 ### internal/findings/findings_test.go
 
@@ -623,6 +627,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestHooksTriStateGuardsBranchApprovalAndZeroHaltStandard`: Verifies tri-state (`off`, `advisory`, `enforce`) behavior for `hygiene.config_anti_tamper` (including non-git Global Mode advisories), `workflow.lead_delegation_mode`, and `specialists.architect_provenance`, confirms non-burning branch-scoped protected-file approval across repeated guard calls and native `pre-commit`, and verifies unconditional safety rails (`force_push`, `.git` writes, hook bypass flags, `core.hooksPath`, `shell_parse_limit`, and `active_freeze`) deny across all profiles.
 - `TestGuardAuditCommandClassification`: Verifies `hooks guard` classifies `maldrek audit` as Lead-allowed and freeze-safe for external state while gating `--out` targets that resolve inside the repository.
 - `TestHooksTildeRepoAndSkillPathsHonorInjectedEnv`: Verifies `InstallGitHooks` and `StatusGitHooks` expand tilde repo roots and `core.hooksPath` against injected `Env`, `RunGitHook` and `InstallHarnessHooks` honor injected `Env`, `EvaluateGuard` handles `PreToolUse` and `PostToolUse` tilde paths and fails closed when explicit `Env` omits home variables, `expandSkillTildePath` and `isSpecialistAuthorSkillPath` honor explicit `Env`, and `CheckCompaction` expands tilde repo paths against `Env` with strict positive and empty-env fail-closed assertions.
+- `TestGuardSkillBodyTwoBandAndLegacyCompatibility`: Verifies `hooks guard` stays silent on near-limit specialist skills across both pre-tool and post-tool hooks, blocks oversized current or cached skills, downgrades oversized legacy repository specialists to a migration warning when it is the sole error, and fails closed on mixed errors or unparseable versions.
 
 ### internal/hooks/guard_workflow_test.go
 
@@ -765,6 +770,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestNormalizeHarnessesAliasesWindsurfAndRejectsRetired`: Verifies that harness normalization aliases legacy `windsurf` to `devin`, deduplicates selections, and returns clear errors when retired `roo` or `gemini` identifiers are requested explicitly.
 - `TestSyncCheckNonBlockingOnUnmigratedConfigAndPlainSyncMigrates`: Verifies that `sync --check` stays non-blocking on unmigrated configs carrying retired keys or legacy harness IDs while plain `sync` performs the migration cleanly.
 - `TestInstallerCanonicalRulesAndFindKitRootHonorInjectedEnv`: Verifies `CheckCanonicalRules` expands tilde repo paths strictly against injected `Env`/`Platform` and fails closed on empty explicit `Env`, and verifies `FindKitRoot` expands tilde `MALDREK_ROOT` strictly against caller `lookupEnv` and fails closed when home variables are absent.
+- `TestInstallGlobalHandlesSkillReferencesSubtree`: Verifies `InstallGlobal` installs, checks snapshot parity for, detects drift in, and cleanly uninstalls bundled skill `references/` subtrees across copy and symlink modes for embedded and on-disk kits.
 
 ### internal/installer/legacy_migrate_test.go
 
@@ -1001,6 +1007,8 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestValidateTailoredSkillContentHonorsEffectiveDomainFloor`: Verifies tailored skill validation evaluates tier and effort floors through `ResolveEffectiveDomainFloor` honoring config enforcement modes and user domain overrides.
 - `TestAntiPoisonStubAndSecretNeedlePrechecks`: Verifies literal needle prechecks across `antiPoisonRules`, `stubMarkerRules`, and inline secret detection preserve positive and negative match parity and bypass prechecks when Unicode case-folding characters such as long-s or Kelvin sign appear.
 - `TestNormalizeAntiPoisonTextZeroAllocFastPath`: Verifies `normalizeAntiPoisonText` returns clean ASCII and empty inputs unchanged without allocating while normalizing non-ASCII inputs accurately.
+- `TestSkillBodyByteLenAndTwoBandCap`: Verifies `SkillBodyByteLen` handles LF, CRLF, UTF-8 BOM, and missing frontmatter accurately and verifies Gate C enforces clean, near-limit advisory warning, and hard-cap error boundaries.
+- `TestRenderTailorBriefTwoBandAndModeAgnosticGuidance`: Verifies `RenderTailorBrief` emits mode-agnostic two-band body-size cap and anti-duplication guidance suitable for both cache and repository storage modes.
 
 ### internal/skills/validate_unix_test.go
 
@@ -1350,6 +1358,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestExtractDocumentedConfigKeys_NestedTierMapSubtables`: Verifies `extractDocumentedConfigKeys` registers `specialists.tier_map` from both prose and fenced TOML subtable headers (`[maldrek.specialists.tier_map.<harness>]`) without polluting the `specialists.*` namespace with nested tier or domain value keys.
 - `TestCheckDocsParity_SpecialistRoutingInventoryCounts`: Verifies `check-docs-parity` inventory collectors include the local-allowlist specialist routing keys, all verifier/release and specialist routing schema keys, the complete canonical specialist blueprint domain registry, and the `skills blueprints` and `user-config set-tier` CLI command paths.
 - `TestCheckDocsParity_NoInternalLeaks`: Verifies the `no_internal_leaks` check flags leaked internal paths, symbols, phase codes, and jargon in user-facing docs while exempting maintainer docs and avoiding cloud-storage identifier false positives.
+- `TestLegacyPythonDriftScansSkillReferences`: Verifies `check-docs-parity` scans bundled skill `references/` Markdown files for legacy drift and rejects symlinks inside `references/` directories.
 
 ### tools/check-pr-target/check_test.go
 

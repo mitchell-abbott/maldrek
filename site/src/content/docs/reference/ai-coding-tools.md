@@ -56,7 +56,7 @@ These tools still get full rule sync, skill discovery, native Git hooks (`maldre
 
 - **XDG / AppData**: `opencode`, `goose`, `devin`, and `amp` honor `$XDG_CONFIG_HOME` on macOS/Linux and `%APPDATA%` on Windows (falling back to `~/.config/<id>`).
 - **`HERMES_HOME`**: `hermes` honors `$HERMES_HOME` when absolute (falling back to `~/.hermes`).
-- **Rule-file cap**: Antigravity enforces a per-file rule limit (`24,000` bytes). Managed rule blocks stay compact and reference `.maldrek.toml` generically instead of baking concrete values.
+- **Rule & skill size caps**: Antigravity limits both rule files and skill bodies to `24,000` bytes. Managed rule blocks stay compact and reference `.maldrek.toml` generically instead of baking concrete values, and Maldrek warns above `20,000` bytes and blocks above `24,000` bytes so skills load without silent truncation.
 
 ## Companion Tools (`t3code` & `Odysseus`)
 

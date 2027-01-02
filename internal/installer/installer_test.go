@@ -1911,3 +1911,94 @@ func TestInstallerCanonicalRulesAndFindKitRootHonorInjectedEnv(t *testing.T) {
 		t.Fatalf("FindKitRoot with lookupEnv omitting HOME = (%q, %v), want (\"\", error)", missing, missingErr)
 	}
 }
+
+func TestInstallGlobalHandlesSkillReferencesSubtree(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	for _, mode := range []string{"copy", "symlink"} {
+		mode := mode
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			tmp := t.TempDir()
+			kit := makeFakeKit(t, tmp)
+			refFile := filepath.Join(kit, "skills", "maldrek-init", "references", "lifecycle.md")
+			if err := os.MkdirAll(filepath.Dir(refFile), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			refContent := []byte("# Lifecycle\nReference details.\n")
+			if err := os.WriteFile(refFile, refContent, 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			home := filepath.Join(tmp, "home")
+			env := map[string]string{"HOME": home, "USERPROFILE": home}
+			actions, err := installer.InstallGlobal(ctx, installer.InstallGlobalOptions{
+				KitRoot:   kit,
+				HomeDir:   home,
+				Harnesses: []string{"antigravity", "claude"},
+				Mode:      mode,
+				Env:       env,
+				Platform:  runtime.GOOS,
+			})
+			if err != nil {
+				if mode == "symlink" && runtime.GOOS == "windows" {
+					t.Skipf("symlinks unavailable on Windows: %v", err)
+				}
+				t.Fatalf("InstallGlobal(%s): %v", mode, err)
+			}
+			if len(actions) == 0 {
+				t.Fatalf("InstallGlobal(%s) returned 0 actions", mode)
+			}
+
+			agRef := filepath.Join(home, ".gemini", "config", "plugins", "maldrek", "skills", "maldrek-init", "references", "lifecycle.md")
+			claudeRef := filepath.Join(home, ".claude", "skills", "maldrek-init", "references", "lifecycle.md")
+			for _, p := range []string{agRef, claudeRef} {
+				got, rerr := os.ReadFile(p)
+				if rerr != nil {
+					t.Fatalf("expected installed ref %s: %v", p, rerr)
+				}
+				if string(got) != string(refContent) {
+					t.Fatalf("installed ref %s = %q, want %q", p, got, refContent)
+				}
+			}
+
+			// Re-running InstallGlobal in copy mode is idempotent.
+			if mode == "copy" {
+				again, aerr := installer.InstallGlobal(ctx, installer.InstallGlobalOptions{
+					KitRoot:   kit,
+					HomeDir:   home,
+					Harnesses: []string{"antigravity", "claude"},
+					Mode:      "copy",
+					Env:       env,
+					Platform:  runtime.GOOS,
+				})
+				if aerr != nil {
+					t.Fatalf("idempotent InstallGlobal(copy): %v", aerr)
+				}
+				for _, act := range again {
+					if act.Action != "unchanged" {
+						t.Errorf("expected unchanged on idempotent re-run, got %+v", act)
+					}
+				}
+			}
+
+			// Uninstall removes the skill directory including references/.
+			if _, uerr := installer.InstallGlobal(ctx, installer.InstallGlobalOptions{
+				KitRoot:   kit,
+				HomeDir:   home,
+				Harnesses: []string{"antigravity", "claude"},
+				Uninstall: true,
+				Env:       env,
+				Platform:  runtime.GOOS,
+			}); uerr != nil {
+				t.Fatalf("InstallGlobal uninstall(%s): %v", mode, uerr)
+			}
+			for _, p := range []string{agRef, claudeRef} {
+				if _, serr := os.Stat(p); !os.IsNotExist(serr) {
+					t.Errorf("uninstall(%s) left %s behind (err=%v)", mode, p, serr)
+				}
+			}
+		})
+	}
+}

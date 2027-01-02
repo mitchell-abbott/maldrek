@@ -5365,3 +5365,202 @@ func TestCheckDiskSpaceWithEnvTildePath(t *testing.T) {
 		t.Fatalf("expected FAIL when explicit env omits HOME, got %+v", failRes)
 	}
 }
+
+func TestValidateBundledSkillTwoBandCapAndReferences(t *testing.T) {
+	t.Parallel()
+
+	makeSkillDoc := func(name string, targetBodyBytes int, extraBody string) string {
+		base := "---\nname: " + name + "\ndescription: Bundled skill test\n---\n\n" +
+			"## When to use\nUse this skill.\n\n" +
+			"## Procedure\nFollow steps. " + extraBody + "\n\n" +
+			"## Pitfalls\nAvoid errors.\n\n" +
+			"## Verification\nCheck outputs.\n"
+		delta := targetBodyBytes - skills.SkillBodyByteLen(base)
+		if delta <= 0 {
+			return base
+		}
+		return base + strings.Repeat("a", delta-1) + "\n"
+	}
+
+	t.Run("two_band_body_cap_and_check_kit_manifests_warn", func(t *testing.T) {
+		t.Parallel()
+		kit := makeHealthyKit(t, t.TempDir())
+		skillPath := filepath.Join(kit, "skills", "maldrek-init", "SKILL.md")
+
+		mustWriteFile(t, skillPath, makeSkillDoc("maldrek-init", 20_000, ""))
+		errs, warns := ValidateKitManifestsWithWarnings(kit)
+		if len(errs) != 0 || len(warns) != 0 {
+			t.Fatalf("20,000 B want clean, got errs=%v warns=%v", errs, warns)
+		}
+		if res := checkKitManifests(kit); res.Status != checks.StatusPass {
+			t.Fatalf("checkKitManifests(20,000) = %+v, want PASS", res)
+		}
+
+		mustWriteFile(t, skillPath, makeSkillDoc("maldrek-init", 20_001, ""))
+		errs, warns = ValidateKitManifestsWithWarnings(kit)
+		if len(errs) != 0 || len(warns) != 1 || !strings.Contains(warns[0], "20,000-byte advisory threshold") {
+			t.Fatalf("20,001 B want 1 warn & 0 errs, got errs=%v warns=%v", errs, warns)
+		}
+		if res := checkKitManifests(kit); res.Status != checks.StatusWarn {
+			t.Fatalf("checkKitManifests(20,001) = %+v, want WARN", res)
+		}
+
+		mustWriteFile(t, skillPath, makeSkillDoc("maldrek-init", 24_001, ""))
+		errs, _ = ValidateKitManifestsWithWarnings(kit)
+		if len(errs) == 0 || !strings.Contains(strings.Join(errs, "; "), "24,000 bytes") {
+			t.Fatalf("24,001 B want hard error, got errs=%v", errs)
+		}
+		if res := checkKitManifests(kit); res.Status != checks.StatusFail {
+			t.Fatalf("checkKitManifests(24,001) = %+v, want FAIL", res)
+		}
+	})
+
+	t.Run("references_dir_integrity", func(t *testing.T) {
+		t.Parallel()
+		kit := makeHealthyKit(t, t.TempDir())
+		skillDir := filepath.Join(kit, "skills", "maldrek-init")
+		refsDir := filepath.Join(skillDir, "references")
+		mustWriteFile(t, filepath.Join(skillDir, "SKILL.md"), makeSkillDoc("maldrek-init", 0, "See [details](references/details.md)."))
+		mustWriteFile(t, filepath.Join(refsDir, "details.md"), "# Details\nValid reference.\n")
+		if errs, warns := ValidateKitManifestsWithWarnings(kit); len(errs) != 0 || len(warns) != 0 {
+			t.Fatalf("valid references/ failed: errs=%v warns=%v", errs, warns)
+		}
+
+		// Empty file rejected.
+		mustWriteFile(t, filepath.Join(refsDir, "details.md"), "   \n")
+		if errs := ValidateKitManifests(kit); !strings.Contains(strings.Join(errs, "; "), "must be non-empty") {
+			t.Fatalf("expected non-empty error, got %v", errs)
+		}
+
+		// Restore details.md and add unlinked orphan.
+		mustWriteFile(t, filepath.Join(refsDir, "details.md"), "# Details\nOK.\n")
+		mustWriteFile(t, filepath.Join(refsDir, "orphan.md"), "# Orphan\nUnlinked.\n")
+		if errs := ValidateKitManifests(kit); !strings.Contains(strings.Join(errs, "; "), "unlinked reference file") {
+			t.Fatalf("expected unlinked error, got %v", errs)
+		}
+		_ = os.Remove(filepath.Join(refsDir, "orphan.md"))
+
+		// Non-.md file rejected.
+		mustWriteFile(t, filepath.Join(refsDir, "notes.txt"), "hello\n")
+		if errs := ValidateKitManifests(kit); !strings.Contains(strings.Join(errs, "; "), ".md extension") {
+			t.Fatalf("expected .md extension error, got %v", errs)
+		}
+		_ = os.Remove(filepath.Join(refsDir, "notes.txt"))
+
+		// Symlink inside references/ rejected.
+		if runtime.GOOS != "windows" {
+			outside := filepath.Join(t.TempDir(), "outside.md")
+			mustWriteFile(t, outside, "# Outside\n")
+			link := filepath.Join(refsDir, "link.md")
+			if err := os.Symlink(outside, link); err == nil {
+				if errs := ValidateKitManifests(kit); !strings.Contains(strings.Join(errs, "; "), "must be a regular file") {
+					t.Fatalf("expected symlink rejection error, got %v", errs)
+				}
+				_ = os.Remove(link)
+			}
+		}
+	})
+}
+
+func TestCheckSpecialistsNearLimitWarning(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tmp := t.TempDir()
+	repo := filepath.Join(tmp, "repo")
+	home := filepath.Join(tmp, "home")
+	mustWriteFile(t, filepath.Join(repo, "go.mod"), "module example.com/demo\n\ngo 1.26\n")
+	mustWriteFile(t, filepath.Join(repo, "AGENTS.md"), "# Rules\nKeep clean.\n")
+	tomlCfg := "[maldrek]\nschema_version = 1\nprofile = \"strict\"\n\n[maldrek.specialists]\nstorage = \"repo\"\nrepo_dir = \".maldrek/specialists\"\nttl_days = 30\n"
+	mustWriteFile(t, filepath.Join(repo, config.ConfigFilename), tomlCfg)
+
+	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: map[string]string{}})
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	pkt, err := skills.InspectRepoContext(ctx, repo, cfg, skills.TailorContextOptions{Env: map[string]string{}})
+	if err != nil {
+		t.Fatalf("InspectRepoContext: %v", err)
+	}
+	base := "---\n" +
+		"name: maldrek-tailored-backend\n" +
+		"description: \"Repo-tailored Backend Specialist for Go (strict profile)\"\n" +
+		"tailored: true\n" +
+		"domain: backend\n" +
+		"recommended_model_tier: standard\n" +
+		"recommended_effort: medium\n" +
+		"maldrek_version: \"" + pkt.Fingerprint.MaldrekVersion + "\"\n" +
+		"stack_manifest_hash: \"" + pkt.Fingerprint.StackManifestHash + "\"\n" +
+		"rules_hash: \"" + pkt.Fingerprint.RulesHash + "\"\n" +
+		"generated_at: \"2027-01-02T00:00:00Z\"\n" +
+		"---\n\n# Backend Specialist\n\n" +
+		"## Scope & Stack Context\n" +
+		"- Go module defined in go.mod using Go standard library packages and strict static checks.\n" +
+		"- Strict profile repository policy rules and invariants live in AGENTS.md for this repo.\n\n" +
+		"## Core Invariants & Architecture Rules\n" +
+		"- Validate all inputs at package boundaries and fail closed on invalid configuration or state.\n" +
+		"- Use contained, atomic temp-file writes with fsync and rename across POSIX and Windows.\n\n" +
+		"## Domain Failure Modes & Anti-Patterns\n" +
+		"- Never swallow errors or leave partial mutated state behind after an error path returns.\n" +
+		"- Avoid nondeterministic map iteration order when formatting JSON, TOML, or CLI outputs.\n\n" +
+		"## Security & Performance Pitfalls\n" +
+		"- Bound all file reads and subprocess stdout/stderr buffers with explicit byte limits.\n" +
+		"- Redact secrets and strip terminal escape sequences before emitting diagnostics or errors.\n\n" +
+		"## Testing & Verification Idioms\n" +
+		"- Write table-driven unit tests using t.Parallel and race detection enabled across packages.\n" +
+		"- Cover happy paths, boundary conditions, malformed inputs, and negative security checks.\n\n" +
+		"## Workflow & Bar Guardrails\n" +
+		"- Never weaken safety guards or edit protected files without explicit owner approval.\n" +
+		"- Enumerate every sibling sink across the touched package before returning any class fix.\n"
+	delta := 21_000 - skills.SkillBodyByteLen(base)
+	doc := base + strings.Repeat("x", delta-1) + "\n"
+	mustWriteFile(t, filepath.Join(repo, ".maldrek", "specialists", "backend", "SKILL.md"), doc)
+
+	res := checkSpecialists(ctx, repo, config.ResolveOptions{HomeDir: home, Env: map[string]string{}}, cfg, "", DoctorOptions{HomeDir: home, Env: map[string]string{}}, "")
+	if res.Status != checks.StatusWarn {
+		t.Fatalf("checkSpecialists near-limit = %+v, want WARN", res)
+	}
+	if !strings.Contains(res.Detail, "approaching 24000-byte skill body cap") {
+		t.Fatalf("checkSpecialists detail = %q, want near-limit warning", res.Detail)
+	}
+}
+
+func TestCheckGlobalInstallDetectsReferencesDrift(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tmp := t.TempDir()
+	kit := makeHealthyKit(t, tmp)
+	refRel := filepath.Join("skills", "maldrek-init", "references", "guide.md")
+	mustWriteFile(t, filepath.Join(kit, refRel), "# Guide\nCanonical content.\n")
+
+	home := filepath.Join(tmp, "home")
+	resolveOpts := config.ResolveOptions{HomeDir: home, Env: map[string]string{}, Platform: runtime.GOOS}
+	if _, err := installer.InstallGlobal(ctx, installer.InstallGlobalOptions{
+		KitRoot:   kit,
+		HomeDir:   home,
+		Harnesses: []string{"antigravity", "claude"},
+		Mode:      "copy",
+		Env:       map[string]string{},
+		Platform:  runtime.GOOS,
+	}); err != nil {
+		t.Fatalf("InstallGlobal: %v", err)
+	}
+
+	if res := checkGlobalInstall(resolveOpts, kit); res.Status != checks.StatusPass {
+		t.Fatalf("fresh install checkGlobalInstall = %+v, want PASS", res)
+	}
+
+	// Mutate reference file in Claude install -> WARN.
+	claudeRef := filepath.Join(home, ".claude", "skills", "maldrek-init", "references", "guide.md")
+	mustWriteFile(t, claudeRef, "# Guide\nMutated.\n")
+	if res := checkGlobalInstall(resolveOpts, kit); res.Status != checks.StatusWarn || !strings.Contains(res.Detail, "references/guide.md") {
+		t.Fatalf("mutated claude ref checkGlobalInstall = %+v, want WARN mentioning references/guide.md", res)
+	}
+
+	// Restore Claude ref and add extra orphan file in Antigravity plugin -> WARN.
+	mustWriteFile(t, claudeRef, "# Guide\nCanonical content.\n")
+	agOrphan := filepath.Join(home, ".gemini", "config", "plugins", "maldrek", "skills", "maldrek-init", "references", "orphan.md")
+	mustWriteFile(t, agOrphan, "# Orphan\n")
+	if res := checkGlobalInstall(resolveOpts, kit); res.Status != checks.StatusWarn || !strings.Contains(res.Detail, "references/orphan.md") {
+		t.Fatalf("orphan antigravity ref checkGlobalInstall = %+v, want WARN mentioning references/orphan.md", res)
+	}
+}
