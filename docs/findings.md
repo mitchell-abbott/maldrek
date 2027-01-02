@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `perf/windows-ci-parallelism-and-sharding` | Jan 1, 2027, 8:57 PM CST | In Progress | Round 2 Pre-Commit Fix-Verify & Fresh Re-Review |
+| `perf/windows-ci-parallelism-and-sharding` | Jan 1, 2027, 8:57 PM CST | Completed (Jan 1, 2027, 10:40 PM CST) | Round 4 frozen 7-pass sweep clean (0 kept findings, 0/0/0/0 security & performance tallies) on perf/windows-ci-parallelism-and-sharding; ready for squash PR to release/next. |
 
 ## Active Branch Steps & Kept Findings
 
@@ -77,27 +77,16 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `REF-A` | Dropped | — | Dropped | Duplicate merged into R1-F2 (gitutil.HasGitDirEnvOverride export and whole-class caller sweep) (Jan 1, 2027, 7:00 PM CST) |
 | `REF-N2` | Dropped | — | Dropped | Pre-existing untouched line outside branch diff hunks; excluded by diff-scoped simplification policy (Jan 1, 2027, 7:00 PM CST) |
 | `REF-N3` | Dropped | — | Dropped | Superseded by R1-F3 fix replacing CloneSeededGitRepo+amend with CloneGitRepo on mutCfg != nil (Jan 1, 2027, 7:00 PM CST) |
-| `F1` | Keep | Bar #1 | Fixed | Export config.LookupEnvHome and unify 6 env-home resolvers including Windows USERPROFILE precedence fix in internal/cli/install_global.go:146-156. |
-| `F2` | Keep | Bar #1 | Fixed | Propagate Env through all 32 unpropagated callsites in internal/sweepprep/{sweepprep,baseline,simplify,precommit,audit}.go and internal/cli/audit.go:176. |
-| `F3` | Keep | Bar #1 / Bar #3 | Fixed | Fix resolveTailorCacheBaseForStore (CacheDirOverride env + fail-closed ~<user> check before customHome) and tilde-expansion siblings (ExternalStateDir, resolveGitRepoRootPureFS, InstallGlobal explicitKitRoot). |
-| `F4` | Keep | Bar #1 | Fixed | Pass Env: baseEnv into writeSeededUpdateCache (internal/cli/cli_test.go:2375,2447,2546) to prevent deterministic Windows LOCALAPPDATA cache-path mismatch. |
-| `F5` | Keep | Bar #6 | Fixed | Update stale docs/tests.md entries (:182, :235, :239) and maintain 1:1 parity for Round 2 regression tests. |
-| `F6` | Keep | Lossless simplification | Fixed | Delete orphaned runCompactReminderUpdateJSON (internal/cli/cli_test.go:2394-2397) and reuse resolveSweepHomeDirs/loadSweepConfig in internal/sweepprep/baseline.go:1046-1075. |
 | `D1` | Dropped | — | Dropped | Pre-existing Cobra CLI flag-wiring boilerplate and long test function pre-screen warnings. — Dropped: Pre-existing Cobra CLI flag-wiring boilerplate and long test function pre-screen warnings touched only by Env propagation or t.Parallel(); no new complexity regression introduced in branch scope. (Jan 1, 2027, 8:57 PM CST) |
-| `R2-F1` | Keep | Bar #1 | Fixed | Complete Env tilde / repo-root / RepoCacheID isolation across config.FindRepoRootWithEnv, nits.ResolveExistingRepoRootWithEnv, doctor.CheckDiskSpaceWithEnv, skills.TailorContextOptions, hooks, skills, cli, doctor, nits, findings, and sweepprep. |
-| `R2-F2` | Keep | Bar #1 | Fixed | Delete newly orphaned zero-caller private wrappers repoCacheIDForOS (internal/skills/tailor_context.go) and openVerifiedRepoStoreRoot (internal/skills/tailor_store.go). |
-| `R2-F3` | Keep | Bar #1 | Fixed | Strengthen vacuous --no-hooks dedup and legacy-heal tilde regression sub-checks in TestAppEnvInjectionHermeticIsolation (internal/cli/cli_test.go). |
 | `R2-D2` | Dropped | — | Dropped | Round 2 dropped item R2-D2 (tailor_store.go:578 ambient branch). — Dropped: False positive: internal/skills/tailor_store.go:578 executes exclusively when opts.Env == nil (ambient mode), after the opts.Env != nil branch returns at line 560. (Jan 1, 2027, 9:53 PM CST) |
 | `R2-D3` | Dropped | — | Dropped | Round 2 dropped item R2-D3 (out-of-scope already hermetic CLI paths). — Dropped: Out of branch scope and already hermetic on CLI paths: internal/cli/root.go:851-890 and loadTailorRepoContext expand ~ via config.ExpandUserWithEnv before invoking untouched packages and exported CollectTailorChangedFiles. (Jan 1, 2027, 9:53 PM CST) |
-| `R3-F1` | Keep | Bar #1 | Fixed | Export checkbar.ResolveRepoRootWithEnv and wire opts.Env/opts.Platform across RunCheckBar (config.ResolveWithSources, findings.CheckFindingsHygiene, CheckNitsHygiene, ResolveRepoRootWithEnv, ExpandUserWithEnv, checkRepoSpecialistsFresh) and RunFoldedBarGatesBatch. |
-| `R3-F2` | Keep | Bar #1 | Fixed | Wire Env/Platform tilde and repo-root resolution across remaining downstream App.Env consumers (sweepprep, sweepreceipt, hygiene, detect, installer). |
-| `R3-F3` | Keep | Bar #1 | Fixed | Replace 4 vacuous sub-checks in TestHooksTildeRepoAndSkillPathsHonorInjectedEnv (internal/hooks/guard_test.go) with strict positive and empty-env fail-closed assertions. |
 | `R3-D1` | Dropped | — | Dropped | Round 3 dropped item R3-D1 (Env-free legacy APIs already pre-expanded by CLI). — Dropped: Verified clean or Env-free legacy APIs already pre-expanded by CLI and/or loading shared .maldrek.toml only (DisableLocal/DisableUser). (Jan 1, 2027, 10:24 PM CST) |
 
 ## Completed Branches
 
 | Branch | Started (CT) | Merged (CT) | Merge Commit | Summary |
 | --- | --- | --- | --- | --- |
+| `perf/windows-ci-parallelism-and-sharding` | Jan 1, 2027, 8:57 PM CST | Jan 1, 2027, 10:40 PM CST | — | Round 4 frozen 7-pass sweep clean (0 kept findings, 0/0/0/0 security & performance tallies) on perf/windows-ci-parallelism-and-sharding; ready for squash PR to release/next. |
 | `feat/structural-stack-manifest-hash` | — | Jan 1, 2027, 8:00 PM CST | — | Round 1 frozen 7-pass sweep clean (0 kept findings, 0/0/0/0 security/docs-clarity) on canonical structural stack_manifest_hash. |
 | `perf/ci-speedup-and-active-guardrails` | — | Jan 1, 2027, 7:13 PM CST | — | CI speedup, production git preamble batching, pure-FS test fixtures, expanded AST guardrails, and dependabot skip-changelog labels cleared Round 2 7-pass frozen sweep (code-review, security-audit 0/0/0/0, performance-audit 0/0/0/0, refactoring, verifier, release-manager, distinct triage 0 kept) |
 | `dependabot/go_modules/release/next/go-dependencies-36f1aac627` | — | Jan 1, 2027, 5:57 PM CST | — | PR #554 Dependabot Go dependency bump (doublestar/v4 v4.10.9, pflag v1.1.0) and 19/19 specialist stack_manifest_hash metadata sync cleared frozen sweep (code-review, security-audit 0/0/0/0, independent triage 0 kept) |
