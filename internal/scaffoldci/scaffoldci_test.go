@@ -1035,7 +1035,7 @@ func TestScaffoldCILegacyConfigFallback(t *testing.T) {
 }
 
 func TestInspectLegacyCIWorkflowAndPinResolution(t *testing.T) {
-	t.Parallel()
+	// Sequential: subtest mutates global version.Version.
 	t.Run("scaffolded_with_check_bar_custom_branch_and_v2_pin", func(t *testing.T) {
 		wf := strings.Join([]string{
 			"name: StewardKit Checks",

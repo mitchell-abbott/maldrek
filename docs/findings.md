@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `perf/windows-ci-parallelism-and-sharding` | Jan 1, 2027, 8:57 PM CST | Completed (Jan 1, 2027, 10:40 PM CST) | Round 4 frozen 7-pass sweep clean (0 kept findings, 0/0/0/0 security & performance tallies) on perf/windows-ci-parallelism-and-sharding; ready for squash PR to release/next. |
+| `fix/parallel-test-global-races` | — | Completed (Jan 1, 2027, 11:19 PM CST) | Round 1 frozen 3-pass sweep (code-review, refactoring, triage) cleared with 0 kept findings; serialized TestInspectLegacyCIWorkflowAndPinResolution (version.Version) and TestSyncRepoSpecialistsMetadata (syncWriteFileAtomicInRoot) and registered both in allowedSerialTests. |
 
 ## Active Branch Steps & Kept Findings
 
@@ -86,6 +86,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Merged (CT) | Merge Commit | Summary |
 | --- | --- | --- | --- | --- |
+| `fix/parallel-test-global-races` | — | Jan 1, 2027, 11:19 PM CST | — | Round 1 frozen 3-pass sweep (code-review, refactoring, triage) cleared with 0 kept findings; serialized TestInspectLegacyCIWorkflowAndPinResolution (version.Version) and TestSyncRepoSpecialistsMetadata (syncWriteFileAtomicInRoot) and registered both in allowedSerialTests. |
 | `perf/windows-ci-parallelism-and-sharding` | Jan 1, 2027, 8:57 PM CST | Jan 1, 2027, 10:40 PM CST | — | Round 4 frozen 7-pass sweep clean (0 kept findings, 0/0/0/0 security & performance tallies) on perf/windows-ci-parallelism-and-sharding; ready for squash PR to release/next. |
 | `feat/structural-stack-manifest-hash` | — | Jan 1, 2027, 8:00 PM CST | — | Round 1 frozen 7-pass sweep clean (0 kept findings, 0/0/0/0 security/docs-clarity) on canonical structural stack_manifest_hash. |
 | `perf/ci-speedup-and-active-guardrails` | — | Jan 1, 2027, 7:13 PM CST | — | CI speedup, production git preamble batching, pure-FS test fixtures, expanded AST guardrails, and dependabot skip-changelog labels cleared Round 2 7-pass frozen sweep (code-review, security-audit 0/0/0/0, performance-audit 0/0/0/0, refactoring, verifier, release-manager, distinct triage 0 kept) |

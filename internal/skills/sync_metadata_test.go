@@ -113,7 +113,7 @@ func setupSyncTestRepoWithSkill(t *testing.T, domain, ver, stackHash, rulesHash,
 }
 
 func TestSyncRepoSpecialistsMetadata(t *testing.T) {
-	t.Parallel()
+	// Sequential: subtest mutates package-level syncWriteFileAtomicInRoot.
 	t.Run("updates_stale_hashes_preserves_generated_at_comments_body_and_is_idempotent", func(t *testing.T) {
 		fixedGenAt := "2026-01-15T12:34:56Z"
 		fixedNow := func() time.Time { return time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC) }
